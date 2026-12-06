@@ -1,141 +1,141 @@
-# Bật đo đạc theo mục đích và kiểm soát chi phí quan sát trong Hibernate
+# Purpose-Driven Instrumentation and Controlling Observability Overhead in Hibernate
 
-Một ứng dụng Java dùng Hibernate gặp các tình huống rất quen thuộc:
+A Java application using Hibernate runs into very familiar scenarios:
 
-- API tìm danh sách đơn hàng bỗng chậm từ vài chục lên vài trăm mili giây.
-- Một endpoint trả 20 bản ghi nhưng lại phát hơn 100 câu SQL.
-- Sau khi bật second-level cache, database vẫn chịu tải lớn.
-- Connection pool thường xuyên cạn khi nhiều request đồng thời.
-- Trên production, một lần bật DEBUG để điều tra khiến dung lượng log tăng đột biến và độ trễ request xấu đi.
-- Dashboard thể hiện số lượng query thấp nhưng database vẫn có các câu SQL tốn hàng giây.
-- Một người bật log tham số bind và vô tình đẩy email, token hoặc dữ liệu cá nhân vào hệ thống log tập trung.
+- An order-listing API suddenly degrades from tens to hundreds of milliseconds.
+- An endpoint returning 20 records emits over 100 SQL statements.
+- Even after enabling second-level cache, the database remains heavily loaded.
+- The connection pool repeatedly exhausts under concurrent requests.
+- Turning on DEBUG during a production investigation spikes log volume and worsens request latency.
+- Dashboards report low query counts while the database still executes queries taking seconds.
+- Enabling bind-parameter logging accidentally ships emails, tokens, or personal data into centralized logs.
 
-Trong những tình huống này, phản ứng “bật mọi thứ để xem” có vẻ tiện, nhưng **observability cũng tiêu tốn CPU, bộ nhớ, I/O, network, storage, tiền và có thể làm lộ dữ liệu**. Hơn nữa, đo quá nhiều hoặc ở sai phạm vi có thể khiến ta rút ra kết luận sai.
+In these situations, "turn everything on to see what happens" feels convenient, yet **observability consumes CPU, memory, I/O, network, storage, and money—and can leak data**. Worse, measuring too much or at the wrong scope leads to wrong conclusions.
 
-**Bật đo đạc theo mục đích** nghĩa là bắt đầu từ một câu hỏi chẩn đoán, chọn tín hiệu có khả năng trả lời câu hỏi đó, xác định phạm vi và thời gian đo, đánh giá overhead, rồi tắt hoặc giảm độ chi tiết khi đã đủ thông tin.
+**Purpose-driven instrumentation** means starting from a diagnostic question, selecting signals capable of answering it, bounding scope and duration, evaluating overhead, and turning off or dialing back verbosity once sufficient evidence is gathered.
 
-Ví dụ:
+For example:
 
-- Muốn biết “API có phát N+1 SQL không?” → đo số SQL theo một request/test, xem query shapes, kết hợp Hibernate Statistics và truy vết có chọn lọc.
-- Muốn biết “chậm do chờ connection hay do SQL chạy chậm?” → theo dõi pool wait/pending, JDBC timing, database execution plans và transaction duration.
-- Muốn biết “cache giúp giảm tải database không?” → theo dõi query cache hit/miss, L2 hit/miss, số SQL, latency và bộ nhớ cache.
-- Muốn biết “một query cụ thể chậm ở database?” → bật slow query logging theo ngưỡng, dùng tracing và `EXPLAIN` trên DBMS mục tiêu.
-- Muốn biết “vì sao transaction treo lâu?” → kiểm tra transaction boundary, lock waits, connection hold time và DB metrics, không chỉ đọc Hibernate SQL log.
+- Want to know "does the API emit N+1 SQL?" → count SQL per request/test, inspect query shapes, combine Hibernate Statistics and selective tracing.
+- Want to know "is slowness from connection waits or slow SQL?" → monitor pool wait/pending, JDBC timings, database execution plans, and transaction duration.
+- Want to know "is the cache reducing database load?" → track query cache hit/miss, L2 hit/miss, SQL count, latency, and cache memory.
+- Want to know "which specific query is slow in the database?" → enable threshold slow-query logging, tracing, and `EXPLAIN` on the target DBMS.
+- Want to know "why do transactions stall?" → inspect transaction boundaries, lock waits, connection hold times, and DB metrics rather than reading Hibernate SQL logs alone.
 
-Bài học thuộc chương **Quan sát và chẩn đoán** của module Hibernate, giải thích các lớp đo đạc, cách chọn và bật chúng trong Spring Boot/Hibernate, chi phí thật của observability và một quy trình điều tra có thể lặp lại.
+This lesson belongs to Hibernate's **Observability and Diagnostics** chapter, explaining instrumentation layers, how to choose and enable them in Spring Boot/Hibernate, the real cost of observability, and a repeatable investigation workflow.
 
-> **Phạm vi phiên bản:** ví dụ ưu tiên Hibernate ORM 6.x–7.x, Spring Boot/Micrometer hiện đại và Jakarta Persistence. Hibernate 5.x dùng một số tên logger và API khác. Cấu hình slow-query, JDBC bind logger, Statistics, Micrometer và OpenTelemetry phải được đối chiếu với Hibernate/Spring Boot/agent **đúng phiên bản đang chạy**. Những con số minh họa về latency và log volume không phải benchmark hay mặc định do Hibernate bảo đảm.
+> **Version scope:** examples prioritize Hibernate ORM 6.x–7.x, modern Spring Boot/Micrometer, and Jakarta Persistence. Hibernate 5.x uses different logger names and APIs in places. Always verify slow-query, JDBC bind logger, Statistics, Micrometer, and OpenTelemetry configurations against your **exact running versions**. Illustrative latency and log volume numbers are not benchmarks or Hibernate guarantees.
 
 ---
 
-## 1. Quan sát không đồng nghĩa ghi càng nhiều log càng tốt
+## 1. Observability Does Not Mean Logging as Much as Possible
 
-Ba nhóm tín hiệu thường được gọi là *three pillars*:
+Three signal groups are often called the *three pillars* (plus profiles and DB diagnostics):
 
-| Tín hiệu | Trả lời chủ yếu | Đơn vị dữ liệu điển hình | Chi phí nổi bật |
+| Signal | Primary question answered | Typical data unit | Notable cost |
 | --- | --- | --- | --- |
-| **Metrics** | Hệ thống đang có xu hướng tốt/xấu thế nào? | Counter, gauge, histogram | Cardinality, time-series storage, aggregation |
-| **Logs** | Một sự kiện hoặc thao tác cụ thể đã ghi gì? | Structured log record | CPU format, bytes, I/O, indexing, privacy |
-| **Traces** | Một request đi qua những bước nào, mất thời gian ở đâu? | Span, trace, attributes | Instrumentation, context propagation, ingestion |
-| **Profiles** | CPU/memory/allocations bị tiêu thụ ở đoạn code nào? | Stack samples, allocation samples | Sampling/recording overhead, lưu dữ liệu |
-| **Database diagnostics** | DB đang scan/lock/wait/execute gì? | Query plan, slow SQL, waits, statistics | DB CPU, query log, kế hoạch thực thi |
+| **Metrics** | Are system trends improving or degrading? | Counter, gauge, histogram | Cardinality, time-series storage, aggregation |
+| **Logs** | What happened in a specific event or operation? | Structured log record | Formatting CPU, bytes, I/O, indexing, privacy |
+| **Traces** | Which steps did a request take and where did time go? | Span, trace, attributes | Instrumentation, context propagation, ingestion |
+| **Profiles** | Which code consumed CPU, memory, or allocations? | Stack samples, allocation samples | Sampling/recording overhead, data storage |
+| **Database diagnostics** | What is the DB scanning, locking, waiting on, or executing? | Query plan, slow SQL, waits, statistics | DB CPU, query logs, execution plans |
 
-Trong một sự cố, cần kết hợp tín hiệu, nhưng **không cần bật độ chi tiết tối đa của mọi lớp**.
+During an incident, combine signals—**there is no need to turn every layer to maximum verbosity**.
 
-### Ví dụ chọn sai công cụ
+### Example of Picking the Wrong Tool
 
-Muốn biết vì sao pool cạn nhưng chỉ bật SQL DEBUG. Bạn có thể thấy hàng nghìn SELECT, vẫn không biết:
+You want to know why the connection pool exhausts, yet only turn on SQL DEBUG. Seeing thousands of SELECTs still leaves you unsure:
 
-- Bao nhiêu threads đang chờ connection?
-- Connections có bị giữ lâu sau khi SQL chạy xong?
-- Transaction có thực hiện network call trong khi giữ connection?
-- Pool max size bao nhiêu và DB cho phép bao nhiêu connections?
-- Một SQL đang chờ row lock hay đang thực thi?
+- How many threads are waiting for a connection?
+- Are connections held long after SQL finishes?
+- Do transactions make network calls while holding connections?
+- What is the pool max size vs DB connection limit?
+- Is an SQL statement waiting on a row lock or actively executing?
 
-Với vấn đề pool, **pool metrics và transaction/DB timings** thường là lớp đo đầu tiên. SQL logging chỉ là lớp bổ sung có mục tiêu.
+For pool issues, **pool metrics and transaction/DB timings** belong first. SQL logging is only a targeted supplement.
 
-## 2. Bắt đầu bằng một câu hỏi đo được
+## 2. Start with a Measurable Question
 
-Trước khi thay cấu hình, ghi lại:
+Before editing configuration, write down:
 
-1. **Triệu chứng:** endpoint nào chậm, khi nào, tần suất bao nhiêu?
-2. **Giả thuyết:** N+1, query plan, lock, cache miss, pool contention, GC hay downstream I/O?
-3. **Tín hiệu cần:** metric, trace, SQL log, DB execution plan, profiler?
-4. **Phạm vi:** môi trường test, một instance, một endpoint, một tenant hay toàn production?
-5. **Độ chi tiết:** aggregate theo phút, trace sample hay full per-query details?
-6. **Ngân sách:** CPU, memory, log MB/s, collector capacity, retention?
-7. **Thời hạn bật:** mặc định thường trực hay chỉ trong một cửa sổ điều tra?
-8. **Điều kiện kết luận/tắt:** số liệu nào đủ chứng minh hoặc bác bỏ giả thuyết?
+1. **Symptom:** which endpoint is slow, when, and how often?
+2. **Hypothesis:** N+1, query plan, locks, cache misses, pool contention, GC, or downstream I/O?
+3. **Required signals:** metrics, traces, SQL logs, DB execution plans, or profiler?
+4. **Scope:** test environment, one instance, one endpoint, one tenant, or full production?
+5. **Granularity:** per-minute aggregates, sampled traces, or full per-query detail?
+6. **Budget:** CPU, memory, log MB/s, collector capacity, retention?
+7. **Duration:** permanent baseline or time-boxed diagnostic window?
+8. **Exit criteria:** what numbers confirm or refute the hypothesis?
 
-Ví dụ một phiếu điều tra:
+Example investigation brief:
 
 ```text
-Vấn đề:
-  GET /api/orders có p95 ~650ms, trước đây ~120ms.
+Problem:
+  GET /api/orders p95 is ~650ms, previously ~120ms.
 
-Giả thuyết:
-  Áp DTO mới nhưng còn lazy fetch customer theo từng order.
+Hypothesis:
+  New DTO still lazily fetches customer per order.
 
-Muốn đo:
-  - Số JDBC statements cho một request điển hình.
-  - Các SQL statement shapes.
-  - Latency HTTP/DB.
+To measure:
+  - JDBC statement count for a typical request.
+  - SQL statement shapes.
+  - HTTP/DB latency.
   - Hibernate entity/collection fetch metrics.
 
-Phạm vi:
-  Staging có dữ liệu đại diện;
-  nếu cần production thì chỉ một instance, 10 phút.
+Scope:
+  Staging with representative data;
+  if production is needed, single instance for 10 minutes only.
 
-Ranh giới riêng tư:
-  Không log bind values và raw response bodies.
+Privacy boundary:
+  No bind values or raw response bodies logged.
 
-Điều kiện kết luận:
-  Query count tăng tuyến tính theo số Order
-  => xác nhận N+1, sửa fetch plan/projection.
+Exit condition:
+  Query count grows linearly with Order count
+  => N+1 confirmed, fix fetch plan/projection.
 ```
 
-Mẫu này hạn chế việc để DEBUG chạy nhiều tuần chỉ vì quên tắt.
+This template prevents DEBUG from staying on for weeks simply because everyone forgot to turn it off.
 
-## 3. Nguyên tắc: đo điều có thể ra quyết định
+## 3. Principle: Measure What Drives Decisions
 
-Một metric chỉ có ích nếu hành động theo nó được định nghĩa rõ.
+A metric is useful only when the action it triggers is clear.
 
-Ví dụ:
+Example:
 
-| Tín hiệu | Nếu bất thường, sẽ làm gì? |
+| Signal | If abnormal, what action follows? |
 | --- | --- |
-| HTTP latency p95 tăng | Tách DB wait, execution và application time |
-| JDBC statements/request tăng theo số row | Kiểm tra N+1, lazy association và query loop |
-| Query cache hit ratio thấp | Xem parameter cardinality/invalidation, cân nhắc bỏ cache |
-| L2 cache misses cao | Xem cacheability, capacity, eviction và query shape |
-| Pool pending/wait tăng | Kiểm tra connection hold time, leak, concurrency, DB capacity |
-| DB lock wait tăng | Xem transaction boundaries và conflicting writes |
-| Session count/transaction duration tăng | Xem lifecycle, OSIV, long transactions, batch jobs |
-| Log bytes/second tăng | Giảm logging detail/sampling, loại dữ liệu nhạy cảm |
-| Trace spans/request tăng mạnh | Xem per-statement instrumentation và sampling budget |
+| HTTP p95 latency rises | Separate DB wait, execution, and application time |
+| JDBC statements/request grows with rows | Check N+1, lazy associations, and query loops |
+| Query cache hit ratio drops | Inspect parameter cardinality/invalidation; consider removing cache |
+| High L2 cache misses | Review cacheability, capacity, eviction, and query shapes |
+| Pool pending/waits rise | Check connection hold times, leaks, concurrency, DB capacity |
+| DB lock waits rise | Inspect transaction boundaries and conflicting writes |
+| Session count / tx duration rises | Inspect lifecycles, OSIV, long transactions, batch jobs |
+| Log bytes/second spikes | Reduce detail/sampling; strip sensitive data |
+| Trace spans/request surges | Check per-statement instrumentation and sampling budget |
 
-Không có metric nào tự động chứng minh root cause. Ví dụ “prepare statement count tăng” là dấu hiệu cần điều tra, không trực tiếp chứng minh N+1 nếu request có nhiều nghiệp vụ hợp lệ.
+No single metric proves root cause automatically. For instance, "prepared statement count rose" signals investigation—not automatic N+1 if the request genuinely performs additional business steps.
 
-## 4. Bốn phạm vi đo cần phân biệt
+## 4. Four Measurement Scopes to Distinguish
 
-**Phạm vi đo** quan trọng ngang với giá trị đo.
+**Measurement scope** matters just as much as the measured value.
 
-| Phạm vi | Ví dụ | Rủi ro đọc sai |
+| Scope | Example | Misreading risk |
 | --- | --- | --- |
-| Toàn application/node | `SessionFactory Statistics` | Nhiều requests đồng thời cộng dồn |
-| Một Session/transaction | Session metrics/event listeners | Một request có thể mở nhiều Sessions |
-| Một request/trace | HTTP span và JDBC child spans | Thiếu async/background work hoặc sampling |
-| Một DB statement/query plan | Slow query và `EXPLAIN` | Chỉ thấy SQL, không biết ORM call site |
+| Entire application/node | `SessionFactory Statistics` | Concurrent requests accumulate together |
+| Single Session/transaction | Session metrics/event listeners | One request may open multiple Sessions |
+| Single request/trace | HTTP span and JDBC child spans | Misses async/background work or suffers sampling gaps |
+| Single DB statement/plan | Slow queries and `EXPLAIN` | Shows SQL only, hiding the ORM call site |
 
-Ví dụ `Statistics.getPrepareStatementCount()` thường là counter tổng hợp của `SessionFactory`. Lấy giá trị đầu và cuối một HTTP request trên production đang có 1.000 requests đồng thời **không cho phép kết luận** toàn bộ độ tăng thuộc request ấy.
+For example, `Statistics.getPrepareStatementCount()` is normally a `SessionFactory`-wide aggregate counter. Capturing before/after across one HTTP request in production serving 1,000 concurrent requests **cannot attribute the delta** solely to that request.
 
-Tương tự, một HTTP request có thể gọi hai transactions, và một transaction có thể chạy nhiều Hibernate Sessions. Không đồng nhất các ranh giới mà không biết integration framework.
+Similarly, one HTTP request can execute two transactions, and one transaction can span multiple Hibernate Sessions. Never equate boundaries without verifying your framework integration.
 
 ---
 
-## 5. Đường đi của một thao tác Hibernate
+## 5. Path of a Hibernate Operation
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart LR
@@ -151,31 +151,31 @@ flowchart LR
     B --> G["Response / event"]
 ```
 
-Một request chậm có thể chậm tại:
+A slow request can stall at:
 
-- Application logic trước khi mở Session.
-- Query construction/ORM materialization.
-- Connection checkout từ pool.
-- Chờ row/table lock.
+- Application logic before opening a Session.
+- Query construction / ORM materialization.
+- Connection checkout from the pool.
+- Row/table lock waits.
 - Database execution.
 - JDBC result transfer.
-- Hydrating hàng nghìn entities/collections.
-- Dirty checking/flush.
-- Serialization/lazy loading sau service method.
-- Remote API chạy khi transaction còn mở.
-- Waiting/GC bên ngoài DB.
+- Hydrating thousands of entities/collections.
+- Dirty checking / flush.
+- Serialization / lazy loading after the service method.
+- Remote APIs invoked while a transaction stays open.
+- Waiting/GC outside the DB.
 
-**Chỉ xem SQL text không cho biết tất cả những thời gian này.** Cần chọn điểm đo đúng đường đi của request.
+**Inspecting SQL text alone misses most of these times.** Place measurements at the right points along the path.
 
-## 6. Hibernate SQL logger: thấy SQL Hibernate sinh
+## 6. Hibernate SQL Logger: Seeing Hibernate-Generated SQL
 
-Trong Hibernate 6.x, logger phổ biến:
+In Hibernate 6.x, the standard logger is:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Một truy vấn entity:
+An entity query:
 
 ```java
 List<Order> orders = em.createQuery(
@@ -186,7 +186,7 @@ List<Order> orders = em.createQuery(
 .getResultList();
 ```
 
-có thể tạo SQL dạng:
+may emit SQL like:
 
 ```sql
 select
@@ -197,161 +197,161 @@ from orders o
 where o.status=?
 ```
 
-**SQL log cho biết dạng câu SQL**, không nhất thiết cho biết giá trị tham số hoặc thời gian database chạy.
+**SQL logs show statement shape**, not necessarily parameter values or database execution duration.
 
-### Khi nào bật?
+### When to Enable?
 
-- Muốn kiểm tra số câu SELECT/UPDATE/INSERT.
-- Muốn biết JOIN có xuất hiện không.
-- Muốn thấy một association lazy gây truy vấn riêng hay không.
-- Muốn xác minh Hibernate dùng OFFSET/LIMIT, batching hoặc EXISTS như mong đợi.
-- Muốn kiểm tra thứ tự SQL khi flush.
-- Muốn đối chiếu HQL/Criteria với SQL thực tế.
+- Checking SELECT/UPDATE/INSERT counts.
+- Checking whether JOINs appear.
+- Seeing if a lazy association emits separate queries.
+- Verifying Hibernate uses `OFFSET`/`LIMIT`, batching, or `EXISTS` as expected.
+- Checking SQL execution order at flush.
+- Cross-checking HQL/Criteria against generated SQL.
 
-### Khi nào không cần bật liên tục?
+### When Continuous Logging Is Unnecessary?
 
-- Production có throughput cao.
-- DB monitoring đã cung cấp query digest và timings đủ cho vấn đề đang xét.
-- Log ingestion/retention có giới hạn ngân sách.
-- Có nguy cơ log chứa dữ liệu nhạy cảm, SQL comments tự do hoặc literal do developer tạo.
+- High-throughput production workloads.
+- DB monitoring already provides sufficient query digests and timings for the problem.
+- Log ingestion/retention budgets are tight.
+- Risk of logs capturing sensitive data, free-form SQL comments, or developer-built literals.
 
-SQL DEBUG là công cụ chẩn đoán, **không phải một log bắt buộc phải bật 24/7**.
+SQL `DEBUG` is a diagnostic tool, **not a mandatory 24/7 log**.
 
-## 7. Không dùng `hibernate.show_sql` làm cách log chính trong production
+## 7. Do Not Use `hibernate.show_sql` as Primary Production Logging
 
-Một số ví dụ dùng:
+Some examples use:
 
 ```properties
 spring.jpa.show-sql=true
 ```
 
-hoặc:
+or:
 
 ```properties
 spring.jpa.properties.hibernate.show_sql=true
 ```
 
-Hibernate `show_sql` thường ghi SQL ra standard output, bỏ qua một phần cấu hình logging thông thường.
+Hibernate `show_sql` normally prints SQL to standard output, bypassing standard logging configuration.
 
-Các điểm bất lợi:
+Drawbacks:
 
-- Khó kiểm soát level theo logger/package.
-- Không có đầy đủ khả năng routing/filtering/structured metadata của logging framework.
-- Ghi quá nhiều có thể ảnh hưởng I/O và chi phí ship log.
-- Có thể làm lẫn SQL với application logs.
-- Không tự cung cấp elapsed time hoặc bind parameters đáng tin.
+- Hard to control levels per logger/package.
+- Lacks logging framework routing, filtering, and structured metadata.
+- Heavy output affects I/O and log shipping costs.
+- Interleaves raw SQL with application logs.
+- Provides no reliable elapsed time or bind parameters.
 
-Ưu tiên logger `org.hibernate.SQL` qua SLF4J/logging framework trong các ca cần SQL logs.
+Prefer `org.hibernate.SQL` via SLF4J/logging frameworks whenever SQL logging is needed.
 
-### `format_sql` không phải metric
+### `format_sql` Is Not a Metric
 
 ```properties
 spring.jpa.properties.hibernate.format_sql=true
 ```
 
-giúp SQL nhiều dòng dễ đọc, nhưng không đo hiệu năng. Nó có thể làm tăng số bytes/lines khi log được bật.
+pretty-prints multi-line SQL for readability without measuring performance. It also multiplies log bytes/lines when logging is enabled.
 
-## 8. Log bind parameters: dùng cực kỳ thận trọng
+## 8. Bind Parameter Logging: Use Extreme Caution
 
-Hibernate 6 có logger bind phổ biến:
+Hibernate 6 uses the common bind logger:
 
 ```properties
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Hibernate 5.x từng dùng những logger như:
+Hibernate 5.x used loggers like:
 
 ```properties
 logging.level.org.hibernate.type.descriptor.sql.BasicBinder=TRACE
 ```
 
-Hai cách trên **không nên bật đồng thời một cách máy móc**. Cần xác minh version và logger categories hiện tại.
+Do not enable both mechanically at the same time. Verify your actual Hibernate version and logger categories.
 
-Bind logs có thể tiết lộ:
+Bind logs can expose:
 
-- Email, tên, địa chỉ, số điện thoại.
-- Tenant identifier hoặc internal customer ID.
-- Mã OTP, password hashes và authentication data nếu từng được bind.
-- Personal health/financial information.
-- Search text nhạy cảm.
-- Token hoặc client-supplied payloads.
-- Dữ liệu quy trình thanh toán/đơn hàng.
+- Emails, names, addresses, phone numbers.
+- Tenant identifiers or internal customer IDs.
+- OTP codes, password hashes, and authentication data if bound.
+- Personal health/financial details.
+- Sensitive search queries.
+- Tokens or client-supplied payloads.
+- Payment/order workflow contents.
 
-**Không bật JDBC bind TRACE trên production diện rộng** chỉ vì muốn “xem thử truy vấn”. Tài khoản log-reader có thể đông hơn người được quyền xem các bảng dữ liệu gốc, và log retention có thể dài hơn DB retention.
+**Never enable JDBC bind TRACE broadly in production** just to "inspect queries." Log readers often outnumber database table readers, and log retention can outlive DB retention.
 
-### Quy trình an toàn hơn
+### Safer Workflow
 
-1. Tạo fixture dữ liệu giả trên local/staging.
-2. Bật bind TRACE trong cửa sổ đo ngắn.
-3. Kiểm tra một query cụ thể với parameters kiểm soát được.
-4. Tắt ngay khi đủ bằng chứng.
-5. Không copy nguyên log có PII vào ticket công khai.
-6. Nếu phải dùng production, chỉ qua quy trình truy cập được phê duyệt, sampling/redaction đúng thiết kế.
+1. Build fake data fixtures locally or in staging.
+2. Enable bind TRACE for a short window.
+3. Inspect a single query with controlled parameters.
+4. Disable immediately once evidence is collected.
+5. Never paste raw logs containing PII into public tickets.
+6. If production capture is truly unavoidable, use an approved access workflow with proper sampling and redaction.
 
-Với lỗi SQL parameter type, có thể dùng targeted integration test và JDBC metadata thay vì trace toàn bộ values.
+For SQL parameter type errors, use targeted integration tests and JDBC metadata rather than tracing all values.
 
-## 9. `org.hibernate.orm.jdbc.extract` cũng có rủi ro dữ liệu
+## 9. `org.hibernate.orm.jdbc.extract` Also Carries Data Risk
 
-Một số Hibernate 6.x versions có logging categories liên quan JDBC extracted values:
+Some Hibernate 6.x versions include logging categories for JDBC extracted values:
 
 ```properties
 logging.level.org.hibernate.orm.jdbc.extract=TRACE
 ```
 
-Đây không phải cách đo latency chung. Nó có thể ghi thông tin dữ liệu Hibernate đọc từ ResultSet, thậm chí rộng hơn nhu cầu điều tra bind values.
+This is not a general latency tool. It logs data Hibernate reads back from `ResultSet`s, potentially exposing even more data than bind values.
 
-Nếu đang tìm N+1 hoặc query plan, **thường không cần extracted-value logs**. Hãy đo query shapes và counts trước.
+When investigating N+1 or query plans, **extracted-value logs are usually unnecessary**. Measure query shapes and counts first.
 
-## 10. Bật slow-query logging có ngưỡng
+## 10. Threshold-Based Slow-Query Logging
 
-Hibernate có setting cho ngưỡng statement chậm, ví dụ trên những Hibernate 6.x versions hỗ trợ:
+Hibernate supports a slow-statement threshold setting in supporting Hibernate 6.x releases:
 
 ```properties
 spring.jpa.properties.hibernate.log_slow_query=250
 ```
 
-Giá trị minh họa là **250 milliseconds**. Đặt một ngưỡng có ý nghĩa dựa trên SLO và latency distribution, không dùng 250ms như mặc định cho mọi dịch vụ.
+The illustrative value is **250 milliseconds**. Pick a meaningful threshold grounded in SLOs and latency distributions rather than treating 250ms as universal.
 
-Tùy version/logger configuration, Hibernate phát slow SQL logs qua category như `org.hibernate.SQL_SLOW`.
+Depending on version and logger config, Hibernate logs slow SQL under categories such as `org.hibernate.SQL_SLOW`:
 
 ```properties
 logging.level.org.hibernate.SQL_SLOW=INFO
 ```
 
-### Slow query logging có ích khi nào?
+### When Slow-Query Logging Helps
 
-- Production chỉ có một số SQL chậm.
-- Muốn tập trung log vào outliers thay vì mọi SQL.
-- Muốn xác định query shape và điều tra execution plan.
-- Muốn tương quan thời gian chạy SQL với thời điểm p95 tăng.
+- Production suffers from occasional slow SQL statements.
+- You want logs focused on outliers instead of every statement.
+- You need SQL shapes to inspect execution plans.
+- You want to correlate slow SQL spikes with p95 increases.
 
-### Nó không đo đủ những gì?
+### What It Misses
 
-Slow SQL threshold không tự bao gồm toàn bộ:
+Slow SQL thresholds do not automatically capture:
 
-- Chờ connection checkout.
-- Thời gian Java materialization.
-- Tạo DTO và JSON serialization.
-- Thời gian business service gọi remote API.
-- Transaction lock wait ngoài statement được log nếu không phản ánh trong timing của query.
-- N+1 có 100 query mỗi query chỉ vài ms nhưng tổng rất chậm.
-- CPU/GC trong JVM.
+- Waiting on pool connection checkout.
+- Java materialization time.
+- DTO construction and JSON serialization.
+- Remote API calls inside business services.
+- Transaction lock waits outside the logged statement if excluded from query timing.
+- N+1 where 100 queries take a few ms each yet sum to slow requests.
+- JVM CPU/GC pauses.
 
-**Một request 800ms có thể không có câu SQL riêng lẻ nào vượt 250ms.** Nguyên nhân có thể là nhiều câu SQL nhỏ hoặc pool wait.
+**An 800ms request might have zero single SQL statements exceeding 250ms.** The culprit may be numerous tiny queries or pool wait.
 
-### Để điều tra chính xác
+### For Accurate Diagnosis
 
-Xem thêm slow query log ở DB server, `pg_stat_statements` (PostgreSQL) hoặc nguồn query digest tương đương, DB wait events và query plans. Các cách này có coverage khác với log Hibernate.
+Cross-check DB server slow-query logs, `pg_stat_statements` (PostgreSQL) or equivalent query digests, DB wait events, and query plans. They provide different coverage from Hibernate logs.
 
-## 11. SQL comments để nhận biết nguồn gốc query
+## 11. SQL Comments to Identify Query Origins
 
-Hibernate có thể gắn SQL comments khi bật:
+Hibernate attaches SQL comments when enabled:
 
 ```properties
 spring.jpa.properties.hibernate.use_sql_comments=true
 ```
 
-Hibernate query API còn có:
+Hibernate's query API also offers:
 
 ```java
 session.createQuery(
@@ -363,20 +363,20 @@ session.createQuery(
     .getResultList();
 ```
 
-Comment **do developer kiểm soát** có thể giúp đối chiếu SQL shape với use case.
+**Developer-controlled** comments help match SQL shapes to use cases.
 
-Những điều cần tránh:
+Things to avoid:
 
-- Không đưa raw user input, token, email hoặc secret vào SQL comment.
-- Không dùng comment chứa request ID thay đổi ở mỗi request nếu database/query plan analysis bị phân mảnh bởi SQL text.
-- Không lạm dụng comment khiến SQL logs quá lớn.
-- Query plan/cache behavior liên quan comment có thể khác theo driver/DBMS.
+- Never put raw user input, tokens, emails, or secrets in SQL comments.
+- Avoid per-request unique request IDs in comments if they fragment DB query digests/plan analysis.
+- Do not bloat SQL logs with huge comments.
+- Note that comment handling in query plans/caches varies by driver/DBMS.
 
-Nhãn ổn định như `orders.list-paid` thường hữu ích hơn một chuỗi dữ liệu tùy ý.
+Stable tags like `orders.list-paid` are far more helpful than arbitrary dynamic strings.
 
-## 12. `StatementInspector`: quan sát SQL ở một điểm chặn
+## 12. `StatementInspector`: Observing SQL at an Interception Point
 
-Hibernate có SPI:
+Hibernate provides the SPI:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -386,36 +386,36 @@ public final class QueryShapeInspector
 
     @Override
     public String inspect(String sql) {
-        // Có thể ghi nhận dạng query/correlation an toàn.
-        // Trả null: không thay đổi SQL.
+        // Can record query shape/safe correlation.
+        // Returning null leaves SQL unchanged.
         return null;
     }
 }
 ```
 
-Cấu hình Hibernate bằng instance/class phù hợp:
+Configure Hibernate via the appropriate class/instance:
 
 ```properties
 spring.jpa.properties.hibernate.session_factory.statement_inspector=com.example.QueryShapeInspector
 ```
 
-Một `StatementInspector` có thể được gọi khi Hibernate chuẩn bị SQL, và có thể trả chuỗi SQL đã sửa nếu có nhu cầu thật sự.
+A `StatementInspector` runs as Hibernate prepares SQL and can return modified SQL if genuinely needed.
 
-### Giới hạn quan trọng
+### Important Limitations
 
-- **Không tự đo database execution duration.**
-- Không biết tất cả JDBC bind values.
-- Không chạy cho raw SQL bên ngoài Hibernate Session, ví dụ `JdbcTemplate` độc lập.
-- Nếu inspect method thực hiện regex nặng, JSON serialization hoặc network call, chi phí đó sẽ tác động lên từng statement.
-- Không dùng để “tự sửa SQL bằng cách nối tenant WHERE” một cách không bảo đảm parser; đó không phải giải pháp bảo mật tổng quát.
+- **Does not measure database execution duration directly.**
+- Does not see all JDBC bind values.
+- Does not run for raw SQL outside Hibernate Sessions (e.g., standalone `JdbcTemplate`).
+- Heavy regexes, JSON serialization, or network calls inside `inspect` slow down every statement.
+- Never use it to "inject tenant WHERE clauses via string manipulation" without a full parser—it is not a general security solution.
 
-Nếu chỉ muốn đếm SQL theo request, có thể dùng targeted test instrumentation hoặc JDBC proxy/tracing thay vì đặt logic đắt vào inspector cho toàn application.
+To count SQL per request, prefer targeted test instrumentation or JDBC proxies/tracing instead of embedding heavy logic in a global inspector.
 
 ---
 
-## 13. Hibernate Statistics: bộ đếm và số liệu ORM
+## 13. Hibernate Statistics: ORM Counters and Metrics
 
-Hibernate có API:
+Hibernate provides the API:
 
 ```java
 import org.hibernate.SessionFactory;
@@ -427,15 +427,15 @@ SessionFactory sessionFactory =
 Statistics stats = sessionFactory.getStatistics();
 ```
 
-Bật thu thập:
+Enable collection:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-**Hãy coi đây là chế độ đo có chi phí.** Nó thêm counters, tracking và một số structures trong runtime Hibernate. Không tự động bật trên mọi production instance nếu chưa đánh giá overhead và mục tiêu.
+**Treat this as a mode with runtime cost.** It adds counters, tracking, and internal structures to Hibernate. Never leave it enabled on all production nodes without measuring overhead and purpose.
 
-### Một số số liệu phổ biến
+### Common Metrics
 
 ```java
 long prepared = stats.getPrepareStatementCount();
@@ -458,25 +458,25 @@ long queryCacheMisses =
 long queries = stats.getQueryExecutionCount();
 ```
 
-Tên API minh họa cho Hibernate ORM hiện đại; cần so sánh Javadocs của version dùng thực tế.
+API names illustrate modern Hibernate ORM; verify against Javadocs for your exact version.
 
-### Diễn giải đúng
+### Accurate Interpretation
 
-| Counter | Gợi ý | Điều không thể suy ra trực tiếp |
+| Counter | Indicates | Cannot be directly inferred |
 | --- | --- | --- |
-| Prepared statements | Khối lượng JDBC statements do Hibernate chuẩn bị | Số SQL do hệ thống khác/JdbcTemplate phát |
-| Entity load | Entity state được load | Mọi entity fetch là N+1 |
-| Entity fetch | Load/fetch ngoài primary entity load theo định nghĩa Hibernate | Mọi fetch đều chậm |
-| Collection fetch | Collection retrieval | Số câu SQL chính xác cho từng API |
-| L2 hit/miss | Mức sử dụng domain-data cache | Tốc độ request luôn tăng |
-| Query cache hit/miss | Reuse cached query results | Cache hit đồng nghĩa không có SQL khác |
-| Query execution count | Số query executions được thống kê | Tổng mọi JDBC statements trong app |
+| Prepared statements | JDBC statements prepared by Hibernate | SQL from external tools/`JdbcTemplate` |
+| Entity load | Entity state loaded | Every entity fetch is N+1 |
+| Entity fetch | Loads/fetches outside primary load per Hibernate rules | Every fetch is slow |
+| Collection fetch | Collection retrieval | Exact SQL count per API |
+| L2 hit/miss | Domain-data cache usage | Request speed always improved |
+| Query cache hit/miss | Reuse of cached query results | Cache hit means zero SQL ran |
+| Query execution count | Tracked query executions | Total of all JDBC statements in the app |
 
-Một câu `SELECT` có thể trả 1.000 rows, nhưng statistic “entity load” và “SQL prepare” mô tả **những hoạt động khác nhau**.
+A `SELECT` can return 1,000 rows, while "entity load" and "SQL prepare" measure **distinct operations**.
 
-## 14. `Statistics` thường là số liệu toàn SessionFactory
+## 14. `Statistics` Is Normally `SessionFactory`-Wide
 
-Ví dụ sai trong production đông request:
+Wrong pattern in busy production:
 
 ```java
 long before =
@@ -494,24 +494,24 @@ System.out.println(
 );
 ```
 
-Trong thời gian `service.doSomeWork()` chạy, những threads khác cũng đang dùng cùng SessionFactory và tăng counter. Độ chênh **không chỉ** thuộc request hiện tại.
+While `service.doSomeWork()` executes, concurrent threads share the same `SessionFactory` and increment counters. The delta **does not belong solely** to this request.
 
-Cách trên có thể hữu ích **trong test được cô lập và chạy tuần tự**, khi chắc chắn không có request/job đồng thời.
+This approach works **only in isolated, sequential tests** where no concurrent requests or background jobs run.
 
-### Cách đo theo request
+### Measuring Per Request
 
-Có thể chọn:
+Choose from:
 
-- Tracing instrumented JDBC spans gắn vào trace context.
-- DataSource proxy có request-scoped counters.
-- Tùy biến Session event listener chỉ đếm statements trong Session, rồi ánh xạ đúng Session/transaction sang request.
-- Test integration một request/transaction tại một thời điểm và clear Statistics trước test.
+- Trace-linked JDBC spans via distributed tracing.
+- A `DataSource` proxy with request-scoped counters.
+- Custom Session event listeners counting statements per Session, mapped accurately to the request.
+- Isolated integration tests running one request/transaction at a time after clearing Statistics.
 
-Không dán nhãn `SessionFactory` global counter thành metric “SQL per request” trong production.
+Never label a global `SessionFactory` counter as "SQL per request" in production.
 
-## 15. Đọc chỉ số truy vấn theo query key
+## 15. Reading Per-Query Metrics by Query Key
 
-Hibernate `Statistics` có thể cung cấp thống kê từng query, tùy query type và version:
+Hibernate `Statistics` exposes per-query metrics depending on query type and version:
 
 ```java
 import org.hibernate.stat.QueryStatistics;
@@ -527,57 +527,57 @@ long totalRows = qs.getExecutionRowCount();
 long maxTime = qs.getExecutionMaxTime();
 ```
 
-Cách query key được biểu diễn có thể khác nhau theo HQL/JPQL/native queries, Hibernate version và cách Hibernate chuẩn hóa query. Đừng mặc định mọi SQL được thống kê dưới đúng chuỗi HQL bạn tự viết.
+Query key formatting varies across HQL/JPQL/native queries, Hibernate versions, and normalization rules. Never assume every SQL statement is keyed under the exact HQL string you typed.
 
-### Rủi ro cardinality của query statistics
+### Cardinality Risk of Query Statistics
 
-Nếu ứng dụng xây động hàng nghìn query strings khác nhau, theo dõi từng query có thể chiếm memory và tạo nhiều metric series khi export. Một query cho mỗi bộ filter/order không được chuẩn hóa có thể trở thành nhiều keys.
+If the app dynamically builds thousands of distinct query strings, tracking per-query stats consumes memory and explodes metric series when exported. One query per unnormalized filter/sort combination spawns numerous keys.
 
-Hibernate có giới hạn/khoảng cấu hình cho số query statistics được giữ ở nhiều phiên bản. Khi cần per-query metrics trên production, hãy kiểm tra cơ chế limit/eviction và dùng **query fingerprints ổn định**, không tự thêm parameter values vào metric tags.
+Many Hibernate releases bound or evict retained query statistics. When exporting per-query metrics in production, verify limits/eviction and use **stable query fingerprints**, never attaching parameter values as metric tags.
 
-## 16. Không reset toàn bộ `Statistics` để đo request production
+## 16. Never Reset Global `Statistics` to Measure Production Requests
 
-API có:
+The API has:
 
 ```java
 stats.clear();
 ```
 
-Trong một integration test cô lập, clear trước một kịch bản giúp assertion dễ hơn.
+In an isolated integration test, clearing before a scenario simplifies assertions.
 
-Nhưng trong production đa luồng, reset Statistics toàn SessionFactory sẽ:
+In multi-threaded production, clearing `SessionFactory` statistics:
 
-- Xóa counter context của các requests khác.
-- Làm dashboard delta/rate gián đoạn.
-- Gây nhầm về xu hướng và alert.
-- Không tạo được một “request-local counter” chính xác.
+- Wipes counter context for all concurrent requests.
+- Breaks dashboard deltas and rates.
+- Distorts trends and alerts.
+- Still fails to produce a true "request-local counter."
 
-**Không gọi `clear()` trong controller/service production**. Nếu cần cửa sổ đo, lấy time-series delta từ monitoring system hoặc dùng request-scoped instrumentation.
+**Never call `clear()` in production controllers/services.** For time windows, compute time-series deltas in your monitoring backend or use request-scoped instrumentation.
 
-## 17. Statistics có thể bật/tắt theo cơ chế phiên bản
+## 17. Toggling Statistics Dynamically by Version
 
-Một số Hibernate versions cung cấp khả năng điều khiển thu thập statistics qua API `Statistics`/SessionFactory lúc runtime, ví dụ method:
+Some Hibernate releases let you control statistics via `Statistics`/`SessionFactory` at runtime, e.g.:
 
 ```java
 stats.setStatisticsEnabled(true);
 ```
 
-Cần đối chiếu version, integration framework và chính sách vận hành. Đừng expose một HTTP endpoint công khai bật global diagnostics.
+Check version support, framework integration, and operational policies. Never expose a public HTTP endpoint toggling global diagnostics.
 
-Nếu bật động trong production:
+If toggled dynamically in production:
 
-- Chỉ privileged operator được phép.
-- Ghi audit sự kiện bật/tắt.
-- Có thời hạn và auto-disable ở hệ thống quản trị/cấu hình.
-- Theo dõi overhead trong thời gian bật.
-- Không reset counters bừa bãi.
-- Có rollback nhanh nếu throughput/latency xấu đi.
+- Restrict to privileged operators.
+- Audit every enable/disable event.
+- Enforce time limits and auto-disable in config/ops tooling.
+- Monitor overhead while active.
+- Avoid resetting counters indiscriminately.
+- Keep a fast rollback if throughput/latency degrades.
 
-Bật/tắt statistics **không tự bật SQL bind TRACE**, và ngược lại. Các lớp đo là độc lập.
+Enabling statistics **does not enable SQL bind TRACE**, and vice versa. Measurement layers are independent.
 
-## 18. Session Metrics và per-session logging
+## 18. Session Metrics and Per-Session Logging
 
-Hibernate có cơ chế session event listeners và thống kê/logging theo Session. Ở những versions phù hợp, người dùng có thể thấy log:
+Hibernate supports session event listeners and per-Session statistics logging. In supporting versions, logs may show:
 
 ```text
 Session Metrics {
@@ -589,37 +589,37 @@ Session Metrics {
 }
 ```
 
-Ví dụ text chỉ minh họa loại số liệu, không phải output được bảo đảm ở mọi version.
+This sample illustrates metric types, not guaranteed formatting across versions.
 
-Có setting liên quan như:
+Related settings include:
 
 ```properties
 spring.jpa.properties.hibernate.session.events.log=true
 ```
 
-Trong một số versions, việc phát session metrics còn phụ thuộc `generate_statistics`, listener registration và logger configuration. Kiểm tra actual output trong môi trường mục tiêu.
+In some versions, emitting session metrics also depends on `generate_statistics`, listener registration, and logger config. Verify actual output in your target environment.
 
-### Ưu điểm
+### Advantages
 
-- Nhìn được thời gian JDBC acquire/prepare/execute/batch ở cấp Session.
-- Có ích khi test một transaction.
-- Có thể giải thích chi phí flush bất thường.
+- Reveals JDBC acquire/prepare/execute/batch timings per Session.
+- Helpful when testing a single transaction.
+- Explains abnormal flush costs.
 
-### Giới hạn
+### Limitations
 
-- Session không bằng request trong mọi ứng dụng.
-- Nhiều Sessions cùng request cần correlation.
-- Số liệu “JDBC execute nanoseconds” không bằng end-to-end DB/network/request latency.
-- Logging một record cho **mỗi Session** có thể rất nhiều ở ứng dụng throughput cao.
-- Một Session dài có thể gộp nhiều business operations.
+- One Session does not always equal one request.
+- Multiple Sessions per request require correlation.
+- "JDBC execute nanoseconds" does not equal end-to-end DB/network/request latency.
+- Logging one record **per Session** floods high-throughput systems.
+- A long-lived Session can span multiple business operations.
 
-Không bật session metrics logs diện rộng liên tục nếu chưa đo chi phí log/volume.
+Do not enable session-metrics logging continuously across production without measuring log volume.
 
-## 19. Thực hành: so sánh SQL count trong integration test
+## 19. Practice: Comparing SQL Counts in Integration Tests
 
-Ví dụ một repository cần trả 20 Orders kèm Customer name.
+Suppose a repository returns 20 Orders with Customer names.
 
-Kịch bản đo có thể viết:
+Measurement test:
 
 ```java
 @Test
@@ -631,7 +631,7 @@ void orderListAvoidsNPlusOne() {
 
     stats.clear();
 
-    // Fixture đã được tạo trước; test chạy cô lập.
+    // Fixture created beforehand; test runs isolated.
     List<OrderListDto> result =
         orderService.listWithCustomerNames(20);
 
@@ -641,27 +641,27 @@ void orderListAvoidsNPlusOne() {
 
     assertTrue(
         statements <= 3,
-        "SQL count bất thường: " + statements
+        "Abnormal SQL count: " + statements
     );
 }
 ```
 
-Đây là ví dụ định hướng: số statements kỳ vọng phải dựa trên mapping/query/test fixture thực, có thể có count query, sequence, flush hoặc transaction initialization.
+This is a directional example: expected statement counts depend on actual mappings, queries, fixtures, counts, sequences, flushes, or transaction setup.
 
-**Điều kiện để assertion có ý nghĩa:**
+**Requirements for valid assertions:**
 
-- Test chạy cô lập, không song song dùng cùng SessionFactory.
-- Dữ liệu fixture tạo trước `stats.clear()`.
-- L1 cache được loại khỏi ảnh hưởng bằng Session/transaction thích hợp.
-- Môi trường database gần với production về mapping/dialect.
-- Không có job khác làm tăng global counter.
-- Cùng số rows/associations giữa các lần test.
+- Test runs isolated, never concurrently against the same `SessionFactory`.
+- Fixtures seeded before `stats.clear()`.
+- L1 cache effects removed via fresh Session/transaction boundaries.
+- Database matches production closely in mappings/dialect.
+- No background jobs increment global counters.
+- Identical row/association counts across runs.
 
-Một assertion cứng “mọi endpoint chỉ được 1 SQL” có thể sai; mục tiêu là bảo vệ query count khỏi tăng không mong muốn.
+A rigid rule like "every endpoint max 1 SQL" can be wrong; the goal is preventing unintended query-count regressions.
 
-## 20. Đo N+1: quan sát số SQL theo kích thước kết quả
+## 20. Measuring N+1: Observing SQL Count vs Result Size
 
-Giả sử:
+Suppose:
 
 ```java
 List<Order> orders =
@@ -679,31 +679,31 @@ for (Order order : orders) {
 }
 ```
 
-Nếu association lazy chưa được tải và mỗi Order có Customer khác nhau, ứng dụng có thể chạy:
+If the lazy association is unloaded and every Order has a distinct Customer, the app may run:
 
 ```text
-1 SELECT lấy 50 Orders
-+ 50 SELECT lấy Customers
+1 SELECT fetching 50 Orders
++ 50 SELECTs fetching Customers
 = 51 SQL statements
 ```
 
-Đây là ví dụ **có thể**, không phải số bắt buộc: L1/L2 cache, batch fetching, trùng Customer IDs hoặc fetch plan có thể làm số SQL khác.
+This is a **possible** count, not mandatory: L1/L2 caches, batch fetching, duplicate Customer IDs, or fetch plans alter exact SQL counts.
 
-### Cách chẩn đoán thực tế
+### Practical Diagnosis
 
-1. Tạo fixtures 5, 20, 50 rows với associations khác nhau.
-2. Mở transaction/Session mới cho mỗi ca để hạn chế L1 cache.
-3. Đo SQL count hoặc JDBC spans theo từng ca.
-4. Quan sát quan hệ giữa **rows trả về** và **statements**.
-5. Xem query shapes để biết secondary SELECT đến từ association nào.
-6. Thử projection/`JOIN FETCH` to-one hoặc `@BatchSize`/EntityGraph khi phù hợp.
-7. Đo lại SQL count, latency và transferred rows.
+1. Seed fixtures of 5, 20, and 50 rows with distinct associations.
+2. Open a new transaction/Session per run to neutralize L1 cache.
+3. Measure SQL count or JDBC spans for each size.
+4. Observe how **returned rows** relate to **statements**.
+5. Inspect query shapes to identify which association triggers secondary SELECTs.
+6. Apply projection, to-one `JOIN FETCH`, or `@BatchSize`/`EntityGraph` as appropriate.
+7. Re-measure SQL counts, latency, and transferred rows.
 
-N+1 là **mẫu tăng theo cardinality**, không chỉ là “nhiều SQL hơn một”.
+N+1 is a **cardinality scaling pattern**, not merely "more than one SQL statement."
 
-## 21. Sửa N+1 mà không làm phát sinh vấn đề mới
+## 21. Fixing N+1 Without Introducing New Problems
 
-Với to-one:
+For to-one:
 
 ```java
 List<Order> orders = em.createQuery(
@@ -719,23 +719,23 @@ List<Order> orders = em.createQuery(
 .getResultList();
 ```
 
-`JOIN FETCH` to-one thường an toàn hơn so với collection join fetch khi phân trang.
+To-one `JOIN FETCH` is usually safer with pagination than collection fetch joins.
 
-Nhưng:
+However:
 
-- Không join fetch mọi association theo phản xạ.
-- Với to-many, JOIN có thể nhân rows và làm pagination trong memory.
-- EntityGraph có thể tải nhiều field/association ngoài nhu cầu.
-- L2 cache có thể đã giải quyết một phần nhưng không chắc trong peak load.
-- DTO projection có thể phù hợp hơn cho read API.
+- Never fetch-join every association reflexively.
+- With to-many, JOINs multiply rows and push pagination into memory.
+- `EntityGraph` can over-fetch unused fields/associations.
+- L2 caches may hide problems in warm runs yet fail under peak misses.
+- DTO projections often suit read APIs better.
 
-**Đo cả SQL count, rows returned, latency và memory.** Giảm từ 51 xuống 1 SQL nhưng đọc một Cartesian product khổng lồ không nhất thiết nhanh hơn.
+**Measure SQL count, rows returned, latency, and memory together.** Dropping from 51 to 1 SQL statement by reading a massive Cartesian product is not necessarily faster.
 
-## 22. Chuẩn bị statement và batching
+## 22. Statement Preparation and Batching
 
-Hibernate có thể batch nhiều INSERT/UPDATE qua JDBC, tùy ID strategy, driver và mapping.
+Hibernate batches INSERT/UPDATEs over JDBC depending on ID strategy, driver, and mappings.
 
-Config minh họa:
+Illustrative config:
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
@@ -743,25 +743,25 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.order_updates=true
 ```
 
-Mục tiêu đo:
+Metrics to watch:
 
-- Số statement prepares.
-- Số JDBC batch executions.
-- Số rows DML.
+- Statement preparations.
+- JDBC batch executions.
+- DML row counts.
 - Transaction duration.
 - Database lock contention.
-- Memory/dirty checking trong persistence context.
-- Chi phí flush.
+- Persistence context memory / dirty checking.
+- Flush cost.
 
-### Không kết luận batching đang hoạt động chỉ vì có `batch_size`
+### Do Not Assume Batching Works Just Because `batch_size` Is Set
 
-`GenerationType.IDENTITY`, SQL shapes khác nhau, driver config hoặc flush ordering có thể làm batching không như dự kiến.
+`GenerationType.IDENTITY`, varying SQL shapes, driver settings, or flush ordering can disable or break batching.
 
-Hãy kiểm tra Hibernate session metrics/JDBC proxy hoặc driver/DB-level measurements, thay vì chỉ nhìn property.
+Verify via Hibernate session metrics, JDBC proxies, or driver/DB metrics instead of trusting properties alone.
 
-## 23. Quan sát flush và dirty checking
+## 23. Observing Flush and Dirty Checking
 
-Khi transaction thay đổi nhiều entities:
+When a transaction mutates many entities:
 
 ```java
 for (Order order : orders) {
@@ -770,33 +770,33 @@ for (Order order : orders) {
 entityManager.flush();
 ```
 
-Hibernate phải quản lý persistence context và phát các SQL tương ứng.
+Hibernate manages the persistence context and emits SQL.
 
-Chi phí có thể nằm ở:
+Cost can arise from:
 
-- Dirty checking nhiều managed entities.
+- Dirty checking numerous managed entities.
 - Cascade checks.
-- Collection diff/association processing.
-- JDBC prepares và batch execution.
+- Collection diffing / association processing.
+- JDBC prepares and batch execution.
 - Database locks.
 - Entity lifecycle callbacks.
-- Audit listeners như Envers.
+- Audit listeners such as Envers.
 
-Một transaction giữ hàng trăm nghìn managed entities có thể chậm dù không có một query SELECT đặc biệt.
+A transaction holding hundreds of thousands of managed entities can crawl even without any slow SELECT.
 
-### Gợi ý cho batch processing
+### Batch Processing Tips
 
-- Phân lô transaction.
-- Kiểm soát flush/clear sau mỗi batch khi an toàn.
-- Dùng StatelessSession hoặc bulk DML khi semantics cho phép.
-- Theo dõi bộ nhớ JVM, GC, SQL count và lock waits.
-- Không tối ưu bằng bulk DML nếu nghiệp vụ cần entity callbacks, Envers audit hoặc optimistic locking semantics không được bảo đảm.
+- Chunk transactions.
+- Flush and clear after each batch when safe.
+- Use `StatelessSession` or bulk DML when semantics allow.
+- Monitor JVM memory, GC, SQL counts, and lock waits.
+- Never swap to bulk DML if business rules require entity callbacks, Envers audits, or entity optimistic locking semantics.
 
-Quan sát đúng cho bài toán batch không chỉ là “mỗi query mất bao lâu”.
+Observing batch jobs properly goes far beyond "how long did each query take?"
 
-## 24. Theo dõi connection pool: lớp thường bị bỏ quên
+## 24. Monitoring the Connection Pool: The Often-Forgotten Layer
 
-Ứng dụng Spring Boot thường dùng HikariCP hoặc một pool khác. Tên metrics tùy provider/instrumentation, với HikariCP/Micrometer thường gặp:
+Spring Boot apps commonly use HikariCP or another pool. Exact metric names depend on provider/instrumentation; for HikariCP/Micrometer, typical meters are:
 
 ```text
 hikaricp.connections.active
@@ -806,85 +806,85 @@ hikaricp.connections.max
 hikaricp.connections.timeout
 ```
 
-Điều cần quan sát:
+What to watch:
 
-- `active` gần `max` trong bao lâu?
-- `pending` tăng có trùng latency p95 không?
-- Có connection acquisition timeouts không?
-- Connection hold time có tăng dù SQL executions ngắn?
-- Database max connections còn đủ không?
-- Transaction có giữ connection khi gọi API ngoài không?
+- How long does `active` stay near `max`?
+- Do `pending` spikes align with p95 latency spikes?
+- Are connection acquisition timeouts occurring?
+- Is connection hold time rising despite short SQL executions?
+- Is the database `max_connections` limit sufficient?
+- Are transactions holding connections across external API calls?
 
-### Dấu hiệu phân biệt
+### Distinguishing Signals
 
 ```text
-Pool pending cao + SQL duration bình thường:
-    nghi long transactions hoặc pool sizing/concurrency.
+High pool pending + normal SQL duration:
+    suspect long transactions or pool sizing/concurrency.
 
-Pool pending cao + DB lock waits cao:
-    nghi transaction contention.
+High pool pending + high DB lock waits:
+    suspect transaction contention.
 
-Pool active thấp + API latency cao:
-    nghi application CPU, downstream I/O hoặc serialization.
+Low pool active + high API latency:
+    suspect application CPU, downstream I/O, or serialization.
 
-Pool active cao + DB CPU max:
-    nghi DB saturation / workload queries.
+High pool active + maxed DB CPU:
+    suspect DB saturation / heavy query workload.
 ```
 
-Đây là **giả thuyết**, cần đối chiếu traces và DB monitoring.
+These are **hypotheses**; cross-check with traces and DB monitoring.
 
-## 25. Connection leak detection không phải công cụ chính luôn bật
+## 25. Connection Leak Detection Should Not Stay Permanently Enabled
 
-HikariCP có cơ chế leak-detection threshold theo cấu hình tương ứng:
+HikariCP offers a leak-detection threshold setting:
 
 ```properties
 spring.datasource.hikari.leak-detection-threshold=20000
 ```
 
-Ngưỡng minh họa **20 giây**; nó có thể cảnh báo connections giữ lâu, nhưng không phải kết luận chắc chắn về leak.
+The illustrative **20-second** threshold warns about long-held connections, not guaranteed leaks.
 
-Một query/transaction hợp lệ mất trên 20 giây cũng có thể tạo warning. Cần so sánh với expected transaction durations.
+Legitimate transactions/queries exceeding 20 seconds also trigger warnings. Compare against expected transaction durations.
 
-Khi bật:
+When enabling:
 
-- Chọn threshold tránh gây báo động giả.
-- Chỉ dùng trong giai đoạn điều tra hợp lý.
-- Kiểm tra stack traces có dữ liệu nhạy cảm không.
-- Đo overhead và log volume.
-- Tắt/điều chỉnh sau khi giải quyết sự cố.
+- Pick a threshold avoiding false alarms.
+- Use only for an appropriate diagnostic window.
+- Check stack traces for sensitive data.
+- Measure overhead and log volume.
+- Disable or adjust once resolved.
 
-Không mặc định “cảnh báo leak = lập trình viên quên close Connection”; đôi khi chính là long-running transaction.
+Never equate "leak warning = forgot to close Connection"; it is often just a long-running transaction.
 
-## 26. Phân biệt chờ pool với chờ database
+## 26. Distinguishing Pool Wait from Database Wait
 
-Một request 700ms có thể gồm:
+A 700ms request might break down as:
 
 ```text
 Wait for pool connection:  400ms
-Database SQL execution:    50ms
-Entity materialization:    80ms
-Business code:            120ms
-Serialization:             50ms
-Total:                    700ms
+Database SQL execution:     50ms
+Entity materialization:     80ms
+Business code:             120ms
+Serialization:              50ms
+Total:                     700ms
 ```
 
-Nếu chỉ dùng Hibernate slow SQL threshold=200ms, có thể **không log SQL chậm nào**, mặc dù API rất chậm.
+With Hibernate slow SQL threshold set to 200ms, **zero slow SQL logs appear**, yet the API crawls.
 
-Một trace hoặc instrumentation ở các boundaries sẽ thể hiện rõ hơn.
+Traces or boundary instrumentation expose this clearly.
 
-### Đo connection acquisition time
+### Measuring Connection Acquisition Time
 
-Các pool metrics, Micrometer timers và session-level diagnostics có thể hỗ trợ. Không đo bằng cách đặt đồng hồ thủ công quanh `entityManager.find()` rồi gọi toàn bộ thời gian đó là “SQL duration”.
+Pool metrics, Micrometer timers, and session diagnostics help here. Never wrap `entityManager.find()` in a manual timer and label all elapsed time "SQL duration."
 
-`find()` có thể bao gồm L1 hit (không phát SQL), L2 cache, connection checkout, SQL, hydration và callbacks.
+`find()` can involve L1 hits (no SQL), L2 caches, connection checkout, SQL execution, hydration, and callbacks.
 
 ---
 
-## 27. Spring Boot Actuator và Micrometer
+## 27. Spring Boot Actuator and Micrometer
 
-Khi dùng Spring Boot, có thể expose metrics qua Actuator/Micrometer theo dependency/configuration của phiên bản.
+In Spring Boot, expose metrics via Actuator/Micrometer per version dependencies and configs.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```kotlin
 dependencies {
@@ -893,22 +893,22 @@ dependencies {
 }
 ```
 
-Đây là ví dụ dependency; version thường được quản lý qua Spring Boot BOM tương ứng.
+This is a dependency example; versions are usually managed by the Spring Boot BOM.
 
-Một cấu hình minh họa:
+Illustrative config:
 
 ```properties
 management.endpoints.web.exposure.include=health,info,prometheus
 management.endpoint.prometheus.access=read-only
 ```
 
-Property quyền truy cập Actuator **có thay đổi theo Spring Boot version**; cần đối chiếu documentation. Không copy đoạn expose endpoints lên internet công khai khi chưa có authentication/network policy.
+Actuator access properties **change across Spring Boot versions**; consult the docs. Never copy configs exposing endpoints to the public internet without authentication and network policies.
 
-### Hibernate metrics từ Micrometer
+### Hibernate Metrics in Micrometer
 
-Micrometer có các tích hợp Hibernate Statistics, ví dụ binder `HibernateMetrics` trong các phiên bản tương ứng.
+Micrometer includes Hibernate Statistics integrations such as `HibernateMetrics` in corresponding versions.
 
-Một cách đăng ký explicit:
+Explicit registration example:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -928,17 +928,17 @@ MeterBinder hibernateMetrics(EntityManagerFactory emf) {
 }
 ```
 
-Ví dụ cho thấy ý định binder; import `MeterBinder` và `Tags` từ Micrometer và kiểm tra constructor phù hợp với Micrometer version. Một số Spring Boot versions có autoconfiguration Hibernate metrics, nên **không đăng ký thêm binder thứ hai** nếu framework đã cung cấp metric tương đương.
+This illustrates binder intent; import `MeterBinder` and `Tags` from Micrometer and verify constructor signatures for your Micrometer version. Some Spring Boot versions auto-configure Hibernate metrics, so **do not register a duplicate binder** when the framework already provides equivalent meters.
 
-Điều kiện để Hibernate metrics có dữ liệu có ý nghĩa có thể gồm `hibernate.generate_statistics=true` và Hibernate Statistics hoạt động, tùy binder/auto-config.
+Meaningful Hibernate metrics typically require `hibernate.generate_statistics=true` and active Hibernate Statistics, depending on binder/auto-config.
 
-### Không dựa chỉ vào một metric name
+### Do Not Rely on Memory for Metric Names
 
-Tên series/tags có thể khác giữa Micrometer/Boot versions. Hãy kiểm tra `/actuator/metrics` hoặc Prometheus output trong staging và ghi lại **metric contract thực tế**, không tự đoán theo một bài hướng dẫn thuộc phiên bản khác.
+Series and tag names differ across Micrometer/Boot versions. Inspect `/actuator/metrics` or Prometheus scrape output in staging to confirm the **actual metric contract** rather than copying names from another version's tutorial.
 
-## 28. Chọn metrics labels đúng: cardinality quan trọng
+## 28. Picking Metric Labels Carefully: Cardinality Matters
 
-Một metric tốt:
+A clean metric:
 
 ```text
 app_order_reads_total{
@@ -947,7 +947,7 @@ app_order_reads_total{
 }
 ```
 
-Một metric nguy hiểm:
+A dangerous metric:
 
 ```text
 app_order_reads_total{
@@ -959,71 +959,71 @@ app_order_reads_total{
 }
 ```
 
-Những giá trị thay đổi theo request/user/order tạo rất nhiều time series khác nhau.
+Values changing per request/user/order spawn massive numbers of distinct time series.
 
-### Low vs high cardinality
+### Low vs High Cardinality
 
-| Label | Mức cardinality thường gặp | Khuyến nghị |
+| Label | Typical cardinality | Recommendation |
 | --- | --- | --- |
-| `operation=listOrders` | Thấp | Phù hợp |
-| `outcome=success/failed` | Thấp | Phù hợp |
-| `http.status=200/404/500` | Thấp | Phù hợp |
-| `db.system=postgresql` | Thấp | Phù hợp |
-| `entity=Order/Customer` | Vừa/đã biết | Có thể phù hợp |
-| `tenantId` | Có thể cao | Cần ngân sách/cardinality policy |
-| `userId` | Cao | Tránh làm metrics label |
-| `orderId` | Rất cao | Tránh |
-| `requestId` / `traceId` | Gần như duy nhất | Không dùng metrics label |
-| Raw SQL/bind values | Rất cao + nhạy cảm | Tránh |
+| `operation=listOrders` | Low | Suitable |
+| `outcome=success/failed` | Low | Suitable |
+| `http.status=200/404/500` | Low | Suitable |
+| `db.system=postgresql` | Low | Suitable |
+| `entity=Order/Customer` | Moderate/bounded | Usually fine |
+| `tenantId` | Potentially high | Needs cardinality budget/policy |
+| `userId` | High | Avoid as metric label |
+| `orderId` | Very high | Avoid |
+| `requestId` / `traceId` | Nearly unique | Never use as metric label |
+| Raw SQL / bind values | Very high + sensitive | Avoid |
 
-Tenant-level observability có thể cần cho tính phí hoặc SLA của vài tenants lớn, nhưng nên dùng **aggregation/bounded labeling strategy** và privacy policy thay vì tự thêm mọi tenant ID vào Prometheus metrics.
+Tenant-level observability may be needed for billing or major tenant SLAs, yet requires **aggregation/bounded labeling strategies** and privacy rules instead of dumping all tenant IDs into Prometheus labels.
 
-## 29. Metrics cho workload database nên có mẫu tối thiểu
+## 29. Minimum Baseline Metrics for Database Workloads
 
-Để giám sát một dịch vụ Hibernate, bộ metric nền tảng có thể gồm:
+To monitor a Hibernate service, a baseline metric set includes:
 
-1. HTTP/request latency distribution và request rate/error rate.
-2. CPU, heap, GC và thread pool saturation.
-3. JDBC pool active/idle/pending/timeout và connection acquisition.
-4. DB CPU, locks, waits, connections và slow queries.
-5. ORM entity load/fetch/collection/cache counters khi cần.
-6. Transaction/connection holding time nếu ứng dụng có instrumentation.
-7. Query cache/L2 hit-miss-put khi thực sự dùng caches.
-8. Log/traces pipeline bytes/ingestion/errors để quản lý chi phí quan sát.
+1. HTTP/request latency distribution, request rate, and error rate.
+2. CPU, heap, GC, and thread pool saturation.
+3. JDBC pool active/idle/pending/timeout and connection acquisition.
+4. DB CPU, locks, waits, connections, and slow queries.
+5. ORM entity load/fetch/collection/cache counters when needed.
+6. Transaction/connection hold times if instrumented.
+7. Query cache / L2 hit-miss-put when caches are active.
+8. Log/trace pipeline bytes, ingestion, and drop counts to manage observability costs.
 
-Không có nghĩa tất cả Hibernate counters phải được export mãi mãi. Một số chỉ cần bật khi điều tra.
+Not every Hibernate counter needs to be exported permanently. Several belong only in targeted investigations.
 
-## 30. Histograms và percentiles: nên nhìn p95/p99
+## 30. Histograms and Percentiles: Watch p95/p99
 
-Average latency có thể che long-tail:
+Average latency hides long tails:
 
 ```text
-99 requests mất 20ms
-1 request mất 2000ms
+99 requests take 20ms
+1 request takes 2000ms
 
 Average ≈ 40ms
-p99/p100 rất cao
+p99/p100 is very high
 ```
 
-Khi API có SLA, cần các phân vị như p50/p95/p99 theo **cửa sổ mẫu đủ lớn**, kết hợp throughput/error rate.
+When APIs carry SLAs, inspect percentiles like p50/p95/p99 over **sufficiently large sample windows**, alongside throughput and error rates.
 
-### Cẩn thận histogram cost
+### Watch Histogram Costs
 
-- Nhiều bucket × nhiều labels = nhiều time series.
-- Export p99 theo một instance nhỏ có ít mẫu dễ dao động.
-- Prometheus summary và histogram có khả năng aggregate khác nhau.
-- Đừng thêm raw SQL text hoặc request ID vào timer tags.
-- Chọn SLA buckets và enable histograms có chủ đích theo những operations quan trọng.
+- Many buckets × many labels = huge series counts.
+- Per-instance p99 on low-traffic pods fluctuates wildly.
+- Prometheus summaries and histograms aggregate differently across nodes.
+- Never attach raw SQL text or request IDs to timer tags.
+- Pick SLA-aligned buckets and enable histograms selectively on key operations.
 
-### Không nhầm p95 DB với p95 API
+### Never Equate DB p95 with API p95
 
-P95 SQL duration và p95 API duration được tính trên hai tập quan sát khác nhau; không thể cộng chúng để suy ra p95 tổng request một cách trực tiếp. Cần trace/phân rã trong cùng request khi giải thích latency.
+SQL p95 and API p95 summarize different sample populations; you cannot add them directly to compute total latency. Use traces to break down individual requests.
 
 ---
 
-## 31. Distributed tracing giúp nối request với JDBC spans
+## 31. Distributed Tracing Connects Requests to JDBC Spans
 
-Một request có thể đi qua:
+A request traverses:
 
 ```mermaid
 flowchart LR
@@ -1036,79 +1036,79 @@ flowchart LR
     M --> R["HTTP response"]
 ```
 
-OpenTelemetry hoặc APM có thể instrument HTTP, Spring service, JDBC và database calls tùy agent/libraries.
+OpenTelemetry or APM tools instrument HTTP, Spring services, JDBC, and database calls depending on agents/libraries.
 
-Một trace giúp trả lời:
+Traces help answer:
 
-- Request nào đang chậm?
-- Có bao nhiêu JDBC spans?
-- SQL spans xuất hiện tuần tự hay song song?
-- Có secondary SELECT theo từng entity không?
-- Service ngoài Hibernate có chiếm phần lớn thời gian không?
-- Transaction span bao lâu, JDBC span bao lâu?
+- Which request is slow?
+- How many JDBC spans ran?
+- Did SQL spans run sequentially or concurrently?
+- Were secondary SELECTs issued per entity?
+- Did non-Hibernate services take most of the time?
+- How long was the transaction span vs JDBC spans?
 
-### Phân biệt “trace được JDBC” với “trace hiểu HQL”
+### Separate "Tracing JDBC" from "Understanding HQL"
 
-Instrumentation JDBC có thể thấy SQL chuẩn bị/thực thi, nhưng **không tự biết chính xác HQL, entity property hoặc business method gây ra SQL**. Có thể cần app spans, SQL comments hoặc instrumentations bổ sung để nối bối cảnh.
+JDBC instrumentation sees SQL preparation/execution, yet **does not automatically know which HQL, entity property, or business method triggered the SQL**. Application spans, SQL comments, or extra instrumentation bridge that gap.
 
-### Không đặt raw bind values làm span attributes
+### Never Put Raw Bind Values in Span Attributes
 
-Traces thường đi qua external collector. Nếu lưu SQL text cần:
+Traces usually flow through external collectors. When storing SQL text:
 
-- Redact/sanitize nếu SQL chứa literals/comments nhạy cảm.
-- Không ghi params có PII/secrets.
-- Giới hạn kích thước attribute.
-- Tránh span attribute biến thành per-user unique data.
-- Có retention và access policy riêng.
+- Redact/sanitize sensitive literals or comments.
+- Omit PII/secret parameters.
+- Cap attribute sizes.
+- Prevent span attributes from turning into per-user unique PII records.
+- Enforce separate retention and access policies.
 
-OpenTelemetry semantic conventions và agent features thay đổi theo phiên bản, nên kiểm tra schema/attributes thực tế của exporter.
+OpenTelemetry semantic conventions and agent behavior evolve across releases; inspect actual exported attributes.
 
-## 32. Sampling tracing: kiểm soát chi phí
+## 32. Trace Sampling: Controlling Cost
 
-Nếu ứng dụng có 1.000 requests/second và mỗi request phát 20 JDBC spans, full tracing sẽ tạo lượng spans rất lớn.
+At 1,000 requests/second with 20 JDBC spans each, full tracing generates massive span volume.
 
-Các cách chọn mẫu:
+Sampling approaches:
 
-- **Head-based sampling:** quyết định sớm khi trace bắt đầu, thường rẻ hơn.
-- **Tail-based sampling:** quyết định sau khi thấy latency/error, hữu ích cho slow requests nhưng cần collector buffer và resource.
-- **Rate limiting:** giới hạn số traces/second theo service/route.
-- **Error-focused sampling:** tăng tỷ lệ giữ traces có lỗi.
-- **Endpoint-specific sampling:** tập trung vào endpoint đang điều tra.
-- **On-demand diagnostic window:** tăng mức đo trong thời gian ngắn rồi giảm.
+- **Head-based sampling:** decides early when a trace starts; usually cheaper.
+- **Tail-based sampling:** decides after observing latency/errors; great for slow traces yet demands collector buffering and memory.
+- **Rate limiting:** caps traces/second per service/route.
+- **Error-focused sampling:** retains higher percentages of failing traces.
+- **Endpoint-specific sampling:** concentrates on an endpoint under investigation.
+- **On-demand diagnostic windows:** raises sampling briefly, then dials back.
 
-### Trade-off quan trọng
+### Key Trade-Offs
 
-- Head sampling nhỏ có thể bỏ lỡ lỗi hiếm.
-- Tail sampling có thêm memory và collector infrastructure cost.
-- Sampling thay đổi số lượng traces thu được, không nhất thiết giảm mọi overhead instrumentation tại application.
-- Metrics aggregated nên tiếp tục cung cấp xu hướng toàn hệ thống, kể cả khi traces được sample.
-- Không dùng trace sample để kết luận chính xác tổng request counts nếu chưa hiểu sampling weights.
+- Low head sampling misses rare bugs.
+- Tail sampling adds collector memory and infrastructure cost.
+- Sampling cuts stored traces, not necessarily all in-process instrumentation overhead.
+- Aggregated metrics must continue tracking system-wide trends even at low trace sampling.
+- Never compute exact total request counts from sampled traces without understanding sampling weights.
 
-**Tăng sampling chỉ cho mục tiêu có chủ đích**, không giữ mức cao mãi sau khi sự cố kết thúc.
+**Increase sampling purposefully**, never leaving high rates on after incidents close.
 
-## 33. Log sampling cũng phải có nguyên tắc
+## 33. Log Sampling Must Also Follow Rules
 
-Không phải loại log nào cũng nên sample.
+Not every log category is eligible for sampling.
 
-**Có thể cân nhắc sampling:**
+**Candidates for sampling:**
 
-- DEBUG logs lặp lại từ một query bình thường.
-- SQL shape logs trong giai đoạn điều tra.
-- Tracing INFO quá chi tiết của hoạt động đã có metrics.
-- Những warning đã được rate-limit theo pattern không ảnh hưởng bảo mật.
+- Repetitive `DEBUG` logs for normal queries.
+- SQL shape logs during investigations.
+- Verbose `INFO` traces for operations already covered by metrics.
+- Rate-limited non-security warnings by pattern.
 
-**Không tự ý sampling/bỏ:**
+**Never sample or drop arbitrarily:**
 
-- Security/compliance audit events được policy yêu cầu ghi đầy đủ.
-- Các lỗi mất dữ liệu hoặc integrity vi phạm.
-- Transaction outcome bắt buộc theo hợp đồng chứng cứ.
-- Alert quan trọng cần được điều tra đầy đủ.
+- Mandatory security/compliance audit events.
+- Data loss or integrity violation errors.
+- Required transaction outcome audit records.
+- Critical alerts requiring complete diagnostic trails.
 
-Diagnostic logging và compliance audit logging là **hai mục tiêu khác nhau**. Muốn tiết kiệm chi phí quan sát không có nghĩa được phép bỏ những chứng cứ bắt buộc.
+Diagnostic logging and compliance audit logging serve **two distinct purposes**. Saving observability cost never justifies dropping required audit evidence.
 
-## 34. Chi phí thực tế của logging SQL
+## 34. Real Cost of SQL Logging
 
-Giả sử hệ thống có:
+Suppose a system handles:
 
 ```text
 Requests/second:          200
@@ -1116,27 +1116,27 @@ SQL statements/request:    10
 Average bytes/log record: 300
 ```
 
-Một ước lượng đơn giản:
+A simple estimate:
 
 ```text
 200 × 10 × 300 = 600,000 bytes/second
-≈ 51.8 GB/day (hệ thập phân)
+≈ 51.8 GB/day (decimal)
 ```
 
-Đây chỉ là **log SQL text**, chưa gồm:
+That is **SQL text alone**, excluding:
 
-- Bind value logs.
+- Bind-value logs.
 - Extracted-result logs.
 - Stack traces.
 - Trace spans.
-- Indexing overhead của backend.
+- Backend indexing overhead.
 - Compression/replication.
-- Metadata, request context.
-- Retention nhiều ngày.
+- Metadata and request context.
+- Multi-day retention.
 
-Nếu bind/extract TRACE làm tăng vài lần số records, chi phí có thể lớn hơn rất nhiều.
+If bind/extract TRACE multiplies record count several-fold, total cost skyrockets.
 
-### Công thức chi phí
+### Cost Formula
 
 ```text
 bytes/day =
@@ -1147,146 +1147,146 @@ bytes/day =
   × 86,400 seconds/day
 ```
 
-Khi tính ngân sách, dùng số liệu **đo được** trên workload thật. Không dùng các con số giả định làm dự toán production cố định.
+When budgeting, plug in **measured** figures from real workloads rather than treating illustrative numbers as fixed production forecasts.
 
-## 35. Logging có thể làm benchmark sai lệch
+## 35. Logging Can Skew Benchmarks
 
-Một hệ thống khi bật DEBUG có thể:
+With `DEBUG` active, a system may:
 
-- Tạo strings/objects để format SQL.
-- Dùng logging appenders có lock/contention.
-- Gửi nhiều bytes qua disk/network.
-- Tăng allocations và GC.
-- Gây backpressure của async log queue.
-- Kéo dài JDBC/request execution path.
+- Allocate strings/objects to format SQL.
+- Hit lock contention inside logging appenders.
+- Write massive bytes to disk/network.
+- Increase allocations and GC.
+- Trigger async log queue backpressure.
+- Prolong JDBC/request execution paths.
 
-Nếu so hai chiến lược Hibernate:
+Comparing two Hibernate strategies:
 
 ```text
-A: SQL DEBUG bật
-B: SQL DEBUG tắt
+A: SQL DEBUG enabled
+B: SQL DEBUG disabled
 ```
 
-rồi nói B nhanh hơn vì query plan tốt hơn là **sai phương pháp**: cấu hình quan sát khác nhau.
+and declaring B faster due to a better query plan is **methodologically invalid**: observability configs differed.
 
-Benchmark cần:
+Proper benchmarking:
 
-1. Đo baseline với observability mức bình thường.
-2. Bật một loại instrumentation tại một thời điểm.
-3. Đo overhead của chính instrumentation.
-4. So sánh A/B ở cùng cấu hình đo.
-5. Chạy đủ warmup, với dữ liệu và concurrency đại diện.
-6. Kiểm tra collector/backpressure.
+1. Measure baseline under normal production-like observability.
+2. Enable one instrumentation layer at a time.
+3. Measure the instrumentation's own overhead.
+4. Compare A/B under identical observability settings.
+5. Warm up properly with representative data and concurrency.
+6. Check collector/appender backpressure.
 
-### Tắt log không đồng nghĩa hết overhead
+### Disabling Logs Does Not Always Eliminate Overhead
 
-Một instrumentation agent có thể vẫn tạo spans/timers trước khi sampling/export. Kiểm tra Java agent settings và profiling để biết overhead còn lại.
+An instrumentation agent may still build spans/timers before sampling/export decisions. Check agent flags and profile to confirm residual overhead.
 
-## 36. Đo chi phí quan sát như một SLO riêng
+## 36. Track Observability Cost as Its Own SLO
 
-Một bảng budget có thể đặt:
+An observability budget table might track:
 
-| Hạng mục | Chỉ tiêu cần đo | Ví dụ hành động khi vượt ngưỡng |
+| Item | Metric to track | Example action on breach |
 | --- | --- | --- |
-| Application CPU | % tăng sau khi bật đo | Giảm detail/sampling |
-| Request p95/p99 | Regression so với baseline | Tắt diagnostics không thiết yếu |
-| Heap/GC | Allocation, GC pause, heap retained | Giảm stats cardinality/traces |
-| Log ingestion | MB/s và bytes/day | Lọc SQL DEBUG, rút ngắn window |
-| Trace ingestion | Spans/s, dropped spans | Giảm sampling/attributes |
-| Monitoring storage | Series count/retention | Giảm high-cardinality tags |
-| Collector queue | Pending/dropped/export errors | Backpressure plan |
-| Privacy/security | PII incidents/access scope | Redaction và access controls |
+| Application CPU | % increase after enabling diagnostics | Reduce detail/sampling |
+| Request p95/p99 | Regression vs baseline | Turn off non-essential diagnostics |
+| Heap/GC | Allocations, GC pauses, retained heap | Cut stats cardinality / traces |
+| Log ingestion | MB/s and bytes/day | Filter SQL DEBUG, shorten window |
+| Trace ingestion | Spans/s, dropped spans | Lower sampling/attributes |
+| Monitoring storage | Series count/retention | Drop high-cardinality tags |
+| Collector queue | Pending/dropped/export errors | Apply backpressure plan |
+| Privacy/security | PII incidents/access scope | Redact and tighten access |
 
-Không cần cố định mọi budget theo một con số chung. Chọn theo workload, hạ tầng và SLO của ứng dụng.
+Budgets need not share one global number; tailor them to your workload, infrastructure, and SLOs.
 
-## 37. SQL fingerprinting thay vì lưu từng SQL raw
+## 37. SQL Fingerprinting Instead of Storing Raw SQL
 
-Câu SQL:
+Statements:
 
 ```sql
 SELECT * FROM orders WHERE id = 101;
 SELECT * FROM orders WHERE id = 102;
 ```
 
-khác literals nhưng có cùng **shape**:
+differ in literals yet share the same **shape**:
 
 ```sql
 SELECT * FROM orders WHERE id = ?;
 ```
 
-Dùng normalized query fingerprints giúp:
+Normalized query fingerprints:
 
-- Giảm metric cardinality.
-- Gom latency/throughput theo SQL shape.
-- Tìm statement tốn tổng thời gian nhiều nhất.
-- Ít cần lưu giá trị dữ liệu nhạy cảm.
-- So sánh plans/cost theo pattern.
+- Reduce metric cardinality.
+- Group latency/throughput by SQL shape.
+- Surface statements consuming the highest total time.
+- Avoid storing sensitive values.
+- Track plans/costs per pattern.
 
-DB engine có thể cung cấp query digest/query ID hoặc statement statistics; APM có cơ chế normalization tùy nhà cung cấp.
+Database engines provide query digests/IDs or statement stats; APMs provide vendor-specific normalization.
 
-### Đừng tự regex SQL một cách ngây thơ
+### Never Write Naive SQL Regexes
 
-SQL có strings, comments, quoted identifiers, IN lists, JSON functions, dialect syntax. Một regex replace số/chữ có thể làm hỏng fingerprint hoặc bỏ sót PII.
+SQL contains strings, comments, quoted identifiers, `IN` lists, JSON operators, and dialect syntax. Simple regex substitution of numbers/letters breaks fingerprints or misses PII.
 
-Nếu cần canonicalization ổn định, ưu tiên DB/APM tooling có parser/fingerprinting được hỗ trợ; không tự viết một parser bằng vài replaceAll regex trong `StatementInspector`.
+When stable canonicalization is required, rely on supported DB/APM parsers—never build a naive `replaceAll` parser inside `StatementInspector`.
 
-## 38. Top query theo tổng thời gian khác top query theo max time
+## 38. Top Queries by Total Time Differ from Top Queries by Max Time
 
-Giả sử:
+Suppose:
 
-| Query shape | Số lần | Average | Tổng thời gian |
+| Query shape | Calls | Average | Total time |
 | --- | ---: | ---: | ---: |
-| A | 1.000 | 3ms | 3.000ms |
-| B | 5 | 300ms | 1.500ms |
-| C | 100 | 10ms | 1.000ms |
+| A | 1,000 | 3ms | 3,000ms |
+| B | 5 | 300ms | 1,500ms |
+| C | 100 | 10ms | 1,000ms |
 
-Query B có từng lần rất chậm, nhưng query A có tổng DB time lớn nhất trong cùng cửa sổ.
+Query B is slowest per execution, yet Query A consumes the most total DB time in the same window.
 
-Các góc nhìn:
+Perspectives:
 
-- **Max/p99:** tìm outliers ảnh hưởng trải nghiệm.
-- **Total execution time:** tìm workload đốt nhiều tài nguyên.
-- **Execution count:** phát hiện N+1/query chatter.
-- **Rows scanned/returned:** phát hiện index/query plan kém.
-- **Lock wait:** tìm contention, không chỉ CPU.
-- **Affected endpoints:** quyết định ưu tiên tác động người dùng.
+- **Max/p99:** isolates user-facing tail outliers.
+- **Total execution time:** isolates resource-burning workloads.
+- **Execution count:** exposes N+1 / query chatter.
+- **Rows scanned/returned:** exposes poor indexes/plans.
+- **Lock wait:** exposes contention rather than CPU.
+- **Affected endpoints:** guides prioritization by user impact.
 
-Không tối ưu chỉ “SQL lâu nhất một lần” nếu một SQL chạy hàng triệu lần mới là nguyên nhân hệ thống quá tải.
+Never fix only the "single slowest query" when a query called millions of times drives system saturation.
 
-## 39. Query plan: Hibernate không thay thế database optimizer
+## 39. Query Plans: Hibernate Does Not Replace the Database Optimizer
 
-Hibernate tạo SQL, nhưng DBMS quyết định plan thực thi.
+Hibernate generates SQL, yet the DBMS chooses the execution plan.
 
-Khi một SQL chậm:
+When SQL is slow:
 
-1. Lấy SQL shape và bind patterns có kiểm soát.
-2. Đo tần suất và latency thực.
-3. Chạy `EXPLAIN` trên database tương đương production.
-4. Kiểm tra indexes, row estimates, joins, sorts, spill, statistics, lock waits.
-5. Đối chiếu plan với cardinality/parameter distributions.
-6. Sửa SQL/index/mapping, rồi đo lại end-to-end.
-7. Không dựa vào một plan khi production có parameter-sensitive plans.
+1. Capture SQL shape and controlled bind patterns.
+2. Measure frequency and real latency.
+3. Run `EXPLAIN` on a production-equivalent database.
+4. Inspect indexes, row estimates, joins, sorts, spills, statistics, and lock waits.
+5. Check plans across parameter cardinalities/distributions.
+6. Fix SQL/indexes/mappings, then re-measure end-to-end.
+7. Never trust one plan when production uses parameter-sensitive plans.
 
-### `EXPLAIN ANALYZE` có thể thực thi query
+### `EXPLAIN ANALYZE` Can Execute the Query
 
-Trên một số DBMS, `EXPLAIN ANALYZE` thực sự chạy statement để lấy số liệu. Với DML, điều này có thể tạo side effects/locks nếu không kiểm soát transaction.
+On many DBMSs, `EXPLAIN ANALYZE` runs the statement to gather runtime numbers. For DML, this creates side effects/locks unless transactionally controlled.
 
-Không chạy `EXPLAIN ANALYZE UPDATE/DELETE` trên production một cách tùy tiện; sử dụng môi trường được phép hoặc kế hoạch rollback/transaction theo DBMS và quyền vận hành.
+Never run `EXPLAIN ANALYZE UPDATE/DELETE` carelessly in production; use authorized test environments or controlled rollback plans per DBMS rules.
 
 ---
 
-## 40. Đọc cache metrics đúng mục tiêu
+## 40. Reading Cache Metrics Purposefully
 
-Trong Hibernate có:
+Hibernate includes:
 
-- L1 cache: Persistence Context của Session.
-- L2 cache: entity/collection state dùng chung theo SessionFactory/provider.
-- Query cache: kết quả cacheable queries với cache keys và invalidation.
-- Query plan cache: metadata/plan của query, không chứa result rows.
+- L1 cache: Session Persistence Context.
+- L2 cache: shared entity/collection state per `SessionFactory`/provider.
+- Query cache: results of cacheable queries with cache keys and invalidation.
+- Query plan cache: compiled query metadata/plans, not result rows.
 
-Từng cơ chế đo khác nhau.
+Each layer is measured differently.
 
-### L2 cache ratio
+### L2 Cache Ratio
 
 ```java
 long hits = stats.getSecondLevelCacheHitCount();
@@ -1298,79 +1298,79 @@ double hitRatio =
         : (double) hits / (hits + misses);
 ```
 
-Hit ratio có thể gây hiểu nhầm:
+Hit ratios can mislead:
 
-- 99% hit ở một region nhỏ, không đại diện cho toàn query workload.
-- Một miss của entity lớn có thể đắt hơn nhiều hits của entity nhỏ.
-- Query list vẫn chạy SQL tìm IDs dù entity states nằm L2.
-- Cache có thể cập nhật stale nếu external SQL bypass invalidation.
-- Cache có thể khiến tăng memory/GC/network.
+- 99% hits in one tiny region do not represent the full workload.
+- One large-entity miss can cost more than many small-entity hits.
+- List queries still run SQL to find IDs even when entity states sit in L2.
+- Caches can serve stale data if external SQL bypasses invalidation.
+- Caching adds memory/GC/network cost.
 
-**Chọn cache không dựa một mình vào hit ratio.**
+**Never judge cache value by hit ratio alone.**
 
-## 41. Query cache hit không bảo đảm SQL bằng 0
+## 41. A Query Cache Hit Does Not Guarantee Zero SQL
 
-Trong một số Hibernate versions/layouts, query cache chỉ giữ entity identifiers (SHALLOW). Khi L2 entity state thiếu, Hibernate có thể phải tải từng entity bằng SQL.
+In some Hibernate versions/layouts, the query cache stores only entity identifiers (`SHALLOW`). When L2 entity state is missing, Hibernate loads each entity via SQL.
 
-Vì vậy đo kết hợp:
+Measure together:
 
 ```text
 Query cache hits/misses
 L2 entity/collection cache hits/misses
-Prepared statements/DB executions
+Prepared statements / DB executions
 End-to-end request latency
-Cache memory/eviction
+Cache memory / eviction
 ```
 
-Nếu query cache hit cao nhưng SQL count vẫn cao, kiểm tra L2 miss và những lazy associations chưa fetched.
+If query cache hits are high while SQL counts stay high, check L2 misses and unfetched lazy associations.
 
-Hibernate 6.5+ có `hibernate.cache.query_cache_layout` với lựa chọn AUTO/FULL/SHALLOW; không dùng thiết lập này trên Hibernate versions chưa hỗ trợ. Khi đổi layout cần benchmark memory và SQL count, không chỉ đặt giá trị theo cảm giác.
+Hibernate 6.5+ introduces `hibernate.cache.query_cache_layout` (`AUTO`/`FULL`/`SHALLOW`); do not apply this property on unsupported Hibernate releases. When changing layouts, benchmark memory and SQL counts rather than guessing.
 
-## 42. Cache miss spike sau deploy
+## 42. Cache Miss Spikes After Deployments
 
-Một thời điểm deploy có thể khiến:
+A deployment can cause:
 
-- Query plans thay đổi.
-- L2/query cache cold.
-- Cache region được rotate.
-- Tăng số entity types/fields.
-- Nhiều requests đồng thời reload cùng data.
-- Connection pool bị dồn bởi cache stampede.
+- Changed query plans.
+- Cold L2/query caches.
+- Rotated cache regions.
+- Altered entity types/fields.
+- Many concurrent requests reloading the same data.
+- Connection pool stalls from cache stampedes.
 
-### Cách điều tra
+### How to Investigate
 
-1. So sánh misses/puts trước và sau deploy.
-2. Xem cache eviction và memory.
-3. Xem JDBC statement rate và DB CPU.
-4. Xem latency p95 của endpoints dùng cache.
-5. Kiểm tra data update rate/invalidation.
-6. Nếu cache warmup cần thiết, triển khai rate-limited warmup thay vì dồn toàn bộ vào thời điểm khởi động.
+1. Compare misses/puts before and after deploy.
+2. Check cache evictions and memory.
+3. Check JDBC statement rates and DB CPU.
+4. Check p95 latency on cache-dependent endpoints.
+5. Check write/invalidation rates.
+6. If cache warm-up is required, implement rate-limited warm-up rather than flooding startup.
 
-Không mặc định “cache hit ratio thấp sau restart” là bug; cold start là một trạng thái cần hoạch định SLO.
+Do not assume "low cache hit ratio after restart" is a bug; cold starts are a normal operational state requiring SLO planning.
 
-## 43. Không expose query strings như metric tag
+## 43. Never Expose Query Strings as Metric Tags
 
-Một query có:
+A query:
 
 ```text
 select o from Order o where o.note like :keyword
 ```
 
-Có thể sinh nhiều patterns nếu ứng dụng build dynamic HQL dựa vào input. Nếu tag chứa full SQL hoặc user keywords, time-series sẽ bùng nổ.
+can spawn huge variants if dynamic HQL embeds inputs. Putting full SQL or user keywords in metric tags explodes time series.
 
-Giải pháp:
+Remedies:
 
-- Dùng normalized query name/operation name.
-- Giới hạn số business endpoints/SQL fingerprints được export.
-- Giữ raw SQL trong diagnostics có kiểm soát, không làm metric label.
-- Tách high-cardinality metadata vào trace/log với retention/access policy.
-- Theo dõi metrics backend series count và query cardinality.
+- Use normalized query names or operation names.
+- Bound exported business endpoints and SQL fingerprints.
+- Keep raw SQL inside controlled diagnostics, never as metric labels.
+- Keep high-cardinality metadata in traces/logs with retention and access policies.
+- Monitor metrics backend series counts and cardinality.
 
-Cardinality cao vừa tăng chi phí vừa có thể làm backend monitoring không ổn định, khiến chính hệ thống quan sát trở thành điểm lỗi.
+High cardinality raises bills and can destabilize monitoring backends, turning observability itself into an outage vector.
 
-## 44. Structured logging và correlation ID
+## 44. Structured Logging and Correlation IDs
 
-Một record hữu ích hơn log tự do:
+A structured record beats free-form text:
 
 ```json
 {
@@ -1385,32 +1385,32 @@ Một record hữu ích hơn log tự do:
 }
 ```
 
-Đây là record minh họa; `sqlStatements=42` chỉ nên ghi khi đã có per-request instrumentation đáng tin. Không lấy global Statistics delta của production và gắn vào request log.
+This record is illustrative; log `sqlStatements=42` only when backed by reliable per-request instrumentation. Never attach a global production Statistics delta to a request log.
 
-### Những metadata hữu ích
+### Useful Metadata
 
-- Operation/route (templated route, không phải path chứa raw ID).
-- Trace ID/correlation ID.
+- Operation/route (templated route, not raw ID paths).
+- Trace ID / correlation ID.
 - Outcome/status.
 - Duration.
-- Error type được chuẩn hóa.
-- Tenant tier/region khi cần và được phép.
-- Query fingerprint hoặc named query label.
+- Standardized error classification.
+- Tenant tier/region when needed and authorized.
+- Query fingerprint or named query label.
 - Version/build/deployment environment.
 
-### Tránh đưa vào log
+### Keep Out of Logs
 
-- Raw SQL parameters với secrets/PII.
-- Passwords/tokens/authorization headers.
-- Request/response body đầy đủ trừ khi có quy trình an toàn.
-- Entity serialized toàn bộ với lazy graph.
-- High-cardinality labels trong metrics.
+- Raw SQL parameters containing secrets/PII.
+- Passwords, tokens, authorization headers.
+- Full request/response bodies unless under a strict security workflow.
+- Full serialized entities traversing lazy graphs.
+- High-cardinality labels in metrics.
 
-## 45. Open Session in View có thể làm quan sát bị sai phạm vi
+## 45. Open Session in View Can Skew Observation Scope
 
-Khi `Open Session in View` (OSIV) bật, Session có thể còn mở trong giai đoạn controller/serialization.
+When `Open Session in View` (OSIV) is enabled, the Session remains open during controller/serialization rendering.
 
-Ví dụ:
+Example:
 
 ```text
 Service.transaction:
@@ -1421,32 +1421,32 @@ JSON serialization:
   -> Lazy SELECT customers
 ```
 
-Nếu bạn chỉ đo SQL trong service method, có thể bỏ qua SELECT phát sinh trong serialization.
+Measuring SQL only inside the service method misses SELECTs triggered during serialization.
 
-### Cách phát hiện
+### How to Detect
 
-- Trace toàn HTTP request, không chỉ service transaction.
-- Xem SQL log/statement spans trong serialization.
-- Test response DTO/JSON của endpoint thật.
-- Chạy với OSIV disabled trong môi trường phù hợp để phát hiện lazy access ngoài transaction.
-- Không trả managed entities trực tiếp nếu API có thể dùng DTO.
+- Trace the entire HTTP request, not only the service transaction.
+- Inspect SQL logs/statement spans during serialization.
+- Test actual endpoint DTO/JSON serialization.
+- Run with OSIV disabled in suitable environments to expose out-of-transaction lazy access.
+- Avoid returning managed entities directly when DTOs work.
 
-Không dùng OSIV làm cách sửa N+1; nó có thể che lỗi kiến trúc và kéo dài Session lifetime.
+Never rely on OSIV to paper over N+1; it masks architectural flaws and extends Session lifetimes.
 
-## 46. Connection pool, ORM và database là ba tầng cần đối chiếu
+## 46. Connection Pool, ORM, and Database Are Three Layers to Reconcile
 
-Một dashboard chỉ có Hibernate Statistics có thể không thấy:
+A dashboard showing only Hibernate Statistics misses:
 
-- JDBC từ `JdbcTemplate`.
-- Queries của một ORM khác.
-- ETL hoặc migration jobs.
+- SQL from `JdbcTemplate`.
+- Queries from other ORMs.
+- ETL or migration jobs.
 - DB admin traffic.
-- Connection usage từ ứng dụng khác.
-- Database-level locks do external writers tạo.
+- Connections used by other apps.
+- Database locks held by external writers.
 
-Một dashboard chỉ có DB metrics lại có thể không biết endpoint/Java call site nào phát query.
+A dashboard showing only DB metrics cannot tell which endpoint or Java call site emitted the query.
 
-Cần khả năng nối:
+Connect them across layers:
 
 ```text
 HTTP operation
@@ -1457,81 +1457,81 @@ HTTP operation
     -> DB plan/wait metrics
 ```
 
-Liên kết này có thể không đầy đủ nếu SQL comments/tracing setup chưa hỗ trợ. Hãy thiết kế correlation dựa trên công cụ thực tế chứ không giả định mọi span tự khớp query ID của DB.
+This linkage may be partial unless SQL comments/tracing are configured. Build correlation around actual available tooling rather than assuming spans automatically match DB query IDs.
 
-## 47. Chỉ đo production khi cần có production data
+## 47. Measure Production Only When Production Data Is Necessary
 
-Không phải vấn đề nào cũng tái hiện trên H2 hoặc local fixtures, ví dụ:
+Not every problem reproduces on H2 or local fixtures:
 
-- Index/selectivity khác dữ liệu thật.
+- Real index/selectivity distributions.
 - Transaction lock contention.
 - Connection pool saturation.
-- GC trên entity graphs lớn.
+- GC on large entity graphs.
 - JDBC driver/network latency.
 - Replica lag.
-- Cache cluster behavior.
-- Query plan bị skew theo tenant/parameter.
-- Batch insert throughput khi concurrency cao.
+- Clustered cache behavior.
+- Parameter/tenant query plan skew.
+- High-concurrency batch insert throughput.
 
-Nhưng điều đó không có nghĩa bật TRACE toàn production. Có thể:
+Still, that does not justify enabling TRACE across all of production. Instead:
 
-1. Dùng aggregate production metrics làm baseline.
-2. Bật slow SQL có threshold.
-3. Tăng sampling traces cho endpoint có vấn đề.
-4. Giới hạn ở một instance/canary nếu cần.
-5. Tạo anonymized representative dataset cho staging.
-6. Chạy targeted reproduction có kiểm soát.
-7. Gỡ cấu hình diagnostics sau khi kết luận.
+1. Use aggregate production metrics as baseline.
+2. Enable thresholded slow SQL logging.
+3. Boost trace sampling selectively for the affected endpoint.
+4. Limit to one instance/canary if needed.
+5. Build anonymized representative datasets for staging.
+6. Run controlled targeted reproductions.
+7. Remove temporary diagnostics once concluded.
 
-**Production observability nên tăng độ chi tiết theo bậc**, không chuyển từ “không gì” sang “toàn bộ raw dữ liệu”.
+**Production observability should escalate in tiers**, never jumping straight from "nothing" to "dump all raw data."
 
 ---
 
-## 48. Phương pháp “đo theo bậc” từ rẻ đến đắt
+## 48. Tiered Instrumentation from Cheapest to Most Expensive
 
-Một thang đo tham khảo:
+Reference ladder:
 
-| Bậc | Tín hiệu | Ví dụ | Đặc điểm |
+| Tier | Signal | Examples | Characteristics |
 | --- | --- | --- | --- |
-| 0 | Baseline low-cardinality metrics | HTTP latency, pool, DB health | Duy trì lâu dài |
-| 1 | Aggregate ORM metrics có chủ đích | Hibernate Statistics/Micrometer | Kiểm tra overhead trước khi bật rộng |
-| 2 | Slow-query / error logs | Ngưỡng SQL slow, exception classes | Giới hạn outliers |
-| 3 | Sampled JDBC tracing | 1 phần requests, endpoint-specific | Nối request với SQL |
-| 4 | Targeted SQL DEBUG | Một instance/cửa sổ ngắn | Log volume lớn |
-| 5 | Bind/extract TRACE hoặc profiler sâu | Staging/redacted diagnostic session | Chi phí/riêng tư cao |
+| 0 | Baseline low-cardinality metrics | HTTP latency, pool, DB health | Always on |
+| 1 | Intentional aggregate ORM metrics | Hibernate Statistics/Micrometer | Evaluate overhead before broad enablement |
+| 2 | Slow-query / error logs | SQL slow thresholds, exception classes | Bounds to outliers |
+| 3 | Sampled JDBC tracing | Subset of requests, endpoint-specific | Links requests to SQL |
+| 4 | Targeted SQL `DEBUG` | Single instance / short window | High log volume |
+| 5 | Bind/extract `TRACE` or deep profiler | Staging / redacted diagnostic session | High cost and privacy risk |
 
-Đây không phải “độ đắt” tuyệt đối: một APM sampling 100% với 50 spans/request có thể đắt hơn SQL DEBUG có filter tốt; một stats collector có query key cardinality lớn cũng có thể tốn memory. Nhưng nguyên tắc **bắt đầu từ tín hiệu rẻ và tăng độ chi tiết khi có lý do** vẫn hữu ích.
+These are not absolute costs: 100% APM sampling with 50 spans/request can cost more than well-filtered SQL DEBUG, and a stats collector tracking unbounded query keys consumes heavy memory. Still, **starting with cheap signals and escalating only when warranted** is sound practice.
 
-### Điều kiện nâng bậc
+### Escalation Criteria
 
-Chỉ nâng khi lớp trước chưa trả lời được câu hỏi. Ví dụ:
+Escalate only when the current tier fails to answer the question:
 
-- Chỉ số pool pending tăng → kiểm tra transactions và DB waits.
-- SQL slow logs xác định query shape → chạy EXPLAIN, không cần bind TRACE.
-- Chưa rõ call site → sampled traces/SQL comments.
-- Chưa rõ parameter-dependent plan → targeted sanitized parameter reproduction.
+- Pool pending climbs → check transactions and DB waits.
+- Slow SQL logs pinpoint query shape → run `EXPLAIN` without bind TRACE.
+- Call site unclear → sampled traces / static SQL comments.
+- Parameter-dependent plan suspected → targeted sanitized parameter repro.
 
-## 49. Playbook: endpoint có dấu hiệu N+1
+## 49. Playbook: Endpoint Showing Signs of N+1
 
-**Triệu chứng:** p95 tăng theo page size.
+**Symptom:** p95 climbs proportionally with page size.
 
-**Bước 1:** đo endpoint latency và rows returned.
+**Step 1:** Measure endpoint latency and returned rows.
 
-**Bước 2:** trong test cô lập, bật Hibernate SQL DEBUG và/or Statistics.
+**Step 2:** In an isolated test, enable Hibernate SQL DEBUG and/or Statistics.
 
-**Bước 3:** chạy page sizes 5, 20, 50 và đếm SQL statements.
+**Step 3:** Run page sizes 5, 20, and 50 and count SQL statements.
 
-**Bước 4:** nhận diện secondary SELECT theo customer/order line ID.
+**Step 4:** Identify secondary SELECTs keyed by customer or order line ID.
 
-**Bước 5:** sửa bằng DTO projection, FETCH JOIN to-one, EntityGraph hoặc batch fetching theo use case.
+**Step 5:** Fix with DTO projections, to-one `JOIN FETCH`, `EntityGraph`, or batch fetching per use case.
 
-**Bước 6:** chạy lại với cùng dữ liệu/concurrency, so sánh SQL count, rows processed và p95.
+**Step 6:** Re-run with identical data/concurrency and compare SQL counts, rows processed, and p95.
 
-**Bước 7:** tắt DEBUG, giữ regression test query count.
+**Step 7:** Disable DEBUG and keep a query-count regression test.
 
-### Kết luận cần có
+### Required Summary
 
-Không chỉ viết “N+1 fixed”. Ghi:
+Never write just "N+1 fixed." Record:
 
 ```text
 Before:
@@ -1544,124 +1544,124 @@ Regression protection:
   integration test query count + API latency dashboard
 ```
 
-Các số đo thực tế phải tự đo, không lấy ví dụ làm kết quả.
+Fill in real measured numbers, never tutorial examples.
 
-## 50. Playbook: pool connection exhausted
+## 50. Playbook: Connection Pool Exhausted
 
-**Triệu chứng:** request timeouts và pool pending tăng.
+**Symptom:** request timeouts and rising pool pending counts.
 
-**Bước 1:** xem active/idle/pending/timeout và DB max connections.
+**Step 1:** Inspect active/idle/pending/timeout and DB `max_connections`.
 
-**Bước 2:** xác định service route hoặc batch job có transactions dài.
+**Step 2:** Identify service routes or batch jobs running long transactions.
 
-**Bước 3:** xem traces: connection checkout time, SQL wait/execute và remote call duration.
+**Step 3:** Inspect traces: connection checkout, SQL waits/execution, and remote calls.
 
-**Bước 4:** kiểm tra DB locks và slow queries.
+**Step 4:** Inspect DB locks and slow queries.
 
-**Bước 5:** sửa transaction boundary, giảm giữ connection khi gọi remote service, tối ưu query/locks hoặc điều chỉnh pool theo DB capacity.
+**Step 5:** Tighten transaction boundaries, eliminate remote calls holding connections, fix slow queries/locks, or size the pool per DB capacity.
 
-**Bước 6:** load test với concurrency đại diện.
+**Step 6:** Load test at representative concurrency.
 
-### Chẩn đoán sai thường gặp
+### Common Misdiagnosis
 
-Tăng `maximumPoolSize` từ 20 lên 200 mà không xem DB capacity có thể chỉ chuyển bottleneck sang database và tăng contention.
+Bumping `maximumPoolSize` from 20 to 200 without checking DB capacity often just shifts the bottleneck into the database and worsens contention.
 
-Giải pháp phải dựa trên measurement về concurrency, connection hold time và throughput, không chỉ “pool hết thì tăng pool”.
+Base changes on measurements of concurrency, connection hold times, and throughput—never "pool ran out, so double the pool."
 
-## 51. Playbook: query chậm nhưng ORM statements ít
+## 51. Playbook: Slow Query with Few ORM Statements
 
-**Triệu chứng:** chỉ 2 SELECT/request nhưng DB time chiếm phần lớn.
+**Symptom:** only 2 SELECTs/request yet DB time dominates.
 
-**Bước 1:** bật slow-query threshold phù hợp hoặc dùng DB query digest.
+**Step 1:** Enable an appropriate slow-query threshold or read DB query digests.
 
-**Bước 2:** lấy SQL shape và safe parameter distribution.
+**Step 2:** Gather SQL shapes and safe parameter distributions.
 
-**Bước 3:** chạy EXPLAIN trên DBMS tương ứng.
+**Step 3:** Run `EXPLAIN` on the target DBMS.
 
-**Bước 4:** xem missing index, wrong joins, sort, full scan, row estimates, parameter selectivity và lock waits.
+**Step 4:** Check missing indexes, bad joins, sorts, full scans, row estimates, parameter selectivity, and lock waits.
 
-**Bước 5:** cải thiện index/SQL/query projection hoặc schema.
+**Step 5:** Improve indexes, SQL, projections, or schema.
 
-**Bước 6:** benchmark trên dữ liệu thực tế, kiểm tra impact các queries khác.
+**Step 6:** Benchmark on realistic data and check impact on other queries.
 
-Không bật bind/extract TRACE như bước đầu, vì vấn đề có thể xác định được bằng normalized SQL shape và DB plan.
+Do not start by enabling bind/extract TRACE, as normalized SQL shapes and DB plans usually diagnose this cleanly.
 
-## 52. Playbook: second-level cache hit thấp
+## 52. Playbook: Low Second-Level Cache Hit Rate
 
-**Triệu chứng:** DB load cao dù đã bật L2 cache.
+**Symptom:** DB load stays high despite enabling L2 cache.
 
-**Bước 1:** xác nhận entity/collection nào thực sự cacheable.
+**Step 1:** Confirm which entities/collections are actually cacheable.
 
-**Bước 2:** xem L2 hit/miss/put theo region, eviction/capacity.
+**Step 2:** Check L2 hit/miss/put by region, plus evictions and capacity.
 
-**Bước 3:** xem query có thật sự load theo ID hay vẫn chạy SQL tìm IDs.
+**Step 3:** Check whether queries load by ID or still run SQL searching for IDs.
 
-**Bước 4:** kiểm tra write rate làm invalidate cache.
+**Step 4:** Check write rates causing constant invalidations.
 
-**Bước 5:** xem cluster/network và cache serialization cost.
+**Step 5:** Check cluster/network and cache serialization costs.
 
-**Bước 6:** so throughput/DB SQL/latency/memory khi có và không L2.
+**Step 6:** Compare throughput, DB SQL, latency, and memory with and without L2.
 
-### Một kết quả hợp lệ
+### Valid Outcome
 
-“Bỏ L2 cache cho entity X” có thể là quyết định đúng nếu entity thay đổi liên tục, hit thấp và cache overhead vượt lợi ích. Không ép mọi entity vào L2 chỉ để tăng cache coverage.
+"Remove L2 cache from entity X" is often the right decision when an entity mutates frequently, hit rates stay low, and cache overhead outweighs gains. Never force every entity into L2 just to boost coverage metrics.
 
-## 53. Playbook: Hibernate transaction dài
+## 53. Playbook: Long Hibernate Transactions
 
-**Triệu chứng:** pool active cao, latency tăng, database locks kéo dài.
+**Symptom:** high active pool count, rising latency, prolonged database locks.
 
-**Bước 1:** quan sát transaction duration, connection holding, DB lock waits.
+**Step 1:** Measure transaction duration, connection hold time, and DB lock waits.
 
-**Bước 2:** phân tách thời gian ORM queries và business code.
+**Step 2:** Separate ORM query time from business logic time.
 
-**Bước 3:** tìm network calls hoặc chờ thread/blocking calls bên trong `@Transactional`.
+**Step 3:** Hunt for network calls, thread waits, or blocking calls inside `@Transactional`.
 
-**Bước 4:** xem flush/dirty checking với nhiều managed entities.
+**Step 4:** Check flush/dirty-checking costs across large numbers of managed entities.
 
-**Bước 5:** thu hẹp transaction boundary, batch processing hoặc đổi workflow theo business invariants.
+**Step 5:** Narrow transaction boundaries, chunk batch processing, or redesign workflows around business invariants.
 
-**Bước 6:** thử fault/retry scenarios và concurrency tests.
+**Step 6:** Run fault/retry and concurrency tests.
 
-Không chuyển một transaction thành nhiều transactions nhỏ tùy tiện nếu business yêu cầu atomicity; hãy thảo luận invariants và consistency.
+Never split one transaction into multiple smaller ones arbitrarily when business rules demand atomicity; evaluate invariants and consistency first.
 
-## 54. Playbook: batch job đột ngột chậm
+## 54. Playbook: Batch Job Suddenly Slow
 
-**Triệu chứng:** import 100.000 rows chậm hơn sau nâng cấp.
+**Symptom:** importing 100,000 rows slows down after an upgrade.
 
-Xem:
+Check:
 
 - Hibernate/JDBC batch size.
 - Identity vs sequence ID strategy.
-- Số entity trong Persistence Context.
+- Entity count in the Persistence Context.
 - Flush/clear cadence.
-- Entity listeners/Envers overhead.
-- Index/constraint/trigger cost.
+- Entity listeners / Envers overhead.
+- Index/constraint/trigger costs.
 - DB WAL/redo and lock contention.
 - GC allocations.
-- SQL logging/observability mới bật.
+- Newly enabled SQL logging/observability.
 
-Đặc biệt, nếu thời gian tăng ngay sau khi bật bind TRACE, đừng quy cho Hibernate mapping mà chưa đo overhead logging.
+Especially if runtime jumped right after turning on bind TRACE, measure logging overhead before blaming Hibernate mappings.
 
-## 55. Khi nào cần profiler?
+## 55. When Is a Profiler Needed?
 
-Nếu DB execution time nhỏ nhưng API latency hoặc CPU cao:
+When DB execution time is small yet API latency or CPU is high:
 
-- JFR/async profiler có thể chỉ ra CPU hotspots.
-- Allocation profiling có thể thấy entity hydration/proxy/DTO serialization.
-- Heap dump có thể thấy session/persistence context giữ quá nhiều managed entities.
-- Thread dumps có thể chỉ ra contention hoặc blocked I/O.
+- JFR/async-profiler reveals CPU hotspots.
+- Allocation profiling highlights entity hydration, proxies, and DTO serialization.
+- Heap dumps reveal sessions/persistence contexts retaining excessive managed entities.
+- Thread dumps expose lock contention or blocked I/O.
 
-Profiler có các mức overhead khác nhau. Ưu tiên sampling/profiling configurations được hỗ trợ và có kiểm soát trên production; heap dump có thể chứa toàn bộ dữ liệu nhạy cảm trong memory và phải được bảo vệ nghiêm ngặt.
+Profilers vary in overhead. Prefer supported, controlled sampling/profiling configs in production; heap dumps hold sensitive in-memory data and demand strict protection.
 
-### Đừng dùng SQL log để giải thích CPU-only slowdown
+### Do Not Use SQL Logs to Explain CPU-Only Slowdowns
 
-Một query lấy 100.000 rows có thể chạy DB nhanh nhưng Java object creation và JSON serialization rất đắt. Muốn hiểu vấn đề đó, cần profiling và rows/allocations metrics, không chỉ `EXPLAIN`.
+A query fetching 100,000 rows can run fast on the DB while Java object instantiation and JSON serialization cost heavily. Diagnose those via profiling and row/allocation metrics, not `EXPLAIN` alone.
 
 ---
 
-## 56. Thử nghiệm A/B mức observability
+## 56. A/B Testing Observability Tiers
 
-Một thử nghiệm đo chi phí:
+An overhead measurement experiment:
 
 ```text
 Scenario A: default metrics only
@@ -1671,100 +1671,100 @@ Scenario D: + sampled JDBC tracing
 Scenario E: + SQL DEBUG
 ```
 
-Với cùng workload, đo:
+Under identical workload, measure:
 
-| Chỉ tiêu | A | B | C | D | E |
+| Metric | A | B | C | D | E |
 | --- | --- | --- | --- | --- | --- |
-| Throughput | Đo | Đo | Đo | Đo | Đo |
-| Request p95 | Đo | Đo | Đo | Đo | Đo |
-| CPU | Đo | Đo | Đo | Đo | Đo |
-| Heap/GC | Đo | Đo | Đo | Đo | Đo |
-| Log MB/s | Đo | Đo | Đo | Đo | Đo |
-| Spans/s | Đo | Đo | Đo | Đo | Đo |
-| Dropped telemetry | Đo | Đo | Đo | Đo | Đo |
+| Throughput | Measure | Measure | Measure | Measure | Measure |
+| Request p95 | Measure | Measure | Measure | Measure | Measure |
+| CPU | Measure | Measure | Measure | Measure | Measure |
+| Heap/GC | Measure | Measure | Measure | Measure | Measure |
+| Log MB/s | Measure | Measure | Measure | Measure | Measure |
+| Spans/s | Measure | Measure | Measure | Measure | Measure |
+| Dropped telemetry | Measure | Measure | Measure | Measure | Measure |
 
-Đây là thiết kế thí nghiệm, không tự đo trong bài học. Nếu thay đổi Hibernate version, DB schema hoặc request mix cùng lúc, sẽ khó quy kết overhead cho instrumentation.
+This is an experimental design, not measured data within this lesson. Changing Hibernate version, DB schema, or request mix at the same time prevents attributing overhead cleanly.
 
-### Kết luận nên dựa vào đường cong tải
+### Base Conclusions on Load Curves
 
-Ở 50 requests/s, chi phí logging có thể chưa thấy; ở 2.000 requests/s, log shipper/collector có thể trở thành bottleneck. Vì vậy cần thử các mức concurrency đại diện, không chỉ đo local single-user.
+At 50 requests/s, logging cost may look invisible; at 2,000 requests/s, log shippers/collectors can bottleneck. Test across representative concurrency levels rather than single-user local runs.
 
-## 57. Kế hoạch bật diagnostics an toàn trên production
+## 57. Plan for Safely Enabling Diagnostics in Production
 
-Một runbook ngắn:
+Short runbook:
 
-1. Xác nhận sự cố, thời điểm, endpoint/tenant tier và SLO ảnh hưởng.
-2. Kiểm tra baseline metrics và DB health.
-3. Chọn một giả thuyết ưu tiên.
-4. Xác định loại telemetry tối thiểu đủ trả lời.
-5. Kiểm tra có PII/bind values/secret nguy cơ bị ghi không.
-6. Xin quyền theo chính sách vận hành nếu môi trường yêu cầu.
-7. Giới hạn instance/endpoint/time window/sampling.
-8. Đặt rollback/tắt config và người chịu trách nhiệm.
-9. Bật, quan sát chính overhead instrumentation.
-10. Thu số liệu, liên kết time ranges và request traces.
-11. Tắt hoặc giảm mức instrumentation.
-12. Ghi kết luận, bằng chứng đã redacted và action items.
-13. Tạo regression test hoặc alert mức phù hợp.
-14. Xóa/giảm retention diagnostic artifacts theo policy.
+1. Confirm the incident, timeframe, affected endpoint/tenant tier, and SLO.
+2. Check baseline metrics and DB health.
+3. Pick one priority hypothesis.
+4. Choose the minimum telemetry needed to test it.
+5. Audit risks of capturing PII, bind values, or secrets.
+6. Obtain operational approvals where required.
+7. Restrict instance, endpoint, time window, and sampling.
+8. Assign rollback/disable configs and an owner.
+9. Enable and watch instrumentation's own overhead.
+10. Collect metrics, correlating time ranges and request traces.
+11. Disable or reduce instrumentation.
+12. Document conclusions, redacted evidence, and action items.
+13. Add regression tests or right-sized alerts.
+14. Purge or expire diagnostic artifacts per retention policy.
 
-**Một chẩn đoán hoàn thành cần trạng thái “đã tắt lớp đo tạm thời”**, không chỉ có screenshot query chậm.
+**A finished investigation ends in the "temporary instrumentation turned off" state**, not merely a screenshot of a slow query.
 
-## 58. Tránh việc bật diagnostics bằng endpoint công khai
+## 58. Never Expose Diagnostic Toggles via Public Endpoints
 
-Ví dụ không nên:
+Anti-pattern:
 
 ```java
 @GetMapping("/debug/enable-all-sql-logs")
 public void enable() {
-    // Bật global SQL/bind TRACE cho mọi user.
+    // Enables global SQL/bind TRACE for all users.
 }
 ```
 
-Vấn đề:
+Risks:
 
-- Ai cũng có thể gây tăng tải.
-- Lộ dữ liệu vào log.
-- Không có audit/operator accountability.
-- Không giới hạn thời gian.
-- Bật toàn cluster không kiểm soát.
-- Có thể trở thành cách tấn công làm tăng chi phí/DoS.
+- Anyone can spike system load.
+- Sensitive data leaks into logs.
+- Zero auditability or operator accountability.
+- No time bounds.
+- Uncontrolled cluster-wide impact.
+- Turns into a cost/DoS attack vector.
 
-Nếu cần runtime toggle, dùng privileged configuration/operations interface, RBAC, time-bound settings, audit thay đổi và rollback. Ưu tiên bật từ deployment/configuration management có kiểm soát thay vì HTTP route public.
+If runtime toggles are required, use privileged ops/config interfaces with RBAC, time-bounded settings, change audits, and rollback. Prefer controlled deployment/config management over public HTTP routes.
 
-## 59. Redaction cần thực hiện trước khi dữ liệu nhạy cảm rời process
+## 59. Redaction Must Happen Before Sensitive Data Leaves the Process
 
-Có những chiến lược:
+Strategies:
 
-- Không collect bind values ngay từ đầu.
-- Chỉ log query fingerprints.
+- Avoid collecting bind values altogether.
+- Log only query fingerprints.
 - Allowlist stable attributes.
-- Mask fields trong structured logs.
-- Tokenize identifiers theo policy.
-- Giới hạn quyền truy cập collector và retention.
-- Bảo vệ traces/profiles/heap dumps như dữ liệu nội bộ nhạy cảm.
+- Mask fields in structured logs.
+- Tokenize identifiers per policy.
+- Restrict collector access and retention.
+- Treat traces/profiles/heap dumps as sensitive internal data.
 
-Cách yếu:
+Weak approach:
 
 ```text
-Log tất cả dữ liệu rồi sau đó tìm cách xóa PII trong UI.
+Log everything and figure out how to delete PII in the UI later.
 ```
 
-Khi dữ liệu đã đi qua shipper/queue/storage backups, redaction muộn có thể không thu hồi được toàn bộ copies.
+Once data flows through shippers, queues, and storage backups, late redaction cannot guarantee purging every copy.
 
-**Data minimization ở nguồn tốt hơn masking sau ingestion**, đặc biệt với bind/extract TRACE.
+**Source-level data minimization beats post-ingestion masking**, especially for bind/extract TRACE.
 
-## 60. Tránh đo sai vì caches/warmup
+## 60. Avoid Skewed Measurements from Caches/Warmup
 
-Khi benchmark một query:
+When benchmarking a query:
 
-- Lần đầu có thể warm JVM/JIT, connection pool, query plan cache, L1/L2 và DB buffer cache.
-- Lần sau có thể hit L1 hoặc L2, không phát SQL giống lần đầu.
-- Query cache có thể lưu result set.
-- Database plan và statistics có thể thay đổi sau migration.
-- Pool idle và warmed connections khác cold startup.
+- The first run warms JVM/JIT, connection pool, query plan cache, L1/L2, and DB buffer cache.
+- Subsequent runs hit L1 or L2 and emit different SQL.
+- Query cache may return cached result sets.
+- Database plans and statistics can shift post-migration.
+- Warmed idle pools differ from cold startup.
 
-Một test đúng cần định nghĩa rõ:
+A sound test specifies clearly:
 
 ```text
 Cold cache or warm cache?
@@ -1776,13 +1776,13 @@ Same DB query plan/data distribution?
 Same observability settings?
 ```
 
-Không so “cold Hibernate 5” với “warm Hibernate 6” rồi kết luận vì version.
+Never compare "cold Hibernate 5" against "warm Hibernate 6" and attribute the gap to version differences.
 
-## 61. Session lifecycle và closed context
+## 61. Session Lifecycle and Closed Contexts
 
-Một `EntityManager`/Session có thể được mở rộng bởi OSIV, background worker hoặc long-running transaction. Điều này ảnh hưởng số metrics và thời điểm log.
+An `EntityManager`/Session may span wider scopes via OSIV, background workers, or long transactions, altering metric counts and log timestamps.
 
-Ví dụ:
+Example:
 
 ```text
 HTTP request A
@@ -1793,358 +1793,358 @@ HTTP request B
     -> Session S3 spanning serialization
 ```
 
-Nếu session metrics ghi khi Session đóng, record có thể xuất hiện **sau** thời điểm service method trả kết quả. Phải dùng requestId/traceId hoặc correlation thích hợp để nối đúng.
+If session metrics log upon Session close, records appear **after** the service method returned. Use `requestId`/`traceId` correlation to link them accurately.
 
-Không suy từ thứ tự log lines rằng SQL chắc chắn thuộc request ngay trước nó khi ứng dụng đa luồng.
+Never assume an SQL log line belongs to the immediately preceding request in multi-threaded logs.
 
-## 62. Những giới hạn của instrumentation tự viết
+## 62. Limitations of Custom-Built Instrumentation
 
-Tự viết JDBC proxy/`StatementInspector`/interceptor có thể kiểm soát tốt, nhưng cần tính:
+Hand-rolling a JDBC proxy, `StatementInspector`, or interceptor gives fine control, yet must account for:
 
-- Threads/concurrent requests.
+- Concurrent threads and requests.
 - Transaction/Session vs request boundaries.
-- Prepared statement lifecycle.
+- Prepared statement lifecycles.
 - Async/Reactive context propagation.
-- Named queries/native SQL/Stored procedures coverage.
+- Named queries, native SQL, and stored procedures coverage.
 - Connection acquire vs execute timing.
-- Bind value redaction.
+- Bind-value redaction.
 - SQL normalization.
-- Batching và generated keys.
-- Resource cleanup và backpressure.
+- Batching and generated keys.
+- Resource cleanup and backpressure.
 
-Nếu thư viện được hỗ trợ như Micrometer/OpenTelemetry/JDBC proxy đã đáp ứng, nên ưu tiên nó để giảm maintenance. Nếu cần custom instrumentation, hãy giữ chức năng nhỏ, đo overhead riêng và bảo đảm không thay SQL semantics.
+When supported libraries like Micrometer, OpenTelemetry, or existing JDBC proxies fit, prefer them to cut maintenance burden. If writing custom instrumentation, keep it minimal, measure its overhead separately, and ensure it never alters SQL semantics.
 
-## 63. Không nhầm observability với auditing
+## 63. Do Not Confuse Observability with Auditing
 
 **Observability:**
 
-- Tại sao API chậm?
-- Bao nhiêu SQL?
-- Pool pending bao nhiêu?
-- Cache hit ratio ra sao?
+- Why is the API slow?
+- How many SQL queries ran?
+- How many connections are pending?
+- What is the cache hit ratio?
 
 **Audit/compliance:**
 
-- Ai đã thay đổi một đơn hàng?
-- Ai truy cập hồ sơ nhạy cảm?
-- Hành động bị từ chối hay thành công?
-- Bản ghi chứng cứ có bị sửa không?
+- Who modified an order?
+- Who accessed sensitive records?
+- Was the action allowed or denied?
+- Is the evidence log tamper-resistant?
 
-Không được lấy sampled trace/log làm chứng cứ bắt buộc nếu policy yêu cầu đầy đủ, cũng không nên giữ DEBUG SQL logs nhiều năm như một compliance trail mặc định.
+Never rely on sampled traces/logs as mandatory compliance evidence, nor retain verbose `DEBUG` SQL logs for years as a makeshift audit trail.
 
-Có thể dùng correlation IDs để nối observability và audit, nhưng **retention, integrity và completeness requirements khác nhau**.
+You can use correlation IDs to link observability and audit records, yet **retention, integrity, and completeness requirements differ**.
 
 ---
 
-## 64. Các lỗi thường gặp khi đo Hibernate
+## 64. Common Mistakes When Instrumenting Hibernate
 
-### Lỗi 1: bật `show_sql` trên production vô thời hạn
+### Mistake 1: Leaving `show_sql` Enabled Indefinitely in Production
 
-Có thể gây log volume lớn và khó quản trị.
+Causes massive log volumes and bypasses log pipelines.
 
-**Sửa:** dùng logger có level, thời hạn và phạm vi phù hợp.
+**Fix:** use structured loggers with proper levels, time windows, and scope.
 
-### Lỗi 2: bật bind TRACE để tìm N+1
+### Mistake 2: Enabling Bind TRACE to Find N+1
 
-N+1 thường xác định được từ query shapes/counts, không cần values.
+N+1 is visible from query shapes and counts, without values.
 
-**Sửa:** đo statements và secondary SELECT trước.
+**Fix:** count statements and spot repeated secondary SELECTs first.
 
-### Lỗi 3: dùng extracted-value TRACE mà không đánh giá PII
+### Mistake 3: Enabling Extracted-Value TRACE Without PII Review
 
-Có nguy cơ lộ dữ liệu đọc từ DB.
+Risks leaking raw database reads.
 
-**Sửa:** không collect trừ khi thật sự cần và đã bảo vệ dữ liệu.
+**Fix:** never collect unless strictly necessary and protected.
 
-### Lỗi 4: đọc `getPrepareStatementCount()` toàn cục thành SQL/request
+### Mistake 4: Reading Global `getPrepareStatementCount()` as SQL/Request
 
-Các requests khác cùng làm tăng counter.
+Concurrent requests increment the same counter.
 
-**Sửa:** dùng per-request tracing hoặc isolated test.
+**Fix:** use per-request tracing or isolated tests.
 
-### Lỗi 5: gọi `stats.clear()` từ controller production
+### Mistake 5: Calling `stats.clear()` from Production Controllers
 
-Làm biến dạng metrics cho toàn SessionFactory.
+Corrupts metrics across the entire `SessionFactory`.
 
-**Sửa:** chỉ clear trong test cô lập hoặc dùng time-series delta.
+**Fix:** clear only in isolated tests; use time-series deltas in production.
 
-### Lỗi 6: coi Hibernate Statistics đủ đo raw JDBC
+### Mistake 6: Assuming Hibernate Statistics Covers Raw JDBC
 
-`JdbcTemplate` và external tools không nhất thiết đi qua Statistics.
+`JdbcTemplate` and external tools bypass Hibernate Statistics.
 
-**Sửa:** kết hợp datasource/DB instrumentation.
+**Fix:** combine with datasource/DB instrumentation.
 
-### Lỗi 7: chỉ bật slow-query log nhưng bỏ qua N+1
+### Mistake 7: Enabling Only Slow-Query Logs and Missing N+1
 
-Nhiều SQL nhỏ có thể cộng thành một request chậm.
+Many tiny SQL calls add up to slow requests.
 
-**Sửa:** đo statement count và request trace.
+**Fix:** track statement counts and request traces.
 
-### Lỗi 8: chỉ nhìn average latency
+### Mistake 8: Watching Only Average Latency
 
-Che giấu long-tail và outliers.
+Hides long tails and outliers.
 
-**Sửa:** phân vị, error rate và throughput.
+**Fix:** track percentiles, error rates, and throughput.
 
-### Lỗi 9: kết luận L2 cache tốt chỉ từ hit ratio
+### Mistake 9: Judging L2 Cache Solely by Hit Ratio
 
-Memory/GC/SQL và invalidation có thể vẫn đắt.
+Memory, GC, secondary SQL, and invalidation can still cost heavily.
 
-**Sửa:** đo tác động end-to-end.
+**Fix:** measure end-to-end impact.
 
-### Lỗi 10: dùng full SQL text làm metric label
+### Mistake 10: Putting Full SQL Text in Metric Labels
 
-Tạo rất nhiều series và có nguy cơ PII.
+Explodes series counts and risks PII leaks.
 
-**Sửa:** query fingerprint/operation name có cardinality giới hạn.
+**Fix:** use bounded query fingerprints/operation names.
 
-### Lỗi 11: dùng tenantId/userId/orderId làm tags vô điều kiện
+### Mistake 11: Using `tenantId`/`userId`/`orderId` as Unbounded Tags
 
-Cardinality và quyền riêng tư không được kiểm soát.
+Uncontrolled cardinality and privacy risk.
 
-**Sửa:** bounded dimensions, logs/traces với bảo vệ phù hợp.
+**Fix:** bounded dimensions; keep IDs in protected logs/traces.
 
-### Lỗi 12: bật tracing 100% rồi nghĩ sampling miễn phí
+### Mistake 12: Tracing at 100% Assuming Sampling Is Free
 
-Instrumentation/export/collector có chi phí.
+Instrumentation, export, and collectors carry real cost.
 
-**Sửa:** lấy baseline overhead và chọn sampling strategy.
+**Fix:** measure baseline overhead and configure sampling intentionally.
 
-### Lỗi 13: tail sampling không tính collector buffer
+### Mistake 13: Tail Sampling Without Collector Buffer Sizing
 
-Collector có thể thiếu memory và drop spans.
+Collectors run out of memory and drop spans.
 
-**Sửa:** capacity plan và monitor dropped telemetry.
+**Fix:** capacity plan and alert on dropped telemetry.
 
-### Lỗi 14: đo query plan bằng H2 trong khi production là PostgreSQL
+### Mistake 14: Evaluating Query Plans on H2 While Production Runs PostgreSQL
 
-Dialect/index/planner khác.
+Dialects, indexes, and planners differ.
 
-**Sửa:** dùng DB engine và dữ liệu đại diện.
+**Fix:** test on the real DB engine with representative data.
 
-### Lỗi 15: chạy `EXPLAIN ANALYZE UPDATE` bừa bãi trên production
+### Mistake 15: Running `EXPLAIN ANALYZE UPDATE` Carelessly in Production
 
-Có thể thực thi SQL và tạo locks/changes.
+Executes actual SQL and creates locks/mutations.
 
-**Sửa:** test ở môi trường được phép.
+**Fix:** run in authorized non-production environments.
 
-### Lỗi 16: SQL DEBUG làm chậm app nhưng bị hiểu là Hibernate regression
+### Mistake 16: SQL DEBUG Slows the App and Gets Blamed on Hibernate Regression
 
-Cấu hình đo giữa hai phép thử khác nhau.
+Observability settings differed between runs.
 
-**Sửa:** A/B cùng observability settings.
+**Fix:** run A/B tests with identical observability settings.
 
-### Lỗi 17: quên OSIV/serialization phát SQL sau service
+### Mistake 17: Forgetting OSIV/Serialization SQL After Service Return
 
-Đo service method có thể thiếu SELECT.
+Measuring only the service method misses lazy SELECTs.
 
-**Sửa:** theo dõi full HTTP request hoặc dùng DTO.
+**Fix:** trace full HTTP requests or map to DTOs.
 
-### Lỗi 18: log Session metrics liên tục mà không giới hạn volume
+### Mistake 18: Logging Session Metrics Continuously Without Volume Bounds
 
-Mỗi Session có thể thêm một record lớn.
+Every Session adds a large record.
 
-**Sửa:** target environment/time window.
+**Fix:** restrict by environment and time window.
 
-### Lỗi 19: đo query chỉ trong một Session
+### Mistake 19: Measuring Queries Inside One Session
 
-L1 cache che JDBC, làm kết quả không đại diện.
+L1 cache hides JDBC work, giving unrepresentative counts.
 
-**Sửa:** nêu rõ cold/warm Session.
+**Fix:** separate and specify cold vs warm Session runs.
 
-### Lỗi 20: coi prepared statement count bằng query execution count
+### Mistake 20: Equating Prepared Statement Count with Query Execution Count
 
-Các counters có ý nghĩa khác nhau.
+The two counters measure different concepts.
 
-**Sửa:** đọc semantics và phối hợp các số liệu.
+**Fix:** understand semantics and correlate multiple metrics.
 
-### Lỗi 21: chỉ lấy max SQL time
+### Mistake 21: Tracking Only Max SQL Time
 
-Một query nhỏ chạy hàng triệu lần có thể đắt hơn.
+A tiny query executed millions of times can cost far more overall.
 
-**Sửa:** đo total time, count và percentile.
+**Fix:** monitor total time, call count, and percentiles.
 
-### Lỗi 22: tăng pool size trước khi đo transaction holding
+### Mistake 22: Increasing Pool Size Before Checking Transaction Hold Times
 
-Có thể chuyển bottleneck sang DB.
+Shifts bottlenecks onto the DB.
 
-**Sửa:** xem pool wait, locks và concurrency.
+**Fix:** inspect pool waits, locks, and concurrency.
 
-### Lỗi 23: instrument bằng `StatementInspector` rồi coi nó đo execution duration
+### Mistake 23: Treating `StatementInspector` as an Execution Timer
 
-Nó thấy SQL khi chuẩn bị/inspect, không tự đo toàn JDBC execution.
+It inspects SQL at preparation time, not full JDBC execution.
 
-**Sửa:** dùng JDBC timing/DB/trace.
+**Fix:** use JDBC timings, DB stats, and traces.
 
-### Lỗi 24: đưa user input vào SQL comment
+### Mistake 24: Putting User Input in SQL Comments
 
-Có thể lộ dữ liệu và làm query fingerprint phân mảnh.
+Exposes data and fragments query fingerprints.
 
-**Sửa:** comment là nhãn developer-controlled ổn định.
+**Fix:** restrict comments to stable developer-defined labels.
 
-### Lỗi 25: metric name được copy từ bài viết version khác
+### Mistake 25: Copying Metric Names from Docs for Other Versions
 
-Binder/Boot/Agent có thể đổi name/tags.
+Binders/Boot/agents change meter names and tags.
 
-**Sửa:** kiểm tra output thực tế của stack.
+**Fix:** verify actual emitted series on your stack.
 
-### Lỗi 26: quên index của monitoring backend
+### Mistake 26: Ignoring Monitoring Backend Indexing Limits
 
-Một query thống kê ngược trên series quá nhiều có thể chậm/đắt.
+Querying over bloated series slows or breaks dashboards.
 
-**Sửa:** giới hạn cardinality và retention.
+**Fix:** enforce cardinality and retention limits.
 
-### Lỗi 27: giữ log/traces quá lâu sau sự cố
+### Mistake 27: Retaining Incident Logs/Traces Too Long
 
-Tốn storage và kéo dài rủi ro PII.
+Increases storage costs and prolonged PII risk.
 
-**Sửa:** retention/cleanup theo policy.
+**Fix:** enforce retention and cleanup policies.
 
-### Lỗi 28: tắt hết logs khi tối ưu chi phí
+### Mistake 28: Turning Off All Logs to Cut Costs
 
-Mất khả năng phát hiện sự cố và forensic evidence cần thiết.
+Loses incident visibility and mandatory forensic evidence.
 
-**Sửa:** giữ baseline metrics/errors/security audit, chỉ giảm diagnostics không cần thiết.
+**Fix:** keep baseline metrics, errors, and security audits; trim redundant diagnostics.
 
-### Lỗi 29: bật global diagnostics mà không có người chịu trách nhiệm tắt
+### Mistake 29: Enabling Global Diagnostics with No Owner to Disable
 
-Overhead kéo dài sau khi incident đã kết thúc.
+Overhead lingers long after incidents close.
 
-**Sửa:** time-bound change và rollback owner.
+**Fix:** enforce time-boxed changes and explicit rollback owners.
 
-### Lỗi 30: không biến kết quả điều tra thành regression guard
+### Mistake 30: Failing to Convert Findings into Regression Guards
 
-Cùng lỗi N+1 quay lại trong release sau.
+The same N+1 returns in the next release.
 
-**Sửa:** integration tests, bounded alerts và query/latency budgets.
+**Fix:** add integration tests, bounded alerts, and query/latency budgets.
 
 ---
 
-## 65. Bài thực hành 1 — Đặt mục tiêu đo
+## 65. Practice 1 — Set a Measurement Goal
 
-Một endpoint có p95=600ms. Hãy viết ba giả thuyết độc lập:
+An endpoint has p95=600ms. Write three independent hypotheses:
 
 - N+1.
-- Pool connection contention.
-- Một SQL bị full table scan.
+- Connection pool contention.
+- A full table scan SQL query.
 
-Với mỗi giả thuyết, chọn loại telemetry tối thiểu và tiêu chí bác bỏ/xác nhận.
+For each hypothesis, select the minimal telemetry needed and clear confirmation/refutation criteria.
 
-## 66. Bài thực hành 2 — Hibernate SQL DEBUG
+## 66. Practice 2 — Hibernate SQL DEBUG
 
-Trong local/staging, bật:
+Locally or in staging, enable:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Chạy query list Orders và ghi lại:
+Run the list-Orders query and record:
 
-- Số statement shapes.
-- Các JOIN.
-- Có secondary SELECT cho Customer không?
-- Query pagination có LIMIT/OFFSET không?
+- Number of statement shapes.
+- Joins present.
+- Whether secondary Customer SELECTs fire.
+- Whether pagination uses `LIMIT`/`OFFSET`.
 
-Tắt DEBUG sau bài thực hành.
+Disable DEBUG afterward.
 
-## 67. Bài thực hành 3 — Thử bind TRACE an toàn
+## 67. Practice 3 — Safely Test Bind TRACE
 
-Dùng dữ liệu giả, bật `org.hibernate.orm.jdbc.bind=TRACE` trên Hibernate 6.x. Xem cách values được hiển thị và nhận diện nguy cơ privacy.
+Using fake data, enable `org.hibernate.orm.jdbc.bind=TRACE` on Hibernate 6.x. Observe how values print and identify privacy risks.
 
-Lập quy định không được bật bind logging diện rộng trên production khi chưa có phép và controls.
+Draft a rule forbidding broad production bind logging without authorization and controls.
 
-## 68. Bài thực hành 4 — Dùng Hibernate Statistics
+## 68. Practice 4 — Using Hibernate Statistics
 
-Bật:
+Enable:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Trong test cô lập, dùng `Statistics` đọc:
+In an isolated test, read via `Statistics`:
 
-- Prepare statement count.
-- Entity load/fetch count.
+- Prepared statement count.
+- Entity load/fetch counts.
 - Collection fetch count.
-- Query cache/L2 cache hit/miss nếu cache đang dùng.
+- Query cache / L2 cache hit/miss if caching is active.
 
-Phân biệt counter nào thuộc toàn SessionFactory và khi nào có thể dùng delta hợp lệ.
+Explain which counters are `SessionFactory`-wide and when deltas are valid.
 
-## 69. Bài thực hành 5 — N+1 theo ba page sizes
+## 69. Practice 5 — N+1 Across Three Page Sizes
 
-Dựng 5, 20 và 50 Orders với Customers khác nhau. Đếm SQL mỗi lần.
+Seed 5, 20, and 50 Orders with distinct Customers. Count SQL for each.
 
-Nếu statements tăng gần với số rows, sửa fetch plan/projection và đo lại. Đừng thay đổi cache settings giữa hai lần đo.
+If statements scale with rows, fix the fetch plan/projection and re-measure without altering cache settings between runs.
 
-## 70. Bài thực hành 6 — Slow query threshold
+## 70. Practice 6 — Slow-Query Threshold
 
-Trên staging, chọn một ngưỡng có ý nghĩa. Bật `hibernate.log_slow_query` và chạy:
+In staging, choose a meaningful threshold. Enable `hibernate.log_slow_query` and run:
 
-- Một query thực sự chậm.
-- Nhiều queries ngắn trong một request.
+- One genuinely slow query.
+- Many short queries inside one request.
 
-Giải thích vì sao tình huống thứ hai có thể không được slow-query logger phản ánh dù request tổng chậm.
+Explain why the second scenario misses the slow-query logger even though the overall request is slow.
 
-## 71. Bài thực hành 7 — Đo pool pending
+## 71. Practice 7 — Measuring Pool Pending
 
-Tạo workload concurrent (an toàn trên staging) và quan sát Hikari metrics. So sánh:
+Generate concurrent load (safely in staging) and watch Hikari metrics. Compare:
 
 - Pool wait time.
 - SQL execution time.
 - Transaction duration.
 - Request latency.
 
-Đề xuất thay đổi dựa trên bottleneck thật, không chỉ tăng pool max.
+Propose fixes targeting the real bottleneck rather than just bumping pool max.
 
-## 72. Bài thực hành 8 — Micrometer/Actuator
+## 72. Practice 8 — Micrometer/Actuator
 
-Nếu project dùng Spring Boot, expose metrics endpoint trong môi trường bảo vệ. Kiểm tra những series của Hikari, JVM, HTTP và Hibernate binder thực tế đang có.
+In a Spring Boot project, expose the metrics endpoint in a secured environment. Inspect actual emitted Hikari, JVM, HTTP, and Hibernate binder series.
 
-Tránh tự thêm binder trùng với auto-config.
+Avoid adding a binder that duplicates auto-configuration.
 
-## 73. Bài thực hành 9 — Trace một request
+## 73. Practice 9 — Tracing a Request
 
-Dùng OpenTelemetry/APM với sampling nhỏ để xem một request list Orders.
+Use OpenTelemetry/APM with low sampling to inspect one list-Orders request.
 
-Ghi nhận số JDBC spans và vị trí của các SELECT theo Customer. Không export bind values/PII.
+Note the JDBC span count and where Customer SELECTs occur. Never export bind values or PII.
 
-## 74. Bài thực hành 10 — Cardinality
+## 74. Practice 10 — Cardinality
 
-So sánh số time series giữa:
+Compare time series counts between:
 
 ```text
 db.query{operation="orders.list",outcome="ok"}
 ```
 
-và:
+and:
 
 ```text
 db.query{requestId="unique-per-request"}
 ```
 
-Giải thích vì sao cách thứ hai không bền vững trên metrics backend.
+Explain why the second breaks metrics backends.
 
-## 75. Bài thực hành 11 — Tính log budget
+## 75. Practice 11 — Calculating Log Budgets
 
-Giả sử 200 requests/s, 10 SQL/request, 300 bytes/record.
+Suppose 200 requests/s, 10 SQL/request, 300 bytes/record.
 
-Tính bytes/day và cộng thêm chi phí bind/extract logs, metadata, compression và retention. Thiết kế mức sampling/time window hợp lý.
+Compute bytes/day and factor in bind/extract logs, metadata, compression, and retention. Design sensible sampling and time windows.
 
-## 76. Bài thực hành 12 — Cache usefulness
+## 76. Practice 12 — Cache Usefulness
 
-Đo query cache hits/misses, L2 hits/misses, SQL count và p95 trước/sau bật cache.
+Measure query cache hits/misses, L2 hits/misses, SQL count, and p95 before and after enabling caches.
 
-Giải thích vì sao query cache hit vẫn có thể sinh SQL khi L2 miss.
+Explain why a query cache hit can still trigger SQL when L2 misses.
 
-## 77. Bài thực hành 13 — JFR hoặc allocation profiler
+## 77. Practice 13 — JFR or Allocation Profiler
 
-Dựng query trả nhiều entity fields/collections. So sánh DB execution time với CPU/allocations trong Java.
+Build a query returning many entity fields/collections. Compare DB execution time with Java CPU/allocations.
 
-Tìm trường hợp DTO projection cải thiện performance dù số SQL không giảm.
+Find a case where DTO projections improve performance even without lowering SQL count.
 
-## 78. Bài thực hành 14 — A/B observability
+## 78. Practice 14 — Observability A/B Comparison
 
-Với cùng workload, lần lượt bật:
+Under identical workload, enable progressively:
 
 - Baseline only.
 - Statistics.
@@ -2152,225 +2152,225 @@ Với cùng workload, lần lượt bật:
 - Sampled JDBC tracing.
 - SQL DEBUG.
 
-Đo p95, CPU, GC và log MB/s để xác định chi phí từng lớp trên môi trường của bạn.
+Measure p95, CPU, GC, and log MB/s to quantify each layer's cost in your environment.
 
-## 79. Bài thực hành 15 — Runbook tắt diagnostics
+## 79. Practice 15 — Diagnostic Shutdown Runbook
 
-Viết runbook có:
+Write a runbook specifying:
 
 - Owner.
-- Mục tiêu/giả thuyết.
-- Phạm vi instance/endpoint.
-- Dữ liệu nhạy cảm cần loại.
+- Goal/hypothesis.
+- Instance/endpoint scope.
+- Sensitive data exclusions.
 - Time window.
-- Metric overhead guard.
-- Rollback/tắt.
-- Evidence và kết luận.
+- Metric overhead guardrails.
+- Rollback/disable procedure.
+- Evidence and conclusions.
 
-Thực hành bật/tắt trong staging trước khi dùng production.
+Practice enabling and disabling in staging before using in production.
 
 ---
 
-## 80. Câu hỏi tự kiểm tra
+## 80. Self-Check Questions
 
-**1. “Bật đo theo mục đích” là gì?**
+**1. What is "purpose-driven instrumentation"?**
 
-Chọn tín hiệu và mức chi tiết dựa trên câu hỏi chẩn đoán cụ thể, phạm vi, chi phí và tiêu chí kết luận.
+Choosing signals and verbosity driven by a specific diagnostic question, bounded scope, cost budget, and exit criteria.
 
-**2. Metric khác log ở đâu?**
+**2. How do metrics differ from logs?**
 
-Metric biểu diễn xu hướng/counters/distributions; log lưu record của một sự kiện cụ thể với chi phí/độ chi tiết khác.
+Metrics track aggregate trends/counters/distributions; logs capture discrete event records with different cost and detail profiles.
 
-**3. Trace hữu ích khi nào?**
+**3. When are traces most useful?**
 
-Khi cần biết một request đi qua những bước/span nào và thời gian ở đâu.
+When tracking which steps/spans a request traverses and where time is spent across boundaries.
 
-**4. Hibernate `org.hibernate.SQL` giúp gì?**
+**4. What does Hibernate `org.hibernate.SQL` show?**
 
-Cho thấy SQL shapes Hibernate sinh, hữu ích tìm JOIN/N+1.
+SQL shapes generated by Hibernate—useful for spotting JOINs and N+1.
 
-**5. `show_sql` có nên dùng làm logging chính ở production không?**
+**5. Should `show_sql` be used as primary production logging?**
 
-Thường không; ưu tiên logging framework với level và policy.
+Usually no; prefer a logging framework with levels and policies.
 
-**6. Hibernate 6 dùng logger bind nào phổ biến?**
+**6. What is the standard bind logger in Hibernate 6?**
 
-`org.hibernate.orm.jdbc.bind` ở mức TRACE.
+`org.hibernate.orm.jdbc.bind` at `TRACE`.
 
-**7. Vì sao bind TRACE nhạy cảm?**
+**7. Why is bind TRACE sensitive?**
 
-Nó có thể chứa PII, secrets và dữ liệu nghiệp vụ.
+It can capture PII, secrets, and confidential business data.
 
-**8. Hibernate 5 có dùng cùng logger bind Hibernate 6 không?**
+**8. Does Hibernate 5 use the same bind logger as Hibernate 6?**
 
-Không nhất thiết; Hibernate 5 từng dùng `BasicBinder` và tên categories khác.
+Not necessarily; Hibernate 5 used `BasicBinder` and older category names.
 
-**9. Slow-query threshold có bắt được N+1 nhiều SQL ngắn không?**
+**9. Does slow-query threshold logging catch N+1 of many short SQL calls?**
 
-Không nhất thiết.
+Not necessarily.
 
-**10. `hibernate.generate_statistics` dùng làm gì?**
+**10. What does `hibernate.generate_statistics` do?**
 
-Bật thu thập thống kê Hibernate ở phạm vi SessionFactory/theo các cơ chế hỗ trợ.
+Enables Hibernate statistics collection at `SessionFactory` scope per supported mechanisms.
 
-**11. `getPrepareStatementCount()` có phải SQL count của một request không?**
+**11. Is `getPrepareStatementCount()` a single request's SQL count?**
 
-Không trên production đồng thời; đó thường là global counter.
+Not under concurrent production traffic; it is normally a global counter.
 
-**12. Có nên gọi `stats.clear()` trong controller production không?**
+**12. Should `stats.clear()` be called inside production controllers?**
 
-Không; nó reset shared statistics.
+No; it resets shared statistics.
 
-**13. Vì sao N+1 cần đo theo row cardinality?**
+**13. Why must N+1 be measured across varying row cardinalities?**
 
-Vì số secondary SELECT thường tăng theo số entity/association được truy cập.
+Because secondary SELECTs typically scale with the number of accessed entities/associations.
 
-**14. `StatementInspector` có đo database time trực tiếp không?**
+**14. Does `StatementInspector` directly measure database execution time?**
 
-Không, chủ yếu inspect SQL text khi chuẩn bị.
+No; it inspects SQL text during preparation.
 
-**15. `hibernate.use_sql_comments` dùng để làm gì?**
+**15. What is `hibernate.use_sql_comments` for?**
 
-Thêm comments để giúp nhận biết nguồn SQL khi đã bật và cấu hình đúng.
+Adding comments to help identify SQL origins when enabled and configured.
 
-**16. Vì sao SQL comment không nên chứa request ID hay email?**
+**16. Why shouldn't SQL comments contain request IDs or emails?**
 
-Lộ dữ liệu và làm query fingerprints/monitoring phân mảnh.
+It leaks data and fragments query fingerprints/monitoring.
 
-**17. Vì sao p95 API không bằng p95 SQL?**
+**17. Why does API p95 not equal SQL p95?**
 
-Chúng đo những population/boundaries khác nhau.
+They measure different populations and execution boundaries.
 
-**18. Pool pending tăng có nghĩa SQL chắc chắn chậm không?**
+**18. Does high pool pending prove SQL is slow?**
 
-Không. Có thể do long transactions hoặc pool sizing/concurrency.
+No. It can stem from long transactions or pool sizing/concurrency.
 
-**19. Tại sao tăng pool max không luôn giải quyết sự cố?**
+**19. Why doesn't raising max pool size always fix outages?**
 
-DB capacity/lock/contention có thể là bottleneck thật.
+DB capacity, locks, or contention may be the real bottleneck.
 
-**20. L2 cache hit cao có chứng minh API nhanh không?**
+**20. Does a high L2 cache hit ratio prove an API is fast?**
 
-Không; vẫn có query SQL, materialization, network và overhead khác.
+No; query SQL, materialization, network, and other overhead still exist.
 
-**21. Query cache hit có bảo đảm không chạy JDBC không?**
+**21. Does a query cache hit guarantee zero JDBC execution?**
 
-Không, nhất là khi cần L2 entity loads hoặc lazy associations.
+No, especially when L2 entity loads or lazy associations are needed.
 
-**22. Điều gì gây metrics cardinality cao?**
+**22. What causes high metric cardinality?**
 
-Labels có nhiều giá trị như requestId, userId, SQL text hoặc IDs.
+Labels with unbounded values such as `requestId`, `userId`, raw SQL text, or entity IDs.
 
-**23. Nên để traceId ở đâu?**
+**23. Where do `traceId`s belong?**
 
-Trong traces/logs có quyền truy cập phù hợp; không dùng mỗi traceId làm một metric series.
+In traces and properly secured logs—never as per-series metric labels.
 
-**24. Head sampling và tail sampling khác nhau?**
+**24. How do head sampling and tail sampling differ?**
 
-Head quyết định trước khi trace hoàn thành; tail quyết định sau khi quan sát kết quả, cần collector buffer và chi phí khác.
+Head decides before a trace finishes; tail decides after observing outcomes, requiring collector buffers and extra infrastructure cost.
 
-**25. Sampling có bỏ được mọi overhead không?**
+**25. Does sampling eliminate all instrumentation overhead?**
 
-Không; instrumentation/aggregation vẫn có thể có chi phí trước khi quyết định export.
+No; instrumentation and aggregation still incur cost prior to export filtering.
 
-**26. Có được sample security audit bắt buộc không?**
+**26. May mandatory security audit logs be sampled arbitrarily?**
 
-Không tự ý; phải tuân thủ chính sách kiểm toán/tính đầy đủ.
+No; follow audit and completeness policies.
 
-**27. `EXPLAIN ANALYZE` có thể thực thi DML không?**
+**27. Can `EXPLAIN ANALYZE` execute DML?**
 
-Trên nhiều DBMS, có; cần thận trọng với side effects.
+Yes on many DBMSs; handle side effects carefully.
 
-**28. Vì sao cold/warm cache quan trọng trong benchmark?**
+**28. Why do cold/warm caches matter in benchmarks?**
 
-L1/L2/DB buffer/query plan/JVM warmup thay đổi số SQL và thời gian.
+L1/L2, DB buffers, query plans, and JVM warmup drastically alter SQL counts and timings.
 
-**29. Khi nào cần profiler thay vì SQL log?**
+**29. When is a profiler needed instead of SQL logs?**
 
-Khi DB time thấp nhưng CPU/allocations/GC hoặc Java materialization cao.
+When DB time is low yet CPU, allocations, GC, or Java materialization are high.
 
-**30. Nên bật DEBUG trên toàn production mãi không?**
+**30. Should DEBUG stay on permanently across all of production?**
 
-Không, trừ khi đã chứng minh lợi ích, kiểm soát chi phí và bảo vệ dữ liệu.
+No, unless benefits are proven, costs bounded, and data protected.
 
-**31. Điều gì cần đo khi bật observability?**
+**31. What should you watch while observability is enabled?**
 
-Chính overhead CPU, p95, GC, log MB/s, spans/s và collector drops.
+Its own CPU, p95, GC, log MB/s, spans/s, and collector drops.
 
-**32. Trước khi kết luận cache hiệu quả cần đo gì?**
+**32. What must you measure before declaring a cache effective?**
 
-Cache hit/miss, SQL count, latency, memory/GC và invalidation.
+Cache hits/misses, SQL counts, latency, memory/GC, and invalidation rates.
 
-**33. Session metrics có bằng HTTP request metrics không?**
+**33. Do Session metrics equal HTTP request metrics?**
 
-Không nhất thiết; một request có thể dùng nhiều Sessions và ngược lại.
+Not necessarily; one request can open multiple Sessions and vice versa.
 
-**34. Vì sao raw SQL query string không nên là tag?**
+**34. Why shouldn't raw SQL strings serve as tags?**
 
-Cardinality và nguy cơ dữ liệu nhạy cảm.
+High cardinality and sensitive data exposure.
 
-**35. Một investigation thành công cần sản phẩm đầu ra gì?**
+**35. What deliverables conclude a successful investigation?**
 
-Giả thuyết/measurement, root cause, thay đổi đã chứng minh hiệu quả, regression guard và diagnostics đã được tắt/giảm.
+Confirmed hypothesis/measurements, root cause, verified fix, regression guard, and disabled/dialed-back temporary diagnostics.
 
 ---
 
-## 81. Checklist triển khai thực tế
+## 81. Practical Rollout Checklist
 
-Trước khi bật quan sát chi tiết trong một hệ thống Hibernate:
+Before enabling detailed observability in a Hibernate system:
 
-1. [ ] Có câu hỏi chẩn đoán rõ và một giả thuyết cần kiểm tra.
-2. [ ] Biết các phiên bản Hibernate, Spring Boot, Micrometer/agent đang chạy.
-3. [ ] Phân biệt SessionFactory counters với per-request/per-Session data.
-4. [ ] Đã có baseline HTTP/DB/pool/JVM metrics.
-5. [ ] Chọn tín hiệu rẻ nhất có thể trả lời câu hỏi.
-6. [ ] Ưu tiên metrics/slow-query trước khi bật full SQL DEBUG khi phù hợp.
-7. [ ] Không bật bind/extract TRACE chứa dữ liệu nhạy cảm một cách tùy tiện.
-8. [ ] Có threshold/sampling và phạm vi instance/time window.
-9. [ ] Tracing có trace IDs, spans và context propagation phù hợp.
-10. [ ] Metrics labels có cardinality ngân sách và không chứa PII.
-11. [ ] SQL comments/fingerprints không chứa raw input.
-12. [ ] Cache stats và query counts được diễn giải theo version/layout.
-13. [ ] Pool metrics được đo cùng DB waits/transaction duration.
-14. [ ] Có cách xác định SQL ngoài Hibernate Statistics, nếu ứng dụng dùng.
-15. [ ] Benchmark có cùng cache warmup/observability settings.
-16. [ ] Đã đo overhead chính của instrumentation và collector.
-17. [ ] Có alert khi log/traces backend bị nghẽn hoặc drop dữ liệu.
-18. [ ] Có access control, redaction và retention cho logs/traces/profiles.
-19. [ ] Có người chịu trách nhiệm và kế hoạch tắt diagnostics.
-20. [ ] Kết luận được lưu dưới dạng bằng chứng có thể tái tạo.
-21. [ ] Đã bổ sung test/alert ngăn lỗi hiệu năng quay trở lại.
-22. [ ] Không sample audit/security evidence bắt buộc theo policy.
-23. [ ] Không giả định mọi version dùng cùng logger names/metrics series.
-24. [ ] Đã tắt hoặc giảm mức đo tạm thời sau điều tra.
+1. [ ] Clear diagnostic question and testable hypothesis defined.
+2. [ ] Exact Hibernate, Spring Boot, Micrometer, and agent versions verified.
+3. [ ] `SessionFactory` counters distinguished from per-request/per-Session data.
+4. [ ] Baseline HTTP/DB/pool/JVM metrics established.
+5. [ ] Cheapest signal capable of answering the question selected.
+6. [ ] Metrics/slow-query preferred before full SQL `DEBUG` when sufficient.
+7. [ ] Sensitive bind/extract `TRACE` avoided unless strictly controlled.
+8. [ ] Thresholds, sampling, instance scope, and time windows defined.
+9. [ ] Tracing includes trace IDs, spans, and proper context propagation.
+10. [ ] Metric labels stay within cardinality budgets and contain no PII.
+11. [ ] SQL comments/fingerprints exclude raw user inputs.
+12. [ ] Cache stats and query counts interpreted per version/layout.
+13. [ ] Pool metrics evaluated alongside DB waits and transaction durations.
+14. [ ] Way to observe SQL outside Hibernate Statistics exists when applicable.
+15. [ ] Benchmarks hold cache warmup and observability settings constant.
+16. [ ] Overhead of instrumentation and collectors measured.
+17. [ ] Alerts monitor log/trace backend congestion or drops.
+18. [ ] Access controls, redaction, and retention configured for logs/traces/profiles.
+19. [ ] Named owner and shutdown plan assigned for temporary diagnostics.
+20. [ ] Findings recorded as reproducible evidence.
+21. [ ] Regression tests/alerts added to prevent recurrence.
+22. [ ] Mandatory audit/security logs left unsampled per policy.
+23. [ ] Logger names and metric series verified rather than assumed across versions.
+24. [ ] Temporary instrumentation disabled or dialed back post-investigation.
 
-## 82. Tổng kết
+## 82. Summary
 
-- **Đo đạc là một công cụ để đưa ra quyết định, không phải mục tiêu tự thân.**
-- Bắt đầu từ **triệu chứng, giả thuyết, phạm vi và tín hiệu cần thiết** trước khi thay log level.
-- **Hibernate SQL DEBUG** giúp thấy query shapes; bind/extract TRACE có rủi ro dữ liệu và chi phí lớn hơn.
-- **Hibernate Statistics** cung cấp nhiều counters hữu ích nhưng thường ở phạm vi `SessionFactory`; không đọc global delta thành SQL count cho một request đang chạy đồng thời.
-- **Slow-query logging** hữu ích cho SQL outliers, nhưng có thể bỏ qua N+1 gồm nhiều SQL ngắn.
-- **Micrometer, pool metrics, distributed tracing và DB diagnostics** bổ sung nhau để phân rã latency request.
-- **Cardinality và PII** là hai ranh giới phải bảo vệ khi xuất SQL/traces/metrics.
-- **Sampling và time-boxed diagnostics** giúp kiểm soát chi phí, nhưng không tự xóa mọi instrumentation overhead.
-- **Đo chính overhead observability** bằng CPU, p95, allocations/GC, bytes và collector drops.
-- **Không tối ưu chỉ theo số SQL hoặc cache hit ratio**; kết quả cuối là request throughput, latency, DB load và correctness.
-- **Luôn có kế hoạch tắt lớp đo tạm thời** và biến phát hiện thành regression tests/alerts.
+- **Instrumentation is a tool for making decisions, not an end in itself.**
+- Start from **symptoms, hypotheses, scope, and required signals** before changing log levels.
+- **Hibernate SQL `DEBUG`** reveals query shapes; bind/extract `TRACE` carries steep privacy risks and higher overhead.
+- **Hibernate Statistics** provides helpful counters yet is normally `SessionFactory`-scoped; never read global deltas as per-request SQL counts under concurrency.
+- **Slow-query logging** catches SQL outliers yet can miss N+1 composed of many short statements.
+- **Micrometer, pool metrics, distributed tracing, and DB diagnostics** complement one another to decompose request latency.
+- **Cardinality and PII** are strict boundaries whenever exporting SQL, traces, or metrics.
+- **Sampling and time-boxed diagnostics** bound cost, though they never erase all instrumentation overhead.
+- **Measure observability's own overhead** via CPU, p95, allocations/GC, bytes, and collector drops.
+- **Never optimize solely for SQL count or cache hit ratio**; what matters is throughput, latency, DB load, and correctness.
+- **Always plan to disable temporary diagnostics** and convert findings into regression tests and alerts.
 
-**Ghi nhớ cuối cùng:** khi điều tra hiệu năng Hibernate, câu hỏi đúng không phải “Có thể bật thêm log gì?”, mà là **“Tín hiệu nhỏ nhất nào giúp chứng minh hoặc bác bỏ giả thuyết này với chi phí và rủi ro chấp nhận được?”**. Một chiến lược quan sát tốt đủ chi tiết để phát hiện nguyên nhân, đủ tiết kiệm để vận hành dài hạn và đủ an toàn để không biến công cụ chẩn đoán thành một nguồn rò rỉ dữ liệu hay bottleneck mới.
+**Final takeaway:** when investigating Hibernate performance, the right question is not "what extra logs can we turn on?" but **"what is the smallest signal that proves or refutes this hypothesis at acceptable cost and risk?"** A strong observability strategy is detailed enough to isolate root causes, lean enough to run sustainably, and safe enough never to turn diagnostics into a data leak or new bottleneck.
 
 ---
 
-## Tài liệu tham khảo để đối chiếu theo phiên bản
+## References for Version Verification
 
-1. [Hibernate ORM 6.6 User Guide — Statistics and SQL logging](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#statistics): logging categories, thống kê SessionFactory và các cơ chế đo.
-2. [Hibernate ORM 6.6 Javadocs — Statistics](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html): các bộ đếm, thao tác điều khiển và query statistics.
-3. [Hibernate ORM 6.6 Javadocs — StatementInspector](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/resource/jdbc/spi/StatementInspector.html): interception SQL trước prepare.
-4. [Hibernate ORM 6.6 Javadocs — AvailableSettings](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/cfg/AvailableSettings.html): các Hibernate settings, bao gồm query/statistics/SQL logging.
-5. [Spring Boot Actuator Metrics Reference](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): tích hợp Micrometer, HTTP/JVM/JDBC pool/Hibernate metrics theo phiên bản.
-6. [Micrometer Reference](https://docs.micrometer.io/micrometer/reference/): các meter types, histograms, tags và instrumentation.
-7. [OpenTelemetry Java Documentation](https://opentelemetry.io/docs/languages/java/): instrumentation, traces, sampling và context propagation.
-8. [HikariCP Configuration](https://github.com/brettwooldridge/HikariCP): pool metrics, connection timeout và leak-detection settings.
+1. [Hibernate ORM 6.6 User Guide — Statistics and SQL logging](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#statistics): logging categories, SessionFactory statistics, and measurement mechanisms.
+2. [Hibernate ORM 6.6 Javadocs — Statistics](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html): counters, control methods, and query statistics.
+3. [Hibernate ORM 6.6 Javadocs — StatementInspector](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/resource/jdbc/spi/StatementInspector.html): SQL interception prior to prepare.
+4. [Hibernate ORM 6.6 Javadocs — AvailableSettings](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/cfg/AvailableSettings.html): Hibernate settings, including query/statistics/SQL logging.
+5. [Spring Boot Actuator Metrics Reference](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer integration and HTTP/JVM/JDBC pool/Hibernate metrics per version.
+6. [Micrometer Reference](https://docs.micrometer.io/micrometer/reference/): meter types, histograms, tags, and instrumentation.
+7. [OpenTelemetry Java Documentation](https://opentelemetry.io/docs/languages/java/): instrumentation, traces, sampling, and context propagation.
+8. [HikariCP Configuration](https://github.com/brettwooldridge/HikariCP): pool metrics, connection timeouts, and leak-detection settings.
 
-Tài liệu chính thức là nguồn để xác minh tên properties/logger/API; lựa chọn mức đo và việc bật ở production vẫn phải dựa vào workload, quyền dữ liệu, ngân sách và hiệu quả đo thực tế.
+Official documentation is the reference for verifying exact property, logger, and API names; choosing instrumentation levels and enabling them in production still depends on workload, data governance, budgets, and empirical measurement.

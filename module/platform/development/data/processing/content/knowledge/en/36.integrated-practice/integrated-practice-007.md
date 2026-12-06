@@ -1,147 +1,147 @@
-# Thiết kế công bố kết quả không bị lặp khi chạy lại
+# Designing Idempotent Result Publication Across Reruns
 
-## 1. Bài toán thực tế: tính đúng rồi vẫn có thể ghi trùng
+## 1. Real-World Problem: Computing Correctly Can Still Write Duplicates
 
-Trong hệ thống **DATA_PROCESSING**, một pipeline có thể đọc dữ liệu, chuẩn hóa, lọc, biến đổi, loại trùng, join, gom nhóm và tổng hợp bằng Java Collections hoặc Stream API. Kết quả sau đó được công bố vào database, file, object storage, API hoặc message broker để hệ thống khác sử dụng. Dù logic tính toán đúng, **việc công bố** vẫn có thể làm kết quả sai nếu job chạy lại.
+In a **DATA_PROCESSING** system, a pipeline may read data, normalize, filter, transform, deduplicate, join, group, and aggregate using Java Collections or the Stream API. The output is then published to a database, file, object storage, API, or message broker for downstream systems. Even when computation logic is bug-free, **publication** can still corrupt results if a job reruns.
 
-Giả sử batch tính tổng doanh thu ngày `2026-11-28`:
+Suppose a batch computes daily revenue for `2026-11-28`:
 
-1. Job đọc các giao dịch và tính đúng doanh thu của khách hàng A là **1.500 cent**.
-2. Job ghi kết quả vào bảng đích và database đã commit.
-3. Kết nối đứt ngay trước khi client nhận thông báo thành công.
-4. Bộ lập lịch không biết lần đầu đã ghi xong nên chạy lại.
-5. Nếu mỗi lần chạy đều dùng `INSERT` với một khóa mới, khách hàng A xuất hiện hai hàng. Nếu cộng `+1.500` vào một bộ đếm tích lũy, tổng bị nhân đôi.
+1. The job reads transactions and accurately computes customer A's revenue as **1,500 cents**.
+2. The job writes the result to the target table and the database commits.
+3. The connection drops right before the client receives the success acknowledgment.
+4. The scheduler does not know the first run committed and reruns the job.
+5. If every run performs an `INSERT` with a fresh key, customer A ends up with two rows. If it adds `+1,500` to an accumulator counter, the total doubles.
 
-Chỉ thêm retry, checkpoint hoặc xử lý nhanh hơn không giải quyết được vấn đề. Để bảo đảm **kết quả có hiệu lực một lần**, thiết kế phải trả lời: *hai lần công bố nào thực chất là cùng một kết quả nghiệp vụ?* và *đích ghi phản ứng ra sao khi nhận lại kết quả đó?*
+Simply adding retries, checkpoints, or faster processing does not solve this. To guarantee an **effective-once result**, the design must answer: *which two publications represent the exact same logical business result?* and *how does the destination react when receiving that result again?*
 
-Sau bài thực hành, người học sẽ:
+After this exercise, learners will:
 
-- Phân biệt bản ghi đầu vào trùng, việc tính toán lặp, lệnh ghi lặp và kết quả được người dùng nhìn thấy bị lặp.
-- Đặt **khóa công bố ổn định** và **bất biến đầu ra** cho mỗi đơn vị công việc logic.
-- Tổ chức tính toán, staging, commit và retry mà không tạo công bố trùng.
-- Hiểu giới hạn của transaction trong một database và cách mở rộng qua nhiều hệ thống.
-- Thiết kế kiểm thử cho crash, mất ACK, chạy song song, phát lại dữ liệu và kết quả thay đổi.
+- Distinguish duplicate input records, repeated computation, repeated write commands, and duplicate visible outputs.
+- Define a **stable publication key** and **output invariant** for each logical unit of work.
+- Structure computation, staging, commit, and retries without creating duplicate publications.
+- Understand single-database transaction boundaries and how to span multiple systems.
+- Design tests for crashes, lost ACKs, concurrent runs, data replays, and changed outputs.
 
-## 2. Xác định chính xác “không bị lặp”
+## 2. Defining "No Duplicates" Precisely
 
-Một pipeline có thể lặp ở nhiều tầng. Cần chọn đúng tầng mà hệ thống cam kết bảo vệ.
+A pipeline can duplicate work at multiple layers. Choose the exact layer the system commits to protect.
 
-| Hiện tượng | Ví dụ | Cơ chế phù hợp |
+| Phenomenon | Example | Appropriate mechanism |
 |---|---|---|
-| **Trùng input** | `eventId=e2` xuất hiện hai lần trong cùng batch | Dedup theo ID sự kiện và phạm vi thời gian |
-| **Đọc lại input** | Consumer đọc lại cùng event sau restart | State dedup, xử lý idempotent hoặc transaction phù hợp |
-| **Tính toán lại batch** | Scheduler chạy lại ngày đã xử lý | Cùng logical batch key và input snapshot |
-| **Gọi lệnh ghi lại** | Gửi lại request sau timeout | Idempotency key ở phía sink và xử lý trùng |
-| **Công bố hai phiên bản** | Kết quả cũ và kết quả đã hiệu chỉnh cùng hiển thị như bản mới | Revision/commit pointer, quy tắc “phiên bản hiện hành” |
-| **Phát lại thông báo downstream** | Outbox hoặc broker gửi lại event công bố | Consumer dedup theo event/publication ID |
+| **Duplicate input** | `eventId=e2` appears twice in one batch | Deduplicate by event ID and time scope |
+| **Re-reading input** | Consumer rereads the same event after restart | Dedup state, idempotent processing, or matching transactions |
+| **Recomputing batch** | Scheduler reruns an already-processed day | Same logical batch key and input snapshot |
+| **Retrying write call** | Resending a request after timeout | Sink-side idempotency key and duplicate handling |
+| **Publishing two versions** | Old and corrected results both appear active | Revision/commit pointer and "active version" rule |
+| **Replaying downstream notifications** | Outbox or broker redelivers publication event | Consumer dedup by event/publication ID |
 
-Hai khái niệm dễ nhầm:
+Two commonly confused concepts:
 
-- **At-least-once delivery:** hệ thống có thể giao hoặc xử lý cùng dữ liệu nhiều lần để tránh mất dữ liệu.
-- **Exactly-once effect / effective-once publication:** mặc dù có thể có nhiều lần thử, trạng thái kết quả quan sát được vẫn tương đương với một lần công bố thành công cho **cùng đơn vị công việc logic**.
+- **At-least-once delivery:** the system may deliver or process the same data multiple times to avoid losing it.
+- **Exactly-once effect / effective-once publication:** despite multiple attempts, the observed end state equals a single successful publication for **the same logical unit of work**.
 
-Một lời hứa “exactly once” cần nêu ranh giới: một bảng database, một topic và consumer trong cùng giao thức transaction, hay **toàn bộ** nguồn → xử lý → sink → downstream. Không suy ra bảo đảm end-to-end chỉ vì dùng một transaction trong database hoặc một tùy chọn exactly-once của framework.
+Any "exactly once" claim must state its boundary: a single database table, a topic and consumer within the same transaction protocol, or **end-to-end** source → processing → sink → downstream. Never extrapolate end-to-end guarantees merely from using one DB transaction or a framework's exactly-once flag.
 
-**Bất biến cần đạt cho bài này:** Với cùng `publicationKey` và cùng nội dung đã xác định, gọi công bố một hay nhiều lần chỉ tạo **một bộ kết quả đã commit**. Nếu cùng khóa nhưng nội dung thay đổi, hệ thống phải báo xung đột để người vận hành quyết định tạo revision mới hoặc điều tra nguồn dữ liệu.
+**Target invariant for this exercise:** For the same `publicationKey` and the same deterministic contents, invoking publication once or many times creates **one committed result set**. If the same key arrives with changed contents, the system must flag a conflict so operators can issue a new revision or investigate the source.
 
-## 3. Bắt đầu từ hợp đồng công bố, không bắt đầu từ câu lệnh INSERT
+## 3. Start from the Publication Contract, Not the INSERT Statement
 
-Giả sử batch tạo một snapshot doanh thu theo khách hàng. Ta định nghĩa:
+Suppose a batch produces a customer revenue snapshot. Define:
 
-| Trường | Ý nghĩa | Ví dụ minh họa |
+| Field | Meaning | Illustrative example |
 |---|---|---|
-| `dataset` | Loại kết quả | `customer-revenue` |
-| `tenant` | Phạm vi khách hàng/tổ chức | `tenant-a` |
-| `businessPeriod` | Ngày/cửa sổ nguồn được tổng hợp | `2026-11-28` theo UTC |
-| `inputSnapshotId` | Phiên bản dữ liệu nguồn bất biến | `orders-snapshot-42` |
-| `logicVersion` | Phiên bản hợp đồng/thuật toán | `revenue-v1` |
-| `revision` | Lần hiệu chỉnh được phép công bố | `r1` |
-| `publicationKey` | Định danh ổn định của **kết quả logic** | `tenant-a/customer-revenue/2026-11-28/r1` |
-| `contentFingerprint` | Dấu vân tay nội dung kết quả chuẩn hóa | SHA-256 trên các hàng đã sắp xếp |
-| `attemptId` | Định danh **một lần thử** để truy vết | UUID mới cho mỗi retry |
+| `dataset` | Result type | `customer-revenue` |
+| `tenant` | Customer/organization scope | `tenant-a` |
+| `businessPeriod` | Aggregated source date/window | `2026-11-28` in UTC |
+| `inputSnapshotId` | Immutable source data version | `orders-snapshot-42` |
+| `logicVersion` | Contract/algorithm version | `revenue-v1` |
+| `revision` | Authorized correction number | `r1` |
+| `publicationKey` | Stable identifier of the **logical result** | `tenant-a/customer-revenue/2026-11-28/r1` |
+| `contentFingerprint` | Hash of canonicalized result contents | SHA-256 over sorted rows |
+| `attemptId` | Identifier of **one execution attempt** for tracing | Fresh UUID per retry |
 
-Đặt `publicationKey` từ các chiều xác định **đơn vị công bố**, có ranh giới tenant, ngày/cửa sổ, revision và quy tắc version rõ ràng. Nếu thay đổi input snapshot hoặc logic mà làm kết quả khác, hãy phát hành qua một **revision mới** hoặc cơ chế cập nhật có hợp đồng; không lặng lẽ ghi đè nội dung của khóa cũ.
+Construct `publicationKey` from the dimensions defining the **publication unit**, with explicit tenant, date/window, revision, and version rules. If an input snapshot or logic change alters outputs, publish under a **new revision** or a contracted update mechanism; never silently overwrite an existing key's contents.
 
-**Không dùng attempt ID, process ID, timestamp lúc chạy hoặc UUID ngẫu nhiên làm publication key**: retry sẽ tạo khóa khác và không còn khả năng nhận diện cùng một công việc. Cũng không dùng riêng `contentFingerprint` làm key: hai ngày có doanh thu tình cờ giống nhau vẫn là hai công bố nghiệp vụ khác nhau.
+**Never use attempt ID, process ID, runtime timestamp, or a random UUID as the publication key:** retries would generate a new key and lose the ability to recognize the same logical work. Nor use `contentFingerprint` alone as the key: two days that happen to have identical revenues are still two distinct business publications.
 
-### Tách danh tính lần thử và danh tính kết quả
+### Separating Attempt Identity from Result Identity
 
 ~~~text
 Logical work: tenant-a / customer-revenue / 2026-11-28 / r1
-    ├── attempt-001 → timeout sau commit
-    ├── attempt-002 → nhận diện ALREADY_PUBLISHED
-    └── attempt-003 → vẫn ALREADY_PUBLISHED
+    ├── attempt-001 → timeout after commit
+    ├── attempt-002 → recognized ALREADY_PUBLISHED
+    └── attempt-003 → still ALREADY_PUBLISHED
 
-Publication key:  cố định ở cả ba attempts
-Attempt ID:       thay đổi ở mỗi lần thực hiện
-Output đã commit: một snapshot, không thêm hàng trùng
+Publication key:  fixed across all three attempts
+Attempt ID:       changes on every execution
+Committed output: one snapshot, no duplicate rows added
 ~~~
 
-**Fingerprint** được tính từ output với một cách mã hóa xác định: sắp xếp theo khóa, dùng cùng charset và đơn vị đo, chọn quy tắc làm tròn, ghi độ dài trường, bỏ các metadata biến đổi theo thời gian chạy. Nếu cần so sánh trên nhiều ngôn ngữ, phải công bố rõ định dạng canonical bytes và phiên bản của thuật toán hash.
+**Fingerprint** is computed from the output via deterministic encoding: sort by key, use consistent charset and units, fix rounding rules, encode field lengths, and omit runtime-varying metadata. If comparing across languages, document the canonical byte format and hash algorithm version.
 
-## 4. Thiết kế luồng công bố an toàn
+## 4. Designing a Safe Publication Flow
 
-Trong thực hành batch, ta tách **tính toán kết quả** khỏi **đánh dấu kết quả đã có hiệu lực**:
+In batch practice, separate **computing the result** from **marking the result active**:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn bất biến / input snapshot"] --> B["Pipeline thực<br/>normalize, filter, dedup, aggregate"]
-    B --> C["Tạo output + fingerprint"]
+    A["Immutable source / input snapshot"] --> B["Core pipeline<br/>normalize, filter, dedup, aggregate"]
+    B --> C["Produce output + fingerprint"]
     C --> D["Publish(publicationKey, output)"]
-    D --> E{"Khóa chưa tồn tại?"}
-    E -- "Có" --> F["Transaction:<br/>ghi manifest + tất cả rows"]
+    D --> E{"Key absent?"}
+    E -- "Yes" --> F["Transaction:<br/>write manifest + all rows"]
     F --> G["COMMIT"]
-    E -- "Không" --> H{"Fingerprint trùng?"}
-    H -- "Có" --> I["ALREADY_PUBLISHED<br/>không ghi thêm"]
-    H -- "Không" --> J["CONFLICT<br/>điều tra hoặc revision mới"]
-    G --> K["PUBLISHED<br/>kết quả nhìn thấy"]
+    E -- "No" --> H{"Fingerprint matches?"}
+    H -- "Yes" --> I["ALREADY_PUBLISHED<br/>no extra writes"]
+    H -- "No" --> J["CONFLICT<br/>investigate or new revision"]
+    G --> K["PUBLISHED<br/>visible result"]
 ~~~
 
-Thiết kế này tạo ba kết quả rõ ràng: **PUBLISHED** (lần đầu đã commit), **ALREADY_PUBLISHED** (lần thử lại cùng nội dung) và **CONFLICT** (cùng identity nhưng dữ liệu khác). Lỗi bất thường khác như mất kết nối, lỗi ghi hoặc lỗi validation phải được báo để retry có kiểm soát.
+This yields three clear outcomes: **PUBLISHED** (first commit), **ALREADY_PUBLISHED** (retry with identical contents), and **CONFLICT** (same identity, different data). Other anomalies such as lost connections, write errors, or validation failures must be raised for controlled retries.
 
-Mỗi lần retry nên **đọc lại trạng thái công bố từ nơi lưu bền vững** trước khi quyết định có phải ghi tiếp. Trạng thái trong bộ nhớ của worker không đủ, vì worker có thể crash sau commit hoặc các attempt chạy trên máy khác nhau.
+Every retry should **reread publication status from durable storage** before deciding whether to write. Worker in-memory state is insufficient because workers can crash post-commit or attempts may run on different hosts.
 
-### Ba nguyên tắc quan trọng
+### Three Key Principles
 
-1. **Atomicity:** hàng kết quả và dấu hiệu “đã công bố” phải xuất hiện cùng nhau, hoặc cùng không xuất hiện. Nếu nằm trong một database transactional, đặt chúng trong **một transaction**.
-2. **Uniqueness:** nơi lưu cần ràng buộc duy nhất trên publication key. Chỉ kiểm tra `SELECT` xem chưa tồn tại rồi `INSERT` mà thiếu unique constraint sẽ có race khi hai worker cùng chạy.
-3. **Consistency:** lặp lại cùng publication key nhưng nội dung khác phải được nhận diện. `ON CONFLICT DO NOTHING` đơn thuần có thể che giấu một lỗi tạo kết quả không ổn định.
+1. **Atomicity:** result rows and the "published" marker must appear together or not at all. In a transactional database, place both in **one transaction**.
+2. **Uniqueness:** storage must enforce a unique constraint on the publication key. Doing a `SELECT` check followed by `INSERT` without a unique constraint races when two workers run concurrently.
+3. **Consistency:** repeating the same publication key with differing contents must be detected. Plain `ON CONFLICT DO NOTHING` can hide a non-deterministic computation bug.
 
-## 5. Bài toán dữ liệu và oracle cho ca thực hành
+## 5. Data Problem and Oracle for the Practice Case
 
-Giả sử input của batch là các sự kiện đơn hàng đã được chụp thành một snapshot bất biến. Quy tắc:
+Assume batch inputs are order events captured in an immutable snapshot. Rules:
 
-- Chỉ nhận đơn `PAID`; chuẩn hóa mã khách hàng bằng `trim` và `toUpperCase(Locale.ROOT)`.
-- Một `eventId` PAID chỉ được tính một lần; bản phát lại có cùng payload được bỏ qua. Trùng ID nhưng nội dung khác phải báo lỗi.
-- Cộng `amountCents` bằng số nguyên `long` với `Math.addExact` để phát hiện overflow.
-- Nhóm theo mã khách hàng và sắp xếp kết quả theo khóa.
-- Công bố **snapshot của đúng một logical batch**, không cộng tăng vào bảng kết quả đã công bố.
+- Accept only `PAID` orders; normalize customer codes with `trim` and `toUpperCase(Locale.ROOT)`.
+- A PAID `eventId` is counted only once; replays with identical payloads are skipped. Duplicate IDs with different payloads must raise an error.
+- Sum `amountCents` using `long` integers with `Math.addExact` to catch overflow.
+- Group by customer code and sort outputs by key.
+- Publish the **snapshot of one logical batch**, never incrementing an existing published table.
 
 Fixture:
 
-| Sự kiện | Customer | Cent | Trạng thái | Xử lý |
+| Event | Customer | Cents | Status | Action |
 |---|---|---:|---|---|
 | e1 | ` a ` | 1.000 | PAID | A +1.000 |
 | e2 | A | 500 | PAID | A +500 |
-| e2 (phát lại y hệt) | A | 500 | PAID | Bỏ do trùng eventId |
+| e2 (exact replay) | A | 500 | PAID | Drop due to duplicate eventId |
 | e3 | ` b ` | 1.200 | PAID | B +1.200 |
-| e4 | B | 5.000 | VOID | Không tính |
+| e4 | B | 5.000 | VOID | Excluded |
 | e5 | B | 300 | PAID | B +300 |
 
-Kết quả logic:
+Logical result:
 
 | customerCode | totalCents |
 |---|---:|
 | A | 1.500 |
 | B | 1.500 |
 
-**Oracle cho publication:** sau 1, 2 hoặc 10 lần gọi cùng `publicationKey` và cùng hai hàng trên, nơi lưu vẫn có đúng **2 hàng kết quả**, không thêm bản sao; metadata chỉ có **một** publication. Nếu lần gọi tiếp theo cố xuất `A=1.700` dưới cùng key thì phải nhận **CONFLICT**, chứ không âm thầm bỏ qua hay ghi chồng.
+**Oracle for publication:** after 1, 2, or 10 calls with the same `publicationKey` and the two rows above, storage still holds **exactly 2 result rows**, with no duplicates; metadata has **one** publication. If a subsequent call attempts to publish `A=1.700` under the same key, it must receive **CONFLICT**, neither silently ignoring nor overwriting.
 
-## 6. Hiện thực bằng PostgreSQL và Java 17
+## 6. Implementation with PostgreSQL and Java 17
 
-Ví dụ này chọn **một PostgreSQL database** làm sink vì database hỗ trợ transaction và unique constraint. Đây là lựa chọn kỹ thuật cho bài thực hành, không có nghĩa phải dùng PostgreSQL cho mọi pipeline.
+This example picks **one PostgreSQL database** as the sink because it provides transactions and unique constraints. That is an engineering choice for this exercise, not a mandate to use PostgreSQL for every pipeline.
 
-### 6.1. Schema có khóa duy nhất và manifest
+### 6.1. Schema with Unique Key and Manifest
 
 ~~~sql
 CREATE TABLE published_batch (
@@ -160,9 +160,9 @@ CREATE TABLE published_customer_total (
 );
 ~~~
 
-Ràng buộc `PRIMARY KEY(publication_key)` trên manifest ngăn hai lần công bố cùng khóa. Ràng buộc `PRIMARY KEY(publication_key, customer_code)` ngăn lặp khách hàng trong cùng snapshot. Quan trọng nhất, **manifest và tất cả hàng kết quả được ghi trong cùng transaction**: nếu insert hàng thứ hai lỗi, transaction rollback cả manifest lẫn hàng đầu.
+`PRIMARY KEY(publication_key)` on the manifest prevents two publications with the same key. `PRIMARY KEY(publication_key, customer_code)` prevents duplicate customers within a snapshot. Crucially, **the manifest and all result rows are written in one transaction**: if inserting the second row fails, the transaction rolls back both the manifest and the first row.
 
-Lệnh đọc có thể lấy tất cả hàng của một publication đã commit:
+Readers fetch all rows of a committed publication:
 
 ~~~sql
 SELECT customer_code, total_cents
@@ -171,11 +171,11 @@ WHERE publication_key = 'tenant-a/customer-revenue/2026-11-28/r1'
 ORDER BY customer_code;
 ~~~
 
-Manifest là **bằng chứng bền vững về một lần công bố đã hoàn tất** trong database này. Nó chưa phải chứng cứ downstream ngoài database đã nhận được dữ liệu.
+The manifest is **durable proof of one completed publication** inside this database. It does not prove downstream systems outside this database have received the data.
 
-### 6.2. Tạo dữ liệu tổng hợp bằng Java Collections và Stream API
+### 6.2. Computing Aggregates with Java Collections and Stream API
 
-Đoạn code sau là phần xử lý của `SalesAggregation.java`. Nó xác định output trước khi gọi sink; xử lý lặp event độc lập với xử lý lặp publication:
+The following code is the processing layer `SalesAggregation.java`. It produces deterministic output before calling the sink; event deduplication is independent of publication deduplication:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -230,13 +230,13 @@ public final class SalesAggregation {
 }
 ~~~
 
-Code dùng `LinkedHashMap.putIfAbsent` để giữ lần xuất hiện đầu tiên của sự kiện PAID. Trong ví dụ, quy tắc "payload giống nhau" là `record.equals()` trên dữ liệu thô; hệ thống thật phải định nghĩa rõ những khác biệt nào được xem là tương đương sau chuẩn hóa. Trường hợp trạng thái thay đổi hoặc sự kiện điều chỉnh giá trị cần **event version/correction policy** riêng, không coi tất cả message cùng ID là phát lại giống nhau.
+The code uses `LinkedHashMap.putIfAbsent` to retain the first occurrence of each PAID event. Here, "same payload" is `record.equals()` over raw fields; production systems must specify which post-normalization differences count as equivalent. Status transitions or value-adjustment events require a dedicated **event version/correction policy** rather than treating all same-ID messages as identical replays.
 
-Danh sách đầu ra được sắp theo `customerCode` nhờ `TreeMap` và không phụ thuộc thứ tự của `HashMap`. Kết quả này là đầu vào cho fingerprint và thao tác công bố.
+The output list is sorted by `customerCode` via `TreeMap`, independent of `HashMap` order. This list feeds both fingerprinting and publication.
 
-### 6.3. Publisher: một transaction, hai trạng thái thành công
+### 6.3. Publisher: One Transaction, Two Success Outcomes
 
-Ví dụ `IdempotentPublisher.java` dưới đây sử dụng JDBC và `DataSource` do ứng dụng cung cấp. Cần PostgreSQL JDBC driver và một database thử nghiệm có hai bảng ở trên.
+`IdempotentPublisher.java` below uses JDBC and an application-supplied `DataSource`. It requires the PostgreSQL JDBC driver and a test database with the two tables above.
 
 ~~~java
 import javax.sql.DataSource;
@@ -283,8 +283,8 @@ public final class IdempotentPublisher {
         }
         byte[] fingerprint = fingerprint(rows);
 
-        // Kết nối thuộc riêng lời gọi này; không chia sẻ transaction
-        // với hoạt động nào khác trong application.
+        // Connection belongs solely to this call; do not share
+        // a transaction with any other application operation.
         try (Connection connection = dataSource.getConnection()) {
             connection.setTransactionIsolation(
                     Connection.TRANSACTION_READ_COMMITTED);
@@ -324,8 +324,8 @@ public final class IdempotentPublisher {
                     return PublishOutcome.PUBLISHED;
                 }
 
-                // Trường hợp đã tồn tại: không ghi lại các hàng.
-                // So sánh dấu vân tay để phát hiện cùng key, khác nội dung.
+                // Already exists: do not reinsert rows.
+                // Compare fingerprint to detect same key, differing content.
                 try (PreparedStatement statement =
                              connection.prepareStatement("""
                                  SELECT content_sha256, row_count
@@ -372,7 +372,7 @@ public final class IdempotentPublisher {
                     "SHA-256 is unavailable", exception);
         }
 
-        // Domain separator: thay đổi định dạng canonical cần version mới.
+        // Domain separator: changing canonical format requires a new version.
         digest.update("customer-total-v1\0"
                 .getBytes(StandardCharsets.UTF_8));
         rows.stream()
@@ -391,137 +391,137 @@ public final class IdempotentPublisher {
 }
 ~~~
 
-**Lưu ý về việc ghép hai đoạn Java:** hai class dùng record `CustomerTotal` riêng để có thể đọc độc lập. Ở ứng dụng thật nên có **một model chung** hoặc chuyển đổi tường minh output của `SalesAggregation` thành danh sách `IdempotentPublisher.CustomerTotal` trước khi gọi `publish(...)`.
+**Note on connecting the two Java classes:** each class defines its own `CustomerTotal` record so they can be read independently. In a real application, share **one common model** or explicitly convert `SalesAggregation` output into `IdempotentPublisher.CustomerTotal` before calling `publish(...)`.
 
-**Vì sao cách này hoạt động trong PostgreSQL?** `ON CONFLICT DO NOTHING` dựa trên unique constraint để phân xử khi hai transaction cùng insert một publication key. Với isolation `READ COMMITTED`, transaction thứ hai có thể phải đợi transaction đầu hoàn tất; sau khi phát hiện conflict, câu `SELECT` tiếp theo sẽ đọc manifest đã commit để so sánh fingerprint. Nếu transaction đầu rollback, lần sau có thể trở thành người ghi đầu tiên. Tất cả thao tác manifest và hàng kết quả của một lần công bố nằm trong **một transaction**.
+**Why does this work in PostgreSQL?** `ON CONFLICT DO NOTHING` uses the unique constraint to arbitrate when two transactions insert the same publication key concurrently. Under `READ COMMITTED`, the second transaction waits for the first to finish; upon seeing a conflict, the subsequent `SELECT` reads the committed manifest to compare fingerprints. If the first rolls back, a subsequent retry can become the first writer. Both the manifest and all result rows of a publication reside in **one transaction**.
 
-**Giới hạn của ví dụ:** code tập trung vào một database PostgreSQL với trạng thái manifest không bị sửa/xóa ngoài quy trình, một publisher làm chủ transaction, và mọi consumer đọc dữ liệu đã commit. Nó chưa bảo đảm transaction xuyên database và broker; không định nghĩa quota, thời hạn lưu metadata idempotency, quyền xóa hay concurrency limit của toàn hệ thống. Đối với workload lớn, có thể cần staging và lệnh công bố một phiên bản thay cho insert từng hàng trực tiếp.
+**Example limitations:** the code assumes a single PostgreSQL database whose manifest is never altered/deleted out-of-band, a single transaction-owning publisher, and consumers reading only committed data. It does not guarantee transactions across databases and brokers, nor define quotas, idempotency metadata TTLs, deletion permissions, or system-wide concurrency limits. At large scale, staging tables and a single version-publication command may be preferable to inserting row by row directly.
 
-### 6.4. Minh họa kết quả khi gọi lại
+### 6.4. Illustrating Outcomes on Repeated Calls
 
 ~~~text
 Key = tenant-a/customer-revenue/2026-11-28/r1
 Output = [(A, 1500), (B, 1500)]
 
-Lần 1:  publish(key, output) → PUBLISHED
-Lần 2:  publish(key, output) → ALREADY_PUBLISHED
-Lần 3:  publish(key, output) → ALREADY_PUBLISHED
+Call 1: publish(key, output) → PUBLISHED
+Call 2: publish(key, output) → ALREADY_PUBLISHED
+Call 3: publish(key, output) → ALREADY_PUBLISHED
 
-DB: published_batch         = 1 hàng cho key
-DB: published_customer_total = 2 hàng cho key
+DB: published_batch          = 1 row for key
+DB: published_customer_total = 2 rows for key
 
-Lần 4:  publish(key, [(A, 1700), (B, 1500)])
+Call 4: publish(key, [(A, 1700), (B, 1500)])
         → SQLException: Publication key reused for new content
-        → Giữ nguyên hai hàng của snapshot đã commit
+        → Retains the original two committed snapshot rows
 ~~~
 
-Đối với **timeout ngay sau commit**, caller có thể không biết lần đầu đã thành công. Retry cùng key và dữ liệu sẽ trả `ALREADY_PUBLISHED`. Đó là lý do trạng thái ghi phải được kiểm tra ở **sink**, chứ không kết luận dựa vào response của lần thử trước.
+On a **timeout immediately after commit**, the caller may not know the first call succeeded. Retrying with the same key and data returns `ALREADY_PUBLISHED`. That is why publication status must be checked at the **sink**, never guessed from the previous attempt's response.
 
-## 7. Điều gì xảy ra ở từng điểm lỗi?
+## 7. What Happens at Each Failure Point?
 
-| Điểm lỗi | Trạng thái có thể xảy ra | Hành động an toàn |
+| Failure point | Possible state | Safe action |
 |---|---|---|
-| Trước khi tính xong | Chưa gọi publisher | Chạy lại cùng input snapshot |
-| Sau khi tính xong, trước transaction | Chưa ghi gì | Tính lại hoặc tái sử dụng output đã xác minh |
-| Sau khi insert manifest, trước insert kết quả | Transaction chưa commit | Rollback; retry cùng key |
-| Sau khi insert một phần kết quả, trước commit | Dữ liệu tạm trong transaction | Rollback toàn bộ; không để consumer đọc uncommitted |
-| Sau commit, trước khi nhận ACK | Có thể đã công bố nhưng caller không biết | Retry và nhận `ALREADY_PUBLISHED` |
-| Hai worker cùng công bố một key | Unique constraint phân xử | Một publisher thắng; publisher còn lại xác minh fingerprint |
-| Cùng key nhưng output khác | Xung đột dữ liệu/hợp đồng | Chặn ghi, điều tra hoặc tạo revision được phê duyệt |
-| Publisher chết và scheduler chạy lại | Worker cũ có thể đã commit | Worker mới dùng lại logical key |
+| Before computation finishes | Publisher not called | Rerun with the same input snapshot |
+| After computation, before transaction | Nothing written | Recompute or reuse verified output |
+| After inserting manifest, before inserting rows | Transaction uncommitted | Roll back; retry with same key |
+| After inserting partial rows, before commit | Uncommitted rows in transaction | Full rollback; consumers never see uncommitted data |
+| After commit, before ACK received | Possibly published without caller knowing | Retry and receive `ALREADY_PUBLISHED` |
+| Two workers publish the same key concurrently | Unique constraint arbitrates | One publisher wins; the other verifies fingerprint |
+| Same key with differing output | Data/contract conflict | Block write, investigate, or issue approved revision |
+| Publisher dies and scheduler reruns | Old worker may have committed | New worker reuses the same logical key |
 
-Một lỗi cần tránh là **đánh dấu "DONE" ở bảng điều phối trước khi sink commit**: nếu job chết sau khi đánh dấu, scheduler có thể bỏ qua một kết quả chưa được công bố. Ngược lại, ghi sink xong rồi cập nhật bảng điều phối **khác database** tạo khoảng hở có thể dẫn đến retry; cần để sink tự nhận diện công bố trùng, hoặc dùng transactional outbox/state machine phù hợp.
+One mistake to avoid is **marking "DONE" in an orchestration table before the sink commits**: if the job dies after marking DONE, the scheduler may skip an unpublished result. Conversely, writing the sink and then updating a **separate-database** orchestration table leaves a window that can trigger retries; the sink must recognize duplicate publications, or use a suitable transactional outbox/state machine.
 
-## 8. Khi nào dùng INSERT, UPSERT, versioned snapshot hoặc outbox?
+## 8. When to Use INSERT, UPSERT, Versioned Snapshots, or Outbox?
 
-| Kiểu kết quả | Chiến lược thường phù hợp | Cạm bẫy |
+| Output pattern | Typically suitable strategy | Pitfall |
 |---|---|---|
-| Snapshot bất biến theo ngày/batch/revision | Publish key + manifest + transaction | Cùng key bị thay nội dung phải báo conflict |
-| Bảng trạng thái mới nhất theo business key | UPSERT với phiên bản/sequence tăng đơn điệu | Update đến trễ có thể ghi đè kết quả mới bằng kết quả cũ |
-| Số đếm/tổng cộng dồn | Dedup event trước `total += delta` hoặc lưu kết quả tuyệt đối | Retry `UPDATE value = value + delta` gây cộng hai lần |
-| File / object storage | Ghi vào path tạm versioned, xác minh rồi commit/pointer swap | Rename/copy không mặc định atomic trên mọi storage |
-| Database → broker | Transactional outbox + relay + consumer idempotent | Relay có thể phát lại sau timeout |
-| Streaming nhiều partition | Checkpoint/transaction của engine + key/sequence ở sink | Chỉ khôi phục offset không bảo đảm sink không ghi trùng |
+| Immutable snapshot by day/batch/revision | Publication key + manifest + transaction | Changed content under same key must raise conflict |
+| Latest-state table by business key | UPSERT guarded by monotonic version/sequence | Late old updates can overwrite newer state |
+| Cumulative counters/totals | Dedup events before `total += delta` or store absolute totals | Retrying `UPDATE value = value + delta` double-counts |
+| Files / object storage | Write to versioned staging path, verify, then commit/pointer swap | Rename/copy is not atomic by default on every store |
+| Database → broker | Transactional outbox + relay + idempotent consumer | Relay may redeliver after timeouts |
+| Multi-partition streaming | Engine checkpoints/transactions + sink key/sequence | Restoring offsets alone does not prevent sink duplicates |
 
-### 8.1. Snapshot bất biến và late event
+### 8.1. Immutable Snapshots and Late Events
 
-Giả sử kết quả cửa sổ `[10:00, 10:05)` được công bố với revision `r1`. Một sự kiện đến muộn hợp lệ làm tổng thay đổi. **Không được dùng lại cùng key r1 rồi âm thầm ghi đè**. Có hai lựa chọn rõ ràng:
+Suppose window `[10:00, 10:05)` was published as revision `r1`. A valid late event changes the total. **Never reuse key r1 and silently overwrite it**. Two clear options exist:
 
-1. **Versioned snapshot:** xuất `r2` với bộ hàng mới và thay `current_revision` bằng thao tác kiểm soát; consumer chỉ xem revision hiện hành.
-2. **Materialized upsert:** dùng khóa nghiệp vụ như `(tenant, windowStart, customerCode)` và update với điều kiện `incomingRevision > storedRevision` hoặc một sequence có thứ tự được định nghĩa; bản cũ đến muộn bị bỏ qua.
+1. **Versioned snapshot:** publish `r2` with the new row set and update `current_revision` via a controlled operation; consumers query only the active revision.
+2. **Materialized upsert:** use a business key like `(tenant, windowStart, customerCode)` and update only when `incomingRevision > storedRevision` or a defined sequence; stale revisions are ignored.
 
-Nếu downstream lấy tất cả các revision rồi `SUM` thì doanh thu vẫn có thể bị tính hai lần dù **mỗi revision được công bố đúng một lần**. Vì vậy hợp đồng downstream phải quy định đọc snapshot **hiện hành**, đọc changelog theo semantics update, hoặc dùng revision để phân biệt sự kiện hiệu chỉnh.
+If downstream reads all revisions and runs `SUM`, revenue will still double-count even though **each revision was published only once**. Therefore, the downstream contract must require reading only the **active** snapshot, reading a changelog with update semantics, or filtering corrections by revision.
 
-### 8.2. Transactional outbox khi công bố sang nhiều hệ thống
+### 8.2. Transactional Outbox When Publishing Across Multiple Systems
 
-Giả sử batch ghi kết quả vào database rồi phải gửi event `RevenueSnapshotPublished` tới broker. Không có transaction chung, hai thao tác độc lập có thể thất bại ở khoảng giữa.
+Suppose a batch writes results to a database and must then emit a `RevenueSnapshotPublished` event to a broker. Without a shared transaction, the two independent actions can fail between steps.
 
 ~~~mermaid
 flowchart LR
     A["Pipeline"] --> B["DB transaction:<br/>result + outbox event"]
     B --> C["Commit DB"]
-    C --> D["Outbox relay<br/>có thể retry"]
+    C --> D["Outbox relay<br/>may retry"]
     D --> E["Message broker"]
-    E --> F["Consumer:<br/>dedup theo eventId"]
+    E --> F["Consumer:<br/>dedup by eventId"]
     F --> G["Downstream result"]
 ~~~
 
-Trong **một transaction database**, lưu cả snapshot và outbox row với `eventId` xác định (ví dụ dựa trên publication key và loại sự kiện). Relay đọc outbox và gửi ít nhất một lần. Nếu broker đã nhận nhưng relay chết trước khi đánh dấu gửi thành công, relay sẽ gửi lại; consumer cần ràng buộc duy nhất theo `eventId` hoặc một cách cập nhật idempotent.
+Within **one database transaction**, insert both the snapshot and an outbox row with a deterministic `eventId` (e.g., derived from publication key and event type). The relay reads the outbox and delivers at least once. If the broker accepts the message but the relay crashes before marking it sent, the relay resends; consumers need a unique constraint on `eventId` or an idempotent update.
 
-Outbox giúp không mất thông báo do khoảng hở giữa việc ghi kết quả và tạo sự kiện, nhưng **không tự mang lại exactly-once delivery** qua broker và consumer. Dữ liệu kết quả và thông báo chỉ có cùng transaction nếu cùng nằm trong database ban đầu; những side effect downstream phải tự có cơ chế chống lặp.
+An outbox prevents dropped notifications across the DB-write/event-emit gap, yet **does not by itself deliver exactly-once guarantees** across the broker and consumers. Outputs and notifications share atomicity only inside the initial database; downstream side effects still require deduplication.
 
-### 8.3. Fencing khi chạy song song
+### 8.3. Fencing Under Concurrent Execution
 
-Với nhiều worker, retry có thể gặp một worker cũ vẫn đang xử lý. Unique constraint bảo vệ đúng **một publication key** trong ví dụ PostgreSQL; nhưng nếu worker cũng ghi file tạm, cập nhật pointer hoặc gọi API bên ngoài, cần bảo vệ những side effect đó.
+With multiple workers, a retry may overlap with a slow old worker still running. Unique constraints protect **a single publication key** in the PostgreSQL example; if a worker also writes staging files, swaps pointers, or calls external APIs, protect those side effects as well.
 
-Một cơ chế **fencing token** cấp generation tăng dần cho worker có quyền ghi. Sink kiểm tra generation ngay trong ranh giới thao tác ghi; writer với generation cũ bị từ chối. Lease chỉ ở phía scheduler chưa đủ nếu request cũ vẫn có thể tới đích sau khi lease hết hạn.
+A **fencing token** assigns a monotonically increasing generation to the authorized writer. The sink validates generation right inside the write boundary; requests from older generations are rejected. A scheduler-side lease alone is insufficient if stale in-flight requests can arrive after the lease expires.
 
-## 9. Kết hợp với batch, streaming và xử lý phân tán
+## 9. Combining with Batch, Streaming, and Distributed Processing
 
-### Batch: chốt input, xử lý và công bố theo revision
+### Batch: Pinning Inputs, Processing, and Publishing by Revision
 
-Một lần chạy có thể chọn input snapshot `orders-snapshot-42`, lọc bản ghi lỗi, chuẩn hóa mã khách hàng, join bảng tỷ giá theo một phiên bản cố định, rồi tổng hợp. Muốn retry tạo output giống nhau, cần **cố định cả dữ liệu tham chiếu** và quy tắc làm tròn, múi giờ, thứ tự khi quy tắc có phụ thuộc thứ tự. Cùng ngày nhưng nguồn mới nhận thêm dữ liệu là **một revision logic khác** hoặc phải xử lý theo hợp đồng backfill.
+A run selects input snapshot `orders-snapshot-42`, filters invalid records, normalizes customer codes, joins a fixed exchange-rate table version, and aggregates. For retries to yield identical outputs, **pin reference data as well**, plus rounding, time zones, and deterministic ordering wherever order matters. New data arriving later for the same day constitutes **a different logical revision** or follows a backfill contract.
 
-Khi tính bằng Java Streams song song, phép gom nhóm phải sử dụng phép kết hợp phù hợp. Không nên dùng phép cộng `double` không kiểm soát cho tổng tiền; với dữ liệu nhạy cảm về số học, chọn `long` theo đơn vị nhỏ nhất cùng `Math.addExact` hoặc `BigDecimal` với chính sách scale/rounding nhất quán.
+When using parallel Java Streams, grouping operations must use proper associative combiners. Avoid uncontrolled `double` sums for money; for arithmetic-sensitive figures, use `long` in smallest units with `Math.addExact`, or `BigDecimal` with consistent scale/rounding.
 
-### Streaming: kết quả theo cửa sổ và lần cập nhật
+### Streaming: Windowed Outputs and Update Revisions
 
-Trong streaming, cùng một window có thể phát **nhiều bản cập nhật có chủ đích** trước và sau watermark, tùy allowed lateness và trigger. Publication key phải phân biệt:
+In streaming, a single window may emit **multiple intentional updates** before and after the watermark, depending on allowed lateness and triggers. The publication key must distinguish:
 
 - Window identity: `(tenant, key, windowStart, windowEnd)`.
-- Thứ tự cập nhật: `revision`, sequence hoặc checkpoint generation theo hợp đồng.
-- Tính duy nhất của output: key và revision, **không** dùng thời điểm worker gửi request.
+- Update order: `revision`, sequence, or checkpoint generation per contract.
+- Output uniqueness: key and revision, **never** the worker's request timestamp.
 
-Nếu dùng changelog, một bản cập nhật sau có thể **thay thế** bản trước, không cộng thêm như sự kiện bán hàng mới. State dedup phải giữ đủ lâu để tránh phát lại theo replay horizon; TTL quá ngắn có thể khiến event cũ bị tính lại. Watermark giải quyết tiến độ event time, không thay thế bảo đảm công bố idempotent ở sink.
+In changelog streams, a later update may **replace** the prior value rather than adding to it like a new sale. Dedup state must be retained longer than the replay horizon; an overly short TTL lets old events get re-counted. Watermarks track event-time progress, not idempotent sink publication.
 
-### Phân tán: không suy từ “mỗi task chạy một lần”
+### Distributed: Do Not Infer from "Each Task Runs Once"
 
-Một partition có thể retry, rescale hoặc chuyển sang worker khác. Tham chiếu `taskAttemptId` chỉ định danh lần thực thi, không phải kết quả logic. Cần định danh đầu ra bằng partition/window/revision phù hợp, rồi dùng sink commit protocol, transaction hoặc manifest ở tầng công bố cuối.
+A partition may retry, rescale, or migrate to another worker. A `taskAttemptId` identifies only an execution attempt, never the logical result. Identify outputs by partition/window/revision and enforce sink commit protocols, transactions, or manifests at the final publication layer.
 
-Với sink viết file, thực hành thường là ghi mỗi attempt vào vùng staging riêng, validate, sau đó chỉ công bố **một manifest phiên bản** theo quy tắc commit của hệ lưu trữ. Không dựa vào tên file ngẫu nhiên hoặc mặc định thao tác `rename` trên mọi object store có tính nguyên tử giống hệ file POSIX.
+For file sinks, standard practice writes each attempt to an isolated staging path, validates it, and publishes **one versioned manifest** under the storage's commit rules. Never rely on random filenames or assume `rename` on every object store is atomic like POSIX filesystems.
 
-## 10. Thiết kế kiểm thử: cố ý tạo retry và crash
+## 10. Test Design: Deliberately Triggering Retries and Crashes
 
-Kiểm thử happy path chỉ chứng minh lần đầu hoạt động. Bảo đảm không trùng phải được kiểm tra khi có **lỗi và chạy lại**.
+Testing only the happy path proves only the first run works. Idempotency must be verified under **failures and reruns**.
 
-| Test | Cách thực hiện | Oracle |
+| Test | Execution | Oracle |
 |---|---|---|
-| Công bố đầu tiên | Gọi `publish(key, rows)` trên database rỗng | `PUBLISHED`, 1 manifest và đúng N hàng |
-| Retry tuần tự | Gọi lại cùng key và cùng rows nhiều lần | `ALREADY_PUBLISHED`, số hàng không đổi |
-| Khác thứ tự hàng | Đảo thứ tự rows nhưng giữ nội dung | Hash canonical bằng nhau, không tạo publication mới |
-| Cùng key khác nội dung | Thay một số tiền | `CONFLICT`, dữ liệu gốc không bị thay |
-| Lỗi giữa transaction | Inject lỗi sau manifest hoặc giữa các insert | Rollback sạch; lần sau có thể publish |
-| Mất ACK sau commit | Commit đã xảy ra nhưng caller giả lập timeout | Retry nhận diện đã công bố, không ghi thêm |
-| Hai worker đồng thời | Hai connection gọi cùng key | Một lần commit; attempt còn lại nhận diện hoặc báo xung đột phù hợp |
-| Input event trùng | e2 xuất hiện nhiều lần trong fixture | Tổng A/B đúng, không nhân đôi từ nguồn |
-| Output rỗng | Batch hợp lệ nhưng không có hàng đủ điều kiện | Manifest có row_count 0 nếu hợp đồng cho phép |
-| Recompute có thay đổi | Cùng logical batch nhưng snapshot nguồn hoặc logic đổi | Tạo revision hợp lệ mới; không giả làm retry |
-| Streaming late event | Window có cập nhật r1 rồi r2 | Consumer nhìn bản hiện hành đúng, không cộng cả hai snapshot |
-| Outbox relay retry | Relay phát cùng event nhiều lần | Consumer downstream xử lý hiệu lực một lần |
+| First publish | Call `publish(key, rows)` on empty DB | `PUBLISHED`, 1 manifest and exact N rows |
+| Sequential retries | Repeat same key and rows multiple times | `ALREADY_PUBLISHED`, row counts unchanged |
+| Different row order | Permute rows while keeping contents | Canonical hash matches, no new publication |
+| Same key, different content | Change one amount | `CONFLICT`, original data untouched |
+| Mid-transaction failure | Inject fault after manifest or mid-row inserts | Clean rollback; subsequent run can publish |
+| Lost ACK after commit | Commit succeeds while caller simulates timeout | Retry detects already published, writes nothing |
+| Two concurrent workers | Two connections call with same key | One commits; the other sees existing or conflict appropriately |
+| Duplicate input events | e2 appears multiple times in fixture | A/B totals accurate, no source inflation |
+| Empty output | Valid batch with zero qualifying rows | Manifest has row_count 0 if contract allows |
+| Recompute with changes | Same logical batch but changed input/logic | Produces valid new revision; does not masquerade as retry |
+| Streaming late event | Window updates r1 then r2 | Consumer sees active version only, never sums both snapshots |
+| Outbox relay retry | Relay emits same event multiple times | Downstream consumer processes effect once |
 
-Với PostgreSQL, nên chạy các ca transaction và concurrency trên **database thử nghiệm thật** (chẳng hạn PostgreSQL trong Testcontainers) để kiểm chứng hành vi `ON CONFLICT`, isolation và rollback. Mock `DataSource` không thể chứng minh các bảo đảm đồng thời của database.
+For PostgreSQL, run transaction and concurrency tests against a **real test database** (e.g., PostgreSQL via Testcontainers) to verify `ON CONFLICT`, isolation, and rollbacks. Mocking `DataSource` cannot prove database concurrency guarantees.
 
-Có thể truy vấn hậu điều kiện:
+Verify postconditions with queries:
 
 ~~~sql
 SELECT COUNT(*) AS rows_published,
@@ -529,59 +529,59 @@ SELECT COUNT(*) AS rows_published,
 FROM published_customer_total
 WHERE publication_key = 'tenant-a/customer-revenue/2026-11-28/r1';
 
--- Kỳ vọng fixture: rows_published = 2, sum_cents = 3000.
+-- Fixture expectation: rows_published = 2, sum_cents = 3000.
 ~~~
 
-Sau lỗi, không chỉ kiểm tra bảng kết quả; kiểm tra **manifest, hàng đầu ra và thông báo downstream** nếu có. Dùng một `Clock` cố định và fixture bất biến giúp tái lập các tình huống chạy lại theo cửa sổ thời gian.
+After faults, check not only the result table; inspect the **manifest, output rows, and downstream notifications** if present. Using a fixed `Clock` and immutable fixtures keeps window-based rerun scenarios reproducible.
 
-## 11. Quan sát vận hành và khắc phục khi có xung đột
+## 11. Operational Observability and Conflict Resolution
 
-Một pipeline có thể vẫn ở trạng thái RUNNING dù cứ liên tục gửi lại cùng kết quả hoặc âm thầm bỏ qua output mới. Theo dõi:
+A pipeline can report RUNNING while endlessly resending identical results or silently discarding new outputs. Monitor:
 
-| Metric hoặc log có cấu trúc | Ý nghĩa |
+| Metric or structured log | Meaning |
 |---|---|
-| `publish_attempt_total` | Tổng số lần thử, bao gồm retry |
-| `publish_first_commit_total` | Lần công bố mới đã commit |
-| `publish_already_exists_total` | Retry đã được nhận diện |
-| `publish_conflict_total` | Cùng key có nội dung khác |
-| `publish_failure_total{reason}` | Lỗi database, timeout, validate, transaction |
-| `publish_latency_seconds` | Thời gian từ yêu cầu tới kết quả được xác nhận |
-| `pending_publications` | Số batch đủ điều kiện nhưng chưa được công bố |
-| `outbox_pending / outbox_retry_total` | Tiến độ chuyển thông báo downstream |
-| `duplicate_event_total` | Sự kiện input trùng được loại đúng chính sách |
-| Kiểm kê theo `publicationKey`, revision và manifest | Đối chiếu phiên bản logic với output đã commit |
+| `publish_attempt_total` | Total attempts, including retries |
+| `publish_first_commit_total` | Newly committed publications |
+| `publish_already_exists_total` | Detected retries |
+| `publish_conflict_total` | Same key with differing content |
+| `publish_failure_total{reason}` | DB errors, timeouts, validation, transaction failures |
+| `publish_latency_seconds` | Time from request to confirmed outcome |
+| `pending_publications` | Eligible batches not yet published |
+| `outbox_pending / outbox_retry_total` | Downstream notification delivery progress |
+| `duplicate_event_total` | Duplicate inputs dropped per policy |
+| Inventory by `publicationKey`, revision, and manifest | Reconcile logic versions against committed outputs |
 
-Nhãn metric nên có cardinality hữu hạn như tên pipeline, version và kết quả công bố; `publicationKey` hoặc `eventId` chi tiết phù hợp hơn với log/trace đã kiểm soát truy cập. Không ghi payload nhạy cảm vào log để giải thích vì sao fingerprint khác.
+Metric labels should have bounded cardinality such as pipeline name, version, and publication outcome; detailed `publicationKey` or `eventId` belongs in access-controlled logs/traces. Never log sensitive payloads to explain why fingerprints differed.
 
-Khi gặp `CONFLICT`, vận hành cần xác định **input snapshot**, phiên bản thuật toán, bảng tham chiếu, cấu hình timezone/rounding và revision của hai lần chạy. Nếu đây là một lần hiệu chỉnh dữ liệu có chủ đích, tạo revision mới và cập nhật pointer/changelog theo hợp đồng. Nếu khác biệt ngoài ý muốn, khoanh vùng và sửa pipeline; không xóa manifest để “cho phép chạy lại” khi chưa đánh giá ảnh hưởng downstream.
+Upon `CONFLICT`, operators must inspect the **input snapshot**, algorithm version, reference tables, timezone/rounding config, and revision of both runs. If it was an intentional data correction, issue a new revision and update pointers/changelogs per contract. If unexpected, isolate and fix the pipeline; never delete manifests just to "let it rerun" without assessing downstream impact.
 
-## 12. Bài tập mở rộng
+## 12. Extension Exercises
 
-**Tình huống:** Một hệ thống bán hàng có batch tổng hợp theo ngày và streaming dashboard theo cửa sổ 5 phút. Event từ broker được giao ít nhất một lần; đơn hàng có thể đến muộn; một worker có thể chết giữa lúc gửi kết quả.
+**Scenario:** A sales system has a daily batch aggregation and a 5-minute windowed streaming dashboard. Broker events are delivered at least once; orders may arrive late; a worker may crash while sending outputs.
 
-1. Định nghĩa `publicationKey` cho batch ngày và cho snapshot window streaming. Phân biệt attempt, input version và revision.
-2. Dùng fixture ở mục 5 bổ sung một event PAID trùng ID nhưng có amount khác. Xác định quy tắc xử lý và assertion.
-3. Thiết kế bảng manifest và kết quả cho hai tenant; chứng minh không có trùng key giữa tenant.
-4. Vẽ transaction boundary cho ghi kết quả, cập nhật trạng thái “DONE” và gửi thông báo ra broker. Nếu không có transaction chung, bổ sung outbox.
-5. Giả lập mất ACK sau commit rồi khởi chạy lại batch với cùng publication key. Kiểm tra bảng và trạng thái của lần retry.
-6. Cho một late event làm thay đổi tổng của cửa sổ đã công bố. Thiết kế revision mới và truy vấn để dashboard chỉ nhìn bản hiện hành.
-7. Nêu ranh giới “hiệu lực một lần” mà hệ thống thực sự bảo đảm; chỉ rõ những adapter hoặc consumer nào còn cần cơ chế dedup.
+1. Define `publicationKey` for the daily batch and for the streaming window snapshot. Distinguish attempt, input version, and revision.
+2. Using Section 5's fixture, add a duplicate PAID event with the same ID and a different amount. Specify handling rules and assertions.
+3. Design manifest and result tables for two tenants; prove keys cannot collide across tenants.
+4. Draw transaction boundaries for writing results, updating "DONE" status, and emitting broker notifications. If no shared transaction exists, add an outbox.
+5. Simulate a lost ACK after commit and restart the batch with the same publication key. Inspect the tables and retry status.
+6. Introduce a late event changing an already-published window's total. Design a new revision and a query ensuring dashboards show only the active version.
+7. State the exact "effective-once" boundary the system guarantees, and identify which adapters or consumers still need deduplication.
 
-Một bài làm đạt yêu cầu phải có **bất biến nghiệp vụ**, cấu trúc key, sơ đồ commit/retry, test failure injection và truy vấn kiểm chứng số lượng kết quả cuối. Tài liệu hóa cả trường hợp công bố đã thành công nhưng người gọi không nhận được xác nhận.
+A complete solution includes **business invariants**, key structure, commit/retry diagrams, fault-injection tests, and queries verifying final row counts—including the case where publication succeeded but the caller never received confirmation.
 
-## 13. Checklist trước khi đưa vào vận hành
+## 13. Production Readiness Checklist
 
-- [ ] Đơn vị công bố logic được mô tả rõ theo tenant, dataset, thời gian, revision và phiên bản xử lý khi cần.
-- [ ] Publication key ổn định qua retry; attempt ID chỉ dùng để truy vết.
-- [ ] Nguồn và tham chiếu được cố định khi cần tái tạo kết quả; output có canonical fingerprint.
-- [ ] Sink có unique constraint/commit protocol đủ mạnh; không chỉ dựa vào `SELECT` rồi `INSERT`.
-- [ ] Manifest và kết quả có cùng transaction hoặc cơ chế công bố tương đương đã kiểm chứng.
-- [ ] Retry sau timeout/commit không tạo thêm hàng hay tăng tổng.
-- [ ] Cùng key khác fingerprint bị báo xung đột, không âm thầm ghi đè.
-- [ ] Late event, correction và backfill có revision/sequence rõ ràng và consumer xử lý đúng phiên bản.
-- [ ] Nguồn streaming, state dedup, checkpoint và sink có ranh giới bảo đảm được mô tả chính xác.
-- [ ] Nếu có broker/downstream, outbox/consumer idempotency được kiểm thử dưới retry.
-- [ ] Có test crash, lỗi giữa transaction, concurrent attempts và mất ACK sau commit.
-- [ ] Metric phân biệt lần commit đầu, retry, conflict, failure và backlog; có runbook xử lý.
+- [ ] Logical publication unit is explicitly defined by tenant, dataset, time, revision, and processing version as needed.
+- [ ] Publication key is stable across retries; attempt ID is used solely for tracing.
+- [ ] Sources and references are pinned for reproducibility; outputs have canonical fingerprints.
+- [ ] Sink enforces strong unique constraints/commit protocols; never relies on `SELECT` then `INSERT`.
+- [ ] Manifest and result rows share a transaction or an equivalent verified publication protocol.
+- [ ] Retries after timeouts/commits neither add rows nor inflate totals.
+- [ ] Same key with differing fingerprint raises a conflict rather than silently overwriting.
+- [ ] Late events, corrections, and backfills have explicit revisions/sequences handled properly by consumers.
+- [ ] Streaming sources, dedup state, checkpoints, and sinks have accurately documented guarantee boundaries.
+- [ ] Where brokers/downstream exist, outbox and consumer idempotency are tested under retries.
+- [ ] Tests cover crashes, mid-transaction faults, concurrent attempts, and lost post-commit ACKs.
+- [ ] Metrics distinguish first commits, retries, conflicts, failures, and backlogs, with runbooks ready.
 
-Một pipeline đúng cần bảo vệ **cả phép tính lẫn thao tác công bố**. Khi cùng công việc logic luôn có một khóa ổn định, sink ghi kết quả bằng transaction có ràng buộc duy nhất và retry kiểm tra trạng thái đã commit, hệ thống có thể chạy lại batch, khởi động lại consumer hoặc điều phối lại worker mà không khiến kết quả đã công bố bị nhân đôi. Với nhiều hệ thống và streaming cập nhật liên tục, giữ nguyên nguyên tắc này nhưng mở rộng hợp đồng bằng revision, state, commit protocol, outbox và consumer idempotency.
+A sound pipeline protects **both computation and publication**. When the same logical work always maps to a stable key, the sink writes inside a uniquely constrained transaction, and retries verify committed state, systems can rerun batches, restart consumers, or reschedule workers without duplicating published results. Across multiple systems and continuous streaming updates, preserve this core principle while extending the contract with revisions, durable state, commit protocols, outboxes, and consumer idempotency.

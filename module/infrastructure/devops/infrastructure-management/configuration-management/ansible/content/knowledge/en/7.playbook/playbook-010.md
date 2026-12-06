@@ -1,46 +1,46 @@
-# Kiểm tra cú pháp và liệt kê host hoặc task trước khi chạy playbook Ansible
+# Checking Syntax and Listing Hosts or Tasks Before Running an Ansible Playbook
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng `ansible-playbook --syntax-check` để phát hiện một số lỗi YAML, cấu trúc playbook và tham chiếu nội dung trước khi chạy task trên máy đích.
-- Dùng `--list-hosts` để biết **play nào sẽ nhắm tới những host nào**, và `--list-tasks` để xem **những task nào có thể được liệt kê trước khi thực thi**.
-- Phân biệt `--list-tags`, `--tags`, `--skip-tags` và `--limit` trong việc kiểm soát phạm vi chạy playbook.
-- Giải thích giới hạn của các bước kiểm tra tĩnh khi playbook có biến Jinja2, inventory động, `include_tasks`, điều kiện hoặc dữ liệu chỉ có lúc chạy.
-- Xây dựng quy trình kiểm tra trước thay đổi phù hợp với hệ thống DevOps quản lý nhiều máy bằng inventory, playbook, module, roles và collections.
+- Use `ansible-playbook --syntax-check` to catch YAML issues, playbook structural mistakes, and content reference errors before running tasks on target machines.
+- Use `--list-hosts` to see **which hosts each play will target**, and `--list-tasks` to inspect **which tasks can be listed prior to execution**.
+- Distinguish `--list-tags`, `--tags`, `--skip-tags`, and `--limit` when controlling playbook execution scope.
+- Explain the limitations of static preflight checks when a playbook uses Jinja2 variables, dynamic inventories, `include_tasks`, conditionals, or runtime-only data.
+- Build a pre-change verification workflow suited to DevOps environments managing fleets with inventories, playbooks, modules, roles, and collections.
 
-## 1. Tại sao cần kiểm tra trước khi chạy?
+## 1. Why Check Before Running?
 
-Giả sử một playbook có nhiệm vụ cài gói, cập nhật tệp cấu hình rồi quản lý dịch vụ trên 30 máy. Nếu người vận hành chỉ gõ:
+Suppose a playbook installs packages, updates config files, and manages services across 30 machines. If an operator simply types:
 
 ```bash
 ansible-playbook -i inventories/production/hosts.yml playbooks/site.yml
 ```
 
-Ansible có thể bắt đầu tác động tới host nếu playbook hợp lệ và việc kết nối thành công. Một lỗi nhỏ như chọn nhầm inventory, ghi sai tên nhóm hay thêm task phá vỡ cấu hình có thể gây ảnh hưởng trên nhiều máy.
+Ansible immediately starts acting on hosts if the playbook parses and connections succeed. A small mistake like picking the wrong inventory, misspelling a group name, or adding a broken task can impact many machines.
 
-Đối với module tự động hóa cấu hình hạ tầng bằng Ansible, **kiểm tra trước khi chạy** là bước đưa thay đổi từ ý định trong Git tới phạm vi thực tế mà Ansible có thể tác động. Có ba câu hỏi cơ bản:
+In an Ansible infrastructure configuration module, **preflight checking** is the bridge between intent in Git and the real scope Ansible will touch. There are three core questions:
 
-1. **Playbook có được Ansible phân tích cú pháp không?** → `--syntax-check`.
-2. **Playbook sẽ chọn những host nào?** → `--list-hosts`.
-3. **Playbook thể hiện những task nào?** → `--list-tasks`.
+1. **Can Ansible parse the playbook?** → `--syntax-check`.
+2. **Which hosts will the playbook select?** → `--list-hosts`.
+3. **Which tasks does the playbook expose?** → `--list-tasks`.
 
-Các tùy chọn này phục vụ **kiểm tra trước thực thi**, không trực tiếp cài gói, ghi tệp hay restart dịch vụ trên managed node. Tuy nhiên, chúng có thể đọc cấu hình, role, collection hoặc kích hoạt truy vấn inventory plugin ở control node. Vì thế cần phân biệt “không chạy task lên host” với “hoàn toàn không có tác động hay phụ thuộc bên ngoài”.
+These options perform **pre-execution inspection** without directly installing packages, writing files, or restarting services on managed nodes. However, they may read configs, roles, collections, or trigger inventory plugin queries on the control node. Thus you must distinguish "does not execute tasks on target hosts" from "has zero external dependencies or side effects".
 
-| Công cụ | Trả lời câu hỏi | Điều **không** chứng minh |
+| Tool | Answers | Does **Not** Prove |
 | --- | --- | --- |
-| `--syntax-check` | Playbook có phân tích được về cú pháp/cấu trúc không? | Máy kết nối được, quyền đủ, module chạy thành công, cấu hình ứng dụng đúng |
-| `--list-hosts` | Mỗi play đang nhắm tới những host nào sau khi xử lý inventory và giới hạn? | Những task nào thực sự sẽ thay đổi máy |
-| `--list-tasks` | Những task được Ansible nhận diện và liệt kê trước lúc chạy là gì? | Đường thực thi động, tác dụng phụ, task có bị skip lúc chạy không |
-| `--list-tags` | Những tag nào được nhận diện ở thời điểm liệt kê? | Tất cả các tag của nội dung chỉ sinh ra lúc chạy |
-| `--check --diff` | Một số module dự kiến tạo thay đổi gì khi mô phỏng? | Mọi lỗi runtime, tính an toàn tuyệt đối hoặc khả năng rollback |
+| `--syntax-check` | Is playbook syntax/structure parseable? | Hosts are reachable, privileges suffice, modules succeed, app config is valid |
+| `--list-hosts` | Which hosts does each play target after inventory and limits? | Which tasks will actually modify hosts |
+| `--list-tasks` | Which tasks are recognized and listed before execution? | Dynamic execution paths, side effects, or runtime skipping |
+| `--list-tags` | Which tags are discoverable at listing time? | Tags generated only dynamically at runtime |
+| `--check --diff` | What changes do supporting modules predict during simulation? | Freedom from runtime errors, absolute safety, or rollback capability |
 
-## 2. Dựng ví dụ xuyên suốt bài
+## 2. Setting Up a Running Example
 
-Ta dùng một dự án nhỏ với hai nhóm máy: `web` và `workers`. Ví dụ dành cho máy Ubuntu/Debian đã có SSH, Python tương thích và quyền nâng cao nếu chạy các task hệ thống.
+We will use a small project with two machine groups: `web` and `workers`. Examples target Ubuntu/Debian hosts with SSH, compatible Python, and privilege escalation when running system tasks.
 
-### 2.1. Cấu trúc thư mục
+### 2.1. Directory Layout
 
 ```text
 ansible-demo/
@@ -53,11 +53,11 @@ ansible-demo/
     └── site.yml
 ```
 
-Các tên tệp và thư mục là quy ước minh họa. Trong dự án nhiều role, có thể bổ sung `roles/`, `collections/`, `group_vars/`, `host_vars/` và `requirements.yml` theo trách nhiệm. Các bước kiểm tra dưới đây vẫn áp dụng khi cấu trúc dự án lớn hơn.
+File and folder names are illustrative conventions. Larger projects with many roles may add `roles/`, `collections/`, `group_vars/`, `host_vars/`, and `requirements.yml` by concern. The same preflight checks still apply as project structure grows.
 
-### 2.2. Inventory staging
+### 2.2. Staging Inventory
 
-Nội dung `inventories/staging/hosts.yml`:
+Contents of `inventories/staging/hosts.yml`:
 
 ```yaml
 ---
@@ -78,7 +78,7 @@ all:
           ansible_user: deploy
 ```
 
-Nội dung `inventories/production/hosts.yml` dùng tên host khác để dễ đối chiếu:
+`inventories/production/hosts.yml` uses distinct hostnames for easy comparison:
 
 ```yaml
 ---
@@ -99,26 +99,26 @@ all:
           ansible_user: deploy
 ```
 
-Các địa chỉ thuộc dải IP dành cho tài liệu; hãy thay bằng IP hoặc DNS của máy thử nghiệm thật. Việc **cùng dùng tên nhóm `web` và `workers`** giữa staging/production cho phép một playbook áp dụng trên nhiều môi trường qua lựa chọn `-i` mà không ghi cứng địa chỉ host vào code.
+These addresses come from documentation IP ranges; replace them with real lab VM IPs or DNS names. Using **consistent group names `web` and `workers`** across staging and production lets one playbook apply across environments via `-i` without hardcoding host addresses in code.
 
-### 2.3. Playbook có hai play và tag
+### 2.3. Playbook with Two Plays and Tags
 
-Tạo `playbooks/site.yml`:
+Create `playbooks/site.yml`:
 
 ```yaml
 ---
-- name: Chuẩn bị nhóm web
+- name: Prepare web group
   hosts: web
   gather_facts: false
   become: true
 
   tasks:
-    - name: Kiểm tra khả năng chạy module trên web
+    - name: Verify module execution on web
       ansible.builtin.ping:
       tags:
         - verify
 
-    - name: Bảo đảm thư mục demo có mặt
+    - name: Ensure demo directory is present
       ansible.builtin.file:
         path: /opt/ansible-demo
         state: directory
@@ -128,7 +128,7 @@ Tạo `playbooks/site.yml`:
       tags:
         - configure
 
-    - name: Ghi dấu máy được quản lý
+    - name: Write managed host marker
       ansible.builtin.copy:
         dest: /opt/ansible-demo/managed.txt
         content: "Managed by Ansible\n"
@@ -138,24 +138,24 @@ Tạo `playbooks/site.yml`:
       tags:
         - configure
 
-- name: Kiểm tra nhóm workers
+- name: Check workers group
   hosts: workers
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra khả năng chạy module trên worker
+    - name: Verify module execution on worker
       ansible.builtin.ping:
       tags:
         - verify
 ```
 
-Play đầu chọn `web` và có ba task. Play thứ hai chọn `workers` và có một task. Hai nhóm cùng được mô tả trong inventory; `become: true` chỉ đặt ở play dành cho web vì tạo thư mục và tệp dưới `/opt` thường cần quyền quản trị. `ping` trong Ansible là phép thử kết nối và khả năng thực thi module Python trên managed node, không phải ICMP ping.
+The first play targets `web` with three tasks. The second play targets `workers` with one task. Both groups are defined in inventory; `become: true` is placed only on the web play because creating directories and files under `/opt` typically needs administrative rights. Ansible `ping` tests connectivity and Python module execution on managed nodes, not ICMP ping.
 
-**Lưu ý thực hành:** `copy` cần thư mục `/opt/ansible-demo` có sẵn; playbook chạy thật theo thứ tự sẽ tạo thư mục trước. Trong check mode trên máy hoàn toàn mới, thư mục có thể chưa được tạo, khiến task `copy` sau đó không mô phỏng đầy đủ. Đây là giới hạn có chủ đích để minh họa cách kiểm tra tĩnh và mô phỏng khác nhau.
+**Practice note:** `copy` requires `/opt/ansible-demo` to exist; a real run executes tasks in order and creates the directory first. In check mode on a brand-new host, the directory might not exist yet, preventing the subsequent `copy` task from simulating cleanly. This intentional constraint illustrates how static checks and check-mode simulations differ.
 
-## 3. Kiểm tra cú pháp với `--syntax-check`
+## 3. Checking Syntax with `--syntax-check`
 
-Từ thư mục gốc `ansible-demo/`, thực hiện:
+From the `ansible-demo/` root directory, run:
 
 ```bash
 ansible-playbook \
@@ -164,61 +164,61 @@ ansible-playbook \
   --syntax-check
 ```
 
-Khi Ansible có thể phân tích playbook, kết quả thường chứa đường dẫn tệp playbook, ví dụ:
+When Ansible can parse the playbook, output usually prints the playbook path, such as:
 
 ```text
 playbook: playbooks/site.yml
 ```
 
-Đây là đầu ra **minh họa**, không phải kết quả thực thi trên hạ tầng thật. Nếu có YAML sai thụt lề, sai cấu trúc play hoặc tham chiếu role/import không tìm thấy tại thời điểm phân tích, kiểm tra có thể thất bại với thông báo lỗi.
+This is **illustrative output**, not real infrastructure execution. If YAML has bad indentation, malformed play structure, or missing static role/import references at parse time, the check fails with an error message.
 
-### 3.1. Những lỗi dễ phát hiện
+### 3.1. Errors Easily Caught
 
-YAML phụ thuộc vào thụt lề. Ví dụ sau **sai cú pháp hoặc cấu trúc**, chỉ dùng để nhận biết:
+YAML depends on indentation. The snippet below has **invalid syntax or structure**, shown solely for recognition:
 
 ```yaml
 ---
-- name: Ví dụ lỗi cấu trúc
+- name: Structural error example
   hosts: web
   tasks:
-    - name: Tạo thư mục
+    - name: Create directory
     ansible.builtin.file:
       path: /opt/demo
       state: directory
 ```
 
-Dòng `ansible.builtin.file` không được thụt vào bên trong cùng đối tượng task như dự định. `--syntax-check` có thể báo không phân tích được playbook này. Cách sửa là:
+`ansible.builtin.file` is not indented inside the task mapping as intended. `--syntax-check` reports that it cannot parse this playbook. The fix:
 
 ```yaml
 ---
-- name: Ví dụ đã sửa
+- name: Fixed example
   hosts: web
   tasks:
-    - name: Tạo thư mục
+    - name: Create directory
       ansible.builtin.file:
         path: /opt/demo
         state: directory
 ```
 
-Ngoài lỗi thụt lề, kiểm tra có thể chỉ ra cấu trúc sai kiểu dữ liệu, cú pháp YAML lỗi và một số tham chiếu tĩnh không hợp lệ.
+Beyond indentation mistakes, syntax checks catch invalid data types, malformed YAML syntax, and certain invalid static references.
 
-### 3.2. Những điều syntax check chưa đảm bảo
+### 3.2. What Syntax Check Does Not Guarantee
 
-Một playbook vượt qua `--syntax-check` **không đồng nghĩa triển khai được**. Kiểm tra này chưa xác nhận:
+A playbook passing `--syntax-check` **does not mean it is ready to deploy**. It does not verify that:
 
-- Host SSH/WinRM kết nối được, có Python interpreter, tài khoản có quyền `sudo` hoặc cơ chế `become` phù hợp.
-- Module được gọi khi chạy sẽ thành công trên hệ điều hành thực tế, package repository truy cập được hay dịch vụ có tồn tại.
-- Biến, dữ liệu Jinja2 và các điều kiện động lúc chạy đều có giá trị hợp lệ.
-- Những tệp/đường dẫn phía máy đích tồn tại đúng trạng thái; ví dụ đường dẫn ghi bởi task `copy`.
-- Nginx, ứng dụng hoặc thay đổi hạ tầng có hoạt động ổn định sau deploy.
+- Hosts are reachable over SSH/WinRM, have a Python interpreter, or allow `sudo`/`become`.
+- Modules will succeed at runtime on the actual OS, package repositories are reachable, or services exist.
+- Variables, Jinja2 expressions, and dynamic runtime conditions evaluate to valid values.
+- Target files or paths exist in the required state, e.g., destination parent directories for `copy`.
+- Nginx, applications, or infrastructure changes remain healthy after deployment.
 
-Với `import_tasks` hay `import_role`, nội dung được nhập **tĩnh** thường được phân tích sớm; `include_tasks` và `include_role` là các cơ chế **động**, nên một phần nội dung chỉ được nạp lúc task thực thi. Thậm chí cú pháp hợp lệ không chứng minh logic hoặc dependency của các bước này đúng trong mọi nhánh.
+With `import_tasks` or `import_role`, **static** imports are parsed early; `include_tasks` and `include_role` are **dynamic**, so some content loads only when the task executes. Even valid syntax does not prove logic or step dependencies hold across all branches.
 
-Syntax check cũng có thể phụ thuộc phiên bản `ansible-core`, module trong collection đã cài, file role, inventory plugin hoặc lookup được sử dụng. Vì thế kết quả có ý nghĩa trong **môi trường kiểm tra cụ thể**; pipeline nên kiểm soát phiên bản Ansible và phụ thuộc để tránh tình trạng “máy kỹ sư pass, CI fail”.
+Syntax checks can also depend on `ansible-core` version, installed collections, role paths, inventory plugins, or lookups. Hence results apply only to the **specific testing environment**; pipelines should pin Ansible versions and dependencies to avoid "passes on engineer laptop, fails in CI".
 
-## 4. Liệt kê host với `--list-hosts`
+## 4. Listing Hosts with `--list-hosts`
 
-Lệnh:
+Command:
 
 ```bash
 ansible-playbook \
@@ -227,24 +227,24 @@ ansible-playbook \
   --list-hosts
 ```
 
-Với dữ liệu ví dụ, phần host list về mặt nội dung sẽ tương ứng:
+With the sample data, the host listing corresponds in substance to:
 
 ```text
-play #1 (web): Chuẩn bị nhóm web
+play #1 (web): Prepare web group
   hosts (2):
     web-stg-01
     web-stg-02
 
-play #2 (workers): Kiểm tra nhóm workers
+play #2 (workers): Check workers group
   hosts (1):
     worker-stg-01
 ```
 
-Ký hiệu và định dạng đầu ra có thể khác giữa các phiên bản Ansible; điểm cần kiểm tra là **tên play, pattern host và danh sách host thực tế sau khi giải inventory**.
+Formatting may differ across Ansible versions; what to verify is **each play's name, host pattern, and resolved host list from inventory**.
 
-### 4.1. `hosts:` và `-i` phối hợp ra sao?
+### 4.1. How Do `hosts:` and `-i` Work Together?
 
-Trong playbook, `hosts: web` là **host pattern**; trong dòng lệnh, `-i inventories/staging/hosts.yml` chỉ **nguồn inventory**. Nếu đổi sang production:
+In the playbook, `hosts: web` is the **host pattern**; on the CLI, `-i inventories/staging/hosts.yml` specifies the **inventory source**. If you switch to production:
 
 ```bash
 ansible-playbook \
@@ -253,13 +253,13 @@ ansible-playbook \
   --list-hosts
 ```
 
-Nhóm `web` lúc này gồm `web-prod-01` và `web-prod-02`. Playbook không đổi nhưng **tập máy đích đã đổi**. Do đó, luôn xác nhận tùy chọn `-i` và output trước khi dùng cùng playbook trên production.
+The `web` group now resolves to `web-prod-01` and `web-prod-02`. The playbook did not change, yet the **target host fleet changed**. Always verify `-i` and `--list-hosts` output before running the same playbook against production.
 
-Nếu nguồn inventory là **plugin động** (ví dụ cloud inventory), lệnh `--list-hosts` có thể truy vấn API để lấy máy đang phù hợp bộ lọc. Nó không chạy task trên managed node, nhưng danh sách có thể khác khi autoscaling thay đổi hoặc cache hết hạn. Nên lưu dấu vết về nguồn và thời điểm truy vấn trong pipeline.
+When the inventory source is a **dynamic plugin** (e.g., cloud inventory), `--list-hosts` can query APIs to return matching machines. It does not execute tasks on managed nodes, though returned hosts can vary with autoscaling or cache expiration. Record the inventory source and query timestamp in pipelines.
 
-### 4.2. Giới hạn tập host với `--limit`
+### 4.2. Narrowing the Host Set with `--limit`
 
-Để kiểm tra chỉ một web host:
+To target only one web host:
 
 ```bash
 ansible-playbook \
@@ -269,46 +269,46 @@ ansible-playbook \
   --list-hosts
 ```
 
-`--limit` là điều kiện bổ sung cho lựa chọn của từng play: play `web` còn `web-stg-01`; play `workers` không còn máy nào. Giới hạn **không thêm máy vào một play** vốn không chọn máy đó.
+`--limit` adds an extra constraint to each play's selection: the `web` play keeps `web-stg-01`; the `workers` play has zero hosts left. Limiting **never adds a host to a play** that did not already select it.
 
-Một số trường hợp:
+Common cases:
 
-| Lựa chọn | Phạm vi thu được |
+| Selection | Resulting Scope |
 | --- | --- |
-| `hosts: web`, không `--limit` | Tất cả host trong nhóm `web` thuộc inventory đang chọn |
-| `hosts: web`, `--limit web-stg-01` | Chỉ `web-stg-01` nếu thuộc nhóm `web` |
-| `hosts: workers`, `--limit web-stg-01` | Không có host |
-| `hosts: web`, `--limit 'web-stg-01,web-stg-02'` | Hai máy staging nếu đều thuộc nhóm `web` |
-| `hosts: web`, `--limit 'web:&staging'` | Giao của hai nhóm khi inventory thực sự có nhóm `staging` |
+| `hosts: web`, no `--limit` | All hosts in `web` from the active inventory |
+| `hosts: web`, `--limit web-stg-01` | Only `web-stg-01` if it belongs to `web` |
+| `hosts: workers`, `--limit web-stg-01` | No hosts |
+| `hosts: web`, `--limit 'web-stg-01,web-stg-02'` | Both staging hosts if both belong to `web` |
+| `hosts: web`, `--limit 'web:&staging'` | Intersection of both groups if `staging` exists in inventory |
 
-Host pattern Ansible hỗ trợ phép kết hợp, giao và loại trừ nhóm; nên kiểm tra cú pháp và kết quả bằng `--list-hosts` thay vì đoán cách phân giải một biểu thức phức tạp.
+Ansible host patterns support unions, intersections, and exclusions; verify syntax and output with `--list-hosts` instead of guessing how complex expressions resolve.
 
-### 4.3. Phân biệt `ansible-inventory` và `--list-hosts`
+### 4.3. `ansible-inventory` vs. `--list-hosts`
 
-`ansible-inventory` hiển thị **nguồn dữ liệu inventory**:
+`ansible-inventory` inspects the **inventory data source**:
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.yml --graph
 ```
 
-`--list-hosts` hiển thị **host được chọn bởi từng play trong playbook**, có xét giới hạn như `--limit`. Inventory có mười nhóm máy nhưng playbook chỉ nhắm nhóm `web` thì hai lệnh cung cấp góc nhìn khác nhau.
+`--list-hosts` shows **hosts selected by each play in a playbook**, factoring in limits such as `--limit`. If an inventory has ten groups while a playbook targets only `web`, the two commands offer different views.
 
-`ansible-inventory --list` có thể xuất cả metadata và host variables; các giá trị trong inventory đôi khi nhạy cảm. Chỉ lưu đầu ra đầy đủ vào hệ thống log được kiểm soát và tránh in token hoặc mật khẩu dưới dạng rõ.
+`ansible-inventory --list` can dump metadata and host variables; inventory data can sometimes contain sensitive values. Store full outputs only in controlled logging systems and avoid printing plaintext tokens or passwords.
 
-### 4.4. Nếu danh sách host bằng 0
+### 4.4. When the Host List Is Empty
 
-Một play có thể không khớp host nào. Trước khi nghĩ playbook an toàn để chạy, kiểm tra:
+A play might match zero hosts. Before assuming the playbook is safe to run, check:
 
-1. Đường dẫn `-i` có trỏ đúng inventory và đúng môi trường không?
-2. Nhóm `web` có bị đặt thành tên khác, ví dụ `webservers`, hay toàn bộ host đang nằm ngoài nhóm?
-3. `--limit` có loại hết host không?
-4. Với inventory động, tag/filter/region/credential/cache có làm nguồn trả 0 host không?
+1. Does `-i` point to the right inventory and environment?
+2. Is `web` named differently, such as `webservers`, or are hosts ungrouped?
+3. Did `--limit` exclude all hosts?
+4. With dynamic inventory, did tags, filters, regions, credentials, or cache return zero hosts?
 
-Một lần chạy bỏ qua hết host **không có nghĩa cấu hình mong muốn đã được áp dụng**. Trong tự động hóa CI/CD, cần có bước xác nhận tập host dự kiến; việc coi “không có host nào” là lỗi hay trường hợp hợp lệ phải được quyết định rõ theo quy trình triển khai.
+A run that skips every host **does not mean desired configuration was applied**. In CI/CD automation, verify expected host counts and explicitly decide whether "no matching hosts" should fail the pipeline or be allowed.
 
-## 5. Liệt kê task với `--list-tasks`
+## 5. Listing Tasks with `--list-tasks`
 
-Lệnh:
+Command:
 
 ```bash
 ansible-playbook \
@@ -317,65 +317,65 @@ ansible-playbook \
   --list-tasks
 ```
 
-Với playbook mẫu, những task có thể được liệt kê gồm:
+For the sample playbook, listed tasks include:
 
-| Play | Tên task | Module |
+| Play | Task Name | Module |
 | --- | --- | --- |
-| Chuẩn bị nhóm web | Kiểm tra khả năng chạy module trên web | `ansible.builtin.ping` |
-| Chuẩn bị nhóm web | Bảo đảm thư mục demo có mặt | `ansible.builtin.file` |
-| Chuẩn bị nhóm web | Ghi dấu máy được quản lý | `ansible.builtin.copy` |
-| Kiểm tra nhóm workers | Kiểm tra khả năng chạy module trên worker | `ansible.builtin.ping` |
+| Prepare web group | Verify module execution on web | `ansible.builtin.ping` |
+| Prepare web group | Ensure demo directory is present | `ansible.builtin.file` |
+| Prepare web group | Write managed host marker | `ansible.builtin.copy` |
+| Check workers group | Verify module execution on worker | `ansible.builtin.ping` |
 
-Task names giúp người review nhận ra ý định triển khai mà chưa cần thực thi task trên máy. Vì vậy nên đặt tên theo **trạng thái hoặc mục đích cần đạt**, ví dụ “Bảo đảm thư mục demo có mặt”, thay vì tên chung chung “Run command”.
+Task names let reviewers understand deployment intent without executing tasks on hosts. Therefore, write names stating **desired state or goal**, like "Ensure demo directory is present", rather than generic names like "Run command".
 
-### 5.1. Danh sách task không phải lịch thực thi chính xác
+### 5.1. A Task List Is Not an Exact Execution Schedule
 
-`--list-tasks` không thể mô tả mọi điều xảy ra khi chạy:
+`--list-tasks` cannot capture everything that happens at runtime:
 
-- Task có `when:` có thể được liệt kê nhưng **bị bỏ qua** khi điều kiện không thỏa lúc thực thi.
-- Một task chứa vòng lặp `loop:` có thể xuất hiện một lần trong danh sách nhưng khi chạy thực hiện nhiều lần theo danh sách phần tử.
-- Các task dùng `include_tasks`, `include_role` có thể chỉ được xác định đầy đủ khi được nạp động; danh sách tĩnh **không nhất thiết liệt kê task bên trong**.
-- Handler được kích hoạt bằng `notify` khi có thay đổi; `--list-tasks` không thể khẳng định handler sẽ được chạy hay không.
-- Task có thể bị thay đổi bởi tag, `--start-at-task`, `--skip-tags` và các điều kiện runtime.
-- Chiến lược thực thi và `serial`/`forks` ảnh hưởng cách task được chạy theo từng máy; danh sách không phải lịch chạy thực tế trên tất cả host.
+- Tasks with `when:` appear in the list yet may be **skipped** if conditions evaluate false at runtime.
+- A task with `loop:` appears once in the list yet runs multiple times across list elements.
+- Tasks loaded via `include_tasks` or `include_role` may only be known dynamically; static listings **do not necessarily include inner tasks**.
+- Handlers are triggered by `notify` on change; `--list-tasks` cannot predict whether handlers will run.
+- Execution can change based on tags, `--start-at-task`, `--skip-tags`, and runtime conditions.
+- Strategies and `serial`/`forks` govern how tasks roll out across hosts; the list is not a per-host timeline.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Chỉ cấu hình Nginx trên Debian
+- name: Configure Nginx only on Debian
   ansible.builtin.apt:
     name: nginx
     state: present
   when: ansible_facts['os_family'] == 'Debian'
 ```
 
-Task vẫn có thể xuất hiện trong `--list-tasks`, nhưng điều kiện `when` chỉ được đánh giá khi Ansible có facts lúc chạy. Nếu play đặt `gather_facts: false` mà không có nguồn facts tương ứng, chính task này còn có thể lỗi. Liệt kê task **không kiểm chứng** biến `ansible_facts` tồn tại.
+The task appears in `--list-tasks`, yet `when` is evaluated only when Ansible has facts at runtime. If the play sets `gather_facts: false` with no fact source, that task can fail. Task listing **does not validate** that `ansible_facts` keys exist.
 
-### 5.2. Import tĩnh và include động
+### 5.2. Static Imports vs. Dynamic Includes
 
-Ví dụ file `playbooks/site.yml` có thể chứa:
+For example, `playbooks/site.yml` could contain:
 
 ```yaml
-- name: Nạp các task cài đặt theo cách tĩnh
+- name: Import setup tasks statically
   ansible.builtin.import_tasks: install.yml
 
-- name: Nạp task theo điều kiện lúc chạy
+- name: Include tasks conditionally at runtime
   ansible.builtin.include_tasks: "{{ extra_tasks_file }}"
   when: run_extra_tasks | default(false) | bool
 ```
 
-Đây là **đoạn minh họa**, không nằm trong playbook mẫu chạy được ở mục 2; để sử dụng thật phải có `install.yml` và giá trị biến phù hợp.
+This is an **illustrative snippet**, not part of the runnable example in Section 2; using it for real requires `install.yml` and valid variable values.
 
-- `import_tasks` là **static import**: Ansible phân tích và mở rộng nội dung tại thời điểm xử lý playbook; các task bên trong thường hiện trong danh sách.
-- `include_tasks` là **dynamic include**: nội dung phụ thuộc lần chạy, có thể sử dụng biến/điều kiện để quyết định file, nên lệnh liệt kê không thể thay thế kiểm thử nhánh đó.
+- `import_tasks` is a **static import**: Ansible parses and expands its contents while loading the playbook, so inner tasks normally show up in `--list-tasks`.
+- `include_tasks` is a **dynamic include**: contents depend on runtime variables and conditions, so listing cannot replace testing that branch.
 
-Đây là lý do một danh sách `--list-tasks` ngắn vẫn có thể dẫn tới nhiều thao tác khi thực thi. Trong pipeline, cần kết hợp review những file include, role và template liên quan, đồng thời chạy thử trên môi trường đại diện.
+That is why a short `--list-tasks` output can still execute many operations at runtime. In pipelines, review included files, roles, and templates, and test against a representative environment.
 
-## 6. Liệt kê và lọc task bằng tags
+## 6. Listing and Filtering Tasks by Tags
 
-Tag giúp người vận hành chủ động chọn phần công việc. Playbook mẫu có hai tag `verify` và `configure`.
+Tags let operators choose a subset of tasks. The sample playbook defines `verify` and `configure`.
 
-### 6.1. Xem tag được phát hiện
+### 6.1. Discovering Defined Tags
 
 ```bash
 ansible-playbook \
@@ -384,23 +384,23 @@ ansible-playbook \
   --list-tags
 ```
 
-Với cấu trúc tĩnh của ví dụ, bạn sẽ thấy các tag `verify` và `configure`. Phạm vi tag được liệt kê có giới hạn với nội dung nạp động, tương tự `--list-tasks`.
+Given the static structure of the example, you will see `verify` and `configure`. Tag discovery has the same limitations with dynamically loaded content as `--list-tasks`.
 
-### 6.2. Xem danh sách task theo tag dự định chạy
+### 6.2. Previewing Tasks Selected by Tags
 
 ```bash
-# Xem các task có tag verify.
+# View tasks tagged verify.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --tags verify --list-tasks
 
-# Xem các task được chọn khi bỏ qua tag configure.
+# View tasks selected when skipping tag configure.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --skip-tags configure --list-tasks
 ```
 
-`--tags verify` yêu cầu chỉ chạy những task được chọn theo cơ chế tag của Ansible (cùng các trường hợp tag đặc biệt); `--skip-tags configure` yêu cầu loại các task mang tag đó. Khi chạy thật mà không đặt bộ lọc tag, các task thông thường trong ví dụ đều đủ điều kiện chạy.
+`--tags verify` selects tasks matching Ansible's tag filtering rules (along with special tag behavior); `--skip-tags configure` excludes tasks carrying that tag. Running without tag filters selects all ordinary tasks in the example.
 
-**Không đồng nhất tags với giới hạn host:** `--tags` lọc **task**, còn `--limit` lọc **host**. Nếu muốn kiểm tra kết hợp một task xác minh trên một máy, dùng cả hai:
+**Do not confuse tags with host limits:** `--tags` filters **tasks**, whereas `--limit` filters **hosts**. To verify a specific check task on a single host, combine both:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -416,58 +416,58 @@ ansible-playbook -i inventories/staging/hosts.yml \
   --list-tasks
 ```
 
-Hai câu lệnh giải đáp hai câu hỏi khác nhau. `--list-hosts` chủ yếu thể hiện tập host của play, không phải bản kê những host sẽ có thay đổi; nếu play không có task nào được chọn theo tag trong một cấu hình phức tạp, hãy xem cả `--list-tasks` và kết quả chạy thực tế.
+The two commands answer different questions. `--list-hosts` mainly shows the play's host set, not a guarantee of which hosts will see changes; if a play ends up with zero selected tasks under tags in a complex playbook, inspect both `--list-tasks` and real execution results.
 
-Ansible còn có tag đặc biệt `always` và `never`. Task gắn `always` thông thường được chọn ngay cả khi chỉ định bộ lọc tag khác, trừ khi bị bỏ qua theo cơ chế tag; `never` thường chỉ chạy khi được chọn tường minh theo tag liên quan. Với role và import/include, tag có thể kế thừa hoặc áp dụng theo cách khác nhau. Khi phụ thuộc vào hành vi tag, kiểm tra tài liệu phiên bản Ansible đang dùng và chạy thử trên playbook thực tế.
+Ansible also has special tags `always` and `never`. Tasks tagged `always` normally run even when another tag filter is active unless explicitly skipped; `never` tasks normally run only when explicitly requested by tag. Across roles and imports/includes, tag inheritance can behave differently. When relying on tag semantics, check documentation for your Ansible version and test on the actual playbook.
 
-## 7. Quy trình kiểm tra trước khi chạy một thay đổi
+## 7. Preflight Workflow Before Executing a Change
 
-Một quy trình có thể áp dụng cho môi trường staging và sau đó dùng làm cơ sở đánh giá production:
+A workflow suitable for staging and as a basis for production review:
 
 ```mermaid
 flowchart TD
-    A["Chọn commit, inventory và playbook"] --> B["ansible-inventory --graph"]
+    A["Select commit, inventory, and playbook"] --> B["ansible-inventory --graph"]
     B --> C["ansible-playbook --syntax-check"]
     C --> D["ansible-playbook --list-hosts"]
     D --> E["ansible-playbook --list-tasks / --list-tags"]
-    E --> F{"Phạm vi và logic có đúng?"}
-    F -->|"Chưa"| G["Sửa inventory/playbook hoặc giới hạn"]
+    E --> F{"Scope and logic correct?"}
+    F -->|"No"| G["Fix inventory/playbook or limits"]
     G --> B
-    F -->|"Đúng"| H["--check --diff khi module hỗ trợ"]
-    H --> I["Chạy thử trên host/nhóm nhỏ"]
-    I --> J["Xác minh thực tế, triển khai theo đợt"]
+    F -->|"Yes"| H["--check --diff where modules support it"]
+    H --> I["Test run on small host/group"]
+    I --> J["Verify real state, roll out in batches"]
 ```
 
-### 7.1. Bộ lệnh cho một lần preflight
+### 7.1. Command Set for a Preflight Check
 
-Thực hiện tại gốc dự án, chọn inventory rõ ràng:
+Run from the project root, selecting inventory explicitly:
 
 ```bash
-# Xác nhận nguồn inventory và nhóm máy.
+# Confirm inventory source and machine groups.
 ansible-inventory -i inventories/staging/hosts.yml --graph
 
-# Kiểm tra việc Ansible phân tích playbook.
+# Verify Ansible parses the playbook.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --syntax-check
 
-# Xem host được chọn bởi từng play.
+# Inspect hosts selected by each play.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --list-hosts
 
-# Xem những task mà Ansible có thể liệt kê.
+# Inspect tasks Ansible can list.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --list-tasks
 
-# Kiểm tra các tag có thể chọn.
+# Check selectable tags.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --list-tags
 ```
 
-Thực tế nên lưu **commit**, **đường dẫn inventory**, **phiên bản Ansible/collections**, **bộ lọc host/tag** và **danh sách host được chọn** làm bằng chứng trước khi cho phép pipeline thực thi. Không nhất thiết phải lưu toàn bộ `--list` của inventory nếu nó chứa biến nhạy cảm.
+In practice, record the **commit**, **inventory path**, **Ansible/collections versions**, **host/tag filters**, and **selected host list** as audit evidence before allowing a pipeline to execute. Avoid archiving full `ansible-inventory --list` output if it contains sensitive variables.
 
-### 7.2. Xem trước thay đổi với check mode
+### 7.2. Previewing Changes with Check Mode
 
-Khi đã xác định đúng phạm vi:
+Once scope is confirmed:
 
 ```bash
 ansible-playbook \
@@ -478,89 +478,89 @@ ansible-playbook \
   --diff
 ```
 
-`--check` đề nghị module mô phỏng thay đổi trên máy đích nếu có hỗ trợ; `--diff` đề nghị hiển thị khác biệt của những module hỗ trợ. Đây **khác** với `--syntax-check`/`--list-*`: check mode thường vẫn cần kết nối tới máy đích và có thể chạy logic để xác định trạng thái hiện tại.
+`--check` asks supporting modules to simulate changes on target machines; `--diff` asks supporting modules to print diffs. This **differs** from `--syntax-check`/`--list-*`: check mode normally still connects to target hosts and runs read logic to inspect current state.
 
-**Cảnh báo phạm vi kỹ thuật:** Ansible không bảo đảm mọi module hỗ trợ check mode hoặc không gây tác dụng phụ nếu task được viết không phù hợp. Ví dụ các lệnh shell/command được điều khiển bằng điều kiện có thể không mô phỏng như mong đợi; script ngoài hoặc plugin tùy biến cũng phải được đánh giá riêng.
+**Technical scope warning:** Ansible does not guarantee every module supports check mode or avoids side effects if tasks are written poorly. For instance, conditional shell/command tasks may not simulate as expected; external scripts or custom plugins must be evaluated individually.
 
-Trong ví dụ, nếu `/opt/ansible-demo` chưa tồn tại, task tạo thư mục ở check mode chỉ dự đoán thay đổi và có thể không tạo thư mục thật. Task `copy` phía sau vì thế có thể gặp lỗi hoặc không dự đoán đầy đủ. Nếu xảy ra, cần diễn giải là **giới hạn của mô phỏng phụ thuộc trạng thái**, không khẳng định lần chạy thật chắc chắn lỗi theo cùng cách. Chạy thử trên máy thử nghiệm có thể khôi phục để xác nhận kết quả cuối cùng.
+In our example, if `/opt/ansible-demo` does not yet exist, the directory-creation task only predicts the change in check mode without creating the directory. The following `copy` task can therefore fail or fail to simulate completely. When that happens, interpret it as a **state-dependent simulation limitation**, not proof that the real run will fail the same way. Test on a recoverable staging host to confirm final behavior.
 
-`--diff` có thể in nội dung tệp và dữ liệu nhạy cảm vào terminal hoặc log pipeline. Không dùng tùy chọn này một cách vô thức cho task xử lý mật khẩu, private key hoặc token; bảo vệ dữ liệu bằng Vault/secret manager và đánh giá `no_log: true` cho những task cần che đầu ra.
+`--diff` can print file contents and sensitive data to terminals or pipeline logs. Never pass it carelessly on tasks managing passwords, private keys, or tokens; protect secrets with Vault/secrets managers and evaluate `no_log: true` for tasks requiring output suppression.
 
-### 7.3. Chạy thật có kiểm soát
+### 7.3. Controlled Real Execution
 
-Sau khi review và chạy thử:
+After review and dry-run testing:
 
 ```bash
-# Trước tiên chạy trên đúng một web host staging.
+# Run first on a single staging web host.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --limit web-stg-01
 
-# Nếu kết quả đúng, mới cân nhắc nhóm web staging.
+# If results pass, consider expanding to the staging web group.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --limit web
 ```
 
-Cùng lệnh nhưng khi chuyển sang inventory production, hãy lặp lại ít nhất kiểm tra host, task, tag và kết quả mô phỏng. Với nhiều máy production, playbook có thể sử dụng `serial` để chia đợt và có quy trình xác nhận ứng dụng giữa các đợt; `--list-hosts` không tự áp đặt thứ tự triển khai tuần tự.
+When switching to the production inventory with the same commands, repeat at least host, task, tag, and check-mode checks. Across large production fleets, playbooks can use `serial` to roll out in batches with application health checks between waves; `--list-hosts` does not impose serialized rollout order by itself.
 
-## 8. Các trường hợp dễ nhầm lẫn
+## 8. Common Sources of Confusion
 
-### 8.1. Cú pháp đúng nhưng chạy sai máy
+### 8.1. Valid Syntax, Wrong Target Machines
 
-`--syntax-check` có thể báo hợp lệ khi người dùng chọn sai inventory. Lỗi này không thuộc cú pháp YAML. Chỉ kiểm tra `--list-hosts` trên **đúng lệnh có `-i` và `--limit` tương ứng với lần chạy thật** mới làm rõ đối tượng tác động.
+`--syntax-check` can pass even when an operator points to the wrong inventory. That is not a YAML syntax error. Only checking `--list-hosts` with the **exact `-i` and `--limit` intended for the real run** reveals the true target set.
 
-### 8.2. Có đúng host nhưng không biết task nào được chọn
+### 8.2. Right Hosts, Unknown Task Selection
 
-`--list-hosts` không chứng minh nội dung playbook phù hợp. Nếu một tag `configure` bị chọn trong khi bạn chỉ định kiểm tra kết nối, task ghi tệp vẫn có thể chạy khi thực thi. Hãy dùng `--list-tasks` với cùng `--tags`/`--skip-tags` và kiểm tra tên task.
+`--list-hosts` does not validate playbook task behavior. If a `configure` tag is included when you only intended a connectivity check, file-writing tasks will still run. Always pair `--list-tasks` with the same `--tags`/`--skip-tags` and review task names.
 
-### 8.3. Task được liệt kê nhưng lúc chạy bị skip
+### 8.3. Listed Tasks Skipped at Runtime
 
-Các điều kiện `when`, kiểm tra OS, tag đặc biệt và trạng thái host khiến task bị skip. Danh sách `--list-tasks` là kết quả phân tích trước chạy, không phải cam kết task đó sẽ thay đổi hệ thống.
+`when` conditions, OS checks, special tags, and host states can cause tasks to skip. `--list-tasks` output reflects pre-execution parsing, not a guarantee every task will alter the system.
 
-### 8.4. Danh sách task không hiển thị mọi thao tác của role
+### 8.4. Task List Hides Role Internals
 
-Role có thể dùng `include_tasks`, `include_role`, loop, block hoặc handler. Những thành phần nạp động/được kích hoạt theo thay đổi có thể không hiển thị đầy đủ trong `--list-tasks`. Vì vậy vẫn cần review role, collection, template và các nhánh logic liên quan.
+Roles can use `include_tasks`, `include_role`, loops, blocks, or handlers. Dynamic or change-triggered elements may not appear completely in `--list-tasks`. Always review roles, collections, templates, and conditional branches.
 
-### 8.5. Không có host nào nhưng pipeline vẫn báo xong
+### 8.5. Zero Hosts Matched Yet Pipeline Exits Cleanly
 
-Một pipeline chỉ dựa vào mã thoát của `--list-hosts` có thể bỏ sót trường hợp inventory rỗng hoặc filter sai. Trước triển khai, xác định số máy mong đợi và xem “không có host” là trạng thái hợp lệ hay cần chặn. Với nguồn inventory động, nên cân nhắc snapshot có kiểm soát nếu đợt triển khai đòi hỏi tập host cố định.
+A pipeline checking only the exit code of `--list-hosts` can miss an empty inventory or overly narrow filter. Before rollout, assert expected host counts and define whether "zero hosts" is valid or an error. With dynamic inventories, consider controlled snapshots when a rollout requires a fixed host set.
 
-### 8.6. Lỗi ở dependency hoặc phiên bản khác nhau giữa hai môi trường
+### 8.6. Dependency or Version Drift Between Environments
 
-Role/collection có thể hoạt động ở máy kỹ sư nhưng thiếu dependency ở runner CI, hoặc phiên bản Ansible phân tích cú pháp/đường dẫn khác. Cần quản lý `requirements.yml`, môi trường Python của control node và các biến cấu hình. Không suy rằng `--syntax-check` trên một môi trường xác nhận mọi môi trường còn lại.
+Roles or collections might work on an engineer's machine yet be missing on a CI runner, or different Ansible versions may parse paths/syntax differently. Manage `requirements.yml`, control-node Python environments, and configuration variables. Never assume `--syntax-check` in one environment validates every other environment.
 
-## 9. Bảng xử lý sự cố nhanh
+## 9. Quick Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `ERROR! Syntax Error` | YAML sai thụt lề, dấu ngoặc/nháy hoặc cấu trúc không hợp lệ | Mở đúng dòng thông báo, sửa YAML rồi chạy lại `--syntax-check` |
-| `couldn't resolve module/action` | Sai tên FQCN, thiếu collection hoặc plugin không sẵn sàng | Kiểm tra module, phiên bản `ansible-core` và collection đã cài |
-| `the role ... was not found` | Role/đường dẫn tìm role không đúng | Kiểm tra `roles_path`, cấu trúc dự án, role/collection dependency |
-| `Could not match supplied host pattern` | Inventory không có nhóm/host đó hoặc nguồn dữ liệu lỗi | Kiểm tra `ansible-inventory --graph`, tên nhóm, tag/filter |
-| `--list-hosts` hiển thị máy production khi tưởng là staging | Sai `-i` hoặc inventory trộn môi trường | Chọn inventory tường minh, xem lại config/default và nguồn host |
-| `--list-hosts` rỗng khi có `--limit` | Điều kiện giới hạn không giao với host pattern của play | Kiểm tra biểu thức limit, dùng tên host hiện có |
-| `--list-tasks` thiếu task trong file include | Task chỉ được tải bằng `include_tasks`/`include_role` khi chạy | Review file include, chạy thử với dữ liệu cụ thể |
-| `--list-tags` thiếu tag dự kiến | Tag nằm trong nội dung nạp động hoặc viết sai | Xem tag trên task/role/include, kiểm tra nguồn thực tế |
-| `--syntax-check` pass nhưng task `copy` fail | Đường dẫn/permission phía host sai hoặc điều kiện chưa đạt | Kiểm tra kết nối, quyền, trạng thái host và dependency task |
-| `--check` fail trong khi playbook thật có thể chạy | Task phụ thuộc trạng thái do task trước tạo nhưng check mode không tạo | Kiểm tra khả năng hỗ trợ check mode; thử trên máy staging đã chuẩn bị |
-| Danh sách host của inventory plugin thay đổi giữa các lần kiểm tra | API, autoscaling, tag hoặc cache biến động | Kiểm tra nguồn/TTL và giữ snapshot hoặc hạn chế batch nếu cần |
-| `--diff` làm lộ cấu hình nhạy cảm vào log | Task quản lý tệp bí mật nhưng không che output | Hạn chế diff, bảo vệ log và dùng cơ chế che dữ liệu thích hợp |
+| `ERROR! Syntax Error` | Bad YAML indentation, quotes/brackets, or invalid structure | Open the reported line, fix YAML, re-run `--syntax-check` |
+| `couldn't resolve module/action` | Wrong FQCN, missing collection, or unavailable plugin | Check module name, `ansible-core` version, and installed collections |
+| `the role ... was not found` | Incorrect role name or search path | Check `roles_path`, project layout, and role/collection dependencies |
+| `Could not match supplied host pattern` | Inventory lacks that group/host or data source failed | Check `ansible-inventory --graph`, group names, tags/filters |
+| `--list-hosts` shows production hosts when expecting staging | Wrong `-i` or mixed-environment inventory | Specify inventory explicitly; audit default config and host sources |
+| `--list-hosts` empty with `--limit` | Limit expression has no overlap with play's host pattern | Check limit syntax and verify exact inventory hostnames |
+| `--list-tasks` misses tasks in included files | Tasks loaded dynamically via `include_tasks`/`include_role` at runtime | Review included files and test with concrete inputs |
+| `--list-tags` misses expected tag | Tag is inside dynamically loaded content or misspelled | Check tags on tasks/roles/includes and verify actual source |
+| `--syntax-check` passes yet `copy` task fails | Invalid remote path/permissions or unmet prerequisite | Check connectivity, privileges, host state, and task dependencies |
+| `--check` fails while real playbook succeeds | Task depends on state created by earlier unapplied task | Check check-mode support; test on a prepared staging host |
+| Dynamic inventory host list fluctuates between checks | API, autoscaling, tags, or cache expiration | Check source/TTL and snapshot or batch targets if needed |
+| `--diff` exposes sensitive configuration in logs | Task manages secret file without suppressing output | Avoid diffing secrets, protect logs, and apply output masking |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Ba câu hỏi trước triển khai.** Với `inventories/staging/hosts.yml` và `playbooks/site.yml` ở ví dụ, hãy viết lệnh để (a) kiểm tra cú pháp, (b) liệt kê host, (c) liệt kê task. Mỗi lệnh trả lời câu hỏi nào? Vì sao không thể chỉ dùng một lệnh?
+**Exercise 1 — Three pre-deployment questions.** Using `inventories/staging/hosts.yml` and `playbooks/site.yml` from the example, write commands to (a) check syntax, (b) list hosts, and (c) list tasks. Which question does each answer? Why is a single command insufficient?
 
-**Bài 2 — Thay đổi inventory.** Khi đổi `-i inventories/staging/hosts.yml` sang `-i inventories/production/hosts.yml` nhưng giữ nguyên playbook, tập host thay đổi thế nào? Có cần sửa `hosts: web` trong playbook không?
+**Exercise 2 — Switching inventories.** When changing `-i inventories/staging/hosts.yml` to `-i inventories/production/hosts.yml` while keeping the playbook unchanged, how does the host set change? Do you need to edit `hosts: web` in the playbook?
 
-**Bài 3 — Host pattern và `--limit`.** Dùng `--limit worker-stg-01` với playbook mẫu. Play `web` và play `workers` còn những host nào? Viết lệnh xác minh trước khi chạy.
+**Exercise 3 — Host patterns and `--limit`.** Run `--limit worker-stg-01` against the sample playbook. Which hosts remain in the `web` play and the `workers` play? Write the verification command to check before running.
 
-**Bài 4 — Tag lọc task.** Chỉ muốn chạy task kiểm tra kết nối có tag `verify` trên `web-stg-01`. Hãy viết lệnh liệt kê host, lệnh liệt kê task và lệnh chạy thật (khi đã được phép). Phân biệt vai trò của `--tags` với `--limit`.
+**Exercise 4 — Filtering tasks with tags.** You want to run only the connectivity check tagged `verify` on `web-stg-01`. Write the host-listing command, task-listing command, and real execution command (once authorized). Distinguish the roles of `--tags` and `--limit`.
 
-**Bài 5 — Static import và dynamic include.** Tại sao `--list-tasks` có thể liệt kê task từ `import_tasks` nhưng không hiển thị hết task trong `include_tasks`? Hãy đề xuất một cách kiểm chứng nhánh dynamic include trước khi chạy production.
+**Exercise 5 — Static imports vs. dynamic includes.** Why can `--list-tasks` display tasks from `import_tasks` yet omit tasks inside `include_tasks`? Suggest a way to verify a dynamic include branch before running in production.
 
-**Bài 6 — Check mode có giới hạn.** Ở máy staging mới, `--check --diff` báo lỗi ở task `copy` do thư mục `/opt/ansible-demo` chưa có. Điều đó có chứng minh playbook thật sai không? Nêu cách kiểm tra phù hợp để phân biệt lỗi logic với giới hạn mô phỏng.
+**Exercise 6 — Check-mode limitations.** On a fresh staging machine, `--check --diff` reports an error on the `copy` task because `/opt/ansible-demo` does not exist yet. Does that prove the real playbook is broken? Explain how to test to separate logic bugs from simulation limits.
 
-**Gợi ý đối chiếu:** (1) lần lượt dùng `--syntax-check`, `--list-hosts`, `--list-tasks`; mỗi tùy chọn có phạm vi chứng minh khác nhau. (2) máy production thay thế staging do inventory đổi, tên nhóm giữ nguyên. (3) play `web` rỗng, play `workers` chỉ có `worker-stg-01`. (4) kết hợp `--limit web-stg-01 --tags verify`, sử dụng `--list-hosts` và `--list-tasks` trước khi bỏ cờ liệt kê để chạy. (5) static import được mở rộng sớm, dynamic include phụ thuộc runtime; review file và kiểm thử với dữ liệu tương ứng. (6) check mode chưa tạo thư mục; chạy thử trên máy có thể khôi phục, kiểm tra điều kiện đầu vào và quan sát kết quả thực tế.
+**Reference Hints:** (1) Use `--syntax-check`, `--list-hosts`, and `--list-tasks` respectively; each proves a distinct aspect. (2) Production hosts replace staging hosts because inventory changed, while group names stay the same. (3) `web` play becomes empty; `workers` play keeps only `worker-stg-01`. (4) Combine `--limit web-stg-01 --tags verify`, verifying with `--list-hosts` and `--list-tasks` before removing list flags to execute. (5) Static imports expand early while dynamic includes depend on runtime; review included files and test with concrete inputs. (6) Check mode did not create the directory; test on a recoverable host, verify prerequisites, and observe real output.
 
-## Tổng kết
+## Summary
 
-`--syntax-check` giúp phát hiện lỗi phân tích cú pháp và cấu trúc ở thời điểm chuẩn bị; `--list-hosts` cho biết **máy nào được playbook nhắm tới**; `--list-tasks` và `--list-tags` giúp quan sát **các task/tag có thể nhận diện trước khi chạy**. Kết hợp chúng với inventory rõ ràng, `--limit`, bộ lọc tag và `--check --diff` khi phù hợp sẽ làm thay đổi dễ review hơn. Những lệnh kiểm tra này vẫn có giới hạn với nội dung động, điều kiện runtime và trạng thái thực của host. Quy trình DevOps đáng tin cậy cần tiếp tục bằng chạy thử trên máy đại diện, triển khai theo đợt và xác minh kết quả trước khi áp dụng cấu hình Ansible đồng nhất cho nhiều máy.
+`--syntax-check` catches parse-time syntax and structural mistakes; `--list-hosts` shows **which machines a playbook targets**; `--list-tasks` and `--list-tags` expose **statically discoverable tasks and tags before execution**. Pairing them with explicit inventories, `--limit`, tag filters, and `--check --diff` when appropriate makes changes far easier to review. Still, these preflight tools have limits around dynamic content, runtime conditionals, and live host state. Reliable DevOps workflows continue with testing on representative machines, staged batch rollouts, and post-change verification before rolling out uniform Ansible configurations across fleets.

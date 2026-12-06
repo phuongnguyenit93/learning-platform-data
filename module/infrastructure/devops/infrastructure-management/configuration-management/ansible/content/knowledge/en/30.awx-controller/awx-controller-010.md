@@ -1,65 +1,65 @@
-# Tích hợp API, webhook và kiểm soát tác vụ trùng trong AWX/Automation Controller
+# Integrating APIs, Webhooks, and Controlling Duplicate Tasks in AWX / Automation Controller
 
-## 1. Bài toán: một sự kiện không nên triển khai hai lần ngoài ý muốn
+## 1. Problem statement: one event must not deploy twice unintentionally
 
-Khi quản lý cấu hình hạ tầng với Ansible, các nhóm thường muốn tự động chạy playbook từ **CI/CD**, hệ thống quản lý thay đổi hoặc sự kiện Git. Ví dụ, một nhánh được merge và hệ thống gửi webhook để AWX chạy job cập nhật cấu hình ứng dụng trên staging; sau khi kiểm thử, người vận hành phê duyệt triển khai production.
+When managing infrastructure configuration with Ansible, teams commonly want playbooks triggered automatically from **CI/CD**, change-management systems, or Git events. For example, a branch merge fires a webhook telling AWX to run an app configuration job on staging; after tests pass, operators approve production deployment.
 
-Nếu kết nối các hệ thống theo cách đơn giản — **mỗi yêu cầu HTTP đều tạo một job mới** — bạn sẽ sớm gặp tình huống:
+If you connect systems naively — **every HTTP request spawns a new job** — you quickly encounter these failure modes:
 
-- GitHub/GitLab gửi lại webhook sau timeout dù AWX đã nhận sự kiện ban đầu.
-- CI/CD retry HTTP POST vì không nhận được response; job đầu tiên có thể đã được tạo.
-- Hai người nhấn **Launch** cho cùng Job Template trong khi một lượt đang chờ chạy.
-- Push, merge request, workflow và lịch chạy đều kích hoạt một thay đổi lên cùng nhóm máy.
-- Hai job dùng các phiên bản inventory/config khác nhau cùng thay file, restart service hoặc xoay vòng secrets trên một host.
+- GitHub/GitLab retries a webhook after a timeout even though AWX already received the initial event.
+- CI/CD retries an HTTP POST because it missed the response; the first job may already exist.
+- Two operators click **Launch** on the same Job Template while one run is waiting.
+- Pushes, merge requests, workflows, and schedules all trigger updates to the same host group.
+- Two jobs using different inventory/config versions simultaneously edit files, restart services, or rotate secrets on one host.
 
-**Trọng tâm bài học** là nhận biết ba việc riêng biệt:
+**This lesson focuses on separating three distinct concerns:**
 
-1. **Kích hoạt một job** qua API hoặc webhook.
-2. **Nhận diện và loại bỏ yêu cầu lặp** (cùng một sự kiện được giao lại nhiều lần).
-3. **Kiểm soát triển khai chồng lấn** (hai sự kiện khác nhau cùng muốn sửa một tài nguyên).
+1. **Triggering a job** via API or webhook.
+2. **Detecting and deduplicating repeated deliveries** (the same event delivered multiple times).
+3. **Controlling overlapping deployments** (two distinct events targeting the same resource simultaneously).
 
-Đây không phải là cùng một vấn đề. Nút **Concurrent Jobs** của AWX giúp điều khiển mức chạy song song trong một Job Template, **không phải khóa duy nhất trên webhook delivery ID**. Với yêu cầu chống trùng nghiêm ngặt, cần thiết kế thêm một lớp **idempotency/deduplication** hoặc hàng đợi bên ngoài, kết hợp playbook idempotent.
+These are not the same problem. AWX's **Concurrent Jobs** toggle controls parallel execution inside one Job Template, **not uniqueness on a webhook delivery ID**. For strict deduplication, you need an external **idempotency/deduplication** layer or queue combined with idempotent playbooks.
 
-Sau bài này, bạn sẽ biết cấu hình Job Template an toàn, gọi REST API, sử dụng webhook GitHub/GitLab, theo dõi kết quả, thiết kế khóa chống trùng và xử lý retry/timeout mà không tạo thêm job ngoài ý muốn.
+After this lesson, you will know how to lock down Job Templates, call the REST API, use GitHub/GitLab webhooks, monitor job results, design deduplication keys, and handle retries/timeouts without spawning unintended extra jobs.
 
-> **Phạm vi thực hành:** Các URL, Job Template ID và token trong ví dụ đều là giá trị minh họa, không phải endpoint có thật. Không có lệnh nào trong bài được thực thi lên một AWX server thật. Mọi lần thử POST tạo job phải được thực hiện trên **AWX lab được phép sử dụng** với template vô hại trước khi áp dụng production.
+> **Practice scope:** All URLs, Job Template IDs, and tokens in examples are illustrative, not live endpoints. No commands in this lesson were executed against a real AWX server. All POST requests creating jobs must run against an **authorized AWX lab** using harmless templates before production rollout.
 
-## 2. Những thành phần cần hiểu trước khi tích hợp
+## 2. Components to understand before integrating
 
-| Thành phần | Vai trò trong AWX/Controller | Lưu ý khi tự động hóa |
+| Component | Role in AWX/Controller | Automation notes |
 |---|---|---|
-| **Project** | Liên kết nội dung playbook với Git/SCM hoặc nguồn code được quản lý | Cần biết revision nào thực sự được job sử dụng |
-| **Inventory** | Chọn host, groups, biến và nguồn inventory | Không trộn staging với production; kiểm tra tập host |
-| **Credential** | Cấp quyền kết nối máy, API cloud, Vault, SCM... | Giới hạn quyền theo môi trường; không gửi mật khẩu trong payload |
-| **Execution Environment** | Image chứa Ansible/collections/dependencies cho job | Ghim image đã kiểm thử, tránh môi trường chạy thay đổi bất ngờ |
-| **Job Template** | Cấu hình playbook, inventory, credentials, giới hạn host, prompts | Tạo template riêng cho môi trường nhạy cảm |
-| **Job** | Một lần thực thi cụ thể từ Job Template | Có ID, trạng thái, thời điểm bắt đầu/kết thúc và kết quả |
-| **Workflow Job Template** | Kết nối nhiều bước job, approval và nhánh thành công/thất bại | ID workflow job khác ID job đơn; cần theo dõi đúng endpoint |
-| **Webhook** | Nhận sự kiện GitHub/GitLab và kích hoạt template/workflow | Dùng secret/signature và kiểm soát các loại event được đăng ký |
-| **API token** | Xác thực chương trình gọi Controller REST API | Lưu trong secret manager và cấp tối thiểu quyền `Execute` cần thiết |
+| **Project** | Links playbook content to Git/SCM or managed code source | Know which exact revision each job runs |
+| **Inventory** | Selects hosts, groups, variables, and inventory sources | Never mix staging and production; verify host sets |
+| **Credential** | Provides host, cloud API, Vault, SCM auth... | Scope per environment; never pass passwords in API payloads |
+| **Execution Environment** | Image holding Ansible/collections/dependencies for jobs | Pin tested images to avoid surprise runtime shifts |
+| **Job Template** | Configures playbook, inventory, credentials, host limits, prompts | Maintain separate templates for sensitive environments |
+| **Job** | One concrete execution from a Job Template | Has its own ID, status, timestamps, and output |
+| **Workflow Job Template** | Chains jobs, approvals, and success/failure branches | Workflow job IDs differ from single job IDs; poll the right endpoint |
+| **Webhook** | Receives GitHub/GitLab events to trigger templates/workflows | Enforce secret/signature checks and restrict subscribed event types |
+| **API token** | Authenticates programmatic REST API callers | Store in secret manager with least-privilege `Execute` rights |
 
-Luồng tích hợp ở mức tổng quát:
+High-level integration options:
 
 ```mermaid
 flowchart TD
-    A[Git push / merge / CI event] --> B{Cách tích hợp}
-    B -->|Webhook trực tiếp| C[AWX webhook endpoint]
-    B -->|Gateway có chống trùng| D[Webhook gateway / hàng đợi]
-    B -->|CI gọi API| D
-    D --> E[Kiểm tra delivery ID và khóa tài nguyên]
+    A[Git push / merge / CI event] --> B{Integration pattern}
+    B -->|Direct webhook| C[AWX webhook endpoint]
+    B -->|Deduplicating gateway| D[Webhook gateway / queue]
+    B -->|CI calls API| D
+    D --> E[Check delivery ID and resource lock]
     E --> F[POST Job Template launch API]
     C --> G[AWX Job Template / Workflow]
     F --> G
-    G --> H[Job xếp hàng và chạy qua EE]
-    H --> I[Kiểm tra trạng thái và kết quả]
-    I --> J[Cập nhật CI / audit / cảnh báo]
+    G --> H[Job queued and run in EE]
+    H --> I[Poll status and verify outcome]
+    I --> J[Update CI / audit / alerts]
 ```
 
-Hai con đường là **lựa chọn kiến trúc**, không phải hai cách bắt buộc chạy đồng thời. Nếu cùng một webhook được gửi thẳng tới AWX **và** tới gateway có gọi `POST .../launch/`, bạn sẽ tự tạo hai nguồn kích hoạt. Cần định nghĩa rõ **một chủ sở hữu launch** cho mỗi loại sự kiện.
+These two paths are **architectural choices**, not two mechanisms to wire simultaneously. Sending the exact same webhook directly to AWX **and** to a gateway calling `POST .../launch/` creates duplicate triggers. Define **one launch owner** per event class.
 
-## 3. Thiết kế Job Template có giới hạn rõ ràng
+## 3. Designing strictly bounded Job Templates
 
-Trước khi gọi API hoặc bật webhook, chuẩn bị một Job Template trên AWX lab. Ví dụ:
+Before calling the API or enabling webhooks, prepare a Job Template in an AWX lab. Example:
 
 ```text
 Project:          infra-automation
@@ -68,84 +68,84 @@ Inventory:        inventory-staging-lab
 Execution Env:    ee-ansible-reviewed
 Credential:       ssh-staging-lab
 Job Template:     verify-app-staging
-Job Type:         Run (hoặc Check cho template kiểm tra)
-Concurrent Jobs:  Tắt trong bài lab
+Job Type:         Run (or Check for verification templates)
+Concurrent Jobs:  Disabled for lab
 ```
 
-Khi mở rộng production, tạo **template riêng** như `deploy-app-production`, chỉ gắn inventory production và credentials production. Không dùng một template cho phép người gọi API tự do thay inventory, credentials, job type hay limit khi không cần.
+When scaling to production, create **dedicated templates** like `deploy-app-production`, binding only production inventory and production credentials. Never expose one template that lets API callers swap inventory, credentials, job type, or limit freely without need.
 
-Trên giao diện tạo Job Template, các trường có tùy chọn **Prompt on Launch** có thể được đổi lúc khởi chạy. Với các đầu vào quan trọng, nên đặt **cố định** trong template; nếu thực sự cần biến đầu vào, tạo **Survey** kiểm soát tên biến, kiểu dữ liệu và phạm vi chấp nhận.
+In the Job Template form, fields marked **Prompt on Launch** can be overridden at run time. Lock down critical inputs on the template; when runtime inputs are genuinely required, use a **Survey** enforcing variable names, types, and acceptable values.
 
-| Thành phần | Khuyến nghị cho staging/production | Rủi ro nếu để tự do |
+| Setting | Staging / production recommendation | Risk if left open |
 |---|---|---|
-| Inventory | Cố định theo từng template/môi trường | Caller chọn nhầm host production |
-| Machine/Vault Credentials | Gắn theo quyền của template; không mở Prompt on Launch tùy tiện | Caller dùng quyền ngoài dự kiến |
-| Limit | Cố định hoặc giới hạn theo quy trình có phê duyệt | Người gọi mở rộng tập host vượt phạm vi thay đổi |
-| `extra_vars` | Chỉ các biến Survey cần thiết | Ghi đè `group_vars`, flag kiểm tra hoặc logic chọn môi trường |
-| Project revision | Theo release SHA/tag đã kiểm chứng | Job chạy code khác với commit đã được phê duyệt |
-| Execution Environment | Image đã ghim và kiểm thử | Module/plugin có hành vi khác giữa các lần chạy |
-| Concurrent Jobs | Mặc định không bật nếu các lượt có thể chạm cùng tài nguyên | Job cùng template sửa file/khởi động dịch vụ đồng thời |
+| Inventory | Locked per template/environment | Caller picks production hosts by mistake |
+| Machine / Vault Credentials | Bound per template privileges; avoid open Prompt on Launch | Caller exercises unintended privileges |
+| Limit | Fixed or constrained via approved process | Caller widens host target past approved change scope |
+| `extra_vars` | Only required Survey variables | Overrides `group_vars`, safety flags, or environment selection |
+| Project revision | Tested release SHA/tag | Job runs unapproved commits |
+| Execution Environment | Pinned and tested image | Modules/plugins behave differently across runs |
+| Concurrent Jobs | Disabled by default when touching shared resources | Same-template jobs modify files/restart services concurrently |
 
-**Vai trò RBAC:** token gọi API không nên thuộc tài khoản `admin` toàn hệ thống. Tạo service account hoặc token theo chính sách phiên bản Controller, chỉ cấp quyền chạy những template cần thiết và quyền xem job/status phù hợp. Quyền chạy template có thể làm phát sinh thao tác đặc quyền trên host; đánh giá cả quyền của credential gắn vào template.
+**RBAC role:** API tokens must never belong to a system-wide `admin`. Create a service account or token per Controller version policy granting only launch permission on required templates and matching job status visibility. Launching a template can trigger privileged host operations; audit the privileges of attached credentials too.
 
-## 4. Những endpoint REST API cần biết
+## 4. Essential REST API endpoints
 
-AWX sử dụng REST API phiên bản `/api/v2/`. Các endpoint phổ biến:
+AWX exposes REST API `/api/v2/`. Common endpoints:
 
-| HTTP | Endpoint | Công dụng |
+| HTTP | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/api/v2/` | Khám phá API và các resource đang có |
-| `GET` | `/api/v2/job_templates/{id}/` | Đọc cấu hình và thông tin Job Template |
-| `GET` | `/api/v2/job_templates/{id}/launch/` | Kiểm tra khả năng launch và những đầu vào cần cung cấp |
-| `POST` | `/api/v2/job_templates/{id}/launch/` | Yêu cầu tạo **một job mới** từ template |
-| `GET` | `/api/v2/jobs/{id}/` | Theo dõi trạng thái của job đã tạo |
-| `GET` | `/api/v2/jobs/{id}/stdout/` | Lấy output của job (phải giới hạn quyền/lưu log) |
-| `POST` | `/api/v2/jobs/{id}/cancel/` | Yêu cầu hủy job nếu có quyền và trạng thái cho phép |
-| `GET` | `/api/v2/workflow_job_templates/{id}/launch/` | Xem khả năng chạy một workflow template |
-| `POST` | `/api/v2/workflow_job_templates/{id}/launch/` | Yêu cầu tạo workflow job |
-| `GET` | `/api/v2/workflow_jobs/{id}/` | Theo dõi trạng thái workflow job |
+| `GET` | `/api/v2/` | Discover API and available resources |
+| `GET` | `/api/v2/job_templates/{id}/` | Read Job Template configuration and metadata |
+| `GET` | `/api/v2/job_templates/{id}/launch/` | Check launch readiness and required inputs |
+| `POST` | `/api/v2/job_templates/{id}/launch/` | Request creating **a new job** from the template |
+| `GET` | `/api/v2/jobs/{id}/` | Poll status of a created job |
+| `GET` | `/api/v2/jobs/{id}/stdout/` | Fetch job output (govern read rights and storage) |
+| `POST` | `/api/v2/jobs/{id}/cancel/` | Request canceling a job if permitted and active |
+| `GET` | `/api/v2/workflow_job_templates/{id}/launch/` | Inspect launch readiness for a workflow template |
+| `POST` | `/api/v2/workflow_job_templates/{id}/launch/` | Request creating a workflow job |
+| `GET` | `/api/v2/workflow_jobs/{id}/` | Poll workflow job status |
 
-**Dấu `/` cuối endpoint quan trọng**: AWX có thể redirect URL không kết thúc bằng `/`; với client API, dùng URL chuẩn để tránh hành vi không mong đợi với POST. Endpoint `launch` không phải hàm 'chạy tới khi xong' — nó tạo một job để Controller điều phối. Bạn cần đọc response lấy **job ID**, sau đó theo dõi trạng thái riêng.
+**Trailing slashes `/` matter:** AWX may redirect URLs lacking a trailing `/`; API clients should use canonical URLs to prevent unexpected POST redirects. The `launch` endpoint is not a synchronous "run to completion" call—it enqueues a job for Controller orchestration. Capture **the job ID** from the response and poll status separately.
 
-### 4.1. Xác thực API qua HTTPS
+### 4.1. Authenticating API calls over HTTPS
 
-Phần lớn tích hợp sử dụng **token** trong header `Authorization: Bearer ...`. Chuẩn bị URL và token thông qua cơ chế secret injection của CI/CD, không commit chúng vào repository:
+Most integrations pass a **token** in the `Authorization: Bearer ...` header. Inject URLs and tokens via CI/CD secret injection; never commit them to repositories:
 
 ```text
 AWX_URL=https://awx.example.invalid
-AWX_TOKEN=<được cấp từ secret manager, không ghi thật vào file>
+AWX_TOKEN=<supplied by secret manager, never committed>
 ```
 
-`awx.example.invalid` là hostname ví dụ không dùng được trên Internet. Với HTTPS thật, cần chứng chỉ TLS tin cậy; có thể cấu hình CA nội bộ cho client. **Không dùng `verify=False` hoặc `curl -k` để lách lỗi TLS trong production.**
+`awx.example.invalid` is a non-routable example hostname. Real HTTPS deployments require trusted TLS certificates; configure internal CAs in the client trust store. **Never use `verify=False` or `curl -k` to bypass TLS errors in production.**
 
-Một ví dụ `curl` đọc thông tin (chạy **chỉ trên controller lab đã có token**):
+Quick `curl` read example (**run only against an authorized lab controller**):
 
 ```bash
-# AWX_URL và AWX_TOKEN do CI/secret manager cấp từ môi trường được bảo vệ.
+# AWX_URL and AWX_TOKEN injected securely by CI/secret manager.
 curl --fail-with-body --silent --show-error \
   --header "Authorization: Bearer ${AWX_TOKEN:?Missing AWX_TOKEN}" \
   --header 'Accept: application/json' \
   "${AWX_URL:?Missing AWX_URL}/api/v2/job_templates/42/launch/"
 ```
 
-Đây là ví dụ giúp đọc API nhanh. Khi dùng header chứa token trực tiếp trong đối số dòng lệnh, **token có thể xuất hiện trong danh sách tiến trình hoặc log command nếu runner không cách ly**, dù shell không ghi lại giá trị được mở rộng vào history. Với script production, ưu tiên HTTP client lấy token từ secret store trực tiếp trong tiến trình, không bật `set -x`, không in request headers và sử dụng runner đáng tin cậy.
+This illustrates quick API inspection. Passing tokens directly in CLI header flags can **expose the token in process listings or command logs on non-isolated runners**, even though shell history hides variable expansion. Production scripts should read tokens from secret stores inside the process, avoid `set -x`, never log request headers, and run on trusted runners.
 
-## 5. Launch job từ một chương trình CI được cấp quyền
+## 5. Launching jobs from an authorized CI program
 
-Ở mức API, client nên làm theo quy trình:
+At the API level, clients should follow:
 
-1. `GET .../launch/` để xác minh template sẵn sàng, xem các field cần nhập.
-2. `POST .../launch/` đúng **một lần** đối với một request đã được kiểm soát trùng lặp.
-3. Lấy `job`/`id` từ response và **ghi vào nhật ký điều phối bền vững**.
-4. `GET /api/v2/jobs/<job_id>/` để kiểm tra trạng thái đến khi terminal.
-5. Báo kết quả ra CI hoặc hệ thống quản lý thay đổi; không coi HTTP POST thành công là triển khai thành công.
+1. `GET .../launch/` to confirm template readiness and check required inputs.
+2. `POST .../launch/` **at most once** per deduplicated request.
+3. Capture `job`/`id` from the response and **persist it to a durable orchestration log**.
+4. `GET /api/v2/jobs/<job_id>/` until terminal status.
+5. Report results to CI or change management; never equate HTTP POST success with deployment success.
 
-### 5.1. Ví dụ Python đọc API và chạy một Job Template lab
+### 5.1. Python example reading the API and launching a lab Job Template
 
-Mẫu sau dùng `requests` và **được thiết kế để minh họa giao tiếp API**, chưa có khóa chống trùng. Chỉ chạy trên AWX lab với template đã được phép, không đặt nó làm webhook gateway production. Trên runner cần cài một phiên bản `requests` phù hợp và ghim vào dependencies của dự án.
+This `requests` example **illustrates API interaction only** and lacks deduplication locks. Run only against an AWX lab with harmless templates—never deploy it as a production webhook gateway. Pin a tested `requests` version in runner dependencies.
 
 ```python
-# launch_lab.py — minh họa một lượt gọi API, KHÔNG phải service chống trùng
+# launch_lab.py — illustrates one API call, NOT a deduplicating service
 import json
 import os
 import time
@@ -154,43 +154,43 @@ import requests
 
 base = os.environ["AWX_URL"].rstrip("/")
 token = os.environ["AWX_TOKEN"]
-template_id = 42  # ID của một Job Template vô hại trong AWX lab
+template_id = 42  # ID of a harmless Job Template in AWX lab
 
 session = requests.Session()
 session.headers.update({
     "Authorization": f"Bearer {token}",
     "Accept": "application/json",
 })
-session.verify = True  # Dùng trust store hợp lệ hoặc CA đã được cấp phép
+session.verify = True  # Use valid trust store or authorized internal CA
 
 launch_url = f"{base}/api/v2/job_templates/{template_id}/launch/"
 
-# Kiểm tra template có sẵn sàng khởi chạy không.
+# Check whether template is ready to start.
 ready_response = session.get(launch_url, timeout=(5, 20))
 ready_response.raise_for_status()
 readiness = ready_response.json()
 
 if not readiness.get("can_start_without_user_input", False):
-    raise RuntimeError("Template thiếu credential/biến cần nhập; cần xem launch options")
+    raise RuntimeError("Template missing required credentials/inputs; inspect launch options")
 
-# Template lab có Survey hoặc Prompt on Launch cho biến change_ticket.
+# Lab template enables Survey or Prompt on Launch for change_ticket.
 payload = {
     "extra_vars": json.dumps({"change_ticket": "CHG-LAB-001"})
 }
 
-# CẢNH BÁO: nếu POST bị timeout, KHÔNG tự POST lại ngay.
+# WARNING: if POST times out, DO NOT immediately POST again.
 response = session.post(launch_url, json=payload, timeout=(5, 30))
 response.raise_for_status()
 result = response.json()
 
 if result.get("ignored_fields"):
-    raise RuntimeError(f"Có trường launch bị từ chối: {list(result['ignored_fields'])}")
+    raise RuntimeError(f"Launch fields rejected: {list(result['ignored_fields'])}")
 
 job_id = result.get("job") or result.get("id")
 if not isinstance(job_id, int):
-    raise RuntimeError("Không xác định được Job ID; cần xem response thật")
+    raise RuntimeError("Could not determine Job ID; inspect raw response")
 
-print(f"AWX đã nhận job_id={job_id}")
+print(f"AWX accepted job_id={job_id}")
 
 terminal_states = {"successful", "failed", "error", "canceled"}
 for _ in range(60):
@@ -200,174 +200,174 @@ for _ in range(60):
     if status in terminal_states:
         print(f"job_id={job_id}, terminal_status={status}")
         if status != "successful":
-            raise RuntimeError(f"Job không thành công: {status}")
+            raise RuntimeError(f"Job did not succeed: {status}")
         break
     time.sleep(5)
 else:
-    raise TimeoutError("Hết thời gian chờ kết quả; job có thể vẫn đang chạy")
+    raise TimeoutError("Polling timed out; job may still be running")
 ```
 
-Các trạng thái thường gặp của job gồm `new`, `pending`, `waiting`, `running` và những trạng thái kết thúc `successful`, `failed`, `error`, `canceled`. **Timeout khi polling không đồng nghĩa job thất bại**; cần giữ job ID và tiếp tục giám sát hoặc kiểm tra thủ công, không vội chạy thêm job.
+Common job states include `new`, `pending`, `waiting`, `running`, and terminal states `successful`, `failed`, `error`, `canceled`. **Polling timeout does not mean the job failed**; preserve the job ID and inspect/monitor rather than launching another job.
 
-**Hai điều cần điều chỉnh trước khi dùng thật:**
+**Two adjustments needed before real use:**
 
-- Trong mẫu, `change_ticket` chỉ được đưa vào nếu template cho phép thông qua **Survey** hoặc bật `ask_variables_on_launch`. Nên dùng Survey được kiểm soát; nếu không được cho phép, `extra_vars` có thể bị **bỏ qua** và AWX có thể báo trong `ignored_fields`.
-- `can_start_without_user_input` chỉ giúp kiểm tra điều kiện template ở thời điểm GET; trạng thái, quyền hoặc dependencies có thể thay đổi trước POST. Client cần xử lý lỗi API và xác minh response thật, không suy ra mọi lỗi HTTP đều có nghĩa AWX chưa tạo job.
+- Here, `change_ticket` is accepted only if the template permits it via **Survey** or `ask_variables_on_launch`. Prefer governed Surveys; if disallowed, `extra_vars` may be **ignored** and reported in `ignored_fields`.
+- `can_start_without_user_input` reflects template state at GET time; permissions or dependencies can still change before POST. Handle API errors explicitly, and never assume every HTTP error means AWX failed to create a job.
 
-Ví dụ trên **không có bộ lưu trạng thái durable** và không giải quyết race giữa hai trigger. Đây là phần của kiến trúc chống trùng ở mục 9–10.
+This example **lacks durable state persistence** and does not solve races between triggers. Those belong to the deduplication architecture in sections 9–10.
 
-### 5.2. Vì sao không truyền mọi tham số qua `extra_vars`?
+### 5.2. Why not pass all parameters via `extra_vars`?
 
-`extra_vars` có độ ưu tiên cao trong Ansible và có thể ghi đè các biến inventory/role. Theo AWX, giá trị `extra_vars` từ launch API chỉ được nhận khi thuộc biến Survey được bật **hoặc** template đặt `ask_variables_on_launch: true`. Những tham số khác như inventory, credentials, limit cũng chỉ thay được theo các quyền và lựa chọn Prompt on Launch tương ứng.
+`extra_vars` holds high precedence in Ansible and overrides inventory/role variables. In AWX, `extra_vars` submitted to the launch API are accepted only for enabled Survey fields **or** when `ask_variables_on_launch: true`. Fields like inventory, credentials, and limit likewise change only per Prompt on Launch settings and permissions.
 
-Ví dụ đầu vào an toàn hơn là `change_ticket`, `release_version` đã được giới hạn kiểu/giá trị. **Không** nhận tùy ý `ansible_become_password`, `ansible_host`, `target_environment` hay đoạn YAML từ webhook rồi đưa thẳng vào job. Kiểm tra kết quả `ignored_fields` và thông tin job thực tế sau launch.
+Safer inputs are tightly typed/bounded values like `change_ticket` or `release_version`. **Never** accept arbitrary `ansible_become_password`, `ansible_host`, `target_environment`, or raw YAML blocks from webhooks directly into jobs. Check `ignored_fields` and actual job metadata post-launch.
 
-Nếu cần đảm bảo một workflow gắn với đúng môi trường, dùng **Job Template riêng** và ràng buộc inventory/credentials ở Controller. Không dựa vào chuỗi `environment=production` trong `extra_vars` để thay đổi nguồn máy đích.
+To lock a workflow to an environment, use **dedicated Job Templates** binding inventories and credentials in Controller. Never rely on passing `environment=production` in `extra_vars` to pick target hosts.
 
-## 6. Bật webhook GitHub/GitLab có sẵn trong AWX
+## 6. Enabling built-in GitHub/GitLab webhooks in AWX
 
-AWX có **tích hợp webhook trực tiếp với GitHub và GitLab** ở Job Template hoặc Workflow Job Template. Theo tài liệu AWX, các bước cơ bản là:
+AWX has **direct webhook integration for GitHub and GitLab** on Job Templates and Workflow Job Templates. Per AWX documentation, basic setup steps are:
 
-1. Tạo Job Template/Workflow Template với project, inventory, playbook và quyền thích hợp.
-2. Mở template, bật **Enable Webhook**, chọn **Webhook Service** (`GitHub` hoặc `GitLab`).
-3. Lưu để nhận **Webhook URL** và **Webhook Key** do AWX tạo.
-4. Trong repository GitHub/GitLab, tạo webhook có URL và secret/token tương ứng, chọn **đúng event** cần phản ứng.
-5. Bật xác minh SSL/TLS, kiểm tra một sự kiện test và xem job được tạo trong AWX.
+1. Create a Job Template or Workflow Template with proper project, inventory, playbook, and permissions.
+2. Open the template, check **Enable Webhook**, and select **Webhook Service** (`GitHub` or `GitLab`).
+3. Save to generate the **Webhook URL** and **Webhook Key**.
+4. In GitHub/GitLab repository settings, create a webhook with that URL and secret/token, subscribing **only to required events**.
+5. Enable SSL/TLS verification, send a test event, and confirm the job appears in AWX.
 
-Trong GitHub, điền Webhook URL vào **Payload URL**, chọn `application/json`, dùng **Webhook Key** trong mục **Secret** và chỉ chọn những event thực sự cần chạy. Trong GitLab, dùng Webhook URL và thông tin xác thực webhook tương ứng với phiên bản đang sử dụng; tài liệu AWX mô tả **Secret Token** cho cơ chế tích hợp sẵn.
+In GitHub, paste Webhook URL into **Payload URL**, choose `application/json`, paste **Webhook Key** into **Secret**, and pick only needed events. In GitLab, supply the Webhook URL and token field matching your version; AWX docs describe **Secret Token** for built-in integration.
 
-### 6.1. Phân biệt Webhook Key và Webhook Credential
+### 6.1. Distinguishing Webhook Key from Webhook Credential
 
-| Thuộc tính | Mục đích | Được dùng khi nào? |
+| Property | Purpose | When used |
 |---|---|---|
-| **Webhook URL** | Địa chỉ AWX nhận thông báo từ SCM | SCM gửi sự kiện tới AWX |
-| **Webhook Key** | Shared secret để AWX kiểm chứng webhook theo cơ chế hỗ trợ | Khi AWX nhận yêu cầu từ SCM |
-| **Webhook Credential** | Credential SCM, thường chứa token để AWX **gửi trạng thái job ngược lại SCM** | Khi muốn AWX cập nhật trạng thái commit/PR/MR |
-| **AWX API token** | Cho chương trình bên ngoài gọi REST API AWX | Khi CI/gateway dùng `POST .../launch/` và GET job status |
-| **Machine/Vault Credential** | Cho job Ansible kết nối host hoặc giải mã bí mật | Khi AWX thực sự chạy playbook |
+| **Webhook URL** | AWX endpoint receiving SCM events | When SCM sends events to AWX |
+| **Webhook Key** | Shared secret for AWX to verify incoming webhooks per supported mechanism | When AWX receives requests from SCM |
+| **Webhook Credential** | SCM credential, usually holding a token for AWX to **post job status back to SCM** | When AWX updates commit/PR/MR checks |
+| **AWX API token** | Lets external programs invoke AWX REST API | When CI/gateway calls `POST .../launch/` and polls status |
+| **Machine / Vault Credential** | Lets Ansible jobs connect to hosts or decrypt secrets | When AWX executes playbooks |
 
-**Không dùng một token cho mọi việc.** Webhook Key xác thực request đến từ SCM, không tự cấp quyền SSH. Webhook Credential phục vụ phản hồi trạng thái, không phải API token cho gateway. Machine/Vault credentials phải được quản lý bằng AWX Credential và quyền truy cập riêng.
+**Never reuse one token for everything.** Webhook Key authenticates incoming SCM requests and confers zero SSH access. Webhook Credential posts status updates back and is not a gateway API token. Machine/Vault credentials stay isolated inside AWX Credential objects with strict RBAC.
 
-Theo tài liệu AWX, tính năng báo trạng thái ngược về **GitHub** được thiết kế cho **pull request events** và về **GitLab** cho **merge request events**; với các event khác, AWX có thể chạy job nhưng không có endpoint status phù hợp để cập nhật ngược. Hãy phân biệt **job đã chạy** với **SCM đã nhận được trạng thái**.
+Per AWX documentation, status callbacks target **GitHub pull request events** and **GitLab merge request events**; for other events, AWX may run the job without a matching PR/MR status target to update. Separate **job ran** from **SCM received status**.
 
-### 6.2. Payload vào AWX
+### 6.2. Incoming payload in AWX
 
-Khi job được khởi chạy bởi webhook, AWX cung cấp payload như một biến bổ sung mang tên **`awx_webhook_payload`**. Đây là đầu vào từ một hệ thống khác, không phải cấu hình được review cùng mã playbook.
+When launched by a webhook, AWX injects the payload into an extra variable named **`awx_webhook_payload`**. Treat it as external data from another system, not code reviewed alongside your playbook.
 
 ```yaml
-# Ví dụ đọc sự tồn tại của webhook payload mà không in toàn bộ dữ liệu
+# Example verifying webhook payload presence without printing raw contents
 ---
-- name: Kiểm tra đầu vào webhook trong job lab
+- name: Validate webhook input in lab job
   hosts: localhost
   gather_facts: false
   tasks:
-    - name: Kiểm tra payload đã được cung cấp khi chạy webhook
+    - name: Verify webhook payload was provided
       ansible.builtin.assert:
         that:
           - awx_webhook_payload is defined
           - awx_webhook_payload is mapping
-        fail_msg: 'Job này phải được kích hoạt bởi webhook hợp lệ'
+        fail_msg: 'This job must be triggered by a valid webhook'
       no_log: true
 ```
 
-Không dump toàn bộ `awx_webhook_payload` vào output production: dữ liệu có thể chứa thông tin repository, branch, commit, người gửi và các trường không tin cậy. Nếu cần đọc `ref` hay `action`, trước tiên kiểm tra schema của **loại webhook và sự kiện đã chọn**, sau đó xác thực repository/project, branch và action theo danh sách cho phép. **Không dùng giá trị payload trực tiếp làm lệnh shell hoặc tên inventory.**
+Never dump full `awx_webhook_payload` into production logs: it can contain repo details, branches, commits, senders, and untrusted fields. If reading `ref` or `action`, first verify the schema for your **webhook provider and chosen event**, then allowlist repository/project, branch, and action. **Never pass payload fields directly into shell commands or inventory names.**
 
-### 6.3. Lưu ý tương thích với GitLab mới
+### 6.3. Compatibility notes for modern GitLab
 
-Tài liệu GitLab hiện hành còn mô tả **webhook signing token**, chữ ký HMAC-SHA256 và các header `webhook-id`, `webhook-timestamp`; các bản cũ thường dùng `X-Gitlab-Token`. Tài liệu tích hợp AWX ở một số phiên bản mô tả Secret Token. **Đừng tự giả định phiên bản AWX đang chạy hỗ trợ mọi cơ chế xác thực mới của GitLab**: phải đối chiếu chính xác phiên bản GitLab/AWX và thử nhận sự kiện an toàn trên staging. Nếu cần xác minh chữ ký/timestamp nâng cao hoặc chính sách replay riêng, có thể dùng webhook gateway của tổ chức.
+Current GitLab docs also describe **webhook signing tokens**, HMAC-SHA256 signatures, and `webhook-id` / `webhook-timestamp` headers, whereas older versions relied on `X-Gitlab-Token`. AWX docs in several versions describe Secret Token authentication. **Never assume your AWX version supports every new GitLab verification mechanism**: verify exact GitLab/AWX versions and test safely in staging. If you need advanced HMAC/timestamp verification or custom replay defenses, front AWX with an organizational webhook gateway.
 
-## 7. Ba dạng 'trùng' cần phân biệt khi thiết kế
+## 7. Three kinds of "duplicates" to distinguish in design
 
-| Dạng | Ví dụ | Dấu hiệu | Biện pháp chính |
+| Kind | Example | Signature | Primary defense |
 |---|---|---|---|
-| **Delivery trùng** | Cùng một GitHub webhook được retry hai lần | Cùng provider, repository và delivery ID | Durable dedup key với unique constraint |
-| **Ý định triển khai trùng** | Push và pipeline cùng yêu cầu deploy một commit lên staging | Khác delivery ID nhưng cùng release, môi trường và mục tiêu | Business key/correlation, quyết định chính sách coalesce |
-| **Triển khai chồng lấn** | Hai release A và B khác nhau cùng sửa máy production | Khác event ID và release, nhưng cùng tập host/service | Khóa trên resource scope, queue/approval, không chạy đồng thời |
+| **Duplicate delivery** | Same GitHub webhook retried twice | Same provider, repository, and delivery ID | Durable dedup key with unique constraint |
+| **Duplicate deployment intent** | Push and pipeline both request deploying one commit to staging | Distinct delivery IDs, yet identical release, environment, and target | Business/correlation key and explicit coalescing policy |
+| **Overlapping deployments** | Two distinct releases A and B modify production hosts simultaneously | Distinct event IDs and releases targeting shared hosts/services | Resource-scope lock, queue/approval, no parallel execution |
 
-Đối với delivery trùng, GitHub gửi header **`X-GitHub-Delivery`** làm định danh event; GitLab cung cấp **`Idempotency-Key`** qua các phiên bản được hỗ trợ và `webhook-id` ở bản mới, nhất quán khi retry. Việc sử dụng header cụ thể phải dựa vào **provider và phiên bản** đang chạy; kiểm chứng nó tồn tại và không rỗng, không tự coi một header do client tùy ý gửi là đã xác thực khi request chưa được kiểm chứng chữ ký/token.
+For duplicate deliveries, GitHub sends **`X-GitHub-Delivery`** as the event identifier; GitLab provides **`Idempotency-Key`** across supported releases and `webhook-id` in newer releases, remaining stable across retries. Which header to rely on depends on **provider and version**; verify it is present and non-empty, and never trust client-supplied headers before validating signatures/tokens.
 
-**Cùng commit không luôn đồng nghĩa cùng ý định deploy**: một lần rollback rồi redeploy cùng SHA, hoặc lần chạy mới sau khi khắc phục hạ tầng, có thể là thao tác hợp lệ. Vì vậy, business key cần chứa ý nghĩa của sự kiện và **một lần retry có chủ đích** phải có cách cấp `attempt_id` mới, qua quyền/phê duyệt phù hợp.
+**Same commit does not always equal duplicate intent**: a rollback followed by re-deploying the same SHA, or a deliberate re-run after fixing infrastructure, can be valid. Thus business keys should capture intent, and **authorized retries** must issue a fresh `attempt_id` via proper permissions/approvals.
 
-## 8. `Concurrent Jobs` có thay thế deduplication được không?
+## 8. Can `Concurrent Jobs` replace deduplication?
 
-**Không.** Trong Job Template, tùy chọn **Concurrent Jobs** (API field `allow_simultaneous`) điều khiển khả năng job từ template chạy đồng thời. Khi tắt, scheduler thường **xếp hàng** những job không được chạy song song; nó không cam kết nhận hai delivery trùng thành **một job record**.
+**No.** On a Job Template, **Concurrent Jobs** (API field `allow_simultaneous`) governs whether multiple jobs from that template can run in parallel. When disabled, the scheduler generally **queues** simultaneous jobs; it does not collapse two identical webhook deliveries into **one job record**.
 
-Ví dụ cùng webhook được gửi hai lần, nếu hệ thống tạo hai job:
+For example, if the same webhook arrives twice and spawns two jobs:
 
 ```text
 Webhook delivery #A → Job 101 (running)
 Webhook delivery #A → Job 102 (waiting)
 ```
 
-Tắt Concurrent Jobs có thể giúp Job 102 không chạy đồng thời Job 101, nhưng **Job 102 vẫn có khả năng chạy sau khi Job 101 kết thúc**. Khi playbook restart dịch vụ, cập nhật release hoặc thực hiện thao tác ngoài Ansible không idempotent, chạy lần hai có thể gây hại.
+Disabling Concurrent Jobs keeps Job 102 from running alongside Job 101, yet **Job 102 can still run right after Job 101 finishes**. If the playbook restarts services, rotates releases, or runs non-idempotent external steps, the second run can cause disruption.
 
-Ba giới hạn cần nhớ:
+Three limitations to remember:
 
-1. **Phạm vi template:** job của **hai template khác nhau** vẫn có thể tác động cùng tập máy. Tắt Concurrent Jobs ở một template không khóa toàn hệ thống.
-2. **Đối tượng tài nguyên:** jobs có thể dùng inventory, limit hoặc workflow khác nhau nhưng cùng sửa database/service bên dưới. Khóa phải dựa trên **tài nguyên thực tế cần bảo vệ**, không chỉ template ID.
-3. **Job slicing:** tài liệu AWX nêu **slicing có thể ngầm cho phép chạy các slice song song**, ngay khi `allow_simultaneous` của template chưa bật. Không dùng job slicing cho tác vụ đòi orchestration có thứ tự trên toàn bộ host nếu chưa đánh giá rủi ro.
+1. **Template scope:** jobs from **two different templates** can still hit the same hosts. Disabling Concurrent Jobs on one template does not lock globally.
+2. **Underlying resources:** jobs may use different inventories, limits, or workflows while modifying the same database or service. Locks must target **the actual protected resource**, not just template ID.
+3. **Job slicing:** AWX docs note **job slicing can implicitly allow slices to execute in parallel**, even when `allow_simultaneous` is disabled. Avoid slicing for tasks requiring strict global ordering unless risks are assessed.
 
-| Cơ chế | Giải quyết | Không bảo đảm |
+| Mechanism | Solves | Does not guarantee |
 |---|---|---|
-| `allow_simultaneous: false` | Giảm job cùng template chạy song song | Không dedup event; không khóa qua nhiều templates |
-| `serial: 1` trong playbook | Thực hiện các host theo từng batch | Không ngăn hai job khác nhau cùng thay một host |
-| Workflow approval | Kiểm soát thời điểm một bước được cho phép | Không tự nhận biết webhook retry |
-| Durable idempotency key | Trả về cùng kết quả cho delivery lặp | Không tự chặn hai sự kiện khác nhau chồng lấn |
-| Lock theo ứng dụng/môi trường/tập host | Ngăn nhiều job cùng sửa một resource scope | Không thay thế tính idempotent của task hay kế hoạch rollback |
+| `allow_simultaneous: false` | Prevents parallel runs of the same template | Does not deduplicate events; does not lock across templates |
+| `serial: 1` in playbook | Batches hosts within one job | Does not stop two separate jobs from editing one host |
+| Workflow approval | Gates when a step may proceed | Does not detect retried webhooks |
+| Durable idempotency key | Returns prior record for retried deliveries | Does not serialize two distinct overlapping events |
+| App/environment/host-scope lock | Prevents concurrent mutations on one resource scope | Does not replace task idempotency or rollback plans |
 
-## 9. Kiến trúc gateway/hàng đợi để kiểm soát trùng thật sự
+## 9. Gateway / queue architecture for true duplicate control
 
-Khi hệ thống đòi hỏi **mỗi delivery chỉ tạo tối đa một ý định chạy job**, đặt một gateway/worker chịu trách nhiệm:
+When systems require **at most one job intent per delivery**, place a gateway/worker in front:
 
 ```mermaid
 flowchart TD
-    A[Webhook / CI HTTP request] --> B[Kiểm tra chữ ký, token, schema, allowlist]
-    B --> C{Delivery ID đã có trong DB?}
-    C -->|Có| D[Trả kết quả/lệnh theo dõi đã lưu, không POST lại]
-    C -->|Chưa| E[Ghi durable request theo unique key]
-    E --> F[Đưa vào queue theo resource key]
-    F --> G{Resource lock đã được giải phóng?}
-    G -->|Chưa| F
-    G -->|Rồi| H[Nhận lock và chuẩn bị launch]
-    H --> I[POST AWX launch đúng một lần có kiểm soát]
-    I --> J[Ghi AWX job ID và trạng thái]
-    J --> K[Poll GET jobs/id hoặc nhận callback có xác thực]
-    K --> L{Job terminal và hậu kiểm xong?}
-    L -->|Không| K
-    L -->|Có| M[Ghi kết quả, giải phóng lock có kiểm soát]
+    A[Webhook / CI HTTP request] --> B[Verify signature, token, schema, allowlist]
+    B --> C{Delivery ID already in DB?}
+    C -->|Yes| D[Return stored result/tracking ID, do not re-POST]
+    C -->|No| E[Insert durable record with unique key]
+    E --> F[Enqueue under resource key]
+    F --> G{Resource lock free?}
+    G -->|No| F
+    G -->|Yes| H[Acquire lock and prepare launch]
+    H --> I[POST AWX launch once with controls]
+    I --> J[Persist AWX job ID and status]
+    J --> K[Poll GET jobs/id or receive verified callback]
+    K --> L{Job terminal and post-checks done?}
+    L -->|No| K
+    L -->|Yes| M[Record outcome and safely release lock]
 ```
 
-Đây là **kiến trúc đề xuất của ứng dụng tích hợp bên ngoài**, không phải một tính năng dedup built-in được cam kết bởi AWX API.
+This is a **recommended external integration architecture**, not a built-in deduplication guarantee inside the AWX API.
 
-### 9.1. Thiết kế idempotency key
+### 9.1. Designing idempotency keys
 
-Một định danh chống trùng **delivery** có thể tạo từ:
+A **delivery** deduplication key can be constructed as:
 
 ```text
 delivery_key = provider + ':' + installation_or_project_id + ':' + delivery_id
 ```
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ```text
 github:org/repo:8f1b...d45
 gitlab:project-27:2ac0...e11
 ```
 
-Không chỉ dùng `delivery_id` nếu nhiều hệ thống có thể gửi các ID có không gian định danh khác nhau. Định danh phải được gắn với **nguồn đã được xác thực**. Trong DB, tạo **unique constraint/index** cho `delivery_key`. Một `SELECT` kiểm tra tồn tại rồi `INSERT` không khóa không đủ vì hai request đồng thời có thể cùng thấy 'chưa có'.
+Do not use bare `delivery_id` alone if multiple providers can collide. Bind the identifier to **an authenticated source**. Enforce a **unique constraint/index** on `delivery_key` in the database. Doing an unlocked `SELECT` then `INSERT` is insufficient because concurrent requests can both see "not found."
 
-Với nghiệp vụ cần loại bỏ **ý định triển khai trùng** (khác event ID nhưng cùng nội dung), định nghĩa riêng:
+When business rules also require coalescing **duplicate deployment intents** (distinct event IDs, identical payload intent), define separately:
 
 ```text
 deployment_key = app + ':' + environment + ':' + release_digest + ':' + approved_attempt_id
 resource_key   = app + ':' + environment + ':' + target_scope
 ```
 
-`deployment_key` phụ thuộc chính sách của tổ chức. Đối với job cấu hình hạ tầng theo commit, có thể thay `release_digest` bằng revision của playbook/desired-state. `resource_key` dùng để khóa tài nguyên và phải phản ánh đúng host/service/cluster bị ảnh hưởng. Hai job target khác nhau nhưng cùng sửa một database hoặc load balancer cũng có thể cần **cùng resource lock**.
+`deployment_key` depends on organizational policy. For commit-driven infra jobs, `release_digest` can be the playbook/desired-state revision. `resource_key` locks the target scope and must reflect affected hosts/services/clusters. Two jobs with different host targets that both mutate the same shared database or load balancer may still need **the same resource lock**.
 
-### 9.2. Trạng thái yêu cầu bên ngoài AWX
+### 9.2. Tracking request state outside AWX
 
-Một bảng ledger đơn giản:
+A minimal ledger table:
 
 ```text
 request_id | delivery_key (UNIQUE) | deployment_key | resource_key
@@ -376,50 +376,50 @@ status     | awx_job_id            | received_at    | updated_at
 attempt    | source_revision       | approval_ref   | error_code
 ```
 
-Các trạng thái gợi ý:
+Suggested states:
 
-| Trạng thái gateway | Ý nghĩa |
+| Gateway status | Meaning |
 |---|---|
-| `received` | Đã xác thực request và ghi durable thành công |
-| `queued` | Đang chờ resource lock/approval |
-| `dispatching` | Worker đã nhận quyền launch; có nguy cơ timeout ở đoạn POST |
-| `submitted` | Đã có AWX job ID được lưu |
-| `running` | AWX đang chạy/chờ hoàn tất |
-| `succeeded` | AWX thành công và hậu kiểm của tổ chức đã đạt |
-| `failed` | AWX không thành công hoặc hậu kiểm thất bại |
-| `unknown` | Không chắc POST có tạo job hay không; cần đối soát |
+| `received` | Request authenticated and durably persisted |
+| `queued` | Waiting for resource lock / approval |
+| `dispatching` | Worker holds launch right; vulnerable to POST timeout |
+| `submitted` | AWX job ID captured and stored |
+| `running` | AWX executing / awaiting completion |
+| `succeeded` | AWX succeeded and organizational post-checks passed |
+| `failed` | AWX failed or post-checks failed |
+| `unknown` | Uncertain whether POST created a job; reconciliation needed |
 
-Một giao dịch bền vững cần bảo đảm chỉ **một request** nhận cùng `delivery_key`; riêng lock tài nguyên cần cơ chế atomic/transaction tương đương, không dùng biến trong tiến trình đơn lẻ nếu hệ thống có nhiều replica gateway.
+Transactions must guarantee only **one request** claims a given `delivery_key`; resource locks must likewise use atomic/transactional storage, never in-process variables when running multiple gateway replicas.
 
-### 9.3. Cần xử lý cửa sổ lỗi khi POST AWX
+### 9.3. Handling the POST failure window to AWX
 
-Tình huống nguy hiểm:
+Dangerous race condition:
 
 ```text
 Gateway                 AWX
    | POST launch ----------> |
-   |                         | Tạo Job 315
-   | <--- mất kết nối ------ |
-   | Timeout, không thấy job_id
+   |                         | Creates Job 315
+   | <--- connection lost -- |
+   | Timeout, no job_id seen
 ```
 
-Nếu gateway tự POST lại ngay, có thể tạo **Job 316**. Không thể suy ra 'POST chưa chạy' chỉ từ timeout, reset kết nối hoặc lỗi 5xx từ một thành phần trung gian.
+If the gateway blindly retries POST, it can spawn **Job 316**. You cannot infer "POST never ran" merely from a timeout, connection reset, or intermediate proxy 5xx.
 
-Do đó:
+Therefore:
 
-1. Đánh dấu yêu cầu **`unknown`/`reconcile_required`**, giữ resource lock và delivery key đã ghi.
-2. Đối soát với AWX bằng khoảng thời gian, template, source revision và một **correlation/request ID** đã truyền qua Survey nếu template cho phép; kiểm tra job thực tế trước khi retry.
-3. Nếu tìm được job, lưu đúng ID và tiếp tục theo dõi. Nếu chưa xác định được, xử lý theo chính sách vận hành thay vì tự động launch lần nữa khi không thể bảo đảm không trùng.
-4. Ghi audit quyết định có tạo **attempt** mới hay không; người vận hành phải có quyền/approval phù hợp với môi trường.
+1. Mark the request **`unknown`/`reconcile_required`**, holding the resource lock and recorded delivery key.
+2. Reconcile against AWX using time window, template, source revision, and a **correlation/request ID** passed via Survey if permitted; locate any real job before retrying.
+3. If found, persist the Job ID and resume monitoring. If uncertain, escalate per operational runbook instead of auto-retrying when duplicate creation cannot be ruled out.
+4. Audit any decision to issue a new **attempt**; operators must hold appropriate environment permissions/approvals.
 
-**Không tuyên bố 'exactly-once' chỉ nhờ DB unique + AWX POST.** Vì transaction ở DB ngoài và transaction tạo job trong AWX không được commit nguyên tử với nhau, vẫn có khoảng thời gian không chắc chắn. Thiết kế thực tế hướng tới *effectively-once* thông qua dedup, đối soát, idempotency và quyền phê duyệt.
+**Never claim "exactly-once" solely from DB uniqueness + AWX POST.** Because the external DB transaction and AWX's job-creation transaction do not commit atomically together, an uncertainty window always exists. Practical designs aim for *effectively-once* via deduplication, reconciliation, idempotency, and approvals.
 
-## 10. Mẫu pseudocode cho gateway chống trùng
+## 10. Pseudocode pattern for a deduplicating gateway
 
-Ví dụ này là **pseudocode**, không phải ứng dụng production chạy nguyên dạng. Các hàm `verify_request`, `atomic_insert`, `claim_resource_lock`, `reconcile` và `launch_once` cần được triển khai bằng framework, hệ thống DB, queue và API client của tổ chức.
+This is **pseudocode**, not production-ready application code. Functions like `verify_request`, `atomic_insert`, `claim_resource_lock`, `reconcile`, and `launch_once` must be implemented using your stack's framework, DB, queue, and API client.
 
 ```python
-# PSEUDOCODE — diễn giải thuật toán, không thực thi trực tiếp
+# PSEUDOCODE — illustrates algorithm, not directly runnable
 def handle_delivery(request):
     verified = verify_request(request)  # signature/token, timestamp, allowlist
     if not verified:
@@ -428,7 +428,7 @@ def handle_delivery(request):
     delivery_key = build_delivery_key(request)
     resource_key = build_resource_key(request)  # app + env + target scope
 
-    # DB phải bảo đảm UNIQUE(delivery_key) trong một transaction.
+    # DB must enforce UNIQUE(delivery_key) transactionally.
     created, record = atomic_insert_if_absent(
         delivery_key=delivery_key,
         resource_key=resource_key,
@@ -437,7 +437,7 @@ def handle_delivery(request):
     if not created:
         return accepted_with_existing_request_id(record.request_id)
 
-    queue.publish(record.request_id)  # outbox/transactional queue trong triển khai thật
+    queue.publish(record.request_id)  # use outbox/transactional queue in production
     return accepted_with_request_id(record.request_id)
 
 
@@ -448,35 +448,35 @@ def worker_process(request_id):
 
     try:
         mark_dispatching(request_id)
-        job_id = launch_once(record)  # POST AWX, không retry mù khi timeout
+        job_id = launch_once(record)  # POST AWX; never blind-retry on timeout
         save_job_id(request_id, job_id)
         status = poll_until_terminal(job_id)
         record_result_and_postchecks(request_id, status)
     except LaunchOutcomeUnknown:
         mark_unknown_and_reconcile(request_id)
-        return  # GIỮ khóa hoặc chuyển quyền xử lý tới tiến trình đối soát
+        return  # HOLD lock or hand off to reconciliation process
     finally:
         release_lock_only_if_safe_and_confirmed(request_id)
 ```
 
-**Lưu ý triển khai thật:** `finally` ở pseudocode không được giải phóng lock nếu job AWX vẫn có khả năng chạy. Lock bền vững cần lease/heartbeat, fencing hoặc cơ chế tương đương, kiểm tra đúng chủ sở hữu trước khi unlock; khi worker chết, không coi lease hết hạn là bằng chứng job trên AWX đã dừng. Nếu queue publish thất bại sau DB insert, dùng **transactional outbox** hoặc polling record chưa được dispatch để không mất sự kiện.
+**Production caveat:** `finally` in this pseudocode must not release the lock if an AWX job may still be running. Durable locks need leases/heartbeats, fencing or equivalent ownership checks before unlock; if a worker crashes, never treat an expired lease as proof the AWX job stopped. If `queue.publish` fails after DB insert, use a **transactional outbox** or sweep un-dispatched records so events are never lost.
 
-### 10.1. Khi nào phản hồi webhook?
+### 10.1. When should the webhook reply?
 
-Webhook gateway nên **xác thực, ghi request durable rồi trả 2xx sớm**, sau đó xử lý launch qua queue. Điều này giảm nguy cơ SCM timeout và retry vì job Ansible chạy lâu. Phản hồi chứa một `request_id` để hệ thống gọi tra cứu tiến độ, **không dùng HTTP response webhook làm bằng chứng job đã hoàn tất**.
+A webhook gateway should **authenticate, durably persist the request, return 2xx quickly**, and process the launch asynchronously via queue. This prevents SCM webhook timeouts and retries caused by long-running Ansible jobs. Return a `request_id` for status tracking; **never treat a webhook 2xx response as proof the job finished**.
 
-Nếu request bị từ chối do chữ ký sai hoặc dữ liệu không hợp lệ, trả mã lỗi phù hợp và ghi audit đã biên tập an toàn. Nếu DB không thể ghi durable, không được giả vờ đã nhận và cũng không nên tự tạo job khi không thể bảo vệ dedup.
+If verification fails due to invalid signature or schema, return an appropriate error status and write a sanitized audit log. If the database fails to persist durably, do not fake success and do not launch jobs without deduplication protection.
 
-## 11. Idempotency ở cấp playbook: tuyến phòng thủ bổ sung
+## 11. Playbook-level idempotency: the second line of defense
 
-Gateway dedup bảo vệ lệnh kích hoạt, nhưng **playbook vẫn phải idempotent**: khi chạy lại cùng desired state, những task không nên tạo thay đổi không cần thiết.
+Gateway deduplication guards launch requests, yet **playbooks must still be idempotent**: re-running against the same desired state should avoid unnecessary changes.
 
-Ví dụ minh họa một playbook staging đọc biến đã review trong inventory, chỉ cập nhật file khi nội dung khác:
+Illustrative staging playbook reading reviewed inventory variables and updating files only when contents differ:
 
 ```yaml
-# playbooks/configure_app.yml — demo, chỉ chạy trên máy lab đã chuẩn bị
+# playbooks/configure_app.yml — demo, run only on prepared lab hosts
 ---
-- name: Cấu hình ứng dụng theo trạng thái mong muốn
+- name: Configure app to desired state
   hosts: app
   become: true
   serial: 1
@@ -484,7 +484,7 @@ Ví dụ minh họa một playbook staging đọc biến đã review trong inven
     app_config_dir: /etc/example-app
 
   pre_tasks:
-    - name: Chỉ cho phép giá trị môi trường đã định nghĩa
+    - name: Allow only defined environment values
       ansible.builtin.assert:
         that:
           - app_environment is defined
@@ -492,7 +492,7 @@ Ví dụ minh họa một playbook staging đọc biến đã review trong inven
           - app_http_port is defined
 
   tasks:
-    - name: Tạo thư mục cấu hình
+    - name: Ensure config directory exists
       ansible.builtin.file:
         path: '{{ app_config_dir }}'
         state: directory
@@ -500,7 +500,7 @@ Ví dụ minh họa một playbook staging đọc biến đã review trong inven
         group: root
         mode: '0755'
 
-    - name: Ghi cấu hình đơn giản từ dữ liệu môi trường
+    - name: Write basic config from environment data
       ansible.builtin.copy:
         dest: '{{ app_config_dir }}/app.conf'
         owner: root
@@ -509,66 +509,66 @@ Ví dụ minh họa một playbook staging đọc biến đã review trong inven
         content: |
           environment={{ app_environment }}
           port={{ app_http_port }}
-      notify: Thông báo cấu hình thay đổi
+      notify: Report config change
 
   handlers:
-    - name: Thông báo cấu hình thay đổi
+    - name: Report config change
       ansible.builtin.debug:
-        msg: 'Đã thay đổi cấu hình app trên {{ inventory_hostname }}'
+        msg: 'Updated app configuration on {{ inventory_hostname }}'
 ```
 
-Playbook này không chứa secrets và handler **chỉ debug**, không restart dịch vụ thật. Với ứng dụng production, cần kiểm chứng cấu hình, dùng role, service handler và health check phù hợp. Quyền `0644` chỉ thích hợp cho dữ liệu **không nhạy cảm**; khi file có secrets, dùng Vault/secret manager, mode chặt, `no_log` và ngăn diff/log làm lộ dữ liệu.
+This playbook contains no secrets and its handler **only logs debug output** without restarting real services. For production apps, validate config syntax, use proper roles, service handlers, and health checks. Mode `0644` suits **non-sensitive** data only; for secret-bearing files, use Vault/secret managers, tight modes, `no_log`, and block diff/log leaks.
 
-`serial: 1` giúp giới hạn số host của **một lượt job**, nhưng nếu hai Job Template khác nhau chạy song song trên cùng host, chúng vẫn có thể ghi đè cấu hình lẫn nhau. Chỉ có idempotency trong playbook **không thay thế** khóa resource ở gateway/CI.
+`serial: 1` batches hosts within **one job run**, yet two separate Job Templates running concurrently against the same hosts can still overwrite each other. Playbook idempotency alone **does not replace** resource locks in gateways/CI.
 
-Một số tác vụ vốn khó idempotent như gọi API tạo bản ghi, gửi email, rotate password, migrate schema hoặc chạy script không kiểm tra trạng thái. Với chúng, nên dùng API có idempotency key riêng, check-before-create có điều kiện nguyên tử hoặc cơ chế transaction/lock của hệ thống đích. Không dùng `changed_when: false` chỉ để che thao tác thật sự thay đổi dữ liệu.
+Certain operations are inherently hard to make idempotent: API record creation, sending emails, rotating passwords, schema migrations, or unchecked scripts. Use target APIs supporting idempotency keys, atomic check-before-create conditions, or target-side transactions/locks. Never set `changed_when: false` just to hide operations that truly mutate state.
 
-## 12. Bảo mật API, webhook và dữ liệu job
+## 12. Securing APIs, webhooks, and job data
 
-Các lớp bảo vệ phải hoạt động đồng thời:
+Defense layers must operate together:
 
-| Lớp | Khuyến nghị |
+| Layer | Recommendation |
 |---|---|
-| Transport | Chỉ dùng HTTPS với chứng chỉ được tin cậy; kiểm soát truy cập mạng vào AWX/gateway |
-| Webhook incoming | Xác minh shared secret/chữ ký theo provider và phiên bản; từ chối event không hợp lệ |
-| Replay protection | Kiểm tra timestamp khi provider hỗ trợ; lưu delivery ID có TTL/retention phù hợp với thời gian retry |
-| Event authorization | Allowlist repo/project, event type, branch/tag, action, môi trường và release đã được phê duyệt |
-| API token | Service token quyền tối thiểu; không in vào log, không dùng token admin chung |
-| Machine/Vault credentials | Gắn theo template, không gửi trực tiếp từ webhook; tách staging/production |
-| Extra vars | Giới hạn qua Survey/Prompt on Launch; không nhận arbitrary vars từ payload |
-| Runtime | EE/collections được ghim và code revision đã kiểm thử |
-| Output | Bảo vệ stdout/job_events, không debug secrets, phân quyền truy cập artifacts |
-| Audit | Ghi delivery key, request ID, AWX job ID, action, actor, approved revision và kết quả |
+| Transport | HTTPS only with trusted certificates; restrict network access to AWX/gateway |
+| Incoming webhooks | Verify shared secret/signature per provider and version; reject invalid events |
+| Replay protection | Verify timestamps where supported; store delivery IDs with TTL/retention matching retry windows |
+| Event authorization | Allowlist repos/projects, event types, branches/tags, actions, environments, and approved releases |
+| API tokens | Least-privilege service tokens; never log, never use shared admin tokens |
+| Machine / Vault credentials | Bound per template, never passed via webhooks; separate staging/production |
+| Extra vars | Constrain via Survey/Prompt on Launch; reject arbitrary payload variables |
+| Runtime | Pinned EEs/collections and tested code revisions |
+| Output | Protect stdout/`job_events`, avoid debugging secrets, restrict artifact access |
+| Audit | Log delivery key, request ID, AWX job ID, action, actor, approved revision, and outcome |
 
-Với GitHub, webhook có thể dùng `X-Hub-Signature-256` để xác minh HMAC-SHA256 trên **raw request body**. Với GitLab mới, tài liệu của nhà cung cấp mô tả signing-token HMAC và `webhook-timestamp`; bản dùng secret token cũ có bảo đảm yếu hơn. Khi tự viết gateway, không chỉ parse JSON rồi so sánh một chuỗi do caller khai báo: phải xác thực theo **cơ chế header/signature được provider hỗ trợ**, kiểm tra chống replay và so sánh chữ ký an toàn.
+For GitHub, webhooks support `X-Hub-Signature-256` verifying HMAC-SHA256 over the **raw request body**. For newer GitLab versions, provider docs describe HMAC signing tokens and `webhook-timestamp`; older secret tokens provide weaker guarantees. When building custom gateways, never just parse JSON and compare a caller-claimed string: validate using **provider-supported headers/signatures**, enforce replay checks, and perform constant-time signature comparisons.
 
-**Không chuyển trực tiếp webhook payload thành quyền deploy.** Một webhook PR/MR chưa được merge có thể không phải tín hiệu phát hành. Chọn event phù hợp, kiểm tra branch/revision được phép và ràng buộc approval ngay tại workflow/CI; với production, thường yêu cầu một hành động phê duyệt riêng.
+**Never equate a webhook payload with deployment authorization.** An unmerged PR/MR webhook is not a release signal. Filter event types, check allowed branches/revisions, and enforce approvals inside workflows/CI; production normally requires a separate explicit approval step.
 
-### 12.1. Cẩn thận khi quan sát `extra_vars` và stdout
+### 12.1. Caution when viewing `extra_vars` and stdout
 
-AWX cung cấp màn hình job detail, events và stdout. Payload webhook có thể nằm trong `awx_webhook_payload`, còn `extra_vars` có thể chứa giá trị do Survey/launch API truyền vào. Không nên coi việc giá trị xuất hiện trong AWX là lý do được phép tiết lộ nó qua dashboard, API hoặc notification.
+AWX exposes job detail, events, and stdout screens. Webhook payloads may reside in `awx_webhook_payload`, while `extra_vars` holds Survey/launch API parameters. Never treat a value's presence inside AWX as justification to expose it on dashboards, APIs, or notifications.
 
-Khi task dùng secrets, đặt `no_log: true` và bảo vệ dữ liệu khỏi các task debug tiếp theo. Phân quyền ai được xem job/output và đặt retention. Với hệ thống gửi notifications hoặc status về SCM, chỉ gửi thông tin cần thiết như job ID, commit và trạng thái; không gửi hostvars hoặc tệp cấu hình đã render.
+Set `no_log: true` on tasks handling secrets and shield them from downstream debug tasks. Control who can read jobs/output and enforce retention. When posting status or notifications back to SCM, send only minimal info like job ID, commit, and status; never send `hostvars` or rendered config files.
 
-## 13. Theo dõi trạng thái, timeout, cancel và chạy lại có kiểm soát
+## 13. Tracking status, timeouts, cancellation, and controlled retries
 
-Một ứng dụng tích hợp nên theo dõi **số định danh của job** ngay sau khi launch. Mô hình xử lý:
+An integration client should track the **job identifier** immediately after launch. Handling guide:
 
-| Tình huống | Hành động phù hợp | Không nên làm |
+| Scenario | Right action | What not to do |
 |---|---|---|
-| Job `pending`/`waiting` | Giữ resource lock; kiểm tra capacity/dependencies nếu quá lâu | Kết luận job chưa tồn tại, tạo thêm một job |
-| Job `running` | Theo dõi tiến độ, log đã biên tập và SLA | Khởi chạy job thứ hai chỉ vì chưa có response thành công |
-| Job `successful` | Hậu kiểm và ghi kết quả vào ledger | Coi status này bảo đảm mọi health check ngoài playbook đều đã đạt |
-| Job `failed`/`error` | Ghi thất bại, thu thập bằng chứng và quyết định retry có duyệt | Retry vô hạn cùng một hành động có side effect |
-| Job `canceled` | Xác minh tác vụ đã chạy một phần và trạng thái hệ thống | Giả định cancel hoàn tác tất cả thay đổi trên host |
-| Gateway hết thời gian polling | Giữ job ID, tra lại endpoint hoặc cảnh báo | POST launch lại khi job có thể vẫn chạy |
-| POST timeout chưa có job ID | Đánh dấu `unknown`, đối soát | Tự POST lại vô điều kiện |
+| Job `pending`/`waiting` | Keep resource lock; inspect capacity/dependencies if prolonged | Assume job doesn't exist and spawn another |
+| Job `running` | Monitor progress, redacted logs, and SLA | Launch a second job because no completion response arrived yet |
+| Job `successful` | Run post-checks and record ledger outcome | Assume status guarantees external health checks passed |
+| Job `failed`/`error` | Record failure, collect evidence, decide approved retry | Blindly loop retries on side-effecting jobs |
+| Job `canceled` | Inspect partially applied tasks and host state | Assume cancel rolled back host changes |
+| Gateway polling timed out | Keep job ID, re-query endpoint, or alert | POST launch again while job may still be running |
+| POST timed out without job ID | Mark `unknown`, reconcile | Unconditionally retry POST |
 
-`POST /api/v2/jobs/{id}/cancel/` là yêu cầu hủy, **không phải rollback**. Một module đã được gửi tới host có thể hoàn tất tác vụ dù job AWX nhận tín hiệu hủy. Muốn rollback ứng dụng, cần playbook/backup và thao tác được thiết kế riêng.
+`POST /api/v2/jobs/{id}/cancel/` requests cancellation, **not rollback**. A module already dispatched to a host may finish running even as AWX marks the job canceled. Application rollback requires dedicated playbooks/backups and procedures.
 
-### 13.1. Correlation và truy vết sự kiện
+### 13.1. Correlation and event tracing
 
-Một bảng quan hệ tối thiểu trong hệ thống điều phối:
+Minimal correlation chain in an orchestration system:
 
 ```text
 SCM provider / repository / delivery ID
@@ -583,108 +583,108 @@ AWX template ID + AWX job ID + SCM revision
 Status / Health check / Audit record
 ```
 
-Trong mẫu Python ở mục 5, trường `change_ticket` có thể dùng để liên hệ job với thay đổi đã duyệt. Gateway thực tế nên có `request_id` riêng và lưu mối quan hệ đó trong database trước/sau POST. Nếu muốn thêm `request_id` vào job qua Survey, phải kiểm tra template cho phép biến này và **không dùng giá trị tự khai báo từ webhook chưa xác thực làm căn cứ tin cậy**.
+In section 5's Python snippet, `change_ticket` links the job to an approved change. Production gateways should generate their own `request_id` and persist the correlation in the database before/after POST. If injecting `request_id` into jobs via Survey, confirm the template allows it and **never trust self-reported values from unverified webhooks**.
 
-Với **Workflow Job Template**, `POST /api/v2/workflow_job_templates/{id}/launch/` tạo **workflow job**. Poll `/api/v2/workflow_jobs/{id}/`, sau đó có thể xem các node/job con. Không lấy một workflow job ID rồi gọi nhầm endpoint `/api/v2/jobs/{id}/` như thể đó là job đơn.
+For **Workflow Job Templates**, `POST /api/v2/workflow_job_templates/{id}/launch/` creates a **workflow job**. Poll `/api/v2/workflow_jobs/{id}/`, then inspect child nodes/jobs. Never pass a workflow job ID to `/api/v2/jobs/{id}/` as if it were a single job.
 
-## 14. Quy trình từ CI/CD đến production
+## 14. End-to-end flow from CI/CD to production
 
-Ví dụ doanh nghiệp có ba luồng:
+Enterprise example with three tracks:
 
 ```text
 Pull request / merge request
-  → Lint + syntax check + thử playbook ở inventory CI
+  → Lint + syntax check + test playbook against CI inventory
 
-Merge vào nhánh phát hành
-  → Gateway kiểm tra webhook và chống trùng
-  → Job Template deploy-staging cố định inventory staging
-  → Kiểm tra health và ghi artifact có quyền
+Merge to release branch
+  → Gateway verifies webhook and deduplicates
+  → Job Template deploy-staging with locked staging inventory
+  → Check health and publish signed/authorized artifacts
 
-Phê duyệt change request
-  → Workflow/approval production
-  → Gateway giữ khóa app:production:cluster-a
-  → Job Template deploy-production cố định credential production
-  → Rollout serial, health check, giải phóng khóa khi an toàn
+Change request approved
+  → Production workflow/approval
+  → Gateway acquires lock app:production:cluster-a
+  → Job Template deploy-production with locked production credential
+  → Serial rollout, health checks, safe lock release
 ```
 
-Với cấu trúc này, **người tạo PR không tự nhiên có quyền triển khai production** chỉ vì họ có quyền đẩy mã lên Git. CI kiểm thử và deployment production là những job riêng có credential/approval khác nhau. Nếu một PR webhook và một push webhook cùng tham chiếu commit, chính sách gateway quyết định chúng là **hai workflow độc lập** hay cùng một yêu cầu deploy; không dùng quy tắc loại bỏ tất cả webhook có cùng SHA một cách máy móc.
+With this design, **a PR author does not automatically gain production deployment rights** just by pushing code to Git. CI tests and production deployments are separate jobs with distinct credentials and approvals. If both a PR webhook and a push webhook reference the same commit, gateway policy decides whether they are **two independent workflows** or duplicate requests; never blindly deduplicate all webhooks sharing a SHA.
 
-## 15. Chẩn đoán lỗi khi tích hợp
+## 15. Troubleshooting integration failures
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `401 Unauthorized` khi GET/POST API | Token thiếu, sai, hết hạn, header không hợp lệ | Kiểm tra nguồn token, TLS và cơ chế xác thực; không log token |
-| `403 Forbidden` khi launch | Service account không có quyền Execute hoặc quyền tài nguyên liên quan | Kiểm tra RBAC, template, inventory/credentials và quyền thực thi thực tế |
-| API launch báo thiếu thông tin | Template yêu cầu credential/survey/vars ở thời điểm launch | Đọc `GET .../launch/` và chuẩn bị template đúng; tránh gửi dữ liệu không cần thiết |
-| `extra_vars` không có tác dụng | `ask_variables_on_launch` tắt, Survey không cho phép hoặc field bị ignore | Đối chiếu `ignored_fields`, Survey và biến hiệu lực của job |
-| POST trả thành công nhưng không thấy kết quả ngay | Job đang pending/waiting/running | Lưu job ID, poll endpoint `jobs/{id}`, không launch thêm |
-| Một webhook tạo hai jobs | SCM retry, gateway không dedup, cấu hình hai đường launch | Kiểm tra delivery IDs, unique constraint và topology nguồn kích hoạt |
-| Hai jobs không chạy cùng lúc nhưng cùng apply lần lượt | Tắt Concurrent Jobs chỉ xếp hàng, không xóa job trùng | Thêm dedup trước launch và idempotency ở playbook |
-| Hai template khác nhau cùng sửa một nhóm host | Lock chỉ theo template ID hoặc không có lock | Thiết kế resource key theo app/môi trường/tập tài nguyên |
-| `Concurrent Jobs` tắt nhưng thấy slice chạy song song | Dùng Job Slicing | Đọc hành vi slicing; không áp dụng cho tác vụ cần tuần tự toàn cục |
-| Không có status gửi về GitHub/GitLab | Event không hỗ trợ status callback hoặc thiếu Webhook Credential | Kiểm tra loại PR/MR event và credential status; job vẫn có thể chạy |
-| Webhook bị từ chối khi GitLab thay cơ chế ký | AWX/gateway chưa hỗ trợ signing-token mới hoặc token không khớp | Kiểm tra đúng phiên bản AWX/GitLab và settings, thử ở staging, không tắt TLS |
-| Job bị cancel nhưng cấu hình trên host đã thay | Tác vụ đã dispatch vẫn hoàn tất, cancel không rollback | Hậu kiểm, áp dụng playbook rollback đã duyệt nếu cần |
-| Retry sau timeout sinh thêm job | Không lưu trạng thái `unknown` và không đối soát | Ghi durable ledger, tìm job thực tế, chỉ tạo attempt mới có duyệt |
-| Job thành công nhưng app lỗi | Playbook thiếu health check/integration verification | Bổ sung kiểm tra ứng dụng, monitor và rollback; status AWX không đủ |
+| `401 Unauthorized` on GET/POST API | Missing, wrong, expired token, or invalid header | Check token source, TLS, and auth scheme; never log tokens |
+| `403 Forbidden` on launch | Service account lacks Execute or related resource permissions | Inspect RBAC, template, inventory/credentials, and effective rights |
+| Launch API reports missing inputs | Template requires launch-time credentials/survey/vars | Read `GET .../launch/` and configure template cleanly; avoid unnecessary fields |
+| `extra_vars` ignored | `ask_variables_on_launch` off, Survey disallows, or field ignored | Check `ignored_fields`, Survey config, and effective job variables |
+| POST succeeds yet no result immediately | Job is `pending`/`waiting`/`running` | Save job ID, poll `jobs/{id}`, do not launch again |
+| One webhook spawns two jobs | SCM retry, missing gateway dedup, or dual launch paths | Inspect delivery IDs, unique constraint, and trigger topology |
+| Two jobs run sequentially yet both apply | Disabling Concurrent Jobs only queues, never deduplicates | Add pre-launch deduplication and playbook idempotency |
+| Two distinct templates modify same hosts | Lock keyed only by template ID, or no lock exists | Key resource locks by app/environment/resource scope |
+| `Concurrent Jobs` off yet slices run in parallel | Job Slicing enabled | Review slicing behavior; avoid for globally ordered tasks |
+| No status sent back to GitHub/GitLab | Event unsupported for status callback or missing Webhook Credential | Check PR/MR event type and status credential; job itself can still run |
+| Webhook rejected after GitLab auth update | AWX/gateway lacks newer signing-token support or token mismatch | Verify exact AWX/GitLab versions and settings in staging; never disable TLS |
+| Canceled job still modified host | Already-dispatched task finished; cancel does not roll back | Inspect host state and run approved rollback playbook if needed |
+| Retry after timeout spawns extra job | Missing `unknown` state and reconciliation step | Keep durable ledger, query real job, require approval for new attempts |
+| Job succeeded yet app broken | Playbook lacked health/integration verification | Add app verification, monitoring, and rollback; AWX status alone is insufficient |
 
-## 16. Bài tập thực hành và câu hỏi tình huống
+## 16. Practice exercises and scenario questions
 
-### Bài tập 1 — Gọi API trên AWX lab
+### Exercise 1 — Calling the API in an AWX lab
 
-Trong AWX lab, tạo một Job Template vô hại dùng playbook chỉ `debug` và `assert`, gắn inventory local/lab. Cấp service token quyền tối thiểu. Thực hiện `GET /api/v2/job_templates/{id}/launch/` để xem các yêu cầu; sau đó **chỉ trên lab** dùng một client API đã cấu hình an toàn để launch một job, ghi lại job ID và quan sát trạng thái qua `GET /api/v2/jobs/{id}/`.
+In an AWX lab, create a harmless Job Template running a playbook with only `debug` and `assert` against a local/lab inventory. Provision a least-privilege service token. Run `GET /api/v2/job_templates/{id}/launch/` to inspect requirements; then **in lab only** use a securely configured API client to launch a job, record the job ID, and track status via `GET /api/v2/jobs/{id}/`.
 
-**Kết quả cần đạt:** phân biệt 'POST launch thành công' với 'job kết thúc thành công'; không in token hoặc secrets vào output bài thực hành.
+**Expected outcome:** clearly distinguish "POST launch succeeded" from "job completed successfully"; keep tokens and secrets out of lab outputs.
 
-### Bài tập 2 — Xác định nguồn webhook trùng
+### Exercise 2 — Handling duplicate webhook deliveries
 
-Giả sử GitHub gửi cùng `X-GitHub-Delivery` hai lần vì lần đầu gateway phản hồi chậm. Cả hai request đến cùng lúc qua hai replica gateway. Vì sao việc mỗi replica `SELECT` trước rồi mới `INSERT` là chưa đủ? Hãy mô tả unique constraint và response của lần giao lại.
+Suppose GitHub sends the same `X-GitHub-Delivery` twice because the gateway responded slowly the first time, and both requests hit two gateway replicas concurrently. Why is doing a `SELECT` then `INSERT` per replica insufficient? Describe the unique constraint and the response for the retry.
 
-**Đáp án định hướng:** hai replica có thể cùng đọc 'không tồn tại'. Dùng unique constraint/atomic insert trong DB; request thứ hai trả lại `request_id` đã có, không gọi AWX launch lần nữa.
+**Guided answer:** two replicas can both read "not found." Use a database unique constraint/atomic insert; the second request returns the existing `request_id` without calling AWX launch again.
 
-### Bài tập 3 — Phân biệt event trùng và triển khai chồng lấn
+### Exercise 3 — Distinguishing duplicate events from overlapping deployments
 
-Hai delivery khác nhau cùng yêu cầu cập nhật `app:production:cluster-a`, nhưng commit A và B khác nhau. Có nên loại cả hai bằng cùng `delivery_key` không? Cần làm gì để bảo vệ cluster?
+Two distinct deliveries both target `app:production:cluster-a`, carrying different commits A and B. Should you drop the second using the same `delivery_key`? How do you protect the cluster?
 
-**Đáp án:** không, vì đây là hai event thực sự khác nhau. Đưa vào queue và dùng resource lock/cơ chế phê duyệt; quyết định chọn bản phát hành hoặc hủy bản cũ theo quy trình change management.
+**Answer:** no, because these are two genuinely distinct events. Queue them under a resource lock and approval workflow; follow change management to pick which release proceeds or cancel the superseded one.
 
-### Bài tập 4 — Xử lý POST timeout
+### Exercise 4 — Handling a POST timeout
 
-Gateway đã gọi `POST .../launch/` nhưng timeout trước khi nhận response, trong khi AWX có thể đã tạo Job 315. Hãy đề xuất trạng thái ledger và thứ tự xử lý đúng trước khi gửi lại HTTP POST.
+The gateway called `POST .../launch/` and timed out before getting a response, while AWX may already have created Job 315. Propose the ledger state and exact reconciliation order before re-issuing an HTTP POST.
 
-**Đáp án:** ghi `unknown` hoặc `reconcile_required`, giữ lock; tra cứu job theo template, khoảng thời gian và correlation data, ghi job ID nếu xác định được; nếu không chắc chắn thì báo người vận hành, không retry vô điều kiện.
+**Answer:** record `unknown` or `reconcile_required` while holding the lock; search AWX jobs by template, time window, and correlation data, saving the Job ID if matched; if still uncertain, escalate to operators instead of blindly retrying.
 
-### Bài tập 5 — Kiểm tra Concurrent Jobs
+### Exercise 5 — Examining Concurrent Jobs
 
-Tạo hai yêu cầu khác nhau đến một Job Template trên lab. Khi **Concurrent Jobs tắt**, chúng có bị hợp nhất thành một job không? Nếu Job Template được cấu hình **slicing**, hành vi có thể khác thế nào? Giải thích vì sao hai template khác nhau vẫn cần khóa resource chung khi cùng sửa một hệ thống.
+Send two distinct requests to one Job Template in lab. With **Concurrent Jobs disabled**, do they merge into one job? If the Job Template uses **slicing**, how does behavior change? Explain why two separate templates still need a shared resource lock when touching one system.
 
-**Đáp án định hướng:** setting này điều khiển khả năng chạy đồng thời, không dedup. Job slicing có thể triển khai song song các slice; hai templates vẫn có thể gây chồng lấn nếu không có lớp điều phối chung.
+**Guided answer:** that setting controls concurrency, not deduplication. Job slicing can execute slices concurrently; separate templates can still collide unless coordinated by a shared orchestration lock.
 
-## 17. Checklist triển khai an toàn
+## 17. Safe deployment checklist
 
-- [ ] Mỗi môi trường có Job Template, inventory, credentials và quyền phù hợp; production được bảo vệ độc lập.
-- [ ] Project revision, collections và Execution Environment được chọn/ghim theo bản đã kiểm thử.
-- [ ] Token REST API thuộc service account quyền tối thiểu, dùng HTTPS/TLS và không nằm trong log.
-- [ ] Webhook URL/Key được quản lý như secrets; GitHub/GitLab event types và repo/branch được kiểm tra.
-- [ ] Đã quyết định rõ dùng **AWX webhook trực tiếp** hay **gateway API launch**, không kích hoạt đôi.
-- [ ] API launch sử dụng `GET .../launch/`, kiểm tra prompt/Survey và `ignored_fields` khi cần.
-- [ ] Có delivery key và unique constraint bền vững để xử lý webhook retry.
-- [ ] Có resource lock/queue/approval cho các sự kiện khác nhau nhưng cùng chạm host/service.
-- [ ] Hiểu rằng tắt Concurrent Jobs **không loại job trùng**, slicing còn có thể chạy song song.
-- [ ] Khi POST timeout, có trạng thái `unknown` và quy trình đối soát, không tự retry mù.
-- [ ] Đã lưu AWX job ID, trạng thái terminal, correlation ID và thông tin audit không nhạy cảm.
-- [ ] Playbook idempotent ở mức phù hợp, có check/limit/serial, health check và rollback.
-- [ ] Secrets không được truyền qua webhook payload hay stdout; notification không rò rỉ dữ liệu.
-- [ ] Đã diễn tập retry, webhook trùng, timeout, hủy job và lỗi deploy trên AWX lab trước khi vận hành thật.
+- [ ] Every environment has isolated Job Templates, inventories, credentials, and permissions; production is protected independently.
+- [ ] Project revisions, collections, and Execution Environments are selected/pinned to tested versions.
+- [ ] REST API tokens belong to least-privilege service accounts, enforce HTTPS/TLS, and never enter logs.
+- [ ] Webhook URLs/Keys are protected like secrets; GitHub/GitLab event types and repos/branches are allowlisted.
+- [ ] Explicitly chose either **direct AWX webhook** or **gateway API launch**, avoiding double triggers.
+- [ ] API launches check `GET .../launch/`, verify prompts/Surveys, and inspect `ignored_fields`.
+- [ ] Durable delivery keys and unique constraints handle webhook retries.
+- [ ] Resource locks/queues/approvals serialize distinct events touching shared hosts/services.
+- [ ] Team understands disabling Concurrent Jobs **does not deduplicate jobs**, and slicing can run parallel slices.
+- [ ] POST timeouts enter an `unknown` state with reconciliation instead of blind retries.
+- [ ] AWX job IDs, terminal statuses, correlation IDs, and non-sensitive audit trails are persisted.
+- [ ] Playbooks are appropriately idempotent with check/limit/serial, health checks, and rollback plans.
+- [ ] Secrets are excluded from webhook payloads and stdout; notifications leak no sensitive data.
+- [ ] Rehearsed retries, duplicate webhooks, timeouts, job cancellations, and failed deploys in an AWX lab before live use.
 
-## Tài liệu tham khảo chính thức
+## Official documentation references
 
-- [Ansible AWX — Job Templates](https://docs.ansible.com/projects/awx/en/latest/userguide/job_templates.html): cấu hình template, Survey/extra vars, Prompt on Launch, Webhook và Concurrent Jobs.
-- [Ansible AWX — Working with Webhooks](https://docs.ansible.com/projects/awx/en/latest/userguide/webhooks.html): webhook GitHub/GitLab, URL, Key, credential và `awx_webhook_payload`.
-- [Ansible AWX — API Conventions](https://docs.ansible.com/projects/awx/en/latest/rest_api/conventions.html): đường dẫn `/api/v2/`, phương thức HTTP và dấu slash cuối URL.
-- [Ansible AWX — API Reference](https://docs.ansible.com/projects/awx/en/latest/rest_api/api_ref.html): các endpoint Job Template launch, jobs, workflow jobs, status và stdout.
-- [Ansible AWX — API Authentication](https://docs.ansible.com/projects/awx/en/latest/rest_api/authentication.html): token-based authentication và gọi API bằng client.
-- [Ansible AWX — Jobs](https://docs.ansible.com/projects/awx/en/latest/userguide/jobs.html): trạng thái, sự kiện và kết quả job.
-- [Ansible AWX — Job Slicing](https://docs.ansible.com/projects/awx/en/latest/userguide/job_slices.html): slice, ảnh hưởng tới khả năng chạy đồng thời.
-- [GitHub — Webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads): `X-GitHub-Delivery`, `X-Hub-Signature-256` và tên event.
-- [GitLab — Webhooks](https://docs.gitlab.com/user/project/integrations/webhooks/): secret/signing token, idempotency/delivery headers, retry và bảo vệ replay theo phiên bản.
+- [Ansible AWX — Job Templates](https://docs.ansible.com/projects/awx/en/latest/userguide/job_templates.html): template setup, Surveys/extra vars, Prompt on Launch, Webhooks, and Concurrent Jobs.
+- [Ansible AWX — Working with Webhooks](https://docs.ansible.com/projects/awx/en/latest/userguide/webhooks.html): GitHub/GitLab webhooks, URL, Key, credentials, and `awx_webhook_payload`.
+- [Ansible AWX — API Conventions](https://docs.ansible.com/projects/awx/en/latest/rest_api/conventions.html): `/api/v2/` paths, HTTP methods, and trailing slashes.
+- [Ansible AWX — API Reference](https://docs.ansible.com/projects/awx/en/latest/rest_api/api_ref.html): Job Template launch, jobs, workflow jobs, status, and stdout endpoints.
+- [Ansible AWX — API Authentication](https://docs.ansible.com/projects/awx/en/latest/rest_api/authentication.html): token-based authentication and client API usage.
+- [Ansible AWX — Jobs](https://docs.ansible.com/projects/awx/en/latest/userguide/jobs.html): job states, events, and outcomes.
+- [Ansible AWX — Job Slicing](https://docs.ansible.com/projects/awx/en/latest/userguide/job_slices.html): slices and impact on concurrent execution.
+- [GitHub — Webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads): `X-GitHub-Delivery`, `X-Hub-Signature-256`, and event names.
+- [GitLab — Webhooks](https://docs.gitlab.com/user/project/integrations/webhooks/): secret/signing tokens, idempotency/delivery headers, retries, and replay defense by version.

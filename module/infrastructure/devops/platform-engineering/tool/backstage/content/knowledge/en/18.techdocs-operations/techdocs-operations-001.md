@@ -1,30 +1,30 @@
-# Tách sinh tài liệu trong CI khỏi phục vụ tài liệu trong Backstage
+# Decoupling Documentation Generation in CI from Serving in Backstage
 
-## 1. Mục tiêu của kiến trúc tách biệt
+## 1. Goal of the Decoupled Architecture
 
-Trong TechDocs, **sinh tài liệu (generate/build)** và **phục vụ tài liệu (serve/read)** là hai trách nhiệm khác nhau. Generate chuyển Markdown cùng cấu hình MkDocs thành một static site. Serve lấy static site đã được tạo và hiển thị trong Backstage khi người dùng mở trang Docs của một Catalog entity.
+In TechDocs, **generating documentation (generate/build)** and **serving documentation (serve/read)** are two separate responsibilities. Generating transforms Markdown along with MkDocs configuration into a static site. Serving retrieves the generated static site and renders it inside Backstage when a user opens the Docs page of a Catalog entity.
 
-Ở cấu hình cơ bản, `techdocs-backend` có thể tự lấy source, chạy generator, publish output rồi trả tài liệu cho người dùng. Cách này thuận tiện khi phát triển hoặc thử nghiệm. Khi portal có nhiều service, tài liệu lớn và nhiều instance backend, việc build ngay trong luồng request làm tăng tải, thời gian chờ và độ phức tạp khi mở rộng.
+In the basic configuration, `techdocs-backend` can fetch the source itself, run the generator, publish the output, and return the documentation to the user. This approach is convenient during development or experimentation. When a portal has many services, large documentation sites, and multiple backend instances, building directly within the request flow increases load, wait times, and scaling complexity.
 
-Kiến trúc được Backstage khuyến nghị cho production tách phần build sang CI/CD của repository. CI kiểm tra source, generate static site và publish lên cloud storage. Backstage chuyển sang `builder: external`; `techdocs-backend` chỉ đọc site từ storage và trả về TechDocs Reader. Nhờ đó, tải build được phân phối theo repository/CI runner, còn portal tập trung phục vụ nội dung đã sẵn sàng.
+The architecture recommended by Backstage for production offloads the build step to the repository's CI/CD. CI validates the source, generates the static site, and publishes it to cloud storage. Backstage switches to `builder: external`; `techdocs-backend` only reads the site from storage and returns it to the TechDocs Reader. As a result, build load is distributed across repositories/CI runners, while the portal focuses on serving ready-made content.
 
-Trong module **DEVOPS_BACKSTAGE**, cách tổ chức này giúp Software Catalog tiếp tục là điểm điều hướng tới tài liệu, trong khi mỗi nhóm sở hữu repository và pipeline publish của mình. Platform Team quản lý chuẩn storage, quyền truy cập và cấu hình TechDocs dùng chung.
+In the **DEVOPS_BACKSTAGE** module, this organization allows the Software Catalog to remain the entry point for navigating to documentation, while each team owns its repository and publish pipeline. The Platform Team manages storage standards, access permissions, and shared TechDocs configuration.
 
-## 2. So sánh Basic và Recommended deployment
+## 2. Comparing Basic and Recommended Deployments
 
-| Tiêu chí | Basic (`builder: local`) | Recommended (`builder: external`) |
+| Criterion | Basic (`builder: local`) | Recommended (`builder: external`) |
 | --- | --- | --- |
-| Nơi generate | `techdocs-backend` khi người dùng mở Docs | CI/CD của repository hoặc hệ thống build ngoài |
-| Nơi publish | Backend publish sau khi generate | CI publish sau khi generate |
-| Nơi lưu mặc định | Filesystem của backend nếu dùng local publisher | External storage như S3, GCS hoặc Azure Blob Storage |
-| Trách nhiệm backend | Prepare, generate, publish và đọc | Đọc site đã publish và phục vụ Reader |
-| Thời gian mở tài liệu lần đầu | Có thể phải chờ source fetch và build | Thường chỉ cần đọc static files đã có |
-| Mở rộng nhiều backend instance | Local filesystem gây khó chia sẻ và persistence | Storage dùng chung cho các instance |
-| Phù hợp | Local development, demo và thử nghiệm | Production và portal có nhiều entity |
+| Where generation runs | `techdocs-backend` when a user opens Docs | Repository CI/CD or external build system |
+| Where publishing runs | Backend publishes after generation | CI publishes after generation |
+| Default storage location | Backend filesystem if using the local publisher | External storage such as S3, GCS, or Azure Blob Storage |
+| Backend responsibility | Prepare, generate, publish, and read | Read the published site and serve the Reader |
+| First-time doc load time | May have to wait for source fetch and build | Usually only needs to read existing static files |
+| Scaling multiple backend instances | Local filesystem makes sharing and persistence difficult | Shared storage across instances |
+| Best suited for | Local development, demos, and experimentation | Production and portals with many entities |
 
-`builder: external` không phải một generator khác. Đây là lựa chọn build strategy báo cho TechDocs backend rằng một quy trình ngoài đã chịu trách nhiệm tạo và publish site. Nếu cấu hình external nhưng CI chưa publish, Backstage sẽ không tự build thay thế khi người dùng mở Docs.
+`builder: external` is not a different generator. It is a build strategy option that tells the TechDocs backend that an external process is responsible for building and publishing the site. If external is configured but CI has not published the site yet, Backstage will not build it as a fallback when a user opens Docs.
 
-Ví dụ cấu hình Basic thường dùng khi phát triển:
+Example Basic configuration commonly used during development:
 
 ```yaml
 techdocs:
@@ -35,7 +35,7 @@ techdocs:
     type: 'local'
 ```
 
-Ví dụ cấu hình Recommended dùng khi CI/CD đã publish site lên S3:
+Example Recommended configuration used when CI/CD already publishes sites to S3:
 
 ```yaml
 techdocs:
@@ -47,19 +47,19 @@ techdocs:
       region: ${AWS_REGION}
 ```
 
-## 3. Kiến trúc và trách nhiệm từng thành phần
+## 3. Architecture and Component Responsibilities
 
-Trong Recommended deployment, mỗi thành phần có ranh giới rõ ràng:
+In the Recommended deployment, each component has clear boundaries:
 
-| Thành phần | Trách nhiệm | Có generate? | Có serve cho người dùng? |
+| Component | Responsibility | Generates? | Serves to users? |
 | --- | --- | --- | --- |
-| Git repository | Lưu Markdown, `mkdocs.yml`, `catalog-info.yaml` và asset | Không | Không |
-| CI/CD runner | Checkout source, kiểm tra, chạy TechDocs CLI và publish | Có | Không |
-| TechDocs CLI / generator | Tạo static site theo engine đã chọn | Có | Chỉ preview local khi dùng lệnh serve |
-| Cloud storage | Lưu static site theo entity | Không | Không nên expose trực tiếp cho Reader trong mô hình khuyến nghị |
-| `techdocs-backend` | Đọc static files từ publisher/storage, áp dụng xử lý cần thiết và trả API | Không khi external builder | Có, thông qua backend API |
-| TechDocs frontend/Reader | Gọi backend và hiển thị tài liệu trong Backstage | Không | Hiển thị trong giao diện |
-| Software Catalog | Cung cấp entity identity và metadata/source reference | Không | Là điểm vào trang entity và Docs |
+| Git repository | Stores Markdown, `mkdocs.yml`, `catalog-info.yaml`, and assets | No | No |
+| CI/CD runner | Checks out source, validates, runs TechDocs CLI, and publishes | Yes | No |
+| TechDocs CLI / generator | Generates the static site using the selected engine | Yes | Only local preview when using the serve command |
+| Cloud storage | Stores the static site per entity | No | Should not be exposed directly to the Reader in the recommended model |
+| `techdocs-backend` | Reads static files from publisher/storage, applies required processing, and serves API | No when using external builder | Yes, via backend API |
+| TechDocs frontend/Reader | Calls backend and renders documentation in Backstage | No | Renders in the UI |
+| Software Catalog | Provides entity identity and metadata/source reference | No | Serves as entry point to entity and Docs pages |
 
 ```mermaid
 flowchart LR
@@ -87,35 +87,35 @@ flowchart LR
     STORE --> BE --> UI
 ```
 
-CI và Backstage không cần dùng chung một runtime hoặc một filesystem. Hợp đồng giữa chúng là **entity reference + publisher/storage location + định dạng output TechDocs**.
+CI and Backstage do not need to share the same runtime or filesystem. The contract between them is **entity reference + publisher/storage location + TechDocs output format**.
 
-## 4. Luồng request khi người dùng mở TechDocs
+## 4. Request Flow When a User Opens TechDocs
 
-Khi developer mở tab Docs của `component:default/payments-api`, frontend TechDocs Reader gửi request tới `techdocs-backend`, bao gồm entity identity và đường dẫn trang hiện tại. Backend dùng publisher đã cấu hình để lấy các file cần thiết từ storage rồi trả nội dung cho Reader.
+When a developer opens the Docs tab of `component:default/payments-api`, the TechDocs Reader frontend sends a request to `techdocs-backend`, including the entity identity and current page path. The backend uses the configured publisher to retrieve the required files from storage and returns the content to the Reader.
 
-Luồng đọc:
+Read flow:
 
-1. Catalog cung cấp entity reference và trang entity.
-2. Người dùng chọn Docs; TechDocs Reader xác định entity và đường dẫn tài liệu.
-3. Reader gọi `techdocs-backend` API.
-4. Backend truy vấn publisher/storage theo entity path và file path.
-5. Backend trả HTML, CSS, hình ảnh, JSON và metadata cần thiết.
-6. Reader áp dụng các transformer của TechDocs rồi hiển thị trang trong Backstage.
+1. Catalog provides the entity reference and entity page.
+2. The user selects Docs; TechDocs Reader identifies the entity and documentation path.
+3. Reader calls the `techdocs-backend` API.
+4. Backend queries the publisher/storage by entity path and file path.
+5. Backend returns HTML, CSS, images, JSON, and required metadata.
+6. Reader applies TechDocs transformers and renders the page inside Backstage.
 
-Trong quá trình phục vụ, TechDocs loại bỏ JavaScript khỏi static HTML trước khi đưa nội dung vào Backstage vì lý do bảo mật. Vì vậy, không thiết kế tài liệu phụ thuộc vào custom JavaScript tùy ý được publish trong site.
+During serving, TechDocs strips JavaScript from static HTML before injecting the content into Backstage for security reasons. Therefore, do not design documentation that depends on arbitrary custom JavaScript published inside the site.
 
-Điểm cần nhớ: `techdocs-backend` vẫn là lớp phục vụ nội dung và kết nối storage. Chuyển sang external builder không có nghĩa frontend tự đọc bucket hoặc backend bị loại bỏ.
+Key takeaway: `techdocs-backend` remains the layer that serves content and connects to storage. Switching to the external builder does not mean the frontend reads the bucket directly or that the backend is removed.
 
-## 5. Entity source reference và định danh site
+## 5. Entity Source Reference and Site Identity
 
-Mỗi Catalog entity có annotation cho biết nguồn tài liệu:
+Each Catalog entity has an annotation indicating the documentation source:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán
+  description: Payment processing API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -124,35 +124,35 @@ spec:
   owner: group:default/payments-team
 ```
 
-`dir:.` cho biết `mkdocs.yml` và nội dung tài liệu nằm cùng thư mục với `catalog-info.yaml`. Khi CI checkout repository, source directory phải trỏ tới thư mục chứa `mkdocs.yml` đó.
+`dir:.` indicates that `mkdocs.yml` and documentation content are located in the same directory as `catalog-info.yaml`. When CI checks out the repository, the source directory must point to that directory containing `mkdocs.yml`.
 
-Đối với entity có namespace `default`, kind `Component`, name `payments-api`, tham số publish là:
+For an entity with namespace `default`, kind `Component`, and name `payments-api`, the publish parameter is:
 
 ```text
 default/Component/payments-api
 ```
 
-Thứ tự entity triplet là `namespace/kind/name`, không phải `kind/namespace/name`. Giá trị này phải khớp entity Catalog mà người dùng mở. Với monorepo, mỗi entity có thể có source directory và entity reference riêng.
+The entity triplet order is `namespace/kind/name`, not `kind/namespace/name`. This value must match the Catalog entity the user opens. In a monorepo, each entity can have its own source directory and entity reference.
 
-Annotation `backstage.io/techdocs-ref` và tham số `--entity` phục vụ hai mục đích khác nhau: annotation định vị source trong Catalog; `--entity` định danh nơi site được publish. Cần đồng bộ hai hợp đồng qua repository và CI.
+The `backstage.io/techdocs-ref` annotation and the `--entity` flag serve two different purposes: the annotation locates the source in the Catalog; `--entity` identifies where the site is published. Both contracts must be kept synchronized across repositories and CI.
 
-## 6. Vì sao nên build trong CI/CD?
+## 6. Why Build in CI/CD?
 
-Tách build khỏi request đọc tài liệu đem lại các lợi ích vận hành:
+Decoupling build from documentation read requests delivers operational benefits:
 
-- **Không chặn request người dùng bằng build:** lần đầu mở Docs không phải clone repository và chạy MkDocs.
-- **Phân phối tải:** mỗi repository build trên runner riêng; có thể tăng runner theo số lượng thay đổi tài liệu.
-- **Kiểm tra trước khi phát hành:** CI có thể lint, validate links và fail trước khi site mới được publish.
-- **Tách quyền:** CI có quyền ghi storage; Backstage backend chỉ cần quyền đọc.
-- **Tính bền vững:** static site nằm trong storage dùng chung, không phụ thuộc filesystem của một pod.
-- **Triển khai nhiều instance:** mọi backend instance đọc cùng một site đã publish.
-- **Truy vết:** có thể gắn build với commit SHA, pipeline run và entity reference.
+- **Do not block user requests with builds:** opening Docs for the first time does not require cloning the repository and running MkDocs.
+- **Load distribution:** each repository builds on its own runner; runners can scale according to documentation change volume.
+- **Pre-release validation:** CI can lint, validate links, and fail before a new site is published.
+- **Permission separation:** CI has write access to storage; Backstage backend only needs read access.
+- **Persistence:** static sites reside in shared storage rather than depending on a single pod's filesystem.
+- **Multi-instance deployment:** every backend instance reads from the same published site.
+- **Traceability:** builds can be tied to a commit SHA, pipeline run, and entity reference.
 
-Đổi lại, tổ chức phải vận hành pipeline, cloud storage, credential, cleanup và cơ chế bảo đảm mọi entity có tài liệu đều được publish. External builder không tự chạy pipeline; mỗi repository cần workflow phù hợp.
+In return, the organization must operate pipelines, cloud storage, credentials, cleanup, and mechanisms to ensure every entity with documentation is published. The external builder does not trigger pipelines automatically; each repository needs an appropriate workflow.
 
-## 7. Chuẩn bị source trong CI
+## 7. Preparing the Source in CI
 
-Pipeline cần checkout đúng branch/commit của repository chứa tài liệu. Cấu trúc thông thường:
+The pipeline must check out the correct branch/commit of the repository containing the documentation. Typical structure:
 
 ```text
 payments-api/
@@ -166,7 +166,7 @@ payments-api/
     └── ...
 ```
 
-Ví dụ bước checkout và kiểm tra file:
+Example checkout and file validation steps:
 
 ```yaml
 steps:
@@ -182,11 +182,11 @@ steps:
       test -f docs/index.md
 ```
 
-Nếu `backstage.io/techdocs-ref` trỏ tới `dir:./documentation`, hãy truyền `./documentation` làm source directory. Nếu tài liệu nằm trong repository khác, checkout repository đó vào workspace và dùng đúng path. Không generate từ root monorepo khi `mkdocs.yml` thực tế nằm trong thư mục con.
+If `backstage.io/techdocs-ref` points to `dir:./documentation`, pass `./documentation` as the source directory. If documentation resides in another repository, check out that repository into the workspace and use the exact path. Do not generate from the monorepo root when `mkdocs.yml` actually lives in a subdirectory.
 
-## 8. Generate static site bằng TechDocs CLI
+## 8. Generating the Static Site with TechDocs CLI
 
-CI cài TechDocs CLI và các dependency của documentation engine. Ví dụ với MkDocs:
+CI installs TechDocs CLI and the documentation engine dependencies. Example with MkDocs:
 
 ```bash
 npm install --global @techdocs/cli
@@ -197,13 +197,13 @@ techdocs-cli generate \
   --output-dir ./site
 ```
 
-Theo mặc định, TechDocs CLI dùng Docker và TechDocs container để cung cấp môi trường generator. Có thể dùng `--no-docker` nếu runner đã cài đúng MkDocs, `mkdocs-techdocs-core` và mọi plugin cần thiết. Khi chọn `--no-docker`, CI phải quản lý version Python/package rõ ràng để kết quả build có thể tái tạo.
+By default, TechDocs CLI uses Docker and the TechDocs container to provide the generator environment. `--no-docker` can be used if the runner already has the proper MkDocs, `mkdocs-techdocs-core`, and all required plugins installed. When choosing `--no-docker`, CI must explicitly manage Python/package versions so build results remain reproducible.
 
-`generate` tạo site static cùng `techdocs_metadata.json`. Metadata này chứa thông tin như content hash/etag để CLI so sánh nội dung ở bước publish. Hãy giữ nguyên output của bước generate để publish; không copy site từ một build khác hoặc sửa thủ công metadata.
+`generate` produces the static site along with `techdocs_metadata.json`. This metadata contains information such as content hash/etag for the CLI to compare content during the publish step. Keep the output of the generate step intact for publishing; do not copy sites from another build or manually edit metadata.
 
-## 9. Publish site lên storage
+## 9. Publishing the Site to Storage
 
-Sau khi generate thành công, CI dùng `techdocs-cli publish` để upload output. Ví dụ AWS S3:
+After `generate` succeeds, CI uses `techdocs-cli publish` to upload the output. AWS S3 example:
 
 ```bash
 techdocs-cli publish \
@@ -214,21 +214,21 @@ techdocs-cli publish \
   --skip-if-unchanged
 ```
 
-Ý nghĩa các tham số:
+Parameter meanings:
 
-| Option | Mục đích |
+| Option | Purpose |
 | --- | --- |
-| `--publisher-type` | Chọn `awsS3`, `googleGcs` hoặc `azureBlobStorage` theo publisher backend |
-| `--storage-name` | Bucket/container nơi lưu site |
-| `--entity` | Entity reference dạng `namespace/kind/name` |
-| `--directory` | Thư mục output đã generate, ví dụ `./site` |
-| `--skip-if-unchanged` | Bỏ upload khi etag của site mới giống site đã publish |
+| `--publisher-type` | Selects `awsS3`, `googleGcs`, or `azureBlobStorage` matching the backend publisher |
+| `--storage-name` | Bucket/container where the site is stored |
+| `--entity` | Entity reference in `namespace/kind/name` format |
+| `--directory` | Generated output directory, e.g., `./site` |
+| `--skip-if-unchanged` | Skips upload when the new site's etag matches the already published site |
 
-`--publisher-type` và storage name phải tương thích với `techdocs.publisher` trong Backstage `app-config.yaml`. Site được lưu theo entity path trong storage; publish nhầm entity reference khiến backend tìm không thấy tài liệu ở vị trí mà Reader yêu cầu.
+`--publisher-type` and the storage name must be compatible with `techdocs.publisher` in Backstage `app-config.yaml`. Sites are stored by entity path in storage; publishing with the wrong entity reference causes the backend to fail to find documentation at the location the Reader requests.
 
-## 10. Cấu hình Backstage ở chế độ external
+## 10. Configuring Backstage in External Mode
 
-Trong `app-config.yaml` của Backstage:
+In Backstage `app-config.yaml`:
 
 ```yaml
 techdocs:
@@ -240,42 +240,42 @@ techdocs:
       region: ${AWS_REGION}
 ```
 
-Khi `builder` là `external`, backend không cố gắng generate và publish khi người dùng mở TechDocs. Nó đọc site đã có từ publisher. Với GCS hoặc Azure Blob Storage, thay `publisher.type` và cấu hình provider tương ứng.
+When `builder` is `external`, the backend does not attempt to generate and publish when a user opens TechDocs. It reads the existing site from the publisher. For GCS or Azure Blob Storage, change `publisher.type` and the corresponding provider configuration.
 
-Đây là cấu hình cốt lõi, chưa phải toàn bộ cấu hình credential. Runtime Backstage cần AWS role/identity có quyền đọc bucket; CI cần role/identity có quyền ghi. Không đặt chung một admin access key trong cả hai môi trường chỉ để tiện cấu hình.
+This is the core configuration, not the complete credential setup. The Backstage runtime needs an AWS role/identity with read access to the bucket; CI needs a role/identity with write access. Do not place a shared admin access key in both environments purely for configuration convenience.
 
-Nếu dùng custom build strategy, hành vi có thể khác với default strategy. Với cấu hình thông thường, `local` có nghĩa backend tự build; `external` có nghĩa build do quy trình ngoài đảm nhiệm.
+If a custom build strategy is used, behavior may differ from the default strategy. In standard configurations, `local` means the backend builds it itself; `external` means an external process handles the build.
 
-## 11. Publisher là hợp đồng giữa CI và Backstage
+## 11. Publisher as the Contract Between CI and Backstage
 
-CI và backend phải thống nhất publisher type, storage name và entity path. Publisher hỗ trợ các backend storage phổ biến:
+CI and backend must agree on publisher type, storage name, and entity path. Publishers support common storage backends:
 
-| Publisher | Cấu hình backend | Tham số CLI |
+| Publisher | Backend configuration | CLI flags |
 | --- | --- | --- |
 | AWS S3 | `type: awsS3`, `awsS3.bucketName` | `--publisher-type awsS3 --storage-name <bucket>` |
 | Google Cloud Storage | `type: googleGcs`, `googleGcs.bucketName` | `--publisher-type googleGcs --storage-name <bucket>` |
 | Azure Blob Storage | `type: azureBlobStorage`, `azureBlobStorage.containerName` | `--publisher-type azureBlobStorage --storage-name <container>` |
-| Local filesystem | `type: local` | Không dùng làm mô hình cloud CI/production đa instance nếu backend cần chia sẻ site |
+| Local filesystem | `type: local` | Not used as a multi-instance cloud CI/production model if backends must share sites |
 
-Storage phải được tạo trước và cấu hình đúng region/container. CI không tự tạo bucket chỉ bằng `techdocs-cli publish`. Publisher backend cần biết nơi đọc site; CLI cần biết cùng nơi để ghi site.
+Storage must be provisioned beforehand and configured in the correct region/container. CI does not create buckets automatically just by running `techdocs-cli publish`. The backend publisher needs to know where to read sites; the CLI needs to know the same location to write sites.
 
-## 12. Tách quyền ghi của CI và quyền đọc của Backend
+## 12. Separating CI Write Permissions from Backend Read Permissions
 
-Đây là một ranh giới bảo mật quan trọng của kiến trúc recommended:
+This is an important security boundary in the recommended architecture:
 
-| Identity | Hệ thống sử dụng | Quyền tối thiểu |
+| Identity | System using it | Minimum permissions |
 | --- | --- | --- |
-| CI publisher role | GitHub Actions/Jenkins/CircleCI hoặc runner khác | Ghi/cập nhật object trong bucket hoặc prefix TechDocs được giao |
-| Backstage reader role | `techdocs-backend` runtime | Đọc object và metadata site đã publish |
-| Storage administrator | IaC/platform operations | Tạo bucket, encryption, lifecycle, access policy và audit |
+| CI publisher role | GitHub Actions/Jenkins/CircleCI or other runners | Write/update objects in the assigned TechDocs bucket or prefix |
+| Backstage reader role | `techdocs-backend` runtime | Read objects and published site metadata |
+| Storage administrator | IaC/platform operations | Create buckets, encryption, lifecycle, access policies, and auditing |
 
-Với AWS, có thể dùng OIDC từ GitHub Actions để assume role ngắn hạn. Backend chạy trên EKS/ECS hoặc môi trường AWS có thể dùng workload role tương ứng. Với GCP/Azure, ưu tiên Workload Identity Federation hoặc managed identity theo môi trường.
+With AWS, GitHub Actions OIDC can be used to assume short-lived roles. Backends running on EKS/ECS or AWS environments can use the corresponding workload role. With GCP/Azure, prefer Workload Identity Federation or environment-scoped managed identities.
 
-Không cấp quyền xóa toàn bucket cho CI nếu chỉ cần ghi site của một tập entity. Nếu pipeline cần dọn site cũ, tách quyền cleanup và giới hạn prefix/role riêng. Không mở bucket public chỉ để frontend truy cập; mô hình khuyến nghị để `techdocs-backend` đọc storage và phục vụ Reader.
+Do not grant bucket-wide delete permissions to CI if it only needs to write sites for a subset of entities. If a pipeline needs to clean up old sites, separate cleanup permissions and scope them to a dedicated prefix/role. Do not make the bucket public just for frontend access; the recommended model has `techdocs-backend` read storage and serve the Reader.
 
-## 13. Cấu hình AWS S3 và IAM ở mức nguyên tắc
+## 13. AWS S3 and IAM Configuration Principles
 
-Ví dụ cấu hình publisher:
+Example publisher configuration:
 
 ```yaml
 techdocs:
@@ -287,18 +287,18 @@ techdocs:
       region: ${AWS_REGION}
 ```
 
-Nên tạo hai role khác nhau:
+Create two separate roles:
 
-- `TechDocsPublisherRole`: CI được ghi object vào bucket/prefix dành cho TechDocs; nếu dùng `--skip-if-unchanged`, CLI cũng cần đọc metadata/etag cần thiết để so sánh theo publisher implementation.
-- `BackstageTechDocsReaderRole`: backend được đọc object từ bucket/prefix, không cần quyền ghi.
+- `TechDocsPublisherRole`: CI can write objects to the TechDocs bucket/prefix; if using `--skip-if-unchanged`, the CLI also needs to read the metadata/etag required for comparison according to the publisher implementation.
+- `BackstageTechDocsReaderRole`: the backend can read objects from the bucket/prefix and does not need write permissions.
 
-Quyền IAM cụ thể phụ thuộc publisher implementation, bucket policy, encryption/KMS và tính năng được bật. Nếu bucket dùng SSE-KMS, role đọc/ghi có thể cần quyền KMS tương ứng. Hãy kiểm tra log access denied và tài liệu Cloud Storage chính thức để cấp đúng action; không copy policy `s3:*` hoặc `Resource: *` vào production.
+Specific IAM permissions depend on the publisher implementation, bucket policy, encryption/KMS, and enabled features. If the bucket uses SSE-KMS, read/write roles may need corresponding KMS permissions. Check access-denied logs and official Cloud Storage documentation to grant the exact actions; do not copy `s3:*` or `Resource: *` policies into production.
 
-## 14. Tích hợp CI/CD cho nhiều repository
+## 14. CI/CD Integration for Multiple Repositories
 
-Mỗi repository chứa tài liệu nên có workflow publish riêng hoặc dùng một reusable workflow của Platform Team. Workflow cần biết entity reference tương ứng.
+Each repository containing documentation should have its own publish workflow or use a reusable workflow from the Platform Team. The workflow must know the corresponding entity reference.
 
-Ví dụ GitHub Actions với AWS OIDC:
+GitHub Actions example with AWS OIDC:
 
 ```yaml
 name: Publish TechDocs
@@ -347,21 +347,21 @@ jobs:
             --skip-if-unchanged
 ```
 
-Đây là workflow minh họa; AWS role cần có trust policy cho repository/branch hoặc environment cụ thể. Nếu dùng `npx` để gọi CLI, hãy pin version package theo quy ước tổ chức thay vì để build production thay đổi bất ngờ theo bản mới nhất. Cần cài MkDocs dependencies nếu dùng `--no-docker`; ví dụ này để CLI dùng Docker mặc định.
+This is an illustrative workflow; the AWS role needs a trust policy scoped to the specific repository/branch or environment. If invoking the CLI via `npx`, pin package versions per organizational standards instead of letting production builds unexpectedly change to the latest version. MkDocs dependencies must be installed if using `--no-docker`; this example leaves the CLI using Docker by default.
 
-`concurrency` theo entity giúp tránh hai workflow cùng publish một site đồng thời. Khi repository có nhiều entity, hãy tạo concurrency key và `--entity` theo từng entity, không dùng cùng một giá trị hardcode.
+Per-entity `concurrency` prevents two workflows from publishing the same site simultaneously. When a repository contains multiple entities, generate the concurrency key and `--entity` per entity rather than using a single hardcoded value.
 
-## 15. Vận hành monorepo và nhiều entity
+## 15. Operating Monorepos and Multiple Entities
 
-Trong monorepo, một repository có thể chứa nhiều `catalog-info.yaml` và nhiều site tài liệu. Mỗi entity cần xác định:
+In a monorepo, a single repository may contain multiple `catalog-info.yaml` files and multiple documentation sites. Each entity must define:
 
-- Source directory chứa `mkdocs.yml` và `docs/`.
-- Entity reference chính xác trong Catalog.
-- Bộ lọc trigger phù hợp với thư mục docs/config tương ứng.
-- Storage path riêng cho entity.
-- Concurrency group riêng để tránh ghi đè site giữa các workflow.
+- The source directory containing `mkdocs.yml` and `docs/`.
+- The exact entity reference in the Catalog.
+- Trigger filters matching its docs/config directory.
+- Its own storage path for the entity.
+- Its own concurrency group to prevent workflows from overwriting each other's sites.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 platform-monorepo/
@@ -378,117 +378,117 @@ platform-monorepo/
     └── techdocs.yml
 ```
 
-Workflow có thể xác định entity thay đổi từ path hoặc dùng reusable workflow nhận `source-dir` và `entity-ref`. Không publish output của `services/payments-api` vào entity `customer-profile` chỉ vì chúng cùng repository.
+Workflows can determine changed entities from paths or use a reusable workflow accepting `source-dir` and `entity-ref`. Never publish the output of `services/payments-api` under the `customer-profile` entity simply because they share a repository.
 
-## 16. Cache, latency và tính nhất quán
+## 16. Caching, Latency, and Consistency
 
-Với external storage, mỗi lần Reader tải nội dung có thể phát sinh request từ backend tới cloud storage. Nếu bucket ở xa backend hoặc site chứa nhiều asset, thời gian tải có thể tăng. Backstage cho phép cấu hình `techdocs-backend` sử dụng cache store được hỗ trợ để cache response và giảm số lần đọc storage.
+With external storage, every time the Reader loads content it may trigger requests from the backend to cloud storage. If the bucket is far from the backend or the site contains many assets, load times can increase. Backstage allows configuring `techdocs-backend` to use a supported cache store to cache responses and reduce storage reads.
 
-Khi thiết kế cache:
+When designing caching:
 
-- Đo latency thực tế trước khi bật cache hoặc thay TTL.
-- Xác định thời gian tối đa người dùng chấp nhận thấy bản tài liệu cũ sau publish.
-- Kiểm tra cache invalidation/expiry khi pipeline publish phiên bản mới.
-- Theo dõi hit ratio, lỗi storage, kích thước response và thời gian tải trang.
-- Không cache vô thời hạn nếu tài liệu cần cập nhật nhanh hoặc có quyền truy cập khác nhau.
+- Measure actual latency before enabling cache or changing TTL.
+- Determine the maximum acceptable duration for users to see stale documentation after a publish.
+- Verify cache invalidation/expiry when the pipeline publishes a new version.
+- Monitor hit ratio, storage errors, response size, and page load time.
+- Do not cache indefinitely if documentation needs rapid updates or has differing access controls.
 
-Storage path theo entity thường được cập nhật khi pipeline publish site mới. Nếu một workflow cũ hoàn tất sau workflow mới, nó có thể ghi nội dung cũ lên cùng entity path. Dùng concurrency/serialization và chỉ publish từ branch/commit được phê duyệt để tránh stale build ghi đè.
+An entity's storage path is typically updated when the pipeline publishes a new site. If an older workflow finishes after a newer workflow, it may write stale content to the same entity path. Use concurrency/serialization and only publish from approved branches/commits to prevent stale builds from overwriting newer ones.
 
-## 17. Di chuyển từ Basic sang Recommended
+## 17. Migrating from Basic to Recommended
 
-Không chuyển `builder` sang external trước khi site đã được generate và publish từ CI. Một lộ trình an toàn:
+Do not switch `builder` to external before sites have been generated and published from CI. A safe migration path:
 
-1. Kiểm tra mọi entity cần TechDocs có source reference, MkDocs config và tài liệu hợp lệ.
-2. Chọn cloud storage và tạo bucket/container.
-3. Cấu hình Backstage publisher để đọc storage mới; kiểm tra credential đọc.
-4. Tạo CI workflow cho một entity thử nghiệm; generate và publish site.
-5. Mở entity trong Backstage và xác nhận Reader đọc được site từ storage.
-6. Mở rộng workflow cho các repository/entity còn lại.
-7. Xác minh mọi site đã publish, không còn entity quan trọng chỉ tồn tại trong local filesystem.
-8. Đổi `techdocs.builder` từ `local` sang `external`.
-9. Restart/rollout Backstage backend và kiểm tra các trang Docs.
-10. Theo dõi lỗi storage, latency, cache và pipeline trong giai đoạn chuyển đổi.
-11. Sau khi ổn định, thu hồi quyền ghi storage không cần thiết khỏi backend.
+1. Verify every entity requiring TechDocs has a valid source reference, MkDocs config, and documentation.
+2. Select cloud storage and create the bucket/container.
+3. Configure the Backstage publisher to read the new storage; verify read credentials.
+4. Create a CI workflow for a pilot entity; generate and publish the site.
+5. Open the entity in Backstage and confirm the Reader reads the site from storage.
+6. Roll out workflows to the remaining repositories/entities.
+7. Verify all sites are published and no critical entity exists only on the local filesystem.
+8. Change `techdocs.builder` from `local` to `external`.
+9. Restart/roll out the Backstage backend and verify Docs pages.
+10. Monitor storage errors, latency, cache, and pipelines during the transition period.
+11. Once stable, revoke unnecessary storage write permissions from the backend.
 
-Nếu cần rollback, có thể tạm chuyển `builder` về local trong khi điều tra external storage, nhưng phải biết local builder có thể tạo site theo source hiện tại và dùng publisher đang cấu hình. Không dùng rollback để che giấu pipeline CI đang thất bại kéo dài.
+If rollback is needed, you can temporarily switch `builder` back to local while investigating external storage, keeping in mind that the local builder can generate sites from current sources and use the configured publisher. Do not use rollback to mask persistently failing CI pipelines.
 
-## 18. Troubleshooting theo ranh giới CI và Backstage
+## 18. Troubleshooting Across the CI and Backstage Boundary
 
-| Hiện tượng | Lớp cần kiểm tra | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Layer to check | Common cause | Resolution |
 | --- | --- | --- | --- |
-| CI không chạy khi docs đổi | Trigger workflow | Path filter thiếu `docs/**`, `mkdocs.yml` hoặc descriptor | Bổ sung path/branch trigger |
-| Generate không tìm thấy config | Prepare/source directory | `--source-dir` trỏ sai nơi có `mkdocs.yml` | Kiểm tra checkout path và `techdocs-ref` |
-| Build fail ở MkDocs plugin | Generator | Plugin thiếu dependency hoặc không được allowlist | Pin/cài plugin đã duyệt và xem build log |
-| Publish báo access denied | CI identity | Role thiếu quyền ghi hoặc KMS | Kiểm tra OIDC trust, bucket policy và KMS |
-| Publish thành công nhưng Docs không hiện | Entity/storage contract | Sai `--entity`, bucket hoặc publisher type | So khớp namespace/kind/name và backend config |
-| Backend trả 404 | Reader/backend | Site chưa được publish hoặc path không tồn tại | Kiểm tra object path trong storage |
-| Backend trả 403 | Backend identity | Role backend thiếu quyền đọc | Cấp read access đúng bucket/prefix |
-| Trang vẫn là bản cũ | Pipeline/cache | Workflow chưa publish hoặc cache chưa hết hạn | Xem commit SHA, etag, publish log và cache TTL |
-| Một entity ghi đè site của entity khác | Pipeline mapping | Entity reference hardcode sai | Dùng entity mapping theo repository/monorepo path |
-| Nhiều workflow ghi đè lẫn nhau | Concurrency | Cùng publish một entity đồng thời | Dùng concurrency key theo entity và branch |
-| Local chạy được nhưng CI fail | Environment parity | Khác version Python/MkDocs/plugin hoặc Docker | Pin dependencies, dùng cùng generator image |
-| Backstage backend chậm khi đọc docs | Storage/network | Bucket xa hoặc nhiều asset | Đo latency và cấu hình cache phù hợp |
+| CI does not run when docs change | Workflow trigger | Path filter missing `docs/**`, `mkdocs.yml`, or descriptor | Add path/branch triggers |
+| Generate cannot find config | Prepare/source directory | `--source-dir` points to the wrong directory without `mkdocs.yml` | Check checkout path and `techdocs-ref` |
+| Build fails on MkDocs plugin | Generator | Plugin missing dependencies or not allowlisted | Pin/install approved plugins and inspect build logs |
+| Publish reports access denied | CI identity | Role missing write or KMS permissions | Check OIDC trust, bucket policy, and KMS |
+| Publish succeeds but Docs does not appear | Entity/storage contract | Wrong `--entity`, bucket, or publisher type | Match namespace/kind/name with backend config |
+| Backend returns 404 | Reader/backend | Site not published yet or path does not exist | Check object path in storage |
+| Backend returns 403 | Backend identity | Backend role missing read permissions | Grant read access to the right bucket/prefix |
+| Page still shows old version | Pipeline/cache | Workflow has not published or cache has not expired | Check commit SHA, etag, publish logs, and cache TTL |
+| One entity overwrites another's site | Pipeline mapping | Wrong hardcoded entity reference | Use entity mapping per repository/monorepo path |
+| Multiple workflows overwrite each other | Concurrency | Concurrent publishes for the same entity | Use concurrency keys per entity and branch |
+| Works locally but fails in CI | Environment parity | Different Python/MkDocs/plugin versions or Docker | Pin dependencies and use the same generator image |
+| Backstage backend is slow reading docs | Storage/network | Distant bucket or many assets | Measure latency and configure appropriate caching |
 
-Thứ tự điều tra nên là **CI trigger → checkout/source directory → generate output → publish identity/path → storage object → backend publisher/read identity → Reader/cache**. Không thay đổi frontend route khi storage chưa có site đúng entity.
+The investigation order should be: **CI trigger → checkout/source directory → generate output → publish identity/path → storage object → backend publisher/read identity → Reader/cache**. Do not alter frontend routes when storage does not yet contain a site for the correct entity.
 
-## 19. Bài thực hành
+## 19. Lab Exercise
 
-Thiết lập kiến trúc tách generate khỏi serve cho Component `payments-api`:
+Set up the architecture that decouples generation from serving for Component `payments-api`:
 
-1. Xác minh `catalog-info.yaml` có `backstage.io/techdocs-ref: dir:.` và entity reference `default/Component/payments-api`.
-2. Kiểm tra `mkdocs.yml`, `docs/index.md` và navigation.
-3. Tạo S3 bucket thử nghiệm cho TechDocs.
-4. Tạo CI role có quyền publish site vào bucket/prefix cần thiết; cấu hình OIDC nếu dùng GitHub Actions.
-5. Tạo Backstage runtime role chỉ có quyền đọc site.
-6. Thêm workflow checkout source, generate bằng TechDocs CLI và publish với đúng entity reference.
-7. Chạy workflow và xác minh static files cùng `techdocs_metadata.json` xuất hiện trong storage path.
-8. Cấu hình Backstage `techdocs.builder: external` và `publisher.type: awsS3` cùng bucket/region.
-9. Mở trang Docs của Component trong Backstage và xác minh nội dung được đọc qua `techdocs-backend`.
-10. Thu hồi quyền ghi khỏi backend role và xác nhận Reader vẫn hoạt động.
-11. Thay đổi một file Markdown, chạy pipeline lại và xác minh bản mới xuất hiện.
-12. Chạy hai workflow thử nghiệm cho cùng entity để kiểm tra concurrency và stale build protection.
-13. Tạm làm sai `--entity` hoặc bucket để quan sát lỗi, sau đó khôi phục cấu hình đúng.
+1. Verify `catalog-info.yaml` has `backstage.io/techdocs-ref: dir:.` and entity reference `default/Component/payments-api`.
+2. Inspect `mkdocs.yml`, `docs/index.md`, and navigation.
+3. Create a test S3 bucket for TechDocs.
+4. Create a CI role with permissions to publish sites to the required bucket/prefix; configure OIDC if using GitHub Actions.
+5. Create a Backstage runtime role with read-only permissions to the site.
+6. Add a workflow to check out source, generate with TechDocs CLI, and publish with the exact entity reference.
+7. Run the workflow and verify static files along with `techdocs_metadata.json` appear in the storage path.
+8. Configure Backstage `techdocs.builder: external` and `publisher.type: awsS3` with the bucket/region.
+9. Open the Component's Docs page in Backstage and verify content is served through `techdocs-backend`.
+10. Revoke write permissions from the backend role and confirm the Reader still works.
+11. Modify a Markdown file, re-run the pipeline, and verify the new version appears.
+12. Run two test workflows for the same entity to verify concurrency and stale build protection.
+13. Temporarily misconfigure `--entity` or the bucket to observe errors, then restore the correct configuration.
 
-Bảng ghi nhận:
+Verification table:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Expected result to verify | Notes |
 | --- | --- | --- |
-| Source contract | Annotation và entity reference khớp | ... |
-| CI generation | Pipeline tạo static site thành công | ... |
-| CI publish | Site được ghi đúng bucket và entity path | ... |
-| CI identity | Chỉ có quyền ghi cần thiết | ... |
-| Backend config | `builder: external`, publisher đúng storage | ... |
-| Backend identity | Chỉ có quyền đọc | ... |
-| Reader | Trang Docs hiển thị qua Backstage backend | ... |
-| Update flow | Commit docs mới được publish và đọc được | ... |
-| Concurrency | Workflow không ghi đè site mới bằng build cũ | ... |
-| Cache/latency | Đã đo và có cách xử lý phù hợp | ... |
+| Source contract | Annotation and entity reference match | ... |
+| CI generation | Pipeline generates static site successfully | ... |
+| CI publish | Site is written to the correct bucket and entity path | ... |
+| CI identity | Has only required write permissions | ... |
+| Backend config | `builder: external`, publisher matches storage | ... |
+| Backend identity | Has read-only permissions | ... |
+| Reader | Docs page renders via Backstage backend | ... |
+| Update flow | New docs commit is published and readable | ... |
+| Concurrency | Workflow does not overwrite newer site with older build | ... |
+| Cache/latency | Measured and handled appropriately | ... |
 
-## 20. Checklist production
+## 20. Production Checklist
 
-Trước khi vận hành TechDocs theo Recommended deployment, hãy xác nhận:
+Before operating TechDocs in a Recommended deployment, confirm:
 
-- [ ] Mỗi entity có `backstage.io/techdocs-ref` hợp lệ và source directory được xác định rõ.
-- [ ] CI/CD của repository chịu trách nhiệm prepare, generate và publish site.
-- [ ] Pipeline được kích hoạt khi tài liệu, MkDocs config hoặc metadata liên quan thay đổi.
-- [ ] Generator/CLI và dependency MkDocs được pin version hoặc dùng image đã kiểm soát.
-- [ ] CI xác minh source, navigation, link, plugin và static output trước publish.
-- [ ] `techdocs-cli generate` tạo output hợp lệ và `techdocs_metadata.json`.
-- [ ] `techdocs-cli publish` dùng đúng publisher type, storage name, entity reference và output directory.
-- [ ] Backstage đặt `techdocs.builder: external` sau khi CI publish thành công.
-- [ ] `techdocs.publisher` của backend khớp storage mà CI sử dụng.
-- [ ] CI identity có quyền ghi tối thiểu; backend identity chỉ có quyền đọc.
-- [ ] Storage không public ngoài chủ đích; `techdocs-backend` là lớp đọc và phục vụ Reader.
-- [ ] Có OIDC/workload identity hoặc credential ngắn hạn khi provider hỗ trợ.
-- [ ] Pipeline có concurrency control theo entity và chỉ publish source branch/commit hợp lệ.
-- [ ] Có chiến lược cache dựa trên số liệu latency và yêu cầu freshness.
-- [ ] Có log commit SHA, pipeline run, entity reference và kết quả publish để truy vết.
-- [ ] Đã kiểm thử lỗi CI, access denied, sai entity path, cache cũ và backend read failure.
-- [ ] Có quy trình rollback, xóa site cũ và thu hồi credential khi cần.
+- [ ] Every entity has a valid `backstage.io/techdocs-ref` and a clearly defined source directory.
+- [ ] Repository CI/CD is responsible for preparing, generating, and publishing the site.
+- [ ] Pipelines trigger when documentation, MkDocs config, or related metadata changes.
+- [ ] Generator/CLI and MkDocs dependencies are version-pinned or use a controlled image.
+- [ ] CI validates source, navigation, links, plugins, and static output before publishing.
+- [ ] `techdocs-cli generate` produces valid output and `techdocs_metadata.json`.
+- [ ] `techdocs-cli publish` uses the correct publisher type, storage name, entity reference, and output directory.
+- [ ] Backstage sets `techdocs.builder: external` after CI publishing succeeds.
+- [ ] Backend `techdocs.publisher` matches the storage used by CI.
+- [ ] CI identity has minimal write permissions; backend identity has read-only permissions.
+- [ ] Storage is not unintentionally public; `techdocs-backend` is the layer that reads and serves the Reader.
+- [ ] OIDC/workload identity or short-lived credentials are used where supported by the provider.
+- [ ] Pipelines have per-entity concurrency control and publish only from valid source branches/commits.
+- [ ] A caching strategy exists based on latency metrics and freshness requirements.
+- [ ] Logs capture commit SHA, pipeline run, entity reference, and publish results for traceability.
+- [ ] Tested CI failures, access denied errors, wrong entity paths, stale caches, and backend read failures.
+- [ ] Procedures exist for rollback, deleting old sites, and revoking credentials when needed.
 
-Người học hoàn thành chủ đề **Vận hành TechDocs — Tách sinh tài liệu trong CI khỏi phục vụ tài liệu trong Backstage** khi có thể giải thích Basic/Recommended architecture, tạo pipeline CI generate/publish static site, cấu hình external builder và cloud publisher cho Backstage, tách quyền ghi của CI khỏi quyền đọc của backend, và kiểm chứng luồng Reader lấy tài liệu qua `techdocs-backend`. Đây là nền tảng để **DEVOPS_BACKSTAGE** phục vụ tài liệu ổn định, có thể mở rộng và có ranh giới bảo mật rõ ràng khi portal chạy production.
+Learners complete the topic **TechDocs Operations — Decoupling Documentation Generation in CI from Serving in Backstage** when they can explain the Basic/Recommended architecture, create a CI pipeline to generate/publish static sites, configure the external builder and cloud publisher for Backstage, separate CI write permissions from backend read permissions, and verify the Reader flow fetching documentation through `techdocs-backend`. This forms the foundation for **DEVOPS_BACKSTAGE** to serve documentation reliably, scalably, and with clear security boundaries when the portal runs in production.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/)
 - [Backstage — TechDocs Configuration Options](https://backstage.io/docs/features/techdocs/configuration/)

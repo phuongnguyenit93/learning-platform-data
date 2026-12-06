@@ -1,12 +1,12 @@
-# Quét Mapper bằng @Mapper và @MapperScan
+# Scanning Mappers with @Mapper and @MapperScan
 
-Trong Spring Boot, mapper interface phải được đăng ký thành bean để service có thể tiêm và gọi SQL qua MyBatis. Hai cách phổ biến là đánh dấu từng interface bằng `@Mapper` để cơ chế quét mặc định của starter nhận diện, hoặc dùng `@MapperScan` để khai báo phạm vi quét tường minh.
+In Spring Boot, mapper interfaces must be registered as beans so services can inject them and execute SQL via MyBatis. Two common approaches are marking each interface with `@Mapper` for the starter's default scanning mechanism to recognize, or using `@MapperScan` to declare the scan scope explicitly.
 
-Hai annotation giải quyết việc tìm và đăng ký interface. Chúng không tự tạo SQL từ tên phương thức và không thay thế việc nạp mapper XML. Phân biệt rõ đăng ký bean với đăng ký mapped statement giúp xử lý đúng các lỗi “không tìm thấy mapper” và “không tìm thấy statement”.
+These two annotations handle finding and registering interfaces. They do not generate SQL from method names and do not replace loading mapper XML. Clearly distinguishing bean registration from mapped statement registration helps resolve "mapper not found" and "statement not found" errors properly.
 
-## 1. Mapper interface cần một proxy
+## 1. A Mapper Interface Needs a Proxy
 
-Ví dụ:
+Example:
 
 ```java
 public interface CustomerMapper {
@@ -14,33 +14,33 @@ public interface CustomerMapper {
 }
 ```
 
-Đây là interface nên Spring không thể tạo một đối tượng nghiệp vụ bằng cách gọi constructor của nó. MyBatis tạo proxy triển khai interface; MyBatis-Spring đưa proxy đó vào Spring context thông qua hạ tầng như `MapperFactoryBean`.
+Because this is an interface, Spring cannot create a business object by invoking a constructor on it. MyBatis creates a proxy implementing the interface; MyBatis-Spring registers that proxy into the Spring context through infrastructure such as `MapperFactoryBean`.
 
 ```text
-Quét mapper interface
+Scan mapper interface
         |
         v
-Đăng ký factory bean cho mapper
+Register factory bean for mapper
         |
         v
-Proxy triển khai CustomerMapper
+Proxy implementing CustomerMapper
         |
         v
 SqlSessionTemplate -> SqlSessionFactory -> DataSource
 ```
 
-`@Mapper` và `@MapperScan` là cách cấu hình đầu vào cho quá trình này. Service cuối cùng chỉ cần tiêm `CustomerMapper`.
+`@Mapper` and `@MapperScan` are ways to configure inputs to this process. Ultimately, the service only needs to inject `CustomerMapper`.
 
-## 2. Điều kiện để cách quét của Spring Boot hoạt động
+## 2. Conditions for Spring Boot Scanning to Work
 
-Ví dụ trong bài giả định ứng dụng:
+Examples in this lesson assume the application:
 
-- Có MyBatis Spring Boot starter tương thích với phiên bản Spring Boot và Java của dự án.
-- Đã có datasource phù hợp để tạo factory/session template.
-- Đặt lớp ứng dụng trong package có tên rõ ràng.
-- Có mapper SQL bằng annotation hoặc XML.
+- Has a MyBatis Spring Boot starter compatible with the project's Spring Boot and Java versions.
+- Has a suitable datasource to create the factory/session template.
+- Places the application class in a clearly named package.
+- Has mapper SQL via annotations or XML.
 
-Cấu hình datasource minh họa:
+Illustrative datasource configuration:
 
 ```yaml
 spring:
@@ -50,13 +50,13 @@ spring:
     password: ${APP_DB_PASSWORD}
 ```
 
-Cần JDBC driver tương ứng và biến môi trường mật khẩu khi chạy. Cấu hình quét mapper không tự sửa URL kết nối hoặc tạo schema.
+The matching JDBC driver and password environment variable are needed at runtime. Mapper scan configuration does not fix connection URLs or create schemas.
 
-Nếu ứng dụng chủ động khai báo factory, scanner hoặc mapper factory bean, cơ chế tự cấu hình có thể nhường cho cấu hình thủ công theo điều kiện của starter. Vì vậy, không mặc định mọi cơ chế quét được cộng thêm vào nhau vô điều kiện.
+If the application actively declares a factory, scanner, or mapper factory bean, auto-configuration may yield to manual configuration according to the starter's conditions. Therefore, do not assume multiple scanning mechanisms simply stack unconditionally.
 
-## 3. Cách một: dùng @Mapper trên từng interface
+## 3. Approach One: Using @Mapper on Each Interface
 
-Giả sử cấu trúc:
+Suppose the structure is:
 
 ```text
 com.example.shop
@@ -65,7 +65,7 @@ com.example.shop
   persistence/mapper/CustomerMapper.java
 ```
 
-Lớp ứng dụng:
+Application class:
 
 ```java
 package com.example.shop;
@@ -97,23 +97,23 @@ public interface CustomerMapper {
 }
 ```
 
-Với cơ chế quét mặc định của MyBatis starter được kích hoạt, các interface có `@Mapper` trong phạm vi package tự cấu hình của ứng dụng được tìm và đăng ký. Trong cấu trúc trên, package mapper nằm dưới package chứa `ShopApplication`, nên phù hợp với cách tổ chức thông thường.
+With the MyBatis starter's default scanning mechanism active, interfaces annotated with `@Mapper` within the application's auto-configuration package scope are discovered and registered. In the structure above, the mapper package sits under the package containing `ShopApplication`, matching the standard layout.
 
-### 3.1. @Mapper là dấu nhận diện, không phải annotation component thông thường
+### 3.1. @Mapper Is a Marker, Not a Normal Component Annotation
 
-`@Mapper` thuộc `org.apache.ibatis.annotations`. Nó biểu đạt rằng interface là mapper MyBatis. Trong bối cảnh Spring Boot, starter cung cấp cơ chế đọc dấu nhận diện này để đăng ký proxy.
+`@Mapper` belongs to `org.apache.ibatis.annotations`. It expresses that the interface is a MyBatis mapper. In a Spring Boot context, the starter provides the mechanism that reads this marker to register the proxy.
 
-Chỉ thêm `@Mapper` nhưng không có MyBatis-Spring hoặc không có scanner/hạ tầng thích hợp thì không thể mặc định interface đã trở thành bean Spring. Tương tự, thêm `@Repository` hoặc `@Component` vào interface không tự tạo ra mapper proxy theo cơ chế mặc định.
+Adding `@Mapper` without MyBatis-Spring or without an appropriate scanner/infrastructure does not make an interface a Spring bean. Likewise, adding `@Repository` or `@Component` to an interface does not automatically create a mapper proxy under the default mechanism.
 
-### 3.2. Ưu điểm và giới hạn
+### 3.2. Advantages and Limitations
 
-Cách này cho thấy vai trò mapper ngay tại mỗi interface và tránh đưa những interface không được đánh dấu vào danh sách mapper mặc định.
+This approach shows the mapper role directly on each interface and avoids adding unmarked interfaces to the default mapper list.
 
-Đổi lại, mỗi mapper cần được đánh dấu và phải nằm trong phạm vi quét phù hợp. Nếu nhóm mapper nằm ngoài package của ứng dụng hoặc ứng dụng có quy tắc quét riêng, cần cấu hình tường minh thay vì chỉ thêm annotation rồi thử lại.
+In return, each mapper must be marked and must reside within the appropriate scan scope. If a group of mappers lies outside the application package or the application has custom scanning rules, configure explicitly instead of just adding annotations and retrying.
 
-## 4. Cách hai: dùng @MapperScan
+## 4. Approach Two: Using @MapperScan
 
-Với `@MapperScan`, khai báo package mapper trực tiếp:
+With `@MapperScan`, declare the mapper package directly:
 
 ```java
 package com.example.shop;
@@ -131,7 +131,7 @@ public class ShopApplication {
 }
 ```
 
-Trong phạm vi quét này, interface mapper không cần `@Mapper` nếu scanner không được cấu hình bộ lọc yêu cầu annotation đó:
+Within this scan scope, mapper interfaces do not need `@Mapper` if the scanner is not configured with a filter requiring that annotation:
 
 ```java
 package com.example.shop.persistence.mapper;
@@ -145,29 +145,29 @@ public interface CustomerMapper {
 }
 ```
 
-Đây là cách thay thế cho ví dụ trước, không cần tạo hai interface trùng tên. Có thể giữ `@Mapper` để biểu đạt vai trò theo quy ước dự án, nhưng nó không phải điều kiện bổ sung bắt buộc của scanner đang quét mọi interface phù hợp trong package.
+This is an alternative to the previous example, not two identically named interfaces to keep side by side. You may retain `@Mapper` to express intent per project convention, though it is not an extra requirement for a scanner scanning all eligible interfaces in the package.
 
-### 4.1. Phạm vi quét phải hẹp
+### 4.1. Keep the Scan Scope Narrow
 
-Theo cách dùng mặc định không có bộ lọc riêng, `@MapperScan` tìm các interface phù hợp trong package đã chỉ định và package con. Nó không chỉ tìm interface có phương thức `@Select`.
+By default without custom filters, `@MapperScan` looks for eligible interfaces in the specified package and its subpackages. It does not only look for interfaces containing `@Select` methods.
 
-Nếu quét quá rộng:
+If scanned too broadly:
 
 ```java
 @MapperScan("com.example.shop")
 ```
 
-scanner có thể gặp cả interface service, client hoặc hợp đồng nghiệp vụ không phải mapper. Một bean proxy được tạo nhầm có thể chỉ báo lỗi thiếu statement khi một phương thức bị gọi.
+the scanner can encounter service interfaces, clients, or business contracts that are not mappers. A mistakenly created proxy bean might only fail with a missing statement error when a method is invoked.
 
-Nên dành package riêng cho mapper và quét đúng package đó:
+Dedicate a package to mappers and scan that exact package:
 
 ```java
 @MapperScan("com.example.shop.persistence.mapper")
 ```
 
-Không đặt ứng dụng trong default package hoặc dùng một phạm vi chung quá rộng như toàn bộ `com` chỉ để “không bỏ sót”. Phạm vi càng rõ, lỗi đăng ký nhầm càng dễ tránh.
+Do not place the application in the default package or use an overly broad scope like all of `com` just "not to miss anything." The clearer the scope, the easier it is to avoid accidental registrations.
 
-### 4.2. Có thể đặt trên lớp cấu hình riêng
+### 4.2. Can Be Placed on a Separate Configuration Class
 
 ```java
 package com.example.shop.config;
@@ -181,33 +181,33 @@ public class MyBatisMapperConfig {
 }
 ```
 
-Lớp cấu hình phải được Spring nạp, chẳng hạn nằm trong component scan của ứng dụng hoặc được import. Annotation trên một class không được nạp không tạo ra tác dụng.
+The configuration class must be loaded by Spring, such as being within the application's component scan or explicitly imported. An annotation on an unloaded class has no effect.
 
-## 5. So sánh hai cách
+## 5. Comparing the Two Approaches
 
-| Tiêu chí | @Mapper với quét mặc định của starter | @MapperScan |
+| Criterion | @Mapper with starter default scan | @MapperScan |
 |---|---|---|
-| Đánh dấu từng interface | Cần để scanner mặc định nhận diện | Không bắt buộc nếu không lọc theo annotation |
-| Phạm vi | Theo package tự cấu hình và điều kiện starter | Chỉ định tường minh bằng cấu hình scan |
-| Mapper ngoài package ứng dụng | Cần xem lại phạm vi/quy tắc | Có thể chỉ rõ package đó |
-| Chọn factory/template | Theo hạ tầng mặc định phù hợp | Có thể liên kết qua ref |
-| Giới hạn tập interface | Theo dấu `@Mapper` của cơ chế mặc định | Theo package và các bộ lọc scanner |
-| Cách dùng ở service | Tiêm mapper interface | Tiêm mapper interface |
+| Marking each interface | Required for default scanner recognition | Optional unless filtering by annotation |
+| Scope | Follows auto-configuration package and starter conditions | Explicitly specified by scan configuration |
+| Mappers outside application package | Needs scope/rule review | Can point directly to that package |
+| Factory/template selection | Follows default infrastructure as applicable | Can link via ref |
+| Restricting interface set | Via `@Mapper` marker under default mechanism | Via package and scanner filters |
+| Usage in services | Inject mapper interface | Inject mapper interface |
 
-Với ứng dụng nhỏ có một datasource và mapper nằm gọn dưới package ứng dụng, đánh dấu từng interface thường dễ bắt đầu. Khi cần kiểm soát package, nhiều module hoặc nhiều factory, `@MapperScan` làm quan hệ cấu hình rõ hơn.
+For small applications with one datasource and mappers neatly under the application package, marking each interface is often easy to start with. When package control, multiple modules, or multiple factories are needed, `@MapperScan` makes configuration relationships clearer.
 
-## 6. Quét package ngoài package ứng dụng
+## 6. Scanning Packages Outside the Application Package
 
-Ví dụ:
+Example:
 
 ```text
 com.example.web.ShopApplication
 com.example.persistence.mapper.CustomerMapper
 ```
 
-Package mapper không nằm bên dưới `com.example.web`. Chỉ thêm `@Mapper` vào interface không bảo đảm scanner mặc định đi tới package anh em đó.
+The mapper package does not sit under `com.example.web`. Simply adding `@Mapper` to the interface does not guarantee the default scanner reaches that sibling package.
 
-Có thể cấu hình:
+You can configure:
 
 ```java
 @SpringBootApplication
@@ -217,9 +217,9 @@ public class ShopApplication {
 }
 ```
 
-Việc mở rộng `@SpringBootApplication(scanBasePackages=...)` điều chỉnh component scan không nên được xem là thay thế mặc định cho phạm vi quét mapper của MyBatis. Nếu mục tiêu là tìm mapper, hãy cấu hình mapper scan trực tiếp để ý định rõ ràng.
+Expanding `@SpringBootApplication(scanBasePackages=...)` to adjust component scan should not be treated as the default substitute for MyBatis mapper scan scope. If the goal is finding mappers, configure mapper scan directly so the intent is explicit.
 
-Với nhiều package:
+For multiple packages:
 
 ```java
 @MapperScan(basePackages = {
@@ -228,19 +228,19 @@ Với nhiều package:
 })
 ```
 
-Các package này phải thực sự có trên classpath khi chạy. Annotation scan không tải một module chưa được đưa vào dependency hoặc artifact.
+These packages must actually be on the classpath at runtime. Scan annotations do not load a module missing from dependencies or the artifact.
 
-## 7. Tránh chuỗi package bằng basePackageClasses
+## 7. Avoiding Package Strings with basePackageClasses
 
-Thay vì ghi tên package bằng chuỗi, có thể dùng class làm điểm neo:
+Instead of writing package names as strings, you can use a class as an anchor:
 
 ```java
 @MapperScan(basePackageClasses = CustomerMapper.class)
 ```
 
-Scanner dùng package chứa class/interface được chỉ định làm phạm vi, không có nghĩa chỉ đăng ký đúng một `CustomerMapper`.
+The scanner uses the package containing the specified class/interface as the scope; it does not mean only `CustomerMapper` itself is registered.
 
-Một lựa chọn khác là tạo interface đánh dấu vị trí package:
+Another option is creating a marker interface for the package location:
 
 ```java
 package com.example.shop.persistence.mapper;
@@ -253,13 +253,13 @@ public interface MapperPackageMarker {
 @MapperScan(basePackageClasses = MapperPackageMarker.class)
 ```
 
-Cần lưu ý rằng một interface marker nằm trong phạm vi scan không lọc có thể cũng trở thành ứng viên mapper. Vì vậy, dùng chính một mapper đã có làm điểm neo thường đơn giản hơn; nếu dùng marker riêng, hãy tổ chức vị trí và bộ lọc phù hợp với cách scanner của dự án hoạt động.
+Note that a marker interface inside an unfiltered scan scope can itself become a mapper candidate. Therefore, anchoring on an existing mapper is often simpler; if using a dedicated marker, organize its location and filters to match how your project's scanner works.
 
-`basePackageClasses` giúp refactor package an toàn hơn chuỗi ký tự, nhưng vẫn cần giới hạn phạm vi và kiểm tra những interface được đăng ký.
+`basePackageClasses` makes package refactoring safer than string literals, though you still need to bound the scope and inspect registered interfaces.
 
-## 8. Lọc theo annotation
+## 8. Filtering by Annotation
 
-Nếu muốn quét một package nhưng chỉ nhận interface có `@Mapper`:
+If you want to scan a package but only pick up interfaces with `@Mapper`:
 
 ```java
 @MapperScan(
@@ -267,9 +267,9 @@ Nếu muốn quét một package nhưng chỉ nhận interface có `@Mapper`:
         annotationClass = Mapper.class)
 ```
 
-Trong đó `Mapper` là `org.apache.ibatis.annotations.Mapper`.
+Here `Mapper` is `org.apache.ibatis.annotations.Mapper`.
 
-Có thể dùng annotation riêng của dự án:
+You can also use a project-specific annotation:
 
 ```java
 package com.example.shared.persistence;
@@ -288,7 +288,7 @@ public @interface SqlRepository {
 ```java
 @SqlRepository
 public interface CustomerMapper {
-    // Các phương thức có mapped statement tương ứng.
+    // Methods with corresponding mapped statements.
 }
 ```
 
@@ -298,13 +298,13 @@ public interface CustomerMapper {
         annotationClass = SqlRepository.class)
 ```
 
-Trong cách này, scanner được chỉ dẫn đọc annotation riêng. Annotation tự tạo không tự trở thành cơ chế đăng ký bean nếu không có cấu hình scan phù hợp.
+In this approach, the scanner is instructed to read the custom annotation. A custom annotation does not automatically become a bean registration mechanism without corresponding scan configuration.
 
-Chọn bộ lọc rõ ràng có ích khi package dùng chung chứa nhiều loại interface, nhưng package mapper riêng vẫn thường dễ bảo trì hơn một phạm vi rộng với nhiều ngoại lệ.
+Choosing explicit filters helps when a shared package contains many kinds of interfaces, though a dedicated mapper package is usually easier to maintain than a broad scope with many exclusions.
 
-## 9. Lọc theo interface đánh dấu
+## 9. Filtering by Marker Interface
 
-Một cơ chế khác là dùng `markerInterface`:
+Another mechanism uses `markerInterface`:
 
 ```java
 public interface SqlMapper {
@@ -313,7 +313,7 @@ public interface SqlMapper {
 
 ```java
 public interface CustomerMapper extends SqlMapper {
-    // Các phương thức mapper.
+    // Mapper methods.
 }
 ```
 
@@ -323,13 +323,13 @@ public interface CustomerMapper extends SqlMapper {
         markerInterface = SqlMapper.class)
 ```
 
-Chỉ dùng interface đánh dấu rỗng hoặc được thiết kế rõ ràng cho mục đích này. Không thêm tùy tiện các phương thức nghiệp vụ vào marker rồi để mọi mapper kế thừa, vì MyBatis có thể cần xử lý các phương thức đó như một phần hợp đồng mapper.
+Only use an empty marker interface or one intentionally designed for this role. Do not casually add business methods to the marker for every mapper to inherit, as MyBatis may need to treat those methods as part of the mapper contract.
 
-Nếu cấu hình đồng thời nhiều bộ lọc, cần hiểu quy tắc kết hợp của scanner đang dùng; không mặc định chúng luôn biểu đạt điều kiện “phải thỏa tất cả”. Khi một bộ lọc đơn lẻ đã đủ, tránh tăng cấu hình không cần thiết.
+If configuring multiple filters simultaneously, understand how the scanner combines them; do not assume they always express an "all must match" condition. When a single filter suffices, avoid unnecessary configuration.
 
-## 10. Đăng ký mapper bean khác với nạp XML
+## 10. Mapper Bean Registration Differs from XML Loading
 
-Chuyển ví dụ sang SQL trong XML, interface có thể là:
+Switching the example to SQL in XML, the interface can be:
 
 ```java
 @Mapper
@@ -338,7 +338,7 @@ public interface CustomerMapper {
 }
 ```
 
-Tài nguyên `src/main/resources/mybatis/mapper/CustomerMapper.xml`:
+Resource `src/main/resources/mybatis/mapper/CustomerMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -355,27 +355,27 @@ Tài nguyên `src/main/resources/mybatis/mapper/CustomerMapper.xml`:
 </mapper>
 ```
 
-Cấu hình nạp XML theo cách bố trí này:
+XML loading configuration for this layout:
 
 ```yaml
 mybatis:
   mapper-locations: classpath*:mybatis/mapper/**/*.xml
 ```
 
-Nếu đang dùng `@MapperScan` không lọc, có thể bỏ `@Mapper` ở interface trên.
+If using an unfiltered `@MapperScan`, `@Mapper` on the interface above can be omitted.
 
-Hai quá trình cần phân biệt:
+Two processes to distinguish:
 
-| Quá trình | Kết quả |
+| Process | Result |
 |---|---|
-| Quét interface | Có bean proxy `CustomerMapper` trong Spring |
-| Nạp mapper XML | Có statement `namespace.id` trong cấu hình MyBatis |
+| Interface scanning | Proxy bean `CustomerMapper` exists in Spring |
+| Mapper XML loading | Statement `namespace.id` exists in MyBatis configuration |
 
-MyBatis còn có quy ước tìm XML cùng đường dẫn package với interface trong một số đường đăng ký. Tuy nhiên, không nên cho rằng scanner sẽ tự tìm mọi XML ở thư mục tùy chọn. Với cấu trúc `mybatis/mapper`, cấu hình `mapper-locations` thể hiện rõ nơi tài nguyên được nạp.
+MyBatis also has a convention to look for XML along the same package path as the interface in some registration paths. However, do not assume the scanner automatically finds every XML in arbitrary folders. With a `mybatis/mapper` layout, configuring `mapper-locations` makes resource loading explicit.
 
-Nếu đã đưa SQL vào XML, không giữ lại một định nghĩa annotation trùng cho cùng phương thức chỉ để “dự phòng”. Hãy chọn nơi sở hữu statement rõ ràng để tránh lỗi định nghĩa trùng hoặc hành vi khó theo dõi.
+Once SQL is placed in XML, do not keep a duplicate annotation definition for the same method just as a "fallback." Pick a clear owner for each statement to avoid duplicate definition errors or hard-to-trace behavior.
 
-## 11. Tiêm mapper vào service
+## 11. Injecting Mappers into Services
 
 ```java
 package com.example.shop.application;
@@ -399,13 +399,13 @@ public class CustomerService {
 }
 ```
 
-Constructor injection làm phụ thuộc rõ ràng. Service không cần gọi `SqlSessionFactory.openSession()` để lấy mapper mỗi lần.
+Constructor injection makes dependencies explicit. The service does not need to call `SqlSessionFactory.openSession()` to obtain a mapper each time.
 
-Mapper scan không tự tạo ranh giới giao dịch nghiệp vụ cho mọi thao tác. Nếu nhiều lời gọi mapper phải cùng commit hoặc rollback, service cần được cấu hình giao dịch phù hợp với datasource/factory đang dùng.
+Mapper scanning does not automatically create business transaction boundaries across operations. If multiple mapper calls must commit or roll back together, the service must be configured with transactions matching the datasource/factory in use.
 
-## 12. Nhiều factory cần quét theo từng nhóm
+## 12. Multiple Factories Require Scanning by Group
 
-Nếu có nhiều `SqlSessionFactory`, không để scanner tự chọn một bean bất kỳ. Liên kết từng package với factory hoặc template:
+If there are multiple `SqlSessionFactory` beans, do not let a scanner pick a bean arbitrarily. Bind each package to its factory or template:
 
 ```java
 @Configuration
@@ -421,9 +421,9 @@ public class MapperGroupsConfig {
 }
 ```
 
-`MapperScans` và `MapperScan` thuộc `org.mybatis.spring.annotation`. Ví dụ giả định hai template đã được tạo với factory/datasource tương ứng.
+`MapperScans` and `MapperScan` belong to `org.mybatis.spring.annotation`. The example assumes the two templates have already been created with their corresponding factories/datasources.
 
-Có thể dùng `sqlSessionFactoryRef` thay vì `sqlSessionTemplateRef` khi đó là cách liên kết được chọn:
+`sqlSessionFactoryRef` can be used instead of `sqlSessionTemplateRef` when that is the chosen binding style:
 
 ```java
 @MapperScan(
@@ -431,28 +431,28 @@ Có thể dùng `sqlSessionFactoryRef` thay vì `sqlSessionTemplateRef` khi đó
         sqlSessionFactoryRef = "ordersSqlSessionFactory")
 ```
 
-Một factory chỉ nạp XML của nhóm mình sẽ giúp phát hiện cấu hình chéo sớm hơn. Chỉ đặt `@Primary` cho một factory không thay thế việc phân nhóm mapper.
+Having each factory load only its own group's XML helps catch cross-wiring early. Simply placing `@Primary` on one factory does not replace grouping mappers.
 
-Nếu nhiều datasource khiến hạ tầng tự cấu hình không còn xác định được một ứng viên phù hợp, cần cấu hình các bean hạ tầng rõ ràng. Annotation scan không tự tạo toàn bộ một hệ nhiều datasource.
+If multiple datasources cause auto-configuration to no longer resolve a single suitable candidate, configure the infrastructure beans explicitly. Scan annotations do not automatically construct an entire multi-datasource setup.
 
-## 13. Tránh quét trùng và trùng tên bean
+## 13. Avoiding Duplicate Scans and Bean Name Collisions
 
-Các nguồn cấu hình có thể gây chồng lấn:
+Configuration sources that can overlap:
 
-- `@MapperScan` ở lớp ứng dụng và một `@MapperScan` khác ở lớp cấu hình cùng quét một package.
-- Một scanner rộng bao phủ cả package đã được scanner riêng liên kết với factory khác.
-- Mapper đã đăng ký bằng `MapperFactoryBean` nhưng vẫn nằm trong phạm vi quét.
-- Cấu hình của module thư viện tự quét package trùng với ứng dụng chủ.
+- `@MapperScan` on the application class and another `@MapperScan` on a configuration class scanning the same package.
+- A broad scanner covering a package already bound by a separate scanner to another factory.
+- A mapper already registered via `MapperFactoryBean` while still inside a scan scope.
+- A library module's configuration scanning a package overlapping the host application.
 
-Giữ một nơi sở hữu việc đăng ký cho mỗi nhóm mapper.
+Keep one registration owner for each mapper group.
 
-Hai interface cùng tên đơn giản nhưng khác package, như `orders.mapper.CustomerMapper` và `reporting.mapper.CustomerMapper`, cũng có thể sinh tên bean mặc định trùng. Có thể đặt tên interface thể hiện nhóm, đăng ký tường minh bằng tên bean riêng hoặc dùng chiến lược đặt tên được dự án hỗ trợ.
+Two interfaces with the same simple name in different packages, such as `orders.mapper.CustomerMapper` and `reporting.mapper.CustomerMapper`, can also generate colliding default bean names. You can name interfaces to reflect their group, register explicitly with distinct bean names, or use a naming strategy supported by the project.
 
-Không bật ghi đè bean chỉ để làm lỗi biến mất. Cần xác định mapper cuối cùng dùng factory nào và có đúng nguồn dữ liệu không.
+Do not enable bean overriding just to make the error disappear. Determine which factory the mapper ends up using and whether it points to the right data source.
 
-## 14. Kiểm tra mapper đã được đăng ký đúng
+## 14. Verifying That a Mapper Is Registered Properly
 
-Một kiểm tra trong Spring context có thể xác nhận bean và statement:
+A test inside the Spring context can verify both the bean and the statement:
 
 ```java
 @SpringBootTest
@@ -476,43 +476,43 @@ class MapperRegistrationTest {
 }
 ```
 
-Các annotation và assertion dùng Spring Boot Test, Spring injection và JUnit Jupiter. Bài kiểm thử cần cấu hình datasource phù hợp cho môi trường thử nghiệm.
+The annotations and assertions use Spring Boot Test, Spring injection, and JUnit Jupiter. The test needs an appropriately configured datasource for the test environment.
 
-Ba kiểm tra này có ý nghĩa khác nhau:
+These three checks have distinct meanings:
 
-1. Có bean trong Spring.
-2. Interface có trong registry MyBatis của factory.
-3. Statement cụ thể đã được nạp.
+1. The bean exists in Spring.
+2. The interface is in the factory's MyBatis registry.
+3. The specific statement has been loaded.
 
-Sau đó cần một kiểm thử truy vấn thật với dữ liệu đã chuẩn bị để kiểm tra SQL, schema và ánh xạ kết quả. Với nhiều factory, tiêm factory bằng qualifier và kiểm tra mapper thực sự đọc đúng nguồn; không chỉ kiểm tra factory mặc định.
+Follow this with a real query test on prepared data to verify SQL, schema, and result mapping. With multiple factories, inject factories by qualifier and verify the mapper actually reads the right source rather than checking only a default factory.
 
-Nếu dự án bật khởi tạo lười, việc context bắt đầu chạy chưa chắc đã khởi tạo mọi mapper. Kiểm thử lấy bean và gọi phương thức cần thiết giúp phát hiện các lỗi bị trì hoãn đến lúc sử dụng.
+If lazy initialization is enabled, context startup may not initialize every mapper. Tests retrieving beans and invoking required methods help uncover errors deferred until first use.
 
-## 15. Phân biệt các lỗi phổ biến
+## 15. Distinguishing Common Errors
 
-| Biểu hiện | Nhóm nguyên nhân cần kiểm tra |
+| Symptom | Cause categories to check |
 |---|---|
-| Không có bean `CustomerMapper` | Interface ngoài phạm vi scan, thiếu dấu nhận diện theo bộ lọc hoặc cấu hình chưa được nạp |
-| Có bean nhưng `Invalid bound statement (not found)` | XML/annotation chưa cung cấp statement, namespace/ID sai hoặc mapper gắn nhầm factory |
-| Không có factory/template | Datasource hoặc điều kiện tự cấu hình chưa phù hợp |
-| Có nhiều bean mapper cùng kiểu | Đăng ký trùng hoặc chủ động tạo nhiều mapper nhưng thiếu qualifier |
-| Trùng tên bean | Hai interface cùng tên mặc định hoặc scanner chồng lấn |
-| Interface không phải mapper bị tạo proxy | Phạm vi `@MapperScan` quá rộng hoặc thiếu bộ lọc |
-| Chạy IDE được nhưng artifact lỗi | XML hoặc module chứa mapper chưa được đóng gói đúng |
-| SQL chạy được nhưng dữ liệu sai nguồn | Mapper liên kết nhầm factory/template |
+| No `CustomerMapper` bean | Interface outside scan scope, missing filter marker, or config not loaded |
+| Bean exists but `Invalid bound statement (not found)` | XML/annotation lacks statement, wrong namespace/ID, or mapper bound to wrong factory |
+| No factory/template | Datasource or auto-configuration conditions not met |
+| Multiple mapper beans of the same type | Duplicate registration or intentional multiple mappers missing qualifier |
+| Bean name conflict | Two interfaces with same default name or overlapping scanners |
+| Non-mapper interface gets proxied | `@MapperScan` scope too broad or missing filter |
+| Works in IDE but fails in artifact | XML or mapper module not packaged properly |
+| SQL runs but data comes from wrong source | Mapper linked to wrong factory/template |
 
-Một quy trình chẩn đoán hiệu quả:
+An effective diagnostic sequence:
 
-1. Xác định interface nằm ở package nào và scanner nào chịu trách nhiệm.
-2. Kiểm tra scanner có được kích hoạt, có bộ lọc gì và liên kết tới factory/template nào.
-3. Kiểm tra XML hoặc annotation có cung cấp statement đúng ID không.
-4. Kiểm tra tài nguyên thật trên classpath của bản đang chạy.
-5. Gọi một truy vấn có dữ liệu kiểm chứng được để xác nhận cả đường tích hợp.
+1. Identify which package the interface is in and which scanner owns it.
+2. Check whether the scanner is active, what filters it uses, and which factory/template it targets.
+3. Check whether XML or annotations provide the statement with the exact ID.
+4. Check actual resources on the running build's classpath.
+5. Execute a query with verifiable data to confirm the full integration path.
 
-Với vấn đề tự cấu hình, báo cáo điều kiện của Spring Boot khi chạy chế độ debug có thể giúp thấy cấu hình nào được áp dụng hoặc nhường cho cấu hình khác. Không nên suy luận chỉ từ việc annotation có mặt trong source code.
+For auto-configuration issues, Spring Boot's condition evaluation report in debug mode helps show which configurations applied or backed off. Do not deduce behavior solely from an annotation appearing in source code.
 
-## 16. Quy ước áp dụng cho dự án
+## 16. Project Conventions to Adopt
 
-Chọn một cách đăng ký chính cho từng nhóm mapper và giữ package riêng cho chúng. Với quét mặc định, đánh dấu interface bằng `@Mapper` trong phạm vi phù hợp; với quét tường minh, khai báo package và bộ lọc có chủ đích, đồng thời liên kết factory/template khi ứng dụng có nhiều nhóm.
+Choose one primary registration approach per mapper group and keep dedicated packages for mappers. With default scanning, mark interfaces with `@Mapper` within the appropriate scope; with explicit scanning, declare intentional packages and filters, and link factories/templates when the application has multiple groups.
 
-Sau khi bean được đăng ký, vẫn phải kiểm tra statement, schema và giao dịch. Khi tách rõ các bước này, việc bổ sung mapper mới hoặc di chuyển package sẽ dễ dự đoán hơn và các lỗi MyBatis trong Spring Boot cũng dễ xác định đúng nguyên nhân.
+After beans are registered, still verify statements, schema, and transactions. Keeping these steps distinct makes adding new mappers or moving packages predictable and makes MyBatis errors in Spring Boot much easier to diagnose accurately.

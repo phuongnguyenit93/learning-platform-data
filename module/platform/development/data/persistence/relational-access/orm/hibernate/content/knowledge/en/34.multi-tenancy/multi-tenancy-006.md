@@ -1,10 +1,10 @@
-# Khóa chính, khóa nghiệp vụ và quan hệ giữa dữ liệu cùng tổ chức trong Hibernate ORM
+# Primary Keys, Business Keys, and Same-Organization Data Relationships in Hibernate ORM
 
-## 1. Khi ID đúng nhưng lại thuộc tổ chức khác
+## 1. When the ID Is Valid Yet Belongs to Another Organization
 
-Hãy hình dung một ứng dụng quản lý bán hàng SaaS phục vụ nhiều tổ chức (organizations). Mỗi tổ chức có khách hàng, đơn hàng, sản phẩm và nhân viên riêng. Người dùng có thể là thành viên của một hoặc nhiều tổ chức, nhưng tại một thời điểm họ chỉ được thao tác trên dữ liệu của những tổ chức đã được cấp quyền.
+Imagine a SaaS sales management application serving multiple organizations. Each organization has its own customers, orders, products, and staff. Users can be members of one or more organizations, yet at any given time they may operate only on data belonging to authorized organizations.
 
-Một ứng dụng đơn tổ chức có thể tạo đơn hàng như sau:
+A single-organization application might create an order like this:
 
 ~~~java
 Customer customer = customerRepository.findById(customerId)
@@ -14,62 +14,62 @@ PurchaseOrder order = new PurchaseOrder(customer);
 orderRepository.save(order);
 ~~~
 
-Trong môi trường nhiều tổ chức, đoạn code này có thể sai nghiêm trọng. Khóa customerId có thể trỏ đến một Customer của tổ chức B trong khi Order đang được tạo cho tổ chức A. Nếu database chỉ dùng foreign key:
+In a multi-organization environment, this code can be seriously wrong. `customerId` might point to a `Customer` in organization B while the `Order` is being created for organization A. If the database only uses the foreign key:
 
 ~~~sql
 FOREIGN KEY (customer_id) REFERENCES customers(id)
 ~~~
 
-thì foreign key chỉ xác minh rằng Customer ID có tồn tại, **không xác minh Customer và Order thuộc cùng organization**.
+the foreign key only verifies that the Customer ID exists—it **does not verify that Customer and Order belong to the same organization**.
 
-Ví dụ:
+Example:
 
-| Bản ghi | ID | organization_id | Ý nghĩa |
+| Record | ID | organization_id | Meaning |
 |---|---:|---:|---|
-| Customer A | 21 | 7 | Khách hàng của tổ chức 7 |
-| Customer B | 82 | 8 | Khách hàng của tổ chức 8 |
-| Order mới | 901 | 7 | Đơn hàng của tổ chức 7 |
+| Customer A | 21 | 7 | Customer of organization 7 |
+| Customer B | 82 | 8 | Customer of organization 8 |
+| New Order | 901 | 7 | Order of organization 7 |
 
-Nếu Order 901 tham chiếu customer_id = 82, foreign key chỉ theo customer_id vẫn hợp lệ, dù đây là **liên kết chéo tổ chức ngoài ý muốn**.
+If Order 901 references `customer_id = 82`, a foreign key on `customer_id` alone still succeeds, even though this is an **unintended cross-organization link**.
 
-Bài học đặt ra ba câu hỏi tách biệt:
+This lesson poses three separate questions:
 
-1. **Khóa chính (primary key)** xác định một row bằng những cột nào?
-2. **Khóa nghiệp vụ (business key)** xác định đối tượng theo quy tắc nghiệp vụ trong phạm vi nào?
-3. **Khóa ngoại (foreign key)** có bảo đảm hai row có quan hệ thuộc cùng tổ chức không?
+1. **Primary key**: which columns identify a row?
+2. **Business key**: within what scope does a business rule uniquely identify an object?
+3. **Foreign key**: does it enforce that two related rows belong to the same organization?
 
-Chọn khóa chính tốt chưa đủ. Một hệ thống nhiều tổ chức còn phải thiết kế khóa nghiệp vụ, khóa ngoại, truy vấn Hibernate và authorization để các tầng thống nhất về **phạm vi sở hữu dữ liệu**.
+Choosing a good primary key is not enough. A multi-organization system must also design business keys, foreign keys, Hibernate queries, and authorization so all layers agree on **data ownership boundaries**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt khóa thay thế (surrogate key), khóa tự nhiên/nghiệp vụ, khóa ghép và tenant/organization scope.
-2. Chọn giữa ID toàn cục và primary key ghép organization_id + local_id.
-3. Thiết kế UNIQUE theo tổ chức cho mã khách hàng, số đơn hàng và định danh nghiệp vụ.
-4. Dùng composite foreign key để ngăn liên kết cross-organization.
-5. Ánh xạ khóa, UNIQUE và quan hệ đó bằng Jakarta Persistence/Hibernate.
-6. Hiểu @EmbeddedId, @IdClass, @MapsId và các điểm dễ nhầm khi mapping cột được chia sẻ.
-7. Viết repository/service luôn mang organization context được xác minh.
-8. Không nhầm ID khó đoán, Hibernate Filter hay composite key với authorization.
-9. Xử lý soft delete, chuyển dữ liệu giữa tổ chức và tài nguyên dùng chung.
-10. Kiểm thử constraint, giao dịch, cache, migration và các tình huống tấn công truy cập chéo.
+1. Distinguish surrogate keys, natural/business keys, composite keys, and tenant/organization scope.
+2. Choose between global IDs and composite primary keys (`organization_id + local_id`).
+3. Design per-organization `UNIQUE` constraints for customer codes, order numbers, and business identifiers.
+4. Use composite foreign keys to prevent cross-organization links.
+5. Map those keys, `UNIQUE` constraints, and relationships in Jakarta Persistence/Hibernate.
+6. Understand `@EmbeddedId`, `@IdClass`, `@MapsId`, and common pitfalls when mapping shared columns.
+7. Write repositories/services that consistently carry a verified organization context.
+8. Avoid confusing hard-to-guess IDs, Hibernate Filters, or composite keys with authorization.
+9. Handle soft deletes, cross-organization transfers, and shared resources.
+10. Test constraints, transactions, caches, migrations, and cross-access attack scenarios.
 
-Ví dụ dùng Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA và PostgreSQL. Các đoạn code minh họa cần được đưa vào các file/class tương ứng và căn đúng phiên bản của dự án.
+Examples use Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA, and PostgreSQL. Illustrative snippets should be placed in appropriate files/classes and aligned with your project's exact versions.
 
-## 2. “Tổ chức” là một ranh giới dữ liệu, không chỉ là cột để lọc
+## 2. "Organization" Is a Data Boundary, Not Just a Filter Column
 
-Trong hệ thống nhiều tổ chức, các khái niệm thường gặp:
+In multi-organization systems, common concepts include:
 
-- **Organization**: một công ty/đơn vị khách hàng sử dụng phần mềm.
-- **User**: danh tính đăng nhập, có thể thuộc nhiều organizations.
-- **Membership**: việc một user được cấp vai trò trong một organization.
-- **Organization-owned record**: bản ghi như Customer, Order, Invoice, Product thuộc một organization cụ thể.
-- **Shared reference data**: dữ liệu chung như mã quốc gia, tiền tệ hoặc loại đơn vị đo, có thể không thuộc riêng organization nào.
+- **Organization**: a client company/unit using the software.
+- **User**: a login identity, potentially belonging to multiple organizations.
+- **Membership**: a user being granted a role within an organization.
+- **Organization-owned record**: records like `Customer`, `Order`, `Invoice`, and `Product` owned by a specific organization.
+- **Shared reference data**: shared lookup data such as country codes, currencies, or units of measure that belong to no single organization.
 
-Trong bài này, organization_id là ranh giới sở hữu dữ liệu. Nếu dự án dùng từ **tenant**, hãy xác nhận tenant và organization có cùng nghĩa không. Một tenant có thể chứa nhiều organizations, hoặc một organization có nhiều sub-accounts; không được tự động hoán đổi tenant_id và organization_id khi mô hình thực tế có nhiều tầng.
+In this lesson, `organization_id` is the data ownership boundary. If your project uses the term **tenant**, confirm whether tenant and organization mean the same thing. A tenant may contain multiple organizations, or an organization may have sub-accounts; never interchange `tenant_id` and `organization_id` automatically when the domain model has multiple tiers.
 
-### 2.1. Sơ đồ sở hữu
+### 2.1. Ownership Diagram
 
 ~~~mermaid
 flowchart TD
@@ -80,20 +80,20 @@ flowchart TD
     C --> R
     U[Global User] --> M[OrganizationMembership]
     O --> M
-    G[Shared Currency Catalog] -. lookup chung .-> R
+    G[Shared Currency Catalog] -. shared lookup .-> R
 ~~~
 
-Các mũi tên thể hiện sở hữu/tham chiếu ở mức khái niệm. Trong database, quan hệ Customer → Order và Order → OrderItem cần ràng buộc cả organization scope.
+Arrows show conceptual ownership/references. In the database, `Customer → Order` and `Order → OrderItem` relationships must also constrain the organization scope.
 
-### 2.2. Hai yêu cầu độc lập
+### 2.2. Two Independent Requirements
 
-**Dữ liệu đúng:** một Order của organization 7 không được tham chiếu Customer của organization 8.
+**Valid data:** an Order of organization 7 must not reference a Customer of organization 8.
 
-**Truy cập đúng:** một user không có quyền organization 8 không được đọc/sửa Orders của organization 8.
+**Valid access:** a user without permission in organization 8 must not read or modify Orders of organization 8.
 
-Composite FK có thể giải quyết phần lớn bài toán **dữ liệu đúng**, nhưng không tự kiểm tra người đang đăng nhập. Repository predicate, application authorization hoặc RLS giải quyết **truy cập đúng**. Cần cả hai.
+Composite FKs solve most of **valid data**, yet do not check the logged-in user. Repository predicates, application authorization, or RLS solve **valid access**. Both are required.
 
-### 2.3. Không đồng nhất organization ID với user ID
+### 2.3. Do Not Equate Organization ID with User ID
 
 ~~~text
 user_id = 19
@@ -101,13 +101,13 @@ membership = {(19, 7), (19, 8)}
 active_organization_id = 7
 ~~~
 
-Đăng nhập bằng user 19 không có nghĩa dữ liệu của user đó tự thuộc organization 19. Organization context phải được chọn từ những tổ chức mà user được cấp quyền, không được suy ra bằng một phép gán nhầm userId = organizationId.
+Logging in as user 19 does not mean that user's data belongs to organization 19. The organization context must be chosen from organizations the user is authorized for, never inferred by mistakenly assigning `userId = organizationId`.
 
-## 3. Khóa chính, khóa ứng viên và khóa nghiệp vụ
+## 3. Primary Keys, Candidate Keys, and Business Keys
 
-### 3.1. Khóa chính (primary key)
+### 3.1. Primary Key
 
-Khóa chính định danh một row trong bảng và có tính duy nhất, không NULL. Ví dụ:
+A primary key identifies a row in a table and is unique and non-NULL. Example:
 
 ~~~sql
 CREATE TABLE organizations (
@@ -117,50 +117,50 @@ CREATE TABLE organizations (
 );
 ~~~
 
-id là primary key; code có UNIQUE nên là một alternate/candidate key phù hợp nếu có thêm điều kiện NOT NULL.
+`id` is the primary key; `code` has `UNIQUE` and therefore serves as a valid alternate/candidate key when paired with `NOT NULL`.
 
-### 3.2. Surrogate key
+### 3.2. Surrogate Key
 
-Một ID không mang ý nghĩa nghiệp vụ:
+An ID carrying no business meaning:
 
 ~~~sql
 id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY
 ~~~
 
-hoặc:
+or:
 
 ~~~sql
 id UUID PRIMARY KEY
 ~~~
 
-Đây là **surrogate key**. Ưu điểm thường gặp: ổn định khi tên/mã nghiệp vụ đổi, reference bằng một cột, giảm phụ thuộc business rules. Tuy nhiên ID có tính duy nhất toàn bảng **không bảo đảm** row được phép truy cập hoặc quan hệ cùng tổ chức.
+This is a **surrogate key**. Common advantages: stable when business names/codes change, single-column references, reduced coupling to business rules. However, table-wide ID uniqueness **does not guarantee** the row is authorized for access or belongs to the same organization in relationships.
 
-### 3.3. Business/natural key
+### 3.3. Business/Natural Key
 
-Một tổ chức có thể dùng customer_code = C-001, order_number = SO-2026-00001. Các giá trị này có ý nghĩa nghiệp vụ, được tìm kiếm, hiển thị hoặc truyền qua API.
+An organization may use `customer_code = C-001`, `order_number = SO-2026-00001`. These values carry business meaning and are searched, displayed, or passed through APIs.
 
-Nhưng trong SaaS nhiều tổ chức:
+In a multi-organization SaaS:
 
 ~~~text
 Organization 7: Customer code C-001
 Organization 8: Customer code C-001
 ~~~
 
-Hai khách hàng là hai thực thể khác nhau. Vì vậy khóa nghiệp vụ thường là **cặp (organization_id, customer_code)**, không chỉ customer_code.
+These two customers are distinct entities. Hence the business key is typically the **pair `(organization_id, customer_code)`**, not `customer_code` alone.
 
-### 3.4. Candidate key, alternate key và index không đồng nghĩa
+### 3.4. Candidate Key, Alternate Key, and Index Are Not Synonymous
 
-- PRIMARY KEY: lựa chọn một khóa chính cho row.
-- UNIQUE + NOT NULL (hoặc cấu trúc tương đương): thực thi tính duy nhất của một candidate key.
-- Business key: khái niệm nghiệp vụ có thể được ràng buộc UNIQUE.
-- INDEX thông thường: giúp tra cứu, **không cấm trùng**.
-- FOREIGN KEY: đảm bảo các giá trị tham chiếu hợp lệ theo key/constraint ở bảng đích.
+- `PRIMARY KEY`: the chosen primary identifier for a row.
+- `UNIQUE + NOT NULL` (or equivalent structure): enforces uniqueness of a candidate key.
+- Business key: a domain concept that may be constrained by `UNIQUE`.
+- Regular `INDEX`: speeds up lookups; **does not forbid duplicates**.
+- `FOREIGN KEY`: ensures referenced values exist in the target table's key/constraint.
 
-Một khóa nghiệp vụ không nhất thiết phải trở thành primary key; có thể giữ ID thay thế làm PK và đặt UNIQUE cho khóa nghiệp vụ.
+A business key does not have to become the primary key; you can keep a surrogate ID as the PK and place `UNIQUE` on the business key.
 
-## 4. Thiết kế 1 — ID toàn cục cho từng bảng, UNIQUE theo tổ chức
+## 4. Design 1 — Global ID per Table, `UNIQUE` per Organization
 
-Đây là một lựa chọn phổ biến khi tất cả organizations dùng chung database và schema.
+This is a common choice when all organizations share one database and schema.
 
 ~~~sql
 CREATE TABLE customers (
@@ -177,36 +177,36 @@ CREATE TABLE customers (
 );
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- id định danh một Customer trên toàn bảng.
-- organization_id xác định bên sở hữu Customer.
-- (organization_id, customer_code) bảo đảm cùng một tổ chức không có hai mã khách hàng trùng nhau.
-- Tổ chức khác được phép dùng cùng customer_code.
-- UNIQUE(organization_id, id) phục vụ foreign key ghép từ bảng con trong PostgreSQL.
+- `id` identifies a Customer across the whole table.
+- `organization_id` identifies the Customer's owner.
+- `(organization_id, customer_code)` ensures one organization cannot have two duplicate customer codes.
+- Other organizations are permitted to use the same `customer_code`.
+- `UNIQUE(organization_id, id)` supports composite foreign keys from child tables in PostgreSQL.
 
-### 4.1. Tại sao có UNIQUE(organization_id, id) dù id đã PRIMARY KEY?
+### 4.1. Why Have `UNIQUE(organization_id, id)` When `id` Is Already `PRIMARY KEY`?
 
-Về mặt logic, id đã duy nhất nên cặp (organization_id, id) cũng duy nhất. Nhưng nếu một bảng khác muốn khai báo:
+Logically, since `id` is unique, the pair `(organization_id, id)` is also unique. However, if another table wants to declare:
 
 ~~~sql
 FOREIGN KEY (organization_id, customer_id)
     REFERENCES customers(organization_id, id)
 ~~~
 
-PostgreSQL yêu cầu bộ cột được tham chiếu có UNIQUE/PRIMARY KEY hoặc unique index phù hợp theo luật FK của PostgreSQL. PRIMARY KEY chỉ trên id **không tự cung cấp một khóa được khai báo trên cặp (organization_id,id)** cho composite FK đó.
+PostgreSQL requires the referenced column set to have a matching `UNIQUE`/`PRIMARY KEY` constraint or unique index per PostgreSQL FK rules. A `PRIMARY KEY` on `id` alone **does not automatically provide a declared key on the `(organization_id, id)` pair** for that composite FK.
 
-Vì vậy UNIQUE ghép trông dư về logic nhưng có vai trò làm **referenced key** cho ràng buộc same-organization. Nó có chi phí index/ghi/storage; thiết kế phải cân đối với yêu cầu toàn vẹn.
+Thus, the composite `UNIQUE` looks logically redundant yet serves as the **referenced key** for the same-organization constraint. It carries index/write/storage overhead; weigh it against integrity requirements.
 
-### 4.2. Global ID không phải mã khách hàng
+### 4.2. Global ID Is Not the Customer Code
 
-Một Customer đổi customer_code từ C-001 thành C-778 nhưng id vẫn là 21. Những Order tham chiếu customer_id 21 không phải cập nhật FK chỉ vì mã khách hàng đổi.
+A Customer can change `customer_code` from `C-001` to `C-778` while `id` stays `21`. Orders referencing `customer_id = 21` do not have to update FKs just because the customer code changed.
 
-Ngược lại, nếu customer_code là PK, đổi mã có thể dẫn đến ON UPDATE handling hoặc phải cập nhật nhiều FKs. Chỉ chọn business key làm PK khi nó thật sự ổn định và có lý do thiết kế.
+Conversely, if `customer_code` were the PK, changing the code would require `ON UPDATE` handling or updating many FKs. Pick a business key as PK only when it is genuinely immutable and justified by design.
 
-## 5. Thiết kế 2 — Composite primary key gồm organization_id và local_id
+## 5. Design 2 — Composite Primary Key `(organization_id, local_id)`
 
-Một lựa chọn khác là định danh mỗi row bằng cặp:
+Another option identifies each row by the pair:
 
 ~~~sql
 CREATE TABLE purchase_orders_composite (
@@ -220,42 +220,42 @@ CREATE TABLE purchase_orders_composite (
 );
 ~~~
 
-Ở đây local_id chỉ được yêu cầu duy nhất **trong organization**. Thực tế UUID có thể được sinh toàn cục để giảm khả năng trùng, nhưng PK vẫn là (organization_id, local_id) theo hợp đồng dữ liệu.
+Here `local_id` need only be unique **within the organization**. In practice, a UUID can be generated globally to avoid collisions, while the PK remains `(organization_id, local_id)` by data contract.
 
-### 5.1. Lợi ích
+### 5.1. Benefits
 
-- Định danh persistent object thể hiện rõ phạm vi organization.
-- FK từ child tự nhiên bao gồm organization_id.
-- Hai tổ chức có thể dùng cùng local ID mà vẫn không đụng PK.
-- Có thể phù hợp với dữ liệu phân vùng/shard theo organization.
+- Persistent object identity explicitly captures organization scope.
+- Child FKs naturally include `organization_id`.
+- Two organizations can share the same local ID without colliding on PK.
+- Can align well with partitioning/sharding by organization.
 
-### 5.2. Chi phí
+### 5.2. Costs
 
-- Mọi FK phải mang organization_id và local_id.
-- JPA ID mapping, repository ID type và serialization phức tạp hơn.
-- PK lớn hơn làm index/FK lớn hơn, ảnh hưởng storage và join.
-- ID generator theo từng organization cần được thiết kế, không tự xuất hiện khi dùng @EmbeddedId.
-- Thao tác đổi organization_id đồng nghĩa đổi một phần PK, thường không nên được phép.
+- Every FK must carry both `organization_id` and `local_id`.
+- JPA ID mapping, repository ID types, and serialization become more complex.
+- Wider PKs make indexes and FKs wider, impacting storage and joins.
+- Per-organization ID generators must be designed explicitly; they do not appear automatically with `@EmbeddedId`.
+- Changing `organization_id` means mutating part of the PK, which should normally be disallowed.
 
-### 5.3. So sánh hai kiểu PK
+### 5.3. Comparing the Two PK Styles
 
-| Tiêu chí | PK toàn cục: id | PK ghép: (organization_id, local_id) |
+| Criterion | Global PK: `id` | Composite PK: `(organization_id, local_id)` |
 |---|---|---|
-| Repository ID | Long/UUID đơn giản | @EmbeddedId hoặc @IdClass |
-| FK same-org | Cần composite FK + UNIQUE(organization_id,id), hoặc ràng buộc tương đương | FK ghép theo PK tự nhiên |
-| Độ rộng khóa | Thường nhỏ hơn | Rộng hơn |
-| ID local trùng giữa organizations | Không nếu ID là global PK | Có thể |
-| Di chuyển row sang org khác | Vẫn rất khó vì quan hệ/bảo mật | Thường là đổi PK, cần tránh |
-| Tích hợp API/public ID | Cần luôn mang organization scope khi tra cứu | Thường phải truyền cặp scope + local ID |
-| Hibernate mapping | Đơn giản hơn ở entity root | Phức tạp hơn nhưng thể hiện scope rõ |
+| Repository ID | Simple `Long`/`UUID` | `@EmbeddedId` or `@IdClass` |
+| Same-org FK | Needs composite FK + `UNIQUE(organization_id, id)` or equivalent | Natural composite FK matching PK |
+| Key width | Usually narrower | Wider |
+| Duplicate local IDs across orgs | No, if ID is global PK | Possible |
+| Moving row to another org | Still very hard due to relations/security | Mutates PK; should be avoided |
+| API/public ID integration | Must always carry org scope on lookup | Usually must pass scope + local ID pair |
+| Hibernate mapping | Simpler on root entities | More complex, but makes scope explicit |
 
-Không có một lựa chọn bắt buộc cho mọi SaaS. Quan trọng nhất là **mọi quan hệ và query đều bảo toàn organization boundary**, chứ không chỉ đẹp ở bảng root.
+Neither choice is mandatory for all SaaS apps. What matters most is that **every relationship and query preserves the organization boundary**, not just looking neat on root tables.
 
-## 6. Thiết kế database hoàn chỉnh với PK toàn cục và FK cùng tổ chức
+## 6. Complete Database Design with Global PK and Same-Organization FKs
 
-Ta chọn thiết kế 1 để minh họa sự kết hợp giữa PK, business key và FK.
+We use Design 1 to illustrate combining PKs, business keys, and FKs.
 
-### 6.1. Organizations
+### 6.1. `organizations`
 
 ~~~sql
 CREATE TABLE organizations (
@@ -266,9 +266,9 @@ CREATE TABLE organizations (
 );
 ~~~
 
-organization_code là mã cấp toàn hệ thống nếu business yêu cầu global uniqueness; nó không phải customer_code/order_number được phép trùng theo tổ chức.
+`organization_code` is system-wide if business requires global uniqueness; it is not like `customer_code`/`order_number` that may repeat per organization.
 
-### 6.2. Customers
+### 6.2. `customers`
 
 ~~~sql
 CREATE TABLE customers (
@@ -285,7 +285,7 @@ CREATE TABLE customers (
 );
 ~~~
 
-### 6.3. Purchase orders
+### 6.3. `purchase_orders`
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -312,16 +312,16 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Composite FK là trọng tâm:
+The composite FK is the centerpiece:
 
 ~~~sql
 FOREIGN KEY (organization_id, customer_id)
 REFERENCES customers(organization_id, id)
 ~~~
 
-Đơn hàng organization 7 chỉ được tham chiếu khách hàng có cặp (7, customer_id). Nếu customer_id tồn tại nhưng ở organization 8, **DB từ chối INSERT/UPDATE**.
+An Order in organization 7 can only reference a customer matching `(7, customer_id)`. If `customer_id` exists in organization 8, **the DB rejects the `INSERT`/`UPDATE`**.
 
-### 6.4. Order items
+### 6.4. `order_items`
 
 ~~~sql
 CREATE TABLE order_items (
@@ -343,9 +343,9 @@ CREATE TABLE order_items (
 );
 ~~~
 
-Nhờ FK ghép, một Item thuộc organization 7 không thể trỏ đến Order của organization 8. Đây là **ràng buộc ở tầng database**, áp dụng cả khi thao tác bằng JDBC, native SQL hoặc dữ liệu nhập từ hệ thống khác.
+Thanks to the composite FK, an Item in organization 7 cannot point to an Order in organization 8. This is a **database-level constraint**, enforced even for JDBC, native SQL, or external data imports.
 
-### 6.5. Cây khóa
+### 6.5. Key Tree
 
 ~~~mermaid
 flowchart TD
@@ -357,29 +357,29 @@ flowchart TD
     R -. UNIQUE org_id + order_number .-> K2[Order business key]
 ~~~
 
-Những FKs ghép cũng làm các thay đổi organization_id của parent rất khó hoặc bị chặn khi có children. Đây thường là điều mong muốn: ownership của một row không nên bị chuyển bằng một UPDATE tùy tiện.
+Composite FKs also make changing a parent's `organization_id` very hard or blocked when children exist. That is usually desirable: a row's ownership should not be transferred via an arbitrary `UPDATE`.
 
-## 7. Điều gì xảy ra khi FK chỉ theo id?
+## 7. What Happens When the FK Is Only on `id`?
 
-Để thấy khác biệt, thử một ví dụ database test.
+To see the difference, try a test database example.
 
-Giả sử:
+Suppose:
 
 ~~~sql
 INSERT INTO organizations(id, organization_code, display_name, status)
-VALUES (7, 'ORG-A', 'Tổ chức A', 'ACTIVE'),
-       (8, 'ORG-B', 'Tổ chức B', 'ACTIVE');
+VALUES (7, 'ORG-A', 'Organization A', 'ACTIVE'),
+       (8, 'ORG-B', 'Organization B', 'ACTIVE');
 
 INSERT INTO customers(
     id, organization_id, customer_code, display_name
 ) VALUES
-    (21, 7, 'C-001', 'Khách A'),
-    (82, 8, 'C-001', 'Khách B');
+    (21, 7, 'C-001', 'Customer A'),
+    (82, 8, 'C-001', 'Customer B');
 ~~~
 
-Hai row có cùng customer_code nhưng thuộc hai organizations nên hợp lệ vì UNIQUE ghép.
+Both rows share `customer_code` yet belong to different organizations, which is valid under the composite `UNIQUE`.
 
-Bây giờ thử:
+Now try:
 
 ~~~sql
 INSERT INTO purchase_orders (
@@ -391,28 +391,28 @@ INSERT INTO purchase_orders (
 );
 ~~~
 
-Với composite FK đúng, database từ chối: (organization_id=7, customer_id=82) không tồn tại trong cặp khóa của customers. Nếu chỉ có FK(customer_id) REFERENCES customers(id), thao tác này có thể thành công — và dữ liệu đã bị liên kết chéo.
+With a proper composite FK, the database rejects it: `(organization_id=7, customer_id=82)` does not exist in `customers`'s key pair. With only `FK(customer_id) REFERENCES customers(id)`, this operation succeeds—leaving cross-linked data.
 
-### 7.1. Mã lỗi không phải lỗi ứng dụng ngẫu nhiên
+### 7.1. Error Codes Are Not Random App Bugs
 
-Trên PostgreSQL, vi phạm FK thường có SQLSTATE 23503. Spring/Hibernate có thể chuyển exception thành nhóm data-integrity exception. Khi gặp lỗi đó, cần:
+On PostgreSQL, FK violations typically return SQLSTATE `23503`. Spring/Hibernate translates this into a data-integrity exception. When encountering it:
 
-- Rollback transaction bị lỗi.
-- Ghi log kỹ thuật không chứa dữ liệu nhạy cảm không cần thiết.
-- Trả lỗi nghiệp vụ thích hợp, thường không tiết lộ customer ID thuộc organization nào.
-- Kiểm tra application đã truyền organization context đáng tin cậy chưa.
+- Roll back the failed transaction.
+- Log technical details without unnecessary sensitive data.
+- Return an appropriate business error, normally without disclosing which organization owns that customer ID.
+- Check whether the application passed a trustworthy organization context.
 
-Không giải quyết bằng cách bỏ FK chỉ để request thành công.
+Never "fix" it by dropping the FK just to make the request succeed.
 
-### 7.2. FK ghép không kiểm tra deleted_at
+### 7.2. Composite FKs Do Not Check `deleted_at`
 
-Một Order có thể tham chiếu Customer đã xóa mềm nếu Customer row vẫn tồn tại và khóa ghép còn hợp lệ. FK kiểm tra **tồn tại và scope**, không tự kiểm tra customer.deleted_at IS NULL.
+An Order can still reference a soft-deleted Customer if the Customer row exists and the composite key remains valid. FKs check **existence and scope**, not `customer.deleted_at IS NULL`.
 
-Nếu nghiệp vụ cấm tạo Order mới cho Customer deleted, service cần kiểm tra trạng thái active dưới transaction thích hợp và cân nhắc concurrency; DB có thể dùng mô hình trạng thái/constraint bổ sung nếu cần bảo đảm mạnh hơn.
+If business rules forbid creating new Orders for deleted Customers, the service must check active status inside an appropriate transaction while considering concurrency; the DB can also enforce additional status/constraint designs if stronger guarantees are needed.
 
-## 8. Vì sao chỉ thêm organization_id vào mỗi bảng vẫn chưa đủ?
+## 8. Why Simply Adding `organization_id` to Every Table Is Not Enough
 
-Một schema:
+A schema:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -422,31 +422,31 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-có organization_id nhưng **không bắt buộc** organization_id của Customer bằng organization_id của Order.
+has `organization_id` yet **does not require** the Customer's `organization_id` to equal the Order's `organization_id`.
 
-Nếu chỉ dựa vào application code kiểm tra:
+If you rely only on application checks:
 
 ~~~java
 if (!order.organizationId().equals(customer.organizationId())) {
-    throw new IllegalArgumentException("Khác tổ chức");
+    throw new IllegalArgumentException("Different organization");
 }
 ~~~
 
-thì vẫn có các đường ghi khác: native SQL, batch import, ETL, admin script hoặc bug từ một service khác. Composite FK là tuyến phòng vệ ở DB mà các writer đó khó bypass một cách vô ý.
+other write paths still exist: native SQL, batch imports, ETL, admin scripts, or bugs in another service. Composite FKs are a DB-level defense that those writers cannot easily bypass by accident.
 
-### 8.1. Defense in depth
+### 8.1. Defense in Depth
 
-Ba lớp nên cùng tồn tại:
+Three layers should coexist:
 
-1. **Service/domain**: kiểm tra organization ownership và quyền nghiệp vụ, trả thông báo hợp lý.
-2. **Repository/query**: tìm entity trong organization scope, không dùng ID trần từ client.
-3. **Database constraints**: chặn FK chéo và duplicate business keys ngay cả khi code có bug.
+1. **Service/domain**: checks organization ownership and business permissions, returning clear errors.
+2. **Repository/query**: looks up entities within organization scope, never using raw client IDs alone.
+3. **Database constraints**: blocks cross-FKs and duplicate business keys even when application code has bugs.
 
-Mỗi lớp có nhiệm vụ khác nhau; chỉ thêm organization_id nhưng thiếu foreign key ghép là chưa giải quyết trọn bài toán quan hệ cùng tổ chức.
+Each layer has a distinct role; adding `organization_id` without composite foreign keys leaves same-organization relationships unprotected.
 
-## 9. Bảo đảm parent và child cùng organization theo nhiều cấp
+## 9. Ensuring Parent and Child Share the Same Organization Across Multiple Levels
 
-Ví dụ:
+Example:
 
 ~~~text
 Organization
@@ -456,9 +456,9 @@ Organization
               -> ShipmentItem
 ~~~
 
-Nếu mọi quan hệ parent-child đều có FK ghép theo organization_id, một row ở tầng sâu không thể trỏ trực tiếp đến parent của organization khác qua key hợp lệ.
+When every parent–child relationship uses a composite FK on `organization_id`, a deeply nested row cannot directly point to a parent in another organization via a valid key.
 
-Nhưng đừng nhầm **quan hệ dọc** với **quan hệ ngang**. Ví dụ Shipment có cả order_id và warehouse_id, cả hai phải thuộc organization:
+Still, do not confuse **vertical relationships** with **horizontal relationships**. For example, `Shipment` has both `order_id` and `warehouse_id`, both of which must belong to the organization:
 
 ~~~sql
 CREATE TABLE shipments (
@@ -474,41 +474,41 @@ CREATE TABLE shipments (
 );
 ~~~
 
-Nếu chỉ bảo vệ order_id mà không bảo vệ warehouse_id, một Shipment của organization 7 vẫn có thể liên kết warehouse thuộc organization 8.
+Protecting only `order_id` while leaving `warehouse_id` unprotected would still allow a Shipment in organization 7 to link a warehouse in organization 8.
 
-### 9.1. Quy tắc kiểm kê quan hệ
+### 9.1. Relationship Audit Rule
 
-Với mỗi foreign key:
+For every foreign key:
 
-- Bảng child thuộc tổ chức nào?
-- Bảng parent thuộc một tổ chức hay là dữ liệu global?
-- Quan hệ này **bắt buộc cùng tổ chức** hay là một chia sẻ có chủ đích?
-- Nếu cùng tổ chức, FK/constraint nào tại DB đang enforce?
-- Nếu khác tổ chức có chủ đích, quyền chia sẻ được ghi nhận ở đâu?
+- Which organization owns the child table?
+- Does the parent table belong to an organization or hold global data?
+- Must this relationship be **same-organization**, or is it intentionally shared?
+- If same-organization, which DB FK/constraint enforces it?
+- If intentionally cross-organization, where is the sharing permission recorded?
 
-Không sao chép một kiểu FK chung cho cả global reference data và organization-owned records.
+Do not copy one generic FK pattern blindly across both global reference data and organization-owned records.
 
-## 10. Khóa nghiệp vụ luôn phải hỏi “duy nhất trong phạm vi nào?”
+## 10. Business Keys Always Ask: "Unique Within What Scope?"
 
-Những business keys thường gặp:
+Common business keys:
 
-| Đối tượng | Khóa nghiệp vụ ví dụ | Phạm vi UNIQUE thường gặp |
+| Object | Sample business key | Typical `UNIQUE` scope |
 |---|---|---|
-| Organization | organization_code | Toàn hệ thống |
-| Customer | customer_code | Trong một organization |
-| Product | sku | Trong một organization hoặc catalog được sở hữu |
-| PurchaseOrder | order_number | Trong một organization |
-| Invoice | invoice_number | Theo organization và kỳ/quy tắc pháp lý |
-| Warehouse | warehouse_code | Trong một organization |
-| OrderItem | line_number | Trong một Order thuộc organization |
-| Membership | (organization_id, user_id) | Một membership cho cặp org/user |
-| Currency | ISO code | Toàn hệ thống nếu là bảng global |
+| Organization | `organization_code` | System-wide |
+| Customer | `customer_code` | Within one organization |
+| Product | `sku` | Within one organization or owned catalog |
+| PurchaseOrder | `order_number` | Within one organization |
+| Invoice | `invoice_number` | By organization and period/legal rules |
+| Warehouse | `warehouse_code` | Within one organization |
+| OrderItem | `line_number` | Within an Order owned by an organization |
+| Membership | `(organization_id, user_id)` | One membership per org/user pair |
+| Currency | ISO code | System-wide if global table |
 
-Đừng dùng UNIQUE(customer_code) trên bảng customers chung nếu organization khác được quyền đặt cùng mã.
+Never place `UNIQUE(customer_code)` on a shared `customers` table if different organizations may use the same code.
 
-### 10.1. Unique constraint chống race
+### 10.1. Unique Constraints Prevent Races
 
-Một service kiểm tra:
+A service check:
 
 ~~~java
 if (!customerRepository.existsByOrganizationIdAndCustomerCode(
@@ -517,21 +517,21 @@ if (!customerRepository.existsByOrganizationIdAndCustomerCode(
 }
 ~~~
 
-không bảo đảm uniqueness khi hai transactions chạy đồng thời. Cả hai có thể thấy chưa tồn tại, rồi cùng INSERT.
+does not guarantee uniqueness when two transactions run concurrently. Both can observe non-existence and both `INSERT`.
 
-Database phải có:
+The database must have:
 
 ~~~sql
 UNIQUE (organization_id, customer_code)
 ~~~
 
-để một thao tác bị từ chối khi conflict. Service có thể kiểm tra sớm cho UX, nhưng UNIQUE là tuyến bảo vệ cuối.
+so one operation is rejected on conflict. Services can check early for UX, while `UNIQUE` is the final line of defense.
 
-### 10.2. Normalization của business key
+### 10.2. Normalizing Business Keys
 
-Nếu business coi “c-001”, “C-001” và “ C-001 ” là cùng mã, việc chỉ dùng VARCHAR UNIQUE mặc định có thể chưa đáp ứng tùy collation/database.
+If business treats `"c-001"`, `"C-001"`, and `" C-001 "` as the same code, a default `VARCHAR` `UNIQUE` constraint may not suffice depending on collation/database.
 
-Một hướng PostgreSQL:
+A PostgreSQL approach:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_customer_normalized_code
@@ -541,60 +541,60 @@ ON customers (
 );
 ~~~
 
-Hoặc chuẩn hóa code trước khi INSERT/UPDATE, có CHECK constraint/quy tắc nhất quán. Không viết hai unique constraints không cần thiết trong production; chọn chính sách rõ, dọn dữ liệu cũ rồi migration cho phù hợp.
+Or normalize codes prior to `INSERT`/`UPDATE` with consistent `CHECK` constraints/rules. Do not create two redundant unique constraints in production; pick one clear policy, clean legacy data, and migrate cleanly.
 
-### 10.3. Business key thay đổi theo vòng đời
+### 10.3. Business Keys Evolving Over the Lifecycle
 
-Một Customer có thể đổi customer_code sau khi sáp nhập hệ thống, còn primary key id giữ nguyên. Các FKs tốt nhất tham chiếu ID ổn định thay vì business code mutable, trừ khi yêu cầu nghiệp vụ khác và có kế hoạch ON UPDATE/transaction rõ ràng.
+A Customer might change `customer_code` after a system merger while primary key `id` stays unchanged. FKs are best anchored to stable IDs rather than mutable business codes, unless domain rules dictate otherwise with an explicit `ON UPDATE`/transaction plan.
 
-## 11. Business key có namespace hoặc thời gian hiệu lực
+## 11. Business Keys with Namespaces or Effective Periods
 
-Không phải business key nào cũng chỉ là (organization_id, code).
+Not every business key is simply `(organization_id, code)`.
 
-Ví dụ số hóa đơn có quy tắc theo năm:
+For example, annual invoice numbering:
 
 ~~~sql
 UNIQUE (organization_id, fiscal_year, invoice_number)
 ~~~
 
-Hoặc một tổ chức có nhiều cửa hàng, SKU chỉ duy nhất theo cửa hàng:
+Or a multi-store organization where SKUs are unique only per store:
 
 ~~~sql
 UNIQUE (organization_id, store_id, sku)
 ~~~
 
-Trong trường hợp store_id là một row thuộc organization, cần FK ghép:
+Where `store_id` is an organization-owned row, add a composite FK:
 
 ~~~sql
 FOREIGN KEY (organization_id, store_id)
 REFERENCES stores(organization_id, id)
 ~~~
 
-Không chỉ thêm store_id vào UNIQUE rồi bỏ qua việc store có cùng organization hay không.
+Never merely add `store_id` to `UNIQUE` while overlooking whether the store belongs to the same organization.
 
-### 11.1. Tìm hiểu business rule trước khi chọn index
+### 11.1. Discover Business Rules Before Choosing Indexes
 
-Một câu hỏi thường quan trọng hơn annotation:
+A question often more important than annotations:
 
-> “Có được phép hai tổ chức cùng có số đơn SO-001 không? Có được phép hai cửa hàng của cùng tổ chức dùng chung SKU không? Khi xóa mềm, mã có được tái sử dụng không?”
+> "May two organizations share order number `SO-001`? May two stores in the same organization share a SKU? After a soft delete, may the code be reused?"
 
-Câu trả lời xác định UNIQUE scope. Java @Column(unique=true) trên customer_code thường sai nếu tính duy nhất chỉ theo organization.
+The answers dictate the `UNIQUE` scope. Java `@Column(unique=true)` on `customer_code` is usually wrong when uniqueness is per-organization.
 
-### 11.2. Khóa nghiệp vụ trong API
+### 11.2. Business Keys in APIs
 
-Endpoint có thể là:
+An endpoint might be:
 
 ~~~text
 GET /organizations/7/orders/SO-001
 ~~~
 
-Ở đây SO-001 là business key **trong organization 7**. Không query chỉ:
+Here `SO-001` is the business key **within organization 7**. Do not query only:
 
 ~~~sql
 SELECT * FROM purchase_orders WHERE order_number = 'SO-001';
 ~~~
 
-mà phải dùng:
+Use:
 
 ~~~sql
 SELECT *
@@ -603,41 +603,41 @@ WHERE organization_id = 7
   AND order_number = 'SO-001';
 ~~~
 
-Server vẫn phải xác minh người dùng được phép truy cập organization 7; organization ID trong URL không tự cấp quyền.
+The server must still verify the user is allowed to access organization 7; the organization ID in the URL does not grant permission by itself.
 
-## 12. Primary key và public identifier không nhất thiết giống nhau
+## 12. Primary Key and Public Identifier Need Not Be the Same
 
-Có thể giữ primary key BIGINT internal và thêm public_id UUID:
+You can keep an internal `BIGINT` primary key and add a `public_id` `UUID`:
 
 ~~~sql
 ALTER TABLE purchase_orders
 ADD COLUMN public_id UUID;
 ~~~
 
-Sau khi backfill, đặt NOT NULL/UNIQUE theo quy trình migration. Khi đó:
+After backfilling, apply `NOT NULL`/`UNIQUE` via migration. Then:
 
-- id: ID tối ưu cho FK/nội bộ.
-- public_id: ID xuất hiện trong public API, khó đoán hơn auto-increment.
-- organization_id: scope được authorization kiểm tra.
-- order_number: business key hiển thị, có thể theo quy tắc số đơn.
+- `id`: ID optimized for FKs/internal joins.
+- `public_id`: ID exposed in public APIs, less guessable than auto-increment.
+- `organization_id`: scope checked by authorization.
+- `order_number`: display business key following numbering rules.
 
-### 12.1. UUID khó đoán không phải authorization
+### 12.1. Hard-to-Guess UUIDs Are Not Authorization
 
 ~~~text
 GET /orders/550e8400-e29b-41d4-a716-446655440000
 ~~~
 
-Nếu user tổ chức A có public UUID của Order thuộc tổ chức B, endpoint vẫn phải từ chối. ID khó đoán chỉ giảm khả năng enumeration trong một số ngữ cảnh, không thay thế kiểm soát truy cập.
+If a user in organization A obtains the public UUID of an Order belonging to organization B, the endpoint must still deny access. Unpredictable IDs only reduce enumeration in certain contexts; they do not replace access control.
 
-### 12.2. UNIQUE(public_id) hay UNIQUE(org_id,public_id)?
+### 12.2. `UNIQUE(public_id)` or `UNIQUE(org_id, public_id)`?
 
-Nếu public_id được thiết kế **duy nhất toàn hệ thống**, UNIQUE(public_id) là hợp lý. Nếu public_id chỉ duy nhất trong organization, cần UNIQUE(organization_id,public_id) và API phải mang organization scope.
+If `public_id` is designed to be **system-wide unique**, `UNIQUE(public_id)` makes sense. If `public_id` is unique only within an organization, use `UNIQUE(organization_id, public_id)` and include organization scope in the API.
 
-Không tự suy luận một UUID có 128 bit chắc chắn “không bao giờ trùng”; ràng buộc UNIQUE vẫn hữu ích cho tính toàn vẹn.
+Do not assume a 128-bit UUID can "never collide"; an explicit `UNIQUE` constraint remains valuable for integrity.
 
-## 13. Entity mapping với global surrogate primary key
+## 13. Entity Mapping with Global Surrogate Primary Keys
 
-JPA Customer:
+JPA `Customer`:
 
 ~~~java
 import jakarta.persistence.*;
@@ -696,35 +696,35 @@ public class Customer {
 }
 ~~~
 
-Ở đây tổ chức được gán khi entity được tạo, không có public setter đổi organizationId. updatable=false là chỉ dẫn cho SQL UPDATE của Hibernate, **không phải** ràng buộc bất biến tuyệt đối cho mọi native SQL/DB writer; bảo vệ bằng domain/service, FK và database policy.
+Here the organization is set at entity creation, with no public setter to mutate `organizationId`. `updatable=false` is an instruction for Hibernate SQL `UPDATE`s, **not** an absolute immutability guarantee for native SQL/DB writers; reinforce it via domain/service rules, FKs, and database policies.
 
-### 13.1. Không dựa vào @UniqueConstraint để tự tạo DDL ở production
+### 13.1. Do Not Rely on `@UniqueConstraint` to Generate Production DDL
 
-Khi migration tool sở hữu schema và Hibernate chạy validate, annotation @UniqueConstraint **không tự thêm constraint** vào database. Cần migration SQL tương ứng. Entity metadata và DDL phải nhất quán, nhưng có thể cần DB-specific index không biểu diễn hết bằng annotation.
+When a migration tool owns the schema and Hibernate runs `validate`, `@UniqueConstraint` **does not add constraints** to the database. Matching migration SQL is required. Entity metadata and DDL should align, though DB-specific indexes may not be fully expressible through annotations.
 
-### 13.2. Equality của entity global ID
+### 13.2. Equality of Global-ID Entities
 
-Không sử dụng cả object graph, collections hoặc mutable business fields trong equals/hashCode do Lombok @Data tạo tự động. ID được generate sau persist cũng có thể làm hashCode thay đổi nếu dùng naïve. Chọn chiến lược equals/hashCode nhất quán với Hibernate proxy và lifecycle của entity, hoặc không cần override nếu use case không đòi entity equality dựa trên ID.
+Avoid putting full object graphs, collections, or mutable business fields into `equals`/`hashCode` auto-generated by Lombok `@Data`. An ID generated after `persist` can also alter `hashCode` if implemented naively. Pick an `equals`/`hashCode` strategy consistent with Hibernate proxies and entity lifecycles, or omit overriding when ID-based entity equality is not needed.
 
-Việc hai Customer của hai organizations cùng customer_code không làm chúng bằng nhau theo entity identity.
+Two Customers in two different organizations sharing a `customer_code` does not make them equal by entity identity.
 
-## 14. Mapping Order–Customer bằng composite FK trong Hibernate
+## 14. Mapping `Order`–`Customer` Using a Composite FK in Hibernate
 
-Ta muốn hai cột:
+We want two columns:
 
 ~~~text
 purchase_orders.organization_id
 purchase_orders.customer_id
 ~~~
 
-cùng tham gia FK tới:
+to participate together in the FK pointing to:
 
 ~~~text
 customers.organization_id
 customers.id
 ~~~
 
-Một cách mapping rõ ràng với global surrogate IDs là để **scalar fields sở hữu việc ghi FK** và association chỉ dùng để đọc/điều hướng:
+A clean mapping style with global surrogate IDs lets **scalar fields own FK writes** while using the association solely for reading/navigation:
 
 ~~~java
 import jakarta.persistence.*;
@@ -793,11 +793,11 @@ public class PurchaseOrder {
         if (!Objects.equals(
                 organizationId, customer.getOrganizationId())) {
             throw new IllegalArgumentException(
-                "Khách hàng không thuộc cùng tổ chức");
+                "Customer does not belong to the same organization");
         }
         if (customer.getId() == null) {
             throw new IllegalArgumentException(
-                "Customer cần có ID trước khi tạo Order");
+                "Customer must have an ID before creating Order");
         }
 
         this.organizationId = organizationId;
@@ -816,47 +816,47 @@ public class PurchaseOrder {
 }
 ~~~
 
-Đây là **một hướng mapping Hibernate** cho association tới tổ hợp cột được UNIQUE ở parent. Phải kiểm chứng trên Hibernate version/dialect mục tiêu, vì referenced non-primary unique keys và composite association có các chi tiết metadata quan trọng. Nhớ rằng SQL migration phải thực sự tạo UNIQUE(organization_id,id).
+This is **one Hibernate mapping approach** for associating to a `UNIQUE` column combination on the parent. Verify it on your target Hibernate version and dialect, as referencing non-primary unique keys and composite associations involve important metadata nuances. Remember SQL migrations must actually create `UNIQUE(organization_id, id)`.
 
-### 14.1. Vì sao insertable=false, updatable=false?
+### 14.1. Why `insertable=false, updatable=false`?
 
-Hai cột FK đã được scalar fields organizationId và customerId ánh xạ. Nếu association cũng cố ghi cùng column, Hibernate có thể báo duplicate column mapping hoặc khó quyết định nguồn giá trị.
+Both FK columns are already mapped by scalar fields `organizationId` and `customerId`. If the association also tried to write the same columns, Hibernate could report duplicate column mapping errors or face ambiguity over the value source.
 
-Ở đây:
+Here:
 
-- organizationId, customerId là nguồn ghi.
-- customer là quan hệ đọc bằng đúng cặp cột.
-- Constructor/domain method gán scalar và association nhất quán.
-- Composite FK ở DB là tuyến bảo vệ cuối.
+- `organizationId` and `customerId` are the write owners.
+- `customer` is a read relationship over that exact column pair.
+- Constructors/domain methods keep scalars and the association consistent.
+- The composite FK in the DB is the final safeguard.
 
-Không hiểu lầm insertable=false/updatable=false là association “không có quan hệ”; Hibernate vẫn có thể load Customer theo join metadata.
+Do not misread `insertable=false`/`updatable=false` as "no relationship exists"; Hibernate can still load `Customer` using the join metadata.
 
-### 14.2. Nguồn ghi duy nhất cho mỗi cột
+### 14.2. Single Write Source per Column
 
-Một cách mapping khác có thể để association sở hữu việc ghi một hoặc nhiều cột FK và scalar organizationId ở read-only mode. Không trộn hai phong cách trong cùng entity mà không xác định nguồn ghi, lifecycle và khả năng sửa customer.
+An alternative mapping lets the association own writing one or more FK columns while keeping scalar `organizationId` read-only. Never mix both styles in the same entity without clearly defining write ownership, lifecycle, and customer reassignment rules.
 
-### 14.3. Thay Customer trong cùng organization
+### 14.3. Changing `Customer` Within the Same Organization
 
-Một business method có thể:
+A business method could do:
 
 ~~~java
 public void changeCustomer(Customer newCustomer) {
     if (!Objects.equals(
             organizationId, newCustomer.getOrganizationId())) {
         throw new IllegalArgumentException(
-            "Không thể gán khách khác tổ chức");
+            "Cannot assign a customer from another organization");
     }
     if (newCustomer.getId() == null) {
-        throw new IllegalArgumentException("Customer chưa có ID");
+        throw new IllegalArgumentException("Customer has no ID yet");
     }
     this.customerId = newCustomer.getId();
     this.customer = newCustomer;
 }
 ~~~
 
-Điều này chỉ hợp lệ nếu nghiệp vụ cho phép chuyển Customer trên đơn hàng; với hóa đơn đã phát hành hoặc đơn hàng đã giao, có thể phải cấm thay đổi để bảo toàn chứng từ.
+This is valid only if domain rules allow changing the Customer on an order; for issued invoices or shipped orders, modifications may need to be forbidden to preserve audit documents.
 
-### 14.4. Nếu dùng @ManyToOne chỉ theo customer_id
+### 14.4. What If `@ManyToOne` Uses Only `customer_id`?
 
 ~~~java
 @ManyToOne
@@ -864,11 +864,11 @@ public void changeCustomer(Customer newCustomer) {
 private Customer customer;
 ~~~
 
-Mapping này **không tự thực thi** điều kiện cùng organization. Dù DB có composite FK độc lập, Hibernate vẫn có thể load association theo ID và không thể hiện scope trong metadata. Hãy giữ mapping và DDL thống nhất để tránh hành vi load ngoài ý muốn; đặc biệt phải kiểm thử lazy loading.
+This mapping **does not express** the same-organization condition. Even if the DB has an independent composite FK, Hibernate still loads the association by ID without reflecting the scope in metadata. Keep mappings and DDL aligned to avoid unexpected loading behavior, and be sure to test lazy loading.
 
-## 15. Mapping OrderItem cùng tổ chức
+## 15. Mapping Same-Organization `OrderItem`
 
-Theo cùng nguyên tắc:
+Following the same principle:
 
 ~~~java
 @Entity
@@ -918,7 +918,7 @@ public class OrderItem {
 }
 ~~~
 
-Một helper khi tạo Item phải sao chép organizationId từ **Order đã được xác minh**:
+A factory helper creating an Item must copy `organizationId` from the **verified Order**:
 
 ~~~java
 public static OrderItem forOrder(
@@ -928,7 +928,7 @@ public static OrderItem forOrder(
         int quantity) {
     if (order.getId() == null) {
         throw new IllegalArgumentException(
-            "Cần ID của Order trước khi tạo Item");
+            "Order ID is required before creating Item");
     }
     OrderItem item = new OrderItem();
     item.organizationId = order.getOrganizationId();
@@ -941,21 +941,21 @@ public static OrderItem forOrder(
 }
 ~~~
 
-Ví dụ này giả định Order đã có ID. Nếu dùng cascade persist với Order còn new và ID chưa cấp, chọn một mapping có association sở hữu FK hoặc dùng composite ID/@MapsId thích hợp; không copy null orderId rồi kỳ vọng JPA tự đồng bộ scalar.
+This example assumes `Order` already has an ID. If using cascade persist with a new `Order` whose ID is not yet assigned, choose a mapping where the association owns the FK or use a composite ID/`@MapsId`; never copy a null `orderId` expecting JPA to sync scalars automatically.
 
-### 15.1. OrderItem không được đổi organization tùy tiện
+### 15.1. `OrderItem` Must Not Arbitrarily Switch Organizations
 
-Nếu Item chuyển sang Order khác trong cùng tổ chức, kiểm tra scope và invariant. Nếu Order đích thuộc organization khác, đây là một **di chuyển cross-organization** cần workflow riêng hoặc phải bị từ chối. Database composite FK đảm bảo không thể chuyển nhầm chỉ bằng cách sửa orderId và giữ organizationId cũ.
+If an Item moves to another Order in the same organization, verify scope and invariants. If the target Order belongs to a different organization, that is a **cross-organization transfer** needing a separate workflow or rejection. The DB composite FK guarantees an Item cannot be moved accidentally merely by altering `orderId` while keeping the old `organizationId`.
 
-### 15.2. Cascade không thay foreign key
+### 15.2. Cascades Do Not Replace Foreign Keys
 
-CascadeType.PERSIST/REMOVE/MERGE điều khiển lifecycle ORM, **không thay thế composite FK** ở database. Một cascade INSERT vẫn phải tuân thủ organization constraint. CascadeType.ALL trên mọi association có thể gây xóa hoặc merge dữ liệu ngoài aggregate intended ownership.
+`CascadeType.PERSIST`/`REMOVE`/`MERGE` control ORM lifecycle, **not database composite FKs**. A cascaded `INSERT` must still satisfy the organization constraint. Putting `CascadeType.ALL` on every association can accidentally delete or merge data beyond the intended aggregate ownership.
 
-## 16. JPA @EmbeddedId cho composite primary key
+## 16. JPA `@EmbeddedId` for Composite Primary Keys
 
-Nếu chọn PK (organization_id, local_id), JPA cung cấp @EmbeddedId.
+If choosing PK `(organization_id, local_id)`, JPA provides `@EmbeddedId`.
 
-### 16.1. Lớp khóa
+### 16.1. Key Class
 
 ~~~java
 import jakarta.persistence.Column;
@@ -997,9 +997,9 @@ public class OrderKey implements Serializable {
 }
 ~~~
 
-Lớp @Embeddable key cần quy tắc equality/hashCode dựa trên **tất cả thành phần khóa**, và các thành phần phải ổn định trong lifecycle của entity.
+An `@Embeddable` key class must implement `equals`/`hashCode` based on **all key components**, and components must stay immutable across the entity lifecycle.
 
-### 16.2. Entity dùng @EmbeddedId
+### 16.2. Entity Using `@EmbeddedId`
 
 ~~~java
 @Entity
@@ -1037,7 +1037,7 @@ public interface CompositeOrderRepository
 }
 ~~~
 
-Tìm theo ID:
+Lookup by ID:
 
 ~~~java
 OrderKey key = new OrderKey(
@@ -1047,26 +1047,26 @@ CompositeOrder order = repository.findById(key)
     .orElseThrow();
 ~~~
 
-Điểm quan trọng: composite key chứa organization ID về mặt định danh, nhưng application **vẫn phải xác minh authenticatedOrganizationId** thuộc phạm vi user có quyền. Nếu client tự gửi một organizationId khác rồi code tin ngay, composite ID không cứu được lỗi authorization.
+Key takeaway: a composite key includes the organization ID in its identity, yet the application **must still verify `authenticatedOrganizationId`** belongs to the user's authorized scope. If a client supplies another `organizationId` and code trusts it directly, a composite ID cannot save you from an authorization failure.
 
-### 16.3. Không thay đổi @EmbeddedId sau persist
+### 16.3. Never Mutate `@EmbeddedId` After Persist
 
-Nếu id đã là (7, UUID-A), đừng sửa organizationId thành 8 để “chuyển Order sang tổ chức khác”. Hibernate identity map, FK và database PK đều được xây trên khóa ban đầu. Một chuyển đổi ownership phải là nghiệp vụ được kiểm soát, thường cần tạo record mới, migration có kiểm soát hoặc workflow liên hệ lịch sử.
+If `id` is `(7, UUID-A)`, never change `organizationId` to `8` to "move the Order to another organization." Hibernate's identity map, FKs, and the DB PK are built around the original key. Any ownership transfer must be a controlled operation—typically creating a new record, running a controlled migration, or preserving history links.
 
-## 17. @IdClass và @MapsId — khi nào cân nhắc?
+## 17. `@IdClass` and `@MapsId` — When to Consider Them?
 
-JPA có nhiều cách biểu diễn composite key:
+JPA offers several ways to represent composite keys:
 
-| Kỹ thuật | Ý nghĩa | Điểm cần chú ý |
+| Technique | Meaning | Watch-outs |
 |---|---|---|
-| @EmbeddedId | Một value object đại diện toàn bộ primary key | Repository ID type rõ; equality trong embeddable |
-| @IdClass | Nhiều @Id fields trên entity + class key song song | Tên và kiểu fields phải khớp key class |
-| @MapsId | Association đóng góp một phần hoặc toàn bộ ID | Shared PK/derived ID; quản lý insert/order/cascade cẩn thận |
-| Scalar FK + @JoinColumns read-only | Composite association nhưng root PK vẫn đơn cột | Cần xác định nguồn ghi cột và đồng bộ scalar/reference |
+| `@EmbeddedId` | One value object representing the entire primary key | Clear repository ID type; equality inside embeddable |
+| `@IdClass` | Multiple `@Id` fields on entity + parallel key class | Field names and types must match the key class |
+| `@MapsId` | Association contributes part or all of the ID | Shared/derived PK; manage insert ordering/cascades carefully |
+| Scalar FK + read-only `@JoinColumns` | Composite association while root PK remains single-column | Define write source and synchronize scalar/reference |
 
-### 17.1. @IdClass
+### 17.1. `@IdClass`
 
-Với composite PK (organizationId, localId), một entity có thể khai báo:
+With composite PK `(organizationId, localId)`, an entity can declare:
 
 ~~~java
 @Entity
@@ -1080,23 +1080,23 @@ class Order {
 }
 ~~~
 
-OrderId phải đáp ứng quy tắc JPA ID class, có constructor phù hợp, Serializable và equals/hashCode; tên/kiểu thuộc tính khớp mapping. Đây là **mẫu rút gọn** nhằm so sánh, không phải class hoàn chỉnh.
+`OrderId` must satisfy JPA ID class rules: appropriate constructor, `Serializable`, and `equals`/`hashCode`, with matching property names and types. This is an **abbreviated sketch** for comparison, not a complete class.
 
-### 17.2. @MapsId
+### 17.2. `@MapsId`
 
-@MapsId phù hợp cho derived identifiers, ví dụ một child PK chứa organization ID và order ID của parent. Khi dùng composite join và @MapsId, phải thống nhất thứ tự @JoinColumns, referencedColumnName, field trong embeddable key và cascade state.
+`@MapsId` suits derived identifiers, such as a child PK containing both `organization_id` and the parent's `order_id`. When combining composite joins with `@MapsId`, align `@JoinColumns` order, `referencedColumnName`, embeddable key fields, and cascade state.
 
-Không tự kết hợp @EmbeddedId + @MapsId + nhiều writable mappings trên cùng cột nếu chưa có integration test. Một mapping chạy được ở bootstrap chưa bảo đảm INSERT/UPDATE/association traversal đúng trên mọi use case.
+Never mix `@EmbeddedId` + `@MapsId` + multiple writable mappings on the same column without integration tests. Passing bootstrap validation does not guarantee `INSERT`/`UPDATE`/association traversal behave properly across all cases.
 
-### 17.3. Khi nào không nên cố dùng composite PK?
+### 17.3. When Should You Avoid Forcing Composite PKs?
 
-Nếu hệ thống có nhiều entities và tooling/ORM dễ vận hành hơn với global surrogate id, giữ PK đơn cột rồi thêm UNIQUE(organization_id,id) và composite FKs có thể đạt same-org DB integrity với mapping root đơn giản hơn.
+If your system has many entities and tooling/ORM runs more smoothly with a global surrogate `id`, keeping a single-column PK while adding `UNIQUE(organization_id, id)` and composite FKs achieves same-org DB integrity with simpler root mappings.
 
-Đừng thay PK toàn bộ hệ thống chỉ vì muốn mọi ID nhìn thấy tenant ID; hãy cân nhắc chi phí migration, indexes, API, cache và quan hệ.
+Do not rewrite PKs across an entire system merely to see tenant IDs in every primary key; weigh migration costs, indexes, APIs, caches, and relationships.
 
-## 18. Thiết kế Membership: quan hệ intentionally giữa user global và organization
+## 18. Designing Membership: Intentional Links Between Global Users and Organizations
 
-Một user có thể tham gia nhiều organizations. Quan hệ này **không phải lỗi cross-organization**; nó là cấu trúc phân quyền có chủ đích.
+One user can belong to multiple organizations. This relationship is **not a cross-organization bug**; it is an intentional authorization structure.
 
 ~~~sql
 CREATE TABLE app_users (
@@ -1115,13 +1115,13 @@ CREATE TABLE organization_memberships (
 );
 ~~~
 
-Primary key ghép của Membership có ý nghĩa nghiệp vụ: mỗi cặp organization/user có tối đa một membership (nếu domain không quản lý nhiều nhiệm kỳ/historical records trong cùng bảng).
+The composite primary key of Membership carries domain meaning: at most one membership per organization/user pair (unless the domain tracks multiple historical tenures in the same table).
 
-### 18.1. Không xem Membership như @ManyToMany “thuần”
+### 18.1. Do Not Model Membership as a Plain `@ManyToMany`
 
-Membership có role, status, joinedAt, invitedBy, approval policy. Vì có thuộc tính và lifecycle riêng, thường nên tạo **association entity OrganizationMembership** thay vì @ManyToMany đơn giản.
+Membership carries `role`, `status`, `joinedAt`, `invitedBy`, and approval policies. Because it has its own attributes and lifecycle, prefer an **association entity `OrganizationMembership`** over a plain `@ManyToMany`.
 
-### 18.2. Kiểm tra membership ở service
+### 18.2. Checking Membership in the Service
 
 ~~~java
 boolean allowed = membershipRepository
@@ -1133,21 +1133,21 @@ boolean allowed = membershipRepository
 
 if (!allowed) {
     throw new AccessDeniedException(
-        "Không có quyền với tổ chức đã chọn");
+        "No permission for the selected organization");
 }
 ~~~
 
-Trong production cần role-based permissions, trạng thái revoked/invited, cache invalidation, session revocation và transaction timing. Kiểm tra membership phải dựa trên authenticatedUserId từ auth system, không từ userId do client tùy chọn.
+Production requires role-based permissions, revoked/invited statuses, cache invalidation, session revocation, and proper transaction timing. Membership checks must rely on `authenticatedUserId` from the auth system, never a client-chosen `userId`.
 
-### 18.3. Composite PK Membership thể hiện điều gì?
+### 18.3. What Does the Membership Composite PK Express?
 
-(organization_id,user_id) là khóa nghiệp vụ hợp lý nếu membership không có identity độc lập cần giữ qua lịch sử. Nếu mỗi lần join/leave tạo một membership event riêng, có thể dùng id surrogate và unique partial cho membership active; key design phải theo domain.
+`(organization_id, user_id)` is a sensible business key if a membership needs no separate historical identity across join/leave cycles. If each join/leave creates a distinct membership record, use a surrogate `id` plus a partial unique index for active memberships; key design must follow the domain.
 
-## 19. Tài nguyên global và tài nguyên organization-owned
+## 19. Global Resources vs. Organization-Owned Resources
 
-Không phải mọi bảng đều cần organization_id.
+Not every table needs `organization_id`.
 
-### 19.1. Global catalog
+### 19.1. Global Catalog
 
 ~~~sql
 CREATE TABLE currencies (
@@ -1156,9 +1156,9 @@ CREATE TABLE currencies (
 );
 ~~~
 
-PurchaseOrder có currency_code tham chiếu currencies(code). Đây là FK global được thiết kế để nhiều organizations dùng cùng một currency.
+`PurchaseOrder` has `currency_code` referencing `currencies(code)`. This is a global FK intentionally shared by all organizations.
 
-### 19.2. Organization-owned product
+### 19.2. Organization-Owned Product
 
 ~~~sql
 CREATE TABLE products (
@@ -1171,11 +1171,11 @@ CREATE TABLE products (
 );
 ~~~
 
-OrderItem liên kết tới Product cần composite FK (organization_id,product_id) nếu sản phẩm phải thuộc cùng tổ chức.
+`OrderItem` linking to `Product` needs composite FK `(organization_id, product_id)` if products must belong to the same organization.
 
-### 19.3. Shared data theo hợp đồng
+### 19.3. Contractually Shared Data
 
-Nếu một Product có thể được dùng chung giữa nhiều organizations, không cho phép một bảng con tùy ý trỏ sang Product.organization_id khác chỉ vì “đôi khi cần chia sẻ”. Hãy biểu diễn quan hệ chia sẻ rõ:
+If a `Product` can be shared among multiple organizations, never allow a child table to point arbitrarily to another `Product.organization_id` just because "sharing is needed sometimes." Model the sharing relationship explicitly:
 
 ~~~text
 GlobalProduct
@@ -1183,15 +1183,15 @@ GlobalProduct
   -> OrganizationOrderItem references authorized product
 ~~~
 
-Có thể dùng global catalog gốc + organization-specific mapping/price/visibility. Foreign key đến global Product bảo đảm tồn tại, còn quyền mua/bán theo organization phải có policy bổ sung được thực thi ở service/database.
+You can pair a global catalog with organization-specific mappings, pricing, and visibility. A foreign key to the global `Product` enforces existence, while per-organization buy/sell permissions are enforced by additional service/database policies.
 
-### 19.4. Cross-organization transfers
+### 19.4. Cross-Organization Transfers
 
-Một chuyển hàng từ organization 7 tới 8 là nghiệp vụ **giữa hai bên**, không phải vô tình gán StockMovement của bên 7 vào Warehouse bên 8. Nên dùng TransferRequest/TransferLine có sourceOrganizationId và destinationOrganizationId tường minh, với permission và transaction/saga phù hợp.
+A stock transfer from organization 7 to 8 is a **two-party business workflow**, not accidentally assigning organization 7's `StockMovement` to organization 8's `Warehouse`. Model an explicit `TransferRequest`/`TransferLine` with `sourceOrganizationId` and `destinationOrganizationId`, backed by matching permissions and transactions/sagas.
 
-## 20. Repository API: luôn mang phạm vi organization
+## 20. Repository APIs: Always Carry Organization Scope
 
-Một repository:
+A repository:
 
 ~~~java
 public interface PurchaseOrderRepository
@@ -1217,11 +1217,11 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-### 20.1. Vì sao findById(id) chưa đủ?
+### 20.1. Why Is `findById(id)` Insufficient?
 
-Nếu ID là global PK, findById(id) có thể tìm được entity của bất kỳ organization nào. Dù ID không bị trùng, repository vẫn không xác minh caller có quyền đọc.
+With a global PK, `findById(id)` can load an entity belonging to any organization. Even though the ID is unique, the repository does not verify caller access.
 
-Nên có service:
+Use a service like:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1240,11 +1240,11 @@ public OrderRow getOrder(
 }
 ~~~
 
-Các class/permissions/DTO helper phải được project định nghĩa. Ý chính là **tổ chức đã được xác minh được truyền từ application boundary tới query**.
+Classes, permissions, and DTO helpers are project-defined. The core idea is passing the **verified organization from the application boundary into the query**.
 
-### 20.2. Không tin organization ID của request body
+### 20.2. Never Trust Organization IDs from the Request Body
 
-Sai:
+Wrong:
 
 ~~~java
 PurchaseOrder order = orders.findById(request.orderId())
@@ -1252,22 +1252,22 @@ PurchaseOrder order = orders.findById(request.orderId())
 order.setCustomerId(request.customerId());
 ~~~
 
-Đúng hơn:
+Better:
 
-1. Xác định user từ authentication.
-2. Xác minh user thuộc organization được chọn và có quyền thực hiện thao tác.
-3. Tải Order bằng (id, organization_id).
-4. Tải Customer bằng (id, organization_id).
-5. Kiểm tra business rules rồi sửa managed Order.
-6. DB composite FK chặn mọi tham chiếu khác tổ chức còn sót.
+1. Identify the user from authentication.
+2. Verify the user belongs to the selected organization and holds permission for the action.
+3. Load `Order` by `(id, organization_id)`.
+4. Load `Customer` by `(id, organization_id)`.
+5. Check business rules, then update the managed `Order`.
+6. The DB composite FK blocks any lingering cross-organization reference.
 
-### 20.3. findByIdAndOrganizationId vẫn không thay thế mọi authorization
+### 20.3. `findByIdAndOrganizationId` Still Does Not Replace All Authorization
 
-Một nhân viên organization 7 có thể chỉ được đọc Orders trong department mà họ quản lý. Predicate organization là tầng đầu, cần bổ sung role/owner/department policy theo business.
+An employee in organization 7 may only be allowed to read Orders in their assigned department. The organization predicate is the first layer; supplement it with role/owner/department policies per business rules.
 
-## 21. Application service tạo Order an toàn
+## 21. Safe Application Service Creating an Order
 
-Một ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -1311,11 +1311,11 @@ public class PlaceOrderService {
 }
 ~~~
 
-Những DTO, exception, authorization service và constructors là ví dụ khung, không phải API có sẵn của Spring. Transaction bao cả thao tác kiểm tra/tạo; database UNIQUE/FK vẫn kiểm tra cuối cùng lúc flush/commit.
+These DTOs, exceptions, authorization service, and constructors are skeletal illustrations, not built-in Spring APIs. The transaction wraps both checks and creation; database `UNIQUE`/FK constraints perform final enforcement on flush/commit.
 
-### 21.1. Không tạo Customer stub từ client ID rồi gán thẳng
+### 21.1. Never Construct a `Customer` Stub from a Client ID and Assign Directly
 
-Tránh:
+Avoid:
 
 ~~~java
 Customer stub = new Customer();
@@ -1323,25 +1323,25 @@ stub.setId(command.customerId());
 order.setCustomer(stub);
 ~~~
 
-Bạn chưa xác minh Customer thuộc organization yêu cầu. Gắn entity detached/proxy cũng có thể dẫn tới behavior merge/cascade khó đoán. Tải Customer trong organization scope và kiểm tra quyền trước.
+You have not verified that the Customer belongs to the requested organization. Attaching detached entities/proxies can also cause unpredictable merge/cascade behavior. Load `Customer` within organization scope and verify access first.
 
-### 21.2. Không dựa vào một lần SELECT để chống thay đổi đồng thời
+### 21.2. Do Not Rely on One `SELECT` Against Concurrent Changes
 
-Nếu Customer chuyển trạng thái DELETED/SUSPENDED giữa lúc service kiểm tra và lúc commit, cần xác định business consistency:
+If `Customer` transitions to `DELETED`/`SUSPENDED` between the service check and commit, define business consistency:
 
-- Chỉ cần snapshot tại thời điểm chọn?
-- Phải chặn tạo Order nếu Customer bị khóa đồng thời?
-- Cần optimistic locking, pessimistic row lock hoặc conditional SQL?
+- Is a point-in-time snapshot at selection sufficient?
+- Must order creation fail if the Customer is locked concurrently?
+- Are optimistic locking, pessimistic row locks, or conditional SQL needed?
 
-Composite FK chỉ bảo đảm ownership/existence, không khóa business status. Quy tắc nghiệp vụ cần transaction/locking thích hợp.
+Composite FKs enforce ownership/existence, not business status locking. Business invariants require appropriate transactions/locking.
 
-### 21.3. Response sau save không có nghĩa commit sớm
+### 21.3. Returning After `save` Does Not Mean Early Commit
 
-Khi service đang trong @Transactional, repository.save không commit độc lập. Unique/FK exception có thể nổ tại flush/commit. Không gửi HTTP/payment side effect dựa vào việc save đã trả ID; dùng after-commit hoặc transactional outbox khi cần tích hợp ngoài DB.
+Inside `@Transactional`, `repository.save` does not commit independently. Unique/FK exceptions may fire at flush/commit. Never trigger HTTP or payment side effects simply because `save` returned an ID; use after-commit hooks or transactional outbox when integrating outside the DB.
 
-## 22. Đọc theo business key đúng scope
+## 22. Reading by Business Key with the Right Scope
 
-Một mã đơn hàng SO-001 có thể tồn tại ở organization 7 và 8. Repository:
+Order number `SO-001` can exist in both organizations 7 and 8. Repository:
 
 ~~~java
 Optional<PurchaseOrder>
@@ -1351,17 +1351,17 @@ Optional<PurchaseOrder>
     );
 ~~~
 
-Đây là query đúng về **tính duy nhất theo tổ chức**. Không dùng:
+This query matches **per-organization uniqueness**. Never use:
 
 ~~~java
 Optional<PurchaseOrder> findByOrderNumber(String orderNumber);
 ~~~
 
-nếu database cho phép cùng orderNumber trên nhiều organizations; Spring Data có thể ném IncorrectResultSizeDataAccessException hoặc trả kết quả không đáp ứng hợp đồng kỳ vọng nếu method/query được viết thiếu.
+when the database allows the same `orderNumber` across organizations; Spring Data may throw `IncorrectResultSizeDataAccessException` or violate the contract if the query is underspecified.
 
-### 22.1. Natural ID của Hibernate
+### 22.1. Hibernate `@NaturalId`
 
-Hibernate có @NaturalId để đánh dấu business key ổn định:
+Hibernate provides `@NaturalId` to mark stable business keys:
 
 ~~~java
 @NaturalId
@@ -1373,19 +1373,19 @@ private Long organizationId;
 private String customerCode;
 ~~~
 
-Khi cả hai field cùng là natural-id attributes, natural key gồm organizationId và customerCode. Có thể dùng API Session.byNaturalId(...) theo cách được Hibernate version hỗ trợ, nhưng vẫn cần xác minh organization authorization và database UNIQUE thực tế. Natural ID cache không phải cơ chế quyền truy cập.
+When both fields are natural-id attributes, the natural key is `(organizationId, customerCode)`. `Session.byNaturalId(...)` can be used as supported by your Hibernate version, though you must still verify organization authorization and real DB `UNIQUE` constraints. Natural ID caching is not an access-control mechanism.
 
-### 22.2. Mutable natural key
+### 22.2. Mutable Natural Keys
 
-Nếu customerCode được phép đổi, khai báo immutable natural ID là sai domain. Hibernate có tùy chọn @NaturalId(mutable=true) và synchronization/cache semantics riêng, nhưng thường một repository query theo (organizationId, code) với surrogate PK ổn định dễ vận hành hơn.
+If `customerCode` is allowed to change, declaring an immutable natural ID breaks domain semantics. Hibernate offers `@NaturalId(mutable=true)` with specific synchronization/cache semantics, yet a repository query by `(organizationId, code)` with a stable surrogate PK is usually easier to operate.
 
-### 22.3. Business key có thể là dữ liệu nhạy cảm
+### 22.3. Business Keys Can Be Sensitive Data
 
-Không nên mặc định dùng email/số điện thoại làm global primary key. Dữ liệu cá nhân có thể thay đổi, bị ẩn, bị xóa, hoặc trùng trong các organizations theo business model. Dùng ID ổn định và UNIQUE theo phạm vi thật sự nếu cần.
+Avoid defaulting to email or phone number as a global primary key. Personal data can change, be anonymized, be deleted, or repeat across organizations depending on the business model. Use stable IDs and scope `UNIQUE` appropriately.
 
-## 23. JOIN trong HQL: association mapping đúng vẫn cần scope rõ
+## 23. `JOIN` in HQL: Correct Association Mapping Still Needs Explicit Scope
 
-Một query:
+A query:
 
 ~~~hql
 select o
@@ -1395,11 +1395,11 @@ where o.organizationId = :organizationId
   and o.id = :orderId
 ~~~
 
-Nếu association được map bằng cặp (organization_id,customer_id), SQL JOIN sẽ dựa trên metadata đó. Query vẫn cần điều kiện organizationId để giới hạn root results.
+When the association is mapped on `(organization_id, customer_id)`, the SQL `JOIN` uses that metadata. The query still needs the `organizationId` predicate to constrain root results.
 
-### 23.1. Query join thủ công theo ID mà quên org
+### 23.1. Manual Joins by ID That Forget Organization
 
-Ví dụ HQL:
+HQL example:
 
 ~~~hql
 select o.id, c.displayName
@@ -1407,11 +1407,11 @@ from PurchaseOrder o, Customer c
 where o.customerId = c.id
 ~~~
 
-Nếu Customer ID là global unique và DB composite FK đúng, c.id trùng về lý thuyết sẽ cùng org khi dữ liệu hợp lệ. Nhưng cách query này **không thể hiện** business boundary; nếu schema/mapping khác hoặc dữ liệu legacy chưa ràng buộc FK, nó có thể gây cross-scope result. Ưu tiên join qua association đúng metadata và filter root theo org.
+If Customer ID is globally unique and DB composite FKs hold, matching `c.id` theoretically shares the org when data is clean. However, this query **does not express** the business boundary; if schemas/mappings differ or legacy data lacks FKs, it can produce cross-scope results. Prefer joining through properly mapped associations and filtering the root by org.
 
-### 23.2. Join trên business code cần đầy đủ namespace
+### 23.2. Joins on Business Codes Must Include the Full Namespace
 
-Sai:
+Wrong:
 
 ~~~sql
 SELECT o.id, c.id
@@ -1420,9 +1420,9 @@ JOIN customers c
   ON c.customer_code = o.external_customer_code;
 ~~~
 
-Nếu nhiều organizations đều có C-001, câu JOIN có thể nhân bản hoặc ghép Order của organization 7 với Customer của 8.
+If multiple organizations have `C-001`, this `JOIN` can multiply rows or pair organization 7's Order with organization 8's Customer.
 
-Đúng:
+Correct:
 
 ~~~sql
 SELECT o.id, c.id
@@ -1433,17 +1433,17 @@ JOIN customers c
 WHERE o.organization_id = :organizationId;
 ~~~
 
-Đây là lỗi phổ biến khi import dữ liệu từ hệ thống cũ dùng mã nghiệp vụ nhưng quên namespace.
+This is a frequent bug when importing legacy data using business codes without their namespace.
 
-### 23.3. EntityGraph/fetch join không cấp quyền
+### 23.3. `EntityGraph`/Fetch Joins Do Not Grant Permissions
 
-Fetch join hoặc @EntityGraph chỉ thay đổi fetch plan, không biến một query thiếu tenant predicate thành an toàn. Đồng thời fetch collection to-many với pagination vẫn có rủi ro row multiplication; tách page root IDs và fetch associations theo kế hoạch có scope.
+A fetch join or `@EntityGraph` only changes the fetch plan; it never makes a query missing a tenant predicate safe. Also, fetching to-many collections with pagination risks row multiplication; paginate root IDs separately and fetch associations cleanly in scope.
 
-## 24. Bảo mật IDOR: object ID không chứng minh quyền
+## 24. IDOR Protection: Object IDs Do Not Prove Permission
 
-IDOR (Insecure Direct Object Reference) xảy ra khi ứng dụng cho phép user truy cập tài nguyên bằng ID mà không kiểm tra quyền tương ứng.
+IDOR (Insecure Direct Object Reference) occurs when an app lets users access resources by ID without verifying corresponding permissions.
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /api/orders/901
@@ -1451,11 +1451,11 @@ PATCH /api/orders/901
 DELETE /api/orders/901
 ~~~
 
-Nếu các endpoint chỉ gọi findById(901) rồi xử lý, user thuộc organization khác có thể đọc/sửa tài nguyên ngoài scope khi biết ID.
+If endpoints merely call `findById(901)` and proceed, a user from another organization knowing that ID can read/modify out-of-scope resources.
 
-### 24.1. Xác minh ở boundary
+### 24.1. Verify at the Boundary
 
-Hướng an toàn:
+Safe flow:
 
 ~~~text
 Auth principal
@@ -1466,47 +1466,47 @@ Auth principal
   -> DTO response
 ~~~
 
-### 24.2. Status 404 hay 403?
+### 24.2. Status 404 or 403?
 
-Một API có thể trả 404 cho resource ngoài organization để hạn chế tiết lộ sự tồn tại; nơi khác có thể dùng 403 khi phạm vi đã được xác minh và yêu cầu rõ quyền. Điều quan trọng là **không tiết lộ dữ liệu/metadata từ organization khác** trong thông báo lỗi, log hiển thị công khai hoặc timing side channel dễ khai thác.
+An API may return 404 for out-of-organization resources to avoid disclosing existence, or 403 when scope is verified and permissions are clearly missing. What matters is **never leaking data/metadata from another organization** in error messages, public logs, or easily exploitable timing side channels.
 
-### 24.3. ID toàn cục không làm query scoped trở nên dư
+### 24.3. Global IDs Do Not Make Scoped Queries Redundant
 
-Dù id = 901 chỉ xuất hiện đúng một lần trên toàn database, vẫn phải xác minh organization_id = trustedOrgId. Uniqueness và authorization là hai thuộc tính khác nhau.
+Even if `id = 901` appears once in the entire database, always verify `organization_id = trustedOrgId`. Uniqueness and authorization are orthogonal properties.
 
-## 25. Hibernate Filter và tenant discriminator không thay composite FK
+## 25. Hibernate Filters and Tenant Discriminators Do Not Replace Composite FKs
 
-Hibernate có khả năng filter:
+Hibernate supports filters:
 
 ~~~java
 session.enableFilter("organizationScope")
     .setParameter("organizationId", trustedOrgId);
 ~~~
 
-hoặc multi-tenancy mechanism được hỗ trợ theo phiên bản. Những cơ chế này hữu ích ở **đường tải dữ liệu**, nhưng không thay toàn vẹn quan hệ:
+or version-supported multi-tenancy mechanisms. These help on **data-loading paths**, but do not replace relational integrity:
 
-- Filter có thể chưa bật ở một Session.
-- Entity đã managed trong first-level cache có thể được trả mà không có SQL.
-- Direct find/getReference hoặc association load có semantics khác query list theo version.
-- Native SQL/ETL có thể bypass Hibernate filter.
-- Bulk DML không mặc định áp dụng mọi filter.
-- Chỉ lọc Order ở query không bảo đảm Order.customerId trỏ đến Customer cùng organization trong DB.
+- A filter might not be enabled on a Session.
+- Entities already managed in first-level cache may be returned without running SQL.
+- Direct `find`/`getReference` or association loads have semantics differing from list queries depending on version.
+- Native SQL/ETL bypasses Hibernate filters.
+- Bulk DML does not apply all filters by default.
+- Filtering Orders on read does not guarantee `Order.customerId` in the DB points to a Customer of the same organization.
 
-### 25.1. Hai tầng bổ sung nhau
+### 25.1. Two Complementary Layers
 
-**Composite FK** bảo đảm integrity ở database cho mọi writer.
+**Composite FKs** guarantee database-level integrity across all writers.
 
-**Tenant-scoped query/authorization** bảo đảm caller chỉ thấy và thay đổi dữ liệu được phép.
+**Tenant-scoped queries/authorization** ensure callers see and mutate only permitted data.
 
-Không nên chọn một trong hai rồi xem như đủ toàn bộ bài toán.
+Do not pick one and assume the whole problem is solved.
 
-### 25.2. Chuyển organization trong cùng Session
+### 25.2. Switching Organizations Within One Session
 
-Nếu một Session đã load Customer organization 7, rồi application đổi filter sang organization 8, managed Customer trước đó không tự biến mất. Đừng tái sử dụng một persistence context giữa các organization scopes có quyền khác nhau.
+If a Session loaded Customer 21 from organization 7 and the app switches a filter to organization 8 in the **same Session**, Customer 21 does not vanish automatically. Never reuse a persistence context across organization scopes with different permissions.
 
-Tốt hơn là chọn organization một lần ở transaction boundary, dùng Session/EntityManager riêng khi đổi organization, và trả DTO thay vì truyền managed entities giữa scopes.
+Better: pick the organization once at the transaction boundary, use a separate `Session`/`EntityManager` when switching organizations, and return DTOs rather than passing managed entities across scopes.
 
-### 25.3. Native SQL không tự nhận filter
+### 25.3. Native SQL Does Not Inherit Filters
 
 ~~~sql
 SELECT *
@@ -1514,13 +1514,13 @@ FROM purchase_orders
 WHERE id = :id;
 ~~~
 
-Câu SQL này phải có organization predicate hoặc chịu DB RLS phù hợp nếu được dùng để truy cập scoped data. Session filter không làm một native SQL tự đổi thành WHERE id=:id AND organization_id=:trustedOrgId.
+This SQL must include an organization predicate or be covered by proper DB RLS if used for scoped access. Session filters do not rewrite native SQL into `WHERE id=:id AND organization_id=:trustedOrgId`.
 
-## 26. Database row-level security là lớp bổ sung
+## 26. Database Row-Level Security as an Extra Layer
 
-PostgreSQL RLS có thể áp dụng giới hạn hàng ở database theo role/session context.
+PostgreSQL RLS enforces row-level limits in the database by role/session context.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~sql
 ALTER TABLE purchase_orders ENABLE ROW LEVEL SECURITY;
@@ -1537,11 +1537,11 @@ WITH CHECK (
 );
 ~~~
 
-USING điều khiển hàng có thể được nhìn thấy hoặc tác động theo policy; WITH CHECK ràng buộc hàng mới/updated theo semantics PostgreSQL. Khi app không thiết lập setting, current_setting(...,true) trả NULL và so sánh thường không đúng, giúp fail closed với policy đơn giản này. Phải xem kỹ cách policy kết hợp, table owner, privileges và DB version.
+`USING` governs visible/modifiable existing rows; `WITH CHECK` constrains new/updated rows per PostgreSQL semantics. When the app omits the setting, `current_setting(..., true)` returns `NULL` and comparisons evaluate non-true, failing closed under this simple policy. Carefully check policy composition, table owners, privileges, and DB version.
 
-### 26.1. Thiết lập organization ID ở transaction scope
+### 26.1. Setting Organization ID at Transaction Scope
 
-Có thể dùng:
+You can run:
 
 ~~~sql
 SELECT set_config(
@@ -1551,36 +1551,36 @@ SELECT set_config(
 );
 ~~~
 
-Tham số thứ ba true biểu thị local transaction setting trong PostgreSQL. Thực tế phải gọi trong transaction được quản lý rõ, trên **đúng connection** dùng cho queries, và từ organization ID đã xác minh. Không lưu tenant setting toàn connection rồi trả connection về pool mà không dọn; đó là nguy cơ rò rỉ scope.
+The third parameter `true` denotes a transaction-local setting in PostgreSQL. Invoke it inside an explicitly managed transaction, on the **exact connection** used for queries, from a verified organization ID. Never set connection-wide tenant settings and return the connection to the pool uncleaned; that risks scope leakage.
 
-### 26.2. RLS không tự giải quyết managed entities
+### 26.2. RLS Does Not Affect Already-Managed Entities
 
-Nếu Hibernate đã có entity trong L1, một lần find tiếp theo có thể không phát SQL; RLS không được đánh giá lại. Vì vậy tách persistence context theo security scope vẫn quan trọng khi dùng RLS.
+If Hibernate holds an entity in L1, a subsequent `find` may issue no SQL; RLS is not re-evaluated. Keeping persistence contexts separated by security scope remains vital even with RLS.
 
-### 26.3. Vai trò và bypass
+### 26.3. Roles and Bypasses
 
-PostgreSQL superuser, role có BYPASSRLS và table owner trong một số cấu hình có thể bypass RLS. FORCE ROW LEVEL SECURITY có thể thay đổi hành vi với owner; phải test với database role giống application runtime, không chỉ dùng superuser trong development.
+PostgreSQL superusers, `BYPASSRLS` roles, and table owners in some configurations can bypass RLS. `FORCE ROW LEVEL SECURITY` alters owner behavior; always test with a DB role matching application runtime rather than a superuser in development.
 
-RLS là defense-in-depth hữu ích, nhưng không thay database FK/UNIQUE, application authorization hoặc việc quản lý transaction connection context.
+RLS is useful defense in depth, yet does not replace DB FK/`UNIQUE` constraints, application authorization, or transaction connection-context management.
 
-## 27. Soft delete và khóa nghiệp vụ có thể tái sử dụng
+## 27. Soft Deletes and Reusable Business Keys
 
-Giả sử Customer C-001 bị soft-delete và organization 7 được phép tạo Customer mới cùng mã C-001.
+Suppose Customer `C-001` is soft-deleted and organization 7 is allowed to create a new Customer with the same code `C-001`.
 
-Một UNIQUE toàn phần:
+A full `UNIQUE`:
 
 ~~~sql
 UNIQUE (organization_id, customer_code)
 ~~~
 
-sẽ chặn việc tái sử dụng vì row deleted vẫn tồn tại. Cần xác định business semantics:
+will block reuse because the deleted row still exists. Clarify business semantics:
 
-- Mã là định danh vĩnh viễn, không bao giờ được tái sử dụng?
-- Hay mã chỉ cần unique trong tập active?
+- Is the code a permanent identifier never to be reused?
+- Or must the code be unique only among active rows?
 
-### 27.1. Partial unique index theo active rows
+### 27.1. Partial Unique Index on Active Rows
 
-PostgreSQL hỗ trợ:
+PostgreSQL supports:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_active_customer_code_per_org
@@ -1588,87 +1588,87 @@ ON customers(organization_id, customer_code)
 WHERE deleted_at IS NULL;
 ~~~
 
-Nếu chọn policy này, phải **loại bỏ hoặc điều chỉnh UNIQUE toàn phần trước đó** qua migration được kiểm soát; nếu vẫn giữ cả hai thì partial index không giúp tái sử dụng code.
+If adopting this policy, **drop or adjust the previous full `UNIQUE` constraint** via a controlled migration; keeping both prevents code reuse.
 
-### 27.2. Partial UNIQUE không thể thay referenced key cho FK ghép
+### 27.2. Partial `UNIQUE` Cannot Replace the Referenced Key for Composite FKs
 
-Một foreign key cần tham chiếu một key hợp lệ theo database rules. Với PostgreSQL, **partial unique index** chỉ đảm bảo uniqueness trên một tập con rows và không thể dùng làm target thay thế thông thường cho foreign key (organization_id,id).
+A foreign key must reference a valid key under database rules. In PostgreSQL, a **partial unique index** enforces uniqueness on only a subset of rows and cannot serve as a standard target for foreign key `(organization_id, id)`.
 
-Giữ UNIQUE(organization_id,id) đầy đủ để composite FK tham chiếu, độc lập với partial unique index cho business key active.
+Keep full `UNIQUE(organization_id, id)` as the composite FK target, independent of the partial unique index for active business keys.
 
-### 27.3. Restore conflict
+### 27.3. Restore Conflicts
 
-Giả sử:
+Suppose:
 
 ~~~text
 Customer 21: org 7, C-001, deleted
 Customer 45: org 7, C-001, active
 ~~~
 
-Nếu restore Customer 21 bằng cách đặt deleted_at=NULL, partial unique index sẽ từ chối vì Customer 45 đã dùng mã đó. Workflow restore cần:
+Restoring Customer 21 by setting `deleted_at=NULL` will be rejected by the partial unique index because Customer 45 already holds that code. Restore workflows must:
 
-- Phát hiện conflict.
-- Quyết định đổi customer_code, hợp nhất hoặc từ chối restore.
-- Dùng transaction/constraint để ngăn race.
+- Detect conflicts.
+- Decide whether to rename `customer_code`, merge, or reject the restore.
+- Use transactions/constraints to prevent races.
 
-Không chỉ tắt soft-delete filter rồi set deletedAt=null mà bỏ qua uniqueness semantics.
+Never disable soft-delete filters and set `deletedAt=null` ignoring uniqueness semantics.
 
-### 27.4. Soft delete không xóa foreign keys
+### 27.4. Soft Delete Does Not Delete Foreign Keys
 
-Order có thể vẫn tham chiếu Customer đã deleted; database FK vẫn hợp lệ. Nếu không cho phép tạo Order mới với deleted Customer, cần app query/status checks hoặc mô hình DB bổ sung. Soft delete không đồng nghĩa referential deletion.
+An Order can still point to a soft-deleted Customer; the database FK remains valid. If creating new Orders for deleted Customers is forbidden, enforce app query/status checks or additional DB modeling. Soft delete is not referential deletion.
 
-## 28. Khi organization_id có thể thay đổi?
+## 28. Can `organization_id` Ever Change?
 
-Nhiều dự án vô tình cho phép:
+Many projects accidentally permit:
 
 ~~~java
 customer.setOrganizationId(otherOrganizationId);
 ~~~
 
-Đây không phải thay đổi field thông thường. Organization ownership ảnh hưởng:
+This is not an ordinary field update. Organization ownership affects:
 
-- FK của Orders/Items/Shipments.
-- Business key uniqueness namespace.
-- Access control và cache keys.
+- FKs of Orders/Items/Shipments.
+- Business key uniqueness namespaces.
+- Access control and cache keys.
 - Audit/financial records.
-- Reports và dữ liệu phát hành trước đó.
+- Previously issued reports and data.
 
-### 28.1. Nên coi ownership là immutable
+### 28.1. Treat Ownership as Immutable
 
-Thông thường một record được tạo thuộc organization nào thì owner không thay đổi, trừ khi có nghiệp vụ transfer rõ. Không public setter cho organizationId; giữ @Column(updatable=false) theo mapping hoặc dùng composite PK có organizationId.
+Normally a record's owner never changes once created unless an explicit transfer feature exists. Omit public setters for `organizationId`; keep `@Column(updatable=false)` in mappings or include `organizationId` in a composite PK.
 
-### 28.2. Chuyển dữ liệu giữa tổ chức
+### 28.2. Transferring Data Between Organizations
 
-Nếu cần chuyển một Customer từ organization 7 sang 8, các lựa chọn:
+If a Customer must move from organization 7 to 8, options include:
 
-1. Tạo Customer mới ở org 8 rồi migrate/liên kết dữ liệu được phép.
-2. Tạo transfer record có source/destination, audit và approval.
-3. Nếu cần move vật lý, thiết kế migration/transaction quản lý mọi FKs và uniqueness, có kiểm soát lock, cache và downstream integrations.
+1. Create a new Customer in org 8 and migrate/link permitted data.
+2. Create an explicit transfer record with source/destination, auditing, and approval.
+3. If a physical move is required, design a migration/transaction managing every FK and uniqueness rule, controlling locks, caches, and downstream integrations.
 
-Không chỉ UPDATE organization_id rồi hy vọng các children tự chuyển theo; composite FKs có thể chặn chính vì nó bảo vệ integrity.
+Never simply `UPDATE organization_id` hoping child rows follow along; composite FKs intentionally block that to protect integrity.
 
-### 28.3. Không tự bật ON UPDATE CASCADE để cho phép mọi transfer
+### 28.3. Never Blindly Enable `ON UPDATE CASCADE` to Permit Arbitrary Transfers
 
-ON UPDATE CASCADE trên composite FK có thể lan truyền organization_id xuống nhiều bảng nếu parent key đổi. Về kỹ thuật có tình huống dùng được, nhưng nó không tự kiểm tra quyền, invoices, reports hoặc side effects ở hệ thống khác. Ownership transfer là quyết định domain, không chỉ là thao tác cascade.
+`ON UPDATE CASCADE` on a composite FK can propagate `organization_id` down multiple tables when a parent key changes. While technically valid in niche scenarios, it does not check permissions, invoices, reports, or external system side effects. Ownership transfer is a domain decision, not just a cascade operation.
 
-## 29. Concurrency: khóa nghiệp vụ, foreign key và transaction
+## 29. Concurrency: Business Keys, Foreign Keys, and Transactions
 
-Các constraints không thay thế transaction management.
+Constraints do not replace transaction management.
 
-### 29.1. Hai request tạo cùng order_number
+### 29.1. Two Requests Creating the Same `order_number`
 
 ~~~text
-T1: check SO-001 không tồn tại trong org 7
-T2: check SO-001 không tồn tại trong org 7
-T1: INSERT -> thành công
-T2: INSERT -> UNIQUE violation tại flush/commit
+T1: checks SO-001 does not exist in org 7
+T2: checks SO-001 does not exist in org 7
+T1: INSERT -> succeeds
+T2: INSERT -> UNIQUE violation on flush/commit
 ~~~
 
-Đây là behavior mong muốn nếu business key phải unique. Service có thể map lỗi database thành conflict rõ ràng, retry **chỉ khi an toàn** và không tạo side effect trùng.
+This is the desired behavior when business keys must be unique. Services can map the database error to a clear conflict, retry **only when safe**, and avoid duplicate side effects.
 
-### 29.2. Sinh số đơn theo tổ chức
+### 29.2. Generating Per-Organization Order Numbers
 
-Không làm:
+Do not do:
 
 ~~~sql
 SELECT MAX(order_sequence_no) + 1
@@ -1676,29 +1676,29 @@ FROM purchase_orders
 WHERE organization_id = :orgId;
 ~~~
 
-rồi INSERT mà không có serialization/locking; hai transaction có thể cùng lấy số.
+and then `INSERT` without serialization/locking; two concurrent transactions can grab the same number.
 
-Giải pháp tùy yêu cầu:
+Solutions depending on requirements:
 
-- Global DB sequence/identity nếu số không cần tăng liên tục theo org.
-- Một bảng organization_counters có khóa (organization_id, counter_name), update atomic/row lock để cấp số.
-- UUID/ULID làm internal/public ID, business number cấp sau.
-- External numbering service có idempotency và phân tán rõ.
+- Global DB sequence/identity if numbers need not be contiguous per org.
+- An `organization_counters` table keyed by `(organization_id, counter_name)` updated atomically with row locks.
+- UUID/ULID for internal/public IDs, assigning business numbers later.
+- An external numbering service with explicit idempotency and distribution guarantees.
 
-Không giả định generated identity luôn liên tục, không có khoảng trống; rollback và cache sequence có thể tạo gaps.
+Never assume generated identities are gap-free; rollbacks and sequence caches create gaps.
 
-### 29.3. Optimistic locking
+### 29.3. Optimistic Locking
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-giúp phát hiện một số lost updates khi hai transaction sửa cùng entity qua Hibernate. Nó không thay FK cùng tổ chức hoặc UNIQUE(organization_id,order_number). Các cơ chế giải quyết những loại invariant khác nhau.
+helps detect lost updates when two transactions edit the same entity via Hibernate. It does not replace same-org FKs or `UNIQUE(organization_id, order_number)`. Each mechanism protects a different invariant.
 
-### 29.4. Ghi dựa trên điều kiện organization
+### 29.4. Organization-Conditioned Writes
 
-Khi cần bulk update:
+When performing a bulk update:
 
 ~~~hql
 update PurchaseOrder o
@@ -1707,13 +1707,13 @@ where o.id = :id
   and o.organizationId = :orgId
 ~~~
 
-Truyền orgId từ verified context, kiểm tra số rows affected. Bulk HQL có thể bypass @Version handling và entity callbacks theo cách thông thường; nếu cần optimistic check, bổ sung version predicate/increment được thiết kế rõ và đồng bộ persistence context.
+Pass `orgId` from a verified context and check the affected row count. Bulk HQL bypasses normal `@Version` handling and entity callbacks; if optimistic checking is required, add an explicit version predicate/increment and synchronize the persistence context.
 
-## 30. Index cho truy vấn theo organization
+## 30. Indexing for Organization-Scoped Queries
 
-Khi mọi query bắt đầu với organization_id, index nên phản ánh access patterns.
+When every query starts with `organization_id`, indexes should reflect access patterns.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE INDEX idx_orders_org_created
@@ -1736,11 +1736,11 @@ ON order_items(
 );
 ~~~
 
-Các index ở trên là ứng viên minh họa. Một UNIQUE index hiện có trên (organization_id,id) hoặc (organization_id,order_number) phục vụ những access paths tương ứng; tránh tạo duplicate indexes vô ích.
+These indexes are illustrative candidates. Existing `UNIQUE` indexes on `(organization_id, id)` or `(organization_id, order_number)` already serve corresponding lookups; avoid creating useless duplicate indexes.
 
-### 30.1. Tại sao organization_id thường đứng trước?
+### 30.1. Why Does `organization_id` Usually Come First?
 
-Một query thường gặp:
+A common query:
 
 ~~~sql
 SELECT id, order_number
@@ -1750,23 +1750,23 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ~~~
 
-Index bắt đầu bằng organization_id có thể giúp hạn chế rows trước khi sắp xếp/paginate. Hiệu quả cụ thể phụ thuộc cardinality, phân bố org lớn/nhỏ và PostgreSQL planner; cần EXPLAIN (ANALYZE, BUFFERS) trên dữ liệu đại diện.
+An index leading with `organization_id` helps narrow rows before sorting/paginating. Actual effectiveness depends on cardinality, large/small org skew, and the PostgreSQL planner; inspect with `EXPLAIN (ANALYZE, BUFFERS)` on representative data.
 
-### 30.2. Không bỏ index FK ở child
+### 30.2. Do Not Omit Child FK Indexes
 
-Trong PostgreSQL, FK không tự động tạo index trên **referencing columns** ở child. Nếu thường load Items theo (organization_id,order_id), index tương ứng có thể giúp JOIN và một số thao tác cập nhật/xóa parent.
+In PostgreSQL, FKs do not automatically create indexes on **referencing columns** in the child table. When frequently loading Items by `(organization_id, order_id)`, a matching index speeds up joins and certain parent updates/deletes.
 
-### 30.3. Organization lớn và organization nhỏ
+### 30.3. Large vs. Small Organizations
 
-Một vài org có hàng triệu Orders trong khi đa số chỉ vài trăm. Plan/index hiệu quả cho org nhỏ chưa chắc tốt với org lớn. Cần benchmark theo phân bố thật, cập nhật database statistics và cân nhắc partition/sharding nếu có lý do rõ.
+A few orgs may hold millions of Orders while most hold a few hundred. A plan/index tuned for small orgs may not work well for huge ones. Benchmark across realistic distributions, keep DB statistics fresh, and consider partitioning/sharding when justified.
 
-## 31. Phân vùng, sharding và nhiều database
+## 31. Partitioning, Sharding, and Multiple Databases
 
-Trong một database/shared schema, composite FK là cách trực tiếp để DB bảo đảm same-org.
+In one database/shared schema, composite FKs directly enforce same-org integrity in the DB.
 
-### 31.1. Schema per organization
+### 31.1. Schema per Organization
 
-Ví dụ:
+Example:
 
 ~~~text
 org7.customers
@@ -1775,46 +1775,46 @@ org8.customers
 org8.purchase_orders
 ~~~
 
-Mỗi schema có thể dùng ID local trùng nhau, vì namespace được tách vật lý. Khi code kết nối/chọn schema, organization scope nằm trong schema context, không chỉ trong key. Vẫn phải xác minh đúng schema cho mỗi transaction/connection và không rò rỉ search_path qua connection pool.
+Each schema can reuse local IDs because namespaces are physically separated. When code connects/switches schema, organization scope lives in schema context rather than solely in keys. Still verify the right schema for every transaction/connection and prevent `search_path` leaks via connection pools.
 
-### 31.2. Database per organization
+### 31.2. Database per Organization
 
-Mỗi organization có database riêng. FK có thể enforce bên trong DB đó, nhưng không thể trực tiếp dùng một FK bình thường nối sang database khác. Khi cần liên kết cross-database có chủ đích, phải dùng reference contract/event/workflow kiểm tra consistency.
+Each organization has its own database. FKs are enforced inside each DB, but a standard FK cannot span across separate databases. When intentional cross-database links are needed, use reference contracts, events, or consistency-checking workflows.
 
-### 31.3. Sharding theo organization
+### 31.3. Sharding by Organization
 
-Sharding có thể route mọi records một organization tới cùng shard. Cặp (organization_id, local_id) thuận lợi cho routing, nhưng routing key và primary key không phải cùng một khái niệm. Một global UUID cũng có thể dùng với organization_id làm shard key.
+Sharding routes all records of one organization to the same shard. `(organization_id, local_id)` fits routing well, though routing key and primary key are distinct concepts. Global UUIDs also work with `organization_id` as the shard key.
 
-Cross-shard foreign keys thường không có enforcement như một database đơn. Khi đó cần thêm safeguards ở service/event/saga, audit và reconciliation; đây là trade-off kiến trúc.
+Cross-shard foreign keys normally lack single-database enforcement. Compensate with service/event/saga safeguards, auditing, and reconciliation—an explicit architectural trade-off.
 
-### 31.4. Partitioned tables
+### 31.4. Partitioned Tables
 
-PostgreSQL partitioning theo organization hoặc hash organization có constraint/index rules cần đối chiếu phiên bản. Một UNIQUE trên partitioned table có thể cần chứa partition key. Thiết kế PK/UNIQUE/FK phải được kiểm tra trên schema partitioning thật, không bê nguyên SQL của bảng thường mà không test.
+PostgreSQL partitioning by organization or organization hash imposes constraint/index rules that must be checked per version. A `UNIQUE` constraint on a partitioned table typically must include the partition key. Test PK/`UNIQUE`/FK designs against real partitioned schemas rather than copying plain table DDL untested.
 
-## 32. Cache và identity trong hệ thống nhiều tổ chức
+## 32. Caches and Identity in Multi-Organization Systems
 
-### 32.1. First-level cache
+### 32.1. First-Level Cache
 
-Một Hibernate Session có identity map. Nếu code load Customer 21 từ organization 7 rồi đổi một filter sang organization 8 trong **cùng Session**, Customer 21 không tự bị detach. Không dùng filter mutable để chuyển security scope của một persistence context đã chứa entities.
+A Hibernate `Session` has an identity map. If code loads Customer 21 from organization 7 and flips a filter to organization 8 in the **same Session**, Customer 21 is not automatically detached. Never use mutable filters to switch security scopes inside a persistence context already holding entities.
 
-### 32.2. Second-level cache
+### 32.2. Second-Level Cache
 
-Với Hibernate multi-tenancy được cấu hình đúng, cache keys/provider có thể tích hợp tenant identifier theo cơ chế của Hibernate. Nhưng nếu chỉ thêm trường organizationId và lọc bằng application/Hibernate @Filter, **không suy ra cache tự tách quyền theo organization**.
+With properly configured Hibernate multi-tenancy, cache keys/providers can include the tenant identifier via Hibernate mechanisms. However, if you merely add an `organizationId` field and filter manually or via `@Filter`, **do not infer that caches automatically partition by organization**.
 
-Một entity cache hit có thể tránh DB query; authorization không được phép phụ thuộc việc SQL luôn được chạy. Các rows nhạy cảm hoặc quyền thay đổi nhanh có thể không phù hợp với L2 cache.
+An entity cache hit skips the DB query; authorization must never depend on SQL always running. Sensitive rows or rapidly changing permissions may not suit L2 caching.
 
-### 32.3. Spring Cache key phải chứa scope
+### 32.3. Spring Cache Keys Must Include Scope
 
-Sai:
+Wrong:
 
 ~~~java
 @Cacheable("orderRows")
 public OrderRow getOrder(Long orderId) { ... }
 ~~~
 
-nếu method có business behavior phụ thuộc active organization nhưng cache key chỉ có orderId theo cách không xác minh authorization trước khi trả cache hit.
+if method behavior depends on the active organization while the cache key contains only `orderId` without enforcing authorization before returning a cache hit.
 
-Hướng cần thiết kế:
+Proper design:
 
 ~~~java
 @Cacheable(
@@ -1823,21 +1823,21 @@ Hướng cần thiết kế:
 )
 public OrderRow getOrder(
         Long organizationId, Long orderId) {
-    // Authorization phải được thực thi ở boundary.
+    // Authorization must be enforced at the boundary.
 }
 ~~~
 
-Key chứa organization ID **vẫn không thay thế** kiểm tra membership/permission. Ngoài ra, nếu authorization logic nằm *bên trong* method được @Cacheable intercept, một cache hit có thể bỏ qua body và kiểm tra đó. Đặt auth ở lớp luôn chạy trước cache read, hoặc dùng cấu trúc access control phù hợp với cache contract.
+A key containing the organization ID **still does not replace** membership/permission checks. Furthermore, if authorization logic lives *inside* a `@Cacheable`-intercepted method, a cache hit bypasses the method body and that check. Place auth in a layer that runs before cache lookup, or use access control aligned with the cache contract.
 
-### 32.4. Cache business key
+### 32.4. Caching Business Keys
 
-Nếu cache Customer theo customer_code, key phải chứa organizationId và các namespace bổ sung như store/fiscal year nếu business key cần. Cache key chỉ "C-001" có thể cho dữ liệu organization 8 bị dùng khi organization 7 cùng có mã đó.
+When caching Customers by `customer_code`, include `organizationId` plus any extra namespaces like store or fiscal year if required. Caching by `"C-001"` alone can serve organization 8's data to organization 7 when both use that code.
 
-## 33. Migration từ schema đơn tổ chức sang schema nhiều tổ chức
+## 33. Migrating from a Single-Organization Schema to a Multi-Organization Schema
 
-Đây là bài toán phổ biến khi một ứng dụng ban đầu chỉ phục vụ một công ty, sau đó trở thành SaaS.
+This is common when an app built for one company expands into SaaS.
 
-Schema cũ:
+Old schema:
 
 ~~~sql
 CREATE TABLE customers (
@@ -1851,9 +1851,9 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Để chuyển sang nhiều organizations, **không nên** chỉ thêm organization_id NOT NULL trong một bước rồi deploy app mới mà không backfill.
+To support multiple organizations, **never** add `organization_id NOT NULL` in one step and deploy new app code without backfilling.
 
-### 33.1. Giai đoạn expand
+### 33.1. Expand Phase
 
 ~~~sql
 ALTER TABLE customers
@@ -1863,11 +1863,11 @@ ALTER TABLE purchase_orders
 ADD COLUMN organization_id BIGINT;
 ~~~
 
-Lúc này dữ liệu cũ chưa có organization. Không bật NOT NULL ngay khi còn rows cần gán.
+Legacy rows have no organization yet. Do not enable `NOT NULL` while rows remain unassigned.
 
-### 33.2. Backfill dữ liệu cũ
+### 33.2. Backfill Legacy Data
 
-Xác định organization mặc định hoặc mapping từ hệ thống legacy:
+Determine the default organization or legacy mapping:
 
 ~~~sql
 UPDATE customers
@@ -1881,9 +1881,9 @@ WHERE o.customer_id = c.id
   AND o.organization_id IS NULL;
 ~~~
 
-Các tham số :legacyOrganizationId là biểu tượng cho migration/backfill job có parameter binding; SQL file migration thuần cần giá trị hoặc cách truyền phù hợp. Với bảng lớn, chia batch và theo dõi progress/locks/WAL.
+`:legacyOrganizationId` represents a bound parameter in a backfill job; plain SQL migration files need concrete values or appropriate parameterization. For large tables, batch updates and monitor progress, locks, and WAL.
 
-### 33.3. Kiểm tra tính đúng trước khi đặt constraint
+### 33.3. Verify Correctness Before Adding Constraints
 
 ~~~sql
 SELECT o.id, o.organization_id, c.organization_id
@@ -1892,11 +1892,11 @@ JOIN customers c ON c.id = o.customer_id
 WHERE o.organization_id IS DISTINCT FROM c.organization_id;
 ~~~
 
-Kết quả phải rỗng theo business invariant. Kiểm tra NULLs, orphan references và duplicate business keys theo organization.
+The result must be empty per the business invariant. Also check for `NULL`s, orphan references, and duplicate per-organization business keys.
 
-### 33.4. Giai đoạn thêm keys/constraints
+### 33.4. Adding Keys/Constraints Phase
 
-Sau khi dữ liệu đúng:
+Once data is clean:
 
 ~~~sql
 ALTER TABLE customers
@@ -1915,11 +1915,11 @@ FOREIGN KEY (organization_id, customer_id)
 REFERENCES customers(organization_id, id);
 ~~~
 
-Phải xem constraints/unique keys cũ cần giữ hay bỏ. Nếu customer_code đã UNIQUE toàn bảng, muốn cho hai org dùng cùng mã cần migration thay đổi constraint, sau khi mọi writer/reader đã có organization scope đúng.
+Decide which old constraints/unique keys to retain or drop. If `customer_code` had a table-wide `UNIQUE`, migrate to `(organization_id, customer_code)` only after all readers/writers carry the proper organization scope.
 
-### 33.5. Online migration và NOT VALID
+### 33.5. Online Migrations and `NOT VALID`
 
-Trên PostgreSQL, có thể dùng FOREIGN KEY ... NOT VALID rồi VALIDATE CONSTRAINT ở giai đoạn riêng để giảm ảnh hưởng của việc kiểm tra toàn bộ dữ liệu cũ trong một statement:
+On PostgreSQL, `FOREIGN KEY ... NOT VALID` followed by `VALIDATE CONSTRAINT` in a separate step reduces lock disruption from scanning all historical rows in one statement:
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -1932,59 +1932,59 @@ ALTER TABLE purchase_orders
 VALIDATE CONSTRAINT fk_order_customer_same_org;
 ~~~
 
-NOT VALID không có nghĩa bỏ qua mọi ghi mới: PostgreSQL vẫn enforce FK cho những writes mới phù hợp, còn dữ liệu lịch sử được xác minh khi VALIDATE. Cần có referenced UNIQUE trước; các bước này phải được phối hợp với application rollout, locks và version PostgreSQL.
+`NOT VALID` does not skip checking new writes: PostgreSQL still enforces the FK for new/updated rows, while historical rows are verified during `VALIDATE`. The referenced `UNIQUE` must already exist; coordinate these steps with app rollouts, lock timeouts, and PostgreSQL version behavior.
 
-Với unique index lớn, CREATE UNIQUE INDEX CONCURRENTLY có thể giảm thời gian blocking nhưng không chạy trong transaction block thông thường; migration tool phải hỗ trợ non-transactional step phù hợp. Không tự chạy online DDL trên production mà chưa xem lock/rollback plan.
+For large unique indexes, `CREATE UNIQUE INDEX CONCURRENTLY` reduces blocking but cannot run inside a regular transaction block; the migration tool must support non-transactional steps. Never run online DDL in production without checking lock and rollback plans.
 
-### 33.6. Expand–contract qua nhiều phiên bản app
+### 33.6. Expand–Contract Across Multiple App Versions
 
 ~~~mermaid
 flowchart TD
-    A[Schema legacy không org_id] --> B[Expand: thêm org_id nullable]
-    B --> C[Backfill và app dual-compatible]
-    C --> D[Chuyển queries và writes sang org scope]
-    D --> E[Validate dữ liệu cùng org]
-    E --> F[Thêm NOT NULL UNIQUE composite FK]
-    F --> G[Contract: bỏ legacy key/policy]
+    A[Legacy schema without org_id] --> B[Expand: add nullable org_id]
+    B --> C[Backfill and dual-compatible app]
+    C --> D[Move queries and writes to org scope]
+    D --> E[Validate same-org data]
+    E --> F[Add NOT NULL UNIQUE composite FK]
+    F --> G[Contract: remove legacy keys/policies]
 ~~~
 
-Nếu app cũ vẫn ghi row mà không có organization_id, thêm NOT NULL quá sớm sẽ làm request lỗi. Lập compatibility matrix giữa app versions và schema versions; không chỉ dựa vào Hibernate ddl-auto=update để thực hiện các bước chuyển đổi.
+If older app versions still insert rows without `organization_id`, enforcing `NOT NULL` prematurely will break requests. Maintain an app-version/schema-version compatibility matrix; never rely solely on Hibernate `ddl-auto=update` for these transitions.
 
-## 34. Migration từ global ID sang composite primary key khó hơn nhiều
+## 34. Migrating from Global IDs to Composite Primary Keys Is Much Harder
 
-Thay PK(id) thành PK(organization_id,local_id) kéo theo:
+Changing `PK(id)` to `PK(organization_id, local_id)` entails:
 
-- Mọi FKs đang tham chiếu id cần chuyển sang composite.
-- ORM @Id/repository IDs/API/cache keys thay đổi.
-- Dữ liệu legacy phải có organization_id chính xác ở mọi cấp.
-- Sequences/ID generators cần thiết kế lại.
-- Hệ thống khác có thể lưu old IDs.
-- Các transactions đang chạy và rolling deployments cần tương thích.
+- Every FK referencing `id` must switch to composite.
+- ORM `@Id`, repository ID types, APIs, and cache keys change.
+- Legacy data must have accurate `organization_id` at every level.
+- Sequences/ID generators must be redesigned.
+- External systems may store old IDs.
+- In-flight transactions and rolling deployments need compatibility.
 
-Thường nên cân nhắc **giữ global PK và thêm composite UNIQUE/FKs** nếu đã có hệ sinh thái lớn phụ thuộc ID. Đổi PK chỉ khi lợi ích kiến trúc đủ lớn và có migration multi-phase được thử thật.
+Often it is better to **keep the global PK and add composite `UNIQUE`/FKs** when a large ecosystem already depends on IDs. Change PKs only when the architectural payoff justifies a thoroughly tested multi-phase migration.
 
-### 34.1. Không thay PK bằng một câu ALTER rồi dừng
+### 34.1. Never Change a PK with a Single `ALTER` Statement
 
 ~~~sql
 ALTER TABLE purchase_orders
 DROP CONSTRAINT purchase_orders_pkey;
 ~~~
 
-Đây là thao tác phá vỡ referenced FKs và assumptions. Một migration phải giải quyết dependency graph, dữ liệu lịch sử, application code, replication, backup và rollback. Đừng lấy ví dụ SQL đơn giản này làm kế hoạch deploy.
+This breaks referencing FKs and assumptions. A migration must address the dependency graph, historical data, application code, replication, backups, and rollbacks. Never treat a toy SQL snippet as a deployment plan.
 
-### 34.2. Cơ chế legacy ID mapping
+### 34.2. Legacy ID Mapping Mechanism
 
-Khi chuyển identity scheme, có thể cần bảng ánh xạ:
+When changing identity schemes, a mapping table may be needed:
 
 ~~~text
 legacy_order_id -> organization_id, new_local_id
 ~~~
 
-Nó giúp imports, integrations và event consumers tra cứu trong giai đoạn chuyển đổi. Cần unique constraints và retention policy; không để mapping table trở thành đường bypass authorization.
+It helps imports, integrations, and event consumers translate IDs during transition. Apply unique constraints and retention policies, and ensure the mapping table never becomes an authorization bypass.
 
-## 35. Audit, event và tích hợp ngoài cần mang organization context
+## 35. Audits, Events, and External Integrations Must Carry Organization Context
 
-Một event:
+An event:
 
 ~~~json
 {
@@ -1996,9 +1996,9 @@ Một event:
 }
 ~~~
 
-Event nên có organizationId đáng tin cậy, correlation/idempotency key và schema version theo contract thực tế. Không chỉ publish orderNumber = SO-001: consumer không biết đó là tổ chức nào.
+Events should include a trusted `organizationId`, correlation/idempotency key, and schema version per contract. Never publish only `orderNumber = SO-001`: consumers would not know which organization it belongs to.
 
-### 35.1. Outbox cũng là organization-owned data
+### 35.1. Outbox Is Also Organization-Owned Data
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -2012,46 +2012,46 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-Nếu outbox_event tham chiếu một Order cụ thể và cần DB same-org integrity, có thể thêm FK ghép (organization_id, aggregate_id) cho một loại outbox chuyên biệt. Với polymorphic aggregate_type nhiều bảng, FK chung không thể trực tiếp tham chiếu nhiều parent tables bằng một constraint; chọn event schema/service invariants hoặc outbox tables khác theo thiết kế.
+If `outbox_event` references a specific Order and needs DB same-org integrity, a composite FK `(organization_id, aggregate_id)` can be added on a specialized outbox table. For polymorphic `aggregate_type` spanning many tables, a single FK cannot reference multiple parent tables directly; enforce invariants via event schemas, services, or separate outbox tables.
 
-### 35.2. Consumer phải xác minh organization scope
+### 35.2. Consumers Must Verify Organization Scope
 
-Message broker thường không mang ORM Session/tenant filter từ producer. Consumer phải dùng organizationId trong event để thiết lập authorization/routing context đã được tin cậy theo contract, kiểm tra schema và không cho một tenant phát event giả của tenant khác qua public endpoint.
+Message brokers do not carry the producer's ORM Session or tenant filter. Consumers must use `organizationId` from the event to establish trusted authorization/routing context per contract, validate schemas, and prevent tenants from forging events for other tenants through public endpoints.
 
-### 35.3. Idempotency theo tổ chức
+### 35.3. Organization-Scoped Idempotency
 
-Một request idempotency key như REQUEST-001 có thể được hai organizations sử dụng. Nếu uniqueness chỉ theo key sẽ gây xung đột giả:
+An idempotency key like `REQUEST-001` may be used by two different organizations. Uniqueness on the key alone would cause false collisions:
 
 ~~~sql
 UNIQUE (organization_id, idempotency_key)
 ~~~
 
-nếu business cho phép trùng giữa tổ chức. Nếu một payment provider yêu cầu key global, có thể xây key từ organization ID và request key theo cách không rò rỉ thông tin.
+when business rules allow reuse across organizations. If an external payment provider requires a global key, derive it from the organization ID and request key in a way that avoids leaking sensitive details.
 
-## 36. Kiểm thử same-organization integrity bằng PostgreSQL thật
+## 36. Testing Same-Organization Integrity with Real PostgreSQL
 
-Test bằng PostgreSQL Testcontainers tốt hơn chỉ dựa vào H2 khi cần xác minh composite FKs, partial indexes và RLS.
+Testing with PostgreSQL Testcontainers is far better than relying on H2 alone when verifying composite FKs, partial indexes, and RLS.
 
-### 36.1. Ma trận kiểm thử cốt lõi
+### 36.1. Core Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 |---|---|
-| Hai org dùng cùng customer_code | Hợp lệ nếu UNIQUE theo org |
-| Cùng org dùng trùng customer_code | DB từ chối (UNIQUE) |
-| Order org 7 tham chiếu Customer org 7 | Hợp lệ |
-| Order org 7 tham chiếu Customer org 8 | DB từ chối (composite FK) |
-| Item org 7 tham chiếu Order org 8 | DB từ chối (composite FK) |
-| User org 7 gọi API Order org 8 theo ID | Service từ chối, không lộ dữ liệu |
-| findById được gọi nhầm trong code | Code review/test nhận ra thiếu scope |
-| Native SQL nhập row cross-org | DB từ chối |
-| Bulk UPDATE thiếu org | Test phát hiện, sửa query predicate |
-| Soft delete mã C-001 rồi tái sử dụng | Theo unique policy đã chọn |
-| Restore deleted C-001 khi có active C-001 | Conflict được xử lý đúng |
-| Cache key chỉ dùng business code | Test phát hiện lẫn dữ liệu giữa org |
-| Đổi org trong cùng Session | Không được dùng managed state cũ như scope mới |
-| External event OrderPlaced cùng orderNumber hai org | Consumer phân biệt rõ organization |
+| Two orgs use same `customer_code` | Allowed if `UNIQUE` per org |
+| Same org uses duplicate `customer_code` | DB rejects (`UNIQUE`) |
+| Order org 7 references Customer org 7 | Allowed |
+| Order org 7 references Customer org 8 | DB rejects (composite FK) |
+| Item org 7 references Order org 8 | DB rejects (composite FK) |
+| Org 7 user calls API for Org 8 Order by ID | Service denies, zero data leaked |
+| `findById` accidentally called in code | Code review/tests catch missing scope |
+| Native SQL inserts cross-org row | DB rejects |
+| Bulk `UPDATE` missing org | Test catches bug, query predicate fixed |
+| Soft-delete code `C-001` then reuse | Matches chosen unique policy |
+| Restore deleted `C-001` while active `C-001` exists | Conflict handled properly |
+| Cache keyed only by business code | Test catches cross-org leak |
+| Switch org inside same Session | Old managed state never reused across scopes |
+| External `OrderPlaced` event with same `orderNumber` in two orgs | Consumer distinguishes organizations |
 
-### 36.2. Test SQL constraint trực tiếp
+### 36.2. Testing SQL Constraints Directly
 
 ~~~java
 @Test
@@ -2070,14 +2070,14 @@ void rejectsCrossOrganizationOrderCustomer() {
 }
 ~~~
 
-Lưu ý: constructor PurchaseOrder minh họa ở trên tự kiểm tra organization, nên test này **có thể fail tại domain validation trước khi DB được gọi**. Để kiểm tra composite FK thực sự, phải cố ý dùng JDBC/native INSERT cross-org trên database test hoặc một fixture mapping được kiểm soát để không bị validation ứng dụng chặn trước.
+Note: the illustrative `PurchaseOrder` constructor validates the organization itself, so this test **may fail at domain validation before hitting the DB**. To verify the real composite FK, intentionally execute a cross-org JDBC/native `INSERT` against the test database or use a fixture mapping bypassing application validation.
 
-Đây là khác biệt rất quan trọng giữa:
+This highlights the vital distinction between:
 
-- Test kiểm tra service từ chối đúng.
-- Test kiểm tra **database** thực thi FK ngay cả khi service bị bypass.
+- Testing that the service rejects invalid input.
+- Testing that the **database** enforces the FK even if the service is bypassed.
 
-### 36.3. Test database trực tiếp với JDBC
+### 36.3. Testing the Database Directly with JDBC
 
 ~~~java
 @Test
@@ -2095,9 +2095,9 @@ void compositeForeignKeyRejectsCrossOrgReference() {
 }
 ~~~
 
-Fixture customers/organizations phải đã commit và migration đầy đủ. Nếu dùng @Transactional trên test, exception SQL ở PostgreSQL có thể khiến transaction aborted; chạy từng case trong transaction độc lập hoặc cleanup đúng.
+Customer/organization fixtures must already be committed and migrations complete. If `@Transactional` wraps the test, a PostgreSQL SQL exception marks the transaction aborted; run each case in its own transaction or clean up properly.
 
-### 36.4. Test PK ghép
+### 36.4. Testing Composite PKs
 
 ~~~java
 OrderKey a = new OrderKey(7L, localId);
@@ -2107,198 +2107,198 @@ assertNotEquals(a, b);
 assertEquals(a, new OrderKey(7L, localId));
 ~~~
 
-Sau đó persist hai CompositeOrders với cùng localId nhưng khác organizationId, xác nhận DB cho phép theo PK(organization_id,local_id). Với class demo tự tạo UUID, cần fixture có constructor/setter giúp kiểm soát localId trong test.
+Then persist two `CompositeOrder`s with the same `localId` and different `organizationId` values, verifying the DB permits both under `PK(organization_id, local_id)`. For demo classes that auto-generate UUIDs, provide a test fixture constructor/setter to control `localId`.
 
-### 36.5. Test hai tenant với API
+### 36.5. Two-Tenant API Tests
 
-1. Tạo user U7 chỉ thuộc organization 7.
-2. Tạo Order 901 thuộc organization 8.
-3. Gọi GET/PATCH/DELETE bằng U7 với ID 901.
-4. Xác nhận response policy (404/403) và không sửa dữ liệu.
-5. Kiểm tra cả orderNumber trùng giữa organizations.
-6. Test role admin organization 7 vẫn không mặc nhiên có quyền org 8.
+1. Create user `U7` belonging only to organization 7.
+2. Create Order 901 belonging to organization 8.
+3. Call `GET`/`PATCH`/`DELETE` as `U7` with ID 901.
+4. Assert response policy (`404`/`403`) and unchanged data.
+5. Also test duplicate `orderNumber` across organizations.
+6. Test that an admin role in organization 7 does not implicitly grant access to org 8.
 
-### 36.6. Test concurrency
+### 36.6. Concurrency Tests
 
-Chạy hai transactions tạo Customer C-001 ở cùng organization. Database UNIQUE phải chặn một giao dịch. Kiểm tra exception được map ở boundary đúng và transaction thất bại rollback, không catch rồi tiếp tục sử dụng EntityManager đã bị lỗi.
+Run two concurrent transactions creating Customer `C-001` in the same organization. Database `UNIQUE` must reject one of them. Verify the exception maps properly at the boundary and the failed transaction rolls back—never catch and continue using the broken `EntityManager`.
 
-### 36.7. Test RLS và cache
+### 36.7. RLS and Cache Tests
 
-Nếu dùng RLS, test với runtime DB role (không phải superuser), SET LOCAL organization context trên connection đúng, thử SELECT/INSERT/UPDATE cross-org. Nếu dùng L2/Spring cache, test không lộ dữ liệu cross-org khi cache warm và khi đổi organization trong request khác.
+If using RLS, test with the runtime DB role (not superuser), `SET LOCAL` organization context on the right connection, and attempt cross-org `SELECT`/`INSERT`/`UPDATE`. If using L2/Spring caching, verify zero cross-org data leaks when caches are warm and when switching organizations across requests.
 
-## 37. Các lỗi thường gặp
+## 37. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Order thuộc org A có Customer org B | FK chỉ theo customer_id | Composite FK (organization_id,customer_id) |
-| Code khách hàng C-001 không tạo được ở org B | UNIQUE(customer_code) global sai scope | UNIQUE(organization_id,customer_code) |
-| Query JOIN mã C-001 trả nhiều Customer | JOIN chỉ theo business code | JOIN thêm organization_id/namespace |
-| findById trả Order ngoài org | Không kiểm tra quyền/scope | Scoped repository + authorization |
-| UUID khó đoán vẫn truy cập chéo | Nhầm UUID với security | Enforce org membership và object permissions |
-| Entity filter đã bật nhưng vẫn đọc được row cũ | L1 managed instance hoặc direct load path | Context mới, auth độc lập |
-| Mapping @JoinColumns báo duplicate column | Hai properties cùng ghi một column | Xác định writable vs read-only mapping |
-| Mapping composite join không tìm được parent | Referenced columns không UNIQUE/PK hoặc metadata sai | Tạo UNIQUE đúng, map referencedColumnName |
-| Child được gán tenantId khác parentId | Helper không đồng bộ scalar/association | Constructor invariant và DB composite FK |
-| Hibernate validate pass nhưng FK sai | Validator không kiểm tra đầy đủ mọi constraint | Test PostgreSQL catalogs/constraint violation |
-| Duplicate customer code khi concurrent create | Chỉ kiểm tra exists | DB UNIQUE và conflict handling |
-| @EmbeddedId query không tìm đúng | equals/hashCode thiếu field hoặc ID mutable | Composite ID immutable với equals/hashCode đúng |
-| Change organization gây FK errors | Owner bị đổi tùy tiện | Cấm setter, transfer workflow riêng |
-| Soft delete rồi vẫn không tái sử dụng code | UNIQUE toàn phần vẫn tồn tại | Partial UNIQUE nếu business cho phép |
-| Restore deleted bị UNIQUE violation | Active row đã dùng business key | Resolve conflict trong restore workflow |
-| Native SQL/bulk DML sửa org khác | Query thiếu organization predicate | Scoped DML + kiểm tra affected rows |
-| Cache key C-001 lẫn hai org | Không chứa organization namespace | Scoped cache key + authorization trước cache |
-| RLS test pass ở dev nhưng prod lộ row | Test dùng role bypass hoặc session setting sai | Test runtime role, transaction-local context |
-| Migration gặp lỗi NOT NULL org_id | Rows cũ chưa backfill | Expand–backfill–validate–contract |
-| FK mới thất bại trên dữ liệu cũ | Có cross-org legacy links | Reconcile dữ liệu trước constraint |
-| Import external cross-org bị từ chối | Composite FK hoạt động đúng | Sửa pipeline mapping, không bỏ FK |
-| API chỉ truyền local_id nhưng tìm nhầm org | Không truyền organization context | ID scoped object và authorized org resolution |
+| Org A Order links to Org B Customer | FK only on `customer_id` | Composite FK `(organization_id, customer_id)` |
+| Customer code `C-001` blocked in Org B | Wrong global `UNIQUE(customer_code)` | `UNIQUE(organization_id, customer_code)` |
+| `JOIN` on code `C-001` returns multiple Customers | Join only by business code | Join on `organization_id`/namespace too |
+| `findById` returns out-of-org Order | Missing scope/permission check | Scoped repository + authorization |
+| Unpredictable UUID still accessed cross-org | Mistaking UUID for security | Enforce org membership & object permissions |
+| Entity filter enabled yet reads old row | L1 managed instance or direct load | Fresh context, independent auth |
+| `@JoinColumns` reports duplicate column | Two properties write same column | Separate writable vs. read-only mapping |
+| Composite join cannot find parent | Referenced columns not `UNIQUE`/PK or bad metadata | Create matching `UNIQUE`, map `referencedColumnName` |
+| Child gets `tenantId` different from parent | Helper failed to sync scalar/association | Constructor invariant + DB composite FK |
+| Hibernate `validate` passes yet FK wrong | Validator does not verify all constraints | Test PostgreSQL catalogs/constraint violations |
+| Duplicate customer code on concurrent create | Checked `exists` only | DB `UNIQUE` + conflict handling |
+| `@EmbeddedId` lookup fails | `equals`/`hashCode` missing field or mutable ID | Immutable composite ID with proper `equals`/`hashCode` |
+| Changing org throws FK errors | Arbitrary ownership change | Forbid setter; dedicated transfer workflow |
+| Soft delete blocks code reuse | Full `UNIQUE` still present | Partial `UNIQUE` if domain allows |
+| Restore hits `UNIQUE` violation | Active row took the business key | Resolve conflict in restore workflow |
+| Native SQL/bulk DML updates other orgs | Missing organization predicate | Scoped DML + affected-row checks |
+| Cache key `C-001` mixes two orgs | Missing organization namespace | Scoped cache key + auth before cache hit |
+| RLS passes in dev, leaks in prod | Test used bypass role or bad session setting | Test runtime role, transaction-local context |
+| Migration fails on `NOT NULL org_id` | Unbackfilled legacy rows | Expand–backfill–validate–contract |
+| New FK fails on legacy data | Existing cross-org legacy links | Reconcile data before adding constraint |
+| External import rejected cross-org | Composite FK working properly | Fix import mapping; never drop FK |
+| API passes `local_id` and hits wrong org | Missing organization context | Scoped object IDs and authorized org resolution |
 
-## 38. Bài tập thực hành theo cấp độ
+## 38. Graded Hands-On Exercises
 
-### Bài A — Khóa chính và business key
+### Exercise A — Primary Keys and Business Keys
 
-1. Tạo bảng organizations, customers với id global PK.
-2. Đặt UNIQUE(organization_id,customer_code).
-3. Thêm Customer C-001 vào org 7 và 8; xác nhận thành công.
-4. Thêm C-001 lần hai vào org 7; xác nhận UNIQUE violation.
-5. Đổi customer_code trên Customer đầu tiên; kiểm tra id không đổi.
-6. Giải thích vì sao không nên dùng customer_code làm PK khi có thể đổi.
+1. Create `organizations` and `customers` with global PK `id`.
+2. Add `UNIQUE(organization_id, customer_code)`.
+3. Insert Customer `C-001` into orgs 7 and 8; confirm success.
+4. Insert `C-001` a second time into org 7; confirm `UNIQUE` violation.
+5. Change `customer_code` on the first Customer; verify `id` stays unchanged.
+6. Explain why `customer_code` should not be the PK if it can change.
 
-### Bài B — Composite FK ngăn cross-org
+### Exercise B — Composite FK Preventing Cross-Org Links
 
-1. Tạo customers với UNIQUE(organization_id,id).
-2. Tạo purchase_orders với FK ghép.
-3. Insert Order org 7 cho Customer org 7.
-4. Insert Order org 7 cho Customer org 8 và quan sát 23503.
-5. So sánh nếu chỉ dùng FK(customer_id), trên database test riêng.
-6. Thêm FK ghép cho order_items → purchase_orders.
+1. Create `customers` with `UNIQUE(organization_id, id)`.
+2. Create `purchase_orders` with a composite FK.
+3. Insert an org 7 Order for an org 7 Customer.
+4. Insert an org 7 Order for an org 8 Customer and observe SQLSTATE `23503`.
+5. Compare with using `FK(customer_id)` alone on a separate test database.
+6. Add a composite FK for `order_items → purchase_orders`.
 
-### Bài C — JPA mapping
+### Exercise C — JPA Mapping
 
-1. Map Customer và PurchaseOrder bằng scalar organizationId/customerId.
-2. Thêm @JoinColumns read-only cho association.
-3. Test load lazy Customer từ Order thuộc cùng org.
-4. Tạo domain method changeCustomer chỉ cho phép cùng org.
-5. Test direct JDBC insert cross-org bị DB chặn.
-6. So sánh với mapping @ManyToOne chỉ theo customer_id.
+1. Map `Customer` and `PurchaseOrder` using scalar `organizationId`/`customerId`.
+2. Add read-only `@JoinColumns` for the association.
+3. Test lazy loading `Customer` from a same-org `Order`.
+4. Add a domain method `changeCustomer` allowing same-org changes only.
+5. Test direct JDBC cross-org insert is blocked by the DB.
+6. Compare with a `@ManyToOne` mapping on `customer_id` alone.
 
-### Bài D — Composite primary key
+### Exercise D — Composite Primary Keys
 
-1. Tạo OrderKey implements Serializable với organizationId và UUID localId.
-2. Implement equals/hashCode.
-3. Tạo CompositeOrder @EmbeddedId và repository ID OrderKey.
-4. Persist cùng localId ở hai organizations.
-5. Kiểm tra findById(new OrderKey(orgId,localId)).
-6. Đánh giá trade-off với global surrogate id + composite FK.
+1. Create `OrderKey implements Serializable` with `organizationId` and `UUID localId`.
+2. Implement `equals`/`hashCode`.
+3. Create `CompositeOrder` with `@EmbeddedId` and repository ID type `OrderKey`.
+4. Persist the same `localId` across two organizations.
+5. Verify `findById(new OrderKey(orgId, localId))`.
+6. Evaluate trade-offs against global surrogate ID + composite FK.
 
-### Bài E — Repository bảo mật
+### Exercise E — Secure Repositories
 
-1. Viết findByIdAndOrganizationId.
-2. Tạo user thuộc org 7 và Order thuộc org 8.
-3. Kiểm tra service getOrder từ chối.
-4. Đổi API từ findById sang scoped query.
-5. Test cả update/delete và bulk DML.
-6. Giải thích vì sao UUID và @Filter chưa đủ authorization.
+1. Write `findByIdAndOrganizationId`.
+2. Create a user in org 7 and an Order in org 8.
+3. Verify `getOrder` denies access.
+4. Migrate APIs from `findById` to scoped queries.
+5. Test updates/deletes and bulk DML as well.
+6. Explain why UUIDs and `@Filter` alone are insufficient for authorization.
 
-### Bài F — Membership và global references
+### Exercise F — Memberships and Global References
 
-1. Tạo organization_memberships PK(organization_id,user_id).
-2. Thêm một user tham gia hai organizations với role khác nhau.
-3. Chọn active organization bằng dữ liệu đã xác minh.
-4. Tạo bảng currencies dùng chung, không có organization_id.
-5. Tạo bảng products thuộc tổ chức và OrderItem FK ghép tới Product.
-6. Thiết kế OrganizationProductAccess nếu cần chia sẻ một global product.
+1. Create `organization_memberships` with `PK(organization_id, user_id)`.
+2. Add one user to two organizations with different roles.
+3. Select the active organization using verified data.
+4. Create a shared `currencies` table without `organization_id`.
+5. Create an organization-owned `products` table and composite FK from `OrderItem` to `Product`.
+6. Design `OrganizationProductAccess` if sharing a global product is required.
 
-### Bài G — Soft delete và business uniqueness
+### Exercise G — Soft Deletes and Business Uniqueness
 
-1. Tạo Customer C-001 org 7, sau đó soft-delete.
-2. Thử tạo C-001 mới khi còn UNIQUE toàn phần; quan sát conflict.
-3. Thay bằng partial unique index theo active rows trên DB test.
-4. Tạo C-001 mới; thử restore C-001 cũ.
-5. Thiết kế cách giải quyết restore conflict.
-6. Giữ UNIQUE(organization_id,id) đầy đủ phục vụ FK.
+1. Create Customer `C-001` in org 7, then soft-delete it.
+2. Try creating a new `C-001` while full `UNIQUE` remains; observe the conflict.
+3. Switch to a partial unique index on active rows in a test DB.
+4. Create a new `C-001`; try restoring the old `C-001`.
+5. Design conflict resolution for restores.
+6. Retain full `UNIQUE(organization_id, id)` for FKs.
 
-### Bài H — Migration dữ liệu cũ
+### Exercise H — Legacy Data Migration
 
-1. Dựng schema đơn tổ chức với Customers/Orders/Items có dữ liệu.
-2. Expand thêm organization_id nullable.
-3. Backfill theo parent–child.
-4. Query tìm cross-org mismatches và NULLs.
-5. Thêm UNIQUE ghép và composite FKs.
-6. Chạy Hibernate schema validate sau migrations.
-7. Chạy Testcontainers upgrade từ DB legacy thay vì chỉ DB trống.
+1. Set up a single-organization schema with populated `Customers`/`Orders`/`Items`.
+2. Expand by adding nullable `organization_id`.
+3. Backfill along parent–child chains.
+4. Query for cross-org mismatches and `NULL`s.
+5. Add composite `UNIQUE` and composite FKs.
+6. Run Hibernate schema `validate` after migrations.
+7. Run Testcontainers upgrading from a legacy DB rather than only an empty DB.
 
-### Bài I — RLS/cache/concurrency
+### Exercise I — RLS/Cache/Concurrency
 
-1. Bật PostgreSQL RLS với runtime role.
-2. Thiết lập app.organization_id bằng transaction-local setting.
-3. Test không đọc/ghi chéo bằng native SQL.
-4. Thử cùng business key ở hai organizations trong Spring Cache.
-5. Thiết kế cache key có organizationId và auth trước cache hit.
-6. Chạy concurrent INSERT cùng customer_code và quan sát UNIQUE.
+1. Enable PostgreSQL RLS with a runtime role.
+2. Set `app.organization_id` via transaction-local setting.
+3. Verify no cross-reads/writes via native SQL.
+4. Test identical business keys across two organizations in Spring Cache.
+5. Design a cache key containing `organizationId` and perform auth before cache hits.
+6. Run concurrent `INSERT`s with the same `customer_code` and observe `UNIQUE`.
 
-## 39. Checklist thiết kế dữ liệu nhiều tổ chức
+## 39. Multi-Organization Data Design Checklist
 
-1. **Organization hay tenant là ranh giới sở hữu chính?** Có phân tầng hay không?
-2. Mỗi entity là global reference, organization-owned hay shared-with-permission?
-3. Khóa chính chọn global surrogate hay composite (organization_id,local_id)? Vì sao?
-4. Khóa nghiệp vụ có phạm vi UNIQUE đúng organization/store/fiscal year không?
-5. Business key có thể thay đổi, bị xóa mềm hoặc tái sử dụng không?
-6. Mọi FK giữa các organization-owned rows có bảo đảm cùng organization không?
-7. Parent table có UNIQUE/PK phù hợp cho composite FK chưa?
-8. Mọi bảng cấp sâu có nhiều parent references đã kiểm tra same-org cho **từng** reference chưa?
-9. Các reference global/cross-org có được mô hình hóa chủ đích không?
-10. Entity mapping có @JoinColumns đúng cột, đúng referencedColumnName không?
-11. Có cột được map writable hai lần gây conflict không?
-12. Nếu dùng @EmbeddedId, ID class có immutable fields và equals/hashCode đúng không?
-13. Có public setter cho organizationId gây ownership changes vô tình không?
-14. Repository có method scoped theo organization không, hay còn dùng findById trần?
-15. Organization ID từ request có được xác minh với principal và membership không?
-16. Có object-level permission ngoài organization membership không?
-17. Các query HQL/Criteria/native/DTO/join theo business key có điều kiện organization đầy đủ không?
-18. Bulk UPDATE/DELETE và import pipelines có bảo vệ scope không?
-19. Có DB UNIQUE/FK/CHECK để bảo vệ mọi writer không?
-20. Constraint violation và optimistic conflict có rollback và map error đúng không?
-21. Soft-delete UNIQUE/restore behavior đã rõ chưa?
-22. Có mô hình riêng cho transfer ownership/cross-org sharing không?
-23. Hibernate Session/L1 và L2/application cache có bị dùng qua nhiều security scopes không?
-24. Nếu dùng RLS, role/setting/connection pool và cache bypass đã được test chưa?
-25. Index đã phục vụ WHERE organization_id và FK join chưa?
-26. Nếu dùng sharding/partitioning, PK/UNIQUE/FK rules có được xác minh trên DB thực không?
-27. Migration từ legacy schema có backfill và validation trước NOT NULL/FK không?
-28. Có integration test cố tình ghi cross-org qua JDBC/native SQL để chứng minh FK không?
-29. Có test user org A đọc/sửa dữ liệu org B qua mọi API path không?
-30. Có test concurrent creation, restore, membership revocation và cache-hit authorization không?
+1. **Is organization or tenant the primary ownership boundary?** Are there multiple tiers?
+2. Is each entity a global reference, organization-owned, or shared-with-permission?
+3. Should primary keys be global surrogates or composite `(organization_id, local_id)`? Why?
+4. Are business keys `UNIQUE` within the right organization/store/fiscal-year scope?
+5. Can business keys change, be soft-deleted, or be reused?
+6. Does every FK between organization-owned rows enforce the same organization?
+7. Do parent tables have the matching `UNIQUE`/PK for composite FKs?
+8. Have deep tables with multiple parent references checked same-org for **every** reference?
+9. Are global/cross-org references modeled intentionally?
+10. Do entity mappings specify `@JoinColumns` with the right columns and `referencedColumnName`?
+11. Are any columns mapped writable twice causing conflicts?
+12. If using `@EmbeddedId`, does the ID class have immutable fields and proper `equals`/`hashCode`?
+13. Is there any public `organizationId` setter allowing accidental ownership changes?
+14. Do repositories expose organization-scoped methods, or is bare `findById` still used?
+15. Is the request's organization ID verified against the principal and membership?
+16. Are object-level permissions needed beyond organization membership?
+17. Do all HQL/Criteria/native/DTO queries and business-key joins carry full organization predicates?
+18. Are bulk `UPDATE`/`DELETE` and import pipelines scope-protected?
+19. Are DB `UNIQUE`/FK/`CHECK` constraints protecting every writer?
+20. Do constraint violations and optimistic conflicts roll back and map errors cleanly?
+21. Are soft-delete `UNIQUE` and restore behaviors clearly defined?
+22. Is there a dedicated model for ownership transfers or cross-org sharing?
+23. Could Hibernate `Session`/L1 or L2/application caches be reused across security scopes?
+24. If using RLS, have role, setting, connection pool, and cache bypasses been tested?
+25. Do indexes support `WHERE organization_id` and FK joins?
+26. If sharding/partitioning, have PK/`UNIQUE`/FK rules been verified on the real DB?
+27. Do legacy schema migrations backfill and validate before adding `NOT NULL`/FKs?
+28. Are there integration tests attempting cross-org JDBC/native SQL writes to prove FKs?
+29. Are there tests where an org A user tries reading/editing org B data across all API paths?
+30. Are concurrent creations, restores, membership revocations, and cache-hit authorizations tested?
 
-## 40. Tổng kết: ba loại khóa, ba trách nhiệm
+## 40. Summary: Three Key Types, Three Responsibilities
 
 ~~~mermaid
 flowchart TD
     A[Organization scope] --> B[Primary key: row identity]
-    A --> C[Business key: uniqueness theo phạm vi]
-    A --> D[Composite FK: cùng organization]
+    A --> C[Business key: scoped uniqueness]
+    A --> D[Composite FK: same organization]
     B --> E[Hibernate entity identity]
-    C --> F[UNIQUE/index + tra cứu nghiệp vụ]
-    D --> G[DB từ chối cross-org relationships]
+    C --> F[UNIQUE/index + business lookup]
+    D --> G[DB rejects cross-org relationships]
     H[Authentication + Membership + Permission] --> I[Scoped repository/service]
     I --> B
     I --> C
     I --> D
 ~~~
 
-Các nguyên tắc cần nhớ:
+Principles to remember:
 
-1. **Primary key trả lời “đây là row nào?”** Một id toàn cục có thể định danh duy nhất mà vẫn không cho biết user được phép truy cập.
-2. **Business key trả lời “đối tượng được nhận diện thế nào trong domain?”** Với nhiều organizations, mã Customer/Order thường unique theo (organization_id, code), không unique toàn hệ thống.
-3. **Foreign key trả lời “quan hệ này có hợp lệ ở database không?”** FK chỉ trên customer_id có thể chấp nhận Customer thuộc tổ chức khác. FK ghép (organization_id,customer_id) → customers(organization_id,id) mới enforce same-organization.
-4. **Nếu PK chỉ trên id, có thể cần UNIQUE(organization_id,id)** ở parent để PostgreSQL cho phép FK ghép tham chiếu.
-5. **Composite PK là một lựa chọn khác, không phải bắt buộc.** @EmbeddedId giúp biểu diễn scope trong ID nhưng có chi phí mapping/index/API.
-6. **Organization ownership nên ổn định.** Chuyển dữ liệu giữa các tổ chức cần một workflow tường minh, không chỉ sửa organization_id.
-7. **Global catalog, Membership và shared resources có phạm vi riêng.** Không áp dụng same-org FK một cách máy móc lên quan hệ cố ý chia sẻ.
-8. **Application authorization không thể thay bằng PK/FK.** Kiểm tra membership, permission và query scoped cho mọi read/write.
-9. **Hibernate Filter và cache không tự bảo vệ mọi đường đọc.** Entity đã managed, native SQL, bulk DML và application cache cần được thiết kế riêng.
-10. **UNIQUE/FOREIGN KEY ở database bảo vệ cả khi ORM bị bypass.** Các điều kiện đó cần nằm trong migrations được kiểm soát.
-11. **Soft delete thay đổi uniqueness theo nghiệp vụ**, nhưng partial UNIQUE cho business key không thay referenced UNIQUE dùng bởi FK.
-12. **Kiểm thử phải cố tình tìm cách phá ranh giới tổ chức**, từ SQL trực tiếp tới API, cache, concurrency, migration và các transactions khác nhau.
+1. **Primary key answers "which row is this?"** A global ID uniquely identifies a row yet still does not say whether the user may access it.
+2. **Business key answers "how is this object identified in the domain?"** Across multiple organizations, customer/order codes are usually unique per `(organization_id, code)`, not globally.
+3. **Foreign key answers "is this relationship valid in the database?"** An FK on `customer_id` alone can accept a Customer from another organization. Only composite `(organization_id, customer_id) → customers(organization_id, id)` enforces same-organization integrity.
+4. **When PK is on `id` alone, `UNIQUE(organization_id, id)` may be needed** on the parent so PostgreSQL allows composite FKs to reference it.
+5. **Composite PKs are an alternative, not mandatory.** `@EmbeddedId` expresses scope in the ID, at higher mapping/index/API cost.
+6. **Organization ownership should be immutable.** Moving data between organizations demands an explicit workflow, not mutating `organization_id`.
+7. **Global catalogs, Memberships, and shared resources have distinct scopes.** Do not blindly force same-org FKs onto intentionally shared relationships.
+8. **Application authorization cannot be replaced by PK/FKs.** Enforce membership, permissions, and scoped queries on all reads and writes.
+9. **Hibernate Filters and caches do not protect all read paths.** Managed entities, native SQL, bulk DML, and application caches require separate safeguards.
+10. **Database `UNIQUE`/`FOREIGN KEY` constraints protect even when ORM is bypassed.** Keep those rules inside controlled migrations.
+11. **Soft deletes alter business uniqueness**, but partial `UNIQUE` indexes on business keys never replace the full referenced `UNIQUE` used by FKs.
+12. **Tests must actively try to break organization boundaries**, from raw SQL to APIs, caches, concurrency, migrations, and separate transactions.
 
-Một thiết kế nhiều tổ chức bền vững không chỉ thêm organization_id vào tất cả bảng. Nó xác định rõ **định danh row**, **định danh nghiệp vụ trong namespace nào** và **mỗi quan hệ có được phép băng qua ranh giới sở hữu hay không**. Khi khóa chính, khóa nghiệp vụ, composite foreign keys, Hibernate mappings và authorization cùng thể hiện một hợp đồng, database sẽ ngăn được nhiều lỗi cross-organization ngay cả trước khi chúng trở thành sự cố bảo mật hoặc dữ liệu.
+A resilient multi-organization design does not stop at adding `organization_id` to every table. It explicitly defines **row identity**, **business identity namespaces**, and **which relationships may cross ownership boundaries**. When primary keys, business keys, composite foreign keys, Hibernate mappings, and authorization express a unified contract, the database stops many cross-organization bugs before they ever become security or data incidents.

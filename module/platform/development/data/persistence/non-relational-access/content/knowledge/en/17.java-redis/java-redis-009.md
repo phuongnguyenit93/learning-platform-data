@@ -1,30 +1,30 @@
-# Đọc nhiều khóa, duyệt bằng SCAN và tránh lệnh quét gây gián đoạn
+# Reading Multiple Keys, Cursor Scanning with SCAN, and Avoiding Blocking Scans
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — tìm hiểu cách ứng dụng Java đọc/ghi các hệ NoSQL dạng document, key-value, wide-column và graph, từ MongoDB, Redis tới Cassandra và Neo4j; xem xét driver, tính nhất quán, khả năng mở rộng và xử lý lỗi.  
-> **Chương:** Java và Redis. Bài này tập trung vào **đọc dữ liệu của nhiều Redis key**, lựa chọn `GET`/`MGET`/pipeline, **duyệt keyspace bằng cursor `SCAN`** và bảo vệ latency của Redis bằng cách tránh `KEYS` hoặc các lệnh quét khối lượng lớn trên đường nóng.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — explores how Java applications read and write NoSQL systems across document, key-value, wide-column, and graph models—from MongoDB and Redis to Cassandra and Neo4j—covering drivers, consistency, scalability, and error handling.  
+> **Chapter:** Java and Redis. This lesson focuses on **reading multiple Redis keys**, choosing among `GET`/`MGET`/pipelining, **keyspace traversal using `SCAN` cursors**, and protecting Redis latency by avoiding `KEYS` or massive collection scans on hot paths.
 
-Một màn hình quản trị yêu cầu “liệt kê toàn bộ session còn hoạt động của tenant A”. Cách làm tưởng nhanh là Java gọi `KEYS session:tenant-a:*` rồi `GET` từng key. Trên môi trường kiểm thử có vài trăm key, API hoạt động tốt. Khi Redis có vài chục triệu key, `KEYS` có thể chiếm tài nguyên thực thi server trong thời gian dài, làm tăng độ trễ các request khác. Nếu mỗi key còn được `GET` bằng một round trip riêng, độ trễ tổng tiếp tục tăng.
+An admin dashboard asks to “list all active sessions for tenant A”. The seemingly quick approach in Java calls `KEYS session:tenant-a:*` followed by `GET` per key. In a test environment with a few hundred keys, the API runs smoothly. Once Redis holds tens of millions of keys, `KEYS` occupies server execution resources for a long duration, spiking latency for other requests. Issuing a separate `GET` round trip per key amplifies total latency even further.
 
-Giải pháp **không chỉ** thay `KEYS` bằng `SCAN`: cần phân biệt **đã biết danh sách key** với **phải khám phá key**, cách đọc giá trị theo batch, ý nghĩa cursor, dữ liệu hết hạn hoặc đổi trong lúc duyệt, topology Redis Cluster, giới hạn bộ nhớ, deadline và tiêu chí kết thúc công việc. Đôi khi đáp án tốt hơn cả `SCAN` là **không quét Redis trong request API**, mà duy trì một chỉ mục nghiệp vụ riêng.
+The solution is **not merely** swapping `KEYS` for `SCAN`: you must distinguish **already knowing the key list** from **having to discover keys**, batched value reads, cursor semantics, keys expiring or mutating mid-scan, Redis Cluster topology, memory limits, deadlines, and termination criteria. Often the best answer over `SCAN` is **never scanning Redis inside an API request**, instead maintaining a dedicated business index.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài, người học có thể:
+Upon completing this lesson, learners will be able to:
 
-1. Phân biệt `GET`, `MGET`, pipelining và `SCAN`: **đọc các key đã biết** khác với **liệt kê các key chưa biết**.
-2. Giải thích vì sao `KEYS pattern`, `HGETALL`, `SMEMBERS`, trả về tập cực lớn hoặc `SCAN COUNT` quá cao có thể gây gián đoạn.
-3. Viết Java bằng Lettuce hoặc Spring Data Redis để đọc nhiều value, phân lô và duyệt `SCAN` với cursor đến đúng điều kiện kết thúc.
-4. Hiểu `MATCH`, `COUNT`, `TYPE`; vì sao một lần `SCAN` có thể trả **0 key** nhưng cursor vẫn chưa kết thúc, hoặc trả key trùng.
-5. Xử lý key hết hạn, bị đổi/xóa/tạo trong lúc quét, dữ liệu không tạo snapshot nhất quán, retry và nguy cơ lặp thao tác.
-6. Phân biệt `SCAN` trên một Redis server với việc **phủ hết các primary/shard** trong Redis Cluster.
-7. Thiết kế giới hạn tốc độ, concurrency, timeout, backpressure, metrics và phương án dừng/resume có trạng thái rõ.
-8. Chọn truy vấn theo danh sách ID, chỉ mục Set/Sorted Set, hệ lưu trữ nguồn sự thật hoặc job nền khi `SCAN` không phù hợp với hợp đồng API.
+1. Distinguish `GET`, `MGET`, pipelining, and `SCAN`: **reading known keys** differs from **discovering unknown keys**.
+2. Explain why `KEYS pattern`, `HGETALL`, `SMEMBERS`, huge return sets, or excessive `SCAN COUNT` values cause latency disruptions.
+3. Implement Java code using Lettuce or Spring Data Redis to read multiple values, batch operations, and iterate `SCAN` cursors to completion.
+4. Understand `MATCH`, `COUNT`, and `TYPE`; why a single `SCAN` call can return **0 keys** while its cursor is unfinished, or return duplicate keys.
+5. Handle expired, modified, deleted, or newly created keys mid-scan, lack of consistent snapshots, retries, and duplicate side-effect risks.
+6. Distinguish `SCAN` on a single Redis server from **covering every primary/shard** in Redis Cluster.
+7. Design rate limits, concurrency caps, timeouts, backpressure, metrics, and stateful stop/resume handling.
+8. Choose ID-list lookups, Set/Sorted Set indexes, authoritative databases, or background jobs when `SCAN` does not fit the API contract.
 
-## 2. Tư duy đúng: “đọc nhiều khóa” có hai bài toán
+## 2. The Right Mental Model: “Reading Multiple Keys” Splits Into Two Problems
 
-### 2.1. Trường hợp A: đã biết các key cần đọc
+### 2.1. Case A: The Keys to Read Are Already Known
 
-Ví dụ API nhận ba ID giỏ hàng đã được phân quyền:
+For example, an API receives three authorized cart IDs:
 
 ```text
 cart:tenant-a:41
@@ -32,74 +32,74 @@ cart:tenant-a:42
 cart:tenant-a:43
 ```
 
-Ứng dụng chỉ cần đọc giá trị tương ứng. Đây là bài toán **multi-key read**, nên cân nhắc:
+The application simply needs their values. This is a **multi-key read**, so evaluate:
 
-- `GET` từng key nếu số lượng ít và không quan trọng độ trễ.
-- `MGET` khi tất cả key là Redis String và topology hỗ trợ thao tác nhiều key.
-- Pipeline/async batching khi cần gửi nhiều lệnh độc lập, xử lý nhiều kiểu dữ liệu, hoặc backend driver hỗ trợ chia theo slot.
+- Individual `GET`s if counts are tiny and latency is non-critical.
+- `MGET` when all keys are Redis Strings and topology supports multi-key reads.
+- Pipelining/async batching when sending multiple independent commands, handling mixed data types, or when the cluster driver splits by slot.
 
-**Không gọi `SCAN` chỉ để tìm ba key đã biết.** Khám phá keyspace là công việc khác, có tổng chi phí phụ thuộc số key trong Redis.
+**Never call `SCAN` just to look up three known keys.** Keyspace discovery is a separate workload whose total cost scales with the number of keys in Redis.
 
-### 2.2. Trường hợp B: chưa biết các key phù hợp
+### 2.2. Case B: Matching Keys Are Unknown
 
-Ví dụ “liệt kê mọi key có tên bắt đầu bằng `session:tenant-a:`”. Nếu không có danh mục session tại nguồn sự thật, ứng dụng phải khám phá keyspace. `SCAN` là công cụ duyệt tăng dần, nhưng:
+For example, “list every key starting with `session:tenant-a:`”. Without an index of session IDs in the authoritative store, the app must discover keys. `SCAN` provides incremental traversal, yet:
 
-- Vẫn cần xem xét toàn bộ hoặc phần đáng kể keyspace của node trong một vòng duyệt.
-- `MATCH` là lọc mẫu trên các khóa được duyệt, **không phải** một index truy cập trực tiếp tới các key mang prefix đó.
-- Không có snapshot: key mới tạo, hết hạn và xóa giữa lúc quét có semantics giới hạn.
-- Không tự phân trang nghiệp vụ ổn định theo `createdAt` hoặc theo user.
+- It still inspects the entire keyspace (or a substantial portion) of the node over a full pass.
+- `MATCH` is pattern filtering over visited keys, **not** an index jumping straight to matching prefixes.
+- It gives no snapshot: keys added, expired, or deleted mid-scan have limited guarantees.
+- It provides no stable business pagination by `createdAt` or user.
 
-Vì vậy `SCAN` thường hợp lý cho **vận hành, migration, thống kê gần đúng, dọn dẹp theo batch có kiểm soát**, không mặc nhiên phù hợp API “tìm session mới nhất trong 50 ms”.
+Hence `SCAN` generally fits **operations, migrations, approximate stats, and controlled batch cleanups**, rather than an API promising “find newest sessions within 50 ms”.
 
-### 2.3. Ma trận nhanh
+### 2.3. Quick Reference Matrix
 
-| Nhu cầu | Công cụ ứng viên | Vì sao |
+| Need | Candidate Tool | Why |
 | --- | --- | --- |
-| Đọc một key String | `GET` | Một truy cập xác định |
-| Đọc 20 String keys đã biết | `MGET` hoặc async batch | Giảm round trip, kiểm tra slot/size |
-| Đọc 20 Hash keys đã biết | Pipeline nhiều `HGET`/`HMGET` | `MGET` không đọc Hash |
-| Tìm mọi key theo namespace | `SCAN MATCH` trên node/shards cần thiết | Tránh một lệnh quét toàn keyspace kiểu `KEYS` |
-| Duyệt các field trong một Hash rất lớn | `HSCAN` | Không lấy toàn bộ Hash một lần |
-| Duyệt phần tử của một Set lớn | `SSCAN` | Duyệt incremental |
-| Duyệt member-score của Sorted Set lớn | `ZSCAN` | Duyệt incremental, không bảo đảm sort theo score |
-| Liệt kê 20 session mới nhất theo thời gian | Sorted Set hoặc nguồn sự thật có index | `SCAN` không sắp xếp business time |
-| Xóa key theo namespace | Job `SCAN` + thao tác xóa có giới hạn, tốt hơn là thiết kế TTL | Có kiểm soát phạm vi và tải |
-| Duyệt dữ liệu Redis Cluster | Kế hoạch trên từng primary/shard | Không có một global cursor mặc định |
+| Read one String key | `GET` | Single deterministic lookup |
+| Read 20 known String keys | `MGET` or async batch | Cuts round trips; check slot/size |
+| Read 20 known Hash keys | Pipeline multiple `HGET`/`HMGET`s | `MGET` cannot read Hashes |
+| Find all keys in a namespace | `SCAN MATCH` across required node/shards | Avoids single-command full blocking `KEYS` |
+| Iterate fields of a huge Hash | `HSCAN` | Avoids fetching entire Hash at once |
+| Iterate elements of a large Set | `SSCAN` | Incremental traversal |
+| Iterate member-score pairs of a large Sorted Set | `ZSCAN` | Incremental traversal; does not guarantee score order |
+| List 20 most recent sessions by timestamp | Sorted Set or indexed authoritative store | `SCAN` never sorts by business time |
+| Delete keys by namespace | Bounded `SCAN` + deletion job, or better yet, TTL design | Controlled scope and load |
+| Scan across Redis Cluster | Per-primary/shard plan | No single global cursor by default |
 
-## 3. Đặc điểm thực thi Redis: một lệnh lớn có thể làm chậm lệnh nhỏ
+## 3. Redis Execution Characteristics: One Heavy Command Stalls Small Ones
 
-Redis xử lý mỗi command trên server theo cơ chế thực thi chủ yếu tuần tự trên event loop cho thao tác keyspace; các phiên bản có thể dùng I/O threads hoặc công việc nền cho một số chức năng. Điều này không biến `KEYS *` thành truy vấn không ảnh hưởng đến latency.
+Redis executes keyspace command logic primarily sequentially on its main event loop; newer versions may offload network I/O or background tasks to threads. That still never makes `KEYS *` free of latency impact.
 
-Xét:
+Consider:
 
 ```redis
 KEYS session:tenant-a:*
 ```
 
-`KEYS` kiểm tra keyspace và tạo kết quả chứa toàn bộ key khớp. Trên dữ liệu lớn, một lệnh có thể:
+`KEYS` scans the keyspace and builds a single response containing all matches. On large datasets, one call can:
 
-- Chiếm thời gian xử lý server và trì hoãn command khác.
-- Tạo output rất lớn cần truyền qua mạng và cấp phát bộ nhớ ở client.
-- Làm tăng p95/p99 của request khác cùng instance/shard.
-- Kích hoạt áp lực heap Java khi tạo `List<String>` khổng lồ.
-- Bị lỗi do client timeout, dù server đã làm đáng kể công việc.
+- Occupy server CPU time and delay all other commands.
+- Produce a massive output buffer over the network and client allocations.
+- Spike p95/p99 latency for unrelated requests sharing that instance/shard.
+- Trigger Java heap pressure allocating a giant `List<String>`.
+- Trigger client timeouts even though the server performed heavy work.
 
-**Độ phức tạp tham khảo:** `KEYS` là O(N) cho một lần gọi xét N key. `SCAN` phân chi phí thành nhiều lần gọi, thường O(1) trung bình mỗi lời gọi với COUNT nhỏ, nhưng **một vòng duyệt hoàn chỉnh vẫn cần O(N)**. `SCAN` không phải truy vấn có index trên prefix; nó chỉ giúp giảm mức độ chặn do một lần quét dài.
+**Reference complexity:** `KEYS` is O(N) in a single blocking call over N keys. `SCAN` spreads that cost across many calls—typically O(1) amortized per call with small COUNT—yet **a complete pass remains O(N)**. `SCAN` is not a prefix index lookup; it simply reduces the blocking spike of a single scan.
 
-### 3.1. Chọn biện pháp theo mô hình dữ liệu, không chỉ theo API
+### 3.1. Solve via Data Modeling, Not Just Command Choice
 
-Nếu API thường xuyên cần “toàn bộ session của tenant”:
+If an API routinely needs “all sessions for a tenant”:
 
-- Lưu danh sách ID theo một **Set** hoặc **Sorted Set** được quản lý đồng bộ với session.
-- Dùng MongoDB/Cassandra với access pattern phù hợp nếu dữ liệu có cấu trúc và cần query/pagination.
-- Với cache có TTL, có thể chấp nhận danh sách gần đúng rồi kiểm tra `EXISTS`/`GET` lại; phải dọn stale entries.
-- Nếu chỉ cần thống kê gần đúng, đo `DBSIZE`/`INFO`/metrics theo phạm vi cho phép thay vì quét toàn bộ để đếm.
+- Maintain IDs in a **Set** or **Sorted Set** synchronized with session creation.
+- Query MongoDB/Cassandra using matching access patterns when structured filtering/pagination is needed.
+- For TTL-backed caches, tolerate stale index entries and verify via `EXISTS`/`GET` while pruning expired members.
+- For approximate counts, inspect `DBSIZE`/`INFO`/metrics where allowed instead of scanning every key to count.
 
-Redis keyspace không tự là hệ thống truy vấn thứ cấp có chỉ mục theo mọi thuộc tính nghiệp vụ.
+The Redis keyspace is not a general secondary query engine indexed on arbitrary business attributes.
 
-## 4. Thiết kế namespace key trước khi đọc nhiều khóa
+## 4. Designing Key Namespaces Before Reading Multiple Keys
 
-Ví dụ:
+Example:
 
 ```text
 app:session:tenant-a:session-001
@@ -108,26 +108,26 @@ app:cart:tenant-a:cart-041
 app:cache:tenant-b:product-019
 ```
 
-Một namespace nên diễn đạt:
+A clean namespace captures:
 
-1. Loại dữ liệu và vai trò: `session`, `cache`, `cart`.
-2. Ranh giới tenant hoặc miền quyền: `tenant-a`.
-3. ID nghiệp vụ ổn định, không dựa vào thứ tự ngầm.
-4. Chính sách TTL và phiên bản schema khi cần.
-5. Quy ước encoding/escaping để ký tự đặc biệt không gây va chạm tên key.
-6. Đặc điểm Redis Cluster nếu có thao tác multi-key cần same slot.
+1. Data type and role: `session`, `cache`, `cart`.
+2. Tenant or authorization boundary: `tenant-a`.
+3. Stable business ID, without relying on implicit ordering.
+4. TTL policy and schema version where needed.
+5. Encoding/escaping rules so special characters cannot collide keys.
+6. Redis Cluster requirements when multi-key ops require same-slot placement.
 
-**Lưu ý bảo mật:** `MATCH app:session:tenant-a:*` chỉ là phép lọc theo tên key, **không tự thực thi authorization**. Backend phải lấy tenant từ danh tính đã xác thực; người dùng không được tự đưa pattern `*` hoặc `tenant-b` vào lệnh quản trị. Redis ACL cũng nên hạn chế quyền và key pattern ở mức dịch vụ.
+**Security note:** `MATCH app:session:tenant-a:*` is merely a key-name filter, **not an authorization check**. The backend must derive the tenant from an authenticated identity; never let users pass `*` or `tenant-b` patterns directly. Redis ACLs should also restrict commands and key patterns per service.
 
-### 4.1. Glob pattern không phải SQL LIKE
+### 4.1. Glob Patterns Are Not SQL LIKE
 
-`SCAN MATCH pattern` dùng cú pháp glob Redis, gồm `*`, `?`, `[...]`; không phải regex và không có escape SQL giống hệt. Nếu gắn input người dùng trực tiếp vào pattern, một tenant ID chứa ký tự đặc biệt có thể mở rộng phạm vi quét ngoài dự định.
+`SCAN MATCH pattern` uses Redis glob syntax (`*`, `?`, `[...]`), not regex or SQL escaping. Splicing unvalidated user input directly into a pattern lets special characters in a tenant ID widen the scan scope unexpectedly.
 
-Ứng dụng nên validate identifier theo tập ký tự cho phép hoặc encode thành chuỗi an toàn; đồng thời kiểm tra prefix chính xác sau khi nhận key, nhưng **kiểm tra ở client chỉ là lớp bổ sung**, không thay quyền ở server.
+Validate identifiers against an allowlist or encode them safely, and double-check exact key prefixes after receiving keys—remembering **client-side checks are only defense-in-depth**, never a substitute for server authorization.
 
-## 5. Đọc những key đã biết: GET, MGET và null
+## 5. Reading Known Keys: GET, MGET, and Null
 
-### 5.1. GET từng key
+### 5.1. Individual GET per Key
 
 ```redis
 GET app:cart:tenant-a:cart-041
@@ -135,17 +135,17 @@ GET app:cart:tenant-a:cart-042
 GET app:cart:tenant-a:cart-043
 ```
 
-Với String key/value, mỗi `GET` có chi phí xử lý nhẹ, nhưng ba lần gọi đồng bộ tuần tự có thể có **ba round trip**. Khi số lượng tăng lên hàng nghìn, chi phí mạng và thread đợi có thể áp đảo thời gian xử lý lệnh.
+For String keys/values, each `GET` is cheap, yet three sequential sync calls incur **three round trips**. At thousands of keys, network RTT and thread waiting dominate server execution time.
 
-### 5.2. MGET trả giá trị theo đúng thứ tự key đầu vào
+### 5.2. MGET Returns Values in Exact Input Key Order
 
 ```redis
 MGET app:cart:tenant-a:cart-041 app:cart:tenant-a:cart-042 app:cart:tenant-a:cart-043
 ```
 
-Kết quả có **một vị trí ứng với mỗi key đầu vào**. Nếu key không tồn tại, vị trí tương ứng là nil/null. `MGET` dành cho các **Redis String values**; key thuộc kiểu dữ liệu khác có thể được biểu diễn như nil trong kết quả theo semantics lệnh, vì vậy **null không tự chứng minh key chưa từng tồn tại**.
+The result contains **one slot matching each input key position**. Missing keys yield nil/null at their index. `MGET` applies to **Redis String values**; keys holding other types may yield nil depending on command semantics, so **null does not prove the key never existed**.
 
-Ví dụ Java Lettuce:
+Java Lettuce example:
 
 ```java
 import io.lettuce.core.KeyValue;
@@ -171,23 +171,23 @@ for (KeyValue<String, String> item : result) {
 }
 ```
 
-`connection` là `StatefulRedisConnection<String,String>` có vòng đời được quản lý. `handleCartJson` và `recordCacheMiss` là helper của ứng dụng, không phải API Lettuce. Nếu dữ liệu được ghi thành Redis Hash, dùng `HGET`/`HMGET` thay vì `MGET`.
+`connection` is a lifecycle-managed `StatefulRedisConnection<String,String>`. `handleCartJson` and `recordCacheMiss` are application helpers, not Lettuce APIs. If values are stored as Redis Hashes, use `HGET`/`HMGET` instead of `MGET`.
 
-### 5.3. MGET giảm round trip nhưng không thay đổi quy tắc nhất quán
+### 5.3. MGET Cuts Round Trips Without Changing Consistency Rules
 
-Một lệnh `MGET` là một command trên server phù hợp và được thực thi như một lệnh Redis, nhưng:
+A single `MGET` executes as one Redis command on an appropriate server, yet:
 
-- Không bảo đảm dữ liệu sống sót qua mọi failover khi Redis chưa có persistence/replication phù hợp.
-- Nếu Java phải gửi **nhiều MGET batches**, dữ liệu có thể thay đổi giữa các batch.
-- Nếu dùng client cluster chia MGET thành các lệnh tới **nhiều node**, không có một snapshot nguyên tử trên các shard.
-- Không nên gom 100.000 key lớn vào một MGET: response, server command time và heap Java vẫn có thể tăng rất mạnh.
-- Không dùng MGET cho dữ liệu mà caller chưa được phân quyền, dù key cùng prefix.
+- Does not guarantee writes survived failovers lacking adequate persistence/replication.
+- If Java splits across **multiple MGET batches**, data can change between batches.
+- If a cluster client splits MGET across **multiple nodes**, there is no cross-shard atomic snapshot.
+- Never stuff 100,000 large keys into a single MGET: response sizes, server execution time, and Java heap can explode.
+- Never use MGET to fetch keys the caller lacks authorization for, even within the same prefix.
 
-### 5.4. Redis Cluster và MGET
+### 5.4. Redis Cluster and MGET
 
-Redis Cluster bản chất phân bố key theo **hash slot**. Một lệnh multi-key được server Cluster xử lý trực tiếp thường yêu cầu các key cùng slot; nếu khác slot có thể gặp `CROSSSLOT`. Một số Redis clients, gồm những API cluster-aware của thư viện tương ứng, có thể **chia MGET theo slot và ghép kết quả**, nhưng đây là nhiều command, không phải một thao tác nguyên tử xuyên node.
+Redis Cluster partitions keys across **hash slots**. Server-side multi-key commands normally require keys in the same slot or return `CROSSSLOT`. Some cluster-aware drivers **split MGET by slot and recombine results**, which executes as multiple non-atomic commands rather than a cross-node atomic read.
 
-Không làm một giả định duy nhất cho mọi driver. Khi triển khai Java cần kiểm tra phiên bản Lettuce, loại connection `standalone` hay `cluster` và semantics multi-key thật.
+Do not make one blanket assumption across every driver. Verify your Lettuce version, `standalone` vs `cluster` connection type, and actual multi-key semantics.
 
 ```text
 cart:{tenant-a}:041
@@ -195,11 +195,11 @@ cart:{tenant-a}:042
 cart:{tenant-a}:043
 ```
 
-Hash tag `{tenant-a}` ép các key cùng slot trong Redis Cluster, có thể hữu ích cho multi-key atomic command, nhưng **không nên dồn toàn bộ tenant lớn vào một slot** nếu điều đó gây hotspot và phân phối tải lệch. Với bài toán chỉ cần đọc nhiều giá trị không cần atomicity, cluster-aware batch phân slot có thể tốt hơn ép chung một slot.
+Hash tag `{tenant-a}` forces keys into one slot in Redis Cluster, aiding multi-key atomic commands, yet **never cram an entire giant tenant into one slot** if it creates a hotspot and skews load. For read-only batches needing no atomicity, slot-aware driver batching is often better than forcing co-location.
 
-## 6. Đọc nhiều key khác kiểu bằng pipeline hoặc async batching
+## 6. Reading Multiple Non-String Keys via Pipelining or Async Batching
 
-Nếu Redis lưu Hash:
+When Redis stores Hashes:
 
 ```redis
 HGET app:user:tenant-a:u-01 displayName
@@ -207,7 +207,7 @@ HGET app:user:tenant-a:u-02 displayName
 HGET app:user:tenant-a:u-03 displayName
 ```
 
-`MGET` không phù hợp vì các key là Hash. Java có thể **gửi nhiều request bất đồng bộ trước khi đợi kết quả**, giảm số lượt đợi tuần tự.
+`MGET` does not apply because the keys are Hashes. Java can **dispatch multiple async requests before awaiting results**, avoiding sequential waits.
 
 ```java
 import io.lettuce.core.RedisFuture;
@@ -226,80 +226,80 @@ List<String> keys = List.of(
 
 List<RedisFuture<String>> futures = new ArrayList<>();
 
-// Gửi các lệnh trước, không await sau mỗi lần gọi.
+// Dispatch commands first without awaiting each call.
 for (String key : keys) {
     futures.add(async.hget(key, "displayName"));
 }
 
-// Sau đó lấy kết quả theo key tương ứng.
+// Then collect replies aligned to each key.
 for (int i = 0; i < futures.size(); i++) {
     String value = futures.get(i).get(2, TimeUnit.SECONDS);
     processDisplayName(keys.get(i), value);
 }
 ```
 
-Ví dụ giả định `connection` đang hoạt động, `processDisplayName` là helper và giá trị không quá lớn. Đây là **mẫu async batching/pipelining logic**: các lệnh được gửi trước khi đợi kết quả, nhưng vẫn thực thi như những command riêng lẻ ở Redis.
+This assumes `connection` is open, `processDisplayName` is a helper, and values are reasonably small. This is **async batching/pipelining**: commands dispatch upfront, yet still execute as separate commands on Redis.
 
-**Pipelining không phải transaction:**
+**Pipelining is not a transaction:**
 
-- Không có bảo đảm tất cả lệnh thành công hoặc thất bại cùng nhau.
-- Lệnh khác của các client khác có thể xen vào giữa các command.
-- Một số result có thể thành công, số khác lỗi/timeout.
-- Connection và buffer có thể quá tải nếu đồng loạt enqueue hàng triệu command không có giới hạn.
-- Các key trong Redis Cluster có thể route tới các node khác nhau; không có global ordering trên các node.
+- No guarantee all commands succeed or fail together.
+- Other clients' commands can interleave between them.
+- Some replies may succeed while others error/time out.
+- Connections and buffers can saturate if millions of commands enqueue unboundedly.
+- Keys in Redis Cluster may route to different nodes with no global ordering across nodes.
 
-Nếu dùng `MULTI/EXEC`, `WATCH` hoặc Lua để cần cập nhật nguyên tử trên một server/slot, đó là **một bài toán giao dịch riêng**; không đánh đồng với tối ưu hóa round trip.
+When `MULTI/EXEC`, `WATCH`, or Lua is needed for atomic updates on a server/slot, that is a **separate transactional problem**; never conflate it with round-trip optimization.
 
-### 6.1. Giới hạn batch và in-flight requests
+### 6.1. Bounding Batches and In-Flight Requests
 
-Một bộ giới hạn giả định:
+An illustrative set of bounds:
 
 ```text
 keysPerBatch        = 100
 maxInFlightBatches  = 4
-maxPerKeyValueBytes = theo contract dữ liệu
+maxPerKeyValueBytes = per data contract
 requestDeadline     = 1_500 ms
-retryBudget         = có giới hạn + jitter
+retryBudget         = bounded + jitter
 ```
 
-Những số này **chỉ để minh họa**. Benchmark theo p95/p99, MTU/network, CPU Redis, key/value size, connection-pool wait, GC Java và topology. `MGET` 100 key rất nhỏ có thể tốt, nhưng `MGET` 100 key chứa mỗi value vài MB có thể không phù hợp.
+These numbers are **illustrative only**. Benchmark p95/p99, MTU/network, Redis CPU, key/value sizes, pool wait, Java GC, and topology. `MGET` of 100 tiny keys works great, whereas `MGET` of 100 multi-MB values can overwhelm memory and network.
 
-## 7. KEYS và SCAN: khác nhau ở cách phân bổ chi phí
+## 7. KEYS vs SCAN: How Work Is Distributed
 
-`KEYS` trả toàn bộ danh sách key phù hợp trong **một command**, còn `SCAN` dùng cursor để duyệt dần.
+`KEYS` returns all matching keys in **one command**, whereas `SCAN` iterates incrementally with a cursor.
 
 ```redis
-# Chỉ nên dùng để kiểm tra có kiểm soát trên dataset nhỏ.
+# Use only for controlled checks on known-small datasets.
 KEYS app:session:tenant-a:*
 
-# Ưu tiên để duyệt tăng dần khi thật sự cần khám phá keyspace.
+# Prefer incremental traversal when keyspace discovery is truly necessary.
 SCAN 0 MATCH app:session:tenant-a:* COUNT 100
 ```
 
-Bảng so sánh:
+Comparison:
 
-| Tiêu chí | KEYS | SCAN |
+| Criterion | KEYS | SCAN |
 | --- | --- | --- |
-| Trả kết quả | Một response chứa toàn bộ key match | Nhiều response qua cursor |
-| Tổng chi phí khi duyệt hết | O(N) theo keyspace | O(N) theo một vòng duyệt hoàn chỉnh |
-| Chi phí một lời gọi | Có thể lớn trên keyspace lớn | Thường nhỏ hơn với COUNT vừa phải, nhưng không giới hạn cứng |
-| Tính ổn định | Nhìn keyspace tại thời điểm lệnh chạy trên node | **Không** phải snapshot qua nhiều lời gọi |
-| Key bị trùng giữa các lần trả | Một kết quả KEYS không lặp do cùng key xuất hiện nhiều lần trong keyspace | Có thể gặp duplicate khi duyệt |
-| Key thay đổi trong khi duyệt | Một command chạy trong thời điểm của nó | Key thêm/xóa/hết hạn trong lượt duyệt có bảo đảm hạn chế |
-| Phù hợp production hot path | Thường không | Vẫn cần cân nhắc; có thể gây tải nếu gọi dồn dập |
-| Phù hợp công tác quản trị có giới hạn | Chỉ khi dataset được chứng minh nhỏ | Có, với rate limit, observability và recovery |
+| Result delivery | Single response with all matching keys | Multiple responses via cursor |
+| Total cost of full pass | O(N) over keyspace | O(N) over a complete pass |
+| Single-call cost | Potentially massive on big keyspaces | Typically small with moderate COUNT, though not strictly capped |
+| Stability | Inspects keyspace at execution instant on node | **Not** a snapshot across calls |
+| Duplicate keys across calls | One KEYS call does not emit the same key twice | Duplicates can occur across iterations |
+| Concurrent key mutations | Single point-in-time view | Limited guarantees for keys added/deleted/expired mid-scan |
+| Safe for production hot paths | Usually no | Still requires caution; heavy concurrent scans add load |
+| Safe for bounded admin tasks | Only when dataset is proven tiny | Yes, with rate limits, observability, and recovery |
 
-Đừng mô tả `SCAN` là “O(1) tổng thể” hoặc “không ảnh hưởng Redis”. Nó vẫn tiêu tốn CPU, truy cập cấu trúc keyspace, serialization/network và thời gian xử lý, đặc biệt khi nhiều client cùng quét.
+Never describe `SCAN` as “O(1) overall” or “zero impact on Redis”. It still consumes CPU, traverses keyspace structures, serializes network replies, and adds load—especially when multiple clients scan concurrently.
 
-### 7.1. Cursor SCAN được dùng thế nào?
+### 7.1. How Is the SCAN Cursor Used?
 
 ```redis
 SCAN 0 MATCH app:session:tenant-a:* COUNT 100
 ```
 
-Redis trả hai phần: **cursor mới** và **mảng key**.
+Redis returns two parts: **the next cursor** and **an array of keys**.
 
-Ví dụ giả lập:
+Simulated trace:
 
 ```text
 Request: SCAN 0 MATCH app:session:tenant-a:* COUNT 100
@@ -312,11 +312,11 @@ Request: SCAN 14 MATCH app:session:tenant-a:* COUNT 100
 Reply:   cursor="0", keys=["app:session:tenant-a:s19"]
 ```
 
-**Chỉ khi server trả cursor `"0"`, lượt duyệt mới kết thúc.** Reply có mảng `keys=[]` **không phải** điều kiện dừng. `COUNT 100` không bảo đảm trả đúng 100 key; nó là *hint* về lượng công việc, và `MATCH` có thể lọc hết key trong một lần gọi.
+**Only when the server returns cursor `"0"` has the traversal finished.** An empty `keys=[]` reply is **not** a stop condition. `COUNT 100` does not guarantee 100 keys returned; it is a *work hint*, and `MATCH` can filter out every key visited in that step.
 
-### 7.2. SCAN không phải OFFSET/LIMIT theo nghĩa database
+### 7.2. SCAN Is Not Database OFFSET/LIMIT
 
-Cursor `73` không phải “trang 73” và không thể tạo ngẫu nhiên từ số trang. Không được xử lý:
+Cursor `73` does not mean “page 73” and cannot be synthesized from page numbers. Never do:
 
 ```text
 page=1 -> SCAN 0
@@ -324,11 +324,11 @@ page=2 -> SCAN 100
 page=3 -> SCAN 200
 ```
 
-Đó là diễn giải sai. Cursor phải lấy từ **response của lần SCAN trước** và được chuyển nguyên trạng cho lần tiếp theo. Nó là trạng thái nội bộ của quá trình duyệt keyspace, không phải ID nghiệp vụ, index sort hoặc token truy vấn có snapshot.
+That is completely wrong. The cursor must come verbatim from the **previous SCAN reply** and be passed unchanged to the next call. It is opaque internal traversal state—not a business ID, sort index, or snapshot pagination token.
 
-## 8. COUNT, MATCH và TYPE: ba tùy chọn thường dùng
+## 8. COUNT, MATCH, and TYPE: Three Common Options
 
-### 8.1. COUNT là gợi ý mức làm việc
+### 8.1. COUNT Is a Work-Unit Hint
 
 ```redis
 SCAN 0 COUNT 20
@@ -336,87 +336,87 @@ SCAN 0 COUNT 200
 SCAN 0 COUNT 2000
 ```
 
-COUNT lớn giúp giảm số round trip tổng thể trong một số workload, nhưng có thể tăng công việc/response của từng call và ảnh hưởng latency. COUNT nhỏ giảm rủi ro spike từ một call nhưng khiến tổng số call và network overhead tăng. Chọn bằng **benchmark trong tải thực tế**, không có một giá trị áp dụng cho mọi cluster.
+Larger COUNT reduces total round trips in some workloads, yet increases per-call work/response size and latency impact. Smaller COUNT reduces single-call spikes at the expense of more calls and network overhead. Choose via **realistic load benchmarks**—no universal number fits every cluster.
 
-Một số encoding của Set/Hash/ZSet nhỏ có thể khiến lệnh `SSCAN`/`HSCAN`/`ZSCAN` trả nhiều phần tử trong một lần, bất chấp kỳ vọng COUNT. Do đó COUNT **không phải giới hạn cứng của số phần tử trả về hoặc CPU**.
+Compact encodings for small Sets/Hashes/ZSets can cause `SSCAN`/`HSCAN`/`ZSCAN` to return all elements in a single call regardless of COUNT. Thus COUNT is **never a hard cap on returned items or CPU**.
 
-### 8.2. MATCH lọc pattern, không giới hạn tổng chi phí ở prefix
+### 8.2. MATCH Filters Patterns Without Avoiding Full Keyspace Cost
 
 ```redis
 SCAN 0 MATCH app:session:tenant-a:* COUNT 200
 ```
 
-MATCH có tác dụng trả những key có tên khớp glob pattern. Redis vẫn phải làm việc với cấu trúc keyspace để tìm ứng viên. Nếu namespace chỉ có 0,01% tổng số key, một vòng quét vẫn có thể rất đắt và trả nhiều batch rỗng.
+MATCH returns only keys matching the glob pattern. Redis still walks keyspace buckets to evaluate candidates. If the matching namespace holds just 0.01% of all keys, a scan pass remains expensive and returns many empty pages.
 
-Không nên giải quyết yêu cầu API “tìm 20 đơn theo status” bằng cách encode status vào tên key rồi `SCAN MATCH` trên một database hàng triệu key nếu có thể dùng tập chỉ mục hoặc nguồn dữ liệu có truy vấn thích hợp.
+Do not implement API queries like “find 20 orders by status” by embedding status in key names and running `SCAN MATCH` over millions of keys when an explicit index or query-capable database works far better.
 
-### 8.3. TYPE lọc kiểu dữ liệu Redis
+### 8.3. TYPE Filters by Redis Data Type
 
-Một số phiên bản Redis (từ Redis 6 trở lên) hỗ trợ:
+Redis 6+ supports:
 
 ```redis
 SCAN 0 MATCH app:cache:* TYPE string COUNT 100
 ```
 
-`TYPE` giúp chỉ trả key có top-level type phù hợp, ví dụ `string`, `hash`, `set`, `zset`, `stream` (tùy phiên bản/cấu hình). Nó **không** làm SCAN trở thành một index truy cập trực tiếp tới mọi key có kiểu đó. Giá trị có thể hết hạn hoặc type bị thay giữa lúc SCAN và GET.
+`TYPE` restricts returned keys to a specific top-level type such as `string`, `hash`, `set`, `zset`, or `stream` (depending on version/config). It **does not** turn SCAN into an index over keys of that type. Keys can expire or change type between `SCAN` and `GET`.
 
-Nếu driver/version không hỗ trợ `SCAN TYPE` trực tiếp, phải xem API tương ứng hoặc kiểm tra `TYPE key` trong một batch giới hạn; không gọi TYPE hàng triệu lần theo cách đồng bộ tuần tự.
+If your driver/version lacks native `SCAN TYPE`, check matching APIs or inspect `TYPE key` in bounded batches—never fire millions of synchronous `TYPE` calls sequentially.
 
-## 9. Bảo đảm và giới hạn khi một vòng SCAN đang diễn ra
+## 9. Guarantees and Limits During a Running SCAN
 
-Redis mô tả bảo đảm của một **full iteration** với những key tồn tại ổn định suốt vòng duyệt. Tóm lược thực hành:
+Redis defines guarantees for a **full iteration** regarding keys present continuously throughout the pass. Practical summary:
 
-- Một key **tồn tại từ đầu đến cuối** một full iteration thường thuộc tập Redis cam kết sẽ được trả ít nhất một lần theo semantics SCAN.
-- Một key **không hề tồn tại trong toàn bộ** vòng duyệt sẽ không được trả như thành viên ổn định của tập đó.
-- Key **được thêm, xóa, expire hoặc đổi trong lúc duyệt** có thể được trả hoặc không theo các giới hạn được tài liệu hóa.
-- **Duplicate là có thể xảy ra**, kể cả khi người gọi đi theo cursor đúng.
-- Một vòng quét chỉ có ý nghĩa hoàn tất khi không phát sinh tình huống tăng trưởng/biến động dữ liệu liên tục làm giả định kết thúc không còn đơn giản; cần deadline/budget và khả năng dừng có kiểm soát.
+- A key **present from start to finish** of a full iteration is generally guaranteed to be returned at least once per SCAN semantics.
+- A key **never present at any point** during the iteration will not be returned as a persistent member.
+- Keys **added, deleted, expired, or modified mid-scan** may or may not appear under documented limits.
+- **Duplicates can occur**, even when following cursors strictly.
+- Completion guarantees assume keyspace churn does not perpetually delay convergence; enforce deadlines/budgets and controlled stops.
 
-### 9.1. Không được coi kết quả là snapshot
+### 9.1. Never Treat Results as a Point-in-Time Snapshot
 
 ```mermaid
 sequenceDiagram
     participant A as Java worker
     participant R as Redis
-    participant B as Writer khác
+    participant B as Another writer
     A->>R: SCAN 0 MATCH session:*
     R-->>A: cursor=22, key session:A
     B->>R: DEL session:A; SET session:B ...
     A->>R: SCAN 22 MATCH session:*
     R-->>A: cursor=0, key session:C
-    Note over A: Không có snapshot: A đã mất, B có thể không xuất hiện
+    Note over A: No snapshot: A was deleted, B may be missed
 ```
 
-Nếu nghiệp vụ cần “chính xác tất cả session còn tồn tại ở **một thời điểm cố định**”, `SCAN` không tự cung cấp định nghĩa thời điểm đó. Phải chọn mô hình trạng thái, snapshot/transaction hoặc nguồn dữ liệu phù hợp.
+If business logic needs “all sessions existing at **one exact instant**”, `SCAN` cannot provide that guarantee. Use appropriate state models, snapshot/transactional databases, or read models.
 
-### 9.2. SCAN có thể trả key trùng
+### 9.2. SCAN Can Emit Duplicate Keys
 
-Với job chỉ **thống kê gần đúng**, đếm key xuất hiện có thể đếm trùng. Với job **gửi email/xóa dữ liệu**, duplicate có thể nguy hiểm. Cách xử lý:
+For **approximate stats**, duplicates skew counts. For jobs **sending emails or deleting records**, duplicates can cause serious harm. Mitigations:
 
-1. Thiết kế effect **idempotent theo key/ID nghiệp vụ**.
-2. Có thể dùng Set `seen` trong client để dedupe với tập nhỏ, nhưng **giữ toàn bộ key trong JVM** làm mất lợi ích streaming và có nguy cơ OOM.
-3. Với tập lớn cần dedupe bền, cân nhắc operation ledger/batch checkpoint theo business identity ở storage phù hợp.
-4. Không suy từ “mỗi key chỉ thấy một lần trong test dev” thành bảo đảm production.
+1. Make effects **idempotent by key/business ID**.
+2. For small sets, a client-side `seen` Set can deduplicate, though **holding all keys in JVM memory** defeats streaming and risks OOM.
+3. For large sets needing durable deduplication, track operation ledgers or batch checkpoints by business identity in suitable storage.
+4. Never mistake “no duplicates observed in dev tests” for a production guarantee.
 
-### 9.3. SCAN và GET không nguyên tử cùng nhau
+### 9.3. SCAN and GET Are Not Atomic Together
 
 ```text
-T1: SCAN trả key session:123
-T2: Session hết TTL hoặc bị DEL
+T1: SCAN returns key session:123
+T2: Session expires via TTL or is deleted via DEL
 T3: GET session:123 -> nil
 ```
 
-Điều đó **không phải lỗi SCAN**. Cần xử lý cache miss hoặc key biến mất; một key cũng có thể bị đổi từ `string` sang `hash` làm `GET` trả lỗi kiểu. Nếu read-back có yêu cầu nghiệp vụ quan trọng, nguồn sự thật và điều kiện nhất quán phải được xác định ngoài hai command rời.
+This is **not a SCAN bug**. Handle nulls/disappeared keys cleanly; a key could also switch from `string` to `hash`, causing `GET` to throw a type error. If read-back requires strict invariants, define authoritative sources and consistency outside two separate commands.
 
-## 10. Java Lettuce: duyệt SCAN đúng cursor và đọc value theo batch
+## 10. Java Lettuce: Proper Cursor Scanning and Batched Value Reads
 
-### 10.1. Kết nối và vòng đời client
+### 10.1. Connections and Client Lifecycle
 
-Lettuce thường dùng `RedisClient` (standalone) hoặc `RedisClusterClient` (cluster); connection có thể chia sẻ theo hướng dẫn thư viện đối với nhiều command, nhưng blocking operations và các workload quét lớn nên dùng **connection phù hợp riêng** để không làm nghẽn đường nóng. Không tạo/đóng client trong từng request.
+Lettuce uses `RedisClient` (standalone) or `RedisClusterClient` (cluster); regular connections can be shared per library guidance, yet blocking commands and heavy scan jobs should use **dedicated connections** to avoid stalling hot paths. Never open and close clients per request.
 
-Ví dụ dưới đây giả định `connection` là `StatefulRedisConnection<String,String>` đã cấu hình TLS/auth/timeout an toàn từ ứng dụng. Redis key/value dùng codec UTF-8, và dữ liệu value là String/JSON.
+Examples below assume an active `StatefulRedisConnection<String,String>` configured safely with TLS/auth/timeouts. Keys/values use UTF-8 codecs and Strings/JSON.
 
-### 10.2. Vòng SCAN kết thúc theo cursor, không theo batch rỗng
+### 10.2. Terminate SCAN Loops by Cursor, Not Empty Batches
 
 ```java
 import io.lettuce.core.KeyScanCursor;
@@ -437,18 +437,18 @@ do {
 
     List<String> keys = page.getKeys();
     for (String key : keys) {
-        processDiscoveredKey(key); // Chỉ xử lý key, chưa giả định value.
+        processDiscoveredKey(key); // Handle key only; value not yet read.
     }
 
-    cursor = page; // Bắt buộc dùng cursor thực sự do Redis trả.
+    cursor = page; // Must reuse the cursor actually returned by Redis.
 } while (!cursor.isFinished());
 ```
 
-`processDiscoveredKey` là helper ứng dụng; có thể gọi nhiều lần cho cùng key và phải xử lý được duplicate. Mẫu trên là **full scan** với COUNT hint; không có deadline/rate limit nên **không đem chạy vô hạn trong HTTP request**. Nó thích hợp làm cơ sở cho worker có giới hạn được trình bày tiếp.
+`processDiscoveredKey` is an application helper; it may receive duplicates and must handle them safely. This pattern is an **unbounded full scan** with a COUNT hint; lacking deadlines or rate limits, **never run it inside an HTTP request**. Use it as a building block for bounded workers below.
 
-### 10.3. Từ SCAN đến MGET: chia batch, không gom toàn bộ key
+### 10.3. From SCAN to MGET: Batch Without Collecting All Keys
 
-Nếu **tất cả key đã khám phá là Redis String**, một batch có thể đọc giá trị bằng `MGET`:
+When **all discovered keys are Redis Strings**, each page can be fetched via `MGET`:
 
 ```java
 import io.lettuce.core.KeyValue;
@@ -470,13 +470,13 @@ do {
     List<String> keys = page.getKeys();
 
     if (!keys.isEmpty()) {
-        // Các key trong page được MGET theo lô hữu hạn.
+        // Discovered page keys are fetched in a bounded MGET batch.
         List<KeyValue<String, String>> values =
             redis.mget(keys.toArray(String[]::new));
 
         for (KeyValue<String, String> kv : values) {
             if (!kv.hasValue()) {
-                // Hết hạn/xóa giữa SCAN và MGET, hoặc kiểu khác String.
+                // Expired/deleted between SCAN and MGET, or non-String type.
                 recordMissingOrNonString(kv.getKey());
                 continue;
             }
@@ -488,11 +488,11 @@ do {
 } while (!cursor.isFinished());
 ```
 
-Hàm `consumeCacheEntry` phải **idempotent nếu cần**, vì SCAN có thể trả key trùng. Nếu một lần SCAN trả nhiều key hơn COUNT hint, đừng truyền mảng cực lớn thẳng vào MGET; **chia `keys` thành các sub-batch tối đa theo ngân sách payload**. Với Redis Cluster, dùng chiến lược multi-key tương ứng client/slot; một server không bảo đảm MGET cross-slot.
+`consumeCacheEntry` must be **idempotent when needed**, since SCAN can emit duplicate keys. If a single SCAN page returns far more keys than the COUNT hint, never pass a giant array straight into MGET; **chunk `keys` into sub-batches capped by payload budget**. On Redis Cluster, apply slot-compatible multi-key handling; single MGET calls are not guaranteed cross-slot.
 
-### 10.4. Worker thực tế cần deadline và kết quả “partial”
+### 10.4. Real Workers Need Deadlines and “Partial” States
 
-Một cách thiết kế worker:
+Worker design:
 
 ```text
 scanJob:
@@ -507,48 +507,48 @@ scanJob:
   status = RUNNING / PARTIAL / COMPLETED / FAILED
 ```
 
-Thuật toán:
+Algorithm:
 
 ```text
 while cursor != "0" OR firstRequest:
-    kiểm tra cancel/deadline/resource budget trước khi scan tiếp
+    check cancel/deadline/resource budget before next scan
     page = SCAN cursor MATCH scope COUNT hint
-    lưu cursor mới
-    lọc/validate namespace + loại key
-    chia page keys thành các lô nhỏ, đọc và xử lý idempotent
-    cập nhật metrics + checkpoint nếu job cho phép
-    backoff nếu Redis p99/CPU/pool wait vượt ngưỡng
-    nếu page cursor == "0": status=COMPLETED
-nếu hết budget trước cursor=0: status=PARTIAL, không báo completed
+    save new cursor
+    filter/validate namespace + key type
+    chunk page keys into small batches, read and process idempotently
+    update metrics + checkpoint if job permits
+    back off if Redis p99/CPU/pool wait exceeds threshold
+    if page cursor == "0": status=COMPLETED
+if budget exhausted before cursor=0: status=PARTIAL, never mark completed
 ```
 
-**Không checkpoint mỗi key rồi giả định resume cho kết quả snapshot.** Cursor có thể được lưu để cố gắng tiếp tục một job, nhưng khi keyspace thay đổi, Redis restart/failover, slot migration hoặc worker có hai instance cùng quét, cần chấp nhận duplicate/missing theo contract, hoặc chạy lại toàn bộ rồi reconcile bằng nguồn sự thật.
+**Never checkpoint every key assuming resume yields a snapshot.** Saving cursors helps resume long jobs best-effort, yet under keyspace churn, Redis restarts/failovers, slot migrations, or concurrent workers, accept duplicates/misses per contract or restart full reconciliation against the authoritative source.
 
-### 10.5. Không biến SCAN thành API phân trang business
+### 10.5. Never Turn SCAN Into a Business Pagination API
 
-Trả cursor SCAN ra frontend dưới dạng “trang tiếp theo của danh sách khách hàng” có các hạn chế:
+Exposing SCAN cursors to a frontend as “next page of customers” fails because:
 
-- Không có thứ tự business ổn định.
-- Key có thể lặp hoặc thiếu nếu dataset biến động.
-- Cursor phụ thuộc phạm vi quét và topology; không phải số trang.
-- SCAN toàn keyspace có thể tạo tải ngoài ngân sách API.
-- Pattern/key names có thể rò rỉ tenant hoặc dữ liệu nhạy cảm.
+- There is no stable business sort order.
+- Keys repeat or vanish when data changes.
+- Cursors depend on scan scope and cluster topology, not page indices.
+- Scanning huge keyspaces violates API latency budgets.
+- Key patterns/names can leak tenant structure or sensitive data.
 
-Muốn API phân trang theo cập nhật gần nhất, dùng index domain (Sorted Set) hoặc database nguồn có filter/sort/cursor semantics phù hợp.
+For API pagination ordered by recency, use a domain index (Sorted Set) or an authoritative database with proper filtering, sorting, and cursor semantics.
 
-## 11. HSCAN, SSCAN, ZSCAN: duyệt bên trong cấu trúc lớn
+## 11. HSCAN, SSCAN, ZSCAN: Iterating Inside Large Structures
 
-`SCAN` duyệt **keyspace của Redis database**. Nếu biết một key Hash hoặc Set lớn, không dùng `SCAN` để lấy field/member bên trong; cần lệnh theo type.
+`SCAN` traverses the **Redis database keyspace**. When you already know a large Hash or Set key, do not call `SCAN` to inspect its contents; use the type-specific scan command.
 
-### 11.1. HSCAN: duyệt field-value trong Hash
+### 11.1. HSCAN: Iterating Field-Value Pairs in a Hash
 
 ```redis
 HSCAN app:profile:tenant-a:u-42 0 MATCH preference:* COUNT 100
 ```
 
-`HSCAN` trả cursor và các cặp field-value của Hash. Giống SCAN, COUNT là hint và kết quả có thể bị trùng hoặc thay đổi giữa các vòng khi Hash đang được ghi. `HGETALL` trả toàn bộ field-value trong một lệnh, có thể tốn nhiều CPU/network/heap nếu Hash cực lớn.
+`HSCAN` returns a cursor and Hash field-value pairs. Like SCAN, COUNT is a hint, and duplicates or concurrent edits can occur across pages. `HGETALL` returns everything in one shot, risking high CPU/network/heap spikes on massive Hashes.
 
-Ví dụ Lettuce:
+Lettuce example:
 
 ```java
 import io.lettuce.core.MapScanCursor;
@@ -571,40 +571,40 @@ do {
 } while (!cursor.isFinished());
 ```
 
-Mẫu code giả định `redis` là `RedisCommands<String,String>` và `processProfileField` là helper. Hash nhỏ có thể trả hết field trong một lần do cách encoding; COUNT không bảo đảm kích thước cứng.
+This snippet assumes `redis` is `RedisCommands<String,String>` and `processProfileField` is a helper. Small Hashes may return all fields in one step due to compact internal encodings; COUNT never enforces a hard page limit.
 
-### 11.2. SSCAN: duyệt member của một Set
+### 11.2. SSCAN: Iterating Members of a Set
 
 ```redis
 SSCAN app:active-sessions:tenant-a 0 COUNT 100
 ```
 
-Phù hợp khi cần duyệt một Set lớn, nhưng một consumer duyệt hết Set không có snapshot của thành viên trong lúc các worker khác `SADD`/`SREM`. Nếu chỉ kiểm tra một member tồn tại, dùng `SISMEMBER`; nếu cần số lượng dùng `SCARD`; nếu cần lấy một tập mẫu nhỏ, cân nhắc lệnh thích hợp theo use case thay vì full scan.
+Useful for large Sets, though a consumer scanning a Set does not get a snapshot while workers run `SADD`/`SREM`. To check one member, use `SISMEMBER`; for total count, use `SCARD`; for a small sample, use appropriate Set commands instead of a full scan.
 
-### 11.3. ZSCAN: duyệt member-score, không phải sort theo score
+### 11.3. ZSCAN: Iterating Member-Scores, Not Sorted by Score
 
 ```redis
 ZSCAN app:active-users-by-score:tenant-a 0 COUNT 100
 ```
 
-`ZSCAN` trả cặp member-score theo cơ chế iteration của Redis, **không bảo đảm thứ tự tăng/giảm theo score trong các batch**. Muốn “20 người dùng có score cao nhất”, dùng `ZREVRANGE` hoặc API Sorted Set phù hợp với phiên bản và range limit, **không phải ZSCAN rồi sort toàn bộ ở Java**.
+`ZSCAN` returns member-score pairs in internal iteration order—**it does not guarantee ascending/descending score order across batches**. To fetch “top 20 highest-scoring users”, use `ZREVRANGE` or the version-appropriate Sorted Set range API—**never `ZSCAN` followed by sorting in Java**.
 
-### 11.4. Bảng chọn lệnh theo cấu trúc
+### 11.4. Command Selection by Structure
 
-| Cấu trúc cần duyệt | Đọc toàn bộ (cẩn trọng) | Duyệt incremental | Khi biết chính xác phần tử |
+| Structure to Traverse | Full Read (Use Carefully) | Incremental Traversal | When Element Is Known |
 | --- | --- | --- | --- |
 | Keyspace | `KEYS` | `SCAN` | `EXISTS`, `GET`, `TYPE` |
 | Hash | `HGETALL` | `HSCAN` | `HGET`, `HMGET` |
 | Set | `SMEMBERS` | `SSCAN` | `SISMEMBER`, `SCARD` |
-| Sorted Set | `ZRANGE` phạm vi lớn | `ZSCAN` | `ZSCORE`, `ZRANGE`/`ZREVRANGE` có giới hạn |
-| List | `LRANGE 0 -1` | `LRANGE` theo cửa sổ chỉ mục (cẩn trọng khi list đổi) | `LINDEX`/pop/push theo nghiệp vụ |
-| Stream | `XRANGE` toàn lịch sử | `XREAD`, `XRANGE COUNT` | Entry ID, consumer group theo hợp đồng |
+| Sorted Set | Large-range `ZRANGE` | `ZSCAN` | `ZSCORE`, bounded `ZRANGE`/`ZREVRANGE` |
+| List | `LRANGE 0 -1` | Indexed `LRANGE` windows (careful on edits) | `LINDEX`/pop/push per workflow |
+| Stream | Full-history `XRANGE` | `XREAD`, `XRANGE COUNT` | Entry ID, consumer group per contract |
 
-Không có một `SCAN` duy nhất thay thế việc thiết kế đúng cấu trúc dữ liệu. Một container lớn là một key nhưng `GET` không áp dụng cho Hash, Set, Sorted Set hoặc Stream.
+No single `SCAN` command compensates for poor data-structure modeling. A giant container sits under one key, yet `GET` never applies to Hashes, Sets, Sorted Sets, or Streams.
 
-## 12. Redis Cluster: SCAN chỉ bao phủ nơi command được gửi
+## 12. Redis Cluster: SCAN Covers Only the Targeted Node
 
-Redis Cluster phân chia keys vào nhiều hash slots và primary nodes. Khi gửi lệnh `SCAN` tới **một node cụ thể**, bạn duyệt keyspace của node đó, **không mặc nhiên duyệt mọi primary** trong cluster.
+Redis Cluster splits keys across hash slots and primaries. Sending `SCAN` to **a specific node** scans that node's keyspace—**not automatically every primary** in the cluster.
 
 ```mermaid
 flowchart LR
@@ -614,36 +614,36 @@ flowchart LR
     B --> E["SCAN cursor-A"]
     C --> F["SCAN cursor-B"]
     D --> G["SCAN cursor-C"]
-    E --> H["Dedup + xử lý có giới hạn"]
+    E --> H["Dedup + bounded processing"]
     F --> H
     G --> H
 ```
 
-### 12.1. Một cursor trên mỗi phạm vi scan
+### 12.1. One Cursor per Scan Scope
 
-Nếu cần duyệt tất cả key trong cluster:
+To scan all keys across a Cluster:
 
-1. Lấy danh sách primary/shard từ **cluster topology đã được xác minh** qua driver/provider.
-2. Dùng kết nối/lệnh SCAN tới mỗi primary theo semantics của client.
-3. Theo dõi **cursor riêng cho từng node**; không tái sử dụng một cursor giữa node khác nhau.
-4. Giới hạn concurrency để không quét mọi primary với COUNT quá cao cùng lúc.
-5. Ghi nhận topology version, shard/slot migration và kế hoạch đối soát khi cấu hình thay đổi.
+1. Discover all primaries/shards from **verified cluster topology** via the driver/provider.
+2. Issue `SCAN` connections/commands to each primary per client semantics.
+3. Track a **separate cursor per node**; never reuse a cursor from one node on another.
+4. Bound concurrency so all primaries are not scanned with high COUNTs simultaneously.
+5. Track topology version, slot migrations, and reconciliation plans when topology shifts.
 
-Một số Redis clients/proxies cung cấp API `scan` cluster-aware hoặc hợp nhất kết quả; cần kiểm chứng **nó quét node nào, có dừng đủ tất cả nodes không, và cách xử lý resharding** thay vì giả định cùng semantics với Redis server SCAN.
+Some Redis clients/proxies provide cluster-aware `scan` abstractions aggregating across nodes; verify **which nodes it scans, whether it finishes all nodes, and how it handles resharding** instead of assuming identical server SCAN semantics.
 
-### 12.2. Resharding và failover làm phức tạp resume
+### 12.2. Resharding and Failover Complicate Resume
 
-Khi slot di chuyển từ Primary A sang B trong lúc hai cursors đang chạy, một key có thể được nhìn thấy hai lần hoặc bị bỏ lỡ trong lịch quét. Khi failover, một cursor lấy từ node cũ không nhất thiết có ý nghĩa như cũ trên node mới; hành vi resumption phụ thuộc client/topology/Redis state.
+If slots migrate from Primary A to B while two cursors run, keys can appear twice or get skipped. On failover, a cursor from the old node may be invalid on the newly promoted node; resumption behavior depends on client/topology/Redis state.
 
-**Không dùng SCAN cross-cluster như một snapshot phục vụ audit tài chính.** Nếu cần thống kê chính xác hay chuyển dữ liệu không mất bản ghi, dùng nguồn sự thật, nhật ký thay đổi, khóa định danh, reconciliation và quy trình cutover rõ ràng.
+**Never use cross-cluster SCAN as an authoritative financial audit snapshot.** For exact counts or zero-loss migrations, use authoritative stores, change logs, stable IDs, reconciliation, and explicit cutovers.
 
-### 12.3. Khi pattern được giới hạn theo hash tag
+### 12.3. When Patterns Constrain Hash Tags
 
-Một số phiên bản Redis có tối ưu hóa khi `MATCH` trong `SCAN` đủ ràng buộc hash slot bởi một hash tag cố định. Đây là tối ưu có điều kiện theo phiên bản/pattern, **không phải** lời hứa rằng mọi pattern có prefix đều là indexed lookup hoặc SCAN tự phủ cluster. Không dựa vào tối ưu không được đo ở phiên bản triển khai.
+Some Redis versions optimize `SCAN` when `MATCH` fixes a hash tag targeting a single slot. This optimization is version- and pattern-conditional—**never** a promise that every prefix pattern is an indexed lookup or that SCAN spans the cluster automatically. Never rely on unmeasured optimizations in your deployed version.
 
-## 13. Dùng Set/Sorted Set làm chỉ mục nghiệp vụ thay vì SCAN
+## 13. Maintaining Set/Sorted Set Indexes Instead of SCAN
 
-Ví dụ muốn liệt kê các session đang có của tenant:
+Suppose you want to list active sessions for a tenant:
 
 ```text
 session:tenant-a:s01 = "{...}"
@@ -652,103 +652,103 @@ session:tenant-a:s02 = "{...}"
 idx:tenant-a:active-sessions = Set("s01", "s02")
 ```
 
-Các lựa chọn:
+Design options:
 
-- Nếu cần tra danh sách ID không có thứ tự, duy trì **Set** rồi dùng `SSCAN`/`SMEMBERS` theo size.
-- Nếu cần “session mới nhất”, dùng **Sorted Set** với score là thời điểm phù hợp rồi `ZREVRANGE` theo trang.
-- Nếu session có TTL, index có thể chứa ID **stale**; khi đọc từng session phải xử lý key đã hết hạn và dọn phần tử chỉ mục.
-- Nếu cần uniqueness/consistency giữa session key và index, có thể dùng Lua/MULTI cùng slot theo mô hình Redis phù hợp; trong Redis Cluster phải xem hash slots.
-- Nếu không được phép mất danh mục, giữ source of truth ở database bền và Redis chỉ làm projection/cache.
+- For unordered ID lists, maintain a **Set** and read with `SSCAN`/`SMEMBERS` depending on size.
+- For “most recent sessions”, maintain a **Sorted Set** scored by timestamp and page with `ZREVRANGE`.
+- When sessions expire via TTL, indexes retain **stale** IDs; handle missing sessions on read and prune dead entries.
+- If uniqueness/consistency between session keys and indexes is required, coordinate via same-slot Lua/`MULTI` where suitable; in Redis Cluster, account for hash slots.
+- If missing an entry is unacceptable, keep the authoritative catalog in a durable database and treat Redis as a projection/cache.
 
-Ví dụ cập nhật khi tạo session bằng lệnh Redis:
+Example creating a session with Redis commands:
 
 ```redis
 SET session:{tenant-a}:s01 "{...}" EX 1800
 SADD idx:{tenant-a}:sessions s01
 ```
 
-Hai command trên **không tự commit cùng nhau**. Một crash giữa hai lệnh có thể khiến index thiếu hoặc chứa ID sai. Có thể dùng Lua để phối hợp trên cùng slot, nhưng không có rollback tổng quát khi script lỗi runtime giữa các ghi và vẫn cần persistence/failover policy.
+These two commands **do not commit together**. A crash between them leaves the index missing or stale. Lua can coordinate same-slot operations, though it still lacks rollback on mid-script runtime errors and requires persistence/failover policies.
 
-### 13.1. Chỉ mục có thể giúp tránh quét toàn Redis
+### 13.1. Indexes Avoid Full-Redis Scans
 
-Nếu API cần “trả 20 session gần nhất” trong 100 ms, sử dụng `ZRANGE`/`ZREVRANGE` giới hạn với sorted index thường có cơ sở tốt hơn quét `SCAN MATCH` rồi sort trên Java. Khi chọn score theo timestamp cần xử lý duplicate score, clock skew, cleanup và khóa định danh; sorted set trả member theo quy tắc của Redis, không tự là snapshot khi nhiều request ghi đồng thời.
+If an API needs “the 20 newest sessions within 100 ms”, bounded `ZRANGE`/`ZREVRANGE` on a sorted index is far more defensible than `SCAN MATCH` + sorting in Java. When scoring by timestamp, address duplicate scores, clock skew, cleanup, and identity uniqueness; Sorted Sets follow Redis ordering rules rather than providing a snapshot across concurrent writers.
 
-### 13.2. Khi vẫn cần SCAN
+### 13.2. When SCAN Is Still Appropriate
 
-SCAN vẫn hữu dụng cho:
+SCAN remains useful for:
 
-- Phát hiện key orphan nằm ngoài index.
-- Đối soát keyspace với index định kỳ.
-- Migration namespace hoặc schema Redis.
-- Dọn key cũ có kiểm soát, khi TTL/đường xóa chủ động không đủ.
-- Sampling/stats vận hành gần đúng trên dataset lớn.
+- Finding orphaned keys missed by indexes.
+- Periodic keyspace-to-index reconciliation.
+- Namespace or schema migrations in Redis.
+- Controlled cleanup of legacy keys where TTL or active deletion fell short.
+- Approximate operational sampling/stats on large datasets.
 
-Những job đó nên có **ngân sách thời gian, quyền tối thiểu, rate limiting và kế hoạch restart**, không bị đẩy vào request path người dùng.
+Keep such jobs **time-budgeted, least-privilege, rate-limited, and restartable**—outside user request paths.
 
-## 14. Xóa hàng loạt: SCAN + UNLINK không phải “xóa an toàn tuyệt đối”
+## 14. Bulk Deletion: SCAN + UNLINK Is Not “Risk-Free Deletion”
 
-Một anti-pattern thường gặp:
+Common anti-pattern:
 
 ```redis
 KEYS session:tenant-a:*
 DEL session:tenant-a:s01 session:tenant-a:s02 ...
 ```
 
-Rủi ro gồm thao tác quét blocking, dùng quá nhiều RAM ở client, xóa sai tenant, tạo batch cực lớn và làm khó khôi phục. Với job dọn dữ liệu được phê duyệt, có thể duyệt `SCAN MATCH` theo từng batch, validate mỗi key, rồi gọi `UNLINK`/`DEL` có giới hạn.
+Risks include blocking scans, client RAM exhaustion, deleting the wrong tenant, giant batches, and hard recovery. For approved cleanup jobs, traverse via `SCAN MATCH` in batches, validate each key, and issue bounded `UNLINK`/`DEL` calls.
 
-### 14.1. DEL khác UNLINK
+### 14.1. DEL vs UNLINK
 
-- `DEL` xóa key và giải phóng dữ liệu theo cơ chế tương ứng; với các value/container lớn, chi phí giải phóng có thể gây latency.
-- `UNLINK` tách key khỏi keyspace và giải phóng bộ nhớ của value theo cơ chế bất đồng bộ khi thích hợp, giúp giảm blocking trên event loop trong nhiều tình huống. Nó **không** đồng nghĩa có kết quả bền ngay trên mọi replica/backup.
-- Cả hai đều là hành động xóa; áp dụng trên key nhầm có thể mất dữ liệu thật. Chỉ dùng khi có quyền và bảo vệ phạm vi.
+- `DEL` deletes keys and reclaims memory according to standard synchronous semantics; freeing huge values/collections can stall latency.
+- `UNLINK` unlinks keys from the keyspace immediately and reclaims memory asynchronously where appropriate, reducing event-loop blocking in many scenarios. It **does not** guarantee instant durable propagation across replicas/backups.
+- Both permanently delete data; running against the wrong keys causes real data loss. Restrict permissions and validate scopes strictly.
 
-### 14.2. Checklist cho một maintenance delete job
+### 14.2. Checklist for a Maintenance Delete Job
 
-1. Ghi rõ ownership, tenant, namespace, retention và danh sách điều kiện xóa được phê duyệt.
-2. Dry run ghi thống kê số key và sample tên đã khử dữ liệu nhạy cảm.
-3. Không để API caller tự cung cấp glob pattern không kiểm soát.
-4. Lặp `SCAN` tới cursor 0, không dừng ở batch rỗng.
-5. Chia key thành những batch nhỏ, validate prefix/type/TTL trước khi xóa nếu cần.
-6. Throttle theo CPU Redis, p99, network bandwidth và tình trạng replica.
-7. Xử lý key biến mất, key trùng và lỗi giữa batch; `UNLINK` cho phép retry theo ID khi policy chấp nhận.
-8. Với cluster, bao phủ đúng các primary và theo dõi topology thay đổi.
-9. Lưu audit log `jobId`, số key phát hiện/đã xóa/lỗi; **không** hứa đây là bản ghi chính xác mọi key tồn tại tại một thời điểm.
-10. Dừng và kiểm tra khi metrics/SLO vượt ngưỡng; sẵn sàng restore nếu thao tác xóa sai.
+1. Document ownership, tenant, namespace, retention, and approved deletion criteria.
+2. Perform a dry run logging counts and redacted key samples.
+3. Never accept raw glob patterns directly from API callers.
+4. Loop `SCAN` until cursor `0`—never exit on an empty batch.
+5. Chunk keys into small batches, validating prefix/type/TTL before deleting if required.
+6. Throttle based on Redis CPU, p99, network bandwidth, and replica health.
+7. Tolerate already-vanished keys, duplicates, and mid-batch errors; `UNLINK` retries by exact key ID when policy permits.
+8. On Cluster, cover every primary and handle topology shifts.
+9. Write an audit log with `jobId` and discovered/deleted/error counts; **never** claim it is an exact snapshot of keys existing at one moment.
+10. Stop and investigate if metrics/SLOs breach; keep restore procedures ready if the wrong scope was targeted.
 
-Không tự động dọn mọi key “không thấy ở nguồn sự thật” chỉ từ một lần đọc/SCAN nếu source còn replication lag, đang migrate hoặc có request chưa commit.
+Never auto-delete keys simply because one read/SCAN saw them missing from the source if the source has replication lag, active migrations, or uncommitted flights.
 
-## 15. Timeout, retry, consistency và tính đúng đắn khi đọc
+## 15. Timeouts, Retries, Consistency, and Read Correctness
 
-### 15.1. Retry SCAN có thể lặp key
+### 15.1. Retrying SCAN Can Repeat Keys
 
-Nếu lần `SCAN cursor=73` trả về keys và Java đã xử lý một số, sau đó mất connection trước checkpoint, retry có thể xử lý lại những key ấy. Với hiệu ứng idempotent (ví dụ kiểm tra TTL, tạo số liệu có dedupe), điều đó có thể chấp nhận. Với “trừ tiền trên mỗi key” hay “gửi email cho mỗi session”, **không** dùng raw scan như danh sách công việc exactly-once.
+If `SCAN cursor=73` returns keys, Java processes some, and the connection drops before checkpointing, retrying repeats those keys. For idempotent actions (TTL checks, deduplicated metrics), that is fine. For “deduct balance per key” or “email every session”, **never** treat raw scans as an exactly-once work queue.
 
-### 15.2. Timeout MGET/pipeline không phải transactional abort
+### 15.2. MGET / Pipeline Timeouts Are Not Transactional Aborts
 
-`MGET` đọc dữ liệu nên thường retry dễ hơn thao tác ghi, nhưng kết quả lần sau **có thể khác** do dữ liệu hết TTL hoặc được cập nhật. Với pipeline có cả ghi, một phần command có thể đã chạy trước timeout. Không tự gửi lại `INCRBY`/`LPUSH`/`XADD` không idempotent chỉ vì Java không nhận response.
+`MGET` is read-only so retries are usually safer than writes, yet subsequent reads **may differ** as keys expire or update. In pipelines containing writes, some commands may already have applied before timeout. Never resend non-idempotent `INCRBY`/`LPUSH`/`XADD` blindly simply because Java missed the response.
 
-### 15.3. TTL, eviction và giá trị biến mất
+### 15.3. TTL, Eviction, and Disappearing Values
 
-`SCAN` có thể trả key vừa hết hạn, sau đó `MGET` nhận null. Redis cũng có thể evict key tùy policy. Một cache miss không phải bằng chứng ứng dụng bị lỗi dữ liệu; phân loại theo hợp đồng cache, TTL và nguồn sự thật.
+`SCAN` can return a key right before it expires, causing `MGET` to receive null. Redis can also evict keys per memory policy. Cache misses do not prove application data corruption; classify them per cache contracts, TTLs, and authoritative sources.
 
-Nếu Redis là **nguồn sự thật** của dữ liệu quan trọng, phải cân nhắc persistence (AOF/RDB), replication/failover, backup và RPO/RTO; `SCAN` hay `MGET` không tự tạo durability.
+When Redis is the **authoritative store** for critical data, configure persistence (AOF/RDB), replication/failover, backups, and RPO/RTO; neither `SCAN` nor `MGET` provides durability.
 
-### 15.4. Cần snapshot đúng thời điểm thì làm sao?
+### 15.4. What If a Point-in-Time Snapshot Is Truly Required?
 
-Không có cách dùng `SCAN` nhiều lần để tự tạo một snapshot nhất quán của cả keyspace đang ghi. Tùy yêu cầu, có thể:
+No repeated `SCAN` loop produces a consistent snapshot of a live keyspace under writes. Depending on requirements:
 
-- Chọn nguồn dữ liệu với transaction/snapshot đọc phù hợp, ví dụ MongoDB cho document data.
-- Dùng ID của một tập bất biến đã được materialize theo phiên bản và đọc chính xác tập đó.
-- Dùng log/CDC/snapshot + event replay và đối soát.
-- Chấp nhận dữ liệu **eventually consistent** nhưng nói rõ khả năng missing/duplicate và cửa sổ trễ.
+- Pick a source store offering transactional/snapshot reads, e.g. MongoDB for documents.
+- Query a versioned immutable set ID containing the exact frozen members.
+- Use change logs/CDC/snapshots + event replay and reconciliation.
+- Accept **eventually consistent** views while explicitly documenting missing/duplicate possibilities and lag windows.
 
-Không dừng ghi của cả hệ chỉ để chạy `KEYS` trong production trừ một quy trình bảo trì đã được thiết kế và được phép rõ ràng.
+Never pause all writes or run `KEYS` in production unless part of a formally designed, approved maintenance window.
 
-## 16. Spring Data Redis: đọc nhiều key và dùng Cursor
+## 16. Spring Data Redis: Reading Multiple Keys and Using Cursors
 
-Lettuce có thể được dùng trực tiếp hoặc qua Spring Data Redis. Với Spring, `StringRedisTemplate` hữu ích cho String keys/values, `RedisTemplate<K,V>` cho codec/serializer khác.
+Lettuce can be used directly or via Spring Data Redis. In Spring, `StringRedisTemplate` suits String keys/values while `RedisTemplate<K,V>` handles custom codecs/serializers.
 
-### 16.1. multiGet cho key đã biết
+### 16.1. `multiGet` for Known Keys
 
 ```java
 import java.util.List;
@@ -773,9 +773,9 @@ if (values != null) {
 }
 ```
 
-Giá trị null ứng với key missing theo semantics của operation hoặc kết quả cần xem xét theo provider; không coi đó là record giá trị null của business domain. Tùy client/cluster, multi-key routing có thể có hạn chế về slot. Nếu cần phân quyền, phải validate tất cả key và không tin input trực tiếp.
+Null values represent missing keys per operation semantics or provider behavior; never confuse them with valid business-domain null records. Depending on client/cluster setup, multi-key routing may carry slot constraints. For authorization, validate every key rather than trusting raw user inputs.
 
-### 16.2. scan với connection callback và đóng cursor
+### 16.2. `scan` via Connection Callback and Closing the Cursor
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -806,161 +806,161 @@ stringRedisTemplate.execute((RedisCallback<Void>) connection -> {
 });
 ```
 
-`inspectCacheKey` là helper; code vẫn có tính chất **full scan** và cần giới hạn cho production. `Cursor` được đóng đúng vòng đời; không trả đối tượng cursor ra khỏi callback/transaction context rồi dùng sau. Redis key serializer phải phù hợp cách decode; code UTF-8 trên là giả định của `StringRedisTemplate`.
+`inspectCacheKey` is a helper; this remains a **full scan** needing production bounds. Always close `Cursor` within its callback lifecycle; never return a cursor outside the callback/transaction context for later use. Key serializers must match decoding assumptions—UTF-8 here matches `StringRedisTemplate`.
 
-**Quan trọng về Cluster:** `connection.scan(options)` trên connection/proxy cụ thể có thể khác semantics scan all primary nodes. Kiểm chứng kết quả với `RedisClusterConnection`, provider và version đang dùng; không mặc nhiên coi callback quét toàn cluster.
+**Important Cluster caveat:** `connection.scan(options)` behavior on specific connections/proxies may not automatically scan every primary node. Verify against `RedisClusterConnection`, your provider, and driver version rather than assuming cluster-wide scans.
 
-### 16.3. Không dùng `keys(pattern)` như shortcut cho SCAN
+### 16.3. Never Use `keys(pattern)` as a Shortcut for SCAN
 
-Trong Spring Data Redis, các thao tác kiểu `keys(pattern)` thường ánh xạ tới Redis `KEYS`. Đừng dùng chúng cho request production chỉ vì API trông như một phương thức collection thông thường.
+In Spring Data Redis, methods like `keys(pattern)` normally translate directly to Redis `KEYS`. Never call them on production request paths just because the API looks like a harmless collection lookup.
 
-Khi cần quét bên trong Hash/Set/Sorted Set, `opsForHash().scan`, `opsForSet().scan`, `opsForZSet().scan` có thể hữu ích theo version; luôn đóng cursor và hiểu rằng semantics vẫn là iterative scan, không phải snapshot.
+To scan inside Hashes/Sets/Sorted Sets, `opsForHash().scan`, `opsForSet().scan`, and `opsForZSet().scan` work per version; always close cursors and remember semantics stay iterative, never snapshot-consistent.
 
-## 17. Giám sát và tối ưu hiệu năng SCAN/MGET/pipeline
+## 17. Monitoring and Optimizing SCAN/MGET/Pipeline Performance
 
-### 17.1. Các thước đo cần thu
+### 17.1. Metrics to Collect
 
-| Metric | Câu hỏi | Cảnh báo |
+| Metric | Question | Alert Signal |
 | --- | --- | --- |
-| `redis_scan_calls_total` | Một job quét bao nhiêu vòng? | Vòng quét tăng mạnh khi MATCH hiếm |
-| `redis_scan_keys_returned` | Redis trả bao nhiêu key? | Không tương đương unique keys |
-| `redis_scan_duplicate_keys` | Dedupe phát hiện bao nhiêu key lặp? | Không thể đếm chính xác nếu không lưu identity |
-| `redis_scan_empty_pages` | Bao nhiêu lần trả rỗng nhưng cursor chưa hết? | Không được dừng sớm |
-| `redis_scan_duration_p95/p99` | Quá trình scan có vượt SLO? | COUNT quá cao hoặc nhiều concurrent scanners |
-| `redis_fetch_bytes` | Bao nhiêu bytes MGET/pipeline trả về? | Heap/GC/network pressure |
-| `redis_mget_nulls` | Có bao nhiêu key biến mất/sai type? | TTL/eviction/race hoặc schema drift |
-| `redis_connection_wait` | Client có chờ pool lâu? | Scan cạnh tranh tài nguyên với traffic chính |
-| `redis_command_latency_p95/p99` | Lệnh của user có bị ảnh hưởng? | Throttle/giảm COUNT/đổi kiến trúc |
-| `redis_cpu_used`, `blocked_clients` | Redis đang chịu áp lực gì? | Blocking command, slow consumer, overload |
-| `redis_slowlog` / latency events | Có command gây spike? | `KEYS`, lệnh value lớn hoặc scan quá dồn dập |
-| `cluster_coverage` | Đã quét đúng những primary nào? | Rebalance/mất node/quên shard |
+| `redis_scan_calls_total` | How many iterations did a scan job take? | Spikes sharply when MATCH is sparse |
+| `redis_scan_keys_returned` | How many keys did Redis emit? | Does not equal unique keys |
+| `redis_scan_duplicate_keys` | How many duplicates did dedup catch? | Cannot count accurately without retaining IDs |
+| `redis_scan_empty_pages` | How many empty pages occurred before cursor 0? | Must not exit early |
+| `redis_scan_duration_p95/p99` | Are scan passes breaching SLOs? | COUNT too high or too many concurrent scanners |
+| `redis_fetch_bytes` | How many bytes did MGET/pipelines pull? | Heap/GC/network pressure |
+| `redis_mget_nulls` | How many keys vanished or mismatched type? | TTL/eviction/races or schema drift |
+| `redis_connection_wait` | Are clients waiting on the pool? | Scans starving primary traffic |
+| `redis_command_latency_p95/p99` | Are user commands degrading? | Throttle, lower COUNT, or change architecture |
+| `redis_cpu_used`, `blocked_clients` | What pressure is Redis under? | Blocking commands, slow consumers, overload |
+| `redis_slowlog` / latency events | Are commands causing spikes? | `KEYS`, oversized values, or aggressive scans |
+| `cluster_coverage` | Which primaries were scanned? | Rebalances/node drops/missed shards |
 
-Không đưa raw key hay tenant ID có cardinality cao vào metric labels. Nếu cần truy vết job, dùng `jobId` ổn định trong log có kiểm soát, tránh ghi payload/PII/credentials.
+Never attach raw keys or high-cardinality tenant IDs to metric labels. Track jobs using bounded `jobId`s in controlled logs without exposing payloads, PII, or credentials.
 
-### 17.2. Phương pháp benchmark
+### 17.2. Benchmarking Methodology
 
-1. Dựng dataset đại diện: 100 nghìn, 1 triệu, 10 triệu key hoặc quy mô thật trong staging được phép.
-2. Đo tỷ lệ key khớp pattern (ví dụ 0,01%, 10%, 90%), số lượng key hết TTL, kích thước value và phân bố type.
-3. So sánh COUNT 20/100/500/1000 bằng tốc độ quét, mỗi-call latency và p95/p99 của traffic khác.
-4. Đo GET tuần tự, MGET batch 20/100/500 và pipelined HGET với số in-flight giới hạn.
-5. Với Cluster, đo theo primary và khi resharding/failover trên môi trường test; ghi rõ topology.
-6. Thử cancellation/job deadline, duplicate, missing key và keyspace thay đổi nhanh.
-7. Ghi throughput, số keys/s, bytes/s, CPU Redis, network, memory, connection wait, timeout và lỗi.
-8. Chọn batch sizes theo **hiệu năng tổng hệ thống**, không chỉ theo thời gian hoàn tất một job nền.
+1. Build representative datasets: 100k, 1M, 10M keys, or production scale in authorized staging.
+2. Vary pattern match rates (0.01%, 10%, 90%), TTL churn, value sizes, and type distributions.
+3. Compare COUNT 20/100/500/1000 by scan speed, per-call latency, and p95/p99 impact on background traffic.
+4. Measure sequential GET, MGET batches of 20/100/500, and pipelined HGET with bounded in-flight caps.
+5. On Cluster, measure per primary and during test resharding/failovers; document topology.
+6. Test cancellation, job deadlines, duplicates, missing keys, and rapid keyspace churn.
+7. Record throughput, keys/s, bytes/s, Redis CPU, network, memory, pool wait, timeouts, and errors.
+8. Tune batch sizes for **overall system health**, not merely fastest background job completion.
 
-### 17.3. Một bảng theo dõi trước/sau (số minh họa)
+### 17.3. Before/After Comparison Table (Illustrative Metrics)
 
-| Phương án | Tác động dự kiến | Cần đo để quyết định |
+| Approach | Expected Impact | What to Measure to Decide |
 | --- | --- | --- |
-| `KEYS` rồi GET từng key | Dễ tạo spike server + nhiều RTT | p99 traffic, output bytes, timeout |
-| `SCAN COUNT 100` + GET tuần tự | Server chia nhỏ quét, nhưng vẫn nhiều RTT | scan calls, RTT, tổng duration |
-| `SCAN COUNT 100` + MGET batch 100 | Giảm RTT đọc value, song vẫn quét keyspace | MGET payload size, memory, race |
-| `SCAN` + async pipeline HGET | Phù hợp nhiều Hash keys, giới hạn in-flight | p95/p99, callbacks, partial errors |
-| Domain Sorted Set + range read | Không duyệt toàn keyspace khi query theo thứ tự | Chi phí cập nhật index và stale entries |
-| Query database nguồn có index | Hợp đồng query/filter/paging rõ hơn | Độ trễ DB, đồng bộ projection và tải |
+| `KEYS` + sequential GET | High server spike risk + heavy RTTs | Traffic p99, output bytes, timeouts |
+| `SCAN COUNT 100` + sequential GET | Spreads scan cost, yet still many RTTs | Scan calls, RTT, total duration |
+| `SCAN COUNT 100` + MGET batch 100 | Cuts value-read RTTs, still scans full keyspace | MGET payload sizes, memory, races |
+| `SCAN` + async pipelined HGET | Suits many Hash keys with bounded in-flight caps | p95/p99, callbacks, partial errors |
+| Domain Sorted Set + range read | Avoids keyspace scans for ordered queries | Index maintenance cost and stale entries |
+| Indexed authoritative DB query | Cleanest query/filter/paging contract | DB latency, projection sync lag, load |
 
-## 18. Kiểm thử ngữ nghĩa và tình huống lỗi
+## 18. Testing Semantics and Failure Scenarios
 
-| Kịch bản | Cách thử | Kết quả phải chứng minh |
+| Scenario | How to Test | What Must Be Proven |
 | --- | --- | --- |
-| KEYS trên nhiều key | Chỉ trên staging, đo dưới tải nền | Lệnh một lần có thể làm tăng độ trễ; không dùng trên hot path |
-| SCAN hoàn chỉnh | Quét keyspace ít thay đổi đến cursor 0 | Không bỏ dở khi batch rỗng; đầy đủ trong giới hạn contract |
-| SCAN trả batch rỗng | Pattern cực hiếm | Java vẫn tiếp tục theo cursor |
-| SCAN có duplicate | Fixture/inject scenario hoặc xử lý giả lập | Handler không tạo side effect lặp |
-| Key hết TTL giữa SCAN/MGET | Gắn TTL ngắn rồi delay fetch | Ứng dụng xử lý null/missing |
-| Key đổi String thành Hash | Quét key rồi chuyển type | Không crash toàn job vì WRONGTYPE/null |
-| COUNT cao | So COUNT 20 vs 2000 | Không chỉ đo throughput, còn p99 traffic khác |
-| MGET với key missing | Trộn key có và không có | Mapping theo thứ tự, không gán sai value |
-| MGET với key non-String | Trộn String/Hash | Hiểu nil hoặc type semantics, không nhầm business null |
-| Pipeline có timeout | Chặn response sau vài command | Không coi batch là atomic, phân loại partial errors |
-| Nhiều clients quét cùng lúc | Tăng worker concurrency | Có backpressure, không tạo retry storm |
-| Redis Cluster | Ba primary khác slot | SCAN bao phủ đúng nodes, phát hiện thiếu shard |
-| Resharding giữa quét | Di chuyển slot trong staging | Chấp nhận duplicate/missing và đối soát |
-| Restart/failover | Đổi primary khi cursor đang chạy | Không coi cursor cũ là snapshot chính xác |
-| HSCAN mảng field lớn | Thêm/xóa field trong lúc scan | Không tin vào snapshot Hash; handler idempotent |
-| ZSCAN và sort | Quét Sorted Set có score | Không coi ZSCAN trả thứ tự score |
-| Scan + xóa dữ liệu | Dry run và rate-limit | Không xóa sai tenant, có audit/procedure |
-| API phân trang | Tạo/xóa key giữa các “trang” | Biết SCAN không có ordering/page contract |
-| Data integrity | Đối soát với source of truth | Không dựa toàn bộ vào một vòng SCAN để quyết định tiền/giao dịch |
+| `KEYS` on large keyspace | Staging only under background load | Single command spikes latency; banned from hot paths |
+| Complete `SCAN` | Scan quiet keyspace until cursor `0` | Never quits on empty pages; covers keys within contract |
+| `SCAN` returning empty pages | Ultra-sparse pattern | Java keeps advancing returned cursor |
+| `SCAN` emitting duplicates | Test fixture/injected scenario or simulated handler | Handler triggers zero duplicate side effects |
+| Key expires between `SCAN`/`MGET` | Short TTL + delayed fetch | App handles null/missing safely |
+| Key changes String to Hash | Scan key then alter type | Job does not crash on WRONGTYPE/null |
+| High COUNT | Compare COUNT 20 vs 2000 | Measures not just throughput, but impact on sibling traffic p99 |
+| `MGET` with missing keys | Mix existing and absent keys | Preserves index alignment without mis-mapping |
+| `MGET` with non-String keys | Mix String and Hash | Understands nil/type semantics without confusing business null |
+| Pipeline timeout | Drop replies mid-batch | Never treats batch as atomic; classifies partial failures |
+| Concurrent scanners | Increase worker concurrency | Enforces backpressure without retry storms |
+| Redis Cluster | Three primaries across slots | SCAN covers all primaries and detects missing shards |
+| Resharding mid-scan | Move slots in staging | Handles duplicates/misses and reconciles |
+| Restart/failover | Switch primary while cursor runs | Never treats old cursors as exact snapshots |
+| `HSCAN` on large Hash | Mutate fields mid-scan | Never assumes Hash snapshot; handler idempotent |
+| `ZSCAN` vs sorting | Scan scored Sorted Set | Never assumes ZSCAN emits score order |
+| Scan + bulk delete | Dry run and rate limits | Never deletes wrong tenant; audit/runbook verified |
+| Pagination API | Mutate keys across “pages” | Confirms SCAN lacks ordering/page guarantees |
+| Data integrity | Reconcile with authoritative source | Never uses one SCAN pass as sole financial truth |
 
-### 18.1. Kịch bản test bắt buộc: key được xóa sau SCAN
+### 18.1. Mandatory Test Case: Key Deleted After SCAN
 
 ```text
 Given:
-  session:tenant-a:s1 tồn tại
+  session:tenant-a:s1 exists
   scan pattern = session:tenant-a:*
 When:
-  SCAN trả key session:tenant-a:s1
-  luồng khác DEL session:tenant-a:s1
-  Java thực hiện GET / MGET
+  SCAN returns session:tenant-a:s1
+  another thread runs DEL session:tenant-a:s1
+  Java runs GET / MGET
 Then:
-  Java nhận null/miss và xử lý an toàn
-  không tự tái tạo session đã xóa từ giá trị suy đoán
-  job không crash hoặc lặp vô hạn
+  Java gets null/miss and handles cleanly
+  does not recreate deleted session from guessed state
+  job neither crashes nor loops forever
 ```
 
-### 18.2. Kịch bản test bắt buộc: cursor chưa hết dù batch rỗng
+### 18.2. Mandatory Test Case: Cursor Unfinished Despite Empty Page
 
 ```text
 Given:
-  Redis có nhiều key không thuộc namespace tenant-a
+  Redis holds many keys outside tenant-a's namespace
 When:
   SCAN cursor=X MATCH session:tenant-a:* COUNT 10
-  response keys=[], nextCursor=Y (Y != 0)
+  reply keys=[], nextCursor=Y (Y != 0)
 Then:
-  Java gọi tiếp SCAN Y
-  không đánh dấu job COMPLETED
-  chỉ COMPLETED khi cursor thực tế trở về 0
+  Java calls SCAN Y next
+  does not mark job COMPLETED
+  marks COMPLETED only when cursor actually returns 0
 ```
 
-### 18.3. Kiểm thử giới hạn SLA
+### 18.3. SLA Guardrail Testing
 
-Tải nền giả lập 2.000 lệnh GET/s (số **minh họa**) trong khi chạy SCAN job trên staging. Tăng COUNT và số concurrent scanners để xem p99 GET tăng ra sao. Nếu một cấu hình giúp maintenance job nhanh gấp đôi nhưng khiến p99 người dùng vượt SLO, không thể coi là tối ưu hợp lệ. Có thể throttle hoặc chạy ở khung giờ riêng, thay thiết kế query/domain index, hoặc tách workload Redis nếu kiến trúc hỗ trợ.
+Simulate background traffic of 2,000 GET/s (**illustrative**) while running a SCAN job in staging. Increase COUNT and concurrent scanners to measure how background GET p99 degrades. If a setting finishes maintenance twice as fast yet pushes user p99 past SLOs, it is an invalid optimization. Throttle, schedule off-peak, redesign indexes/queries, or isolate workloads where architecture supports it.
 
-## 19. Bài tập thực hành
+## 19. Practical Exercises
 
-**Bối cảnh:** Một dịch vụ Java lưu các session của tenant vào Redis String keys với TTL 30 phút, hồ sơ người dùng là Redis Hash, ranking là Sorted Set. Production dùng Redis Cluster; MongoDB giữ nguồn sự thật của đơn hàng và Cassandra/Neo4j là các projection khác.
+**Context:** A Java service stores tenant sessions as Redis Strings with 30-minute TTLs, user profiles as Redis Hashes, and rankings as Sorted Sets. Production runs Redis Cluster; MongoDB holds authoritative orders while Cassandra/Neo4j hold downstream projections.
 
-### Bài tập A — Chọn lệnh theo nhu cầu
+### Exercise A — Picking Commands by Requirement
 
-Với từng yêu cầu, chọn GET, MGET, pipeline, SCAN, HSCAN, SSCAN, ZSCAN, Sorted Set range hoặc query database nguồn; giải thích trade-off:
+For each requirement, pick GET, MGET, pipelining, SCAN, HSCAN, SSCAN, ZSCAN, Sorted Set range, or authoritative DB query; explain trade-offs:
 
-1. Đọc ba session có ID đã biết.
-2. Duyệt 2 triệu session khi chạy migration namespace.
-3. Lấy 20 user có score cao nhất.
-4. Chỉ đọc `email` từ 50 Hash user đã biết.
-5. Duyệt các field `preference:*` của một Hash rất lớn.
-6. Đếm chính xác số order theo status ở MongoDB.
-7. Xóa session đã hết hạn mà Redis đã có TTL.
+1. Read three sessions with known IDs.
+2. Walk 2 million sessions during a namespace migration.
+3. Fetch top 20 users by score.
+4. Read only `email` from 50 known user Hashes.
+5. Iterate `preference:*` fields inside one massive Hash.
+6. Count exact orders by status in MongoDB.
+7. Clean up expired sessions when Redis already enforces TTLs.
 
-### Bài tập B — Java Lettuce
+### Exercise B — Java Lettuce
 
-Viết worker dùng `SCAN MATCH` với COUNT 100, đọc Redis String values theo MGET batch tối đa 100 key, xử lý key biến mất, duplicate, timeout và deadline. Ghi state `PARTIAL/COMPLETED` và đảm bảo chỉ COMPLETED khi cursor kết thúc. Đề xuất cách áp dụng backpressure nếu Redis p99 vượt ngưỡng.
+Write a worker using `SCAN MATCH` with COUNT 100, reading String values via MGET batches up to 100 keys, handling vanished keys, duplicates, timeouts, and deadlines. Persist `PARTIAL/COMPLETED` state ensuring `COMPLETED` is set only when the cursor finishes. Propose backpressure when Redis p99 crosses thresholds.
 
-### Bài tập C — Cluster coverage
+### Exercise C — Cluster Coverage
 
-Cho Cluster có ba primary A/B/C, mỗi primary sở hữu tập slot khác. Một chương trình Java chỉ gọi `SCAN` trên A và báo đã xử lý tất cả session.
+A Cluster has three primaries A/B/C owning distinct slot ranges. A Java program calls `SCAN` only on A and reports all sessions processed.
 
-- Vì sao kết luận sai?
-- Thiết kế cursor riêng theo primary và giới hạn concurrency.
-- Nếu resharding xảy ra giữa lần scan A và B, kết quả có thể sai thế nào?
-- Đề xuất reconciliation/idempotency để giảm nguy cơ thiếu/trùng.
+- Why is that conclusion wrong?
+- Design per-primary cursors and bounded concurrency.
+- If resharding happens between scanning A and B, how can results skew?
+- Propose reconciliation/idempotency to mitigate missed or duplicate keys.
 
-### Bài tập D — Duyệt rồi xóa
+### Exercise D — Scan and Delete
 
-Thiết kế maintenance job xóa cache `app:cache:tenant-a:*` có dry run, ACL, batching, `UNLINK`, kill switch, chỉ số số key đã xử lý và quy trình phục hồi. Nêu vì sao **không dùng `KEYS *` rồi `DEL` toàn bộ** và vì sao kiểm tra prefix phía Java chưa thay thế permission của Redis.
+Design a maintenance job deleting `app:cache:tenant-a:*` with dry-run, ACLs, batching, `UNLINK`, kill switch, progress metrics, and recovery steps. Explain why **`KEYS *` + bulk `DEL` is banned** and why Java prefix checks do not replace Redis permissions.
 
-### Bài tập E — Benchmark
+### Exercise E — Benchmarking
 
-So sánh GET tuần tự, MGET theo batch 50/100/500 và SCAN COUNT 50/100/500 trên một dataset đại diện, khi có traffic nền. Báo cáo:
+Compare sequential GET, MGET batches of 50/100/500, and SCAN COUNT 50/100/500 on a representative dataset alongside background traffic. Report:
 
 ```text
 totalKeys
 matchingKeys
 scanCalls
 emptyPages
-keysReturned (có thể trùng)
-uniqueKeysObserved (nếu có bộ dedupe, nêu chi phí)
+keysReturned (may include duplicates)
+uniqueKeysObserved (if deduplicated, state memory cost)
 elapsedTime
 redisCommandP95/P99
 backgroundTrafficP99
@@ -969,30 +969,29 @@ clusterNodesCovered
 timeouts / retries
 ```
 
-**Tiêu chí chấm:** Người học phải phân biệt **khám phá key với đọc value**, hiểu cursor SCAN và dữ liệu biến động, biết các lệnh duyệt theo cấu trúc Redis, đồng thời đánh giá **tác động latency toàn hệ thống** trước khi chọn batch size hoặc mô hình truy vấn.
+**Grading Criteria:** Learners must distinguish **key discovery from value reads**, understand SCAN cursors under live mutations, select structure-specific scan commands, and evaluate **system-wide latency impact** before picking batch sizes or query designs.
 
-## 20. Checklist trước khi chạy quét Redis trong production
+## 20. Pre-Production Redis Scanning Checklist
 
-- [ ] Đã xác định bài toán là known-keys read hay keyspace discovery; không SCAN khi đã biết ID.
-- [ ] `MGET` chỉ dùng cho String keys phù hợp và batch có giới hạn, có xử lý null/type/TTL.
-- [ ] Pipeline được dùng để tối ưu round trip, **không** bị coi là transaction atomic.
-- [ ] Không dùng `KEYS`/`keys(pattern)` trên request hot path với keyspace lớn hoặc không biết kích thước.
-- [ ] SCAN có MATCH/COUNT phù hợp, cursor được lấy từ response và chỉ dừng ở 0.
-- [ ] Không dừng khi batch rỗng; COUNT chỉ là hint, không phải page size cứng.
-- [ ] Không coi SCAN là snapshot, query index theo prefix, hay pagination business có thứ tự.
-- [ ] Handler chịu được key trùng, key hết hạn, thay type và dữ liệu được thêm/xóa giữa các vòng.
-- [ ] Có giới hạn concurrent scans, số key/batch, bytes, deadline và cơ chế hủy/throttle.
-- [ ] Khi scan nhiều keyspace types, dùng HSCAN/SSCAN/ZSCAN đúng cấu trúc.
-- [ ] Nếu cần top-N hoặc phân trang có sort, ưu tiên Sorted Set/domain index hay nguồn sự thật.
-- [ ] Redis Cluster đã xác minh coverage từng primary/shard và giới hạn cross-slot MGET/Lua.
-- [ ] Resharding/failover được xử lý qua status PARTIAL và đối soát, không tuyên bố full snapshot.
-- [ ] Bảo mật: tenant từ authentication, Redis ACL, pattern được validate; log không rò key/PII.
-- [ ] Xóa hàng loạt có dry run, giới hạn batch, `UNLINK`/TTL phù hợp, audit và kill switch.
-- [ ] SCAN không chạy trong HTTP request cần latency thấp nếu không có lý do và số liệu thuyết phục.
-- [ ] Theo dõi GET/MGET/SCAN p95/p99, key throughput, memory, empty pages, error, Redis CPU và slowlog.
-- [ ] Benchmark với dataset/traffic thực tế, kể cả cluster failover và keyspace thay đổi.
-- [ ] Phân biệt cache miss/dữ liệu đã expire với lỗi durability hay consistency của nguồn sự thật.
-- [ ] Công việc được coi là COMPLETED chỉ khi thỏa điều kiện end-of-scan hoặc hợp đồng business đã định nghĩa, không dựa vào số lượng key trả về ở một batch.
+- [ ] Distinguished known-key reads from keyspace discovery; never SCAN when IDs are known.
+- [ ] `MGET` restricted to String keys in bounded batches handling nulls/types/TTL.
+- [ ] Pipelining used solely to save RTT, **never** mistaken for atomic transactions.
+- [ ] `KEYS`/`keys(pattern)` banned from hot request paths on large or unbounded keyspaces.
+- [ ] SCAN uses proper MATCH/COUNT, advances returned cursors verbatim, and stops only at 0.
+- [ ] Never exits early on empty batches; treats COUNT as a hint rather than a strict page size.
+- [ ] Never treats SCAN as a snapshot, prefix index, or ordered business pagination.
+- [ ] Handlers tolerate duplicates, expired keys, type changes, and concurrent adds/deletes.
+- [ ] Caps concurrent scans, keys/batch, bytes, deadlines, and supports throttling/cancellation.
+- [ ] Uses HSCAN/SSCAN/ZSCAN matching target data structures.
+- [ ] Uses Sorted Sets, domain indexes, or authoritative sources for top-N and sorted pagination.
+- [ ] Redis Cluster coverage verified across every primary/shard along with MGET/Lua slot limits.
+- [ ] Resharding/failover handled via PARTIAL status and reconciliation without claiming snapshots.
+- [ ] Security: tenant derived from auth, Redis ACLs enforced, patterns validated; logs scrub keys/PII.
+- [ ] Bulk deletes use dry runs, bounded batches, `UNLINK`/TTL, audit logs, and kill switches.
+- [ ] SCAN kept off low-latency HTTP paths unless rigorously justified and measured.
+- [ ] Monitors GET/MGET/SCAN p95/p99, key throughput, memory, empty pages, errors, Redis CPU, and slowlog.
+- [ ] Benchmarked against realistic datasets/traffic, including cluster failovers and churn.
+- [ ] Distinguishes cache misses/expirations from authoritative durability/consistency errors.
+- [ ] Marks jobs COMPLETED strictly when end-of-scan or business completion criteria hold, never based on batch item counts.
 
-**Tiêu chí hoàn thành:** Với một yêu cầu đọc Redis từ Java, bạn phải trả lời được **(1)** đã biết những key nào hay phải tìm chúng, **(2)** lệnh đọc dữ liệu phù hợp kiểu Redis nào, **(3)** vì sao `SCAN` cursor không phải snapshot/pagination có thứ tự, **(4)** cách giữ p95/p99 của các request khác khi quét số lượng lớn, và **(5)** có thể thiếu/trùng dữ liệu ra sao khi key hết TTL, Redis Cluster resharding hoặc client retry. Khi năm điểm này có bằng chứng kiểm thử, ứng dụng mới tránh được lệnh quét gây gián đoạn mà vẫn xử lý dữ liệu chính xác trong phạm vi đã cam kết.
-
+**Completion Criteria:** For any multi-key Redis read in Java, you must be able to answer **(1)** whether keys are already known or must be discovered, **(2)** which read command matches each Redis data type, **(3)** why `SCAN` cursors provide neither snapshots nor ordered pagination, **(4)** how to protect sibling request p95/p99 during large scans, and **(5)** how TTL expirations, Cluster resharding, and retries cause missing or duplicate keys. Only when all five have test evidence will your application avoid disruptive scans while keeping data handling accurate within committed bounds.

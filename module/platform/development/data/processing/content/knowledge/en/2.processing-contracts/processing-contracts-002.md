@@ -1,155 +1,155 @@
-# Định nghĩa đầu vào, đầu ra và các điều kiện phải bảo toàn
+# Defining Inputs, Outputs, and Invariants to Preserve
 
-Trong một pipeline dữ liệu, việc viết được `filter`, `map`, `groupBy` hay `join` mới giải quyết **cách tính**. Muốn kết quả đáng tin, cần trả lời thêm: **dữ liệu nào được phép đi vào, kết quả phải có hình dạng và ý nghĩa gì, những điều kiện nào tuyệt đối không được vi phạm sau mỗi bước?** Tập quy tắc này tạo thành **hợp đồng xử lý dữ liệu** (*data processing contract*).
+In a data pipeline, being able to write `filter`, `map`, `groupBy`, or `join` only solves **how to compute**. To make results trustworthy, you must also answer: **what data is allowed in, what shape and meaning must the output have, and which conditions must never be violated after each step?** Together, these rules form a **data processing contract**.
 
-Bài thuộc chương **Hợp đồng xử lý** của module **DATA_PROCESSING**. Các ví dụ dùng Java Collections và Stream API để minh họa chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp. Sau khi nắm các hợp đồng cơ bản, ta mở rộng chúng sang batch, dữ liệu đến liên tục và xử lý phân tán, nơi trạng thái, cửa sổ thời gian, điều tiết tải, phát lại và kiểm chứng kết quả trở nên đặc biệt quan trọng.
+This lesson belongs to the **Processing Contracts** chapter of the **DATA_PROCESSING** module. The examples use Java Collections and the Stream API to illustrate normalization, filtering, transformation, joining, grouping, and aggregation. Once you master these foundational contracts, we extend them to batch, continuous streaming, and distributed processing, where state, time windows, backpressure, replay, and result verification become especially critical.
 
-## 1. Hợp đồng xử lý là gì?
+## 1. What Is a Processing Contract?
 
-Hợp đồng xử lý mô tả những gì **bên cung cấp dữ liệu**, **bước xử lý** và **bên nhận kết quả** cùng cam kết. Một hợp đồng đủ rõ để người khác viết kiểm thử, quan sát hệ thống khi chạy và phân biệt lỗi của nguồn, lỗi của phép biến đổi với lỗi ghi kết quả.
+A processing contract describes what the **data producer**, the **processing step**, and the **downstream consumer** mutually commit to. A contract is clear enough when someone else can write tests against it, observe the system at runtime, and distinguish a source failure from a transformation bug or a sink write failure.
 
-Có thể hình dung một bước xử lý như hàm:
+You can think of a processing step as a function:
 
 ```text
 process: (Input, Configuration, ReferenceData) -> (AcceptedOutput, RejectedOutput, Metrics)
 ```
 
-Trong đó:
+Where:
 
-- **Tiền điều kiện (preconditions):** điều phải đúng ở đầu vào hoặc cấu hình trước khi bước xử lý có thể làm việc theo cách đã công bố.
-- **Hậu điều kiện (postconditions):** điều phải đúng ở kết quả nếu bước xử lý hoàn tất thành công.
-- **Bất biến (invariants):** các thuộc tính phải được giữ nguyên hoặc tuân thủ xuyên suốt các phép biến đổi; có thể là tính duy nhất, cân đối số lượng, đơn vị tiền, khóa nhóm hoặc giới hạn tài nguyên.
-- **Chính sách ngoại lệ:** cách xử lý khi vi phạm hợp đồng: từ chối cả lô, cách ly một bản ghi, thử lại, chờ dữ liệu tham chiếu hoặc dừng pipeline.
+- **Preconditions:** conditions that must hold on the input or configuration before the processing step can operate as specified.
+- **Postconditions:** conditions that must hold on the output if the processing step completes successfully.
+- **Invariants:** properties that must be preserved or upheld throughout transformations; these may include uniqueness, count conservation, currency units, grouping keys, or resource bounds.
+- **Exception policy:** how contract violations are handled: reject the whole batch, quarantine a single record, retry, wait for reference data, or halt the pipeline.
 
-Ví dụ: “`amountVnd` là số tiền VND nguyên không âm” là ràng buộc đầu vào; “mỗi `(ngày, phân_khúc)` có đúng một tổng doanh thu” là hậu điều kiện; “không một `eventId` nào được cộng doanh thu hai lần” là bất biến nghiệp vụ. Các điều kiện có thể kiểm tra được bằng code, bộ dữ liệu mẫu và số liệu vận hành.
+For example: “`amountVnd` is a non-negative integer amount in VND” is an input constraint; “each `(day, segment)` has exactly one total revenue” is a postcondition; “no `eventId` is added to revenue twice” is a business invariant. These conditions can be verified with code, sample datasets, and operational metrics.
 
 ```mermaid
 flowchart LR
-    A["Nguồn dữ liệu"] --> B["Kiểm tra hợp đồng đầu vào"]
-    B -->|"Hợp lệ"| C["Chuẩn hóa, lọc, join, tổng hợp"]
-    B -->|"Không hợp lệ"| D["Kết quả cách ly + lý do"]
-    C --> E["Kiểm tra bất biến"]
-    E -->|"Đạt"| F["Đầu ra đã công bố / ghi lưu"]
-    E -->|"Vi phạm"| G["Dừng, cảnh báo hoặc bù trừ"]
+    A["Data source"] --> B["Validate input contract"]
+    B -->|"Valid"| C["Normalize, filter, join, aggregate"]
+    B -->|"Invalid"| D["Quarantined output + reason"]
+    C --> E["Check invariants"]
+    E -->|"Pass"| F["Published / persisted output"]
+    E -->|"Violation"| G["Halt, alert, or compensate"]
 ```
 
-Sơ đồ là cách chia trách nhiệm. Trong hệ thực tế, một số điều kiện được kiểm tra trước khi đọc, một số kiểm tra từng bản ghi và những điều kiện như tổng doanh thu chỉ xác minh được sau khi đã gom nhóm.
+The diagram shows a separation of responsibilities. In real systems, some checks run before reading, some per record, and others—like total revenue reconciliation—can only be verified after grouping.
 
-## 2. Định nghĩa hợp đồng đầu vào
+## 2. Defining the Input Contract
 
-Đừng dừng ở câu “đầu vào là JSON” hoặc “đầu vào là danh sách đơn hàng”. Hợp đồng cần nói rõ **schema, ý nghĩa, phạm vi, mức tin cậy và hành vi của nguồn**.
+Do not stop at saying “the input is JSON” or “the input is a list of orders”. The contract must explicitly state **schema, semantics, scope, trust level, and source behavior**.
 
-### 2.1. Cấu trúc và ý nghĩa từng trường
+### 2.1. Structure and Field-Level Semantics
 
-Giả sử pipeline tính doanh thu từ các sự kiện đơn hàng đã thanh toán. Một hợp đồng đầu vào minh họa:
+Suppose a pipeline calculates revenue from paid order events. An illustrative input contract:
 
-| Trường | Kiểu logic | Điều kiện bắt buộc | Ý nghĩa |
+| Field | Logical type | Required condition | Meaning |
 | --- | --- | --- | --- |
-| `eventId` | Chuỗi định danh | Không rỗng; duy nhất cho một sự kiện nghiệp vụ | Khóa chống nhận trùng/phát lại |
-| `orderId` | Chuỗi định danh | Không rỗng | Tham chiếu đơn hàng; một đơn có thể có nhiều sự kiện |
-| `customerId` | Chuỗi định danh | Không rỗng; có chính sách khi thiếu tham chiếu | Khóa join với thông tin khách hàng |
-| `amountVnd` | Chuỗi số tiền | Không âm; giá trị nguyên tính bằng VND; không chứa dấu phân tách hàng nghìn | Giá trị tiền theo quy tắc nghiệp vụ của sự kiện |
-| `status` | Enum chuỗi | Sau chuẩn hóa là `PAID` hoặc `CANCELLED` | Chỉ `PAID` đóng góp vào chỉ số doanh thu ví dụ |
-| `eventTime` | ISO-8601 có offset | Parse được; xác định thời điểm nghiệp vụ | Dùng để xác định ngày hoặc cửa sổ tổng hợp |
-| `schemaVersion` | Số nguyên/chuỗi phiên bản | Thuộc phiên bản được hỗ trợ | Chọn đúng cách đọc và kiểm tra schema |
+| `eventId` | Identifier string | Non-empty; unique per business event | Key to prevent duplicate delivery/replay |
+| `orderId` | Identifier string | Non-empty | Order reference; one order may have multiple events |
+| `customerId` | Identifier string | Non-empty; policy defined for missing reference | Join key to customer attributes |
+| `amountVnd` | Monetary string | Non-negative; integer value in VND; no thousands separators | Monetary amount per the event's business rule |
+| `status` | String enum | After normalization, `PAID` or `CANCELLED` | Only `PAID` contributes to the example revenue metric |
+| `eventTime` | ISO-8601 with offset | Parseable; specifies business occurrence time | Used to determine business day or aggregation window |
+| `schemaVersion` | Integer/version string | Must be a supported version | Selects the right parsing and schema validation rules |
 
-Ngoài kiểu dữ liệu, cần chỉ rõ:
+Beyond data types, specify:
 
-1. **Trường bắt buộc, `null`, chuỗi rỗng, mặc định:** ví dụ `amountVnd` thiếu là lỗi; không ngầm thay bằng `0` vì sẽ làm sai doanh thu.
-2. **Đơn vị và độ chính xác:** `100000` là 100.000 VND, không phải 100.000 đồng xu hay 100.000 USD; số tiền dùng `BigDecimal`, không mặc định dùng `double`.
-3. **Thời gian và múi giờ:** `eventTime` biểu diễn một thời điểm có offset; ngày báo cáo chuyển theo `Asia/Ho_Chi_Minh`. Thời gian nhận (*ingestion time*) là thông tin khác.
-4. **Phạm vi của bản ghi:** chỉ có sự kiện đơn mới hay gồm cập nhật, điều chỉnh, hoàn tiền? Nếu có hoàn tiền cần quy tắc riêng, không lấy một `amount` âm bất kỳ rồi âm thầm trừ tổng.
-5. **Nguồn gốc và phiên bản:** nguồn nào phát sự kiện, version schema nào, offset/file/partition nào, ngày dữ liệu nào và quyền truy cập ra sao.
+1. **Required fields, `null`, empty strings, defaults:** for instance, missing `amountVnd` is an error; do not silently substitute `0` because that skews revenue.
+2. **Units and precision:** `100000` means 100,000 VND, not 100,000 cents or 100,000 USD; use `BigDecimal` for money rather than defaulting to `double`.
+3. **Time and time zone:** `eventTime` represents an instant with an offset; the reporting day converts to `Asia/Ho_Chi_Minh`. *Ingestion time* is a separate piece of information.
+4. **Record scope:** are only new order events included, or also updates, adjustments, and refunds? If refunds exist, they require explicit rules rather than silently subtracting arbitrary negative `amount` values.
+5. **Origin and versioning:** which source emits the events, which schema version, which offset/file/partition, which data date, and what access permissions apply.
 
-`eventId` và `orderId` có ý nghĩa khác nhau. Nếu một đơn có sự kiện `ORDER_CREATED`, `PAID`, `REFUNDED`, dùng `orderId` làm khóa chống trùng cho **mọi loại sự kiện** có thể làm mất bản ghi hợp lệ. Chỉ dùng `orderId` để bảo đảm một lần ghi nhận doanh thu nếu nghiệp vụ thật sự quy định như vậy. Khóa chống trùng phải tương ứng với **đơn vị nghiệp vụ được tính**.
+`eventId` and `orderId` have different meanings. If an order has `ORDER_CREATED`, `PAID`, and `REFUNDED` events, using `orderId` as the deduplication key across **all event types** can drop legitimate records. Only use `orderId` to enforce single revenue recognition if the business explicitly defines it that way. The deduplication key must match the **business unit being counted**.
 
-### 2.2. Ranh giới của tập đầu vào
+### 2.2. Input Set Boundaries
 
-Với **batch**, hợp đồng phải xác định tập dữ liệu được chốt theo gì: tên file và checksum, phiên bản snapshot, khoảng ngày, hoặc đoạn offset `[start, end)`. Cần biết một lần chạy có được đọc lại cùng nguồn và khi nào được coi là đầy đủ.
+For **batch**, the contract must specify how the dataset is bounded: file names and checksums, snapshot version, date range, or offset range `[start, end)`. You need to know whether a rerun can read the exact same source and when the input is considered complete.
 
-Với **streaming**, cần bổ sung: khóa định danh, thứ tự trong partition, kiểu sự kiện, khả năng nguồn gửi lại, thời gian giữ sự kiện và chính sách chấp nhận sự kiện đến muộn. “Đã nhận mọi sự kiện tới 10:00” chỉ là lời cam kết có ý nghĩa khi có cách chứng minh tiến độ nguồn, chẳng hạn offset, watermark hoặc điểm chốt do bên phát dữ liệu cung cấp.
+For **streaming**, add: identity key, ordering within a partition, event types, whether the source can redeliver, retention period, and late-event acceptance policy. “Received all events up to 10:00” is only a meaningful guarantee when there is a mechanism to prove source progress, such as offsets, watermarks, or cutoff markers provided by the producer.
 
-### 2.3. Tài liệu tham chiếu dùng để join cũng có hợp đồng
+### 2.3. Reference Data Used for Joins Also Has a Contract
 
-Giả sử bảng `customerId -> segment` được dùng khi tổng hợp doanh thu theo phân khúc. Hợp đồng bảng này cần biết: khóa có duy nhất không, có tồn tại bản ghi cho mọi khách không, phiên bản áp dụng tại thời điểm nào và bản ghi không tìm thấy sẽ được xử lý thế nào.
+Suppose a `customerId -> segment` lookup table is used when aggregating revenue by segment. The contract for this table must specify: is the key unique, does every customer have a record, which version applies at a given time, and how are missing keys handled?
 
-Nếu bảng tham chiếu có **hai hàng cho cùng một khách**, phép join một–nhiều có thể nhân đôi giao dịch trước khi tổng hợp. Nếu phân khúc thay đổi theo thời gian, join với bảng khách hàng *hiện tại* có thể cho số liệu lịch sử khác so với join theo phiên bản tại `eventTime`. Đây là hai định nghĩa chỉ số khác nhau; phải chọn một và ghi rõ trong hợp đồng.
+If the reference table contains **two rows for the same customer**, a one-to-many join can double transactions before aggregation. If segments change over time, joining against the *current* customer table can yield different historical figures than joining against the version effective at `eventTime`. Those are two different metric definitions; pick one and state it in the contract.
 
-## 3. Định nghĩa hợp đồng đầu ra
+## 3. Defining the Output Contract
 
-Hợp đồng đầu ra là mô tả mà người tiêu thụ có thể dựa vào để lưu, đọc, vẽ biểu đồ hoặc kiểm chứng. Ngoài cấu trúc, phải có **ngữ nghĩa chỉ số, độ tươi và cách cập nhật**.
+The output contract is the specification consumers rely on to store, query, chart, or verify results. Alongside structure, it must define **metric semantics, freshness, and update mechanics**.
 
-Với ví dụ doanh thu, một hàng kết quả có dạng:
+For the revenue example, an output row looks like:
 
-| Trường đầu ra | Kiểu | Cam kết |
+| Output field | Type | Commitment |
 | --- | --- | --- |
-| `businessDay` | `LocalDate` | Ngày theo `Asia/Ho_Chi_Minh` dựa trên `eventTime` |
-| `customerSegment` | Chuỗi | Phân khúc từ bảng tham chiếu theo chính sách join đã chọn |
-| `paidOrderCount` | Số nguyên không âm | Số sự kiện `PAID` hợp lệ, duy nhất, được tính trong nhóm; tên nên đổi nếu đơn vị đếm không phải đơn |
-| `totalAmountVnd` | `BigDecimal` không âm | Tổng số tiền VND từ đúng tập sự kiện đã tính, không làm tròn bằng `double` |
-| `metricVersion` | Phiên bản | Phiên bản quy tắc tính để giải thích thay đổi kết quả |
-| `updatedAt` | Thời điểm | Thời điểm ghi/cập nhật kết quả, phân biệt với ngày nghiệp vụ |
-| `isFinal` hoặc `resultStatus` | Trạng thái | Đánh dấu tạm tính/đã chốt nếu có kết quả streaming đến muộn |
+| `businessDay` | `LocalDate` | Calendar date in `Asia/Ho_Chi_Minh` derived from `eventTime` |
+| `customerSegment` | String | Segment from the reference table per the chosen join policy |
+| `paidOrderCount` | Non-negative integer | Count of valid, unique `PAID` events included in the group; rename if counting units other than orders |
+| `totalAmountVnd` | Non-negative `BigDecimal` | Sum of VND amounts from the exact set of included events, without `double` rounding |
+| `metricVersion` | Version | Calculation rule version to explain changes in results |
+| `updatedAt` | Timestamp | Timestamp when the result was written/updated, distinct from business day |
+| `isFinal` or `resultStatus` | Status | Marks provisional vs. final if streaming results can arrive late |
 
-Khóa nghiệp vụ của một hàng tổng hợp có thể là `(businessDay, customerSegment, metricVersion)`. Nếu hợp đồng quy định một hàng trên mỗi khóa, nơi ghi dữ liệu nên có ràng buộc duy nhất và hỗ trợ **upsert** khi tính lại, thay vì chèn thêm một hàng làm dashboard đếm trùng.
+The business key of an aggregated row could be `(businessDay, customerSegment, metricVersion)`. If the contract specifies one row per key, the sink should enforce a uniqueness constraint and support **upsert** on recomputation, rather than appending duplicate rows that cause dashboards to double count.
 
-Đầu ra cần mô tả ít nhất ba luồng:
+The output specification should describe at least three streams:
 
-- **Kết quả chính (accepted/curated):** những bản ghi hoặc nhóm đạt mọi điều kiện được công bố.
-- **Dữ liệu cách ly (rejected/quarantine):** sự kiện bị từ chối, kèm mã lý do (`INVALID_AMOUNT`, `UNKNOWN_CUSTOMER`, `CONFLICTING_EVENT_ID`…), nguồn và thời điểm nhận. Quản lý dữ liệu nhạy cảm theo quyền truy cập và thời hạn lưu.
-- **Chỉ số kiểm soát (metrics/audit):** số bản ghi nhận, hợp lệ, trùng, bị loại theo nghiệp vụ, bị cách ly, số nhóm kết quả, thời gian xử lý, phiên bản quy tắc và checkpoint nếu có.
+- **Primary output (accepted/curated):** records or groups that satisfy all published conditions.
+- **Quarantined data (rejected/quarantine):** rejected events with reason codes (`INVALID_AMOUNT`, `UNKNOWN_CUSTOMER`, `CONFLICTING_EVENT_ID`, etc.), source, and ingestion time. Manage sensitive data according to access controls and retention policies.
+- **Control metrics (metrics/audit):** counts of received, valid, duplicate, business-excluded, and quarantined records, output group count, processing duration, rule version, and checkpoints if applicable.
 
-**Bản ghi bị loại theo nghiệp vụ** không nhất thiết là **bản ghi lỗi**. Ví dụ `CANCELLED` có thể hoàn toàn hợp lệ nhưng không đóng góp vào `totalAmountVnd`. Cần tách `excludedByRule` khỏi `rejectedInvalid` để thống kê và đối soát không gây hiểu nhầm.
+A **business-excluded record** is not necessarily an **invalid record**. For example, `CANCELLED` may be completely valid yet not contribute to `totalAmountVnd`. Separate `excludedByRule` from `rejectedInvalid` so statistics and reconciliation are not misleading.
 
-## 4. Điều kiện phải bảo toàn qua từng phép biến đổi
+## 4. Invariants to Preserve Across Transformations
 
-Một **bất biến** chỉ có nghĩa khi nói rõ phạm vi. Không thể yêu cầu “mọi bước đều giữ nguyên số dòng” vì `filter` cố ý giảm số dòng, `join` có thể tăng số dòng nếu quan hệ một–nhiều và `groupBy` cố ý gom nhiều dòng thành một. Thay vào đó, xác định một điều kiện phù hợp cho **từng phép biến đổi**.
+An **invariant** is only meaningful when its scope is specified. You cannot demand that “every step preserves row count” because `filter` intentionally reduces rows, `join` may increase rows in a one-to-many relationship, and `groupBy` intentionally collapses multiple rows into one. Instead, define an appropriate condition for **each transformation**.
 
-| Phép xử lý | Điều kiện cần bảo toàn/kiểm chứng | Lỗi thường gặp |
+| Processing step | Condition to preserve / verify | Common pitfalls |
 | --- | --- | --- |
-| **Chuẩn hóa** | Cùng một giá trị nghiệp vụ phải ra cùng giá trị chuẩn; giữ được `eventId` và nguồn gốc | Đổi múi giờ nhưng làm thay đổi thời điểm thật; làm tròn số tiền |
-| **Kiểm tra hợp lệ** | Mỗi đầu vào được chấp nhận hoặc bị cách ly có lý do, không biến mất âm thầm | `catch` rồi bỏ bản ghi mà không ghi metric |
-| **Lọc** | Những bản ghi còn lại thỏa predicate; số bị loại theo quy tắc được đếm riêng | Nhầm bản ghi hủy hợp lệ thành dữ liệu lỗi |
-| **Biến đổi (`map`)** | Giữ khóa truy vết; biểu diễn mới không làm mất ý nghĩa nghiệp vụ | Dùng `double` cho tiền, ép `null` thành `0` |
-| **Join** | Khóa, phiên bản dữ liệu và bội số ghép đúng hợp đồng | Tham chiếu trùng khóa làm nhân đôi doanh thu |
-| **Gom nhóm** | Mỗi bản ghi đủ điều kiện thuộc đúng nhóm theo định nghĩa | Ngày tính theo múi giờ khác; khóa nhóm chưa chuẩn hóa |
-| **Tổng hợp** | Tổng/số lượng của các nhóm khớp tập đầu vào đủ điều kiện | Đếm trùng sự kiện khi retry; làm tròn sai |
-| **Ghi đầu ra** | Khóa duy nhất, schema hợp lệ, lần ghi lại cho kết quả như cam kết | Chạy lại tạo thêm hàng, ghi thiếu nửa lô |
+| **Normalization** | Same business value produces the same canonical value; preserves `eventId` and lineage | Changing time zones in a way that shifts the actual instant; rounding monetary amounts |
+| **Validation** | Every input is either accepted or quarantined with a reason; nothing vanishes silently | Catching exceptions and dropping records without recording metrics |
+| **Filtering** | Remaining records satisfy the predicate; rule-excluded records are counted separately | Confusing valid canceled records with malformed data |
+| **Mapping (`map`)** | Preserves trace keys; new representation does not lose business meaning | Using `double` for currency, coercing `null` to `0` |
+| **Joining** | Keys, data versions, and join multiplicity match the contract | Duplicate reference keys doubling revenue |
+| **Grouping** | Every eligible record belongs to the exact group defined | Computing dates in a different time zone; unnormalized group keys |
+| **Aggregating** | Sums/counts across groups match the eligible input set | Double-counting events on retry; incorrect rounding |
+| **Writing output** | Unique keys, valid schema, rewrites yield the committed result | Reruns appending duplicate rows, half-written batches |
 
-### 4.1. Bảo toàn số lượng theo quy tắc phân luồng
+### 4.1. Count Conservation Under Routing Rules
 
-Giả sử mỗi bản ghi nhận được phải đi vào đúng một trong ba nhóm: bản ghi hợp lệ duy nhất, lần nhận trùng đã biết hoặc bản ghi bị cách ly. Khi đó:
+Suppose every received record must enter exactly one of three buckets: valid unique records, known duplicate deliveries, or quarantined records. Then:
 
 ```text
 receivedCount = acceptedUniqueCount + duplicateDeliveryCount + rejectedCount
 acceptedUniqueCount = includedByBusinessRuleCount + excludedByBusinessRuleCount
 ```
 
-Đẳng thức đầu **không đúng một cách tự nhiên ở mọi thiết kế**. Nó chỉ đúng nếu đã định nghĩa rõ các nhóm loại trừ nhau, quy tắc xử lý bản ghi trùng và thời điểm thống kê. Nếu hệ thống cũng có luồng “chờ bổ sung dữ liệu tham chiếu”, cần cộng thêm `pendingCount` hoặc quyết định nhóm nào đang sở hữu bản ghi đó. Với streaming, chỉ đối soát các số đếm trong **cùng một khoảng offset/checkpoint**; không so tổng tích lũy ở các mốc khác nhau.
+The first equation does **not hold automatically in every design**. It holds only if mutually exclusive buckets, duplicate handling rules, and the counting boundary are clearly defined. If the system also has a “pending missing reference data” queue, add `pendingCount` or decide which bucket owns those records. In streaming, only reconcile counts within the **same offset/checkpoint range**; never compare cumulative totals taken at different points in time.
 
-### 4.2. Bảo toàn giá trị khi tổng hợp
+### 4.2. Value Conservation During Aggregation
 
-Cho tập `P` gồm các sự kiện `PAID` hợp lệ và duy nhất, số tiền `amountVnd(e)`, và hàm `group(e)` xác định đúng một nhóm. Khi không có điều chỉnh nghiệp vụ khác:
+Let `P` be the set of valid, unique `PAID` events, with monetary amount `amountVnd(e)` and a function `group(e)` assigning each event to exactly one group. When no other business adjustments apply:
 
 ```text
-sum(totalAmountVnd của tất cả nhóm) = sum(amountVnd(e) với e thuộc P)
-sum(paidOrderCount của tất cả nhóm) = số phần tử của P
+sum(totalAmountVnd across all groups) = sum(amountVnd(e) for e in P)
+sum(paidOrderCount across all groups) = cardinality of P
 ```
 
-Nếu một sự kiện được phép góp vào **nhiều nhóm** (ví dụ cửa sổ trượt chồng nhau), phải điều chỉnh bất biến theo quy tắc đó. Nếu có phép quy đổi tiền tệ, phí, thuế hoặc hoàn tiền, cần nêu chính xác phép toán và điểm làm tròn; không thể mặc định tổng tiền đầu vào bằng tổng tiền sau mọi phép biến đổi.
+If an event is allowed to contribute to **multiple groups** (such as overlapping sliding windows), adjust the invariant to match that rule. If currency conversion, fees, taxes, or refunds are involved, state the exact formulas and rounding points; you cannot assume input sums equal output sums across arbitrary transformations.
 
-### 4.3. Bảo toàn tính duy nhất và tính lặp lại
+### 4.3. Preserving Uniqueness and Repeatability
 
-- **Uniqueness:** mỗi `eventId` chỉ được tính một lần trong phạm vi đã định; một khóa đầu ra có một hàng hiện hành.
-- **Idempotency:** chạy lại cùng một phép ghi với cùng dữ liệu, khóa và phiên bản quy tắc không làm thay đổi hiệu ứng cuối. Ví dụ dùng `upsert` theo khóa tổng hợp thay cho chèn thêm vô điều kiện.
-- **Determinism trong phạm vi đầu vào:** cùng dữ liệu, cấu hình, phiên bản code và snapshot tham chiếu cho cùng kết quả nghiệp vụ. Với phép tổng trên `double`, thứ tự cộng khác nhau có thể gây sai khác do độ chính xác; `BigDecimal` và chính sách scale/làm tròn rõ ràng giúp kiểm soát.
-- **Traceability:** từ hàng kết quả có thể truy ra nguồn, thời gian xử lý, phiên bản metric và tập dữ liệu/offset đã dùng, ở mức phù hợp với yêu cầu hệ thống.
+- **Uniqueness:** each `eventId` is counted at most once within the defined scope; each output key has one current row.
+- **Idempotency:** rerunning the same write with the same data, keys, and rule version produces no change in final effect. For example, using `upsert` by composite key rather than unconditional inserts.
+- **Determinism within input scope:** the same data, configuration, code version, and reference snapshot yield the same business result. For `double` sums, different addition orders can cause precision drift; `BigDecimal` and explicit scale/rounding policies keep this under control.
+- **Traceability:** from an output row, you can trace back to the source, processing time, metric version, and dataset/offset range used, at the granularity required by the system.
 
-Idempotency của từng thao tác chưa đủ để bảo đảm **exactly-once effects** cho toàn pipeline: còn phải phối hợp nguồn, checkpoint/state, nơi ghi và tình huống tiến trình lỗi giữa ghi kết quả và xác nhận tiến độ.
+Idempotency of individual operations alone is not enough to guarantee **exactly-once effects** for the whole pipeline: you must also coordinate the source, checkpoint/state, sink, and crash scenarios between writing output and committing progress.
 
-## 5. Viết một bản hợp đồng cụ thể trước khi code
+## 5. Writing a Concrete Contract Before Coding
 
-Một đặc tả gọn cho ví dụ doanh thu có thể viết như sau. Đây là hợp đồng **minh họa cho bài học**, không phải schema mặc định của mọi hệ thống:
+A concise specification for the revenue example can be written as follows. This is an **illustrative contract for this lesson**, not a default schema for every system:
 
 ```yaml
 contract: daily_paid_revenue_by_segment
@@ -181,11 +181,11 @@ checks:
   - sum(groupTotals) = sum(includedAmounts)
 ```
 
-Với hệ thật, cần bổ sung nguồn/sink, đường dẫn schema, retention, SLA, owner, chính sách phiên bản, xử lý dữ liệu đến muộn và cách đánh dấu kết quả cuối. Hợp đồng có thể nằm trong tài liệu, schema registry, mã cấu hình hoặc kết hợp; điều quan trọng là **các bên cùng sử dụng một định nghĩa** và có cách kiểm tra tự động.
+For production systems, add source/sink details, schema paths, retention, SLAs, owners, versioning policies, late-data handling, and finality markers. A contract can live in documentation, a schema registry, configuration code, or a combination; what matters is that **all parties share a single definition** and can verify it automatically.
 
-## 6. Java 17: thực thi và đối soát hợp đồng
+## 6. Java 17: Enforcing and Reconciling the Contract
 
-Ví dụ dưới đây là một chương trình Java 17 độc lập. Nó nhận một **batch hữu hạn** các sự kiện, chuẩn hóa đầu vào, kiểm tra tham chiếu khách hàng, phát hiện trùng và xung đột `eventId`, cách ly bản ghi lỗi, rồi dùng **Stream API** để lọc, gom nhóm và tổng hợp. Mỗi quyết định được thể hiện bằng biến hoặc điều kiện rõ ràng, giúp kiểm tra các bất biến cuối chương trình.
+The following example is a standalone Java 17 program. It takes a **bounded batch** of events, normalizes inputs, checks customer reference data, detects `eventId` duplicates and conflicts, quarantines invalid records, and uses the **Stream API** to filter, group, and aggregate. Each decision is represented by explicit variables or conditions, making it straightforward to verify invariants at the end of the program.
 
 ```java
 import java.math.BigDecimal;
@@ -248,8 +248,8 @@ public class ProcessingContractDemo {
         String customerId = required(raw.customerId(), "customerId");
         String moneyText = required(raw.amountVnd(), "amountVnd");
 
-        // Ví dụ nhận số VND nguyên: 100000 hoặc 100000.00.
-        // Không chấp nhận dấu hàng nghìn, số âm hoặc phần thập phân khác 0.
+        // Example accepts integer VND values: 100000 or 100000.00.
+        // Rejects thousands separators, negative numbers, or non-zero fractions.
         if (!moneyText.matches("[0-9]+(?:\\.0+)?")) {
             throw new IllegalArgumentException("INVALID_AMOUNT");
         }
@@ -261,7 +261,7 @@ public class ProcessingContractDemo {
             throw new IllegalArgumentException("INVALID_STATUS");
         }
 
-        // Bắt buộc có offset để xác định đúng thời điểm nghiệp vụ.
+        // Offset is required to determine the exact business instant.
         Instant occurredAt = OffsetDateTime.parse(
             required(raw.eventTime(), "eventTime")).toInstant();
         LocalDate day = occurredAt.atZone(REPORT_ZONE).toLocalDate();
@@ -305,7 +305,7 @@ public class ProcessingContractDemo {
             .filter(order -> !order.status().equals("PAID"))
             .count();
 
-        // Mỗi sự kiện hợp lệ, duy nhất, PAID góp vào đúng một nhóm.
+        // Each valid, unique PAID event contributes to exactly one group.
         Map<Key, Aggregate> totals = acceptedById.values().stream()
             .filter(order -> order.status().equals("PAID"))
             .collect(Collectors.groupingBy(
@@ -325,8 +325,8 @@ public class ProcessingContractDemo {
 
     public static void main(String[] args) {
         Map<String, String> segments = Map.of(
-            "C-1", "Thân thiết", "C-2", "Mới"
-        ); // Snapshot tham chiếu, mỗi customerId có đúng một segment.
+            "C-1", "Loyal", "C-2", "New"
+        ); // Reference snapshot; each customerId has exactly one segment.
 
         List<RawOrder> received = List.of(
             new RawOrder("E-101", "O-101", "C-1", "100000", "paid",
@@ -338,13 +338,13 @@ public class ProcessingContractDemo {
             new RawOrder("E-104", "O-104", "C-1", "20000", "PAID",
                          "2026-11-29T09:00:00+07:00"),
             new RawOrder("E-102", "O-102", "C-2", "50000", "PAID",
-                         "2026-11-28T10:00:00+07:00"), // nhận trùng
+                         "2026-11-28T10:00:00+07:00"), // duplicate delivery
             new RawOrder("E-105", "O-105", "C-9", "25000", "PAID",
-                         "2026-11-29T10:00:00+07:00"), // khách chưa rõ
+                         "2026-11-29T10:00:00+07:00"), // unknown customer
             new RawOrder("E-106", "O-106", "C-2", "-1000", "PAID",
-                         "2026-11-29T11:00:00+07:00"), // tiền không hợp lệ
+                         "2026-11-29T11:00:00+07:00"), // invalid amount
             new RawOrder("E-104", "O-104", "C-1", "22000", "PAID",
-                         "2026-11-29T09:00:00+07:00")  // cùng ID, khác tiền
+                         "2026-11-29T09:00:00+07:00")  // same ID, different amount
         );
 
         Result result = process(received, segments);
@@ -360,13 +360,13 @@ public class ProcessingContractDemo {
             .map(Aggregate::totalAmountVnd)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // Kiểm chứng hai bất biến số lượng theo cách phân luồng đã định nghĩa.
+        // Verify the two count conservation invariants under the defined routing rules.
         if (received.size() != result.acceptedUnique()
                 + result.duplicateDelivery() + result.rejected().size()) {
-            throw new IllegalStateException("Vi phạm cân đối đầu vào");
+            throw new IllegalStateException("Input reconciliation violated");
         }
         if (result.acceptedUnique() != included + result.excludedByRule()) {
-            throw new IllegalStateException("Vi phạm cân đối lọc nghiệp vụ");
+            throw new IllegalStateException("Business filter reconciliation violated");
         }
 
         System.out.printf("received=%d accepted=%d duplicate=%d rejected=%d "
@@ -378,144 +378,144 @@ public class ProcessingContractDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-2026-11-28 | Mới | 50000 VND | 1 event
-2026-11-28 | Thân thiết | 100000 VND | 1 event
-2026-11-29 | Thân thiết | 20000 VND | 1 event
+2026-11-28 | New | 50000 VND | 1 event
+2026-11-28 | Loyal | 100000 VND | 1 event
+2026-11-29 | Loyal | 20000 VND | 1 event
 received=8 accepted=4 duplicate=1 rejected=3 excluded=1 included=3 totalVnd=170000
 ```
 
-Ý nghĩa các số đếm:
+Meaning of the counts:
 
-- Có **8 lần nhận** từ nguồn, trong đó **4 sự kiện hợp lệ duy nhất** (`E-101` đến `E-104`).
-- Có **1 lần nhận trùng** (`E-102`) và **3 lần bị cách ly**: khách tham chiếu không tồn tại, tiền âm, cùng `eventId` nhưng payload khác.
-- Trong 4 sự kiện hợp lệ duy nhất, có **3 `PAID`** được tính và **1 `CANCELLED`** bị loại khỏi chỉ số theo nghiệp vụ.
-- Tổng của ba nhóm kết quả là **170.000 VND**. Đây cũng là tổng `100000 + 50000 + 20000` của các sự kiện đủ điều kiện.
+- There were **8 deliveries** from the source, of which **4 were unique valid events** (`E-101` through `E-104`).
+- There was **1 duplicate delivery** (`E-102`) and **3 quarantined records**: unknown customer reference, negative amount, and same `eventId` with a different payload.
+- Among the 4 unique valid events, **3 `PAID` events** were included and **1 `CANCELLED` event** was excluded by business rule.
+- The sum across the three output groups is **170,000 VND**, which also equals `100000 + 50000 + 20000` for the eligible events.
 
-Để dễ học, chương trình giữ bản ghi hợp lệ, bản ghi lỗi và bảng tham chiếu trong RAM. Nó giả định snapshot phân khúc nhất quán và sự kiện gốc không thay đổi sau khi đã nhận. Một pipeline sản xuất còn cần schema/version thực tế, logging có cấu trúc, lưu cách ly bền vững, bảo vệ dữ liệu nhạy cảm, transaction, cơ chế retry, quan sát offset và kiểm tra phiên bản đầu ra. Trong ví dụ `paidEventCount` đếm **sự kiện**, không tự khẳng định mỗi đơn chỉ có một sự kiện thanh toán; nếu muốn đếm số **đơn hàng**, hợp đồng phải quy định khóa `orderId` và nghiệp vụ đếm riêng.
+To keep the lesson simple, the program holds valid records, invalid records, and the reference map in RAM. It assumes a consistent segment snapshot and immutable source events after receipt. A production pipeline also needs real schema/version handling, structured logging, durable quarantine storage, sensitive data protection, transactions, retry mechanisms, offset observability, and output version checks. In the example, `paidEventCount` counts **events**, without assuming each order has only one payment event; to count **orders**, the contract must specify `orderId` as the key and define order-level counting rules separately.
 
-## 7. Xử lý batch và streaming thay đổi hợp đồng như thế nào?
+## 7. How Batch and Streaming Change the Contract
 
-Các bất biến nghiệp vụ có thể giữ nguyên trong hai cách xử lý. Tuy nhiên, *thời điểm* được quyền kết luận đúng hay sai khác nhau đáng kể.
+Business invariants can remain the same across both execution modes. However, *when* you are allowed to declare a result correct or incorrect differs significantly.
 
-| Thành phần hợp đồng | Batch hữu hạn | Streaming liên tục |
+| Contract component | Bounded batch | Continuous streaming |
 | --- | --- | --- |
-| Phạm vi kiểm chứng | Snapshot/file/offset có đầu và cuối cụ thể | Một khoảng offset, một checkpoint hoặc một cửa sổ thời gian |
-| Tính hoàn chỉnh | Kết thúc khi đã đọc hết tập đầu vào đã chốt | Kết quả thường cập nhật dần; cần chính sách “tạm tính/đã chốt” |
-| Chống trùng | Có thể khử trùng trong toàn bộ tập đã nạp | Giữ trạng thái khử trùng đủ lâu để chịu phát lại |
-| Join | Snapshot tham chiếu xác định | Phải chọn snapshot, phiên bản lịch sử hoặc temporal join |
-| Tổng hợp | Group sau khi đã có tập đầu vào | Giữ tổng theo khóa/window và cập nhật từng sự kiện |
-| Khôi phục | Có thể chạy lại cả lô theo snapshot/điểm chốt | Khôi phục state và đọc lại từ checkpoint/offset phù hợp |
-| Ghi kết quả | Ghi theo batch/partition, commit nhất quán | Upsert, changelog hoặc bản cập nhật có định danh rõ |
+| Verification scope | Snapshot/file/offset with explicit start and end | An offset range, checkpoint, or time window |
+| Completeness | Complete once the committed input set is read | Results often update incrementally; requires “provisional/final” policy |
+| Deduplication | Can deduplicate across the entire loaded set | Retains deduplication state long enough to handle replays |
+| Joins | Deterministic reference snapshot | Must choose current snapshot, historical version, or temporal join |
+| Aggregation | Group after the input set is available | Maintain state per key/window and update per event |
+| Recovery | Rerun the batch against the snapshot/cutoff | Restore state and reread from appropriate checkpoint/offset |
+| Output writes | Write by batch/partition with atomic commit | Upsert, changelog, or explicitly identified updates |
 
-### 7.1. Hợp đồng về thời gian và cửa sổ
+### 7.1. Time and Window Contracts
 
-Với streaming, hợp đồng phải nói rõ:
+For streaming, the contract must specify:
 
-1. **Event time:** thời điểm nghiệp vụ được ghi trong sự kiện; khác *ingestion time* (lúc nhận) và *processing time* (lúc xử lý).
-2. **Định nghĩa window:** chẳng hạn tumbling 5 phút `[10:00, 10:05)` và `[10:05, 10:10)`; biên cuối không bao gồm để một sự kiện nằm trong đúng một cửa sổ tumbling.
-3. **Watermark và độ trễ cho phép:** engine dùng chính sách nào để ước lượng tiến độ của thời gian sự kiện; điều kiện nào cho phép phát kết quả cuối.
-4. **Sự kiện đến muộn:** bỏ/cách ly, cập nhật lại cửa sổ hay tính bù ở batch; số liệu đã hiển thị được sửa thế nào.
-5. **Vòng đời state:** trạng thái tổng hợp và tập ID đã thấy được giữ trong bao lâu, xóa lúc nào, khôi phục ra sao.
+1. **Event time:** the business occurrence time recorded inside the event; distinct from *ingestion time* (when received) and *processing time* (when processed).
+2. **Window definition:** e.g., 5-minute tumbling windows `[10:00, 10:05)` and `[10:05, 10:10)`; exclusive upper bound ensures each event falls into exactly one tumbling window.
+3. **Watermark and allowed lateness:** how the engine estimates event-time progress and what conditions allow emitting final results.
+4. **Late events:** drop/quarantine, update the window, or backfill in batch; how previously displayed figures are revised.
+5. **State lifecycle:** how long aggregation state and seen IDs are retained, when they are evicted, and how they are recovered.
 
-Ví dụ, cửa sổ 10:00–10:05 tính theo `eventTime` có thể đã phát tổng tạm tính lúc 10:06; một sự kiện xảy ra 10:03 nhưng đến 10:08 phải được xử lý theo chính sách đến muộn. Watermark **không bảo đảm tuyệt đối** không còn sự kiện cũ. Nếu thiết kế cho phép cập nhật, kết quả cần khóa ổn định cùng phiên bản và cơ chế ghi thay thế để không nhân đôi số liệu trên dashboard.
+For example, the 10:00–10:05 window by `eventTime` may emit a provisional total at 10:06; an event occurring at 10:03 that arrives at 10:08 must be handled according to the late-event policy. A watermark **does not strictly guarantee** no older event will arrive. If the design permits updates, results need stable keys, versions, and replacement writes so dashboards do not double count.
 
-### 7.2. Hợp đồng về phát lại và idempotency
+### 7.2. Replay and Idempotency Contracts
 
-Giả sử worker đã ghi kết quả nhưng lỗi trước khi xác nhận offset. Khi khởi động lại, cùng một sự kiện có thể được gửi lần nữa. Hợp đồng phải nói rõ **dấu vết xử lý được lưu ở đâu** và một lần phát lại tác động tới kết quả thế nào.
+Suppose a worker writes a result to the sink and crashes before committing the offset. Upon restart, the same event may be redelivered. The contract must state **where processing progress is persisted** and how a replay affects the output.
 
-| Bảo đảm hệ thống | Ý nghĩa thực tế đối với hợp đồng |
+| System guarantee | Practical meaning for the contract |
 | --- | --- |
-| **At-most-once** | Theo cơ chế chuyển giao, có thể mất dữ liệu khi lỗi; chỉ dùng khi nghiệp vụ cho phép |
-| **At-least-once** | Có thể nhận lại; cần chống trùng ở state hoặc thiết kế ghi idempotent |
-| **Exactly-once effects** | Kết quả ghi bên ngoài có hiệu ứng đúng một lần nhờ phối hợp nguồn, state, sink và commit thích hợp |
+| **At-most-once** | By delivery semantics, data may be lost on failure; use only when the business permits it |
+| **At-least-once** | Redelivery may occur; requires state-level deduplication or idempotent sink writes |
+| **Exactly-once effects** | External output reflects each event once via coordinated source, state, sink, and commits |
 
-Không nên suy ra “exactly once” chỉ vì code xử lý một sự kiện một lần ở trạng thái bình thường. Ngoài ra, **không phải mọi phép toán đều giao hoán**: tính tổng các `BigDecimal` là phép cộng có tính chất phù hợp để gom từng phần, còn lấy “bản ghi cuối cùng” cần thứ tự xác định; join theo dữ liệu thay đổi theo thời gian phải quản lý phiên bản.
+Do not assume “exactly once” simply because the code processes an event once under normal conditions. Furthermore, **not every operation is commutative**: summing `BigDecimal` amounts works naturally with partial aggregation, whereas taking the “latest record” requires deterministic ordering; joins against time-varying reference data require version management.
 
-### 7.3. Hợp đồng về điều tiết tải và trạng thái
+### 7.3. Backpressure and State Contracts
 
-Đầu vào liên tục có thể vượt khả năng xử lý. Ngoài hợp đồng schema, cần thêm **hợp đồng vận hành**: tốc độ mục tiêu, độ trễ cho phép, số phần tử tối đa đang chờ, thời hạn giữ dữ liệu, thời gian khôi phục và cách ứng xử khi quá tải.
+Continuous input rates can exceed processing capacity. Beyond the schema contract, you need an **operational contract**: target throughput, latency budget, maximum queued items, retention window, recovery time, and overload behavior.
 
-Ví dụ, nếu sự kiện đến **12.000/giây** nhưng nơi ghi chỉ chịu **8.000/giây** trong thời gian dài, backlog tăng khoảng **4.000/giây** nếu không có cơ chế giảm nguồn, giảm tải hoặc mở rộng. Một hàng đợi không giới hạn trong RAM vi phạm điều kiện về bộ nhớ dù dữ liệu nghiệp vụ vẫn có schema hợp lệ. Backpressure cần truyền tín hiệu giảm tốc, giới hạn đồng thời, dùng buffer có giới hạn và/hoặc mở rộng tài nguyên theo thiết kế. Không được âm thầm bỏ sự kiện tài chính chỉ để đạt mục tiêu throughput.
+For example, if events arrive at **12,000/sec** while the sink sustains **8,000/sec** over a prolonged period, the backlog grows by roughly **4,000/sec** unless the system throttles the source, sheds load, or scales out. An unbounded in-memory queue violates memory bounds even when every business record has a valid schema. Backpressure must propagate slowdown signals, bound concurrency, use bounded buffers, and/or scale resources by design. Never silently drop financial events just to hit a throughput target.
 
-## 8. Phân tán: hợp đồng phải đúng khi chia dữ liệu ra nhiều nút
+## 8. Distributed Processing: Contracts Must Hold Across Nodes
 
-Trong xử lý phân tán, nhiều worker có thể xử lý độc lập các partition rồi hợp nhất kết quả. Muốn bất biến toàn cục vẫn đúng, cần xác định:
+In distributed processing, multiple workers independently process partitions and merge results. To preserve global invariants, specify:
 
-- **Khóa phân vùng:** những bản ghi cùng khóa nhóm có đi đến cùng nơi không? Nếu không, bước cuối phải kết hợp các tổng cục bộ theo đúng khóa.
-- **Bội số join:** join phân tán có làm nhân bản hoặc mất bản ghi do phân vùng không nhất quán không?
-- **Tính kết hợp và thứ tự:** `sum`/`count` phù hợp cho phép cộng gộp, trong khi `median`, “latest event” hoặc các phép phụ thuộc thứ tự đòi hỏi cấu trúc/trình tự riêng.
-- **Ranh giới checkpoint:** state, offset nguồn và kết quả ghi có được chốt nhất quán qua worker khi lỗi hoặc rebalance không?
-- **Độ nghiêng khóa (skew):** một khóa quá nóng có thể làm một partition chậm và dẫn đến phát kết quả muộn, dù tổng năng lực cluster còn dư.
+- **Partition key:** do records sharing a group key route to the same place? If not, a final stage must combine partial aggregates by key.
+- **Join multiplicity:** can distributed joins duplicate or drop records due to mismatched partitioning?
+- **Associativity and ordering:** `sum`/`count` naturally support partial aggregation, whereas `median`, “latest event”, or order-dependent operations require specific structures or ordering.
+- **Checkpoint boundaries:** are state, source offsets, and sink writes committed consistently across workers on failures or rebalances?
+- **Key skew:** a hot key can slow down one partition and delay results even when overall cluster capacity has headroom.
 
-Chẳng hạn, với nhóm theo `(businessDay, segment)`, nếu các worker cộng tổng cục bộ bằng `BigDecimal`, ta có thể cộng các tổng cục bộ **khi các tập sự kiện không chồng nhau** và mỗi sự kiện được đưa vào đúng một partition. Nếu cùng sự kiện đi vào hai partition, việc cộng tổng cục bộ vẫn “chạy đúng code” nhưng vi phạm tính duy nhất. Bất biến có thể được kiểm tra bằng số sự kiện hợp lệ duy nhất, danh sách ID mẫu và việc đối soát với tập nguồn đã chốt.
+For example, when grouping by `(businessDay, segment)`, if workers compute partial sums using `BigDecimal`, you can safely sum those partial aggregates **when event sets are disjoint** and each event enters exactly one partition. If the same event enters two partitions, partial summing still “runs without error” yet violates uniqueness. Invariants can be checked via counts of unique valid events, sample ID lists, and reconciliation against the bounded source.
 
-## 9. Kiểm thử hợp đồng bằng ví dụ, thuộc tính và đối soát
+## 9. Testing Contracts with Examples, Properties, and Reconciliation
 
-Kiểm thử hợp đồng cần nhiều hơn một vài trường hợp đầu vào đẹp. Nên kiểm tra **đường hợp lệ**, **biên**, **dữ liệu lỗi**, **dữ liệu đến lại** và **lỗi hệ thống**.
+Testing a contract requires more than a few happy-path inputs. Test the **valid path**, **boundaries**, **invalid data**, **redeliveries**, and **system failures**.
 
-| Tình huống | Điều mong đợi theo hợp đồng |
+| Scenario | Expected contract behavior |
 | --- | --- |
-| `status = " paid "` | Chuẩn hóa thành `PAID` trước khi lọc |
-| `amountVnd = "100000.00"` | Chấp nhận, quy về `BigDecimal` ở scale 0 |
-| `amountVnd = "100000.50"` hoặc `"-1000"` | Cách ly `INVALID_AMOUNT`; không âm thầm làm tròn |
-| `eventTime` không có offset hoặc sai định dạng | Cách ly vì không xác định được thời điểm chuẩn |
-| `customerId` không có trong bảng tra cứu | Cách ly `UNKNOWN_CUSTOMER` theo hợp đồng minh họa |
-| Cùng `eventId`, cùng nội dung, nhận hai lần | Chỉ tính một lần và tăng metric nhận trùng |
-| Cùng `eventId`, nội dung khác | Cách ly `CONFLICTING_EVENT_ID` và điều tra nguồn |
-| `CANCELLED` hợp lệ | Vẫn được nhận vào tập hợp lệ, nhưng không cộng doanh thu |
-| Một sự kiện ở đúng 10:05 | Với window `[10:00,10:05)` và `[10:05,10:10)`, thuộc window thứ hai |
-| Sự kiện đến muộn sau khi phát kết quả | Tuân chính sách late event và phát bản cập nhật nếu được phép |
-| Chạy lại cùng snapshot hoặc phát lại offset | Kết quả cuối không nhân đôi; các phép đếm đối soát có phạm vi rõ |
-| Worker lỗi sau khi ghi sink nhưng trước commit nguồn | Khôi phục và phát lại không làm sai tổng cuối |
+| `status = " paid "` | Normalized to `PAID` before filtering |
+| `amountVnd = "100000.00"` | Accepted, scaled to `BigDecimal` at scale 0 |
+| `amountVnd = "100000.50"` or `"-1000"` | Quarantined as `INVALID_AMOUNT`; not silently rounded |
+| `eventTime` missing offset or malformed | Quarantined because canonical instant cannot be determined |
+| `customerId` missing from lookup table | Quarantined as `UNKNOWN_CUSTOMER` per the illustrative contract |
+| Same `eventId`, same payload, received twice | Counted once and duplicate metric incremented |
+| Same `eventId`, different payload | Quarantined as `CONFLICTING_EVENT_ID` and source investigated |
+| Valid `CANCELLED` | Accepted into valid set, but excluded from revenue |
+| Event at exact timestamp `10:05` | With windows `[10:00,10:05)` and `[10:05,10:10)`, placed in the second window |
+| Late event arriving after result emission | Follows late-event policy and emits update if permitted |
+| Rerun same snapshot or replay offsets | Final result does not double count; reconciliation counts have clear scope |
+| Worker crashes after sink write but before source commit | Recovery and replay do not corrupt final totals |
 
-### 9.1. Những tính chất có thể kiểm chứng tự động
+### 9.1. Properties That Can Be Checked Automatically
 
-Với một tập dữ liệu đã chốt và cùng phiên bản quy tắc, có thể đưa các mệnh đề sau vào bài kiểm thử:
+Given a fixed dataset and rule version, include these assertions in tests:
 
 ```text
 received = acceptedUnique + duplicateDelivery + rejected
 acceptedUnique = includedByRule + excludedByRule
 sum(group.paidEventCount) = includedByRule
-sum(group.totalAmountVnd) = sum(amountVnd của các event được tính)
-all(group.totalAmountVnd >= 0)  # trong mô hình tiền không âm của ví dụ
+sum(group.totalAmountVnd) = sum(amountVnd of included events)
+all(group.totalAmountVnd >= 0)  # under this example's non-negative money model
 all(group keys are unique)
 reprocess(same input, same reference snapshot) => same business output
 ```
 
-Cần tránh nhầm **kiểm thử một lô** với **kiểm thử trạng thái đang chuyển động**. Với streaming, hãy ghi mốc offset và watermark, rồi kiểm tra trạng thái và output tại mốc đó. Nếu có kết quả tạm tính, kiểm tra cả các bản cập nhật và kết quả sau khi chốt. Khi làm so sánh số tiền bằng `BigDecimal`, dùng `compareTo(...) == 0` để so **giá trị số** nếu scale khác nhau có thể được biểu diễn hợp lệ; `equals()` của `BigDecimal` còn xét cả scale.
+Avoid confusing **batch testing** with **testing moving state**. For streaming, record the offset and watermark checkpoints, then verify state and output at those points. If provisional outputs are emitted, test both intermediate updates and final locked outputs. When comparing `BigDecimal` amounts, use `compareTo(...) == 0` to compare **numerical values** when different scales may be valid; `BigDecimal.equals()` also checks scale.
 
-### 9.2. Kiểm tra chất lượng như một phần của vận hành
+### 9.2. Quality Checks as Part of Operations
 
-Theo dõi liên tục số nhận, số lỗi schema, số không tìm được dữ liệu tham chiếu, số trùng và xung đột ID, độ trễ sự kiện, thời điểm checkpoint, dung lượng state, backlog và độ tươi kết quả. Đặt cảnh báo khi tỷ lệ cách ly tăng bất thường, tổng đầu vào/đầu ra lệch ngoài quy tắc hoặc kết quả cập nhật quá chậm. Log nên có định danh truy vết nhưng tránh ghi thông tin nhạy cảm không cần thiết.
+Continuously monitor received counts, schema errors, missing reference lookups, duplicates and ID conflicts, event lag, checkpoint duration, state size, backlog, and output freshness. Alert when quarantine rates spike, source-to-output totals diverge outside rules, or updates lag behind SLA. Logs should carry trace identifiers while avoiding unnecessary sensitive payload exposure.
 
-Nếu hợp đồng thay đổi, ví dụ cho phép thêm `REFUNDED` hoặc đổi cách tính ngày, hãy tăng `metricVersion`/schema version, lập kế hoạch tương thích cho consumer và xác định có cần tính lại dữ liệu lịch sử không. Đừng để việc thêm một trường hoặc sửa một enum âm thầm thay đổi ý nghĩa biểu đồ hiện có.
+When a contract changes—for instance, adding `REFUNDED` or changing how dates are computed—bump `metricVersion`/schema version, plan consumer compatibility, and decide whether historical data needs backfill. Never let adding a field or tweaking an enum silently change the meaning of existing charts.
 
-## 10. Những lỗi thiết kế hợp đồng thường gặp
+## 10. Common Contract Design Mistakes
 
-| Cách làm dễ gây lỗi | Hậu quả | Điều nên định nghĩa lại |
+| Error-prone practice | Consequence | What to define instead |
 | --- | --- | --- |
-| “Bất kỳ JSON nào cũng được” | Schema thay đổi làm code lỗi hoặc đọc sai | Trường, kiểu, version và chính sách tương thích |
-| `null` tiền được thay bằng `0` | Báo cáo doanh thu có thể bị thiếu mà không phát hiện | Cách ly hoặc bổ sung hợp lệ theo quy tắc rõ |
-| Đếm bản ghi sau join nhiều–nhiều | Đếm trùng doanh thu | Khóa duy nhất và bội số join dự kiến |
-| Lọc tất cả lỗi mà không ghi lại | Không biết dữ liệu mất ở đâu | Rejected output, reason code, audit metrics |
-| Dùng ngày máy chủ thay vì `eventTime` | Số liệu theo ngày biến động khi retry hoặc có độ trễ | Múi giờ và loại thời gian cho chỉ số |
-| Luôn `INSERT` tổng hợp khi retry | Tạo nhiều bản ghi của cùng khóa báo cáo | Upsert/idempotency và phiên bản kết quả |
-| Giữ toàn bộ khóa/window trong RAM vĩnh viễn | Hết bộ nhớ ở pipeline dài hạn | TTL, watermark, state backend và checkpoint |
-| Chỉ kiểm tra code chạy thành công | Vẫn có thể tổng sai hoặc mất bản ghi | Bất biến và đối soát dữ liệu nguồn–đích |
+| “Any JSON is fine” | Schema drift breaks code or misreads values | Fields, types, versions, and compatibility policy |
+| Replacing `null` money with `0` | Revenue reports undercount silently | Quarantine or validly backfill per explicit rule |
+| Counting records after a many-to-many join | Revenue is double-counted | Unique keys and expected join multiplicity |
+| Filtering out all errors without logging | Impossible to tell where data went | Rejected output, reason codes, audit metrics |
+| Using server clock instead of `eventTime` | Daily metrics shift on retries or lag | Time zone and timestamp semantics for the metric |
+| Always `INSERT`ing aggregates on retry | Multiple rows created for the same report key | Upsert/idempotency and result versioning |
+| Keeping all keys/windows in RAM forever | Out-of-memory failures in long-running pipelines | TTL, watermarks, state backend, and checkpoints |
+| Checking only that code runs without exceptions | Can still miscalculate sums or drop records | Invariants and source-to-target reconciliation |
 
-## 11. Bài tập ứng dụng
+## 11. Practice Exercise
 
-**Bối cảnh:** một hệ thống nhận sự kiện thanh toán qua message broker, khách hàng có thể ở nhiều múi giờ, bảng phân khúc khách cập nhật mỗi ngày. Dashboard cần doanh thu theo **ngày Việt Nam × phân khúc** trong vòng khoảng một phút sau khi giao dịch xảy ra. Nguồn có thể phát lại sự kiện, có bản ghi đến muộn tối đa theo giả định vận hành và đôi khi dữ liệu tham chiếu thiếu.
+**Scenario:** A system receives payment events via a message broker; customers span multiple time zones, and the customer segment table updates daily. The dashboard needs revenue by **Vietnam business day × segment** within about one minute of transaction occurrence. The source may replay events, records can arrive late up to an operational assumption, and reference data is occasionally missing.
 
-Hãy tự viết một hợp đồng gồm: (1) schema và khóa định danh đầu vào, (2) tiêu chí tính doanh thu, (3) phiên bản bảng phân khúc được join, (4) schema/khóa đầu ra và cách ghi lại, (5) ít nhất bốn bất biến có thể đối soát, (6) chính sách cho sự kiện trùng, sai, đến muộn và quá tải.
+Draft a contract specifying: (1) input schema and identity keys, (2) revenue inclusion criteria, (3) which version of the segment table is joined, (4) output schema/key and write semantics, (5) at least four reconcilable invariants, and (6) policies for duplicates, invalid records, late events, and overload.
 
-**Gợi ý tự đối chiếu:** bắt đầu bằng `eventId`, `orderId`, `amountVnd`, `status`, `eventTime`; chọn `eventTime` và `Asia/Ho_Chi_Minh` để chia ngày; nói rõ join phân khúc theo snapshot hiện tại hay theo phiên bản lịch sử; dùng khóa kết quả ổn định để upsert; tách metric `rejected`, `duplicateDelivery` và `excludedByRule`; lưu offset/checkpoint và chống trùng khi replay; quyết định thời hạn cập nhật kết quả trễ; giới hạn backlog và quan sát độ trễ. Phần “đến muộn tối đa” phải được kiểm chứng từ thực tế nguồn, không tự suy ra từ tốc độ xử lý trung bình.
+**Self-review hints:** start with `eventId`, `orderId`, `amountVnd`, `status`, `eventTime`; choose `eventTime` and `Asia/Ho_Chi_Minh` to derive business day; explicitly choose current-snapshot vs. historical-version segment join; use a stable output key for upsert; separate `rejected`, `duplicateDelivery`, and `excludedByRule` metrics; persist offsets/checkpoints and deduplicate on replay; define the cutoff window for late updates; bound backlogs and monitor latency. The “maximum lateness” bound must be verified against actual source behavior, never guessed from average processing speed.
 
-### Ghi nhớ
+### Key Takeaways
 
-**Đầu vào** cần schema, ý nghĩa trường, khóa, đơn vị, thời gian, nguồn và chính sách khi vi phạm. **Đầu ra** cần schema, ý nghĩa chỉ số, khóa duy nhất, phiên bản, độ tươi và cách cập nhật. **Điều kiện phải bảo toàn** phải được phát biểu theo từng phép chuẩn hóa, lọc, join, gom nhóm, tổng hợp và ghi dữ liệu, kèm công thức hoặc phép kiểm tra quan sát được.
+**Inputs** require schema, field semantics, keys, units, timestamps, source identity, and violation policies. **Outputs** require schema, metric semantics, unique keys, versions, freshness, and update semantics. **Invariants** must be stated per step—normalization, filtering, joining, grouping, aggregation, and writing—with observable formulas or checks.
 
-Hợp đồng xử lý không dừng ở kết quả của một hàm Java: khi đi từ Collections và Stream API sang batch, streaming hoặc phân tán, vẫn phải xác định phạm vi đầu vào, tính duy nhất, thời gian/cửa sổ, trạng thái, checkpoint, điều tiết tải và cách đối soát sau lỗi. Một pipeline có thể chạy nhanh và không ném exception nhưng vẫn sai; **hợp đồng giúp nói chính xác thế nào là đúng và chứng minh kết quả đáp ứng điều đó**.
+A processing contract does not end at the return value of a Java method: moving from Collections and the Stream API to batch, streaming, or distributed execution still requires defining input bounds, uniqueness, time/windows, state, checkpoints, backpressure, and post-failure reconciliation. A pipeline can run fast and throw zero exceptions yet still be wrong; **a contract defines what “correct” means and proves the output meets it**.

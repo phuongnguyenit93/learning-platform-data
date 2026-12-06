@@ -1,64 +1,64 @@
-# Dạng shell, dạng exec và cách mở rộng biến trong chỉ thị
+# Shell Form, Exec Form, and Variable Expansion in Instructions
 
-## 1. Vì sao cú pháp Dockerfile ảnh hưởng đến cách ứng dụng chạy?
+## 1. Why does Dockerfile syntax change how an application runs?
 
-Hai Dockerfile dưới đây có vẻ đều yêu cầu chạy một chương trình:
+The two Dockerfiles below appear to ask to run the same program:
 
 ```dockerfile
-# Ví dụ A: shell form
+# Example A: shell form
 CMD echo "$APP_MODE"
 ```
 
 ```dockerfile
-# Ví dụ B: exec form
+# Example B: exec form
 CMD ["echo", "$APP_MODE"]
 ```
 
-Tuy nhiên, chúng **không nhất thiết in cùng giá trị**. Trong môi trường Linux thông thường, ví dụ A chạy thông qua shell, shell có thể mở rộng `$APP_MODE`. Ví dụ B truyền chuỗi `$APP_MODE` trực tiếp làm tham số cho chương trình `echo`, không có shell nào tự thay biến. Sự khác nhau còn ảnh hưởng đến cách container nhận tín hiệu dừng, tiến trình PID 1, thời gian shutdown và khả năng ghi log.
+Yet they **do not necessarily print the same value**. On standard Linux environments, Example A runs through a shell, which can expand `$APP_MODE`. Example B passes the literal string `$APP_MODE` directly as an argument to `echo`, with no shell substituting the variable. This distinction also determines how a container receives stop signals, which process becomes PID 1, shutdown timing, and logging behavior.
 
-Bài thuộc chương **Dockerfile** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Hiểu shell form, exec form và quy tắc mở rộng biến giúp tạo image đúng bằng Dockerfile/BuildKit, sử dụng image trong Compose, kiểm soát cấu hình runtime, cải thiện bảo mật và chẩn đoán các lỗi “biến không được thay”, “container không dừng” hoặc “lệnh chạy sai”.
+This lesson belongs to the **Dockerfile** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Understanding shell form, exec form, and variable expansion rules helps you build images accurately with Dockerfiles/BuildKit, run them in Compose, manage runtime configuration, strengthen security, and troubleshoot bugs like "variables aren't expanding," "container won't stop," or "wrong command ran."
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **shell form** và **exec form** của `RUN`, `CMD`, `ENTRYPOINT`.
-- Giải thích khác biệt giữa lệnh chạy **khi build image** và **khi khởi động container**.
-- Xác định biến được mở rộng bởi **Dockerfile builder** hay bởi **shell** trong tiến trình thực thi.
-- Dùng `ARG` và `ENV` đúng phạm vi, hiểu tác động của `docker build --build-arg` và `docker run -e`.
-- Viết `ENTRYPOINT`/`CMD` sao cho ứng dụng nhận tín hiệu và tham số một cách có thể dự đoán.
-- Kiểm tra bằng `docker build`, `docker run`, `docker image inspect` và xử lý lỗi trích dẫn/escaping.
+- Distinguish **shell form** from **exec form** for `RUN`, `CMD`, and `ENTRYPOINT`.
+- Explain the difference between commands running **at image build time** versus **at container startup**.
+- Identify whether a variable is expanded by the **Dockerfile builder** or by a **shell** inside the executing process.
+- Scope `ARG` and `ENV` properly, understanding `docker build --build-arg` and `docker run -e`.
+- Write `ENTRYPOINT`/`CMD` so applications receive signals and arguments predictably.
+- Verify behavior with `docker build`, `docker run`, `docker image inspect`, and resolve quoting/escaping errors.
 
-> **Phạm vi:** Ví dụ chủ yếu dùng Linux container, với shell mặc định là `/bin/sh -c` khi base image cung cấp shell. Windows container thường có shell mặc định và cách xử lý đường dẫn/biến khác; cần kiểm tra nền tảng trước khi áp dụng nguyên xi ví dụ Linux.
+> **Scope:** Examples focus on Linux containers with `/bin/sh -c` as the default shell when the base image provides one. Windows containers typically have a different default shell and path/variable semantics; verify platform rules before applying Linux examples verbatim.
 
-## 2. Ba tầng xử lý: Dockerfile parser, build process và container runtime
+## 2. Three processing layers: Dockerfile parser, build process, and container runtime
 
-Để biết một chuỗi như `$HOME` được thay thế ở đâu, hãy phân biệt ba tầng:
+To know where a string like `$HOME` gets replaced, distinguish three layers:
 
-1. **Dockerfile frontend/builder**: đọc và phân tích chỉ thị. Với những chỉ thị hỗ trợ thay biến, builder có thể xử lý `$NAME` hoặc `${NAME}` dựa trên `ARG`/`ENV` đang có hiệu lực ở thời điểm đó.
-2. **Shell trong quá trình build**: khi một `RUN` ở dạng shell được thực thi, shell chạy bên trong môi trường build và mở rộng biến môi trường, wildcard, phép nối lệnh, chuyển hướng hoặc pipeline.
-3. **Tiến trình khi container chạy**: `CMD`/`ENTRYPOINT` cung cấp command mặc định hoặc executable/arguments. Nếu có shell, shell có thể mở rộng biến **lúc container start**; nếu dùng exec form không có shell, Docker truyền chuỗi literal.
+1. **Dockerfile frontend/builder**: reads and parses instructions. For instructions supporting variable replacement, the builder substitutes `$NAME` or `${NAME}` using active `ARG`/`ENV` values at that point.
+2. **Shell during the build process**: when a shell-form `RUN` executes, a shell runs inside the build environment and expands environment variables, wildcards, command chaining, redirections, or pipelines.
+3. **Process at container runtime**: `CMD`/`ENTRYPOINT` supplies default commands or executables/arguments. If a shell is involved, it expands variables **at container start**; if using exec form without a shell, Docker passes literal strings.
 
 ```mermaid
 flowchart TB
     D["Dockerfile"] --> P["Dockerfile frontend / builder"]
-    P --> B["ARG và ENV trong phạm vi build"]
+    P --> B["ARG and ENV in build scope"]
     P --> I["Image config + filesystem layers"]
-    B --> R["RUN: thực thi trong lúc build"]
+    B --> R["RUN: executes during build"]
     R --> I
-    I --> C["docker run / Compose: tạo container"]
-    C --> E{"CMD/ENTRYPOINT ở runtime"}
-    E -->|Shell form| S["Shell mở rộng biến và thực thi lệnh"]
-    E -->|Exec form| X["Thực thi trực tiếp executable + argv"]
-    S --> PROC["Tiến trình ứng dụng"]
+    I --> C["docker run / Compose: creates container"]
+    C --> E{"CMD/ENTRYPOINT at runtime"}
+    E -->|Shell form| S["Shell expands variables and executes command"]
+    E -->|Exec form| X["Executes executable + argv directly"]
+    S --> PROC["Application process"]
     X --> PROC
 ```
 
-**Hai câu hỏi cần đặt khi đọc Dockerfile:** “Ai đang đọc biểu thức này?” và “Nó diễn ra khi build hay khi run?”. Không phải mọi vị trí chứa `$VAR` đều dùng cùng cơ chế mở rộng.
+**Two questions to ask when reading any Dockerfile:** "Who is reading this expression?" and "Does it happen at build time or run time?" Not every `$VAR` uses the same expansion mechanism.
 
-## 3. Dạng shell và dạng exec: quy tắc chung
+## 3. Shell form and exec form: general rules
 
-### 3.1. Shell form là chuỗi lệnh
+### 3.1. Shell form is a command string
 
-Ví dụ:
+Example:
 
 ```dockerfile
 RUN echo "building..."
@@ -66,13 +66,13 @@ CMD echo "starting..."
 ENTRYPOINT echo "starting..."
 ```
 
-Với Linux và thiết lập shell mặc định thông thường, shell form chạy qua `/bin/sh -c`. Vì có shell, cú pháp như `$VAR`, `&&`, `|`, `>`, `*` và trích dẫn shell được xử lý theo quy tắc của shell đó.
+On Linux with standard shell defaults, shell form runs via `/bin/sh -c`. Because a shell runs, syntax like `$VAR`, `&&`, `|`, `>`, `*`, and shell quoting follow that shell's rules.
 
-**Không mặc định shell là Bash.** Trên một số image, `/bin/sh` có thể là `dash` hoặc BusyBox `ash`. Cú pháp riêng của Bash như `[[ ... ]]`, `source` hoặc `set -o pipefail` có thể không hoạt động trong shell mặc định.
+**Never assume the shell is Bash.** On some images, `/bin/sh` is `dash` or BusyBox `ash`. Bash-only features such as `[[ ... ]]`, `source`, or `set -o pipefail` may fail in the default shell.
 
-### 3.2. Exec form là mảng JSON
+### 3.2. Exec form is a JSON array
 
-Ví dụ:
+Example:
 
 ```dockerfile
 RUN ["echo", "building..."]
@@ -80,30 +80,30 @@ CMD ["echo", "starting..."]
 ENTRYPOINT ["/app/server", "--port", "8080"]
 ```
 
-Exec form phải có cú pháp JSON hợp lệ, **dùng dấu nháy kép**, phân tách phần tử bằng dấu phẩy. Phần tử đầu tiên là executable hoặc lệnh được runtime/build environment tìm để chạy; các phần tử sau là arguments.
+Exec form must be valid JSON syntax, **using double quotes** and comma-separated elements. The first element is the executable or command resolved by the runtime/build environment; remaining elements are arguments.
 
-Exec form mặc định **không gọi shell**. Vì vậy:
+Exec form **does not invoke a shell** by default. Therefore:
 
-- Không có shell expansion tự động cho `$VAR` hoặc `${VAR}` trong arguments.
-- `&&`, `|`, `>` sẽ không tự trở thành phép nối, pipe hoặc redirection.
-- Cấu trúc JSON xử lý escape như `\"` hoặc `\\` theo cú pháp JSON, trước khi chương trình nhận argument.
-- Trong `ENTRYPOINT` exec form, tiến trình ứng dụng thường nhận tín hiệu dừng trực tiếp hơn so với shell-form wrapper.
+- No automatic shell expansion occurs for `$VAR` or `${VAR}` inside arguments.
+- `&&`, `|`, and `>` do not act as command chaining, pipes, or redirections.
+- JSON syntax processes escapes like `\"` or `\\` before the program receives the argument.
+- In exec-form `ENTRYPOINT`, the application process generally receives stop signals directly rather than through a shell wrapper.
 
-### 3.3. Cùng chữ nhưng không cùng hành vi
+### 3.3. Same words, different behavior
 
-| Ý định | Shell form | Exec form | Kết quả cần nhớ |
+| Intent | Shell form | Exec form | Key takeaway |
 | --- | --- | --- | --- |
-| In biến | `RUN echo "$COLOR"` | `RUN ["echo", "$COLOR"]` | Shell mở rộng; exec truyền literal nếu không tự gọi shell |
-| Nối lệnh | `RUN cmd1 && cmd2` | `RUN ["cmd1", "&&", "cmd2"]` | Exec xem `&&` là argument, không tự nối lệnh |
-| Redirect | `RUN echo hi > /tmp/a` | `RUN ["echo", "hi", ">", "/tmp/a"]` | Exec không tạo file chỉ nhờ ký tự `>` |
-| Chạy chương trình lâu dài | `ENTRYPOINT /app/server` | `ENTRYPOINT ["/app/server"]` | Exec form thường phù hợp hơn để app nhận stop signal |
-| Mở shell tương tác/logic phức tạp | `CMD echo "$COLOR"` | `CMD ["sh", "-c", "echo \\"$COLOR\\""]` | Exec form có thể **chủ động** gọi shell |
+| Print variable | `RUN echo "$COLOR"` | `RUN ["echo", "$COLOR"]` | Shell expands; exec passes literal unless you invoke a shell |
+| Chain commands | `RUN cmd1 && cmd2` | `RUN ["cmd1", "&&", "cmd2"]` | Exec treats `&&` as an argument, not command chaining |
+| Redirect output | `RUN echo hi > /tmp/a` | `RUN ["echo", "hi", ">", "/tmp/a"]` | Exec will not create a file merely from `>` |
+| Run long-lived program | `ENTRYPOINT /app/server` | `ENTRYPOINT ["/app/server"]` | Exec form is usually better so app receives stop signals |
+| Interactive shell / complex logic | `CMD echo "$COLOR"` | `CMD ["sh", "-c", "echo \\"$COLOR\\""]` | Exec form can **explicitly** invoke a shell |
 
-Cột exec ở dòng cuối cố ý gọi shell bằng executable `sh`. Điều đó không mâu thuẫn với quy tắc “exec form không tự có shell”: **shell chỉ xuất hiện vì bạn nêu rõ nó trong mảng**.
+The last row's exec column intentionally invokes `sh`. That does not contradict "exec form has no automatic shell": **a shell runs solely because you placed it in the array**.
 
-## 4. `RUN`: shell và exec đều thực thi khi build image
+## 4. `RUN`: both shell and exec forms execute at build time
 
-`RUN` chạy trong **quá trình build** để tạo ra thay đổi filesystem/layer hoặc kết quả build. Nó không phải lệnh mặc định sẽ chạy khi tạo container từ image sau này.
+`RUN` executes **during the build** to produce filesystem/layer changes or build outputs. It is not the default command run later when containers launch from the image.
 
 ### 4.1. `RUN` shell form
 
@@ -116,18 +116,18 @@ RUN echo "Built for $BUILD_LABEL" > /build-info.txt
 CMD ["cat", "/build-info.txt"]
 ```
 
-Trong build, shell mở rộng `$BUILD_LABEL` và ghi kết quả vào `/build-info.txt`. Tệp được đưa vào filesystem image; khi container chạy, `CMD` chỉ đọc nội dung tệp đã tạo.
+At build time, the shell expands `$BUILD_LABEL` and writes `/build-info.txt`. That file goes into the image filesystem; at container runtime, `CMD` simply reads the pre-built file.
 
-Nếu dùng:
+If running:
 
 ```bash
 docker build --build-arg BUILD_LABEL=ci -t shell-lab:1 .
 docker run --rm shell-lab:1
 ```
 
-kết quả mong đợi chứa `Built for ci`. Thay `BUILD_LABEL` ở `docker run -e` sau build không thay đổi nội dung `/build-info.txt` đã ghi trước đó.
+output should contain `Built for ci`. Passing `BUILD_LABEL` via `docker run -e` later does not change `/build-info.txt` already baked during the build.
 
-Shell form thích hợp khi cần phối hợp nhiều bước:
+Shell form fits naturally when chaining multi-step setup:
 
 ```dockerfile
 RUN mkdir -p /opt/app \
@@ -135,7 +135,7 @@ RUN mkdir -p /opt/app \
     && chmod 644 /opt/app/status.txt
 ```
 
-Mọi toán tử `&&`, chuyển hướng `>` và cú pháp escape ở đây được shell diễn giải.
+All `&&`, `>` redirections, and escaping here are handled by the shell.
 
 ### 4.2. `RUN` exec form
 
@@ -145,9 +145,9 @@ ARG BUILD_LABEL=local
 RUN ["echo", "$BUILD_LABEL"]
 ```
 
-Ở dạng trên, chương trình `echo` được chạy với **argument literal** `$BUILD_LABEL`. Không có `/bin/sh -c` để thay bằng `local`.
+Here, `echo` receives the **literal argument** `$BUILD_LABEL`. There is no `/bin/sh -c` to substitute `local`.
 
-Nếu thực sự cần shell expansion nhưng muốn viết exec form:
+If you truly need shell expansion while keeping exec form:
 
 ```dockerfile
 FROM alpine:3.21
@@ -155,19 +155,19 @@ ARG BUILD_LABEL=local
 RUN ["/bin/sh", "-c", "echo \"$BUILD_LABEL\" > /build-info.txt"]
 ```
 
-Đây vẫn là exec form ở cấp Dockerfile, nhưng phần tử đầu tiên trong JSON chỉ định `/bin/sh`, nên shell sẽ diễn giải chuỗi lệnh tiếp theo. Dấu `\"` trong JSON bảo vệ dấu nháy kép *bên trong argument* được đưa cho shell.
+This remains exec form at the Dockerfile level, yet element 0 invokes `/bin/sh`, so the shell parses the command string. `\"` in JSON preserves double quotes *inside the argument* passed to the shell.
 
-### 4.3. Hai giới hạn thường gây lỗi với `RUN`
+### 4.3. Two common pitfalls with `RUN`
 
-Thứ nhất, lệnh `RUN` diễn ra ở **build time**, không phải container start. Ví dụ `RUN export APP_MODE=prod` chỉ đặt biến cho shell/lệnh trong bước `RUN` đó. Nó **không bảo đảm biến tồn tại trong `RUN` tiếp theo hoặc khi container chạy**. Muốn biến được lưu vào image config, dùng `ENV`.
+First, `RUN` happens at **build time**, not container start. For example, `RUN export APP_MODE=prod` sets a variable only for that single `RUN` shell. It **does not persist into subsequent `RUN` steps or container runtime**. Use `ENV` to save variables into image config.
 
-Thứ hai, một lệnh build thành công chưa chứng minh startup command đúng. Docker có thể build image bình thường dù `CMD`/`ENTRYPOINT` cấu hình chạy sai; cần kiểm tra bằng `docker run` sau build.
+Second, a successful build does not prove the startup command works. Docker builds cleanly even when `CMD`/`ENTRYPOINT` is misconfigured; test with `docker run` afterward.
 
-## 5. `CMD`: lệnh mặc định khi chạy container
+## 5. `CMD`: default command at container runtime
 
-`CMD` mô tả command/arguments mặc định của container. Dockerfile có thể chứa nhiều `CMD` nhưng **chỉ `CMD` cuối cùng có hiệu lực**. Khác `RUN`, nó không được thực thi khi build.
+`CMD` declares the container's default command/arguments. A Dockerfile can have multiple `CMD` instructions, yet **only the last `CMD` takes effect**. Unlike `RUN`, it does not run during build.
 
-### 5.1. CMD shell form: biến được shell mở rộng lúc run
+### 5.1. Shell-form CMD: variables expand at run time
 
 ```dockerfile
 FROM alpine:3.21
@@ -175,7 +175,7 @@ ENV APP_MODE=dev
 CMD echo "mode=$APP_MODE"
 ```
 
-Khi container start, shell thực thi chuỗi `echo "mode=$APP_MODE"` và lấy giá trị môi trường hiện hành.
+When the container starts, the shell runs `echo "mode=$APP_MODE"` using the active runtime environment.
 
 ```bash
 docker build -t cmd-shell-lab:1 .
@@ -183,9 +183,9 @@ docker run --rm cmd-shell-lab:1
 docker run --rm -e APP_MODE=prod cmd-shell-lab:1
 ```
 
-Kết quả kỳ vọng lần lượt là `mode=dev` và `mode=prod`. `docker run -e` thay giá trị môi trường runtime của container và shell thấy giá trị mới.
+Expected outputs are `mode=dev` and `mode=prod` respectively. `docker run -e` overrides the container's runtime environment, and the shell sees the updated value.
 
-### 5.2. CMD exec form: tham số là literal
+### 5.2. Exec-form CMD: arguments are literal
 
 ```dockerfile
 FROM alpine:3.21
@@ -193,9 +193,9 @@ ENV APP_MODE=dev
 CMD ["echo", "mode=$APP_MODE"]
 ```
 
-Chạy container sẽ in **`mode=$APP_MODE`** chứ không phải `mode=dev`: không có shell tự thay `$APP_MODE` trong argument.
+Running the container prints **`mode=$APP_MODE`** rather than `mode=dev`: no shell expands `$APP_MODE` inside the argument.
 
-Muốn giữ exec form nhưng cần shell expansion:
+To keep exec form while still expanding via a shell:
 
 ```dockerfile
 FROM alpine:3.21
@@ -203,31 +203,31 @@ ENV APP_MODE=dev
 CMD ["/bin/sh", "-c", "echo \"mode=$APP_MODE\""]
 ```
 
-Đoạn này khiến shell chạy *lúc container khởi động* và mở rộng `APP_MODE` từ môi trường runtime. Với dịch vụ thực, nếu dùng shell wrapper, cần cân nhắc PID 1 và `exec` để chuyển tiếp tín hiệu.
+This runs a shell *at container startup*, expanding `APP_MODE` from the runtime environment. For real services using a shell wrapper, consider PID 1 and `exec` so stop signals forward properly.
 
-### 5.3. Người dùng có thể thay `CMD`
+### 5.3. Users can override `CMD`
 
-Ví dụ image có:
+Suppose an image has:
 
 ```dockerfile
 FROM alpine:3.21
 CMD ["echo", "default"]
 ```
 
-Lệnh:
+Commands:
 
 ```bash
-docker run --rm ten-image
-docker run --rm ten-image echo override
+docker run --rm image-name
+docker run --rm image-name echo override
 ```
 
-thông thường in `default` ở lệnh đầu và `override` ở lệnh sau. Phần sau tên image trong `docker run IMAGE COMMAND ARG...` **thay CMD mặc định**. Nếu image có `ENTRYPOINT`, cách kết hợp command và arguments cần xem mục 6.
+normally print `default` first and `override` second. Anything after the image name in `docker run IMAGE COMMAND ARG...` **replaces default CMD**. When an image also sets `ENTRYPOINT`, see section 6 for how commands and arguments combine.
 
-## 6. `ENTRYPOINT` và cách kết hợp với `CMD`
+## 6. `ENTRYPOINT` and how it combines with `CMD`
 
-`ENTRYPOINT` xác định executable chính của container. `CMD` thường cung cấp **arguments mặc định** cho executable đó. Cách rõ ràng nhất cho ứng dụng chạy lâu là sử dụng **exec form cho cả hai**.
+`ENTRYPOINT` sets the container's primary executable. `CMD` normally supplies **default arguments** to that executable. The clearest pattern for long-running apps uses **exec form for both**.
 
-### 6.1. ENTRYPOINT exec form + CMD exec form
+### 6.1. Exec-form ENTRYPOINT + exec-form CMD
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -238,38 +238,38 @@ ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["--spring.profiles.active=prod"]
 ```
 
-Dòng cuối chỉ đưa ra arguments mặc định; khi container start, lệnh thực tế tương đương:
+The final line provides default arguments; at container startup, the effective command corresponds to:
 
 ```text
 java -jar /app/app.jar --spring.profiles.active=prod
 ```
 
-Người dùng có thể đổi arguments mà vẫn giữ executable:
+Operators can swap arguments while keeping the executable:
 
 ```bash
-docker run --rm ten-image --spring.profiles.active=dev
+docker run --rm image-name --spring.profiles.active=dev
 ```
 
-Khi đó `CMD` bị thay bởi arguments từ dòng lệnh; `ENTRYPOINT` exec-form vẫn được giữ. Ví dụ giả định `app.jar` đã có trong **build context**; đây là minh họa cú pháp và không thể build nếu tệp chưa tồn tại.
+Here `CMD` is replaced by the CLI arguments while exec-form `ENTRYPOINT` remains intact. This assumes `app.jar` exists in the **build context**; it illustrates syntax and will not build without that file.
 
-### 6.2. Vì sao shell-form ENTRYPOINT dễ gây nhầm?
+### 6.2. Why does shell-form ENTRYPOINT cause confusion?
 
 ```dockerfile
 ENTRYPOINT java -jar /app/app.jar
 ```
 
-Trên Linux, dạng shell chạy thông qua `/bin/sh -c`. Shell có thể ở vị trí PID 1 và không chuyển tiếp SIGTERM/SIGINT đúng cách cho JVM; container có thể không thoát sạch trong grace period và bị buộc dừng.
+On Linux, shell form runs via `/bin/sh -c`. The shell can occupy PID 1 and fail to forward `SIGTERM`/`SIGINT` cleanly to the JVM; the container may fail to exit within its grace period and get force-killed.
 
-Ngoài ra, khi `ENTRYPOINT` ở shell form, Docker không ghép `CMD` và arguments từ `docker run IMAGE ...` theo cách trực quan của exec-form ENTRYPOINT; các arguments này có thể bị bỏ qua bởi shell command. Hãy tránh cấu hình mơ hồ và ưu tiên exec form:
+Furthermore, with shell-form `ENTRYPOINT`, Docker does not append `CMD` or `docker run IMAGE ...` arguments intuitively as with exec form; trailing arguments may be ignored by the shell command. Avoid ambiguous configs and prefer exec form:
 
 ```dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["--spring.profiles.active=prod"]
 ```
 
-### 6.3. Nếu cần shell để mở rộng biến runtime thì sao?
+### 6.3. What if you need a shell to expand runtime variables?
 
-Bạn có thể gọi shell **chủ động** trong exec form và dùng `exec` để shell tự thay bằng chương trình ứng dụng:
+Invoke the shell **explicitly** in exec form and use `exec` so the shell replaces itself with the application process:
 
 ```dockerfile
 FROM alpine:3.21
@@ -278,34 +278,34 @@ ENV GREETING=hello
 ENTRYPOINT ["/bin/sh", "-c", "exec echo \"$GREETING\""]
 ```
 
-Đây là ví dụ ngắn để minh họa; `echo` chạy xong container sẽ thoát. Với ứng dụng dài hạn, cấu trúc `exec /app/server` trong shell giúp chương trình trở thành tiến trình chính sau khi shell thực hiện mở rộng biến.
+This short example exits after printing `echo`. For long-running services, `exec /app/server` makes the server the main process after the shell expands variables.
 
-**Bẫy quan trọng:** Khi dùng `ENTRYPOINT ["sh","-c","..."]`, những phần tử/arguments nối thêm từ `CMD` có ngữ nghĩa riêng của `sh -c` (chẳng hạn đối số sau chuỗi command có thể trở thành `$0`, `$1`...). Chúng **không tự được nối vào command bên trong chuỗi**. Nếu muốn nhận arguments linh hoạt, nên viết entrypoint script có `exec /app/server "$@"` hoặc thiết kế exec-form trực tiếp.
+**Critical trap:** With `ENTRYPOINT ["sh","-c","..."]`, extra arguments appended from `CMD` follow `sh -c` positional semantics (e.g., the first extra argument after the command string becomes `$0`, the next becomes `$1`...). They are **not automatically appended inside the command string**. To accept flexible arguments, write an entrypoint script ending with `exec /app/server "$@"` or use exec form directly.
 
-### 6.4. Bảng kết hợp ENTRYPOINT và CMD
+### 6.4. ENTRYPOINT and CMD combination table
 
-| Cấu hình | Lệnh chạy điển hình | Hành vi chính |
+| Configuration | Typical executed command | Primary behavior |
 | --- | --- | --- |
-| Chỉ `CMD ["echo","hi"]` | `echo hi` | CMD là executable mặc định |
-| `ENTRYPOINT ["echo"]` + `CMD ["hi"]` | `echo hi` | CMD bổ sung argument |
-| Hai dòng trên + `docker run IMAGE bye` | `echo bye` | `bye` thay CMD; ENTRYPOINT vẫn giữ |
-| `ENTRYPOINT echo hi` (shell form) | `/bin/sh -c "echo hi"` | Shell giữ vai trò trung gian; arguments có thể không được dùng như mong đợi |
-| `ENTRYPOINT ["/bin/sh","-c","exec echo \"$X\""]` | Shell mở rộng `X` rồi gọi echo | Có shell vì được chỉ định rõ, cần hiểu `sh -c` arguments |
+| Only `CMD ["echo","hi"]` | `echo hi` | CMD provides the default executable |
+| `ENTRYPOINT ["echo"]` + `CMD ["hi"]` | `echo hi` | CMD supplies arguments |
+| Same two lines + `docker run IMAGE bye` | `echo bye` | `bye` replaces CMD; ENTRYPOINT stays |
+| `ENTRYPOINT echo hi` (shell form) | `/bin/sh -c "echo hi"` | Shell wraps execution; trailing args may not behave as expected |
+| `ENTRYPOINT ["/bin/sh","-c","exec echo \"$X\""]` | Shell expands `X` then runs echo | Shell runs because explicitly invoked; mind `sh -c` positional args |
 
-Để đổi executable chính bất kể `ENTRYPOINT`, Docker CLI có `--entrypoint`; cần chú ý các arguments CMD hiện có. Việc chọn startup command phải được kiểm tra thực tế thay vì chỉ nhìn Dockerfile.
+To override the main executable regardless of `ENTRYPOINT`, Docker CLI offers `--entrypoint`; watch how remaining CMD args interact. Always test startup commands live rather than relying solely on reading the Dockerfile.
 
-## 7. Mở rộng biến: builder replacement khác shell expansion
+## 7. Variable expansion: builder replacement vs. shell expansion
 
-Một biến như `$APP_HOME` có thể được mở rộng theo **hai cơ chế**:
+A variable like `$APP_HOME` can be expanded by **two distinct mechanisms**:
 
-1. **Builder environment replacement**: Dockerfile frontend xử lý giá trị `ARG`/`ENV` tại các chỉ thị hỗ trợ, chẳng hạn `WORKDIR`, `COPY`, `ADD`, `USER` hoặc `EXPOSE` theo cú pháp được hỗ trợ.
-2. **Shell expansion**: một shell đang chạy thực thi cú pháp `$NAME`, `${NAME}` hoặc biểu thức shell khác, ví dụ trong `RUN echo "$NAME"`.
+1. **Builder environment replacement**: the Dockerfile frontend substitutes `ARG`/`ENV` values in supported instructions such as `WORKDIR`, `COPY`, `ADD`, `USER`, or `EXPOSE` per supported syntax.
+2. **Shell expansion**: a running shell evaluates `$NAME`, `${NAME}`, or other shell expressions, such as in `RUN echo "$NAME"`.
 
-Exec-form `RUN`/`CMD`/`ENTRYPOINT` không tự mở rộng biến chỉ vì được viết trong JSON.
+Exec-form `RUN`/`CMD`/`ENTRYPOINT` does not auto-expand variables merely because it is written in JSON.
 
-### 7.1. Builder replacement ở WORKDIR và COPY
+### 7.1. Builder replacement in WORKDIR and COPY
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.21
@@ -316,52 +316,52 @@ COPY ./message.txt ${APP_HOME}/message.txt
 CMD ["cat", "/opt/demo/message.txt"]
 ```
 
-Giả định file `message.txt` tồn tại trong build context. Builder có thể thay `${APP_HOME}` trong `WORKDIR` và `COPY` khi xử lý Dockerfile; **không cần một shell chạy để làm việc đó**.
+Assumes `message.txt` exists in the build context. The builder substitutes `${APP_HOME}` in `WORKDIR` and `COPY` while parsing the Dockerfile; **no running shell is needed for this**.
 
-Biến trong `COPY` phải được khai báo và có phạm vi hợp lệ tại thời điểm Dockerfile frontend đọc chỉ thị. Không nhầm đường dẫn nguồn trong build context với đường dẫn tại máy host nằm ngoài context: mở rộng biến **không cấp quyền truy cập file ngoài build context**.
+Variables in `COPY` must already be declared and in scope when the Dockerfile frontend reads that line. Do not confuse build context sources with host paths outside the context: variable expansion **never grants access to files outside the build context**.
 
-### 7.2. Shell expansion trong RUN và CMD
+### 7.2. Shell expansion in RUN and CMD
 
 ```dockerfile
 FROM alpine:3.21
 ENV APP_MODE=dev
 
-# RUN: shell mở rộng lúc BUILD.
+# RUN: shell expands at BUILD TIME.
 RUN echo "$APP_MODE" > /mode-at-build.txt
 
-# CMD: shell mở rộng lúc CONTAINER START.
+# CMD: shell expands at CONTAINER START.
 CMD echo "runtime=$APP_MODE"; cat /mode-at-build.txt
 ```
 
-Nếu build image khi `APP_MODE=dev` rồi chạy với:
+If built with `APP_MODE=dev` and run with:
 
 ```bash
-docker run --rm -e APP_MODE=prod ten-image
+docker run --rm -e APP_MODE=prod image-name
 ```
 
-thì phần runtime có thể in `runtime=prod`, trong khi tệp `/mode-at-build.txt` vẫn chứa `dev`. Đây là **hai thời điểm khác nhau**. Cách giải thích đúng không phải “Docker tự mở rộng $VAR ở mọi nơi”, mà là shell của từng giai đoạn thực thi đang mở rộng biến.
+runtime output prints `runtime=prod`, while `/mode-at-build.txt` still contains `dev`. These are **two different points in time**. The right explanation isn't "Docker expands `$VAR` everywhere," but rather that each phase's shell expands variables at its own execution time.
 
-### 7.3. Nhận biết nhanh ai mở rộng biểu thức
+### 7.3. Quickly spotting who expands an expression
 
-| Dockerfile | Ai xử lý `$VAR`? | Thời điểm |
+| Dockerfile | Who handles `$VAR`? | Timing |
 | --- | --- | --- |
 | `WORKDIR $APP_HOME` | Dockerfile builder | Build |
 | `COPY $SOURCE /app/` | Dockerfile builder | Build |
-| `RUN echo "$APP_MODE"` | Shell mặc định của RUN | Build |
-| `RUN ["echo", "$APP_MODE"]` | Không có shell tự mở rộng | Build; argument literal |
-| `RUN ["sh", "-c", "echo \"$APP_MODE\""]` | Shell được gọi tường minh | Build |
-| `CMD echo "$APP_MODE"` | Shell của CMD shell form | Container start |
-| `CMD ["echo", "$APP_MODE"]` | Không có shell tự mở rộng | Container start; literal |
-| `ENTRYPOINT ["/app/server", "$APP_MODE"]` | Không có shell tự mở rộng | Container start; literal |
-| `ENTRYPOINT ["sh","-c","exec /app/server \"$APP_MODE\""]` | Shell được gọi tường minh | Container start |
+| `RUN echo "$APP_MODE"` | Default shell of RUN | Build |
+| `RUN ["echo", "$APP_MODE"]` | No automatic shell expansion | Build; literal argument |
+| `RUN ["sh", "-c", "echo \"$APP_MODE\""]` | Explicitly invoked shell | Build |
+| `CMD echo "$APP_MODE"` | Shell of shell-form CMD | Container start |
+| `CMD ["echo", "$APP_MODE"]` | No automatic shell expansion | Container start; literal |
+| `ENTRYPOINT ["/app/server", "$APP_MODE"]` | No automatic shell expansion | Container start; literal |
+| `ENTRYPOINT ["sh","-c","exec /app/server \"$APP_MODE\""]` | Explicitly invoked shell | Container start |
 
-Không nên suy ra Dockerfile builder thay biến trong mọi chuỗi của mọi chỉ thị. **Tham số của RUN/CMD/ENTRYPOINT dạng exec là những trường hợp điển hình không có shell expansion tự động.**
+Never assume the Dockerfile builder expands variables inside every string of every instruction. **Exec-form `RUN`/`CMD`/`ENTRYPOINT` arguments are classic cases with no automatic shell expansion.**
 
-## 8. `ARG`, `ENV` và phạm vi biến
+## 8. `ARG`, `ENV`, and variable scope
 
-Cùng một tên biến có thể xuất hiện trong `ARG`, `ENV`, tham số `docker build` và tham số `docker run`, nhưng vòng đời của chúng khác nhau.
+The same variable name can appear in `ARG`, `ENV`, `docker build`, and `docker run`, yet their lifecycles differ.
 
-### 8.1. ARG: tham số phục vụ build
+### 8.1. ARG: build-time parameter
 
 ```dockerfile
 FROM alpine:3.21
@@ -371,18 +371,18 @@ RUN echo "channel=$BUILD_CHANNEL" > /channel.txt
 CMD ["cat", "/channel.txt"]
 ```
 
-Giá trị mặc định của `BUILD_CHANNEL` là `local`. Người thực hiện build có thể truyền giá trị khác:
+Default value of `BUILD_CHANNEL` is `local`. Builders can override it:
 
 ```bash
 docker build --build-arg BUILD_CHANNEL=ci -t arg-demo:1 .
 docker run --rm arg-demo:1
 ```
 
-Lệnh `RUN` đã ghi `channel=ci` vào tệp trong **giai đoạn build**. `ARG` không tự trở thành biến môi trường runtime của container. Nếu một chương trình cần giá trị khi chạy, phải cung cấp qua cấu hình runtime hoặc lưu thành `ENV` có chủ đích.
+`RUN` wrote `channel=ci` into the file during **build time**. `ARG` does not automatically become a runtime container environment variable. If the running app needs a value at runtime, supply it via runtime config or intentionally promote it to `ENV`.
 
-**Lưu ý bảo mật:** Không truyền mật khẩu, API token hoặc private key bằng `ARG`. Giá trị build argument có thể bị lộ qua metadata, build history, provenance, cache hay log tùy quy trình. Đối với secret dùng lúc build, dùng cơ chế BuildKit secrets thay vì coi `ARG` hoặc `ENV` là nơi cất secret an toàn.
+**Security note:** Never pass passwords, API tokens, or private keys via `ARG`. Build arg values can leak in metadata, build history, provenance, cache, or logs depending on the pipeline. Use BuildKit secrets for build-time credentials instead of treating `ARG` or `ENV` as secret storage.
 
-### 8.2. ENV: cấu hình tồn tại trong image và container
+### 8.2. ENV: configuration stored in image and containers
 
 ```dockerfile
 FROM alpine:3.21
@@ -392,7 +392,7 @@ RUN echo "building with mode=$APP_MODE"
 CMD ["/bin/sh", "-c", "echo \"running with mode=$APP_MODE\""]
 ```
 
-`ENV` có hiệu lực ở các bước tiếp theo của stage và được lưu trong image config cho container sử dụng khi chạy. Người dùng có thể ghi đè giá trị runtime:
+`ENV` takes effect for subsequent steps in the stage and persists in image config for containers at runtime. Operators can override values at runtime:
 
 ```bash
 docker build -t env-demo:1 .
@@ -400,9 +400,9 @@ docker run --rm env-demo:1
 docker run --rm -e APP_MODE=production env-demo:1
 ```
 
-Giá trị in ở runtime thay đổi theo `-e`; điều đó **không làm build lại image**. `ENV` có thể được đọc bằng `docker image inspect`, nên cũng không phù hợp để chứa secret.
+Runtime output changes with `-e`; this **does not rebuild the image**. `ENV` values are readable with `docker image inspect`, making them unsuitable for secrets as well.
 
-### 8.3. Khi ARG và ENV trùng tên
+### 8.3. When ARG and ENV share the same name
 
 ```dockerfile
 FROM alpine:3.21
@@ -413,39 +413,39 @@ RUN echo "mode=$APP_MODE"
 CMD ["sh", "-c", "echo \"mode=$APP_MODE\""]
 ```
 
-Dù chạy `docker build --build-arg APP_MODE=ci ...`, sau dòng `ENV APP_MODE=runtime-default`, các lệnh dùng môi trường sẽ nhìn thấy `runtime-default`. Giá trị `ENV` có thể ghi đè giá trị cùng tên từ `ARG`.
+Even when running `docker build --build-arg APP_MODE=ci ...`, after `ENV APP_MODE=runtime-default`, steps using the environment see `runtime-default`. `ENV` overrides the same-named `ARG`.
 
-Nếu muốn đưa giá trị build arg vào image config một cách có chủ đích:
+To intentionally carry a build arg into image config:
 
 ```dockerfile
 ARG APP_MODE=development
 ENV APP_MODE=${APP_MODE}
 ```
 
-Sau đó, người dùng **vẫn có thể** thay `APP_MODE` khi chạy container bằng `docker run -e APP_MODE=...`. Hãy làm rõ cái nào là giá trị mặc định của image, cái nào được quyết định bởi deployment.
+Operators can **still** override `APP_MODE` at runtime using `docker run -e APP_MODE=...`. Keep clear which values are image defaults and which belong to deployment configuration.
 
-### 8.4. ARG ở trước FROM và phạm vi stage
+### 8.4. ARG before FROM and stage scoping
 
-Dockerfile có thể khai báo `ARG` trước `FROM` để chọn base image:
+A Dockerfile can declare `ARG` before `FROM` to pick base images:
 
 ```dockerfile
 ARG BASE_IMAGE=alpine:3.21
 FROM ${BASE_IMAGE}
 
-# Khai báo lại để dùng giá trị ARG toàn cục trong stage này.
+# Redeclare to use the global ARG value inside this stage.
 ARG BASE_IMAGE
 RUN echo "selected base=$BASE_IMAGE"
 
 CMD ["true"]
 ```
 
-`BASE_IMAGE` được dùng khi builder phân tích `FROM`. Nếu muốn tham chiếu cùng ARG **bên trong stage**, hãy khai báo lại `ARG BASE_IMAGE` sau `FROM`. Không mặc định tất cả ARG toàn cục tự động tồn tại bên trong mọi stage.
+`BASE_IMAGE` is resolved when the builder parses `FROM`. To reference that same ARG **inside the stage**, redeclare `ARG BASE_IMAGE` after `FROM`. Never assume global ARGs are automatically visible inside every stage.
 
-Với multi-stage build, ARG/ENV có **phạm vi theo stage** và quan hệ kế thừa khi stage được xây dựng từ stage trước. Một stage mới bắt đầu từ base image độc lập không tự mang mọi biến mà bạn từng khai báo ở stage khác. Đặt `ARG` gần nơi dùng và đọc rõ thứ tự các `FROM` để tránh thiếu biến hoặc build sai platform.
+In multi-stage builds, ARG/ENV have **stage scope** and inheritance along stage chains. A new stage starting from an independent base image does not automatically inherit variables declared in an earlier stage. Keep `ARG` near where it's used and read `FROM` order carefully to avoid missing variables or wrong platforms.
 
-### 8.5. RUN export không tương đương ENV
+### 8.5. RUN export is not equivalent to ENV
 
-Ví dụ dễ hiểu nhầm:
+A common misconception:
 
 ```dockerfile
 FROM alpine:3.21
@@ -453,7 +453,7 @@ RUN export TEMP_FLAG=hello
 RUN echo "TEMP_FLAG=$TEMP_FLAG"
 ```
 
-Mỗi `RUN` mặc định thực hiện ở một bước build riêng, nên biến shell xuất bởi `export` trong bước đầu **không tự được duy trì làm environment** cho bước `RUN` sau. Nếu muốn dùng cho các bước tiếp theo:
+Each `RUN` runs in a separate build step, so shell variables exported in the first step **do not carry over as environment variables** into the next `RUN`. To persist for later steps:
 
 ```dockerfile
 FROM alpine:3.21
@@ -461,17 +461,17 @@ ENV TEMP_FLAG=hello
 RUN echo "TEMP_FLAG=$TEMP_FLAG"
 ```
 
-Nếu giá trị chỉ cần trong **một** bước, giữ nó trong một `RUN` để không làm thay đổi image config ngoài ý muốn:
+If the value is only needed for **one** step, scope it within that single `RUN` so image config isn't polluted unintentionally:
 
 ```dockerfile
 RUN TEMP_FLAG=hello sh -c 'echo "$TEMP_FLAG"'
 ```
 
-## 9. Quy tắc thay biến trong Dockerfile: thời điểm và thứ tự
+## 9. Dockerfile variable substitution rules: timing and order
 
-### 9.1. Biểu thức `$NAME` và `${NAME}`
+### 9.1. `$NAME` and `${NAME}` expressions
 
-Đối với những chỉ thị được builder hỗ trợ environment replacement, hai cách viết thường gặp là:
+For instructions supporting builder environment replacement, two common syntaxes are:
 
 ```dockerfile
 FROM alpine:3.21
@@ -481,13 +481,13 @@ WORKDIR $APP_DIR
 WORKDIR ${APP_DIR}/runtime
 ```
 
-Dấu ngoặc nhọn giúp phân định ranh giới tên biến: `${APP_DIR}/runtime` rõ ràng hơn khi ghép tên biến với văn bản liền sau. Dockerfile frontend có thể hỗ trợ một số dạng có giá trị thay thế mặc định hoặc giá trị bổ sung như `${NAME:-default}` / `${NAME:+alternative}`, tùy chỉ thị và phiên bản Dockerfile syntax/frontend. Không giả định mọi phép mở rộng của Bash như phép cắt chuỗi, regex hay command substitution đều được builder hỗ trợ.
+Curly braces delimit variable names cleanly: `${APP_DIR}/runtime` avoids ambiguity when joining variables with adjacent text. Depending on the instruction and Dockerfile syntax/frontend version, defaults or alternate forms like `${NAME:-default}` / `${NAME:+alternative}` may be supported. Never assume full Bash features like string slicing, regexes, or command substitution work in builder replacement.
 
-**Phân biệt:** trong `RUN echo "${NAME:-default}"` dạng shell, biểu thức có thể được **shell** xử lý; trong `WORKDIR ${NAME:-default}`, nếu được hỗ trợ, việc thay thế do **builder** thực hiện. Hai cơ chế nhìn giống cú pháp nhưng không được đánh đồng hoàn toàn.
+**Distinguish:** in shell-form `RUN echo "${NAME:-default}"`, the **shell** handles the expression; in `WORKDIR ${NAME:-default}`, when supported, the **builder** performs substitution. Both look identical in syntax yet are processed by different engines.
 
-### 9.2. Cùng một lệnh ENV dùng giá trị biến cũ cho nhiều phép gán
+### 9.2. A single ENV instruction uses prior values across multiple assignments
 
-Một trường hợp quan trọng trong Dockerfile:
+An important Dockerfile edge case:
 
 ```dockerfile
 FROM alpine:3.21
@@ -497,7 +497,7 @@ ENV COLOR=green PREVIOUS_COLOR=$COLOR
 ENV CURRENT_COLOR=$COLOR
 ```
 
-Sau khi builder xử lý, giá trị thường là:
+After builder evaluation, values are typically:
 
 ```text
 COLOR=green
@@ -505,13 +505,13 @@ PREVIOUS_COLOR=blue
 CURRENT_COLOR=green
 ```
 
-Lý do: các phép thay biến **trong cùng một chỉ thị ENV** sử dụng môi trường có hiệu lực **trước chỉ thị đó**. Ở dòng thứ hai, `PREVIOUS_COLOR=$COLOR` dùng giá trị `blue`; sang chỉ thị ENV tiếp theo mới thấy `green`.
+Reason: variable substitutions **within a single ENV instruction** evaluate against the environment active **before that instruction**. On the second line, `PREVIOUS_COLOR=$COLOR` reads `blue`; only the next `ENV` instruction sees `green`.
 
-Nếu bạn cần tạo nhiều biến phụ thuộc nhau, viết các `ENV` thành nhiều chỉ thị có thứ tự rõ ràng hoặc định nghĩa giá trị trực tiếp. Đừng giả định phép gán xuất hiện trước trong cùng một dòng ENV đã có hiệu lực cho phép gán tiếp theo.
+If you have dependent variables, split them across separate ordered `ENV` instructions or write literal values. Never assume an earlier assignment on the same `ENV` line is visible to later assignments on that same line.
 
-### 9.3. Biến build và biến runtime không cùng thời điểm
+### 9.3. Build-time and runtime variables operate at different times
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.21
@@ -522,21 +522,21 @@ RUN echo "$BUILD_LABEL" > /build-label.txt
 CMD ["sh", "-c", "echo \"runtime=$RUNTIME_LABEL\"; cat /build-label.txt"]
 ```
 
-Khi build:
+When building:
 
 ```bash
 docker build --build-arg BUILD_LABEL=ci -t timeline-demo:1 .
 ```
 
-và chạy:
+and running:
 
 ```bash
 docker run --rm -e RUNTIME_LABEL=prod timeline-demo:1
 ```
 
-kết quả logic là `runtime=prod` và `ci` từ `/build-label.txt`. Thay biến runtime không tự cập nhật file đã tạo ở build time; thay ARG rồi build lại tạo artifact khác nếu kết quả build/config khác.
+output is `runtime=prod` and `ci` from `/build-label.txt`. Runtime env overrides never update files generated at build time; changing ARG and rebuilding creates a different artifact if build outputs/config differ.
 
-### 9.4. Biến trong COPY/WORKDIR không đọc shell runtime
+### 9.4. Variables in COPY/WORKDIR never read runtime shell env
 
 ```dockerfile
 FROM alpine:3.21
@@ -545,41 +545,41 @@ WORKDIR ${OUTPUT_DIR}
 COPY ./app.txt ${OUTPUT_DIR}/app.txt
 ```
 
-Builder phải xác định đường dẫn để làm việc **ngay khi build**, nên không thể chờ `docker run -e OUTPUT_DIR=...` mới quyết định vị trí copy. Biến runtime không thay đổi những đường dẫn đã được tính lúc tạo image.
+The builder resolves paths **during the build**; it cannot wait for `docker run -e OUTPUT_DIR=...` to decide where to copy files. Runtime variables never relocate paths calculated during image creation.
 
-Dockerfile không thể dùng `COPY ../private.txt /app` chỉ vì biến trỏ sang thư mục cha: nguồn được giới hạn bởi build context và quy tắc build. Dùng `.dockerignore`, BuildKit contexts và quyền truy cập hợp lệ để xác định tài nguyên đưa vào image; đừng biến environment replacement thành đường vòng lấy dữ liệu không được phép.
+A Dockerfile cannot use `COPY ../private.txt /app` simply by storing `..` in a variable: sources are bounded by the build context and builder rules. Use `.dockerignore`, BuildKit contexts, and proper access controls to manage inputs; never treat variable substitution as a bypass around context boundaries.
 
-## 10. Trích dẫn, escaping, JSON và chỉ thị SHELL
+## 10. Quoting, escaping, JSON, and the SHELL instruction
 
-### 10.1. Phân biệt trích dẫn của JSON và trích dẫn của shell
+### 10.1. Distinguish JSON quoting from shell quoting
 
-Ở shell form:
+In shell form:
 
 ```dockerfile
 RUN echo "$APP_MODE"
 ```
 
-Dấu nháy kép là cú pháp **shell**. Nó thường vẫn cho phép shell mở rộng biến nhưng giữ các khoảng trắng trong giá trị không bị tách thành nhiều arguments.
+Double quotes are **shell** syntax. They normally allow variable expansion while keeping spaces intact without word splitting.
 
-Trong exec form:
+In exec form:
 
 ```dockerfile
 RUN ["echo", "$APP_MODE"]
 ```
 
-Dấu nháy kép là cú pháp **JSON**, không tự tạo một shell. `$APP_MODE` ở đây là chuỗi literal.
+Double quotes are **JSON** syntax, spawning no shell. `$APP_MODE` is a literal string.
 
-Nếu gọi shell qua JSON:
+When calling a shell via JSON:
 
 ```dockerfile
 RUN ["/bin/sh", "-c", "echo \"$APP_MODE\""]
 ```
 
-cần escape dấu nháy kép **bên trong chuỗi JSON** bằng `\"`, để khi shell nhận command, nó thấy `echo "$APP_MODE"`. Nếu thiếu escape, Dockerfile không phải JSON hợp lệ và build có thể báo lỗi parser.
+you must escape double quotes **inside the JSON string** as `\"` so the shell receives `echo "$APP_MODE"`. Missing escapes produce invalid JSON and parser errors during build.
 
-### 10.2. Dấu nháy đơn ở shell bảo vệ biến literal
+### 10.2. Single quotes in shell protect literal strings
 
-Trong shell, dấu nháy đơn thường ngăn biến được mở rộng:
+In a shell, single quotes normally prevent variable expansion:
 
 ```dockerfile
 FROM alpine:3.21
@@ -589,24 +589,24 @@ RUN echo "$APP_MODE" > /expanded.txt
 CMD ["sh", "-c", "cat /literal.txt; cat /expanded.txt"]
 ```
 
-Tệp `/literal.txt` chứa ký tự `$APP_MODE` nguyên văn; `/expanded.txt` chứa `dev`. Nhưng khi đọc Dockerfile có builder replacement, cần nhớ dấu nháy trong **chỉ thị không chạy shell** không nhất thiết có ngữ nghĩa giống shell; hãy xác định ai đang xử lý chỉ thị đó.
+`/literal.txt` receives literal `$APP_MODE`; `/expanded.txt` receives `dev`. Yet in **non-shell Dockerfile instructions** using builder replacement, quotes do not automatically follow shell quoting rules; always check who evaluates each instruction.
 
-### 10.3. JSON escaping của đường dẫn và dấu gạch chéo ngược
+### 10.3. JSON escaping for paths and backslashes
 
-Trong exec form, dấu `\` thuộc cú pháp escape của JSON. Ví dụ trên Windows, nếu cần truyền đường dẫn sử dụng backslash trong **chuỗi JSON**, dấu này thường phải viết gấp đôi:
+In exec form, `\` is JSON's escape character. For example, on Windows, passing backslash paths inside a **JSON string** normally requires doubling backslashes:
 
 ```dockerfile
-# Ví dụ cú pháp đường dẫn JSON Windows, không thực thi trên image Linux.
+# Windows JSON path syntax example; does not run on Linux images.
 RUN ["powershell", "-Command", "Write-Output C:\\temp\\file.txt"]
 ```
 
-Nếu dùng `C:\temp\file.txt` trực tiếp trong JSON, chuỗi `\t` có thể bị diễn giải thành tab hoặc `\f` thành form feed thay vì ký tự phân cách đường dẫn. Trên Linux, ưu tiên đường dẫn `/opt/app` để tránh những escape không cần thiết.
+Writing `C:\temp\file.txt` unescaped inside JSON turns `\t` into tab and `\f` into form feed rather than path separators. On Linux, prefer forward-slash paths like `/opt/app` to avoid escaping headaches.
 
-### 10.4. SHELL thay shell mặc định cho các chỉ thị shell form
+### 10.4. SHELL changes the default shell for shell-form instructions
 
-Trên Linux, shell mặc định phổ biến của Dockerfile là `["/bin/sh", "-c"]`. Chỉ thị `SHELL` có thể đổi chương trình shell dùng cho các chỉ thị shell form sau đó.
+On Linux, the standard Dockerfile default shell is `["/bin/sh", "-c"]`. The `SHELL` instruction changes the shell used by subsequent shell-form instructions.
 
-Ví dụ trên Alpine có cài Bash:
+Example on Alpine after installing Bash:
 
 ```dockerfile
 FROM alpine:3.21
@@ -617,31 +617,31 @@ RUN echo "Bash version: $BASH_VERSION"
 RUN set -e; false | true
 ```
 
-Ở cấu hình này, `RUN` dạng shell dùng Bash. Với `pipefail`, pipeline có một command thất bại có thể trả trạng thái thất bại, nên bước build sẽ fail trong tình huống `false | true`. Đây là cách quan sát vai trò của shell chứ không phải Docker tự hiểu cú pháp pipeline.
+Here, shell-form `RUN` invokes Bash. With `pipefail`, a failing command in a pipeline propagates failure, so `false | true` fails the build step. This reflects shell behavior, not Docker natively parsing pipeline operators.
 
-**Không giả định Bash có sẵn**: Alpine mặc định thường dùng BusyBox `ash`; ví dụ phải cài Bash trước khi đổi `SHELL`.
+**Never assume Bash is pre-installed**: Alpine defaults to BusyBox `ash`; this example installs Bash before switching `SHELL`.
 
-`SHELL` chỉ ảnh hưởng **shell form** của các chỉ thị tương ứng, chẳng hạn `RUN`, `CMD` hoặc `ENTRYPOINT` sau nó. Một exec form `RUN ["echo", "$X"]` vẫn không được Bash tự mở rộng chỉ vì Dockerfile đã có `SHELL ["/bin/bash", ...]`.
+`SHELL` affects **shell form** only for applicable instructions (`RUN`, `CMD`, `ENTRYPOINT`) following it. An exec-form `RUN ["echo", "$X"]` still will not auto-expand under Bash merely because `SHELL ["/bin/bash", ...]` was set.
 
-### 10.5. SHELL không chữa được vấn đề PID 1
+### 10.5. SHELL does not solve PID 1 signal issues
 
-Thay `SHELL` sang Bash không tự bảo đảm tín hiệu Docker được forward tới ứng dụng khi `ENTRYPOINT` được viết ở shell form. Đối với process dịch vụ dài hạn, ưu tiên:
+Switching `SHELL` to Bash does not guarantee Docker signals reach the application if `ENTRYPOINT` is written in shell form. For long-running service processes, prefer:
 
 ```dockerfile
 ENTRYPOINT ["/app/server"]
 ```
 
-Hoặc nếu cần script khởi động:
+Or if a startup script is needed:
 
 ```sh
 #!/bin/sh
 set -eu
 
-# Chuẩn bị cấu hình/ngữ cảnh runtime nếu thực sự cần.
+# Prepare runtime config/environment only if genuinely needed.
 exec /app/server "$@"
 ```
 
-Cùng với Dockerfile:
+Along with the Dockerfile:
 
 ```dockerfile
 COPY entrypoint.sh /usr/local/bin/entrypoint
@@ -650,29 +650,29 @@ ENTRYPOINT ["/usr/local/bin/entrypoint"]
 CMD ["--port", "8080"]
 ```
 
-`exec` trong script khiến shell thay chính nó bằng tiến trình server để Docker theo dõi process thực, dễ nhận `SIGTERM` và thoát trong grace period. Script phải có shebang phù hợp và thực sự được copy vào image dưới dạng executable. Docker không tự tạo script này chỉ vì Dockerfile tham chiếu đến tên nó.
+`exec` in the script replaces the shell with the server process so Docker tracks the real process, delivering `SIGTERM` cleanly for shutdown within the grace period. The script must have a valid shebang and actually be copied into the image as executable; Docker does not conjure scripts merely because a Dockerfile names them.
 
-## 11. Ví dụ end-to-end: nhìn thấy build-time và runtime expansion
+## 11. End-to-end example: observing build-time and runtime expansion
 
-Tạo file `Dockerfile.lab` trong một thư mục thực hành có Docker Engine và Docker CLI. Ví dụ cố tình dùng Alpine cùng các tiện ích chuẩn, không yêu cầu project ứng dụng phức tạp.
+Create `Dockerfile.lab` in a practice directory with Docker Engine and Docker CLI. The example intentionally uses Alpine and standard tools without needing a complex app project.
 
 ```dockerfile
 FROM alpine:3.21
 
-# BUILD_LABEL có hiệu lực ở build time.
+# BUILD_LABEL takes effect at build time.
 ARG BUILD_LABEL=local
 
-# APP_MODE tồn tại trong image config và có thể override ở runtime.
+# APP_MODE persists in image config and can be overridden at runtime.
 ENV APP_MODE=dev
 ENV APP_HOME=/opt/demo
 
-# WORKDIR được builder mở rộng, không cần shell để làm việc này.
+# WORKDIR is expanded by the builder, without needing a shell.
 WORKDIR ${APP_HOME}
 
-# Shell của RUN mở rộng BUILD_LABEL trong lúc build.
+# RUN's shell expands BUILD_LABEL at build time.
 RUN printf 'build=%s\n' "$BUILD_LABEL" > build.txt
 
-# Exec form chủ động gọi shell, để mở rộng APP_MODE khi container chạy.
+# Exec form explicitly invokes a shell to expand APP_MODE when container runs.
 CMD ["/bin/sh", "-c", "echo \"runtime=$APP_MODE\"; cat build.txt"]
 ```
 
@@ -684,20 +684,20 @@ docker build -f Dockerfile.lab \
   -t dockerfile-expansion-lab:1 .
 ```
 
-Chạy lần thứ nhất:
+First run:
 
 ```bash
 docker run --rm dockerfile-expansion-lab:1
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 runtime=dev
 build=ci
 ```
 
-Chạy lần thứ hai với environment runtime mới:
+Second run with a new runtime environment variable:
 
 ```bash
 docker run --rm \
@@ -705,39 +705,39 @@ docker run --rm \
   dockerfile-expansion-lab:1
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 runtime=prod
 build=ci
 ```
 
-**Giải thích:** `BUILD_LABEL` đã tác động đến tệp được tạo trong build, nên không đổi khi `docker run`; `APP_MODE` được shell trong CMD đọc ở runtime, nên `-e` làm kết quả thay đổi.
+**Explanation:** `BUILD_LABEL` shaped the file written during the build, so it does not change on `docker run`; `APP_MODE` is read by the CMD shell at runtime, so `-e` changes the output.
 
-### 11.1. Thử thay CMD sang exec form không gọi shell
+### 11.1. Try switching CMD to exec form without a shell
 
-Đổi dòng cuối thành:
+Change the last line to:
 
 ```dockerfile
 CMD ["echo", "runtime=$APP_MODE"]
 ```
 
-Build lại bằng tag khác:
+Rebuild under another tag:
 
 ```bash
 docker build -f Dockerfile.lab -t dockerfile-expansion-lab:literal .
 docker run --rm -e APP_MODE=prod dockerfile-expansion-lab:literal
 ```
 
-Kết quả in là:
+Output is:
 
 ```text
 runtime=$APP_MODE
 ```
 
-Dù `APP_MODE=prod` nằm trong môi trường của container, `echo` không tự thay biến. Chỉ cần một thay đổi từ shell invocation sang executable trực tiếp là kết quả đã khác.
+Even with `APP_MODE=prod` inside the container environment, `echo` does not expand variables. Changing from shell invocation to direct executable completely changes the output.
 
-### 11.2. Kiểm tra config thực tế của image
+### 11.2. Inspect actual image configuration
 
 ```bash
 docker image inspect \
@@ -751,58 +751,58 @@ docker image inspect \
 docker image history --no-trunc dockerfile-expansion-lab:1
 ```
 
-`docker image inspect` cho thấy các thông tin `ENV`, `CMD`, `ENTRYPOINT` được lưu trong image config. Lệnh `docker image history` giúp kiểm tra quá trình build, nhưng không nhất thiết cung cấp đầy đủ mọi thông tin runtime và có thể phơi bày dữ liệu build không nên đưa vào Dockerfile.
+`docker image inspect` reveals `ENV`, `CMD`, and `ENTRYPOINT` stored in image config. `docker image history` helps audit build steps, though it may omit runtime details and can expose build values that should never enter Dockerfiles.
 
-Dọn tên image lab nếu không còn container nào cần sử dụng:
+Remove the lab image tags when no containers use them:
 
 ```bash
 docker image rm dockerfile-expansion-lab:1
 docker image rm dockerfile-expansion-lab:literal
 ```
 
-Đây là hai tên image của riêng bài thực hành. Nếu Docker báo image đang được sử dụng, xác nhận container tham chiếu trước khi gỡ; không ép xóa những artifact phục vụ công việc khác.
+These are the two tags specific to this lab. If Docker reports an image is in use, inspect referencing containers first rather than force-deleting artifacts belonging to other work.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra/sửa |
+| Symptom | Common cause | How to check / fix |
 | --- | --- | --- |
-| `CMD ["echo","$HOME"]` in nguyên `$HOME` | Exec form không gọi shell | Dùng shell form hoặc `CMD ["sh","-c","echo \"$HOME\""]` khi cần expansion |
-| `RUN ["echo","$COLOR"]` không thay biến | Không có shell trong exec form | Gọi shell tường minh hoặc dùng shell form |
-| Build thất bại vì `&&` trong exec form | `&&` bị truyền như argument | Dùng `RUN cmd1 && cmd2` hoặc `RUN ["sh","-c","cmd1 && cmd2"]` |
-| `COPY $SRC /app` dùng path sai | Biến chưa khai báo/sai scope hoặc context không có file | Kiểm tra `ARG`/`ENV` trước chỉ thị và file trong build context |
-| `RUN export FOO=bar` nhưng `RUN echo "$FOO"` trống | Shell environment không được giữ qua hai RUN | Dùng `ENV` hoặc đặt các command trong cùng RUN |
-| `docker run -e APP_MODE=prod` nhưng file vẫn ghi `dev` | File được tạo tại build time từ giá trị cũ | Phân biệt build artifact với runtime expansion |
-| `CMD` biến mất khi thêm CMD thứ hai | Chỉ CMD cuối có hiệu lực | Gộp command đúng ý, tránh nhiều CMD mâu thuẫn |
-| `docker run IMAGE arg` không tới app | Shell-form ENTRYPOINT hoặc xử lý `sh -c` arguments sai | Dùng exec ENTRYPOINT và exec CMD, hoặc entrypoint script `exec "$@"` phù hợp |
-| Container không dừng sạch khi `docker stop` | Shell PID 1 không forward signal, app không xử lý SIGTERM | Dùng exec-form ENTRYPOINT/script có `exec`; kiểm tra timeout và app logs |
-| `RUN [[ ... ]]` báo không tìm lệnh | Mặc định là `/bin/sh`, không phải Bash | Dùng cú pháp POSIX hoặc cài/chỉ định Bash |
-| JSON exec form báo lỗi escape/parse | Dùng dấu nháy đơn JSON, thiếu escape nháy kép, backslash sai | Dùng JSON double quotes và `\\` khi cần backslash literal |
-| Pipeline trả exit code 0 dù command đầu fail | Shell không bật `pipefail` | Dùng shell có pipefail và kiểm tra mã thoát pipeline |
-| `ARG` trong `FROM` có giá trị nhưng `RUN` không thấy | ARG global chưa khai báo lại trong stage | Viết `ARG TÊN` sau `FROM` trước khi dùng |
-| Secret lộ trong `docker inspect`/history | Dùng `ENV`/`ARG` cho secret | Chuyển sang BuildKit secret hoặc secret runtime phù hợp |
-| Sau build biến vẫn chứa giá trị cũ | Cache và ARG/ENV/scope không như dự kiến | Kiểm tra input build, thứ tự chỉ thị, `docker image history` và output runtime |
+| `CMD ["echo","$HOME"]` prints literal `$HOME` | Exec form invokes no shell | Use shell form or `CMD ["sh","-c","echo \"$HOME\""]` when expansion is needed |
+| `RUN ["echo","$COLOR"]` doesn't substitute variable | No shell in exec form | Invoke shell explicitly or use shell form |
+| Build fails on `&&` in exec form | `&&` passed as a literal argument | Use `RUN cmd1 && cmd2` or `RUN ["sh","-c","cmd1 && cmd2"]` |
+| `COPY $SRC /app` uses wrong path | Undeclared/out-of-scope variable or missing context file | Check `ARG`/`ENV` before instruction and context files |
+| `RUN export FOO=bar` yet `RUN echo "$FOO"` is empty | Shell env does not persist across separate RUN steps | Use `ENV` or combine commands in one RUN |
+| `docker run -e APP_MODE=prod` yet file still says `dev` | File generated at build time from old value | Distinguish build artifacts from runtime expansion |
+| First `CMD` vanished after adding second CMD | Only the last CMD takes effect | Consolidate intended commands instead of conflicting CMDs |
+| `docker run IMAGE arg` doesn't reach app | Shell-form ENTRYPOINT or wrong `sh -c` positional handling | Use exec ENTRYPOINT + exec CMD, or entrypoint script with `exec "$@"` |
+| Container fails to stop cleanly on `docker stop` | Shell PID 1 fails to forward signals, or app ignores SIGTERM | Use exec-form ENTRYPOINT/script with `exec`; check timeout and app logs |
+| `RUN [[ ... ]]` fails with command not found | Default shell is `/bin/sh`, not Bash | Use POSIX syntax or install/specify Bash |
+| JSON exec form fails with escape/parse error | Single quotes in JSON, unescaped double quotes, or bad backslashes | Use JSON double quotes and `\\` for literal backslashes |
+| Pipeline exits 0 even though first command failed | Shell lacks `pipefail` | Use a shell supporting pipefail and verify pipeline exit status |
+| `ARG` works in `FROM` yet `RUN` sees empty | Global ARG not redeclared in stage | Add `ARG NAME` after `FROM` before reading it |
+| Secret exposed in `docker inspect`/history | Used `ENV`/`ARG` for secrets | Switch to BuildKit secrets or appropriate runtime secrets |
+| Variable retains stale value after build | Cache or unexpected ARG/ENV scope | Inspect build inputs, instruction order, `docker image history`, and runtime output |
 
-### 12.1. Quy trình debug ba bước
+### 12.1. Three-step debugging workflow
 
-**Bước 1 — Xem dữ liệu được lưu trong image config:**
+**Step 1 — Inspect data saved in image config:**
 
 ```bash
 docker image inspect \
   --format 'env={{json .Config.Env}} cmd={{json .Config.Cmd}} entrypoint={{json .Config.Entrypoint}}' \
-  TEN_IMAGE
+  IMAGE_NAME
 ```
 
-**Bước 2 — Xác định khi nào biến phải thay:** builder trong `COPY/WORKDIR`, shell trong `RUN` khi build, hay shell/ứng dụng trong `CMD/ENTRYPOINT` lúc container start. Kiểm tra `ARG`, `ENV` và `docker run -e` ở đúng giai đoạn.
+**Step 2 — Determine when the variable should expand:** builder in `COPY/WORKDIR`, shell in `RUN` at build time, or shell/app in `CMD/ENTRYPOINT` at container startup. Verify `ARG`, `ENV`, and `docker run -e` at the exact right stage.
 
-**Bước 3 — Chạy test tối thiểu, quan sát argument thực tế:** dùng image thử nghiệm đơn giản (như Alpine) để in biến hoặc log command; tránh sửa đồng thời cả Dockerfile, Compose và entrypoint vì sẽ khó xác định nguyên nhân.
+**Step 3 — Run a minimal test and observe actual arguments:** use a tiny test image (such as Alpine) to print variables or log arguments; avoid editing the Dockerfile, Compose, and entrypoint simultaneously because it hides the root cause.
 
-Nếu thay Dockerfile nhưng chạy container cũ, hãy build lại image và tạo container mới. `docker restart` không tự thay image/config của container đã tạo.
+If you edit the Dockerfile while an old container is running, rebuild the image and create a new container. `docker restart` never updates the image or configuration of an existing container.
 
-## 13. Thực hành thiết kế và câu hỏi tự kiểm tra
+## 13. Design practice and self-check questions
 
-### Bài A — Dự đoán kết quả biến
+### Exercise A — Predict variable outputs
 
-Cho Dockerfile:
+Given this Dockerfile:
 
 ```dockerfile
 FROM alpine:3.21
@@ -813,29 +813,29 @@ RUN echo "$LABEL" > /label.txt
 CMD ["sh", "-c", "echo \"COLOR=$COLOR\"; cat /label.txt"]
 ```
 
-Hỏi: Nếu build với `--build-arg LABEL=ci` và chạy với `-e COLOR=red`, output sẽ là gì? Nếu thay CMD bằng `["echo","COLOR=$COLOR"]`, kết quả khác thế nào? Giải thích ai đang mở rộng từng biến.
+Question: If built with `--build-arg LABEL=ci` and run with `-e COLOR=red`, what is the output? If `CMD` is changed to `["echo","COLOR=$COLOR"]`, how does the output change? Explain who expands each variable.
 
-### Bài B — Sửa lỗi tín hiệu
+### Exercise B — Fix signal handling
 
-Một Dockerfile chạy API dùng:
+An API Dockerfile uses:
 
 ```dockerfile
 ENTRYPOINT java -jar /app/app.jar
 CMD --server.port=8080
 ```
 
-Hãy nêu hai rủi ro: tiến trình PID 1/forward SIGTERM và cách truyền tham số CMD. Viết lại thành:
+State two risks: PID 1 / `SIGTERM` forwarding and how `CMD` arguments are passed. Rewrite as:
 
 ```dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["--server.port=8080"]
 ```
 
-Giải thích vì sao hai mảng JSON thường dễ quản lý hơn cho một service chạy lâu dài.
+Explain why two JSON arrays are easier to manage for a long-running service.
 
-### Bài C — Builder replacement và phạm vi
+### Exercise C — Builder replacement and scope
 
-Cho Dockerfile:
+Given this Dockerfile:
 
 ```dockerfile
 ARG BASE=alpine:3.21
@@ -845,26 +845,25 @@ WORKDIR ${OUT}
 RUN echo hello > message.txt
 ```
 
-Hỏi: Những giá trị nào được builder thay ngay khi build? Nếu sau đó chạy container với `-e OUT=/tmp`, file `message.txt` có tự chuyển từ `/opt/results` sang `/tmp` không? Vì sao?
+Question: Which values are substituted by the builder during the build? If you later run a container with `-e OUT=/tmp`, does `message.txt` automatically move from `/opt/results` to `/tmp`? Why or why not?
 
-### Câu hỏi ôn tập
+### Review questions
 
-1. Shell form và exec form khác nhau ở cách viết và cách thực thi thế nào?
-2. `RUN`, `CMD`, `ENTRYPOINT` diễn ra ở giai đoạn nào trong vòng đời image/container?
-3. Vì sao `RUN ["echo","$HOME"]` thường in chuỗi literal thay vì giá trị biến?
-4. Làm sao dùng exec form nhưng vẫn yêu cầu shell expansion một cách chủ động?
-5. `ARG` khác `ENV` ở phạm vi và ảnh hưởng đến runtime thế nào?
-6. Vì sao `RUN export FOO=bar` không giống `ENV FOO=bar`?
-7. Trong hai chỉ thị `ENV COLOR=blue` và `ENV COLOR=green OLD=$COLOR`, OLD sẽ nhận giá trị nào? Vì sao?
-8. Vì sao ARG khai báo trước FROM đôi khi cần khai báo lại trong stage?
-9. Khi dùng `CMD` dưới exec-form ENTRYPOINT, arguments của `docker run IMAGE ...` tác động thế nào?
-10. Vì sao shell-form ENTRYPOINT có thể khiến ứng dụng nhận SIGTERM không đúng?
-11. Dùng `SHELL ["/bin/bash", ...]` có khiến exec-form CMD tự mở rộng biến không?
-12. Vì sao JSON exec form cần escape backslash và dấu nháy kép?
-13. Vì sao `ENV API_TOKEN=...` không phải cách lưu secret an toàn?
-14. Khi một biến không được mở rộng, bạn sẽ kiểm tra Dockerfile parser, build shell và runtime shell theo thứ tự nào?
+1. How do shell form and exec form differ in syntax and execution?
+2. At which phase in the image/container lifecycle do `RUN`, `CMD`, and `ENTRYPOINT` run?
+3. Why does `RUN ["echo","$HOME"]` usually print a literal string instead of the variable's value?
+4. How can you use exec form while still deliberately invoking shell expansion?
+5. How do `ARG` and `ENV` differ in scope and runtime availability?
+6. Why is `RUN export FOO=bar` not equivalent to `ENV FOO=bar`?
+7. Across `ENV COLOR=blue` and `ENV COLOR=green OLD=$COLOR`, which value does `OLD` receive, and why?
+8. Why must an `ARG` declared before `FROM` sometimes be redeclared inside a stage?
+9. When pairing `CMD` with an exec-form `ENTRYPOINT`, how do arguments in `docker run IMAGE ...` behave?
+10. Why can shell-form `ENTRYPOINT` prevent an app from receiving `SIGTERM` properly?
+11. Does setting `SHELL ["/bin/bash", ...]` cause exec-form `CMD` to auto-expand variables?
+12. Why does JSON exec form require escaping backslashes and double quotes?
+13. Why is `ENV API_TOKEN=...` not a secure way to store secrets?
+14. When a variable fails to expand, in what order do you inspect the Dockerfile parser, build shell, and runtime shell?
 
-**Bài vận dụng:** Chọn một Dockerfile ứng dụng đang học (Java, Node.js hoặc Python). Viết lại `CMD`/`ENTRYPOINT` bằng exec form, giải thích từng tham số, dùng `ARG` cho một lựa chọn chỉ có ý nghĩa tại build và `ENV` cho một giá trị mặc định runtime. Xác minh bằng `docker image inspect` và thử ghi đè giá trị với `docker run -e`. Ghi lại cách ứng dụng nhận stop signal và kế hoạch bảo đảm không lộ secret.
+**Applied exercise:** Pick an application Dockerfile you are studying (Java, Node.js, or Python). Rewrite `CMD`/`ENTRYPOINT` in exec form, explain each parameter, use `ARG` for one build-only choice and `ENV` for one runtime default. Verify with `docker image inspect` and test overriding with `docker run -e`. Document how the app receives stop signals and how secrets are kept out.
 
-**Ghi nhớ:** **Shell form** có shell diễn giải cú pháp, biến và toán tử; **exec form** truyền executable/arguments trực tiếp và không tự thực hiện shell expansion. `RUN` thực thi khi build, còn `CMD`/`ENTRYPOINT` có hiệu lực lúc container start. Một số chỉ thị như `WORKDIR`/`COPY` được **builder** mở rộng biến trước khi chạy; `ARG` phục vụ build và `ENV` có thể tồn tại ở runtime. Hiểu đúng tầng xử lý giúp Dockerfile có kết quả dự đoán được, startup rõ ràng và shutdown an toàn.
-
+**Remember:** **Shell form** invokes a shell to parse syntax, variables, and operators; **exec form** passes the executable/arguments directly without automatic shell expansion. `RUN` runs at build time, while `CMD`/`ENTRYPOINT` take effect at container start. Instructions like `WORKDIR`/`COPY` use **builder** variable replacement prior to execution; `ARG` serves the build and `ENV` persists into runtime. Mastering these processing layers gives predictable builds, clean startups, and safe shutdowns.

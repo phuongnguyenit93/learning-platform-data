@@ -1,24 +1,24 @@
-# Mối liên hệ giữa bảng, hàng, cột và đối tượng Java trong JDBC
+# Mapping Between Tables, Rows, Columns, and Java Objects in JDBC
 
-## 1. Từ dữ liệu quan hệ đến đối tượng Java
+## 1. From Relational Data to Java Objects
 
-**JDBC (Java Database Connectivity)** là API chuẩn để ứng dụng Java truy cập cơ sở dữ liệu quan hệ: gửi SQL, truyền tham số, đọc kết quả, cập nhật dữ liệu và quản lý giao dịch. Khi làm việc với JDBC, chúng ta gặp hai cách tổ chức thông tin:
+**JDBC (Java Database Connectivity)** is Java's standard API for accessing relational databases: sending SQL, passing parameters, reading results, updating data, and managing transactions. When working with JDBC, we deal with two ways of organizing information:
 
-- **Cơ sở dữ liệu quan hệ** lưu dữ liệu trong **bảng (table)**. Mỗi bảng có **cột (column)** mô tả thuộc tính dữ liệu và **hàng (row)** chứa giá trị của một bản ghi.
-- **Chương trình Java** biểu diễn dữ liệu bằng **đối tượng (object)**, các **trường (field)** hoặc thành phần của `record`, cùng các kiểu như `long`, `String`, `BigDecimal`, `LocalDate`.
+- **Relational databases** store data in **tables**. Each table has **columns** describing data attributes and **rows** holding the values of individual records.
+- **Java programs** represent data using **objects**, **fields** or `record` components, and types such as `long`, `String`, `BigDecimal`, and `LocalDate`.
 
-Hai cách tổ chức này có thể tương ứng với nhau, nhưng không tự động trở thành một. SQL trả về **tập hàng và cột**, còn Java cần **đọc và ánh xạ (mapping)** các giá trị đó thành kiểu phù hợp. JDBC cung cấp các API như `Connection`, `PreparedStatement` và `ResultSet` để thực hiện việc này; nó không tự động biến mọi hàng thành một đối tượng nghiệp vụ.
+These two organizations can correspond to one another, yet do not become one automatically. SQL returns a **set of rows and columns**, while Java must **read and map** those values into appropriate types. JDBC provides APIs like `Connection`, `PreparedStatement`, and `ResultSet` for this work; it does not automatically turn every row into a business object.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-1. Nhận diện bảng, hàng, cột, khóa chính và khóa ngoại ở góc nhìn Java.
-2. Giải thích cách ánh xạ một bản ghi sang đối tượng Java và một tập bản ghi sang collection.
-3. Dùng JDBC để đọc giá trị cột và tạo đối tượng, cũng như ghi các giá trị của đối tượng về bảng.
-4. Nhận biết giới hạn của phép ánh xạ một bảng ↔ một lớp, nhất là khi có quan hệ nhiều bảng, giá trị `NULL` hoặc kiểu dữ liệu khác nhau.
+1. Recognize tables, rows, columns, primary keys, and foreign keys from a Java perspective.
+2. Explain how to map a single record to a Java object and a set of records to a collection.
+3. Use JDBC to read column values into objects as well as write object values back to a table.
+4. Identify the limits of one-table ↔ one-class mapping, especially with multi-table relationships, `NULL` values, and mismatched data types.
 
-## 2. Bảng, hàng và cột: ví dụ `customers`
+## 2. Tables, Rows, and Columns: The `customers` Example
 
-Giả sử ứng dụng quản lý khách hàng có bảng SQL:
+Suppose a customer management application has the SQL table:
 
 ~~~sql
 CREATE TABLE customers (
@@ -30,9 +30,9 @@ CREATE TABLE customers (
 );
 ~~~
 
-Đây là cú pháp SQL minh họa; kiểu dữ liệu, cách khai báo khóa tự tăng và một số ràng buộc có thể khác giữa các hệ quản trị cơ sở dữ liệu.
+This is illustrative SQL syntax; data types, auto-increment key declarations, and certain constraints may differ across database management systems.
 
-Ví dụ các hàng trong bảng:
+Example rows in the table:
 
 | id | full_name | credit_limit | registered_on | active |
 |---:|---|---:|---|---|
@@ -40,19 +40,19 @@ Ví dụ các hàng trong bảng:
 | 102 | Trần Bình | `NULL` | 2026-02-03 | TRUE |
 | 103 | Lê Chi | 500000.00 | `NULL` | FALSE |
 
-Các khái niệm:
+Core concepts:
 
-- **Bảng** `customers` biểu diễn tập bản ghi khách hàng theo một cấu trúc chung.
-- **Cột** `full_name` có tên, kiểu `VARCHAR(150)` và ràng buộc `NOT NULL`; `credit_limit` có kiểu số thập phân chính xác và được phép nhận `NULL`.
-- **Hàng** có `id = 101` chứa một bộ giá trị tương ứng với từng cột. Một hàng không phải là một đối tượng Java; đó là một bản ghi trong quan hệ.
-- **Khóa chính (primary key)** `id` xác định duy nhất hàng trong bảng và không nhận `NULL`.
-- **Ràng buộc** `NOT NULL`, `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `CHECK` (nếu có) do database thực thi. Java có thể kiểm tra đầu vào nhưng không thay thế được các ràng buộc này.
+- **Table** `customers` represents a collection of customer records sharing a common structure.
+- **Column** `full_name` has a name, type `VARCHAR(150)`, and a `NOT NULL` constraint; `credit_limit` holds exact decimal numbers and permits `NULL`.
+- **Row** `id = 101` holds one tuple of values corresponding to each column. A row is not a Java object; it is a record in a relation.
+- **Primary key** `id` uniquely identifies a row in the table and cannot accept `NULL`.
+- **Constraints** such as `NOT NULL`, `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, and `CHECK` (when defined) are enforced by the database. Java can validate inputs, but cannot replace these constraints.
 
-Trong hệ quản trị quan hệ, hàng **không có thứ tự ổn định được bảo đảm** nếu truy vấn không dùng `ORDER BY`. Giá trị `id = 101` thể hiện định danh bản ghi, còn "hàng thứ nhất" chỉ là vị trí hiện thời trong kết quả truy vấn.
+In a relational DBMS, rows **have no guaranteed stable order** unless the query includes `ORDER BY`. The value `id = 101` identifies the record, whereas "first row" is merely a transient position in a query result.
 
-## 3. Cách ánh xạ dữ liệu SQL sang mô hình Java
+## 3. Mapping SQL Data to a Java Model
 
-Một kiểu Java mang dữ liệu khách hàng có thể được khai báo bằng `record` (Java 16+):
+A Java type holding customer data can be declared using a `record` (Java 16+):
 
 ~~~java
 import java.math.BigDecimal;
@@ -67,61 +67,61 @@ public record Customer(
 ) {}
 ~~~
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart LR
-    subgraph SQL["Cơ sở dữ liệu quan hệ"]
-      A["Bảng customers"]
-      B["Hàng id = 101"]
-      C["Các cột: id, full_name,<br/>credit_limit, registered_on, active"]
+    subgraph SQL["Relational Database"]
+      A["Table customers"]
+      B["Row id = 101"]
+      C["Columns: id, full_name,<br/>credit_limit, registered_on, active"]
       A --> B
       B --> C
     end
     C -->|"ResultSet + mapping"| D
-    subgraph JAVA["Bộ nhớ Java"]
+    subgraph JAVA["Java Memory"]
       D["Customer(id, fullName,<br/>creditLimit, registeredOn, active)"]
     end
 ~~~
 
-| Cơ sở dữ liệu | Java tương ứng | Điểm cần chú ý |
+| Database | Java Equivalent | Points to Watch |
 |---|---|---|
-| Bảng `customers` | Loại đối tượng `Customer` | Một bảng có thể được biểu diễn bởi nhiều loại DTO/view khác nhau |
-| Hàng có `id = 101` | Một giá trị `Customer` chứa dữ liệu của hàng | Chỉ hình thành sau khi ứng dụng ánh xạ |
-| Cột `full_name` | `fullName: String` | Tên SQL và tên Java không cần giống hệt nhau |
-| Cột `credit_limit` | `creditLimit: BigDecimal` | Số thập phân chính xác; cột cho phép `NULL` |
-| Cột `registered_on` | `registeredOn: LocalDate` | Chỉ có ngày; phải chuyển đổi kiểu JDBC khi cần |
-| Cột `active` | `active: boolean` | Chọn primitive vì cột SQL được khai báo `NOT NULL` |
-| Khóa chính `id` | `id: long` | Giúp nhận diện bản ghi khi truy vấn/cập nhật, nhưng Java `record` không tự kết nối với database |
+| Table `customers` | Object type `Customer` | One table can be represented by multiple DTO/view types |
+| Row with `id = 101` | A `Customer` value holding the row's data | Created only after the application performs mapping |
+| Column `full_name` | `fullName: String` | SQL and Java names do not need to match identically |
+| Column `credit_limit` | `creditLimit: BigDecimal` | Exact decimal numbers; column permits `NULL` |
+| Column `registered_on` | `registeredOn: LocalDate` | Date only; convert JDBC types when needed |
+| Column `active` | `active: boolean` | Primitive chosen because the SQL column is declared `NOT NULL` |
+| Primary key `id` | `id: long` | Identifies the record when querying/updating, though a Java `record` is not automatically linked to the database |
 
-Mối liên hệ này thường được gọi là **ánh xạ quan hệ–đối tượng (object–relational mapping)** theo nghĩa khái niệm. Với **JDBC thuần**, mã Java chủ động ánh xạ; những framework ORM như JPA/Hibernate mới cung cấp cơ chế mapping và quản lý đối tượng ở tầng cao hơn, với quy tắc riêng.
+Conceptually, this correspondence is known as **object–relational mapping**. With **plain JDBC**, Java code performs the mapping explicitly; ORM frameworks such as JPA/Hibernate provide higher-level mapping and object management with their own rules.
 
-**Phân biệt định danh:** hai đối tượng Java khác nhau có thể cùng chứa `id = 101`, nhưng vẫn là hai đối tượng riêng trong bộ nhớ. Khóa chính định danh *bản ghi database*; toán tử `==` trên hai đối tượng tham chiếu so sánh *định danh đối tượng Java*. `record` cung cấp so sánh giá trị bằng `equals()`, nhưng điều đó vẫn không tạo liên kết tự động với hàng SQL.
+**Distinguishing identity:** two separate Java objects can both hold `id = 101` while still being two distinct objects in memory. The primary key identifies the *database record*; the `==` operator on references compares *Java object identity*. A `record` provides value equality via `equals()`, which still creates no automatic link to the SQL row.
 
-## 4. Một bảng có nhiều hàng ↔ một tập đối tượng Java
+## 4. A Table with Many Rows ↔ A Collection of Java Objects
 
-Nếu truy vấn trả về ba hàng, ứng dụng có thể tạo ba đối tượng `Customer` và đặt vào `List<Customer>`. Luồng dữ liệu là:
+If a query returns three rows, the application can construct three `Customer` objects and place them in a `List<Customer>`. The data flow is:
 
 ~~~text
 SELECT ... FROM customers
              │
              ▼
-ResultSet: hàng 1 -> hàng 2 -> hàng 3
-             │          │          │
-             ▼          ▼          ▼
-         Customer    Customer    Customer
-             └──────────┼──────────┘
-                        ▼
-                  List<Customer>
+ResultSet: row 1 -> row 2 -> row 3
+             │        │        │
+             ▼        ▼        ▼
+         Customer  Customer  Customer
+             └────────┼────────┘
+                      ▼
+                List<Customer>
 ~~~
 
-Điều quan trọng là `ResultSet` giữ một **con trỏ (cursor)**. Ban đầu con trỏ ở trước hàng đầu; mỗi lần gọi `resultSet.next()` nó chuyển sang hàng tiếp theo. Giá trị của hàng hiện tại được lấy bằng `getLong(...)`, `getString(...)`, `getBigDecimal(...)` và các getter tương ứng.
+Crucially, `ResultSet` maintains a **cursor**. Initially the cursor sits before the first row; each call to `resultSet.next()` advances it to the next row. Values from the current row are read using `getLong(...)`, `getString(...)`, `getBigDecimal(...)`, and matching getters.
 
-Ứng dụng phải **tạo đối tượng cho từng lần `next()` trả `true`**. Không có bảo đảm `ResultSet` sẽ tự sinh `Customer`, và `ResultSet` không phải `List<Customer>`.
+The application must **construct an object each time `next()` returns `true`**. `ResultSet` never generates `Customer` instances automatically, and `ResultSet` is not a `List<Customer>`.
 
-## 5. Ví dụ JDBC: truy vấn và tạo đối tượng `Customer`
+## 5. JDBC Example: Querying and Constructing `Customer` Objects
 
-Đây là ví dụ đầy đủ một repository dùng `javax.sql.DataSource` để lấy `java.sql.Connection` và `java.sql.ResultSet` để đọc dữ liệu. Giả định bảng `customers` đã tồn tại như ở phần 2, và ứng dụng có JDBC driver cùng `DataSource` đã cấu hình.
+Here is a complete repository example using `javax.sql.DataSource` to obtain `java.sql.Connection` and `java.sql.ResultSet` to read data. Assume the `customers` table exists as in section 2, and the application has a JDBC driver and configured `DataSource`.
 
 ~~~java
 import java.sql.Connection;
@@ -159,7 +159,7 @@ public final class CustomerRepository {
                     long id = resultSet.getLong("id");
                     String name = resultSet.getString("full_name");
 
-                    // Getter đối tượng trả null nếu cột SQL là NULL.
+                    // Object getters return null if the SQL column is NULL.
                     java.math.BigDecimal limit =
                             resultSet.getBigDecimal("credit_limit");
                     Date sqlDate = resultSet.getDate("registered_on");
@@ -177,24 +177,24 @@ public final class CustomerRepository {
 }
 ~~~
 
-Ví dụ sử dụng Java 17+ (text block và `record`). Các API JDBC cũng có thể được dùng với phiên bản Java cũ hơn bằng cách thay `record` bằng một class và thay text block bằng chuỗi SQL thông thường.
+This example uses Java 17+ (text blocks and `record`). The same JDBC APIs work on older Java versions by replacing `record` with a class and text blocks with ordinary strings.
 
-### Đọc ví dụ theo thứ tự
+### Reading the Example in Order
 
-1. **`DataSource.getConnection()`** lấy kết nối đến cơ sở dữ liệu.
-2. **`prepareStatement(sql)`** tạo câu SQL có placeholder `?`. `setBoolean(1, active)` truyền giá trị vào tham số đầu tiên (JDBC đánh số tham số từ **1**).
-3. **`executeQuery()`** chạy truy vấn, trả `ResultSet`.
-4. **`next()`** đọc từng hàng, getter đọc giá trị từng cột; `new Customer(...)` tạo một bản ghi Java cho hàng đó.
-5. **`customers.add(...)`** gom các đối tượng vào collection độc lập.
-6. **`try-with-resources`** đóng `ResultSet`, `PreparedStatement` và `Connection` kể cả khi xảy ra `SQLException`. `List<Customer>` vẫn dùng được khi các tài nguyên JDBC đã đóng.
+1. **`DataSource.getConnection()`** obtains a connection to the database.
+2. **`prepareStatement(sql)`** creates a SQL statement with a `?` placeholder. `setBoolean(1, active)` binds the first parameter (JDBC parameter indices start at **1**).
+3. **`executeQuery()`** runs the query and returns a `ResultSet`.
+4. **`next()`** steps through each row, getters read column values, and `new Customer(...)` creates a Java record for that row.
+5. **`customers.add(...)`** collects the objects into an independent collection.
+6. **`try-with-resources`** closes `ResultSet`, `PreparedStatement`, and `Connection` even if `SQLException` occurs. `List<Customer>` remains usable after the JDBC resources close.
 
-**Tại sao dùng `PreparedStatement`?** Giá trị tham số được bind tách khỏi cấu trúc SQL, tránh ghép trực tiếp dữ liệu người dùng vào chuỗi câu lệnh. Dấu `?` chỉ dùng cho **giá trị**, không thay thế tên bảng hoặc tên cột.
+**Why use `PreparedStatement`?** Parameter values are bound separately from SQL structure, avoiding concatenating user input directly into the query string. The `?` marker is for **values** only, not table or column names.
 
-**Tại sao có `ORDER BY id`?** Chúng ta yêu cầu thứ tự kết quả một cách tường minh. Không có `ORDER BY`, database không cam kết hàng sẽ được trả theo thứ tự khóa chính hay thứ tự lưu trữ.
+**Why include `ORDER BY id`?** We request the result order explicitly. Without `ORDER BY`, the database does not promise rows will arrive in primary key or storage order.
 
-### Ánh xạ có thể tách khỏi vòng lặp
+### Extracting Mapping Outside the Loop
 
-Với nhiều truy vấn cùng trả về cấu trúc `Customer`, có thể tách thao tác chuyển một hàng thành đối tượng:
+When multiple queries return the same `Customer` shape, row-to-object conversion can be extracted into a helper:
 
 ~~~java
 private static Customer mapCustomer(ResultSet rs) throws SQLException {
@@ -209,69 +209,69 @@ private static Customer mapCustomer(ResultSet rs) throws SQLException {
 }
 ~~~
 
-Hàm này được gọi **sau khi `rs.next()` đã chuyển con trỏ đến một hàng hợp lệ**, và **trước khi đóng `ResultSet`**. Đây là một *row mapper* đơn giản. Nó chuyển một hàng thành một đối tượng, nhưng không tự thực hiện query hay mở kết nối.
+This method is called **after `rs.next()` has positioned the cursor on a valid row**, and **before closing `ResultSet`**. It is a simple *row mapper*: it converts one row into one object without executing queries or opening connections itself.
 
-## 6. Phân biệt SQL `NULL` và giá trị Java
+## 6. Distinguishing SQL `NULL` from Java Values
 
-`NULL` của SQL mang nghĩa **không có giá trị được xác định**; nó không tương đương với số 0, chuỗi rỗng hoặc `false`.
+SQL `NULL` means **no defined value**; it is not equivalent to 0, an empty string, or `false`.
 
-Trong Java, một số kiểu tham chiếu có thể nhận `null`, nhưng kiểu nguyên thủy (`int`, `long`, `boolean`...) thì không:
+In Java, reference types can hold `null`, whereas primitive types (`int`, `long`, `boolean`, etc.) cannot:
 
-| Giá trị SQL | Getter JDBC | Điều nhận được trong Java |
+| SQL Value | JDBC Getter | Value Received in Java |
 |---|---|---|
-| `full_name = 'Nguyễn An'` | `getString("full_name")` | `String` chứa nội dung |
+| `full_name = 'Nguyễn An'` | `getString("full_name")` | `String` containing the text |
 | `credit_limit = NULL` | `getBigDecimal("credit_limit")` | `null` |
 | `registered_on = NULL` | `getDate("registered_on")` | `null` |
 | `id = 101` | `getLong("id")` | `long = 101` |
 | `active = TRUE` | `getBoolean("active")` | `boolean = true` |
 
-Nếu gọi `getLong()`, `getInt()` hoặc `getBoolean()` trên cột chứa SQL `NULL`, getter trả về giá trị primitive mặc định (`0` hoặc `false`). Khi cần phân biệt với giá trị thật, phải gọi **`wasNull()` ngay sau getter**:
+If you call `getLong()`, `getInt()`, or `getBoolean()` on a column holding SQL `NULL`, the getter returns the primitive default (`0` or `false`). When you need to distinguish `NULL` from a real value, call **`wasNull()` immediately after the getter**:
 
 ~~~java
 long managerId = resultSet.getLong("manager_id");
 Long nullableManagerId = resultSet.wasNull() ? null : managerId;
 ~~~
 
-Đây là ví dụ với cột giả định `manager_id` cho phép `NULL`. Với trường không được phép `NULL` như `customers.id`, có thể sử dụng `long` trực tiếp. Với trường có thể thiếu dữ liệu, kiểu tham chiếu (`Long`, `BigDecimal`, `LocalDate`) thường biểu diễn chính xác hơn.
+This example assumes a nullable `manager_id` column. For a non-nullable field like `customers.id`, `long` can be used directly. For fields that may lack data, reference types (`Long`, `BigDecimal`, `LocalDate`) represent absence accurately.
 
-**Cẩn trọng:** `Optional<T>` có thể thích hợp ở API trả kết quả tìm kiếm, chẳng hạn `Optional<Customer>`. Với mô hình dữ liệu/JDBC, `Optional` không tự làm công việc mapping `NULL` và không bắt buộc dùng làm thuộc tính của đối tượng.
+**Caution:** `Optional<T>` works well on query return APIs such as `Optional<Customer>`. For data models and JDBC itself, `Optional` does not perform `NULL` mapping automatically and does not need to be used as object fields.
 
-## 7. Các kiểu dữ liệu SQL không trùng hoàn toàn với kiểu Java
+## 7. SQL Types Do Not Map 1-to-1 to Java Types
 
-Một số cặp ánh xạ thường gặp:
+Common mapping pairs:
 
-| Loại SQL | Kiểu Java thông dụng | Lưu ý |
+| SQL Type | Common Java Type | Notes |
 |---|---|---|
-| `SMALLINT`, `INTEGER` | `short`/`Short`, `int`/`Integer` | Chọn theo miền giá trị và khả năng `NULL` |
-| `BIGINT` | `long`/`Long` | Không thể biểu diễn `NULL` bằng `long` |
-| `VARCHAR`, `CHAR` | `String` | Giới hạn độ dài do database kiểm tra |
-| `DECIMAL`, `NUMERIC` | `BigDecimal` | Phù hợp số thập phân chính xác, ví dụ tiền |
-| `REAL`, `FLOAT`, `DOUBLE` | `float`, `double` hoặc wrapper | Có tính xấp xỉ nhị phân; không lý tưởng cho tiền |
-| `BOOLEAN`, `BIT` | `boolean`/`Boolean` | Hỗ trợ và cách biểu diễn phụ thuộc database/driver |
-| `DATE` | `LocalDate` hoặc `java.sql.Date` | `LocalDate` thường thuận tiện ở mô hình nghiệp vụ |
-| `TIME` | `LocalTime` hoặc `java.sql.Time` | Dữ liệu chỉ giờ/phút/giây |
-| `TIMESTAMP` | `LocalDateTime` hoặc kiểu thời gian khác phù hợp | Phải phân biệt timestamp có/không có thông tin múi giờ |
-| `BINARY`, `VARBINARY` | `byte[]` | Dữ liệu lớn có thể cần đọc theo luồng |
-| `BLOB`, `CLOB` | `Blob`, `Clob` hoặc dữ liệu đã đọc ra | Cần quản lý tài nguyên, kích thước và vòng đời |
+| `SMALLINT`, `INTEGER` | `short`/`Short`, `int`/`Integer` | Choose based on range and `NULL` allowance |
+| `BIGINT` | `long`/`Long` | `long` cannot represent `NULL` |
+| `VARCHAR`, `CHAR` | `String` | Length limits enforced by the database |
+| `DECIMAL`, `NUMERIC` | `BigDecimal` | Suitable for exact decimals such as money |
+| `REAL`, `FLOAT`, `DOUBLE` | `float`, `double`, or wrappers | Binary approximation; not ideal for currency |
+| `BOOLEAN`, `BIT` | `boolean`/`Boolean` | Support and storage representation depend on database/driver |
+| `DATE` | `LocalDate` or `java.sql.Date` | `LocalDate` is usually cleaner in domain models |
+| `TIME` | `LocalTime` or `java.sql.Time` | Time-of-day only (hours/minutes/seconds) |
+| `TIMESTAMP` | `LocalDateTime` or other fitting temporal type | Must distinguish timestamps with vs. without time zone |
+| `BINARY`, `VARBINARY` | `byte[]` | Large payloads may require streaming |
+| `BLOB`, `CLOB` | `Blob`, `Clob`, or extracted data | Requires managing resources, size, and lifecycle |
 
-Các kiểu dữ liệu SQL và khả năng chuyển đổi phụ thuộc driver cùng hệ quản trị cơ sở dữ liệu. `ResultSet.getObject(column, SomeType.class)` có thể trực tiếp lấy một số kiểu Java hiện đại nếu driver hỗ trợ; với `DATE`, ví dụ ở trên dùng `getDate(...).toLocalDate()` để thể hiện rõ quy trình chuyển đổi.
+SQL types and conversion support depend on both the driver and the DBMS. `ResultSet.getObject(column, SomeType.class)` can directly retrieve modern Java types when supported by the driver; for `DATE`, the example above uses `getDate(...).toLocalDate()` to show the conversion explicitly.
 
-**Tiền và số thập phân:** dùng `BigDecimal` thay cho `double` khi cần giữ độ chính xác thập phân và quy tắc làm tròn rõ ràng. `DECIMAL(15, 2)` có giới hạn về precision/scale tại database; `BigDecimal` phía Java không tự áp dụng giới hạn đó.
+**Money and decimals:** use `BigDecimal` instead of `double` when decimal precision and explicit rounding rules matter. `DECIMAL(15, 2)` enforces precision/scale bounds at the database; `BigDecimal` in Java does not automatically enforce those database bounds.
 
-**Ngày giờ:** `DATE` chỉ lưu ngày, nhưng `TIMESTAMP` có ngữ nghĩa khác nhau tùy database. Không tự giả định một cột `TIMESTAMP` luôn tương đương thời điểm UTC; phải thống nhất quy ước múi giờ và kiểu Java theo dữ liệu thực tế.
+**Date and time:** `DATE` stores only a calendar date, while `TIMESTAMP` semantics vary by database. Never assume a `TIMESTAMP` column automatically represents a UTC instant; agree on time zone conventions and Java types matching actual data semantics.
 
-## 8. Ánh xạ tên cột, chỉ số cột và alias
+## 8. Mapping Column Names, Column Indices, and Aliases
 
-`ResultSet` có thể đọc cột theo **chỉ số bắt đầu từ 1** hoặc theo **nhãn cột (column label)**:
+`ResultSet` can read columns by **1-based index** or by **column label**:
 
 ~~~java
 long idByIndex = resultSet.getLong(1);
 long idByLabel = resultSet.getLong("id");
 ~~~
 
-Với câu SQL `SELECT id, full_name FROM customers`, cả hai cách đều có thể tham chiếu cột `id` đầu tiên. Tuy nhiên, thứ tự `SELECT` có thể đổi làm chỉ số bị lệch. Đọc theo nhãn rõ nghĩa hơn khi câu truy vấn thay đổi.
+With `SELECT id, full_name FROM customers`, both refer to the first `id` column. However, changing the `SELECT` column order shifts indices. Reading by label stays clearer as queries evolve.
 
-Alias giúp đặt nhãn dễ hiểu và phân biệt cột cùng tên khi join:
+Aliases supply readable labels and disambiguate identically named columns in joins:
 
 ~~~sql
 SELECT c.id AS customer_id,
@@ -285,9 +285,9 @@ long customerId = resultSet.getLong("customer_id");
 String customerName = resultSet.getString("customer_name");
 ~~~
 
-Tên thuộc tính Java như `fullName` không bắt buộc giống tên cột `full_name`. **Chính mã mapping quyết định quan hệ giữa hai tên**. Đừng giả định JDBC thuần tự đổi `snake_case` thành `camelCase`.
+Java property names like `fullName` do not have to match SQL column names like `full_name`. **The mapping code defines the correspondence between the two names.** Never assume plain JDBC automatically converts `snake_case` to `camelCase`.
 
-Khi không biết trước cấu trúc kết quả, `ResultSetMetaData` cung cấp thông tin:
+When the result shape is unknown ahead of time, `ResultSetMetaData` provides column metadata:
 
 ~~~java
 var metadata = resultSet.getMetaData();
@@ -298,11 +298,11 @@ for (int column = 1; column <= metadata.getColumnCount(); column++) {
 }
 ~~~
 
-Metadata hữu ích cho công cụ đọc bảng tổng quát; trong repository nghiệp vụ, xác định rõ cột cần chọn và kiểu cần ánh xạ sẽ dễ kiểm soát hơn.
+Metadata is useful for generic table-reading tools; in business repositories, explicitly specifying selected columns and mapped types keeps code easier to control.
 
-## 9. Chiều ngược lại: ghi đối tượng Java thành một hàng SQL
+## 9. The Reverse Direction: Writing a Java Object to a SQL Row
 
-Ánh xạ không chỉ xảy ra khi đọc. Khi tạo một hàng mới, ứng dụng lấy giá trị từ `Customer` rồi bind vào câu `INSERT`:
+Mapping does not happen only when reading. When inserting a new row, the application extracts values from `Customer` and binds them to an `INSERT` statement:
 
 ~~~java
 import java.sql.Connection;
@@ -340,21 +340,21 @@ public final class CustomerWriter {
             }
             statement.setBoolean(5, customer.active());
 
-            return statement.executeUpdate(); // Thường là 1 khi INSERT thành công.
+            return statement.executeUpdate(); // Typically 1 when INSERT succeeds.
         }
     }
 }
 ~~~
 
-`PreparedStatement.setXxx(...)` nhận **chỉ số tham số** bắt đầu từ 1; `setNull(index, sqlType)` diễn đạt SQL `NULL` với kiểu SQL phù hợp. Câu `INSERT` thực thi trên database, nên ràng buộc như khóa chính trùng, độ dài chuỗi, độ chính xác số và kiểm tra khóa ngoại vẫn có thể khiến thao tác thất bại với `SQLException`.
+`PreparedStatement.setXxx(...)` takes a **1-based parameter index**; `setNull(index, sqlType)` expresses SQL `NULL` with the appropriate SQL type. The `INSERT` runs on the database, so duplicate primary keys, string length limits, numeric precision, and foreign key checks can still cause the operation to fail with `SQLException`.
 
-Trong hệ thống thực tế, `id` có thể được database sinh tự động; khi đó câu `INSERT` thường không truyền `id`, và ứng dụng dùng khả năng lấy generated keys theo driver. Ví dụ trên chủ động cung cấp `id` để tập trung vào ý tưởng **trường của đối tượng → tham số SQL → giá trị cột**.
+In production systems, `id` is often generated automatically by the database; in that case, `INSERT` usually omits `id`, and the application uses driver support to retrieve generated keys. The example above supplies `id` explicitly to focus on **object fields → SQL parameters → column values**.
 
-Một đối tượng Java bị sửa sau khi `INSERT` **không tự làm bản ghi SQL thay đổi**. Muốn lưu thay đổi, ứng dụng phải chạy `UPDATE` phù hợp (hoặc dùng một tầng ORM quản lý trạng thái theo cơ chế riêng).
+Mutating a Java object after `INSERT` **does not automatically alter the SQL record**. To persist changes, the application must execute an explicit `UPDATE` (or use an ORM layer that manages state under its own rules).
 
-## 10. Khi có nhiều bảng: quan hệ dữ liệu và quan hệ đối tượng
+## 10. With Multiple Tables: Data Relationships vs. Object Relationships
 
-Ánh xạ một hàng `customers` thành một `Customer` chỉ là trường hợp đơn giản. Giả sử ứng dụng có bảng `orders`:
+Mapping one `customers` row to one `Customer` is only the simple case. Suppose the application has an `orders` table:
 
 ~~~sql
 CREATE TABLE orders (
@@ -365,11 +365,11 @@ CREATE TABLE orders (
 );
 ~~~
 
-Một khách hàng có thể có nhiều đơn hàng, còn mỗi đơn hàng tham chiếu một khách hàng:
+One customer can have many orders, while each order references one customer:
 
 ~~~mermaid
 erDiagram
-    customers ||--o{ orders : "có"
+    customers ||--o{ orders : "has"
     customers {
         BIGINT id PK
         VARCHAR full_name
@@ -381,15 +381,15 @@ erDiagram
     }
 ~~~
 
-Ở phía Java, ứng dụng có thể chọn:
+On the Java side, the application can choose:
 
-- `Order(long id, long customerId, BigDecimal total)` chỉ chứa khóa ngoại `customerId`.
-- Hoặc `Order` chứa tham chiếu đến `Customer` nếu nghiệp vụ cần và chương trình chủ động tải/khởi tạo đối tượng liên quan.
-- Hoặc `CustomerWithOrders` chứa `Customer` và `List<Order>` để trả về một cấu trúc tổng hợp.
+- `Order(long id, long customerId, BigDecimal total)` holding only the foreign key `customerId`.
+- Or `Order` holding a reference to `Customer` if business logic requires it and the code explicitly loads/constructs the related object.
+- Or `CustomerWithOrders` containing `Customer` and `List<Order>` to return a composite structure.
 
-Không có quy tắc bắt buộc mọi khóa ngoại phải biến thành một tham chiếu đối tượng, và **JDBC không tự tải quan hệ**.
+There is no rule forcing every foreign key to become an object reference, and **JDBC does not automatically load relationships**.
 
-### Một `JOIN` không nhất thiết tương ứng với một đối tượng Java
+### One `JOIN` Does Not Necessarily Map to One Java Object
 
 ~~~sql
 SELECT c.id AS customer_id,
@@ -402,35 +402,35 @@ WHERE c.id = ?
 ORDER BY o.id
 ~~~
 
-Nếu khách hàng 101 có hai đơn hàng, truy vấn có thể trả:
+If customer 101 has two orders, the query may return:
 
 | customer_id | full_name | order_id | total |
 |---:|---|---:|---:|
 | 101 | Nguyễn An | 501 | 120000.00 |
 | 101 | Nguyễn An | 502 | 300000.00 |
 
-Hai **hàng kết quả** không có nghĩa là database có hai khách hàng 101. `JOIN` kết hợp thông tin và lặp lại cột của khách hàng cho mỗi đơn hàng tương ứng. Để tạo mô hình một `Customer` có hai `Order`, mã Java phải **nhóm theo `customer_id`**, tạo một đối tượng khách hàng và gắn hai đơn hàng. Với `LEFT JOIN`, khách hàng chưa có đơn hàng vẫn có thể xuất hiện; các cột phía `orders` khi đó là SQL `NULL`.
+Two **result rows** do not mean the database contains two customer 101 records. `JOIN` combines information and repeats customer columns for each matching order. To build a model of one `Customer` with two `Order` objects, Java code must **group by `customer_id`**, construct one customer object, and attach two orders. With `LEFT JOIN`, a customer with no orders still appears; the `orders` columns are then SQL `NULL`.
 
-Vì thế, cần phân biệt ba cấp độ:
+Therefore, distinguish three levels:
 
-1. **Hàng của bảng**: bản ghi của một quan hệ cụ thể, ví dụ `customers`.
-2. **Hàng kết quả truy vấn**: tập các cột do `SELECT` trả về, có thể tổng hợp từ nhiều bảng và có hàng lặp về một thực thể.
-3. **Đối tượng Java**: cấu trúc dữ liệu do ứng dụng chọn để biểu diễn kết quả, có thể chứa một hàng, một phần của hàng hoặc nhiều hàng liên quan.
+1. **Table row**: a record of a specific relation, such as `customers`.
+2. **Query result row**: a set of columns returned by `SELECT`, potentially combined from multiple tables and repeating data for an entity.
+3. **Java object**: a data structure chosen by the application to represent the result—holding one row, part of a row, or multiple related rows.
 
-## 11. Một đối tượng không bắt buộc bằng một hàng đầy đủ
+## 11. A Java Object Does Not Have to Equal a Full Table Row
 
-Các dạng mapping thường thấy:
+Common mapping patterns:
 
-| Trường hợp | SQL trả về | Java có thể biểu diễn |
+| Case | SQL Result | Possible Java Representation |
 |---|---|---|
-| Lấy khách hàng theo `id` | 0 hoặc 1 hàng | `Optional<Customer>` |
-| Liệt kê khách hàng hoạt động | 0..N hàng | `List<Customer>` |
-| Chỉ lấy tên và mã khách hàng | 0..N hàng, ít cột | `CustomerSummary` DTO/record |
-| Đếm khách hàng | Một hàng, một cột `COUNT(*)` | `long` |
-| Tính tổng đơn theo khách hàng | N hàng `customer_id, SUM(total)` | `CustomerOrderTotal` |
-| Join khách hàng và đơn hàng | N hàng có cột từ hai bảng | DTO phẳng hoặc mô hình lồng nhau đã nhóm |
+| Find customer by `id` | 0 or 1 row | `Optional<Customer>` |
+| List active customers | 0..N rows | `List<Customer>` |
+| Fetch only ID and customer name | 0..N rows, fewer columns | `CustomerSummary` DTO/record |
+| Count customers | 1 row, 1 column `COUNT(*)` | `long` |
+| Sum order totals per customer | N rows `customer_id, SUM(total)` | `CustomerOrderTotal` |
+| Join customer and orders | N rows with columns from both tables | Flat DTO or grouped nested model |
 
-Ví dụ một **projection** chỉ chứa hai cột:
+Example **projection** containing only two columns:
 
 ~~~java
 public record CustomerSummary(long id, String fullName) {}
@@ -442,91 +442,91 @@ FROM customers
 ORDER BY id
 ~~~
 
-Ứng dụng không cần đọc `credit_limit`, `registered_on` hay `active` chỉ để hiển thị danh sách tên. Chọn đúng cột bằng SQL thường giúp giảm dữ liệu truyền và tránh lộ trường không cần thiết.
+The application does not need to read `credit_limit`, `registered_on`, or `active` just to display a list of names. Selecting only needed columns in SQL reduces data transfer and avoids exposing unnecessary fields.
 
-Kết quả từ SQL aggregation như `COUNT` và `SUM` cũng là hàng/cột, nhưng chúng đại diện cho **kết quả tính toán**, không nhất thiết là một hàng vật lý trong bảng gốc.
+Results from SQL aggregations such as `COUNT` and `SUM` are also rows/columns, representing **computed results** rather than physical rows in a base table.
 
-## 12. Tránh các lỗi phổ biến trong mã JDBC
+## 12. Avoiding Common Mistakes in JDBC Mapping Code
 
-### 12.1. Trả `ResultSet` sau khi đã đóng kết nối
+### 12.1. Returning `ResultSet` After Closing the Connection
 
-Mã này **sai về vòng đời tài nguyên**:
+This code **has a broken resource lifecycle**:
 
 ~~~java
-// Chỉ minh họa lỗi: không dùng thiết kế này.
+// Error illustration only: do not use this design.
 ResultSet findCustomers(DataSource source) throws SQLException {
     try (Connection connection = source.getConnection();
          PreparedStatement statement =
                  connection.prepareStatement("SELECT * FROM customers")) {
         return statement.executeQuery();
-    } // Statement và Connection đã đóng trước khi caller dùng ResultSet.
+    } // Statement and Connection are already closed before the caller uses ResultSet.
 }
 ~~~
 
-Hãy đọc `ResultSet` bên trong phạm vi kết nối, tạo các đối tượng Java rồi trả về `List<Customer>` hoặc DTO phù hợp. Nếu thực sự cần xử lý dữ liệu lớn theo luồng, hãy thiết kế API callback/consumer có vòng đời tài nguyên được quản lý rõ ràng.
+Consume `ResultSet` inside the connection scope, construct Java objects, and return `List<Customer>` or an appropriate DTO. If you genuinely need to stream large datasets, design a callback/consumer API with explicitly managed resource lifetimes.
 
-### 12.2. Đọc `NULL` bằng kiểu nguyên thủy rồi hiểu nhầm `0` là dữ liệu thật
+### 12.2. Reading `NULL` into a Primitive and Mistaking `0` for Real Data
 
-Với cột có thể `NULL`, dùng getter đối tượng hoặc `wasNull()`. Đừng gán một giá trị mặc định nếu nghiệp vụ cần phân biệt "chưa xác định" với "bằng không".
+For nullable columns, use object getters or `wasNull()`. Do not silently turn missing data into a default value when business logic must distinguish "unspecified" from "zero".
 
-### 12.3. Dùng tên cột sai, phụ thuộc `SELECT *`
+### 12.3. Using Wrong Column Names or Relying on `SELECT *`
 
-`SELECT *` có thể làm ứng dụng phụ thuộc vào thay đổi schema và tăng dữ liệu không cần thiết. Ưu tiên danh sách cột tường minh, alias rõ ràng khi `JOIN` và đặt mã mapping khớp nhãn cột.
+`SELECT *` couples the application to schema changes and transfers unnecessary data. Prefer explicit column lists, clear aliases in `JOIN`s, and mapping code matching column labels.
 
-### 12.4. Coi `List<Customer>` như dữ liệu luôn đồng bộ với bảng
+### 12.4. Treating `List<Customer>` as Always Synchronized with the Table
 
-Các đối tượng trong collection là **bản sao của giá trị đã đọc**. Thay đổi bản ghi trên database không tự cập nhật collection; thay đổi thuộc tính đối tượng cũng không tự ghi SQL. Khi cần dữ liệu mới, phải truy vấn lại hoặc dùng cơ chế cache/ORM với chiến lược làm mới rõ ràng.
+Objects in a collection are **snapshots of the values read**. Modifying rows in the database does not update the collection; modifying object fields does not emit SQL. When fresh data is needed, re-query or use a caching/ORM strategy with explicit refresh rules.
 
-### 12.5. Ghép SQL từ dữ liệu người dùng
+### 12.5. Concatenating SQL from User Input
 
-Tham số của câu truy vấn nên được bind bằng `PreparedStatement`. Ví dụ sai:
+Query parameters should be bound with `PreparedStatement`. Incorrect example:
 
 ~~~java
 String sql = "SELECT id FROM customers WHERE full_name = '" +
              userInput + "'";
 ~~~
 
-Thay bằng:
+Replace with:
 
 ~~~java
 String sql = "SELECT id FROM customers WHERE full_name = ?";
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setString(1, userInput);
-    // Thực thi và xử lý ResultSet trong cùng phạm vi tài nguyên.
+    // Execute and process ResultSet within the same resource scope.
 }
 ~~~
 
-Truyền tham số tách biệt khỏi cú pháp SQL giúp giảm rủi ro SQL injection và làm mã dễ kiểm soát hơn.
+Passing parameters separately from SQL syntax reduces SQL injection risk and keeps code easier to reason about.
 
-## 13. Tóm tắt mô hình tư duy
+## 13. Mental Model Summary
 
 ~~~mermaid
 flowchart TD
-    DB[("Database: các bảng, hàng, cột")] -->|"SQL SELECT"| RS["JDBC ResultSet: các hàng kết quả"]
-    RS -->|"Getter + mapping"| OBJ["Customer / DTO / record"]
-    OBJ -->|"Thu thập"| LIST["List / Map / cấu trúc nghiệp vụ"]
-    OBJ -->|"Lấy trường và bind tham số"| PS["PreparedStatement"]
+    DB[("Database: tables, rows, columns")] -->|"SQL SELECT"| RS["JDBC ResultSet: result rows"]
+    RS -->|"Getters + mapping"| OBJ["Customer / DTO / record"]
+    OBJ -->|"Collect"| LIST["List / Map / business structure"]
+    OBJ -->|"Extract fields and bind params"| PS["PreparedStatement"]
     PS -->|"INSERT / UPDATE / DELETE"| DB
 ~~~
 
-Trong phần **Nền tảng** của JDBC, hãy ghi nhớ:
+In the **Foundation** section of JDBC, remember:
 
-- **Bảng** xác định cấu trúc dữ liệu quan hệ; **cột** có kiểu SQL và ràng buộc; **hàng** chứa bộ giá trị.
-- Một **đối tượng Java** có thể biểu diễn một hàng, một phần hàng, kết quả tổng hợp hoặc nhiều hàng liên quan — tùy thiết kế mapping.
-- `ResultSet` là phương tiện đọc **hàng kết quả SQL**, không phải là đối tượng nghiệp vụ hay collection Java.
-- Đọc cột phải quan tâm kiểu dữ liệu, `NULL`, alias, chỉ số cột và vòng đời kết nối.
-- Khi ghi dữ liệu, các trường Java trở thành tham số SQL; database vẫn chịu trách nhiệm thực thi ràng buộc và giao dịch.
-- **JDBC thuần không tự thực hiện ORM**. Mã ứng dụng chọn và kiểm soát cách ánh xạ giữa dữ liệu quan hệ và đối tượng Java.
+- A **table** defines relational structure; **columns** have SQL types and constraints; **rows** hold value tuples.
+- A **Java object** can represent one row, part of a row, an aggregate result, or multiple related rows—depending on your mapping design.
+- `ResultSet` is a vehicle for reading **SQL result rows**, not a business object or Java collection.
+- Reading columns requires attention to data types, `NULL`, aliases, column indices, and connection lifecycles.
+- When writing data, Java fields become SQL parameters; the database remains responsible for enforcing constraints and transactions.
+- **Plain JDBC does not perform ORM automatically.** Application code chooses and controls how relational data maps to Java objects.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Bảng `customers` có 500 hàng. `SELECT COUNT(*)` tạo bao nhiêu hàng kết quả và nên ánh xạ thành kiểu Java nào?
-2. Vì sao hai hàng `JOIN` cùng `customer_id = 101` chưa chắc tương ứng với hai khách hàng?
-3. Điều gì xảy ra nếu dùng `getLong("manager_id")` khi cột `manager_id` là SQL `NULL`?
-4. Vì sao đổi `customer.fullName` trong bộ nhớ không tự chạy `UPDATE customers`?
-5. Vì sao trong repository nên đọc `ResultSet` xong rồi trả về `List<Customer>` thay vì trả `ResultSet` sau khi đã đóng `Connection`?
+1. The `customers` table has 500 rows. How many result rows does `SELECT COUNT(*)` produce, and which Java type should it map to?
+2. Why do two `JOIN` rows with `customer_id = 101` not necessarily mean two customers?
+3. What happens if you call `getLong("manager_id")` when `manager_id` is SQL `NULL`?
+4. Why does mutating `customer.fullName` in memory not automatically run `UPDATE customers`?
+5. Why should a repository finish reading `ResultSet` and return `List<Customer>` instead of returning `ResultSet` after closing `Connection`?
 
-### Tài liệu tham khảo
+### References
 
 - [Java SE 21 API — `java.sql`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/package-summary.html)
 - [Java SE 21 API — `ResultSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/ResultSet.html)

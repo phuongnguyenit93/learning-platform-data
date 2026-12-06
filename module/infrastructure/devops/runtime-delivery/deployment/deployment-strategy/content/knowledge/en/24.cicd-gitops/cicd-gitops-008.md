@@ -1,34 +1,34 @@
-# Đánh giá vòng reconcile có thể khôi phục cấu hình cũ sau thao tác khẩn cấp
+# Evaluating Whether Reconciliation Can Restore Old Configuration After Emergency Operations
 
-> **Chương:** CI/CD và GitOps  
-> **Mô-đun:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
-> **Phạm vi:** đánh giá cách vòng reconcile của GitOps phản ứng với thay đổi khẩn cấp trên cluster; xác định khi nào controller ghi đè hotfix, khi nào có thể khôi phục cấu hình cũ từ source of truth; thực hiện revert, pause/resume, kiểm tra drift và xác minh trạng thái sau phục hồi trên Kubernetes/cloud.
+> **Chapter:** CI/CD and GitOps  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
+> **Scope:** evaluate how the GitOps reconciliation loop responds to emergency cluster changes; determine when the controller overwrites a hotfix and when it can restore old configuration from the source of truth; perform reverts, pause/resume, inspect drift, and verify post-recovery state on Kubernetes/cloud.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích desired state, live state, drift và reconcile loop trong GitOps.
-2. Phân biệt thao tác khẩn cấp trên cluster với thay đổi đã được ghi vào source of truth.
-3. Đánh giá controller có thể khôi phục cấu hình cũ hay sẽ áp lại cấu hình mới.
-4. Xác định đúng Git revision, Helm values, Kustomize overlay hoặc artifact chứa cấu hình cần phục hồi.
-5. Nhận biết vai trò của auto-sync, self-heal, prune, retry, sync policy và trạng thái suspend.
-6. Phân biệt trường do GitOps quản lý với trường do HPA, operator hoặc controller khác sở hữu.
-7. Thực hiện emergency change có kiểm soát, cập nhật source of truth và resume reconcile an toàn.
-8. Xác minh rollback cấu hình không gây tác động phụ lên database, queue, secret hoặc tài nguyên ngoài phạm vi declarative state.
-9. Xây dựng runbook và diễn tập phục hồi cấu hình sau thao tác khẩn cấp.
+1. Explain desired state, live state, drift, and the reconciliation loop in GitOps.
+2. Distinguish emergency cluster operations from changes already recorded in the source of truth.
+3. Evaluate whether the controller will restore old configuration or re-apply new configuration.
+4. Identify the exact Git revision, Helm values, Kustomize overlay, or artifact holding the configuration to restore.
+5. Recognize the roles of auto-sync, self-heal, prune, retries, sync policies, and suspended states.
+6. Distinguish GitOps-managed fields from fields owned by HPA, operators, or other controllers.
+7. Execute controlled emergency changes, update the source of truth, and safely resume reconciliation.
+8. Verify configuration rollbacks do not cause side effects on databases, queues, secrets, or resources outside declarative state.
+9. Build runbooks and rehearse configuration recovery after emergency operations.
 
-## 2. Reconcile loop là gì?
+## 2. What Is a Reconcile Loop?
 
-GitOps quản lý hạ tầng và ứng dụng bằng trạng thái mong muốn được lưu trong một nguồn khai báo, thường là Git repository, Helm chart repository hoặc OCI artifact. Controller quan sát nguồn này và trạng thái thật trên cluster, sau đó cố gắng đưa live state về gần desired state.
+GitOps manages infrastructure and applications via desired state stored in a declarative source, typically a Git repository, Helm chart repository, or OCI artifact. The controller watches this source and the live state on the cluster, then attempts to converge live state toward desired state.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-- **Desired state:** cấu hình được khai báo trong nguồn có thẩm quyền, chẳng hạn commit Git, Helm values hoặc Kustomize overlay.
-- **Live state:** tài nguyên thực tế đang tồn tại trên Kubernetes/cloud tại thời điểm kiểm tra.
-- **Drift:** khác biệt giữa desired state và live state.
+- **Desired state:** configuration declared in the authoritative source, such as a Git commit, Helm values, or Kustomize overlay.
+- **Live state:** actual resources existing on Kubernetes/cloud at the time of inspection.
+- **Drift:** difference between desired state and live state.
 
-**Reconcile loop** là chu kỳ đọc desired state, quan sát live state, tính khác biệt và áp dụng hành động để hội tụ. Chu kỳ này có thể chạy theo interval, webhook, sự kiện hoặc thao tác reconcile thủ công.
+The **reconcile loop** is the cycle of reading desired state, observing live state, computing differences, and applying actions to converge. This cycle can run on intervals, webhooks, events, or manual reconcile triggers.
 
 ~~~text
 Source of truth (Git / Helm / OCI)
@@ -54,31 +54,31 @@ Source of truth (Git / Helm / OCI)
                     +----> Observe again
 ~~~
 
-Mục tiêu của reconcile là hội tụ về trạng thái đang được khai báo. Controller không tự biết cấu hình nào là “tốt nhất”, “cũ nhất” hay “an toàn nhất” nếu nguồn trạng thái không nói rõ điều đó.
+The goal of reconciliation is to converge on the currently declared state. The controller does not inherently know which configuration is "best," "oldest," or "safest" unless the state source explicitly states it.
 
-## 3. Reconcile có tự khôi phục cấu hình cũ không?
+## 3. Does Reconciliation Automatically Restore Old Configuration?
 
-Câu trả lời phụ thuộc vào desired state hiện tại.
+The answer depends on the current desired state.
 
-**Reconcile không tự động chọn phiên bản cũ.** Nó áp dụng trạng thái mong muốn từ nguồn đã cấu hình. Vì vậy:
+**Reconciliation does not automatically pick an older version.** It applies the desired state from the configured source. Therefore:
 
-- Nếu Git/source of truth đang chứa cấu hình cũ và controller quản lý resource đó, reconcile có thể khôi phục cấu hình cũ sau khi live state bị sửa khẩn cấp.
-- Nếu Git/source of truth vẫn chứa cấu hình mới, thao tác sửa live cluster về cấu hình cũ có thể bị controller ghi đè trở lại cấu hình mới.
-- Nếu controller bị pause, mất quyền, source không truy cập được hoặc resource không nằm trong phạm vi quản lý, reconcile chưa chắc thực hiện được.
-- Nếu thay đổi đã gây side effect bên ngoài declarative resource, reconcile không tự đảo ngược side effect đó.
+- If Git/the source of truth currently holds the old configuration and the controller manages that resource, reconciliation can restore the old configuration after live state was altered in an emergency.
+- If Git/the source of truth still holds the new configuration, editing the live cluster to the old configuration may be overwritten back to the new configuration by the controller.
+- If the controller is paused, lacks permissions, cannot reach the source, or the resource is outside managed scope, reconciliation may not execute.
+- If the change caused side effects outside declarative resources, reconciliation does not automatically reverse those side effects.
 
-| Trạng thái | Cấu hình trong Git | Thao tác khẩn cấp trên cluster | Kết quả khi reconcile |
+| State | Configuration in Git | Emergency Cluster Operation | Reconciliation Outcome |
 |---|---|---|---|
-| A | Cấu hình cũ v2 | Sửa live state thành v3 | Controller có thể đưa live state về v2 |
-| B | Cấu hình mới v3 | Sửa live state về v2 | Controller có thể đưa live state trở lại v3 |
-| C | Git đã revert về v2 | Live state vẫn là v3 | Controller có thể áp v2 lên cluster |
-| D | Git giữ v3, controller đang suspend | Sửa live state về v2 | Thay đổi tạm thời tồn tại tới khi reconcile được bật lại |
+| A | Old config v2 | Live state edited to v3 | Controller can return live state to v2 |
+| B | New config v3 | Live state edited to v2 | Controller can push live state back to v3 |
+| C | Git reverted to v2 | Live state still v3 | Controller can apply v2 to cluster |
+| D | Git keeps v3, controller suspended | Live state edited to v2 | Temporary change persists until reconcile is re-enabled |
 
-Điều quan trọng là xác định trạng thái mong muốn trước khi bật lại controller. Nếu không, thao tác khẩn cấp có thể bị đảo ngược ngay khi reconcile tiếp tục.
+What matters is establishing desired state before re-enabling the controller. Otherwise, emergency fixes can be reversed the moment reconciliation resumes.
 
-### 3.1. Ví dụ tình huống thực tế
+### 3.1. Real-World Scenario Example
 
-Git đang khai báo:
+Git currently declares:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -98,284 +98,284 @@ spec:
               value: "new"
 ~~~
 
-Trong incident, người vận hành dùng kubectl để đổi image về v2 và chuyển PAYMENT_MODE về legacy nhằm khôi phục giao dịch. Live cluster tạm thời chạy cấu hình v2.
+During an incident, an operator uses `kubectl` to switch the image back to `v2` and change `PAYMENT_MODE` to `legacy` to restore transactions. The live cluster temporarily runs the `v2` configuration.
 
-Nếu Git vẫn chứa v3 và controller bật auto-sync/self-heal, controller có thể phát hiện drift và áp v3 trở lại. Khi đó emergency fix biến mất dù người vận hành vừa thấy dịch vụ phục hồi.
+If Git still contains `v3` and the controller has auto-sync/self-heal enabled, the controller can detect drift and re-apply `v3`. The emergency fix vanishes right after the operator saw the service recover.
 
-Nếu quyết định giữ v2, cần cập nhật source of truth bằng revert commit hoặc thay manifest/values về v2 rồi để controller reconcile. Khi Git đã khai báo v2, reconcile trở thành cách đưa cluster về đúng cấu hình phục hồi.
+If the decision is to keep `v2`, update the source of truth with a revert commit or change manifests/values to `v2` and let the controller reconcile. Once Git declares `v2`, reconciliation becomes the mechanism converging the cluster to the recovery configuration.
 
-### 3.2. Reconcile không phải lịch sử phiên bản
+### 3.2. Reconciliation Is Not Version History
 
-Controller không mặc định lưu và chọn “last known good” như một hệ thống backup. Git history, Helm release history hoặc artifact repository có thể giúp tìm cấu hình trước đó, nhưng người vận hành phải chọn revision và cập nhật desired state.
+Controllers do not by default save and select "last known good" like a backup system. Git history, Helm release history, or artifact repositories can help locate prior configurations, yet operators must choose the revision and update desired state.
 
-Muốn phục hồi đúng, cần xác định:
+To restore properly, identify:
 
-- Commit/release revision nào là bản tốt đã biết.
-- Image digest nào đã chạy cùng revision đó.
-- ConfigMap/Secret reference và feature flag version nào đi kèm.
-- Schema/database có còn tương thích với bản cũ không.
-- Resource nào thuộc GitOps và resource nào do controller khác quản lý.
+- Which commit/release revision was known good.
+- Which image digest ran with that revision.
+- Which ConfigMap/Secret references and feature flag versions accompanied it.
+- Whether schemas/databases remain compatible with the old version.
+- Which resources belong to GitOps and which are managed by other controllers.
 
-## 4. Các nguồn trạng thái có thẩm quyền
+## 4. Authoritative Sources of State
 
-Một cluster có thể có nhiều lớp cấu hình. Không nên giả định chỉ một file YAML là nguồn cuối cùng.
+A cluster can have multiple configuration layers. Never assume a single YAML file is the final source.
 
-| Nguồn | Vai trò | Cần kiểm tra |
+| Source | Role | What to Check |
 |---|---|---|
-| Git repository | Lưu manifest, overlay, policy và revision | Branch, commit, path, review/approval |
-| Kustomize | Ghép base với overlay theo môi trường | Patch, image transform, generator và namespace |
-| Helm | Template resource từ chart và values | Chart version, values files, release revision |
-| OCI artifact | Đóng gói chart/manifests/config | Digest, provenance, registry access |
-| External secret manager | Cung cấp secret value/version | Secret reference, rotation state, sync status |
-| Cluster live state | Trạng thái hiện tại sau apply/controller | Managed fields, annotations, drift |
-| Operator/controller khác | Quản lý field hoặc resource chuyên biệt | Ownership, reconciliation priority và conflict |
+| Git repository | Stores manifests, overlays, policies, and revisions | Branch, commit, path, reviews/approvals |
+| Kustomize | Combines base with per-environment overlays | Patches, image transforms, generators, and namespaces |
+| Helm | Templates resources from charts and values | Chart version, values files, release revision |
+| OCI artifact | Packages charts/manifests/configs | Digest, provenance, registry access |
+| External secret manager | Supplies secret values/versions | Secret references, rotation state, sync status |
+| Cluster live state | Current state after apply/controllers | Managed fields, annotations, drift |
+| Other operators/controllers | Manage specialized fields or resources | Ownership, reconciliation priority, and conflicts |
 
-Với Kustomize, cấu hình production có thể là kết quả của base cộng nhiều overlay/patch. Với Helm, giá trị hiệu lực có thể đến từ chart defaults, values file, --set hoặc controller-specific values. Chỉ revert một file chưa chắc đưa effective config về bản cũ.
+With Kustomize, production configuration may result from a base plus multiple overlays/patches. With Helm, effective values may derive from chart defaults, values files, `--set`, or controller-specific values. Reverting just one file may not return effective configuration to the old version.
 
-Trước khi kết luận GitOps có thể khôi phục cấu hình, hãy xác định chính xác revision và pipeline tạo ra desired state hiệu lực.
+Before concluding GitOps can restore configuration, verify the exact revision and pipeline generating the effective desired state.
 
-## 5. Những điều kiện để reconcile khôi phục được cấu hình cũ
+## 5. Conditions Required for Reconciliation to Restore Old Configuration
 
-Một vòng reconcile chỉ có thể phục hồi cấu hình cũ khi các điều kiện chính được đáp ứng:
+A reconciliation loop can restore old configuration only when key conditions hold:
 
-1. **Có revision cấu hình cũ:** commit, chart, values hoặc manifest cũ vẫn truy cập được.
-2. **Desired state đã trỏ về bản cũ:** source of truth đã được revert/chọn revision cũ.
-3. **Resource thuộc phạm vi quản lý:** controller đang track resource và field cần phục hồi.
-4. **Controller hoạt động:** reconcile không bị suspend/paused, source truy cập được và controller có đủ quyền.
-5. **Không có controller khác ghi đè xung đột:** HPA, operator, admission mutation hoặc automation khác không liên tục thay cùng field.
-6. **Artifact còn tồn tại:** image/chart/package mà cấu hình cũ tham chiếu vẫn pull được.
-7. **Dependency tương thích:** schema, secret, API và dữ liệu hiện tại vẫn hỗ trợ cấu hình cũ.
-8. **Policy cho phép sync:** sync window, approval, health gate và prune policy không chặn hoặc thay đổi hành động.
-9. **Không có side effect cần phục hồi riêng:** database migration, queue message, payment hoặc dữ liệu ngoài resource manifest có runbook riêng.
+1. **Old configuration revision exists:** the old commit, chart, values, or manifest remains accessible.
+2. **Desired state points to the old version:** the source of truth has been reverted or pointed to the old revision.
+3. **Resource is within managed scope:** the controller tracks the resource and fields needing restoration.
+4. **Controller is active:** reconciliation is not suspended/paused, source is reachable, and controller has sufficient permissions.
+5. **No other controller overwrites in conflict:** HPA, operators, admission mutations, or other automation do not repeatedly alter the same fields.
+6. **Artifacts still exist:** images/charts/packages referenced by the old config can still be pulled.
+7. **Dependencies are compatible:** current schemas, secrets, APIs, and data still support the old configuration.
+8. **Policies allow syncing:** sync windows, approvals, health gates, and prune policies do not block or alter the action.
+9. **No side effects require separate recovery:** database migrations, queue messages, payments, or data outside resource manifests have dedicated runbooks.
 
-Thiếu một điều kiện có thể khiến reconcile không chạy, chạy không đầy đủ hoặc áp được manifest nhưng ứng dụng vẫn không hoạt động.
+Missing any condition can prevent reconciliation from running, cause partial execution, or apply manifests while the application still fails to work.
 
-## 6. Auto-sync, self-heal và prune ảnh hưởng thế nào?
+## 6. How Auto-Sync, Self-Heal, and Prune Affect Behavior
 
-Các GitOps controller có tên và cấu hình khác nhau, nhưng cần phân biệt ba hành vi.
+GitOps controllers have varying names and settings, yet three behaviors must be distinguished.
 
-### 6.1. Auto-sync
+### 6.1. Auto-Sync
 
-Auto-sync cho phép controller tự áp desired state khi phát hiện revision nguồn thay đổi hoặc khi policy cho phép. Nếu Git đã được revert về v2, auto-sync có thể tự triển khai v2 mà không cần lệnh sync thủ công.
+Auto-sync allows the controller to automatically apply desired state when a source revision changes or when policy allows. If Git was reverted to `v2`, auto-sync can deploy `v2` automatically without manual sync commands.
 
-Nếu Git vẫn là v3, auto-sync có thể đưa v3 trở lại sau khi người vận hành patch live state về v2.
+If Git remains at `v3`, auto-sync can push `v3` back after an operator patches live state to `v2`.
 
-### 6.2. Self-heal
+### 6.2. Self-Heal
 
-Self-heal là hành vi sửa drift trên live cluster để khớp với desired state. Đây là cơ chế thường khiến emergency patch trực tiếp bị ghi đè.
+Self-heal is the behavior of correcting live cluster drift to match desired state. This is the mechanism that commonly overwrites direct emergency patches.
 
-Tùy controller và cấu hình, self-heal có thể:
+Depending on controller and configuration, self-heal can:
 
-- Phát hiện field khác desired state.
-- Đưa field về giá trị được khai báo.
-- Re-apply resource hoặc phần resource được quản lý.
-- Retry khi apply thất bại.
+- Detect fields differing from desired state.
+- Reset fields to declared values.
+- Re-apply managed resources or resource sections.
+- Retry when apply fails.
 
-Không phải mọi field trong object đều nhất thiết bị quản lý hoặc self-heal; cần xem diff, ignore rule và ownership.
+Not every field in an object is necessarily managed or self-healed; inspect diffs, ignore rules, and ownership.
 
 ### 6.3. Prune
 
-Prune xử lý resource được GitOps quản lý nhưng không còn nằm trong desired source. Nếu bật prune, controller có thể xóa resource tracked đã bị loại khỏi source.
+Prune handles resources managed by GitOps that are no longer present in the desired source. If prune is enabled, the controller can delete tracked resources removed from source.
 
-Trong emergency response, cần cẩn thận với việc xóa/di chuyển manifest: một resource bị bỏ khỏi Git có thể bị prune khi sync. Prune không đồng nghĩa controller sẽ xóa mọi object thủ công trong cluster; hành vi phụ thuộc tracking/ownership và policy của controller.
+During emergency response, be careful when deleting/moving manifests: a resource removed from Git may be pruned on sync. Prune does not mean the controller will delete every manual object in the cluster; behavior depends on controller tracking/ownership and policies.
 
-### 6.4. Sync policy và retry
+### 6.4. Sync Policies and Retries
 
-Sync có thể bị giới hạn bởi:
+Syncing can be constrained by:
 
-- Manual sync hoặc approval.
-- Sync window.
-- Health check.
+- Manual sync or approvals.
+- Sync windows.
+- Health checks.
 - Retry/backoff.
-- Resource hook/wave.
-- Permission/RBAC.
-- Admission policy.
-- Source repository/registry outage.
+- Resource hooks/waves.
+- Permissions/RBAC.
+- Admission policies.
+- Source repository/registry outages.
 
-Vì vậy, “Git đã revert” chưa có nghĩa live cluster đã phục hồi. Cần theo dõi trạng thái sync, revision đang áp dụng và health sau apply.
+Therefore, "Git was reverted" does not mean the live cluster has recovered. Monitor sync status, applied revision, and post-apply health.
 
-## 7. Phân biệt thao tác khẩn cấp và thay đổi bền vững
+## 7. Distinguishing Emergency Actions from Durable Changes
 
-Trong incident, có thể cần sửa live cluster ngay để giảm tác động. Thao tác này có thể hợp lý, nhưng cần biết nó là tạm thời hay trở thành trạng thái mong muốn mới.
+During an incident, modifying the live cluster immediately may be necessary to reduce impact. This action can be reasonable, yet you must know whether it is temporary or becomes the new desired state.
 
-### 7.1. Emergency patch trực tiếp
+### 7.1. Direct Emergency Patches
 
-Ví dụ:
+Example:
 
 ~~~bash
 kubectl patch deployment checkout-api -n production --type=merge -p '{"spec":{"template":{"spec":{"containers":[{"name":"api","image":"registry.example.com/checkout-api:v2"}]}}}}'
 ~~~
 
-Lệnh minh họa thay image trong live Deployment. Với GitOps, thay đổi có thể bị reconcile ngược nếu desired source vẫn chứa v3. Ngoài ra, patch merge trên danh sách container có thể có semantics khác theo schema; trong thực tế nên dùng manifest/patch được kiểm tra và xác nhận diff trước khi apply.
+This example illustrates swapping the image in a live Deployment. With GitOps, the change can be reconciled back if the desired source still holds `v3`. Moreover, merge patches on container lists can have schema-dependent semantics; in practice, use verified manifests/patches and inspect diffs before applying.
 
-### 7.2. Thay đổi bền vững qua source of truth
+### 7.2. Durable Changes via the Source of Truth
 
-Nếu quyết định giữ v2:
+If deciding to keep `v2`:
 
-1. Xác định commit/manifest/Helm values chứa v3.
-2. Tạo revert commit hoặc cập nhật desired values về v2.
-3. Review diff và xác nhận đúng môi trường.
-4. Kiểm tra artifact/config/schema tương thích.
-5. Merge theo quy trình incident/break-glass.
-6. Để GitOps reconcile.
-7. Xác minh revision đã áp dụng và workload khỏe.
+1. Identify the commit/manifest/Helm values containing `v3`.
+2. Create a revert commit or update desired values to `v2`.
+3. Review the diff and verify the right environment.
+4. Check artifact/config/schema compatibility.
+5. Merge via incident/break-glass procedures.
+6. Let GitOps reconcile.
+7. Verify the applied revision and healthy workloads.
 
-Đây là cách giữ cluster và source of truth đồng nhất sau incident.
+This keeps the cluster and source of truth consistent after an incident.
 
-### 7.3. Khi cần giữ emergency patch tạm thời
+### 7.3. When an Emergency Patch Must Be Kept Temporarily
 
-Nếu chưa thể sửa source of truth ngay:
+If the source of truth cannot be updated immediately:
 
-- Xác định controller nào có thể ghi đè patch.
-- Tạm pause/suspend reconciliation đúng phạm vi nếu cơ chế hỗ trợ.
-- Ghi lại patch, thời điểm, người thực hiện và lý do.
-- Xác định owner và deadline cập nhật Git.
-- Không pause toàn cluster nếu chỉ một application/resource bị ảnh hưởng.
-- Sau khi source được cập nhật, resume/reconcile và xác minh.
+- Identify which controller could overwrite the patch.
+- Temporarily pause/suspend reconciliation within exact scope if supported.
+- Record the patch, timestamp, operator, and reason.
+- Assign an owner and deadline to update Git.
+- Do not pause the entire cluster when only one application/resource is affected.
+- Once source is updated, resume/reconcile and verify.
 
-Pause là biện pháp điều phối tạm thời, không phải cách hoàn tất rollback. Để trạng thái paused lâu có thể khiến drift tích lũy và làm mất bảo vệ tự động.
+Pausing is a temporary coordination measure, not a way to complete a rollback. Leaving reconciliation paused long-term lets drift accumulate and disables automated safeguards.
 
-## 8. Quy trình xử lý emergency change có kiểm soát
+## 8. Controlled Emergency Change Procedure
 
-### Bước 1 — Xác định phạm vi và trạng thái hiện tại
+### Step 1 — Identify Scope and Current State
 
-Thu thập:
+Gather:
 
-- Kube context, cluster, namespace và application.
-- GitOps application/Kustomization/HelmRelease liên quan.
-- Desired source revision và live revision.
-- Sync status, health status và drift diff.
-- Các field cần thay đổi.
-- Controller khác có thể quản lý cùng field.
-- Blast radius và tác động tới dữ liệu.
+- Kube context, cluster, namespace, and application.
+- Associated GitOps Application/Kustomization/HelmRelease.
+- Desired source revision and live revision.
+- Sync status, health status, and drift diff.
+- Fields requiring changes.
+- Other controllers potentially managing the same fields.
+- Blast radius and data impact.
 
-Không chạy lệnh thay đổi trước khi chắc chắn đang thao tác đúng cluster và namespace.
+Do not run mutating commands before confirming you are targeting the exact cluster and namespace.
 
-### Bước 2 — Quyết định mục tiêu khẩn cấp
+### Step 2 — Define the Emergency Goal
 
-Ghi rõ:
+Explicitly record:
 
-- Cần khôi phục phiên bản/config cũ hay áp hotfix mới?
-- Thay đổi là tạm thời hay bền vững?
-- Cấu hình nào là trạng thái đích sau incident?
-- Có cần pause controller trước khi patch không?
-- Điều kiện nào để resume reconcile?
-- Ai phê duyệt và ai theo dõi?
+- Must we restore an old version/config or apply a new hotfix?
+- Is the change temporary or durable?
+- Which configuration is the target post-incident state?
+- Does the controller need pausing prior to patching?
+- What conditions govern resuming reconciliation?
+- Who approves and who monitors?
 
-Không dùng “rollback” như một từ chung nếu chưa xác định image, config, routing, secret và schema nào sẽ thay đổi.
+Do not use "rollback" as a catch-all word without identifying which image, config, routing, secret, and schema will change.
 
-### Bước 3 — Bảo toàn bằng chứng
+### Step 3 — Preserve Evidence
 
-Lưu:
+Save:
 
-- Desired revision trước incident.
-- Live manifest/diff trước patch.
-- Lệnh hoặc patch đã thực hiện.
-- Resource version và timestamp.
-- Event, log, trace và metric liên quan.
-- Người thực hiện và approval.
+- Desired revision prior to the incident.
+- Live manifest/diff prior to patching.
+- Commands or patches executed.
+- Resource versions and timestamps.
+- Related events, logs, traces, and metrics.
+- Operator and approvals.
 
-Không lưu raw secret trong bản chụp cấu hình hoặc ticket. Redact dữ liệu nhạy cảm trước khi lưu.
+Do not store raw secrets in configuration snapshots or tickets. Redact sensitive data before saving.
 
-### Bước 4 — Thực hiện emergency operation
+### Step 4 — Execute the Emergency Operation
 
-Nếu cần thay live state ngay, dùng thao tác tối thiểu và có thể kiểm chứng. Nếu controller sẽ ghi đè trong vài phút, pause/suspend đúng đối tượng theo runbook của nền tảng, hoặc cập nhật source of truth ngay nếu đã có quyết định.
+If live state must change immediately, use the minimal verifiable action. If the controller will overwrite it within minutes, pause/suspend the exact target per platform runbook, or update the source of truth right away if already decided.
 
-Không thay đổi đồng thời nhiều resource không liên quan khi chưa hiểu dependency. Ưu tiên một thay đổi có phạm vi hẹp, xác minh tác dụng rồi mới tiếp tục.
+Do not change multiple unrelated resources simultaneously without understanding dependencies. Prefer a single narrowly scoped change, verify its effect, and then proceed.
 
-### Bước 5 — Đồng bộ source of truth
+### Step 5 — Synchronize the Source of Truth
 
-- Nếu cần giữ cấu hình cũ: revert source về revision đã biết tốt.
-- Nếu cần hotfix: commit hotfix và manifest tương ứng.
-- Nếu cần tạm thời: ghi exception/temporary overlay có owner và expiry.
-- Nếu quyết định không giữ patch: khôi phục desired source hiện tại và để controller áp lại.
+- If keeping old configuration: revert source to a known-good revision.
+- If a hotfix is needed: commit the hotfix and corresponding manifests.
+- If temporary: record an exception/temporary overlay with an owner and expiry.
+- If deciding not to keep the patch: restore current desired source and let the controller re-apply.
 
-Review diff cuối cùng trước khi cho controller sync.
+Review the final diff before letting the controller sync.
 
-### Bước 6 — Resume và reconcile
+### Step 6 — Resume and Reconcile
 
-Khi desired state đã đúng:
+Once desired state is accurate:
 
-1. Resume controller hoặc bật lại auto-sync theo policy.
-2. Trigger reconcile/sync nếu cần.
-3. Theo dõi controller apply và retry.
-4. Kiểm tra resource status và managed fields nếu có conflict.
-5. Kiểm tra Pod startup/readiness, service endpoint và routing.
-6. Chạy smoke test qua đường truy cập thực tế.
-7. Đối chiếu live state với source revision mong đợi.
+1. Resume the controller or re-enable auto-sync per policy.
+2. Trigger reconcile/sync if needed.
+3. Monitor controller apply and retries.
+4. Inspect resource status and managed fields for conflicts.
+5. Check Pod startup/readiness, service endpoints, and routing.
+6. Run smoke tests across real access paths.
+7. Reconcile live state against expected source revision.
 
-### Bước 7 — Đóng incident và loại bỏ drift
+### Step 7 — Close the Incident and Eliminate Drift
 
-- Xác nhận source revision đang áp dụng.
-- Xác nhận không còn emergency patch chưa được ghi nhận.
-- Kiểm tra controller không còn liên tục ghi đè field.
-- Gỡ pause/suspend tạm thời.
-- Xóa temporary overlay/exception sau khi hết hiệu lực.
-- Ghi lại nguyên nhân và cải thiện quy trình để lần sau không cần thao tác ngoài source.
+- Confirm the applied source revision.
+- Confirm no unrecorded emergency patches remain.
+- Verify controllers are no longer repeatedly overwriting fields.
+- Remove temporary pauses/suspends.
+- Remove temporary overlays/exceptions once expired.
+- Document root cause and improve workflows so future changes happen faster via source of truth.
 
-## 9. Tạm dừng và bật lại reconcile
+## 9. Pausing and Resuming Reconciliation
 
-Có trường hợp cần pause controller trong lúc incident để ngăn nó ghi đè emergency fix. Cách làm phụ thuộc công cụ.
+Sometimes a controller must be paused during an incident to stop it from overwriting an emergency fix. The method depends on the tool.
 
 ### 9.1. Flux
 
-Flux có cơ chế suspend/resume cho các reconciliation resource như Kustomization hoặc HelmRelease. Có thể dùng CLI tương ứng hoặc thay đổi field suspend theo quy trình quản trị.
+Flux provides suspend/resume for reconciliation resources like `Kustomization` or `HelmRelease`. You can use the corresponding CLI or edit the `suspend` field per governance processes.
 
-Ví dụ lệnh minh họa:
+Illustrative commands:
 
 ~~~bash
 flux get kustomizations -A
 flux suspend kustomization checkout-api -n flux-system
-# Thực hiện emergency operation và cập nhật source theo runbook
+# Perform emergency operation and update source per runbook
 flux resume kustomization checkout-api -n flux-system
 flux reconcile kustomization checkout-api -n flux-system
 ~~~
 
-Tên resource và namespace phải khớp cluster. Suspend một Kustomization không nhất thiết dừng mọi controller hoặc mọi resource con; cần kiểm tra HelmRelease, source controller và operator liên quan.
+Resource names and namespaces must match the cluster. Suspending one `Kustomization` does not necessarily stop every controller or child resource; check related `HelmRelease`s, source controllers, and operators.
 
 ### 9.2. Argo CD
 
-Argo CD có sync policy và chế độ automated sync/self-heal có thể được quản lý theo Application. Trong incident, cần xác định auto-sync/self-heal có đang bật và application nào sẽ bị tác động nếu policy thay đổi.
+Argo CD has sync policies and automated sync/self-heal modes manageable per `Application`. During an incident, verify whether auto-sync/self-heal is enabled and which applications will be affected if policy changes.
 
-Không tắt automated sync toàn bộ project/cluster khi chỉ một app cần emergency patch. Dùng cơ chế pause/disable sync đã được tổ chức chuẩn hóa, ghi lại policy trước/sau và bật lại sau khi source of truth đã được cập nhật.
+Do not disable automated sync across an entire project/cluster when only one app needs an emergency patch. Use organization-standardized pause/disable-sync mechanisms, log before/after policies, and re-enable after updating the source of truth.
 
-### 9.3. Không pause mà quên resume
+### 9.3. Do Not Pause and Forget to Resume
 
-Mỗi lần suspend cần có:
+Every suspend requires:
 
-- Lý do và incident/ticket ID.
-- Phạm vi resource.
-- Người sở hữu.
-- Thời điểm bắt đầu.
-- Deadline hoặc điều kiện resume.
-- Desired revision cần áp sau resume.
-- Bước kiểm tra sau reconcile.
+- Reason and incident/ticket ID.
+- Resource scope.
+- Owner.
+- Start timestamp.
+- Deadline or resume conditions.
+- Desired revision to apply upon resume.
+- Post-reconcile verification steps.
 
-Có thể tạo alert cho controller/application bị suspend lâu hơn ngưỡng. Pause không có owner hoặc không có expiry dễ trở thành drift kéo dài.
+Set alerts for controllers/applications suspended longer than thresholds. Pausing without an owner or expiration easily becomes prolonged drift.
 
-## 10. Xem diff trước khi reconcile
+## 10. Inspecting Diffs Before Reconciling
 
-Trước khi cho controller áp trạng thái, cần biết chính xác thay đổi sẽ diễn ra.
+Before letting the controller apply state, know exactly which changes will occur.
 
-### 10.1. Diff cần kiểm tra
+### 10.1. Diff Items to Check
 
-- Image tag/digest.
-- Replica count và autoscaling setting.
-- Environment/config reference.
-- Secret version/reference.
-- Service, Ingress/Gateway và routing.
-- Service account, RBAC và security context.
+- Image tags/digests.
+- Replica counts and autoscaling settings.
+- Environment/config references.
+- Secret versions/references.
+- Services, Ingress/Gateways, and routing.
+- Service accounts, RBAC, and security contexts.
 - Resource requests/limits.
-- Probe và termination settings.
-- PVC, storage và network policy.
+- Probes and termination settings.
+- PVCs, storage, and network policies.
 - Custom resource/operator settings.
-- Resource bị thêm, sửa hoặc prune.
+- Resources added, modified, or pruned.
 
-Không chỉ xem một field image. Một revert commit có thể đồng thời đưa config, routing hoặc quyền truy cập về giá trị cũ.
+Do not inspect only the image field. A revert commit might simultaneously revert configs, routing, or access permissions.
 
-### 10.2. Công cụ quan sát
+### 10.2. Observation Tools
 
-Các lệnh sau chỉ đọc trạng thái:
+These commands are read-only:
 
 ~~~bash
 kubectl get deployment checkout-api -n production -o yaml
@@ -384,267 +384,267 @@ kubectl get events -n production --sort-by=.lastTimestamp
 kubectl get pods -n production -l app=checkout-api -o wide
 ~~~
 
-Với GitOps tool, dùng lệnh get/status/diff tương ứng để xem source revision, sync status và diff. Ví dụ Argo CD có thể xem Application và app diff; Flux có thể xem Kustomization/HelmRelease status và reconcile condition.
+With GitOps tools, use corresponding `get`/`status`/`diff` commands to view source revision, sync status, and diff. For example, Argo CD can inspect Applications and app diffs; Flux can inspect `Kustomization`/`HelmRelease` status and reconcile conditions.
 
-Các lệnh diff phải chạy đúng context/namespace và không làm lộ secret. Một số công cụ hiển thị rendered manifest có thể chứa dữ liệu nhạy cảm nếu secret được render trực tiếp; chỉ lưu output đã redact.
+Diff commands must run in the right context/namespace and avoid exposing secrets. Some tools rendering manifests may display sensitive data if secrets are rendered inline; save only redacted output.
 
-### 10.3. Kiểm tra managed fields
+### 10.3. Inspecting Managed Fields
 
-Kubernetes có thể hiển thị field manager trong metadata managedFields. Đây là một tín hiệu giúp hiểu manager nào đã cập nhật field, đặc biệt khi dùng Server-Side Apply.
+Kubernetes can display field managers in `metadata.managedFields`. This is a helpful signal for seeing which manager updated a field, especially with Server-Side Apply.
 
-Tuy nhiên:
+However:
 
-- managedFields không thay thế tài liệu ownership của hệ thống.
-- Field ownership có thể thay đổi qua lần apply.
-- Controller/operator có thể quản lý field khác nhau trên cùng resource.
-- Conflict có thể xảy ra khi hai manager cùng áp một field.
-- Không dùng force ownership mù quáng trong incident.
+- `managedFields` does not replace system ownership documentation.
+- Field ownership can change across applies.
+- Different controllers/operators can manage different fields on the same resource.
+- Conflicts can arise when two managers apply the same field.
+- Never blindly force ownership during an incident.
 
-Nếu HPA quản lý replica count, GitOps không nên liên tục ép replicas về một số cố định. Nếu cert-manager quản lý Secret certificate, không để GitOps ghi đè nội dung do cert-manager phát hành.
+If HPA manages replica counts, GitOps should not continuously force `replicas` to a fixed number. If cert-manager manages a certificate Secret, do not let GitOps overwrite contents issued by cert-manager.
 
-## 11. Resource do nhiều controller quản lý
+## 11. Resources Managed by Multiple Controllers
 
-Một Kubernetes cluster thường có nhiều controller cùng hoạt động:
+A Kubernetes cluster typically runs multiple active controllers:
 
-| Controller | Ví dụ phạm vi quản lý | Rủi ro khi reconcile |
+| Controller | Example Managed Scope | Reconciliation Risk |
 |---|---|---|
-| GitOps controller | Manifest/Helm/Kustomize được track | Revert field về desired source |
-| HPA | Số replica theo metric | Xung đột nếu GitOps ép replicas |
-| Operator | Custom resource và resource con | Recreate/update theo spec của CR |
-| cert-manager | Certificate và Secret liên quan | Secret có thể được tái phát hành/ghi đè |
-| External Secrets | Đồng bộ Secret từ secret manager | Giá trị Secret có thể quay về external source |
-| Cloud controller | Load balancer, route, volume | Live patch có thể bị controller tái điều chỉnh |
-| Admission webhook | Mutation/validation lúc create/update | Live object khác manifest ban đầu |
+| GitOps controller | Tracked manifests/Helm/Kustomize | Reverts fields to desired source |
+| HPA | Replica counts by metrics | Conflicts if GitOps forces replicas |
+| Operator | Custom resources and child resources | Recreates/updates per CR spec |
+| cert-manager | Certificates and related Secrets | Secrets may be reissued/overwritten |
+| External Secrets | Syncs Secrets from secret manager | Secret values may revert to external source |
+| Cloud controller | Load balancers, routes, volumes | Live patches may be readjusted by controller |
+| Admission webhook | Mutation/validation at create/update | Live objects differ from initial manifests |
 
-Trước khi chỉnh resource, xác định ai là owner thực sự của field. Nếu emergency patch sửa Secret do External Secrets quản lý, controller có thể đồng bộ giá trị cũ từ secret manager trở lại. Khi đó phải cập nhật secret manager source hoặc version reference, không chỉ patch Kubernetes Secret.
+Before editing a resource, identify the true field owner. If an emergency patch edits a Secret managed by External Secrets, the controller can sync the old value back from the secret manager. In that case, update the secret manager source or version reference, not just the Kubernetes Secret.
 
-## 12. Prune, delete và phục hồi resource
+## 12. Prune, Delete, and Resource Restoration
 
-Reconcile có thể tạo lại resource bị xóa thủ công nếu resource vẫn còn trong desired source và controller có quyền quản lý. Nhưng cần phân biệt ba trường hợp:
+Reconciliation can recreate manually deleted resources if the resource remains in the desired source and the controller has management permissions. Distinguish three cases:
 
-1. Resource bị xóa khỏi live cluster nhưng vẫn có trong Git: controller có thể tạo lại.
-2. Resource bị xóa khỏi Git và prune được bật: controller có thể xóa resource tracked trên cluster.
-3. Resource được tạo thủ công và không được controller track: không thể mặc định rằng GitOps sẽ quản lý hoặc xóa/tạo lại nó.
+1. Resource deleted from live cluster yet present in Git: the controller can recreate it.
+2. Resource deleted from Git with prune enabled: the controller can delete the tracked cluster resource.
+3. Resource created manually and not tracked by the controller: you cannot assume GitOps will manage, delete, or recreate it.
 
-Prune có thể nguy hiểm nếu một emergency change xóa manifest của resource stateful như PVC, database object hoặc queue. Kiểm tra policy bảo vệ và finalizer trước khi sync.
+Pruning can be dangerous if an emergency change removes manifests for stateful resources like PVCs, database objects, or queues. Check protection policies and finalizers before syncing.
 
-### 12.1. Reconcile không phải backup/restore
+### 12.1. Reconciliation Is Not Backup/Restore
 
-Controller có thể tạo lại Deployment, Service hoặc ConfigMap theo manifest. Nó không khôi phục dữ liệu trong PVC/database đã mất, không đảo ngược migration và không tái tạo payment/event đã phát.
+Controllers can recreate Deployments, Services, or ConfigMaps from manifests. They do not restore lost data inside PVCs/databases, reverse migrations, or replay emitted payments/events.
 
-Với stateful resource, cần backup/restore hoặc recovery procedure riêng. Declarative manifest mô tả cấu hình tài nguyên; nó không chứa toàn bộ trạng thái dữ liệu.
+For stateful resources, dedicated backup/restore or recovery procedures are required. Declarative manifests describe resource configuration; they do not hold full data state.
 
-## 13. Kiểm tra cấu hình cũ có còn an toàn không
+## 13. Verifying Whether Old Configuration Is Still Safe
 
-Một manifest cũ có thể apply thành công nhưng không còn phù hợp với trạng thái hệ thống hiện tại.
+An old manifest might apply successfully yet no longer fit current system state.
 
-Trước khi revert, xác minh:
+Before reverting, verify:
 
-- Image cũ còn trong registry và pull được.
-- Config key cũ còn tồn tại.
-- Secret/certificate cũ còn hợp lệ hoặc có phương án tương thích.
-- Database schema vẫn backward-compatible.
-- Event/queue payload mới không làm worker cũ crash.
-- API contract và feature flag không gây side effect sai.
-- CRD/API version vẫn được Kubernetes cluster hỗ trợ.
-- IAM/RBAC và network policy cũ còn phù hợp.
-- Persistent data có thể được phiên bản cũ đọc/ghi.
-- Các resource phụ thuộc chưa bị xóa hoặc đổi tên.
+- The old image remains in the registry and can be pulled.
+- Old config keys still exist.
+- Old secrets/certificates remain valid or have compatible alternatives.
+- Database schemas remain backward-compatible.
+- New event/queue payloads will not crash old workers.
+- API contracts and feature flags will not cause erroneous side effects.
+- CRDs/API versions are still supported by the Kubernetes cluster.
+- Old IAM/RBAC and network policies remain appropriate.
+- Persistent data can be read/written by the old version.
+- Dependent resources have not been deleted or renamed.
 
-Nếu cấu hình cũ không tương thích, đừng để reconcile tự áp một bản manifest cũ rồi kỳ vọng dịch vụ tự phục hồi. Có thể cần roll-forward, adapter, migration bù hoặc phục hồi dữ liệu.
+If the old configuration is incompatible, do not let reconciliation apply an old manifest expecting the service to recover on its own. You may need roll-forward, adapters, compensating migrations, or data recovery.
 
-## 14. Tình huống mẫu: emergency rollback bị reconcile ghi đè
+## 14. Sample Scenario: Emergency Rollback Overwritten by Reconciliation
 
-**Bối cảnh:** checkout-api v3 gây lỗi payment. Người vận hành chạy lệnh đổi image live về v2. GitOps application đang bật auto-sync và self-heal; Git vẫn chứa v3.
+**Context:** `checkout-api v3` causes payment errors. An operator runs a command switching the live image back to `v2`. The GitOps application has auto-sync and self-heal enabled; Git still contains `v3`.
 
-### Diễn biến
+### Progression
 
-1. Live cluster chuyển image từ v3 về v2.
-2. Controller phát hiện live state lệch desired state.
-3. Controller áp manifest v3 từ Git.
-4. Pod v3 được tạo lại và lỗi payment quay trở lại.
+1. The live cluster switches the image from `v3` back to `v2`.
+2. The controller detects live state diverges from desired state.
+3. The controller applies the `v3` manifest from Git.
+4. `v3` Pods are recreated and payment errors return.
 
-### Cách xử lý
+### Remediation
 
-1. Giữ incident ở trạng thái active và xác nhận image/diff hiện tại.
-2. Xác định Git revision vẫn chứa v3.
-3. Chọn revision v2 đã biết tốt và xác minh schema/config tương thích.
-4. Tạo revert commit hoặc cập nhật desired image/config về v2.
-5. Review diff để bảo đảm chỉ thay đổi cần thiết.
-6. Cho GitOps sync/reconcile.
-7. Xác minh controller đã áp revision mới và live state là v2.
-8. Chạy smoke test payment sandbox và theo dõi business metric.
-9. Kiểm tra không còn controller khác ghi v3 trở lại.
-10. Ghi lại timeline và đóng incident khi nghiệp vụ ổn định.
+1. Keep the incident active and confirm the current image/diff.
+2. Identify that the Git revision still contains `v3`.
+3. Choose the known-good `v2` revision and verify schema/config compatibility.
+4. Create a revert commit or update desired image/config to `v2`.
+5. Review the diff to ensure only needed changes occur.
+6. Let GitOps sync/reconcile.
+7. Verify the controller applied the new revision and live state is `v2`.
+8. Run payment sandbox smoke tests and monitor business metrics.
+9. Verify no other controller writes `v3` back.
+10. Document the timeline and close the incident once business behavior stabilizes.
 
-### Điều không được suy luận
+### Invalid Inferences to Avoid
 
-- Không kết luận GitOps “tự rollback về v2” chỉ vì nó có self-heal.
-- Không kết luận rollback hoàn tất chỉ vì Deployment image đã đổi.
-- Không giả định database, secret hoặc routing đã trở về trạng thái tương thích.
-- Không bỏ qua việc source of truth vẫn có thể chứa cấu hình gây lỗi.
+- Do not conclude GitOps "automatically rolled back to `v2`" merely because it has self-heal.
+- Do not conclude rollback is complete merely because the Deployment image changed.
+- Do not assume databases, secrets, or routing returned to compatible states.
+- Do not ignore that the source of truth may still hold the faulty configuration.
 
-## 15. Tình huống mẫu: reconcile khôi phục cấu hình cũ sau emergency patch
+## 15. Sample Scenario: Reconciliation Restores Old Configuration After an Emergency Patch
 
-**Bối cảnh:** Git đã được revert về commit v2 và chứa image/config cũ đã biết tốt. Trong lúc xử lý incident, live cluster vẫn đang chạy v3 do thao tác trước đó.
+**Context:** Git was reverted to commit `v2` containing the known-good old image/config. During incident response, the live cluster was still running `v3` from an earlier operation.
 
-### Điều kiện
+### Conditions
 
-- Application được GitOps controller track.
-- Commit v2 là desired revision hiện tại.
-- Controller đã được resume và có quyền apply.
-- Image/config v2 còn tồn tại.
-- Schema và dependency tương thích.
+- The application is tracked by the GitOps controller.
+- Commit `v2` is the current desired revision.
+- The controller is resumed and has apply permissions.
+- The `v2` image/config still exists.
+- Schemas and dependencies are compatible.
 
-### Diễn biến mong đợi
+### Expected Progression
 
-1. Controller đọc commit v2.
-2. So sánh live v3 với desired v2.
-3. Tạo diff thể hiện image/config cần thay.
-4. Áp v2 lên Deployment/ConfigMap/route thuộc phạm vi quản lý.
-5. Kubelet rollout Pod mới.
-6. Readiness và health gate xác nhận Pod phục vụ được.
-7. Smoke test qua Gateway xác nhận đúng release.
-8. Controller tiếp tục quan sát và không còn drift liên quan.
+1. The controller reads commit `v2`.
+2. It compares live `v3` with desired `v2`.
+3. It generates a diff showing required image/config changes.
+4. It applies `v2` to managed Deployments/ConfigMaps/routes.
+5. Kubelet rolls out new Pods.
+6. Readiness and health gates confirm Pods can serve.
+7. Smoke tests through the Gateway confirm the exact release.
+8. The controller continues watching with no remaining relevant drift.
 
-Trong trường hợp này, reconcile là cơ chế đưa cluster về trạng thái v2 đã được khai báo. Nếu Git không chứa v2 hoặc controller không quản lý resource, kết quả sẽ khác.
+In this case, reconciliation is the mechanism bringing the cluster to the declared `v2` state. If Git did not contain `v2` or the controller did not manage the resource, the outcome would differ.
 
-## 16. Runbook: đánh giá và phục hồi sau thao tác khẩn cấp
+## 16. Runbook: Evaluating and Recovering After Emergency Operations
 
-### Giai đoạn A — Quan sát trước khi thay đổi
+### Phase A — Observe Before Changing
 
-1. Xác nhận cluster/context/namespace.
-2. Xác định GitOps Application/Kustomization/HelmRelease.
-3. Lấy desired revision và live state.
-4. Xem sync status, health, diff và recent events.
-5. Xác định field/resource thuộc controller nào.
-6. Kiểm tra controller có auto-sync, self-heal và prune không.
+1. Confirm cluster/context/namespace.
+2. Identify the GitOps Application/Kustomization/HelmRelease.
+3. Fetch desired revision and live state.
+4. Check sync status, health, diffs, and recent events.
+5. Identify which controller owns each field/resource.
+6. Check whether the controller has auto-sync, self-heal, and prune enabled.
 
-### Giai đoạn B — Chọn trạng thái đích
+### Phase B — Choose Target State
 
-1. Quyết định cần giữ emergency fix, quay về revision cũ hay roll-forward.
-2. Xác minh artifact/config/schema compatibility.
-3. Ghi release ID, commit và config version đích.
-4. Xác định có cần pause controller để tránh ghi đè trong lúc xử lý.
-5. Ghi owner, approval, thời hạn và điều kiện resume.
+1. Decide whether to keep the emergency fix, revert to an old revision, or roll forward.
+2. Verify artifact/config/schema compatibility.
+3. Record target release ID, commit, and config version.
+4. Determine whether to pause the controller to prevent overwrites during handling.
+5. Record owner, approvals, expiration, and resume conditions.
 
-### Giai đoạn C — Cập nhật và reconcile
+### Phase C — Update and Reconcile
 
-1. Thực hiện emergency patch tối thiểu nếu cần.
-2. Cập nhật source of truth bằng revert/hotfix/temporary overlay.
-3. Review diff và prune impact.
-4. Resume controller.
-5. Trigger sync/reconcile theo công cụ.
-6. Theo dõi apply result và retry/conflict.
+1. Perform minimal emergency patching if needed.
+2. Update source of truth via revert/hotfix/temporary overlay.
+3. Review diff and prune impact.
+4. Resume the controller.
+5. Trigger sync/reconcile per tool.
+6. Monitor apply results and retries/conflicts.
 
-### Giai đoạn D — Xác minh
+### Phase D — Verify
 
-1. Desired revision đúng với quyết định.
-2. Live resource khớp các field thuộc GitOps ownership.
-3. Không có field bị HPA/operator ghi đè bất ngờ.
-4. Pod Ready/Available và không restart bất thường.
-5. Service/Ingress/Gateway route đúng.
-6. Smoke test và business metric đạt.
-7. Không có side effect/data inconsistency cần xử lý riêng.
+1. Desired revision matches the decision.
+2. Live resources match GitOps-owned fields.
+3. No fields are unexpectedly overwritten by HPA/operators.
+4. Pods are Ready/Available without abnormal restarts.
+5. Service/Ingress/Gateway routes are accurate.
+6. Smoke tests and business metrics pass.
+7. No side effects/data inconsistencies require separate handling.
 
-### Giai đoạn E — Đóng incident
+### Phase E — Close Incident
 
-1. Bật lại mọi sync policy đã tạm dừng.
-2. Gỡ temporary patch/overlay không còn cần.
-3. Xác nhận không còn drift chưa giải thích.
-4. Lưu commit, revision, diff, audit và người phê duyệt.
-5. Cập nhật runbook/automation để lần sau thay đổi được thực hiện qua source of truth nhanh hơn.
+1. Re-enable any temporarily paused sync policies.
+2. Remove temporary patches/overlays no longer needed.
+3. Confirm no unexplained drift remains.
+4. Save commits, revisions, diffs, audits, and approvers.
+5. Update runbooks/automation so future changes go through the source of truth faster.
 
-## 17. Bài thực hành: kiểm chứng reconcile có khôi phục cấu hình cũ
+## 17. Hands-On Exercise: Verifying Whether Reconciliation Restores Old Configuration
 
-**Bối cảnh:** Một ứng dụng checkout được quản lý bằng GitOps. Commit v10 triển khai image v2 và config payment legacy. Commit v11 nâng image v3 và bật payment mode mới. Sau rollout, payment error tăng. Operator dùng kubectl patch live Deployment về image v2 nhưng GitOps vẫn theo dõi commit v11.
+**Context:** A checkout application is managed via GitOps. Commit `v10` deploys image `v2` and legacy payment config. Commit `v11` upgrades to image `v3` and enables a new payment mode. After rollout, payment errors rise. An operator uses `kubectl` to patch the live Deployment back to image `v2`, while GitOps still tracks commit `v11`.
 
-### Nhiệm vụ
+### Tasks
 
-1. Vẽ desired state và live state trước khi patch.
-2. Giải thích vì sao self-heal có thể đưa live state trở lại v3.
-3. Xác định những resource/field thuộc GitOps, HPA, External Secrets và operator khác.
-4. Tìm revision v10 và kiểm tra image/config artifacts còn tồn tại.
-5. Xác minh database schema và payment contract có tương thích với v2 không.
-6. Tạo revert commit hoặc cập nhật desired source về v10.
-7. Xem diff trước sync và xác định resource có thể bị prune.
-8. Thực hiện reconcile trong môi trường staging và ghi nhận controller condition.
-9. Xác minh live state đã khớp desired revision v10.
-10. Chạy health check, smoke test và payment sandbox.
-11. Mô phỏng controller bị suspend; xác định vì sao Git đã revert nhưng cluster chưa đổi.
-12. Mô phỏng HPA tiếp tục quản lý replica count; phân biệt field do HPA và GitOps sở hữu.
-13. Mô phỏng External Secrets ghi lại secret cũ; cập nhật đúng nguồn secret manager.
-14. Ghi runbook cho emergency patch, source update, resume và hậu kiểm.
+1. Diagram desired state and live state before patching.
+2. Explain why self-heal can push live state back to `v3`.
+3. Identify resources/fields belonging to GitOps, HPA, External Secrets, and other operators.
+4. Locate revision `v10` and verify old image/config artifacts still exist.
+5. Verify whether database schemas and payment contracts are compatible with `v2`.
+6. Create a revert commit or update desired source to `v10`.
+7. Inspect diffs before syncing and identify resources at risk of pruning.
+8. Execute reconciliation in a staging environment and record controller conditions.
+9. Verify live state matches desired revision `v10`.
+10. Run health checks, smoke tests, and payment sandbox tests.
+11. Simulate the controller being suspended; explain why Git reverted yet the cluster did not change.
+12. Simulate HPA continuing to manage replica counts; distinguish HPA-owned vs. GitOps-owned fields.
+13. Simulate External Secrets re-writing an old secret; update the secret manager source properly.
+14. Write a runbook for emergency patches, source updates, resuming, and post-incident checks.
 
-### Ma trận tình huống
+### Scenario Matrix
 
-| Git desired state | Live state sau emergency op | Controller | Kết quả mong đợi |
+| Git Desired State | Live State After Emergency Op | Controller | Expected Outcome |
 |---|---|---|---|
-| v2 | v3 | Active, resource tracked | Reconcile đưa live về v2 |
-| v3 | v2 | Active, self-heal bật | Reconcile đưa live về v3 |
-| v2 | v3 | Suspended | Live chưa tự đổi cho tới khi resume |
-| v2 | v3 | Source không truy cập được | Chưa thể xác nhận sync thành công |
-| v2 | v3 | Resource không được track | Không mặc định controller sẽ sửa |
-| v2 | v3 | HPA sở hữu replicas | GitOps không nên ép replicas nếu ownership được tách đúng |
-| v2 | v3 | Schema không tương thích v2 | Manifest có thể apply nhưng ứng dụng không phục hồi an toàn |
-| v2 | v3 | Image v2 không còn trong registry | Apply có thể thành công nhưng Pod không pull được image |
+| `v2` | `v3` | Active, resource tracked | Reconcile brings live to `v2` |
+| `v3` | `v2` | Active, self-heal on | Reconcile pushes live to `v3` |
+| `v2` | `v3` | Suspended | Live does not auto-change until resumed |
+| `v2` | `v3` | Source unreachable | Sync success cannot be confirmed |
+| `v2` | `v3` | Resource untracked | Cannot assume controller will fix it |
+| `v2` | `v3` | HPA owns replicas | GitOps should not force replicas when ownership is split properly |
+| `v2` | `v3` | Schema incompatible with `v2` | Manifest may apply yet app does not recover safely |
+| `v2` | `v3` | Image `v2` missing from registry | Apply may succeed yet Pods fail to pull image |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Reconcile có tự chọn cấu hình cũ nhất không?**  
-   *Không. Nó áp desired state hiện tại từ source of truth đã cấu hình.*
+1. **Does reconciliation automatically pick the oldest configuration?**  
+   *No. It applies the current desired state from the configured source of truth.*
 
-2. **Vì sao emergency patch có thể bị mất sau vài phút?**  
-   *Controller phát hiện drift và self-heal về cấu hình vẫn được khai báo trong Git/Helm source.*
+2. **Why can an emergency patch disappear after a few minutes?**  
+   *The controller detects drift and self-heals toward the configuration still declared in the Git/Helm source.*
 
-3. **Muốn giữ cấu hình cũ lâu dài phải làm gì?**  
-   *Cập nhật source of truth bằng revert hoặc manifest/values cũ, sau đó reconcile và xác minh.*
+3. **What must be done to keep old configuration long-term?**  
+   *Update the source of truth via a revert or old manifests/values, then reconcile and verify.*
 
-4. **Pause controller có hoàn tất rollback không?**  
-   *Không. Pause chỉ ngăn reconcile tạm thời; cần cập nhật desired state và resume.*
+4. **Does pausing the controller complete a rollback?**  
+   *No. Pausing only halts reconciliation temporarily; desired state must be updated and resumed.*
 
-5. **Reconcile có khôi phục dữ liệu database đã bị migration phá hủy không?**  
-   *Không. Dữ liệu và side effect cần backup/restore, migration bù hoặc compensation riêng.*
+5. **Does reconciliation restore database data altered by a destructive migration?**  
+   *No. Data and side effects require separate backup/restore, compensating migrations, or compensation.*
 
-6. **Git đã revert nhưng live cluster chưa đổi, cần kiểm tra gì?**  
-   *Controller có active không, source revision đã được nhận chưa, resource có được track không, sync có lỗi/RBAC conflict không và policy có chặn sync không.*
+6. **Git has been reverted yet the live cluster has not changed—what should you check?**  
+   *Whether the controller is active, whether the source revision was received, whether the resource is tracked, whether sync has errors/RBAC conflicts, and whether policies block syncing.*
 
-## 18. Checklist đánh giá khả năng phục hồi bằng reconcile
+## 18. Checklist for Evaluating Recovery via Reconciliation
 
-**Source of truth**
+**Source of Truth**
 
-- [ ] Xác định đúng repository/branch/path/chart/OCI source.
-- [ ] Biết revision chứa cấu hình cũ đã biết tốt.
-- [ ] Effective config từ base/overlay/values được xác định.
-- [ ] Image digest, config version và secret reference còn tồn tại.
-- [ ] Có review/approval cho revert hoặc hotfix.
+- [ ] Correct repository/branch/path/chart/OCI source identified.
+- [ ] Known-good revision holding old configuration identified.
+- [ ] Effective config from base/overlays/values verified.
+- [ ] Image digests, config versions, and secret references still exist.
+- [ ] Review/approval obtained for revert or hotfix.
 
-**Controller và ownership**
+**Controller and Ownership**
 
-- [ ] Xác định controller đang quản lý resource.
-- [ ] Kiểm tra auto-sync, self-heal, prune, retry và sync window.
-- [ ] Biết trạng thái suspend/pause và cách resume.
-- [ ] Xác định field do HPA/operator/cert-manager/External Secrets sở hữu.
-- [ ] Không force field ownership khi chưa hiểu conflict.
-- [ ] Có quyền source, registry và cluster để reconcile.
+- [ ] Controller managing the resource identified.
+- [ ] Auto-sync, self-heal, prune, retry, and sync windows checked.
+- [ ] Suspend/pause state and resume procedure understood.
+- [ ] Fields owned by HPA/operators/cert-manager/External Secrets identified.
+- [ ] Field ownership is not forced without understanding conflicts.
+- [ ] Permissions exist for source, registry, and cluster to reconcile.
 
-**Emergency operation**
+**Emergency Operations**
 
-- [ ] Có incident ID, owner, approval và thời điểm.
-- [ ] Live patch được ghi lại và có thể đối chiếu.
-- [ ] Pause chỉ áp dụng đúng phạm vi khi cần.
-- [ ] Desired state sau incident được quyết định rõ.
-- [ ] Diff và prune impact được review trước sync.
-- [ ] Không để temporary patch hoặc pause vô thời hạn.
+- [ ] Incident ID, owner, approvals, and timestamps exist.
+- [ ] Live patches recorded and reconcilable.
+- [ ] Pauses scoped narrowly only when needed.
+- [ ] Post-incident desired state clearly decided.
+- [ ] Diff and prune impacts reviewed prior to sync.
+- [ ] Temporary patches or pauses are not left indefinitely.
 
-**Phục hồi và xác minh**
+**Recovery and Verification**
 
-- [ ] Controller đã áp đúng source revision.
-- [ ] Live state khớp các field thuộc GitOps ownership.
-- [ ] Artifact cũ pull được và cấu hình tương thích.
-- [ ] Database/event/secret/routing được kiểm tra riêng.
-- [ ] Pod health, smoke test và business metric đạt.
-- [ ] Không còn drift chưa giải thích.
-- [ ] Audit và runbook được cập nhật.
+- [ ] Controller applied the exact source revision.
+- [ ] Live state matches GitOps-owned fields.
+- [ ] Old artifacts pull cleanly and configs are compatible.
+- [ ] Databases/events/secrets/routing verified separately.
+- [ ] Pod health, smoke tests, and business metrics pass.
+- [ ] No unexplained drift remains.
+- [ ] Audits and runbooks updated.
 
-**Kết luận:** reconcile có thể khôi phục cấu hình cũ sau thao tác khẩn cấp khi cấu hình cũ đã được đặt lại làm desired state trong source of truth và controller vẫn quản lý, truy cập, áp dụng được resource đó. Nếu Git vẫn khai báo cấu hình mới, self-heal có thể ghi đè emergency rollback và đưa lỗi trở lại. Vì vậy, hãy phân biệt live patch tạm thời với thay đổi bền vững qua Git/Helm, kiểm tra diff và ownership trước khi resume, rồi xác minh cả workload lẫn dữ liệu và side effect. Reconcile đưa tài nguyên khai báo về trạng thái mong muốn; nó không thay thế backup, data recovery hoặc quy trình xử lý nghiệp vụ ngoài cluster.
+**Conclusion:** reconciliation can restore old configuration after emergency operations when the old configuration has been reinstated as desired state in the source of truth and the controller still manages, reaches, and applies that resource. If Git still declares the new configuration, self-heal can overwrite emergency rollbacks and reintroduce the failure. Therefore, distinguish temporary live patches from durable changes via Git/Helm, verify diffs and ownership prior to resuming, and verify both workloads and data/side effects. Reconciliation converges declarative resources to desired state; it does not replace backups, data recovery, or off-cluster business recovery workflows.

@@ -1,48 +1,48 @@
-# Phân biệt lọc theo quyền với chỉ nhận định danh từ người dùng
+# Distinguishing Permission-Based Filtering from Accepting User-Supplied Identifiers
 
-Một câu SQL có `WHERE id = #{id}` chỉ xác định bản ghi mà người gọi muốn thao tác. Nó chưa chứng minh người gọi được phép đọc, sửa hoặc xóa bản ghi đó.
+A SQL statement with `WHERE id = #{id}` only identifies which record the caller wants to act on. It does not prove the caller is authorized to read, edit, or delete that record.
 
-Trong MyBatis, `#{...}` giúp truyền giá trị qua parameter binding. Đây là cơ chế xử lý tham số SQL, không phải cơ chế phân quyền đối tượng. Một request không có SQL injection vẫn có thể truy cập dữ liệu của người khác nếu ứng dụng chỉ tin ID được gửi lên.
+In MyBatis, `#{...}` passes values through parameter binding. This is a SQL parameter-handling mechanism, not an object-level authorization mechanism. A request free of SQL injection can still access someone else's data if the application blindly trusts the submitted ID.
 
-Bài này phân biệt bộ lọc lựa chọn dữ liệu với phạm vi truy cập được cấp quyền, rồi đưa các điều kiện đó vào Mapper và luồng nghiệp vụ một cách nhất quán.
+This article distinguishes data-selection filters from authorized access scopes, and integrates those conditions consistently across mappers and business workflows.
 
-## 1. ID trả lời câu hỏi nào?
+## 1. Which question does an ID answer?
 
-Xét API:
+Consider an API:
 
 ```text
 GET /orders/812
 ```
 
-Giá trị `812` trả lời: “người gọi đang yêu cầu đơn hàng nào?”. Nó không trả lời:
+The value `812` answers: "which order is the caller requesting?". It does not answer:
 
-- Người gọi là ai?
-- Đơn hàng thuộc tenant nào?
-- Người gọi có còn là thành viên hợp lệ không?
-- Người gọi có quyền đọc đơn này không?
-- Quyền đọc có bao gồm quyền hủy hoặc sửa đơn không?
+- Who is the caller?
+- Which tenant does the order belong to?
+- Is the caller still a valid member?
+- Does the caller have permission to read this order?
+- Does read permission include permission to cancel or edit the order?
 
-Mapper sau chỉ lọc định danh:
+The following mapper filters solely by identifier:
 
 ```java
 @Select("SELECT id, status, total_amount FROM orders WHERE id = #{id}")
 OrderRow findById(@Param("id") long id);
 ```
 
-Nếu service dùng trực tiếp phương thức đó để trả dữ liệu mà không có kiểm soát quyền phù hợp, người gọi có thể thay ID và nhận một đối tượng ngoài phạm vi của mình. Đây là dạng lỗi phân quyền ở mức đối tượng, thường được gọi là IDOR hoặc BOLA trong ngữ cảnh API.
+If a service uses that method directly to return data without proper access control, a caller can change the ID and retrieve an object outside their scope. This is an object-level authorization flaw, commonly known as IDOR or BOLA in API contexts.
 
-Đổi ID tuần tự sang UUID có thể làm việc đoán ID khó hơn, nhưng không thay thế kiểm tra quyền. Một ID có thể xuất hiện trong link, log, dữ liệu chia sẻ hoặc một luồng hợp lệ khác.
+Switching from sequential IDs to UUIDs may make ID guessing harder, but it does not replace authorization checks. An ID can appear in links, logs, shared data, or another legitimate flow.
 
-## 2. Tách bốn loại thông tin
+## 2. Separate four categories of information
 
-| Loại thông tin | Nguồn và ý nghĩa | Có thể tin trực tiếp như quyền không? |
+| Category | Source and meaning | Directly trusted as authorization? |
 |---|---|---|
-| Định danh được yêu cầu | Path, query hoặc body, ví dụ `orderId` | Không; chỉ là đối tượng muốn truy cập |
-| Bộ lọc do người dùng chọn | Trạng thái, khoảng ngày, khách hàng | Không; chỉ thu hẹp yêu cầu tìm kiếm |
-| Danh tính đã xác thực | Ngữ cảnh xác thực phía server | Là đầu vào cho đánh giá quyền, chưa thay mọi chính sách quyền |
-| Phạm vi quyền được xác định | Tenant hợp lệ, ownership, membership, grant, role | Được dùng theo chính sách đã kiểm tra và yêu cầu độ mới của quyền |
+| Requested identifier | Path, query, or body, e.g., `orderId` | No; merely the target object requested |
+| User-selected filters | Status, date range, customer | No; only narrows search criteria |
+| Authenticated identity | Server-side auth context | Input to permission evaluation, not a replacement for all policies |
+| Verified permission scope | Valid tenant, ownership, membership, grant, role | Used per checked policy and permission freshness requirements |
 
-Ví dụ body chứa:
+For example, a body containing:
 
 ```json
 {
@@ -53,49 +53,49 @@ Ví dụ body chứa:
 }
 ```
 
-không chứng minh người gọi là user 45 hoặc là quản trị viên tenant 7. Các giá trị này là dữ liệu request cho đến khi được xác thực và phân quyền theo chính sách.
+does not prove the caller is user 45 or an administrator of tenant 7. These values remain untrusted request data until authenticated and authorized by policy.
 
-Một hệ thống có thể cho người dùng chọn tenant đang thao tác. Điều đó vẫn cần được chuyển thành ngữ cảnh đã kiểm tra membership hoặc quyền tương ứng; không chỉ sao chép header `tenantId` vào SQL rồi coi là phân quyền hoàn chỉnh.
+A system may let users choose their active tenant. That choice must still be converted into a context whose membership or permission is verified; never copy a `tenantId` header straight into SQL and consider authorization complete.
 
-## 3. Bộ lọc người dùng phải giao với phạm vi quyền
+## 3. User filters must intersect with permission scope
 
-Có thể hình dung tập kết quả:
+Think of the result set as:
 
 ```text
-Kết quả được trả
-    = phạm vi tenant hợp lệ
-    ∩ phạm vi được phép cho thao tác
-    ∩ bộ lọc người dùng yêu cầu
-    ∩ các điều kiện nghiệp vụ liên quan.
+Returned results
+    = valid tenant scope
+    ∩ scope permitted for the operation
+    ∩ user-requested filters
+    ∩ relevant business conditions.
 ```
 
-Nếu người dùng chọn `ownerId=99`, lựa chọn đó không mở rộng quyền sang dữ liệu của user 99. Nó chỉ có thể thu hẹp dữ liệu mà người gọi đã được phép xem.
+If a user supplies `ownerId=99`, that choice does not expand access to user 99's data. It can only narrow down data the caller is already permitted to view.
 
-Tương tự, request `includeAll=true` không tự cấp quyền bỏ điều kiện owner. Nếu quản trị viên có quyền xem toàn tenant, quyền đó phải do server xác định từ chính sách, không phải một cờ request được chuyển nguyên vào `<if>`.
+Similarly, `includeAll=true` in a request does not grant permission to bypass owner filters. If administrators can view the entire tenant, that capability must be determined server-side from policy, not from a request flag passed straight into `<if>`.
 
-### Tenant không đồng nghĩa quyền đối tượng
+### Tenant does not equal object-level permission
 
-Điều kiện:
+The predicate:
 
 ```sql
 WHERE tenant_id = ?
   AND id = ?
 ```
 
-có thể ngăn truy cập chéo tenant nhưng vẫn cho phép một thành viên xem mọi đơn hàng trong cùng tenant. Nếu chính sách yêu cầu owner hoặc quyền chia sẻ, cần thêm điều kiện đó.
+can prevent cross-tenant access yet still allow any member to view every order within the same tenant. If policy requires ownership or shared grants, those conditions must be added.
 
-Ngược lại, chỉ lọc `owner_id = ?` cũng chưa chắc thể hiện đúng phạm vi tenant hoặc các quy tắc membership hiện tại. Điều kiện phải phản ánh chính sách đầy đủ mà ứng dụng cam kết.
+Conversely, filtering solely by `owner_id = ?` may not reflect the proper tenant scope or active membership rules. Predicates must reflect the complete policy the application commits to enforcing.
 
-## 4. Xây chính sách cụ thể trước khi viết Mapper
+## 4. Define the concrete policy before writing the mapper
 
-Ví dụ trong bài sử dụng chính sách đơn giản:
+Examples in this article use a simple policy:
 
-- Người dùng đã được xác thực.
-- Người dùng còn là thành viên active của tenant đang thao tác.
-- Đọc đơn: là owner hoặc có grant `can_read`.
-- Hủy đơn: là owner hoặc có grant `can_cancel`, đồng thời đơn ở trạng thái `CREATED`.
+- User is authenticated.
+- User is still an active member of the operating tenant.
+- Reading an order: is the owner or holds a `can_read` grant.
+- Canceling an order: is the owner or holds a `can_cancel` grant, and the order status is `CREATED`.
 
-Cấu trúc dữ liệu minh họa:
+Illustrative data structure:
 
 ```text
 orders
@@ -108,11 +108,11 @@ order_permission
     tenant_id, order_id, user_id, can_read, can_cancel
 ```
 
-Các bảng và cột này chỉ là ví dụ biểu diễn chính sách, không phải mô hình bắt buộc cho mọi hệ thống. Chúng cần có ràng buộc và index phù hợp với dữ liệu thực tế.
+These tables and columns are illustrative representations of policy, not a mandatory schema for all systems. They require appropriate constraints and indexes for real workloads.
 
-Quyền đọc và quyền hủy được xét riêng. Không suy luận rằng vì đã lấy được đối tượng ở màn hình trước nên một request hủy gửi sau luôn được phép.
+Read permission and cancel permission are evaluated separately. Never assume that because a user retrieved an object on a prior screen, a subsequent cancel request is automatically permitted.
 
-## 5. Mapper đọc có điều kiện quyền rõ ràng
+## 5. Read mappers with explicit permission predicates
 
 ```java
 package com.example.order.persistence.mybatis;
@@ -134,7 +134,7 @@ public interface OrderAccessMapper {
 }
 ```
 
-SQL đọc, minh họa cho PostgreSQL:
+Read SQL, illustrated for PostgreSQL:
 
 ```xml
 <mapper namespace="com.example.order.persistence.mybatis.OrderAccessMapper">
@@ -172,17 +172,17 @@ SQL đọc, minh họa cho PostgreSQL:
 </mapper>
 ```
 
-`OrderSummaryRow` là DTO có các thuộc tính theo `resultMap`. Mapper trả null khi không có hàng phù hợp với toàn bộ điều kiện.
+`OrderSummaryRow` is a DTO with properties matching the `resultMap`. The mapper returns null when no row satisfies all conditions.
 
-Những chi tiết có ý nghĩa:
+Meaningful details:
 
-- `orderId` vẫn đến từ yêu cầu của người dùng.
-- `actorId` đến từ danh tính đã xác thực phía server.
-- `tenantId` đến từ ngữ cảnh tenant đã được xử lý theo chính sách.
-- Membership và grant được đối chiếu với đúng tenant của đơn hàng.
-- Điều kiện owner và grant được đặt trong ngoặc, cùng chịu các điều kiện tenant và membership bên ngoài.
+- `orderId` still comes from the user's request.
+- `actorId` comes from the server-side authenticated identity.
+- `tenantId` comes from the policy-verified tenant context.
+- Membership and grants are matched against the order's exact tenant.
+- Owner and grant conditions are parenthesized together, jointly constrained by the outer tenant and membership conditions.
 
-Nếu viết sai nhóm:
+If grouped incorrectly:
 
 ```sql
 WHERE tenant_condition
@@ -190,11 +190,11 @@ WHERE tenant_condition
   OR grant_condition
 ```
 
-thì nhánh `OR` có thể không còn chịu ràng buộc như người viết dự định. Với các điều kiện quyền, cần review cách kết hợp AND/OR như một phần của chính sách bảo mật.
+the `OR` branch may escape the constraints the author intended. With permission predicates, review `AND`/`OR` combinations as part of security policy.
 
-## 6. Service không nhận actorId từ body như danh tính của người gọi
+## 6. Services must not take `actorId` from the request body as caller identity
 
-Một thiết kế service có thể là:
+A service design might look like:
 
 ```java
 @Service
@@ -230,27 +230,27 @@ public class OrderQueryService {
 }
 ```
 
-Trong ví dụ, `CurrentActor` là abstraction do ứng dụng cung cấp để đọc ngữ cảnh xác thực tin cậy; nó không phải API sẵn có của MyBatis. `Actor` chứa user và tenant đang thao tác đã được xác định phía server. SQL vẫn kiểm tra membership active theo chính sách minh họa.
+In this example, `CurrentActor` is an application-provided abstraction to read trusted authentication context; it is not a built-in MyBatis API. `Actor` holds the server-determined user and active tenant. The SQL still checks active membership per the illustrative policy.
 
-`OrderUnavailableException` là lỗi hợp đồng của ứng dụng. Lớp HTTP có thể chuyển thành phản hồi phù hợp, chẳng hạn không công khai sự khác nhau giữa không tồn tại và không được phép nếu sản phẩm chọn chính sách đó.
+`OrderUnavailableException` is an application contract exception. The HTTP layer can map it to an appropriate response, such as not disclosing the difference between not-found and forbidden if the product chooses that policy.
 
-`@Transactional(readOnly = true)` không cấp quyền và không tự thêm điều kiện vào SQL. Nó liên quan đến ranh giới giao dịch theo cấu hình Spring. Mapper vẫn phải được dùng trong một luồng có chính sách truy cập đúng.
+`@Transactional(readOnly = true)` does not grant permissions and does not automatically add SQL conditions. It pertains to transaction boundaries under Spring configuration. The mapper must still be invoked inside a flow enforcing proper access policies.
 
-Ngữ cảnh người gọi nên là dữ liệu riêng của request. Không lưu user hoặc tenant hiện tại vào field mutable của service singleton. Nếu dùng `ThreadLocal`, cần có cơ chế dọn ngữ cảnh và truyền ngữ cảnh đúng qua các cách thực thi của ứng dụng để tránh lẫn danh tính.
+Caller context should be per-request data. Never store the current user or tenant in a mutable field of a singleton service. If using `ThreadLocal`, ensure cleanup and proper context propagation across all application execution mechanisms to avoid identity mix-ups.
 
-## 7. Thao tác ghi cũng cần lọc theo quyền của chính thao tác đó
+## 7. Write operations also need filtering by permissions for that exact action
 
-Không nên triển khai:
+Do not implement:
 
 ```text
-1. Client đã xem đơn hàng trước đó.
-2. Client gửi orderId để hủy.
+1. Client previously viewed the order.
+2. Client submits orderId to cancel.
 3. UPDATE orders SET status = 'CANCELLED' WHERE id = orderId.
 ```
 
-Quyền có thể đã thay đổi, trạng thái có thể đã đổi hoặc client chưa từng xem đơn qua luồng hợp lệ.
+Permissions may have changed, status may have changed, or the client may never have viewed the order through a valid flow.
 
-Statement hủy cho chính sách ví dụ:
+Cancel statement for the example policy:
 
 ```xml
 <update id="cancelAccessible">
@@ -280,63 +280,63 @@ Statement hủy cho chính sách ví dụ:
 </update>
 ```
 
-Câu UPDATE này dùng cú pháp alias của PostgreSQL. Dự án dùng database khác cần điều chỉnh cú pháp nhưng vẫn giữ nguyên nghĩa quyền và điều kiện trạng thái.
+This `UPDATE` uses PostgreSQL alias syntax. Projects using other databases must adapt syntax while preserving identical permission semantics and status conditions.
 
-Với executor thực thi ngay, số dòng cập nhật bằng 0 có thể có nhiều nguyên nhân:
+With an immediate executor, an updated row count of 0 can have several causes:
 
-- Đơn không tồn tại trong tenant.
-- Người gọi không còn membership hoặc grant phù hợp.
-- Người gọi không phải owner.
-- Trạng thái không còn cho phép hủy.
+- The order does not exist in the tenant.
+- The caller no longer holds active membership or the required grant.
+- The caller is not the owner.
+- The order status no longer permits cancellation.
 
-Không được tự suy luận “0 nghĩa là không tồn tại”. Cũng không nên chạy một truy vấn rộng không có quyền chỉ để trả thêm chi tiết cho client mà không xem xét nguy cơ lộ sự tồn tại dữ liệu.
+Never conclude "0 means it does not exist". Nor should you run an unauthorized broad query merely to return more detail to the client without weighing the risk of disclosing record existence.
 
-Nếu dùng batch executor, giá trị trả về trước flush không phải cơ sở tương đương để xác định ngay số dòng đã cập nhật. Hợp đồng ghi và phản hồi cần phù hợp cách thực thi thực tế.
+If using a batch executor, the return value before flushing is not an equivalent basis for immediately determining updated row counts. Write and response contracts must match actual execution behavior.
 
-## 8. Kiểm tra trước rồi cập nhật có cửa sổ thay đổi
+## 8. Check-then-update leaves a window for change
 
-Một luồng có thể là:
+A flow might do:
 
 ```text
-SELECT kiểm tra quyền
-    → xử lý nghiệp vụ
-    → UPDATE chỉ theo id
+SELECT permission check
+    → business processing
+    → UPDATE by id only
 ```
 
-Giữa SELECT và UPDATE, quyền, membership hoặc trạng thái có thể thay đổi. Nếu câu ghi không còn thể hiện điều kiện cần bảo vệ, kết quả của lần kiểm tra trước có thể không còn đúng tại thời điểm ghi.
+Between `SELECT` and `UPDATE`, permissions, membership, or state can change. If the write statement no longer expresses the protected conditions, the result of the prior check may no longer hold at write time.
 
-Đưa các điều kiện phù hợp vào câu ghi giúp gắn việc lựa chọn hàng với thao tác cập nhật và giảm cửa sổ so với một kiểm tra tách rời. Tuy nhiên, mức cô lập giao dịch và thứ tự các thay đổi đồng thời vẫn quyết định trạng thái mà câu lệnh nhìn thấy.
+Putting appropriate predicates into the write statement ties row selection to the update operation and shrinks the window compared to a separate check. However, transaction isolation levels and ordering of concurrent changes still determine what state the statement observes.
 
-Nếu nghiệp vụ yêu cầu một quy tắc rất chặt về việc thu hồi quyền phải thắng mọi thao tác đang chạy, cần thiết kế thêm isolation, khóa hoặc cơ chế điều phối phù hợp. Không hứa rằng chỉ thêm `EXISTS` sẽ tạo ra mọi bảo đảm thứ tự trên các giao dịch đồng thời.
+If business rules strictly demand that permission revocation must win against concurrent running operations, design additional isolation, locking, or coordination mechanisms accordingly. Never promise that merely adding `EXISTS` provides every ordering guarantee across concurrent transactions.
 
-Optimistic locking có thể bảo vệ thay đổi trạng thái hoặc version của đối tượng. Nó không tự thay thế việc đánh giá quyền của người thực hiện thao tác.
+Optimistic locking protects against concurrent state or version changes on an object. It does not replace evaluating the actor's permissions to perform the operation.
 
-## 9. Danh sách ID không phải danh sách đã được cấp quyền
+## 9. A list of IDs is not a list of authorized IDs
 
-Một API nhận:
+An API receiving:
 
 ```json
 { "orderIds": [812, 813, 999] }
 ```
 
-chưa chứng minh cả ba đơn đều được phép thao tác.
+does not prove all three orders are permitted for action.
 
-Truy vấn batch cần kết hợp điều kiện ID với cùng phạm vi quyền:
+Batch queries must combine ID filters with the same permission scope:
 
 ```text
-WHERE phạm_vi_tenant
-  AND membership_hợp_lệ
-  AND quyền_cho_thao_tác
-  AND id IN các_ID_được_yêu_cầu
+WHERE tenant_scope
+  AND valid_membership
+  AND action_permission
+  AND id IN requested_ids
 ```
 
-Trong MyBatis, `<foreach>` chỉ giúp dựng phần danh sách tham số. Nó không kiểm tra ownership hoặc quyền.
+In MyBatis, `<foreach>` only builds the parameter list portion. It does not check ownership or permissions.
 
-### Danh sách rỗng không được làm mất điều kiện
+### Empty lists must not drop conditions
 
-Một mẫu nguy hiểm là đặt cả `id IN (...)` trong `<if>` rồi bỏ điều kiện đó khi danh sách rỗng. Nếu đây là câu UPDATE hoặc DELETE, phạm vi có thể rộng hơn ý định.
+A dangerous pattern is placing `id IN (...)` inside `<if>` and omitting it when the list is empty. In an `UPDATE` or `DELETE`, scope can become wider than intended.
 
-Ứng dụng nên từ chối danh sách null/rỗng khi hợp đồng thao tác yêu cầu ID, giới hạn kích thước và xử lý trùng lặp có chủ ý. Ở SQL, có thể phòng vệ thêm bằng một nhánh không chọn hàng:
+The application should reject null/empty lists when the operation contract requires IDs, cap list size, and handle duplicates intentionally. In SQL, add defensive protection via a branch matching no rows:
 
 ```xml
 AND
@@ -353,124 +353,124 @@ AND
 </choose>
 ```
 
-Điều kiện tenant và quyền vẫn phải bắt buộc ở ngoài phần này.
+Tenant and permission predicates must remain mandatory outside this block.
 
-### Toàn bộ hoặc một phần là quyết định nghiệp vụ
+### All-or-nothing vs. partial is a business decision
 
-Nếu yêu cầu là “chỉ thực hiện khi mọi ID đều hợp lệ và có quyền”, cần một hợp đồng nguyên tử phù hợp, xử lý các trường hợp trạng thái và cạnh tranh đồng thời trong giao dịch.
+If the requirement is "execute only when all IDs are valid and authorized", establish a suitable atomic contract handling state edge cases and concurrent contention inside the transaction.
 
-Nếu cho phép xử lý một phần, phản hồi cần được thiết kế để không công khai thông tin ngoài quyền. Không báo chi tiết một đối tượng bị từ chối chỉ vì nó xuất hiện trong danh sách người dùng tự gửi.
+If partial processing is allowed, design responses so out-of-scope details are not leaked. Never report detailed denial reasons for an object simply because its ID appeared in a user-submitted list.
 
-So sánh số dòng cập nhật với độ dài list chưa đủ nếu list có ID trùng, trạng thái khiến một số hàng không cập nhật hoặc cách driver báo số dòng có ngữ nghĩa khác dự kiến.
+Comparing updated row counts against list length is insufficient if the list has duplicate IDs, states prevent some rows from updating, or the driver reports row counts with different semantics than expected.
 
-## 10. Danh sách, tổng đếm và xuất dữ liệu phải cùng phạm vi
+## 10. Lists, total counts, and data exports must share scope
 
-Một lỗi thường gặp là SELECT danh sách đã có quyền nhưng query `COUNT(*)` không có cùng điều kiện. API có thể không trả hàng nhạy cảm nhưng vẫn tiết lộ tổng số dữ liệu ngoài phạm vi hoặc tạo phân trang sai.
+A common bug is an authorized list `SELECT` paired with a `COUNT(*)` query missing the same conditions. The API may withhold sensitive rows yet still expose out-of-scope totals or produce broken pagination.
 
-Cần xem các đường dữ liệu liên quan:
+Review related data paths together:
 
-- Danh sách và chi tiết.
-- Query đếm tổng.
-- Export và báo cáo.
-- Cursor hoặc batch đọc nền.
-- Endpoint tải tệp đính kèm.
-- Nested query lấy association hoặc collection.
+- Lists and details.
+- Total count queries.
+- Exports and reports.
+- Background cursors or batch reads.
+- Attachment download endpoints.
+- Nested queries fetching associations or collections.
 
-Nếu đơn hàng đã được cấp quyền, dữ liệu con vẫn cần được liên kết đúng với đơn và tenant. Một nested query chỉ nhận ID dòng hàng do người dùng cung cấp có thể mở lại vấn đề ở một lớp khác.
+Even when an order is authorized, child data must still link properly to the order and tenant. A nested query accepting only a user-supplied line-item ID can reopen the flaw at another layer.
 
-Quyền truy cập đối tượng cũng không tự cho phép mọi thuộc tính của đối tượng đó. SQL và DTO trả về cần phù hợp quyền ở mức trường nếu sản phẩm có yêu cầu như vậy.
+Object access permission also does not grant access to every attribute of that object. Returned SQL columns and DTOs must match field-level permissions if the product requires them.
 
-## 11. Cache có thể làm quyền cũ sống lâu hơn dự kiến
+## 11. Caches can make stale permissions outlive revocation
 
-SQL có điều kiện quyền rõ ràng chưa đủ nếu kết quả được lấy từ cache mà không đánh giá lại các điều kiện đó.
+Clear permission conditions in SQL are insufficient if results come from cache without re-evaluating those conditions.
 
-Hai vấn đề cần phân biệt:
+Distinguish two issues:
 
-### Không phân biệt ngữ cảnh người gọi
+### Failing to isolate caller context
 
-Nếu SQL và tham số tham gia cache key không phản ánh actor hoặc tenant có liên quan, hai ngữ cảnh có thể dùng nhầm kết quả. Đặc biệt cần xem xét plugin thêm quyền quá muộn sau khi khóa đã được tính.
+If SQL and parameters participating in cache keys do not reflect the relevant actor or tenant, two contexts can mistakenly share results. Pay special attention to plugins adding permission checks too late after keys are computed.
 
-Trong ví dụ, actor và tenant là tham số xuất hiện trong SQL ngay từ đầu, giúp danh tính truy vấn chuẩn phân biệt các bộ giá trị đó.
+In our examples, actor and tenant are parameters present in the SQL from the beginning, enabling standard query identity to distinguish parameter tuples.
 
-### Quyền thay đổi nhưng bộ tham số vẫn như cũ
+### Permissions change while parameters stay identical
 
-Cùng actor, tenant và orderId có thể có quyền hôm qua nhưng đã bị thu hồi hôm nay. Khóa cache giống nhau không có nghĩa quyết định quyền vẫn đúng.
+The same actor, tenant, and orderId might have had access yesterday yet had it revoked today. Identical cache keys do not mean the authorization decision remains valid.
 
-Cập nhật bảng `order_permission` qua một namespace khác không mặc định làm mọi cache chứa query đơn hàng được vô hiệu hóa. MyBatis không tự theo dõi tất cả bảng và điều kiện quyền trong SQL để quản lý invalidation xuyên hệ thống.
+Updating `order_permission` through a different namespace does not automatically invalidate caches holding order queries. MyBatis does not track all tables and permission predicates across SQL to manage cross-system invalidation.
 
-Các lựa chọn thiết kế có thể gồm:
+Design options may include:
 
-- Không dùng second-level cache cho các truy vấn có quyết định quyền cần độ mới cao.
-- Giữ session ngắn và chọn phạm vi local cache phù hợp.
-- Thiết kế invalidation hoặc phiên bản quyền nhất quán nếu thực sự cache kết quả liên quan tới quyền.
-- Xác định rõ độ trễ thu hồi quyền được sản phẩm chấp nhận.
+- Avoiding second-level cache for queries involving time-sensitive authorization decisions.
+- Keeping sessions short and choosing appropriate local cache scopes.
+- Designing consistent invalidation or permission versioning if permission-sensitive results truly must be cached.
+- Explicitly defining acceptable permission-revocation latency with the product.
 
-`useCache=false` không tương đương tắt mọi local cache. Tắt một tầng cache không giải quyết mọi tầng còn lại. Cần kiểm chứng cách cấu hình hoạt động trong session và giao dịch mà ứng dụng thật sử dụng.
+`useCache=false` is not equivalent to disabling all local caches. Turning off one cache layer does not solve the remaining layers. Verify how configurations behave under the actual session and transaction patterns used by the application.
 
-## 12. Quản trị viên và tác vụ hệ thống cần đường cấp quyền rõ ràng
+## 12. Administrators and system jobs need explicit authorization paths
 
-Một hệ thống có thể có use case được phép đọc toàn tenant hoặc xử lý dữ liệu nền trên nhiều tenant. Các quyền đó cần được biểu diễn như khả năng phía server:
-
-```text
-Policy xác nhận actor có quyền quản trị tenant
-    → chọn thao tác đọc phù hợp trong tenant.
-```
-
-Không dùng:
+A system may have use cases permitted to read across a tenant or run background processing across multiple tenants. Those privileges must be modeled as server-side capabilities:
 
 ```text
-Request gửi isAdmin=true
-    → bỏ điều kiện quyền.
+Policy verifies actor has tenant-admin permission
+    → choose appropriate tenant-wide read operation.
 ```
 
-Một mapper method có phạm vi rộng có thể cần thiết cho tác vụ quản trị, nhưng nên có tên, call site và quyền sử dụng rõ ràng. Không để nó trở thành lối đi mặc định mà mọi service đều dùng vì ít tham số hơn.
+Never use:
 
-Interceptor tenant, xóa mềm hoặc tiện ích bên ngoài không tự biết toàn bộ quyền đối tượng của ứng dụng. Nếu dùng các cơ chế này, phải công bố phạm vi chúng bảo đảm và kiểm tra những statement hoặc tác nhân nằm ngoài phạm vi đó.
+```text
+Request sends isAdmin=true
+    → skip permission conditions.
+```
 
-## 13. Kiểm thử bằng các cặp danh tính và đối tượng
+A broad-scope mapper method may be necessary for admin tasks, but should have clear naming, call sites, and access controls. Do not let it become the default shortcut used by every service simply because it takes fewer parameters.
 
-Dữ liệu kiểm thử nên có ít nhất:
+Tenant, soft-delete, or external utility interceptors do not automatically know all application object-level permissions. When using such mechanisms, declare the exact scope they guarantee and audit statements or actors falling outside that scope.
 
-- Hai tenant.
-- Hai người dùng cùng tenant với ownership khác nhau.
-- Một người có grant đọc nhưng không có quyền hủy.
-- Một membership đã bị vô hiệu hóa.
-- Một quyền vừa bị thu hồi.
-- Các đối tượng ở trạng thái cho phép và không cho phép thao tác.
+## 13. Test with pairs of identities and objects
 
-Ma trận ví dụ:
+Test fixtures should contain at least:
 
-| Tình huống | Kết quả theo chính sách minh họa |
+- Two tenants.
+- Two users in the same tenant with different ownership.
+- One user holding a read grant but lacking cancel permission.
+- One deactivated membership.
+- One recently revoked permission.
+- Objects in both actionable and non-actionable states.
+
+Example matrix:
+
+| Scenario | Outcome per illustrative policy |
 |---|---|
-| Owner active đọc đơn của mình | Được đọc |
-| Thành viên khác, không grant | Không được đọc |
-| Có grant đọc | Được đọc |
-| Có grant đọc nhưng không có quyền hủy | Không được hủy chỉ nhờ grant đọc |
-| Không còn membership active dù là owner | Không được truy cập |
-| Gửi ID đơn tenant khác | Không được truy cập |
-| Đổi userId hoặc tenantId trong request | Không thay danh tính đã xác thực hoặc vượt chính sách |
-| Có quyền nhưng đơn không còn CREATED | Không hủy theo luồng này |
-| Batch trộn ID có và không có quyền | Đúng hợp đồng toàn bộ hoặc một phần đã công bố |
+| Active owner reads own order | Read succeeds |
+| Other member, no grant | Read denied |
+| Holds read grant | Read succeeds |
+| Holds read grant without cancel permission | Cannot cancel based solely on read grant |
+| Inactive membership even if owner | Access denied |
+| Submitting order ID from another tenant | Access denied |
+| Modifying `userId` or `tenantId` in request | Cannot spoof authenticated identity or bypass policy |
+| Authorized but order is no longer `CREATED` | Cannot cancel via this flow |
+| Batch mixing authorized and unauthorized IDs | Matches published all-or-nothing or partial contract |
 
-Các kiểm chứng có giá trị gồm:
+Valuable verifications include:
 
-- Request đi qua authentication và service thật, không chỉ gọi SQL bằng actor hợp lệ.
-- Không đọc hoặc ghi được đối tượng ngoài phạm vi khi chỉ thay ID.
-- COUNT và export dùng cùng điều kiện quyền.
-- Thu hồi quyền có hiệu lực theo hợp đồng cache và giao dịch.
-- Lời gọi đồng thời không dùng lẫn ngữ cảnh actor/tenant.
-- Lỗi từ chối không trả dữ liệu hoặc thông tin tồn tại ngoài hợp đồng.
+- Requests travel through real authentication and services, not just invoking SQL directly with a valid actor.
+- Cannot read or write out-of-scope objects merely by altering IDs.
+- `COUNT` and exports enforce identical permission predicates.
+- Permission revocation takes effect within cache and transaction contracts.
+- Concurrent calls never leak actor/tenant contexts across threads.
+- Denial responses do not leak data or existence details outside the contract.
 
-Mock mapper để luôn trả một hàng không chứng minh SQL đã lọc theo quyền. Test tích hợp cần xác nhận cả hàng được chọn và những hàng phải bị loại.
+Mocking a mapper to always return a row does not prove SQL filtered by permissions. Integration tests must verify both selected rows and rows that must be excluded.
 
-## 14. Những câu hỏi cần đặt khi review một Mapper nhận ID
+## 14. Questions to ask when reviewing a mapper that accepts an ID
 
-1. ID này là đối tượng người dùng yêu cầu hay là dữ liệu đã được xác định quyền?
-2. Actor được lấy từ đâu và có đường nào cho request giả mạo actor không?
-3. Tenant, membership, ownership và grant nào là bắt buộc cho thao tác?
-4. Mọi nhánh OR có còn nằm trong phạm vi tenant không?
-5. Câu UPDATE/DELETE có giữ các điều kiện cần bảo vệ tại lúc ghi không?
-6. Danh sách, tổng đếm, export và dữ liệu con có cùng phạm vi không?
-7. Cache và thay đổi quyền tương tác thế nào?
+1. Is this ID the user's requested target or already-authorized data?
+2. Where does the actor come from, and is there any path for requests to spoof actor?
+3. Which tenant, membership, ownership, and grant checks are mandatory for the operation?
+4. Do all `OR` branches remain bounded inside tenant scope?
+5. Do `UPDATE`/`DELETE` statements enforce protected conditions at write time?
+6. Do lists, total counts, exports, and child data share the exact same scope?
+7. How do caches and permission changes interact?
 
-Một định danh hợp lệ chỉ là đầu vào để tìm đối tượng. Phân quyền là quyết định về việc actor có được thực hiện một thao tác cụ thể trên đối tượng đó trong ngữ cảnh hiện tại hay không. Với MyBatis, cần giữ quyết định ấy trong luồng service và trong các điều kiện truy vấn phù hợp, thay vì xem parameter binding hoặc việc người dùng biết ID là bằng chứng đủ về quyền.
+A valid identifier is merely an input for locating an object. Authorization is the decision of whether the actor may perform a specific action on that object in the current context. With MyBatis, keep that decision in the service flow and inside appropriate query predicates, rather than treating parameter binding or knowledge of an ID as sufficient proof of permission.

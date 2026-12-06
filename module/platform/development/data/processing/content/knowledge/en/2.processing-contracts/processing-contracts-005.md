@@ -1,125 +1,125 @@
-# Quy định cách xử lý dữ liệu thiếu, sai hoặc trùng
+# Specifying Rules for Missing, Invalid, or Duplicate Data
 
-> **Hợp đồng xử lý · DATA_PROCESSING** — Một pipeline chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp chỉ đáng tin khi mọi bản ghi đầu vào đều có **quy tắc xử lý rõ ràng**. Bản ghi thiếu trường, giá trị sai định dạng hay khóa bị trùng phải được phân loại và xử lý nhất quán trước khi tính toán. Bài này xây dựng một *processing contract* có thể áp dụng bằng Java Collections/Stream API, rồi mở rộng tư duy sang batch, streaming và xử lý phân tán.
+> **Processing Contracts · DATA_PROCESSING** — A pipeline that normalizes, filters, transforms, joins, groups, and aggregates data is trustworthy only when every input record is governed by **explicit handling rules**. Records with missing fields, malformed values, or duplicate keys must be classified and handled consistently before calculations begin. This lesson builds a *processing contract* applicable with Java Collections/Stream API and extends the thinking to batch, streaming, and distributed processing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt dữ liệu **thiếu** (*missing*), **không hợp lệ** (*invalid*) và **trùng** (*duplicate*); nhận ra một bản ghi có thể mắc nhiều loại lỗi.
-2. Viết chính sách theo từng trường và từng loại lỗi: **chuẩn hóa**, **dùng giá trị mặc định**, **loại khỏi phép tính**, **cách ly để xử lý lại** hoặc **dừng lô**.
-3. Xác định **khóa nghiệp vụ**, phạm vi chống trùng, quy tắc chọn phiên bản và cách xử lý xung đột dữ liệu.
-4. Thực hành pipeline Java 17 sử dụng `List`, `Map`, `BigDecimal`, `LocalDate` để kiểm tra, chống trùng, join, lọc và tổng hợp có thể đối soát.
-5. Thiết lập chỉ số chất lượng, ràng buộc đầu ra và chính sách khôi phục phù hợp với batch, streaming hoặc hệ thống phân tán.
+1. Distinguish **missing**, **invalid**, and **duplicate** data; recognize that a single record may exhibit multiple error types.
+2. Write per-field and per-error policies: **normalize**, **apply a default**, **exclude from calculation**, **quarantine for reprocessing**, or **halt the batch**.
+3. Define **business keys**, deduplication scope, version selection rules, and data conflict handling.
+4. Practice a Java 17 pipeline using `List`, `Map`, `BigDecimal`, and `LocalDate` to validate, deduplicate, join, filter, and aggregate reconcilably.
+5. Establish quality metrics, output constraints, and recovery policies suited for batch, streaming, or distributed systems.
 
-## 2. Vì sao cần quy định trước khi xử lý?
+## 2. Why Specify Rules Before Processing?
 
-Giả sử hệ thống bán hàng nhận các bản ghi đơn hàng từ nhiều nguồn và phải tính **doanh thu đơn đã thanh toán theo ngày, khu vực**. Đầu vào có thể chứa:
+Suppose a sales system receives order records from multiple sources and must calculate **paid order revenue by day and region**. Inputs may contain:
 
-- `orderId` rỗng: không biết đơn nào đang được nói tới.
-- `amountText = "abc"`: không chuyển thành tiền hợp lệ được.
-- `status = " paid "`: hợp lệ về ý nghĩa, nhưng chưa được chuẩn hóa.
-- Hai dòng có cùng `orderId`: có thể là bản gửi lại, bản cập nhật hoặc lỗi xung đột.
-- `customerId` chưa có trong bảng khách hàng: không biết khu vực để join.
+- Empty `orderId`: unclear which order is referenced.
+- `amountText = "abc"`: cannot be parsed into a valid monetary amount.
+- `status = " paid "`: semantically valid, but unnormalized.
+- Two rows with the same `orderId`: could be a redelivery, an update, or a conflict.
+- `customerId` absent from the customer table: region unknown for joining.
 
-Nếu chỉ viết `stream().filter(...).collect(...)` mà chưa quyết định cách xử lý các trường hợp này, kết quả có thể **thiếu doanh thu**, **đếm trùng đơn**, **phình số tiền sau join** hoặc **thay đổi giữa các lần chạy**. Hợp đồng xử lý làm rõ việc nào được sửa tự động, việc nào cần loại khỏi báo cáo và bằng chứng nào phải được lưu để giải thích kết quả.
+If you simply write `stream().filter(...).collect(...)` without deciding how to handle these cases, results can suffer from **understated revenue**, **double-counted orders**, **inflated totals after joins**, or **drift across runs**. A processing contract clarifies what gets auto-corrected, what gets excluded from reports, and what evidence must be stored to explain results.
 
 ```mermaid
 flowchart LR
-    A["Bản ghi thô"] --> B["Chuẩn hóa kiểu và định dạng"]
-    B --> C{"Kiểm tra hợp lệ"}
-    C -- "Sai hoặc thiếu bắt buộc" --> Q["Cách ly kèm mã lý do"]
-    C -- "Hợp lệ" --> D{"Kiểm tra khóa trùng"}
-    D -- "Lặp y hệt" --> I["Ghi nhận trùng, bỏ bản sao"]
-    D -- "Xung đột" --> Q
-    D -- "Duy nhất" --> F["Lọc theo quy tắc nghiệp vụ"]
-    F --> J{"Join tham chiếu"}
-    J -- "Thiếu tham chiếu" --> Q
-    J -- "Khớp" --> G["Gom nhóm và tổng hợp"]
-    G --> O["Kết quả + số liệu đối soát"]
+    A["Raw record"] --> B["Normalize types and formats"]
+    B --> C{"Validate"}
+    C -- "Invalid or missing required" --> Q["Quarantine with reason code"]
+    C -- "Valid" --> D{"Check duplicate key"}
+    D -- "Identical repeat" --> I["Record duplicate, drop copy"]
+    D -- "Conflict" --> Q
+    D -- "Unique" --> F["Filter by business rule"]
+    F --> J{"Join reference"}
+    J -- "Missing reference" --> Q
+    J -- "Match" --> G["Group and aggregate"]
+    G --> O["Results + reconciliation metrics"]
 ```
 
-Sơ đồ là **một thứ tự tham khảo** cho hợp đồng của ví dụ trong bài. Ở hệ thống có sự kiện cập nhật hoặc hủy đơn, bước chọn phiên bản và xử lý trạng thái nghiệp vụ có thể phải được thiết kế khác. Quan trọng là ghi rõ thứ tự để cùng đầu vào luôn được xử lý theo cùng quy tắc.
+This diagram illustrates **one reference sequence** for this lesson's example contract. In systems with order update or cancellation events, version selection and business state transitions may require a different design. What matters is specifying the order explicitly so identical inputs always follow the same rules.
 
-## 3. Phân biệt thiếu, sai và trùng
+## 3. Distinguishing Missing, Invalid, and Duplicate Data
 
-| Loại | Ví dụ | Câu hỏi cần trả lời | Nguy cơ nếu bỏ qua |
+| Category | Example | Question to answer | Risk if ignored |
 |---|---|---|---|
-| **Thiếu trường** | Không có `customerId`, `status = null` | Trường đó bắt buộc hay tùy chọn? | Không thể join hoặc xác định điều kiện lọc |
-| **Rỗng sau chuẩn hóa** | `orderId = "   "` | Rỗng có được coi như thiếu không? | Sinh khóa rỗng và gom nhiều đơn thành một |
-| **Sai cú pháp/kiểu** | Ngày `2026-11-32`, tiền `abc` | Có thể chuyển đổi theo định dạng đã công bố không? | Lỗi parse hoặc giá trị bị hiểu sai |
-| **Sai quy tắc nghiệp vụ** | Tiền bằng 0 khi hợp đồng yêu cầu lớn hơn 0 | Giá trị có đúng miền hợp lệ không? | Đưa bản ghi vô nghĩa vào tổng hợp |
-| **Thiếu tham chiếu** | `customerId = C99` không có trong bảng khách | Inner join, nhóm `UNKNOWN` hay chờ bổ sung dữ liệu? | Bản ghi âm thầm biến mất sau join |
-| **Trùng bản ghi y hệt** | Gửi `O-101` hai lần với cùng dữ liệu | Có phải giao hàng lại cùng một sự kiện? | Đếm doanh thu hai lần |
-| **Trùng khóa nhưng khác nội dung** | `O-102` có hai số tiền khác nhau | Bản sửa có phiên bản hợp lệ hay xung đột? | Chọn ngẫu nhiên một số tiền |
-| **Trùng sau chuẩn hóa** | `" o-101 "` và `"O-101"` | Khóa so sánh là giá trị thô hay đã chuẩn hóa? | Hai bản ghi nghiệp vụ giống nhau không bị nhận diện |
+| **Missing field** | Absent `customerId`, `status = null` | Is the field required or optional? | Cannot join or evaluate filter predicates |
+| **Empty after normalization** | `orderId = "   "` | Is whitespace-only treated as missing? | Generates empty key merging unrelated orders |
+| **Syntax/type error** | Date `2026-11-32`, amount `abc` | Can it be parsed per the published format? | Parse crash or misinterpreted value |
+| **Business rule violation** | Amount `0` when contract requires `> 0` | Is the value within the valid domain? | Pollutes aggregations with meaningless records |
+| **Missing reference** | `customerId = C99` absent from customer table | Inner join, `UNKNOWN` group, or wait for data? | Records silently vanish after join |
+| **Identical duplicate** | `O-101` delivered twice with identical payload | Is it a redelivery of the same event? | Double-counts revenue |
+| **Same key, different content** | `O-102` appears with two different amounts | Is it a valid versioned revision or a conflict? | Randomly picks an arbitrary amount |
+| **Duplicate after normalization** | `" o-101 "` and `"O-101"` | Is key comparison raw or normalized? | Same business entity goes unrecognized |
 
-Một giá trị có thể **có mặt nhưng vẫn không hợp lệ**. Ví dụ `"0"` không thiếu, nhưng sai nếu hợp đồng yêu cầu `amount > 0`. Ngược lại `region` thiếu chưa chắc là lỗi nếu nghiệp vụ cho phép nhóm `UNKNOWN`. Vì vậy, không được thay thế tất cả tình huống bằng một lệnh `filter(Objects::nonNull)`.
+A value can be **present yet still invalid**. For example, `"0"` is not missing, but it is invalid if the contract mandates `amount > 0`. Conversely, a missing `region` may not be an error if the business permits an `UNKNOWN` group. Therefore, never replace all checks with a single `filter(Objects::nonNull)`.
 
-### Phân biệt `null`, thiếu trường, chuỗi rỗng và giá trị mặc định
+### Distinguishing `null`, Absent Fields, Empty Strings, and Defaults
 
-Trong JSON, **không có thuộc tính** và **thuộc tính có giá trị `null`** có thể biểu đạt hai trạng thái khác nhau. Trong CSV, ô trống hoặc chuỗi chỉ chứa khoảng trắng thường cần quy ước riêng. Trong Java, đối tượng sau parse có thể đều nhận `null`, làm mất khác biệt nếu không ghi lại lúc nhận dữ liệu.
+In JSON, **an omitted property** and **a property set to `null`** can express two distinct states. In CSV, blank cells or whitespace-only strings often require explicit conventions. In Java, parsed objects may map both to `null`, erasing the distinction unless captured at ingestion.
 
-- Với khóa và trường quyết định tiền, nên xem `null`, vắng mặt hoặc rỗng sau `strip()` là lỗi **thiếu bắt buộc**, trừ khi hợp đồng công bố khác.
-- Với trường tùy chọn, có thể gán giá trị mặc định **chỉ khi giá trị đó không làm sai ý nghĩa nghiệp vụ**, đồng thời ghi nhận đã dùng mặc định.
-- **Không gán `amount = 0` cho số tiền bị thiếu** chỉ để pipeline chạy tiếp: như vậy có thể âm thầm làm giảm tổng doanh thu.
-- **Không gán ngày hiện tại cho ngày giao dịch bị thiếu**: sẽ thay đổi khóa nhóm và khiến kết quả phụ thuộc thời gian chạy.
-- Nếu thiếu khu vực, phải quy định rõ có loại khỏi báo cáo, đưa vào `UNKNOWN` hay chờ dữ liệu tham chiếu; mỗi phương án có ý nghĩa thống kê khác nhau.
+- For keys and revenue-determining fields, treat `null`, absent, or blank after `strip()` as a **missing required field** error unless the contract states otherwise.
+- For optional fields, apply a default **only when that default does not distort business meaning**, and track when defaults were used.
+- **Never substitute `amount = 0` for a missing amount** just to keep the pipeline running: doing so silently depresses total revenue.
+- **Never substitute today's date for a missing transaction date**: it alters grouping keys and makes output depend on execution time.
+- If region is missing, explicitly choose whether to exclude, bucket into `UNKNOWN`, or wait for reference data; each option carries different statistical semantics.
 
-## 4. Mẫu hợp đồng xử lý theo trường
+## 4. Per-Field Processing Contract Template
 
-Trước khi viết Java, điền bảng quy tắc với tên trường, nguồn, kiểu chuẩn, điều kiện chấp nhận, hành động khi lỗi và mã lý do. Một hợp đồng minh họa cho báo cáo doanh thu:
+Before writing Java, fill out a rule table listing field name, source, canonical type, acceptance condition, failure action, and reason code. An illustrative contract for the revenue report:
 
-| Trường | Chuẩn hóa và điều kiện hợp lệ | Nếu thiếu hoặc sai | Mã lỗi minh họa |
+| Field | Normalization & validity condition | If missing or invalid | Illustrative error code |
 |---|---|---|---|
-| `orderId` | `strip()`, chữ hoa theo `Locale.ROOT`, không rỗng; duy nhất theo đơn trong snapshot | Cách ly, không tổng hợp | `MISSING_ORDER_ID` |
-| `customerId` | `strip()`, chữ hoa, không rỗng | Cách ly | `MISSING_CUSTOMER_ID` |
-| `amountText` | Số thập phân dương, tối đa 2 chữ số sau dấu chấm theo định dạng nguồn đã công bố | Cách ly, không suy đoán tiền | `MISSING_AMOUNT`, `INVALID_AMOUNT` |
-| `status` | `strip()`, chữ hoa, thuộc `{PAID, CANCELLED}` trong ví dụ | Cách ly nếu thiếu hoặc ngoài tập giá trị | `MISSING_STATUS`, `INVALID_STATUS` |
-| `dayText` | Ngày ISO `yyyy-MM-dd`, chuyển thành `LocalDate` | Cách ly, không tự lấy ngày hệ thống | `MISSING_DAY`, `INVALID_DAY` |
-| Khách hàng tham chiếu | Một `customerId` chỉ có một khu vực; tra cứu trên snapshot xác định | Cách ly đơn chưa khớp trong báo cáo này | `MISSING_CUSTOMER_REFERENCE` |
+| `orderId` | `strip()`, uppercase with `Locale.ROOT`, non-empty; unique per order in snapshot | Quarantine, do not aggregate | `MISSING_ORDER_ID` |
+| `customerId` | `strip()`, uppercase, non-empty | Quarantine | `MISSING_CUSTOMER_ID` |
+| `amountText` | Positive decimal, at most 2 decimal places per published source format | Quarantine, never guess amount | `MISSING_AMOUNT`, `INVALID_AMOUNT` |
+| `status` | `strip()`, uppercase, in `{PAID, CANCELLED}` for this example | Quarantine if missing or out of set | `MISSING_STATUS`, `INVALID_STATUS` |
+| `dayText` | ISO date `yyyy-MM-dd`, parsed to `LocalDate` | Quarantine, never use system date | `MISSING_DAY`, `INVALID_DAY` |
+| Customer reference | One `customerId` maps to one region; looked up in deterministic snapshot | Quarantine unmatched orders in this report | `MISSING_CUSTOMER_REFERENCE` |
 
-**Chính sách trùng trong ví dụ:** so sánh trên **bản ghi đã chuẩn hóa**, dùng `orderId` làm khóa nghiệp vụ. Bản xuất hiện đầu tiên mà **hợp lệ** được giữ. Bản kế tiếp giống hệt được đếm là `DUPLICATE_IDENTICAL` và không cộng lần hai; bản kế tiếp cùng khóa nhưng khác nội dung bị cách ly với `CONFLICTING_DUPLICATE`. Đây là chính sách đơn giản dành cho dữ liệu snapshot minh họa, không phải cách xử lý mọi trường hợp cập nhật đơn hàng thực tế.
+**Duplicate policy in this example:** compare on **normalized records**, using `orderId` as the business key. The first **valid** occurrence is kept. Subsequent identical occurrences are counted as `DUPLICATE_IDENTICAL` and not added again; subsequent occurrences with the same key but different content are quarantined as `CONFLICTING_DUPLICATE`. This is a simple policy for illustrative snapshots, not how every real-world order update should be handled.
 
-### Bốn quyết định phải xuất hiện trong hợp đồng
+### Four Decisions Every Contract Must State
 
-1. **Chấp nhận:** bản ghi đáp ứng schema và điều kiện nghiệp vụ, được chuyển sang bước tiếp theo.
-2. **Chuẩn hóa/sửa an toàn:** ví dụ bỏ khoảng trắng, chuyển mã định danh sang chữ hoa hoặc chuyển chuỗi ngày theo một định dạng đã biết. Cần lưu version của quy tắc để chạy lại nhất quán.
-3. **Cách ly (*quarantine/dead-letter*):** giữ mã lỗi, định danh nguồn, vị trí bản ghi, thời gian nhận và thông tin đủ để sửa rồi xử lý lại. Không hiển thị dữ liệu nhạy cảm tùy tiện trong log.
-4. **Dừng lô hoặc cảnh báo:** dùng khi không thể tin cậy toàn bộ kết quả, chẳng hạn schema thay đổi hàng loạt, tỷ lệ bản ghi lỗi vượt ngưỡng hoặc bảng tham chiếu bị trùng khóa nghiêm trọng.
+1. **Accept:** the record satisfies schema and business rules and proceeds downstream.
+2. **Normalize/safely repair:** e.g., trim whitespace, uppercase identifiers, or parse date strings in a known format. Persist the rule version for consistent reruns.
+3. **Quarantine (*dead-letter*):** retain error code, source identifier, record location, ingestion timestamp, and enough context to fix and reprocess. Never expose sensitive fields arbitrarily in logs.
+4. **Halt batch or alert:** triggered when overall output cannot be trusted—such as widespread schema breakage, error rate exceeding threshold, or severe duplicate keys in reference data.
 
-Chỉ định thêm **người/chức năng chịu trách nhiệm sửa dữ liệu**, khoảng thời gian xử lý lại và xem bản sửa có thay thế số liệu đã công bố hay không. Quyết định nghiệp vụ này quan trọng ngang với đoạn mã lọc dữ liệu.
+Also designate **who/which role is responsible for fixing data**, the reprocessing window, and whether corrections replace previously published figures. These business decisions are just as important as the filtering code.
 
-## 5. Thứ tự xử lý có thể làm thay đổi kết quả
+## 5. Processing Order Can Change Results
 
-Pipeline trong ví dụ sử dụng các bước:
+The example pipeline uses this sequence:
 
 ```text
-Đầu vào thô
-  → chuẩn hóa, kiểm tra kiểu và giá trị
-  → kiểm tra trùng theo orderId trên bản ghi hợp lệ
-  → lọc trạng thái PAID
-  → inner join theo customerId
+Raw input
+  → normalize, validate types and values
+  → check duplicates by orderId across valid records
+  → filter status PAID
+  → inner join on customerId
   → group by (day, region)
   → count + sum(amount)
-  → ghi báo cáo và đối soát với luồng cách ly
+  → write report and reconcile with quarantine stream
 ```
 
-Thứ tự này cần được công bố vì:
+This order must be declared explicitly because:
 
-- Nếu **lọc trước khi kiểm tra hợp lệ**, một đơn `CANCELLED` có số tiền sai có thể bị bỏ qua, khiến thống kê lỗi thấp hơn thực tế. Điều này có thể hợp lý nếu hợp đồng chỉ cần kiểm tra đơn `PAID`, nhưng phải chọn có chủ đích.
-- Nếu **chống trùng trước chuẩn hóa**, `" o-101 "` và `"O-101"` có thể bị coi là hai khóa khác nhau.
-- Nếu **join trước khi kiểm tra tính duy nhất của bảng khách hàng**, một bản ghi có thể nhân thành hai bản và doanh thu bị cộng gấp đôi.
-- Nếu **gom nhóm rồi mới khử trùng**, thông tin từng `orderId` đã mất; khó trừ phần tiền được tính lặp.
-- Nếu **mặc định dữ liệu thiếu thành giá trị 0/UNKNOWN không có quy tắc**, hệ thống vẫn có báo cáo nhưng báo cáo không còn cùng định nghĩa với hợp đồng.
+- If you **filter before validating**, a `CANCELLED` order with an invalid amount may be ignored, lowering error metrics. That may be acceptable if the contract only checks `PAID` orders, but it must be an intentional choice.
+- If you **deduplicate before normalizing**, `" o-101 "` and `"O-101"` may be treated as two distinct keys.
+- If you **join before verifying uniqueness of the customer table**, one record can multiply into two and double revenue.
+- If you **group before deduplicating**, individual `orderId`s are lost, making it hard to subtract double-counted amounts.
+- If you **default missing data to 0/UNKNOWN without rules**, the system still produces a report, but it no longer matches the contract definition.
 
-Đối với dữ liệu có phiên bản, việc chọn bản ghi hiện hành phải xét **phiên bản hoặc thời điểm hiệu lực theo nghiệp vụ**, không dựa vào thứ tự nhận ngẫu nhiên. Một sự kiện `REFUNDED` đến sau `PAID` có thể cần bù trừ doanh thu, chứ không thể xử lý như bản sao bị bỏ.
+For versioned data, choosing the active record must rely on **business version or effective timestamp**, never arbitrary arrival order. A `REFUNDED` event arriving after `PAID` may require offsetting revenue rather than being dropped as a duplicate.
 
-## 6. Ví dụ Java 17: quy tắc đầy đủ cho một lô đơn hàng
+## 6. Java 17 Example: Full Rules for an Order Batch
 
-Ví dụ sử dụng Java Collections và Stream API để diễn giải kết quả. Dữ liệu giả lập gồm mười bản ghi, có đủ trường hợp thiếu tiền, sai tiền, trùng y hệt, trùng xung đột và không có khách hàng tham chiếu.
+This example uses Java Collections and the Stream API to compute and explain the result. Mock data contains ten records covering missing amount, invalid amount, identical duplicate, conflicting duplicate, and missing customer reference.
 
-**Hợp đồng của đoạn mã:** ID được chuẩn hóa bằng `strip()` và `toUpperCase(Locale.ROOT)`; số tiền là số dương, có tối đa hai chữ số thập phân; ngày theo ISO; `PAID` và `CANCELLED` là hai trạng thái được chấp nhận; trùng khóa theo `orderId` giữ bản hợp lệ đầu tiên và ghi lý do cho các bản tiếp theo. Với SQL hoặc nguồn lớn, cần giữ cùng quy tắc dù cách triển khai khác.
+**Code contract:** IDs are normalized via `strip()` and `toUpperCase(Locale.ROOT)`; amounts are positive with at most two decimal places; dates are ISO; `PAID` and `CANCELLED` are accepted statuses; duplicate `orderId`s retain the first valid record and record reasons for subsequent ones. For SQL or large-scale sources, enforce the exact same rules regardless of implementation.
 
 ```java
 import java.math.BigDecimal;
@@ -141,7 +141,7 @@ public class ProcessingContractDemo {
     record Accepted(Order order) implements Validation {}
     record Rejected(String code) implements Validation {}
 
-    // Khóa và trạng thái có quy ước không phân biệt chữ hoa/thường.
+    // Keys and statuses follow case-insensitive conventions.
     static String normalizeCode(String text) {
         return text == null ? null : text.strip().toUpperCase(Locale.ROOT);
     }
@@ -167,7 +167,7 @@ public class ProcessingContractDemo {
             return new Rejected("MISSING_DAY");
 
         String moneyText = raw.amountText().strip();
-        // Chỉ chấp nhận các chữ số và tùy chọn 1-2 chữ số thập phân.
+        // Accept only digits with optional 1-2 decimal places.
         if (!moneyText.matches("[0-9]+([.][0-9]{1,2})?"))
             return new Rejected("INVALID_AMOUNT");
 
@@ -198,10 +198,10 @@ public class ProcessingContractDemo {
         );
 
         Map<String, String> regionByCustomer = Map.of(
-            "C01", "Bắc", "C02", "Nam"
+            "C01", "North", "C02", "South"
         );
 
-        // Dùng LinkedHashMap để thể hiện chính sách giữ bản hợp lệ đầu tiên.
+        // Use LinkedHashMap to reflect the policy of keeping the first valid record.
         Map<String, Order> unique = new LinkedHashMap<>();
         List<String> quarantine = new ArrayList<>();
         int invalid = 0, identicalDuplicate = 0, conflictingDuplicate = 0;
@@ -270,120 +270,120 @@ public class ProcessingContractDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 raw=10 valid=8 invalid=2 unique=6 identicalDuplicate=1 conflictingDuplicate=1
 paid=5 unmatched=1 included=4 groups=2
-2026-11-01 | Bắc | 2 | 170000
-2026-11-01 | Nam | 2 | 110000
+2026-11-01 | North | 2 | 170000
+2026-11-01 | South | 2 | 110000
 row=3 code=MISSING_AMOUNT
 row=4 code=INVALID_AMOUNT
 row=6 code=CONFLICTING_DUPLICATE id=O-102
 id=O-105 code=MISSING_CUSTOMER_REFERENCE
 ```
 
-Hai cách nhìn của kết quả:
+Two views of the result:
 
-**Theo số bản ghi:** `10 đầu vào = 2 không hợp lệ + 1 trùng y hệt + 1 trùng xung đột + 1 CANCELLED + 1 thiếu khách hàng + 4 được tổng hợp`. Các tập này là các nhánh xử lý theo đúng thứ tự nêu trong hợp đồng, vì thế tổng của chúng bằng số dòng ban đầu.
+**By record count:** `10 inputs = 2 invalid + 1 identical duplicate + 1 conflicting duplicate + 1 CANCELLED + 1 missing customer + 4 aggregated`. These buckets are mutually exclusive processing branches following the contract order, so their sum equals the initial row count.
 
-**Theo doanh thu:** bốn đơn đã thanh toán được chấp nhận gồm `O-101 = 120000`, `O-102 = 80000`, `O-107 = 30000`, `O-108 = 50000`. Tổng `280000`, chia thành hai nhóm `Bắc = 170000` và `Nam = 110000`. Đơn `O-105 = 50000` có status `PAID` nhưng không có khu vực tham chiếu nên không thuộc **định nghĩa báo cáo** ở đây; sự chênh lệch phải được giải thích trong số liệu đối soát.
+**By revenue:** the four accepted paid orders are `O-101 = 120000`, `O-102 = 80000`, `O-107 = 30000`, `O-108 = 50000`. Total is `280000`, split into `North = 170000` and `South = 110000`. Order `O-105 = 50000` has status `PAID` but lacks a reference region, so it falls outside **this report's definition**; the variance must be explained in reconciliation metrics.
 
-Trong đoạn mã, `quarantine` chỉ giữ **mã lý do và thông tin định vị tối thiểu** để dễ đọc ví dụ. Hệ thống thực tế cần gắn bản ghi hoặc tham chiếu an toàn đến nguồn, thời gian, phiên bản schema và trạng thái xử lý lại. Với dữ liệu nhạy cảm, phân quyền truy cập và hạn chế ghi thông tin cá nhân vào log.
+In the code, `quarantine` stores only **reason codes and minimal locator info** to keep the example readable. Production systems must attach the record or a secure reference to source, timestamp, schema version, and reprocessing state. For sensitive data, apply access controls and limit personal details in logs.
 
-### Giới hạn có chủ đích của ví dụ
+### Intentional Limitations of the Example
 
-- **Bản hợp lệ đầu tiên được giữ** chỉ thích hợp cho snapshot đơn giản. Dữ liệu có cập nhật phải dùng `version`, `updatedAt`, sequence hoặc quyết định nghiệp vụ được công bố; không nên để thứ tự nhận quyết định ngẫu nhiên kết quả.
-- `Map` trong JVM chỉ nhớ khóa trong **một lượt chạy**; không chống được bản gửi lặp từ lô trước, lần chạy lại hoặc consumer khác.
-- Mỗi `orderId` được coi là một đơn duy nhất. Nếu nguồn gửi nhiều **event** khác nhau cho cùng một đơn, cần phân biệt `eventId` với `orderId` và ý nghĩa của từng sự kiện.
-- Ví dụ dùng `Map<String, String>` làm bảng tham chiếu, nên khóa khách hàng tự nhiên là duy nhất. Join với một bảng chứa nhiều hàng cho một khách có thể làm **nhân số dòng**.
-- Đây là minh họa hợp đồng xử lý, chưa thay thế kiểm thử nghiệp vụ, kiểm thử tải hay đánh giá chất lượng dữ liệu ngoài thực tế.
+- **Keeping the first valid record** suits only simple snapshots. Data with updates must use `version`, `updatedAt`, sequence, or a published business rule; never let arrival order randomly determine the outcome.
+- An in-JVM `Map` remembers keys only for **a single run**; it cannot guard against redeliveries from earlier batches, reruns, or other consumers.
+- Each `orderId` is treated as a single unique order. If the source emits multiple distinct **events** per order, distinguish `eventId` from `orderId` and define each event's semantics.
+- The example uses `Map<String, String>` for reference lookup, so customer keys are inherently unique. Joining against a table with multiple rows per customer can **multiply rows**.
+- This illustrates a processing contract; it does not replace business testing, load testing, or real-world data quality profiling.
 
-## 7. Chọn hành động nào khi gặp lỗi?
+## 7. Choosing the Right Action on Error
 
-Quyết định không thể dựa duy nhất vào việc dữ liệu “trông có vẻ sai”. Hãy đánh giá **mức ảnh hưởng đến kết quả** và **khả năng sửa một cách xác định**:
+Decisions cannot rely solely on whether data “looks wrong”. Evaluate **impact on results** and **deterministic fixability**:
 
-| Tình huống | Hành động có thể hợp lý | Điều kiện kèm theo |
+| Scenario | Potentially reasonable action | Accompanying conditions |
 |---|---|---|
-| Có khoảng trắng thừa trong mã | Chuẩn hóa rồi chấp nhận | Quy ước chuẩn hóa được công bố, không gây gộp nhầm hai mã khác nhau |
-| Thiếu một ghi chú tùy chọn | Giữ `null` hoặc điền mặc định | Trường không tham gia phép tính hoặc mặc định có ý nghĩa nghiệp vụ rõ |
-| Thiếu số tiền bắt buộc | Cách ly | Không biến thành 0 nếu không có quy tắc kế toán hợp lệ |
-| Ngày không thể parse | Cách ly hoặc dừng lô nếu xảy ra hàng loạt | Không tự gán ngày chạy hệ thống |
-| Trùng sự kiện giống hệt | Chống trùng, ghi số liệu | Có khóa nhận diện ổn định và phạm vi chống trùng xác định |
-| Trùng khóa nhưng khác số tiền | Chọn bản có phiên bản mới nhất hoặc cách ly | Chỉ chọn mới nhất nếu có version/sequence đáng tin và quy tắc cập nhật |
-| Thiếu khách hàng tham chiếu | Cách ly, chờ bổ sung hoặc nhóm `UNKNOWN` | Báo cáo phải nêu rõ lựa chọn và lượng dữ liệu bị ảnh hưởng |
-| Tỷ lệ lỗi tăng đột biến hoặc schema đổi | Dừng/cảnh báo, điều tra nguồn | Có ngưỡng và người xử lý được xác định trước |
+| Extra whitespace in code | Normalize then accept | Normalization rule published; does not merge distinct codes |
+| Missing optional note | Keep `null` or fill default | Field does not participate in calculations, or default has clear business meaning |
+| Missing required amount | Quarantine | Do not coerce to 0 without a valid accounting rule |
+| Unparseable date | Quarantine or halt batch if widespread | Never substitute system run date |
+| Identical duplicate event | Deduplicate, record metrics | Stable identity key and defined deduplication scope |
+| Same key, different amount | Pick latest version or quarantine | Pick latest only with reliable version/sequence and update rules |
+| Missing customer reference | Quarantine, wait for backfill, or `UNKNOWN` group | Report must disclose the choice and affected volume |
+| Spiking error rate or schema drift | Halt/alert, investigate source | Predefined thresholds and designated responder |
 
-**Loại bản ghi khỏi phép tính không đồng nghĩa xóa dữ liệu vĩnh viễn.** Một luồng cách ly có thông tin đủ để truy nguyên giúp sửa và phát lại có kiểm soát. Ngược lại, bản ghi `CANCELLED` hợp lệ nhưng không thỏa điều kiện `status=PAID` được **lọc theo nghiệp vụ**, không phải lỗi dữ liệu. Cần có bộ đếm riêng để không trộn hai nguyên nhân.
+**Excluding a record from calculation does not mean deleting it permanently.** A quarantine stream with full lineage enables controlled correction and replay. Conversely, a valid `CANCELLED` record failing `status=PAID` is **filtered by business rule**, not a data error. Maintain separate counters so the two causes are never conflated.
 
-## 8. Trùng bản ghi: khóa, phạm vi và phiên bản
+## 8. Duplicate Records: Keys, Scope, and Versions
 
-### 8.1. Trùng theo toàn bộ nội dung hay theo khóa?
+### 8.1. Deduplicate by Full Content or by Key?
 
-`distinct()` của Java Stream sử dụng `equals`/`hashCode`: với `record` như `Order`, mọi thành phần của record tham gia so sánh. Điều này có thể loại hai bản ghi **y hệt**, nhưng không phát hiện được **cùng `orderId`, khác `amount`**. Trong dữ liệu nghiệp vụ, thường cần khóa rõ ràng:
+Java Stream's `distinct()` uses `equals`/`hashCode`: for a `record` like `Order`, every component participates in comparison. That removes **identical** duplicates, yet fails to detect **same `orderId`, different `amount`**. Business data typically requires explicit keys:
 
-- `orderId`: đại diện **đơn hàng**; phù hợp khi báo cáo cần một trạng thái hiện hành cho mỗi đơn.
-- `eventId`: đại diện **sự kiện**; phù hợp để xác định một thông điệp bị gửi lại.
-- `(source, sourceRecordId)`: hỗ trợ phân biệt ID trùng nhau nhưng đến từ hệ thống khác nhau.
-- `(orderId, version)`: thể hiện các phiên bản; khi tính trạng thái hiện hành phải xác định phiên bản được chọn và cách cộng/trừ giá trị cũ.
+- `orderId`: represents an **order**; suited when reports require one current state per order.
+- `eventId`: represents an **event**; suited to detect a redelivered message.
+- `(source, sourceRecordId)`: distinguishes overlapping IDs originating from different systems.
+- `(orderId, version)`: represents revisions; when computing current state, define which revision wins and how old values are retracted/replaced.
 
-Nếu chính sách định danh chưa rõ, dùng `Set` hoặc `distinct()` theo cảm tính có thể làm mất giao dịch hợp lệ hoặc giữ bản ghi sai.
+Without clear identity policies, casually using `Set` or `distinct()` can drop valid transactions or retain wrong records.
 
-### 8.2. Quy tắc xung đột phải quyết định được cùng một kết quả
+### 8.2. Conflict Rules Must Determine the Same Output
 
-Các chính sách thường gặp:
+Common policies:
 
-1. **Reject/quarantine** toàn bộ bản trùng xung đột để điều tra; ví dụ code ở trên giữ bản đầu đã chấp nhận và cách ly bản sau.
-2. **Chọn phiên bản cao nhất** bằng sequence có tính duy nhất và thứ tự đáng tin cậy; nêu cách xử lý khi hai dòng có cùng version.
-3. **Chọn theo thời điểm hiệu lực nghiệp vụ** khi có timestamp đáng tin; tránh nhầm thời điểm nhập kho với thời điểm giao dịch.
-4. **Gộp theo phép toán nghiệp vụ** nếu nguồn là các dòng giao dịch độc lập, ví dụ một khoản thanh toán và một khoản hoàn tiền. Khi đó cộng/trừ theo ledger có thể đúng hơn việc chọn một bản.
+1. **Reject/quarantine** all conflicting duplicates for investigation; the code above keeps the first accepted record and quarantines subsequent conflicts.
+2. **Select the highest version** via a unique, reliably ordered sequence; specify tie-breaking if two rows share the same version.
+3. **Select by business effective time** when reliable timestamps exist; avoid confusing warehouse ingestion time with transaction time.
+4. **Merge via business operations** if source rows are independent transactions—e.g., a payment and a refund. Ledger-style addition/subtraction may be right instead of picking one row.
 
-Với cùng tập dữ liệu nhưng thứ tự đọc khác nhau, chính sách “bản đầu tiên thắng” có thể cho kết quả khác. Trong pipeline phân tán, thứ tự đến giữa các partition cũng có thể không ổn định. Nếu cần kết quả tái lập, dùng phiên bản hoặc quy tắc thứ tự **toàn phần và xác định**; với xung đột không thể quyết định, hãy cách ly để xử lý.
+Given the same dataset read in a different order, a “first-seen wins” policy can yield different results. In distributed pipelines, arrival order across partitions can also be non-deterministic. For reproducible outputs, use versions or a **total, deterministic ordering rule**; quarantine unresolvable conflicts.
 
-### 8.3. Khử trùng trong streaming cần state có vòng đời
+### 8.3. Streaming Deduplication Requires Lifecycle-Managed State
 
-Trong batch, có thể kiểm tra toàn bộ tập ID của một snapshot. Trong streaming, sự kiện đến liên tục nên state các ID đã thấy sẽ tăng nếu không có giới hạn. Một cửa sổ khử trùng theo `eventId` có thể cần TTL; nhưng nếu bản sao đến sau TTL, nó vẫn có nguy cơ được tính lại. TTL là **thỏa hiệp giữa độ chính xác, lượng trạng thái và thời gian phát lại**; nó phải dựa trên đặc tính nguồn và yêu cầu nghiệp vụ.
+In batch, you can inspect the entire set of IDs in a snapshot. In streaming, events arrive continuously, so seen-ID state grows unbounded unless limited. A deduplication window by `eventId` may require a TTL; however, if a duplicate arrives after the TTL expires, it risks being counted again. TTL is a **trade-off between correctness, state size, and replay window**; it must be grounded in source behavior and business requirements.
 
-**Event time** và **processing time** cũng ảnh hưởng đến tính đúng: một đơn thuộc cửa sổ 10:00–10:05 theo thời điểm giao dịch có thể đến lúc 10:08. Watermark và chính sách late events quyết định cửa sổ có nhận cập nhật muộn hay không. Nếu một khoản đã được cộng rồi bị hủy, hệ thống cần cơ chế **retraction**, upsert hoặc bản ghi bù; chỉ khử trùng event không đủ.
+**Event time** and **processing time** also affect correctness: an order belonging to the 10:00–10:05 window by transaction time may arrive at 10:08. Watermarks and late-event policies decide whether the window accepts late updates. If an amount was added and later canceled, the system needs **retraction**, upsert, or compensating records; event deduplication alone is insufficient.
 
-## 9. Batch, streaming và phân tán: cùng hợp đồng, khác cách thực thi
+## 9. Batch, Streaming, and Distributed: Same Contract, Different Execution
 
-| Khía cạnh | Batch / Collections | Streaming | Phân tán |
+| Aspect | Batch / Collections | Streaming | Distributed |
 |---|---|---|---|
-| **Phạm vi chống trùng** | Trong lô hoặc snapshot xác định | Theo key và khoảng thời gian/state retention | Phải đảm bảo cùng khóa được xử lý nhất quán giữa các partition |
-| **Lỗi dữ liệu** | Tạo file/bảng lỗi cùng `runId` | Dead-letter topic/side output và thông tin nguồn | Tổng hợp chỉ số lỗi từ mọi worker |
-| **Chọn bản ghi hiện hành** | Có thể xem toàn bộ các phiên bản rồi sắp xếp | Cần lưu state, xử lý sự kiện đến muộn hoặc cập nhật | Phải định tuyến cùng khóa và quản lý xung đột |
-| **Khôi phục** | Chạy lại trên snapshot cố định | Replay từ nguồn, khôi phục state/checkpoint | Cần nhất quán state và tiến độ giữa các nút |
-| **Giới hạn tài nguyên** | Heap, GC, kích thước `Map` | State tăng theo key/window, backpressure, lag | Shuffle, skew, mạng và phân phối state |
+| **Deduplication scope** | Within bounded batch or snapshot | By key and time/state retention window | Must route/process same key consistently across partitions |
+| **Data errors** | Write error file/table tagged with `runId` | Dead-letter topic/side output with source metadata | Aggregate error metrics across all workers |
+| **Selecting current record** | Can inspect all revisions and sort | Needs state, handles late or updating events | Must route same key together and manage conflicts |
+| **Recovery** | Rerun against fixed snapshot | Replay from source, restore state/checkpoint | Coordinate state and progress consistently across nodes |
+| **Resource limits** | Heap, GC, `Map` size | State growth by key/window, backpressure, lag | Shuffle, skew, network, and state distribution |
 
-### Chạy lại không được tạo tác động lặp
+### Reruns Must Not Cause Duplicate Side Effects
 
-Một tác vụ có thể ghi báo cáo thành công rồi mất kết nối trước khi nhận xác nhận. Nếu chạy lại và `INSERT` thêm dòng `(day, region)`, kết quả có thể trùng dù các bước lọc và khử trùng đầu vào đều đúng. Hãy thiết kế đầu ra **idempotent**: dùng khóa duy nhất, `UPSERT` hoặc ghi đè partition/snapshot có kiểm soát, tùy mô hình dữ liệu.
+A task may write a report successfully and lose connection before receiving acknowledgment. If a rerun executes another `INSERT` for `(day, region)`, the output duplicates even when input validation and deduplication are spotless. Design **idempotent** outputs: use unique keys, `UPSERT`, or controlled partition/snapshot overwrites, depending on the data model.
 
-Với hệ thống sự kiện, **at-least-once** có thể phát lại cùng thông điệp; **exactly-once** chỉ có nghĩa trong phạm vi cơ chế nguồn, state và sink thật sự hỗ trợ. Không nên xem khả năng khôi phục offset/checkpoint là bảo đảm rằng một API hoặc database bên ngoài sẽ không nhận yêu cầu hai lần. Hợp đồng cần nói rõ điều gì xảy ra khi lỗi giữa các bước **đọc → cập nhật state → ghi kết quả**.
+In event-driven systems, **at-least-once** delivery can replay the same message; **exactly-once** holds only within the scope truly supported by source, state, and sink mechanisms. Never mistake offset/checkpoint recovery for a guarantee that an external API or database will never receive a request twice. The contract must state what happens on failures between **read → state update → sink write**.
 
-### Điều tiết tải và dòng lỗi
+### Backpressure and Error Streams
 
-Nếu lượng lỗi hoặc dữ liệu mới đến vượt tốc độ xử lý, hàng đợi có thể tăng. **Backpressure** giúp điều tiết tốc độ hoặc số lượng bản ghi đang xử lý; cần theo dõi lag, kích thước state, số lần retry, tốc độ ghi vào luồng cách ly. Không được để một sink lỗi quá tải làm pipeline silently drop bản ghi. Retry nên dành cho **lỗi tạm thời** (ví dụ timeout), còn lỗi định dạng xác định thường cần cách ly thay vì retry vô hạn.
+If error volume or incoming traffic outpaces processing throughput, queues grow. **Backpressure** throttles intake rate or active in-flight records; monitor lag, state size, retry counts, and quarantine write throughput. Never let an overloaded error sink cause the pipeline to silently drop records. Reserve retries for **transient errors** (such as timeouts), whereas deterministic format errors typically belong in quarantine rather than infinite retries.
 
-## 10. Theo dõi chất lượng và kiểm chứng kết quả
+## 10. Quality Monitoring and Result Verification
 
-Một hợp đồng xử lý hoàn chỉnh cần có **bộ đếm và phép đối soát** tương ứng từng quyết định. Với ví dụ Java:
+A complete processing contract includes **counters and reconciliation checks** corresponding to each decision. For the Java example:
 
-| Chỉ số | Giá trị | Ý nghĩa |
+| Metric | Value | Meaning |
 |---|---:|---|
-| `input_count` | 10 | Tổng dòng đã nhận |
-| `invalid_count` | 2 | Thiếu số tiền hoặc sai định dạng số tiền |
-| `identical_duplicate_count` | 1 | Bản gửi lại y hệt, đã bỏ |
-| `conflicting_duplicate_count` | 1 | Cùng khóa nhưng khác nội dung, đã cách ly |
-| `unique_valid_count` | 6 | Số đơn hợp lệ duy nhất còn lại |
-| `business_filtered_count` | 1 | Đơn `CANCELLED` hợp lệ, không tính doanh thu |
-| `unmatched_reference_count` | 1 | Đơn `PAID` không tìm được khu vực |
-| `accepted_count` | 4 | Số đơn thực sự được tổng hợp |
-| `report_group_count` | 2 | Số cặp `(day, region)` |
-| `report_revenue` | 280000 | Tổng doanh thu sau tất cả quy tắc |
+| `input_count` | 10 | Total records received |
+| `invalid_count` | 2 | Missing amount or invalid amount format |
+| `identical_duplicate_count` | 1 | Exact redelivery dropped |
+| `conflicting_duplicate_count` | 1 | Same key, different content; quarantined |
+| `unique_valid_count` | 6 | Remaining unique valid orders |
+| `business_filtered_count` | 1 | Valid `CANCELLED` order excluded from revenue |
+| `unmatched_reference_count` | 1 | `PAID` order missing customer region |
+| `accepted_count` | 4 | Orders actually aggregated |
+| `report_group_count` | 2 | Count of `(day, region)` pairs |
+| `report_revenue` | 280000 | Total revenue after all rules |
 
-Hai đẳng thức kiểm tra rất hữu ích:
+Two very useful verification equations:
 
 ```text
 input_count
@@ -396,33 +396,33 @@ SUM(report.orderCount) = accepted_count = 4
 SUM(report.revenue) = 170000 + 110000 = 280000
 ```
 
-Các đẳng thức này đúng **vì** hợp đồng đã phân chia luồng theo nhánh và đếm bản ghi đúng một lần. Nếu dùng left join, nhiều loại lỗi trên một dòng hoặc phân nhánh một-nhiều, cần định nghĩa đẳng thức khác; không áp công thức mù quáng.
+These equations hold **because** the contract routes records along mutually exclusive branches and counts each record once. With left joins, multiple errors per row, or one-to-many branching, define different invariants; never apply formulas blindly.
 
-### Ngưỡng chất lượng và chính sách vận hành
+### Quality Thresholds and Operational Policies
 
-Ngoài số tuyệt đối, nên theo dõi tỷ lệ `invalid_count / input_count`, `unmatched_reference_count / valid_count`, `conflicting_duplicate_count / input_count` và xu hướng theo nguồn hoặc phiên bản schema. Đặt ngưỡng **theo yêu cầu nghiệp vụ và dữ liệu thực tế**, ví dụ cảnh báo khi tỷ lệ lỗi tăng đột biến; không có một ngưỡng phần trăm phù hợp cho mọi pipeline. Quy định rõ ngưỡng nào chỉ cảnh báo, ngưỡng nào làm **không công bố báo cáo chính thức**.
+Besides absolute counts, track ratios like `invalid_count / input_count`, `unmatched_reference_count / valid_count`, `conflicting_duplicate_count / input_count`, and trends by source or schema version. Set thresholds **based on business needs and real data**—e.g., alerting on sudden error spikes; no single percentage threshold fits every pipeline. Specify which thresholds only raise alerts versus which **block publishing official reports**.
 
-Để lần chạy có thể kiểm chứng, lưu `runId`, nguồn/snapshot, version của hợp đồng, phạm vi thời gian, số dòng từng chặng, checksum hoặc tổng đối soát, trạng thái sink và vị trí tập lỗi. Khi phát lại bản ghi đã sửa, quyết định xem báo cáo cũ sẽ được **thay thế**, **hiệu chỉnh** hay **giữ nguyên cùng phiên bản**.
+To make runs auditable, record `runId`, source/snapshot, contract version, time range, per-stage row counts, checksums or reconciliation totals, sink status, and quarantine location. When replaying corrected records, decide whether old reports are **replaced**, **amended**, or **kept alongside a new version**.
 
-## 11. Checklist thiết kế hợp đồng trước khi viết code
+## 11. Pre-Coding Contract Design Checklist
 
-- **Định danh:** khóa bản ghi, khóa nghiệp vụ, khóa sự kiện và phạm vi duy nhất đã rõ chưa?
-- **Schema:** mỗi trường có kiểu, đơn vị, bắt buộc/tùy chọn, miền giá trị và quy tắc `null`/rỗng chưa?
-- **Chuẩn hóa:** mã, tiền, ngày, múi giờ, Unicode, chữ hoa/thường và thứ tự xử lý có nhất quán không?
-- **Lỗi:** có mã lỗi ổn định, cách ly an toàn, thông tin truy nguyên và người xử lý chưa?
-- **Trùng:** có phân biệt lặp y hệt với xung đột/phiên bản cập nhật không? Quy tắc chọn bản ghi có tái lập được không?
-- **Join:** khóa tham chiếu có duy nhất không? Bản ghi thiếu join có bị mất âm thầm không?
-- **Tổng hợp:** dữ liệu được giữ/bỏ có đúng định nghĩa báo cáo không? Có đối soát số bản ghi và số tiền không?
-- **Khôi phục:** chạy lại cùng snapshot hoặc replay sự kiện có làm thay đổi/nhân đôi đầu ra không?
-- **Vận hành:** đã xác định giới hạn bộ nhớ, state retention, late events, backpressure và ngưỡng cảnh báo chưa?
+- **Identity:** are record keys, business keys, event keys, and uniqueness scopes clear?
+- **Schema:** does every field define type, unit, required/optional, domain, and `null`/empty rules?
+- **Normalization:** are codes, money, dates, time zones, Unicode, casing, and processing order consistent?
+- **Errors:** are error codes stable, quarantine secure, lineage preserved, and ownership assigned?
+- **Duplicates:** are identical repeats distinguished from conflicts/updates? Are selection rules reproducible?
+- **Joins:** are reference keys unique? Are unmatched records prevented from disappearing silently?
+- **Aggregation:** do kept/excluded records match report definitions? Are record counts and monetary totals reconciled?
+- **Recovery:** can rerunning a snapshot or replaying events avoid altering or doubling outputs?
+- **Operations:** are memory bounds, state retention, late events, backpressure, and alert thresholds defined?
 
-## 12. Câu hỏi tự luyện tập
+## 12. Practice Questions
 
-1. Trong báo cáo doanh thu, vì sao gán `amount = 0` khi thiếu dữ liệu thường nguy hiểm hơn đưa bản ghi vào luồng cách ly?
-2. Hai bản ghi cùng `orderId`, một số tiền `100000` và một số tiền `120000`, được nhận theo hai thứ tự khác nhau. Chính sách “bản đầu tiên thắng” có cho kết quả tái lập không? Bạn cần thêm thông tin gì?
-3. Khi nào `distinct()` trên `Stream<Order>` tương đương với khử trùng theo `orderId`? Khi nào nó không đủ?
-4. Một đơn `PAID` được join với hai bản khách hàng cùng khóa. Hãy giải thích nguyên nhân doanh thu bị nhân đôi và cách kiểm tra trước khi `groupingBy`.
-5. Khi một sự kiện bị phát lại sau TTL của state chống trùng, điều gì có thể xảy ra? Hợp đồng nên mô tả thời gian lưu và cách hiệu chỉnh như thế nào?
-6. Một lô có `input_count = 10`, `invalid_count = 2`, `duplicate_count = 2`, nhưng chỉ bốn dòng đi vào tổng hợp. Những nhánh xử lý nào còn phải đếm và giải thích?
+1. In a revenue report, why is setting `amount = 0` on missing data usually more dangerous than quarantining the record?
+2. Two records share `orderId`, one with amount `100000` and another with `120000`, arriving in two different orders. Does a “first-seen wins” policy produce reproducible results? What additional information do you need?
+3. When is `distinct()` on a `Stream<Order>` equivalent to deduplicating by `orderId`? When is it insufficient?
+4. One `PAID` order joins against two customer records sharing the same key. Explain why revenue is doubled and how to guard against this before `groupingBy`.
+5. When an event is replayed after the deduplication state's TTL expires, what can happen? How should the contract specify retention duration and correction mechanisms?
+6. A batch has `input_count = 10`, `invalid_count = 2`, `duplicate_count = 2`, yet only four rows enter aggregation. What remaining processing branches must be counted and accounted for?
 
-**Ghi nhớ:** Quy định xử lý dữ liệu thiếu, sai hoặc trùng là một phần của **hợp đồng nghiệp vụ**, không chỉ là vài phép `filter` trong Java. Hãy xác định chính xác loại lỗi, khóa định danh, chính sách chọn hoặc cách ly, thứ tự biến đổi và phép đối soát **trước khi** cộng doanh thu hay xuất báo cáo. Khi chuyển từ Java Collections/Stream API sang batch, streaming hoặc hệ thống phân tán, giữ nguyên ý nghĩa của hợp đồng và bổ sung quản lý state, cửa sổ thời gian, tải, lỗi và khôi phục để kết quả vẫn kiểm chứng được.
+**Key Takeaway:** Rules for missing, invalid, or duplicate data are part of the **business contract**, not just a few `filter` calls in Java. Define error categories, identity keys, selection or quarantine policies, transformation order, and reconciliation checks **before** summing revenue or publishing reports. When moving from Java Collections/Stream API to batch, streaming, or distributed systems, preserve contract semantics while adding state management, time windows, load control, error handling, and recovery so outputs remain verifiable.

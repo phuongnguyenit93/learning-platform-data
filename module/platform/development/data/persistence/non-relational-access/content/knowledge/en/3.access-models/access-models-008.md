@@ -1,92 +1,92 @@
-# Tránh khóa nóng, bản ghi quá lớn và phân vùng tăng vô hạn
+# Avoiding Hot Keys, Oversized Records, and Unbounded Partitions
 
-## 1. Đặt vấn đề: mô hình lưu trữ tốt phải chịu được dữ liệu và tải tăng trưởng
+## 1. Problem Statement: A Good Storage Model Must Withstand Data and Traffic Growth
 
-Trong ứng dụng Java sử dụng NoSQL, một mô hình dữ liệu có thể hoạt động rất nhanh với vài nghìn bản ghi nhưng suy giảm rõ rệt khi số người dùng hoặc lưu lượng tăng. Nguyên nhân nhiều khi không nằm ở việc thiếu CPU hay RAM của cả cụm mà do **quá nhiều thao tác tập trung vào cùng một khóa, một bản ghi hoặc một phân vùng lưu trữ**.
+In Java applications using NoSQL, a data model can run very fast with a few thousand records yet degrade sharply as users or traffic grow. Often the culprit is not a cluster-wide lack of CPU or RAM, but **too many operations concentrating on a single key, a single record, or a single storage partition**.
 
-Hãy tưởng tượng dịch vụ quản lý bài viết: một bài nổi tiếng nhận hàng chục nghìn lượt xem, thích và bình luận; một tài khoản doanh nghiệp có hàng triệu sự kiện; một biểu đồ quan hệ có một người dùng theo dõi rất nhiều tài khoản. Những thiết kế tưởng hợp lý lúc đầu có thể tạo ra ba vấn đề:
+Imagine an article management service: a viral post receives tens of thousands of views, likes, and comments; an enterprise account generates millions of events; a social graph has one user following huge numbers of accounts. Designs that look sensible at first can trigger three problems:
 
-1. **Khóa nóng (hot key / contention point):** nhiều thao tác cùng tìm đến một khóa, hàng hoặc điểm đồng bộ, gây nghẽn tài nguyên hoặc cạnh tranh ghi.
-2. **Bản ghi/giá trị quá lớn (oversized record / big key):** một document, value hoặc danh sách thuộc cùng một khóa lớn dần, làm tăng chi phí đọc/ghi, truyền dữ liệu và quản lý bộ nhớ.
-3. **Phân vùng tăng vô hạn (unbounded partition):** mọi dữ liệu của một thực thể đổ vào cùng partition, không có giới hạn thực tế về số hàng, byte hay thời gian lưu.
+1. **Hot key / contention point:** many operations converge on one key, row, or synchronization point, causing resource bottlenecks or write contention.
+2. **Oversized record / big key:** one document, value, or list under a single key grows continuously, increasing read/write cost, network transfer, and memory pressure.
+3. **Unbounded partition:** all data for an entity pours into one partition with no practical bound on row count, bytes, or retention time.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập các mô hình document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra và Neo4j. Vì vậy, khi chọn driver, thiết kế đọc/ghi, chỉ mục, tính nhất quán, giao dịch, khả năng mở rộng và xử lý lỗi, cần xem **đơn vị nào thực sự chịu tải**. Tăng số node trong cluster không tự động giải quyết vấn đề nếu mọi request vẫn đi đến một đơn vị ấy.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access document, key-value, wide-column, and graph models via MongoDB, Redis, Cassandra, and Neo4j. When selecting drivers and designing reads/writes, indexes, consistency, transactions, scalability, and error handling, examine **which unit actually bears the load**. Adding nodes to a cluster will not automatically fix the problem if every request still lands on that single unit.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt hot key, cạnh tranh ghi, big document/big key, wide partition và supernode.
-- Nhận diện những thiết kế có mảng, danh sách, partition hoặc quan hệ tăng không giới hạn.
-- Thiết kế **bucketing theo thời gian**, **chia shard có kiểm soát**, **tách bản ghi con**, **phân trang theo khóa** và giới hạn kích thước dữ liệu.
-- Giải thích đánh đổi về truy vấn, giao dịch, nhất quán và chi phí gom kết quả sau khi phân tán ghi.
-- Đo và kiểm thử tải lệch (skewed workload) thay vì chỉ thử tải trung bình.
+- Distinguish hot keys, write contention, big documents/big keys, wide partitions, and supernodes.
+- Spot designs containing unbounded arrays, lists, partitions, or relationships.
+- Design **time-based bucketing**, **controlled sharding**, **child-record splitting**, **key-based pagination**, and data size caps.
+- Explain trade-offs in queries, transactions, consistency, and result-merging costs after distributing writes.
+- Measure and test skewed workloads rather than testing only uniform averages.
 
-## 2. Nhìn đúng ba loại vấn đề
+## 2. Understanding the Three Problem Types Properly
 
-| Vấn đề | Dấu hiệu | Ví dụ | Rủi ro chính |
+| Issue | Symptoms | Example | Primary Risk |
 |---|---|---|---|
-| **Hot key / điểm tranh chấp** | Một khóa nhận tỷ lệ request bất thường; p95/p99 tăng khi concurrency cao | Mọi lượt thích cùng cập nhật `posts._id=P-101` hoặc Redis `like_count:P-101` | Nghẽn tại một khóa, hàng, node/partition; ghi xung đột hoặc hàng đợi dài |
-| **Bản ghi quá lớn** | Kích thước document/value hoặc danh sách tăng cùng số phần tử | Nhúng toàn bộ bình luận vào mảng `comments[]` của một document MongoDB | Tốn băng thông và bộ nhớ; cập nhật/deserialize nặng; chạm giới hạn kích thước |
-| **Phân vùng tăng vô hạn** | Số hàng hoặc byte của một partition liên tục tăng | Cassandra `PRIMARY KEY ((customer_id), event_time)` giữ toàn bộ lịch sử | Đọc partition chậm, áp lực compaction/repair, tombstone và phân bố không đều |
-| **Supernode trong graph** | Một node có số quan hệ rất lớn, truy vấn mở rộng nhiều nhánh | Một `(:User)` nối với hàng triệu `:FOLLOWS` | Traversal tốn kém, cập nhật quan hệ có thể tranh chấp tùy thao tác |
+| **Hot key / contention point** | One key receives a disproportionate share of requests; p95/p99 spikes under high concurrency | Every like updates `posts._id=P-101` or Redis `like_count:P-101` | Bottleneck at one key, row, node/partition; write conflicts or long queues |
+| **Oversized record** | Document/value size or list length grows with element count | Embedding every comment into `comments[]` inside one MongoDB document | High bandwidth and memory cost; heavy updates/deserialization; hits size ceilings |
+| **Unbounded partition** | Row or byte count of a partition grows indefinitely | Cassandra `PRIMARY KEY ((customer_id), event_time)` storing lifetime history | Slow partition reads, compaction/repair pressure, tombstones, uneven distribution |
+| **Graph supernode** | One node has massive relationship count; queries fan out broadly | One `(:User)` connected to millions of `:FOLLOWS` edges | Expensive traversals, relationship updates can contend depending on operations |
 
-Ba vấn đề có thể cùng xuất hiện, nhưng **không đồng nhất**. Một Redis key nhỏ vẫn có thể nóng vì được truy cập hàng chục nghìn lần mỗi giây. Một document MongoDB lớn có thể ít được truy cập, nên gây chi phí I/O mà chưa gây tranh chấp. Một Cassandra partition có hàng triệu hàng có thể chưa nóng tức thời nhưng sẽ gây khó khăn khi truy vấn hoặc bảo trì.
+These problems can co-occur, yet **are not identical**. A tiny Redis key can still run hot if hit tens of thousands of times per second. A large MongoDB document that is rarely touched incurs I/O overhead without write contention. A Cassandra partition with millions of rows may not be immediately hot yet causes trouble during queries or maintenance.
 
-Trong bối cảnh này, từ **khóa** chủ yếu chỉ *key nhận lưu lượng nóng* (hot key). Tranh chấp khóa ghi (lock contention) là một hậu quả có thể xảy ra ở hệ quản trị hoặc mã ứng dụng; không có nghĩa mọi NoSQL đều dùng cùng cơ chế khóa nội bộ.
+In this context, **hot key** mainly refers to a key absorbing disproportionate traffic. Lock contention is a possible symptom inside the engine or application code; it does not imply all NoSQL stores share the same internal locking mechanics.
 
-## 3. Phân tích tải trước khi thiết kế khóa truy cập
+## 3. Analyze Load Before Designing Access Keys
 
-Hệ thống cần mô tả **access patterns** thay vì chỉ mô tả thực thể:
+Systems must describe **access patterns**, not just entities:
 
-| Câu hỏi | Ví dụ về bài viết `P-101` | Hệ quả thiết kế |
+| Question | Example for Post `P-101` | Design Consequence |
 |---|---|---|
-| Đọc gì, theo khóa nào? | Đọc nội dung bài theo ID | Có thể dùng document + cache theo ID |
-| Ghi gì, bao nhiêu lần? | Mỗi lượt thích cập nhật bộ đếm | Một hàng chứa tổng đếm có thể thành điểm ghi nóng |
-| Truy vấn danh sách nào? | 30 bình luận mới nhất của bài | Cần lưu bình luận riêng, sắp xếp và phân trang |
-| Dữ liệu sống bao lâu? | Sự kiện tương tác cần giữ 90 ngày | Có thể chia partition theo thời gian và TTL phù hợp |
-| Đơn vị nào lệch tải? | 1% bài viết chiếm 80% lượt đọc | Kiểm thử phải có hot posts, không chỉ ID ngẫu nhiên |
-| Yêu cầu đúng đến mức nào? | Tồn kho phải chính xác; lượt xem có thể cập nhật trễ | Quyết định có được chia bộ đếm và cộng tổng bất đồng bộ hay không |
+| What is read, by which key? | Read post body by ID | Document + ID-keyed cache works well |
+| What is written, how often? | Each like updates a counter | Single row holding total count can become a write hotspot |
+| Which lists are queried? | 30 latest comments on the post | Store comments separately, sorted and paginated |
+| How long does data live? | Interaction events retained 90 days | Partition by time with appropriate TTL |
+| Which units skew? | 1% of posts take 80% of reads | Load tests must include hot posts, not just random IDs |
+| How accurate must it be? | Inventory must be exact; view counts can lag | Decides whether counters can be sharded and summed asynchronously |
 
-Cần đo **phân bố theo key/partition**, không chỉ tổng request mỗi giây. Ví dụ có 20.000 request/giây nhưng 10.000 request/giây đi đến duy nhất một `postId`: máy chủ có thể còn tài nguyên rảnh mà key ấy vẫn nghẽn.
+Measure **distribution across keys/partitions**, not just aggregate requests per second. For example, 20,000 requests/second where 10,000 hit a single `postId`: servers may have idle capacity while that single key saturates.
 
-Một cách nhìn đơn giản:
+A simple mental model:
 
-> **Độ nóng của đơn vị lưu trữ ≈ số thao tác đồng thời hướng đến đơn vị đó × chi phí mỗi thao tác.**
+> **Heat of a storage unit ≈ concurrent operations hitting that unit × cost per operation.**
 
-Đây là cách suy luận, không phải công thức dự đoán latency chính xác: còn phụ thuộc replication, giới hạn mạng, bộ lập lịch, kiểu truy vấn và chiến lược lưu trữ. Tuy vậy nó giúp phát hiện khi nào cần **giảm số thao tác** (cache, batch, gom request), **giảm chi phí mỗi thao tác** (index, đọc ít dữ liệu, phân trang) hoặc **phân tán thao tác** (shard/bucket).
+This is a reasoning aid, not an exact latency formula: replication, network limits, schedulers, query types, and storage engines all matter. Still, it clarifies when to **reduce operations** (caches, batching, request coalescing), **cut per-op cost** (indexes, narrow reads, pagination), or **spread operations** (shards/buckets).
 
-## 4. Tránh khóa nóng: giải quyết theo loại tải
+## 4. Avoiding Hot Keys: Tailor to Workload Type
 
-### 4.1. Đọc nóng: giảm tải lên nguồn, nhưng kiểm soát thời điểm làm mới
+### 4.1. Hot Reads: Offload the Source, Control Refresh Timing
 
-Ví dụ `GET /posts/P-101` chiếm 30% traffic. Nếu nội dung ít đổi, có thể cache theo ID ở Redis, đưa tài nguyên công khai qua CDN hoặc cache tại lớp ứng dụng. Những kỹ thuật này giảm số lượt đọc MongoDB.
+Suppose `GET /posts/P-101` drives 30% of traffic. If content rarely changes, cache by ID in Redis, put public assets behind a CDN, or cache in-process at the app tier. These cut MongoDB read volume.
 
-Tuy nhiên, **một key Redis cũng có thể trở thành hot key**. Dùng Redis Cluster không có nghĩa tự chia một key ra các node: mỗi key thuộc một hash slot được phục vụ bởi shard tương ứng. Hash của cùng `postId` vẫn cho ra cùng vị trí.
+However, **a Redis key itself can become a hot key**. Redis Cluster does not automatically split one key across nodes: each key maps to one hash slot served by one shard. Hashing the same `postId` always hits the same location.
 
-Các lựa chọn theo tình huống:
+Situational options:
 
-- **Request coalescing / single-flight tại ứng dụng:** nhiều request cùng cache miss chỉ kích hoạt một lượt nạp từ nguồn trong phạm vi tiến trình; dùng cơ chế phối hợp khác nếu cần giữa nhiều tiến trình.
-- **TTL có jitter:** không để hàng nghìn key cùng hết hạn đúng một giây; ví dụ thêm độ lệch ngẫu nhiên nhỏ vào TTL.
-- **Cache nhiều tầng hoặc đọc từ replica phù hợp:** giảm số lần truy cập một node; cần quy tắc invalidation và hiểu rõ độ trễ replica.
-- **Giảm dữ liệu trả về:** endpoint danh sách trả thông tin tóm tắt; endpoint chi tiết mới lấy nội dung đầy đủ.
-- **Giới hạn/bảo vệ nguồn khi miss đồng loạt:** timeout, rate limit, concurrency limit, circuit breaker và phục vụ stale chỉ khi nghiệp vụ cho phép.
+- **Application-level request coalescing / single-flight:** concurrent cache misses trigger only one source load per process; coordinate across processes if needed.
+- **TTL jitter:** prevent thousands of keys from expiring at the exact same second by adding small random offsets to TTLs.
+- **Multi-tier caching or eligible replica reads:** reduce load on one node; requires invalidation rules and awareness of replica lag.
+- **Trim returned payloads:** list endpoints return summaries; detail endpoints fetch full bodies.
+- **Guard the source during stampedes:** timeouts, rate limits, concurrency limits, circuit breakers, and serving stale only when business rules allow.
 
-Không nên tùy tiện tạo mười bản sao của cùng một key Redis để phân tải nếu chưa có kế hoạch **đọc phân phối, làm mới và vô hiệu hóa tất cả bản sao**. Cách này tăng chi phí nhất quán.
+Do not blindly duplicate a Redis key into ten copies to spread read load without a plan for **distributed reads, refreshes, and invalidating every copy**. That adds consistency overhead.
 
-### 4.2. Ghi nóng: nhiều cập nhật cùng một bản ghi
+### 4.2. Hot Writes: Many Updates Hitting One Record
 
-Thiết kế ban đầu của bộ đếm thích:
+Initial like-counter design:
 
 ~~~text
 MongoDB collection: posts
 { _id: "P-101", title: "...", likeCount: 1200 }
 
-Mỗi lượt thích:
+On every like:
   db.posts.updateOne({ _id: "P-101" }, { $inc: { likeCount: 1 } })
 ~~~
 
-`$inc` là cập nhật nguyên tử trong một document MongoDB. Điều đó giúp tránh lỗi lost update kiểu đọc–sửa–ghi đơn giản, **nhưng không loại bỏ điểm ghi tập trung**: tất cả lượt thích vẫn phải sửa cùng document. Khi cần lưu từng lượt thích để chống đếm trùng, còn phải xử lý idempotency và danh tính sự kiện.
+`$inc` is atomic within one MongoDB document. That avoids naive read-modify-write lost updates, **but does not eliminate the centralized write point**: every like still mutates the same document. When individual likes must also be tracked to prevent double-counting, idempotency and event identity must still be handled.
 
-Nếu nghiệp vụ chỉ cần số liệu **gần đúng hoặc chấp nhận trễ**, có thể dùng *sharded counter*: chia tổng đếm thành nhiều ô:
+If business logic accepts **approximate or slightly lagged** counts, use a *sharded counter* splitting totals across buckets:
 
 ~~~text
 like_counter:{postId}:{shardId}
@@ -95,69 +95,69 @@ like_counter:P-101:1  -> 278
 like_counter:P-101:2  -> 305
 like_counter:P-101:3  -> 292
 
-Tổng hiển thị = tổng các shard đã đọc / giá trị tổng hợp gần nhất
+Displayed total = sum of read shards / latest aggregated value
 ~~~
 
-Ứng dụng chọn shard từ `eventId` hoặc khóa phân phối ổn định, tăng bộ đếm tương ứng, rồi tính tổng khi đọc hoặc cập nhật một projection. Ví dụ Redis `INCR` trên nhiều key; MongoDB có thể dùng các document counter riêng. Để tránh đếm trùng khi retry, phải ghi nhận ID hành động hoặc dùng cơ chế xử lý idempotent phù hợp. Chỉ phân tán `INCR` mà không có idempotency không bảo đảm một lượt thích được tính đúng một lần.
+The app picks a shard from `eventId` or a stable distribution key, increments that shard, and sums on read or via a periodic projection. Redis can use `INCR` across keys; MongoDB can use separate counter documents. To avoid double-counting on retries, record action IDs or use proper idempotent processing. Spreading `INCR` without idempotency does not ensure a like is counted once.
 
-**Đánh đổi:** giảm tải ghi trên một hàng nhưng tăng số khóa phải đọc hoặc chi phí kết hợp kết quả; tổng hiển thị có thể trễ. Nếu dùng Redis Cluster, cần chú ý các key có cùng hash tag trong dấu ngoặc nhọn sẽ cùng hash slot: vô tình gắn cùng tag cho mọi counter shard có thể dồn chúng về một Redis shard. Với số dư tài khoản, tồn kho hoặc quyết định giao dịch không được vượt giới hạn, **không thể tự ý thay một nguồn chính xác bằng phép cộng nhiều bộ đếm độc lập**. Cần cơ chế đặt chỗ, kiểm soát cạnh tranh hoặc mô hình phân bổ hạn mức có invariant rõ ràng.
+**Trade-off:** lowers per-row write pressure at the cost of reading more keys or aggregating results; displayed totals may lag. In Redis Cluster, note that keys sharing a `{hashTag}` land in the same hash slot: accidentally tagging all counter shards identically piles them onto one Redis shard. For account balances, inventory, or strict spending limits, **never replace an exact authoritative check with summed independent counters**. Use reservations, contention control, or quota-allocation models with clear invariants.
 
-### 4.3. Khóa phân tán và giao dịch cũng có thể là điểm nghẽn
+### 4.3. Distributed Locks and Transactions Can Also Bottleneck
 
-Một distributed lock chung như `lock:all-orders` khiến mọi đơn hàng phải đi qua cùng một hàng đợi. Nếu thực sự chỉ có tranh chấp theo đơn, khóa ở mức `lock:order:{orderId}` có phạm vi hẹp hơn. Tuy nhiên, phân tán khóa làm nảy sinh bài toán hết hạn lease, retry, crash và thay đổi chủ khóa; với dữ liệu quan trọng, nên ưu tiên primitive nhất quán của **kho có thẩm quyền** (conditional update, transaction, unique constraint, compare-and-set phù hợp) khi có thể.
+A coarse distributed lock like `lock:all-orders` forces every order through one queue. When contention is actually per order, `lock:order:{orderId}` narrows scope. Still, distributed locks introduce lease expiration, retries, crashes, and fencing issues; for critical data, prefer consistency primitives of the **authoritative store** (conditional updates, transactions, unique constraints, compare-and-set) whenever feasible.
 
-Ví dụ MongoDB optimistic concurrency:
+MongoDB optimistic concurrency example:
 
 ~~~javascript
 db.orders.updateOne(
   { _id: "O-108", status: "PENDING", version: 7 },
   { $set: { status: "PAID" }, $inc: { version: 1 } }
 )
-// modifiedCount = 1: thành công
-// modifiedCount = 0: trạng thái/phiên bản đã đổi hoặc đơn không tồn tại
+// modifiedCount = 1: succeeded
+// modifiedCount = 0: status/version changed or order missing
 ~~~
 
-Cập nhật có điều kiện bảo vệ quy tắc nghiệp vụ, nhưng với một thực thể được ghi liên tục, số retry/xung đột vẫn có thể cao. Khi đó cần phân tích xem có thể tách các loại ghi độc lập, tuần tự hóa nghiệp vụ theo thực thể hoặc giảm tần suất cập nhật mà không phá invariant.
+Conditional updates enforce business rules, though a continuously mutated entity can still suffer high conflict/retry rates. In that case, analyze whether independent writes can be split, business mutations serialized per entity, or update frequency lowered without breaking invariants.
 
-### 4.4. Hot partition do chọn shard key chưa phù hợp
+### 4.4. Hot Partitions from Poor Shard Key Choices
 
-Trong MongoDB sharding, shard key có cardinality thấp (ví dụ `region` với vài giá trị) hoặc cách phân phối không phù hợp có thể dẫn đến mất cân bằng. Shard key tăng đơn điệu cùng kiểu range cũng có nguy cơ dồn ghi vào một vùng dữ liệu trong một số cấu hình.
+In MongoDB sharding, low-cardinality shard keys (e.g., `region` with a handful of values) or skewed distributions cause imbalance. Monotonically increasing range shard keys also risk piling writes onto one chunk/shard in certain setups.
 
-Hashed shard key có thể phân tán **nhiều giá trị khóa khác nhau** tốt hơn cho các truy vấn phù hợp; **không chia một giá trị khóa logic đơn lẻ thành nhiều shard**. Nếu toàn bộ write đều vào document `_id=P-101`, muốn phân tán ghi phải thay cấu trúc dữ liệu (ví dụ counter shards), chứ đổi từ range sang hashed đơn thuần chưa giải quyết.
+Hashed shard keys can distribute **distinct key values** better for suitable queries; **they do not split a single logical key value across multiple shards**. If all writes target `_id=P-101`, spreading writes requires changing data structure (e.g., counter shards)—merely switching from ranged to hashed will not fix it.
 
-Đổi shard key còn ảnh hưởng truy vấn: một số truy vấn range hoặc truy vấn thiếu phần shard key có thể phải hỏi nhiều shard. Vì vậy phải đối chiếu cả phân bố ghi, truy vấn được định tuyến và chi phí fan-out.
+Changing a shard key also impacts queries: range queries or queries missing the shard key may scatter across shards. Weigh write distribution, targeted routing, and fan-out cost together.
 
-## 5. Bản ghi quá lớn: tránh mảng và giá trị tăng mãi
+## 5. Oversized Records: Avoid Unbounded Arrays and Values
 
-### 5.1. MongoDB: document không nên ôm toàn bộ dữ liệu con
+### 5.1. MongoDB: Documents Should Not Swallow All Child Data
 
-Giả sử nhúng tất cả bình luận vào bài viết:
+Suppose all comments are embedded inside the post:
 
 ~~~javascript
 {
   _id: "P-101",
-  title: "Một bài viết phổ biến",
+  title: "A popular post",
   comments: [
     { id: "C-1", text: "...", createdAt: ISODate("2026-01-01T00:00:00Z") }
-    // Tiếp tục tăng vô hạn theo số lượt bình luận
+    // Grows indefinitely with comment volume
   ]
 }
 ~~~
 
-Vấn đề gồm:
+Problems include:
 
-- MongoDB áp dụng giới hạn **16 MiB cho một BSON document**. Document chứa mảng không giới hạn có thể đụng trần kích thước.
-- Đọc phần cơ bản của bài có thể kéo theo lượng dữ liệu lớn nếu không projection các trường cần thiết.
-- Ghi nhiều bình luận vào một document làm tăng cạnh tranh trên thực thể ấy và kích thước cần quản lý.
-- Phân trang từng phần tử trong một mảng khổng lồ khó mở rộng bằng mô hình truy vấn/index hơn dữ liệu con riêng.
+- MongoDB enforces a **16 MiB cap per BSON document**. Unbounded arrays can hit that ceiling.
+- Reading basic post metadata drags along huge payloads unless fields are projected out.
+- Writing many comments to one document increases contention on that entity and document size management overhead.
+- Paginating elements inside a massive array scales poorly compared to separate child records backed by indexes.
 
-Thiết kế có giới hạn:
+Bounded design:
 
 ~~~javascript
-// posts: chỉ lưu thuộc tính bài và thông tin tổng hợp nhỏ
+// posts: store post attributes and compact summary fields
 { _id: "P-101", title: "...", recentCommentCount: 81234 }
 
-// comments: mỗi bình luận là một document
+// comments: each comment is its own document
 {
   _id: ObjectId("65a100000000000000000001"),
   postId: "P-101",
@@ -168,13 +168,13 @@ Thiết kế có giới hạn:
 
 db.comments.createIndex({ postId: 1, createdAt: -1, _id: -1 })
 
-// Trang đầu: chỉ lấy 30 bình luận mới nhất
+// Page 1: fetch only the 30 newest comments
 db.comments.find({ postId: "P-101" })
   .sort({ createdAt: -1, _id: -1 })
   .limit(30)
 ~~~
 
-Khi có nhiều trang, sử dụng **keyset pagination** với cặp (`createdAt`, `_id`) của phần tử cuối trang trước:
+For subsequent pages, use **keyset pagination** with the (`createdAt`, `_id`) pair of the prior page's last item:
 
 ~~~javascript
 db.comments.find({
@@ -189,38 +189,38 @@ db.comments.find({
 }).sort({ createdAt: -1, _id: -1 }).limit(30)
 ~~~
 
-Ví dụ trên minh họa nguyên tắc sort/cursor: timestamp và ID cursor phải lấy từ **bản ghi cuối trang thực tế**, không dùng giá trị cố định trong sản phẩm. `_id` đóng vai trò khóa phụ để ổn định thứ tự khi timestamp trùng. Index phải được kiểm tra bằng `explain` trên dữ liệu thật.
+This illustrates the sort/cursor rule: cursor timestamp and ID must come from **the actual last record of the prior page**, not hardcoded values. `_id` serves as a tie-breaker stabilizing order when timestamps collide. Verify indexes using `explain` on realistic data.
 
-**Có nên embed không?** Có, khi tập con nhỏ, số phần tử **được giới hạn bởi quy tắc nghiệp vụ**, và dữ liệu thường được đọc/cập nhật cùng cha. Ví dụ danh sách tối đa năm nhãn hoặc một vài cấu hình. Tránh embed danh sách có thể tăng theo người dùng hoặc thời gian mà không có hạn mức.
+**When should you embed?** When the subset is small, element count **is bounded by business rules**, and child data is read/updated alongside the parent—for example, up to five tags or a few configuration entries. Avoid embedding lists that grow unboundedly with user activity or time.
 
-### 5.2. Redis: big key không chỉ là một String rất dài
+### 5.2. Redis: Big Keys Are Not Just Long Strings
 
-`big key` có thể là String chứa JSON rất lớn, Hash với vô số field, List, Set hoặc Sorted Set có hàng triệu phần tử. Một số thao tác đọc toàn bộ như `HGETALL` hoặc `LRANGE key 0 -1` tạo chi phí cao; một thao tác xóa key lớn có thể làm tăng độ trễ do giải phóng bộ nhớ.
+A `big key` can be a huge JSON String, a Hash with countless fields, or a List/Set/Sorted Set holding millions of items. Full-read commands like `HGETALL` or `LRANGE key 0 -1` incur heavy network/CPU cost; deleting a huge key can spike latency while freeing memory.
 
-Ví dụ lưu toàn bộ timeline của một người:
+Example storing a user's entire timeline:
 
 ~~~text
-Không phù hợp:
-  SET timeline:U-1 "<JSON chứa hàng triệu bài>"
+Poor fit:
+  SET timeline:U-1 "<JSON containing millions of posts>"
 
-Hợp lý hơn theo yêu cầu:
-  Lưu timeline gốc ở kho phục vụ truy vấn theo thời gian
-  Cache trang đầu hoặc các trang nhỏ, có TTL và giới hạn số phần tử
-  Dùng ZRANGE/HSCAN theo phần hoặc truy cập từng ID thay vì lấy toàn bộ
+More suitable depending on needs:
+  Store the authoritative timeline in a time-queryable store
+  Cache page 1 or small pages with TTL and item caps
+  Use ZRANGE/HSCAN incrementally or fetch individual IDs rather than all at once
 ~~~
 
-Một số lưu ý:
+Key practices:
 
-- Đặt giới hạn số mục và kích thước trên mỗi key khi nghiệp vụ cho phép.
-- Chỉ đọc phạm vi thật sự cần; áp dụng cursor/pagination, tránh lệnh quét toàn bộ trên đường nóng.
-- Redis có `UNLINK` để tách phần giải phóng bộ nhớ ra khỏi bước xóa key đồng bộ; vẫn cần theo dõi bộ nhớ và tác động của workload.
-- Theo dõi key có dung lượng/phần tử bất thường, memory usage và độ trễ lệnh. TTL không sửa được vấn đề giá trị khổng lồ khi key còn tồn tại.
+- Cap item counts and byte sizes per key where business rules permit.
+- Read only the needed slice; use cursors/pagination and avoid full-collection commands on hot paths.
+- Redis provides `UNLINK` to decouple memory reclamation from synchronous key deletion; still monitor memory and workload impact.
+- Track unusually large keys/element counts, memory consumption, and command latencies. TTL does not cure oversized values while the key remains live.
 
-### 5.3. Cassandra: kích thước hàng khác với kích thước partition
+### 5.3. Cassandra: Row Size Differs from Partition Size
 
-Trong Cassandra, một hàng nhỏ không đồng nghĩa một partition nhỏ. Một partition có thể chứa rất nhiều clustering rows; partition lớn tạo áp lực lên truy vấn, compaction, repair, bộ nhớ và I/O. Xóa bằng TTL còn để lại tombstone trong một thời gian, không đồng nghĩa dữ liệu được loại bỏ vật lý ngay.
+In Cassandra, small rows do not guarantee a small partition. One partition can hold vast clustering rows; oversized partitions strain queries, compaction, repair, memory, and I/O. TTL expirations also leave tombstones for a period rather than instantly purging bytes from disk.
 
-Ví dụ chưa có giới hạn:
+Unbounded example:
 
 ~~~sql
 CREATE TABLE events_by_stream (
@@ -233,36 +233,36 @@ CREATE TABLE events_by_stream (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id DESC);
 ~~~
 
-Mọi sự kiện của một `(tenant_id, stream_id)` luôn ở cùng partition dù lưu 1 ngày hay 10 năm. Nếu stream có tốc độ cao, partition ấy tăng mãi. Chỉ đặt `LIMIT 50` khi truy vấn **không làm partition ngừng tăng**.
+Every event for `(tenant_id, stream_id)` lands in one partition whether retained 1 day or 10 years. For high-rate streams, that partition grows forever. Putting `LIMIT 50` on queries **does not stop the partition from growing**.
 
-### 5.4. Neo4j: tránh gom dữ liệu vô hạn vào property
+### 5.4. Neo4j: Avoid Stuffing Unbounded Lists into Properties
 
-Trong graph, đừng biến node `(:User {id})` thành nơi giữ property `allFollowerIds` chứa danh sách khổng lồ; mô hình quan hệ thường thích hợp hơn. Tuy nhiên, chuyển thành hàng triệu cạnh trên một node lại tạo **supernode**, có thể làm truy vấn duyệt toàn bộ láng giềng rất đắt.
+In graphs, never turn a `(:User {id})` node into a giant `allFollowerIds` array property; relationships fit far better. Yet attaching millions of edges to one node creates a **supernode**, making full-neighborhood traversals expensive.
 
-Giải pháp tùy truy vấn: lọc theo loại quan hệ/hướng duyệt, đặt điều kiện có chọn lọc, giới hạn traversal, phân trang dựa trên khóa phù hợp, dùng projection/tổng hợp riêng, hoặc trong trường hợp có chứng cứ hiệu năng mới cân nhắc nút trung gian theo nhóm/thời gian. Tách một supernode thành nhiều node sẽ làm các truy vấn traversal phức tạp hơn; không nên chia chỉ vì thấy degree cao. Dùng `PROFILE`/`EXPLAIN` và đo thực tế trên độ lớn graph dự kiến.
+Mitigations depend on queries: filter by relationship type/direction, apply selective predicates early, bound traversal depth, paginate by suitable keys, maintain separate projections/summaries, or—only with performance evidence—consider intermediate grouping/time nodes. Splitting a supernode complicates traversals; never split purely because degree looks high. Run `PROFILE`/`EXPLAIN` and benchmark on realistic graph sizes.
 
-## 6. Phân vùng tăng vô hạn: thiết kế bucket và shard có giới hạn
+## 6. Unbounded Partitions: Designing Bounded Buckets and Shards
 
-### 6.1. Bucketing theo thời gian
+### 6.1. Time-Based Bucketing
 
-Một cách đơn giản để giới hạn dữ liệu Cassandra là đưa **khoảng thời gian** vào partition key:
+A straightforward way to bound Cassandra data puts a **time bucket** in the partition key:
 
 ~~~sql
 PRIMARY KEY ((tenant_id, stream_id, bucket_yyyymm), event_time, event_id)
 ~~~
 
-Thay vì một partition trọn đời của stream, mỗi tháng có partition riêng. Truy vấn các sự kiện gần nhất sẽ tìm trong bucket hiện tại, sau đó bucket trước khi cần.
+Instead of one lifetime partition per stream, each month gets its own partition. Fetching latest events reads the current bucket, stepping back to prior buckets when needed.
 
-Điểm quan trọng:
+Key points:
 
-- Bucket **tháng** chỉ phù hợp khi tốc độ phát sinh nhỏ và kích thước partition thực tế có giới hạn chấp nhận được.
-- Stream có hàng triệu sự kiện/ngày có thể cần bucket **ngày hoặc giờ**; tránh suy ra kích thước chỉ từ tên bucket.
-- Truy vấn qua nhiều bucket tăng số lượt đọc và cần gộp kết quả; lựa chọn bucket phải xuất phát từ cả **lưu lượng ghi** lẫn **phạm vi thời gian hay đọc**.
-- Phải xác định timezone cố định (thường UTC) và cách tính ranh giới bucket, tránh sự kiện rơi sai kỳ khi hệ thống có nhiều múi giờ.
+- **Monthly** buckets work only when event rates are modest and real partition sizes stay acceptable.
+- Streams emitting millions of events/day may require **daily or hourly** buckets; never judge size from bucket naming alone.
+- Querying across multiple buckets increases read trips and requires merging results; pick bucket granularity from both **write rate** and **typical read window**.
+- Enforce one timezone (usually UTC) and clear bucket boundary rules so events do not land in wrong periods across timezones.
 
-### 6.2. Thêm shard khi bucket thời gian vẫn quá nóng
+### 6.2. Adding Shards When Time Buckets Still Run Too Hot
 
-Nếu một stream tạo nhiều sự kiện trong cùng một giờ, kể cả partition theo giờ vẫn có thể bị quá tải. Thêm `shard` vào partition key:
+If one stream emits heavy bursts within a single hour, even hourly partitions can overload. Add `shard` to the partition key:
 
 ~~~sql
 CREATE TABLE events_by_stream_bucket (
@@ -281,18 +281,18 @@ CREATE TABLE events_by_stream_bucket (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id DESC);
 ~~~
 
-Với ví dụ này, `bucket_yyyymm` được biểu diễn dưới dạng `202611`, còn `shard` có thể nhận các giá trị `0..7`. Nếu workload cao hơn, cần xem lại độ dài bucket và số shard; tên trường ở ví dụ đang cố định theo tháng, khi chuyển sang bucket ngày/giờ phải đổi cả hợp đồng và tên trường.
+In this example, `bucket_yyyymm` takes values like `202611` and `shard` ranges `0..7`. Higher workloads warrant revisiting bucket duration and shard count; field names above assume monthly buckets, so switching to daily/hourly requires updating both contract and column names.
 
 ~~~mermaid
 flowchart LR
-    A["Java ghi event vào stream S"]
-    B["Tính bucket UTC từ event_time"]
-    C["Chọn shard bằng hash(eventId) mod N"]
+    A["Java writes event to stream S"]
+    B["Compute UTC bucket from event_time"]
+    C["Select shard via hash(eventId) mod N"]
     D1["Partition S / bucket / 0"]
     D2["Partition S / bucket / 1"]
     D3["Partition S / bucket / ..."]
     DN["Partition S / bucket / N-1"]
-    R["Java đọc: chọn các bucket cần thiết,\nđọc các shard và gộp theo thời gian"]
+    R["Java read: choose needed buckets,\nread shards and merge by time"]
     A --> B --> C
     C --> D1
     C --> D2
@@ -304,11 +304,11 @@ flowchart LR
     DN --> R
 ~~~
 
-**Mấu chốt:** cả phía ghi lẫn phía đọc phải dùng cùng quy tắc xác định bucket và shard. Với một sự kiện cụ thể, shard dựa trên `eventId` phải ổn định để retry không đổi vị trí. Nếu thay số shard từ 8 lên 16, cần định nghĩa cách đọc dữ liệu cũ (ví dụ version cấu hình theo thời gian/stream hoặc migrate); không nên đổi hằng số rồi kỳ vọng dữ liệu cũ tự dịch chuyển.
+**Key insight:** writers and readers must share the exact same bucket and shard calculation rules. For a given event, deriving shard from `eventId` must remain deterministic so retries hit the same row. Changing shard count from 8 to 16 requires a read strategy for historical data (e.g., time/stream-versioned config or migration); never change the constant expecting old data to relocate itself.
 
-### 6.3. Ví dụ Java dùng Cassandra Java Driver
+### 6.3. Java Example with Cassandra Java Driver
 
-Ví dụ sau dùng DataStax/Apache Cassandra Java Driver 4.x API (`CqlSession`, `PreparedStatement`). `eventId` là UUID ổn định của sự kiện; `eventTime` và bucket được xác định theo UTC. Cấu hình session, retry và timeout thuộc phần khởi tạo ứng dụng.
+Using DataStax/Apache Cassandra Java Driver 4.x (`CqlSession`, `PreparedStatement`). `eventId` is the event's stable UUID; `eventTime` and bucket use UTC. Session setup, retries, and timeouts live in application bootstrap.
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -353,16 +353,16 @@ public final class StreamEventWriter {
 }
 ~~~
 
-Trong thực tế cần xác định thêm:
+In production, also specify:
 
-- **Idempotency:** upsert cùng primary key chỉ tránh tạo *hàng trùng khóa*; nếu payload hoặc timestamp thay đổi giữa các lần retry, hoặc sự kiện phải được xử lý nghiệp vụ đúng một lần, cần chính sách bất biến và kiểm tra tương ứng.
-- **Độ bền và nhất quán:** chọn replication factor, consistency level, thời gian chờ và retry phù hợp; một lần gọi driver không làm phát sinh giao dịch phân tán với database khác.
-- **Sự kiện muộn:** bucket phải dựa trên `eventTime` hoặc `ingestTime` theo hợp đồng nhất quán; sự kiện đến muộn có thể được ghi vào bucket đã cũ.
-- **Xóa/lưu giữ:** TTL và compaction phải tương thích thời gian lưu, số tombstone và hành vi dữ liệu đến trễ; cần đo thay vì mặc định rằng TTL tự giải phóng partition.
+- **Idempotency:** upserting the same primary key avoids *duplicate-key rows*; if payload or timestamp changes across retries, or business processing must occur exactly once, enforce appropriate invariants and checks.
+- **Durability and consistency:** select replication factor, consistency levels, timeouts, and retries properly; one driver call never creates a distributed transaction with another database.
+- **Late-arriving events:** derive buckets consistently from `eventTime` or `ingestTime` per contract; late events may write into older buckets.
+- **Deletion/retention:** TTLs and compaction must fit retention windows, tombstone counts, and late arrivals; measure instead of assuming TTL automatically keeps partitions clean.
 
-### 6.4. Cách đọc từ nhiều partition
+### 6.4. Reading Across Multiple Partitions
 
-Truy vấn trong một partition cụ thể:
+Querying one concrete partition:
 
 ~~~sql
 SELECT event_time, event_id, payload
@@ -375,133 +375,133 @@ WHERE tenant_id = ?
 LIMIT 50;
 ~~~
 
-Để lấy **50 sự kiện gần nhất của cả stream**, API không thể chỉ đọc một shard rồi trả kết quả. Nó cần:
+To fetch **the 50 newest events across the entire stream**, the API cannot query just one shard. It must:
 
-1. Xác định bucket thời gian gần nhất có thể chứa sự kiện.
-2. Đọc song song có giới hạn các shard trong bucket đó.
-3. Gộp kết quả theo `(event_time DESC, event_id DESC)`, chọn 50 phần tử toàn cục.
-4. Nếu chưa đủ, tiếp tục sang bucket cũ hơn; giữ cursor theo bucket/shard (hoặc một giao thức cursor có thể tái tạo được).
-5. Giới hạn fan-out, memory và thời gian thực thi; khi không đáp ứng SLA, trả lỗi hoặc partial data **chỉ nếu hợp đồng API cho phép**.
+1. Identify the latest time bucket that can contain events.
+2. Query shards in that bucket with bounded concurrency.
+3. Merge results by `(event_time DESC, event_id DESC)` and pick the global top 50.
+4. Step back to earlier buckets if needed; track per-bucket/shard cursors (or a reconstructible cursor protocol).
+5. Bound fan-out, memory, and execution time; on SLA breach, return an error or partial results **only if the API contract allows**.
 
-`LIMIT 50` chỉ giới hạn kết quả của từng truy vấn, không tự tạo giới hạn toàn cục khi có 8 shard. Điều kiện `event_time <= ?` trong ví dụ chỉ là cận thời gian; khi phân trang, phía ứng dụng còn phải xử lý cặp `(event_time, event_id)` và loại phần tử ở hoặc trước cursor theo đúng thứ tự, tránh lặp hoặc bỏ sót các sự kiện có cùng timestamp. Truy vấn nhiều shard làm tăng số request và độ phức tạp ứng dụng. Nếu trường hợp sử dụng chủ yếu đọc 50 sự kiện mới nhất, có thể duy trì thêm một **projection “latest 50” có giới hạn** để giảm fan-out; projection phải có chiến lược làm mới và tái tạo.
+`LIMIT 50` caps only each individual query, not the combined 8-shard total. `event_time <= ?` is only an upper time bound; when paginating, application code must compare `(event_time, event_id)` and exclude items at or before the cursor in strict order to avoid duplicates or skips on tied timestamps. Multi-shard reads add requests and complexity. If the primary use case reads only the latest 50 events, consider maintaining a **bounded "latest 50" projection** with defined refresh and rebuild rules.
 
-### 6.5. Ước lượng kích thước partition trước khi chọn bucket
+### 6.5. Estimating Partition Size Before Choosing a Bucket
 
-Giả sử một stream sinh **200 sự kiện/giây**, payload trung bình **500 byte**, chia đều ra **16 shard**. Ước lượng *chỉ tính payload* cho một partition:
+Suppose a stream emits **200 events/second** with **500-byte** average payloads across **16 shards**. *Payload-only* estimate per partition:
 
 \[
-\text{byte/partition} \approx
-\frac{\text{sự kiện/giây} \times \text{byte/sự kiện} \times \text{giây/bucket}}
-{\text{số shard}}
+\text{bytes/partition} \approx
+\frac{\text{events/sec} \times \text{bytes/event} \times \text{seconds/bucket}}
+{\text{shard count}}
 \]
 
-- Bucket **1 ngày**: `200 × 500 × 86.400 / 16 = 540.000.000 byte`, khoảng **540 MB payload/partition**.
-- Bucket **1 giờ**: `200 × 500 × 3.600 / 16 = 22.500.000 byte`, khoảng **22,5 MB payload/partition**.
+- **1-day** bucket: `200 × 500 × 86,400 / 16 = 540,000,000 bytes`, roughly **540 MB payload/partition**.
+- **1-hour** bucket: `200 × 500 × 3,600 / 16 = 22,500,000 bytes`, roughly **22.5 MB payload/partition**.
 
-Kích thước thật còn gồm key, metadata, overhead của SSTable, compression và phần dữ liệu tồn dư khi xóa; tải có thể lệch giữa shard. Đây là phép tính khởi đầu để loại bỏ thiết kế rõ ràng thiếu giới hạn, **không phải ngưỡng “partition an toàn” chung cho Cassandra**. Cần kiểm tra bằng số đo thực tế, mô hình truy vấn, compaction và các khuyến nghị tương ứng phiên bản triển khai.
+Actual disk size includes keys, metadata, SSTable overhead, compression, and tombstones; load can also skew across shards. This calculation is a starting check to weed out clearly unbounded designs, **not a universal Cassandra "safe partition" rule**. Validate via real measurements, query shapes, compaction behavior, and version-specific guidance.
 
-Với các stream nhỏ, 16 shard lại có thể là chi phí không cần thiết; số shard nên được chọn theo phân bố tải và cập nhật có kiểm soát.
+For low-traffic streams, 16 shards add needless overhead; pick shard counts from load distribution and managed updates.
 
-## 7. So sánh cách xử lý theo từng NoSQL
+## 7. Comparing Mitigations Across NoSQL Engines
 
-| Công nghệ | Điểm nóng/kích thước thường gặp | Giải pháp có thể áp dụng | Đánh đổi cần nhớ |
+| Technology | Common Hotspots / Size Issues | Applicable Solutions | Trade-offs to Remember |
 |---|---|---|---|
-| **MongoDB – document** | Một document bị cập nhật liên tục; mảng embedded tăng không giới hạn | Tách collection con, bounded embedding, compound index, optimistic concurrency, sharded counter khi phù hợp | Join ở ứng dụng/aggregation; giao dịch nhiều document có chi phí; không thể chia một document nóng chỉ bằng hashed shard key |
-| **Redis – key-value** | Một key đọc/ghi cực lớn; Hash/List/Sorted Set quá nhiều phần tử; cache stampede | Cache phân tầng, giảm kích thước, TTL jitter, đọc theo trang, multi-key/shard có chủ đích, `UNLINK` | Phân tán key ảnh hưởng invalidation, tổng hợp và nhất quán; TTL không bảo đảm không có stale value |
-| **Cassandra – wide-column** | Partition key quá rộng về thời gian; một partition quá nhiều hàng hoặc ghi quá dày | Bucket theo giờ/ngày/tháng, bổ sung shard, chọn clustering columns, TTL/retention hợp lý | Read fan-out và merge; cần vận hành phiên bản bucket/shard, compaction, tombstone |
-| **Neo4j – graph** | Supernode có rất nhiều quan hệ, truy vấn duyệt rộng; cập nhật quan hệ tập trung | Giới hạn hướng/loại quan hệ, lọc sớm, chỉ mục/constraint, projection chuyên biệt, cân nhắc node trung gian | Thay đổi cấu trúc graph và ngữ nghĩa traversal; degree cao không tự chứng minh là nghẽn |
+| **MongoDB – document** | One heavily updated document; unbounded embedded arrays | Split child collections, bounded embedding, compound indexes, optimistic concurrency, sharded counters where valid | App/aggregation joins; multi-doc transaction cost; hashed shard keys cannot split one hot document |
+| **Redis – key-value** | Heavily read/written key; huge Hash/List/ZSET; cache stampedes | Tiered caching, payload trimming, TTL jitter, paged reads, intentional multi-key/sharding, `UNLINK` | Key splitting complicates invalidation, aggregation, consistency; TTL does not prevent stale reads |
+| **Cassandra – wide-column** | Overly wide time partitions; excessive rows or write density in one partition | Hourly/daily/monthly buckets, added shards, proper clustering columns, sensible TTL/retention | Read fan-out and merging; managing bucket/shard versions, compaction, tombstones |
+| **Neo4j – graph** | Supernodes with massive edges, broad traversals; concentrated edge writes | Filter edge types/directions, early predicates, start-node indexes/constraints, dedicated projections, optional hub nodes | Alters graph structure and traversal semantics; high degree alone does not prove a bottleneck |
 
-### Trường hợp không nên phân tán ghi bừa bãi
+### When Not to Scatter Writes Arbitrarily
 
-Một bộ đếm lượt xem có thể chấp nhận tổng hợp trễ; **số lượng hàng có thể bán** thường không được. Nếu chia tồn kho của một SKU thành 16 bản sao rồi cho mỗi nơi tự trừ độc lập, cùng lúc 16 yêu cầu có thể đều được chấp nhận quá giới hạn tổng. Chỉ có thể dùng phân vùng tồn kho khi thiết kế **quota/reservation** phân bổ trước và duy trì invariant, hoặc đặt quyết định cuối tại nguồn dữ liệu có kiểm soát cạnh tranh.
+A view counter can tolerate lagged aggregation; **sellable inventory** usually cannot. Splitting one SKU's stock across 16 shards and letting each decrement independently allows 16 concurrent requests to oversell total stock. Partitioned inventory works only with pre-allocated **quotas/reservations** maintaining invariants, or by routing final approval to an authoritative concurrency-controlled store.
 
-Tương tự, *eventual consistency* của projection không đủ cho API phải bảo đảm “đã trừ tiền đúng một lần”. Cần nêu rõ nơi có thẩm quyền, điều kiện ghi, idempotency và xử lý yêu cầu trùng khi timeout.
+Similarly, *eventual consistency* on a projection is insufficient for APIs promising "charged exactly once." Define authoritative owners, conditional writes, idempotency, and timeout-retry handling explicitly.
 
-## 8. Kế hoạch di chuyển khi dữ liệu đang bị nóng hoặc quá lớn
+## 8. Migration Plan When Data Is Already Hot or Oversized
 
-Với hệ thống đã chạy, sửa schema không chỉ là đổi primary key. Một quy trình an toàn:
+In running systems, fixing schemas takes more than editing primary keys. A safe workflow:
 
-1. **Đo và xác nhận:** tìm top keys/partitions theo request rate, kích thước, p99, lỗi/timeout, số lần retry và truy vấn chậm.
-2. **Chọn mô hình mới:** định nghĩa giới hạn số phần tử/byte/thời gian của mỗi đơn vị; xác nhận query patterns và đặc tính nhất quán.
-3. **Tạo cấu trúc mới có version:** ví dụ `events_by_stream_bucket_v2` với `bucket + shard`; quản lý cách đọc bucket cũ và mới.
-4. **Backfill theo lô có kiểm soát:** đọc nguồn có thẩm quyền, ghi sang mô hình mới bằng thao tác idempotent; checkpoint tiến độ, không gây tải đột biến.
-5. **Đồng bộ thay đổi trong thời gian chuyển:** qua CDC/outbox hoặc cơ chế đã xác định; xử lý sự kiện đến trễ và ghi trùng.
-6. **So sánh, chuyển đọc từng phần:** kiểm tra số hàng, checksum/trường then chốt, độ trễ, p99 và tính đúng thứ tự phân trang; chỉ chuyển hẳn khi mục tiêu đạt.
-7. **Thu hồi dữ liệu cũ theo chính sách:** sau khi cửa sổ rollback/retention đã được xác nhận và có phương án khôi phục.
+1. **Measure and confirm:** identify top keys/partitions by request rate, size, p99, errors/timeouts, retries, and slow queries.
+2. **Design the new model:** bound element/byte/time limits per unit; verify query patterns and consistency properties.
+3. **Create a versioned structure:** e.g., `events_by_stream_bucket_v2` with `bucket + shard`; manage reading both old and new buckets.
+4. **Controlled batch backfill:** read the authoritative source, write idempotently to the new model; checkpoint progress without spiking load.
+5. **Sync live changes during transition:** via CDC/outbox or defined mechanisms; handle late events and duplicate writes.
+6. **Verify and gradually shift reads:** compare row counts, checksums/key fields, latency, p99, and pagination ordering; cut over fully only after targets pass.
+7. **Retire legacy data per policy:** after rollback/retention windows clear and recovery options are verified.
 
-**Dual-write từ application** đến hai kho độc lập có rủi ro ghi một nơi thành công một nơi thất bại. Nếu dùng, phải thiết kế công cụ đối soát/bù và quản lý lỗi; outbox hoặc CDC thường giúp kiểm soát luồng đồng bộ tốt hơn khi có nguồn có thẩm quyền.
+**Application-level dual writes** to two independent stores risk succeeding on one and failing on the other. If used, build reconciliation/compensation tooling and error handling; outbox or CDC usually manages sync more reliably when an authoritative source exists.
 
-## 9. Kiểm thử, quan sát và vận hành
+## 9. Testing, Observability, and Operations
 
-### 9.1. Không chỉ kiểm thử tải phân bố đều
+### 9.1. Do Not Test Only Uniform Traffic
 
-Thiết lập dữ liệu thử nghiệm có cả trường hợp bình thường lẫn cực đoan:
+Include both normal and skewed extreme cases in test suites:
 
-- **Hot read:** 50% request đọc cùng một `postId`; tạo cache hit và cache miss đồng loạt.
-- **Hot write:** hàng trăm luồng cùng tăng bộ đếm hoặc cập nhật cùng `orderId`; quan sát conflict, retry và độ trễ.
-- **Large record:** document có mảng gần ngưỡng kích thước chấp nhận; Redis key có hàng trăm nghìn phần tử; API chỉ cần trang đầu.
-- **Wide partition:** một stream có hàng triệu hàng, nhiều tombstone và sự kiện đến trễ; truy vấn cả trong và ngoài bucket hiện tại.
-- **Graph skew:** một node có degree cao bất thường; đo thời gian các truy vấn traversal cụ thể bằng `PROFILE`.
-- **Failure/recovery:** Redis mất kết nối, Cassandra node bị chậm, consumer chậm hoặc phát lại sự kiện; xác nhận hành vi retry/backoff và khả năng hội tụ.
+- **Hot read:** 50% of traffic reading the same `postId`; test cache hits and simultaneous cache misses.
+- **Hot write:** hundreds of threads incrementing a counter or updating the same `orderId`; watch conflicts, retries, and latency.
+- **Large record:** documents near acceptable array limits; Redis keys with hundreds of thousands of entries; APIs reading only page 1.
+- **Wide partition:** streams with millions of rows, heavy tombstones, and late arrivals; query inside and across buckets.
+- **Graph skew:** abnormally high-degree nodes; profile concrete traversal queries with `PROFILE`.
+- **Failure/recovery:** Redis disconnects, slow Cassandra nodes, lagging or replaying consumers; verify retry/backoff and convergence.
 
-### 9.2. Chỉ số cần quan sát
+### 9.2. Observability Metrics
 
-| Nhóm | Chỉ số/chứng cứ cần thu | Câu hỏi cần trả lời |
+| Area | Metrics / Evidence to Collect | Question to Answer |
 |---|---|---|
-| API/Java | p50/p95/p99, throughput, timeout, queue depth, số retry | Người dùng có gặp chậm khi tải lệch? |
-| Phân bố key | Top keys theo số request, cập nhật và kích thước | Có phải một vài key chiếm phần lớn lưu lượng? |
-| MongoDB | Profiler/slow query, `explain`, document size, conflict, hoạt động shard | Có document/index/shard nào là nút nghẽn? |
-| Redis | Latency/slowlog, memory usage, big keys, evictions, hit/miss | Có thao tác toàn bộ collection hoặc cache stampede? |
-| Cassandra | Kích thước partition, tombstone, read/write latency, compaction, GC/repair, phân bố tải | Bucketing có giữ kích thước và tải trong mức đo được? |
-| Neo4j | Query plan, thời gian traversal, rows/relationships expanded, contention | Truy vấn có thực sự bị ảnh hưởng bởi supernode? |
-| Đồng bộ | Outbox/consumer lag, replay, dữ liệu sai khác giữa nguồn và projection | Sau sự cố có tái dựng được kết quả đúng? |
+| API/Java | p50/p95/p99, throughput, timeouts, queue depth, retry counts | Do users experience slowdowns under skewed load? |
+| Key distribution | Top keys by request rate, write volume, and size | Do a few keys dominate traffic? |
+| MongoDB | Profiler/slow queries, `explain`, document sizes, write conflicts, shard activity | Is a specific document, index, or shard bottlenecking? |
+| Redis | Latency/slowlog, memory usage, big keys, evictions, hit/miss | Are full-collection ops or cache stampedes occurring? |
+| Cassandra | Partition sizes, tombstones, read/write latencies, compaction, GC/repair, load balance | Does bucketing keep sizes and load within measurable bounds? |
+| Neo4j | Query plans, traversal duration, rows/relationships expanded, contention | Are queries genuinely degraded by supernodes? |
+| Sync | Outbox/consumer lag, replays, source-vs-projection drift | Can correct results be rebuilt after failures? |
 
-Với các giá trị cực trị, nên xem cả **max, percentile, phân bố theo tenant/key và xu hướng theo thời gian**, không lấy trung bình toàn cụm để kết luận.
+For extreme values, inspect **max, high percentiles, per-tenant/key breakdowns, and trends over time**—never judge solely by cluster-wide averages.
 
-### 9.3. Tiêu chí chấp nhận ví dụ
+### 9.3. Example Acceptance Criteria
 
-Thay vì tuyên bố “partition phải nhỏ hơn X MB” trong mọi hệ thống, dự án nên định nghĩa tiêu chí có thể đo: `p99 GET /posts/{id}` dưới mục tiêu latency của API ở tải thực tế; tỷ lệ conflict không vượt mức chấp nhận; partition trong hệ thống thử nghiệm có thể đọc, repair và compact trong thời gian mục tiêu; API nhiều shard không vượt giới hạn số request và memory đã đặt.
+Instead of declaring "partitions must be under X MB" for every system, define measurable project criteria: `p99 GET /posts/{id}` below API latency target under realistic skew; conflict rate within acceptable bounds; test partitions can be read, repaired, and compacted within target windows; multi-shard APIs stay within request and memory budgets.
 
-Các ngưỡng cụ thể được quyết định qua benchmark với phiên bản database, cấu hình replication, mô hình dữ liệu và hạ tầng thực tế. **Không có một số shard, TTL hay kích thước bucket đúng cho mọi workload.**
+Specific thresholds come from benchmarks on your database version, replication settings, data model, and infrastructure. **No single shard count, TTL, or bucket duration fits every workload.**
 
-## 10. Bài tập thiết kế
+## 10. Design Exercises
 
-### Bài tập 1 — Bộ đếm lượt xem
+### Exercise 1 — View Counter
 
-Trang tin có một bài được xem cực nhiều, mỗi lượt xem cập nhật trực tiếp `viewCount` trên cùng một MongoDB document. Hãy đề xuất cách giảm điểm nóng nếu số lượt xem được phép trễ 30 giây.
+A news site has a viral article where every view directly updates `viewCount` on the same MongoDB document. Propose how to relieve the hotspot if view counts may lag by 30 seconds.
 
-**Gợi ý đáp án:** ghi nhận lượt xem qua batch/queue, hoặc chia counter thành nhiều shard, rồi hợp nhất thành một giá trị tổng hợp định kỳ; giảm ghi trực tiếp trên document nội dung. Xác định rõ xử lý sự kiện trùng, độ trễ hiển thị và cách đối soát khi consumer lỗi. Nếu cần số lượt xem duy nhất, phải có quy tắc chống đếm trùng theo ID phù hợp.
+**Solution hints:** buffer views through batching/queues, or split counters into shards and periodically merge into an aggregated total, cutting direct writes on the article document. Specify duplicate-event handling, display lag, and consumer-failure reconciliation. If unique views are required, enforce ID-based deduplication.
 
-### Bài tập 2 — Lịch sử tương tác 3 năm
+### Exercise 2 — 3-Year Interaction History
 
-Một bảng Cassandra dùng `PRIMARY KEY ((user_id), event_time)` và lưu mọi hành động của người dùng trong ba năm. Vì sao `LIMIT 20` chưa giải quyết triệt để?
+A Cassandra table uses `PRIMARY KEY ((user_id), event_time)` storing all user actions for three years. Why does `LIMIT 20` fail to solve the root issue?
 
-**Gợi ý đáp án:** `LIMIT` chỉ giới hạn hàng trả về trong một truy vấn; partition vẫn phình to. Thêm bucket theo khoảng thời gian đủ ngắn; nếu bucket mới vẫn nóng, thêm shard. Thiết kế API đọc nhiều bucket và merge để lấy 20 phần tử toàn cục; kiểm tra thời gian lưu và tombstone.
+**Solution hints:** `LIMIT` caps only returned rows per query; the partition still grows endlessly. Add sufficiently narrow time buckets; if a fresh bucket still runs hot, add shards. Build the API to read across buckets and merge for the global top 20; audit retention and tombstones.
 
-### Bài tập 3 — Cache danh sách quá lớn
+### Exercise 3 — Oversized List Cache
 
-Redis lưu một String JSON chứa toàn bộ bình luận của bài `P-101`. API chỉ hiển thị 25 bình luận đầu. Hãy thay đổi mô hình.
+Redis stores one JSON String holding all comments of post `P-101`, yet the API displays only the first 25 comments. Redesign the model.
 
-**Gợi ý đáp án:** lưu bình luận riêng trong MongoDB, index theo `postId, createdAt, _id`; dùng cursor/keyset pagination, cache từng trang hoặc trang đầu có TTL và giới hạn kích thước. Không đọc/ghi lại JSON của mọi bình luận mỗi khi xuất hiện bình luận mới.
+**Solution hints:** store comments separately in MongoDB indexed by `postId, createdAt, _id`; use cursor/keyset pagination and cache page 1 or individual pages with TTL and size caps. Never rewrite the full JSON of all comments on every new comment.
 
-### Bài tập 4 — Hashed shard key có đủ không?
+### Exercise 4 — Is a Hashed Shard Key Enough?
 
-Tất cả lệnh tăng lượt thích của bài `P-101` đi đến cùng một document MongoDB. Đổi shard key sang hashed thì điểm nóng có hết không?
+All like increments for post `P-101` hit the same MongoDB document. Does switching the shard key to hashed eliminate the hotspot?
 
-**Gợi ý đáp án:** Không. Hashed shard key phân phối các **giá trị khóa khác nhau**; một document vẫn thuộc một shard. Cần giảm tần suất sửa document, tách counter shards hoặc thay đổi mô hình ghi nếu yêu cầu cho phép.
+**Solution hints:** No. Hashed shard keys distribute **distinct key values**; one document still resides on one shard. Reduce document write frequency, split counter shards, or change the write model if requirements allow.
 
-### Bài tập 5 — Supernode
+### Exercise 5 — Supernodes
 
-Trong Neo4j, một node người dùng có vài triệu quan hệ. Có nhất thiết phải chia node này thành nhiều node ảo ngay không?
+In Neo4j, a user node has several million relationships. Must it immediately be split into virtual sub-nodes?
 
-**Gợi ý đáp án:** Không. Đầu tiên đo các truy vấn thực tế với `PROFILE`; xem có đang duyệt toàn bộ quan hệ hay có thể lọc hướng/type, dùng index/constraint và giới hạn kết quả. Chỉ cân nhắc tái mô hình graph nếu nút này thực sự làm nghẽn truy vấn hoặc cập nhật và đã đánh giá ảnh hưởng đến semantics.
+**Solution hints:** No. First measure real queries with `PROFILE`; check whether queries scan all edges or can filter by direction/type, use indexes/constraints, and bound results. Consider remodeling the graph only if that node demonstrably bottlenecks queries/updates and after evaluating semantic impacts.
 
-## 11. Kết luận thực hành
+## 11. Practical Takeaways
 
-- **Khóa nóng** là vấn đề phân bố tải: tìm chính xác key, document, partition hoặc điểm đồng bộ đang tập trung request.
-- **Bản ghi quá lớn** là vấn đề giới hạn đơn vị dữ liệu: tránh mảng/collection/value tăng không hạn mức; tách dữ liệu con và phân trang theo index.
-- **Partition tăng vô hạn** là vấn đề vòng đời và mô hình khóa: thêm bucket theo thời gian, shard khi cần và đo kích thước/tải của partition trong thực tế.
-- **Phân tán ghi luôn có giá:** đọc cần fan-out/merge, đồng bộ có thể trễ, retry cần idempotency và việc đổi quy tắc shard phải có phương án migration.
-- **Chọn giải pháp theo invariant nghiệp vụ:** số lượt xem có thể tổng hợp trễ, nhưng tồn kho hoặc tiền không được đánh đổi tính đúng đắn chỉ để phân tán tải.
+- **Hot keys** are load-distribution issues: pinpoint the exact key, document, partition, or lock absorbing traffic.
+- **Oversized records** are unit-bounding issues: avoid unbounded arrays/collections/values; split child data and paginate via indexes.
+- **Unbounded partitions** are lifecycle and key-modeling issues: add time buckets, shard when justified, and measure real partition size and load.
+- **Distributing writes always has a cost:** reads require fan-out/merging, sync can lag, retries need idempotency, and changing shard rules requires migration plans.
+- **Pick solutions around business invariants:** view counts can lag, whereas inventory or money must never sacrifice correctness merely to spread writes.
 
-Với MongoDB, Redis, Cassandra và Neo4j, điểm bắt đầu tốt nhất vẫn là: **truy vấn nào đang xảy ra, khóa nào chịu tải, đơn vị nào tăng theo thời gian, dữ liệu cần chính xác đến đâu và phục hồi bằng cách nào**. Trả lời được năm câu hỏi đó giúp chọn driver và mô hình đọc/ghi phù hợp trước khi tối ưu tài nguyên.
+Across MongoDB, Redis, Cassandra, and Neo4j, the best starting checklist remains: **which queries run, which keys bear the load, which units grow over time, how exact must data be, and how do you recover?** Answering those five questions steers driver choice and read/write design before tuning raw hardware.

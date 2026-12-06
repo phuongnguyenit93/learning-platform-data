@@ -1,56 +1,56 @@
-# Xác định điều kiện bàn giao, phục hồi và theo dõi sau sự cố bảo mật
+# Defining Handoff, Recovery, and Post-Incident Monitoring Criteria
 
-> **Chương:** Sự cố bảo mật  
+> **Chapter:** Security Incidents  
 > **Module:** `DEVOPS_INCIDENT_MANAGEMENT`  
-> **Trọng tâm:** Một sự cố bảo mật không kết thúc chỉ vì cảnh báo đã im lặng hoặc dịch vụ trả HTTP 200 trở lại. Tổ chức cần xác minh rủi ro đã được kiểm soát, phục hồi dịch vụ và dữ liệu an toàn, chuyển giao phần việc còn tồn cho đúng chủ sở hữu, duy trì giám sát tăng cường và khép lại các hành động cải tiến. Bài học xây dựng tiêu chí bàn giao giữa Security Incident Response và đội vận hành, điều kiện phục hồi, risk acceptance, theo dõi sau sự cố và post-incident review theo cách không đổ lỗi.
+> **Focus:** A security incident does not end simply because alerts went quiet or services started returning HTTP 200 again. Organizations must verify risk is controlled, safely restore services and data, hand off remaining tasks to the right owners, maintain heightened monitoring, and close out improvement actions. This lesson establishes handoff criteria between Security Incident Response and operations, recovery gates, risk acceptance, post-incident monitoring, and blameless post-incident reviews.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt các trạng thái **contained, eradicated, service restored, stabilized, residual risk accepted, incident closed** và giải thích bằng chứng cần có cho từng trạng thái.
-2. Xác định tiêu chí thoát khỏi giai đoạn ứng phó khẩn cấp (*exit criteria*) theo rủi ro bảo mật, tác động người dùng, tính đúng đắn dữ liệu và khả năng quan sát.
-3. Thiết kế quy trình bàn giao từ Security Incident Lead/Incident Commander sang Service Owner, SRE, Data Owner và nhóm theo dõi dài hạn.
-4. Tạo gói handoff có timeline, phạm vi, quyết định, evidence references, trạng thái kiểm soát, giới hạn điều tra, residual risks, owner và deadline.
-5. Lập kế hoạch eradication và recovery đáng tin cậy: xử lý identity/credential, cấu hình, artifact, persistence, backup, dependency và đường truy cập tương đương.
-6. Kiểm chứng khôi phục bằng synthetic, SLI/SLO, domain outcomes, data reconciliation, audit freshness và security validation.
-7. Thiết lập heightened monitoring/hypercare với ngưỡng, người trực, thời gian, điều kiện escalation và tiêu chí kết thúc.
-8. Quản lý ngoại lệ, risk acceptance, temporary controls và quyền break-glass có thời hạn, phê duyệt và audit.
-9. Tổ chức post-incident review, action tracking, runbook updates, tabletop và kiểm tra hiệu lực.
-10. Đánh giá sự cố theo điều kiện và thông tin có tại thời điểm quyết định, tránh hindsight bias và đổ lỗi cá nhân.
+1. Distinguish states **contained, eradicated, service restored, stabilized, residual risk accepted, and incident closed**, specifying required evidence for each.
+2. Define emergency response *exit criteria* covering security risk, user impact, data accuracy, and observability.
+3. Design handoff workflows from Security Incident Lead/Incident Commander to Service Owners, SRE, Data Owners, and long-term monitoring teams.
+4. Assemble handoff packages with timelines, scope, decisions, evidence references, control status, investigative limits, residual risks, owners, and deadlines.
+5. Build trustworthy eradication and recovery plans covering identities/credentials, configs, artifacts, persistence, backups, dependencies, and equivalent access paths.
+6. Verify recovery via synthetics, SLIs/SLOs, domain outcomes, data reconciliation, audit freshness, and security validation.
+7. Establish heightened monitoring/hypercare with thresholds, on-call owners, durations, escalation conditions, and exit criteria.
+8. Govern exceptions, risk acceptance, temporary controls, and break-glass grants with expiries, approvals, and audits.
+9. Conduct post-incident reviews, action tracking, runbook updates, tabletop exercises, and effectiveness checks.
+10. Evaluate incidents based on conditions and information available at decision time, avoiding hindsight bias and individual blame.
 
-## 2. Bàn giao là một quyết định vận hành có bằng chứng
+## 2. Handoff Is an Evidence-Backed Operational Decision
 
-Khi sự cố được phát hiện, Incident Command tập trung giảm thiệt hại và kiểm soát rủi ro đang diễn ra. Khi tình hình ổn định hơn, các nhóm cần chuyển từ nhịp phản ứng khẩn cấp sang công việc phục hồi và theo dõi có kế hoạch.
+Upon detection, Incident Command focuses on curbing harm and controlling active risk. Once stabilized, teams transition from emergency cadence to planned recovery and monitoring.
 
-Bàn giao quá sớm có thể khiến quyền truy cập trái phép, persistence, session cũ hoặc dữ liệu sai vẫn tồn tại. Bàn giao quá muộn có thể làm đội incident trở thành điểm nghẽn, không rõ ai chịu trách nhiệm cho công việc dài hạn và không giải phóng được năng lực ứng phó.
+Handing off too early can leave unauthorized access, persistence, old sessions, or corrupted data intact. Handing off too late turns the incident team into a bottleneck, obscuring long-term ownership and tying up response capacity.
 
-Một lần bàn giao tốt trả lời được:
+A solid handoff answers:
 
-- **Điều gì đã xảy ra?** Các sự kiện và tác động đã xác minh, khoảng thời gian và phạm vi.
-- **Điều gì đã được kiểm soát?** Biện pháp containment nào có hiệu lực, ở đâu và theo bằng chứng nào.
-- **Điều gì còn chưa biết?** Khoảng mù telemetry, nguồn chưa đối chiếu, actor/session/tenant chưa rõ.
-- **Dịch vụ đã phục hồi tới mức nào?** Hành trình người dùng, dữ liệu, backlog, SLI và residual.
-- **Ai nhận phần việc còn lại?** Owner có thẩm quyền, deadline, acceptance criteria và đường escalation.
-- **Điều gì sẽ khiến incident được mở lại?** Trigger, ngưỡng và người quyết định.
+- **What happened?** Verified events and impacts, timeframes, and scope.
+- **What is controlled?** Which containment controls hold, where, and backed by what evidence.
+- **What remains unknown?** Telemetry blind spots, unreconciled sources, unclear actors/sessions/tenants.
+- **How far has service recovered?** User journeys, data, backlogs, SLIs, and residuals.
+- **Who takes remaining work?** Authorized owners, deadlines, acceptance criteria, and escalation paths.
+- **What triggers reopening?** Thresholds, signals, and decision-makers.
 
-Bàn giao không phải là chuyển một ticket cho đội khác. Đó là chuyển **trách nhiệm, ngữ cảnh, quyền quyết định và nghĩa vụ theo dõi** mà không làm mất những rủi ro còn tồn.
+Handoff is not tossing a ticket over the wall. It transfers **accountability, context, decision authority, and monitoring duties** without dropping residual risks.
 
-## 3. Các trạng thái cần tách biệt
+## 3. States That Must Be Kept Separate
 
-| Trạng thái | Ý nghĩa | Bằng chứng điển hình |
+| State | Meaning | Typical Evidence |
 | --- | --- | --- |
-| **Detected / Declared** | Có tín hiệu đủ để kích hoạt quy trình | Alert, report, triage và incident declaration |
-| **Contained** | Đường gây hại đã bị hạn chế đủ theo mục tiêu containment | Effective deny, isolation, access restriction và telemetry phù hợp |
-| **Eradicated** | Nguyên nhân/persistence đã được xử lý trong phạm vi xác định | Artifact/config/identity remediation, scan và kiểm tra đường tái xâm nhập |
-| **Service restored** | Chức năng và hành trình người dùng đã hoạt động trở lại theo tiêu chí | Synthetic, SLI, domain outcome và xác nhận service owner |
-| **Stabilized** | Dịch vụ duy trì ổn định qua cửa sổ quan sát phù hợp | Error/latency/queue/correctness ổn định và không có dấu hiệu tái diễn |
-| **Transferred** | Chủ sở hữu mới đã nhận rõ trách nhiệm và công việc tồn | Handoff được chấp nhận, owner/deadline/escalation rõ |
-| **Closed** | Các điều kiện đóng theo policy đã đạt hoặc phần tồn được quản lý đúng thẩm quyền | Closure decision, residual register, approvals và follow-up ownership |
+| **Detected / Declared** | Signals sufficient to trigger workflow | Alerts, reports, triage, and incident declaration |
+| **Contained** | Harmful paths sufficiently curbed per containment goals | Effective deny, isolation, access restriction, matching telemetry |
+| **Eradicated** | Root causes/persistence addressed within defined scope | Artifact/config/identity remediation, scans, re-entry path checks |
+| **Service restored** | Features and user journeys pass operational criteria | Synthetics, SLIs, domain outcomes, service owner confirmation |
+| **Stabilized** | Service stays healthy over an adequate observation window | Stable error/latency/queue/correctness with zero recurrence signs |
+| **Transferred** | Receiving owners explicitly accept responsibility and residuals | Accepted handoff with clear owners/deadlines/escalation |
+| **Closed** | Policy closure criteria met or residuals governed under authority | Closure decision, residual register, approvals, follow-up owners |
 
-Các trạng thái có thể chồng lấn theo hệ thống và loại sự cố. Ví dụ, dịch vụ có thể được phục hồi trước khi điều tra xác định đầy đủ nguồn gốc. Khi đó cần ghi rõ **service restored** nhưng **security investigation remains open/under follow-up**. Không ép mọi hoạt động vào một nhãn “resolved”.
+States can overlap depending on architecture and incident type. For instance, service may recover before investigation pinpoints full origin. Record **service restored** while **security investigation remains open/under follow-up**. Never force everything into one "resolved" tag.
 
-## 4. Ba đường công việc sau containment
+## 4. Three Parallel Workstreams Post-Containment
 
 ```mermaid
 flowchart TD
@@ -74,254 +74,254 @@ flowchart TD
     M --> N[Close by policy]
 ```
 
-Ba đường có thể chạy song song nhưng cần trao đổi bằng evidence references và một timeline thống nhất. Security assurance xác nhận rủi ro; service/data recovery xác nhận trải nghiệm và tính đúng; evidence/investigation duy trì provenance và các câu hỏi còn mở.
+These three tracks run in parallel yet stay aligned via evidence references and a unified timeline. Security assurance validates risk; service/data recovery validates user experience and correctness; evidence/investigation maintains provenance and open questions.
 
-## 5. Exit criteria: điều kiện chuyển khỏi nhịp ứng phó khẩn
+## 5. Exit Criteria: Conditions to Leave Emergency Response
 
-Không có một bộ tiêu chí chung cho mọi incident. Trước khi bàn giao, Incident Commander và Security Incident Lead cần xác định các gate theo severity, loại dữ liệu, blast radius, độ tin cậy của nguồn và mức rủi ro còn lại.
+No single gate set fits every incident. Before handoff, the Incident Commander and Security Incident Lead define gates tailored to severity, data types, blast radius, source reliability, and residual risk.
 
-### 5.1. Bộ gate tối thiểu
+### 5.1. Minimum Gate Set
 
-| Gate | Câu hỏi phải trả lời | Owner xác nhận |
+| Gate | Question to Answer | Confirming Owner |
 | --- | --- | --- |
-| **G1 — Threat control** | Hành vi gây hại đã bị chặn trong phạm vi đã xác minh? | Security Incident Lead |
-| **G2 — Identity and access** | Credential, session, role, key và đường truy cập liên quan đã được xử lý? | IAM/Security Owner |
-| **G3 — Eradication** | Persistence, vulnerable path, malicious artifact/config đã được loại bỏ hoặc quản lý? | Security + Platform/Service |
-| **G4 — Service recovery** | Các hành trình quan trọng hoạt động đúng và đạt ngưỡng? | Service Owner/SRE |
-| **G5 — Data integrity** | Dữ liệu, giao dịch, queue và đối soát đã có kết quả/owner? | Data/Domain Owner |
-| **G6 — Observability** | Log, alert, audit, notification và nguồn độc lập đủ mới/đủ coverage? | Security/Observability |
-| **G7 — Evidence** | Chứng cứ được bảo toàn, giới hạn và access control được ghi? | Evidence/Forensics Lead |
-| **G8 — Residual risk** | Rủi ro chưa giải quyết có owner, control, deadline và approver? | Risk Owner/IC |
-| **G9 — Handoff** | Đội nhận hiểu tình trạng, nhận trách nhiệm và có khả năng thực hiện? | Receiving Owner |
-| **G10 — Communications** | Nhóm cần biết đã nhận update/hướng dẫn đã duyệt? | Communications/IC |
+| **G1 — Threat control** | Has harmful behavior been blocked within verified scope? | Security Incident Lead |
+| **G2 — Identity and access** | Have related credentials, sessions, roles, keys, and access paths been handled? | IAM/Security Owner |
+| **G3 — Eradication** | Have persistence, vulnerable paths, and malicious artifacts/configs been removed or controlled? | Security + Platform/Service |
+| **G4 — Service recovery** | Do critical journeys operate accurately and meet thresholds? | Service Owner/SRE |
+| **G5 — Data integrity** | Do data, transactions, queues, and reconciliation have results/owners? | Data/Domain Owner |
+| **G6 — Observability** | Are logs, alerts, audits, notifications, and independent sources fresh with full coverage? | Security/Observability |
+| **G7 — Evidence** | Is evidence preserved with limitations and access controls documented? | Evidence/Forensics Lead |
+| **G8 — Residual risk** | Do unresolved risks have owners, controls, deadlines, and approvers? | Risk Owner/IC |
+| **G9 — Handoff** | Does the receiving team understand status, accept duty, and hold capability? | Receiving Owner |
+| **G10 — Communications** | Have stakeholders received approved updates/guidance? | Communications/IC |
 
-Một gate không đạt không nhất thiết buộc mọi dịch vụ tiếp tục ngừng hoạt động. Nó có thể yêu cầu giữ một phần containment, hạn chế một chức năng, tăng giám sát hoặc giữ incident ở trạng thái điều tra. Quyết định phải nêu **phạm vi cho phép và rủi ro chấp nhận**, không đánh dấu toàn hệ thống là an toàn.
+Failing one gate does not necessarily keep every service offline. It may mean keeping partial containment, restricting one feature, raising monitoring, or holding the incident in investigative status. Decisions must specify **permitted scope and accepted risk**, never rubber-stamping the whole system as safe.
 
-### 5.2. Exit criteria phải đo được
+### 5.2. Exit Criteria Must Be Measurable
 
-Tránh tiêu chí mơ hồ như “không còn dấu hiệu bất thường”. Hãy định nghĩa:
+Avoid vague criteria like "no more weird activity." Specify:
 
-- Nguồn audit nào phải hoạt động và freshness tối đa bao nhiêu.
-- Những identity/resource/region/tenant nào thuộc phạm vi xác minh.
-- Phép thử nào phải bị từ chối và phép thử hợp lệ nào phải thành công.
-- SLI/domain journey nào cần đạt, trong bao lâu và với cỡ mẫu nào.
-- Backlog/transaction nào cần đối soát, ai xác nhận và cutoff nào được dùng.
-- Residual risk nào có thể bàn giao, ai có quyền chấp nhận và khi nào review.
+- Which audit sources must run and their maximum freshness lag.
+- Which identities/resources/regions/tenants fall inside verification scope.
+- Which probes must deny and which valid checks must pass.
+- Which SLIs/domain journeys must pass, for how long, and at what sample size.
+- Which backlogs/transactions need reconciliation, who signs off, and which cutoff applies.
+- Which residual risks may transition, who can accept them, and when they review.
 
-Ví dụ: “Không có old-key usage trong audit đủ mới của ba account đã kiểm tra” cụ thể hơn “không còn hoạt động lạ”. Nhưng vẫn phải nêu các account/region chưa có audit, nếu có.
+Example: "Zero old-key usage across fresh audits in all three checked accounts" beats "no more strange activity"—while still noting any accounts/regions lacking audits.
 
-## 6. Containment không đồng nghĩa eradication
+## 6. Containment Does Not Equal Eradication
 
-Containment hạn chế khả năng gây hại. Nó không tự loại bỏ nguyên nhân hoặc mọi persistence.
+Containment limits harm capability. It does not inherently remove causes or all persistence.
 
-| Biện pháp containment | Câu hỏi eradication tiếp theo |
+| Containment Measure | Next Eradication Questions |
 | --- | --- |
-| Disable một API key | Có key khác, token đã cấp, session hoặc role path tương đương? |
-| Isolate một host | Có persistence, image độc hại, identity hoặc lateral movement sang host khác? |
-| Block một IP/domain | Có endpoint khác, DNS alias, alternate route hoặc credential-based access? |
-| Tạm khóa account | Có session còn sống, service principal, recovery factor hoặc delegated permission? |
-| Chặn một API route | Có route/version/region khác cùng lỗi authorization? |
-| Dừng pipeline CI/CD | Artifact đã phát hành, runner identity và signing key có còn tin cậy? |
-| Tắt integration | Queue, retry, webhook secret và dữ liệu pending được xử lý thế nào? |
+| Disable an API key | Are there other keys, issued tokens, sessions, or equivalent role paths? |
+| Isolate a host | Is there persistence, malicious images, identities, or lateral movement to other hosts? |
+| Block an IP/domain | Are there other endpoints, DNS aliases, alternate routes, or credential-based access? |
+| Temporarily lock an account | Are there live sessions, service principals, recovery factors, or delegated rights? |
+| Block an API route | Do other routes/versions/regions share the same authorization bug? |
+| Halt CI/CD pipeline | Are released artifacts, runner identities, and signing keys still trustworthy? |
+| Disable an integration | How are queues, retries, webhook secrets, and pending data handled? |
 
-Khi bàn giao, phải ghi rõ biện pháp nào chỉ là **temporary containment**, biện pháp nào là **permanent remediation**, và điều kiện/owner để loại bỏ kiểm soát tạm.
+At handoff, clearly mark which controls are **temporary containment** versus **permanent remediation**, plus owners and conditions to retire temporary blocks.
 
-## 7. Eradication: xác minh nguyên nhân và đường tái diễn
+## 7. Eradication: Verifying Causes and Recurrence Paths
 
-Eradication cần được thiết kế theo threat model của incident, không chỉ theo biểu hiện đầu tiên.
+Eradication must match the incident's threat model, not just its initial symptom.
 
-### 7.1. Các lớp cần rà soát
+### 7.1. Layers to Review
 
-1. **Identity:** user, service principal, workload identity, role, delegated access.
-2. **Credentials:** key, password, token, certificate, SSH key, recovery factor.
-3. **Sessions:** access/refresh token, active session, connection pool, cached credentials.
-4. **Persistence:** scheduled task, startup config, webhook, OAuth grant, service, runner, backdoor.
-5. **Artifact:** image, package, build output, script, plugin, deployment bundle.
-6. **Configuration:** IAM policy, network rule, trust relationship, admission policy, feature flag.
+1. **Identity:** users, service principals, workload identities, roles, delegated access.
+2. **Credentials:** keys, passwords, tokens, certificates, SSH keys, recovery factors.
+3. **Sessions:** access/refresh tokens, active sessions, connection pools, cached credentials.
+4. **Persistence:** scheduled tasks, startup configs, webhooks, OAuth grants, services, runners, backdoors.
+5. **Artifacts:** images, packages, build outputs, scripts, plugins, deployment bundles.
+6. **Configuration:** IAM policies, network rules, trust relationships, admission policies, feature flags.
 7. **Data plane:** database access, object permissions, queue subscriptions, replication, exports.
-8. **Control plane:** audit settings, log forwarding, retention, admin role và management API.
-9. **Third parties:** partner credential, integration app, support account và vendor access.
-10. **Recovery systems:** backup, snapshot, golden image, DR environment và restore automation.
+8. **Control plane:** audit settings, log forwarding, retention, admin roles, management APIs.
+9. **Third parties:** partner credentials, integration apps, support accounts, vendor access.
+10. **Recovery systems:** backups, snapshots, golden images, DR environments, restore automation.
 
-### 7.2. Không khẳng định “đã loại bỏ hoàn toàn” khi phạm vi chưa đầy đủ
+### 7.2. Never Claim "Completely Eradicated" While Scope Is Incomplete
 
-Nếu có region, account, endpoint hoặc partner source chưa kiểm chứng, ghi chính xác:
+If regions, accounts, endpoints, or partner sources remain unverified, log explicitly:
 
-- Phạm vi đã rà soát.
-- Phạm vi chưa thể rà soát.
-- Lý do và tác động của khoảng trống.
-- Biện pháp bù đang áp dụng.
-- Người chịu trách nhiệm và deadline hoàn tất.
+- Reviewed scope.
+- Unreviewable scope.
+- Reasons and impact of gaps.
+- Active compensating controls.
+- Accountable owners and completion deadlines.
 
-Một finding chưa xác định được nguồn gốc có thể vẫn được bàn giao nếu threat đã được kiểm soát theo tiêu chí, nhưng phải ghi rõ đây là **unknown có quản lý**, không phải root cause đã đóng.
+An open finding whose origin remains unknown may still hand off once threats are controlled per criteria, provided it is tracked as a **managed unknown**, not a closed root cause.
 
-## 8. Identity, credential và quyền truy cập sau sự cố
+## 8. Identity, Credentials, and Access Rights Post-Incident
 
-Một trong các nguyên nhân phổ biến khiến incident tái diễn là quyền khẩn hoặc credential cũ vẫn còn tồn tại sau khi đội đã chuyển sang công việc bình thường.
+A frequent cause of recurrence is emergency grants or legacy credentials lingering after teams return to routine work.
 
-### 8.1. Checklist identity/access
+### 8.1. Identity/Access Checklist
 
-- Xác nhận credential nghi compromise đã bị revoke/disable theo issuer semantics.
-- Xác minh token/session/refresh token và connection còn hiệu lực được xử lý.
-- Kiểm tra key/role/trust path khác có cùng năng lực gây hại.
-- Rà lại privilege được cấp trong lúc ứng phó.
-- Thu hồi break-glass và quyền tạm sau khi không còn cần.
-- Kiểm tra service accounts, CI runner, support/vendor accounts và automation.
-- Xác nhận quyền mới theo least privilege và owner.
-- Đảm bảo audit access/revoke đủ mới và có coverage.
-- Kiểm tra consumer hợp lệ đã chuyển sang credential mới.
-- Ghi exception còn lại và ngày hết hạn.
+- Confirm suspect compromised credentials are revoked/disabled per issuer semantics.
+- Verify live tokens/sessions/refresh tokens and connections are handled.
+- Check alternate keys/roles/trust paths offering equivalent harm capability.
+- Audit privileges granted during incident response.
+- Revoke break-glass and temporary grants once unneeded.
+- Inspect service accounts, CI runners, support/vendor accounts, and automations.
+- Confirm new permissions enforce least privilege with owners.
+- Ensure access/revocation audits remain fresh with full coverage.
+- Verify legitimate consumers switched to new credentials.
+- Record remaining exceptions and expiries.
 
-### 8.2. Bảng theo dõi quyền tạm
+### 8.2. Temporary Grant Tracking Table
 
-| Access grant | Lý do | Approver | Owner | Expiry/review | Trạng thái |
+| Access Grant | Reason | Approver | Owner | Expiry/Review | Status |
 | --- | --- | --- | --- | --- | --- |
-| Break-glass role A | Khôi phục audit collector | Security + Platform | Platform on-call | Hết khi verify xong | Thu hồi cần xác nhận |
-| Vendor support access | Đối chiếu provider request | Partner/Security | Partner Owner | Mốc theo hợp đồng | Đang review |
-| Temporary admin policy | Containment khẩn | IC/Security theo policy | IAM Owner | Review trong cửa sổ ngắn | Chờ thu hồi |
-| Elevated read access | Đối soát dữ liệu | Data Owner | Data Ops | Kết thúc task | Cần access audit |
+| Break-glass role A | Restore audit collector | Security + Platform | Platform on-call | Ends on verification | Revocation pending check |
+| Vendor support access | Reconcile provider requests | Partner/Security | Partner Owner | Contractual milestone | Under review |
+| Temporary admin policy | Emergency containment | IC/Security per policy | IAM Owner | Short window review | Pending revocation |
+| Elevated read access | Data reconciliation | Data Owner | Data Ops | Task completion | Needs access audit |
 
-Không để một quyền “tạm” tồn tại vô thời hạn vì quên ticket. Hệ thống nên có expiry, owner và cảnh báo; nếu cần gia hạn, phải có lý do và phê duyệt mới.
+Never leave "temporary" grants open indefinitely due to forgotten tickets. Enforce expiries, owners, and alerts; renewals require explicit rationale and fresh approval.
 
-## 9. Phục hồi dịch vụ từ nguồn đáng tin
+## 9. Recovering Services From Trusted Sources
 
-Sau containment, đội vận hành cần chắc chắn rằng service được dựng lại từ **artifact, identity, config và dữ liệu đủ tin cậy**.
+Post-containment, operations must ensure services rebuild from **trusted artifacts, identities, configs, and data**.
 
-### 9.1. Các câu hỏi trước restore
+### 9.1. Pre-Restore Questions
 
-- Image/package đang triển khai có provenance và digest đã xác minh?
-- Build pipeline/runner/signing key có nằm trong blast radius?
-- Golden image hoặc backup có thể chứa persistence?
-- IAM role và secret references có được tái cấp theo chính sách?
-- Network/DNS/service mesh/trust configuration có còn đường truy cập cũ?
-- Feature flag hoặc emergency block nào phải giữ?
-- Restore có ghi đè dữ liệu hợp lệ phát sinh sau cutoff?
-- Có đủ capacity và dependency để xử lý backlog?
-- Synthetic có đo đúng hành trình quan trọng?
-- Có owner xác nhận domain correctness?
+- Do deployed images/packages have verified provenance and digests?
+- Did build pipelines/runners/signing keys fall inside the blast radius?
+- Could golden images or backups harbor persistence?
+- Were IAM roles and secret references re-provisioned per policy?
+- Do network/DNS/service-mesh/trust configs retain legacy access paths?
+- Which feature flags or emergency blocks must remain enabled?
+- Will restoring overwrite valid data generated after the cutoff?
+- Do capacity and dependencies handle the backlog?
+- Do synthetics verify critical journeys?
+- Do owners verify domain correctness?
 
-### 9.2. Các bước recovery có kiểm soát
+### 9.2. Controlled Recovery Steps
 
-1. Xác định nguồn phục hồi và trust assumptions.
-2. Tạo bản triển khai/restore plan với scope và change authority.
-3. Kiểm tra artifact, config, identity và secret version.
-4. Phục hồi vào một cohort/region có thể quan sát khi phù hợp.
-5. Chạy health, auth, authorization và synthetic tests.
-6. Mở rộng traffic theo gate và failure domain.
-7. Đối soát giao dịch, queue, replay và dữ liệu.
-8. Giữ monitoring tăng cường và điều kiện dừng/rollback rõ.
-9. Thu hồi temporary controls khi đã có xác nhận.
-10. Ghi mốc, owner, kết quả và phần chưa thể kiểm chứng.
+1. Identify recovery sources and trust assumptions.
+2. Create deployment/restore plans with clear scope and change authority.
+3. Verify artifacts, configs, identities, and secret versions.
+4. Recover into an observable cohort/region where appropriate.
+5. Run health, auth, authorization, and synthetic tests.
+6. Expand traffic by gates and failure domains.
+7. Reconcile transactions, queues, replays, and data.
+8. Maintain heightened monitoring and clear halt/rollback triggers.
+9. Retire temporary controls once cleared.
+10. Record timestamps, owners, results, and unverified portions.
 
-### 9.3. Rollback không được tái sử dụng nguyên nhân compromise
+### 9.3. Rollback Must Never Reintroduce the Compromise Vector
 
-Nếu image, credential, account hoặc policy cũ bị nghi xâm nhập, rollback về trạng thái cũ có thể mở lại đường gây hại. Chỉ dùng phương án rollback khi Security/Service Owner xác nhận nó **không tái đưa thành phần bị nghi vấn** vào production. Nếu không có rollback an toàn, cần một recovery path khác và chấp nhận service impact được quản trị.
+If legacy images, credentials, accounts, or policies are suspect, rolling back to them can reopen the attack path. Roll back only when Security/Service Owners confirm it **does not reintroduce suspect components** into production. Absent safe rollback, use an alternate recovery path and manage service impact openly.
 
-## 10. Phục hồi dữ liệu và đối soát nghiệp vụ
+## 10. Data Recovery and Business Reconciliation
 
-Dịch vụ hoạt động trở lại chưa đủ nếu dữ liệu bị mất, trùng, sai quyền hoặc chưa xử lý hết giao dịch pending.
+Services returning to life is insufficient if data is missing, duplicated, mis-authorized, or stuck pending.
 
-### 10.1. Những trạng thái cần kiểm tra
+### 10.1. States to Inspect
 
-- **Pending:** đã nhận nhưng chưa có kết quả cuối.
-- **Committed:** kết quả đã được ghi nhận theo nguồn có thẩm quyền.
-- **Failed:** thất bại được xác nhận và có cách xử lý.
-- **Unknown:** không đủ bằng chứng xác định kết quả.
-- **Duplicate:** cùng thao tác được thực hiện nhiều lần.
-- **Replayed:** event được xử lý lại có kiểm soát.
-- **Reconciled:** kết quả đã được đối chiếu với nguồn chuẩn.
+- **Pending:** received without final outcome.
+- **Committed:** outcome recorded in authoritative source.
+- **Failed:** confirmed failure with handling path.
+- **Unknown:** insufficient evidence to confirm outcome.
+- **Duplicate:** identical operation executed multiple times.
+- **Replayed:** event reprocessed under control.
+- **Reconciled:** outcomes matched against authoritative source.
 
-### 10.2. Quy trình đối soát
+### 10.2. Reconciliation Workflow
 
-1. Chốt cutoff/time window và nguồn dữ liệu có thẩm quyền.
-2. Xác định danh sách operation/event IDs bị ảnh hưởng.
-3. Phân loại pending/committed/failed/unknown.
-4. Kiểm tra idempotency trước khi retry/replay.
-5. So sánh với provider/ledger/partner nếu nghiệp vụ yêu cầu.
-6. Xử lý record lỗi theo quy trình được duyệt.
-7. Ghi kết quả, số lượng, sai lệch và exception.
-8. Data Owner xác nhận correctness và residual.
-9. Không xóa queue/DLQ hoặc thay đổi lịch sử để làm dashboard sạch.
-10. Theo dõi các tác vụ chạy theo lịch chưa đến thời điểm thực thi.
+1. Lock cutoff/time window and authoritative data source.
+2. Compile affected operation/event IDs.
+3. Classify pending/committed/failed/unknown.
+4. Verify idempotency before retries/replays.
+5. Cross-check against providers/ledgers/partners where business logic requires.
+6. Remediate failed records under approved workflows.
+7. Log results, counts, discrepancies, and exceptions.
+8. Data Owner signs off on correctness and residuals.
+9. Never flush queues/DLQs or rewrite history just to clean dashboards.
+10. Track scheduled jobs that have not yet executed.
 
-### 10.3. Ví dụ bảng reconciliation
+### 10.3. Reconciliation Table Example
 
-| Cohort | Tổng operation | Confirmed success | Confirmed failure | Pending/unknown | Duplicate được xác nhận |
+| Cohort | Total Ops | Confirmed Success | Confirmed Failure | Pending/Unknown | Confirmed Duplicates |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Region A, 09:00–09:30 | 1.200 | 1.110 | 30 | 60 | 0 |
+| Region A, 09:00–09:30 | 1,200 | 1,110 | 30 | 60 | 0 |
 | Region B, 09:00–09:30 | 850 | 820 | 10 | 20 | 0 |
 | Batch reconciliation | 400 | 392 | 3 | 5 | 0 |
 
-Các số chỉ minh họa. Không coi phép tính tổng tự động là bằng chứng correctness; cần kiểm tra định nghĩa, nguồn, idempotency và trạng thái cuối. “Không có duplicate được ghi nhận” khác với “đã chứng minh không có duplicate” nếu nguồn audit thiếu.
+Figures are illustrative. Automated sums do not prove correctness; check definitions, sources, idempotency, and final states. "Zero duplicates logged" differs from "zero duplicates proven" if audit coverage is incomplete.
 
-## 11. Xác minh service restored bằng outcome end-to-end
+## 11. Verifying Service Restored via End-to-End Outcomes
 
-Một health endpoint xanh có thể chỉ xác nhận process đang sống. Một API gateway 2xx có thể trả lời trước khi giao dịch được hoàn tất.
+A green health endpoint may prove only that a process is alive. A 2xx API gateway response may fire before transactions settle.
 
-| Lớp xác minh | Ví dụ | Owner |
+| Verification Layer | Examples | Owner |
 | --- | --- | --- |
-| **Infrastructure** | Pod/VM, CPU, memory, disk, network | Platform/SRE |
-| **Application** | Error rate, latency, readiness, dependency health | Service Owner |
-| **Authentication/authorization** | User/workload được phép thành công, quyền không hợp lệ bị từ chối | IAM/Security + Service |
-| **Synthetic journey** | Đăng nhập, tạo booking, callback, xác nhận kết quả | SRE/QA/Domain |
-| **Data correctness** | Ledger, event count, idempotency, tenant boundary | Data/Domain Owner |
-| **Customer outcome** | Ticket trend, failed transactions, support reports | Support/Business Owner |
-| **Security outcome** | Old credential denied, suspicious path contained, audit fresh | Security Incident Lead |
+| **Infrastructure** | Pods/VMs, CPU, memory, disk, network | Platform/SRE |
+| **Application** | Error rates, latency, readiness, dependency health | Service Owner |
+| **Authentication/authorization** | Permitted users/workloads succeed; unauthorized actions fail | IAM/Security + Service |
+| **Synthetic journeys** | Login, create booking, callback, confirm outcome | SRE/QA/Domain |
+| **Data correctness** | Ledgers, event counts, idempotency, tenant boundaries | Data/Domain Owner |
+| **Customer outcome** | Ticket trends, failed transactions, support reports | Support/Business Owner |
+| **Security outcome** | Old credentials denied, suspect paths contained, audits fresh | Security Incident Lead |
 
-### 11.1. Định nghĩa SLI phục hồi
+### 11.1. Defining Recovery SLIs
 
-Ví dụ với giao dịch thanh toán:
+For payment transactions:
 
 \[
 \text{Completion success rate} =
-\frac{\text{giao dịch hợp lệ hoàn tất đúng hạn}}
-{\text{giao dịch hợp lệ đã đến hạn}}.
+\frac{\text{valid transactions completed on time}}
+{\text{valid transactions due}}.
 \]
 
-Phải định nghĩa “đến hạn”, cách xử lý retry, cancellation, duplicate và cohort. Đừng dùng tổng request 2xx làm thay thế nếu hệ thống xác nhận nghiệp vụ ở bước sau.
+Define "due," retries, cancellations, duplicates, and cohorts. Never substitute total 2xx requests when business confirmation finishes asynchronously.
 
-### 11.2. Phải kiểm tra cả allow và deny
+### 11.2. Test Both Allow and Deny
 
-Một hệ thống phục hồi tốt cần chứng minh:
+Healthy recovery proves:
 
-- Người dùng/workload hợp lệ thực hiện đúng hành động được phép.
-- Principal không hợp lệ hoặc ngoài scope bị từ chối.
-- Cross-tenant access vẫn bị chặn.
-- Legacy credential hoặc session bị nghi vấn không còn đường sử dụng trong phạm vi xác minh.
-- Audit ghi nhận cả allow/deny và nguồn thu đang hoạt động.
+- Valid users/workloads execute permitted actions accurately.
+- Invalid or out-of-scope principals are denied.
+- Cross-tenant access stays blocked.
+- Suspect legacy credentials or sessions have zero working paths in verified scope.
+- Audits log both allows and denies with active ingestion.
 
-Chỉ kiểm tra “new key hoạt động” có thể bỏ sót quyền quá rộng. Chỉ kiểm tra “old key bị từ chối” có thể bỏ sót việc service hợp lệ cũng bị khóa.
+Testing only "new key works" misses overly broad permissions. Testing only "old key fails" misses valid services locked out.
 
-## 12. Khôi phục observability và tin cậy của telemetry
+## 12. Restoring Observability and Telemetry Trust
 
-Một incident không thể được coi là ổn định nếu hệ thống không quan sát được rủi ro liên quan.
+An incident cannot be declared stable while systems remain blind to related risks.
 
-### 12.1. Những nguồn cần xác nhận
+### 12.1. Sources Requiring Confirmation
 
-- Application logs và metrics.
-- Identity provider và cloud audit.
-- Kubernetes/control plane audit.
+- Application logs and metrics.
+- Identity provider and cloud audits.
+- Kubernetes/control-plane audits.
 - EDR/host/runtime telemetry.
-- Database access/audit.
-- CI/CD, artifact provenance và deploy events.
-- Network/DNS/proxy/egress.
-- Queue, DLQ và event streaming.
+- Database access/audits.
+- CI/CD, artifact provenance, and deploy events.
+- Network/DNS/proxies/egress.
+- Queues, DLQs, and event streams.
 - Provider/partner logs.
-- Alert routing, paging, on-call ACK và status integrations.
+- Alert routing, paging, on-call ACKs, and status integrations.
 
-### 12.2. Ba thuộc tính cần theo dõi
+### 12.2. Three Properties to Monitor
 
-| Thuộc tính | Câu hỏi | Cách xác minh |
+| Property | Question | How to Verify |
 | --- | --- | --- |
-| **Presence** | Nguồn kỳ vọng có gửi dữ liệu? | Inventory, heartbeat, source count |
-| **Freshness** | Dữ liệu đến có kịp thời? | Last event, ingest lag, queue age |
-| **Completeness** | Có đủ account/region/event class? | Expected partitions, drop counters, reconciliation |
+| **Presence** | Do expected sources send data? | Inventory, heartbeats, source counts |
+| **Freshness** | Does data arrive promptly? | Last event time, ingest lag, queue age |
+| **Completeness** | Are all accounts/regions/event classes present? | Expected partitions, drop counters, reconciliation |
 
-Không diễn giải “không có alert” là “không có hành vi bất thường” khi collector, rule hoặc notification chưa hoạt động.
+Never read "no alerts" as "no anomalies" before collectors, rules, and notifications are verified healthy.
 
-### 12.3. PromQL minh họa cho audit freshness
+### 12.3. Illustrative PromQL for Audit Freshness
 
-Giả sử metric `security_audit_last_event_timestamp_seconds` ghi thời gian event gần nhất:
+Suppose `security_audit_last_event_timestamp_seconds` records the latest event timestamp:
 
 ```promql
 time() -
@@ -331,85 +331,85 @@ security_audit_last_event_timestamp_seconds{
 } > 300
 ```
 
-Phép so sánh chỉ minh họa stale source. Cần xử lý trường hợp metric vắng mặt, từng region/account mất riêng lẻ, scrape hỏng và low-volume source. Kết hợp expected-source inventory và alert absence; không đặt ngưỡng 300 giây làm chuẩn cho mọi hệ thống.
+This comparison illustrates stale-source detection only. Handle absent metrics, per-region/account drops, scrape failures, and low-volume sources. Pair expected-source inventories with absence alerts; never treat 300 seconds as a universal rule.
 
-## 13. Heightened monitoring và hypercare
+## 13. Heightened Monitoring and Hypercare
 
-Sau khi mở lại traffic, nên có một giai đoạn theo dõi tăng cường với mục tiêu và điều kiện kết thúc rõ. Hypercare không phải một trạng thái mơ hồ kéo dài vô hạn.
+After reopening traffic, run a heightened monitoring phase with clear objectives and exit rules. Hypercare is never an indefinite vague state.
 
-### 13.1. Nội dung kế hoạch
+### 13.1. Plan Contents
 
-| Trường | Câu hỏi |
+| Field | Questions |
 | --- | --- |
-| **Scope** | Service, region, tenant, identity, provider hoặc data flow nào? |
-| **Duration** | Cửa sổ theo dõi dựa trên traffic, batch và threat behavior nào? |
-| **Signals** | SLI, auth errors, audit, queue, data correctness, EDR, access attempts? |
-| **Thresholds** | Ngưỡng cảnh báo, escalation và dừng mở rộng? |
-| **Owners** | Ai trực, ai quyết định và ai thay thế khi handoff? |
-| **Cadence** | Bao lâu review dashboard, audit và residual register? |
-| **Exit criteria** | Điều kiện kết thúc hypercare và ai phê duyệt? |
-| **Reopen trigger** | Dấu hiệu nào mở lại incident hoặc kích hoạt incident mới? |
+| **Scope** | Which services, regions, tenants, identities, providers, or data flows? |
+| **Duration** | Observation window grounded in what traffic, batch cycles, and threat behaviors? |
+| **Signals** | SLIs, auth errors, audits, queues, data correctness, EDR, access attempts? |
+| **Thresholds** | Alert, escalation, and expansion-halt thresholds? |
+| **Owners** | Who is on-call, who decides, and who steps in on handoff? |
+| **Cadence** | How often are dashboards, audits, and residual registers reviewed? |
+| **Exit criteria** | Conditions to end hypercare and who approves? |
+| **Reopen triggers** | Signals reopening the incident or launching a new one? |
 
-### 13.2. Ví dụ cửa sổ quan sát
+### 13.2. Observation Window Example
 
-Một service có batch mỗi 4 giờ và một job đối soát hằng ngày. Cửa sổ 30 phút không đủ để xác nhận mọi luồng đã phục hồi. Kế hoạch cần bao gồm ít nhất một lần chạy có kiểm soát hoặc một phương pháp kiểm chứng tương đương được Data Owner chấp nhận; các batch ít xảy ra hơn có thể vẫn là follow-up có owner nếu chưa tới lịch. Thời lượng phải dựa trên kiến trúc và risk, không dùng một con số cố định cho mọi incident.
+A service runs 4-hour batches and a daily reconciliation job. A 30-minute window cannot confirm every flow recovered. Plans should cover at least one controlled run or an equivalent verification approved by the Data Owner; rarer batches can remain owned follow-ups if not yet due. Base durations on architecture and risk, never a fixed number for all incidents.
 
-### 13.3. Không tạo cảnh báo vô hạn
+### 13.3. Avoid Creating Infinite Alerts
 
-Heightened monitoring nên tăng độ nhạy có mục tiêu, thêm nguồn độc lập hoặc review thủ công khi cần. Cảnh báo phải có owner, action và expiry/review; nếu không, alert fatigue sẽ làm giảm khả năng phát hiện tín hiệu thật.
+Heightened monitoring should raise targeted sensitivity, add independent sources, or schedule manual reviews where needed. Alerts need owners, actions, and expiries/reviews; otherwise alert fatigue dulls real signal detection.
 
-## 14. Điều kiện kết thúc hypercare
+## 14. Hypercare Exit Criteria
 
-Có thể kết thúc theo dõi tăng cường khi:
+Exit heightened monitoring when:
 
-- Các SLI quan trọng đạt ngưỡng qua cửa sổ phù hợp với chu kỳ tải/batch.
-- Synthetic journeys và business outcomes đạt.
-- Queue/backlog và giao dịch tồn được xử lý hoặc có owner/ETA được chấp nhận.
-- Audit/telemetry đủ presence, freshness và coverage cho phạm vi yêu cầu.
-- Không có dấu hiệu tái diễn theo các detection criteria đã thống nhất.
-- Temporary access, credential và containment controls đã được xử lý hoặc bàn giao có thời hạn.
-- Residual risk có risk owner và review date.
-- Service Owner/SRE và Security chấp thuận theo thẩm quyền.
-- On-call và support đã nhận handoff/runbook.
+- Critical SLIs meet thresholds across windows matching load/batch cycles.
+- Synthetic journeys and business outcomes pass.
+- Queues/backlogs and pending transactions are cleared or have accepted owners/ETAs.
+- Audits/telemetry meet presence, freshness, and coverage in required scope.
+- Zero recurrence signs appear under agreed detection criteria.
+- Temporary access, credentials, and containment controls are resolved or transferred with expiries.
+- Residual risks carry risk owners and review dates.
+- Service Owner/SRE and Security sign off within authority.
+- On-call and support teams hold handoffs/runbooks.
 
-Nếu một nguồn quan sát quan trọng vẫn thiếu, cần ghi risk acceptance và control bù theo policy; không đơn giản tắt alert hoặc kết thúc hypercare.
+If a critical monitoring source remains missing, log risk acceptance and compensating controls per policy—never simply mute alerts or close hypercare.
 
-## 15. Residual risk register: quản lý điều chưa thể đóng
+## 15. Residual Risk Register: Managing What Cannot Close Yet
 
-Không phải mọi câu hỏi điều tra đều có thể giải quyết trong ca incident. Một residual risk có thể được bàn giao nếu được mô tả và quản lý đúng.
+Not every investigative question finishes during the incident shift. A residual risk may hand off if accurately described and governed.
 
-### 15.1. Trường cần có
+### 15.1. Required Fields
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| **Risk ID** | Mã duy nhất liên kết incident |
-| **Description** | Điều chưa được giải quyết, không dùng câu mơ hồ |
-| **Scope** | Account/region/service/data/identity/time window |
-| **Evidence** | Reference, confidence và nguồn |
-| **Impact** | Điều gì có thể xảy ra và mức độ |
-| **Existing controls** | Biện pháp đang giảm rủi ro |
-| **Gap/uncertainty** | Điều chưa biết và lý do |
-| **Owner** | Người/nhóm chịu trách nhiệm |
-| **Due/review date** | Hạn xử lý và mốc xem xét |
-| **Escalation trigger** | Khi nào mở lại hoặc nâng severity |
-| **Risk approver** | Người có thẩm quyền chấp nhận nếu chưa xử lý |
-| **Closure evidence** | Bằng chứng để đóng risk |
+| **Risk ID** | Unique ID linked to incident |
+| **Description** | Unresolved issue without vague wording |
+| **Scope** | Accounts/regions/services/data/identities/time windows |
+| **Evidence** | References, confidence, and sources |
+| **Impact** | What could happen and severity |
+| **Existing controls** | Active risk-reducing measures |
+| **Gap/uncertainty** | Unknowns and why |
+| **Owner** | Accountable person/team |
+| **Due/review date** | Remediation deadline and review date |
+| **Escalation trigger** | When to reopen or raise severity |
+| **Risk approver** | Authorized person accepting unresolved risk |
+| **Closure evidence** | Proof required to close the risk |
 
-### 15.2. Ví dụ residual register
+### 15.2. Residual Register Example
 
-| ID | Residual | Control tạm | Owner | Hạn/review | Trigger |
+| ID | Residual | Interim Control | Owner | Due/Review | Trigger |
 | --- | --- | --- | --- | --- | --- |
-| R-01 | Audit region-b thiếu 12 phút dữ liệu | Đối chiếu provider audit và alert tăng cường | Security Observability | 2 ngày | Nguồn độc lập cho thấy activity |
-| R-02 | Batch cuối ngày chưa chạy sau credential rotation | Kiểm tra lần chạy kế tiếp, giữ đối soát thủ công | Data Ops | Trước batch | Auth failure hoặc mismatch |
-| R-03 | Vendor support grant còn cần cho điều tra | Scope read-only, audit và expiry | Partner Owner | 24 giờ review | Scope mở rộng/usage lạ |
+| R-01 | `region-b` audits missing 12 minutes of data | Provider audit cross-check and heightened alerts | Security Observability | 2 days | Independent source shows activity |
+| R-02 | End-of-day batch hasn't run post-rotation | Verify next scheduled run, keep manual reconciliation | Data Ops | Before batch | Auth failure or mismatch |
+| R-03 | Vendor support grant still needed for investigation | Read-only scope, audits, and expiry | Partner Owner | 24-hour review | Scope expansion/weird usage |
 
-Ví dụ chỉ để minh họa cách quản lý. Mốc thời gian thực tế phải theo policy và risk. **Không dùng risk register để hợp thức hóa việc bỏ qua remediation bắt buộc.**
+Examples illustrate governance only. Live timelines follow policy and risk. **Never use risk registers to legitimize skipping mandatory remediation.**
 
-## 16. Risk acceptance và temporary exception
+## 16. Risk Acceptance and Temporary Exceptions
 
-Risk acceptance là quyết định có thẩm quyền rằng một rủi ro còn tồn được chấp nhận trong phạm vi, thời gian và điều kiện cụ thể. Nó không biến rủi ro thành an toàn và không thay thế nghĩa vụ bắt buộc.
+Risk acceptance is an authorized decision that a remaining risk is tolerable within defined scope, duration, and conditions. It does not make the risk safe or override mandatory obligations.
 
-### 16.1. Phiếu risk acceptance
+### 16.1. Risk Acceptance Record
 
 ```yaml
 risk_id: "R-SEC-2026-014"
@@ -435,78 +435,78 @@ reopen_triggers:
 closure_evidence: "Pending"
 ```
 
-Không điền thông tin nhạy cảm hoặc kết luận pháp lý vào biểu mẫu rộng. Approval phải được lưu trong hệ thống chính thức, gắn với người có quyền và policy version.
+Keep sensitive details or legal conclusions out of broad forms. Store approvals in official systems tied to authorized approvers and policy versions.
 
-### 16.2. Không chấp nhận mọi rủi ro bằng quyết định IC
+### 16.2. Do Not Accept All Risks via IC Alone
 
-Incident Commander điều phối và có thể có quyền chấp nhận một số operational trade-offs theo quy chế. Nhưng một số quyết định cần Security, Data Owner, Privacy/Legal, executive risk owner hoặc regulator/contract process. Phải biết **ai có thẩm quyền cho loại rủi ro đó**.
+Incident Commanders coordinate and may hold authority over certain operational trade-offs per charter. Yet other risks require Security, Data Owners, Privacy/Legal, executive risk owners, or regulatory/contractual workflows. Know **who holds authority per risk class**.
 
-## 17. Handoff package: những gì đội nhận phải có
+## 17. Handoff Package: What the Receiving Team Must Get
 
-### 17.1. Cấu trúc bàn giao
+### 17.1. Handoff Structure
 
-1. **Incident identity:** ID, severity, thời điểm declare và current state.
-2. **Executive summary:** điều gì xảy ra, tác động đã xác minh và quyết định quan trọng.
-3. **Scope:** service, account, region, tenant, identity, data class và time window.
-4. **Timeline:** detected, containment, recovery, communication và các mốc evidence.
-5. **Threat status:** indicators, containment, eradication và confidence.
-6. **Actions completed:** thay đổi, owner, change reference và kết quả.
-7. **Service status:** SLI/SLO, synthetic, user journeys, backlog và residual.
-8. **Data status:** reconciliation, pending/unknown, source of truth và cutoff.
-9. **Observability:** nguồn audit hoạt động, freshness, completeness và gaps.
-10. **Evidence references:** manifest, custody, access policy và limitations.
-11. **Residual risks:** risk IDs, controls, owner, deadline, approver.
-12. **Next actions:** ưu tiên, acceptance criteria, dependencies và escalation.
-13. **Communications:** audience đã thông báo, nội dung/version, next update.
-14. **Contacts:** IC/SIL/Service/Data/Partner owner và on-call escalation.
-15. **Acceptance:** người giao, người nhận, thời điểm và phạm vi trách nhiệm.
+1. **Incident identity:** ID, severity, declaration timestamp, current states.
+2. **Executive summary:** what happened, verified impact, key decisions.
+3. **Scope:** services, accounts, regions, tenants, identities, data classes, time windows.
+4. **Timeline:** detection, containment, recovery, comms, evidence milestones.
+5. **Threat status:** indicators, containment, eradication, confidence.
+6. **Actions completed:** changes, owners, change references, outcomes.
+7. **Service status:** SLIs/SLOs, synthetics, user journeys, backlogs, residuals.
+8. **Data status:** reconciliation, pending/unknowns, source of truth, cutoffs.
+9. **Observability:** active audit sources, freshness, completeness, gaps.
+10. **Evidence references:** manifests, custody, access policies, limitations.
+11. **Residual risks:** risk IDs, controls, owners, deadlines, approvers.
+12. **Next actions:** priorities, acceptance criteria, dependencies, escalation.
+13. **Communications:** audiences notified, content/versions, next updates.
+14. **Contacts:** IC/SIL/Service/Data/Partner owners and on-call escalation.
+15. **Acceptance:** sender, receiver, timestamp, scope of responsibility.
 
-### 17.2. Handoff không chuyển raw secrets
+### 17.2. Handoffs Never Carry Raw Secrets
 
-Gói bàn giao dùng reference cho secret/evidence. Người nhận xin quyền truy cập theo quy trình; không copy credential, private key, PII hoặc forensic dump vào file tổng hợp.
+Handoff packages reference secrets and evidence. Recipients request access through formal workflows; never copy credentials, private keys, PII, or forensic dumps into summary docs.
 
-## 18. RACI cho chuyển giao và phục hồi
+## 18. RACI for Handoff and Recovery
 
-| Hoạt động | IC | Security Lead | SRE/Service | IAM/Platform | Data Owner | Risk Owner |
+| Activity | IC | Security Lead | SRE/Service | IAM/Platform | Data Owner | Risk Owner |
 | --- | --- | --- | --- | --- | --- | --- |
-| Đánh giá containment | A/C | **A/R** trong security scope | C | R | I | I |
+| Assess containment | A/C | **A/R** in security scope | C | R | I | I |
 | Eradication | C | A/C | R | R | C | I |
 | Service recovery | C | C | **A/R** | R | C | I |
 | Data reconciliation | I | C | R | I | **A/R** | I |
 | Evidence/unknowns | C | A | C | R/C | C | I |
-| Residual risk acceptance | C | C | C | C | C | **A** theo authority |
+| Residual risk acceptance | C | C | C | C | C | **A** per authority |
 | Handoff package | A/C | R | R | C | R | I |
-| Nhận trách nhiệm vận hành | I | C | **A** receiving service owner | R | A trong data scope | I |
-| Kết thúc hypercare | C | A/C | A/R | C | C | I |
-| Incident closure | **A** theo policy | Security sign-off | Service sign-off | C | Data sign-off | C/A theo quy chế |
+| Accept operational duty | I | C | **A** receiving service owner | R | A in data scope | I |
+| End hypercare | C | A/C | A/R | C | C | I |
+| Incident closure | **A** per policy | Security sign-off | Service sign-off | C | Data sign-off | C/A per charter |
 
-R = thực hiện, A = chịu trách nhiệm cuối, C = tham vấn, I = thông báo. Bảng cần được điều chỉnh theo cấu trúc thực tế; mỗi quyết định cần một approver có thẩm quyền rõ.
+R = Responsible, A = Accountable, C = Consulted, I = Informed. Tailor to real org structure; every decision needs one clear authorized approver.
 
-## 19. Họp bàn giao: agenda 20–30 phút
+## 19. Handoff Meeting: 20–30 Minute Agenda
 
-Một buổi handoff nên tập trung vào các quyết định và công việc còn tồn, không đọc lại toàn bộ chat.
+Focus handoffs on open decisions and remaining tasks, not re-reading the entire chat log.
 
-1. **5 phút — trạng thái:** incident state, service state, security state, evidence state.
-2. **5 phút — scope và bằng chứng:** phạm vi đã xác minh, nguồn thiếu, confidence.
-3. **5 phút — phục hồi:** SLI, data reconciliation, backlog, controls còn bật.
-4. **5 phút — residual:** risk IDs, temporary grants, deadlines, escalation triggers.
-5. **5 phút — nhận trách nhiệm:** receiving owner xác nhận task, quyền, năng lực và cadence.
-6. **Cuối buổi — quyết định:** handoff accepted, accepted with conditions hoặc rejected with reason.
+1. **5 min — States:** incident, service, security, and evidence states.
+2. **5 min — Scope and evidence:** verified scope, missing sources, confidence.
+3. **5 min — Recovery:** SLIs, data reconciliation, backlogs, active controls.
+4. **5 min — Residuals:** risk IDs, temporary grants, deadlines, escalation triggers.
+5. **5 min — Acceptance:** receiving owner confirms tasks, permissions, capacity, and cadence.
+6. **Close — Decision:** handoff accepted, accepted with conditions, or rejected with rationale.
 
-### 19.1. Điều kiện người nhận chấp nhận
+### 19.1. Conditions for Receiving Owner Acceptance
 
-Người nhận phải có:
+The receiving team must hold:
 
-- Quyền và công cụ cần thiết.
-- On-call/owner cụ thể và người thay thế.
-- Ngữ cảnh cùng evidence references.
-- Deadline và tiêu chí nghiệm thu.
-- Cơ chế gọi lại Security/IC.
-- Sự đồng thuận về risk và temporary controls.
+- Needed permissions and tools.
+- Named on-call/owners and backups.
+- Context and evidence references.
+- Deadlines and acceptance criteria.
+- Path to re-engage Security/IC.
+- Agreement on risks and temporary controls.
 
-Nếu người nhận không đủ năng lực hoặc quyền, chưa phải handoff hoàn chỉnh. IC cần tìm owner khác, bổ sung hỗ trợ hoặc giữ phần incident trong nhịp ứng phó.
+If the receiving team lacks capability or permissions, handoff is incomplete. IC must find another owner, add support, or hold that stream in incident mode.
 
-## 20. Mẫu handoff record
+## 20. Handoff Record Template
 
 ```yaml
 handoff_id: "HO-SEC-2026-018-01"
@@ -544,375 +544,375 @@ reopen_triggers:
   - "Completion SLI breaches agreed threshold"
 ```
 
-Mẫu minh họa; không điền raw secret hoặc thông tin cá nhân. Trạng thái accepted chỉ được ghi sau khi receiving owner xác nhận.
+Illustrative template; keep raw secrets and personal data out. Mark `accepted` only after the receiving owner confirms.
 
-## 21. Handoff theo nhiều cấp độ
+## 21. Multi-Tiered Handoffs
 
-Không phải mọi phần việc đều phải chuyển cùng lúc.
+Not every workstream must transfer simultaneously.
 
-### 21.1. Service recovery handoff
+### 21.1. Service Recovery Handoff
 
-Dành cho SRE/Service Owner khi chức năng cần được phục hồi và ổn định. Cần scope, mitigation, trusted artifact/config, SLI, data backlog, temporary controls và rollback guard.
+To SRE/Service Owner when functionality stabilizes. Covers scope, mitigations, trusted artifacts/configs, SLIs, data backlogs, temporary controls, and rollback guards.
 
-### 21.2. Security investigation handoff
+### 21.2. Security Investigation Handoff
 
-Dành cho Security/Forensics khi còn xác minh actor, scope, evidence gap, persistence hoặc nghĩa vụ liên quan. Cần chain of custody, access policy, timeline, hypotheses và câu hỏi mở.
+To Security/Forensics when actors, scope, evidence gaps, persistence, or obligations remain under review. Covers chain of custody, access policies, timeline, hypotheses, and open questions.
 
-### 21.3. Business/data handoff
+### 21.3. Business/Data Handoff
 
-Dành cho Data/Domain/Support khi cần reconciliation, customer remediation, refunds, account actions hoặc support guidance. Cần danh sách cohort/operation reference có quyền, cutoff, source of truth và tiêu chí hoàn tất.
+To Data/Domain/Support for reconciliation, customer remediation, refunds, account actions, or support guidance. Covers authorized cohort/operation reference lists, cutoffs, sources of truth, and completion criteria.
 
-### 21.4. Risk ownership handoff
+### 21.4. Risk Ownership Handoff
 
-Dành cho người có quyền chấp nhận/giảm rủi ro. Cần risk description, impact, uncertainty, controls, expiry, review, triggers và approver.
+To risk-acceptance/mitigation authorities. Covers risk descriptions, impact, uncertainty, controls, expiries, reviews, triggers, and approvers.
 
-Một incident có thể chuyển service recovery sang SRE nhưng giữ security investigation ở trạng thái mở. Hãy liên kết các workstream bằng incident ID và risk IDs, không gom thành một task không rõ owner.
+An incident may hand off service recovery to SRE while keeping the security investigation open. Link streams via incident ID and risk IDs rather than lumping them into one ownerless task.
 
-## 22. Communication khi chuyển trạng thái
+## 22. Communications During State Transitions
 
-Khi bàn giao, các nhóm cần thông báo đúng mức:
+Keep stakeholders aligned proportionally at handoff:
 
-- Nội bộ incident: ai nhận trách nhiệm, việc gì còn tồn, next review.
-- On-call/service team: mitigation, monitoring, rollback guard và escalation.
-- Security: scope, evidence gaps, access controls và investigation owner.
-- Data/Support: giao dịch pending, hướng dẫn người dùng, deadline.
-- Executive: service state, security state, residual risk và quyết định cần thiết.
-- Khách hàng/đối tác: thông tin đã xác minh, workaround, cập nhật và tác động còn lại.
+- Internal incident channel: who took ownership, what remains open, next review.
+- On-call/service team: mitigations, monitoring, rollback guards, escalation.
+- Security: scope, evidence gaps, access controls, investigation owner.
+- Data/Support: pending transactions, user guidance, deadlines.
+- Executive: service state, security state, residual risks, needed decisions.
+- Customers/partners: verified facts, workarounds, updates, remaining impacts.
 
-### 22.1. Mẫu cập nhật sau containment
+### 22.1. Post-Containment Update Template
 
 ```text
 Incident: SEC-2026-018
 As of: [UTC]
-Security: Containment đã được xác minh trong phạm vi [scope].
-Service: [restored/degraded] theo SLI và synthetic [reference].
-Data: [reconciled/pending/unknown] với owner [role].
-Evidence: [preserved/limited], các nguồn thiếu [scope].
-Handoff: [receiving owner] nhận [workstream] lúc [time].
+Security: Containment verified within [scope].
+Service: [restored/degraded] per SLI and synthetic [reference].
+Data: [reconciled/pending/unknown] with owner [role].
+Evidence: [preserved/limited]; missing sources [scope].
+Handoff: [receiving owner] accepted [workstream] at [time].
 Residual: [risk IDs], controls [summary], review [time].
 Reopen trigger: [conditions].
 Next update: [time + channel].
 ```
 
-Không thông báo “mọi thứ đã an toàn” khi chỉ có một workstream đạt điều kiện.
+Never announce "everything is safe" when only one workstream passes criteria.
 
-## 23. Theo dõi sau sự cố: follow-up register
+## 23. Post-Incident Tracking: Follow-Up Register
 
-Một incident lớn thường để lại các hành động ở nhiều nhóm. Không nên để chúng nằm rải rác trong chat hoặc chỉ trong postmortem.
+Major incidents leave cross-team work. Never leave items scattered in chat or buried solely inside postmortem prose.
 
-### 23.1. Nhóm follow-up
+### 23.1. Follow-Up Categories
 
-- **Security:** scope, credential cleanup, persistence, detections, access review.
-- **Reliability:** SLI, capacity, failover, queue, retry, error handling.
+- **Security:** scoping, credential cleanup, persistence, detections, access reviews.
+- **Reliability:** SLIs, capacity, failover, queues, retries, error handling.
 - **Data:** reconciliation, correctness, retention, restore validation.
-- **Platform:** IAM, secret delivery, cluster, network, backup, artifact provenance.
+- **Platform:** IAM, secret delivery, clusters, networking, backups, artifact provenance.
 - **Observability:** source coverage, alert routing, audit freshness, dashboards.
-- **People/process:** escalation, role clarity, training, handoff, vendor contacts.
-- **Customer/business:** notification, support backlog, account remediation.
-- **Governance:** risk acceptance, legal/privacy actions, contract follow-up.
+- **People/process:** escalation, role clarity, training, handoffs, vendor contacts.
+- **Customer/business:** notifications, support backlogs, account remediation.
+- **Governance:** risk acceptance, legal/privacy actions, contract follow-ups.
 
-### 23.2. Action register
+### 23.2. Action Register
 
-| ID | Action | Owner | Priority | Due | Acceptance test | Status |
+| ID | Action | Owner | Priority | Due | Acceptance Test | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| A-01 | Tách credential dùng chung theo service | IAM/Service Owner | High | Date agreed | Mỗi consumer có identity/scope riêng | Open |
-| A-02 | Alert khi audit source mất theo từng account | Observability | High | Date agreed | Tabletop làm mất một partition và alert tới on-call | Open |
-| A-03 | Bổ sung synthetic callback end-to-end | SRE | High | Date agreed | Test phát hiện 202 nhưng callback không hoàn tất | Open |
-| A-04 | Tự động hết hạn quyền break-glass | Platform | Medium | Date agreed | Quyền hết hạn, audit và cảnh báo review | Open |
+| A-01 | Split shared credentials per service | IAM/Service Owner | High | Date agreed | Each consumer has distinct identity/scope | Open |
+| A-02 | Alert per account when audit sources go dark | Observability | High | Date agreed | Tabletop kills one partition and page hits on-call | Open |
+| A-03 | Add E2E synthetic callback check | SRE | High | Date agreed | Test catches 202 with failed callback | Open |
+| A-04 | Auto-expire break-glass grants | Platform | Medium | Date agreed | Grants expire, log audits, and alert reviews | Open |
 
-Mọi action cần owner cụ thể, deadline, acceptance test và nơi theo dõi. “Security team sẽ cải thiện monitoring” không đủ để nghiệm thu.
+Every action needs a specific owner, deadline, acceptance test, and tracker. "Security will improve monitoring" is not verifiable.
 
-## 24. Post-incident review không đổ lỗi
+## 24. Blameless Post-Incident Review
 
-Mục đích của review là hiểu điều kiện kỹ thuật, tổ chức và thông tin đã dẫn đến incident, rồi cải thiện hệ thống. Không đánh giá quyết định chỉ bằng kết quả cuối cùng khi người ra quyết định không có các dữ kiện đó tại thời điểm hành động.
+Reviews examine the technical, organizational, and informational conditions behind an incident to improve systems. Never judge decisions solely by final outcomes unavailable to decision-makers at action time.
 
-### 24.1. Câu hỏi review
+### 24.1. Review Questions
 
-1. Điều gì xảy ra theo timeline đã xác minh?
-2. Tín hiệu đầu tiên là gì, ai nhận và khi nào?
-3. Các điều kiện nào khiến incident kéo dài hoặc blast radius tăng?
-4. Containment nào có hiệu lực và bằng chứng nào hỗ trợ?
-5. Quyết định nào có đánh đổi availability, security hoặc correctness?
-6. Các nguồn audit/monitoring có đủ presence, freshness, completeness?
-7. Người trực có đủ quyền, runbook và thông tin?
-8. Bàn giao có rõ owner, scope, residual và acceptance?
-9. Service/data recovery đã kiểm chứng tới đâu?
-10. Những cải tiến nào có thể ngăn, phát hiện hoặc giảm tác động lần sau?
+1. What happened according to the verified timeline?
+2. What was the first signal, who received it, and when?
+3. What conditions prolonged the incident or widened blast radius?
+4. Which containment controls worked, backed by what evidence?
+5. Which decisions traded off availability, security, or correctness?
+6. Did audit/monitoring sources maintain presence, freshness, and completeness?
+7. Did responders have needed permissions, runbooks, and information?
+8. Did handoffs clarify owners, scope, residuals, and acceptance?
+9. How thoroughly were service and data recovery verified?
+10. What improvements can prevent, detect, or reduce impact next time?
 
-### 24.2. Ngôn ngữ không đổ lỗi
+### 24.2. Blameless Language
 
-Tránh: “Kỹ sư quên revoke key nên incident kéo dài.”
+Avoid: "Engineer forgot to revoke key, prolonging the incident."
 
-Có thể viết: “Quy trình rotation không có bước kiểm chứng old-key usage theo từng consumer; inventory thiếu một batch theo lịch và quyền sở hữu integration chưa rõ. Vì vậy, key cũ tiếp tục được dùng sau khi các worker chính đã chuyển.”
+Write instead: "The rotation procedure lacked per-consumer old-key usage verification; the inventory omitted a scheduled batch, and integration ownership was unclear. As a result, the old key stayed in use after primary workers migrated."
 
-Câu thứ hai mô tả cơ chế và mở ra hành động cụ thể.
+The second phrasing exposes mechanisms and concrete fixes.
 
-### 24.3. Cấu trúc postmortem
+### 24.3. Postmortem Structure
 
-- Summary và impact.
-- Timeline với event/detection/decision/action/recovery.
-- Detection và response.
-- Root causes/contributing factors ở mức có bằng chứng.
-- Containment, eradication và recovery outcomes.
-- Evidence limitations và unknowns.
-- Handoff/residual risk.
-- Customer/partner communication.
+- Summary and impact.
+- Timeline covering events/detection/decisions/actions/recovery.
+- Detection and response.
+- Root causes/contributing factors backed by evidence.
+- Containment, eradication, and recovery outcomes.
+- Evidence limitations and unknowns.
+- Handoffs/residual risks.
+- Customer/partner communications.
 - What went well / what made work harder.
-- Action items, owners, due dates và acceptance tests.
-- Review date và cách xác nhận hiệu quả.
+- Action items, owners, due dates, and acceptance tests.
+- Review date and effectiveness validation plan.
 
-## 25. Kiểm tra action items sau khi giao
+## 25. Verifying Action Items After Assignment
 
-Action item hoàn thành về trạng thái ticket chưa chắc đã giảm rủi ro.
+Closing a ticket does not guarantee reduced risk.
 
-| Loại hành động | Kiểm tra hiệu lực |
+| Action Type | Effectiveness Check |
 | --- | --- |
-| Thêm alert | Tạo tín hiệu test và xác minh paging tới đúng người |
-| Tách credential | Kiểm tra scope, consumer inventory và old credential denial |
-| Sửa authorization | Chạy test allow/deny, cross-tenant và regression |
-| Thêm log | Xác minh không chứa secret/PII, freshness và expected-source coverage |
-| Cải tiến runbook | Diễn tập trong môi trường an toàn, đo được kết quả |
-| Thay đổi quyền | Audit effective permissions và expiry |
-| Backup/restore | Restore test và data integrity verification |
-| Cải tiến handoff | Receiving team chấp nhận package và thực hiện một follow-up task |
+| Add alert | Inject test signal and confirm page hits right on-call |
+| Split credential | Inspect scope, consumer inventory, and old-credential denial |
+| Fix authorization | Run allow/deny, cross-tenant, and regression tests |
+| Add logs | Verify secret/PII absence, freshness, and expected-source coverage |
+| Improve runbook | Drill in safe environment with measurable results |
+| Modify permissions | Audit effective permissions and expiries |
+| Backups/restore | Run restore test and data integrity verification |
+| Improve handoff | Receiving team accepts package and executes a follow-up task |
 
-Gắn action với risk ID hoặc failure mode. Khi test thất bại, mở lại action và xem lại mức ưu tiên; không đổi status sang done chỉ vì code đã merge.
+Link actions to risk IDs or failure modes. When verification fails, reopen the action and re-prioritize; never mark done merely because code merged.
 
-## 26. Khi nào phải mở lại incident?
+## 26. When Must an Incident Be Reopened?
 
-Một incident có thể cần mở lại hoặc tạo incident mới khi xuất hiện bằng chứng cho thấy containment/recovery không đạt, phạm vi mở rộng hoặc hậu quả chưa được kiểm soát.
+An incident reopens—or spawns a linked incident—when evidence shows containment/recovery failed, scope expanded, or consequences remain uncontrolled.
 
-### 26.1. Reopen triggers
+### 26.1. Reopen Triggers
 
-- Credential/session bị revoke vẫn có usage được xác minh.
-- Có dấu hiệu persistence hoặc cùng TTP xuất hiện lại trong phạm vi liên quan.
-- Một account/region/tenant mới được xác định thuộc blast radius.
-- Audit/telemetry quan trọng mất trở lại hoặc phát hiện bị can thiệp.
-- Cross-tenant/authorization regression tái xuất hiện.
-- SLI/domain completion vượt ngưỡng breach đã định.
-- Data reconciliation phát hiện mất/trùng/sai giao dịch đáng kể.
-- Temporary access hết hạn nhưng một service vẫn phụ thuộc.
-- Partner xác nhận hoạt động nghi vấn mới.
-- Risk acceptance hết hạn mà remediation chưa hoàn tất.
+- Revoked credentials/sessions show verified new usage.
+- Signs of persistence or matching TTPs reappear in related scope.
+- A newly discovered account/region/tenant enters the blast radius.
+- Critical audits/telemetry drop again or show tampering.
+- Cross-tenant/authorization regression recurs.
+- SLIs/domain completion breach defined thresholds.
+- Data reconciliation uncovers significant missing/duplicate/corrupt transactions.
+- Temporary access expires while a service still depends on it.
+- Partner confirms new suspicious activity.
+- Risk acceptance expires before remediation finishes.
 
-### 26.2. Reopen hay incident mới?
+### 26.2. Reopen vs. New Incident?
 
-Dùng incident ID cũ khi đó là cùng sự kiện/response còn tiếp diễn theo policy. Tạo incident mới khi có sự kiện độc lập hoặc nguyên nhân khác, nhưng liên kết tới incident trước bằng reference. IC/Security xác định để tránh vừa phân mảnh timeline vừa gộp những sự kiện không liên quan.
+Keep the original incident ID when it represents the same ongoing event/response per policy. Open a new incident for independent events or distinct causes, linking back via references. IC/Security decide so timelines neither fragment needlessly nor conflate unrelated events.
 
-## 27. Các lỗi bàn giao và phục hồi thường gặp
+## 27. Common Handoff and Recovery Mistakes
 
-| Anti-pattern | Hậu quả | Cách cải thiện |
+| Anti-Pattern | Consequence | Improvement |
 | --- | --- | --- |
-| Đóng incident khi alert im lặng | Có thể do telemetry mất hoặc attacker đổi hành vi | Kiểm tra source health và independent evidence |
-| Gộp service restored với security closed | Mất owner điều tra/residual | Dùng trạng thái riêng và workstream riêng |
-| Chỉ gửi chat transcript cho đội nhận | Thiếu scope, quyết định, risk và acceptance | Handoff package có cấu trúc |
-| Temporary admin không có expiry | Quyền tồn sau incident | Grant register, auto-expiry và access review |
-| Rollback về image/credential cũ bị nghi compromise | Mở lại đường tấn công | Trusted recovery path và security clearance |
-| Chỉ kiểm tra health endpoint | Domain journey hoặc dữ liệu vẫn lỗi | Synthetic E2E và reconciliation |
-| Tắt heightened monitoring quá sớm | Không phát hiện tái diễn hoặc batch failure | Exit criteria theo traffic/chu kỳ |
-| Risk acceptance không có deadline | Rủi ro bị bỏ quên | Approver, expiry, review và reopen trigger |
-| Action item không có test | Không biết control có hiệu lực | Acceptance test và owner |
-| Đổ lỗi người trực | Giảm báo cáo và không sửa hệ thống | Phân tích điều kiện và thiết kế |
-| Không cập nhật Support/partner | Hướng dẫn cũ gây hành động sai | Audience matrix và communication owner |
-| Bỏ qua DR/low-frequency consumers | Lỗi tái xuất hiện muộn | Inventory và kiểm chứng theo lịch |
+| Close incident when alerts go quiet | Telemetry may be dead or actor shifted | Check source health and independent evidence |
+| Equate service restored with security closed | Investigative/residual tasks lose owners | Separate states and workstreams |
+| Send only chat transcript to receiving team | Lacks scope, decisions, risks, acceptance | Structured handoff package |
+| Unexpiring temporary admin grants | Elevated permissions linger post-incident | Grant register, auto-expiry, access reviews |
+| Roll back to suspect old images/credentials | Reopens attack vector | Trusted recovery paths and security clearance |
+| Check only health endpoints | Domain journeys or data stay broken | E2E synthetics and reconciliation |
+| Turn off hypercare too early | Misses recurrence or batch failures | Exit criteria matched to traffic/cycles |
+| Risk acceptance without deadlines | Risks get forgotten | Approvers, expiries, reviews, reopen triggers |
+| Action items lacking tests | Unknown whether control works | Acceptance tests and owners |
+| Blame on-call responders | Suppresses reporting and skips fixes | Analyze systemic conditions and design |
+| Forget updating Support/partners | Stale guidance causes user errors | Audience matrix and comms owner |
+| Ignore DR/low-frequency consumers | Failures resurface days later | Inventory and scheduled verification |
 
-## 28. Case study A: service đã xanh nhưng batch cuối ngày vẫn dùng credential cũ
+## 28. Case Study A: Service Green While End-of-Day Batch Uses Old Credential
 
-### 28.1. Bối cảnh giả định
+### 28.1. Hypothetical Background
 
-Một API key của provider bị nghi lộ. Security yêu cầu revoke ngay. Các worker checkout được chuyển sang key mới và synthetic test thành công. Dashboard API xanh. Tuy nhiên, batch reconciliation chạy mỗi ngày vẫn dùng key cũ trong cấu hình riêng.
+A provider API key is suspected exposed. Security mandates immediate revocation. Checkout workers migrate to a new key and synthetics pass. API dashboards stay green. Yet the daily reconciliation batch still points to the old key in a separate config.
 
-| Mốc UTC | Quan sát | Quyết định/bằng chứng |
+| UTC Milestone | Observation | Decision/Evidence |
 | --- | --- | --- |
-| **08:00** | Security nhận cảnh báo credential có thể bị lộ | Tạo incident và phân vai |
-| **08:12** | SIL duyệt revoke khẩn | Ghi authority và evidence refs |
-| **08:15** | Provider xác nhận old key bị vô hiệu trong test scope | Chưa xác nhận mọi consumer |
-| **08:30** | Checkout workers dùng new; synthetic pass | Service cohort chính phục hồi |
-| **08:45** | API SLI trở lại ngưỡng | Chưa đủ để đóng |
-| **09:00** | SRE kiểm kê consumer và phát hiện batch riêng | Mở residual R-01 |
-| **12:00** | Batch test được chạy với new trong môi trường an toàn | Xác nhận auth và output |
-| **23:00** | Batch production chạy và đối soát thành công | Data Owner ký xác nhận |
-| **Ngày tiếp** | Audit cho thấy không còn old-key usage trong scope có coverage | Security xác nhận gate theo phạm vi |
+| **08:00** | Security alerted to potential credential leak | Open incident and assign roles |
+| **08:12** | SIL approves emergency revoke | Log authority and evidence refs |
+| **08:15** | Provider confirms old key blocked in test scope | Not all consumers verified yet |
+| **08:30** | Checkout workers use new key; synthetics pass | Primary service cohort recovered |
+| **08:45** | API SLIs return to target | Insufficient to close |
+| **09:00** | SRE audits consumers and finds separate batch | Open residual R-01 |
+| **12:00** | Batch tested with new key in safe environment | Confirm auth and output |
+| **23:00** | Production batch runs and reconciles cleanly | Data Owner signs off |
+| **Next day** | Audits show zero old-key usage in covered scope | Security confirms gate within scope |
 
-### 28.2. Bài học
+### 28.2. Lessons
 
-- “Tất cả pod đã chuyển” không có nghĩa mọi consumer đã chuyển.
-- Handoff phải có low-frequency jobs và DR.
-- Service SLI có thể xanh trong khi một workflow quan trọng chưa chạy.
-- Exit criteria phải xét chu kỳ thực tế và business deadline.
-- Risk register giúp giữ owner cho phần chưa thể kiểm chứng ngay.
+- "All pods migrated" does not mean all consumers migrated.
+- Handoffs must cover low-frequency jobs and DR.
+- Service SLIs can look green while critical workflows wait unrun.
+- Exit criteria must reflect real job schedules and business deadlines.
+- Risk registers preserve ownership for items untestable immediately.
 
-## 29. Case study B: containment xong nhưng telemetry chưa đáng tin
+## 29. Case Study B: Containment Complete While Telemetry Remains Untrustworthy
 
-### 29.1. Bối cảnh giả định
+### 29.1. Hypothetical Background
 
-Một principal đặc quyền bị nghi sử dụng sai mục đích. Security đã giới hạn role và rotate credential. Tuy nhiên, collector audit của một account bị mất dữ liệu trong khoảng 18 phút. SRE xác nhận dịch vụ phục hồi, nhưng không thể kết luận phạm vi activity trong gap chỉ từ dashboard.
+A privileged principal is suspected misused. Security restricts the role and rotates credentials. However, one account's audit collector lost 18 minutes of data. SRE confirms service recovery, yet activity during that gap cannot be concluded from dashboards alone.
 
-### 29.2. Bàn giao có điều kiện
+### 29.2. Conditional Handoff
 
-- **Security:** xác nhận access path đã bị giới hạn, nhưng giữ investigation follow-up về account có gap.
-- **Observability Owner:** khôi phục collector, kiểm tra config/audit, đối chiếu provider source và kiểm thử alert absence.
-- **Service Owner:** xác nhận service restored và không có lỗi domain mới.
-- **Data Owner:** kiểm tra access/data outcomes trong khoảng có thể đối chiếu.
-- **Risk Owner:** chấp nhận residual nếu policy cho phép, kèm compensating controls và review deadline.
-- **IC:** chỉ chuyển ownership khi receiving owner chấp nhận package và reopen triggers.
+- **Security:** confirms access path restricted, keeping investigation open on the gapped account.
+- **Observability Owner:** restores collector, checks configs/audits, cross-checks provider sources, and tests absence alerts.
+- **Service Owner:** confirms service restored with no new domain errors.
+- **Data Owner:** inspects access/data outcomes across reconcilable intervals.
+- **Risk Owner:** accepts residual if policy permits, with compensating controls and review deadlines.
+- **IC:** transfers ownership only once receiving owners accept packages and reopen triggers.
 
-### 29.3. Bài học
+### 29.3. Lessons
 
-Không tuyên bố “không có truy cập trái phép trong 18 phút” nếu nguồn chính thiếu dữ liệu. Có thể bàn giao service recovery trong khi giữ security investigation mở, miễn scope, uncertainty và owner được ghi rõ.
+Never claim "zero unauthorized access during the 18 minutes" when primary logs are missing. Service recovery can hand off while keeping the security investigation open, provided scope, uncertainty, and owners are explicitly documented.
 
-## 30. Case study C: phục hồi từ backup nhưng artifact phục hồi không đáng tin
+## 30. Case Study C: Restoring From Backup When Recovery Artifacts Are Untrusted
 
-### 30.1. Bối cảnh giả định
+### 30.1. Hypothetical Background
 
-Một hệ thống bị sửa cấu hình và một số workload bị nghi cài artifact trái phép. Đội vận hành muốn khôi phục nhanh từ snapshot gần nhất. Security phát hiện snapshot được tạo sau thời điểm compromise ước lượng; pipeline build cũng nằm trong phạm vi nghi vấn.
+Configs were altered and workloads are suspected running unauthorized artifacts. Operations wants fast recovery from the newest snapshot. Security discovers the snapshot postdates estimated compromise onset; the build pipeline also lies inside suspect scope.
 
-### 30.2. Các câu hỏi trước restore
+### 30.2. Pre-Restore Questions
 
-- Snapshot có chứa cấu hình hoặc persistence bị nghi?
-- Artifact trong registry có provenance và digest đáng tin?
-- Build runner/signing key có bị ảnh hưởng?
-- Backup có bị sửa/xóa hoặc cùng trust boundary?
-- Có clean source và đường build/restore được xác minh?
-- Data cutoff có làm mất giao dịch hợp lệ sau snapshot?
-- Có cách phục hồi data riêng với code/config không?
+- Does the snapshot contain suspect configs or persistence?
+- Do registry artifacts carry trusted provenance and digests?
+- Were build runners/signing keys affected?
+- Were backups altered/deleted or inside the same trust boundary?
+- Do clean sources and verified build/restore paths exist?
+- Will data cutoffs drop valid post-snapshot transactions?
+- Can data restore separately from code/config?
 
-### 30.3. Hướng xử lý
+### 30.3. Handling Approach
 
-Security và Platform chọn nguồn artifact đáng tin theo bằng chứng. Data Owner xác định cutoff, event replay và reconciliation. SRE phục hồi từng cohort, kiểm tra auth/authorization, synthetic và data correctness. Nếu chưa có nguồn backup đủ tin cậy, không tuyên bố eradication; cần giữ containment, xây dựng recovery path được duyệt và quản lý service impact.
+Security and Platform select evidence-backed trusted artifact sources. Data Owner sets cutoffs, event replays, and reconciliation. SRE recovers cohort by cohort, checking auth/authorization, synthetics, and data correctness. Without sufficiently trusted backups, never claim eradication; maintain containment, build approved recovery paths, and manage service impact.
 
-## 31. Bài thực hành: quyết định bàn giao sau một security incident
+## 31. Exercise: Handoff Decision After a Security Incident
 
-### 31.1. Tình huống
+### 31.1. Scenario
 
-Một nền tảng đặt vé có sự cố cross-tenant authorization. Security đã chặn route nghi vấn. SRE triển khai bản sửa và service SLI trở lại bình thường. Tuy nhiên:
+A ticketing platform suffers a cross-tenant authorization flaw. Security blocked the suspect route. SRE deployed a fix and service SLIs normalized. However:
 
-- Audit region-b thiếu dữ liệu 12 phút.
-- Một batch export theo lịch chưa chạy sau bản sửa.
-- Hai break-glass grants vẫn còn active.
-- Partner chưa xác nhận revoke credential cũ đã có hiệu lực ở mọi region.
-- Data Owner xác nhận các record kiểm thử đã đúng, nhưng chưa đối soát toàn bộ cohort.
-- Support vẫn nhận ticket từ một số khách hàng.
-- Executive muốn đóng incident trong ngày.
+- `region-b` audits miss 12 minutes of data.
+- One scheduled export batch has not run since the fix.
+- Two break-glass grants remain active.
+- Partner has not confirmed old credential revocation took effect in every region.
+- Data Owner confirmed test records are accurate, yet has not reconciled the full cohort.
+- Support still receives tickets from some customers.
+- Leadership wants the incident closed today.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định trạng thái riêng của security, service, evidence và data.
-2. Đánh giá từng gate G1–G10: pass, conditional hay fail và bằng chứng.
-3. Xác định những workstream có thể bàn giao ngay và phần nào cần giữ incident command.
-4. Tạo residual risk register cho audit gap, batch export, break-glass và partner revoke.
-5. Định nghĩa heightened monitoring và exit criteria phù hợp với batch.
-6. Soạn handoff package cho Service Owner và Security follow-up owner.
-7. Nêu ai có thẩm quyền thu hồi quyền tạm và ai xác nhận data correctness.
-8. Xác định reopen triggers và điều kiện risk acceptance.
-9. Viết executive update giải thích vì sao service restored chưa đồng nghĩa incident đã đóng.
-10. Đề xuất action items có acceptance tests và một tabletop drill.
+1. Determine separate states for security, service, evidence, and data.
+2. Score gates G1–G10 (pass, conditional, or fail) with evidence.
+3. Identify workstreams ready for handoff versus needing Incident Command.
+4. Build a residual risk register for the audit gap, export batch, break-glass grants, and partner revoke.
+5. Define heightened monitoring and exit criteria covering the batch.
+6. Draft handoff packages for the Service Owner and Security follow-up owner.
+7. Identify who revokes temporary grants and who confirms data correctness.
+8. Define reopen triggers and risk-acceptance terms.
+9. Write an executive update explaining why service restored does not mean incident closed.
+10. Propose action items with acceptance tests and one tabletop drill.
 
-### 31.2. Gợi ý lời giải
+### 31.2. Suggested Solutions
 
-**Trạng thái:** service có thể restored theo SLI/synthetic đã kiểm tra; security containment có thể đạt một phần nhưng partner revoke chưa được xác minh toàn bộ; evidence bị hạn chế do region-b gap; data correctness chưa đạt vì cohort và batch còn tồn. Không được gắn “fully resolved”.
+**States:** service may be restored per tested SLIs/synthetics; security containment may be partial while partner revoke lacks global confirmation; evidence is limited by `region-b` gap; data correctness fails while cohorts and batch remain open. Never tag "fully resolved."
 
-**Gate:** G1 có thể conditional theo phạm vi; G2 chưa pass nếu partner revoke/session semantics chưa đủ; G3 cần kiểm tra persistence/route coverage; G4 có thể pass cho journey đã test; G5 chưa pass do batch/cohort; G6 fail/conditional do audit gap; G7 conditional nếu evidence đã giữ phần có thể; G8 cần owner/approval; G9 chỉ pass khi receiving owner chấp nhận; G10 tùy audience/cadence.
+**Gates:** G1 conditional by scope; G2 fails while partner revoke/session semantics remain incomplete; G3 needs persistence/route coverage check; G4 passes for tested journeys; G5 fails due to batch/cohort; G6 fails/conditional due to audit gap; G7 conditional if available evidence is preserved; G8 needs owners/approvals; G9 passes only when receiving owners accept; G10 depends on audience/cadence.
 
-**Bàn giao:** Service Owner nhận service recovery/hypercare với điều kiện batch và support ticket có owner; Security giữ investigation liên quan audit gap và partner revoke; Data Owner giữ reconciliation; Platform/IAM thu hồi break-glass. IC có thể giảm nhịp incident command hoặc chuyển sang follow-up governance theo policy, nhưng không bỏ các workstream chưa có owner.
+**Handoff:** Service Owner takes service recovery/hypercare provided batch and support tickets have owners; Security keeps investigation of audit gap and partner revoke; Data Owner keeps reconciliation; Platform/IAM revokes break-glass. IC may step down cadence or move to follow-up governance per policy, never abandoning unowned workstreams.
 
-**Residual:** mỗi risk có scope, control, owner, due/review, approver và trigger. Break-glass cần xác định mục đích còn cần; nếu không, revoke ngay theo quyền. Partner revoke phải có provider evidence hoặc phương pháp kiểm chứng được duyệt.
+**Residuals:** each risk carries scope, controls, owner, due/review, approver, and triggers. Check whether break-glass is still needed; if not, revoke immediately under authority. Partner revoke requires provider proof or approved verification.
 
-**Monitoring:** theo dõi cross-tenant allow/deny, access audit freshness theo region, synthetic theo nhiều tenant, SLI, support tickets, batch outcome, credential usage và quyền tạm. Cửa sổ phải bao phủ chu kỳ batch hoặc có phép kiểm chứng thay thế được Data Owner chấp nhận.
+**Monitoring:** watch cross-tenant allow/deny, regional access-audit freshness, multi-tenant synthetics, SLIs, support tickets, batch outcomes, credential usage, and temporary grants. Windows must span batch cycles or use Data-Owner-approved alternate checks.
 
-**Executive update mẫu:**
+**Sample Executive Update:**
 
 ```text
-Service state: chức năng tra cứu đã phục hồi theo synthetic và SLI đã xác minh.
-Security state: route nghi vấn đã bị chặn; xác minh partner credential và
-một khoảng audit region-b vẫn đang được theo dõi.
-Data state: record kiểm thử đúng; batch export và đối soát cohort còn owner.
-Decision: chuyển service recovery sang Service Owner với hypercare;
-giữ Security/Data follow-up theo residual register.
-Closure: chưa đủ điều kiện đóng toàn bộ incident cho tới khi các gate
-và approvals còn lại đạt hoặc được chấp nhận đúng thẩm quyền.
+Service state: lookup features restored per verified synthetics and SLIs.
+Security state: suspect route blocked; partner credential verification
+and a region-b audit gap remain actively tracked.
+Data state: test records verified; export batch and cohort reconciliation owned.
+Decision: hand off service recovery to Service Owner under hypercare;
+keep Security/Data follow-up under residual register.
+Closure: full incident closure criteria not met until remaining gates
+and approvals pass or receive authorized risk acceptance.
 Next review: [UTC] — [IC/owners].
 ```
 
-## 32. Runbook: bàn giao, phục hồi và theo dõi sau sự cố bảo mật
+## 32. Runbook: Handoff, Recovery, and Post-Incident Monitoring
 
 ```text
 TRIGGER
-- Threat đã được containment và cần chuyển sang recovery/follow-up.
-- Service đã phục hồi một phần nhưng security investigation còn mở.
-- Incident Command cần chuyển ownership hoặc giảm nhịp ứng phó.
-- Có residual risk, temporary grants hoặc batch/data work chưa hoàn tất.
+- Threat contained and ready to transition to recovery/follow-up.
+- Service partially restored while security investigation stays open.
+- Incident Command ready to transfer ownership or step down cadence.
+- Residual risks, temporary grants, or batch/data tasks remain unfinished.
 
 ASSESS STATE
-1. Ghi riêng security, service, evidence và data states.
-2. Xác định scope, severity, timeline và confidence.
-3. Kiểm tra containment effectiveness và các đường truy cập tương đương.
-4. Xác định eradication, credential/session, artifact và configuration status.
-5. Kiểm tra evidence preservation, audit presence/freshness/completeness.
+1. Record security, service, evidence, and data states separately.
+2. Confirm scope, severity, timeline, and confidence.
+3. Verify containment effectiveness and equivalent access paths.
+4. Check eradication, credentials/sessions, artifacts, and configs.
+5. Check evidence preservation and audit presence/freshness/completeness.
 
 RECOVER
-6. Chọn trusted artifact, config, identity và backup/restore source.
-7. Phê duyệt change/recovery plan và rollback guard.
-8. Triển khai theo cohort/failure domain có thể quan sát.
-9. Kiểm tra auth, authorization, synthetic và SLI.
-10. Đối soát queue, transactions, replay, duplicates và pending work.
-11. Xác nhận với Data/Domain Owner.
-12. Thu hồi temporary controls khi đã có clearance; giữ control còn cần.
+6. Pick trusted artifacts, configs, identities, and backup/restore sources.
+7. Approve change/recovery plans and rollback guards.
+8. Deploy per observable cohort/failure domain.
+9. Test auth, authorization, synthetics, and SLIs.
+10. Reconcile queues, transactions, replays, duplicates, and pending work.
+11. Confirm with Data/Domain Owner.
+12. Retire temporary controls once cleared; keep needed protections.
 
 HANDOFF
-13. Chuẩn bị package: scope, timeline, decisions, evidence refs, actions.
-14. Ghi unknowns, limitations, residual risks và compensating controls.
-15. Giao owner, deadline, acceptance tests và escalation triggers.
-16. Receiving owner xác nhận quyền, năng lực và trách nhiệm.
-17. Ghi acceptance hoặc reason/conditions nếu chưa nhận.
-18. Thông báo audience cần biết theo nội dung đã duyệt.
+13. Assemble package: scope, timeline, decisions, evidence refs, actions.
+14. Log unknowns, limitations, residual risks, compensating controls.
+15. Assign owners, deadlines, acceptance tests, escalation triggers.
+16. Receiving owner confirms permissions, capacity, and accountability.
+17. Log acceptance or reasons/conditions if declined.
+18. Notify required audiences with approved wording.
 
 HYPERCARE
-19. Đặt scope, duration, signals, thresholds, owners và cadence.
-20. Theo dõi SLI, synthetic, audit, access, queue, data correctness.
-21. Bao phủ low-frequency jobs hoặc có phép xác minh thay thế được duyệt.
-22. Review residual register và risk acceptance theo lịch.
-23. Escalate/reopen khi trigger xảy ra.
+19. Set scope, duration, signals, thresholds, owners, and cadence.
+20. Track SLIs, synthetics, audits, access, queues, data correctness.
+21. Cover low-frequency jobs or approved alternate checks.
+22. Review residual register and risk acceptances on schedule.
+23. Escalate/reopen if triggers fire.
 
 CLOSE & LEARN
-24. Xác nhận exit gates theo policy và từng workstream.
-25. Security, Service và Data owner ký xác nhận trong phạm vi.
-26. Thu hồi quyền tạm và review access/credential.
-27. Chuyển investigation/residual còn mở tới owner chính thức.
-28. Lưu communication, approvals, evidence và handoff record.
-29. Tổ chức post-incident review không đổ lỗi.
-30. Theo dõi action items tới khi acceptance tests đạt.
-31. Cập nhật runbook, alert, inventory và training.
-32. Diễn tập lại failure mode và kiểm tra khả năng phát hiện tái diễn.
+24. Confirm exit gates per policy and workstream.
+25. Security, Service, and Data owners sign off within scope.
+26. Revoke temporary grants and review access/credentials.
+27. Transfer remaining investigation/residuals to formal owners.
+28. Archive communications, approvals, evidence, and handoff records.
+29. Hold blameless post-incident review.
+30. Track action items until acceptance tests pass.
+31. Update runbooks, alerts, inventories, and training.
+32. Re-drill failure modes and verify recurrence detection.
 ```
 
-## 33. Checklist sẵn sàng vận hành
+## 33. Operational Readiness Checklist
 
-- [ ] Có định nghĩa riêng cho contained, eradicated, service restored, stabilized, transferred và closed.
-- [ ] Exit criteria đo được theo threat, identity, service, data, observability và evidence.
-- [ ] Có cách đánh giá containment effectiveness và persistence/alternate paths.
-- [ ] Có inventory identity, credentials, sessions, roles, keys, service accounts và vendor access.
-- [ ] Temporary/break-glass grants có owner, expiry, approval và audit.
-- [ ] Trusted recovery artifacts/config/backup có provenance và kiểm tra integrity.
-- [ ] Có rollback guard để tránh tái đưa thành phần bị nghi compromise.
-- [ ] Có synthetic end-to-end và allow/deny security tests.
-- [ ] SLI đo business outcome, không chỉ health endpoint hoặc gateway 2xx.
-- [ ] Có data reconciliation cho pending, unknown, duplicate và replayed operations.
-- [ ] Có expected-source inventory và audit freshness/completeness checks.
-- [ ] Có residual risk register với owner, due/review, controls và reopen triggers.
-- [ ] Có risk acceptance authority theo từng loại rủi ro.
-- [ ] Handoff package gồm timeline, scope, decisions, evidence refs và workstreams.
-- [ ] Receiving owner xác nhận trách nhiệm, quyền, on-call và acceptance criteria.
-- [ ] Heightened monitoring có scope, thresholds, cadence, duration và exit criteria.
-- [ ] Hypercare bao phủ batch, DR, partner và low-frequency consumers.
-- [ ] Có trạng thái riêng cho service restored và security investigation ongoing.
-- [ ] Có mẫu thông báo khi chuyển ownership và khi còn residual risk.
-- [ ] Có điều kiện reopen/redeclare khi credential usage, audit gap hoặc data issue tái xuất.
-- [ ] Post-incident review không đổ lỗi và đánh giá quyết định theo thông tin lúc đó.
-- [ ] Action items có owner, deadline, risk link và acceptance tests.
-- [ ] Runbook, detection, inventory, support guidance và training được cập nhật.
-- [ ] Đã diễn tập handoff có điều kiện, batch chưa chạy, telemetry gap và recovery từ backup nghi vấn.
+- [ ] Distinct definitions for contained, eradicated, service restored, stabilized, transferred, and closed.
+- [ ] Measurable exit criteria cover threat, identity, service, data, observability, and evidence.
+- [ ] Methods verify containment effectiveness and check persistence/alternate paths.
+- [ ] Inventories track identities, credentials, sessions, roles, keys, service accounts, and vendor access.
+- [ ] Temporary/break-glass grants carry owners, expiries, approvals, and audits.
+- [ ] Trusted recovery artifacts/configs/backups carry provenance and integrity checks.
+- [ ] Rollback guards prevent reintroducing suspect compromised components.
+- [ ] E2E synthetics and allow/deny security tests exist.
+- [ ] SLIs measure business outcomes, not just health endpoints or 2xx gateways.
+- [ ] Data reconciliation handles pending, unknown, duplicate, and replayed operations.
+- [ ] Expected-source inventories and audit freshness/completeness checks run continuously.
+- [ ] Residual risk registers enforce owners, due/review dates, controls, and reopen triggers.
+- [ ] Risk acceptance authority is defined per risk category.
+- [ ] Handoff packages include timelines, scope, decisions, evidence refs, and workstreams.
+- [ ] Receiving owners confirm duties, permissions, on-call, and acceptance criteria.
+- [ ] Heightened monitoring sets scope, thresholds, cadence, duration, and exit rules.
+- [ ] Hypercare spans batches, DR, partners, and low-frequency consumers.
+- [ ] Separate states distinguish service restored from ongoing security investigations.
+- [ ] Templates support ownership transfer and residual-risk updates.
+- [ ] Clear triggers reopen/redeclare incidents upon credential reuse, audit drops, or data bugs.
+- [ ] Blameless post-incident reviews judge decisions by information available at the time.
+- [ ] Action items carry owners, deadlines, risk links, and acceptance tests.
+- [ ] Runbooks, detections, inventories, support scripts, and training stay updated.
+- [ ] Drilled conditional handoffs, unrun batches, telemetry gaps, and untrusted-backup recovery.
 
-## 34. Ghi nhớ
+## 34. Key Takeaways
 
-**Bàn giao sau sự cố bảo mật chỉ hoàn tất khi trách nhiệm, bằng chứng, trạng thái dịch vụ và rủi ro còn lại đều có chủ sở hữu rõ ràng.** Containment cho biết khả năng gây hại đã bị hạn chế trong một phạm vi; eradication xử lý nguyên nhân và persistence; service recovery khôi phục hành trình người dùng; stabilization chứng minh hệ thống duy trì ổn định; handoff chuyển giao phần việc còn lại; closure tuân theo policy và approvals. Các trạng thái này không thay thế nhau. Hãy dùng exit gates có thể kiểm chứng, trusted recovery path, data reconciliation, audit freshness, residual risk register và receiving-owner acceptance. Theo dõi tăng cường phải có scope, threshold, cadence, owner và điều kiện kết thúc; quyền tạm phải được review và thu hồi. Nếu còn khoảng mù, batch chưa chạy hoặc partner chưa xác nhận, ghi unknown, control bù và reopen trigger thay vì tuyên bố an toàn tuyệt đối. Post-incident review không đổ lỗi biến bài học thành hành động có người chịu trách nhiệm và acceptance test. Mục tiêu cuối cùng là khôi phục dịch vụ một cách đáng tin, không để phần rủi ro chưa giải quyết biến mất khi incident channel đóng.
+**Post-security-incident handoff completes only when accountability, evidence, service state, and remaining risks each have clear owners.** Containment proves harm capability was curbed in scope; eradication addresses causes and persistence; service recovery restores user journeys; stabilization proves sustained health; handoff transfers remaining work; closure follows policy and approvals. None of these states replace one another. Rely on verifiable exit gates, trusted recovery paths, data reconciliation, audit freshness, residual risk registers, and explicit receiving-owner acceptance. Heightened monitoring requires scope, thresholds, cadence, owners, and clear exit terms; temporary permissions must be reviewed and revoked. Where blind spots, unrun batches, or unconfirmed partner checks persist, document unknowns, compensating controls, and reopen triggers rather than claiming absolute safety. Blameless post-incident reviews turn lessons into owned actions backed by acceptance tests, ensuring services recover reliably without dropping unresolved security risks when incident channels close.

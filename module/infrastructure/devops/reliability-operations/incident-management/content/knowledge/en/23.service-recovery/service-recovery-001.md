@@ -1,546 +1,546 @@
-# Đặt tiêu chí phục hồi theo tác động và chỉ số người dùng
+# Setting Recovery Criteria Based on Impact and User Metrics
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **giảm thiểu tác động (mitigation)**, **khôi phục năng lực kỹ thuật**, **khôi phục kết quả nghiệp vụ**, **xử lý tồn đọng** và **đóng incident**; biết vì sao các mốc này có thể khác nhau.
-- Chuyển mô tả tác động “người dùng không thực hiện được việc gì” thành **điều kiện phục hồi có thể đo**: hành trình, cohort, chỉ số mức dịch vụ hướng người dùng (*SLI*), ngưỡng, thời gian quan sát, nguồn dữ liệu và điều kiện an toàn.
-- Xác định tử số/mẫu số của tỷ lệ hoàn tất, tính độ trễ đầu-cuối, phân biệt **HTTP success với business success**, xử lý tác vụ bất đồng bộ, trường hợp pending và trạng thái không xác định.
-- Thiết lập bộ **recovery gates** cho kết quả người dùng, mức độ ổn định, backlog/queue age, phụ thuộc, tính toàn vẹn dữ liệu và telemetry; tránh tuyên bố khôi phục chỉ vì biểu đồ hạ tầng đã “xanh”.
-- Tổ chức xác nhận khôi phục trong Incident Command, phân vai phê duyệt, kiểm tra hiệu lực can thiệp, thông báo trạng thái rõ ràng và duy trì giám sát sau phục hồi.
-- Ghi kết quả vào runbook và postmortem không đổ lỗi, kiểm định tiêu chí bằng diễn tập để nâng cao năng lực **DEVOPS_INCIDENT_MANAGEMENT**.
+- Distinguish **impact mitigation**, **technical capacity restoration**, **business outcome recovery**, **backlog processing**, and **incident closure**; understand why these milestones may differ.
+- Translate an impact description of "what users cannot do" into **measurable recovery conditions**: journey, cohort, user-facing service level indicator (*SLI*), threshold, observation window, data source, and safety conditions.
+- Define the numerator/denominator of completion rates, calculate end-to-end latency, distinguish **HTTP success from business success**, and handle asynchronous tasks, pending cases, and unknown states.
+- Establish a set of **recovery gates** for user outcomes, stability, backlog/queue age, dependencies, data integrity, and telemetry; avoid declaring recovery just because infrastructure graphs look "green."
+- Organize recovery verification in Incident Command, assign approval roles, verify intervention effectiveness, communicate status clearly, and maintain post-recovery monitoring.
+- Record findings in runbooks and blameless postmortems, and validate criteria through drills to strengthen **DEVOPS_INCIDENT_MANAGEMENT** capabilities.
 
-## 1. Câu hỏi cốt lõi: người dùng đã làm được việc gì trở lại?
+## 1. The Core Question: What Can Users Do Again?
 
-Một dịch vụ checkout có thể trả 99,9% HTTP `202 Accepted` sau khi rollback, nhưng phần lớn đơn vẫn chờ xử lý ở message broker. CPU, error rate và readiness của API đã trở lại bình thường; tuy nhiên khách hàng **chưa nhận được xác nhận đơn hoặc trạng thái thanh toán cuối**. Nếu Incident Commander tuyên bố “dịch vụ đã phục hồi” chỉ dựa trên 5xx, đội sẽ bỏ sót tác động đang tiếp diễn.
+A checkout service might return 99.9% HTTP `202 Accepted` after a rollback, while most orders are still waiting in a message broker. API CPU, error rate, and readiness have returned to normal; however, customers **have not received order confirmations or final payment statuses**. If the Incident Commander declares "service recovered" based solely on 5xx errors, the team misses ongoing impact.
 
-Phục hồi cần được định nghĩa ở **ranh giới trải nghiệm và nghĩa vụ nghiệp vụ**. Với checkout: một người dùng tạo đơn, hệ thống xác định và hiển thị trạng thái cuối đúng thời hạn, không tính hai lần thanh toán và không làm mất đơn. Với tìm kiếm: truy vấn hợp lệ trả kết quả có độ mới đáp ứng nhu cầu, trong thời hạn chấp nhận được. Với dịch vụ xuất hóa đơn: bản PDF phải thực sự sẵn sàng cho người dùng, không phải chỉ ghi “job đã nhận”.
+Recovery must be defined at the **boundary of user experience and business obligations**. For checkout: a user creates an order, and the system determines and displays the final status on time, without double-charging or losing orders. For search: valid queries return sufficiently fresh results within acceptable latency. For an invoicing service: the PDF must actually be accessible to the user, not merely logged as "job accepted."
 
-Trong quản lý sự cố, ba câu hỏi khác nhau cần ba loại bằng chứng:
+In incident management, three distinct questions require three types of evidence:
 
-1. **Tác động đã ngừng lan rộng chưa?** New user operations có còn thất bại hoặc chậm quá hạn không?
-2. **Hệ thống đã xử lý được các nghĩa vụ còn tồn chưa?** Backlog, đơn pending, thao tác có kết quả không rõ và dữ liệu không nhất quán có được xử lý/đối soát không?
-3. **Tình trạng có đủ bền vững để xác nhận phục hồi chưa?** Các SLI có đạt ngưỡng trong cửa sổ phù hợp, trên mọi nhóm quan trọng, với telemetry đáng tin và guardrails an toàn không?
+1. **Has the impact stopped spreading?** Are new user operations still failing or exceeding deadlines?
+2. **Has the system fulfilled remaining obligations?** Have backlogs, pending orders, operations with unknown outcomes, and inconsistent data been processed/reconciled?
+3. **Is the state sustainable enough to confirm recovery?** Do SLIs meet thresholds over appropriate windows, across all critical cohorts, with reliable telemetry and safety guardrails?
 
-> **Nguyên tắc:** Phục hồi không phải chỉ là “đã thực hiện xong thao tác sửa lỗi”. Phục hồi là **kết quả người dùng được xác nhận** trong phạm vi bị ảnh hưởng, cộng với việc xử lý các rủi ro còn lại ở mức được chính sách incident cho phép.
+> **Principle:** Recovery is not merely "the fix action has been executed." Recovery is **verified user outcomes** within the affected scope, plus handling remaining risks at a level permitted by incident policy.
 
-## 2. Phân biệt giảm thiểu, phục hồi và đóng incident
+## 2. Distinguishing Mitigation, Recovery, and Incident Closure
 
-### 2.1. Các mốc không nhất thiết trùng nhau
+### 2.1. Milestones Do Not Necessarily Coincide
 
-| Trạng thái/mốc | Ý nghĩa | Điều có thể quan sát | Chưa thể mặc định |
+| State / Milestone | Meaning | Observable Signs | What Cannot Be Assumed Yet |
 | --- | --- | --- | --- |
-| **Incident đang tác động** | Hành trình người dùng suy giảm ngoài ngưỡng cho phép | Completion SLI giảm, timeout, lỗi nghiệp vụ, pending tăng | Chưa rõ một nguyên nhân duy nhất |
-| **Đã áp dụng giảm thiểu** | Một thay đổi nhằm hạn chế tác động đã có hiệu lực | Retry giảm, rollback có hiệu lực, traffic được điều tiết | Chưa chắc thành công hoặc an toàn |
-| **Đang phục hồi** | Các dấu hiệu theo hướng tốt hơn nhưng còn vi phạm hoặc tồn đọng | Successful throughput tăng, backlog giảm, nhóm mới khỏe dần | Chưa đủ tiêu chí tuyên bố recovered |
-| **Khôi phục năng lực kỹ thuật** | Hệ thống có thể tiếp nhận và xử lý công việc mới ổn định hơn | p95/p99, error, saturation và pool wait về mức phù hợp | Giao dịch cũ đã hoàn tất, trạng thái cuối nhất quán |
-| **Khôi phục dịch vụ theo người dùng** | Các điều kiện phục hồi đã thống nhất được xác minh | SLI end-to-end, cohorts, data integrity và stability gates đạt | Tất cả action items dài hạn đã hoàn thành |
-| **Đóng incident** | Theo quy trình, IC xác nhận trạng thái, truyền thông và bàn giao phần còn lại | Log quyết định, owner, residual issues, monitoring | Postmortem đã xong hoặc không còn rủi ro nào |
-| **Khắc phục tận gốc/phòng ngừa** | Các yếu tố góp phần được xử lý và kiểm định về dài hạn | Thiết kế, tests, capacity, runbook và alert cải tiến | Là điều kiện bắt buộc để dừng mọi incident đang tác động |
+| **Active incident impact** | User journeys degraded beyond acceptable thresholds | Completion SLI drops, timeouts, business errors, rising pending count | A single root cause is not yet clear |
+| **Mitigation applied** | A change intended to limit impact has taken effect | Retries drop, rollback is active, traffic is throttled/shifted | That it is fully successful or safe |
+| **Recovering** | Indicators trending positively, but violations or backlogs remain | Successful throughput increases, backlog shrinks, new cohorts look healthier | Criteria to declare recovered are not yet met |
+| **Technical capacity restored** | System can accept and process new work more reliably | p95/p99, errors, saturation, and pool wait return to suitable levels | Older transactions are complete or final states are consistent |
+| **User-facing service recovered** | Agreed recovery conditions are verified | End-to-end SLI, cohorts, data integrity, and stability gates pass | All long-term action items are complete |
+| **Incident closed** | Per policy, IC confirms status, communicates, and hands off remaining work | Decision log, owners, residual issues, monitoring | Postmortem is finished or zero risk remains |
+| **Root remediation / prevention** | Contributing factors addressed and validated long-term | Design, tests, capacity, runbook, and alert improvements | Required condition to stop every active impact |
 
-Trong một số tổ chức, “resolved”, “recovered”, “mitigated” hay “closed” có định nghĩa vận hành khác nhau. **Dùng quy ước nội bộ đã được phê duyệt** và ghi rõ nghĩa thực tế của trạng thái trong incident notes; không áp các nhãn của bảng này như một tiêu chuẩn phổ quát.
+In some organizations, "resolved," "recovered," "mitigated," or "closed" have different operational definitions. **Use your approved internal conventions** and state the actual operational meaning of the status in incident notes; do not treat the labels in this table as a universal standard.
 
-### 2.2. Một sự cố có thể cần nhiều mốc phục hồi
+### 2.2. One Incident May Require Multiple Recovery Milestones
 
 ```mermaid
 flowchart LR
-    I[Impact bắt đầu] --> A[IC tiếp nhận]
-    A --> M[Biện pháp giảm thiểu có hiệu lực]
-    M --> T[Luồng giao dịch mới bắt đầu khỏe]
-    T --> B[Backlog và pending được xử lý/đối soát]
-    B --> V[Đủ cửa sổ và điều kiện xác nhận]
-    V --> R[IC xác nhận recovered]
-    R --> C[Bàn giao giám sát và đóng incident theo quy trình]
+    I[Impact begins] --> A[IC takes command]
+    A --> M[Mitigation takes effect]
+    M --> T[New transaction flow starts recovering]
+    T --> B[Backlog and pending processed / reconciled]
+    B --> V[Sufficient windows and verification conditions met]
+    V --> R[IC confirms recovered]
+    R --> C[Hand off monitoring and close incident per policy]
 ```
 
-Một luồng mới có thể khỏe trước khi giao dịch cũ được xử lý. Ngược lại, backend throughput đã hồi phục nhưng nhóm khách hàng dùng phiên bản mobile cũ vẫn không hoàn tất được hành trình. Cả hai trường hợp đòi hỏi **kiểm tra theo nhóm và trạng thái cuối**, không chỉ kiểm tra host health.
+New traffic may become healthy before older transactions finish processing. Conversely, backend throughput may recover while customers on an older mobile version still cannot complete their journey. Both cases require **cohort-based and final-state checks**, not just host health checks.
 
-## 3. Bắt đầu từ tác động: định nghĩa đúng hành trình và phạm vi
+## 3. Starting from Impact: Defining the Right Journey and Scope
 
-### 3.1. Mô tả tác động mà không gắn nguyên nhân chưa xác minh
+### 3.1. Describe Impact Without Attaching Unverified Causes
 
-Một mô tả hữu ích:
+A useful description:
 
-> “Từ khoảng 14:06, tại region A, một phần khách dùng phương thức thanh toán M tạo đơn nhưng không nhận được trạng thái cuối trong 2 phút; số đơn pending quá hạn tăng. Gateway vẫn tiếp nhận request nên tỷ lệ 5xx chưa phản ánh đầy đủ mức ảnh hưởng.”
+> "Since approximately 14:06, in region A, a subset of customers using payment method M are creating orders without receiving a final status within 2 minutes; overdue pending orders are increasing. The gateway is still accepting requests, so the 5xx rate does not fully reflect the impact."
 
-Mô tả này xác định **ai**, **không làm được việc gì**, **từ khi nào**, **phạm vi nào**, **ngưỡng thời gian nào** và **khoảng trống quan sát**. Nó không vội nói “do database” hoặc “do phiên bản mới”.
+This description specifies **who**, **what they cannot do**, **since when**, **which scope**, **which time threshold**, and **the observability gap**. It avoids jumping to "caused by the database" or "caused by the new release."
 
-### 3.2. Xác định cohort bị ảnh hưởng và những nhóm không được che lấp
+### 3.2. Identify Affected Cohorts and Segments That Must Not Be Masked
 
-| Chiều phân nhóm | Vì sao có ích | Ví dụ |
+| Grouping Dimension | Why It Matters | Examples |
 | --- | --- | --- |
-| Region/zone/POP | Lỗi hạ tầng, routing hoặc phụ thuộc theo vùng | Region A vs region B |
-| API route/hành trình | Một API khác vẫn khỏe có thể làm metric tổng trông tốt | Checkout vs xem catalog |
-| Payment method/provider | Callback, webhook, rate limit hoặc auth khác nhau | Phương thức M vs N |
-| Client/version/platform | Cấu hình, SDK, retry hoặc tương thích khác nhau | Android cũ vs web mới |
-| Canary/stable | Dùng để xem can thiệp hoặc thay đổi có đặc thù phiên bản | Stable 80%, canary 20% |
-| Tier khách hàng/chức năng trọng yếu | Phát hiện ảnh hưởng các nhóm đặc biệt quan trọng | Đơn hàng định kỳ, khách doanh nghiệp |
-| Job type/size | Job nặng có thể bị kẹt dù loại nhẹ bình thường | Hóa đơn 100 trang vs 1 trang |
+| Region / zone / POP | Infrastructure, routing, or dependency failures by region | Region A vs. region B |
+| API route / journey | Another healthy API can make aggregate metrics look good | Checkout vs. catalog browsing |
+| Payment method / provider | Different callbacks, webhooks, rate limits, or auth | Method M vs. N |
+| Client / version / platform | Different configs, SDKs, retries, or compatibility | Older Android vs. newer web |
+| Canary / stable | Checks whether an intervention or change is version-specific | Stable 80%, canary 20% |
+| Customer tier / critical function | Detects impact on high-priority segments | Recurring orders, enterprise customers |
+| Job type / size | Heavy jobs may get stuck even when light ones succeed | 100-page invoice vs. 1-page |
 
-**Không để trung bình tổng che nhóm lỗi.** Ví dụ 90% traffic ở region B thành công 99,9%, 10% traffic region A thành công 80%; tỷ lệ tổng theo trọng số vẫn gần 97,9%, nhưng nhóm region A đang chịu tác động đáng kể. Một “recovery gate” chỉ cho toàn vùng có thể che việc nhóm nhỏ vẫn lỗi.
+**Do not let global averages mask failing segments.** For example, if 90% of traffic in region B succeeds at 99.9% and 10% in region A succeeds at 80%, the weighted overall rate is still nearly 97.9%, yet region A is suffering severe impact. A global-only "recovery gate" can hide ongoing failures in smaller cohorts.
 
-Cohort phải được gán bằng thuộc tính **độc lập với outcome**, không chọn “các request đã thành công” rồi tính tỷ lệ success. Với trải nghiệm người dùng nhiều bước, cần một **logical operation ID** để không đếm retry thành giao dịch mới.
+Cohorts must be assigned using attributes **independent of outcome**, rather than selecting "requests that succeeded" and computing a success rate. For multi-step user experiences, use a **logical operation ID** so retries are not counted as new transactions.
 
-### 3.3. Nêu rõ ranh giới “thành công”
+### 3.3. Explicitly State the Boundary of "Success"
 
-Mỗi hành trình nên có một điều kiện business success rõ ràng:
+Each journey should have a clear business success condition:
 
-| Hành trình | Success đúng nghĩa | Tín hiệu kỹ thuật dễ đánh lừa |
+| Journey | True Business Success | Misleading Technical Signal |
 | --- | --- | --- |
-| Checkout | Đơn đạt trạng thái cuối hợp lệ đúng hạn; trạng thái tiền tệ được xác minh và nhất quán | HTTP 202, `POST /checkout` 2xx, “event published” |
-| Thanh toán | Ý định thanh toán có kết quả được xác thực, không thu tiền trùng | Client nhận 200 từ payment adapter trước webhook |
-| Xuất hóa đơn | PDF hợp lệ được lưu, truy cập được và ghi trạng thái `READY` | Worker ACK message, CPU giảm |
-| Đăng nhập | Người dùng được cấp session/token hợp lệ và dùng được dịch vụ cần thiết | Auth service 200 nhưng downstream từ chối |
-| Tìm kiếm | Trả kết quả đúng phạm vi và độ mới, trong latency mục tiêu | Endpoint 200 với kết quả rỗng do index chậm |
-| Gửi thông báo | Mốc giao nhận đáp ứng hợp đồng nghiệp vụ, nếu được đo | Queue consumer success nhưng provider chưa nhận |
+| Checkout | Order reaches a valid final state on time; monetary state verified and consistent | HTTP 202, `POST /checkout` 2xx, "event published" |
+| Payment | Payment intent has a verified outcome without duplicate charges | Client receives 200 from payment adapter before webhook |
+| Invoice generation | Valid PDF stored, accessible, and marked `READY` | Worker ACKs message, CPU drops |
+| Login | User receives valid session/token and can access required services | Auth service returns 200 but downstream rejects |
+| Search | Returns accurate, sufficiently fresh results within target latency | Endpoint returns 200 with empty results due to slow indexing |
+| Notification delivery | Delivery milestone meets business contract, if measured | Queue consumer succeeds before provider accepts |
 
-Không phải mọi hệ thống đều có SLI nghiệp vụ hoàn chỉnh từ đầu. Trong incident, nếu thiếu, đội nên **ghi mức tin cậy và dùng nguồn kiểm chứng an toàn** (ledger, audit, synthetic hoặc đối soát theo mẫu), sau đó tạo action item để bổ sung instrumentation.
+Not every system has complete business SLIs from the start. During an incident, if one is missing, the team should **document confidence levels and use safe verification sources** (ledger, audit, synthetic checks, or sampled reconciliation), then create an action item to add instrumentation.
 
-## 4. Xây dựng tiêu chí theo công thức rõ ràng
+## 4. Building Criteria with Explicit Formulas
 
-### 4.1. Định nghĩa SLI theo cohort bắt đầu và kết quả cuối
+### 4.1. Defining SLIs by Started Cohort and Final Outcome
 
-Đối với quy trình bất đồng bộ có thời hạn xác nhận 2 phút, một định nghĩa ví dụ:
+For an asynchronous flow with a 2-minute confirmation deadline, an example definition:
 
-- **Đơn vị:** một **logical checkout** hợp lệ, không đếm lại các HTTP retries.
-- **Tập đủ điều kiện:** checkouts bắt đầu trong cửa sổ thời gian và **đã đủ 2 phút tính đến mốc đánh giá**, trừ các loại hoạt động được loại theo quy định SLI từ trước.
-- **Thành công đúng hạn:** operation đạt trạng thái nghiệp vụ thành công được xác minh trước hoặc đúng `start_time + 2 phút`.
-- **Thất bại đúng nghĩa:** operation đã được xác minh không đạt kết quả đúng hạn, kể cả thành công nhưng trễ nếu chính SLI đo “đúng hạn”.
-- **Chưa xác định:** không đủ dữ liệu kết luận; ghi riêng, **không tự loại khỏi mẫu số** chỉ để tăng success rate.
+- **Unit:** one valid **logical checkout**, without recounting HTTP retries.
+- **Eligible set:** checkouts started within the time window that **have reached at least 2 minutes of age as of evaluation time**, excluding only categories pre-excluded by SLI policy.
+- **On-time success:** operation reaches a verified successful business state at or before `start_time + 2 minutes`.
+- **True failure:** operation verified as failing to meet the deadline, including late completions if the SLI specifically measures "on-time."
+- **Unknown:** insufficient data to conclude; tracked separately, **never dropped from the denominator** merely to raise the success rate.
 
 ```text
-SLI hoàn tất đúng hạn
-  = (Số logical operations đã xác minh thành công đúng hạn)
-    / (Tổng logical operations hợp lệ đã đủ hạn đánh giá)
+On-time completion SLI
+  = (Verified on-time successful logical operations)
+    / (Total eligible logical operations mature for evaluation)
 
-Ví dụ: 1.984 / 2.000 = 99,2%
+Example: 1,984 / 2,000 = 99.2%
 ```
 
-Đây là **tỷ lệ đúng hạn**, không phải “số đơn đã từng hoàn tất dù muộn”. Một đơn hoàn tất sau 5 phút vẫn có thể là nghiệp vụ cuối đã xử lý thành công, nhưng **không** được ghi là on-time theo SLI 2 phút.
+This is an **on-time rate**, not "orders that eventually completed." An order completing after 5 minutes may represent a successfully processed business transaction later on, but it is **not** counted as on-time under a 2-minute SLI.
 
-### 4.2. Dùng ngưỡng nào?
+### 4.2. Which Thresholds Should Be Used?
 
-Trong một tổ chức trưởng thành, ngưỡng phục hồi có thể liên hệ với:
+In a mature organization, recovery thresholds typically reference:
 
-- **SLO/SLI được quản trị:** ví dụ checkout hoàn thành đúng hạn ít nhất 99% trong cửa sổ đánh giá đã định.
-- **Baseline trước sự cố:** so cùng cohort, khung giờ, load, version và điều kiện nghiệp vụ.
-- **Chính sách severity và mức dịch vụ suy giảm được cho phép:** có thể phân biệt degraded-acceptable với recovered.
-- **Các giới hạn an toàn không thể đánh đổi:** không làm sai lệch thanh toán, không mất dữ liệu, không tạo giao dịch trùng.
-- **Khả năng quan sát và thời gian cần trưởng thành:** phải có đủ nguồn dữ liệu để kết luận thay vì một biểu đồ tạm thời.
+- **Governed SLO/SLI:** e.g., at least 99% on-time checkout completion over the defined evaluation window.
+- **Pre-incident baseline:** comparing the same cohort, time of day, load, version, and business conditions.
+- **Severity policy and permitted degraded service levels:** distinguishing degraded-acceptable from recovered.
+- **Non-negotiable safety boundaries:** no payment discrepancies, no data loss, no duplicate transactions.
+- **Observability and maturity requirements:** sufficient data sources to conclude rather than relying on a transient chart.
 
-**Không có ngưỡng 99%, 5 phút hay 2 cửa sổ nào là chuẩn bắt buộc cho mọi dịch vụ.** Các ngưỡng trong bài này là giả định đào tạo. Trong production phải lấy từ mục tiêu người dùng, quy định vận hành, phân tích rủi ro và chính sách đã được phê duyệt.
+**No fixed 99%, 5-minute, or 2-window rule applies universally to every service.** Thresholds in this lesson are training assumptions. In production, derive them from user objectives, operational rules, risk analysis, and approved policy.
 
-### 4.3. Đặt ít nhất hai loại điều kiện: phục vụ và an toàn
+### 4.3. Set at Least Two Categories of Conditions: Service and Safety
 
-Một định nghĩa recovered đáng tin thường có các **gates**:
+A reliable definition of recovered typically includes these **gates**:
 
-| Gate | Câu hỏi cần trả lời | Bằng chứng hoặc nguồn |
+| Gate | Question to Answer | Evidence or Source |
 | --- | --- | --- |
-| **User outcome** | Nhóm bị ảnh hưởng có hoàn tất được hành trình đúng hạn không? | Business SLI theo cohort đã trưởng thành |
-| **Coverage/phạm vi** | Có cohort/region/client quan trọng nào vẫn suy giảm không? | Tỷ lệ theo nhóm và số mẫu |
-| **Stability** | Kết quả có bền qua các cửa sổ và mức tải đại diện không? | Trend trong nhiều cửa sổ phù hợp |
-| **Latency/tail** | P95/p99 hoặc end-to-end deadline có ở mức chấp nhận không? | Histogram/trạng thái nghiệp vụ có đủ mẫu |
-| **Backlog** | Ready/in-flight/oldest age và DLQ có được kiểm soát không? | Broker metrics và ledger |
-| **Data correctness** | Có payment/order trùng, mất, sai trạng thái hoặc outcome chưa rõ không? | Audit, idempotency và reconciliation |
-| **Capacity/headroom** | Khi traffic bình thường trở lại, hệ thống có dư địa vận hành không? | RPS, saturation, pool, queue, autoscaler |
-| **Telemetry quality** | Nguồn đo đủ fresh, coverage và đúng ngữ nghĩa không? | Heartbeat, scrape health, ingest lag, drop rate |
-| **Operational ownership** | Ai xử lý các nghĩa vụ còn tồn, có lịch cập nhật/điều kiện tái mở không? | Incident log, handoff, follow-up ticket |
+| **User outcome** | Is the affected cohort completing journeys on time? | Mature cohort-based business SLI |
+| **Coverage / scope** | Is any critical cohort/region/client still degraded? | Segment rates and sample counts |
+| **Stability** | Do results hold across windows and representative load? | Trends over multiple appropriate windows |
+| **Latency / tail** | Are p95/p99 or end-to-end deadlines acceptable? | Histograms / business states with sufficient samples |
+| **Backlog** | Are ready/in-flight/oldest age and DLQ under control? | Broker metrics and ledger |
+| **Data correctness** | Are there duplicate/missing payments or orders, wrong states, or unknown outcomes? | Audit, idempotency, and reconciliation |
+| **Capacity / headroom** | When normal traffic returns, does the system have operational headroom? | RPS, saturation, pools, queues, autoscaler |
+| **Telemetry quality** | Are measurement sources fresh, complete, and semantically accurate? | Heartbeats, scrape health, ingest lag, drop rate |
+| **Operational ownership** | Who owns remaining obligations, update cadence, and reopen conditions? | Incident log, handoff, follow-up tickets |
 
-Một gate kỹ thuật tốt không nhất thiết buộc **mọi tài nguyên trở về đúng giá trị cũ**. Có thể CPU còn cao nhưng user SLI và capacity headroom được kiểm soát; cũng có thể CPU thấp nhưng nghiệp vụ vẫn bị kẹt. Gate phải đo điều thực sự bảo vệ người dùng.
+A good technical gate does not necessarily require **every resource metric to return to its exact prior value**. CPU may remain elevated while user SLIs and capacity headroom are well-controlled; conversely, CPU may be low while business workflows remain stuck. Gates must measure what actually protects users.
 
-## 5. Chọn cửa sổ xác minh mà không che tác động
+## 5. Choosing Verification Windows Without Masking Impact
 
-### 5.1. Cửa sổ ngắn, dài và độ trưởng thành của outcome
+### 5.1. Short Windows, Long Windows, and Outcome Maturity
 
-Các phép đo có vai trò khác nhau:
+Different measurements serve different roles:
 
-- **Tín hiệu sớm:** queue growth, successful throughput, error, circuit-open, pool wait. Giúp biết giảm thiểu đang có hiệu quả hay gây hại, nhưng chưa chứng minh end-to-end recovery.
-- **Cửa sổ outcome đã trưởng thành:** tập operations bắt đầu trong một cửa sổ và đã đủ hạn 2 phút hoặc hơn theo định nghĩa SLI. Cho phép đo tỷ lệ thành công đúng hạn.
-- **Cửa sổ ổn định:** một hoặc nhiều cửa sổ liên tiếp không vi phạm gate. Cho bằng chứng rằng hệ thống không chỉ có một điểm hồi phục tạm thời.
-- **Theo dõi sau recovered:** giám sát traffic bình thường, việc tồn đọng và các rủi ro đã bàn giao; sẵn sàng tái mở nếu chỉ số xấu đi.
+- **Early signals:** queue growth, successful throughput, errors, circuit-open states, pool wait. These indicate whether mitigation is helping or harming, but do not prove end-to-end recovery.
+- **Mature outcome window:** operations started in a window that have passed the 2-minute or longer SLI deadline. Enables measuring on-time completion rate.
+- **Stability window:** one or more consecutive windows without gate breaches. Provides evidence that recovery is not just a temporary rebound.
+- **Post-recovery monitoring:** observing normal traffic, remaining backlog, and handed-off risks; ready to reopen if metrics degrade.
 
-Với một SLI “đạt trạng thái cuối trong 2 phút”, ở 14:40 **chưa thể đánh giá đủ** các đơn bắt đầu 14:39–14:40. Muốn xét cohort 14:30–14:40 phải chờ đến ít nhất 14:42, cộng độ trễ ingest cần thiết. Nếu hệ thống báo cáo `completed` sau xử lý batch 3 phút, còn phải xét độ trễ này trước khi tuyên bố kết quả.
+With a "final state within 2 minutes" SLI, at 14:40 **you cannot yet fully evaluate** orders started at 14:39–14:40. Evaluating the 14:30–14:40 cohort requires waiting until at least 14:42, plus necessary ingestion lag. If the reporting system marks `completed` via a 3-minute batch job, that delay must also be accounted for before declaring results.
 
-### 5.2. Không dùng một điểm dashboard làm trạng thái phục hồi
+### 5.2. Never Treat a Single Dashboard Point as Recovery
 
-Một ảnh chụp lỗi 0% lúc 14:23 có thể là:
+A 0% error snapshot at 14:23 could mean:
 
-- Không còn lỗi thực sự.
-- Không có request trong cửa sổ vừa chọn.
-- Thống kê 5 phút làm mượt một burst lỗi.
-- Mất chuỗi numerator hoặc telemetry.
-- API đồng bộ khỏe nhưng queue xử lý bất đồng bộ vẫn chậm.
-- Traffic đã giảm rất mạnh so với lúc sự cố và capacity chưa được kiểm chứng.
+- Zero errors actually occurring.
+- Zero requests in the selected window.
+- A 5-minute average smoothing over an error burst.
+- Missing numerator series or telemetry drop.
+- Synchronous API healthy while the async processing queue remains slow.
+- Traffic dropped sharply during the incident and capacity remains unproven.
 
-Cần nhìn **tử số, mẫu số, số mẫu, cohort, sự trưởng thành của outcome, độ tươi của dữ liệu và xu hướng**.
+Inspect **numerator, denominator, sample count, cohort, outcome maturity, data freshness, and trend**.
 
-### 5.3. Bao lâu là đủ để xác nhận ổn định?
+### 5.3. How Long Is Long Enough to Confirm Stability?
 
-Không dùng một số phút tùy tiện cho mọi tình huống. Thời gian tối thiểu cần cân nhắc:
+Avoid arbitrary minute counts for every scenario. Minimum duration should consider:
 
-1. Hạn end-to-end nghiệp vụ, ví dụ 2 phút hoặc 30 phút.
-2. Tần suất request; một route ít traffic cần cửa sổ dài hoặc synthetic checks có căn cứ.
-3. Chu kỳ retry/backoff, TTL/cache, queue drain, reconciliation.
-4. Propagation của rollout/cấu hình, thời gian warm-up/autoscaling.
-5. Độ trễ telemetry, sampling và sự ổn định của dependency.
-6. Cửa sổ quan sát có đại diện **tải khi hoạt động bình thường**, không chỉ lúc đã load-shed phần lớn traffic.
+1. End-to-end business deadline, e.g., 2 minutes or 30 minutes.
+2. Request frequency; a low-traffic route requires a longer window or justified synthetic checks.
+3. Retry/backoff cycles, cache TTLs, queue drain, and reconciliation.
+4. Rollout/config propagation, warm-up, and autoscaling times.
+5. Telemetry lag, sampling, and dependency stability.
+6. Whether the observation window represents **normal operating load**, not just heavily load-shed traffic.
 
-Một runbook có thể chọn “hai cửa sổ cohort 10 phút liên tiếp, mỗi cohort đã đủ hạn 2 phút và telemetry đến đủ” cho một dịch vụ tải cao. Đây là **quy tắc đã được thỏa thuận theo dịch vụ**, không phải công thức áp dụng cho dịch vụ tải thấp hoặc hành trình kéo dài nhiều giờ.
+A runbook might choose "two consecutive 10-minute cohort windows, each mature for the 2-minute deadline with complete telemetry" for a high-traffic service. This is a **service-agreed rule**, not a formula for low-traffic services or multi-hour journeys.
 
-## 6. Kiểm soát giao dịch pending, backlog và kết quả chưa xác định
+## 6. Controlling Pending Transactions, Backlog, and Unknown Outcomes
 
-### 6.1. Hai luồng cần xác nhận song song
+### 6.1. Two Streams Requiring Parallel Verification
 
-Khi giảm thiểu có hiệu lực, có thể xảy ra:
+Once mitigation takes effect, two streams run concurrently:
 
 ```mermaid
 flowchart TD
-    M[Mitigation có hiệu lực] --> N[New operations]
-    M --> O[Operations tồn trước mitigation]
-    N --> S{Hoàn tất đúng hạn và an toàn?}
-    S -- Có --> V[Đo cohort recovery]
-    S -- Không --> X[Tiếp tục impact / chỉnh giảm thiểu]
-    O --> P[Phân loại pending, late, failed, unknown]
-    P --> R[Drain/reconcile theo runbook có giới hạn]
-    R --> C[Kiểm tra trạng thái cuối/idempotency/owner]
-    V --> G{Mọi recovery gates phù hợp đạt?}
+    M[Mitigation takes effect] --> N[New operations]
+    M --> O[Pre-mitigation backlog operations]
+    N --> S{Completing on time and safely?}
+    S -- Yes --> V[Measure cohort recovery]
+    S -- No --> X[Ongoing impact / adjust mitigation]
+    O --> P[Classify pending, late, failed, unknown]
+    P --> R[Drain/reconcile per bounded runbook]
+    R --> C[Verify final states / idempotency / owners]
+    V --> G{All applicable recovery gates pass?}
     C --> G
-    G -- Có --> K[IC xác nhận recovered theo chính sách]
-    G -- Không --> X
+    G -- Yes --> K[IC confirms recovered per policy]
+    G -- No --> X
 ```
 
-**Luồng mới khỏe** là một dấu hiệu mạnh về ngăn tác động mới. **Luồng tồn** phản ánh nghĩa vụ chưa hoàn tất với người dùng đã bị ảnh hưởng. Một dịch vụ có thể khôi phục vận hành nhưng vẫn cần xử lý khách hàng cũ; runbook phải nêu khi nào được ghi “recovered with residual follow-up” và khi nào phải giữ incident mở.
+**Healthy new flow** is a strong indicator that new impact has stopped. **Legacy backlog** reflects unfulfilled obligations to previously affected users. A service may resume normal operations while still needing to resolve older customer transactions; the runbook must specify when "recovered with residual follow-up" is allowed versus when the incident must stay open.
 
-### 6.2. Phân biệt các loại việc tồn
+### 6.2. Distinguishing Types of Remaining Work
 
-| Loại | Điều cần biết | Hành động phù hợp |
+| Type | What to Know | Appropriate Action |
 | --- | --- | --- |
-| **Ready backlog** | Message chưa nhận; old age và tốc độ drain | Tính drain capacity, điều tiết traffic, theo dõi progress |
-| **In-flight/processing** | Đang chạy hay bị kẹt, có timeout/cancellation không | Xem heartbeat, worker progress và giới hạn concurrency |
-| **Retry/scheduled** | Khi nào thử lại, số attempts, có gây overload không | Kiểm soát retry budget và retry delay |
-| **DLQ/poison messages** | Có lỗi schema hoặc dữ liệu không xử lý được | Phân loại và xử lý theo runbook; không replay hàng loạt |
-| **Late completed** | Đã thành công cuối nhưng quá deadline SLI | Không tính lại như on-time; cần xem hậu quả với khách |
-| **Unknown outcome** | Có thể đã commit thanh toán/đơn nhưng response mất | Đối soát qua idempotency/ledger/provider contract |
-| **Orphaned operations** | Không có trạng thái cuối hoặc không gắn được event | Phân công điều tra; kiểm tra tính toàn vẹn dữ liệu |
+| **Ready backlog** | Unclaimed messages; oldest age and drain rate | Calculate drain capacity, throttle traffic, track progress |
+| **In-flight / processing** | Running vs. stuck, timeouts/cancellations | Check heartbeats, worker progress, concurrency limits |
+| **Retry / scheduled** | When retries fire, attempt counts, overload risk | Control retry budget and retry delays |
+| **DLQ / poison messages** | Schema errors or unprocessable data | Classify and process per runbook; no blind bulk replay |
+| **Late completed** | Eventually succeeded but past SLI deadline | Do not reclassify as on-time; check customer impact |
+| **Unknown outcome** | Payment/order may have committed before response was lost | Reconcile via idempotency/ledger/provider contract |
+| **Orphaned operations** | No final state or unlinked events | Assign investigation; verify data integrity |
 
-**Queue depth về 0** không chứng minh hoàn tất: ready giảm có thể vì chuyển sang DLQ hoặc in-flight. **Broker ACK** cũng không nhất thiết là business commit. Muốn xác nhận recovery, hãy đối chiếu với trạng thái cuối của logical operations, đặc biệt khi có thanh toán hoặc dữ liệu quan trọng.
+**Queue depth reaching 0** does not prove completion: ready depth can drop because messages moved to DLQ or in-flight. **Broker ACK** does not necessarily equal business commit. To confirm recovery, reconcile against the final states of logical operations, especially where payments or critical data are involved.
 
-### 6.3. Rủi ro retry và replay trong quá trình phục hồi
+### 6.3. Retry and Replay Risks During Recovery
 
-Trong tình huống thanh toán timeout, provider có thể **đã hoàn thành giao dịch** dù caller chưa nhận response. Không tạo idempotency key mới hay replay payment event hàng loạt để “dọn backlog”. Nếu phải xử lý tồn, cần:
+In payment timeout scenarios, the provider may have **completed the transaction** even though the caller never received the response. Do not generate a new idempotency key or bulk-replay payment events just to "clear the backlog." Resolving backlogs requires:
 
-- Chủ sở hữu rõ ràng, quyền hạn và kênh audit.
-- Định nghĩa event/operation ID và idempotency key theo hợp đồng.
-- Kiểm tra trạng thái thật ở nguồn đáng tin và các giao dịch đã có side effect.
-- Thử ở nhóm nhỏ an toàn, giới hạn tốc độ replay, guardrails về duplicate charges và downstream capacity.
-- Cơ chế dừng, rollback hoặc đối soát khi phát hiện sai lệch.
-- Danh sách những operation chưa thể xác nhận, có owner và thời hạn xử lý riêng.
+- Clear ownership, authorization, and audit channels.
+- Contract-compliant event/operation IDs and idempotency keys.
+- Verifying actual status at trusted sources and checking side effects already applied.
+- Testing on a small safe cohort, rate-limiting replays, and enforcing guardrails for duplicate charges and downstream capacity.
+- Stop, rollback, or reconciliation mechanisms when discrepancies appear.
+- A tracked list of unresolved operations with dedicated owners and resolution deadlines.
 
-**Một dashboard đẹp không được đánh đổi bằng rủi ro mất tiền hoặc xử lý trùng.**
+**A green dashboard must never come at the cost of lost funds or duplicate processing.**
 
-## 7. Xử lý dữ liệu thiếu và đánh giá tỷ lệ theo khoảng
+## 7. Handling Missing Data and Evaluating Rates as Intervals
 
-### 7.1. Kết quả không xác định không được “biến mất khỏi mẫu số”
+### 7.1. Unknown Outcomes Must Not "Vanish from the Denominator"
 
-Giả sử 2.000 logical checkouts hợp lệ đã đủ hạn:
+Suppose 2,000 eligible logical checkouts have matured:
 
-- 1.984 đã xác minh hoàn thành đúng hạn.
-- 12 đã xác minh không đúng hạn (thất bại hoặc hoàn thành trễ).
-- 4 chưa xác định được trạng thái đúng hạn vì thiếu audit/ingest.
+- 1,984 are verified on-time completions.
+- 12 are verified not-on-time (failed or completed late).
+- 4 have unknown on-time status due to missing audit/ingestion data.
 
-Nếu ba nhóm không trùng nhau và mẫu số đáng tin:
+If the three groups are mutually exclusive and the denominator is reliable:
 
 ```text
-Tỷ lệ đúng hạn tối thiểu = 1.984 / 2.000 = 99,2%
-Tỷ lệ đúng hạn tối đa   = (1.984 + 4) / 2.000 = 99,4%
+Minimum on-time rate = 1,984 / 2,000 = 99.2%
+Maximum on-time rate = (1,984 + 4) / 2,000 = 99.4%
 
-Khoảng logic: [99,2%, 99,4%]
+Logical interval: [99.2%, 99.4%]
 ```
 
-Đây là **khoảng giới hạn logic**, **không phải confidence interval thống kê**. Nếu recovery gate yêu cầu tối thiểu 99,0%, thì mức dưới 99,2% đã đáp ứng **gate tỷ lệ** với giả định mẫu số đúng. Tuy nhiên bốn unknown vẫn cần đối soát và **gate an toàn dữ liệu** có thể chưa đạt. Nếu mục tiêu 99,5%, ngay mức lạc quan 99,4% vẫn không đạt, nên không thể công bố phục hồi.
+This is a **logical bound interval**, **not a statistical confidence interval**. If the recovery gate requires at least 99.0%, the lower bound of 99.2% satisfies the **rate gate** assuming an accurate denominator. However, the four unknowns still require reconciliation, and the **data safety gate** may not yet pass. If the target is 99.5%, even the optimistic bound of 99.4% fails, so recovery cannot be declared.
 
-Không lấy **(1.984 / 1.996) ≈ 99,4%** rồi tuyên bố pass bằng cách bỏ bốn unknown, trừ khi định nghĩa SLI chính thức đã loại những operations này theo quy tắc độc lập với outcome; khi thiếu dữ liệu, việc bỏ unknown thường tạo thiên lệch.
+Do not compute **(1,984 / 1,996) ≈ 99.4%** and declare a pass by dropping the four unknowns unless formal SLI rules pre-exclude such operations based on criteria independent of outcome; dropping unknowns during data loss typically introduces bias.
 
-### 7.2. Nếu mẫu số cũng không chắc?
+### 7.2. What If the Denominator Is Also Uncertain?
 
-Các phép tính trên dựa vào 2.000 operations được nhận diện đầy đủ từ nguồn đáng tin. Nếu gateway, event collector hoặc database ghi nhận thiếu đúng lúc quá tải, mẫu số có thể không đầy đủ. Khi đó:
+The calculations above assume all 2,000 operations were completely captured by a trusted source. If the gateway, event collector, or database dropped records during overload, the denominator may be incomplete. In that case:
 
-1. So nguồn ingress với business records, broker/ledger và synthetic checks.
-2. Phân biệt retries, duplicate events và logical operations.
-3. Ghi mức bất định của **cả tử số lẫn mẫu số**, không chế tạo tỷ lệ chính xác.
-4. Nếu không đủ để chứng minh gate, giữ trạng thái **“chưa thể xác nhận”** và áp dụng kế hoạch đo thay thế có kiểm soát.
+1. Cross-check ingress sources against business records, broker/ledger, and synthetic checks.
+2. Distinguish retries, duplicate events, and logical operations.
+3. Document uncertainty in **both numerator and denominator** instead of fabricating exact rates.
+4. If evidence is insufficient to prove the gate, keep the status **"cannot confirm yet"** and apply controlled alternative verification.
 
-Đừng đợi telemetry hoàn hảo để bảo vệ người dùng; cũng đừng gọi dữ liệu không đầy đủ là recovered chỉ vì bảng thiếu dòng lỗi.
+Do not wait for perfect telemetry to protect users; equally, do not call incomplete data recovered just because error rows are missing from a table.
 
-### 7.3. Khi samples ít hoặc phân nhóm hiếm
+### 7.3. When Samples Are Small or Cohorts Are Rare
 
-Một phân nhóm payment method hiếm có 9/9 giao dịch thành công trong một cửa sổ không đủ để tự tin nó đã khỏe dưới mọi tải. Có thể:
+A rare payment method having 9/9 successful transactions in one window does not prove it is healthy under all loads. You can:
 
-- Tăng cửa sổ quan sát theo SLO và nhu cầu kinh doanh.
-- Dùng synthetic transaction có phạm vi/chi phí an toàn nếu có.
-- Theo dõi cùng cohort qua nhiều khoảng tải đại diện.
-- Dùng thêm tín hiệu upstream/downstream, nhưng ghi rõ chúng là **proxy**, không thay hoàn toàn user SLI.
+- Extend the observation window per SLO and business needs.
+- Run safe, scoped/cost-bounded synthetic transactions if available.
+- Monitor the same cohort across multiple representative load periods.
+- Supplement with upstream/downstream signals, explicitly labeling them as **proxies** that do not fully replace user SLIs.
 
-Không tự động áp đặt một con số mẫu tối thiểu chung khi chưa có mô hình rủi ro. Nếu số mẫu không đủ, ghi “evidence insufficient” và có điều kiện re-escalate.
+Do not impose a single universal minimum sample count without a risk model. If samples are insufficient, record "evidence insufficient" and define re-escalation conditions.
 
-## 8. Mẫu “hợp đồng phục hồi” trong runbook
+## 8. Template for a "Recovery Contract" in a Runbook
 
-Một hợp đồng phục hồi tốt **được xác định trước incident khi có thể**, giảm tranh luận cảm tính ngay lúc căng thẳng. Mẫu YAML sau chỉ minh họa, không phải file cấu hình phải áp dụng trong production:
+A good recovery contract **is defined before an incident whenever possible**, reducing subjective debate under stress. The following YAML is illustrative only, not a production configuration file:
 
 ```yaml
 service: checkout
-journey: "Tạo đơn -> xác nhận trạng thái cuối"
+journey: "Create order -> confirm final status"
 status_of_example: "TRAINING_ONLY"
 affected_cohort:
   region: "region-A"
   payment_method: "M"
-unit: "một logical checkout hợp lệ"
-clock: "event time UTC; ghi ingest lag riêng"
+unit: "one valid logical checkout"
+clock: "event time UTC; track ingest lag separately"
 business_success:
-  outcome: "CONFIRMED an toàn, đúng hạn"
+  outcome: "Safely CONFIRMED, on time"
   deadline: "2 minutes from started_at"
-  denominator: "cohort started_at đã đủ hạn đánh giá"
-  exclude: "chỉ các loại trừ SLI có chính sách từ trước"
+  denominator: "started_at cohort mature for evaluation"
+  exclude: "only pre-established policy SLI exclusions"
 recovery_gates:
   business_sli:
     minimum_on_time_rate: "99.0%"
-    windows: "2 cohort windows liên tiếp, mỗi 10 phút"
+    windows: "2 consecutive 10-minute cohort windows"
     require_mature_outcomes: true
-    data_quality: "xác minh denominator và unknown riêng"
+    data_quality: "verify denominator and track unknown separately"
   affected_segments:
-    rule: "mọi segment trọng yếu đạt ngưỡng đã định"
+    rule: "every critical segment meets defined thresholds"
   safety:
-    duplicate_payments: "không phát hiện mới, nguồn audit đáng tin"
-    unknown_outcomes: "tất cả có owner và quy trình đối soát"
+    duplicate_payments: "none newly detected, trusted audit source"
+    unknown_outcomes: "all assigned owners and reconciliation workflow"
   backlog:
-    rule: "oldest age và DLQ trong phạm vi được duyệt"
-    legacy_pending: "phải giải quyết hoặc bàn giao có owner"
+    rule: "oldest age and DLQ within approved bounds"
+    legacy_pending: "must be resolved or handed off with owner"
   stability:
-    rule: "giữ kết quả dưới tải đại diện, không có regression"
+    rule: "sustained under representative load, no regression"
   telemetry:
-    rule: "coverage/freshness đủ để ra quyết định"
+    rule: "coverage/freshness sufficient for decision-making"
 review:
-  approver: "Incident Commander theo chính sách"
+  approver: "Incident Commander per policy"
   evidence: "business ledger, gateway, broker, metrics, logs"
-  if_failed: "tiếp tục incident / rollback / re-escalate"
-  after_recovered: "giám sát và bàn giao residual work"
+  if_failed: "continue incident / rollback / re-escalate"
+  after_recovered: "monitoring and residual work handoff"
 ```
 
-Các chuỗi như `minimum_on_time_rate: "99.0%"` hay “hai cửa sổ 10 phút” **chỉ là giả định đào tạo**, không phải tiêu chí chính thức của module hay công ty. Thực tế cần nêu ngưỡng riêng cho từng service và loại tác động; đặc biệt, gate an toàn dữ liệu có thể yêu cầu điều kiện **nghiêm ngặt hơn** so với tỷ lệ SLI.
+Strings like `minimum_on_time_rate: "99.0%"` or "two 10-minute windows" **are training assumptions only**, not official module or company standards. In practice, define thresholds specific to each service and impact type; in particular, data safety gates may enforce **stricter** conditions than the SLI rate.
 
-### 8.1. Bảng “bằng chứng – nguồn – người chấp thuận”
+### 8.1. "Evidence – Source – Approver" Table
 
-| Điều kiện cần xác minh | Người/nhóm thu thập | Nguồn tối thiểu | Người quyết định |
+| Condition to Verify | Collector / Team | Minimum Source | Decision Maker |
 | --- | --- | --- | --- |
-| Thành công theo hành trình mới | Investigator/business SME | Ledger/SLI, mẫu số và cohort | IC tổng hợp |
-| Latency và availability | Observability SME | Metrics/traces cùng region/route | IC tổng hợp |
-| Tồn đọng và trạng thái cuối | Operations + dữ liệu nghiệp vụ | Broker, DB state, DLQ, audit | IC với owner nghiệp vụ |
-| Không có duplicate/unknown payment nguy hiểm | Payment SME | Idempotency/ledger/provider confirmation | IC theo chính sách an toàn |
-| Không có lỗi lan vùng/nhóm | SME phụ thuộc | Region, version, canary/stable và shared dependencies | IC |
-| Độ tin cậy telemetry | Observability on-call | Scrape/ingest/drop/coverage | IC với người chịu trách nhiệm dữ liệu |
-| Handoff sau incident | Scribe và action owners | Incident log, tickets, runbook | IC/đầu mối vận hành |
+| New journey success | Investigator / business SME | Ledger/SLI, denominator, and cohort | IC consolidates |
+| Latency and availability | Observability SME | Metrics/traces for same region/route | IC consolidates |
+| Backlog and final state | Operations + business data | Broker, DB state, DLQ, audit | IC with business owner |
+| No dangerous duplicate/unknown payments | Payment SME | Idempotency/ledger/provider confirmation | IC per safety policy |
+| No cross-region/segment spillover | Dependency SME | Region, version, canary/stable, shared dependencies | IC |
+| Telemetry reliability | Observability on-call | Scrape/ingest/drop/coverage | IC with data owner |
+| Post-incident handoff | Scribe and action owners | Incident log, tickets, runbook | IC / operational lead |
 
-Đây là **phân vai**, không thay thế chính sách cấp quyền của tổ chức. Một người có thể kiêm nhiều vai trò trong đội nhỏ, nhưng **người kết luận recovered** và **người sở hữu các giao dịch chưa rõ** cần được nêu danh tính theo quy trình nội bộ.
+This defines **role separation**, not a replacement for organizational authorization policies. One person may hold multiple roles in a small team, but **who declares recovered** and **who owns unresolved transactions** must be named according to internal procedures.
 
-## 9. Quy trình xác nhận phục hồi trong Incident Command
+## 9. Recovery Verification Process in Incident Command
 
-### Bước 1. Chốt tác động và phạm vi khi incident bắt đầu
+### Step 1. Lock Down Impact and Scope When the Incident Begins
 
-Incident Commander ghi mô tả hành trình bị ảnh hưởng, T0 ước lượng, severity theo policy, và nhóm user/region/version/payment method. Nếu dữ liệu thiếu, ghi rõ mức bất định thay vì dùng một con số quá chính xác.
+The Incident Commander records the affected journey description, estimated T0, severity per policy, and affected user/region/version/payment method groups. Where data is missing, record the uncertainty rather than inventing an overly precise figure.
 
-### Bước 2. Công bố gate phục hồi tạm thời có cơ sở
+### Step 2. Declare Grounded Interim Recovery Gates
 
-Dựa trên runbook/SLO hiện hữu, chọn các gate đầu-cuối, an toàn, backlog và dữ liệu. Nếu chưa có tiêu chí chuẩn, IC và SME liên quan cần **ghi nhận tiêu chí tạm trong incident log**, được người có quyền chấp thuận; không thay đổi gate sau khi xem số liệu chỉ để “pass”.
+Based on existing runbooks/SLOs, select end-to-end, safety, backlog, and data gates. If standard criteria do not exist, the IC and relevant SMEs must **log interim criteria in the incident log** with authorized approval; do not alter gates after viewing metrics just to "pass."
 
-### Bước 3. Theo dõi biện pháp đã có hiệu lực thật sự
+### Step 3. Verify Mitigation Has Truly Taken Effect
 
-Ghi `T_decide`, `T_apply`, `T_effective`: có thể rollout/rollback, traffic shifting, backpressure hoặc tăng capacity. Một lệnh cấu hình thành công không có nghĩa traffic đã dùng policy mới. Đo ngay guardrails để phát hiện tác dụng xấu.
+Record `T_decide`, `T_apply`, and `T_effective`: actions may include rollout/rollback, traffic shifting, backpressure, or capacity increases. A successful config command does not mean traffic is already using the new policy. Monitor guardrails immediately to detect adverse side effects.
 
-### Bước 4. Kiểm tra tín hiệu sớm nhưng không gọi đó là recovered
+### Step 4. Monitor Early Signals Without Calling Them Recovered
 
-So new logical RPS, successful throughput, retries, pool wait, CPU, queue age và 5xx. Các tín hiệu này giúp biết **đang phục hồi** hay **đang suy giảm tiếp**, song business outcome có độ trễ cần trưởng thành.
+Compare new logical RPS, successful throughput, retries, pool wait, CPU, queue age, and 5xx. These signals show whether the system is **recovering** or **still degrading**, though business outcomes have maturity lag.
 
-### Bước 5. Đo các cohorts đã đủ hạn qua cửa sổ thỏa thuận
+### Step 5. Measure Mature Cohorts Across Agreed Windows
 
-Với mỗi cửa sổ: xác minh đúng tử số/mẫu số, mẫu đủ đại diện, missing outcomes, timestamp và sampling. So với ngưỡng SLI, baseline và cohort đối chứng phù hợp. **Cùng một request không được xuất hiện nhiều lần vì retry.**
+For each window: verify numerator/denominator accuracy, representative sample size, missing outcomes, timestamps, and sampling. Compare against SLI thresholds, baselines, and appropriate control cohorts. **The same request must not appear multiple times due to retries.**
 
-### Bước 6. Kiểm tra các segment trọng yếu và ảnh hưởng lan truyền
+### Step 6. Inspect Critical Segments and Spillover Effects
 
-Không chỉ xem toàn region. Kiểm tra payment methods, client versions, canary/stable, vùng phụ thuộc và nhóm ít traffic nhưng quan trọng. Nếu workload đã đổi do load shedding hoặc không còn traffic, cảnh giác với false recovery.
+Do not inspect only region-wide totals. Check payment methods, client versions, canary/stable, downstream regions, and low-traffic critical groups. If workload shifted due to load shedding or dropped traffic, watch out for false recovery.
 
-### Bước 7. Đối soát tồn đọng, dữ liệu và an toàn
+### Step 7. Reconcile Backlog, Data, and Safety
 
-Đi qua pending, retry queue, in-flight, DLQ, unknown payment outcomes và duplicate side effects. Những trường hợp không thể giải quyết ngay phải có **owner, rủi ro, phạm vi, deadline và kênh hỗ trợ khách hàng**. Một số tổ chức cho phép kết thúc incident với residual work đã kiểm soát; điều này **không tương đương** tuyên bố mọi giao dịch đã hoàn tất.
+Review pending, retry queue, in-flight, DLQ, unknown payment outcomes, and duplicate side effects. Any cases not immediately resolvable must have an **owner, risk level, scope, deadline, and customer support channel**. Some organizations allow closing an incident with controlled residual work; this is **not equivalent** to claiming all transactions succeeded.
 
-### Bước 8. Xác nhận ổn định, chất lượng quan sát và quyết định
+### Step 8. Confirm Stability, Observability Quality, and Decide
 
-Sau đủ cửa sổ/điều kiện, IC cùng các SME xác nhận:
+After sufficient windows/conditions, the IC and SMEs confirm:
 
-- Gate kết quả người dùng đạt.
-- Gate an toàn dữ liệu và backlog đạt theo chính sách.
-- Không có regression ở nhóm chưa thay đổi hoặc dependency chung.
-- Nguồn đo fresh/đủ coverage hoặc có kiểm chứng thay thế đáng tin.
-- Đã ghi những điều còn chưa xác định và ai theo dõi.
+- User outcome gates pass.
+- Data safety and backlog gates pass per policy.
+- No regression in unchanged segments or shared dependencies.
+- Measurement sources are fresh with adequate coverage, or trusted alternate verification is in place.
+- Remaining unknowns and their owners are documented.
 
-Nếu một gate quan trọng không đạt, trạng thái tiếp tục là **đang phục hồi** hoặc **degraded**, không tự đổi ngưỡng để đóng. Nếu đủ, ghi **T_recovered** và bằng chứng.
+If any critical gate fails, status remains **recovering** or **degraded**—never lower thresholds just to close. If all pass, record **T_recovered** and supporting evidence.
 
-### Bước 9. Truyền thông, giám sát sau phục hồi và bàn giao
+### Step 9. Communicate, Run Post-Recovery Monitoring, and Hand Off
 
-Thông báo đúng mức cho khách hàng/stakeholder, giữ monitoring trong khoảng hợp lý, điều kiện tái mở nếu tỷ lệ lỗi/queue age tăng lại, và chuyển các việc dài hạn sang chủ sở hữu cụ thể. T0, T_mitigate và T_recovered nên được giữ riêng trong postmortem để không báo cáo sai khoảng thời gian tác động.
+Notify customers/stakeholders appropriately, maintain monitoring for a reasonable period with reopen triggers if error rates or queue age rise again, and assign long-term follow-ups to named owners. Keep T0, T_mitigate, and T_recovered distinct in the postmortem so impact duration is not misreported.
 
 ```mermaid
 flowchart TD
-    A[User SLI suy giảm] --> B[IC chốt impact và recovery gates]
-    B --> C[Giảm thiểu có kiểm soát]
-    C --> D[Quan sát early signals và rủi ro]
-    D --> E{Có regression hoặc data hazard?}
-    E -- Có --> R[Dừng/rollback, điều phối lại giảm thiểu]
+    A[User SLI degrades] --> B[IC locks impact and recovery gates]
+    B --> C[Controlled mitigation]
+    C --> D[Monitor early signals and risks]
+    D --> E{Regression or data hazard?}
+    E -- Yes --> R[Stop/rollback, adjust mitigation]
     R --> C
-    E -- Không --> F[Chờ cohort đủ hạn và telemetry đủ mới]
-    F --> G[Kiểm tra business SLI và các segments]
-    G --> H[Đối soát pending, DLQ, unknown, dữ liệu]
-    H --> I{Đủ stability, safety và coverage gates?}
-    I -- Không --> D
-    I -- Có --> J[IC xác nhận recovered và truyền thông]
-    J --> K[Giám sát tăng cường, handoff, postmortem]
+    E -- No --> F[Wait for mature cohorts and fresh telemetry]
+    F --> G[Check business SLI and segments]
+    G --> H[Reconcile pending, DLQ, unknown, data]
+    H --> I{Stability, safety, and coverage gates met?}
+    I -- No --> D
+    I -- Yes --> J[IC confirms recovered and communicates]
+    J --> K[Enhanced monitoring, handoff, postmortem]
 ```
 
-## 10. Case study giả định: checkout được tiếp nhận nhưng không xác nhận đúng hạn
+## 10. Hypothetical Case Study: Checkouts Accepted but Not Confirmed on Time
 
-> **Tất cả tên, mốc thời gian, ngưỡng, số liệu và quyết định ở phần này là giả định phục vụ đào tạo.** Không suy chúng là SLO, chính sách severity hoặc tiêu chí phục hồi của một dịch vụ thực tế.
+> **All names, timestamps, thresholds, figures, and decisions in this section are hypothetical for training purposes.** Do not treat them as SLOs, severity policies, or recovery criteria for any real service.
 
-### 10.1. Kiến trúc và tác động
+### 10.1. Architecture and Impact
 
-Một checkout flow xử lý như sau:
+A checkout flow operates as follows:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Checkout API
     participant Q as Order Queue
     participant W as Order Worker
     participant P as Payment Provider
     participant D as Order DB
     U->>A: POST /checkout
-    A->>D: Lưu operation PENDING
+    A->>D: Save PENDING operation
     A->>Q: Publish order.created
-    A-->>U: HTTP 202 + mã theo dõi
+    A-->>U: HTTP 202 + tracking ID
     Q->>W: Deliver message
-    W->>P: Xác minh thanh toán/intent
-    P-->>W: Kết quả xác thực
-    W->>D: Ghi trạng thái CONFIRMED hoặc kết quả cuối khác
-    D-->>U: Trạng thái/notification khi sẵn sàng
+    W->>P: Verify payment/intent
+    P-->>W: Verification result
+    W->>D: Write CONFIRMED or other final state
+    D-->>U: Status/notification when ready
 ```
 
-Region A với phương thức thanh toán M chịu tác động vì worker xử lý chậm trong một đợt thay đổi cấu hình giả định, rồi backlog lớn khiến những đơn cũ tiếp tục trễ. Gateway vẫn trả `202` gần như bình thường. SLI được chọn là **logical checkout xác nhận đúng hạn trong 2 phút**, và **gate phục hồi ví dụ** cần ít nhất 99% qua **hai cohort 10 phút liên tiếp** đã đủ thời gian quan sát, không có rủi ro thanh toán trùng và backlog được kiểm soát.
+Region A with payment method M is affected because workers slowed down during a hypothetical configuration change, creating a large backlog that kept delaying older orders. The gateway still returned `202` nearly normally. The chosen SLI is **logical checkouts confirmed on time within 2 minutes**, and the **example recovery gate** requires at least 99% across **two consecutive mature 10-minute cohorts**, zero duplicate payment risk, and controlled backlog.
 
-### 10.2. Timeline sự cố và phục hồi
+### 10.2. Incident and Recovery Timeline
 
-| Mốc giờ giả định | Điều đã xảy ra | Có thể tuyên bố gì? |
+| Hypothetical Time | What Happened | What Can Be Stated? |
 | --- | --- | --- |
-| 13:40–13:50 | Baseline checkout completion khoảng 99,5% | Trạng thái so sánh |
-| 14:00 | Worker cấu hình mới có hiệu lực | Sự kiện thay đổi, chưa tự kết luận nguyên nhân |
-| 14:06 | Pending và queue age tăng, on-time completion giảm | T0 tác động người dùng |
-| 14:09 | Alert business SLI phát, IC tiếp nhận | T_detect |
-| 14:13 | Điều tra thấy worker throughput thấp hơn new orders và retry tăng | Cơ chế ứng viên đang kiểm tra |
-| 14:18 | IC rollback cấu hình worker và giới hạn retry theo runbook | Giảm thiểu có hai thao tác được ghi riêng |
-| 14:21 | New worker processing rate tăng và pool wait giảm | Đang phục hồi kỹ thuật |
-| 14:20–14:30 | Cohort mới cải thiện nhưng vẫn nhiều đơn trễ | Chưa phục hồi nghiệp vụ |
-| 14:30–14:40 | Cohort đầu tiên vượt recovery gate 99% | Có **một** cửa sổ đạt, chưa đủ ổn định |
-| 14:40–14:50 | Cohort thứ hai cũng vượt recovery gate | Đủ hai cửa sổ sau khi outcome trưởng thành |
-| 14:53 | Đối soát tồn đọng/unknown và kiểm tra telemetry | Đủ cơ sở đề xuất recovered nếu mọi gate đạt |
-| 14:55 | IC xác nhận recovered, bàn giao những tác vụ còn tồn đã kiểm soát | T_recovered, theo giả định chính sách của ca |
-| Sau 14:55 | Giữ giám sát và hậu kiểm | Tránh tái phát, xử lý follow-up |
+| 13:40–13:50 | Baseline checkout completion ~99.5% | Comparison baseline |
+| 14:00 | New worker configuration takes effect | Change event, not yet proven root cause |
+| 14:06 | Pending count and queue age rise; on-time completion drops | T0 of user impact |
+| 14:09 | Business SLI alert fires; IC takes command | T_detect |
+| 14:13 | Investigation shows worker throughput below new orders and rising retries | Candidate mechanism under review |
+| 14:18 | IC rolls back worker config and caps retries per runbook | Mitigation has two separately logged actions |
+| 14:21 | New worker processing rate increases and pool wait drops | Technical recovery in progress |
+| 14:20–14:30 | New cohort improves but many orders remain late | Not yet business recovered |
+| 14:30–14:40 | First cohort exceeds 99% recovery gate | **One** window passed; stability not yet proven |
+| 14:40–14:50 | Second cohort also exceeds recovery gate | Two windows met once outcomes mature |
+| 14:53 | Backlog/unknowns reconciled and telemetry verified | Basis to propose recovered if all gates pass |
+| 14:55 | IC confirms recovered, hands off controlled remaining tasks | T_recovered, per case's hypothetical policy |
+| After 14:55 | Maintain monitoring and post-incident review | Prevent recurrence, handle follow-ups |
 
-**Vì sao không công bố tại 14:50?** Cohort bắt đầu tới sát 14:50 có hạn xác nhận đến 14:52 và dữ liệu có thể ingest thêm sau đó. Mốc 14:53 trong ví dụ đã tính đủ 2 phút + độ trễ ghi nhận được kiểm tra. Trong incident thật phải tính theo hệ thống đo cụ thể.
+**Why not declare at 14:50?** Orders starting near 14:50 have confirmation deadlines up to 14:52, plus potential ingestion delay afterward. The 14:53 timestamp in this example accounts for the full 2 minutes plus verified ingestion lag. In a real incident, calculate based on the actual measurement system.
 
-### 10.3. Dữ liệu theo logical checkout
+### 10.3. Data by Logical Checkout
 
-Mỗi hàng là **2.000 logical operations** hợp lệ bắt đầu trong cửa sổ 10 phút, được đánh giá **sau khi toàn bộ cohort đã đủ 2 phút**. Các nhóm kết quả không trùng nhau, mẫu số được đối chiếu từ nguồn ghi đơn nghiệp vụ:
+Each row represents **2,000 eligible logical operations** started in the 10-minute window, evaluated **after the entire cohort has aged 2 minutes**. Outcome categories are mutually exclusive, and denominators are reconciled against the business order ledger:
 
-| Cohort | Xác minh đúng hạn | Xác minh trễ/thất bại | Chưa rõ kết quả | Khoảng SLI đúng hạn |
+| Cohort | Verified On-Time | Verified Late/Failed | Unknown Outcome | On-Time SLI Interval |
 | --- | ---: | ---: | ---: | ---: |
-| Baseline 13:40–13:50 | 1.990 | 8 | 2 | **99,5%–99,6%** |
-| Incident 14:10–14:20 | 1.470 | 420 | 110 | **73,5%–79,0%** |
-| Sau giảm thiểu 14:20–14:30 | 1.810 | 150 | 40 | **90,5%–92,5%** |
-| Phục hồi cửa sổ 1: 14:30–14:40 | 1.984 | 12 | 4 | **99,2%–99,4%** |
-| Phục hồi cửa sổ 2: 14:40–14:50 | 1.986 | 12 | 2 | **99,3%–99,4%** |
+| Baseline 13:40–13:50 | 1,990 | 8 | 2 | **99.5%–99.6%** |
+| Incident 14:10–14:20 | 1,470 | 420 | 110 | **73.5%–79.0%** |
+| Post-mitigation 14:20–14:30 | 1,810 | 150 | 40 | **90.5%–92.5%** |
+| Recovery window 1: 14:30–14:40 | 1,984 | 12 | 4 | **99.2%–99.4%** |
+| Recovery window 2: 14:40–14:50 | 1,986 | 12 | 2 | **99.3%–99.4%** |
 
-Công thức khoảng SLI:
+SLI interval formula:
 
 ```text
-Lower bound = confirmed_on_time / 2.000
-Upper bound = (confirmed_on_time + unknown) / 2.000
+Lower bound = confirmed_on_time / 2,000
+Upper bound = (confirmed_on_time + unknown) / 2,000
 
 Incident:
-  Lower = 1.470 / 2.000 = 73,5%
-  Upper = (1.470 + 110) / 2.000 = 79,0%
+  Lower = 1,470 / 2,000 = 73.5%
+  Upper = (1,470 + 110) / 2,000 = 79.0%
 
-Cửa sổ phục hồi 1:
-  Lower = 1.984 / 2.000 = 99,2%
-  Upper = (1.984 + 4) / 2.000 = 99,4%
+Recovery window 1:
+  Lower = 1,984 / 2,000 = 99.2%
+  Upper = (1,984 + 4) / 2,000 = 99.4%
 
-Cửa sổ phục hồi 2:
-  Lower = 1.986 / 2.000 = 99,3%
-  Upper = (1.986 + 2) / 2.000 = 99,4%
+Recovery window 2:
+  Lower = 1,986 / 2,000 = 99.3%
+  Upper = (1,986 + 2) / 2,000 = 99.4%
 ```
 
-**Nhận xét:** Trong ca đào tạo, gate tỷ lệ 99,0% đạt ở cả hai cửa sổ bằng **lower bound** nên không cần giả định unknown là thành công để vượt ngưỡng. Nhưng **gate an toàn dữ liệu** và **tình trạng giao dịch tồn** vẫn phải kiểm tra riêng. Unknown không được xóa khỏi phạm vi trách nhiệm vì tỷ lệ tổng đã đạt.
+**Observation:** In this training case, the 99.0% rate gate passes in both windows using the **lower bound**, so there is no need to assume unknowns succeeded to clear the threshold. However, **data safety gates** and **backlog status** must still be verified separately. Unknowns are not absolved simply because the overall rate passed.
 
-### 10.4. Recovery không chỉ ở một tỷ lệ
+### 10.4. Recovery Is More Than One Rate
 
-Đội còn quan sát:
+The team also inspects:
 
-| Gate minh họa | 14:23 | 14:53 | Ý nghĩa |
+| Illustrative Gate | 14:23 | 14:53 | Significance |
 | --- | --- | --- | --- |
-| Cohort on-time completion >= 99% qua hai cửa sổ | Chưa đạt | Đạt theo bảng đã trưởng thành | Người dùng mới phục hồi |
-| Queue oldest ready age và throughput | Oldest age tăng/chưa ổn | Ready queue age giảm, throughput bền vững vượt arrivals | Hàng đợi đang được kiểm soát |
-| DLQ và các bản tin lỗi | Một số message chưa phân loại | Không tăng bất thường; tồn có owner | Không che lỗi bằng cách chuyển việc sang DLQ |
-| Unknown payment outcomes | Còn nhiều chưa rõ | Mỗi giao dịch còn lại có owner, đối soát và quy trình an toàn | Không tạo charge trùng khi xử lý |
-| Duplicate payment/incorrect state | Chưa đủ xác minh | Audit không phát hiện bất thường mới trong phạm vi kiểm tra | Gate tính đúng đắn có nguồn đáng tin |
-| Cohort khác như region B và payment N | Gần baseline, vẫn theo dõi | Ổn định, không xuất hiện spillover | Tránh phục hồi A bằng cách làm B lỗi |
-| Telemetry business và broker | Có ingest lag | Freshness/coverage đã đủ theo quy định | Có thể tin vào phép đo |
+| Cohort on-time completion >= 99% across two windows | Not met | Met per mature table | New user traffic recovered |
+| Queue oldest ready age and throughput | Oldest age rising / unstable | Ready queue age falling, throughput sustainably exceeds arrivals | Queue coming under control |
+| DLQ and error messages | Some unclassified messages | No abnormal growth; backlog has owners | Not hiding errors by moving work to DLQ |
+| Unknown payment outcomes | Many still unclear | Every remaining transaction has owner, reconciliation, and safe procedure | Avoiding duplicate charges during cleanup |
+| Duplicate payments / incorrect states | Insufficiently verified | Audit detects no new anomalies in checked scope | Correctness gate backed by trusted source |
+| Other cohorts (e.g., region B, payment N) | Near baseline, still monitored | Stable, no spillover observed | Avoid fixing A by breaking B |
+| Business and broker telemetry | Experiencing ingest lag | Freshness/coverage sufficient per rules | Measurements can be trusted |
 
-Đây là **trạng thái định tính giả định**: “giảm” hoặc “được kiểm soát” phải được định nghĩa bằng ngưỡng nội bộ cụ thể nếu đưa vào runbook production. Các unknown còn lại **không mặc nhiên an toàn**; trong ca này, IC chỉ chấp thuận handoff sau khi payment SME xác minh không có thao tác thanh toán lặp, mỗi operation có owner và hạn xử lý được ghi nhận.
+These are **hypothetical qualitative states**: "falling" or "under control" must be defined with specific internal thresholds if put into a production runbook. Remaining unknowns **are not automatically safe**; in this case, the IC approved handoff only after the payment SME verified no duplicate payment actions occurred and each operation had a recorded owner and resolution deadline.
 
-Nếu policy của tổ chức yêu cầu **zero unknown** hoặc **zero pending** trước recovered, mốc 14:55 phải được dời cho đến khi điều kiện đó đạt. Không tự thay policy trong incident để hợp thức hóa kết quả.
+If organizational policy requires **zero unknowns** or **zero pending** before declaring recovered, the 14:55 milestone must be deferred until that condition is met. Never alter policy mid-incident to legitimize a result.
 
-### 10.5. Chỗ dễ kết luận sai
+### 10.5. Common Pitfalls Leading to Premature Conclusions
 
-**Sai lầm 1 – “HTTP 202 đạt 99,9%, đã hồi phục lúc 14:21.”** HTTP 202 chỉ là pha tiếp nhận. Cohort 14:20–14:30 mới đạt 90,5% theo lower bound; vẫn vi phạm gate. Kết luận tại 14:21 là quá sớm.
+**Mistake 1 – "HTTP 202 is 99.9%, recovered at 14:21."** HTTP 202 is only the ingestion phase. Cohort 14:20–14:30 reached only 90.5% lower bound—still failing the gate. Concluding at 14:21 is premature.
 
-**Sai lầm 2 – “Backlog giảm thì các đơn cũ đã ổn.”** Ready queue có thể giảm vì chuyển sang in-flight/DLQ hoặc chưa đủ tốc độ drain. Phải đối soát logical operations, số trễ và những sự kiện mất/lặp.
+**Mistake 2 – "Backlog shrank, so old orders are fine."** Ready queue depth can fall because items moved to in-flight/DLQ or drain speed is still insufficient. Reconcile logical operations, late counts, and missing/duplicate events.
 
-**Sai lầm 3 – “Cửa sổ 14:30–14:40 đạt thì đóng ngay.”** Hợp đồng ví dụ yêu cầu **hai cửa sổ** và outcome trưởng thành; phải kiểm tra thêm nhóm không áp dụng thay đổi và các giao dịch chưa rõ.
+**Mistake 3 – "14:30–14:40 window passed, close immediately."** The example contract requires **two windows** and mature outcomes; you must also check unchanged cohorts and unknown transactions.
 
-**Sai lầm 4 – “Rollback đã chữa tận gốc mọi vấn đề.”** Biện pháp giảm thiểu có thể có hiệu quả nhưng vẫn còn nguyên nhân sâu về retry budget, schema, autoscaling, alert hoặc capacity cần xem ở postmortem.
+**Mistake 4 – "Rollback fixed every root cause."** Mitigation may be effective while deeper causes around retry budgets, schemas, autoscaling, alerts, or capacity still require postmortem review.
 
-**Sai lầm 5 – “Tất cả các unknown đều thành công vì không thấy lỗi.”** Sự thiếu dữ liệu chỉ có nghĩa chưa đủ khả năng kết luận. Dùng lower bound để đánh giá gate và xử lý từng unknown theo tính chất nghiệp vụ.
+**Mistake 5 – "All unknowns succeeded since no errors appeared."** Missing data only means inability to conclude. Use the lower bound to evaluate the gate and process each unknown per business semantics.
 
-### 10.6. Truyền thông trong ca giả định
+### 10.6. Communication in the Hypothetical Case
 
-**Lúc 14:22 – Đang phục hồi:**
+**At 14:22 – Recovering:**
 
-> Một phần đơn hàng tại region A, phương thức thanh toán M, đã được tiếp nhận nhưng chưa có xác nhận đúng hạn từ khoảng 14:06. Sau điều chỉnh xử lý, tốc độ hoàn tất đang tăng và hàng đợi có dấu hiệu giảm. Tuy nhiên, một số giao dịch còn chờ hoặc chưa rõ kết quả; chúng tôi chưa xác nhận dịch vụ đã phục hồi và đang tiếp tục đối soát.
+> Some orders in region A using payment method M were accepted but did not receive timely confirmation starting around 14:06. Following processing adjustments, completion rates are increasing and queue depth shows signs of decreasing. However, some transactions remain pending or have unknown outcomes; we have not confirmed full service recovery and are continuing reconciliation.
 
-**Lúc 14:43 – Kiểm tra phục hồi:**
+**At 14:43 – Verifying Recovery:**
 
-> Nhóm giao dịch bắt đầu từ 14:30 đến 14:40 đã đạt tiêu chí hoàn tất đúng hạn trong bài kiểm tra, nhưng đội vẫn theo dõi cửa sổ tiếp theo, các giao dịch tồn và tính nhất quán thanh toán. Hệ thống chưa được xác nhận recovered theo toàn bộ tiêu chí.
+> The transaction cohort from 14:30 to 14:40 met on-time completion criteria in verification checks, but the team is still monitoring the next window, pending backlog, and payment consistency. The system is not yet confirmed recovered against all criteria.
 
-**Lúc 14:55 – Xác nhận phục hồi theo giả định của ca:**
+**At 14:55 – Confirming Recovery per Case Assumptions:**
 
-> Các cửa sổ xác nhận gần đây của hành trình checkout bị ảnh hưởng đã đạt ngưỡng phục vụ, hàng đợi và phụ thuộc ổn định. Các giao dịch còn cần đối soát đã có chủ sở hữu và quy trình xử lý riêng; không ghi nhận sai lệch thanh toán mới trong phạm vi kiểm tra. Incident Commander xác nhận khôi phục theo tiêu chí đã thống nhất và tiếp tục giám sát tăng cường.
+> Recent verification windows for the affected checkout journey met service thresholds, and queues and dependencies are stable. Remaining transactions requiring reconciliation have assigned owners and dedicated processing workflows; no new payment discrepancies were detected within the checked scope. The Incident Commander confirms recovery per agreed criteria and continues enhanced monitoring.
 
-Không tiết lộ order IDs, payment references, thông tin cá nhân hoặc telemetry nội bộ trong thông báo công khai. Truyền thông phải phù hợp với **mức kết luận thật tại thời điểm cập nhật**, không sửa lịch sử trạng thái theo những điều biết sau.
+Do not expose order IDs, payment references, personal data, or internal telemetry in public updates. Communication must match the **actual verified level of confidence at the time of the update**, without retroactively rewriting status history based on later findings.
 
-## 11. Dữ liệu và truy vấn minh họa để kiểm chứng
+## 11. Illustrative Data and Queries for Verification
 
-Phần này cung cấp ví dụ về công cụ đo, **không tự tạo ra SLI chính thức**. Metric/nhãn và database schema đều giả định; phải kiểm tra tính đúng ngữ nghĩa trước khi sử dụng trong môi trường thật.
+This section illustrates measurement tooling and **does not create official SLIs on its own**. Metric/label names and database schemas are hypothetical; verify semantic correctness before using them in any real environment.
 
-### 11.1. PromQL: theo dõi tín hiệu sớm và tác dụng phụ
+### 11.1. PromQL: Tracking Early Signals and Side Effects
 
-Tỷ lệ HTTP 5xx theo region và payment method, **chỉ là tín hiệu kỹ thuật**:
+HTTP 5xx rate by region and payment method—**technical signal only**:
 
 ```promql
 sum by (region, payment_method) (
@@ -561,27 +561,27 @@ clamp_min(
 )
 ```
 
-Nếu series 5xx không tồn tại, phép chia có thể **không trả chuỗi** thay vì 0. Tử số/mẫu số phải có cùng phạm vi và sampling; gateway 5xx vẫn có thể bỏ sót thất bại sau khi API trả 202.
+If the 5xx series is absent, division may return **no series** instead of 0. Numerator and denominator must share the same scope and sampling; gateway 5xx can still miss failures occurring after API 202.
 
-Queue age và backlog trong hệ giả định:
+Queue age and backlog in the hypothetical system:
 
 ```promql
-# Thời gian chờ lâu nhất của message ready, đơn vị giây
+# Longest wait time of ready messages, in seconds
 max by (region) (
   checkout_queue_oldest_ready_age_seconds{queue="order-events"}
 )
 ```
 
 ```promql
-# Các job ready chưa được consumer nhận
+# Ready jobs not yet picked up by consumers
 sum by (region) (
   checkout_queue_ready_jobs{queue="order-events"}
 )
 ```
 
-Các tên metric minh họa; ready không bao gồm in-flight/scheduled/DLQ ở nhiều broker. Cần kiểm tra producer/consumer throughput và business state trước khi dùng queue metrics làm gate.
+Metric names are illustrative; "ready" excludes in-flight, scheduled, and DLQ items in many brokers. Check producer/consumer throughput and business state before using queue metrics as a gate.
 
-Nhịp xử lý thành công và đầu vào:
+Completion pace and ingress rate:
 
 ```promql
 60 * sum by (region) (
@@ -599,15 +599,15 @@ Nhịp xử lý thành công và đầu vào:
 )
 ```
 
-Nếu kết quả theo `finalized_total` phát nhiều lần cho một operation, **throughput có thể bị đếm trùng**. Nếu `started_total` đếm request retry, mẫu số không còn là logical checkout. Chỉ dùng các counter này để suy business success khi có contract measurement đúng.
+If `finalized_total` emits multiple times per operation, **throughput may be double-counted**. If `started_total` counts retry requests, the denominator is no longer logical checkouts. Only use these counters to infer business success under a verified measurement contract.
 
-### 11.2. Truy vấn cohort theo business ledger
+### 11.2. Cohort Query from the Business Ledger
 
-Với flow bất đồng bộ, **tỷ lệ chính thức** nên dựa vào tập logical operations theo **thời điểm bắt đầu** và outcome cuối được đối soát. SQL minh họa theo cú pháp kiểu PostgreSQL, bảng giả định `checkout_operations` có một dòng mỗi logical checkout:
+For asynchronous flows, the **official rate** should rely on logical operations grouped by **start time** and reconciled final outcomes. Illustrative SQL using PostgreSQL-style syntax, assuming table `checkout_operations` has one row per logical checkout:
 
 ```sql
--- Tham số: :start_utc, :end_utc, :as_of_utc
--- Đảm bảo mọi operation trong cửa sổ đã đủ 2 phút.
+-- Parameters: :start_utc, :end_utc, :as_of_utc
+-- Ensure every operation in the window has aged at least 2 minutes.
 SELECT
   COUNT(*) AS eligible_operations,
   COUNT(*) FILTER (
@@ -626,14 +626,14 @@ WHERE region = 'region-A'
   AND started_at <= :as_of_utc - INTERVAL '2 minutes';
 ```
 
-**Điều kiện quan trọng của ví dụ:** `outcome_audit_state = 'UNKNOWN'` chỉ áp dụng khi chưa xác định được tính đúng hạn và **không được đồng thời** nằm trong nhóm confirmed_on_time. Một đơn hiện đã CONFIRMED nhưng hoàn thành trễ là **known late**, không phải unknown. Để ra bộ số có thể đối soát, cần định nghĩa trạng thái và ràng buộc dữ liệu sao cho ba nhóm **on-time, known not-on-time, unknown** loại trừ nhau.
+**Critical constraint for this example:** `outcome_audit_state = 'UNKNOWN'` applies only when on-time status cannot be determined and **must not overlap** with `confirmed_on_time`. An order that is now CONFIRMED but finished late is **known late**, not unknown. For reconcilable counts, define states and data constraints so that **on-time, known not-on-time, and unknown** are mutually exclusive.
 
-Trong production, truy vấn phải dùng **phân quyền**, parameterized query, chỉ mục, cửa sổ đủ hẹp và nguồn audit đáng tin; tránh full scan bảng lớn lúc hệ thống đang suy giảm. Nếu ledger eventual consistency hoặc final state bị sửa sau đó, phải có quy tắc thời điểm chốt kết quả và hành vi đối soát được ghi rõ.
+In production, queries must use **proper authorization**, parameterized queries, indexes, narrow windows, and trusted audit sources; avoid full scans of large tables while the system is degraded. If the ledger is eventually consistent or final states update later, document explicit cutoff timing and reconciliation rules.
 
-### 11.3. Kiểm tra độ mới và mất dữ liệu
+### 11.3. Checking Freshness and Data Loss
 
 ```promql
-# Ví dụ heartbeat do service instrumentation phát mỗi chu kỳ
+# Example heartbeat emitted periodically by service instrumentation
 absent_over_time(
   business_sli_source_heartbeat{
     service="checkout-ledger-exporter",
@@ -642,180 +642,179 @@ absent_over_time(
 )
 ```
 
-Một heartbeat vắng mặt có thể do hệ thống đo bị lỗi hoặc do label/target đổi, nên không tự suy dịch vụ checkout ngừng hoạt động. Ngoài heartbeat, kiểm tra exporter/collector drops, lag, sampling và mốc thời gian kết quả nghiệp vụ trưởng thành. **Nếu dữ liệu chưa đủ, gate về chất lượng dữ liệu chưa đạt** dù graph ratio hiện vẻ đẹp.
+A missing heartbeat may mean the measurement system failed or labels/targets changed, so do not automatically infer checkout stopped working. Beyond heartbeats, inspect exporter/collector drops, lag, sampling, and business outcome maturity timestamps. **If data is insufficient, the data quality gate fails**, even if ratio graphs look green.
 
-## 12. Những sai lầm thường gặp khi công bố phục hồi
+## 12. Common Mistakes When Declaring Recovery
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why It Is Dangerous | Remedy |
 | --- | --- | --- |
-| Xác nhận recovered ngay sau khi rollback/deploy hoàn tất | Thay đổi có thể chưa có hiệu lực hoặc không giải quyết tác động | Ghi T_effective, theo dõi cơ chế và kết quả người dùng |
-| Chỉ xem HTTP 2xx/5xx | Bỏ qua workflow bất đồng bộ, timeout client, pending | Dùng business SLI end-to-end |
-| Dùng trung bình toàn dịch vụ che một cohort lỗi | Nhóm nhỏ tiếp tục chịu ảnh hưởng lớn | Kiểm tra affected segments và mẫu số |
-| Không chờ outcome trưởng thành | Những đơn mới chưa đủ hạn bị tính sai | Dùng cohort theo started_at và cutoff rõ |
-| Loại unknown khỏi mẫu số | Tỷ lệ success bị đẩy cao giả | Dùng khoảng giới hạn và đối soát unknown |
-| Thấy ready queue = 0 rồi đóng | Có thể chuyển thành in-flight, retry hoặc DLQ | Đối chiếu trạng thái cuối và event IDs |
-| Xem p95 kỹ thuật tốt là recovery | Người dùng có thể còn trễ do queue hoặc bước sau | Đo end-to-end và tail theo nghiệp vụ |
-| Hạ traffic làm error rate thấp và gọi là ổn định | Chưa biết capacity đủ cho tải bình thường | Quan sát tải đại diện, headroom và các nhóm được phục vụ |
-| Không kiểm tra tính toàn vẹn | Retry/replay có thể gây trùng thanh toán/đơn | Idempotency, payment reconciliation và audit |
-| Kết luận từ metric no-data là không có lỗi | Mất nguồn đo đúng lúc outage | Kiểm tra coverage, heartbeat, ingest lag |
-| Thay recovery gate sau khi thấy số liệu | Tạo “thành công” bằng định nghĩa lại mục tiêu | Ghi gate trước/được phê duyệt và lý do thay đổi |
-| Không có owner cho việc tồn | Giao dịch cũ bị bỏ sót sau khi đội giải tán | Handoff, residual work, deadline và điều kiện tái mở |
+| Confirming recovered immediately after rollback/deploy completes | Change may not yet be effective or may not resolve the impact | Record T_effective, verify mechanism and user outcomes |
+| Looking only at HTTP 2xx/5xx | Misses async workflows, client timeouts, pending states | Use end-to-end business SLIs |
+| Using service-wide averages to mask a failing cohort | Smaller segments continue suffering severe impact | Check affected segments and denominators |
+| Not waiting for outcomes to mature | Immature recent orders skew calculations | Use started_at cohorts and explicit cutoffs |
+| Dropping unknowns from the denominator | Artificially inflates success rate | Use logical bounds and reconcile unknowns |
+| Closing when ready queue = 0 | Work may have moved to in-flight, retry, or DLQ | Reconcile final states and event IDs |
+| Treating healthy technical p95 as recovery | Users may still face delays from queues or downstream steps | Measure end-to-end and business tail latency |
+| Declaring stability when traffic was reduced | Capacity under normal load remains unproven | Observe representative load, headroom, and served segments |
+| Skipping integrity checks | Retries/replays can duplicate payments or orders | Enforce idempotency, payment reconciliation, and audits |
+| Interpreting no-data metrics as zero errors | Measurement source dropped during outage | Check coverage, heartbeats, and ingest lag |
+| Changing recovery gates after viewing numbers | Manufactures "success" by moving the goalposts | Lock/approve gates upfront and log any changes |
+| Leaving backlog without an owner | Older transactions get dropped once the team disbands | Hand off residual work with owners, deadlines, and reopen triggers |
 
-## 13. Truyền thông, mức chắc chắn và trạng thái của incident
+## 13. Communication, Confidence Levels, and Incident Status
 
-### 13.1. Phân loại câu nói theo trạng thái thật
+### 13.1. Phrasing Status Accurately by Actual State
 
-| Trạng thái | Cách mô tả đúng |
+| Status | Accurate Phrasing |
 | --- | --- |
-| **Investigating** | “Tác động đã được ghi nhận; đội đang xác định phạm vi và cơ chế.” |
-| **Mitigating** | “Đã bắt đầu một biện pháp nhằm giảm tác động; chưa xác nhận hiệu quả cuối.” |
-| **Recovering** | “Các chỉ số kỹ thuật và kết quả mới đang cải thiện; còn chưa đạt đủ ngưỡng/cửa sổ.” |
-| **Recovered** | “Các tiêu chí phục hồi đã thống nhất đạt với nguồn xác minh phù hợp; còn việc được bàn giao có owner.” |
-| **Monitoring** | “Dịch vụ đáp ứng tiêu chí, tiếp tục giám sát dấu hiệu tái phát theo kế hoạch.” |
+| **Investigating** | "Impact has been confirmed; the team is determining scope and mechanism." |
+| **Mitigating** | "An intervention to reduce impact has started; final effectiveness is not yet confirmed." |
+| **Recovering** | "Technical indicators and new outcomes are improving; required thresholds/windows are not yet met." |
+| **Recovered** | "Agreed recovery criteria are met using verified sources; remaining work has been handed off with owners." |
+| **Monitoring** | "Service meets criteria; continuing to monitor for recurrence per plan." |
 
-Một số tổ chức gộp hoặc đổi thứ tự các trạng thái; thông điệp phải diễn giải **đúng nghĩa hành động và mức phục hồi**, không chỉ dựa vào tên trạng thái UI.
+Some organizations merge or reorder statuses; messages must convey **the actual operational meaning and recovery level**, not merely UI status labels.
 
-### 13.2. Bản cập nhật nên trả lời điều gì?
+### 13.2. What Every Update Should Answer
 
-- **Ảnh hưởng:** Hành trình nào, nhóm người dùng nào, mức ảnh hưởng đã kiểm chứng.
-- **Việc đã làm:** Can thiệp nào có hiệu lực, lúc nào, có guardrails.
-- **Dấu hiệu phục hồi:** SLI, throughput, backlog, độ trễ và tình trạng dữ liệu.
-- **Điều còn tồn:** Pending, unknown outcomes, cohort chưa phục hồi hoặc chất lượng telemetry chưa đủ.
-- **Kế hoạch:** Điều kiện xác nhận tiếp theo, owner và khi nào sẽ cập nhật theo quy định.
+- **Impact:** Which journeys, which user groups, and what verified level of impact.
+- **Actions taken:** Which intervention took effect, when, and under what guardrails.
+- **Recovery signs:** SLI, throughput, backlog, latency, and data state.
+- **What remains:** Pending, unknown outcomes, unrecovered cohorts, or insufficient telemetry quality.
+- **Next steps:** Next verification criteria, owners, and scheduled update time per policy.
 
-Tránh các câu như “toàn bộ dữ liệu đã an toàn” nếu mới xem dashboard HTTP hoặc “đã tìm ra nguyên nhân chắc chắn” khi chỉ biết rollback có hiệu quả. Truyền thông công khai không cần phơi bày ID giao dịch, trace ID và thông tin nhạy cảm.
+Avoid statements like "all data is safe" after checking only HTTP dashboards, or "definitive root cause found" when you only know rollback helped. Public updates should never expose transaction IDs, trace IDs, or sensitive data.
 
-## 14. Postmortem không đổ lỗi và cải tiến runbook
+## 14. Blameless Postmortems and Runbook Improvements
 
-Tiêu chí phục hồi là một phần của **bằng chứng incident**, không chỉ một câu trạng thái trong chat. Postmortem nên trả lời:
+Recovery criteria are part of **incident evidence**, not just a chat status update. A postmortem should answer:
 
-1. Vì sao người dùng tiếp tục chịu ảnh hưởng dù gateway/API báo khỏe?
-2. Có sự chênh lệch nào giữa **T_mitigate**, **T_technical_restored**, **T_business_recovered** và **T_close**?
-3. Các recovery gates có được định nghĩa trước và phù hợp với trải nghiệm thật không?
-4. Có cohort, pending hoặc unknown nào bị bỏ sót không? Vì sao?
-5. Telemetry/SLI có lấy đúng numerator, denominator, latency từ đầu-cuối và đủ cửa sổ không?
-6. Cơ chế giảm thiểu nào thực sự hiệu quả, điều gì chưa được chứng minh?
-7. Runbook, cảnh báo, quyền truy cập và diễn tập nào cần cải tiến?
+1. Why did users continue experiencing impact even though the gateway/API reported healthy?
+2. What gaps existed between **T_mitigate**, **T_technical_restored**, **T_business_recovered**, and **T_close**?
+3. Were recovery gates predefined and aligned with real user experience?
+4. Were any cohorts, pending jobs, or unknowns missed? Why?
+5. Did telemetry/SLIs capture the right numerator, denominator, end-to-end latency, and sufficient windows?
+6. Which mitigation mechanisms truly worked, and what remained unproven?
+7. Which runbooks, alerts, access controls, and drills need improvement?
 
-### 14.1. Mẫu ghi hồi cứu phục hồi
+### 14.1. Recovery Review Template
 
 ```text
 Incident / severity / user journey:
 T0, T_detect, T_mitigate, T_technical_restored:
 T_business_recovered, T_close:
 Affected cohorts, baseline, accepted SLO/SLI:
-Recovery gates và người phê duyệt:
-Tử số, mẫu số, cửa sổ trưởng thành, nguồn đo:
-Các can thiệp và thời điểm có hiệu lực:
-Dữ liệu pending, in-flight, retry, DLQ, unknown:
-Kiểm tra idempotency, correctness và giao dịch tồn:
-Các recovery gates không đạt / dữ liệu thiếu:
-Tác động còn tồn, owner, deadline và re-escalation:
-Sai lệch giữa cảm nhận dashboard và trạng thái người dùng:
-Action items cho SLI, runbook, alerts, test và game day:
+Recovery gates and approvers:
+Numerator, denominator, maturity window, measurement sources:
+Interventions and effective timestamps:
+Pending, in-flight, retry, DLQ, and unknown data:
+Idempotency, correctness, and backlog verification:
+Unmet recovery gates / missing data:
+Residual impact, owner, deadline, and re-escalation:
+Discrepancy between dashboard perception and user state:
+Action items for SLIs, runbooks, alerts, tests, and game days:
 ```
 
-Đây là mẫu văn bản sử dụng trong công cụ incident, không phải mẫu file bắt buộc. Mục tiêu là **mô tả hệ thống và quyết định trong bối cảnh**, không quy lỗi cho một cá nhân “đã đóng incident quá sớm”. Hỏi tại sao quy trình và công cụ cho phép đội kết luận chỉ từ 5xx, vì sao thiếu gate pending/unknown và cách thiết kế phòng vệ tốt hơn.
+This is a text template for incident tooling, not a mandatory file format. The goal is to **describe system behavior and decisions in context**, not blame an individual for "closing the incident too early." Ask why processes and tools allowed concluding from 5xx alone, why pending/unknown gates were missing, and how to design stronger safeguards.
 
-### 14.2. Từ sự cố sang hành động có thể kiểm định
+### 14.2. From Incident Findings to Verifiable Actions
 
-| Phát hiện | Hành động cải tiến | Cách kiểm định |
+| Finding | Improvement Action | Verification Method |
 | --- | --- | --- |
-| API 202 xanh nhưng order pending | Business completion SLI và alert đúng hạn theo cohort | Diễn tập worker dừng sau publish, alert vẫn phát |
-| Đóng incident khi backlog chưa drain | Runbook hai luồng new operations và legacy pending | Game day xử lý hàng đợi tồn và đối soát kết quả cuối |
-| Recovery threshold không rõ | Hợp đồng gate theo từng hành trình, được duyệt trước sự cố | Kiểm tra runbook review với SLO/error budget và owner |
-| Sampling thiếu data ở cohort lỗi | Coverage/heartbeat/ingest lag + nguồn đối chứng nghiệp vụ | Diễn tập mất collector, kiểm tra vẫn đánh giá impact |
-| Payment unknown sau timeout | Idempotency/ledger reconciliation và owner follow-up | Test timeout sau commit, bảo đảm không charge trùng |
-| Canaries khỏe nhưng group cũ vẫn lỗi | Recovery gate cho segments trọng yếu và deployment guardrails | Canary test với một nhóm lỗi bị che trong tổng |
-| Giảm thiểu cải thiện p95 nhưng tăng 503 | Theo dõi success, fail-fast, rejected load và user outcome | Fault injection gây overload có kiểm soát |
-| Chưa có thời gian ổn định | Cửa sổ đã trưởng thành và điều kiện tái mở rõ | Game day spike hồi phục tạm rồi tái phát |
+| API 202 green while orders pending | Cohort-based on-time business completion SLI and alert | Drill stopping worker after publish; verify alert fires |
+| Incident closed before backlog drained | Dual-track runbook for new operations and legacy pending | Game day draining backlog and reconciling final outcomes |
+| Unclear recovery thresholds | Pre-approved per-journey gate contracts | Runbook review against SLO/error budget and owners |
+| Sampling lost data in failing cohort | Coverage/heartbeat/ingest lag alerts + independent business source | Drill dropping collector; verify impact remains measurable |
+| Payment unknown after timeout | Idempotency/ledger reconciliation and follow-up ownership | Test timeout-after-commit ensuring no duplicate charge |
+| Canaries healthy while legacy group fails | Critical-segment recovery gates and deployment guardrails | Canary test with an isolated failing group hidden in total |
+| Mitigation improved p95 but raised 503s | Track success, fail-fast, rejected load, and user outcomes | Controlled overload fault injection |
+| Missing stability window | Mature windows and explicit reopen criteria | Game day simulating brief recovery followed by relapse |
 
-### 14.3. Diễn tập tiêu chí phục hồi
+### 14.3. Practicing Recovery Criteria in Drills
 
-Một game day an toàn có thể tạo một workflow giả lập:
+A safe game day can simulate this workflow:
 
-1. API tiếp nhận thành công, worker cố ý chậm, broker backlog tăng.
-2. Đội chỉ nhìn metrics HTTP ban đầu, sau đó nhận báo cáo user-facing SLI.
-3. Incident Commander viết recovery gates theo logical operations, thời hạn và backlog.
-4. Một thay đổi giúp worker xử lý nhanh hơn; yêu cầu đội phân biệt **recovering** và **recovered**.
-5. Cung cấp cohort đầu đã đạt SLI nhưng cohort thứ hai còn lỗi để kiểm tra “ổn định đủ cửa sổ”.
-6. Tạo vài unknown results và một message DLQ để luyện đối soát, không replay tùy tiện.
-7. Xác nhận phục hồi chỉ khi gates đạt theo chính sách, ghi residual work và thông báo phù hợp.
-8. Đánh giá thời gian phát hiện, chất lượng số liệu và khả năng ra quyết định; cập nhật runbook.
+1. API accepts requests normally, worker is intentionally slowed, broker backlog grows.
+2. Team initially views only HTTP metrics, then receives user-facing SLI reports.
+3. Incident Commander writes recovery gates covering logical operations, deadlines, and backlog.
+4. A fix speeds up the worker; require the team to distinguish **recovering** from **recovered**.
+5. Make the first cohort pass the SLI while the second still fails to test "stability across sufficient windows."
+6. Introduce several unknown results and one DLQ message to practice reconciliation without arbitrary replays.
+7. Confirm recovery only when gates pass per policy, record residual work, and communicate appropriately.
+8. Evaluate detection time, metric quality, and decision-making; update runbooks.
 
-Diễn tập nên thực hiện ở staging/sandbox hoặc phạm vi production **được phê duyệt rõ với guardrails**. Không tạo thanh toán thật, không làm mất dữ liệu khách hàng và không dùng sự cố production đang diễn ra làm nơi thử nghiệm rủi ro.
+Conduct drills in staging/sandbox or **explicitly authorized production scopes with guardrails**. Never generate real payments, corrupt customer data, or use an active production outage as a risky testbed.
 
-## 15. Checklist xác nhận phục hồi cho người trực
+## 15. On-Call Recovery Verification Checklist
 
-- [ ] Đã định nghĩa **hành trình người dùng** và điều kiện business success, không chỉ mã HTTP.
-- [ ] Đã xác định đầy đủ region/route/payment method/client version/cohort bị ảnh hưởng.
-- [ ] Đã nêu T0, T_detect, T_mitigate, T_effective, T_recovered và nguồn thời gian phù hợp.
-- [ ] Recovery gates đã được thống nhất/phê duyệt, không thay đổi sau khi xem kết quả để “pass”.
-- [ ] Tử số/mẫu số là **logical operations**, không đếm HTTP retries như người dùng mới.
-- [ ] Các cohort và cửa sổ quan sát đã **đủ hạn cho outcome** và telemetry đã ingest đủ.
-- [ ] Đã xem count, denominator, latency/tail, missingness và ngưỡng của từng nhóm quan trọng.
-- [ ] Đã đánh giá trạng thái **unknown** bằng giới hạn logic và quy trình đối soát.
-- [ ] Đã kiểm tra cả luồng **new operations** và **legacy pending/backlog**.
-- [ ] Queue ready/in-flight/retry/DLQ và trạng thái cuối không còn nguy cơ bị che lấp.
-- [ ] Các thao tác payment, order và data có guardrails idempotency, không phát sinh lỗi lặp.
-- [ ] Có bằng chứng về capacity/headroom khi traffic trở lại mức đại diện.
-- [ ] Telemetry coverage/freshness đủ tin cậy để đưa ra kết luận.
-- [ ] Đã theo dõi đủ stability windows và kiểm tra không có regression ở các cohort khác.
-- [ ] Mọi residual work có **owner, thời hạn, rủi ro và điều kiện tái mở** rõ ràng.
-- [ ] IC đã ghi quyết định recovered, bằng chứng, người xác nhận và thông báo phù hợp.
-- [ ] Đã bàn giao theo dõi sau phục hồi và các action items cho postmortem/runbook.
+- [ ] Defined the **user journey** and business success condition, not just HTTP codes.
+- [ ] Identified all affected regions/routes/payment methods/client versions/cohorts.
+- [ ] Recorded T0, T_detect, T_mitigate, T_effective, T_recovered, and appropriate time sources.
+- [ ] Recovery gates agreed/approved upfront, never altered post-hoc just to "pass."
+- [ ] Numerator/denominator count **logical operations**, without counting HTTP retries as new users.
+- [ ] Cohorts and observation windows have **matured for outcomes** and telemetry has fully ingested.
+- [ ] Inspected counts, denominators, latency/tail, missingness, and thresholds for every critical segment.
+- [ ] Evaluated **unknown** states using logical bounds and reconciliation workflows.
+- [ ] Verified both **new operations** and **legacy pending/backlog** streams.
+- [ ] Queue ready/in-flight/retry/DLQ and final states pose no hidden risks.
+- [ ] Payment, order, and data operations have idempotency guardrails with no duplicate errors.
+- [ ] Evidence confirms capacity/headroom once traffic returns to representative levels.
+- [ ] Telemetry coverage/freshness is trustworthy enough to support conclusions.
+- [ ] Observed sufficient stability windows and checked for no regressions in other cohorts.
+- [ ] Every residual work item has an explicit **owner, deadline, risk level, and reopen trigger**.
+- [ ] IC recorded the recovery decision, evidence, approver, and appropriate communications.
+- [ ] Handed off post-recovery monitoring and action items for postmortem/runbooks.
 
-## 16. Bài tập tự kiểm tra và đáp án gợi ý
+## 16. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – HTTP khỏe, nghiệp vụ chưa khỏe.** Checkout API có 99,9% HTTP 202, nhưng chỉ 82% đơn nhận xác nhận đúng hạn. Đã recovered chưa?
+**Exercise 1 – HTTP healthy, business unhealthy.** Checkout API shows 99.9% HTTP 202, yet only 82% of orders receive on-time confirmation. Is it recovered?
 
-**Gợi ý:** Chưa nếu recovery gate gắn với checkout on-time completion cao hơn 82%. HTTP 202 chỉ biểu thị pha tiếp nhận; cần đo logical operations, trạng thái cuối và pending.
+**Hint:** No, if the recovery gate requires checkout on-time completion higher than 82%. HTTP 202 only reflects ingestion; measure logical operations, final states, and pending counts.
 
-**Bài 2 – Cohort chưa trưởng thành.** SLI là hoàn tất trong 2 phút. Lúc 15:00, muốn đánh giá đầy đủ cohort 14:50–15:00 có được không?
+**Exercise 2 – Immature cohort.** The SLI is completion within 2 minutes. At 15:00, can you fully evaluate the 14:50–15:00 cohort?
 
-**Gợi ý:** Chưa. Các operation bắt đầu gần 15:00 có hạn đến gần 15:02; cần chờ đủ event deadline và độ trễ ingest trước khi chốt tỷ lệ.
+**Hint:** No. Operations started near 15:00 have deadlines up to ~15:02; wait for event deadlines and ingestion lag before finalizing rates.
 
-**Bài 3 – Khoảng SLI.** Có 2.000 checkout, 1.984 đã xác minh đúng hạn, 12 known late và 4 unknown. Tính giới hạn logic.
+**Exercise 3 – SLI interval.** Out of 2,000 checkouts, 1,984 are verified on-time, 12 are known late, and 4 are unknown. Calculate the logical bounds.
 
-**Gợi ý:** Lower = 1.984/2.000 = **99,2%**; upper = 1.988/2.000 = **99,4%**. Đây là bounds, không phải confidence interval. Unknown vẫn cần xử lý riêng.
+**Hint:** Lower = 1,984 / 2,000 = **99.2%**; upper = 1,988 / 2,000 = **99.4%**. These are logical bounds, not a confidence interval. Unknowns still require separate handling.
 
-**Bài 4 – Một cửa sổ tốt.** Runbook yêu cầu hai cửa sổ 10 phút liên tiếp đạt ngưỡng; cửa sổ đầu thành công 99,2%, cửa sổ hai chưa đủ hạn. Có thể công bố recovered không?
+**Exercise 4 – One good window.** Runbook requires two consecutive 10-minute windows passing the threshold; the first cohort hit 99.2%, and the second is not yet mature. Can recovery be declared?
 
-**Gợi ý:** Chưa. Đang phục hồi, phải có đủ hai cửa sổ đã trưởng thành và các gates khác đạt. Nếu tình hình xấu đi, tiếp tục giảm thiểu.
+**Hint:** No. Status is recovering; two mature windows and all other gates must pass. If conditions worsen, resume mitigation.
 
-**Bài 5 – Tỷ lệ tổng che nhóm lỗi.** 90% operations vùng B success 99,9%, 10% vùng A success 80%. Tổng xấp xỉ bao nhiêu, vì sao không đủ để xác nhận?
+**Exercise 5 – Aggregate masking a failing group.** 90% of region B operations succeed at 99.9%, and 10% in region A succeed at 80%. Roughly what is the overall rate, and why is it insufficient to confirm?
 
-**Gợi ý:** `0,9 × 99,9% + 0,1 × 80% = 97,91%`. Dù tổng có thể gần ngưỡng của một tổ chức, vùng A vẫn suy giảm lớn; cần gate theo segment bị ảnh hưởng.
+**Hint:** `0.9 × 99.9% + 0.1 × 80% = 97.91%`. Even if the aggregate nears an organization's threshold, region A remains heavily degraded; gates must evaluate the affected segment.
 
-**Bài 6 – Queue ready = 0.** Sau rollback, `queue_ready` bằng 0 nhưng `in_flight=200` và `DLQ=60`. Đủ cơ sở kết luận mọi đơn đã xong không?
+**Exercise 6 – Ready queue = 0.** After rollback, `queue_ready` is 0, while `in_flight=200` and `DLQ=60`. Is there enough evidence to conclude all orders finished?
 
-**Gợi ý:** Không. Ready chỉ là một phần trạng thái broker; phải kiểm tra in-flight, DLQ, retry, logical operation status và đối soát.
+**Hint:** No. Ready is only one slice of broker state; check in-flight, DLQ, retries, logical operation statuses, and reconcile.
 
-**Bài 7 – Chuyển sang fail-fast.** Circuit breaker làm p95 giảm từ 4 giây xuống 100 ms nhưng tỷ lệ 503 tăng từ 1% lên 15%. Đó là recovery không?
+**Exercise 7 – Switching to fail-fast.** A circuit breaker drops p95 from 4 seconds to 100 ms while 503 errors jump from 1% to 15%. Is this recovery?
 
-**Gợi ý:** Có thể là biện pháp giới hạn blast radius, nhưng không phải phục hồi đầy đủ. User SLI và số thao tác thành công có thể xấu đi; phải xem outcome và capacity/guardrails.
+**Hint:** It may be a blast-radius containment measure, not full recovery. User SLIs and successful operation counts may be worse; check outcomes and capacity/guardrails.
 
-**Bài 8 – Mẫu số không đáng tin.** Collector mất một phần `checkout_started` trong incident. Có thể dùng `completed / started` của dashboard để kết luận recovery không?
+**Exercise 8 – Unreliable denominator.** The collector dropped some `checkout_started` events during the incident. Can dashboard `completed / started` be used to confirm recovery?
 
-**Gợi ý:** Chưa. Mẫu số thiếu, tỷ lệ bị thiên lệch. Dùng nguồn audit/ledger, đối chiếu ingress và định nghĩa logical operation; đánh dấu “chưa đủ bằng chứng” cho gate nếu không thể kiểm chứng.
+**Hint:** Not yet. A missing denominator biases the rate. Use audit/ledger sources, cross-check ingress, and verify logical operation definitions; mark the gate "insufficient evidence" if unverifiable.
 
-**Bài 9 – Payment timeout sau commit.** Payment adapter timeout nhưng provider có thể đã charge. Nhân viên đề xuất gửi lại payment bằng key mới để “dọn backlog”. Quyết định đúng là gì?
+**Exercise 9 – Payment timeout after commit.** The payment adapter timed out, meaning the provider may have charged. Someone proposes resending payment with a new key to "clear the backlog." What is the right decision?
 
-**Gợi ý:** Không gửi thao tác có side effect mới khi chưa biết outcome. Đối soát trạng thái provider/ledger, giữ hợp đồng idempotency, cần runbook có owner và giới hạn nếu retry được phép.
+**Hint:** Do not issue a new operation with side effects while outcome is unknown. Reconcile provider/ledger status, preserve the idempotency contract, and require an owned, bounded runbook if retries are permitted.
 
-**Bài 10 – Đủ tỷ lệ nhưng còn unknown.** Hai cohort liên tiếp đều đạt lower bound 99,2%/99,3%, nhưng có 6 payment outcomes không rõ. Được recovered không?
+**Exercise 10 – Rate passes, unknowns remain.** Two consecutive cohorts pass with lower bounds of 99.2% and 99.3%, but 6 payment outcomes remain unknown. Can it be marked recovered?
 
-**Gợi ý:** Gate tỷ lệ có thể đạt, nhưng còn **gate an toàn**. Quyết định phụ thuộc chính sách: có nơi yêu cầu zero unknown, có nơi cho phép handoff sau khi đã xác minh không có nguy cơ charge trùng và mọi case có owner/quy trình. Phải ghi rõ, không mặc định pass.
+**Hint:** The rate gate may pass, while the **safety gate** remains open. The decision depends on policy: some require zero unknowns, while others allow handoff once duplicate charge risk is ruled out and every case has an owner/workflow. Document explicitly—never assume a pass.
 
-**Bài 11 – Traffic bất thường.** Sau giảm tải 90%, error gần 0 và CPU còn 10%. Có đủ cơ sở chứng minh phục hồi dưới tải bình thường không?
+**Exercise 11 – Abnormal traffic.** After shedding 90% of load, errors are near 0 and CPU is 10%. Does this prove recovery under normal load?
 
-**Gợi ý:** Không. Có thể chỉ vì offered load thấp. Xác nhận workload đại diện bằng biện pháp an toàn, xem headroom và không tạo load test rủi ro trên production đang suy giảm.
+**Hint:** No. It may simply reflect low offered load. Verify representative workload safely, check headroom, and avoid risky load tests on a degraded production environment.
 
-**Bài 12 – Chọn mốc recovered.** 14:18 thay đổi được áp dụng, 14:21 throughput tăng, 14:50 hết cửa sổ thứ hai nhưng chưa đủ thời hạn outcome, 14:55 IC ký xác nhận sau kiểm tra. Mốc recovered nên là khi nào trong ca minh họa?
+**Exercise 12 – Choosing T_recovered.** Fix applied at 14:18, throughput rose at 14:21, second window ended at 14:50 before outcomes matured, and the IC signed off at 14:55 after checks. What should T_recovered be in this example?
 
-**Gợi ý:** **14:55** theo quyết định và tiêu chí đã xác minh, không phải 14:18/14:21. Có thể ghi riêng mốc kỹ thuật phục hồi sớm hơn nếu chính sách yêu cầu.
+**Hint:** **14:55**, matching the verified decision and criteria—not 14:18 or 14:21. An earlier technical restoration timestamp may be recorded separately if policy requires.
 
 ---
 
-**Ghi nhớ:** **Đặt tiêu chí phục hồi theo tác động và chỉ số người dùng** nghĩa là quyết định “đã phục hồi” từ **hành trình nghiệp vụ hoàn tất đúng hạn và an toàn**, chứ không từ một thao tác sửa lỗi, HTTP 2xx hay biểu đồ CPU. Recovery gates cần nêu **cohort, tử số/mẫu số, ngưỡng, cửa sổ đã trưởng thành, độ ổn định, backlog, tính toàn vẹn dữ liệu và độ tin cậy telemetry**. Incident Commander chịu trách nhiệm xác nhận bằng chứng và phối hợp truyền thông, trong khi các giao dịch tồn phải được xử lý hoặc bàn giao có kiểm soát. Sự khác biệt giữa giảm thiểu, phục hồi kỹ thuật, phục hồi người dùng và đóng incident là bài học quan trọng cho runbook, diễn tập và postmortem không đổ lỗi.
-
+**Key Takeaway:** **Setting recovery criteria based on impact and user metrics** means deciding "recovered" from **on-time, safe completion of business journeys**, not from a fix action, HTTP 2xx codes, or CPU charts. Recovery gates must specify **cohorts, numerators/denominators, thresholds, mature windows, stability, backlog, data integrity, and telemetry reliability**. The Incident Commander verifies evidence and coordinates communication, while remaining backlog must be resolved or handed off under control. Distinguishing mitigation, technical restoration, user recovery, and incident closure is central to effective runbooks, drills, and blameless postmortems.

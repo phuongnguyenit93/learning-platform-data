@@ -1,238 +1,238 @@
-# Metadata refresh và phản ứng khi leader thay đổi
+# Metadata Refresh and Reacting to Leader Changes
 
-Kafka producer không gửi record đến một địa chỉ broker cố định. Mỗi partition có một leader riêng, và producer phải biết broker nào đang giữ vai trò leader để gửi Produce request đúng nơi. Khi leader thay đổi, metadata mà producer đang cache có thể đã cũ. Kafka client cần phát hiện trạng thái này, làm mới metadata và gửi lại batch đến leader mới trong giới hạn retry và timeout đã cấu hình.
+A Kafka producer does not send records to a single fixed broker address. Each partition has its own leader, and the producer must know which broker currently holds leadership to send Produce requests to the right target. When leadership changes, metadata cached by the producer can become stale. The Kafka client must detect this state, refresh metadata, and retry batches against the new leader within configured retry and timeout limits.
 
-Bài học này giải thích metadata cache của Java producer, cách bootstrap và refresh, các lỗi thường gặp khi leader chuyển broker, cách retry mà vẫn giữ ordering, cùng cách cấu hình và kiểm tra trong Java/Spring Kafka.
+This lesson explains the Java producer's metadata cache, bootstrapping and refresh mechanics, common errors during leader handoffs, retrying while preserving ordering, and how to configure and inspect this behavior in Java/Spring Kafka.
 
-## 1. Metadata quyết định producer gửi record đến đâu
+## 1. Metadata determines where the producer sends records
 
-Metadata là thông tin mô tả cluster và cách các partition được phân bố. Với mỗi topic, producer cần biết:
+Metadata describes the cluster and how partitions are distributed. For each topic, the producer needs to know:
 
-- Topic có những partition nào.
-- Broker nào đang là leader của từng partition.
-- Broker nào đang giữ replica và replica nào thuộc ISR.
-- Địa chỉ host/port mà client có thể dùng để kết nối đến broker.
-- Leader epoch hiện tại để nhận biết các thế hệ leadership.
+- Which partitions exist for the topic.
+- Which broker is currently the leader for each partition.
+- Which brokers hold replicas and which replicas are in the ISR.
+- Host/port addresses the client can use to connect to brokers.
+- The current leader epoch to recognize leadership generations.
 
-Ví dụ topic `orders` có ba partition:
+Example `orders` topic with three partitions:
 
-| Partition | Leader hiện tại | Replica |
+| Partition | Current Leader | Replicas |
 |---|---|---|
 | orders-0 | Broker 1 | Broker 1, 2, 3 |
 | orders-1 | Broker 2 | Broker 2, 3, 1 |
 | orders-2 | Broker 3 | Broker 3, 1, 2 |
 
-Nếu producer chọn partition 1, nó phải gửi batch đến Broker 2. Nếu Broker 2 ngừng hoạt động và Broker 3 được bầu làm leader mới, producer cần cập nhật metadata để gửi các batch tiếp theo đến Broker 3.
+If the producer selects partition 1, it must send batches to Broker 2. If Broker 2 stops and Broker 3 is elected as the new leader, the producer needs updated metadata to send subsequent batches to Broker 3.
 
-Metadata không phải một cấu hình tĩnh. Leader, ISR, broker membership và partition assignment có thể thay đổi trong suốt thời gian ứng dụng chạy.
+Metadata is not static configuration. Leaders, ISR membership, broker membership, and partition assignments can change throughout an application's runtime.
 
-### 1.1. Phân biệt controller leader và partition leader
+### 1.1. Distinguishing controller leader from partition leader
 
-Trong Kafka, hai khái niệm leader này có nhiệm vụ khác nhau:
+In Kafka, these two leader concepts have distinct responsibilities:
 
-- **Controller leader:** điều phối trạng thái và metadata của cluster. Trong KRaft, controller leader thuộc metadata quorum.
-- **Partition leader:** broker nhận Produce request và Fetch request cho một partition cụ thể.
+- **Controller leader:** coordinates cluster state and metadata. In KRaft, the controller leader belongs to the metadata quorum.
+- **Partition leader:** the broker that handles Produce and Fetch requests for a specific partition.
 
-Một cluster có một controller leader nhưng có thể có hàng nghìn partition leader phân bố trên nhiều broker. Producer định tuyến theo partition leader; producer không gửi record qua controller leader.
+A cluster has one controller leader but can have thousands of partition leaders spread across brokers. Producers route by partition leader; producers do not send records through the controller leader.
 
-Nếu controller leader thay đổi nhưng leader của partition mà producer đang ghi vẫn giữ nguyên, producer không nhất thiết phải đổi broker đích cho partition đó. Điều producer cần theo dõi là metadata về partition và broker mà nó sử dụng.
+If the controller leader changes while the leader of a partition the producer writes to stays the same, the producer does not necessarily need to change its target broker for that partition. What the producer tracks is metadata for the partitions and brokers it interacts with.
 
-## 2. Producer lấy metadata bằng cách nào?
+## 2. How does a producer obtain metadata?
 
-### 2.1. Bootstrap chỉ là điểm bắt đầu
+### 2.1. Bootstrap is only the starting point
 
-Cấu hình `bootstrap.servers` là danh sách broker seed mà producer dùng để kết nối ban đầu. Sau khi kết nối được một broker, client gửi Metadata request để khám phá cluster, bao gồm các broker và leader của từng partition.
+`bootstrap.servers` is a seed list of brokers the producer uses for initial connection. After connecting to one broker, the client sends a Metadata request to discover the cluster, including all brokers and partition leaders.
 
-Ví dụ:
+Example:
 
 ~~~properties
 bootstrap.servers=broker-1.example.com:9092,broker-2.example.com:9092,broker-3.example.com:9092
 ~~~
 
-Không cần liệt kê mọi broker trong cluster. Nên cung cấp từ hai đến ba địa chỉ seed để client vẫn có thể bootstrap nếu một địa chỉ không truy cập được.
+You do not need to list every broker in the cluster. Supply two to three seed addresses so the client can still bootstrap if one address is unreachable.
 
-Sau bootstrap, producer quản lý kết nối đến các broker đã biết và cache metadata. Nó không gửi tất cả Produce request về bootstrap broker.
+After bootstrapping, the producer manages connections to known brokers and caches metadata. It does not route all Produce requests through a bootstrap broker.
 
-### 2.2. Metadata response chứa gì?
+### 2.2. What does a Metadata response contain?
 
-Metadata response cho client biết cluster có những topic/partition nào và broker nào đang là leader. Với mỗi partition, thông tin quan trọng gồm:
+A Metadata response informs the client which topics/partitions exist in the cluster and which broker leads each one. For each partition, key fields include:
 
 - Partition ID.
-- Leader broker ID; giá trị không xác định nếu partition chưa có leader.
-- Leader epoch được biết gần nhất.
-- Danh sách replica.
-- Danh sách ISR.
-- Các endpoint của broker.
+- Leader broker ID; unknown/absent if the partition currently has no leader.
+- Latest known leader epoch.
+- Replica list.
+- ISR list.
+- Broker endpoints.
 
-Producer dùng broker ID để tìm endpoint và mở kết nối phù hợp. Khi leader thay đổi, metadata mới cung cấp leader ID và endpoint để producer cập nhật tuyến gửi.
+The producer uses the broker ID to look up its endpoint and open the corresponding connection. When a leader changes, fresh metadata provides the new leader ID and endpoint so the producer updates its route.
 
 ### 2.3. Metadata cache
 
-Java producer giữ metadata trong bộ nhớ để không phải gửi Metadata request trước mỗi record. Khi nhiều record được gửi liên tục, cache này giúp giảm request quản trị và độ trễ.
+The Java producer keeps metadata in memory so it does not have to send a Metadata request before every record. When records flow continuously, this cache cuts administrative request overhead and latency.
 
-Luồng xử lý cơ bản:
+Basic workflow:
 
-1. Producer khởi tạo và kết nối đến một broker trong `bootstrap.servers`.
-2. Client lấy metadata của cluster và topic cần sử dụng.
-3. Partitioner chọn partition cho từng record.
-4. Producer tra metadata để tìm leader của partition.
-5. Sender gom record thành batch và gửi đến broker leader.
-6. Khi metadata lỗi thời hoặc đến kỳ refresh, client cập nhật cache.
+1. Producer initializes and connects to a broker in `bootstrap.servers`.
+2. Client fetches cluster and topic metadata for required topics.
+3. Partitioner selects a partition for each record.
+4. Producer looks up metadata to find the partition's leader.
+5. Sender batches records and transmits them to the leader broker.
+6. When metadata becomes stale or reaches refresh age, the client updates its cache.
 
-Metadata cache là chi tiết nội bộ của Kafka client. Ứng dụng không cần tự xây dựng bảng ánh xạ partition sang broker hoặc tự quản lý danh sách leader.
+The metadata cache is an internal detail of the Kafka client. Applications do not need to build their own partition-to-broker mapping table or manually track leaders.
 
-## 3. Khi nào producer làm mới metadata?
+## 3. When does the producer refresh metadata?
 
-Kafka producer làm mới metadata trong nhiều tình huống.
+The Kafka producer refreshes metadata in several scenarios.
 
-### 3.1. Lần đầu sử dụng topic
+### 3.1. First time using a topic
 
-Khi producer chưa có metadata cho topic, nó phải lấy thông tin topic và partition trước khi xác định broker đích. Nếu metadata chưa sẵn sàng, lời gọi `send()` có thể chờ.
+When the producer has no metadata for a topic yet, it must fetch topic and partition information before resolving target brokers. If metadata is not ready, `send()` may block briefly.
 
-API `partitionsFor(topic)` cũng có thể chờ metadata nếu chưa có thông tin partition.
+The `partitionsFor(topic)` API can also block waiting for metadata if partition information is not yet cached.
 
-### 3.2. Broker báo metadata đã lỗi thời
+### 3.2. Broker reports stale metadata
 
-Nếu producer gửi request đến broker không còn là leader của partition, broker trả về lỗi phù hợp, thường là `NOT_LEADER_OR_FOLLOWER`. Client hiểu rằng metadata hiện tại không còn đúng và yêu cầu refresh.
+If the producer sends a request to a broker that is no longer the partition leader, the broker returns an appropriate error, commonly `NOT_LEADER_OR_FOLLOWER`. The client recognizes that its cached metadata is stale and triggers a refresh.
 
-Một số lỗi liên quan:
+Related errors:
 
-| Lỗi | Ý nghĩa | Hành động cần hiểu |
+| Error | Meaning | What to Understand |
 |---|---|---|
-| `NotLeaderOrFollowerException` | Broker nhận request không còn là leader hoặc không còn là replica phù hợp của partition | Refresh metadata và thử lại nếu lỗi có thể retry |
-| `LeaderNotAvailableException` | Partition chưa có leader khả dụng, thường trong lúc election hoặc khi tất cả replica đều không hoạt động | Chờ quá trình phục hồi, retry theo backoff và timeout |
-| `UnknownTopicOrPartitionException` | Topic hoặc partition chưa tồn tại hoặc broker chưa nhận diện được | Refresh metadata; đồng thời kiểm tra tên topic và trạng thái tạo topic |
-| `NetworkException` / disconnect | Kết nối đến broker bị gián đoạn hoặc broker không trả lời | Kết nối lại; nếu các broker đã biết đều không khả dụng thì có thể cần rebootstrap |
-| `NotEnoughReplicasException` | ISR thấp hơn `min.insync.replicas` | Đây là vấn đề replication/durability, không thể giải quyết chỉ bằng metadata refresh |
+| `NotLeaderOrFollowerException` | Broker receiving the request is no longer the leader or valid replica for the partition | Refresh metadata and retry if retriable |
+| `LeaderNotAvailableException` | Partition currently has no available leader, typically during an election or if all replicas are down | Wait for recovery, retry with backoff and timeout |
+| `UnknownTopicOrPartitionException` | Topic or partition does not exist yet or is not yet recognized by the broker | Refresh metadata; also verify topic name and creation status |
+| `NetworkException` / disconnect | Connection to broker dropped or broker unresponsive | Reconnect; if all known brokers are unreachable, rebootstrap may be needed |
+| `NotEnoughReplicasException` | ISR is below `min.insync.replicas` | This is a replication/durability issue; metadata refresh alone cannot resolve it |
 
-Các lỗi trên không có cùng nguyên nhân. Metadata refresh có ích khi tuyến đến broker hoặc trạng thái partition đã cũ; nó không sửa được lỗi ACL, authentication, thiếu replica hoặc sai tên topic.
+These errors do not share the same root cause. Metadata refresh helps when broker routing or partition leadership state is stale; it cannot fix ACLs, authentication, missing replicas, or a misspelled topic name.
 
-### 3.3. Refresh định kỳ theo tuổi metadata
+### 3.3. Periodic refresh based on metadata age
 
-Kafka 4.4 có cấu hình:
+Kafka 4.4 includes the setting:
 
 ~~~properties
 metadata.max.age.ms=300000
 ~~~
 
-Mặc định là 300.000 ms, tương đương 5 phút. Sau khoảng thời gian này, producer chủ động refresh metadata ngay cả khi chưa gặp lỗi leadership, nhằm phát hiện broker hoặc partition mới.
+The default is 300,000 ms (5 minutes). After this interval, the producer proactively refreshes metadata even without encountering leadership errors, enabling discovery of new brokers or partitions.
 
-Giá trị này là chu kỳ refresh chủ động, không phải thời gian producer phải chờ để nhận ra leader đã đổi. Khi nhận được lỗi chỉ ra metadata cũ, client có thể refresh sớm hơn.
+This value is a proactive refresh interval, not how long the producer waits to notice a leader change. Errors indicating stale metadata cause the client to refresh sooner.
 
-Giảm `metadata.max.age.ms` làm tăng tần suất Metadata request. Không nên giảm mạnh chỉ để xử lý leader failover; hãy để cơ chế phản ứng theo lỗi hoạt động và chỉ điều chỉnh chu kỳ định kỳ khi có lý do đo lường rõ ràng.
+Lowering `metadata.max.age.ms` increases Metadata request frequency. Do not slash it drastically just to handle leader failovers; let error-driven refresh handle failovers and adjust the periodic interval only with clear measured justification.
 
-### 3.4. Metadata của topic không hoạt động
+### 3.4. Metadata for idle topics
 
-`metadata.max.idle.ms` mặc định là 300.000 ms. Cấu hình này quyết định thời gian producer giữ metadata của một topic không có hoạt động produce. Khi topic idle quá lâu, metadata của topic có thể bị loại khỏi cache; lần sử dụng tiếp theo sẽ cần fetch metadata lại.
+`metadata.max.idle.ms` defaults to 300,000 ms. It controls how long the producer retains metadata for a topic with no produce activity. When a topic sits idle too long, its metadata can be evicted from cache; the next send triggers a fresh metadata fetch.
 
-Đây không phải chu kỳ refresh định kỳ và cũng không phải timeout để phát hiện leader thay đổi.
+This is neither a periodic refresh interval nor a timeout for detecting leader changes.
 
-### 3.5. Rebootstrap khi không còn broker đã biết nào khả dụng
+### 3.5. Rebootstrap when no known brokers remain reachable
 
-Kafka 4.4 có cơ chế phục hồi metadata:
+Kafka 4.4 includes metadata recovery settings:
 
 ~~~properties
 metadata.recovery.strategy=rebootstrap
 metadata.recovery.rebootstrap.trigger.ms=300000
 ~~~
 
-Mặc định `metadata.recovery.strategy` là `rebootstrap`. Khi tất cả broker trong metadata gần nhất đều có vẻ không khả dụng, client có thể quay lại danh sách `bootstrap.servers` để khám phá cluster một lần nữa. `metadata.recovery.rebootstrap.trigger.ms` mặc định là 5 phút và tham gia quyết định khi nào thử lại bootstrap trong trường hợp không kết nối được broker đã biết.
+By default, `metadata.recovery.strategy` is `rebootstrap`. When all brokers in the latest metadata appear unreachable, the client can fall back to `bootstrap.servers` to rediscover the cluster. `metadata.recovery.rebootstrap.trigger.ms` defaults to 5 minutes and helps govern when to re-attempt bootstrapping when known brokers are unreachable.
 
-Cơ chế này xử lý tình huống tập broker đã biết không còn dùng được, chẳng hạn cluster đã thay đổi broker hoặc client đã kết nối quá lâu. Nó không thay thế refresh thông thường khi một partition chuyển leader.
+This mechanism addresses situations where the entire known broker set is no longer usable—such as cluster broker replacements or prolonged client disconnects. It does not replace normal metadata refresh when a single partition changes leader.
 
-## 4. Điều gì xảy ra khi partition chuyển leader?
+## 4. What happens when a partition switches leader?
 
-Giả sử producer đang giữ metadata cũ:
+Suppose the producer holds stale metadata:
 
 - Topic `orders`, partition 0.
-- Metadata cache cho biết leader là Broker 1.
-- Broker 1 bị dừng hoặc mất quyền leader.
-- Controller bầu Broker 2 làm leader mới.
+- Metadata cache says leader is Broker 1.
+- Broker 1 stops or loses leadership.
+- Controller elects Broker 2 as the new leader.
 
-Luồng xử lý:
+Flow:
 
 ~~~mermaid
 sequenceDiagram
     participant P as Java Producer
-    participant B1 as Broker 1 (leader cũ)
-    participant B2 as Broker 2 (leader mới)
-    P->>B1: Produce batch theo metadata cũ
+    participant B1 as Broker 1 (old leader)
+    participant B2 as Broker 2 (new leader)
+    P->>B1: Produce batch using stale metadata
     B1-->>P: NOT_LEADER_OR_FOLLOWER
-    P->>P: Đánh dấu metadata cần refresh
-    P->>B2: Metadata request qua broker còn truy cập được
-    B2-->>P: Partition 0 có leader là Broker 2
+    P->>P: Mark metadata stale / needing refresh
+    P->>B2: Metadata request via reachable broker
+    B2-->>P: Partition 0 leader is Broker 2
     P->>B2: Retry Produce batch
     B2-->>P: Produce response / ACK
-    P->>P: Hoàn tất Future nếu thành công
+    P->>P: Complete Future on success
 ~~~
 
-Các bước diễn ra như sau:
+Step by step:
 
-1. Producer chọn partition 0 và gửi batch đến Broker 1 theo metadata đang cache.
-2. Broker 1 trả về `NOT_LEADER_OR_FOLLOWER` vì nó không còn là leader.
-3. Kafka client nhận diện lỗi liên quan metadata và yêu cầu cập nhật thông tin partition.
-4. Client lấy metadata mới từ một broker có thể truy cập.
-5. Metadata mới cho biết Broker 2 là leader của partition 0.
-6. Sender gửi lại batch đến Broker 2 nếu lỗi có thể retry và thời hạn giao hàng chưa hết.
-7. Khi nhận ACK thành công, producer hoàn tất callback hoặc Future của record.
+1. Producer picks partition 0 and sends the batch to Broker 1 per cached metadata.
+2. Broker 1 returns `NOT_LEADER_OR_FOLLOWER` because it is no longer the leader.
+3. The Kafka client detects the metadata-related error and requests updated partition metadata.
+4. Client fetches fresh metadata from an accessible broker.
+5. Fresh metadata identifies Broker 2 as leader for partition 0.
+6. Sender retries the batch against Broker 2 if the error is retriable and delivery timeout has not expired.
+7. Upon receiving a successful ACK, the producer completes the record's callback or Future.
 
-Quá trình election có thể tạo một khoảng thời gian partition chưa có leader. Trong khoảng này, producer có thể nhận `LeaderNotAvailableException` hoặc lỗi tạm thời khác. Client cần chờ theo retry backoff và tiếp tục trong giới hạn timeout.
+An election may create a brief window where the partition has no leader. During that window, the producer may receive `LeaderNotAvailableException` or other transient errors. The client waits according to retry backoff and proceeds within timeout limits.
 
-### 4.1. Leader epoch giúp nhận diện thế hệ leadership
+### 4.1. Leader epoch identifies leadership generations
 
-Leader epoch là số thế hệ tăng khi partition thay đổi leader. Metadata mới mang leader epoch mới để các broker và client nhận biết leadership đã thay đổi.
+A leader epoch is a generation number incremented whenever a partition changes leader. Fresh metadata carries the new leader epoch so brokers and clients recognize leadership transitions.
 
-Kafka protocol hiện đại có thể trả thông tin current leader và leader epoch trong Produce response cho các lỗi leader. Client dùng thông tin này cùng metadata refresh để cập nhật tuyến gửi.
+Modern Kafka protocols can return current leader and leader epoch information directly inside Produce error responses for leadership errors. The client combines this information with metadata refresh to update its send route.
 
-Ứng dụng không tự tăng leader epoch, không tự ghi đè leader trong metadata và không cần gọi API riêng để thông báo leader mới. Broker/controller và Kafka client phối hợp thực hiện việc này.
+Applications never increment leader epochs, override leaders in metadata, or call special APIs to announce new leaders. Brokers/controllers and the Kafka client coordinate this automatically.
 
-### 4.2. Request có thể đã được ghi nhưng ACK bị mất
+### 4.2. Request succeeded on broker, but ACK was lost
 
-Một tình huống khó chẩn đoán xảy ra khi broker đã ghi record nhưng kết nối bị ngắt trước khi producer nhận được ACK. Producer không thể chỉ dựa vào disconnect để biết chắc record đã được ghi hay chưa.
+A tricky case occurs when a broker writes a record but the connection drops before the producer receives the ACK. The producer cannot tell from a disconnect alone whether the record was already written.
 
-Khi retry, nếu không bật idempotence, record có thể bị ghi trùng. Kafka producer idempotence dùng producer ID và sequence number để broker nhận diện retry của cùng batch trong producer session.
+On retry, without idempotence enabled, the record can be written twice. Kafka producer idempotence uses a producer ID and sequence numbers so brokers recognize retries of the same batch within a producer session.
 
-Vì vậy, idempotence đặc biệt quan trọng khi leader thay đổi, network chập chờn hoặc ACK bị mất.
+Consequently, idempotence is especially vital during leader changes, flaky networks, or lost ACKs.
 
-## 5. Retry, timeout và ordering khi leader thay đổi
+## 5. Retries, timeouts, and ordering during leader changes
 
-Metadata refresh và retry có quan hệ chặt chẽ nhưng là hai việc khác nhau:
+Metadata refresh and retries are closely linked, yet distinct:
 
-- **Metadata refresh** cập nhật thông tin leader và endpoint.
-- **Retry** gửi lại request hoặc batch bị lỗi tạm thời.
-- **Timeout** giới hạn tổng thời gian producer chờ kết quả.
+- **Metadata refresh** updates leader and endpoint information.
+- **Retry** re-sends requests or batches that failed transiently.
+- **Timeout** bounds the total time the producer waits for an outcome.
 
-### 5.1. Các cấu hình liên quan
+### 5.1. Relevant configurations
 
-Các mặc định dưới đây theo tài liệu producer Kafka 4.4:
+The defaults below follow Kafka 4.4 producer documentation:
 
-| Cấu hình | Mặc định | Vai trò |
+| Config | Default | Role |
 |---|---:|---|
-| `metadata.max.age.ms` | 300.000 ms | Refresh metadata định kỳ |
-| `metadata.max.idle.ms` | 300.000 ms | Thời gian giữ metadata topic idle trong cache |
-| `max.block.ms` | 60.000 ms | Giới hạn thời gian `send()` và `partitionsFor()` chờ metadata/buffer |
-| `request.timeout.ms` | 30.000 ms | Thời gian chờ phản hồi cho một request |
-| `delivery.timeout.ms` | 120.000 ms | Tổng thời gian tối đa từ khi `send()` trả về đến khi record thành công hoặc thất bại |
-| `retry.backoff.ms` | 100 ms | Thời gian chờ ban đầu trước khi retry request |
-| `retry.backoff.max.ms` | 1.000 ms | Mức backoff tối đa |
-| `retries` | 2.147.483.647 | Số lần retry tối đa; delivery timeout thường giới hạn trước |
-| `max.in.flight.requests.per.connection` | 5 | Số request chưa nhận ACK tối đa trên một kết nối |
+| `metadata.max.age.ms` | 300,000 ms | Periodic metadata refresh |
+| `metadata.max.idle.ms` | 300,000 ms | Retention time for idle topic metadata in cache |
+| `max.block.ms` | 60,000 ms | Wait limit for `send()` and `partitionsFor()` on metadata/buffer |
+| `request.timeout.ms` | 30,000 ms | Wait time for a response to one request |
+| `delivery.timeout.ms` | 120,000 ms | Maximum total time from `send()` returning until success or failure |
+| `retry.backoff.ms` | 100 ms | Initial wait before retrying a request |
+| `retry.backoff.max.ms` | 1,000 ms | Maximum backoff interval |
+| `retries` | 2,147,483,647 | Max retry attempts; `delivery.timeout.ms` typically bounds first |
+| `max.in.flight.requests.per.connection` | 5 | Max unacknowledged requests per connection |
 
-Không cần tăng `retries` vô hạn hoặc đặt timeout cực lớn để khắc phục leader change. Hãy để `delivery.timeout.ms` kiểm soát thời gian giao hàng tổng thể và dùng backoff để tránh retry liên tục khi broker đang phục hồi.
+Do not inflate `retries` needlessly or configure huge timeouts to work around leader changes. Let `delivery.timeout.ms` govern overall delivery time and rely on backoff to avoid hammering recovering brokers.
 
-### 5.2. Phân biệt max.block.ms và delivery.timeout.ms
+### 5.2. Distinguishing max.block.ms and delivery.timeout.ms
 
-`max.block.ms` giới hạn thời gian lời gọi `send()` bị chặn khi producer cần chờ metadata hoặc chờ cấp phát buffer. Nó cũng áp dụng cho `partitionsFor()` khi metadata chưa sẵn sàng.
+`max.block.ms` bounds how long a `send()` call blocks when waiting for metadata or buffer allocation. It also applies to `partitionsFor()` when metadata is missing.
 
-Sau khi `send()` trả về Future, việc chờ ACK và retry của record được điều khiển chủ yếu bởi `delivery.timeout.ms`, `request.timeout.ms` và retry behavior.
+After `send()` returns a Future, ACK waiting and record retries are governed primarily by `delivery.timeout.ms`, `request.timeout.ms`, and retry behavior.
 
-Giá trị `delivery.timeout.ms` nên lớn hơn hoặc bằng tổng `request.timeout.ms` và `linger.ms`, để producer có đủ thời gian chờ một request cùng độ trễ gom batch đã cấu hình.
+`delivery.timeout.ms` should be greater than or equal to `request.timeout.ms + linger.ms`, giving the producer enough budget for a request plus configured batch linger delay.
 
-Ví dụ, nếu `send()` trả về Future nhanh nhưng broker leader đang thay đổi, Future vẫn có thể ở trạng thái pending trong khi producer refresh metadata và retry. Nếu quá thời hạn giao hàng, Future hoàn tất với lỗi.
+For instance, if `send()` returns a Future quickly while a partition leader is changing, the Future stays pending while the producer refreshes metadata and retries. If the delivery budget expires, the Future fails with an error.
 
-### 5.3. Idempotence giúp giữ thứ tự trong cùng partition
+### 5.3. Idempotence helps preserve ordering within a partition
 
-Cấu hình khuyến nghị cho producer cần độ tin cậy cao:
+Recommended configuration for producers needing high reliability:
 
 ~~~properties
 acks=all
@@ -241,36 +241,36 @@ max.in.flight.requests.per.connection=5
 delivery.timeout.ms=120000
 ~~~
 
-Trong Kafka 4.4, idempotence mặc định được bật nếu không có cấu hình xung đột. Khi bật idempotence:
+In Kafka 4.4, idempotence is enabled by default when no conflicting settings exist. When idempotence is enabled:
 
-- `acks` phải là `all`.
-- `retries` phải lớn hơn 0.
-- `max.in.flight.requests.per.connection` phải nhỏ hơn hoặc bằng 5.
-- Kafka giữ sequence của producer để nhận diện batch retry và duy trì ordering.
+- `acks` must be `all`.
+- `retries` must be greater than 0.
+- `max.in.flight.requests.per.connection` must be less than or equal to 5.
+- Kafka maintains producer sequences to detect batch retries and preserve ordering.
 
-`acks=all` yêu cầu leader chờ các replica đang nằm trong ISR xác nhận. `min.insync.replicas` đặt ngưỡng ISR tối thiểu để broker chấp nhận ghi khi dùng `acks=all`. Nếu ISR thấp hơn ngưỡng, producer có thể nhận `NotEnoughReplicasException`; metadata refresh không làm tăng số replica đang đồng bộ. Cần khôi phục follower hoặc đánh giá lại chính sách durability.
+`acks=all` requires the leader to wait for current ISR replicas to acknowledge. `min.insync.replicas` sets the minimum ISR threshold for brokers to accept `acks=all` writes. If ISR drops below that threshold, the producer receives `NotEnoughReplicasException`; refreshing metadata does not increase synchronized replicas. Followers must recover or durability policy must be evaluated.
 
-Nếu tắt idempotence và cho phép nhiều request in-flight, batch gửi sau có thể được ghi trước batch cũ khi batch cũ lỗi và phải retry. Điều này có thể làm thay đổi thứ tự record trong cùng partition.
+If idempotence is disabled while multiple in-flight requests are allowed, a later batch can be written before an earlier batch that failed and retried, reordering records within the same partition.
 
-Ordering trong Kafka được bảo đảm theo thứ tự append của một partition. Nếu ứng dụng cần thứ tự theo một thực thể nghiệp vụ, hãy dùng key ổn định để các event của thực thể đó vào cùng partition.
+Ordering in Kafka is guaranteed by the append order within a partition. When business logic requires entity-level ordering, use a stable key so events for that entity land in the same partition.
 
-### 5.4. Idempotence không thay thế idempotency nghiệp vụ
+### 5.4. Idempotence does not replace business-level idempotency
 
-Idempotent producer bảo vệ retry ở tầng Kafka producer trong phạm vi producer session. Nó không tự loại bỏ event trùng do ứng dụng khởi động lại rồi gửi lại cùng một nghiệp vụ, hoặc do nhiều service phát cùng một event.
+An idempotent producer protects retries at the Kafka producer layer within a producer session. It does not automatically deduplicate events caused by an application restarting and re-emitting the same business action, or multiple services emitting the same event.
 
-Với nghiệp vụ quan trọng, nên có `eventId` ổn định và cơ chế deduplicate ở consumer hoặc dùng Transactional Outbox để đồng bộ thay đổi database với event phát ra.
+For critical workflows, pair a stable `eventId` with consumer-side deduplication, or use a Transactional Outbox to keep database updates and emitted events consistent.
 
-### 5.5. Leader change không đồng nghĩa ordering bị thay đổi
+### 5.5. Leader change does not alter ordering
 
-Leader mới tiếp tục làm leader cho cùng partition và tiếp tục log của partition theo quy tắc replication. Việc đổi broker leader không làm thay đổi partition ID của record.
+The new leader continues serving the same partition and extends the partition log under replication rules. Switching the broker leader does not change a record's partition ID.
 
-Tuy nhiên, nếu ứng dụng tăng số partition của topic, partitioner dựa trên hash key có thể ánh xạ cùng một key sang partition khác. Khi đó, event cũ và event mới của cùng key có thể nằm ở hai partition khác nhau; Kafka không cung cấp ordering toàn cục giữa hai partition.
+However, if you increase a topic's partition count, a hash-based partitioner may map the same key to a different partition. Old and new events for the same key could then reside in two separate partitions, and Kafka provides no global ordering across partitions.
 
-Đừng nhầm việc đổi leader với việc thay đổi partition count hoặc thay đổi partitioner.
+Do not confuse a leader change with changing partition counts or changing partitioners.
 
-## 6. Cấu hình Java producer
+## 6. Java producer configuration
 
-Ví dụ dưới đây cấu hình Java producer với ba bootstrap broker, idempotence và timeout rõ ràng:
+The example below configures a Java producer with three bootstrap brokers, idempotence, and explicit timeouts:
 
 ~~~java
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -320,7 +320,7 @@ public class OrderProducer {
 
         producer.send(record, (metadata, exception) -> {
             if (exception != null) {
-                // Ghi log eventId/orderId và phân loại lỗi cuối cùng.
+                // Log eventId/orderId and classify the final failure.
                 System.err.println(
                     "Send failed for " + orderId + ": "
                     + exception.getMessage()
@@ -339,11 +339,11 @@ public class OrderProducer {
 }
 ~~~
 
-Producer tự lấy và cập nhật metadata khi cần. Ứng dụng không cần tự bắt `NotLeaderOrFollowerException` để gửi cùng record đến một broker khác bằng tay. Hãy để Kafka producer quản lý refresh và retry; callback nhận kết quả cuối cùng sau khi thành công hoặc khi lỗi không thể retry/đã hết thời gian giao hàng.
+The producer fetches and updates metadata automatically when needed. Applications do not need to catch `NotLeaderOrFollowerException` and manually resend records to another broker. Let the Kafka producer handle metadata refreshes and retries; the callback receives the final outcome after success or when a non-retriable error/delivery timeout occurs.
 
-### 6.1. Xem metadata partition bằng API
+### 6.1. Inspecting partition metadata via API
 
-Khi cần chẩn đoán, có thể gọi `partitionsFor(topic)`:
+For diagnostics, you can call `partitionsFor(topic)`:
 
 ~~~java
 producer.partitionsFor("orders").forEach(partitionInfo -> {
@@ -357,13 +357,13 @@ producer.partitionsFor("orders").forEach(partitionInfo -> {
 });
 ~~~
 
-API này trả về metadata mà producer đang nhìn thấy sau khi cần fetch. Dữ liệu có thể thay đổi ngay sau khi được đọc, vì vậy không nên lưu kết quả thành bảng định tuyến cố định trong ứng dụng.
+This API returns the metadata visible to the producer after fetching if necessary. Data can change right after it is read, so do not store the output as a static routing table inside the application.
 
-## 7. Cấu hình Spring Kafka
+## 7. Spring Kafka configuration
 
-Spring Kafka dùng Kafka Java client bên dưới. `KafkaTemplate` gửi record qua `KafkaProducer`, vì vậy metadata refresh, leader discovery, retry và idempotence vẫn do Kafka client quản lý.
+Spring Kafka uses the Kafka Java client underneath. `KafkaTemplate` sends records via `KafkaProducer`, so metadata refresh, leader discovery, retries, and idempotence remain managed by the Kafka client.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -381,7 +381,7 @@ spring:
         "[delivery.timeout.ms]": 120000
 ~~~
 
-Gửi event bằng `KafkaTemplate`:
+Sending an event with `KafkaTemplate`:
 
 ~~~java
 @Service
@@ -399,7 +399,7 @@ public class OrderEventPublisher {
         kafkaTemplate.send("orders", orderId, payload)
             .whenComplete((result, exception) -> {
                 if (exception != null) {
-                    // Ghi log có correlation ID để điều tra.
+                    // Log with correlation ID for investigation.
                     log.error(
                         "Cannot publish order event: {}",
                         orderId,
@@ -420,15 +420,15 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Không cần tạo một `KafkaTemplate` mới hoặc gọi refresh metadata thủ công mỗi khi leader đổi. Tạo nhiều producer không cần thiết có thể làm tăng số connection, bộ đệm và tài nguyên broker.
+There is no need to create a new `KafkaTemplate` or trigger manual metadata refreshes whenever a leader changes. Creating redundant producers wastes connections, buffers, and broker resources.
 
-Nếu Future thất bại sau khi retry hết thời gian, ứng dụng cần quyết định cách xử lý nghiệp vụ: ghi outbox, retry ở tầng ứng dụng với event ID ổn định, hoặc đưa vào quy trình xử lý lỗi. Không retry vô hạn trong callback vì có thể tạo vòng lặp tải khi cluster đang gặp sự cố.
+If a Future fails after retries exhaust the delivery timeout, the application must decide the business recovery action: persist to an outbox, retry at the application layer with a stable event ID, or route to error handling. Never loop retries infinitely inside callbacks, as doing so can amplify load during cluster incidents.
 
-## 8. Kiểm tra metadata và quan sát producer
+## 8. Inspecting metadata and monitoring the producer
 
-### 8.1. Kiểm tra leader của topic
+### 8.1. Checking topic leaders
 
-Dùng lệnh:
+Use the command:
 
 ~~~bash
 bin/kafka-topics.sh \
@@ -437,84 +437,84 @@ bin/kafka-topics.sh \
   --topic orders
 ~~~
 
-Kết quả cho biết partition, leader, replicas và ISR. Chạy lệnh trước và sau khi thay đổi leader để so sánh.
+Output shows each partition, leader, replicas, and ISR. Run it before and after a leader change to compare.
 
-### 8.2. Các metric nên theo dõi
+### 8.2. Metrics to monitor
 
-Nhóm producer metrics hữu ích:
+Useful producer metrics:
 
-| Metric | Ý nghĩa khi chẩn đoán |
+| Metric | Diagnostic Meaning |
 |---|---|
-| `metadata-age` (nếu được client expose) | Tuổi metadata hiện tại |
-| `record-retry-rate` | Tần suất record phải retry |
-| `record-error-rate` | Tỷ lệ record gửi thất bại |
-| `request-latency-avg` / `request-latency-max` | Độ trễ request đến broker |
-| `record-queue-time-avg` | Thời gian record nằm trong producer buffer |
-| `requests-in-flight` | Số request đang chờ phản hồi |
-| `connection-count` | Số kết nối broker hiện tại |
-| `buffer-available-bytes` | Dung lượng buffer producer còn trống |
+| `metadata-age` (if exposed by client) | Age of current cached metadata |
+| `record-retry-rate` | Rate of records requiring retry |
+| `record-error-rate` | Rate of failed record sends |
+| `request-latency-avg` / `request-latency-max` | Broker request latency |
+| `record-queue-time-avg` | Time records spend in producer buffers |
+| `requests-in-flight` | Number of requests awaiting responses |
+| `connection-count` | Current number of broker connections |
+| `buffer-available-bytes` | Remaining free producer buffer capacity |
 
-Tên và khả năng expose metric có thể phụ thuộc phiên bản client và cấu hình metrics reporter. Có thể kiểm tra qua JMX hoặc hệ thống metrics mà ứng dụng đang dùng.
+Exact metric names and availability depend on client version and metrics reporter setup. Inspect via JMX or your application's observability stack.
 
-Ở broker, theo dõi thêm:
+On brokers, also monitor:
 
 - Offline partitions.
 - Under-replicated partitions.
-- ISR shrink/expand.
-- Leader election rate và thời gian bầu leader.
-- Request handler queue, network processor và produce request latency.
+- ISR shrink/expand events.
+- Leader election rate and election duration.
+- Request handler queue, network processor, and produce request latency.
 
-Khi leader chuyển broker, có thể xuất hiện một đợt tăng ngắn của retry rate và request latency. Nếu các chỉ số không trở lại bình thường, hãy điều tra broker leader mới, network và ISR.
+During a broker leader transition, a brief spike in retry rate and request latency can appear. If metrics do not return to normal, investigate the new leader broker, network, and ISR state.
 
-### 8.3. Đọc log đúng cách
+### 8.3. Reading logs properly
 
-Các thông báo như `NotLeaderOrFollower`, `LeaderNotAvailable`, `DisconnectException` và `TimeoutException` có thể xuất hiện trong lúc failover.
+Messages such as `NotLeaderOrFollower`, `LeaderNotAvailable`, `DisconnectException`, and `TimeoutException` can appear during failover.
 
-Cần ghép log theo:
+Correlate logs using:
 
 - `client.id`.
-- Topic và partition.
+- Topic and partition.
 - Broker ID/endpoint.
-- Thời điểm leader thay đổi.
-- Request latency và số lần retry.
-- Lỗi cuối cùng của callback/Future.
+- Timestamp of the leader transition.
+- Request latency and retry count.
+- Final callback/Future error.
 
-Một lỗi `NotLeaderOrFollower` đơn lẻ trong lúc chuyển leader thường là tín hiệu metadata cũ. Một chuỗi timeout kéo dài có thể chỉ ra leader chưa được bầu, advertised endpoint sai, network lỗi hoặc broker mới không hoạt động ổn định.
+An isolated `NotLeaderOrFollower` during a leader switch usually indicates stale metadata. A sustained stream of timeouts can signal an incomplete leader election, wrong advertised endpoints, network issues, or an unhealthy new leader broker.
 
-## 9. Lỗi thường gặp và hướng xử lý
+## 9. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `NotLeaderOrFollowerException` xuất hiện ngắn khi failover | Producer gửi theo metadata cũ | Để client refresh và retry; kiểm tra leader mới nếu lỗi kéo dài |
-| `LeaderNotAvailableException` lặp lại | Election chưa hoàn tất hoặc replica không đủ điều kiện làm leader | Kiểm tra broker, ISR, controller và trạng thái partition |
-| Producer nhận metadata nhưng không kết nối được leader | `advertised.listeners` trả về hostname/port không thể truy cập từ ứng dụng | Kiểm tra DNS, firewall, routing và listener quảng bá |
-| `TimeoutException` sau `delivery.timeout.ms` | Retry kéo dài, broker không ACK hoặc network chậm | Kiểm tra request latency, ISR, broker log và timeout |
-| `UnknownTopicOrPartitionException` | Sai topic, topic chưa được tạo hoặc metadata chưa cập nhật | Kiểm tra tên topic, topic existence và quyền truy cập |
-| `NotEnoughReplicasException` | ISR thấp hơn `min.insync.replicas` | Khôi phục replica và kiểm tra replication; metadata refresh không giải quyết được |
-| `TopicAuthorizationException` | Principal không có quyền ghi topic | Kiểm tra ACL và danh tính ứng dụng |
-| `OutOfOrderSequenceException` | Producer sequence không khớp, có thể liên quan lỗi retry/session | Kiểm tra idempotence, producer lifecycle và log broker |
+| Brief `NotLeaderOrFollowerException` during failover | Producer sent with stale metadata | Let client refresh and retry; inspect new leader if persistent |
+| Repeated `LeaderNotAvailableException` | Election incomplete or no eligible replica to lead | Check brokers, ISR, controller, and partition state |
+| Producer fetches metadata but cannot reach leader | `advertised.listeners` returns hostname/port unreachable from application | Check DNS, firewall, routing, and advertised listeners |
+| `TimeoutException` after `delivery.timeout.ms` | Prolonged retries, missing broker ACKs, or slow network | Check request latency, ISR, broker logs, and timeouts |
+| `UnknownTopicOrPartitionException` | Wrong topic name, topic not created, or metadata not yet updated | Verify topic name, topic existence, and permissions |
+| `NotEnoughReplicasException` | ISR below `min.insync.replicas` | Restore replicas and inspect replication; metadata refresh cannot fix this |
+| `TopicAuthorizationException` | Principal lacks write permission on topic | Check ACLs and application identity |
+| `OutOfOrderSequenceException` | Producer sequence mismatch, possibly related to retry/session issues | Check idempotence, producer lifecycle, and broker logs |
 
-### 9.1. Bootstrap được nhưng broker leader không truy cập được
+### 9.1. Bootstrap succeeds, but leader broker is unreachable
 
-Đây là lỗi cấu hình phổ biến. Producer kết nối thành công với một seed broker và lấy metadata, nhưng metadata trả về endpoint leader nội bộ mà máy chạy ứng dụng không thể truy cập.
+This is a frequent configuration mistake. The producer connects to a seed broker and fetches metadata, but metadata returns internal leader endpoints unreachable from the application host.
 
-Ví dụ, broker quảng bá `kafka-1.internal:9092`, trong khi ứng dụng chạy ngoài mạng nội bộ không phân giải được hostname đó.
+For instance, the broker advertises `kafka-1.internal:9092`, while an external application cannot resolve that hostname.
 
-Cách khắc phục là cấu hình `advertised.listeners` phù hợp với mạng client, DNS và routing. Thêm nhiều `bootstrap.servers` không sửa được endpoint leader sai mà broker quảng bá.
+Fix this by configuring `advertised.listeners`, DNS, and routing appropriately for the client network. Adding more `bootstrap.servers` will not fix invalid broker-advertised leader endpoints.
 
-### 9.2. Nhầm lỗi replication với lỗi metadata
+### 9.2. Confusing replication errors with metadata errors
 
-Nếu partition có leader nhưng ISR thấp hơn `min.insync.replicas`, producer có thể nhận `NotEnoughReplicasException`. Producer đã biết broker leader ở đâu; vấn đề là điều kiện durability không đạt.
+If a partition has a leader while ISR is below `min.insync.replicas`, the producer can receive `NotEnoughReplicasException`. The producer already knows where the leader is; the problem is unmet durability requirements.
 
-Không nên giảm `min.insync.replicas` hoặc đổi `acks` chỉ để làm lỗi biến mất mà chưa đánh giá rủi ro mất dữ liệu.
+Do not lower `min.insync.replicas` or change `acks` simply to silence the error without evaluating data-loss risk.
 
-## 10. Lab: quan sát producer khi partition chuyển leader
+## 10. Lab: observing a producer during a partition leader switch
 
-Mục tiêu: gửi event liên tục đến một topic, thay đổi leader của một partition và quan sát producer tự refresh metadata.
+Goal: continuously send events to a topic, change a partition's leader, and observe the producer automatically refreshing metadata.
 
-### Bước 1: Chuẩn bị cluster
+### Step 1: Prepare the cluster
 
-Dùng cluster thử nghiệm có ít nhất ba broker và topic có replication factor 3:
+Use a test cluster with at least three brokers and a topic with replication factor 3:
 
 ~~~bash
 bin/kafka-topics.sh --create \
@@ -524,7 +524,7 @@ bin/kafka-topics.sh --create \
   --replication-factor 3
 ~~~
 
-Kiểm tra leader và ISR:
+Check leaders and ISR:
 
 ~~~bash
 bin/kafka-topics.sh --describe \
@@ -532,21 +532,21 @@ bin/kafka-topics.sh --describe \
   --topic orders
 ~~~
 
-Ghi lại leader của partition 0.
+Note the current leader of partition 0.
 
-### Bước 2: Chạy producer
+### Step 2: Run the producer
 
-Dùng Java producer ở phần trước để gửi nhiều record với key ổn định, ví dụ `order-1001`. Log kết quả gồm topic, partition và offset.
+Use the Java producer above to send multiple records with a stable key such as `order-1001`. Log topic, partition, and offset results.
 
-Quan sát:
+Observe:
 
-- Các record cùng key đi vào cùng partition khi partition count không thay đổi.
-- Producer giữ metadata cache và gửi đến leader tương ứng.
-- Callback chỉ báo lỗi cuối cùng nếu client không thể giao record trong giới hạn timeout.
+- Records with the same key go to the same partition while partition count stays unchanged.
+- The producer caches metadata and sends to the corresponding leader.
+- Callbacks report final errors only if the client fails to deliver within the timeout.
 
-### Bước 3: Thay đổi leader trong môi trường lab
+### Step 3: Trigger a leader change in the lab
 
-Trong cluster thử nghiệm, có thể yêu cầu preferred leader election cho partition 0:
+In a test cluster, you can request a preferred leader election for partition 0:
 
 ~~~bash
 bin/kafka-leader-election.sh \
@@ -556,9 +556,9 @@ bin/kafka-leader-election.sh \
   --partition 0
 ~~~
 
-Lệnh chỉ thành công khi replica preferred có thể trở thành leader. Nếu preferred replica không khả dụng hoặc không nằm trong ISR theo điều kiện cần thiết, hãy kiểm tra trạng thái replica trước khi tiếp tục.
+This command succeeds only if the preferred replica is eligible to become leader. If the preferred replica is unavailable or not in ISR as required, check replica status before proceeding.
 
-Kiểm tra lại:
+Verify again:
 
 ~~~bash
 bin/kafka-topics.sh --describe \
@@ -566,60 +566,60 @@ bin/kafka-topics.sh --describe \
   --topic orders
 ~~~
 
-### Bước 4: Quan sát producer
+### Step 4: Observe the producer
 
-Trong log producer, quan sát request có thể gặp `NotLeaderOrFollower` trong lúc chuyển đổi, metadata refresh và retry. Ghi nhận:
+In producer logs, watch for `NotLeaderOrFollower` during the transition, metadata refresh, and retries. Record:
 
-- Leader cũ và leader mới.
-- Khoảng thời gian từ khi đổi leader đến khi producer gửi thành công trở lại.
-- Số lần retry và request latency.
-- Có record nào thất bại sau `delivery.timeout.ms` hay không.
-- Ordering của record cùng partition.
+- Old leader and new leader.
+- Duration from leader change until producer sends succeed again.
+- Retry counts and request latency.
+- Whether any records failed after `delivery.timeout.ms`.
+- Ordering of records in the same partition.
 
-### Bước 5: Thử các lỗi khác nhau
+### Step 5: Test additional failure modes
 
-Trong môi trường lab riêng, thử:
+In an isolated lab environment, test:
 
-- Tắt một broker đang giữ leader.
-- Khôi phục broker và quan sát replica bắt kịp.
-- Làm gián đoạn kết nối từ producer đến endpoint broker.
-- Dùng hostname `advertised.listeners` không thể phân giải trong một môi trường test để hiểu lỗi định tuyến.
-- Tạo topic không tồn tại và quan sát lỗi khác với leader change.
+- Stopping a broker holding leadership.
+- Restarting the broker and observing replicas catching up.
+- Interrupting network connectivity from producer to broker endpoints.
+- Using an unresolvable `advertised.listeners` hostname in a test environment to observe routing errors.
+- Sending to a nonexistent topic to see how errors differ from a leader switch.
 
-Không thực hiện các thử nghiệm dừng broker hoặc thay đổi listener trên cluster production.
+Never run broker shutdown or listener-change experiments on a production cluster.
 
-## 11. Các hiểu nhầm thường gặp
+## 11. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| Producer gửi mọi record đến bootstrap broker | Bootstrap broker chỉ giúp khám phá cluster; Produce request đi đến leader của partition |
-| Producer phải polling metadata liên tục | Client cache metadata và refresh khi cần hoặc theo chu kỳ |
-| `metadata.max.age.ms` là thời gian phát hiện leader failover | Lỗi từ broker có thể kích hoạt refresh sớm hơn chu kỳ định kỳ |
-| `metadata.max.idle.ms` là chu kỳ refresh | Nó điều khiển thời gian giữ metadata của topic idle |
-| Controller leader là broker nhận mọi Produce request | Producer gửi đến partition leader |
-| Ứng dụng phải tự bắt lỗi NotLeader rồi gửi lại sang broker khác | Kafka producer quản lý metadata refresh và retry |
-| Tăng `retries` sẽ giải quyết mọi lỗi | Lỗi không retry được, ACL, sai endpoint và delivery timeout vẫn làm send thất bại |
-| Idempotence bảo đảm không có event trùng ở cấp nghiệp vụ | Nó bảo vệ retry của producer session; ứng dụng vẫn cần event ID/deduplication |
-| Đổi partition leader làm đổi partition của record | Leader đổi broker; partition ID vẫn giữ nguyên |
-| Tăng số partition không ảnh hưởng ordering theo key | Hash mapping có thể thay đổi, khiến cùng key được gửi sang partition khác |
+| Producers send all records to bootstrap brokers | Bootstrap brokers only aid cluster discovery; Produce requests go to partition leaders |
+| Producers must constantly poll metadata | Clients cache metadata and refresh on demand or periodically |
+| `metadata.max.age.ms` is leader-failover detection time | Broker errors trigger refresh sooner than the periodic interval |
+| `metadata.max.idle.ms` is the refresh interval | It controls how long idle topic metadata stays cached |
+| The controller leader receives all Produce requests | Producers send to partition leaders |
+| Applications must catch NotLeader errors and manually resend to another broker | The Kafka producer manages metadata refresh and retries |
+| Increasing `retries` solves every error | Non-retriable errors, ACLs, bad endpoints, and delivery timeouts still fail sends |
+| Idempotence prevents business-level duplicates | It protects producer-session retries; applications still need event IDs/deduplication |
+| Changing partition leader changes record partitions | Leadership moves between brokers; partition IDs stay the same |
+| Increasing partition count does not affect key ordering | Hash mapping can change, routing the same key to a different partition |
 
-## 12. Checklist triển khai producer
+## 12. Producer deployment checklist
 
-- [ ] `bootstrap.servers` có nhiều seed broker có thể truy cập.
-- [ ] `advertised.listeners` trả về endpoint có thể truy cập từ môi trường ứng dụng.
-- [ ] Producer dùng metadata cache và không tự duy trì bảng leader riêng.
-- [ ] Hiểu sự khác nhau giữa controller leader và partition leader.
-- [ ] `metadata.max.age.ms` được đặt theo nhu cầu và không bị giảm tùy tiện.
-- [ ] Hiểu `metadata.max.idle.ms` và `metadata.recovery.strategy`.
-- [ ] `max.block.ms`, `request.timeout.ms` và `delivery.timeout.ms` được phân biệt rõ.
-- [ ] Producer bật idempotence và `acks=all` nếu cần độ tin cậy cao.
-- [ ] `max.in.flight.requests.per.connection` không vượt 5 khi bật idempotence.
-- [ ] Có log và metric cho retry, error rate, request latency và broker connection.
-- [ ] Đã thử leader election trong môi trường lab.
-- [ ] Đã kiểm tra lỗi advertised endpoint, ISR thấp và topic không tồn tại.
-- [ ] Ứng dụng có chiến lược xử lý Future thất bại và event ID ổn định.
+- [ ] `bootstrap.servers` lists multiple reachable seed brokers.
+- [ ] `advertised.listeners` returns endpoints reachable from the application environment.
+- [ ] Producer relies on its metadata cache instead of maintaining a custom leader table.
+- [ ] Team understands the distinction between controller leader and partition leader.
+- [ ] `metadata.max.age.ms` is set sensibly and not lowered arbitrarily.
+- [ ] Team understands `metadata.max.idle.ms` and `metadata.recovery.strategy`.
+- [ ] `max.block.ms`, `request.timeout.ms`, and `delivery.timeout.ms` are clearly distinguished.
+- [ ] Producer enables idempotence and `acks=all` when high reliability is required.
+- [ ] `max.in.flight.requests.per.connection` does not exceed 5 with idempotence enabled.
+- [ ] Logs and metrics capture retries, error rate, request latency, and broker connections.
+- [ ] Leader election has been tested in a lab environment.
+- [ ] Tested advertised-endpoint errors, low ISR, and nonexistent topics.
+- [ ] Application has a strategy for failed Futures and stable event IDs.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Apache Kafka 4.4 – Producer Configs](https://kafka.apache.org/44/configuration/producer-configs/)
 - [Apache Kafka 4.4 – Protocol](https://kafka.apache.org/44/design/protocol/)
@@ -627,4 +627,4 @@ Không thực hiện các thử nghiệm dừng broker hoặc thay đổi listen
 - [Apache Kafka 4.4 – NotLeaderOrFollowerException](https://kafka.apache.org/44/javadoc/org/apache/kafka/common/errors/NotLeaderOrFollowerException.html)
 - [Spring for Apache Kafka – Sending Messages](https://docs.spring.io/spring-kafka/reference/kafka/sending-messages.html)
 
-Metadata refresh cho phép producer thích nghi với thay đổi broker và leader mà không cần ứng dụng tự quản lý tuyến gửi. Khi kết hợp retry, timeout và idempotence đúng cách, producer có thể tiếp tục gửi dữ liệu qua những lần leader chuyển đổi ngắn, đồng thời giữ thứ tự trong từng partition và báo lỗi rõ ràng khi cluster không phục hồi trong giới hạn đã đặt.
+Metadata refresh enables producers to adapt to broker and leader changes without the application managing send routes manually. Combined with proper retries, timeouts, and idempotence, producers can continue delivering data across brief leadership transitions while maintaining partition ordering and reporting clear failures if the cluster does not recover within configured limits.

@@ -1,81 +1,81 @@
-# Quan sát lỗi gửi, lỗi kết nối và lỗi xử lý phía nhận
+# Observing Send Errors, Connection Errors, and Receiver-Side Processing Errors
 
-Fire-and-forget (FNF) phù hợp khi client cần gửi một thông điệp mà không cần nhận kết quả nghiệp vụ ngay trong cùng tương tác. Ví dụ, ứng dụng gửi telemetry, ghi nhận một sự kiện người dùng hoặc phát tín hiệu cập nhật không cần phản hồi đồng bộ. Mô hình này giảm chi phí chờ response, nhưng cũng làm cho việc phát hiện lỗi khác với request-response: bên gửi không có response payload để xác nhận server đã xử lý thành công.
+Fire-and-forget (FNF) fits cases where a client needs to send a message without receiving an immediate business result in the same interaction. For example, an application sends telemetry, records a user event, or emits an update signal that does not require a synchronous response. This model reduces the cost of waiting for responses, but it also makes error detection different from request-response: the sender has no response payload to confirm that the server processed the message successfully.
 
-Khi vận hành FNF, cần phân biệt ít nhất ba nhóm lỗi: lỗi xảy ra ở client khi chuẩn bị hoặc gửi thông điệp; lỗi transport/kết nối khiến việc chuyển thông điệp bị gián đoạn; và lỗi xảy ra sau khi server đã nhận thông điệp nhưng xử lý nghiệp vụ thất bại. Ba nhóm này xuất hiện ở các thời điểm khác nhau và có mức độ quan sát khác nhau. Nếu chỉ ghi một log “send completed”, hệ thống có thể tưởng dữ liệu đã được lưu trong khi server chưa hề xử lý.
+When operating FNF, you must distinguish at least three error groups: errors occurring on the client while preparing or sending a message; transport/connection errors that interrupt message delivery; and errors occurring after the server received the message when business processing fails. These three groups occur at different times and have different visibility. If you only log "send completed," the system may assume data was saved when the server never processed it.
 
-Bài này trình bày vòng đời FNF, cách phân loại và quan sát lỗi ở client/server, ví dụ Java Spring Boot, chiến lược retry và idempotency, cùng cách kiểm thử để không đánh đồng việc gửi thành công với xử lý thành công.
+This lesson covers the FNF lifecycle, how to classify and observe errors on client and server, Java Spring Boot examples, retry and idempotency strategies, and testing practices so that successful sending is never conflated with successful processing.
 
-## 1. FNF có xác nhận điều gì?
+## 1. What Does FNF Confirm?
 
-Trong RSocket, client mở một tương tác fire-and-forget bằng frame `REQUEST_FNF`. Frame mang một payload và không yêu cầu response payload nghiệp vụ. Server nhận thông điệp rồi chuyển cho handler tương ứng. Khác với request-response, không có một response stream thông thường để server trả kết quả xử lý cho client.
+In RSocket, a client opens a fire-and-forget interaction with a `REQUEST_FNF` frame. The frame carries a payload and requests no business response payload. The server receives the message and dispatches it to the matching handler. Unlike request-response, there is no regular response stream for the server to return a processing result to the client.
 
 ```mermaid
 sequenceDiagram
     participant C as RSocket Client
     participant S as RSocket Server
     C->>S: REQUEST_FNF (streamId, event payload)
-    Note right of S: Dispatch đến handler
-    Note right of C: Không chờ response payload
-    S->>S: Xử lý nghiệp vụ
+    Note right of S: Dispatch to handler
+    Note right of C: Do not wait for response payload
+    S->>S: Process business logic
 ```
 
-Điểm quan trọng là phải phân biệt các mốc sau:
+The key is to distinguish the following milestones:
 
-1. Ứng dụng tạo được payload và gọi API gửi.
-2. Client serialize payload và chấp nhận thao tác gửi.
-3. Frame được ghi qua transport hoặc được runtime bàn giao cho tầng gửi.
-4. Server nhận frame và dispatch đến route/handler.
-5. Handler hoàn tất xử lý nghiệp vụ, chẳng hạn lưu database hoặc publish sang broker.
+1. The application constructs the payload and invokes the send API.
+2. The client serializes the payload and accepts the send operation.
+3. The frame is written over the transport or handed over by the runtime to the sending layer.
+4. The server receives the frame and dispatches it to the route/handler.
+5. The handler completes business processing, such as saving to a database or publishing to a broker.
 
-Một tín hiệu hoàn tất ở client thường chỉ xác nhận thao tác gửi ở phía client đã hoàn thành theo hợp đồng của thư viện. Nó không phải acknowledgement rằng database phía server đã commit hoặc công việc nghiệp vụ đã thành công. FNF không cung cấp bảo đảm giao hàng bền vững, exactly-once hay xác nhận xử lý đầu cuối.
+A completion signal on the client normally only confirms that the client-side send operation finished according to the library's contract. It is not an acknowledgment that the server-side database committed or the business work succeeded. FNF provides no durable delivery guarantee, exactly-once guarantee, or end-to-end processing confirmation.
 
-Vì vậy, FNF phù hợp với dữ liệu có thể chấp nhận mất, có thể khôi phục từ nguồn khác, hoặc được bảo vệ bằng một cơ chế xác nhận/đối soát riêng. Nếu mỗi thông điệp bắt buộc phải có kết quả, hãy chọn request-response hoặc một hệ thống messaging có acknowledgement và lưu bền vững phù hợp.
+Therefore, FNF fits data that can tolerate loss, can be recovered from another source, or is protected by a separate confirmation/reconciliation mechanism. If every message must produce a known outcome, choose request-response or a messaging system with appropriate acknowledgments and durable storage.
 
-## 2. Vòng đời gửi và các điểm có thể phát sinh lỗi
+## 2. Send Lifecycle and Failure Points
 
-Để quan sát lỗi, hãy nhìn vào đường đi của thông điệp từ client đến nơi xử lý cuối cùng:
+To observe errors, trace the path of a message from the client to its final processing destination:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng tạo event] --> B[Validate và serialize]
-    B -->|Lỗi local| L1[Client ghi nhận send failure]
-    B --> C[Kiểm tra session và gửi REQUEST_FNF]
-    C -->|Không có connection hoặc transport lỗi| L2[Client ghi nhận connection/send error]
-    C --> D[Server nhận frame]
-    D -->|Không giải mã/không tìm route/không được phép| L3[Server ghi nhận dispatch error]
-    D --> E[Handler xử lý nghiệp vụ]
-    E -->|Lỗi nghiệp vụ| L4[Server log, metric, retry nội bộ hoặc dead-letter]
-    E --> F[Hoàn tất bước xử lý đã định nghĩa]
-    F --> G[Không có response nghiệp vụ trong FNF]
+    A[Application creates event] --> B[Validate and serialize]
+    B -->|Local error| L1[Client records send failure]
+    B --> C[Check session and send REQUEST_FNF]
+    C -->|No connection or transport error| L2[Client records connection/send error]
+    C --> D[Server receives frame]
+    D -->|Cannot decode/no route/unauthorized| L3[Server records dispatch error]
+    D --> E[Handler processes business logic]
+    E -->|Business error| L4[Server logs, metrics, internal retry, or dead-letter]
+    E --> F[Complete defined processing step]
+    F --> G[No business response in FNF]
 ```
 
-Các điểm lỗi thường gặp:
+Common failure points:
 
-| Giai đoạn | Ví dụ lỗi | Nơi có thể quan sát |
+| Stage | Example error | Where it can be observed |
 |---|---|---|
-| Tạo payload | Dữ liệu thiếu field, giá trị không hợp lệ | Client trước khi gọi RSocket |
-| Serialize | Codec không hỗ trợ kiểu dữ liệu, lỗi encoding | Client/runtime |
-| Mở tương tác | Chưa setup xong, session đã đóng hoặc không thể tạo request | Client/RSocket runtime |
-| Gửi qua transport | Socket đóng, reset, timeout hoặc backpressure ở tầng gửi | Client transport/runtime |
-| Nhận và dispatch | Metadata không hợp lệ, route không tồn tại, payload decode lỗi | Server/RSocket runtime |
-| Xác thực/ủy quyền | Token hết hạn, client không có quyền gọi route | Server security/handler |
-| Xử lý nghiệp vụ | Database lỗi, broker từ chối, validation nghiệp vụ thất bại | Server handler/service |
-| Lưu/forward | Commit thất bại, outbox hoặc dead-letter không ghi được | Server persistence/messaging |
+| Payload creation | Missing fields, invalid values | Client before calling RSocket |
+| Serialization | Codec does not support data type, encoding error | Client/runtime |
+| Opening interaction | Setup incomplete, session closed, or unable to create request | Client/RSocket runtime |
+| Transport send | Socket closed, reset, timeout, or send-layer backpressure | Client transport/runtime |
+| Receive and dispatch | Invalid metadata, non-existent route, payload decode error | Server/RSocket runtime |
+| Authentication/authorization | Expired token, client lacks permission for route | Server security/handler |
+| Business processing | Database error, broker rejection, business validation failure | Server handler/service |
+| Persistence/forwarding | Commit failure, outbox or dead-letter write failure | Server persistence/messaging |
 
-Không phải mọi lỗi đều xuất hiện ở cùng một phía. Lỗi serialize có thể xảy ra trước khi frame rời client; lỗi kết nối thường thấy ở client transport; lỗi xử lý sau khi server nhận payload cần được ghi nhận ở server. Với FNF, không thể dựa vào response để gom toàn bộ kết quả thành một tín hiệu duy nhất.
+Not all errors appear on the same side. Serialization errors can occur before the frame leaves the client; connection errors typically appear at the client transport; processing errors after the server receives the payload must be captured on the server. With FNF, you cannot rely on a response to aggregate all outcomes into a single signal.
 
-## 3. Lỗi gửi ở phía client
+## 3. Client-Side Send Errors
 
-Lỗi gửi là lỗi xảy ra khi client chưa thể hoàn thành việc bàn giao thông điệp cho tầng gửi theo hợp đồng API. Một số nguyên nhân thường gặp:
+Send errors occur when the client fails to complete handing the message off to the sending layer under the API contract. Common causes include:
 
-- Dữ liệu đầu vào không hợp lệ hoặc không serialize được.
-- Client chưa thiết lập xong RSocket session hoặc session đã bị đóng.
-- Transport không thể ghi frame do kết nối bị đóng/reset.
-- Client phát thông điệp nhanh hơn khả năng tiếp nhận của tầng gửi và buffer/queue bị giới hạn.
-- Metadata không thể serialize/encode khiến client không tạo được payload hợp lệ. Route không tồn tại thường chỉ được phát hiện ở server khi dispatch.
+- Invalid or unserializable input data.
+- Client has not finished setting up the RSocket session, or the session is already closed.
+- Transport cannot write the frame because the connection was closed or reset.
+- Client emits messages faster than the sending layer can accept them and bounded buffers/queues fill up.
+- Metadata fails to serialize/encode, preventing the client from forming a valid payload. A non-existent route is usually only detected on the server during dispatch.
 
-Với Spring `RSocketRequester`, `send()` trả về `Mono<Void>` cho thao tác FNF. Có thể gắn log/metric cho tín hiệu hoàn tất hoặc lỗi của publisher:
+With Spring `RSocketRequester`, `send()` returns `Mono<Void>` for an FNF operation. You can attach logs/metrics to the publisher's completion or error signals:
 
 ```java
 Mono<Void> sendTelemetry(TelemetryEvent event) {
@@ -93,11 +93,11 @@ Mono<Void> sendTelemetry(TelemetryEvent event) {
 }
 ```
 
-`doOnSuccess` ở đây chỉ đánh dấu publisher gửi hoàn tất theo semantics của client API. Nó không chứng minh handler server đã chạy hoặc dữ liệu đã commit. Tên metric và log nên thể hiện đúng mốc này, chẳng hạn `fnf_send_completed`, thay vì `event_processed_successfully`.
+`doOnSuccess` here only marks that the send publisher completed according to client API semantics. It does not prove the server handler ran or data was committed. Metric and log names should reflect this exact milestone, such as `fnf_send_completed`, instead of `event_processed_successfully`.
 
-### 3.1. Phải subscribe hoặc compose publisher
+### 3.1. Must Subscribe to or Compose the Publisher
 
-Reactor publisher là lazy: nếu không có subscriber hoặc không được compose vào một pipeline đang được subscribe, thao tác gửi có thể không chạy. Trong controller WebFlux, nên trả `Mono<Void>` về framework hoặc compose vào pipeline hiện tại:
+Reactor publishers are lazy: without a subscriber or composition into a subscribed pipeline, the send operation may never run. In a WebFlux controller, return `Mono<Void>` to the framework or compose it into the current pipeline:
 
 ```java
 @Service
@@ -118,11 +118,11 @@ class TelemetryPublisher {
 }
 ```
 
-Không nên gọi `.subscribe()` tùy tiện bên trong một request handler chỉ để “cho chạy nền”. Cách đó tách lỗi khỏi lifecycle của request, làm khó quản lý cancellation, backpressure và shutdown. Nếu cần xử lý nền, hãy đưa công việc vào một queue/background component có lifecycle và cơ chế quan sát rõ ràng.
+Do not call `.subscribe()` arbitrarily inside a request handler just to "run in the background." Doing so detaches errors from the request lifecycle and complicates cancellation, backpressure, and shutdown management. If background processing is required, place the work into a queue/background component with a well-defined lifecycle and observability.
 
-### 3.2. Xử lý lỗi gửi
+### 3.2. Handling Send Errors
 
-Có thể phân loại lỗi để ghi metric, retry có giới hạn hoặc đưa sự kiện vào hàng đợi cục bộ:
+You can classify errors to record metrics, perform bounded retries, or place events into a local queue:
 
 ```java
 Mono<Void> publish(TelemetryEvent event) {
@@ -137,21 +137,21 @@ Mono<Void> publish(TelemetryEvent event) {
 }
 ```
 
-Ví dụ này giả định `retryQueue.enqueue` lưu bền vững hoặc có chính sách rõ ràng. Một queue chỉ nằm trong bộ nhớ có thể mất dữ liệu khi process dừng. Nếu queue cũng lỗi, lỗi đó cần được ghi nhận và đưa ra quyết định phù hợp như trả lỗi cho caller, phát cảnh báo hoặc từ chối nhận thêm dữ liệu.
+This example assumes `retryQueue.enqueue` persists durably or follows a well-defined policy. An in-memory-only queue can lose data when the process stops. If enqueueing also fails, that error must be recorded and acted on appropriately, such as returning an error to the caller, raising an alert, or rejecting additional input.
 
-Không nên retry vô hạn ngay trên event loop. Hãy dùng retry có giới hạn, exponential backoff, jitter và giới hạn số sự kiện đang chờ. Khi kết nối phục hồi, queue có thể phát lại theo thứ tự hoặc theo partition key nếu nghiệp vụ yêu cầu.
+Do not retry indefinitely directly on the event loop. Use bounded retries, exponential backoff, jitter, and a cap on pending events. When the connection recovers, the queue can replay events in order or by partition key if the business requires it.
 
-## 4. Lỗi kết nối và ranh giới không chắc chắn
+## 4. Connection Errors and the Uncertainty Boundary
 
-Lỗi kết nối có thể xảy ra trước, trong hoặc ngay sau khi client gửi frame. Ví dụ, socket bị reset đúng lúc client đang ghi `REQUEST_FNF`. Khi đó client có thể biết thao tác gửi thất bại, nhưng không phải lúc nào cũng biết server đã nhận frame trước khi đường truyền bị ngắt hay chưa.
+Connection errors can happen before, during, or right after the client sends a frame. For example, a socket resets just as the client writes `REQUEST_FNF`. In that situation, the client may know the send operation failed, yet cannot always know whether the server received the frame before the link broke.
 
-Đây là ranh giới không chắc chắn quan trọng nhất của FNF:
+This is the most important uncertainty boundary in FNF:
 
-- Nếu lỗi xảy ra trước khi frame được bàn giao cho transport, thông điệp chưa được gửi.
-- Nếu transport báo lỗi trong lúc ghi, trạng thái giao hàng có thể không xác định.
-- Nếu client đã hoàn tất gửi ở phía local rồi connection mất ngay sau đó, server có thể đã nhận, đang xử lý hoặc chưa kịp xử lý.
+- If an error occurs before the frame is handed to the transport, the message was not sent.
+- If the transport reports an error during writing, delivery status may be indeterminate.
+- If the client completes sending locally and the connection drops right afterward, the server may have received it, be processing it, or have missed it.
 
-Vì không có acknowledgement nghiệp vụ, client không thể suy ra chắc chắn trạng thái cuối cùng chỉ từ connection close. Nếu tự động gửi lại mọi event sau reconnect, một event đã được xử lý có thể bị gửi trùng. Nếu không gửi lại, một event chưa đến server có thể bị mất.
+Because there is no business acknowledgment, the client cannot deduce the final state solely from connection closure. Automatically resending every event after reconnect can duplicate an already-processed event. Not resending can lose an event that never reached the server.
 
 ```mermaid
 sequenceDiagram
@@ -159,53 +159,53 @@ sequenceDiagram
     participant N as Network
     participant S as Server
     C->>N: REQUEST_FNF (eventId=evt-42)
-    alt Frame chưa đến server
-        N--xS: Connection bị ngắt
-        Note over C: Client thấy lỗi transport; server chưa nhận event
-    else Server đã nhận frame
+    alt Frame did not reach server
+        N--xS: Connection dropped
+        Note over C: Client sees transport error; server did not receive event
+    else Server received frame
         N->>S: REQUEST_FNF (eventId=evt-42)
-        S->>S: Xử lý event
-        N--xC: Connection bị ngắt trước khi client biết trạng thái
-        Note over C,S: Client không có business acknowledgement để xác nhận kết quả
+        S->>S: Process event
+        N--xC: Connection dropped before client knows state
+        Note over C,S: Client has no business acknowledgment to confirm outcome
     end
 ```
 
-### 4.1. Phân biệt lỗi connection với lỗi request
+### 4.1. Distinguishing Connection Errors from Request Errors
 
-Một connection có thể mang nhiều stream. Khi transport đóng, nhiều tương tác đang chạy cùng bị ảnh hưởng. Với FNF, thao tác đã được gửi không có response payload để xác nhận; các request-response hoặc stream khác có thể có lỗi rõ ràng hơn thông qua publisher của chúng.
+One connection can carry many streams. When the transport closes, many running interactions are affected simultaneously. With FNF, operations already sent have no response payload to confirm them; other request-response or stream calls may surface clearer errors via their publishers.
 
-Nên theo dõi riêng:
+Track separately:
 
-- Số lần kết nối được thiết lập và đóng.
-- Số lần reconnect, thời gian reconnect và nguyên nhân đóng.
-- Số FNF send publisher báo lỗi.
-- Số event được xếp vào retry queue và số event phát lại.
-- Số event server thực sự nhận và xử lý thành công/thất bại.
+- Connections established and closed.
+- Reconnect attempts, reconnect duration, and close reasons.
+- FNF send publishers reporting errors.
+- Events placed into the retry queue and events replayed.
+- Events actually received and successfully/unsuccessfully processed by the server.
 
-Không dùng một metric `connection_success` để đại diện cho `event_delivery_success`. Hai metric đo hai sự kiện khác nhau.
+Never use a `connection_success` metric as a proxy for `event_delivery_success`. The two metrics measure different events.
 
-### 4.2. Reconnect không tự khôi phục FNF đã gửi
+### 4.2. Reconnect Does Not Automatically Replay Sent FNF Requests
 
-Reconnect tạo một connection/session mới hoặc khôi phục phiên theo khả năng resume của implementation. Nó không tự động phát lại những FNF trước đó mà client không biết chắc đã đến server hay chưa. Nếu cần phát lại, ứng dụng phải lưu event và quyết định gửi lại theo chính sách riêng.
+Reconnecting creates a new connection/session or resumes a session depending on the implementation's resume capability. It does not automatically replay prior FNF messages whose arrival at the server is uncertain to the client. If replay is needed, the application must store events and decide whether to resend according to its own policy.
 
-Với event có thể mất, có thể chấp nhận bỏ qua sau khi ghi nhận lỗi. Với event quan trọng, hãy lưu event trước khi gửi, giữ event chưa được xác nhận trong outbox/retry store và có cơ chế xác nhận ở tầng ứng dụng. Chỉ đánh dấu hoàn tất sau khi nhận acknowledgement nghiệp vụ tương ứng.
+For events that can be lost, you may accept dropping them after logging the error. For critical events, persist the event before sending, retain unconfirmed events in an outbox/retry store, and use an application-layer confirmation mechanism. Mark an event complete only after receiving the corresponding business acknowledgment.
 
-## 5. Lỗi xử lý phía nhận
+## 5. Receiver-Side Processing Errors
 
-Lỗi xử lý phía nhận xảy ra sau khi server đã nhận frame và bắt đầu dispatch hoặc chạy handler. Ví dụ:
+Receiver-side processing errors occur after the server has received the frame and begun dispatching or running the handler. Examples:
 
-- Route không tồn tại hoặc metadata không hợp lệ.
-- Payload không deserialize được thành kiểu dữ liệu mong muốn.
-- Client không được phép gửi event đến route.
-- Validation nghiệp vụ thất bại.
-- Database timeout, transaction rollback hoặc broker không sẵn sàng.
-- Handler bị lỗi do bug hoặc tài nguyên server cạn kiệt.
+- Route does not exist or metadata is invalid.
+- Payload cannot be deserialized into the expected type.
+- Client is not authorized to send events to the route.
+- Business validation fails.
+- Database timeout, transaction rollback, or broker unavailable.
+- Handler fails due to a bug or server resource exhaustion.
 
-FNF không có response payload nghiệp vụ để trả trạng thái thành công/thất bại về client. Do đó, server phải tự quan sát lỗi bằng log, metric, tracing và cơ chế lưu lỗi phù hợp. Một lỗi handler không được biến thành một business acknowledgement mà client có thể dựa vào nếu ứng dụng không thiết kế kênh xác nhận riêng.
+FNF has no business response payload to return success/failure status to the client. Consequently, the server must observe errors itself using logs, metrics, tracing, and appropriate error storage. A handler error does not become a business acknowledgment that the client can rely on unless the application designs a separate confirmation channel.
 
-### 5.1. Handler Spring Boot
+### 5.1. Spring Boot Handler
 
-Một handler FNF thường nhận một payload và trả `Mono<Void>`:
+An FNF handler typically receives a payload and returns `Mono<Void>`:
 
 ```java
 @Controller
@@ -231,11 +231,11 @@ class TelemetryController {
 }
 ```
 
-Handler ghi log thành công sau khi `persist` hoàn tất, thay vì ghi ngay khi nhận frame. Nếu `persist` là thao tác reactive và chỉ hoàn tất sau commit, log đó phản ánh mốc xử lý tốt hơn. Nếu service chỉ enqueue vào broker, log nên ghi rõ `queued` hoặc `published_to_broker`, không gọi chung là `processed`.
+The handler logs success after `persist` completes, rather than logging immediately upon frame receipt. If `persist` is a reactive operation that only completes after commit, that log reflects the processing milestone much better. If the service only enqueues to a broker, the log should explicitly say `queued` or `published_to_broker` instead of calling it `processed`.
 
-### 5.2. Chuyển lỗi vào dead-letter hoặc error store
+### 5.2. Routing Errors to a Dead-Letter or Error Store
 
-Nếu muốn server tiếp tục hoạt động và lưu lại event thất bại để điều tra/phát lại, có thể xử lý lỗi ở handler:
+If you want the server to keep running and save failed events for investigation/replay, you can handle errors in the handler:
 
 ```java
 @MessageMapping("telemetry.ingest")
@@ -248,54 +248,54 @@ Mono<Void> ingest(TelemetryEvent event) {
 }
 ```
 
-Nếu dead-letter store lưu thành công, handler hoàn tất nhưng điều đó chỉ cho biết event đã được ghi vào nơi lưu lỗi; event chưa được xử lý nghiệp vụ chính. Metric phải tách `processed`, `dead_lettered` và `dead_letter_write_failed`.
+If writing to the dead-letter store succeeds, the handler completes, but that only indicates the event was recorded in the error store; the primary business processing has not occurred. Metrics must separate `processed`, `dead_lettered`, and `dead_letter_write_failed`.
 
-Nếu việc ghi dead-letter cũng thất bại, không nên âm thầm nuốt lỗi. Hãy để lỗi đi đến cơ chế xử lý lỗi tập trung của server, phát cảnh báo và bảo đảm có đủ thông tin để điều tra. Tuy nhiên, client FNF vẫn không có response nghiệp vụ chuẩn để biết server đã ghi dead-letter hay chưa.
+If writing to the dead-letter store also fails, do not swallow the error silently. Let the error propagate to the server's centralized error-handling mechanism, raise an alert, and ensure enough context is captured for investigation. Even then, the FNF client still has no standard business response to know whether the server wrote to the dead-letter store.
 
-### 5.3. Lỗi xảy ra trước khi vào handler
+### 5.3. Errors Occurring Before Entering the Handler
 
-Không phải lỗi nhận nào cũng chạy qua `@MessageMapping`. Lỗi deserialize, giải mã metadata, định tuyến hoặc xác thực có thể xảy ra trước khi method handler được gọi. Vì vậy, chỉ đặt `doOnError` trong handler là chưa đủ.
+Not every receive error passes through `@MessageMapping`. Deserialization failures, metadata decoding errors, routing failures, or authentication errors can occur before the handler method is invoked. Placing `doOnError` only inside the handler is therefore insufficient.
 
-Hãy kết hợp:
+Combine:
 
-- Error handler của RSocket server/transport theo implementation.
-- Exception handler của Spring Messaging cho lỗi có thể ánh xạ ở tầng message.
-- Log của codec/decoder và security filter.
-- Metric cho route không tìm thấy, decode failure, authentication failure và connection error.
-- Correlation ID hoặc event ID trong metadata/payload để nối log client với log server.
+- The RSocket server/transport error handler according to the implementation.
+- Spring Messaging exception handlers for errors mappable at the messaging layer.
+- Codec/decoder and security filter logs.
+- Metrics for route-not-found, decode failures, authentication failures, and connection errors.
+- A correlation ID or event ID in metadata/payload to link client logs with server logs.
 
-Đừng giả định mọi lỗi phía server đều có thể trả về cho client FNF. Nếu cần caller biết event đã được chấp nhận hoặc xử lý, phải thiết kế acknowledgement riêng.
+Do not assume every server-side error can be returned to the FNF client. If the caller needs to know whether an event was accepted or processed, a separate acknowledgment must be designed.
 
-## 6. Bảng phân loại lỗi và cách phản ứng
+## 6. Error Classification and Response Table
 
-| Nhóm lỗi | Ví dụ | Nơi xử lý chính | Phản ứng thường dùng |
+| Error category | Example | Primary handling location | Common response |
 |---|---|---|---|
-| Validation phía client | Event thiếu ID hoặc dữ liệu sai | Client trước khi gửi | Từ chối sớm, ghi metric validation failure |
-| Serialization | Codec không hỗ trợ kiểu payload | Client | Sửa schema/codec; không retry cùng payload lỗi |
-| Chưa có session | Client gửi trước khi setup xong | Client | Chờ kết nối sẵn sàng hoặc đưa vào queue có giới hạn |
-| Transport/send | Socket reset, timeout, write failure | Client | Retry có giới hạn; đánh dấu trạng thái giao hàng chưa chắc chắn |
-| Decode/route | Payload lỗi, route không tồn tại | Server runtime | Log, metric, cảnh báo; kiểm tra version/schema/route |
-| Authentication/authorization | Token sai hoặc thiếu quyền | Server security | Từ chối, ghi audit; không retry mù |
-| Business processing | Database hoặc service downstream lỗi | Server handler | Retry nội bộ có giới hạn, transaction, DLQ/error store |
-| Duplicate event | Client phát lại sau khi mất kết nối | Server nghiệp vụ | Idempotency key, deduplication và lưu kết quả |
-| Overload | Queue/buffer đầy, server quá tải | Cả hai phía | Giới hạn rate, backpressure ở tầng phù hợp, load shedding |
+| Client-side validation | Event missing ID or invalid data | Client before sending | Reject early, record validation failure metric |
+| Serialization | Codec does not support payload type | Client | Fix schema/codec; do not retry the same malformed payload |
+| No session yet | Client sends before setup completes | Client | Wait for connection readiness or place into a bounded queue |
+| Transport/send | Socket reset, timeout, write failure | Client | Bounded retry; mark delivery status as uncertain |
+| Decode/route | Malformed payload, non-existent route | Server runtime | Logs, metrics, alerts; check version/schema/route |
+| Authentication/authorization | Invalid token or missing permission | Server security | Reject, log audit; do not retry blindly |
+| Business processing | Downstream database or service failure | Server handler | Bounded internal retry, transaction, DLQ/error store |
+| Duplicate event | Client replays after connection loss | Server business logic | Idempotency key, deduplication, and storing outcome |
+| Overload | Full queue/buffer, server overloaded | Both sides | Rate limiting, backpressure at the right layer, load shedding |
 
-Việc phân loại giúp chọn đúng nơi sửa. Ví dụ, lỗi serializer không thể được khắc phục bằng reconnect; lỗi database phía nhận không thể được xác nhận bằng `send()` thành công ở client; lỗi authorization không nên được retry vô hạn.
+Classification helps pinpoint where to fix issues. For example, a serializer error cannot be fixed by reconnecting; a receiver-side database error cannot be verified by a successful `send()` on the client; an authorization error should never be retried indefinitely.
 
-## 7. Thiết kế xác nhận khi FNF chưa đủ
+## 7. Designing Confirmations When FNF Is Not Enough
 
-Nếu hệ thống chỉ cần phát telemetry có thể mất, FNF có thể là lựa chọn phù hợp. Nếu thông điệp quan trọng, cần xác định chính xác mức xác nhận mong muốn:
+If the system only needs to emit telemetry that can tolerate loss, FNF can be a suitable choice. For important messages, define the exact level of confirmation desired:
 
-| Mức xác nhận | Ý nghĩa | Cách triển khai |
+| Confirmation level | Meaning | Implementation |
 |---|---|---|
-| Local send completion | Client đã hoàn tất thao tác gửi theo API local | Theo dõi publisher `send()` |
-| Server received | Server đã nhận và chấp nhận event | Gửi acknowledgement nghiệp vụ riêng hoặc dùng request-response |
-| Persisted | Event đã được lưu bền vững | Acknowledgement chỉ phát sau commit hoặc broker xác nhận durable publish |
-| Processed | Nghiệp vụ đã hoàn tất | Phản hồi trạng thái xử lý qua request-response, event callback hoặc status query |
+| Local send completion | Client completed the send operation per local API | Observe the `send()` publisher |
+| Server received | Server received and accepted the event | Send a separate business acknowledgment or use request-response |
+| Persisted | Event was durably stored | Emit acknowledgment only after commit or broker durable publish confirmation |
+| Processed | Business logic completed | Return processing status via request-response, event callback, or status query |
 
-### 7.1. Chuyển sang request-response nếu cần xác nhận ngay
+### 7.1. Switch to Request-Response When Immediate Confirmation Is Needed
 
-Nếu client cần biết server đã nhận/lưu event, dùng request-response sẽ rõ ràng hơn:
+If the client needs to know whether the server received/saved the event, using request-response is clearer:
 
 ```java
 Mono<IngestReceipt> sendImportantEvent(ImportantEvent event) {
@@ -306,38 +306,38 @@ Mono<IngestReceipt> sendImportantEvent(ImportantEvent event) {
 }
 ```
 
-Server chỉ trả `IngestReceipt` sau khi đạt mốc xác nhận đã thống nhất, ví dụ database commit hoặc broker durable acknowledgement. Tên receipt cần nói rõ nó xác nhận `accepted`, `persisted` hay `processed`; không nên gộp các trạng thái khác nhau thành `success`.
+The server returns `IngestReceipt` only after reaching the agreed confirmation milestone, such as database commit or broker durable acknowledgment. The receipt name should clarify whether it confirms `accepted`, `persisted`, or `processed`; do not collapse distinct states into a single `success`.
 
-### 7.2. Giữ FNF và xác nhận qua kênh riêng
+### 7.2. Keep FNF and Confirm via a Separate Channel
 
-Trong một số hệ thống, client vẫn muốn gửi không chờ trên đường chính nhưng cần biết kết quả sau đó. Có thể gửi FNF kèm `eventId`, rồi server phát một event acknowledgement qua stream đã đăng ký hoặc cho client truy vấn trạng thái bằng `eventId`.
+In some systems, the client still wants non-blocking sending on the primary path while learning the outcome later. It can send FNF with an `eventId`, and the server emits an acknowledgment event over a subscribed stream or lets the client query status by `eventId`.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: REQUEST_FNF (eventId=evt-42)
-    Note over C,S: Không có response trong tương tác FNF
-    S->>S: Validate và lưu event
-    S-->>C: EventAck qua stream/route riêng
-    C->>C: Đánh dấu eventId đã được xác nhận
+    Note over C,S: No response in the FNF interaction
+    S->>S: Validate and persist event
+    S-->>C: EventAck via separate stream/route
+    C->>C: Mark eventId as confirmed
 ```
 
-Kênh acknowledgement cần có correlation ID, trạng thái rõ ràng, timeout và cách khôi phục khi client offline. Nếu acknowledgement cũng có thể bị mất, client phải có thể truy vấn lại trạng thái theo event ID. Cơ chế này phức tạp hơn request-response nhưng có thể phù hợp khi tách đường gửi khỏi đường nhận trạng thái.
+The acknowledgment channel needs a correlation ID, explicit states, timeouts, and recovery when the client goes offline. If acknowledgments can also be lost, the client must be able to re-query status by event ID. This mechanism is more complex than request-response, though it can fit when decoupling the sending path from the status-receiving path.
 
-### 7.3. Outbox và broker bền vững
+### 7.3. Outbox and Durable Broker
 
-Với event quan trọng, client hoặc service phát event có thể ghi event vào outbox trong cùng transaction với thay đổi dữ liệu nghiệp vụ. Một publisher nền đọc outbox và gửi đến broker hoặc server. Sau khi nhận xác nhận durable từ broker/đích, publisher đánh dấu bản ghi đã gửi. Consumer xử lý theo kiểu idempotent và có DLQ cho event không thể xử lý.
+For critical events, the sending client or service can write the event to an outbox in the same transaction as the business data change. A background publisher reads the outbox and sends events to a broker or server. After receiving durable confirmation from the broker/target, the publisher marks the record as sent. The consumer processes idempotently and has a DLQ for unprocessable events.
 
-Outbox giúp tránh tình huống database commit nhưng event không được phát, hoặc event được phát dù transaction nghiệp vụ rollback. Tuy nhiên, outbox không tự tạo exactly-once end-to-end; consumer vẫn cần deduplication/idempotency vì publisher có thể phát lại sau khi mất acknowledgement.
+An outbox avoids situations where the database commits without emitting the event, or the event is emitted even though the business transaction rolled back. However, an outbox does not create end-to-end exactly-once by itself; the consumer still needs deduplication/idempotency because the publisher can replay after losing an acknowledgment.
 
-## 8. Retry, backoff và idempotency
+## 8. Retries, Backoff, and Idempotency
 
-Retry FNF cần xử lý bài toán không chắc chắn: khi lỗi xuất hiện, client có thể không biết server đã nhận hay chưa. Gửi lại có thể khắc phục mất event nhưng cũng có thể tạo duplicate.
+Retrying FNF must address the uncertainty problem: when an error occurs, the client may not know whether the server received the message. Resending can recover from a lost event, yet it can also create a duplicate.
 
-### 8.1. Gắn event ID ổn định
+### 8.1. Attach a Stable Event ID
 
-Mỗi event quan trọng nên có ID duy nhất được tạo trước lần gửi đầu tiên. Khi retry, giữ nguyên ID đó. Server lưu ID đã xử lý hoặc dùng unique constraint để phát hiện duplicate.
+Every important event should carry a unique ID generated before the first send attempt. Keep that exact ID on retries. The server stores processed IDs or uses a unique constraint to detect duplicates.
 
 ```java
 public record TelemetryEvent(
@@ -348,11 +348,11 @@ public record TelemetryEvent(
 ) {}
 ```
 
-Không tạo event ID mới cho mỗi lần retry; nếu làm vậy, server không nhận ra các lần gửi là cùng một event.
+Never generate a new event ID for each retry; doing so prevents the server from recognizing the attempts as the same event.
 
-### 8.2. Retry có giới hạn
+### 8.2. Bounded Retries
 
-Ví dụ chính sách retry phía client:
+Example client-side retry policy:
 
 ```java
 Mono<Void> publishWithRetry(TelemetryEvent event) {
@@ -367,13 +367,13 @@ Mono<Void> publishWithRetry(TelemetryEvent event) {
 }
 ```
 
-Đây là ví dụ minh họa retry lỗi gửi được client quan sát. Vì không có business acknowledgement, retry vẫn có thể phát lại một event mà server đã nhận trước khi connection bị ngắt. Do đó, chỉ dùng với event có idempotency/deduplication hoặc event chấp nhận duplicate. `isTransientSendFailure` cần loại trừ lỗi payload, schema, route và authorization không thể khắc phục bằng chờ.
+This example illustrates retrying client-observed send errors. Because there is no business acknowledgment, a retry can still resend an event that the server already received before the connection dropped. Therefore, use this only for events with idempotency/deduplication or events that tolerate duplicates. `isTransientSendFailure` must exclude payload, schema, route, and authorization errors that waiting cannot fix.
 
-Không nên retry lỗi vĩnh viễn như dữ liệu sai hoặc thiếu quyền. Khi queue đầy hoặc server quá tải, cần giới hạn số lần retry và thời gian lưu event để tránh tạo một đợt tải lớn hơn sau khi hệ thống phục hồi.
+Do not retry permanent errors such as invalid data or missing permissions. When queues fill up or the server is overloaded, cap retry counts and event retention time to avoid generating a larger load spike once the system recovers.
 
-### 8.3. Deduplication phía nhận
+### 8.3. Receiver-Side Deduplication
 
-Một cách đơn giản là lưu `eventId` với unique constraint:
+A straightforward approach is storing `eventId` with a unique constraint:
 
 ```java
 Mono<Void> persistOnce(TelemetryEvent event) {
@@ -383,65 +383,65 @@ Mono<Void> persistOnce(TelemetryEvent event) {
 }
 ```
 
-`insertIfAbsent` đại diện cho thao tác atomic do repository/database cung cấp. Không nên triển khai deduplication bằng cách chỉ đọc xem ID có tồn tại rồi mới insert nếu hai request có thể chạy đồng thời; race condition có thể cho phép cả hai cùng insert.
+`insertIfAbsent` represents an atomic operation provided by the repository/database. Do not implement deduplication by reading whether an ID exists and then inserting if two requests can run concurrently; a race condition could allow both to insert.
 
-## 9. Quan sát bằng log, metric và tracing
+## 9. Observability via Logs, Metrics, and Tracing
 
-FNF cần quan sát ở cả hai đầu. Log client cho biết ứng dụng đã tạo/gửi event ra sao; log server cho biết event có đến, được dispatch và xử lý đến đâu. Hai phía nên chia sẻ `eventId` hoặc `correlationId` để nối trace.
+FNF requires observability at both ends. Client logs show how the application created/sent events; server logs show whether events arrived, were dispatched, and how far they were processed. Both sides should share `eventId` or `correlationId` to link traces.
 
-### 9.1. Log có cấu trúc
+### 9.1. Structured Logging
 
-Các field nên có:
+Fields to include:
 
-- `eventId`: định danh ổn định của event.
-- `route`: route RSocket nhận event.
-- `deviceId` hoặc `tenantId`: phạm vi nghiệp vụ cần thiết, tránh ghi thông tin nhạy cảm.
+- `eventId`: stable identifier of the event.
+- `route`: RSocket route receiving the event.
+- `deviceId` or `tenantId`: necessary business scope, avoiding sensitive information.
 - `phase`: `created`, `send_started`, `send_completed`, `send_failed`, `received`, `processed`, `dead_lettered`.
-- `errorType` và `errorCode`: loại lỗi đã phân loại.
-- `connectionId` hoặc thông tin phiên đã được phép log: giúp đối chiếu connection event.
-- `attempt`: số lần phát, nếu có retry.
-- `durationMs`: thời gian tại từng chặng.
+- `errorType` and `errorCode`: classified error category.
+- `connectionId` or log-safe session information: helps correlate connection events.
+- `attempt`: delivery attempt number, if retried.
+- `durationMs`: elapsed time at each stage.
 
-Không ghi toàn bộ payload nếu có dữ liệu nhạy cảm. Event ID, route và metadata đã lọc thường đủ để liên kết log. Không dùng event ID làm metric label nếu cardinality quá cao; event ID phù hợp hơn cho log và trace.
+Do not log the entire payload if it contains sensitive data. Event ID, route, and filtered metadata are usually sufficient to correlate logs. Do not use event ID as a metric label if cardinality is too high; event ID belongs in logs and traces.
 
-### 9.2. Metric cần tách theo mốc
+### 9.2. Separate Metrics by Milestone
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested metric | Meaning |
 |---|---|
-| `fnf_send_attempt_total` | Số lần client bắt đầu gửi FNF. |
-| `fnf_send_completed_total` | Số publisher gửi hoàn tất ở client. |
-| `fnf_send_failed_total` | Số lỗi gửi mà client quan sát được. |
-| `fnf_server_received_total` | Số event server đã nhận/dispatch được. |
-| `fnf_handler_success_total` | Số event hoàn tất bước xử lý nghiệp vụ đã định nghĩa. |
-| `fnf_handler_failed_total` | Số event handler xử lý thất bại. |
-| `fnf_dead_letter_total` | Số event được chuyển vào error store/DLQ. |
-| `fnf_retry_queue_depth` | Số event đang chờ phát lại. |
-| `rsocket_connection_close_total` | Số connection đóng, phân theo nguyên nhân đã chuẩn hóa. |
+| `fnf_send_attempt_total` | Number of times the client initiated an FNF send. |
+| `fnf_send_completed_total` | Number of send publishers completed on the client. |
+| `fnf_send_failed_total` | Number of send errors observed by the client. |
+| `fnf_server_received_total` | Number of events received/dispatched by the server. |
+| `fnf_handler_success_total` | Number of events completing the defined business processing step. |
+| `fnf_handler_failed_total` | Number of events where handler processing failed. |
+| `fnf_dead_letter_total` | Number of events routed to an error store/DLQ. |
+| `fnf_retry_queue_depth` | Number of events awaiting replay. |
+| `rsocket_connection_close_total` | Number of connection closures, broken down by normalized reason. |
 
-Nếu `fnf_send_completed_total` tăng nhưng `fnf_server_received_total` không tăng tương ứng, cần điều tra transport, dispatch hoặc sai lệch metric. Nếu server received tăng nhưng handler success giảm và handler failed tăng, vấn đề nằm sau bước nhận. Các metric này không tự chứng minh event nào bị mất; dùng log/trace theo event ID để điều tra một trường hợp cụ thể.
+If `fnf_send_completed_total` rises while `fnf_server_received_total` does not rise correspondingly, investigate transport, dispatch, or metric discrepancies. If server received increases while handler success drops and handler failed rises, the issue lies after the receive step. These metrics do not by themselves prove which individual event was lost; use logs/traces by event ID to investigate a specific case.
 
-### 9.3. Tracing qua client và server
+### 9.3. Tracing Across Client and Server
 
-Đưa trace context hoặc correlation ID vào metadata theo convention thống nhất. Client tạo span cho thao tác gửi; server tạo span cho nhận và xử lý event. Vì FNF không có response, trace có thể kết thúc ở phía gửi trước khi span xử lý server hoàn tất hoặc thậm chí trước khi server nhận event. Cần dùng propagation context để nối các span nếu thư viện và instrumentation hỗ trợ.
+Propagate trace context or correlation ID in metadata using a consistent convention. The client creates a span for the send operation; the server creates a span for receiving and processing the event. Because FNF has no response, the sender-side span may finish before the server processing span completes or even before the server receives the event. Use context propagation to link the spans if libraries and instrumentation support it.
 
-Không nên giả định một trace span phía client hoàn tất là toàn bộ công việc server đã xong. Nếu muốn đo end-to-end processing latency, cần có span phía nhận và metric được ghi tại mốc xử lý tương ứng.
+Never assume a completed client-side trace span means all server work is finished. To measure end-to-end processing latency, you need receiver-side spans and metrics recorded at the corresponding processing milestone.
 
-## 10. Kiểm thử các loại lỗi FNF
+## 10. Testing FNF Failure Modes
 
-Kiểm thử FNF cần xác minh cả đường gửi, đường nhận và trường hợp không chắc chắn:
+Testing FNF must verify the send path, the receive path, and uncertainty cases:
 
-1. **Payload không hợp lệ:** xác minh client validation/serialization fail trước khi gửi.
-2. **Chưa có connection:** gọi send khi session chưa sẵn sàng; xác minh lỗi được ghi nhận hoặc event được giữ trong queue theo chính sách.
-3. **Connection đóng khi gửi:** mô phỏng socket reset; xác minh client quan sát send failure và không đánh dấu event là processed.
-4. **Server nhận nhưng handler lỗi:** làm database/service ném lỗi; xác minh server ghi metric/log hoặc chuyển DLQ.
-5. **Route/codec lỗi:** gửi route hoặc schema không khớp; xác minh lỗi dispatch được quan sát dù handler không chạy.
-6. **Mất kết nối sau khi server nhận:** ngắt kết nối sau receive nhưng trước khi xử lý hoàn tất; xác minh client không suy diễn trạng thái và retry không gây duplicate.
-7. **Queue đầy:** mô phỏng server quá tải; xác minh giới hạn buffer, cảnh báo và hành vi từ chối/load shedding.
-8. **Dead-letter store lỗi:** xác minh lỗi lưu lỗi không bị nuốt âm thầm.
-9. **Duplicate event:** gửi hai lần cùng event ID; xác minh deduplication chỉ cho phép một lần áp dụng nghiệp vụ.
-10. **Shutdown:** dừng client/server khi còn event trong queue; xác minh drain hoặc lưu trạng thái theo chính sách.
+1. **Invalid payload:** verify client validation/serialization fails before sending.
+2. **No connection yet:** invoke send before the session is ready; verify the error is recorded or the event is queued according to policy.
+3. **Connection closes during send:** simulate socket reset; verify the client observes a send failure and does not mark the event as processed.
+4. **Server receives but handler fails:** make the database/service throw an error; verify the server logs/records metrics or routes to DLQ.
+5. **Route/codec error:** send a mismatched route or schema; verify dispatch failure is observed even when the handler does not run.
+6. **Connection loss after server receives:** drop the connection after receive but before processing finishes; verify the client does not infer status and retries do not cause duplicates.
+7. **Queue full:** simulate an overloaded server; verify buffer limits, alerts, and rejection/load-shedding behavior.
+8. **Dead-letter store fails:** verify error-persistence failures are not swallowed silently.
+9. **Duplicate event:** send the same event ID twice; verify deduplication allows only one business application.
+10. **Shutdown:** stop client/server while events remain in the queue; verify draining or state persistence according to policy.
 
-### 10.1. Kiểm thử handler bằng Reactor Test
+### 10.1. Testing Handlers with Reactor Test
 
 ```java
 @Test
@@ -458,9 +458,9 @@ void persistsTelemetryEvent() {
 }
 ```
 
-Kiểm thử này xác minh handler gọi service và hoàn tất publisher. Nó chưa chứng minh RSocket frame đã đi qua transport hoặc client có thể quan sát kết quả server. Cần integration test với RSocket client/server thật để kiểm tra route, codec, kết nối và lỗi transport.
+This test verifies that the handler invokes the service and completes the publisher. It does not prove that an RSocket frame traversed the transport or that the client can observe server results. Integration tests with a real RSocket client/server are needed to check routing, codecs, connections, and transport failures.
 
-### 10.2. Kiểm thử lỗi xử lý và DLQ
+### 10.2. Testing Processing Errors and DLQ
 
 ```java
 @Test
@@ -478,25 +478,25 @@ void sendsFailedEventToDeadLetterStore() {
 }
 ```
 
-Kiểm thử này xác minh chính sách chuyển lỗi vào DLQ của ví dụ. Trong production, cần thêm test khi DLQ cũng lỗi và xác minh metric `dead_letter_write_failed` được tăng.
+This test verifies the example's policy of routing errors to the DLQ. In production, add tests for when the DLQ also fails and verify that the `dead_letter_write_failed` metric increments.
 
-## 11. Checklist vận hành
+## 11. Operational Checklist
 
-Trước khi triển khai FNF, hãy xác định:
+Before deploying FNF, determine:
 
-- Event có thể mất không? Nếu không, đâu là nơi lưu bền vững trước khi gửi?
-- Client cần biết local send completion, server received, persisted hay processed?
-- `send()` được compose/subscribe ở đâu và lỗi publisher được xử lý thế nào?
-- Kết nối đóng giữa lúc gửi có tạo trạng thái giao hàng không xác định không?
-- Retry có giới hạn, backoff, jitter và bộ lọc lỗi tạm thời không?
-- Event có ID ổn định và server có deduplication/idempotency không?
-- Lỗi decode, route, authorization và handler được quan sát ở lớp nào?
-- Có DLQ/error store và quy trình replay/điều tra không?
-- Metric phân biệt send attempt, send completion, server receive và handler outcome không?
-- Shutdown có drain queue hoặc lưu event chưa gửi không?
+- Can the event be lost? If not, where is it durably stored before sending?
+- Does the client need to know local send completion, server received, persisted, or processed?
+- Where is `send()` composed/subscribed and how are publisher errors handled?
+- Does a connection closing mid-send create an indeterminate delivery state?
+- Are retries bounded with backoff, jitter, and a transient-error filter?
+- Does the event carry a stable ID and does the server implement deduplication/idempotency?
+- At which layer are decode, route, authorization, and handler errors observed?
+- Is there a DLQ/error store and a replay/investigation procedure?
+- Do metrics separate send attempt, send completion, server receive, and handler outcome?
+- Does shutdown drain queues or persist unsent events?
 
-## 12. Kết luận
+## 12. Conclusion
 
-Fire-and-forget giúp gửi thông điệp mà không phải chờ response nghiệp vụ. Đổi lại, bên gửi không có xác nhận đầu cuối rằng server đã nhận, lưu hoặc xử lý event. Lỗi local/serialize và lỗi gửi có thể quan sát ở client; lỗi transport tạo ra trạng thái giao hàng không chắc chắn; lỗi dispatch và xử lý nghiệp vụ cần được quan sát ở server.
+Fire-and-forget lets you send messages without waiting for a business response. In return, the sender has no end-to-end confirmation that the server received, persisted, or processed the event. Local/serialization errors and send errors are observable on the client; transport failures create an uncertain delivery state; dispatch and business processing errors must be observed on the server.
 
-Hãy đặt tên log và metric theo đúng mốc: `send_completed` không phải `processed`. Với event có thể mất, FNF đơn giản và hiệu quả. Với event quan trọng, cần event ID ổn định, retry có giới hạn, idempotency, outbox/DLQ hoặc acknowledgement qua request-response/kênh riêng. Thiết kế đúng ranh giới xác nhận giúp hệ thống realtime phát hiện lỗi chính xác mà không tạo duplicate hoặc âm thầm đánh mất dữ liệu.
+Name logs and metrics accurately by milestone: `send_completed` is not `processed`. For events that tolerate loss, FNF is simple and effective. For critical events, you need stable event IDs, bounded retries, idempotency, outbox/DLQ, or acknowledgments via request-response or a dedicated channel. Designing the right confirmation boundaries helps realtime systems detect errors accurately without producing duplicates or silently losing data.

@@ -1,66 +1,66 @@
-# HTTP/1.0, HTTP/1.1, HTTP/2 và HTTP/3: ngữ nghĩa chung, cơ chế truyền khác nhau
+# HTTP/1.0, HTTP/1.1, HTTP/2, and HTTP/3: Shared Semantics, Different Transport Mechanisms
 
-Khi client gọi `GET https://api.example.test/v1/products/42`, mục tiêu vẫn là **lấy biểu diễn của một tài nguyên HTTP**, dù chặng giao tiếp dùng HTTP/1.0, HTTP/1.1, HTTP/2 hay HTTP/3. Client vẫn phải hiểu URL, method, status code, header và body; server vẫn phải xác định yêu cầu có hợp lệ, tài nguyên có tồn tại và phản hồi nào là thích hợp. Điều thay đổi lớn giữa các phiên bản là **cách mã hóa, truyền tải, quản lý kết nối và xử lý nhiều request đồng thời**.
+When a client calls `GET https://api.example.test/v1/products/42`, the goal is still to **retrieve a representation of an HTTP resource**, whether the communication hop uses HTTP/1.0, HTTP/1.1, HTTP/2, or HTTP/3. The client must still understand URLs, methods, status codes, headers, and bodies; the server must still determine whether the request is valid, whether the resource exists, and what response is appropriate. What changes significantly between versions is **how messages are encoded, transmitted, how connections are managed, and how multiple concurrent requests are handled**.
 
-Đây là điểm cốt lõi của chương **Kết nối và phiên bản**: HTTP có **ngữ nghĩa chung (semantics)** nhưng nhiều **cơ chế truyền (wire format và transport)**. Không nên hiểu HTTP/2 là một API mới hay HTTP/3 là “method GET thế hệ 3”. Ngược lại, cũng không nên giả định tất cả phiên bản đều gửi những dòng văn bản `GET / HTTP/1.1` qua socket.
+This is the core point of the **Connections and Versions** chapter: HTTP has **shared semantics** but multiple **transport mechanisms (wire formats and transports)**. HTTP/2 should not be understood as a new API, nor HTTP/3 as a "3rd-generation GET method". Conversely, one should also not assume that all versions send `GET / HTTP/1.1` text lines over a socket.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **HTTP semantics**, **message framing**, **transport**, **TLS** và **vòng đời kết nối**.
-- Đọc cùng một request–response ở dạng HTTP/1.x và biểu diễn tương đương ở HTTP/2–HTTP/3.
-- Giải thích `Host`, persistent connection, chunked transfer, multiplexing, HPACK, QPACK, TCP và QUIC.
-- Hiểu giới hạn **head-of-line blocking (HOL)** ở từng tầng, không đồng nhất HTTP/2 và HTTP/3.
-- Phân tích cache, redirect, content negotiation, timeout và lỗi truyền tải khi các chặng sử dụng phiên bản khác nhau.
-- Thực hành kiểm tra phiên bản trên **chặng client quan sát được** bằng `curl` và Java `HttpClient`.
+- Distinguish **HTTP semantics**, **message framing**, **transport**, **TLS**, and **connection lifecycle**.
+- Read the same request–response in HTTP/1.x form and its equivalent representation in HTTP/2–HTTP/3.
+- Explain `Host`, persistent connections, chunked transfer, multiplexing, HPACK, QPACK, TCP, and QUIC.
+- Understand **head-of-line blocking (HOL)** limitations at each layer, without equating HTTP/2 and HTTP/3.
+- Analyze caching, redirects, content negotiation, timeouts, and transport errors when hops use different versions.
+- Practice checking the version on the **observable client hop** using `curl` and Java `HttpClient`.
 
-## 1. Mô hình ba lớp: ý nghĩa, biểu diễn và đường truyền
+## 1. Three-Layer Model: Meaning, Representation, and Transport
 
-Trước khi so sánh các version, hãy tách ba tầng khái niệm:
+Before comparing versions, let's separate three conceptual layers:
 
-1. **HTTP semantics:** `GET`, `POST`, ý nghĩa tài nguyên/URI, status `200`/`404`/`503`, trường header như `Accept`, `Content-Type`, `Cache-Control`, điều kiện `If-None-Match` và body. Những quy tắc cốt lõi này nhìn chung **không thay đổi chỉ vì đổi HTTP version**.
-2. **Message representation và framing:** các byte trên đường truyền được tổ chức thành start line/header/body ở HTTP/1.x, hay thành **frame/stream** ở HTTP/2 và HTTP/3. Đây là vùng thay đổi rõ rệt giữa phiên bản.
-3. **Transport và bảo mật:** HTTP/1.x/HTTP/2 thường chạy trên TCP; HTTPS dùng TLS phù hợp. HTTP/3 chạy trên **QUIC qua UDP**, tích hợp bảo mật dựa trên TLS 1.3. Transport ảnh hưởng handshake, mất gói, truyền đồng thời và kết nối.
+1. **HTTP semantics:** `GET`, `POST`, resource/URI meaning, `200`/`404`/`503` statuses, header fields such as `Accept`, `Content-Type`, `Cache-Control`, `If-None-Match` preconditions, and bodies. These core rules generally **do not change just because the HTTP version changes**.
+2. **Message representation and framing:** bytes on the wire are organized into start line/headers/body in HTTP/1.x, or into **frames/streams** in HTTP/2 and HTTP/3. This is the area that changes noticeably between versions.
+3. **Transport and security:** HTTP/1.x/HTTP/2 usually run over TCP; HTTPS uses appropriate TLS. HTTP/3 runs over **QUIC over UDP**, integrating security based on TLS 1.3. Transport affects handshakes, packet loss, concurrent transmission, and connections.
 
 ```mermaid
 flowchart TB
-    S["HTTP semantics chung\nURI, method, status, fields, representation"] --> V{"Phiên bản trên chặng này?"}
+    S["Shared HTTP semantics\nURI, method, status, fields, representation"] --> V{"Version on this hop?"}
     V --> A["HTTP/1.0, HTTP/1.1\nTextual message framing"]
     V --> B["HTTP/2\nBinary frames + streams + HPACK"]
     V --> C["HTTP/3\nQUIC streams + frames + QPACK"]
-    A --> T1["TCP\nHTTPS thêm TLS"]
-    B --> T2["TCP\nHTTPS thêm TLS"]
-    C --> T3["QUIC trên UDP\nTLS 1.3 tích hợp"]
+    A --> T1["TCP\nHTTPS adds TLS"]
+    B --> T2["TCP\nHTTPS adds TLS"]
+    C --> T3["QUIC over UDP\nIntegrated TLS 1.3"]
 ```
 
-Một câu hỏi thiết thực khi debug: **đang bàn về thay đổi ý nghĩa HTTP hay thay đổi cách chuyên chở cùng ý nghĩa ấy?** Ví dụ, `404 Not Found` không trở thành một mã lỗi khác ở HTTP/3; trái lại, `Transfer-Encoding: chunked` của HTTP/1.1 **không phải** cách HTTP/2/3 phân chia dữ liệu.
+A practical question when debugging: **are we talking about a change in HTTP meaning or a change in how that same meaning is carried?** For example, `404 Not Found` does not become a different error code in HTTP/3; on the other hand, HTTP/1.1's `Transfer-Encoding: chunked` is **not** how HTTP/2/3 split data.
 
-## 2. Bảng so sánh nhanh bốn phiên bản
+## 2. Quick Comparison Table of the Four Versions
 
-| Tiêu chí | HTTP/1.0 | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Criterion | HTTP/1.0 | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- | --- |
-| Ngữ nghĩa URI, method, status, field | Cùng họ HTTP, một số tính năng sau này được bổ sung | HTTP semantics hiện đại | Giữ HTTP semantics | Giữ HTTP semantics |
-| Biểu diễn trên đường truyền | Dòng mở đầu và headers dạng văn bản | Dòng mở đầu và headers dạng văn bản | **Binary frames** trên streams | **HTTP/3 frames** trên QUIC streams |
-| Transport thông dụng | TCP | TCP | TCP | **QUIC trên UDP** |
-| Bảo mật thường gặp | HTTP hoặc HTTPS/TLS | HTTP hoặc HTTPS/TLS | HTTPS/TLS phổ biến; có trường hợp cleartext `h2c` | QUIC tích hợp TLS 1.3 |
-| Kết nối mặc định | Thường đóng sau response; có triển khai keep-alive mở rộng | **Persistent** mặc định, trừ khi đóng theo quy tắc | Một connection có nhiều stream | Một QUIC connection có nhiều stream |
-| Nhiều request cùng lúc trên một connection | Không có multiplexing tiêu chuẩn | Pipelining tồn tại về cơ chế nhưng ít dùng; không multiplex như HTTP/2 | **Có**, multiplexing HTTP streams | **Có**, QUIC streams |
-| Nén header | Không tích hợp | Không tích hợp | **HPACK** | **QPACK** |
-| Phân định body | Độ dài hoặc đóng kết nối tùy thông điệp | `Content-Length`, chunked, hoặc quy tắc riêng | DATA frames và cờ kết thúc stream | DATA frames/QUIC stream kết thúc theo quy tắc |
-| HOL blocking | Chờ theo thứ tự xử lý hoặc phải mở nhiều connection | Response pipelining giữ thứ tự; nhiều connection có thể giảm ảnh hưởng | Không có HOL ở tầng HTTP stream ordering, nhưng **TCP packet loss** có thể chặn cả connection | QUIC tránh HOL giữa streams do mất gói trên transport; không loại bỏ mọi chậm trễ |
-| Điểm mạnh nổi bật | Đơn giản và dễ đọc | Host-based virtual hosting, kết nối tái sử dụng, ngữ nghĩa phổ biến | Multiplexing hiệu quả, nén header | QUIC stream independence, khả năng thích ứng khi mạng thay đổi |
+| URI, method, status, field semantics | Same HTTP family; some features were added later | Modern HTTP semantics | Preserves HTTP semantics | Preserves HTTP semantics |
+| Wire representation | Textual start line and headers | Textual start line and headers | **Binary frames** over streams | **HTTP/3 frames** over QUIC streams |
+| Common transport | TCP | TCP | TCP | **QUIC over UDP** |
+| Common security | HTTP or HTTPS/TLS | HTTP or HTTPS/TLS | HTTPS/TLS common; cleartext `h2c` cases exist | QUIC integrates TLS 1.3 |
+| Default connection behavior | Usually closed after response; keep-alive extensions exist | **Persistent** by default, unless closed per rules | One connection has multiple streams | One QUIC connection has multiple streams |
+| Multiple concurrent requests on one connection | No standard multiplexing | Pipelining exists as a mechanism but is rarely used; does not multiplex like HTTP/2 | **Yes**, multiplexing HTTP streams | **Yes**, QUIC streams |
+| Header compression | Not built in | Not built in | **HPACK** | **QPACK** |
+| Body delimiting | Length or closing connection depending on message | `Content-Length`, chunked, or specific rules | DATA frames and end-of-stream flag | DATA frames/QUIC stream ended per rules |
+| HOL blocking | Wait in processing order or must open multiple connections | Response pipelining preserves order; multiple connections can reduce impact | No HOL at HTTP stream ordering layer, but **TCP packet loss** can block the entire connection | QUIC avoids HOL between streams due to transport packet loss; does not eliminate all delays |
+| Notable strengths | Simple and readable | Host-based virtual hosting, connection reuse, ubiquitous semantics | Efficient multiplexing, header compression | QUIC stream independence, adaptability on network changes |
 
-Bảng mô tả đặc tính giao thức. **Hiệu năng thật** phụ thuộc RTT, tỷ lệ mất gói, cấu hình server/client, cache, kích thước tài nguyên, số lượng kết nối và các chặng proxy. Không thể kết luận “HTTP/3 luôn nhanh hơn HTTP/2” chỉ từ tên version.
+This table describes protocol characteristics. **Actual performance** depends on RTT, packet loss rate, server/client configuration, caching, resource size, connection count, and proxy hops. You cannot conclude "HTTP/3 is always faster than HTTP/2" from the version name alone.
 
-## 3. Cùng một API, cùng một ngữ nghĩa HTTP
+## 3. Same API, Same HTTP Semantics
 
-Giả sử API hỗ trợ:
+Suppose an API supports:
 
-- `GET /v1/products/42`: lấy sản phẩm.
-- `POST /v1/orders`: tạo đơn hàng.
-- `GET /v1/products/999`: có thể trả `404 Not Found` nếu không tồn tại.
-- `GET /v1/products/42` với `If-None-Match`: có thể trả `304 Not Modified` khi biểu diễn chưa thay đổi.
+- `GET /v1/products/42`: retrieve a product.
+- `POST /v1/orders`: create an order.
+- `GET /v1/products/999`: may return `404 Not Found` if it does not exist.
+- `GET /v1/products/42` with `If-None-Match`: may return `304 Not Modified` when the representation has not changed.
 
-Một HTTP/1.1 request minh họa:
+An illustrative HTTP/1.1 request:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -70,7 +70,7 @@ Accept-Language: vi
 
 ```
 
-Và response:
+And the response:
 
 ```http
 HTTP/1.1 200 OK
@@ -82,26 +82,26 @@ Vary: Accept-Language
 {"id":42,"name":"Bình giữ nhiệt","priceVnd":250000}
 ```
 
-Bỏ qua các khác biệt về khả năng sẵn có trong triển khai, **ý nghĩa** của ví dụ vẫn như nhau ở các phiên bản:
+Setting aside differences in implementation availability, the **meaning** of the example remains the same across versions:
 
-| Thông tin | Ngữ nghĩa |
+| Information | Semantics |
 | --- | --- |
-| URI `https://api.example.test/v1/products/42` | Xác định tài nguyên đích qua scheme, authority, path; query nếu có |
-| Method `GET` | Yêu cầu đọc biểu diễn; safe và idempotent theo quy tắc HTTP |
-| `Accept: application/json` | Client thể hiện định dạng response mong muốn |
-| `Accept-Language: vi` | Client nêu ưu tiên ngôn ngữ |
-| `200 OK` | Request đã thành công theo ngữ nghĩa HTTP |
-| `Content-Type` | Media type của representation body |
-| `Cache-Control` | Quy tắc cache dùng lại response |
-| `ETag` | Validator cho representation |
-| `Vary` | Cho cache biết request field nào ảnh hưởng biến thể biểu diễn |
-| JSON body | Dữ liệu được trả, không phải cấu trúc frame giao thức |
+| URI `https://api.example.test/v1/products/42` | Identifies the target resource via scheme, authority, path; query if present |
+| Method `GET` | Requests reading a representation; safe and idempotent per HTTP rules |
+| `Accept: application/json` | Client indicates preferred response format |
+| `Accept-Language: vi` | Client states language preference |
+| `200 OK` | Request succeeded according to HTTP semantics |
+| `Content-Type` | Media type of the representation body |
+| `Cache-Control` | Rules for caches to reuse the response |
+| `ETag` | Validator for the representation |
+| `Vary` | Tells caches which request fields affect representation variants |
+| JSON body | Returned data, not a protocol frame structure |
 
-**Đừng so version bằng cách hỏi method `GET` có đổi thành một lệnh QUIC khác hay không.** HTTP/2/3 vẫn biểu diễn method HTTP, chỉ chuyển nó trong một cấu trúc khác.
+**Do not compare versions by asking whether the `GET` method changes into a different QUIC command.** HTTP/2/3 still represent HTTP methods, just carrying them in a different structure.
 
-## 4. HTTP/1.0: mỗi kết nối thường phục vụ một lượt request–response
+## 4. HTTP/1.0: Each Connection Usually Serves One Request–Response Exchange
 
-HTTP/1.0 dùng thông điệp dạng văn bản, với request/status line và headers. Ví dụ:
+HTTP/1.0 uses textual messages, with a request/status line and headers. Example:
 
 ```http
 GET /v1/products/42 HTTP/1.0
@@ -117,11 +117,11 @@ Content-Length: 9
 {"id":42}
 ```
 
-Body ASCII `{"id":42}` trong ví dụ có đúng **9 byte**, tương ứng `Content-Length: 9`. Khi triển khai thật, **giá trị phải khớp chính xác số byte body**; với UTF-8 tiếng Việt, số byte có thể khác số ký tự.
+The ASCII body `{"id":42}` in this example is exactly **9 bytes**, matching `Content-Length: 9`. In real implementations, **the value must match the exact number of body bytes**; with UTF-8 Vietnamese text, the byte count may differ from the character count.
 
-### 4.1. Đặc điểm kết nối
+### 4.1. Connection Characteristics
 
-Ở mô hình HTTP/1.0 truyền thống, mỗi kết nối TCP thường xử lý một request/response rồi đóng:
+In the traditional HTTP/1.0 model, each TCP connection typically handles one request/response and then closes:
 
 ```mermaid
 sequenceDiagram
@@ -131,26 +131,26 @@ sequenceDiagram
     Note over C,O: TCP connection #1
     C->>O: GET /a HTTP/1.0
     O-->>C: 200 OK + body
-    Note over C,O: Đóng connection #1
+    Note over C,O: Close connection #1
 
     Note over C,O: TCP connection #2
     C->>O: GET /b HTTP/1.0
     O-->>C: 200 OK + body
-    Note over C,O: Đóng connection #2
+    Note over C,O: Close connection #2
 ```
 
-Việc mở lại TCP có chi phí handshake và quản lý socket. Nếu dùng HTTPS, còn có chi phí TLS tương ứng, dù các tối ưu bảo mật/connection ở tầng khác có thể giảm bớt.
+Reopening TCP incurs handshake and socket management costs. If HTTPS is used, there is also corresponding TLS overhead, although security/connection optimizations at other layers may reduce it.
 
-### 4.2. Hai điểm không nên hiểu sai
+### 4.2. Two Points Not to Misunderstand
 
-- **HTTP/1.0 không bắt buộc mọi request đều thiếu `Host`.** HTTP/1.0 tồn tại trước khi cơ chế host-based routing trở thành yêu cầu phổ biến; một số client vẫn gửi `Host` hoặc hỗ trợ mở rộng. Đừng dùng ví dụ ngắn để kết luận server chỉ nhận IP một cách tuyệt đối.
-- **Không phải mọi triển khai HTTP/1.0 đều đóng connection ngay.** Một số hệ thống hỗ trợ mở rộng `Keep-Alive` và các thỏa thuận giữa hai bên. Tuy nhiên, **persistent connection mặc định** là điểm thay đổi quan trọng ở HTTP/1.1, không phải tính năng nền tảng như nhau của HTTP/1.0.
+- **HTTP/1.0 does not require every request to omit `Host`.** HTTP/1.0 existed before host-based routing became a widespread requirement; some clients still send `Host` or support extensions. Do not use a short example to conclude that servers strictly accept only IP addresses.
+- **Not every HTTP/1.0 implementation closes the connection immediately.** Some systems support `Keep-Alive` extensions and bilateral agreements. However, **persistent connections by default** is a key change in HTTP/1.1, not an identical baseline feature of HTTP/1.0.
 
-Khi cần làm bài thực hành, hãy phân biệt **quy tắc phiên bản** và **mở rộng tương thích của một sản phẩm cụ thể**.
+When doing practical exercises, distinguish **version rules** from **compatibility extensions of a specific product**.
 
-## 5. HTTP/1.1: Host, persistent connection và framing rõ hơn
+## 5. HTTP/1.1: Host, Persistent Connections, and Clearer Framing
 
-HTTP/1.1 vẫn có request line/status line dạng văn bản. Ví dụ:
+HTTP/1.1 still has textual request lines/status lines. Example:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -159,32 +159,32 @@ Accept: application/json
 
 ```
 
-Khác với HTTP/1.0 điển hình, HTTP/1.1 **yêu cầu trường `Host`** trong request theo những quy tắc tương ứng và định nghĩa cơ chế persistent connection mặc định.
+Unlike typical HTTP/1.0, HTTP/1.1 **requires the `Host` field** in requests under the corresponding rules and defines a persistent connection mechanism by default.
 
-### 5.1. Persistent connection / keep-alive
+### 5.1. Persistent Connection / Keep-Alive
 
-Một TCP connection có thể mang nhiều request liên tiếp, giúp tránh mở kết nối liên tục:
+One TCP connection can carry multiple sequential requests, avoiding opening new connections repeatedly:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant O as HTTP/1.1 server
 
-    Note over C,O: Một TCP connection được tái sử dụng
+    Note over C,O: One TCP connection is reused
     C->>O: GET /a HTTP/1.1
-    O-->>C: 200 OK + body của /a
+    O-->>C: 200 OK + body of /a
     C->>O: GET /b HTTP/1.1
-    O-->>C: 200 OK + body của /b
+    O-->>C: 200 OK + body of /b
     C->>O: POST /v1/cart HTTP/1.1
     O-->>C: 201 Created
-    Note over C,O: Connection đóng khi hết hạn/được yêu cầu
+    Note over C,O: Connection closes upon expiration/request
 ```
 
-`Connection: keep-alive` không phải một câu lệnh **bắt buộc phải gửi ở mọi request HTTP/1.1**; kết nối đã persistent theo mặc định trong điều kiện thông điệp cho phép. `Connection: close` thông báo mong muốn đóng kết nối sau khi xử lý response tương ứng theo quy tắc.
+`Connection: keep-alive` is not a directive that **must be sent on every HTTP/1.1 request**; the connection is already persistent by default provided the messages allow it. `Connection: close` announces the intent to close the connection after processing the corresponding response according to the rules.
 
-### 5.2. HTTP/1.1 pipelining không phải multiplexing
+### 5.2. HTTP/1.1 Pipelining Is Not Multiplexing
 
-HTTP/1.1 có cơ chế **pipelining**, theo đó client có thể gửi nhiều request trước khi nhận response đầu tiên. Tuy nhiên, các response trên cùng kết nối phải được trả **đúng thứ tự request**, nên response chậm ở đầu có thể giữ các response phía sau. Vì vậy pipelining không trở thành kỹ thuật phổ biến ở nhiều trình duyệt và hạ tầng.
+HTTP/1.1 has a **pipelining** mechanism whereby a client can send multiple requests before receiving the first response. However, responses on the same connection must be returned **in the exact order of requests**, so a slow response at the front can hold back subsequent responses. For this reason, pipelining did not become widespread in many browsers and infrastructures.
 
 ```mermaid
 sequenceDiagram
@@ -192,18 +192,18 @@ sequenceDiagram
     participant O as HTTP/1.1 server
     C->>O: GET /slow
     C->>O: GET /fast (pipelined)
-    Note over O: Response phải giữ thứ tự tương ứng
-    O-->>C: 200 cho /slow
-    O-->>C: 200 cho /fast
+    Note over O: Responses must preserve corresponding order
+    O-->>C: 200 for /slow
+    O-->>C: 200 for /fast
 ```
 
-Đây là một dạng **head-of-line blocking ở tầng HTTP message ordering**. Trình duyệt có thể mở **nhiều TCP connections song song** để giảm ảnh hưởng của một kết nối chậm, nhưng phải trả chi phí kết nối, TLS và tài nguyên bổ sung.
+This is a form of **head-of-line blocking at the HTTP message ordering layer**. Browsers can open **multiple parallel TCP connections** to reduce the impact of a slow connection, at the cost of additional connections, TLS, and resources.
 
-**Không gọi “persistent connection” là “multiplexing”.** HTTP/1.1 cho phép dùng lại connection, không mang nhiều stream response độc lập như HTTP/2.
+**Do not call "persistent connection" "multiplexing".** HTTP/1.1 allows connection reuse, not carrying multiple independent response streams like HTTP/2.
 
-### 5.3. Framing body trong HTTP/1.1
+### 5.3. Body Framing in HTTP/1.1
 
-Có các cách biết response body kết thúc ở đâu; ví dụ thông điệp có độ dài xác định:
+There are ways to know where a response body ends; for example, a message with a known length:
 
 ```http
 HTTP/1.1 200 OK
@@ -213,9 +213,9 @@ Content-Length: 11
 {"ok":true}
 ```
 
-Body `{"ok":true}` đúng 11 byte ASCII ở ví dụ này, nên `Content-Length: 11` tương ứng. Khi body là tiếng Việt UTF-8, số **byte** có thể khác số ký tự.
+The body `{"ok":true}` is exactly 11 ASCII bytes in this example, so `Content-Length: 11` matches. When the body is UTF-8 Vietnamese text, the number of **bytes** can differ from the number of characters.
 
-Hoặc dùng **chunked transfer coding** khi phù hợp trong HTTP/1.1:
+Or use **chunked transfer coding** when appropriate in HTTP/1.1:
 
 ```http
 HTTP/1.1 200 OK
@@ -230,33 +230,33 @@ Hello
 
 ```
 
-Chuỗi trên minh họa cấu trúc chunk: dòng hex kích thước, dữ liệu chunk, tiếp tục cho tới chunk có size `0`; trên wire, các dòng/chunk delimiter phải dùng CRLF theo quy tắc. `5` và `6` là độ dài byte của `Hello` và ` World`. `Transfer-Encoding: chunked` **là cơ chế framing của HTTP/1.1**, không phải phép nén `gzip` và không được đưa sang HTTP/2/3 theo cách giữ nguyên header này.
+The sequence above illustrates chunk structure: hex size line, chunk data, continuing until a chunk of size `0`; on the wire, lines/chunk delimiters must use CRLF per the rules. `5` and `6` are the byte lengths of `Hello` and ` World`. `Transfer-Encoding: chunked` **is an HTTP/1.1 framing mechanism**, not `gzip` compression, and must not be carried over to HTTP/2/3 by keeping this header as-is.
 
-### 5.4. Ranh giới kết nối với thông điệp
+### 5.4. Connection Boundaries and Messages
 
-Để giữ kết nối mở an toàn, phía nhận phải biết đâu là phần kết của mỗi thông điệp. Một response thiếu cách xác định body length có thể phải dựa vào **đóng kết nối** trong những trường hợp HTTP/1.x cho phép, khiến kết nối đó không tiếp tục phục vụ response kế tiếp.
+To keep a connection open safely, the receiver must know where each message ends. A response lacking a way to determine body length may have to rely on **closing the connection** in cases allowed by HTTP/1.x, preventing that connection from serving subsequent responses.
 
-Không tự suy rằng mọi response đều có body. Các trường hợp như `HEAD`, `204 No Content` và `304 Not Modified` có quy tắc không mang response body. HTTP/1.1 còn có `100 Continue` hỗ trợ một số quy trình gửi request body, nhưng không làm thay đổi ý nghĩa của request chính.
+Do not assume every response has a body. Cases such as `HEAD`, `204 No Content`, and `304 Not Modified` have rules specifying no response body. HTTP/1.1 also has `100 Continue` to assist certain request body sending flows, without altering the meaning of the main request.
 
-## 6. HTTP/2: cùng HTTP semantics, binary frames và multiplexing
+## 6. HTTP/2: Same HTTP Semantics, Binary Frames, and Multiplexing
 
-HTTP/2 thay cách biểu diễn trên đường truyền. Thay vì gửi những dòng văn bản tự do phân cách bằng CRLF như HTTP/1.1, HTTP/2 truyền **binary frames** trên các **stream**. Mỗi HTTP request–response tương ứng với một stream logic được đánh số trong connection.
+HTTP/2 changes the wire representation. Instead of sending free-form text lines delimited by CRLF like HTTP/1.1, HTTP/2 transmits **binary frames** over **streams**. Each HTTP request–response corresponds to a numbered logical stream within the connection.
 
-### 6.1. Một request HTTP/2 trông như thế nào về mặt ý nghĩa?
+### 6.1. What Does an HTTP/2 Request Look Like Conceptually?
 
-Ví dụ cùng request `GET /v1/products/42` được mô tả ở mức cấu trúc (không phải raw bytes):
+Example of the same `GET /v1/products/42` request described at a structural level (not raw bytes):
 
 ```text
-HTTP/2 request trên stream N
+HTTP/2 request on stream N
   HEADERS:
     :method    = GET
     :scheme    = https
     :authority = api.example.test
     :path      = /v1/products/42
     accept     = application/json
-  END_STREAM (request này không có body)
+  END_STREAM (this request has no body)
 
-HTTP/2 response trên cùng stream N
+HTTP/2 response on the same stream N
   HEADERS:
     :status       = 200
     content-type  = application/json
@@ -266,77 +266,77 @@ HTTP/2 response trên cùng stream N
   END_STREAM
 ```
 
-Các trường bắt đầu bằng dấu hai chấm là **pseudo-header fields**: `:method`, `:scheme`, `:authority`, `:path` và `:status` biểu diễn thông tin mà HTTP/1.1 đặt ở request/status line và `Host`. Chúng có quy tắc riêng về vị trí, cú pháp và các trường hợp đặc biệt; không phải header ứng dụng có thể tùy ý đặt tên.
+Fields starting with a colon are **pseudo-header fields**: `:method`, `:scheme`, `:authority`, `:path`, and `:status` represent information that HTTP/1.1 places in the request/status line and `Host`. They have specific rules for placement, syntax, and special cases; they are not application headers you can name arbitrarily.
 
-**Đây là diễn giải để đọc**, không phải văn bản HTTP/2 thực sự truyền nguyên xi trên socket. Dữ liệu thực tế nằm trong HEADERS/DATA frames, có thể đi qua nhiều frame và được nén metadata theo giao thức.
+**This is a readable representation**, not actual HTTP/2 text sent verbatim over a socket. Real data resides in HEADERS/DATA frames, can span multiple frames, and has metadata compressed according to the protocol.
 
-### 6.2. Multiplexing: nhiều stream trên một TCP connection
+### 6.2. Multiplexing: Multiple Streams on One TCP Connection
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/2 client
     participant O as HTTP/2 server
 
-    Note over C,O: Một TCP/TLS connection
+    Note over C,O: One TCP/TLS connection
     C->>O: Stream 1: GET /a
     C->>O: Stream 3: GET /b
     C->>O: Stream 5: GET /c
-    O-->>C: Stream 3: HEADERS + DATA cho /b
-    O-->>C: Stream 1: HEADERS + DATA cho /a
-    O-->>C: Stream 5: HEADERS + DATA cho /c
-    Note over C,O: Frames từ các stream có thể xen kẽ
+    O-->>C: Stream 3: HEADERS + DATA for /b
+    O-->>C: Stream 1: HEADERS + DATA for /a
+    O-->>C: Stream 5: HEADERS + DATA for /c
+    Note over C,O: Frames from streams can be interleaved
 ```
 
-Không giống pipeline HTTP/1.1, HTTP/2 có thể truyền frame của nhiều stream đan xen và cho response **hoàn tất theo thứ tự khác** thứ tự request. Mỗi stream có flow-control riêng, trong khi connection cũng có flow-control; implementation phải tôn trọng cả hai loại giới hạn.
+Unlike HTTP/1.1 pipelining, HTTP/2 can interleave frames of multiple streams and allow responses to **complete in a different order** from requests. Each stream has its own flow control, while the connection also has flow control; implementations must respect both limits.
 
-### 6.3. HPACK: nén headers, không phải nén JSON body
+### 6.3. HPACK: Compressing Headers, Not Compressing JSON Bodies
 
-Các HTTP request thường lặp nhiều header như `:authority`, `accept`, `user-agent`. HTTP/2 dùng **HPACK** để giảm chi phí biểu diễn header fields bằng bảng tĩnh/động và các kỹ thuật mã hóa. Điều này không đồng nghĩa **body JSON** được tự động nén.
+HTTP requests often repeat headers such as `:authority`, `accept`, and `user-agent`. HTTP/2 uses **HPACK** to reduce the overhead of representing header fields via static/dynamic tables and encoding techniques. This does not mean **JSON bodies** are automatically compressed.
 
-- **HPACK:** nén/biểu diễn **HTTP header fields** trong HTTP/2.
-- **`Content-Encoding: gzip` hoặc `br`:** mô tả nén **representation/body**, có thể dùng ở HTTP/1.1, HTTP/2 và HTTP/3 nếu được thương lượng.
-- **TLS encryption:** bảo vệ dữ liệu truyền trên một chặng bảo mật, không phải media type hoặc content coding.
+- **HPACK:** compresses/encodes **HTTP header fields** in HTTP/2.
+- **`Content-Encoding: gzip` or `br`:** describes **representation/body** compression, usable in HTTP/1.1, HTTP/2, and HTTP/3 when negotiated.
+- **TLS encryption:** protects data transmitted over a secure hop, not a media type or content coding.
 
-Một số trường nhạy cảm cần xử lý chính sách nén phù hợp để giảm rủi ro lộ thông tin qua độ dài/biến thiên nén; đừng sử dụng việc “có HPACK” như biện pháp bảo vệ secret.
+Certain sensitive fields require appropriate compression policies to mitigate information leakage risks via length/compression variations; do not rely on "having HPACK" as a secret-protection measure.
 
-### 6.4. HTTP/2 vẫn dùng TCP
+### 6.4. HTTP/2 Still Uses TCP
 
-Multiplexing loại bỏ ràng buộc response phải trả theo thứ tự của HTTP/1.1, nhưng **TCP vẫn cung cấp dòng byte có thứ tự cho toàn bộ connection**. Nếu gói TCP bị mất, các byte phía sau chưa được truyền lên tầng HTTP/2 cho tới khi phần bị mất được phục hồi. Điều đó có thể tạm chặn **nhiều HTTP/2 streams** cùng chia sẻ TCP connection.
+Multiplexing removes HTTP/1.1's constraint that responses be returned in order, but **TCP still provides an ordered byte stream for the entire connection**. If a TCP packet is lost, subsequent bytes are not delivered up to the HTTP/2 layer until the lost portion is recovered. That can temporarily block **multiple HTTP/2 streams** sharing the TCP connection.
 
-Đây là **head-of-line blocking ở tầng transport/TCP**, khác với HOL do response ordering của HTTP/1.1.
+This is **head-of-line blocking at the transport/TCP layer**, distinct from HOL caused by HTTP/1.1 response ordering.
 
 ```text
 HTTP/2 streams:   stream A   stream B   stream C
                         \       |       /
-TCP connection:       một dòng byte có thứ tự
+TCP connection:       one ordered byte stream
                              |
-                       Mất TCP segment
+                       Lost TCP segment
                              |
-                 Dữ liệu nhiều stream chờ phục hồi
+                 Data for multiple streams waits for recovery
 ```
 
-Vì thế “HTTP/2 có multiplexing” **không** đồng nghĩa “không bao giờ bị HOL blocking”.
+Therefore, "HTTP/2 has multiplexing" does **not** mean "never experiences HOL blocking".
 
-## 7. HTTP/3: HTTP trên QUIC, không dùng TCP
+## 7. HTTP/3: HTTP over QUIC, Not Using TCP
 
-HTTP/3 tiếp tục giữ ngữ nghĩa của HTTP nhưng vận chuyển qua **QUIC**. QUIC sử dụng UDP làm nền, tích hợp TLS 1.3, quản lý connection, congestion control, retransmission và **nhiều stream độc lập** ở tầng transport.
+HTTP/3 continues to preserve HTTP semantics but transports them over **QUIC**. QUIC uses UDP as its foundation, integrates TLS 1.3, and manages connections, congestion control, retransmission, and **multiple independent streams** at the transport layer.
 
 ```mermaid
 flowchart TB
     H["HTTP/3 semantics\nmethod, status, fields, body"] --> F["HTTP/3 framing + QPACK"]
     F --> Q["QUIC streams + flow/congestion control"]
     Q --> U["UDP datagrams\nInternet network"]
-    Q --- T["TLS 1.3 tích hợp vào QUIC"]
+    Q --- T["TLS 1.3 integrated into QUIC"]
 ```
 
-### 7.1. Mỗi HTTP request–response dùng một QUIC stream phù hợp
+### 7.1. Each HTTP Request–Response Uses an Appropriate QUIC Stream
 
-HTTP/3 có **HTTP/3 frames** như HEADERS và DATA, nhưng chúng được vận chuyển qua **QUIC streams**, không qua một TCP byte stream duy nhất. Nó dùng **QPACK** để nén header fields, thiết kế thích ứng với việc các stream QUIC có thể tiến triển độc lập và không cùng thứ tự giao hàng.
+HTTP/3 has **HTTP/3 frames** such as HEADERS and DATA, but they are transported over **QUIC streams**, not over a single TCP byte stream. It uses **QPACK** to compress header fields, designed to accommodate QUIC streams progressing independently and arriving out of order.
 
-Biểu diễn khái niệm:
+Conceptual representation:
 
 ```text
-HTTP/3 request (một request stream)
+HTTP/3 request (a request stream)
   HEADERS:
     :method    = GET
     :scheme    = https
@@ -344,98 +344,98 @@ HTTP/3 request (một request stream)
     :path      = /v1/products/42
     accept     = application/json
 
-HTTP/3 response (cùng request stream)
+HTTP/3 response (same request stream)
   HEADERS: :status = 200; content-type = application/json
   DATA:   {"id":42,"name":"Bình giữ nhiệt"}
 ```
 
-HTTP/3 **không phải** HTTP/2 frames được gửi y nguyên trên UDP. Cả HTTP/2 và HTTP/3 dùng các tên HEADERS/DATA/pseudo-header tương tự ở mức logic, nhưng **cách framing, xử lý stream và nén header khác nhau**.
+HTTP/3 is **not** HTTP/2 frames sent verbatim over UDP. Both HTTP/2 and HTTP/3 use similar logical names for HEADERS/DATA/pseudo-headers, but **framing, stream handling, and header compression differ**.
 
-### 7.2. Mất gói không bắt buộc chặn stream khác
+### 7.2. Packet Loss Does Not Necessarily Block Other Streams
 
-Trong QUIC, mất dữ liệu thuộc một stream không khiến transport phải giữ lại mọi dữ liệu đã nhận của các stream khác chỉ để khôi phục thứ tự của một **dòng byte TCP chung**. Các stream khác có thể tiếp tục cung cấp dữ liệu hoàn chỉnh cho ứng dụng khi điều kiện cho phép.
+In QUIC, losing data belonging to one stream does not force the transport to hold back all already-received data of other streams solely to restore the order of a **shared TCP byte stream**. Other streams can continue delivering complete data to the application when conditions allow.
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/3 client
     participant O as HTTP/3 server
 
-    Note over C,O: Một QUIC connection qua UDP
+    Note over C,O: One QUIC connection over UDP
     C->>O: Request stream A: GET /slow
     C->>O: Request stream B: GET /fast
-    Note over C,O: Một packet mang dữ liệu stream A bị mất
-    O-->>C: Stream B: response hoàn tất
-    Note over C,O: Dữ liệu stream A được truyền lại khi cần
-    O-->>C: Stream A: response hoàn tất sau
+    Note over C,O: A packet carrying stream A data is lost
+    O-->>C: Stream B: response complete
+    Note over C,O: Stream A data is retransmitted as needed
+    O-->>C: Stream A: response completes later
 ```
 
-Điều này **giảm HOL giữa streams ở tầng transport**, nhưng không làm mạng hết nghẽn, mất gói hay giới hạn băng thông. QUIC connection vẫn có **congestion control chung**, flow-control và giới hạn tài nguyên; nếu bottleneck ở database hoặc server thì HTTP/3 không tự xử lý được.
+This **reduces HOL between streams at the transport layer**, but does not eliminate network congestion, packet loss, or bandwidth limits. The QUIC connection still has **shared congestion control**, flow control, and resource limits; if the bottleneck is in the database or server, HTTP/3 cannot fix it on its own.
 
-### 7.3. QUIC connection migration và 0-RTT
+### 7.3. QUIC Connection Migration and 0-RTT
 
-QUIC có cơ chế **connection IDs** và hỗ trợ **connection migration** trong các điều kiện thích hợp, nên khi thiết bị chuyển từ Wi-Fi sang mạng di động, kết nối có thể tiếp tục sau khi xác minh đường đi thay vì buộc dựa cố định vào cùng cặp địa chỉ/port. Việc này còn phụ thuộc triển khai, policy và trạng thái mạng; không được hứa “mọi cuộc gọi HTTP/3 luôn sống sót khi đổi mạng”.
+QUIC has **connection IDs** and supports **connection migration** under appropriate conditions, so when a device switches from Wi-Fi to cellular, the connection can continue after path validation rather than being strictly tied to the same address/port pair. This still depends on implementation, policy, and network state; one should not promise "every HTTP/3 call always survives network switching".
 
-QUIC/TLS có khả năng tận dụng thông tin kết nối trước để giảm chi phí bắt tay, bao gồm **0-RTT early data** trong những điều kiện hỗ trợ. Dữ liệu 0-RTT có rủi ro **replay**: server và ứng dụng phải có chính sách chỉ chấp nhận các thao tác an toàn phù hợp. Không coi 0-RTT là lý do tự gửi lại `POST` thanh toán hay đặt hàng.
+QUIC/TLS can leverage prior connection information to reduce handshake overhead, including **0-RTT early data** under supported conditions. 0-RTT data carries **replay** risks: servers and applications must enforce policies accepting only appropriate safe operations. Do not treat 0-RTT as a reason to automatically resend a payment or order `POST`.
 
-### 7.4. HTTP/3 không bảo đảm được chọn trong mọi mạng
+### 7.4. HTTP/3 Is Not Guaranteed to Be Selected on Every Network
 
-Hỗ trợ HTTP/3 phụ thuộc client, server, edge/proxy, đường UDP/QUIC và cấu hình. Nếu đường UDP bị chặn hoặc client chưa hỗ trợ, hệ thống có thể **dùng phiên bản HTTP khác** theo khả năng thương lượng và chính sách. Việc fallback không thay đổi hợp đồng nghiệp vụ của `GET` hay `POST`, nhưng có thể thay đổi độ trễ và hiện tượng lỗi kết nối.
+HTTP/3 support depends on client, server, edge/proxy, UDP/QUIC path, and configuration. If UDP paths are blocked or the client lacks support, the system may **use another HTTP version** based on negotiation capabilities and policy. Falling back does not alter the business contract of `GET` or `POST`, though it can change latency and connection error symptoms.
 
-## 8. Head-of-line blocking: cùng tên, khác tầng
+## 8. Head-of-Line Blocking: Same Name, Different Layers
 
-Ba tình huống nên được vẽ riêng:
+Three situations should be drawn separately:
 
-| Trường hợp | Nguyên nhân chính | Hậu quả |
+| Case | Main cause | Consequence |
 | --- | --- | --- |
-| HTTP/1.1 pipelining | Response trên cùng kết nối phải theo thứ tự request | `GET /fast` phải chờ response `/slow` trước nó |
-| HTTP/2 trên TCP | TCP truyền một dòng byte có thứ tự; mất TCP segment | Nhiều HTTP/2 streams có thể bị chậm dù frame của chúng không phụ thuộc logic |
-| HTTP/3 trên QUIC | Stream transport độc lập hơn khi mất gói | Tránh HOL **giữa các stream do retransmission thứ tự TCP**, nhưng vẫn chịu congestion/flow control và chậm ở application |
+| HTTP/1.1 pipelining | Responses on the same connection must follow request order | `GET /fast` must wait for the preceding `/slow` response |
+| HTTP/2 over TCP | TCP delivers an ordered byte stream; lost TCP segment | Multiple HTTP/2 streams may be delayed even if their frames have no logical dependency |
+| HTTP/3 over QUIC | More independent transport streams on packet loss | Avoids HOL **between streams caused by TCP ordered retransmission**, though still subject to congestion/flow control and application slowness |
 
-Vì sao quan trọng? Nếu trang web tải nhiều ảnh:
+Why does this matter? If a web page loads many images:
 
-- HTTP/1.1 thường dùng nhiều kết nối để tăng song song.
-- HTTP/2 ghép nhiều yêu cầu vào ít kết nối hơn, giảm chi phí kết nối/header nhưng có thể gặp TCP-level HOL khi packet loss.
-- HTTP/3 giúp các stream bớt phụ thuộc vào thứ tự phục hồi của nhau; lợi ích có thể đáng kể ở mạng dễ mất gói, nhưng đo lường thực tế vẫn cần thiết.
+- HTTP/1.1 typically uses multiple connections to increase parallelism.
+- HTTP/2 multiplexes many requests onto fewer connections, reducing connection/header overhead, but can encounter TCP-level HOL on packet loss.
+- HTTP/3 helps streams depend less on each other's recovery order; benefits can be significant on lossy networks, though real-world measurement is still necessary.
 
-**Không gán lỗi nghiệp vụ “query database chậm” cho HTTP/2 HOL** nếu trace cho thấy request chỉ đang chờ trong handler. Chậm ở application, network và framing là các nguyên nhân khác nhau.
+**Do not blame a "slow database query" business bug on HTTP/2 HOL** if traces show the request simply waiting in the handler. Slowness in the application, network, and framing are distinct causes.
 
-## 9. Những gì vẫn giữ nguyên ở cả bốn phiên bản
+## 9. What Stays the Same Across All Four Versions
 
-Phần cốt lõi quan trọng nhất để đọc request–response đúng ngữ nghĩa không thay đổi chỉ vì thay version.
+The core parts most critical for reading request–response semantics accurately do not change merely by changing versions.
 
-### 9.1. URL và method
+### 9.1. URL and Method
 
-- **URL/URI:** scheme, authority, path, query vẫn xác định tài nguyên đích. Dạng biểu diễn trên wire khác nhau nhưng ý nghĩa tài nguyên không đổi.
-- **`GET` và `HEAD`:** safe và idempotent theo semantics. Response `HEAD` không có body, ngay cả khi GET tương ứng có body.
-- **`POST`:** thường dùng để xử lý dữ liệu hoặc tạo tài nguyên; không mặc định idempotent. Lặp lại sau timeout có thể tạo tác dụng phụ trùng.
-- **`PUT`, `DELETE`:** idempotent theo ngữ nghĩa phương thức; triển khai vẫn cần xử lý nhất quán, phân quyền và các side effect phụ trợ.
-- **`OPTIONS`:** hỏi khả năng giao tiếp, thường xuất hiện trong CORS preflight do trình duyệt; CORS không thay thế xác thực API.
+- **URL/URI:** scheme, authority, path, and query still identify the target resource. Wire representations differ, but resource meaning does not change.
+- **`GET` and `HEAD`:** safe and idempotent per semantics. A `HEAD` response has no body, even when the corresponding `GET` has a body.
+- **`POST`:** typically used to process data or create resources; not idempotent by default. Repeating after a timeout can create duplicate side effects.
+- **`PUT`, `DELETE`:** idempotent per method semantics; implementations still need consistent handling, authorization, and ancillary side effects.
+- **`OPTIONS`:** queries communication capabilities, often appearing in browser CORS preflights; CORS does not replace API authentication.
 
-### 9.2. Status code
+### 9.2. Status Codes
 
-| Status | Ý nghĩa vẫn giữ ở HTTP/1.x, HTTP/2, HTTP/3 |
+| Status | Meaning preserved across HTTP/1.x, HTTP/2, HTTP/3 |
 | --- | --- |
-| `200 OK` | Request thành công, body tùy method/tài nguyên |
-| `201 Created` | Tài nguyên đã được tạo; có thể có `Location` |
-| `204 No Content` | Thành công và không có response body |
-| `301` / `302` / `303` / `307` / `308` | Redirect; cách method/body được giữ hoặc thay đổi phụ thuộc mã và hành vi client |
-| `304 Not Modified` | Điều kiện kiểm tra representation thỏa mãn; **không có body** |
-| `400 Bad Request` | Request có lỗi thuộc phía client, như cú pháp không hợp lệ |
-| `401 Unauthorized` | Cần thông tin xác thực hợp lệ; phản hồi `401` có quy tắc challenge `WWW-Authenticate` |
-| `403 Forbidden` | Server hiểu nhưng từ chối thực hiện |
-| `404 Not Found` | Không tìm thấy hoặc không muốn tiết lộ sự tồn tại của tài nguyên |
-| `405 Method Not Allowed` | Method không được phép; kèm `Allow` |
-| `429 Too Many Requests` | Vượt rate limit theo chính sách |
-| `500 Internal Server Error` | Lỗi server không mong đợi |
-| `502 Bad Gateway` | Gateway nhận phản hồi upstream không hợp lệ trong ngữ cảnh phù hợp |
-| `503 Service Unavailable` | Tạm không thể phục vụ, thường do quá tải/bảo trì |
-| `504 Gateway Timeout` | Gateway không nhận được phản hồi upstream kịp thời |
+| `200 OK` | Request succeeded; body depends on method/resource |
+| `201 Created` | Resource was created; may include `Location` |
+| `204 No Content` | Success with no response body |
+| `301` / `302` / `303` / `307` / `308` | Redirect; whether method/body are preserved or changed depends on the code and client behavior |
+| `304 Not Modified` | Representation precondition matched; **no body** |
+| `400 Bad Request` | Client-side request error, such as invalid syntax |
+| `401 Unauthorized` | Valid authentication credentials required; `401` responses follow `WWW-Authenticate` challenge rules |
+| `403 Forbidden` | Server understood but refuses to fulfill |
+| `404 Not Found` | Not found or refusing to disclose resource existence |
+| `405 Method Not Allowed` | Method not allowed; accompanied by `Allow` |
+| `429 Too Many Requests` | Rate limit exceeded per policy |
+| `500 Internal Server Error` | Unexpected server error |
+| `502 Bad Gateway` | Gateway received an invalid upstream response in the given context |
+| `503 Service Unavailable` | Temporarily unable to serve, often due to overload/maintenance |
+| `504 Gateway Timeout` | Gateway did not receive a timely upstream response |
 
-**HTTP status không giống transport error**. DNS fail, TLS handshake fail hoặc connection reset có thể xảy ra khi **chưa có HTTP response**. Phiên bản HTTP không biến lỗi kết nối thành một status chuẩn `0`; một số API công cụ dùng số `0` như ký hiệu nội bộ, không phải mã status HTTP.
+**An HTTP status is not a transport error.** DNS failures, TLS handshake failures, or connection resets can happen **before any HTTP response exists**. HTTP versions do not turn connection errors into a standard status `0`; some tool APIs use `0` as an internal convention, not an HTTP status code.
 
-### 9.3. Cache và conditional request
+### 9.3. Caching and Conditional Requests
 
-Ví dụ header cho một representation công khai:
+Example headers for a public representation:
 
 ```http
 Cache-Control: public, max-age=60
@@ -443,15 +443,15 @@ ETag: "p42-v7"
 Vary: Accept-Language
 ```
 
-Cache ở trình duyệt hoặc CDN vẫn dựa vào semantics:
+Browser or CDN caches still rely on semantics:
 
-- `Cache-Control: max-age=60`: thời gian freshness theo current age của response.
-- `no-cache`: có thể lưu nhưng phải **revalidate trước khi dùng lại**, không đồng nghĩa `no-store`.
-- `no-store`: chỉ thị HTTP cache không lưu request/response tương ứng; không phải lệnh purge mọi cache khác.
-- `private`: shared cache không được lưu; private cache có thể lưu nếu hợp lệ.
-- `ETag` và `If-None-Match`: validator cho conditional request.
-- `304 Not Modified`: revalidation không cần gửi lại representation body.
-- `Vary`: phân biệt biến thể theo request fields như `Accept-Language`.
+- `Cache-Control: max-age=60`: freshness lifetime relative to the response's current age.
+- `no-cache`: may be stored, but must be **revalidated before reuse**; not synonymous with `no-store`.
+- `no-store`: instructs HTTP caches not to store the corresponding request/response; not a command to purge all other caches.
+- `private`: shared caches must not store; private caches may store if valid.
+- `ETag` and `If-None-Match`: validators for conditional requests.
+- `304 Not Modified`: revalidation without resending the representation body.
+- `Vary`: distinguishes variants by request fields such as `Accept-Language`.
 
 ```mermaid
 sequenceDiagram
@@ -460,17 +460,17 @@ sequenceDiagram
     participant O as Origin
 
     C->>E: GET /v1/products/42
-    Note over E: Bản lưu stale, có ETag
+    Note over E: Stale stored entry, has ETag
     E->>O: GET + If-None-Match: "p42-v7"
-    O-->>E: 304 Not Modified (không body)
-    E-->>C: 200 OK + body đã lưu
+    O-->>E: 304 Not Modified (no body)
+    E-->>C: 200 OK + stored body
 ```
 
-Sơ đồ này có thể hoạt động qua những chặng dùng HTTP version khác nhau. Nếu client tự gửi conditional request, chính client cũng có thể nhận `304`; việc cache trả `200` ở ví dụ phụ thuộc vào việc client không yêu cầu điều kiện và cache có representation phù hợp.
+This diagram can operate across hops using different HTTP versions. If the client sends a conditional request itself, the client may also receive `304`; whether the cache returns `200` in the example depends on the client not sending a precondition and the cache holding a suitable representation.
 
-### 9.4. Redirect
+### 9.4. Redirects
 
-Server hoặc proxy có thể trả:
+A server or proxy may return:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -478,13 +478,13 @@ Location: https://api.example.test/v2/products/42
 
 ```
 
-Đây là minh họa bằng ký pháp HTTP/1.1. Ở HTTP/2/3, response có cùng `:status = 308` và `location` theo biểu diễn của phiên bản đó. Vẫn là **HTTP redirect**, để client cân nhắc **tạo request mới**; không phải proxy âm thầm forward nội bộ.
+This is illustrated in HTTP/1.1 notation. In HTTP/2/3, the response has the same `:status = 308` and `location` in that version's representation. It is still an **HTTP redirect**, for the client to consider **making a new request**; it is not a proxy silently forwarding internally.
 
-Với `307` và `308`, client tự theo redirect phải giữ method và body. Với `303`, request tiếp theo thường dùng `GET` ngoại trừ `HEAD`. `301`/`302` có hành vi tương thích lịch sử với một số client, đặc biệt ở `POST`. Cần chú ý credential khi chuyển sang host khác.
+With `307` and `308`, a client following the redirect must preserve method and body. With `303`, the next request typically uses `GET` except for `HEAD`. `301`/`302` have historical compatibility behavior in some clients, especially with `POST`. Pay attention to credentials when redirecting to another host.
 
-### 9.5. Content negotiation
+### 9.5. Content Negotiation
 
-Client có thể gửi:
+A client may send:
 
 ```http
 Accept: application/json
@@ -492,77 +492,77 @@ Accept-Language: vi
 Accept-Encoding: gzip, br
 ```
 
-Origin quyết định representation phù hợp; proxy/cache phải giữ đúng biến thể. Trong mọi version:
+The origin decides the appropriate representation; proxies/caches must preserve the right variant. In all versions:
 
-- `Accept` nêu media type response mong muốn.
-- `Content-Type` mô tả media type của body đang được gửi.
-- `Accept-Language` gợi ý ngôn ngữ.
-- `Accept-Encoding` và `Content-Encoding` liên quan **content coding** như gzip/br, không phải HPACK, QPACK hay TLS.
-- `Vary` giúp cache phân biệt representation phụ thuộc request fields.
-- `406 Not Acceptable` hoặc `415 Unsupported Media Type` có thể được dùng theo ngữ nghĩa và hợp đồng API, không phải do HTTP/3 có status mới.
+- `Accept` states the desired response media type.
+- `Content-Type` describes the media type of the body being sent.
+- `Accept-Language` suggests language preference.
+- `Accept-Encoding` and `Content-Encoding` relate to **content coding** such as gzip/br, not HPACK, QPACK, or TLS.
+- `Vary` helps caches distinguish representations depending on request fields.
+- `406 Not Acceptable` or `415 Unsupported Media Type` can be used per HTTP semantics and API contract, not because HTTP/3 has new statuses.
 
-## 10. Framing và header: không “copy nguyên wire bytes” qua phiên bản
+## 10. Framing and Headers: Do Not "Copy Raw Wire Bytes" Across Versions
 
-Một reverse proxy có thể nhận HTTP/2 ở chặng trước rồi gửi HTTP/1.1 tới origin. Nó phải **dịch representation của thông điệp**, bảo toàn ngữ nghĩa phù hợp chứ không chuyển nguyên binary frames sang TCP upstream.
+A reverse proxy may receive HTTP/2 on the front hop and send HTTP/1.1 to the origin. It must **translate the message representation**, preserving appropriate semantics rather than forwarding raw binary frames onto upstream TCP.
 
-### 10.1. Request line và pseudo-header
+### 10.1. Request Line and Pseudo-Headers
 
-| Thành phần | HTTP/1.1 | HTTP/2 và HTTP/3 |
+| Component | HTTP/1.1 | HTTP/2 and HTTP/3 |
 | --- | --- | --- |
 | Method | `GET /path HTTP/1.1` | `:method = GET` |
-| Scheme | Thể hiện qua target URI/ngữ cảnh kết nối; không có pseudo-header | `:scheme = https` |
-| Authority | `Host: api.example.test` | Thường `:authority = api.example.test` |
+| Scheme | Conveyed via target URI/connection context; no pseudo-header | `:scheme = https` |
+| Authority | `Host: api.example.test` | Typically `:authority = api.example.test` |
 | Path + query | Request target `/path?x=1` | `:path = /path?x=1` |
 | Response status | `HTTP/1.1 200 OK` | `:status = 200` |
-| Header fields | Dòng văn bản | Header field section được mã hóa/framed |
-| Body | Dòng byte theo framing HTTP/1.1 | DATA frames và stream termination |
+| Header fields | Text lines | Encoded/framed header field section |
+| Body | Byte stream per HTTP/1.1 framing | DATA frames and stream termination |
 
-Một số request đặc biệt (ví dụ `CONNECT`) có quy tắc pseudo-header riêng; bảng này tập trung request HTTP thông thường. Không tự gán `:path` hoặc `:scheme` theo dạng GET cho mọi loại CONNECT.
+Certain special requests (e.g., `CONNECT`) have their own pseudo-header rules; this table focuses on ordinary HTTP requests. Do not blindly assign `:path` or `:scheme` as in a GET for all CONNECT forms.
 
-### 10.2. Connection-specific fields
+### 10.2. Connection-Specific Fields
 
-`Connection`, `Keep-Alive` và các thông tin hop-by-hop của HTTP/1.x **không được tự động mang nguyên xi qua HTTP/2/3**. Các phiên bản dùng quy tắc kết nối và framing riêng. `Transfer-Encoding: chunked` không dùng để chia response body ở HTTP/2/3; dữ liệu được phân đoạn bằng frames/streams.
+`Connection`, `Keep-Alive`, and HTTP/1.x hop-by-hop fields **must not be carried over verbatim into HTTP/2/3**. Those versions use their own connection and framing rules. `Transfer-Encoding: chunked` is not used to split response bodies in HTTP/2/3; data is segmented by frames/streams.
 
-Một trường hợp đặc biệt liên quan `TE` dành cho trailers có quy tắc riêng trong HTTP/2/3; đây không phải lý do để chuyển `Transfer-Encoding: chunked` sang HTTP/2. Khi thiết kế proxy, tuyệt đối không tùy tiện “copy tất cả headers” mà bỏ qua ngữ nghĩa hop-by-hop và quy tắc parser; sai lệch framing có thể dẫn tới request smuggling hoặc lỗi kết nối.
+A special case involving `TE` for trailers has specific rules in HTTP/2/3; this is no reason to pass `Transfer-Encoding: chunked` into HTTP/2. When designing a proxy, never casually "copy all headers" while ignoring hop-by-hop semantics and parser rules; framing mismatches can lead to request smuggling or connection errors.
 
-### 10.3. Nén header và nén body là hai lớp
+### 10.3. Header Compression and Body Compression Are Two Layers
 
 ```text
-HTTP/1.1: header fields text ----> không có nén header tích hợp
+HTTP/1.1: text header fields ----> no built-in header compression
 HTTP/2:   header fields ---------> HPACK ----> HEADERS frames
-HTTP/3:   header fields ---------> QPACK ----> HEADERS frames trên QUIC
+HTTP/3:   header fields ---------> QPACK ----> HEADERS frames over QUIC
 
-Ở cả ba:
-Representation body --[Content-Encoding: gzip/br nếu dùng]--> body bytes
+In all three:
+Representation body --[Content-Encoding: gzip/br if used]--> body bytes
 ```
 
-Nén header **không thay đổi** `Content-Type` của JSON/PDF và không thay `Cache-Control`. Khi proxy biến đổi hoặc nén body, metadata như `Content-Encoding`, `Content-Length`, `ETag` và `Vary` phải phản ánh representation thực tế để cache và client hiểu đúng.
+Header compression **does not change** the `Content-Type` of JSON/PDF and does not replace `Cache-Control`. When a proxy transforms or compresses a body, metadata such as `Content-Encoding`, `Content-Length`, `ETag`, and `Vary` must reflect the actual representation so caches and clients interpret it correctly.
 
-## 11. HTTP version được chọn như thế nào?
+## 11. How Is the HTTP Version Chosen?
 
-### 11.1. HTTPS với HTTP/1.1 và HTTP/2
+### 11.1. HTTPS with HTTP/1.1 and HTTP/2
 
-Với HTTPS trên TCP/TLS, **ALPN (Application-Layer Protocol Negotiation)** trong TLS handshake có thể chọn protocol ứng dụng, ví dụ `h2` hoặc `http/1.1`, theo khả năng đôi bên. Nếu không thương lượng được HTTP/2 phù hợp, client/server có thể dùng HTTP/1.1 khi chính sách cho phép.
+For HTTPS over TCP/TLS, **ALPN (Application-Layer Protocol Negotiation)** during the TLS handshake can select the application protocol, such as `h2` or `http/1.1`, according to both sides' capabilities. If HTTP/2 cannot be negotiated appropriately, client/server may use HTTP/1.1 when policy allows.
 
-Điều quan trọng là version được thương lượng cho **chặng kết nối đó**, không tự bắt buộc mọi upstream của proxy dùng cùng version.
+Crucially, the version is negotiated for **that connection hop**, without forcing all proxy upstreams to use the same version.
 
-HTTP/2 cũng có cơ chế cleartext (thường gọi `h2c`) trong một số bối cảnh, nhưng **HTTPS với ALPN** là cách triển khai phổ biến trên web. Không khẳng định mọi HTTP/2 đều bắt buộc có TLS như một thuộc tính duy nhất của framing.
+HTTP/2 also has a cleartext mechanism (often called `h2c`) in certain contexts, but **HTTPS with ALPN** is the common deployment on the web. Do not claim all HTTP/2 strictly requires TLS as a sole property of framing.
 
-### 11.2. HTTP/3 và khả năng phát hiện server hỗ trợ
+### 11.2. HTTP/3 and Discovering Server Support
 
-HTTP/3 sử dụng QUIC và định danh protocol tương ứng trong thương lượng bảo mật/kết nối. Client có thể biết khả năng HTTP/3 qua những cơ chế như **`Alt-Svc`** hoặc các thông tin DNS/endpoint phù hợp, tùy stack và cấu hình. Ví dụ response từ một chặng HTTP trước có thể quảng bá:
+HTTP/3 uses QUIC and its corresponding protocol identifier during security/connection negotiation. A client may learn of HTTP/3 capability via mechanisms such as **`Alt-Svc`** or appropriate DNS/endpoint records, depending on stack and configuration. For instance, a response from an earlier HTTP hop might advertise:
 
 ```http
 Alt-Svc: h3=":443"; ma=86400
 ```
 
-Header trên minh họa khả năng dùng HTTP/3 tại port 443 trong thời hạn quảng bá tương ứng. Nó **không phải lệnh buộc mọi client chuyển ngay sang HTTP/3** và không có nghĩa response chứa nó đã được gửi bằng HTTP/3. Client phải xét hỗ trợ, bảo mật, chính sách và tình trạng mạng trước khi chọn.
+This header illustrates the availability of HTTP/3 on port 443 for the advertised duration. It is **not a command forcing every client to switch immediately to HTTP/3**, nor does it mean the response containing it was sent over HTTP/3. The client must consider support, security, policy, and network conditions before choosing.
 
-**Lưu ý:** Khi thử HTTP/3 bằng `curl`, binary cần được build với hỗ trợ HTTP/3/QUIC. Một số môi trường mặc định chỉ có HTTP/1.1 và HTTP/2. Không thể “bật UDP” trong ứng dụng Java HTTP/1.1 rồi mặc nhiên thành HTTP/3.
+**Note:** When testing HTTP/3 with `curl`, the binary must be built with HTTP/3/QUIC support. Some default environments only include HTTP/1.1 and HTTP/2. You cannot "enable UDP" in a Java HTTP/1.1 application and expect it to become HTTP/3 automatically.
 
-## 12. Một hành trình HTTP có thể dùng nhiều version cùng lúc
+## 12. One HTTP Journey Can Use Multiple Versions Simultaneously
 
-Giả sử browser yêu cầu một API công khai:
+Suppose a browser requests a public API:
 
 ```mermaid
 sequenceDiagram
@@ -572,80 +572,80 @@ sequenceDiagram
     participant G as API gateway
     participant O as Origin service
 
-    Note over C,E: Chặng 1: HTTP/3 trên QUIC
+    Note over C,E: Hop 1: HTTP/3 over QUIC
     C->>E: GET /v1/products/42
-    Note over E,G: Chặng 2: HTTP/2 trên TLS/TCP
+    Note over E,G: Hop 2: HTTP/2 over TLS/TCP
     E->>G: GET /v1/products/42
-    Note over G,O: Chặng 3: HTTP/1.1 trên TCP
+    Note over G,O: Hop 3: HTTP/1.1 over TCP
     G->>O: GET /v1/products/42
     O-->>G: HTTP/1.1 200 + JSON
     G-->>E: HTTP/2 :status=200 + JSON
     E-->>C: HTTP/3 :status=200 + JSON
 ```
 
-**Ba kết nối/protocol chặng khác nhau** có thể phục vụ **một request–response logic** mà không đổi API semantics.
+**Three different hop connections/protocols** can serve **one logical request–response** without altering API semantics.
 
-- Client chỉ biết HTTPS tới CDN, không nhất thiết biết cách CDN kết nối gateway.
-- Gateway có thể giữ nguyên method/path/headers có ý nghĩa hoặc rewrite theo cấu hình; không được coi mọi header hop-by-hop là end-to-end.
-- Origin có thể trả `200`, `404` hoặc `500`; status đó có thể được chuyển qua các chặng với framing riêng.
-- Nếu CDN cache HIT, sơ đồ dừng tại CDN, không có mũi tên đến gateway/origin trong lượt này.
-- Nếu gateway timeout, gateway có thể **tự tạo `504`**, dù connection browser → CDN vẫn hoạt động tốt.
+- The client only sees HTTPS to the CDN and does not necessarily know how the CDN connects to the gateway.
+- The gateway may preserve meaningful method/path/headers or rewrite them per configuration; hop-by-hop headers must not be treated as end-to-end.
+- The origin may return `200`, `404`, or `500`; that status can be carried across hops with their respective framing.
+- If the CDN has a cache HIT, the flow stops at the CDN, with no arrows to the gateway/origin on that turn.
+- If the gateway times out, the gateway may **generate `504` itself**, even though the browser → CDN connection remains healthy.
 
-Vì vậy DevTools hiển thị HTTP/3 ở một request **không chứng minh** Java application server ở origin đang chạy HTTP/3.
+Therefore, DevTools showing HTTP/3 on a request **does not prove** the Java application server at the origin is running HTTP/3.
 
-### 12.1. Kết nối và phiên người dùng
+### 12.1. Connections and User Sessions
 
-HTTP version, TCP/QUIC connection và session đăng nhập là các khái niệm tách nhau:
+HTTP version, TCP/QUIC connection, and login session are separate concepts:
 
-- Một HTTP/2/3 connection có thể chứa **nhiều request**.
-- Một session cookie hoặc bearer token có thể được dùng ở **nhiều kết nối**, kể cả khi client đổi mạng hoặc load balancer chọn replica khác.
-- Một connection pooling upstream từ gateway có thể phục vụ request của **nhiều người dùng**. IP/connection ID không phải identity.
-- Client mất kết nối không tự động đăng xuất; session hết hạn cũng không buộc mọi connection đóng.
+- One HTTP/2/3 connection can carry **multiple requests**.
+- One session cookie or bearer token can be used across **multiple connections**, even when the client switches networks or a load balancer picks another replica.
+- An upstream pooled connection from a gateway can serve requests for **multiple users**. IP/connection ID is not identity.
+- A client losing its connection does not automatically log the user out; an expiring session also does not force all connections to close.
 
-## 13. Version ảnh hưởng hiệu năng và lỗi như thế nào?
+## 13. How Do Versions Affect Performance and Errors?
 
-### 13.1. Một request có nhiều nguồn độ trễ
+### 13.1. A Request Has Many Sources of Latency
 
 ```text
 Client
-  -> DNS lookup nếu cần
-  -> Establish transport/TLS/QUIC nếu chưa có connection
+  -> DNS lookup if needed
+  -> Establish transport/TLS/QUIC if no connection exists
   -> Send HTTP request
   -> Proxy/gateway route, cache, auth
-  -> Origin xử lý nghiệp vụ/database
+  -> Origin business/database processing
   -> Receive first response bytes
   -> Receive complete response body
 ```
 
-Nếu cần đánh giá hiệu năng, nên phân biệt:
+To evaluate performance, distinguish:
 
-- **DNS time:** thời gian tra tên khi có hoạt động DNS tương ứng.
-- **Connect/handshake time:** thiết lập transport/TLS/QUIC, tùy có connection reuse hay không.
-- **TTFB (time to first byte):** thời điểm nhận byte đầu tiên, bao gồm nhiều chặng và thời gian backend; không chỉ bằng thời gian query.
-- **Total time:** đến khi nhận đủ response hoặc request kết thúc.
-- **Upstream time:** thời gian gateway chờ origin, theo định nghĩa metric của gateway.
+- **DNS time:** name resolution duration when an actual DNS lookup occurs.
+- **Connect/handshake time:** transport/TLS/QUIC setup, depending on whether connection reuse occurred.
+- **TTFB (time to first byte):** when the first byte arrives, spanning multiple hops and backend processing; not equal to query time alone.
+- **Total time:** until the complete response is received or the request finishes.
+- **Upstream time:** how long the gateway waited for the origin, as defined by the gateway's metric.
 
-Version mới có thể cải thiện một phần chi phí **kết nối, nén header hoặc đa luồng**, nhưng không sửa được SQL chậm, lỗi authorization, cache key sai hay cách ứng dụng serialize body quá lớn.
+A newer version can improve some **connection, header compression, or concurrency** overhead, but it cannot fix slow SQL, authorization bugs, wrong cache keys, or an application serializing oversized bodies.
 
-### 13.2. Bảng xử lý lỗi theo lớp
+### 13.2. Layered Error Handling Table
 
-| Hiện tượng | Có HTTP response? | Liên quan đến version/kết nối thế nào? |
+| Symptom | Is there an HTTP response? | How does it relate to version/connection? |
 | --- | --- | --- |
-| DNS không phân giải được host | Thường không | Trước giao tiếp HTTP, không do `GET` hay status |
-| TCP connect bị từ chối | Thường không | Chặng HTTP/1.x hoặc HTTP/2 trên TCP có thể thất bại |
-| TLS certificate lỗi | Thường không | Thiết lập bảo mật, không phải status HTTP |
-| UDP/QUIC bị chặn | Có thể không khi cố HTTP/3 | Có thể phải thử version khác nếu client hỗ trợ và policy cho phép |
-| HTTP/2 stream reset | Không bảo đảm có response hoàn chỉnh | Lỗi ở stream/protocol, cần xem lý do và đã có side effect chưa |
-| HTTP/3 stream/connection error | Không bảo đảm có response hoàn chỉnh | QUIC/HTTP/3 có error signaling riêng, không đồng nhất với `500` |
-| `404 Not Found` | **Có** | Ngữ nghĩa status giống nhau giữa các version |
-| `429 Too Many Requests` | **Có** | Quota/rate limit, không phải tên gọi một lỗi HTTP/2 |
-| `502 Bad Gateway` | **Có** | Gateway gặp lỗi upstream, có thể là lỗi giữa hai version khác nhau |
-| `504 Gateway Timeout` | **Có** | Gateway chờ upstream quá lâu; nguyên nhân có thể ở backend/transport |
-| Body bị ngắt sau khi gửi `200` | Có thể đã nhận status và một phần body | Stream/kết nối lỗi sau khi response đã bắt đầu |
+| DNS fails to resolve host | Usually no | Prior to HTTP communication, not caused by `GET` or status |
+| TCP connect refused | Usually no | HTTP/1.x or HTTP/2 hop over TCP may fail |
+| TLS certificate error | Usually no | Security setup, not an HTTP status |
+| UDP/QUIC blocked | Possibly no when attempting HTTP/3 | May need to try another version if client supports it and policy permits |
+| HTTP/2 stream reset | Complete response not guaranteed | Stream/protocol error; check reason and whether side effects occurred |
+| HTTP/3 stream/connection error | Complete response not guaranteed | QUIC/HTTP/3 has its own error signaling, not identical to `500` |
+| `404 Not Found` | **Yes** | Status semantics are identical across versions |
+| `429 Too Many Requests` | **Yes** | Quota/rate limit, not the name of an HTTP/2 error |
+| `502 Bad Gateway` | **Yes** | Gateway encountered an invalid upstream error, possibly between two different versions |
+| `504 Gateway Timeout` | **Yes** | Gateway waited too long for upstream; root cause may be backend/transport |
+| Body truncated after `200` sent | Status and partial body may be received | Stream/connection failed after the response had started |
 
-### 13.3. Timeout và retry không được quyết định chỉ theo version
+### 13.3. Timeouts and Retries Must Not Be Decided by Version Alone
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -656,9 +656,9 @@ Idempotency-Key: order-demo-42
 {"productId":42,"quantity":1}
 ```
 
-Origin có thể commit đơn hàng nhưng response bị mất do connection reset hoặc timeout trên bất kỳ chặng nào. Việc client không thấy `201 Created` **không chứng minh** thao tác chưa xảy ra.
+The origin may commit the order while the response is lost due to a connection reset or timeout on any hop. Not seeing `201 Created` on the client **does not prove** the operation did not occur.
 
-HTTP/2 multiplexing hay HTTP/3 QUIC streams **không tự làm `POST` trở nên idempotent**. Nếu API cho phép retry an toàn, nó cần chính sách idempotency key hoặc cơ chế đối soát tương ứng, giới hạn retry và deadline. Retry ở nhiều tầng (client, gateway, service) dễ nhân tải, đặc biệt khi backend quá tải.
+HTTP/2 multiplexing or HTTP/3 QUIC streams **do not make `POST` idempotent**. If an API permits safe retries, it requires an idempotency key policy or corresponding reconciliation mechanism, retry limits, and deadlines. Retrying at multiple layers (client, gateway, service) easily amplifies load, especially when the backend is overloaded.
 
 ```mermaid
 sequenceDiagram
@@ -670,17 +670,17 @@ sequenceDiagram
     C->>G: POST /v1/orders
     G->>O: Forward request
     O->>D: COMMIT order #123
-    D-->>O: Đã ghi thành công
-    Note over C,G: Lỗi connection / mất response
+    D-->>O: Write succeeded
+    Note over C,G: Connection error / lost response
     O-->>G: 201 Created
-    Note over C: Kết quả request chưa chắc được nhìn thấy
+    Note over C: Request outcome is uncertain
 ```
 
-Không vẽ `G -->> C: 201` trong nhánh mà client đã mất kết nối trước khi nhận response. Vấn đề cốt lõi là **đảm bảo kết quả nghiệp vụ** chứ không phải “chọn HTTP/3 để không mất response”.
+Do not draw `G -->> C: 201` in the branch where the client lost the connection before receiving the response. The core issue is **ensuring the business outcome**, not "choosing HTTP/3 so responses aren't lost".
 
-## 14. Ví dụ Java: chọn HTTP/1.1 hoặc đề xuất HTTP/2
+## 14. Java Example: Choosing HTTP/1.1 or Proposing HTTP/2
 
-Java `HttpClient` của JDK 17 có thể được cấu hình **ưu tiên HTTP/1.1 hoặc HTTP/2**. Nó không cung cấp lựa chọn HTTP/3 trong API chuẩn được minh họa ở đây. Nếu ứng dụng cần HTTP/3, phải chọn stack hỗ trợ và cấu hình hạ tầng phù hợp, không thể chỉ thay enum ở ví dụ này.
+JDK 17's `HttpClient` can be configured to **prefer HTTP/1.1 or HTTP/2**. It does not provide an HTTP/3 option in the standard API illustrated here. If an application needs HTTP/3, a supporting stack and appropriate infrastructure must be chosen; you cannot simply swap an enum in this example.
 
 ```java
 import java.io.IOException;
@@ -722,7 +722,7 @@ public final class HttpVersionDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Đổi thành endpoint HTTPS thật mà bạn được phép thử.
+        // Replace with a real HTTPS endpoint you are authorized to test.
         String url = "https://api.example.test/v1/products/42";
         fetch(url, HttpClient.Version.HTTP_1_1);
         fetch(url, HttpClient.Version.HTTP_2);
@@ -730,42 +730,42 @@ public final class HttpVersionDemo {
 }
 ```
 
-Điểm học được:
+Key takeaways:
 
-1. `HttpClient.Version.HTTP_1_1` yêu cầu dùng HTTP/1.1 trong ngữ cảnh phù hợp.
-2. `HttpClient.Version.HTTP_2` là **version ưu tiên/yêu cầu**, nhưng protocol dùng thực tế còn tùy khả năng server, TLS/ALPN, proxy và môi trường; có thể fallback theo cơ chế JDK.
-3. `response.version()` cho biết **version của response mà Java client nhìn thấy**, không tự chứng minh các chặng proxy → origin cũng dùng version ấy.
-4. `statusCode()` có cùng ý nghĩa với `200`/`404`/`503` dù response version khác.
-5. `Redirect.NEVER` không tự động theo `3xx`, giúp quan sát response redirect đầu tiên. Nếu dùng chính sách follow redirect khác, cần xem method và credentials của request mới.
-6. `BodyHandlers.ofString()` nhận body dưới dạng chuỗi; **không tự validate JSON schema**. Ở production cần parse, kiểm tra status và giới hạn body phù hợp.
-7. `connectTimeout` và request timeout không bảo đảm origin chưa làm việc nếu client timeout; đó là lý do cần idempotency cho tác vụ ghi.
+1. `HttpClient.Version.HTTP_1_1` requests using HTTP/1.1 in the applicable context.
+2. `HttpClient.Version.HTTP_2` is a **preferred/requested version**, while the actual protocol used depends on server capability, TLS/ALPN, proxies, and environment; fallback can occur per JDK mechanisms.
+3. `response.version()` reports **the response version seen by the Java client**, and does not prove that proxy → origin hops also use that version.
+4. `statusCode()` carries the same meaning for `200`/`404`/`503` regardless of response version.
+5. `Redirect.NEVER` does not automatically follow `3xx`, allowing inspection of the initial redirect response. When using another redirect policy, review the method and credentials of the new request.
+6. `BodyHandlers.ofString()` receives the body as a string; it **does not validate a JSON schema**. In production, parse, check status, and enforce appropriate body limits.
+7. `connectTimeout` and request timeout do not guarantee the origin has not processed the request if the client times out; that is why write operations require idempotency.
 
-Nếu chạy thử với `api.example.test` mà không có máy chủ thực tế, sẽ gặp lỗi DNS/kết nối; đó **không phải** bài test cho thấy HTTP/1.1 hay HTTP/2 hoạt động hay thất bại. Hãy thay bằng endpoint hợp lệ trong môi trường của bạn.
+Testing against `api.example.test` without a real server will yield DNS/connection errors; that is **not** a test showing whether HTTP/1.1 or HTTP/2 succeeds or fails. Replace it with a valid endpoint in your environment.
 
-## 15. Thực hành bằng curl: quan sát chặng client
+## 15. Practice with curl: Observing the Client Hop
 
-`curl` cho phép yêu cầu hoặc ưu tiên những phiên bản nhất định. **Trước tiên hãy kiểm tra binary hỗ trợ gì**, vì HTTP/2 và nhất là HTTP/3 phụ thuộc vào cách `curl` được build.
+`curl` lets you request or prefer specific versions. **First check what the binary supports**, since HTTP/2 and especially HTTP/3 depend on how `curl` was built.
 
 ```bash
-# Xem tính năng, TLS backend và protocol được curl hỗ trợ
+# Inspect features, TLS backend, and protocols supported by curl
 curl --version
 
-# Thử HTTP/1.0
+# Try HTTP/1.0
 curl --verbose --http1.0 https://api.example.test/v1/products/42
 
-# Thử HTTP/1.1
+# Try HTTP/1.1
 curl --verbose --http1.1 https://api.example.test/v1/products/42
 
-# Thử HTTP/2 nếu curl hỗ trợ
+# Try HTTP/2 if curl supports it
 curl --verbose --http2 https://api.example.test/v1/products/42
 
-# Thử HTTP/3 nếu curl hỗ trợ QUIC/HTTP3
+# Try HTTP/3 if curl supports QUIC/HTTP3
 curl --verbose --http3 https://api.example.test/v1/products/42
 ```
 
-Các host `*.example.test` là **tên minh họa**. Thay bằng endpoint cho phép kiểm tra; không giả định các lệnh sẽ trả kết quả nếu host không tồn tại.
+Hosts like `*.example.test` are **illustrative names**. Replace them with endpoints you are permitted to test; do not expect results if the host does not exist.
 
-Một cách in version mà `curl` quan sát (với bản curl hỗ trợ biến format này):
+A way to print the version observed by `curl` (on curl builds supporting this format variable):
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -773,127 +773,127 @@ curl --silent --show-error --output /dev/null \
   --http2 https://api.example.test/v1/products/42
 ```
 
-**Cách diễn giải quan trọng:**
+**Important interpretation notes:**
 
-- `--http2` không nên được hiểu là **bằng chứng server bắt buộc phục vụ HTTP/2** trong mọi tình huống; hãy xem kết quả negotiation mà công cụ in ra.
-- `--http3` phụ thuộc build và mạng; ở một số cấu hình curl có thể thử version khác khi HTTP/3 không thiết lập được. Để thử nghiệm bắt buộc chỉ HTTP/3 khi được hỗ trợ, có thể sử dụng chế độ `--http3-only` và đọc thông báo lỗi thực tế.
-- `--verbose` có thể hiển thị ALPN, kết nối, request headers và status của **chặng curl giao tiếp**; nó không cho biết chắc protocol của CDN → gateway → origin.
-- Không chia sẻ output chứa `Authorization`, session cookie, API keys hoặc dữ liệu cá nhân.
+- `--http2` must not be interpreted as **proof that the server must serve HTTP/2** in every situation; inspect the negotiated result printed by the tool.
+- `--http3` depends on build and network; in some curl configurations it may try another version if HTTP/3 cannot be established. To test strictly HTTP/3-only when supported, use `--http3-only` and read the actual error output.
+- `--verbose` can show ALPN, connection details, request headers, and status of **the hop curl communicates on**; it does not reveal the protocol between CDN → gateway → origin.
+- Do not share output containing `Authorization`, session cookies, API keys, or personal data.
 
-### 15.1. Kiểm tra không chỉ version mà còn semantic response
+### 15.1. Inspecting Not Only Version, But Also Semantic Response
 
 ```bash
-# Xem status + headers + body
+# View status + headers + body
 curl --include \
   --header 'Accept: application/json' \
   https://api.example.test/v1/products/42
 
-# Quan sát conditional GET (giả sử ETag phù hợp)
+# Observe conditional GET (assuming matching ETag)
 curl --include \
   --header 'If-None-Match: "product42-v7"' \
   https://api.example.test/v1/products/42
 
-# Kiểm tra redirect theo bước; chỉ tự theo khi thêm --location
+# Inspect redirects step by step; follow automatically only when --location is added
 curl --include https://api.example.test/old-path
 curl --include --location https://api.example.test/old-path
 ```
 
-Thay đổi HTTP version không làm `304` có body, cũng không khiến mọi redirect giữ nguyên method. **Semantics vẫn phải được đọc độc lập với thông tin kết nối.**
+Changing the HTTP version does not give `304` a body, nor does it make every redirect preserve the method. **Semantics must still be read independently of connection details.**
 
-### 15.2. Dùng Developer Tools
+### 15.2. Using Developer Tools
 
-Trong Network tab của trình duyệt, cột Protocol (nếu có) có thể hiển thị `http/1.1`, `h2`, `h3` hoặc ký hiệu tương đương. Đây thường là version của **chặng browser ↔ server/edge** theo ngữ cảnh công cụ. Nếu request được browser cache hoặc Service Worker đáp ứng, cách hiển thị có thể khác; cần kiểm tra thông tin transfer/cache và tránh suy ra một connection mới đã được mở.
+In a browser's Network tab, the Protocol column (if present) may show `http/1.1`, `h2`, `h3`, or an equivalent label. This is typically the version of the **browser ↔ server/edge hop** in the tool's context. If a request is served by the browser cache or a Service Worker, the display can differ; inspect transfer/cache details and avoid assuming a new connection was opened.
 
-Để biết origin nhận version nào, cần log/config của origin hoặc proxy upstream, ví dụ access log tại gateway/origin ghi protocol của chặng tương ứng.
+To know which version the origin received, you need origin or upstream proxy logs/configs, such as access logs at the gateway/origin recording the protocol of the corresponding hop.
 
-## 16. Chọn version theo mục tiêu vận hành
+## 16. Choosing a Version Based on Operational Goals
 
-Không có lựa chọn “HTTP/3 cho tất cả” phù hợp mọi hệ thống. Khi triển khai một API, hãy xác định **yêu cầu ứng dụng** và **tầng thực sự kiểm soát protocol**.
+There is no "HTTP/3 for everything" choice suitable for every system. When deploying an API, identify **application requirements** and **which layer actually controls the protocol**.
 
-| Bối cảnh | Hướng xem xét |
+| Context | Direction to consider |
 | --- | --- |
-| API legacy chỉ có HTTP/1.1, đang hoạt động ổn định | Có thể giữ origin HTTP/1.1, đặt gateway/edge hỗ trợ HTTP/2/3 nếu có lợi |
-| Website tải nhiều static assets | Tối ưu cache/CDN/asset fingerprint, sau đó đo tác động multiplexing và header compression |
-| Client mobile trên mạng hay thay đổi/mất gói | Đánh giá hỗ trợ HTTP/3 ở edge, connection migration và lợi ích QUIC thực đo được |
-| Hệ thống server-to-server trong mạng nội bộ ổn định | HTTP/2 hoặc HTTP/1.1 đều có thể phù hợp tùy thư viện, pooling, observability và khả năng upstream |
-| Service streaming lớn | Cần quan tâm streaming, flow control, cancellation, backpressure, không chỉ tên version |
-| Dịch vụ có POST thanh toán/đơn hàng | Ưu tiên hợp đồng idempotency, timeout/retry và transaction đúng; version không thay thế tính an toàn |
-| Dịch vụ có nhiều tầng proxy | Lập bảng **HTTP version cho từng chặng**, TLS termination, header transform và timeout |
-| Bảo mật/tương thích | Kiểm tra certificate/TLS/ALPN, UDP/QUIC policy, WAF, middlebox, khả năng fallback và metrics |
+| Legacy HTTP/1.1-only API running stably | Keep HTTP/1.1 origin if appropriate, place an HTTP/2/3-capable gateway/edge in front if beneficial |
+| Website loading many static assets | Optimize caching/CDN/asset fingerprinting, then measure multiplexing and header compression impact |
+| Mobile clients on fluctuating/lossy networks | Evaluate HTTP/3 support at the edge, connection migration, and actually measured QUIC benefits |
+| Server-to-server systems on stable internal networks | Either HTTP/2 or HTTP/1.1 may fit depending on libraries, pooling, observability, and upstream support |
+| Large streaming services | Focus on streaming, flow control, cancellation, and backpressure, not just the version name |
+| Services with payment/order POSTs | Prioritize idempotency contracts, timeouts/retries, and proper transactions; version does not replace safety |
+| Services with multiple proxy tiers | Map out the **HTTP version per hop**, TLS termination, header transforms, and timeouts |
+| Security/compatibility | Verify certificates/TLS/ALPN, UDP/QUIC policies, WAFs, middleboxes, fallback behavior, and metrics |
 
-### 16.1. Những metric nên quan sát
+### 16.1. Metrics Worth Observing
 
-- **Protocol distribution:** tỷ lệ request theo HTTP/1.1, h2, h3 trên **chặng được đo**.
-- **Connection and handshake latency:** chặng nào mất thời gian thiết lập nhiều nhất.
-- **TTFB, total response time:** đo tác động với trải nghiệm thật.
-- **Retry/fallback/connection error rate:** xem version mới có cải thiện hay gây lỗi trên mạng nhất định.
-- **Cache HIT/MISS:** tránh nhầm tác động nâng version với tác động cache.
-- **Upstream time, backend queue, database latency:** xác định điểm nghẽn ở ứng dụng thay vì đổ cho transport.
-- **Error and cancellation rate:** phân biệt HTTP `4xx`/`5xx` với network failures/stream resets.
+- **Protocol distribution:** share of requests across HTTP/1.1, h2, h3 on the **measured hop**.
+- **Connection and handshake latency:** which hop spends the most time establishing connections.
+- **TTFB, total response time:** measure real user-facing impact.
+- **Retry/fallback/connection error rate:** check whether a newer version improves or introduces errors on certain networks.
+- **Cache HIT/MISS:** avoid confusing version upgrade impact with caching impact.
+- **Upstream time, backend queue, database latency:** pinpoint application bottlenecks instead of blaming transport.
+- **Error and cancellation rate:** distinguish HTTP `4xx`/`5xx` from network failures/stream resets.
 
-Nên đo **trước và sau thay đổi**, theo môi trường và loại request. Không suy từ kết quả của một trang/lần gọi sang mọi API.
+Measure **before and after changes**, segmented by environment and request type. Do not extrapolate results from one page/call to every API.
 
-## 17. Các nhầm lẫn phổ biến
+## 17. Common Misconceptions
 
-- **“HTTP/2 và HTTP/3 đổi ý nghĩa `GET`/`POST`.”** Không. Semantics của method/status/representation được giữ; cách truyền thay đổi.
-- **“HTTP/2 chỉ là HTTP/1.1 có thêm `Connection: keep-alive`.”** Không. HTTP/2 có binary framing, streams, multiplexing và HPACK.
-- **“HTTP/1.1 không bao giờ tái sử dụng kết nối.”** Sai. Persistent connection là mặc định phù hợp của HTTP/1.1.
-- **“HTTP/1.0 tuyệt đối không có keep-alive.”** Có triển khai/mở rộng tương thích; tuy nhiên không phải persistent-by-default như HTTP/1.1.
-- **“Pipelining HTTP/1.1 giống multiplexing HTTP/2.”** Sai. Response pipeline phải giữ thứ tự; HTTP/2 streams có thể xen kẽ.
-- **“HTTP/2 dùng QUIC/UDP.”** Sai. HTTP/2 phổ biến dùng TCP, còn HTTP/3 dùng QUIC qua UDP.
-- **“HTTP/2 không có HOL blocking ở bất kỳ tầng nào.”** Sai. Mất packet TCP có thể chặn dữ liệu từ nhiều streams.
-- **“HTTP/3 giải quyết mọi độ trễ.”** Không. Nó không làm database, CPU, queue và congestion hết chậm.
-- **“HPACK/QPACK chính là `gzip` cho JSON.”** Không. Chúng nén header metadata; `Content-Encoding` nén representation/body.
-- **“Dùng HTTP/3 thì không cần TLS.”** Không. QUIC tích hợp TLS 1.3 để bảo mật.
-- **“Mọi HTTP/2 đều buộc phải là HTTPS.”** Không tuyệt đối; có cơ chế cleartext trong một số ngữ cảnh, dù HTTPS phổ biến trên web.
-- **“HTTP/3 browser đồng nghĩa HTTP/3 tới Java origin.”** Không. Proxy/CDN có thể chuyển version trên từng chặng.
-- **“`Transfer-Encoding: chunked` của HTTP/1.1 gửi nguyên sang HTTP/2.”** Không. HTTP/2/3 có framing riêng.
-- **“Status `504` nghĩa là QUIC bị timeout.”** Không. `504` là HTTP response gateway timeout; QUIC lỗi có thể chưa có response.
-- **“Đổi version làm `POST` có thể retry tự do.”** Không. Idempotency là yêu cầu semantics/nghiệp vụ, không phải phần thưởng của multiplexing.
-- **“`no-cache` nghĩa là không lưu.”** Không. Nó yêu cầu kiểm tra lại trước khi dùng bản cache.
-- **“Một connection tương ứng một HTTP request hoặc một user.”** Không. Có connection reuse/multiplexing và session người dùng độc lập.
+- **"HTTP/2 and HTTP/3 change the meaning of `GET`/`POST`."** No. Method/status/representation semantics are preserved; the transport changes.
+- **"HTTP/2 is just HTTP/1.1 plus `Connection: keep-alive`."** No. HTTP/2 introduces binary framing, streams, multiplexing, and HPACK.
+- **"HTTP/1.1 never reuses connections."** False. Persistent connections are the applicable default in HTTP/1.1.
+- **"HTTP/1.0 has no keep-alive whatsoever."** Compatible implementations/extensions exist; however, it is not persistent-by-default like HTTP/1.1.
+- **"HTTP/1.1 pipelining is the same as HTTP/2 multiplexing."** False. Pipelined responses must preserve order; HTTP/2 streams can interleave.
+- **"HTTP/2 uses QUIC/UDP."** False. HTTP/2 commonly uses TCP, whereas HTTP/3 uses QUIC over UDP.
+- **"HTTP/2 has no HOL blocking at any layer."** False. TCP packet loss can stall data from multiple streams.
+- **"HTTP/3 solves all latency."** No. It does not make databases, CPUs, queues, or congestion fast.
+- **"HPACK/QPACK is `gzip` for JSON."** No. They compress header metadata; `Content-Encoding` compresses the representation/body.
+- **"Using HTTP/3 means TLS is unnecessary."** No. QUIC integrates TLS 1.3 for security.
+- **"All HTTP/2 must strictly be HTTPS."** Not absolute; cleartext mechanisms exist in some contexts, though HTTPS dominates on the web.
+- **"HTTP/3 in the browser means HTTP/3 to the Java origin."** No. Proxies/CDNs can switch versions at each hop.
+- **"HTTP/1.1's `Transfer-Encoding: chunked` is sent verbatim into HTTP/2."** No. HTTP/2/3 have their own framing.
+- **"Status `504` means QUIC timed out."** No. `504` is an HTTP gateway timeout response; a QUIC error may yield no response at all.
+- **"Changing versions makes `POST` safe to retry freely."** No. Idempotency is a semantic/business requirement, not a bonus of multiplexing.
+- **"`no-cache` means do not store."** No. It requires revalidation before reusing a cached entry.
+- **"One connection corresponds to one HTTP request or one user."** No. Connection reuse/multiplexing exists, and user sessions are independent.
 
-## 18. Tình huống tự kiểm tra
+## 18. Self-Check Scenarios
 
-**Tình huống A.** API nhận `GET /v1/products/42` qua HTTP/1.1 rồi được chuyển sang HTTP/2 ở một chặng khác. Ý nghĩa của `GET` và `404 Not Found` có thay đổi không? Trường nào thay cho HTTP/1.1 request line?
+**Scenario A.** An API receives `GET /v1/products/42` over HTTP/1.1 and forwards it over HTTP/2 on another hop. Does the meaning of `GET` or `404 Not Found` change? Which fields replace the HTTP/1.1 request line?
 
-**Tình huống B.** Hai request `GET /slow` và `GET /fast` gửi pipeline trên cùng connection HTTP/1.1. Vì sao response `/fast` có thể bị giữ lại dù xử lý xong trước?
+**Scenario B.** Two requests `GET /slow` and `GET /fast` are pipelined on the same HTTP/1.1 connection. Why might the `/fast` response be held back even though it finishes processing first?
 
-**Tình huống C.** Một trình duyệt mở HTTP/2 connection để tải nhiều ảnh. Khi một TCP packet bị mất, tại sao các HTTP/2 streams khác cũng có thể bị chậm?
+**Scenario C.** A browser opens an HTTP/2 connection to load multiple images. When a TCP packet is lost, why can other HTTP/2 streams also slow down?
 
-**Tình huống D.** Khi cùng hiện tượng mất gói xuất hiện trên HTTP/3, điều gì khác ở mức QUIC streams? HTTP/3 có bảo đảm request không bị chậm nữa không?
+**Scenario D.** When the same packet loss occurs on HTTP/3, what differs at the QUIC stream level? Does HTTP/3 guarantee requests will no longer be slow?
 
-**Tình huống E.** Reverse proxy nhận HTTP/3 từ browser rồi gọi HTTP/1.1 tới origin. Ai phải chuyển đổi framing, và có được chuyển `Transfer-Encoding: chunked` sang browser dưới dạng HTTP/3 field y nguyên không?
+**Scenario E.** A reverse proxy receives HTTP/3 from the browser and calls the origin over HTTP/1.1. Who must translate the framing, and may `Transfer-Encoding: chunked` be sent verbatim to the browser as an HTTP/3 field?
 
-**Tình huống F.** Client thấy `200 OK` trong DevTools và “Protocol: h3”; origin không có log request tương ứng. Có nhất thiết origin bị lỗi log không?
+**Scenario F.** The client sees `200 OK` in DevTools and "Protocol: h3"; the origin has no log of that request. Is the origin's logging necessarily broken?
 
-**Tình huống G.** CDN revalidate bằng `If-None-Match` và origin trả `304`. Ở chặng ngoài, browser có thể nhận `200` cùng JSON không? Vì sao?
+**Scenario G.** A CDN revalidates with `If-None-Match` and the origin returns `304`. On the outer hop, can the browser receive `200` with JSON? Why?
 
-**Tình huống H.** Java `HttpClient` được cấu hình `Version.HTTP_2` nhưng `response.version()` cho thấy HTTP/1.1. Có phải request sai ngữ nghĩa? Cần xem gì?
+**Scenario H.** Java `HttpClient` is configured with `Version.HTTP_2` but `response.version()` shows HTTP/1.1. Is the request semantically wrong? What should be checked?
 
-**Tình huống I.** Client thấy `504 Gateway Timeout` khi gọi `POST /v1/orders`; backend đã commit đơn. HTTP/3 có ngăn được việc tạo trùng khi retry không?
+**Scenario I.** A client sees `504 Gateway Timeout` when calling `POST /v1/orders`; the backend already committed the order. Does HTTP/3 prevent duplicate creation on retry?
 
-**Tình huống J.** Một response có `Accept-Encoding: gzip, br` trong request và `Content-Encoding: br` ở response. Điều này liên quan HPACK/QPACK hay nén nội dung? Trong HTTP/1.1, HTTP/2 và HTTP/3, body encoding có thể mang cùng ý nghĩa không?
+**Scenario J.** A request includes `Accept-Encoding: gzip, br` and the response has `Content-Encoding: br`. Does this relate to HPACK/QPACK or content compression? Across HTTP/1.1, HTTP/2, and HTTP/3, can body encoding carry the same meaning?
 
-**Tình huống K.** Một hệ thống có browser ↔ CDN bằng HTTP/3, CDN ↔ gateway bằng HTTP/2 và gateway ↔ origin bằng HTTP/1.1. Hãy đếm số **version trên các chặng** và cho biết vì sao chỉ nhìn access log ở origin chưa đủ để kết luận browser dùng version nào.
+**Scenario K.** A system has browser ↔ CDN over HTTP/3, CDN ↔ gateway over HTTP/2, and gateway ↔ origin over HTTP/1.1. Count the **versions across the hops** and explain why checking only origin access logs is insufficient to conclude which version the browser used.
 
-**Tình huống L.** Mạng chặn UDP/QUIC nhưng cho phép TCP/TLS. HTTP/3 chắc chắn phải hoạt động không? Nếu client hỗ trợ fallback, cách nhận biết version thực tế là gì?
+**Scenario L.** A network blocks UDP/QUIC but allows TCP/TLS. Will HTTP/3 definitely work? If the client supports fallback, how can you tell which version was actually used?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **A:** Semantics của `GET`/`404` không đổi. HTTP/2 dùng `:method`, `:scheme`, `:authority`, `:path` và `:status` theo cấu trúc framed message.
-2. **B:** Pipelining HTTP/1.1 yêu cầu response trên cùng kết nối được trả theo thứ tự request; `/slow` đứng trước nên giữ response sau.
-3. **C:** HTTP/2 multiplex trên một TCP byte stream; gói mất làm TCP chờ phục hồi phần byte bị thiếu trước khi cung cấp dữ liệu sau cho nhiều streams.
-4. **D:** QUIC có stream độc lập hơn, nên mất dữ liệu stream A không bắt buộc giữ lại dữ liệu stream B đã nhận. Nhưng congestion, flow control và backend chậm vẫn có thể ảnh hưởng.
-5. **E:** Reverse proxy/gateway HTTP-aware chuyển biểu diễn thông điệp giữa các chặng, không copy nguyên HTTP/1.1 chunked header vào HTTP/3.
-6. **F:** Không nhất thiết. CDN có thể trả từ cache HIT; `h3` là version browser ↔ CDN, không chứng minh origin đã chạy.
-7. **G:** Có. Shared cache có thể dùng body đã lưu khi origin xác nhận `304` không có body, rồi trả `200` cho client không gửi điều kiện.
-8. **H:** Có thể là fallback do server/proxy/TLS ALPN/stack hỗ trợ; request `GET` vẫn có ngữ nghĩa bình thường. Xem config và version được thương lượng.
-9. **I:** Không. Server có thể commit trước khi response bị mất; retry cần idempotency key/đối soát và policy an toàn.
-10. **J:** Đây là nén **representation/body** bằng Brotli; HPACK/QPACK nén HTTP header fields. `Content-Encoding` giữ ý nghĩa tương ứng qua các version.
-11. **K:** Có ba chặng với ba version khác nhau. Origin chỉ quan sát HTTP/1.1 chặng gateway → origin; cần log/client tools ở từng chặng để xác minh đầy đủ.
-12. **L:** Không chắc HTTP/3 hoạt động nếu UDP/QUIC bị chặn. Client có thể chọn HTTP/2 hoặc HTTP/1.1 nếu policy hỗ trợ; quan sát qua log, DevTools hoặc `response.version()`/`curl` ở chặng đang đo.
+1. **A:** `GET`/`404` semantics do not change. HTTP/2 uses `:method`, `:scheme`, `:authority`, `:path`, and `:status` in a framed message structure.
+2. **B:** HTTP/1.1 pipelining requires responses on the same connection to be returned in request order; `/slow` is ahead and holds back the later response.
+3. **C:** HTTP/2 multiplexes over a single TCP byte stream; packet loss forces TCP to wait for missing byte recovery before delivering later data to multiple streams.
+4. **D:** QUIC has more independent streams, so losing stream A data does not necessarily stall already-received stream B data. However, congestion, flow control, and slow backends can still affect latency.
+5. **E:** The HTTP-aware reverse proxy/gateway translates message representations between hops and must not copy HTTP/1.1 chunked headers verbatim into HTTP/3.
+6. **F:** Not necessarily. The CDN may have served a cache HIT; `h3` is the browser ↔ CDN version and does not prove the origin ran.
+7. **G:** Yes. A shared cache can use its stored body once the origin confirms `304` with no body, returning `200` to a client that sent no precondition.
+8. **H:** It may be a fallback due to server/proxy/TLS ALPN/stack support; the `GET` request still has normal semantics. Check configuration and negotiated version.
+9. **I:** No. The server may commit before the response is lost; retries require an idempotency key/reconciliation and safe policy.
+10. **J:** This is **representation/body** compression with Brotli; HPACK/QPACK compress HTTP header fields. `Content-Encoding` preserves its corresponding meaning across versions.
+11. **K:** There are three hops with three different versions. The origin only observes HTTP/1.1 on the gateway → origin hop; logs/client tools at each hop are needed for complete verification.
+12. **L:** HTTP/3 will likely not work if UDP/QUIC is blocked. The client may choose HTTP/2 or HTTP/1.1 if policy supports it; observe via logs, DevTools, or `response.version()`/`curl` on the measured hop.
 
 ---
 
-**Ghi nhớ:** HTTP/1.0, HTTP/1.1, HTTP/2 và HTTP/3 chia sẻ **ngữ nghĩa HTTP** về URL, method, status, fields và representation, nhưng khác biệt sâu sắc về **framing, connection và transport**: HTTP/1.0 thường mỗi connection một request, HTTP/1.1 mặc định tái sử dụng connection, HTTP/2 dùng binary frames và multiplex streams trên TCP, còn HTTP/3 dùng QUIC/UDP với stream transport độc lập hơn và QPACK. Khi đọc request–response, hãy tách **kết quả nghiệp vụ** khỏi **cách byte được truyền**, xác định protocol **từng chặng**, và không dùng version để thay thế kiểm tra cache, redirect, content negotiation, idempotency hay nguyên nhân lỗi truyền tải.
+**Remember:** HTTP/1.0, HTTP/1.1, HTTP/2, and HTTP/3 share **HTTP semantics** regarding URLs, methods, statuses, fields, and representations, but differ fundamentally in **framing, connections, and transport**: HTTP/1.0 typically uses one request per connection, HTTP/1.1 reuses connections by default, HTTP/2 uses binary frames and multiplexes streams over TCP, and HTTP/3 uses QUIC/UDP with more independent transport streams and QPACK. When reading a request–response, separate the **business outcome** from **how bytes are transported**, identify the protocol **per hop**, and do not use version as a substitute for checking caching, redirects, content negotiation, idempotency, or transport error causes.

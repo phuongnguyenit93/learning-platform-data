@@ -1,37 +1,37 @@
-# Chiến lược Recreate và tác động tới khả năng phục vụ
+# The Recreate Strategy and Its Impact on Availability
 
-## 1. Khi nào cập nhật Deployment làm ứng dụng tạm ngừng phục vụ?
+## 1. When Does Updating a Deployment Cause Temporary Downtime?
 
-Giả sử một ứng dụng có hai Pod đang phục vụ khách hàng thông qua Kubernetes Service. Bạn thay đổi phiên bản ứng dụng trong Deployment và muốn bảo đảm các Pod chạy phiên bản cũ dừng hoàn toàn trước khi tạo Pod phiên bản mới. Kubernetes cung cấp chiến lược cập nhật **`Recreate`** cho tình huống này:
+Suppose an application has two Pods serving customers through a Kubernetes Service. You update the application version in the Deployment and want to ensure all Pods running the old version stop completely before new-version Pods are created. Kubernetes provides the **`Recreate`** update strategy for this scenario:
 
-1. Khi Pod template của Deployment thay đổi, controller yêu cầu **giảm số replica của ReplicaSet cũ xuống 0**.
-2. Sau khi các Pod cũ đã kết thúc theo quá trình quản lý của Kubernetes, controller **tăng số replica của ReplicaSet mới** đến giá trị mong muốn.
-3. Scheduler đặt Pod mới lên node, kubelet kéo image/khởi động container, rồi ứng dụng cần vượt qua các điều kiện readiness trước khi Service chuyển traffic bình thường đến các endpoint mới.
+1. When the Deployment's Pod template changes, the controller requests **scaling the old ReplicaSet down to 0**.
+2. After the old Pods terminate through Kubernetes' lifecycle management, the controller **scales the new ReplicaSet up** to the desired count.
+3. The scheduler places new Pods on nodes, kubelet pulls images and starts containers, and the application must pass readiness conditions before the Service routes normal traffic to the new endpoints.
 
-Trong khoảng chuyển tiếp, **không có Pod sẵn sàng nhận request mới** là tình huống hoàn toàn có thể xảy ra. Đây là đánh đổi cốt lõi: Recreate ưu tiên **tách hai thế hệ Pod** hơn khả năng phục vụ liên tục. Một Service có tên và ClusterIP ổn định không thể tạo ra tính sẵn sàng khi phía sau không có backend Ready.
+During the transition window, **having zero Pods ready to accept new requests** is an entirely expected outcome. This is the core trade-off: Recreate prioritizes **separating the two Pod generations** over continuous availability. A Service with a stable name and ClusterIP cannot create availability when there are no Ready backends behind it.
 
-Bài học thuộc chương **ReplicaSet và Deployment** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Khi nắm cơ chế này, bạn có thể lựa chọn cách triển khai phù hợp với Pod, Service, networking, scheduling, lưu trữ và trạng thái mong muốn; đồng thời giám sát, khắc phục sự cố và khôi phục workload an toàn.
+This lesson belongs to the **ReplicaSets and Deployments** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. Understanding this mechanism lets you choose deployment strategies aligned with Pods, Services, networking, scheduling, storage, and desired state—while monitoring, troubleshooting, and recovering workloads safely.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ **Deployment → ReplicaSet → Pod** khi chiến lược là `Recreate`.
-- Phân biệt `Recreate` với `RollingUpdate`, cả về thứ tự cập nhật và rủi ro gián đoạn.
-- Dự đoán tác động lên **Service, EndpointSlice, readiness, kết nối đang mở và thời gian downtime**.
-- Viết manifest Recreate đúng schema, thay Pod template để kích hoạt rollout, quan sát các phiên bản ReplicaSet và thực hiện rollback.
-- Chạy lab có luồng client liên tục để **nhìn thấy khoảng mất khả năng phục vụ**, rồi thực hiện cleanup trong namespace thử nghiệm.
+- Explain the **Deployment → ReplicaSet → Pod** relationship under the `Recreate` strategy.
+- Distinguish `Recreate` from `RollingUpdate` in both update ordering and disruption risk.
+- Predict the impact on **Services, EndpointSlices, readiness, open connections, and downtime duration**.
+- Write a schema-valid Recreate manifest, update the Pod template to trigger a rollout, observe ReplicaSet generations, and perform a rollback.
+- Run a lab with a continuous client stream to **observe the unavailability gap**, then clean up in a test namespace.
 
-## 2. Nhắc lại cơ chế Deployment và ReplicaSet
+## 2. Recap of Deployment and ReplicaSet Mechanics
 
-Kubernetes vận hành theo **trạng thái mong muốn**: `spec.replicas` nói cần bao nhiêu Pod, `spec.template` mô tả Pod cần trông như thế nào; các controller liên tục điều chỉnh trạng thái thực tế cho tương ứng.
+Kubernetes operates on **desired state**: `spec.replicas` specifies how many Pods are needed, `spec.template` describes what each Pod should look like, and controllers continuously reconcile actual state toward those targets.
 
-| Đối tượng | Trách nhiệm | Điểm liên quan tới rollout |
+| Object | Responsibility | Relevance to rollouts |
 | --- | --- | --- |
-| **Deployment** | Quản lý các phiên bản Pod template thông qua ReplicaSet, cung cấp rollout/rollback | `spec.strategy.type` quyết định cách chuyển giữa thế hệ Pod |
-| **ReplicaSet** | Duy trì số lượng Pod khớp với selector và Pod template của mình | Trong Recreate, ReplicaSet cũ được scale xuống 0 và ReplicaSet mới scale lên |
-| **Pod** | Đơn vị chạy một hoặc nhiều container, có IP và readiness riêng | Pod mới cần được tạo, schedule, khởi động và trở thành Ready |
-| **Service** | Điểm truy cập logic tới các Pod phù hợp selector | EndpointSlice có thể không còn endpoint Ready trong lúc Recreate |
+| **Deployment** | Manages Pod template versions via ReplicaSets and provides rollout/rollback | `spec.strategy.type` controls how generations transition |
+| **ReplicaSet** | Maintains the Pod count matching its selector and Pod template | Under Recreate, the old ReplicaSet scales to 0 and the new ReplicaSet scales up |
+| **Pod** | Unit running one or more containers with its own IP and readiness | New Pods must be created, scheduled, started, and become Ready |
+| **Service** | Logical entry point to Pods matching its selector | EndpointSlice may have zero Ready endpoints during Recreate |
 
-Ví dụ một Deployment từ phiên bản `v1` chuyển sang `v2`:
+Example of a Deployment moving from version `v1` to `v2`:
 
 ```text
 Deployment: orders-web (replicas=2)
@@ -43,24 +43,24 @@ Deployment: orders-web (replicas=2)
     └── Pod v2
 ```
 
-Sơ đồ trên **mô tả các thế hệ** chứ không khẳng định bốn Pod cùng chạy ở một thời điểm. Với Recreate, trong quá trình cập nhật, controller tiến hành hạ ReplicaSet cũ rồi mới đưa ReplicaSet mới lên. Sau rollout thành công, ReplicaSet cũ có thể được giữ lại với `0` replica để phục vụ lịch sử và rollback; không nên tự xóa chúng khi chưa hiểu chính sách giữ revision.
+The tree above **illustrates the generations**, not that four Pods run simultaneously. With Recreate, during the update the controller takes down the old ReplicaSet before bringing up the new ReplicaSet. After rollout completes, the old ReplicaSet may be kept at `0` replicas for history and rollback; do not manually delete it without understanding your revision retention policy.
 
-### Điều gì thực sự kích hoạt rollout?
+### What Actually Triggers a Rollout?
 
-Một **thay đổi ở `spec.template`** như image, biến môi trường, cấu hình command hoặc annotation của Pod template tạo một revision mới và dẫn tới quá trình rollout. Ví dụ:
+A **change in `spec.template`**—such as image, environment variables, command configuration, or Pod template annotations—creates a new revision and triggers a rollout. For example:
 
 ```bash
 kubectl --context LAB_CONTEXT -n recreate-lab set image deployment/recreate-web web=busybox:1.36
 kubectl --context LAB_CONTEXT -n recreate-lab rollout restart deployment/recreate-web
 ```
 
-Hai lệnh trên là **minh họa cơ chế thay đổi Pod template**; lệnh đầu chỉ tạo rollout nếu image mới khác image đang khai báo, lệnh thứ hai thêm/cập nhật annotation restart trong Pod template. Bài lab ở mục 7 dùng `kubectl set env` để chắc chắn thay đổi template và nội dung phản hồi.
+These two commands **illustrate Pod template changes**: the first triggers a rollout only if the new image differs from the declared one; the second adds/updates a restart annotation in the Pod template. The lab in Section 7 uses `kubectl set env` to ensure both the template and HTTP response body change.
 
-**Chỉ thay `spec.replicas`** là một thao tác scale, **không phải** một rollout chuyển revision theo chiến lược Recreate. Tương tự, sửa metadata `metadata.labels` của Deployment ở ngoài `spec.template` không tự tạo thế hệ Pod mới.
+**Changing only `spec.replicas`** is a scaling operation, **not** a Recreate revision rollout. Similarly, editing `metadata.labels` on the Deployment outside `spec.template` does not create a new Pod generation.
 
-## 3. Recreate diễn ra theo thứ tự nào?
+## 3. In What Sequence Does Recreate Execute?
 
-Chỉ cần cấu hình:
+Simply configure:
 
 ```yaml
 spec:
@@ -68,59 +68,59 @@ spec:
     type: Recreate
 ```
 
-Khi Deployment được cập nhật Pod template, controller tiến hành giảm ReplicaSet cũ về 0 và sau đó scale ReplicaSet mới lên số replica mong muốn.
+When the Deployment's Pod template is updated, the controller scales the old ReplicaSet down to 0 and then scales the new ReplicaSet up to the desired replica count.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Dev as Người triển khai
+    participant Dev as Deployer
     participant API as Kubernetes API
     participant DC as Deployment controller
-    participant Old as ReplicaSet v1 / Pod cũ
-    participant New as ReplicaSet v2 / Pod mới
+    participant Old as Old ReplicaSet v1 / Old Pods
+    participant New as New ReplicaSet v2 / New Pods
     participant Svc as Service / EndpointSlice
     Dev->>API: Apply Pod template v2
-    API->>DC: Quan sát desired state thay đổi
-    DC->>Old: Scale replicas về 0
-    Old-->>Svc: Pod cũ ngừng Ready / rời tập endpoint sẵn sàng
-    Note over Svc: Có thể không có backend Ready
-    DC->>New: Scale replicas tới số mong muốn
+    API->>DC: Observe desired state changed
+    DC->>Old: Scale replicas to 0
+    Old-->>Svc: Old Pods stop being Ready / leave ready endpoints
+    Note over Svc: Zero Ready backends may occur
+    DC->>New: Scale replicas to desired count
     New->>New: Schedule, pull image, start, readiness
-    New-->>Svc: Đưa Pod v2 Ready vào tập endpoint
-    DC-->>Dev: Ghi trạng thái rollout
+    New-->>Svc: Add Ready v2 Pods to endpoints
+    DC-->>Dev: Record rollout status
 ```
 
-Đối với Deployment có nhiều ReplicaSet cũ, Recreate cần scale những thế hệ cũ còn liên quan xuống trước khi tạo thế hệ mới. Không được suy ra tính loại trừ tiến trình tuyệt đối từ tên chiến lược: các Pod nằm ngoài Deployment (ví dụ Job hoặc Deployment khác), lệnh can thiệp thủ công, Pod bị ép xóa API khi tiến trình trên node chưa dừng và thành phần ngoài cluster vẫn có thể khiến **hai phiên bản thực tế cùng ảnh hưởng dữ liệu**. Nếu ứng dụng bắt buộc “chỉ một writer tồn tại trên toàn hệ thống”, cần thêm cơ chế khóa/leader election hoặc hàng rào ở tầng ứng dụng/dữ liệu.
+If a Deployment has multiple old ReplicaSets, Recreate scales down relevant old generations before creating the new generation. Do not infer absolute process-level mutual exclusion from the strategy name: Pods outside the Deployment (e.g., Jobs or other Deployments), manual interventions, force-deleted Pods whose node processes have not exited, and external components can still allow **two versions to touch data simultaneously**. If an application strictly requires "only one writer across the entire system," add locking, leader election, or data-layer fencing.
 
-### 3.1. Recreate không đồng nghĩa xóa sạch toàn cluster
+### 3.1. Recreate Does Not Wipe the Entire Cluster
 
-- Chỉ các Pod do ReplicaSet thuộc **Deployment đang cập nhật** quản lý tham gia rollout đó.
-- Service, ConfigMap, Secret, PVC và các đối tượng độc lập không tự bị xóa chỉ vì Pod được tạo lại.
-- Pod mới nhận IP mới trong trường hợp thông thường; client nên kết nối qua Service/DNS thay vì ghi cứng Pod IP.
-- Các volume/nguồn dữ liệu ngoài vòng đời Pod có thể tồn tại và được gắn lại theo chính sách của chúng; không nên dựa vào Recreate để bảo đảm tính nhất quán dữ liệu.
-- Các Pod cũ có thể trải qua `terminationGracePeriodSeconds` và hook `preStop`. Cần phân biệt “API object đang `Terminating`”, “endpoint còn phục vụ traffic” và “tiến trình đã thực sự dừng”.
+- Only Pods managed by ReplicaSets belonging to the **updated Deployment** participate in that rollout.
+- Services, ConfigMaps, Secrets, PVCs, and independent objects are not deleted when Pods are recreated.
+- New Pods normally receive new IPs; clients should connect via Service/DNS rather than hardcoding Pod IPs.
+- Volumes/data sources outliving Pods persist and reattach according to their policies; never rely on Recreate to guarantee data consistency.
+- Old Pods still go through `terminationGracePeriodSeconds` and `preStop` hooks. Distinguish between "API object is `Terminating`," "endpoint still serves traffic," and "process has actually exited."
 
-### 3.2. Chuyển động của Service và EndpointSlice
+### 3.2. Service and EndpointSlice Behavior
 
-Trong thời điểm tất cả Pod cũ không còn Ready và Pod mới chưa Ready, Service vẫn tồn tại nhưng **không có endpoint sẵn sàng thông thường**. Một client truy cập qua ClusterIP, Ingress hoặc Gateway có thể nhận lỗi như `connection refused`, `timeout`, HTTP `503` từ tầng proxy hoặc các thông báo khác tùy dataplane/đường mạng.
+While all old Pods are unready and new Pods are not yet Ready, the Service still exists but **has zero normally ready endpoints**. Clients calling the ClusterIP, Ingress, or Gateway may encounter `connection refused`, `timeout`, HTTP `503` from proxies, or other errors depending on the dataplane and network path.
 
-Không có một mã lỗi cố định cho mọi cluster. EndpointSlice có thể giữ endpoint đang `terminating` với thông tin điều kiện riêng, nhưng việc endpoint đó còn tiếp tục phục vụ một số kết nối tùy hệ thống định tuyến và ứng dụng; **không được mặc định rằng request mới vẫn luôn thành công**.
+There is no single fixed error code across every cluster. EndpointSlices may list `terminating` endpoints with corresponding condition flags, and whether those endpoints still accept certain traffic depends on routing components and the app; **never assume new requests will continue succeeding**.
 
-## 4. Recreate so với RollingUpdate
+## 4. Recreate vs. RollingUpdate
 
-`RollingUpdate` thường là chiến lược mặc định của Deployment khi không nêu `strategy.type`. Nó có thể tăng dần Pod mới và hạ dần Pod cũ, sử dụng `maxSurge` và `maxUnavailable` để kiểm soát số Pod trong quá trình thay phiên bản. `Recreate` không dùng hai tham số này.
+`RollingUpdate` is the default Deployment strategy when `strategy.type` is omitted. It gradually adds new Pods and removes old Pods using `maxSurge` and `maxUnavailable` to pace the transition. `Recreate` uses neither parameter.
 
-| Tiêu chí | `Recreate` | `RollingUpdate` |
+| Criterion | `Recreate` | `RollingUpdate` |
 | --- | --- | --- |
-| Thứ tự thay thế | Hạ Pod cũ về 0 rồi tạo Pod mới | Duy trì quá trình thay thế theo từng đợt |
-| Pod cũ và mới thuộc cùng Deployment | Controller chủ đích không giữ hai thế hệ phục vụ đồng thời trong rollout bình thường | Có thể tồn tại đồng thời theo ngân sách surge/unavailable |
-| Khả năng phục vụ | Thường có khoảng gián đoạn, gồm thời gian dừng cũ và khởi động mới | Có thể giảm hoặc tránh downtime nếu đủ replica, tài nguyên và readiness đúng |
-| Điều khiển chi tiết | `type: Recreate` | `maxSurge` và `maxUnavailable` |
-| Tài nguyên đỉnh | Không cần capacity đồng thời cho toàn bộ thế hệ cũ và mới | Có thể cần capacity phụ khi tăng Pod mới |
-| Trường hợp nổi bật | Phải tách thế hệ, có cửa sổ bảo trì chấp nhận downtime | Dịch vụ stateless cần khả năng sẵn sàng liên tục |
-| Rủi ro | Service trống endpoint, request lỗi, downtime kéo dài nếu Pod mới không Ready | Hai phiên bản đồng tồn tại, cần tương thích giao thức/dữ liệu trong thời gian chuyển |
+| Replacement order | Scale old Pods to 0, then create new Pods | Progressive replacement in batches |
+| Old and new Pods in same Deployment | Controller intentionally avoids running two generations concurrently during normal rollouts | Can coexist within surge/unavailable budgets |
+| Availability | Typically includes a downtime gap covering old stop and new start | Can minimize or avoid downtime given enough replicas, capacity, and proper readiness |
+| Granular controls | `type: Recreate` | `maxSurge` and `maxUnavailable` |
+| Peak resource demand | Does not need capacity for full old and new generations simultaneously | May need extra headroom for surge Pods |
+| Best fit | Must separate generations, maintenance windows accepting downtime | Stateless services needing continuous availability |
+| Primary risks | Empty Service endpoints, failed requests, prolonged outage if new Pods fail Ready | Two versions coexisting; requires protocol/data compatibility during transition |
 
-Ví dụ RollingUpdate:
+RollingUpdate example:
 
 ```yaml
 strategy:
@@ -130,65 +130,65 @@ strategy:
     maxUnavailable: 0
 ```
 
-Cấu hình trên cho phép tạm thời có thêm tối đa một Pod vượt `replicas` mong muốn trong rollout, đồng thời đặt mục tiêu không làm giảm số Pod **available** do rollout dưới số replica mong muốn. Nó vẫn không phải lời hứa “zero downtime” nếu ứng dụng lỗi, node hỏng, thiếu tài nguyên, Service cấu hình sai hoặc readiness đánh giá không đúng.
+This configuration allows temporarily adding up to one extra Pod above desired `replicas` during rollout while aiming not to drop **available** Pods below desired due to the rollout. Even so, it is not a "zero downtime" promise if the app fails, nodes crash, capacity runs out, the Service is misconfigured, or readiness probes are inaccurate.
 
-**Cảnh báo schema:** khi chọn `type: Recreate`, **không khai báo `strategy.rollingUpdate.maxSurge` hay `maxUnavailable`**. Chúng chỉ hợp lệ với RollingUpdate. Nếu chuyển từ RollingUpdate sang Recreate bằng patch, phải loại bỏ cấu hình `rollingUpdate` còn sót; dùng manifest đầy đủ được kiểm tra hợp lệ sẽ dễ quan sát hơn.
+**Schema warning:** when choosing `type: Recreate`, **do not declare `strategy.rollingUpdate.maxSurge` or `maxUnavailable`**. They are valid only with RollingUpdate. If switching from RollingUpdate to Recreate via patch, clear any leftover `rollingUpdate` block; applying a validated complete manifest is cleaner.
 
-### Vậy nên chọn Recreate khi nào?
+### When Should You Choose Recreate?
 
-Recreate là lựa chọn có chủ đích khi:
+Recreate is a deliberate choice when:
 
-- Không thể chạy hai phiên bản ứng dụng đồng thời vì không tương thích giao thức hoặc dữ liệu và chấp nhận khoảng bảo trì.
-- Một thành phần có giới hạn chạy một thế hệ tại một thời điểm; cần giảm nguy cơ cạnh tranh tài nguyên.
-- Cụm/lab rất nhỏ, thiếu tài nguyên cho `maxSurge` và bài thử cho phép gián đoạn.
-- Bạn đang quan sát cơ chế Deployment/ReplicaSet hoặc diễn tập một kế hoạch dừng rồi mở lại dịch vụ.
+- Two application versions cannot run concurrently due to protocol or data incompatibilities and a maintenance window is acceptable.
+- A component is constrained to one generation at a time to reduce resource contention.
+- A tiny cluster/lab lacks capacity for `maxSurge` and the test permits disruption.
+- You are demonstrating Deployment/ReplicaSet mechanics or rehearsing a stop-and-restart maintenance plan.
 
-Ngược lại, với HTTP API thông thường cần SLO về availability, hãy ưu tiên RollingUpdate, số replica phù hợp, readiness đúng, đủ node/resource và chiến lược tương thích dữ liệu giữa phiên bản cũ–mới. Nếu workload cần **danh tính ổn định, thứ tự cập nhật hoặc lưu trữ riêng từng replica**, hãy đánh giá StatefulSet thay vì cho rằng Recreate tự giải quyết các yêu cầu này.
+Conversely, for standard HTTP APIs with availability SLOs, prefer RollingUpdate, adequate replicas, accurate readiness probes, sufficient node/resource capacity, and backward-compatible data migration strategies. If a workload needs **stable identities, ordered updates, or per-replica dedicated storage**, evaluate StatefulSet rather than expecting Recreate to solve those needs.
 
-## 5. Downtime đến từ đâu và dài bao lâu?
+## 5. Where Does Downtime Come From and How Long Is It?
 
-Thời gian không phục vụ là kết quả của nhiều chặng, không chỉ thời gian chờ kubelet kết thúc container.
-
-```text
-Đang phục vụ v1
-    |
-    | 1. Pod cũ chuyển trạng thái xóa / không Ready
-    v
-Không còn endpoint Ready      <-- bắt đầu khả năng gián đoạn request mới
-    |
-    | 2. Dừng tiến trình cũ, preStop, grace period
-    | 3. Controller tạo ReplicaSet/Pod mới
-    | 4. Scheduler chọn node, cấp IP, attach volume
-    | 5. Kéo image, init/startup, chờ readiness
-    | 6. Đồng bộ EndpointSlice và dataplane
-    v
-Endpoint v2 Ready              <-- có thể phục vụ lại
-```
-
-Có thể hình dung gần đúng:
+Unavailability spans multiple stages, not just the time kubelet takes to stop containers.
 
 ```text
-Khoảng không có backend Ready
-≈ thời gian dừng/thu hồi endpoint cũ
- + thời gian tạo/schedule Pod mới
- + thời gian khởi động/warm-up
- + thời gian readiness và cập nhật đường định tuyến
+Serving v1
+    |
+    | 1. Old Pods transition to terminating / not Ready
+    v
+No Ready endpoints left       <-- new-request disruption begins
+    |
+    | 2. Stop old processes, preStop, grace period
+    | 3. Controller creates new ReplicaSet/Pods
+    | 4. Scheduler picks nodes, allocates IPs, attaches volumes
+    | 5. Pull images, init/startup, wait for readiness
+    | 6. Sync EndpointSlices and dataplane
+    v
+v2 Endpoints Ready            <-- serving can resume
 ```
 
-Đây chỉ là sơ đồ các yếu tố, **không phải phương trình đo chính xác**: một số bước có thể chồng lấn, đồng bộ diễn ra bất đồng bộ và kết nối có thể lỗi từ trước khi mọi endpoint cũ được rút hoặc sau khi Pod mới bắt đầu Ready.
+Roughly speaking:
 
-Các điểm dễ nhầm:
+```text
+Gap with no Ready backends
+≈ old endpoint removal / stop time
+ + new Pod creation / scheduling time
+ + startup / warm-up time
+ + readiness and routing propagation time
+```
 
-- **`replicas: 2` không ngăn downtime** trong Recreate. Nếu cả hai Pod cũ được dừng trước khi hai Pod mới chạy, vẫn có khoảng Service không có endpoint.
-- **Readiness là cần thiết nhưng không xóa được khoảng trống**: nó ngăn gửi traffic đến Pod chưa phục vụ được, chứ không tạo backend khi Pod cũ đã dừng.
-- **Graceful shutdown** giúp ứng dụng xử lý `SIGTERM`, hoàn tất request hoặc giải phóng tài nguyên. Nó không bảo đảm mọi kết nối sống sót qua Recreate.
-- **Image pull, scheduler, network, PVC/CSI** làm độ dài downtime thay đổi theo cluster. Image lỗi, Pod `Pending` hoặc readiness luôn fail có thể làm downtime kéo dài.
-- **Service name, DNS và ClusterIP vẫn giữ nguyên** không có nghĩa client luôn nhận được response thành công.
-- **PodDisruptionBudget (PDB)** chủ yếu điều chỉnh việc eviction tự nguyện thông qua Eviction API; nó không phải hàng rào bảo đảm không downtime cho Deployment Recreate và không thay thế kế hoạch rollout.
+This is a conceptual breakdown, **not a precise equation**: steps overlap, syncing is asynchronous, and requests can begin failing before all old endpoints drain or continue failing briefly after new Pods become Ready.
 
-## 6. Khai báo Deployment Recreate và các thành phần liên quan
+Common pitfalls:
 
-Đây là một mẫu Deployment tối giản cho dịch vụ HTTP. `image` và ứng dụng chỉ để minh họa cấu trúc; manifest chạy được cho lab cụ thể sẽ được cung cấp ở mục 7.
+- **`replicas: 2` does not prevent downtime** under Recreate. Because both old Pods stop before new Pods start, the Service still experiences an empty-endpoint gap.
+- **Readiness is essential yet does not eliminate the gap**: it prevents routing traffic to unready Pods, rather than creating backends while old Pods are gone.
+- **Graceful shutdown** lets apps handle `SIGTERM`, finish requests, or release locks. It does not keep connections alive across Recreate.
+- **Image pulls, scheduling, networking, and PVC/CSI** vary downtime across clusters. Bad images, `Pending` Pods, or failing readiness extend the outage indefinitely.
+- **Service name, DNS, and ClusterIP staying unchanged** does not mean client requests succeed.
+- **PodDisruptionBudget (PDB)** primarily regulates voluntary evictions via the Eviction API; it does not guarantee zero downtime during Recreate Deployments or replace rollout planning.
+
+## 6. Declaring a Recreate Deployment and Related Components
+
+Here is a minimal Deployment template for an HTTP service. The `image` and application are structural illustrations; the runnable lab manifest is provided in Section 7.
 
 ```yaml
 apiVersion: apps/v1
@@ -232,39 +232,39 @@ spec:
               memory: 128Mi
 ```
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `spec.replicas` | Số Pod mong muốn sau khi rollout hoàn tất |
-| `spec.strategy.type: Recreate` | Chọn thứ tự hạ thế hệ cũ trước khi tăng thế hệ mới |
-| `spec.selector` + `spec.template.metadata.labels` | Giúp Deployment/ReplicaSet quản lý đúng tập Pod |
-| `spec.template` | Nội dung dùng để xác định thế hệ ReplicaSet; thay đổi trường này tạo rollout |
-| `terminationGracePeriodSeconds` | Thời gian dành cho việc kết thúc container; phải phù hợp ứng dụng |
-| `readinessProbe` | Chỉ báo Pod có thể nhận traffic từ Service hay chưa |
-| `progressDeadlineSeconds` | Ngưỡng đánh giá Deployment **không có tiến triển đủ lâu**; controller có thể báo `ProgressDeadlineExceeded` |
-| `revisionHistoryLimit` | Số ReplicaSet cũ được giữ cho lịch sử/rollback theo điều kiện quản lý của Deployment |
+| `spec.replicas` | Desired Pods once rollout completes |
+| `spec.strategy.type: Recreate` | Orders scaling down old generation before scaling up new generation |
+| `spec.selector` + `spec.template.metadata.labels` | Links Deployment/ReplicaSet to its managed Pod set |
+| `spec.template` | Blueprint defining ReplicaSet generations; changing it triggers rollouts |
+| `terminationGracePeriodSeconds` | Time allotted for container shutdown; must suit the app |
+| `readinessProbe` | Signals whether a Pod can receive Service traffic |
+| `progressDeadlineSeconds` | Threshold for judging the Deployment has **stalled long enough**; controller may report `ProgressDeadlineExceeded` |
+| `revisionHistoryLimit` | Number of old ReplicaSets retained for history/rollback per Deployment rules |
 
-**`ProgressDeadlineExceeded` không làm Kubernetes tự động rollback Deployment.** Controller chỉ báo tình trạng; công cụ CD hoặc người vận hành phải quyết định xử lý theo chính sách riêng. `kubectl rollout status --timeout=...` chỉ đặt thời gian chờ của **lệnh client**, không thay đổi ngưỡng lỗi tiến triển của controller.
+**`ProgressDeadlineExceeded` does not cause Kubernetes to automatically roll back the Deployment.** The controller only reports status; a CD system or operator must decide the remediation per policy. `kubectl rollout status --timeout=...` only limits how long the **client CLI waits**, without changing the controller's progress deadline.
 
-### Readiness, ứng dụng và phụ thuộc lưu trữ
+### Readiness, Application, and Storage Dependencies
 
-Trong Recreate, readiness của Pod mới cần phản ánh khả năng phục vụ **thực sự**: nếu ứng dụng chỉ mới mở port nhưng vẫn đang nạp dữ liệu, đọc manifest, cập nhật cache hoặc chờ schema, TCP probe có thể báo Ready quá sớm. Chọn HTTP/gRPC health endpoint hoặc exec probe có ý nghĩa tùy ứng dụng.
+With Recreate, new-Pod readiness must reflect **genuine readiness to serve**: if an app opens its listening port before loading data, reading manifests, warming caches, or checking schemas, a TCP probe passes too early. Choose an HTTP/gRPC health endpoint or meaningful exec probe suited to the app.
 
-Khi liên quan đến database/volume:
+When databases or volumes are involved:
 
-- Kiểm tra tính tương thích schema giữa các phiên bản trước khi triển khai.
-- Đừng dùng Recreate thay cho giao thức leader election/lock nếu có nhiều writer ở hệ thống khác.
-- Xác minh `PersistentVolumeClaim`/`PersistentVolume`, reclaim policy, khả năng detach/attach và thời gian phục hồi trước bảo trì.
-- Với thay đổi dữ liệu không tương thích ngược, rollback Pod image có thể **không rollback được dữ liệu/schema**; cần kế hoạch khôi phục dữ liệu độc lập.
+- Verify schema compatibility between versions before deploying.
+- Never substitute Recreate for leader election/locking when multiple external writers exist.
+- Check `PersistentVolumeClaim`/`PersistentVolume`, reclaim policies, detach/attach behavior, and recovery times before maintenance.
+- For backward-incompatible data changes, rolling back the Pod image **will not roll back data/schemas**; prepare an independent data recovery plan.
 
-## 7. Lab: quan sát Recreate gây khoảng gián đoạn Service
+## 7. Lab: Observing Recreate Cause a Service Disruption Gap
 
-Lab tạo **Deployment có 2 Pod HTTP**, một Service `ClusterIP` và **client Pod** gửi request mỗi giây. Sau đó ta cập nhật Pod template từ phiên bản `v1` sang `v2` và cố ý thêm thời gian warm-up `12` giây, để có thể quan sát khoảng client không nhận được response.
+This lab creates a **Deployment with 2 HTTP Pods**, a `ClusterIP` Service, and a **client Pod** sending a request every second. We then update the Pod template from `v1` to `v2` and intentionally add a `12`-second warm-up delay so we can observe the window where the client receives no valid responses.
 
-Đây là bài thực hành **có chủ đích gây gián đoạn**, chỉ chạy trên cluster **kind/minikube hoặc môi trường thử nghiệm cô lập**. Trong tất cả lệnh, `LAB_CONTEXT` là tên giả định, phải thay bằng context đã được xác minh. Không dùng namespace chứa workload của người khác.
+This exercise **deliberately causes disruption**; run it only on an isolated **kind/minikube or test cluster**. Across all commands, `LAB_CONTEXT` is a placeholder you must replace with a verified context name. Never use a namespace containing others' workloads.
 
-### 7.1. Xác minh cluster và phạm vi lab
+### 7.1. Verify cluster and lab scope
 
 ```bash
 kubectl config get-contexts
@@ -273,11 +273,11 @@ kubectl --context LAB_CONTEXT cluster-info
 kubectl --context LAB_CONTEXT get namespace recreate-lab
 ```
 
-Lệnh cuối giúp kiểm tra `recreate-lab` đã có chưa. Nếu đã tồn tại với tài nguyên khác, chọn tên namespace mới và thay nhất quán trong manifest/lệnh; **không xóa namespace có sẵn** chỉ để thực hành.
+The final command checks whether `recreate-lab` already exists. If it exists with other resources, pick a new namespace name and update the manifest/commands consistently; **never delete an existing namespace** just to run a lab.
 
-### 7.2. Tạo một manifest để có thể chạy lại
+### 7.2. Create a reproducible manifest
 
-Lưu nội dung thành `recreate-demo.yaml`:
+Save the following as `recreate-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -383,11 +383,11 @@ spec:
           memory: 64Mi
 ```
 
-**Ý nghĩa từng thành phần:** BusyBox `httpd` phản hồi nội dung `APP_VERSION` (`v1` hoặc `v2`) ở `/`. Biến `STARTUP_DELAY_SECONDS` trì hoãn thời điểm HTTP server lắng nghe; khi đổi từ `0` sang `12`, Pod mới cần khởi động xong mới vượt readiness. Client Pod liên tục gửi request tới **Service DNS**, ghi `OK v1`, `OK v2` hoặc `UNAVAILABLE` ra stdout.
+**Role of each component:** BusyBox `httpd` serves `APP_VERSION` (`v1` or `v2`) at `/`. `STARTUP_DELAY_SECONDS` delays when the HTTP server starts listening; changing it from `0` to `12` forces new Pods to wait before passing readiness. The client Pod continuously queries the **Service DNS**, logging `OK v1`, `OK v2`, or `UNAVAILABLE` to stdout.
 
-Hành vi `UNAVAILABLE` trong lab có thể do Service chưa có endpoint Ready hoặc đường kết nối tạm lỗi khi rollout. Lab được thiết kế để thấy gián đoạn từ góc nhìn client; cần đối chiếu EndpointSlice và Pod status để xác nhận nguyên nhân, không suy từ một dòng log duy nhất.
+`UNAVAILABLE` in the lab can happen because the Service has no Ready endpoints or connections transiently fail during rollout. This lab demonstrates disruption from the client perspective; cross-check EndpointSlices and Pod status to verify the cause rather than guessing from a single log line.
 
-### 7.3. Tạo resource và quan sát trạng thái đầu
+### 7.3. Create resources and observe initial state
 
 ```bash
 kubectl --context LAB_CONTEXT apply -f recreate-demo.yaml
@@ -397,42 +397,42 @@ kubectl --context LAB_CONTEXT -n recreate-lab get deployments,replicasets,pods,s
 kubectl --context LAB_CONTEXT -n recreate-lab get endpointslices -l kubernetes.io/service-name=recreate-web
 ```
 
-Kỳ vọng: Deployment có `2/2` replica Ready, có một ReplicaSet đang giữ `2` Pod chạy `v1`, client Pod ở trạng thái Ready và Service có endpoint hướng tới các Pod backend. Nếu image không tải được hoặc Pod đang `Pending`, hãy khắc phục trước khi thử cập nhật.
+Expected: Deployment has `2/2` Ready replicas, one ReplicaSet holds `2` Pods running `v1`, the client Pod is Ready, and the Service has endpoints pointing to the backend Pods. If images fail to pull or Pods stay `Pending`, fix that before testing updates.
 
-Ở **terminal A**, bắt đầu theo dõi kết quả request:
+In **terminal A**, start watching request outcomes:
 
 ```bash
 kubectl --context LAB_CONTEXT -n recreate-lab logs pod/traffic-client -c client --follow --timestamps
 ```
 
-Bạn sẽ thấy các dòng `OK v1` liên tiếp khi Pod đã Ready. Nhấn `Ctrl+C` khi muốn dừng theo dõi; lệnh này chỉ dừng client `kubectl logs`, **không dừng traffic-client Pod**.
+You will see steady `OK v1` lines once Pods are Ready. Press `Ctrl+C` to stop watching; this only stops the `kubectl logs` client, **not the `traffic-client` Pod**.
 
-Ở **terminal B**, quan sát quá trình tạo/xóa Pod:
+In **terminal B**, watch Pod creation and deletion:
 
 ```bash
 kubectl --context LAB_CONTEXT -n recreate-lab get pods -l app=recreate-web --watch
 ```
 
-Để quan sát endpoint riêng, có thể mở thêm terminal:
+To watch endpoints separately, open another terminal:
 
 ```bash
 kubectl --context LAB_CONTEXT -n recreate-lab get endpointslices -l kubernetes.io/service-name=recreate-web --watch
 ```
 
-Số lượng endpoint ở output rút gọn có thể không thể hiện mọi điều kiện; khi cần, dùng `-o yaml` để xem `conditions.ready`/`terminating`.
+Summary endpoint counts may hide condition details; use `-o yaml` when inspecting `conditions.ready`/`terminating`.
 
-### 7.4. Cập nhật Pod template từ v1 sang v2
+### 7.4. Update the Pod template from v1 to v2
 
-Ở **terminal C**, khi các phiên theo dõi đã chạy, thực hiện:
+In **terminal C**, while the watchers are running, execute:
 
 ```bash
 kubectl --context LAB_CONTEXT -n recreate-lab set env deployment/recreate-web APP_VERSION=v2 STARTUP_DELAY_SECONDS=12
 kubectl --context LAB_CONTEXT -n recreate-lab rollout status deployment/recreate-web --timeout=180s
 ```
 
-Lệnh `set env` sửa `spec.template.spec.containers[0].env`. Kubernetes tạo một revision/ReplicaSet mới của Deployment, tiến hành **Recreate** và chỉ tạo Pod mới sau khi hạ thế hệ cũ theo cơ chế controller.
+`set env` modifies `spec.template.spec.containers[0].env`. Kubernetes creates a new Deployment revision/ReplicaSet, runs **Recreate**, and creates new Pods only after taking down the old generation per controller rules.
 
-Ở terminal A, quan sát một chuỗi tương tự:
+In terminal A, observe a sequence similar to:
 
 ```text
 OK v1
@@ -444,9 +444,9 @@ OK v2
 OK v2
 ```
 
-Đây là **ví dụ diễn tiến**, không phải output cam kết. Số lượt `UNAVAILABLE` và khoảng thời gian cụ thể phụ thuộc scheduling, image cache, tốc độ Pod termination, kubelet, readiness và dataplane của cluster. Khi cập nhật thành công, chặn thời gian `12` giây của phiên bản mới khiến khoảng không phục vụ dễ thấy hơn.
+This is an **example progression**, not guaranteed exact output. The exact number of `UNAVAILABLE` lines and gap duration depend on scheduling, image caching, Pod termination speed, kubelet, readiness, and cluster dataplane. The `12`-second startup delay in v2 makes the service outage clearly observable.
 
-Kiểm tra lại các thế hệ và endpoints:
+Inspect generations and endpoints afterward:
 
 ```bash
 kubectl --context LAB_CONTEXT -n recreate-lab get deployment recreate-web -o wide
@@ -457,23 +457,23 @@ kubectl --context LAB_CONTEXT -n recreate-lab rollout history deployment/recreat
 kubectl --context LAB_CONTEXT -n recreate-lab get events --sort-by=.metadata.creationTimestamp
 ```
 
-Kỳ vọng: ReplicaSet v1 vẫn có thể được giữ với `0` replica, ReplicaSet v2 đạt `2` replica; client bắt đầu nhận `v2`. Khi Service có endpoint Ready trở lại, các request mới tới `recreate-web` có thể tiếp tục thành công.
+Expected: ReplicaSet v1 remains retained at `0` replicas, ReplicaSet v2 reaches `2` replicas, and the client begins receiving `v2`. Once the Service regains Ready endpoints, new requests to `recreate-web` succeed again.
 
-### 7.5. Phân tích bài lab
+### 7.5. Analyze the lab
 
-Trả lời bằng bằng chứng từ lệnh:
+Answer using command evidence:
 
-1. Trước rollout có bao nhiêu Pod backend Ready? Sau khi cập nhật, lúc nào các Pod cũ bắt đầu `Terminating`?
-2. ReplicaSet nào ở `0` replica và ReplicaSet nào ở `2` replica sau rollout?
-3. Khi client ghi `UNAVAILABLE`, `EndpointSlice` còn endpoint `ready: true` hay không?
-4. Sau bao lâu các dòng `OK v2` xuất hiện? Phần thời gian nào do `STARTUP_DELAY_SECONDS`, phần nào do lập lịch và thời gian probe?
-5. Dù có `replicas: 2`, vì sao vẫn có gián đoạn? Thêm replica lên `3` **trong cùng chiến lược Recreate** có giải quyết được bản chất khoảng trống không?
+1. How many backend Pods were Ready before rollout? After the update, when did old Pods enter `Terminating`?
+2. Which ReplicaSet sits at `0` replicas and which sits at `2` replicas after rollout?
+3. While the client logged `UNAVAILABLE`, did `EndpointSlice` still have any `ready: true` endpoints?
+4. How long until `OK v2` appeared? How much came from `STARTUP_DELAY_SECONDS` versus scheduling and probe intervals?
+5. Even with `replicas: 2`, why did an outage happen? Would raising replicas to `3` **under the same Recreate strategy** eliminate the fundamental gap?
 
-**Điểm rút ra:** thay đổi trạng thái mong muốn được controller thực hiện đúng, nhưng “đúng theo Recreate” và “liên tục phục vụ” là hai mục tiêu có thể mâu thuẫn. Phải chọn chiến lược theo yêu cầu thực tế của hệ thống.
+**Takeaway:** desired state was reconciled accurately by the controller, yet "accurate per Recreate" and "continuous availability" are competing goals. Choose strategies based on actual system requirements.
 
-## 8. Rollback và xử lý rollout không thành công
+## 8. Rollback and Handling Failed Rollouts
 
-### 8.1. Xác định revision hiện tại và lịch sử
+### 8.1. Identify current revision and history
 
 ```bash
 kubectl --context LAB_CONTEXT -n recreate-lab rollout history deployment/recreate-web
@@ -481,20 +481,20 @@ kubectl --context LAB_CONTEXT -n recreate-lab describe deployment recreate-web
 kubectl --context LAB_CONTEXT -n recreate-lab get replicasets -l app=recreate-web -o wide
 ```
 
-`rollout history` cho biết các revision còn lưu. Nếu có đủ lịch sử, có thể quay lại revision trước bằng lệnh:
+`rollout history` lists retained revisions. Provided history remains, you can revert to the prior revision:
 
 ```bash
 kubectl --context LAB_CONTEXT -n recreate-lab rollout undo deployment/recreate-web
 kubectl --context LAB_CONTEXT -n recreate-lab rollout status deployment/recreate-web --timeout=180s
 ```
 
-Trong lab, quay lại Pod template `v1` đồng thời bỏ warm-up `12` giây. **Rollback của Deployment dùng lại chiến lược Recreate**, nên cũng có thể tạo **một khoảng gián đoạn mới**. Hãy giữ terminal client `logs --follow` để quan sát nếu muốn.
+In this lab, reverting restores the `v1` Pod template without the `12`-second warm-up. **Rolling back a Deployment reuses its Recreate strategy**, so it can also cause **another disruption window**. Keep the `logs --follow` terminal open if you want to watch it.
 
-Không suy ra rằng rollback image/Pod template có thể tự rollback database schema, queue message, data migration hoặc resource ngoài cluster. Nếu các thay đổi đó không tương thích ngược, cần một kế hoạch khôi phục riêng trước khi chọn `rollout undo`.
+Never assume rolling back an image/Pod template automatically rolls back database schemas, queue messages, data migrations, or external cluster resources. If those changes are not backward-compatible, prepare a separate recovery plan before running `rollout undo`.
 
-### 8.2. `ProgressDeadlineExceeded` nghĩa là gì?
+### 8.2. What Does `ProgressDeadlineExceeded` Mean?
 
-Nếu Pod mới không Ready trong ngưỡng `progressDeadlineSeconds`, Deployment có thể đặt condition:
+If new Pods fail to become Ready within `progressDeadlineSeconds`, the Deployment may set condition:
 
 ```text
 type: Progressing
@@ -502,7 +502,7 @@ status: "False"
 reason: ProgressDeadlineExceeded
 ```
 
-Đây là một **tín hiệu rollout chưa tiến triển đúng hạn**, không phải rollback tự động. Cần đọc cả `status.conditions` và trạng thái ReplicaSet/Pod thực tế:
+This is a **signal that rollout did not progress on time**, not an automatic rollback. Read both `status.conditions` and actual ReplicaSet/Pod states:
 
 ```bash
 kubectl --context LAB_CONTEXT -n recreate-lab get deployment recreate-web -o yaml
@@ -511,38 +511,38 @@ kubectl --context LAB_CONTEXT -n recreate-lab get pods -l app=recreate-web -o wi
 kubectl --context LAB_CONTEXT -n recreate-lab get events --sort-by=.metadata.creationTimestamp
 ```
 
-`--timeout=180s` của `rollout status` chỉ giới hạn thời gian CLI đợi; nó không đồng nghĩa ứng dụng “bị lỗi sau đúng 180 giây”. Khi lệnh timeout, kiểm tra điều kiện thật trước khi đưa quyết định.
+`--timeout=180s` on `rollout status` only limits how long the CLI waits; it does not mean the application "failed after exactly 180 seconds." When the command times out, check actual conditions before deciding.
 
-### 8.3. Nếu Pod mới không chạy được
+### 8.3. If New Pods Fail to Start
 
-Với Recreate, đây là tình huống cần phản ứng nhanh vì Pod cũ đã bị giảm xuống 0. Runbook:
+With Recreate, this situation demands rapid response because old Pods were already scaled down to 0. Runbook:
 
-1. **Xác minh context, namespace, Deployment, revision và thời điểm bắt đầu lỗi**; tránh áp dụng lệnh khôi phục lên môi trường khác.
-2. Đọc `rollout status`, `describe deployment`, `get pods`, `describe pod` và Events để phân biệt `Pending`, `ImagePullBackOff`, `CrashLoopBackOff`, readiness fail, PVC mount hoặc quota.
-3. Nếu lỗi nằm ở readiness/config dễ sửa và không liên quan dữ liệu, sửa nguồn manifest/Helm/GitOps rồi rollout lại.
-4. Nếu cần quay lại revision còn hợp lệ, kiểm tra tương thích dữ liệu rồi `rollout undo` hoặc redeploy phiên bản đã biết tốt theo quy trình.
-5. Đọc lại EndpointSlice và test request từ client. Chỉ xem xử lý hoàn tất khi **khả năng phục vụ thực tế** phục hồi, không chỉ khi API báo Deployment đã cập nhật.
+1. **Verify context, namespace, Deployment, revision, and outage start time**; avoid running recovery commands on the wrong environment.
+2. Read `rollout status`, `describe deployment`, `get pods`, `describe pod`, and Events to distinguish `Pending`, `ImagePullBackOff`, `CrashLoopBackOff`, readiness failures, PVC mounts, or quotas.
+3. If the error is an easily fixed readiness/config bug unrelated to data, fix the source manifest/Helm/GitOps and roll forward.
+4. If reverting to a known-good revision, check data compatibility first, then run `rollout undo` or redeploy the vetted version per procedure.
+5. Re-check EndpointSlices and test requests from a client. Mark resolved only when **actual serving capability** recovers, not just when the API shows the Deployment updated.
 
-Không sửa `status` bằng tay hoặc xóa ReplicaSet tùy tiện để “ép xanh” rollout; controller sẽ tiếp tục hội tụ theo cấu hình đã khai báo.
+Never manually edit `status` or randomly delete ReplicaSets to "force green" status; the controller keeps reconciling against the declared configuration.
 
-## 9. Những sự cố thường gặp với Recreate
+## 9. Common Issues with Recreate
 
-| Hiện tượng | Nguyên nhân có thể | Bước xác minh / hướng giải quyết |
+| Symptom | Possible cause | Verification / resolution steps |
 | --- | --- | --- |
-| Service có tên/ClusterIP nhưng request lỗi suốt rollout | Không có endpoint Ready khi Pod cũ đã dừng và Pod mới chưa Ready | `get endpointslices`, `get pods`, readiness, client log; cân nhắc chiến lược phù hợp SLO |
-| Deployment `Available=False` quá lâu | Pod mới chưa đáp ứng minimum availability, chưa Ready hoặc chưa chạy | `describe deployment`, Events và Pod status |
-| Pod mới `Pending` | Thiếu CPU/RAM, taint/toleration, affinity, PVC hoặc quota | `describe pod` xem Events; kiểm tra node và scheduling |
-| Pod `ImagePullBackOff` | Image/tag sai, registry không truy cập hoặc thiếu image pull credentials | `describe pod`, kiểm tra registry và Secret cấu hình |
-| Pod mới `Running` nhưng Service chưa phục vụ | Readiness fail, selector sai hoặc targetPort sai | `describe pod`, `get endpointslices -o yaml`, `get svc -o yaml` |
-| Client không thấy bản mới dù rollout thành công | Client cache, truy cập IP cũ, ingress/gateway cấu hình khác hoặc log chưa cập nhật | Kiểm tra Service DNS, EndpointSlice, router và nội dung response |
-| `rollout status` timeout | Rollout tiến triển chậm hoặc lỗi; timeout của client bị vượt | `get deployment -o yaml`, `describe`, `status.conditions` và Events |
-| `rollout undo` không khôi phục ứng dụng | Revision đã bị dọn, thay đổi dữ liệu không tương thích, lỗi hạ tầng còn đó | `rollout history`, đánh giá migration và kiểm tra backend |
-| Dù dùng Recreate vẫn thấy tiến trình cũ hoạt động | Forced deletion/node mất kết nối, workload khác còn chạy, ứng dụng ngoài Deployment | Kiểm tra UID/ownerReferences, node, tiến trình và cơ chế độc quyền ở tầng dữ liệu |
-| Có PDB nhưng vẫn downtime | PDB không ngăn rollout của Deployment theo cách bảo đảm availability | Dùng chiến lược phù hợp, readiness và kế hoạch bảo trì |
-| HPA đang thay `replicas` | HPA controller có thể ghi lại số replica theo metrics | Kiểm tra HPA/scale subresource; không mặc định giá trị `replicas` thủ công sẽ giữ nguyên |
-| PVC bị chặn attach khi chuyển Pod | Storage backend, volume mode/access mode, detach hoặc scheduling | `describe pvc/pv/pod`, CSI controller và chính sách truy cập volume |
+| Service has name/ClusterIP yet requests fail throughout rollout | Zero Ready endpoints while old Pods stopped and new Pods are not Ready | `get endpointslices`, `get pods`, readiness, client logs; evaluate strategy against SLO |
+| Deployment stays `Available=False` too long | New Pods fail minimum availability, stay unready, or fail to start | `describe deployment`, Events, and Pod status |
+| New Pods `Pending` | Insufficient CPU/RAM, taint/toleration, affinity, PVC, or quota | `describe pod` Events; check nodes and scheduling |
+| Pods `ImagePullBackOff` | Bad image/tag, unreachable registry, or missing pull credentials | `describe pod`, check registry and pull Secret |
+| New Pods `Running` yet Service still fails | Readiness fails, wrong selector, or wrong `targetPort` | `describe pod`, `get endpointslices -o yaml`, `get svc -o yaml` |
+| Clients still hit old version despite successful rollout | Client caching, stale IP access, external ingress/gateway config, or unrefreshed logs | Check Service DNS, EndpointSlices, routers, and response bodies |
+| `rollout status` times out | Rollout progressing slowly or stalled; client wait exceeded | `get deployment -o yaml`, `describe`, `status.conditions`, and Events |
+| `rollout undo` fails to restore app | Revision pruned, incompatible data changes, persistent infra error | `rollout history`, review migrations, check backend |
+| Old processes still active despite Recreate | Forced deletion / disconnected node, other workloads running, apps outside Deployment | Check UID/`ownerReferences`, nodes, processes, and data-layer exclusivity |
+| PDB configured yet downtime occurs | PDB does not block Deployment rollouts to guarantee availability | Use suitable update strategy, readiness, and maintenance windows |
+| HPA keeps changing `replicas` | HPA controller adjusts replicas from metrics | Inspect HPA/scale subresource; do not assume manual `replicas` sticks |
+| PVC blocked attaching on Pod transition | Storage backend, volume/access modes, slow detach, or scheduling | `describe pvc/pv/pod`, CSI controller, and volume access policies |
 
-Lệnh kiểm tra nền tảng trong namespace lab:
+Baseline inspection commands in the lab namespace:
 
 ```bash
 kubectl --context LAB_CONTEXT -n recreate-lab get deployments,replicasets,pods,services -o wide
@@ -552,38 +552,38 @@ kubectl --context LAB_CONTEXT -n recreate-lab get endpointslices -l kubernetes.i
 kubectl --context LAB_CONTEXT -n recreate-lab logs pod/traffic-client --tail=60 --timestamps
 ```
 
-Lệnh đọc cần RBAC tương ứng như `get/list` cho Deployment, ReplicaSet, Pod, Service, EndpointSlice và `get pods/log`; thao tác `set env`, `rollout undo` hay xóa namespace cần quyền ghi riêng. Nếu gặp `Forbidden`, kiểm tra danh tính trong kubeconfig và RoleBinding; không cấp `cluster-admin` chỉ để hoàn tất lab.
+Read commands require RBAC `get/list` on Deployments, ReplicaSets, Pods, Services, EndpointSlices, and `get pods/log`; `set env`, `rollout undo`, or deleting namespaces require write permissions. If you see `Forbidden`, check kubeconfig identity and RoleBindings; never grant `cluster-admin` just to complete a lab.
 
-## 10. Khi mang Recreate vào hệ thống thực
+## 10. Taking Recreate into Real Systems
 
-Recreate có thể là chiến lược đúng cho một ứng dụng không cho phép hai thế hệ cùng chạy, nhưng cần quản lý downtime như một phần **quy trình thay đổi đã dự kiến**.
+Recreate can be the right strategy for apps that prohibit two versions running simultaneously, provided downtime is managed as an **explicit, planned change window**.
 
-### Trước rollout
+### Before rollout
 
-1. Xác nhận mức độ gián đoạn có thể chấp nhận (SLO, thời gian bảo trì, cảnh báo, điều phối người dùng và các client retry).
-2. Ghi nhận revision/image đã kiểm chứng và các thay đổi Pod template. Trong production, cố định image bằng tag phiên bản/digest đã kiểm tra, không phụ thuộc vào tag `latest` hoặc tag biến động.
-3. Xác minh readiness, startup, shutdown và `preStop`/grace period của ứng dụng; phân biệt “pod đang chạy” với “ứng dụng phục vụ được”.
-4. Kiểm tra compatibility của database/schema, cache, queue, volume, external services và tác động tới dữ liệu tồn tại.
-5. Xác minh đủ tài nguyên node cho Pod mới, quota, registry, CNI, PVC/CSI, RBAC và chính sách admission.
-6. Chuẩn bị rollback và kế hoạch khôi phục dữ liệu nếu schema hoặc side effect không thể đảo ngược; bảo đảm revision cần thiết còn được lưu.
+1. Confirm acceptable disruption (SLO, maintenance window, alerts, user communication, client retries).
+2. Record tested revision/image and Pod template diffs. In production, pin tested version tags/digests rather than relying on `latest` or mutable tags.
+3. Verify application readiness, startup, shutdown, and `preStop`/grace periods; distinguish "Pod running" from "app serving."
+4. Check compatibility of databases/schemas, caches, queues, volumes, external services, and impact on existing data.
+5. Verify node headroom for new Pods, quotas, registry access, CNI, PVC/CSI, RBAC, and admission policies.
+6. Prepare rollback and data-recovery plans for non-reversible schemas or side effects; ensure needed revisions are retained.
 
-### Trong rollout
+### During rollout
 
-1. Triển khai bằng hệ thống quản lý trạng thái mong muốn (manifest, Helm, GitOps/IaC theo quy trình tổ chức).
-2. Theo dõi `rollout status`, ReplicaSet, Pod và EndpointSlice; đo thời gian thất bại thực tế bằng probe/client từ góc nhìn người sử dụng.
-3. Đọc Events, log, readiness và metric để phân biệt ngừng phục vụ đúng kỳ vọng của Recreate với lỗi mới phát sinh.
-4. Không tự chỉnh `spec.replicas` hoặc xóa Pod trong lúc rollout nếu không có lý do và quy trình rõ ràng; can thiệp thủ công có thể làm khó phân tích thứ tự trạng thái.
+1. Deploy through your desired-state system (manifests, Helm, GitOps/IaC per org process).
+2. Watch `rollout status`, ReplicaSets, Pods, and EndpointSlices; measure actual failure duration via user-facing probes/clients.
+3. Read Events, logs, readiness, and metrics to separate expected Recreate downtime from unexpected bugs.
+4. Do not manually edit `spec.replicas` or delete Pods mid-rollout without clear cause and procedure; manual interference complicates state analysis.
 
-### Sau rollout
+### After rollout
 
-1. Xác nhận Pod mới Ready, Service có endpoint hoạt động và luồng request nghiệp vụ phục hồi.
-2. Kiểm tra SLO, mã lỗi, latency, reconnect, queue backlog và các hành vi hậu cập nhật.
-3. Đối chiếu revision cuối, Pod image, biến môi trường và log rollout với nguồn manifest.
-4. Lưu kết quả bảo trì và downtime thực đo; cập nhật kế hoạch nếu khoảng gián đoạn vượt mục tiêu.
+1. Confirm new Pods are Ready, the Service has active endpoints, and business traffic flows recover.
+2. Check SLOs, error codes, latency, reconnects, queue backlogs, and post-update behavior.
+3. Reconcile final revision, Pod images, env vars, and rollout logs with source manifests.
+4. Record actual maintenance duration and measured downtime; adjust future plans if outage exceeded targets.
 
-### 10.1. Dọn namespace lab
+### 10.1. Clean up the lab namespace
 
-Sau khi xong bài lab, chỉ xóa namespace `recreate-lab` nếu **chắc chắn do bạn tạo và không chứa tài nguyên ngoài phạm vi thực hành**:
+After completing the lab, delete `recreate-lab` only if **you are sure you created it and it holds no resources outside the lab**:
 
 ```bash
 kubectl --context LAB_CONTEXT get namespace recreate-lab
@@ -592,28 +592,28 @@ kubectl --context LAB_CONTEXT delete namespace recreate-lab --wait=false
 kubectl --context LAB_CONTEXT wait --for=delete namespace/recreate-lab --timeout=120s
 ```
 
-Nếu đã có tài nguyên khác dùng chung namespace, chỉ xóa các đối tượng do bài tạo thay vì xóa cả namespace. Nếu namespace `Terminating` lâu, xem tài nguyên/finalizer và Events trước khi can thiệp. Không cần xóa cluster kind/minikube sau lab nếu còn bài học khác cần sử dụng.
+If other resources share the namespace, delete only the objects created by this exercise rather than the whole namespace. If a namespace stays `Terminating` long, check remaining resources/finalizers and Events before intervening. Do not delete a shared kind/minikube cluster if subsequent lessons need it.
 
-## 11. Câu hỏi và bài tập tự đánh giá
+## 11. Self-Assessment Questions and Exercises
 
-1. **Deployment có `replicas: 3` và `strategy: Recreate`. Chỉ sửa image trong Pod template; vì sao vẫn có thể ngừng phục vụ?** Controller hạ cả thế hệ cũ trước khi Pod mới Ready; số replica mong muốn sau rollout không đảm bảo luôn có endpoint trong khi chuyển thế hệ.
-2. **Chỉ tăng `replicas` từ 2 lên 4 có làm chạy quá trình Recreate giữa hai revision không?** Không. Đây là scale bình thường; `spec.template` không đổi nên không tạo revision mới.
-3. **Service giữ ClusterIP, client có được bảo đảm truy cập liên tục không?** Không. Service cần endpoint Ready phía sau. Giữ VIP/DNS ổn định không tự bù khoảng trống backend.
-4. **Vì sao `readinessProbe` không loại bỏ downtime của Recreate?** Nó lọc Pod chưa phục vụ được; khi Pod cũ đã ngừng và Pod mới chưa Ready, Service vẫn không có endpoint sẵn sàng.
-5. **Nếu ứng dụng không chấp nhận hai phiên bản cùng chạy, dùng Recreate có đủ bảo đảm chỉ một writer?** Không tuyệt đối. Cần kiểm tra workload khác, node mất kết nối, forced deletion và sử dụng fencing/lock ở tầng dữ liệu nếu yêu cầu tính độc quyền mạnh.
-6. **Khi nào RollingUpdate thích hợp hơn?** Khi ứng dụng chịu được hai phiên bản song song, có đủ capacity, readiness đúng và yêu cầu giảm/loại bỏ gián đoạn.
-7. **Có nên đặt `maxSurge: 1` cho `strategy.type: Recreate`?** Không. `maxSurge` và `maxUnavailable` thuộc `rollingUpdate`; phải bỏ cấu hình đó với Recreate.
-8. **`ProgressDeadlineExceeded` có tự khôi phục revision cũ không?** Không. Đây là condition báo thiếu tiến triển; người vận hành hoặc hệ thống CD phải quyết định xử lý.
-9. **`rollout undo` một Deployment dùng Recreate có thể tạo downtime mới không?** Có, vì rollback cũng cập nhật Pod template theo chiến lược Recreate hiện hành.
-10. **Client ghi `UNAVAILABLE` giữa rollout, bạn nên kiểm tra gì đầu tiên?** Pod/ReplicaSet, readiness, EndpointSlice và Events; sau đó mới mở rộng sang DNS, dataplane, resource và ứng dụng.
+1. **A Deployment has `replicas: 3` and `strategy: Recreate`. Only the image in the Pod template changes; why can downtime still happen?** The controller takes down the old generation before new Pods become Ready; having three desired replicas after rollout does not preserve endpoints during the transition.
+2. **Does simply scaling `replicas` from 2 to 4 trigger a Recreate transition between two revisions?** No. That is normal scaling; `spec.template` did not change, so no new revision is created.
+3. **If the Service keeps its ClusterIP, is continuous client access guaranteed?** No. A Service requires Ready backend endpoints. Keeping a stable VIP/DNS does not bridge an empty backend gap.
+4. **Why doesn't `readinessProbe` eliminate Recreate downtime?** It filters out unready Pods; when old Pods have stopped and new Pods are not Ready yet, the Service still has zero ready endpoints.
+5. **If an app forbids two concurrent versions, is Recreate alone guaranteed to enforce a single writer?** Not strictly. Account for other workloads, disconnected nodes, forced deletions, and use data-layer fencing/locks when strict exclusivity is required.
+6. **When is RollingUpdate preferable?** When the app tolerates two concurrent versions, capacity suffices, readiness is accurate, and minimizing or avoiding disruption is required.
+7. **Should you set `maxSurge: 1` with `strategy.type: Recreate`?** No. `maxSurge` and `maxUnavailable` belong only to `rollingUpdate` and must be omitted for Recreate.
+8. **Does `ProgressDeadlineExceeded` automatically restore the old revision?** No. It is a condition indicating stalled progress; operators or CD tools must decide remediation.
+9. **Can `rollout undo` on a Recreate Deployment cause another outage?** Yes, because rollback also updates the Pod template using the active Recreate strategy.
+10. **A client logs `UNAVAILABLE` mid-rollout—what do you inspect first?** Pods/ReplicaSets, readiness, EndpointSlices, and Events; then expand to DNS, dataplane, resources, and the app.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **`Recreate` chuyển thế hệ theo thứ tự dừng cũ rồi khởi chạy mới.** Đây là quyết định chủ đích về tương thích và vận hành, thường đánh đổi bằng downtime.
-- **ReplicaSet và Pod là đối tượng thực thi của Deployment; Service không tạo tính sẵn sàng nếu endpoint Ready trống.**
-- **`spec.template` đổi mới tạo rollout**; chỉ scale `spec.replicas` không làm chuyển revision Recreate.
-- **Readiness, shutdown, startup và thời gian scheduling** quyết định mức độ gián đoạn, nhưng không biến Recreate thành chiến lược zero-downtime.
-- **Rollback không hoàn tác thay đổi dữ liệu** và trên Deployment Recreate còn có thể gây gián đoạn lần nữa.
-- **Luôn xác minh context, môi trường, quyền và kế hoạch khôi phục;** theo dõi trạng thái mong muốn lẫn khả năng phục vụ thực từ phía client.
+- **`Recreate` transitions generations by stopping the old before starting the new.** It is an intentional compatibility and operational choice, usually trading off downtime.
+- **ReplicaSets and Pods execute for the Deployment; a Service cannot provide availability when Ready endpoints are empty.**
+- **Only `spec.template` changes trigger rollouts**; scaling `spec.replicas` alone does not trigger a Recreate revision transition.
+- **Readiness, shutdown, startup, and scheduling latency** govern outage duration, but do not turn Recreate into a zero-downtime strategy.
+- **Rollback does not revert data changes**, and on a Recreate Deployment it triggers another disruption window.
+- **Always verify context, environment, permissions, and recovery plans;** monitor both desired state and real client-facing availability.
 
-Khi chọn chiến lược cập nhật Deployment, câu hỏi quan trọng là: **hệ thống chịu được hai thế hệ Pod tồn tại song song đến mức nào, và người dùng chịu được bao nhiêu thời gian không có backend phục vụ?** Trả lời bằng yêu cầu thực tế và bài đo từ lab sẽ giúp chọn Recreate hoặc RollingUpdate có cơ sở.
+When choosing a Deployment update strategy, the key question is: **how well can the system tolerate two Pod generations running concurrently, and how much backend unavailability can users tolerate?** Answering with real system requirements and lab measurements gives a sound basis for choosing Recreate or RollingUpdate.

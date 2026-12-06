@@ -1,38 +1,38 @@
-# Tombstone, delete.retention.ms và khả năng dựng lại trạng thái
+# Tombstones, delete.retention.ms, and State Reconstruction
 
-Kafka có thể dùng một topic được cấu hình log compaction để lưu trạng thái mới nhất theo từng key. Khi một thực thể bị xóa, producer gửi một record đặc biệt gọi là **tombstone**: record có key của thực thể và value bằng **null**. Tombstone thông báo cho consumer rằng key đó phải bị loại khỏi trạng thái đang giữ.
+Kafka can use a topic configured with log compaction to store the latest state per key. When an entity is deleted, the producer sends a special record called a **tombstone**: a record with the entity's key and a **null** value. The tombstone informs consumers that the key must be removed from the state they maintain.
 
-Kafka không xóa ngay record cũ khi nhận tombstone. Log cleaner chạy bất đồng bộ để loại các phiên bản cũ của key và giữ tombstone trong một khoảng thời gian được cấu hình bởi **delete.retention.ms**. Khoảng thời gian này quan trọng với consumer đang quét topic để dựng lại snapshot: consumer phải hoàn tất lần quét trong cửa sổ tombstone còn được giữ để không bỏ lỡ dấu xóa trong lúc compaction diễn ra.
+Kafka does not delete old records immediately when receiving a tombstone. The log cleaner runs asynchronously to remove older versions of the key and retains the tombstone for a duration configured by **delete.retention.ms**. This window matters for consumers scanning the topic to rebuild a snapshot: the consumer must finish its scan within the tombstone retention window so it does not miss deletion markers while compaction takes place.
 
-Bài học này tập trung vào vòng đời của tombstone, cách cấu hình và kiểm tra topic compacted, cách consumer áp dụng tombstone, cùng những điều kiện cần bảo đảm để dựng lại state store hoặc cache một cách đúng đắn.
+This lesson focuses on the tombstone lifecycle, configuring and inspecting compacted topics, how consumers apply tombstones, and the conditions needed to rebuild state stores or caches reliably.
 
-## 1. Log compaction lưu trạng thái theo key
+## 1. Log Compaction Stores State by Key
 
-Một partition Kafka là log append-only. Producer ghi record mới vào cuối log; các phiên bản cũ vẫn còn cho đến khi chính sách lưu trữ hoặc compaction xử lý chúng.
+A Kafka partition is an append-only log. Producers append new records to the end of the log; older versions remain until retention policies or compaction process them.
 
-Với topic có **cleanup.policy=compact**, Kafka giữ lại phiên bản mới nhất của mỗi key trong log đã được compact. Cơ chế này phù hợp với changelog hoặc state topic, nơi mỗi key đại diện cho một thực thể và value mô tả trạng thái hiện tại của thực thể đó.
+For a topic with **cleanup.policy=compact**, Kafka retains the latest version of each key in the compacted log. This mechanism suits changelogs or state topics where each key represents an entity and the value describes that entity's current state.
 
-Ví dụ topic **customer-state** nhận các thay đổi:
+For example, the **customer-state** topic receives changes:
 
-| Offset | Key | Value | Ý nghĩa |
+| Offset | Key | Value | Meaning |
 |---:|---|---|---|
-| 10 | customer-7 | {"name":"An","tier":"basic"} | Tạo trạng thái ban đầu |
-| 14 | customer-7 | {"name":"An","tier":"gold"} | Cập nhật trạng thái |
-| 21 | customer-7 | null | Xóa customer-7 |
-| 22 | customer-9 | {"name":"Binh","tier":"basic"} | Tạo một khách hàng khác |
+| 10 | customer-7 | {"name":"An","tier":"basic"} | Create initial state |
+| 14 | customer-7 | {"name":"An","tier":"gold"} | Update state |
+| 21 | customer-7 | null | Delete customer-7 |
+| 22 | customer-9 | {"name":"Binh","tier":"basic"} | Create another customer |
 
-Trước khi cleaner chạy, log có thể chứa cả ba phiên bản của customer-7. Sau khi compaction xử lý các segment liên quan, những phiên bản cũ hơn của key có thể bị loại bỏ. Tombstone của customer-7 được giữ lại trong thời gian delete retention rồi cũng có thể được loại bỏ.
+Before the cleaner runs, the log may hold all three versions of `customer-7`. After compaction processes the relevant segments, older versions of the key can be removed. The tombstone for `customer-7` is retained for the delete retention duration and can then also be removed.
 
-Compaction không sắp xếp lại record và không đánh số lại offset. Sau khi compact, log có thể có khoảng trống offset vì các record cũ đã bị loại bỏ.
+Compaction does not reorder records and does not renumber offsets. After compacting, the log may contain offset gaps because older records were removed.
 
-## 2. Tombstone là gì?
+## 2. What Is a Tombstone?
 
-Tombstone là một Kafka record có:
+A tombstone is a Kafka record with:
 
-- **Key khác null**: xác định chính xác thực thể cần xóa.
-- **Value bằng null**: biểu thị thao tác xóa key khỏi trạng thái được materialize.
+- **Non-null key**: precisely identifies the entity to delete.
+- **Null value**: represents deleting the key from materialized state.
 
-Ví dụ:
+Example:
 
 ~~~text
 topic: customer-state
@@ -40,25 +40,25 @@ key: customer-7
 value: null
 ~~~
 
-Consumer đọc tombstone cần xóa key **customer-7** khỏi database, cache hoặc state store cục bộ. Chỉ bỏ qua record vì value null là sai nếu consumer đang duy trì một bản sao trạng thái: dữ liệu cũ sẽ tiếp tục tồn tại ở hệ thống đích.
+A consumer reading a tombstone must delete key **customer-7** from its database, cache, or local state store. Simply ignoring records with a `null` value is wrong when maintaining a state copy: stale data will continue existing in the target system.
 
-Tombstone có ý nghĩa trong topic compacted. Với topic không dùng compaction, một record value null không tự tạo ra cơ chế xóa các record trước đó của cùng key.
+Tombstones carry special meaning in compacted topics. In non-compacted topics, a record with a `null` value does not automatically trigger deletion semantics for earlier records of the same key.
 
-### Phân biệt tombstone với value rỗng
+### Distinguishing tombstones from empty values
 
-**null** và payload rỗng không giống nhau:
+**null** and an empty payload are not the same:
 
-| Record | Ý nghĩa |
+| Record | Meaning |
 |---|---|
-| Key customer-7, value null | Tombstone: xóa key khỏi state |
-| Key customer-7, value là chuỗi rỗng hoặc byte array rỗng | Một value tồn tại nhưng có nội dung rỗng |
-| Key null, value null | Không xác định được key để xóa; không phải tombstone hữu ích cho một thực thể cụ thể |
+| Key `customer-7`, value `null` | Tombstone: delete key from state |
+| Key `customer-7`, value empty string or empty byte array | A non-null value exists with empty content |
+| Key `null`, value `null` | Cannot identify a key to delete; not a useful tombstone for a specific entity |
 
-Nếu nghiệp vụ cần lưu một giá trị null như dữ liệu hợp lệ, hãy dùng schema/envelope có trường operation hoặc trạng thái rõ ràng thay vì dùng tombstone. Ví dụ, value có thể chứa {"operation":"SET","field":null} để phân biệt với thao tác xóa toàn bộ key.
+If business logic needs to store a null-like value as valid state, use a schema/envelope with an explicit operation or status field instead of a tombstone. For instance, the value could contain `{"operation":"SET","field":null}` to distinguish it from deleting the entire key.
 
-## 3. Vòng đời của tombstone trong log compaction
+## 3. Tombstone Lifecycle in Log Compaction
 
-Giả sử log có các record:
+Suppose the log contains records:
 
 ~~~text
 offset 10  customer-7 -> {"tier":"basic"}
@@ -66,51 +66,51 @@ offset 14  customer-7 -> {"tier":"gold"}
 offset 21  customer-7 -> null
 ~~~
 
-Luồng xử lý khái quát:
+General processing flow:
 
-1. Producer ghi tombstone ở offset 21.
-2. Consumer đọc tombstone và xóa customer-7 khỏi state cục bộ.
-3. Log cleaner xử lý các segment đủ điều kiện, loại những phiên bản cũ của customer-7.
-4. Tombstone được giữ trong khoảng thời gian cấu hình bởi **delete.retention.ms**.
-5. Sau khi hết thời gian giữ và cleaner xử lý segment tương ứng, tombstone có thể bị loại bỏ.
+1. Producer writes the tombstone at offset 21.
+2. Consumer reads the tombstone and removes `customer-7` from local state.
+3. Log cleaner processes eligible segments, removing older versions of `customer-7`.
+4. The tombstone is kept for the duration configured by **delete.retention.ms**.
+5. Once the retention window passes and the cleaner processes the segment, the tombstone can be removed.
 
 ~~~mermaid
 flowchart TD
-    A["Các phiên bản value của cùng key"] --> B["Producer ghi tombstone<br/>key có value null"]
-    B --> C["Consumer áp dụng lệnh xóa<br/>trong state cục bộ"]
-    C --> D["Log cleaner compact segment<br/>loại phiên bản cũ"]
-    D --> E["Giữ tombstone theo<br/>delete.retention.ms"]
-    E --> F["Cleaner có thể loại tombstone"]
-    F --> G["Key không còn record<br/>trong log đã compact"]
+    A["Value versions of the same key"] --> B["Producer writes tombstone<br/>key with null value"]
+    B --> C["Consumer applies deletion<br/>in local state"]
+    C --> D["Log cleaner compacts segment<br/>removes older versions"]
+    D --> E["Keep tombstone per<br/>delete.retention.ms"]
+    E --> F["Cleaner may remove tombstone"]
+    F --> G["Key has no records left<br/>in compacted log"]
 ~~~
 
-Log cleaner chạy nền và xử lý segment đủ điều kiện, vì vậy compaction không diễn ra tức thì ngay sau khi producer gửi tombstone. **delete.retention.ms** cũng không phải bộ đếm đảm bảo tombstone bị xóa chính xác tại một thời điểm tuyệt đối; việc loại bỏ còn phụ thuộc lịch chạy cleaner và điều kiện segment.
+The log cleaner runs in the background and processes eligible segments, so compaction does not happen immediately when a producer sends a tombstone. **delete.retention.ms** is also not an exact timer guaranteeing tombstone removal at a precise instant; removal also depends on cleaner scheduling and segment eligibility.
 
-## 4. delete.retention.ms kiểm soát điều gì?
+## 4. What Does `delete.retention.ms` Control?
 
-**delete.retention.ms** là cấu hình topic quy định khoảng thời gian giữ các tombstone marker trong topic compacted. Giá trị mặc định phổ biến là 24 giờ, nhưng cần kiểm tra cấu hình thực tế của cluster và phiên bản đang dùng.
+**delete.retention.ms** is a topic configuration specifying how long tombstone markers are retained in a compacted topic. A common default is 24 hours, though you should check the actual configuration of your cluster and release.
 
-Cấu hình này có hai ý nghĩa vận hành:
+This configuration has two operational implications:
 
-1. Tombstone không bị giữ mãi mãi; sau khoảng thời gian cho phép, cleaner có thể loại marker khi compact segment.
-2. Consumer đang quét log để dựng snapshot hợp lệ cần hoàn tất trong giới hạn thời gian tombstone còn được giữ. Nếu quét quá lâu, tombstone có thể biến mất trong khi lần quét chưa hoàn tất, khiến snapshot dựng ra không còn phản ánh đúng trạng thái cuối.
+1. Tombstones are not kept forever; after the allowed duration, the cleaner can remove the marker when compacting segments.
+2. A consumer scanning the log to build a valid snapshot must finish within the window while tombstones are still retained. If the scan takes too long, tombstones can disappear mid-scan, causing the resulting snapshot to misrepresent the final state.
 
-**delete.retention.ms** không phải là thời gian giữ tất cả record và cũng không phải **retention.ms**. Hai cấu hình phục vụ mục đích khác nhau:
+**delete.retention.ms** is not the retention time for all records, nor is it **retention.ms**. The two settings serve different purposes:
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 |---|---|
-| delete.retention.ms | Thời gian giữ tombstone marker trong topic compacted |
-| retention.ms | Giới hạn thời gian lưu segment theo chính sách delete retention |
-| retention.bytes | Giới hạn dung lượng log theo chính sách delete retention |
-| cleanup.policy=compact | Giữ trạng thái mới nhất theo key và xử lý tombstone theo compaction |
-| cleanup.policy=delete | Xóa segment theo thời gian hoặc dung lượng, không giữ trạng thái mới nhất theo key |
-| cleanup.policy=compact,delete | Áp dụng cả compaction và xóa segment theo retention |
+| `delete.retention.ms` | Retention duration for tombstone markers in a compacted topic |
+| `retention.ms` | Segment age retention limit under the delete retention policy |
+| `retention.bytes` | Log size limit under the delete retention policy |
+| `cleanup.policy=compact` | Retain latest state per key and process tombstones via compaction |
+| `cleanup.policy=delete` | Delete segments by time or size; does not retain latest state per key |
+| `cleanup.policy=compact,delete` | Apply both compaction and segment deletion by retention |
 
-Nếu topic là nguồn dữ liệu chuẩn để dựng lại trạng thái hiện tại, cần cân nhắc kỹ trước khi dùng **cleanup.policy=compact,delete**. Chính sách delete có thể xóa segment chứa value mới nhất của một key chỉ vì segment đã quá hạn, kể cả khi key đó chưa được cập nhật gần đây. Khi đó consumer mới không còn đủ dữ liệu để dựng trạng thái đầy đủ.
+If the topic is the canonical data source for rebuilding current state, evaluate carefully before using **cleanup.policy=compact,delete**. The delete policy can remove a segment holding the latest value of a key simply because that segment expired, even if the key has not been updated recently. New consumers would then lack the data required to reconstruct full state.
 
-## 5. Cấu hình topic compacted
+## 5. Configuring a Compacted Topic
 
-Ví dụ tạo topic **customer-state** có ba partition và replication factor 3:
+Example creating topic **customer-state** with three partitions and replication factor 3:
 
 Windows PowerShell:
 
@@ -118,15 +118,15 @@ Windows PowerShell:
 & .\bin\windows\kafka-topics.bat --bootstrap-server localhost:9092 --create --topic customer-state --partitions 3 --replication-factor 3 --config cleanup.policy=compact --config delete.retention.ms=86400000
 ~~~
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic customer-state --partitions 3 --replication-factor 3 --config cleanup.policy=compact --config delete.retention.ms=86400000
 ~~~
 
-Giá trị **86400000** tương đương 24 giờ. Replication factor 3 yêu cầu cluster có đủ broker để đặt ba replica cho mỗi partition; với cluster local một broker, hãy dùng replication factor 1 cho mục đích thực hành.
+The value **86400000** equals 24 hours. Replication factor 3 requires the cluster to have enough brokers to place three replicas per partition; on a single-broker local cluster, use replication factor 1 for practice.
 
-Nếu topic đã tồn tại, có thể cập nhật cấu hình:
+If the topic already exists, you can update the configuration:
 
 Windows PowerShell:
 
@@ -134,28 +134,28 @@ Windows PowerShell:
 & .\bin\windows\kafka-configs.bat --bootstrap-server localhost:9092 --entity-type topics --entity-name customer-state --alter --add-config "cleanup.policy=compact,delete.retention.ms=86400000"
 ~~~
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 --entity-type topics --entity-name customer-state --alter --add-config cleanup.policy=compact,delete.retention.ms=86400000
 ~~~
 
-Kiểm tra cấu hình được override:
+Inspect overridden configs:
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 --entity-type topics --entity-name customer-state --describe
 ~~~
 
-Trên Windows, dùng **kafka-configs.bat** trong **bin/windows**. Lệnh describe hiển thị cấu hình được đặt riêng ở cấp topic; một số cấu hình mặc định có thể được kế thừa từ broker nên không nhất thiết xuất hiện trong danh sách override.
+On Windows, use **kafka-configs.bat** under **bin/windows**. The describe command displays topic-level overrides; default configs inherited from the broker do not necessarily appear in the override list.
 
-## 6. Consumer áp dụng tombstone vào state
+## 6. Consumers Applying Tombstones to State
 
-Consumer dựng trạng thái bằng cách xử lý record theo thứ tự offset của từng partition:
+A consumer builds state by processing records in offset order within each partition:
 
-- Value khác null: tạo hoặc cập nhật state theo key.
-- Value null: xóa key khỏi state.
+- Non-null value: create or update state by key.
+- Null value: delete the key from state.
 
-Producer có thể gửi value bình thường để cập nhật state và gửi null để tạo tombstone:
+Producers send regular values to update state and `null` to emit tombstones:
 
 ~~~java
 import lombok.RequiredArgsConstructor;
@@ -178,9 +178,9 @@ public class CustomerStateProducer {
 }
 ~~~
 
-Lệnh delete gửi một record có key là customerId và value null. Nó không gọi API xóa topic hay xóa trực tiếp record cũ khỏi segment; việc loại các phiên bản cũ do log cleaner thực hiện theo cleanup policy.
+The `delete` method sends a record with key `customerId` and value `null`. It does not invoke a topic-deletion API or directly erase older records from segments; removing older versions is performed by the log cleaner according to the cleanup policy.
 
-Ví dụ với Spring Kafka:
+Example with Spring Kafka:
 
 ~~~java
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -214,99 +214,99 @@ public class CustomerStateConsumer {
 }
 ~~~
 
-Ví dụ giả định key được deserialize thành String và value được deserialize thành **CustomerState**. Tombstone được chuyển thành value null; consumer vẫn cần key để biết bản ghi nào phải xóa.
+The example assumes keys deserialize as `String` and values deserialize as **CustomerState**. A tombstone deserializes to a `null` value; the consumer still needs the key to know which record to delete.
 
-Nếu listener xử lý bất đồng bộ, hãy bảo đảm thao tác delete/update và commit offset không làm đảo thứ tự của cùng key. Khi xử lý record lỗi, retry hoặc dead-letter, cần tránh để record mới được áp dụng trước rồi record cũ được replay và ghi đè state.
+If the listener processes asynchronously, ensure delete/update operations and offset commits never reorder operations on the same key. When handling failed records, retries, or dead-lettering, avoid letting a newer record apply first and then replaying an older record to overwrite state.
 
-## 7. Dựng lại trạng thái từ compacted topic
+## 7. Rebuilding State from a Compacted Topic
 
-Một state topic có thể được dùng làm changelog để tạo lại cache, projection hoặc state store sau khi ứng dụng mất dữ liệu cục bộ. Quy trình cơ bản:
+A state topic can serve as a changelog to recreate caches, projections, or state stores after local application data loss. Basic procedure:
 
-1. Tạo state store rỗng hoặc xóa bản state cũ theo một quy trình có thể phục hồi.
-2. Lấy end offset cần dùng làm ranh giới snapshot cho từng partition.
-3. Đọc từ đầu log (earliest) đến ranh giới đã ghi nhận.
-4. Với mỗi record, dùng key để upsert value hoặc xóa key nếu value null.
-5. Chỉ đánh dấu snapshot hoàn tất khi đã xử lý đến ranh giới của tất cả partition.
-6. Lưu checkpoint/offset cùng trạng thái đã dựng theo cách nhất quán, sau đó tiếp tục xử lý record mới.
+1. Create an empty state store or clear old state following a recoverable procedure.
+2. Fetch the end offsets to use as snapshot boundaries for each partition.
+3. Read from the beginning of the log (`earliest`) up to the recorded boundaries.
+4. For each record, use the key to upsert the value or delete the key if value is `null`.
+5. Mark the snapshot complete only after processing up to the boundary across all partitions.
+6. Persist the checkpoint/offset alongside the rebuilt state consistently, then resume processing new records.
 
-Điểm quan trọng là **cửa sổ quét**. Nếu quá trình dựng snapshot kéo dài hơn thời gian tombstone được giữ, cleaner có thể loại một tombstone trước khi consumer đọc đến vị trí đó. Vì vậy, cấu hình **delete.retention.ms** phải lớn hơn thời gian khôi phục tệ nhất có thể dự kiến, kèm biên an toàn cho tải tăng, restart và sự cố.
+The critical aspect is the **scan window**. If building the snapshot takes longer than tombstone retention, the cleaner can remove a tombstone before the consumer reaches that position. Therefore, **delete.retention.ms** must exceed the worst-case expected recovery duration, with safety margin for traffic spikes, restarts, and incidents.
 
-Ví dụ, nếu một state topic cần 8 giờ để quét hết trong điều kiện tải cao nhất, đặt delete retention đúng 8 giờ là quá sát. Cần thêm thời gian dự phòng để lần restore vẫn hoàn tất khi broker hoặc ứng dụng chậm hơn bình thường.
+For instance, if a state topic takes 8 hours to scan completely under peak load, setting delete retention to exactly 8 hours is too tight. Add reserve time so restores still complete if brokers or applications run slower than usual.
 
-### Vì sao phải quét đủ nhanh?
+### Why scan fast enough?
 
-Giả sử một consumer bắt đầu dựng snapshot khi log vẫn có value cũ của customer-7 và tombstone của key đó. Trong lúc consumer đang quét, cleaner có thể compact segment và hết thời hạn giữ tombstone. Nếu consumer chưa đọc xong vùng log liên quan, lần quét có thể không nhìn thấy dấu xóa cần thiết để kết luận key không còn tồn tại.
+Suppose a consumer starts building a snapshot while the log still has an old value for `customer-7` and its tombstone. While the consumer is scanning, the cleaner compacts segments and the tombstone retention expires. If the consumer has not finished scanning the relevant log region, the scan may miss the delete marker needed to conclude the key no longer exists.
 
-Đó là lý do Kafka mô tả **delete.retention.ms** như giới hạn thời gian mà consumer cần hoàn tất một lần scan để nhận được snapshot hợp lệ. Không nên coi đây chỉ là một tham số tiết kiệm dung lượng.
+This is why Kafka describes **delete.retention.ms** as the time window within which a consumer must complete a scan to obtain a valid snapshot. Do not treat it merely as a disk-saving parameter.
 
-### Snapshot theo partition và tính nhất quán toàn cục
+### Partition-level snapshots and global consistency
 
-End offset được lấy riêng cho từng partition. Với state độc lập theo key, đây là cách thực tế để xác định ranh giới quét. Tuy nhiên, một tập end offset của nhiều partition không tự tạo ra snapshot nguyên tử toàn cục cho các cập nhật liên quan đến nhiều key/partition.
+End offsets are captured independently per partition. For key-independent state, this is a practical way to define scan boundaries. However, a set of end offsets across multiple partitions does not automatically create a globally atomic snapshot for updates spanning multiple keys/partitions.
 
-Nếu nghiệp vụ cần một giao dịch thay đổi nhiều key phải xuất hiện đồng thời trong snapshot, cần thêm cơ chế nhất quán ở tầng ứng dụng, transaction-aware processing hoặc một quy trình snapshot có version/epoch. Log compaction tự nó chỉ giữ trạng thái mới nhất theo key, không tạo một giao dịch snapshot xuyên partition.
+If business logic requires a multi-key transaction to appear atomically in a snapshot, add application-level consistency mechanisms, transaction-aware processing, or a version/epoch snapshot workflow. Log compaction itself only keeps the latest state per key, not a cross-partition transactional snapshot.
 
-## 8. Tương tác với Kafka Streams và changelog state store
+## 8. Interaction with Kafka Streams and State Store Changelogs
 
-Kafka Streams dùng changelog topic để khôi phục state store cục bộ. Khi một key bị xóa khỏi state store, thao tác xóa được biểu diễn bằng tombstone trong changelog compacted. Khi task được khởi tạo lại hoặc chuyển sang instance khác, Kafka Streams đọc changelog để khôi phục trạng thái.
+Kafka Streams uses changelog topics to restore local state stores. When a key is deleted from a state store, the deletion is represented as a tombstone in the compacted changelog. When a task restarts or migrates to another instance, Kafka Streams reads the changelog to restore state.
 
-Trong quá trình thiết kế:
+During design:
 
-- Chọn key ổn định để state của cùng thực thể được phân vùng nhất quán.
-- Bảo đảm changelog topic dùng cleanup policy phù hợp cho khôi phục state.
-- Cấu hình tombstone retention đủ dài so với thời gian restore tối đa.
-- Theo dõi restore duration, consumer lag, changelog throughput và trạng thái task.
-- Không tự ý xóa changelog topic hoặc thay đổi cleanup policy khi ứng dụng đang phụ thuộc vào nó để phục hồi state.
+- Choose stable keys so state for the same entity partitions consistently.
+- Ensure changelog topics use the appropriate cleanup policy for state recovery.
+- Configure tombstone retention sufficiently longer than maximum restore time.
+- Monitor restore duration, consumer lag, changelog throughput, and task status.
+- Do not manually delete changelog topics or alter cleanup policies while applications depend on them for state recovery.
 
-Nếu ứng dụng lưu snapshot/checkpoint ngoài Kafka, checkpoint và offset changelog phải được phối hợp nhất quán. Khôi phục state từ một checkpoint cũ rồi tiếp tục từ offset mới hơn có thể bỏ sót thay đổi; khôi phục từ checkpoint mới hơn nhưng đọc lại quá xa có thể tạo thao tác lặp. Thiết kế restore phải xác định rõ cặp state-version và offset tiếp tục.
+If an application stores checkpoints/snapshots outside Kafka, checkpoints and changelog offsets must stay synchronized. Restoring state from an older checkpoint and resuming from a newer offset can miss updates; restoring from a newer checkpoint while re-reading too far back can replay changes. Restore designs must explicitly pair state version with resume offset.
 
-## 9. Những lỗi thường gặp khi xử lý tombstone
+## 9. Common Errors When Handling Tombstones
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Key đã xóa trong Kafka nhưng vẫn còn ở database/cache | Consumer bỏ qua record value null | Xử lý null value thành thao tác delete theo key |
-| Consumer restore vẫn thấy key đã xóa | Lần scan quá lâu, tombstone đã hết hạn hoặc state cũ chưa được xóa trước restore | Tăng delete retention, tối ưu thời gian restore và dựng vào state store rỗng |
-| Key biến mất sau một thời gian dù không có tombstone mới | Topic dùng compact,delete và segment chứa value cuối cùng đã hết retention | Kiểm tra cleanup.policy và retention.ms/retention.bytes |
-| Tombstone không biến mất ngay sau delete.retention.ms | Cleaner chạy nền, segment chưa đủ điều kiện compact | Kiểm tra trạng thái cleaner; không giả định thời điểm xóa chính xác |
-| Consumer nhận value rỗng nhưng không xóa state | Ứng dụng nhầm empty payload với tombstone | Phân biệt null với byte array/chuỗi rỗng |
-| State bị ghi lùi sau retry/replay | Record cũ được xử lý sau record mới hoặc xử lý song song thiếu kiểm soát | Dùng version/event sequence, xử lý idempotent và kiểm soát thứ tự |
+| Key deleted in Kafka but still present in database/cache | Consumer ignores records with `null` value | Handle `null` values as key-based delete operations |
+| Restored consumer still shows deleted keys | Scan took too long, tombstones expired, or old state was not cleared before restore | Increase delete retention, optimize restore time, and rebuild into an empty state store |
+| Keys disappear over time without new tombstones | Topic uses `compact,delete` and segments holding final values expired | Inspect `cleanup.policy` and `retention.ms`/`retention.bytes` |
+| Tombstones do not vanish immediately after `delete.retention.ms` | Cleaner runs in background and segments may not yet be eligible | Check cleaner status; do not assume exact deletion times |
+| Consumer receives empty value yet does not delete state | Application confuses empty payloads with tombstones | Distinguish `null` from empty byte arrays/strings |
+| State reverts backward after retry/replay | Older records processed after newer ones or uncontrolled parallel processing | Use versions/event sequences, idempotent processing, and ordering control |
 
-## 10. Theo dõi và vận hành
+## 10. Monitoring and Operations
 
-Với topic compacted dùng làm nguồn khôi phục, nên theo dõi:
+For compacted topics used as recovery sources, monitor:
 
-- **cleanup.policy**, **delete.retention.ms**, **min.compaction.lag.ms** và các cấu hình retention liên quan.
-- Tốc độ ghi, kích thước log, số lượng tombstone và tỷ lệ key được cập nhật/xóa.
-- Log cleaner activity, lượng dữ liệu đang chờ compact và thời gian segment chờ xử lý.
-- Consumer lag và thời gian hoàn tất restore.
-- Số lần restore thất bại, số key được upsert/delete và thời gian dựng state.
-- Độ nhất quán giữa checkpoint, offset và state store.
+- `cleanup.policy`, `delete.retention.ms`, `min.compaction.lag.ms`, and related retention configs.
+- Write rate, log size, tombstone count, and key update/delete ratios.
+- Log cleaner activity, bytes pending compaction, and segment wait times.
+- Consumer lag and restore completion time.
+- Failed restore count, upserted/deleted key counts, and state-building duration.
+- Consistency between checkpoints, offsets, and state stores.
 
-**min.compaction.lag.ms** có thể được dùng để đặt thời gian tối thiểu một record phải nằm trong log trước khi được compact; nó phục vụ mục đích khác với **delete.retention.ms**. Không dùng hai tham số thay thế cho nhau.
+`min.compaction.lag.ms` can set the minimum time a record stays in the log before compaction; it serves a different purpose from `delete.retention.ms`. Do not use the two parameters interchangeably.
 
-Trước khi giảm **delete.retention.ms**, hãy xác nhận thời gian restore tối đa của mọi consumer phụ thuộc topic. Trước khi bật chính sách delete retention trên topic compacted, hãy xác nhận hệ thống có thể chấp nhận việc mất các key không được cập nhật trong thời gian retention.
+Before lowering `delete.retention.ms`, confirm the maximum restore duration of all dependent consumers. Before enabling delete retention on a compacted topic, confirm the system can tolerate losing keys not updated within the retention window.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. Một record có key account-9 và value null biểu thị điều gì?
-2. Vì sao tombstone không bị xóa ngay sau khi producer gửi?
-3. delete.retention.ms khác retention.ms ở điểm nào?
-4. Một consumer cần 30 giờ để dựng state, trong khi tombstone retention là 24 giờ. Rủi ro nào có thể xảy ra và nên điều chỉnh gì?
-5. Vì sao cleanup.policy=compact,delete có thể làm mất khả năng dựng lại một key ít được cập nhật?
-6. Khi consumer nhận tombstone, thao tác nào phải được thực hiện trên state store?
-7. Vì sao checkpoint của state store cần nhất quán với offset changelog?
+1. What does a record with key `account-9` and value `null` represent?
+2. Why is a tombstone not deleted immediately after the producer sends it?
+3. How does `delete.retention.ms` differ from `retention.ms`?
+4. A consumer needs 30 hours to rebuild state while tombstone retention is 24 hours. What risk can occur, and what should be adjusted?
+5. Why can `cleanup.policy=compact,delete` lose the ability to rebuild an infrequently updated key?
+6. When a consumer receives a tombstone, what operation must be performed on the state store?
+7. Why must a state store's checkpoint stay consistent with changelog offsets?
 
-## Kết quả cần ghi nhận
+## Results to Record
 
-Sau khi thực hành, hãy lưu:
+After practicing, save:
 
-- Cấu hình cleanup.policy và delete.retention.ms của topic.
-- Một chuỗi record cùng key gồm nhiều phiên bản value và một tombstone.
-- Kết quả consumer trước và sau khi nhận tombstone.
-- Thời gian cần để dựng lại state từ đầu và so sánh với delete retention.
-- Cách ứng dụng lưu checkpoint/offset để tiếp tục sau restore.
+- The topic's `cleanup.policy` and `delete.retention.ms` configuration.
+- A sequence of records for the same key including multiple value versions and one tombstone.
+- Consumer output before and after receiving the tombstone.
+- Time required to rebuild state from scratch compared against delete retention.
+- How the application stores checkpoints/offsets to resume after restoration.
 
-## Kết luận
+## Conclusion
 
-Tombstone là record có key và value null, dùng để biểu diễn việc xóa một key trong topic compacted. Consumer phải áp dụng tombstone bằng cách xóa key khỏi state cục bộ. Log cleaner sẽ loại các phiên bản cũ và giữ tombstone theo **delete.retention.ms** trước khi có thể xóa marker đó.
+A tombstone is a record with a key and a `null` value, used to represent deleting a key in a compacted topic. Consumers must apply tombstones by deleting the key from local state. The log cleaner removes older versions and retains tombstones for **delete.retention.ms** before potentially removing the marker.
 
-Vì tombstone có thời hạn, một consumer dựng snapshot từ log phải hoàn tất lần quét trong cửa sổ retention và đồng bộ checkpoint với offset. Cấu hình retention phù hợp, state restore có kiểm soát và xử lý null value đúng cách giúp compacted topic trở thành nguồn dữ liệu đáng tin cậy để dựng lại trạng thái.
+Because tombstones expire, a consumer building a snapshot from the log must complete its scan within the retention window and keep checkpoints aligned with offsets. Proper retention settings, controlled state restoration, and accurate null-value handling make compacted topics a reliable source for rebuilding state.

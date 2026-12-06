@@ -1,30 +1,30 @@
-# Thử nghiệm nâng cấp trên phạm vi nhỏ trước môi trường quan trọng
+# Testing upgrades on a small scope before critical environments
 
-## Vì sao cần thử nghiệm nâng cấp theo từng giai đoạn?
+## Why test upgrades in stages?
 
-Nâng cấp Terraform có thể liên quan đến nhiều thành phần: Terraform CLI, provider, module dùng chung và các module nội bộ. Mỗi thành phần có cách quản lý phiên bản và mức ảnh hưởng khác nhau. Một phiên bản provider mới có thể thay đổi schema, giá trị mặc định hoặc cách xử lý thuộc tính; module mới có thể đổi resource address, input/output hoặc thứ tự phụ thuộc; Terraform CLI mới có thể thay đổi hành vi kiểm tra cấu hình và lập kế hoạch.
+A Terraform upgrade can involve multiple components: the Terraform CLI, providers, shared modules, and internal modules. Each component has its own version management method and impact scope. A new provider version can change schemas, default values, or attribute handling; a new module can change resource addresses, inputs/outputs, or dependency order; a new Terraform CLI can change configuration validation and planning behavior.
 
-Nếu nâng cấp trực tiếp trong môi trường production, một thay đổi tưởng như nhỏ có thể dẫn đến replacement, destroy, cập nhật ngoài dự kiến hoặc lỗi khi đọc state. Cách an toàn hơn là thử nâng cấp trên một phạm vi nhỏ có state riêng, dùng dữ liệu đại diện và quyền hạn giới hạn, sau đó mở rộng qua dev, staging rồi mới đến môi trường quan trọng.
+If you upgrade directly in production, a seemingly minor change can trigger replacements, destroys, unexpected updates, or state reading errors. A safer approach is testing the upgrade on a small scope with separate state, representative data, and restricted permissions, then expanding through dev, staging, and finally critical environments.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, thử nghiệm nâng cấp là một phần của quản lý phiên bản có kiểm soát. Mục tiêu không chỉ là xác nhận lệnh `terraform init` chạy thành công, mà còn đánh giá plan, khả năng tương thích state, hành vi provider, output, dependency graph và kết quả sau apply trước khi mở rộng thay đổi.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, upgrade testing is part of controlled version management. The goal is not merely confirming `terraform init` succeeds, but also evaluating plans, state compatibility, provider behavior, outputs, the dependency graph, and post-apply results before rolling out changes broadly.
 
-## Phân biệt các lớp phiên bản cần quản lý
+## Distinguishing version layers to manage
 
-Một cấu hình Terraform có nhiều lớp phiên bản độc lập. Cần xác định lớp nào đang được nâng cấp để chọn đúng cách kiểm soát.
+A Terraform configuration has multiple independent version layers. Identify which layer is being upgraded to pick the right controls.
 
-| Thành phần | Cách khai báo/kiểm soát | Tác động cần đánh giá |
+| Component | How it is declared/controlled | Impact to evaluate |
 |---|---|---|
-| Terraform CLI | `required_version` và phiên bản toolchain trong máy/CI | Cú pháp, hành vi plan/apply, khả năng đọc state và tương thích provider |
-| Provider | `required_providers`, version constraints và `.terraform.lock.hcl` | Schema resource/data source, API behavior, computed attributes và state migration |
-| Registry module | `source` và `version` trong module block | Input/output, resource address, defaults, dependency và breaking changes |
-| Git module | `source` kèm `ref` hoặc revision | Nội dung module tại commit/tag được chọn |
-| Module nội bộ | Quy ước version/revision của repository và quy trình phát hành | Tương thích giao diện, migration resource address và hành vi triển khai |
+| Terraform CLI | `required_version` and toolchain version on machines/CI | Syntax, `plan`/`apply` behavior, state readability, and provider compatibility |
+| Provider | `required_providers`, version constraints, and `.terraform.lock.hcl` | Resource/data source schemas, API behavior, computed attributes, and state migration |
+| Registry module | `source` and `version` in `module` block | Inputs/outputs, resource addresses, defaults, dependencies, and breaking changes |
+| Git module | `source` with `ref` or revision | Module contents at the selected commit/tag |
+| Internal module | Repository version/revision convention and release workflow | Interface compatibility, resource address migrations, and deployment behavior |
 
-Không nên gộp tất cả thay đổi thành một lần nâng cấp nếu chưa có lý do. Tách từng lớp giúp xác định nguyên nhân khi plan thay đổi và giúp rollback rõ ràng hơn.
+Do not bundle all changes into a single upgrade without a clear reason. Separating layers makes it easier to pinpoint causes when plans change and clarifies rollback paths.
 
-## Quản lý phiên bản Terraform CLI
+## Managing the Terraform CLI version
 
-Terraform CLI là công cụ chạy cấu hình. Root module có thể giới hạn các phiên bản CLI được hỗ trợ bằng `required_version`:
+The Terraform CLI is the tool executing the configuration. The root module can restrict supported CLI versions with `required_version`:
 
 ```hcl
 terraform {
@@ -39,21 +39,21 @@ terraform {
 }
 ```
 
-`required_version` kiểm tra phiên bản Terraform CLI, không cài đặt hoặc tự nâng cấp Terraform. Máy phát triển và pipeline vẫn cần chọn một phiên bản cụ thể thông qua công cụ quản lý toolchain hoặc image đã được kiểm soát.
+`required_version` checks the Terraform CLI version; it does not install or auto-upgrade Terraform. Developer machines and pipelines still need to select a specific version via toolchain management tools or controlled images.
 
-Trước khi nâng cấp CLI, ghi nhận phiên bản đang dùng:
+Before upgrading the CLI, record the version in use:
 
 ```bash
 terraform version
 ```
 
-Sau đó chọn phiên bản đích, đọc release notes và kiểm tra yêu cầu tương thích. Thử trên một nhánh riêng hoặc runner thử nghiệm, dùng đúng cấu hình và state thử nghiệm. Không nâng CLI đồng thời với nhiều thay đổi provider/module nếu mục tiêu là xác định chính xác thay đổi nào làm plan khác đi.
+Then select the target version, read release notes, and check compatibility requirements. Test on a dedicated branch or test runner using the exact configuration and test state. Do not upgrade the CLI simultaneously with multiple provider/module changes if the goal is determining precisely what altered plans.
 
-`required_version` là một khoảng phiên bản được chấp nhận, không phải khóa phiên bản duy nhất. Nếu tổ chức cần kết quả CI nhất quán, hãy pin phiên bản Terraform CLI trong cấu hình runner hoặc công cụ quản lý phiên bản và đồng bộ giữa các pipeline.
+`required_version` is an accepted version range, not a single-version lock. If an organization needs consistent CI results, pin the Terraform CLI version in runner configs or version managers and align across pipelines.
 
-## Version constraint của provider
+## Provider version constraints
 
-Provider được khai báo trong `required_providers`. Version constraint xác định những phiên bản provider mà cấu hình chấp nhận:
+Providers are declared in `required_providers`. Version constraints specify which provider versions the configuration accepts:
 
 ```hcl
 terraform {
@@ -66,24 +66,24 @@ terraform {
 }
 ```
 
-Một số cách viết thường gặp:
+Common patterns:
 
-| Constraint | Phạm vi được chấp nhận |
+| Constraint | Accepted range |
 |---|---|
-| `"= 5.31.0"` | Chỉ phiên bản `5.31.0` |
-| `">= 5.20.0, < 6.0.0"` | Từ `5.20.0` đến trước `6.0.0` |
-| `"~> 5.0"` | Từ `5.0.0` đến trước `6.0.0` |
-| `"~> 5.31.0"` | Từ `5.31.0` đến trước `5.32.0` |
+| `"= 5.31.0"` | Only version `5.31.0` |
+| `">= 5.20.0, < 6.0.0"` | From `5.20.0` up to before `6.0.0` |
+| `"~> 5.0"` | From `5.0.0` up to before `6.0.0` |
+| `"~> 5.31.0"` | From `5.31.0` up to before `5.32.0` |
 
-Toán tử `~>` cho phép cập nhật trong phạm vi tương thích được xác định bởi số thành phần phiên bản. Cần đọc constraint chính xác: `~> 5.0` rộng hơn `~> 5.31.0`.
+The `~>` operator allows updates within a compatibility scope determined by the number of version components. Read constraints carefully: `~> 5.0` is broader than `~> 5.31.0`.
 
-Constraint không tự ghi nhận phiên bản đã cài đặt. Nó chỉ mô tả tập phiên bản hợp lệ. Terraform dùng lock file để ghi lại lựa chọn provider cụ thể và checksum của package.
+Constraints do not record the installed version themselves; they only describe the valid version set. Terraform uses the lock file to record the specific provider selection and package checksums.
 
-## Vai trò của .terraform.lock.hcl
+## Role of .terraform.lock.hcl
 
-`.terraform.lock.hcl` là dependency lock file do Terraform tạo để ghi nhận phiên bản provider đã được chọn và checksum xác minh package. File này giúp các lần `terraform init` tiếp theo trên các máy hoặc runner khác nhau sử dụng cùng lựa chọn provider, miễn là constraint vẫn cho phép và package phù hợp nền tảng.
+`.terraform.lock.hcl` is a dependency lock file created by Terraform to record selected provider versions and checksums verifying packages. This file ensures subsequent `terraform init` runs across different machines or runners use the same provider selection, as long as constraints still allow it and packages match the platform.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```hcl
 provider "registry.terraform.io/hashicorp/aws" {
@@ -95,44 +95,44 @@ provider "registry.terraform.io/hashicorp/aws" {
 }
 ```
 
-Đây chỉ là ví dụ cấu trúc; không tự viết checksum minh họa vào lock file thật. Terraform tạo và xác minh các hash thực tế khi khởi tạo provider.
+This is only a structural example; do not write placeholder checksums into a real lock file. Terraform generates and verifies real hashes when initializing providers.
 
-Lock file áp dụng cho provider dependencies. Nó không khóa phiên bản Terraform CLI và không đóng vai trò lock version cho registry module. Với module từ registry, khai báo `version` trong module block; với module Git, pin `ref` hoặc revision phù hợp.
+The lock file applies to provider dependencies. It does not lock the Terraform CLI version and does not act as a version lock for registry modules. For registry modules, declare `version` in the `module` block; for Git modules, pin an appropriate `ref` or revision.
 
-Nên commit `.terraform.lock.hcl` vào version control để nhóm và CI dùng cùng lựa chọn provider. Khi nâng cấp provider, review diff của lock file như một phần thay đổi mã nguồn. Không xóa lock file chỉ để giải quyết lỗi init; việc đó có thể khiến Terraform chọn phiên bản khác trong phạm vi constraint.
+Commit `.terraform.lock.hcl` to version control so teams and CI share the same provider selection. When upgrading providers, review the lock file diff as part of source code changes. Do not delete the lock file merely to fix `init` errors; doing so can cause Terraform to pick a different version within constraints.
 
-## Nâng cấp provider có chủ đích
+## Intentional provider upgrades
 
-Thông thường, `terraform init` giữ lựa chọn provider trong lock file nếu lựa chọn đó vẫn đáp ứng constraint. Để yêu cầu Terraform tìm phiên bản mới nhất phù hợp với các constraint hiện tại, dùng:
+Normally, `terraform init` keeps the provider selection in the lock file if it still satisfies constraints. To ask Terraform to find the newest version matching current constraints, use:
 
 ```bash
 terraform init -upgrade
 ```
 
-Lệnh này có thể cập nhật lựa chọn provider trong lock file và cũng có thể nâng cấp module dependencies theo quy tắc source/version đã khai báo. Vì vậy, trước khi dùng trong một thay đổi chỉ nhằm nâng provider, cần kiểm tra các module source có được pin rõ ràng không và review toàn bộ diff sau init.
+This command can update provider selections in the lock file and can also upgrade module dependencies per declared source/version rules. Therefore, before using it in a provider-only upgrade, confirm module sources are explicitly pinned and review the full diff after `init`.
 
-Quy trình có kiểm soát:
+Controlled workflow:
 
-1. Tạo nhánh nâng cấp riêng.
-2. Xác nhận version constraints và phiên bản provider hiện tại trong lock file.
-3. Chọn phiên bản đích và đọc release notes, deprecation, breaking changes.
-4. Điều chỉnh constraint nếu cần để giới hạn phạm vi nâng cấp.
-5. Chạy `terraform init -upgrade` trong working directory thử nghiệm.
-6. Review `.terraform.lock.hcl` để biết provider nào thay đổi và phiên bản nào được chọn.
-7. Chạy `terraform validate` và tạo plan trên state thử nghiệm.
-8. Kiểm tra replacement, destroy, thay đổi computed attributes và các giá trị unknown.
+1. Create a dedicated upgrade branch.
+2. Confirm version constraints and current provider versions in the lock file.
+3. Choose the target version and read release notes, deprecations, and breaking changes.
+4. Adjust constraints if needed to bound the upgrade scope.
+5. Run `terraform init -upgrade` in the test working directory.
+6. Review `.terraform.lock.hcl` to see which providers changed and which versions were picked.
+7. Run `terraform validate` and generate a plan against test state.
+8. Inspect replacements, destroys, changed computed attributes, and unknown values.
 
-Trong CI cần bảo đảm lock file được sử dụng đúng như đã review. Có thể dùng chế độ chỉ đọc lock file khi init:
+In CI, ensure the lock file is used exactly as reviewed. Use read-only lock file mode during `init`:
 
 ```bash
 terraform init -lockfile=readonly
 ```
 
-Chế độ này giúp pipeline thất bại nếu cần thay đổi lock file thay vì âm thầm ghi lại lựa chọn dependency. Chỉ dùng sau khi lock file đã được tạo và commit phù hợp với nền tảng runner.
+This mode causes the pipeline to fail if lock file modifications are needed rather than silently writing dependency selections. Only enable it after the lock file has been generated and committed for the runner platforms.
 
-## Nâng cấp module
+## Upgrading modules
 
-Module từ Terraform Registry có thể khai báo version constraint ngay trong module block:
+Modules from the Terraform Registry can declare version constraints directly inside the `module` block:
 
 ```hcl
 module "network" {
@@ -144,7 +144,7 @@ module "network" {
 }
 ```
 
-Với module Git, có thể pin tag hoặc commit revision:
+With Git modules, pin tags or commit revisions:
 
 ```hcl
 module "application" {
@@ -152,51 +152,51 @@ module "application" {
 }
 ```
 
-Không nên dùng branch thay đổi liên tục như `main` cho một triển khai cần tái lập, trừ khi pipeline có cơ chế khóa revision đã resolve và review đầy đủ. Module source/version nên thể hiện rõ phiên bản nội dung được sử dụng.
+Do not use continuously changing branches like `main` for reproducible deployments unless the pipeline has a mechanism to lock resolved, fully reviewed revisions. Module sources/versions should clearly reflect the exact version of content in use.
 
-Nâng cấp module có thể thay đổi:
+Module upgrades can change:
 
-- Tên, kiểu hoặc tính bắt buộc của input variables.
-- Output names hoặc cấu trúc dữ liệu trả về.
-- Resource types, resource addresses và `for_each` keys.
-- Giá trị mặc định, tags, encryption hoặc cấu hình bảo mật.
-- Dependency graph, lifecycle meta-arguments và hành vi replacement.
-- Provider version constraints và yêu cầu Terraform CLI.
+- Names, types, or required status of input variables.
+- Output names or returned data structures.
+- Resource types, resource addresses, and `for_each` keys.
+- Defaults, tags, encryption, or security configurations.
+- Dependency graphs, lifecycle meta-arguments, and replacement behavior.
+- Provider version constraints and Terraform CLI requirements.
 
-Đọc changelog và migration guide của module trước khi nâng cấp. Nếu module đổi resource address, kiểm tra `moved` blocks hoặc hướng dẫn migration để Terraform không hiểu nhầm là xóa tài nguyên cũ và tạo tài nguyên mới.
+Read the module's changelog and migration guide before upgrading. If a module changes resource addresses, inspect `moved` blocks or migration guidance so Terraform does not mistake a rename for destroying old resources and creating new ones.
 
-## Tạo phạm vi thử nghiệm nhỏ và cô lập
+## Creating a small, isolated test scope
 
-Một thử nghiệm nâng cấp có giá trị cần dùng cấu hình đại diện nhưng có blast radius thấp. Có thể chọn một root configuration thử nghiệm hoặc một môi trường dev riêng, dùng backend key/state riêng và tài khoản/project có quyền hạn giới hạn.
+A valuable upgrade test uses a representative configuration with a low blast radius. Pick a test root configuration or isolated dev environment using a separate backend key/state and an account/project with restricted permissions.
 
-Phạm vi thử nghiệm nên:
+The test scope should:
 
-- Dùng cùng phiên bản module và provider dự kiến triển khai rộng hơn.
-- Bao gồm những resource types và tính năng quan trọng đang dùng ở production.
-- Có dữ liệu đầu vào tương tự nhưng không chứa dữ liệu production nhạy cảm.
-- Dùng state riêng, backend riêng hoặc workspace chỉ khi ranh giới quyền và vòng đời phù hợp.
-- Không dùng credential có quyền thay đổi production nếu thử nghiệm không cần đến.
-- Có thể tạo và dọn tài nguyên với chi phí, quota và thời gian giới hạn.
+- Use the exact module and provider versions intended for broader rollout.
+- Include key resource types and features used in production.
+- Have similar input data without containing sensitive production data.
+- Use separate state, separate backend, or workspaces only when permission boundaries and lifecycles fit.
+- Avoid using credentials with permission to alter production if the test does not need them.
+- Support creating and tearing down resources within bounded cost, quotas, and time.
 
-Workspace CLI chỉ tách state; nó không tự tạo account, credential hoặc security boundary. Nếu thử nghiệm cần bảo đảm không thể tác động production, dùng tài khoản/project và danh tính triển khai riêng, backend/policy riêng và pipeline có quyền tối thiểu. Không xem một workspace tên `test` là đủ để cô lập.
+CLI workspaces only separate state; they do not automatically create accounts, credentials, or security boundaries. When testing must guarantee no production impact, use separate accounts/projects, deployment identities, backends/policies, and least-privilege pipelines. Never treat a workspace named `test` as sufficient isolation.
 
-Một bài thử nhỏ không nhất thiết chỉ có một resource. Nó cần đủ đại diện để kiểm tra những schema và dependency có nguy cơ bị ảnh hưởng, nhưng chỉ bao gồm phạm vi có thể khôi phục và quan sát được.
+A small test does not have to contain only a single resource. It needs to be representative enough to exercise schemas and dependencies at risk, while staying limited to a recoverable and observable scope.
 
-## Quy trình nâng cấp từ nhỏ đến lớn
+## Upgrade workflow from small to large
 
-Một rollout theo giai đoạn giúp phát hiện vấn đề trước khi ảnh hưởng đến môi trường quan trọng.
+A staged rollout catches problems before they affect critical environments.
 
-### Giai đoạn 1: chuẩn bị và đánh giá thay đổi
+### Stage 1: Prepare and evaluate changes
 
-- Ghi nhận phiên bản Terraform CLI, provider và module hiện tại.
-- Xác định phiên bản đích, lý do nâng cấp và thời hạn hỗ trợ.
-- Đọc release notes, deprecation và breaking changes.
-- Xem các resource types, data sources và module interfaces có liên quan.
-- Xác định state nào sẽ thử trước và ai chịu trách nhiệm review.
+- Record current Terraform CLI, provider, and module versions.
+- Identify target versions, upgrade rationale, and support timelines.
+- Read release notes, deprecations, and breaking changes.
+- Review affected resource types, data sources, and module interfaces.
+- Identify which state will be tested first and who is responsible for review.
 
-### Giai đoạn 2: thử trong môi trường dev hoặc sandbox
+### Stage 2: Test in dev or sandbox
 
-Tạo nhánh riêng, cập nhật constraint hoặc module version, chạy init theo kế hoạch và review lock file. Sau đó chạy:
+Create a dedicated branch, update constraints or module versions, run `init` as planned, and review the lock file. Then run:
 
 ```bash
 terraform fmt -check
@@ -205,59 +205,59 @@ terraform validate
 terraform plan -out=upgrade-dev.tfplan
 ```
 
-Review toàn bộ plan, đặc biệt các hành động replace/destroy, thay đổi `count`/`for_each`, unknown values và output. Nếu plan phù hợp, phê duyệt rồi apply saved plan trên state thử nghiệm. Sau apply, xác minh tài nguyên thực tế, health check và log.
+Review the entire plan, especially replace/destroy actions, `count`/`for_each` changes, unknown values, and outputs. If the plan looks right, approve and apply the saved plan to test state. After `apply`, verify live resources, health checks, and logs.
 
-### Giai đoạn 3: thử trên staging
+### Stage 3: Test in staging
 
-Áp dụng cùng bộ phiên bản đã được thử ở dev. Không chạy `init -upgrade` một cách độc lập để staging tự chọn phiên bản mới khác; hãy dùng lock file và module source/revision đã review. Tạo plan mới trên state staging, vì state và dữ liệu môi trường có thể khác dev.
+Apply the exact same version set tested in dev. Do not run `init -upgrade` independently so staging picks a different newer version; use the reviewed lock file and module sources/revisions. Generate a new plan against staging state, since staging state and environment data may differ from dev.
 
-Kiểm tra integration, kết nối dịch vụ, quyền, output, logging, metric và các thao tác vận hành. Nếu phát hiện vấn đề, dừng rollout và sửa trong nhánh nâng cấp trước khi thử lại.
+Check integrations, service connectivity, permissions, outputs, logging, metrics, and operational procedures. If issues arise, halt rollout and fix them on the upgrade branch before retrying.
 
-### Giai đoạn 4: triển khai có kiểm soát lên production
+### Stage 4: Controlled rollout to production
 
-Chỉ sau khi dev và staging đạt yêu cầu mới mở rộng sang production. Sao lưu state theo chính sách, xác minh backend/workspace, tạo plan mới trên state production và yêu cầu review độc lập. Áp dụng saved plan đã phê duyệt, theo dõi apply và kiểm tra sau triển khai.
+Expand to production only after dev and staging succeed. Back up state per policy, verify backend/workspace, generate a new plan against production state, and require independent review. Apply the approved saved plan, monitor `apply`, and run post-deployment checks.
 
-Không dùng saved plan từ dev hoặc staging để apply vào production. Saved plan gắn với state và dữ liệu của lần plan cụ thể; mỗi môi trường phải có plan riêng.
+Never use a saved plan from dev or staging to apply to production. Saved plans are bound to the exact state and data of that plan run; each environment must have its own plan.
 
-## Đọc plan khi nâng cấp
+## Reading plans during upgrades
 
-Nâng cấp provider hoặc module có thể tạo ra nhiều khác biệt hơn một lần thay đổi input thông thường. Cần đọc cả summary và từng resource:
+Provider or module upgrades can produce broader diffs than routine input changes. Read both the summary and every resource:
 
-| Dấu hiệu trong plan | Cần kiểm tra |
+| Signal in plan | What to inspect |
 |---|---|
-| `~` update in-place | Thuộc tính nào thay đổi, API có downtime hoặc side effect không |
-| `-/+` destroy rồi create | Vì sao cần replacement, dữ liệu có bị mất và phụ thuộc có bị gián đoạn không |
-| `+/-` create rồi destroy | Nền tảng có cho phép hai resource cùng tồn tại, quota và tên có xung đột không |
-| `known after apply` | Giá trị nào chưa biết, có ảnh hưởng khóa `for_each` hoặc số lượng `count` không |
-| Resource address biến mất/xuất hiện | Có đổi module path, `for_each` key hoặc resource name không; có cần `moved` block không |
-| Nhiều resource thay đổi cùng lúc | Có phải do provider default/schema mới, module refactor hay drift đã tồn tại không |
+| `~` update in-place | Which attributes change; whether the API causes downtime or side effects |
+| `-/+` destroy then create | Why replacement is needed; whether data is lost or dependents are disrupted |
+| `+/-` create then destroy | Whether the platform permits coexistence; whether quotas or names conflict |
+| `known after apply` | Which values are unknown; whether `for_each` keys or `count` lengths are affected |
+| Resource addresses disappearing/appearing | Whether module paths, `for_each` keys, or resource names changed; whether `moved` blocks are needed |
+| Many resources changing at once | Whether caused by new provider defaults/schemas, module refactoring, or pre-existing drift |
 
-Không đánh giá thành công chỉ bằng việc plan không báo lỗi. Một plan có thể hợp lệ về mặt cú pháp nhưng vẫn đề xuất replacement hoặc thay đổi bảo mật ngoài ý muốn. Cần so sánh hành động với mục tiêu nâng cấp và yêu cầu vận hành.
+Do not judge success solely by a plan running error-free. A plan can be syntactically valid while still proposing unwanted replacements or security changes. Compare actions against upgrade goals and operational requirements.
 
-Không dùng `-target` như chiến lược canary mặc định để chỉ apply một phần graph. Targeted plan có thể bỏ sót thay đổi liên quan và tạo trạng thái triển khai khó hiểu. Nếu cần thử một phần nhỏ, hãy tạo root configuration hoặc state thử nghiệm được thiết kế rõ ràng, với ranh giới tài nguyên phù hợp.
+Do not use `-target` as a default canary strategy to apply only part of the graph. Targeted plans can miss related changes and leave deployments in confusing states. To test a small slice, build an explicitly designed test root configuration or state with proper resource boundaries.
 
-## Sao lưu state và chuẩn bị rollback
+## Backing up state and preparing rollback
 
-Trước lần apply đầu tiên bằng phiên bản mới, cần có bản sao state và khả năng khôi phục từ backend. Có thể xuất state đang chọn:
+Before the first `apply` with new versions, ensure a state copy and backend recovery capability are in place. You can export the currently selected state:
 
 ```bash
 terraform state pull > state-before-upgrade.json
 ```
 
-File state có thể chứa dữ liệu nhạy cảm; lưu ở vùng được bảo vệ và không commit vào Git. Với remote backend hỗ trợ versioning, xác nhận lịch sử phiên bản và quy trình khôi phục. Nếu có nhiều workspace, sao lưu và ghi nhận từng workspace riêng.
+State files can contain sensitive data; store them in a protected location and never commit them to Git. For remote backends supporting versioning, verify version history and restoration procedures. When using multiple workspaces, back up and record each workspace individually.
 
-Rollback cần được phân biệt theo loại thay đổi:
+Distinguish rollback paths by change type:
 
-- Nếu chỉ thay đổi code/constraint và chưa apply, thường có thể quay lại commit trước và lock file cũ.
-- Nếu provider/module mới đã apply, state có thể đã được cập nhật hoặc migrate schema; phiên bản cũ có thể không đọc được state mới.
-- Nếu resource đã bị replacement hoặc destroy, khôi phục code không tự phục hồi dữ liệu hoặc tài nguyên đã mất.
-- Nếu module đổi resource address, cần xem `moved` block và trạng thái binding trước khi revert.
+- If only code/constraints changed and `apply` has not run, you can usually revert to the prior commit and old lock file.
+- If new providers/modules already ran `apply`, state may have been updated or schema-migrated; older versions might fail to read the new state.
+- If resources were replaced or destroyed, reverting code does not automatically recover lost data or resources.
+- If a module changed resource addresses, inspect `moved` blocks and bindings before reverting.
 
-Không giả định downgrade provider luôn an toàn. Một số provider có state schema mới mà phiên bản cũ không hỗ trợ. Trước khi nâng cấp trên production, kiểm tra tài liệu provider về state compatibility và chuẩn bị cách khôi phục đã được thử nghiệm. Khôi phục backup state chỉ khi hiểu rõ các thao tác đã xảy ra sau thời điểm backup; ghi đè state mới hơn bằng bản cũ có thể làm mất binding và cập nhật.
+Never assume downgrading a provider is always safe. Some providers introduce new state schemas unsupported by older versions. Before upgrading production, check provider docs on state compatibility and prepare a tested recovery method. Restore state backups only when you fully understand operations that occurred after the backup; overwriting newer state with an older snapshot can lose bindings and updates.
 
-## Ví dụ quy trình nâng cấp provider
+## Example provider upgrade workflow
 
-Giả sử dự án đang dùng AWS provider `5.31.0` và muốn thử một bản cập nhật trong cùng major version. Cấu hình ban đầu:
+Suppose a project uses AWS provider `5.31.0` and wants to test an update within the same major version. Initial configuration:
 
 ```hcl
 terraform {
@@ -270,7 +270,7 @@ terraform {
 }
 ```
 
-Sau khi đọc release notes và chọn phiên bản phù hợp, nhóm có thể mở rộng constraint trong một nhánh nâng cấp, ví dụ:
+After reading release notes and picking an appropriate version, the team can update the constraint on an upgrade branch, for example:
 
 ```hcl
 terraform {
@@ -283,59 +283,59 @@ terraform {
 }
 ```
 
-Sau đó chạy `terraform init -upgrade`, review `.terraform.lock.hcl`, validate và plan trên state thử nghiệm. Nếu phiên bản được chọn không phù hợp hoặc lock file có thay đổi ngoài dự kiến, dừng và điều chỉnh constraint trước khi apply.
+Then run `terraform init -upgrade`, review `.terraform.lock.hcl`, validate, and plan against test state. If the selected version is unsuitable or the lock file has unexpected changes, stop and adjust constraints before applying.
 
-Khi thử nghiệm đạt, commit cấu hình và lock file đã review. Staging và production dùng cùng commit/revision đó, nhưng mỗi môi trường tạo plan riêng và được phê duyệt theo quy trình của nó.
+Once testing passes, commit the reviewed configuration and lock file. Staging and production use that same commit/revision, though each environment generates its own plan and goes through its own approval workflow.
 
-## Kiểm soát nâng cấp trong CI/CD
+## Controlling upgrades in CI/CD
 
-Pipeline nên tách bước cập nhật dependency khỏi bước triển khai thường xuyên:
+Pipelines should separate dependency update steps from routine deployment steps:
 
-1. Job nâng cấp dependency chạy trong nhánh riêng, cập nhật constraint, module version và lock file.
-2. CI kiểm tra format, validate và các kiểm thử module phù hợp.
-3. Reviewer kiểm tra changelog, lock file diff và plan của môi trường thử nghiệm.
-4. Pipeline triển khai dev, sau đó staging, theo cùng bộ dependency đã khóa.
-5. Production yêu cầu plan riêng, approval gate và quyền apply hạn chế.
-6. Sau apply, pipeline hoặc hệ thống vận hành kiểm tra health, metric và log.
+1. Dependency update job runs on a separate branch, updating constraints, module versions, and lock files.
+2. CI checks formatting, validation, and appropriate module tests.
+3. Reviewers inspect changelogs, lock file diffs, and test environment plans.
+4. Pipeline deploys to dev, then staging, using the exact same locked dependency set.
+5. Production requires its own plan, an approval gate, and restricted apply permissions.
+6. After `apply`, the pipeline or operations system checks health, metrics, and logs.
 
-Trong pipeline triển khai bình thường, tránh chạy `terraform init -upgrade` mỗi lần vì có thể chọn dependency mới trong phạm vi constraint và làm kết quả thay đổi mà không có commit lock file tương ứng. Dùng `terraform init` cùng lock file đã review; nếu cần khóa không cho pipeline sửa file, dùng `-lockfile=readonly`.
+In normal deployment pipelines, avoid running `terraform init -upgrade` every time because it can pick newer dependencies within constraints and alter results without a matching lock file commit. Use `terraform init` with the reviewed lock file; to prevent pipelines from modifying the file, use `-lockfile=readonly`.
 
-Plan artifact có thể chứa thông tin nhạy cảm và các hành động đã được tính toán. Giới hạn quyền đọc, không đưa file plan hoặc state vào artifact công khai, và chỉ apply plan được tạo cho đúng backend/workspace/environment.
+Plan artifacts can contain sensitive information and computed actions. Restrict read access, keep plan or state files out of public artifacts, and apply only plans generated for the exact backend/workspace/environment.
 
-## Những lỗi thường gặp và cách xử lý
+## Common mistakes and troubleshooting
 
-**Nâng cấp nhiều thành phần cùng lúc.** Khi plan thay đổi, khó xác định nguyên nhân. Tách CLI, provider và module thành các thay đổi có phạm vi rõ, trừ khi có yêu cầu tương thích bắt buộc phải nâng cùng nhau.
+**Upgrading multiple components simultaneously.** When plans change, it is hard to identify the cause. Separate CLI, provider, and module changes into clearly scoped changes unless compatibility mandates upgrading together.
 
-**Xóa `.terraform.lock.hcl` để ép cập nhật.** Việc này loại bỏ lựa chọn provider đã được kiểm soát. Dùng `terraform init -upgrade` trong nhánh nâng cấp và review diff thay vì xóa lock file.
+**Deleting `.terraform.lock.hcl` to force updates.** This discards controlled provider selections. Run `terraform init -upgrade` in an upgrade branch and review diffs instead of deleting the lock file.
 
-**Cho rằng lock file khóa cả module và CLI.** Lock file ghi nhận provider selection. Pin Terraform CLI trong toolchain và pin module bằng `version` hoặc Git revision.
+**Assuming the lock file locks modules and the CLI.** The lock file records provider selections. Pin Terraform CLI in the toolchain and pin modules via `version` or Git revisions.
 
-**Chạy `init -upgrade` trong mọi pipeline.** Các runner có thể chọn provider khác nhau theo thời điểm. Dùng lock file đã commit và chỉ cập nhật dependency qua quy trình review riêng.
+**Running `init -upgrade` in every pipeline.** Runners can select different providers over time. Use the committed lock file and update dependencies only through a separate review workflow.
 
-**Dùng workspace làm ranh giới bảo mật cho thử nghiệm.** Workspace chỉ tách state. Dùng account/project, credential, backend và policy riêng nếu cần cô lập khỏi production.
+**Using workspaces as a security boundary for testing.** Workspaces only separate state. Use separate accounts/projects, credentials, backends, and policies when isolation from production is needed.
 
-**Plan có nhiều replacement nhưng vẫn apply vì validate đã qua.** Validate kiểm tra cấu hình; nó không xác nhận hành động runtime là an toàn. Review từng replacement, dữ liệu và dependency trước apply.
+**Applying despite a plan showing many replacements just because validate passed.** `validate` checks configuration syntax/structure; it does not confirm runtime actions are safe. Review every replacement, data impact, and dependency before `apply`.
 
-**Cho rằng rollback chỉ cần hạ version.** State schema có thể đã được provider mới migrate; resource có thể đã bị thay thế hoặc xóa. Backup state, backend versioning và kế hoạch phục hồi cần được chuẩn bị trước.
+**Assuming rollback is just downgrading versions.** State schemas may have been migrated by the new provider; resources may have been replaced or deleted. Prepare state backups, backend versioning, and recovery plans beforehand.
 
-**Dùng `-target` để nâng cấp từng resource trong production.** Targeted apply không phải rollout strategy tổng quát và có thể bỏ qua dependency. Thiết kế phạm vi thử nghiệm bằng state/root configuration riêng.
+**Using `-target` to upgrade individual resources in production.** Targeted apply is not a general rollout strategy and can skip dependencies. Design test scopes with separate state/root configurations.
 
-## Checklist trước khi mở rộng nâng cấp
+## Checklist before expanding an upgrade
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass criteria |
 |---|---|
-| Phạm vi nâng cấp | Đã xác định rõ CLI, provider hoặc module nào thay đổi |
-| Tương thích | Đã đọc release notes, deprecation và migration guide |
-| Phiên bản | Constraint và toolchain được pin theo chính sách |
-| Lock file | `.terraform.lock.hcl` được review và commit |
-| Module source | Registry version hoặc Git revision được cố định |
-| Môi trường thử nghiệm | Có state riêng, quyền giới hạn và dữ liệu đại diện |
-| Plan | Không có create/replace/destroy ngoài mục tiêu; mọi diff được giải thích |
-| Apply thử nghiệm | Thành công và được kiểm tra bằng health/log/metric |
-| Rollback | Có backup state, backend versioning và phương án tương thích schema |
-| Staging | Đã xác minh trên cùng dependency revision dự kiến dùng ở production |
-| Production | Có plan riêng, approval gate và người chịu trách nhiệm |
+| Upgrade scope | Clearly identified which CLI, provider, or module changed |
+| Compatibility | Read release notes, deprecations, and migration guides |
+| Versions | Constraints and toolchain pinned per policy |
+| Lock file | `.terraform.lock.hcl` reviewed and committed |
+| Module sources | Registry versions or Git revisions pinned |
+| Test environment | Separate state, restricted permissions, and representative data |
+| Plan | No unintended create/replace/destroy; all diffs explained |
+| Test apply | Succeeded and verified via health/logs/metrics |
+| Rollback | State backups, backend versioning, and schema compatibility plan ready |
+| Staging | Verified on exact dependency revisions intended for production |
+| Production | Separate plan, approval gate, and accountable owner |
 
-## Kết luận
+## Conclusion
 
-Thử nâng cấp trên phạm vi nhỏ giúp phát hiện vấn đề về CLI, provider, module và state trước khi chúng ảnh hưởng môi trường quan trọng. Hãy quản lý riêng version constraints, Terraform CLI, provider lock file và module source; tạo state thử nghiệm có ranh giới quyền phù hợp; đọc release notes, review lock file và plan; sau đó triển khai lần lượt qua dev, staging và production. Sao lưu state và chuẩn bị rollback trước lần apply đầu tiên, vì downgrade provider không phải lúc nào cũng tương thích với state đã được nâng cấp. Chỉ mở rộng khi hành vi resource, dependency, dữ liệu và ứng dụng đã được xác minh trong phạm vi nhỏ.
+Testing upgrades on a small scope catches CLI, provider, module, and state issues before they affect critical environments. Manage version constraints, Terraform CLI, provider lock files, and module sources separately; set up test state with appropriate permission boundaries; read release notes, review lock files and plans; then roll out sequentially through dev, staging, and production. Back up state and prepare rollback plans before the first `apply`, as provider downgrades are not always compatible with upgraded state. Expand rollout only after resource behavior, dependencies, data, and applications are verified within the small scope.

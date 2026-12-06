@@ -1,46 +1,46 @@
-# Kiểm tra quyền truy cập dữ liệu được chỉ định bởi input
+# Checking access permissions for data referenced by input
 
-Trong chương **Ánh xạ dữ liệu**, bài này hướng dẫn bảo vệ dữ liệu mà người dùng chỉ định qua flow input, URL parameter hoặc trường form trong Spring Web Flow. Một hành trình nhiều bước có thể giữ mã hồ sơ, đơn hàng hoặc tài liệu trong `flowScope`, bind dữ liệu vào form object rồi chuyển qua nhiều state và subflow. Tuy nhiên, việc một mã định danh đã được bind thành công không có nghĩa người gửi được phép đọc hoặc sửa bản ghi đó.
+In the **Data Binding** chapter, this lesson explains how to protect data referenced by a user via flow inputs, URL parameters, or form fields in Spring Web Flow. A multi-step journey may hold a dossier ID, order ID, or document ID in `flowScope`, bind data into a form object, and pass through multiple states and subflows. However, the fact that an identifier was bound cleanly does not mean the sender is allowed to read or modify that record.
 
-Mục tiêu của module **SPRING_WEB_FLOW** là mô hình hóa hành trình bằng state, event, transition và subflow, đồng thời quản lý form binding, validation, scope và phiên. Quyền truy cập phải được kiểm tra xuyên suốt các bước này, đặc biệt ở nơi dữ liệu được tải hoặc thay đổi.
+The goal of the **SPRING_WEB_FLOW** module is to model journeys using states, events, transitions, and subflows while managing form binding, validation, scopes, and sessions. Access permissions must be enforced throughout these steps, especially wherever data is loaded or modified.
 
-## 1. Input là dữ liệu đầu vào, không phải bằng chứng về quyền
+## 1. Input is raw data, not proof of permission
 
-Giả sử URL mở màn hình chỉnh sửa có dạng `/document/edit?documentId=42`. Flow nhận `documentId`, tải tài liệu vào `flowScope` và hiển thị form. Người dùng có thể thay `42` thành `43`, sửa một hidden field, gửi request trực tiếp hoặc tiếp tục một flow cũ. Nếu ứng dụng chỉ kiểm tra rằng ID có định dạng hợp lệ và bản ghi tồn tại, người dùng có thể truy cập tài liệu thuộc về người khác.
+Suppose the URL opening an edit screen looks like `/document/edit?documentId=42`. The flow receives `documentId`, loads the document into `flowScope`, and renders the form. A user could change `42` to `43`, tamper with a hidden field, send a forged request directly, or resume an older flow. If the application checks only that the ID has a valid format and the record exists, the user can access documents belonging to someone else.
 
-Đây là dạng lỗi thường gọi là **Insecure Direct Object Reference (IDOR)** hoặc thiếu kiểm tra quyền ở cấp đối tượng. Mã định danh chỉ giúp ứng dụng tìm tài nguyên. Nó không chứng minh người đang đăng nhập là chủ sở hữu hoặc có quyền thực hiện hành động.
+This vulnerability is commonly called **Insecure Direct Object Reference (IDOR)** or missing object-level authorization. An identifier merely tells the application which resource to look up. It does not prove that the logged-in user owns it or is permitted to perform the action.
 
-Phân biệt ba việc:
+Distinguish three concerns:
 
-- **Authentication (xác thực):** xác định người dùng hiện tại là ai.
-- **Authorization (phân quyền):** quyết định người dùng đó có được thực hiện hành động cụ thể trên tài nguyên cụ thể hay không.
-- **Data binding (ánh xạ dữ liệu):** chuyển dữ liệu từ request vào model hoặc flow input theo quy tắc binding.
+- **Authentication:** identifying who the current user is.
+- **Authorization:** deciding whether that user may perform a specific action on a specific resource.
+- **Data binding:** transferring data from a request into a model or flow input according to binding rules.
 
-Binding thành công và validation dữ liệu hợp lệ không thay thế authorization. Một `documentId` có thể là số hợp lệ, một form có thể vượt qua `@NotBlank`, nhưng người gửi vẫn không có quyền đọc hoặc sửa tài liệu tương ứng.
+Successful binding and valid data validation do not replace authorization. A `documentId` can be a valid number and a form can pass `@NotBlank`, yet the sender still may lack permission to view or edit that document.
 
-## 2. Xác định ranh giới tin cậy của từng loại input
+## 2. Identifying the trust boundary of each input type
 
-Trong một flow, dữ liệu có thể đến từ nhiều nơi:
+Within a flow, data can originate from several places:
 
-| Nguồn input | Ví dụ | Cách xem xét |
+| Input source | Example | How to treat it |
 |---|---|---|
-| Flow input khi khởi chạy | `documentId`, `orderId`, `accountId` | Xem như định danh do client cung cấp; kiểm tra quyền trước khi tải dữ liệu. |
-| Form field được bind | `title`, `description`, `quantity` | Chỉ bind thuộc tính người dùng được phép thay đổi; kiểm tra quy tắc nghiệp vụ ở server. |
-| Hidden field hoặc query parameter | `ownerId`, `tenantId`, `status` | Không tin giá trị để quyết định quyền, chủ sở hữu hoặc trạng thái. |
-| Input truyền vào subflow | `documentId`, `caseId` | Subflow vẫn phải kiểm tra quyền theo người dùng hiện tại. |
-| Giá trị giữ trong flow scope | `flowScope.documentId` | Có thể được dùng qua nhiều state nhưng vẫn bắt nguồn từ input; không tự trở thành dữ liệu đáng tin cậy. |
+| Flow input at launch | `documentId`, `orderId`, `accountId` | Treat as a client-supplied identifier; check permissions before loading data. |
+| Bound form field | `title`, `description`, `quantity` | Bind only user-editable properties; enforce business rules on the server. |
+| Hidden field or query parameter | `ownerId`, `tenantId`, `status` | Never trust these values to determine permissions, ownership, or state. |
+| Input passed to a subflow | `documentId`, `caseId` | The subflow must still enforce permissions for the current user. |
+| Value stored in flow scope | `flowScope.documentId` | Usable across states, yet still originated from input; does not become trusted on its own. |
 
-Khi dữ liệu đã được lưu trong `flowScope`, nó có vòng đời dài hơn request ban đầu. Điều đó giúp flow tiếp tục qua nhiều bước, nhưng không làm dữ liệu trở nên đáng tin cậy hơn. Người dùng có thể mở nhiều flow, tiếp tục flow sau một khoảng thời gian hoặc gửi lại một request cũ. Mọi thao tác nhạy cảm vẫn cần kiểm tra quyền ở thời điểm thực hiện.
+Once data is stored in `flowScope`, it outlives the initial request. That allows the flow to span multiple steps, but it does not make the data any more trustworthy. Users can open multiple flows, resume a flow later, or replay an old request. Every sensitive operation still requires permission checks at execution time.
 
-## 3. Khai báo flow input và kiểm tra quyền trước khi hiển thị
+## 3. Declaring flow inputs and checking permissions before rendering
 
-Flow có thể khai báo input để nhận mã tài nguyên khi được khởi chạy. Ví dụ dưới đây nhận `documentId`, sau đó gọi service để tải form chỉnh sửa. `currentActor.userId` đại diện cho ID người dùng lấy từ ngữ cảnh xác thực phía server; nó không đến từ request hoặc form.
+A flow can declare inputs to receive a resource ID at launch. The example below receives `documentId`, then calls a service to load the edit form. `currentActor.userId` represents the user ID obtained from the server-side authentication context; it never comes from the request or form.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
-                          http://www.springframework.org/schema/webflow/spring-webflow.xsd">
+                          https://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
     <input name="documentId" type="java.lang.Long" required="true"/>
 
@@ -65,17 +65,17 @@ Flow có thể khai báo input để nhận mã tài nguyên khi được khởi
 </flow>
 ```
 
-`documentId` là flow input, được dùng để tìm tài liệu. Service `loadForEdit` phải xác minh người dùng hiện tại có quyền xem và chỉnh sửa trước khi trả về form. Nếu không có quyền, service từ chối truy cập và flow không hiển thị dữ liệu. `documentForm` chỉ chứa các trường được phép sửa.
+`documentId` is a flow input used to look up the document. The `loadForEdit` service must verify that the current user has read and edit access before returning the form. If unauthorized, the service denies access and the flow never displays the data. `documentForm` contains only editable fields.
 
-Ví dụ dùng `on-start` để kiểm tra ngay khi flow bắt đầu. Nếu ứng dụng tải dữ liệu ở action-state hoặc transition khác, hãy đặt kiểm tra tại nơi tải dữ liệu đó. Điều quan trọng là không render thông tin nhạy cảm trước khi quyền xem đã được xác nhận.
+The example uses `on-start` to check immediately when the flow launches. If your application loads data in an `action-state` or another transition, place the check wherever data is loaded. What matters is never rendering sensitive information before read permission is confirmed.
 
-Không dùng một giá trị `userId`, `ownerId` hoặc `tenantId` gửi từ trình duyệt làm danh tính của người đang đăng nhập. Lấy actor từ `SecurityContext` hoặc một bean chuyên cung cấp principal đã xác thực. Các biểu thức bean trong XML phải trỏ đến bean thật trong application context.
+Never use a `userId`, `ownerId`, or `tenantId` sent from the browser as the identity of the logged-in user. Obtain the actor from `SecurityContext` or a dedicated bean providing the authenticated principal. Bean expressions in XML must point to real beans in the application context.
 
-## 4. Giới hạn form binding bằng allow-list
+## 4. Restricting form binding with an allowlist
 
-View-state có thể dùng phần tử `<binder>` để chỉ rõ thuộc tính nào được phép nhận dữ liệu từ form. Đây là cách giảm nguy cơ mass assignment, trong đó người dùng tự thêm trường vào request để thay đổi các thuộc tính không xuất hiện trên giao diện.
+A `view-state` can use `<binder>` to specify which properties may receive form data. This reduces mass assignment risk, where a user injects extra fields into a request to alter properties not shown in the UI.
 
-Ví dụ form chỉnh sửa tài liệu chỉ cho phép bind `title` và `description`:
+Example document editing form allowing only `title` and `description` to bind:
 
 ```xml
 <view-state id="editDocument"
@@ -88,18 +88,18 @@ Ví dụ form chỉnh sửa tài liệu chỉ cho phép bind `title` và `descri
 </view-state>
 ```
 
-Không thêm các thuộc tính sau vào binder nếu người dùng không được quyền thay đổi chúng:
+Never include properties like these in the binder if the user is not authorized to change them:
 
-- `ownerId`, `createdBy` hoặc `tenantId` — xác định chủ sở hữu và phạm vi dữ liệu.
-- `role`, `permission` hoặc `approvedBy` — xác định quyền và người phê duyệt.
-- `status`, `paymentState` hoặc `verified` — biểu diễn trạng thái do quy trình server kiểm soát.
-- `price`, `discount` hoặc `totalAmount` — giá trị phải được tính và xác minh ở server.
+- `ownerId`, `createdBy`, or `tenantId` — identify ownership and data scope.
+- `role`, `permission`, or `approvedBy` — identify privileges and approvers.
+- `status`, `paymentState`, or `verified` — represent server-controlled workflow states.
+- `price`, `discount`, or `totalAmount` — values that must be calculated and verified server-side.
 
-Binder là một hàng rào ở tầng ánh xạ form. Nó không chứng minh người dùng có quyền truy cập bản ghi, không thay thế kiểm tra quyền trong service và cũng không thay thế validation nghiệp vụ. Nếu model có các thuộc tính lồng nhau hoặc collection, cần rà soát cả đường dẫn property được phép bind và các phần tử có thể được thêm, xóa hoặc thay thế.
+The binder is a guard at the form-mapping layer. It does not prove the user has access to the record, does not replace service-layer authorization, and does not replace business validation. If the model contains nested properties or collections, audit both allowed property paths and elements that can be added, removed, or replaced.
 
-## 5. Kiểm tra quyền ở service theo người dùng đã xác thực
+## 5. Checking permissions in the service against the authenticated user
 
-Service nên nhận định danh tài nguyên và actor đã xác thực, sau đó truy vấn tài nguyên trong đúng phạm vi quyền. Một cách tốt là kết hợp ID tài nguyên với điều kiện chủ sở hữu hoặc tenant ngay trong truy vấn.
+The service should accept the resource identifier and the authenticated actor, then query the resource within the authorized scope. A solid pattern combines the resource ID with the owner or tenant condition right in the query.
 
 ```java
 import org.springframework.security.access.AccessDeniedException;
@@ -140,15 +140,15 @@ public class DocumentAccessService {
 }
 ```
 
-`findByIdAndOwnerId` là truy vấn repository minh họa: nó chỉ trả về tài liệu có ID khớp và thuộc về actor hiện tại. Nếu hệ thống có vai trò biên tập viên, quản trị tenant hoặc chia sẻ tài liệu, thay điều kiện owner bằng một chính sách truy cập đầy đủ hơn. Không nên tải bản ghi theo ID rồi giả định rằng người dùng được quyền chỉ vì bản ghi tồn tại.
+`findByIdAndOwnerId` is an illustrative repository query: it returns a document only if its ID matches and it belongs to the current actor. If the system supports editor roles, tenant admins, or document sharing, replace the owner filter with a fuller access policy. Never load a record by ID alone and assume the user is authorized just because the record exists.
 
-Kiểm tra lại quyền trong `update` dù `loadForEdit` đã kiểm tra. Quyền có thể thay đổi giữa hai request; flow có thể được tiếp tục sau khi quyền bị thu hồi; hoặc người dùng có thể gửi request save trực tiếp. Mỗi thao tác nhạy cảm phải tự bảo vệ tại ranh giới service/domain.
+Re-check permissions in `update` even though `loadForEdit` already checked. Permissions can change between requests; a flow can be resumed after access was revoked; or a user can send a save request directly. Every sensitive operation must protect itself at the service/domain boundary.
 
-## 6. Dùng form object thay vì bind trực tiếp entity
+## 6. Using a form object instead of binding entities directly
 
-Không nên bind request thẳng vào JPA entity hoặc đối tượng domain giàu hành vi. Entity thường chứa nhiều trường mà form không được phép sửa. Một form object nhỏ giúp xác định rõ dữ liệu được nhận và giới hạn bề mặt binding.
+Avoid binding requests directly to JPA entities or behavior-rich domain objects. Entities typically contain many fields that forms must never modify. A small form object clarifies accepted inputs and narrows the binding surface.
 
-Ví dụ:
+Example:
 
 ```java
 public class DocumentForm {
@@ -165,26 +165,26 @@ public class DocumentForm {
 }
 ```
 
-Form object không có `ownerId`, `tenantId`, `status` hoặc quyền phê duyệt. Khi nhận dữ liệu, service chỉ chép những thuộc tính đã được cho phép vào domain object sau khi kiểm tra quyền. Với dữ liệu nhạy cảm, không dùng một mapper tự động chép tất cả thuộc tính giữa form và entity mà không có allow-list.
+The form object has no `ownerId`, `tenantId`, `status`, or approval flags. On submission, the service copies only permitted attributes onto the domain object after verifying permissions. For sensitive data, never use an automatic mapper that copies every property between form and entity without an allowlist.
 
-## 7. Xác thực quyền và validation giải quyết hai câu hỏi khác nhau
+## 7. Authorization and validation answer two different questions
 
-Validation kiểm tra dữ liệu có đáp ứng yêu cầu về định dạng và quy tắc hay không. Authorization kiểm tra actor có được thực hiện hành động trên tài nguyên hay không.
+Validation checks whether data satisfies format and business rules. Authorization checks whether the actor is permitted to perform the action on the resource.
 
-| Kiểm tra | Ví dụ | Nơi xử lý phù hợp |
+| Check | Example | Where to handle |
 |---|---|---|
-| Định dạng | `documentId` có phải số hợp lệ? | Flow input conversion hoặc validation. |
-| Bắt buộc | `title` không được để trống. | Binder và Bean Validation/validator. |
-| Độ dài | `description` không vượt giới hạn. | Validator ở server. |
-| Quyền đọc | Actor có thể xem tài liệu này? | Service/policy trước khi trả dữ liệu. |
-| Quyền sửa | Actor có quyền sửa tài liệu ở trạng thái hiện tại? | Service/domain khi xử lý command. |
-| Quyền chuyển trạng thái | Actor có được duyệt hoặc đóng hồ sơ? | Domain service/policy ở transition tương ứng. |
+| Format | Is `documentId` a valid number? | Flow input conversion or validation. |
+| Requiredness | `title` cannot be blank. | Binder and Bean Validation / validator. |
+| Length | `description` does not exceed the limit. | Server-side validator. |
+| Read access | Can the actor view this document? | Service/policy before returning data. |
+| Edit access | Can the actor edit the document in its current state? | Service/domain when handling the command. |
+| State transition permission | May the actor approve or close the dossier? | Domain service/policy at the corresponding transition. |
 
-Không trả về thông tin chi tiết về tài nguyên cho người không có quyền. Tùy chính sách ứng dụng, có thể trả 403 hoặc 404 để tránh tiết lộ bản ghi có tồn tại hay không; cần dùng nhất quán trong API và giao diện.
+Never return resource details to an unauthorized user. Depending on application policy, return 403 or 404 to avoid disclosing whether the record exists; apply this consistently across APIs and UIs.
 
-## 8. Bảo vệ dữ liệu khi truyền vào subflow
+## 8. Protecting data passed into subflows
 
-Flow cha có thể truyền ID tài nguyên cho subflow qua input mapping:
+A parent flow can pass a resource ID to a subflow via input mapping:
 
 ```xml
 <subflow-state id="editDocumentStep" subflow="document-edit">
@@ -193,83 +193,83 @@ Flow cha có thể truyền ID tài nguyên cho subflow qua input mapping:
 </subflow-state>
 ```
 
-Subflow nhận một định danh để thực hiện công việc. Việc flow cha đã kiểm tra quyền trước đó không có nghĩa subflow có thể bỏ qua kiểm tra. Subflow có thể được gọi từ một flow khác hoặc được dùng lại trong ngữ cảnh khác; vì vậy nơi tải hoặc thay đổi tài liệu vẫn phải kiểm tra actor và chính sách truy cập.
+The subflow receives an identifier to do its work. The fact that the parent flow checked permissions earlier does not mean the subflow can skip checking. A subflow may be called from another flow or reused in a different context; therefore, wherever a document is loaded or mutated, it must still verify the actor and access policy.
 
-Chỉ truyền các input cần thiết cho subflow. Không truyền `ownerId` hoặc quyền từ form cha như một bằng chứng tin cậy. Nếu subflow cần actor hiện tại, lấy từ cùng nguồn xác thực phía server. Nếu dữ liệu được chia sẻ qua `conversationScope`, vẫn phải xem đó là dữ liệu theo vòng đời flow, không phải giấy phép truy cập.
+Pass only the inputs the subflow needs. Never pass `ownerId` or privileges from a parent form as trusted proof. If the subflow needs the current actor, retrieve it from the same server-side authentication source. Even if data is shared via `conversationScope`, still treat it as flow-lifecycle data rather than an authorization ticket.
 
-## 9. Kiểm tra quyền ở mọi điểm có thể đọc hoặc thay đổi dữ liệu
+## 9. Checking permissions at every point that reads or modifies data
 
-Một flow có thể truy cập tài nguyên tại nhiều điểm khác nhau. Rà soát toàn bộ đường đi, không chỉ màn hình đầu tiên:
+A flow can touch resources at multiple points. Audit the entire path, not just the first screen:
 
-- Khi khởi chạy flow: kiểm tra quyền trước khi tải dữ liệu vào scope hoặc render view.
-- Khi chuyển sang state khác: kiểm tra quyền cho hành động tương ứng, đặc biệt khi quyền phụ thuộc trạng thái tài nguyên.
-- Khi gọi subflow: xác minh input và actor tại service của subflow.
-- Khi lưu form: kiểm tra lại quyền và các bất biến trong transaction.
-- Khi flow được tiếp tục sau một khoảng thời gian: không dựa vào kết quả phân quyền cũ nếu quyền hoặc trạng thái tài nguyên có thể đã thay đổi.
-- Khi xử lý event lặp hoặc request trực tiếp: command service phải tự kiểm tra quyền và tính hợp lệ của trạng thái.
+- When launching the flow: verify permissions before loading data into scope or rendering a view.
+- When moving to another state: verify permissions for that action, especially when permission depends on resource state.
+- When calling a subflow: verify inputs and actor inside the subflow's service.
+- When saving a form: re-verify permissions and invariants inside the transaction.
+- When resuming a flow after a delay: never rely on stale authorization outcomes if permissions or resource state could have changed.
+- When handling duplicate events or direct requests: command services must independently verify actor permissions and valid state.
 
-Bảo vệ URL flow bằng Spring Security là một lớp quan trọng để xác thực và giới hạn các nhóm người dùng có thể khởi chạy flow. Tuy nhiên, URL authorization thường chỉ kiểm soát quyền truy cập endpoint hoặc nhóm chức năng. Nó không thay thế object-level authorization cho từng `documentId`, `orderId` hoặc `accountId` được gửi vào.
+Protecting flow URLs with Spring Security is an important layer to authenticate and restrict which user groups can launch a flow. However, URL authorization usually only guards an endpoint or feature group. It does not replace object-level authorization for each submitted `documentId`, `orderId`, or `accountId`.
 
-## 10. Xử lý từ chối truy cập an toàn
+## 10. Handling access denial safely
 
-Khi service xác định actor không có quyền, hãy từ chối thao tác và đưa ứng dụng về một phản hồi an toàn. Không tiếp tục flow với object rỗng hoặc dữ liệu mặc định vì các state sau có thể vô tình hiển thị hoặc ghi dữ liệu sai.
+When a service determines the actor lacks permission, deny the operation and guide the application to a safe response. Never continue the flow with an empty object or default data, as later states might accidentally display or write bad data.
 
-Có thể dùng `AccessDeniedException` hoặc ngoại lệ domain tương ứng để tích hợp với Spring Security. Ở tầng web, cấu hình `AccessDeniedHandler` hoặc exception handling phù hợp với cách ứng dụng điều hướng. Chỉ ánh xạ lỗi sang một view chung khi chính sách yêu cầu; không bắt mọi exception rồi coi như validation error.
+You can use `AccessDeniedException` or a matching domain exception to integrate with Spring Security. At the web layer, configure an `AccessDeniedHandler` or exception handling suited to how your application navigates. Only map errors to a generic view when policy calls for it; never catch all exceptions and treat them as validation errors.
 
-Thông báo cho người dùng nên ngắn gọn, chẳng hạn “Bạn không có quyền thực hiện thao tác này” hoặc “Tài nguyên không khả dụng”. Log nội bộ có thể ghi actor ID, resource ID, action và correlation ID theo chính sách bảo mật, nhưng không ghi token, mật khẩu hoặc toàn bộ dữ liệu form. Tránh log các thông tin nhạy cảm mà người dùng không có quyền xem.
+User-facing messages should be concise, such as "You do not have permission to perform this action" or "Resource unavailable." Internal logs may record actor ID, resource ID, action, and correlation ID per security policy, but never log tokens, passwords, or full form payloads. Avoid logging sensitive details the user is not authorized to see.
 
-## 11. Kiểm thử quyền truy cập dữ liệu được chỉ định bởi input
+## 11. Testing access permissions for input-referenced data
 
-Kiểm thử cần xác minh cả đường đi hợp lệ lẫn các trường hợp cố tình thay đổi input:
+Tests must verify both happy paths and intentional input tampering:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Người dùng sở hữu tài liệu mở flow | Flow tải form và hiển thị đúng tài liệu. |
-| Người dùng khác thay `documentId` sang tài liệu riêng tư | Service từ chối; dữ liệu không được render. |
-| Người dùng gửi thêm `ownerId` trong request | Giá trị không được bind hoặc không ảnh hưởng đến quyết định quyền. |
-| Request thêm `status=APPROVED` | Trạng thái không thay đổi vì field không nằm trong allow-list và command không tin request. |
-| Người dùng có quyền xem nhưng không có quyền sửa | Màn hình có thể chỉ đọc; event save bị từ chối ở service. |
-| Quyền bị thu hồi sau khi flow đã mở | Request save tiếp theo bị kiểm tra lại và từ chối. |
-| Subflow nhận ID tài liệu không thuộc actor | Subflow/service từ chối giống như flow chính. |
-| Flow execution được tiếp tục sau session hoặc thời gian gián đoạn | Mỗi command nhạy cảm vẫn kiểm tra quyền hiện tại. |
-| Gửi event save trực tiếp, bỏ qua giao diện | Service vẫn xác minh actor, tài nguyên và trạng thái. |
+| Document owner opens flow | Flow loads form and renders the right document. |
+| Another user changes `documentId` to a private document | Service denies; data is never rendered. |
+| User injects extra `ownerId` in request | Value is not bound or does not affect permission checks. |
+| Request injects `status=APPROVED` | Status stays unchanged because the field is off the allowlist and command ignores request tampering. |
+| User has read access but not edit access | Screen may be read-only; save event is rejected by the service. |
+| Permission revoked after flow opened | Next save request re-checks and denies. |
+| Subflow receives document ID not owned by actor | Subflow/service denies just like the main flow. |
+| Flow execution resumed across session or delay | Every sensitive command still verifies current permissions. |
+| Save event sent directly, bypassing UI | Service still verifies actor, resource, and state. |
 
-Có thể kết hợp các lớp kiểm thử:
+You can combine testing layers:
 
-1. Unit test cho policy/service với actor sở hữu, actor khác, vai trò quản trị và trường hợp không tìm thấy tài nguyên.
-2. Test flow execution để xác nhận input được chuyển vào đúng scope và lỗi quyền không đi tiếp sang view-state.
-3. MockMvc/integration test để thay đổi query parameter, hidden field, form field và event request.
-4. Kiểm thử repository để bảo đảm truy vấn giới hạn theo tenant hoặc owner, tránh chỉ lọc ở giao diện.
-5. Kiểm thử đồng thời hoặc trạng thái thay đổi nếu quyền phụ thuộc vào trạng thái tài nguyên trong transaction.
+1. Unit tests for policies/services covering owner actor, other actor, admin role, and missing resource.
+2. Flow execution tests verifying inputs map to the right scope and permission errors do not proceed to view-states.
+3. `MockMvc`/integration tests tampering with query parameters, hidden fields, form fields, and event requests.
+4. Repository tests ensuring queries scope by tenant or owner rather than filtering only in the UI.
+5. Concurrency or state-change tests if permissions depend on resource state inside a transaction.
 
-Không chỉ kiểm tra rằng giao diện ẩn nút Edit. Người dùng có thể tự tạo request; kiểm tra phải chứng minh service từ chối thao tác dù request được gửi trực tiếp.
+Do not merely test that the UI hides the Edit button. Users can craft raw requests; tests must prove the service rejects the operation even when sent directly.
 
-## 12. Các lỗi triển khai thường gặp
+## 12. Common implementation mistakes
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Fix |
 |---|---|---|
-| Tin `documentId` vì nó nằm trong flow scope | ID có thể bắt nguồn từ input do client kiểm soát. | Xác minh actor và quyền ở service mỗi lần truy cập. |
-| Dùng `ownerId` từ hidden field | Người dùng có thể giả mạo chủ sở hữu. | Lấy actor từ principal đã xác thực và xác định owner ở server. |
-| Bind trực tiếp entity | Request có thể thay đổi field nội bộ hoặc quan hệ. | Dùng form DTO và binder allow-list. |
-| Chỉ kiểm tra quyền lúc mở flow | Quyền hoặc trạng thái có thể thay đổi trước khi lưu. | Kiểm tra lại ở command/service khi thực hiện hành động. |
-| Chỉ bảo vệ URL flow | Người dùng có thể truy cập ID của tài nguyên khác trong cùng endpoint. | Thêm object-level authorization. |
-| Cho subflow tin kết quả kiểm tra của flow cha | Subflow có thể được gọi từ ngữ cảnh khác hoặc tái sử dụng. | Kiểm tra lại input tại service được subflow gọi. |
-| Dùng validation thay authorization | Dữ liệu đúng định dạng vẫn có thể thuộc người khác. | Tách kiểm tra dữ liệu và kiểm tra quyền. |
+| Trusting `documentId` because it sits in flow scope | ID may have originated from client-controlled input. | Verify actor and permissions in the service on every access. |
+| Using `ownerId` from a hidden field | Users can spoof ownership. | Obtain actor from the authenticated principal and resolve owner server-side. |
+| Binding entities directly | Requests can mutate internal fields or associations. | Use a form DTO and a binder allowlist. |
+| Checking permissions only when opening the flow | Permissions or state can change before saving. | Re-check inside commands/services when executing actions. |
+| Protecting only the flow URL | Users can access other resources' IDs on the same endpoint. | Add object-level authorization. |
+| Letting a subflow trust parent flow checks | Subflows can be called from other contexts or reused. | Re-check inputs inside services called by the subflow. |
+| Substituting validation for authorization | Well-formatted data can still belong to another user. | Separate data validation from access control. |
 
-## 13. Checklist bảo vệ input và data binding
+## 13. Checklist for protecting inputs and data binding
 
-- [ ] Xác định rõ input nào đến từ URL, request, form, flow cha hoặc subflow.
-- [ ] Coi mọi ID và hidden field từ client là dữ liệu chưa đáng tin cậy.
-- [ ] Lấy actor từ principal đã xác thực; không lấy danh tính từ form.
-- [ ] Kiểm tra quyền đọc trước khi đưa dữ liệu nhạy cảm vào view hoặc scope.
-- [ ] Dùng `<binder>` để chỉ cho phép các thuộc tính form được sửa.
-- [ ] Dùng form object thay vì bind trực tiếp entity/domain object.
-- [ ] Kiểm tra lại quyền và trạng thái ở mỗi command trong service/domain.
-- [ ] Áp dụng chính sách tenant/owner nhất quán trong truy vấn dữ liệu.
-- [ ] Subflow kiểm tra quyền độc lập tại ranh giới service.
-- [ ] Từ chối truy cập an toàn, không để lộ dữ liệu hoặc chi tiết nội bộ.
-- [ ] Kiểm thử thay đổi ID, giả mạo field, event trực tiếp, quyền bị thu hồi và request lặp.
+- [ ] Clearly identify which inputs come from URLs, requests, forms, parent flows, or subflows.
+- [ ] Treat every client-supplied ID and hidden field as untrusted data.
+- [ ] Obtain the actor from the authenticated principal; never take identity from forms.
+- [ ] Verify read permissions before placing sensitive data into views or scopes.
+- [ ] Use `<binder>` to allow only editable form properties.
+- [ ] Use form objects instead of binding entities/domain objects directly.
+- [ ] Re-verify permissions and state on every service/domain command.
+- [ ] Enforce tenant/owner policies consistently in data queries.
+- [ ] Subflows enforce permissions independently at the service boundary.
+- [ ] Deny access safely without leaking data or internal details.
+- [ ] Test ID tampering, forged fields, direct events, revoked permissions, and replayed requests.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Flow input và form binding chỉ chuyển dữ liệu vào flow model; chúng không cấp quyền truy cập tài nguyên. Hãy xem ID từ client là định danh cần kiểm tra, dùng binder allow-list để giới hạn field được bind, lấy actor từ principal đã xác thực và đặt object-level authorization trong service/domain cho cả thao tác đọc lẫn ghi. Kiểm tra lại quyền ở các transition, command và subflow giúp hành trình Spring Web Flow nhiều bước bảo vệ dữ liệu nhất quán ngay cả khi người dùng sửa input hoặc tiếp tục một flow cũ.
+Flow inputs and form binding merely move data into the flow model; they never grant access to resources. Treat client-provided IDs as identifiers to verify, use binder allowlists to restrict bound fields, obtain the actor from the authenticated principal, and enforce object-level authorization in services/domains for both reads and writes. Re-checking permissions across transitions, commands, and subflows ensures multi-step Spring Web Flow journeys protect data consistently even when users tamper with inputs or resume old flows.

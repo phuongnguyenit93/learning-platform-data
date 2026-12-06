@@ -1,122 +1,122 @@
-# Thiết kế policy cho từng dịch vụ và từng môi trường trong Spring Vault
+# Designing Policies per Service and per Environment in Spring Vault
 
-Giả sử doanh nghiệp có hai ứng dụng Java: `orders-api` xử lý đơn hàng và `invoices-api` phát hành hóa đơn. Cả hai sử dụng **Spring Vault** để đọc cấu hình bí mật từ **HashiCorp Vault**; `orders-api` còn dùng Transit encryption, trong khi `invoices-api` cần chứng chỉ mTLS từ PKI. Mỗi ứng dụng được triển khai ở **development**, **staging** và **production**. Nếu mọi tiến trình cùng dùng một Vault token hoặc cùng nhận policy `path "secret/*"`, một lỗi hoặc sự cố ở môi trường thử nghiệm có thể tạo quyền truy cập không cần thiết vào secret production.
+Suppose an organization runs two Java applications: `orders-api` handling orders and `invoices-api` issuing invoices. Both use **Spring Vault** to read secret configuration from **HashiCorp Vault**; `orders-api` also uses Transit encryption, while `invoices-api` needs mTLS certificates from PKI. Each application is deployed across **development**, **staging**, and **production**. If every process shared one Vault token or received `path "secret/*"`, a bug or compromise in a test environment could create unintended access to production secrets.
 
-Giải pháp là thiết kế **ACL policy theo từng dịch vụ, từng môi trường và từng trách nhiệm**. Token của `orders-api` ở development chỉ thực hiện đúng thao tác được phép ở development; token production chỉ truy cập tài nguyên production; job xoay vòng secret có một danh tính và policy riêng với service runtime. Quan trọng hơn, quyền phải được kiểm tra trên **đường dẫn API thực tế** do `VaultTemplate` gọi, không chỉ dựa vào tên policy hay tên secret trong tài liệu.
+The solution is to design **ACL policies per service, per environment, and per responsibility**. The `orders-api` token in development can only perform operations approved in development; production tokens access only production resources; and secret-rotation jobs use a separate identity and policy from runtime services. More importantly, permissions must be verified against the **actual API paths** called by `VaultTemplate`, not just policy names or secret names in docs.
 
-Bài này thuộc chương **Phân quyền truy cập** của module **SPRING_VAULT**. Nội dung hướng dẫn quy trình thiết kế và triển khai từ ma trận quyền, naming convention, Kubernetes/AppRole auth role, HCL policy, KV v2, Transit, PKI, token/lease cho tới kiểm thử tích hợp, giám sát và xử lý lỗi.
+This lesson belongs to the **Access Control** chapter of the **SPRING_VAULT** module. It walks through the design and rollout workflow from permission matrices, naming conventions, Kubernetes/AppRole auth roles, HCL policies, KV v2, Transit, PKI, and tokens/leases to integration testing, monitoring, and troubleshooting.
 
-## 1. Mục tiêu học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Thiết kế ma trận quyền **dịch vụ × môi trường × thao tác × API path**, thay vì dùng một policy chung cho mọi workload.
-- Phân biệt **phân tách bằng Vault cluster**, **Vault namespace**, **mount path** và **prefix trong KV**, cùng giới hạn bảo vệ của từng cách.
-- Viết ACL tối thiểu cho KV v2 `data/`/`metadata/`, Transit encrypt/decrypt, PKI issue và dynamic database credentials.
-- Phân tách **runtime reader**, **rotation writer**, **certificate issuer** và **operator** theo danh tính/role riêng.
-- Gắn đúng policy vào Kubernetes auth role hoặc AppRole cho từng môi trường; quản lý token TTL/lease độc lập.
-- Đưa mount và logical key vào cấu hình Spring Vault mà không đưa token/root credential vào source code.
-- Dùng kiểm thử dương tính và âm tính để xác minh không truy cập chéo dịch vụ/môi trường, không ghi/xóa dữ liệu ngoài nhu cầu.
-- Tổ chức phát hành policy qua IaC, review thay đổi, giám sát và rollback có kiểm soát.
+- Design a **service × environment × operation × API path** permission matrix instead of sharing one policy across all workloads.
+- Distinguish **isolation by Vault cluster**, **Vault namespace**, **mount path**, and **KV prefix**, along with the protection limits of each.
+- Write minimal ACLs for KV v2 `data/`/`metadata/`, Transit encrypt/decrypt, PKI issue, and dynamic database credentials.
+- Separate **runtime readers**, **rotation writers**, **certificate issuers**, and **operators** into distinct identities and roles.
+- Attach the right policies to Kubernetes auth roles or AppRoles per environment; manage token TTLs/leases independently.
+- Supply mounts and logical keys via Spring Vault configuration without putting tokens or root credentials in source code.
+- Use positive and negative tests to confirm no cross-service/cross-environment access and no unnecessary write/delete permissions.
+- Roll out policies via IaC with change reviews, monitoring, and controlled rollbacks.
 
-## 2. Mô hình quyền: danh tính trước, đường dẫn sau
+## 2. Permission Model: Identity First, Path Second
 
-Quyết định của Vault xảy ra qua các lớp độc lập:
+Vault decisions flow through independent layers:
 
 ```mermaid
 flowchart TD
-    A["orders-api Pod tại production"] --> B["Kubernetes auth role orders-api-prod"]
+    A["orders-api Pod in production"] --> B["Kubernetes auth role orders-api-prod"]
     B --> C["Vault token + orders-api-prod-runtime policy"]
     C --> D{"Vault ACL: method + path + capability"}
-    D -->|"read: kv-prod/data/orders-api/runtime"| E["KV v2 cấu hình production"]
-    D -->|"update: transit-prod/encrypt/orders-pii"| F["Transit key được phép"]
-    D -->|"Thiếu quyền / sai path"| G["403 permission denied"]
-    H["orders-rotation Job tại production"] --> I["Auth role + token khác"]
+    D -->|"read: kv-prod/data/orders-api/runtime"| E["Production config KV v2"]
+    D -->|"update: transit-prod/encrypt/orders-pii"| F["Allowed Transit key"]
+    D -->|"Missing permission / wrong path"| G["403 permission denied"]
+    H["orders-rotation Job in production"] --> I["Separate auth role + token"]
     I --> J["orders-api-prod-writer policy"]
     J --> K["create/update: kv-prod/data/orders-api/runtime"]
 ```
 
-Để thiết kế, cần phân biệt:
+To design cleanly, distinguish:
 
-| Thành phần | Chức năng | Điều không tự bảo đảm |
+| Component | Function | What it does NOT guarantee by itself |
 | --- | --- | --- |
-| **Workload identity** | Xác định Pod/ServiceAccount hoặc AppRole đang đăng nhập | Không tự cấp quyền đọc secret |
-| **Auth role** | Ràng buộc danh tính, cấp token với policies và TTL | Không đồng nghĩa với role của PKI/database engine |
-| **Vault token** | Credential mang tập quyền hiệu lực, có vòng đời | Token hợp lệ không có nghĩa được đọc mọi secret |
-| **ACL policy** | Quy định API path và capability được phép | Không bảo đảm key tồn tại, CAS đúng hay PKI role chấp nhận yêu cầu |
-| **Secrets engine** | Xử lý KV/Transit/PKI/database sau bước ACL | Không tự thay thế kiểm soát danh tính workload |
+| **Workload identity** | Identifies the logging-in Pod/ServiceAccount or AppRole | Does not grant secret-read permissions |
+| **Auth role** | Binds identity, issues tokens with policies and TTL | Not equivalent to a PKI/database engine role |
+| **Vault token** | Credential carrying effective permissions and lifecycle | A valid token does not mean every secret is readable |
+| **ACL policy** | Defines allowed API paths and capabilities | Does not guarantee key existence, CAS match, or PKI role acceptance |
+| **Secrets engine** | Handles KV/Transit/PKI/database after ACL | Does not replace workload identity controls |
 
-Trong mô hình này, **tên policy không tạo ra ranh giới quyền**. Policy tên `orders-api-prod-runtime` nhưng chứa `path "kv-prod/data/*"` vẫn có phạm vi rất rộng. Bảo vệ thực sự nằm ở **các rule HCL** và **danh tính nào được gắn policy đó**.
+In this model, **a policy name creates no permission boundary**. A policy named `orders-api-prod-runtime` containing `path "kv-prod/data/*"` still has a wide blast radius. Real protection comes from the **HCL rules** and **which identity receives that policy**.
 
-## 3. Chọn ranh giới môi trường trước khi viết HCL
+## 3. Choose Environment Boundaries Before Writing HCL
 
-Không phải mọi hệ thống đều có cùng cấu trúc Vault. Có thể tổ chức theo những cách sau:
+Not every system uses the same Vault layout. Isolation can be structured in several ways:
 
-| Kiểu tách | Ví dụ | Điểm mạnh | Lưu ý |
+| Isolation style | Example | Strengths | Notes |
 | --- | --- | --- | --- |
-| **Cluster độc lập** | Vault dev và Vault prod khác nhau | Ranh giới hạ tầng, token và quản trị tách biệt rõ | Cần duy trì cấu hình/IaC riêng; một token dev thông thường không dùng được ở cluster prod |
-| **Vault namespace** (khi bản triển khai hỗ trợ) | Namespace `team/dev`, `team/prod` | Phân vùng auth mounts, secrets engines và policies trong hệ thống hỗ trợ | Vault namespace **khác** Kubernetes namespace; kiểm tra header/client namespace |
-| **Mount riêng trong cùng cluster** | KV v2 `kv-dev/` và `kv-prod/` | Đường dẫn API khác nhau, dễ gắn policy theo môi trường | Chính sách quyền và tài khoản quản trị vẫn phải được review để tránh truy cập chéo |
-| **Prefix khác nhau trong một mount** | `kv/data/dev/orders-api` và `kv/data/prod/orders-api` | Dễ tổ chức khi cần chia sẻ một mount | Ranh giới chỉ dựa vào ACL/path, wildcard rất dễ mở quá rộng |
+| **Independent clusters** | Separate Vault dev and Vault prod | Clean infrastructure, token, and admin separation | Requires separate IaC/configs; a dev token cannot normally work on prod cluster |
+| **Vault namespaces** (when supported) | Namespaces `team/dev`, `team/prod` | Partitions auth mounts, secrets engines, and policies within supported deployments | Vault namespaces **differ** from Kubernetes namespaces; verify client/header namespace |
+| **Dedicated mounts in one cluster** | KV v2 `kv-dev/` and `kv-prod/` | Distinct API paths, easy per-environment policies | Permissions and admin accounts still require review against cross-access |
+| **Different prefixes in one mount** | `kv/data/dev/orders-api` and `kv/data/prod/orders-api` | Convenient when sharing one mount | Boundary relies solely on ACL/paths; wildcards can easily over-expose |
 
-Không nhất thiết phải dùng tất cả các lớp tách cùng lúc. Với sản phẩm nhiều yêu cầu bảo mật, production thường cần ranh giới quản trị mạnh hơn dev; lựa chọn cụ thể phụ thuộc mô hình triển khai và yêu cầu tổ chức. Bất kể cấu trúc, cần kiểm tra **token ở môi trường A không có quyền nghiệp vụ ở môi trường B**.
+You do not have to combine every layer at once. For security-sensitive products, production usually needs stronger administrative separation than dev; the exact choice depends on deployment topology and organizational requirements. Regardless of layout, verify **a token in environment A has no business permissions in environment B**.
 
-Trong các ví dụ bên dưới, ta giả định **một Vault cluster dùng mount riêng**:
+In the examples below, we assume **one Vault cluster using separate mounts**:
 
-| Môi trường | KV v2 mount | Transit mount | PKI mount | Service |
+| Environment | KV v2 mount | Transit mount | PKI mount | Services |
 | --- | --- | --- | --- | --- |
 | Development | `kv-dev/` | `transit-dev/` | `pki-dev/` | `orders-api`, `invoices-api` |
 | Staging | `kv-stage/` | `transit-stage/` | `pki-stage/` | `orders-api`, `invoices-api` |
 | Production | `kv-prod/` | `transit-prod/` | `pki-prod/` | `orders-api`, `invoices-api` |
 
-Các tên mount này chỉ là **ví dụ kiến trúc**. Ở hệ thống thực, cần đối chiếu tên mount, loại secrets engine và phiên bản KV từ cấu hình Vault đã được quản trị xác nhận; không tự suy đoán mount luôn tên `secret`.
+These mount names are **architectural illustrations** only. In real systems, confirm exact mount names, secrets engine types, and KV versions from administrator-verified Vault config; never assume mounts are always named `secret`.
 
-## 4. Lập ma trận nhu cầu truy cập trước khi cấp quyền
+## 4. Build an Access Matrix Before Granting Permissions
 
-Mỗi dòng là một **workload identity + môi trường + hành động**. Nên bắt đầu từ thao tác thật mà Java gửi, không bắt đầu bằng danh sách capability “cho đủ”.
+Each row captures a **workload identity + environment + action**. Start from the real requests Java emits, not from a "just-in-case" list of capabilities.
 
-| Workload | Môi trường | Nghiệp vụ | API path (không gồm `/v1/`) | Capability |
+| Workload | Environment | Business action | API path (excluding `/v1/`) | Capability |
 | --- | --- | --- | --- | --- |
-| `orders-api` runtime | Dev | Đọc config | `kv-dev/data/orders-api/runtime` | `read` |
-| `orders-api` runtime | Dev | Mã hóa PII | `transit-dev/encrypt/orders-pii` | `update` |
-| `orders-api` runtime | Prod | Đọc config | `kv-prod/data/orders-api/runtime` | `read` |
-| `orders-api` runtime | Prod | Mã hóa PII | `transit-prod/encrypt/orders-pii` | `update` |
-| `invoices-api` runtime | Prod | Đọc config | `kv-prod/data/invoices-api/runtime` | `read` |
-| `invoices-api` certificate job | Prod | Xin chứng chỉ | `pki-prod/issue/invoices-client` | `update` |
-| `orders-rotation` job | Prod | Tạo/cập nhật config | `kv-prod/data/orders-api/runtime` | `create`, `update` |
-| `orders-db-client` (nếu có) | Prod | Lấy credential động | `db-prod/creds/orders-ro` | `read` |
+| `orders-api` runtime | Dev | Read config | `kv-dev/data/orders-api/runtime` | `read` |
+| `orders-api` runtime | Dev | Encrypt PII | `transit-dev/encrypt/orders-pii` | `update` |
+| `orders-api` runtime | Prod | Read config | `kv-prod/data/orders-api/runtime` | `read` |
+| `orders-api` runtime | Prod | Encrypt PII | `transit-prod/encrypt/orders-pii` | `update` |
+| `invoices-api` runtime | Prod | Read config | `kv-prod/data/invoices-api/runtime` | `read` |
+| `invoices-api` certificate job | Prod | Request cert | `pki-prod/issue/invoices-client` | `update` |
+| `orders-rotation` job | Prod | Create/update config | `kv-prod/data/orders-api/runtime` | `create`, `update` |
+| `orders-db-client` (if used) | Prod | Fetch dynamic creds | `db-prod/creds/orders-ro` | `read` |
 
-Chuyển ma trận thành các **quy tắc phủ định**:
+Turn the matrix into **negative rules**:
 
-- Runtime `orders-api` không được đọc `kv-prod/data/invoices-api/runtime`.
-- Token development không được đọc `kv-prod/data/orders-api/runtime` nếu hai môi trường dùng chung cluster.
-- Runtime chỉ đọc config không được POST/DELETE tại `kv-prod/data/orders-api/runtime`.
-- Token chỉ mã hóa không được giải mã qua `transit-prod/decrypt/orders-pii` nếu nghiệp vụ không cần.
-- Runtime không được sửa `auth/kubernetes/role/*`, `sys/policies/acl/*` hoặc `sys/mounts/*`.
-- Job xoay vòng không cần `list` mọi key hay quyền `destroy` phiên bản KV.
+- `orders-api` runtime must not read `kv-prod/data/invoices-api/runtime`.
+- A development token must not read `kv-prod/data/orders-api/runtime` if environments share a cluster.
+- A read-only config runtime must not POST/DELETE at `kv-prod/data/orders-api/runtime`.
+- An encrypt-only token must not decrypt via `transit-prod/decrypt/orders-pii` if business logic does not need it.
+- Runtime must not modify `auth/kubernetes/role/*`, `sys/policies/acl/*`, or `sys/mounts/*`.
+- A rotation job needs neither `list` across all keys nor `destroy` on KV versions.
 
-Với mỗi quyền, ghi lại **lý do nghiệp vụ, owner và thời điểm review**. Những quyền không có use case rõ ràng nên bị loại bỏ thay vì “giữ phòng trường hợp sau này cần”.
+For every permission, record **business justification, owner, and review cadence**. Permissions without a clear use case should be removed rather than "kept in case we need them later".
 
-## 5. HCL policy cho service và môi trường
+## 5. HCL Policies per Service and Environment
 
-### 5.1. `orders-api` ở development
+### 5.1. `orders-api` in Development
 
 ```hcl
 # orders-api-dev-runtime.hcl
-# Chỉ dùng khi KV v2 được mount thực tế tại kv-dev/.
+# Use only when KV v2 is actually mounted at kv-dev/.
 path "kv-dev/data/orders-api/runtime" {
   capabilities = ["read"]
 }
 
-# Service chỉ mã hóa dữ liệu, không giải mã hay quản trị Transit key.
+# Service only encrypts data; cannot decrypt or administer Transit keys.
 path "transit-dev/encrypt/orders-pii" {
   capabilities = ["update"]
 }
 ```
 
-Token mang đúng policy này không có quyền đọc dữ liệu production, không có `list` trong KV metadata và không thể sửa secret.
+A token carrying only this policy cannot read production data, has no `list` in KV metadata, and cannot modify secrets.
 
-### 5.2. `orders-api` ở production
+### 5.2. `orders-api` in Production
 
 ```hcl
 # orders-api-prod-runtime.hcl
@@ -129,9 +129,9 @@ path "transit-prod/encrypt/orders-pii" {
 }
 ```
 
-Tên hai policy gần giống nhau để dễ quản lý, nhưng nội dung ACL **phải trỏ đến mount môi trường tương ứng**. Không gắn cả `orders-api-dev-runtime` và `orders-api-prod-runtime` cho một auth role chỉ vì đây là cùng một ứng dụng.
+Similar naming keeps management tidy, yet the ACL contents **must point to the matching environment's mounts**. Never attach both `orders-api-dev-runtime` and `orders-api-prod-runtime` to an auth role just because they belong to the same application.
 
-### 5.3. `invoices-api` ở production
+### 5.3. `invoices-api` in Production
 
 ```hcl
 # invoices-api-prod-runtime.hcl
@@ -140,7 +140,7 @@ path "kv-prod/data/invoices-api/runtime" {
 }
 ```
 
-Nếu tác vụ xin chứng chỉ được thực hiện bởi một **job riêng**, không cần đưa quyền PKI vào service runtime. Policy cho job:
+If certificate issuance runs in a **separate job**, keep PKI permissions out of the runtime service. Policy for the job:
 
 ```hcl
 # invoices-cert-prod-issuer.hcl
@@ -149,9 +149,9 @@ path "pki-prod/issue/invoices-client" {
 }
 ```
 
-PKI role `invoices-client` còn quyết định subject, allowed domains/SAN và TTL. ACL cho phép gọi `issue/` **không có nghĩa** job được sửa `pki-prod/roles/invoices-client` hoặc có thể xin certificate với tên miền bất kỳ.
+The `invoices-client` PKI role still governs subjects, allowed domains/SANs, and TTLs. An ACL allowing `issue/` **does not mean** the job can edit `pki-prod/roles/invoices-client` or request certificates for arbitrary domains.
 
-### 5.4. Job xoay vòng giá trị KV phải có danh tính riêng
+### 5.4. KV Rotation Job Must Have Its Own Identity
 
 ```hcl
 # orders-api-prod-writer.hcl
@@ -160,9 +160,9 @@ path "kv-prod/data/orders-api/runtime" {
 }
 ```
 
-Với KV v2, `create` và `update` phục vụ các tình huống tạo key mới hoặc thay nội dung đã tồn tại. Chúng khác với `read`. Nếu job chỉ đẩy cấu hình mới từ nguồn đã được phê duyệt, không cần quyền đọc secret cũ. Nếu cần kiểm tra CAS/version hiện tại, hãy xem lại request thực và **chỉ bổ sung** quyền đọc metadata/data thích hợp khi use case yêu cầu.
+With KV v2, `create` and `update` cover creating new keys or updating existing contents. They differ from `read`. If the job simply pushes new configuration from an approved source, it does not need to read old secrets. If it must inspect current CAS/version, review the exact request and **add only** the relevant metadata/data read permission when required.
 
-Không cấp:
+Do not grant:
 
 ```text
 kv-prod/metadata/orders-api/*
@@ -171,26 +171,26 @@ kv-prod/destroy/orders-api/runtime
 kv-prod/data/invoices-api/*
 ```
 
-Đây là các đường dẫn nêu để **review quyền không cần thiết**, không phải HCL policy. Đặc biệt, xóa mềm phiên bản mới nhất qua DELETE `kv-prod/data/<key>` và hủy vĩnh viễn phiên bản qua POST `kv-prod/destroy/<key>` có capability/path khác nhau; writer không cần cả hai.
+These paths are listed for **reviewing unnecessary permissions**, not as an HCL policy. In particular, soft-deleting the latest version via DELETE `kv-prod/data/<key>` and permanently destroying versions via POST `kv-prod/destroy/<key>` use different paths/capabilities; a writer does not need either.
 
-## 6. Quyền theo môi trường phải khớp đúng API KV v2
+## 6. Per-Environment Permissions Must Match Exact KV v2 APIs
 
-Một policy có tên rất rõ ràng vẫn sai nếu bỏ quên nhánh `data/`. Ví dụ:
+Even a clearly named policy fails if `data/` is omitted. Example:
 
 ```hcl
-# PHẢN VÍ DỤ cho KV v2:
+# ANTI-PATTERN for KV v2:
 path "kv-prod/orders-api/runtime" {
   capabilities = ["read"]
 }
 ```
 
-Trong khi Spring Vault gọi:
+Meanwhile Spring Vault calls:
 
 ```text
 GET /v1/kv-prod/data/orders-api/runtime
 ```
 
-Rule đúng là:
+The right rule is:
 
 ```hcl
 path "kv-prod/data/orders-api/runtime" {
@@ -198,29 +198,29 @@ path "kv-prod/data/orders-api/runtime" {
 }
 ```
 
-Những đường dẫn KV v2 thường cần:
+Commonly needed KV v2 paths:
 
-| Nghiệp vụ | API path tại mount `kv-prod/` | Capability |
+| Operation | API path on mount `kv-prod/` | Capability |
 | --- | --- | --- |
-| Đọc nội dung | `kv-prod/data/orders-api/runtime` | `read` |
-| Tạo/cập nhật nội dung | `kv-prod/data/orders-api/runtime` | `create`/`update` theo trường hợp |
-| Xóa mềm version mới nhất | `kv-prod/data/orders-api/runtime` (DELETE) | `delete` |
-| Xem metadata/version history | `kv-prod/metadata/orders-api/runtime` | `read` |
-| Liệt kê tên key dưới prefix | `kv-prod/metadata/orders-api` (LIST) | `list` |
-| Xóa mềm các version được chỉ định | `kv-prod/delete/orders-api/runtime` (POST) | `update` |
-| Khôi phục version | `kv-prod/undelete/orders-api/runtime` (POST) | `update` |
-| Hủy vĩnh viễn version | `kv-prod/destroy/orders-api/runtime` (POST) | `update` |
-| Xóa metadata và mọi version | `kv-prod/metadata/orders-api/runtime` (DELETE) | `delete` |
+| Read content | `kv-prod/data/orders-api/runtime` | `read` |
+| Create/update content | `kv-prod/data/orders-api/runtime` | `create`/`update` as needed |
+| Soft-delete latest version | `kv-prod/data/orders-api/runtime` (DELETE) | `delete` |
+| View metadata/version history | `kv-prod/metadata/orders-api/runtime` | `read` |
+| List key names under prefix | `kv-prod/metadata/orders-api` (LIST) | `list` |
+| Soft-delete specified versions | `kv-prod/delete/orders-api/runtime` (POST) | `update` |
+| Undelete versions | `kv-prod/undelete/orders-api/runtime` (POST) | `update` |
+| Permanently destroy versions | `kv-prod/destroy/orders-api/runtime` (POST) | `update` |
+| Delete metadata and all versions | `kv-prod/metadata/orders-api/runtime` (DELETE) | `delete` |
 
-**Không cấp `list` chỉ để service đọc một key cố định.** LIST trên KV v2 diễn ra qua `metadata/`, trả về **tên key** có thể tiết lộ cấu trúc hệ thống. Nếu công cụ kiểm kê thực sự cần list ở production, nên cấp một policy/identity kiểm kê riêng theo prefix đã duyệt.
+**Never grant `list` just so a service can read one fixed key.** LIST on KV v2 hits `metadata/`, returning **key names** that can disclose system structure. If an inventory tool genuinely needs listing in production, assign a dedicated inventory policy/identity scoped to the approved prefix.
 
-## 7. Dùng auth role khác nhau để gắn policy khác nhau
+## 7. Use Distinct Auth Roles to Bind Distinct Policies
 
-Policy HCL chỉ có tác dụng khi được gắn với token của workload thích hợp. Với Kubernetes auth, ví dụ giả định auth mount tại `auth/kubernetes/`, quản trị viên có thể tạo các role độc lập:
+HCL policies only take effect when bound to the right workload's token. With Kubernetes auth—assuming the auth mount is `auth/kubernetes/`—administrators can define independent roles:
 
 ```bash
-# Lệnh quản trị trong môi trường được ủy quyền.
-# Giả định Kubernetes auth backend đã cấu hình và policies đã tồn tại.
+# Administrative commands in an authorized environment.
+# Assumes Kubernetes auth backend is configured and policies already exist.
 
 vault write auth/kubernetes/role/orders-api-dev \
   bound_service_account_names=orders-api \
@@ -241,29 +241,29 @@ vault write auth/kubernetes/role/orders-rotation-prod \
   token_ttl=15m
 ```
 
-Trong ví dụ này, cùng tên ServiceAccount `orders-api` xuất hiện ở hai **Kubernetes namespaces** khác nhau, nhưng dùng hai Vault auth roles với policies khác nhau. Tên Kubernetes namespace **không tự tách Vault namespace**; ranh giới cuối cùng còn phụ thuộc binding thực tế của auth role, token policies và cluster/mount.
+In this example, the same ServiceAccount name `orders-api` appears in two different **Kubernetes namespaces**, yet maps to two Vault auth roles with different policies. Kubernetes namespace names **do not automatically isolate Vault namespaces**; the final boundary still depends on actual auth role bindings, token policies, and cluster/mount separation.
 
-Tùy cấu hình môi trường, cần kiểm tra thêm audience/JWT issuer, bound service account, TTL và thông số Kubernetes auth backend. Quan trọng nhất là workload không được tự lựa chọn role khác với danh tính đã được Vault ràng buộc.
+Depending on environment configuration, also verify audience/JWT issuer, bound service accounts, TTL, and Kubernetes auth backend settings. Most importantly, a workload must not be able to freely pick a role outside the identity Vault binds to it.
 
-### Nếu dùng AppRole thay Kubernetes
+### When Using AppRole Instead of Kubernetes
 
-Batch job hoặc service ngoài Kubernetes có thể dùng AppRole. Cần tạo **AppRole riêng theo dịch vụ/môi trường**, bảo vệ RoleID/SecretID và gắn policy tương ứng. Không tái sử dụng cùng một SecretID production trong dev, và không đưa RoleID/SecretID vào Git hoặc log CI.
+Batch jobs or services outside Kubernetes can use AppRole. Create **separate AppRoles per service/environment**, protect RoleID/SecretID, and attach the corresponding policy. Never reuse a production SecretID in dev, and never put RoleIDs/SecretIDs into Git or CI logs.
 
-Phân biệt rõ:
+Keep the roles clearly separated:
 
-| Loại role | Ví dụ | Trách nhiệm |
+| Role kind | Example | Responsibility |
 | --- | --- | --- |
-| Auth role | `auth/kubernetes/role/orders-api-prod` | Ràng buộc workload và cấp Vault token/policy |
-| PKI role | `pki-prod/roles/invoices-client` | Giới hạn thuộc tính chứng chỉ được phép cấp |
-| Database role | `db-prod/roles/orders-ro` | Quy định cách tạo dynamic DB credential |
+| Auth role | `auth/kubernetes/role/orders-api-prod` | Binds workload and issues Vault tokens/policies |
+| PKI role | `pki-prod/roles/invoices-client` | Restricts certificate attributes allowed for issuance |
+| Database role | `db-prod/roles/orders-ro` | Defines how dynamic DB credentials are created |
 
-**Cùng tên “role” không tự liên kết các đối tượng.** ACL token phải cho phép endpoint nghiệp vụ như `pki-prod/issue/invoices-client` hoặc `db-prod/creds/orders-ro`.
+**Sharing the word "role" does not link these objects.** Token ACLs must permit the business endpoints such as `pki-prod/issue/invoices-client` or `db-prod/creds/orders-ro`.
 
-## 8. Cấu hình Spring Vault theo môi trường mà không nhúng token
+## 8. Configure Spring Vault per Environment Without Embedding Tokens
 
-Trong Spring Vault, `VaultKeyValueOperations` hỗ trợ KV v2 với **mount** và **logical key**. Khi đã chọn `KV_2`, thư viện xử lý nhánh `data/` cho thao tác đọc/ghi; không tự thêm `data/` vào key.
+In Spring Vault, `VaultKeyValueOperations` works with KV v2 using **mount** and **logical key**. Once `KV_2` is selected, the library handles `data/` for read/write operations; do not add `data/` to the key manually.
 
-Ví dụ service dùng mount/key lấy từ cấu hình triển khai:
+Example service reading mount/key from deployment configuration:
 
 ```java
 import java.util.Map;
@@ -285,7 +285,7 @@ public final class OrdersRuntimeSecrets {
             VaultTemplate vaultTemplate,
             @Value("${app.vault.kv-mount}") String kvMount,
             @Value("${app.vault.runtime-key}") String runtimeKey) {
-        // Các giá trị này do deployment quản lý, không lấy từ request người dùng.
+        // These values are managed by deployment config, never taken from user requests.
         this.kv = vaultTemplate.opsForKeyValue(kvMount, KeyValueBackend.KV_2);
         this.runtimeKey = runtimeKey;
     }
@@ -293,14 +293,14 @@ public final class OrdersRuntimeSecrets {
     public Map<String, Object> load() {
         VaultResponse response = kv.get(runtimeKey);
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Thiếu cấu hình runtime bắt buộc");
+            throw new IllegalStateException("Missing required runtime configuration");
         }
         return response.getData();
     }
 }
 ```
 
-Ví dụ cấu hình **không chứa token**:
+Example configuration **containing no token**:
 
 ```yaml
 # application-dev.yml
@@ -318,24 +318,24 @@ app:
     runtime-key: orders-api/runtime
 ```
 
-Khi dùng config dev, request tương ứng là `GET /v1/kv-dev/data/orders-api/runtime`. Khi dùng config prod, request là `GET /v1/kv-prod/data/orders-api/runtime`. Token được cấp qua **ClientAuthentication/session management** phù hợp với môi trường; không cho phép client tự ý nhận tên mount từ query parameter do người dùng bên ngoài truyền vào.
+With the dev config, the emitted request is `GET /v1/kv-dev/data/orders-api/runtime`. With the prod config, it is `GET /v1/kv-prod/data/orders-api/runtime`. Tokens are obtained through environment-appropriate **ClientAuthentication/session management**; never let clients accept a mount name from an external user's query parameter.
 
-**Cấu hình profile của Spring không phải cơ chế phân quyền.** Kể cả nếu code/profiles bị sửa thành `kv-prod`, token dev vẫn phải thiếu quyền đọc `kv-prod/data/...` (nếu cùng cluster). Phân tách thực sự do **Vault auth identity và ACL** quyết định.
+**Spring profile configuration is not an authorization mechanism.** Even if code or profiles are altered to point at `kv-prod`, a dev token must still lack permission to read `kv-prod/data/...` (if sharing a cluster). True isolation is enforced by **Vault auth identities and ACLs**.
 
-### Khi dùng Spring Cloud Vault
+### When Using Spring Cloud Vault
 
-Spring Cloud Vault có cơ chế nạp cấu hình bằng backend/context/profile, khác với một lời gọi `VaultTemplate` thủ công. Một ứng dụng có thể tự tải thêm context dùng chung như `application` tùy cấu hình. Vì vậy cần:
+Spring Cloud Vault loads configuration via backend/context/profile rules, unlike manual `VaultTemplate` calls. An application may automatically fetch shared contexts like `application` depending on config. Therefore:
 
-1. Kiểm tra backend KV và version được cấu hình.
-2. Ghi lại **từng API path** thực sự phát sinh cho application/context/profile.
-3. Cấp `read` theo danh sách context cần thiết, không mở rộng `kv-prod/data/*` theo thói quen.
-4. Kiểm thử startup với chính token workload và các profile/môi trường được triển khai.
+1. Check the configured KV backend and version.
+2. Record **every API path** actually generated for application/context/profile.
+3. Grant `read` only for the required context list; avoid opening `kv-prod/data/*` out of habit.
+4. Test startup with the actual workload token and deployed profiles/environments.
 
-Không giả định rằng chỉ vì `VaultTemplate.opsForKeyValue("kv-prod", KV_2).get("orders-api/runtime")` chạy được thì mọi property source mà Spring Cloud Vault nạp cũng chạy được.
+Never assume that just because `VaultTemplate.opsForKeyValue("kv-prod", KV_2).get("orders-api/runtime")` succeeds, every property source Spring Cloud Vault loads will also succeed.
 
-## 9. Transit, PKI và database: mỗi quyền một endpoint, mỗi môi trường một ranh giới
+## 9. Transit, PKI, and Database: One Endpoint per Permission, One Boundary per Environment
 
-### 9.1. Transit encrypt-only cho `orders-api`
+### 9.1. Encrypt-Only Transit for `orders-api`
 
 ```hcl
 # Dev
@@ -343,15 +343,15 @@ path "transit-dev/encrypt/orders-pii" {
   capabilities = ["update"]
 }
 
-# Production: đặt trong policy production riêng, không gắn chung token dev.
+# Production: place in a separate production policy, never attach to dev tokens.
 path "transit-prod/encrypt/orders-pii" {
   capabilities = ["update"]
 }
 ```
 
-Hai khối trên được đặt cạnh nhau để so sánh, **không phải khuyến nghị đưa cả hai vào một policy được gắn cho cùng token**. Nếu producer chỉ mã hóa, không cấp `transit-prod/decrypt/orders-pii`. Key Transit và quyền quản lý tại `transit-prod/keys/orders-pii` là phạm vi riêng cho operator.
+These two blocks are shown side by side for comparison, **not as a recommendation to put both into one policy for the same token**. If a producer only encrypts, do not grant `transit-prod/decrypt/orders-pii`. Transit keys and management rights at `transit-prod/keys/orders-pii` belong strictly to operators.
 
-### 9.2. PKI role theo môi trường
+### 9.2. PKI Roles per Environment
 
 ```hcl
 path "pki-dev/issue/invoices-client" {
@@ -365,11 +365,11 @@ path "pki-prod/issue/invoices-client" {
 }
 ```
 
-Trong thực tế, dùng **hai policy riêng**, cấp tới hai auth roles riêng. Ngoài ACL, PKI role mỗi môi trường phải ràng buộc allowed domains/SAN và TTL phù hợp. Không để certificate dev có thể được phát hành cho tên miền sản xuất chỉ vì cùng dùng role name `invoices-client`.
+In practice, use **two separate policies** issued to two separate auth roles. Beyond ACLs, each environment's PKI role must restrict allowed domains/SANs and TTLs appropriately. Never let a dev certificate be issued for a production domain just because both share the role name `invoices-client`.
 
-### 9.3. Dynamic database credentials theo role
+### 9.3. Dynamic Database Credentials per Role
 
-Nếu `orders-api` production lấy user SQL chỉ đọc từ database engine:
+If production `orders-api` fetches read-only SQL users from the database engine:
 
 ```hcl
 path "db-prod/creds/orders-ro" {
@@ -377,23 +377,23 @@ path "db-prod/creds/orders-ro" {
 }
 ```
 
-Quyền này cho phép gọi endpoint phát hành credential theo **database role** đã cấu hình; không cho sửa `db-prod/roles/orders-ro` hoặc `db-prod/config/...`. Credential được phát hành có thể có **lease ID và TTL**, cần quản lý vòng đời độc lập với TTL của token Vault.
+This permits calling the credential-issuing endpoint for the configured **database role**; it does not permit modifying `db-prod/roles/orders-ro` or `db-prod/config/...`. Issued credentials may carry a **lease ID and TTL**, whose lifecycle must be managed independently of the Vault token's TTL.
 
-Không gom quyền KV, Transit, PKI và database vào mọi service. Chỉ giữ những endpoint thuộc **nhu cầu thật** của workload trong môi trường đó.
+Never bundle KV, Transit, PKI, and database rights into every service. Keep only the endpoints matching the workload's **genuine needs** in that environment.
 
-## 10. Token TTL, lease và bản cập nhật policy
+## 10. Token TTLs, Leases, and Policy Updates
 
-Một thiết kế phân quyền tốt còn phải xác định **token và dynamic secrets tồn tại bao lâu**:
+A solid authorization design also defines **how long tokens and dynamic secrets live**:
 
-| Đối tượng | Người/cơ chế cấp | Phần quản trị cần thiết |
+| Object | Issuer / mechanism | Necessary governance |
 | --- | --- | --- |
-| Vault token của runtime | Kubernetes/AppRole auth role với policy theo service/env | TTL, renewable/max TTL, re-login, revoke khi cần |
-| KV v2 secret | KV engine, có nhiều version | CAS, retention, soft-delete/destroy theo quy trình |
-| Dynamic DB credential | Database role qua `creds/<role>` | Lease renewal/revoke hoặc lấy credential mới |
-| PKI certificate | PKI role qua `issue/<role>` | Thời hạn chứng chỉ, cấp lại và quản lý keypair |
-| Transit ciphertext | Phép toán `encrypt/<key>` | Quản lý key/version Transit theo policy riêng |
+| Runtime Vault token | Kubernetes/AppRole auth role with per-service/env policy | TTL, renewable/max TTL, re-login, revocation when needed |
+| KV v2 secret | KV engine, versioned | CAS, retention, workflow-controlled soft-delete/destroy |
+| Dynamic DB credential | Database role via `creds/<role>` | Lease renewal/revocation or fetching fresh credentials |
+| PKI certificate | PKI role via `issue/<role>` | Certificate validity, re-issuance, and keypair management |
+| Transit ciphertext | `encrypt/<key>` operation | Transit key/version management under separate policy |
 
-Nếu Spring Vault session manager cần tự tra cứu/gia hạn token và policy hiệu lực chưa có quyền tự phục vụ, có thể xem xét:
+If Spring Vault's session manager needs self-lookup/self-renewal and effective policies lack self-service rights, consider:
 
 ```hcl
 path "auth/token/lookup-self" {
@@ -405,145 +405,145 @@ path "auth/token/renew-self" {
 }
 ```
 
-Trong nhiều cấu hình, policy `default` đã cấp một số quyền tự phục vụ, nhưng token có thể được tạo mà không nhận `default`. Chỉ bổ sung khi stack thực sự cần. Có `update` tại `renew-self` không bảo đảm token renewable, và **renew không mở rộng ACL**.
+In many setups, the `default` policy already supplies some self-service rights, yet tokens can be issued without `default`. Add these only if the stack genuinely needs them. Having `update` on `renew-self` does not make a non-renewable token renewable, and **renewal never expands ACLs**.
 
-Tương tự, không cấp `auth/token/*` hoặc `sys/leases/*` rộng rãi cho service. Lease dynamic secrets có endpoint riêng như `sys/leases/renew` và `sys/leases/revoke`; request chứa lease ID nên phải đánh giá phạm vi/các giới hạn của API và trách nhiệm của thành phần quản lý lease trước khi cấp quyền.
+Likewise, never grant `auth/token/*` or `sys/leases/*` broadly to services. Dynamic-secret leases use dedicated endpoints like `sys/leases/renew` and `sys/leases/revoke`; because requests carry the lease ID in the payload, evaluate API scope/limits and lease-manager responsibilities before granting access.
 
-## 11. Dùng policy template/IaC nhưng phải review HCL cuối cùng
+## 11. Use Policy Templates/IaC, Yet Always Review the Final HCL
 
-Khi có nhiều service và môi trường, việc copy-paste HCL dễ làm lẫn `kv-dev` và `kv-prod`. Có thể dùng một template trong quy trình IaC:
+With many services and environments, copy-pasting HCL makes it easy to mix up `kv-dev` and `kv-prod`. You can use a template in an IaC pipeline:
 
 ```hcl
-# TEMPLATE DÀNH CHO PIPELINE, KHÔNG NẠP TRỰC TIẾP VÀO VAULT.
-# IaC renderer thay {{kv_mount}} và {{service}} bằng giá trị đã kiểm soát.
+# PIPELINE TEMPLATE ONLY — DO NOT LOAD DIRECTLY INTO VAULT.
+# The IaC renderer substitutes {{kv_mount}} and {{service}} with controlled values.
 path "{{kv_mount}}/data/{{service}}/runtime" {
   capabilities = ["read"]
 }
 ```
 
-Ví dụ các giá trị đầu vào được phê duyệt:
+Example approved input values:
 
-| Tham số | Dev | Prod |
+| Parameter | Dev | Prod |
 | --- | --- | --- |
 | `kv_mount` | `kv-dev` | `kv-prod` |
 | `service` | `orders-api` | `orders-api` |
-| Tên policy đầu ra | `orders-api-dev-runtime` | `orders-api-prod-runtime` |
+| Output policy name | `orders-api-dev-runtime` | `orders-api-prod-runtime` |
 
-Sau render, phải kiểm tra HCL đầu ra:
+After rendering, inspect the generated HCL:
 
 ```hcl
-# Kết quả renderer dành cho production:
+# Rendered output for production:
 path "kv-prod/data/orders-api/runtime" {
   capabilities = ["read"]
 }
 ```
 
-Vault ACL HCL **không tự hiểu** `{{kv_mount}}` hay `{{service}}` như biến runtime. Chúng chỉ là ký hiệu trong template, phải được pipeline/IaC thay thế **trước khi áp dụng policy**. Không cho các biến path nhận dữ liệu không tin cậy; cần allowlist mount và tên service, vì một dấu `*` hoặc `+` đưa vào sai chỗ có thể mở rộng phạm vi.
+Vault ACL HCL **does not natively interpret** `{{kv_mount}}` or `{{service}}` as runtime variables. They are strictly template placeholders that the pipeline/IaC must substitute **before applying the policy**. Never allow path variables to accept untrusted inputs; allowlist mount and service names, since a misplaced `*` or `+` can widen scope dramatically.
 
-### Quy trình triển khai khuyến nghị
+### Recommended Deployment Workflow
 
-1. **Xác định yêu cầu:** lập ma trận service × môi trường × operation × path, phân rõ runtime và job.
-2. **Review ranh giới:** cluster/namespace/mount và đường đi auth roles theo môi trường.
-3. **Render:** từ IaC/source được version-control, xuất HCL cuối cùng cho từng policy.
-4. **Review diff:** tên policy, mount thực, wildcard, capability và những path quản trị bất ngờ.
-5. **Áp dụng bằng danh tính quản trị:** không dùng token runtime để ghi policy.
-6. **Gắn auth role:** đúng ServiceAccount/AppRole và policy phù hợp từng môi trường.
-7. **Kiểm thử quyền:** với token nhận từ role đó, chạy cả request cần được phép và request phải bị chặn.
-8. **Triển khai ứng dụng:** cập nhật mount/config tương thích với policy; theo dõi `403`, lỗi login, lỗi token renewal và secret-read.
-9. **Rollback/thu hồi:** nếu policy cấp rộng hoặc gây lỗi, khôi phục phiên bản đã duyệt và xác minh lại token/policies; đánh giá token/session bị ảnh hưởng.
+1. **Define requirements:** build the service × environment × operation × path matrix, separating runtimes and jobs.
+2. **Review boundaries:** cluster/namespace/mounts and per-environment auth role paths.
+3. **Render:** from version-controlled IaC/source, generate the final HCL for each policy.
+4. **Review diffs:** check policy names, actual mounts, wildcards, capabilities, and unexpected admin paths.
+5. **Apply using an admin identity:** never use a runtime token to write policies.
+6. **Bind auth roles:** match ServiceAccount/AppRole and policy per environment.
+7. **Test permissions:** with a token issued by that role, run both allowed requests and requests that must be blocked.
+8. **Deploy the application:** update mount/config matching the policy; monitor `403`, login failures, token renewal failures, and secret reads.
+9. **Rollback/revoke:** if a policy is overly broad or breaks access, restore the approved version and re-verify tokens/policies; assess affected tokens/sessions.
 
-Ví dụ lệnh quản trị để áp dụng một policy đã review:
+Example administrative command to apply a reviewed policy:
 
 ```bash
-# Operator/IaC dùng danh tính có quyền quản lý policy, không phải token ứng dụng.
+# Operator/IaC uses an identity with policy-management rights, not an application token.
 vault policy write orders-api-prod-runtime orders-api-prod-runtime.hcl
 vault policy read orders-api-prod-runtime
 ```
 
-Không dùng “nạp được HCL” làm tiêu chí hoàn thành: một policy hợp lệ về cú pháp vẫn có thể cấp `read` cho sai mount hoặc tạo quyền chéo service.
+Never treat "HCL loaded without syntax errors" as the definition of done: a syntactically valid policy can still grant `read` on the wrong mount or enable cross-service access.
 
-## 12. Wildcard, `deny` và các quyền dễ làm hỏng ranh giới
+## 12. Wildcards, `deny`, and Permissions That Easily Break Boundaries
 
-Hai anti-pattern:
+Two anti-patterns:
 
 ```hcl
-# PHẢN VÍ DỤ: token runtime có quyền đọc mọi service production.
+# ANTI-PATTERN: runtime token can read every production service's secrets.
 path "kv-prod/data/*" {
   capabilities = ["read"]
 }
 
-# PHẢN VÍ DỤ: quá rộng, có thể chạm cả metadata và endpoint quản lý version.
+# ANTI-PATTERN: overly broad; touches metadata and version-management endpoints.
 path "kv-prod/*" {
   capabilities = ["create", "read", "update", "delete", "list"]
 }
 ```
 
-Không nên dựa vào suy luận “sẽ có một `deny` để chặn phần còn lại” thay vì viết path hẹp. Vault có quy tắc **ưu tiên mẫu khớp** và cách kết hợp capabilities giữa policies; các wildcard `*`/`+` không đơn giản là regular expression. Một policy có `deny` cũng cần được thử tại đúng API path hiệu lực, không chỉ nhìn HCL bằng mắt.
+Do not rely on "there will be a `deny` rule blocking everything else" instead of writing narrow paths. Vault enforces **pattern-precedence rules** and capability merging across policies; `*`/`+` wildcards are not simple regular expressions. Even a policy containing `deny` must be tested on the exact effective API paths rather than eyeballing the HCL.
 
-Ví dụ khi `orders-api` chỉ cần đọc một key, **cách an toàn và dễ audit nhất** thường là một `path "kv-prod/data/orders-api/runtime" { capabilities = ["read"] }`, không phải `kv-prod/data/*` rồi bổ sung nhiều ngoại lệ.
+For instance, when `orders-api` only needs to read one key, **the safest and most auditable approach** is usually a single `path "kv-prod/data/orders-api/runtime" { capabilities = ["read"] }`, not `kv-prod/data/*` patched with exclusions.
 
-Quyền đặc biệt như `sudo` dành cho một số endpoint hệ thống yêu cầu đặc quyền bổ sung, không phải cách sửa lỗi `403` do sai mount hoặc thiếu `data/`. Root token không được dùng cho service.
+Special capabilities like `sudo` are for system endpoints requiring elevated privileges, never a fix for `403` errors caused by wrong mounts or missing `data/`. Root tokens must never be used by services.
 
-## 13. Kiểm tra quyền đúng bằng danh tính và môi trường
+## 13. Verifying Permissions with the Right Identity and Environment
 
-Kiểm tra theo hai lớp: **effective capability** của token và **request thực tế**. Với KV v2, `vault kv get` nhận mount/logical key; `vault token capabilities` nhận **API path**.
+Test at two layers: the token's **effective capabilities** and **real requests**. For KV v2, `vault kv get` takes mount/logical key; `vault token capabilities` takes the **API path**.
 
 ```bash
-# Dùng token nhận từ auth role orders-api-prod trong Vault test/prod được ủy quyền.
-# Kỳ vọng: read.
+# Run with a token obtained from the orders-api-prod auth role in an authorized test/prod Vault.
+# Expected: read.
 vault token capabilities kv-prod/data/orders-api/runtime
 
-# Kỳ vọng: update.
+# Expected: update.
 vault token capabilities transit-prod/encrypt/orders-pii
 
-# Kỳ vọng: deny.
+# Expected: deny.
 vault token capabilities kv-dev/data/orders-api/runtime
 vault token capabilities kv-prod/data/invoices-api/runtime
 vault token capabilities kv-prod/metadata/orders-api
 vault token capabilities kv-prod/destroy/orders-api/runtime
 vault token capabilities sys/policies/acl/orders-api-prod-runtime
 
-# Gọi thử secret thật trong môi trường test.
+# Run a real secret read in the test environment.
 vault kv get -mount=kv-prod orders-api/runtime
 ```
 
-Lệnh `vault token capabilities` sử dụng API tự kiểm tra capability, có thể cần quyền phụ trợ như `sys/capabilities-self` (thường do `default` cung cấp). Nếu token không có quyền chạy lệnh, sử dụng phương pháp được quản trị viên cho phép; **không cấp quyền quản trị rộng cho runtime** chỉ để công cụ chẩn đoán hoạt động.
+`vault token capabilities` calls a self-inspection capability API, which may require auxiliary rights like `sys/capabilities-self` (often provided by `default`). If the token cannot execute the command, use an admin-approved inspection method; **never grant broad administrative permissions to runtime** just to run diagnostics.
 
-Với trường hợp môi trường được đặt trên **hai cluster độc lập**, token dev gửi tới prod có thể thất bại ở bước xác thực (vì không tồn tại ở cluster prod), chứ không nhất thiết trả `403` do ACL. Điều cần chứng minh là **không có đường truy cập chéo được phép**; phải phân biệt nguyên nhân *không xác thực được* với *thiếu quyền trên một path trong cùng cluster*.
+When environments live on **two independent clusters**, sending a dev token to prod may fail at authentication (because it does not exist on the prod cluster), rather than returning an ACL `403`. What matters is proving **no cross-environment access is allowed**; distinguish *unauthenticated* from *unauthorized on a path within the same cluster*.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Testcase | Token `orders-dev` | Token `orders-prod` | Token `orders-rotation-prod` |
+| Test case | `orders-dev` token | `orders-prod` token | `orders-rotation-prod` token |
 | --- | --- | --- | --- |
-| GET `kv-dev/data/orders-api/runtime` | Cho phép | Từ chối | Từ chối |
-| GET `kv-prod/data/orders-api/runtime` | Từ chối | Cho phép | Từ chối nếu writer chỉ có quyền ghi |
-| POST ghi `kv-prod/data/orders-api/runtime` | Từ chối | Từ chối | Cho phép khi create/update phù hợp |
-| GET `kv-prod/data/invoices-api/runtime` | Từ chối | Từ chối | Từ chối |
-| LIST `kv-prod/metadata/orders-api` | Từ chối | Từ chối | Từ chối |
-| POST `transit-prod/encrypt/orders-pii` | Từ chối | Cho phép | Từ chối |
-| POST `transit-prod/decrypt/orders-pii` | Từ chối | Từ chối | Từ chối |
-| POST `kv-prod/destroy/orders-api/runtime` | Từ chối | Từ chối | Từ chối |
-| Sửa `auth/kubernetes/role/orders-api-prod` | Từ chối | Từ chối | Từ chối |
+| GET `kv-dev/data/orders-api/runtime` | Allowed | Denied | Denied |
+| GET `kv-prod/data/orders-api/runtime` | Denied | Allowed | Denied if writer only has write rights |
+| POST write `kv-prod/data/orders-api/runtime` | Denied | Denied | Allowed when create/update fit |
+| GET `kv-prod/data/invoices-api/runtime` | Denied | Denied | Denied |
+| LIST `kv-prod/metadata/orders-api` | Denied | Denied | Denied |
+| POST `transit-prod/encrypt/orders-pii` | Denied | Allowed | Denied |
+| POST `transit-prod/decrypt/orders-pii` | Denied | Denied | Denied |
+| POST `kv-prod/destroy/orders-api/runtime` | Denied | Denied | Denied |
+| Edit `auth/kubernetes/role/orders-api-prod` | Denied | Denied | Denied |
 
-Ma trận này giả định các auth roles ở **cùng Vault cluster**, policy chỉ chứa những quyền đã nêu, và test fixtures đã được tạo. Nếu thực tế dùng clusters độc lập, thay những phép thử chéo cluster bằng kiểm thử thích hợp cho ranh giới xác thực/mạng của từng môi trường.
+This matrix assumes the auth roles live in the **same Vault cluster**, policies contain only the stated permissions, and test fixtures exist. When separate clusters are actually used, replace cross-cluster checks with tests verifying each environment's authentication and network boundaries.
 
-## 14. Kiểm thử tích hợp với Spring Vault
+## 14. Integration Testing with Spring Vault
 
-Thay vì chỉ đọc HCL tĩnh, hãy xây dựng integration test có một Vault instance/namespace riêng hoặc môi trường test được chuẩn bị:
+Rather than only reading static HCL, build an integration test against a dedicated Vault instance/namespace or prepared test environment:
 
-1. Mount KV v2 riêng cho dev/prod giả lập; tạo key `orders-api/runtime` và `invoices-api/runtime` bằng **dữ liệu giả**.
-2. Tạo policies từ IaC đầu ra và auth roles với danh tính riêng cho reader/writer.
-3. Khởi tạo các `VaultTemplate`/session riêng, đăng nhập bằng từng workload token.
-4. Thực hiện GET hợp lệ, GET khác dịch vụ, GET khác môi trường, LIST, POST và DELETE bị cấm.
-5. Thử Transit encrypt được phép và decrypt bị cấm nếu use case chỉ cần mã hóa.
-6. Nếu kiểm thử PKI/database, dùng PKI test CA và database thử nghiệm; kiểm tra PKI role/lease riêng.
-7. Xác nhận mã lỗi **authorization** của các test âm tính; không coi lỗi `404` do key không tồn tại là bằng chứng ACL.
-8. Đối chiếu đường dẫn HTTP do Spring Vault thực gửi với ma trận quyền.
+1. Provision separate KV v2 mounts simulating dev/prod; create keys `orders-api/runtime` and `invoices-api/runtime` with **dummy data**.
+2. Create policies from IaC outputs and auth roles with separate identities for reader/writer.
+3. Instantiate separate `VaultTemplate`/sessions, each logging in with its own workload token.
+4. Run valid GETs, cross-service GETs, cross-environment GETs, and forbidden LIST, POST, and DELETE calls.
+5. Verify allowed Transit encrypt and denied decrypt if the use case only encrypts.
+6. If testing PKI/database, use a test PKI CA and test database; verify PKI roles/leases separately.
+7. Assert the **authorization error code** on negative tests; never treat a `404` from a missing key as proof of ACL denial.
+8. Cross-check the HTTP paths actually sent by Spring Vault against the permission matrix.
 
-Pseudocode mô tả ý tưởng (không phải class JUnit có thể chạy độc lập):
+Pseudocode illustrating the idea (not a standalone runnable JUnit class):
 
 ```java
-// ordersProdClient và ordersDevClient dùng hai session/workload identity riêng.
+// ordersProdClient and ordersDevClient use two separate sessions/workload identities.
 assertDoesNotThrow(() ->
     ordersProdClient.opsForKeyValue("kv-prod", KV_2)
                     .get("orders-api/runtime"));
@@ -557,45 +557,45 @@ assertForbidden(() ->
                    .get("orders-api/runtime"));
 ```
 
-`assertForbidden` phải kiểm tra mã lỗi ACL phù hợp và bảo đảm key đích có thật trong test; chỉ `assertThrows(Exception.class)` là không đủ vì lỗi mạng cũng tạo exception. Với writer test, phải dùng key test riêng và quan sát version/CAS; không ghi đè secret production.
+`assertForbidden` must verify the appropriate ACL error code and ensure the target key actually exists in the test; `assertThrows(Exception.class)` alone is insufficient since network errors also throw exceptions. For writer tests, use a dedicated test key and observe versions/CAS; never overwrite production secrets.
 
-## 15. Chẩn đoán lỗi theo service và môi trường
+## 15. Troubleshooting by Service and Environment
 
-| Triệu chứng | Nghi vấn chính | Hướng xử lý |
+| Symptom | Primary suspect | Resolution |
 | --- | --- | --- |
-| Dev chạy được, prod `403` khi KV GET | Policy prod trỏ nhầm `kv-dev`, auth role prod thiếu policy, namespace sai | Xem mount, token effective policies, KV v2 `data/` path |
-| Service A đọc được secret service B | Wildcard rộng hoặc role gắn thêm policy ngoài dự kiến | Thu hẹp ACL, kiểm tra nhiều policies và auth role |
-| Writer job không ghi được lần sau | Chỉ có `create`, thiếu `update` | Cấp theo workflow tạo/cập nhật đúng key |
-| Runtime `list()` báo `403` nhưng `get()` được | Không có `list` trên `metadata/` | Giữ nguyên nếu không cần duyệt tên key |
-| Transit encrypt `403` | Sai mount/key hoặc thiếu `update` trên `encrypt/` | Sửa đúng endpoint; không cấp `transit-prod/*` |
-| PKI issue thất bại dù có `update` | PKI role từ chối domain/SAN/TTL hoặc backend lỗi | Phân biệt ACL với validation của PKI engine |
-| KV GET `404` | Secret/key chưa có, version đã bị soft-delete, mount sai | Kiểm tra trạng thái backend; không mở ACL theo phỏng đoán |
-| Ban đầu chạy, sau đó lỗi | Token TTL/renew/re-login hoặc dynamic lease hết hạn | Chẩn đoán session và lease riêng |
-| CLI khám phá mount thất bại | API phụ trợ như `sys/internal/ui/mounts`, sai namespace hoặc quyền path đích | Xem request thật; không cấp `sys/mounts/*` cho runtime |
+| Works in dev, prod `403` on KV GET | Prod policy points to `kv-dev`, prod auth role lacks policy, or wrong namespace | Check mount, token effective policies, KV v2 `data/` path |
+| Service A reads Service B's secret | Broad wildcard or extra unintended policy on role | Narrow ACLs, inspect all policies and auth role |
+| Writer job fails on subsequent writes | Only has `create`, missing `update` | Grant per create/update workflow on that exact key |
+| Runtime `list()` gets `403` while `get()` works | Lacks `list` on `metadata/` | Leave as is if key listing is unnecessary |
+| Transit encrypt returns `403` | Wrong mount/key or missing `update` on `encrypt/` | Fix exact endpoint; do not grant `transit-prod/*` |
+| PKI issue fails despite `update` | PKI role rejects domain/SAN/TTL or backend error | Distinguish ACL from PKI engine validation |
+| KV GET returns `404` | Secret/key missing, version soft-deleted, or wrong mount | Verify backend state; never widen ACLs by guesswork |
+| Works initially, fails later | Token TTL/renew/re-login or dynamic lease expired | Diagnose session and lease separately |
+| CLI mount discovery fails | Auxiliary API like `sys/internal/ui/mounts`, wrong namespace, or target path permission | Inspect actual request; never grant `sys/mounts/*` to runtime |
 
-Khi điều tra, luôn lưu **mã lỗi, API method/path đã chuẩn hóa, workload identity và môi trường**, đồng thời tránh ghi token hoặc plaintext secret. Một số response có thể không chỉ ra trực tiếp thiếu ACL hay trạng thái backend; dùng thêm Vault audit (trong quyền hạn của người vận hành) và thông tin triển khai.
+When investigating, always record **error code, normalized API method/path, workload identity, and environment**, while keeping tokens and plaintext secrets out of logs. Some responses may not explicitly indicate whether ACLs or backend state failed; consult Vault audit logs (within operator permissions) and deployment configs.
 
-## 16. Vận hành, giám sát và thay đổi policy an toàn
+## 16. Operations, Monitoring, and Safe Policy Changes
 
-Một thay đổi tưởng nhỏ như chuyển `kv-dev` sang `kv-prod` có thể là thay đổi phạm vi quyền quan trọng. Nên:
+A seemingly small change like switching `kv-dev` to `kv-prod` can be a major permission boundary change. Therefore:
 
-- Có **owner** cho mỗi policy và từng auth role; review những quyền không có người chịu trách nhiệm.
-- Dùng IaC/version control để theo dõi HCL, gắn kiểm tra tự động cho wildcard, `sudo` và endpoint quản trị.
-- Giới hạn quyền ghi policy/role cho pipeline/operator được ủy quyền, không cấp cho token ứng dụng.
-- Dùng audit log/telemetry theo môi trường: login thất bại, `403` trên KV/Transit/PKI, token renew thất bại, credential lease gần hết hạn.
-- Giám sát truy cập **khác môi trường hoặc khác service**, đặc biệt khi một token thử GET nhiều prefix bất thường.
-- Khi xoay vòng secret, có kế hoạch CAS/version retention và credential rotation; không giả định renew token cũng kéo dài lease DB hoặc chứng chỉ PKI.
-- Khi rollback policy, kiểm tra lại effective capabilities của token đang dùng và phát hành mới; một thay đổi ACL có thể ảnh hưởng nhiều phiên hơn dự kiến.
-- Không đưa client token, SecretID, ServiceAccount JWT, password, private key hoặc nội dung KV vào log, tài liệu hoặc output CI.
+- Assign an **owner** to every policy and auth role; review unowned permissions.
+- Use IaC/version control to track HCL, with automated checks flagging wildcards, `sudo`, and administrative endpoints.
+- Restrict policy/role write access to authorized pipelines/operators, never application tokens.
+- Use per-environment audit logs/telemetry: failed logins, `403`s on KV/Transit/PKI, failed token renewals, and expiring credential leases.
+- Monitor **cross-environment or cross-service** access attempts, especially when one token probes unusual prefixes.
+- When rotating secrets, plan CAS/version retention and credential rotation; never assume renewing a token extends DB leases or PKI certificates.
+- When rolling back a policy, re-check effective capabilities of active tokens and reissue if needed; one ACL change can affect more sessions than expected.
+- Never put client tokens, SecretIDs, ServiceAccount JWTs, passwords, private keys, or KV contents into logs, docs, or CI output.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Thiết kế policy chỉ đọc cho staging
+### Exercise 1 — Designing a Read-Only Policy for Staging
 
-`payments-api` ở staging cần đọc key `payments-api/runtime` trên KV v2 mount `kv-stage/`. Không cần duyệt key hoặc ghi. Viết HCL phù hợp.
+`payments-api` in staging needs to read key `payments-api/runtime` on KV v2 mount `kv-stage/`. It does not need to list keys or write. Write the appropriate HCL.
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
 ```hcl
 path "kv-stage/data/payments-api/runtime" {
@@ -603,76 +603,76 @@ path "kv-stage/data/payments-api/runtime" {
 }
 ```
 
-Không cấp `list` trên `kv-stage/metadata/payments-api` và không dùng `kv-stage/data/*`. Role staging chỉ được gắn policy staging, không được gắn production policy.
+Do not grant `list` on `kv-stage/metadata/payments-api` and do not use `kv-stage/data/*`. The staging role must only receive staging policies, never production policies.
 
 </details>
 
-### Bài 2 — Service và rotation job có dùng chung token không?
+### Exercise 2 — Should a Service and Rotation Job Share a Token?
 
-Runtime `orders-api` chỉ đọc config; `orders-rotation` job phải tạo và cập nhật config. Hai thành phần có nên dùng token mang `read/create/update` trên key?
+Runtime `orders-api` only reads config; `orders-rotation` job must create and update config. Should both share a token with `read/create/update` on the key?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không nên mặc định dùng chung. Tạo hai danh tính/role và policy: runtime chỉ `read`, writer chỉ `create`/`update` nếu không có yêu cầu đọc. Việc dùng chung token sẽ tăng quyền ghi của runtime và mở rộng tác động khi service bị xâm nhập.
+Do not share by default. Create two identities/roles and policies: runtime gets only `read`, while the writer gets only `create`/`update` if it has no read requirement. Sharing a token unnecessarily gives runtime write power and expands blast radius if the service is compromised.
 
 </details>
 
-### Bài 3 — Dev token gọi production
+### Exercise 3 — Dev Token Calling Production
 
-Trong cùng cluster, token dev có `read` tại `kv-dev/data/orders-api/runtime` nhưng không có rule cho `kv-prod/`. Developer đổi Spring profile thành production. Có được đọc production secret không?
+In the same cluster, a dev token has `read` on `kv-dev/data/orders-api/runtime` and no rule for `kv-prod/`. A developer switches the Spring profile to production. Can it read the production secret?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không, nếu token không có policy khác cấp quyền. Profile có thể đổi URL/path client gửi nhưng không tự cấp quyền Vault. Kiểm tra bằng token dev trên `kv-prod/data/orders-api/runtime` và xác nhận bị ACL từ chối.
+No, unless the token carries another policy granting it. A profile can change the URL/path the client sends, yet grants zero Vault permissions. Test with the dev token against `kv-prod/data/orders-api/runtime` and verify the ACL denies it.
 
 </details>
 
-### Bài 4 — Transit và PKI theo môi trường
+### Exercise 4 — Transit and PKI per Environment
 
-Producer development chỉ cần encrypt bằng `transit-dev/encrypt/payments-pii`. Certificate issuer production cần `pki-prod/issue/payments-client`. Có nên cấp cả hai endpoint cho hai workload?
+A development producer only needs to encrypt using `transit-dev/encrypt/payments-pii`. A production certificate issuer needs `pki-prod/issue/payments-client`. Should both endpoints be granted to both workloads?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. Producer dev chỉ có `update` tại `transit-dev/encrypt/payments-pii`; cert job production có `update` tại `pki-prod/issue/payments-client`. Với PKI, role còn giới hạn domain/SAN/TTL; không cấp `pki-prod/roles/*` hoặc `transit-prod/keys/*` cho workload.
+No. The dev producer gets only `update` on `transit-dev/encrypt/payments-pii`; the production cert job gets only `update` on `pki-prod/issue/payments-client`. For PKI, the role also constrains domains/SANs/TTLs; never grant `pki-prod/roles/*` or `transit-prod/keys/*` to workloads.
 
 </details>
 
-### Bài 5 — Template HCL có biến
+### Exercise 5 — HCL Template Containing Placeholders
 
-Pipeline tạo file gồm `path "{{kv_mount}}/data/{{service}}/runtime"` và đưa nguyên file cho `vault policy write`. Tại sao không nên làm như vậy?
+A pipeline generates a file with `path "{{kv_mount}}/data/{{service}}/runtime"` and feeds it directly to `vault policy write`. Why should you not do this?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-`{{kv_mount}}` và `{{service}}` là ký hiệu của **template pipeline**, Vault ACL không tự nội suy chúng. Phải render HCL cuối cùng bằng giá trị allowlist theo môi trường, review diff để tránh wildcard/nhầm mount, rồi mới áp dụng policy.
+`{{kv_mount}}` and `{{service}}` are **pipeline template** tokens; Vault ACLs do not interpolate them. Render the final HCL with per-environment allowlisted values, review the diff to catch wildcards or wrong mounts, and only then apply the policy.
 
 </details>
 
-### Bài 6 — Một policy tên prod có thật sự chỉ đọc prod?
+### Exercise 6 — Does a Policy Named `prod` Guarantee Read-Only Prod Isolation?
 
-Policy tên `invoices-api-prod-runtime` có rule `path "kv-prod/data/*" { capabilities = ["read"] }`. Vì sao tên policy không đủ bảo vệ các service khác?
+A policy named `invoices-api-prod-runtime` contains `path "kv-prod/data/*" { capabilities = ["read"] }`. Why does the policy name fail to protect other services?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Quyền hiệu lực theo HCL path, không theo tên policy. Mẫu `kv-prod/data/*` có thể bao phủ secret production của nhiều service. Cần thu hẹp thành `kv-prod/data/invoices-api/runtime` hoặc các path chính xác đã được duyệt.
+Effective permissions follow HCL paths, not policy names. The `kv-prod/data/*` pattern covers production secrets of multiple services. Narrow it to `kv-prod/data/invoices-api/runtime` or the exact approved paths.
 
 </details>
 
-## 18. Checklist trước khi cấp policy theo service và environment
+## 18. Checklist Before Granting Per-Service and Per-Environment Policies
 
-1. **Xác định ranh giới:** cluster, Vault namespace (nếu có), mount hoặc KV prefix đã thống nhất chưa?
-2. **Chính xác danh tính:** mỗi service/môi trường/job có auth role và token policy riêng?
-3. **Path đúng engine:** KV v2 dùng `data/`/`metadata/`, Transit dùng `encrypt/`/`decrypt/`, PKI dùng `issue/<role>`?
-4. **Capability tối thiểu:** `read`, `create`, `update`, `list`, `delete` có bám đúng API nghiệp vụ không?
-5. **Không vượt phạm vi:** không cấp wildcard rộng, `sudo`, root hoặc quyền quản trị `sys/*` cho runtime?
-6. **Vai trò được tách:** reader, writer, cert issuer, lease manager và operator có policy phù hợp?
-7. **Cấu hình Spring đúng:** mount/backend version, logical key, context/profile và Vault namespace khớp với ACL?
-8. **Token/lease độc lập:** TTL/renewal/re-login, DB lease và certificate expiry có kế hoạch riêng?
-9. **IaC và review:** HCL đã render được review, policy và role có owner, thay đổi/rollback được kiểm soát?
-10. **Kiểm thử âm tính:** token không đọc được secret khác service/môi trường, không quản trị mount và không thực hiện quyền ghi/xóa thừa?
+1. **Boundaries defined:** are cluster, Vault namespace (if used), mount, or KV prefix agreed upon?
+2. **Exact identities:** does each service/environment/job have its own auth role and token policy?
+3. **Engine-accurate paths:** does KV v2 use `data/`/`metadata/`, Transit use `encrypt/`/`decrypt/`, and PKI use `issue/<role>`?
+4. **Minimal capabilities:** do `read`, `create`, `update`, `list`, and `delete` match business APIs strictly?
+5. **No scope creep:** are broad wildcards, `sudo`, root, and `sys/*` admin rights excluded from runtime?
+6. **Roles separated:** do readers, writers, cert issuers, lease managers, and operators each have distinct policies?
+7. **Spring config aligned:** do mount/backend version, logical key, context/profile, and Vault namespace match the ACLs?
+8. **Independent tokens/leases:** are token TTL/renewal/re-login, DB leases, and certificate expirations planned separately?
+9. **IaC and review:** is rendered HCL reviewed, do policies and roles have owners, and are changes/rollbacks controlled?
+10. **Negative tests:** is the token blocked from reading other services/environments, administering mounts, and performing unnecessary writes/deletes?
 
-**Ghi nhớ:** Policy tốt không chỉ là một file HCL có cú pháp hợp lệ. Nó là kết quả của việc xác định **đúng danh tính workload, môi trường, endpoint và capability**, gắn policy vào đúng auth role và kiểm chứng trên token thật. Với Spring Vault, thiết kế theo từng dịch vụ và từng môi trường giúp `VaultTemplate` truy cập KV secrets, Transit, PKI và dynamic credentials an toàn, trong khi giới hạn sự cố và duy trì khả năng vận hành, giám sát, kiểm thử rõ ràng.
+**Remember:** A good policy is not merely a syntactically valid HCL file. It is the result of identifying the **exact workload identity, environment, endpoint, and capability**, binding the policy to the right auth role, and verifying it with a real token. With Spring Vault, designing per service and per environment enables `VaultTemplate` to access KV secrets, Transit, PKI, and dynamic credentials securely while containing incidents and keeping operations, monitoring, and testing clear.

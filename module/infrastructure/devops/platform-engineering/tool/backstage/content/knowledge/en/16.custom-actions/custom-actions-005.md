@@ -1,30 +1,30 @@
-# Gọi API ngoài với timeout, xử lý lỗi và quyền tối thiểu
+# Calling External APIs with Timeouts, Error Handling, and Least Privilege
 
-## 1. Vì sao Custom Action cần gọi API ngoài?
+## 1. Why Do Custom Actions Need to Call External APIs?
 
-Software Templates của Backstage thường điều phối nhiều công việc để tạo một service hoàn chỉnh: sinh source code, publish repository, đăng ký Catalog, tạo project trên cloud, cấp namespace, tạo dashboard hoặc gửi yêu cầu tới hệ thống nội bộ. Các built-in actions đáp ứng nhiều tình huống phổ biến, nhưng một tổ chức thường có API platform riêng để quản lý môi trường, quota, service registry, deployment request hoặc quy trình phê duyệt.
+Backstage Software Templates typically orchestrate multiple tasks to provision a complete service: generating source code, publishing a repository, registering in the Catalog, creating a cloud project, provisioning namespaces, creating dashboards, or submitting requests to internal systems. Built-in actions cover many common scenarios, but an organization often has proprietary platform APIs for managing environments, quotas, service registries, deployment requests, or approval workflows.
 
-Khi không có action phù hợp, có thể viết **custom Scaffolder action** bằng `createTemplateAction` và gọi API ngoài từ backend. Action chạy trong môi trường server của Backstage, có thể sử dụng credential backend và truy cập network nội bộ. Vì vậy, một action cần được thiết kế như một integration backend có kiểm soát: xác định endpoint cố định, timeout, cancellation, xử lý HTTP/network errors, validate response, giới hạn retry và cấp credential tối thiểu.
+When no built-in action fits, you can write a **custom Scaffolder action** with `createTemplateAction` and call external APIs from the backend. Actions execute inside Backstage's server environment, allowing them to use backend credentials and reach internal networks. Consequently, an action must be designed as a controlled backend integration: fixed endpoints, timeouts, cancellation, HTTP/network error handling, response validation, bounded retries, and least-privilege credentials.
 
-Trong module **DEVOPS_BACKSTAGE**, custom actions mở rộng Software Templates để tích hợp với hệ thống DevOps của tổ chức. Ví dụ, template tạo service có thể gọi Platform API để yêu cầu môi trường staging, sau đó publish repository và đăng ký Component vào Software Catalog. Action phải trả kết quả có cấu trúc để các step sau dùng được, đồng thời không để token hoặc dữ liệu nhạy cảm xuất hiện trong task logs, output hay repository.
+In the **DEVOPS_BACKSTAGE** module, custom actions extend Software Templates to integrate with organizational DevOps systems. For example, a service-creation template can call a Platform API to request a staging environment, then publish a repository and register the Component in the Software Catalog. The action must return structured results for subsequent steps while ensuring tokens or sensitive data never appear in task logs, outputs, or repositories.
 
-## 2. Vòng đời của một custom action
+## 2. Lifecycle of a Custom Action
 
-Một custom action được tạo bằng `createTemplateAction`, khai báo ID, mô tả, schema input/output và handler. Scaffolder backend gọi handler khi step tương ứng được thực thi.
+A custom action is created with `createTemplateAction`, declaring an ID, description, input/output schemas, and handler. The Scaffolder backend calls the handler when the corresponding step executes.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `id` | Định danh action duy nhất, nên có namespace như `acme:platform:provisionEnvironment` |
-| `description` | Giải thích công việc của action; hiển thị trong `/create/actions` |
-| `schema.input` | Validate dữ liệu action nhận từ template |
-| `schema.output` | Khai báo dữ liệu action trả qua `ctx.output` |
-| `handler(ctx)` | Thực thi nghiệp vụ, gọi API ngoài và xử lý kết quả |
-| `ctx.logger` | Ghi log vận hành không chứa secret hoặc payload nhạy cảm |
-| `ctx.signal` | `AbortSignal` để dừng công việc khi task bị hủy hoặc timeout do action đặt ra |
-| `ctx.task.id`, `ctx.step` | Thông tin task/step, hữu ích cho correlation và idempotency key |
-| `ctx.checkpoint` | Hỗ trợ action idempotent khi Scaffolder task recovery được sử dụng |
+| `id` | Unique action identifier, preferably namespaced like `acme:platform:provisionEnvironment` |
+| `description` | Explains what the action does; displayed in `/create/actions` |
+| `schema.input` | Validates data the action receives from the template |
+| `schema.output` | Declares data the action emits via `ctx.output` |
+| `handler(ctx)` | Executes business logic, calls external APIs, and handles results |
+| `ctx.logger` | Logs operational details without secrets or sensitive payloads |
+| `ctx.signal` | `AbortSignal` to stop work when the task is canceled or action timeout expires |
+| `ctx.task.id`, `ctx.step` | Task/step info, useful for correlation and idempotency keys |
+| `ctx.checkpoint` | Supports idempotent actions when Scaffolder task recovery is enabled |
 
-Ví dụ cấu trúc tối thiểu:
+Minimal structural example:
 
 ```ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -32,7 +32,7 @@ import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
 export const createProvisionAction = () =>
   createTemplateAction({
     id: 'acme:platform:provisionEnvironment',
-    description: 'Yêu cầu Platform API tạo môi trường',
+    description: 'Request the Platform API to create an environment',
     schema: {
       input: {
         serviceName: z => z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/),
@@ -43,18 +43,18 @@ export const createProvisionAction = () =>
       },
     },
     async handler(ctx) {
-      // Gọi API, validate response và ghi output tại đây.
+      // Call API, validate response, and emit output here.
     },
   });
 ```
 
-Schema dùng Zod factory theo API `createTemplateAction` hiện hành. `ctx.input` đã được kiểm tra theo schema trước khi handler chạy. Output chỉ nên chứa giá trị cần thiết cho các step sau, ví dụ request ID hoặc URL trạng thái không nhạy cảm.
+Schemas use Zod factories per the current `createTemplateAction` API. `ctx.input` is validated against the schema before the handler runs. Outputs should only contain values needed by downstream steps, such as a request ID or non-sensitive status URL.
 
-## 3. Chọn endpoint cố định và tránh SSRF
+## 3. Selecting Fixed Endpoints and Preventing SSRF
 
-Custom action chạy ở backend, vì vậy URL do template/user nhập có thể khiến server gọi tới host nội bộ, cloud metadata endpoint hoặc dịch vụ mà người dùng không thể truy cập trực tiếp. Đây là rủi ro **Server-Side Request Forgery (SSRF)**.
+Custom actions run on the backend, so URLs entered by templates/users could cause the server to call internal hosts, cloud metadata endpoints, or services inaccessible directly to users. This is a **Server-Side Request Forgery (SSRF)** risk.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```yaml
 steps:
@@ -64,23 +64,23 @@ steps:
       url: ${{ parameters.url }}
 ```
 
-Nếu action gửi request tới URL bất kỳ mà không kiểm tra, người dùng có thể thử truy cập `localhost`, private network, metadata endpoint hoặc dịch vụ quản trị nội bộ.
+If the action sends requests to arbitrary URLs without validation, users could probe `localhost`, private networks, metadata endpoints, or internal administrative services.
 
-Thiết kế an toàn hơn:
+Safer design:
 
-- Đặt `baseUrl` trong backend configuration do administrator quản lý.
-- Template chỉ truyền các dữ liệu nghiệp vụ như `serviceName`, `environment`, `owner`; không truyền URL tùy ý.
-- Ghép path cố định trong action bằng `new URL('/api/v1/environments', baseUrl)`.
-- Chỉ cho phép HTTPS trong production.
-- Dùng `redirect: 'error'` nếu API không cần redirect; nếu cần redirect, validate từng đích đến theo allowlist.
-- Áp dụng network egress policy để backend chỉ truy cập các host cần thiết.
-- Nếu thật sự phải nhận URL động, parse URL, kiểm tra scheme/hostname/port/path, resolve DNS và chặn loopback, link-local, private IP cùng các endpoint metadata; cần tính đến DNS rebinding và redirect chain.
+- Put `baseUrl` in administrator-managed backend configuration.
+- Have templates pass only business data such as `serviceName`, `environment`, and `owner`; never arbitrary URLs.
+- Build fixed paths inside the action via `new URL('/api/v1/environments', baseUrl)`.
+- Require HTTPS in production.
+- Use `redirect: 'error'` if the API does not require redirects; if redirects are required, validate every redirect target against an allowlist.
+- Apply network egress policies so the backend can only reach necessary hosts.
+- If dynamic URLs are genuinely unavoidable, parse the URL, validate scheme/hostname/port/path, resolve DNS, and block loopback, link-local, private IP ranges, and metadata endpoints—accounting for DNS rebinding and redirect chains.
 
-Không coi validation ở frontend là ranh giới bảo mật. Backend action phải tự kiểm tra mọi input có ảnh hưởng tới host, path, project, resource hoặc quyền thao tác.
+Never rely on frontend validation as a security boundary. The backend action must independently verify every input affecting hosts, paths, projects, resources, or operation permissions.
 
-## 4. Cấu hình API endpoint và credential ở backend
+## 4. Configuring API Endpoints and Credentials on the Backend
 
-Đối với API thuộc trách nhiệm của Platform Team, nên dùng service credential riêng cho Backstage backend. Ví dụ cấu hình root:
+For APIs owned by the Platform Team, use a dedicated service credential for the Backstage backend. Root configuration example:
 
 ```yaml
 platformApi:
@@ -88,9 +88,9 @@ platformApi:
   token: ${PLATFORM_API_TOKEN}
 ```
 
-`PLATFORM_API_TOKEN` được inject qua secret manager hoặc biến môi trường của runtime. Không commit token thật vào repository và không đưa nó vào frontend configuration.
+`PLATFORM_API_TOKEN` is injected via a secret manager or runtime environment variable. Never commit real tokens to the repository and never expose them in frontend configuration.
 
-Trong backend module, có thể inject `coreServices.rootConfig` để đọc cấu hình và truyền dependency vào action factory:
+In the backend module, inject `coreServices.rootConfig` to read config and pass dependencies into the action factory:
 
 ```ts
 import {
@@ -121,31 +121,31 @@ export const platformScaffolderModule = createBackendModule({
 });
 ```
 
-Sau đó đăng ký module trong backend entrypoint:
+Then register the module in the backend entrypoint:
 
 ```ts
 backend.add(platformScaffolderModule);
 ```
 
-Đây là ví dụ new backend system. Dự án legacy backend đăng ký custom actions theo cấu trúc khác. Hãy dùng module API tương ứng với phiên bản Backstage đang được pin.
+This example uses the New Backend System. Legacy backend projects register custom actions differently. Always use the module API matching your pinned Backstage version.
 
-### Khi nào nên dùng user credential?
+### When Should User Credentials Be Used?
 
-Nếu thao tác phải tuân theo quyền riêng của người đang chạy template ở hệ thống đích, hãy xem xét delegated user token. Nếu action tạo tài nguyên thuộc trách nhiệm của portal hoặc chạy nền theo quyền Platform Team, dùng service identity riêng. Không dùng token quản trị chung cho mọi user chỉ để đơn giản hóa tích hợp.
+If the operation must obey the individual permissions of the user running the template on the target system, consider a delegated user token. If the action provisions portal-owned resources or runs on behalf of the Platform Team, use a dedicated service identity. Never use a shared admin token for all users simply to ease integration.
 
-| Mô hình | Danh tính ở API đích | Trường hợp phù hợp |
+| Model | Identity at target API | When appropriate |
 | --- | --- | --- |
-| Backend service credential | Backstage workload/service account | Tác vụ nền do Platform Team sở hữu |
-| Delegated user token | Người đang chạy template | API đích cần enforce quyền riêng của từng user |
-| User-provided secret | Danh tính gắn với token người dùng nhập | Hệ thống chưa có auth integration nhưng cần credential cho một lần chạy |
+| Backend service credential | Backstage workload/service account | Platform-owned background or provisioning tasks |
+| Delegated user token | User running the template | Target API must enforce per-user permissions |
+| User-provided secret | Identity tied to user-supplied token | System lacks auth integration but needs a one-off credential |
 
-## 5. Đặt timeout và hỗ trợ task cancellation
+## 5. Setting Timeouts and Supporting Task Cancellation
 
-Request API không được phép chờ vô hạn. Nếu upstream treo hoặc network bị gián đoạn, task có thể giữ worker, workspace và tài nguyên trong thời gian dài. Mỗi action cần timeout rõ ràng theo loại công việc.
+API requests must never wait indefinitely. If upstream hangs or the network drops, a task can tie up workers, workspaces, and resources for extended periods. Every action needs an explicit timeout suited to its workload.
 
-Backstage cung cấp `ctx.signal` (`AbortSignal`) trong Action Context. Custom action nên truyền signal này vào `fetch` hoặc HTTP client để task cancellation dừng request đang chạy. Có thể kết hợp task signal với timeout của action.
+Backstage provides `ctx.signal` (`AbortSignal`) on the Action Context. Custom actions should forward this signal to `fetch` or the HTTP client so task cancellation aborts in-flight requests. You can combine the task signal with an action-level timeout.
 
-Ví dụ helper dùng `AbortController`:
+Example helper using `AbortController`:
 
 ```ts
 function createRequestSignal(taskSignal: AbortSignal | undefined, timeoutMs: number) {
@@ -176,7 +176,7 @@ function createRequestSignal(taskSignal: AbortSignal | undefined, timeoutMs: num
 }
 ```
 
-Sử dụng trong handler:
+Usage inside the handler:
 
 ```ts
 const request = createRequestSignal(ctx.signal, 8_000);
@@ -188,39 +188,39 @@ try {
     signal: request.signal,
     redirect: 'error',
   });
-  // Đọc và validate response trước khi kết thúc timeout window.
+  // Read and validate response before ending the timeout window.
 } catch (error) {
   if (ctx.signal?.aborted) {
-    throw new Error('Task đã bị hủy trong khi chờ Platform API');
+    throw new Error('Task was canceled while waiting for Platform API');
   }
   if (request.timedOut()) {
-    throw new Error('Platform API không phản hồi trong 8 giây');
+    throw new Error('Platform API did not respond within 8 seconds');
   }
-  throw new Error('Không thể kết nối Platform API');
+  throw new Error('Unable to connect to Platform API');
 } finally {
   request.dispose();
 }
 ```
 
-Giữ timeout hoạt động cho tới khi đọc xong response body, không chỉ tới lúc nhận response headers. Nếu action dùng `response.json()`, hãy thực hiện parse trong `try` trước khi gọi `dispose()`.
+Keep the timeout active until the response body has been fully read, not merely until response headers arrive. If the action calls `response.json()`, perform parsing inside the `try` block before calling `dispose()`.
 
-Timeout nên phản ánh SLA của API. Một lookup đơn giản có thể dùng vài giây; thao tác provision bất đồng bộ nên có timeout ngắn cho request tạo job, sau đó trả request ID để một action khác hoặc quy trình polling theo dõi trạng thái. Không giữ một HTTP request mở trong nhiều phút để chờ một deployment dài.
+Timeouts should reflect API SLAs. Simple lookups may take a few seconds; asynchronous provisioning operations should use a short timeout to submit the job and return a request ID for another action or polling process to track status. Never hold a single HTTP request open for minutes waiting on a long deployment.
 
-## 6. Giới hạn kích thước và kiểm tra response
+## 6. Bounding Response Size and Validating Responses
 
-Không tin response chỉ vì HTTP status là `200`. API có thể trả sai content type, JSON không đúng schema, body quá lớn hoặc URL output không an toàn.
+Never trust a response solely because its HTTP status is `200`. An API might return the wrong content type, malformed JSON, an oversized body, or unsafe output URLs.
 
-Các bước kiểm tra nên có:
+Checks to include:
 
-1. Kiểm tra `response.ok` và status code.
-2. Kiểm tra `Content-Type` nếu mong đợi JSON.
-3. Kiểm tra `Content-Length` nếu có và đặt giới hạn body.
-4. Parse JSON trong `try/catch`.
-5. Validate payload bằng Zod schema riêng cho response.
-6. Chỉ trả output fields cần thiết.
-7. Không đưa nguyên response body hoặc error body vào log/task output.
+1. Verify `response.ok` and the status code.
+2. Verify `Content-Type` if JSON is expected.
+3. Check `Content-Length` if present and enforce a body size limit.
+4. Parse JSON inside `try/catch`.
+5. Validate the payload with a dedicated Zod response schema.
+6. Emit only required output fields.
+7. Never write raw response bodies or error bodies into logs or task outputs.
 
-Ví dụ:
+Example:
 
 ```ts
 import { z } from 'zod';
@@ -232,63 +232,63 @@ const provisionResponseSchema = z.object({
 
 const contentType = response.headers.get('content-type') ?? '';
 if (!contentType.toLowerCase().includes('application/json')) {
-  throw new Error('Platform API trả về content type không hợp lệ');
+  throw new Error('Platform API returned an invalid content type');
 }
 
 const contentLength = Number(response.headers.get('content-length') ?? 0);
 if (contentLength > 64 * 1024) {
-  throw new Error('Platform API response vượt quá giới hạn kích thước');
+  throw new Error('Platform API response exceeded the size limit');
 }
 
 const payload: unknown = await response.json();
 const parsed = provisionResponseSchema.safeParse(payload);
 if (!parsed.success) {
-  throw new Error('Platform API response không đúng schema');
+  throw new Error('Platform API response did not match schema');
 }
 ```
 
-Kiểm tra `Content-Length` không đủ nếu upstream không gửi header hoặc gửi giá trị sai. Với API có thể trả dữ liệu lớn hoặc không tin cậy, cần đọc stream theo từng chunk và dừng khi vượt giới hạn byte; không tải toàn bộ body vào memory rồi mới kiểm tra.
+Checking `Content-Length` alone is insufficient if upstream omits the header or sends an inaccurate value. For APIs that may return large or untrusted payloads, read the stream chunk-by-chunk and abort when exceeding the byte limit rather than buffering the entire body into memory first.
 
-Nếu response chứa URL, chỉ trả URL thuộc host được phê duyệt. Không để API response tùy ý biến thành link trong portal mà không kiểm tra scheme và hostname.
+If the response contains URLs, return only URLs belonging to approved hosts. Never let an arbitrary API response turn into a clickable portal link without checking scheme and hostname.
 
-## 7. Xử lý HTTP status và phân loại lỗi
+## 7. Handling HTTP Statuses and Classifying Errors
 
-Không nên gom mọi lỗi thành một thông báo “request failed”. Phân loại status giúp người vận hành xác định cần sửa input, credential, quota hay upstream service.
+Do not collapse all failures into a single "request failed" message. Status classification helps operators see whether to fix inputs, credentials, quotas, or the upstream service.
 
-| Status/loại lỗi | Ý nghĩa thường gặp | Cách xử lý |
+| Status / error type | Common meaning | Handling |
 | --- | --- | --- |
-| `400 Bad Request` | Input sai hoặc thiếu field | Kiểm tra action schema và request payload; không retry |
-| `401 Unauthorized` | Token thiếu, sai hoặc hết hạn | Kiểm tra secret source/rotation; không retry bằng cùng token |
-| `403 Forbidden` | Token hợp lệ nhưng thiếu quyền | Kiểm tra scope/role ở API đích; không tăng quyền vô điều kiện |
-| `404 Not Found` | Endpoint hoặc resource không tồn tại | Kiểm tra base URL, API version và resource ID |
-| `409 Conflict` | Resource đã tồn tại hoặc state không tương thích | Tra cứu trạng thái hiện tại hoặc dùng idempotency flow |
-| `422 Unprocessable Entity` | Dữ liệu hợp lệ về cú pháp nhưng không đáp ứng nghiệp vụ | Trả lỗi đã làm sạch để người dùng sửa input |
-| `429 Too Many Requests` | Rate limit/quota | Tôn trọng `Retry-After`, retry có giới hạn nếu thao tác an toàn |
-| `500` | Lỗi nội bộ upstream | Có thể retry có giới hạn với thao tác idempotent |
-| `502`, `503`, `504` | Gateway/service unavailable/timeout | Retry có backoff nếu phù hợp, hoặc báo thử lại sau |
-| Network error | DNS, TLS, socket hoặc kết nối bị ngắt | Kiểm tra network/CA/proxy; retry có giới hạn khi an toàn |
-| Timeout | Request vượt deadline action | Dừng request, log correlation ID và báo timeout rõ ràng |
-| Task cancellation | Người dùng hoặc Scaffolder hủy task | Dừng request và không tiếp tục retry |
+| `400 Bad Request` | Invalid input or missing field | Check action schema and request payload; do not retry |
+| `401 Unauthorized` | Missing, invalid, or expired token | Check secret source/rotation; do not retry with same token |
+| `403 Forbidden` | Valid token but insufficient permissions | Check target API scopes/roles; do not broaden permissions blindly |
+| `404 Not Found` | Endpoint or resource does not exist | Check base URL, API version, and resource ID |
+| `409 Conflict` | Resource already exists or incompatible state | Look up current state or use an idempotency flow |
+| `422 Unprocessable Entity` | Syntactically valid data failing business rules | Return a sanitized error so the user can fix input |
+| `429 Too Many Requests` | Rate limit/quota hit | Honor `Retry-After`, bounded retry if safe |
+| `500` | Upstream internal error | Bounded retry if operation is idempotent |
+| `502`, `503`, `504` | Gateway/service unavailable/timeout | Retry with backoff if appropriate, or ask to try later |
+| Network error | DNS, TLS, socket, or dropped connection | Check network/CA/proxy; bounded retry if safe |
+| Timeout | Request exceeded action deadline | Abort request, log correlation ID, report clear timeout |
+| Task cancellation | User or Scaffolder canceled task | Abort request and do not retry |
 
-Không trả nguyên response body có thể chứa stack trace, SQL, URL nội bộ hoặc dữ liệu nhạy cảm. Có thể ánh xạ status thành thông báo ngắn cho người dùng và ghi thêm thông tin đã lọc trong backend log.
+Never return raw response bodies that might expose stack traces, SQL, internal URLs, or sensitive data. Map status codes to concise user-facing messages and log scrubbed diagnostic details on the backend.
 
-## 8. Retry, backoff và idempotency
+## 8. Retries, Backoff, and Idempotency
 
-Retry giúp xử lý lỗi tạm thời, nhưng có thể tạo side effect lặp. Nếu API đã tạo resource nhưng response bị mất, gửi lại POST có thể tạo thêm resource thứ hai.
+Retries help handle transient errors, but they can cause duplicate side effects. If an API created a resource and the response was lost in transit, resending a `POST` can create a second resource.
 
-### Khi nào nên retry?
+### When Should You Retry?
 
-- Retry `GET` hoặc thao tác idempotent khi gặp lỗi network tạm thời, `429`, `502`, `503`, `504` theo chính sách API.
-- Tôn trọng `Retry-After` khi upstream trả header này; giới hạn thời gian chờ tối đa.
-- Dùng exponential backoff có jitter, ví dụ 250 ms, 500 ms, 1 s cộng random jitter.
-- Giới hạn số lần thử, ví dụ tối đa 2–3 lần; tổng thời gian vẫn phải nằm trong deadline action.
-- Không retry `400`, `401`, `403`, `404`, `422` nếu chưa sửa nguyên nhân.
-- Không retry thao tác ghi như `POST` nếu API không hỗ trợ idempotency key hoặc cơ chế tra cứu kết quả trước khi gửi lại.
-- Không retry khi `ctx.signal` đã bị abort.
+- Retry `GET` or idempotent operations on transient network errors, `429`, `502`, `503`, or `504` per API policy.
+- Honor `Retry-After` when upstream provides that header, while capping the maximum wait time.
+- Use exponential backoff with jitter—for example, 250 ms, 500 ms, 1 s plus random jitter.
+- Cap the retry count—for example, 2–3 attempts—while keeping total time inside the action deadline.
+- Do not retry `400`, `401`, `403`, `404`, or `422` without fixing the underlying cause.
+- Do not retry write operations like `POST` unless the API supports an idempotency key or a state lookup before retrying.
+- Do not retry when `ctx.signal` has already been aborted.
 
-### Idempotency key cho thao tác tạo tài nguyên
+### Idempotency Keys for Resource Creation
 
-Nếu API hỗ trợ `Idempotency-Key`, tạo key ổn định theo task và step:
+If the API supports `Idempotency-Key`, construct a stable key tied to the task and step:
 
 ```ts
 const idempotencyKey = `${ctx.task.id}:${ctx.step?.id ?? 'provision'}`;
@@ -306,11 +306,11 @@ const response = await fetch(endpoint, {
 });
 ```
 
-API đích phải thực sự hỗ trợ semantics của idempotency key và lưu kết quả tương ứng; chỉ gửi header mà server bỏ qua không tạo được bảo đảm. Key dựa trên task/step giúp retry cùng một task dùng lại key, nhưng cần xác nhận giới hạn lưu key và hành vi khi task được chạy lại thành task mới.
+The target API must genuinely implement idempotency key semantics and store the corresponding result; merely sending a header that the server ignores provides no guarantee. Keys derived from task/step ensure retries within the same task reuse the key, though you must verify key retention windows and behavior if the workflow is restarted as a brand-new task.
 
-### Phối hợp với Scaffolder task recovery
+### Coordinating with Scaffolder Task Recovery
 
-Nếu bật task recovery, step đã hoàn tất có thể được bỏ qua khi task được resume. Với action có side effect, có thể dùng `ctx.checkpoint` để lưu kết quả thành công và không gọi API tạo tài nguyên lần nữa khi recovery chạy lại:
+When task recovery is enabled, completed steps can be skipped when a task resumes. For actions with side effects, `ctx.checkpoint` can store a successful outcome so recovery does not re-invoke the creation API:
 
 ```ts
 const result = await ctx.checkpoint?.({
@@ -319,38 +319,38 @@ const result = await ctx.checkpoint?.({
 });
 ```
 
-Checkpoint cần key duy nhất trong phạm vi task và kiểu kết quả ổn định. Khi thay đổi shape kết quả, version key, ví dụ `.v2`. Checkpoint không thay thế idempotency ở API đích; nó chỉ giúp Scaffolder khôi phục kết quả đã lưu trong điều kiện task recovery hỗ trợ.
+Checkpoints require a unique key within the task scope and a stable result shape. When changing the result shape, version the key—such as `.v2`. Checkpoints do not replace idempotency on the target API; they simply let Scaffolder restore saved results when task recovery supports it.
 
-## 9. Thiết kế quyền tối thiểu cho API ngoài
+## 9. Designing Least-Privilege Permissions for External APIs
 
-Credential của custom action thường có thể thực hiện các hành động quan trọng như tạo project, cấp namespace hoặc thay đổi deployment. Không dùng một token quản trị toàn hệ thống nếu action chỉ cần tạo một loại resource.
+Custom action credentials often carry capabilities to create projects, provision namespaces, or alter deployments. Never use a global admin token when an action only needs to create a single resource type.
 
-Áp dụng least privilege:
+Apply least privilege:
 
-- Tạo service account/app riêng cho Backstage Platform API integration.
-- Chỉ cấp endpoint/method cần thiết, ví dụ `POST /api/v1/environments` và `GET /api/v1/requests/{id}`.
-- Giới hạn scope theo project, organization, namespace hoặc environment.
-- Không cấp quyền xóa, quản trị user, đọc secret hoặc truy cập production nếu action không cần.
-- Tách credential read-only và write nếu các action có trách nhiệm khác nhau.
-- Ưu tiên short-lived token/workload identity nếu hệ thống hỗ trợ; nếu dùng API key dài hạn, quản lý TTL, rotation và revoke.
-- Giữ base URL, tenant/project ID và policy nhạy cảm trong backend config, không để người dùng tự override.
-- Ràng buộc quyền tại API đích; Backstage permission là một lớp bảo vệ bổ sung, không thay thế authorization của upstream.
+- Create a dedicated service account/app for the Backstage Platform API integration.
+- Grant only needed endpoints/methods—for example, `POST /api/v1/environments` and `GET /api/v1/requests/{id}`.
+- Scope permissions by project, organization, namespace, or environment.
+- Do not grant delete, user-administration, secret-reading, or production-access permissions unless required by the action.
+- Separate read-only and write credentials across actions with different responsibilities.
+- Prefer short-lived tokens/workload identities where supported; if using long-lived API keys, manage TTLs, rotation, and revocation.
+- Keep base URLs, tenant/project IDs, and sensitive policies in backend config so users cannot override them.
+- Enforce permissions at the target API; Backstage permissions provide defense in depth and do not replace upstream authorization.
 
-Ví dụ tách credential:
+Credential separation example:
 
-| Action | Credential | Quyền |
+| Action | Credential | Permissions |
 | --- | --- | --- |
-| `acme:platform:lookupQuota` | `PLATFORM_READ_TOKEN` | Đọc quota của project được cấu hình |
-| `acme:platform:provisionEnvironment` | `PLATFORM_PROVISION_TOKEN` | Tạo environment development/staging |
-| `acme:platform:deleteEnvironment` | Credential riêng có phê duyệt | Xóa resource theo workflow được bảo vệ |
+| `acme:platform:lookupQuota` | `PLATFORM_READ_TOKEN` | Read quotas for configured projects |
+| `acme:platform:provisionEnvironment` | `PLATFORM_PROVISION_TOKEN` | Create development/staging environments |
+| `acme:platform:deleteEnvironment` | Dedicated approval-gated credential | Delete resources under a protected workflow |
 
-Không nhất thiết phải tạo token riêng cho từng action nếu API hỗ trợ một service identity với scope tối thiểu cho một nhóm thao tác. Nhưng tránh cấp quyền rộng chỉ vì thuận tiện.
+You do not necessarily need a separate token for every single action if the API supports a service identity scoped tightly to a group of operations. However, avoid granting broad permissions purely for convenience.
 
-## 10. Phân quyền ai được chạy custom action
+## 10. Controlling Who Can Run Custom Actions
 
-Backstage Permission Framework có `scaffolder.action.execute` (`actionExecutePermission`) để giới hạn action ID và có thể kiểm tra input bằng action conditions. Policy có thể cho phép nhóm Platform chạy `acme:platform:provisionEnvironment`, trong khi developer chỉ được chạy action đọc quota.
+The Backstage Permission Framework provides `scaffolder.action.execute` (`actionExecutePermission`) to restrict action IDs and optionally inspect inputs via action conditions. Policies can allow the Platform group to run `acme:platform:provisionEnvironment` while limiting developers to quota-lookup actions.
 
-Ví dụ policy giới hạn action provision cho thành viên Platform Team (minh họa):
+Illustrative policy restricting the provision action to Platform Team members:
 
 ```ts
 import { AuthorizeResult, isPermission } from '@backstage/plugin-permission-common';
@@ -379,13 +379,13 @@ if (isPermission(request.permission, actionExecutePermission)) {
 return { result: AuthorizeResult.ALLOW };
 ```
 
-Đây là phần xử lý bên trong `PermissionPolicy.handle`; policy production cần định nghĩa quyết định cho các permission còn lại, đồng thời dùng helper/import đúng phiên bản Backstage. Có thể kết hợp `hasProperty` để giới hạn input như `environment`, nhưng không coi input do user gửi là thuộc tính đáng tin cậy nếu backend chưa xác minh.
+This snippet belongs inside `PermissionPolicy.handle`; production policies must define decisions for remaining permissions and use imports/helpers matching your Backstage version. You can combine `hasProperty` to constrain inputs like `environment`, though user-supplied inputs should not be trusted unless verified by the backend.
 
-Ngoài action permission, hãy kiểm soát `scaffolder.task.create`, quyền đọc task/log, template/parameter/step permissions và các API của plugin. Một user có thể không được thấy nút trên frontend nhưng vẫn gọi endpoint trực tiếp nếu backend không enforce.
+Beyond action permissions, control `scaffolder.task.create`, task/log read permissions, template/parameter/step permissions, and plugin APIs. A user hidden from a frontend button can still call endpoints directly unless the backend enforces authorization.
 
-## 11. Ví dụ custom action gọi Platform API có timeout
+## 11. Example Custom Action Calling Platform API with Timeout
 
-Ví dụ dưới đây tạo yêu cầu provision một môi trường `development` hoặc `staging`. API base URL và service token được cấu hình ở backend; template chỉ truyền tên service và môi trường.
+The following example submits a request to provision a `development` or `staging` environment. The API base URL and service token are configured on the backend; the template only passes the service name and environment.
 
 ```ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -408,14 +408,14 @@ export const createProvisionEnvironmentAction = ({
   const apiBase = new URL(baseUrl);
 
   if (apiBase.protocol !== 'https:') {
-    throw new Error('Platform API phải sử dụng HTTPS');
+    throw new Error('Platform API must use HTTPS');
   }
 
   const endpoint = new URL('/api/v1/environments', apiBase);
 
   return createTemplateAction({
     id: 'acme:platform:provisionEnvironment',
-    description: 'Yêu cầu Platform API tạo môi trường development hoặc staging',
+    description: 'Request the Platform API to create a development or staging environment',
     schema: {
       input: {
         serviceName: z => z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/),
@@ -449,40 +449,40 @@ export const createProvisionEnvironmentAction = ({
         if (!response.ok) {
           await response.body?.cancel();
           if (response.status === 401 || response.status === 403) {
-            throw new Error('Platform API từ chối credential hoặc quyền truy cập');
+            throw new Error('Platform API rejected credentials or access permissions');
           }
           if (response.status === 409) {
-            throw new Error('Yêu cầu provision xung đột với trạng thái hiện tại');
+            throw new Error('Provision request conflicts with current state');
           }
           if (response.status === 429) {
-            throw new Error('Platform API đang giới hạn request; hãy thử lại sau');
+            throw new Error('Platform API is rate-limiting requests; please retry later');
           }
           if (response.status >= 500) {
-            throw new Error('Platform API đang gặp lỗi tạm thời');
+            throw new Error('Platform API is experiencing a temporary error');
           }
-          throw new Error(`Platform API từ chối request (HTTP ${response.status})`);
+          throw new Error(`Platform API rejected request (HTTP ${response.status})`);
         }
 
         const contentType = response.headers.get('content-type') ?? '';
         if (!contentType.toLowerCase().includes('application/json')) {
-          throw new Error('Platform API trả về content type không hợp lệ');
+          throw new Error('Platform API returned an invalid content type');
         }
 
         const contentLength = Number(response.headers.get('content-length') ?? 0);
         if (contentLength > 64 * 1024) {
           await response.body?.cancel();
-          throw new Error('Platform API response vượt quá giới hạn kích thước');
+          throw new Error('Platform API response exceeded the size limit');
         }
 
         const payload: unknown = await response.json();
         const parsed = responseSchema.safeParse(payload);
         if (!parsed.success) {
-          throw new Error('Platform API response không đúng schema');
+          throw new Error('Platform API response did not match schema');
         }
 
         const statusUrl = new URL(parsed.data.statusUrl);
         if (statusUrl.origin !== apiBase.origin) {
-          throw new Error('Platform API trả về status URL ngoài host được phép');
+          throw new Error('Platform API returned a status URL outside the allowed host');
         }
 
         ctx.output('requestId', parsed.data.requestId);
@@ -490,15 +490,15 @@ export const createProvisionEnvironmentAction = ({
         ctx.logger.info('Platform environment request accepted');
       } catch (error) {
         if (ctx.signal?.aborted) {
-          throw new Error('Task đã bị hủy khi gọi Platform API');
+          throw new Error('Task was canceled while calling Platform API');
         }
         if (request.timedOut()) {
-          throw new Error('Platform API không phản hồi trong 8 giây');
+          throw new Error('Platform API did not respond within 8 seconds');
         }
         if (error instanceof Error && error.message.startsWith('Platform API')) {
           throw error;
         }
-        throw new Error('Không thể hoàn tất yêu cầu với Platform API');
+        throw new Error('Unable to complete request with Platform API');
       } finally {
         request.dispose();
       }
@@ -507,82 +507,82 @@ export const createProvisionEnvironmentAction = ({
 };
 ```
 
-Ví dụ trên tập trung vào timeout, cancellation, validation và xử lý lỗi. Trong code production, `createRequestSignal` là helper ở phần 5; `fetch` có thể được inject để test; cần thêm kiểm tra response body theo giới hạn stream nếu API không đáng tin cậy. Endpoint được tạo từ cấu hình cố định, redirect bị từ chối và status URL chỉ được chấp nhận nếu cùng origin.
+This example focuses on timeouts, cancellation, validation, and error handling. In production code, `createRequestSignal` is the helper from section 5; `fetch` can be injected for testing; and stream-bounded response reading should be added if the API is untrusted. The endpoint is built from fixed config, redirects are refused, and `statusUrl` is accepted only if it shares the same origin.
 
-Đoạn ví dụ chưa tự retry. Với POST tạo resource, chỉ thêm retry sau khi API đích cam kết idempotency key và đã kiểm thử hành vi khi response bị mất. Không retry mù quáng một thao tác ghi.
+This snippet does not automatically retry. For resource-creating `POST` calls, add retries only after confirming the target API enforces idempotency keys and testing lost-response behavior. Never blindly retry write operations.
 
-## 12. Gọi API bất đồng bộ: tạo request rồi theo dõi trạng thái
+## 12. Calling Asynchronous APIs: Submit Request Then Track Status
 
-Các thao tác như tạo cluster, provision database hoặc deploy service có thể mất nhiều phút. Custom action không nên giữ một request HTTP mở suốt thời gian này.
+Operations like creating clusters, provisioning databases, or deploying services can take several minutes. A custom action should not hold an HTTP request open for that entire duration.
 
-Mô hình phù hợp hơn:
+A better pattern:
 
-1. `POST /environments` tạo yêu cầu và trả `requestId` cùng `statusUrl`.
-2. Custom action validate response, ghi `requestId`/`statusUrl` vào output và kết thúc nhanh.
-3. Step tiếp theo hoặc một workflow riêng gọi API trạng thái theo chu kỳ có giới hạn.
-4. Khi trạng thái chuyển `ready`, workflow tiếp tục; nếu `failed`, trả lỗi đã làm sạch cùng correlation ID.
+1. `POST /environments` submits the request and returns `requestId` and `statusUrl`.
+2. The custom action validates the response, writes `requestId`/`statusUrl` to output, and finishes quickly.
+3. A subsequent step or separate workflow polls the status API on a bounded schedule.
+4. Once status reaches `ready`, the workflow continues; if `failed`, return a sanitized error with the correlation ID.
 
-Nếu dùng polling trong action, đặt deadline tổng, interval có backoff, giới hạn số lần gọi và hỗ trợ `ctx.signal`. Không dùng vòng lặp vô hạn hoặc sleep dài không thể hủy. Nếu công việc kéo dài, cân nhắc để hệ thống ngoài phát webhook/event và một workflow khác tiếp nhận.
+If polling inside an action, set an overall deadline, backoff interval, maximum call count, and honor `ctx.signal`. Never use unbounded loops or uninterruptible long sleeps. For long-running jobs, consider having the external system emit a webhook/event for another workflow to handle.
 
-## 13. Xử lý lỗi và logging an toàn
+## 13. Safe Error Handling and Logging
 
-Log cần giúp vận hành tìm được task và request tương ứng, nhưng không được ghi credential hoặc dữ liệu nhạy cảm.
+Logs should help operators correlate tasks and requests without recording credentials or sensitive data.
 
-Nên ghi:
+Log:
 
-- `ctx.task.id`, step ID và action ID.
-- API operation đã gọi, ví dụ `provision-environment`.
-- HTTP status hoặc mã lỗi đã chuẩn hóa.
-- Correlation/request ID do upstream trả về nếu không nhạy cảm.
-- Thời gian thực hiện, số lần retry và kết quả cuối.
+- `ctx.task.id`, step ID, and action ID.
+- API operation invoked, e.g., `provision-environment`.
+- Normalized HTTP status or error code.
+- Upstream correlation/request ID if non-sensitive.
+- Execution duration, retry count, and final outcome.
 
-Không ghi:
+Do not log:
 
-- Bearer token, API key, cookie hoặc Authorization header.
-- Toàn bộ `ctx.input` nếu có field nhạy cảm.
-- Response body chưa được lọc, vì có thể chứa secret hoặc thông tin nội bộ.
-- URL có credential trong query string.
-- Stack trace upstream nguyên văn cho người dùng cuối.
+- Bearer tokens, API keys, cookies, or `Authorization` headers.
+- The entire `ctx.input` if it may contain sensitive fields.
+- Unfiltered response bodies, which may contain secrets or internal info.
+- URLs with credentials in query strings.
+- Verbatim upstream stack traces shown to end users.
 
-Thông báo lỗi nên chỉ rõ bước cần xử lý mà không tiết lộ thông tin nội bộ. Ví dụ `Platform API từ chối credential hoặc quyền truy cập` hữu ích hơn việc hiển thị nguyên response body. Log nội bộ có thể chứa correlation ID để đội vận hành tra cứu trong hệ thống upstream.
+Error messages should point to the failing step without leaking internal details. For example, `Platform API rejected credentials or access permissions` is far safer and more useful than surfacing a raw response body. Internal logs can include a correlation ID for operators to trace upstream.
 
-## 14. Bảo vệ dữ liệu đầu vào và quyền truy cập API
+## 14. Protecting Input Data and API Access
 
-Schema input chỉ xác nhận cấu trúc và định dạng; nó không chứng minh user được phép tạo resource đó. Ví dụ `environment: production` là một giá trị hợp lệ theo schema nhưng có thể bị policy cấm với developer thông thường.
+Input schemas only validate structure and format; they do not prove the user is permitted to create that resource. For instance, `environment: production` is schema-valid yet may be disallowed by policy for regular developers.
 
-Các lớp kiểm soát cần phối hợp:
+Control layers must work together:
 
-- **Schema validation:** tên service, environment, project và enum đúng định dạng.
-- **Business validation:** service tồn tại, owner hợp lệ, quota còn đủ, environment cho phép.
-- **Backstage authorization:** user được phép chạy template/action hay không.
-- **Upstream authorization:** service credential hoặc user token chỉ có scope cần thiết; API đích kiểm tra quyền lần cuối.
-- **Network control:** backend chỉ truy cập endpoint được phê duyệt.
+- **Schema validation:** service names, environments, projects, and enums are properly formatted.
+- **Business validation:** service exists, owner is valid, quota suffices, environment is allowed.
+- **Backstage authorization:** whether the user is allowed to run the template/action.
+- **Upstream authorization:** service credential or user token has minimal scope; target API performs final authorization.
+- **Network control:** backend only reaches approved endpoints.
 
-Không tin `owner`, `team`, `projectId` hoặc `environment` do form gửi lên nếu chúng quyết định quyền. Hãy tra cứu/đối chiếu với Catalog, identity directory hoặc cấu hình server-side. Nếu action có thể tạo production resource, nên yêu cầu permission riêng, approval hoặc change ticket.
+Never trust `owner`, `team`, `projectId`, or `environment` submitted by a form if they govern permissions. Cross-check against the Catalog, identity directory, or server-side configuration. If an action can create production resources, require dedicated permissions, approvals, or change tickets.
 
-## 15. Unit test và integration test cho custom action
+## 15. Unit Testing and Integration Testing Custom Actions
 
-Backstage cung cấp `createMockActionContext` từ `@backstage/plugin-scaffolder-node-test-utils` để kiểm thử handler. Có thể inject `fetch` hoặc API client để không gọi dịch vụ thật trong unit test.
+Backstage provides `createMockActionContext` from `@backstage/plugin-scaffolder-node-test-utils` to test handlers. Inject `fetch` or the API client so unit tests do not call live services.
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Input hợp lệ, API trả `200/201` và JSON đúng schema | Output được ghi đúng |
-| Input không đúng pattern/enum | Schema từ chối trước khi handler gọi API |
-| API trả `400/422` | Lỗi validation, không retry |
-| API trả `401/403` | Báo lỗi credential/permission, không log token |
-| API trả `409` | Báo conflict, không tạo resource trùng |
-| API trả `429` | Xử lý rate limit theo policy/Retry-After |
-| API trả `503` | Retry có giới hạn nếu thao tác idempotent |
-| Request vượt timeout | Abort request và trả timeout error |
-| `ctx.signal` bị abort | Dừng request, không retry |
-| Response sai schema/content type | Từ chối payload, không output dữ liệu sai |
-| Response quá lớn | Hủy đọc body và trả lỗi giới hạn kích thước |
-| Redirect tới host khác | Bị từ chối hoặc đích redirect được validate |
-| API thành công nhưng task recovery chạy lại | Idempotency/checkpoint tránh tạo tài nguyên trùng |
+| Valid input, API returns `200/201` with valid JSON schema | Outputs emitted accurately |
+| Input fails pattern/enum | Schema rejects before handler calls API |
+| API returns `400/422` | Validation error, no retry |
+| API returns `401/403` | Reports credential/permission error, no token logged |
+| API returns `409` | Reports conflict, does not create duplicate resource |
+| API returns `429` | Handles rate limit per policy/`Retry-After` |
+| API returns `503` | Bounded retry if operation is idempotent |
+| Request exceeds timeout | Aborts request and throws timeout error |
+| `ctx.signal` aborted | Stops request, does not retry |
+| Response invalid schema/content type | Rejects payload, emits no bad outputs |
+| Oversized response | Cancels body read and throws size-limit error |
+| Redirect to another host | Rejected or redirect target validated |
+| API succeeds but task recovery replays | Idempotency/checkpoint avoids duplicate resource creation |
 
-Ví dụ khung unit test:
+Unit test skeleton example:
 
 ```ts
 import { createMockActionContext } from '@backstage/plugin-scaffolder-node-test-utils';
@@ -600,8 +600,8 @@ describe('acme:platform:provisionEnvironment', () => {
       },
     });
 
-    // Mock fetch để trả response JSON hợp lệ.
-    // Gọi handler và xác nhận ctx.output được gọi đúng.
+    // Mock fetch to return a valid JSON response.
+    // Call handler and verify ctx.output is invoked properly.
     await action.handler(ctx);
 
     expect(ctx.output).toHaveBeenCalledWith('requestId', 'req-123');
@@ -609,24 +609,24 @@ describe('acme:platform:provisionEnvironment', () => {
 });
 ```
 
-Đoạn test là khung minh họa; cần mock `fetch`/API client và dùng đúng helper signature của phiên bản package đang cài. Không dùng token thật hoặc gọi production API trong unit test.
+This test is an illustrative skeleton; mock `fetch`/API clients and match the helper signatures of your installed package version. Never use real tokens or hit production APIs in unit tests.
 
-Integration test nên chạy với sandbox upstream, xác minh quyền token, timeout thực tế, rate limit và idempotency. Cần có test permission policy cho user được phép và user bị từ chối.
+Integration tests should run against an upstream sandbox, verifying token scopes, real timeouts, rate limits, and idempotency. Test permission policies for both authorized and denied users.
 
-## 16. Đăng ký action và quan sát trong Backstage
+## 16. Registering and Observing Actions in Backstage
 
-Sau khi đăng ký custom action qua Scaffolder backend module, kiểm tra action tại:
+After registering the custom action through a Scaffolder backend module, verify it at:
 
 ```text
 /create/actions
 ```
 
-Endpoint này hiển thị action đã được backend đăng ký cùng mô tả/schema theo phiên bản. Có thể dùng template thử nghiệm gọi action:
+This endpoint displays backend-registered actions along with their descriptions and schemas per your version. You can test the action using a sample template:
 
 ```yaml
 steps:
   - id: provision
-    name: Yêu cầu tạo môi trường
+    name: Request environment creation
     action: acme:platform:provisionEnvironment
     input:
       serviceName: ${{ parameters.name }}
@@ -634,43 +634,43 @@ steps:
 
 output:
   text:
-    - title: Yêu cầu đã được tiếp nhận
+    - title: Request accepted
       content: |
         Request ID: `${{ steps.provision.output.requestId }}`
     links:
-      - title: Theo dõi trạng thái
+      - title: Track status
         url: ${{ steps.provision.output.statusUrl }}
 ```
 
-Template cần có parameters `name` và `environment` tương ứng. Nếu action output là URL, chỉ cho phép host đã xác minh trước khi hiển thị link.
+The template must define matching `name` and `environment` parameters. If an action outputs a URL, permit only verified hosts before rendering it as a link.
 
-Theo dõi task logs bằng task ID và correlation ID; log cần cho biết timeout, HTTP status và retry count mà không in token hoặc payload nhạy cảm. `/create/actions` giúp xác nhận action registration, còn task page giúp quan sát tiến trình một lần chạy cụ thể.
+Monitor task logs using task IDs and correlation IDs; logs should reflect timeouts, HTTP statuses, and retry counts without printing tokens or sensitive payloads. `/create/actions` confirms action registration, while the task page monitors the progress of an individual run.
 
-## 17. Checklist production
+## 17. Production Checklist
 
-Trước khi cho template gọi API ngoài trong production, hãy xác nhận:
+Before letting templates call external APIs in production, confirm:
 
-- [ ] Action ID có namespace, mô tả rõ và schema input/output đầy đủ.
-- [ ] Base URL được quản lý ở backend config, không do người dùng tự nhập.
-- [ ] Production chỉ dùng HTTPS và endpoint/host nằm trong allowlist.
-- [ ] Redirect bị từ chối hoặc từng đích redirect được kiểm tra.
-- [ ] Network egress chặn localhost, private subnet và metadata endpoint không cần thiết.
-- [ ] Mỗi request có timeout và truyền `ctx.signal` để hỗ trợ task cancellation.
-- [ ] Timeout bao phủ cả việc đọc response body.
-- [ ] Response có content type/schema/size validation và output chỉ chứa dữ liệu cần thiết.
-- [ ] HTTP status được phân loại; lỗi không lộ response body hoặc stack trace.
-- [ ] Retry giới hạn số lần, dùng backoff/jitter, tôn trọng `Retry-After` và chỉ áp dụng cho thao tác an toàn.
-- [ ] POST tạo resource dùng idempotency key nếu upstream hỗ trợ; có checkpoint phù hợp khi dùng task recovery.
-- [ ] Credential là service identity hoặc delegated user token đúng với yêu cầu nghiệp vụ.
-- [ ] Token có scope tối thiểu, TTL/rotation/revoke và không xuất hiện trong log/output/workspace.
-- [ ] Backstage permission giới hạn ai được chạy action và upstream API vẫn enforce quyền.
-- [ ] Có correlation ID, metrics/logging an toàn và cảnh báo timeout/rate limit/upstream failure.
-- [ ] Unit/integration tests bao phủ success, failure, timeout, cancellation, permission và idempotency.
-- [ ] Action đã được audit và thử trong sandbox trước khi cấp credential production.
+- [ ] Action ID is namespaced, clearly described, and has complete input/output schemas.
+- [ ] Base URL is managed in backend config, not supplied by users.
+- [ ] Production enforces HTTPS and endpoints/hosts are on an allowlist.
+- [ ] Redirects are refused or every redirect target is validated.
+- [ ] Network egress blocks localhost, private subnets, and unnecessary metadata endpoints.
+- [ ] Every request has a timeout and passes `ctx.signal` to support task cancellation.
+- [ ] Timeout covers reading the response body.
+- [ ] Responses undergo content-type/schema/size validation and outputs emit only needed data.
+- [ ] HTTP statuses are classified; errors do not leak response bodies or stack traces.
+- [ ] Retries are bounded, use backoff/jitter, honor `Retry-After`, and apply only to safe operations.
+- [ ] Resource-creating `POST` calls use idempotency keys where supported; checkpoints are configured when task recovery is used.
+- [ ] Credentials use service identities or delegated user tokens matching business requirements.
+- [ ] Tokens have least-privilege scopes, TTL/rotation/revocation, and never appear in logs/outputs/workspaces.
+- [ ] Backstage permissions restrict who can run the action and the upstream API still enforces authorization.
+- [ ] Correlation IDs, safe metrics/logging, and alerts for timeouts/rate limits/upstream failures are in place.
+- [ ] Unit/integration tests cover success, failure, timeout, cancellation, permissions, and idempotency.
+- [ ] Action has been audited and tested in sandbox before granting production credentials.
 
-Người học hoàn thành chủ đề **Custom actions — Gọi API ngoài với timeout, xử lý lỗi và quyền tối thiểu** khi có thể viết action dùng `createTemplateAction`, cấu hình endpoint/credential ở backend, truyền `AbortSignal`, validate response, phân loại HTTP errors, thiết kế retry/idempotency và bảo vệ quyền ở cả Backstage lẫn API đích. Đây là nền tảng để **DEVOPS_BACKSTAGE** mở rộng Software Templates tới hệ thống nội bộ mà vẫn giữ task ổn định, có thể vận hành và tuân thủ least privilege.
+Learners complete **Custom actions — Calling External APIs with Timeouts, Error Handling, and Least Privilege** when they can write actions using `createTemplateAction`, configure endpoints/credentials on the backend, pass `AbortSignal`, validate responses, classify HTTP errors, design retries/idempotency, and enforce authorization in both Backstage and target APIs. This forms the foundation for **DEVOPS_BACKSTAGE** to extend Software Templates to internal systems while keeping tasks reliable, operable, and compliant with least privilege.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/)
 - [Backstage — Writing Tests for Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/)

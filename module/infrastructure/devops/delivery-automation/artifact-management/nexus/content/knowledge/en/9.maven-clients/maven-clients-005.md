@@ -1,41 +1,41 @@
-# Xuất bản bằng Maven Deploy Plugin
+# Publishing with the Maven Deploy Plugin
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong một chuỗi DevOps, Maven biên dịch, kiểm thử và đóng gói ứng dụng Java; **Sonatype Nexus Repository** quản lý và phân phối artifact để các build, môi trường kiểm thử và quy trình phát hành khác sử dụng. Để đưa kết quả build Maven lên Nexus một cách nhất quán, cần hiểu **Apache Maven Deploy Plugin** và mối quan hệ của nó với POM, Maven settings, tài khoản CI/CD và **Maven hosted repository**.
+In a DevOps pipeline, Maven compiles, tests, and packages Java applications; **Sonatype Nexus Repository** manages and distributes artifacts so other builds, test environments, and release processes can consume them. To upload Maven build outputs to Nexus consistently, you must understand the **Apache Maven Deploy Plugin** and its relationship with the POM, Maven settings, CI/CD accounts, and **Maven hosted repositories**.
 
-Sau bài học thuộc chương **Maven client**, bạn có thể:
+After this lesson in the **Maven client** chapter, you will be able to:
 
-1. Phân biệt pha Maven <code>install</code> (cài artifact vào repository cục bộ) với <code>deploy</code> (xuất bản vào repository từ xa).
-2. Cấu hình <code>distributionManagement</code> cho cả release và snapshot.
-3. Gắn <code>server.id</code> trong <code>settings.xml</code> với <code>repository.id</code> để Maven gửi thông tin xác thực đúng đích.
-4. Chạy Maven Deploy Plugin để xuất bản JAR/POM từ dự án Maven hoặc file JAR đã tạo sẵn.
-5. Xác minh artifact thực sự được lưu trên Nexus; phân biệt lỗi quyền truy cập, version policy, mạng, metadata và cache.
-6. Tích hợp publish vào CI/CD, quản lý quyền tối thiểu, kiểm thử và truy vết commit tới artifact.
+1. Distinguish Maven's <code>install</code> phase (installing artifacts into the local repository) from <code>deploy</code> (publishing to a remote repository).
+2. Configure <code>distributionManagement</code> for both releases and snapshots.
+3. Bind <code>server.id</code> in <code>settings.xml</code> to <code>repository.id</code> so Maven sends authentication credentials to the right target.
+4. Run Maven Deploy Plugin to publish JARs/POMs from a Maven project or a pre-built JAR file.
+5. Verify artifacts are actually stored in Nexus; distinguish access permission errors, version policy errors, network issues, metadata, and caches.
+6. Integrate publishing into CI/CD with least-privilege permissions, testing, and traceability from commits to artifacts.
 
-Ví dụ xuyên suốt dùng ứng dụng <code>catalog-api</code> với Maven coordinate <code>com.example:catalog-api</code>. URL và tên repository như <code>https://nexus.example.internal/repository/maven-releases/</code> chỉ là **giá trị minh họa**; phải thay theo cấu hình Nexus thực tế.
+The running example uses the <code>catalog-api</code> application with Maven coordinates <code>com.example:catalog-api</code>. URLs and repository names such as <code>https://nexus.example.internal/repository/maven-releases/</code> are **illustrative values**; replace them according to your actual Nexus configuration.
 
-## 2. Maven Deploy Plugin nằm ở đâu trong Maven lifecycle?
+## 2. Where Does the Maven Deploy Plugin Fit in the Maven Lifecycle?
 
-Maven có **lifecycle** gồm các pha liên tiếp. Đối với dự án đóng gói JAR thông thường, một số mốc cần nhớ:
+Maven executes a **lifecycle** of sequential phases. For a typical JAR-packaged project, key milestones include:
 
-| Pha | Tác dụng liên quan | Nơi chứa kết quả |
+| Phase | Relevant Effect | Output Location |
 |---|---|---|
-| <code>compile</code> | Biên dịch mã nguồn | Thư mục build, thường là <code>target/</code> |
-| <code>test</code> | Chạy những kiểm thử được cấu hình trong lifecycle | Kết quả kiểm thử trong workspace |
-| <code>package</code> | Tạo artifact, chẳng hạn JAR/WAR | <code>target/catalog-api-1.4.0.jar</code> |
-| <code>verify</code> | Thực hiện các bước kiểm tra được gắn vào pha này | Kết quả kiểm chứng của build |
-| <code>install</code> | Đưa artifact vào **Maven local repository** | Thường là <code>~/.m2/repository</code> |
-| <code>deploy</code> | Đưa artifact vào **remote repository** qua Maven Deploy Plugin | Nexus Maven hosted |
+| <code>compile</code> | Compiles source code | Build directory, typically <code>target/</code> |
+| <code>test</code> | Runs tests configured in the lifecycle | Test results in workspace |
+| <code>package</code> | Creates artifacts, such as JAR/WAR | <code>target/catalog-api-1.4.0.jar</code> |
+| <code>verify</code> | Executes checks bound to this phase | Build verification results |
+| <code>install</code> | Places artifacts into the **Maven local repository** | Typically <code>~/.m2/repository</code> |
+| <code>deploy</code> | Places artifacts into a **remote repository** via Maven Deploy Plugin | Nexus Maven hosted repo |
 
-Khi chạy <code>mvn clean deploy</code>, Maven đi qua các pha trước <code>deploy</code> và thực hiện những plugin goal được gắn với chúng. Tuy nhiên, dự án có thể chủ động bỏ qua test hoặc thay đổi binding, nên **deploy thành công không tự chứng minh mọi kiểm thử bảo mật/chất lượng đã diễn ra**. Pipeline vẫn phải có các cổng kiểm soát theo quy định.
+When running <code>mvn clean deploy</code>, Maven walks through all phases preceding <code>deploy</code> and runs the plugin goals bound to them. However, a project can explicitly skip tests or alter bindings, so **a successful deploy does not by itself prove all quality or security checks ran**. The pipeline must still enforce required gates.
 
-Điểm dễ nhầm:
+Common points of confusion:
 
-- <code>mvn package</code> tạo tệp mà chưa upload lên Nexus.
-- <code>mvn install</code> giúp dự án khác trên **cùng máy** resolve artifact, nhưng không công bố artifact cho nhóm.
-- <code>mvn deploy</code> xuất bản artifact/POM đến remote repository được cấu hình, để người khác tải qua Nexus.
-- <code>mvn deploy:deploy-file</code> là goal riêng dùng chủ yếu khi đã có **một file artifact** cần upload, kể cả file không được tạo bằng Maven.
+- <code>mvn package</code> creates files without uploading them to Nexus.
+- <code>mvn install</code> lets other projects on the **same machine** resolve the artifact, but does not share it with the team.
+- <code>mvn deploy</code> publishes artifacts/POMs to the configured remote repository so others can download them via Nexus.
+- <code>mvn deploy:deploy-file</code> is a dedicated goal mainly used when you already have **a standalone artifact file** to upload, including files not built by Maven.
 
 ~~~mermaid
 flowchart LR
@@ -47,42 +47,42 @@ flowchart LR
     N --> C["Maven consumer / CI-CD"]
 ~~~
 
-**Nexus lưu và phục vụ artifact**, còn Maven Deploy Plugin là thành phần client chịu trách nhiệm upload theo định dạng và metadata Maven. Việc Maven gọi pha <code>deploy</code> không đồng nghĩa với triển khai ứng dụng đến Kubernetes hay production; deployment runtime là bước khác của CD.
+**Nexus stores and serves artifacts**, whereas the Maven Deploy Plugin is the client component responsible for uploading according to Maven's layout and metadata. Calling the <code>deploy</code> phase in Maven does not mean deploying the application to Kubernetes or production; runtime deployment is a separate CD step.
 
-## 3. Kiến trúc Nexus: hosted là đích ghi, group/proxy phục vụ việc đọc
+## 3. Nexus Architecture: Hosted Is for Writing, Group/Proxy Are for Reading
 
-Để publish bằng Maven Deploy Plugin, trước tiên cần một **maven2 (hosted)** repository trên Nexus:
+To publish with Maven Deploy Plugin, you first need a **maven2 (hosted)** repository in Nexus:
 
-| Repository | Chức năng | Có dùng làm đích Maven Deploy Plugin? |
+| Repository | Function | Valid Target for Maven Deploy Plugin? |
 |---|---|---|
-| **Hosted** | Lưu artifact do tổ chức phát hành | **Có**, khi account có quyền ghi và version policy phù hợp |
-| **Proxy** | Tải/cache dependency từ Maven Central hoặc upstream | **Không**, proxy không nhận artifact nội bộ như hosted |
-| **Group** | Cung cấp một URL đọc tổng hợp từ các hosted/proxy member | **Không** dùng làm đích upload thông thường |
+| **Hosted** | Stores artifacts published by the organization | **Yes**, when the account has write permissions and version policy matches |
+| **Proxy** | Downloads/caches dependencies from Maven Central or upstream | **No**, proxies do not accept internal artifacts like hosted repos |
+| **Group** | Provides a unified read URL combining hosted/proxy members | **No**, not used as a normal upload target |
 
-Ví dụ:
+Example:
 
 ~~~text
 Nexus Repository
   maven-releases    (hosted: Version policy = Release)
   maven-snapshots   (hosted: Version policy = Snapshot)
   maven-central     (proxy : Maven Central)
-  maven-public      (group : releases + snapshots + central, nếu chính sách cho phép)
+  maven-public      (group : releases + snapshots + central, if policy permits)
 
 Maven publisher (CI):
   1.4.0          -> maven-releases
   1.5.0-SNAPSHOT -> maven-snapshots
 
 Maven consumer:
-  dependency download -> URL đọc của hosted/group theo policy
+  dependency download -> read URL of hosted/group per policy
 ~~~
 
-Trong Nexus, **Version policy** phải chấp nhận loại phiên bản được xuất bản. Một kho <code>Release</code> thường từ chối version kết thúc <code>-SNAPSHOT</code>; kho <code>Snapshot</code> thường từ chối version release. **Deployment policy** điều khiển việc có được phép ghi đè cùng artifact hay không: release nên dùng chính sách không cho redeploy, snapshot có thể cần cho phép cập nhật metadata và xuất bản những bản build kế tiếp. Kiểm tra giá trị thực trên Nexus thay vì giả định mặc định giống nhau ở mọi môi trường.
+In Nexus, the **Version policy** must accept the published version type. A <code>Release</code> repository typically rejects versions ending in <code>-SNAPSHOT</code>; a <code>Snapshot</code> repository typically rejects release versions. **Deployment policy** controls whether overwriting the same artifact is allowed: releases should use a disable-redeploy policy, while snapshots may need to allow metadata updates and subsequent builds. Verify actual settings in Nexus rather than assuming defaults are identical across environments.
 
-Nên tách account CI publish khỏi account chỉ tải dependency. Đối với kho hosted, một tài khoản upload cần những privilege repository thích hợp như <code>add</code> và có thể <code>edit</code> khi cập nhật metadata/snapshot; tài khoản consumer chỉ cần <code>read</code> và khi cần thì <code>browse</code>. Không dùng tài khoản quản trị Nexus làm credential cho pipeline.
+Separate the CI publish account from read-only dependency download accounts. On a hosted repository, an upload account needs appropriate repository privileges such as <code>add</code> and potentially <code>edit</code> when updating metadata/snapshots; a consumer account only needs <code>read</code> and, where needed, <code>browse</code>. Never use a Nexus administrator account as a pipeline credential.
 
-## 4. Khai báo Maven coordinate và phiên bản
+## 4. Declaring Maven Coordinates and Versions
 
-Một artifact Maven thường được nhận diện bằng:
+A Maven artifact is typically identified by:
 
 ~~~text
 groupId:artifactId:version[:packaging[:classifier]]
@@ -91,15 +91,15 @@ com.example:catalog-api:1.4.0
 com.example:catalog-api:1.5.0-SNAPSHOT
 ~~~
 
-Ba phần cốt lõi gồm:
+The three core parts are:
 
-- **groupId:** namespace của nhóm/tổ chức, ví dụ <code>com.example</code>.
-- **artifactId:** tên module, ví dụ <code>catalog-api</code>.
-- **version:** số phiên bản logic; hậu tố <code>-SNAPSHOT</code> phân biệt build đang phát triển với release.
+- **groupId:** organization/team namespace, e.g., <code>com.example</code>.
+- **artifactId:** module name, e.g., <code>catalog-api</code>.
+- **version:** logical version number; the <code>-SNAPSHOT</code> suffix distinguishes in-development builds from releases.
 
-<code>packaging</code> của project thường là <code>jar</code>, <code>war</code> hoặc <code>pom</code>. Một lần deploy có thể xuất bản cả JAR, POM và những artifact gắn classifier, chẳng hạn <code>sources</code> và <code>javadoc</code>, nếu pipeline đã cấu hình các plugin tạo và attach chúng.
+Project <code>packaging</code> is usually <code>jar</code>, <code>war</code>, or <code>pom</code>. One deploy run can publish the JAR, POM, and classifier-attached artifacts such as <code>sources</code> and <code>javadoc</code> if the pipeline configures plugins to generate and attach them.
 
-Đường dẫn Maven chuẩn của release:
+Standard Maven path for a release:
 
 ~~~text
 com/example/catalog-api/1.4.0/
@@ -107,13 +107,13 @@ com/example/catalog-api/1.4.0/
   catalog-api-1.4.0.pom
 ~~~
 
-Với snapshot, Maven thường xuất bản **unique snapshot** có timestamp và build number, đồng thời cập nhật <code>maven-metadata.xml</code>. Vì vậy, version <code>1.5.0-SNAPSHOT</code> có thể được resolve đến những binary khác nhau theo thời gian. Khi cần truy vết một build, lưu commit, CI run, timestamped file và checksum thay vì chỉ ghi base version.
+For snapshots, Maven typically publishes a **unique snapshot** containing a timestamp and build number while updating <code>maven-metadata.xml</code>. Thus, version <code>1.5.0-SNAPSHOT</code> can resolve to different binaries over time. For build traceability, record the commit, CI run, timestamped filename, and checksum rather than only the base version.
 
-## 5. Cấu hình `pom.xml` với `distributionManagement`
+## 5. Configuring `pom.xml` with `distributionManagement`
 
-Maven tìm **đích xuất bản** trong <code>distributionManagement</code> của POM. Đây là cơ chế khác với <code>repositories</code>, vốn phục vụ **tải dependency**, và khác với <code>pluginRepositories</code>, vốn phục vụ tải Maven plugin.
+Maven looks up **publish destinations** in the POM's <code>distributionManagement</code>. This is separate from <code>repositories</code>, which serves **dependency downloads**, and from <code>pluginRepositories</code>, which serves Maven plugin downloads.
 
-Một POM tối thiểu minh họa cấu hình publish cho cả release và snapshot:
+A minimal POM illustrating publish configuration for both releases and snapshots:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -148,17 +148,17 @@ Một POM tối thiểu minh họa cấu hình publish cho cả release và snap
 </project>
 ~~~
 
-Phiên bản <code>3.2.0</code> minh họa **nhánh Maven Deploy Plugin 3.x dành cho Maven 3**. Khi dùng Maven 4 hoặc phiên bản/plugin khác, phải kiểm tra yêu cầu tương thích và cú pháp của đúng nhánh; không tự thay sang bản beta chỉ vì có số phiên bản mới hơn.
+Version <code>3.2.0</code> illustrates the **Maven Deploy Plugin 3.x line for Maven 3**. When using Maven 4 or another plugin/version, check compatibility and syntax for that exact line; do not switch to a beta version just because it has a higher version number.
 
-**Quy tắc chọn URL:** khi <code>project.version</code> kết thúc bằng <code>-SNAPSHOT</code>, Maven dùng <code>snapshotRepository</code> nếu có; với bản <code>1.4.0</code>, Maven dùng <code>repository</code>. Tên <code>id</code> là định danh logic để tra thông tin xác thực, còn <code>url</code> mới chỉ rõ endpoint thực trên Nexus. Không có yêu cầu <code>id</code> phải trùng tên repository Nexus, nhưng nên đặt dễ hiểu và nhất quán.
+**URL selection rule:** when <code>project.version</code> ends with <code>-SNAPSHOT</code>, Maven uses <code>snapshotRepository</code> if present; for <code>1.4.0</code>, Maven uses <code>repository</code>. The <code>id</code> is a logical identifier for looking up credentials, whereas <code>url</code> specifies the actual endpoint on Nexus. There is no requirement for <code>id</code> to match the Nexus repository name, though clear and consistent naming is good practice.
 
-**Lưu ý về POM đa module:** một POM cha có thể cung cấp <code>distributionManagement</code> cho các module con. Hãy kiểm tra **effective POM** của module cần deploy để tránh kế thừa sai URL/ID. Không chép nhiều khối <code>distributionManagement</code> trùng lặp vào cùng một project.
+**Multi-module POM note:** a parent POM can provide <code>distributionManagement</code> to child modules. Inspect the **effective POM** of the module being deployed to avoid inheriting the wrong URL/ID. Do not copy duplicate <code>distributionManagement</code> blocks into the same project.
 
-## 6. Cấu hình `settings.xml` và bảo vệ credential
+## 6. Configuring `settings.xml` and Protecting Credentials
 
-**Không đặt password hoặc token Nexus trong POM** vì POM thường nằm trong Git và được chia sẻ cùng artifact. Maven lấy credential từ phần <code>servers</code> của <code>settings.xml</code>; <code>server.id</code> phải trùng với <code>distributionManagement.repository.id</code> hoặc <code>snapshotRepository.id</code>.
+**Never put Nexus passwords or tokens in the POM** because POMs live in Git and are distributed with artifacts. Maven retrieves credentials from the <code>servers</code> section of <code>settings.xml</code>; <code>server.id</code> must match <code>distributionManagement.repository.id</code> or <code>snapshotRepository.id</code>.
 
-Ví dụ <code>settings.xml</code> dùng các biến môi trường được CI secret store cung cấp:
+Example <code>settings.xml</code> using environment variables supplied by a CI secret store:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -177,63 +177,63 @@ Ví dụ <code>settings.xml</code> dùng các biến môi trường được CI 
 </settings>
 ~~~
 
-Trong cú pháp Maven settings, ví dụ có thể dùng <code>${env.NEXUS_USERNAME}</code> và <code>${env.NEXUS_PASSWORD}</code> để đọc các biến môi trường. Đây là **ví dụ template**; không commit tệp đã chứa giá trị secret thật. Thực tế nên dùng **hai danh tính publisher riêng** cho snapshot và release nếu có thể, với quyền ghi giới hạn đến từng repository. Nếu sử dụng token đặc thù của Nexus, tên user/token phải theo đúng cơ chế xác thực của instance.
+In Maven settings syntax, the example uses <code>${env.NEXUS_USERNAME}</code> and <code>${env.NEXUS_PASSWORD}</code> to read environment variables. This is a **template example**; never commit a file containing real secret values. In production, use **two separate publisher identities** for snapshots and releases if possible, each restricted to write permissions on its own repository. If using Nexus-specific tokens, username/token values must follow the instance's authentication mechanism.
 
-Trên runner CI, quản lý <code>settings.xml</code> ở nơi chỉ job được phép đọc, không in ra log. Dự án có thể chỉ tham chiếu một file settings riêng qua <code>-s</code>; account CI release không cần được sử dụng trên pipeline publish snapshot.
+On CI runners, keep <code>settings.xml</code> readable only by the authorized job and never print it to logs. A project can reference a dedicated settings file with <code>-s</code>; the CI release account should not be exposed to snapshot-publishing pipelines.
 
 ~~~bash
-# Chạy trong workspace của project Java, sau khi CI đã cấp secret.
+# Run in the Java project workspace after CI has injected secrets.
 mvn -B -ntp -s ./ci-settings.xml clean deploy
 ~~~
 
-Chỉ dùng HTTPS tới Nexus với chứng chỉ hợp lệ. Không bỏ kiểm tra TLS để chữa lỗi chứng chỉ, không ghi secret trong command-line <code>-Dpassword=...</code>, và hạn chế in Maven debug log khi chứa cấu hình xác thực. Mật khẩu có trong <code>~/.m2/settings.xml</code> của máy cá nhân nên được mã hóa/bảo vệ theo công cụ và chính sách Maven phù hợp.
+Use HTTPS to Nexus with valid certificates only. Do not disable TLS checks to bypass certificate errors, do not pass secrets in command-line flags like <code>-Dpassword=...</code>, and avoid printing Maven debug logs containing auth config. Passwords stored in a developer's <code>~/.m2/settings.xml</code> should be encrypted/protected per appropriate Maven tools and policies.
 
-### Bảng đối chiếu ID, URL và credential
+### Reference Table of IDs, URLs, and Credentials
 
-| Vị trí | Giá trị ví dụ | Ý nghĩa |
+| Location | Example Value | Meaning |
 |---|---|---|
-| <code>distributionManagement/repository/id</code> | <code>nexus-releases</code> | Khóa tra credential của release |
-| <code>distributionManagement/snapshotRepository/id</code> | <code>nexus-snapshots</code> | Khóa tra credential của snapshot |
-| <code>settings.xml/servers/server/id</code> | <code>nexus-releases</code> | Credential dùng khi upload release |
-| <code>settings.xml/servers/server/id</code> | <code>nexus-snapshots</code> | Credential dùng khi upload snapshot |
-| <code>distributionManagement/.../url</code> | <code>/repository/maven-releases/</code> | Đích HTTP của upload |
+| <code>distributionManagement/repository/id</code> | <code>nexus-releases</code> | Credential lookup key for releases |
+| <code>distributionManagement/snapshotRepository/id</code> | <code>nexus-snapshots</code> | Credential lookup key for snapshots |
+| <code>settings.xml/servers/server/id</code> | <code>nexus-releases</code> | Credentials used when uploading releases |
+| <code>settings.xml/servers/server/id</code> | <code>nexus-snapshots</code> | Credentials used when uploading snapshots |
+| <code>distributionManagement/.../url</code> | <code>/repository/maven-releases/</code> | HTTP upload destination |
 
-Một lỗi phổ biến là POM khai báo <code>id=nexus-release</code> nhưng settings chỉ có <code>id=nexus-releases</code>; Maven không lấy được credential mong muốn dù URL là chính xác. Hãy đối chiếu **từng ký tự** của ID.
+A common mistake is declaring <code>id=nexus-release</code> in the POM while settings only defines <code>id=nexus-releases</code>; Maven fails to retrieve the intended credentials even though the URL is valid. Match IDs **character for character**.
 
-## 7. Xuất bản một project Maven bằng `mvn deploy`
+## 7. Publishing a Maven Project with `mvn deploy`
 
-### Bước 1 — Chuẩn bị trước khi chạy
+### Step 1 — Pre-Run Preparation
 
-Xác nhận trên Nexus đã tồn tại **maven2 hosted** cho release và snapshot, chính sách version/layout/deployment phù hợp, blob store có dung lượng, account publisher được cấp quyền upload. Trên máy build, xác nhận:
+Confirm Nexus has **maven2 hosted** repositories for releases and snapshots, appropriate version/layout/deployment policies, available blob store capacity, and upload privileges for the publisher account. On the build machine, verify:
 
 ~~~bash
 mvn -version
 git rev-parse HEAD
 ~~~
 
-Maven/JDK phải tương thích với POM và plugin. Lệnh Git ghi commit thực tế; pipeline nên dùng **full commit SHA** để liên kết artifact với mã nguồn.
+Maven/JDK must match the POM and plugins. The Git command records the exact commit; pipelines should record the **full commit SHA** to link artifacts to source code.
 
-### Bước 2 — Build, kiểm thử và deploy
+### Step 2 — Build, Test, and Deploy
 
 ~~~bash
 mvn -B -ntp -s ./ci-settings.xml clean deploy
 ~~~
 
-Tham số:
+Flags:
 
-- <code>-B</code>: non-interactive (batch mode), phù hợp CI.
-- <code>-ntp</code>: giảm thông báo tiến độ download.
-- <code>-s</code>: dùng file Maven settings đã chuẩn bị.
-- <code>clean</code>: xóa kết quả build cũ trước khi chạy lifecycle (nếu Maven Clean Plugin được cấu hình/resolve thành công).
-- <code>deploy</code>: chạy lifecycle đến pha deploy, gọi Deploy Plugin để gửi artifact/POM lên Nexus.
+- <code>-B</code>: non-interactive (batch mode), suitable for CI.
+- <code>-ntp</code>: suppresses download progress messages.
+- <code>-s</code>: uses the prepared Maven settings file.
+- <code>clean</code>: deletes previous build outputs before running the lifecycle (assuming Maven Clean Plugin is configured/resolved).
+- <code>deploy</code>: executes the lifecycle through the deploy phase, invoking Deploy Plugin to upload artifacts/POMs to Nexus.
 
-Một lần deploy thành công cần có log về các file được upload và kết quả **BUILD SUCCESS**. Nếu cùng một project gắn thêm <code>sources</code>, <code>javadoc</code>, checksum hoặc ký artifact thông qua plugin khác, các thành phần đó chỉ được publish khi đã được tạo và attach đúng vào project.
+A successful deploy should log uploaded files and finish with **BUILD SUCCESS**. If the project also attaches <code>sources</code>, <code>javadoc</code>, checksums, or artifact signatures via other plugins, those extras are published only if generated and properly attached to the project.
 
-**Đừng đồng nhất BUILD SUCCESS với phát hành production.** Build có thể đang ở nhánh phát triển, chưa có kiểm tra tích hợp hoặc phê duyệt. Release management/CD phải chọn đúng artifact đã được kiểm chứng để đưa vào staging/production.
+**Do not equate BUILD SUCCESS with production release.** The build could be on a development branch without integration tests or approvals. Release management/CD must pick only verified artifacts to promote to staging/production.
 
-### Bước 3 — Xác minh đầu ra trên Nexus
+### Step 3 — Verify Output in Nexus
 
-Truy cập **Browse** hoặc **Search** trong Nexus, mở đúng hosted repository, tìm:
+Open **Browse** or **Search** in Nexus, select the target hosted repository, and check:
 
 ~~~text
 Repository: maven-releases
@@ -246,9 +246,9 @@ com/example/catalog-api/1.4.0/catalog-api-1.4.0.jar
 com/example/catalog-api/1.4.0/catalog-api-1.4.0.pom
 ~~~
 
-Xác minh các asset tương ứng có thể **tải lại** qua repository endpoint bằng user có quyền read, rồi so checksum SHA-256 của tệp với artifact vừa build. Nếu Nexus có thể liệt kê component nhưng payload không tải được, cần kiểm tra blob store, quyền đọc, log và metadata; hiển thị trên UI chưa đủ để chứng minh publish hoàn chỉnh.
+Verify the corresponding assets can be **re-downloaded** from the repository endpoint using a read-authorized user, then compare the SHA-256 checksum against the newly built artifact. If Nexus lists the component yet the payload fails to download, check the blob store, read permissions, logs, and metadata; UI visibility alone does not prove a complete publish.
 
-Ví dụ chỉ đọc với repository công khai hoặc URL mà client có quyền đọc:
+Read-only example for a public repository or a URL where the client has read permission:
 
 ~~~bash
 sha256sum target/catalog-api-1.4.0.jar
@@ -260,17 +260,17 @@ curl --fail --location --show-error --silent \
 sha256sum /tmp/catalog-api-1.4.0-from-nexus.jar
 ~~~
 
-Với repository private, <code>curl</code> trên có thể trả HTTP 401/403 khi chưa cấp credential; dùng tài khoản được phép, phương thức xác thực được tổ chức hỗ trợ hoặc một Maven consumer đã có <code>settings.xml</code> hợp lệ. Không nhúng mật khẩu trực tiếp vào URL. Chỉ so checksum khi cả hai file là **cùng loại artifact**, ví dụ JAR đã đóng gói, không so với POM.
+For private repositories, the <code>curl</code> command above returns HTTP 401/403 without credentials; use an authorized account, an organization-approved auth method, or a Maven consumer with a valid <code>settings.xml</code>. Never embed passwords directly in the URL. Compare checksums only between **identical artifact types**, such as the packaged JAR, not against the POM.
 
-## 8. Publish snapshot khác gì publish release?
+## 8. How Snapshot Publishing Differs from Release Publishing
 
-Giả sử đổi <code>pom.xml</code> sang:
+Suppose you update <code>pom.xml</code> to:
 
 ~~~xml
 <version>1.5.0-SNAPSHOT</version>
 ~~~
 
-Khi chạy Maven lifecycle <code>deploy</code>, Maven chọn URL trong <code>snapshotRepository</code>. Unique snapshot có thể được publish dưới tên timestamped:
+When running the Maven <code>deploy</code> lifecycle, Maven selects the URL in <code>snapshotRepository</code>. A unique snapshot may be published with a timestamped filename:
 
 ~~~text
 catalog-api-1.5.0-20261130.031000-2.jar
@@ -278,24 +278,24 @@ catalog-api-1.5.0-20261130.031000-2.pom
 maven-metadata.xml
 ~~~
 
-Tên file ở trên chỉ minh họa cơ chế; **không tự tính timestamp** từ giờ pipeline để kết luận artifact thực tế là file nào. Lấy metadata đã upload, version timestamp/build number và checksum thật.
+The filename above only illustrates the mechanism; **do not compute timestamps manually** from pipeline clock time to guess which artifact file was created. Inspect the uploaded metadata, actual timestamped version/build number, and checksum.
 
-| Vấn đề | Snapshot | Release |
+| Aspect | Snapshot | Release |
 |---|---|---|
 | <code>project.version</code> | <code>1.5.0-SNAPSHOT</code> | <code>1.4.0</code> |
-| Đích publish | Hosted snapshot | Hosted release |
-| Nội dung có thể thay đổi | Có thể cập nhật qua các lần build | Nên được giữ bất biến |
-| Cấu hình thường gặp | Version policy Snapshot; upload/metadata phù hợp policy | Version policy Release; disable redeploy |
-| Mục đích | Test tích hợp, phát triển liên tục | Phát hành đã kiểm chứng, triển khai có truy vết |
-| Điểm lưu bằng chứng | CI run, commit, timestamped snapshot, SHA-256 | CI run, commit, coordinate và SHA-256 |
+| Publish target | Hosted snapshot | Hosted release |
+| Mutability | Updates across subsequent builds | Should remain immutable |
+| Typical config | Version policy Snapshot; upload/metadata per policy | Version policy Release; disable redeploy |
+| Purpose | Integration testing, continuous development | Verified releases, traceable deployments |
+| Evidence to record | CI run, commit, timestamped snapshot, SHA-256 | CI run, commit, coordinates, and SHA-256 |
 
-Nếu một pipeline cố deploy bản <code>1.5.0-SNAPSHOT</code> vào hosted Release, Nexus có thể trả lỗi do **version policy**. Khi đã có release <code>1.4.0</code> và policy không cho redeploy, upload lần nữa cùng asset có thể bị từ chối. **Không nới policy chỉ để cho một CI job cũ chạy lại**; đối chiếu version, checksum và chiến lược quản lý release.
+If a pipeline attempts to deploy <code>1.5.0-SNAPSHOT</code> to a Release hosted repo, Nexus rejects it due to **version policy**. Once release <code>1.4.0</code> exists and redeploy is disabled, uploading the same asset again is rejected. **Do not loosen policies just to let an old CI job re-run**; check the version, checksum, and release management strategy.
 
-## 9. Khi nào dùng `deploy:deploy-file`?
+## 9. When to Use `deploy:deploy-file`?
 
-Goal <code>deploy:deploy-file</code> thường phục vụ tình huống có một JAR/WAR/file xây dựng từ công cụ ngoài Maven hoặc cần đưa artifact bên thứ ba vào hosted repository theo quy trình kiểm soát. Nó **không phải** lựa chọn mặc định để thay cho <code>mvn deploy</code> của một project Maven đầy đủ.
+The <code>deploy:deploy-file</code> goal handles cases where a JAR/WAR/file was built outside Maven or a third-party artifact needs to be imported into a hosted repository under a controlled workflow. It is **not** a default replacement for running <code>mvn deploy</code> on a full Maven project.
 
-Ví dụ: thư viện <code>vendor-lib-1.0.0.jar</code> đã được tổ chức duyệt, nhưng không có project Maven gốc tương ứng. Lệnh minh họa với **Maven Deploy Plugin 3.2.0**:
+Example: an approved third-party library <code>vendor-lib-1.0.0.jar</code> has no original Maven project. Illustrative command with **Maven Deploy Plugin 3.2.0**:
 
 ~~~bash
 mvn -B -ntp -s ./ci-settings.xml \
@@ -310,44 +310,44 @@ mvn -B -ntp -s ./ci-settings.xml \
   -DgeneratePom=true
 ~~~
 
-**Tham số quan trọng:**
+**Important parameters:**
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| <code>-Dfile</code> | Đường dẫn artifact đã tồn tại |
-| <code>-DgroupId</code>, <code>-DartifactId</code>, <code>-Dversion</code> | Coordinate Maven của artifact |
-| <code>-Dpackaging</code> | Loại artifact, ví dụ JAR |
-| <code>-DrepositoryId</code> | Khóa tra <code>settings.xml/servers/server/id</code> |
-| <code>-Durl</code> | Endpoint **hosted repository** nhận file |
-| <code>-DgeneratePom=true</code> | Tạo một POM tối thiểu khi không cung cấp POM gốc |
-| <code>-DpomFile</code> | Dùng POM có sẵn nếu cần giữ thông tin metadata/dependency thực tế |
+| <code>-Dfile</code> | Path to the existing artifact |
+| <code>-DgroupId</code>, <code>-DartifactId</code>, <code>-Dversion</code> | Maven coordinates of the artifact |
+| <code>-Dpackaging</code> | Artifact type, e.g., JAR |
+| <code>-DrepositoryId</code> | Lookup key in <code>settings.xml/servers/server/id</code> |
+| <code>-Durl</code> | Target **hosted repository** endpoint |
+| <code>-DgeneratePom=true</code> | Generates a minimal POM when no original POM is provided |
+| <code>-DpomFile</code> | Uses an existing POM to preserve real metadata and dependencies |
 
-**Cảnh báo metadata:** POM sinh tự động là POM tối thiểu, có thể không mô tả đúng dependency, giấy phép, SCM và các thuộc tính cần thiết của thư viện. Nếu tác giả đã phát hành POM chuẩn, hãy ưu tiên cung cấp <code>-DpomFile=...</code> và xác minh tọa độ trước khi upload; không dựa vào POM tự sinh để che thiếu thông tin của gói không rõ nguồn.
+**Metadata warning:** an auto-generated POM is minimal and may omit real dependencies, licenses, SCM info, and required library attributes. If the vendor published a standard POM, prefer supplying <code>-DpomFile=...</code> and verifying coordinates before upload; do not rely on a generated POM to mask missing metadata for an unverified package.
 
-**Cảnh báo nguồn gốc:** chỉ nhập thư viện bên thứ ba sau khi kiểm tra nguồn tải, checksum/chữ ký nếu có, giấy phép và quy định bảo mật. Không upload lại một JAR lấy từ nguồn không tin cậy chỉ để “Maven resolve được”.
+**Provenance warning:** import third-party libraries only after verifying the download source, checksums/signatures if available, licenses, and security rules. Never upload a JAR from an untrusted source just to "make Maven resolve it."
 
-Nếu cần publish cả classifier như sources/javadoc, Maven Deploy Plugin có các tùy chọn tương ứng nhưng cú pháp phụ thuộc nhánh plugin. Hãy kiểm tra tài liệu của đúng version trước khi dùng, đảm bảo từng artifact phụ đều thực sự tồn tại và đúng cùng GAV.
+If you also need to publish classifiers such as sources or javadoc, Maven Deploy Plugin has matching options whose syntax depends on the plugin branch. Check documentation for your exact version and confirm every secondary artifact actually exists and shares the exact GAV.
 
-## 10. Các tham số deploy nâng cao thường dùng trong CI
+## 10. Advanced Deploy Parameters Commonly Used in CI
 
-### Ghi đè đích deploy có kiểm soát
+### Controlled Deploy Target Overrides
 
-Trong Maven Deploy Plugin 3.x, có thể cấu hình một đích thay thế bằng:
+In Maven Deploy Plugin 3.x, you can specify an alternate target via:
 
 ~~~bash
 mvn -B -ntp -s ./ci-settings.xml clean deploy \
   -DaltDeploymentRepository=nexus-releases::https://nexus.example.internal/repository/maven-releases/
 ~~~
 
-Cấu trúc của 3.x là <code>id::url</code>. Ở nhánh 2.x cũ, cú pháp từng là <code>id::layout::url</code>; không áp dụng cú pháp legacy đó cho plugin 3.x.
+The 3.x syntax is <code>id::url</code>. In older 2.x branches, the syntax was <code>id::layout::url</code>; do not apply that legacy syntax to plugin 3.x.
 
-Ngoài <code>altDeploymentRepository</code>, plugin 3.x còn hỗ trợ <code>altReleaseDeploymentRepository</code> và <code>altSnapshotDeploymentRepository</code> để chọn đích theo loại version. Đây là công cụ hữu ích cho pipeline có nhu cầu đặc biệt, nhưng với workflow thông thường **khai báo <code>distributionManagement</code> rõ ràng và ổn định** giúp hạn chế publish nhầm môi trường.
+Besides <code>altDeploymentRepository</code>, plugin 3.x supports <code>altReleaseDeploymentRepository</code> and <code>altSnapshotDeploymentRepository</code> to select targets by version type. These are useful for specialized pipelines, though for normal workflows **declaring a clear, stable <code>distributionManagement</code>** reduces the risk of publishing to the wrong environment.
 
-**Đừng cho phép người dùng không được ủy quyền tự thay URL deploy** trong một job có quyền upload mạnh. Việc ID credential hợp lệ được ghép với URL không mong muốn có thể khiến artifact hoặc credential được gửi sai nơi; CI cần cố định và kiểm tra URL đích trước khi chạy.
+**Do not allow unauthorized users to change deploy URLs** in a job with strong upload privileges. Combining a valid credential ID with an unexpected URL can send artifacts or credentials to the wrong place; CI must pin and validate target URLs prior to execution.
 
-### Multi-module Maven build
+### Multi-Module Maven Builds
 
-Trong reactor build có nhiều module, từng module có thể tạo POM/JAR riêng. Tham số <code>deployAtEnd</code> của Deploy Plugin cho phép **hoãn upload đến cuối build đa module**:
+In a multi-module reactor build, each module produces its own POM/JAR. Deploy Plugin's <code>deployAtEnd</code> parameter **defers uploads until the end of the multi-module build**:
 
 ~~~xml
 <plugin>
@@ -360,146 +360,146 @@ Trong reactor build có nhiều module, từng module có thể tạo POM/JAR ri
 </plugin>
 ~~~
 
-Điều này giúp hạn chế upload các module sớm khi những module sau thất bại. Tuy nhiên, **deployAtEnd không tạo transaction nguyên tử** trên Nexus: một số upload có thể hoàn tất trước khi một upload khác gặp lỗi, và plugin không tự rollback toàn bộ lô đã publish. Đối với release nhiều module, cần xây dựng kiểm tra đầy đủ và quy trình xử lý bản phát hành dở dang.
+This helps prevent early modules from uploading if later modules fail. However, **deployAtEnd does not create an atomic transaction** on Nexus: some uploads may finish before another fails, and the plugin does not automatically roll back the already-published batch. Multi-module releases require thorough pre-checks and a recovery procedure for partial releases.
 
-### Skip deploy và retry
+### Skipping Deploy and Retries
 
-Một số pipeline chỉ chạy build/test, không publish. Tham số <code>-Dmaven.deploy.skip=true</code> có thể dùng để bỏ qua goal deploy; nhánh 3.x còn có giá trị theo loại version như <code>releases</code>/<code>snapshots</code>. Nếu cần retry transient network failure, plugin có tham số <code>retryFailedDeploymentCount</code> theo version. Không lạm dụng retry đối với lỗi quyền hoặc version policy vốn sẽ thất bại lặp lại.
+Some pipelines only build/test without publishing. <code>-Dmaven.deploy.skip=true</code> skips the deploy goal; the 3.x line also supports version-type values like <code>releases</code> or <code>snapshots</code>. To retry transient network failures, the plugin offers <code>retryFailedDeploymentCount</code> depending on version. Do not abuse retries for permission or version-policy errors that will deterministically fail again.
 
-## 11. CI/CD: chỉ publish artifact đã đạt yêu cầu
+## 11. CI/CD: Publish Only Verified Artifacts
 
-Một pipeline thường dùng:
+A typical pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Checkout commit cụ thể"] --> B["Kiểm tra version / nhánh / quyền"]
+    A["Checkout specific commit"] --> B["Verify version / branch / permissions"]
     B --> C["Build + unit/integration tests"]
-    C --> S["Security/license policy và các cổng bắt buộc"]
-    S --> D["mvn clean deploy với CI credential"]
-    D --> V["Tải lại, so checksum, kiểm tra metadata"]
-    V --> R["Ghi build record / release manifest"]
-    R --> E["CD chọn artifact đã phê duyệt"]
+    C --> S["Security/license policy and mandatory gates"]
+    S --> D["mvn clean deploy with CI credentials"]
+    D --> V["Re-download, compare checksum, check metadata"]
+    V --> R["Write build record / release manifest"]
+    R --> E["CD selects approved artifact"]
 ~~~
 
-Ví dụ phân quyền:
+Example role separation:
 
-| Danh tính | Quyền Nexus | Tác vụ |
+| Identity | Nexus Permissions | Tasks |
 |---|---|---|
-| **CI snapshot publisher** | Đọc dependency; <code>add/edit</code> đúng hosted snapshot | Xuất bản bản đang phát triển |
-| **CI release publisher** | Đọc dependency; <code>add</code> hosted release theo policy | Xuất bản release đã được duyệt |
-| **Developer/consumer** | <code>read</code> các repository cần thiết | Tải dependency, không upload |
-| **CD deployer** | <code>read</code> đúng artifact release | Triển khai binary được chọn |
-| **Admin Nexus** | Quyền quản trị theo role riêng | Cấu hình kho, RBAC, retention, backup |
+| **CI snapshot publisher** | Read dependencies; <code>add/edit</code> on target snapshot hosted repo | Publish in-development builds |
+| **CI release publisher** | Read dependencies; <code>add</code> on release hosted repo per policy | Publish approved releases |
+| **Developer/consumer** | <code>read</code> on required repositories | Download dependencies, no upload |
+| **CD deployer** | <code>read</code> on target release artifacts | Deploy selected binaries |
+| **Nexus admin** | Administrative rights via separate role | Configure repos, RBAC, retention, backup |
 
-Giữ secret trong CI secret manager; tránh token admin, token dùng chung lâu dài hoặc ghi password vào log. Trên runner tạm, tạo <code>settings.xml</code> chỉ tồn tại trong quá trình job, thiết lập quyền file phù hợp rồi xóa theo cơ chế cleanup của runner. Phân biệt credentials **đọc dependency** qua group/proxy với credentials **ghi artifact** vào hosted; cùng một file settings có thể có nhiều <code>server</code> ID nhưng mỗi account phải có quyền tối thiểu.
+Keep secrets in the CI secret manager; avoid admin tokens, long-lived shared tokens, or printing passwords to logs. On ephemeral runners, generate <code>settings.xml</code> only for the duration of the job, set restrictive file permissions, and delete it during runner cleanup. Separate **dependency read** credentials for groups/proxies from **artifact write** credentials for hosted repos; a single settings file may define multiple <code>server</code> IDs, each scoped with least privilege.
 
-### Thông tin cần ghi sau mỗi lần publish
+### Metadata to Record After Each Publish
 
 ~~~yaml
 build:
   project: "catalog-api"
   git_commit: "FULL_COMMIT_SHA"
   ci_run: "482"
-  maven_version: "VERSION_THUC_TE"
+  maven_version: "ACTUAL_VERSION"
 artifact:
   coordinate: "com.example:catalog-api:1.4.0"
   repository: "maven-releases"
-  sha256: "SHA256_CUA_JAR_DA_XUAT_BAN"
+  sha256: "SHA256_OF_PUBLISHED_JAR"
 quality:
   tests: "PASSED_OR_PENDING"
   policy: "PASSED_OR_PENDING"
 release_approval: "PENDING"
 ~~~
 
-Đây là **bản ghi minh họa**, không phải cấu hình bắt buộc của Nexus. Các trường phải lấy từ CI/Nexus thật; không tự điền <code>PASSED</code> khi kiểm tra chưa chạy. Với snapshot, nên bổ sung timestamped version và metadata liên quan để có thể tái hiện đúng binary.
+This is an **illustrative record**, not a mandatory Nexus configuration. Populate fields from actual CI/Nexus outputs; never mark <code>PASSED</code> before checks actually execute. For snapshots, include the timestamped version and metadata so exact binaries can be reproduced.
 
-## 12. Chẩn đoán lỗi Maven deploy theo từng lớp
+## 12. Diagnosing Maven Deploy Errors Layer by Layer
 
-| Biểu hiện | Nguyên nhân có thể | Kiểm tra đầu tiên |
+| Symptom | Possible Cause | First Check |
 |---|---|---|
-| <code>repository element was not specified</code> hoặc thiếu repository | Không có <code>distributionManagement</code> hoặc alt repository phù hợp | Xem effective POM, cấu hình <code>repository</code>/<code>snapshotRepository</code> |
-| HTTP 401 | ID credential sai, token hết hạn hoặc realm không chấp nhận | Đối chiếu POM <code>id</code> và settings <code>server.id</code>; kiểm tra account |
-| HTTP 403 | Account đã xác thực nhưng thiếu privilege upload/edit | Xem role trên đúng hosted, log Nexus và quyền CI |
-| HTTP 400 khi upload snapshot/release | Version policy hoặc layout policy không phù hợp; metadata/coordinate sai | Kiểm tra <code>project.version</code>, hosted format/version policy |
-| HTTP 405 hoặc lỗi method | Dùng nhầm URL group/proxy/read-only, reverse proxy chặn method | Xác nhận URL hosted, HTTP method và deployment policy |
-| HTTP 409, lỗi redeploy, artifact đã tồn tại | Hosted release không cho ghi đè hoặc xung đột bản build | Đối chiếu version/checksum; chọn version mới khi cần |
-| <code>PKIX path building failed</code> | Chứng chỉ TLS/CA không được JVM tin cậy | Kiểm tra chain chứng chỉ, truststore JDK và reverse proxy |
-| Timeout, connection refused | DNS, firewall, Nexus offline, network/DB/blob store quá tải | Kiểm tra endpoint từ runner, log, trạng thái hạ tầng |
-| Upload xong nhưng consumer không thấy | Group chưa gồm hosted, mirror sai, Maven cache hoặc snapshots disabled | Xem <code>settings.xml</code>, metadata và access log |
-| UI thấy component nhưng JAR không tải được | Blob store không đọc được, metadata/asset lỗi, quyền tải thiếu | Thử download thực, kiểm tra checksum, log và backend storage |
-| Một module trong reactor thiếu artifact | Plugin binding/skipped module, build trước đó thất bại hoặc deployAtEnd | Đọc reactor summary và log upload từng module |
+| <code>repository element was not specified</code> or missing repository | Missing <code>distributionManagement</code> or alt repository | Inspect effective POM, <code>repository</code>/<code>snapshotRepository</code> config |
+| HTTP 401 | Wrong credential ID, expired token, or realm mismatch | Compare POM <code>id</code> and settings <code>server.id</code>; check account |
+| HTTP 403 | Account authenticated but lacks upload/edit privilege | Check role on target hosted repo, Nexus logs, and CI permissions |
+| HTTP 400 when uploading snapshot/release | Mismatched version policy or layout policy; invalid metadata/coordinates | Check <code>project.version</code>, hosted format/version policy |
+| HTTP 405 or method error | Wrong URL pointing to group/proxy/read-only, or reverse proxy blocks PUT | Verify hosted URL, HTTP method, and deployment policy |
+| HTTP 409, redeploy error, artifact already exists | Release hosted repo forbids overwrite or build conflict | Compare version/checksum; pick a new version if needed |
+| <code>PKIX path building failed</code> | TLS certificate/CA not trusted by JVM | Check certificate chain, JDK truststore, and reverse proxy |
+| Timeout, connection refused | DNS, firewall, Nexus offline, overloaded network/DB/blob store | Check endpoint from runner, logs, and infrastructure health |
+| Upload finished yet consumer cannot see it | Group excludes hosted repo, wrong mirror, Maven cache, or snapshots disabled | Check <code>settings.xml</code>, metadata, and access logs |
+| UI lists component yet JAR fails to download | Unreadable blob store, broken metadata/asset, missing read permission | Test real download, check checksum, logs, and backend storage |
+| One module in reactor missing artifact | Plugin binding/skipped module, earlier build failure, or deployAtEnd | Read reactor summary and upload logs per module |
 
-**Bài học từ HTTP status:** 401/403 thường gợi ý authentication/authorization; 400 có thể đến từ policy định dạng/version; 5xx cần kiểm tra Nexus, DB, blob store hoặc reverse proxy. Đây là **gợi ý khoanh vùng**, không thay thế log chi tiết và xác minh request thật.
+**Lesson from HTTP status codes:** 401/403 usually point to authentication/authorization; 400 may come from format/version policies; 5xx calls for checking Nexus, DB, blob store, or reverse proxy. These are **triage hints**, not substitutes for detailed logs and live request verification.
 
-### Lộ trình điều tra tối thiểu
+### Minimal Investigation Path
 
-1. Ghi lại <code>mvn -version</code>, plugin version, command, CI run, commit và version POM.
-2. Xác nhận **URL hosted** và Version/Deployment policy trên Nexus.
-3. Xác nhận account service, <code>server.id</code>, quyền <code>add/edit</code> phù hợp.
-4. Kiểm tra log Maven và HTTP status; đối chiếu thời điểm với log Nexus.
-5. Nếu upload thành công, tải lại đúng asset và kiểm chứng SHA-256.
-6. Nếu consumer gặp lỗi, kiểm tra endpoint đọc, group membership, metadata và local cache riêng.
+1. Record <code>mvn -version</code>, plugin version, command, CI run, commit, and POM version.
+2. Confirm the **hosted URL** and Version/Deployment policies in Nexus.
+3. Confirm the service account, <code>server.id</code>, and appropriate <code>add/edit</code> permissions.
+4. Inspect Maven logs and HTTP status; correlate timestamps with Nexus logs.
+5. If upload succeeded, re-download the exact asset and verify SHA-256.
+6. If consumers fail, check the read endpoint, group membership, metadata, and an isolated local cache.
 
-Không chữa lỗi deploy bằng cách cấp quyền <code>nx-admin</code> cho CI hoặc bật anonymous write. Không sửa trực tiếp cấu trúc blob store/database để “đặt file vào Nexus”; Maven Deploy Plugin và giao thức repository mới là đường tích hợp được kiểm soát.
+Do not fix deploy errors by granting <code>nx-admin</code> to CI or enabling anonymous write. Never modify blob store or database internals directly to "place files in Nexus"; Maven Deploy Plugin and repository protocols are the controlled integration path.
 
-## 13. Tình huống thực hành tổng hợp
+## 13. Comprehensive Practical Scenario
 
-**Bối cảnh:** nhóm phát triển <code>catalog-api</code> cần publish hai dòng artifact:
+**Context:** the <code>catalog-api</code> development team needs to publish two artifact streams:
 
-- <code>1.5.0-SNAPSHOT</code> từ nhánh tích hợp để nhóm QA thử nghiệm.
-- <code>1.4.0</code> từ commit/tag đã được duyệt để phân phối cho môi trường staging và production.
+- <code>1.5.0-SNAPSHOT</code> from the integration branch for QA testing.
+- <code>1.4.0</code> from an approved commit/tag for staging and production distribution.
 
-**Yêu cầu:** cả hai dòng đều dùng Maven Deploy Plugin, đi vào đúng hosted repository, không ghi đè release và có bằng chứng kiểm tra nội dung.
+**Requirements:** both streams use Maven Deploy Plugin, target the right hosted repositories, never overwrite releases, and retain content-verification evidence.
 
-Thực hiện:
+Execution:
 
-1. Kiểm tra Nexus có <code>maven-snapshots</code> (Version policy Snapshot) và <code>maven-releases</code> (Version policy Release); cả hai là **maven2 hosted**.
-2. Tạo service account/role publish snapshot và release riêng, với quyền tối thiểu.
-3. Cấu hình <code>distributionManagement</code> hai endpoint cùng các <code>id</code> tương ứng.
-4. Tạo <code>settings.xml</code> trên runner từ secret store; đối chiếu <code>server.id</code>, không log secret.
-5. Deploy <code>1.5.0-SNAPSHOT</code>; tìm timestamped asset và <code>maven-metadata.xml</code> trên snapshot hosted.
-6. Deploy <code>1.4.0</code> sau khi đạt các cổng kiểm thử; tìm JAR/POM trên release hosted.
-7. Tải lại artifact được publish, so SHA-256 với file đầu ra của lần build chính xác.
-8. Thử upload lại release <code>1.4.0</code> trong **repository thử nghiệm** với policy không redeploy: yêu cầu phải bị từ chối.
-9. Thử bằng account consumer chỉ đọc: phải resolve được khi có quyền read và không thể publish.
-10. Ghi release record liên kết Git commit, CI run, POM coordinate, Nexus repository, checksum, kết quả test và phê duyệt.
+1. Verify Nexus has <code>maven-snapshots</code> (Version policy Snapshot) and <code>maven-releases</code> (Version policy Release); both are **maven2 hosted**.
+2. Create separate snapshot and release publisher service accounts/roles with least privilege.
+3. Configure <code>distributionManagement</code> with both endpoints and matching <code>id</code> values.
+4. Provision <code>settings.xml</code> on the runner from the secret store; match <code>server.id</code> and never log secrets.
+5. Deploy <code>1.5.0-SNAPSHOT</code>; locate timestamped assets and <code>maven-metadata.xml</code> in the snapshot hosted repo.
+6. Deploy <code>1.4.0</code> after passing test gates; locate the JAR/POM in the release hosted repo.
+7. Re-download the published artifact and compare SHA-256 against the exact build output.
+8. Attempt to re-upload release <code>1.4.0</code> in a **test repository** with disable-redeploy policy: confirm it is rejected.
+9. Test with a read-only consumer account: verify it resolves with read permissions and cannot publish.
+10. Record a release manifest linking Git commit, CI run, POM coordinates, Nexus repository, checksum, test results, and approval.
 
-**Tiêu chí đạt:** đúng hai loại artifact đi vào đúng hosted; snapshot có metadata hợp lệ; release không bị ghi đè; quyền CI được giới hạn; mọi artifact quan trọng tải lại khớp checksum và có thể truy vết về commit.
+**Acceptance criteria:** both artifact types land in their respective hosted repos; snapshots have valid metadata; releases cannot be overwritten; CI permissions are scoped; all key artifacts match checksums upon re-download and trace back to commits.
 
-## 14. Những điểm cần nhớ và câu hỏi tự kiểm tra
+## 14. Key Takeaways and Self-Check Questions
 
-| Câu hỏi | Hướng trả lời |
+| Question | Answer Guidance |
 |---|---|
-| <code>mvn install</code> có xuất bản artifact cho nhóm không? | Không. Nó lưu vào Maven local repository; remote publication cần <code>deploy</code>. |
-| <code>distributionManagement</code> khác <code>repositories</code> thế nào? | Một bên chỉ định **nơi publish**, bên kia chỉ định **nơi resolve dependency**. |
-| <code>server.id</code> có phải URL Nexus không? | Không. Nó là khóa để Maven tra credential trong settings. |
-| Vì sao cần hosted riêng cho snapshot và release? | Hai loại version có chính sách xuất bản, ghi đè và lưu giữ khác nhau. |
-| Vì sao <code>deploy:deploy-file</code> không nên thay cho <code>mvn deploy</code> ở mọi project? | Nó phục vụ file có sẵn, thường không mang đầy đủ ngữ cảnh lifecycle và POM của project. |
-| <code>deployAtEnd</code> có bảo đảm upload nguyên tử không? | Không. Nó hoãn upload, không tự rollback một phần đã thành công. |
-| Cách xác minh publish đáng tin cậy là gì? | Kiểm tra log, truy vấn đúng hosted, tải lại JAR/POM và so checksum, ghi CI run/commit. |
+| Does <code>mvn install</code> publish artifacts for the team? | No. It installs into the local Maven repository; remote publishing requires <code>deploy</code>. |
+| How does <code>distributionManagement</code> differ from <code>repositories</code>? | One specifies **where to publish**, the other **where to resolve dependencies**. |
+| Is <code>server.id</code> a Nexus URL? | No. It is the key Maven uses to look up credentials in settings. |
+| Why maintain separate hosted repos for snapshots and releases? | The two version types have different publishing, overwrite, and retention policies. |
+| Why shouldn't <code>deploy:deploy-file</code> replace <code>mvn deploy</code> on every project? | It handles pre-built files and usually lacks the project's full lifecycle and POM context. |
+| Does <code>deployAtEnd</code> guarantee atomic uploads? | No. It defers uploads, and does not automatically roll back partial successes. |
+| How do you reliably verify a publish? | Check logs, query the target hosted repo, re-download JAR/POM and compare checksums, and record CI run/commit. |
 
-## 15. Checklist trước khi cho pipeline xuất bản thật
+## 15. Checklist Before Enabling a Production Publishing Pipeline
 
-- [ ] Nexus có **maven2 hosted** riêng cho release/snapshot; URL và version policy đúng.
-- [ ] POM khai báo <code>distributionManagement</code>; effective POM của module thực sự chứa URL dự kiến.
-- [ ] Maven Deploy Plugin version phù hợp Maven/JDK, cú pháp tham số đúng nhánh.
-- [ ] <code>settings.xml</code> có <code>server.id</code> trùng repository ID; secret được CI cung cấp an toàn.
-- [ ] Service account chỉ có quyền tối thiểu; không dùng credential admin và không cho anonymous upload.
-- [ ] Build/test/security policy đã đạt trước khi cho phép publish release.
-- [ ] Đã chạy <code>mvn clean deploy</code> vào đúng hosted, kiểm tra JAR/POM/metadata và checksum.
-- [ ] Đã thử quyền đọc của consumer và đường phân giải group/proxy khi cần.
-- [ ] Release không cho redeploy tùy tiện; snapshot có retention/cleanup được kiểm soát.
-- [ ] Đã ghi version, commit, CI run, checksum và nơi lưu artifact để phục vụ phát hành hoặc rollback.
+- [ ] Nexus has separate **maven2 hosted** repos for releases and snapshots with correct URLs and version policies.
+- [ ] POM declares <code>distributionManagement</code>; the module's effective POM contains the expected URLs.
+- [ ] Maven Deploy Plugin version matches Maven/JDK, and flag syntax matches that version line.
+- [ ] <code>settings.xml</code> has <code>server.id</code> matching repository IDs; secrets are securely provisioned by CI.
+- [ ] Service accounts have least-privilege access; no admin credentials and no anonymous uploads.
+- [ ] Build/test/security policies pass before release publishing is permitted.
+- [ ] Verified <code>mvn clean deploy</code> into the proper hosted repo, checking JAR/POM/metadata and checksums.
+- [ ] Verified consumer read permissions and group/proxy resolution where needed.
+- [ ] Releases forbid arbitrary redeploys; snapshots have controlled retention/cleanup.
+- [ ] Version, commit, CI run, checksum, and storage location are recorded for release or rollback traceability.
 
-Maven Deploy Plugin là cầu nối từ **kết quả build** sang **Nexus artifact repository**. Một quy trình publish đáng tin cậy cần cấu hình đúng đích, tài khoản phù hợp, kiểm tra artifact sau upload và ghi nguồn gốc phiên bản. Khi có những yếu tố này, CI/CD có thể phân phối Maven artifact lặp lại mà vẫn giữ khả năng kiểm toán, phát hành và khôi phục.
+Maven Deploy Plugin bridges **build outputs** to the **Nexus artifact repository**. A reliable publish pipeline requires accurate target configuration, scoped credentials, post-upload artifact verification, and version provenance tracking. With these in place, CI/CD can distribute Maven artifacts repeatably while preserving auditability, release control, and recovery.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-1. [Apache Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html): mục đích của deploy phase và deploy-file.
-2. [Apache Maven Deploy Plugin — deploy:deploy](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-mojo.html): tham số 3.x, altDeploymentRepository, deployAtEnd và skip.
-3. [Apache Maven Deploy Plugin — deploy:deploy-file](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-file-mojo.html): các tham số upload file có sẵn.
-4. [Apache Maven — Deploying over HTTP, FTP and SSH](https://maven.apache.org/guides/mini/guide-deployment-transports.html): liên hệ giữa distributionManagement và Maven settings credentials.
-5. [Sonatype Nexus Repository — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): hosted repository và cách cấu hình Maven với Nexus.
-6. [Sonatype Nexus Repository — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Version/Deployment policy và các trường repository.
+1. [Apache Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html): purpose of the deploy phase and deploy-file.
+2. [Apache Maven Deploy Plugin — deploy:deploy](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-mojo.html): 3.x parameters, altDeploymentRepository, deployAtEnd, and skip.
+3. [Apache Maven Deploy Plugin — deploy:deploy-file](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-file-mojo.html): parameters for uploading pre-built files.
+4. [Apache Maven — Deploying over HTTP, FTP and SSH](https://maven.apache.org/guides/mini/guide-deployment-transports.html): link between distributionManagement and Maven settings credentials.
+5. [Sonatype Nexus Repository — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): hosted repositories and configuring Maven with Nexus.
+6. [Sonatype Nexus Repository — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Version/Deployment policies and repository fields.
 
-Các liên kết là nguồn học tập về cơ chế chính; khi triển khai sản phẩm thật, cần đối chiếu phiên bản Maven, Deploy Plugin, Nexus Repository và các tính năng/edition đang sử dụng.
+These links are learning references for core mechanics; in production deployments, verify behavior against the exact versions and editions of Maven, Deploy Plugin, and Nexus Repository in use.

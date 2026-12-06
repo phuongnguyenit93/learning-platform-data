@@ -1,21 +1,21 @@
-# Truyền lỗi, timeout và hủy thao tác qua chuỗi xử lý
+# Propagating Errors, Timeouts, and Cancellation Through a Pipeline
 
-Một API Java nhận yêu cầu đặt hàng, đọc trạng thái từ MongoDB, kiểm tra Redis cache, gọi một dịch vụ tính phí rồi ghi lại sự kiện. Trên đường thành công, chuỗi xử lý bất đồng bộ có vẻ đơn giản: mỗi bước trả `Mono` hoặc `CompletionStage`, bước tiếp theo chờ dữ liệu rồi xử lý. Nhưng điều gì xảy ra nếu Redis mất kết nối, MongoDB phản hồi chậm, client HTTP ngắt kết nối, hoặc timeout đến **sau khi lệnh ghi đã được server áp dụng**?
+A Java API receives an order placement request, reads state from MongoDB, checks a Redis cache, calls a charging service, and logs an event. On the happy path, the asynchronous pipeline looks simple: each step returns a `Mono` or `CompletionStage`, and the next step awaits the data and processes it. Yet what happens if Redis drops its connection, MongoDB responds slowly, the HTTP client disconnects, or a timeout fires **after the server has already applied the write**?
 
-Nếu ứng dụng coi mọi timeout là “chắc chắn chưa ghi”, tự retry không giới hạn hoặc bắt mọi lỗi rồi trả dữ liệu mặc định, nó có thể tạo thanh toán trùng, làm mất lỗi cần quan sát và khiến các request tiếp tục chạy dù người dùng đã hủy. **Lỗi, hết thời gian và hủy thao tác là ba hiện tượng khác nhau**; chúng cần được truyền qua chuỗi xử lý theo những quy tắc tường minh, đồng thời phải hiểu rằng việc ngừng chờ ở client không đồng nghĩa rollback ở database.
+If the application treats every timeout as "definitely not written," retries unboundedly, or catches all errors and returns default data, it can create duplicate payments, lose observable errors, and keep requests running even after the user canceled. **Errors, timeouts, and cancellation are three distinct phenomena**; they must propagate through the pipeline under explicit rules, alongside the understanding that stopping waiting on the client does not mean a database rollback.
 
-Bài **“Truyền lỗi, timeout và hủy thao tác qua chuỗi xử lý”** thuộc chương **Bất đồng bộ và phản ứng**, module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module khảo sát cách Java truy cập NoSQL document, key–value, wide-column và graph; thực hành driver và thiết kế đọc/ghi với MongoDB, Redis, Cassandra, Neo4j, đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Bài dùng **Project Reactor** (API `Mono`/`Flux`) và Spring WebFlux làm trọng tâm; các nguyên tắc cũng áp dụng khi dùng `CompletionStage`, asynchronous driver hoặc reactive driver khác. Những API cụ thể phụ thuộc phiên bản driver/framework triển khai và phải được kiểm thử trên môi trường thật.
+The lesson **"Propagating Errors, Timeouts, and Cancellation Through a Pipeline"** belongs to the **Asynchronous and Reactive** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The module explores how Java accesses document, key–value, wide-column, and graph NoSQL stores; practicing drivers and read/write design with MongoDB, Redis, Cassandra, and Neo4j while evaluating indexes, consistency, transactions, scaling, and error handling. This lesson centers on **Project Reactor** (`Mono`/`Flux` APIs) and Spring WebFlux; the principles also apply when using `CompletionStage`, asynchronous drivers, or other reactive drivers. Exact APIs depend on the deployed driver/framework versions and must be tested in a real environment.
 
-**Kết quả mong đợi:** người học có thể thiết kế chuỗi xử lý có deadline rõ ràng, phân biệt lỗi nghiệp vụ với lỗi kỹ thuật, dùng fallback/retry đúng trường hợp, truyền tín hiệu cancellation, quản lý tài nguyên, bảo vệ những lệnh ghi có kết quả chưa xác định, đưa lỗi ra HTTP/API nhất quán và kiểm chứng bằng test thời gian ảo, lỗi mạng, tải song song và fault injection.
+**Expected outcomes:** learners can design pipelines with explicit deadlines, separate business errors from technical errors, apply fallback/retry appropriately, propagate cancellation signals, manage resources, protect writes with indeterminate outcomes, expose consistent errors at HTTP/API boundaries, and verify with virtual-time tests, network faults, concurrent load, and fault injection.
 
-## 1. Ba kết quả trên một pipeline không phải một loại sự kiện
+## 1. Three Outcomes on a Pipeline Are Not One Type of Event
 
-Reactive Streams định nghĩa luồng tín hiệu giữa `Publisher`, `Subscriber` và `Subscription`. Với Reactor:
+Reactive Streams defines signal flows between `Publisher`, `Subscriber`, and `Subscription`. With Reactor:
 
-- `onNext(value)` truyền phần tử dữ liệu. `Flux` có thể phát 0..N phần tử; `Mono` thường có 0 hoặc 1 phần tử.
-- `onComplete()` kết thúc thành công; nó không nhất thiết đồng nghĩa đã phát một value (một `Mono.empty()` là thành công nhưng rỗng).
-- `onError(Throwable)` kết thúc có lỗi; sau đó publisher không tiếp tục phát `onNext`/`onComplete`.
-- `cancel()` là tín hiệu **đi ngược từ subscriber lên upstream** để nói không còn nhu cầu nhận phần tử. Nó không phải một tín hiệu `onError` bắt buộc được phát cho downstream.
+- `onNext(value)` delivers a data element. `Flux` can emit 0..N elements; `Mono` typically emits 0 or 1 element.
+- `onComplete()` ends successfully; it does not necessarily mean a value was emitted (a `Mono.empty()` is successful yet empty).
+- `onError(Throwable)` terminates with failure; afterward the publisher emits no further `onNext`/`onComplete`.
+- `cancel()` is a signal traveling **upstream from subscriber to publisher** saying data is no longer wanted. It is not an `onError` signal required to be emitted downstream.
 
 ```text
 Subscriber / HTTP caller
@@ -32,79 +32,79 @@ MongoDB -> Redis -> External service -> map DTO
 Subscriber cancel() ----> operators ----> upstream subscription
 ```
 
-Đường trên là mô hình **logic**, không hàm ý các bước được thực thi đồng thời hay mọi nguồn đều có thể bị hủy vật lý.
+The flow above is a **logical** model, not implying steps run concurrently or that every source can be physically aborted.
 
-### So sánh theo kết quả quan sát
+### Comparison by Observed Outcome
 
-| Hiện tượng | Tín hiệu Reactor thường thấy | Điều có thể khẳng định | Không được suy diễn |
+| Phenomenon | Typical Reactor Signal | What Can Be Asserted | What Must Not Be Inferred |
 | --- | --- | --- | --- |
-| Có dữ liệu, hoàn tất | `onNext` rồi `onComplete` | Pipeline trả kết quả thành công | Các read model bên ngoài đều đã đồng bộ |
-| Không tìm được record | `onComplete` không có `onNext` | Truy vấn hoàn tất và không trả phần tử | Cluster ngừng hoạt động |
-| Lỗi validation | `onError` với lỗi input/domain | Yêu cầu không hợp lệ theo hợp đồng | Retry sẽ tự sửa input |
-| Lỗi kết nối/timeout | `onError` | Client không nhận kết quả như mong muốn | Lệnh ghi chắc chắn rollback |
-| Hủy subscription | `cancel` từ downstream | Caller không cần nhận thêm dữ liệu | Server chắc chắn ngừng lệnh hoặc xóa thay đổi |
-| Timeout operator | Thường `onError(TimeoutException)` ở downstream và cancel upstream | Hết hạn chờ theo đồng hồ operator | Đã hủy thành công tác vụ vật lý ở database |
+| Data present, finished | `onNext` then `onComplete` | Pipeline returned a successful result | External read models are already synced |
+| Record not found | `onComplete` with no `onNext` | Query completed and returned no elements | Cluster went down |
+| Validation error | `onError` with input/domain error | Request is invalid per contract | Retry will fix the input |
+| Connection/timeout error | `onError` | Client did not receive the desired result | Write definitely rolled back |
+| Subscription canceled | `cancel` from downstream | Caller no longer wants more data | Server definitely stopped command or undid changes |
+| `timeout` operator | Usually `onError(TimeoutException)` downstream and upstream cancel | Wait exceeded operator clock | Physical database task was successfully aborted |
 
-**Cancellation không phải một kết quả nghiệp vụ.** Một lệnh đã commit có thể vẫn commit dù subscriber hủy. Với luồng chỉ đọc, hủy giúp tiết kiệm việc fetch và giải phóng kết nối nếu driver hỗ trợ; với luồng ghi, cần idempotency và đối soát.
+**Cancellation is not a business outcome.** A committed command can stay committed even if the subscriber cancels. For read-only flows, cancellation saves fetching and releases connections if the driver supports it; for write flows, idempotency and reconciliation are required.
 
-## 2. Chuỗi xử lý lazy và ranh giới subscribe
+## 2. Lazy Pipelines and the Subscribe Boundary
 
-Đa số `Mono`/`Flux` được tạo từ driver reactive là **cold publishers**: mô tả công việc trước, thực thi khi có subscription. Ví dụ:
+Most `Mono`/`Flux` instances created by reactive drivers are **cold publishers**: describing work first and executing when subscribed. Example:
 
 ```java
 Mono<String> query = repository.findById(orderId)
     .map(OrderDocument::status)
     .doOnSubscribe(s -> log.debug("Order query subscribed"));
 
-// Ở đây chỉ tạo một pipeline. Khi subscription xảy ra,
-// driver mới bắt đầu tương tác theo hợp đồng của publisher.
+// Only builds a pipeline here. When subscription occurs,
+// the driver begins interacting per the publisher's contract.
 return query;
 ```
 
-Đây là snippet trong một service có `repository`, `orderId`, `log` và record `OrderDocument`; không phải class độc lập. Không kết luận mọi publisher đều cold: `share()`, `cache()`, một hot source hoặc code tự `subscribe()` có thể thay đổi lifecycle.
+This is a snippet inside a service having `repository`, `orderId`, `log`, and record `OrderDocument`; not a standalone class. Do not conclude every publisher is cold: `share()`, `cache()`, hot sources, or manual `subscribe()` calls can change the lifecycle.
 
-**Không gọi `subscribe()` thủ công ở giữa request handler** rồi trả response “thành công” ngay:
+**Never call `subscribe()` manually mid-request-handler** and return a "success" response immediately:
 
 ```java
-// SAI: tạo subscription độc lập và làm mất ranh giới lỗi/hủy.
+// WRONG: creates an independent subscription and loses error/cancel boundaries.
 public Mono<String> updateOrder(String orderId) {
     repository.updateStatus(orderId, "PAID")
-        .subscribe(); // fire-and-forget không được quản lý
+        .subscribe(); // unmanaged fire-and-forget
     return Mono.just("OK");
 }
 ```
 
-Ở đây HTTP response không biết update thành công, thất bại hay đã bị hủy. Nếu client ngắt kết nối, subscription tự tạo vẫn chạy. Với một chuỗi có ranh giới rõ, trả publisher mà framework sở hữu subscription:
+Here the HTTP response has no idea whether the update succeeded, failed, or was canceled. If the client disconnects, the self-created subscription keeps running. For a clearly bounded chain, return the publisher so the framework owns subscription:
 
 ```java
-// ĐÚNG HƯỚNG: không subscribe bên trong service.
+// RIGHT DIRECTION: do not subscribe inside the service.
 public Mono<String> updateOrder(String orderId) {
     return repository.updateStatus(orderId, "PAID")
         .thenReturn("OK");
 }
 ```
 
-Nếu nghiệp vụ **thật sự** cần background job, hãy đưa lệnh vào queue/outbox/job scheduler có cơ chế retry/checkpoint, không lấy việc tự `subscribe()` làm durable execution engine.
+If the business **genuinely** needs a background job, enqueue the command into a queue/outbox/job scheduler with retries and checkpoints rather than treating manual `subscribe()` as a durable execution engine.
 
-## 3. Phân loại lỗi trước khi chuyển đổi hoặc retry
+## 3. Classify Errors Before Transforming or Retrying
 
-Không nên viết `onErrorResume(e -> Mono.empty())` cho cả chuỗi: nó biến lỗi cơ sở dữ liệu thành “không có đơn hàng” và che mất những tín hiệu cần khắc phục.
+Never write `onErrorResume(e -> Mono.empty())` across an entire chain: it turns database failures into "no order found" and hides signals that require remediation.
 
-| Nhóm | Ví dụ | Ý nghĩa | Chính sách thường phù hợp |
+| Category | Examples | Meaning | Typically Suitable Policy |
 | --- | --- | --- | --- |
-| **Validation** | Tenant/ID rỗng, số âm, vector sai dimension | Input không hợp lệ | Trả 400/422 theo API; không retry |
-| **Not found** | Query nguồn thành công nhưng không có row | Kết quả hợp lệ, tùy nghiệp vụ | `Mono.empty()`/404, không báo outage |
-| **Business conflict** | Version CAS không khớp, trùng operation ID khác payload | Quy tắc nghiệp vụ không thỏa | 409 hoặc lỗi domain rõ; không retry mù |
-| **Authentication/authorization** | Token thiếu quyền, caller sai tenant | Không được phép | 401/403 theo chính sách; không fallback qua nguồn khác |
-| **Transient infrastructure** | Một node tạm unavailable, network reset | Có thể hồi phục | Retry có hạn nếu thao tác an toàn |
-| **Timeout/read budget** | Đọc chậm vượt SLA | Không kịp trả kết quả | Lỗi deadline, fallback đọc nếu chấp nhận được |
-| **Write outcome unknown** | Mất response sau khi gửi lệnh ghi | Chưa biết lệnh đã commit chưa | Trả UNKNOWN/tra operation ID, đối soát |
-| **Serialization/schema** | Sai kiểu, field mất, codec không hợp lệ | Lỗi contract/code/dữ liệu | Sửa producer/schema; không retry vô hạn |
-| **Cancellation** | Client đóng kết nối, `take` đủ phần tử | Không còn demand | Cleanup, quan sát; không coi là exception nghiệp vụ |
+| **Validation** | Empty tenant/ID, negative number, wrong vector dimension | Invalid input | Return 400/422 per API; do not retry |
+| **Not found** | Authoritative query succeeds with zero rows | Valid result, domain-dependent | `Mono.empty()`/404, do not report outage |
+| **Business conflict** | CAS version mismatch, duplicate operation ID with different payload | Business rule unsatisfied | 409 or clear domain error; no blind retry |
+| **Authentication/authorization** | Token lacks permission, caller wrong tenant | Unauthorized/forbidden | 401/403 per policy; never fall back across sources |
+| **Transient infrastructure** | Node temporarily unavailable, network reset | Potentially recoverable | Bounded retry if operation is safe |
+| **Timeout/read budget** | Slow read exceeds SLA | Could not return in time | Deadline error, read fallback if acceptable |
+| **Write outcome unknown** | Lost response after sending write | Unknown whether commit occurred | Return UNKNOWN/inspect operation ID, reconcile |
+| **Serialization/schema** | Type mismatch, missing field, invalid codec | Contract/code/data bug | Fix producer/schema; never retry infinitely |
+| **Cancellation** | Client closed connection, `take` satisfied | No remaining demand | Cleanup, observe; do not treat as business exception |
 
-Đường reactive nên ánh xạ ngoại lệ driver tới **những loại lỗi ổn định ở application boundary**. Không để business layer phụ thuộc vào việc mọi lỗi có chữ “timeout” đều tương đương. Một lỗi timeout trước khi gửi và timeout sau khi server commit cần xử lý khác nhau, nhưng exception đôi khi không cung cấp đủ bằng chứng để phân biệt: đó là lý do phải có `operationId` và readback.
+The reactive boundary should map driver exceptions to **stable error types at the application boundary**. Do not let the business layer treat every error containing the word "timeout" identically. A pre-send timeout and a post-commit timeout require different handling, yet an exception alone sometimes lacks proof to distinguish them: that is why `operationId` and read-back are necessary.
 
-### Định nghĩa kết quả rõ ràng cho lệnh ghi
+### Defining Explicit Outcomes for Write Commands
 
 ```java
 public sealed interface WriteOutcome
@@ -120,24 +120,24 @@ public sealed interface WriteOutcome
 }
 ```
 
-`Unknown` không phải “chắc chắn thất bại”, cũng không phải “đã thành công”. Nó yêu cầu một đường tra cứu trạng thái dựa vào định danh thao tác bền vững.
+`Unknown` is neither "definitely failed" nor "already succeeded." It requires a status-lookup path anchored on a durable operation identifier.
 
-## 4. Operator xử lý lỗi trong Reactor: chọn đúng vị trí
+## 4. Error-Handling Operators in Reactor: Choose the Right Placement
 
-Những operator quan trọng:
+Key operators:
 
-| Operator | Tác dụng | Lưu ý |
+| Operator | Effect | Note |
 | --- | --- | --- |
-| `doOnError` | Quan sát/log/metrics lỗi, **không nuốt lỗi** | Tránh đưa bí mật/raw payload vào log |
-| `onErrorMap` | Chuyển lỗi kỹ thuật sang loại lỗi khác | Giữ `cause` và context an toàn |
-| `onErrorResume` | Thay nhánh lỗi bằng publisher khác | Chỉ áp dụng cho loại lỗi có fallback hợp lệ |
-| `onErrorReturn` | Trả một value mặc định sau lỗi | Có thể che dữ liệu sai nếu dùng cho nghiệp vụ quan trọng |
-| `onErrorComplete` | Chuyển lỗi thành hoàn tất rỗng | Chỉ khi mất dữ liệu được chấp nhận tường minh |
-| `doFinally` | Quan sát terminal reason: complete/error/cancel | Lúc nằm upstream/downstream timeout có thể thấy lý do khác nhau |
-| `retryWhen` | Subscribe lại upstream khi lỗi được chọn | Có thể chạy lại những side effects trong upstream |
-| `timeout` | Chuyển việc chờ quá hạn thành lỗi hoặc nhánh dự phòng | Thường cancel upstream; không bảo đảm rollback DB |
+| `doOnError` | Observe/log/record error metrics, **never swallows error** | Avoid logging secrets or raw payloads |
+| `onErrorMap` | Translate technical error into another exception type | Preserve `cause` and safe context |
+| `onErrorResume` | Replace error branch with another publisher | Apply only to error classes with valid fallbacks |
+| `onErrorReturn` | Emit a default value after error | Can mask bad data in critical business paths |
+| `onErrorComplete` | Turn error into empty completion | Only when data loss is explicitly acceptable |
+| `doFinally` | Observe terminal reason: complete/error/cancel | Upstream vs downstream of `timeout` may see different reasons |
+| `retryWhen` | Re-subscribe upstream on selected errors | Can re-run upstream side effects |
+| `timeout` | Turn overdue wait into error or fallback branch | Usually cancels upstream; does not guarantee DB rollback |
 
-### Ví dụ: cache Redis có thể bỏ qua, MongoDB thì không
+### Example: Redis Cache Can Be Skipped, MongoDB Cannot
 
 ```java
 Mono<OrderView> fromCache = redis.get(cacheKey)
@@ -151,9 +151,9 @@ Mono<OrderView> fromSource = Mono.defer(
 return fromCache.switchIfEmpty(fromSource);
 ```
 
-Đây là pseudocode theo abstraction `redis`/`mongo`/`mapCachedOrder`, không phải method API của một Java driver cụ thể. Chính sách là: **chỉ khi cache tạm lỗi hoặc cache miss**, đọc từ nguồn. Một lỗi quyền truy cập hoặc mã hóa dữ liệu cache không được mặc định coi là miss nếu điều đó làm mất cảnh báo an toàn.
+This is pseudocode using `redis`/`mongo`/`mapCachedOrder` abstractions, not a specific Java driver's API methods. Policy: **only on transient cache failure or cache miss**, read from source. An authorization or cache-decryption failure must not silently count as a miss if doing so hides security alerts.
 
-### Operator đặt ở đâu thay đổi phạm vi
+### Operator Placement Changes Scope
 
 ```java
 return redisLookup()
@@ -161,29 +161,29 @@ return redisLookup()
     .switchIfEmpty(mongoLookup());
 ```
 
-Khối fallback chỉ xử lý lỗi ở Redis. Nhưng:
+The fallback covers only Redis failures. By contrast:
 
 ```java
 return redisLookup()
     .switchIfEmpty(mongoLookup())
-    .onErrorResume(e -> Mono.empty()); // NGUY HIỂM nếu áp cho mọi lỗi
+    .onErrorResume(e -> Mono.empty()); // DANGEROUS if applied to all errors
 ```
 
-Cách thứ hai có thể che cả lỗi MongoDB và làm API trả 404 sai. Với nhiều store, **scope của operator là một quyết định kiến trúc**, không chỉ là cú pháp.
+The second version can mask MongoDB failures and cause the API to return false 404s. Across multiple stores, **operator scope is an architectural decision**, not mere syntax.
 
-### Vì sao tránh `onErrorContinue` tùy tiện?
+### Why Avoid Arbitrary `onErrorContinue`?
 
-`onErrorContinue` có ngữ nghĩa phụ thuộc operator hỗ trợ, có thể ảnh hưởng upstream theo cách khó dự đoán và làm mất record mà không có báo cáo đầy đủ. Nếu pipeline xử lý nhiều sự kiện độc lập và cho phép bỏ qua một sự kiện lỗi, hãy xử lý **bên trong từng nhánh** `flatMap`/`concatMap`, phát một kết quả `Success/Failure` có event ID, rồi tổng hợp có kiểm soát. Đừng biến lỗi bất kỳ thành mất dữ liệu âm thầm.
+`onErrorContinue` has operator-dependent semantics, can affect upstream unpredictably, and silently drops records without complete reporting. When processing independent events where one bad item may be skipped, handle errors **inside each inner branch** of `flatMap`/`concatMap`, emit a `Success/Failure` outcome carrying the event ID, and aggregate in a controlled way. Never turn arbitrary errors into silent data loss.
 
-## 5. Timeout ở ba lớp: driver, thao tác và deadline toàn yêu cầu
+## 5. Timeouts at Three Layers: Driver, Operation, and Whole-Request Deadline
 
-Một HTTP request có thể gọi Redis, MongoDB và dịch vụ HTTP khác. Có ít nhất ba khái niệm thời gian:
+An HTTP request may call Redis, MongoDB, and another HTTP service. There are at least three time concepts:
 
-1. **Connect/pool timeout:** thời gian chờ DNS/TCP/TLS hoặc lấy connection từ pool; tùy client/driver.
-2. **Operation timeout:** thời gian chờ một lệnh đọc/ghi trả kết quả (đôi khi còn có server-side max-time/statement timeout).
-3. **End-to-end deadline:** tổng thời gian tối đa mà request được phép dùng, gồm mọi bước, retry, backoff và serialization.
+1. **Connect/pool timeout:** wait time for DNS/TCP/TLS or borrowing a connection from the pool; client/driver-dependent.
+2. **Operation timeout:** wait time for a read/write command to return (sometimes complemented by server-side max-time/statement timeout).
+3. **End-to-end deadline:** maximum total time a request may spend, covering all steps, retries, backoff, and serialization.
 
-Ví dụ SLO: toàn request tối đa `900 ms`, Redis tối đa `120 ms`, MongoDB tối đa `500 ms`, còn lại dành cho mapping, queue, network và overhead.
+Example SLO: whole request max `900 ms`, Redis max `120 ms`, MongoDB max `500 ms`, remainder for mapping, queueing, network, and overhead.
 
 ```text
 HTTP request budget:                      900 ms
@@ -198,7 +198,7 @@ HTTP request budget:                      900 ms
 Any operation waiting beyond outer 900 ms -> request timeout
 ```
 
-Đây là **ngân sách minh họa**, không phải chuẩn cố định. Không cộng tất cả timeouts như thể từng bước luôn bắt đầu tại T0; deadline phải được đo trên đồng hồ đơn điệu theo thời gian còn lại và được truyền hoặc thực thi xuyên các thành phần khi cần.
+This is an **illustrative budget**, not a fixed standard. Never sum all timeouts as if every step always starts at T0; deadlines must be tracked on a monotonic clock against remaining time and propagated or enforced across components as needed.
 
 ### Reactor `timeout(Duration)`
 
@@ -207,17 +207,17 @@ return repository.findById(orderId)
     .timeout(Duration.ofMillis(300));
 ```
 
-Nếu nguồn chưa phát tín hiệu đáp ứng trước giới hạn, Reactor tạo lỗi `TimeoutException` và thường hủy subscription upstream. Điều đó **không chứng minh** driver đã ngắt request vật lý hoặc database đã không thực thi lệnh.
+If the source does not signal in time, Reactor produces `TimeoutException` and typically cancels the upstream subscription. That **does not prove** the driver physically aborted the request or that the database skipped executing the command.
 
-`timeout` của Reactor không thay cho tất cả cấu hình connect timeout, request timeout hoặc server-side deadline. Cần dùng giới hạn ở **nhiều lớp** để tránh tích tụ connection pool và những thao tác đã hết hữu ích.
+Reactor's `timeout` does not replace connect timeouts, request timeouts, or server-side deadlines. Enforce bounds at **multiple layers** to avoid connection-pool accumulation and wasted overdue work.
 
-### Lưu ý về `timeout` trên Flux
+### Note on `timeout` Over `Flux`
 
-Với `Flux`, overload timeout theo Duration thường đo **khoảng chờ tín hiệu tiếp theo**, không nhất thiết giới hạn tổng thời gian xuất hết một triệu dòng. Một Flux phát mỗi 100 ms có thể chạy mãi dù có `timeout(Duration.ofSeconds(1))`. Muốn deadline tuyệt đối cho luồng dài, cần thiết kế thêm deadline/cancel theo ngữ cảnh, hoặc chia thành các trang/chunk có thời hạn rõ. Đừng coi “không idle quá 1 giây” là “tổng request không quá 1 giây”.
+With `Flux`, the `Duration` timeout overload usually measures **idle gap until the next signal**, not necessarily total duration to emit a million rows. A `Flux` emitting every 100 ms can run forever despite `timeout(Duration.ofSeconds(1))`. To enforce a hard deadline on long streams, add contextual deadlines/cancellations or split into timed pages/chunks. Do not confuse "never idle over 1 second" with "total request under 1 second."
 
-## 6. Timeout bên trong, bên ngoài retry: thứ tự thay đổi ngân sách
+## 6. Timeout Inside vs Outside Retry: Order Changes the Budget
 
-Xét một phép đọc HTTP:
+Consider an HTTP read:
 
 ```java
 import java.time.Duration;
@@ -241,7 +241,7 @@ public final class CatalogReader {
                 .build(productId))
             .retrieve()
             .bodyToMono(String.class)
-            // Giới hạn chờ trên mỗi attempt.
+            // Bound wait per attempt.
             .timeout(Duration.ofMillis(180))
             .retryWhen(Retry.backoff(2, Duration.ofMillis(60))
                 .maxBackoff(Duration.ofMillis(150))
@@ -249,43 +249,43 @@ public final class CatalogReader {
                 .filter(error ->
                     error instanceof TimeoutException
                     || error instanceof WebClientRequestException))
-            // Giới hạn toàn bộ attempts + backoff.
+            // Bound all attempts + backoff.
             .timeout(Duration.ofMillis(600));
     }
 }
 ```
 
-Ví dụ chỉ retry **GET được định nghĩa là read-only** khi timeout hoặc lỗi request network mà adapter đánh giá phù hợp. Nó **không retry mọi HTTP 4xx/5xx**; muốn retry 429/503 phải phân loại chính xác và tôn trọng `Retry-After`/rate limit. API có thể trả body rỗng hợp lệ hay không phụ thuộc hợp đồng, cần bổ sung xử lý status/body ở tầng ứng dụng.
+This example retries only a **GET defined as read-only** upon timeout or request network failure deemed eligible by the adapter. It **does not retry arbitrary HTTP 4xx/5xx**; retrying 429/503 requires strict classification and honoring `Retry-After`/rate limits. Whether empty responses are valid depends on the API contract, requiring application-level status/body checks.
 
-`Retry.backoff(2, ...)` cho phép **tối đa hai lần retry sau lần đầu** theo hợp đồng Reactor phổ biến; tổng thời gian thực tế còn phụ thuộc scheduling, transport và thời gian từng attempt. `timeout(600 ms)` đặt **sau** retry giới hạn tổng chuỗi trong ví dụ.
+`Retry.backoff(2, ...)` allows **at most two retries after the initial attempt** per standard Reactor contracts; actual total elapsed time also depends on scheduling, transport, and attempt durations. `timeout(600 ms)` placed **after** `retryWhen` caps the total chain in this example.
 
-### Hai cách đặt timeout không tương đương
+### Two Timeout Placements Are Not Equivalent
 
 ```java
-// Timeout cho TỪNG lần subscribe/attempt:
+// Timeout for EACH subscribe/attempt:
 source.timeout(Duration.ofMillis(200))
       .retryWhen(retrySpec);
 
-// Timeout cho TOÀN chuỗi bao gồm mọi lần retry:
+// Timeout for the ENTIRE chain including all retries:
 source.retryWhen(retrySpec)
       .timeout(Duration.ofMillis(500));
 ```
 
-Nếu chỉ có cách thứ nhất, mỗi retry có thêm thời gian chờ và tổng deadline dễ vượt ngân sách. Nếu chỉ có cách thứ hai, từng attempt có thể chiếm gần hết thời gian trước khi kết thúc. Trong hệ thực, thường cần **cả per-attempt budget và end-to-end deadline**, cùng giới hạn từ driver.
+With only the first placement, every retry gets a fresh wait window and total duration easily blows the budget. With only the second, one attempt can consume nearly the whole budget before failing. Real systems usually need **both per-attempt budgets and an end-to-end deadline**, alongside driver limits.
 
-### Retry có thể lặp lại công việc đã xảy ra
+### Retries Can Repeat Already-Executed Work
 
-`retryWhen` subscribe lại toàn bộ upstream thuộc scope của nó. Nếu upstream chứa `chargeCard()`, tạo event với ID mới hoặc ghi không idempotent, retry có thể nhân tác dụng phụ. Đặt retry càng rộng, càng nhiều bước có nguy cơ được thực hiện lại. Chính sách hợp lệ phải gắn với **idempotency của thao tác** và ranh giới transaction, không chỉ dựa vào loại exception.
+`retryWhen` re-subscribes to the entire upstream within its scope. If upstream contains `chargeCard()`, creates an event with a new ID, or performs a non-idempotent write, retries multiply side effects. The broader the retry scope, the more steps risk re-execution. Valid policies must tie to **operation idempotency** and transaction boundaries, not just exception classes.
 
-## 7. Cancellation đi qua chuỗi xử lý như thế nào?
+## 7. How Cancellation Propagates Through a Pipeline
 
-Cancellation có thể đến từ:
+Cancellation can come from:
 
-- HTTP client đóng kết nối, hoặc framework quyết định response không còn người nhận.
-- Downstream dùng `take(1)`, `next()` hoặc `switchMap` chuyển sang một yêu cầu mới.
-- `timeout` yêu cầu hủy upstream sau khi hết hạn chờ.
-- Một nhánh `flatMap` gặp lỗi và tổ hợp operator quyết định hủy các nhánh khác.
-- Ứng dụng chủ động dispose subscription khi shutdown hoặc thay nhiệm vụ.
+- An HTTP client closing the connection, or the framework deciding the response has no recipient left.
+- Downstream using `take(1)`, `next()`, or `switchMap` switching to a newer request.
+- `timeout` requesting upstream cancellation after expiration.
+- One `flatMap` branch failing and the combinator canceling sibling branches.
+- The application explicitly disposing a subscription on shutdown or reassignment.
 
 ```text
 HTTP client disconnect
@@ -306,9 +306,9 @@ Driver attempts to release resources/stop further work
         +--> MAY NOT undo a write already applied by server
 ```
 
-Điều kiện quan trọng ở đây là "**nếu cancellation được truyền tiếp**". Các operator biến luồng thành hot/shared, một thư viện chuyển đổi future, hoặc một `subscribe()` tự tạo có thể làm luồng thật tiếp tục chạy. Với WebFlux, thông thường subscription gắn với request/response, nhưng không hứa mọi proxy, filter, client hoặc driver dừng tức thì tại thời điểm TCP disconnect.
+The crucial condition is "**if cancellation is propagated**." Operators making streams hot/shared, future-bridging libraries, or manual `subscribe()` calls can keep real work running. In WebFlux, subscriptions normally bind to request/response lifecycles, yet proxies, filters, clients, or drivers are not guaranteed to halt immediately at the instant of TCP disconnect.
 
-### `doOnCancel` và `doFinally`
+### `doOnCancel` and `doFinally`
 
 ```java
 import java.time.Duration;
@@ -324,24 +324,24 @@ return source
         metrics.count("http.pipeline.terminal", signal.name()));
 ```
 
-Đây là snippet dùng abstraction `metrics` của ứng dụng. Khi `timeout` xảy ra, `source` ở **upstream** có thể thấy `CANCEL`, trong khi `doFinally` ở **downstream của timeout** thường thấy `ON_ERROR` do `TimeoutException`. Vì vậy không nên thống kê “hủy yêu cầu” bằng cách đếm tất cả lỗi timeout như một event cancellation của client.
+This snippet uses an application `metrics` abstraction. When `timeout` fires, `source` **upstream** observes `CANCEL`, whereas `doFinally` **downstream of timeout** typically observes `ON_ERROR` from `TimeoutException`. Never measure "client cancellations" by counting every timeout error as a client-initiated cancel.
 
-### Không được nhầm `dispose()` với rollback
+### Never Confuse `dispose()` with Rollback
 
-Một lệnh như:
+A snippet such as:
 
 ```java
 Disposable d = mongoUpdate.subscribe();
 d.dispose();
 ```
 
-không tạo transaction rollback tự động. Nếu MongoDB đã nhận và áp dụng update trước `dispose()`, thay đổi có thể tồn tại. Mã trên còn là anti-pattern vì tự subscribe mà không quản lý kết quả. Tương tự, `CompletableFuture.cancel(true)` không phải lệnh rollback chắc chắn cho Cassandra hay Neo4j.
+does not automatically trigger a transaction rollback. If MongoDB already received and applied the update before `dispose()`, the mutation persists. This code is also an anti-pattern because it subscribes manually without managing the result. Similarly, `CompletableFuture.cancel(true)` is not a guaranteed rollback for Cassandra or Neo4j.
 
-## 8. Quản lý tài nguyên khi hoàn tất, lỗi và hủy
+## 8. Managing Resources on Completion, Error, and Cancellation
 
-Tài nguyên cần giải phóng có thể gồm cursor, session, transaction, stream decoder, network connection hoặc lease. Không chỉ test happy path. Reactive API thường quản lý resource lifecycle khi subscription kết thúc, nhưng nếu ứng dụng **tự tạo tài nguyên bất đồng bộ**, phải dùng cơ chế lifecycle phù hợp.
+Resources needing release can include cursors, sessions, transactions, stream decoders, network connections, or leases. Never test only the happy path. Reactive APIs generally manage resource lifecycles when subscriptions end, yet if the application **creates asynchronous resources manually**, it must use proper lifecycle constructs.
 
-`Flux.usingWhen` cho phép tổ chức acquire/use/cleanup theo ba đường complete, error, cancel. Ví dụ hợp đồng giả lập:
+`Flux.usingWhen` structures acquire/use/cleanup across complete, error, and cancel. Illustrative contract example:
 
 ```java
 import java.util.Objects;
@@ -373,25 +373,25 @@ public final class CursorStream {
 }
 ```
 
-Đoạn này **mô tả abstraction**: adapter thực tế phải cung cấp `Supplier<Mono<AsyncCursor>>` mở cursor với lifecycle đúng driver, và bảo đảm `close()` idempotent theo hợp đồng. `Mono.defer` chỉ gọi factory khi có subscription. Đây là cách đọc ba nhánh cleanup của `usingWhen`; việc đóng thành công hay lỗi vẫn tùy source và network.
+This **illustrates the abstraction**: a real adapter must supply a `Supplier<Mono<AsyncCursor>>` opening cursors per driver lifecycle and make `close()` idempotent per contract. `Mono.defer` invokes the factory only upon subscription. This shows the three cleanup branches of `usingWhen`; whether closing succeeds or errors still depends on source and network.
 
-Cần phân biệt:
+Distinguish:
 
-- **Resource cleanup**: đóng cursor/session, release buffer, giải phóng thread/connection.
-- **Transaction rollback**: cơ chế server/backend đảm bảo các mutation chưa commit được hủy theo phạm vi transaction.
-- **Business compensation**: hoàn tác tác dụng ngoài transaction, ví dụ hoàn tiền hoặc hủy reservation, thường cần workflow độc lập.
+- **Resource cleanup**: closing cursors/sessions, releasing buffers, freeing threads/connections.
+- **Transaction rollback**: server/backend mechanism canceling uncommitted mutations within transaction scope.
+- **Business compensation**: undoing effects outside a transaction, e.g., issuing refunds or canceling reservations, usually via an independent workflow.
 
-Một lời gọi `close()` hay `cancel()` không đồng thời thực hiện cả ba loại công việc.
+One `close()` or `cancel()` call does not perform all three at once.
 
-### Không phát tán Result ra ngoài vòng đời transaction
+### Do Not Leak `Result` Outside Transaction Lifetime
 
-Không tạo reactive/async stream bao quanh `Result` rồi đóng session trước khi caller tiêu thụ hết. Với MongoDB Reactive Streams, Neo4j reactive API và Cassandra paging, phải kiểm tra publisher/cursor thuộc lifecycle nào và cancellation có giải phóng resources đúng không. Với luồng dài, chia trang/chunk và deadline ngắn thay vì giữ giao dịch trong hàng giờ.
+Never create a reactive/async stream wrapping `Result` and close the session before the caller consumes everything. With MongoDB Reactive Streams, Neo4j reactive APIs, and Cassandra paging, verify which lifecycle owns the publisher/cursor and whether cancellation releases resources cleanly. For long flows, use paging/chunks and short deadlines rather than holding transactions open for hours.
 
-## 9. Ví dụ Java hoàn chỉnh: Redis cache là tùy chọn, MongoDB là nguồn
+## 9. Complete Java Example: Redis Cache Is Optional, MongoDB Is Authoritative
 
-Một truy vấn trạng thái đơn hàng chỉ đọc có thể dùng Redis để tăng tốc, nhưng khi Redis không phục vụ vẫn được phép đọc từ MongoDB. Ngược lại, nếu MongoDB — nguồn có thẩm quyền — thất bại, **không** được trả “đơn không tồn tại” chỉ để giấu lỗi.
+A read-only order status query can use Redis for speed, yet when Redis is unavailable it may still read from MongoDB. Conversely, if MongoDB — the authoritative source — fails, **never** return "order not found" just to hide the error.
 
-Dùng Spring Data MongoDB Reactive và Spring Data Redis Reactive:
+Using Spring Data MongoDB Reactive and Spring Data Redis Reactive:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -399,7 +399,7 @@ import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
 import reactor.core.publisher.Mono;
 
-// File riêng hoặc package của persistence adapter.
+// Separate file or persistence adapter package.
 @Document("orders")
 record OrderDocument(
     @Id String id,
@@ -415,7 +415,7 @@ interface ReactiveOrderRepository
 }
 ```
 
-Service có kiểm soát timeout và fallback:
+Service with controlled timeouts and fallback:
 
 ```java
 import java.time.Duration;
@@ -441,7 +441,7 @@ public final class ReactiveOrderReader {
         checkKey(authorizedTenant, "tenantId");
         checkKey(orderId, "orderId");
 
-        // Chỉ dùng định dạng này vì input được whitelist ký tự.
+        // Use this format only because inputs are character-whitelisted.
         String cacheKey = "order-status:"
             + authorizedTenant + ":" + orderId;
 
@@ -478,37 +478,37 @@ public final class ReactiveOrderReader {
 }
 ```
 
-**Giả định của ví dụ:**
+**Assumptions in this example:**
 
-- `authorizedTenant` đến từ security context do backend xác thực; không tin tenant tùy ý do client gửi.
-- Regex chỉ phù hợp với **hợp đồng ID minh họa**. Nếu ID thực cho phép dấu `:`, Unicode hoặc giá trị dài hơn, thiết kế một canonical encoder cho cache key, không tự động cắt dữ liệu hợp lệ.
-- `ReactiveOrderRepository` và MongoDB schema có các field tương ứng; cần index trên `(tenantId,orderId)` theo access pattern và unique constraint nếu đây là business key duy nhất.
-- Redis được dùng như cache **có thể bỏ qua** trong use case này. Fallback chỉ áp dụng với timeout/resource failure đã chọn. Lỗi decode, lỗi quyền và logic bất thường **không** bị âm thầm nuốt.
-- Cache có thể cũ hơn MongoDB. Nếu request đòi read-your-write hoặc độ mới tuyệt đối, không được dùng cache chỉ vì nó khỏe; cần version/invalidation policy và hợp đồng đọc khác.
-- `switchIfEmpty(Mono.defer(...))` làm nhánh MongoDB chỉ được subscribe khi cache miss hoặc lỗi cache đã được chuyển thành empty.
-- Timeout ngoài cùng bảo vệ thời gian tổng trong scope pipeline. Nếu HTTP gateway có deadline ngắn hơn, phải chỉnh ngân sách đồng bộ.
-- Đây là **đường đọc**, có thể bỏ qua cache. Không lấy chính sách này áp nguyên xi lên các phép ghi thanh toán.
+- `authorizedTenant` comes from a backend-authenticated security context; never trust arbitrary client-supplied tenants.
+- The regex suits only the **illustrative ID contract**. If real IDs allow `:`, Unicode, or longer values, design a canonical cache-key encoder instead of silently truncating valid data.
+- `ReactiveOrderRepository` and the MongoDB schema define matching fields; create an index on `(tenantId,orderId)` per the access pattern and a unique constraint if this is a unique business key.
+- Redis acts as a **skippable** cache in this use case. Fallback applies strictly to selected timeout/resource failures. Decode errors, permission errors, and unexpected logic bugs are **not** silently swallowed.
+- The cache can lag behind MongoDB. If a request requires read-your-write or strict freshness, do not serve cache just because it is healthy; use a versioning/invalidation policy and a different read contract.
+- `switchIfEmpty(Mono.defer(...))` ensures the MongoDB branch is subscribed only on cache miss or converted cache error.
+- The outermost timeout protects total pipeline duration. If an HTTP gateway enforces a shorter deadline, align budgets consistently.
+- This is a **read path** where cache can be skipped. Never copy this policy verbatim onto payment writes.
 
-### Vì sao không trả `onErrorReturn("UNKNOWN")`?
+### Why Not Return `onErrorReturn("UNKNOWN")`?
 
-Nếu MongoDB timeout, `OrderView(status="UNKNOWN")` có thể bị hiểu thành trạng thái nghiệp vụ thật. Trạng thái “không biết do hệ thống lỗi” khác với “đơn hàng đang ở trạng thái UNKNOWN” được lưu trong database. API cần biểu diễn **source unavailable** hoặc outcome chưa rõ riêng, không ngụy tạo domain state.
+If MongoDB times out, `OrderView(status="UNKNOWN")` can be mistaken for a real business status. "Unknown due to system error" differs from "order stored in state UNKNOWN." The API must represent **source unavailable** or indeterminate outcomes distinctly instead of fabricating domain state.
 
-## 10. Lệnh ghi timeout: kết quả chưa xác định và idempotency
+## 10. Write Timeout: Indeterminate Outcomes and Idempotency
 
-Đọc chậm thường có thể retry (theo deadline và tính nhất quán), nhưng ghi có thể đã tạo tác dụng ngay trước lúc client thấy timeout.
+Slow reads can often be retried (within deadlines and consistency rules), whereas writes may have taken effect right before the client timed out.
 
 ```text
-T0  API nhận operationId=op-9001
-T1  MongoDB nhận UPDATE Order version=4 -> 5
-T2  MongoDB commit thay đổi
-T3  Network response bị mất
-T4  Reactor timeout, cancel subscription
-T5  Client gửi lại operation
+T0  API receives operationId=op-9001
+T1  MongoDB receives UPDATE Order version=4 -> 5
+T2  MongoDB commits change
+T3  Network response is lost
+T4  Reactor times out, cancels subscription
+T5  Client re-sends operation
 ```
 
-Nếu lần gửi lại dùng một `operationId` mới hoặc thực hiện `counter += 1` không điều kiện, có thể tăng hai lần. Nếu lệnh cần cập nhật hai tài liệu, chỉ vì Reactor chain chứa `then(...)` không có nghĩa hai thao tác được transaction hóa.
+If the retry uses a new `operationId` or runs `counter += 1` unconditionally, it can double-increment. If the command updates two documents, having `then(...)` in a Reactor chain does not wrap both operations in a transaction.
 
-### Ví dụ conditional update một document MongoDB
+### Conditional Update Example on One MongoDB Document
 
 ```java
 import java.time.Duration;
@@ -581,38 +581,38 @@ public final class ReactiveOrderWriter {
 }
 ```
 
-Ví dụ dùng overload `ReactiveMongoTemplate.updateFirst(Query,Update,String collectionName)` và giả định collection `orders` chứa đúng schema. **Cần bổ sung** validation input/tenant, đối soát operation ID, constraint business key, xử lý lỗi network khác, logging và quyền. Nó chỉ bảo vệ điều kiện nguyên tử của **một document**, không tạo outbox transaction cùng document khác.
+This uses `ReactiveMongoTemplate.updateFirst(Query,Update,String collectionName)` and assumes `orders` matches the schema. **You must still add** input/tenant validation, `operationId` reconciliation, business-key constraints, handling of other network errors, logging, and authorization. It protects atomic conditions on **one document** only, without creating an outbox transaction with another document.
 
-Nếu `getModifiedCount()==0`, có thể không tìm thấy order, version/status không khớp hoặc tenant không đúng. Repository không nên tự đặt tên tất cả là “đã ghi rồi”; cần readback theo quyền để phân loại business conflict. Nếu kết quả update bị timeout, `UnknownWriteOutcomeException` chỉ chỉ ra **không biết**, không tự xác nhận rollback. Ngoài timeout, một số lỗi transport cũng có thể gây kết quả chưa rõ và cần phân loại theo driver error semantics.
+If `getModifiedCount()==0`, the order may be missing, version/status mismatched, or tenant wrong. The repository must not label all of them "already written"; perform an authorized read-back to classify business conflicts. If the update times out, `UnknownWriteOutcomeException` signals only **unknown**, not confirming rollback. Beyond timeouts, certain transport failures also leave unknown outcomes and must be classified per driver error semantics.
 
-### Một write phải giữ operation ID bền
+### A Write Must Carry a Durable `operationId`
 
-Để retry an toàn dài hạn:
+For safe long-term retries:
 
-1. Caller cấp hoặc nhận `operationId` ổn định gắn với một ý định nghiệp vụ.
-2. Server ghi `operationId`/payload hash và kết quả vào một marker/ledger phù hợp, tốt nhất **cùng transaction** với mutation nếu dữ liệu nằm trong một database hỗ trợ.
-3. Khi gặp timeout, API trả trạng thái chưa rõ hoặc đối soát marker và business version.
-4. Request lặp cùng ID nhưng payload khác phải báo **IDEMPOTENCY_CONFLICT**.
-5. Chỉ retry những thao tác có mô tả idempotent và giới hạn thời gian/tổng lần thử.
+1. Caller provides or receives a stable `operationId` tied to one business intent.
+2. Server records `operationId`/payload hash and outcome in an appropriate marker/ledger, ideally **within the same transaction** as the mutation when the datastore supports it.
+3. On timeout, the API returns an unknown status or reconciles marker and business version.
+4. Reusing the same ID with a different payload must raise **IDEMPOTENCY_CONFLICT**.
+5. Retry only operations with idempotent descriptions and bounded time/attempt limits.
 
-Nếu dùng MongoDB multi-document transaction để ghi Order + Outbox, phải cấu hình transaction manager/reactive session context và topology phù hợp; khi timeout/cancel cũng không được suy ra client biết chắc commit outcome. Redis, Cassandra, Neo4j hay dịch vụ thanh toán vẫn nằm ngoài transaction MongoDB.
+When using a MongoDB multi-document transaction for Order + Outbox, configure the reactive transaction manager/session context and compatible topology; on timeout/cancel, never assume the client knows the commit outcome. Redis, Cassandra, Neo4j, and payment providers remain outside the MongoDB transaction.
 
-## 11. Reactive driver không đồng nhất với bất kỳ API async nào
+## 11. Reactive Drivers Are Not Uniform Across Async APIs
 
-Trong module này, các driver có mô hình lập trình và tính năng khác nhau:
+In this module, drivers differ in programming models and capabilities:
 
-| Công nghệ | Một đường Java thường gặp | Điểm cần kiểm chứng khi truyền lỗi/hủy |
+| Technology | Common Java Path | What to Verify When Propagating Errors/Cancellations |
 | --- | --- | --- |
-| **MongoDB** | MongoDB Reactive Streams Driver hoặc Spring Data ReactiveMongoTemplate | Subscription/cursor lifecycle, operation timeout, write concern/transaction outcome |
-| **Redis** | Lettuce reactive API, Spring Data Reactive Redis | Cache fallback vs command bắt buộc, TCP/pool timeout, lệnh đã gửi và cancellation |
-| **Cassandra** | Java Driver async `CompletionStage`; reactive wrapper tùy thư viện | Future cancellation có thật sự ngừng in-flight CQL? page fetch, CL và unknown write outcome |
-| **Neo4j** | Neo4j Java Driver reactive/async API theo phiên bản; Spring Data Neo4j reactive | Session/transaction lifecycle, managed retries, commit/cancel, paging và resource release |
-| **HTTP external** | Spring WebClient/Reactor Netty | Connect/response timeout, disconnect, 429/503 và Retry-After |
-| **Vector/search store** | Reactive client hoặc HTTP adapter | Retrieval timeout, partial results, model/version/schema validation |
+| **MongoDB** | MongoDB Reactive Streams Driver or Spring Data `ReactiveMongoTemplate` | Subscription/cursor lifecycle, operation timeout, write concern/transaction outcome |
+| **Redis** | Lettuce reactive API, Spring Data Reactive Redis | Cache fallback vs mandatory command, TCP/pool timeout, dispatched commands and cancellation |
+| **Cassandra** | Java Driver async `CompletionStage`; library-dependent reactive wrappers | Does future cancellation actually stop in-flight CQL? Page fetching, CL, and unknown write outcomes |
+| **Neo4j** | Neo4j Java Driver reactive/async API per version; Spring Data Neo4j reactive | Session/transaction lifecycle, managed retries, commit/cancel, paging, and resource release |
+| **External HTTP** | Spring `WebClient`/Reactor Netty | Connect/response timeouts, disconnects, 429/503, and `Retry-After` |
+| **Vector/search store** | Reactive client or HTTP adapter | Retrieval timeouts, partial results, model/version/schema validation |
 
-**Không** tuyên bố một method có `Mono` nghĩa là backend có transaction cancellation. Có library chỉ **wrap một future** đã được chạy, làm API nhìn như reactive nhưng không kiểm soát thực thi, thread hoặc lệnh đã gửi.
+**Never** claim a method returning `Mono` gives backend transaction cancellation. Some libraries merely **wrap an already-started future**, making the API look reactive without controlling execution, threads, or dispatched commands.
 
-### CompletableFuture và `orTimeout`
+### `CompletableFuture` and `orTimeout`
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -624,19 +624,19 @@ CompletableFuture<String> timed =
     future.orTimeout(300, TimeUnit.MILLISECONDS);
 ```
 
-Đây là snippet với `issueAsyncRead()` do adapter implement. `orTimeout` hoàn tất future bằng lỗi nếu chờ quá lâu; nó **không đảm bảo** driver underlying ngừng network operation hoặc server hủy query. Tương tự, `future.cancel(true)` chỉ diễn đạt cancellation ở abstraction Future, không phải cơ chế rollback phân tán. Chi tiết `Mono.fromFuture(...)`/`fromCompletionStage(...)`, việc truyền cancel về future và khả năng suppress cancellation phụ thuộc overload/phiên bản Reactor; phải chọn và test theo hợp đồng thật.
+This snippet assumes `issueAsyncRead()` implemented by an adapter. `orTimeout` completes the future exceptionally if overdue; it **does not guarantee** the underlying driver halts network I/O or the server aborts the query. Likewise, `future.cancel(true)` expresses cancellation at the `Future` abstraction, not a distributed rollback mechanism. Details of `Mono.fromFuture(...)`/`fromCompletionStage(...)`, propagating cancellation to the future, and `suppressCancel` depend on overload/Reactor version; select and test against the real contract.
 
-### Blocking adapter không trở thành non-blocking chỉ vì có Mono
+### A Blocking Adapter Does Not Become Non-Blocking Just by Returning `Mono`
 
 ```java
-// SAI trên event loop: gọi JDBC/driver blocking ngay trước khi trả Mono.
+// WRONG on an event loop: calling blocking JDBC/driver right before returning Mono.
 Mono<String> wrong() {
     String result = blockingClient.read();
     return Mono.just(result);
 }
 ```
 
-Nếu buộc dùng blocking library, một adapter có thể đặt công việc trên scheduler riêng:
+When forced to use a blocking library, an adapter can schedule work on a dedicated scheduler:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -647,11 +647,11 @@ Mono<String> adapted = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Cách này **cách ly blocking khỏi event loop**, không biến blocking I/O thành non-blocking và không bảo đảm interrupt/cancel dừng công việc đã bắt đầu. Đặt giới hạn số tác vụ, deadline và khả năng từ chối tải; nếu có driver reactive thật phù hợp thì thường nên ưu tiên nó cho một chuỗi thuần reactive.
+This **isolates blocking from the event loop**, without turning blocking I/O into non-blocking I/O or guaranteeing interrupt/cancel aborts started work. Enforce task caps, deadlines, and load shedding; when a real reactive driver is available, generally prefer it for purely reactive chains.
 
-## 12. Lỗi của một nhánh `flatMap` có thể hủy các nhánh khác
+## 12. An Error in One `flatMap` Branch Can Cancel Sibling Branches
 
-Khi xử lý danh sách 100 tenant-scoped IDs:
+When processing 100 tenant-scoped IDs:
 
 ```java
 return Flux.fromIterable(orderIds)
@@ -661,11 +661,11 @@ return Flux.fromIterable(orderIds)
     .collectList();
 ```
 
-Ví dụ trên giới hạn **tối đa 4 inner publishers đồng thời** theo semantics `flatMap`. Nếu một inner publisher phát lỗi, `flatMap` mặc định có thể kết thúc toàn luồng và **cancel các inner đang chạy**. Những inner đã ghi side effect bên ngoài (nếu có) không được tự động rollback.
+This limits **at most 4 concurrent inner publishers** per `flatMap` semantics. If one inner publisher emits an error, default `flatMap` terminates the entire stream and **cancels running inner subscriptions**. Inner branches that already wrote external side effects (if any) are not rolled back automatically.
 
-### Xử lý lỗi từng phần có chủ đích
+### Deliberate Partial Error Handling
 
-Nếu đây là một batch **đọc độc lập** mà API cho phép trả cả dữ liệu và thông tin lỗi theo từng ID, hãy chuyển lỗi thành một `ItemResult` **ngay trong inner publisher**:
+If this is a batch of **independent reads** where the API allows returning both found items and per-ID errors, convert errors into an `ItemResult` **inside each inner publisher**:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -683,7 +683,7 @@ public sealed interface ItemResult
             implements ItemResult {}
 }
 
-// Pseudocode trong service đã có repository, mapper và IDs:
+// Pseudocode inside a service having repository, mapper, and IDs:
 Flux<ItemResult> results = Flux.fromIterable(orderIds)
     .flatMap(id ->
         repository.findByTenantIdAndOrderId(authorizedTenant, id)
@@ -698,24 +698,24 @@ Flux<ItemResult> results = Flux.fromIterable(orderIds)
     );
 ```
 
-Đây là **minh họa có các abstraction cần triển khai** (`OrderDto`, `toDto`, `classifySafeCode`); trong dự án phải bổ sung import/class tương ứng. Nếu muốn chỉ bỏ qua transient read của một item, `onErrorResume` phải được lọc theo loại lỗi; **không** biến lỗi authorization hoặc data-integrity thành `Failed` nếu điều đó vi phạm API security contract. Có thể dùng `concatMap` nếu thứ tự và mức đồng thời 1 là yêu cầu; `flatMap` không mặc định giữ thứ tự input.
+This is **illustrative code with abstractions to implement** (`OrderDto`, `toDto`, `classifySafeCode`); add corresponding imports/classes in your project. If only transient read errors per item should be tolerated, filter `onErrorResume` by error class; **never** turn authorization or data-integrity failures into `Failed` if that breaks your API security contract. Use `concatMap` if ordering and concurrency 1 are required; `flatMap` does not preserve input order by default.
 
-### Khi nào không được cho partial success?
+### When Is Partial Success Disallowed?
 
-Một workflow “phải ghi tất cả 10 mutations hoặc không ghi cái nào” không thể đạt bằng `Flux.flatMap(write...)` + `collectList()`. Nhiều lệnh đã thành công trước khi một nhánh lỗi. Cần transaction của **chính database** trong phạm vi được hỗ trợ hoặc thiết kế saga/compensation; operator Reactor chỉ phối hợp tín hiệu, **không tạo atomicity**.
+A workflow requiring "write all 10 mutations or none" cannot be achieved with `Flux.flatMap(write...)` + `collectList()`. Several writes may already succeed before one branch fails. Use a **database transaction** where supported or design a saga/compensation; Reactor operators only coordinate signals, **creating no atomicity**.
 
-## 13. `switchMap`, `take`, `cache` và backpressure làm thay đổi cancellation
+## 13. `switchMap`, `take`, `cache`, and Backpressure Change Cancellation Behavior
 
-Một số operator thường có tính chất quan trọng:
+Several common operators carry critical semantics:
 
-- `take(n)`: sau khi đã có đủ `n` phần tử, downstream có thể cancel upstream; hữu ích cho streams có giới hạn nhưng không thay thế `LIMIT`/paging ở database.
-- `switchMap`: khi có input mới, hủy nhánh inner cũ theo semantics operator; hợp với **tìm kiếm gợi ý** khi query mới thay thế query cũ, không hợp để tự ý hủy một giao dịch thanh toán đang ghi.
-- `flatMap`: chạy nhiều nhánh đồng thời; cần giới hạn concurrency và ghi rõ thứ tự/partial-failure behavior.
-- `concatMap`: xử lý theo thứ tự, thường một inner tại một thời điểm; giảm concurrency nhưng không tự tạo transaction.
-- `cache()`/`share()`: có thể thay đổi cold/hot behavior, số subscription và cancellation; không mặc định cancel của một subscriber sẽ dừng nguồn nếu những subscriber khác vẫn dùng hoặc source đã được cache.
-- `publishOn`/`subscribeOn`: thay đổi context thread/scheduler cho một phần luồng; không tự sửa blocking I/O, deadline hay khả năng rollback.
+- `take(n)`: after receiving `n` elements, downstream can cancel upstream; helpful for bounded streams, though not a replacement for database `LIMIT`/paging.
+- `switchMap`: when new input arrives, cancels the prior inner branch per operator semantics; fits **typeahead search** where a new query supersedes the old, never for arbitrarily canceling an in-flight payment transaction.
+- `flatMap`: runs multiple branches concurrently; requires concurrency caps and explicit ordering/partial-failure behavior.
+- `concatMap`: processes in order, typically one inner at a time; lowers concurrency yet does not create a transaction.
+- `cache()`/`share()`: alters cold/hot behavior, subscription counts, and cancellation; do not assume one subscriber canceling stops the source if other subscribers remain or the source is cached.
+- `publishOn`/`subscribeOn`: shifts thread/scheduler context for part of the stream; never fixes blocking I/O, deadlines, or rollback capability by itself.
 
-### Tìm kiếm gợi ý: hủy request cũ là hợp lý
+### Typeahead Search: Canceling the Old Request Makes Sense
 
 ```java
 Flux<String> queries = userInputChanges();
@@ -729,15 +729,15 @@ return queries
                 error -> Mono.empty()));
 ```
 
-Đây là snippet có `userInputChanges()` và `searchReadOnly()` do ứng dụng định nghĩa. Với autocomplete, một query mới thay thế query cũ là hợp lý. Tuy nhiên, `switchMap` hủy subscription **không chắc** dừng mọi search request ở cluster; cần server-side bounds/limit để tránh tải kéo dài. Không dùng pattern này cho charge/payment hoặc cập nhật tồn kho có tác dụng không thể hủy tùy tiện.
+This snippet uses application-defined `userInputChanges()` and `searchReadOnly()`. For autocomplete, replacing stale queries makes sense. Still, `switchMap` canceling a subscription **does not guarantee** every search request stops on the cluster; enforce server-side bounds/limits to prevent lingering load. Never apply this pattern to charges, payments, or inventory updates whose effects cannot be canceled arbitrarily.
 
-### Backpressure không hủy được mọi tài nguyên đã cấp
+### Backpressure Cannot Undo Already-Allocated Resources
 
-Reactive Streams điều phối demand qua `request(n)`, nhưng query server-side có thể phải sort/aggregate nhiều dữ liệu trước khi phát phần tử đầu. `collectList()` trong Java sẽ gom toàn bộ đầu ra và có thể gây OOM. Khi lấy hàng triệu bản ghi MongoDB/Cassandra/Neo4j, nên dùng phân trang/chunk, bounded buffers, DB query limits và kết thúc resource scope rõ.
+Reactive Streams coordinates demand via `request(n)`, yet a server-side query may sort/aggregate huge amounts of data before emitting the first element. `collectList()` in Java collects the entire output and can cause OOM. When reading millions of records from MongoDB/Cassandra/Neo4j, use paging/chunking, bounded buffers, DB query limits, and clear resource scopes.
 
-## 14. Reactor Context và tương quan lỗi: không dựa vào ThreadLocal
+## 14. Reactor Context and Error Correlation: Do Not Rely on `ThreadLocal`
 
-Trong một chuỗi reactive, quá trình xử lý có thể đổi thread nhiều lần. `ThreadLocal` được set ở HTTP filter không tự đồng hành qua mọi scheduler. Reactor cung cấp `Context` gắn với subscription để truyền metadata như correlation ID, tenant đã xác thực hoặc deadline logic.
+Within a reactive chain, execution can hop threads repeatedly. A `ThreadLocal` set in an HTTP filter does not automatically ride across every scheduler. Reactor provides subscription-bound `Context` to carry metadata such as correlation IDs, authenticated tenants, or logical deadlines.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -760,34 +760,34 @@ return pipeline.contextWrite(Context.of(
 ));
 ```
 
-Đây là snippet trong service có `repository`, `logger`, `toSafeResponse` và dữ liệu security đã xác định; không phải class độc lập. Không cho người dùng truyền một chuỗi `tenantId` rồi đặt nó vào `Context` như bằng chứng phân quyền.
+This snippet resides in a service with `repository`, `logger`, `toSafeResponse`, and verified security attributes; not a standalone class. Never let a user pass an arbitrary `tenantId` string and place it into `Context` as proof of authorization.
 
-### Context không phải transaction boundary
+### `Context` Is Not a Transaction Boundary
 
-`Context` có thể mang thông tin, nhưng tự đặt `"transactionId"` vào đó không làm MongoDB/Neo4j tự tham gia transaction. Spring reactive transaction manager dùng cơ chế context/session đặc thù với cấu hình phù hợp, và chỉ bao gồm tài nguyên thuộc phạm vi transaction manager đó. Không gọi `block()` hoặc tách subscription tùy tiện trong luồng có transaction rồi kỳ vọng context tự chuyển qua mọi adapter.
+`Context` carries data, yet putting `"transactionId"` inside does not enroll MongoDB/Neo4j in a transaction automatically. Spring reactive transaction managers use framework-specific context/session mechanisms with proper configuration, covering only resources owned by that transaction manager. Never call `block()` or detach subscriptions arbitrarily in transactional flows expecting context to propagate across every adapter.
 
-### Deadline context qua nhiều tầng
+### Deadline Context Across Layers
 
-Một HTTP deadline có thể được biểu diễn bằng một thời điểm kết thúc trên đồng hồ phù hợp. Trước mỗi bước, adapter tính thời gian còn lại và chọn `timeout(min(perHopBudget, remaining))`. Nếu đã hết thời gian, trả lỗi deadline mà không mở thêm một request vô ích. Khi gọi HTTP downstream, truyền một deadline/header theo giao thức tin cậy nếu hệ đó hỗ trợ; không truyền thời điểm client tùy ý không có kiểm tra.
+An HTTP deadline can be represented by a target timestamp on a suitable monotonic clock. Before each step, the adapter computes remaining time and sets `timeout(min(perHopBudget, remaining))`. If expired, return a deadline error without firing a pointless request. When calling downstream HTTP services, pass deadlines/headers via trusted protocols where supported; never trust arbitrary unvalidated client timestamps.
 
-## 15. Ranh giới HTTP: mapping lỗi rõ, không che kết quả chưa hoàn tất
+## 15. HTTP Boundary: Map Errors Clearly Without Masking Incomplete Outcomes
 
-API cần chuyển error taxonomy thành response ổn định thay vì để exception driver lộ nguyên văn.
+The API should translate the error taxonomy into stable responses instead of exposing raw driver exceptions verbatim.
 
-| Trường hợp | HTTP thường cân nhắc | Nội dung nên trả |
+| Case | Typically Considered HTTP Status | Payload to Return |
 | --- | --- | --- |
-| Input không hợp lệ | 400/422 | Mã validation, field hợp lệ/không hợp lệ |
-| Không có entity trong scope | 404 | Không tiết lộ tenant khác có entity hay không |
-| Version/operation conflict | 409 | Business conflict, có thể kèm current version nếu được phép |
-| Forbidden | 403 | Mã quyền, không lộ thông tin nội bộ |
-| Cache lỗi nhưng nguồn trả thành công | 200 | DTO từ nguồn; metrics cache fallback |
-| Nguồn read timeout | 503/504 tùy gateway/API contract | Mã nguồn tạm không phục vụ hoặc deadline |
-| Write outcome unknown | Trạng thái nghiệp vụ riêng (ví dụ 202 + operation lookup) | `operationId`, đường kiểm tra trạng thái |
-| Request đã bị client hủy | Có thể không gửi response | Cleanup/metrics, không cố phát thêm body |
+| Invalid input | 400/422 | Validation code, valid/invalid fields |
+| Entity absent in scope | 404 | Do not reveal whether another tenant owns the entity |
+| Version/operation conflict | 409 | Business conflict, optionally current version if permitted |
+| Forbidden | 403 | Permission code, no internal details leaked |
+| Cache error yet source succeeded | 200 | Source DTO; cache-fallback metrics |
+| Source read timeout | 503/504 per gateway/API contract | Source temporarily unavailable or deadline code |
+| Write outcome unknown | Dedicated business status (e.g. 202 + operation lookup) | `operationId`, status-check endpoint |
+| Request canceled by client | Response may not be sent | Cleanup/metrics; do not try sending extra body |
 
-**HTTP 202 không tự chứng minh server đã nhận và lưu bền một job**. Chỉ trả 202 kèm operation lookup khi backend thật sự có ledger/queue/protocol xử lý trạng thái. Với write timeout không có bằng chứng, có thể trả lỗi có mã `OUTCOME_UNKNOWN` và hướng đối soát, tùy thiết kế API. Không tuyên bố mọi gateway đều dùng cùng status cho timeout; quan trọng là hợp đồng **không đánh đồng UNKNOWN với FAILED**.
+**HTTP 202 does not itself prove the server durably persisted a job.** Return 202 with operation lookup only when the backend genuinely maintains a status ledger/queue/protocol. For unverified write timeouts, you may return an `OUTCOME_UNKNOWN` error code with reconciliation instructions depending on API design. Do not claim every gateway uses the same status for timeouts; what matters is that the contract **never equates `UNKNOWN` with `FAILED`**.
 
-### Streaming HTTP đã gửi một phần
+### Partially Sent HTTP Streams
 
 ```text
 Server -> client:
@@ -796,15 +796,15 @@ Server -> client:
   <network disconnects>
 ```
 
-Hai dòng đã gửi không thể thu hồi. Nếu đây là API xuất dữ liệu, phải có cursor/checkpoint/idempotent consumer để resume, và phân biệt “response đầy đủ” với “đã nhận một phần”. Nếu là nghiệp vụ cần all-or-nothing response, nên trả một trang bounded sau khi query hoàn tất hoặc dùng job có manifest/checksum thay vì stream dài không có hồi phục.
+Two lines already sent cannot be recalled. If this is a data export API, provide cursors/checkpoints/idempotent consumers to resume, and distinguish "complete response" from "partially received." If business requires an all-or-nothing response, return a bounded page after the query completes or use a job with a manifest/checksum rather than an unrecoverable long stream.
 
-### Không đưa stack trace ra response
+### Never Expose Stack Traces in Responses
 
-Ghi log loại lỗi, phase, sanitized driver code, operation ID, deadline và đường nguồn; trả cho client mã lỗi ổn định. Không đưa connection string, credential, CQL/Cypher chứa dữ liệu nhạy cảm, raw Redis cache key hay MongoDB document toàn phần vào lỗi HTTP.
+Log error type, phase, sanitized driver code, operation ID, deadline, and source path; return stable error codes to clients. Never put connection strings, credentials, CQL/Cypher containing sensitive data, raw Redis cache keys, or full MongoDB documents in HTTP errors.
 
-## 16. Nhiều kho dữ liệu: truyền tín hiệu không tạo giao dịch phân tán
+## 16. Multiple Datastores: Signal Propagation Does Not Create Distributed Transactions
 
-Một pipeline Reactive có thể nối nhiều hệ:
+A reactive pipeline may chain multiple systems:
 
 ```text
 HTTP
@@ -825,18 +825,18 @@ Neo4j (MERGE graph projection)
 return success
 ```
 
-Về mặt code, `then`/`flatMap` có thể giữ **thứ tự** lời gọi và truyền lỗi: nếu Neo4j lỗi thì downstream nhận `onError`. Nhưng MongoDB/Redis/Cassandra đã chạy trước đó **không được rollback tự động**. Timeout hoặc cancellation càng làm outcome của từng bước khó quan sát.
+In code, `then`/`flatMap` preserves call **order** and propagates errors: if Neo4j fails, downstream receives `onError`. However, earlier MongoDB/Redis/Cassandra operations **are not rolled back automatically**. Timeouts or cancellations make step outcomes even harder to observe.
 
-### Phân biệt transaction, workflow và projection
+### Distinguish Transactions, Workflows, and Projections
 
-- **MongoDB single-document update**: có tính nguyên tử của một document theo MongoDB.
-- **MongoDB multi-document transaction**: cần session/topology và transaction manager phù hợp; chỉ trong phạm vi MongoDB được hỗ trợ.
-- **Redis MULTI/EXEC/Lua**: có semantics riêng trong Redis, không bao gồm MongoDB/Neo4j.
-- **Cassandra batch/LWT**: không tương đương SQL transaction nhiều kho.
-- **Neo4j transaction**: bao các graph mutation trong phạm vi Neo4j database/cluster đã hỗ trợ.
-- **Reactor chain**: điều phối thời điểm subscription và tín hiệu thành công/lỗi/cancel, **không tự thêm atomicity giữa chúng**.
+- **MongoDB single-document update**: atomic at the single-document level per MongoDB.
+- **MongoDB multi-document transaction**: requires compatible session/topology and transaction manager; scoped strictly to supported MongoDB deployments.
+- **Redis `MULTI/EXEC`/Lua**: has Redis-specific semantics, never covering MongoDB/Neo4j.
+- **Cassandra batch/LWT**: not equivalent to multi-store SQL transactions.
+- **Neo4j transaction**: covers graph mutations within the supported Neo4j database/cluster.
+- **Reactor chain**: orchestrates subscription timing and success/error/cancel signals; **adds no cross-store atomicity**.
 
-Hướng phù hợp cho nhiều read model:
+Sound approach for multiple read models:
 
 ```text
 MongoDB source transaction
@@ -853,31 +853,31 @@ MongoDB source transaction
              reconciliation
 ```
 
-Khi MongoDB transaction commit, outbox tồn tại; mỗi consumer dùng `eventId`/version để xử lý phát lại, chậm, đảo thứ tự và thời điểm lỗi. Nếu HTTP request đã timeout sau commit, backend vẫn có thể tìm lại trạng thái theo `operationId`. Nếu worker nhận cancel, event vẫn ở outbox và có thể được xử lý sau bởi durable worker.
+Once the MongoDB transaction commits, the outbox record exists; each consumer uses `eventId`/version to handle replays, lag, out-of-order arrival, and failures. If the HTTP request timed out after commit, the backend can still resolve state via `operationId`. If the worker receives cancel, the event stays in the outbox to be processed later by a durable worker.
 
-**Một pipeline reactive chạy nhanh không đảm bảo “đúng một lần”**. Exactly-once business effect cần danh tính sự kiện, ràng buộc unique/conditional write, transaction của từng kho, retry policy và đối soát.
+**A fast reactive pipeline does not guarantee "exactly once."** Exactly-once business effects require event identities, unique/conditional write constraints, per-store transactions, retry policies, and reconciliation.
 
-## 17. Observability: biết lỗi xuất phát từ tầng nào và ai hủy
+## 17. Observability: Know Which Layer Emitted the Error and Who Canceled
 
-Một hệ vận hành tốt cần nhìn thấy không chỉ số exception mà còn **giai đoạn**, **đơn vị công việc** và **kết quả nghiệp vụ**.
+A well-operated system reveals not only exception counts, but also **phase**, **unit of work**, and **business outcome**.
 
-| Metric / log field | Mục đích | Cảnh báo |
+| Metric / Log Field | Purpose | Watch Out |
 | --- | --- | --- |
-| `request_total_duration` | Thời gian toàn API, P50/P95/P99 | Đo cả retry/backoff, không chỉ DB call |
-| `mongo_read_timeout_total` | Timeout tại source read | Không gom với not-found |
-| `redis_cache_fallback_total` | Cache lỗi/miss dẫn đến source | Phân biệt timeout, connection và miss |
-| `reactive_cancel_total` | Subscriber/hủy upstream | Không đồng nhất với rollback |
-| `write_unknown_outcome_total` | Lệnh ghi mất bằng chứng commit | Cần operation ID để đối soát |
-| `retry_attempt_total` | Số lần subscribe lại theo nhóm lỗi | Cảnh báo retry storm |
-| `in_flight_requests` | Tải đang bay theo adapter | Gắn với concurrency/pool/backpressure |
-| `connection_pool_wait` | Chờ lấy connection | Đo theo nguồn/role |
-| `projection_lag_seconds` | Độ trễ read model Redis/Cassandra/Neo4j | Không suy từ HTTP success |
-| `event_replay_detected_total` | Event đã áp dụng được nhận lại | Phân biệt replay bình thường và conflict |
-| `resource_cleanup_error_total` | Cursor/session/lease không đóng | Điều tra khi cancel/timeout |
+| `request_total_duration` | Whole API duration, P50/P95/P99 | Include retry/backoff, not just DB calls |
+| `mongo_read_timeout_total` | Timeouts on source reads | Do not merge with not-found |
+| `redis_cache_fallback_total` | Cache errors/misses leading to source | Separate timeouts, connection errors, and misses |
+| `reactive_cancel_total` | Subscriber/upstream cancellations | Never equate with rollback |
+| `write_unknown_outcome_total` | Writes losing commit proof | Needs operation ID for reconciliation |
+| `retry_attempt_total` | Re-subscriptions by error class | Watch for retry storms |
+| `in_flight_requests` | Active load per adapter | Tie to concurrency/pools/backpressure |
+| `connection_pool_wait` | Wait time to acquire connections | Measure per store/role |
+| `projection_lag_seconds` | Lag of Redis/Cassandra/Neo4j read models | Do not infer freshness from HTTP success |
+| `event_replay_detected_total` | Already-applied events re-received | Separate normal replays from conflicts |
+| `resource_cleanup_error_total` | Cursors/sessions/leases failing to close | Investigate around cancels/timeouts |
 
-Không dùng `tenantId`, `orderId`, raw query, email hay nội dung payload làm **metric labels cardinality cao**. Trong trace/log có kiểm soát truy cập, có thể dùng correlation ID và mã operation đã làm sạch. Để không nhân đôi log do retry, định nghĩa đâu là **attempt-level metrics** và đâu là **business-operation outcome**.
+Never put `tenantId`, `orderId`, raw queries, emails, or payloads into **high-cardinality metric labels**. In access-controlled traces/logs, use correlation IDs and sanitized operation codes. To avoid double-counting logs on retries, separate **attempt-level metrics** from **business-operation outcomes**.
 
-### Cách đọc một trace lỗi
+### Reading an Error Trace
 
 ```text
 traceId=req-123, opId=op-9001
@@ -893,7 +893,7 @@ Cache incident: REDIS_TIMEOUT
 Business write outcome: NOT_APPLICABLE
 ```
 
-Một trace khác:
+Another trace:
 
 ```text
 traceId=req-124, opId=op-9002
@@ -907,13 +907,13 @@ Final outcome: UNKNOWN
 Required next step: reconcile operationId=op-9002
 ```
 
-Không chuyển trace thứ hai thành “ROLLBACK SUCCESS” chỉ vì thấy `CANCEL`.
+Never turn the second trace into "ROLLBACK SUCCESS" simply because `CANCEL` appeared.
 
-## 18. Kiểm thử lỗi, timeout, cancellation bằng Reactor Test
+## 18. Testing Errors, Timeouts, and Cancellation with Reactor Test
 
-Unit test cần chứng minh **thứ tự tín hiệu và hành vi operator**. Integration test cần chứng minh những điều unit test không thể: driver có hủy cursor thật không, lệnh ghi đã commit chưa, connection pool được giải phóng chưa, và failover tạo loại lỗi nào.
+Unit tests must prove **signal order and operator behavior**. Integration tests must prove what unit tests cannot: whether the driver really cancels cursors, whether writes committed, whether connection pools were freed, and what exceptions failover produces.
 
-### 18.1. StepVerifier kiểm tra terminal error
+### 18.1. `StepVerifier` Checking Terminal Errors
 
 ```java
 import java.time.Duration;
@@ -930,9 +930,9 @@ StepVerifier.withVirtualTime(
     .verify();
 ```
 
-Với `VirtualTimeScheduler` do `withVirtualTime` điều khiển, test không cần ngủ thực 3 giây. Tạo operator bên trong supplier để time-based scheduler được gắn phù hợp; không dùng test thời gian ảo như bằng chứng MongoDB/Redis thực sự hủy network I/O.
+With `VirtualTimeScheduler` controlled by `withVirtualTime`, the test does not sleep 3 real seconds. Construct operators inside the supplier so the time-based scheduler binds properly; never treat virtual-time tests as proof MongoDB/Redis actually aborts network I/O.
 
-### 18.2. Phân biệt upstream cancel với downstream error
+### 18.2. Distinguishing Upstream Cancel from Downstream Error
 
 ```java
 import java.time.Duration;
@@ -957,9 +957,9 @@ if (!sourceCancelled.get()) {
 }
 ```
 
-Kiểm tra `sourceCancelled` cho biết operator **đã phát cancellation upstream**. Nó **không** chứng minh một CQL write hay MongoDB update đã rollback ở server.
+Checking `sourceCancelled` confirms the operator **sent cancellation upstream**. It **does not** prove a CQL write or MongoDB update rolled back on the server.
 
-### 18.3. Test fallback chỉ cho đúng loại lỗi
+### 18.3. Testing Fallback Strictly for the Intended Error Types
 
 ```java
 import java.util.concurrent.TimeoutException;
@@ -979,100 +979,99 @@ StepVerifier.create(result)
     .verifyComplete();
 ```
 
-Thêm một test khác cho `IllegalArgumentException` hoặc lỗi authorization: xác nhận nó đi ra `onError`, **không** rẽ sang MongoDB. Đó là một phần quan trọng của việc bảo toàn lỗi.
+Add another test for `IllegalArgumentException` or authorization errors: verify it emits `onError` and **does not** fall back to MongoDB. That is essential for error preservation.
 
-### 18.4. Test backpressure và hủy
+### 18.4. Testing Backpressure and Cancellation
 
-Với `TestPublisher`, `PublisherProbe` hoặc publisher giả có khả năng ghi lại subscription/cancel, kiểm tra:
+Using `TestPublisher`, `PublisherProbe`, or instrumented fake publishers, verify:
 
-- `take(1)` cancel upstream sau khi đã nhận đủ phần tử theo operator semantics.
-- `switchMap` bỏ request đọc cũ khi có input mới.
-- `flatMap` khi một inner lỗi có cancel nhánh khác đúng chính sách.
-- `onErrorResume` không khiến nhánh phụ được subscribe trên happy path.
-- `timeout`/client disconnect dẫn đến cleanup tài nguyên và không giữ connection mãi.
-- Dữ liệu đã phát từng phần không bị ghi nhận là một page/export thành công.
+- `take(1)` cancels upstream once requested items are received per operator semantics.
+- `switchMap` drops old read requests when new inputs arrive.
+- `flatMap` cancels sibling branches according to policy when one inner fails.
+- `onErrorResume` does not subscribe the fallback branch on the happy path.
+- `timeout`/client disconnects trigger resource cleanup without leaking connections.
+- Partially emitted data is never recorded as a completed page/export.
 
-### Ma trận integration/fault test
+### Integration / Fault Test Matrix
 
-| Tình huống | Thiết lập | Oracle |
+| Scenario | Setup | Oracle |
 | --- | --- | --- |
-| Redis cache hit | Redis trả record đúng scope | Không gọi MongoDB; DTO đúng |
-| Redis cache timeout | Cache chậm hơn 120 ms | Fallback MongoDB, không che source error |
-| MongoDB không có order | Query nguồn hoàn tất rỗng | 404/empty, không báo outage |
-| MongoDB timeout | Trễ hơn operation deadline | Lỗi source timeout, không trả NOT_FOUND |
-| Tenant khác cùng order ID | Hai tenant có cùng ID | Không đọc chéo tenant |
-| Operator retry trên GET | Network transient | Retry có giới hạn trong total deadline |
-| Retry trên lỗi validation | Invalid ID | Không retry |
-| Client disconnect trước read | Hủy subscription | Upstream cleanup theo driver contract |
-| Cancel sau write đã gửi | Response bị cắt trước commit ACK | UNKNOWN, đối soát operation ID |
-| Commit success nhưng response mất | Fault proxy có kiểm soát | Không ghi trùng khi retry cùng operation |
-| Hai writer version=4 | Cùng order, CAS cạnh tranh | Không cả hai cùng chuyển state |
-| Flux 100 IDs, một lỗi | Một inner thất bại | Error policy và cancellation/partial-result đúng |
-| Source phát vô hạn | Dùng `take`, giới hạn buffer | Không giữ toàn bộ flux trong RAM |
-| Blocking call trên event loop | Adapter cố tình blocking | Thread/latency test phát hiện; chuyển hoặc dùng reactive driver |
-| Cassandra async Future canceled | Request đã gửi trước cancel | Không giả định backend đã rollback |
-| Neo4j transaction callback retry | Transient failover | Không thực hiện side effect bên ngoài lặp |
-| Outbox publisher retry | Event phát hai lần | Consumer xử lý đúng một hiệu lực nghiệp vụ |
-| Gateway timeout trước source timeout | Outer deadline ngắn hơn | Không để nguồn chạy vô hạn ngoài nhu cầu |
-| HTTP stream giữa chừng | Client nhận một phần rồi đóng | Resume/partial contract có bằng chứng |
-| Load test nhiều request | High concurrency, transient failures | Không OOM, không retry storm, P95/P99 trong SLO |
+| Redis cache hit | Redis holds scoped record | MongoDB not called; valid DTO |
+| Redis cache timeout | Cache slower than 120 ms | Falls back to MongoDB; does not hide source errors |
+| MongoDB missing order | Authoritative query completes empty | 404/empty; does not report outage |
+| MongoDB timeout | Slower than operation deadline | Source timeout error; never returns `NOT_FOUND` |
+| Cross-tenant same order ID | Two tenants have identical IDs | No cross-tenant reads |
+| Operator retry on GET | Transient network error | Bounded retry within total deadline |
+| Retry on validation error | Invalid ID | Zero retries |
+| Client disconnect before read | Cancel subscription | Upstream cleanup per driver contract |
+| Cancel after write sent | Response severed before commit ACK | `UNKNOWN`; reconcile by operation ID |
+| Commit succeeds, response lost | Controlled fault proxy | No duplicate write when retrying same operation |
+| Two writers at version=4 | Same order, racing CAS | Never both transition state |
+| Flux 100 IDs, one error | One inner fails | Proper error policy and cancellation/partial-result behavior |
+| Unbounded source | Use `take`, bounded buffers | Does not hold entire flux in RAM |
+| Blocking call on event loop | Deliberately blocking adapter | Thread/latency test detects it; shift or use reactive driver |
+| Cassandra async Future canceled | Request sent before cancel | Never assume backend rolled back |
+| Neo4j transaction callback retry | Transient failover | No repeated external side effects |
+| Outbox publisher retry | Event emitted twice | Consumer applies exactly one business effect |
+| Gateway timeout before source timeout | Shorter outer deadline | Source does not run indefinitely past need |
+| HTTP stream interrupted mid-way | Client receives partial items then closes | Resume/partial contract evidenced |
+| High-concurrency load test | High concurrency, transient failures | No OOM, no retry storm, P95/P99 within SLO |
 
-**Không** dùng unit test mock `Mono.just(...)` như bằng chứng driver thật đã dừng lệnh ở server. Fault injection phải diễn ra trong môi trường được phép; test mất network tại thời điểm commit rất khó xác định nếu không có marker/operation ledger, khi đó ghi nhận **INCONCLUSIVE** thay vì tùy tiện PASS/FAIL.
+**Never** cite unit tests mocking `Mono.just(...)` as proof the real driver stopped server queries. Fault injection must occur in authorized environments; tests losing network right at commit are hard to classify without markers/operation ledgers, in which case record **INCONCLUSIVE** instead of arbitrarily marking PASS/FAIL.
 
-## 19. Runbook xử lý sự cố trong chuỗi reactive
+## 19. Troubleshooting Runbook for Reactive Pipelines
 
-Khi API có tỷ lệ timeout/hủy tăng đột ngột:
+When API timeout/cancellation rates spike suddenly:
 
-1. **Xác nhận endpoint và contract:** đây là đọc tùy chọn/cache, đọc nguồn hay một lệnh ghi bắt buộc?
-2. **Xác định tầng lỗi:** validation, auth, acquire pool, connect, query execution, fetch cursor, mapping hay response serialization?
-3. **Đọc deadline tree:** request còn bao nhiêu thời gian, per-attempt và total timeout đang đặt ở đâu, có retry nhân thời gian không?
-4. **Kiểm tra tín hiệu:** `onError`, `onComplete` rỗng hay `cancel`? Có code `subscribe()` tự tạo ngoài lifecycle không?
-5. **Với lệnh ghi:** đánh dấu `APPLIED`, `PRECONDITION_FAILED` hoặc `UNKNOWN` dựa trên bằng chứng; readback theo `operationId`/version, không tự suy diễn rollback.
-6. **Với cache:** chỉ bật fallback khi business contract cho phép; không để dữ liệu cũ hoặc lỗi auth biến thành 404 sai.
-7. **Xem in-flight/connection pools:** có pending requests, queue, GC, blocking calls trên event loop hoặc leak session/cursor không?
-8. **Phân loại retry:** transient vs permanent, HTTP 429/Retry-After, attempts và jitter; tắt vòng lặp retry tự khuếch đại khi cần.
-9. **Xác minh consistency:** nếu MongoDB source đã commit nhưng Redis/Cassandra/Neo4j projection trễ, đo watermark/event version, không sửa bằng HTTP retry không kiểm soát.
-10. **Khắc phục và test lại:** lặp lỗi bằng integration test/chaos có kiểm soát, xác nhận cleanup, latency, dữ liệu và business invariants chứ không chỉ hết exception.
+1. **Confirm endpoint and contract:** is this an optional/cached read, authoritative read, or mandatory write?
+2. **Locate the failing layer:** validation, auth, pool acquisition, connect, query execution, cursor fetch, mapping, or response serialization?
+3. **Read the deadline tree:** how much time remains, where are per-attempt and total timeouts set, and do retries multiply duration?
+4. **Inspect signals:** `onError`, empty `onComplete`, or `cancel`? Are there stray manual `subscribe()` calls outside lifecycle?
+5. **For writes:** classify `APPLIED`, `PRECONDITION_FAILED`, or `UNKNOWN` from evidence; read back by `operationId`/version rather than guessing rollback.
+6. **For caches:** enable fallback only per business contract; never let stale data or auth errors turn into fake 404s.
+7. **Check in-flight/connection pools:** pending requests, queues, GC, blocking calls on event loops, or leaked sessions/cursors?
+8. **Audit retries:** transient vs permanent, HTTP 429/`Retry-After`, attempt counts, and jitter; disable self-amplifying retry loops if needed.
+9. **Verify consistency:** if MongoDB source committed while Redis/Cassandra/Neo4j projections lag, check watermarks/event versions instead of uncontrolled HTTP retries.
+10. **Fix and re-verify:** reproduce via controlled integration/chaos tests, confirming cleanup, latency, data, and invariants—not merely zero exceptions.
 
-Một dashboard có “cancellation tăng” chưa đủ kết luận user hủy nhiều hơn: timeout của Reactor cũng có thể cancel upstream. Phải phân tích **vị trí operator và terminal reason** để phân biệt timeout, client disconnect, `switchMap` và shutdown.
+A dashboard showing "cancellations up" does not prove more users canceled: Reactor `timeout` also cancels upstream. Inspect **operator placement and terminal reasons** to separate timeouts, client disconnects, `switchMap`, and shutdowns.
 
-## 20. Bài tập tổng hợp: API đơn hàng Java với Redis, MongoDB và projection
+## 20. Capstone Exercise: Java Order API with Redis, MongoDB, and Projections
 
-Một service Java/Spring WebFlux có:
+A Java/Spring WebFlux service uses:
 
-- MongoDB là **nguồn dữ liệu chuẩn** của Order và OutboxEvent.
-- Redis giữ cache trạng thái `OrderStatus`, nhưng API đọc được phép fallback MongoDB khi Redis lỗi.
-- Cassandra lưu lịch sử sự kiện để hiển thị, Neo4j giữ quan hệ khách–đơn để gợi ý.
-- Endpoint `GET /orders/{orderId}` có budget tổng 800 ms.
-- Endpoint `POST /orders/{orderId}/confirm` nhận `operationId` và `expectedVersion`; ghi Order + Outbox cùng MongoDB transaction khi cấu hình hợp lệ.
-- Outbox worker cập nhật Redis/Cassandra/Neo4j bất đồng bộ. Client có thể hủy, proxy có thể drop response sau commit.
+- MongoDB as the **authoritative store** for `Order` and `OutboxEvent`.
+- Redis caching `OrderStatus`, though reads may fall back to MongoDB if Redis fails.
+- Cassandra storing event history for display; Neo4j storing customer–order relationships for recommendations.
+- Endpoint `GET /orders/{orderId}` with an 800 ms total budget.
+- Endpoint `POST /orders/{orderId}/confirm` taking `operationId` and `expectedVersion`, writing Order + Outbox in a MongoDB transaction when properly configured.
+- An outbox worker updating Redis/Cassandra/Neo4j asynchronously. Clients may cancel, and proxies may drop responses after commit.
 
-**Yêu cầu thực hành:**
+**Practice tasks:**
 
-1. Vẽ các tín hiệu `onNext`/`onComplete`/`onError`/`cancel` của đường GET khi Redis hit, Redis timeout, MongoDB không có record và client disconnect.
-2. Thiết kế `Mono<OrderView>` với timeout Redis 120 ms, MongoDB 500 ms và tổng 800 ms. Giải thích vì sao fallback chỉ áp dụng cho cache transient failures.
-3. Viết `onErrorMap` biến lỗi transport của MongoDB thành một mã lỗi nguồn ổn định, giữ nguyên nguyên nhân trong log nhưng không lộ secrets ra API.
-4. Tạo test `StepVerifier.withVirtualTime` cho `Mono.never().timeout(300 ms)`; kiểm tra source nhận cancel và downstream nhận TimeoutException.
-5. Thử đặt `retryWhen` trước/sau `timeout`, tính số attempts và worst-case deadline, không để GET retry vô hạn.
-6. Với 100 order IDs, dùng `flatMap(..., 4)` và thiết kế hai contract: “fail-fast toàn request” hoặc “trả từng item outcome”; nêu rõ khác nhau về cancellation và kết quả.
-7. Chứng minh một `onErrorResume(error -> Mono.empty())` đặt sau toàn chuỗi có thể biến lỗi MongoDB thành 404 giả.
-8. Viết conditional MongoDB update theo `tenantId + orderId + expectedVersion` và xác định cách giữ `operationId`/outbox marker. Giải thích vì sao `timeout` không bảo đảm rollback.
-9. Khi response POST bị mất sau MongoDB commit, thiết kế API check `GET /operations/{operationId}` và readback đủ để phân biệt ALREADY_APPLIED với IDEMPOTENCY_CONFLICT.
-10. Thiết kế publisher/consumer cập nhật Redis, Cassandra và Neo4j, có dedup eventId/version và watermark; giải thích không có distributed transaction nhờ `then()`.
-11. Thử `switchMap` cho autocomplete trên Neo4j và giải thích vì sao không dùng nó để hủy một payment side effect.
-12. Đưa thông tin traceId/authorized tenant vào Reactor Context, phân biệt với ThreadLocal và không coi context là chứng cứ authorization nếu đầu vào chưa được xác thực.
-13. Lập ma trận test gateway timeout, cache outage, DB failover, cancel sau write, event replay, stream partial response, cleanup và high concurrency.
-14. Định nghĩa các metrics cần thiết để phân biệt **user cancellation**, **deadline timeout**, **unknown write outcome** và **source failure**.
+1. Trace `onNext`/`onComplete`/`onError`/`cancel` signals on the GET path for Redis hit, Redis timeout, MongoDB missing record, and client disconnect.
+2. Design `Mono<OrderView>` with timeouts of 120 ms for Redis, 500 ms for MongoDB, and 800 ms total. Explain why fallback applies strictly to transient cache failures.
+3. Write `onErrorMap` translating MongoDB transport errors into a stable source error code, preserving causes in logs without leaking secrets to the API.
+4. Write a `StepVerifier.withVirtualTime` test for `Mono.never().timeout(300 ms)`; verify source receives cancel and downstream receives `TimeoutException`.
+5. Experiment placing `retryWhen` before vs after `timeout`, calculate attempts and worst-case deadlines, and prevent infinite GET retries.
+6. With 100 order IDs, use `flatMap(..., 4)` and design two contracts: "fail-fast whole request" vs "per-item outcomes"; contrast cancellation and result behavior.
+7. Demonstrate how `onErrorResume(error -> Mono.empty())` at the end of the whole chain turns MongoDB errors into fake 404s.
+8. Write a conditional MongoDB update by `tenantId + orderId + expectedVersion` and show how to maintain the `operationId`/outbox marker. Explain why `timeout` does not guarantee rollback.
+9. When the POST response is lost after MongoDB commits, design `GET /operations/{operationId}` and read-back distinguishing `ALREADY_APPLIED` from `IDEMPOTENCY_CONFLICT`.
+10. Design publisher/consumer updates to Redis, Cassandra, and Neo4j with `eventId`/version deduplication and watermarks; explain why `then()` provides no distributed transaction.
+11. Try `switchMap` for Neo4j autocomplete and explain why it must not cancel payment side effects.
+12. Propagate `traceId`/authorized tenant in Reactor `Context`, contrast with `ThreadLocal`, and never treat `Context` as authorization proof for unauthenticated input.
+13. Build a test matrix covering gateway timeouts, cache outages, DB failovers, post-write cancels, event replays, partial streams, cleanup, and high concurrency.
+14. Define metrics separating **user cancellations**, **deadline timeouts**, **unknown write outcomes**, and **source failures**.
 
-### Gợi ý đối chiếu
+### Reference Solutions
 
-- **Đường đọc:** cache là tối ưu tùy chọn; MongoDB là nguồn. Một lỗi Redis được phân loại có thể dẫn đến fallback, nhưng lỗi MongoDB phải xuất hiện ở API theo mã nguồn unavailable, không bị đổi thành not-found.
-- **Thời hạn:** đặt deadline từng bước và tổng; `timeout` hủy việc chờ subscription nhưng không hứa dừng network/server command. `Flux` cần phân biệt idle timeout và total duration.
-- **Truyền lỗi:** `onErrorResume` theo loại lỗi và **đúng vị trí**, `doOnError` chỉ quan sát, `onErrorMap` giữ cause, tránh `onErrorContinue` và giá trị mặc định che lỗi quan trọng.
-- **Lệnh ghi:** conditional update/transaction giữ invariant trong MongoDB; operation ID/ledger và outbox bảo vệ replay/unknown commit; không coi hủy sau gửi là rollback.
-- **Đa nguồn:** Redis/Cassandra/Neo4j projection được cập nhật qua event có idempotency/đối soát, không tham gia ACID vì nằm trong cùng Reactor chain.
-- **Kiểm thử:** StepVerifier chứng minh operator semantics; integration test/fault injection mới kiểm chứng driver cancellation, resource cleanup và kết quả thực tế tại server.
-- **Bảo mật:** tenant lấy từ authentication và được dùng ở toàn bộ query/cache keys; không tiết lộ raw payload/driver trace cho client.
+- **Read path:** cache is an optional optimization; MongoDB is authoritative. Classified Redis failures may trigger fallback, whereas MongoDB failures must surface via source-unavailable codes rather than not-found.
+- **Deadlines:** enforce per-step and overall budgets; `timeout` cancels waiting on subscriptions without promising to halt network/server commands. On `Flux`, separate idle timeouts from total duration.
+- **Error propagation:** scope `onErrorResume` by error class and **exact placement**; `doOnError` only observes; `onErrorMap` preserves cause; avoid `onErrorContinue` and defaults that hide critical failures.
+- **Write commands:** conditional updates/transactions uphold invariants inside MongoDB; `operationId`/ledgers and outboxes guard against replays/unknown commits; never treat post-send cancel as rollback.
+- **Multi-store:** Redis/Cassandra/Neo4j projections update via events with idempotency/reconciliation, never joining an ACID transaction just by sharing a Reactor chain.
+- **Testing:** `StepVerifier` proves operator semantics; integration/fault-injection tests verify driver cancellation, resource cleanup, and actual server state.
+- **Security:** obtain tenants from authentication and enforce them in every query/cache key; never leak raw payloads or driver traces to clients.
 
-**Điểm cần nhớ:** chuỗi bất đồng bộ đúng không chỉ là chuỗi các `flatMap`. Phải **giữ lỗi đúng loại, đặt timeout đúng phạm vi, truyền cancellation có kiểm soát, đóng tài nguyên và không suy diễn rollback từ việc client dừng chờ**. Với đường đọc, fallback và retry phải theo độ tin cậy của nguồn; với đường ghi, idempotency, transaction của từng kho và đối soát operation ID mới bảo vệ trạng thái khi timeout/cancel. Một pipeline Reactor có thể truyền tín hiệu qua MongoDB, Redis, Cassandra và Neo4j, nhưng **không tự tạo giao dịch phân tán hay bảo đảm một thao tác đã bị hủy thật sự tại server**.
-
+**Key takeaway:** a sound asynchronous pipeline is more than chained `flatMap` calls. You must **keep errors accurately typed, scope timeouts precisely, propagate cancellation deliberately, close resources, and never infer rollback just because the client stopped waiting**. On read paths, tie fallbacks and retries to source authority; on write paths, idempotency, per-store transactions, and `operationId` reconciliation protect state across timeouts and cancellations. A Reactor pipeline can carry signals across MongoDB, Redis, Cassandra, and Neo4j, yet **never creates distributed transactions or guarantees a server-side operation was aborted**.

@@ -1,19 +1,19 @@
-# Vai trò của @Controller và @MessageMapping trong xử lý RSocket
+# Role of @Controller and @MessageMapping in RSocket Handling
 
-Trong Spring, RSocket handler được khai báo bằng các controller chuyên xử lý message. Annotation **@Controller** đánh dấu một Spring bean có thể tham gia xử lý message; **@MessageMapping** gắn một route RSocket với method cụ thể. Khi request đến, Spring tìm method phù hợp, chuyển payload và metadata thành tham số, gọi handler, rồi chuyển giá trị hoặc publisher mà handler trả về thành kết quả của interaction.
+In Spring, RSocket handlers are declared using controllers dedicated to handling messages. The **@Controller** annotation marks a Spring bean that can participate in message handling; **@MessageMapping** binds an RSocket route to a specific method. When a request arrives, Spring finds the matching method, converts the payload and metadata into parameters, invokes the handler, and then converts the value or publisher returned by the handler into the result of the interaction.
 
-Hai annotation có vai trò khác nhau: @Controller giúp Spring phát hiện và quản lý handler; @MessageMapping xác định request nào được chuyển đến method. Chúng không phải annotation HTTP như @GetMapping hay @PostMapping. Route RSocket là địa chỉ message ở tầng giao thức, được client gửi trong routing metadata.
+The two annotations have different roles: @Controller enables Spring to discover and manage the handler; @MessageMapping determines which requests are routed to the method. They are not HTTP annotations like @GetMapping or @PostMapping. An RSocket route is a protocol-level message address sent by the client in routing metadata.
 
-## 1. Luồng xử lý từ client tới controller
+## 1. Processing Flow from Client to Controller
 
-Một ứng dụng Spring RSocket thường có các thành phần:
+A Spring RSocket application typically has the following components:
 
-- RSocket server nhận kết nối và frame từ transport TCP hoặc WebSocket.
-- RSocketMessageHandler phát hiện các method được đánh dấu để xử lý message.
-- Spring mapping chọn method dựa trên route.
-- Argument resolver chuyển payload, route variable và metadata thành tham số method.
-- Handler thực hiện nghiệp vụ và trả về giá trị hoặc reactive publisher.
-- Message handler chuyển kết quả thành payload hoặc stream response tương ứng.
+- An RSocket server that accepts connections and frames from TCP or WebSocket transport.
+- RSocketMessageHandler that discovers annotated methods for handling messages.
+- Spring mapping that selects the method based on the route.
+- Argument resolvers that convert payload, route variables, and metadata into method parameters.
+- A handler that executes business logic and returns a value or reactive publisher.
+- A message handler that converts the result into the corresponding response payload or stream.
 
 ~~~mermaid
 sequenceDiagram
@@ -33,11 +33,11 @@ sequenceDiagram
     T-->>C: Response payload(s)
 ~~~
 
-Với publisher reactive, framework quản lý việc subscribe để thực hiện interaction. Handler nên trả về Mono hoặc Flux thay vì tự gọi subscribe() bên trong method. Nhờ đó framework có thể quan sát tín hiệu hoàn tất, lỗi và cancellation.
+With reactive publishers, the framework manages subscribing to execute the interaction. Handlers should return a Mono or Flux instead of calling subscribe() inside the method. That way, the framework can observe completion, error, and cancellation signals.
 
-## 2. @Controller đăng ký một message handler
+## 2. @Controller Registers a Message Handler
 
-**@Controller** là stereotype của Spring, được phát hiện trong component scanning giống các controller khác. Một class có annotation này trở thành bean trong ApplicationContext. Spring RSocket infrastructure tìm các method mapping trên bean đó để đăng ký route.
+**@Controller** is a Spring stereotype, discovered during component scanning like other controllers. A class with this annotation becomes a bean in the ApplicationContext. The Spring RSocket infrastructure scans for mapped methods on that bean to register routes.
 
 ~~~java
 import org.springframework.stereotype.Controller;
@@ -57,27 +57,27 @@ public class GreetingController {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- @Controller đánh dấu GreetingController là bean do Spring quản lý.
-- @MessageMapping("greetings.say") gắn route greetings.say với method say.
-- @Payload cho biết tham số lấy từ phần data của message.
-- Mono<GreetingReply> biểu diễn một response bất đồng bộ.
+- @Controller marks GreetingController as a Spring-managed bean.
+- @MessageMapping("greetings.say") binds the greetings.say route to the say method.
+- @Payload indicates that the parameter is taken from the data part of the message.
+- Mono<GreetingReply> represents an asynchronous response.
 
-Nếu class không được Spring phát hiện hoặc không được đăng ký trong ApplicationContext, route sẽ không được đăng ký và client có thể gặp lỗi không tìm thấy handler. Vì vậy, cần đặt controller trong phạm vi component scan hoặc cấu hình bean tường minh.
+If the class is not discovered by Spring or not registered in the ApplicationContext, the route will not be registered and the client may encounter a handler-not-found error. Therefore, place the controller within the component scan scope or configure the bean explicitly.
 
-Không cần thêm @RestController chỉ để xử lý RSocket. @RestController hướng tới HTTP response body; với message handling, @Controller là stereotype phù hợp.
+There is no need to add @RestController just to handle RSocket. @RestController is intended for HTTP response bodies; for message handling, @Controller is the appropriate stereotype.
 
-## 3. @MessageMapping ánh xạ route RSocket
+## 3. @MessageMapping Maps an RSocket Route
 
-@MessageMapping khai báo route mà client có thể gọi. Route là một chuỗi định danh trong routing metadata, ví dụ:
+@MessageMapping declares a route that clients can call. A route is an identifier string in routing metadata, for example:
 
 - greetings.say
 - orders.find
 - prices.watch
 - telemetry.channel
 
-Client tạo request bằng RSocketRequester:
+The client creates a request using RSocketRequester:
 
 ~~~java
 Mono<GreetingReply> reply = requester
@@ -86,15 +86,15 @@ Mono<GreetingReply> reply = requester
     .retrieveMono(GreetingReply.class);
 ~~~
 
-Giá trị truyền vào route(...) phải khớp với mapping ở server. Route được truyền như metadata của giao thức RSocket, không phải URL HTTP. Nó không có nghĩa server sẽ tạo endpoint REST như /greetings/say.
+The value passed to route(...) must match the mapping on the server. The route is transmitted as RSocket protocol metadata, not as an HTTP URL. It does not mean the server will expose a REST endpoint like /greetings/say.
 
-Một method có thể được gọi từ nhiều client nếu các client cùng tuân thủ hợp đồng route, payload, MIME type và interaction model. Vì thế route là một phần của API công khai giữa hai peer; nên đặt tên ổn định, có quy ước namespace và tránh thay đổi tùy tiện.
+A method can be called by multiple clients if those clients adhere to the same route, payload, MIME type, and interaction model contract. Therefore, a route is part of the public API between two peers; name it consistently, follow a namespace convention, and avoid arbitrary changes.
 
-### Route template và biến đích
+### Route Templates and Destination Variables
 
-Khi cần lấy một phần của route, có thể khai báo template variable và nhận bằng @DestinationVariable. Cú pháp phân đoạn route phụ thuộc RouteMatcher được cấu hình; client và server phải dùng cùng quy ước phân tách.
+When you need to extract part of a route, you can declare a template variable and receive it with @DestinationVariable. Route segment syntax depends on the configured RouteMatcher; client and server must use the same separator convention.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 @Controller
@@ -108,20 +108,20 @@ public class RoomController {
 }
 ~~~
 
-Client gọi route cụ thể tương ứng, chẳng hạn rooms.team-a.info. Nếu ứng dụng dùng route matcher tùy chỉnh, hãy kiểm tra cách matcher diễn giải dấu phân tách và template variable trước khi công bố route.
+The client calls the corresponding concrete route, such as rooms.team-a.info. If the application uses a custom route matcher, check how the matcher interprets separators and template variables before publishing the route.
 
-## 4. Phân biệt route, payload và metadata
+## 4. Distinguishing Route, Payload, and Metadata
 
-Một message RSocket có thể mang data và metadata. Spring ánh xạ chúng vào những tham số khác nhau:
+An RSocket message can carry both data and metadata. Spring maps them to different parameters:
 
-| Thành phần | Vai trò | Cách nhận trong handler |
+| Component | Role | How to receive in handler |
 |---|---|---|
-| Route | Chọn handler | @MessageMapping |
-| Data payload | Nội dung nghiệp vụ | @Payload hoặc tham số payload |
-| Destination variable | Một phần của route template | @DestinationVariable |
-| Metadata/header | Thông tin phụ trợ đã được cấu hình để ánh xạ | @Header hoặc @Headers |
+| Route | Selects the handler | @MessageMapping |
+| Data payload | Business content | @Payload or payload parameter |
+| Destination variable | Part of a route template | @DestinationVariable |
+| Metadata/header | Auxiliary information configured for mapping | @Header or @Headers |
 
-Ví dụ nhận payload và một header:
+Example of receiving a payload and a header:
 
 ~~~java
 @MessageMapping("orders.find")
@@ -133,13 +133,13 @@ public Mono<OrderView> find(
 }
 ~~~
 
-Header chỉ có mặt nếu metadata tương ứng được gửi và được cấu hình để Spring ánh xạ. Nếu header là bắt buộc, hãy kiểm tra trường hợp thiếu hoặc sai định dạng thay vì giả định mọi peer đều gửi đủ.
+A header is only present if the corresponding metadata is sent and configured for Spring to map. If a header is required, check for missing or malformed cases instead of assuming every peer sends all fields.
 
-Không dùng metadata do client tự khai báo làm bằng chứng quyền truy cập. Các giá trị như userId, tenantId hoặc role phải được xác thực bằng cơ chế bảo mật của phiên và kiểm tra quyền ở tầng nghiệp vụ.
+Do not use client-declared metadata as proof of access rights. Values such as userId, tenantId, or role must be authenticated by the session's security mechanism and authorized at the business layer.
 
-## 5. Request-response: một request, một response
+## 5. Request-response: One Request, One Response
 
-Với request-response, method nhận một payload và trả về tối đa một kết quả. Kiểu trả về thường là Mono<Response> hoặc một giá trị đơn giản.
+With request-response, the method receives one payload and returns at most one result. The return type is typically Mono<Response> or a single value.
 
 ~~~java
 public record FindOrderRequest(String orderId) {}
@@ -166,7 +166,7 @@ public class OrderController {
 }
 ~~~
 
-Client nhận bằng retrieveMono:
+The client receives it with retrieveMono:
 
 ~~~java
 Mono<OrderView> order = requester
@@ -175,11 +175,11 @@ Mono<OrderView> order = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Nếu không có dữ liệu, service có thể trả Mono.empty() nếu hợp đồng cho phép response rỗng; hoặc phát lỗi nghiệp vụ nếu client cần phân biệt không tìm thấy. Hãy thống nhất cách biểu diễn kết quả giữa client và server.
+If no data exists, the service can return Mono.empty() if the contract allows an empty response; or emit a business error if the client needs to distinguish "not found". Agree on how results are represented between client and server.
 
-## 6. Fire-and-forget: nhận request mà không trả response payload
+## 6. Fire-and-forget: Receiving a Request Without Returning a Response Payload
 
-Fire-and-forget dùng khi client gửi một sự kiện hoặc lệnh mà không cần response payload ở cấp giao thức. Handler thường trả về Mono<Void> hoặc void.
+Fire-and-forget is used when a client sends an event or command without needing a response payload at the protocol level. The handler typically returns Mono<Void> or void.
 
 ~~~java
 public record AuditEvent(
@@ -204,7 +204,7 @@ public class AuditController {
 }
 ~~~
 
-Client gọi:
+The client calls:
 
 ~~~java
 Mono<Void> sent = requester
@@ -213,11 +213,11 @@ Mono<Void> sent = requester
     .send();
 ~~~
 
-Fire-and-forget không cung cấp response payload để xác nhận server đã lưu thành công. Việc Mono<Void> hoàn tất trong handler chỉ là vòng đời xử lý phía server; client send() không phải acknowledgement nghiệp vụ rằng công việc đã được commit. Nếu cần xác nhận tiếp nhận hoặc kết quả xử lý, dùng request-response với một DTO acknowledgement.
+Fire-and-forget does not provide a response payload to confirm that the server persisted the data successfully. Completing Mono<Void> in the handler only reflects server-side processing lifecycle; client send() is not a business acknowledgement that the work was committed. If you need acknowledgement of receipt or processing outcome, use request-response with an acknowledgement DTO.
 
-## 7. Request-stream: một request, nhiều response
+## 7. Request-stream: One Request, Multiple Responses
 
-Request-stream nhận một request ban đầu rồi phát nhiều phần tử response. Handler thường nhận DTO và trả về Flux<Response>.
+Request-stream receives an initial request and then emits multiple response elements. The handler typically receives a DTO and returns Flux<Response>.
 
 ~~~java
 public record PriceSubscription(String symbol) {}
@@ -245,7 +245,7 @@ public class PriceController {
 }
 ~~~
 
-Client nhận bằng retrieveFlux:
+The client receives it with retrieveFlux:
 
 ~~~java
 Flux<PriceTick> ticks = requester
@@ -254,13 +254,13 @@ Flux<PriceTick> ticks = requester
     .retrieveFlux(PriceTick.class);
 ~~~
 
-Spring chuyển các phần tử Flux thành các payload response. RSocket sử dụng demand/REQUEST_N để điều tiết số phần tử responder được phép phát. Nếu client chậm, responder phải tuân thủ demand thay vì phát vượt số credit đã cấp.
+Spring converts Flux elements into response payloads. RSocket uses demand/REQUEST_N to regulate how many elements the responder is allowed to emit. If the client is slow, the responder must respect demand instead of emitting beyond the granted credits.
 
-Handler cũng cần phản ứng với cancellation. Khi client hủy subscription, publisher phía server nên dừng nguồn dữ liệu và giải phóng tài nguyên như cursor, listener hoặc buffer.
+The handler also needs to respond to cancellation. When the client cancels the subscription, the server-side publisher should stop the data source and release resources such as cursors, listeners, or buffers.
 
-## 8. Request-channel: hai hướng đều là stream
+## 8. Request-channel: Both Directions Are Streams
 
-Request-channel cho phép client gửi nhiều request trong khi server phát nhiều response. Phía server thường nhận Flux<Request> và trả về Flux<Response>.
+Request-channel allows the client to send multiple requests while the server emits multiple responses. The server side typically receives Flux<Request> and returns Flux<Response>.
 
 ~~~java
 public record SensorCommand(
@@ -292,7 +292,7 @@ public class SensorChannelController {
 }
 ~~~
 
-Client gửi publisher và nhận publisher response:
+The client sends a publisher and receives a response publisher:
 
 ~~~java
 Flux<SensorCommand> commands = commandSource();
@@ -303,45 +303,45 @@ Flux<SensorResult> results = requester
     .retrieveFlux(SensorResult.class);
 ~~~
 
-Trong channel, demand ở hai hướng được quản lý độc lập. Client cấp nhu cầu cho response stream; server cấp nhu cầu cho request stream mà nó nhận. Việc một phía hoàn tất gửi không nhất thiết kết thúc hướng còn lại.
+In a channel, demand in both directions is managed independently. The client grants demand for the response stream; the server grants demand for the incoming request stream. One side completing its sends does not necessarily terminate the other direction.
 
-Dùng concatMap khi cần giữ thứ tự xử lý. Nếu dùng flatMap, hãy giới hạn concurrency và xác định rõ thứ tự response có còn quan trọng hay không. Không nên tạo queue hoặc số tác vụ đồng thời không giới hạn.
+Use concatMap when processing order must be preserved. If using flatMap, bound concurrency and clarify whether response order still matters. Do not create unbounded queues or unbounded concurrent tasks.
 
-## 9. Cách Spring chọn method và chuyển tham số
+## 9. How Spring Selects Methods and Converts Parameters
 
-Khi message đến, Spring dùng route để tìm method mapping. Sau đó các argument resolver xử lý tham số method dựa trên annotation và kiểu dữ liệu.
+When a message arrives, Spring uses the route to find the mapped method. Then argument resolvers process method parameters based on annotations and data types.
 
-Các tham số thường gặp:
+Common parameters:
 
-- @Payload: lấy nội dung data sau khi được codec/message converter giải mã.
-- @DestinationVariable: lấy giá trị từ route template.
-- @Header: lấy một header/metadata đã được ánh xạ.
-- @Headers: lấy tập header được ánh xạ vào Map hoặc kiểu tương thích.
-- Principal: lấy danh tính đã được security infrastructure cung cấp nếu ứng dụng đã cấu hình xác thực.
+- @Payload: extracts the data content after it has been decoded by codecs/message converters.
+- @DestinationVariable: extracts a value from the route template.
+- @Header: extracts a mapped header/metadata entry.
+- @Headers: extracts the set of mapped headers into a Map or compatible type.
+- Principal: retrieves the identity provided by the security infrastructure if authentication is configured in the application.
 
-Nếu method có một tham số payload đơn giản, Spring có thể suy ra payload argument mà không cần viết @Payload trong mọi trường hợp. Tuy nhiên, dùng @Payload tường minh giúp chữ ký dễ đọc khi có nhiều tham số.
+If a method has a single simple payload parameter, Spring can infer the payload argument without requiring @Payload in every case. However, using @Payload explicitly makes signatures clearer when there are multiple parameters.
 
-Các kiểu Java trong method phải tương thích với codec hai phía. Nếu client gửi JSON nhưng server cấu hình MIME type hoặc codec không phù hợp, lỗi có thể xuất hiện trước khi method được gọi.
+Java types in the method must be compatible with codecs on both sides. If the client sends JSON but the server configures an incompatible MIME type or codec, errors may occur before the method is invoked.
 
-## 10. Giá trị trả về quyết định response
+## 10. Return Values Determine the Response
 
-Spring hỗ trợ giá trị đơn và reactive publisher. Kiểu trả về cần phù hợp interaction model mà client khởi tạo.
+Spring supports single values and reactive publishers. The return type must match the interaction model initiated by the client.
 
-| Giá trị trả về | Cách hiểu thường dùng |
+| Return value | Common interpretation |
 |---|---|
-| Một object | Một response đồng bộ |
-| Mono<T> | Tối đa một response bất đồng bộ |
-| Flux<T> | Nhiều response theo thời gian |
-| void | Không có response payload |
-| Mono<Void> | Hoàn tất xử lý bất đồng bộ, không có response payload |
+| An object | One synchronous response |
+| Mono<T> | At most one asynchronous response |
+| Flux<T> | Multiple responses over time |
+| void | No response payload |
+| Mono<Void> | Asynchronous processing completion, no response payload |
 
-Với publisher, framework quản lý subscription. Không gọi subscribe() trong handler rồi trả về void, vì như vậy công việc bị tách khỏi request lifecycle và lỗi không được gắn đúng với interaction.
+With publishers, the framework manages the subscription. Do not call subscribe() inside the handler and return void, because doing so detaches the work from the request lifecycle and errors are not properly tied to the interaction.
 
-Không gọi block() trên event-loop hoặc trong reactive request path. Nếu phải dùng API blocking, cô lập tác vụ trên scheduler phù hợp, đặt concurrency limit và timeout.
+Do not call block() on the event loop or in the reactive request path. If a blocking API must be used, isolate the task on an appropriate scheduler, set concurrency limits, and configure timeouts.
 
-## 11. Xử lý lỗi bằng @MessageExceptionHandler
+## 11. Handling Errors with @MessageExceptionHandler
 
-Một controller có thể khai báo @MessageExceptionHandler để chuyển exception từ handler thành phản hồi lỗi có cấu trúc hoặc thông điệp phù hợp với hợp đồng ứng dụng.
+A controller can declare @MessageExceptionHandler to convert exceptions from handlers into structured error responses or messages aligned with the application contract.
 
 ~~~java
 public record ErrorReply(String code, String message) {}
@@ -366,18 +366,18 @@ public class OrderController {
     public ErrorReply handle(OrderNotFoundException error) {
         return new ErrorReply(
             "ORDER_NOT_FOUND",
-            "Không tìm thấy đơn hàng");
+            "Order not found");
     }
 }
 ~~~
 
-Exception handler cần tránh trả stack trace, câu SQL, token hoặc thông tin nội bộ. Có thể dùng @ControllerAdvice cho xử lý chung nếu phiên bản Spring và cấu hình message handler của ứng dụng hỗ trợ phạm vi đó.
+Exception handlers should avoid returning stack traces, SQL queries, tokens, or internal information. @ControllerAdvice can be used for shared handling if the Spring version and application's message handler configuration support that scope.
 
-Lỗi trong request-response thường kết thúc request hiện tại. Lỗi trong request-stream hoặc request-channel có thể kết thúc stream tương ứng. Nếu lỗi của một phần tử không nên kết thúc cả stream, hãy chuyển lỗi thành một DTO kết quả thất bại bên trong pipeline.
+An error in request-response usually terminates the current request. An error in request-stream or request-channel can terminate the corresponding stream. If an error on a single element should not terminate the entire stream, convert the error into a failure result DTO inside the pipeline.
 
-## 12. @ConnectMapping dành cho giai đoạn SETUP
+## 12. @ConnectMapping for the SETUP Phase
 
-@ConnectMapping là annotation khác, dùng cho message ở giai đoạn thiết lập kết nối RSocket. Nó có thể nhận thông tin setup metadata/payload để xác thực, khởi tạo ngữ cảnh kết nối hoặc gắn thông tin peer với phiên.
+@ConnectMapping is a separate annotation used for messages during the RSocket connection setup phase. It can receive setup metadata/payload to authenticate, initialize connection context, or associate peer information with the session.
 
 ~~~java
 @Controller
@@ -392,11 +392,11 @@ public class ConnectionController {
 }
 ~~~
 
-@ConnectMapping không thay thế @MessageMapping. Dùng @ConnectMapping cho setup/connection lifecycle; dùng @MessageMapping cho các route message nghiệp vụ sau khi phiên đã sẵn sàng. Chữ ký chính xác và các tham số được hỗ trợ cần đối chiếu phiên bản Spring đang dùng.
+@ConnectMapping does not replace @MessageMapping. Use @ConnectMapping for setup/connection lifecycle; use @MessageMapping for business message routes after the session is ready. Exact signatures and supported parameters should be verified against the Spring version in use.
 
-## 13. Kiểm thử route và controller
+## 13. Testing Routes and Controllers
 
-Có thể kiểm tra method handler bằng unit test với StepVerifier:
+Handler methods can be tested with unit tests using StepVerifier:
 
 ~~~java
 StepVerifier.create(
@@ -406,54 +406,53 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Unit test xác nhận logic publisher, nhưng chưa xác nhận route được đăng ký hay payload được encode/decode đúng. Integration test nên khởi chạy RSocket server và client thật để kiểm tra:
+Unit tests verify publisher logic, but they do not verify that routes are registered or that payloads are encoded/decoded properly. Integration tests should start a real RSocket server and client to verify:
 
-1. Route đã được Spring phát hiện và đăng ký.
-2. Client gọi đúng route và nhận response đúng kiểu.
-3. Request-stream phát nhiều phần tử và tuân thủ demand.
-4. Request-channel nhận Flux đầu vào và trả Flux đầu ra.
-5. Fire-and-forget không bị hiểu nhầm là acknowledgement.
-6. Metadata/header được ánh xạ đúng.
-7. Validation và @MessageExceptionHandler tạo lỗi phù hợp.
-8. Cancellation dừng nguồn stream và giải phóng tài nguyên.
-9. Controller không bị thiếu do component scanning hoặc bean registration.
+1. Routes are discovered and registered by Spring.
+2. The client calls the right route and receives the expected response type.
+3. Request-stream emits multiple elements and respects demand.
+4. Request-channel receives an input Flux and returns an output Flux.
+5. Fire-and-forget is not mistaken for an acknowledgement.
+6. Metadata/headers are mapped correctly.
+7. Validation and @MessageExceptionHandler produce appropriate errors.
+8. Cancellation stops the stream source and releases resources.
+9. The controller is not missing due to component scanning or bean registration.
 
-## 14. Các lỗi cấu hình thường gặp
+## 14. Common Configuration Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Không tìm thấy route | Controller không được scan hoặc route không khớp | Kiểm tra bean và chuỗi @MessageMapping |
-| Payload decode lỗi | MIME type hoặc codec không tương thích | Kiểm tra data MIME type và serializer |
-| Handler nhận null/thiếu tham số | Payload/header không được gửi hoặc ánh xạ sai | Kiểm tra @Payload, @Header và metadata |
-| Request-stream chỉ phát một phần tử | Handler trả Mono thay vì Flux hoặc nguồn đã hoàn tất | Kiểm tra kiểu trả về và publisher |
-| Channel không nhận được request stream | Handler signature không nhận Flux<Request> | Kiểm tra interaction model và chữ ký method |
-| Client nghĩ FNF đã được xử lý thành công | Nhầm send completion với acknowledgement nghiệp vụ | Dùng request-response nếu cần xác nhận |
-| Stream tiếp tục chạy sau khi client rời đi | Nguồn không phản ứng với cancellation | Thêm doOnCancel, cleanup và API có thể hủy |
+| Route not found | Controller not scanned or route mismatch | Check bean registration and @MessageMapping string |
+| Payload decode error | Incompatible MIME type or codec | Check data MIME type and serializer |
+| Handler receives null/missing parameter | Payload/header not sent or mapped incorrectly | Check @Payload, @Header, and metadata |
+| Request-stream emits only one element | Handler returns Mono instead of Flux or source completed | Check return type and publisher |
+| Channel does not receive request stream | Handler signature does not accept Flux<Request> | Check interaction model and method signature |
+| Client thinks FNF was processed successfully | Confusing send completion with business acknowledgement | Use request-response if confirmation is needed |
+| Stream keeps running after client leaves | Source does not react to cancellation | Add doOnCancel, cleanup, and cancellable APIs |
 
-## 15. Checklist thiết kế annotated controller
+## 15. Annotated Controller Design Checklist
 
-- Controller được Spring quản lý qua component scanning hoặc bean registration.
-- Mỗi route có tên rõ ràng và không xung đột.
-- @MessageMapping khớp với route client gửi.
-- Chữ ký handler phù hợp request-response, fire-and-forget, request-stream hoặc request-channel.
-- Payload và metadata có MIME type/codec tương thích.
-- Dùng DTO chuyên biệt và validation đầu vào.
-- Quyền truy cập được kiểm tra theo principal và tài nguyên thực tế.
-- Publisher được trả về framework; không tự subscribe hoặc block.
-- Stream có chính sách demand, cancellation và cleanup.
-- Lỗi được ánh xạ an toàn, có mã ổn định.
-- Integration test xác nhận route thực sự hoạt động qua RSocket.
+- The controller is managed by Spring via component scanning or bean registration.
+- Each route has a clear name and does not conflict with others.
+- @MessageMapping matches the route sent by the client.
+- The handler signature matches request-response, fire-and-forget, request-stream, or request-channel.
+- Payload and metadata have compatible MIME types/codecs.
+- Dedicated DTOs and input validation are used.
+- Access permissions are checked against the principal and actual resources.
+- Publishers are returned to the framework; never self-subscribe or block.
+- Streams have demand, cancellation, and cleanup policies.
+- Errors are mapped safely with stable codes.
+- Integration tests confirm routes actually work over RSocket.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**@Controller** đăng ký một Spring bean có thể xử lý message; **@MessageMapping** liên kết route RSocket với method cụ thể. Spring tìm handler theo route, giải mã payload/metadata thành tham số, gọi method và chuyển giá trị trả về thành response hoặc stream.
+**@Controller** registers a Spring bean capable of handling messages; **@MessageMapping** binds an RSocket route to a specific method. Spring finds the handler by route, decodes payload/metadata into parameters, invokes the method, and converts the return value into a response or stream.
 
-Bốn interaction model được biểu đạt qua chữ ký method: request-response thường trả Mono<T>, fire-and-forget trả Mono<Void> hoặc void, request-stream trả Flux<T>, và request-channel nhận Flux<Request> rồi trả Flux<Response>. @ConnectMapping xử lý giai đoạn setup, tách biệt với các route nghiệp vụ.
+The four interaction models are expressed through method signatures: request-response typically returns Mono<T>, fire-and-forget returns Mono<Void> or void, request-stream returns Flux<T>, and request-channel accepts Flux<Request> and returns Flux<Response>. @ConnectMapping handles the setup phase, separate from business routes.
 
-Khi triển khai, hãy giữ route và DTO như một hợp đồng giữa client/server, để framework quản lý publisher, và thiết kế validation, lỗi, demand cùng cancellation ngay từ đầu. Đây là nền tảng để các ứng dụng Java dùng Spring RSocket xử lý giao tiếp bất đồng bộ và realtime có cấu trúc, dễ kiểm thử và vận hành.
+In implementation, treat routes and DTOs as a contract between client and server, let the framework manage publishers, and design validation, error handling, demand, and cancellation from the start. This provides the foundation for Java applications using Spring RSocket to handle asynchronous and real-time communication in a structured, testable, and operable way.
 
-Tài liệu tham khảo:
+References:
 - [Spring Framework Reference – RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework Reference – Annotated Controllers](https://docs.spring.io/spring-framework/reference/rsocket-annotated-controllers.html)
 - [Spring Framework Javadoc – MessageMapping](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/handler/annotation/MessageMapping.html)
-

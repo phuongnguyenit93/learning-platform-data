@@ -1,26 +1,26 @@
-# Phân biệt nhu cầu theo số phần tử với giới hạn băng thông theo byte
+# Distinguishing Item-Based Demand from Byte-Based Bandwidth Limits
 
-Trong giao tiếp reactive, một subscriber yêu cầu dữ liệu bằng số phần tử mà nó có thể xử lý. RSocket dùng cơ chế flow control này để điều tiết các stream: bên nhận cấp quyền cho một số payload, bên gửi chỉ phát trong phạm vi demand đã được cấp. Tuy nhiên, một payload có thể chỉ vài byte hoặc lớn hàng megabyte. Vì vậy, giới hạn 100 phần tử không đồng nghĩa với giới hạn 100 KB, và việc điều tiết demand không tự đặt ra một mức băng thông theo byte mỗi giây.
+In reactive communication, a subscriber requests data by the number of items it can process. RSocket uses this flow control mechanism to regulate streams: the receiver grants permission for a number of payloads, and the sender emits only within the granted demand. However, a payload can be just a few bytes or many megabytes in size. Therefore, a limit of 100 items does not mean a limit of 100 KB, and regulating demand does not automatically enforce a bandwidth cap in bytes per second.
 
-Thiết kế realtime cần tách hai câu hỏi: **có thể gửi bao nhiêu phần tử đang chờ xử lý** và **có thể truyền bao nhiêu byte trong một khoảng thời gian**. Câu hỏi đầu thuộc flow control theo phần tử của Reactive Streams/RSocket. Câu hỏi thứ hai cần đo kích thước dữ liệu đã mã hóa và áp dụng chính sách giới hạn byte ở tầng phù hợp. Bài này giải thích sự khác nhau, cách chúng phối hợp và cách xây dựng một pipeline Java/Spring RSocket có kiểm soát.
+Realtime design needs to separate two questions: **how many pending items may be sent** and **how many bytes may be transmitted over a time interval**. The first question belongs to item-based flow control in Reactive Streams/RSocket. The second question requires measuring encoded data size and applying a byte-limiting policy at the appropriate layer. This article explains the difference, how they work together, and how to build a controlled Java/Spring RSocket pipeline.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích demand của Reactive Streams là số phần tử, không phải số byte.
-- Nhận biết vai trò của REQUEST_N trong request-stream và request-channel.
-- Phân biệt flow control, giới hạn kích thước message, giới hạn throughput và điều tiết concurrency.
-- Ước lượng hoặc đo kích thước payload sau serialize, metadata và overhead truyền tải.
-- Thiết kế giới hạn băng thông bằng ngân sách byte hoặc token bucket.
-- Kết hợp điều tiết theo phần tử với điều tiết theo byte mà vẫn giữ backpressure và cancellation.
-- Đo lường throughput, queue và kích thước message trong hệ thống RSocket.
+- Explain that Reactive Streams demand counts items, not bytes.
+- Identify the role of REQUEST_N in request-stream and request-channel.
+- Distinguish flow control, message size limits, throughput limits, and concurrency throttling.
+- Estimate or measure serialized payload size, metadata, and transport overhead.
+- Design bandwidth limits using byte budgets or token buckets.
+- Combine item-based throttling with byte-based throttling while preserving backpressure and cancellation.
+- Measure throughput, queues, and message sizes in an RSocket system.
 
-## 1. Demand trong Reactive Streams được tính theo phần tử
+## 1. Demand in Reactive Streams Is Counted in Items
 
-Reactive Streams định nghĩa một subscription giữa Publisher và Subscriber. Subscriber yêu cầu thêm dữ liệu bằng thao tác tương đương **request(n)**, trong đó n là số phần tử mà subscriber sẵn sàng nhận. Publisher phải tôn trọng demand và không phát thêm phần tử khi chưa có yêu cầu tương ứng.
+Reactive Streams defines a subscription between a Publisher and a Subscriber. The Subscriber requests more data via an operation equivalent to **request(n)**, where n is the number of items the subscriber is ready to receive. The Publisher must honor demand and must not emit additional items without corresponding demand.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<Integer> numbers = Flux.range(1, 1_000);
@@ -39,44 +39,44 @@ numbers.subscribe(new BaseSubscriber<>() {
 });
 ~~~
 
-Subscriber yêu cầu năm phần tử đầu tiên, sau đó yêu cầu thêm một phần tử sau mỗi lần xử lý. Demand ở đây đếm phần tử Integer. Reactive Streams không biết một phần tử sẽ được serialize thành 12 byte hay 2 MB.
+The Subscriber requests the first five items, then requests one more item after each processing step. Demand here counts Integer items. Reactive Streams does not know whether an item will serialize to 12 bytes or 2 MB.
 
-Điều này vẫn đúng khi phần tử là một object lớn:
+This remains true when items are large objects:
 
 ~~~java
 Flux<Report> reports = reportService.streamReports();
 ~~~
 
-Một Report có thể chứa vài trường ngắn, trong khi Report khác chứa danh sách dài, văn bản lớn hoặc dữ liệu nhúng. Nếu subscriber yêu cầu 10 phần tử, publisher được phép phát tối đa 10 phần tử theo demand hiện tại, nhưng tổng dung lượng của chúng có thể rất khác nhau.
+One Report may contain a few short fields, while another Report contains long lists, large text, or embedded data. If the subscriber requests 10 items, the publisher is allowed to emit up to 10 items under current demand, but their total size can vary widely.
 
-### 1.1. Ví dụ cùng demand, khác lượng dữ liệu
+### 1.1. Example: Same Demand, Different Data Volumes
 
-Giả sử một request-stream được cấp demand 20:
+Suppose a request-stream is granted a demand of 20:
 
-| Kích thước trung bình mỗi payload | Số payload được yêu cầu | Tổng data ước lượng |
+| Average size per payload | Payloads requested | Estimated total data |
 |---:|---:|---:|
-| 200 byte | 20 | 4.000 byte |
+| 200 bytes | 20 | 4,000 bytes |
 | 4 KB | 20 | 80 KB |
 | 500 KB | 20 | 10 MB |
 
-Cùng một demand có thể dẫn đến lượng dữ liệu chênh lệch hàng nghìn lần. Vì vậy, request(n) giúp kiểm soát số phần tử đang được phép phát, nhưng không thể thay thế giới hạn dung lượng hoặc băng thông.
+The same demand can lead to data volumes differing by thousands of times. Therefore, request(n) helps control the number of items allowed to be emitted, but cannot replace size or bandwidth limits.
 
-### 1.2. Vì sao Reactive Streams chọn demand theo phần tử?
+### 1.2. Why Did Reactive Streams Choose Item-Based Demand?
 
-Publisher và Subscriber có thể làm việc với nhiều kiểu dữ liệu khác nhau. Giao diện Reactive Streams không yêu cầu framework phải biết cách serialize mọi kiểu object để đếm byte. Một phần tử có thể là một số nguyên, một bản ghi, một buffer hoặc một object tùy ứng dụng.
+Publishers and Subscribers can work with many different data types. The Reactive Streams interface does not require frameworks to know how to serialize every object type in order to count bytes. An item might be an integer, a record, a buffer, or an application-specific object.
 
-Demand theo phần tử cung cấp hợp đồng đơn giản để phối hợp tốc độ sản xuất và tiêu thụ. Ứng dụng cần giới hạn byte phải bổ sung phép đo kích thước ở nơi biết được biểu diễn thực tế của dữ liệu.
+Item-based demand provides a simple contract to coordinate production and consumption rates. Applications requiring byte limits must add size measurement where the actual data representation is known.
 
-## 2. RSocket truyền demand bằng REQUEST_N
+## 2. RSocket Propagates Demand via REQUEST_N
 
-RSocket mang flow control của Reactive Streams qua giao thức. Với các interaction dạng stream, bên nhận cấp số phần tử ban đầu và có thể cấp thêm demand khi đã tiêu thụ dữ liệu.
+RSocket carries Reactive Streams flow control over the protocol. For stream-based interactions, the receiver grants an initial item count and can grant additional demand once it has consumed data.
 
-- Trong **request-stream**, client gửi request cùng số phần tử ban đầu mà nó sẵn sàng nhận. Khi cần thêm dữ liệu, client gửi frame REQUEST_N.
-- Trong **request-channel**, hai phía có thể vừa gửi vừa nhận stream. Demand cho luồng dữ liệu đi vào mỗi phía được quản lý riêng; mỗi phía cần cấp demand cho các payload mà nó nhận.
-- Trong **request-response**, interaction có một response nên semantics không phải là một stream nhiều phần tử cần cấp demand liên tục như request-stream.
-- **fire-and-forget** không có response stream cho caller tiêu thụ.
+- In **request-stream**, the client sends the request along with the initial number of items it is ready to receive. When more data is needed, the client sends a REQUEST_N frame.
+- In **request-channel**, both sides can simultaneously send and receive streams. Demand for incoming data on each side is managed independently; each side must grant demand for the payloads it receives.
+- In **request-response**, the interaction has a single response, so the semantics are not a multi-item stream requiring continuous demand grants like request-stream.
+- **fire-and-forget** has no response stream for the caller to consume.
 
-REQUEST_N mang một số lượng phần tử được yêu cầu. Giá trị này không biểu diễn số byte, không phải số frame mạng và cũng không phải số kilobyte được phép truyền.
+REQUEST_N carries a count of requested items. This value does not represent byte count, network frame count, or allowed kilobytes of transmission.
 
 ~~~mermaid
 sequenceDiagram
@@ -86,7 +86,7 @@ sequenceDiagram
     S-->>C: PAYLOAD 1
     S-->>C: PAYLOAD 2
     S-->>C: PAYLOAD 3
-    Note over C: Client xử lý các phần tử
+    Note over C: Client processes items
     C->>S: REQUEST_N (N = 4)
     S-->>C: PAYLOAD 4
     S-->>C: PAYLOAD 5
@@ -94,104 +94,104 @@ sequenceDiagram
     S-->>C: PAYLOAD 7
 ~~~
 
-Sơ đồ mô tả demand theo phần tử. Kích thước của bảy payload có thể không bằng nhau; giao thức không suy ra một ngân sách byte từ N.
+The diagram illustrates item-based demand. The sizes of the seven payloads may be unequal; the protocol does not derive a byte budget from N.
 
-### 2.1. Flow control giúp điều gì?
+### 2.1. What Does Flow Control Help With?
 
-Flow control giúp bên gửi không đẩy vô hạn payload đến một subscriber chưa sẵn sàng. Nó hỗ trợ:
+Flow control prevents a sender from pushing unbounded payloads to an unready subscriber. It helps:
 
-- Giảm nguy cơ bên nhận bị ngập bởi quá nhiều phần tử đang chờ xử lý.
-- Cho phép subscriber yêu cầu dữ liệu theo khả năng tiêu thụ.
-- Truyền tín hiệu nhu cầu xuyên qua các publisher và operator reactive.
-- Hỗ trợ cancellation khi subscriber không còn quan tâm đến stream.
+- Reduce the risk of overwhelming the receiver with too many pending items.
+- Allow the subscriber to request data according to its consumption capacity.
+- Propagate demand signals through reactive publishers and operators.
+- Support cancellation when the subscriber is no longer interested in the stream.
 
-Flow control không tự giải quyết các vấn đề sau:
+Flow control does not by itself solve the following issues:
 
-- Một payload đơn lẻ quá lớn.
-- Tổng byte truyền mỗi giây vượt quota của ứng dụng.
-- Nhiều stream đồng thời cùng chiếm hết băng thông.
-- Một operator giữ quá nhiều byte trong buffer dù số phần tử không lớn.
-- Dữ liệu được serialize hoặc nén thành kích thước lớn hơn dự kiến.
+- A single overly large payload.
+- Total bytes transmitted per second exceeding the application quota.
+- Multiple concurrent streams saturating bandwidth together.
+- An operator holding too many bytes in a buffer even when the item count is small.
+- Data serializing or compressing to a larger size than expected.
 
-## 3. Phân biệt các loại giới hạn
+## 3. Distinguishing Types of Limits
 
-Các cơ chế sau thường bị gọi chung là “throttle”, nhưng chúng kiểm soát những đại lượng khác nhau:
+The following mechanisms are often loosely grouped under "throttling," but they control different quantities:
 
-| Cơ chế | Đại lượng được kiểm soát | Ví dụ |
+| Mechanism | Controlled Quantity | Example |
 |---|---|---|
-| Reactive Streams demand / RSocket REQUEST_N | Số phần tử | Yêu cầu thêm 32 payload |
-| take(N) | Tổng số phần tử của stream | Kết thúc sau 500 phần tử |
-| limitRate(N) | Kích thước các đợt demand upstream | Chia demand thành các đợt nhỏ |
-| Max payload/frame length | Kích thước một payload hoặc frame | Từ chối message vượt giới hạn |
-| Byte rate limiter | Byte trong một đơn vị thời gian | Trung bình tối đa 2 MB/s |
-| Concurrency limit | Số tác vụ hoặc request đang hoạt động | Tối đa 8 phép enrichment đồng thời |
-| TCP congestion/receive window | Byte đang truyền hoặc chờ xác nhận ở tầng TCP | Điều tiết truyền tải theo trạng thái mạng |
+| Reactive Streams demand / RSocket REQUEST_N | Number of items | Request 32 more payloads |
+| take(N) | Total items in a stream | Terminate after 500 items |
+| limitRate(N) | Size of upstream demand batches | Split demand into smaller batches |
+| Max payload/frame length | Size of a single payload or frame | Reject messages exceeding the limit |
+| Byte rate limiter | Bytes per unit of time | Average at most 2 MB/s |
+| Concurrency limit | Number of active tasks or requests | At most 8 concurrent enrichment calls |
+| TCP congestion/receive window | Bytes in flight or awaiting acknowledgment at the TCP layer | Throttle transmission based on network state |
 
-Một hệ thống cần có thể dùng đồng thời nhiều cơ chế. Ví dụ, RSocket flow control giới hạn số phần tử được gửi theo demand, server đặt max payload size để chặn message quá lớn, và byte rate limiter giới hạn tổng dung lượng được phát trong một giây.
+A system may need to use several mechanisms simultaneously. For instance, RSocket flow control limits items sent per demand, the server sets a max payload size to block oversized messages, and a byte rate limiter caps total volume emitted per second.
 
-## 4. Kích thước payload và byte trên đường truyền
+## 4. Payload Size and Bytes on the Wire
 
-Để giới hạn băng thông, trước hết cần xác định “byte” nào đang được đo. Một object Java chưa có kích thước truyền tải cố định. Codec có thể serialize nó thành JSON, CBOR, Protobuf hoặc định dạng nhị phân khác.
+To limit bandwidth, you first need to define which "bytes" are being measured. A Java object has no fixed wire size. A codec can serialize it into JSON, CBOR, Protobuf, or another binary format.
 
-Một RSocket payload chứa phần data và có thể có metadata. Khi được mã hóa thành frame, còn có header giao thức và các chi phí của transport. Nếu dùng TLS hoặc WebSocket, đường truyền có thêm overhead của các lớp đó.
+An RSocket payload contains a data section and optionally metadata. When encoded into a frame, there are also protocol headers and transport costs. If TLS or WebSocket is used, the wire carries additional overhead from those layers.
 
-Có thể hình dung:
+You can picture it as:
 
 ~~~text
-Object Java
+Java Object
     -> serialize data
     -> encode metadata
     -> RSocket payload
-    -> RSocket frame (header và framing)
-    -> transport (TCP hoặc WebSocket)
-    -> TLS / IP / Ethernet (nếu có)
+    -> RSocket frame (headers and framing)
+    -> transport (TCP or WebSocket)
+    -> TLS / IP / Ethernet (if present)
 ~~~
 
-Do đó, cần phân biệt:
+Accordingly, distinguish among:
 
-1. **Kích thước object trong heap**: phụ thuộc JVM, object graph và không phản ánh trực tiếp byte gửi đi.
-2. **Kích thước dữ liệu đã serialize**: số byte của biểu diễn data và metadata mà codec tạo ra.
-3. **Kích thước RSocket frame**: gồm payload cùng phần header/framing của giao thức.
-4. **Số byte trên mạng**: còn có transport, TLS, TCP/IP, retransmission và các overhead khác.
+1. **Object size in heap**: depends on the JVM and object graph, and does not directly reflect bytes sent.
+2. **Serialized data size**: number of bytes in the data and metadata representation produced by the codec.
+3. **RSocket frame size**: includes the payload plus protocol headers/framing.
+4. **Network wire bytes**: also includes transport, TLS, TCP/IP, retransmissions, and other overhead.
 
-Nếu mục tiêu là quota ứng dụng, thường nên đo số byte đã serialize của data và metadata. Nếu mục tiêu là sử dụng đường truyền hoặc tính cước mạng, cần đo ở tầng transport hoặc network để tính cả overhead. Không cộng các lớp nhiều lần khi tổng hợp số liệu.
+If the goal is an application quota, usually measure serialized data and metadata bytes. If the goal is link utilization or network billing, measure at the transport or network layer to include overhead. Do not double-count layers when aggregating metrics.
 
-### 4.1. Data và metadata đều tiêu tốn byte
+### 4.1. Both Data and Metadata Consume Bytes
 
-Ví dụ, một message có:
+For example, a message has:
 
-- Data JSON: 1.200 byte.
-- Routing metadata: 24 byte.
-- Trace metadata: 80 byte.
-- Tenant metadata: 32 byte.
+- JSON data: 1,200 bytes.
+- Routing metadata: 24 bytes.
+- Trace metadata: 80 bytes.
+- Tenant metadata: 32 bytes.
 
-Ngân sách payload ở cấp ứng dụng cần tính cả data và các metadata entry. Nếu chỉ đo data, hệ thống sẽ đánh giá thấp kích thước message. Với message nhỏ, metadata và framing có thể chiếm tỷ lệ đáng kể.
+Application-level payload budgets must count both data and all metadata entries. Measuring only data will underestimate message size. For small messages, metadata and framing can represent a substantial share.
 
-### 4.2. Compression thay đổi số byte
+### 4.2. Compression Changes Byte Counts
 
-Nén có thể giảm số byte truyền trên mạng nhưng làm tăng CPU và có thể tăng độ trễ. Cần xác định quota áp dụng trước hay sau compression:
+Compression can reduce network bytes transmitted, but increases CPU usage and can add latency. Determine whether quotas apply before or after compression:
 
-- **Quota dữ liệu ứng dụng**: đo byte sau serialize nhưng trước compression. Cách này phản ánh kích thước logic của payload và ít phụ thuộc vào tỷ lệ nén.
-- **Quota băng thông truyền tải**: đo byte thực tế sau compression và framing tại transport.
+- **Application data quota**: measure bytes after serialization but before compression. This reflects logical payload size and depends less on compression ratios.
+- **Transport bandwidth quota**: measure actual bytes after compression and framing at the transport.
 
-Hai số liệu phục vụ hai mục đích khác nhau. Nếu hệ thống có compression, hãy theo dõi cả kích thước trước và sau nén để phát hiện payload không nén tốt hoặc tiêu thụ CPU quá mức.
+The two metrics serve different purposes. If the system uses compression, monitor both pre-compression and post-compression sizes to detect poorly compressing payloads or excessive CPU consumption.
 
-## 5. Giới hạn kích thước một message
+## 5. Limiting the Size of a Single Message
 
-Byte rate limiter kiểm soát lượng byte theo thời gian, nhưng một message đơn lẻ quá lớn vẫn có thể gây áp lực bộ nhớ trước khi rate limiter có cơ hội điều tiết. Vì vậy, cần giới hạn kích thước từng payload.
+A byte rate limiter controls bytes over time, yet a single oversized message can still cause memory pressure before the rate limiter gets a chance to throttle. Therefore, individual payload sizes must be bounded.
 
-Giới hạn message có thể được áp dụng tại nhiều điểm:
+Message size limits can be enforced at multiple points:
 
-- API đầu vào: từ chối file hoặc trường dữ liệu vượt kích thước cho phép.
-- Trước serialize: giới hạn kích thước nội dung logic như số bản ghi hoặc độ dài văn bản.
-- Sau serialize: đo byte thực tế và từ chối payload quá lớn.
-- Transport: cấu hình giới hạn frame/message mà thư viện và transport hỗ trợ.
+- Input API: reject files or fields exceeding allowed dimensions.
+- Pre-serialization: limit logical content size such as record count or text length.
+- Post-serialization: measure actual bytes and reject oversized payloads.
+- Transport: configure frame/message limits supported by the library and transport.
 
-RSocket có thể phân mảnh payload lớn thành nhiều frame khi fragmentation được hỗ trợ và cấu hình phù hợp. Phân mảnh giúp vận chuyển payload qua các frame, nhưng không làm giảm tổng byte của payload và không thay thế quota. Cần cấu hình giới hạn frame, message và khả năng reassembly phù hợp với implementation đang dùng.
+RSocket can fragment large payloads into multiple frames when fragmentation is supported and configured appropriately. Fragmentation helps transport payloads across frames, but does not reduce total payload bytes and does not replace quotas. Configure frame, message, and reassembly limits to match the implementation in use.
 
-### 5.1. Đo kích thước từ buffer đã mã hóa
+### 5.1. Measuring Size from Encoded Buffers
 
-Nếu ứng dụng đã có RSocket Payload, có thể đọc số byte khả dụng của data và metadata buffer:
+If the application already has an RSocket Payload, it can read the readable byte counts of the data and metadata buffers:
 
 ~~~java
 int dataBytes = payload.getData().readableBytes();
@@ -202,43 +202,43 @@ int metadataBytes = payload.hasMetadata()
 long payloadBytes = (long) dataBytes + metadataBytes;
 ~~~
 
-Đây là kích thước data và metadata trong payload tại thời điểm đo. Nó chưa bao gồm toàn bộ header, framing hoặc overhead của TCP/TLS/WebSocket. Khi thao tác với ByteBuf, cần tuân thủ ownership và reference counting của thư viện; không release buffer mà ứng dụng không sở hữu.
+This is the size of data and metadata in the payload at measurement time. It does not yet include all headers, framing, or TCP/TLS/WebSocket overhead. When working with ByteBuf, adhere to the library's ownership and reference-counting rules; do not release buffers that the application does not own.
 
-Nếu đang ở tầng Spring handler và chỉ có object Java, kích thước chính xác chỉ biết được sau khi codec serialize. Có thể dùng cùng codec để ước lượng hoặc đo, nhưng tránh serialize hai lần một cách vô tình vì sẽ tăng CPU và allocation. Với yêu cầu quota chính xác, hãy instrument tại ranh giới encode/framing hoặc dùng một đường serialize duy nhất rồi đo buffer kết quả.
+If you are at the Spring handler layer and only have a Java object, the exact size is known only after codec serialization. You can use the same codec to estimate or measure, but avoid accidentally serializing twice as that increases CPU and allocations. For accurate quota enforcement, instrument at the encode/framing boundary or use a single serialization path and measure the resulting buffer.
 
-## 6. Giới hạn băng thông theo byte
+## 6. Byte-Based Bandwidth Limiting
 
-Giả sử một server được phép gửi tối đa trung bình 2 MB mỗi giây cho một client. Chỉ đặt demand là 100 payload không đủ, vì 100 payload có thể là 20 KB hoặc 200 MB. Cần một cơ chế cấp ngân sách byte.
+Suppose a server is allowed to send at most an average of 2 MB per second to a client. Setting demand to 100 payloads is insufficient, because 100 payloads could be 20 KB or 200 MB. A byte-budgeting mechanism is needed.
 
-### 6.1. Token bucket theo byte
+### 6.1. Byte-Based Token Bucket
 
-Token bucket là mô hình phổ biến để giới hạn tốc độ:
+A token bucket is a common rate-limiting model:
 
-- Bucket có dung lượng tối đa, tính bằng byte.
-- Token được bổ sung theo tốc độ cấu hình, ví dụ 2 MB mỗi giây.
-- Mỗi message tiêu thụ số token tương ứng với kích thước đã đo.
-- Nếu chưa đủ token, message phải chờ hoặc bị từ chối theo chính sách.
+- The bucket has a maximum capacity, measured in bytes.
+- Tokens are replenished at a configured rate, e.g., 2 MB per second.
+- Each message consumes tokens corresponding to its measured size.
+- If insufficient tokens are available, the message must wait or be rejected according to policy.
 
-Dung lượng bucket quyết định lượng burst cho phép. Tốc độ bổ sung quyết định throughput trung bình dài hạn. Ví dụ, tốc độ 2 MB/s với bucket 4 MB cho phép một burst tối đa gần 4 MB khi bucket đầy, sau đó phải chờ token được bổ sung.
+Bucket capacity determines allowed burst size. Replenishment rate determines long-term average throughput. For example, a 2 MB/s rate with a 4 MB bucket allows a burst up to nearly 4 MB when full, after which it must wait for tokens to replenish.
 
 ~~~mermaid
 flowchart TD
-    A["Payload đã serialize"] --> B["Đo số byte"]
-    B --> C{"Payload có vượt max message?"}
-    C -- Có --> D["Từ chối / phát lỗi"]
-    C -- Không --> E["Yêu cầu byte token"]
-    E --> F{"Đủ token?"}
-    F -- Chưa --> G["Chờ hoặc bị từ chối theo quota"]
+    A["Serialized payload"] --> B["Measure bytes"]
+    B --> C{"Payload exceeds max message?"}
+    C -- Yes --> D["Reject / emit error"]
+    C -- No --> E["Request byte tokens"]
+    E --> F{"Enough tokens?"}
+    F -- Not yet --> G["Wait or reject per quota"]
     G --> E
-    F -- Đủ --> H["Trừ token"]
-    H --> I["Gửi qua RSocket"]
+    F -- Yes --> H["Deduct tokens"]
+    H --> I["Send over RSocket"]
 ~~~
 
-Nếu một message lớn hơn dung lượng bucket tối đa, message sẽ không bao giờ lấy đủ token. Vì vậy, max message size phải tương thích với bucket capacity hoặc limiter phải có chính sách riêng cho message lớn.
+If a message is larger than the maximum bucket capacity, it will never acquire enough tokens. Therefore, max message size must be compatible with bucket capacity, or the limiter must have a dedicated policy for large messages.
 
-### 6.2. Ví dụ tích hợp limiter với Reactor
+### 6.2. Example Integrating a Limiter with Reactor
 
-Ứng dụng có thể định nghĩa một abstraction cấp byte token:
+An application can define an abstraction that grants byte tokens:
 
 ~~~java
 public interface ByteRateLimiter {
@@ -246,7 +246,7 @@ public interface ByteRateLimiter {
 }
 ~~~
 
-Giả sử encoder cung cấp kích thước ước lượng gần với số byte sẽ gửi:
+Suppose an encoder provides an estimated size close to the bytes to be sent:
 
 ~~~java
 Flux<EncodedEvent> limited = encodedEvents
@@ -261,35 +261,35 @@ Flux<EncodedEvent> limited = encodedEvents
         });
 ~~~
 
-Ví dụ này minh họa cách kết hợp byte budget với reactive pipeline; ByteRateLimiter và EncodedEvent là kiểu do ứng dụng định nghĩa. acquire chỉ hoàn tất khi đủ ngân sách. concatMap giữ thứ tự phát và không chuyển message tiếp theo qua limiter trước khi message hiện tại được cấp token. Nếu cần xử lý đồng thời, có thể dùng flatMapSequential với concurrency hữu hạn, nhưng phải đảm bảo limiter là thread-safe và thứ tự phát được giữ theo yêu cầu.
+This example illustrates combining a byte budget with a reactive pipeline; ByteRateLimiter and EncodedEvent are application-defined types. acquire completes only when sufficient budget is available. concatMap preserves emission order and does not pass the next message through the limiter before the current message is granted tokens. If concurrent processing is needed, flatMapSequential with bounded concurrency can be used, provided the limiter is thread-safe and emission order is preserved as required.
 
-Đặt limiter sau bước đo kích thước nhưng trước bước gửi. Nếu đo bằng kích thước ước lượng trước serialize, hãy cộng biên an toàn và kiểm chứng bằng số liệu sau encode. Đối với quota theo wire bytes, cần instrument ở tầng transport vì payload size không gồm toàn bộ overhead.
+Place the limiter after size measurement and before sending. If measuring by pre-serialization estimates, add a safety margin and validate against post-encode metrics. For wire-byte quotas, instrument at the transport layer because payload size excludes full overhead.
 
-### 6.3. Quota theo client, tenant và toàn hệ thống
+### 6.3. Per-Client, Per-Tenant, and System-Wide Quotas
 
-Limiter có thể được áp dụng ở nhiều phạm vi:
+Limiters can be applied at multiple scopes:
 
-| Phạm vi | Mục đích | Ví dụ |
+| Scope | Purpose | Example |
 |---|---|---|
-| Mỗi stream | Ngăn một stream chiếm quá nhiều tài nguyên | Tối đa 256 KB/s cho một stream |
-| Mỗi connection | Giới hạn tổng lưu lượng của một kết nối | Tối đa 2 MB/s cho một RSocket connection |
-| Mỗi user hoặc tenant | Thực thi quota của khách hàng | Tenant A tối đa 20 MB/phút |
-| Toàn service | Bảo vệ năng lực hệ thống | Tổng egress không vượt ngân sách đã đặt |
+| Per stream | Prevent one stream from consuming excessive resources | Max 256 KB/s for a single stream |
+| Per connection | Limit total traffic on one connection | Max 2 MB/s for one RSocket connection |
+| Per user or tenant | Enforce customer quotas | Tenant A max 20 MB/minute |
+| Service-wide | Protect overall system capacity | Total egress does not exceed set budget |
 
-Các limiter ở phạm vi khác nhau cần phối hợp. Một client có thể mở nhiều stream; nếu chỉ giới hạn từng stream, tổng lưu lượng của client vẫn có thể tăng theo số stream. Khi quota phải áp dụng giữa nhiều instance server, bộ đếm hoặc token bucket cần có cơ chế phân tán hoặc quota được phân bổ rõ cho từng instance.
+Limiters at different scopes must work together. A client can open multiple streams; if only individual streams are limited, the client's total traffic can still scale with stream count. When quotas must be enforced across multiple server instances, counters or token buckets need a distributed mechanism or explicit per-instance quota allocation.
 
-## 7. Kết hợp demand theo phần tử với ngân sách byte
+## 7. Combining Item Demand with Byte Budgets
 
-Một pipeline an toàn thường áp dụng nhiều lớp kiểm soát:
+A safe pipeline typically applies multiple layers of control:
 
-1. Giới hạn kích thước một phần tử trước khi cấp tài nguyên lớn.
-2. Dùng demand để giới hạn số phần tử đang được phép phát.
-3. Dùng concurrency hữu hạn cho các bước I/O hoặc enrichment.
-4. Đo byte sau serialize và áp dụng byte rate limiter.
-5. Giữ giới hạn buffer để dữ liệu chờ không tăng vô hạn.
-6. Hủy công việc khi subscriber cancel hoặc deadline kết thúc.
+1. Limit single-item size before allocating large resources.
+2. Use demand to limit the number of items allowed to be emitted.
+3. Use bounded concurrency for I/O or enrichment steps.
+4. Measure bytes after serialization and apply a byte rate limiter.
+5. Maintain buffer limits so pending data does not grow unboundedly.
+6. Cancel work when the subscriber cancels or a deadline expires.
 
-Ví dụ kết hợp các cơ chế:
+Example combining mechanisms:
 
 ~~~java
 Flux<EncodedEvent> outbound = source
@@ -302,44 +302,44 @@ Flux<EncodedEvent> outbound = source
                         .thenReturn(encoded));
 ~~~
 
-Pipeline này có các giới hạn khác nhau:
+This pipeline enforces distinct limits:
 
-- filter giảm số phần tử cần xử lý.
-- encode tạo biểu diễn có thể đo kích thước.
-- kiểm tra kích thước loại message quá lớn.
-- limitRate điều tiết demand upstream theo số phần tử.
-- byteRateLimiter điều tiết byte theo thời gian.
+- filter reduces the number of items to process.
+- encode produces a representation whose size can be measured.
+- size check filters out oversized messages.
+- limitRate throttles upstream demand by item count.
+- byteRateLimiter throttles bytes over time.
 
-Trong ví dụ production, không nên âm thầm bỏ payload quá lớn bằng filter nếu client cần biết dữ liệu đã bị từ chối. Hãy phát lỗi có cấu trúc, ghi metric hoặc đưa sự kiện vào dead-letter path tùy semantics. Nếu cần giới hạn số phần tử, dùng take riêng; limitRate không làm stream kết thúc sau một số phần tử nhất định.
+In production, do not silently drop oversized payloads with filter if the client needs to know data was rejected. Emit a structured error, record a metric, or route the event to a dead-letter path depending on semantics. If you need to cap the total number of items, use take separately; limitRate does not terminate a stream after a fixed item count.
 
-### 7.1. Backpressure không thay thế byte queue limit
+### 7.1. Backpressure Does Not Replace Byte Queue Limits
 
-Một buffer 100 phần tử có thể chứa 100 KB nếu mỗi phần tử 1 KB, nhưng cũng có thể chứa 1 GB nếu mỗi phần tử 10 MB. Vì vậy, giới hạn buffer theo số phần tử chưa đủ khi kích thước biến thiên lớn.
+A 100-item buffer holds 100 KB if each item is 1 KB, but can hold 1 GB if each item is 10 MB. Therefore, bounding buffers by item count alone is insufficient when sizes vary widely.
 
-Khi dữ liệu chờ có kích thước không đồng đều, hãy theo dõi cả:
+When queued items vary in size, track all of the following:
 
-- Số phần tử đang chờ.
-- Tổng byte đang chờ.
-- Kích thước phần tử lớn nhất.
-- Tuổi của phần tử cũ nhất trong queue.
+- Pending item count.
+- Total pending bytes.
+- Largest item size.
+- Age of the oldest item in the queue.
 
-Nếu tổng byte vượt ngân sách, ứng dụng cần chờ upstream, từ chối, drop theo chính sách hoặc ngắt stream. Với dữ liệu bắt buộc phải xử lý, nên lưu bền vững thay vì giữ một queue trong bộ nhớ không giới hạn.
+If total bytes exceed the budget, the application must wait on upstream, reject, drop according to policy, or terminate the stream. For data that must be processed, persist durably rather than holding an unbounded in-memory queue.
 
-### 7.2. Fairness giữa nhiều stream
+### 7.2. Fairness Across Multiple Streams
 
-Một stream có payload nhỏ nhưng tần suất rất cao có thể cạnh tranh với stream có payload lớn và ít thường xuyên. Nếu limiter chỉ dùng một bucket toàn cục, stream đến trước có thể tiêu thụ hết token.
+A stream with small payloads at very high frequency can compete with a stream having large, infrequent payloads. If a limiter uses only a single global bucket, earlier-arriving streams can consume all tokens.
 
-Có thể áp dụng quota phân cấp:
+Hierarchical quotas can be applied:
 
-- Bucket toàn service bảo vệ tổng egress.
-- Bucket theo tenant bảo đảm mỗi tenant có phần ngân sách phù hợp.
-- Bucket theo stream ngăn một stream chiếm hết quota của tenant.
+- A service-wide bucket protects total egress.
+- Per-tenant buckets ensure each tenant receives an appropriate budget share.
+- Per-stream buckets prevent a single stream from exhausting a tenant's quota.
 
-Nếu cần fairness, chọn thuật toán phân phối rõ ràng như weighted fair queueing hoặc round-robin giữa các hàng đợi tenant. Chỉ thêm delay vào từng stream không tự bảo đảm fairness toàn cục.
+If fairness is required, choose an explicit scheduling algorithm such as weighted fair queueing or round-robin across tenant queues. Adding delays to individual streams alone does not guarantee global fairness.
 
-## 8. Ví dụ Spring RSocket: stream dữ liệu có giới hạn
+## 8. Spring RSocket Example: Bounded Data Stream
 
-Ví dụ dưới đây mô tả một handler phát sự kiện đã được encode và giới hạn theo cả số phần tử lẫn byte. Các kiểu ByteRateLimiter, EncodedEvent và encoder là thành phần ứng dụng:
+The example below illustrates a handler emitting encoded events bounded by both item count and bytes. ByteRateLimiter, EncodedEvent, and encoder are application components:
 
 ~~~java
 @Controller
@@ -388,101 +388,101 @@ public class TelemetryController {
 }
 ~~~
 
-Đây là cấu trúc minh họa, không phải implementation của một thư viện token bucket cụ thể. Khi tích hợp thật, cần xác định encoder có trả về đúng kích thước byte sẽ được gửi hay chỉ là ước lượng, limiter có xử lý cancellation khi chờ token hay không, và quota được áp dụng ở phạm vi nào.
+This is an illustrative structure, not an implementation of a specific token bucket library. In a real integration, verify whether the encoder returns the exact byte count to be sent or only an estimate, whether the limiter handles cancellation while waiting for tokens, and at what scope the quota is applied.
 
-Thứ tự operator cũng là quyết định nghiệp vụ. Nếu take đặt trước limiter, server có thể đọc tối đa số sự kiện đó từ upstream rồi chờ token trước khi gửi. Nếu limiter đặt trước take, các phần tử được lấy token có thể nhiều hơn số phần tử cuối cùng được phát tùy cách prefetch và cancellation. Hãy đo và kiểm tra số byte thực tế, tránh tiêu thụ token cho payload đã bị hủy trước khi gửi.
+Operator ordering is also a business decision. If take is placed before the limiter, the server can read at most that many events from upstream and then wait for tokens before sending. If the limiter is placed before take, items acquiring tokens may exceed the finally emitted items depending on prefetch and cancellation. Measure and check actual bytes to avoid consuming tokens for payloads canceled before transmission.
 
-## 9. Đo lường và vận hành
+## 9. Measurement and Operations
 
-Muốn biết hệ thống có tuân thủ giới hạn hay không, cần quan sát demand, số phần tử và byte như những đại lượng riêng biệt.
+To know whether the system respects limits, observe demand, item counts, and bytes as separate quantities.
 
-### 9.1. Các metric nên có
+### 9.1. Recommended Metrics
 
-| Metric | Đơn vị | Ý nghĩa |
+| Metric | Unit | Meaning |
 |---|---|---|
-| Payloads emitted | phần tử/giây | Tốc độ phát theo số message |
-| Payload bytes | byte/giây | Kích thước data và metadata đã serialize |
-| Wire bytes | byte/giây | Lưu lượng đo ở tầng transport/network |
-| Payload size histogram | byte | Phân bố kích thước message |
-| Outstanding demand | phần tử | Số phần tử đã được yêu cầu nhưng chưa tiêu thụ |
-| Queued bytes | byte | Dung lượng dữ liệu đang chờ |
-| Queue age | mili giây | Thời gian phần tử phải chờ |
-| Rate-limit wait | mili giây | Thời gian chờ ngân sách byte |
-| Rejected/oversized messages | phần tử | Số message vượt giới hạn |
-| Cancellation | số lần | Stream bị hủy và tài nguyên được giải phóng |
+| Payloads emitted | items/second | Emission rate by message count |
+| Payload bytes | bytes/second | Size of serialized data and metadata |
+| Wire bytes | bytes/second | Traffic measured at the transport/network layer |
+| Payload size histogram | bytes | Message size distribution |
+| Outstanding demand | items | Items requested but not yet consumed |
+| Queued bytes | bytes | Volume of pending data |
+| Queue age | milliseconds | Time items spend waiting |
+| Rate-limit wait | milliseconds | Time spent waiting for byte budget |
+| Rejected/oversized messages | items | Messages exceeding limits |
+| Cancellation | count | Streams canceled and resources released |
 
-Theo dõi p50, p95 và p99 của payload size, không chỉ giá trị trung bình. Một số ít message cực lớn có thể gây spike bộ nhớ dù kích thước trung bình nhỏ.
+Track p50, p95, and p99 of payload size, not only averages. A few extremely large messages can cause memory spikes even when the average size is small.
 
-### 9.2. Tính throughput theo byte
+### 9.2. Calculating Byte Throughput
 
-Throughput ứng dụng trong một khoảng thời gian có thể tính bằng:
+Application throughput over an interval can be computed as:
 
 ~~~text
 byte_per_second = total_encoded_payload_bytes / elapsed_seconds
 ~~~
 
-Nếu đo wire throughput, thay tử số bằng số byte transport ghi hoặc số byte mạng quan sát được. Cần dùng cùng một ranh giới đo khi so sánh với quota.
+If measuring wire throughput, replace the numerator with transport bytes written or observed network bytes. Use the same measurement boundary when comparing against quotas.
 
-Ví dụ, 10.000 message mỗi giây với kích thước trung bình 100 byte tương đương khoảng 1 MB/s payload. 1.000 message mỗi giây với kích thước trung bình 10 KB cũng tương đương khoảng 10 MB/s. Số message/giây không thể thay cho byte/giây.
+For example, 10,000 messages per second averaging 100 bytes equals roughly 1 MB/s of payload. 1,000 messages per second averaging 10 KB equals roughly 10 MB/s. Messages/second cannot substitute for bytes/second.
 
-### 9.3. Cảnh báo và kiểm tra quá tải
+### 9.3. Alerting and Overload Checks
 
-Nên cảnh báo khi:
+Alert when:
 
-- Byte throughput tiến sát quota trong thời gian kéo dài.
-- Queued bytes hoặc queue age tăng liên tục.
-- Tỷ lệ message bị từ chối vì quá lớn tăng đột biến.
-- Thời gian chờ token tăng và làm độ trễ request vượt SLA.
-- Nhiều stream cùng lúc bị cancel hoặc lỗi do quá tải.
-- Wire bytes tăng khác thường so với payload bytes, có thể do framing, TLS, retransmission hoặc compression thay đổi.
+- Byte throughput approaches quota for a sustained period.
+- Queued bytes or queue age grows continuously.
+- Rejection rate for oversized messages spikes.
+- Token wait time rises and causes request latency to exceed SLA.
+- Many streams cancel or error simultaneously due to overload.
+- Wire bytes diverge unusually from payload bytes, possibly due to framing, TLS, retransmissions, or compression changes.
 
-Khi kiểm thử tải, tạo dữ liệu có kích thước phân bố khác nhau. Chỉ kiểm thử với payload đồng đều nhỏ sẽ không bộc lộ vấn đề do message lớn hoặc buffer theo byte.
+In load tests, generate data with varied size distributions. Testing only with uniform small payloads will not expose issues caused by large messages or byte-bounded buffers.
 
-## 10. Những hiểu lầm thường gặp
+## 10. Common Misconceptions
 
-### “request(10) nghĩa là gửi tối đa 10 KB”
+### "request(10) means send at most 10 KB"
 
-Không đúng. request(10) cho phép tối đa 10 phần tử theo demand hiện tại. Kích thước từng phần tử có thể khác nhau.
+Incorrect. request(10) permits at most 10 items under current demand. Individual item sizes may vary.
 
-### “limitRate(100) giới hạn 100 message mỗi giây”
+### "limitRate(100) limits to 100 messages per second"
 
-Không đúng. limitRate điều tiết các đợt demand upstream theo số phần tử. Nó không phải bộ giới hạn tốc độ theo thời gian.
+Incorrect. limitRate throttles upstream demand batches by item count. It is not a time-based rate limiter.
 
-### “Buffer 100 phần tử chỉ tốn ít bộ nhớ”
+### "A 100-item buffer uses little memory"
 
-Không chắc. Nếu mỗi phần tử có kích thước lớn, 100 phần tử có thể chiếm rất nhiều byte. Cần giới hạn tổng byte và kích thước phần tử.
+Not necessarily. If each item is large, 100 items can occupy a great many bytes. Bound total bytes and per-item size.
 
-### “TCP đã flow control nên ứng dụng không cần byte quota”
+### "TCP already does flow control, so the application needs no byte quota"
 
-TCP quản lý truyền tải và tắc nghẽn ở tầng mạng. Nó không biết quota theo user, tenant hoặc chi phí của ứng dụng. Một kết nối có thể hoạt động tốt ở TCP nhưng vẫn vượt ngân sách egress của tenant.
+TCP manages transport and congestion at the network layer. It knows nothing of per-user, per-tenant, or application cost quotas. A connection can behave cleanly at TCP while still exceeding a tenant's egress budget.
 
-### “Giới hạn frame length là giới hạn băng thông”
+### "Frame length limits are bandwidth limits"
 
-Không đúng. Max frame length giới hạn kích thước frame hoặc message theo cấu hình. Một stream vẫn có thể gửi rất nhiều frame nhỏ và vượt quota byte mỗi giây.
+Incorrect. Max frame length bounds individual frame or message size by configuration. A stream can still send many small frames and exceed a bytes-per-second quota.
 
-### “Nén luôn giải quyết được payload lớn”
+### "Compression always solves large payloads"
 
-Nén không bảo đảm mọi dữ liệu đều giảm kích thước. Một payload đã nén hoặc dữ liệu ngẫu nhiên có thể không giảm nhiều, trong khi CPU vẫn phải trả chi phí nén/giải nén.
+Compression does not guarantee every dataset shrinks. Already-compressed payloads or random data may shrink very little while still paying CPU costs for compression/decompression.
 
-## 11. Checklist thiết kế
+## 11. Design Checklist
 
-Trước khi phát hành request-stream có lưu lượng lớn, hãy xác nhận:
+Before releasing a high-volume request-stream, verify:
 
-1. Demand được hiểu và đo theo số phần tử.
-2. Request-stream và request-channel cấp demand đúng chiều dữ liệu.
-3. Có giới hạn kích thước tối đa cho mỗi payload hoặc frame phù hợp với transport.
-4. Đã xác định quota đo trước hay sau compression.
-5. Byte rate limiter đo đúng ranh giới byte cần bảo vệ.
-6. Bucket capacity tương thích với max message size và burst được phép.
-7. Queue có giới hạn theo số phần tử và tổng byte.
-8. Concurrency của các bước I/O/enrichment được giới hạn.
-9. Cancellation dừng việc chờ token và giải phóng tài nguyên upstream.
-10. Có metric riêng cho phần tử/giây, payload byte/giây và wire byte/giây.
-11. Quota theo stream, tenant và toàn service được phối hợp.
-12. Kiểm thử với payload nhỏ, lớn, biến thiên kích thước và consumer chậm.
+1. Demand is understood and measured in item counts.
+2. Request-stream and request-channel grant demand in the right data directions.
+3. Each payload or frame has a maximum size limit compatible with the transport.
+4. Quota measurement is defined as pre- or post-compression.
+5. Byte rate limiters measure the exact byte boundary being protected.
+6. Bucket capacity is compatible with max message size and allowed bursts.
+7. Queues are bounded by both item count and total bytes.
+8. Concurrency of I/O and enrichment steps is bounded.
+9. Cancellation stops waiting for tokens and releases upstream resources.
+10. Separate metrics exist for items/second, payload bytes/second, and wire bytes/second.
+11. Per-stream, per-tenant, and service-wide quotas are coordinated.
+12. Tests cover small, large, variable-sized payloads and slow consumers.
 
-## 12. Tổng kết
+## 12. Summary
 
-Reactive Streams và RSocket flow control điều tiết demand theo số phần tử. REQUEST_N yêu cầu thêm payload, không cấp một lượng byte cố định. Kích thước payload phụ thuộc data, metadata, codec và nội dung thực tế; số byte trên mạng còn bao gồm framing và overhead của transport.
+Reactive Streams and RSocket flow control regulate demand by item count. REQUEST_N requests additional payloads, not a fixed byte allowance. Payload size depends on data, metadata, codec, and actual content; network wire bytes also include framing and transport overhead.
 
-Để kiểm soát băng thông, cần đo byte ở ranh giới phù hợp, giới hạn kích thước từng message và áp dụng byte rate limiter như token bucket. Kết hợp các cơ chế này với demand, concurrency hữu hạn, queue có giới hạn và cancellation sẽ giúp request-stream vừa tôn trọng khả năng tiêu thụ của client, vừa bảo vệ băng thông và bộ nhớ của hệ thống.
+To control bandwidth, measure bytes at the appropriate boundary, cap individual message sizes, and apply a byte rate limiter such as a token bucket. Combining these mechanisms with demand, bounded concurrency, bounded queues, and cancellation allows request-streams to respect client consumption capacity while protecting system bandwidth and memory.

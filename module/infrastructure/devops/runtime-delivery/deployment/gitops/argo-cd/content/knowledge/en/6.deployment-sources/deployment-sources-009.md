@@ -1,125 +1,125 @@
-# Cấu hình webhook và đối chiếu vai trò với cơ chế thăm dò định kỳ
+# Configuring Webhooks and Comparing Their Role with Periodic Polling
 
-Argo CD có thể phát hiện thay đổi Git qua thăm dò định kỳ hoặc nhận webhook do Git provider gửi. Webhook giúp yêu cầu đối soát sớm khi có sự kiện, còn polling vẫn hữu ích khi sự kiện không tới được hoặc cấu hình webhook gặp sự cố.
+Argo CD can detect Git changes through periodic polling or by receiving webhooks sent by the Git provider. Webhooks help trigger early reconciliation when an event occurs, while polling remains useful when events fail to arrive or webhook configuration breaks.
 
-Điểm quan trọng là phân biệt **phát hiện thay đổi**, **refresh/đối chiếu** và **sync**. Một webhook được nhận thành công không có nghĩa ứng dụng đã được triển khai, và không tự bật automated sync. Bài này cấu hình GitHub làm ví dụ, kiểm chứng luồng sự kiện và so sánh với polling trong một lab riêng.
+The critical point is distinguishing **change detection**, **refresh/reconciliation**, and **sync**. A successfully received webhook does not mean the application has been deployed, and does not automatically enable automated sync. This lesson configures GitHub as an example, verifies the event flow, and compares it against polling in an isolated lab.
 
-## 1. Hai cách khởi động việc kiểm tra nguồn
+## 1. Two Ways to Trigger Source Checks
 
-### 1.1. Polling: Argo CD chủ động kiểm tra theo lịch
+### 1.1. Polling: Argo CD Proactively Checks on a Schedule
 
-Argo CD định kỳ kiểm tra nguồn đang được Application theo dõi. Nếu nhánh đã có commit mới, hệ thống lấy manifest tương ứng và đối chiếu với live state. Không cần Git provider kết nối vào Argo CD cho luồng polling này.
+Argo CD periodically checks sources tracked by Applications. If a branch has a new commit, the system fetches the corresponding manifests and compares them against live state. No inbound connection from the Git provider to Argo CD is needed for this polling flow.
 
-Tài liệu hiện hành mô tả cấu hình mặc định `timeout.reconciliation: 120s` và `timeout.reconciliation.jitter: 60s`, tức có thêm độ trễ ngẫu nhiên tối đa 60 giây để phân tán lịch kiểm tra. Cách nói “khoảng ba phút” là mô tả lịch kiểm tra thông thường, không phải cam kết mọi ứng dụng được triển khai trong ba phút. Hàng đợi, truy cập Git và render còn cần thời gian. [Argo CD polling FAQ](https://argo-cd.readthedocs.io/en/stable/faq/#how-often-does-argo-cd-check-for-changes-to-my-git-or-helm-repository)
+Current documentation describes default settings `timeout.reconciliation: 120s` and `timeout.reconciliation.jitter: 60s`, adding up to 60 seconds of random delay to spread out check schedules. Saying “about three minutes” describes a typical check interval, not a guarantee that every application deploys within three minutes. Queues, Git access, and rendering also take time. [Argo CD polling FAQ](https://argo-cd.readthedocs.io/en/stable/faq/#how-often-does-argo-cd-check-for-changes-to-my-git-or-helm-repository)
 
-### 1.2. Webhook: Git provider báo có sự kiện
+### 1.2. Webhook: The Git Provider Signals an Event
 
-Khi có push thuộc loại sự kiện đã đăng ký, provider gửi HTTP request đến Argo CD. Handler kiểm tra sự kiện, tìm các Application phù hợp và yêu cầu refresh; controller tiếp tục đối soát nguồn theo cấu hình Application.
+When a push matching a subscribed event type happens, the provider sends an HTTP request to Argo CD. The handler inspects the event, finds matching Applications, and requests a refresh; the controller continues reconciling the source per Application settings.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
 Git push
-   -> Git provider gửi webhook
-   -> Argo CD nhận và xử lý sự kiện
-   -> yêu cầu refresh Application phù hợp
-   -> đọc revision và render manifest
-   -> so với live state
-   -> sync nếu policy/quyền/điều kiện cho phép
+   -> Git provider sends webhook
+   -> Argo CD receives and processes event
+   -> requests refresh on matching Applications
+   -> reads revision and renders manifests
+   -> compares against live state
+   -> syncs if policy/permissions/conditions allow
 ```
 
-Payload webhook là tín hiệu kích hoạt; nguồn manifest vẫn là Git mà Application đã khai báo. Webhook không thay credentials đọc repository, không mang quyền Kubernetes đích và không phải một lệnh apply bất kỳ manifest nào được gửi đến.
+The webhook payload is a trigger signal; the manifest source remains the Git repository declared by the Application. A webhook does not replace repository read credentials, does not carry target Kubernetes permissions, and is not a command to apply arbitrary manifests sent in the request.
 
-## 2. Refresh không đồng nghĩa sync
+## 2. Refresh Does Not Mean Sync
 
-| Trạng thái cấu hình | Sau khi phát hiện một thay đổi manifest thực sự |
+| Configuration state | After detecting an actual manifest change |
 | --- | --- |
-| Manual sync | Argo CD có thể cập nhật kết quả so sánh và báo `OutOfSync`; người được phép quyết định sync |
-| Automated sync bật | Controller có thể khởi động sync theo policy và các điều kiện vận hành |
-| Revision cố định ở commit cũ | Một push mới lên nhánh không tự thay commit mà Application đang yêu cầu |
-| Commit mới không đổi đầu ra manifest | Có revision mới nhưng không nhất thiết có khác biệt resource |
+| Manual sync | Argo CD updates comparison results and reports `OutOfSync`; authorized users decide when to sync |
+| Automated sync enabled | Controller can initiate a sync per policy and operational conditions |
+| Revision pinned to an old commit | A new push to the branch does not change the commit the Application requests |
+| New commit does not change manifest output | There is a new revision, but not necessarily a resource difference |
 
-Automated sync có các quy tắc riêng về trạng thái ứng dụng, revision/parameters, retry, self-heal và các điều kiện hạn chế. Webhook không bỏ qua các quy tắc đó. Nếu operation thành công, health và hoạt động thực tế của workload vẫn cần được kiểm tra riêng. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+Automated sync has its own rules regarding application state, revision/parameters, retries, self-heal, and restrictive conditions. Webhooks do not bypass those rules. Even if an operation succeeds, workload health and actual behavior still need separate verification. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 
-Vì vậy câu “webhook trả 200 nhưng chưa deploy” chưa mô tả một lỗi hoàn chỉnh. Trước hết xác nhận Application theo dõi đúng nguồn/ref, refresh đã xử lý xong, manifest có thay đổi và policy có yêu cầu tự sync hay không.
+Therefore, “webhook returned 200 yet nothing deployed” does not describe a complete error. First verify that the Application tracks the right source/ref, the refresh finished processing, manifests actually changed, and policy calls for auto-sync.
 
-## 3. Chuẩn bị endpoint và hai chiều mạng
+## 3. Preparing the Endpoint and Two Network Directions
 
-Endpoint Git webhook thông thường của Argo CD là:
+The standard Git webhook endpoint in Argo CD is:
 
 ```text
 https://argocd.example.com/api/webhook
 ```
 
-Thay host bằng URL instance thực tế. Nếu hệ thống phục vụ Argo CD qua prefix/proxy riêng, phải dùng đường dẫn bên ngoài được cấu hình để request tới đúng handler `/api/webhook`. Không dùng URL trang UI của một Application làm webhook URL. [Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/)
+Replace the host with your actual instance URL. If the system serves Argo CD behind a custom path prefix/proxy, use the externally configured path that routes requests to the `/api/webhook` handler. Do not use the UI page URL of an Application as the webhook URL. [Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/)
 
-Kiểm tra hai chiều kết nối độc lập:
+Check two independent connection directions:
 
-| Chiều | Điều cần có |
+| Direction | Requirements |
 | --- | --- |
-| Git provider → Argo CD webhook | DNS, route, HTTPS hợp lệ và ingress/proxy cho HTTP POST tới handler |
-| Argo CD → Git repository | DNS/egress/proxy, CA hoặc known hosts và credentials đọc Git nếu cần |
+| Git provider → Argo CD webhook | DNS, routing, valid HTTPS, and ingress/proxy allowing HTTP POST to the handler |
+| Argo CD → Git repository | DNS/egress/proxy, CA or known hosts, and Git read credentials if needed |
 
-Một instance Argo CD chỉ truy cập qua port-forward trên laptop thường không nhận được request trực tiếp từ GitHub.com. Với Git provider nội bộ, cần đường mạng từ hệ thống gửi webhook tới endpoint. Chọn phương án mạng được tổ chức chấp nhận; bài học không yêu cầu mở toàn bộ UI quản trị ra Internet.
+An Argo CD instance reachable only via laptop port-forwarding normally cannot receive direct requests from GitHub.com. With an internal Git provider, a network route from the webhook sender to the endpoint is required. Pick a networking approach approved by your organization; the lesson does not require exposing the entire admin UI to the public Internet.
 
-Nếu proxy yêu cầu đăng nhập SSO trước mọi request, provider có thể nhận trang login thay vì response webhook. Cần route webhook phù hợp với xác thực sự kiện của nó, bảo toàn body/header cần thiết và không thay payload trước khi kiểm tra chữ ký.
+If a proxy requires SSO login before every request, the provider may receive a login page instead of the webhook response. Route the webhook appropriately for its event authentication, preserve required body/headers, and do not alter the payload before signature verification.
 
-Một lần mở URL bằng trình duyệt chỉ kiểm tra được một phần DNS/TLS/route theo HTTP GET. Nó không chứng minh provider gửi đúng HTTP POST có loại sự kiện và chữ ký hợp lệ.
+Opening the URL once in a browser only checks part of DNS/TLS/routing over HTTP GET. It does not prove the provider can send a valid HTTP POST with the proper event type and signature.
 
-## 4. Thiết lập shared secret cho GitHub
+## 4. Setting Up a Shared Secret for GitHub
 
-### 4.1. Secret webhook khác credentials clone Git
+### 4.1. Webhook Secret Differs from Git Clone Credentials
 
-Tạo chuỗi bí mật ngẫu nhiên riêng cho việc xác minh webhook, lưu bằng cơ chế quản lý bí mật của đội và cấu hình giống nhau ở hai phía. Không dùng access token đọc Git làm webhook secret chỉ để tái sử dụng một giá trị.
+Generate a separate random secret string for webhook verification, store it using your team's secret management mechanism, and configure the same value on both sides. Do not reuse a Git read access token as the webhook secret just to share one value.
 
-GitHub dùng secret để ký payload; chữ ký SHA256 được gửi trong header `X-Hub-Signature-256`. Việc xác minh giúp nhận diện request được gửi với secret đúng và payload không bị thay đổi. Argo CD thực hiện phần xử lý webhook; bạn không cần viết một server xác minh mới cho lab. [Validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
+GitHub uses the secret to sign payloads; the SHA256 signature is sent in the `X-Hub-Signature-256` header. Verification identifies requests sent with the right secret and ensures the payload was not modified. Argo CD handles webhook processing itself; you do not need to write a new verification server for the lab. [Validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
 
-### 4.2. Cấu hình khóa tại Argo CD
+### 4.2. Configuring the Key in Argo CD
 
-Với GitHub, khóa mặc định trong Secret `argocd-secret` là `webhook.github.secret`. Ví dụ fragment cấu hình:
+For GitHub, the default key in Secret `argocd-secret` is `webhook.github.secret`. Example configuration fragment:
 
 ```yaml
 stringData:
   webhook.github.secret: REPLACE_WITH_GENERATED_WEBHOOK_SECRET
 ```
 
-Đây là **fragment cần hợp nhất vào nguồn quản lý Secret hiện có**, không phải file hoàn chỉnh để tạo lại `argocd-secret`. Placeholder phải được thay qua cơ chế giữ bí mật phù hợp, không commit secret thật dạng rõ vào Git. Giữ các key khác của Secret đang được bộ cài sử dụng.
+This is a **fragment to merge into the existing Secret management source**, not a complete file to recreate `argocd-secret`. The placeholder must be replaced via an appropriate secret-keeping mechanism without committing the real plaintext secret to Git. Preserve all other keys in the Secret used by your installation.
 
-Nếu Secret do Helm hoặc một cơ chế quản lý bí mật tạo ra, cập nhật đúng nguồn đó rồi xác nhận cấu hình đã được áp dụng. Không xuất toàn bộ Secret hoặc token vào log/ticket chỉ để chứng minh webhook đã được cấu hình.
+If the Secret is generated by Helm or a secret management mechanism, update that authoritative source and confirm the configuration is applied. Do not print the entire Secret or token into logs/tickets just to prove the webhook is configured.
 
-Một số khóa theo provider khác có tên riêng:
+Keys for several other providers have their own names:
 
-| Provider | Khóa cấu hình thông thường |
+| Provider | Typical configuration key |
 | --- | --- |
 | GitHub | `webhook.github.secret` |
 | GitLab | `webhook.gitlab.secret` |
 | Bitbucket Server/Data Center | `webhook.bitbucketserver.secret` |
 | Gogs | `webhook.gogs.secret` |
 
-Không mặc định mọi provider đều xác minh bằng cùng header hoặc cơ chế GitHub. Bitbucket Cloud và Azure DevOps có hướng dẫn riêng. Đối chiếu tài liệu đúng provider/phiên bản trước khi chuyển cấu hình. [Webhook secrets trong Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/#2-configure-argo-cd-with-the-webhook-secret-optional)
+Do not assume every provider verifies using GitHub's exact header or mechanism. Bitbucket Cloud and Azure DevOps have separate instructions. Check documentation for the exact provider/version before adapting configurations. [Webhook secrets in Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/#2-configure-argo-cd-with-the-webhook-secret-optional)
 
-## 5. Tạo webhook ở repository GitHub
+## 5. Creating the Webhook on a GitHub Repository
 
-Với repository lab mà bạn có quyền quản trị webhook:
+On a lab repository where you have webhook admin rights:
 
-1. Mở Settings → Webhooks → Add webhook.
-2. Đặt Payload URL là endpoint Argo CD đã chuẩn bị.
-3. Chọn Content type `application/json`.
-4. Nhập shared secret vừa cấu hình ở phía Argo CD.
-5. Chọn sự kiện push cần dùng cho lab, giữ webhook active và giữ kiểm tra SSL.
-6. Lưu rồi xem delivery ban đầu.
+1. Open Settings → Webhooks → Add webhook.
+2. Set Payload URL to the prepared Argo CD endpoint.
+3. Choose Content type `application/json`.
+4. Enter the shared secret just configured on the Argo CD side.
+5. Select the push event needed for the lab, keep the webhook active, and keep SSL verification enabled.
+6. Save and check the initial delivery.
 
-GitHub gửi một sự kiện ping khi tạo webhook. Ping hữu ích để kiểm tra đường gửi cơ bản, nhưng cần một push thực sự để kiểm chứng luồng phát hiện thay đổi của Application. Chỉ đăng ký các sự kiện cần dùng thay vì mọi loại sự kiện của repository. [Creating webhooks](https://docs.github.com/en/webhooks/using-webhooks/creating-webhooks)
+GitHub sends a `ping` event when creating a webhook. Ping helps verify the basic delivery path, but an actual push is required to verify the Application's change-detection flow. Subscribe only to the needed events rather than every repository event type. [Creating webhooks](https://docs.github.com/en/webhooks/using-webhooks/creating-webhooks)
 
-Với Argo CD/GitHub, chọn JSON trực tiếp; không để body ở dạng form URL encoded rồi kỳ vọng handler xử lý như cùng một payload. Khi kiểm tra delivery, xác nhận content type và event headers thực tế, không chỉ cấu hình bạn nhớ đã chọn trong UI.
+With Argo CD/GitHub, select JSON directly; do not leave the body as form-URL-encoded and expect the handler to parse it identically. When inspecting deliveries, confirm the actual content type and event headers, not merely what you recall picking in the UI.
 
-Secret là cấu hình phía nhận và gửi; đăng nhập Argo CD bằng tài khoản admin trên trình duyệt không thay thế xác thực request do provider gửi. Tương tự, GitHub App/credentials đọc repository không tự tạo webhook subscription đúng cho instance này.
+The secret configures the sending and receiving endpoints; logging into Argo CD as an admin in your browser does not substitute for authenticating requests sent by the provider. Likewise, a GitHub App or repository read credential does not automatically create a webhook subscription for this instance.
 
-## 6. Giữ polling và hiểu cách chỉnh chu kỳ
+## 6. Keeping Polling and Understanding How to Tune the Interval
 
-### 6.1. Cấu hình nằm trong `argocd-cm`
+### 6.1. Configuration Lives in `argocd-cm`
 
-Fragment thể hiện các giá trị mặc định thường gặp:
+Fragment showing common default values:
 
 ```yaml
 data:
@@ -127,25 +127,25 @@ data:
   timeout.reconciliation.jitter: "60s"
 ```
 
-Đây là các key trong ConfigMap `argocd-cm`, không phải field của `Application.spec.syncPolicy`. Khi chỉnh, hợp nhất vào cấu hình hiện có qua nguồn quản lý instance. Đừng apply một ConfigMap rút gọn làm mất các key khác.
+These are keys in the `argocd-cm` ConfigMap, not fields under `Application.spec.syncPolicy`. When editing, merge into the existing configuration via the instance's authoritative source. Do not apply a stripped-down ConfigMap that wipes out other keys.
 
-Tài liệu cấu hình yêu cầu khởi động lại repo-server và application controller sau khi thay `timeout.reconciliation` để giá trị được dùng theo cách cài đặt tương ứng. Nếu controller chạy StatefulSet hoặc tên workload do Helm đổi, dùng đúng tài nguyên thực tế. Không đổi toàn instance chỉ để đo một webhook lab. [argocd-cm configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/)
+Configuration docs call for restarting repo-server and the application controller after changing `timeout.reconciliation` so the value takes effect per your installation method. If the controller runs as a StatefulSet or Helm alters workload names, target the actual resources. Do not reconfigure the entire instance merely to measure one webhook lab. [argocd-cm configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/)
 
-### 6.2. Polling là đường phát hiện bổ sung
+### 6.2. Polling Is a Complementary Detection Path
 
-Nếu webhook mất do route, provider hoặc secret cấu hình sai, polling vẫn có thể phát hiện commit tiếp theo khi đến lượt kiểm tra, miễn đường đọc Git hoạt động. Nếu Git repository mất kết nối, cả refresh do webhook và polling đều có thể thất bại khi cần lấy nguồn.
+If webhooks fail due to routing, provider issues, or a misconfigured secret, polling can still detect the next commit when its check turn arrives, provided Git read access works. If the Git repository loses connectivity, both webhook-triggered refreshes and polling may fail when trying to fetch the source.
 
-Đặt `timeout.reconciliation: "0"` vô hiệu hóa polling tự động theo cấu hình này. Việc đó làm phát hiện thay đổi Git phụ thuộc vào webhook hoặc refresh được kích hoạt theo cách khác và còn có các tương tác cache cần xem tài liệu. Không chọn giá trị 0 chỉ vì vừa thấy webhook chạy thành công một lần.
+Setting `timeout.reconciliation: "0"` disables automatic polling under this configuration. Doing so makes Git change detection rely on webhooks or refreshes triggered by other means, and also involves cache interactions worth checking in the docs. Do not pick `0` simply because you saw a webhook succeed once.
 
-Tắt polling Git cũng không đồng nghĩa dừng mọi watch tài nguyên Kubernetes hay mọi phản ứng với drift phía cluster. Đó là các luồng sự kiện và policy khác cần xét riêng.
+Disabling Git polling also does not stop Kubernetes resource watches or reactions to cluster-side drift. Those are separate event streams and policies to evaluate independently.
 
-Khi muốn giảm số lần polling, đánh giá thời gian phát hiện chấp nhận được khi webhook gặp lỗi và khả năng Git/repo-server/controller. Giữ polling với chu kỳ phù hợp thường tạo được đường phục hồi phát hiện nguồn mà không cần người dùng nhớ bấm refresh.
+When wanting to reduce polling frequency, weigh acceptable detection latency during webhook outages against the capacity of Git/repo-server/controller. Keeping polling at a suitable interval typically provides a source-detection recovery path without operators having to remember to click refresh.
 
-## 7. Lab: chuẩn bị một thay đổi nhỏ, dễ kiểm chứng
+## 7. Lab: Preparing a Small, Easily Verifiable Change
 
-### 7.1. Nguồn workload chỉ là ConfigMap
+### 7.1. The Workload Source Is Only a ConfigMap
 
-Trong repository GitHub lab của bạn, tạo `apps/webhook-lab/configmap.yaml`:
+In your lab GitHub repository, create `apps/webhook-lab/configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -156,11 +156,11 @@ data:
   message: "version-1"
 ```
 
-Commit và push lên `main`. Không thêm Secret, Deployment hay dữ liệu thật vào phép thử này. Mỗi lần thử chỉ sửa `data.message` để đầu ra manifest chắc chắn thay đổi mà không cần tạo một rollout container.
+Commit and push to `main`. Do not add Secrets, Deployments, or real data to this test. For each trial, edit only `data.message` so manifest output is guaranteed to change without triggering container rollouts.
 
-### 7.2. Application theo dõi nhánh và dùng manual sync
+### 7.2. An Application Tracking a Branch with Manual Sync
 
-Giả sử namespace workload `gitops-demo` đã có, Argo CD ở `argocd`, cluster tại chỗ được quản lý và project `default` cho phép nguồn/đích. Thay URL repository rồi lưu Application:
+Assume the workload namespace `gitops-demo` exists, Argo CD is in `argocd`, the local cluster is managed, and project `default` permits the source/destination. Replace the repository URL and save the Application:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -179,7 +179,7 @@ spec:
     namespace: gitops-demo
 ```
 
-Application không bật automated sync. Kiểm tra/read manifest rồi thực hiện sync ban đầu theo quy trình lab để live ConfigMap có `version-1` và Application đạt baseline `Synced`. Xác nhận đây là namespace riêng không có object cùng tên do ứng dụng khác quản lý.
+The Application does not enable automated sync. Check/read manifests and run an initial sync per lab workflow so the live ConfigMap holds `version-1` and the Application reaches a `Synced` baseline. Confirm this is an isolated namespace with no same-named object managed by another application.
 
 ```bash
 argocd app get webhook-lab --app-namespace argocd --refresh
@@ -188,48 +188,48 @@ argocd app diff webhook-lab --app-namespace argocd
 argocd app sync webhook-lab --app-namespace argocd
 ```
 
-Các lệnh giả định Application đã được lưu ở cluster cài Argo CD và CLI đang đăng nhập đúng instance. `app manifests` cho bạn xem đầu ra nguồn; đọc diff trước sync. [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/)
+These commands assume the Application is saved on the cluster running Argo CD and the CLI is logged into the right instance. `app manifests` lets you view source output; read the diff before syncing. [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/)
 
-### 7.3. Ghi baseline trước phép thử
+### 7.3. Record Baseline Before Testing
 
-Ghi commit hiện tại, target revision đã đối chiếu, sync policy và trạng thái live. Đọc YAML Application qua API hoặc CLI:
+Record the current commit, compared target revision, sync policy, and live state. Read the Application YAML via API or CLI:
 
 ```bash
 argocd app get webhook-lab --app-namespace argocd -o yaml
 ```
 
-Trong phần đo sau push, **không thêm `--refresh`**, không bấm Refresh ở UI và không dùng một lệnh khác tự yêu cầu refresh. Nếu làm vậy, bạn đã đưa thêm tác nhân phát hiện thay đổi và không còn tách được webhook/polling như dự định. Lệnh get có tùy chọn refresh riêng; đọc trạng thái và chủ động yêu cầu cập nhật là hai thao tác khác nhau. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
+During the post-push measurement phase, **do not add `--refresh`**, do not click Refresh in the UI, and do not run another command that triggers a refresh. Doing so introduces another change-detection trigger and makes it impossible to isolate webhook vs. polling as intended. `get` has a separate refresh option; reading state and actively requesting a refresh are two different operations. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
 
-## 8. Thử luồng webhook và đọc bằng chứng theo từng bước
+## 8. Testing the Webhook Flow and Reading Evidence Step by Step
 
-### Bước 1: Push một thay đổi thuộc nguồn ứng dụng
+### Step 1: Push a Change Inside the Application Source
 
-Sửa `message` thành `version-2`, commit và push lên `main`. Ghi SHA đầy đủ và thời điểm push. Thay đổi một file README ngoài nguồn có thể không làm manifest khác; ở đây cần thay đổi ConfigMap để kết quả đối chiếu rõ ràng.
+Edit `message` to `version-2`, commit, and push to `main`. Record the full SHA and push timestamp. Modifying a README outside the source might not alter manifests; here changing the ConfigMap makes comparison results unambiguous.
 
-### Bước 2: Xem delivery tại provider
+### Step 2: Inspect the Delivery at the Provider
 
-Trong phần Recent deliveries của webhook, xem request push tương ứng:
+Under the webhook's Recent deliveries, inspect the corresponding push request:
 
-- Đúng repository và ref `refs/heads/main`.
-- Thời điểm gửi, delivery ID và commit liên quan.
-- Payload URL, loại sự kiện, content type.
-- HTTP response, message/body liên quan nếu có.
+- Right repository and ref `refs/heads/main`.
+- Delivery timestamp, delivery ID, and associated commit.
+- Payload URL, event type, content type.
+- HTTP response and relevant message/body if present.
 
-GitHub cho xem header, payload, thời điểm và response của các deliveries gần đây. Đây là bằng chứng chặng gửi/nhận, không phải trạng thái operation Kubernetes. [Viewing webhook deliveries](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/viewing-webhook-deliveries)
+GitHub lets you view headers, payload, timestamp, and response for recent deliveries. This is evidence of the send/receive hop, not Kubernetes operation status. [Viewing webhook deliveries](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/viewing-webhook-deliveries)
 
-Một HTTP 2xx chỉ cho biết request đã được chấp nhận/xử lý ở tầng HTTP theo response đó. Nó chưa chứng minh Application đúng đã refresh, đã sync hoặc đã healthy. Với lỗi hoặc response lạ, kiểm tra route/proxy và log nhận sự kiện trước.
+An HTTP 2xx only indicates the request was accepted/processed at the HTTP layer per that response. It does not prove the right Application refreshed, synced, or became healthy. For errors or unexpected responses, check routing/proxies and event-receiver logs first.
 
-### Bước 3: Xem kết quả đối chiếu của Application
+### Step 3: Observe the Application's Reconciliation Result
 
-Đọc Application mà không chủ động refresh trong thời gian quan sát. Đối chiếu revision ở trạng thái, thời điểm reconcile và message/log liên quan với sự kiện vừa gửi. Xác nhận target manifest đã có `version-2` khi kiểm tra sau khi đã ghi bằng chứng thời điểm phát hiện.
+Inspect the Application without proactively triggering a refresh during the observation window. Compare the revision in status, reconciliation timestamp, and related messages/logs against the sent event. Confirm the target manifest contains `version-2` once you check after recording the detection timestamp.
 
-Vì lab là manual, kết quả mong đợi sau đối chiếu là có khác biệt giữa Git `version-2` và live `version-1`, thường thể hiện `OutOfSync`. Không có một operation sync tự động chỉ vì webhook tới.
+Because the lab is manual, the expected result after reconciliation is a difference between Git `version-2` and live `version-1`, typically showing `OutOfSync`. No automatic sync operation occurs solely because a webhook arrived.
 
-Đừng dùng riêng `status.sync.revision` như bằng chứng rằng live đã được áp dụng commit đó: đây còn là thông tin phục vụ trạng thái so sánh. Khi cần chứng minh đã triển khai, xem kết quả operation và tài nguyên live.
+Do not use `status.sync.revision` by itself as proof that live resources received that commit: it also serves comparison status information. When needing to prove deployment occurred, inspect operation results and live resources.
 
-### Bước 4: Hoàn tất bằng sync thủ công có chủ đích
+### Step 4: Finish with an Intentional Manual Sync
 
-Sau khi đã kiểm chứng phần phát hiện/refresh, review diff rồi sync Application lab. Kiểm tra live ConfigMap trên **context cluster đích**:
+Once detection/refresh is verified, review the diff and sync the lab Application. Inspect the live ConfigMap on the **target cluster context**:
 
 ```bash
 argocd app diff webhook-lab --app-namespace argocd
@@ -237,65 +237,65 @@ argocd app sync webhook-lab --app-namespace argocd
 kubectl -n gitops-demo get configmap webhook-demo -o yaml
 ```
 
-Chỉ dùng lệnh kubectl với context đích đúng. Kết quả cuối cần là live message `version-2` và operation đạt, thay vì chỉ một delivery màu xanh ở Git provider.
+Use `kubectl` only against the right target context. The final result should be live message `version-2` and a succeeded operation, rather than just a green delivery icon at the Git provider.
 
-## 9. So sánh với polling mà không tắt toàn instance
+## 9. Comparing Against Polling Without Disabling the Whole Instance
 
-Để thử đường polling, chỉ vô hiệu hóa webhook **của repository lab** tại provider trong khoảng thử đã thống nhất; giữ cấu hình polling Argo CD hiện tại. Đảm bảo không có Application hoặc người vận hành khác phụ thuộc vào webhook lab đó.
+To test the polling path, disable only the webhook **of the lab repository** at the provider for an agreed test window; keep Argo CD's current polling config intact. Ensure no other Applications or operators depend on that lab webhook.
 
-Sau khi baseline đã trở lại `Synced` tại `version-2`, sửa message sang `version-3`, commit/push và ghi thời điểm/SHA. Quan sát Application mà không gọi refresh. Nếu polling hoạt động và không có tác nhân khác, lần đối chiếu định kỳ sẽ phát hiện commit mới; manual Application có thể chuyển sang `OutOfSync` trong khi live vẫn là `version-2`.
+Once the baseline is back to `Synced` at `version-2`, change `message` to `version-3`, commit/push, and record timestamp/SHA. Observe the Application without invoking refresh. If polling works and no other trigger intervenes, the periodic reconciliation cycle will detect the new commit; the manual Application may transition to `OutOfSync` while live remains `version-2`.
 
-Bật lại webhook lab sau phép thử và xác nhận cấu hình active/secret/URL đúng. Hoàn tất hoặc hoàn nguyên thay đổi ConfigMap qua Git và sync theo ý định lab; không chỉ sửa live rồi coi nguồn đã quay về.
+Re-enable the lab webhook after the test and verify active status, secret, and URL. Complete or revert the ConfigMap change via Git and sync per lab intent; do not edit live state alone and assume the source has reverted.
 
-| Điểm so sánh | Webhook | Polling |
+| Comparison point | Webhook | Polling |
 | --- | --- | --- |
-| Tác nhân khởi động | Provider gửi sự kiện | Argo CD kiểm tra theo lịch |
-| Chiều mạng phát hiện | Provider cần vào endpoint Argo CD | Argo CD cần đọc Git |
-| Độ trễ phát hiện | Thường sớm sau delivery, còn phụ thuộc xử lý | Phụ thuộc lịch, jitter, queue và xử lý |
-| Khi delivery bị mất | Cần đường phát hiện khác hoặc gửi lại | Có thể phát hiện ở lần kiểm tra sau |
-| Khi Git không đọc được | Refresh vẫn có thể lỗi | Polling cũng có thể lỗi |
-| Có tự bật sync không? | Không | Không |
+| Triggering agent | Provider sends event | Argo CD checks on schedule |
+| Detection network direction | Provider needs to reach Argo CD endpoint | Argo CD needs to read Git |
+| Detection latency | Usually early after delivery, still depends on processing | Depends on interval, jitter, queue, and processing |
+| When a delivery is lost | Needs another detection path or redelivery | Can detect on the next check cycle |
+| When Git is unreadable | Refresh can still fail | Polling can also fail |
+| Does it enable sync automatically? | No | No |
 
-So sánh này là phép quan sát, không phải benchmark chính xác. Polling có thể trùng ngay thời điểm webhook tới; manual refresh, một commit khác hoặc nhiều sự kiện có thể làm kết quả khó tách. Muốn kết luận do webhook, cần cả bằng chứng delivery/log nhận và thời điểm xử lý phù hợp, không chỉ một lần đo “nhanh hơn ba phút”.
+This comparison is an observation exercise, not a strict benchmark. Polling may happen to coincide right when a webhook arrives; a manual refresh, another commit, or multiple events can blur results. To attribute detection to a webhook, you need both delivery/receiver-log evidence and matching processing timestamps, not just a single measurement “faster than three minutes”.
 
-## 10. Gửi lại sự kiện và phục hồi phát hiện
+## 10. Redelivering Events and Recovering Detection
 
-Nếu delivery thất bại do một khoảng gián đoạn, sửa nguyên nhân rồi dùng chức năng redeliver được provider hỗ trợ. Với GitHub, failed deliveries không tự được gửi lại theo cơ chế redelivery mặc định; có thể dùng Recent deliveries để gửi lại trong phạm vi thời gian provider cho phép. [Redelivering webhooks](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks)
+If a delivery failed due to a transient outage, fix the cause and use the redeliver feature supported by the provider. With GitHub, failed deliveries are not automatically retried via a default redelivery mechanism; you can use Recent deliveries to redeliver within the window allowed by the provider. [Redelivering webhooks](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks)
 
-Gửi lại có thể làm Application được yêu cầu đối chiếu thêm; nó không nên được hiểu như “chạy lại một lần deploy của commit cũ” vì Application vẫn có ref/policy hiện tại và ref có thể đã tiến tới commit mới. Nếu cần triển khai một SHA cụ thể, dùng quy trình revision/sync phù hợp.
+Redelivering can cause the Application to receive another reconciliation request; it should not be understood as “rerunning a deploy of an old commit” because the Application still uses its current ref/policy and the ref may have moved to newer commits. To deploy a specific SHA, use an appropriate revision/sync workflow.
 
-Trong tình huống cần khôi phục nhanh khả năng quan sát, một manual refresh có thể hữu ích sau khi đã sửa lỗi. Ghi rõ tác nhân này trong báo cáo để không nhầm với webhook đã tự phục hồi.
+When quick observability recovery is needed after fixing an error, a manual refresh can be helpful. Document that manual trigger in your report so it is not mistaken for the webhook recovering on its own.
 
-## 11. Các trường hợp cần xem thêm trước khi tối ưu
+## 11. Additional Considerations Before Optimizing
 
-### Monorepo và lọc đường dẫn
+### Monorepos and Path Filtering
 
-Một push có thể liên quan nhiều Application cùng repository. Argo CD có các cơ chế tối ưu theo đường dẫn manifest ở phiên bản/cấu hình hỗ trợ. Chỉ áp dụng khi đã liệt kê đầy đủ file phụ thuộc, chẳng hạn shared base hoặc values dùng chung; lọc quá hẹp có thể làm một thay đổi quan trọng không tạo refresh như mong đợi. [Manifest paths annotation](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#manifest-paths-annotation)
+One push can touch multiple Applications in the same repository. Argo CD offers path-based manifest optimization mechanisms in supported versions/configs. Apply them only once you have listed every dependent file, such as shared bases or shared values; filtering too narrowly can prevent an important change from triggering a refresh as expected. [Manifest paths annotation](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#manifest-paths-annotation)
 
-Lab chưa bật lọc nâng cao để giữ quan hệ push → nguồn ConfigMap rõ ràng. Với nhiều ứng dụng, hãy kiểm tra việc sự kiện nào khớp nguồn nào và liệu queue/repo-server còn xử lý kịp không.
+The lab leaves advanced filtering off to keep the push → ConfigMap source relationship straightforward. With many applications, verify which events match which sources and whether queues/repo-server can keep up.
 
-### ApplicationSet có webhook riêng
+### ApplicationSet Has Its Own Webhook
 
-Git generator của ApplicationSet có luồng webhook riêng để phát hiện dữ liệu sinh Application. Đừng dùng việc `/api/webhook` của Argo CD xử lý được Application như bằng chứng ApplicationSet đã được cấu hình webhook đúng. Hai controller làm hai công việc: sinh/cập nhật Application và đối chiếu workload của Application. [Git generator webhook configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#webhook-configuration)
+ApplicationSet's Git generator has its own webhook flow to detect data generating Applications. Do not take Argo CD's `/api/webhook` processing Applications as proof that ApplicationSet webhooks are configured properly. Two controllers do two jobs: generating/updating Applications and reconciling Application workloads. [Git generator webhook configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#webhook-configuration)
 
-### Tải request và độ trễ xử lý
+### Request Load and Processing Latency
 
-Một đợt push hàng loạt có thể kích hoạt nhiều lần refresh. Giới hạn payload, route, khả năng xử lý và các tùy chọn phân tán tải cần được xét theo phiên bản và quy mô instance. Thêm webhook giúp giảm thời gian chờ đến lần poll kế tiếp, không tự tăng năng lực render hay số operation có thể chạy đồng thời.
+A burst of pushes can trigger many refreshes. Payload limits, routing, processing capacity, and load-distribution options must be evaluated per version and instance scale. Adding webhooks reduces the wait until the next poll; it does not automatically increase rendering capacity or how many operations can run concurrently.
 
-## 12. Khoanh vùng lỗi theo tầng
+## 12. Isolating Errors by Layer
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | Direction to check |
 | --- | --- |
-| Provider không gửi delivery | Hook active, loại sự kiện, đúng repository và quyền cấu hình |
-| Timeout/DNS/TLS từ provider | Endpoint có tới được từ bên gửi, chứng chỉ HTTPS và route mạng |
-| 404, redirect hoặc trang login | Path `/api/webhook`, prefix/proxy/SSO và đúng Argo CD instance |
-| Chữ ký/secret bị từ chối | Key đúng provider, giá trị hai phía, body/header bị proxy đổi |
-| Body không đọc được | JSON/content type và event headers thực tế |
-| 2xx nhưng app chưa thấy commit | Repo/ref khớp, queue, nguồn đã push, path/filter và việc handler có chọn app không |
-| App theo SHA cũ không tiến | Application đang cố định revision; webhook không tự đổi spec |
-| Đã refresh nhưng vẫn lỗi nguồn | Credentials, CA/known hosts, quyền project, revision/path và render |
-| OutOfSync nhưng không deploy | Manual/automated policy, quyền, sync window và lỗi operation |
-| Webhook tắt mà không thấy poll | Giá trị reconciliation thực tế, việc nạp cấu hình, cache và controller |
-| Pod chưa healthy sau sync | Kiểm tra workload/runtime; không chỉ chẩn đoán webhook |
+| Provider sends no deliveries | Hook active, event types, right repository, and configuration permissions |
+| Timeout/DNS/TLS from provider | Is endpoint reachable from sender, HTTPS certificate, and network routing |
+| 404, redirect, or login page | Path `/api/webhook`, prefix/proxy/SSO, and right Argo CD instance |
+| Signature/secret rejected | Right provider key, matching values on both sides, body/headers altered by proxy |
+| Unreadable body | Actual JSON/content type and event headers |
+| 2xx yet app has not seen commit | Repo/ref match, queue, pushed source, path/filter, and whether handler selected the app |
+| App on old SHA does not advance | Application pins revision; webhook does not alter spec |
+| Refreshed yet still fails on source | Credentials, CA/known hosts, project permissions, revision/path, and render |
+| OutOfSync yet does not deploy | Manual/automated policy, permissions, sync windows, and operation errors |
+| Webhook disabled yet no poll seen | Actual reconciliation value, config reload, cache, and controller |
+| Pod not healthy after sync | Inspect workload/runtime; do not diagnose only the webhook |
 
-Một báo cáo kiểm chứng tốt tách thời điểm push, delivery, reconcile, operation và kết quả live. Khi đọc riêng từng chặng, bạn sẽ biết webhook đang giúp giảm chờ phát hiện ở đâu, polling đang bổ sung đường phục hồi nào và vấn đề còn lại thuộc nguồn, policy hay Kubernetes.
+A strong verification report separates push time, delivery, reconciliation, operation, and live result. Reading each hop separately tells you where webhooks reduce detection wait, where polling provides a fallback path, and whether any remaining issue lies in the source, policy, or Kubernetes.

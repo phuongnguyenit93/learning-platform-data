@@ -1,96 +1,96 @@
-# Gọi module bằng tên đầy đủ có namespace (FQCN)
+# Calling Modules Using Fully Qualified Collection Names (FQCN)
 
-Khi viết Ansible playbook, mỗi task thường gọi một **module** để kiểm tra hoặc thay đổi trạng thái của máy được quản lý. Thay vì viết tên ngắn như `copy`, `service` hoặc `ping`, bạn có thể gọi module bằng **tên đầy đủ có namespace** (*Fully Qualified Collection Name*, viết tắt **FQCN**), chẳng hạn `ansible.builtin.copy`.
+When writing Ansible playbooks, each task typically invokes a **module** to inspect or modify the state of managed machines. Rather than writing short names like `copy`, `service`, or `ping`, you can call a module by its **Fully Qualified Collection Name** (**FQCN**), such as `ansible.builtin.copy`.
 
-FQCN cho biết module thuộc **namespace** và **collection** nào. Điều này giúp người đọc nhận biết chính xác thành phần được sử dụng, hạn chế nhầm lẫn giữa các module trùng tên và thuận tiện khi playbook, roles được chia sẻ giữa nhiều dự án hoặc môi trường.
+An FQCN indicates which **namespace** and **collection** a module belongs to. This tells readers exactly which component is being used, reduces confusion between modules with identical short names, and makes playbooks and roles easier to share across projects or environments.
 
-Bài học thuộc chương **Playbook** của module tự động hóa cấu hình hạ tầng bằng Ansible. Sau khi hiểu cách chọn host trong inventory và kết nối SSH, bạn sẽ dùng FQCN để gọi các module một cách tường minh; đây là nền tảng cho việc sử dụng collections, roles, biến Jinja2, Vault và triển khai có kiểm tra trước khi thay đổi.
+This lesson belongs to the **Playbook** chapter of the Ansible infrastructure configuration automation module. Once you understand host selection in inventory and SSH connections, you will use FQCNs to invoke modules explicitly; this serves as the foundation for working with collections, roles, Jinja2 variables, Vault, and pre-change verification.
 
-**Mục tiêu:** Bạn có thể đọc cấu trúc `namespace.collection.module`, viết playbook dùng FQCN cho module tích hợp và module trong collection bên ngoài, kiểm tra khả năng phân giải module, chẩn đoán lỗi và hiểu vì sao FQCN cần đi kèm quản lý phiên bản collection.
+**Objective:** You will be able to read the `namespace.collection.module` structure, write playbooks using FQCNs for built-in and external collection modules, verify module resolution, diagnose errors, and understand why FQCNs must be paired with collection version management.
 
-## 1. FQCN là gì?
+## 1. What Is an FQCN?
 
-Trong hệ sinh thái Ansible, module được tổ chức thành **collections**. Một FQCN module thường gồm ba phần:
+In the Ansible ecosystem, modules are organized into **collections**. A module FQCN typically has three parts:
 
 ```text
 ansible.builtin.copy
    |      |     |
-   |      |     +-- ten module
-   |      +-------- ten collection
+   |      |     +-- module name
+   |      +-------- collection name
    +--------------- namespace
 ```
 
-**Công thức:** `namespace.collection.module_name`.
+**Formula:** `namespace.collection.module_name`.
 
-Ví dụ phổ biến:
+Common examples:
 
-| FQCN | Nguồn | Công dụng tiêu biểu |
+| FQCN | Source | Typical Purpose |
 | --- | --- | --- |
-| `ansible.builtin.ping` | Collection tích hợp trong `ansible-core` | Kiểm tra kết nối và khả năng chạy module trên host |
-| `ansible.builtin.copy` | `ansible-core` | Chép nội dung hoặc file từ control node lên máy đích |
-| `ansible.builtin.template` | `ansible-core` | Render template Jinja2 rồi đưa kết quả lên máy đích |
-| `ansible.builtin.file` | `ansible-core` | Quản lý trạng thái và quyền của file, thư mục, symlink |
-| `ansible.builtin.package` | `ansible-core` | Quản lý gói bằng trình quản lý gói phù hợp |
-| `ansible.builtin.service` | `ansible-core` | Quản lý trạng thái dịch vụ |
-| `ansible.builtin.debug` | `ansible-core` | Hiển thị thông tin khi kiểm tra playbook |
-| `ansible.posix.authorized_key` | Collection `ansible.posix` | Quản lý public key trong `authorized_keys` |
-| `community.general.ufw` | Collection `community.general` | Quản lý quy tắc UFW trên hệ thống phù hợp |
+| `ansible.builtin.ping` | Built-in collection in `ansible-core` | Test connectivity and ability to run modules on a host |
+| `ansible.builtin.copy` | `ansible-core` | Copy content or files from control node to target machine |
+| `ansible.builtin.template` | `ansible-core` | Render a Jinja2 template and deploy the output to target machine |
+| `ansible.builtin.file` | `ansible-core` | Manage state and permissions of files, directories, and symlinks |
+| `ansible.builtin.package` | `ansible-core` | Manage packages via the appropriate package manager |
+| `ansible.builtin.service` | `ansible-core` | Manage service state |
+| `ansible.builtin.debug` | `ansible-core` | Display information when testing playbooks |
+| `ansible.posix.authorized_key` | `ansible.posix` collection | Manage public keys in `authorized_keys` |
+| `community.general.ufw` | `community.general` collection | Manage UFW rules on supported systems |
 
-Hai dòng cuối đến từ **collections ngoài `ansible-core`**; chúng không mặc nhiên có sẵn trong mọi môi trường Ansible. Trước khi dùng, cần xác nhận collection và các phụ thuộc tương ứng đã được cài đúng phiên bản.
+The last two entries come from **collections outside `ansible-core`**; they are not guaranteed to be present in every Ansible environment by default. Before using them, confirm the collection and its dependencies are installed at the right version.
 
-### 1.1. Ba thành phần trong một tên
+### 1.1. Three Parts of a Name
 
-- **Namespace** là vùng tên của tổ chức hoặc nhà phát hành, ví dụ `ansible` hay `community`. Không nên hiểu đó là group máy trong inventory hoặc namespace của hệ điều hành.
-- **Collection** là đơn vị đóng gói nội dung Ansible, có thể chứa modules, plugins, roles và tài liệu; ví dụ `builtin`, `posix`, `general`.
-- **Module name** là tên module cụ thể như `copy`, `ping`, `authorized_key`.
+- **Namespace** is the identifier of the organization or publisher, such as `ansible` or `community`. Do not confuse it with an inventory host group or an OS namespace.
+- **Collection** is the packaging unit for Ansible content, capable of holding modules, plugins, roles, and documentation—for example `builtin`, `posix`, or `general`.
+- **Module name** is the specific module name, such as `copy`, `ping`, or `authorized_key`.
 
-Các thành phần được nối bằng dấu chấm, không dùng dấu `/` hoặc `:` để phân tách chúng. Trong YAML task, dấu `:` đặt **sau toàn bộ FQCN** vì FQCN là khóa ánh xạ.
+The parts are joined by dots, not `/` or `:`. In a YAML task, the `:` is placed **after the entire FQCN** because the FQCN is the mapping key.
 
-### 1.2. FQCN khác gì tên ngắn?
+### 1.2. How Does an FQCN Differ from a Short Name?
 
-Hai cách viết sau đều có thể gọi cùng module tích hợp trong môi trường Ansible thông thường:
+Both forms below can invoke the same built-in module in a typical Ansible environment:
 
 ```yaml
-# Cach viet ngan
-- name: Kiem tra ket noi
+# Short-name syntax
+- name: Check connectivity
   ping:
 
-# Cach viet FQCN
-- name: Kiem tra ket noi
+# FQCN syntax
+- name: Check connectivity
   ansible.builtin.ping:
 ```
 
-Tên ngắn `ping` cần được Ansible phân giải qua cơ chế tìm kiếm plugin/collection. Tên `ansible.builtin.ping` xác định rõ module của `ansible.builtin`. Khi đọc playbook, bạn thấy ngay nó đến từ bộ module tích hợp.
+The short name `ping` must be resolved by Ansible through plugin/collection search paths. `ansible.builtin.ping` explicitly identifies the module from `ansible.builtin`. Reading the playbook immediately tells you it comes from the built-in module set.
 
-**Điều FQCN không làm:** Nó không tự chọn host, không tự thiết lập SSH, không nâng quyền và không tự làm một module trở nên idempotent. Những hành vi đó vẫn được quyết định bởi inventory, play, cấu hình kết nối và đặc tính của chính module.
+**What an FQCN does not do:** It does not select hosts, configure SSH, escalate privileges, or automatically make a module idempotent. Those behaviors remain governed by inventory, plays, connection configuration, and the characteristics of the module itself.
 
-## 2. Cú pháp gọi module bằng FQCN trong playbook
+## 2. Syntax for Calling Modules with FQCN in a Playbook
 
-Đây là một playbook tối thiểu:
+Here is a minimal playbook:
 
 ```yaml
 ---
-- name: Kiem tra ket noi va file he thong
+- name: Check connectivity and system file
   hosts: web
   gather_facts: false
 
   tasks:
-    - name: Kiem tra host co chay duoc module Ansible
+    - name: Verify host can run Ansible modules
       ansible.builtin.ping:
 
-    - name: Doc trang thai file /etc/os-release
+    - name: Read status of /etc/os-release file
       ansible.builtin.stat:
         path: /etc/os-release
       register: os_release_info
 
-    - name: In ket qua kiem tra
+    - name: Print check result
       ansible.builtin.debug:
         msg:
           inventory_host: "{{ inventory_hostname }}"
           os_release_exists: "{{ os_release_info.stat.exists }}"
 ```
 
-Hãy nhận diện cấu trúc:
+Identify the structure:
 
 ```text
 Play (hosts: web)
@@ -98,7 +98,7 @@ Play (hosts: web)
   +-- tasks
        |
        +-- Task 1: ansible.builtin.ping
-       |           (khong can tham so)
+       |           (no parameters needed)
        |
        +-- Task 2: ansible.builtin.stat
        |           path: /etc/os-release
@@ -108,59 +108,59 @@ Play (hosts: web)
                    msg: ...
 ```
 
-Phần `tasks` là **danh sách** các task. Trong mỗi task, `name` là mô tả, còn `ansible.builtin.ping`, `ansible.builtin.stat`, `ansible.builtin.debug` là những **khóa gọi module**. Các tham số được thụt lề bên dưới khóa module tương ứng.
+`tasks` is a **list** of tasks. Within each task, `name` is the description, while `ansible.builtin.ping`, `ansible.builtin.stat`, and `ansible.builtin.debug` are **module invocation keys**. Parameters are indented beneath their corresponding module key.
 
-`register` là **task keyword** của Ansible, dùng để lưu kết quả module vào biến `os_release_info`; nó không phải tham số của module `stat`. Tương tự, `when`, `become`, `tags` và `changed_when` là task keywords, không đặt bên trong các tham số module.
+`register` is an Ansible **task keyword** that saves module output into `os_release_info`; it is not a parameter of `stat`. Likewise, `when`, `become`, `tags`, and `changed_when` are task keywords and must not be placed inside module parameters.
 
-Với một module không có tham số bắt buộc như `ansible.builtin.ping`, bạn có thể dùng:
+For a module with no required parameters such as `ansible.builtin.ping`, you can write:
 
 ```yaml
-- name: Kiem tra ket noi
+- name: Check connectivity
   ansible.builtin.ping:
 ```
 
-Không cần viết `module:` bao quanh tên. Việc đặt dấu `:` sau tên đầy đủ đã khai báo task gọi module đó.
+There is no need to wrap the name in `module:`. Putting a `:` after the full name declares that the task invokes that module.
 
-### 2.1. Module và tham số là hai lớp khác nhau
+### 2.1. Module and Parameters Are Two Different Layers
 
-Một task tạo thư mục lab:
+A task creating a lab directory:
 
 ```yaml
-- name: Tao thu muc thuc hanh
+- name: Create lab directory
   ansible.builtin.file:
     path: /tmp/ansible-fqcn-demo
     state: directory
     mode: "0755"
 ```
 
-Ở đây:
+Here:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ansible.builtin.file` | **FQCN module** |
-| `path` | Tham số của module `file`: vị trí tài nguyên |
-| `state` | Tham số của module `file`: trạng thái mong muốn |
-| `mode` | Tham số của module `file`: quyền tệp/thư mục |
-| `name` của task | Nhãn mô tả, không phải tên module |
+| `ansible.builtin.file` | **Module FQCN** |
+| `path` | Parameter of `file` module: resource path |
+| `state` | Parameter of `file` module: desired state |
+| `mode` | Parameter of `file` module: file/directory permissions |
+| Task `name` | Descriptive label, not a module name |
 
-Việc dùng FQCN **không thay đổi tên hoặc ý nghĩa của các tham số**. Ví dụ `ansible.builtin.copy` vẫn dùng `src`, `dest`, `content`, `owner`, `group`, `mode` theo tài liệu module. Đừng suy đoán tham số chỉ dựa trên tên FQCN; hãy kiểm tra tài liệu riêng của module.
+Using an FQCN **does not change parameter names or meanings**. For example, `ansible.builtin.copy` still uses `src`, `dest`, `content`, `owner`, `group`, and `mode` per the module's documentation. Do not guess parameters from the FQCN alone; consult the module's own documentation.
 
-### 2.2. Nhiều task có nhiều FQCN
+### 2.2. Multiple Tasks with Multiple FQCNs
 
 ```yaml
 ---
-- name: Cau hinh file lab tren Linux
+- name: Configure lab files on Linux
   hosts: web
   gather_facts: false
 
   tasks:
-    - name: Dam bao thu muc lab ton tai
+    - name: Ensure lab directory exists
       ansible.builtin.file:
         path: /tmp/ansible-fqcn-demo
         state: directory
         mode: "0755"
 
-    - name: Ghi file cau hinh mau
+    - name: Write sample configuration file
       ansible.builtin.copy:
         dest: /tmp/ansible-fqcn-demo/app.conf
         content: |
@@ -168,242 +168,242 @@ Việc dùng FQCN **không thay đổi tên hoặc ý nghĩa của các tham s�
           environment=lab
         mode: "0644"
 
-    - name: Xem thuoc tinh file da cau hinh
+    - name: Inspect configured file attributes
       ansible.builtin.stat:
         path: /tmp/ansible-fqcn-demo/app.conf
       register: demo_config
 
-    - name: In trang thai file
+    - name: Print file status
       ansible.builtin.debug:
-        msg: "File ton tai: {{ demo_config.stat.exists }}"
+        msg: "File exists: {{ demo_config.stat.exists }}"
 ```
 
-Chạy playbook hai lần trên VM thử nghiệm sẽ giúp bạn quan sát sự khác nhau giữa task **thay đổi trạng thái** (`file`, `copy`) và task **chỉ đọc/hiển thị** (`stat`, `debug`). Khi file và thư mục đã đúng, những module quản lý trạng thái thường báo `changed: false` ở lần chạy tiếp theo.
+Running this playbook twice on a test VM lets you observe the difference between **state-changing** tasks (`file`, `copy`) and **read-only/display** tasks (`stat`, `debug`). Once the file and directory are in the desired state, state-managing modules generally report `changed: false` on subsequent runs.
 
-### 2.3. Module FQCN không phải mọi khóa YAML trong task
+### 2.3. Not Every YAML Key in a Task Uses an FQCN
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Bao cao trang thai
+- name: Report status
   become: false
   when: inventory_hostname in groups['web']
   ansible.builtin.debug:
-    msg: "Dang kiem tra {{ inventory_hostname }}"
+    msg: "Checking {{ inventory_hostname }}"
 ```
 
-`become` và `when` là task keywords; chúng không có dạng `ansible.builtin.become` hay `ansible.builtin.when` trong task. Một lỗi phổ biến là cố thêm namespace cho **mọi** khóa YAML, thay vì chỉ những tên plugin/module mà Ansible hỗ trợ định danh bằng FQCN.
+`become` and `when` are task keywords; they have no forms like `ansible.builtin.become` or `ansible.builtin.when` in a task. A common mistake is trying to add namespaces to **every** YAML key instead of only the module/plugin names Ansible identifies by FQCN.
 
-## 3. Vì sao nên ưu tiên FQCN khi viết playbook?
+## 3. Why Prefer FQCNs When Writing Playbooks?
 
-### 3.1. Giảm nhầm lẫn khi nhiều collections có tên module giống nhau
+### 3.1. Avoid Ambiguity When Multiple Collections Share Module Names
 
-Một môi trường có thể cài nhiều collections. Các collection có thể định nghĩa module hoặc plugin mang tên ngắn trùng nhau. Việc chỉ viết `copy:` không cho người đọc biết chính xác bạn định gọi bản nào nếu ngữ cảnh phân giải bị thay đổi.
+An environment can have many collections installed. Different collections may define modules or plugins with identical short names. Writing only `copy:` does not tell readers exactly which implementation you intend to call if the resolution context changes.
 
-Viết `ansible.builtin.copy:` làm rõ module đến từ `ansible.builtin`. Viết `ansible.posix.authorized_key:` cho biết bạn phụ thuộc collection `ansible.posix`.
+Writing `ansible.builtin.copy:` clarifies the module comes from `ansible.builtin`. Writing `ansible.posix.authorized_key:` shows a dependency on the `ansible.posix` collection.
 
-### 3.2. Dễ đọc và tra cứu tài liệu
+### 3.2. Easier Reading and Documentation Lookup
 
-Khi một task báo lỗi ở `community.general.ufw`, người bảo trì có thể tìm ngay tài liệu của collection `community.general` và module `ufw`. Với tên ngắn, trước tiên họ phải xác minh module được phân giải từ nguồn nào.
+When a task reports an error in `community.general.ufw`, maintainers can immediately look up documentation for the `community.general` collection and `ufw` module. With a short name, they first have to figure out where the module was resolved from.
 
-### 3.3. Hạn chế phụ thuộc vào cơ chế tìm kiếm tên ngắn
+### 3.3. Reduce Dependence on Short-Name Search Mechanisms
 
-Trong một số playbook hoặc role, từ khóa `collections:` có thể ảnh hưởng cách Ansible tìm plugin **khi bạn dùng tên ngắn**. FQCN giúp nêu trực tiếp collection cần dùng và tránh nhiều thay đổi ngầm theo search path.
+In some playbooks or roles, the `collections:` keyword can influence how Ansible resolves plugins **when short names are used**. FQCNs directly specify the intended collection and avoid many implicit search-path changes.
 
-### 3.4. Thuận tiện khi chia sẻ roles và kiểm tra tự động
+### 3.4. Convenient for Sharing Roles and Automated Checks
 
-Một role có thể được dùng ở nhiều dự án có inventory hoặc collections khác nhau. Viết FQCN giúp mối phụ thuộc của task rõ ràng ngay trong mã. Công cụ lint và quá trình review cũng dễ phát hiện việc gọi tên module không tường minh.
+A role may be reused across projects with different inventories or installed collections. Using FQCNs makes task dependencies explicit in code. Linters and code reviews can also easily flag non-explicit module calls.
 
-**Giới hạn quan trọng:** FQCN chỉ định **tên nội dung Ansible**, không khóa **phiên bản** của nội dung đó. Nếu hai máy điều khiển cài khác phiên bản `ansible.posix` hoặc `community.general`, cùng một FQCN vẫn có thể chạy với hành vi hoặc yêu cầu tương thích khác nhau. Tính tái lập đòi hỏi quản lý phiên bản `ansible-core` và các collections.
+**Important limitation:** An FQCN specifies the **name of the Ansible content**, not a pinned **version** of that content. If two control machines have different versions of `ansible.posix` or `community.general` installed, the same FQCN can still run with different behavior or compatibility requirements. Reproducibility requires managing versions of `ansible-core` and collections.
 
-## 4. Phân biệt module tích hợp và collection bên ngoài
+## 4. Built-in Modules vs. External Collections
 
-### 4.1. Module thuộc `ansible.builtin`
+### 4.1. Modules in `ansible.builtin`
 
-Module trong namespace/collection `ansible.builtin` được phân phối cùng `ansible-core` tương thích. Ví dụ:
+Modules in the `ansible.builtin` namespace/collection ship alongside a compatible `ansible-core`. Example:
 
 ```yaml
-- name: Kiem tra ket noi
+- name: Check connectivity
   ansible.builtin.ping:
 
-- name: Xem bien
+- name: Inspect variable
   ansible.builtin.debug:
     var: inventory_hostname
 ```
 
-Với những module này, thông thường không cần chạy `ansible-galaxy collection install ansible.builtin`. Chúng đi cùng môi trường `ansible-core`.
+For these modules, you normally do not need to run `ansible-galaxy collection install ansible.builtin`. They are included with the `ansible-core` environment.
 
-Tuy nhiên, việc có module trong `ansible-core` không có nghĩa host đích thỏa mãn mọi điều kiện. Chẳng hạn, `ansible.builtin.ping` thường cần Python phù hợp trên Linux đích. Các module quản lý gói hoặc dịch vụ cần hệ điều hành, công cụ và quyền phù hợp.
+However, having a module in `ansible-core` does not mean the target host meets all prerequisites. For example, `ansible.builtin.ping` normally requires compatible Python on a Linux target. Package or service modules require the right OS, system tools, and privileges.
 
-### 4.2. Module thuộc collection bên ngoài
+### 4.2. Modules in External Collections
 
-Ví dụ bạn cần quản lý public key SSH bằng `ansible.posix.authorized_key`:
+Suppose you need to manage SSH public keys using `ansible.posix.authorized_key`:
 
 ```yaml
 ---
-- name: Cap public key cho tai khoan lab
+- name: Grant public key to lab account
   hosts: web
   become: true
 
   tasks:
-    - name: Dam bao public key duoc phep dang nhap
+    - name: Ensure public key is authorized for login
       ansible.posix.authorized_key:
         user: deploy
         state: present
         key: "{{ deploy_public_key }}"
 ```
 
-Trong ví dụ:
+In this example:
 
-- Module có FQCN **`ansible.posix.authorized_key`**.
-- Collection **`ansible.posix`** phải có sẵn ở control node hoặc execution environment đang chạy Ansible.
-- Biến `deploy_public_key` phải được khai báo và chứa public key hợp lệ theo quy trình quản lý truy cập của lab.
-- Tài khoản `deploy` phải tồn tại ở máy đích, và quyền nâng quyền `become` phải được cấp hợp lệ.
+- The module's FQCN is **`ansible.posix.authorized_key`**.
+- The **`ansible.posix`** collection must be available on the control node or execution environment running Ansible.
+- The `deploy_public_key` variable must be defined and hold a valid public key according to your lab access policy.
+- The `deploy` account must exist on the target host, and `become` privilege escalation must be properly authorized.
 
-Không chạy playbook này trên môi trường thật nếu chưa có phê duyệt thay đổi quyền truy cập. Ví dụ nhằm minh họa FQCN ngoài `ansible.builtin`, không yêu cầu bạn sửa SSH trong bài thực hành chính.
+Do not run this playbook in a live environment without authorization to modify access controls. This example illustrates an FQCN outside `ansible.builtin` and does not require modifying SSH keys in the main exercise.
 
-Có thể cài collection `ansible.posix` bằng:
+You can install `ansible.posix` with:
 
 ```bash
 ansible-galaxy collection install ansible.posix
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 ansible-galaxy collection list
 ansible-doc -t module ansible.posix.authorized_key
 ```
 
-Lệnh cài và danh sách collection tác động tới **môi trường Ansible đang sử dụng**, không tự cài Python hay gói hệ điều hành trên các managed nodes.
+The install and list commands operate on the **active Ansible environment**; they do not install Python or OS packages on managed nodes.
 
-### 4.3. `ansible` và `ansible-core` không hoàn toàn giống nhau
+### 4.3. `ansible` and `ansible-core` Are Not Identical
 
-`ansible-core` là các thành phần lõi và bộ module/plugin tích hợp. Gói cộng đồng `ansible` thường phân phối `ansible-core` cùng nhiều collections bổ sung theo tập phiên bản phát hành. Không được mặc định mọi môi trường cài `ansible-core` đều có sẵn `community.general` hoặc `ansible.posix`.
+`ansible-core` provides the core engine and built-in modules/plugins. The community `ansible` package typically bundles `ansible-core` together with many additional collections per release. Do not assume an environment with `ansible-core` installed automatically includes `community.general` or `ansible.posix`.
 
-Vì vậy, thay vì hỏi “Ansible đã cài chưa?”, khi playbook gọi FQCN bên ngoài bạn cần hỏi thêm “**Collection tương ứng đã được cài và có phiên bản đúng chưa?**”.
+Therefore, rather than only asking "Is Ansible installed?", when a playbook calls external FQCNs you must also ask: "**Is the corresponding collection installed at the right version?**"
 
-## 5. Cơ chế tìm module và từ khóa collections
+## 5. Module Resolution and the `collections` Keyword
 
-### 5.1. Khi dùng tên ngắn
+### 5.1. When Using Short Names
 
-Trong Ansible có các cơ chế chọn và phân giải tên plugin dựa trên ngữ cảnh, collection search path và thành phần đã cài. Ví dụ:
+Ansible has plugin resolution rules based on context, collection search paths, and installed content. Example:
 
 ```yaml
 ---
-- name: Vi du voi ten ngan
+- name: Example with short name
   hosts: web
   collections:
     - ansible.posix
 
   tasks:
-    - name: Quan ly public key
+    - name: Manage public key
       authorized_key:
         user: deploy
         key: "{{ deploy_public_key }}"
         state: present
 ```
 
-Tại play này, `collections:` cung cấp ngữ cảnh tìm tên ngắn của plugin/module. Tuy nhiên, từ khóa đó **không cài đặt collection**, không tạo biến `deploy_public_key` và không đảm bảo mọi role gọi từ play đều dùng chung search path.
+In this play, `collections:` supplies a search context for short plugin/module names. However, that keyword **does not install collections**, does not create `deploy_public_key`, and does not guarantee all roles called from the play share the same search path.
 
-Với cùng mục đích, viết rõ:
+For the same goal, writing explicitly:
 
 ```yaml
-- name: Quan ly public key
+- name: Manage public key
   ansible.posix.authorized_key:
     user: deploy
     key: "{{ deploy_public_key }}"
     state: present
 ```
 
-thường dễ đọc và kiểm chứng hơn. Trong dự án nhiều collections hoặc nhiều người bảo trì, ưu tiên FQCN thay vì phải suy luận ngữ cảnh phân giải tên ngắn.
+is usually easier to read and audit. In projects with multiple collections or maintainers, prefer FQCNs instead of inferring short-name resolution context.
 
-### 5.2. FQCN không bỏ qua quy tắc nạp collection
+### 5.2. FQCN Does Not Bypass Collection Loading Rules
 
-Giả sử task ghi `community.general.ufw` nhưng môi trường chưa có collection `community.general`. Viết tên đầy đủ **không tự tải module từ mạng**. Ansible vẫn phải tìm được collection tương thích trong các đường dẫn cài đặt/collection path của môi trường đang chạy.
+Suppose a task specifies `community.general.ufw` while the environment lacks `community.general`. Writing the full name **does not download the module from the network automatically**. Ansible must still locate a compatible collection in the configured collection paths of the running environment.
 
-Một task cũng có thể thất bại dù module được tìm thấy: thiếu thư viện Python hoặc công cụ hệ điều hành trên máy đích, dùng sai tham số, thiếu quyền sudo, hoặc hệ điều hành không hỗ trợ. Do đó phải phân biệt **lỗi phân giải module** với **lỗi thực thi module**.
+A task can also fail even after the module is found: missing Python libraries or OS tools on the target machine, invalid parameters, missing sudo rights, or an unsupported OS. Thus you must distinguish **module resolution errors** from **module execution errors**.
 
-### 5.3. FQCN còn xuất hiện ở các loại plugin khác
+### 5.3. FQCNs Also Apply to Other Plugin Types
 
-Collections có thể chứa không chỉ modules mà còn filter, lookup, connection, callback và các plugin khác. Chúng cũng có quy tắc định danh riêng và nhiều loại hỗ trợ tên đầy đủ.
+Collections can contain not just modules, but also filters, lookups, connection plugins, callbacks, and other plugin types. They follow their own naming rules, and many support full qualification.
 
-Ví dụ với task module:
+Example with a task module:
 
 ```yaml
-- name: Tao file tren may dich
+- name: Create file on target machine
   ansible.builtin.copy:
     dest: /tmp/example.txt
     content: "hello\n"
 ```
 
-`ansible.builtin.copy` ở đây là **tên module được gọi làm action của task**. Không vì có dấu chấm mà mọi chuỗi trong Jinja2 đều trở thành module. Khi tra cứu tài liệu bằng `ansible-doc`, phải xác định đúng loại plugin (`-t module`, `-t lookup`...) nếu cần.
+Here, `ansible.builtin.copy` is the **module name invoked as the task action**. Not every dotted expression in Jinja2 is a module. When looking up documentation with `ansible-doc`, specify the right plugin type (`-t module`, `-t lookup`, etc.) as needed.
 
-## 6. Dùng FQCN với roles, tasks và Jinja2
+## 6. Using FQCNs with Roles, Tasks, and Jinja2
 
-### 6.1. Module vẫn được gọi bằng FQCN khi tách task vào role
+### 6.1. Modules Still Use FQCNs When Tasks Are Moved into Roles
 
-Một role tên `web` có thể có file `roles/web/tasks/main.yml`:
+A role named `web` might have `roles/web/tasks/main.yml`:
 
 ```yaml
 ---
-- name: Dam bao thu muc cau hinh web ton tai
+- name: Ensure web configuration directory exists
   ansible.builtin.file:
     path: /tmp/ansible-fqcn-web
     state: directory
     mode: "0755"
 
-- name: Ghi thong bao tu bien Jinja2
+- name: Write notice from Jinja2 variable
   ansible.builtin.copy:
     dest: /tmp/ansible-fqcn-web/notice.txt
-    content: "Ung dung: {{ app_name }}\n"
+    content: "Application: {{ app_name }}\n"
     mode: "0644"
 ```
 
-Task đầu quản lý thư mục; task sau dùng biến Jinja2 `{{ app_name }}` để tạo nội dung. FQCN **chỉ định module**, còn giá trị `app_name` có thể đến từ role defaults, `group_vars`, `host_vars` hay nguồn biến khác.
+The first task manages the directory; the second uses the Jinja2 variable `{{ app_name }}` to generate content. The FQCN **identifies the module**, whereas `app_name` may come from role defaults, `group_vars`, `host_vars`, or another variable source.
 
-Nếu muốn gọi role từ playbook, đây là cú pháp riêng:
+To invoke the role from a playbook, that uses its own syntax:
 
 ```yaml
 ---
-- name: Cau hinh cac host web
+- name: Configure web hosts
   hosts: web
   roles:
     - role: web
 ```
 
-Tên role trong `roles:` và FQCN module trong `tasks` là hai khái niệm khác nhau. Một role được đóng gói trong collection cũng có thể có tên đầy đủ riêng, nhưng bài này tập trung vào **FQCN module**.
+Role names under `roles:` and module FQCNs inside `tasks` are distinct concepts. A role packaged inside a collection can also have its own fully qualified name, though this lesson focuses on **module FQCNs**.
 
-### 6.2. Dùng module `template` với Jinja2
+### 6.2. Using the `template` Module with Jinja2
 
 ```yaml
-- name: Tao file cau hinh tu Jinja2
+- name: Generate configuration file from Jinja2
   ansible.builtin.template:
     src: templates/app.conf.j2
     dest: /tmp/ansible-fqcn-demo/app.conf
     mode: "0644"
 ```
 
-Ở đây `ansible.builtin.template` là module, còn `templates/app.conf.j2` là template cần có trên control node theo cơ chế tìm kiếm file của Ansible. Việc dùng FQCN không tự tạo file template hoặc biến cần thiết trong nó. Khi triển khai thực tế, phải đảm bảo template, thư mục đích và quyền đều phù hợp.
+Here, `ansible.builtin.template` is the module, while `templates/app.conf.j2` is a template that must exist on the control node per Ansible's file lookup rules. Using an FQCN does not create the template file or its required variables. In real deployments, ensure templates, destination directories, and permissions are properly configured.
 
-### 6.3. FQCN giúp truy vết khi nhiều role dùng module giống nhau
+### 6.3. FQCNs Aid Traceability When Multiple Roles Use Similar Modules
 
-Ví dụ nhiều role đều cần tạo file, chạy dịch vụ hoặc kiểm tra cấu hình. Việc các task ghi rõ `ansible.builtin.copy`, `ansible.builtin.service`, `ansible.builtin.stat` tạo sự thống nhất khi review. Khi nâng cấp Ansible hoặc thêm collection, bạn có thể tìm theo chuỗi FQCN để đánh giá tác động và tài liệu tương thích.
+For example, several roles may create files, manage services, or check configurations. Having tasks explicitly specify `ansible.builtin.copy`, `ansible.builtin.service`, and `ansible.builtin.stat` brings consistency during reviews. When upgrading Ansible or adding collections, you can search by FQCN string to assess impact and check compatibility docs.
 
-## 7. Xác minh module và tài liệu trước khi chạy
+## 7. Verifying Modules and Documentation Before Running
 
-Trước khi viết hoặc chỉnh sửa task, kiểm tra module có tồn tại trong môi trường Ansible đang sử dụng và hiểu tham số của nó.
+Before writing or editing tasks, verify that the module exists in your active Ansible environment and review its parameters.
 
-### 7.1. Kiểm tra công cụ
+### 7.1. Checking the Tooling
 
 ```bash
 ansible --version
 ansible-galaxy collection list
 ```
 
-`ansible --version` cho biết phiên bản `ansible-core`, tệp cấu hình được sử dụng và một số đường dẫn tìm module/collection. `ansible-galaxy collection list` hiển thị collections mà công cụ tìm thấy tại thời điểm chạy.
+`ansible --version` shows the `ansible-core` version, active configuration file, and module/collection search paths. `ansible-galaxy collection list` displays collections visible to the tool at runtime.
 
-### 7.2. Tra cứu theo FQCN
+### 7.2. Looking Up Documentation by FQCN
 
 ```bash
 ansible-doc -t module ansible.builtin.copy
@@ -411,39 +411,39 @@ ansible-doc -t module ansible.builtin.stat
 ansible-doc -t module ansible.posix.authorized_key
 ```
 
-Tài liệu module cho biết cách dùng, các tham số, default, yêu cầu hệ thống, mức hỗ trợ check/diff mode và ví dụ. Nếu `ansible-doc` báo không tìm thấy `ansible.posix.authorized_key`, hãy kiểm tra việc cài `ansible.posix`, môi trường đang kích hoạt và collection path.
+Module documentation details usage, parameters, defaults, system requirements, check/diff mode support, and examples. If `ansible-doc` reports it cannot find `ansible.posix.authorized_key`, check `ansible.posix` installation, the active environment, and collection paths.
 
-Để liệt kê các module mà `ansible-doc` thấy:
+To list modules visible to `ansible-doc`:
 
 ```bash
 ansible-doc -t module -l
 ```
 
-Danh sách có thể dài; trong dự án lớn, tìm theo FQCN cụ thể thường nhanh hơn.
+The list can be long; in large projects, querying a specific FQCN is usually faster.
 
-### 7.3. Kiểm tra cú pháp playbook
+### 7.3. Checking Playbook Syntax
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --syntax-check
 ansible-playbook -i inventory.ini site.yml --list-hosts
 ```
 
-`--syntax-check` giúp phát hiện nhiều lỗi YAML, cách viết task và vấn đề phân giải module/collection tại thời điểm phân tích. Tuy nhiên nó **không đảm bảo** kết nối SSH, quyền thực thi hoặc kết quả module ở máy đích sẽ thành công. `--list-hosts` xác nhận tập host từ inventory mà playbook dự định chọn.
+`--syntax-check` catches many YAML errors, task formatting issues, and module/collection resolution problems at parse time. However, it **does not guarantee** SSH connectivity, execution privileges, or module success on target machines. `--list-hosts` confirms the host set selected from inventory.
 
-Khi cần chạy thử thay đổi cấu hình và module hỗ trợ:
+When previewing configuration changes and supported by the modules:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml \
   --limit web01 --check --diff
 ```
 
-`--check` chỉ mô phỏng theo khả năng hỗ trợ của module; `--diff` có thể hiển thị khác biệt cho một số module. Chúng không phải là bảo đảm mọi thay đổi được mô phỏng hoàn chỉnh. Chỉ chạy thật sau khi xác minh phạm vi và tính phù hợp của tác vụ.
+`--check` only simulates according to each module's capabilities; `--diff` shows diffs for supported modules. Neither guarantees complete simulation of every change. Run for real only after verifying scope and task suitability.
 
-## 8. Quản lý phiên bản collection để FQCN có thể tái lập
+## 8. Managing Collection Versions for Reproducible FQCN Behavior
 
-Dùng FQCN giúp xác định tên module, nhưng **tên không gắn với một phiên bản cố định**. Ví dụ `ansible.posix.authorized_key` ở hai môi trường khác nhau có thể đến từ hai phiên bản collection.
+Using an FQCN identifies a module by name, but **the name does not pin a fixed version**. For instance, `ansible.posix.authorized_key` in two different environments could come from two different collection versions.
 
-Với dự án cần kiểm soát phụ thuộc, có thể khai báo tập collection trong `collections/requirements.yml`:
+For projects requiring dependency control, declare collections in `collections/requirements.yml`:
 
 ```yaml
 ---
@@ -454,138 +454,138 @@ collections:
     version: "==9.5.0"
 ```
 
-Các số phiên bản ở trên chỉ là **ví dụ minh họa cú pháp pin version**, không phải khuyến nghị dùng các phiên bản này cho mọi dự án. Hãy chọn phiên bản **thực sự tồn tại và tương thích** với phiên bản `ansible-core` đang dùng, theo chính sách kiểm thử của dự án.
+The version numbers above are **examples illustrating version-pinning syntax**, not universal recommendations for every project. Choose versions that **actually exist and are compatible** with your `ansible-core` version, following your project's testing policy.
 
-Sau khi chọn được phiên bản phù hợp, cài bằng:
+After selecting appropriate versions, install them with:
 
 ```bash
 ansible-galaxy collection install -r collections/requirements.yml
 ```
 
-Kiểm tra lại:
+Re-verify:
 
 ```bash
 ansible-galaxy collection list
 ansible-doc -t module ansible.posix.authorized_key
 ```
 
-Một số môi trường chạy Ansible trong **Execution Environment (EE)** hoặc container; collection cần được đóng gói **trong chính môi trường thực thi** đó. Cài trên máy cá nhân sẽ không tự làm collection xuất hiện trong EE khác.
+Some environments run Ansible inside an **Execution Environment (EE)** or container; collections must be packaged **inside that execution environment itself**. Installing on a personal workstation will not automatically make a collection appear in another EE.
 
-Những yếu tố cần kiểm soát khi cần tái lập:
+Factors to control for reproducibility:
 
-| Thành phần | Vấn đề nếu không kiểm soát |
+| Component | Risk If Uncontrolled |
 | --- | --- |
-| Phiên bản `ansible-core` | Module tích hợp, tham số và hành vi có thể thay đổi qua phiên bản |
-| Phiên bản collection | FQCN giống nhau vẫn có thể dẫn đến implementation khác |
-| Collection path / EE | Máy chạy playbook không tìm thấy collection đã cài ở nơi khác |
-| Phụ thuộc của module | Có module cần thêm công cụ, thư viện hoặc hệ điều hành phù hợp |
-| Inventory và biến | Cùng module nhưng host/giá trị tham số khác nhau sẽ tạo trạng thái khác nhau |
+| `ansible-core` version | Built-in modules, parameters, and behaviors can change across versions |
+| Collection version | Identical FQCNs can still resolve to different implementations |
+| Collection path / EE | Execution host cannot find collections installed elsewhere |
+| Module dependencies | Modules may require additional tools, libraries, or compatible OSes |
+| Inventory and variables | Same module with different hosts/parameter values yields different states |
 
-Không cần thêm collection vào `requirements.yml` chỉ vì playbook dùng `ansible.builtin.ping` hay `ansible.builtin.copy`; các module này thuộc `ansible-core` được kiểm soát qua phiên bản Ansible cài đặt.
+You do not need to list a collection in `requirements.yml` merely because a playbook uses `ansible.builtin.ping` or `ansible.builtin.copy`; those modules belong to `ansible-core`, controlled by your Ansible installation version.
 
-## 9. Lỗi thường gặp khi gọi FQCN
+## 9. Common Errors When Calling FQCNs
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `couldn't resolve module/action 'ansible.posix.authorized_key'` | Chưa cài collection, sai tên FQCN hoặc Ansible tìm ở collection path khác | `ansible-galaxy collection list`, `ansible-doc -t module ansible.posix.authorized_key` |
-| `couldn't resolve module/action` với module tích hợp | Sai chính tả FQCN, môi trường Ansible không đúng hoặc cú pháp task có vấn đề | So sánh tên với `ansible-doc`, kiểm tra `ansible --version` |
-| `conflicting action statements` | Một task khai báo hai module/action trực tiếp | Mỗi task chỉ gọi một action chính; tách thành các task |
-| `unsupported parameters` | Viết nhầm tên hoặc truyền tham số không được module hỗ trợ | Tra tham số đúng theo FQCN và phiên bản module |
-| `UNREACHABLE!` | Kết nối tới host thất bại, không phải do FQCN | Kiểm tra inventory, IP/DNS, SSH, user, key, port |
-| `FAILED!` do quyền | Module đã được phân giải nhưng tài khoản thiếu quyền | Xem `become`, sudo, quyền file/dịch vụ |
-| Chạy ở máy này được nhưng máy khác thiếu module | Collection/EE/ansible-core khác nhau | So sánh phiên bản và đường dẫn collection của môi trường thực thi |
-| Task bị `SKIPPED` ở `--check` | Module không hỗ trợ hoặc chỉ hỗ trợ một phần check mode | Xem tài liệu module, không kết luận chạy thật sẽ thành công |
-| Lệnh dùng tên ngắn gọi nhầm implementation | Search path hoặc danh sách collection thay đổi | Chuyển sang FQCN cụ thể; kiểm tra code đang sử dụng module nào |
-| `ansible-doc` tìm thấy nhưng task vẫn lỗi | Phụ thuộc ở managed node thiếu, biến undefined, sai đường dẫn hoặc quyền | Đọc thông báo module thực tế, kiểm tra các điều kiện ở host đích |
+| `couldn't resolve module/action 'ansible.posix.authorized_key'` | Collection not installed, misspelled FQCN, or Ansible searching another collection path | `ansible-galaxy collection list`, `ansible-doc -t module ansible.posix.authorized_key` |
+| `couldn't resolve module/action` for built-in module | Misspelled FQCN, wrong Ansible environment, or malformed task syntax | Compare name with `ansible-doc`, check `ansible --version` |
+| `conflicting action statements` | One task declares two modules/actions directly | Each task invokes one primary action; split into separate tasks |
+| `unsupported parameters` | Misspelled parameter or passing a parameter unsupported by that module | Look up parameters for the exact FQCN and module version |
+| `UNREACHABLE!` | Host connection failed, unrelated to FQCN | Check inventory, IP/DNS, SSH, user, key, port |
+| `FAILED!` due to permissions | Module resolved, but account lacks privileges | Check `become`, sudo, file/service permissions |
+| Works on one machine, missing module on another | Different collections/EE/`ansible-core` | Compare versions and collection paths across execution environments |
+| Task `SKIPPED` under `--check` | Module lacks or only partially supports check mode | Consult module docs; do not infer a real run will succeed |
+| Short-name command invokes wrong implementation | Search path or installed collections changed | Switch to explicit FQCN; check which module code actually resolves |
+| `ansible-doc` finds it, yet task still fails | Missing managed-node dependency, undefined variable, wrong path, or permissions | Read actual module error output; check target host prerequisites |
 
-Ví dụ cách chẩn đoán:
+Example troubleshooting flow:
 
 ```text
-Báo couldn't resolve module/action
+Reports couldn't resolve module/action
                |
                v
-Soát đúng namespace.collection.module?
+Verify exact namespace.collection.module?
                |
                v
-Tra ansible-doc -t module <FQCN>
+Run ansible-doc -t module <FQCN>
                |
         +------+------+
         |             |
-   Không tìm thấy   Tìm thấy
+   Not found        Found
         |             |
         v             v
-Kiểm tra collection  Kiểm tra tham số,
-đã cài/đường dẫn      biến, quyền, kết nối
-và phiên bản          và phụ thuộc máy đích
+Check installed      Check parameters,
+collection/paths     variables, privileges,
+and versions         connections, and target deps
 ```
 
-Bắt đầu bằng **lỗi cụ thể** thay vì thay module từ tên đầy đủ về tên ngắn một cách tùy ý. Tên ngắn có thể che giấu vấn đề tìm collection hoặc khiến Ansible phân giải sang một implementation khác.
+Start from the **specific error message** rather than arbitrarily replacing full names with short names. Short names can mask collection lookup issues or cause Ansible to resolve a different implementation.
 
-## 10. Bài thực hành: chuyển từ tên ngắn sang FQCN
+## 10. Hands-On Exercise: Migrating from Short Names to FQCNs
 
-**Bối cảnh:** Bạn có một control node chạy Ansible và một máy Linux lab được phép quản lý. Lệnh SSH và Python trên máy đích đã hoạt động. Để minh họa cú pháp, tạo inventory `inventory.ini`:
+**Context:** You have a control node running Ansible and an authorized Linux lab machine. SSH and Python are working on the target host. To illustrate the syntax, create `inventory.ini`:
 
 ```ini
 [web]
 web01 ansible_host=192.0.2.11 ansible_user=deploy
 ```
 
-IP này chỉ là ví dụ; hãy thay bằng IP hoặc DNS **thật của VM lab** khi muốn kết nối.
+This IP is illustrative only; replace it with the **real IP or DNS name of your lab VM** when connecting.
 
-### Bước 1 — Nhận diện các module tên ngắn
+### Step 1 — Identify short-name modules
 
-Giả sử playbook ban đầu được viết:
+Suppose the initial playbook is written as:
 
 ```yaml
 ---
-- name: Kiem tra host web
+- name: Check web hosts
   hosts: web
   gather_facts: false
   tasks:
     - name: Ping Ansible
       ping:
 
-    - name: Kiem tra file cau hinh
+    - name: Check configuration file
       stat:
         path: /etc/os-release
       register: file_status
 
-    - name: In ket qua
+    - name: Print result
       debug:
         msg: "{{ file_status.stat.exists }}"
 ```
 
-Hãy tìm ba module: `ping`, `stat`, `debug`. Đó là tên ngắn của các module tích hợp có FQCN tương ứng.
+Locate the three modules: `ping`, `stat`, and `debug`. These are short names for built-in modules with corresponding FQCNs.
 
-### Bước 2 — Viết lại bằng FQCN
+### Step 2 — Rewrite using FQCNs
 
-Lưu thành file `site.yml`:
+Save as `site.yml`:
 
 ```yaml
 ---
-- name: Kiem tra host web bang FQCN
+- name: Check web hosts using FQCN
   hosts: web
   gather_facts: false
 
   tasks:
-    - name: Xac minh Ansible chay module duoc
+    - name: Verify Ansible can run modules
       ansible.builtin.ping:
 
-    - name: Kiem tra file /etc/os-release
+    - name: Check /etc/os-release file
       ansible.builtin.stat:
         path: /etc/os-release
       register: file_status
 
-    - name: In ket qua theo inventory host
+    - name: Print result per inventory host
       ansible.builtin.debug:
         msg:
           host: "{{ inventory_hostname }}"
           file_exists: "{{ file_status.stat.exists }}"
 ```
 
-Trong bản này, bạn chỉ đổi **cách xác định module** và trình bày kết quả rõ hơn; nhiệm vụ vẫn là kiểm tra kết nối, kiểm tra file và in thông tin.
+In this version, you only changed **how modules are identified** and formatted the output more clearly; the work remains checking connectivity, inspecting the file, and printing information.
 
-### Bước 3 — Kiểm tra môi trường và cú pháp
+### Step 3 — Check environment and syntax
 
 ```bash
 ansible --version
@@ -595,65 +595,64 @@ ansible-playbook -i inventory.ini site.yml --syntax-check
 ansible-playbook -i inventory.ini site.yml --list-hosts
 ```
 
-Đọc đầu ra `--list-hosts` để xác nhận chỉ có `web01`. Nếu inventory có thêm host hoặc không khớp group, sửa inventory của lab trước khi chạy.
+Inspect the `--list-hosts` output to confirm only `web01` is selected. If the inventory has extra hosts or mismatches the group, fix the lab inventory before running.
 
-### Bước 4 — Chạy trên máy lab
+### Step 4 — Run against the lab machine
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --limit web01
 ```
 
-Nếu dùng khóa SSH riêng, thêm `--private-key <duong-dan-key>` theo chính sách của môi trường. Kết quả thành công thường có `ping: pong` và `file_exists: true` nếu máy đích có `/etc/os-release`. Task `stat` và `debug` không thay đổi file.
+If using a dedicated SSH key, add `--private-key <key-path>` per your environment's policy. A successful run typically yields `ping: pong` and `file_exists: true` if the target has `/etc/os-release`. The `stat` and `debug` tasks make no file changes.
 
-**Không chạy thử chỉ vì cú pháp đúng:** Bạn còn cần một VM lab có kết nối hợp lệ. Nếu chưa có máy đích, phần `ansible-doc` và `--syntax-check` vẫn là các kiểm tra hữu ích trên control node.
+**Do not skip verification just because syntax passes:** You still need a lab VM with valid connectivity. If no target machine is available yet, `ansible-doc` and `--syntax-check` remain useful checks on the control node.
 
-### Bước 5 — Thử một module trong collection bên ngoài
+### Step 5 — Inspect a module from an external collection
 
-Mở tài liệu FQCN `ansible.posix.authorized_key`:
+Open the documentation for `ansible.posix.authorized_key`:
 
 ```bash
 ansible-doc -t module ansible.posix.authorized_key
 ```
 
-Nếu công cụ không tìm thấy module, kiểm tra `ansible.posix` và cài phiên bản tương thích theo quy trình dự án. Không cần chỉnh sửa `authorized_keys` để hoàn thành bài lab; mục tiêu ở bước này là **phân biệt module tích hợp với module cần collection riêng**.
+If the tool cannot find the module, check `ansible.posix` and install a compatible version following your project's workflow. You do not need to edit `authorized_keys` to complete this lab; the objective here is to **distinguish built-in modules from modules requiring a separate collection**.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Trong `community.general.ufw`, phần nào là namespace, collection và module?
+**Question 1.** In `community.general.ufw`, which parts are the namespace, collection, and module?
 
-**Câu 2.** Khi viết task gọi module `ansible.builtin.copy`, cần đặt dấu `:` ở đâu?
+**Question 2.** When writing a task calling `ansible.builtin.copy`, where does the `:` go?
 
-**Câu 3.** Có thể đặt `ansible.builtin.when:` thay cho `when:` trong task không?
+**Question 3.** Can you write `ansible.builtin.when:` instead of `when:` in a task?
 
-**Câu 4.** Vì sao `ansible.posix.authorized_key` có thể không chạy trên một control node chỉ cài `ansible-core`?
+**Question 4.** Why might `ansible.posix.authorized_key` fail to run on a control node that only has `ansible-core` installed?
 
-**Câu 5.** Nếu cùng FQCN ở hai môi trường nhưng hành vi khác nhau, bạn nên kiểm tra yếu tố nào trước?
+**Question 5.** If the same FQCN behaves differently in two environments, which factors should you check first?
 
-**Câu 6.** `ansible-playbook --syntax-check` thành công có chứng minh SSH tới toàn bộ host sẽ thành công không?
+**Question 6.** Does a passing `ansible-playbook --syntax-check` prove SSH to all hosts will succeed?
 
-**Câu 7.** Dùng từ khóa `collections:` trong play có tự cài collection còn thiếu không?
+**Question 7.** Does using the `collections:` keyword in a play automatically install missing collections?
 
-**Đáp án:**
+**Answers:**
 
 1. Namespace = `community`; collection = `general`; module = `ufw`.
-2. Sau **toàn bộ tên**: `ansible.builtin.copy:`, rồi thụt các tham số bên dưới.
-3. **Không**; `when` là task keyword, không phải module.
-4. Vì `ansible.posix` là collection ngoài `ansible-core` và có thể chưa được cài trong môi trường thực thi.
-5. Phiên bản `ansible-core`, phiên bản collection, collection path/EE, tham số và phụ thuộc ở máy đích.
-6. **Không.** Nó kiểm tra nhiều vấn đề cú pháp/phân giải module mà không thực thi toàn bộ tác vụ trên các host.
-7. **Không.** `collections:` tác động đến tìm tên ngắn, không phải công cụ cài đặt.
+2. After the **entire name**: `ansible.builtin.copy:`, with parameters indented underneath.
+3. **No**; `when` is a task keyword, not a module.
+4. Because `ansible.posix` is an external collection outside `ansible-core` and may not be installed in the execution environment.
+5. `ansible-core` version, collection version, collection path/EE, parameters, and target host dependencies.
+6. **No.** It validates many syntax and module-resolution checks without executing tasks across hosts.
+7. **No.** `collections:` affects short-name resolution, not package installation.
 
-## 12. Checklist khi review một playbook dùng FQCN
+## 12. Checklist When Reviewing a Playbook Using FQCNs
 
-- [ ] Mỗi task gọi module bằng đúng `namespace.collection.module` nếu module hỗ trợ FQCN.
-- [ ] `name`, `when`, `register`, `become`, `tags` vẫn được đặt đúng cấp task.
-- [ ] Các tham số `path`, `src`, `dest`, `state`, `mode` được kiểm tra theo **đúng module và phiên bản**.
-- [ ] Đã phân biệt module `ansible.builtin` với module thuộc collection bên ngoài.
-- [ ] Các collections ngoài được cài trong **môi trường thực thi thật** và quản lý phiên bản theo yêu cầu dự án.
-- [ ] Không dùng FQCN để suy ra rằng host, SSH, quyền sudo, biến hay phụ thuộc máy đích đã đúng.
-- [ ] Đã chạy `ansible-doc`, `--syntax-check`, `--list-hosts` để xác nhận module và phạm vi áp dụng.
-- [ ] Với task thay đổi trạng thái, đã thử trên host lab bằng `--check --diff` khi hỗ trợ, rồi xác minh kết quả trước khi triển khai rộng.
-- [ ] Không hiển thị mật khẩu/token trong output hoặc diff; nếu module cần bí mật, quản lý bằng Vault/secret manager và kiểm soát log.
+- [ ] Every task invokes modules using exact `namespace.collection.module` format where supported.
+- [ ] `name`, `when`, `register`, `become`, and `tags` remain placed at the task level.
+- [ ] Parameters like `path`, `src`, `dest`, `state`, and `mode` are verified against the **exact module and version**.
+- [ ] `ansible.builtin` modules are distinguished from modules in external collections.
+- [ ] External collections are installed in the **actual execution environment** and version-managed per project requirements.
+- [ ] FQCNs are not assumed to guarantee that hosts, SSH, sudo rights, variables, or target dependencies are valid.
+- [ ] `ansible-doc`, `--syntax-check`, and `--list-hosts` have been run to confirm module availability and scope.
+- [ ] For state-changing tasks, changes have been tested on a lab host using `--check --diff` when supported, and verified before broad rollout.
+- [ ] No passwords/tokens are exposed in output or diffs; when modules require secrets, they are managed with Vault/secrets manager and log controls.
 
-**Ghi nhớ:** Trong playbook, viết `ansible.builtin.copy` hay `ansible.posix.authorized_key` là cách nói rõ **module nào và từ collection nào** sẽ xử lý task. FQCN giúp playbook dễ đọc, dễ tra cứu, dễ mở rộng qua roles và collections; để triển khai nhất quán trên nhiều máy, vẫn cần kiểm soát inventory, biến, phiên bản phụ thuộc, quyền và kết quả kiểm tra thay đổi.
-
+**Key Takeaway:** In a playbook, writing `ansible.builtin.copy` or `ansible.posix.authorized_key` explicitly states **which module and which collection** will handle the task. FQCNs make playbooks readable, searchable, and extensible across roles and collections; consistent multi-host deployment still requires controlling inventory, variables, dependency versions, privileges, and pre-change verification results.

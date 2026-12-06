@@ -1,25 +1,25 @@
-# Chỉ mục đơn và chỉ mục kết hợp
+# Single-Column and Composite Indexes
 
-Khi một ứng dụng Java cần tìm một bản ghi theo mã định danh, lọc hàng theo trạng thái hoặc lấy 30 giao dịch mới nhất của một khách hàng, cơ sở dữ liệu phải chọn cách truy cập dữ liệu. **Chỉ mục đơn** giúp truy cập theo một cột khóa; **chỉ mục kết hợp** (hay **chỉ mục ghép**, *composite/multicolumn index*) sắp xếp nhiều khóa trong một cấu trúc để hỗ trợ các điều kiện và thứ tự truy vấn thường đi cùng nhau.
+When a Java application needs to look up a record by identifier, filter rows by status, or retrieve the 30 most recent transactions for a customer, the database must choose how to access the data. A **single-column index** supports access by one key column; a **composite index** (also called a **multicolumn index**) orders multiple keys within a single structure to support filter conditions and sort orders that commonly occur together.
 
-Trong mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, thiết kế chỉ mục là một phần của thiết kế lưu trữ bền vững: người học cần liên kết mô hình dữ liệu, lược đồ, câu SQL và mã persistence của Java với hiệu năng đọc, chi phí ghi, tài nguyên và vận hành. Chủ đề này tập trung vào **cách lựa chọn giữa chỉ mục một cột, nhiều chỉ mục một cột và một chỉ mục ghép**. Các ví dụ dùng PostgreSQL và B-tree; khái niệm áp dụng rộng rãi, nhưng cú pháp, thuật toán tối ưu và giới hạn cụ thể có thể khác ở MySQL, SQL Server, Oracle hoặc hệ quản trị khác.
+Within the **DATA_PERSISTENCE_FUNDAMENTALS** module, index design is part of durable storage design: learners need to connect the data model, schema, SQL statements, and Java persistence code with read performance, write cost, resources, and operations. This topic focuses on **how to choose between one single-column index, multiple single-column indexes, and a composite index**. The examples use PostgreSQL and B-trees; the concepts apply broadly, though exact syntax, optimizer algorithms, and limits may differ in MySQL, SQL Server, Oracle, or other DBMSs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt chỉ mục đơn và chỉ mục kết hợp về khóa, thứ tự, điều kiện lọc, sắp xếp và chi phí.
-2. Giải thích vì sao thứ tự cột trong chỉ mục ghép có thể quyết định hiệu quả truy vấn.
-3. Nhận diện vai trò của điều kiện bằng, điều kiện khoảng và `ORDER BY ... LIMIT`.
-4. So sánh một chỉ mục ghép với hai chỉ mục đơn và hiểu khi nào bộ tối ưu có thể kết hợp các chỉ mục độc lập.
-5. Thiết kế chỉ mục dựa trên các mẫu truy vấn thực của repository Java rồi kiểm chứng bằng `EXPLAIN (ANALYZE, BUFFERS)`.
-6. Nhận biết các đánh đổi về `INSERT`, `UPDATE`, `DELETE`, dung lượng, tính duy nhất và tiến hóa lược đồ.
+1. Distinguish single-column indexes and composite indexes in terms of keys, ordering, filtering, sorting, and cost.
+2. Explain why column order in a composite index can determine query effectiveness.
+3. Identify the roles of equality conditions, range conditions, and `ORDER BY ... LIMIT`.
+4. Compare one composite index with two single-column indexes and understand when the optimizer can combine independent indexes.
+5. Design indexes based on real query patterns of a Java repository and verify them with `EXPLAIN (ANALYZE, BUFFERS)`.
+6. Recognize trade-offs around `INSERT`, `UPDATE`, `DELETE`, storage size, uniqueness, and schema evolution.
 
-## 1. Chỉ mục là gì trong đường truy cập dữ liệu?
+## 1. What Is an Index in the Data Access Path?
 
-Bảng dữ liệu lưu các hàng, còn chỉ mục duy trì một cấu trúc phụ để giúp tìm hàng theo một hay nhiều khóa. Với B-tree thông dụng, khóa được tổ chức theo thứ tự so sánh, cho phép tìm một giá trị, một khoảng giá trị và trong một số trường hợp trả hàng theo đúng thứ tự yêu cầu.
+A data table stores rows, while an index maintains an auxiliary structure to help locate rows by one or more keys. With a common B-tree, keys are organized in comparison order, enabling lookups for a single value, a range of values, and in some cases returning rows in the requested order.
 
-Ví dụ bảng giao dịch của một hệ thống nhiều đơn vị thuê (*multi-tenant*):
+Example transaction table of a *multi-tenant* system:
 
 ~~~sql
 CREATE TABLE payments (
@@ -32,28 +32,28 @@ CREATE TABLE payments (
 );
 ~~~
 
-Giả sử bảng có hàng triệu bản ghi và các API thường xuyên:
+Suppose the table has millions of records and APIs frequently need to:
 
-- Tra một giao dịch theo `id`.
-- Lọc giao dịch thuộc một `tenant_id`.
-- Tìm giao dịch của một khách hàng trong một đơn vị thuê.
-- Lấy 30 giao dịch `PAID` mới nhất của một đơn vị thuê.
-- Tổng hợp giao dịch trong một khoảng thời gian dài.
+- Look up a transaction by `id`.
+- Filter transactions belonging to a `tenant_id`.
+- Find transactions for a customer within a tenant.
+- Retrieve the 30 most recent `PAID` transactions for a tenant.
+- Aggregate transactions over a long time range.
 
-Không nên tạo chỉ mục dựa trên việc “cột này xuất hiện trong `WHERE`” một cách đơn lẻ. Các truy vấn trên có **mẫu lọc, thứ tự, số hàng trả về và độ chọn lọc** khác nhau. Chỉ mục tốt là chỉ mục tiết kiệm chi phí đủ nhiều cho những mẫu sử dụng thực tế.
+You should not create an index solely because "this column appears in `WHERE`." The queries above differ in **filter patterns, ordering, returned row counts, and selectivity**. A good index is one that saves enough cost for real usage patterns.
 
-> **Quy ước:** Bài này nói chủ yếu về chỉ mục B-tree trên các cột của bảng. Một số hệ quản trị có chỉ mục băm, full-text, GIN, GiST và nhiều cơ chế khác với đặc tính khác. Tên toán tử `Index Scan` trong kế hoạch thực thi cũng không đồng nghĩa mọi chỉ mục đều là B-tree.
+> **Convention:** This lesson discusses primarily B-tree indexes on table columns. Some DBMSs offer hash, full-text, GIN, GiST, and other index mechanisms with different characteristics. Even the `Index Scan` operator name in an execution plan does not imply every index is a B-tree.
 
-## 2. Chỉ mục đơn: một khóa tìm kiếm
+## 2. Single-Column Index: One Search Key
 
-**Chỉ mục đơn** (*single-column index*) dùng một cột làm khóa tìm kiếm, chẳng hạn:
+A **single-column index** uses one column as its search key, such as:
 
 ~~~sql
 CREATE INDEX idx_payments_tenant
     ON payments (tenant_id);
 ~~~
 
-Các mục của chỉ mục được tổ chức theo `tenant_id`; cơ sở dữ liệu có thể dò vùng khóa `tenant_id = 42` rồi lấy những hàng tương ứng.
+Index entries are organized by `tenant_id`; the database can locate the `tenant_id = 42` key range and fetch the corresponding rows.
 
 ~~~sql
 SELECT id, customer_id, amount
@@ -61,14 +61,14 @@ FROM payments
 WHERE tenant_id = 42;
 ~~~
 
-Một chỉ mục đơn khác:
+Another single-column index:
 
 ~~~sql
 CREATE INDEX idx_payments_created_at
     ON payments (created_at);
 ~~~
 
-có thể hỗ trợ truy vấn theo thời điểm:
+can support time-based queries:
 
 ~~~sql
 SELECT id, created_at, amount
@@ -77,42 +77,42 @@ WHERE created_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
   AND created_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00';
 ~~~
 
-**Ưu điểm:** dễ hiểu, phù hợp khi nhiều truy vấn độc lập thường lọc trên riêng từng cột. Ví dụ: hệ thống có truy vấn xem mọi giao dịch của một đơn vị thuê và cũng có truy vấn phân tích theo khoảng thời gian trên toàn bộ các đơn vị thuê.
+**Advantages:** easy to understand, well suited when multiple independent queries frequently filter on individual columns separately. For example, the system has a query viewing all transactions of a tenant and also an analytical query by time range across all tenants.
 
-**Giới hạn:** chỉ mục `(tenant_id)` không tự sắp xếp các giao dịch của cùng đơn vị thuê theo `created_at`. Tương tự, chỉ mục `(created_at)` không trực tiếp gom hàng theo `tenant_id`. Khi truy vấn đồng thời lọc đơn vị thuê và sắp xếp theo thời gian, optimizer có thể phải đọc nhiều mục, lọc thêm hoặc sắp xếp kết quả.
+**Limitations:** an index on `(tenant_id)` does not sort transactions of the same tenant by `created_at`. Likewise, an index on `(created_at)` does not group rows by `tenant_id`. When a query filters by tenant and sorts by time simultaneously, the optimizer may have to read many entries, apply extra filtering, or sort the results.
 
-Nếu điều kiện khớp hầu hết hàng hoặc bảng quá nhỏ, quét toàn bảng vẫn có thể rẻ hơn tra chỉ mục. Việc chỉ mục tồn tại không ép bộ tối ưu phải sử dụng nó.
+If the predicate matches almost all rows or the table is too small, a full table scan can still be cheaper than an index lookup. Having an index does not force the optimizer to use it.
 
-## 3. Chỉ mục kết hợp: một khóa gồm nhiều thành phần
+## 3. Composite Index: A Key With Multiple Components
 
-Chỉ mục kết hợp định nghĩa **một thứ tự khóa chung** bằng nhiều cột:
+A composite index defines **a single shared key order** across multiple columns:
 
 ~~~sql
 CREATE INDEX idx_payments_tenant_customer_time
     ON payments (tenant_id, customer_id, created_at DESC);
 ~~~
 
-Ở mức khái niệm, khóa được so sánh theo thứ tự:
+Conceptually, keys are compared in order:
 
-1. `tenant_id` trước.
-2. Trong cùng `tenant_id`, so sánh `customer_id`.
-3. Trong cùng cặp `(tenant_id, customer_id)`, so sánh `created_at` từ mới đến cũ.
+1. `tenant_id` first.
+2. Within the same `tenant_id`, compare `customer_id`.
+3. Within the same `(tenant_id, customer_id)` pair, compare `created_at` from newest to oldest.
 
 ~~~text
-Chỉ mục (tenant_id, customer_id, created_at DESC)
+Index (tenant_id, customer_id, created_at DESC)
 
 tenant=10, customer=101:   2026-11-22, 2026-11-19, 2026-11-10 ...
 tenant=10, customer=102:   2026-11-21, 2026-11-14, 2026-11-02 ...
 tenant=20, customer=101:   2026-11-20, 2026-11-16, 2026-11-03 ...
           |       |               |
-          |       |               +-- khóa thứ ba
-          |       +------------------ khóa thứ hai
-          +-------------------------- khóa thứ nhất
+          |       |               +-- third key
+          |       +------------------ second key
+          +-------------------------- first key
 ~~~
 
-Đây chỉ là minh họa thứ tự logic, không phải mô tả chính xác kích thước trang hoặc cách lưu hàng vật lý trong mọi hệ quản trị.
+This illustrates logical ordering only, not the exact page size or physical row storage in any DBMS.
 
-Một truy vấn rất phù hợp:
+A very well-suited query:
 
 ~~~sql
 SELECT id, created_at, amount
@@ -123,11 +123,11 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-Bộ tối ưu có thể đến thẳng dải khóa của `tenant_id = 10` và `customer_id = 101`, rồi đọc theo `created_at DESC` để trả 20 hàng đầu. Chỉ mục này vì vậy có thể hỗ trợ **lọc và sắp xếp cùng lúc**, giúp tránh quét/sắp xếp lượng lớn kết quả trung gian.
+The optimizer can jump straight to the key range for `tenant_id = 10` and `customer_id = 101`, then read in `created_at DESC` order to return the first 20 rows. This index can therefore support **filtering and sorting at the same time**, helping avoid scanning and sorting large intermediate results.
 
-### 3.1. Thứ tự cột là một phần của thiết kế
+### 3.1. Column Order Is a Design Choice
 
-Hai chỉ mục sau không tương đương:
+The following two indexes are not equivalent:
 
 ~~~sql
 CREATE INDEX idx_a
@@ -137,7 +137,7 @@ CREATE INDEX idx_b
     ON payments (created_at DESC, tenant_id);
 ~~~
 
-Với truy vấn:
+For the query:
 
 ~~~sql
 SELECT id, created_at
@@ -147,35 +147,35 @@ ORDER BY created_at DESC
 LIMIT 30;
 ~~~
 
-`idx_a` thường là ứng viên tốt: khóa đầu giới hạn dữ liệu của một tenant; khóa thứ hai cung cấp thứ tự thời gian bên trong tenant đó.
+`idx_a` is usually a strong candidate: the first key narrows data to a single tenant; the second key provides chronological ordering within that tenant.
 
-`idx_b` tổ chức trước theo thời gian **trên tất cả tenant**. Nó có thể đọc từ giao dịch mới nhất, lọc ra tenant 10 rồi dừng khi đủ 30 hàng. Nếu tenant 10 chỉ chiếm tỷ lệ rất nhỏ, có thể phải xem qua nhiều mục chỉ mục của tenant khác.
+`idx_b` organizes first by time **across all tenants**. It can read from the newest transaction, filter for tenant 10, and stop once 30 rows are found. If tenant 10 represents only a tiny fraction, it may have to inspect many index entries belonging to other tenants.
 
-Ngược lại, nếu cần **30 giao dịch mới nhất trên toàn hệ thống** không lọc tenant, thứ tự dẫn đầu bằng `created_at` của `idx_b` có thể hữu ích hơn.
+Conversely, if the requirement is the **30 newest transactions system-wide** without filtering by tenant, leading with `created_at` in `idx_b` can be more useful.
 
-Không có thứ tự cột “tốt nhất” độc lập với truy vấn.
+There is no "best" column order independent of the queries.
 
-### 3.2. Quy tắc tiền tố trái (*leftmost prefix*) và các giới hạn
+### 3.2. Leftmost Prefix Rule and Its Limits
 
-Với B-tree trên `(tenant_id, customer_id, created_at DESC)`, các mẫu sau có mức độ phù hợp khác nhau:
+With a B-tree on `(tenant_id, customer_id, created_at DESC)`, the following patterns vary in suitability:
 
-| Mẫu điều kiện | Khả năng dùng chỉ mục ghép |
+| Predicate pattern | Ability to use the composite index |
 |---|---|
-| `tenant_id = ?` | Có thể định vị dải khóa theo cột đầu |
-| `tenant_id = ? AND customer_id = ?` | Có thể thu hẹp theo hai cột đầu |
-| `tenant_id = ? AND customer_id = ? AND created_at >= ?` | Có thể giới hạn thêm khoảng trên cột thứ ba |
-| `tenant_id = ? ORDER BY customer_id, created_at DESC` | Có thể tận dụng thứ tự chỉ mục trong một tenant |
-| `customer_id = ?` | Thiếu điều kiện trên khóa đầu; thường kém hiệu quả hơn chỉ mục dẫn đầu bằng `customer_id` |
-| `created_at >= ?` | Không có ràng buộc trên hai khóa đầu; thường không thuận lợi cho chỉ mục này |
+| `tenant_id = ?` | Can locate the key range by the first column |
+| `tenant_id = ? AND customer_id = ?` | Can narrow by the first two columns |
+| `tenant_id = ? AND customer_id = ? AND created_at >= ?` | Can additionally bound the range on the third column |
+| `tenant_id = ? ORDER BY customer_id, created_at DESC` | Can leverage index order within a single tenant |
+| `customer_id = ?` | Missing a predicate on the leading key; usually less effective than an index leading with `customer_id` |
+| `created_at >= ?` | Unconstrained on the first two keys; usually unfavorable for this index |
 
-Quy tắc tiền tố trái là **hướng dẫn thiết kế**, không phải luật cấm tuyệt đối. Một số phiên bản hệ quản trị có kỹ thuật như *skip scan* để tận dụng chỉ mục khi thiếu điều kiện ở cột đầu; một số kế hoạch vẫn dùng chỉ mục để lọc các mục sau khi quét một phần lớn cấu trúc. Muốn kết luận phải xem phiên bản và kế hoạch thực tế.
+The leftmost prefix rule is a **design guideline**, not an absolute prohibition. Some DBMS versions have techniques like *skip scan* to leverage an index when the leading column predicate is absent; some plans still use the index to filter entries after scanning a large portion of the structure. To draw conclusions, inspect the actual version and execution plan.
 
-Trong PostgreSQL B-tree, thông thường các **điều kiện bằng ở các cột đầu** và điều kiện bất đẳng thức trên **cột đầu tiên chưa có điều kiện bằng** quyết định phần dải khóa có thể giới hạn. Điều kiện trên các cột ở phía sau vẫn có thể được kiểm tra ở chỉ mục nhưng không bảo đảm làm giảm toàn bộ dải cần duyệt.
+In a PostgreSQL B-tree, typically **equality predicates on leading columns** and an inequality predicate on **the first column without an equality predicate** determine how much of the key range can be bounded. Predicates on trailing columns can still be checked within the index, though they do not necessarily shrink the overall scanned range.
 
-Ví dụ:
+For example:
 
 ~~~sql
--- Dải khóa thường được thu hẹp rõ theo tenant và khoảng thời gian.
+-- The key range is typically narrowed clearly by tenant and time range.
 CREATE INDEX idx_payments_tenant_time
     ON payments (tenant_id, created_at DESC);
 
@@ -185,24 +185,24 @@ WHERE tenant_id = 10
   AND created_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00';
 ~~~
 
-Nếu đặt điều kiện khoảng trên khóa đầu và điều kiện bằng trên khóa sau, khả năng thu hẹp vùng tìm kiếm thường khác:
+Placing a range condition on the leading key and an equality condition on the trailing key changes the search-region narrowing behavior:
 
 ~~~sql
--- Với chỉ mục (created_at, tenant_id), điều kiện khoảng trên
--- created_at thường định vị vùng cần duyệt trước; tenant_id được lọc tiếp.
+-- With index (created_at, tenant_id), the range predicate on
+-- created_at typically bounds the scan region first; tenant_id is filtered next.
 SELECT id, created_at
 FROM payments
 WHERE created_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
   AND tenant_id = 10;
 ~~~
 
-Đặt điều kiện bằng ở đầu, rồi đến cột khoảng/sắp xếp thường là điểm xuất phát hợp lý; hãy kiểm chứng với phân bố dữ liệu và mẫu truy vấn thật.
+Putting equality predicates first, followed by range/sort columns, is usually a sensible starting point; verify against real data distributions and query shapes.
 
-### 3.3. Thứ tự tăng, giảm và ràng buộc sắp xếp
+### 3.3. Ascending, Descending, and Sort Order Constraints
 
-B-tree có thể hỗ trợ đọc theo thứ tự tiến hoặc lùi. Trong PostgreSQL, một chỉ mục `(tenant_id ASC, created_at ASC)` vẫn có thể hữu ích khi lọc bằng `tenant_id` rồi yêu cầu `created_at DESC` nhờ đọc lùi dải khóa tương ứng.
+B-trees can support scanning forward or backward. In PostgreSQL, an index on `(tenant_id ASC, created_at ASC)` can still be useful when filtering by `tenant_id` and requesting `created_at DESC` by scanning that key range backward.
 
-Tuy nhiên, với **thứ tự hỗn hợp giữa nhiều cột**, chiều `ASC`/`DESC` của khóa có thể rất quan trọng:
+However, with **mixed sort directions across multiple columns**, the `ASC`/`DESC` direction of keys can matter greatly:
 
 ~~~sql
 SELECT id, created_at
@@ -212,20 +212,20 @@ ORDER BY customer_id ASC, created_at DESC
 LIMIT 50;
 ~~~
 
-Một chỉ mục dạng:
+An index of the form:
 
 ~~~sql
 CREATE INDEX idx_payments_tenant_customer_time_mixed
     ON payments (tenant_id, customer_id ASC, created_at DESC);
 ~~~
 
-có thể cung cấp đúng thứ tự trên trong cùng tenant. Chỉ mục `(tenant_id, customer_id ASC, created_at ASC)` không tương đương cho thứ tự hỗn hợp đó chỉ bằng cách đọc toàn bộ chỉ mục theo chiều ngược.
+can supply this exact order within the same tenant. An index `(tenant_id, customer_id ASC, created_at ASC)` is not equivalent for that mixed order merely by scanning the entire index in reverse.
 
-Sự phù hợp cũng phụ thuộc `NULLS FIRST/LAST`, kiểu dữ liệu, collation và cách hệ quản trị đối chiếu điều kiện sắp xếp.
+Suitability also depends on `NULLS FIRST/LAST`, data types, collations, and how the DBMS matches sort specifications.
 
-## 4. Hai chỉ mục đơn có thay thế một chỉ mục kết hợp không?
+## 4. Can Two Single-Column Indexes Replace One Composite Index?
 
-Xét hai chỉ mục độc lập:
+Consider two independent indexes:
 
 ~~~sql
 CREATE INDEX idx_payments_tenant_only
@@ -235,7 +235,7 @@ CREATE INDEX idx_payments_customer_only
     ON payments (customer_id);
 ~~~
 
-và truy vấn:
+and the query:
 
 ~~~sql
 SELECT id, created_at, amount
@@ -246,66 +246,66 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-Bộ tối ưu có nhiều khả năng lựa chọn:
+The optimizer has several possible choices:
 
-- Dùng `idx_payments_tenant_only`, lấy các hàng của tenant rồi lọc `customer_id`.
-- Dùng `idx_payments_customer_only`, lấy các hàng của khách hàng rồi lọc `tenant_id`.
-- Kết hợp kết quả từ hai chỉ mục (nếu hệ quản trị hỗ trợ và ước tính có lợi).
-- Quét bảng, nếu chi phí dự đoán rẻ hơn.
+- Use `idx_payments_tenant_only`, fetch rows for the tenant, and filter `customer_id`.
+- Use `idx_payments_customer_only`, fetch rows for the customer, and filter `tenant_id`.
+- Combine results from both indexes (if the DBMS supports it and estimates a benefit).
+- Scan the table if the estimated cost is lower.
 
-Trong PostgreSQL, phương án kết hợp có thể xuất hiện với các toán tử `Bitmap Index Scan`, `BitmapAnd` và `Bitmap Heap Scan`. Bitmap giúp thu thập vị trí hàng để đọc bảng theo trang; tuy nhiên **thứ tự khóa của từng chỉ mục không được giữ để đáp ứng `ORDER BY`**, vì vậy có thể cần bước `Sort`.
+In PostgreSQL, combining indexes can appear with `Bitmap Index Scan`, `BitmapAnd`, and `Bitmap Heap Scan` operators. Bitmaps collect row locations to read the table by page; however, **key order from individual indexes is not preserved to satisfy `ORDER BY`**, so a `Sort` step may still be needed.
 
-Một chỉ mục ghép:
+A composite index:
 
 ~~~sql
 CREATE INDEX idx_payments_tenant_customer_created
     ON payments (tenant_id, customer_id, created_at DESC);
 ~~~
 
-có thể dùng cặp điều kiện bằng để thu hẹp vùng khóa, đọc tiếp theo thứ tự thời gian và dừng khi đủ 20 hàng. Đó là lợi thế mà việc tạo hai chỉ mục đơn **không tự động đem lại**.
+can use both equality predicates to narrow the key region, read onward in chronological order, and stop once 20 rows are retrieved. That is an advantage creating two single-column indexes **does not automatically provide**.
 
-Tuy nhiên, nếu hệ thống có nhiều truy vấn chỉ lọc riêng `tenant_id` và riêng `customer_id`, một chỉ mục ghép dẫn đầu bằng `tenant_id` sẽ không đương nhiên phục vụ hiệu quả tất cả truy vấn chỉ lọc `customer_id`. Khi ấy hai chỉ mục đơn, hoặc một tập chỉ mục kết hợp được lựa chọn theo tải thực tế, có thể phù hợp hơn.
+However, if the system has many queries filtering solely by `tenant_id` and solely by `customer_id`, a composite index leading with `tenant_id` will not automatically serve all `customer_id`-only queries efficiently. In that case, two single-column indexes—or a set of composite indexes chosen based on real load—may be more suitable.
 
-### Bảng so sánh
+### Comparison Table
 
-| Tiêu chí | Hai chỉ mục đơn `(A)`, `(B)` | Một chỉ mục ghép `(A, B)` |
+| Criterion | Two single-column indexes `(A)`, `(B)` | One composite index `(A, B)` |
 |---|---|---|
-| Truy vấn chỉ lọc `A` | Có ứng viên trực tiếp `(A)` | Thường dùng tốt tiền tố `A` |
-| Truy vấn chỉ lọc `B` | Có ứng viên trực tiếp `(B)` | Thường kém thuận lợi vì thiếu `A` |
-| Truy vấn `A = ? AND B = ?` | Có thể dùng một hoặc kết hợp hai chỉ mục | Thường có thể định vị vùng khóa hẹp |
-| `ORDER BY A, B` | Không mặc nhiên giữ được thứ tự khi kết hợp | Có thể tận dụng thứ tự khóa |
-| Dung lượng | Có hai cấu trúc phụ | Một cấu trúc phụ, nhưng mục khóa có thể rộng hơn |
-| Chi phí ghi | Cần cập nhật hai chỉ mục | Cần cập nhật một chỉ mục, nhưng khóa rộng hơn |
-| Lựa chọn tối ưu | Phụ thuộc cả các truy vấn độc lập | Phụ thuộc các điều kiện hay đi cùng nhau và thứ tự |
+| Query filtering only `A` | Has direct candidate `(A)` | Usually uses leading prefix `A` well |
+| Query filtering only `B` | Has direct candidate `(B)` | Usually less favorable due to missing `A` |
+| Query `A = ? AND B = ?` | Can use one or combine both indexes | Usually locates a narrow key region |
+| `ORDER BY A, B` | Does not automatically preserve order when combined | Can leverage key order |
+| Storage size | Two auxiliary structures | One auxiliary structure, though key entries may be wider |
+| Write cost | Must update two indexes | Must update one index, though keys are wider |
+| Optimal choice | Depends on independent queries as well | Depends on predicates frequently occurring together and sort order |
 
-Bảng này mô tả xu hướng, **không khẳng định** một chỉ mục ghép luôn nhỏ hơn hai chỉ mục đơn hay luôn rẻ hơn khi ghi. Dung lượng và chi phí phụ thuộc kiểu dữ liệu, phân bố, kích thước khóa và cách lưu của hệ quản trị.
+This table describes trends; it **does not claim** a composite index is always smaller or always cheaper to write than two single-column indexes. Size and cost depend on data types, distribution, key sizes, and DBMS storage mechanics.
 
-## 5. Chọn thứ tự cột theo mẫu truy vấn
+## 5. Choosing Column Order by Query Pattern
 
-Một cách làm thực tế là ghi các truy vấn được dùng nhiều nhất, điều kiện, thứ tự, giới hạn và tần suất. Ví dụ:
+A practical approach is to write down the most frequently executed queries, their predicates, ordering, limits, and frequency. For example:
 
-| Mẫu truy vấn | Điều kiện | Thứ tự / giới hạn | Ứng viên cần đo |
+| Query pattern | Predicates | Order / limit | Candidate to measure |
 |---|---|---|---|
-| Danh sách giao dịch mới nhất của tenant | `tenant_id = ?` | `created_at DESC, id DESC LIMIT 30` | `(tenant_id, created_at DESC, id DESC)` |
-| Danh sách giao dịch đã thanh toán của tenant | `tenant_id = ? AND status = 'PAID'` | `created_at DESC, id DESC LIMIT 30` | `(tenant_id, status, created_at DESC, id DESC)` |
-| Lịch sử giao dịch của một khách hàng trong tenant | `tenant_id = ? AND customer_id = ?` | `created_at DESC LIMIT 50` | `(tenant_id, customer_id, created_at DESC)` |
-| Báo cáo giao dịch theo ngày trên toàn hệ thống | `created_at` thuộc một khoảng | Không bắt buộc thứ tự | `(created_at)` hoặc quét bảng tùy tỷ lệ dữ liệu |
-| Tra giao dịch theo `id` | `id = ?` | Một hàng | Chỉ mục duy nhất từ `PRIMARY KEY` |
+| Tenant's newest transactions | `tenant_id = ?` | `created_at DESC, id DESC LIMIT 30` | `(tenant_id, created_at DESC, id DESC)` |
+| Tenant's paid transactions | `tenant_id = ? AND status = 'PAID'` | `created_at DESC, id DESC LIMIT 30` | `(tenant_id, status, created_at DESC, id DESC)` |
+| A customer's transaction history within a tenant | `tenant_id = ? AND customer_id = ?` | `created_at DESC LIMIT 50` | `(tenant_id, customer_id, created_at DESC)` |
+| System-wide daily transaction report | `created_at` within a range | Order not required | `(created_at)` or table scan depending on data fraction |
+| Transaction lookup by `id` | `id = ?` | Single row | Unique index from `PRIMARY KEY` |
 
-Không nhất thiết tạo đủ tất cả ứng viên. Những chỉ mục có phần đầu trùng nhau có thể cạnh tranh về công dụng. Cần xem tổng tải đọc/ghi và loại bỏ cấu trúc không mang thêm lợi ích đáng kể.
+It is not necessary to create all candidates. Indexes with overlapping leading prefixes can compete in utility. Examine total read/write load and eliminate structures that add little measurable benefit.
 
-### 5.1. Vì sao `(tenant_id, status, created_at)` chưa thay thế hoàn toàn `(tenant_id, created_at)`?
+### 5.1. Why `(tenant_id, status, created_at)` Does Not Fully Replace `(tenant_id, created_at)`
 
-Với chỉ mục:
+With the index:
 
 ~~~sql
 CREATE INDEX idx_payments_tenant_status_time
     ON payments (tenant_id, status, created_at DESC);
 ~~~
 
-truy vấn `WHERE tenant_id = 10 AND status = 'PAID' ORDER BY created_at DESC` có thể được đáp ứng tốt.
+the query `WHERE tenant_id = 10 AND status = 'PAID' ORDER BY created_at DESC` can be served well.
 
-Nhưng khi bỏ điều kiện `status`:
+Yet when omitting the `status` predicate:
 
 ~~~sql
 SELECT id, status, created_at
@@ -315,51 +315,51 @@ ORDER BY created_at DESC
 LIMIT 30;
 ~~~
 
-các bản ghi trong chỉ mục được nhóm theo **status trước**, rồi mới sắp xếp theo thời gian **bên trong từng status**. Thứ tự đó không tương đương với `created_at DESC` của tất cả trạng thái gộp lại. Vì vậy planner có thể cần `Sort` hoặc chọn đường truy cập khác.
+records in the index are grouped by **status first**, and only then sorted by time **within each status**. That order is not equivalent to `created_at DESC` across all statuses combined. Hence the planner may need a `Sort` or choose another access path.
 
-Đây là lý do cần quan sát trọn vẹn mẫu `WHERE + ORDER BY + LIMIT` khi chọn thứ tự cột.
+This is why the full `WHERE + ORDER BY + LIMIT` shape must be examined when choosing column order.
 
-### 5.2. Điều kiện khoảng và giá trị phân biệt
+### 5.2. Range Conditions and Distinct Values
 
-Thống kê phân bố quyết định hiệu quả thực tế. `status` chỉ có vài giá trị như `NEW`, `PAID`, `FAILED` nên thường ít phân biệt hơn `customer_id`, nhưng **không thể suy ra thứ tự cột chỉ từ số giá trị phân biệt**.
+Distribution statistics determine real-world effectiveness. `status` has only a few values such as `NEW`, `PAID`, and `FAILED`, so it is generally less distinct than `customer_id`, yet **column order cannot be deduced solely from the count of distinct values**.
 
-Với truy vấn cố định `tenant_id = ? AND status = ? ORDER BY created_at DESC`, đặt hai điều kiện bằng lên trước `created_at` thường có ích. Nếu còn nhiều truy vấn bỏ `status`, có thể cân nhắc thêm một chỉ mục khác dẫn đầu bằng `(tenant_id, created_at)`. Điều cần tối ưu là tổng chi phí của các truy vấn quan trọng, không phải một quy tắc “cột có nhiều giá trị khác nhau luôn đặt trước”.
+For a fixed query `tenant_id = ? AND status = ? ORDER BY created_at DESC`, placing both equality conditions before `created_at` is generally helpful. If many queries omit `status`, consider adding another index starting with `(tenant_id, created_at)`. The goal is optimizing total cost across important queries, not following a rule that "the column with more distinct values always comes first."
 
-## 6. Trường hợp nâng cao: duy nhất, bao phủ và lọc một phần
+## 6. Advanced Cases: Unique, Covering, and Partial Indexes
 
-Các kỹ thuật sau làm rõ những việc chỉ mục có thể làm ngoài tăng tốc tìm kiếm, nhưng cần dùng khi có yêu cầu nghiệp vụ hoặc số liệu đo cụ thể.
+The following techniques clarify what indexes can do beyond accelerating searches, though they should only be used when backed by business rules or concrete measurements.
 
-### 6.1. Chỉ mục `UNIQUE` đơn và kết hợp
+### 6.1. Single-Column and Composite `UNIQUE` Indexes
 
-Bảng mẫu đã có `PRIMARY KEY (id)`; PostgreSQL tự tạo chỉ mục duy nhất trên cột `id` để thực thi ràng buộc này. Đó là ví dụ về chỉ mục duy nhất một cột: mỗi `id` chỉ xác định một hàng, và không cần tạo thêm chỉ mục tương đương.
+The sample table already has `PRIMARY KEY (id)`; PostgreSQL automatically creates a unique index on `id` to enforce this constraint. That is an example of a single-column unique index: each `id` identifies at most one row, and no duplicate index is needed.
 
-Một chỉ mục duy nhất trên `external_reference` có thể bảo đảm giá trị tham chiếu không trùng trong phạm vi **toàn bảng**. Tuy nhiên, trong hệ thống multi-tenant, một mã bên ngoài có thể chỉ cần duy nhất *trong từng tenant*. Hai yêu cầu này khác nhau; phải chọn đúng phạm vi duy nhất mà nghiệp vụ cần.
+A unique index on `external_reference` can ensure reference values do not repeat **across the entire table**. However, in a multi-tenant system, an external code may only need to be unique *within each tenant*. These two requirements differ; pick the uniqueness scope the business requires.
 
 ~~~sql
--- Ví dụ lược đồ có thêm cột tham chiếu:
+-- Example schema with an added reference column:
 ALTER TABLE payments
     ADD COLUMN external_reference TEXT;
 
--- Nếu mã tham chiếu phải duy nhất trên toàn bảng, có thể dùng:
+-- If the reference code must be unique table-wide, you could use:
 -- CREATE UNIQUE INDEX ux_payments_external_ref
 --     ON payments (external_reference);
 
--- Ví dụ này chọn phạm vi duy nhất theo từng tenant:
--- Sau khi rà soát dữ liệu cũ và quy tắc NULL:
+-- This example chooses uniqueness scoped per tenant:
+-- After reviewing existing data and NULL rules:
 ALTER TABLE payments
     ADD CONSTRAINT uq_payments_tenant_external_ref
     UNIQUE (tenant_id, external_reference);
 ~~~
 
-Ràng buộc này ngăn hai hàng có cùng cặp `(tenant_id, external_reference)` khi giá trị tham chiếu không null. Nó **không** bắt `external_reference` phải duy nhất trên toàn bảng, cũng không bắt từng `tenant_id` chỉ xuất hiện một lần.
+This constraint prevents two rows from having the same `(tenant_id, external_reference)` pair when the reference value is non-null. It does **not** force `external_reference` to be unique table-wide, nor does it force each `tenant_id` to appear only once.
 
-Trong PostgreSQL, ràng buộc `UNIQUE` mặc định cho phép nhiều `NULL` theo quy tắc xem các giá trị NULL là phân biệt khi xét tính duy nhất. Nếu `external_reference` luôn bắt buộc có, nên dùng `NOT NULL` sau khi xử lý dữ liệu; còn nếu cần ngữ nghĩa khác thì thiết kế ràng buộc phù hợp. Bổ sung ràng buộc trên bảng đang có dữ liệu có thể thất bại nếu dữ liệu hiện tại vi phạm.
+In PostgreSQL, a `UNIQUE` constraint by default permits multiple `NULL` values under the rule that `NULL` values are treated as distinct for uniqueness checks. If `external_reference` is always required, use `NOT NULL` after cleaning data; if different `NULL` semantics are required, design the constraint appropriately. Adding a constraint to an existing table can fail if current data violates it.
 
-### 6.2. Chỉ mục bao phủ với `INCLUDE`
+### 6.2. Covering Index With `INCLUDE`
 
-Chỉ mục ghép `(tenant_id, created_at DESC, id DESC)` cho phép lọc và sắp xếp, nhưng nếu truy vấn còn trả `amount`, hệ quản trị có thể phải truy cập bảng để lấy cột này.
+The composite index `(tenant_id, created_at DESC, id DESC)` allows filtering and sorting, yet if the query also returns `amount`, the DBMS may have to access the table to retrieve that column.
 
-PostgreSQL hỗ trợ thêm cột dữ liệu không thuộc khóa tìm kiếm bằng `INCLUDE`:
+PostgreSQL supports attaching non-key payload columns via `INCLUDE`:
 
 ~~~sql
 CREATE INDEX idx_payments_tenant_time_cover
@@ -367,11 +367,11 @@ CREATE INDEX idx_payments_tenant_time_cover
     INCLUDE (amount);
 ~~~
 
-Trong một số trường hợp, chỉ mục đủ cột giúp giảm số lần đọc bảng. Tuy nhiên, `Index Only Scan` trên PostgreSQL còn phụ thuộc khả năng xác minh tính hiển thị hàng theo cơ chế MVCC; nó có thể xuất hiện `Heap Fetches`. Thêm `INCLUDE` cũng làm chỉ mục lớn hơn và có thể tăng chi phí ghi. Hãy xem đây là **một phương án thay thế** ứng viên ban đầu sau khi đo, không phải mặc định tạo cả hai.
+In some cases, an index containing all required columns reduces table fetches. However, `Index Only Scan` in PostgreSQL also depends on verifying row visibility under MVCC; `Heap Fetches` may still appear. Adding `INCLUDE` also makes the index larger and can increase write costs. Treat this as **an alternative** to the initial candidate after measuring, rather than keeping both by default.
 
-### 6.3. Chỉ mục một phần (*partial index*)
+### 6.3. Partial Index
 
-Nếu API thường chỉ xử lý giao dịch đang chờ và trạng thái này hiếm:
+If an API usually processes only pending transactions and this status is rare:
 
 ~~~sql
 CREATE INDEX idx_payments_pending_tenant_time
@@ -379,17 +379,17 @@ CREATE INDEX idx_payments_pending_tenant_time
     WHERE status = 'PENDING';
 ~~~
 
-Truy vấn có điều kiện chứng minh được rằng `status = 'PENDING'` có thể hưởng lợi từ chỉ mục nhỏ hơn so với chỉ mục mọi trạng thái. Với prepared statement dùng tham số, khả năng planner chứng minh điều kiện trùng với predicate của chỉ mục phụ thuộc SQL, giá trị tham số và loại kế hoạch (chung hay riêng); không nên giả định chỉ mục một phần luôn được dùng với `status = ?`.
+Queries whose predicates can be proved to satisfy `status = 'PENDING'` can benefit from a smaller index than a full-status index. With parameterized prepared statements, the planner's ability to prove the query matches the index predicate depends on the SQL, parameter values, and plan type (generic vs. custom); never assume a partial index will always be used with `status = ?`.
 
-Dữ liệu thay đổi trạng thái thường xuyên còn gây chi phí đưa hàng vào/ra chỉ mục một phần. Cần đo cả phía ghi.
+Rows frequently changing status also incur the cost of entering and leaving the partial index. Measure the write side as well.
 
-## 7. Đo và xác minh bằng PostgreSQL
+## 7. Measuring and Verifying With PostgreSQL
 
-Chỉ mục được đề xuất theo **mẫu truy vấn**, nhưng quyết định cuối cùng nên dựa trên số liệu. Dưới đây là một thí nghiệm có thể thực hiện trên cơ sở dữ liệu thử nghiệm với dữ liệu đủ lớn và phân bố đại diện.
+Indexes are proposed based on **query patterns**, while the final decision should rely on measurements. Below is an experiment that can be run on a test database with sufficiently large data and a representative distribution.
 
-### 7.1. Đo trước và sau khi tạo chỉ mục
+### 7.1. Measuring Before and After Index Creation
 
-Ví dụ API lấy 30 giao dịch mới nhất của một tenant, bất kể trạng thái:
+Example API fetching a tenant's 30 newest transactions regardless of status:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -400,7 +400,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 30;
 ~~~
 
-Sau đó cân nhắc:
+Then consider:
 
 ~~~sql
 CREATE INDEX idx_payments_tenant_created_id
@@ -416,7 +416,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 30;
 ~~~
 
-Nếu chỉ mục hữu ích, kế hoạch có thể có hình dạng tương tự:
+If the index is helpful, the plan may have a shape similar to:
 
 ~~~text
 Limit
@@ -424,38 +424,38 @@ Limit
        Index Cond: (tenant_id = 10)
 ~~~
 
-Đây là **minh họa**, không phải kết quả chạy thử thực tế. Trong dữ liệu và điều kiện khác, PostgreSQL vẫn có thể chọn `Seq Scan`, `Bitmap Heap Scan` hoặc cấu trúc kế hoạch khác. Vì `amount` không nằm trong chỉ mục trên, `Index Scan` có thể phải truy cập hàng ở bảng.
+This is an **illustration**, not an actual test run result. Under different data and conditions, PostgreSQL may still choose `Seq Scan`, `Bitmap Heap Scan`, or another plan structure. Because `amount` is not in this index, the `Index Scan` may have to fetch rows from the table.
 
-Khi đọc `EXPLAIN`, đặc biệt chú ý:
+When reading `EXPLAIN`, pay special attention to:
 
-| Trường / toán tử | Câu hỏi cần trả lời |
+| Field / operator | Questions to answer |
 |---|---|
-| `Seq Scan` | Truy vấn cần quá nhiều hàng hay không có chỉ mục phù hợp? |
-| `Index Scan` | Chỉ mục đã giới hạn đúng vùng khóa chưa, có phải lấy nhiều trang bảng không? |
-| `Bitmap Index Scan`, `BitmapAnd`, `Bitmap Heap Scan` | Có đang kết hợp chỉ mục đơn? Có phát sinh sắp xếp sau khi lấy hàng không? |
-| `Index Cond` so với `Filter` | Điều kiện nào giới hạn đường chỉ mục, điều kiện nào chỉ được kiểm tra thêm? |
-| `Sort` | Thứ tự của chỉ mục có khớp `ORDER BY` và điều kiện lọc không? |
-| `cost=... rows=...` | Ước tính của planner có lệch đáng kể với thực tế không? `cost` không có đơn vị mili-giây |
-| `actual time=... rows=... loops=...` | Thời gian, số hàng thực tế và số lần thực thi của từng toán tử |
-| `Buffers: shared hit/read` | Có bao nhiêu trang được chạm tới trong bộ đệm dùng chung và bao nhiêu trang phải được nạp vào đó? |
+| `Seq Scan` | Does the query need too many rows or is a matching index missing? |
+| `Index Scan` | Has the index bounded the key range properly, and must many table pages be fetched? |
+| `Bitmap Index Scan`, `BitmapAnd`, `Bitmap Heap Scan` | Are single-column indexes being combined? Is sorting still incurred after fetching rows? |
+| `Index Cond` vs. `Filter` | Which predicate bounds the index path, and which is only checked afterward? |
+| `Sort` | Does the index order match `ORDER BY` and filter predicates? |
+| `cost=... rows=...` | Do planner estimates diverge noticeably from reality? `cost` is not in milliseconds |
+| `actual time=... rows=... loops=...` | Actual time, actual row count, and execution count of each operator |
+| `Buffers: shared hit/read` | How many pages were hit in shared buffers and how many had to be read into them? |
 
-`EXPLAIN (ANALYZE, BUFFERS)` thực sự chạy câu lệnh; chạy các phép đo ở nơi phù hợp và chú ý tải song song, bộ nhớ đệm, dữ liệu thử nghiệm. `shared read` không tương đương trực tiếp số lần đọc đĩa vật lý vì còn các lớp cache khác.
+`EXPLAIN (ANALYZE, BUFFERS)` actually executes the statement; run measurements in an appropriate environment and watch concurrent load, buffer cache state, and test data. `shared read` does not translate directly to physical disk reads because of OS and storage caches.
 
-### 7.2. Đọc kế hoạch bằng câu hỏi, không bằng tên toán tử
+### 7.2. Reading Plans by Asking Questions, Not by Operator Name
 
-Một `Index Scan` có thể vẫn tốn nhiều thời gian nếu hàng phù hợp rất nhiều và nằm rải rác. Một `Seq Scan` có thể là lựa chọn đúng khi cần phần lớn bảng. Điều cần so sánh:
+An `Index Scan` can still take substantial time if many matching rows are scattered. A `Seq Scan` can be the right choice when most of the table is needed. What to compare:
 
-1. Tổng thời gian và độ ổn định độ trễ qua nhiều lần đo có điều kiện tương đương.
-2. Số trang bảng và chỉ mục thực tế bị chạm.
-3. Số hàng được đọc, bị lọc và được trả về.
-4. Có cần `Sort` và có dừng sớm với `LIMIT` không.
-5. Ảnh hưởng của chỉ mục mới tới các truy vấn khác và thao tác ghi.
+1. Total duration and latency stability across multiple runs under comparable conditions.
+2. Actual table and index pages touched.
+3. Rows read, filtered out, and returned.
+4. Whether `Sort` is required and whether `LIMIT` stops early.
+5. Impact of the new index on other queries and write operations.
 
-Khi kết quả không như dự đoán, kiểm tra thống kê (`ANALYZE`), phân bố `tenant_id` hoặc `status`, giá trị tham số, chiều sắp xếp, kiểu dữ liệu và số lượng bản ghi thật. Không nên ép optimizer theo một kế hoạch chỉ vì “đã có index”.
+When results differ from expectations, check statistics (`ANALYZE`), distributions of `tenant_id` or `status`, parameter values, sort directions, data types, and actual row counts. Avoid forcing the optimizer into a plan just because "the index exists."
 
-## 8. Từ SQL đến repository Java
+## 8. From SQL to a Java Repository
 
-Một tầng persistence Java nên diễn đạt rõ phạm vi lọc, thứ tự và giới hạn để hệ quản trị có cơ hội dùng chỉ mục phù hợp. Ví dụ API lấy tối đa 30 giao dịch mới nhất của tenant:
+A Java persistence layer should clearly express filter scope, ordering, and limits so the DBMS has the opportunity to use an appropriate index. Example API fetching up to 30 of a tenant's newest transactions:
 
 ~~~java
 import java.math.BigDecimal;
@@ -508,41 +508,41 @@ public final class PaymentRepository {
 }
 ~~~
 
-Câu SQL này phù hợp để cân nhắc chỉ mục `(tenant_id, created_at DESC, id DESC)`.
+This SQL statement is suitable for considering the `(tenant_id, created_at DESC, id DESC)` index.
 
-- `PreparedStatement` truyền tham số an toàn, nhưng **không tạo chỉ mục** và cũng không bảo đảm một kế hoạch cố định.
-- `ORDER BY created_at DESC, id DESC` tạo thứ tự xác định cả khi hai giao dịch có cùng thời gian; chỉ mục nên xét đủ cả hai khóa sắp xếp.
-- `LIMIT 30` giới hạn kết quả ở cơ sở dữ liệu, tránh tải hàng nghìn đối tượng Java chỉ để cắt danh sách ở bộ nhớ.
-- `try-with-resources` đóng tài nguyên JDBC theo đúng vòng đời; quản lý tài nguyên không thay thế việc tối ưu số trang dữ liệu phải đọc.
-- Nếu dùng JPA/Hibernate, hãy đo **SQL thực được sinh ra**, gồm join, điều kiện lọc, phân trang và các truy vấn bổ sung.
+- `PreparedStatement` passes parameters safely, yet it **does not create indexes** and does not guarantee a fixed plan.
+- `ORDER BY created_at DESC, id DESC` creates a deterministic order even when two transactions share a timestamp; the index should consider both sort keys.
+- `LIMIT 30` bounds results in the database, avoiding loading thousands of Java objects just to slice the list in memory.
+- `try-with-resources` closes JDBC resources properly throughout their lifecycle; resource management does not replace optimizing how many data pages are read.
+- If using JPA/Hibernate, measure the **actual SQL generated**, including joins, filter conditions, pagination, and additional queries.
 
-Một hệ thống multi-tenant còn phải **bắt buộc lọc tenant theo quy tắc phân quyền**. Chỉ mục `tenant_id` tăng hiệu năng nhưng không tự kiểm soát quyền truy cập dữ liệu. Xác thực và kiểm soát tenant vẫn thuộc trách nhiệm của thiết kế ứng dụng và/hoặc chính sách cơ sở dữ liệu.
+A multi-tenant system must also **enforce tenant filtering per authorization rules**. A `tenant_id` index improves performance, but does not enforce data access control on its own. Authentication and tenant checks remain the responsibility of application design and/or database policies.
 
-## 9. Chi phí ghi, dung lượng và tiến hóa schema
+## 9. Write Cost, Storage, and Schema Evolution
 
-Một chỉ mục được duy trì cùng với dữ liệu. Thêm càng nhiều chỉ mục có thể giúp một số truy vấn đọc nhưng kéo theo:
+An index is maintained alongside the data. Adding more indexes can help certain read queries while incurring:
 
-- **Ghi:** `INSERT` cần tạo mục tương ứng; `DELETE` và một số `UPDATE` tạo thêm công việc bảo trì. Việc cập nhật cột khóa của chỉ mục đặc biệt liên quan đến chi phí cập nhật cấu trúc chỉ mục.
-- **Dung lượng:** thêm khóa hoặc cột `INCLUDE` làm tăng dữ liệu chỉ mục, ảnh hưởng bộ nhớ đệm và sao lưu.
-- **Bảo trì:** chỉ mục có thể cần theo dõi mức sử dụng, độ phình, phân mảnh và chiến lược bảo trì phù hợp với hệ quản trị.
-- **Thay đổi lược đồ:** tạo chỉ mục trên bảng lớn có thể tiêu tốn I/O/CPU và ảnh hưởng hoạt động. Trong PostgreSQL, `CREATE INDEX CONCURRENTLY` cho phép tạo chỉ mục với hạn chế khóa ghi so với cách tạo thông thường, nhưng có điều kiện sử dụng riêng (chẳng hạn không chạy trong transaction block) và có chi phí/khả năng thất bại cần quản lý. Không áp dụng cú pháp này nguyên xi cho hệ quản trị khác.
-- **Khả năng quan sát:** chỉ mục phù hợp hôm nay có thể ít có ích khi lượng dữ liệu, tỷ lệ trạng thái và hình dạng truy vấn thay đổi.
+- **Writes:** `INSERT` must create corresponding entries; `DELETE` and some `UPDATE` statements incur additional maintenance work. Updating indexed key columns specifically involves the cost of updating index structures.
+- **Storage:** adding keys or `INCLUDE` columns grows index data, affecting buffer cache and backups.
+- **Maintenance:** indexes may require monitoring usage, bloat, fragmentation, and DBMS-appropriate maintenance strategies.
+- **Schema changes:** creating an index on a large table can consume significant I/O/CPU and disrupt operations. In PostgreSQL, `CREATE INDEX CONCURRENTLY` allows creating indexes with reduced write locking compared to normal creation, but has specific usage constraints (such as not running inside a transaction block) and costs/failure modes that must be managed. Do not apply this syntax verbatim to other DBMSs.
+- **Observability:** an index suitable today can become less useful as data volume, status ratios, and query shapes change.
 
-Các chỉ mục trùng lặp gần như hoàn toàn dễ lãng phí tài nguyên. Ví dụ khi `(tenant_id, created_at DESC, id DESC)` đã đáp ứng tốt truy vấn chỉ lọc tenant, chỉ mục đơn `(tenant_id)` có thể không còn đóng góp đáng kể. Nhưng việc xóa nó vẫn phải dựa trên theo dõi truy vấn, số đo và ràng buộc hiện có; không xóa chỉ vì một chỉ mục khác có cùng cột đầu.
+Nearly identical overlapping indexes easily waste resources. For example, once `(tenant_id, created_at DESC, id DESC)` serves tenant-only filters well, the single-column index `(tenant_id)` may no longer contribute meaningfully. Still, dropping it must be based on query monitoring, measurements, and existing constraints—never drop it merely because another index shares the same leading column.
 
-**Quy trình thiết kế thực tế:**
+**Practical design workflow:**
 
-1. Thu thập các truy vấn quan trọng theo đường gọi API/job, thời gian chạy, tần suất và phân bố tham số.
-2. Liệt kê điều kiện bằng, điều kiện khoảng, thứ tự, `LIMIT` và các cột cần trả.
-3. Đề xuất thứ tự khóa dựa vào mẫu truy vấn. Cân nhắc nhu cầu độc lập trên cột thứ hai trước khi gộp chỉ mục.
-4. Đo kế hoạch và thời gian trước/sau trên dữ liệu đại diện; tính cả tải ghi.
-5. Chọn số lượng chỉ mục tối thiểu đủ phục vụ nhu cầu và theo dõi lại khi nghiệp vụ thay đổi.
+1. Collect critical queries across API/job paths, execution times, frequencies, and parameter distributions.
+2. List equality conditions, range conditions, sort order, `LIMIT`, and returned columns.
+3. Propose key order based on query patterns. Consider independent needs on the second column before merging indexes.
+4. Measure plans and before/after timings on representative data; include write load.
+5. Choose the minimal set of indexes needed to meet requirements and revisit as business needs evolve.
 
-## 10. Bài tập và tình huống quyết định
+## 10. Exercises and Decision Scenarios
 
-### Bài 1: Chọn chỉ mục cho truy vấn theo tenant
+### Exercise 1: Choosing an Index for a Tenant Query
 
-Bảng `payments` có 20 triệu hàng. Một tenant sở hữu 40.000 hàng, trong đó API cần 25 hàng mới nhất:
+The `payments` table has 20 million rows. One tenant owns 40,000 rows, of which an API needs the 25 newest:
 
 ~~~sql
 SELECT id, created_at
@@ -552,17 +552,17 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25;
 ~~~
 
-Hãy chọn ứng viên tốt hơn giữa:
+Choose the better candidate among:
 
 - A: `(tenant_id)`.
 - B: `(created_at DESC)`.
 - C: `(tenant_id, created_at DESC, id DESC)`.
 
-**Gợi ý:** C thường là ứng viên tốt nhất vì giới hạn dải tenant và cung cấp thứ tự với khả năng dừng sớm. Quyết định cuối cùng dựa trên kế hoạch và phép đo.
+**Hint:** C is typically the best candidate because it narrows to the tenant's range and provides ordering with early stopping. Base the final decision on plans and measurements.
 
-### Bài 2: Chỉ mục ghép có “bao hết” chỉ mục đơn không?
+### Exercise 2: Does a Composite Index "Cover" All Single-Column Needs?
 
-Hệ thống có hai API riêng:
+The system has two separate APIs:
 
 ~~~sql
 -- API 1
@@ -572,13 +572,13 @@ SELECT id FROM payments WHERE tenant_id = 77;
 SELECT id FROM payments WHERE customer_id = 9001;
 ~~~
 
-Đã có chỉ mục `(tenant_id, customer_id)`. Có nên coi nó thay thế hoàn toàn `(customer_id)`?
+An index `(tenant_id, customer_id)` already exists. Should it be treated as a complete replacement for `(customer_id)`?
 
-**Gợi ý:** Không. Truy vấn thứ hai thiếu điều kiện trên `tenant_id` nên thường khó khoanh vùng hiệu quả theo chỉ mục ghép này. Nếu API 2 quan trọng và chọn lọc tốt, thử thêm một chỉ mục dẫn đầu bằng `customer_id` rồi đo.
+**Hint:** No. The second query lacks a condition on `tenant_id`, so it usually cannot narrow the search effectively using this composite index. If API 2 is important and selective, test adding an index leading with `customer_id` and measure.
 
-### Bài 3: Vì sao vẫn có bước `Sort`?
+### Exercise 3: Why Is There Still a `Sort` Step?
 
-Có chỉ mục `(tenant_id, status, created_at DESC)`. Truy vấn:
+An index `(tenant_id, status, created_at DESC)` exists. Query:
 
 ~~~sql
 SELECT id, status, created_at
@@ -588,28 +588,28 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-Kế hoạch có `Sort`. Vì sao?
+The plan includes a `Sort`. Why?
 
-**Gợi ý:** Trong cùng tenant, chỉ mục sắp xếp theo `status` trước; các bản ghi của tất cả trạng thái không nằm chung một thứ tự giảm dần của `created_at`. Cân nhắc một chỉ mục `(tenant_id, created_at DESC)` nếu truy vấn này có giá trị và đủ thường xuyên.
+**Hint:** Within a tenant, the index orders by `status` first; records across all statuses do not lie in a single descending `created_at` sequence. Consider an index `(tenant_id, created_at DESC)` if this query is valuable and frequent enough.
 
-### Bài 4: Hai chỉ mục đơn và `BitmapAnd`
+### Exercise 4: Two Single-Column Indexes and `BitmapAnd`
 
-Đã có `(tenant_id)` và `(status)`. Truy vấn lọc đồng thời hai cột, chỉ trả vài trăm hàng. Một kế hoạch dùng `BitmapAnd`, tiếp đó `Bitmap Heap Scan`.
+`(tenant_id)` and `(status)` already exist. A query filters on both columns simultaneously and returns only a few hundred rows. A plan uses `BitmapAnd`, followed by `Bitmap Heap Scan`.
 
-**Gợi ý:** Hai chỉ mục có thể được kết hợp để tìm các hàng giao nhau. Đây có thể là lựa chọn tốt nếu lượng dữ liệu và chi phí phù hợp. Nếu truy vấn còn cần `ORDER BY created_at DESC LIMIT 20` và chạy rất thường xuyên, hãy thử so sánh với chỉ mục ghép `(tenant_id, status, created_at DESC)`.
+**Hint:** Both indexes can be combined to find intersecting rows. This can be a good choice if data volume and cost fit. If the query also needs `ORDER BY created_at DESC LIMIT 20` and runs very frequently, benchmark against a composite index `(tenant_id, status, created_at DESC)`.
 
-### Bài 5: Hiểu ràng buộc duy nhất nhiều cột
+### Exercise 5: Understanding Multi-Column Unique Constraints
 
-Bảng có `UNIQUE (tenant_id, external_reference)`. Tenant 10 và tenant 20 cùng có tham chiếu `"INV-001"`. Trường hợp này có vi phạm unique không?
+A table has `UNIQUE (tenant_id, external_reference)`. Tenant 10 and tenant 20 both have reference `"INV-001"`. Does this violate uniqueness?
 
-**Gợi ý:** Không, vì hai cặp khóa khác nhau. Hai giao dịch cùng tenant 10 và cùng tham chiếu không NULL `"INV-001"` sẽ vi phạm ràng buộc.
+**Hint:** No, because the two key pairs differ. Two transactions in the same tenant 10 with the same non-NULL reference `"INV-001"` would violate the constraint.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Chỉ mục đơn** thích hợp cho đường truy cập theo một cột; **chỉ mục kết hợp** đặc biệt hữu ích khi nhiều điều kiện và thứ tự kết quả thường đi cùng nhau.
-- **Thứ tự khóa quyết định thứ tự dữ liệu bên trong chỉ mục**. `(A, B)` thường hỗ trợ tốt truy vấn bắt đầu bằng `A`, nhưng không thể tự suy ra rằng nó phục vụ mọi truy vấn chỉ có `B`.
-- **Điều kiện bằng, khoảng và `ORDER BY ... LIMIT` phải được xem cùng nhau.** Nhiều chỉ mục đơn không tự thay thế lợi thế về thứ tự của một chỉ mục ghép.
-- **Chỉ mục không miễn phí.** Cần cân bằng cải thiện đọc với chi phí ghi, lưu trữ, bảo trì, ràng buộc nghiệp vụ và thay đổi schema.
-- **Đo bằng SQL thực và kế hoạch thực thi** từ tầng persistence Java, trên dữ liệu đại diện, trước khi quyết định tạo, thay đổi hoặc bỏ chỉ mục.
+- **Single-column indexes** suit single-key access paths; **composite indexes** are especially helpful when multiple predicates and result ordering frequently appear together.
+- **Key order determines data ordering inside the index.** `(A, B)` generally supports queries starting with `A` well, but cannot be assumed to serve every query filtering only on `B`.
+- **Equality conditions, range conditions, and `ORDER BY ... LIMIT` must be considered together.** Multiple single-column indexes do not automatically replicate the ordering benefit of one composite index.
+- **Indexes are not free.** Balance read improvements against write cost, storage, maintenance, business constraints, and schema changes.
+- **Measure with real SQL and execution plans** from the Java persistence layer, on representative data, before deciding to create, modify, or drop an index.
 
-Thiết kế chỉ mục tốt bắt đầu từ câu hỏi: *ứng dụng thường tìm, lọc và sắp xếp dữ liệu như thế nào?* Câu trả lời phải thể hiện qua truy vấn cụ thể và được xác minh bằng phép đo, để hệ thống persistence vừa đúng nghiệp vụ, vừa hiệu quả và bền vững khi dữ liệu tăng trưởng.
+Good index design starts with the question: *how does the application typically search, filter, and sort data?* The answer must be expressed through concrete queries and verified by measurements, so the persistence system remains business-accurate, efficient, and sustainable as data grows.

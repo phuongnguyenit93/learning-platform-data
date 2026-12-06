@@ -1,68 +1,68 @@
-# Quan sát kết nối bằng network inspect và công cụ chẩn đoán mạng
+# Observing Connectivity with Network Inspect and Network Diagnostic Tools
 
-Trong chương **Mạng container, DNS và công bố dịch vụ**, bài học này hướng dẫn cách quan sát cấu hình mạng của Docker network và container, sau đó kết hợp các công cụ Linux để tìm vị trí gây lỗi kết nối. Một lệnh ping thất bại hoặc request HTTP timeout chỉ cho biết giao tiếp chưa thành công; để tìm nguyên nhân, cần xác định container đang tham gia network nào, được cấp IP và route ra sao, DNS phân giải thế nào, cổng dịch vụ có lắng nghe không và packet bị dừng ở đâu.
+In the **Container Networking, DNS, and Service Publishing** chapter, this lesson explains how to inspect the network configuration of Docker networks and containers, and then combine Linux utilities to pinpoint where connectivity fails. A failed ping or an HTTP timeout only tells you communication did not succeed; to find the root cause, determine which networks the container participates in, what IPs and routes were assigned, how DNS resolves, whether the service port is listening, and where packets stop.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khả năng đọc thông tin network và dùng công cụ chẩn đoán giúp vận hành container có bằng chứng, phân biệt lỗi cấu hình Docker với lỗi DNS, routing, firewall hoặc ứng dụng.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images while managing networking, storage, resources, security, and deployment lifecycles. Being able to read network inspection output and use diagnostic tools enables evidence-based container operations, separating Docker configuration errors from DNS, routing, firewall, or application issues.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Liệt kê và kiểm tra network bằng docker network ls và docker network inspect.
-- Đọc driver, scope, subnet, gateway, IPAM, options và endpoint trong kết quả inspect.
-- Kiểm tra network attachment, IP, MAC, route, DNS và port mapping của container.
-- Phân biệt network mode bridge, host, none và container.
-- Kiểm tra DNS, khả năng kết nối TCP/UDP và trạng thái socket của ứng dụng.
-- Dùng ip, bridge, ss, curl, nc và tcpdump để thu thập bằng chứng trên Linux.
-- Chẩn đoán theo từng lớp từ cấu hình network đến ứng dụng.
-- Nhận diện khác biệt khi Docker daemon chạy từ xa, Docker Desktop hoặc Podman rootless.
+- List and inspect networks using docker network ls and docker network inspect.
+- Read driver, scope, subnet, gateway, IPAM, options, and endpoints in inspect output.
+- Inspect a container's network attachments, IPs, MACs, routes, DNS, and port mappings.
+- Distinguish bridge, host, none, and container network modes.
+- Verify DNS, TCP/UDP reachability, and application socket states.
+- Use ip, bridge, ss, curl, nc, and tcpdump to gather evidence on Linux.
+- Diagnose layer by layer from network configuration up to the application.
+- Recognize differences when the Docker daemon runs remotely, on Docker Desktop, or with rootless Podman.
 
-## 1. Nguyên tắc chẩn đoán: đi từ cấu hình đến đường đi của packet
+## 1. Diagnostic Principle: Move from Configuration to the Packet Path
 
-Khi một container không truy cập được dịch vụ, không nên bắt đầu bằng cách thay đổi firewall hoặc khởi động lại toàn bộ Docker. Trước hết cần mô tả chính xác kết nối mong muốn:
+When a container cannot reach a service, do not start by changing firewall rules or restarting all of Docker. First describe the expected connection accurately:
 
-- Container nguồn là container nào, đang ở network nào?
-- Container đích là container khác, host service hay địa chỉ bên ngoài?
-- Kết nối dùng tên DNS hay IP trực tiếp?
-- Giao thức là TCP, UDP hay ICMP?
-- Cổng đích là cổng nội bộ của container hay cổng đã publish trên host?
-- Lỗi là DNS không phân giải, connection refused, timeout hay ứng dụng trả HTTP error?
+- Which container is the source, and which network is it on?
+- Is the destination another container, a host service, or an external address?
+- Does the connection use a DNS name or a direct IP?
+- Is the protocol TCP, UDP, or ICMP?
+- Is the destination port an internal container port or a host-published port?
+- Is the error a DNS resolution failure, connection refused, timeout, or an application HTTP error?
 
-Một luồng kiểm tra thực tế:
+A practical inspection workflow:
 
-1. Xác định container và network bằng Docker inspect.
-2. Đọc subnet, gateway, endpoint và network mode.
-3. Kiểm tra IP, route, neighbor và DNS bên trong container.
-4. Xác nhận tiến trình đích đang lắng nghe đúng địa chỉ và port.
-5. Kiểm tra đường đi qua bridge, route, firewall và NAT nếu có.
-6. Dùng packet capture khi các lớp trên chưa giải thích được lỗi.
-7. Thay đổi một cấu hình cụ thể rồi kiểm tra lại cùng phép thử.
+1. Identify containers and networks using Docker inspect.
+2. Read subnets, gateways, endpoints, and network modes.
+3. Check IPs, routes, neighbors, and DNS inside the container.
+4. Confirm the target process is listening on the right address and port.
+5. Check the path across bridge, routing, firewall, and NAT if applicable.
+6. Use packet captures when the layers above do not explain the fault.
+7. Change one specific configuration item, then repeat the exact same test.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định nguồn, đích, giao thức và port"] --> B["docker network ls / inspect"]
+    A["Identify source, target, protocol, and port"] --> B["docker network ls / inspect"]
     B --> C["docker inspect container"]
-    C --> D["Kiểm tra IP, route, DNS"]
-    D --> E["Kiểm tra socket và ứng dụng đích"]
-    E --> F["Kiểm tra bridge, route, firewall, NAT"]
-    F --> G{"Đã xác định điểm lỗi?"}
-    G -->|Chưa| H["tcpdump và đối chiếu hai đầu"]
+    C --> D["Check IP, route, DNS"]
+    D --> E["Check target socket and app"]
+    E --> F["Check bridge, route, firewall, NAT"]
+    F --> G{"Fault point identified?"}
+    G -->|No| H["tcpdump and compare both ends"]
     H --> G
-    G -->|Rồi| I["Sửa một nguyên nhân cụ thể"]
-    I --> J["Lặp lại phép thử và ghi nhận"]
+    G -->|Yes| I["Fix one specific root cause"]
+    I --> J["Repeat test and record"]
 ~~~
 
-Mục tiêu là tìm được lớp đầu tiên mà dữ liệu không đi qua như dự kiến. Nếu DNS trả về sai địa chỉ, chưa cần phân tích NAT. Nếu TCP handshake đã thành công nhưng HTTP trả 500, đường mạng cơ bản có thể đang hoạt động và cần xem log ứng dụng.
+The goal is finding the first layer where traffic fails to pass as expected. If DNS returns the wrong address, there is no need to analyze NAT yet. If the TCP handshake succeeds while HTTP returns 500, basic networking is likely fine and application logs should be checked.
 
-## 2. Liệt kê network với docker network ls
+## 2. Listing Networks with docker network ls
 
-Bắt đầu bằng cách xem các network mà Docker daemon đang quản lý:
+Begin by viewing the networks managed by the Docker daemon:
 
 ~~~bash
 docker network ls
 ~~~
 
-Ví dụ kết quả:
+Example output:
 
 ~~~text
 NETWORK ID     NAME       DRIVER    SCOPE
@@ -72,53 +72,53 @@ c3d4e5f6a1b2   none       null      local
 d4e5f6a1b2c3   app-net    bridge    local
 ~~~
 
-Các cột quan trọng:
+Important columns:
 
-- **NETWORK ID:** định danh network trong daemon.
-- **NAME:** tên dùng trong lệnh run, connect, disconnect và inspect.
-- **DRIVER:** loại network driver, ví dụ bridge, host, overlay hoặc macvlan.
-- **SCOPE:** phạm vi quản lý, thường là local hoặc swarm.
+- **NETWORK ID:** Network identifier within the daemon.
+- **NAME:** Name used in run, connect, disconnect, and inspect commands.
+- **DRIVER:** Network driver type, such as bridge, host, overlay, or macvlan.
+- **SCOPE:** Management scope, typically local or swarm.
 
-Có thể lọc theo driver:
+Filter by driver:
 
 ~~~bash
 docker network ls --filter driver=bridge
 ~~~
 
-Hoặc lọc theo tên:
+Or filter by name:
 
 ~~~bash
 docker network ls --filter name=app-net
 ~~~
 
-Network mặc định thường gồm bridge, host và none. User-defined network được tạo theo nhu cầu ứng dụng. Không nên suy ra toàn bộ cấu hình chỉ từ tên hoặc driver; dùng inspect để xem chi tiết.
+Default networks usually include bridge, host, and none. User-defined networks are created per application needs. Do not infer the full configuration solely from name or driver; use inspect for details.
 
-## 3. Đọc docker network inspect
+## 3. Reading docker network inspect
 
-Lệnh trọng tâm:
+Core command:
 
 ~~~bash
 docker network inspect app-net
 ~~~
 
-Lệnh trả về cấu hình network dưới dạng JSON. Một số trường thường gặp:
+This returns the network configuration as JSON. Common fields include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Name | Tên network |
-| Id | ID network |
-| Created | Thời điểm tạo |
-| Scope | Phạm vi quản lý |
+| Name | Network name |
+| Id | Network ID |
+| Created | Creation timestamp |
+| Scope | Management scope |
 | Driver | Network driver |
-| EnableIPv6 | IPv6 có được bật hay không |
-| IPAM | Cấu hình quản lý địa chỉ IP |
-| IPAM.Config | Subnet, gateway và IP range |
-| Options | Tùy chọn riêng của driver |
-| Internal | Network có được đánh dấu internal hay không |
-| Attachable | Có cho phép workload attach theo policy/driver hay không |
-| Containers | Endpoint/container đang gắn vào network |
+| EnableIPv6 | Whether IPv6 is enabled |
+| IPAM | IP Address Management configuration |
+| IPAM.Config | Subnets, gateways, and IP ranges |
+| Options | Driver-specific options |
+| Internal | Whether the network is marked internal |
+| Attachable | Whether workloads can attach per policy/driver |
+| Containers | Endpoints/containers currently attached to the network |
 
-Ví dụ rút gọn của một user-defined bridge:
+Abbreviated example of a user-defined bridge:
 
 ~~~json
 [
@@ -146,11 +146,11 @@ Ví dụ rút gọn của một user-defined bridge:
 ]
 ~~~
 
-Đây là ví dụ minh họa cấu trúc, không phải output cố định của mọi phiên bản. Network có thể có nhiều subnet, IPv6, endpoint rỗng hoặc trường khác tùy driver và cấu hình.
+This is an illustrative structural example, not fixed output across all versions. A network may have multiple subnets, IPv6, empty endpoints, or other fields depending on driver and configuration.
 
-### Kiểm tra một vài trường bằng format
+### Inspecting Selected Fields with format
 
-Không phải lúc nào cũng cần đọc toàn bộ JSON. Có thể dùng Go template:
+You do not always need to read the entire JSON output. Go templates can be used:
 
 ~~~bash
 docker network inspect --format '{{.Name}} {{.Driver}} {{.Scope}}' app-net
@@ -158,89 +158,89 @@ docker network inspect --format '{{json .IPAM.Config}}' app-net
 docker network inspect --format '{{json .Options}}' app-net
 ~~~
 
-Liệt kê container endpoint trong network:
+List container endpoints on the network:
 
 ~~~bash
 docker network inspect --format '{{range $id, $c := .Containers}}{{$c.Name}} {{$c.IPv4Address}} {{$c.MacAddress}}{{println}}{{end}}' app-net
 ~~~
 
-Nếu có jq, có thể xử lý JSON thuận tiện hơn:
+If jq is available, processing JSON is even easier:
 
 ~~~bash
 docker network inspect app-net | jq '.[0] | {Name, Driver, Scope, IPAM, Containers}'
 ~~~
 
-Cần phân biệt network tồn tại với endpoint đang hoạt động. Một network có thể còn tồn tại dù không có container nào đang kết nối vào nó.
+Distinguish network existence from active endpoints. A network can exist even when zero containers are connected to it.
 
-## 4. Kiểm tra cấu hình mạng của container bằng docker inspect
+## 4. Inspecting a Container's Network Config with docker inspect
 
-Network inspect cho biết cấu hình ở cấp network. Docker inspect trên container cho biết network mà container thực sự tham gia.
+Network inspect shows configuration at the network level. Docker inspect on a container shows which networks the container actually participates in.
 
 ~~~bash
 docker inspect app-a
 ~~~
 
-Để tập trung vào network attachment:
+To focus on network attachments:
 
 ~~~bash
 docker inspect --format '{{json .NetworkSettings.Networks}}' app-a
 ~~~
 
-Thông tin thường bao gồm:
+Details typically include:
 
-- Network name và network ID.
+- Network name and network ID.
 - Endpoint ID.
-- Địa chỉ MAC.
-- IPv4Address và IPv6Address.
-- Gateway của endpoint.
-- IPAMConfig nếu endpoint có cấu hình riêng.
+- MAC address.
+- IPv4Address and IPv6Address.
+- Endpoint gateway.
+- IPAMConfig if the endpoint has custom settings.
 
-Kiểm tra network mode:
+Check network mode:
 
 ~~~bash
 docker inspect --format '{{.HostConfig.NetworkMode}}' app-a
 ~~~
 
-Kiểm tra port mapping mà Docker ghi nhận:
+Check port mappings recorded by Docker:
 
 ~~~bash
 docker inspect --format '{{json .NetworkSettings.Ports}}' app-a
 docker port app-a
 ~~~
 
-Không nhầm trường ExposedPorts trong image/container config với port đã publish. Chỉ khai báo EXPOSE trong Dockerfile không tự mở cổng trên host. Muốn publish, cần cấu hình -p hoặc --publish khi tạo container.
+Do not confuse the ExposedPorts field in image/container config with published ports. Merely declaring EXPOSE in a Dockerfile does not open ports on the host. To publish, `-p` or `--publish` must be configured at container creation.
 
-### So sánh network của hai container
+### Comparing Two Containers' Networks
 
-Có thể inspect từng container:
+Inspect each container:
 
 ~~~bash
 docker inspect --format '{{.Name}} {{json .NetworkSettings.Networks}}' app-a
 docker inspect --format '{{.Name}} {{json .NetworkSettings.Networks}}' app-b
 ~~~
 
-Nếu hai container cần giao tiếp trực tiếp bằng tên trên user-defined bridge, hãy xác nhận chúng cùng được gắn vào network phù hợp. Một container có thể tham gia nhiều network và có nhiều địa chỉ IP.
+If two containers need to communicate directly by name on a user-defined bridge, confirm both are attached to the intended shared network. A single container can participate in multiple networks and hold multiple IP addresses.
 
-Kết quả inspect phản ánh trạng thái mà Docker daemon quản lý. Nếu cấu hình vừa thay đổi, cần kiểm tra lại sau khi thao tác hoàn tất; container đang chạy có thể không nhận mọi thay đổi theo cách người vận hành kỳ vọng nếu cần recreate.
+Inspect results reflect state managed by the Docker daemon. If configuration was just changed, re-inspect after the operation finishes; running containers may not receive every change as expected if recreation is required.
 
-## 5. Hiểu network mode trước khi tìm veth và bridge
+## 5. Understand NetworkMode Before Searching for Veth and Bridge
 
-Không phải mọi container đều dùng veth pair và Linux bridge. Kiểm tra NetworkMode trước khi đi sâu vào host interface.
+Not every container uses a veth pair and Linux bridge. Check NetworkMode before diving into host interfaces.
 
-| Network mode | Hành vi | Hướng kiểm tra |
+| Network mode | Behavior | Inspection focus |
 |---|---|---|
-| bridge | Container có network namespace riêng và kết nối vào bridge network | Network inspect, IP, veth, bridge, route |
-| host | Container dùng network namespace của host trên Linux | Socket và interface trên host; không giả định có veth riêng |
-| none | Không gắn network bên ngoài, thường chỉ có loopback | Kiểm tra cấu hình cô lập có chủ ý |
-| container:<id/name> | Chia sẻ network namespace với container được chỉ định | Kiểm tra container sở hữu namespace và tiến trình liên quan |
+| bridge | Container has its own network namespace and connects to a bridge network | Network inspect, IP, veth, bridge, routes |
+| host | Container shares the host's network namespace on Linux | Host sockets and interfaces; do not assume a separate veth exists |
+| none | Not attached to external networks; usually only loopback | Verify intentional isolation config |
+| container:<id/name> | Shares the network namespace of the specified container | Inspect the namespace-owning container and related processes |
 
-Host mode có khác biệt theo nền tảng. Trên Docker Engine Linux, container dùng network stack host và không có IP riêng theo cách bridge. Docker Desktop có cách triển khai host networking phụ thuộc phiên bản và cấu hình.
+Host mode differs by platform. On Linux Docker Engine, the container uses the host's network stack and has no dedicated bridge IP. Docker Desktop implements host networking depending on version and configuration.
 
-Với none, ứng dụng có thể chạy nhưng không có đường mạng đến dịch vụ khác. Đó có thể là chủ ý bảo mật, không phải lỗi.
+With none, an application may run while having no network path to other services. That may be intentional for security, not an error.
 
-## 6. Kiểm tra địa chỉ IP, interface và route trong container
+## 6. Inspecting IPs, Interfaces, and Routes Inside a Container
 
-Nếu image có các công cụ iproute2, có thể chạy:
+If the image includes iproute2 tools, run:
 
 ~~~bash
 docker exec app-a ip -br addr
@@ -248,15 +248,15 @@ docker exec app-a ip route
 docker exec app-a ip neigh
 ~~~
 
-Các lệnh trả lời ba câu hỏi:
+These commands answer three questions:
 
-- **ip addr:** container có interface nào và địa chỉ nào?
-- **ip route:** packet đến subnet hoặc địa chỉ đích sẽ đi qua interface/gateway nào?
-- **ip neigh:** container đã phân giải MAC cho các địa chỉ IPv4/IPv6 lân cận chưa?
+- **ip addr:** Which interfaces and addresses does the container have?
+- **ip route:** Which interface/gateway will packets to a subnet or destination IP use?
+- **ip neigh:** Has the container resolved MAC addresses for neighboring IPv4/IPv6 addresses?
 
-Nếu image tối giản không có lệnh ip, có thể dùng một container chẩn đoán tạm thời gắn vào cùng network, hoặc dùng nsenter từ Linux host. Công cụ chẩn đoán tạm phải có quyền và network attachment phù hợp; không cần cài thêm package vào image production chỉ để kiểm tra một lần.
+If a minimal image lacks the ip command, use a temporary diagnostic container attached to the same network, or use nsenter from the Linux host. Temporary diagnostic tools must have appropriate privileges and network attachment; avoid installing extra packages into production images for one-time checks.
 
-Trên Linux host, lấy PID container:
+On a Linux host, retrieve the container's PID:
 
 ~~~bash
 PID=$(docker inspect --format '{{.State.Pid}}' app-a)
@@ -265,122 +265,122 @@ sudo nsenter -t "$PID" -n ip route
 sudo nsenter -t "$PID" -n ip neigh
 ~~~
 
-Các lệnh nsenter cần quyền thích hợp và chỉ nên dùng khi PID thuộc container đang chạy. Chúng chạy lệnh trong network namespace của tiến trình được chỉ định.
+nsenter commands require appropriate privileges and should only be used when the PID belongs to a running container. They execute inside the specified process's network namespace.
 
-## 7. Kiểm tra DNS và phân giải tên container
+## 7. Checking DNS and Container Name Resolution
 
-Trên user-defined bridge network của Docker, embedded DNS thường cho phép container tra cứu tên container hoặc network alias trên cùng network. Bên trong container, cấu hình DNS thường trỏ đến địa chỉ resolver nội bộ của Docker, ví dụ 127.0.0.11.
+On a Docker user-defined bridge network, embedded DNS normally lets containers look up container names or network aliases on the same network. Inside the container, DNS configuration usually points to Docker's internal resolver address, such as 127.0.0.11.
 
-Kiểm tra cấu hình resolver:
+Inspect resolver config:
 
 ~~~bash
 docker exec app-a cat /etc/resolv.conf
 ~~~
 
-Kiểm tra phân giải tên:
+Test name resolution:
 
 ~~~bash
 docker exec app-a getent hosts app-b
 ~~~
 
-Nếu có nslookup hoặc dig:
+If nslookup or dig is available:
 
 ~~~bash
 docker exec app-a nslookup app-b
 docker exec app-a dig app-b
 ~~~
 
-Các tiện ích trên có thể không có sẵn trong image. Hãy chọn công cụ phù hợp hoặc dùng container chẩn đoán cùng network.
+These utilities may not be present in the image. Choose available tools or use a diagnostic container on the same network.
 
-Khi DNS không phân giải được, kiểm tra lần lượt:
+When DNS fails to resolve, check in order:
 
-1. Hai container có cùng network hoặc có alias được chia sẻ không?
-2. Tên được truy vấn có đúng container name hoặc network alias không?
-3. Container có file resolv.conf và resolver phù hợp không?
-4. Network có cấu hình DNS đặc biệt hoặc tùy chọn tắt embedded DNS không?
-5. Có firewall hoặc policy chặn truy vấn DNS không?
-6. Ứng dụng có cache DNS cũ hoặc dùng resolver riêng không?
+1. Do both containers share a network or have a shared alias?
+2. Does the queried name match the exact container name or network alias?
+3. Does the container have a valid resolv.conf file and resolver?
+4. Does the network have custom DNS settings or an option disabling embedded DNS?
+5. Is a firewall or policy blocking DNS queries?
+6. Does the application hold a stale DNS cache or use its own resolver?
 
-Default bridge có hành vi phân giải tên khác với user-defined bridge. Không nên mặc định rằng tên container luôn được DNS phân giải trên mọi loại network.
+The default bridge has different name-resolution behavior from a user-defined bridge. Do not assume container names always resolve via DNS on every network type.
 
-Nếu dùng Podman, khả năng phân giải tên phụ thuộc network backend và cấu hình DNS plugin/Netavark. Cần kiểm tra network inspect và cấu hình runtime thay vì áp dụng máy móc hành vi Docker.
+If using Podman, name-resolution capabilities depend on the network backend and DNS plugin/Netavark configuration. Inspect the network and runtime config rather than mechanically applying Docker behavior.
 
-## 8. Phân biệt lỗi DNS, TCP, HTTP và ứng dụng
+## 8. Distinguishing DNS, TCP, HTTP, and Application Errors
 
-Một phép thử nên tách các tầng:
+A test should separate layers:
 
-| Kết quả | Điều thường được gợi ý | Kiểm tra tiếp |
+| Result | What it typically suggests | Next check |
 |---|---|---|
-| Không phân giải được tên | DNS hoặc network alias | resolv.conf, getent, nslookup, network attachment |
-| Ping IP thất bại | ICMP bị chặn hoặc lỗi đường mạng | route, neighbor, firewall, tcpdump |
-| TCP connection refused | Đã tới host/đích nhưng không có listener phù hợp hoặc có thiết bị chủ động từ chối | socket listen, bind address, port |
-| TCP timeout | Packet bị drop, sai route, firewall hoặc đích không phản hồi | route, firewall, tcpdump hai đầu |
-| TCP kết nối được nhưng HTTP 404/500 | Đường TCP hoạt động; vấn đề ở HTTP route hoặc ứng dụng | URL/path, reverse proxy, application logs |
-| Chỉ lỗi khi dùng hostname | DNS, alias hoặc cache DNS | so sánh request bằng IP và hostname |
-| Chỉ lỗi từ bên ngoài host | Publish port, firewall host hoặc đường vào host | docker port, host listener, DNAT/firewall |
+| Cannot resolve name | DNS or network alias | resolv.conf, getent, nslookup, network attachment |
+| Ping IP fails | ICMP blocked or network path issue | routes, neighbor, firewall, tcpdump |
+| TCP connection refused | Reached host/target, but no matching listener or device actively rejected | socket listen, bind address, port |
+| TCP timeout | Packets dropped, wrong route, firewall, or target unresponsive | routes, firewall, tcpdump on both ends |
+| TCP connects, HTTP 404/500 | TCP path works; issue in HTTP routing or application | URL/path, reverse proxy, application logs |
+| Fails only when using hostname | DNS, alias, or DNS cache | compare request by IP vs. hostname |
+| Fails only from outside host | Port publishing, host firewall, or host ingress path | docker port, host listener, DNAT/firewall |
 
-Ping không phải phép thử đầy đủ cho TCP hoặc HTTP. Một firewall có thể chặn ICMP nhưng vẫn cho TCP; ngược lại ping thành công không chứng minh ứng dụng đang lắng nghe đúng port.
+Ping is not a sufficient test for TCP or HTTP. A firewall may block ICMP while allowing TCP; conversely, successful ping does not prove the application is listening on the right port.
 
-## 9. Kiểm tra ứng dụng có lắng nghe đúng địa chỉ và port không
+## 9. Checking Whether the Application Listens on the Right Address and Port
 
-Trên container đích, xem socket:
+On the target container, inspect sockets:
 
 ~~~bash
 docker exec app-b ss -lntup
 ~~~
 
-Nếu image không có ss, có thể kiểm tra từ host namespace hoặc dùng công cụ chẩn đoán. Xác định:
+If the image lacks ss, inspect from the host namespace or use diagnostic tools. Verify:
 
-- Tiến trình có đang lắng nghe không?
-- Port có đúng với port mà client gọi không?
-- Ứng dụng bind vào 0.0.0.0, địa chỉ interface hay chỉ 127.0.0.1?
-- Ứng dụng đang dùng TCP hay UDP?
-- Tiến trình có khởi động thành công hay đã thoát?
+- Is the process listening?
+- Does the port match what the client calls?
+- Does the application bind 0.0.0.0, an interface address, or only 127.0.0.1?
+- Is the application using TCP or UDP?
+- Did the process start successfully or exit?
 
-Nếu ứng dụng chỉ bind 127.0.0.1 trong container, container khác không thể truy cập listener đó qua địa chỉ IP của container. Dịch vụ cần nhận kết nối từ network thường phải bind vào địa chỉ phù hợp, chẳng hạn 0.0.0.0 hoặc IP interface.
+If the application binds only 127.0.0.1 inside the container, other containers cannot reach that listener via the container's IP address. Services receiving network connections usually must bind to an appropriate address, such as 0.0.0.0 or the interface IP.
 
-Kiểm tra log:
+Inspect logs:
 
 ~~~bash
 docker logs --tail 100 app-b
 docker logs --since 5m app-b
 ~~~
 
-Log có thể cho biết ứng dụng bind port nào, có lỗi khởi tạo hoặc từ chối request hay không.
+Logs often show which port the application bound to, initialization errors, or rejected requests.
 
-## 10. Kiểm tra kết nối TCP và HTTP từ container nguồn
+## 10. Testing TCP and HTTP Connectivity from the Source Container
 
-Khi DNS đã phân giải và biết port đích, thử TCP:
+Once DNS resolves and the target port is known, test TCP:
 
 ~~~bash
 docker exec app-a nc -vz -w 3 app-b 8080
 ~~~
 
-Tùy phiên bản netcat, cú pháp và thông báo có thể khác. Nếu không có nc, dùng curl cho HTTP:
+Depending on the netcat version, syntax and output vary. If nc is unavailable, use curl for HTTP:
 
 ~~~bash
 docker exec app-a curl -v --connect-timeout 3 http://app-b:8080/health
 ~~~
 
-Khi kiểm tra HTTPS, quan sát cả quá trình TLS và chứng chỉ:
+When testing HTTPS, observe the TLS handshake and certificate as well:
 
 ~~~bash
 docker exec app-a curl -v --connect-timeout 5 https://api.internal.example/health
 ~~~
 
-Nếu ứng dụng dùng UDP, cần công cụ phù hợp như netcat ở chế độ UDP hoặc client giao thức thực tế. Một kết quả TCP thành công không chứng minh UDP hoạt động.
+If the application uses UDP, use an appropriate tool such as netcat in UDP mode or an actual protocol client. A successful TCP check does not prove UDP works.
 
-Khi kiểm tra bằng IP trực tiếp, có thể tạm phân biệt DNS với đường mạng:
+Testing directly by IP temporarily separates DNS from the network path:
 
 ~~~bash
 docker exec app-a curl -v --connect-timeout 3 http://172.25.0.3:8080/health
 ~~~
 
-Nếu truy cập bằng IP thành công nhưng bằng tên thất bại, tập trung vào DNS/alias. Nếu cả hai đều thất bại, tiếp tục kiểm tra socket, route và packet path.
+If connecting by IP succeeds while connecting by name fails, focus on DNS/aliases. If both fail, keep checking sockets, routes, and the packet path.
 
-## 11. Kiểm tra port publishing từ host
+## 11. Verifying Port Publishing from the Host
 
-Với container có publish port:
+For a container with a published port:
 
 ~~~bash
 docker run -d --name web \
@@ -388,32 +388,32 @@ docker run -d --name web \
   nginx:alpine
 ~~~
 
-Xem mapping:
+View mappings:
 
 ~~~bash
 docker port web
 docker inspect --format '{{json .NetworkSettings.Ports}}' web
 ~~~
 
-Có thể kiểm tra từ chính host:
+Test from the host itself:
 
 ~~~bash
 curl -v http://127.0.0.1:8080/
 ~~~
 
-Nếu client bên ngoài cần truy cập, thử từ một máy khác bằng địa chỉ IP hoặc hostname của host. Phải xem port được bind vào loopback hay mọi interface. Ví dụ:
+If external clients need access, test from another machine using the host's IP address or hostname. Check whether the port is bound to loopback or all interfaces. For example:
 
-- -p 8080:80 thường publish trên các địa chỉ host phù hợp theo mặc định của Docker.
-- -p 127.0.0.1:8080:80 chỉ bind vào loopback IPv4 của host.
-- -p 192.0.2.10:8080:80 bind vào địa chỉ host cụ thể nếu địa chỉ đó tồn tại và được hỗ trợ.
+- `-p 8080:80` typically publishes on applicable host addresses by Docker default.
+- `-p 127.0.0.1:8080:80` binds only to the host's IPv4 loopback.
+- `-p 192.0.2.10:8080:80` binds to a specific host address if that address exists and is supported.
 
-Port publish không giống lệnh EXPOSE. EXPOSE là metadata mô tả port ứng dụng dự kiến dùng; nó không tạo mapping host.
+Port publishing is not the same as EXPOSE. EXPOSE is metadata describing the port an application expects to use; it does not create a host mapping.
 
-Nếu container cùng user-defined bridge, container khác thường gọi trực tiếp container bằng DNS name và port nội bộ. Không cần vòng qua port publish trên host trừ khi kiến trúc yêu cầu.
+If containers share a user-defined bridge, other containers normally call the container directly using its DNS name and internal port. Do not loop through a host-published port unless required by architecture.
 
-## 12. Quan sát Linux bridge, veth và FDB trên host
+## 12. Observing Linux Bridges, Veths, and FDB on the Host
 
-Trên Linux host, các lệnh sau giúp quan sát thiết bị:
+On a Linux host, these commands help observe devices:
 
 ~~~bash
 ip -br link
@@ -423,17 +423,17 @@ bridge link
 bridge fdb show
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- ip -br link: trạng thái link và tên interface ở dạng ngắn.
-- ip -br addr: địa chỉ gắn trên interface.
-- ip route: route của host.
-- bridge link: các port được gắn vào bridge.
-- bridge fdb show: bảng MAC forwarding database.
+- ip -br link: compact link state and interface names.
+- ip -br addr: addresses assigned to interfaces.
+- ip route: host routes.
+- bridge link: ports attached to bridges.
+- bridge fdb show: MAC forwarding database table.
 
-Tên bridge do Docker tạo cho user-defined bridge thường có prefix br- theo ID network; default bridge thường là docker0. Tên veth có thể thay đổi khi endpoint được tạo lại. Hãy dùng network inspect để lấy ID và ánh xạ với interface thực tế.
+Bridges created by Docker for user-defined bridges normally have prefix br- followed by the network ID; the default bridge is usually docker0. Veth names can change when endpoints are recreated. Use network inspect to grab the ID and correlate with actual host interfaces.
 
-Có thể xem chi tiết bridge:
+Inspect bridge details:
 
 ~~~bash
 ip -d link show type bridge
@@ -441,25 +441,25 @@ ip -d link show docker0
 bridge vlan show
 ~~~
 
-Không phải mọi bridge đều bật VLAN filtering hoặc có cấu hình VLAN. Chỉ dùng bridge vlan show khi cần điều tra VLAN.
+Not every bridge enables VLAN filtering or has VLAN configuration. Run bridge vlan show only when investigating VLANs.
 
-## 13. Kiểm tra firewall, forwarding và NAT
+## 13. Checking Firewalls, Forwarding, and NAT
 
-Nếu container cùng bridge giao tiếp được nhưng không ra được subnet khác hoặc Internet, kiểm tra host routing và firewall.
+If containers on the same bridge communicate yet cannot reach other subnets or the Internet, inspect host routing and firewalls.
 
-Trạng thái IPv4 forwarding:
+IPv4 forwarding status:
 
 ~~~bash
 sysctl net.ipv4.ip_forward
 ~~~
 
-Xem rule nftables:
+View nftables rules:
 
 ~~~bash
 sudo nft list ruleset
 ~~~
 
-Trên hệ thống dùng iptables:
+On systems using iptables:
 
 ~~~bash
 sudo iptables -S
@@ -467,21 +467,21 @@ sudo iptables -t nat -S
 sudo iptables -L -n -v
 ~~~
 
-Docker có thể tạo rule firewall để thực hiện forwarding, isolation và NAT. Rule cụ thể phụ thuộc Docker version, firewall backend và cấu hình daemon. Podman/Netavark cũng có thể quản lý rule theo cách riêng.
+Docker can create firewall rules for forwarding, isolation, and NAT. Exact rules depend on Docker version, firewall backend, and daemon settings. Podman/Netavark can likewise manage rules in its own way.
 
-Khi thấy packet đến interface host nhưng không đi ra interface tiếp theo, cần xem:
+When packets reach a host interface without leaving the next interface, check:
 
-- IP forwarding có bật không?
-- Host có route đến mạng đích không?
-- Firewall chain hoặc nftables rule có drop packet không?
-- NAT/masquerade có áp dụng đúng subnet và interface không?
-- Chính sách firewall có thay đổi sau khi runtime tạo network không?
+- Is IP forwarding enabled?
+- Does the host have a route to the target network?
+- Is a firewall chain or nftables rule dropping packets?
+- Does NAT/masquerade apply to the right subnet and interface?
+- Did firewall policies change after the runtime created the network?
 
-Không xóa toàn bộ rule firewall hoặc flush ruleset như bước thử đầu tiên. Việc đó có thể làm lộ dịch vụ hoặc phá vỡ kết nối của host và workload khác. Hãy xác định rule cụ thể và thay đổi có kiểm soát.
+Never flush all firewall rules or clear the ruleset as a first troubleshooting step. Doing so can expose services or break connectivity for the host and other workloads. Identify the specific rule and adjust with care.
 
-## 14. Dùng ss để xem socket trên host
+## 14. Using ss to Inspect Sockets on the Host
 
-Lệnh ss giúp kiểm tra socket đang lắng nghe hoặc kết nối:
+The ss command inspects listening or connected sockets:
 
 ~~~bash
 sudo ss -lntup
@@ -489,78 +489,78 @@ sudo ss -tnp
 sudo ss -uap
 ~~~
 
-Các tùy chọn thường gặp:
+Common flags:
 
-- -l: chỉ socket listening.
-- -n: hiển thị port và địa chỉ dạng số.
+- -l: listening sockets only.
+- -n: numeric ports and addresses.
 - -t: TCP.
 - -u: UDP.
-- -p: hiển thị tiến trình khi có đủ quyền.
+- -p: show owning process when privileged.
 
-Nếu port được publish nhưng không thấy tiến trình docker-proxy lắng nghe, điều đó không tự chứng minh publish bị lỗi. Docker có thể triển khai port forwarding chủ yếu bằng firewall/NAT mà không cần userland proxy cho mọi cấu hình. Hãy kết hợp docker port, inspect và firewall rules.
+If a port is published yet no docker-proxy process appears listening, that alone does not prove publishing is broken. Docker can implement port forwarding mainly via firewall/NAT without a userland proxy in many configurations. Combine docker port, inspect, and firewall rules.
 
-## 15. Dùng tcpdump để xác định packet dừng ở đâu
+## 15. Using tcpdump to Pinpoint Where Packets Stop
 
-Khi inspect, route và socket chưa giải thích được lỗi, packet capture giúp quan sát lưu lượng thực tế. Trên Linux host, tcpdump có thể bắt trên interface cụ thể hoặc toàn bộ interface:
+When inspect, routes, and sockets do not explain a fault, packet captures reveal actual traffic. On a Linux host, tcpdump can capture on a specific interface or across all interfaces:
 
 ~~~bash
 sudo tcpdump -ni any host 172.25.0.3 and port 8080
 ~~~
 
-Một số ví dụ:
+Examples:
 
 ~~~bash
-# Xem ARP trên bridge
+# Watch ARP on a bridge
 sudo tcpdump -ni br-app arp
 
-# Xem TCP đến port ứng dụng
+# Watch TCP to an application port
 sudo tcpdump -ni any 'tcp port 8080'
 
-# Xem DNS UDP/TCP
+# Watch UDP/TCP DNS
 sudo tcpdump -ni any 'port 53'
 
-# Xem lưu lượng trên một veth cụ thể
+# Watch traffic on a specific veth
 sudo tcpdump -ni veth-a-host
 ~~~
 
-Nếu interface có tên khác, thay bằng tên thực tế. Có thể cần quyền root hoặc capability phù hợp.
+If interfaces have different names, substitute actual names. Root privileges or appropriate capabilities may be required.
 
-Đọc kết quả theo đường đi:
+Interpret results along the path:
 
-- Không thấy packet rời container nguồn: kiểm tra ứng dụng, route và namespace nguồn.
-- Thấy packet trên veth phía host nhưng không đến bridge/đích: kiểm tra bridge port, FDB, VLAN và firewall.
-- Thấy SYN đến container đích nhưng không có SYN-ACK hoặc RST: kiểm tra listener, firewall và namespace đích.
-- Thấy SYN và RST: thường có thiết bị/stack ở đích chủ động từ chối hoặc không có listener.
-- Thấy bắt tay TCP thành công nhưng HTTP lỗi: kiểm tra TLS, reverse proxy và ứng dụng.
-- Thấy request đi ra nhưng response không quay lại: kiểm tra route ngược, NAT, firewall và mạng upstream.
+- No packets leaving source container: check source app, routes, and namespace.
+- Packets seen on host-side veth, not reaching bridge/target: check bridge ports, FDB, VLANs, and firewall.
+- SYN arrives at target container with no SYN-ACK or RST: check target listener, firewall, and namespace.
+- SYN followed by RST: usually a target stack/device actively rejecting or no listener present.
+- TCP handshake completes, HTTP fails: check TLS, reverse proxy, and application.
+- Requests leave, replies never return: check reverse routes, NAT, firewalls, and upstream networks.
 
-Một packet capture trên any có thể hiển thị cùng một packet nhiều lần khi nó đi qua nhiều interface. Không đếm số dòng như số request độc lập; đối chiếu interface, tuple nguồn/đích và timestamp.
+Capturing on any can display the same packet multiple times as it crosses multiple interfaces. Do not count lines as independent requests; match interfaces, source/destination tuples, and timestamps.
 
-## 16. Kiểm tra network attachment động
+## 16. Checking Dynamic Network Attachments
 
-Container có thể được kết nối hoặc ngắt khỏi user-defined network khi đang chạy:
+Containers can be connected to or disconnected from user-defined networks while running:
 
 ~~~bash
 docker network connect app-net app-a
 docker network disconnect app-net app-a
 ~~~
 
-Sau mỗi thay đổi, kiểm tra lại:
+After each change, inspect again:
 
 ~~~bash
 docker network inspect app-net
 docker inspect --format '{{json .NetworkSettings.Networks}}' app-a
 ~~~
 
-Nếu container có nhiều network, kiểm tra route và gateway thực tế. Một container đa mạng có thể có nhiều interface; default route và lựa chọn source address ảnh hưởng đường đi của packet.
+If a container has multiple networks, inspect actual routes and gateways. A multi-network container can have multiple interfaces; default route and source address selection affect packet paths.
 
-Khi disconnect, hãy xác nhận container còn network khác để duy trì kết nối quản trị nếu cần. Tránh ngắt network đang dùng bởi workload production khi chưa có phương án truy cập thay thế.
+When disconnecting, confirm the container retains another network to preserve management connectivity if needed. Avoid disconnecting networks in use by production workloads without an alternate access plan.
 
-## 17. Chẩn đoán theo tình huống
+## 17. Scenario-Based Troubleshooting
 
-### Tình huống A: hai container không phân giải được tên nhau
+### Scenario A: Two Containers Cannot Resolve Each Other's Names
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker network inspect app-net
@@ -570,11 +570,11 @@ docker exec app-a cat /etc/resolv.conf
 docker exec app-a getent hosts app-b
 ~~~
 
-Xác nhận hai container cùng network và tên/alias đúng. Nếu dùng default bridge, cân nhắc chuyển sang user-defined bridge nếu cần DNS theo tên container.
+Confirm both containers share the network and names/aliases match. If using the default bridge, consider migrating to a user-defined bridge if container-name DNS is needed.
 
-### Tình huống B: phân giải được tên nhưng TCP timeout
+### Scenario B: Name Resolves, TCP Times Out
 
-Kiểm tra IP và route:
+Check IPs and routes:
 
 ~~~bash
 docker exec app-a ip addr
@@ -582,36 +582,36 @@ docker exec app-a ip route
 docker exec app-a ip neigh
 ~~~
 
-Trên container đích:
+On the target container:
 
 ~~~bash
 docker exec app-b ss -lntup
 docker logs --tail 100 app-b
 ~~~
 
-Nếu listener đúng, bắt packet bằng tcpdump ở veth/bridge và kiểm tra firewall.
+If the listener is valid, capture packets with tcpdump on the veth/bridge and check firewalls.
 
-### Tình huống C: TCP connection refused
+### Scenario C: TCP Connection Refused
 
-Xác nhận ứng dụng có lắng nghe đúng port và bind address. Nếu tiến trình chỉ bind 127.0.0.1, thay cấu hình bind để nhận kết nối từ interface container. Kiểm tra log startup và port mà ứng dụng thực sự mở.
+Verify the application listens on the right port and bind address. If the process binds only 127.0.0.1, change bind settings to accept connections on the container interface. Check startup logs and which port the app actually opened.
 
-### Tình huống D: container truy cập nhau được nhưng không ra Internet
+### Scenario D: Containers Reach Each Other, Cannot Reach the Internet
 
-Kiểm tra default route trong container, gateway bridge, IP forwarding, host route, NAT/masquerade, firewall và DNS. Thử kết nối đến một IP ngoài trước để tách DNS khỏi routing; sau đó kiểm tra phân giải tên.
+Check the container's default route, bridge gateway, IP forwarding, host routes, NAT/masquerade, firewalls, and DNS. Try reaching an external IP first to separate DNS from routing; then test name resolution.
 
-### Tình huống E: truy cập được từ host nhưng không từ máy ngoài
+### Scenario E: Reachable from Host, Unreachable from External Machine
 
-Kiểm tra địa chỉ bind của port publish, firewall host, security group/network ACL ở hạ tầng, route vào host và dịch vụ có lắng nghe đúng port. Dùng docker port và inspect để xác nhận mapping.
+Check the published port's bind address, host firewall, infrastructure security groups/network ACLs, routes into the host, and whether the service listens on the right port. Use docker port and inspect to confirm mappings.
 
-### Tình huống F: request đến được ứng dụng nhưng phản hồi sai
+### Scenario F: Requests Reach Application, Wrong Response Returned
 
-Đường mạng đã chuyển request đến ứng dụng. Xem application logs, HTTP path, Host header, TLS, reverse proxy, authentication và dependency phía sau.
+The network delivered the request to the application. Inspect application logs, HTTP paths, Host headers, TLS, reverse proxies, authentication, and downstream dependencies.
 
-## 18. Khác biệt khi dùng Docker Desktop, remote daemon và Podman
+## 18. Differences with Docker Desktop, Remote Daemons, and Podman
 
-### Docker daemon từ xa
+### Remote Docker Daemon
 
-Docker CLI có thể điều khiển daemon qua context:
+The Docker CLI can control remote daemons via contexts:
 
 ~~~bash
 docker context ls
@@ -619,17 +619,17 @@ docker context show
 docker context inspect
 ~~~
 
-Khi daemon chạy trên máy khác, các lệnh inspect phản ánh network trên máy daemon. localhost, filesystem bind mount và interface host được hiểu theo môi trường daemon, không phải nhất thiết là máy đang gõ lệnh.
+When the daemon runs on another host, inspect commands reflect networks on the daemon's machine. localhost, filesystem bind mounts, and host interfaces are evaluated relative to the daemon environment, not necessarily the machine running the CLI.
 
-Ví dụ, publish -p 8080:80 mở port trên host chạy daemon. Nếu CLI đang ở laptop nhưng daemon ở server từ xa, truy cập localhost:8080 trên laptop không tự động đi đến server.
+For example, publishing `-p 8080:80` opens a port on the host running the daemon. If the CLI runs on a laptop while the daemon sits on a remote server, visiting localhost:8080 on the laptop does not automatically reach the server.
 
 ### Docker Desktop
 
-Trên Windows và macOS, Docker Engine thường chạy trong môi trường Linux VM hoặc lớp backend do Docker Desktop quản lý. Interface bridge và veth bên trong VM có thể không xuất hiện trực tiếp trong danh sách interface của hệ điều hành desktop. Ưu tiên dùng docker network inspect, docker inspect, logs và công cụ chẩn đoán bên trong môi trường Linux mà daemon quản lý.
+On Windows and macOS, Docker Engine usually runs inside a Linux VM or backend layer managed by Docker Desktop. Bridge and veth interfaces inside the VM may not appear directly in the desktop OS interface list. Prefer docker network inspect, docker inspect, logs, and diagnostic tools inside the Linux environment managed by the daemon.
 
 ### Podman
 
-Các lệnh tương ứng thường gồm:
+Equivalent commands generally include:
 
 ~~~bash
 podman network ls
@@ -638,74 +638,73 @@ podman inspect app-a
 podman port app-a
 ~~~
 
-Podman rootful có thể sử dụng bridge do Netavark quản lý. Rootless có thể dùng pasta hoặc slirp4netns; đường đi packet không nhất thiết có veth pair nối trực tiếp vào bridge host. Xác định network backend và chế độ rootful/rootless trước khi dùng công cụ Linux để suy luận.
+Rootful Podman can use bridges managed by Netavark. Rootless Podman may use pasta or slirp4netns; packet paths do not necessarily have a veth pair directly attached to a host bridge. Determine the network backend and rootful/rootless mode before using Linux tools to draw conclusions.
 
-## 19. Checklist chẩn đoán kết nối
+## 19. Connectivity Diagnostic Checklist
 
-- [ ] Xác định chính xác source, destination, protocol và destination port.
-- [ ] Xác nhận daemon/context đang điều khiển đúng host.
-- [ ] Liệt kê network và kiểm tra driver, scope, subnet, gateway.
-- [ ] Kiểm tra container có được gắn vào network dự kiến.
-- [ ] Kiểm tra network mode: bridge, host, none hay container.
-- [ ] Xác minh IP, MAC, interface và route bên trong container.
-- [ ] Kiểm tra DNS resolver, hostname và network alias.
-- [ ] Xác nhận tiến trình đích đang listen đúng protocol, port và bind address.
-- [ ] Thử kết nối bằng IP để tách DNS khỏi đường mạng.
-- [ ] Kiểm tra port publish nếu client truy cập qua host.
-- [ ] Kiểm tra bridge, veth, FDB, forwarding và firewall trên Linux host.
-- [ ] Dùng tcpdump khi cần xác định packet xuất hiện hoặc biến mất ở đâu.
-- [ ] Đọc log ứng dụng và kiểm tra response ở tầng giao thức.
-- [ ] Thay đổi một nguyên nhân cụ thể rồi lặp lại cùng phép thử.
-- [ ] Ghi lại cấu hình trước/sau và kết quả để có thể tái hiện sự cố.
+- [ ] Identified exact source, destination, protocol, and destination port.
+- [ ] Confirmed daemon/context targets the right host.
+- [ ] Listed networks and checked driver, scope, subnet, and gateway.
+- [ ] Verified containers are attached to the expected network.
+- [ ] Checked network mode: bridge, host, none, or container.
+- [ ] Verified IPs, MACs, interfaces, and routes inside the container.
+- [ ] Checked DNS resolver, hostname, and network aliases.
+- [ ] Confirmed target process listens on right protocol, port, and bind address.
+- [ ] Tested connection by IP to separate DNS from network path.
+- [ ] Checked port publishing if clients access through the host.
+- [ ] Checked bridge, veth, FDB, forwarding, and firewalls on Linux host.
+- [ ] Used tcpdump when needed to pinpoint where packets appear or vanish.
+- [ ] Read application logs and checked protocol-level responses.
+- [ ] Changed one root cause and repeated the same test.
+- [ ] Documented before/after configuration and results so incidents are reproducible.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-### docker network inspect cho biết toàn bộ trạng thái ứng dụng
+### docker network inspect Shows Complete Application State
 
-Inspect cung cấp cấu hình network và endpoint do daemon quản lý. Nó không chứng minh tiến trình đang listen, DNS request thành công hay firewall cho phép packet.
+Inspect provides network and endpoint configuration managed by the daemon. It does not prove a process is listening, DNS queries succeed, or firewalls allow packets.
 
-### Container có IP là chắc chắn kết nối được
+### Having an IP Means the Container Can Connect
 
-Có IP chỉ là một điều kiện. Route, neighbor resolution, bridge, firewall, listener và ứng dụng vẫn có thể gây lỗi.
+Having an IP is only one prerequisite. Routes, neighbor resolution, bridges, firewalls, listeners, and the application can still fail.
 
-### Ping thất bại nghĩa là TCP cũng thất bại
+### Ping Failing Means TCP Will Fail Too
 
-ICMP có thể bị chặn trong khi TCP vẫn hoạt động. Dùng phép thử đúng giao thức và port của ứng dụng.
+ICMP may be blocked while TCP works fine. Always test using the application's actual protocol and port.
 
-### EXPOSE đồng nghĩa port đã mở trên host
+### EXPOSE Means a Port Is Open on the Host
 
-EXPOSE là metadata của image. Muốn publish port ra host, cần cấu hình publish khi tạo container và kiểm tra mapping thực tế.
+EXPOSE is image metadata. To publish a port to the host, configure publishing at container creation and verify actual mappings.
 
-### Connection refused và timeout là cùng một lỗi
+### Connection Refused and Timeout Are the Same Error
 
-Refused thường cho thấy kết nối bị từ chối chủ động hoặc không có listener phù hợp. Timeout thường gợi ý packet bị drop, route sai hoặc đích không phản hồi.
+Refused usually indicates an active rejection or no matching listener. Timeout typically suggests dropped packets, wrong routes, or an unresponsive target.
 
-### localhost trong container là host hoặc container khác
+### Localhost in a Container Is the Host or Another Container
 
-127.0.0.1 luôn là loopback của network namespace hiện tại. Để gọi container khác, dùng DNS name/IP trên network chung; để gọi host, dùng cơ chế địa chỉ host phù hợp với nền tảng.
+127.0.0.1 is always loopback of the current network namespace. To call another container, use a DNS name/IP on a shared network; to call the host, use the platform-appropriate host-address mechanism.
 
-### Mọi container đều có veth pair trên host
+### Every Container Has a Veth Pair on the Host
 
-Host mode, none, container network mode, rootless networking và các backend khác có thể có cấu trúc khác. Kiểm tra network mode và runtime trước khi tìm veth.
+Host mode, none mode, container network mode, rootless networking, and other backends can have different structures. Check network mode and runtime before hunting for veths.
 
-### Có thể flush firewall để thử nhanh
+### You Can Flush the Firewall for a Quick Test
 
-Flush rule có thể làm hở dịch vụ hoặc phá kết nối của host. Thu thập rule và packet trước, sau đó sửa đúng policy liên quan.
+Flushing rules can expose services or break host connectivity. Gather rules and packet evidence first, then edit only relevant policies.
 
-## Tự kiểm tra
+## Self-Check
 
-1. docker network ls và docker network inspect cung cấp hai mức thông tin nào?
-2. Trường IPAM.Config và Containers trong kết quả inspect giúp trả lời những câu hỏi gì?
-3. Làm thế nào để xem network attachment và IP của một container bằng docker inspect?
-4. Vì sao cần kiểm tra NetworkMode trước khi tìm veth pair?
-5. Làm thế nào để phân biệt lỗi DNS với lỗi TCP bằng cách thử hostname và IP?
-6. Connection refused khác timeout ở điểm nào?
-7. EXPOSE khác publish port bằng -p như thế nào?
-8. Những lệnh Linux nào giúp quan sát bridge port, FDB, route và socket listener?
-9. tcpdump có thể giúp xác định packet bị dừng ở lớp nào ra sao?
-10. Vì sao localhost có ý nghĩa khác khi Docker daemon chạy từ xa?
-11. Podman rootless có thể khác Docker bridge rootful ở điểm nào khi chẩn đoán?
-12. Hãy xây dựng quy trình điều tra khi container A phân giải được container B nhưng không kết nối được TCP port 8080.
+1. What two levels of information do docker network ls and docker network inspect provide?
+2. What questions do the IPAM.Config and Containers fields in inspect output help answer?
+3. How do you view a container's network attachments and IPs using docker inspect?
+4. Why should you check NetworkMode before looking for a veth pair?
+5. How can you distinguish a DNS failure from a TCP failure by testing hostname vs. IP?
+6. How does connection refused differ from timeout?
+7. How does EXPOSE differ from publishing a port with `-p`?
+8. Which Linux commands help inspect bridge ports, FDB, routes, and listening sockets?
+9. How can tcpdump help determine which layer a packet stops at?
+10. Why does localhost carry a different meaning when the Docker daemon runs remotely?
+11. How might rootless Podman differ from rootful Docker bridge during diagnosis?
+12. Design an investigation workflow when container A resolves container B yet cannot connect to TCP port 8080.
 
-Khi kết hợp network inspect với kiểm tra IP, route, DNS, socket, firewall và packet capture, người học có thể xác định nguyên nhân kết nối theo từng lớp và sửa đúng thành phần đang gây lỗi.
-
+By combining network inspect with checks of IPs, routes, DNS, sockets, firewalls, and packet captures, learners can pinpoint connectivity root causes layer by layer and fix the exact component at fault.

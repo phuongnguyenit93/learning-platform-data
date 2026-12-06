@@ -1,63 +1,63 @@
-# Sử dụng network resource modules và mô hình dữ liệu đầu vào
+# Using Network Resource Modules and Input Data Models
 
-Khi tự động hóa cấu hình switch, router và firewall bằng Ansible, quản trị viên thường bắt đầu với các lệnh CLI như `interface Loopback123`, `description ...` hoặc `shutdown`. Cách này dễ dùng ở quy mô nhỏ nhưng khó so sánh trạng thái giữa nhiều thiết bị, kiểm tra thay đổi và tái sử dụng logic cho nhiều môi trường. **Network resource modules** giải quyết một phần bài toán bằng cách mô tả **tài nguyên mạng dưới dạng dữ liệu có cấu trúc**, sau đó để module chuyển dữ liệu thành thao tác phù hợp với thiết bị.
+When automating switch, router, and firewall configurations with Ansible, administrators often start with CLI commands such as `interface Loopback123`, `description ...`, or `shutdown`. This works at small scale, but makes it hard to compare state across multiple devices, verify changes, and reuse logic across environments. **Network resource modules** solve part of this problem by modeling **network resources as structured data**, letting the module translate that data into device-appropriate operations.
 
-Bài thuộc chương **Thiết bị mạng**, tập trung vào cách chọn network resource module, đọc mô hình `config`/`state`, chuẩn bị dữ liệu YAML/Jinja2, kiểm chứng offline với `rendered` và `parsed`, lấy trạng thái với `gathered` và chỉ áp dụng thay đổi sau khi đã đánh giá phạm vi. Ví dụ dùng thiết bị **Cisco IOS trong lab** qua collection `cisco.ios`; ý tưởng chung có thể áp dụng cho các collection thiết bị khác, nhưng **schema của từng module không mặc nhiên giống nhau**.
+This lesson belongs to the **Network Devices** chapter and focuses on choosing network resource modules, understanding the `config`/`state` model, preparing YAML/Jinja2 data, validating offline with `rendered` and `parsed`, reading state with `gathered`, and applying changes only after assessing scope. Examples use **Cisco IOS in a lab** via the `cisco.ios` collection; the general concepts apply to other device collections, though **schemas across different modules are not automatically identical**.
 
-## 1. Network resource module quản lý loại cấu hình nào?
+## 1. What Types of Configuration Do Network Resource Modules Manage?
 
-Một resource module nhắm tới **một nhóm tài nguyên logic** thay vì cả cấu hình thiết bị. Chẳng hạn:
+A resource module targets **one logical resource category** rather than the entire device configuration. For example:
 
-| Nhóm tài nguyên | Ví dụ module Cisco IOS | Đối tượng dữ liệu |
+| Resource Category | Cisco IOS Module Example | Data Scope |
 | --- | --- | --- |
-| Thuộc tính interface | `cisco.ios.ios_interfaces` | Tên interface, mô tả, admin enable/disable, MTU và các thuộc tính được module hỗ trợ. |
-| Địa chỉ L3 | `cisco.ios.ios_l3_interfaces` | Địa chỉ IPv4/IPv6 gắn với interface. |
-| Thuộc tính L2 | `cisco.ios.ios_l2_interfaces` | Access VLAN, trunk và những thuộc tính chuyển mạch. |
-| VLAN | `cisco.ios.ios_vlans` | Danh sách VLAN và các thuộc tính liên quan. |
-| Cấu hình định tuyến | `cisco.ios.ios_static_routes` | Các static route và next hop theo mô hình module. |
+| Interface attributes | `cisco.ios.ios_interfaces` | Interface name, description, admin enable/disable, MTU, and module-supported attributes. |
+| L3 addressing | `cisco.ios.ios_l3_interfaces` | IPv4/IPv6 addresses assigned to interfaces. |
+| L2 attributes | `cisco.ios.ios_l2_interfaces` | Access VLAN, trunking, and switching attributes. |
+| VLANs | `cisco.ios.ios_vlans` | List of VLANs and related attributes. |
+| Routing configuration | `cisco.ios.ios_static_routes` | Static routes and next hops per module schema. |
 
-Cách chia này khiến thay đổi mô tả cổng có thể nằm ở `ios_interfaces`, còn địa chỉ IP thuộc `ios_l3_interfaces`. Một interface trên thiết bị có thể đồng thời được quản lý bởi **nhiều resource module**, mỗi module chịu trách nhiệm cho một phần cấu hình.
+This separation means changing a port description may live in `ios_interfaces`, while IP addresses belong in `ios_l3_interfaces`. A single interface on a device may be managed simultaneously by **multiple resource modules**, each responsible for one slice of its configuration.
 
-Không phải loại thiết bị nào cũng có đủ các module trên. Tên, thông số, trạng thái hỗ trợ và các giới hạn phụ thuộc vào **collection**, **phiên bản collection**, **network OS** và **khả năng của thiết bị**.
+Not every device type offers all of the modules above. Module names, parameters, supported states, and constraints depend on the **collection**, **collection version**, **network OS**, and **device capabilities**.
 
-### Từ dữ liệu khai báo đến cấu hình thiết bị
+### From Declarative Data to Device Configuration
 
 ```mermaid
 flowchart TD
-    A["Inventory + group_vars / host_vars"] --> C["Dữ liệu mong muốn: config"]
-    B["Git: YAML / Jinja2 / quy tắc"] --> C
+    A["Inventory + group_vars / host_vars"] --> C["Desired data: config"]
+    B["Git: YAML / Jinja2 / rules"] --> C
     C --> D["Network resource module + state"]
-    D --> E{"Chế độ nào?"}
-    E -->|"rendered"| F["Lệnh dự kiến, chạy offline"]
-    E -->|"parsed"| G["Dữ liệu cấu trúc từ CLI mẫu"]
-    E -->|"gathered"| H["Dữ liệu cấu trúc đọc từ thiết bị"]
-    E -->|"merged / replaced / ... "| I["Thay đổi cấu hình trên thiết bị"]
-    H --> J["Đối chiếu / audit"]
-    I --> K["Đọc lại và xác minh vận hành"]
+    D --> E{"Which mode?"}
+    E -->|"rendered"| F["Expected commands, offline"]
+    E -->|"parsed"| G["Structured data from sample CLI"]
+    E -->|"gathered"| H["Structured data read from device"]
+    E -->|"merged / replaced / ... "| I["Apply config changes on device"]
+    H --> J["Compare / audit"]
+    I --> K["Re-read and verify operations"]
 ```
 
-Mô hình resource module giúp tách ba mối quan tâm: **dữ liệu mong muốn**, **hành vi mà `state` yêu cầu**, và **kết quả quan sát được**. Điều này tạo nền tảng quản lý cấu hình nhất quán trên nhiều máy, phát hiện drift và đánh giá thay đổi trước khi áp dụng.
+The resource module model separates three concerns: **desired data**, **the behavior requested via `state`**, and **observed results**. This forms a foundation for managing configuration consistently across many devices, detecting drift, and reviewing changes before applying them.
 
-## 2. Hai trường cốt lõi: `config` và `state`
+## 2. Two Core Fields: `config` and `state`
 
-Dạng tổng quát:
+General form:
 
 ```yaml
-- name: Cấu hình một tài nguyên mạng
+- name: Configure a network resource
   namespace.collection.resource_module:
-    config: <du_lieu_tai_nguyen>
+    config: <resource_data>
     state: merged
 ```
 
-Trong đó:
+Where:
 
-- `config` là dữ liệu theo **mô hình đầu vào (argspec)** của đúng resource module. Với tài nguyên có nhiều thực thể như interface, cấu hình thường là **danh sách các dictionary**; với tài nguyên global, có thể là **một dictionary**.
-- `state` yêu cầu module **thực hiện hành vi nào** với tài nguyên: thêm/gộp, thay thế, xóa, thu thập, kết xuất CLI hoặc phân tích CLI thành dữ liệu có cấu trúc.
-- `namespace.collection.resource_module` là tên đầy đủ (FQCN), ví dụ `cisco.ios.ios_interfaces`. FQCN làm rõ module thuộc collection nào và tránh trùng tên giữa các nhà cung cấp.
+- `config` supplies data matching the **input schema (argspec)** of the specific resource module. For multi-instance resources such as interfaces, `config` is usually a **list of dictionaries**; for global resources, it may be **a single dictionary**.
+- `state` instructs the module **which behavior to perform** on the resource: merge/add, replace, delete, gather, render CLI, or parse CLI into structured data.
+- `namespace.collection.resource_module` is the Fully Qualified Collection Name (FQCN), such as `cisco.ios.ios_interfaces`. The FQCN clarifies which collection owns the module and avoids naming collisions across vendors.
 
-### Mô hình đầu vào của `ios_interfaces`
+### Input Model of `ios_interfaces`
 
-Ví dụ dữ liệu YAML hợp lệ cho thuộc tính interface:
+Example of valid YAML data for interface attributes:
 
 ```yaml
 ---
@@ -70,24 +70,24 @@ ios_interfaces_desired:
     enabled: true
 ```
 
-Đọc cấu trúc theo từng tầng:
+Reading the structure layer by layer:
 
-| Đường dẫn | Kiểu dữ liệu | Ý nghĩa |
+| Path | Data Type | Meaning |
 | --- | --- | --- |
-| `ios_interfaces_desired` | Danh sách | Biến của dự án chứa các interface mong muốn. |
-| `ios_interfaces_desired[0]` | Dictionary | Một interface cụ thể cần quản lý. |
-| `name` | Chuỗi, bắt buộc trong từng item | Tên interface chính xác theo nền tảng, ví dụ `Loopback123`. |
-| `description` | Chuỗi | Mô tả vận hành của interface. |
-| `enabled` | Boolean `true` hoặc `false` | Trạng thái quản trị: `true` mở quản trị, `false` shutdown. |
+| `ios_interfaces_desired` | List | Project variable holding the desired interfaces. |
+| `ios_interfaces_desired[0]` | Dictionary | A specific interface to manage. |
+| `name` | String, required per item | Exact platform interface name, e.g., `Loopback123`. |
+| `description` | String | Operational description of the interface. |
+| `enabled` | Boolean `true` or `false` | Administrative state: `true` enables the port, `false` shuts it down. |
 
-Mỗi item trong danh sách ứng với một interface; `name` là khóa dùng để ghép với tài nguyên hiện có trên thiết bị. **Tên chính xác và kiểu dữ liệu rất quan trọng**: ví dụ `enabled: "false"` là **chuỗi**, không phải boolean, nên có thể gây lỗi kiểm tra tham số hoặc hành vi không mong muốn. Hãy dùng `enabled: false` khi thực sự muốn vô hiệu hóa một interface.
+Each list item corresponds to one interface; `name` serves as the key matched against existing device resources. **Exact names and data types matter**: for instance, `enabled: "false"` is a **string**, not a boolean, which can trigger parameter validation errors or unexpected behavior. Always use `enabled: false` when you genuinely intend to disable an interface.
 
-Các trường trên chỉ là một phần argspec của `cisco.ios.ios_interfaces`. Trước khi thêm `speed`, `duplex`, `mtu`, `mode` hoặc thuộc tính nhà cung cấp, kiểm tra mô tả của module và khả năng phần cứng. **Không đưa địa chỉ IP vào `ios_interfaces`**; với Cisco IOS, dùng `cisco.ios.ios_l3_interfaces` để quản lý địa chỉ L3.
+These fields represent only part of the `cisco.ios.ios_interfaces` argspec. Before adding `speed`, `duplex`, `mtu`, `mode`, or vendor-specific fields, check the module documentation and hardware capabilities. **Do not place IP addresses in `ios_interfaces`**; for Cisco IOS, use `cisco.ios.ios_l3_interfaces` to manage L3 addressing.
 
-Ví dụ cấu hình L3 độc lập cho một loopback trong lab:
+Example configuring L3 addressing independently on a lab loopback:
 
 ```yaml
-- name: Cấu hình địa chỉ L3 của loopback
+- name: Configure L3 address on loopback
   cisco.ios.ios_l3_interfaces:
     config:
       - name: Loopback123
@@ -96,31 +96,31 @@ Ví dụ cấu hình L3 độc lập cho một loopback trong lab:
     state: merged
 ```
 
-`192.0.2.0/24` là dải dành cho tài liệu; ví dụ chỉ dùng trong môi trường kiểm thử thích hợp. Việc cấu hình IP có thể ảnh hưởng định tuyến thực tế, nên không sao chép cấu hình này trực tiếp lên thiết bị production.
+`192.0.2.0/24` is a documentation range; use this example only in an appropriate test environment. IP configuration can impact live routing, so never copy this directly onto production devices.
 
-### Vì sao mô hình không hoàn toàn độc lập với hãng?
+### Why Is the Model Not Completely Vendor-Independent?
 
-Ansible mang đến **một kiểu trải nghiệm chung** (`config`, `state`, `gathered`, `rendered`, `parsed`), nhưng mỗi module định nghĩa schema riêng theo tính năng thiết bị. Ví dụ dữ liệu `cisco.ios.ios_l3_interfaces` không bảo đảm dùng nguyên vẹn được cho `arista.eos.eos_l3_interfaces` hay `junipernetworks.junos.junos_l3_interfaces`. Khi chuyển hãng hoặc chuyển resource module, cần kiểm tra tên trường, định dạng địa chỉ, giá trị hợp lệ, trạng thái hỗ trợ và điểm khác biệt trong hành vi.
+Ansible provides a **consistent user experience** (`config`, `state`, `gathered`, `rendered`, `parsed`), but each module defines its own schema reflecting device features. For example, data structured for `cisco.ios.ios_l3_interfaces` is not guaranteed to work unchanged with `arista.eos.eos_l3_interfaces` or `junipernetworks.junos.junos_l3_interfaces`. When switching vendors or resource modules, check field names, address formats, valid values, supported states, and behavioral differences.
 
-## 3. Hiểu rõ các trạng thái của resource module
+## 3. Understanding Resource Module States
 
-Các trạng thái thường gặp:
+Commonly supported states:
 
-| `state` | Module xử lý thế nào? | Có thay đổi cấu hình thiết bị? | Khi nào dùng? |
+| `state` | How Does the Module Behave? | Modifies Device Config? | When to Use? |
 | --- | --- | --- | --- |
-| `merged` | Gộp trường được khai báo vào tài nguyên hiện có; thường giữ những thuộc tính không được nêu. | Có thể có. | Bổ sung/sửa một vài thuộc tính trong phạm vi hẹp. |
-| `replaced` | Với các tài nguyên được liệt kê, thay cấu hình trong **phạm vi do module quản lý** bằng dữ liệu khai báo. | Có thể có. | Muốn kiểm soát đầy đủ các thuộc tính của những interface cụ thể. |
-| `overridden` | Coi danh sách đầu vào là trạng thái có thẩm quyền của **cả nhóm tài nguyên** mà module quản lý. | Có thể thay đổi/xóa rộng. | Chỉ dùng khi hiểu đầy đủ phạm vi và có đường cứu hộ. |
-| `deleted` | Xóa/đặt lại thuộc tính cấu hình trong phạm vi mà module hỗ trợ. | Có thể có. | Dọn cấu hình được quản lý khi đã có phê duyệt. |
-| `gathered` | Đọc cấu hình tài nguyên từ thiết bị và trả dữ liệu cấu trúc. | **Không.** | Audit, snapshot, phát hiện drift. |
-| `rendered` | Biến `config` thành lệnh gốc của thiết bị, chạy offline. | **Không.** | Xem trước kết quả dịch từ dữ liệu sang CLI. |
-| `parsed` | Phân tích chuỗi cấu hình gốc đã cung cấp qua `running_config` thành dữ liệu cấu trúc. | **Không.** | Chuẩn hóa bản backup hoặc cấu hình CLI để so sánh. |
+| `merged` | Merges declared fields into existing resources; generally preserves unmentioned attributes. | Possibly. | Adding or updating a few attributes within a narrow scope. |
+| `replaced` | For listed resources, replaces configuration within the **module-managed scope** using declared data. | Possibly. | Controlling all attributes for specific interfaces. |
+| `overridden` | Treats the input list as the authoritative state for the **entire resource group** managed by the module. | Can alter/remove broadly. | Only when scope is fully understood and recovery paths exist. |
+| `deleted` | Deletes or resets configuration attributes within the module's supported scope. | Possibly. | Cleaning up managed configuration with approval. |
+| `gathered` | Reads resource configuration from the device and returns structured data. | **No.** | Auditing, snapshots, drift detection. |
+| `rendered` | Converts `config` into native device commands offline. | **No.** | Previewing how data translates into CLI commands. |
+| `parsed` | Parses native config text supplied via `running_config` into structured data. | **No.** | Normalizing backups or CLI configs for comparison. |
 
-Một số resource module có thêm trạng thái như `purged`; **không giả định mọi module đều hỗ trợ cùng bộ trạng thái**. Đọc `ansible-doc <FQCN>` để biết `choices` thực tế. Trong một số module global, `replaced` và `overridden` có thể có tác dụng tương đương vì chỉ có một đối tượng cấu hình toàn cục.
+Some resource modules support additional states such as `purged`; **do not assume every module supports the exact same set of states**. Check `ansible-doc <FQCN>` for actual `choices`. In some global modules, `replaced` and `overridden` behave identically because only one global configuration object exists.
 
-### Ví dụ so sánh với interface đã có dữ liệu
+### Comparison Example on an Existing Interface
 
-Giả sử interface `Loopback123` đang có:
+Suppose `Loopback123` currently has:
 
 ```text
 interface Loopback123
@@ -128,7 +128,7 @@ interface Loopback123
  no shutdown
 ```
 
-Dữ liệu gửi vào:
+Input provided:
 
 ```yaml
 config:
@@ -137,17 +137,17 @@ config:
 state: merged
 ```
 
-`merged` hướng đến thay `description` theo khai báo nhưng thường không đụng các thuộc tính không được nêu, chẳng hạn trạng thái `shutdown` của interface. Với `replaced`, những thuộc tính khác thuộc **đúng phần cấu hình được quản lý** có thể bị đặt lại về mặc định nếu không hiện diện trong đầu vào. Với `overridden`, các interface **không liệt kê** cũng có thể bị tác động.
+`merged` updates `description` as declared while generally leaving unmentioned attributes—such as the interface `shutdown` state—untouched. With `replaced`, other attributes within **that same managed scope** may be reset to defaults if omitted from input. With `overridden`, interfaces **not listed** may also be affected.
 
-**Không thử `overridden` với danh sách chỉ chứa một loopback trên thiết bị đang mang lưu lượng thật.** Một số module có thể loại bỏ cấu hình của các interface khác, kể cả cổng quản trị; mất SSH/network_cli khi đó khiến playbook không thể sửa tiếp. Dùng console/out-of-band management và quy trình phê duyệt khi bắt buộc phải thực hiện thay đổi có phạm vi rộng.
+**Never test `overridden` with a list containing only one loopback on a device carrying live traffic.** Some modules can strip configuration from other interfaces, including management ports; losing SSH/`network_cli` at that point prevents the playbook from fixing anything further. Use console/out-of-band management and formal change approval whenever broad changes are unavoidable.
 
-**`deleted` không đồng nghĩa xóa phần cứng hoặc luôn xóa cả interface vật lý.** Nó xóa hoặc đặt lại thuộc tính trong phạm vi module. Hành vi cụ thể với loopback, VLAN, physical port hoặc route phụ thuộc module và nền tảng.
+**`deleted` does not mean removing hardware or always deleting the physical interface.** It removes or resets attributes within the module's scope. Exact behavior for loopbacks, VLANs, physical ports, or routes depends on the module and platform.
 
-## 4. Chuẩn bị collection và kết nối Cisco IOS
+## 4. Preparing the Collection and Cisco IOS Connection
 
-### Bước 1. Cài và kiểm tra collection
+### Step 1. Install and Inspect Collections
 
-Trên **control node**:
+On the **control node**:
 
 ```bash
 ansible --version
@@ -157,11 +157,11 @@ ansible-doc cisco.ios.ios_interfaces
 ansible-doc cisco.ios.ios_l3_interfaces
 ```
 
-`cisco.ios` chứa các module quản lý Cisco IOS; `ansible.netcommon` cung cấp các connection plugin mạng dùng phổ biến như `network_cli`. Chúng có thể đã có nếu cài gói Ansible đầy đủ, nhưng **không tự giả định chúng có trong ansible-core**. Trong môi trường CI/CD, ghi collection và phiên bản tương thích vào `requirements.yml` và cài lại từ cùng phiên bản đã kiểm thử.
+`cisco.ios` provides Cisco IOS modules; `ansible.netcommon` provides widely used network connection plugins such as `network_cli`. They may already exist if you installed the full `ansible` package, but **do not assume they ship with `ansible-core`**. In CI/CD, pin compatible collection versions in `requirements.yml` and install the tested versions consistently.
 
-### Bước 2. Cấu hình inventory
+### Step 2. Configure Inventory
 
-Ví dụ:
+Example structure:
 
 ```text
 ansible-network-lab/
@@ -200,13 +200,13 @@ ansible_become: true
 ansible_become_method: enable
 ```
 
-Các địa chỉ, hostname và tài khoản là ví dụ dành cho lab; `192.0.2.10` là địa chỉ tài liệu, cần thay bằng địa chỉ thật của thiết bị do bạn quản lý.
+Addresses, hostnames, and accounts are lab examples; `192.0.2.10` is a documentation address that must be replaced with the real address of a device you manage.
 
-Khác máy Linux thông thường, thiết bị mạng thường dùng connection plugin chuyên dụng. Với Cisco IOS qua SSH CLI, cấu hình `ansible_connection: ansible.netcommon.network_cli` và `ansible_network_os: cisco.ios.ios` cho biết Ansible cách giao tiếp và chọn platform plugin. `become_method: enable` dùng chế độ quyền cao trên IOS nếu thiết bị yêu cầu.
+Unlike typical Linux hosts, network devices use specialized connection plugins. For Cisco IOS over SSH CLI, `ansible_connection: ansible.netcommon.network_cli` and `ansible_network_os: cisco.ios.ios` tell Ansible how to communicate and which platform plugin to load. `become_method: enable` enters privileged mode on IOS if required by the device.
 
-**Không lưu mật khẩu đăng nhập hoặc mật khẩu enable dưới dạng rõ** trong inventory. Có thể dùng SSH key khi hỗ trợ, Ansible Vault, secret manager và credential của hệ thống tự động hóa. Máy điều khiển cần có đường mạng đến thiết bị; xác nhận SSH fingerprint/host key theo chính sách trước khi kết nối.
+**Do not store plaintext login or enable passwords** in inventory. Use SSH keys where supported, Ansible Vault, secret managers, and automation platform credentials. The control node needs network reachability to the device; verify SSH fingerprints/host keys per policy before connecting.
 
-### Bước 3. Tách dữ liệu khỏi logic playbook
+### Step 3. Separate Data from Playbook Logic
 
 **`desired_interfaces.yml`**:
 
@@ -221,24 +221,24 @@ ios_interfaces_desired:
     enabled: true
 ```
 
-Đây là *source of truth* đầu vào của bài thực hành. Trên nhiều môi trường, có thể dùng biến theo nhóm và theo host:
+This is the input *source of truth* for the lab. Across environments, you can organize variables by group and host:
 
-- `group_vars/ios.yml`: connection, network OS và những giá trị chung của nhóm.
-- `host_vars/<device>.yml`: cấu hình riêng từng thiết bị, tên interface và các biến đặc thù.
-- `vars_files` trong playbook: bộ dữ liệu dự án rõ ràng, thuận tiện kiểm tra nội dung.
-- Template Jinja2 hoặc filter dùng để xây dữ liệu từ inventory, với điều kiện kết quả cuối cùng **đúng argspec của module**.
+- `group_vars/ios.yml`: connection settings, network OS, and group-wide values.
+- `host_vars/<device>.yml`: device-specific configurations, interface names, and host-level variables.
+- `vars_files` in the playbook: explicit project datasets that are easy to inspect.
+- Jinja2 templates or filters constructing data from inventory, provided the final output **matches the module's argspec**.
 
-Với interface, danh sách phải có `name` đúng, không trùng lặp và không tự đổi kiểu `true`/`false` thành chuỗi. Nếu dùng nhiều môi trường, phân biệt giá trị mong muốn từ Git với snapshot `gathered` lấy từ thiết bị: **không tự động ghi đè source of truth bằng dữ liệu đang chạy**.
+For interfaces, ensure `name` values are exact and unique, and never accidentally coerce `true`/`false` booleans into strings. Across environments, keep desired state in Git distinct from `gathered` device snapshots: **never automatically overwrite your source of truth with live device state**.
 
-## 5. Kết xuất lệnh offline bằng `state: rendered`
+## 5. Offline Command Rendering with `state: rendered`
 
-Trước khi thay đổi thiết bị, kiểm tra dữ liệu dự kiến sẽ được module dịch thành những lệnh gì.
+Before touching a device, inspect what commands the module will generate from your planned data.
 
 **`offline-render.yml`**:
 
 ```yaml
 ---
-- name: Xem trước cấu hình interface không kết nối thiết bị
+- name: Preview interface configuration without connecting to devices
   hosts: localhost
   gather_facts: false
   connection: local
@@ -246,32 +246,32 @@ Trước khi thay đổi thiết bị, kiểm tra dữ liệu dự kiến sẽ �
     - desired_interfaces.yml
 
   tasks:
-    - name: Chuyển mô hình interface thành lệnh IOS
+    - name: Convert interface model into IOS commands
       cisco.ios.ios_interfaces:
         config: "{{ ios_interfaces_desired }}"
         state: rendered
       register: interface_preview
 
-    - name: Hiển thị lệnh kết xuất
+    - name: Display rendered commands
       ansible.builtin.debug:
         var: interface_preview.rendered
 ```
 
-Chạy trên control node:
+Run on the control node:
 
 ```bash
 ansible-playbook offline-render.yml
 ```
 
-Kết quả `interface_preview.rendered` là danh sách lệnh cấu hình theo Cisco IOS mà module sinh ra từ `config`. Nội dung thực tế phụ thuộc collection, phiên bản và dữ liệu đầu vào; có thể chứa các lệnh dạng `interface Loopback123`, `description ...`, `no shutdown`. **Không nên đoán chính xác thứ tự hay toàn bộ lệnh trước khi xem output thật.**
+`interface_preview.rendered` returns the list of Cisco IOS configuration lines generated from `config`. Exact output varies by collection, version, and input data; it may look like `interface Loopback123`, `description ...`, `no shutdown`. **Do not guess exact command ordering or full output without viewing actual results.**
 
-`rendered` **không kết nối thiết bị và không đối chiếu cấu hình hiện có**. Nó trả lời “đầu vào YAML được dịch thành CLI gì?”, không trả lời “lệnh nào thật sự cần chạy so với thiết bị hiện tại?”. Để biết điểm khác biệt cần lấy cấu hình thực tế và dùng module ở trạng thái thích hợp.
+`rendered` **does not connect to devices or compare against existing configuration**. It answers "what CLI does this YAML input translate into?", not "which commands actually need to run compared to the live device?" To determine the real delta, fetch actual configuration and run the module in the appropriate state.
 
-## 6. Phân tích cấu hình CLI offline bằng `state: parsed`
+## 6. Offline CLI Parsing with `state: parsed`
 
-Khi có bản `running-config` được lấy từ lab hoặc backup, có thể chuyển một phần cấu hình IOS về dữ liệu cùng schema.
+When you have a `running-config` captured from a lab or backup, you can convert an IOS configuration section into structured data using the same schema.
 
-**`sample-running-config.txt`** (trích từ vùng interface, dùng làm mẫu):
+**`sample-running-config.txt`** (interface section excerpt used as a sample):
 
 ```text
 interface Loopback123
@@ -287,68 +287,68 @@ interface Loopback124
 
 ```yaml
 ---
-- name: Chuyển mẫu cấu hình IOS về mô hình interface
+- name: Convert IOS configuration sample into interface data model
   hosts: localhost
   gather_facts: false
   connection: local
 
   tasks:
-    - name: Đọc và phân tích cấu hình interface trong file mẫu
+    - name: Read and parse interface config from sample file
       cisco.ios.ios_interfaces:
         running_config: "{{ lookup('ansible.builtin.file', 'sample-running-config.txt') }}"
         state: parsed
       register: parsed_config
 
-    - name: In dữ liệu cấu trúc đã phân tích
+    - name: Print parsed structured data
       ansible.builtin.debug:
         var: parsed_config.parsed
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook offline-parse.yml
 ```
 
-`parsed` sử dụng **chuỗi cấu hình gốc trong `running_config`** và trả ra `parsed_config.parsed`, thường là danh sách dictionary có `name` và những thuộc tính mà parser nhận diện được. Với `cisco.ios.ios_interfaces`, nội dung input nên theo định dạng đầu ra của `show running-config | section ^interface`. Ví dụ chỉ chứa các dòng interface hợp lệ để tập trung vào mô hình.
+`parsed` reads the **native configuration string in `running_config`** and returns `parsed_config.parsed`, typically a list of dictionaries containing `name` and recognized attributes. For `cisco.ios.ios_interfaces`, the input should match the format returned by `show running-config | section ^interface`. The sample includes only valid interface lines to keep the focus on the data model.
 
-**Đừng dùng `parsed` như cách lấy dữ liệu trực tiếp từ thiết bị**: module không tự truy cập mạng ở trạng thái này; nó phân tích chuỗi bạn cấp. Việc parser chỉ nhận ra một tập thuộc tính cũng không bảo đảm mọi dòng trong running-config được bảo toàn. Có thể có thuộc tính ngoài phạm vi `ios_interfaces` phải xử lý bằng resource module khác.
+**Do not use `parsed` as a way to fetch live data from a device**: the module makes no network connections in this state—it parses the string you supply. Moreover, a parser recognizing a subset of attributes does not guarantee every line in running-config is preserved. Attributes outside `ios_interfaces` scope may require another resource module.
 
-### Chu trình dữ liệu hữu ích
+### Useful Data Cycle
 
 ```text
-Cấu hình CLI mẫu  --parsed-->  cấu trúc YAML/JSON
-                                          |
-                                   kiểm tra/chỉnh sửa
-                                          |
-Dữ liệu mong muốn --rendered-->  lệnh IOS dự kiến
+Sample CLI config  --parsed-->  YAML/JSON structure
+                                       |
+                                 inspect / edit
+                                       |
+Desired data       --rendered--> expected IOS commands
 ```
 
-Có thể dùng cặp `parsed`/`rendered` trong kiểm thử offline để nhận biết schema, thiết kế nội dung Git và so sánh dữ liệu. Tuy nhiên, **render-parse không phải bằng chứng thiết bị thật sẽ chấp nhận lệnh** hoặc toàn bộ trạng thái runtime đã phù hợp.
+You can combine `parsed`/`rendered` in offline tests to learn schemas, design Git data structures, and compare datasets. However, **render-parse is not proof that a real device will accept the commands** or that runtime operational state is healthy.
 
-## 7. Thu thập cấu hình thật bằng `state: gathered`
+## 7. Gathering Live Configuration with `state: gathered`
 
-Khi sẵn sàng truy cập lab IOS, dùng module cùng loại ở trạng thái `gathered`.
+When ready to access the IOS lab, run the same module with `state: gathered`.
 
 **`gather.yml`**:
 
 ```yaml
 ---
-- name: Thu thập và kiểm tra cấu hình interface của IOS lab
+- name: Gather and verify IOS lab interface configuration
   hosts: ios
   gather_facts: false
 
   tasks:
-    - name: Đọc cấu hình resource interface trên thiết bị
+    - name: Read interface resource configuration from device
       cisco.ios.ios_interfaces:
         state: gathered
       register: observed_interfaces
 
-    - name: Hiển thị dữ liệu cấu trúc
+    - name: Display structured data
       ansible.builtin.debug:
         var: observed_interfaces.gathered
 
-    - name: Chọn Loopback123 trong dữ liệu đã thu thập
+    - name: Select Loopback123 from gathered data
       ansible.builtin.set_fact:
         target_loopback: >-
           {{
@@ -359,54 +359,54 @@ Khi sẵn sàng truy cập lab IOS, dùng module cùng loại ở trạng thái 
             | default({})
           }}
 
-    - name: Kiểm tra mô tả Loopback123
+    - name: Verify Loopback123 description
       ansible.builtin.assert:
         that:
           - target_loopback | length > 0
           - target_loopback.description | default('') == 'LAB - monitored by Ansible'
-        fail_msg: "Loopback123 chưa khớp mô tả mong muốn"
+        fail_msg: "Loopback123 does not match desired description"
 ```
 
-Chạy với inventory lab:
+Run against the lab inventory:
 
 ```bash
 ansible-playbook -i inventory/hosts.yml gather.yml \
   --limit ios-lab-01.example.internal
 ```
 
-`observed_interfaces.gathered` là cấu hình **thực tế tại thời điểm thu thập** nhưng chỉ trong phạm vi mô hình của `ios_interfaces`. Nó không tự cung cấp đầy đủ trạng thái vận hành của đường truyền như link up/down, bộ đếm lỗi, BGP neighbor hoặc route convergence. Các kiểm tra vận hành đó cần module phù hợp hoặc lệnh show chuyên biệt.
+`observed_interfaces.gathered` reflects **actual configuration at collection time**, bounded to the `ios_interfaces` schema. It does not provide full operational link state such as link up/down, error counters, BGP neighbors, or route convergence. Those operational checks require dedicated modules or `show` commands.
 
-Ví dụ tác vụ chỉ đọc thông tin vận hành:
+Example read-only operational check:
 
 ```yaml
-- name: Xem tóm tắt địa chỉ và trạng thái interface
+- name: View interface address and status summary
   cisco.ios.ios_command:
     commands:
       - show ip interface brief
   register: interface_operational
 
-- name: Hiển thị output đã đọc
+- name: Display read output
   ansible.builtin.debug:
     var: interface_operational.stdout_lines
 ```
 
-Chỉ sử dụng `ios_command` trên thiết bị mà bạn có quyền quản trị; nội dung output có thể nhạy cảm tùy lệnh. Đừng đặt dữ liệu nhạy cảm hay thông tin truy cập vào log CI/CD không kiểm soát.
+Only run `ios_command` on devices you are authorized to manage; output may be sensitive depending on the command. Never expose sensitive data or credentials in uncontrolled CI/CD logs.
 
-### Lưu ý khi so sánh gathered với YAML mong muốn
+### Notes When Comparing `gathered` Against Desired YAML
 
-Không phải trường nào cũng luôn được trả về ở dạng đầy đủ. Ví dụ cấu hình mặc định có thể bị lược bỏ; các giá trị trên thiết bị có thể được chuẩn hóa (chữ hoa/thường, cách biểu diễn hoặc giá trị mặc định) tùy parser. Vì vậy, việc so sánh toàn bộ danh sách `gathered == ios_interfaces_desired` có thể tạo báo động giả.
+Not every field is always returned explicitly. Default settings may be omitted, and device values may be normalized (casing, formatting, or implicit defaults) depending on the parser. Consequently, comparing `gathered == ios_interfaces_desired` directly can trigger false positives.
 
-Khi audit một thuộc tính, hãy tìm đúng tài nguyên theo `name`, chuẩn hóa giá trị cần so sánh và xác định rõ chính sách: “bắt buộc có giá trị này” hay “mọi thuộc tính phải khớp hoàn toàn”. `assert` ở trên kiểm tra đúng một điều kiện về `description` và không suy diễn rằng cả thiết bị đã đạt chuẩn.
+When auditing an attribute, look up the exact resource by `name`, normalize comparison values, and explicitly distinguish between "this attribute must match" and "every attribute must match identically." The `assert` above checks only one condition on `description` and does not imply full device compliance.
 
-## 8. Áp dụng dữ liệu theo `state: merged` trong lab
+## 8. Applying Data with `state: merged` in the Lab
 
-Sau khi preview offline, đọc dữ liệu trên thiết bị và xác nhận tên interface, mới chạy playbook áp dụng. Ví dụ này chỉ cho phép hai **loopback trong lab**; không cấu hình trực tiếp cổng quản trị hoặc uplink.
+After offline previews, live device inspection, and confirming interface names, run the apply playbook. This example permits only the two **lab loopbacks** and avoids touching management or uplink ports.
 
 **`configure.yml`**:
 
 ```yaml
 ---
-- name: Cấu hình loopback IOS từ mô hình dữ liệu khai báo
+- name: Configure IOS loopbacks from declarative data model
   hosts: ios
   gather_facts: false
   serial: 1
@@ -414,7 +414,7 @@ Sau khi preview offline, đọc dữ liệu trên thiết bị và xác nhận t
     - desired_interfaces.yml
 
   pre_tasks:
-    - name: Chỉ cho phép đúng interface lab trong dữ liệu đầu vào
+    - name: Allow only approved lab interfaces in input data
       ansible.builtin.assert:
         that:
           - ios_interfaces_desired | length > 0
@@ -424,25 +424,25 @@ Sau khi preview offline, đọc dữ liệu trên thiết bị và xác nhận t
              | list
              | difference(['Loopback123', 'Loopback124'])
              | length) == 0
-        fail_msg: "Chỉ hỗ trợ Loopback123 và Loopback124 trong lab này"
+        fail_msg: "Only Loopback123 and Loopback124 are permitted in this lab"
 
   tasks:
-    - name: Gộp mô tả và trạng thái quản trị theo khai báo
+    - name: Merge description and admin state as declared
       cisco.ios.ios_interfaces:
         config: "{{ ios_interfaces_desired }}"
         state: merged
       register: interface_change
 
-    - name: Hiển thị việc có thay đổi hay không
+    - name: Display whether changes occurred
       ansible.builtin.debug:
         msg: "changed={{ interface_change.changed | bool }}"
 
-    - name: Đọc lại cấu hình interface để xác nhận
+    - name: Re-read interface configuration for verification
       cisco.ios.ios_interfaces:
         state: gathered
       register: interface_readback
 
-    - name: Kiểm tra dữ liệu Loopback123 sau triển khai
+    - name: Verify Loopback123 data after deployment
       ansible.builtin.assert:
         that:
           - >-
@@ -452,82 +452,82 @@ Sau khi preview offline, đọc dữ liệu trên thiết bị và xác nhận t
              | selectattr('description', 'equalto', 'LAB - monitored by Ansible')
              | list
              | length) == 1
-        fail_msg: "Dữ liệu Loopback123 chưa đạt cấu hình mong muốn"
+        fail_msg: "Loopback123 data has not reached desired configuration"
 ```
 
-Các bước kiểm tra và triển khai:
+Validation and rollout steps:
 
 ```bash
-# Kiểm tra cú pháp, inventory và phạm vi host
+# Check syntax, inventory, and host scope
 ansible-playbook -i inventory/hosts.yml configure.yml --syntax-check
 ansible-playbook -i inventory/hosts.yml configure.yml --list-hosts
 
-# Dự báo thay đổi nếu phiên bản module hỗ trợ đầy đủ check mode
+# Predict changes if the module version fully supports check mode
 ansible-playbook -i inventory/hosts.yml configure.yml \
   --check --diff --limit ios-lab-01.example.internal
 
-# Chạy thật trên đúng thiết bị lab
+# Apply for real on the designated lab device
 ansible-playbook -i inventory/hosts.yml configure.yml \
   --limit ios-lab-01.example.internal
 
-# Chạy lại để quan sát tính idempotent
+# Re-run to observe idempotency
 ansible-playbook -i inventory/hosts.yml configure.yml \
   --limit ios-lab-01.example.internal
 ```
 
-**Cách đọc kết quả:** `changed=true` ở task `ios_interfaces` có nghĩa module đã phát hiện và áp dụng thay đổi trong lượt chạy thật. Với dữ liệu đã đạt trạng thái mong muốn, lần chạy tiếp theo thường không có thay đổi. Tuy nhiên, điều này phụ thuộc vào phiên bản module, khả năng thiết bị, phạm vi mô hình và những thay đổi xảy ra giữa các lượt chạy.
+**Reading the output:** `changed=true` on the `ios_interfaces` task indicates the module detected and applied changes during the real run. Once desired state is reached, subsequent runs typically report no changes—though this depends on module version, device behavior, schema coverage, and out-of-band changes between runs.
 
-`--check --diff` là bước dự báo hữu ích khi được module hỗ trợ, nhưng **không thay thế kiểm tra lệnh đã kết xuất, backup, thử trên lab và xác nhận sau thay đổi**. Một số phiên bản module hoặc thao tác mạng có giới hạn mô phỏng khác với module quản lý tệp trên Linux.
+`--check --diff` is a helpful preview when supported by the module, yet **it does not replace inspecting rendered commands, taking backups, testing in a lab, and verifying post-change state**. Some module versions or network operations have simulation constraints unlike Linux file modules.
 
-### Các khóa trả về khi áp dụng thay đổi
+### Return Keys When Applying Changes
 
-Nhiều network resource module có thể trả:
+Many network resource modules return:
 
-| Khóa | Ý nghĩa |
+| Key | Meaning |
 | --- | --- |
-| `before` | Cấu hình tài nguyên trước thao tác, theo schema của module. |
-| `after` | Trạng thái tài nguyên sau khi thao tác, khi module cung cấp. |
-| `commands` | Lệnh CLI mà module đã áp dụng hoặc chuẩn bị áp dụng, tùy trạng thái/phiên bản. |
-| `changed` | Cờ Ansible cho biết module ghi nhận thay đổi. |
-| `gathered` | Dữ liệu đọc từ thiết bị với `state: gathered`. |
-| `rendered` | Lệnh native từ đầu vào `config` với `state: rendered`. |
-| `parsed` | Dữ liệu cấu trúc từ chuỗi `running_config` với `state: parsed`. |
+| `before` | Resource configuration prior to the operation, per module schema. |
+| `after` | Resource state after the operation, when provided by the module. |
+| `commands` | CLI commands applied or prepared by the module, depending on state/version. |
+| `changed` | Ansible flag indicating whether the module recorded a change. |
+| `gathered` | Data read from the device under `state: gathered`. |
+| `rendered` | Native commands generated from `config` under `state: rendered`. |
+| `parsed` | Structured data parsed from `running_config` under `state: parsed`. |
 
-Không giả định mọi khóa đều xuất hiện trong mọi trạng thái. Khi viết job báo cáo, kiểm tra `is defined` hoặc `default` và xem tài liệu `Return Values` của đúng module. Ví dụ có thể bật log lệnh theo chính sách, nhưng cần loại bỏ thông tin bí mật trước khi đưa ra báo cáo chung.
+Do not assume every key is present in every state. When writing reporting tasks, guard with `is defined` or `default` and check `Return Values` in the specific module docs. Command logging can be enabled per policy, but strip sensitive information before sending to shared reports.
 
-## 9. Khi nào dùng merged, replaced, overridden, deleted?
+## 9. When to Use `merged`, `replaced`, `overridden`, or `deleted`?
 
-### `merged`: thay đổi nhỏ, hạn chế ảnh hưởng
+### `merged`: Small, Bounded Changes
 
-Dùng khi muốn bổ sung hoặc sửa một số thuộc tính và cố ý giữ nguyên phần còn lại. Đây thường là điểm khởi đầu phù hợp khi mới đưa hạ tầng mạng vào quản lý cấu hình khai báo.
+Use when adding or updating a subset of attributes while intentionally preserving the rest. This is usually the right starting point when onboarding network infrastructure to declarative configuration management.
 
-Ví dụ: chỉ cập nhật mô tả của `Loopback123`. Chọn đúng module, xem `rendered` offline và đọc `gathered` trước khi chạy.
+Example: updating only `Loopback123`'s description. Pick the right module, inspect `rendered` offline, and read `gathered` before running.
 
-### `replaced`: kiểm soát chặt một số đối tượng
+### `replaced`: Tight Control Over Specific Objects
 
-Dùng khi cần đồng bộ **toàn bộ thuộc tính trong phạm vi resource module** cho các đối tượng đã nêu; những trường bị bỏ qua có thể được đưa về mặc định. Với interface quan trọng, kiểm tra xem module có quản lý `enabled`, `mtu`, `mode` hoặc các thuộc tính khác mà bạn không khai báo hay không.
+Use when synchronizing **all module-managed attributes** for the specified objects; omitted fields may be reset to defaults. On critical interfaces, check whether the module manages `enabled`, `mtu`, `mode`, or other attributes you did not specify.
 
-Không áp dụng `replaced` chỉ với `description` nếu không biết thuộc tính còn lại sẽ được xử lý thế nào. Việc “đúng một trường mong muốn” có thể trở thành thay đổi nhiều trường trên interface đang mang lưu lượng.
+Never apply `replaced` with only `description` unless you know how the remaining attributes will be handled. What looked like "changing a single field" could modify multiple attributes on an interface carrying live traffic.
 
-### `overridden`: chỉ khi cấu hình có thẩm quyền trên cả nhóm tài nguyên
+### `overridden`: Only When Authoritative Across the Entire Resource Category
 
-`overridden` có thể coi danh sách cung cấp là **toàn bộ tập tài nguyên** được quản lý và xóa/đặt lại cấu hình của những thực thể không được liệt kê. Với interface, điều đó có thể đụng đến interface quản trị và khiến mất kết nối.
+`overridden` can treat the supplied list as the **complete set of managed resources** and delete or reset configurations on unlisted entities. For interfaces, this can hit management interfaces and sever connectivity.
 
-Điều kiện tối thiểu trước khi cân nhắc:
+Minimum prerequisites before considering it:
 
-- Đã lấy snapshot và lưu backup cấu hình.
-- Có **console hoặc out-of-band access** được kiểm chứng, cùng cơ chế phục hồi.
-- Đã xác định tất cả interface nằm trong phạm vi module, cả những interface không khai báo.
-- Đã xem output offline và kiểm tra tình huống trên thiết bị lab tương đương.
-- Có phê duyệt thay đổi, phạm vi host hẹp và cách dừng rollout.
+- Captured snapshots and stored configuration backups.
+- Verified **console or out-of-band access** along with a recovery procedure.
+- Accounted for every interface in module scope, including unlisted ones.
+- Reviewed offline output and tested the scenario on an equivalent lab device.
+- Obtained change approval, tight host scoping, and a rollout halt mechanism.
 
-### `deleted`: hiểu chính xác phạm vi xóa
+### `deleted`: Know the Exact Deletion Scope
 
-Hành vi cụ thể thay đổi theo module. Với interface, có thể đặt lại mô tả hoặc thuộc tính quản lý; với VLAN/route, có thể loại bỏ tài nguyên. Cần đọc ví dụ `deleted` của đúng resource module và xác định mối phụ thuộc trước khi chạy. Với production, tránh dùng cấu hình rỗng hay trạng thái xóa chỉ vì muốn “dọn thử”.
+Exact behavior varies by module. For interfaces, it may reset descriptions or managed attributes; for VLANs/routes, it may remove resources altogether. Read the `deleted` examples for the specific resource module and map dependencies before running. In production, avoid empty configs or deletion states just to "clean up."
 
-## 10. Thiết kế dữ liệu có thể mở rộng giữa nhiều thiết bị
+## 10. Designing Scalable Data Across Multiple Devices
 
-Để các playbook dễ tái sử dụng, đặt dữ liệu theo trách nhiệm:
+To keep playbooks reusable, structure data by responsibility:
 
 ```text
 network-project/
@@ -552,79 +552,79 @@ network-project/
 └── configure.yml
 ```
 
-Một số quy ước hữu ích:
+Helpful conventions:
 
-1. **Chia biến theo loại tài nguyên.** Ví dụ `ios_interfaces_desired` cho thuộc tính interface, `ios_l3_interfaces_desired` cho IP, `ios_vlans_desired` cho VLAN. Tránh một biến `config` quá chung có schema không rõ.
-2. **Phân biệt cấu hình chung và cá biệt.** Group variables dành cho thông số chung; host variables dành cho tên port và địa chỉ thực tế. Không giả định `GigabitEthernet0/1` cùng vai trò trên mọi switch.
-3. **Gắn phiên bản collection với repo.** Cài từ `requirements.yml` để CI/staging/production cùng dùng schema đã kiểm thử; thay phiên bản module có thể thay cách parse/render hoặc các trường hỗ trợ.
-4. **Đánh giá input trước khi chạm thiết bị.** Validate danh sách không rỗng, tên không trùng, mọi interface thuộc allowlist, kiểu dữ liệu chuẩn và dữ liệu đã được review.
-5. **Giữ snapshot và lịch sử thay đổi.** Dùng `gathered` hoặc backup cấu hình theo loại thiết bị để có bằng chứng trước/sau; phân biệt snapshot quan sát với source of truth được phê duyệt trong Git.
-6. **Tách bí mật khỏi dữ liệu cấu hình thông thường.** Dùng Ansible Vault hoặc secret manager cho credential; kiểm soát `no_log` và artifact log của CI/CD. Không đưa mật khẩu vào ví dụ YAML hoặc output debug.
-7. **Chạy thử phạm vi nhỏ.** Dùng `--limit`, `serial: 1`, maintenance window và xác nhận trạng thái mạng (routing, link, adjacency), không chỉ trạng thái module.
+1. **Split variables by resource type.** For instance, `ios_interfaces_desired` for interface attributes, `ios_l3_interfaces_desired` for IPs, `ios_vlans_desired` for VLANs. Avoid a generic `config` variable with an ambiguous schema.
+2. **Separate shared vs. host-specific settings.** Group variables hold shared parameters; host variables hold port names and real addresses. Never assume `GigabitEthernet0/1` plays the same role on every switch.
+3. **Pin collection versions in the repo.** Install from `requirements.yml` so CI, staging, and production use the same tested schemas; changing module versions can alter parsing, rendering, or supported fields.
+4. **Validate inputs before touching devices.** Check for non-empty lists, unique names, allowlisted interfaces, valid data types, and peer-reviewed data.
+5. **Maintain snapshots and change history.** Use `gathered` or device backups for before/after evidence; keep observed snapshots separate from Git-approved sources of truth.
+6. **Separate secrets from routine configuration data.** Use Ansible Vault or secret managers for credentials; enforce `no_log` and sanitize CI/CD logs. Never put passwords into YAML examples or debug output.
+7. **Roll out in small scopes.** Use `--limit`, `serial: 1`, maintenance windows, and verify network health (routing, links, adjacencies), not only module status.
 
-Với roles, có thể dùng `tasks/main.yml` gọi resource module và lấy `config` từ biến có tên rõ ràng. Tuy nhiên, **đừng biến role thành một wrapper che mất hành vi của `state`**: người vận hành cần biết một lời gọi sẽ `merged` vài trường hay `overridden` cả nhóm tài nguyên.
+With roles, `tasks/main.yml` can invoke resource modules using clearly named `config` variables. However, **do not wrap roles in a way that hides `state` behavior**: operators must know whether a call will `merged` a few fields or `overridden` an entire resource category.
 
-## 11. Đánh giá drift và xác minh sau thay đổi
+## 11. Drift Evaluation and Post-Change Verification
 
-Quy trình gợi ý:
+Recommended workflow:
 
 ```mermaid
 flowchart TD
-    A["Nguồn cấu hình mong muốn trong Git"] --> B["Kiểm tra schema và phạm vi"]
+    A["Desired config source in Git"] --> B["Validate schema and scope"]
     B --> C["state: rendered (offline)"]
-    C --> D["state: gathered (đọc thiết bị)"]
-    D --> E{"Dữ liệu có lệch chính sách?"}
-    E -->|Không| F["Ghi nhận đã phù hợp"]
-    E -->|Có| G["Review diff / phê duyệt"]
-    G --> H["state: merged hoặc replaced có kiểm soát"]
-    H --> I["Gặp lại trạng thái bằng gathered"]
-    I --> J["Kiểm tra vận hành bằng show / telemetry"]
-    J --> K["Lưu cấu hình nếu thiết bị yêu cầu"]
+    C --> D["state: gathered (read device)"]
+    D --> E{"Drift from policy?"}
+    E -->|No| F["Record compliant status"]
+    E -->|Yes| G["Review diff / obtain approval"]
+    G --> H["Controlled state: merged or replaced"]
+    H --> I["Re-read state via gathered"]
+    I --> J["Operational check via show / telemetry"]
+    J --> K["Save config if required by device"]
 ```
 
-**Drift cấu hình** là khác biệt giữa mô hình mong muốn và cấu hình thực trong phạm vi resource module. Nhưng nguồn dữ liệu có thể có default bị lược bỏ, các trường không được module nhận diện, hoặc sự khác biệt do phiên bản collection. Vì vậy, cần xác định **những thuộc tính nào bắt buộc khớp** và chuẩn hóa dữ liệu trước khi so sánh.
+**Configuration drift** is the divergence between the desired model and live configuration within a resource module's scope. However, sources may omit defaults, contain fields outside module recognition, or reflect collection-version differences. Therefore, define **which attributes must match** and normalize values before comparing.
 
-**Drift vận hành** lại có thể xuất hiện dù cấu hình giống nhau: interface đúng `enabled: true` nhưng link vật lý vẫn down, peer định tuyến mất kết nối hoặc VLAN chưa đi qua uplink. Sau khi áp dụng resource module, cần kiểm tra trạng thái thực bằng `ios_command`, telemetry hoặc module facts phù hợp.
+**Operational drift** can still occur even when configuration matches: an interface with `enabled: true` might remain physically down, a routing peer may drop, or a VLAN might be missing from an uplink. After running a resource module, verify live operational state with `ios_command`, telemetry, or suitable facts modules.
 
-**Lưu cấu hình:** trên nhiều thiết bị IOS, việc sửa running-config chưa tự bảo đảm cấu hình sẽ tồn tại sau reboot. Hãy áp dụng quy trình backup/commit/persist của nền tảng; ví dụ module `cisco.ios.ios_config` có tùy chọn `save_when` cho môi trường phù hợp. Đừng lưu startup-config trước khi xác nhận thay đổi và có kế hoạch quay lui.
+**Saving configuration:** on many IOS devices, updating running-config does not guarantee persistence across reboot. Follow the platform's backup/commit/persist workflow; for example, `cisco.ios.ios_config` offers `save_when` where appropriate. Never save startup-config before verifying the change and confirming a rollback plan.
 
-## 12. Lỗi thường gặp và cách điều tra
+## 12. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Diagnostic Step |
 | --- | --- | --- |
-| `couldn't resolve module/action cisco.ios.ios_interfaces` | Thiếu collection, môi trường Ansible khác, sai FQCN. | `ansible-galaxy collection list`, `ansible-doc` và cấu hình collection path. |
-| `Connection type network_cli is not valid` hoặc plugin không tìm thấy | Thiếu `ansible.netcommon` hoặc cài đặt sai. | Kiểm tra collection, phiên bản và `ansible_connection`. |
-| Không vào được enable mode | Thiếu quyền hoặc credential enable sai. | Kiểm tra `ansible_become_method: enable` và nguồn secret có quyền. |
-| Lỗi về `config` hoặc `enabled` | YAML sai kiểu, dùng trường không có trong argspec, tên interface sai. | So sánh với `ansible-doc`, chạy `state: rendered` offline. |
-| `parsed` trả thiếu thuộc tính | Input không đúng format `running_config` hoặc thuộc tính ngoài mô hình. | Lấy đúng đoạn `show running-config` và dùng resource module phù hợp. |
-| `gathered` thành công nhưng interface down | `gathered` đọc cấu hình, không chứng minh operational state. | Kiểm tra `show ip interface brief` và log/link/telemetry. |
-| `changed` lặp lại nhiều lần | Dữ liệu không ổn định, default/normalization khác, module/platform mismatch. | So sánh `before`/`after`, kết quả `gathered`, phiên bản collection. |
-| Mất SSH sau khi dùng `overridden` | Xóa hoặc đặt lại cấu hình interface quản trị. | Khôi phục qua console/OOB, điều tra phạm vi state và quy tắc phê duyệt. |
-| Kết quả sau reboot không còn | Chỉ sửa running-config, chưa lưu đúng quy trình thiết bị. | Kiểm tra startup-config/commit và chính sách persist của nền tảng. |
+| `couldn't resolve module/action cisco.ios.ios_interfaces` | Missing collection, different Ansible env, wrong FQCN. | Check `ansible-galaxy collection list`, `ansible-doc`, and collection paths. |
+| `Connection type network_cli is not valid` or plugin not found | Missing `ansible.netcommon` or broken installation. | Check collections, versions, and `ansible_connection`. |
+| Cannot enter enable mode | Insufficient privileges or wrong enable credential. | Check `ansible_become_method: enable` and authorized secret source. |
+| Errors on `config` or `enabled` | Wrong YAML type, unsupported argspec field, bad interface name. | Compare against `ansible-doc` and run `state: rendered` offline. |
+| `parsed` omits expected attributes | Input does not match `running_config` format or attributes are out of scope. | Supply exact `show running-config` excerpt and use the matching resource module. |
+| `gathered` succeeds yet interface is down | `gathered` reads config, not operational link state. | Run `show ip interface brief` and check logs/links/telemetry. |
+| `changed` repeats on every run | Unstable input, default/normalization mismatch, module/platform mismatch. | Compare `before`/`after`, `gathered` output, and collection version. |
+| Lost SSH after running `overridden` | Management interface removed or reset. | Recover via console/OOB; review state scope and approval rules. |
+| Changes vanish after reboot | Only running-config updated; device save procedure skipped. | Check startup-config/commit and platform persistence policy. |
 
-## 13. Checklist trước khi đưa resource modules vào vận hành
+## 13. Pre-Production Checklist for Resource Modules
 
-- [ ] Đã xác định đúng nền tảng, network OS, collection và resource module.
-- [ ] Đã đọc argspec của module, đặc biệt kiểu `config` và các khóa cần thiết trong từng item.
-- [ ] Dữ liệu YAML có nguồn rõ ràng, phiên bản được kiểm soát, tên tài nguyên chính xác và không trùng lặp.
-- [ ] Không dùng schema của một hãng cho hãng khác khi chưa kiểm tra tương thích.
-- [ ] Đã đánh giá ý nghĩa chính xác của `merged`, `replaced`, `overridden` và `deleted`.
-- [ ] Đã chạy `rendered` offline, đối chiếu lệnh dự kiến và xác nhận không chạm cổng quản trị.
-- [ ] Đã dùng `gathered` để xem cấu hình thật, hiểu giới hạn so sánh và những trường có thể bị lược bỏ.
-- [ ] Khi dùng `parsed`, input theo đúng định dạng `running_config` mà module yêu cầu.
-- [ ] Inventory, `ansible_connection`, `ansible_network_os` và quyền enable đã kiểm tra.
-- [ ] Bí mật SSH/enable được quản lý an toàn bằng Vault hoặc secret manager.
-- [ ] Đã backup, có console/OOB, phạm vi thiết bị rõ ràng và phương án cứu hộ khi mất kết nối.
-- [ ] Đã chạy kiểm tra cú pháp, xem danh sách host và thử trên một thiết bị lab.
-- [ ] Sau thay đổi, xác minh cả cấu hình tài nguyên lẫn trạng thái vận hành mạng.
-- [ ] Chỉ lưu startup-config/commit khi đã xác nhận trạng thái đạt yêu cầu theo quy trình thiết bị.
+- [ ] Identified the exact platform, network OS, collection, and resource module.
+- [ ] Read the module argspec, especially `config` type and required keys per item.
+- [ ] YAML data has a clear source of truth, version control, exact resource names, and no duplicates.
+- [ ] Did not reuse one vendor's schema on another vendor without checking compatibility.
+- [ ] Evaluated the exact semantics of `merged`, `replaced`, `overridden`, and `deleted`.
+- [ ] Ran `rendered` offline, reviewed generated commands, and verified management ports are untouched.
+- [ ] Ran `gathered` to inspect live config, understanding comparison limits and omitted defaults.
+- [ ] When using `parsed`, formatted input according to the module's `running_config` requirements.
+- [ ] Verified inventory, `ansible_connection`, `ansible_network_os`, and enable privileges.
+- [ ] Secured SSH/enable secrets with Vault or a secret manager.
+- [ ] Captured backups, confirmed console/OOB access, scoped devices, and prepared a connectivity-loss recovery plan.
+- [ ] Executed syntax checks, host listing, and single-device lab testing.
+- [ ] Verified both resource configuration and live network operational state post-change.
+- [ ] Saved startup-config/committed only after confirming health checks per device procedure.
 
-Network resource modules giúp biến quản lý cấu hình mạng từ chuỗi lệnh rời rạc thành **mô hình dữ liệu đầu vào có thể kiểm tra và tái sử dụng**. `config` mô tả điều mong muốn; `state` xác định cách Ansible diễn giải điều đó; còn `rendered`, `parsed` và `gathered` giúp tách việc thiết kế, quan sát và thay đổi. Với quy trình kiểm chứng và giới hạn phạm vi rõ ràng, đội DevOps có thể quản lý nhiều thiết bị mạng nhất quán mà vẫn giữ khả năng phát hiện drift và phục hồi khi có sự cố.
+Network resource modules turn network configuration management from ad-hoc command strings into **testable, reusable input data models**. `config` expresses desired state; `state` specifies how Ansible applies it; and `rendered`, `parsed`, and `gathered` separate design, observation, and mutation. With strict validation and clear scoping, DevOps teams can manage multiple network devices consistently while retaining drift visibility and incident recovery readiness.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Ansible — Network Resource Modules](https://docs.ansible.com/projects/ansible/latest/network/user_guide/network_resource_modules.html)
-- [Ansible — Developing network resource modules: config và state](https://docs.ansible.com/projects/ansible/latest/network/dev_guide/developing_resource_modules_network.html)
+- [Ansible — Developing network resource modules: config and state](https://docs.ansible.com/projects/ansible/latest/network/dev_guide/developing_resource_modules_network.html)
 - [Ansible — cisco.ios.ios_interfaces](https://docs.ansible.com/projects/ansible/latest/collections/cisco/ios/ios_interfaces_module.html)
 - [Ansible — cisco.ios.ios_l3_interfaces](https://docs.ansible.com/projects/ansible/latest/collections/cisco/ios/ios_l3_interfaces_module.html)
 - [Ansible — Cisco IOS platform options](https://docs.ansible.com/projects/ansible/latest/network/user_guide/platform_ios.html)

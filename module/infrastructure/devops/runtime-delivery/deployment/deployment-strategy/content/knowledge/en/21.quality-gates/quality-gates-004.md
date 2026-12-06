@@ -1,62 +1,62 @@
-# Phân biệt điều kiện cảnh báo, tạm dừng và tự động hủy
+# Distinguishing Warning, Pause, and Automatic Abort Conditions
 
-> **Chương: Cổng kiểm soát.** Trong module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này hướng dẫn thiết kế release gate với ba mức hành động: **cảnh báo (warning), tạm dừng (pause) và tự động hủy (automatic abort)**. Mục tiêu là phản ứng đúng mức với tín hiệu bất thường, ngăn bản phát hành lan rộng khi cần và chỉ tự động rollback khi hành động đó an toàn.
+> **Chapter: Quality Gates.** In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk level; practicing traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or cloud. This lesson guides designing release gates with three action levels: **warning, pause, and automatic abort**. The goal is to react proportionately to abnormal signals, prevent flawed releases from spreading when needed, and trigger automatic rollbacks only when doing so is safe.
 
-## 1. Vì sao cần phân biệt ba mức hành động?
+## 1. Why Distinguish Three Action Levels?
 
-Trong quá trình triển khai, metric có thể dao động vì tải thay đổi, traffic mix, dependency bên ngoài, độ trễ telemetry hoặc lỗi thực sự do release gây ra. Nếu mọi cảnh báo đều tự động rollback, hệ thống có thể rollback liên tục vì nhiễu. Nếu mọi bất thường chỉ gửi thông báo, release lỗi có thể tiếp tục lan tới nhiều người dùng.
+During deployment, metrics can fluctuate due to load changes, traffic mix, external dependencies, telemetry lag, or actual release-induced bugs. If every warning triggers an automatic rollback, the system can roll back repeatedly on noise. If every anomaly merely sends a notification, a broken release can keep reaching more users.
 
-Ba mức hành động giải quyết ba tình huống khác nhau:
+Three action levels address three distinct situations:
 
-- **Warning — Cảnh báo:** có tín hiệu cần chú ý hoặc điều tra; chưa đủ căn cứ để dừng rollout. Người trực nhận thông báo và kiểm tra.
-- **Pause — Tạm dừng:** có bằng chứng hoặc độ không chắc chắn đủ lớn để không mở rộng thêm. Giữ nguyên hoặc giảm exposure theo policy trong khi điều tra.
-- **Automatic abort — Tự động hủy:** vi phạm hard guardrail hoặc điều kiện abort đã định nghĩa. Hệ thống tự dừng release; có thể tự rollback/reroute nếu phương án phục hồi đã được chứng minh an toàn.
+- **Warning:** a signal warrants attention or investigation; not yet enough grounds to stop the rollout. On-call responders receive alerts and inspect.
+- **Pause:** sufficient evidence or uncertainty exists to stop expanding further. Hold or reduce exposure per policy while investigating.
+- **Automatic abort:** a hard guardrail or predefined abort condition is violated. The system stops the release automatically; it may auto-rollback/reroute if recovery is proven safe.
 
-Không nên đồng nhất “abort release” với “rollback mọi thứ”. Abort trước hết là chặn promotion và ngừng mở rộng phiên bản. Rollback binary, chuyển traffic, tắt feature flag hay phục hồi dữ liệu là các hành động tiếp theo cần được chọn theo loại lỗi và khả năng tương thích.
+Do not equate "abort release" with "roll back everything." Aborting primarily blocks promotion and halts version expansion. Rolling back binaries, shifting traffic, disabling feature flags, or recovering data are subsequent actions chosen based on failure type and compatibility.
 
-## 2. Mô hình quyết định ba mức
+## 2. Three-Level Decision Model
 
-| Mức | Ý nghĩa | Hành động mặc định | Ai/điều gì quyết định? |
+| Level | Meaning | Default Action | Who/What Decides? |
 | --- | --- | --- | --- |
-| Warning | Bất thường nhẹ, mới xuất hiện hoặc chưa đủ mẫu | Gửi alert, ghi nhận, điều tra; tiếp tục quan sát | Rule/monitoring và người trực |
-| Pause | Rủi ro đáng kể, metric chưa rõ hoặc gate chưa đạt | Dừng tăng traffic/region/replica; giữ cohort hiện tại hoặc giảm exposure theo policy | Release controller tự pause hoặc người có thẩm quyền |
-| Automatic abort | Hard threshold hoặc invariant quan trọng bị vi phạm | Dừng promotion; thực hiện hành động an toàn đã cấu hình; thông báo incident owner | Rule tự động có điều kiện rõ và kiểm thử |
+| Warning | Minor, emerging, or low-sample anomaly | Send alert, log, investigate; continue observing | Monitoring rules and on-call responder |
+| Pause | Significant risk, unclear metrics, or unmet gate | Stop ramping traffic/regions/replicas; hold current cohort or reduce exposure per policy | Release controller auto-pause or authorized person |
+| Automatic abort | Hard threshold or critical invariant violated | Stop promotion; execute configured safe action; notify incident owner | Automated rule with clear, tested conditions |
 
-Ví dụ với Canary checkout:
+Canary checkout example:
 
-- Warning: p95 latency tăng 10% so với baseline trong một cửa sổ ngắn.
-- Pause: checkout completion giảm đáng kể qua nhiều cửa sổ và đã đủ mẫu; không tăng Canary thêm.
-- Automatic abort: phát hiện duplicate charge đã xác nhận hoặc vi phạm data integrity hard guardrail.
+- Warning: p95 latency rises 10% over baseline during a short window.
+- Pause: checkout completion drops significantly across multiple windows with sufficient samples; stop ramping Canary.
+- Automatic abort: confirmed duplicate charge detected or data integrity hard guardrail breached.
 
-Các con số chỉ minh họa. Ngưỡng thật phải dựa trên SLO, baseline, tác động nghiệp vụ, sample size và mức rủi ro chấp nhận được.
+These numbers are illustrative. Real thresholds must derive from SLOs, baselines, business impact, sample sizes, and accepted risk tolerance.
 
-## 3. Warning: cảnh báo để điều tra
+## 3. Warning: Alerting to Investigate
 
-Warning phù hợp khi tín hiệu có thể báo trước vấn đề nhưng chưa đủ nghiêm trọng hoặc chưa đủ chắc chắn để dừng rollout.
+Warnings are appropriate when signals might foreshadow trouble without yet being severe or certain enough to stop the rollout.
 
-Ví dụ:
+Examples:
 
-- CPU tăng nhẹ nhưng vẫn còn headroom.
-- p95 latency tăng ngắn hạn nhưng chưa vượt SLO.
-- Queue lag tăng trong lúc có burst traffic và vẫn giảm trở lại.
-- Một số Pod restart nhưng replica còn lại đáp ứng đủ tải.
-- Error rate tăng ở một segment nhỏ, số mẫu còn thấp.
-- Telemetry ingestion chậm khiến dashboard chưa cập nhật đầy đủ.
+- Slight CPU rise while headroom remains.
+- Brief p95 latency spike still within SLO.
+- Queue lag rises during a traffic burst and drains back down.
+- A few Pod restarts while remaining replicas handle load.
+- Error rate ticks up in a small segment with low samples.
+- Telemetry ingestion slows, delaying full dashboard updates.
 
-Warning cần giúp người trực biết:
+A warning should tell the on-call responder:
 
-1. Metric nào bất thường?
-2. Bất thường ở release, region, route hay cohort nào?
-3. So với baseline và ngưỡng nào?
-4. Kéo dài bao lâu và có bao nhiêu mẫu?
-5. Runbook hoặc dashboard drill-down ở đâu?
-6. Khi nào phải nâng mức lên Pause hoặc Abort?
+1. Which metric is abnormal?
+2. Which release, region, route, or cohort is affected?
+3. Against which baseline and threshold?
+4. How long has it lasted and with how many samples?
+5. Where is the runbook or drill-down dashboard?
+6. When must it escalate to Pause or Abort?
 
-### 3.1. Warning không đồng nghĩa bỏ qua
+### 3.1. Warning Does Not Mean Ignore
 
-Một warning lặp lại hoặc tăng dần có thể trở thành pause condition. Hệ thống nên ghi nhận số lần, thời gian tồn tại và xu hướng thay đổi. Nếu alert không có owner hoặc không có hành động cụ thể, nó dễ trở thành noise và bị bỏ qua.
+Repeated or worsening warnings can become pause conditions. The system should track occurrence count, persistence duration, and trend direction. If an alert lacks an owner or concrete action, it quickly turns into noise and gets ignored.
 
-### 3.2. Ví dụ warning policy
+### 3.2. Warning Policy Example
 
 ~~~yaml
 warning:
@@ -69,85 +69,85 @@ warning:
       - annotate_release_timeline
 ~~~
 
-Đây là cấu trúc policy minh họa, không phải schema chuẩn của một monitoring vendor. Cần xác định cách tính baseline, phạm vi label và hành vi khi thiếu dữ liệu.
+This is an illustrative policy structure, not a standard schema from any monitoring vendor. Baseline calculation, label scope, and missing-data behavior must be defined.
 
-## 4. Pause: dừng mở rộng để giữ phạm vi ảnh hưởng
+## 4. Pause: Halting Expansion to Contain Impact
 
-Pause được dùng khi release chưa đủ điều kiện để tiếp tục nhưng chưa nhất thiết phải rollback ngay.
+Pause is used when a release is not ready to proceed yet does not necessarily require immediate rollback.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Outcome nghiệp vụ có xu hướng xấu nhưng sample size chưa đủ để kết luận.
-- p95/p99 latency gần hoặc vượt ngưỡng trong một cửa sổ cần xác minh.
-- Queue lag tăng kéo dài và khả năng xử lý backlog chưa rõ.
-- Một region/tenant/device cohort có lỗi riêng.
-- Health check chưa ổn định hoặc Pod mới chưa đạt thời gian ổn định.
-- Event tracking thiếu hoặc ingestion lag khiến business metric không đáng tin.
-- Dependency bên ngoài gặp sự cố đồng thời với rollout, chưa xác định release có phải nguyên nhân.
-- Capacity của region tiếp theo chưa đủ để nhận traffic.
+- Business outcomes trend downward while sample size is not yet conclusive.
+- p95/p99 latency nears or breaches a threshold in one window requiring verification.
+- Sustained queue lag growth where backlog drain capacity is unclear.
+- Isolated errors in one region/tenant/device cohort.
+- Health checks unstable or new Pods have not reached steady state.
+- Missing event tracking or ingestion lag renders business metrics untrustworthy.
+- External dependency outage coincides with rollout, unclear if the release caused it.
+- Next region lacks capacity to absorb incoming traffic.
 
-### 4.1. Pause cần làm gì?
+### 4.1. What Should Pause Do?
 
-Khi pause:
+When paused:
 
-1. Không promotion sang ring/region/traffic weight tiếp theo.
-2. Giữ exposure hiện tại nếu nó an toàn; nếu rủi ro đang tăng, giảm exposure theo policy.
-3. Ghi lại release ID, version, cohort, metric, thời điểm và nguyên nhân.
-4. Kiểm tra dữ liệu, telemetry, dependency và traffic mix.
-5. Đặt owner và thời hạn đánh giá lại.
-6. Chỉ resume khi điều kiện pause được giải quyết và gate được đánh giá lại.
+1. Do not promote to the next ring/region/traffic weight.
+2. Hold current exposure if safe; if risk is escalating, reduce exposure per policy.
+3. Record release ID, version, cohort, metrics, timestamp, and reason.
+4. Inspect data, telemetry, dependencies, and traffic mix.
+5. Assign an owner and re-evaluation deadline.
+6. Resume only when pause conditions are resolved and gates are re-evaluated.
 
-Pause không nhất thiết dừng toàn bộ service. Với Canary, có thể giữ 5% traffic ở mức hiện tại trong lúc điều tra; với rollout theo region, có thể dừng wave tiếp theo nhưng giữ các region đã cập nhật nếu chúng đang ổn định.
+Pausing does not necessarily stop the entire service. In Canary, you may hold 5% traffic while investigating; in regional rollouts, stop the next wave while keeping updated regions running if they are healthy.
 
-### 4.2. Pause khác abort
+### 4.2. Pause Differs From Abort
 
-Pause là trạng thái chờ có thể tiếp tục sau khi điều tra. Abort kết thúc lần phát hành hiện tại và yêu cầu một quyết định mới trước khi thử lại. Nếu release đang gây tác động nghiêm trọng, giữ exposure ở mức hiện tại không an toàn; lúc đó cần abort hoặc giảm traffic ngay theo runbook.
+Pause is a waiting state that can resume after investigation. Abort terminates the current release attempt and requires a new decision before retrying. If a release is causing severe harm, holding current exposure is unsafe; abort or reduce traffic immediately per runbook.
 
-## 5. Automatic abort: dừng release khi hard guardrail bị vi phạm
+## 5. Automatic Abort: Stopping Releases When Hard Guardrails Breach
 
-Automatic abort phù hợp với điều kiện có ý nghĩa rõ, đo được, có độ tin cậy đủ và hành động an toàn đã được chuẩn bị.
+Automatic abort fits clear, measurable, high-confidence conditions where safe actions are prepared.
 
-Ví dụ hard guardrail:
+Hard guardrail examples:
 
-- Data integrity invariant bị vi phạm.
-- Duplicate payment/charge đã được xác nhận.
-- Có lỗ hổng hoặc hành vi truy cập trái phép do release.
-- Tỷ lệ lỗi vượt hard threshold trong thời gian tối thiểu với đủ mẫu.
-- SLO burn rate vượt mức khẩn cấp và có tương quan rõ với release.
-- Tất cả replica mới không đạt readiness trong thời hạn rollout.
-- Consumer mới làm tăng DLQ hoặc mất khả năng xử lý message ở mức nghiêm trọng.
-- Schema/API mới gây lỗi tương thích diện rộng với client/worker đang được hỗ trợ.
+- Data integrity invariant violated.
+- Confirmed duplicate payment/charge.
+- Vulnerability or unauthorized access introduced by the release.
+- Error rate breaches hard threshold for a minimum duration with sufficient samples.
+- SLO burn rate breaches emergency level and clearly correlates with the release.
+- All new replicas fail readiness within rollout deadline.
+- New consumers drive severe DLQ spikes or halt message processing.
+- New schema/API causes widespread compatibility failures with supported clients/workers.
 
-### 5.1. Điều kiện cần trước khi tự động abort
+### 5.1. Prerequisites Before Enabling Automatic Abort
 
-- Metric có định nghĩa và nguồn dữ liệu đáng tin.
-- Phạm vi áp dụng rõ: Pod, release, route, cohort, region hay toàn hệ thống.
-- Có ngưỡng, cửa sổ thời gian và điều kiện số mẫu.
-- Có loại trừ hợp lệ cho test traffic hoặc maintenance.
-- Hành động dừng được idempotent và có thể audit.
-- Rollback/reroute/flag disable đã được kiểm thử.
-- Có cách xử lý khi rollback không an toàn.
-- Có thông báo ngay cho on-call và release owner.
+- Metrics have clear definitions and reliable data sources.
+- Application scope is clear: Pod, release, route, cohort, region, or system-wide.
+- Thresholds, time windows, and sample conditions exist.
+- Valid exclusions exist for test traffic or maintenance.
+- Stop actions are idempotent and auditable.
+- Rollback/reroute/flag-disable paths are tested.
+- Fallback plans exist when rollback is unsafe.
+- Immediate notifications go to on-call and release owner.
 
-Không tự động rollback chỉ dựa trên một metric tổng hợp có thể bị ảnh hưởng bởi traffic mix hoặc dependency bên ngoài.
+Do not auto-rollback solely on one aggregate metric easily skewed by traffic mix or external dependencies.
 
-### 5.2. Abort không phải lúc nào cũng rollback binary
+### 5.2. Abort Does Not Always Mean Binary Rollback
 
-| Loại sự cố | Hành động đầu tiên có thể phù hợp | Lưu ý |
+| Incident Type | Appropriate First Action | Notes |
 | --- | --- | --- |
-| Canary code lỗi, dữ liệu vẫn tương thích | Dừng promotion và route về Stable | Kiểm tra request đang chạy và session |
-| Feature mới gây lỗi nhưng binary vẫn an toàn | Tắt feature flag | Flag phải có semantics an toàn và không gây side effect dở dang |
-| Một region gặp lỗi riêng | Dừng wave và rút traffic region đó nếu có capacity hợp lệ | Kiểm tra data residency và replication |
-| Schema đã thay đổi không tương thích | Dừng release, dùng forward-fix hoặc data recovery | Rollback binary cũ có thể làm lỗi nặng hơn |
-| Security incident | Cô lập chức năng/credential, dừng rollout, kích hoạt incident plan | Không chờ metric đủ mẫu |
-| Dependency ngoài bị outage | Pause hoặc giảm exposure theo runbook | Rollback code có thể không giải quyết được nguyên nhân |
+| Canary code bug, data still compatible | Stop promotion and route back to Stable | Check in-flight requests and sessions |
+| New feature fails, binary still safe | Disable feature flag | Flag must have safe semantics without dangling side effects |
+| Single region fails independently | Stop wave and drain region traffic if capacity permits | Check data residency and replication |
+| Incompatible schema already applied | Stop release, use forward-fix or data recovery | Rolling back old binary may worsen errors |
+| Security incident | Isolate feature/credentials, stop rollout, trigger incident plan | Do not wait for large sample counts |
+| External dependency outage | Pause or reduce exposure per runbook | Code rollback may not fix root cause |
 
-## 6. Thiết kế ngưỡng: warning, pause và abort
+## 6. Designing Thresholds: Warning, Pause, and Abort
 
-Không nên đặt một ngưỡng duy nhất cho mọi mức. Một metric có thể có nhiều vùng hành động:
+Avoid using a single threshold across all levels. One metric can have multiple action zones:
 
 ~~~text
-Metric ổn định
+Stable metric
      |
      v
 Baseline + warning threshold
@@ -156,156 +156,156 @@ Baseline + warning threshold
 Pause threshold (sustained / enough evidence)
      |
      v
-Hard abort threshold hoặc invariant violation
+Hard abort threshold or invariant violation
 ~~~
 
-Ví dụ với error rate:
+Error rate example:
 
-| Mức | Điều kiện minh họa | Hành động |
+| Level | Illustrative Condition | Action |
 | --- | --- | --- |
-| Normal | Trong SLO và gần baseline | Tiếp tục quan sát |
-| Warning | Tăng 10% tương đối trong 5 phút | Thông báo, drill-down |
-| Pause | Vượt 2% trong 10 phút và đủ request mẫu | Dừng promotion |
-| Abort | Vượt 5% trong 3 phút với tối thiểu 1.000 request, hoặc hard SLO breach | Dừng release và thực hiện recovery policy |
+| Normal | Within SLO and near baseline | Continue observing |
+| Warning | 10% relative increase over 5 minutes | Notify, drill down |
+| Pause | Exceeds 2% over 10 minutes with sufficient request samples | Freeze promotion |
+| Abort | Exceeds 5% over 3 minutes with ≥1,000 requests, or hard SLO breach | Stop release and execute recovery policy |
 
-Không dùng các ngưỡng này như giá trị mặc định. Một API có baseline error 0,01% khác với một worker xử lý message có retry rate vốn cao hơn. Ngưỡng cần phân biệt tỷ lệ tương đối và điểm phần trăm tuyệt đối.
+Do not use these thresholds as universal defaults. An API with a 0.01% baseline error rate differs from a message worker with naturally higher retry rates. Thresholds must distinguish relative percentages from absolute percentage points.
 
-### 6.1. Absolute threshold và relative threshold
+### 6.1. Absolute vs. Relative Thresholds
 
-- **Absolute threshold:** metric vượt giá trị cố định, ví dụ error rate > 2%.
-- **Relative threshold:** metric xấu hơn baseline, ví dụ checkout completion giảm 3 điểm phần trăm.
-- **Rate of change:** metric tăng nhanh, ví dụ queue lag tăng gấp 3 lần trong 5 phút.
-- **Invariant:** điều kiện đúng/sai không được vi phạm, ví dụ một payment ID có nhiều hơn một lần capture thành công.
+- **Absolute threshold:** metric exceeds a fixed value, e.g., error rate > 2%.
+- **Relative threshold:** metric degrades versus baseline, e.g., checkout completion drops 3 percentage points.
+- **Rate of change:** metric climbs rapidly, e.g., queue lag triples in 5 minutes.
+- **Invariant:** true/false condition that must hold, e.g., one payment ID having more than one successful capture.
 
-Kết hợp các loại giúp tránh một ngưỡng đơn giản bỏ sót bất thường. Ví dụ error rate có thể vẫn dưới 2% nhưng tăng gấp 20 lần baseline; với một API thanh toán ít traffic, đây vẫn có thể là tín hiệu nghiêm trọng.
+Combining types prevents simple thresholds from missing anomalies. For example, error rate might stay below 2% yet jump 20× over baseline; on a low-traffic payment API, that is still a serious signal.
 
-### 6.2. Điểm phần trăm và phần trăm tương đối
+### 6.2. Percentage Points vs. Relative Percentages
 
-Nếu conversion giảm từ 90% xuống 87%, mức giảm là 3 điểm phần trăm, tương đương giảm tương đối 3,33%. Hai cách diễn đạt khác nhau. Policy phải ghi rõ cách tính để tránh hiểu nhầm.
+If conversion drops from 90% to 87%, the drop is 3 percentage points, which is a 3.33% relative decrease. These two expressions differ. Policies must specify calculation rules to avoid confusion.
 
-## 7. Thời gian duy trì, hysteresis và nhiều cửa sổ đo
+## 7. Sustained Duration, Hysteresis, and Multiple Windows
 
-Một lần metric vượt ngưỡng có thể do burst traffic hoặc lỗi đo. Cần xác định điều kiện duy trì:
+A single threshold breach can stem from traffic bursts or measurement glitches. Define persistence conditions:
 
-- for: metric phải liên tục vi phạm trong bao lâu.
-- Consecutive windows: số cửa sổ liên tiếp cần vượt ngưỡng.
-- Hysteresis: ngưỡng resume thấp hơn ngưỡng pause để tránh bật/tắt liên tục.
-- Cooldown: thời gian tối thiểu trước khi thử promotion lại.
-- Multi-window: kết hợp cửa sổ ngắn phát hiện nhanh và cửa sổ dài xác nhận tác động.
+- `for`: how long the metric must continuously violate the condition.
+- Consecutive windows: number of back-to-back windows breaching the threshold.
+- Hysteresis: lower resume threshold than pause threshold to prevent toggling.
+- Cooldown: minimum wait before re-attempting promotion.
+- Multi-window: combining short windows for fast detection with long windows to confirm impact.
 
-Ví dụ:
+Example:
 
-- Warning khi p95 tăng trên 10% trong 5 phút.
-- Pause khi p95 vượt SLO trong 10 phút hoặc vượt 20% baseline qua hai cửa sổ.
-- Resume khi p95 trở lại dưới 5% baseline và ổn định qua hai cửa sổ, sau khi owner xác nhận.
+- Warning when p95 rises >10% for 5 minutes.
+- Pause when p95 breaches SLO for 10 minutes or >20% over baseline across two windows.
+- Resume when p95 returns below 5% over baseline and stays stable for two windows, after owner confirmation.
 
-Hysteresis giúp tránh flapping nhưng không được trì hoãn hard stop. Vi phạm data integrity hoặc security nghiêm trọng cần hành động ngay theo incident policy.
+Hysteresis prevents flapping but must never delay hard stops. Critical data integrity or security breaches require immediate action per incident policy.
 
-## 8. Sample size và độ tin cậy của tín hiệu
+## 8. Sample Size and Signal Reliability
 
-Business metric thường cần nhiều mẫu hơn health check kỹ thuật. Nếu Canary chỉ nhận vài checkout, một thất bại có thể làm tỷ lệ biến động mạnh; nếu chỉ nhìn tỷ lệ mà không xem số lượng, rule tự động có thể abort sai.
+Business metrics typically need more samples than technical health checks. If a Canary sees only a few checkouts, one failure swings the rate sharply; looking only at percentages without counts can cause automated rules to abort prematurely.
 
-Mỗi rule nên xác định:
+Each rule should define:
 
-- Số request/transaction/user/tenant tối thiểu.
-- Đơn vị phân tích phù hợp với randomization unit.
-- Cửa sổ attribution để outcome có thời gian hoàn tất.
-- Độ trễ event ingestion.
-- Baseline/control group và traffic mix.
-- Mức thay đổi tối thiểu có ý nghĩa.
-- Cách xử lý metric thiếu hoặc stale.
+- Minimum requests/transactions/users/tenants.
+- Analysis unit matching the randomization unit.
+- Attribution window allowing outcomes to complete.
+- Event ingestion lag.
+- Baseline/control group and traffic mix.
+- Minimum meaningful change.
+- Handling for missing or stale metrics.
 
-### 8.1. Thiếu dữ liệu không phải là pass
+### 8.1. Missing Data Is Not a Pass
 
-Nếu telemetry mất, event pipeline trễ hoặc metric không đủ mẫu:
+If telemetry drops, event pipelines lag, or samples are insufficient:
 
-- Không tự động đánh dấu gate đạt.
-- Pause promotion nếu business outcome là điều kiện bắt buộc.
-- Phân biệt “không có lỗi” với “không quan sát được lỗi”.
-- Dùng health/technical guardrail khác để bảo vệ trong lúc khôi phục telemetry.
+- Never auto-mark the gate as passing.
+- Pause promotion if the business outcome is mandatory.
+- Distinguish "no errors" from "cannot observe errors."
+- Use other technical/health guardrails for protection while restoring telemetry.
 
-Với hard guardrail có thể đo trực tiếp tại nguồn, không cần chờ analytics pipeline nếu hệ thống đã phát hiện vi phạm đáng tin cậy.
+For hard guardrails measurable directly at the source, do not wait on analytics pipelines if a reliable violation is already detected.
 
-### 8.2. Kiểm tra traffic mix và segment
+### 8.2. Checking Traffic Mix and Segments
 
-Metric tổng có thể che một cohort bị ảnh hưởng. Cần xem theo release, region, route, platform, tenant plan/size và payment method khi có liên quan. Tránh auto-abort dựa trên segment có vài mẫu, nhưng cũng không bỏ qua một vi phạm bảo mật/data integrity chỉ vì segment nhỏ.
+Aggregate metrics can mask an affected cohort. Inspect by release, region, route, platform, tenant plan/size, and payment method where relevant. Avoid auto-aborting based on a tiny segment with a handful of samples, yet never ignore a security/data integrity breach simply because the segment is small.
 
-## 9. Xác định phạm vi pause/abort
+## 9. Defining Pause/Abort Scope
 
-Không phải mọi bất thường đều cần dừng toàn bộ release. Hành động phải tương xứng với failure domain:
+Not every anomaly requires halting the whole release. Actions must match the failure domain:
 
-| Phạm vi phát hiện | Ví dụ | Phạm vi hành động |
+| Detection Scope | Example | Action Scope |
 | --- | --- | --- |
-| Một Pod | Liveness failure, local resource leak | Restart/replace Pod; theo dõi replica |
-| Một version | Canary error rate cao | Dừng Canary promotion, route về Stable |
-| Một cohort | Lỗi riêng trên mobile/tenant plan | Pause cohort hoặc tắt feature cho cohort |
-| Một region | Dependency hoặc capacity lỗi tại region | Dừng regional wave, chuyển traffic nếu hợp lệ |
-| Shared dependency | Database global hoặc identity provider outage | Dừng promotion toàn cục; xử lý dependency |
-| Data/security invariant | Sai lệch dữ liệu hoặc truy cập trái phép | Hard abort theo phạm vi ảnh hưởng, kích hoạt incident |
+| Single Pod | Liveness failure, local resource leak | Restart/replace Pod; monitor replicas |
+| Single version | High Canary error rate | Halt Canary promotion, route back to Stable |
+| Single cohort | Failure isolated to mobile/tenant plan | Pause cohort or disable feature for cohort |
+| Single region | Regional dependency or capacity fault | Halt regional wave, shift traffic if valid |
+| Shared dependency | Global database or identity provider outage | Halt promotion globally; address dependency |
+| Data/security invariant | Data corruption or unauthorized access | Hard abort across affected scope, trigger incident |
 
-Release controller cần biết một alert thuộc release nào và có tương quan với thay đổi vừa triển khai hay không. Một database outage toàn cục xảy ra đúng lúc rollout có thể cần pause rollout, nhưng không nhất thiết rollback code nếu release không phải nguyên nhân.
+The release controller must know which release owns an alert and whether it correlates with the recent deployment. A global database outage coinciding with a rollout may warrant pausing rollout, but not necessarily rolling back code if the release is not the cause.
 
-## 10. Cổng kiểm soát theo Recreate, Rolling Update, Blue-Green và Canary
+## 10. Gates Across Recreate, Rolling Update, Blue-Green, and Canary
 
 ### 10.1. Recreate
 
-Recreate dừng phiên bản cũ rồi tạo phiên bản mới. Gate cần chú ý:
+Recreate stops the old version before starting the new one. Gates should focus on:
 
-- Warning: thời gian startup lâu hơn baseline, số lần restart tăng.
-- Pause: readiness chưa đạt trong cửa sổ cho phép, dependency chưa ổn định.
-- Abort: startup thất bại kéo dài, smoke test nghiệp vụ fail hoặc data invariant vi phạm.
+- Warning: longer startup time than baseline, rising restart counts.
+- Pause: readiness not achieved within allowed window, unstable dependencies.
+- Abort: prolonged startup failure, business smoke tests fail, or data invariants breach.
 
-Vì có thể không còn bản cũ phục vụ, phải có phương án phục hồi artifact/config và đánh giá downtime. Nếu dữ liệu đã thay đổi không tương thích, rollback binary cũ có thể không an toàn.
+Since no old version may remain serving, prepare artifact/config recovery plans and assess downtime. If data changed incompatibly, rolling back the old binary may be unsafe.
 
 ### 10.2. Rolling Update
 
-Rolling Update thay Pod từng bước:
+Rolling Update replaces Pods incrementally:
 
-- Warning: một số Pod mới restart hoặc p95 tăng nhẹ.
-- Pause: rollout không tiến triển, error rate hoặc saturation vượt ngưỡng pause.
-- Abort: bản mới vi phạm hard guardrail, crash loop diện rộng hoặc làm sai nghiệp vụ.
+- Warning: some new Pods restart or p95 ticks up slightly.
+- Pause: rollout stalls, error rate or saturation crosses pause thresholds.
+- Abort: new version breaches hard guardrails, widespread crash loops, or breaks business logic.
 
-Readiness và Deployment progress deadline giúp nhận diện trạng thái Pod/rollout, nhưng không tự thay thế business gate. progressDeadlineSeconds không tự động rollback Deployment.
+Readiness and Deployment progress deadlines surface Pod/rollout state, but do not replace business gates. `progressDeadlineSeconds` does not automatically roll back a Deployment.
 
 ### 10.3. Blue-Green
 
-Blue-Green giữ hai pool và chuyển traffic:
+Blue-Green maintains two pools and shifts traffic:
 
-- Warning: smoke test Green chậm hơn Stable.
-- Pause: synthetic transaction chưa đạt hoặc metric sau cutover chưa đủ mẫu.
-- Abort: Green tạo dữ liệu sai, error vượt hard threshold hoặc cutover gây outage.
+- Warning: Green smoke tests run slower than Stable.
+- Pause: synthetic transactions not met or post-cutover metrics lack samples.
+- Abort: Green corrupts data, errors breach hard thresholds, or cutover causes an outage.
 
-Trước khi tự động chuyển traffic về Blue, xác nhận Blue vẫn tương thích với schema và state Green đã ghi. Giữ Blue chạy không có nghĩa Blue chắc chắn có thể rollback an toàn.
+Before auto-shifting traffic back to Blue, confirm Blue remains compatible with schemas and state written by Green. Keeping Blue running does not guarantee Blue can roll back safely.
 
 ### 10.4. Canary
 
-Canary mở rộng traffic theo tỷ lệ/cohort:
+Canary scales traffic by percentage/cohort:
 
-- Warning: metric Canary xấu hơn Stable nhưng mẫu nhỏ.
-- Pause: outcome hoặc guardrail xấu đi đủ rõ; giữ tỷ lệ hiện tại.
-- Abort: hard guardrail vi phạm hoặc regression vượt ngưỡng đã xác nhận.
+- Warning: Canary metrics look worse than Stable on small samples.
+- Pause: outcomes or guardrails degrade clearly; hold current share.
+- Abort: hard guardrails violated or confirmed regression exceeds threshold.
 
-Tách metric theo release/cohort/region. Không dùng metric tổng để che lỗi Canary có tỷ lệ traffic nhỏ. Cần assignment ổn định và đủ mẫu trước khi đánh giá outcome.
+Segment metrics by release/cohort/region. Do not let aggregates mask failures on a small Canary share. Require stable assignment and sufficient samples before judging outcomes.
 
-## 11. Cấu trúc release gate có thể kiểm toán
+## 11. Auditable Release Gate Structure
 
-Một rule nên ghi đầy đủ:
+A rule should fully specify:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Rule ID | Mã duy nhất và tên dễ hiểu |
-| Scope | Service, release, region, cohort, route hoặc dependency |
-| Signal | Metric/event/invariant và nguồn dữ liệu |
-| Condition | Ngưỡng, phép so sánh, baseline và đơn vị |
-| Window | Thời gian duy trì, cửa sổ ngắn/dài |
-| Minimum sample | Số mẫu tối thiểu nếu phù hợp |
-| Severity/action | Warning, Pause hoặc Abort |
-| Automation | Hành động chính xác được phép tự động |
-| Owner | Người/nhóm chịu trách nhiệm |
-| Recovery | Điều kiện resume, rollback hoặc forward-fix |
-| Audit | Timestamp, evidence, rule version và kết quả |
+| Rule ID | Unique ID and clear name |
+| Scope | Service, release, region, cohort, route, or dependency |
+| Signal | Metric/event/invariant and data source |
+| Condition | Threshold, comparison operator, baseline, and unit |
+| Window | Sustained duration, short/long windows |
+| Minimum sample | Minimum sample size where applicable |
+| Severity/action | Warning, Pause, or Abort |
+| Automation | Exact action permitted automatically |
+| Owner | Accountable person/team |
+| Recovery | Conditions to resume, rollback, or forward-fix |
+| Audit | Timestamp, evidence, rule version, and result |
 
-### 11.1. Ví dụ policy tổng hợp
+### 11.1. Composite Policy Example
 
 ~~~yaml
 releaseGate:
@@ -358,18 +358,18 @@ releaseGate:
       - evidence_attached
 ~~~
 
-Schema và tên action ở trên chỉ minh họa. Các hành động route-back và tắt flag phải được kiểm tra với hệ thống routing/flag thật. Nếu rollback compatibility chưa được xác minh, policy không được giả định route-back an toàn; cần dừng exposure theo cơ chế đã định và kích hoạt người xử lý.
+Schemas and action names above are illustrative. Route-back and flag-disable actions must be tested against real routing/flag systems. If rollback compatibility is unverified, policies must not assume route-back is safe; stop exposure via defined controls and engage responders.
 
-## 12. Thứ tự ưu tiên khi nhiều rule cùng kích hoạt
+## 12. Precedence When Multiple Rules Trigger Together
 
-Một lúc có thể vừa có warning latency, pause do sample thiếu, và abort do security invariant. Cần thứ tự ưu tiên rõ:
+A latency warning, a low-sample pause, and a security-invariant abort can fire simultaneously. Clear precedence is required:
 
 1. Hard security/data integrity abort.
 2. Hard availability/safety abort.
-3. Pause do SLO, business outcome hoặc thiếu telemetry quan trọng.
-4. Warning và điều tra.
+3. Pause due to SLO, business outcome, or missing critical telemetry.
+4. Warning and investigation.
 
-Khi một rule abort đã kích hoạt, warning không được làm hệ thống resume. Cần một release state machine:
+Once an abort rule triggers, a warning must never cause the system to resume. Use a release state machine:
 
 ~~~text
 PLANNED
@@ -393,116 +393,116 @@ OBSERVING
    +---- gates pass --> APPROVED --> NEXT WAVE
 ~~~
 
-Trạng thái ABORTED không tự chuyển về OBSERVING. Muốn thử lại phải tạo quyết định/release attempt mới, ghi nguyên nhân và xác nhận điều kiện phục hồi.
+The `ABORTED` state must never automatically transition back to `OBSERVING`. Retrying requires creating a new decision/release attempt, recording the root cause, and confirming recovery conditions.
 
-## 13. Tự động hóa nhưng giữ quyền kiểm soát
+## 13. Automating While Retaining Control
 
-Tự động hóa tốt khi:
+Automation works well when:
 
-- Điều kiện rõ, có thể đo và không phụ thuộc phán đoán mơ hồ.
-- Hành động idempotent và có audit.
-- Có timeout và giới hạn phạm vi.
-- Không làm phát sinh side effect nguy hiểm.
-- Đã diễn tập failure mode và recovery.
-- Có thông báo đến người chịu trách nhiệm.
+- Conditions are clear, measurable, and free of ambiguous judgment.
+- Actions are idempotent and auditable.
+- Timeouts and scope limits exist.
+- Dangerous side effects are not introduced.
+- Failure modes and recovery have been rehearsed.
+- Accountable owners are notified.
 
-Nên tự động hóa:
+Safe to automate:
 
-- Freeze promotion khi pause gate fail.
-- Dừng rollout khi hard abort condition được xác nhận.
-- Giảm Canary weight hoặc route về Stable khi tương thích đã được kiểm chứng.
-- Tắt feature flag có kill switch an toàn.
-- Ghi sự kiện và bằng chứng vào release record.
+- Freezing promotion when a pause gate fails.
+- Stopping rollout when a hard abort condition is confirmed.
+- Reducing Canary weight or routing to Stable when compatibility is verified.
+- Toggling a feature flag with a safe kill switch.
+- Logging events and evidence into the release record.
 
-Thận trọng với:
+Exercise caution with:
 
-- Tự động rollback database migration phá hủy.
-- Tự động xóa hoặc replay queue.
-- Tự động failover region khi chưa kiểm tra data residency/capacity.
-- Tự động retry action không idempotent.
-- Tự động resume sau khi metric chỉ vừa chạm lại ngưỡng.
+- Auto-rolling back destructive database migrations.
+- Auto-purging or replaying queues.
+- Auto-failing over regions without verifying data residency/capacity.
+- Auto-retrying non-idempotent actions.
+- Auto-resuming as soon as metrics barely cross back into bounds.
 
-Với hành động có thể làm mất dữ liệu hoặc tạo side effect, cần runbook và quyền phê duyệt phù hợp. Không tự động hóa một quyết định chỉ vì có thể viết một rule.
+Actions capable of data loss or side effects require runbooks and proper approvals. Never automate a decision merely because a rule can be scripted.
 
-## 14. Những lỗi thiết kế quality gate thường gặp
+## 14. Common Quality Gate Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mọi warning đều rollback | Flapping và rollback giả | Tách warning/pause/abort |
-| Không có hard abort | Lỗi nghiêm trọng tiếp tục lan rộng | Định nghĩa invariant và hard threshold |
-| Chỉ dùng metric tổng | Lỗi Canary/region nhỏ bị che | Phân tách theo version/cohort/region |
-| Không có minimum sample | Abort do một vài giao dịch | Đặt mẫu tối thiểu cho metric thống kê |
-| Thiếu dữ liệu được coi là pass | Promotion khi không quan sát được | Pause khi telemetry quan trọng thiếu |
-| Threshold không có thời gian duy trì | Phản ứng quá nhạy với spike ngắn | Dùng thời gian duy trì, nhiều cửa sổ và hysteresis |
-| Không có baseline | Ngưỡng không phản ánh hành vi bình thường | Dùng SLO và baseline theo phân khúc |
-| Abort luôn kéo theo rollback binary | Có thể làm hỏng dữ liệu sau migration | Tách stop promotion, flag disable, reroute và rollback |
-| Tự động resume khi metric xanh lại | Release tiếp tục dù nguyên nhân chưa rõ | Yêu cầu evidence và approval |
-| Không lưu decision record | Không kiểm toán được lý do | Ghi rule, metric, window, action, owner |
-| Một dependency outage làm rollback mọi service | Tăng blast radius và tải phục hồi | Xác định failure domain, pause phù hợp |
+| Every warning rolls back | Flapping and false rollbacks | Separate warning/pause/abort |
+| No hard abort | Severe failures keep spreading | Define invariants and hard thresholds |
+| Aggregate metrics only | Small Canary/region bugs masked | Segment by version/cohort/region |
+| No minimum samples | Aborts on a handful of transactions | Set minimum samples for statistical metrics |
+| Missing data treated as pass | Promoting while blind | Pause when critical telemetry is missing |
+| Thresholds lack sustained duration | Overreacts to short spikes | Use sustained duration, multi-windows, and hysteresis |
+| No baselines | Thresholds miss normal behavior | Use SLOs and segmented baselines |
+| Abort always rolls back binaries | Can corrupt data post-migration | Separate stop promotion, flag disable, reroute, and rollback |
+| Auto-resume when metrics turn green | Release continues with unknown cause | Require evidence and approval |
+| No decision record saved | Unauditable decisions | Log rule, metric, window, action, and owner |
+| One dependency outage rolls back all services | Expands blast radius and recovery load | Identify failure domain, pause appropriately |
 
-## 15. Bài thực hành: thiết kế ba mức gate cho checkout
+## 15. Hands-On Lab: Designing Three Gate Levels for Checkout
 
-### Bối cảnh
+### Context
 
-Một dịch vụ checkout triển khai v5.4 bằng Canary. Stable nhận 90% traffic, Canary nhận 10%. Team theo dõi:
+A checkout service deploys v5.4 via Canary. Stable takes 90% traffic, Canary takes 10%. The team monitors:
 
-| Chỉ báo | Stable | Canary |
+| Indicator | Stable | Canary |
 | --- | ---: | ---: |
-| HTTP 5xx | 0,3% | 0,5% |
-| p95 latency | 900 ms | 1.020 ms |
+| HTTP 5xx | 0.3% | 0.5% |
+| p95 latency | 900 ms | 1,020 ms |
 | Checkout completion | 92% | 90% |
-| Payment success | 98% | 97,5% |
-| Duplicate charge | 0 | 0 |
-| Event ingestion lag | 30 giây | 4 phút |
+| Payment success | 98% | 97.5% |
+| Duplicate charges | 0 | 0 |
+| Event ingestion lag | 30 seconds | 4 minutes |
 
-Sau 5 phút, Canary p95 tăng 13%. Sau 15 phút, checkout completion vẫn thấp hơn 2 điểm phần trăm nhưng mới có 120 transaction. Chưa có duplicate charge; event pipeline Canary đang trễ.
+After 5 minutes, Canary p95 rises 13%. After 15 minutes, checkout completion remains 2 percentage points lower, with only 120 transactions so far. No duplicate charges occurred; the Canary event pipeline is lagging.
 
-### Nhiệm vụ
+### Tasks
 
-1. Chọn tín hiệu nào chỉ tạo warning.
-2. Xác định điều kiện pause và lý do chưa đủ bằng chứng.
-3. Đặt hard abort guardrail cho duplicate charge/data integrity.
-4. Quyết định có tăng Canary weight hay không.
-5. Xác định dữ liệu cần chờ/đối soát trước khi kết luận.
-6. Nêu điều kiện để resume hoặc abort.
+1. Select which signals only trigger a warning.
+2. Define pause conditions and why evidence is not yet sufficient.
+3. Set hard abort guardrails for duplicate charges/data integrity.
+4. Decide whether to increase Canary weight.
+5. Identify which data to wait for/reconcile before concluding.
+6. Specify conditions to resume or abort.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-p95 tăng 13% trong 5 phút có thể tạo warning nếu chưa vượt hard SLO. Checkout completion thấp hơn 2 điểm phần trăm nhưng chỉ có 120 transaction, dưới minimum sample giả định 500; thêm vào đó event ingestion lag 4 phút khiến số liệu chưa hoàn chỉnh. Vì vậy không tăng Canary weight; có thể pause promotion để chờ event đầy đủ và đủ mẫu. Duplicate charge đã xác nhận hoặc order/payment mismatch là hard abort, không cần đợi sample size lớn.
+A 13% p95 increase over 5 minutes can trigger a warning if it has not breached hard SLOs. Checkout completion is 2 percentage points lower, but with only 120 transactions—below an assumed 500-sample minimum—plus a 4-minute event ingestion lag making numbers incomplete. Therefore, do not increase Canary weight; pause promotion to wait for complete events and sufficient samples. Confirmed duplicate charges or order/payment mismatches trigger a hard abort without waiting for large sample sizes.
 
-Để resume, xác minh ingestion lag đã phục hồi, transaction đủ mẫu, metric theo payment method/platform/region không có regression đáng kể, p95 trong SLO và owner phê duyệt. Nếu hard invariant vi phạm, dừng promotion, tắt feature hoặc route về Stable theo phương án đã kiểm thử, đồng thời reconcile giao dịch đã phát sinh.
+To resume, verify ingestion lag has recovered, transaction samples meet minimums, metrics across payment method/platform/region show no significant regression, p95 is within SLO, and the owner approves. If hard invariants breach, halt promotion, disable the feature or route back to Stable using a tested path, and reconcile generated transactions.
 
-## 16. Checklist thiết kế Warning, Pause và Automatic Abort
+## 16. Checklist for Designing Warning, Pause, and Automatic Abort
 
-### Rule và ngưỡng
+### Rules and Thresholds
 
-- [ ] Mỗi rule có ID, owner, scope và nguồn dữ liệu.
-- [ ] Phân biệt absolute threshold, relative threshold và invariant.
-- [ ] Có baseline/SLO và cách tính rõ.
-- [ ] Có thời gian duy trì, minimum sample và observation window khi phù hợp.
-- [ ] Có hysteresis/cooldown để tránh flapping.
-- [ ] Thiếu telemetry không bị coi là pass.
+- [ ] Every rule has an ID, owner, scope, and data source.
+- [ ] Absolute thresholds, relative thresholds, and invariants are distinguished.
+- [ ] Baselines/SLOs and calculation methods are clear.
+- [ ] Sustained durations, minimum samples, and observation windows exist where needed.
+- [ ] Hysteresis/cooldowns prevent flapping.
+- [ ] Missing telemetry is never treated as a pass.
 
-### Hành động
+### Actions
 
-- [ ] Warning gửi đúng người, kèm runbook và bằng chứng.
-- [ ] Pause freeze promotion và xác định exposure được giữ/giảm thế nào.
-- [ ] Abort dừng release và xác định phạm vi ảnh hưởng.
-- [ ] Rollback binary tách biệt với stop promotion/flag disable/reroute.
-- [ ] Hành động tự động idempotent, giới hạn phạm vi và có audit.
-- [ ] Có fallback khi rollback không an toàn.
+- [ ] Warnings reach the right people with runbooks and evidence.
+- [ ] Pause freezes promotion and defines how exposure is held or reduced.
+- [ ] Abort halts the release and identifies affected scope.
+- [ ] Binary rollback is separated from stop promotion/flag disable/reroute.
+- [ ] Automated actions are idempotent, scope-limited, and audited.
+- [ ] Fallbacks exist when rollback is unsafe.
 
-### Governance và recovery
+### Governance and Recovery
 
-- [ ] Có decision authority và escalation path.
-- [ ] Resume cần điều kiện, bằng chứng và approval rõ.
-- [ ] Hard security/data invariant có đường abort ngay.
-- [ ] Đã diễn tập warning, pause, abort và recovery.
-- [ ] Lưu release ID, rule version, metric window, action và owner.
-- [ ] Không tự động resume một release đã aborted.
+- [ ] Decision authority and escalation paths exist.
+- [ ] Resume requires clear conditions, evidence, and approval.
+- [ ] Hard security/data invariants have an immediate abort path.
+- [ ] Warning, pause, abort, and recovery have been rehearsed.
+- [ ] Release ID, rule version, metric window, action, and owner are saved.
+- [ ] Aborted releases never auto-resume.
 
-## Ghi nhớ
+## Key Takeaways
 
-Warning thông báo rằng có điều bất thường cần xem xét. Pause ngăn release mở rộng khi rủi ro hoặc độ không chắc chắn chưa được giải quyết. Automatic abort dừng release khi hard guardrail bị vi phạm; rollback chỉ được thực hiện tự động nếu phương án đó đã được kiểm chứng an toàn với dữ liệu và dependency hiện tại.
+Warning signals that an anomaly needs review. Pause prevents a release from expanding while risk or uncertainty remains unresolved. Automatic abort stops a release when hard guardrails breach; rollback runs automatically only if verified safe against current data and dependencies.
 
-Quality gate tốt có scope rõ, baseline, ngưỡng, thời gian duy trì, sample size, hành động và owner. Phân tách metric kỹ thuật với business outcome; xem theo version/cohort/region; không coi thiếu telemetry là pass. Khi release bị pause hoặc abort, lưu bằng chứng và chỉ resume theo quy trình được phê duyệt. Mục tiêu là phản ứng đúng mức, giới hạn blast radius và giữ quyết định phát hành có thể giải thích, kiểm toán.
+Good quality gates have clear scope, baselines, thresholds, sustained durations, sample sizes, actions, and owners. Separate technical metrics from business outcomes; segment by version/cohort/region; never treat missing telemetry as passing. When a release is paused or aborted, preserve evidence and resume only via an approved process. The goal is proportionate response, contained blast radius, and explainable, auditable release decisions.

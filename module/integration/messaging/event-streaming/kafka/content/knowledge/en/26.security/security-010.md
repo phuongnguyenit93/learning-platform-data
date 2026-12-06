@@ -1,88 +1,88 @@
-# Quản lý secret, xoay vòng chứng chỉ và thông tin xác thực
+# Managing Secrets, Rotating Certificates, and Credentials
 
-## Mục tiêu
+## Objectives
 
-Một Kafka cluster an toàn cần bảo vệ danh tính của broker, controller, ứng dụng và người vận hành. Mật khẩu SASL, private key, client certificate, truststore, OAuth client secret và token đều là tài sản nhạy cảm. Chỉ bật TLS hoặc SASL chưa đủ: hệ thống còn phải lưu secret an toàn, cấp quyền đúng phạm vi, xoay vòng trước khi hết hạn và thu hồi nhanh khi có dấu hiệu lộ lọt.
+A secure Kafka cluster must protect the identities of brokers, controllers, applications, and operators. SASL passwords, private keys, client certificates, truststores, OAuth client secrets, and tokens are all sensitive assets. Simply turning on TLS or SASL is not enough: the system must also store secrets safely, grant scoped permissions, rotate them before expiration, and revoke them quickly upon signs of compromise.
 
-Bài học này tập trung vào vòng đời secret và credential trong Kafka: nơi lưu, cách cấp cho broker/client, cách xoay vòng mật khẩu SCRAM và chứng chỉ TLS, cũng như cách xác minh và xử lý lỗi sau khi thay đổi.
+This lesson focuses on the secret and credential lifecycle in Kafka: where to store them, how to deliver them to brokers/clients, how to rotate SCRAM passwords and TLS certificates, and how to verify and troubleshoot after changes.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt mã hóa đường truyền, xác thực và phân quyền.
-- Phân loại secret, certificate, private key, token và trust anchor.
-- Lưu secret bằng secret manager hoặc file mount có kiểm soát.
-- Cấu hình TLS, mTLS và SASL/SCRAM cho Kafka client.
-- Quản lý SCRAM credentials trong KRaft và xoay vòng không gián đoạn bằng principal mới.
-- Xoay vòng CA, broker certificate và client certificate theo chiến lược trust overlap.
-- Dùng Kafka Connect ConfigProvider để tham chiếu secret bên ngoài.
-- Kiểm tra ACL, certificate chain, SAN, hạn chứng chỉ và trạng thái kết nối.
-- Xây dựng runbook thu hồi credential khi bị lộ.
+- Distinguish transport encryption, authentication, and authorization.
+- Classify secrets, certificates, private keys, tokens, and trust anchors.
+- Store secrets using a secret manager or controlled file mounts.
+- Configure TLS, mTLS, and SASL/SCRAM for Kafka clients.
+- Manage SCRAM credentials in KRaft and rotate them without downtime using a new principal.
+- Rotate CAs, broker certificates, and client certificates with a trust overlap strategy.
+- Use Kafka Connect `ConfigProvider` to reference external secrets.
+- Inspect ACLs, certificate chains, SANs, certificate expirations, and connection status.
+- Build a runbook for revoking compromised credentials.
 
-## 1. Bốn lớp bảo vệ cần phân biệt
+## 1. Four Protection Layers to Distinguish
 
-Kafka security có nhiều lớp, mỗi lớp giải quyết một câu hỏi riêng:
+Kafka security spans multiple layers, each answering a different question:
 
-| Lớp | Câu hỏi | Cơ chế tiêu biểu |
+| Layer | Question | Typical mechanisms |
 |---|---|---|
-| Encryption in transit | Dữ liệu có bị đọc trên đường truyền không? | TLS |
-| Authentication | Kết nối đang mang danh tính nào? | TLS client certificate, SASL/SCRAM, SASL/OAUTHBEARER, Kerberos |
-| Authorization | Danh tính đó được phép làm gì? | Kafka ACL, StandardAuthorizer |
-| Secret lifecycle | Credential được lưu, cấp, xoay vòng và thu hồi thế nào? | Secret manager, certificate authority, automation, audit |
+| Encryption in transit | Can data be read on the wire? | TLS |
+| Authentication | What identity does the connection carry? | TLS client certificate, SASL/SCRAM, SASL/OAUTHBEARER, Kerberos |
+| Authorization | What is that identity allowed to do? | Kafka ACLs, `StandardAuthorizer` |
+| Secret lifecycle | How are credentials stored, issued, rotated, and revoked? | Secret manager, certificate authority, automation, audit |
 
-Ví dụ, một producer kết nối bằng SASL/SCRAM qua TLS:
+For instance, a producer connecting with SASL/SCRAM over TLS:
 
-- TLS mã hóa kết nối và xác minh certificate của broker.
-- SCRAM xác thực username/password của producer.
-- ACL quyết định producer có được ghi vào topic hay không.
-- Secret manager cung cấp password và hỗ trợ thay password theo phiên bản.
+- TLS encrypts the connection and verifies the broker's certificate.
+- SCRAM authenticates the producer's username/password.
+- ACLs decide whether the producer may write to the topic.
+- A secret manager supplies the password and supports versioned password updates.
 
-Nếu chỉ bật SASL mà không cấu hình authorizer, broker có thể xác thực được danh tính nhưng chưa giới hạn quyền của danh tính đó. Nếu chỉ bật TLS mà không yêu cầu client certificate hoặc SASL, TLS có thể chỉ xác thực server và mã hóa đường truyền; client chưa có danh tính riêng để phân quyền.
+Enabling SASL without configuring an authorizer lets brokers authenticate identities without restricting what those identities can access. Enabling TLS without requiring client certificates or SASL may only authenticate the server and encrypt transit; clients lack distinct identities for authorization.
 
-### 1.1. Secret nào cần quản lý?
+### 1.1. Which Secrets Need Management?
 
-| Loại dữ liệu | Ví dụ | Tác động khi bị lộ |
+| Data type | Examples | Impact if compromised |
 |---|---|---|
-| Password | SCRAM password, SASL/PLAIN password | Người khác có thể đăng nhập bằng principal đó |
-| Private key | Broker TLS key, client mTLS key, OAuth signing key | Có thể giả mạo broker hoặc client tùy certificate/identity |
-| Keystore password | Mật khẩu mở JKS/PKCS12 | Có thể mở keystore nếu có file tương ứng |
-| Truststore | CA certificate | Bản thân CA certificate là public; thay đổi trust anchor có thể mở rộng bên nào được tin cậy |
-| OAuth client secret | Client credentials secret | Có thể lấy token với quyền của client |
-| Access token | OAuth bearer token | Có thể truy cập trong thời gian token còn hiệu lực |
-| JAAS config | Username/password hoặc keytab path | Có thể làm lộ credential và cấu hình xác thực |
-| Admin credential | Tài khoản quản trị cluster | Có thể thay ACL, topic, user và cấu hình broker |
+| Password | SCRAM password, SASL/PLAIN password | Others can log in as that principal |
+| Private key | Broker TLS key, client mTLS key, OAuth signing key | Can impersonate broker or client depending on certificate/identity |
+| Keystore password | Password protecting JKS/PKCS12 | Can open keystore if the corresponding file is obtained |
+| Truststore | CA certificates | CA certificates themselves are public; altering trust anchors can widen trusted parties |
+| OAuth client secret | Client credentials secret | Can obtain tokens with the client's permissions |
+| Access token | OAuth bearer token | Can access resources while the token remains valid |
+| JAAS config | Username/password or keytab path | Can expose credentials and auth configuration |
+| Admin credential | Cluster administration account | Can modify ACLs, topics, users, and broker configs |
 
-Không phải mọi file security đều là secret. CA certificate và truststore thường chứa public certificate, nhưng vẫn cần bảo vệ tính toàn vẹn vì kẻ tấn công có thể thêm CA không đáng tin. Private key, password và token phải được giữ bí mật.
+Not every security file is secret. CA certificates and truststores usually contain public certificates, though their integrity must still be protected so attackers cannot add untrusted CAs. Private keys, passwords, and tokens must remain strictly confidential.
 
-## 2. Nguyên tắc quản lý secret
+## 2. Secret Management Principles
 
-### 2.1. Không lưu secret trong source code
+### 2.1. Never Store Secrets in Source Code
 
-Không commit các nội dung sau vào Git:
+Never commit the following to Git:
 
-- Password trong application.properties, server.properties hoặc file connector.
-- Private key, keystore có thể mở bằng password yếu hoặc đã ghi kèm password.
-- OAuth client secret, bearer token, API key.
-- File JAAS có password thật.
-- File dump cấu hình đã được render secret.
+- Passwords in `application.properties`, `server.properties`, or connector files.
+- Private keys or keystores protected by weak passwords or stored alongside their passwords.
+- OAuth client secrets, bearer tokens, API keys.
+- JAAS files containing real passwords.
+- Configuration dump files with rendered secrets.
 
-Không đưa secret vào Docker image, log, metric label, command-line argument, ticket, chat hoặc ảnh chụp màn hình. Việc xóa một secret khỏi commit mới không làm secret biến mất khỏi Git history; nếu đã lộ, cần rotate/revoke ngay.
+Never place secrets in Docker images, logs, metric labels, command-line arguments, tickets, chat messages, or screenshots. Removing a secret in a new commit does not erase it from Git history; if exposed, rotate/revoke immediately.
 
-### 2.2. Ưu tiên secret manager hoặc file mount có kiểm soát
+### 2.2. Prefer a Secret Manager or Controlled File Mount
 
-Ứng dụng có thể lấy secret từ:
+Applications can obtain secrets from:
 
-- Secret manager tập trung như Vault hoặc cloud secret manager.
-- Kubernetes Secret được mount vào container qua volume read-only.
-- File được agent/sidecar cập nhật với quyền truy cập tối thiểu.
-- Environment variable được inject tại runtime khi nền tảng triển khai có kiểm soát phù hợp.
+- A centralized secret manager such as Vault or a cloud secret manager.
+- Kubernetes `Secret` mounted into containers via a read-only volume.
+- Files updated by an agent/sidecar with minimal access permissions.
+- Environment variables injected at runtime when the deployment platform enforces proper controls.
 
-Chọn cơ chế theo môi trường và khả năng refresh. Environment variable tiện cho container nhưng thường khó cập nhật trong process đang chạy và có thể xuất hiện trong dump/process diagnostics. File mount cho phép agent thay file nhưng ứng dụng vẫn cần cơ chế reload hoặc restart để đọc giá trị mới.
+Choose a mechanism based on your environment and refresh needs. Environment variables are convenient for containers but hard to update inside running processes and can surface in dumps/process diagnostics. File mounts allow an agent to swap files, though the application still needs a reload or restart mechanism to pick up new values.
 
-Không coi ConfigMap hoặc file cấu hình thường là secret store. Nếu dùng Kubernetes, hạn chế RBAC đọc Secret, bật encryption at rest cho etcd theo nền tảng, chỉ mount secret vào container cần dùng và tránh đưa secret vào image layer.
+Do not treat `ConfigMap` or plain config files as secret stores. In Kubernetes, restrict RBAC permissions to read `Secret` objects, enable etcd encryption at rest per platform standards, mount secrets only into containers that need them, and avoid baking secrets into image layers.
 
-### 2.3. Least privilege và tách danh tính
+### 2.3. Least Privilege and Identity Separation
 
-Mỗi ứng dụng nên có principal riêng, ví dụ:
+Each application should have its own principal, for example:
 
 ~~~text
 svc-order-producer
@@ -93,42 +93,42 @@ svc-kafka-streams
 ops-kafka-admin
 ~~~
 
-Không dùng chung tài khoản admin cho producer, consumer, Connect và Streams. Khi một service bị xâm nhập, principal riêng giúp giới hạn phạm vi ACL cần thu hồi.
+Do not share an admin account across producers, consumers, Connect, and Streams. When a service is compromised, per-workload principals limit the scope of ACLs that must be revoked.
 
-Mỗi secret cần có:
+Every secret needs:
 
-- Owner chịu trách nhiệm.
-- Mục đích và service sử dụng.
-- Nơi lưu và cách cấp quyền truy cập.
-- Ngày tạo, ngày hết hạn hoặc lịch rotate.
-- Phiên bản hiện tại và quy trình rollback.
-- Audit trail cho việc đọc, tạo, rotate và revoke.
+- An accountable owner.
+- Purpose and consuming services.
+- Storage location and access permissions.
+- Creation date, expiration date, or rotation schedule.
+- Current version and rollback procedure.
+- Audit trail for reads, creations, rotations, and revocations.
 
-### 2.4. Không nhầm rotation với restart
+### 2.4. Do Not Confuse Rotation with Restart
 
-Thay secret trong secret manager không tự động thay credential bên trong mọi Kafka client đang chạy. Một producer/consumer đã được khởi tạo thường giữ cấu hình xác thực trong vòng đời instance. Cần thiết kế cách reload hoặc rolling restart/recreate client để nạp credential mới.
+Changing a secret in a secret manager does not automatically update credentials inside every running Kafka client. An already initialized producer/consumer typically retains its authentication configuration for the lifetime of that instance. Design a reload mechanism or rolling restart/client recreation to pick up new credentials.
 
-Tương tự, thay file certificate trên đĩa không có nghĩa TLS connection đang mở lập tức đổi certificate. Thay đổi thường có hiệu lực với connection mới sau khi broker/client reload cấu hình hoặc khởi động lại.
+Similarly, replacing a certificate file on disk does not make already open TLS connections immediately switch certificates. Changes generally take effect for new connections once the broker/client reloads configuration or restarts.
 
-## 3. TLS, keystore và truststore
+## 3. TLS, Keystores, and Truststores
 
-TLS cung cấp mã hóa đường truyền và xác thực certificate. Các khái niệm cần phân biệt:
+TLS provides transport encryption and certificate authentication. Key concepts to distinguish:
 
-| Thành phần | Nội dung |
+| Component | Contents |
 |---|---|
-| Private key | Khóa bí mật dùng để chứng minh danh tính hoặc ký |
-| Certificate | Public key cùng danh tính, thời hạn và chữ ký CA |
-| Certificate chain | Certificate leaf và intermediate CA dẫn tới trust anchor |
-| Keystore | Lưu private key và certificate chain của chính node/client |
-| Truststore | Lưu CA certificate được tin cậy khi xác minh peer |
-| CA | Certificate Authority ký và phát hành certificate |
-| SAN | Subject Alternative Name chứa DNS/IP mà certificate đại diện |
+| Private key | Secret key used to prove identity or sign |
+| Certificate | Public key along with identity, validity dates, and CA signature |
+| Certificate chain | Leaf certificate and intermediate CAs leading to a trust anchor |
+| Keystore | Stores the node/client's own private key and certificate chain |
+| Truststore | Stores CA certificates trusted when verifying peers |
+| CA | Certificate Authority that signs and issues certificates |
+| SAN | Subject Alternative Name containing DNS/IP identities represented by the certificate |
 
-Broker dùng keystore để chứng minh danh tính server. Client dùng truststore để kiểm tra broker certificate. Nếu bật mutual TLS (mTLS), broker còn xác thực client certificate; khi đó broker phải trust CA đã ký certificate của client.
+Brokers use keystores to prove server identity. Clients use truststores to verify broker certificates. When mutual TLS (mTLS) is enabled, brokers also validate client certificates; brokers must then trust the CA that signed client certificates.
 
-### 3.1. TLS server authentication
+### 3.1. TLS Server Authentication
 
-Client xác minh certificate của broker và mã hóa kết nối. Ví dụ cấu hình client:
+Clients verify the broker's certificate and encrypt the connection. Example client configuration:
 
 ~~~properties
 security.protocol=SSL
@@ -139,13 +139,13 @@ ssl.endpoint.identification.algorithm=https
 ssl.enabled.protocols=TLSv1.2,TLSv1.3
 ~~~
 
-ssl.endpoint.identification.algorithm=https bật hostname verification. Đây là mặc định của Kafka client từ Kafka 2.0; giữ xác minh hostname để certificate phải khớp DNS/IP mà client kết nối. Không tắt bằng chuỗi rỗng chỉ để bỏ qua lỗi SAN.
+`ssl.endpoint.identification.algorithm=https` enables hostname verification. This has been the default for Kafka clients since Kafka 2.0; keep hostname verification enabled so certificates must match the DNS/IP the client connects to. Never disable it with an empty string just to bypass SAN errors.
 
-Certificate của broker cần có SAN khớp hostname/IP được quảng bá trong advertised.listeners. Nếu client kết nối broker-1.kafka.internal, SAN phải có DNS name đó. Nếu client kết nối bằng IP, SAN phải có IP tương ứng.
+Broker certificates need SANs matching hostnames/IPs published in `advertised.listeners`. If a client connects to `broker-1.kafka.internal`, the SAN must include that DNS name. If a client connects by IP, the SAN must include that IP.
 
 ### 3.2. mTLS
 
-Với mTLS, client cũng có keystore chứa private key và certificate:
+With mTLS, the client also has a keystore containing its private key and certificate:
 
 ~~~properties
 security.protocol=SSL
@@ -159,13 +159,13 @@ ssl.keystore.password=<INJECTED_AT_RUNTIME>
 ssl.key.password=<INJECTED_AT_RUNTIME>
 ~~~
 
-Trên broker listener, đặt ssl.client.auth=required để bắt buộc client có certificate được tin cậy. Nếu dùng listener riêng, cấu hình theo prefix listener.name.<listener>.ssl.client.auth. Kafka khuyến cáo tránh requested vì client không có certificate vẫn có thể kết nối thành công, dễ tạo cảm giác sai rằng mTLS đã được bắt buộc.
+On the broker listener, set `ssl.client.auth=required` to mandate a trusted client certificate. If using separate listeners, configure via `listener.name.<listener>.ssl.client.auth`. Kafka recommends avoiding `requested`, because clients without certificates can still connect, creating a false impression that mTLS is enforced.
 
-Broker cần truststore chứa CA ký client certificate. Trong cluster nội bộ, certificate của broker cũng cần phù hợp cả serverAuth và clientAuth nếu broker vừa đóng vai server vừa đóng vai client trong giao tiếp giữa các broker.
+Brokers need a truststore containing the CA signing client certificates. Inside a cluster, broker certificates must also be valid for both `serverAuth` and `clientAuth` if brokers act as both server and client during inter-broker communication.
 
-### 3.3. TLS broker configuration
+### 3.3. Broker TLS Configuration
 
-Ví dụ cấu hình minh họa cho broker:
+Illustrative broker configuration:
 
 ~~~properties
 listeners=INTERNAL://:9093,EXTERNAL://:9094
@@ -185,24 +185,24 @@ listener.name.external.ssl.client.auth=required
 ssl.enabled.protocols=TLSv1.2,TLSv1.3
 ~~~
 
-Đây là ví dụ cấu hình listener, không phải file production hoàn chỉnh. Cần cấu hình riêng SASL mechanism/JAAS cho listener, inter-broker protocol, controller listener của KRaft và các listener thực tế của cluster.
+This is an example listener configuration, not a complete production file. You must separately configure SASL mechanisms/JAAS per listener, the inter-broker protocol, the KRaft controller listener, and all actual cluster listeners.
 
-Kafka hỗ trợ JKS, PKCS12 và PEM với default SSL engine factory hiện đại. Với PEM, private key được đặt trong ssl.keystore.key, certificate chain trong ssl.keystore.certificate.chain và CA certificate trong ssl.truststore.certificates. ssl.keystore.password và ssl.truststore.password không dùng cho PEM; nếu private key PEM được mã hóa, dùng ssl.key.password.
+Kafka supports JKS, PKCS12, and PEM with the modern default SSL engine factory. With PEM, the private key goes into `ssl.keystore.key`, the certificate chain into `ssl.keystore.certificate.chain`, and CA certificates into `ssl.truststore.certificates`. `ssl.keystore.password` and `ssl.truststore.password` are not used for PEM; if the PEM private key is encrypted, use `ssl.key.password`.
 
-Với JKS/PKCS12, ssl.keystore.password mở keystore, còn ssl.key.password mở private key. Hai giá trị có thể giống hoặc khác nhau. Không mặc định rằng chỉ cần rotate một password là đã rotate certificate.
+With JKS/PKCS12, `ssl.keystore.password` opens the keystore while `ssl.key.password` unlocks the private key. The two values may be identical or different. Do not assume rotating one password rotates the certificate itself.
 
-## 4. SASL và credential
+## 4. SASL and Credentials
 
-SASL xác thực principal thông qua cơ chế được bật trên listener. Kafka hỗ trợ các cơ chế phổ biến:
+SASL authenticates principals through mechanisms enabled on the listener. Common Kafka mechanisms:
 
-| Cơ chế | Cách xác thực | Lưu ý |
+| Mechanism | Authentication method | Notes |
 |---|---|---|
-| PLAIN | Username/password | Chỉ dùng qua TLS để bảo vệ password trên đường truyền |
-| SCRAM-SHA-256 / SCRAM-SHA-512 | Challenge-response dùng salted verifier | Nên kết hợp TLS; phù hợp service account |
-| OAUTHBEARER | OAuth bearer token/JWT | Dùng token ngắn hạn, issuer/audience đúng và cơ chế refresh production |
-| GSSAPI (Kerberos) | Ticket/keytab | Phù hợp môi trường có Kerberos/KDC |
+| `PLAIN` | Username/password | Use only over TLS to protect passwords in transit |
+| `SCRAM-SHA-256` / `SCRAM-SHA-512` | Challenge-response using salted verifiers | Should pair with TLS; well suited to service accounts |
+| `OAUTHBEARER` | OAuth bearer token/JWT | Use short-lived tokens, accurate issuer/audience, and production refresh |
+| `GSSAPI` (Kerberos) | Ticket/keytab | Suited to Kerberos/KDC environments |
 
-Ví dụ client dùng SCRAM qua TLS:
+Example client using SCRAM over TLS:
 
 ~~~properties
 security.protocol=SASL_SSL
@@ -215,107 +215,107 @@ ssl.truststore.password=<INJECTED_AT_RUNTIME>
 ssl.endpoint.identification.algorithm=https
 ~~~
 
-Các chuỗi INJECTED_AT_RUNTIME là placeholder của ví dụ. Kafka client không tự mở rộng cú pháp ENV_VAR hoặc placeholder tùy ý trong file properties. Ứng dụng hoặc nền tảng triển khai phải lấy secret từ secret manager rồi dựng Properties trước khi tạo Producer/Consumer. Không ghi Properties đã render ra log.
+Strings like `INJECTED_AT_RUNTIME` are example placeholders. Kafka clients do not automatically expand arbitrary `ENV_VAR` syntax or placeholders inside properties files. Applications or deployment platforms must retrieve secrets from a secret manager and construct `Properties` before creating Producers/Consumers. Never log rendered `Properties`.
 
-### 4.1. SCRAM trong KRaft
+### 4.1. SCRAM in KRaft
 
-Trong KRaft, triển khai mặc định của Kafka lưu SCRAM credential trong metadata log. Broker không lưu password thô; nó lưu salted credential material như salt, iteration count, StoredKey và ServerKey.
+In KRaft, Kafka's default implementation stores SCRAM credentials in the metadata log. Brokers do not store raw passwords; they store salted credential material such as salt, iteration count, `StoredKey`, and `ServerKey`.
 
-Kafka hỗ trợ SCRAM-SHA-256 và SCRAM-SHA-512. Cấu hình credential có thể được tạo ban đầu bằng kafka-storage.sh khi format storage hoặc được tạo/cập nhật động bằng kafka-configs.sh sau khi cluster chạy. Credential dùng cho inter-broker authentication phải được chuẩn bị trước khi broker khởi động.
+Kafka supports `SCRAM-SHA-256` and `SCRAM-SHA-512`. Initial credentials can be created via `kafka-storage.sh` when formatting storage, or created/updated dynamically via `kafka-configs.sh` once the cluster is running. Credentials used for inter-broker authentication must be prepared before brokers start.
 
-SCRAM phải đi cùng TLS. Nếu không mã hóa đường truyền, attacker có thể quan sát quá trình trao đổi và thực hiện tấn công từ điển/offline tùy điều kiện.
+SCRAM must be paired with TLS. Without transport encryption, attackers can observe the exchange and attempt offline dictionary attacks depending on conditions.
 
-Ví dụ tạo credential cho user mới trong cluster đang chạy:
+Example creating credentials for a new user on a running cluster:
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server broker-1:9092 --alter --add-config 'SCRAM-SHA-512=[iterations=8192,password=<SECRET_FROM_SECURE_ADMIN_WORKFLOW>]' --entity-type users --entity-name svc-orders-v2 --command-config admin.properties
 ~~~
 
-Đây là cú pháp minh họa. Không paste password thật vào command history, terminal recording, process list hoặc ticket. Trong production, dùng quy trình quản trị secret-safe để truyền password; admin.properties cũng phải được bảo vệ như một secret.
+This is illustrative syntax. Never paste real passwords into command history, terminal recordings, process lists, or tickets. In production, use a secret-safe administrative workflow to supply passwords; `admin.properties` must itself be protected like a secret.
 
-Kiểm tra metadata credential đã tồn tại:
+Verify existing credential metadata:
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server broker-1:9092 --describe --entity-type users --entity-name svc-orders-v2 --command-config admin.properties
 ~~~
 
-Không có API nào cho phép đọc lại password gốc từ SCRAM metadata. Nếu quên password, hãy rotate bằng credential mới thay vì tìm cách trích xuất.
+There is no API to read back the original password from SCRAM metadata. If a password is forgotten, rotate it with a new credential rather than trying to extract it.
 
 ### 4.2. SASL/PLAIN
 
-PLAIN gửi username/password trong SASL exchange. Chỉ sử dụng qua SASL_SSL, không dùng SASL_PLAINTEXT trên mạng không tin cậy. Trong môi trường production, có thể dùng callback handler để lấy và xác minh password từ nguồn bên ngoài thay vì lưu password rõ trong JAAS file.
+`PLAIN` sends username/password inside the SASL exchange. Use it only over `SASL_SSL`, never over `SASL_PLAINTEXT` on untrusted networks. In production, a callback handler can retrieve and verify passwords from an external source instead of storing plaintext passwords in JAAS configs.
 
 ### 4.3. OAUTHBEARER
 
-OAuth phù hợp khi tổ chức đã có Identity Provider và muốn cấp token ngắn hạn. Broker cần xác minh token theo issuer, audience, chữ ký và thời gian hợp lệ. Client phải refresh token trước khi hết hạn.
+OAuth fits when an organization already has an Identity Provider and wants short-lived tokens. Brokers must verify tokens by issuer, audience, signature, and validity window. Clients must refresh tokens before expiration.
 
-Không dùng unsecured JWT implementation mặc định của Kafka cho production; implementation này chỉ phù hợp dev/test. Production cần built-in JWT retriever được hỗ trợ hoặc callback handler tùy chỉnh để lấy và xác minh token an toàn.
+Never use Kafka's default unsecured JWT implementation in production; it is suitable only for dev/test. Production requires a supported built-in JWT retriever or custom callback handler to retrieve and verify tokens securely.
 
-Nếu dùng client_credentials, client có thể lấy token bằng client secret hoặc client assertion. Client assertion dùng private key ký JWT ngắn hạn, giúp private key không phải gửi tới Identity Provider. Dù vậy, private key và client secret vẫn cần secret lifecycle, access control và rotation.
+With `client_credentials`, clients can fetch tokens using a client secret or client assertion. Client assertions sign a short-lived JWT with a private key so the private key is never transmitted to the Identity Provider. Even so, private keys and client secrets still require lifecycle management, access controls, and rotation.
 
-## 5. Authorization bằng ACL
+## 5. Authorization with ACLs
 
-Authentication tạo ra KafkaPrincipal; authorization quyết định principal được phép thực hiện operation nào trên resource nào.
+Authentication yields a `KafkaPrincipal`; authorization decides which operations that principal may perform on which resources.
 
-Trong KRaft, Kafka cung cấp StandardAuthorizer. Cấu hình này phải có trên tất cả node tham gia cluster metadata, gồm broker, controller và node kết hợp:
+In KRaft, Kafka provides `StandardAuthorizer`. This configuration must appear on all nodes participating in cluster metadata, including brokers, controllers, and combined nodes:
 
 ~~~properties
 authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
 ~~~
 
-ACL có thể áp dụng cho Topic, Group, Cluster, TransactionalId, DelegationToken và User. Dùng principal theo service và cấp operation tối thiểu.
+ACLs can apply to `Topic`, `Group`, `Cluster`, `TransactionalId`, `DelegationToken`, and `User`. Use per-service principals and grant minimal operations.
 
-Ví dụ cấp quyền producer trên topic:
+Example granting producer permissions on a topic:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server broker-1:9092 --add --allow-principal User:svc-orders-producer --producer --topic orders.v1 --command-config admin.properties
 ~~~
 
-Ví dụ cấp quyền consumer trên topic và group:
+Example granting consumer permissions on a topic and group:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server broker-1:9092 --add --allow-principal User:svc-inventory-consumer --consumer --topic orders.v1 --group inventory-service --command-config admin.properties
 ~~~
 
-Kiểm tra ACL của topic:
+Inspecting a topic's ACLs:
 
 ~~~bash
 bin/kafka-acls.sh --bootstrap-server broker-1:9092 --list --topic orders.v1 --command-config admin.properties
 ~~~
 
-Với producer dùng transactional.id, Kafka Streams, Connect hoặc service quản trị, cần cấp thêm quyền cho transactional ID, internal topics, consumer group và cluster operations tương ứng. Không sao chép nguyên ACL của admin sang mọi service chỉ để làm cho ứng dụng chạy.
+For producers using `transactional.id`, Kafka Streams, Connect, or management services, grant additional permissions for transactional IDs, internal topics, consumer groups, and cluster operations as needed. Never copy admin ACLs to every service just to make an application run.
 
-### 5.1. Default deny trong KRaft
+### 5.1. Default Deny in KRaft
 
-Nếu không cấu hình authorizer, các principal đã xác thực có thể có quyền rộng trên cluster. Nếu cấu hình StandardAuthorizer nhưng không có ACL khớp resource, quyền truy cập bị từ chối, ngoại trừ principal trong super.users.
+Without an authorizer configured, authenticated principals may have broad cluster permissions. With `StandardAuthorizer` configured, if no ACL matches a resource, access is denied except for principals in `super.users`.
 
-super.users bỏ qua ACL check; xem danh sách này như root account. Không đưa tài khoản ứng dụng thường vào đây. allow.everyone.if.no.acl.found=true mở resource chưa có ACL cho mọi principal, chỉ nên dùng trong giai đoạn migration có kiểm soát và không giữ làm trạng thái production lâu dài.
+`super.users` bypasses ACL checks; treat this list like root accounts. Never put normal application accounts here. `allow.everyone.if.no.acl.found=true` opens resources lacking ACLs to every principal and should be used only during a controlled migration, never kept as a long-term production state.
 
-### 5.2. Broker, controller và service principal
+### 5.2. Broker, Controller, and Service Principals
 
-Trong KRaft, cần bảo vệ cả:
+In KRaft, protect all of:
 
-- Client-facing listener.
-- Inter-broker listener.
-- Controller listener.
-- Kết nối broker-controller.
-- Kết nối công cụ quản trị.
-- Kết nối Connect/Streams/MirrorMaker.
+- Client-facing listeners.
+- Inter-broker listeners.
+- Controller listeners.
+- Broker-controller connections.
+- Admin tool connections.
+- Connect/Streams/MirrorMaker connections.
 
-Không để controller listener công khai cho client nghiệp vụ. Dùng network segmentation và principal riêng cho broker/controller. Nếu cấu hình custom principal builder, kiểm tra khả năng serialize/deserialize principal khi broker forward request tới KRaft controller.
+Never expose the controller listener to business clients. Use network segmentation and dedicated principals for brokers/controllers. If configuring a custom principal builder, verify principal serialization/deserialization when brokers forward requests to KRaft controllers.
 
-## 6. Lưu secret trong Kafka Connect và ứng dụng Java
+## 6. Storing Secrets in Kafka Connect and Java Applications
 
-### 6.1. Kafka Connect ConfigProvider
+### 6.1. Kafka Connect `ConfigProvider`
 
-Kafka Connect hỗ trợ ConfigProvider để lấy password, API key và credential từ nguồn ngoài. Các provider tích hợp gồm:
+Kafka Connect supports `ConfigProvider` to fetch passwords, API keys, and credentials from external sources. Built-in providers include:
 
-- FileConfigProvider: đọc properties file được mount.
-- DirectoryConfigProvider: đọc nội dung file theo key trong thư mục.
-- EnvVarConfigProvider: đọc environment variable.
-- Custom ConfigProvider: tích hợp Vault hoặc secret service riêng.
+- `FileConfigProvider`: reads mounted properties files.
+- `DirectoryConfigProvider`: reads file contents keyed by filename in a directory.
+- `EnvVarConfigProvider`: reads environment variables.
+- Custom `ConfigProvider`: integrates with Vault or a custom secret service.
 
-Ví dụ cấu hình worker:
+Example worker configuration:
 
 ~~~properties
 config.providers=fileProvider,envProvider
@@ -327,22 +327,22 @@ config.providers.envProvider.class=org.apache.kafka.common.config.provider.EnvVa
 config.providers.envProvider.param.allowlist.pattern=^KAFKA_CONNECT_.*
 ~~~
 
-Connector có thể tham chiếu credential trong file properties:
+Connectors can reference credentials in properties files:
 
 ~~~properties
 database.user=${fileProvider:/run/secrets/connect/orders-db.properties:username}
 database.password=${fileProvider:/run/secrets/connect/orders-db.properties:password}
 ~~~
 
-File secret cần quyền đọc giới hạn cho user chạy Connect. Dùng allowed.paths hoặc allowlist.pattern để thu hẹp phạm vi provider được phép truy cập. Không đưa secret vào plugin.path; Connect cần đọc đường dẫn plugin trước khi ConfigProvider được khởi tạo.
+Secret files must restrict read permissions to the user running Connect. Use `allowed.paths` or `allowlist.pattern` to narrow provider access scope. Do not place secrets on `plugin.path`; Connect reads plugin paths before `ConfigProvider` is initialized.
 
-ConfigProvider là cơ chế của Kafka Connect, không phải cú pháp nội suy mặc định của mọi Kafka Java client. Với Producer/Consumer/Streams, ứng dụng phải lấy secret từ secret manager hoặc runtime injection rồi truyền giá trị vào cấu hình client.
+`ConfigProvider` is a Kafka Connect mechanism, not a default interpolation syntax across all Kafka Java clients. For Producer/Consumer/Streams, applications must retrieve secrets from a secret manager or runtime injection and pass the values into client configuration.
 
-### 6.2. Secret cho Java/Spring
+### 6.2. Secrets for Java/Spring
 
-Ứng dụng Java nên có một lớp cấu hình chịu trách nhiệm lấy secret và dựng Kafka Properties. Có thể tích hợp Spring Cloud Vault, cloud secret manager, Kubernetes volume hoặc custom provider.
+Java applications should centralize a configuration layer responsible for loading secrets and constructing Kafka `Properties`. This can integrate with Spring Cloud Vault, cloud secret managers, Kubernetes volumes, or custom providers.
 
-Ví dụ cấu hình không chứa password thật:
+Example configuration free of real passwords:
 
 ~~~java
 Properties kafkaProperties = new Properties();
@@ -353,7 +353,7 @@ kafkaProperties.put("sasl.mechanism", "SCRAM-SHA-512");
 String username = secretProvider.read("kafka/orders/username");
 String password = secretProvider.read("kafka/orders/password");
 
-// Hàm buildJaasConfig phải escape chuỗi theo cú pháp JAAS.
+// buildJaasConfig must escape strings according to JAAS syntax.
 kafkaProperties.put(
         "sasl.jaas.config",
         buildJaasConfig(username, password));
@@ -362,28 +362,28 @@ KafkaProducer<String, String> producer =
         new KafkaProducer<>(kafkaProperties);
 ~~~
 
-buildJaasConfig cần escape dấu nháy, dấu gạch chéo và ký tự đặc biệt đúng cú pháp JAAS; không nối chuỗi tùy tiện với password chưa escape. Không log kafkaProperties, sasl.jaas.config hoặc exception có thể chứa credential.
+`buildJaasConfig` must properly escape quotes, backslashes, and special characters per JAAS syntax; never concatenate unescaped passwords carelessly. Never log `kafkaProperties`, `sasl.jaas.config`, or exceptions that could contain credentials.
 
-Producer/Consumer đã được tạo không tự nhận secret mới chỉ vì secret manager đã cập nhật. Với cách triển khai đơn giản, rolling restart service hoặc recreate client sau khi đọc secret mới. Nếu cần reload không gián đoạn, thiết kế lifecycle manager để tạo client mới, chuyển traffic, drain client cũ rồi close.
+Existing Producer/Consumer instances do not automatically adopt a new secret merely because the secret manager was updated. In simpler setups, perform a rolling service restart or recreate clients after reading new secrets. If zero-downtime reload is required, design a lifecycle manager to instantiate new clients, shift traffic, drain old clients, and close them.
 
-### 6.3. Secret trong REST API và connector config
+### 6.3. Secrets in REST APIs and Connector Configs
 
-Kafka Connect REST API có thể nhận connector config chứa password hoặc reference của ConfigProvider. Giới hạn quyền gọi REST API, dùng TLS và authentication ở mạng quản trị, không public endpoint ra Internet.
+The Kafka Connect REST API can accept connector configs containing passwords or `ConfigProvider` references. Restrict REST API access, enforce TLS and authentication on the management network, and never expose the endpoint to the Internet.
 
-Không giả định password được mask trong REST response, log hoặc config dump ở mọi phiên bản/plugin. Dùng provider reference, hạn chế quyền truy cập worker config topic và không bật debug logging có thể in credential.
+Do not assume passwords are masked in REST responses, logs, or config dumps across all versions/plugins. Use provider references, restrict access to the worker config topic, and never enable debug logging that could print credentials.
 
-## 7. Quy trình xoay vòng SCRAM credential
+## 7. SCRAM Credential Rotation Workflow
 
-Xoay vòng credential có thể thực hiện theo hai cách:
+Credential rotation can be done in two ways:
 
-1. Cập nhật password của cùng một username.
-2. Tạo principal mới, cấp cùng quyền, chuyển client sang principal mới rồi thu hồi principal cũ.
+1. Updating the password of the same username.
+2. Creating a new principal, granting the same permissions, migrating clients to the new principal, and then revoking the old principal.
 
-Cách thứ hai hỗ trợ overlap và rollback tốt hơn vì hai principal có thể cùng tồn tại trong giai đoạn chuyển đổi. Kafka SCRAM lưu một credential cho mỗi user/mechanism; không nên giả định cùng username có thể đồng thời chấp nhận hai password khác nhau.
+The second approach supports overlap and rollback better because both principals can coexist during transition. Kafka SCRAM stores one credential per user/mechanism; do not assume one username can simultaneously accept two different passwords.
 
-### 7.1. Rotation không gián đoạn bằng principal mới
+### 7.1. Zero-Downtime Rotation with a New Principal
 
-Giả sử service đang dùng svc-orders-v1:
+Suppose a service currently uses `svc-orders-v1`:
 
 ~~~mermaid
 sequenceDiagram
@@ -392,93 +392,93 @@ sequenceDiagram
     participant S as Secret Manager
     participant C as Orders Service
 
-    A->>K: Tạo SCRAM user svc-orders-v2
-    A->>K: Cấp ACL tương đương và tối thiểu
-    A->>S: Lưu credential v2
-    S->>C: Cấp secret v2
-    C->>K: Kết nối bằng svc-orders-v2
-    C->>K: Produce/consume kiểm tra thành công
-    A->>K: Thu hồi ACL và credential v1
+    A->>K: Create SCRAM user svc-orders-v2
+    A->>K: Grant minimal equivalent ACLs
+    A->>S: Store v2 credential
+    S->>C: Deliver v2 secret
+    C->>K: Connect using svc-orders-v2
+    C->>K: Verify produce/consume succeeds
+    A->>K: Revoke v1 ACLs and credential
 ~~~
 
-Các bước thực hiện:
+Execution steps:
 
-1. Kiểm kê service, group, topic, transactional ID và ACL của principal cũ.
-2. Tạo principal SCRAM mới với password ngẫu nhiên đủ mạnh.
-3. Cấp ACL tối thiểu tương đương với chức năng thật của service.
-4. Lưu credential mới vào secret manager dưới version mới.
-5. Cập nhật deployment để service đọc secret mới.
-6. Rolling restart hoặc recreate Kafka client để tạo connection bằng credential mới.
-7. Xác minh authentication, produce/consume, lag, error rate và audit log.
-8. Theo dõi một khoảng thời gian đủ dài để chắc chắn không còn instance dùng principal cũ.
-9. Thu hồi ACL và xóa SCRAM mechanism của principal cũ.
-10. Đánh dấu rotation hoàn tất, lưu audit event và thời điểm revoke.
+1. Inventory services, groups, topics, transactional IDs, and ACLs of the old principal.
+2. Create a new SCRAM principal with a strong random password.
+3. Grant minimal ACLs matching the service's real responsibilities.
+4. Store the new credential in the secret manager under a new version.
+5. Update the deployment so the service reads the new secret.
+6. Perform a rolling restart or recreate Kafka clients to open connections with the new credential.
+7. Verify authentication, produce/consume, lag, error rates, and audit logs.
+8. Monitor long enough to confirm no instances remain on the old principal.
+9. Revoke ACLs and delete the SCRAM mechanism of the old principal.
+10. Mark rotation complete and record an audit event with the revocation timestamp.
 
-Nếu service cũ vẫn còn connection mở, việc xóa credential không nhất thiết làm connection đó bị ngắt ngay lập tức. Chủ động recycle client/connection và kiểm tra telemetry để xác nhận principal cũ không còn được dùng.
+If an old service still holds open connections, deleting the credential does not necessarily drop those connections immediately. Actively recycle clients/connections and check telemetry to confirm the old principal is no longer used.
 
-### 7.2. Cập nhật password cùng username
+### 7.2. Updating the Password on the Same Username
 
-Kafka hỗ trợ cập nhật SCRAM credential động bằng kafka-configs.sh; credential mới được dùng để xác thực các connection mới. Tuy nhiên, client đang dùng password cũ có thể không tạo được connection mới sau khi password bị thay.
+Kafka supports dynamic SCRAM credential updates via `kafka-configs.sh`; the new credential validates new connections. However, clients using the old password may fail to open new connections once the password changes.
 
-Chỉ dùng cách này khi đã có kế hoạch phối hợp client rollout hoặc chấp nhận một cửa sổ gián đoạn. Nếu cần overlap, hãy tạo principal mới như quy trình trên.
+Use this method only when client rollout timing is coordinated or a maintenance window is acceptable. If overlap is needed, create a new principal as described above.
 
-### 7.3. Xoay vòng credential broker/inter-broker
+### 7.3. Rotating Broker/Inter-Broker Credentials
 
-Credential giữa broker và controller là credential hạ tầng, không giống credential của ứng dụng. Chúng có thể ảnh hưởng quorum, replication, controller communication và khả năng khởi động cluster.
+Credentials between brokers and controllers are infrastructure credentials, unlike application credentials. They affect quorum, replication, controller communication, and cluster startup.
 
-Lập kế hoạch riêng:
+Plan separately:
 
-- Chuẩn bị credential/JAAS cho mọi broker và controller liên quan.
-- Kiểm tra listener và SASL mechanism đang dùng.
-- Xác nhận mọi node có thể xác thực với credential mới trước khi thu hồi credential cũ.
-- Thực hiện rolling theo thứ tự và quy trình phù hợp với topology KRaft.
-- Theo dõi quorum, under-replicated partitions, request failures và controller logs.
-- Không xóa credential cũ cho đến khi mọi node đã chuyển thành công.
+- Prepare credentials/JAAS for every relevant broker and controller.
+- Inspect active listeners and SASL mechanisms.
+- Confirm every node can authenticate with new credentials before revoking old ones.
+- Execute rolling steps in an order suited to the KRaft topology.
+- Monitor quorum, under-replicated partitions, request failures, and controller logs.
+- Never delete old credentials until all nodes have successfully switched.
 
-Credential inter-broker ban đầu phải được chuẩn bị trước khi broker khởi động. Không chạy kafka-storage.sh format trên storage đã dùng chỉ để rotate password; format là thao tác khởi tạo storage, không phải quy trình rotation.
+Initial inter-broker credentials must be prepared before brokers start. Never run `kafka-storage.sh format` on an existing storage directory just to rotate a password; formatting initializes storage and is not a rotation procedure.
 
-## 8. Quy trình xoay vòng TLS certificate
+## 8. TLS Certificate Rotation Workflow
 
-Certificate rotation cần quản lý cả leaf certificate, private key, CA chain, truststore và các connection đang mở.
+Certificate rotation requires managing leaf certificates, private keys, CA chains, truststores, and open connections.
 
-### 8.1. Inventory trước khi rotate
+### 8.1. Inventory Before Rotating
 
-Liệt kê:
+List:
 
-- Certificate của từng broker và controller.
-- Certificate của client nếu dùng mTLS.
-- CA root và intermediate CA đang được trust.
-- Listener sử dụng certificate nào: external, internal, inter-broker, controller.
-- Service nào kết nối tới listener đó.
-- SAN cần có theo DNS/IP trong advertised.listeners.
-- Ngày hết hạn và owner của từng certificate.
+- Certificates on every broker and controller.
+- Client certificates if using mTLS.
+- Trusted root and intermediate CAs.
+- Which listener uses each certificate: external, internal, inter-broker, controller.
+- Which services connect to each listener.
+- Required SANs matching DNS/IPs in `advertised.listeners`.
+- Expiration dates and owners of every certificate.
 
-Kiểm tra cả Connect, Streams, MirrorMaker, AdminClient, monitoring exporter, CLI và công cụ vận hành. Chỉ kiểm tra broker certificate là chưa đủ vì client mTLS cũng có thể sắp hết hạn.
+Inspect Connect, Streams, MirrorMaker, `AdminClient`, monitoring exporters, CLIs, and operational tools too. Checking only broker certificates is insufficient because mTLS client certificates can also expire.
 
-### 8.2. Trust overlap khi đổi CA
+### 8.2. Trust Overlap When Changing CAs
 
-Khi chuyển từ CA cũ sang CA mới, không thay truststore và certificate trong cùng một bước. Dùng giai đoạn overlap:
+When transitioning from an old CA to a new CA, never swap truststores and certificates in a single step. Use an overlap phase:
 
-1. Phát hành CA mới và phân phối CA certificate mới tới truststore của broker, controller, client và các service cần xác minh certificate.
-2. Giữ CA cũ trong truststore trong thời gian chuyển đổi.
-3. Phát hành leaf certificate mới từ CA mới, có SAN, key usage, extended key usage và chain hợp lệ.
-4. Cập nhật broker certificate từng node/listener; sau đó cập nhật client certificate nếu dùng mTLS.
-5. Tạo connection mới và kiểm tra handshake, hostname verification, authentication và ACL.
-6. Drain/restart các client còn giữ TLS connection cũ.
-7. Chỉ gỡ CA cũ sau khi xác nhận không còn certificate cũ và không còn client phụ thuộc CA đó.
+1. Issue the new CA and distribute the new CA certificate to truststores of brokers, controllers, clients, and services verifying certificates.
+2. Keep the old CA in truststores during transition.
+3. Issue new leaf certificates from the new CA with valid SANs, key usage, extended key usage, and chain.
+4. Update broker certificates per node/listener; then update client certificates if using mTLS.
+5. Open new connections and verify handshakes, hostname verification, authentication, and ACLs.
+6. Drain/restart clients still holding older TLS connections.
+7. Remove the old CA only after confirming no old certificates remain and no clients depend on it.
 
-Nếu leaf certificate mới vẫn do cùng CA ký, việc thay keystore thường đơn giản hơn. Khi thay CA, trust overlap là bước quan trọng để tránh broker hoặc client không tin certificate của peer trong giai đoạn đổi CA.
+If new leaf certificates are still signed by the same CA, updating keystores is usually simpler. When changing CAs, trust overlap is essential to keep brokers and clients trusting each other's certificates mid-migration.
 
-### 8.3. Xoay vòng keystore broker
+### 8.3. Rotating Broker Keystores
 
-Kafka 4.4 hỗ trợ cập nhật động keystore của listener đang tồn tại mà không cần restart broker. Các config được cập nhật theo từng broker và phải có prefix listener.name.<listener>.:
+Kafka 4.4 supports dynamically updating keystores of existing listeners without restarting brokers. Settings are updated per broker and must carry the `listener.name.<listener>.` prefix:
 
-- ssl.keystore.type
-- ssl.keystore.location
-- ssl.keystore.password
-- ssl.key.password
+- `ssl.keystore.type`
+- `ssl.keystore.location`
+- `ssl.keystore.password`
+- `ssl.key.password`
 
-Ví dụ cấu hình đích cho listener external:
+Example target configuration for the `external` listener:
 
 ~~~properties
 listener.name.external.ssl.keystore.type=PKCS12
@@ -487,284 +487,284 @@ listener.name.external.ssl.keystore.password=<INJECTED_AT_RUNTIME>
 listener.name.external.ssl.key.password=<INJECTED_AT_RUNTIME>
 ~~~
 
-Đây là các giá trị cần áp dụng bằng dynamic per-broker configuration workflow, không phải chỉ sửa file server.properties rồi chờ broker tự đọc lại. Dùng kafka-configs.sh hoặc AdminClient theo quy trình quản trị để cập nhật từng broker và kiểm tra kết quả.
+These values must be applied through the dynamic per-broker configuration workflow, not merely by editing `server.properties` and waiting for brokers to reread it. Use `kafka-configs.sh` or `AdminClient` per admin workflow to update each broker and verify the result.
 
-Với inter-broker listener, broker chỉ cho phép thay keystore nếu certificate mới được trust bởi truststore đang cấu hình cho listener. Để tránh client authentication failure khi thay leaf certificate bằng dynamic update, Kafka docs yêu cầu certificate mới được ký bởi cùng CA đã ký certificate cũ. Nếu đổi CA, thực hiện trust overlap trước.
+For inter-broker listeners, brokers permit replacing the keystore only if the new certificate is trusted by the currently configured listener truststore. To prevent client authentication failures when dynamically replacing leaf certificates, Kafka docs require the new certificate to be signed by the same CA as the old one. If changing CAs, perform trust overlap first.
 
-### 8.4. Xoay vòng truststore broker
+### 8.4. Rotating Broker Truststores
 
-Kafka 4.4 cũng hỗ trợ cập nhật động truststore của listener đang tồn tại:
+Kafka 4.4 also supports dynamically updating truststores of existing listeners:
 
-- ssl.truststore.type
-- ssl.truststore.location
-- ssl.truststore.password
+- `ssl.truststore.type`
+- `ssl.truststore.location`
+- `ssl.truststore.password`
 
-Truststore mới được dùng để xác thực các connection mới. Với inter-broker listener, keystore hiện tại phải được trust bởi truststore mới. Không loại CA đang ký certificate của broker/client còn hoạt động.
+The new truststore validates new connections. For inter-broker listeners, the current keystore must be trusted by the new truststore. Never remove a CA still signing active broker/client certificates.
 
-Thay truststore chỉ áp dụng cho connection mới; connection TLS đã thiết lập không tự động handshake lại. Cần kiểm tra client reconnect hoặc chủ động recycle connection theo kế hoạch.
+Truststore changes apply only to new connections; established TLS connections do not automatically re-handshake. Monitor client reconnects or recycle connections on schedule.
 
-### 8.5. Xoay vòng certificate phía client
+### 8.5. Rotating Client-Side Certificates
 
-Client certificate thường được đọc khi Kafka client tạo SSL context. Sau khi secret manager cập nhật file keystore, ứng dụng cần tạo Kafka client mới hoặc restart theo rolling plan để dùng certificate mới.
+Client certificates are typically loaded when the Kafka client builds its SSL context. After the secret manager updates the keystore file, the application must instantiate a new Kafka client or follow a rolling restart plan to adopt the new certificate.
 
-Với mTLS, trình tự an toàn:
+With mTLS, a safe sequence is:
 
-1. Thêm CA mới vào truststore của broker.
-2. Cấp client certificate mới.
-3. Cập nhật file/secret của service.
-4. Rolling restart/recreate Kafka client.
-5. Kiểm tra principal mapping, ACL và handshake.
-6. Thu hồi certificate cũ sau khi toàn bộ instance chuyển xong.
-7. Gỡ CA cũ khỏi truststore khi không còn client nào cần.
+1. Add the new CA to broker truststores.
+2. Issue new client certificates.
+3. Update service secret files.
+4. Perform a rolling restart/recreate Kafka clients.
+5. Verify principal mapping, ACLs, and handshakes.
+6. Revoke old certificates once all instances have migrated.
+7. Remove the old CA from truststores once no clients require it.
 
-Không chỉ kiểm tra certificate còn hạn. Cần kiểm tra SAN, issuer, chain, key usage, extended key usage và thuật toán được JVM/Kafka chấp nhận.
+Do not check expiration alone. Verify SANs, issuer, chain, key usage, extended key usage, and algorithms accepted by JVM/Kafka.
 
-## 9. Kiểm tra certificate và kết nối
+## 9. Verifying Certificates and Connections
 
-### 9.1. Xem certificate
+### 9.1. Inspecting a Certificate
 
 ~~~bash
 openssl x509 -in broker.crt -noout -subject -issuer -dates -ext subjectAltName -ext extendedKeyUsage
 ~~~
 
-Kiểm tra:
+Check:
 
-- notBefore và notAfter.
-- Subject và issuer.
-- SAN có DNS/IP đúng không.
-- Extended Key Usage có serverAuth/clientAuth phù hợp không.
-- Chain có intermediate CA cần thiết không.
+- `notBefore` and `notAfter`.
+- Subject and issuer.
+- Whether SAN contains the right DNS/IPs.
+- Whether Extended Key Usage includes `serverAuth`/`clientAuth` as required.
+- Whether the chain contains required intermediate CAs.
 
-### 9.2. Kiểm tra keystore PKCS12/JKS
+### 9.2. Inspecting a PKCS12/JKS Keystore
 
 ~~~bash
 keytool -list -v -keystore broker.p12 -storetype PKCS12
 ~~~
 
-Không đưa password thật vào command line nếu shell/process auditing có thể ghi lại. Dùng cơ chế nhập password an toàn hoặc secret-safe execution environment.
+Never pass real passwords on the command line if shell/process auditing records arguments. Use interactive prompts or a secret-safe execution environment.
 
-### 9.3. Kiểm tra TLS handshake
+### 9.3. Testing the TLS Handshake
 
 ~~~bash
 openssl s_client -connect broker-1.example.net:9094 -servername broker-1.example.net -verify_return_error -CAfile ca-chain.pem
 ~~~
 
--servername truyền SNI; -verify_return_error khiến lỗi xác minh CA được trả về rõ ràng. Kết quả cần xác nhận chain hợp lệ và certificate đúng hostname. Lệnh này kiểm tra TLS server side; nếu broker yêu cầu mTLS, cần thêm client certificate và private key phù hợp.
+`-servername` sends SNI; `-verify_return_error` returns CA verification failures explicitly. Results should confirm a valid chain and matching hostname. This checks the TLS server side; if the broker requires mTLS, also supply the client certificate and private key.
 
-### 9.4. Kiểm tra SCRAM/ACL
+### 9.4. Verifying SCRAM/ACLs
 
-Sau khi đổi credential:
+After changing credentials:
 
-1. Tạo kết nối mới bằng principal mới.
-2. Gửi một record vào topic được cấp quyền.
-3. Đọc record bằng consumer group đã cấp quyền.
-4. Thử truy cập topic ngoài phạm vi để xác nhận bị từ chối.
-5. Kiểm tra broker log để biết principal thực tế.
-6. Kiểm tra ACL và audit để chắc chắn principal cũ đã ngừng hoạt động.
+1. Open a new connection using the new principal.
+2. Produce a record to an authorized topic.
+3. Consume the record using an authorized consumer group.
+4. Attempt accessing an out-of-scope topic to verify denial.
+5. Check broker logs for the effective principal.
+6. Verify ACLs and audits to confirm the old principal is no longer active.
 
-Không chỉ kiểm tra client có thể bootstrap. Phải kiểm tra đúng operation nghiệp vụ như produce, consume, commit offset, transaction hoặc Connect task.
+Do not check only whether the client can bootstrap. Verify real business operations such as produce, consume, offset commit, transactions, or Connect tasks.
 
-## 10. Bảo mật Kafka Connect, Streams và KRaft
+## 10. Securing Kafka Connect, Streams, and KRaft
 
 ### 10.1. Kafka Connect
 
-Kafka Connect worker dùng client config để truy cập Kafka internal topics. Connector có thể có credential riêng để kết nối database, object storage hoặc API.
+Kafka Connect workers use client configs to access Kafka internal topics. Connectors can also carry separate credentials for databases, object storage, or APIs.
 
-- Bảo vệ worker config và REST API.
-- Dùng ConfigProvider để lấy connector secret từ nguồn ngoài.
-- Cấp ACL riêng cho config/offset/status topics và business topics.
-- Đồng bộ secret provider plugin và quyền file trên tất cả worker.
-- Tránh ghi connector config có resolved password vào log.
-- Rotate database credential của connector độc lập với Kafka worker credential.
+- Protect worker configs and the REST API.
+- Use `ConfigProvider` to load connector secrets externally.
+- Grant dedicated ACLs for config/offset/status topics and business topics.
+- Keep secret provider plugins and file permissions consistent across all workers.
+- Avoid logging connector configs containing resolved passwords.
+- Rotate connector database credentials independently from Kafka worker credentials.
 
 ### 10.2. Kafka Streams
 
-Kafka Streams sử dụng Kafka producer/consumer bên trong ứng dụng. Cấu hình security.protocol, SASL, TLS và credential provider phải được cấp như một client application bình thường.
+Kafka Streams uses internal Kafka producers/consumers inside the application. Security properties (`security.protocol`, SASL, TLS, credential providers) must be supplied just like any regular client application.
 
-Principal của Streams cần quyền đọc input topics, ghi output topics, truy cập consumer group và các internal repartition/changelog topics. Không dùng principal admin để tránh phải cấu hình ACL.
+The Streams principal needs permissions to read input topics, write output topics, access its consumer group, and use internal repartition/changelog topics. Never use an admin principal just to avoid configuring ACLs.
 
-### 10.3. KRaft controller và metadata
+### 10.3. KRaft Controllers and Metadata
 
-KRaft controller giữ metadata log chứa thông tin cluster như topic metadata, ACL và SCRAM credentials theo cơ chế mặc định. Bảo vệ controller listener và network giữa broker-controller; giới hạn truy cập storage, backup và host.
+KRaft controllers hold the metadata log containing cluster information such as topic metadata, ACLs, and SCRAM credentials under the default mechanism. Protect the controller listener and broker-controller network; restrict access to storage, backups, and hosts.
 
-Kafka không tự mã hóa log segment, index, snapshot hoặc controller metadata trên đĩa. Nếu yêu cầu bảo mật dữ liệu at rest, dùng encryption ở filesystem/block device hoặc storage layer, mã hóa backup và bảo vệ KMS key. TLS chỉ bảo vệ đường truyền.
+Kafka does not encrypt log segments, indexes, snapshots, or controller metadata on disk. If data-at-rest security is required, enable filesystem/block device or storage-layer encryption, encrypt backups, and protect KMS keys. TLS only protects data in transit.
 
-## 11. Lịch rotation và automation
+## 11. Rotation Schedules and Automation
 
-Không chờ tới ngày hết hạn mới bắt đầu rotate. Xây lịch theo loại credential:
+Do not wait until expiration day to start rotating. Schedule by credential type:
 
-| Tài sản | Tín hiệu cần rotate | Cách quản lý |
+| Asset | Trigger to rotate | How to manage |
 |---|---|---|
-| SCRAM password | Theo policy, nghi ngờ lộ hoặc thay owner | Principal mới/overlap, rolling client |
-| OAuth client secret | Gần hết hạn hoặc bị lộ | Tạo secret mới ở IdP, cập nhật client, revoke secret cũ |
-| OAuth token | Gần hết hạn | Refresh tự động trước expiry |
-| Broker certificate | Trước notAfter hoặc thay CA/key | Trust overlap, update keystore từng listener |
-| Client mTLS certificate | Trước notAfter hoặc thay identity | Trust overlap, rolling client |
-| CA root/intermediate | Theo PKI lifecycle | Phân phối trust trước, thay leaf sau, gỡ CA cũ cuối cùng |
-| Admin credential | Theo policy và khi có thay đổi nhân sự | Tách admin principal, audit và revoke |
+| SCRAM password | Per policy, suspected leak, or owner change | New principal/overlap, rolling clients |
+| OAuth client secret | Approaching expiry or compromise | Generate new secret in IdP, update clients, revoke old secret |
+| OAuth token | Approaching expiry | Automatic refresh before expiry |
+| Broker certificate | Before `notAfter` or CA/key change | Trust overlap, per-listener keystore update |
+| Client mTLS certificate | Before `notAfter` or identity change | Trust overlap, rolling clients |
+| Root/intermediate CA | Per PKI lifecycle | Distribute trust first, replace leaves next, remove old CA last |
+| Admin credential | Per policy and personnel changes | Separate admin principals, audit, and revoke |
 
-Automation nên:
+Automation should:
 
-- Đọc ngày hết hạn từ certificate inventory.
-- Cảnh báo trước các mốc 90/60/30/7 ngày theo policy.
-- Tạo ticket cho owner và gắn service phụ thuộc.
-- Tạo secret version mới, không ghi đè mù giá trị cũ.
-- Triển khai theo canary/rolling và xác minh từng broker/client.
-- Ghi audit event nhưng không ghi secret value.
-- Chỉ revoke bản cũ sau khi health check thành công.
+- Read expiration dates from certificate inventory.
+- Alert at 90/60/30/7-day thresholds per policy.
+- Create tickets for owners linked to dependent services.
+- Create new secret versions without blindly overwriting old values.
+- Deploy via canary/rolling stages and verify each broker/client.
+- Record audit events without logging secret values.
+- Revoke old versions only after health checks pass.
 
-Không rotate đồng loạt tất cả broker, controller và client trong một lần. Chia nhỏ phạm vi để có thể xác định node hoặc service gây lỗi và rollback.
+Never rotate all brokers, controllers, and clients at once. Break the scope into batches so faulty nodes or services can be isolated and rolled back.
 
-## 12. Xử lý khi secret hoặc certificate bị lộ
+## 12. Handling Compromised Secrets or Certificates
 
-Khi nghi ngờ credential bị lộ:
+When a credential compromise is suspected:
 
-1. Xác định principal, private key hoặc token nào bị ảnh hưởng.
-2. Xác định service, group, topic, listener và môi trường sử dụng.
-3. Tạo credential mới hoặc certificate mới từ nguồn tin cậy.
-4. Cấp ACL tối thiểu cho principal mới và chuyển workload.
-5. Thu hồi ACL, SCRAM credential, token hoặc certificate cũ.
-6. Nếu private key CA/root bị lộ, thực hiện quy trình incident PKI; chỉ đổi leaf certificate là chưa đủ.
-7. Kiểm tra audit log, broker log, network flow và các hành động bất thường.
-8. Kiểm tra Git history, CI logs, container images, backups và artifact để tìm bản sao secret.
-9. Đánh giá dữ liệu đã bị đọc/ghi trái phép và thông báo theo incident policy.
-10. Lưu timeline, nguyên nhân, phạm vi và biện pháp ngăn tái diễn.
+1. Identify which principal, private key, or token is affected.
+2. Identify dependent services, groups, topics, listeners, and environments.
+3. Generate new credentials or new certificates from trusted sources.
+4. Grant minimal ACLs to the new principal and migrate workloads.
+5. Revoke old ACLs, SCRAM credentials, tokens, or certificates.
+6. If a CA/root private key is compromised, execute a PKI incident procedure; replacing leaf certificates alone is insufficient.
+7. Inspect audit logs, broker logs, network flows, and anomalous actions.
+8. Scan Git history, CI logs, container images, backups, and artifacts for copies of the secret.
+9. Assess unauthorized data reads/writes and notify per incident policy.
+10. Document timeline, root cause, scope, and preventive actions.
 
-Thu hồi password hoặc certificate không tự xóa dữ liệu đã bị truy cập. Cần kiểm tra audit và business data để đánh giá ảnh hưởng.
+Revoking a password or certificate does not erase data already accessed. Check audits and business data to evaluate impact.
 
 ## 13. Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Kiểm tra |
+| Symptom | Common cause | Check |
 |---|---|---|
-| SSLHandshakeException | CA không được trust, certificate hết hạn, SAN sai, chain thiếu | Xem certificate, truststore, hostname và system clock |
-| No subject alternative DNS name matching | SAN không khớp hostname trong bootstrap/advertised listener | Kiểm tra DNS, advertised.listeners và SAN |
-| PKIX path building failed | Thiếu root/intermediate CA hoặc truststore sai | Kiểm tra chain và truststore đang được client dùng |
-| UnrecoverableKeyException | Sai keystore/key password hoặc sai store type | Kiểm tra PKCS12/JKS, ssl.keystore.password, ssl.key.password |
-| SaslAuthenticationException | Username/password sai, mechanism không bật hoặc listener sai | Kiểm tra principal, credential version, SASL mechanism và listener prefix |
-| TopicAuthorizationException | Principal xác thực được nhưng thiếu ACL | Kiểm tra principal, topic, operation và ACL |
-| GroupAuthorizationException | Thiếu quyền trên consumer group | Cấp READ cho group cần dùng |
-| ConfigProvider không resolve | Alias/class sai, file không tồn tại hoặc provider không có quyền đọc | Kiểm tra config.providers, classpath, allowed.paths và file permission |
-| Kết nối cũ vẫn chạy sau rotate | Connection đã xác thực trước khi credential đổi | Rolling restart/recreate client và theo dõi principal |
-| Một broker lỗi sau CA rotation | Trust overlap thiếu hoặc keystore/truststore update sai thứ tự | Kiểm tra CA cũ/mới trên tất cả peer và controller |
+| `SSLHandshakeException` | Untrusted CA, expired cert, wrong SAN, incomplete chain | Inspect certificate, truststore, hostname, and system clock |
+| `No subject alternative DNS name matching` | SAN does not match hostname in bootstrap/advertised listener | Check DNS, `advertised.listeners`, and SAN |
+| `PKIX path building failed` | Missing root/intermediate CA or wrong truststore | Check chain and truststore used by client |
+| `UnrecoverableKeyException` | Wrong keystore/key password or wrong store type | Check PKCS12/JKS, `ssl.keystore.password`, `ssl.key.password` |
+| `SaslAuthenticationException` | Wrong username/password, mechanism disabled, or wrong listener | Check principal, credential version, SASL mechanism, and listener prefix |
+| `TopicAuthorizationException` | Principal authenticates but lacks ACLs | Check principal, topic, operation, and ACLs |
+| `GroupAuthorizationException` | Missing permission on consumer group | Grant `READ` for the target group |
+| `ConfigProvider` fails to resolve | Wrong alias/class, missing file, or provider lacks read permission | Check `config.providers`, classpath, `allowed.paths`, and file permissions |
+| Old connections keep running after rotation | Connection authenticated before credential change | Rolling restart/recreate clients and monitor principals |
+| One broker fails after CA rotation | Missing trust overlap or wrong keystore/truststore update order | Check old/new CAs on all peers and controllers |
 
-### 13.1. Lỗi hostname verification
+### 13.1. Hostname Verification Errors
 
-Không tắt ssl.endpoint.identification.algorithm để chữa lỗi SAN. Kiểm tra hostname mà client thật sự kết nối, DNS alias, advertised.listeners và SAN của certificate. Với load balancer, mọi broker endpoint mà client nhận từ metadata đều cần certificate hợp lệ.
+Never disable `ssl.endpoint.identification.algorithm` to work around SAN errors. Verify the actual hostname the client connects to, DNS aliases, `advertised.listeners`, and certificate SANs. With load balancers, every broker endpoint clients receive from metadata needs a valid certificate.
 
-### 13.2. Lỗi sau khi rotate password
+### 13.2. Errors After Rotating a Password
 
-Kiểm tra:
+Check:
 
-- Service đã đọc secret version mới chưa?
-- Kafka client instance đã được recreate chưa?
-- Username và SCRAM mechanism có đúng không?
-- Secret có bị escape sai trong JAAS string không?
-- Principal mới đã được tạo trong KRaft metadata chưa?
-- ACL của principal mới đã đủ cho operation cần thiết chưa?
+- Has the service read the new secret version?
+- Has the Kafka client instance been recreated?
+- Are the username and SCRAM mechanism accurate?
+- Was the secret improperly escaped in the JAAS string?
+- Has the new principal been created in KRaft metadata?
+- Does the new principal have sufficient ACLs for required operations?
 
-Nếu connection mới thành công nhưng request bị authorization denied, lỗi nằm ở ACL chứ không phải password.
+If new connections succeed yet requests are denied by authorization, the fault lies in ACLs rather than the password.
 
-### 13.3. Lỗi sau khi rotate certificate
+### 13.3. Errors After Rotating a Certificate
 
-Kiểm tra:
+Check:
 
-- Certificate mới có đúng SAN và EKU không?
-- Chain có đầy đủ intermediate CA không?
-- Truststore của peer đã có CA mới chưa?
-- Broker đã nhận dynamic config/restart thành công chưa?
-- Client có đang dùng connection cũ không?
-- Clock của broker/client có lệch quá lớn không?
-- Với inter-broker listener, certificate mới có được trust bởi truststore hiện tại không?
+- Does the new certificate have the right SAN and EKU?
+- Is the chain complete with intermediate CAs?
+- Do peer truststores contain the new CA?
+- Did the broker accept the dynamic config/restart successfully?
+- Are clients still reusing older connections?
+- Is there severe clock skew between brokers and clients?
+- On inter-broker listeners, is the new certificate trusted by the current truststore?
 
-## 14. Checklist trước và sau rotation
+## 14. Pre- and Post-Rotation Checklists
 
-### Trước rotation
+### Before Rotation
 
-- [ ] Có owner và inventory cho secret/certificate.
-- [ ] Xác định đầy đủ broker, controller, client, Connect và Streams phụ thuộc.
-- [ ] Có credential/certificate mới và đã kiểm tra hạn, chain, SAN, key usage.
-- [ ] Truststore đã có CA mới trước khi thay certificate nếu đổi CA.
-- [ ] ACL cho principal mới đã được cấp tối thiểu.
-- [ ] Secret mới đã được lưu ở secret manager và quyền truy cập đã kiểm tra.
-- [ ] Có kế hoạch canary, rolling, rollback và thời gian quan sát.
-- [ ] Có admin access dự phòng để sửa cấu hình nếu rotation thất bại.
+- [ ] Owner and inventory exist for secrets/certificates.
+- [ ] All dependent brokers, controllers, clients, Connect, and Streams workloads are identified.
+- [ ] New credentials/certificates are ready with verified expiry, chain, SAN, and key usage.
+- [ ] Truststores include the new CA before swapping certificates when changing CAs.
+- [ ] Minimal ACLs are granted for the new principal.
+- [ ] New secrets are stored in the secret manager with verified access controls.
+- [ ] Canary, rolling, rollback plans, and observation windows are defined.
+- [ ] Backup admin access is available to fix configurations if rotation fails.
 
-### Sau rotation
+### After Rotation
 
-- [ ] Client mới xác thực thành công.
-- [ ] Produce/consume/commit hoặc transaction hoạt động đúng.
-- [ ] Broker/controller quorum và replication khỏe mạnh.
-- [ ] Không còn TLS/SASL/authz error bất thường.
-- [ ] Service cũ đã ngừng dùng credential cũ.
-- [ ] Principal/credential/certificate cũ đã được revoke đúng thời điểm.
-- [ ] CA cũ chỉ bị gỡ khi không còn certificate phụ thuộc.
-- [ ] Audit log có rotation event nhưng không chứa secret value.
-- [ ] Certificate inventory và secret version được cập nhật.
+- [ ] New clients authenticate successfully.
+- [ ] Produce/consume/commit or transactions operate properly.
+- [ ] Broker/controller quorum and replication are healthy.
+- [ ] No abnormal TLS/SASL/authz errors remain.
+- [ ] Old services have stopped using the old credential.
+- [ ] Old principals/credentials/certificates have been revoked on schedule.
+- [ ] Old CA is removed only when no certificates still depend on it.
+- [ ] Audit logs contain rotation events without secret values.
+- [ ] Certificate inventory and secret versions are updated.
 
-## 15. Bài thực hành và tự kiểm tra
+## 15. Hands-On Labs and Self-Check
 
-### Thực hành A — TLS và SAN
+### Lab A — TLS and SAN
 
-1. Tạo CA lab và certificate broker có SAN DNS phù hợp với địa chỉ client kết nối.
-2. Tạo PKCS12 keystore và truststore.
-3. Cấu hình broker listener TLS.
-4. Cấu hình console producer/consumer dùng truststore.
-5. Dùng openssl s_client kiểm tra chain và hostname.
-6. Thử kết nối bằng hostname không có trong SAN và quan sát lỗi xác minh.
-7. Khôi phục SAN đúng và xác nhận kết nối thành công.
+1. Create a lab CA and a broker certificate with a DNS SAN matching the address clients connect to.
+2. Create PKCS12 keystore and truststore.
+3. Configure a TLS broker listener.
+4. Configure console producer/consumer with the truststore.
+5. Use `openssl s_client` to verify chain and hostname.
+6. Connect using a hostname absent from the SAN and observe verification failure.
+7. Restore the proper SAN and confirm connection success.
 
-### Thực hành B — SCRAM và ACL
+### Lab B — SCRAM and ACLs
 
-1. Tạo principal svc-orders-v1 với SCRAM-SHA-512.
-2. Cấp ACL producer chỉ trên topic orders.v1.
-3. Kết nối bằng SASL_SSL và gửi record.
-4. Thử ghi topic khác để xác nhận bị từ chối.
-5. Tạo svc-orders-v2, cấp ACL cần thiết và lưu password vào secret manager.
-6. Rolling restart producer sang principal mới.
-7. Xác nhận traffic hoạt động rồi thu hồi principal cũ.
+1. Create principal `svc-orders-v1` with `SCRAM-SHA-512`.
+2. Grant producer ACLs only on topic `orders.v1`.
+3. Connect with `SASL_SSL` and send records.
+4. Attempt writing to another topic to confirm denial.
+5. Create `svc-orders-v2`, grant required ACLs, and store the password in a secret manager.
+6. Rolling-restart the producer onto the new principal.
+7. Confirm traffic succeeds, then revoke the old principal.
 
-### Thực hành C — Certificate rotation với trust overlap
+### Lab C — Certificate Rotation with Trust Overlap
 
-1. Tạo CA mới và leaf certificate mới.
-2. Thêm CA mới vào truststore, giữ CA cũ.
-3. Cập nhật broker certificate từng node/listener theo quy trình của phiên bản Kafka.
-4. Tạo connection mới và xác nhận certificate mới được trình bày.
-5. Cập nhật client mTLS certificate nếu có.
-6. Drain connection cũ.
-7. Gỡ CA cũ sau khi toàn bộ client/broker đã chuyển đổi.
+1. Create a new CA and new leaf certificates.
+2. Add the new CA to truststores while retaining the old CA.
+3. Update broker certificates per node/listener per your Kafka version's procedure.
+4. Open new connections and confirm the new certificate is presented.
+5. Update client mTLS certificates if applicable.
+6. Drain old connections.
+7. Remove the old CA once all clients/brokers have migrated.
 
-### Thực hành D — ConfigProvider cho Kafka Connect
+### Lab D — `ConfigProvider` for Kafka Connect
 
-1. Tạo file properties chứa credential database trong thư mục secret mount.
-2. Cấu hình FileConfigProvider và allowed.paths.
-3. Tạo connector dùng placeholder cho username/password.
-4. Kiểm tra connector chạy và REST config không làm lộ secret.
-5. Thay secret version và restart/reconfigure connector theo cách plugin hỗ trợ.
-6. Kiểm tra log, quyền file và audit.
+1. Create a properties file holding database credentials inside a secret mount directory.
+2. Configure `FileConfigProvider` and `allowed.paths`.
+3. Create a connector using placeholders for username/password.
+4. Verify the connector runs and REST configs do not expose raw secrets.
+5. Update the secret version and restart/reconfigure the connector as supported by the plugin.
+6. Check logs, file permissions, and audits.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Encryption in transit, authentication và authorization khác nhau như thế nào?
-2. Vì sao chỉ bật SASL mà không cấu hình authorizer chưa đủ?
-3. Keystore và truststore khác nhau ở dữ liệu nào?
-4. SAN liên quan thế nào tới advertised.listeners?
-5. Khi nào cần mTLS và broker phải cấu hình gì để bắt buộc client certificate?
-6. Vì sao SASL/PLAIN và SCRAM nên chạy qua TLS?
-7. KRaft lưu SCRAM credential ở đâu?
-8. Vì sao tạo principal mới giúp rotation ít gián đoạn hơn đổi password cùng username?
-9. Vì sao phải cấp ACL cho principal mới trước khi chuyển client?
-10. Vì sao phải thêm CA mới vào truststore trước khi thay leaf certificate?
-11. Dynamic keystore/truststore update của broker có tác dụng ngay trên connection đã mở không?
-12. ConfigProvider của Kafka Connect khác cách Java client lấy secret thế nào?
-13. Vì sao super.users cần được bảo vệ như root credential?
-14. Kafka có tự mã hóa log segment và controller metadata trên đĩa không?
-15. Cần làm gì khi private key hoặc SCRAM credential bị lộ?
+1. How do encryption in transit, authentication, and authorization differ?
+2. Why is enabling SASL without configuring an authorizer insufficient?
+3. How do keystores and truststores differ in the data they hold?
+4. How does SAN relate to `advertised.listeners`?
+5. When is mTLS needed, and what must the broker configure to mandate client certificates?
+6. Why should `SASL/PLAIN` and `SCRAM` run over TLS?
+7. Where does KRaft store SCRAM credentials?
+8. Why does creating a new principal allow less disruptive rotation than changing the password on the same username?
+9. Why must ACLs be granted to the new principal before migrating clients?
+10. Why must a new CA be added to truststores before replacing leaf certificates?
+11. Does dynamic broker keystore/truststore updating take effect immediately on already open connections?
+12. How does Kafka Connect's `ConfigProvider` differ from how Java clients fetch secrets?
+13. Why must `super.users` be protected like root credentials?
+14. Does Kafka automatically encrypt log segments and controller metadata on disk?
+15. What must be done when a private key or SCRAM credential is compromised?
 
-## Kết luận
+## Conclusion
 
-Quản lý secret trong Kafka là một vòng đời liên tục gồm inventory, cấp phát, phân quyền, rotate, xác minh và revoke. TLS bảo vệ đường truyền; SASL hoặc mTLS xác thực principal; StandardAuthorizer và ACL giới hạn operation. Khi rotate SCRAM, principal mới cho phép chuyển client theo từng đợt trước khi thu hồi principal cũ. Khi rotate certificate, trust overlap giúp broker, controller và client tiếp tục tin nhau trong giai đoạn đổi CA. Kafka Connect có ConfigProvider để tham chiếu secret bên ngoài, còn Java client cần tích hợp secret manager ở cấp ứng dụng. Mọi rotation phải có health check, audit, rollback và xác nhận không còn workload sử dụng credential cũ.
+Managing secrets in Kafka is a continuous lifecycle spanning inventory, provisioning, authorization, rotation, verification, and revocation. TLS protects transit; SASL or mTLS authenticates principals; `StandardAuthorizer` and ACLs restrict operations. When rotating SCRAM, a new principal allows staged client migration prior to revoking the old principal. When rotating certificates, trust overlap keeps brokers, controllers, and clients trusting each other during a CA transition. Kafka Connect offers `ConfigProvider` to reference external secrets, while Java clients require application-level secret manager integration. Every rotation requires health checks, auditing, rollback capability, and confirmation that no workloads continue using old credentials.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.4 — Security Model](https://kafka.apache.org/44/security/security-model/)
 - [Apache Kafka 4.4 — Encryption and Authentication using SSL](https://kafka.apache.org/44/security/encryption-and-authentication-using-ssl/)

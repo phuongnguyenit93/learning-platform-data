@@ -1,23 +1,23 @@
-# Ánh xạ ManyToMany qua JoinTable
+# Mapping ManyToMany via JoinTable
 
-Trong mô hình đối tượng Java, một sinh viên có thể đăng ký nhiều khóa học; đồng thời một khóa học có thể có nhiều sinh viên. Đây là quan hệ **nhiều-nhiều** (*many-to-many*). Trong cơ sở dữ liệu quan hệ, liên kết đó thường được lưu qua một **bảng nối** (*join table*), thay vì một cột chứa danh sách ID.
+In the Java object model, a student can enroll in multiple courses; at the same time, a course can have multiple students. This is a **many-to-many** relationship. In a relational database, that association is usually stored via a **join table**, rather than a column containing a list of IDs.
 
-JPA/Jakarta Persistence cung cấp `@ManyToMany` để mô tả association giữa các entity và `@JoinTable` để xác định tên bảng nối, các cột khóa ngoại và những thông tin mapping liên quan. Tuy chỉ cần vài dòng annotation, một thiết kế đúng phải giải quyết thêm vấn đề về **phía sở hữu quan hệ**, cách lưu/xóa liên kết, tính duy nhất của cặp khóa, vòng đời entity, fetch strategy và khả năng mở rộng khi bảng nối có thuộc tính nghiệp vụ.
+JPA/Jakarta Persistence provides `@ManyToMany` to describe the association between entities and `@JoinTable` to specify the join table name, foreign key columns, and related mapping information. Although only a few lines of annotations are required, a proper design must also address the **owning side of the relationship**, how links are saved/deleted, uniqueness of key pairs, entity lifecycle, fetch strategy, and extensibility when the join table has business attributes.
 
-Bài học này nằm trong chương **Quan hệ nhiều-nhiều**, thuộc chủ đề **Data Persistence Relational Access ORM JPA**. Các ví dụ sử dụng package `jakarta.persistence`; dự án JPA cũ có thể dùng namespace `javax.persistence` phù hợp với phiên bản của mình.
+This lesson is in the **Many-to-Many Relationships** chapter, under the **Data Persistence Relational Access ORM JPA** topic. The examples use the `jakarta.persistence` package; older JPA projects can use the `javax.persistence` namespace appropriate for their version.
 
-## 1. Mô hình dữ liệu: tại sao cần bảng thứ ba?
+## 1. Data model: why is a third table needed?
 
-Giả sử có hai đối tượng:
+Suppose there are two objects:
 
-- `Student`: sinh viên, có `id`, `fullName`.
-- `Course`: khóa học, có `id`, `title`.
+- `Student`: student, having `id`, `fullName`.
+- `Course`: course, having `id`, `title`.
 
-Một sinh viên có thể học nhiều khóa, và một khóa có nhiều sinh viên. Nếu thêm một cột `course_id` trong `students` thì mỗi sinh viên chỉ liên kết được một khóa. Nếu thêm một cột `student_id` trong `courses` thì mỗi khóa chỉ liên kết được một sinh viên.
+A student can take many courses, and a course can have many students. If we add a `course_id` column in `students`, each student can only link to one course. If we add a `student_id` column in `courses`, each course can only link to one student.
 
-Ta cũng không nên lưu một chuỗi danh sách ID như `"10,11,12"` trong một cột: database khó áp dụng foreign key trên từng giá trị, khó index và JOIN, cũng như khó kiểm soát trùng lặp và cập nhật đồng thời.
+We also should not store a list of IDs as a string like `"10,11,12"` in a single column: the database cannot easily enforce foreign keys on individual values, it is hard to index and JOIN, and it is hard to control duplicates and concurrent updates.
 
-Giải pháp thường dùng là ba bảng:
+The common solution is three tables:
 
 ```text
 students                  student_courses               courses
@@ -30,17 +30,17 @@ students                  student_courses               courses
                           └────────────┴───────────┘
 ```
 
-Một hàng trong bảng `student_courses` biểu diễn một **liên kết**:
+A row in the `student_courses` table represents a **link**:
 
-| student_id | course_id | Ý nghĩa |
+| student_id | course_id | Meaning |
 | ---: | ---: | --- |
-| 1 | 10 | Sinh viên 1 đăng ký khóa 10 |
-| 1 | 11 | Sinh viên 1 đăng ký khóa 11 |
-| 2 | 11 | Sinh viên 2 đăng ký khóa 11 |
+| 1 | 10 | Student 1 enrolls in course 10 |
+| 1 | 11 | Student 1 enrolls in course 11 |
+| 2 | 11 | Student 2 enrolls in course 11 |
 
-Nhờ thiết kế này, cùng một sinh viên có thể xuất hiện ở nhiều hàng liên kết, và cùng một khóa học cũng có thể xuất hiện ở nhiều hàng. Nhưng cặp `(student_id, course_id)` thường phải duy nhất để tránh một lần đăng ký bị nhân bản.
+Thanks to this design, the same student can appear in multiple link rows, and the same course can also appear in multiple rows. However, the `(student_id, course_id)` pair usually must be unique to avoid duplicating a single enrollment.
 
-### Cấu trúc SQL minh họa
+### Illustrative SQL structure
 
 ```sql
 CREATE TABLE students (
@@ -68,16 +68,16 @@ CREATE TABLE student_courses (
 );
 ```
 
-- Primary key tổng hợp ngăn trùng cặp liên kết.
-- Foreign key ngăn liên kết tới một sinh viên hoặc khóa học không tồn tại.
-- Bảng nối không cần một bản ghi riêng khi sinh viên chưa học khóa nào.
-- Bảng nối cũng không cần một bản ghi riêng khi khóa học chưa có sinh viên.
+- A composite primary key prevents duplicate link pairs.
+- Foreign keys prevent linking to a non-existent student or course.
+- The join table does not need a separate record when a student has not taken any courses yet.
+- The join table also does not need a separate record when a course has no students yet.
 
-Đây là cấu trúc dữ liệu thường được `@ManyToMany` ánh xạ.
+This is the data structure commonly mapped by `@ManyToMany`.
 
-## 2. Ý nghĩa của `@ManyToMany` và `@JoinTable`
+## 2. Meaning of `@ManyToMany` and `@JoinTable`
 
-Trong class `Student`, mapping có thể viết:
+In the `Student` class, the mapping can be written as:
 
 ```java
 @ManyToMany(fetch = FetchType.LAZY)
@@ -89,22 +89,22 @@ Trong class `Student`, mapping có thể viết:
 private Set<Course> courses = new HashSet<>();
 ```
 
-Giải thích:
+Explanation:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `@ManyToMany` | Mô tả quan hệ nhiều-nhiều giữa `Student` và `Course` |
-| `fetch = FetchType.LAZY` | Chọn chiến lược tải trễ; đây cũng là mặc định của `@ManyToMany` |
-| `@JoinTable(name = "student_courses")` | Bảng vật lý lưu các cặp liên kết |
-| `joinColumns` | Cột trong bảng nối tham chiếu entity **đang chứa field**, tức `Student` |
-| `inverseJoinColumns` | Cột trong bảng nối tham chiếu entity **đích**, tức `Course` |
-| `Set<Course>` | Collection Java biểu diễn tập khóa học của sinh viên |
+| `@ManyToMany` | Describes the many-to-many relationship between `Student` and `Course` |
+| `fetch = FetchType.LAZY` | Selects the lazy-loading strategy; this is also the default for `@ManyToMany` |
+| `@JoinTable(name = "student_courses")` | Physical table storing the link pairs |
+| `joinColumns` | Column in the join table referencing the entity **containing the field**, i.e., `Student` |
+| `inverseJoinColumns` | Column in the join table referencing the **target** entity, i.e., `Course` |
+| `Set<Course>` | Java collection representing the set of courses of the student |
 
-Nhớ quy tắc:
+Remember the rule:
 
-**`joinColumns` trỏ về entity sở hữu mapping; `inverseJoinColumns` trỏ tới entity liên quan.**
+**`joinColumns` points to the entity owning the mapping; `inverseJoinColumns` points to the related entity.**
 
-Nếu annotation này nằm trong `Course` với collection `Set<Student> students` và `Course` được chọn làm owning side thì hai cột đảo vai trò:
+If this annotation is placed in `Course` with the collection `Set<Student> students` and `Course` is chosen as the owning side, the two columns swap roles:
 
 ```java
 @ManyToMany
@@ -116,11 +116,11 @@ Nếu annotation này nằm trong `Course` với collection `Set<Student> studen
 private Set<Student> students = new HashSet<>();
 ```
 
-Bảng SQL vẫn có thể là `student_courses`. Khác biệt là class đang giữ mapping owner.
+The SQL table can still be `student_courses`. The difference is which class holds the mapping owner.
 
-## 3. ManyToMany đơn hướng: Student biết Course
+## 3. Unidirectional ManyToMany: Student knows Course
 
-Trước tiên, ta xây dựng quan hệ **đơn hướng** (*unidirectional*): `Student` có collection các `Course`; class `Course` không có collection sinh viên ngược lại.
+First, we build a **unidirectional** relationship: `Student` has a collection of `Course`; the `Course` class does not have a reverse collection of students.
 
 ### `Course.java`
 
@@ -139,7 +139,7 @@ public class Course {
     private String title;
 
     protected Course() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public Course(String title) {
@@ -187,7 +187,7 @@ public class Student {
     private Set<Course> courses = new HashSet<>();
 
     protected Student() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public Student(String fullName) {
@@ -224,17 +224,17 @@ public class Student {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `Student.courses` là phía duy nhất ánh xạ association.
-- `Course` không có `getStudents()`.
-- Bảng nối `student_courses` vẫn cho phép tìm các sinh viên của một khóa bằng JPQL hoặc SQL.
-- Không cần tạo một Java entity thứ ba cho mỗi hàng nối nếu bảng chỉ biểu diễn sự hiện diện/vắng mặt của liên kết.
-- Collection được khởi tạo để object mới có thể gọi `enroll()` an toàn; khi entity được tải, provider có thể thay bằng persistent collection wrapper.
+- `Student.courses` is the only side mapping the association.
+- `Course` does not have `getStudents()`.
+- The join table `student_courses` still allows finding the students of a course using JPQL or SQL.
+- There is no need to create a third Java entity for each join row if the table only represents the presence/absence of a link.
+- The collection is initialized so a new object can safely call `enroll()`; when an entity is loaded, the provider can replace it with a persistent collection wrapper.
 
-## 4. Tạo entity mới và lưu liên kết
+## 4. Creating new entities and saving links
 
-Đoạn sau dùng `EntityManager` với transaction resource-local:
+The following snippet uses `EntityManager` with a resource-local transaction:
 
 ```java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -264,7 +264,7 @@ try {
 }
 ```
 
-Dữ liệu tương đương sau khi commit thành công:
+Equivalent data after a successful commit:
 
 ```text
 students:
@@ -279,23 +279,23 @@ student_courses:
   (student_id_of_an, course_id_of_jpa)
 ```
 
-Provider và database quyết định ID thực tế được sinh. Không nên giả định ID trong ví dụ sẽ luôn là 1, 10 hoặc 11.
+The provider and database decide the actual generated IDs. You should not assume the IDs in the example will always be 1, 10, or 11.
 
-### Vì sao gọi `persist` cho từng Course?
+### Why call `persist` for each Course?
 
-Mapping `@ManyToMany` ở trên không có `cascade = CascadeType.PERSIST`. Khi đó, `persist(student)` không có hợp đồng tự động lưu mọi `Course` new/transient trong collection. Nếu thêm một `new Course(...)` nhưng không persist, thao tác có thể thất bại khi provider đồng bộ liên kết.
+The `@ManyToMany` mapping above does not have `cascade = CascadeType.PERSIST`. In that case, `persist(student)` has no contract to automatically save every new/transient `Course` in the collection. If you add a `new Course(...)` without persisting it, the operation can fail when the provider synchronizes the link.
 
-Trong mô hình này, `Course` có vòng đời độc lập: khóa học được quản lý riêng và sinh viên chỉ tham gia. Persist riêng từng Course là lựa chọn rõ ràng.
+In this model, `Course` has an independent lifecycle: courses are managed separately and students simply join them. Persisting each Course separately is an explicit choice.
 
-### Thời điểm phát SQL
+### When SQL is issued
 
-`persist()` đưa một entity new vào persistence context theo ngữ nghĩa JPA; `flush()` đồng bộ các thay đổi đang chờ với database; `commit()` xác nhận transaction. Provider có thể gom hoặc sắp các thao tác SQL khác nhau tùy khóa sinh tự động, batch configuration và ràng buộc tham chiếu.
+`persist()` places a new entity into the persistence context according to JPA semantics; `flush()` synchronizes pending changes with the database; `commit()` confirms the transaction. The provider may batch or order SQL operations differently depending on auto-generated keys, batch configuration, and referential constraints.
 
-Không nên kỳ vọng mỗi lần gọi `enroll()` lập tức có một câu `INSERT`.
+Do not expect each `enroll()` call to immediately issue an `INSERT` statement.
 
-## 5. Thêm và xóa liên kết giữa các entity đã tồn tại
+## 5. Adding and removing links between existing entities
 
-Khi Student và Course đã có trong database:
+When Student and Course already exist in the database:
 
 ```java
 em.getTransaction().begin();
@@ -311,14 +311,14 @@ student.enroll(course);
 em.getTransaction().commit();
 ```
 
-Nếu chưa có liên kết, mục tiêu đồng bộ về mặt SQL là:
+If the link does not yet exist, the SQL synchronization target is:
 
 ```sql
 INSERT INTO student_courses(student_id, course_id)
 VALUES (?, ?);
 ```
 
-Để rút khỏi khóa học:
+To withdraw from a course:
 
 ```java
 em.getTransaction().begin();
@@ -334,22 +334,22 @@ student.withdraw(course);
 em.getTransaction().commit();
 ```
 
-Tác động mong muốn:
+Desired effect:
 
 ```sql
 DELETE FROM student_courses
 WHERE student_id = ? AND course_id = ?;
 ```
 
-**Xóa hàng nối không có nghĩa xóa Course hoặc Student.** Sinh viên rút khỏi một lớp không khiến khóa học biến mất khỏi hệ thống.
+**Deleting a join row does not mean deleting the Course or Student.** A student withdrawing from a class does not make the course disappear from the system.
 
-Trong một số mapping/collection, provider có thể dùng chiến lược SQL phức tạp hơn việc xóa đúng một hàng; hãy xem SQL thực tế nếu số câu lệnh là tiêu chí hiệu năng.
+In some mappings/collections, the provider may use a more complex SQL strategy than deleting a single row; inspect the actual SQL if statement count is a performance criterion.
 
-## 6. ManyToMany hai hướng với `mappedBy`
+## 6. Bidirectional ManyToMany with `mappedBy`
 
-Khi cần từ `Course` đi đến tập sinh viên đã đăng ký, ta bổ sung collection ngược.
+When you need to navigate from `Course` to the set of enrolled students, add the reverse collection.
 
-**Student là owning side:**
+**Student is the owning side:**
 
 ```java
 @ManyToMany(fetch = FetchType.LAZY)
@@ -361,22 +361,22 @@ Khi cần từ `Course` đi đến tập sinh viên đã đăng ký, ta bổ sun
 private Set<Course> courses = new HashSet<>();
 ```
 
-**Course là inverse side:**
+**Course is the inverse side:**
 
 ```java
 @ManyToMany(mappedBy = "courses", fetch = FetchType.LAZY)
 private Set<Student> students = new HashSet<>();
 ```
 
-Với mapping này:
+With this mapping:
 
-- `Student.courses` sở hữu mapping và chỉ ra join table.
-- `Course.students` là phía đối ứng.
-- `mappedBy = "courses"` trỏ tới **tên field Java `Student.courses`**.
-- Hai phía cùng biểu diễn **một association** và cùng một bảng `student_courses`.
-- Không khai báo thêm `@JoinTable` khác trên `Course.students` cho cùng quan hệ.
+- `Student.courses` owns the mapping and specifies the join table.
+- `Course.students` is the inverse side.
+- `mappedBy = "courses"` points to the **Java field name `Student.courses`**.
+- Both sides represent **a single association** and the same `student_courses` table.
+- Do not declare another `@JoinTable` on `Course.students` for the same relationship.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Student.courses                         Course.students
@@ -388,42 +388,42 @@ Student.courses                         Course.students
                   (student_id, course_id)
 ```
 
-**Owning side là khái niệm ánh xạ JPA**, không có nghĩa Student quan trọng hơn Course về nghiệp vụ. Có thể chọn Course sở hữu nếu thiết kế phù hợp, nhưng khi đó phải đảo vai trò của `@JoinTable` và `mappedBy` nhất quán.
+**The owning side is a JPA mapping concept**; it does not mean Student is more important than Course in the domain. You can choose Course as the owner if that fits the design, but then you must consistently swap the roles of `@JoinTable` and `mappedBy`.
 
-### Lỗi thường gặp khi dùng `mappedBy`
+### Common mistake when using `mappedBy`
 
-Sai:
+Incorrect:
 
 ```java
 @ManyToMany(mappedBy = "student_courses")
 private Set<Student> students;
 ```
 
-Bởi vì `student_courses` là tên bảng SQL, không phải thuộc tính Java trên Student.
+Because `student_courses` is the SQL table name, not the Java property on Student.
 
-Đúng:
+Correct:
 
 ```java
 @ManyToMany(mappedBy = "courses")
 private Set<Student> students;
 ```
 
-## 7. Đồng bộ collection ở cả hai phía
+## 7. Synchronizing collections on both sides
 
-Khi quan hệ hai hướng, hai collection trong bộ nhớ cùng phản ánh một liên kết.
+In a bidirectional relationship, two collections in memory reflect the same link.
 
-Nếu chỉ sửa `Student.courses`:
+If you only modify `Student.courses`:
 
 ```java
-// Giả sử code có quyền sửa collection.
+// Assuming code has permission to modify the collection.
 student.getCourses().add(course);
 ```
 
-thì `Course.students` có thể chưa được cập nhật. Nếu chỉ sửa `Course.students`, owning side không đổi, provider không có nghĩa vụ coi đó là yêu cầu ghi một liên kết mới.
+then `Course.students` may not be updated yet. If you only modify `Course.students`, the owning side has not changed, and the provider has no obligation to treat that as a request to write a new link.
 
-Do đó, nên có helper ở owning side và method nội bộ ở phía đối ứng.
+Therefore, there should be helpers on the owning side and internal methods on the inverse side.
 
-**Trong Student:**
+**In Student:**
 
 ```java
 public void enroll(Course course) {
@@ -443,7 +443,7 @@ public void withdraw(Course course) {
 }
 ```
 
-**Trong Course:**
+**In Course:**
 
 ```java
 @ManyToMany(mappedBy = "courses")
@@ -462,22 +462,22 @@ void detachStudent(Student student) {
 }
 ```
 
-Cách dùng:
+Usage:
 
 ```java
 student.enroll(course);
 student.withdraw(course);
 ```
 
-Sau `enroll(course)`, object graph cùng ghi nhận liên kết ở hai phía. Method nội bộ của Course không gọi ngược `Student.enroll()` để tránh đệ quy.
+After `enroll(course)`, the object graph records the link on both sides. The internal methods of Course do not call back into `Student.enroll()` to avoid recursion.
 
-Các helper trên dựa vào `Set.add/remove`. Với entity JPA có generated ID, chiến lược `equals()/hashCode()` cần ổn định: nếu hash code thay đổi khi ID từ `null` thành giá trị DB trong lúc object đã nằm trong `HashSet`, việc kiểm tra hoặc xóa phần tử có thể sai. Cần quy ước equality phù hợp với vòng đời entity/proxy và các persistence context khác nhau.
+The helpers above rely on `Set.add/remove`. For JPA entities with generated IDs, the `equals()/hashCode()` strategy must be stable: if the hash code changes when the ID goes from `null` to a DB value while the object is already in a `HashSet`, membership checks or element removals can fail. An equality convention suitable for entity/proxy lifecycles and different persistence contexts is required.
 
-**Set chỉ bảo vệ tập hợp theo Java semantics trong một object graph; database vẫn cần unique constraint để xử lý concurrency.**
+**`Set` only enforces set uniqueness according to Java semantics within an object graph; the database still needs a unique constraint to handle concurrency.**
 
-## 8. `@JoinTable` khai báo tên cột và khóa tham chiếu
+## 8. `@JoinTable` declaring column names and referenced keys
 
-Có thể chỉ rõ cột được tham chiếu bên bảng Student/Course:
+You can explicitly specify the referenced column on the Student/Course table:
 
 ```java
 @JoinTable(
@@ -493,22 +493,22 @@ Có thể chỉ rõ cột được tham chiếu bên bảng Student/Course:
 )
 ```
 
-`referencedColumnName = "id"` chỉ tên cột khóa bên bảng entity được tham chiếu. Với khóa chính đơn giản `id`, thường có thể bỏ để dùng mặc định.
+`referencedColumnName = "id"` specifies the key column name on the referenced entity's table. For a simple primary key `id`, it can usually be omitted to use the default.
 
-Tóm tắt các tên:
+Summary of names:
 
-| Thành phần | Là tên gì? |
+| Component | What name is it? |
 | --- | --- |
-| `Student.courses` | Thuộc tính Java, association owning side |
-| `Course.students` | Thuộc tính Java, association inverse side |
-| `mappedBy = "courses"` | Tên thuộc tính Java ở phía owning |
-| `@JoinTable(name = "student_courses")` | Tên bảng SQL trung gian |
-| `@JoinColumn(name = "student_id")` | Cột SQL trong bảng nối trỏ tới Student |
-| `@JoinColumn(name = "course_id")` | Cột SQL trong bảng nối trỏ tới Course |
+| `Student.courses` | Java property, association owning side |
+| `Course.students` | Java property, association inverse side |
+| `mappedBy = "courses"` | Name of the Java property on the owning side |
+| `@JoinTable(name = "student_courses")` | Intermediate SQL table name |
+| `@JoinColumn(name = "student_id")` | SQL column in the join table pointing to Student |
+| `@JoinColumn(name = "course_id")` | SQL column in the join table pointing to Course |
 
-Đừng trộn tên field Java, tên cột và tên bảng khi viết `mappedBy`.
+Do not mix up Java field names, column names, and table names when writing `mappedBy`.
 
-### Schema và ràng buộc bổ sung
+### Schema and additional constraints
 
 ```java
 @ManyToMany
@@ -533,13 +533,13 @@ Tóm tắt các tên:
 private Set<Course> courses = new HashSet<>();
 ```
 
-`schema = "academy"` là ví dụ về namespace SQL khi database hỗ trợ. Các annotation mô tả metadata của mapping/schema generation; chúng không tự sửa một schema production đang được quản lý bằng migration độc lập.
+`schema = "academy"` is an example of a SQL namespace when supported by the database. Annotations describe mapping/schema generation metadata; they do not automatically alter a production schema managed by independent migrations.
 
-Khi đã dùng `PRIMARY KEY(student_id, course_id)`, thông thường không cần thêm một unique constraint trùng chính xác trên cùng cặp cột, vì mục đích trùng lặp.
+When `PRIMARY KEY(student_id, course_id)` is already used, there is normally no need to add an exact duplicate unique constraint on the same pair of columns, as their purpose overlaps.
 
-## 9. Index bảng nối cho cả hai chiều truy vấn
+## 9. Indexing the join table for both query directions
 
-Một khóa chính tổng hợp `(student_id, course_id)` thường tạo index thuận tiện cho truy vấn xuất phát từ `student_id`:
+A composite primary key `(student_id, course_id)` typically creates an index convenient for queries starting from `student_id`:
 
 ```sql
 SELECT course_id
@@ -547,7 +547,7 @@ FROM student_courses
 WHERE student_id = 1;
 ```
 
-Nhưng để lấy sinh viên của một khóa học:
+However, to retrieve the students of a course:
 
 ```sql
 SELECT student_id
@@ -555,20 +555,20 @@ FROM student_courses
 WHERE course_id = 11;
 ```
 
-có thể hữu ích khi có thêm index theo thứ tự ngược:
+it can be useful to have an additional index in the reverse order:
 
 ```sql
 CREATE INDEX idx_sc_course_student
 ON student_courses(course_id, student_id);
 ```
 
-Quyết định tạo index dựa vào kích thước bảng, truy vấn, ràng buộc hiện có và kế hoạch thực thi của database. Mapping hai hướng trong Java **không có nghĩa JPA đã tạo index tối ưu cho mọi truy vấn hai chiều**.
+The decision to create an index depends on table size, queries, existing constraints, and the database execution plan. Bidirectional mapping in Java **does not mean JPA has created optimal indexes for every bidirectional query**.
 
-## 10. Truy vấn JPQL qua ManyToMany
+## 10. JPQL queries across ManyToMany
 
-JPA cho phép JPQL đi theo collection association thay vì viết trực tiếp tên join table.
+JPA allows JPQL to traverse the collection association instead of writing the join table name directly.
 
-### Các khóa học của một sinh viên
+### Courses of a student
 
 ```java
 List<Course> courses = em.createQuery(
@@ -579,9 +579,9 @@ List<Course> courses = em.createQuery(
  .getResultList();
 ```
 
-Provider tự dịch phép JOIN association thành SQL dùng bảng nối phù hợp.
+The provider automatically translates the association JOIN into SQL using the appropriate join table.
 
-### Các sinh viên của một khóa học khi mapping hai hướng
+### Students of a course with bidirectional mapping
 
 ```java
 List<Student> students = em.createQuery(
@@ -592,9 +592,9 @@ List<Student> students = em.createQuery(
  .getResultList();
 ```
 
-### Query ngược mà không cần mapping hai hướng
+### Reverse query without bidirectional mapping
 
-Kể cả khi `Course` không có `students`, ta vẫn có thể xuất phát từ Student:
+Even if `Course` does not have `students`, we can still start from Student:
 
 ```java
 List<Student> students = em.createQuery(
@@ -605,9 +605,9 @@ List<Student> students = em.createQuery(
  .getResultList();
 ```
 
-Vì vậy, không cần thêm hai hướng chỉ để hỗ trợ một truy vấn ngược qua repository.
+Therefore, you do not need to add bidirectional mapping solely to support a reverse query via a repository.
 
-### Kiểm tra một liên kết
+### Checking if a link exists
 
 ```java
 boolean exists = !em.createQuery(
@@ -621,20 +621,20 @@ boolean exists = !em.createQuery(
  .isEmpty();
 ```
 
-Đây là cách biểu diễn rõ truy vấn kiểm tra tồn tại liên kết, thay vì phải tải toàn bộ collection lớn chỉ để gọi `contains()`.
+This clearly expresses an existence check for a link, rather than loading an entire large collection just to call `contains()`.
 
-## 11. Fetch LAZY và N+1
+## 11. LAZY fetching and N+1
 
-Mặc định `@ManyToMany` sử dụng `FetchType.LAZY`. Provider có thể trì hoãn nạp các khóa học cho tới khi collection được truy cập:
+By default, `@ManyToMany` uses `FetchType.LAZY`. The provider may defer loading courses until the collection is accessed:
 
 ```java
 Student student = em.find(Student.class, studentId);
 int count = student.getCourses().size();
 ```
 
-Trong một số provider, thao tác `size()` có thể kích hoạt SQL đọc collection; nếu persistence context đã đóng và collection chưa được tải, truy cập lazy có thể thất bại.
+In some providers, calling `size()` may trigger SQL to load the collection; if the persistence context is already closed and the collection has not been loaded, lazy access may fail.
 
-### Ví dụ N+1
+### N+1 example
 
 ```java
 List<Student> students = em.createQuery(
@@ -647,9 +647,9 @@ for (Student s : students) {
 }
 ```
 
-Có thể xảy ra một truy vấn lấy Student, rồi một truy vấn cho mỗi Student để tải khóa học. Điều này gọi là N+1. Không nên sửa bằng cách đặt tất cả collection thành `EAGER` vì có thể tải thừa dữ liệu trong các use case khác.
+One query can occur to fetch the Students, followed by one query per Student to load their courses. This is called N+1. You should not fix this by setting all collections to `EAGER` because that can over-fetch data in other use cases.
 
-### Fetch join khi cần object graph
+### Fetch join when the object graph is needed
 
 ```java
 List<Student> students = em.createQuery(
@@ -661,9 +661,9 @@ List<Student> students = em.createQuery(
  .getResultList();
 ```
 
-`LEFT JOIN FETCH` giữ cả sinh viên chưa có khóa học và yêu cầu tải courses. `DISTINCT` diễn đạt ý định tránh trùng root Student khi JOIN tạo nhiều hàng.
+`LEFT JOIN FETCH` keeps students without any courses and requests loading courses. `DISTINCT` expresses the intent to avoid duplicating root Student instances when the JOIN produces multiple rows.
 
-**Cẩn trọng với pagination:** collection fetch join có thể nhân nhiều hàng SQL cho mỗi Student; giới hạn trực tiếp bằng `setMaxResults` có thể khiến phân trang bị sai hoặc provider xử lý kém hiệu quả. Một chiến lược là query trang ID trước rồi fetch dữ liệu quan hệ theo tập ID, hoặc dùng DTO projection nếu không cần managed entity.
+**Be careful with pagination:** a collection fetch join can multiply SQL rows for each Student; applying `setMaxResults` directly can cause incorrect pagination or inefficient provider handling. One strategy is to query the page of IDs first and then fetch related data by that set of IDs, or use DTO projection if managed entities are not needed.
 
 ### Entity graph
 
@@ -679,66 +679,66 @@ Map<String, Object> hints = Map.of(
 Student student = em.find(Student.class, studentId, hints);
 ```
 
-Entity graph kiểm soát fetch plan theo use case; nó không thay đổi owning side hoặc schema join table.
+An entity graph controls the fetch plan per use case; it does not change the owning side or the join table schema.
 
-## 12. Cascade và sự khác biệt giữa xóa liên kết với xóa entity
+## 12. Cascade and the difference between deleting a link and deleting an entity
 
-Các Student thường chia sẻ Course. Do vậy, hãy cân nhắc kỹ trước khi dùng:
+Students typically share Courses. Therefore, consider carefully before using:
 
 ```java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Course> courses;
 ```
 
-`CascadeType.ALL` bao gồm `REMOVE`. Nếu xóa một Student mà remove được cascade sang các Course liên quan, các khóa học dùng chung có thể bị xóa sai hoặc phát sinh vi phạm FK.
+`CascadeType.ALL` includes `REMOVE`. If deleting a Student cascades removal to related Courses, shared courses may be erroneously deleted or cause FK violations.
 
-Phân biệt:
+Distinguish between:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 | --- | --- |
-| `student.withdraw(course)` | Xóa liên kết trong join table |
-| `em.remove(student)` | Xóa entity Student, cùng việc xử lý liên kết liên quan |
-| `em.remove(course)` | Xóa entity Course, phải xét những liên kết đang tồn tại |
-| `CascadeType.REMOVE` | Lan truyền thao tác xóa entity, không phải chỉ xóa hàng nối |
+| `student.withdraw(course)` | Deletes the link in the join table |
+| `em.remove(student)` | Deletes the Student entity, along with handling related links |
+| `em.remove(course)` | Deletes the Course entity, must consider existing links |
+| `CascadeType.REMOVE` | Propagates entity deletion, not just deleting the join row |
 
-`@ManyToMany` **không có thuộc tính `orphanRemoval`** trong JPA chuẩn. Một Course không còn nằm trong collection của một Student vẫn có thể được các Student khác sử dụng; nó không mặc nhiên là entity mồ côi.
+`@ManyToMany` **does not have an `orphanRemoval` attribute** in standard JPA. A Course no longer in one Student's collection may still be used by other Students; it is not automatically an orphan entity.
 
-Trong nhiều ứng dụng, nên không bật cascade ở `@ManyToMany`, persist Course riêng và chỉ quản lý quan hệ khi đăng ký/rút học. Nếu có use case cụ thể cần `CascadeType.PERSIST`, hãy xác định chính xác vòng đời và tránh thêm REMOVE chỉ cho tiện.
+In many applications, it is best not to enable cascade on `@ManyToMany`, to persist Courses separately, and to only manage the relationship during enrollment/withdrawal. If a specific use case requires `CascadeType.PERSIST`, define the lifecycle precisely and avoid adding REMOVE merely for convenience.
 
-## 13. Collection Java không thay ràng buộc SQL
+## 13. Java collections do not replace SQL constraints
 
-`Set<Course>` loại trùng theo `equals()/hashCode()` trong JVM. Nhưng hai request đồng thời có thể chạy trong hai persistence context:
+`Set<Course>` deduplicates according to `equals()/hashCode()` inside the JVM. However, two concurrent requests can run in two separate persistence contexts:
 
 ```text
 Transaction T1                 Transaction T2
-thêm Student 1–Course 10       thêm Student 1–Course 10
+add Student 1–Course 10        add Student 1–Course 10
             │                              │
-            └──── tranh chấp cùng cặp ─────┘
+            └──── contend for same pair ───┘
 ```
 
-`Set` của T1 không thể nhìn thấy tập của T2. Nếu cả hai cùng cố insert, unique constraint hoặc primary key tổng hợp trên bảng nối ngăn hai hàng trùng cặp.
+T1's `Set` cannot see T2's set. If both try to insert, a unique constraint or composite primary key on the join table prevents two rows with the same pair.
 
-Do đó:
+Therefore:
 
-- Dùng collection semantics phù hợp ở Java.
-- Dùng `PRIMARY KEY` hoặc `UNIQUE` phù hợp ở database.
-- Xử lý exception hoặc cạnh tranh transaction theo chính sách nghiệp vụ.
-- Không chỉ dựa vào một phép `contains()` trước khi ghi để bảo đảm không trùng khi nhiều request cùng chạy.
+- Use appropriate collection semantics in Java.
+- Use an appropriate `PRIMARY KEY` or `UNIQUE` constraint in the database.
+- Handle exceptions or transaction contention according to business policy.
+- Do not rely solely on a `contains()` check before writing to guarantee uniqueness when multiple requests run concurrently.
 
-`@Version` trên entity owner có thể liên quan tới optimistic locking, nhưng không nên mặc định mọi provider sẽ nâng version cho mọi biến đổi bảng nối theo một cách giống nhau. Với yêu cầu concurrency nghiêm ngặt, kiểm chứng SQL/locking theo provider và database thực tế.
+`@Version` on the owner entity may be involved in optimistic locking, but you should not assume every provider increments the version for every join table modification in the same way. For strict concurrency requirements, verify SQL/locking behavior with your actual provider and database.
 
-## 14. Khi bảng nối cần dữ liệu nghiệp vụ: mô hình Enrollment
+## 14. When the join table needs business data: the Enrollment model
 
-`@ManyToMany` phù hợp khi bảng `student_courses` chỉ có các khóa liên kết. Nhưng nếu hệ thống cần lưu:
+`@ManyToMany` is suitable when the `student_courses` table only contains foreign keys. However, if the system needs to store:
 
-- `enrolledAt`: thời điểm đăng ký.
-- `status`: đang học, hoàn thành, đã rút.
-- `grade`: điểm số.
-- `approvedBy`: người phê duyệt.
+- `enrolledAt`: enrollment timestamp.
+- `status`: active, completed, withdrawn.
+- `grade`: grade/score.
+- `approvedBy`: approver.
 
-thì một hàng nối đã có **đời sống nghiệp vụ riêng**. Collection `Set<Course>` không có chỗ trực tiếp để chứa `grade` ứng với từng cặp Student–Course.
+then a join row has its **own business lifecycle**. A `Set<Course>` collection has no direct place to hold `grade` per Student–Course pair.
 
-Khi đó nên tạo entity `Enrollment`, thay một ManyToMany trực tiếp bằng hai ManyToOne:
+In that case, create an `Enrollment` entity, replacing a direct ManyToMany with two ManyToOne relationships:
 
 ```text
 Student 1 ── * Enrollment * ── 1 Course
@@ -748,7 +748,7 @@ Student 1 ── * Enrollment * ── 1 Course
                 └── grade
 ```
 
-### Cấu trúc SQL
+### SQL structure
 
 ```sql
 CREATE TABLE enrollments (
@@ -761,7 +761,7 @@ CREATE TABLE enrollments (
 );
 ```
 
-### Khóa tổng hợp với `@Embeddable`
+### Composite key with `@Embeddable`
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -799,7 +799,7 @@ public class EnrollmentId implements Serializable {
 }
 ```
 
-### Entity liên kết với `@EmbeddedId` và `@MapsId`
+### Association entity with `@EmbeddedId` and `@MapsId`
 
 ```java
 import jakarta.persistence.*;
@@ -855,69 +855,69 @@ public class Enrollment {
 }
 ```
 
-`@MapsId` dùng association để xác định thành phần khóa tổng hợp. Ví dụ yêu cầu Student và Course đã có ID; nếu tạo đồng thời với identity sinh từ database, cần sắp xếp thao tác persist/cascade phù hợp.
+`@MapsId` uses the associations to determine the components of the composite key. The example requires Student and Course to already have IDs; if creating them simultaneously with database-generated identities, persist/cascade operations must be ordered appropriately.
 
-Phía Student có thể thay `Set<Course>` bằng:
+On the Student side, `Set<Course>` can be replaced with:
 
 ```java
 @OneToMany(mappedBy = "student")
 private Set<Enrollment> enrollments = new HashSet<>();
 ```
 
-Phía Course có thể có:
+The Course side can have:
 
 ```java
 @OneToMany(mappedBy = "course")
 private Set<Enrollment> enrollments = new HashSet<>();
 ```
 
-Không nên giữ thêm mapping `@ManyToMany` ghi cùng bảng với Enrollment một cách vô thức, vì dễ có hai đường cập nhật association dẫn tới xung đột.
+Do not casually keep an extra `@ManyToMany` mapping writing to the same table as Enrollment, as having two association update paths easily leads to conflicts.
 
-### ID riêng cho Enrollment
+### Dedicated ID for Enrollment
 
-Nếu Enrollment cần ID độc lập, có thể dùng `@Id @GeneratedValue` và vẫn khai báo hai `@ManyToOne`. Khi business rule là một sinh viên chỉ có một đăng ký cho một khóa, giữ unique constraint trên cặp student/course. Nếu cho phép đăng ký nhiều lần theo học kỳ, phải thiết kế lại khóa nghiệp vụ, chẳng hạn có `term_id` hoặc `attempt`.
+If Enrollment needs an independent ID, you can use `@Id @GeneratedValue` and still declare two `@ManyToOne` associations. When the business rule is one enrollment per student per course, keep a unique constraint on the student/course pair. If re-enrolling multiple times by term is allowed, redesign the business key, such as adding `term_id` or `attempt`.
 
-## 15. Khi nào chọn ManyToMany, khi nào chọn association entity?
+## 15. When to choose ManyToMany, when to choose an association entity?
 
-| Yêu cầu | `@ManyToMany + @JoinTable` | `Enrollment` entity |
+| Requirement | `@ManyToMany + @JoinTable` | `Enrollment` entity |
 | --- | --- | --- |
-| Liên kết chỉ có hai khóa ngoại | Gọn, phù hợp | Có thể nhưng thêm độ phức tạp |
-| Liên kết có trạng thái/điểm/ngày đăng ký | Không biểu diễn trực tiếp | Phù hợp |
-| Cần audit hoặc xóa mềm từng liên kết | Hạn chế | Dễ mô hình hóa |
-| Cần ID riêng cho từng liên kết | Không có entity đại diện | Có thể |
-| Cần cập nhật từng liên kết theo quy tắc nghiệp vụ | Chỉ thông qua thay đổi collection | Có method/lifecycle riêng |
-| Hai entity có vòng đời độc lập | Phù hợp nếu cascade chọn đúng | Vẫn phù hợp |
+| Link has only two foreign keys | Concise, appropriate | Possible, but adds complexity |
+| Link has status/grade/enrollment date | Cannot be represented directly | Appropriate |
+| Needs audit or soft delete per link | Limited | Easy to model |
+| Needs a dedicated ID per link | No representing entity | Possible |
+| Needs per-link updates by business rules | Only via collection changes | Has its own methods/lifecycle |
+| Two entities have independent lifecycles | Suitable if cascade is chosen properly | Still suitable |
 
-Một quy tắc thực dụng: **nếu bảng nối bắt đầu mang thông tin mà nghiệp vụ cần đọc, cập nhật hoặc audit, nên xem nó là entity thay vì chỉ là bảng ẩn của ManyToMany**.
+A pragmatic rule: **once a join table starts carrying information that the business needs to read, update, or audit, treat it as an entity rather than just a hidden table behind ManyToMany**.
 
-## 16. Migration và thay đổi mapping
+## 16. Migrations and mapping changes
 
-### Đổi tên bảng nối
+### Renaming the join table
 
-Nếu database hiện có `student_course_links(student_fk, course_fk)` mà code mới chuyển sang `student_courses(student_id, course_id)`, chỉ sửa `@JoinTable` không tự di chuyển dữ liệu. Có thể tạo bảng mới rỗng hoặc khiến câu SQL truy cập sai bảng.
+If the database currently has `student_course_links(student_fk, course_fk)` and new code switches to `student_courses(student_id, course_id)`, simply changing `@JoinTable` does not automatically migrate data. It can create an empty new table or cause SQL statements to access the wrong table.
 
-Cần migration DDL/dữ liệu hoặc giữ mapping trùng với schema hiện hữu.
+Either DDL/data migration is required, or the mapping must remain aligned with the existing schema.
 
-### Chuyển đơn hướng thành hai hướng
+### Changing unidirectional to bidirectional
 
-Nếu `Student.courses` đã là owning side, thêm `Course.students` với `mappedBy = "courses"` thường vẫn dùng cùng bảng nối. Không cần tạo join table thứ hai. Phải bảo đảm hai mapping mô tả cùng association, không phải hai association độc lập.
+If `Student.courses` is already the owning side, adding `Course.students` with `mappedBy = "courses"` usually still uses the same join table. No second join table needs to be created. Ensure both mappings describe the same association, not two independent associations.
 
-### Chuyển ManyToMany thành Enrollment
+### Converting ManyToMany to Enrollment
 
-Khi thêm cột `enrolled_at` và `status`:
+When adding `enrolled_at` and `status` columns:
 
-1. Xác định giá trị cho dữ liệu lịch sử.
-2. Mở rộng schema theo thứ tự cho phép các phiên bản ứng dụng còn chạy.
-3. Chuyển từ thao tác collection sang thao tác Enrollment entity.
-4. Backfill giá trị mới nếu cần.
-5. Cập nhật repository, dịch vụ, API và báo cáo.
-6. Kiểm tra unique constraint, index và các transaction cạnh tranh.
+1. Determine values for historical data.
+2. Expand the schema in an order that allows running application versions to continue functioning.
+3. Switch from collection operations to Enrollment entity operations.
+4. Backfill new values if needed.
+5. Update repositories, services, APIs, and reports.
+6. Verify unique constraints, indexes, and concurrent transactions.
 
-Đặc biệt, nếu còn instance cũ insert join table không có `enrolled_at` trong khi schema mới đã yêu cầu `NOT NULL` và không có default, rolling deployment có thể gây lỗi. Nên lập kế hoạch **expand–migrate–contract** phù hợp.
+In particular, if older instances still insert into the join table without `enrolled_at` while the new schema requires `NOT NULL` with no default, a rolling deployment can cause failures. An appropriate **expand–migrate–contract** plan should be established.
 
-## 17. Tránh trả entity hai hướng trực tiếp qua JSON
+## 17. Avoid returning bidirectional entities directly via JSON
 
-Nếu Student có collection Course, còn Course có collection Student, serializer có thể đi vòng:
+If Student has a collection of Courses, and Course has a collection of Students, a serializer can loop infinitely:
 
 ```text
 Student
@@ -928,14 +928,14 @@ Student
           ...
 ```
 
-Việc trả JPA entity trực tiếp ra API có thể khiến:
+Returning JPA entities directly from an API can cause:
 
-- Dữ liệu lặp rất lớn hoặc vòng đệ quy.
-- Lazy loading phát sinh nhiều SQL ngoài dự kiến.
-- Lỗi khi persistence context đóng.
-- Lộ cấu trúc nội bộ không phải hợp đồng API.
+- Huge duplicated data or infinite recursion.
+- Lazy loading triggering unexpected SQL queries.
+- Errors when the persistence context is closed.
+- Exposing internal structures that are not part of the API contract.
 
-Nên thiết kế DTO theo nhu cầu, ví dụ:
+Design DTOs tailored to your needs, for example:
 
 ```java
 public record CourseView(Long id, String title) {}
@@ -947,33 +947,33 @@ public record StudentView(
 ) {}
 ```
 
-Annotation JSON của Jackson không phải là mapping JPA; dù có thể hữu ích, chúng không thay thế thiết kế endpoint và fetch plan rõ ràng.
+Jackson JSON annotations are not JPA mappings; while useful, they do not replace clear endpoint design and fetch plans.
 
-## 18. Những lỗi thường gặp
+## 18. Common mistakes
 
-**Đảo hai cột trong `@JoinTable`.** Nếu annotation nằm trong Student, `joinColumns` trỏ Student và `inverseJoinColumns` trỏ Course. Đảo ngược có thể gây sai schema hoặc dữ liệu.
+**Swapping the two columns in `@JoinTable`.** If the annotation is in Student, `joinColumns` points to Student and `inverseJoinColumns` points to Course. Reversing them can corrupt the schema or data.
 
-**Dùng `mappedBy` là tên bảng nối.** `mappedBy` phải là tên property của owning entity.
+**Using the join table name for `mappedBy`.** `mappedBy` must be the property name on the owning entity.
 
-**Cả hai phía cùng khai báo bảng nối cho một association.** Điều này dễ tạo hai mapping độc lập. Một phía sở hữu, phía còn lại dùng `mappedBy`.
+**Both sides declaring a join table for one association.** This easily creates two independent mappings. One side owns it; the other uses `mappedBy`.
 
-**Chỉ sửa inverse collection.** Cập nhật `Course.students` mà không sửa `Student.courses` không phải thao tác đáng tin cậy để ghi join table.
+**Modifying only the inverse collection.** Updating `Course.students` without modifying `Student.courses` is not a reliable way to persist changes to the join table.
 
-**Bật `CascadeType.ALL` mà không xét xóa Course.** REMOVE có thể lan truyền tới entity dùng chung.
+**Enabling `CascadeType.ALL` without considering Course deletion.** REMOVE can cascade to shared entities.
 
-**Không có unique constraint ở bảng nối.** `Set` không ngăn trùng xuyên transaction.
+**Missing a unique constraint on the join table.** `Set` does not prevent duplicates across transactions.
 
-**Đưa thuộc tính nghiệp vụ vào join table nhưng vẫn dùng ManyToMany trực tiếp.** Tạo association entity nếu phải quản lý dữ liệu của chính liên kết.
+**Putting business attributes into the join table while still using ManyToMany directly.** Create an association entity if you must manage data belonging to the link itself.
 
-**Tải toàn bộ collection chỉ để kiểm tra membership.** Query tồn tại thường phù hợp hơn cho collection lớn.
+**Loading the entire collection just to check membership.** An existence query is usually better for large collections.
 
-**Dùng List rồi mặc định thứ tự được lưu.** Cần mapping order hoặc truy vấn phù hợp.
+**Using List and assuming insertion order is preserved.** Use proper ordering mappings or queries.
 
-**Cập nhật join table bằng SQL ngoài JPA rồi dùng lại collection đã nạp.** Persistence context và shared cache có thể stale; cần ranh giới đồng bộ rõ ràng.
+**Updating the join table with SQL outside JPA and reusing a loaded collection.** The persistence context and shared cache can become stale; clear synchronization boundaries are required.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-### Bài 1: Nhận diện cột khóa
+### Exercise 1: Identifying key columns
 
 ```java
 @ManyToMany
@@ -985,73 +985,73 @@ Annotation JSON của Jackson không phải là mapping JPA; dù có thể hữu
 private Set<Subject> subjects;
 ```
 
-Annotation ở class `Teacher`. Cột nào tham chiếu Teacher, cột nào tham chiếu Subject?
+The annotation is in class `Teacher`. Which column references Teacher, and which references Subject?
 
-**Đáp án:** `teacher_id` tham chiếu Teacher; `subject_id` tham chiếu Subject.
+**Answer:** `teacher_id` references Teacher; `subject_id` references Subject.
 
-### Bài 2: Thêm phía đối ứng
+### Exercise 2: Adding the inverse side
 
-`Teacher.subjects` là owning side. Class `Subject` cần collection giáo viên.
+`Teacher.subjects` is the owning side. Class `Subject` needs a collection of teachers.
 
 ```java
 @ManyToMany(mappedBy = "subjects")
 private Set<Teacher> teachers = new HashSet<>();
 ```
 
-`mappedBy` phải là `"subjects"`, không phải `"teacher_subjects"`.
+`mappedBy` must be `"subjects"`, not `"teacher_subjects"`.
 
-### Bài 3: Xóa liên kết
+### Exercise 3: Deleting a link
 
-Sinh viên 1 rút khỏi khóa 10 nhưng nhiều sinh viên khác vẫn học khóa đó.
+Student 1 withdraws from course 10, while many other students are still taking that course.
 
-**Đáp án:** Xóa cặp khóa trong join table; giữ nguyên Course 10 và Student 1.
+**Answer:** Delete the key pair in the join table; keep Course 10 and Student 1 intact.
 
-### Bài 4: Hai request cùng đăng ký
+### Exercise 4: Two concurrent enrollment requests
 
-Hai transaction cùng thêm một cặp Student–Course.
+Two transactions concurrently add the same Student–Course pair.
 
-**Đáp án:** `HashSet` của một transaction không biết thao tác của transaction khác. Cần PK hoặc UNIQUE trên cặp khóa ở database và cách xử lý exception phù hợp.
+**Answer:** One transaction's `HashSet` does not know about the other transaction's operations. A database PK or UNIQUE constraint on the key pair and proper exception handling are required.
 
-### Bài 5: Thêm trạng thái đăng ký
+### Exercise 5: Adding enrollment status
 
-Cần lưu `enrolledAt`, `status` và `grade` cho từng lần đăng ký.
+You need to store `enrolledAt`, `status`, and `grade` for each enrollment.
 
-**Đáp án:** Cân nhắc `Enrollment` entity với hai quan hệ `@ManyToOne` và các field riêng; `@ManyToMany` thuần túy không biểu diễn đầy đủ metadata của hàng nối.
+**Answer:** Consider an `Enrollment` entity with two `@ManyToOne` relationships and dedicated fields; pure `@ManyToMany` cannot fully represent join-row metadata.
 
-### Bài 6: Truy vấn Course có bao nhiêu sinh viên
+### Exercise 6: Querying how many students a Course has
 
-Không cần load tất cả Student nếu chỉ hiển thị count. Dùng JPQL aggregate hoặc projection tương ứng để hạn chế chi phí tải object graph.
+No need to load all Students if only displaying a count. Use a JPQL aggregate query or appropriate projection to minimize object graph loading costs.
 
-### Bài 7: Phân trang
+### Exercise 7: Pagination
 
-Một trang hiển thị 20 Student, mỗi Student có nhiều Course. Không nên tự động áp pagination trực tiếp lên query `JOIN FETCH` collection. Cân nhắc lấy ID trang trước rồi nạp dữ liệu, hoặc DTO truy vấn theo nhu cầu.
+A page displays 20 Students, each having multiple Courses. Do not automatically apply pagination directly on a collection `JOIN FETCH` query. Consider fetching the page of IDs first and then loading related data, or querying a DTO as needed.
 
-## 20. Câu hỏi thiết kế trước khi dùng JoinTable
+## 20. Design checklist before using JoinTable
 
-Khi xây dựng một relation nhiều-nhiều, hãy lần lượt xác định:
+When building a many-to-many relationship, verify step by step:
 
-1. Hai phía thật sự có cardinality nhiều-nhiều không?
-2. Bảng nối chỉ có khóa ngoại hay còn chứa dữ liệu nghiệp vụ?
-3. Entity nào sẽ là owning side và có `@JoinTable`?
-4. `joinColumns` và `inverseJoinColumns` tham chiếu đúng bảng/cột chưa?
-5. Có cần khai báo phía đối ứng bằng `mappedBy` không?
-6. Mỗi cặp liên kết có cần duy nhất không và DB bảo đảm bằng constraint nào?
-7. Index có phục vụ truy vấn theo cả hai chiều không?
-8. Student/Course có vòng đời độc lập và có nên tránh cascade remove không?
-9. Entity đích đã tồn tại/managed trước khi tạo liên kết chưa?
-10. Collection dùng Set hay List; equality/hashCode có ổn định không?
-11. Khi hai hướng, helper có đồng bộ cả hai phía không?
-12. Có N+1, pagination hoặc collection lớn cần tối ưu query không?
-13. API JSON có thể gặp vòng tham chiếu không?
-14. Thay đổi mapping có đòi hỏi migration dữ liệu lịch sử không?
-15. Transaction đồng thời có thể tạo liên kết trùng hoặc mất cập nhật không?
+1. Do the two sides truly have many-to-many cardinality?
+2. Does the join table only contain foreign keys, or does it also contain business data?
+3. Which entity will be the owning side and carry `@JoinTable`?
+4. Do `joinColumns` and `inverseJoinColumns` reference the right tables/columns?
+5. Is it necessary to declare the inverse side with `mappedBy`?
+6. Must each link pair be unique, and which DB constraint enforces it?
+7. Do indexes support queries in both directions?
+8. Do Student/Course have independent lifecycles, and should cascade remove be avoided?
+9. Do target entities already exist / are they managed before creating links?
+10. Should the collection use Set or List; are `equals/hashCode` stable?
+11. When bidirectional, do helpers synchronize both sides?
+12. Are there N+1, pagination, or large collection queries requiring optimization?
+13. Could the JSON API encounter circular references?
+14. Do mapping changes require historical data migration?
+15. Can concurrent transactions create duplicate links or lost updates?
 
-## Kết luận
+## Conclusion
 
-**`@ManyToMany` mô tả quan hệ nhiều-nhiều giữa hai entity, còn `@JoinTable` xác định bảng nối SQL lưu các cặp liên kết.** `joinColumns` tham chiếu owning entity; `inverseJoinColumns` tham chiếu entity đích. Với quan hệ hai hướng, phía đối ứng sử dụng `mappedBy` để chỉ về field Java ở phía sở hữu.
+**`@ManyToMany` describes a many-to-many relationship between two entities, while `@JoinTable` specifies the SQL join table storing the link pairs.** `joinColumns` references the owning entity; `inverseJoinColumns` references the target entity. In a bidirectional relationship, the inverse side uses `mappedBy` to point to the Java field on the owning side.
 
-Khi thêm hoặc xóa một phần tử của collection phía owning trong persistence context phù hợp, JPA đồng bộ **liên kết trong bảng nối**, chứ không mặc nhiên tạo hay xóa entity dùng chung. Vì thế cần hiểu lifecycle, cascade, equality của collection, constraint trên cặp khóa và những truy vấn phục vụ use case thực tế.
+When adding or removing an element from the owning-side collection within an appropriate persistence context, JPA synchronizes **the links in the join table**, rather than automatically creating or deleting shared entities. Therefore, it is essential to understand lifecycle, cascade, collection equality, key-pair constraints, and queries tailored to real use cases.
 
-Nếu bảng nối chỉ có hai khóa ngoại, `@ManyToMany` là lựa chọn gọn và phù hợp. Khi liên kết có ngày đăng ký, trạng thái, điểm số hoặc identity riêng, nên chuyển sang **association entity** để biểu diễn quy tắc nghiệp vụ và dữ liệu của chính liên kết ấy.
+If the join table only has two foreign keys, `@ManyToMany` is a clean and appropriate choice. When the link has an enrollment date, status, grade, or dedicated identity, transition to an **association entity** to represent the business rules and data of the link itself.
 
-Câu hỏi cuối cùng cần luôn rõ ràng là: **“Ai sở hữu mapping, bảng nối lưu khóa gì, thao tác Java nào đổi liên kết và có dữ liệu nghiệp vụ nào thuộc riêng hàng nối không?”**. Khi trả lời đúng, ta có thể dùng `@ManyToMany` và `@JoinTable` nhất quán, dễ bảo trì và tránh những lỗi dữ liệu khó phát hiện.
+The final question should always be clear: **"Who owns the mapping, what keys does the join table store, which Java operation changes the link, and is there any business data belonging solely to the join row?"**. When answered correctly, you can use `@ManyToMany` and `@JoinTable` consistently, keep code maintainable, and prevent subtle data bugs.

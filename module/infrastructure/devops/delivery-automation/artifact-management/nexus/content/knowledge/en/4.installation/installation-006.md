@@ -1,54 +1,54 @@
-# Chạy bằng tài khoản hệ thống có quyền phù hợp
+# Running with an Appropriately Scoped System Account
 
-> **Chương:** Cài đặt. **Phạm vi:** Sonatype Nexus Repository 3 trong chuỗi build/phát hành artifact. Bài này tập trung vào tài khoản hệ điều hành chạy tiến trình Nexus, quyền truy cập tệp và cách cấu hình dịch vụ trên Linux, Docker/Kubernetes và Windows. Ví dụ đường dẫn được dùng để minh họa; cần đối chiếu với bản Nexus và phương án cài đặt thực tế.
+> **Chapter:** Installation. **Scope:** Sonatype Nexus Repository 3 in artifact build/release pipelines. This lesson focuses on the OS account running the Nexus process, file permissions, and service configuration on Linux, Docker/Kubernetes, and Windows. Example paths are illustrative; cross-check against your actual Nexus version and deployment layout.
 
-## 1. Vì sao tài khoản chạy Nexus là một quyết định bảo mật và vận hành?
+## 1. Why Is the Nexus Execution Account a Security and Operational Decision?
 
-Sonatype Nexus Repository thường nằm giữa các hệ thống CI/CD và kho thư viện bên ngoài: nhận bản phát hành nội bộ qua hosted repository, cache phụ thuộc qua proxy repository và phục vụ nhiều nhóm qua group repository. Vì vậy tiến trình Nexus có quyền truy cập vào **artifact, metadata, dữ liệu cấu hình, thông tin xác thực upstream, log và đôi khi cả dữ liệu nhạy cảm của doanh nghiệp**.
+Sonatype Nexus Repository typically sits between CI/CD systems and external package registries: receiving internal releases via hosted repositories, caching dependencies via proxy repositories, and serving teams through group repositories. Consequently, the Nexus process accesses **artifacts, metadata, configuration data, upstream credentials, logs, and sometimes sensitive corporate assets**.
 
-Nếu khởi chạy Nexus dưới tài khoản `root` trên Linux hoặc `LocalSystem` với quyền quá rộng trên Windows, một lỗ hổng ở ứng dụng hoặc thao tác nhầm có thể ảnh hưởng đến nhiều tài nguyên của máy chủ. Nếu quyền hạn quá chặt hoặc quyền sở hữu thư mục không nhất quán, Nexus lại không thể tạo log, tải artifact, cập nhật metadata hoặc khởi động. Mục tiêu là dùng **một service account chuyên dụng với đủ quyền để Nexus hoạt động nhưng không có quyền quản trị hệ điều hành không cần thiết**.
+If Nexus runs as `root` on Linux or overly privileged `LocalSystem` on Windows, an application vulnerability or operator mistake can impact broad host resources. Conversely, if permissions are overly restrictive or directory ownership is inconsistent, Nexus fails to write logs, upload artifacts, update metadata, or start. The goal is a **dedicated service account with sufficient permissions for Nexus to operate, without unnecessary OS administrative privileges**.
 
-Sonatype khuyến nghị dùng tài khoản OS chuyên dụng và **không chạy Nexus Repository dưới `root`**. Đối với cách cài từ archive trên Linux, tài khoản chạy Nexus cũng phải dùng được **một shell hợp lệ**; không nên mặc định chọn `/usr/sbin/nologin` cho trường hợp dùng launcher của Nexus nếu chưa xác minh khả năng tương thích. Có thể khóa đăng nhập bằng mật khẩu, hạn chế SSH và không cấp sudo mà vẫn giữ shell cần thiết cho launcher.
+Sonatype recommends using a dedicated OS account and **never running Nexus Repository as `root`**. For archive installations on Linux, the account running Nexus must also have a **valid shell**; do not default to `/usr/sbin/nologin` when using the Nexus launcher without verifying compatibility. You can lock password login, restrict SSH, and omit sudo while retaining the shell needed by the launcher.
 
-### Ba loại danh tính không được nhầm lẫn
+### Three Identities That Must Not Be Confused
 
-| Danh tính | Ví dụ | Có quyền làm gì? |
+| Identity | Examples | What Can It Do? |
 | --- | --- | --- |
-| **OS service account** | Linux user `nexus`, Windows `svc-nexus`, container UID `200` | Chạy tiến trình Java, đọc/ghi thư mục Nexus và truy cập mạng theo quyền hệ thống |
-| **Nexus application user/role** | `admin`, `ci-publisher`, `ci-reader` | Đăng nhập giao diện/API, upload Maven/npm/Docker, đọc repository theo role trong Nexus |
-| **CI/CD hoặc dịch vụ bên ngoài** | GitLab Runner, Jenkins, PostgreSQL account, upstream credential | Kết nối đến Nexus hoặc cơ sở dữ liệu bằng danh tính và quyền riêng |
+| **OS service account** | Linux user `nexus`, Windows `svc-nexus`, container UID `200` | Runs the Java process, reads/writes Nexus directories, and makes OS-permitted network calls |
+| **Nexus application user/role** | `admin`, `ci-publisher`, `ci-reader` | Logs into the UI/API, uploads Maven/npm/Docker packages, reads repositories per Nexus roles |
+| **CI/CD or external service account** | GitLab Runner, Jenkins, PostgreSQL account, upstream credentials | Connects to Nexus or the database with its own identity and permissions |
 
-Ví dụ, `ci-publisher` có quyền deploy vào `maven-releases` **không cần** là tài khoản Linux chạy Nexus. Tương tự, đổi OS user từ `root` sang `nexus` **không tự sửa** cấu hình RBAC bên trong Nexus. Phân quyền phải đúng ở từng lớp.
+For example, `ci-publisher` with deploy rights to `maven-releases` **does not need** to be the Linux account running Nexus. Likewise, switching the OS user from `root` to `nexus` **does not fix** RBAC rules inside Nexus. Permissions must be set properly at every layer.
 
-## 2. Ma trận quyền tối thiểu cần thiết
+## 2. Minimum Required Permissions Matrix
 
-Xét cài đặt archive trên Linux với hai đường dẫn minh họa:
+Consider a Linux archive installation with two illustrative paths:
 
-- **Thư mục cài đặt** `$install-dir`: `/opt/sonatype/nexus` (có thể là symlink đến thư mục theo phiên bản), chứa `bin/nexus`, `bin/nexus.vmoptions`, cấu hình và chương trình.
-- **Thư mục dữ liệu** `$data-dir`: `/opt/sonatype-work/nexus3`, chứa dữ liệu ứng dụng và thường gồm `log/`, `tmp/`, blob store, cấu hình và mật khẩu admin khởi tạo. Vị trí thật có thể khác, phải tra cấu hình runtime trước khi cấp quyền.
+- **Installation directory** `$install-dir`: `/opt/sonatype/nexus` (possibly a symlink to a versioned folder), containing `bin/nexus`, `bin/nexus.vmoptions`, configuration, and binaries.
+- **Data directory** `$data-dir`: `/opt/sonatype-work/nexus3`, containing application data and usually `log/`, `tmp/`, blob stores, configuration, and initial admin password. Actual locations can differ; check runtime configuration before granting permissions.
 
-| Đối tượng | Quyền cho OS user `nexus` | Ghi chú |
+| Object | Permissions for OS User `nexus` | Notes |
 | --- | --- | --- |
-| Thư mục cài đặt và launcher | Đủ quyền đọc, thực thi và ghi nơi phiên bản/launcher yêu cầu | Tài liệu Sonatype yêu cầu service account có quyền đọc/ghi vào `$install-dir`; chỉ cấp trên đúng cây cài đặt |
-| `$data-dir` và các thư mục con | Đọc/ghi/tạo/xóa trong phạm vi dữ liệu Nexus | Quan trọng với database nhúng, blob store, metadata, cấu hình, logs và task |
-| `$data-dir/log` và `$data-dir/tmp` | Tạo/ghi file, truy cập thư mục | JVM dùng `tmp` để giải nén hoặc nạp tệp; tránh mount `noexec` cho vị trí `java.io.tmpdir` |
-| Thư mục cha | Quyền **traverse** (`x` trên Linux) đến thư mục đích | Quyền `rw` ở file không đủ nếu không thể đi qua một thư mục cha |
-| Truststore/chứng chỉ/secret cần dùng | Đọc đúng file; chỉ ghi khi quy trình yêu cầu | Không để `admin.password`, khóa riêng TLS hoặc token ở chế độ đọc công khai |
-| Cổng dịch vụ và mạng | Kết nối cổng ứng dụng và các đích outbound được phép | Dùng cổng không đặc quyền như `8081`; đưa TLS/443 ra reverse proxy hoặc load balancer |
-| Database ngoài, object storage | Dùng credential chuyên biệt theo nhu cầu | Tách quyền OS khỏi quyền PostgreSQL và bucket; không dùng tài khoản quản trị toàn hệ thống |
-| Công cụ quản trị OS | **Không cần** sudo, quyền root hoặc quyền ghi lên mọi thư mục | Hạn chế phạm vi ảnh hưởng khi xảy ra lỗi hoặc bị khai thác |
+| Installation directory and launcher | Read, execute, and write where required by the version/launcher | Sonatype docs state the service account needs read/write access to `$install-dir`; scope strictly to that tree |
+| `$data-dir` and subdirectories | Read/write/create/delete within Nexus data scope | Critical for embedded DB, blob stores, metadata, config, logs, and tasks |
+| `$data-dir/log` and `$data-dir/tmp` | Create/write files, traverse directories | JVM uses `tmp` to unpack or load native libraries; avoid `noexec` mounts for `java.io.tmpdir` |
+| Parent directories | **Traverse** (`x` on Linux) to target directories | `rw` on a file does not work if a parent directory lacks execute/traverse rights |
+| Required truststores/certs/secrets | Read target files; write only when workflows require | Never leave `admin.password`, TLS private keys, or tokens world-readable |
+| Service ports and networking | Bind application port and permitted outbound targets | Use unprivileged ports like `8081`; terminate TLS/443 at a reverse proxy or load balancer |
+| External DB, object storage | Use dedicated scoped credentials | Separate OS rights from PostgreSQL and bucket rights; avoid cluster-wide superusers |
+| OS admin tools | **No** sudo, root rights, or global write access | Limits blast radius if errors or compromises occur |
 
-**Không dùng `chmod -R 777` để chữa lỗi truy cập.** Cách này cấp quyền quá rộng và che giấu nguyên nhân thực sự như sai owner, thiếu quyền trên thư mục cha, SELinux, ACL hay mount không phù hợp.
+**Never run `chmod -R 777` to fix access errors.** It grants excessive permissions and masks root causes such as wrong ownership, missing parent directory traverse bits, SELinux, ACLs, or mount flags.
 
-## 3. Thực hành Linux: tạo tài khoản và chuẩn bị thư mục
+## 3. Linux Hands-On: Creating the Account and Preparing Directories
 
-### 3.1. Giả định trước khi làm
+### 3.1. Assumptions before starting
 
-Trong ví dụ này, quản trị viên đã tải và giải nén một bản Nexus Repository 3 được hỗ trợ, đường dẫn `/opt/sonatype/nexus` trỏ đến bản cài đặt thực, và dữ liệu sẽ nằm ở `/opt/sonatype-work/nexus3`. Thao tác tạo user, đổi ownership và cài `systemd` cần quyền quản trị **khi thiết lập**; sau khi hoàn tất, **tiến trình Nexus** phải chạy dưới `nexus`.
+In this example, an administrator has downloaded and extracted a supported Nexus Repository 3 release, `/opt/sonatype/nexus` points to the real installation, and data will reside in `/opt/sonatype-work/nexus3`. Creating the user, setting ownership, and installing `systemd` require admin privileges **during setup**; afterward, the **Nexus process** must run under `nexus`.
 
-Đối với hệ thống đang chạy, **dừng Nexus, xác minh đường dẫn và có bản sao lưu nhất quán trước khi thay đổi ownership**. Không áp dụng đệ quy trên `/opt` hoặc `/opt/sonatype` nếu trong đó có những ứng dụng khác.
+For running systems, **stop Nexus, verify paths, and take a consistent backup before changing ownership**. Never run recursive ownership changes on `/opt` or `/opt/sonatype` if other applications live there.
 
-Tạo tài khoản theo cách tương thích với nhiều bản phân phối Linux dùng `useradd`:
+Create the account in a way compatible with most Linux distributions using `useradd`:
 
 ```bash
 sudo groupadd --system nexus
@@ -60,11 +60,11 @@ id nexus
 getent passwd nexus
 ```
 
-Các lệnh tạo tài khoản chỉ chạy **một lần**; nếu user/group đã có, phải kiểm tra UID/GID và các quyền hiện hữu thay vì tạo trùng. `passwd --lock` vô hiệu hóa đăng nhập bằng mật khẩu, nhưng không thay thế cấu hình chặn đăng nhập SSH bằng key theo chính sách doanh nghiệp. Không thêm `nexus` vào nhóm `sudo`/`wheel`.
+Run account creation commands **only once**; if the user/group already exists, inspect existing UID/GID and permissions rather than recreating them. `passwd --lock` disables password login, though it does not replace SSH key restrictions under corporate policy. Never add `nexus` to `sudo` or `wheel`.
 
-### 3.2. Xác minh đường dẫn trước khi đổi quyền
+### 3.2. Verify paths before changing permissions
 
-Với cài đặt từ archive, bản thân `/opt/sonatype/nexus` thường là symlink. `chown -R` vào một symlink có thể không cho kết quả như mong đợi, nên lấy **đường dẫn thật** rồi kiểm tra:
+In archive installations, `/opt/sonatype/nexus` is often a symlink. `chown -R` on a symlink may not behave as expected, so resolve the **real path** and verify it first:
 
 ```bash
 NEXUS_INSTALL_REAL="$(readlink -f /opt/sonatype/nexus)"
@@ -76,56 +76,56 @@ test -f "$NEXUS_INSTALL_REAL/bin/nexus"
 test -d "$NEXUS_INSTALL_REAL/etc"
 ```
 
-**Điều kiện bắt buộc trước bước tiếp theo:** ba lệnh `test` phải thành công và đường dẫn thật phải nằm trong thư mục cài đặt Nexus đã được quản trị viên xác nhận. Nếu một điều kiện sai, dừng ở đây để kiểm tra cấu trúc thư mục. Với data path, xem `-Dkaraf.data` và `-Djava.io.tmpdir` trong `bin/nexus.vmoptions` hoặc cấu hình runtime tương ứng của bản đang dùng; không giả định dữ liệu lúc nào cũng ở vị trí ví dụ.
+**Mandatory gate before proceeding:** all three `test` checks must pass and the resolved path must be within the administrator-verified Nexus install directory. If any check fails, stop and inspect the directory layout. For the data path, inspect `-Dkaraf.data` and `-Djava.io.tmpdir` in `bin/nexus.vmoptions` or your version's runtime config; never assume data always lives at the example path.
 
-### 3.3. Cấp đúng quyền trên đúng cây thư mục
+### 3.3. Grant exact permissions on the exact directory trees
 
-Sau khi chắc chắn Nexus đã dừng, các đường dẫn không trỏ nhầm và không chứa dữ liệu dùng chung của dịch vụ khác:
+Once Nexus is confirmed stopped, paths are verified, and no other service shares those directories:
 
 ```bash
 sudo install -d -o nexus -g nexus -m 0750 "$NEXUS_DATA_DIR"
 
-# Chỉ áp dụng cho cây cài đặt THẬT và cây dữ liệu Nexus đã xác minh.
+# Apply ONLY to the REAL install tree and verified Nexus data tree.
 sudo chown -R nexus:nexus "$NEXUS_INSTALL_REAL" "$NEXUS_DATA_DIR"
 sudo chmod 0750 "$NEXUS_DATA_DIR"
 
-# Kiểm tra quyền trên đường dẫn và các thư mục cha.
+# Inspect permissions along the paths and parent directories.
 namei -l "$NEXUS_INSTALL_REAL/bin/nexus"
 namei -l "$NEXUS_DATA_DIR"
 ls -ld "$NEXUS_INSTALL_REAL" "$NEXUS_DATA_DIR"
 ```
 
-`chown` chỉ thay đổi owner/group; **không tự tạo quyền thực thi** trên launcher nếu file bị mất bit `x`. Duy trì quyền đọc/thi hành cần thiết của bản phân phối, chỉ điều chỉnh các file thực sự gặp vấn đề. Nếu `NEXUS_DATA_DIR` nằm trên NFS, object-backed filesystem hoặc volume đặc biệt, phải đánh giá UID/GID, ACL, `root_squash` và hỗ trợ filesystem thay vì chỉ chown theo thói quen.
+`chown` only changes owner/group; **it does not restore execute bits** on the launcher if missing. Preserve the distribution's read/execute modes and adjust only files actually affected. If `NEXUS_DATA_DIR` sits on NFS, an object-backed filesystem, or special storage, evaluate UID/GID, ACLs, `root_squash`, and filesystem support rather than running `chown` blindly.
 
-Thử các quyền cơ bản bằng chính account sẽ chạy Nexus:
+Test baseline permissions as the actual account that will run Nexus:
 
 ```bash
 sudo -u nexus /bin/bash -c \
   'test -r /opt/sonatype/nexus/bin/nexus && \
    test -x /opt/sonatype/nexus/bin/nexus && \
    test -w /opt/sonatype-work/nexus3 && \
-   echo "OK: launcher va data dir co quyen phu hop"'
+   echo "OK: launcher and data dir have appropriate permissions"'
 ```
 
-Nếu lệnh trên thất bại, kiểm tra quyền thư mục cha, đường dẫn symlink và user/group thực tế. Không cần chạy toàn bộ Nexus dưới `sudo` để thử khả năng ghi.
+If this check fails, inspect parent directory permissions, symlinks, and actual user/group membership. You do not need to run Nexus under `sudo` to test write access.
 
-## 4. Cấu hình Nexus như dịch vụ `systemd`
+## 4. Configuring Nexus as a `systemd` Service
 
-Nexus nên chạy dưới service manager để tự khởi động sau khi máy chủ reboot và để đội vận hành theo dõi trạng thái. Với cài đặt archive trên Linux, Sonatype mô tả cách dùng `systemd` và `bin/nexus`.
+Nexus should run under a service manager so it starts automatically on reboot and operators can monitor its state. For Linux archive installs, Sonatype documents using `systemd` with `bin/nexus`.
 
-### 4.1. Cấu hình `nexus.rc` và nhận diện phiên bản
+### 4.1. Configuring `nexus.rc` and version differences
 
-Trong `bin/nexus.rc`, có thể ghi rõ:
+In `bin/nexus.rc`, you can specify:
 
 ```bash
 run_as_user="nexus"
 ```
 
-Từ **Nexus Repository 3.80 trở lên**, file `nexus.rc` **không còn được đóng gói sẵn**; nếu cần dùng cấu hình này, hãy tạo file trong `bin/`. Ví dụ chạy với `systemd` bên dưới cũng có `User=nexus`; đây là thuộc tính quyết định OS user khi `systemd` khởi chạy tiến trình. Không thay đổi account ở một nơi mà bỏ quên cấu hình đang có ở nơi khác. Nếu cài qua Docker image, dùng cơ chế user/UID của container thay vì chỉnh `nexus.rc` trên host.
+From **Nexus Repository 3.80 onward**, `nexus.rc` **is no longer bundled by default**; if needed, create the file inside `bin/`. The `systemd` unit example below also specifies `User=nexus`, which determines the OS user when `systemd` launches the process. Never change the user in one place while leaving conflicting settings in the other. For Docker images, use container user/UID controls rather than editing `nexus.rc` on the host.
 
-### 4.2. File dịch vụ
+### 4.2. Service unit file
 
-Tạo `/etc/systemd/system/nexus.service` với nội dung mẫu sau; chỉ làm sau khi xác nhận đường dẫn `ExecStart`/`ExecStop` tồn tại:
+Create `/etc/systemd/system/nexus.service` with the sample content below after verifying that `ExecStart` and `ExecStop` paths exist:
 
 ```ini
 [Unit]
@@ -148,9 +148,9 @@ UMask=0027
 WantedBy=multi-user.target
 ```
 
-Ở đây `User` và `Group` cố định danh tính tiến trình, `LimitNOFILE` tăng giới hạn file descriptor (Nexus cần mở nhiều file/socket), `UMask` hạn chế quyền mặc định của file mới, `TimeoutSec` cho ứng dụng thời gian khởi động/dừng. `Restart=on-abort` là một lựa chọn theo ví dụ chính thức; nếu muốn đổi sang chính sách tự khởi động lại mạnh hơn, phải thử cách ứng dụng xử lý shutdown và sự cố lưu trữ. `systemd` có cấu hình sandboxing bổ sung, nhưng chỉ kích hoạt từng thuộc tính sau khi kiểm tra ảnh hưởng đến thư mục ghi và runtime của Nexus.
+Here `User` and `Group` pin the process identity, `LimitNOFILE` raises the file descriptor cap (Nexus opens many files/sockets), `UMask` restricts default permissions on newly created files, and `TimeoutSec` allows adequate startup/shutdown time. `Restart=on-abort` reflects Sonatype's official example; if switching to a more aggressive restart policy, test how the app behaves during shutdowns and storage faults. `systemd` offers additional sandboxing directives, but enable them one by one only after verifying compatibility with Nexus's writable directories and runtime.
 
-Kích hoạt dịch vụ:
+Enable and start the service:
 
 ```bash
 sudo systemctl daemon-reload
@@ -158,59 +158,59 @@ sudo systemctl enable --now nexus.service
 sudo systemctl status nexus.service --no-pager
 ```
 
-Đối với cài mới, khởi động có thể mất một khoảng thời gian để tạo dữ liệu ban đầu. Tránh quyết định “khởi động thất bại” chỉ vì HTTP chưa sẵn sàng trong vài giây. Kiểm tra log và trạng thái hệ thống để xác nhận ứng dụng đã nhận request.
+On a fresh install, startup may take some time to initialize baseline data. Avoid declaring "startup failed" just because HTTP does not answer in the first few seconds. Check logs and system state to confirm the app is accepting requests.
 
-### 4.3. Kiểm chứng Nexus thực sự chạy dưới user đúng
+### 4.3. Verify Nexus is actually running under the right user
 
-Không dừng ở kết quả `systemctl active`; cần đối chiếu **cấu hình dịch vụ**, **danh tính process đang chạy** và **quyền thực tế khi đọc/ghi**:
+Do not stop at `systemctl active`; cross-check **service config**, **live process identity**, and **actual read/write permissions**:
 
 ```bash
 systemctl show nexus.service -p User -p Group -p MainPID
 sudo systemctl status nexus.service --no-pager
 
-# Dùng PID lấy từ MainPID hoặc tìm process Java thuộc Nexus.
+# Use MainPID or locate the Java process belonging to Nexus.
 ps -eo user,group,pid,comm | grep -E '(^USER|java|nexus)'
 
-# Log trong data dir minh họa; dùng đường dẫn thực tế của hệ thống.
+# Illustrative data dir log; use your system's actual path.
 sudo journalctl -u nexus.service -n 80 --no-pager
 sudo tail -n 80 /opt/sonatype-work/nexus3/log/nexus.log
 
-# Kiểm tra HTTP cục bộ; giá trị HTTP 200/3xx chỉ chứng minh endpoint phản hồi.
+# Local HTTP check; HTTP 200/3xx only confirms the endpoint responds.
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8081/
 ```
 
-Trong `ps`, tiến trình Java chịu trách nhiệm Nexus cần thuộc user `nexus`, không phải `root`. `User=nexus` trong unit là dấu hiệu cấu hình, nhưng **quan sát process thật** mới chứng minh dịch vụ đang chạy như mong đợi. Nếu host có nhiều JVM, xác định đúng PID Nexus trước khi kết luận. Quyền hệ điều hành và tính sẵn sàng HTTP phải được kiểm tra riêng: nhận mã HTTP là một bước, kiểm tra được upload/download artifact Maven/npm/Docker theo role mới chứng minh luồng phân phối hoạt động.
+In `ps`, the Java process for Nexus must belong to `nexus`, not `root`. `User=nexus` in the unit file reflects intent, whereas **inspecting the live process** proves it is actually running as expected. If multiple JVMs exist on the host, confirm the exact Nexus PID before drawing conclusions. OS permissions and HTTP readiness must be verified separately: receiving an HTTP code is one step, while testing Maven/npm/Docker uploads and downloads under scoped roles proves the distribution path works.
 
-## 5. Lưu ý đặc biệt về thư mục dữ liệu, log và `tmp`
+## 5. Special Notes on Data, Log, and `tmp` Directories
 
-Đường dẫn dữ liệu quyết định phần lớn lỗi quyền. Dưới đây là các thư mục hay gặp trong `$data-dir`:
+Data paths account for most permission errors. Common subdirectories in `$data-dir` include:
 
-| Đường dẫn tương đối | Vai trò | Dấu hiệu sai quyền |
+| Relative Path | Purpose | Misconfiguration Symptoms |
 | --- | --- | --- |
-| `log/` | `nexus.log`, `request.log` và log ứng dụng | Không tạo/rotate log; không thấy lỗi chi tiết khi khởi động |
-| `tmp/` | File tạm, tải xuống, xử lý tệp, thư viện native | Lỗi tạo file tạm, `UnsatisfiedLinkError` nếu mount có `noexec` |
-| `blobs/` hoặc blob store cấu hình riêng | Nội dung artifact nhị phân | Upload/download thất bại, lỗi thao tác với blob |
-| `db/` và các vùng dữ liệu/metadata tùy bản | Trạng thái repository, index và cấu hình lưu trữ | Nexus không mở được dữ liệu, lỗi lock, database hoặc ghi metadata |
-| `admin.password` (lúc khởi tạo) | Mật khẩu quản trị ban đầu | Không đọc được để hoàn tất thiết lập; rò rỉ nếu cấp quyền quá rộng |
+| `log/` | `nexus.log`, `request.log`, and application logs | Logs not created/rotated; startup error details missing |
+| `tmp/` | Temporary files, downloads, file processing, native libraries | Temp file creation failures, `UnsatisfiedLinkError` if mounted `noexec` |
+| `blobs/` or custom blob store | Binary artifact payloads | Upload/download failures, blob operation errors |
+| `db/` and metadata/data areas (by version) | Repository state, indexes, and storage configs | Nexus fails to open data, lock/database errors, or metadata write errors |
+| `admin.password` (at initialization) | Initial admin password | Unreadable during setup; leaks if permissions are too broad |
 
-Tên và vị trí thư mục có thể thay đổi theo loại database/blob store và phiên bản Nexus. Với PostgreSQL ngoài, quyền truy cập database được kiểm soát bằng account PostgreSQL riêng; OS user `nexus` không cần quyền admin PostgreSQL. Nếu blob store ở S3 hoặc dịch vụ ngoài, cần tách credential/cloud role tương ứng khỏi quyền thư mục cục bộ.
+Directory names and locations vary by database/blob store type and Nexus version. With external PostgreSQL, DB access is governed by a separate PostgreSQL account; OS user `nexus` does not need PostgreSQL admin privileges. With S3 or external object blob stores, separate cloud credentials/roles from local directory rights.
 
-**Cảnh báo về `tmp`:** Sonatype nêu rõ phân vùng chứa thư mục Java temp không được bật mount option `noexec`, vì Nexus có thể cần ánh xạ/thực thi thư viện native trong quá trình khởi động. Có thể kiểm tra:
+**Warning about `tmp`:** Sonatype explicitly notes that the partition hosting Java's temp directory must not use the `noexec` mount option, because Nexus may map/execute native libraries during startup. Check with:
 
 ```bash
 findmnt -T /opt/sonatype-work/nexus3/tmp -o TARGET,OPTIONS
 df -h /opt/sonatype-work/nexus3
 ```
 
-Nếu chưa có `tmp`, xác minh đường dẫn `-Djava.io.tmpdir` thực tế và tạo thư mục dưới đúng data dir với owner phù hợp **trước khi** kiểm tra mount. Đừng xóa nội dung `tmp` khi tiến trình đang chạy để chữa lỗi quyền một cách tùy tiện. Sonatype cũng yêu cầu còn đủ dung lượng trống tại vùng temp; thiếu dung lượng có thể biểu hiện tương tự lỗi permission.
+If `tmp` does not exist yet, verify the active `-Djava.io.tmpdir` path and create the directory under the proper data dir with matching ownership **before** inspecting the mount. Never delete files inside `tmp` while Nexus is running as a shortcut for fixing permissions. Sonatype also requires sufficient free space in the temp area; disk exhaustion can resemble permission failures.
 
-## 6. Chạy bằng user không đặc quyền trong Docker và Kubernetes
+## 6. Running Non-Privileged in Docker and Kubernetes
 
-### 6.1. Docker: UID trong image phải ghi được `/nexus-data`
+### 6.1. Docker: image UID must be able to write `/nexus-data`
 
-Docker image chính thức `sonatype/nexus3` dùng `/nexus-data` để lưu dữ liệu bền vững và **chạy tiến trình dưới UID 200** theo hướng dẫn Sonatype. Cần duy trì một volume bền vững; nếu container mất đi mà dữ liệu chỉ nằm ở lớp ghi tạm của container, repository có nguy cơ mất dữ liệu.
+The official `sonatype/nexus3` Docker image uses `/nexus-data` for persistent storage and **runs the process as UID 200** per Sonatype guidance. Maintain a persistent volume; if the container is removed while data lives only in the container's ephemeral writable layer, repository data can be lost.
 
-Ví dụ với **named volume** (thay tag phiên bản bằng bản chính thức đã xác minh, không dùng `latest` cho production):
+Example using a **named volume** (replace the version tag with a verified official release; never use `latest` in production):
 
 ```bash
 docker volume create nexus-data
@@ -227,27 +227,27 @@ docker exec nexus ls -ld /nexus-data
 docker logs --tail 100 nexus
 ```
 
-Image tag `3.98.3` chỉ là ví dụ tại thời điểm viết; kiểm tra sự tồn tại của tag, tính tương thích và chính sách vá lỗi trước khi dùng. Lệnh publish port chỉ trên loopback để minh họa việc đặt Nexus sau một reverse proxy/TLS gateway; nếu không có proxy, client từ máy khác sẽ không thể kết nối trực tiếp.
+Tag `3.98.3` is illustrative at the time of writing; verify tag existence, compatibility, and patch policy before use. Binding only to loopback illustrates placing Nexus behind a reverse proxy/TLS gateway; without a proxy, remote clients cannot connect directly.
 
-Với **bind mount** từ host, quyền của thư mục host cần khớp UID/GID mà container sử dụng, có thể tạo trước như sau khi đã xác minh đường dẫn:
+For host **bind mounts**, host directory ownership must match the container's UID/GID; pre-create it after verifying the path:
 
 ```bash
 sudo install -d -o 200 -g 200 -m 0750 /srv/nexus-data
 
-# Chỉ dùng nếu đã chuẩn bị host path và policy SELinux phù hợp.
+# Use only after preparing the host path and suitable SELinux policy.
 docker run -d --name nexus \
   -p 127.0.0.1:8081:8081 \
   -v /srv/nexus-data:/nexus-data \
   sonatype/nexus3:3.98.3
 ```
 
-Trên host bật SELinux, có thể cần nhãn volume phù hợp (chẳng hạn tùy chọn `:Z` của Docker với private bind mount) bên cạnh quyền Unix. `chown` thư mục sai hoặc tắt SELinux bừa bãi không phải hướng khắc phục có kiểm soát. UID của image khác với user có tên `nexus` trên host: **kernel kiểm tra UID/GID số** khi truy cập bind mount.
+On SELinux-enabled hosts, you may also need proper volume labels (such as Docker's `:Z` option for private bind mounts) alongside Unix permissions. Incorrect `chown` or disabling SELinux indiscriminately is not controlled remediation. The image's numeric UID is distinct from any host user named `nexus`: **the kernel checks numeric UID/GID** on bind mounts.
 
-Hai ví dụ `docker run` là **hai lựa chọn thay thế nhau**: chỉ chạy một container tên `nexus` với loại volume đã chọn, không chạy liên tiếp cả hai ví dụ khi container đầu vẫn tồn tại.
+These two `docker run` examples are **alternatives**: run only one container named `nexus` with your chosen volume mode, never both sequentially while the first container still exists.
 
-### 6.2. Kubernetes: `runAsUser`, `fsGroup` và PVC
+### 6.2. Kubernetes: `runAsUser`, `fsGroup`, and PVCs
 
-Với image chính thức có UID 200, một đoạn cấu hình Pod mẫu:
+With an official image running as UID 200, an illustrative Pod spec fragment:
 
 ```yaml
 spec:
@@ -276,84 +276,84 @@ spec:
         claimName: nexus-pvc
 ```
 
-Đây là **đoạn Pod spec minh họa**, không phải manifest triển khai hoàn chỉnh: thực tế phải thêm `apiVersion`, `kind`, `metadata`, tài nguyên, probes, network, PVC và cấu hình cụ thể. `runAsUser` xác định UID tiến trình; `fsGroup` có thể hỗ trợ cấp quyền theo nhóm trên volume. Hiệu quả phụ thuộc CSI driver, storage class, NFS/ACL và cơ chế `fsGroup` của cluster; có môi trường cần chuẩn bị quyền trước cho volume hoặc dùng quy trình init phù hợp. Không mặc định tạo `initContainer` chạy root chỉ để sửa quyền mà chưa kiểm tra khả năng chuẩn bị PVC từ nền tảng lưu trữ.
+This is an **illustrative Pod spec snippet**, not a complete deployment manifest: production needs `apiVersion`, `kind`, `metadata`, resource limits, probes, networking, PVC, and environment-specific settings. `runAsUser` sets the process UID; `fsGroup` can apply group permissions on the volume. Effectiveness depends on the CSI driver, StorageClass, NFS/ACLs, and cluster `fsGroup` handling; some environments require pre-provisioned volume permissions or a controlled init step. Do not default to adding a root `initContainer` to fix permissions without checking storage platform capabilities first.
 
-**Kubernetes ServiceAccount** là danh tính truy cập Kubernetes API, khác với **Linux UID của tiến trình**. Nếu Nexus không cần gọi Kubernetes API, tắt tự mount token là một cách giảm quyền không cần thiết. Với triển khai HA, phải theo kiến trúc và edition được Sonatype hỗ trợ; **không** tự tăng `replicas: 2` dùng chung một volume để coi là HA.
+A **Kubernetes ServiceAccount** is an identity for calling the Kubernetes API, distinct from the **Linux UID of the container process**. If Nexus does not query the Kubernetes API, disabling automatic token mounting reduces unnecessary privilege. For HA deployments, follow a Sonatype-supported architecture and edition; **never** raise `replicas: 2` over a shared volume and treat it as HA.
 
-## 7. Trên Windows: dịch vụ chạy bằng tài khoản riêng
+## 7. Windows: Running the Service Under a Dedicated Account
 
-Khi cài Nexus Repository 3 trên Windows, script và service launcher khác Linux. Sonatype cung cấp `bin\install-nexus-service.bat` cho các bản hiện hành và cho phép quản lý dịch vụ qua Windows Services. Tài khoản thực thi nên là một **local service account chuyên dụng hoặc domain service account/gMSA thích hợp** theo chính sách của tổ chức; tránh dùng tài khoản Domain Admin hay LocalSystem nếu không có yêu cầu bắt buộc.
+When installing Nexus Repository 3 on Windows, scripts and service launchers differ from Linux. Sonatype provides `bin\install-nexus-service.bat` on current releases for managing the service via Windows Services. The execution account should be a **dedicated local service account or an appropriate domain service account/gMSA** per organizational policy; avoid Domain Admin or `LocalSystem` unless strictly required.
 
-Quy trình khái quát:
+General workflow:
 
-1. Cài service theo đúng hướng dẫn **Run as a Service** ứng với version đang chạy.
-2. Trong **Services → Properties → Log On**, cấu hình tài khoản dịch vụ và cấp quyền **Log on as a service** nếu chính sách máy/domain yêu cầu.
-3. Cấp quyền **Read/Execute** và phần quyền **Modify/Write** cần thiết trên đường dẫn cài Nexus và data dir theo hướng dẫn Sonatype; tránh cấp Modify trên toàn bộ ổ đĩa.
-4. Kiểm tra ACL của thư mục cha, file cấu hình, chứng chỉ, log và thư mục temp; khởi động lại service để kiểm chứng danh tính thực tế.
-5. Đối với các bản Windows service hiện hành, nếu thay đổi `nexus.vmoptions` sau khi cài service, đọc tài liệu Sonatype vì có trường hợp **phải cài lại service** để cấu hình mới được nhận.
+1. Install the service following the **Run as a Service** guide for your running version.
+2. In **Services → Properties → Log On**, set the service account and grant **Log on as a service** if local/domain policy requires it.
+3. Grant **Read/Execute** and the required **Modify/Write** permissions on the Nexus install and data directories per Sonatype guidance; avoid granting Modify on an entire drive.
+4. Check ACLs on parent folders, config files, certificates, logs, and temp directories; restart the service to verify its active identity.
+5. On modern Windows service installers, if you modify `nexus.vmoptions` after installing the service, check Sonatype docs because you may **need to reinstall the service** for changes to take effect.
 
-Có thể dùng **Task Manager → Details** hoặc Process Explorer với cột *User name* để xác nhận process Nexus chạy bằng đúng account; dùng Event Viewer và `nexus.log` để phân tích lỗi service. Tránh đưa mật khẩu service account vào lệnh shell, lịch sử PowerShell hoặc tệp văn bản không được bảo vệ.
+Use **Task Manager → Details** or Process Explorer (*User name* column) to verify the Nexus process runs under the intended account; inspect Event Viewer and `nexus.log` to diagnose service errors. Never place service account passwords in shell commands, PowerShell history, or unprotected text files.
 
-## 8. Xử lý sự cố khi đổi từ `root` sang service account
+## 8. Troubleshooting When Migrating from `root` to a Service Account
 
-Đổi owner trên một hệ thống đã từng chạy bằng `root` có thể để lộ những file bị tạo dưới UID cũ. Khi lỗi xảy ra, kiểm tra **đường dẫn chính xác trong thông báo lỗi**, UID/GID và quyền thực tế trước khi thay đổi hàng loạt.
+Changing ownership on a system that previously ran as `root` can expose files created under the old UID. When errors appear, check the **exact path in the error message**, UID/GID, and effective permissions before bulk changes.
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh và hướng xử lý |
+| Symptom | Common Causes | Verification and Remediation |
 | --- | --- | --- |
-| Nexus không tạo log hoặc không khởi động | `$data-dir` hoặc thư mục cha do `root` sở hữu; thiếu quyền traverse | Kiểm tra `namei -l`, `ls -ld` và `journalctl`; dừng service, sửa owner/chế độ quyền **đúng cây Nexus** |
-| `Permission denied` khi ghi blob/upload Maven/npm/Docker | Blob store trên mount khác, UID/GID/ACL không khớp | Kiểm tra location blob store, mount/ACL/SELinux; thử quyền bằng chính UID đang chạy |
-| `java.lang.UnsatisfiedLinkError ... Operation not permitted` | Mount chứa Java tmp có `noexec` | Tra `-Djava.io.tmpdir`, chạy `findmnt -T`, chuyển sang cấu hình mount phù hợp theo chính sách |
-| `systemd` báo start lỗi hoặc chạy với user không mong muốn | Unit sai `User=`, launcher path sai, `nexus.rc` không nhất quán | `systemctl cat nexus`; `systemctl show -p User -p Group -p MainPID`; kiểm tra chính xác bản launcher |
-| Docker/container báo không ghi được `/nexus-data` | Bind mount owner không khớp UID 200; PVC driver xử lý `fsGroup` khác mong đợi | `docker exec nexus id`, kiểm tra owner bên host/volume, đối chiếu policy SELinux/CSI |
-| Sau nâng cấp, quyền mất hoặc Nexus không thể ghi file mới | Deploy bằng user khác, thay đường dẫn symlink hoặc giải nén file với owner mới | Dừng service, xác định install path **mới** và data dir hiện hành; cấp quyền có kiểm soát, kiểm tra lại |
-| HTTP trả `401/403`, nhưng log/tiến trình hoạt động bình thường | Role của user Nexus hoặc credential CI không đúng | Kiểm tra RBAC/realms/tokens bên trong Nexus; đây thường **không** phải lỗi OS service account |
-| Không kết nối được cổng `80/443` khi chạy non-root | Bind cổng đặc quyền cần quyền hệ thống ngoài phạm vi service account | Dùng reverse proxy/load balancer chạy riêng ở `443`, forward vào cổng Nexus không đặc quyền |
+| Nexus fails to create logs or start | `$data-dir` or a parent folder owned by `root`; missing traverse bit | Run `namei -l`, `ls -ld`, and check `journalctl`; stop service, fix ownership/modes **strictly on Nexus trees** |
+| `Permission denied` writing blobs or uploading Maven/npm/Docker | Blob store on a separate mount; UID/GID/ACL mismatch | Check blob store location, mount/ACLs/SELinux; test writes as the active UID |
+| `java.lang.UnsatisfiedLinkError ... Operation not permitted` | Mount hosting Java temp has `noexec` | Check `-Djava.io.tmpdir`, run `findmnt -T`, switch to a policy-compliant mount |
+| `systemd` fails to start or runs as wrong user | Wrong `User=` in unit, wrong launcher path, inconsistent `nexus.rc` | Run `systemctl cat nexus`, `systemctl show -p User -p Group -p MainPID`, verify exact launcher version |
+| Docker/container cannot write `/nexus-data` | Bind mount owner does not match UID 200; PVC driver handles `fsGroup` unexpectedly | Run `docker exec nexus id`, check host/volume ownership, inspect SELinux/CSI policy |
+| Permissions break after upgrade | Deployed under another user, updated symlink, or extracted files with wrong owner | Stop service, locate **new** install path and active data dir, apply scoped permissions, re-verify |
+| HTTP returns `401/403` while logs/process look healthy | Incorrect Nexus user role or CI credential | Inspect RBAC/realms/tokens inside Nexus; this is usually **not** an OS service account issue |
+| Cannot bind ports `80/443` when running non-root | Privileged ports require elevated rights outside service account scope | Place a separate reverse proxy/load balancer on `443` forwarding to Nexus's unprivileged port |
 
-Các câu lệnh điều tra hữu ích trên Linux:
+Useful Linux investigation commands:
 
 ```bash
 systemctl cat nexus.service
 systemctl show nexus.service -p User -p Group -p MainPID
 sudo journalctl -u nexus.service --since '30 minutes ago' --no-pager
 
-# Sửa đường dẫn theo thông báo lỗi hoặc cấu hình runtime thực tế.
+# Adjust paths to match error messages or actual runtime configuration.
 namei -l /opt/sonatype-work/nexus3/log
 ls -ld /opt/sonatype-work/nexus3 /opt/sonatype-work/nexus3/log
 findmnt -T /opt/sonatype-work/nexus3 -o TARGET,FSTYPE,OPTIONS
 ```
 
-**Lưu ý với thao tác sửa lỗi:** không chạy lại Nexus bằng root chỉ để “cho chạy được”, không xóa database, không vô hiệu hóa SELinux hoặc remount toàn bộ máy chủ mà chưa biết nguyên nhân. Khi thay đổi owner của dữ liệu hiện hữu, phải dừng tiến trình và bảo vệ khả năng khôi phục vì database/blob store có thể đang ghi đồng thời.
+**Remediation safeguards:** never revert Nexus to `root` just to "make it work," never delete the database, and never disable SELinux or remount the entire server without understanding the cause. Before changing ownership on existing data, stop the process and protect recoverability since the database and blob store may have concurrent writes.
 
-## 9. Bài thực hành có tiêu chí nghiệm thu
+## 9. Hands-On Lab with Acceptance Criteria
 
-**Bối cảnh:** Một doanh nghiệp mới thiết lập Nexus để CI/CD publish thư viện Java vào `maven-releases`, gói npm vào `npm-hosted`, Docker image vào `docker-hosted`, đồng thời proxy Maven Central và npm registry. Nhóm nền tảng phải chứng minh Nexus hoạt động bằng service account ít quyền.
+**Context:** An enterprise is setting up a new Nexus instance so CI/CD can publish Java libraries to `maven-releases`, npm packages to `npm-hosted`, and Docker images to `docker-hosted`, while proxying Maven Central and the npm registry. The platform team must prove Nexus operates under a least-privilege service account.
 
-Thực hiện trên VM/lab hoặc staging được phép cấu hình, theo thứ tự:
+Perform these steps in order on an authorized VM/lab or staging host:
 
-1. **Khảo sát:** ghi version Nexus, đường dẫn cài đặt và dữ liệu, launcher hiện có, user process, cổng mạng, loại blob store, trạng thái backup.
-2. **Tạo danh tính:** tạo Linux user/group `nexus` (hoặc chọn UID tương đương cho container), bảo đảm không có quyền sudo và tài khoản có đủ khả năng chạy launcher.
-3. **Gán quyền:** kiểm tra từng đường dẫn cài đặt, `data`, `log`, `tmp`, blob store, chứng chỉ; sửa owner/ACL trên đúng phạm vi.
-4. **Cấu hình dịch vụ:** dùng `systemd` với `User=nexus`, `Group=nexus`, tự khởi động; quan sát thông tin PID/UID và log.
-5. **Thử chức năng:** từ CI hoặc máy khách thử tải Maven/npm, upload một artifact thử nghiệm với account publisher và kéo Docker image; xác minh user không được phép ghi bị từ chối.
-6. **Thử vòng đời:** restart service, khởi động lại VM trong lab và xác nhận data/blob, cấu hình và log được giữ nguyên; kiểm tra status, dung lượng và cảnh báo.
+1. **Inventory:** record Nexus version, install and data paths, current launcher, process user, network ports, blob store type, and backup status.
+2. **Create identity:** create Linux user/group `nexus` (or select the equivalent container UID), confirm no sudo rights, and verify the account can execute the launcher.
+3. **Set permissions:** check every path—install, `data`, `log`, `tmp`, blob stores, certificates; fix ownership/ACLs strictly within scope.
+4. **Configure service:** set up `systemd` with `User=nexus`, `Group=nexus`, enabled at boot; inspect PID/UID and logs.
+5. **Test functionality:** from CI or a client, pull Maven/npm dependencies, upload a test artifact with a publisher account, and pull a Docker image; confirm an unauthorized user is denied write access.
+6. **Test lifecycle:** restart the service, reboot the lab VM, and verify data/blobs, config, and logs persist; check status, disk capacity, and alerts.
 
-| Điều kiện PASS | Bằng chứng cần lưu |
+| PASS Criterion | Evidence to Archive |
 | --- | --- |
-| Process Nexus chạy dưới service account đã định | `systemctl show`, `ps`/process UID hoặc `docker exec id` |
-| User không có sudo/root, chỉ đủ quyền cần dùng | `id`, thông tin role/ACL, bảng quyền theo đường dẫn |
-| Nexus khởi động và tạo log/tmp/blob dưới quyền phù hợp | Log khởi động, owner file mới, quyền truy cập data dir |
-| Maven/npm/Docker hoạt động theo đúng RBAC | Log pipeline publish/consume và kết quả kiểm tra account bị từ chối |
-| Restart không làm mất artifact hoặc cấu hình | Kết quả tải lại artifact và đối chiếu checksum/digest trước/sau |
-| Có tài liệu vận hành và quyền rõ ràng cho nâng cấp/restore | Checklist owner, backup, điểm mount, unit config và quy trình đổi quyền |
+| Nexus process runs under the designated service account | `systemctl show`, `ps`/process UID, or `docker exec id` |
+| Account lacks sudo/root and holds only required rights | `id`, role/ACL output, per-path permission table |
+| Nexus starts and writes logs/tmp/blobs under proper ownership | Startup logs, new file ownership, data dir access check |
+| Maven/npm/Docker work per RBAC policy | Publish/consume pipeline logs and negative permission test results |
+| Restart does not lose artifacts or configuration | Re-download artifact results and pre/post checksum/digest match |
+| Clear runbook and ownership for upgrades/restores | Owner checklist, backups, mount points, unit config, permission procedure |
 
-**Câu hỏi kiểm tra:** (1) Vì sao không chạy Nexus bằng `root` dù thao tác với thư mục dữ liệu đơn giản hơn? (2) User Linux `nexus` và user Nexus `admin` khác nhau ở điểm nào? (3) Nếu `docker exec nexus id` cho UID 200 nhưng host bind mount thuộc root và chỉ root được ghi, vì sao container vẫn lỗi? (4) Khi gặp `Permission denied`, tại sao cần kiểm tra cả thư mục cha, `tmp`, ACL/SELinux và blob store thực tế?
+**Verification questions:** (1) Why avoid running Nexus as `root` even though directory permissions seem simpler? (2) How do Linux user `nexus` and Nexus user `admin` differ? (3) If `docker exec nexus id` reports UID 200 while a host bind mount is owned by root and writable only by root, why does the container still fail? (4) On `Permission denied`, why must you inspect parent directories, `tmp`, ACLs/SELinux, and actual blob store paths?
 
-Khi các điều kiện PASS được xác nhận, hệ thống đã có cơ sở quyền hạn rõ ràng để tiếp tục thiết lập hosted/proxy/group repository, token CI/CD, chính sách lưu giữ, sao lưu và xử lý sự cố mà không phụ thuộc vào quyền quản trị của tiến trình Nexus.
+Once PASS criteria are verified, the environment has a clear privilege boundary ready for setting up hosted/proxy/group repositories, CI/CD tokens, retention policies, backups, and troubleshooting without relying on root execution.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [Sonatype — Run as a Service](https://help.sonatype.com/en/run-as-a-service.html): service account và cấu hình `systemd`, `nexus.rc`, Windows service.
-- [Sonatype — System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): tài khoản OS, shell hợp lệ, khuyến nghị không chạy root và giới hạn file descriptor.
-- [Sonatype — Securing Nexus Repository](https://help.sonatype.com/en/securing-nexus-repository-manager.html): nguyên tắc quyền tối thiểu và quyền đọc/ghi của service account.
-- [Sonatype — Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): `$data-dir`, `nexus.vmoptions`, Java temp và `noexec`.
-- [Sonatype — Docker image `sonatype/nexus3`](https://github.com/sonatype/docker-nexus3): UID 200, `/nexus-data` và cách mount dữ liệu bền vững.
+- [Sonatype — Run as a Service](https://help.sonatype.com/en/run-as-a-service.html): service accounts, `systemd`, `nexus.rc`, and Windows service setup.
+- [Sonatype — System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): OS account, valid shell, non-root recommendation, and file descriptor limits.
+- [Sonatype — Securing Nexus Repository](https://help.sonatype.com/en/securing-nexus-repository-manager.html): least-privilege principles and service account read/write permissions.
+- [Sonatype — Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): `$data-dir`, `nexus.vmoptions`, Java temp, and `noexec`.
+- [Sonatype — Docker image `sonatype/nexus3`](https://github.com/sonatype/docker-nexus3): UID 200, `/nexus-data`, and persistent volume mounting.

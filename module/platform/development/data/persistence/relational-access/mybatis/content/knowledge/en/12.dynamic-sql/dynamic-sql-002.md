@@ -1,23 +1,23 @@
-# Thêm điều kiện truy vấn bằng if
+# Adding Query Conditions with if
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và ánh xạ tham số, kết quả về Java. Một chức năng tìm kiếm thường có nhiều bộ lọc tùy chọn: trạng thái, tên, khoảng giá hoặc số lượng tồn. Thay vì tạo một statement riêng cho mọi tổ hợp, phần tử `<if>` cho phép thêm một đoạn SQL khi biểu thức điều kiện của nó đúng.
+In MYBATIS, the application deliberately writes SQL and maps parameters and results back to Java. A search feature often has multiple optional filters: status, name, price range, or stock quantity. Rather than creating a separate statement for every combination, the `<if>` element lets you include an SQL fragment when its conditional expression evaluates to true.
 
-Bài học thuộc chương **SQL động**, tập trung vào cách thêm điều kiện có chủ đích, xử lý `null`, chuỗi rỗng, giá trị `false` và `0`, đồng thời giữ cấu trúc `WHERE` hợp lệ. Các ví dụ nối Mapper, ánh xạ kết quả và kiểm thử với những yêu cầu thực tế của ứng dụng Java hoặc Spring Boot.
+This lesson belongs to the **Dynamic SQL** chapter, focusing on adding conditions intentionally, handling `null`, empty strings, `false`, and `0`, while keeping the `WHERE` structure valid. The examples connect Mappers, result mapping, and testing with realistic requirements of a Java or Spring Boot application.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khi nào MyBatis đánh giá `<if test="...">`.
-- Viết bộ lọc tùy chọn bằng nhiều `<if>` độc lập.
-- Giữ `WHERE`, `AND`, dấu ngoặc và tham số nhất quán.
-- Phân biệt không cung cấp bộ lọc với lọc theo `false`, `0` hoặc SQL `NULL`.
-- Dùng đúng đường dẫn khi có JavaBean và `@Param`.
-- Kiểm tra những tổ hợp điều kiện có thể làm sai cú pháp hoặc ý nghĩa truy vấn.
+- Explain when MyBatis evaluates `<if test="...">`.
+- Write optional filters using multiple independent `<if>` elements.
+- Keep `WHERE`, `AND`, parentheses, and parameters consistent.
+- Distinguish omitting a filter from filtering by `false`, `0`, or SQL `NULL`.
+- Use correct paths with JavaBeans and `@Param`.
+- Test condition combinations that could break query syntax or semantics.
 
-## 2. if lựa chọn đoạn SQL, không kiểm tra từng hàng trong bảng
+## 2. if Selects SQL Fragments, Not Table Rows
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ```xml
 <if test="status != null">
@@ -25,33 +25,33 @@ Cấu trúc cơ bản:
 </if>
 ```
 
-MyBatis đánh giá biểu thức `test` trên đối tượng tham số để quyết định có đưa phần nội dung vào SQL được tạo hay không.
+MyBatis evaluates the `test` expression against the parameter object to decide whether to include the body content in the generated SQL.
 
-Luồng khái quát:
+Overview flow:
 
 ```text
-Tham số Java
-    → đánh giá các test
-    → tạo SQL cùng danh sách tham số liên kết
-    → JDBC gửi statement tới cơ sở dữ liệu
-    → cơ sở dữ liệu lọc các hàng theo SQL
-    → MyBatis ánh xạ kết quả về Java
+Java parameters
+    → evaluate test expressions
+    → build SQL and bound parameter list
+    → JDBC sends statement to database
+    → database filters rows according to SQL
+    → MyBatis maps results back to Java
 ```
 
-Nếu `status = null`, đoạn `AND p.status = ...` không xuất hiện. Nếu `status = "ACTIVE"`, đoạn đó được thêm vào và giá trị được liên kết qua JDBC.
+If `status = null`, the `AND p.status = ...` fragment does not appear. If `status = "ACTIVE"`, that fragment is included and the value is bound via JDBC.
 
-`test` không phải điều kiện SQL được gửi nguyên văn tới cơ sở dữ liệu. `<if>` cũng không phải hàm `IF` hoặc biểu thức `CASE` của một dialect SQL. Cơ sở dữ liệu chưa tham gia kiểm tra từng hàng khi MyBatis quyết định có thêm đoạn SQL hay không.
+`test` is not an SQL condition sent verbatim to the database. Neither is `<if>` an `IF` function or `CASE` expression of a SQL dialect. The database is not yet involved in evaluating rows when MyBatis decides whether to include an SQL fragment.
 
-### 2.1. test và placeholder giải quyết hai vấn đề
+### 2.1. test and Placeholders Solve Two Separate Problems
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `test="status != null"` | Quyết định cấu trúc SQL có phần điều kiện đó không |
-| `#{status}` | Cung cấp giá trị tham số cho phần SQL đã được chọn |
+| `test="status != null"` | Decides whether the SQL structure contains that condition |
+| `#{status}` | Supplies the parameter value for the selected SQL fragment |
 
-Không viết `test="#{status} != null"`. Trong `test`, dùng tên thuộc tính và biểu thức OGNL; trong phần SQL, dùng placeholder MyBatis cho giá trị.
+Do not write `test="#{status} != null"`. Inside `test`, use property names and OGNL expressions; inside the SQL body, use MyBatis placeholders for values.
 
-## 3. Các if độc lập đều có thể được thêm
+## 3. Independent if Elements Can All Be Included
 
 ```xml
 <if test="status != null">
@@ -63,20 +63,20 @@ Không viết `test="#{status} != null"`. Trong `test`, dùng tên thuộc tính
 </if>
 ```
 
-Nếu cả hai test đúng, SQL chứa cả hai điều kiện, được nối bằng `AND` trong ví dụ. Không có hành vi “chỉ chạy nhánh đầu tiên” như một chuỗi `if`–`else if`.
+If both tests are true, the SQL contains both conditions, joined by `AND` in this example. There is no "run only the first branch" behavior like an `if`–`else if` chain.
 
-| status | minPrice | Phần được thêm |
+| status | minPrice | Included Fragment |
 | --- | --- | --- |
-| `null` | `null` | Không có cả hai bộ lọc |
-| `ACTIVE` | `null` | Lọc trạng thái |
-| `null` | `100000` | Lọc giá tối thiểu |
-| `ACTIVE` | `100000` | Lọc cả trạng thái và giá |
+| `null` | `null` | Neither filter |
+| `ACTIVE` | `null` | Status filter |
+| `null` | `100000` | Minimum price filter |
+| `ACTIVE` | `100000` | Both status and price filters |
 
-Nếu nghiệp vụ yêu cầu chỉ chọn một trong các nhánh, có thể cần `choose` với `when`/`otherwise`, hoặc một thiết kế tham số khác. Đừng dùng nhiều `<if>` độc lập rồi suy ra chúng loại trừ nhau.
+If business logic requires choosing only one branch, you may need `choose` with `when`/`otherwise`, or a different parameter design. Do not use multiple independent `<if>` elements and assume they are mutually exclusive.
 
-## 4. Ví dụ: tìm sản phẩm với nhiều bộ lọc tùy chọn
+## 4. Example: Searching Products with Multiple Optional Filters
 
-### 4.1. Schema minh họa
+### 4.1. Illustrative Schema
 
 ```sql
 CREATE TABLE product (
@@ -93,19 +93,19 @@ CREATE TABLE product (
 );
 ```
 
-Cú pháp `BOOLEAN` cần được điều chỉnh nếu hệ quản trị của ứng dụng biểu diễn cờ theo cách khác. Nguyên tắc phân biệt `null` và `false` ở đầu vào Java vẫn giữ nguyên.
+The `BOOLEAN` syntax should be adjusted if your database engine represents flags differently. The principle of distinguishing `null` from `false` in Java input remains the same.
 
-Giả định hợp đồng tìm kiếm:
+Assumed search contract:
 
-- `tenantId` bắt buộc và do ngữ cảnh ứng dụng đáng tin cậy cung cấp.
-- `filter` có thể là `null`, nghĩa là không thêm bộ lọc tùy chọn.
-- Một thuộc tính bộ lọc là `null` nghĩa là không sử dụng bộ lọc đó.
-- Giá tối thiểu/tối đa bao gồm biên.
-- `enabled = false` là yêu cầu lọc có ý nghĩa, không phải “không lọc”.
-- `minimumStock = 0` cũng là một giá trị hợp lệ.
-- `namePattern` là mẫu `LIKE` đã được phía gọi chuẩn bị theo hợp đồng tìm kiếm.
+- `tenantId` is mandatory and supplied by a trusted application context.
+- `filter` may be `null`, meaning no optional filters are added.
+- A filter property being `null` means that filter is not used.
+- Minimum/maximum prices are inclusive.
+- `enabled = false` is a meaningful filter request, not "do not filter".
+- `minimumStock = 0` is also a valid value.
+- `namePattern` is a `LIKE` pattern already prepared by the caller according to the search contract.
 
-### 4.2. JavaBean chứa bộ lọc
+### 4.2. Filter JavaBean
 
 ```java
 package com.example.product;
@@ -154,9 +154,9 @@ public class ProductFilter {
 }
 ```
 
-Dùng wrapper `Boolean`, `Integer`, `Long` giúp biểu diễn trạng thái chưa cung cấp bằng `null`. Với `boolean` hoặc `int`, giá trị mặc định `false`, `0` không tự phân biệt được với một lựa chọn rõ ràng của người dùng.
+Using wrappers `Boolean`, `Integer`, `Long` lets `null` represent the "not provided" state. With `boolean` or `int`, defaults `false` and `0` cannot be distinguished on their own from an explicit user choice.
 
-### 4.3. Kiểu phần tử kết quả
+### 4.3. Result Element Type
 
 ```java
 package com.example.product;
@@ -193,7 +193,7 @@ public class ProductView {
 }
 ```
 
-### 4.4. Mapper interface
+### 4.4. Mapper Interface
 
 ```java
 package com.example.product;
@@ -209,9 +209,9 @@ public interface ProductMapper {
 }
 ```
 
-Tên trong `@Param` là một phần hợp đồng với XML. Các test và placeholder truy cập `filter.status`, `filter.minPrice`, còn phạm vi bắt buộc dùng `tenantId`.
+The names in `@Param` are part of the contract with the XML. Tests and placeholders access `filter.status`, `filter.minPrice`, while the mandatory scope uses `tenantId`.
 
-### 4.5. Mapper XML đầy đủ
+### 4.5. Complete Mapper XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -278,13 +278,13 @@ Tên trong `@Param` là một phần hợp đồng với XML. Các test và plac
 </mapper>
 ```
 
-`tenantId` không nằm trong một `<if>` tùy chọn. Lớp dịch vụ cần kiểm tra nó hợp lệ trước lời gọi Mapper; không biến thiếu thông tin tenant thành yêu cầu đọc dữ liệu của mọi tenant.
+`tenantId` is not inside an optional `<if>`. The service layer must validate it before the Mapper call; do not turn missing tenant information into a request to read every tenant's data.
 
-Ví dụ chưa bổ sung phân trang để tập trung vào cấu trúc điều kiện. Với màn hình có lượng dữ liệu lớn, hợp đồng giới hạn/sắp xếp kết quả cần được thiết kế riêng thay vì bỏ mặc một truy vấn không có bộ lọc tùy chọn.
+The example omits pagination to focus on condition structure. On screens with large data volumes, a result-limit/sorting contract must be designed separately rather than leaving a query unconstrained when optional filters are absent.
 
-## 5. Xem SQL được tạo cho một tổ hợp cụ thể
+## 5. Inspecting Generated SQL for a Specific Combination
 
-Phía gọi:
+Caller side:
 
 ```java
 ProductFilter filter = new ProductFilter();
@@ -296,7 +296,7 @@ filter.setMinimumStock(0);
 List<ProductView> products = mapper.search(7L, filter);
 ```
 
-SQL về mặt cấu trúc có thể được diễn giải như sau:
+Structurally, the SQL can be represented as:
 
 ```sql
 SELECT
@@ -315,7 +315,7 @@ WHERE p.tenant_id = ?
 ORDER BY p.id;
 ```
 
-Danh sách giá trị liên kết tương ứng:
+Corresponding bound value list:
 
 ```text
 7
@@ -325,13 +325,13 @@ false
 0
 ```
 
-`categoryId`, `namePattern`, `maxPrice` chưa được cung cấp nên không có các điều kiện đó. Hai giá trị `false`, `0` vẫn được dùng vì test kiểm tra sự hiện diện bằng `!= null`.
+`categoryId`, `namePattern`, and `maxPrice` were not supplied, so those conditions are absent. Both `false` and `0` are still used because the tests check presence with `!= null`.
 
-Nếu `mapper.search(7L, null)` được gọi theo hợp đồng ví dụ, SQL vẫn có `WHERE p.tenant_id = ?`. Các bộ lọc tùy chọn không làm biến mất phạm vi bắt buộc.
+If `mapper.search(7L, null)` is called under the example contract, the SQL still contains `WHERE p.tenant_id = ?`. Optional filters do not make the mandatory scope disappear.
 
-## 6. Giữ WHERE hợp lệ khi các điều kiện vắng mặt
+## 6. Keeping WHERE Valid When Conditions Are Absent
 
-### 6.1. Cách viết dễ sinh lỗi
+### 6.1. Error-Prone Ways of Writing
 
 ```xml
 SELECT id, product_name
@@ -342,9 +342,9 @@ WHERE
 </if>
 ```
 
-Nếu `status = null`, SQL còn `WHERE` mà không có điều kiện.
+If `status = null`, the SQL retains a bare `WHERE` with no condition.
 
-Một lỗi khác:
+Another mistake:
 
 ```xml
 WHERE
@@ -353,9 +353,9 @@ WHERE
 </if>
 ```
 
-Khi test đúng, có thể tạo `WHERE AND ...` nếu không có cơ chế xử lý tiền tố.
+When the test is true, this can produce `WHERE AND ...` if there is no prefix-handling mechanism.
 
-### 6.2. where hỗ trợ ghép cấu trúc
+### 6.2. where Helps Assemble the Structure
 
 ```xml
 <where>
@@ -368,15 +368,15 @@ Khi test đúng, có thể tạo `WHERE AND ...` nếu không có cơ chế xử
 </where>
 ```
 
-Đoạn minh họa dùng tham số có các thuộc tính trực tiếp `status`, `minPrice`, khác với đường dẫn `filter.*` trong ví dụ hoàn chỉnh.
+This snippet uses a parameter with direct `status` and `minPrice` properties, unlike the `filter.*` paths in the full example.
 
-`<where>` thêm từ khóa khi có nội dung và loại bỏ tiền tố `AND`/`OR` phù hợp ở đầu nội dung được ghép. Nếu không có điều kiện nào, nó không tạo một mệnh đề `WHERE` rỗng.
+`<where>` adds the keyword when there is content and strips a leading `AND`/`OR` prefix from the assembled content as needed. If there are no conditions, it does not emit an empty `WHERE` clause.
 
-Nhưng SQL không có `WHERE` có thể là một truy vấn rộng hơn dự kiến. `<where>` giải quyết cú pháp, không tự quyết định phạm vi dữ liệu nào được phép truy vấn.
+However, SQL without a `WHERE` clause may be a broader query than intended. `<where>` solves syntax, not which data scope is permitted to be queried.
 
-### 6.3. Điều kiện cố định cũng là một cách tổ chức
+### 6.3. Fixed Conditions Are Another Way to Organize
 
-Nếu luôn có tenant bắt buộc, có thể dùng:
+If there is always a mandatory tenant, you can write:
 
 ```xml
 WHERE p.tenant_id = #{tenantId}
@@ -385,13 +385,13 @@ WHERE p.tenant_id = #{tenantId}
 </if>
 ```
 
-Hoặc một số dự án dùng `WHERE 1 = 1` để nối các `AND`. Cả hai cách vẫn cần hợp đồng bộ lọc và phạm vi dữ liệu rõ ràng. `<where>` thường hữu ích hơn khi toàn bộ điều kiện là tùy chọn hoặc cần quy ước ghép thống nhất.
+Or some projects use `WHERE 1 = 1` to chain `AND` clauses. Both approaches still require a clear filter and data-scope contract. `<where>` is usually more useful when all conditions are optional or a uniform assembly convention is desired.
 
-Không đồng thời viết `WHERE` bên ngoài rồi bọc `<where>` bên trong, vì có thể tạo hai từ khóa `WHERE`.
+Do not write an outer `WHERE` and wrap an inner `<where>` inside it, as that can produce two `WHERE` keywords.
 
-## 7. Phân biệt các loại giá trị đầu vào
+## 7. Distinguishing Input Value Types
 
-### 7.1. null và chuỗi rỗng
+### 7.1. null and Empty Strings
 
 ```xml
 <if test="filter != null and filter.status != null and filter.status != ''">
@@ -399,9 +399,9 @@ Không đồng thời viết `WHERE` bên ngoài rồi bọc `<where>` bên tron
 </if>
 ```
 
-Kiểm tra này bỏ qua `null` và `""`, nhưng không tự coi `"   "` là rỗng.
+This check skips `null` and `""`, but does not treat `"   "` as empty on its own.
 
-Nên chuẩn hóa dữ liệu ở ranh giới ứng dụng trước khi gọi Mapper, chẳng hạn:
+Normalize data at the application boundary before calling the Mapper, for example:
 
 ```java
 String normalized = rawStatus == null ? null : rawStatus.trim();
@@ -411,11 +411,11 @@ if (normalized != null && normalized.isEmpty()) {
 filter.setStatus(normalized);
 ```
 
-Đoạn mã giả định `filter` đã được khởi tạo và `rawStatus` là đầu vào. Sau chuẩn hóa, còn cần kiểm tra trạng thái có thuộc tập giá trị hợp lệ hay không. `<if>` không thay thế validation nghiệp vụ.
+This snippet assumes `filter` has already been initialized and `rawStatus` is the input. After normalization, you still need to check whether the status belongs to the set of valid values. `<if>` does not replace business validation.
 
-### 7.2. false là một lựa chọn có dữ liệu
+### 7.2. false Is a Data-Bearing Choice
 
-Không nên dùng:
+Do not write:
 
 ```xml
 <if test="filter.enabled">
@@ -423,9 +423,9 @@ Không nên dùng:
 </if>
 ```
 
-nếu cần hỗ trợ cả “chỉ bật” và “chỉ tắt”. Test theo giá trị boolean sẽ không thêm điều kiện khi giá trị là `false`.
+if you need to support both "enabled only" and "disabled only". Testing by boolean truthiness will not add the condition when the value is `false`.
 
-Dùng:
+Use:
 
 ```xml
 <if test="filter != null and filter.enabled != null">
@@ -433,45 +433,45 @@ Dùng:
 </if>
 ```
 
-Bộ lọc có ba trạng thái:
+The filter has three states:
 
-| enabled | Ý nghĩa |
+| enabled | Meaning |
 | --- | --- |
-| `null` | Không lọc theo cờ |
-| `true` | Chỉ lấy sản phẩm đang bật |
-| `false` | Chỉ lấy sản phẩm đang tắt |
+| `null` | Do not filter by flag |
+| `true` | Fetch only enabled products |
+| `false` | Fetch only disabled products |
 
-### 7.3. 0 khác với không cung cấp
+### 7.3. 0 Differs from Not Provided
 
-Nếu `minimumStock = 0` hợp lệ, không dùng test dựa vào tính đúng/sai của giá trị số như một cách kiểm tra hiện diện. Dùng `minimumStock != null` và validation cho miền số hợp lệ.
+If `minimumStock = 0` is valid, do not use a test based on numeric truthiness as a presence check. Use `minimumStock != null` and validation for the valid numeric domain.
 
-Điều này cũng đúng với giá bằng 0 hoặc các mã số mà 0 có ý nghĩa trong miền dữ liệu. Không ghép điều kiện `number != ''` vào kiểm tra số như một thói quen dành cho chuỗi; biểu thức có thể phát sinh chuyển kiểu không cần thiết và không mô tả đúng hợp đồng.
+This also holds for a zero price or numeric codes where 0 has domain meaning. Do not tack `number != ''` onto numeric checks as a habit carried over from strings; the expression can cause unnecessary type conversion and misrepresents the contract.
 
-### 7.4. Bỏ điều kiện khác với tìm SQL NULL
+### 7.4. Omitting a Condition Differs from Searching for SQL NULL
 
-Nếu `categoryId = null` mang nghĩa không lọc, `<if>` bỏ điều kiện category. Nó không có nghĩa “chỉ lấy sản phẩm chưa có danh mục”.
+If `categoryId = null` means "do not filter", `<if>` omits the category condition. It does not mean "fetch only products with no category".
 
-Muốn tìm dữ liệu chưa có danh mục, cần một lựa chọn đầu vào rõ ràng, rồi tạo:
+To find records with no category, an explicit input option is needed, producing:
 
 ```sql
 p.category_id IS NULL
 ```
 
-Không dùng `p.category_id = #{categoryId}` với giá trị null để thay cho `IS NULL`. So sánh bằng với SQL `NULL` không có cùng ý nghĩa.
+Do not use `p.category_id = #{categoryId}` with a null value as a substitute for `IS NULL`. Equality comparison with SQL `NULL` does not have the same semantics.
 
-Nếu đồng thời có lựa chọn “chưa có danh mục” và một `categoryId` cụ thể, hãy xác thực hoặc dùng cấu trúc nhánh phù hợp để tránh sinh hai điều kiện mâu thuẫn.
+If both "uncategorized" and a specific `categoryId` option exist, validate or use an appropriate branching structure to avoid generating two contradictory conditions.
 
-## 8. OGNL trong test: rõ tên, đúng kiểu và bảo vệ null
+## 8. OGNL in test: Clear Names, Right Types, and Null Guards
 
-Biểu thức `test` dùng OGNL để truy cập đối tượng tham số.
+`test` expressions use OGNL to access parameter objects.
 
-### 8.1. Bảo vệ đối tượng lồng nhau
+### 8.1. Guarding Nested Objects
 
 ```xml
 <if test="filter != null and filter.categoryId != null">
 ```
 
-đặt kiểm tra đối tượng ngoài trước khi truy cập thuộc tính. Với các cấu trúc sâu hơn, cần cùng nguyên tắc:
+places the outer object check before accessing the property. For deeper structures, apply the same principle:
 
 ```xml
 <if test="filter != null and filter.owner != null and filter.owner.id != null">
@@ -479,17 +479,17 @@ Biểu thức `test` dùng OGNL để truy cập đối tượng tham số.
 </if>
 ```
 
-Đây là ví dụ mở rộng, giả định bộ lọc và schema có những thuộc tính/cột tương ứng. Không sao chép vào Mapper chính khi mô hình chưa có chúng.
+This is an extended example assuming the filter and schema have the corresponding properties and columns. Do not copy it into the main Mapper if the model does not yet have them.
 
-### 8.2. Tên @Param quyết định đường dẫn
+### 8.2. @Param Names Determine the Path
 
-Với `@Param("filter") ProductFilter filter`, dùng `filter.status`. Nếu Mapper chỉ nhận một JavaBean trực tiếp không bọc `@Param`, đường dẫn có thể là `status`.
+With `@Param("filter") ProductFilter filter`, use `filter.status`. If the Mapper takes a single JavaBean directly without `@Param`, the path can be `status`.
 
-Tên biến trong chữ ký Java không tự thay cho tên đã công bố bằng `@Param`. Đổi annotation từ `filter` sang `criteria` thì các test và placeholder phải được cập nhật nhất quán.
+The variable name in the Java signature does not substitute for the name declared via `@Param`. Changing the annotation from `filter` to `criteria` requires updating tests and placeholders consistently.
 
-### 8.3. Chuỗi hằng một ký tự cần rõ kiểu
+### 8.3. Single-Character String Literals Need Clear Typing
 
-Khi so sánh chuỗi trạng thái, cách viết sau tránh nhầm một literal một ký tự thành ký tự thay vì chuỗi trong biểu thức OGNL:
+When comparing a status string, the following avoids misinterpreting a one-character literal as a character instead of a string in an OGNL expression:
 
 ```xml
 <if test='filter != null and "A".equals(filter.status)'>
@@ -497,25 +497,25 @@ Khi so sánh chuỗi trạng thái, cách viết sau tránh nhầm một literal
 </if>
 ```
 
-Ví dụ này chỉ minh họa so sánh chuỗi trong `test`. Khi chỉ cần kiểm tra có bộ lọc trạng thái, dùng `!= null` như phần chính vẫn rõ hơn việc nhúng nhiều mã nghiệp vụ vào XML.
+This example only illustrates string comparison in `test`. When you only need to check whether a status filter is present, using `!= null` as in the main section remains clearer than embedding business logic in XML.
 
-### 8.4. Đừng biến test thành lớp xử lý nghiệp vụ
+### 8.4. Do Not Turn test into a Business Logic Layer
 
-Test ngắn phù hợp với việc quyết định có thêm một đoạn SQL. Chuẩn hóa nhiều trường, gọi dịch vụ, kiểm tra quyền hoặc tính giá không nên trở thành một biểu thức OGNL dài khó kiểm tra.
+Short tests are suited for deciding whether to include an SQL fragment. Normalizing multiple fields, calling services, checking permissions, or calculating prices should not become a long, hard-to-test OGNL expression.
 
-Chuẩn bị một đối tượng bộ lọc hợp lệ trước, rồi để XML mô tả cấu trúc truy vấn.
+Prepare a valid filter object beforehand, and let XML describe the query structure.
 
-## 9. Ký tự XML và điều kiện so sánh SQL
+## 9. XML Characters and SQL Comparison Operators
 
-Trong Mapper XML, dấu nhỏ hơn phải được biểu diễn hợp lệ:
+In Mapper XML, the less-than sign must be represented validly:
 
 ```xml
 AND p.price &lt;= #{filter.maxPrice}
 ```
 
-Cơ sở dữ liệu nhận toán tử `<=`; chuỗi `&lt;` phục vụ cú pháp XML.
+The database receives the `<=` operator; `&lt;` satisfies XML syntax.
 
-Một lựa chọn khác là chỉ dùng CDATA quanh biểu thức có ký tự đặc biệt:
+Another option is to use CDATA only around the expression containing special characters:
 
 ```xml
 <if test="filter != null and filter.maxPrice != null">
@@ -523,44 +523,44 @@ Một lựa chọn khác là chỉ dùng CDATA quanh biểu thức có ký tự 
 </if>
 ```
 
-Không bọc toàn bộ phần có `<if>` trong một CDATA lớn rồi kỳ vọng thẻ đó vẫn được MyBatis xử lý như một phần tử động. Nội dung trong CDATA là văn bản đối với bộ phân tích XML.
+Do not wrap an entire block containing `<if>` in one large CDATA section and expect MyBatis to still process that tag as a dynamic element. Content inside CDATA is plain text to the XML parser.
 
-Tương tự, nếu cần ký tự đặc biệt ngay trong thuộc tính `test`, phải viết biểu thức và escape theo cú pháp XML thích hợp. Có thể dùng các từ như `and`, `or` để biểu thức dễ đọc thay vì tự tạo một chuỗi ký hiệu khó bảo trì.
+Similarly, if special characters are needed directly inside the `test` attribute, write and escape the expression according to proper XML syntax. Words like `and` and `or` can keep expressions readable instead of creating hard-to-maintain symbol chains.
 
-## 10. LIKE vẫn cần hợp đồng tìm kiếm riêng
+## 10. LIKE Still Needs Its Own Search Contract
 
-Trong ví dụ:
+In the example:
 
 ```xml
 AND p.product_name LIKE #{filter.namePattern}
 ```
 
-giá trị mẫu được truyền bằng placeholder. Phía gọi có thể chuẩn bị:
+the pattern value is passed via a placeholder. The caller can prepare:
 
 ```java
 filter.setNamePattern("%bàn phím%");
 ```
 
-Điều này mang nghĩa tìm theo mẫu chứa chuỗi đó, tùy quy tắc so sánh chữ hoa/thường và collation của cơ sở dữ liệu.
+This means searching by a pattern containing that string, subject to the database's case-sensitivity and collation rules.
 
-Cần quyết định người dùng được nhập mẫu hay chỉ nhập văn bản thông thường:
+You must decide whether users enter a pattern or plain text:
 
-- Nếu đầu vào là mẫu, `%` và `_` là ký tự có nghĩa trong `LIKE`.
-- Nếu đầu vào cần tìm đúng các ký tự ấy theo nghĩa đen, phải có quy tắc escape và mệnh đề `ESCAPE` phù hợp với dialect.
+- If input is a pattern, `%` and `_` are meaningful characters in `LIKE`.
+- If input needs to match those characters literally, an escape rule and `ESCAPE` clause suited to the dialect are required.
 
-Liên kết tham số bằng `#{...}` xử lý giá trị như dữ liệu của statement; nó không tự bỏ ý nghĩa wildcard trong `LIKE`.
+Binding parameters with `#{...}` treats the value as statement data; it does not strip wildcard meaning in `LIKE`.
 
-Không dùng:
+Do not use:
 
 ```xml
 AND p.product_name LIKE '%${filter.namePattern}%'
 ```
 
-để ghép chuỗi tùy ý từ yêu cầu vào SQL. `${...}` chèn văn bản vào statement; `<if>` không làm cơ chế chèn văn bản đó trở thành liên kết tham số.
+to concatenate arbitrary request strings into SQL. `${...}` injects text into the statement; `<if>` does not turn that text substitution into parameter binding.
 
-## 11. Nhóm AND/OR phải có dấu ngoặc đúng
+## 11. AND/OR Groups Must Have Proper Parentheses
 
-Giả sử một tùy chọn muốn tìm theo SKU hoặc tên, nhưng vẫn giới hạn trong tenant:
+Suppose an option searches by SKU or name, while still scoping to the tenant:
 
 ```sql
 WHERE p.tenant_id = ?
@@ -568,9 +568,9 @@ WHERE p.tenant_id = ?
    OR p.product_name LIKE ?
 ```
 
-Do ưu tiên toán tử, điều kiện có thể được hiểu theo cách cho phép nhánh tên không còn bị giới hạn bởi tenant như mong muốn.
+Due to operator precedence, the condition may be evaluated in a way that lets the name branch escape the intended tenant scope.
 
-Cấu trúc đúng cho hợp đồng “trong tenant, khớp SKU hoặc tên” là:
+The correct structure for the contract "within tenant, match SKU or name" is:
 
 ```sql
 WHERE p.tenant_id = ?
@@ -580,13 +580,13 @@ WHERE p.tenant_id = ?
   )
 ```
 
-Khi tạo nhóm bằng `<if>`, phải bảo đảm dấu ngoặc có nội dung hợp lệ cho mọi tổ hợp. `<where>` chỉ hỗ trợ ghép tiền tố ở phạm vi của nó, không tự suy luận dấu ngoặc và không sửa mọi chuỗi `OR` rời rạc trong nhóm.
+When building groups with `<if>`, ensure parentheses have valid content for every combination. `<where>` only helps with leading prefixes in its scope; it does not infer parentheses and does not fix arbitrary ungrouped `OR` chains.
 
-Nếu số lựa chọn và nhánh trở nên phức tạp, hãy thiết kế lại nhóm điều kiện bằng các phần tử hỗ trợ như `trim`, `choose` hoặc tách truy vấn theo hợp đồng rõ ràng. Không chỉ thêm nhiều `<if>` rồi hy vọng mọi tổ hợp đều đúng logic.
+If the number of options and branches becomes complex, redesign the condition group using supporting elements like `trim`, `choose`, or separate queries with explicit contracts. Do not just add more `<if>` tags and hope every combination is logically sound.
 
-## 12. Kiểm tra khoảng và điều kiện bắt buộc trước Mapper
+## 12. Validating Ranges and Mandatory Conditions Before the Mapper
 
-Hai test độc lập cho giá tạo được khoảng:
+Two independent price tests form a range:
 
 ```xml
 <if test="filter != null and filter.minPrice != null">
@@ -597,38 +597,38 @@ Hai test độc lập cho giá tạo được khoảng:
 </if>
 ```
 
-Nhưng chúng không tự xác nhận `minPrice <= maxPrice`.
+However, they do not validate `minPrice <= maxPrice` on their own.
 
-Một phần validation ở Java:
+A validation snippet in Java:
 
 ```java
 if (tenantId == null) {
-    throw new IllegalArgumentException("Thiếu tenantId");
+    throw new IllegalArgumentException("Missing tenantId");
 }
 
 if (filter != null) {
     if (filter.getMinPrice() != null
             && filter.getMaxPrice() != null
             && filter.getMinPrice().compareTo(filter.getMaxPrice()) > 0) {
-        throw new IllegalArgumentException("Khoảng giá không hợp lệ");
+        throw new IllegalArgumentException("Invalid price range");
     }
 
     if (filter.getMinimumStock() != null
             && filter.getMinimumStock() < 0) {
-        throw new IllegalArgumentException("Tồn tối thiểu không hợp lệ");
+        throw new IllegalArgumentException("Invalid minimum stock");
     }
 }
 ```
 
-Các đoạn này giả định nằm trong lớp dịch vụ hoặc lớp chuẩn bị truy vấn. Các quy tắc giá âm, trạng thái hợp lệ và quyền truy cập tenant cần được bổ sung theo miền nghiệp vụ thực tế.
+These checks assume placement in the service layer or query-preparation layer. Rules for negative prices, valid statuses, and tenant access permissions must be added according to the actual business domain.
 
-Một bộ lọc thiếu thông tin bắt buộc không nên được biến thành truy vấn rộng chỉ vì `<if>` thấy giá trị null và bỏ điều kiện. Đặc biệt, không dùng lại nguyên fragment tìm kiếm tùy chọn cho `UPDATE` hoặc `DELETE` rồi để mọi điều kiện có thể cùng biến mất.
+A filter missing mandatory information should not turn into a broad query just because `<if>` sees a null value and omits a condition. In particular, never reuse an optional search fragment verbatim for `UPDATE` or `DELETE` where all conditions could disappear at once.
 
-## 13. Kiểm thử các tổ hợp có ý nghĩa
+## 13. Testing Meaningful Combinations
 
-Các kiểm tra dưới đây là hướng dẫn thực hành cho ứng dụng, giả định dữ liệu và framework kiểm thử đã được chuẩn bị. Không chỉ kiểm tra XML được nạp; cần đi qua Mapper để xác nhận SQL động và dữ liệu thực tế.
+The tests below are practical guidance for an application, assuming test data and a testing framework are set up. Do not just verify that the XML loads; go through the Mapper to verify dynamic SQL and actual data.
 
-Một bộ dữ liệu phân biệt được các nhánh có thể là:
+A dataset that distinguishes branches can look like:
 
 | id | tenant | status | price | enabled | stock |
 | --- | --- | --- | --- | --- | --- |
@@ -637,9 +637,9 @@ Một bộ dữ liệu phân biệt được các nhánh có thể là:
 | 12 | 7 | INACTIVE | 300000 | true | 10 |
 | 20 | 8 | ACTIVE | 100000 | true | 5 |
 
-Dữ liệu cần có các cột còn lại hợp lệ theo schema, chẳng hạn SKU khác nhau và tên rõ ràng.
+The data must have valid values for the remaining schema columns, such as distinct SKUs and clear names.
 
-### 13.1. null không làm mất phạm vi tenant
+### 13.1. null Does Not Drop the Tenant Scope
 
 ```java
 List<ProductView> products = mapper.search(7L, null);
@@ -648,9 +648,9 @@ assertEquals(Long.valueOf(10L), products.get(0).getId());
 assertEquals(Long.valueOf(12L), products.get(2).getId());
 ```
 
-Sản phẩm `20` của tenant khác không được xuất hiện dù có cùng trạng thái và giá.
+Product `20` from another tenant must not appear even though it has the same status and price.
 
-### 13.2. false vẫn thêm điều kiện
+### 13.2. false Still Adds the Condition
 
 ```java
 ProductFilter filter = new ProductFilter();
@@ -662,9 +662,9 @@ assertEquals(Long.valueOf(11L), products.get(0).getId());
 assertEquals(Boolean.FALSE, products.get(0).getEnabled());
 ```
 
-Ca này phát hiện test dựa vào giá trị boolean thay vì sự hiện diện.
+This case catches tests that rely on boolean truthiness instead of presence.
 
-### 13.3. Nhiều if cùng tham gia và giữ biên khoảng
+### 13.3. Multiple if Branches Participate Together and Preserve Range Bounds
 
 ```java
 ProductFilter filter = new ProductFilter();
@@ -677,67 +677,67 @@ assertEquals(1, products.size());
 assertEquals(Long.valueOf(10L), products.get(0).getId());
 ```
 
-Nếu một nhánh giá không được thêm đúng hoặc biên bị viết thành so sánh khác, dữ liệu kỳ vọng có thể thay đổi.
+If one price branch is not added properly or a bound uses a different comparison operator, expected results may change.
 
-### 13.4. Những ca nên bổ sung theo hợp đồng
+### 13.4. Cases to Add According to the Contract
 
-| Ca | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| Filter null và filter rỗng | Không sinh WHERE/AND sai, vẫn giữ điều kiện bắt buộc |
-| Mỗi bộ lọc riêng lẻ | Đúng nhánh và đường dẫn tham số |
-| Nhiều bộ lọc cùng đúng | Các điều kiện cùng được áp dụng |
-| Giá bằng 0, tồn tối thiểu bằng 0 | Giá trị hợp lệ không bị bỏ do test theo tính đúng/sai |
-| Chuỗi rỗng, chỉ khoảng trắng | Chính sách chuẩn hóa và validation đúng |
-| Khoảng giá ngược | Bị chặn theo hợp đồng trước truy vấn |
-| Mẫu LIKE có wildcard | Ngữ nghĩa mẫu hoặc escape đúng quyết định |
-| Không có dòng phù hợp | Collection rỗng, không phải lỗi ánh xạ |
-| Nhóm OR | Điều kiện bắt buộc vẫn áp dụng cho toàn nhóm |
+| Null filter and empty filter | No invalid WHERE/AND generated; mandatory conditions preserved |
+| Each individual filter | Correct branch and parameter path |
+| Multiple filters true simultaneously | Conditions applied together |
+| Price 0, minimum stock 0 | Valid values not dropped by truthiness test |
+| Empty string, whitespace-only | Normalization and validation policy correct |
+| Inverted price range | Rejected per contract before querying |
+| LIKE pattern with wildcards | Pattern or escape semantics match decision |
+| No matching rows | Empty collection, not a mapping error |
+| OR group | Mandatory conditions still apply to the whole group |
 
-Không nhất thiết liệt kê mọi tổ hợp của hàng chục cờ nếu chúng không tạo logic khác nhau. Hãy bao phủ các ranh giới, tương tác và tổ hợp có thể làm hỏng cú pháp, phạm vi hoặc ý nghĩa lọc.
+It is not necessary to enumerate every combination of dozens of flags if they do not create distinct logic. Cover boundaries, interactions, and combinations that could break syntax, scope, or filter semantics.
 
-Có thể quan sát SQL/BoundSql và các tham số để chẩn đoán phần được thêm, nhưng so sánh chuỗi SQL sau định dạng không thay thế việc kiểm tra dữ liệu đúng. Chú ý dữ liệu nhạy cảm khi cấu hình log trong ứng dụng thực tế.
+You can inspect SQL/`BoundSql` and parameters to diagnose which fragments were added, though comparing formatted SQL strings does not replace verifying correct data. Be mindful of sensitive data when configuring logging in a real application.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Hiện tượng | Nguyên nhân cần xem |
+| Symptom | Cause to Inspect |
 | --- | --- |
-| SQL có WHERE rỗng hoặc WHERE AND | Ghép mệnh đề chưa có cơ chế xử lý tiền tố |
-| Truyền false nhưng vẫn nhận cả true | Test kiểm tra giá trị cờ thay vì `!= null` |
-| Giá hoặc số lượng 0 bị bỏ | Dùng điều kiện hiện diện không đúng kiểu |
-| Thiếu filter gây lỗi truy cập thuộc tính | Chưa bảo vệ đối tượng ngoài hoặc chưa quy định non-null |
-| Test không tìm được thuộc tính | Đường dẫn không khớp `@Param`/JavaBean |
-| Có nhiều bộ lọc nhưng chỉ muốn một nhánh | Đang dùng nhiều if độc lập cho một yêu cầu loại trừ |
-| SQL không lỗi nhưng trả quá rộng | Điều kiện bắt buộc bị bọc trong if tùy chọn hoặc nhóm OR sai |
-| Tìm null không có kết quả mong muốn | Dùng so sánh bằng thay cho IS NULL |
-| XML không nạp được | Ký tự nhỏ hơn chưa escape hoặc cấu trúc XML sai |
-| Thẻ if xuất hiện như văn bản | Đã đặt thẻ động trong CDATA hoặc cấu hình nguồn SQL không phù hợp |
+| SQL has empty WHERE or WHERE AND | Clause assembly lacks prefix handling |
+| Passing false still returns true rows | Test checks flag truthiness instead of `!= null` |
+| Price or quantity 0 is skipped | Using a presence condition of the wrong type |
+| Missing filter causes property access error | Outer object unguarded or non-null not enforced |
+| Test cannot find property | Path does not match `@Param`/JavaBean |
+| Multiple filters given but only one branch wanted | Using independent ifs for a mutually exclusive requirement |
+| SQL runs without error but returns too broadly | Mandatory condition wrapped in optional if or broken OR group |
+| Searching for null gives unexpected results | Using equality comparison instead of IS NULL |
+| XML fails to load | Unescaped less-than sign or invalid XML structure |
+| if tag appears as literal text | Dynamic tag placed inside CDATA or wrong SQL source configuration |
 
-Sửa theo hợp đồng tham số và SQL được tạo. Không đổi `#{...}` thành `${...}` chỉ để tránh một lỗi tên tham số; điều đó làm thay đổi cơ chế liên kết thay vì sửa đúng đường dẫn.
+Fix according to the parameter contract and generated SQL. Do not change `#{...}` to `${...}` just to work around a parameter-name error; that changes the binding mechanism instead of fixing the path.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1: viết ba bộ lọc độc lập
+### Exercise 1: Writing Three Independent Filters
 
-Cho bộ lọc sách có `authorId`, `titlePattern`, `minimumPrice`. Viết statement tìm sách bằng `<where>` và các `<if>`, xác định trường nào là tùy chọn và trường nào phải được kiểm tra trước khi gọi Mapper.
+Given a book filter with `authorId`, `titlePattern`, and `minimumPrice`, write a book search statement using `<where>` and `<if>`, identifying which fields are optional and which must be validated before calling the Mapper.
 
-### Bài tập 2: ba trạng thái boolean
+### Exercise 2: Three-State Boolean
 
-Thiết kế `Boolean archived` với ý nghĩa null không lọc, true chỉ lấy đã lưu trữ, false chỉ lấy chưa lưu trữ. Viết test và SQL tương ứng, rồi chọn dữ liệu giúp phát hiện trường hợp false bị bỏ qua.
+Design `Boolean archived` where null means do not filter, true fetches only archived items, and false fetches only unarchived items. Write the corresponding test and SQL, and pick data that catches the case where false is ignored.
 
-### Bài tập 3: chuỗi và số không cùng quy tắc
+### Exercise 3: Strings and Numbers Follow Different Rules
 
-Giải thích vì sao kiểm tra `name != null and name != ''` có thể phù hợp cho chuỗi, nhưng không nên sao chép nguyên cách này sang một thuộc tính `Integer quantity`. Viết quy tắc cho `quantity = 0` hợp lệ.
+Explain why checking `name != null and name != ''` may suit a string, but should not be copied verbatim to an `Integer quantity` property. Write the rule where `quantity = 0` is valid.
 
-### Bài tập 4: hợp đồng NULL
+### Exercise 4: NULL Contract
 
-Bộ lọc có yêu cầu “không lọc danh mục”, “thuộc danh mục 5” và “chưa có danh mục”. Hãy đề xuất đầu vào phân biệt ba trường hợp và viết SQL phù hợp. Nêu cách chặn các lựa chọn mâu thuẫn.
+A filter requires "do not filter category", "belongs to category 5", and "has no category". Propose inputs that distinguish the three cases and write appropriate SQL. State how to block conflicting selections.
 
-### Bài tập 5: nhóm tìm theo SKU hoặc tên
+### Exercise 5: Searching by SKU or Name Group
 
-Trong phạm vi tenant bắt buộc, tìm sản phẩm khớp SKU hoặc tên. Hãy viết dấu ngoặc đúng và dữ liệu có sản phẩm trùng tên ở tenant khác để xác nhận không làm rộng phạm vi.
+Within a mandatory tenant scope, search for products matching SKU or name. Write proper parentheses and test data with a same-named product in another tenant to confirm scope is not widened.
 
-## 16. Ghi nhớ
+## 16. Summary
 
-`<if>` quyết định một đoạn SQL có được thêm hay không dựa trên tham số Java. Nhiều `<if>` độc lập có thể cùng tham gia; `#{...}` liên kết giá trị cho những đoạn đã được chọn.
+`<if>` decides whether an SQL fragment is added based on Java parameters. Multiple independent `<if>` elements can participate together; `#{...}` binds values for the selected fragments.
 
-Hãy phân biệt null, rỗng, false, 0 và SQL NULL theo hợp đồng đầu vào. Giữ cấu trúc WHERE/AND/OR hợp lệ, không làm điều kiện bắt buộc trở thành tùy chọn và kiểm tra các nhánh bằng dữ liệu đủ khác biệt để phát hiện lọc sai.
+Distinguish null, empty, false, 0, and SQL NULL according to the input contract. Keep `WHERE`/`AND`/`OR` structures valid, do not make mandatory conditions optional, and test branches with sufficiently distinct data to catch incorrect filtering.

@@ -1,27 +1,27 @@
-# Tăng thời gian chờ (backoff), thêm độ lệch ngẫu nhiên (jitter)
+# Increasing Wait Time (Backoff) and Adding Randomness (Jitter)
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích tại sao **retry ngay lập tức** có thể khiến một dịch vụ HTTP đang quá tải bị quá tải nặng hơn.
-2. Phân biệt **fixed delay**, **linear backoff**, **exponential backoff**, **capped exponential backoff** và các biến thể **jitter**.
-3. Tính thời gian chờ cho từng lần retry theo một chính sách có `baseDelay`, `maxDelay`, số lần thử và bộ sinh số ngẫu nhiên.
-4. Hiểu vì sao **backoff giúp giảm tần suất yêu cầu từ một client**, còn **jitter giúp phân tán thời điểm thử lại giữa nhiều client**.
-5. Kết hợp backoff/jitter với `Retry-After` dạng số giây hoặc HTTP-date, đặc biệt sau `429 Too Many Requests` và `503 Service Unavailable`.
-6. Giữ **overall deadline**, giới hạn attempts và retry budget; không ngủ hoặc gửi lại khi người gọi đã hủy.
-7. Xác định khi nào **không được retry**, dù có thuật toán chờ tốt: lỗi input cố định, lỗi cấu hình, `POST` không được chống lặp, body không thể phát lại, hoặc kết quả xử lý chưa chắc chắn.
-8. Xây ví dụ Java `HttpClient`, thực hành bằng `curl` và kiểm thử lịch retry bằng đồng hồ/bộ sinh số ngẫu nhiên có thể kiểm soát.
+1. Explain why **immediate retries** can push an overloaded HTTP service further into overload.
+2. Distinguish **fixed delay**, **linear backoff**, **exponential backoff**, **capped exponential backoff**, and **jitter** variants.
+3. Calculate wait times per retry under a policy with `baseDelay`, `maxDelay`, attempt count, and random generator.
+4. Understand why **backoff reduces a single client's request rate**, while **jitter spreads out retry times across many clients**.
+5. Combine backoff/jitter with delay-seconds or HTTP-date `Retry-After`, especially after `429 Too Many Requests` and `503 Service Unavailable`.
+6. Enforce **overall deadlines**, attempt limits, and retry budgets; never sleep or resend once the caller cancels.
+7. Identify when **not to retry** despite a good wait algorithm: persistent input errors, misconfigurations, non-deduplicated `POST`, non-replayable bodies, or uncertain processing outcomes.
+8. Build a Java `HttpClient` example, practice with `curl`, and unit-test retry schedules using controllable clocks and random generators.
 
-Bài thuộc chương **Thử lại và lũy đẳng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Module giải thích hành trình request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; từ đó đọc cache, redirect, content negotiation và lỗi truyền tải cho đúng ngữ nghĩa. Trong bài này, trọng tâm là **khoảng cách thời gian giữa những lần thử lại**, chứ không chỉ việc “có thử lại hay không”.
+This lesson belongs to the **Retries and Idempotency** chapter in the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module explains the request–response lifecycle across URLs, methods, status codes, headers, bodies, protocol versions, and connections, enabling semantically accurate analysis of caching, redirects, content negotiation, and transport failures. Here, the focus is on **the spacing between retry attempts**, not merely "whether to retry."
 
-> **Nguyên tắc:** **Backoff** cho hệ thống thời gian hồi phục; **jitter** tránh nhiều client cùng trở lại một lúc. Cả hai **không biến một thao tác không lũy đẳng thành an toàn**, cũng **không thay thế deadline, giới hạn attempt hoặc `Retry-After`**.
+> **Principle:** **Backoff** gives the system time to recover; **jitter** stops many clients from returning at the same instant. Neither **turns a non-idempotent operation safe**, nor **replaces deadlines, attempt limits, or `Retry-After`**.
 
 ---
 
-## 1. Bài toán: nhiều client cùng gặp `503`
+## 1. Problem: Many Clients Hit `503` Simultaneously
 
-Hãy tưởng tượng một API đọc bài học có 10.000 client đang truy cập:
+Imagine a lesson-reading API serving 10,000 clients:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -29,7 +29,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Trong lúc server quá tải, nhiều request nhận:
+During server overload, many requests receive:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -38,105 +38,105 @@ Content-Type: application/problem+json
 {"title":"Service Unavailable","status":503}
 ```
 
-Nếu mọi client lập tức thử lại, API nhận thêm một đợt tải lớn đúng lúc chưa phục hồi. Lỗi tiếp diễn, client tiếp tục retry, tạo vòng lặp:
+If every client retries immediately, the API receives a massive extra wave of traffic before recovering. Failures continue, clients keep retrying, forming a loop:
 
 ```text
-Server quá tải
-    -> nhiều HTTP 503
-    -> client retry ngay
-    -> server nhận thêm tải
-    -> thêm HTTP 503
-    -> client lại retry
+Server overloaded
+    -> many HTTP 503s
+    -> clients retry immediately
+    -> server gets extra load
+    -> more HTTP 503s
+    -> clients retry again
 ```
 
-Đây là một dạng **retry storm** hoặc **positive feedback** trong sự cố phân tán.
+This is a form of **retry storm** or **positive feedback** in distributed failures.
 
-### Một client “lịch sự” vẫn có thể gây đợt tải tập trung
+### Even "Polite" Clients Can Cause Concentrated Load Spikes
 
-Giả sử tất cả client đều dùng lịch chờ cố định:
+Suppose all clients use a fixed wait schedule:
 
 ```text
-503 -> chờ đúng 1 giây -> retry
+503 -> wait exactly 1 second -> retry
 ```
 
-Lịch retry của chúng vẫn có thể đồng bộ vì cùng bắt đầu từ một đợt lỗi. Server nhận một đợt yêu cầu vào giây thứ nhất, một đợt tiếp theo vào giây thứ hai, v.v. Backoff cố định giải quyết việc **không retry liên tục**, nhưng chưa giải quyết tình trạng **cùng thời điểm**.
+Their retry schedules can remain synchronized because they started from the same outage wave. The server gets one burst at second 1, another at second 2, and so on. Fixed backoff solves **continuous zero-delay retrying**, yet fails to solve **simultaneous timing**.
 
-**Đó là lý do jitter được kết hợp với backoff.**
+**That is why jitter is paired with backoff.**
 
-## 2. Backoff là gì? Jitter là gì?
+## 2. What Is Backoff? What Is Jitter?
 
-**Backoff** là chính sách **trì hoãn** trước khi thực hiện một lần retry. Khoảng chờ có thể cố định, tăng tuyến tính hoặc tăng theo hàm mũ.
+**Backoff** is a policy of **delaying** before performing a retry. Wait intervals may be fixed, linearly increasing, or exponentially increasing.
 
-**Jitter** là thành phần ngẫu nhiên được thêm vào hoặc dùng để chọn độ trễ trong một khoảng, giúp các client không dùng cùng một lịch retry cứng nhắc.
+**Jitter** is a random component added to or used to sample a delay within a range so clients avoid using identical rigid retry schedules.
 
-| Thành phần | Mục đích chính | Ví dụ |
+| Component | Primary goal | Example |
 | --- | --- | --- |
-| Không có backoff | Thử lại ngay | 0 ms giữa hai attempt |
-| Fixed delay | Giảm tốc độ retry của một client | Mỗi lần chờ 500 ms |
-| Exponential backoff | Chờ lâu dần nếu lỗi liên tục | 200 → 400 → 800 → 1600 ms |
-| Capped exponential | Ngăn delay tăng vô hạn | Tăng dần, không quá 5000 ms |
-| Full jitter | Phân tán delay trong toàn khoảng | Ngẫu nhiên từ 0 đến cap |
-| Equal jitter | Giữ một phần delay tối thiểu, ngẫu nhiên phần còn lại | Từ cap/2 đến cap |
-| Decorrelated jitter | Delay phụ thuộc delay lần trước và số ngẫu nhiên | Chọn ngẫu nhiên theo giới hạn thích ứng |
+| No backoff | Retry immediately | 0 ms between attempts |
+| Fixed delay | Throttle a single client's retry pace | Wait 500 ms each time |
+| Exponential backoff | Wait longer on consecutive failures | 200 → 400 → 800 → 1600 ms |
+| Capped exponential | Prevent delays from growing without bound | Grows up to 5000 ms cap |
+| Full jitter | Spread delays across the whole range | Random from 0 to cap |
+| Equal jitter | Keep a minimum wait, randomize the rest | From cap/2 to cap |
+| Decorrelated jitter | Delay depends on prior delay and randomness | Sampled within adaptive bounds |
 
-Backoff và jitter trả lời **“đợi bao lâu trước một retry đã được cho phép?”**. Chúng không trả lời đầy đủ **“request có được phép retry không?”**. Câu hỏi thứ hai cần ngữ nghĩa HTTP method, trạng thái, loại lỗi mạng và hợp đồng API.
+Backoff and jitter answer **"how long to wait before an already-permitted retry?"**. They do not fully answer **"is this request allowed to be retried?"**. That second question depends on HTTP method semantics, status, network error type, and API contract.
 
-### Một phép so sánh đời thường
+### An Everyday Analogy
 
-Nếu một cửa hàng đang quá đông:
+If a shop is overcrowded:
 
-- **Không backoff:** ai bị từ chối cũng quay lại ngay.
-- **Backoff không jitter:** mọi người hẹn đúng 10:00, 10:05, 10:10 nên tiếp tục ùn tắc.
-- **Backoff có jitter:** mỗi người quay lại vào một thời điểm khác trong khoảng được phép, giảm xác suất dồn thành một hàng.
+- **No backoff:** anyone turned away walks right back in.
+- **Backoff without jitter:** everyone sets alarms for exactly 10:00, 10:05, 10:10 and crowds the door together again.
+- **Backoff with jitter:** each person returns at a different time within an allowed window, reducing queues forming all at once.
 
-Phép so sánh giúp hiểu bản chất, nhưng thuật toán thật còn phải xét `Retry-After` và ngân sách thời gian của mỗi client.
+The analogy clarifies the core idea, though real algorithms also factor in `Retry-After` and each client's time budget.
 
-## 3. Xác định số thứ tự retry trước khi tính delay
+## 3. Clarify Retry Indexing Before Computing Delays
 
-Một nguồn lỗi phổ biến là **lệch chỉ số một đơn vị**.
+A common source of bugs is an **off-by-one index error**.
 
-Trong bài này ta quy ước:
+In this lesson we adopt the convention:
 
 ```text
-Attempt 1: lần gửi ban đầu, không có delay trước đó.
-Retry 1:  attempt 2, có delay đầu tiên.
-Retry 2:  attempt 3, có delay thứ hai.
-Retry 3:  attempt 4, có delay thứ ba.
+Attempt 1: initial send, no prior delay.
+Retry 1:   attempt 2, first delay.
+Retry 2:   attempt 3, second delay.
+Retry 3:   attempt 4, third delay.
 ```
 
-Đặt:
+Let:
 
-- `r = 1`: lần retry thứ nhất.
-- `r = 2`: lần retry thứ hai.
-- `r = 3`: lần retry thứ ba.
-- `B`: độ trễ cơ sở (*base delay*).
-- `C`: độ trễ tối đa của chính sách (*maximum delay*).
+- `r = 1`: first retry.
+- `r = 2`: second retry.
+- `r = 3`: third retry.
+- `B`: base delay.
+- `C`: policy maximum delay.
 
-Khi dùng công thức hàm mũ, ta chọn:
+For exponential formulas, we use:
 
 ```text
 cap(r) = min(C, B * 2^(r - 1))
 ```
 
-Như vậy retry đầu tiên có cap `B`, không phải `2B`.
+Thus the first retry has cap `B`, not `2B`.
 
-Nếu một thư viện định nghĩa chỉ số bắt đầu từ 0, nó có thể viết:
-
-```text
-cap(k) = min(C, B * 2^k), với k = r - 1
-```
-
-Hai biểu thức tương đương **khi cùng quy ước chỉ số**. Đừng sao chép công thức mà không kiểm tra thư viện tính attempt và retry thế nào.
-
-## 4. Fixed delay: đơn giản nhưng dễ đồng bộ
-
-Ví dụ:
+If a library uses zero-based indexing, it may write:
 
 ```text
-delay(r) = 500 ms, với mọi r
+cap(k) = min(C, B * 2^k), where k = r - 1
 ```
 
-Lịch thực hiện nếu server trả lỗi gần như tức thì:
+Both expressions are equivalent **given consistent indexing**. Never copy formulas without checking how your library numbers attempts and retries.
+
+## 4. Fixed Delay: Simple Yet Easily Synchronized
+
+Example:
+
+```text
+delay(r) = 500 ms, for all r
+```
+
+Execution timeline when the server errors near-instantly:
 
 ```text
 t = 0 ms:    attempt 1
@@ -145,31 +145,31 @@ t = 1000 ms: attempt 3
 t = 1500 ms: attempt 4
 ```
 
-### Ưu điểm
+### Pros
 
-- Dễ tính toán, kiểm thử và giải thích.
-- Phù hợp với lỗi dự kiến phục hồi trong khoảng thời gian ngắn và tải nhỏ.
-- Có thể hữu ích khi có một server/thành phần nội bộ đã giới hạn concurrency.
+- Easy to compute, test, and explain.
+- Fits errors expected to resolve quickly under light load.
+- Can work well for internal services with already-bounded concurrency.
 
-### Nhược điểm
+### Cons
 
-- Nhiều client có cùng lịch dễ **retry đồng bộ**.
-- Khi server còn lỗi, tần suất retry **không giảm** theo số lần thất bại.
-- Cần giới hạn `maxAttempts` và deadline; fixed delay không tự ngăn retry vô hạn.
+- Many clients with matching schedules tend to **retry in sync**.
+- While the server remains unhealthy, retry frequency **does not drop** with consecutive failures.
+- Still requires `maxAttempts` and deadlines; fixed delay alone does not stop infinite retries.
 
-**Fixed delay không sai trong mọi trường hợp**, nhưng với sự cố diện rộng ở API công khai, thường cần cân nhắc exponential backoff và jitter.
+**Fixed delay is not wrong in every scenario**, yet for wide-scale outages on public APIs, consider exponential backoff and jitter.
 
-## 5. Linear backoff: tăng đều khoảng chờ
+## 5. Linear Backoff: Growing Wait Intervals Steadily
 
-Một chính sách tuyến tính minh họa:
+An illustrative linear policy:
 
 ```text
 delay(r) = min(C, B * r)
 ```
 
-Với `B=200 ms`, `C=2000 ms`:
+With `B=200 ms`, `C=2000 ms`:
 
-| Retry thứ | Delay tuyến tính |
+| Retry # | Linear delay |
 | --- | ---: |
 | 1 | 200 ms |
 | 2 | 400 ms |
@@ -178,27 +178,27 @@ Với `B=200 ms`, `C=2000 ms`:
 | 5 | 1000 ms |
 | 6 | 1200 ms |
 
-Linear backoff làm tần suất retry giảm dần nhưng chậm hơn exponential backoff khi số lần lỗi tăng liên tục.
+Linear backoff reduces retry frequency gradually, though slower than exponential backoff as consecutive failures mount.
 
-### Khi nào cân nhắc?
+### When to Consider It?
 
-- Hệ thống có khối lượng retry nhỏ và đặc tính phục hồi có thể dự đoán.
-- API yêu cầu tăng chờ vừa phải.
-- Không muốn trần hàm mũ tăng quá nhanh với một tác vụ được phép thử nhiều lần.
+- Systems with low retry volumes and predictable recovery behavior.
+- APIs wanting moderate wait growth.
+- Tasks permitted many attempts where exponential caps would grow too aggressively.
 
-Dù chọn linear hay exponential, nếu **mọi client dùng cùng các con số và cùng thời điểm bắt đầu**, vẫn có nguy cơ đồng bộ. Jitter giải quyết điểm đó.
+Whether choosing linear or exponential, if **all clients share the exact numbers and start simultaneously**, synchronization risks persist. Jitter addresses that.
 
-## 6. Exponential backoff: trần delay tăng theo hàm mũ
+## 6. Exponential Backoff: Delay Cap Grows Exponentially
 
-Công thức không jitter:
+Formula without jitter:
 
 ```text
 delay(r) = min(C, B * 2^(r - 1))
 ```
 
-Chọn `B = 200 ms`, `C = 3200 ms`:
+Choosing `B = 200 ms`, `C = 3200 ms`:
 
-| Retry thứ `r` | Delay nếu không có jitter |
+| Retry # `r` | Delay without jitter |
 | --- | ---: |
 | 1 | 200 ms |
 | 2 | 400 ms |
@@ -208,47 +208,47 @@ Chọn `B = 200 ms`, `C = 3200 ms`:
 | 6 | 3200 ms |
 | 7 | 3200 ms |
 
-### Vì sao tăng theo cấp số nhân?
+### Why Grow Exponentially?
 
-Khi server liên tục lỗi, việc đợi lâu hơn giữa các lần thử giúp:
+When a server fails repeatedly, waiting longer between tries helps:
 
-- Giảm tải retry không có ích trong lúc sự cố chưa được sửa.
-- Cho autoscaling, failover hoặc khởi động lại đủ thời gian diễn ra.
-- Bớt chiếm kết nối, CPU, thread và quota downstream.
-- Làm giảm số request “thăm dò” khi lỗi kéo dài.
+- Cut futile retry load while an outage is unresolved.
+- Give autoscaling, failover, or restarts time to complete.
+- Conserve connections, CPU, threads, and downstream quotas.
+- Reduce "probe" traffic during prolonged failures.
 
-**Không nên hiểu exponential backoff là dự báo chính xác lúc server sẽ hồi phục.** Đó là chính sách phân phối rủi ro/tải dựa trên giả định lỗi có thể tạm thời.
+**Do not treat exponential backoff as a precise forecast of server recovery time.** It is a load/risk-distribution policy assuming errors may be temporary.
 
-### Vì sao phải có cap?
+### Why Must There Be a Cap?
 
-Nếu không có `C`, độ trễ tăng rất nhanh:
+Without `C`, delays grow rapidly:
 
 ```text
 B = 200 ms
 
-retry 1:    0,2 giây
-retry 5:    3,2 giây
-retry 10: 102,4 giây
-retry 15: 3276,8 giây
+retry 1:     0.2 seconds
+retry 5:     3.2 seconds
+retry 10:  102.4 seconds
+retry 15: 3276.8 seconds
 ```
 
-Với request tương tác, những độ trễ rất lớn không còn hợp lý. Trần delay giữ khoảng chờ ở mức được thiết kế; **deadline tổng** mới quyết định có tiếp tục đợi hay không.
+For interactive requests, huge delays make no sense. A cap bounds individual waits; **overall deadline** decides whether to keep waiting at all.
 
-### Tránh overflow
+### Avoiding Integer Overflow
 
-Trong Java hay ngôn ngữ dùng số nguyên giới hạn, `B * 2^(r-1)` có thể overflow khi `r` lớn. Cách cài đặt cần:
+In Java or fixed-width integer languages, `B * 2^(r-1)` can overflow when `r` is large. Implementations should:
 
-- Chặn `r` bằng số attempts tối đa.
-- Nhân có kiểm tra overflow hoặc dùng saturating arithmetic.
-- Giới hạn ở `C` **trước** khi phép nhân vượt miền biểu diễn.
+- Bound `r` via max attempts.
+- Multiply with overflow checks or use saturating arithmetic.
+- Cap at `C` **before** multiplication exceeds numeric range.
 
-Không để số nguyên overflow tạo delay âm rồi vô tình retry ngay.
+Never let integer overflow yield negative delays and trigger immediate retries.
 
-## 7. Jitter giải quyết hiện tượng “thundering herd”
+## 7. Jitter Solves the "Thundering Herd" Phenomenon
 
-Giả sử có 1000 client cùng nhận `503` lúc 12:00:00.
+Suppose 1,000 clients receive `503` at 12:00:00.
 
-Nếu chúng dùng exponential backoff **không jitter**, lịch có thể gần nhau:
+If they use exponential backoff **without jitter**, schedules align closely:
 
 ```text
 Client A: 12:00:00.200 -> 12:00:00.600 -> 12:00:01.400
@@ -257,53 +257,53 @@ Client C: 12:00:00.200 -> 12:00:00.600 -> 12:00:01.400
 ...
 ```
 
-Những con số là lịch lý tưởng hóa khi response xảy ra nhanh và các client bắt đầu cùng lúc. Trong hệ thống thực, network latency cũng gây phân tán, nhưng không nên dựa vào nó để chống đồng bộ.
+Those numbers idealize fast responses and synchronized starts. Real systems also see network latency variance, yet you should never rely on network noise to prevent synchronization.
 
-Khi thêm jitter, mỗi client chọn một delay khác nhau:
+Adding jitter gives each client a distinct delay:
 
 ```text
-Retry thứ nhất, cap 200 ms:
-Client A chọn  23 ms
-Client B chọn 176 ms
-Client C chọn  91 ms
+First retry, cap 200 ms:
+Client A picks  23 ms
+Client B picks 176 ms
+Client C picks  91 ms
 
-Retry thứ hai, cap 400 ms:
-Client A chọn 301 ms
-Client B chọn  45 ms
-Client C chọn 388 ms
+Second retry, cap 400 ms:
+Client A picks 301 ms
+Client B picks  45 ms
+Client C picks 388 ms
 ```
 
-Đây là các giá trị **minh họa**, không phải kết quả đo hay một chuỗi seed thực tế.
+These are **illustrative** values, not measurements or an actual RNG sequence.
 
-### Sơ đồ trực quan
+### Visual Flow
 
 ```mermaid
 flowchart LR
-    A[1000 client cùng gặp 503] --> B{Chính sách}
-    B --> C[Exponential không jitter]
-    B --> D[Exponential có jitter]
-    C --> E[Nhiều client thử lại quanh cùng một mốc]
-    D --> F[Client thử lại rải trong một khoảng]
-    E --> G[Đỉnh tải mới có thể xuất hiện]
-    F --> H[Giảm xác suất đỉnh tải đồng bộ]
+    A[1000 clients hit 503 together] --> B{Policy}
+    B --> C[Exponential without jitter]
+    B --> D[Exponential with jitter]
+    C --> E[Many clients retry near the same instant]
+    D --> F[Clients spread retries across an interval]
+    E --> G[New load spikes can emerge]
+    F --> H[Reduces probability of synchronized spikes]
 ```
 
-Jitter **không bảo đảm** không có hai client cùng retry ở một thời điểm; nó làm giảm sự tập trung có hệ thống khi có đủ độ phân tán và cách lấy ngẫu nhiên phù hợp.
+Jitter **does not guarantee** two clients never retry at the same instant; it reduces systematic clustering given sufficient spread and proper random sampling.
 
-## 8. Full jitter: chọn ngẫu nhiên trong toàn khoảng
+## 8. Full Jitter: Sampling Randomly Across the Entire Range
 
-Với full jitter:
+With full jitter:
 
 ```text
 cap(r)   = min(C, B * 2^(r - 1))
 delay(r) ~ Uniform(0, cap(r))
 ```
 
-Ký hiệu `Uniform(a, b)` nghĩa là chọn một giá trị theo phân phối đều trong khoảng từ `a` đến `b` theo quy ước rời rạc/liên tục của implementation.
+`Uniform(a, b)` denotes sampling uniformly across `[a, b]` per the implementation's discrete or continuous convention.
 
-Ví dụ:
+Example:
 
-| Retry thứ | Cap | Khoảng full jitter |
+| Retry # | Cap | Full jitter range |
 | --- | ---: | --- |
 | 1 | 200 ms | 0–200 ms |
 | 2 | 400 ms | 0–400 ms |
@@ -311,68 +311,68 @@ Ví dụ:
 | 4 | 1600 ms | 0–1600 ms |
 | 5 | 3200 ms | 0–3200 ms |
 
-### Ưu điểm
+### Pros
 
-- Phân tán rất tốt các lần retry trong trần delay.
-- Dễ cài đặt và dễ mô phỏng.
-- Giảm độ trễ kỳ vọng so với việc luôn đợi đúng cap, trong khi vẫn có khoảng nghỉ lớn cho một phần client.
+- Spreads retry attempts widely across the delay cap.
+- Simple to implement and simulate.
+- Lowers expected wait compared to always waiting the full cap, while still giving a fraction of clients longer pauses.
 
-### Một điểm đánh đổi
+### Trade-off
 
-Full jitter có thể chọn giá trị **gần 0**, thậm chí 0 theo cách lấy mẫu số nguyên. Với một nhóm client hoặc API rất nhạy với đợt tải tức thời, chính sách có thể bổ sung **minimum delay** hoặc cân nhắc equal jitter.
+Full jitter can pick values **near 0**, or even 0 under integer sampling. For clients or APIs highly sensitive to instant bursts, a policy can enforce a **minimum delay** or consider equal jitter.
 
-Nếu API cung cấp `Retry-After`, không để giá trị ngẫu nhiên 0 rút ngắn thời gian chờ tối thiểu được server chỉ dẫn.
+If the API returns `Retry-After`, never let a random 0 shorten the server's recommended minimum wait.
 
-### Giá trị kỳ vọng
+### Expected Value
 
-Với phân phối đều liên tục từ 0 đến cap:
+Under continuous uniform distribution from 0 to cap:
 
 ```text
 E[delay] = cap / 2
 ```
 
-Đây là một nhận xét thống kê về **một lần chọn**. Nó không phải lời hứa rằng mọi client sẽ đợi đúng cap/2, và không nói gì về tỷ lệ phục hồi thật sự của server.
+This is a statistical note on **a single draw**. It does not promise every client waits `cap/2`, nor does it say anything about actual server recovery rates.
 
-## 9. Equal jitter: giữ lại một phần độ trễ tối thiểu
+## 9. Equal Jitter: Retaining a Minimum Wait Portion
 
-Một biến thể phổ biến:
+A common variant:
 
 ```text
 cap(r)   = min(C, B * 2^(r - 1))
 delay(r) = cap(r)/2 + Uniform(0, cap(r)/2)
 ```
 
-Như vậy delay thuộc khoảng:
+Thus delay lies in:
 
 ```text
 [cap(r)/2, cap(r)]
 ```
 
-Ví dụ:
+Example:
 
-| Retry thứ | Cap | Khoảng equal jitter |
+| Retry # | Cap | Equal jitter range |
 | --- | ---: | --- |
 | 1 | 200 ms | 100–200 ms |
 | 2 | 400 ms | 200–400 ms |
 | 3 | 800 ms | 400–800 ms |
 | 4 | 1600 ms | 800–1600 ms |
 
-### Tại sao dùng equal jitter?
+### Why Use Equal Jitter?
 
-- Tránh việc chọn gần 0 quá thường xuyên.
-- Giữ một phần backoff tối thiểu, phù hợp khi backend thực sự cần khoảng nghỉ.
-- Vẫn phân tán request trong nửa trên của khoảng.
+- Avoids drawing near-zero delays too frequently.
+- Preserves a minimum backoff floor when the backend truly needs breathing room.
+- Still disperses requests across the upper half of the range.
 
-### Đánh đổi
+### Trade-offs
 
-- Khoảng jitter hẹp hơn full jitter nên độ phân tán thấp hơn.
-- Độ trễ trung bình cao hơn: với trường hợp liên tục lý tưởng, `E[delay]=3*cap/4`.
+- Narrower jitter window than full jitter, meaning less spread.
+- Higher average latency: in the ideal continuous case, `E[delay]=3*cap/4`.
 
-Không có một biến thể luôn tối ưu cho mọi tải, thời gian phục hồi và yêu cầu latency. Nên chọn theo **mục tiêu vận hành, giới hạn sản phẩm và kết quả thử tải**.
+No single variant is optimal for all loads, recovery speeds, and latency budgets. Choose based on **operational goals, product constraints, and load-test results**.
 
-## 10. Decorrelated jitter: delay mới phụ thuộc delay trước
+## 10. Decorrelated Jitter: New Delay Depends on Previous Delay
 
-Một thiết kế khác dùng độ trễ ngẫu nhiên có tương quan với delay trước đó:
+Another design samples randomly relative to the preceding delay:
 
 ```text
 prev = B
@@ -380,79 +380,79 @@ delayNext = min(C, Uniform(B, 3 * prev))
 prev = delayNext
 ```
 
-Đây là **một biến thể minh họa** thường gọi là *decorrelated jitter*. Cần xác định rõ cách áp dụng min/cap và khoảng lấy mẫu trong code thật.
+This is an **illustrative variant** commonly called *decorrelated jitter*. Define exact min/cap clamping and sampling bounds cleanly in real code.
 
-Ví dụ `B=200 ms`, `C=3000 ms`:
+Example with `B=200 ms`, `C=3000 ms`:
 
 ```text
-Khởi đầu prev = 200 ms
+Initial prev = 200 ms
 
-Retry 1: lấy mẫu từ [200, 600]  -> ví dụ 410 ms
-Retry 2: lấy mẫu từ [200, 1230] -> ví dụ 900 ms
-Retry 3: lấy mẫu từ [200, 2700] -> ví dụ 730 ms
-Retry 4: lấy mẫu từ [200, 2190] -> ví dụ 1750 ms
+Retry 1: sample from [200, 600]  -> e.g., 410 ms
+Retry 2: sample from [200, 1230] -> e.g., 900 ms
+Retry 3: sample from [200, 2700] -> e.g., 730 ms
+Retry 4: sample from [200, 2190] -> e.g., 1750 ms
 ```
 
-Giá trị mới **không bắt buộc tăng đơn điệu**. Điều này khác lịch exponential có cap cố định cho từng retry.
+The new value **need not increase monotonically**. That differs from exponential schedules with a per-retry fixed cap.
 
-### Khi nào cân nhắc?
+### When to Consider It?
 
-- Một client retry nhiều lần và muốn phân tán hơn lịch delay cố định.
-- Hệ thống đã chọn chính sách điều chỉnh theo delay trước đó.
-- Có đủ dữ liệu tải/latency để đánh giá hành vi.
+- A client retries many times and wants broader dispersion than fixed schedules.
+- The system explicitly adopts prior-delay-dependent pacing.
+- Sufficient load/latency data exists to evaluate behavior.
 
-### Giới hạn cần lưu ý
+### Limitations to Note
 
-- Việc phụ thuộc `prev` làm kiểm thử/cấu hình phức tạp hơn.
-- Chọn `B`, `C` không phù hợp có thể cho các lần retry quá sớm hoặc quá muộn.
-- Cần tránh `3*prev` overflow.
-- Chỉ dùng trong retry policy có **max attempts**, deadline và kiểm tra an toàn lặp.
+- Depending on `prev` complicates testing/configuration.
+- Poorly chosen `B` and `C` can cause retries too soon or too late.
+- Guard `3*prev` against overflow.
+- Use only inside a policy with **max attempts**, deadlines, and repetition safety checks.
 
-**Full jitter, equal jitter, decorrelated jitter là các lựa chọn thiết kế**, không phải ba ngữ nghĩa do HTTP bắt buộc.
+**Full jitter, equal jitter, and decorrelated jitter are design choices**, not three HTTP-mandated semantics.
 
-## 11. So sánh các thuật toán trên cùng một ví dụ
+## 11. Comparing the Algorithms on One Example
 
-Giả sử `B=200 ms`, `C=1600 ms`, cho tối đa 4 retries. Bảng dưới dùng các **giá trị giả định** để dễ so sánh; số jitter thực tế sẽ khác mỗi lần chạy.
+Suppose `B=200 ms`, `C=1600 ms`, up to 4 retries. The table uses **hypothetical values** for comparison; actual jitter draws vary every run.
 
-| Retry | Fixed 200 ms | Exponential không jitter | Full jitter — ví dụ | Equal jitter — ví dụ |
+| Retry | Fixed 200 ms | Exponential without jitter | Full jitter — example | Equal jitter — example |
 | --- | ---: | ---: | ---: | ---: |
 | 1 | 200 | 200 | 35 | 150 |
 | 2 | 200 | 400 | 287 | 330 |
 | 3 | 200 | 800 | 120 | 530 |
 | 4 | 200 | 1600 | 1430 | 1120 |
 
-Đơn vị là **mili-giây**.
+Units are **milliseconds**.
 
-Quan sát:
+Observations:
 
-- Fixed delay **không tăng**.
-- Exponential **tăng trần chờ** nhưng các client có thể đồng bộ.
-- Full jitter có thể cho lần retry thứ ba chờ **ngắn hơn** lần thứ hai dù cap thứ ba lớn hơn: không có mâu thuẫn.
-- Equal jitter không thấp hơn nửa cap của từng lần.
-- Không thuật toán nào dự đoán chính xác thời gian server hồi phục.
+- Fixed delay **does not grow**.
+- Exponential **raises the wait cap** yet clients may stay synchronized.
+- Full jitter can give retry 3 a **shorter** wait than retry 2 even though retry 3's cap is higher: no contradiction.
+- Equal jitter never drops below half of each attempt's cap.
+- None of the algorithms predicts the exact moment the server recovers.
 
-### Đừng đánh giá jitter bằng một chuỗi mẫu duy nhất
+### Do Not Judge Jitter from One Sample Sequence
 
-Để đánh giá tải thực, nên mô phỏng hoặc thử nghiệm với nhiều client, nhiều seed, nhiều mốc lỗi và độ trễ mạng khác nhau. Một chuỗi mẫu ngẫu nhiên đẹp không chứng minh thuật toán tốt trong mọi trường hợp.
+To evaluate real load behavior, simulate or test with many clients, seeds, outage timings, and varying network latencies. One neat random sequence proves nothing in general.
 
-## 12. Backoff và jitter cần chọn tham số theo yêu cầu
+## 12. Choose Backoff and Jitter Parameters Based on Requirements
 
-Các tham số thường có:
+Common parameters:
 
-| Tham số | Ý nghĩa | Hỏi gì khi lựa chọn? |
+| Parameter | Meaning | Question when choosing? |
 | --- | --- | --- |
-| `baseDelay` | Trần/độ trễ cơ sở của retry đầu | Server cần tối thiểu khoảng nghỉ bao lâu? |
-| `maxDelay` | Trần khoảng đợi một lần | Chờ dài nhất có còn hữu ích không? |
-| `maxAttempts` | Tổng lần gửi gồm lần đầu | Bao nhiêu lần lỗi là đủ để dừng? |
-| `overallDeadline` | Thời gian tổng | Người dùng/caller đợi được bao lâu? |
-| `perAttemptTimeout` | Giới hạn một attempt | Một request bình thường cần bao lâu? |
-| `jitterVariant` | Full/equal/decorrelated | Cần phân tán hay giữ minimum delay? |
-| `Retry-After policy` | Cách kết hợp hướng dẫn server | Có tôn trọng thời gian chờ tối thiểu không? |
-| `retryBudget` | Giới hạn retry ở cấp dịch vụ | Có ngăn được retry storm trên toàn hệ thống không? |
-| `maxConcurrentRetries` | Số retry đồng thời | Retry có chiếm hết connection pool không? |
-| `cancellation` | Tín hiệu dừng từ caller | Có thể ngừng timer và attempt mới nhanh không? |
+| `baseDelay` | Initial retry base delay/cap | How much minimum breathing room does the server need? |
+| `maxDelay` | Single-wait cap | Is waiting any longer still useful? |
+| `maxAttempts` | Total sends including initial | How many failures before giving up? |
+| `overallDeadline` | Total time budget | How long can the user/caller wait? |
+| `perAttemptTimeout` | Single attempt cap | How long does a normal request take? |
+| `jitterVariant` | Full/equal/decorrelated | Maximize spread or retain a minimum delay? |
+| `Retry-After policy` | How server hints combine | Are minimum waits honored? |
+| `retryBudget` | Service-level retry cap | Does it prevent system-wide retry storms? |
+| `maxConcurrentRetries` | Concurrent retry cap | Can retries exhaust the connection pool? |
+| `cancellation` | Caller stop signal | Can timers and new attempts abort promptly? |
 
-### Cấu hình minh họa cho `GET` đọc dữ liệu
+### Illustrative Configuration for Read `GET`
 
 ```yaml
 maxAttempts: 4
@@ -467,24 +467,24 @@ respectRetryAfter: true
 retryOnUnsafeMethods: false
 ```
 
-Đây là **ví dụ về cấu hình khái niệm**, không phải schema của một thư viện cụ thể và không phải con số HTTP tiêu chuẩn.
+This is a **conceptual configuration example**, not a specific library's schema or standard HTTP numbers.
 
-### Vì sao không dùng một cấu hình cho mọi endpoint?
+### Why Not One Configuration for Every Endpoint?
 
-- `GET` đọc catalog có thể cần phản hồi nhanh; retry giới hạn là hữu ích.
-- `POST` tạo thanh toán đòi bảo đảm chống trùng trước khi retry.
-- Batch job nội bộ có thể có deadline dài hơn request tương tác.
-- Upload lớn có chi phí body cao và có thể không replayable.
-- `429` từ API tính phí cần tôn trọng hạn mức riêng của tenant.
-- Endpoint truy vấn trạng thái job có thể dùng **polling interval** khác backoff của retry transport.
+- Catalog read `GET`s need fast feedback; bounded retries help.
+- Payment creation `POST`s require deduplication guarantees before retrying.
+- Internal batch jobs may carry longer deadlines than interactive requests.
+- Large uploads incur high body costs and may be non-replayable.
+- `429` from metered APIs must respect per-tenant quotas.
+- Job-status endpoints may use a **polling interval** distinct from transport retry backoff.
 
-Đúng chính sách nghĩa là **đúng theo mục tiêu nghiệp vụ và chi phí lỗi**, không nhất thiết số delay “càng lớn càng tốt”.
+A sound policy fits **business goals and failure costs**, not simply "bigger delays are better."
 
-## 13. `Retry-After` khác delay mà client tự tính
+## 13. `Retry-After` Differs from Client-Computed Delays
 
-HTTP cho phép server trả `Retry-After` để cho biết client nên chờ bao lâu trước khi gửi yêu cầu tiếp theo theo tình huống đó. Header thường xuất hiện khi service quá tải (`503`) hoặc rate limit (`429`).
+HTTP allows servers to return `Retry-After` indicating how long the client should wait before the next request under that condition. It commonly appears during service overload (`503`) or rate limiting (`429`).
 
-### Dạng số giây
+### Delay-Seconds Format
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -494,28 +494,28 @@ Content-Type: application/problem+json
 {"title":"Too Many Requests","status":429}
 ```
 
-`Retry-After: 5` là **năm giây**, không phải mili-giây.
+`Retry-After: 5` means **five seconds**, not milliseconds.
 
-### Dạng HTTP-date
+### HTTP-Date Format
 
 ```http
 HTTP/1.1 503 Service Unavailable
 Retry-After: Wed, 21 Oct 2037 07:28:00 GMT
 ```
 
-Giá trị là một **thời điểm**; client cần tính còn bao lâu so với lúc xử lý response, có tính tới sai lệch đồng hồ.
+The value is an **instant**; the client calculates remaining time relative to response handling, factoring in clock skew.
 
-### Kết hợp với jitter như thế nào?
+### How to Combine with Jitter?
 
-Giả sử:
+Suppose:
 
 ```text
 exponential cap = 800 ms
-jitter lấy được = 350 ms
+sampled jitter = 350 ms
 Retry-After = 5000 ms
 ```
 
-Không được chọn `350 ms` rồi retry trước thời gian server yêu cầu chỉ vì đó là số jitter. Một chính sách thận trọng:
+Never pick `350 ms` and retry ahead of the server's 4- or 5-second request merely because jitter drew small. A conservative policy:
 
 ```text
 wait = max(jitterDelay, retryAfterDelay)
@@ -523,52 +523,52 @@ wait = max(jitterDelay, retryAfterDelay)
      = 5000 ms
 ```
 
-Nếu muốn phân tán hơn sau mốc server chỉ dẫn, client có thể chọn **thêm khoảng ngẫu nhiên không âm sau mốc tối thiểu**, miễn còn deadline. Không phải API nào cũng cần thêm delay ấy.
+To spread clients further after the server's milestone, the client can add a **non-negative random offset after the minimum**, provided deadline remains. Not every API requires this extra offset.
 
-### `Retry-After` cũng có thể nằm trong redirect
+### `Retry-After` Can Also Appear in Redirects
 
-`Retry-After` xuất hiện ở một số response 3xx để hướng dẫn độ trễ trước khi thực hiện request được chuyển hướng. **Đó không phải quy tắc retry nguyên request tới cùng URL.** Redirect cần xử lý `Location`, method và body theo đúng quy tắc status.
+`Retry-After` appears in some 3xx responses to guide delay before following the redirect. **That is not a rule to retry the original request at the same URL.** Redirects follow status-specific rules for `Location`, method, and body.
 
-## 14. Dùng `Retry-After` an toàn: parsing và ưu tiên
+## 14. Using `Retry-After` Safely: Parsing and Precedence
 
-Khi parse header này, cần chú ý:
+When parsing this header:
 
-1. **Số giây** là số nguyên không âm. `Retry-After: 2` nghĩa 2 giây.
-2. Dạng ngày cần parse như **HTTP-date**; một client có thể hỗ trợ dạng RFC 1123 chuẩn thường dùng, và cân nhắc các biến thể HTTP-date được chuẩn cho phép nếu cần độ tương thích đầy đủ.
-3. Một giá trị vô cùng lớn có thể overflow khi đổi sang mili-giây; không để overflow biến thời gian chờ thành số âm.
-4. Date trong quá khứ có thể dẫn đến độ trễ `0` theo chính sách, nhưng vẫn nên dùng backoff/jitter nếu có lỗi tạm thời.
-5. Header lỗi cú pháp cần fallback rõ ràng; không làm hỏng toàn client hoặc retry tức thì không giới hạn.
-6. Nếu header hợp lệ yêu cầu chờ vượt deadline, **dừng attempt mới** hoặc chuyển workflow khác; không rút ngắn thời gian chờ để “dùng hết retry”.
-7. `Retry-After` không tự quyết định phương thức được retry: `POST` thanh toán vẫn cần tính lũy đẳng.
+1. **Delay-seconds** is a non-negative integer. `Retry-After: 2` means 2 seconds.
+2. Date format parses as **HTTP-date**; a client can support standard RFC 1123 format and evaluate supporting legacy HTTP-date variants allowed by the standard if full compatibility is required.
+3. Huge numeric strings can overflow when converted to milliseconds; never let overflow turn waits negative.
+4. Dates in the past yield `0` wait from the header, yet local **backoff/jitter** should still apply for transient failures.
+5. Malformed headers need an explicit fallback; never crash the client or retry immediately without bounds.
+6. If a valid header requests waiting beyond the deadline, **stop new attempts** or hand off workflows; never shorten waits just to "spend retries."
+7. `Retry-After` does not decide method eligibility: payment `POST`s still require idempotency.
 
-### Ví dụ deadline xung đột
+### Deadline Conflict Example
 
 ```text
-Tổng deadline thao tác: 8 giây
-Đã dùng: 6 giây
-Còn lại: 2 giây
+Total operation deadline: 8 seconds
+Elapsed: 6 seconds
+Remaining: 2 seconds
 
-Server trả Retry-After: 10
-=> Không có đủ ngân sách để chờ tối thiểu 10 giây.
-=> Dừng gửi thêm trong thao tác này.
+Server returns Retry-After: 10
+=> Insufficient budget to wait at least 10 seconds.
+=> Stop sending further requests for this operation.
 ```
 
-**Chỉ vì còn `maxAttempts` không có nghĩa phải cố gửi đủ số attempt.**
+**Having `maxAttempts` remaining does not justify forcing all attempts.**
 
-## 15. Phân biệt retry với rate limit, polling và queue
+## 15. Distinguishing Retries from Rate Limits, Polling, and Queues
 
-Các cơ chế có thể cùng sử dụng khoảng chờ nhưng **mục tiêu khác nhau**.
+Mechanisms may share waiting behaviors while serving **different goals**.
 
-| Cơ chế | Hành vi | Cách dùng delay |
+| Mechanism | Behavior | How delay is used |
 | --- | --- | --- |
-| **Retry HTTP** | Gửi lại một request do lỗi tạm thời/unknown outcome có kiểm soát | Backoff+jitter khi việc lặp an toàn |
-| **Rate-limit handling** | Không vượt quota tốc độ mà API áp dụng | Tôn trọng `429`/`Retry-After`/quota policy |
-| **Polling** | Hỏi trạng thái một job đã nhận, ví dụ sau `202 Accepted` | Poll interval/backoff riêng, không tạo job thứ hai |
-| **Queue redelivery** | Worker nhận lại một message chưa xác nhận | Retry schedule/backoff của broker và consumer idempotency |
-| **Circuit breaker** | Ngăn lời gọi khi dependency lỗi kéo dài | Không cố retry xuyên breaker đang mở |
-| **Redirect** | Đi theo `Location` tới target khác | Quy tắc chuyển hướng; không phải chỉ gửi lại cùng endpoint |
+| **HTTP retry** | Resends a request on transient error/controlled unknown outcome | Backoff+jitter when repeating is safe |
+| **Rate-limit handling** | Stays within API speed quotas | Honors `429`/`Retry-After`/quota policies |
+| **Polling** | Checks status of an accepted job, e.g., after `202 Accepted` | Separate poll interval/backoff; no second job |
+| **Queue redelivery** | Worker re-receives an unacked message | Broker retry schedule/backoff and consumer idempotency |
+| **Circuit breaker** | Blocks calls during prolonged dependency outages | Do not retry across an open breaker |
+| **Redirect** | Follows `Location` to a different target | Redirection rules; not just resending to same endpoint |
 
-### Ví dụ `202 Accepted` không phải lỗi
+### `202 Accepted` Is Not an Error
 
 ```http
 HTTP/1.1 202 Accepted
@@ -578,11 +578,11 @@ Content-Type: application/json
 {"jobId":"99","state":"PENDING"}
 ```
 
-Client **không nên retry `POST /jobs`** chỉ vì job chưa xong. Nó có thể dùng `GET /jobs/99` theo hợp đồng. Polling cũng cần giới hạn tần suất và deadline, nhưng mục tiêu là **kiểm tra tiến độ**, không phải khôi phục một request tạo job bị lỗi.
+The client **should not retry `POST /jobs`** just because the job isn't done. It can poll `GET /jobs/99` per contract. Polling also needs cadence limits and deadlines, yet its goal is **progress tracking**, not recovering a failed job submission.
 
-### Đừng dùng sleep cố định như một “bộ xử lý mọi lỗi”
+### Never Use Fixed Sleep as a "Catch-All Error Handler"
 
-Một SDK chỉ có:
+An SDK doing only:
 
 ```text
 onAnyError:
@@ -590,47 +590,47 @@ onAnyError:
     retry()
 ```
 
-sẽ retry cả lỗi token sai, TLS certificate sai hoặc `400 Bad Request`. Backoff đúng thuật toán **không sửa được quyết định retry sai ngữ nghĩa**.
+will retry bad tokens, invalid TLS certificates, and `400 Bad Request`. A good delay algorithm **cannot fix semantically wrong retry decisions**.
 
-## 16. Lỗi nào là ứng viên retry trước khi áp dụng backoff?
+## 16. Which Errors Are Retry Candidates Before Applying Backoff?
 
-Một chính sách phải **phân loại lỗi** trước khi tính delay.
+A policy must **classify the error** before computing delays.
 
-| Tín hiệu | Có thể hồi phục sau khi chờ? | Lưu ý |
+| Signal | Recoverable after waiting? | Notes |
 | --- | --- | --- |
-| `408 Request Timeout` | Có thể | Xét request đã gửi tới đâu và an toàn khi lặp |
-| `429 Too Many Requests` | Có thể sau khi giảm tốc | Ưu tiên `Retry-After` nếu có |
-| `500 Internal Server Error` | Có thể hoặc không | Chỉ retry khi có bằng chứng transient, đặc biệt với thao tác ghi |
-| `502 Bad Gateway` | Có thể | Upstream có thể đã tạo side effect |
-| `503 Service Unavailable` | Thường có thể | Backoff, `Retry-After` và giới hạn attempts |
-| `504 Gateway Timeout` | Có thể | Không chứng minh upstream chưa commit |
-| Connect timeout transient | Có thể | Kiểm tra host, proxy, previous attempts |
-| Read timeout sau `GET` | Thường có thể | GET safe/idempotent nếu endpoint tuân HTTP |
-| Read timeout sau `POST /payments` | Outcome không chắc chắn | Không retry mù dù có backoff |
-| `400`/`415`/`422` | Thường không | Sửa dữ liệu/cú pháp/media type |
-| `401`/`403` | Không tự hồi phục nhờ chờ | Xử lý credential/quyền theo contract |
-| `404` | Thường không | Ngoại lệ eventual consistency/polling có hợp đồng |
-| `409`/`412` | Không retry y nguyên | Hòa giải xung đột/precondition |
-| TLS certificate không hợp lệ | Không | Sửa trust/hostname; không tắt TLS verification |
+| `408 Request Timeout` | Possibly | Consider how far request sent and repetition safety |
+| `429 Too Many Requests` | Possibly after slowing down | Prioritize `Retry-After` if present |
+| `500 Internal Server Error` | Maybe or maybe not | Retry only with proof of transience, especially for writes |
+| `502 Bad Gateway` | Possibly | Upstream may have caused side effects |
+| `503 Service Unavailable` | Often yes | Backoff, `Retry-After`, attempt limits |
+| `504 Gateway Timeout` | Possibly | Does not prove upstream did not commit |
+| Transient connect timeout | Possibly | Check host, proxy, prior attempts |
+| Read timeout after `GET` | Often yes | GET is safe/idempotent if endpoint obeys HTTP |
+| Read timeout after `POST /payments` | Uncertain outcome | Never retry blindly even with backoff |
+| `400`/`415`/`422` | Usually no | Fix data/syntax/media type |
+| `401`/`403` | Does not heal by waiting | Handle credentials/permissions per contract |
+| `404` | Usually no | Documented eventual-consistency/polling exceptions |
+| `409`/`412` | Do not retry verbatim | Reconcile conflict/precondition |
+| Invalid TLS certificate | No | Fix trust/hostname; never disable TLS checks |
 
-**`503` là một dấu hiệu server tạm chưa phục vụ, không phải quyền retry mọi `POST`.** Một service có thể đã commit trước khi gateway tạo lỗi `502`/`504`.
+**`503` indicates temporary service unavailability, not a license to retry every `POST`.** A service may have committed before the gateway produced `502`/`504`.
 
-## 17. Idempotency quyết định có được dùng backoff trên thao tác ghi
+## 17. Idempotency Determines Whether Backoff Is Allowed on Writes
 
-HTTP quy định các method như `GET`, `HEAD`, `PUT` và `DELETE` có ngữ nghĩa idempotent, trong khi `POST` và `PATCH` không có bảo đảm mặc định.
+HTTP defines `GET`, `HEAD`, `PUT`, and `DELETE` as having idempotent semantics, whereas `POST` and `PATCH` carry no default guarantee.
 
-| Method | Safe? | Idempotent theo HTTP? | Đánh giá retry |
+| Method | Safe? | Idempotent per HTTP? | Retry assessment |
 | --- | --- | --- | --- |
-| `GET`, `HEAD` | Có | Có | Thường có thể retry lỗi tạm trong budget |
-| `OPTIONS`, `TRACE` | Có theo ngữ nghĩa | Có | `TRACE` thường bị vô hiệu hóa vì bảo mật |
-| `PUT` | Không | Có | Gửi lại cùng trạng thái đích; xem điều kiện và side effects |
-| `DELETE` | Không | Có | Tác dụng cuối không đổi; status retry có thể `404` |
-| `POST` | Không | Không mặc định | Cần cơ chế nghiệp vụ chống lặp hoặc bằng chứng chưa áp dụng |
-| `PATCH` | Không | Không mặc định | Phụ thuộc patch và hợp đồng cụ thể |
+| `GET`, `HEAD` | Yes | Yes | Usually retryable on transient errors within budget |
+| `OPTIONS`, `TRACE` | Semantically yes | Yes | `TRACE` is commonly disabled for security |
+| `PUT` | No | Yes | Resend same target state; check preconditions and side effects |
+| `DELETE` | No | Yes | Final effect unchanged; retry status may be `404` |
+| `POST` | No | Not by default | Needs business deduplication or proof not applied |
+| `PATCH` | No | Not by default | Depends on specific patch and contract |
 
-### Sai lầm: backoff làm POST an toàn
+### Fallacy: Backoff Makes `POST` Safe
 
-Giả sử:
+Suppose:
 
 ```http
 POST /payments HTTP/1.1
@@ -640,13 +640,13 @@ Content-Type: application/json
 {"amount":100000,"currency":"VND"}
 ```
 
-Server đã ghi nợ nhưng response mất; client đợi 2 giây rồi gửi lại.
+The server debited funds, yet the response was lost; the client waits 2 seconds and resends.
 
-**Chờ 2 giây không ngăn thanh toán thứ hai**. Jitter dù tốt tới đâu cũng không chống trùng tác dụng nghiệp vụ. Phải có **idempotency key được server thực sự hỗ trợ**, transaction reference hoặc khả năng đối soát.
+**Waiting 2 seconds does not prevent a second payment.** No matter how good the jitter, it cannot deduplicate business effects. A **server-supported idempotency key**, transaction reference, or reconciliation mechanism is mandatory.
 
-### Dùng cùng key qua mọi attempt của một ý định
+### Preserve the Same Key Across All Attempts of One Intent
 
-Khi API có hợp đồng:
+When the API provides a contract:
 
 ```http
 POST /orders HTTP/1.1
@@ -657,76 +657,76 @@ Idempotency-Key: order-op-42
 {"sku":"BOOK-42","quantity":1}
 ```
 
-Sau timeout, nếu được phép retry:
+After a timeout, if retrying is permitted:
 
-- Giữ **cùng key**.
-- Giữ **cùng payload hoặc nội dung tương đương theo fingerprint**.
-- Giữ scope/account/endpoint đúng.
-- Tôn trọng TTL lưu key của server.
-- Xác nhận body còn replayable.
-- Dùng backoff+jitter nhưng không vượt deadline.
+- Keep the **same key**.
+- Keep the **same payload or equivalent per fingerprint**.
+- Keep the exact scope/account/endpoint.
+- Respect the server's key TTL.
+- Confirm the body remains replayable.
+- Use backoff+jitter without exceeding the deadline.
 
-Tạo một key mới cho mỗi retry sẽ khiến server có thể hiểu thành **những thao tác mới**.
+Generating a new key per retry causes the server to see **separate new operations**.
 
-## 18. Backoff không thay thế khả năng replay body
+## 18. Backoff Does Not Replace Body Replayability
 
-Một `PUT` upload tệp lớn có thể lũy đẳng theo method nhưng body được đọc từ **stream chỉ một lần**.
+A large file `PUT` upload may be method-idempotent while reading its body from a **one-shot stream**.
 
 ```text
 PUT /files/42
-Attempt 1 đã đọc 70% stream rồi kết nối đứt.
-Client chờ exponential backoff 400 ms.
-Attempt 2 không còn nguyên dữ liệu để gửi.
+Attempt 1 read 70% of stream before connection dropped.
+Client waits 400 ms exponential backoff.
+Attempt 2 lacks the full data to send.
 ```
 
-Lúc này thuật toán delay đúng vẫn không tạo request hợp lệ.
+Here, a perfect delay algorithm still fails to send a valid request.
 
-Trước khi retry:
+Before retrying:
 
-1. Có thể mở lại nguồn dữ liệu từ đầu không?
-2. Có checksum/length bảo đảm body giống lần trước không?
-3. Có chữ ký/timestamp yêu cầu tạo lại theo protocol không?
-4. Có upload ID, chunk number hoặc resume protocol được API công bố không?
-5. `If-Match`, `Idempotency-Key` và thông tin nghiệp vụ có còn ý nghĩa không?
+1. Can the data source be reopened from byte zero?
+2. Are checksums/lengths verified to match the previous attempt?
+3. Do protocol signatures/timestamps need regeneration?
+4. Does the API document an upload ID, chunk number, or resume protocol?
+5. Are `If-Match`, `Idempotency-Key`, and business fields still valid?
 
-**Nếu không thể phát lại request đúng**, dừng retry; khôi phục nguồn hoặc dùng protocol resume/đối soát theo hợp đồng.
+**If the request cannot be faithfully replayed**, stop retrying; restore the source or follow the resume/reconciliation protocol per contract.
 
-## 19. Overall deadline luôn thắng backoff
+## 19. Overall Deadline Always Overrides Backoff
 
-Giả sử:
+Suppose:
 
 ```text
 maxAttempts = 4
-overallDeadline = 8 giây
-perAttemptTimeout = 2 giây
+overallDeadline = 8 seconds
+perAttemptTimeout = 2 seconds
 baseDelay = 200 ms
-maxDelay = 2 giây
+maxDelay = 2 seconds
 ```
 
-Một chuỗi minh họa:
+Illustrative sequence:
 
 ```text
-t=0.00  Attempt 1 bắt đầu
-t=2.00  Attempt 1 timeout
-         full jitter chọn delay 0.18 s
-t=2.18  Attempt 2 bắt đầu
-t=3.20  Nhận 503, Retry-After: 5
-t=8.20  Mới đủ thời gian server yêu cầu trước retry
-t=8.00  Overall deadline đã hết
+t=0.00  Attempt 1 starts
+t=2.00  Attempt 1 times out
+        full jitter selects 0.18 s delay
+t=2.18  Attempt 2 starts
+t=3.20  Receives 503, Retry-After: 5
+t=8.20  Earliest server-requested retry time
+t=8.00  Overall deadline expires
 ```
 
-**Không khởi động attempt 3**, dù cấu hình cho phép tối đa 4 attempts.
+**Do not start attempt 3**, even though config permits up to 4 attempts.
 
-### Deadline khác per-attempt timeout
+### Overall Deadline Differs from Per-Attempt Timeout
 
-- **Per-attempt timeout**: giới hạn một request riêng.
-- **Overall deadline**: giới hạn toàn bộ thao tác logic, gồm **mọi attempt + backoff + xử lý liên quan**.
-- **Retry budget**: giới hạn lượng tải retry ở cấp client/service.
-- **Idempotency TTL**: server giữ record chống trùng, **không phải** thời gian client được tự retry.
+- **Per-attempt timeout**: caps a single individual request.
+- **Overall deadline**: caps the entire logical operation, including **all attempts + backoff + related work**.
+- **Retry budget**: caps retry load at the client/service level.
+- **Idempotency TTL**: how long the server retains dedup records, **not** how long clients may retry.
 
-Cần đặt **deadline một lần** khi bắt đầu thao tác và tính thời gian trôi qua bằng đồng hồ monotonic như `System.nanoTime()` trong Java. Không reset deadline sau mỗi retry.
+Set **one deadline** at operation start and track elapsed time via a monotonic clock like `System.nanoTime()` in Java. Never reset the deadline on retries.
 
-### Tính trước khi chờ
+### Check Before Waiting
 
 ```text
 remaining = totalDeadline - elapsed
@@ -742,119 +742,119 @@ waitCancellably(wait)
 retry with perAttemptTimeout <= remainingAfterWait
 ```
 
-Không phải cứ còn một attempt là phải dùng hết. Chờ `Retry-After` dài hơn deadline không được “sửa” bằng cách **retry sớm hơn server đề nghị**.
+Having attempts left does not force using them. A `Retry-After` exceeding the deadline must never be "fixed" by **retrying sooner than the server advised**.
 
-## 20. Cancellation: chờ backoff phải có thể bị hủy
+## 20. Cancellation: Backoff Waits Must Be Cancellable
 
-Giả sử người dùng đóng trang hoặc caller đã hết deadline trong lúc client đang đợi 5 giây.
+Suppose the user closes the page or the caller's deadline expires while the client is sleeping 5 seconds.
 
-Một chính sách tốt:
+A sound policy:
 
-- Dừng timer backoff càng sớm càng khả thi.
-- Không bắt đầu HTTP attempt tiếp theo.
-- Nếu request hiện tại còn chạy, truyền cancellation theo cơ chế client/framework.
-- Không khẳng định việc hủy đã rollback server.
-- Nếu thao tác có tác dụng phụ, giữ operation reference để tra cứu trạng thái.
+- Cancel the backoff timer as promptly as feasible.
+- Do not launch the next HTTP attempt.
+- If a request is active, propagate cancellation via the client/framework mechanism.
+- Never claim cancellation rolled back the server.
+- For side-effecting operations, keep the operation reference to query status.
 
-### Ví dụ timeline
+### Timeline Example
 
 ```text
 t=0.0  GET attempt 1
-t=0.4  Server trả 503
-t=0.4  Client chọn backoff 2.0 giây
-t=1.0  Caller hủy
-t=1.0  Client ngừng chờ
-t=2.4  Không gửi GET attempt 2
+t=0.4  Server returns 503
+t=0.4  Client picks 2.0-second backoff
+t=1.0  Caller cancels
+t=1.0  Client stops waiting
+t=2.4  GET attempt 2 is never sent
 ```
 
-Một `Thread.sleep(2000)` trong ứng dụng đơn giản có thể bị ngắt bằng interrupt; nhưng trong hệ thống async, cần dùng scheduler/timer có **cancellation token** hoặc khả năng hủy task. Không nên dùng sleep chặn thread trong event loop hoặc hàng nghìn luồng HTTP xử lý đồng thời.
+`Thread.sleep(2000)` in simple apps can be interrupted; yet in async systems, use schedulers/timers with **cancellation tokens** or cancellable tasks. Avoid blocking threads via sleep inside event loops or across thousands of concurrent HTTP threads.
 
-## 21. Retry budget và circuit breaker bổ sung cho jitter
+## 21. Retry Budgets and Circuit Breakers Complement Jitter
 
-Backoff/jitter giải quyết **thời điểm** retry; không giải quyết hoàn toàn **tổng số request retry** ở cấp hệ thống.
+Backoff/jitter address **when** retries happen; they do not fully solve **total retry volume** system-wide.
 
-### Retry budget
+### Retry Budget
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Trong một cửa sổ:
-    1000 request ban đầu
-    Tối đa 100 retry attempt được phép
+Within a window:
+    1000 initial requests
+    At most 100 retry attempts permitted
 ```
 
-Tỷ lệ 10% chỉ là ví dụ cấu hình, không phải chuẩn.
+10% is an example configuration, not a universal standard.
 
-Khi budget cạn, một request dù mới retry một lần vẫn phải **dừng retry**, để backend còn tài nguyên cho request ban đầu và quá trình hồi phục.
+Once the budget runs out, even a request on its first retry must **stop retrying** so the backend keeps capacity for initial requests and recovery.
 
-### Circuit breaker
+### Circuit Breaker
 
-Khi dependency liên tục lỗi, circuit breaker có thể chuyển trạng thái:
+When a dependency fails persistently, a circuit breaker can transition:
 
 ```text
 CLOSED -> OPEN -> HALF_OPEN -> CLOSED
 ```
 
-- **CLOSED**: cho phép lời gọi bình thường.
-- **OPEN**: tạm chặn nhiều lời gọi đến dependency lỗi.
-- **HALF_OPEN**: cho một lượng thăm dò nhỏ.
+- **CLOSED**: permits normal calls.
+- **OPEN**: temporarily blocks calls to the failing dependency.
+- **HALF_OPEN**: permits a small probe volume.
 
-Không dùng jitter để vòng qua breaker đang **OPEN**.
+Never use jitter to route around an **OPEN** breaker.
 
-### Tránh retry amplification nhiều tầng
+### Avoiding Multi-Layer Retry Amplification
 
-Nếu client, gateway và service đều retry tối đa 3 lần, một logical operation có thể tạo tới:
+If client, gateway, and service each retry up to 3 attempts, one logical operation can trigger up to:
 
 ```text
-3 * 3 * 3 = 27 calls ở dependency sâu nhất
+3 * 3 * 3 = 27 calls at the deepest dependency
 ```
 
-trong kịch bản mọi tầng sử dụng hết attempts. Cần chỉ định tầng chịu trách nhiệm retry, truyền deadline và dùng budget/cơ chế điều phối.
+when every layer uses all attempts. Assign one layer as retry owner, propagate deadlines, and use shared budgets/coordination.
 
-## 22. Quy trình quyết định: chỉ tính delay sau khi được phép retry
+## 22. Decision Workflow: Compute Delays Only After Retry Is Permitted
 
-Một sơ đồ quyết định:
+A decision flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận HTTP status hoặc lỗi transport] --> B{Đã đạt kết quả cuối theo contract?}
-    B -- Có --> C[Dừng thành công]
-    B -- Không --> D{Lỗi có khả năng hồi phục?}
-    D -- Không --> E[Dừng, sửa request/cấu hình]
-    D -- Có --> F{Lặp thao tác có an toàn?}
-    F -- Không --> G[Dừng retry mù, tra cứu/đối soát]
-    F -- Có --> H{Body có thể phát lại đúng?}
-    H -- Không --> I[Dừng, khôi phục body/resume]
-    H -- Có --> J{Còn attempts, deadline, retry budget và chưa hủy?}
-    J -- Không --> K[Dừng có lý do rõ]
-    J -- Có --> L[Tính cap và jitter]
-    L --> M[Đọc Retry-After nếu liên quan]
-    M --> N{Đủ thời gian chờ và attempt kế?}
-    N -- Không --> K
-    N -- Có --> O[Chờ có thể hủy]
-    O --> P[Gửi retry đúng request/operation]
+    A[Receive HTTP status or transport error] --> B{Reached final contract outcome?}
+    B -- Yes --> C[Stop succeeded]
+    B -- No --> D{Error recoverable?}
+    D -- No --> E[Stop, fix request/config]
+    D -- Yes --> F{Safe to repeat operation?}
+    F -- No --> G[Stop blind retry, query/reconcile]
+    F -- Yes --> H{Body replayable faithfully?}
+    H -- No --> I[Stop, restore body/resume]
+    H -- Yes --> J{Attempts, deadline, budget remaining and not cancelled?}
+    J -- No --> K[Stop with explicit reason]
+    J -- Yes --> L[Compute cap and jitter]
+    L --> M[Read Retry-After if relevant]
+    M --> N{Enough time to wait and run next attempt?}
+    N -- No --> K
+    N -- Yes --> O[Cancellable wait]
+    O --> P[Send retry with intact request/operation]
     P --> A
 ```
 
-**Không áp dụng thuật toán này như một máy trạng thái chuẩn duy nhất của HTTP.** Chính sách thực tế cần phân loại lỗi theo API, phiên bản protocol và yêu cầu nghiệp vụ.
+**Do not apply this algorithm as HTTP's single official state machine.** Real policies classify errors by API, protocol version, and business requirements.
 
-### Những điều kiện dừng điển hình
+### Typical Stop Conditions
 
-| Lý do dừng | Ví dụ |
+| Stop reason | Example |
 | --- | --- |
-| **Thành công** | `GET` trả `200` |
-| **Đã chấp nhận xử lý bất đồng bộ** | `POST /jobs` trả `202`; chuyển sang polling |
-| **Lỗi terminal** | `400`/`415`/`422` phải sửa input |
-| **Xung đột/precondition** | `409`/`412` cần hòa giải |
-| **Không an toàn khi lặp** | `POST` tạo payment không chống trùng, read timeout |
-| **Không replayable** | Upload stream không thể đọc lại |
-| **Hết attempts** | `maxAttempts=3` và ba lần đều `503` |
-| **Hết deadline** | `Retry-After` vượt thời gian còn lại |
-| **Caller hủy** | Người dùng đóng màn hình/tác vụ bị cancel |
-| **Cạn retry budget** | Dependency đang lỗi hàng loạt |
-| **Circuit breaker Open** | Phải chờ khôi phục/thăm dò theo policy |
+| **Success** | `GET` returns `200` |
+| **Accepted asynchronously** | `POST /jobs` returns `202`; switch to polling |
+| **Terminal error** | `400`/`415`/`422` requiring input fix |
+| **Conflict/precondition** | `409`/`412` requiring reconciliation |
+| **Unsafe to repeat** | Undeduplicated payment `POST`, read timeout |
+| **Non-replayable** | Unrewindable upload stream |
+| **Attempts exhausted** | `maxAttempts=3` and three `503`s |
+| **Deadline expired** | `Retry-After` exceeds remaining time |
+| **Caller cancelled** | User closed screen/task aborted |
+| **Retry budget depleted** | Dependency failing across the board |
+| **Circuit breaker Open** | Must wait for recovery/probe per policy |
 
-## 23. Pseudocode đầy đủ: exponential backoff + full jitter
+## 23. Full Pseudocode: Exponential Backoff + Full Jitter
 
 ```text
 executeWithRetry(operation, policy):
@@ -897,7 +897,7 @@ executeWithRetry(operation, policy):
         if attempts >= policy.maxAttempts:
             return ATTEMPTS_EXHAUSTED(responseOrError)
 
-        retryNumber = attempts   # 1 sau attempt đầu
+        retryNumber = attempts   # 1 after initial attempt
         cap = saturatingMin(
             policy.maxDelay,
             policy.baseDelay * 2^(retryNumber - 1)
@@ -912,35 +912,35 @@ executeWithRetry(operation, policy):
             return DEADLINE_OR_BACKPRESSURE(responseOrError)
 
         cancellableWait(wait)
-        # Lặp lại với operation/key/payload không đổi.
+        # Repeat with unchanged operation/key/payload.
 ```
 
-### Một điểm cần chú ý khi triển khai
+### Implementation Note
 
-Sau attempt đầu tiên, `attempts=1` nên `retryNumber=1`; công thức tạo cap bằng `baseDelay`. Không nhầm `attempts=1` với “retry thứ hai”.
+After the first attempt, `attempts=1` so `retryNumber=1`; the formula yields a cap of `baseDelay`. Do not confuse `attempts=1` with "second retry."
 
-### Những điều pseudocode cố ý không tự động hóa
+### Things the Pseudocode Deliberately Does Not Automate
 
-- Tìm kiếm bằng chứng request chưa xử lý khi lỗi stream HTTP/2/3.
-- Giả định mọi `IOException` là transient.
-- Tự tạo idempotency key cho endpoint không hỗ trợ.
-- Tự xử lý business reconciliation.
-- Tự bỏ qua `Retry-After` khi deadline ngắn.
-- Retry request body chỉ đọc một lần.
+- Detecting proof of non-processing on HTTP/2/3 stream errors.
+- Assuming every `IOException` is transient.
+- Inventing idempotency keys for unsupported endpoints.
+- Performing business reconciliation automatically.
+- Ignoring `Retry-After` when deadlines are tight.
+- Retrying read-once request bodies.
 
-Những phần này cần được giải quyết ở hợp đồng API hoặc lớp HTTP client chuyên biệt.
+These belong in the API contract or specialized HTTP client layers.
 
-## 24. Java: một implementation bounded GET retry
+## 24. Java: A Bounded GET Retry Implementation
 
-Ví dụ Java 11+ dưới đây dùng `HttpClient` và chỉ retry **`GET`**, để không tạo thói quen tự động lặp `POST` có side effect. Nó minh họa:
+The Java 11+ example below uses `HttpClient` and retries **`GET` only**, avoiding creating habits of auto-repeating side-effecting `POST`s. It illustrates:
 
-- `maxAttempts=4`, trong đó attempt đầu được tính.
-- Deadline tổng 8 giây bằng đồng hồ monotonic.
-- Timeout mỗi attempt không lớn hơn phần thời gian còn lại.
-- Exponential backoff có **full jitter** và cap.
-- `Retry-After` từ `429`/`503`, gồm số giây và HTTP-date dạng RFC 1123.
-- Không tiếp tục khi không đủ deadline, attempt đã hết, lỗi terminal hoặc bị interrupt.
-- Không retry mọi `IOException` một cách thiếu phân loại.
+- `maxAttempts=4`, counting the initial send.
+- 8-second overall deadline via monotonic clock.
+- Per-attempt timeout bounded by remaining time.
+- Exponential backoff with **full jitter** and cap.
+- `Retry-After` on `429`/`503`, supporting seconds and RFC 1123 HTTP-date.
+- Stopping when insufficient deadline remains, attempts run out, terminal error occurs, or interrupted.
+- Avoiding unclassified retries of all `IOException`s.
 
 ```java
 import java.io.IOException;
@@ -972,7 +972,7 @@ public class BackoffJitterGet {
             || code == 502 || code == 503 || code == 504;
     }
 
-    // Gọi với retryNumber = 1 cho retry đầu tiên.
+    // Call with retryNumber = 1 for first retry.
     static long exponentialCapMs(int retryNumber) {
         long cap = BASE_DELAY_MS;
         for (int i = 1; i < retryNumber; i++) {
@@ -989,8 +989,8 @@ public class BackoffJitterGet {
         return ThreadLocalRandom.current().nextLong(cap + 1);
     }
 
-    // -1: không có header hoặc không parse được.
-    // Long.MAX_VALUE: delay rất lớn, không được retry sớm hơn.
+    // -1: header missing or unparseable.
+    // Long.MAX_VALUE: huge delay, do not retry earlier.
     static long retryAfterMs(HttpResponse<?> response) {
         String raw = response.headers()
             .firstValue("Retry-After").orElse("").trim();
@@ -1054,7 +1054,7 @@ public class BackoffJitterGet {
                 response = client.send(
                     request, HttpResponse.BodyHandlers.ofString());
             } catch (HttpTimeoutException ex) {
-                // Chỉ retry timeout của GET trong ví dụ này.
+                // Only retry GET timeout in this example.
                 timeoutFailure = ex;
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
@@ -1063,7 +1063,7 @@ public class BackoffJitterGet {
 
             if (response != null
                     && !retryableStatus(response.statusCode())) {
-                // Thành công hoặc lỗi terminal: không retry.
+                // Success or terminal error: do not retry.
                 return response;
             }
 
@@ -1072,7 +1072,7 @@ public class BackoffJitterGet {
                 throw timeoutFailure;
             }
 
-            // attempt=1 -> retryNumber=1, cap đầu 200ms.
+            // attempt=1 -> retryNumber=1, first cap 200ms.
             long delayMs = fullJitterMs(attempt);
 
             if (response != null) {
@@ -1094,7 +1094,7 @@ public class BackoffJitterGet {
 
             long allowableWaitNs = timeLeftNs - MIN_USEFUL_NS;
 
-            // So sánh tránh overflow khi delay cực lớn.
+            // Compare safely to avoid overflow on huge delays.
             if (delayMs > allowableWaitNs / 1_000_000L) {
                 if (response != null) return response;
                 throw new IOException("Retry wait exceeds deadline",
@@ -1128,41 +1128,41 @@ public class BackoffJitterGet {
 }
 ```
 
-### Cách đọc chương trình
+### Reading the Program
 
-1. `MAX_ATTEMPTS` giới hạn **lần gửi đầu và các retries**, không chỉ số lần lỗi.
-2. `started` được tạo một lần, không reset cho mỗi attempt.
-3. `HttpRequest.timeout` được đặt không vượt `remaining`.
-4. Sau `429`/`503`, code chọn `max(jitterDelay, Retry-After)` khi header hợp lệ.
-5. Nếu chờ sẽ làm deadline không còn đủ cho attempt hữu ích, code **không retry**.
-6. `IOException` ngoài `HttpTimeoutException` được truyền ra, không tự retry vì có thể là lỗi TLS/cấu hình.
-7. `InterruptedException` được xử lý để caller có thể hủy.
+1. `MAX_ATTEMPTS` bounds **initial send and retries**, not merely failure counts.
+2. `started` is initialized once, never reset per attempt.
+3. `HttpRequest.timeout` is capped at `remaining`.
+4. After `429`/`503`, the code picks `max(jitterDelay, Retry-After)` when the header is valid.
+5. If waiting leaves insufficient time for a useful attempt, the code **stops retrying**.
+6. `IOException` other than `HttpTimeoutException` propagates without auto-retry because it may reflect TLS/config errors.
+7. `InterruptedException` is handled so callers can cancel.
 
-### Những giới hạn phải hiểu trước khi dùng production
+### Limitations to Understand Before Production Use
 
-- **Đây là ví dụ học tập**, không phải SDK retry đã được kiểm chứng cho mọi server/phiên bản Java.
-- Code chỉ retry GET; nếu muốn retry các method khác phải thêm phân tích tính lũy đẳng, request replayability và contract.
-- Parser `Retry-After` hỗ trợ **delay-seconds** và ngày RFC 1123; để tương thích đầy đủ HTTP-date có thể cần hỗ trợ những dạng ngày cũ theo yêu cầu hệ thống.
-- `Instant.now()` dùng wall clock cho HTTP-date; `System.nanoTime()` dùng monotonic clock cho deadline. Đây là hai đồng hồ phục vụ hai mục đích khác nhau.
-- `Thread.sleep` là **blocking**; ứng dụng async nhiều request nên dùng scheduler/timer có khả năng cancel.
-- HTTP `HttpRequest.timeout` và thao tác đồng bộ có semantics do thư viện triển khai; không coi đây là cam kết hard real-time tuyệt đối khi có DNS/proxy/body lớn.
-- Nếu server trả `503` nhưng body có schema lỗi nghiêm trọng mà API quy định không được retry, chính sách theo endpoint phải được ưu tiên hơn bộ phân loại status đơn giản.
-- Không triển khai retry budget toàn service, circuit breaker, telemetry, retry ngầm của proxy, parser response theo schema hoặc token refresh.
-- Khi hết deadline, ví dụ có thể trả status lỗi cuối hoặc exception tùy điểm dừng; ứng dụng thực nên ghi **stop reason** riêng và quyết định surface phù hợp.
+- **This is an educational example**, not an SDK battle-tested across all servers and Java versions.
+- Only retries GET; other methods require analyzing idempotency, replayability, and contracts.
+- The `Retry-After` parser handles **delay-seconds** and RFC 1123 dates; full HTTP-date compatibility may require legacy formats if needed.
+- `Instant.now()` uses wall clock for HTTP-dates; `System.nanoTime()` uses monotonic clock for deadlines—two clocks for two roles.
+- `Thread.sleep` is **blocking**; high-concurrency async apps should use cancellable schedulers/timers.
+- `HttpRequest.timeout` and synchronous calls follow library semantics; never treat them as hard real-time guarantees across DNS/proxies/large bodies.
+- If a server returns `503` with a severe error schema marked non-retryable by the API, endpoint policy overrides a simple status classifier.
+- Omits service-wide retry budgets, circuit breakers, telemetry, silent proxy retries, schema-validated response parsing, and token refresh.
+- On deadline expiry, the example may return the last error status or throw depending on where it stops; real apps should record explicit **stop reasons** and surface errors consistently.
 
-**Mục tiêu của code:** minh họa phép kết hợp **safe retry + capped exponential backoff + full jitter + server backpressure + deadline**, không khuyến khích sao chép nguyên xi vào hệ thống thanh toán.
+**Code goal:** illustrate combining **safe retry + capped exponential backoff + full jitter + server backpressure + deadline**, not copy-pasting verbatim into payment systems.
 
-## 25. Java: tách random và clock để kiểm thử thuật toán
+## 25. Java: Separating Randomness and Clock for Testability
 
-Số ngẫu nhiên làm cho test kiểu “delay phải bằng 137 ms” trở nên không ổn định nếu dùng nguồn random thực tế.
+Randomness makes assertions like "delay must equal 137 ms" flaky when using a real RNG.
 
-Thiết kế tốt hơn là tách **bộ tính delay** khỏi **thao tác ngủ** và **HTTP client**.
+A better design separates **delay calculation** from **sleeping** and the **HTTP client**.
 
 ```java
 import java.util.random.RandomGenerator;
 
-// Java 17+ cho RandomGenerator.
-// Với Java 11, có thể dùng interface riêng hoặc Random.
+// Java 17+ for RandomGenerator.
+// For Java 11, use a custom interface or Random.
 public class JitterCalculator {
     static long fullJitter(long capMs, RandomGenerator rng) {
         if (capMs < 0 || capMs == Long.MAX_VALUE) {
@@ -1187,21 +1187,21 @@ public class JitterCalculator {
 }
 ```
 
-### Lợi ích của việc tiêm dependency
+### Benefits of Dependency Injection
 
-- Test có thể cung cấp RNG được seed hoặc RNG giả trả giá trị biên.
-- Kiểm tra `delay >= 0` và `delay <= cap`.
-- Test không cần ngủ thật nhiều giây.
-- Có thể đo distribution trên nhiều lần mô phỏng **riêng khỏi logic network**.
-- Có thể thay clock monotonic bằng fake clock trong test để mô phỏng deadline.
+- Tests can inject seeded or stubbed RNGs returning boundary values.
+- Easily assert `delay >= 0` and `delay <= cap`.
+- Tests do not waste seconds sleeping in real time.
+- Distributions can be sampled across many iterations **independently of network logic**.
+- Fake monotonic clocks can simulate deadlines cleanly in tests.
 
-**Không dùng một seed cố định giống nhau ở mọi client production chỉ để “dễ tái hiện”**; nếu tất cả client có lịch random giống nhau, jitter sẽ mất một phần tác dụng chống đồng bộ. Seed cố định hữu ích trong kiểm thử, không phải chính sách đồng loạt cho fleet.
+**Never hardcode one identical fixed seed across all production clients just for "reproducibility"**; if all clients draw the same random sequence, jitter loses its anti-synchronization effect. Fixed seeds belong in tests, not fleet-wide defaults.
 
-## 26. `curl`: thực hành retry delay có giới hạn
+## 26. `curl`: Practicing Bounded Retry Delays
 
-Các ví dụ sau dùng một API **giả định đang chạy trong môi trường thử nghiệm** ở `http://localhost:8080`. Không có bảo đảm endpoint thực sự tồn tại hoặc phát status minh họa.
+The examples below target a **hypothetical test API** at `http://localhost:8080`. They do not guarantee the endpoint exists or emits the exact statuses shown.
 
-### 26.1. Cho phép retry của GET
+### 26.1. Permitting GET Retries
 
 ```bash
 curl -i \
@@ -1211,9 +1211,9 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-`--retry 3` cho tối đa **ba lần retry ngoài lần gửi đầu** với những lỗi curl xem là có thể retry, tùy phiên bản và tùy chọn. Curl có cơ chế chờ giữa các retry; hành vi cụ thể cần kiểm tra bằng tài liệu của phiên bản đang sử dụng.
+`--retry 3` allows up to **three retries beyond the initial send** for errors curl considers retryable, depending on version and flags. Curl handles inter-retry delays; check your installed version's docs for exact behavior.
 
-### 26.2. Đặt delay cố định
+### 26.2. Setting a Fixed Delay
 
 ```bash
 curl -i \
@@ -1224,9 +1224,9 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-`--retry-delay 1` yêu cầu khoảng delay minh họa là **1 giây** thay vì chờ tăng dần mặc định. Đây **không phải** tùy chọn bật full jitter.
+`--retry-delay 1` sets an illustrative **1-second** fixed delay instead of default exponential waiting. It does **not** enable full jitter.
 
-### 26.3. Giới hạn retry window
+### 26.3. Bounding the Retry Window
 
 ```bash
 curl -i \
@@ -1237,27 +1237,27 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-`--retry-max-time` ảnh hưởng thời gian được phép tiếp tục thực hiện retries theo semantics curl; nó **không nhất thiết ngắt ngay transfer đang chạy** khi vượt mốc. `--max-time` là giới hạn của một transfer, **không tự đồng nghĩa deadline hard cho mọi retries cộng lại**.
+`--retry-max-time` limits how long retries may continue per curl semantics; it **does not necessarily abort an active transfer mid-flight** when the mark passes. `--max-time` caps a single transfer, **not a hard deadline across all retries combined**.
 
-### 26.4. Quan sát server gửi `Retry-After`
+### 26.4. Observing Server `Retry-After`
 
-Dựng một endpoint test trả:
+Stand up a test endpoint returning:
 
 ```http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 3
 ```
 
-Sau đó quan sát bằng `curl -v` và log thời điểm server nhận request:
+Observe with `curl -v` and server request timestamps:
 
-- Curl phiên bản hiện dùng có chờ `Retry-After` như kỳ vọng không?
-- Có bật một tùy chọn làm thay đổi delay/backoff không?
-- Có request thứ hai được gửi trước 3 giây không?
-- Khi hết giới hạn attempt/time, tool dừng thế nào?
+- Does your curl version honor `Retry-After` as expected?
+- Does another flag alter delay/backoff?
+- Is a second request sent before 3 seconds elapse?
+- How does the tool stop when attempt/time limits expire?
 
-Với ứng dụng cần chính sách jitter tùy biến, nên dùng client/SDK có khả năng cấu hình chính xác thay vì giả định curl mặc định có cùng thuật toán với ứng dụng.
+For custom jitter policies, use a configurable client/SDK rather than assuming curl defaults match your application's algorithm.
 
-### 26.5. Không dùng retry rộng cho thao tác không lũy đẳng
+### 26.5. Do Not Use Broad Retries on Non-Idempotent Operations
 
 ```bash
 curl -i \
@@ -1266,32 +1266,32 @@ curl -i \
   http://localhost:8080/orders
 ```
 
-Nếu timeout sau khi server đã commit, gửi lại `POST` có thể tạo đơn khác. **Đừng tự bật `--retry-all-errors` hoặc retry thủ công không có bảo đảm chống lặp** cho giao dịch thật. Nếu API hỗ trợ `Idempotency-Key`, giữ cùng key và payload cho **một ý định**, và giới hạn attempts/deadline như bình thường.
+If a timeout occurs after server commit, resending `POST` can create another order. **Never enable `--retry-all-errors` or manually retry without deduplication** on real transactions. If the API supports `Idempotency-Key`, preserve the same key and payload for **one intent**, and bound attempts/deadlines normally.
 
-## 27. Kiểm thử thuật toán bằng fake clock và fake random
+## 27. Testing Algorithms with Fake Clocks and Fake Randomness
 
-Kiểm thử backoff/jitter không nên chỉ kiểm bằng cách “chạy server rồi đợi” vì test sẽ:
+Testing backoff/jitter should not rely solely on "run a server and wait," because such tests are:
 
-- Chậm.
-- Dễ flaky do scheduler/network.
-- Khó ép random ra giá trị biên.
-- Khó xác định có dùng quá deadline hoặc vi phạm `Retry-After` hay không.
+- Slow.
+- Flaky due to schedulers/networking.
+- Hard to force boundary random values.
+- Hard to verify deadline enforcement or `Retry-After` compliance.
 
-Nên tách các thành phần:
+Separate responsibilities:
 
 ```text
 RetryPolicy
-  ├── RetryClassifier: lỗi này có thể retry không?
-  ├── SafetyChecker: thao tác có an toàn khi lặp không?
-  ├── BackoffCalculator: cap theo lần retry
-  ├── JitterSource: số ngẫu nhiên có kiểm soát
-  ├── RetryAfterParser: số giây và HTTP-date
-  ├── DeadlineClock: thời gian còn lại
-  ├── WaitScheduler: hẹn giờ, có thể cancel
-  └── Transport: giả lập response/exception
+  ├── RetryClassifier: is this error retryable?
+  ├── SafetyChecker: is repeating safe?
+  ├── BackoffCalculator: cap by retry count
+  ├── JitterSource: controlled randomness
+  ├── RetryAfterParser: seconds and HTTP-date
+  ├── DeadlineClock: remaining time
+  ├── WaitScheduler: cancellable timer
+  └── Transport: stubbed responses/exceptions
 ```
 
-### Tình huống kiểm thử đơn vị
+### Unit Test Scenarios
 
 ```text
 Given:
@@ -1314,203 +1314,203 @@ With remaining deadline = 3000 ms:
   STOP before sending another request
 ```
 
-### Kiểm tra thống kê không nên quá cứng
+### Do Not Assert Statistical Distributions Too Rigidly
 
-Nếu test lấy 10.000 giá trị uniform trong `[0, 800]`, trung bình xấp xỉ 400 ms. Nhưng một run đơn lẻ có sai số ngẫu nhiên. Không assert trung bình **bằng chính xác** 400 ms.
+Drawing 10,000 uniform values in `[0, 800]` averages near 400 ms, yet a single run has random variance. Never assert the mean **equals exactly** 400 ms.
 
-Kiểm tra property như bounds, seed reproducibility trong test, hành vi tại các giá trị biên; với kiểm thử distribution có thể dùng một dung sai được lựa chọn phù hợp hoặc chạy mô phỏng với nhiều seed.
+Test properties like bounds, seed reproducibility, and boundary behavior; for distribution checks, use appropriate tolerances or multi-seed simulations.
 
-### Test với `Retry-After` dạng ngày
+### Testing HTTP-Date `Retry-After`
 
-Fake clock trả một thời điểm kiểm soát được, server header là một HTTP-date tương ứng **5 giây sau**. Kỳ vọng parser tính khoảng chờ gần 5 giây theo cùng time source, không phụ thuộc đồng hồ thật của máy CI.
+Have a fake clock return a controlled instant while the server header supplies an HTTP-date **5 seconds later**. Expect the parser to compute roughly 5 seconds against the same time source, independent of CI wall clocks.
 
-## 28. Ma trận kiểm thử 30 tình huống
+## 28. 30-Scenario Test Matrix
 
-| Ca | Tình huống | Kết quả cần xác minh |
+| Case | Scenario | Outcome to verify |
 | --- | --- | --- |
-| T1 | Retry đầu, base 200 ms | Exponential cap = 200 ms |
-| T2 | Retry thứ hai, base 200 ms | Cap = 400 ms |
-| T3 | Retry thứ năm, cap tối đa 1600 ms | Cap không vượt 1600 ms |
-| T4 | Full jitter với cap 800 ms | Delay nằm trong `[0, 800]` |
-| T5 | Equal jitter với cap 800 ms | Delay nằm trong `[400, 800]` |
-| T6 | Decorrelated jitter, prev có sẵn | Delay theo khoảng và cap đã định |
-| T7 | Full jitter lấy được 0 ms | Không âm; xem minimum delay theo policy |
-| T8 | Retry number cực lớn | Không overflow tính cap |
-| T9 | Nhiều client cùng nhận `503` | Jitter giảm lịch thử lại đồng bộ |
-| T10 | Server hồi phục ở attempt 2 | Dừng, không gửi attempt 3 |
-| T11 | `maxAttempts=3` và lỗi 3 lần | Không gửi lần thứ tư |
-| T12 | `maxRetries=2` | Hiểu đúng thường gồm 2 retries + lần đầu |
-| T13 | `429` với `Retry-After: 5` | Không retry trước 5 giây nếu còn policy phù hợp |
-| T14 | `503` với HTTP-date trong tương lai | Parse delay phù hợp |
-| T15 | `Retry-After` thiếu | Dùng backoff+jitter fallback |
-| T16 | `Retry-After` sai cú pháp | Không crash, fallback có kiểm soát |
-| T17 | `Retry-After` quá lớn | Không overflow và không retry sớm |
-| T18 | `Retry-After` vượt deadline | Dừng attempt mới |
-| T19 | Deadline hết trong lúc chờ | Ngừng timer, không gửi request mới |
-| T20 | Caller hủy lúc backoff | Dừng chờ và attempt tiếp |
-| T21 | GET gặp `503` rồi `200` | Retry giới hạn, trả thành công |
-| T22 | GET gặp `400` | Không retry dù có backoff |
-| T23 | GET gặp TLS certificate sai | Dừng, sửa cấu hình |
-| T24 | `POST /payments` read timeout không dedup | Không retry mù; đối soát |
-| T25 | POST có key/server dedup | Giữ cùng key/payload qua retry |
-| T26 | Body stream không replayable | Không gửi lại dữ liệu thiếu |
-| T27 | `202 Accepted` từ job submit | Poll job, không retry POST |
-| T28 | SDK + gateway cùng retry | Không nhân attempts quá budget |
-| T29 | Retry budget toàn service đã cạn | Dừng dù còn per-request attempts |
-| T30 | Circuit breaker Open | Không vượt breaker để retry |
+| T1 | First retry, base 200 ms | Exponential cap = 200 ms |
+| T2 | Second retry, base 200 ms | Cap = 400 ms |
+| T3 | Fifth retry, max cap 1600 ms | Cap does not exceed 1600 ms |
+| T4 | Full jitter with cap 800 ms | Delay lies in `[0, 800]` |
+| T5 | Equal jitter with cap 800 ms | Delay lies in `[400, 800]` |
+| T6 | Decorrelated jitter with `prev` | Delay matches configured range and cap |
+| T7 | Full jitter draws 0 ms | Non-negative; honors policy minimum delay |
+| T8 | Huge retry number | No integer overflow computing cap |
+| T9 | Many clients receive `503` together | Jitter reduces synchronized retry waves |
+| T10 | Server recovers on attempt 2 | Stops, never sends attempt 3 |
+| T11 | `maxAttempts=3` and 3 failures | Never sends a fourth time |
+| T12 | `maxRetries=2` | Correctly allows 2 retries + initial send |
+| T13 | `429` with `Retry-After: 5` | Does not retry before 5 seconds if policy allows |
+| T14 | `503` with future HTTP-date | Computes wait delay accurately |
+| T15 | Missing `Retry-After` | Uses backoff+jitter fallback |
+| T16 | Malformed `Retry-After` | Does not crash; controlled fallback |
+| T17 | Huge `Retry-After` | No overflow and never retries early |
+| T18 | `Retry-After` exceeds deadline | Stops new attempts |
+| T19 | Deadline expires while sleeping | Cancels timer, never sends next request |
+| T20 | Caller cancels during backoff | Aborts wait and next attempt |
+| T21 | GET gets `503` then `200` | Bounded retry returns success |
+| T22 | GET gets `400` | Never retries despite backoff |
+| T23 | GET hits invalid TLS cert | Stops, fixes configuration |
+| T24 | `POST /payments` read timeout without dedup | Never retries blindly; reconciles |
+| T25 | POST with key/server dedup | Keeps same key/payload across retries |
+| T26 | Non-replayable body stream | Never resends truncated data |
+| T27 | `202 Accepted` from job submit | Polls job; never retries POST |
+| T28 | SDK + gateway both retry | Does not multiply attempts past budget |
+| T29 | Service-wide retry budget depleted | Stops even if per-request attempts remain |
+| T30 | Circuit breaker Open | Does not bypass breaker to retry |
 
-### Kiểm thử tích hợp cần thêm
+### Additional Integration Tests
 
-Ngoài test đơn vị của hàm tính delay, có thể thử:
+Beyond delay unit tests, test:
 
-- Bật 100–1000 HTTP client giả lập cùng bị `503` rồi đo phân phối thời điểm retry.
-- Vary latency của server để xem lịch retry có còn tập trung không.
-- Đưa `Retry-After` theo tenant khác nhau để bảo đảm client không dùng nhầm chỉ dẫn.
-- Làm proxy trả `504` trong khi upstream đã commit, kiểm tra không retry `POST` không an toàn.
-- Kiểm tra connection pool không bị hàng loạt timer/sleep chiếm giữ.
-- Dùng một đồng hồ fake để cho deadline hết đúng lúc backoff hoàn tất.
-- Ghi lại số attempts ở client, gateway và origin để phát hiện amplification.
+- Spinning up 100–1,000 simulated HTTP clients hitting `503` together and measuring retry timestamp distribution.
+- Varying server latency to see if retry schedules stay clustered.
+- Sending per-tenant `Retry-After` values to verify clients don't mix hints.
+- Having a proxy return `504` while upstream committed, confirming unsafe `POST`s do not retry.
+- Checking that timers/sleeps do not exhaust connection pools.
+- Using a fake clock so deadline expires right as backoff finishes.
+- Recording attempt counts at client, gateway, and origin to detect amplification.
 
-**Không chạy fault injection lên hệ thống thanh toán/order thật.** Chỉ dùng API giả lập và dữ liệu kiểm thử.
+**Never run fault injection on real payment/order systems.** Use mock APIs and test data only.
 
-## 29. Quan sát hiệu quả của backoff và jitter
+## 29. Observing Backoff and Jitter Effectiveness
 
-Những metrics có ích:
+Useful metrics:
 
-| Chỉ số | Giải thích |
+| Metric | Explanation |
 | --- | --- |
-| **First-attempt success rate** | Bao nhiêu request thành công không cần retry |
-| **Final success rate** | Bao nhiêu logical operation hoàn tất sau retry |
-| **Retries per operation** | Mức khuếch đại số attempts |
-| **Selected backoff delay** | Độ trễ thuật toán chọn |
-| **Actual wait duration** | Thời gian thật giữa attempts, chịu ảnh hưởng scheduler |
-| **`Retry-After` observed** | Chỉ dẫn từ server đang được áp dụng thế nào |
-| **Retry reason/status** | Lỗi nào đang gây nhiều retry |
+| **First-attempt success rate** | How many requests succeed without retries |
+| **Final success rate** | How many logical operations complete after retries |
+| **Retries per operation** | Degree of attempt amplification |
+| **Selected backoff delay** | Delay chosen by the algorithm |
+| **Actual wait duration** | Real elapsed wait between attempts, affected by schedulers |
+| **Observed `Retry-After`** | How server hints are applied |
+| **Retry reason/status** | Which errors trigger most retries |
 | **Stop reason** | `SUCCESS`, `TERMINAL`, `DEADLINE`, `ATTEMPTS_EXHAUSTED`, `CANCELLED`, `UNSAFE_RETRY` |
-| **Overall latency** | Bao gồm request và backoff |
-| **Retry budget remaining** | Tránh retry storm khi dependency lỗi |
-| **Origin request rate** | Đo thực tế tải cuối, không chỉ tầng client |
-| **HTTP 429/503 trend** | Theo dõi backpressure có giảm không |
-| **Outcome-unknown rate** | Đặc biệt quan trọng với thao tác ghi |
+| **Overall latency** | Includes requests and backoff |
+| **Remaining retry budget** | Prevents retry storms during dependency outages |
+| **Origin request rate** | Measures true final load, not just client layer |
+| **HTTP 429/503 trend** | Tracks whether backpressure eases |
+| **Outcome-unknown rate** | Especially vital for write operations |
 
-### Không chỉ nhìn vào “retry thành công”
+### Do Not Look Only at "Retry Succeeded"
 
-Nếu 90% request đầu gặp `503` nhưng sau ba retry vẫn thành công, tỷ lệ thành công cuối có thể cao, trong khi:
+If 90% of initial requests hit `503` yet succeed after three retries, final success looks high while:
 
-- Latency người dùng tăng.
-- Origin phải xử lý lượng request bổ sung lớn.
-- Tỷ lệ `503` ban đầu vẫn rất xấu.
-- Retry có thể che giấu một sự cố cần khắc phục.
+- User latency climbs.
+- Origin handles massive extra traffic.
+- Initial `503` rate remains terrible.
+- Retries mask an incident needing root-cause repair.
 
-Nên giám sát cả **first-attempt success**, **final success** và **latency tổng**.
+Monitor **first-attempt success**, **final success**, and **overall latency** together.
 
-### Dữ liệu log an toàn
+### Safe Logging Data
 
-Ghi method, route đã chuẩn hóa, attempt, trace ID, loại lỗi, delay và stop reason. Nếu cần liên kết nghiệp vụ, dùng operation reference/idempotency key được bảo vệ. Tránh log raw token, cookie, dữ liệu thanh toán hoặc nội dung request nhạy cảm.
+Log method, normalized route, attempt, trace ID, error type, delay, and stop reason. To correlate business operations, log protected operation references/idempotency keys. Avoid logging raw tokens, cookies, payment details, or sensitive request payloads.
 
-## 30. Những hiểu nhầm phổ biến
+## 30. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Retry ngay luôn giúp hồi phục nhanh nhất.” | Có thể làm backend quá tải hơn |
-| “Exponential backoff tự chống đồng bộ hoàn toàn.” | Lịch không jitter vẫn có thể trùng mốc |
-| “Jitter là cộng một số ngẫu nhiên bất kỳ.” | Cần xác định thuật toán và khoảng hợp lệ |
-| “Full jitter bắt buộc delay phải tăng sau mỗi lần.” | Cap tăng; delay ngẫu nhiên có thể giảm |
-| “Equal jitter giống full jitter.” | Equal giữ tối thiểu khoảng nửa cap |
-| “Decorrelated jitter tăng theo hàm mũ cố định.” | Delay phụ thuộc giá trị trước và random |
-| “Jitter có nghĩa chờ ít hơn `Retry-After` cũng được.” | Không được bỏ qua hướng dẫn chờ tối thiểu server đưa ra |
-| “`Retry-After: 10` là 10 ms.” | Là 10 giây |
-| “`Retry-After` chỉ có dạng số.” | Có thể là HTTP-date |
-| “`Retry-After` xuất hiện thì method nào cũng retry.” | Vẫn phải xét an toàn khi lặp |
-| “`503` luôn retry được mọi POST.” | POST có thể đã commit tác dụng nghiệp vụ |
-| “Dùng cùng JSON là đủ để dedup POST.” | Cần operation identity/server contract |
-| “Key mới cho mỗi retry là tốt.” | Có thể biến một ý định thành nhiều giao dịch |
-| “Jitter làm stream body có thể phát lại.” | Body replayability là điều kiện độc lập |
-| “Chỉ cần maxDelay, không cần maxAttempts.” | Delay có trần vẫn có thể lặp vô hạn |
-| “Per-attempt timeout là deadline toàn workflow.” | Tổng còn gồm mọi attempts và backoff |
-| “Còn attempts là phải thử hết.” | Thành công, terminal, cancellation hoặc deadline có thể dừng trước |
-| “`429` nên retry dồn khi sắp hết deadline.” | Phải tôn trọng backpressure; nếu không đủ thời gian thì dừng |
-| “`202` nghĩa POST thất bại.” | Request được chấp nhận để xử lý; thường cần theo dõi job |
-| “`304` là lỗi phải retry.” | Là cache validation |
-| “Một seed random cố định trên mọi client vẫn phân tán tốt.” | Có thể làm lịch random đồng bộ |
-| “Jitter đảm bảo không có hai client trùng thời điểm.” | Chỉ giảm xác suất tập trung, không bảo đảm tuyệt đối |
-| “Bật retry ở mọi tầng sẽ tăng độ tin cậy.” | Có thể gây retry amplification |
-| “Dừng retry nghĩa giao dịch chắc chắn thất bại.” | Timeout sau tác dụng ghi có thể để lại outcome unknown |
+| "Retrying immediately always recovers fastest." | Can push backend further into overload |
+| "Exponential backoff eliminates synchronization completely." | Schedules without jitter can still collide |
+| "Jitter means adding any random number." | Requires a defined algorithm and valid bounds |
+| "Full jitter forces delays to increase every time." | The cap increases; sampled random waits can drop |
+| "Equal jitter equals full jitter." | Equal keeps at least half the cap |
+| "Decorrelated jitter grows purely exponentially." | Delay depends on prior wait and randomness |
+| "Jitter allows waiting less than `Retry-After`." | Never violate the server's minimum wait hint |
+| "`Retry-After: 10` means 10 ms." | It means 10 seconds |
+| "`Retry-After` is only numeric." | Can be HTTP-date |
+| "Any method can retry if `Retry-After` appears." | Repetition safety still applies |
+| "`503` always permits retrying any POST." | POST may have already committed business effects |
+| "Same JSON suffices to dedup POST." | Requires operation identity/server contract |
+| "Minting a new key per retry is good." | Can turn one intent into multiple transactions |
+| "Jitter makes stream bodies replayable." | Body replayability is an independent requirement |
+| "Only `maxDelay` is needed, not `maxAttempts`." | Capped delays can still loop forever |
+| "Per-attempt timeout is the workflow deadline." | Total includes all attempts and backoff |
+| "Remaining attempts must all be spent." | Success, terminal errors, cancellation, or deadlines stop early |
+| "`429` should retry aggressively near deadline." | Honor backpressure; stop if time is short |
+| "`202` means POST failed." | Request accepted for processing; usually poll job |
+| "`304` is a retryable error." | Cache validation |
+| "One fixed random seed across clients still spreads well." | Clients draw identical "random" schedules |
+| "Jitter guarantees no two clients collide." | Only lowers collision odds; never absolute |
+| "Retrying at every layer boosts reliability." | Can trigger retry amplification |
+| "Stopping retries means transaction failed." | Timeout after writes leaves outcome unknown |
 
-## 31. Câu hỏi và tình huống tự kiểm tra
+## 31. Self-Check Questions and Scenarios
 
-**Câu 1.** Vì sao retry ngay sau `503` có thể kéo dài sự cố khi hàng nghìn client cùng lỗi?
+**Q1.** Why can immediate retries after `503` prolong an outage when thousands of clients fail together?
 
-**Câu 2.** Phân biệt vai trò của exponential backoff và jitter. Vì sao cần cả hai?
+**Q2.** Distinguish the roles of exponential backoff and jitter. Why are both needed?
 
-**Câu 3.** Với `B=200 ms` và `C=1600 ms`, hãy tính cap cho bốn lần retry đầu tiên.
+**Q3.** Given `B=200 ms` and `C=1600 ms`, compute the caps for the first four retries.
 
-**Câu 4.** Full jitter với cap 800 ms có thể chọn delay 100 ms sau khi retry trước chọn 300 ms không? Vì sao?
+**Q4.** Can full jitter with cap 800 ms pick a 100 ms delay after the prior retry picked 300 ms? Why?
 
-**Câu 5.** Equal jitter với cap 800 ms có được chọn 150 ms không?
+**Q5.** Can equal jitter with cap 800 ms pick 150 ms?
 
-**Câu 6.** Decorrelated jitter khác exponential backoff không jitter ở cách xác định delay tiếp theo như thế nào?
+**Q6.** How does decorrelated jitter differ from unjittered exponential backoff in determining the next delay?
 
-**Câu 7.** Lần retry đầu có `B=100 ms` nhưng code tính ra 200 ms. Có thể đang mắc lỗi gì về `r` và `k`?
+**Q7.** The first retry has `B=100 ms` yet code yields 200 ms. What `r`/`k` indexing bug might be present?
 
-**Câu 8.** Server trả `429` và `Retry-After: 5`; full jitter chọn 200 ms. Chờ bao lâu là phù hợp với chính sách không retry sớm hơn `Retry-After`?
+**Q8.** Server returns `429` and `Retry-After: 5`; full jitter picks 200 ms. How long should you wait under a policy never retrying ahead of `Retry-After`?
 
-**Câu 9.** `Retry-After` dạng HTTP-date cần dùng loại đồng hồ nào để tính khoảng thời gian còn lại, và deadline nên dùng loại đồng hồ nào trong Java?
+**Q9.** Which clock type should compute remaining time for HTTP-date `Retry-After`, and which clock type should track deadlines in Java?
 
-**Câu 10.** Khi `Retry-After` 20 giây nhưng deadline chỉ còn 3 giây, client nên làm gì?
+**Q10.** When `Retry-After` is 20 seconds yet only 3 seconds of deadline remain, what should the client do?
 
-**Câu 11.** Vì sao không được bật full jitter retry tự động cho `POST /payments` khi không có cơ chế chống trùng?
+**Q11.** Why must automatic full-jitter retries not be enabled for `POST /payments` without deduplication?
 
-**Câu 12.** `GET` nhận `400 Bad Request`. Backoff có giúp request trở nên hợp lệ không?
+**Q12.** `GET` receives `400 Bad Request`. Will backoff make the request valid?
 
-**Câu 13.** Vì sao `maxAttempts=3` không buộc client phải gửi đúng ba request?
+**Q13.** Why does `maxAttempts=3` not force the client to send three requests?
 
-**Câu 14.** Những rủi ro gì xuất hiện nếu SDK, gateway và service đều retry ba lần?
+**Q14.** What risks arise if SDK, gateway, and service each retry three times?
 
-**Câu 15.** Body request được lấy từ `InputStream` không thể mở lại. Vì sao `PUT` vẫn có thể không retry được dù idempotent theo ngữ nghĩa?
+**Q15.** Request body comes from an un-reopenable `InputStream`. Why can `PUT` still fail to retry despite semantic idempotency?
 
-**Câu 16.** Một `POST /jobs` đã trả `202 Accepted`. Vì sao không dùng retry backoff trên chính `POST` chỉ để chờ job hoàn tất?
+**Q16.** A `POST /jobs` returned `202 Accepted`. Why should backoff retries not run on `POST` just to wait for completion?
 
-**Câu 17.** Dùng fake RNG và fake clock giúp kiểm thử điều gì tốt hơn so với ngủ thật và random thật?
+**Q17.** What do fake RNGs and fake clocks help test better than real sleeps and real randomness?
 
-**Câu 18.** Kể ít nhất năm trường hợp cần **dừng retry** dù status/lỗi có thể hồi phục.
+**Q18.** Name at least five situations requiring **stopping retries** even when status/errors might recover.
 
-**Câu 19.** Vì sao không nên khởi tạo tất cả client production với cùng một random seed cố định?
+**Q19.** Why should production clients not all initialize with the same fixed random seed?
 
-**Câu 20.** Chỉ số nào giúp phân biệt “retry che giấu lỗi backend” với “backend đang thật sự hồi phục”?
+**Q20.** Which metrics distinguish "retries masking backend errors" from "backend genuinely recovering"?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Retry tức thì bổ sung tải vào backend chưa hồi phục, gây thêm `503` và vòng phản hồi dương.
-2. Backoff tăng khoảng nghỉ khi lỗi kéo dài; jitter phân tán lịch giữa client, tránh cùng retry đúng một mốc.
-3. Retry 1–4 có cap lần lượt **200, 400, 800, 1600 ms**.
-4. Có. Cap tăng nhưng full jitter có thể lấy bất kỳ giá trị nào trong khoảng mới.
-5. Không. Equal jitter với cap 800 ms nằm trong `[400, 800]`.
-6. Decorrelated jitter dùng delay trước để chọn khoảng random mới; exponential không jitter chỉ phụ thuộc chỉ số retry/base/cap.
-7. Lệch chỉ số: đã dùng `2^r` với `r=1` thay vì `2^(r-1)`.
-8. Ít nhất **5 giây**; có thể chờ lâu hơn theo policy/deadline.
-9. HTTP-date dựa trên **wall clock**; deadline elapsed trong một process nên dựa trên **monotonic clock** như `System.nanoTime()`.
-10. Không retry trước 20 giây chỉ để kịp deadline; dừng hoặc chuyển quy trình khác.
-11. Jitter không ngăn payment bị thực hiện hai lần sau timeout/response mất.
-12. Không. Phải sửa cú pháp/validation của request.
-13. Vì attempt đầu có thể thành công, request có thể terminal hoặc deadline/hủy xảy ra sớm.
-14. Có thể nhân thành tới 27 lời gọi dependency sâu nhất, làm quá tải hơn và tăng side effects.
-15. Không tái tạo đúng body; một retry không thể bảo đảm cùng request.
-16. `202` là công việc đã được nhận để xử lý; cần polling/trạng thái theo hợp đồng.
-17. Test được giá trị biên, deadline/cancellation, distribution và lịch retry ổn định, nhanh hơn.
-18. Ví dụ: thành công, lỗi terminal, không an toàn khi lặp, body không replayable, hết deadline, hết attempts, caller hủy, cạn retry budget, circuit breaker Open.
-19. Các client có thể chọn cùng chuỗi “ngẫu nhiên”, làm mất tác dụng phân tán.
-20. First-attempt success rate, retry rate/attempts per operation, HTTP 429/503 trend, origin load và total latency.
+1. Immediate retries add load to an unrecovered backend, causing more `503`s and a positive feedback loop.
+2. Backoff widens pauses as failures persist; jitter desynchronizes schedules across clients, preventing clustered spikes.
+3. Retries 1–4 have caps **200, 400, 800, 1600 ms** respectively.
+4. Yes. While the cap rises, full jitter can sample any value across the new range.
+5. No. Equal jitter with cap 800 ms stays within `[400, 800]`.
+6. Decorrelated jitter uses the prior delay to bound the new random range; unjittered exponential depends solely on retry index, base, and cap.
+7. Off-by-one indexing: used `2^r` with `r=1` instead of `2^(r-1)`.
+8. At least **5 seconds**; longer if policy/deadline allow.
+9. HTTP-date relies on **wall clock**; in-process deadline tracking should rely on **monotonic clock** like `System.nanoTime()`.
+10. Never retry before 20 seconds just to beat the deadline; stop or hand off to another workflow.
+11. Jitter does not stop a payment from executing twice after a timeout/lost response.
+12. No. Request syntax/validation must be fixed.
+13. Because the first attempt can succeed, errors can be terminal, or deadlines/cancellation can occur early.
+14. Can multiply up to 27 calls on the deepest dependency, worsening overload and side effects.
+15. Unable to faithfully recreate the body; a retry cannot guarantee the identical request.
+16. `202` means accepted for processing; poll/check status per contract.
+17. Boundary values, deadline/cancellation timing, distributions, and deterministic schedules much faster.
+18. Examples: success, terminal errors, unsafe repetition, non-replayable body, deadline expiry, exhausted attempts, caller cancellation, depleted retry budget, Open circuit breaker.
+19. Clients can draw identical "random" sequences, defeating desynchronization.
+20. First-attempt success rate, retry rate/attempts per operation, HTTP 429/503 trends, origin load, and total latency.
 
-## Ghi nhớ
+## Remember
 
-- **Backoff** là khoảng chờ trước retry; **exponential backoff** tăng cap theo số lần retry, và **capped exponential** ngăn nó tăng vô hạn.
-- **Jitter** phân tán lịch retry giữa nhiều client. Full jitter dùng `[0, cap]`; equal jitter giữ phần chờ tối thiểu; decorrelated jitter lấy delay trước làm một đầu vào.
-- **Exponential không jitter vẫn có thể tạo các đợt tải đồng bộ.** Jitter làm giảm rủi ro, không bảo đảm loại bỏ hoàn toàn.
-- **`Retry-After` là hướng dẫn từ server**, có thể là số giây hoặc HTTP-date. Không dùng random để cố tình retry sớm hơn thời gian server khuyến nghị.
-- **Deadline tổng, max attempts, retry budget và cancellation luôn quan trọng hơn mong muốn thử thêm.** Khi hết ngân sách, dừng gửi request mới.
-- **Chỉ tính delay sau khi xác nhận lỗi có thể phục hồi và thao tác an toàn khi lặp.** Backoff không làm `POST` thanh toán tự lũy đẳng, cũng không làm request body chỉ đọc một lần trở nên replayable.
-- **`202` thường dẫn tới polling, `304` là cache validation, còn `429`/`503` là các tình huống cần điều tiết tải**; không dùng một vòng retry cho mọi status.
-- **Đo cả success attempt đầu, success cuối, latency tổng, số retry và nguồn tải origin** để biết retry đang giúp hay đang che giấu sự cố.
+- **Backoff** is the pause before retrying; **exponential backoff** scales the cap with retry count, and **capped exponential** stops unbounded growth.
+- **Jitter** spreads retry timing across many clients. Full jitter samples `[0, cap]`; equal jitter keeps a minimum floor; decorrelated jitter takes the prior delay as input.
+- **Unjittered exponential backoff can still create synchronized spikes.** Jitter reduces clustering risk rather than guaranteeing zero collisions.
+- **`Retry-After` is a server hint**, as delay-seconds or HTTP-date. Never use randomness to retry sooner than the server recommended.
+- **Overall deadlines, max attempts, retry budgets, and cancellation always outrank wanting one more try.** Once budgets expire, stop sending new requests.
+- **Compute delays only after confirming the error is recoverable and repeating is safe.** Backoff neither makes payment `POST`s idempotent nor makes read-once bodies replayable.
+- **`202` typically leads to polling, `304` is cache validation, and `429`/`503` signal load regulation**; never reuse one retry loop for every status.
+- **Measure first-attempt success, final success, total latency, retry counts, and origin load** to see whether retries help or hide outages.
 
-Trước mỗi lần thử lại, hãy trả lời theo đúng thứ tự: **“Request này được phép gửi lại không? Server có đề nghị đợi bao lâu không? Backoff/jitter chọn bao lâu? Deadline và budget còn đủ không?”**. Chỉ khi tất cả điều kiện đều đạt, một lần retry mới có cơ hội giúp hệ thống hồi phục mà không biến một lỗi tạm thời thành một đợt quá tải mới.
+Before each retry, answer in exact order: **"Is resending this request allowed? Did the server ask us to wait? How long do backoff/jitter pick? Do deadline and budget remain?"**. Only when every check passes does a retry have a real chance to help recovery without triggering a fresh overload wave.

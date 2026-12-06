@@ -1,225 +1,225 @@
-# Cấu hình realms và thứ tự xử lý xác thực
+# Configuring Realms and Authentication Processing Order
 
-> **Chương:** Xác thực  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành; gồm hosted/proxy/group repository, Maven, npm, Docker registry, quyền truy cập, lưu giữ, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Authentication  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage, distribute, and control artifacts across build/release pipelines; covering hosted/proxy/group repositories, Maven, npm, Docker registry, access control, retention, CI/CD, backups, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Security Realm là thành phần nhận diện và xác minh credential theo cơ chế xác thực.
-2. Phân biệt realm xác thực với nguồn danh tính, user/group và repository privilege.
-3. Hiểu vì sao thứ tự active realms quan trọng khi nhiều realm có thể xử lý request hoặc credential.
-4. Chọn realm phù hợp cho local user, LDAP và các luồng token/API key của Docker, npm, NuGet.
-5. Thay đổi active realm có kiểm soát, kiểm tra thứ tự và giữ đường đăng nhập quản trị.
-6. Chẩn đoán 401/403, lỗi token, login không nhất quán và sự cố sau khi đổi realm.
+1. Explain that a Security Realm is the component that recognizes and verifies credentials per authentication mechanism.
+2. Distinguish authentication realms from identity sources, users/groups, and repository privileges.
+3. Understand why the order of active realms matters when multiple realms can process requests or credentials.
+4. Select appropriate realms for local users, LDAP, and Docker, npm, and NuGet token/API-key flows.
+5. Modify active realms safely, verify ordering, and preserve administrative login paths.
+6. Diagnose 401/403 errors, token failures, inconsistent logins, and issues after realm changes.
 
-## 1. Realm nằm ở đâu trong chuỗi xác thực?
+## 1. Where Do Realms Fit in the Authentication Chain?
 
-Nexus Repository có nhiều cơ chế nhận credential. Một request có thể mang username/password qua HTTP Basic, bearer token, API key hoặc thông tin xác thực do hệ thống danh tính ngoài cung cấp. **Security Realm** là thành phần mở rộng mà Nexus sử dụng để nhận biết và xử lý các kiểu xác thực đó.
+Nexus Repository has multiple mechanisms for receiving credentials. A request may carry a username/password via HTTP Basic, a bearer token, an API key, or authentication information supplied by an external identity system. A **Security Realm** is the extension component Nexus uses to recognize and process those authentication styles.
 
-Cần tách bốn khái niệm:
+Four concepts must be separated:
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| Security Realm | Request dùng cơ chế xác thực nào và credential được xử lý ra sao? | Nexus local realm, LDAP realm, Docker Bearer Token Realm |
-| Identity source | Danh tính được quản lý ở đâu? | Nexus local users, LDAP directory |
-| User/group/role | Request được gắn với danh tính và nhóm nào? | `ci-publisher`, `platform-readers` |
-| Authorization privilege | Danh tính được phép làm gì trên repository? | Read `maven-public`, publish `maven-releases` |
+| Security Realm | Which authentication mechanism does the request use and how is the credential processed? | Nexus local realm, LDAP realm, Docker Bearer Token Realm |
+| Identity source | Where are identities managed? | Nexus local users, LDAP directory |
+| User/group/role | Which identity and groups is the request bound to? | `ci-publisher`, `platform-readers` |
+| Authorization privilege | What is the identity allowed to do on repositories? | Read `maven-public`, publish `maven-releases` |
 
-Một user được xác thực thành công chưa chắc có quyền đọc hoặc publish repository. Ngược lại, tạo role/privilege cũng không khiến credential sai trở nên hợp lệ.
+A user who authenticates successfully does not necessarily have permission to read or publish to a repository. Conversely, creating roles/privileges will not make an invalid credential valid.
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi request + credential"] --> B["Nexus nhận request"]
-    B --> C["Các active realms xử lý cơ chế xác thực phù hợp"]
-    C --> D{"Xác thực thành công?"}
-    D -->|Không| E["401 / challenge / từ chối"]
-    D -->|Có| F["Xác định user và group"]
-    F --> G["Authorization kiểm tra privilege"]
-    G --> H{"Được phép?"}
-    H -->|Có| I["Thực hiện thao tác repository"]
-    H -->|Không| J["403 / từ chối"]
+    A["Client sends request + credential"] --> B["Nexus receives request"]
+    B --> C["Active realms process matching authentication mechanism"]
+    C --> D{"Authentication succeeded?"}
+    D -->|No| E["401 / challenge / deny"]
+    D -->|Yes| F["Identify user and groups"]
+    F --> G["Authorization checks privileges"]
+    G --> H{"Permitted?"}
+    H -->|Yes| I["Execute repository operation"]
+    H -->|No| J["403 / deny"]
 ~~~
 
-Mã HTTP thực tế còn phụ thuộc endpoint, anonymous access, client, reverse proxy và kiểu challenge. Sơ đồ mô tả logic chính, không phải cam kết mọi request đều trả một status code cố định.
+Actual HTTP status codes also depend on the endpoint, anonymous access, client, reverse proxy, and challenge type. The diagram shows the core logic, not a guarantee that every request returns a fixed status code.
 
-## 2. Security Realm là gì?
+## 2. What Is a Security Realm?
 
-Nexus có thể kích hoạt nhiều realm để hỗ trợ các giao thức và nguồn danh tính khác nhau.
+Nexus can activate multiple realms to support different protocols and identity sources.
 
-| Realm/cơ chế | Vai trò | Trường hợp thường gặp |
+| Realm / Mechanism | Role | Common Use Cases |
 | --- | --- | --- |
-| Nexus Authenticating Realm | Xác thực tài khoản local do Nexus quản lý | Admin, developer hoặc service account local |
-| LDAP Realm | Tích hợp xác thực danh tính qua LDAP | User thuộc directory doanh nghiệp |
-| Docker Bearer Token Realm | Hỗ trợ bearer-token challenge/flow của Docker Registry client | docker login, pull/push image |
-| npm Bearer Token Realm | Xử lý luồng token mà npm client dùng với registry | npm install, npm publish |
-| NuGet API-Key Realm | Xử lý API key theo cách NuGet client gửi tới repository | Push package bằng NuGet CLI/dotnet |
-| Realm tích hợp khác | Hỗ trợ cơ chế đặc thù theo phiên bản/edition | Các integration hoặc client riêng |
+| Nexus Authenticating Realm | Authenticates local accounts managed by Nexus | Local admins, developers, or service accounts |
+| LDAP Realm | Integrates identity authentication via LDAP | Enterprise directory users |
+| Docker Bearer Token Realm | Supports Docker Registry client bearer-token challenge/flow | docker login, image pull/push |
+| npm Bearer Token Realm | Handles token flows used by npm clients with registries | npm install, npm publish |
+| NuGet API-Key Realm | Handles API keys sent by NuGet clients to repositories | Pushing packages via NuGet CLI/dotnet |
+| Other integrated realms | Supports specialized mechanisms by version/edition | Specific integrations or clients |
 
-Tên hiển thị và khả năng có sẵn thay đổi theo Nexus Repository version/edition. Kiểm tra danh sách **Security → Realms** trên instance đang vận hành và tài liệu tương ứng. Không giả định mọi realm trong bảng đều có mặt hoặc được hỗ trợ giống nhau ở mọi bản.
+Display names and availability vary by Nexus Repository version/edition. Check **Security → Realms** on your running instance and corresponding documentation. Do not assume every realm in the table is present or supported identically across all builds.
 
-### 2.1. Realm và identity source không phải một
+### 2.1. Realms and Identity Sources Are Not the Same
 
-Realm local có thể xử lý local accounts; LDAP Realm kết nối directory được cấu hình. Một LDAP user sau khi xác thực vẫn cần được ánh xạ vào role/group/privilege Nexus phù hợp.
+The local realm handles local accounts; the LDAP Realm connects to a configured directory. After authentication, an LDAP user still needs to be mapped to appropriate Nexus roles/groups/privileges.
 
-Token realm cũng không nhất thiết là nơi tạo user. Nó có thể nhận token từ client, xác minh token và gắn request với danh tính tương ứng theo cơ chế Nexus.
+Token realms are also not necessarily where users are created. They can receive tokens from clients, verify them, and bind the request to the corresponding identity per Nexus mechanics.
 
-### 2.2. Realm không phải repository
+### 2.2. A Realm Is Not a Repository
 
-Realm là cơ chế xác thực ở lớp bảo mật. Repository là đích mà request muốn truy cập. Docker Bearer Token Realm không phải Docker repository; kích hoạt realm không tự tạo registry endpoint hay cấp quyền push image.
+A realm is an authentication mechanism at the security layer. A repository is the target the request wants to access. The Docker Bearer Token Realm is not a Docker repository; activating the realm does not create a registry endpoint or grant permission to push images.
 
-Tương tự, npm Bearer Token Realm không thay thế npm hosted/proxy/group. Client vẫn cần URL đúng và user/token có quyền trên repository mục tiêu.
+Similarly, the npm Bearer Token Realm does not replace npm hosted/proxy/group repositories. Clients still need the correct URL and a user/token with permissions on the target repository.
 
-## 3. Active realms và thứ tự xử lý
+## 3. Active Realms and Processing Order
 
-Trong trang **Security → Realms**, Nexus cho phép quản trị viên chọn các realm active từ những realm có sẵn. Khi nhiều cơ chế xác thực được bật, thứ tự danh sách active là một phần cấu hình bảo mật cần được quản lý có chủ đích.
+On the **Security → Realms** page, Nexus allows administrators to select active realms from available realms. When multiple authentication mechanisms are enabled, the ordering of the active list is part of the security configuration that must be managed deliberately.
 
-Thứ tự quan trọng vì một request có thể được nhiều cơ chế hoặc realm hỗ trợ xem xét. Ví dụ, client gửi HTTP Authorization header; Nexus cần nhận diện đó là credential dạng Basic hay Bearer và áp dụng cơ chế phù hợp. Realm xử lý thành công có thể xác lập danh tính cho request; hành vi khi realm không nhận diện hoặc không xác thực được phụ thuộc loại realm và phiên bản.
+Order matters because a request may be inspected by multiple mechanisms or supported realms. For example, a client sends an HTTP Authorization header; Nexus needs to recognize whether it is Basic or Bearer and apply the appropriate mechanism. A realm that handles the request successfully can establish the identity for the request; behavior when a realm does not recognize or cannot authenticate a credential depends on the realm type and version.
 
-**Không diễn giải thứ tự theo quy tắc đơn giản như “realm đầu tiên luôn thắng” hoặc “Nexus luôn thử mọi realm đến khi thành công”.** Hành vi cụ thể phụ thuộc loại realm, scheme credential, phiên bản và cách request được gửi. Khi thay đổi thứ tự, hãy dùng client thật và test matrix để chứng minh kết quả.
+**Do not interpret order via simplistic rules like "the first realm always wins" or "Nexus always tries every realm until one succeeds".** Exact behavior depends on the realm type, credential scheme, version, and how the request is sent. When changing order, use real clients and a test matrix to prove the outcome.
 
-### 3.1. Nguyên tắc sắp xếp
+### 3.1. Ordering Principles
 
-- Bật đúng realm mà client thực tế cần; không bật tất cả chỉ để “chắc chắn”.
-- Giữ realm xác thực tài khoản quản trị/local đang cần để vận hành.
-- Bật realm token/API key cho hệ sinh thái cần nó, ví dụ Docker, npm hoặc NuGet.
-- Giữ các realm tích hợp directory cần cho người dùng doanh nghiệp.
-- Xem xét realm nào xử lý giao thức phổ biến và realm nào dành cho client/endpoint cụ thể.
-- Thử request Basic, Bearer/API key, anonymous và user bị thu hồi trong môi trường lab trước khi áp dụng production.
-- Ghi lại danh sách, thứ tự, lý do và cách rollback.
+- Enable only the realms clients actually need; do not enable all of them "just to be sure".
+- Keep the realm that authenticates needed admin/local accounts for operations.
+- Enable token/API-key realms for ecosystems that require them, such as Docker, npm, or NuGet.
+- Keep directory-integration realms needed for enterprise users.
+- Consider which realms handle general protocols and which serve specific clients/endpoints.
+- Test Basic, Bearer/API key, anonymous, and revoked-user requests in a lab environment before applying to production.
+- Document the list, order, rationale, and rollback procedure.
 
-Một thứ tự phù hợp cho một Nexus instance không nhất thiết phù hợp instance khác. Đừng sao chép active realm list từ môi trường khác mà không kiểm tra protocol và user flow tại chỗ.
+An order suitable for one Nexus instance may not suit another. Do not copy an active realm list from another environment without testing local protocols and user flows.
 
-### 3.2. Ví dụ kiểm kê realm
+### 3.2. Realm Inventory Example
 
-Bảng dưới là mẫu kiểm kê, không phải thứ tự mặc định bắt buộc:
+The table below is an inventory template, not a mandatory default order:
 
-| Realm | Cần bật? | Client sử dụng | Kiểm thử cần có |
+| Realm | Needs Enabling? | Consuming Clients | Required Tests |
 | --- | --- | --- | --- |
-| Nexus Authenticating Realm | Theo mô hình local account | UI/API và client dùng local user | Local user login |
-| LDAP Realm | Nếu tổ chức dùng LDAP | User thuộc directory | Login, group mapping, LDAP outage |
-| Docker Bearer Token Realm | Nếu cung cấp Docker registry auth | Docker/OCI | /v2/, challenge, login, pull/push |
-| npm Bearer Token Realm | Nếu cung cấp npm auth token | npm CLI | npm view, install và publish |
-| NuGet API-Key Realm | Nếu NuGet push flow cần | NuGet CLI/dotnet | Restore và push qua hosted |
-| Anonymous access | Không phải realm | Client không gửi credential | Read chỉ khi policy cho phép; write phải bị chặn |
+| Nexus Authenticating Realm | Per local account model | UI/API and clients using local users | Local user login |
+| LDAP Realm | If org uses LDAP | Directory users | Login, group mapping, LDAP outage |
+| Docker Bearer Token Realm | If providing Docker registry auth | Docker/OCI | /v2/, challenge, login, pull/push |
+| npm Bearer Token Realm | If providing npm auth tokens | npm CLI | npm view, install, and publish |
+| NuGet API-Key Realm | If NuGet push flow is needed | NuGet CLI/dotnet | Restore and push via hosted |
+| Anonymous access | Not a realm | Clients sending no credentials | Read only if policy allows; write must be blocked |
 
-Anonymous access là lựa chọn truy cập/danh tính, không nên gọi nhầm nó là một Security Realm.
+Anonymous access is an access/identity option and should not be mislabeled as a Security Realm.
 
-## 4. Các nhóm realm và cách chúng tương tác
+## 4. Realm Groups and How They Interact
 
-### 4.1. Local authentication và LDAP
+### 4.1. Local Authentication and LDAP
 
-Nếu doanh nghiệp dùng local Nexus user, realm hỗ trợ local authenticating phải được cấu hình. Nếu dùng LDAP, Nexus cần kết nối directory, bind/search/group mapping theo cấu hình.
+If an enterprise uses local Nexus users, the local authenticating realm must be configured. If using LDAP, Nexus needs directory connectivity and configured bind/search/group mappings.
 
-Với request từ LDAP user:
+For requests from an LDAP user:
 
-1. Client gửi credential theo auth scheme được hỗ trợ.
-2. Realm LDAP xác thực với directory.
-3. Nexus xác định user/group theo mapping.
-4. Authorization kiểm tra privilege trên repository.
+1. The client sends credentials using a supported auth scheme.
+2. The LDAP realm authenticates against the directory.
+3. Nexus resolves user/groups per mappings.
+4. Authorization checks privileges on the repository.
 
-Nếu LDAP outage hoặc group mapping sai, user có thể không truy cập được dù Nexus repository đang khỏe. Việc chuyển sang local account chỉ nên là quy trình break-glass có kiểm soát, không phải cách sửa lâu dài cho LDAP.
+If an LDAP outage or group mapping error occurs, users may lose access even when Nexus repositories are healthy. Switching to local accounts should only be a controlled break-glass procedure, not a long-term fix for LDAP.
 
 ### 4.2. Docker Bearer Token Realm
 
-Docker Registry client thường truy cập /v2/ và có thể nhận WWW-Authenticate challenge trỏ tới token service. Token flow phải nhất quán giữa Docker client, Nexus, reverse proxy và realm tương ứng.
+Docker Registry clients typically access /v2/ and may receive a WWW-Authenticate challenge pointing to a token service. The token flow must stay consistent across the Docker client, Nexus, reverse proxy, and corresponding realm.
 
-Kiểm tra:
+Checks:
 
-- Docker Bearer Token Realm đã được bật theo hướng dẫn phiên bản.
-- Challenge trả về URL realm/service mà Docker client có thể truy cập.
-- Reverse proxy giữ các header cần thiết như WWW-Authenticate và request authorization.
-- User/service account có quyền pull hoặc push trên repository phù hợp.
-- TLS certificate hợp lệ ở registry endpoint và token endpoint.
+- Docker Bearer Token Realm is enabled per version instructions.
+- Challenges return a realm/service URL reachable by the Docker client.
+- Reverse proxies preserve required headers like WWW-Authenticate and request authorization.
+- Users/service accounts have pull or push permissions on the right repository.
+- TLS certificates are valid on both registry and token endpoints.
 
-Realm hỗ trợ xác thực Docker request; nó không tạo connector port, virtual host, Docker hosted/proxy/group hoặc repository privilege.
+The realm supports authenticating Docker requests; it does not create connector ports, virtual hosts, Docker hosted/proxy/group repositories, or repository privileges.
 
 ### 4.3. npm Bearer Token Realm
 
-npm CLI có thể lưu và gửi token gắn với registry URL trong .npmrc. Khi dùng token, Nexus phải có realm hỗ trợ flow tương ứng.
+The npm CLI can store and send tokens bound to registry URLs in .npmrc. When using tokens, Nexus must have the realm supporting that flow.
 
-Credential phải gắn đúng host/path; read token dùng cho group, publish token dùng cho hosted. Khi npm ci thành công nhưng npm publish bị từ chối, cần so sánh endpoint và quyền trước khi thay thứ tự realm.
+Credentials must match the right host/path; read tokens target groups, publish tokens target hosted repositories. When npm ci succeeds but npm publish is denied, compare endpoints and permissions before altering realm order.
 
 ### 4.4. NuGet API-Key Realm
 
-NuGet client có thể gửi API key trong thao tác push theo giao thức NuGet. Nexus cần realm/cơ chế phù hợp để nhận dạng request đó. API key không tự động tương đương mật khẩu admin; cách Nexus xác minh và ánh xạ credential phụ thuộc cấu hình và phiên bản.
+NuGet clients can send an API key during push operations per the NuGet protocol. Nexus needs the appropriate realm/mechanism to recognize that request. An API key is not automatically equivalent to an admin password; how Nexus verifies and maps credentials depends on configuration and version.
 
-Kiểm tra riêng:
+Verify specifically:
 
-- Client đang dùng NuGet v2 hay v3 endpoint.
-- URL push trỏ tới hosted repository.
-- API key/credential được truyền đúng cách.
-- User có privilege publish trên hosted.
-- Restore source/group và push endpoint được tách biệt.
+- Whether the client uses NuGet v2 or v3 endpoints.
+- Push URL points to a hosted repository.
+- API key/credential is passed properly.
+- The user has publish privileges on the hosted repository.
+- Restore sources/groups and push endpoints are separated.
 
-## 5. Active realm order và lỗi thường gặp
+## 5. Active Realm Order and Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Local user không đăng nhập được | Realm local không active hoặc request được xử lý theo cơ chế khác | Active list, auth log, thử local account lab |
-| LDAP user đăng nhập thất bại | LDAP realm/connection/group mapping lỗi | Directory connectivity, bind/search và mapping |
-| Docker trả 401 liên tục | Bearer realm thiếu, challenge/token URL sai hoặc proxy làm mất header | /v2/, WWW-Authenticate, realm và proxy log |
-| npm token bị từ chối | npm Bearer Token Realm chưa bật hoặc token path/scope sai | Active realm, .npmrc, token host/path |
-| NuGet push lỗi xác thực | API-Key Realm/endpoint/client flow không tương thích | NuGet client version, push URL, auth log |
-| Login thành công nhưng pull/push bị 403 | Xác thực thành công nhưng thiếu privilege | Role, repository và action cần thiết |
-| Một client chạy, client khác lỗi sau thay đổi | Realm order hoặc auth scheme xử lý khác nhau | So header/client version và test từng flow |
-| Anonymous có thể đọc ngoài dự kiến | Anonymous access/repository privilege rộng | Anonymous user, repository privileges |
-| Sau khi bỏ realm, UI/API quản trị lỗi | Realm bị loại vẫn cần cho user flow đó | Khôi phục cấu hình theo rollback |
+| Local user cannot log in | Local realm inactive or request handled by another mechanism | Active list, auth logs, test lab local account |
+| LDAP user login fails | LDAP realm/connection/group mapping error | Directory connectivity, bind/search, and mappings |
+| Docker returns repeated 401s | Missing Bearer realm, wrong challenge/token URL, or proxy drops headers | /v2/, WWW-Authenticate, realm and proxy logs |
+| npm token rejected | npm Bearer Token Realm disabled or wrong token path/scope | Active realms, .npmrc, token host/path |
+| NuGet push auth error | API-Key Realm/endpoint/client flow incompatible | NuGet client version, push URL, auth logs |
+| Login succeeds but pull/push returns 403 | Authentication succeeded but missing privilege | Roles, repositories, and required actions |
+| One client works, another fails after change | Realm order or auth schemes handled differently | Compare headers/client versions and test each flow |
+| Anonymous can read unexpectedly | Broad anonymous access/repository privileges | Anonymous user, repository privileges |
+| Admin UI/API breaks after removing realm | Removed realm still needed for that user flow | Restore configuration per rollback |
 
-### 5.1. Không lấy status code làm chẩn đoán duy nhất
+### 5.1. Do Not Use Status Codes as the Sole Diagnosis
 
-- 401 Unauthorized thường liên quan credential thiếu/sai hoặc challenge, nhưng proxy/client có thể làm thay đổi biểu hiện.
-- 403 Forbidden thường chỉ ra user đã được nhận diện nhưng thao tác không được phép; cần xác minh identity và privilege.
-- 404 Not Found có thể là sai path/repository/package hoặc response được dùng để không tiết lộ tài nguyên.
-- 5xx có thể đến từ Nexus, LDAP, token service, reverse proxy hoặc upstream.
+- 401 Unauthorized usually relates to missing/wrong credentials or challenges, though proxies/clients can alter behavior.
+- 403 Forbidden usually indicates the user was identified but the action is not permitted; verify identity and privileges.
+- 404 Not Found may be a wrong path/repository/package or a response used to avoid disclosing resources.
+- 5xx may come from Nexus, LDAP, token service, reverse proxy, or upstream.
 
-Đọc Nexus request/auth logs cùng log reverse proxy và client. Không ghi token/password thô vào log điều tra.
+Inspect Nexus request/auth logs alongside reverse proxy and client logs. Never write raw tokens/passwords into investigation logs.
 
-## 6. Quy trình thay đổi active realms an toàn
+## 6. Safe Procedure for Changing Active Realms
 
-Thay đổi realm có thể làm mất khả năng đăng nhập quản trị hoặc gián đoạn client đang hoạt động. Trước khi chỉnh production, chuẩn bị:
+Changing realms can break administrative login or disrupt active clients. Before editing production, prepare:
 
-1. **Kiểm kê client:** Maven, npm, Docker, NuGet, UI/API và integration đang dùng.
-2. **Kiểm kê identity source:** local users, LDAP users/groups, service accounts, token và anonymous behavior.
-3. **Chụp cấu hình hiện tại:** danh sách realm active và thứ tự; ghi thời điểm/người thực hiện.
-4. **Xác định request flow:** client gửi Basic, Bearer, API key hay credential khác; kiểm tra challenge.
-5. **Dựng test identity:** local reader, LDAP reader, service account publisher và anonymous test nếu phù hợp.
-6. **Thay đổi trong cửa sổ được duyệt:** bật realm cần thiết hoặc điều chỉnh order từng thay đổi một.
-7. **Kiểm thử ngay:** UI/API admin, local/LDAP login, Docker /v2/, npm read/publish, NuGet restore/push.
-8. **Theo dõi log:** 401/403 tăng, login failure, token challenge, repository request và latency.
-9. **Rollback:** khôi phục danh sách/order trước đó nếu luồng thiết yếu thất bại.
+1. **Client inventory:** Maven, npm, Docker, NuGet, UI/API, and active integrations.
+2. **Identity source inventory:** local users, LDAP users/groups, service accounts, tokens, and anonymous behavior.
+3. **Snapshot current config:** list of active realms and order; record timestamp/operator.
+4. **Identify request flows:** whether clients send Basic, Bearer, API keys, or other credentials; check challenges.
+5. **Prepare test identities:** local reader, LDAP reader, service account publisher, and anonymous test if applicable.
+6. **Change within an approved window:** enable needed realms or adjust order one change at a time.
+7. **Test immediately:** admin UI/API, local/LDAP login, Docker /v2/, npm read/publish, NuGet restore/push.
+8. **Monitor logs:** spikes in 401/403, login failures, token challenges, repository requests, and latency.
+9. **Rollback:** restore the prior list/order if essential flows fail.
 
-Không xóa user hoặc reset credential khi bài toán thực chất là realm order. Không đổi nhiều realm và privilege cùng lúc vì sẽ khó xác định nguyên nhân regression.
+Do not delete users or reset credentials when the actual issue is realm order. Do not change multiple realms and privileges simultaneously because it makes pinpointing regressions difficult.
 
-## 7. Phân biệt realm với role và privilege
+## 7. Separating Realms from Roles and Privileges
 
-Sau xác thực, Nexus kiểm tra quyền. Nên thiết kế role theo công việc:
+After authentication, Nexus checks permissions. Design roles by job function:
 
-| Nhóm | Quyền minh họa | Không nên cấp |
+| Group | Illustrative Permissions | Do Not Grant |
 | --- | --- | --- |
-| Developer | Read group repository | Repository admin |
-| CI consumer | Read dependency/image từ group | Write/delete |
-| CI publisher | Add/publish vào hosted được giao | Admin, cleanup toàn kho |
-| Repository operator | Quản lý repository theo nhiệm vụ | Dùng chung credential với build |
-| Nexus administrator | Security, realm và cấu hình instance | Credential dùng trong job thường |
+| Developer | Read group repositories | Repository admin |
+| CI consumer | Read dependencies/images from groups | Write/delete |
+| CI publisher | Add/publish to assigned hosted repos | Admin, full-repo cleanup |
+| Repository operator | Manage repositories per duties | Shared credentials with builds |
+| Nexus administrator | Security, realms, and instance config | Credentials used in routine jobs |
 
-Ví dụ: bật Docker Bearer Token Realm giúp Docker request được xác thực theo flow; service account ci-image-publisher vẫn cần privilege push trên Docker hosted. Nếu account chỉ có read trên group thì push không thành công dù token hợp lệ.
+For example: enabling the Docker Bearer Token Realm allows Docker requests to authenticate per protocol flow; service account ci-image-publisher still needs push privileges on the Docker hosted repository. If the account only has read on a group, pushes will fail even with a valid token.
 
-Cùng nguyên tắc áp dụng cho npm và NuGet: token realm không thay role, và role không thay endpoint đúng.
+The same applies to npm and NuGet: token realms do not replace roles, and roles do not replace correct endpoints.
 
-## 8. Ví dụ kiểm thử theo client
+## 8. Client Testing Examples
 
-### 8.1. Local user và LDAP
+### 8.1. Local Users and LDAP
 
-Kiểm thử từ UI/API hoặc công cụ được tổ chức hỗ trợ, ghi lại:
+Test from UI/API or organization-supported tools, recording:
 
-- User identity mà Nexus ghi nhận.
-- Realm/identity source xử lý request theo log hiện có.
-- User/group mapping và privilege đọc một repository lab.
-- Kết quả khi user bị disable hoặc credential hết hiệu lực.
+- The user identity recognized by Nexus.
+- Which realm/identity source processed the request per available logs.
+- User/group mapping and read privileges on a lab repository.
+- Result when the user is disabled or credentials expire.
 
-Không thử bằng tài khoản admin chính trong một bài test nhiều lần login sai; dùng tài khoản lab và tránh lockout.
+Do not test with the primary admin account in repeated bad-login tests; use a lab account and avoid lockouts.
 
 ### 8.2. Docker
 
@@ -229,7 +229,7 @@ docker login docker.example.com
 docker pull docker.example.com/team/base-image:1.0.0
 ~~~
 
-/v2/ có thể trả 401 kèm challenge khi anonymous access không bật; đó có thể là bước bình thường của bearer flow. Tiếp tục kiểm tra token realm, login và pull bằng user có quyền đọc.
+/v2/ may return 401 with a challenge when anonymous access is off; that can be a normal step of the bearer flow. Proceed to check the token realm, login, and pull with a user holding read permissions.
 
 ### 8.3. npm
 
@@ -239,7 +239,7 @@ npm view @example/ui-kit version \
   --registry=https://nexus.example.com/repository/npm-all/
 ~~~
 
-npm whoami phụ thuộc hỗ trợ của endpoint/client; nếu không có, kiểm tra request đọc package và auth log. Publish thử package/version mới vào npm hosted bằng publisher account trong lab.
+npm whoami depends on endpoint/client support; if unavailable, verify package read requests and auth logs. Test publishing a test package/version to npm hosted using a lab publisher account.
 
 ### 8.4. NuGet
 
@@ -248,112 +248,112 @@ dotnet nuget list source
 dotnet restore Sample.sln --configfile NuGet.Config
 ~~~
 
-Restore dùng source/group phù hợp; push thử package lab vào NuGet hosted bằng endpoint upload/API key được Nexus công bố. Không dùng group làm push target theo giả định.
+Restore uses the appropriate source/group; test pushing a lab package to NuGet hosted using the upload endpoint/API key published by Nexus. Never assume a group can be used as a push target.
 
-## 9. Quan sát và audit
+## 9. Observability and Auditing
 
-Theo dõi các chỉ số/sự kiện sau khi thay đổi realm:
+Monitor these metrics/events after realm changes:
 
-- Số login failure/401 theo client và repository.
-- Tỷ lệ 403 theo user/role, giúp nhận diện thiếu privilege.
-- Số request token challenge và lỗi token exchange.
+- Login failures/401 counts by client and repository.
+- 403 rates by user/role, helping identify missing privileges.
+- Token challenge requests and token exchange errors.
 - LDAP bind/search/group mapping failures.
-- Các thay đổi active realms và người thực hiện.
-- Credential/token được tạo, rotate, revoke theo quy trình audit hỗ trợ.
-- Pull/push success của CI và thời gian phục hồi sau thay đổi.
+- Active realm changes and who made them.
+- Credentials/tokens created, rotated, and revoked per supported audit workflows.
+- CI pull/push success rates and recovery time after changes.
 
-Không phải mọi Nexus edition/version đều cung cấp metric cùng tên. Có thể kết hợp request log, audit log, reverse proxy log và CI telemetry. Che hoặc loại Authorization header, API key, password và token khỏi log tập trung.
+Not every Nexus edition/version exposes identically named metrics. You can combine request logs, audit logs, reverse proxy logs, and CI telemetry. Mask or strip Authorization headers, API keys, passwords, and tokens from centralized logs.
 
-### 9.1. Mẫu bảng change record
+### 9.1. Change Record Template
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Mục đích | Client/flow nào cần realm |
-| Nexus version | Phiên bản/edition |
-| Trạng thái trước | Active realms + thứ tự |
-| Thay đổi | Realm thêm/bỏ/di chuyển |
-| Danh tính thử | Local, LDAP, read-only, publisher |
-| Test | UI, API, Docker, npm, NuGet |
-| Kết quả | Status và log reference đã che secret |
-| Rollback | Cấu hình order cũ và người thực hiện |
-| Theo dõi | 401/403, auth errors, CI failure |
+| Purpose | Which client/flow requires the realm |
+| Nexus version | Version/edition |
+| Prior state | Active realms + order |
+| Change | Realm added/removed/moved |
+| Test identities | Local, LDAP, read-only, publisher |
+| Tests | UI, API, Docker, npm, NuGet |
+| Result | Status and secret-sanitized log references |
+| Rollback | Previous order config and operator |
+| Monitoring | 401/403, auth errors, CI failures |
 
-## 10. Bài thực hành: sắp xếp realm cho nhiều hệ sinh thái
+## 10. Practice Lab: Ordering Realms for Multiple Ecosystems
 
-**Bối cảnh:** Một Nexus instance phục vụ local administrator, LDAP developer accounts, Docker registry, npm registry và NuGet hosted. CI cần pull dependency/image và publish package bằng service account.
+**Context:** A Nexus instance serves local administrators, LDAP developer accounts, Docker registry, npm registry, and NuGet hosted. CI needs to pull dependencies/images and publish packages using service accounts.
 
-### Nhiệm vụ A — kiểm kê
+### Task A — Inventory
 
-Lập danh sách realm có sẵn/đang active trên instance lab. Ghi từng client, auth scheme và identity source. Đánh dấu realm không còn client sử dụng để đánh giá, không tự động tắt.
+List available and active realms on the lab instance. Document each client, auth scheme, and identity source. Flag realms with no active clients for evaluation rather than disabling automatically.
 
-### Nhiệm vụ B — xây dựng thứ tự có lý do
+### Task B — Build a Justified Order
 
-1. Bảo đảm đường quản trị local hoặc break-glass đã được xác minh.
-2. Kích hoạt realm cần cho local/LDAP users.
-3. Kích hoạt Docker/npm/NuGet token/API-key realms chỉ khi repository/client thực sự dùng.
-4. Ghi thứ tự active theo UI thực tế.
-5. Giải thích vì sao mỗi realm cần có mặt và request nào sẽ dùng nó.
-6. Chọn một thứ tự thử nghiệm trong lab; không giả định thứ tự mẫu là mặc định cho mọi phiên bản.
+1. Ensure a local or break-glass admin path is verified.
+2. Activate realms needed for local/LDAP users.
+3. Activate Docker/npm/NuGet token/API-key realms only when repositories/clients actually use them.
+4. Record the active order per the actual UI.
+5. Explain why each realm is needed and which requests will use it.
+6. Choose a test order in the lab; do not assume a sample order is the default for all versions.
 
-### Nhiệm vụ C — test matrix
+### Task C — Test Matrix
 
-| Test | Client/identity | Thao tác | Kết quả cần xác nhận |
+| Test | Client / Identity | Operation | Outcome to Verify |
 | --- | --- | --- | --- |
-| A | Local admin lab | Đăng nhập UI/API | Quản trị tiếp tục hoạt động |
-| B | LDAP developer | Đọc repository lab | Auth và group mapping đúng |
-| C | Docker read user | /v2/, login, pull | Bearer flow và read privilege đúng |
-| D | Docker publisher | Push image lab vào hosted | Write privilege đúng |
-| E | npm read user | npm view qua group | Token được nhận diện, read được |
-| F | npm publisher | Publish package lab vào hosted | Token và write privilege đúng |
-| G | NuGet consumer | Restore qua group | Source/auth phù hợp |
-| H | NuGet publisher | Push package lab vào hosted | API key/auth và write privilege đúng |
-| I | Anonymous | Request theo policy | Chỉ thao tác được phép mới thành công |
-| J | User thiếu privilege | Thử write vào hosted | Bị từ chối ở lớp authorization |
+| A | Lab local admin | UI/API login | Administration continues working |
+| B | LDAP developer | Read lab repository | Auth and group mapping work |
+| C | Docker read user | /v2/, login, pull | Bearer flow and read privilege work |
+| D | Docker publisher | Push lab image to hosted | Write privilege works |
+| E | npm read user | npm view via group | Token recognized, read works |
+| F | npm publisher | Publish lab package to hosted | Token and write privilege work |
+| G | NuGet consumer | Restore via group | Source/auth work properly |
+| H | NuGet publisher | Push lab package to hosted | API key/auth and write privilege work |
+| I | Anonymous | Request per policy | Only permitted actions succeed |
+| J | User lacking privilege | Attempt write to hosted | Denied at authorization layer |
 
-### Nhiệm vụ D — diễn tập rollback
+### Task D — Rollback Drill
 
-Trong lab, bỏ một realm mà test client phụ thuộc, quan sát biểu hiện, rồi khôi phục danh sách/order trước. Ghi lại sự khác nhau giữa lỗi auth và lỗi privilege. Không thực hiện thao tác này trên production đang phục vụ người dùng.
+In the lab, remove a realm that a test client depends on, observe the symptoms, then restore the previous list/order. Document the difference between auth errors and privilege errors. Never perform this drill on a live production instance serving users.
 
-### Biên bản nghiệm thu
+### Acceptance Report
 
-| Trường | Dữ liệu cần ghi |
+| Field | Data to Record |
 | --- | --- |
-| Nexus version/edition | Phiên bản thực tế |
-| Active realms | Tên realm theo đúng thứ tự UI |
+| Nexus version/edition | Actual version |
+| Active realms | Realm names in exact UI order |
 | Identity sources | Local/LDAP/SSO |
 | Clients | Maven, npm, Docker, NuGet, UI/API |
-| Auth schemes | Basic, Bearer, API key hoặc cơ chế khác |
-| Roles | Read/publish/admin theo nhiệm vụ |
+| Auth schemes | Basic, Bearer, API key, or other mechanism |
+| Roles | Read/publish/admin per duty |
 | Tests | Login, challenge, pull, push, restore |
-| Audit | Thời điểm/người đổi realm và log đã làm sạch |
-| Rollback | Cấu hình trước thay đổi và kết quả khôi phục |
+| Audit | Timestamp/operator of realm change and sanitized logs |
+| Rollback | Pre-change configuration and recovery result |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Security Realm khác identity source như thế nào?
-2. Vì sao bật Docker Bearer Token Realm không tự tạo Docker repository?
-3. Realm order có thể ảnh hưởng request khi nhiều cơ chế xác thực được bật ra sao?
-4. Vì sao không nên nói “realm đầu tiên luôn thắng” nếu chưa xác minh hành vi phiên bản?
-5. Authentication khác authorization như thế nào?
-6. Vì sao token hợp lệ vẫn có thể nhận 403 khi publish?
-7. Khi nào cần Nexus Authenticating Realm và khi nào cần LDAP Realm?
-8. Docker/npm/NuGet token realms xử lý client flow nào?
-9. Trước khi thay đổi active realms production cần kiểm kê và giữ rollback gì?
-10. Vì sao không nên bật mọi realm chỉ để phòng client mới?
-11. Làm thế nào phân biệt lỗi 401, 403, sai endpoint và upstream failure?
-12. Những thông tin nào phải được ghi vào change record sau khi đổi realm?
+1. How does a Security Realm differ from an identity source?
+2. Why does enabling Docker Bearer Token Realm not automatically create a Docker repository?
+3. How can realm order affect requests when multiple authentication mechanisms are enabled?
+4. Why shouldn't you say "the first realm always wins" without verifying version behavior?
+5. How does authentication differ from authorization?
+6. Why can a valid token still receive 403 when publishing?
+7. When do you need Nexus Authenticating Realm vs. LDAP Realm?
+8. Which client flows do Docker/npm/NuGet token realms handle?
+9. Before changing active realms in production, what must you inventory and keep for rollback?
+10. Why shouldn't you enable every realm just in case a new client arrives?
+11. How do you distinguish 401, 403, wrong endpoint, and upstream failures?
+12. What information must be recorded in a change record after modifying realms?
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- **Realm là cơ chế xác thực credential theo giao thức; role/privilege là lớp phân quyền.** Hai lớp liên quan nhưng không thay thế nhau.
-- Nexus có thể dùng local authentication, LDAP và các token/API-key realm cho Docker, npm, NuGet hoặc client được hỗ trợ. Tên và khả năng thay đổi theo phiên bản/edition.
-- Active realm list và thứ tự cần được quản lý có chủ đích. Hành vi phụ thuộc realm, auth scheme và phiên bản; không áp dụng quy tắc “realm đầu tiên thắng” cho mọi trường hợp.
-- Bật đúng realm cho client thực sự sử dụng; duy trì đường đăng nhập quản trị/local hoặc break-glass đã kiểm chứng.
-- Test riêng Basic/Bearer/API key, local/LDAP, anonymous, read-only và publisher. Sau authentication, kiểm tra privilege tại repository mục tiêu.
-- Khi thay đổi, chụp cấu hình trước, đổi từng bước, kiểm tra client matrix, theo dõi auth logs và giữ rollback.
-- Không ghi token/password vào log; quản lý service account, rotate/revoke credential và audit thay đổi realm theo quy trình.
+- **Realms are protocol-based credential authentication mechanisms; roles/privileges are the authorization layer.** The two layers relate but do not replace each other.
+- Nexus can use local authentication, LDAP, and token/API-key realms for Docker, npm, NuGet, or other supported clients. Names and availability vary by version/edition.
+- Active realm lists and their order must be managed intentionally. Behavior depends on realm, auth scheme, and version; do not apply a "first realm wins" rule to every case.
+- Enable only the realms clients actually use; maintain a verified admin/local or break-glass login path.
+- Test Basic/Bearer/API keys, local/LDAP, anonymous, read-only, and publisher flows separately. After authentication, verify privileges on the target repository.
+- When making changes, snapshot the prior configuration, change one step at a time, run the client matrix, monitor auth logs, and keep a rollback ready.
+- Never log tokens/passwords; manage service accounts, rotate/revoke credentials, and audit realm changes per procedure.
 
-## Tài liệu tham khảo
+## References
 
 - [Sonatype — Security in Nexus Repository](https://help.sonatype.com/en/security.html)
 - [Sonatype — Realms](https://help.sonatype.com/en/realms.html)

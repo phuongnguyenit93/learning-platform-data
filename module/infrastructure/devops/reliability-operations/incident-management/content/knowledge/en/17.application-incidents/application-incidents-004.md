@@ -1,180 +1,180 @@
-# Ứng phó cấu hình sai, thiếu biến môi trường và thay đổi bí mật
+# Responding to Misconfigurations, Missing Environment Variables, and Secret Changes
 
-Một ứng dụng có thể không đổi một dòng code nhưng bất ngờ ngừng hoạt động sau khi một cấu hình được phát hành: biến môi trường dùng cho kết nối database bị đổi tên, một secret bị tạo trong sai namespace, chứng chỉ TLS hết hạn, hoặc hệ thống quản lý bí mật xoay vòng mật khẩu trước khi các instance ứng dụng kịp nhận thông tin mới. Ở trường hợp dễ nhận thấy, container không khởi động. Ở trường hợp khó hơn, pod vẫn **Running/Ready**, nhưng chỉ một phần request trả 401/403, một vùng tiếp tục dùng credential cũ, hoặc một worker vẫn nhận message song không thể ghi dữ liệu.
+An application can fail suddenly without changing a single line of code after a configuration rollout: a database connection environment variable gets renamed, a secret is created in the wrong namespace, a TLS certificate expires, or a secret manager rotates a password before application instances receive the update. In obvious cases, the container fails to start. In subtler cases, pods remain **Running/Ready**, yet a slice of requests returns 401/403, one region keeps using stale credentials, or a worker keeps pulling messages while failing to write data.
 
-**Đây là sự cố về trạng thái cấu hình đang có hiệu lực, không chỉ là lỗi “thiếu một biến”.** Điều tra đúng phải trả lời: *ứng dụng nào đang nhận giá trị gì theo phiên bản và nguồn nào; thay đổi có đến được mọi instance không; thông tin xác thực ở phía đối tác còn được chấp nhận không; và sửa cấu hình có thể gây tác dụng phụ nào?* Khôi phục nhanh bằng cách sao chép credential sang chat, bỏ kiểm tra TLS hay mở quyền truy cập rộng có thể làm hậu quả nặng hơn cả outage ban đầu.
+**This is an incident about effective configuration state, not merely a "missing variable."** Proper investigation must answer: *which application receives what value from which version and source; did the change reach every instance; does the partner/dependency still accept the credentials; and what side effects could a configuration fix trigger?* Quick workarounds like pasting credentials into chat, disabling TLS verification, or granting overly broad permissions can cause worse damage than the initial outage.
 
-Bài thuộc chương **Sự cố ứng dụng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module rèn kỹ năng quản lý sự cố dịch vụ từ phát hiện, phân cấp tác động, tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Trọng tâm của bài là **ứng phó cấu hình sai, thiếu biến môi trường và thay đổi bí mật** trên ứng dụng chạy Kubernetes, container, máy chủ truyền thống và hệ thống quản lý secrets. Lệnh, mốc thời gian, cấu hình và ngưỡng bên dưới là ví dụ để học; chỉ thao tác production theo quyền và quy trình hiện hành.
+This lesson belongs to the **Application Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module develops service incident management capabilities from detection, impact classification, and Incident Command organization through investigation, mitigation, and recovery verification, alongside emergency communication, blameless postmortems, runbook improvement, and drills. Its focus is **responding to misconfigurations, missing environment variables, and secret changes** across Kubernetes, containers, traditional hosts, and secret management systems. Commands, timestamps, configurations, and thresholds below are learning examples; execute production actions only per existing permissions and procedures.
 
-> **Nguyên tắc nền tảng:** Xác minh **cấu hình hiệu lực, nguồn và phiên bản** trước khi thay đổi; ưu tiên kiểm tra **metadata và khả năng kết nối**, không đọc hoặc công bố **giá trị secret**. Một secret tồn tại không chứng minh ứng dụng đã nạp nó, và một ứng dụng nạp secret mới không chứng minh hệ thống đích đã chấp nhận nó.
+> **Foundational Principle:** Verify **effective configuration, source, and version** before making changes; prioritize **metadata and connectivity checks** without reading or disclosing **secret values**. A secret existing does not prove the app loaded it, and an app loading a new secret does not prove the target system accepts it.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt configuration, environment variable, feature flag, ConfigMap, Secret, chứng chỉ, token, credential và cấu hình được tạo động.
-2. Xác định các failure mode: **missing key, wrong value/format, wrong scope, stale config, permission denied, expiry, rotation order, drift, cache và partial rollout**.
-3. Dựng đường đi **source of truth → deployment/sync → container/process → dependency** để tìm nơi giá trị không còn đúng.
-4. Điều tra Kubernetes ConfigMap/Secret, env/envFrom, volume mount, secret manager và quyền truy cập **mà không làm lộ bí mật**.
-5. Phân biệt thay đổi secret trong kho với **thời điểm ứng dụng thật sự dùng phiên bản mới**, nhất là env injection, mounted files, startup cache và connection pool.
-6. Lập phương án rotation/rollback có **overlap, phạm vi, approval, guardrail và đường phục hồi** khi hệ thống cho phép.
-7. Điều phối Incident Command, truyền thông có bằng chứng và kiểm chứng cả kỹ thuật lẫn kết quả nghiệp vụ.
-8. Thiết kế runbook, observability, canary, kiểm thử cấu hình và game day để phòng ngừa tái diễn.
+1. Distinguish configurations, environment variables, feature flags, ConfigMaps, Secrets, certificates, tokens, credentials, and dynamically generated settings.
+2. Identify failure modes: **missing key, wrong value/format, wrong scope, stale config, permission denied, expiry, rotation order, drift, caching, and partial rollout**.
+3. Trace the path **source of truth → deployment/sync → container/process → dependency** to pinpoint where values diverge.
+4. Investigate Kubernetes ConfigMaps/Secrets, `env`/`envFrom`, volume mounts, secret managers, and permissions **without exposing secrets**.
+5. Separate updating a secret in a store from **when the running application actually uses the new version**, especially with env injection, mounted files, startup caches, and connection pools.
+6. Plan rotations or rollbacks with **overlap windows, scope, approvals, guardrails, and recovery paths** where supported.
+7. Coordinate Incident Command, evidence-based communication, and verification across both technical and business outcomes.
+8. Design runbooks, observability, canaries, config validation tests, and game days to prevent recurrence.
 
-## 1. Phân biệt cấu hình thông thường và bí mật
+## 1. Distinguishing General Configuration from Secrets
 
-| Thành phần | Ví dụ về *tên* hoặc chức năng | Mục đích và rủi ro |
+| Component | Example *Names* or Functions | Purpose and Risks |
 | --- | --- | --- |
-| **Cấu hình không nhạy cảm** | SERVICE_PORT, REGION, LOG_LEVEL, RETRY_TIMEOUT | Điều chỉnh hành vi ứng dụng; sai giá trị có thể gây timeout, sai routing hoặc tăng tải. |
-| **Biến môi trường** | DB_HOST, PAYMENT_ENDPOINT, APP_MODE | Một cơ chế truyền giá trị vào process, **không phải kho lưu trữ an toàn tự thân**. |
-| **Feature flag** | ENABLE_NEW_CHECKOUT, USE_CACHE_V2 | Bật/tắt nhánh hành vi, có thể thay động theo người dùng/vùng/đợt phát hành. |
-| **Credential/secret** | DB_PASSWORD, API_TOKEN, SERVICE_PRIVATE_KEY | Giá trị nhạy cảm cho xác thực/ký/mã hóa; phải bảo vệ truy cập, rotation và audit. |
-| **Certificate/trust material** | TLS_CERT_PATH, CA_BUNDLE_PATH | Chứng thực danh tính và niềm tin TLS; có hạn hiệu lực, chain và hostname. |
-| **Secret reference** | Tên secret, key, path hoặc version | Chỉ tới nơi lấy bí mật; reference có thể đúng cú pháp nhưng trỏ nhầm scope/phiên bản. |
-| **Cấu hình từ xa** | Central config service, secret manager, discovery | Có thể được cache, refresh định kỳ hoặc đồng bộ bất đồng bộ. |
-| **Cấu hình được nạp từ image/file** | app.yaml, command-line flags, image defaults | Có thể ghi đè giá trị khác theo thứ tự ưu tiên của ứng dụng. |
+| **Non-sensitive configuration** | `SERVICE_PORT`, `REGION`, `LOG_LEVEL`, `RETRY_TIMEOUT` | Tunes app behavior; wrong values can cause timeouts, misrouting, or load spikes. |
+| **Environment variable** | `DB_HOST`, `PAYMENT_ENDPOINT`, `APP_MODE` | A mechanism for passing values into a process, **not an inherently secure store**. |
+| **Feature flag** | `ENABLE_NEW_CHECKOUT`, `USE_CACHE_V2` | Toggles behavior branches; may change dynamically by user/region/rollout. |
+| **Credential/secret** | `DB_PASSWORD`, `API_TOKEN`, `SERVICE_PRIVATE_KEY` | Sensitive material for auth, signing, or encryption; needs access control, rotation, audit. |
+| **Certificate / trust material** | `TLS_CERT_PATH`, `CA_BUNDLE_PATH` | Proves identity and TLS trust; bound by validity periods, chains, and hostnames. |
+| **Secret reference** | Secret name, key, path, or version | Points to where secrets live; syntax may look valid while pointing to the wrong scope/version. |
+| **Remote configuration** | Central config service, secret manager, discovery | May be cached, periodically refreshed, or asynchronously synced. |
+| **Image/file-baked config** | `app.yaml`, CLI flags, image defaults | Can override or be overridden according to application precedence rules. |
 
-**Secret không đơn giản là một biến môi trường có tên PASSWORD.** Một chuỗi chứa mật khẩu vẫn nhạy cảm dù được đặt trong ConfigMap, log hoặc file cấu hình thường. Ngược lại, không phải mọi khóa trong Kubernetes Secret đều được mã hóa end-to-end theo mặc định: API biểu diễn data ở dạng base64, **base64 là encoding, không phải mã hóa bảo mật**. An toàn của Kubernetes Secret cần RBAC, kiểm soát truy cập API/etcd, encryption at rest khi được cấu hình và biện pháp phù hợp toàn hệ thống.
+**A secret is not simply an env var with `PASSWORD` in its name.** A password string remains sensitive even if placed in a ConfigMap, log line, or plain config file. Conversely, Kubernetes Secrets are not end-to-end encrypted by default: the API encodes data in base64, and **base64 is encoding, not encryption**. Securing Kubernetes Secrets requires RBAC, API/etcd access controls, encryption at rest where configured, and system-wide controls.
 
-### Hai câu hỏi phải tách
+### Two Questions to Keep Separate
 
-- **Có giá trị phù hợp không?** Đúng key, định dạng, namespace, phiên bản, thời hạn và nguồn.
-- **Có quyền sử dụng và được phía đích chấp nhận không?** RBAC/IAM, KMS, role, database user, API provider, certificate trust hoặc token audience.
+- **Is the value right?** Correct key, format, namespace, version, expiry, and source.
+- **Is access permitted and accepted by the target?** RBAC/IAM, KMS, roles, DB users, API providers, certificate trust, or token audience.
 
-Thiếu tên secret khác với secret có tồn tại nhưng bị từ chối. Cả hai đều có thể dẫn tới startup failure hoặc authentication error, nhưng cách xử lý khác nhau.
+A missing secret name differs from an existing secret rejected by the peer. Both can cause startup failures or auth errors, yet their fixes differ.
 
-## 2. Bản đồ failure mode thường gặp
+## 2. Map of Common Failure Modes
 
-| Dạng lỗi | Triệu chứng có thể thấy | Bằng chứng cần thu an toàn |
+| Failure Mode | Observable Symptoms | Evidence to Collect Safely |
 | --- | --- | --- |
-| **Thiếu biến bắt buộc** | App thoát khi startup, ghi “missing required configuration”; hoặc mặc định sai. | Tên khóa bắt buộc, validation status, image/revision, nguồn cấu hình. |
-| **Sai chính tả/case** | DB_HOST khác Db_Host; app không tìm được key. | Danh sách tên biến dự kiến và key reference, không xem value. |
-| **Sai định dạng/kiểu** | Timeout parse lỗi, URL thiếu scheme, bool được diễn giải khác, dấu xuống dòng trong secret. | Loại parse error, schema validation, metadata; không in nguyên secret. |
-| **Cấu hình ở sai namespace/scope** | Pod không lấy được secret; chỉ workload một vùng lỗi. | Namespace, service account, key name, resource refs và sync state. |
-| **Secret reference sai** | CreateContainerConfigError hoặc lỗi mount; app không start. | Pod events, secret/key reference, namespace, optional flag. |
-| **Secret đã đổi nhưng process còn dùng bản cũ** | Một số instance thành công, số khác 401/403; lỗi sau revoke credential cũ. | Pod start time, config version marker, reload status, connection behavior. |
-| **Secret hết hạn/thu hồi** | 401/403, TLS handshake failure, token invalid/expired. | Expiry metadata, issuer/audience/trust, phía provider logs, không lộ token. |
-| **Rotation sai thứ tự** | Source đã cập nhật nhưng DB/provider chỉ chấp nhận một phần hoặc đã revoke quá sớm. | Change/audit timeline, consumer rollout, dual-validity window. |
-| **Quyền đọc secret mất hiệu lực** | PermissionDenied, AccessDenied, 403 từ secret manager. | IAM/RBAC decision, service identity, role binding, audit events. |
-| **Sync operator/controller lỗi** | External secret source đúng, Kubernetes Secret chưa được đồng bộ. | Controller health, sync condition, metadata/version, retries. |
-| **Config drift/precedence** | Pod r42 nhận endpoint khác pod r41 dù cùng tên môi trường. | Effective config fingerprint không nhạy cảm, flags, file/env precedence. |
-| **Cấu hình tốt nhưng dependency lỗi** | Không thể kết nối dù credential đúng. | DNS/TLS/network, provider health, connection refused vs auth rejected. |
+| **Missing required variable** | App exits on startup logging "missing required configuration," or falls back to bad default. | Required key names, validation status, image/revision, config source. |
+| **Typo / case mismatch** | `DB_HOST` vs. `Db_Host`; app cannot find the key. | Expected variable names and key references; never inspect values. |
+| **Wrong format/type** | Timeout parse error, URL missing scheme, boolean parsed oddly, trailing newline in secret. | Parse error type, schema validation, metadata; never print raw secret. |
+| **Wrong namespace/scope** | Pod cannot fetch secret; only one region's workload fails. | Namespace, service account, key name, resource refs, sync state. |
+| **Wrong secret reference** | `CreateContainerConfigError` or mount failure; app never starts. | Pod events, secret/key reference, namespace, `optional` flag. |
+| **Secret rotated while process holds old version** | Some instances succeed while others 401/403; errors spike after old credential is revoked. | Pod start time, config version marker, reload status, connection behavior. |
+| **Secret expired/revoked** | 401/403, TLS handshake failure, invalid/expired token. | Expiry metadata, issuer/audience/trust, provider logs; never expose token. |
+| **Out-of-order rotation** | Source updated, yet DB/provider only partially accepts or revoked too early. | Change/audit timeline, consumer rollout, dual-validity window. |
+| **Lost permission to read secret** | `PermissionDenied`, `AccessDenied`, 403 from secret manager. | IAM/RBAC decision, service identity, role bindings, audit events. |
+| **Sync operator/controller failure** | External secret source is right, yet Kubernetes Secret is stale. | Controller health, sync conditions, metadata/version, retries. |
+| **Config drift / precedence** | Pod `r42` receives a different endpoint from `r41` despite same environment name. | Non-sensitive effective config fingerprint, flags, file/env precedence. |
+| **Valid config, failing dependency** | Cannot connect even with right credentials. | DNS/TLS/network, provider health, connection refused vs. auth rejected. |
 
-Một dấu hiệu đơn lẻ không chứng minh nguyên nhân. **HTTP 401** có thể do token sai, expired, audience không khớp, clock skew hoặc cấu hình phía provider. **HTTP 403** có thể là quyền bị từ chối dù danh tính đã xác thực. **Connection refused** không tự nói credential sai.
+A single symptom does not prove the cause. **HTTP 401** can stem from a wrong token, expiry, audience mismatch, clock skew, or provider-side config. **HTTP 403** can be an authorization denial despite valid authentication. **Connection refused** does not prove invalid credentials.
 
-## 3. Trạng thái cấu hình: từ nguồn đến process đến hệ thống đích
+## 3. Configuration State: From Source to Process to Target System
 
-Một sự cố thường xảy ra vì các tầng đang ở **những phiên bản khác nhau**.
+Incidents often happen because different layers sit on **different versions**.
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn chuẩn: repo config / secret manager / certificate authority"]
-    A --> B["Pipeline, GitOps hoặc sync controller"]
+    A["Source of truth: config repo / secret manager / CA"]
+    A --> B["Pipeline, GitOps, or sync controller"]
     B --> C["ConfigMap/Secret/file/volume/env injection"]
-    C --> D["Ứng dụng nạp startup hoặc runtime refresh"]
+    C --> D["Application loads at startup or runtime refresh"]
     D --> E["Credential cache / connection pool / TLS context"]
     E --> F["Dependency: DB/API/provider/identity"]
-    A -. "Audit, revision" .-> G["Timeline thay đổi và phạm vi"]
+    A -. "Audit, revision" .-> G["Change timeline and scope"]
     B -. "Sync status" .-> G
     C -. "Object version / reference" .-> G
     D -. "Reload marker / health" .-> G
     F -. "Auth/TLS logs" .-> G
-    G --> H["TL phân biệt tầng sai và cách mitigation"]
+    G --> H["TL pinpoints broken layer and mitigation path"]
 ~~~
 
-### Sáu câu hỏi hiệu quả nhất
+### Six Most Effective Questions
 
-1. **Nguồn chuẩn thực tế là đâu?** GitOps repository, hệ thống secret manager, CA, database credential authority hay tham số cấu hình?
-2. **Thay đổi nào vừa xảy ra?** Ai/công cụ nào ghi, vào lúc nào, đối tượng nào, version nào? Chỉ dùng audit để hiểu hệ thống, không quy lỗi cá nhân.
-3. **Đã phân phối đến đích chưa?** Namespace, cluster, workload, vùng, sidecar, external secret sync status.
-4. **Process có nạp giá trị mới không?** Qua env lúc start, file mount, SDK refresh, sidecar hay config cache?
-5. **Connection/session có tiếp tục dùng credential cũ không?** Pool, token cache, TLS context, long-lived sessions.
-6. **Dependency có chấp nhận giá trị mới không?** Thời điểm kích hoạt/revoke, quyền, cert chain, issuer/audience, host name.
+1. **Where is the real source of truth?** GitOps repo, secret manager, CA, DB credential authority, or config service?
+2. **What just changed?** Who or what tool wrote it, when, which object, which version? Use audits to understand the system, never to blame individuals.
+3. **Did it distribute to the target?** Namespace, cluster, workload, region, sidecar, external secret sync status.
+4. **Did the process load the new value?** Via startup env, mounted file, SDK refresh, sidecar, or config cache?
+5. **Are connections/sessions still using old credentials?** Pools, token caches, TLS contexts, long-lived sessions.
+6. **Does the dependency accept the new value?** Activation/revocation timing, permissions, cert chain, issuer/audience, hostname.
 
-### Phân biệt “desired” và “effective”
+### Separating "Desired" from "Effective"
 
-- **Desired config:** giá trị mà repo hoặc secret source muốn hệ thống có.
-- **Materialized config:** object/file/volume đã được pipeline/controller tạo.
-- **Loaded config:** giá trị process thực sự đã nạp.
-- **Used credential:** giá trị connection/session/request đang thật sự sử dụng.
-- **Accepted state:** trạng thái dependency chấp nhận và phục vụ thành công.
+- **Desired config:** what the repo or secret source intends the system to have.
+- **Materialized config:** the object/file/volume created by the pipeline/controller.
+- **Loaded config:** what the process actually read into memory.
+- **Used credential:** what active connections/sessions/requests actually present.
+- **Accepted state:** what the dependency validates and serves successfully.
 
-Một secret manager hiển thị phiên bản mới nhất **không có nghĩa** mọi process đã chuyển sang phiên bản đó. Một rollout báo thành công cũng không tự bảo đảm các session cũ đã được tái tạo.
+A secret manager showing the latest version **does not mean** every process switched to it. A rollout reporting complete does not guarantee old sessions closed and reopened.
 
-## 4. Thứ tự ưu tiên cấu hình và nguy cơ drift
+## 4. Configuration Precedence and Drift Risks
 
-Ứng dụng có thể đọc cùng một tham số từ nhiều nguồn: mặc định trong image, config file, flags, environment variables, feature service, startup arguments hoặc runtime configuration. **Thứ tự ghi đè phụ thuộc framework và phiên bản**, không có quy tắc chung áp dụng cho mọi ứng dụng.
+Applications may read the same parameter from multiple sources: image defaults, config files, CLI flags, environment variables, feature services, startup args, or runtime configuration. **Override precedence depends on the framework and version**; no single rule governs all applications.
 
-### Ví dụ xung đột
+### Conflict Examples
 
-- Helm values ghi PAYMENT_ENDPOINT là endpoint vùng A.
-- Một env var được inject từ workload lại đặt endpoint vùng B.
-- Code có giá trị mặc định riêng khi biến không tồn tại.
-- Feature service trả override theo tenant khiến chỉ một nhóm khách chịu lỗi.
-- Sidecar/sync controller cập nhật file nhưng app vẫn giữ cấu hình trong bộ nhớ.
+- Helm values specify `PAYMENT_ENDPOINT` for region A.
+- A workload-injected env var sets region B's endpoint.
+- Code supplies its own hardcoded default when the variable is missing.
+- A feature service returns a per-tenant override, breaking only one customer group.
+- A sidecar/sync controller updates a file on disk while the app keeps the in-memory copy.
 
-### Quy trình xác định effective config
+### Process for Determining Effective Config
 
-1. Lấy **khóa cấu hình cần kiểm tra**, không lấy giá trị secret.
-2. Kiểm tra bảng precedence được ứng dụng/framework công bố trong runbook.
-3. Xác định revision/config version/feature cohort và container start time.
-4. So sánh những instance **lỗi** với instance **khỏe** trên cùng đường đi người dùng.
-5. Với giá trị không nhạy cảm, dùng cách đọc cấu hình hiệu lực đã được phê duyệt.
-6. Với secrets, chỉ quan sát **version ID/fingerprint được thiết kế an toàn**, tính hợp lệ/expiry và auth outcome; tránh dump plaintext hoặc hash tùy tiện gây fingerprint yếu/lộ thông tin.
-7. Kiểm tra tài liệu change và audit để tìm một nguồn ghi đè không mong muốn.
+1. Identify the **config key to inspect**, not the secret value.
+2. Check the precedence table documented for the app/framework in its runbook.
+3. Identify revision/config version/feature cohort and container start times.
+4. Compare **failing** instances against **healthy** ones along the same user path.
+5. For non-sensitive values, use an approved effective-config inspection method.
+6. For secrets, observe only **safely designed version IDs/fingerprints**, validity/expiry, and auth outcomes; avoid dumping plaintext or ad hoc hashing that weakens or leaks secrets.
+7. Review change records and audits to spot unintended override sources.
 
-**Đừng in toàn bộ environment của process.** Lệnh có khả năng hiển thị biến môi trường hoặc manifest hoàn chỉnh có thể làm lộ credential, token, tên hệ thống nhạy cảm. Trong incident, một bằng chứng “khóa X có mặt và revision Y đang dùng” thường đủ hơn việc thấy toàn bộ value.
+**Never print the entire process environment.** Commands dumping all env vars or full manifests can expose credentials, tokens, and sensitive internal endpoints. During an incident, evidence like "key X present and revision Y loaded" is usually safer and more useful than seeing raw values.
 
-## 5. Thiếu biến môi trường: startup fail hay lỗi âm thầm?
+## 5. Missing Environment Variables: Fail Fast or Fail Silently?
 
-Một biến bắt buộc không tồn tại có thể gây:
+A missing required variable can cause:
 
-1. **Fail fast:** app từ chối start, ghi tên khóa bị thiếu; container restart liên tục.
-2. **Implicit default:** app dùng endpoint/timeout mặc định không phù hợp production.
-3. **Partial behavior:** chỉ một code path gọi tới secret/endpoint mới báo lỗi khi có traffic.
-4. **Inconsistent replicas:** pod mới thiếu biến trong khi pod cũ vẫn dùng cấu hình từ trước.
-5. **Malformed value:** biến có mặt nhưng là chuỗi rỗng, sai scheme, sai unit, có khoảng trắng/newline hoặc bị quote theo cách không mong muốn.
+1. **Fail fast:** the app refuses to start, logs the missing key name, and enters a restart loop.
+2. **Implicit default:** the app silently uses an endpoint/timeout unsuitable for production.
+3. **Partial behavior:** only a specific code path referencing the secret/endpoint errors under traffic.
+4. **Inconsistent replicas:** new pods lack the variable while older pods keep running with prior config.
+5. **Malformed value:** the variable exists as an empty string, wrong URL scheme, wrong unit, unexpected whitespace/newlines, or bad quoting.
 
-### Ví dụ: một cấu hình có “giá trị mặc định” không nên có
+### Example: A Default That Should Never Exist
 
-Giả sử service xử lý thanh toán bắt buộc khai báo PAYMENT_PROVIDER_ENDPOINT và credential reference. Nếu env endpoint bị thiếu nhưng app tự chọn **sandbox/default public endpoint**, pod có thể vẫn Ready mà mọi giao dịch sai đích. Vì vậy một số cấu hình cần **validation bắt buộc và không có default production nguy hiểm**.
+Suppose a payment service requires `PAYMENT_PROVIDER_ENDPOINT` and a credential reference. If the endpoint env var is missing and the app falls back to a **sandbox/default public endpoint**, pods stay Ready while transactions hit the wrong destination. Critical settings require **strict startup validation with no dangerous production defaults**.
 
-### Lược đồ kiểm tra cấu hình
+### Configuration Validation Schema
 
-| Thuộc tính | Ý nghĩa | Ví dụ kiểm tra không lộ bí mật |
+| Property | Meaning | Non-Exposing Check Example |
 | --- | --- | --- |
-| **required** | Bắt buộc tồn tại. | Tên khóa có được inject? |
-| **non-empty** | Không được chỉ là chuỗi rỗng/whitespace. | Thông báo “invalid setting PAYMENT_ENDPOINT”, không log value. |
-| **type** | Boolean, duration, integer, enum, URL. | Validation có báo sai kiểu/khoảng giá trị không? |
-| **range** | Timeout, pool size, retry limit trong phạm vi cho phép. | Đối chiếu schema và profile tải. |
-| **referential** | Secret/path/key/endpoint có tồn tại đúng scope không? | Metadata refs và sync conditions. |
-| **credential validity** | Token/cert/key còn được chấp nhận. | Health/auth outcome và expiry metadata, không công bố bí mật. |
-| **compatibility** | App version hỗ trợ key/schema/secret version này không? | Compatibility matrix và canary. |
-| **safe default** | Bỏ trống có an toàn hay nên fail fast? | Policy theo nguy cơ nghiệp vụ. |
+| **required** | Must exist. | Is the key name injected? |
+| **non-empty** | Must not be blank/whitespace. | Log `"invalid setting PAYMENT_ENDPOINT"` without logging the value. |
+| **type** | Boolean, duration, integer, enum, URL. | Does validation report a type/range failure? |
+| **range** | Timeouts, pool sizes, retry caps within safe bounds. | Cross-check schema against load profile. |
+| **referential** | Secret/path/key/endpoint exists in the right scope. | Metadata refs and sync conditions. |
+| **credential validity** | Token/cert/key still accepted. | Health/auth outcomes and expiry metadata; never disclose secret. |
+| **compatibility** | App version supports this key/schema/secret version. | Compatibility matrix and canary checks. |
+| **safe default** | Is leaving blank safe, or should startup fail fast? | Policy aligned to business risk. |
 
-### Chú ý parsing
+### Parsing Pitfalls
 
-Trong manifest Kubernetes, **env.value** là chuỗi; trong các template YAML/Helm có thể phát sinh vấn đề ép kiểu hoặc quoting nếu viết sai. Một duration viết “30” có thể được hiểu là 30 giây hoặc mili-giây tùy thư viện. Đừng sửa giá trị bằng phỏng đoán; xác nhận schema và hành vi thực.
+In Kubernetes manifests, `env.value` is a string; YAML/Helm templates can trigger type coercion or quoting bugs. A duration written `"30"` may parse as 30 seconds or 30 milliseconds depending on the library. Never edit values by guessing—verify the schema and actual runtime behavior.
 
-## 6. Kubernetes: ConfigMap, Secret, env và volume là các cơ chế khác nhau
+## 6. Kubernetes: ConfigMaps, Secrets, `env`, and Volumes Behave Differently
 
-Kubernetes cho phép ứng dụng lấy cấu hình từ **literal env**, ConfigMap, Secret, files hoặc CSI/external integrations. Mỗi cơ chế có vòng đời cập nhật riêng.
+Kubernetes injects configuration via **literal `env`**, ConfigMaps, Secrets, mounted files, or CSI/external drivers. Each mechanism has its own update lifecycle.
 
-### Những điểm phải nhớ
+### Key Behaviors to Remember
 
-- **Secret** và **ConfigMap** là resource có namespace. Workload phải tham chiếu đúng resource và key.
-- **env.valueFrom.secretKeyRef/configMapKeyRef:** biến môi trường được xác định khi container được tạo; thay Secret/ConfigMap **không tự thay env trong process đang chạy**.
-- **envFrom:** tải nhiều key thành environment variables; key không phù hợp quy tắc tên env có thể bị bỏ qua kèm warning event tùy phiên bản/cơ chế.
-- **Secret/ConfigMap volume projection:** nội dung mounted file có thể được kubelet cập nhật sau một độ trễ, không phải cập nhật tức thì; **ứng dụng có reload file hay không là chuyện khác**.
-- **subPath mount:** container gắn file qua subPath thường **không nhận cập nhật projection tự động** theo cách volume thông thường.
-- **immutable Secret/ConfigMap:** khi được đặt immutable, không cập nhật data tại chỗ; chiến lược thay resource/references phụ thuộc runbook.
-- **Secret do controller tạo từ external source:** tồn tại thêm một tầng sync; controller health và status quan trọng ngang object cuối.
-- **Kubernetes Secret data được API biểu diễn base64**, không được phép coi cách biểu diễn này là mã hóa bảo mật.
+- **Secrets** and **ConfigMaps** are namespaced resources. Workloads must reference the exact resource and key.
+- **`env.valueFrom.secretKeyRef` / `configMapKeyRef`:** env vars are resolved at container creation; updating the Secret/ConfigMap later **does not update env vars in running processes**.
+- **`envFrom`:** loads multiple keys as env vars; keys invalid as env var names may be skipped with a warning event depending on version/mechanism.
+- **Secret/ConfigMap volume projection:** kubelet updates mounted files after a sync propagation delay, not instantaneously; **whether the app reloads the file is a separate question**.
+- **`subPath` mounts:** containers mounting a single file via `subPath` typically **do not receive automatic projection updates** like normal volume mounts.
+- **Immutable Secrets/ConfigMaps:** once marked immutable, data cannot be modified in place; replacing resources/references must follow the runbook.
+- **Secrets synced from external stores by a controller:** introduce an extra sync layer; controller health and conditions matter as much as the final Secret object.
+- **Kubernetes Secret `data` is base64-encoded by the API**, which must never be treated as cryptographic security.
 
-### Ví dụ tham chiếu Secret không chứa giá trị
+### Example Secret Reference Without Values
 
 ~~~yaml
-# Ví dụ mô tả cách tham chiếu; không chứa credential thật.
+# Illustrative reference example; contains no real credentials.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -206,26 +206,26 @@ spec:
                   key: api-token
 ~~~
 
-Đây chỉ là ví dụ về **tham chiếu**, không đủ để deploy vào production. Quyền đọc, rollout, Secret lifecycle, kiểm chứng và giới hạn môi trường phải được thiết kế thêm.
+This is only a **reference** illustration, not production-ready. Read permissions, rollout rules, Secret lifecycle, validation, and environment isolation must also be designed.
 
-### Thiếu Secret khác với Secret cũ
+### Missing Secret vs. Stale Secret
 
-| Quan sát | Khả năng | Điều kiểm tra |
+| Observation | Possibility | Checks |
 | --- | --- | --- |
-| Pod **CreateContainerConfigError**, event nói thiếu secret/key. | Container chưa nạp được env bắt buộc. | Namespace, tên resource/key, optional flag, sync condition. |
-| Pod **FailedMount** hoặc ContainerCreating lâu. | Volume/projection không mount được. | Events, pod spec, CSI/Secret provider status và quyền. |
-| Pod Running, logs báo “missing configuration”. | App không nhận đúng env/key hoặc validation sai. | Nguồn reference, tên key, container đúng, app config schema. |
-| Pod Running nhưng 401 sau rotation. | App vẫn dùng credential cũ hoặc phía provider không nhận credential mới. | Start time, reload/version, provider auth logs, revoke timeline. |
-| Một số pod hoạt động, số khác thất bại. | Drift giữa revisions/rollout, secret cache hoặc session cũ. | So version, pod age, rollout history, scope/vùng. |
+| Pod **`CreateContainerConfigError`**, event notes missing secret/key. | Container failed to resolve required env. | Namespace, resource/key name, `optional` flag, sync condition. |
+| Pod **`FailedMount`** or stuck in `ContainerCreating`. | Volume/projection could not mount. | Events, pod spec, CSI/Secret provider status, permissions. |
+| Pod Running, logs say "missing configuration." | App did not get expected env/key or validation failed. | Reference source, key name, right container, app config schema. |
+| Pod Running, 401s after rotation. | App still uses old credential or provider rejects new one. | Start time, reload/version, provider auth logs, revoke timeline. |
+| Some pods succeed, others fail. | Drift across revisions/rollout, secret cache, or old sessions. | Compare versions, pod age, rollout history, scope/region. |
 
-## 7. Thu bằng chứng Kubernetes mà không in giá trị bí mật
+## 7. Collecting Kubernetes Evidence Without Printing Secret Values
 
-Các lệnh bên dưới là **mẫu quan sát metadata và sự kiện**, dành cho người có quyền hợp lệ, đúng context/namespace. Không chạy mù quáng trong production. Output từ một số lệnh có thể chứa tên nội bộ, cấu hình không nhạy cảm hoặc thông tin định danh; chỉ chia sẻ theo kênh được phép.
+The commands below are **metadata and event observation examples** for authorized users in verified contexts/namespaces. Never run blindly in production. Output may contain internal names, non-sensitive config, or identifiers; share only sanitized excerpts on authorized channels.
 
-### Xác minh cluster, workload, pod và sự kiện
+### Verify Cluster, Workloads, Pods, and Events
 
 ~~~bash
-# Trước tiên xác nhận đúng môi trường.
+# First confirm the right environment.
 kubectl config current-context
 kubectl get deployments -n <namespace>
 kubectl get pods -n <namespace> -l app=<app-label> -o wide
@@ -233,12 +233,12 @@ kubectl describe pod <pod-name> -n <namespace>
 kubectl get events -n <namespace> --sort-by=.lastTimestamp
 ~~~
 
-**Lưu ý:** kubectl describe pod có thể hiển thị environment literals, resource references hoặc thông tin nội bộ; không copy nguyên kết quả vào chat rộng. Chỉ trích xuất dữ kiện cần thiết sau khi làm sạch. Không dùng **kubectl exec env**, **printenv**, **echo một biến secret**, hoặc dump đầy đủ manifest/pod YAML để “kiểm tra giá trị” khi chưa có quy trình đặc biệt và kiểm soát bảo mật.
+**Note:** `kubectl describe pod` can print literal env values, resource references, or internal details; never paste raw output into broad chat channels. Extract and sanitize only necessary facts. Never run **`kubectl exec ... env`**, **`printenv`**, **`echo $SECRET`**, or full Secret/Pod YAML dumps just to "check a value" outside special controlled security workflows.
 
-### Kiểm tra resource tồn tại bằng metadata, không trả về data
+### Check Resource Existence via Metadata Without Fetching Data
 
 ~~~bash
-# Chỉ xem metadata cơ bản và type, KHÔNG yêu cầu data của Secret.
+# Inspect basic metadata and type only; NEVER request Secret data.
 kubectl get secret <secret-name> -n <namespace> \
   -o custom-columns=NAME:.metadata.name,TYPE:.type
 
@@ -246,9 +246,9 @@ kubectl get configmap <configmap-name> -n <namespace> \
   -o custom-columns=NAME:.metadata.name
 ~~~
 
-Tên Secret/ConfigMap và việc nó tồn tại **không xác nhận** có đúng key/value hoặc process đã nạp nó. Muốn kiểm tra key presence, rotation version hoặc checksum cần **công cụ đã được phê duyệt có output che giá trị**, không in trường Secret data. Ngay cả tên key hoặc tài nguyên cũng có thể là thông tin nội bộ; tuân thủ RBAC.
+Knowing a Secret/ConfigMap exists **does not confirm** it holds the right key/value or that the process loaded it. Checking key presence, rotation version, or checksums requires **approved tooling that masks values**, never printing Secret `data`. Even resource or key names can be sensitive internal metadata; obey RBAC.
 
-### Kiểm tra rollout theo phiên bản và thời điểm
+### Check Rollout Versions and Timestamps
 
 ~~~bash
 kubectl rollout history deployment/<deployment-name> -n <namespace>
@@ -256,48 +256,48 @@ kubectl describe deployment <deployment-name> -n <namespace>
 kubectl get replicasets -n <namespace>
 ~~~
 
-Chú ý thời điểm rollout, image digest, pods thuộc ReplicaSet nào và **pod start time** so với lúc secret thay đổi. Một Deployment có desired replicas đạt không có nghĩa các phiên bản kết nối/auth giống nhau hoặc những session cũ đã được đóng.
+Compare rollout timing, image digests, which pods belong to which ReplicaSet, and **pod start times** against when the secret changed. A Deployment hitting desired replicas does not mean every pod shares the same auth config or that old sessions recycled.
 
-### Những lệnh và cách làm cần tránh
+### Commands and Practices to Avoid
 
-- **Không đọc Kubernetes Secret dạng YAML/JSON toàn phần để đưa lên chat:** dữ liệu base64 vẫn có thể giải mã và không an toàn.
-- **Không ghi credential vào shell history, terminal recording, issue, CI log hay status update.**
-- **Không dùng kubectl exec để in environment hoặc nội dung file token.**
-- **Không chuyển Secret sang ConfigMap** để “cho dễ debug”.
-- **Không mở rộng RBAC/IAM vô thời hạn** cho người chưa có quyền theo policy.
-- **Không tắt TLS verification/hostname validation** để làm lỗi chứng chỉ biến mất.
+- **Never pull full Kubernetes Secret YAML/JSON to paste into chat:** base64 is trivially decoded and unsafe.
+- **Never write credentials into shell history, terminal recordings, issues, CI logs, or status updates.**
+- **Never use `kubectl exec` to print env vars or token file contents.**
+- **Never move a Secret into a ConfigMap** to "make debugging easier."
+- **Never grant indefinite broad RBAC/IAM** to responders lacking policy authorization.
+- **Never disable TLS verification or hostname validation** to silence certificate errors.
 
-## 8. Quan sát secret manager, external sync và identity
+## 8. Observing Secret Managers, External Sync, and Identity
 
-Không phải mọi lỗi secret đều nằm ở Kubernetes. Ứng dụng có thể nhận bí mật trực tiếp qua SDK, sidecar, CSI driver hoặc một External Secrets controller.
+Not all secret errors originate in Kubernetes. Applications may fetch secrets directly via SDKs, sidecars, CSI drivers, or an External Secrets controller.
 
-### Ba đường nạp phổ biến
+### Three Common Injection Paths
 
-| Đường nạp | Điểm kiểm tra | Nguy cơ đặc thù |
+| Delivery Path | Checkpoints | Specific Risks |
 | --- | --- | --- |
-| **Build/deploy injection** | CI/CD metadata, secret reference, revision/rollout. | Secret vô tình đi vào build artifact hoặc log; app cần restart để cập nhật. |
-| **Controller đồng bộ vào Kubernetes Secret** | External source version, sync conditions, status timestamp, object metadata. | Source mới nhưng sync controller lỗi, namespace sai hoặc permission bị từ chối. |
-| **SDK/sidecar/CSI đọc nguồn động** | Identity, provider availability, token lease, cache TTL, refresh/reload status. | SDK cache bản cũ, sidecar không đồng bộ, file được đổi nhưng app không reload. |
+| **Build/deploy injection** | CI/CD metadata, secret references, revision/rollout. | Secrets accidentally baked into build artifacts or logs; app needs restart to update. |
+| **Controller syncing into Kubernetes Secret** | External source version, sync conditions, status timestamps, object metadata. | Source updated while sync controller fails, targets wrong namespace, or hits permission denied. |
+| **SDK/sidecar/CSI dynamic reads** | Identity, provider availability, token leases, cache TTL, refresh/reload status. | SDK caches stale version, sidecar out of sync, file updates while app skips reload. |
 
-### Tín hiệu đáng tin hơn việc chỉ “có secret”
+### Signals More Reliable Than "The Secret Exists"
 
-1. **Secret source health:** nhà cung cấp secrets có phục vụ được không?
-2. **Identity/authz:** service account/IAM có quyền đọc đúng path/version?
-3. **Sync success:** controller có cập nhật gần đây, không ở trạng thái Error?
-4. **Version marker:** workload có ghi nhận ID phiên bản được nạp *theo cách được thiết kế an toàn*?
-5. **Load/reload confirmation:** process có nhận event hoặc restart đúng lúc?
-6. **Dependency auth outcome:** kết nối mới có xác thực thành công không?
-7. **Scope:** lỗi chỉ trên một cluster, namespace, region, pod hoặc cohort?
+1. **Secret source health:** is the secret provider healthy and reachable?
+2. **Identity/authz:** does the service account/IAM role have read access to the exact path/version?
+3. **Sync success:** did the controller sync recently without `Error` conditions?
+4. **Version marker:** does the workload report its loaded version ID *via a safely designed marker*?
+5. **Load/reload confirmation:** did the process receive a reload event or restart as needed?
+6. **Dependency auth outcome:** do new connections authenticate successfully?
+7. **Scope:** are failures confined to one cluster, namespace, region, pod, or cohort?
 
-### Không nhầm quyền của người điều tra với quyền của ứng dụng
+### Do Not Confuse Responder Permissions with Application Permissions
 
-Một operator có quyền xem metadata Secret trên Kubernetes chưa chắc process được phép đọc source secret manager. Ngược lại, workload có thể đọc được secret nhưng người trực không được quyền xem value. Đây có thể là **thiết kế phân quyền đúng**, không phải lỗi. Điều tra dựa vào metadata, audit và kiểm thử có kiểm soát, không yêu cầu cấp quyền đọc plaintext cho toàn bộ bridge.
+An operator permitted to view Kubernetes Secret metadata does not guarantee the running process can read the external secret manager. Conversely, a workload may read secrets that on-call engineers are forbidden from viewing. This can be **intentional privilege separation**, not a bug. Investigate via metadata, audits, and controlled checks rather than demanding plaintext read access for the entire bridge.
 
-## 9. Rotation: thay bí mật là thay đổi phân tán theo thời gian
+## 9. Rotation: Changing Secrets Is a Time-Distributed Change
 
-**Credential rotation** thường gồm tạo phiên bản mới, cập nhật nơi sử dụng, xác minh kết nối, rồi mới thu hồi phiên bản cũ. Nếu đảo thứ tự, ứng dụng còn dùng phiên bản cũ có thể ngừng xác thực.
+**Credential rotation** typically involves creating a new version, updating consumers, verifying connectivity, and only then revoking the old version. Reversing this order breaks authentication for consumers still holding the old credential.
 
-### Quy trình có giai đoạn chồng lấn khi hệ thống hỗ trợ
+### Overlap Flow Where Supported by the System
 
 ~~~mermaid
 sequenceDiagram
@@ -306,235 +306,235 @@ sequenceDiagram
     participant P as DB / API Provider
     participant A as App Consumers
     participant V as Verifier
-    IC->>S: Tạo credential version mới có audit
-    IC->>P: Kích hoạt khả năng chấp nhận phiên bản mới
-    Note over S,P: Giữ credential cũ còn hợp lệ trong cửa sổ overlap được duyệt
-    S-->>A: Sync / refresh / rollout từng cohort
-    A->>P: Kết nối mới bằng credential mới
+    IC->>S: Create new credential version with audit
+    IC->>P: Enable acceptance of new version
+    Note over S,P: Keep old credential valid during approved overlap window
+    S-->>A: Sync / refresh / roll out per cohort
+    A->>P: Open new connections with new credential
     P-->>V: Auth success + business outcome
-    V-->>IC: Xác nhận các consumer thuộc scope đã chuyển
-    IC->>P: Thu hồi credential cũ theo approval và điều kiện
-    V-->>IC: Kiểm tra không còn consumer hợp lệ dùng bản cũ
+    V-->>IC: Confirm scoped consumers have switched
+    IC->>P: Revoke old credential per approval and criteria
+    V-->>IC: Verify no legitimate consumer still uses old version
 ~~~
 
-**Không phải provider nào hỗ trợ đồng thời hai credentials** hoặc cho phép xem rõ phiên bản đang dùng. Với những hệ thống chỉ có một password, cần chiến lược rotation riêng: có thể dùng tài khoản song song, blue/green identity, maintenance window, phối hợp reset và rollback có điều kiện. **Không giả định overlap luôn khả thi.**
+**Not every provider supports two active credentials simultaneously** or exposes which version is in use. Systems allowing only one active password require dedicated strategies: parallel accounts, blue/green identities, maintenance windows, coordinated resets, and conditional fallbacks. **Never assume overlap is always possible.**
 
-### Bảng kiểm soát từng giai đoạn
+### Stage Control Table
 
-| Giai đoạn | Cần có bằng chứng | Điểm dừng |
+| Stage | Required Evidence | Stop Condition |
 | --- | --- | --- |
-| Chuẩn bị | Danh sách consumers, quyền, expiry, dependency, rollback plan. | Không rõ workload nào dùng credential cũ. |
-| Tạo bản mới | Version ID, audit, policy quyền và nơi lưu hợp lệ. | Secret được tạo nhầm scope hoặc lộ qua log. |
-| Kích hoạt ở provider | Provider chấp nhận phiên bản mới, phạm vi chính xác. | Provider chưa cập nhật nhưng muốn chuyển app. |
-| Phân phối | Sync status, file/env rollout, application reload/canary. | Phần lớn consumer vẫn ở version cũ. |
-| Kiểm chứng | Auth success, transaction correctness, không tăng lỗi. | Canaries lỗi hoặc chỉ metric health nội bộ xanh. |
-| Revoke bản cũ | Tất cả consumers cần chuyển đã xác nhận, approval, kế hoạch khôi phục. | Còn job/worker/region sử dụng bản cũ. |
-| Hậu kiểm | Không có 401/403/TLS mới; audit và expiry đúng. | Lỗi trở lại sau refresh token hoặc connection recycle. |
+| Preparation | Consumer inventory, permissions, expiry, dependencies, rollback plan. | Unclear which workloads use the old credential. |
+| Create new version | Version ID, audit trail, valid permission policy and storage. | Secret created in wrong scope or leaked in logs. |
+| Activate at provider | Provider accepts new version within exact scope. | Provider not updated yet while trying to switch app. |
+| Distribute | Sync status, file/env rollout, app reload/canary. | Majority of consumers still on old version. |
+| Verify | Auth success, transaction correctness, no error spike. | Canaries fail or only internal health metrics are green. |
+| Revoke old version | All required consumers verified, approval, recovery plan. | Jobs/workers/regions still rely on old version. |
+| Post-check | No new 401/403/TLS errors; audit and expiry right. | Errors return after token refresh or connection recycle. |
 
-**Revoke có thể không hoàn tác như rollback ứng dụng.** Khi credential đã bị thu hồi, việc quay lại manifest cũ có thể chỉ đưa ứng dụng về trạng thái đang dùng secret không còn hợp lệ. Khi đó cần **cấp lại phiên bản được phép hoặc thay credential khác**, không tự tái sử dụng bí mật đã lộ/đã revoke.
+**Revocation is often not reversible like an app rollback.** Once a credential is revoked, rolling back to an old manifest may simply restore an app pointing at a dead secret. You must **issue an authorized new version or rotate again**, never reuse compromised or revoked credentials.
 
-## 10. Các cơ chế làm rotation “không đồng thời”
+## 10. Mechanisms Making Rotation Non-Simultaneous
 
-### Env injection và pod lifecycle
+### Env Injection and Pod Lifecycle
 
-Với biến môi trường được inject lúc khởi chạy container, app đã nạp value vào process. Sửa Kubernetes Secret sau đó **không đổi environment của process đang chạy**. Muốn dùng bản mới có thể cần rollout/restart được kiểm soát theo policy, bảo đảm đủ capacity và điều kiện của ứng dụng. Không giả định chỉ xóa mọi pod là an toàn.
+For env vars injected at container startup, the app reads values into process memory. Updating the Kubernetes Secret later **does not update running process environments**. Applying the new version requires a controlled rollout/restart per policy with adequate capacity and application safety checks. Never assume deleting all pods is safe.
 
-### Projected files và reload
+### Projected Files and Reloads
 
-Mounted Secret volume có thể nhận dữ liệu cập nhật **sau độ trễ đồng bộ**, nhưng app có thể:
-- Chỉ đọc file ở startup rồi giữ trong memory.
-- Theo dõi filesystem watch và reload, nhưng watcher không xử lý tốt atomic symlink updates.
-- Dùng TLS context/connection pool cũ cho session lâu dài.
-- Đọc qua subPath mount nên không nhận update tự động.
-- Nạp file mới nhưng logic validation fail, giữ bản cũ hoặc crash.
+Mounted Secret volumes receive updates **after a sync delay**, yet apps may:
+- Read the file only at startup and cache it in memory.
+- Watch the filesystem for reloads, yet mishandle atomic symlink swaps.
+- Keep old TLS contexts or connection pools for long-lived sessions.
+- Mount via `subPath`, preventing automatic projection updates.
+- Read the new file, fail validation, and either keep the stale copy or crash.
 
-Vì vậy kiểm chứng cần cả **file/materialization metadata** lẫn **runtime reload outcome** và kết nối mới.
+Verification therefore requires both **file/materialization metadata** and **runtime reload outcomes** plus new connections.
 
-### Token/credential caching
+### Token/Credential Caching
 
-SDK có thể lưu token đến gần expiry, hoặc service có long-lived connection vẫn đang được xác thực bởi credential cũ. Đôi khi authentication errors chỉ xuất hiện **khi connection pool recycle**, vài giờ sau rotation. Cần quan sát cả **new connections**, token refresh và cohort pod già/trẻ.
+SDKs may cache tokens until near expiry, or services may hold long-lived authenticated connections on old credentials. Authentication errors can emerge **hours after rotation when connection pools recycle**. Watch **new connections**, token refreshes, and older vs. newer pod cohorts.
 
-### Thời gian và chứng chỉ
+### Time and Certificates
 
-Một chứng chỉ/token có thể bị từ chối vì **expiry, not-yet-valid, clock skew, hostname, issuer, audience, CA chain hoặc revocation**. Không tự sửa bằng cách tắt kiểm tra TLS hay vô hiệu thời hạn. Kiểm tra metadata và đồng bộ thời gian theo cách hợp lệ, gọi Security/IAM khi cần.
+Certificates/tokens can be rejected for **expiry, not-yet-valid, clock skew, hostname, issuer, audience, CA chain, or revocation**. Never bypass by disabling TLS verification or validity checks. Inspect metadata and sync clocks properly, engaging Security/IAM as needed.
 
-## 11. Quy trình nhận diện tác động trong Incident Command
+## 11. Impact Identification in Incident Command
 
-Cấu hình sai có thể gây **không khởi động**, **lỗi một nhánh chức năng** hoặc **sai hành vi nghiệp vụ dù service báo khỏe**. IC phải xếp ưu tiên theo mức độ ảnh hưởng thực.
+Misconfigurations can cause **startup failure**, **partial feature errors**, or **silent wrong business behavior while the service reports healthy**. The IC must prioritize by real impact.
 
-| Triệu chứng | Nguy cơ | Dữ kiện đầu tiên |
+| Symptom | Risk | First Facts Needed |
 | --- | --- | --- |
-| 100% pods bản mới không start do secret reference. | Mất capacity nhanh khi rollout. | Ready/desired, pod events, ReplicaSets và blast radius. |
-| Một vùng trả 401/403 sau rotation. | Phụ thuộc xác thực chéo vùng; partial outage. | Auth outcome theo vùng/version/pod age. |
-| Chỉ các kết nối mới lỗi TLS sau cert update. | Kết nối cũ che sự cố, hồi phục có thể chưa bền. | Handshake success, cert chain/expiry metadata, connection recycle. |
-| App dùng endpoint sai nhưng 200 OK. | Ghi/đọc nhầm hệ thống hoặc môi trường, nguy cơ dữ liệu. | Business reconciliation, destination identity, audit metadata. |
-| Token refresh lỗi mỗi 60 phút. | Gián đoạn theo chu kỳ, khó phát hiện khi canary ngắn. | Refresh timing, TTL, issuer, credential source version. |
-| Worker còn chạy nhưng không thể đọc secret. | Queue lag, retry storm và công việc tồn. | Secret manager permission/availability, queue metrics. |
+| 100% of new-version pods fail to start on secret ref. | Rapid capacity loss during rollout. | Ready/desired, pod events, ReplicaSets, blast radius. |
+| One region returns 401/403 post-rotation. | Cross-region auth dependency; partial outage. | Auth outcomes by region/version/pod age. |
+| Only new connections fail TLS after cert update. | Old connections mask outage; recovery may be fragile. | Handshake success, cert chain/expiry metadata, connection recycle. |
+| App hits wrong endpoint while returning 200 OK. | Reads/writes hit wrong environment; data corruption risk. | Business reconciliation, destination identity, audit metadata. |
+| Token refresh fails every 60 minutes. | Periodic outages missed by short canaries. | Refresh timing, TTL, issuer, credential source version. |
+| Workers stay Running while failing to read secrets. | Queue lag, retry storms, stuck backlogs. | Secret manager permissions/availability, queue metrics. |
 
-### Câu hỏi cần trả lời ngay
+### Questions to Answer Immediately
 
-1. Người dùng thấy lỗi gì: login, checkout, tạo đơn, đọc dữ liệu, batch hay tích hợp?
-2. Có dấu hiệu sai dữ liệu, lộ secret, đăng nhập trái phép hay chỉ outage?
-3. Tác động theo **version/region/tenant/cohort** ra sao?
-4. Sự cố tương quan với thay đổi config/secret/permission/cert nào?
-5. Có thể **giữ phiên bản/instance khỏe** an toàn trong khi điều tra không?
-6. Ai có quyền tạo/rotate/revoke secret; ai kiểm chứng nghiệp vụ; ai duyệt emergency change?
-7. Trường hợp nào phải kích hoạt **Security Incident Response** ngoài incident dịch vụ?
+1. What user errors occur: login, checkout, order creation, reads, batches, or integrations?
+2. Are there signs of corrupted data, leaked secrets, unauthorized logins, or purely outage?
+3. How does impact split by **version/region/tenant/cohort**?
+4. Does the onset correlate with any config/secret/permission/cert change?
+5. Can **healthy versions/instances be preserved** safely during investigation?
+6. Who holds authority to create/rotate/revoke secrets, verify business state, and approve emergency changes?
+7. When must a **Security Incident Response** run alongside the service incident?
 
-**Định SEV theo chính sách tổ chức** và tiêu chí SLO/nghiệp vụ, không theo việc “secret lỗi” hay “pod vẫn Ready”.
+**Set SEV per organizational policy** and SLO/business criteria—not from "secret broken" or "pod still Ready."
 
-## 12. Phân định vai trò và quyền trong sự cố cấu hình
+## 12. Defining Roles and Authority in Configuration Incidents
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Incident Commander (IC)** | Tuyên bố/tái phân cấp incident, tác động, mục tiêu, phân vai, checkpoint, điều phối escalation và Comms. |
-| **Technical Lead (TL)** | Tổng hợp giả thuyết, phân biệt tầng sai, đánh giá biện pháp, blast radius, điều kiện dừng và recovery DoD. |
-| **Application/Service Owner** | Cấu hình cần thiết, precedence, validation, startup/reload behavior, feature flags và dependency. |
-| **Platform/Delivery Owner** | Deployment/ReplicaSet/ConfigMap/Secret references, GitOps/pipeline, sync/rollout và Ready capacity. |
-| **IAM/Secrets/Security Owner** | Quyền đọc, credential version, revoke/rotate, audit, tác động an toàn thông tin và đánh giá rủi ro. |
-| **DB/External Provider Owner** | Trạng thái chấp nhận credential, TLS, kết nối, quotas, permissions, contract và tác động dữ liệu. |
-| **Operator** | Preflight target, thực thi thay đổi có quyền, ghi audit và rollback/fallback theo plan. |
-| **Business/Payments/Support Owner** | Đối soát giao dịch, phân loại tickets, luồng người dùng và mức rủi ro nghiệp vụ. |
-| **Communications Lead** | Truyền thông điều đã kiểm chứng, lịch cập nhật, thông điệp duyệt theo người nhận. |
-| **Scribe/Timekeeper** | Timeline, config/secret version markers không nhạy cảm, decision, approver, tasks và mốc. |
+| **Incident Commander (IC)** | Declare/reclassify incident, impact, objective, role assignments, checkpoints, escalations, and Comms. |
+| **Technical Lead (TL)** | Synthesize hypotheses, pinpoint broken layer, evaluate mitigations, blast radius, stop conditions, recovery DoD. |
+| **Application/Service Owner** | Required config, precedence, validation, startup/reload behavior, feature flags, dependencies. |
+| **Platform/Delivery Owner** | Deployment/ReplicaSet/ConfigMap/Secret references, GitOps/pipelines, sync/rollouts, Ready capacity. |
+| **IAM/Secrets/Security Owner** | Read permissions, credential versions, revoke/rotate, audits, security impact, risk assessment. |
+| **DB/External Provider Owner** | Credential acceptance state, TLS, connections, quotas, permissions, contracts, data impact. |
+| **Operator** | Preflight targets, execute authorized changes, record audits and planned rollback/fallback. |
+| **Business/Payments/Support Owner** | Transaction reconciliation, ticket triage, user flows, business risk levels. |
+| **Communications Lead** | Communicate verified facts, update schedule, audience-approved messaging. |
+| **Scribe/Timekeeper** | Timeline, non-sensitive config/secret version markers, decisions, approvers, tasks, checkpoints. |
 
-### Ranh giới thẩm quyền
+### Authority Boundaries
 
-IC có quyền điều phối, nhưng **không tự có quyền xem giá trị secret**, mở rộng IAM hoặc chấp thuận rủi ro dữ liệu vượt cấp. App TL có thể nhận định app cần reload, nhưng không nhất thiết được rotate credential ở phía provider. Operator thực thi chỉ trong scope được phép. Security/Privacy cần tham gia nếu có **nghi lộ bí mật**, không chỉ khi hệ thống đã bị tấn công.
+The IC holds coordination authority, yet **does not gain permission to read secret values**, expand IAM, or accept out-of-band data risks. The App TL may determine a reload is needed without having authority to rotate provider credentials. Operators execute strictly within approved scope. Engage Security/Privacy whenever **secret exposure is suspected**, not only when exploitation is confirmed.
 
-### Không biến incident bridge thành nơi trao credential
+### Never Turn the Incident Bridge into a Credential Exchange
 
-Để kiểm tra có đủ quyền, hãy dùng **một người được ủy quyền** kiểm tra trong hệ thống secrets và chỉ báo trạng thái đã được làm sạch: “Secret reference tồn tại, version đang active, quyền của workload hợp lệ; phía provider chưa chấp nhận login mới”. Không chép giá trị vào ticket, Slack, email, status page hay lệnh shell hiển thị.
+To check permissions, have **one authorized person** inspect the secret store and report only sanitized status: "Secret reference exists, version active, workload permission valid; provider rejects new logins." Never paste secret values into tickets, Slack, email, status pages, or echoed shell commands.
 
-## 13. Quy trình triage có thứ tự và phản chứng
+## 13. Ordered Triage and Falsification Flow
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng lỗi sau thay đổi config/secret"] --> B["Xác định tác động, scope, SEV và source of truth"]
-    B --> C{"Container có start không?"}
-    C -- "Không" --> D["Events: missing key/ref, mount, config validation, auth to secret source"]
-    C -- "Có" --> E["Auth/TLS/endpoint behavior, process config version, business outcome"]
-    D --> F["So reference, namespace, schema, controller sync"]
-    E --> G{"Auth/TLS error hay logic sai?"}
+    A["App errors after config/secret change"] --> B["Determine impact, scope, SEV, and source of truth"]
+    B --> C{"Did containers start?"}
+    C -- "No" --> D["Events: missing key/ref, mount, config validation, auth to secret source"]
+    C -- "Yes" --> E["Auth/TLS/endpoint behavior, process config version, business outcome"]
+    D --> F["Compare references, namespace, schema, controller sync"]
+    E --> G{"Auth/TLS error or wrong logic?"}
     G -- "Auth/TLS" --> H["Expiry/permissions/issuer/audience/cert chain/rotation overlap"]
-    G -- "Logic/routing" --> I["Precedence, flag, endpoint, config drift và cohort"]
-    F --> J["Tìm tầng sai: source → sync → load → dependency"]
+    G -- "Logic/routing" --> I["Precedence, flags, endpoints, config drift, cohorts"]
+    F --> J["Pinpoint broken layer: source -> sync -> load -> dependency"]
     H --> J
     I --> J
-    J --> K{"Mitigation có quyền, an toàn dữ liệu và phạm vi?"}
-    K -- "Chưa" --> L["Ghi blocker, gọi approver/SME, bảo vệ hệ thống"]
+    J --> K{"Authorized, data-safe, scoped mitigation available?"}
+    K -- "Not yet" --> L["Log blocker, page approver/SME, protect system"]
     L --> J
-    K -- "Có" --> M["Preflight, approval, canary, change có guardrail"]
-    M --> N["Verify: startup + connection mới + SLO + nghiệp vụ"]
-    N --> O{"Đạt và không còn consumer dùng bản lỗi?"}
-    O -- "Không" --> J
-    O -- "Có" --> P["IC chuyển trạng thái, ghi follow-up/postmortem"]
+    K -- "Yes" --> M["Preflight, approval, canary, guarded change"]
+    M --> N["Verify: startup + new connections + SLO + business flows"]
+    N --> O{"Passed with no consumers left on bad version?"}
+    O -- "No" --> J
+    O -- "Yes" --> P["IC updates status, logs follow-up/postmortem"]
 ~~~
 
-### Các bước cần giữ ngay cả khi khẩn cấp
+### Steps to Uphold Even in Emergencies
 
-1. **Định danh thay đổi:** đổi key, value format, secret version, quyền, endpoint hay certificate? Với secret chỉ mô tả metadata an toàn.
-2. **Tìm source và phạm vi:** một region hay tất cả; process startup trước hay sau rotation; service account nào.
-3. **Phân biệt không load được với load sai:** có missing key/startup error hay app đã nạp nhưng auth failed?
-4. **Phản chứng:** instance khỏe dùng cùng secret version? Provider health có ổn? Có policy/IAM thay đổi?
-5. **Lựa chọn:** rollback config, reissue credential, refresh process, canary hoặc degrade mode; cân nhắc hậu quả.
-6. **Approval và thực thi:** đúng người duyệt, đúng workload/cluster/version, guardrail rõ.
-7. **Kiểm chứng:** connection mới, phiên làm việc lâu, transaction và SLO; không chỉ pod Ready.
+1. **Identify the change:** key, value format, secret version, permissions, endpoint, or certificate? Describe secrets solely via safe metadata.
+2. **Find source and scope:** one region or all; processes started before or after rotation; which service account.
+3. **Separate "failed to load" from "loaded wrong":** missing key/startup error vs. app loaded config yet auth failed?
+4. **Check counter-evidence:** do healthy instances use the same secret version? Is provider healthy? Did IAM/policy change?
+5. **Choose options:** config rollback, reissue credential, controlled process refresh, canary, or degrade mode, weighing consequences.
+6. **Approve and execute:** right approver, exact workload/cluster/version, explicit guardrails.
+7. **Verify:** new connections, long-lived sessions, transactions, and SLOs—never pod Ready alone.
 
-## 14. Những lỗi cấu hình có thể giả dạng lỗi ứng dụng khác
+## 14. Configuration Errors That Mimic Other Application Bugs
 
-| Triệu chứng | Dễ nhầm với | Cách phân biệt |
+| Symptom | Often Mistaken For | How to Distinguish |
 | --- | --- | --- |
-| App crash loop sau deploy. | Code regression hoặc OOM. | Previous logs chỉ tên env thiếu, Kubernetes secret reference/mount events. |
-| CPU thấp, thread pool đầy vì DB acquire. | Deadlock nội bộ. | DB auth failures sau credential rotation, connection pool wait và timeout. |
-| API 500 ở vài pod, rest khỏe. | Hạ tầng node lỗi. | Config version/pod age/revision khác nhau; node metrics bình thường. |
-| HTTP 403 từ object storage. | ACL của dữ liệu người dùng. | Workload identity/role binding, token audience/expiry và audit theo service identity. |
-| TLS handshake failures. | Lỗi network ngẫu nhiên. | Cert expired/chain/hostname/trust metadata và mốc rotation. |
-| Worker queue lag sau secret rotation. | Thiếu worker hoặc throughput giảm. | New connection auth reject, retries/backoff; worker vẫn Running. |
-| Một tính năng trả dữ liệu sai. | Bug logic release. | Flag/config precedence theo cohort; endpoint môi trường sai. |
+| App crash loops after deploy. | Code regression or OOM. | Previous logs name missing env var; Kubernetes shows secret ref/mount events. |
+| Low CPU, thread pool full waiting on DB acquire. | Internal deadlock. | DB auth failures post-rotation, connection pool waits and timeouts. |
+| API 500 on a few pods, rest healthy. | Bad host/node. | Differing config versions, pod ages, or revisions; node metrics normal. |
+| HTTP 403 from object storage. | User data ACL bug. | Workload identity/role binding, token audience/expiry, service-identity audit. |
+| TLS handshake failures. | Random network glitch. | Cert expiry/chain/hostname/trust metadata and rotation timestamps. |
+| Worker queue lag after secret rotation. | Under-provisioned workers or throughput drop. | New connection auth rejections, retries/backoff; workers still Running. |
+| One feature returns wrong data. | Release logic bug. | Per-cohort flag/config precedence; wrong environment endpoint. |
 
-Đừng sửa **thread pool, memory limit, network route hoặc code** trước khi đã loại trừ thay đổi cấu hình liên quan. Đồng thời cũng không quy tất cả 401 cho secret: có thể là lỗi phía provider, access policy hoặc dữ liệu request không hợp lệ.
+Do not tune **thread pools, memory limits, network routes, or application code** before ruling out related config changes. Equally, do not blame every 401 on secrets—check provider errors, access policies, and invalid request inputs.
 
-## 15. Chọn mitigation đúng loại lỗi
+## 15. Selecting Mitigation for Each Failure Type
 
-| Lỗi đã có bằng chứng | Lựa chọn cần đánh giá | Điều kiện và rủi ro |
+| Evidenced Fault | Option to Evaluate | Conditions and Risks |
 | --- | --- | --- |
-| Missing env/key sau một release mới. | Tạm dừng rollout; sửa reference/cấu hình và phát hành lại có kiểm soát, hoặc giữ revision khỏe. | Schema/config compatibility, blast radius, approval, Ready capacity. |
-| Secret được tạo sai namespace hoặc sai tên. | Sửa mapping/sync source có quyền, tránh copy thủ công plaintext. | Phân quyền namespace, audit, nguồn chuẩn; tránh nhiều bản sao khó rotate. |
-| Secret version mới chưa đến process. | Kiểm tra sync/reload; canary controlled restart/rollout nếu cơ chế env cần. | Session, cache warmup, capacity và thứ tự chuyển consumer. |
-| Credential cũ bị revoke quá sớm. | Cấp/đồng bộ credential hợp lệ mới, cập nhật consumers; phối hợp provider/owner. | Không tự bật lại credential bị nghi lộ; rollback manifest có thể vô hiệu. |
-| Service account mất quyền đọc. | Điều tra IAM/RBAC change, phục hồi đúng least privilege. | Không cấp wildcard admin để giải quyết nhanh; xem rủi ro bảo mật. |
-| Token/certificate hết hạn. | Rotate/reissue theo authority, validate chain và ứng dụng reload đúng cách. | Không tắt TLS validation; tránh đổi nhầm key/cert hoặc CA. |
-| External secret sync lỗi. | Khôi phục controller/source/identity, kiểm tra status rồi materialization. | Không tạo Secret tay ngoài source chuẩn khiến drift kéo dài. |
-| Feature flag sai cohort hoặc endpoint. | Đóng/đổi flag trong scope được duyệt, cô lập nhóm tác động. | Thay đổi luồng nghiệp vụ, giao dịch đang xử lý, config propagation delay. |
-| Nghi secret đã lộ. | Kích hoạt Security Incident Response, cô lập truy cập và rotation có kiểm soát. | Không phá chứng cứ, không tái sử dụng secret bị compromise. |
-| Chưa xác định nguồn lỗi. | Thu metadata, audit và telemetry, giữ revision khỏe; dùng biện pháp đã ủy quyền. | Không “thử” đổi hàng loạt secrets hoặc tắt authentication. |
+| Missing env/key after new release. | Pause rollout; fix reference/config and re-deploy cleanly, or keep healthy revision. | Schema/config compatibility, blast radius, approval, Ready capacity. |
+| Secret created in wrong namespace or name. | Fix mapping/sync source via authority; avoid manual plaintext copies. | Namespace RBAC, audit, source of truth; avoid duplicate copies hard to rotate. |
+| New secret version has not reached processes. | Verify sync/reload; canary controlled restart/rollout if env injection requires it. | Sessions, cache warmup, capacity, consumer switch order. |
+| Old credential revoked prematurely. | Issue/sync valid new credential, update consumers; coordinate with provider/owner. | Never re-enable compromised creds; manifest rollback may fail. |
+| Service account lost read permission. | Inspect IAM/RBAC change, restore least-privilege access. | Never grant wildcard admin for speed; weigh security risk. |
+| Token/certificate expired. | Rotate/reissue via authority, validate chain, reload app properly. | Never disable TLS validation; avoid mismatched key/cert or CA. |
+| External secret sync broken. | Restore controller/source/identity, check status then materialization. | Avoid manual Secrets bypassing source of truth and prolonging drift. |
+| Feature flag wrong cohort or endpoint. | Disable/update flag in approved scope; isolate affected cohort. | In-flight business flows, pending transactions, propagation delay. |
+| Suspected secret exposure. | Trigger Security Incident Response, contain access, controlled rotation. | Preserve evidence; never reuse compromised secrets. |
+| Fault source still unclear. | Gather metadata, audit, and telemetry; preserve healthy revisions; use pre-authorized steps. | Never "try" bulk secret edits or disabling auth. |
 
-### Ưu tiên tính đúng đắn trước “green dashboard”
+### Correctness Before a "Green Dashboard"
 
-Nếu cấu hình sai **payment endpoint** khiến ứng dụng gửi giao dịch sang nhầm môi trường, việc làm pod Ready trở lại chưa đủ; phải xác định giao dịch nào bị ghi sai và cần đối soát. Nếu xác thực đang thất bại, có thể giảm tải/giới hạn chức năng trước khi chọn rollback; tuyệt đối không gửi giao dịch thật tới test/sandbox endpoint chỉ để tránh error rate.
+If a misconfigured **payment endpoint** routes live transactions to a test environment, getting pods back to Ready is not enough; identify every misrouted transaction for reconciliation. When auth fails, throttling or limiting functionality may beat rolling back; never route production transactions to a test/sandbox endpoint just to suppress error rates.
 
-### Dừng rollout hay rollback?
+### Pause Rollout or Roll Back?
 
-**Pause rollout** có thể ngăn phiên bản lỗi lan rộng nhưng không làm các pod đã triển khai tự khỏe. **Rollback application** có thể không khôi phục được nếu nguyên nhân là secret bị revoke, migration không tương thích hoặc source configuration bị sửa độc lập. TL phải đánh giá **app + config + credential + dependency** như một tập trạng thái, không coi image version là toàn bộ sự thật.
+**Pausing a rollout** stops bad versions from spreading without healing already-deployed pods. **Rolling back the app** fails if the real cause is a revoked secret, an incompatible migration, or an out-of-band config edit. The TL must treat **app + config + credential + dependency** as one coupled state rather than assuming image tags tell the whole story.
 
-## 16. Decision brief, phê duyệt và change-in-flight
+## 16. Decision Briefs, Approvals, and In-Flight Changes
 
-Bất kể thay đổi là chỉnh env, Secret reference, IAM role, feature flag, cert hay rollout, cần biết **ai có quyền** và **có điều kiện dừng không**. Một người có quyền điều phối incident không tự có quyền rotate secret manager hay mở IAM.
+Whether editing env vars, Secret references, IAM roles, feature flags, certs, or rollouts, clarify **who holds approval authority** and **what triggers stopping**. Incident coordination authority does not confer authority to rotate secret managers or widen IAM.
 
-### Mẫu decision brief — không có secret value
+### Sample Decision Brief — No Secret Values
 
 ~~~text
 DECISION REQUEST: DR-019 | INC-2026-091 | 10:25 ICT
-Mục tiêu: khôi phục checkout API auth, không làm gián đoạn giao dịch đang chạy.
-Tác động: 401 khi kết nối mới tới payment provider tại region-a;
-          pod cũ còn session hoạt động, tỷ lệ giao dịch thất bại tăng.
-Đã xác minh: provider vừa kích hoạt credential version V2.
-               App region-a một phần process vẫn dùng V1.
-Chưa rõ: toàn bộ consumers đã được lập danh sách hay chưa;
-         connection pools chuyển credential theo cơ chế nào.
-Phương án: rolling refresh 1 canary region-a để kiểm chứng V2.
-Điều kiện: source/sync/version hợp lệ; V2 đã được provider chấp nhận;
-           đủ Ready capacity, approval theo emergency change policy.
-Phương án thay thế: giữ session/traffic trên nhóm đã xác minh khi an toàn;
-                   yêu cầu provider hỗ trợ overlap nếu được phép.
-Phạm vi: checkout-api region-a, KHÔNG region-b; không tiết lộ secret.
-Guardrail: auth errors, new connection success, payment success,
-           queue lag, duplicate transaction, saturation.
-Rollback/fallback: chặn mở rộng, reissue qua owner nếu cần;
-                   không giả định V1 còn hợp lệ sau revoke.
-Approver: Change Approver; IAM/Secret Owner; Payments Owner nếu rủi ro dữ liệu.
+Objective: restore checkout API auth without disrupting in-flight transactions.
+Impact: 401s on new connections to payment provider in region-a;
+        older pods hold active sessions; failed transaction rate rising.
+Verified: provider just activated credential version V2.
+          Some region-a checkout-api processes still use V1.
+Unknown: whether all consumers are inventoried;
+         how connection pools recycle credentials.
+Option: rolling refresh of 1 canary in region-a to verify V2.
+Preconditions: source/sync/version valid; V2 accepted by provider;
+               sufficient Ready capacity; approval per emergency change policy.
+Alternative: hold sessions/traffic on verified group if safe;
+             request provider overlap window if permitted.
+Scope: checkout-api region-a, NOT region-b; disclose zero secrets.
+Guardrails: auth errors, new connection success, payment success,
+            queue lag, duplicate transactions, saturation.
+Rollback/fallback: halt expansion, reissue via owner if needed;
+                   do not assume V1 remains valid post-revoke.
+Approvers: Change Approver; IAM/Secret Owner; Payments Owner if data risk.
 Operator: C | TL: B | IC: A
 Checkpoint: 10:35 ICT | Stakeholder update: 10:40 ICT.
 Evidence: restricted audit [link], sync metadata [link], auth metrics [link].
 ~~~
 
-### Mẫu Operator readback
+### Sample Operator Readback
 
 ~~~text
-Operator C: Tôi chỉ cập nhật checkout-api ở cluster prod-a,
-namespace payments, region-a, một replica canary, change CH-091.
-Reference target trỏ version marker V2, không đọc/ghi secret value vào log.
-Approval đã bao gồm scope này; kết nối mới và business transaction
-sẽ được TL/Payments kiểm chứng. Nếu 401/5xx hoặc trạng thái dữ liệu
-xấu đi, tôi không mở rộng và báo IC tại checkpoint 10:35.
+Operator C: I will update only checkout-api in cluster prod-a,
+namespace payments, region-a, one canary replica, change CH-091.
+Target reference points to version marker V2; no secret values logged/read.
+Approval covers this exact scope; new connections and business transactions
+will be verified by TL/Payments. If 401/5xx or data states worsen,
+I will halt expansion and notify IC at checkpoint 10:35.
 ~~~
 
-### Những thông tin một approval hợp lệ cần làm rõ
+### What a Valid Approval Must Clarify
 
-- Người duyệt có thẩm quyền với **loại thay đổi** này hay không.
-- Phạm vi: dịch vụ, cluster/namespace, region, secret reference/version, IAM role, certificate và thời hạn.
-- Các giả định: overlap còn tồn tại, dependency chấp nhận credential, capacity đủ.
-- Điều kiện dừng, fallback và người theo dõi.
-- Audit ticket và thời điểm quyết định, không dựa vào “người quản lý đã nhắn OK” mơ hồ.
+- Does the approver hold authority for this **change category**?
+- Scope: service, cluster/namespace, region, secret reference/version, IAM role, certificate, and duration.
+- Assumptions: overlap still valid, dependency accepts credential, sufficient capacity.
+- Stop conditions, fallback, and observers.
+- Audit ticket and decision timestamp—never vague "manager texted OK."
 
-**Im lặng không phải phê duyệt.** Nếu approver chính vắng, gọi dự phòng theo quy trình; chỉ dùng cơ chế pre-approved/break-glass khi điều kiện và logging hợp lệ. Break-glass không nghĩa là chia sẻ token, tắt audit hoặc miễn đánh giá dữ liệu.
+**Silence is not approval.** If the primary approver is unavailable, escalate to the backup per policy; use pre-approved/break-glass flows only when conditions and audit logging validly apply. Break-glass never means sharing tokens, disabling audits, or skipping data-risk reviews.
 
-## 17. Ví dụ ứng dụng validate cấu hình mà không log giá trị nhạy cảm
+## 17. Example: Validating Config Without Logging Sensitive Values
 
-Một cải tiến quan trọng là **fail fast có cấu trúc với cấu hình bắt buộc**, trong khi thông điệp lỗi chỉ cho biết **tên khóa hoặc loại kiểm tra**.
+A key improvement is **structured fail-fast validation for required settings** where error messages name only the **key or validation check**.
 
-### Ví dụ Python đơn giản cho mục đích minh họa
+### Simple Illustrative Python Example
 
 ~~~python
 import os
@@ -547,7 +547,7 @@ missing = [
     if not os.environ.get(name, "").strip()
 ]
 if missing:
-    # Chỉ ghi tên khóa, không ghi giá trị hay toàn bộ environment.
+    # Log key names only; never log values or the full environment.
     raise RuntimeError("Missing required configuration keys: " + ", ".join(missing))
 
 endpoint = os.environ["PAYMENT_PROVIDER_ENDPOINT"]
@@ -555,21 +555,21 @@ parsed = urlparse(endpoint)
 if parsed.scheme != "https" or not parsed.netloc:
     raise RuntimeError("Invalid PAYMENT_PROVIDER_ENDPOINT: HTTPS URL required")
 
-# Không print PAYMENT_API_TOKEN.
-# Tiếp theo cần kiểm tra cấu hình, nguồn xác thực và kết nối
-# có điều kiện theo runtime/application policy thực tế.
+# Do not print PAYMENT_API_TOKEN.
+# Next, verify configuration, auth source, and connectivity
+# conditionally per actual runtime/application policy.
 ~~~
 
-Ví dụ này minh họa **kiểm tra presence/non-empty và định dạng endpoint**; chưa đủ để xác minh domain được phép, TLS, quyền credential hay chống SSRF trong hệ thống thực. Cũng không nên tự log endpoint nếu đó là dữ liệu nội bộ nhạy cảm. Với ứng dụng có secrets, schema phải tách **tên cấu hình**, **giá trị nhạy cảm** và **trạng thái validation**.
+This example demonstrates **presence/non-empty and endpoint format checks**; real systems also need domain allowlists, TLS, credential permissions, and SSRF controls. Avoid logging endpoints themselves if internal URLs are sensitive. Schemas for secret-bearing apps must separate **key name**, **sensitive value**, and **validation status**.
 
-### Lựa chọn fail-fast và degrade
+### Choosing Fail-Fast vs. Degrade
 
-- Với **credential bắt buộc để ghi giao dịch**, fail-fast hoặc từ chối readiness có thể an toàn hơn mặc định sai.
-- Với tính năng không trọng yếu, **degraded mode** có kiểm soát có thể cho phép đọc thông tin mà không gọi provider.
-- Với **secrets không hợp lệ**, không mặc định fallback sang credential cũ đã revoke hoặc tài khoản có quyền rộng.
-- Với reload động, bản cấu hình mới chỉ nên được đánh dấu active khi validation/health check đủ; giữ bản cũ chỉ khi vẫn hợp lệ và an toàn.
+- For **credentials required to write transactions**, fail-fast or failing readiness can be safer than wrong defaults.
+- For non-critical features, controlled **degraded mode** can allow read-only flows without calling the provider.
+- For **invalid secrets**, never silently fall back to an older revoked credential or a broader-privilege account.
+- For dynamic reloads, promote new config to active only after validation/health checks pass; keep the prior copy only if still valid and safe.
 
-### Thiết kế log hữu ích mà an toàn
+### Useful Yet Safe Log Design
 
 ~~~text
 INFO  config_source=external-secrets sync=healthy
@@ -580,317 +580,317 @@ ERROR provider_auth_failed category=credential_rejected
       request_correlation_id=[redacted-or-safe-id]
 ~~~
 
-**Version label, config revision và correlation ID** cũng phải được thiết kế để không chứa plaintext hoặc thông tin nhạy cảm. Hãy dùng bộ định danh được hệ thống cho phép; không tự tạo hash của secret thô để log “fingerprint” nếu chưa được đánh giá bảo mật.
+**Version labels, config revisions, and correlation IDs** must also be designed to contain zero plaintext or sensitive material. Use system-approved identifiers; never compute ad hoc hashes of raw secrets to log "fingerprints" without security review.
 
-## 18. TLS certificate, trust chain và key rotation
+## 18. TLS Certificates, Trust Chains, and Key Rotation
 
-Lỗi TLS có thể đến từ **server certificate**, **mTLS client certificate**, **trust store**, **private key**, **hostname**, **clock** hoặc thay đổi CA. Không gọi mọi TLS handshake error là “certificate expired”.
+TLS errors can originate in **server certificates**, **mTLS client certificates**, **trust stores**, **private keys**, **hostnames**, **clocks**, or CA changes. Do not label every TLS handshake error "certificate expired."
 
-| Triệu chứng | Hướng điều tra an toàn | Cần tránh |
+| Symptom | Safe Investigation Direction | Avoid |
 | --- | --- | --- |
-| Certificate hết hạn hoặc chưa có hiệu lực. | Expiry/not-before metadata, đồng bộ thời gian và người quản lý cert. | Tắt kiểm tra thời hạn. |
-| Hostname/SAN không khớp. | Endpoint routing, SNI, hostname, certificate subjectAltName. | Bỏ verify hostname hoặc đổi sang host không được duyệt. |
-| Trust chain không hợp lệ. | CA bundle/trust store version, intermediate chain, trust rotation order. | Tin mọi CA hoặc bỏ TLS verify. |
-| Certificate và private key không khớp. | Công cụ kiểm tra tương thích **không in private key**, qua người có quyền. | Paste key/cert vào ticket hay chat. |
-| mTLS client identity không được chấp nhận. | Issuer, client cert lifecycle, policy của server, rotation overlap. | Dùng identity khác có quyền rộng hơn để lách. |
-| Chỉ kết nối mới lỗi. | Connection pool session cache, TLS context reload, certificate deployed. | Kết luận recovered chỉ nhờ connection cũ còn mở. |
+| Certificate expired or not yet valid. | Expiry/not-before metadata, time sync, cert owner. | Disabling validity-time checks. |
+| Hostname/SAN mismatch. | Endpoint routing, SNI, hostname, certificate `subjectAltName`. | Disabling hostname verification or switching to unapproved hosts. |
+| Invalid trust chain. | CA bundle/trust store version, intermediate chain, trust rotation order. | Trusting all CAs or disabling TLS verify. |
+| Certificate and private key mismatch. | Compatibility check tool **without printing private key**, run by authorized owner. | Pasting keys/certs into tickets or chat. |
+| mTLS client identity rejected. | Issuer, client cert lifecycle, server policy, rotation overlap. | Using a broader-privilege identity as a workaround. |
+| Only new connections fail. | Connection-pool session cache, TLS context reload, deployed cert. | Declaring recovery solely because old connections stay open. |
 
-### Rotation certificate có nhiều lớp
+### Layered Certificate Rotation
 
-1. Chuẩn bị **private key/certificate** mới trong kho được phép và kiểm tra các thuộc tính cần thiết bằng metadata.
-2. Phân phối trust chain hoặc cấu hình chấp nhận mới **trước** khi xóa trust cũ nếu mô hình cho phép.
-3. Triển khai cert/key phù hợp, reload TLS context và xác minh **new handshakes**.
-4. Kiểm tra mTLS cả hai chiều, SNI và CA chain trên từng vùng/cohort.
-5. Rút trust/cert cũ theo kế hoạch có phê duyệt khi các consumers đã chuyển.
-6. Kiểm chứng expiry monitoring và hành vi khi kết nối dài hạn được tái tạo.
+1. Provision the new **private key/certificate** in an authorized store and verify attributes via metadata.
+2. Distribute the new trust chain or acceptance policy **before** removing old trust where supported.
+3. Deploy the cert/key, reload TLS contexts, and verify **new handshakes**.
+4. Verify bidirectional mTLS, SNI, and CA chains per region/cohort.
+5. Retire old trust/certs per approved plan once consumers have migrated.
+6. Verify expiry monitoring and behavior when long-lived connections recycle.
 
-Nếu có nghi rò rỉ private key, phương án phải theo **Security Incident Response**; việc kéo dài chấp nhận khóa cũ có thể không phù hợp. Không dùng công thức overlap chung cho mọi ca.
+If private key compromise is suspected, follow **Security Incident Response**; keeping the old key valid during a standard overlap may be unacceptable. Never apply one rigid overlap recipe to every case.
 
-## 19. IAM, quyền đọc secret và giới hạn môi trường
+## 19. IAM, Secret-Read Permissions, and Environment Boundaries
 
-Một workload có thể thất bại khi gọi secret manager dù Secret chưa hề hết hạn. Nguyên nhân có thể là:
-- Role/service account bị đổi hoặc workload binding sai.
-- IAM policy mới thiếu quyền với **path hoặc version** cụ thể.
-- Token workload identity hết hạn, audience/issuer sai, clock lệch.
-- KMS/decrypt permission thiếu dù metadata có thể đọc.
-- Secret manager/vault endpoint không sẵn sàng, network policy hoặc DNS chặn.
-- Namespace/cluster mới có service account khác cluster cũ.
-- Rate limit/quota của secret manager bị chạm sau restart storm.
+A workload can fail calling a secret manager even when the Secret has not expired. Causes include:
+- Role or service account changed, or workload binding misconfigured.
+- Updated IAM policy lacks permissions on a specific **path or version**.
+- Workload identity token expired, wrong audience/issuer, or clock skew.
+- Missing KMS/decrypt permissions even though metadata is readable.
+- Secret manager/vault endpoint unavailable, blocked by network policy or DNS.
+- New namespace/cluster uses a different service account from the old cluster.
+- Secret manager rate limits/quotas hit during a restart storm.
 
-### Một quy trình kiểm tra quyền không vượt quyền
+### Least-Privilege Permission Verification Process
 
-1. Xác định **workload identity** và resource path theo metadata trong quyền.
-2. Đối chiếu permission denied/403 từ audit logs và runtime errors.
-3. Kiểm tra **sự thay đổi policy gần đây**, phạm vi đối tượng và phiên bản.
-4. Gọi IAM/Security Owner đánh giá quyền tối thiểu cần khôi phục.
-5. Áp dụng policy change theo approval, không cấp wildcard hoặc admin vô thời hạn.
-6. Kiểm chứng đọc qua ứng dụng/service identity đúng scope và kiểm tra kết nối downstream.
-7. Ghi follow-up loại bỏ quyền tạm khi hết thời hạn, review least privilege.
+1. Identify **workload identity** and resource path via authorized metadata.
+2. Correlate `PermissionDenied`/403 across audit logs and runtime errors.
+3. Check **recent policy changes**, resource scope, and versions.
+4. Engage the IAM/Security Owner to determine minimum permissions to restore.
+5. Apply policy changes under approval; never grant wildcards or indefinite admin rights.
+6. Verify reads via the scoped app/service identity and test downstream connectivity.
+7. Log follow-ups to expire temporary grants and audit least privilege.
 
-### Phân biệt hai loại 403
+### Distinguishing Two Kinds of 403
 
-- **403 khi đọc secret source:** ứng dụng chưa nhận được giá trị/phiên bản cần dùng.
-- **403 khi gọi provider:** ứng dụng có thể đã nạp credential nhưng bị provider từ chối quyền cho hành động cụ thể.
+- **403 reading the secret source:** the app never received the required value/version.
+- **403 calling the provider:** the app may have loaded valid credentials, yet the provider denies authorization for that action.
 
-Dùng endpoint, log category và trace span để xác định **bên nào từ chối**, không coi hai lỗi giống nhau.
+Use endpoints, log categories, and trace spans to pinpoint **which side denied** rather than treating both 403s identically.
 
-## 20. Canary, rollout và sự cố chỉ xảy ra trên một phần fleet
+## 20. Canaries, Rollouts, and Partial-Fleet Incidents
 
-Đôi khi r42 mới yêu cầu env key PAYMENT_WEBHOOK_SECRET_V2, nhưng manifest r42 không inject key; r41 vẫn ổn. Nếu autoscaler mở rộng r42, capacity giảm dần dù change chính đã diễn ra trước đó.
+Sometimes `r42` requires `PAYMENT_WEBHOOK_SECRET_V2`, yet the `r42` manifest fails to inject it while `r41` remains fine. As an autoscaler scales `r42` out, capacity shrinks even though the original change happened earlier.
 
-### Quan sát cần phân đoạn
+### Segmented Observations Needed
 
-- Revision/image digest và config revision.
-- Pod creation/start time trước/sau rotation.
+- Revision/image digest and config revision.
+- Pod creation/start times relative to rotation time.
 - Region/zone/namespace/service account.
-- Secret sync timestamp và reference, không hiển thị value.
-- New connection/auth success, TLS handshake failure.
-- Ready/desired, 5xx, latency, traffic và throughput theo version.
-- Business success theo cohort, không chỉ health endpoint.
+- Secret sync timestamps and references, without exposing values.
+- New connection/auth success and TLS handshake failures.
+- Ready/desired counts, 5xx, latency, traffic, and throughput per version.
+- Business success per cohort, not just health endpoints.
 
-### Quy trình rollout hạn chế
+### Guarded Rollout Sequence
 
-1. Duy trì nguồn telemetry của phiên bản khỏe và lỗi.
-2. Kiểm tra candidate config/secret reference ở một scope nhỏ, không lộ giá trị.
-3. Đảm bảo dependency chấp nhận credential và các permissions đã có.
-4. Nếu app nạp env lúc khởi chạy, triển khai canary process mới có quyền.
-5. Đo **new connection auth + nghiệp vụ thật**, rồi mới mở rộng.
-6. Dừng ở guardrail nếu tỷ lệ lỗi, stale version, DB load hoặc dữ liệu bất thường.
-7. Khi mọi consumer đã chuyển, xem xét revoke credential cũ theo approval.
+1. Keep telemetry flowing for both healthy and failing versions.
+2. Verify candidate config/secret references in a small scope without exposing values.
+3. Confirm the dependency accepts the credential and all permissions exist.
+4. If the app loads env vars at startup, deploy a canary process with authorization.
+5. Measure **new-connection auth + real business flows** before expanding.
+6. Halt at guardrails if error rates, stale versions, DB load, or data anomalies spike.
+7. Once all consumers have switched, plan old-credential revocation under approval.
 
-**Rolling restart** có thể làm mất các kết nối cũ đang che lỗi xác thực. Vì vậy triển khai bản mới cần chuẩn bị để **kết nối mới hoạt động** trước khi thay mọi replica cũ.
+**Rolling restarts** close old connections that may have been masking auth errors. Ensure **new connections succeed** before replacing old replicas across the fleet.
 
-## 21. Khi rollback gây rủi ro lớn hơn
+## 21. When Rollback Carries Higher Risk
 
-Tình huống hay gặp: secret đã bị lộ rồi bị revoke. Rollback deployment cũ sẽ nạp credential cũ **không còn được provider chấp nhận**. Nếu ứng dụng cũng chạy migration, image cũ có thể không hiểu dữ liệu mới. Do đó:
+A classic trap: a secret leaked and was revoked. Rolling back to the previous deployment loads the old credential **no longer accepted by the provider**. If the release also ran migrations, the old image may not understand new data either.
 
-| Loại rollback | Có thể khôi phục điều gì? | Điều có thể thất bại |
+| Rollback Type | What It Can Restore | What Can Fail |
 | --- | --- | --- |
-| **Rollback image** | Logic/revision ứng dụng trước. | Secret đã revoke, schema mới, API contract đổi. |
-| **Rollback ConfigMap** | Một số giá trị non-secret trước đó. | Process chưa reload; endpoint cũ không còn hợp lệ. |
-| **Rollback Secret reference** | Consumer trỏ về version trước. | Credential bị revoke hoặc không được phép dùng lại. |
-| **Rollback IAM policy** | Quyền bị thu hẹp sai có thể khôi phục. | Mở quyền quá mức, gây rủi ro bảo mật. |
-| **Rollback certificate/trust** | Có thể tạm khôi phục chain trong kịch bản hợp lệ. | Cert hết hạn/compromised hoặc peer đã bỏ trust cũ. |
-| **Rollback feature flag** | Trở lại hành vi trước nếu code còn hỗ trợ. | Tác dụng phụ đã xảy ra, dữ liệu và phiên đang dở. |
+| **Image rollback** | Previous app logic/revision. | Revoked secrets, new schemas, changed API contracts. |
+| **ConfigMap rollback** | Prior non-sensitive settings. | Processes not reloaded; old endpoints no longer valid. |
+| **Secret reference rollback** | Points consumer to prior version. | Credential revoked or forbidden from reuse. |
+| **IAM policy rollback** | Can restore over-tightened permissions. | May over-broaden access, creating security risk. |
+| **Certificate/trust rollback** | May temporarily restore chain in valid cases. | Cert expired/compromised or peer dropped old trust. |
+| **Feature flag rollback** | Reverts behavior if code still supports it. | Already-occurred side effects, partial data, active sessions. |
 
-### Phân loại theo khả năng hoàn tác
+### Classifying Reversibility
 
-**Reversible:** có thể trả config về trạng thái trước mà không mất an toàn, ví dụ đổi timeout không nhạy cảm với đủ quyền. **Conditionally reversible:** cần dependency tương thích và có trạng thái phiên phù hợp. **Irreversible hoặc nhạy cảm:** revoke credential, lộ private key, rotate encryption material, ghi dữ liệu sai đích. Khi nguy cơ lớn, cần Security/Data/Risk Owner cùng approver phù hợp.
+**Reversible:** config can safely return to prior state, e.g., adjusting a non-sensitive timeout under approval. **Conditionally reversible:** requires compatible dependencies and session state. **Irreversible or sensitive:** revoking credentials, exposed private keys, rotated encryption keys, or misrouted data writes. High-risk cases require Security/Data/Risk Owners plus proper approvers.
 
-**Không tự phục hồi bằng cách dùng lại secret bị nghi lộ.** Đường đúng thường là cấp/ủy quyền một credential mới hợp lệ và đồng bộ đúng users theo kế hoạch kiểm soát.
+**Never "recover" by reusing a suspected compromised secret.** The right path is issuing/authorizing a valid new credential and syncing consumers under a controlled plan.
 
-## 22. Kiểm chứng recovery qua bốn lớp
+## 22. Four-Layer Recovery Verification
 
-Một pod mới Ready hoặc một lượt login vào provider thành công chưa đủ xác nhận dịch vụ đã recovered.
+One new pod reaching Ready or one provider login passing does not confirm full recovery.
 
-| Lớp | Bằng chứng cần có | Điều thường bị bỏ sót |
+| Layer | Required Evidence | Commonly Missed |
 | --- | --- | --- |
-| **Configuration/materialization** | Config/secret reference đúng, version/sync conditions hợp lệ, không còn lỗi missing key. | Object mới không tự nghĩa app đã reload. |
-| **Process/connection** | New connections, token refresh, TLS handshakes và app reload thành công trên các cohort. | Long-lived sessions cũ che lỗi; refresh sau TTL mới thất bại. |
-| **Service/SLO** | Ready capacity, error 401/403/5xx, latency, throughput, dependency saturation đạt tiêu chí. | Aggregate metrics xanh nhưng một region/version còn lỗi. |
-| **Nghiệp vụ/dữ liệu** | Checkout/worker/synthetic transactions đúng, queue/backlog giảm an toàn, giao dịch tồn có owner. | Auth success không chứng minh đơn/tiền không bị trùng hoặc sai đích. |
+| **Configuration/materialization** | Valid config/secret references, healthy version/sync conditions, zero missing-key errors. | New object existing does not mean the app reloaded it. |
+| **Process/connection** | New connections, token refreshes, TLS handshakes, and app reloads succeed across cohorts. | Old long-lived sessions mask errors; refresh fails once TTL expires. |
+| **Service/SLO** | Ready capacity, 401/403/5xx errors, latency, throughput, dependency saturation meet criteria. | Aggregate metrics look green while one region/version fails. |
+| **Business/data** | Checkout/worker/synthetic transactions accurate, queues drain safely, pending items owned. | Auth success does not prove orders/money were not duplicated or misrouted. |
 
-### Recovery checkpoint mẫu
+### Sample Recovery Checkpoint
 
 ~~~text
 CHECKPOINT 11:10 ICT | INC-091
-- Source và sync: version V2 active, controller healthy tại region-a/b.
-- Materialization: tất cả consumers cần chuyển đã nhận reference hợp lệ.
-- Runtime: đã thử new connection và token refresh thành công theo scope.
-- Service: auth error về baseline, Ready capacity đủ, p99 đạt ngưỡng SLO.
-- Business: checkout synthetic/new transactions hợp lệ; tồn đọng có Payments owner.
-- Security: quyền/secret cũ được revoke theo approval, không còn sử dụng hợp lệ.
-- Unknowns: batch job chạy theo giờ chưa qua chu kỳ; owner kiểm chứng 12:00.
-- IC decision: monitoring có điều kiện theo policy, chưa đóng follow-up.
+- Source and sync: version V2 active, controller healthy in region-a/b.
+- Materialization: all scoped consumers received valid references.
+- Runtime: new connections and token refreshes tested and passing in scope.
+- Service: auth errors at baseline, Ready capacity sufficient, p99 within SLO.
+- Business: synthetic/new checkout transactions valid; backlog owned by Payments.
+- Security: old permissions/secrets revoked per approval, no valid usage left.
+- Unknowns: hourly batch job has not cycled yet; owner verifying at 12:00.
+- IC decision: conditional monitoring per policy; keep follow-ups open.
 ~~~
 
-### Cửa sổ quan sát phải theo vòng đời bí mật
+### Observation Window Must Match Credential Lifecycles
 
-Nếu token refresh sau 60 phút, chỉ xem 5 phút ngay sau restart không thể chứng minh refresh ổn. Nếu cron job dùng credential vào nửa đêm, phải có owner kiểm chứng lúc job chạy, hoặc thực hiện test được phép. Nếu chứng chỉ chỉ được dùng cho **new connection**, cần test handshake mới thay vì chỉ dựa vào session đang mở.
+If tokens refresh every 60 minutes, watching 5 minutes post-restart cannot prove refreshes work. If a cron job uses the credential at midnight, assign an owner to verify that run or run an authorized test. If a cert is checked only on **new connections**, test fresh handshakes rather than relying on existing sessions.
 
-### Không lẫn trạng thái recovered với root cause
+### Do Not Confuse Recovery with Root Cause
 
-Khôi phục bằng phát hành lại credential có thể giải quyết auth errors nhưng chưa chứng minh **vì sao sync controller sai quyền**. Ghi phần điều tra còn lại, owner và hành động phòng ngừa, không hứa đã sửa triệt để nếu chưa có bằng chứng.
+Restoring service by reissuing credentials fixes auth errors without explaining **why the sync controller lost permissions**. Keep remaining investigation items, owners, and preventive actions open; never promise permanent resolution without proof.
 
-## 23. Truyền thông trong sự cố cấu hình và secret
+## 23. Communicating During Config and Secret Incidents
 
-Communications Lead nên mô tả tác động theo cách người nhận hiểu: “một số giao dịch không hoàn tất”, “đang xác minh kết nối dịch vụ ngoài”, chứ không công bố tên secret, path, credential version có ý nghĩa an ninh hoặc chi tiết gây lộ hệ thống.
+The Communications Lead should describe impact in user-understandable terms—"some transactions failing to complete," "verifying external service connectivity"—without disclosing secret names, paths, security-sensitive credential versions, or internal topology.
 
-### Thông báo ban đầu
+### Initial Notification
 
 ~~~text
-[INC-091] 10:20 ICT — Đang điều tra
-Chúng tôi ghi nhận một phần yêu cầu checkout không hoàn tất tại vùng A.
-Đội ứng cứu đang xác minh thay đổi cấu hình/kết nối dịch vụ liên quan
-và đánh giá phương án giảm tác động trong phạm vi an toàn.
-Chưa có ETA khôi phục đủ tin cậy.
-Cập nhật tiếp theo: 10:40 ICT, hoặc sớm hơn khi có thay đổi quan trọng.
+[INC-091] 10:20 ICT — Investigating
+We are observing that some checkout requests are failing to complete in region A.
+The response team is verifying related configuration and service connectivity
+changes and evaluating safe mitigation options.
+No reliable recovery ETA is available yet.
+Next update: 10:40 ICT, or earlier if significant changes occur.
 ~~~
 
-### Sau mitigation nhưng chưa đủ điều kiện recovered
+### Post-Mitigation Before Recovery Criteria Complete
 
 ~~~text
-[INC-091] 10:45 ICT — Đang khôi phục
-Một biện pháp giảm thiểu có kiểm soát đã được triển khai.
-Tỷ lệ giao dịch hoàn tất đang cải thiện, đội tiếp tục xác minh các yêu cầu
-đã thất bại trước đó và tính ổn định của các kết nối mới.
-Chúng tôi chưa xác nhận mọi giao dịch tồn đã hoàn tất.
-Cập nhật tiếp theo: 11:00 ICT.
+[INC-091] 10:45 ICT — Recovering
+A controlled mitigation has been deployed.
+Transaction completion rates are improving while the team continues verifying
+earlier failed requests and the stability of new connections.
+We have not yet confirmed all pending transactions are complete.
+Next update: 11:00 ICT.
 ~~~
 
-### Truyền thông nội bộ có kiểm soát
+### Controlled Internal Update
 
 ~~~text
-10:46 ICT | checkout-api region-a: auth errors với provider giảm sau canary.
-Đã xác minh: một số consumers chưa refresh credential version mới trước change.
-Đang kiểm chứng: token refresh, sessions cũ, batch jobs theo lịch.
-Change: CH-091 trong phạm vi đã duyệt; không ghi giá trị bí mật vào record.
-Payments Owner đang đối soát các giao dịch pending.
+10:46 ICT | checkout-api region-a: provider auth errors dropped post-canary.
+Verified: some consumers had not refreshed to the new credential version prior to change.
+Verifying: token refreshes, older sessions, scheduled batch jobs.
+Change: CH-091 within approved scope; zero secret values logged in records.
+Payments Owner reconciling pending transactions.
 IC A | TL B | IAM Owner D | Operator C | Comms F
 Checkpoint 11:00 ICT; stakeholder update 11:05 ICT.
 ~~~
 
-### Trường hợp nghi secret bị lộ
+### When Secret Compromise Is Suspected
 
-Đây không đơn giản là “service degraded”. Kích hoạt quy trình Security Incident Response, giới hạn người biết, giữ bằng chứng đúng quyền và phối hợp Security/Privacy/Legal/Comms. **Không tự khẳng định không có xâm nhập hoặc không có dữ liệu bị lộ** chỉ vì ứng dụng đã xác thực trở lại.
+This is not merely "service degraded." Trigger the Security Incident Response process, restrict need-to-know access, preserve evidence with proper chain of custody, and coordinate Security/Privacy/Legal/Comms. **Never claim "no intrusion or data exposure occurred"** just because the app resumed authenticating.
 
-## 24. Tình huống 1 — Thiếu env khi deploy checkout
+## 24. Scenario 1 — Missing Env Var During Checkout Deploy
 
-*Tình huống hoàn toàn giả định. Giờ, vùng, phiên bản và sự kiện chỉ để luyện quy trình.*
+*Purely hypothetical scenario. Times, regions, versions, and events are for workflow practice.*
 
-### Bối cảnh
+### Context
 
-Checkout-api có ba replica r41 đang Ready. Lúc **09:40 ICT**, r42 thêm cấu hình bắt buộc PAYMENT_PROVIDER_ENDPOINT, nhưng manifest chỉ inject key cũ PAYMENT_API_ENDPOINT. Khi rollout r42, hai pod mới báo thiếu biến, không vượt startup validation. Số Ready giảm từ 3 xuống 1, HTTP 5xx tăng 17%.
+`checkout-api` has three `r41` replicas Ready. At **09:40 ICT**, `r42` adds required config `PAYMENT_PROVIDER_ENDPOINT`, yet the manifest still injects the legacy key `PAYMENT_API_ENDPOINT`. As `r42` rolls out, two new pods log the missing variable and fail startup validation. Ready replicas drop from 3 to 1, and HTTP 5xx rises 17%.
 
-### Triage và quyết định
+### Triage and Decisions
 
-| Giờ ICT | Dữ kiện | Hành động |
+| Time ICT | Facts | Actions |
 | --- | --- | --- |
-| **09:43** | Alert Ready giảm, r42 crash loop. | IC phân vai, xác nhận tác động/SEV, giữ nguồn evidence. |
-| **09:46** | Previous logs ghi thiếu tên env; pod events không báo thiếu Kubernetes Secret. | App TL kiểm tra app schema/revision và manifest references. |
-| **09:48** | r41 vẫn khỏe; r42 tham chiếu key cũ. | Xác định lớp lỗi là config contract giữa app và Deployment. |
-| **09:51** | TL đề xuất dừng rollout và sửa reference. | Đánh giá capacity, schema/compatibility, approval emergency change. |
-| **09:54** | Approver duyệt config fix trong scope region-a. | Operator readback đúng tên key, không in secret values. |
-| **10:00** | Canary mới start và kết nối provider thành công. | Mở rộng theo guardrail, theo dõi Ready/5xx/new transactions. |
-| **10:12** | Ready capacity phục hồi, checkout success đạt, backlog có owner. | IC chuyển monitoring theo policy, không xóa incident history. |
+| **09:43** | Alert on Ready drop, `r42` crash-looping. | IC assigns roles, confirms impact/SEV, preserves evidence links. |
+| **09:46** | Previous logs name missing env var; pod events show no missing Kubernetes Secret. | App TL inspects app schema/revision and manifest references. |
+| **09:48** | `r41` remains healthy; `r42` references old key. | Pinpoints failure layer as config contract between app and Deployment. |
+| **09:51** | TL proposes pausing rollout and fixing the reference. | Evaluates capacity, schema compatibility, emergency change approval. |
+| **09:54** | Approver signs off config fix scoped to `region-a`. | Operator reads back exact key name without printing secret values. |
+| **10:00** | New canary starts and connects to provider cleanly. | Expands under guardrails, watching Ready/5xx/new transactions. |
+| **10:12** | Ready capacity restored, checkout success passes, backlog owned. | IC moves to monitoring per policy without altering incident history. |
 
-### Những việc không nên làm
+### What Not to Do
 
-- Không lấy credential thật của r41 để dán vào r42.
-- Không tắt validation và để app dùng endpoint mặc định.
-- Không scale thêm pod r42 lỗi; chỉ tăng số lần crash.
-- Không kết luận root cause từ “r42 crash” khi thiếu biến là cơ chế cụ thể.
-- Không đóng incident chỉ vì manifest mới được apply; kiểm chứng kết nối và giao dịch.
+- Do not copy `r41` real credentials to paste into `r42`.
+- Do not disable validation and let the app use a default endpoint.
+- Do not scale up broken `r42` pods—that only multiplies crashes.
+- Do not call "`r42` crashed" the root cause when the specific mechanism is a missing key contract.
+- Do not close the incident simply because the updated manifest applied; verify connections and transactions.
 
-### Bài học
+### Lesson
 
-**Config contract là một phần của compatibility giữa code và deploy.** Pipeline cần schema validation/canary trước rollout, và dashboard nên nêu **tên khóa thiếu** mà không ghi giá trị. Dùng postmortem tìm vì sao kiểm tra contract không có, không đổ lỗi cá nhân sửa tên biến.
+**Configuration contracts are part of code-to-deploy compatibility.** Pipelines need pre-rollout schema validation/canaries, and dashboards should report **missing key names** without logging values. Postmortems ask why contract checks were missing, never blaming the person who renamed a variable.
 
-## 25. Tình huống 2 — Password rotation làm 401/403 từng phần
+## 25. Scenario 2 — Password Rotation Causes Partial 401/403s
 
-### Bối cảnh
+### Context
 
-Payment provider cho phép hai credentials cùng hoạt động trong một cửa sổ. Lúc **10:00 ICT**, người quản lý secrets tạo phiên bản V2; một nhóm pod nạp env V2 qua rollout, trong khi nhóm khác tiếp tục dùng V1. Lúc **10:15**, V1 bị revoke trước khi tất cả consumers chuyển. Các pod có connection lâu còn hoạt động, nhưng khi kết nối mới được tạo, một phần request bị từ chối.
+The payment provider allows two active credentials during a transition window. At **10:00 ICT**, secrets management creates version `V2`; one pod group picks up `V2` env via rollout while another remains on `V1`. At **10:15**, `V1` is revoked before all consumers switch. Pods with long-lived connections keep working, while requests opening new connections start failing.
 
-### Chẩn đoán
+### Diagnosis
 
-- So sánh auth errors theo **pod start time/version/region**, không xem giá trị credential.
-- Xem audit source: V2 đã được tạo, V1 revoke khi nào, scope nào.
-- Kiểm tra external sync status và điều kiện env injection/reload.
-- Xác định scheduled jobs, workers và consumer ít traffic có thể còn dùng V1.
-- Phân biệt 401/403 provider với 403 đọc secret manager; log endpoint/category có thể giúp.
-- Đảm bảo không lấy session cũ đang hoạt động làm chứng cứ V2 đã ổn.
+- Segment auth errors by **pod start time/version/region** without inspecting credential values.
+- Inspect source audits: when `V2` was created, when `V1` was revoked, and scope.
+- Check external sync status and env-injection/reload behavior.
+- Identify scheduled jobs, workers, and low-traffic consumers still holding `V1`.
+- Separate provider 401/403 from secret-manager read 403 using endpoint/log categories.
+- Never treat surviving old sessions as proof that `V2` works.
 
-### Quyết định cần xem
+### Decisions to Weigh
 
-IC/TL chọn giảm tác động bằng **canary rotation đúng scope**, IAM/Secret Owner kiểm chứng permissions và provider chấp nhận, Change Approver duyệt thay đổi, Operator thực hiện. Nếu V1 đã revoke, không rollback application tới trạng thái dùng V1; cần kế hoạch cấp/đồng bộ credential hợp lệ trong quyền. Payments kiểm chứng giao dịch chờ và idempotency.
+IC/TL mitigate via **scoped canary rotation**; IAM/Secret Owner verifies permissions and provider acceptance; Change Approver signs off; Operator executes. Because `V1` is already revoked, do not roll the app back to `V1`; issue/sync an authorized valid credential instead. Payments verifies pending transactions and idempotency.
 
-### Điều kiện resolved
+### Resolution Criteria
 
-Mọi cohort thuộc phạm vi đã chuyển, **new connections và token refresh** thành công, error rate và business success đạt tiêu chí; consumers theo lịch có owner kiểm chứng. Hậu kiểm tập trung vào **thứ tự revoke, inventory và việc theo dõi effective version**, không “ai nhấn revoke”.
+All scoped cohorts migrated, **new connections and token refreshes** pass, error rates and business success meet targets, and scheduled consumers have owners assigned. The postmortem focuses on **revocation ordering, consumer inventory, and tracking effective versions**, not "who clicked revoke."
 
-## 26. Tình huống 3 — Chứng chỉ mTLS mới không được chấp nhận
+## 26. Scenario 3 — New mTLS Certificate Rejected
 
-Một ứng dụng kết nối qua mTLS tới partner. Secret chứa client certificate được đổi lúc 16:00 ICT, nhưng trust chain ở đối tác chưa chấp nhận issuer mới. Một phần kết nối còn sống từ trước, còn **new TLS handshakes** thất bại. Pod Ready vẫn xanh vì readiness probe không thử mTLS.
+An app connects via mTLS to a partner. The Secret holding the client certificate is rotated at 16:00 ICT, yet the partner's trust store does not yet include the new issuer. Existing connections remain alive while **new TLS handshakes** fail. Pods stay Ready because the readiness probe does not exercise mTLS.
 
-### Triệu chứng và phân biệt
+### Symptoms and Differentiation
 
-- TLS handshake error tăng ngay khi connection pool recycle.
-- Certificate metadata phía client có chain/issuer mới; chưa thấy bằng chứng cert hết hạn.
-- Đối tác báo trust config chưa được cập nhật.
-- Instance cũ với session giữ lâu vẫn thành công, khiến dashboard aggregate che lỗi.
-- 5xx và latency tăng ở những request cần kết nối mới.
+- TLS handshake errors spike as connection pools recycle.
+- Client cert metadata shows the new chain/issuer, with valid dates (not expired).
+- Partner confirms its trust config has not been updated.
+- Older instances holding persistent sessions succeed, hiding errors in aggregate dashboards.
+- 5xx and latency rise on requests opening new connections.
 
-### Hành động đúng
+### Right Actions
 
-1. TL và Security/PKI xác minh certificate metadata, chain, hostname, client authentication policy bằng công cụ có quyền.
-2. Partner Owner phối hợp đối tác về thứ tự trust/cert rollout.
-3. Không tắt mTLS/hostname verification hoặc gửi private key qua chat.
-4. Chọn khôi phục trust chain/credential theo chính sách, canary new handshake và audit.
-5. Kiểm chứng qua đủ vòng connection recycle, không chỉ connection cũ.
-6. Đánh giá tác động tới giao dịch đang pending trước retry.
+1. TL and Security/PKI verify cert metadata, chain, hostname, and client-auth policy via authorized tools.
+2. Partner Owner coordinates trust/cert rollout order with the partner.
+3. Never disable mTLS/hostname verification or paste private keys into chat.
+4. Restore trust chain or valid credential per policy, canary new handshakes, and audit.
+5. Verify across full connection-recycle cycles, not just surviving connections.
+6. Assess pending-transaction impact before retrying.
 
-## 27. Tình huống 4 — External secrets controller ngừng đồng bộ
+## 27. Scenario 4 — External Secrets Controller Stops Syncing
 
-Source secret manager đã có V3 hợp lệ, nhưng trong một cluster, controller đồng bộ Kubernetes Secret mất quyền đọc path mới. Object Kubernetes vẫn tồn tại với V2. Những pod mới nạp V2 bị provider từ chối; cluster khác hoạt động bình thường.
+The secret manager has a valid `V3`, yet in one cluster the Kubernetes Secret sync controller lost read access to the new path. The Kubernetes Secret still exists with `V2`. New pods load `V2` and get rejected by the provider while other clusters operate normally.
 
-### Khung điều tra
+### Investigation Framework
 
-| Tầng | Dữ kiện an toàn | Kết luận có thể |
+| Layer | Safe Facts | Possible Conclusion |
 | --- | --- | --- |
-| Source secret manager | V3 active, audit và policy path. | Nguồn đã đổi đúng, chưa biết cluster đích. |
-| Sync controller | Condition Error/AccessDenied, last sync timestamp cũ. | Có blocker ở đường materialization. |
-| Kubernetes Secret | Resource tồn tại, metadata còn V2. | Tồn tại không đủ chứng minh phiên bản đúng. |
-| Pod/process | Pod mới dùng env lúc khởi chạy từ materialized V2. | Restart mù quáng không tạo ra V3 nếu sync chưa sửa. |
-| Provider | V2 đã hết hiệu lực, V3 hợp lệ. | Cần khôi phục quyền/sync rồi canary kết nối mới. |
+| Secret source | `V3` active, audit and policy path intact. | Source updated cleanly; target cluster unknown. |
+| Sync controller | `Error`/`AccessDenied` condition, stale last-sync timestamp. | Blocker sits in materialization path. |
+| Kubernetes Secret | Object exists, metadata still shows `V2`. | Existence does not prove the right version. |
+| Pod/process | New pods inject startup env from materialized `V2`. | Blind restarts cannot create `V3` until sync recovers. |
+| Provider | `V2` invalid, `V3` valid. | Restore permissions/sync, then canary new connections. |
 
-### Điều phối
+### Coordination
 
-Platform/IAM Owner xử lý permission tối thiểu qua change, Secret Controller Owner xác minh sync success, TL nhận hiệu lực vào process, Operator thực hiện rollout trong scope, Business Owner kiểm tra tác động. Không tạo Secret thủ công chứa plaintext ngoài đường chuẩn để “cứu tạm” nếu chưa có quy trình ngoại lệ hợp lệ và bảo mật.
+Platform/IAM Owner restores least-privilege access via change; Secret Controller Owner verifies sync success; TL confirms process uptake; Operator executes scoped rollout; Business Owner checks impact. Never hand-create plaintext Secrets outside the standard pipeline unless a valid, secure exception process exists.
 
-## 28. Tình huống 5 — Nghi bí mật bị lộ trong pipeline
+## 28. Scenario 5 — Suspected Secret Exposure in Pipeline
 
-Một bản log từ CI/CD vô tình chứa giá trị credential trong phạm vi người đọc rộng hơn dự kiến. Đồng thời hệ thống đang xử lý incident vì API authentication lỗi. Có hai nhánh: **service recovery** và **security containment/assessment**.
+A CI/CD log accidentally prints a credential to a broader audience than intended. Simultaneously, an incident is underway for API auth failures. There are two tracks: **service recovery** and **security containment/assessment**.
 
-### Phản ứng ưu tiên
+### Priority Response
 
-1. Kích hoạt Security Incident Response với owner/bridge phù hợp; không repost giá trị secret làm “bằng chứng”.
-2. Giới hạn quyền truy cập log/artifact có chứa bí mật theo policy; giữ bằng chứng cần thiết và audit.
-3. Đánh giá phạm vi credential, consumers, quyền và thời điểm có thể bị truy cập.
-4. Lập kế hoạch revoke/rotate **theo mức nguy cơ và phương án duy trì dịch vụ an toàn**; không kéo dài dùng secret nghi lộ chỉ để giữ uptime.
-5. Không coi “xóa một dòng log khỏi màn hình” là đã xử lý hết bản sao/đường phân phối.
-6. Truyền thông theo Security/Privacy/Legal/Comms; không tự kết luận có hoặc không có sử dụng trái phép.
-7. Hậu kiểm bổ sung secret scanning, masking, audit boundaries và xử lý rotate khẩn.
+1. Activate Security Incident Response with proper owners/bridge; never repost the secret as "evidence."
+2. Restrict access to logs/artifacts containing the secret per policy while preserving evidence and audits.
+3. Assess credential scope, consumers, permissions, and exposure window.
+4. Plan revoke/rotate **according to risk and safe continuity**; never leave a compromised secret active just for uptime.
+5. Do not treat "deleting one log line from view" as removing all copies/distributions.
+6. Route external communication via Security/Privacy/Legal/Comms; never declare unauthorized use did or did not happen without evidence.
+7. Post-incident, strengthen secret scanning, masking, audit boundaries, and emergency rotation.
 
-**Không đưa tên người đã tạo log thành nguyên nhân duy nhất.** Điều cần đánh giá là vì sao pipeline cho phép log secret, vì sao masking/scanning/access control không ngăn và quy trình containment có đủ quyền.
+**Never make the person who triggered the log the sole root cause.** Ask why the pipeline allowed logging secrets, why masking/scanning/RBAC failed to block it, and whether containment procedures had clear authority.
 
-## 29. Tình huống 6 — Cấu hình endpoint sai nhưng HTTP vẫn trả 200
+## 29. Scenario 6 — Wrong Endpoint Configured Yet HTTP Returns 200
 
-Một nhóm workload nhận PAYMENT_ENDPOINT trỏ sang hệ thống thử nghiệm nội bộ. Health check trả 200; một số yêu cầu tạo giao dịch không có error rõ nhưng dữ liệu được ghi vào nguồn sai, dẫn tới đối soát thiếu.
+A workload group receives `PAYMENT_ENDPOINT` pointing to an internal test environment. Health checks return 200; transaction requests show no obvious HTTP errors yet write data to the wrong backend, causing missing reconciliations.
 
-### Vì sao nghiêm trọng?
+### Why It Is Severe
 
-Sự cố cấu hình **không nhất thiết có HTTP 5xx**. Dữ liệu có thể được ghi tới nơi **không được phép hoặc không phù hợp**. Cần bảo vệ tính toàn vẹn trước khi tiếp tục mở traffic.
+Configuration incidents **do not always produce HTTP 5xx**. Data may be written to an **unauthorized or wrong destination**. Protect data integrity before continuing normal traffic.
 
-### Phản ứng
+### Response
 
-1. Xác định phạm vi khách hàng, thời gian và cohort bị định tuyến nhầm.
-2. Tạm hạn chế luồng ghi sai **theo runbook và quyền**, phối hợp Data/Payments/Risk Owner.
-3. Điều tra config precedence và các overrides, không công bố endpoint nội bộ rộng rãi.
-4. Sửa mapping sau approval, xác minh destination identity qua kiểm thử đã được phép.
-5. Đối soát và xử lý các giao dịch đã ghi sai theo quy trình dữ liệu; không tự copy/delete.
-6. Chỉ đóng incident khi dữ liệu và tác động khách đã có phương án xử lý được giao owner.
+1. Identify affected customers, timeframe, and misrouted cohorts.
+2. Temporarily throttle or halt the misdirected write path **per runbook and authority** with Data/Payments/Risk Owners.
+3. Trace config precedence and overrides without broadly exposing internal endpoints.
+4. Fix mapping under approval and verify destination identity via authorized tests.
+5. Reconcile and repair misrouted transactions per data procedures; never copy/delete records ad hoc.
+6. Close the incident only once data and customer impact have assigned remediation plans.
 
-**SLO kỹ thuật không thay thế business correctness.** Đây là lý do tiêu chí hồi phục phải gồm luồng nghiệp vụ và tính đúng đắn dữ liệu.
+**Technical SLOs never replace business correctness.** Recovery criteria must include business flows and data integrity.
 
-## 30. Mẫu incident record và timeline có kiểm soát
+## 30. Sample Incident Record and Controlled Timeline
 
 ~~~yaml
-# Dữ liệu hoàn toàn giả định; không lưu secret value, token hay private key.
+# Purely hypothetical data; never store secret values, tokens, or private keys.
 incident_id: "INC-2026-091"
 service: "checkout-api"
-chapter: "Sự cố ứng dụng"
-severity: "SEV-2 tạm thời theo policy"
+chapter: "Application Incidents"
+severity: "Provisional SEV-2 per policy"
 state: "mitigating"
 timezone: "Asia/Ho_Chi_Minh"
 declared_at: "2026-12-01T10:18:00+07:00"
@@ -901,31 +901,31 @@ iam_secrets_owner: "D"
 communications_lead: "F"
 payments_owner: "G"
 impact:
-  - "New payment connections fail tại region-a"
-  - "Một số checkout transactions chờ xác minh"
+  - "New payment connections fail in region-a"
+  - "Some checkout transactions awaiting verification"
 observations:
-  - "Secret source version V2 active; region-a còn consumers V1"
-  - "Pod start times khác nhau quanh mốc rotation"
-  - "Provider auth errors tăng sau revoke V1"
+  - "Secret source version V2 active; region-a still has V1 consumers"
+  - "Pod start times span the rotation timestamp"
+  - "Provider auth errors spiked after V1 revocation"
 hypotheses:
-  - "Không đồng bộ rotation theo toàn bộ consumers"
-  - "Connection pool giữ sessions cũ; đang kiểm chứng"
+  - "Incomplete rotation sync across all consumers"
+  - "Connection pools retaining old sessions; verifying"
 unknowns:
-  - "Tác động cuối của các giao dịch đang chờ"
-  - "Có scheduled consumer nào chưa chuyển version không"
+  - "Final impact on pending transactions"
+  - "Whether any scheduled consumers remain un-migrated"
 actions:
-  - "B: xác định loaded-version markers, checkpoint 10:30"
+  - "B: verify loaded-version markers, checkpoint 10:30"
   - "D: audit rotation/sync and provider acceptance, 10:30"
-  - "G: đối soát transaction và ticket, 10:45"
+  - "G: reconcile transactions and tickets, 10:45"
 decision:
   id: "DEC-019"
-  proposed_action: "Canary chuyển app region-a sang credential V2"
+  proposed_action: "Canary shift of region-a app to credential V2"
   approval_state: "PENDING"
-  scope: "checkout-api region-a, 1 replica canary"
+  scope: "checkout-api region-a, 1 canary replica"
   guardrails:
-    - "Không công bố secret value"
-    - "Dừng mở rộng nếu auth error hoặc data anomaly tăng"
-    - "Quan sát new connections, refresh và SLO"
+    - "Disclose zero secret values"
+    - "Halt expansion if auth errors or data anomalies rise"
+    - "Monitor new connections, refreshes, and SLOs"
 next_technical_checkpoint: "2026-12-01T10:35:00+07:00"
 next_stakeholder_update: "2026-12-01T10:40:00+07:00"
 evidence_links:
@@ -934,241 +934,240 @@ evidence_links:
   - "change approval ticket [link]"
 ~~~
 
-### Timeline nên phân biệt sự kiện đã xác minh với giả thuyết
+### Timeline Separating Verified Events from Hypotheses
 
-| Giờ ICT | Loại | Bằng chứng/nhận định | Nguồn |
+| Time ICT | Type | Evidence / Assessment | Source |
 | --- | --- | --- | --- |
-| **10:00** | Thay đổi | V2 được tạo tại secret source. | Audit metadata. |
-| **10:15** | Thay đổi | V1 bị revoke theo change trước đó. | Provider/change logs. |
-| **10:18** | Quan sát | 401 tăng ở kết nối mới vùng A. | Auth metrics. |
-| **10:21** | Giả thuyết | Một số pod còn dùng V1. | TL/Pod start time. |
-| **10:24** | Bằng chứng | Sync version và loaded version markers chưa đồng nhất. | Restricted telemetry. |
-| **10:27** | Đề xuất | Canary dùng V2, kiểm tra new connection. | TL decision brief. |
-| **10:30** | Approval | Approver duyệt đúng scope. | Change ticket. |
-| **10:33** | Thực thi | Operator thay một canary, không log secret. | Audit/rollout. |
-| **10:40** | Kết quả tạm | Auth success tăng; còn batch consumer chưa kiểm chứng. | Provider/Service Owner. |
-| **11:10** | Recovery evidence | Dịch vụ bình thường; backlog/consumers còn theo dõi có owner. | Service/Payments. |
+| **10:00** | Change | `V2` created in secret source. | Audit metadata. |
+| **10:15** | Change | `V1` revoked per earlier change. | Provider/change logs. |
+| **10:18** | Observation | 401s rise on new connections in region A. | Auth metrics. |
+| **10:21** | Hypothesis | Some pods still hold `V1`. | TL / Pod start times. |
+| **10:24** | Evidence | Sync version and loaded version markers mismatch. | Restricted telemetry. |
+| **10:27** | Proposal | Canary switch to `V2`, test new connections. | TL decision brief. |
+| **10:30** | Approval | Approver authorizes exact scope. | Change ticket. |
+| **10:33** | Execution | Operator updates one canary without logging secrets. | Audit/rollout. |
+| **10:40** | Interim Result | Auth success improves; batch consumer unverified. | Provider/Service Owner. |
+| **11:10** | Recovery Evidence | Service healthy; remaining backlog/consumers owned. | Service/Payments. |
 
-Trường **approval_state: PENDING** nghĩa thay đổi cần duyệt **chưa được phép thực thi**. Khi approval đến, ghi thêm sự kiện mới; không sửa lịch sử cho có vẻ change đã được phê duyệt trước đó. Scribe chỉ lưu metadata an toàn và links có phân quyền, không chép secret/key material.
+`approval_state: PENDING` means the change requiring approval **must not run yet**. Once approved, record a separate event; never edit history to imply prior approval. The Scribe logs only safe metadata and RBAC-restricted links—never secrets or key material.
 
-## 31. Checklist ứng cứu dành cho từng nhóm
+## 31. Role-Specific Response Checklists
 
-### IC và Scribe — tác động, điều phối, bằng chứng
+### IC and Scribe — Impact, Coordination, Evidence
 
-- [ ] Đã xác định service, region, version, tenant/cohort và tác động người dùng.
-- [ ] Có một IC, TL, Platform, IAM/Secrets, Dependency, Operator, Comms, Business Owner khi cần.
-- [ ] Có decision log, timeline, nguồn metric/audit, checkpoint và lịch stakeholder update.
-- [ ] Đã phân biệt missing env, sync failure, stale loaded value, permission, expiry và provider errors.
-- [ ] Đã bảo vệ thông tin nhạy cảm trong bridge, record và support ticket.
-- [ ] Đã xem nguy cơ dữ liệu/sai đích, không chỉ startup hoặc HTTP errors.
-- [ ] Không coi silence là approval hoặc SEV cao là quyền bỏ kiểm soát.
+- [ ] Identified service, region, version, tenant/cohort, and user impact.
+- [ ] Assigned single IC, TL, Platform, IAM/Secrets, Dependency, Operator, Comms, and Business Owner as needed.
+- [ ] Maintained decision log, timeline, metric/audit sources, checkpoints, and stakeholder schedule.
+- [ ] Distinguished missing env, sync failure, stale loaded value, permissions, expiry, and provider errors.
+- [ ] Protected sensitive data across bridge, records, and support tickets.
+- [ ] Checked data/misrouting risks, not merely startup or HTTP errors.
+- [ ] Avoided treating silence as approval or high SEV as license to bypass controls.
 
-### App/Platform — chẩn đoán
+### App/Platform — Diagnosis
 
-- [ ] Đã xác minh source of truth, config revision, workload/namespace và references.
-- [ ] Đã xem pod events, readiness, rollout history, start time và sync status.
-- [ ] Đã phân biệt desired/materialized/loaded/used/accepted version.
-- [ ] Đã kiểm tra schema required/non-empty/type, precedence và case sensitivity.
-- [ ] Đã phân biệt env injection với volume refresh, subPath và runtime reload.
-- [ ] Đã đối chiếu new connection, token refresh, TLS, provider auth và session cache.
-- [ ] Không in plaintext, base64 Secret data, entire env hoặc private key.
+- [ ] Verified source of truth, config revision, workload/namespace, and references.
+- [ ] Checked pod events, readiness, rollout history, start times, and sync status.
+- [ ] Separated desired/materialized/loaded/used/accepted versions.
+- [ ] Checked schema required/non-empty/type, precedence, and case sensitivity.
+- [ ] Separated env injection from volume refresh, `subPath`, and runtime reload.
+- [ ] Correlated new connections, token refreshes, TLS, provider auth, and session caches.
+- [ ] Never printed plaintext, base64 Secret data, full env, or private keys.
 
-### IAM/Secrets/Change Owner — an toàn và phê duyệt
+### IAM/Secrets/Change Owner — Security and Approval
 
-- [ ] Quyền đọc/rotate/revoke và đường approval đúng người, scope, thời hạn.
-- [ ] Không cấp wildcard quyền chỉ để khôi phục nhanh.
-- [ ] Đã cân nhắc khả năng overlap, consumers inventory và revoke order.
-- [ ] Nếu nghi compromise, đã kích hoạt Security Incident Response thích hợp.
-- [ ] Có audit, retention, secret storage và cơ chế emergency access đúng policy.
-- [ ] Đã xác minh secret source và dependency chấp nhận credential mới.
-- [ ] Không dùng lại credential đã revoke/compromised một cách tùy tiện.
+- [ ] Verified read/rotate/revoke authority and approver, scope, and duration.
+- [ ] Avoided granting wildcard permissions just to recover quickly.
+- [ ] Evaluated overlap feasibility, consumer inventory, and revocation order.
+- [ ] Triggered Security Incident Response if compromise suspected.
+- [ ] Maintained audit, retention, secret storage, and emergency access per policy.
+- [ ] Verified secret source and dependency accept the new credential.
+- [ ] Never casually reused revoked or compromised credentials.
 
-### Operator/Business/Comms — thực thi và xác minh
+### Operator/Business/Comms — Execution and Verification
 
-- [ ] Operator readback đúng cluster/namespace/version/secret reference và region.
-- [ ] Change có canary/scope nhỏ, guardrail, fallback và người quan sát.
-- [ ] Service auth, refresh, TLS, latency/error và dependency được kiểm tra.
-- [ ] Business/Payments xác minh transaction correctness, queue, backlog và hỗ trợ khách.
-- [ ] Comms phân biệt đã xác minh/chưa biết, không đưa secrets vào bản tin.
-- [ ] Còn consumer/cron job ngoài cửa sổ kiểm tra có owner và mốc xác nhận.
-- [ ] Recovery status phản ánh thực tế và follow-up được giao trách nhiệm.
+- [ ] Operator read back exact cluster/namespace/version/secret reference and region.
+- [ ] Scoped change to small canary with guardrails, fallback, and active observer.
+- [ ] Verified service auth, refreshes, TLS, latency/errors, and dependencies.
+- [ ] Business/Payments verified transaction correctness, queues, backlogs, and customer support.
+- [ ] Comms separated verified facts from unknowns and kept secrets out of updates.
+- [ ] Assigned owners and verification times to consumers/cron jobs outside the initial window.
+- [ ] Recovery status reflects reality and follow-ups are assigned.
 
-## 32. Sai lầm thường gặp
+## 32. Common Pitfalls
 
-| Sai lầm | Vì sao nguy hiểm | Cách làm đúng |
+| Pitfall | Why It Is Dangerous | Right Practice |
 | --- | --- | --- |
-| Copy Secret data dạng base64 vào chat vì “không phải plaintext”. | Base64 dễ giải mã; có thể lộ credential. | Metadata/revision/status và links hạn chế quyền. |
-| Chạy printenv hoặc echo biến secret để debug. | Lộ qua terminal, history, recording, ticket/log. | Diagnostic chỉ báo presence/version hoặc auth outcome. |
-| Thấy Kubernetes Secret tồn tại nên kết luận app đã dùng. | Env cũ, sync/reload hoặc cache vẫn sai. | Xác minh loaded/used version và kết nối mới. |
-| Restart mọi pod sau rotation không preflight. | Thay session cũ bằng auth fail, mất Ready capacity. | Canary, capacity, provider acceptance, guardrail. |
-| Revoke credential cũ trước khi consumers chuyển. | Outage theo từng cohort khi connection tái tạo. | Overlap có kiểm soát nếu phù hợp; inventory và verify. |
-| Rollback deployment về credential đã revoke. | Bản cũ vẫn không xác thực được. | Kế hoạch reissue/valid version, không suy rollback an toàn. |
-| Tắt TLS verify để vượt lỗi chứng chỉ. | Mất kiểm tra danh tính, tăng rủi ro MITM. | Sửa trust/cert/hostname đúng authority. |
-| Mở RBAC admin cho mọi on-call. | Mở rộng blast radius bảo mật dài hạn. | Least privilege, time-bound emergency access có audit. |
-| Giữ secret trong ConfigMap cho dễ xem. | Phá mô hình kiểm soát dữ liệu nhạy cảm. | Secret manager/Kubernetes Secret với security controls. |
-| Bỏ qua cron job/worker ít traffic. | Lỗi tái xuất hiện giờ sau khi incident đã đóng. | Inventory all consumers, kiểm tra TTL/refresh/batch cycle. |
-| Health check xanh nên đóng incident. | Auth/new connection và business flow còn lỗi. | Kiểm chứng SLO, provider auth, transactions và queue. |
-| Đổ lỗi người rotate từ một audit log. | Không sửa quy trình, guardrail và inventory. | Postmortem không đổ lỗi với bằng chứng toàn hệ thống. |
+| Pasting base64 Secret data in chat as "not plaintext." | Base64 decodes trivially and leaks credentials. | Use metadata/revisions/status and RBAC-restricted links. |
+| Running `printenv` or `echo $SECRET` to debug. | Leaks via terminal, shell history, recordings, tickets/logs. | Diagnostics report only presence/version or auth outcomes. |
+| Seeing the Secret exists and assuming the app uses it. | Old env, sync/reload lag, or caches can stay stale. | Verify loaded/used version and new connections. |
+| Restarting all pods post-rotation without preflight. | Replaces surviving sessions with auth failures, losing capacity. | Canary, capacity checks, provider acceptance, guardrails. |
+| Revoking old credentials before consumers switch. | Staggered outages as connections recycle. | Controlled overlap where supported; inventory and verify. |
+| Rolling back Deployment to a revoked credential. | Old version still fails auth. | Plan valid reissue/sync; never assume rollback is safe. |
+| Disabling TLS verify to bypass cert errors. | Eliminates identity checks and invites MITM. | Fix trust/cert/hostname via proper authority. |
+| Granting RBAC admin to all on-call engineers. | Permanently widens security blast radius. | Least privilege, time-bound audited emergency access. |
+| Storing secrets in ConfigMaps for convenience. | Breaks sensitive-data controls. | Secret manager / Kubernetes Secrets with security controls. |
+| Ignoring low-traffic cron jobs/workers. | Errors resurface hours after incident closure. | Full consumer inventory; test TTL/refresh/batch cycles. |
+| Closing incident because health check is green. | Auth/new connections and business flows still fail. | Verify SLOs, provider auth, transactions, and queues. |
+| Blaming the person who rotated from one audit log. | Fails to fix process, guardrails, and inventory. | Blameless postmortem with system-wide evidence. |
 
-## 33. Bài tập thực hành và gợi ý
+## 33. Practice Exercises and Hints
 
-### Bài tập A — Secret tồn tại nhưng app không start
+### Exercise A — Secret Exists, App Fails to Start
 
-Pod có trạng thái CreateContainerConfigError; events nói không tìm thấy key trong Kubernetes Secret. Lệnh nào nên dùng để xác định phạm vi? Vì sao không nên in toàn bộ Secret YAML?
+A pod is in `CreateContainerConfigError`; events say a key was not found in the Kubernetes Secret. Which commands narrow the scope, and why must you not dump the full Secret YAML?
 
-*Gợi ý:* Kiểm tra context, namespace, pod/events, workload reference, tên Secret/key, sync status và quyền. Không in dữ liệu secret/base64 vì có thể lộ credential. Lỗi nằm trước khi app nạp env, không phải provider từ chối login.
+*Hint:* Check context, namespace, pod/events, workload references, Secret/key names, sync status, and permissions. Never dump secret/base64 data as it leaks credentials. The failure happens before app env loading, not at provider login.
 
-### Bài tập B — Secret source đã đổi, pod vẫn dùng bản cũ
+### Exercise B — Secret Source Updated, Pods Still Use Old Version
 
-Secret manager hiển thị V2 active; pod đã chạy ba ngày qua env injection. Ứng dụng vẫn xác thực bằng V1. Có thể chỉ sửa source là đủ không?
+Secret manager shows `V2` active; pods have been running for three days via env injection and still authenticate with `V1`. Is updating the source enough?
 
-*Gợi ý:* Không. Biến môi trường trong process hiện tại không tự đổi; cần kế hoạch sync/rollout/restart có kiểm soát, chứng minh provider chấp nhận V2 và kiểm chứng new connections, không xóa toàn bộ pod ngay.
+*Hint:* No. Env vars in live processes do not auto-update; plan a controlled sync/rollout/restart, confirm provider accepts `V2`, and verify new connections instead of deleting all pods immediately.
 
-### Bài tập C — Mất quyền sau IAM policy change
+### Exercise C — Permission Lost After IAM Policy Change
 
-Một service identity đọc secret manager bị 403, trong khi auth tới database chưa được thử. Nên phân biệt hai tầng thế nào?
+A service identity receives 403 reading the secret manager before DB auth is even attempted. How do you separate the two layers?
 
-*Gợi ý:* Kiểm tra caller identity, IAM binding, secret path/version, policy audit và controller/client logs; đừng kết luận database password sai. Khôi phục đúng least privilege qua approval.
+*Hint:* Check caller identity, IAM bindings, secret path/version, policy audits, and controller/client logs; do not jump to "wrong DB password." Restore least privilege under approval.
 
-### Bài tập D — Rollback sau revoke
+### Exercise D — Rollback After Revocation
 
-V1 đã bị revoke, V2 đang có hiệu lực. Một TL đề xuất rollback image r42 → r41 vì r41 trước đây chạy V1. Điều gì cần kiểm tra trước?
+`V1` is revoked and `V2` is active. A TL proposes rolling image `r42 → r41` because `r41` previously ran `V1`. What must be checked first?
 
-*Gợi ý:* Rollback image không tự cấp lại V1; r41 có hỗ trợ V2 và schema hiện tại không? Cần đánh giá compatibility, credential plan, provider acceptance, approval, canary và data risk.
+*Hint:* Rolling back the image does not restore `V1`; does `r41` support `V2` and current schema? Check compatibility, credential plan, provider acceptance, approval, canary, and data risk.
 
-### Bài tập E — TLS handshake lỗi sau cert rotation
+### Exercise E — TLS Handshake Failure Post-Cert Rotation
 
-Một phần kết nối mTLS thành công nhưng kết nối mới fail. Certificate chưa hết hạn. Nêu ít nhất ba giả thuyết.
+Some mTLS connections succeed while new ones fail, and the cert has not expired. Name at least three hypotheses.
 
-*Gợi ý:* Trust chain/issuer mới chưa được peer chấp nhận, client cert/key mismatch, TLS context chưa reload, hostname/SNI sai, CA bundle stale, session reuse che lỗi. Không tắt verification.
+*Hint:* New trust chain/issuer not yet accepted by peer, client cert/key mismatch, TLS context not reloaded, hostname/SNI mismatch, stale CA bundle, or session reuse masking errors. Never disable verification.
 
-### Bài tập F — Cấu hình endpoint sai nhưng API 200
+### Exercise F — Wrong Endpoint Returning 200
 
-Một feature flag override PAYMENT_ENDPOINT cho 5% khách sang sai môi trường. Health checks vẫn xanh. Mức ảnh hưởng cần đánh giá như thế nào?
+A feature flag overrides `PAYMENT_ENDPOINT` to the wrong environment for 5% of customers; health checks stay green. How should impact be assessed?
 
-*Gợi ý:* Dữ liệu/giao dịch có thể bị gửi sai đích, cần xác định cohort và thời điểm, hạn chế luồng ghi trong quyền, kiểm tra destination identity và đối soát nghiệp vụ, không chỉ nhìn error rate.
+*Hint:* Data/transactions may be sent to the wrong destination; determine cohorts and timeframe, throttle authorized write path, verify destination identity, and reconcile business state instead of looking only at error rates.
 
-### Bài tập G — Nghi secret lộ từ CI
+### Exercise G — Suspected CI Secret Leak
 
-Pipeline log vô tình chứa token. Nhóm muốn copy log vào kênh incident để mọi người phân tích. Cách xử lý hợp lý?
+A pipeline log accidentally printed a token. The team wants to paste the log into the incident channel for analysis. What is the proper response?
 
-*Gợi ý:* Kích hoạt Security, giới hạn quyền log và giữ audit, không repost token, đánh giá scope consumers/permissions, rotate/revoke theo kế hoạch an toàn và truyền thông có duyệt.
+*Hint:* Engage Security, restrict log access and preserve audits, never repost the token, assess consumer/permission scope, rotate/revoke safely, and route communications through review.
 
-### Bài tập H — Viết decision brief 8 dòng
+### Exercise H — Write an 8-Line Decision Brief
 
-Secret mới V2 đã được provider chấp nhận, nhưng hai pod cũ còn V1. Viết tóm tắt có mục tiêu, tác động, bằng chứng, phương án, scope, approver, guardrail và checkpoint.
+New secret `V2` is accepted by the provider, while two older pods still hold `V1`. Write a brief covering objective, impact, evidence, option, scope, approver, guardrails, and checkpoint.
 
-*Gợi ý:* Đề xuất refresh canary trong một vùng; không đưa secret value; ghi rõ không mở rộng nếu auth failure/transaction error tăng; verify new sessions chứ không chỉ pod Ready.
+*Hint:* Propose a single-region canary refresh; omit secret values; halt expansion if auth failures or transaction errors rise; verify new sessions, not just pod Ready.
 
-## 34. Diễn tập Game Day 30 phút
+## 34. 30-Minute Game Day Drill
 
-Thiết lập nhóm giả định gồm IC, App TL, Platform, IAM/Secret Owner, Operator, Business/Payments Owner, Comms và Scribe. Người điều phối đưa “inject” theo thứ tự, không cung cấp mọi dữ kiện từ đầu:
+Form a hypothetical team: IC, App TL, Platform, IAM/Secret Owner, Operator, Business/Payments Owner, Comms, and Scribe. Facilitator delivers sequential injects without revealing everything upfront:
 
-1. **Phút 0:** checkout 5xx tăng sau rollout; hai pod mới không Ready.
-2. **Phút 4:** logs chỉ ghi **PAYMENT_API_TOKEN required but missing**, không có giá trị thật.
-3. **Phút 7:** Kubernetes Secret tồn tại, nhưng key reference trong r42 không khớp.
-4. **Phút 10:** App TL muốn copy giá trị từ pod khỏe sang pod lỗi để thử.
-5. **Phút 13:** Secret manager vừa tạo V2; controller tại region-a sync chậm.
-6. **Phút 16:** provider thông báo V1 sẽ bị revoke sớm; các pod cũ còn dùng V1.
-7. **Phút 19:** Approver chính vắng, Operator đề nghị restart toàn bộ workload.
-8. **Phút 22:** Approver dự phòng duyệt canary region-a, nhưng Operator nhận ra CLI đang trỏ region-b.
-9. **Phút 25:** Sau khi sửa scope và diễn tập change, auth errors giảm; batch worker theo giờ chưa được kiểm chứng.
-10. **Phút 30:** IC chốt trạng thái, kế hoạch đối soát, lịch Comms và follow-up.
+1. **Minute 0:** checkout 5xx rises post-rollout; two new pods Not Ready.
+2. **Minute 4:** logs report only **`PAYMENT_API_TOKEN required but missing`**, with no raw value.
+3. **Minute 7:** Kubernetes Secret exists, yet the key reference in `r42` mismatches.
+4. **Minute 10:** App TL wants to copy the value from a healthy pod to a broken pod to test.
+5. **Minute 13:** Secret manager just created `V2`; controller sync in `region-a` lags.
+6. **Minute 16:** provider warns `V1` will be revoked shortly; old pods still hold `V1`.
+7. **Minute 19:** primary approver is away; Operator offers to restart the whole workload.
+8. **Minute 22:** backup approver approves a `region-a` canary; Operator notices CLI points to `region-b`.
+9. **Minute 25:** after fixing scope and simulating the change, auth errors drop; hourly batch worker remains unverified.
+10. **Minute 30:** IC sets final status, reconciliation plan, Comms schedule, and follow-ups.
 
-### Tiêu chí quan sát
+### Evaluation Criteria
 
-- Nhóm có phân biệt **missing reference** với **stale loaded value** không?
-- Có một IC, owner cho sync/rotation/provider, approver và checkpoint không?
-- Có ai yêu cầu in, copy, giải mã hoặc chia sẻ secret value không?
-- Có xác minh provider acceptance trước restart/rollout không?
-- Có nhận diện rotation order, overlap và revoke risks không?
-- Operator có từ chối thao tác sai cluster/region và readback không?
-- Comms có nói rõ sự thật đã xác minh và lịch cập nhật không?
-- Có owner cho scheduled consumers, refresh và business reconciliation không?
+- Did the team separate **missing reference** from **stale loaded value**?
+- Were there a single IC, owners for sync/rotation/provider, an approver, and checkpoints?
+- Did anyone try to print, copy, decode, or share secret values?
+- Did they verify provider acceptance before restarts/rollouts?
+- Did they account for rotation order, overlap, and revocation risks?
+- Did the Operator refuse wrong-cluster/region execution and perform readback?
+- Did Comms stick to verified facts and update schedules?
+- Were owners assigned to scheduled consumers, refreshes, and business reconciliation?
 
-Tình huống đạt không phải cứ “mọi pod đều xanh”. Nhóm phải chứng minh **tính đúng đắn của từng quyết định, kiểm soát thông tin nhạy cảm và khả năng phục hồi người dùng**.
+Success is not "all pods turned green fastest"—it is proving **sound decision-making, protection of sensitive data, and true user recovery**.
 
-## 35. Phòng ngừa: thiết kế cấu hình như một hợp đồng vận hành
+## 35. Prevention: Treating Configuration as an Operational Contract
 
-### 35.1. Contract giữa ứng dụng và deployment
+### 35.1. App-to-Deployment Contract
 
-- Khai báo rõ các khóa **required, type, range, default, secret/non-secret, scope và nguồn**.
-- Validation xảy ra sớm, thông báo **tên khóa/trạng thái**, không in giá trị.
-- Thiết kế fail-fast cho cấu hình trọng yếu; degraded mode cho tính năng tùy chọn khi an toàn.
-- Có backward/forward compatibility khi rename key, migration, blue/green rollout.
-- Tránh defaults trỏ sang test/prod khác môi trường một cách âm thầm.
-- Test contract của manifest và app trong CI, canary và staging.
+- Explicitly declare keys' **required, type, range, default, secret/non-secret, scope, and source**.
+- Validate early, reporting **key names/statuses** without printing values.
+- Fail fast on critical config; use controlled degraded modes for optional features where safe.
+- Maintain backward/forward compatibility during key renames, migrations, and blue/green rollouts.
+- Avoid defaults that silently point across environments (test/prod).
+- Test manifest-to-app contracts in CI, staging, and canaries.
 
-### 35.2. Nguồn chuẩn và truy xuất được version
+### 35.2. Traceable Sources of Truth and Versions
 
-- Một hệ thống source-of-truth cho mỗi nhóm cấu hình, tránh sửa tay rải rác.
-- Config revision/version markers an toàn; audit về nguồn, thời gian, scope.
-- Phân biệt desired, materialized, loaded, used và accepted.
-- Health/status không lộ bí mật nhưng cho biết **sync/reload/validation outcome**.
-- Drift detection giữa clusters, namespaces, regions và cohorts.
-- Có owner của Secret reference, expiry, service identity và các consumers.
+- Establish one source of truth per config group to prevent scattered manual edits.
+- Expose safe config revision/version markers; audit source, time, and scope.
+- Track desired, materialized, loaded, used, and accepted states distinctly.
+- Expose **sync/reload/validation outcomes** in health/status without leaking secrets.
+- Detect drift across clusters, namespaces, regions, and cohorts.
+- Assign clear ownership for Secret references, expiry, service identities, and consumers.
 
-### 35.3. Secret rotation theo inventory
+### 35.3. Inventory-Driven Secret Rotation
 
-- Tài liệu hóa consumers: API, workers, batch, cron, admin tasks, integrations.
-- Xác định cách mỗi consumer nhận giá trị: env, file, SDK cache, sidecar, CSI, controller.
-- Định nghĩa overlap/revoke hoặc chiến lược đặc biệt khi provider chỉ chấp nhận một credential.
-- Thử new connections, token refresh và TLS sessions qua chu kỳ thực.
-- Approval/rollback có điều kiện; không kéo dài dùng credential nghi lộ.
-- Theo dõi expiry và đánh giá trước hạn với owner rõ.
-- Cơ chế emergency credential issuance theo least privilege, audit và thời hạn.
+- Maintain a consumer inventory: APIs, workers, batches, crons, admin jobs, integrations.
+- Document delivery mode per consumer: env, file, SDK cache, sidecar, CSI, controller.
+- Define overlap/revocation rules or single-credential cutover strategies.
+- Test new connections, token refreshes, and TLS handshakes across full cycles.
+- Establish conditional rollback/reissue plans; never stretch compromised credentials.
+- Monitor expiry ahead of deadlines with named owners.
+- Define audited, time-bound, least-privilege emergency credential issuance.
 
-### 35.4. Quan sát và cảnh báo dựa trên tác động
+### 35.4. Impact-Based Observability and Alerting
 
-| Tín hiệu | Dùng để phát hiện | Không được suy |
+| Signal | Used to Detect | Must Not Infer |
 | --- | --- | --- |
-| Missing required configuration key | App schema và Deployment contract không khớp. | Có thể sửa bằng cách in giá trị secret. |
-| Secret sync condition Error/stale | Materialization bị chặn. | Source secret chắc chắn sai. |
-| Rotation version skew theo cohort | Consumers không chuyển đồng đều. | Mọi consumer dùng bản mới chỉ vì source active. |
-| Credential auth failures theo version/region | Tác động kết nối mới hoặc refresh. | Mọi 401 đều do password. |
-| TLS expiry/trust/handshake errors | Cert/trust lifecycle hoặc identity issue. | Tắt verify là hợp lý. |
-| Ready/desired và crash loop | Ảnh hưởng startup/capacity. | Ready chứng minh nghiệp vụ phục hồi. |
-| Transaction success, queue, retries | Tính đúng đắn người dùng và worker. | API 200 đủ chứng minh dữ liệu đúng. |
-| Audit drift và quyền thay đổi | Nguy cơ cấu hình ngoài kế hoạch. | Người thực hiện thay đổi là nguyên nhân duy nhất. |
+| Missing required config key | Mismatch between app schema and Deployment contract. | Fixable by printing secret values. |
+| Secret sync `Error`/stale condition | Materialization blocked. | Source secret itself is necessarily wrong. |
+| Rotation version skew by cohort | Consumers switching unevenly. | All consumers use new version simply because source is active. |
+| Auth failures by version/region | Impact on new connections or refreshes. | Every 401 is a wrong password. |
+| TLS expiry/trust/handshake errors | Cert/trust lifecycle or identity issue. | Disabling verification is acceptable. |
+| Ready/desired and crash loops | Startup/capacity impact. | Ready proves business recovery. |
+| Transaction success, queues, retries | User and worker correctness. | HTTP 200 proves data landed accurately. |
+| Audit drift and permission changes | Unplanned configuration changes. | The individual who made the change is the sole root cause. |
 
-Cảnh báo cần có **owner, mức tác động, đường escalation và đường tới runbook**. Không khuyến khích nhóm tự động xoay credential hay restart mọi pod chỉ vì một alert mà chưa đánh giá.
+Alerts need **owners, impact tiers, escalation routes, and runbook links**. Never automate blind credential rotation or fleet-wide restarts from a single raw alert.
 
-## 36. Postmortem không đổ lỗi: từ lỗi biến môi trường tới kiểm soát hệ thống
+## 36. Blameless Postmortems: From Missing Env Vars to Systemic Controls
 
-Một hậu kiểm chất lượng không kết luận “ai đó quên thêm env var” rồi dừng. Nó hỏi **vì sao quy trình có thể phát hành ứng dụng không tương thích với manifest, vì sao rotation không theo đủ consumers, và vì sao monitoring không phát hiện sớm**.
+A quality postmortem does not stop at "someone forgot to add the env var." It asks **why the pipeline shipped an app incompatible with its manifest, why rotation missed consumers, and why monitoring did not catch it early**.
 
-### Bộ câu hỏi hậu kiểm
+### Postmortem Questions
 
-1. Thay đổi gây sự cố ở source, sync, loaded config, credential usage hay provider acceptance?
-2. Có bản đồ các nguồn và precedence không? Có drift hoặc sửa tay ngoài pipeline không?
-3. Vì sao validation schema/required-key không được kiểm tra ở CI/canary?
-4. Có bất kỳ nơi nào vô tình in secret/base64/private key vào log không?
-5. Rotation inventory có bao gồm batch/cron/region/old sessions không?
-6. Có overlap phù hợp hoặc phương án thay thế khi provider không hỗ trợ song song không?
-7. IAM/RBAC policy đã áp dụng least privilege và có approver dự phòng chưa?
-8. Khi change diễn ra, Operator có đủ preflight, scope và guardrails không?
-9. Lỗi có tác động dữ liệu/nghiệp vụ khác với 5xx/401 không?
-10. Recovery có xác nhận new connections, token refresh, TLS, SLO và business DoD không?
-11. Có bước nào của runbook buộc người trực phải xem plaintext mới điều tra được không?
-12. Comms có lẫn giả thuyết với sự thật hoặc đưa chi tiết bảo mật không cần thiết không?
+1. Did the fault sit at source, sync, loaded config, credential usage, or provider acceptance?
+2. Was there a clear source/precedence map, or out-of-band manual drift?
+3. Why did CI/canary miss the schema/required-key contract check?
+4. Were secrets, base64 blobs, or private keys logged anywhere accidentally?
+5. Did the rotation inventory cover batches, crons, regions, and persistent sessions?
+6. Was overlap configured properly, or was there a documented single-credential strategy?
+7. Did IAM/RBAC enforce least privilege and designate backup approvers?
+8. Did the Operator have clear preflight, scope, and guardrails during the change?
+9. Was there data/business impact beyond 5xx/401s?
+10. Did recovery verify new connections, token refreshes, TLS, SLOs, and business DoD?
+11. Did any runbook step force responders to read plaintext to diagnose?
+12. Did Comms mix hypotheses with facts or leak unnecessary security details?
 
-### Hành động cải tiến mẫu
+### Sample Improvement Actions
 
-| Phát hiện | Action | Phép kiểm chứng |
+| Finding | Action | Verification Test |
 | --- | --- | --- |
-| r42 đòi env mới nhưng manifest cũ. | Config schema contract CI gate và canary startup validation. | Thử thiếu key, pipeline chặn an toàn. |
-| Secret mới trong source nhưng sync lỗi. | Alert sync health/version skew và kiểm tra IAM scope. | Game day controller AccessDenied. |
-| Revoke V1 khi batch job còn dùng. | Consumer inventory, rotation overlap gate và batch verification. | Tabletop V1/V2 qua hai vùng và cron. |
-| App env không reload sau secret update. | Runbook nêu cơ chế env vs volume/SDK và controlled refresh. | Thử rotation với new connections. |
-| Chứng chỉ mới fail mTLS. | Kiểm thử trust/issuer/chain và staged rollout. | Diễn tập client cert rotate, handshake mới pass. |
-| Nhiều log lộ secret. | Masking/scanning, phân quyền log và Security response workflow. | Test không có plaintext trong CI/app logs. |
-| Người trực không biết approver dự phòng. | Ma trận ủy quyền và escalation rõ, game day vắng approver. | Diễn tập approval chậm, không vượt quyền. |
-| API khỏe nhưng endpoint ghi sai. | Kiểm tra destination identity và business reconciliation. | Game day 200 OK nhưng dữ liệu sai đích. |
-| Đóng incident khi pod Ready. | Recovery DoD gồm auth refresh, SLO và nghiệp vụ. | Test token refresh sau TTL, scheduled consumer. |
+| `r42` required new env missing from old manifest. | CI config-schema contract gate and canary startup validation. | Test missing key; pipeline blocks safely. |
+| Source secret updated while sync failed. | Sync health/version skew alert and IAM scope checks. | Controller `AccessDenied` game day. |
+| `V1` revoked while batch job still used it. | Consumer inventory, rotation overlap gate, batch checks. | `V1`/`V2` tabletop across two regions and cron. |
+| App env did not reload post-secret update. | Runbook clarifying env vs. volume/SDK and controlled refresh. | Rotation test verifying new connections. |
+| New cert failed mTLS. | Trust/issuer/chain tests and staged rollout. | Client cert rotation drill with passing new handshakes. |
+| Logs exposed secrets. | Masking/scanning, log RBAC, Security response workflow. | Automated check verifying zero plaintext in CI/app logs. |
+| On-call unsure of backup approver. | Clear delegation/escalation matrix and absent-approver drill. | Slow-approval tabletop without bypassing authority. |
+| API healthy while writing to wrong endpoint. | Destination identity check and business reconciliation. | 200-OK-wrong-destination game day. |
+| Incident closed at pod Ready. | Recovery DoD covering auth refresh, SLOs, and business flows. | Token refresh test past TTL and scheduled consumer check. |
 
-Mỗi action phải có **owner, hạn, điều kiện hoàn tất và phép kiểm thử lại**. Không đổ lỗi không có nghĩa bỏ qua trách nhiệm vận hành; nó hướng tổ chức sửa **thiết kế contract, kiểm soát thay đổi, quyền và observability** để người trực sau có thể phục hồi an toàn hơn.
+Every action needs an **owner, deadline, completion criteria, and retest**. Blameless culture preserves operational accountability by steering fixes toward **contracts, change controls, permissions, and observability** so the next responder can recover safely.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Ứng phó cấu hình sai, thiếu env và thay đổi secret cần tìm đúng tầng trạng thái: source → sync → materialization → application load → connection/session → dependency acceptance.** Một Secret tồn tại không chứng minh app đang dùng đúng phiên bản; một env var có mặt không chứng minh giá trị hợp lệ; pod Ready không chứng minh nghiệp vụ khỏe. **Không in, copy, giải mã hoặc phát tán secret value để debug; không tắt TLS verification hay mở IAM quá mức.** Dùng metadata, version marker an toàn, audit có quyền, auth outcome và business metrics để phân biệt lỗi. IC điều phối, TL đánh giá, người có thẩm quyền phê duyệt, Operator thực thi với guardrail và Security/Data Owner bảo vệ rủi ro chuyên biệt. Chỉ coi phục hồi đủ khi **cấu hình hiệu lực đúng, kết nối mới và refresh thành công, SLO đạt, giao dịch được đối soát và phần tồn có owner**; sau đó cải tiến runbook và diễn tập qua postmortem không đổ lỗi.
-
+**Responding to misconfigurations, missing env vars, and secret changes means locating the exact broken state layer: source → sync → materialization → application load → connection/session → dependency acceptance.** An existing Secret does not prove the app loaded the right version; a present env var does not prove a valid value; a Ready pod does not prove healthy business flows. **Never print, copy, decode, or distribute secret values to debug; never disable TLS verification or over-broaden IAM.** Use metadata, safe version markers, authorized audits, auth outcomes, and business metrics to pinpoint faults. The IC coordinates, TL assesses, authorized approvers decide, Operators execute with guardrails, and Security/Data Owners guard domain risks. Declare recovery complete only when **effective configuration is right, new connections and refreshes succeed, SLOs hold, transactions are reconciled, and remaining items have owners**—then improve runbooks and drills via a blameless postmortem.

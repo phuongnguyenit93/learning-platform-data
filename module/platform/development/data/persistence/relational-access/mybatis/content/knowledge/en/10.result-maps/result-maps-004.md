@@ -1,14 +1,14 @@
-# Tùy biến `TypeHandler` cho từng trường kết quả
+# Customizing `TypeHandler` for Individual Result Fields
 
-Một ứng dụng có thể dùng cùng một kiểu Java nhưng lưu dữ liệu bằng nhiều quy ước khác nhau. Chẳng hạn, một cột cũ lưu trạng thái bằng `A`, `S`, `C`, còn cột mới lưu `ACTIVE`, `SUSPENDED`, `CLOSED`. Nếu cả hai đều đi vào cùng một enum, đăng ký một cách chuyển đổi toàn cục có thể làm đúng cột này nhưng sai cột kia.
+An application may use the same Java type while storing data under different conventions. For example, a legacy column might store status as `A`, `S`, `C`, whereas a newer column stores `ACTIVE`, `SUSPENDED`, `CLOSED`. If both map to the same enum, registering one global conversion rule may work for one column while breaking the other.
 
-MyBatis cho phép khai báo `typeHandler` ngay trên từng phần tử ánh xạ trong `resultMap`. Nhờ đó, câu SQL vẫn do bạn chủ động viết, còn quy tắc chuyển đổi được gắn với đúng trường cần xử lý.
+MyBatis allows declaring `typeHandler` directly on individual mapping elements inside a `resultMap`. That way, you remain in control of writing SQL while binding the conversion rule specifically to the field that needs it.
 
-Bài này thuộc chương **resultMap** của module **MYBATIS**. Chúng ta sẽ xây một handler cho mã trạng thái cũ, áp dụng cục bộ cho một thuộc tính, xử lý `NULL`, phân biệt cấu hình đọc với cấu hình ghi và kiểm chứng bằng Mapper thật.
+This lesson belongs to the **resultMap** chapter of the **MYBATIS** module. We will build a handler for legacy status codes, apply it locally to one property, handle `NULL`, distinguish read configuration from write configuration, and verify everything through a real Mapper.
 
-## 1. `resultMap` và `TypeHandler` chia việc như thế nào?
+## 1. How do `resultMap` and `TypeHandler` divide the work?
 
-Một ánh xạ đơn giản:
+A simple mapping:
 
 ```xml
 <result column="legacy_state_code"
@@ -16,47 +16,47 @@ Một ánh xạ đơn giản:
         typeHandler="com.example.account.LegacyAccountStateTypeHandler"/>
 ```
 
-có hai phần trách nhiệm:
+has two parts of responsibility:
 
-- `column` và `property` xác định dữ liệu đi từ đâu đến đâu.
-- `typeHandler` xác định cách đọc giá trị JDBC và chuyển thành giá trị Java.
+- `column` and `property` specify where data moves from and to.
+- `typeHandler` specifies how to read the JDBC value and convert it into a Java value.
 
-Luồng xử lý khái niệm:
+Conceptual processing flow:
 
 ```text
-Cột legacy_state_code của ResultSet
+ResultSet column legacy_state_code
                     |
                     v
 LegacyAccountStateTypeHandler
                     |
                     | "A" -> AccountState.ACTIVE
                     v
-Thuộc tính legacyState của AccountSnapshot
+AccountSnapshot.legacyState property
 ```
 
-Handler không thay thế việc tìm đúng cột. Nếu SQL không trả nhãn `legacy_state_code`, cấu hình handler đúng cũng không tự tạo ra giá trị bị thiếu.
+The handler does not replace finding the right column. If SQL does not return the `legacy_state_code` label, a properly configured handler will not conjure up the missing value.
 
-Handler cũng không tự tạo quan hệ nhiều cột hoặc nhiều hàng. Nếu cần ghép một đối tượng từ các cột riêng hoặc nạp một quan hệ, hãy xem xét `association`, `collection`, constructor mapping hoặc một projection phù hợp.
+Nor does a handler assemble multi-column or multi-row relationships. If you need to compose an object from separate columns or load a relationship, consider `association`, `collection`, constructor mapping, or an appropriate projection.
 
-## 2. Khi nào nên cấu hình cho từng trường?
+## 2. When should you configure per field?
 
-Cấu hình cục bộ có ích khi quy tắc chuyển đổi chỉ đúng cho một cột hoặc một nhóm cột có ý nghĩa cụ thể.
+Local configuration is useful when a conversion rule applies only to a specific column or group of columns with a particular meaning.
 
-| Tình huống | Lý do dùng handler cục bộ |
+| Situation | Reason for using a local handler |
 | --- | --- |
-| Enum lưu mã cũ ở một cột, tên enum ở cột khác | Cùng kiểu Java nhưng khác định dạng lưu trữ |
-| Boolean lưu `Y`/`N` ở một bảng | Không muốn thay mọi Boolean của ứng dụng |
-| Một cột số có đơn vị riêng | Cần chuyển đơn vị đúng tại trường đó |
-| Một cột chứa tài liệu JSON có cấu trúc xác định | Chuyển từ một giá trị JDBC sang một kiểu Java cụ thể |
-| Một trường văn bản có quy tắc định dạng riêng | Không nên áp quy tắc cho toàn bộ String |
+| Enum stored as legacy codes in one column, enum names in another | Same Java type but different storage formats |
+| Boolean stored as `Y`/`N` in one table | Avoid altering all Booleans across the application |
+| A numeric column with custom units | Need unit conversion specifically on that field |
+| A column holding a structured JSON document | Convert from a JDBC value to a specific Java type |
+| A text field with a special formatting rule | Should not apply the rule to every String |
 
-Nếu quy tắc là tiêu chuẩn thực sự của toàn module cho một kiểu Java, đăng ký toàn cục có thể phù hợp. Nhưng đừng dùng đăng ký toàn cục chỉ vì nó giúp tránh viết một thuộc tính `typeHandler` trong XML.
+If a rule is genuinely a module-wide standard for a Java type, global registration may fit. Do not use global registration merely to avoid typing one `typeHandler` attribute in XML.
 
-Câu hỏi cần trả lời là: **quy tắc này thuộc về kiểu Java ở mọi nơi, hay thuộc về cách lưu của một trường cụ thể?**
+The question to answer is: **does this rule belong to the Java type everywhere, or to the storage format of a specific field?**
 
-## 3. Ví dụ: hai cột trạng thái dùng cùng một enum
+## 3. Example: two status columns using the same enum
 
-### 3.1. Enum miền
+### 3.1. Domain enum
 
 ```java
 package com.example.account;
@@ -68,9 +68,9 @@ public enum AccountState {
 }
 ```
 
-Enum biểu diễn trạng thái phía Java. Trong ví dụ này, nó không tự chứa quy ước mã `A`, `S`, `C`; quy ước lưu trữ cũ được đặt trong handler tương ứng.
+The enum represents the state on the Java side. In this example, it does not embed the `A`, `S`, `C` code convention; the legacy storage convention lives in the corresponding handler.
 
-### 3.2. Schema và dữ liệu
+### 3.2. Schema and data
 
 ```sql
 CREATE TABLE account_snapshot (
@@ -95,16 +95,16 @@ INSERT INTO account_snapshot (
 VALUES (103, NULL, 'CLOSED');
 ```
 
-Hai cột có hai hợp đồng khác nhau:
+The two columns have two different contracts:
 
 ```text
 legacy_state_code: A / S / C / NULL
 current_state_name: ACTIVE / SUSPENDED / CLOSED
 ```
 
-Không dùng một quy tắc đọc chuỗi duy nhất cho cả hai mà chưa phân biệt định dạng.
+Do not apply a single string-reading rule to both without distinguishing their formats.
 
-### 3.3. Đối tượng kết quả
+### 3.3. Result object
 
 ```java
 package com.example.account;
@@ -143,11 +143,11 @@ public class AccountSnapshot {
 }
 ```
 
-Hai thuộc tính đều có kiểu `AccountState`. Sự khác biệt không nằm trong tên lớp Java mà nằm ở cách đọc từng cột.
+Both properties have type `AccountState`. The difference lies not in the Java class name, but in how each column is read.
 
-## 4. Viết handler bằng `BaseTypeHandler`
+## 4. Writing a handler with `BaseTypeHandler`
 
-Một handler thông thường cần định nghĩa cách bind giá trị không null và ba cách đọc giá trị nullable:
+A typical handler needs to define how to bind a non-null parameter and three ways to read a nullable result:
 
 ```java
 package com.example.account;
@@ -210,28 +210,28 @@ public final class LegacyAccountStateTypeHandler
             case "S" -> AccountState.SUSPENDED;
             case "C" -> AccountState.CLOSED;
             default -> throw new SQLException(
-                "Mã trạng thái tài khoản không hợp lệ: " + code
+                "Invalid account state code: " + code
             );
         };
     }
 }
 ```
 
-Ví dụ dùng switch expression của Java. Nếu phiên bản Java chưa hỗ trợ cú pháp này, có thể viết bằng switch statement hoặc các nhánh điều kiện tương đương.
+The example uses Java switch expressions. If your Java version does not support this syntax, write an equivalent switch statement or conditional branches.
 
-### Vì sao cài đặt đủ ba phương thức đọc?
+### Why implement all three read methods?
 
-| Phương thức | Ngữ cảnh sử dụng |
+| Method | Usage context |
 | --- | --- |
-| `getNullableResult(ResultSet, String)` | Đọc từ ResultSet theo tên/nhãn cột |
-| `getNullableResult(ResultSet, int)` | Đọc từ ResultSet theo vị trí cột |
-| `getNullableResult(CallableStatement, int)` | Đọc giá trị theo vị trí từ statement gọi thủ tục |
+| `getNullableResult(ResultSet, String)` | Reading from ResultSet by column name/label |
+| `getNullableResult(ResultSet, int)` | Reading from ResultSet by column index |
+| `getNullableResult(CallableStatement, int)` | Reading positional output from a stored procedure call |
 
-Không nên để một overload trả `null` tạm thời chỉ vì ví dụ hiện tại mới dùng đọc theo tên. Handler có thể được tái sử dụng trong một đường thực thi khác, và phần cài đặt thiếu sẽ trở thành lỗi dữ liệu khó thấy.
+Do not leave an overload returning `null` temporarily just because the current example only reads by name. The handler may be reused along another execution path, turning the missing implementation into a subtle data bug.
 
-Handler nhận `columnName` hoặc `columnIndex` từ MyBatis. Nó không hard-code `legacy_state_code` bên trong phương thức đọc, nhờ vậy có thể dùng cho cột hoặc alias khác có cùng hợp đồng mã cũ.
+The handler receives `columnName` or `columnIndex` from MyBatis. It does not hard-code `legacy_state_code` inside the read methods, allowing it to be used on other columns or aliases sharing the same legacy code contract.
 
-## 5. Áp dụng handler ở đúng một trường trong `resultMap`
+## 5. Applying the handler to a single field in `resultMap`
 
 Mapper:
 
@@ -281,52 +281,52 @@ XML:
 </mapper>
 ```
 
-Hai ánh xạ được cố ý khai báo khác nhau:
+The two mappings are intentionally declared differently:
 
-- `legacyState` dùng handler mã cũ, đọc `A` thành `ACTIVE`.
-- `currentState` dùng `EnumTypeHandler`, đọc chuỗi tên enum như `ACTIVE`.
+- `legacyState` uses the legacy code handler, reading `A` as `ACTIVE`.
+- `currentState` uses `EnumTypeHandler`, reading enum name strings such as `ACTIVE`.
 
-Ở ví dụ này, khai báo tường minh cả hai làm hợp đồng dễ thấy và không phụ thuộc vào việc người đọc suy ra handler mặc định. Trong một dự án dùng handler enum mặc định phù hợp, trường tên enum có thể không cần ghi lại đầy đủ thuộc tính `typeHandler`.
+In this example, declaring both explicitly makes the contract visible without forcing the reader to infer the default handler. In a project using an appropriate default enum handler, the enum-name field may not need the full `typeHandler` attribute repeated.
 
-### Vai trò từng thuộc tính
+### Role of each attribute
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `column` | Nhãn cột cần đọc từ kết quả SQL |
-| `property` | Thuộc tính Java cần nhận giá trị |
-| `javaType` | Kiểu Java đích của ánh xạ |
-| `jdbcType` | Kiểu JDBC gắn với ánh xạ khi cần xác định rõ |
-| `typeHandler` | Lớp chuyển đổi được chọn cho chính ánh xạ này |
+| `column` | Column label to read from the SQL result |
+| `property` | Java property to receive the value |
+| `javaType` | Target Java type of the mapping |
+| `jdbcType` | JDBC type associated with the mapping when explicit specification is needed |
+| `typeHandler` | Converter class chosen specifically for this mapping |
 
-Khai báo `jdbcType="VARCHAR"` không tự tạo quy tắc `A -> ACTIVE`. Quy tắc ấy nằm trong handler.
+Declaring `jdbcType="VARCHAR"` does not create the `A -> ACTIVE` rule. That rule lives in the handler.
 
-Nếu kiểu thuộc tính đã suy ra rõ từ JavaBean, một số thuộc tính như `javaType` có thể không cần khai báo. Trong ví dụ có hai cách biểu diễn cùng một enum, việc ghi rõ giúp người đọc kiểm tra hợp đồng.
+When the property type is clearly inferred from the JavaBean, attributes such as `javaType` may be omitted. In this example with two representations of the same enum, writing it explicitly helps the reader verify the contract.
 
-## 6. Dùng cục bộ không đòi hỏi đăng ký toàn cục
+## 6. Local usage does not require global registration
 
-Với tên lớp đầy đủ trong `typeHandler`, MyBatis có thể tạo handler để dùng cho ánh xạ đó, miễn lớp nằm trên classpath và có cách khởi tạo phù hợp.
+With a fully qualified class name in `typeHandler`, MyBatis can instantiate the handler for that mapping as long as the class is on the classpath and has an appropriate constructor.
 
-Handler ví dụ có constructor không tham số mặc định và không cần annotation `@MappedTypes` hoặc `@MappedJdbcTypes` để được tham chiếu trực tiếp như trên.
+The example handler has a default no-argument constructor and does not need `@MappedTypes` or `@MappedJdbcTypes` annotations to be referenced directly as shown above.
 
-Không cần đồng thời đăng ký nó thành quy tắc toàn cục cho `AccountState` chỉ để XML nhận diện được tên lớp đầy đủ.
+You do not need to simultaneously register it as a global rule for `AccountState` just for XML to resolve the full class name.
 
-Đặc biệt, nếu dùng package scan cho các TypeHandler hoặc thêm đăng ký trong `<typeHandlers>`, bạn có thể đã mở rộng phạm vi ảnh hưởng. Một handler suy ra kiểu `AccountState` từ generic hoặc từ annotation có thể trở thành ứng viên mặc định ở những nơi khác.
+In particular, if you use package scanning for TypeHandlers or add registrations under `<typeHandlers>`, you may widen its scope of effect. A handler whose `AccountState` type is inferred from generics or annotations can become a default candidate elsewhere.
 
-So sánh phạm vi:
+Scope comparison:
 
-| Cách cấu hình | Phạm vi ý định |
+| Configuration method | Intended scope |
 | --- | --- |
-| `typeHandler` trên một `<result>` | Chỉ định cho trường kết quả cụ thể |
-| `typeHandler` trên một placeholder ghi | Chỉ định cho tham số ghi cụ thể |
-| Đăng ký trong registry hoặc package scan | Có thể tham gia chọn handler ở nhiều statement |
+| `typeHandler` on a `<result>` | Specified for a single result field |
+| `typeHandler` on a write placeholder | Specified for a single write parameter |
+| Registration in registry or package scan | Can participate in handler selection across many statements |
 
-Trước khi chọn đăng ký rộng, hãy tìm những cột khác đang dùng cùng kiểu Java. Với ví dụ này, một quy tắc toàn cục chỉ hiểu `A`, `S`, `C` sẽ không đọc được cột tên enum bằng chính quy tắc đó.
+Before choosing broad registration, check other columns using the same Java type. In this example, a global rule that only understands `A`, `S`, `C` would fail to read the enum-name column under that same rule.
 
-## 7. Xử lý `NULL` và mã không hợp lệ
+## 7. Handling `NULL` and invalid codes
 
-### 7.1. `NULL` cần có chính sách riêng
+### 7.1. `NULL` needs its own policy
 
-Handler ví dụ trả `null` nếu JDBC đọc được chuỗi `null`:
+The example handler returns `null` if JDBC reads a `null` string:
 
 ```java
 if (code == null) {
@@ -334,45 +334,45 @@ if (code == null) {
 }
 ```
 
-Nó không coi `NULL` là `ACTIVE` hoặc tự thay bằng trạng thái đầu tiên trong enum.
+It does not treat `NULL` as `ACTIVE` or substitute the first enum constant.
 
-Với một JavaBean mới có `legacyState` mặc định `null`, dữ liệu nullable được giữ đúng ý nghĩa. Việc setter có được gọi với null hay không còn liên quan tới `callSettersOnNulls`; handler không thay thế setting gán giá trị của MyBatis.
+With a fresh JavaBean whose `legacyState` defaults to `null`, nullable data preserves its meaning. Whether the setter is called with null also depends on `callSettersOnNulls`; the handler does not replace MyBatis's value-assignment settings.
 
-Không nên khởi tạo sẵn `legacyState = ACTIVE` rồi mặc định cho rằng SQL `NULL` luôn xóa giá trị đó. Nếu null cần thay thế initializer, hãy xem cả cấu hình gán null và kiểm thử hành vi thực tế.
+Avoid initializing `legacyState = ACTIVE` and assuming SQL `NULL` will always overwrite it. If null must override an initializer, inspect the null-assignment configuration and test the actual behavior.
 
-### 7.2. Handler tự nhận biết null theo cách đọc JDBC
+### 7.2. The handler detects null according to the JDBC read method
 
-Với `getString`, SQL `NULL` được biểu diễn bằng kết quả Java `null`, nên nhánh trên đủ cho cách đọc của ví dụ.
+With `getString`, SQL `NULL` is represented by Java `null`, so the branch above suffices for this example's read path.
 
-Nếu một handler khác dùng `getInt`, `getLong` hoặc `getBoolean`, cần kiểm tra `wasNull()` đúng lúc để phân biệt SQL `NULL` với `0` hoặc `false`.
+If another handler uses `getInt`, `getLong`, or `getBoolean`, it must check `wasNull()` at the right time to distinguish SQL `NULL` from `0` or `false`.
 
-Không dựa vào giả định rằng lớp `BaseTypeHandler` sẽ tự thực hiện đầy đủ chính sách `wasNull` thay cho mọi phương thức `getNullableResult` bạn viết. Logic đọc nullable là trách nhiệm phải được cài đặt đúng trong handler.
+Do not rely on an assumption that `BaseTypeHandler` automatically handles the entire `wasNull` policy for every `getNullableResult` method you write. Nullable-reading logic must be implemented properly inside the handler.
 
-### 7.3. Mã lạ cần bị phát hiện hoặc được mô hình hóa rõ
+### 7.3. Unknown codes should be surfaced or explicitly modeled
 
-Ví dụ ném `SQLException` cho mã `X`. Khi đi qua MyBatis hoặc lớp tích hợp, exception có thể được bọc theo cơ chế xử lý lỗi tương ứng.
+The example throws `SQLException` for code `X`. Going through MyBatis or an integration layer, the exception may be wrapped according to the corresponding error-handling mechanism.
 
-Mục tiêu là làm lộ dữ liệu không theo hợp đồng thay vì âm thầm đổi nó thành một trạng thái hợp lệ.
+The goal is to expose out-of-contract data rather than silently converting it into a valid state.
 
-Nếu nghiệp vụ muốn chấp nhận mã chưa biết, hãy mô hình hóa chính sách đó rõ ràng, chẳng hạn một giá trị `UNKNOWN` hoặc một kiểu giữ cả mã gốc. Không trả `null` cho mọi lỗi chuyển đổi rồi làm chúng giống dữ liệu thật sự không có giá trị.
+If business logic needs to tolerate unknown codes, model that policy explicitly—for example, an `UNKNOWN` enum value or a type retaining the raw code. Do not return `null` for all conversion errors and make them indistinguishable from genuinely absent data.
 
-### 7.4. Chuỗi rỗng, khoảng trắng và chữ thường
+### 7.4. Empty strings, whitespace, and lowercase
 
-Handler ví dụ chỉ chấp nhận chính xác `A`, `S`, `C`. Chuỗi rỗng, `a` hoặc ` A ` đều không hợp lệ theo hợp đồng đó.
+The example handler accepts only exact `A`, `S`, `C`. An empty string, `a`, or ` A ` are all invalid under that contract.
 
-Nếu cơ sở dữ liệu cũ thật sự có quy tắc cho phép khoảng trắng hoặc không phân biệt chữ hoa/thường, có thể chuẩn hóa có chủ đích. Việc `trim` hoặc đổi chữ hoa không nên được thêm như một thói quen để che dữ liệu sai mà chưa xác định ý nghĩa.
+If a legacy database genuinely permits whitespace or case-insensitivity, normalize intentionally. Do not add `trim` or case conversion out of habit to mask bad data without confirming its semantics.
 
-## 8. Cấu hình đọc không tự cấu hình ghi
+## 8. Read configuration does not configure writes
 
-Thuộc tính `typeHandler` trên `<result>` áp dụng cho ánh xạ kết quả. Nó không tự gắn handler ấy vào mọi placeholder của câu `INSERT` hoặc `UPDATE`.
+The `typeHandler` attribute on `<result>` applies to result mapping. It does not automatically attach that handler to placeholders in `INSERT` or `UPDATE` statements.
 
-Nếu cần ghi ngược mã cũ, thêm một phương thức như:
+If you need to write legacy codes back, add a method such as:
 
 ```java
 int insert(@Param("snapshot") AccountSnapshot snapshot);
 ```
 
-và cấu hình tham số tương ứng:
+and configure the corresponding parameters:
 
 ```xml
 <insert id="insert">
@@ -387,22 +387,22 @@ và cấu hình tham số tương ứng:
 </insert>
 ```
 
-Ví dụ không dùng khóa sinh; ID được truyền vào để giữ trọng tâm ở cách chuyển trạng thái.
+The example does not use generated keys; the ID is passed in to keep focus on state conversion.
 
-`setNonNullParameter` của handler chỉ xử lý giá trị không null. Khi tham số là null, cơ chế chung của `BaseTypeHandler` và thông tin JDBC tham số tham gia bind null. Việc khai báo `jdbcType=VARCHAR` tại placeholder giúp mô tả rõ kiểu khi cần ghi null.
+The handler's `setNonNullParameter` handles non-null values only. When the parameter is null, the general mechanism of `BaseTypeHandler` and parameter JDBC type metadata participate in binding null. Specifying `jdbcType=VARCHAR` at the placeholder clearly describes the type when writing null.
 
-Cần phân biệt hai phép kiểm chứng:
+Distinguish the two verification checks:
 
 ```text
-Đọc: "A" từ cơ sở dữ liệu -> AccountState.ACTIVE
-Ghi: AccountState.ACTIVE -> "A" trong cột cơ sở dữ liệu
+Read:  "A" from database -> AccountState.ACTIVE
+Write: AccountState.ACTIVE -> "A" in database column
 ```
 
-Một kiểm thử chỉ ghi rồi đọc lại có thể bỏ sót một cặp encode/decode cùng sai theo một cách. Nên có dữ liệu chuẩn được tạo độc lập và kiểm tra cả giá trị lưu thực tế khi cần chứng minh định dạng.
+A test that only writes and reads back can miss an encode/decode pair that is symmetrically wrong. Prepare independent fixture data and inspect the actual stored value when proving storage format.
 
-## 9. Dùng annotation thay XML
+## 9. Using annotations instead of XML
 
-Cấu hình cục bộ tương đương có thể đặt trong `@Results`:
+An equivalent local configuration can be placed inside `@Results`:
 
 ```java
 package com.example.account;
@@ -441,13 +441,13 @@ public interface AccountSnapshotMapper {
 }
 ```
 
-Đây là cách khai báo thay thế, không phải phần cần đăng ký song song với XML có cùng statement. Text block yêu cầu Java hỗ trợ cú pháp tương ứng.
+This is an alternative declaration, not something to register in parallel with XML defining the same statement. Text blocks require a Java version supporting that syntax.
 
-Với annotation hay XML, điểm quan trọng vẫn là handler được gắn vào trường cần chuyển đổi, không phải được ngầm chọn cho mọi trường cùng kiểu.
+Whether using annotations or XML, the key point remains that the handler is attached to the field requiring conversion rather than implicitly chosen for every field of that type.
 
-## 10. Tái sử dụng handler mà không mở rộng sai phạm vi
+## 10. Reusing a handler without widening scope incorrectly
 
-Handler có thể dùng lại ở các trường khác nếu cùng một hợp đồng lưu trữ:
+A handler can be reused on other fields if they share the same storage contract:
 
 ```xml
 <result column="previous_state_code"
@@ -455,39 +455,39 @@ Handler có thể dùng lại ở các trường khác nếu cùng một hợp �
         typeHandler="com.example.account.LegacyAccountStateTypeHandler"/>
 ```
 
-Đoạn trên giả định cột và thuộc tính tồn tại, có cùng ý nghĩa mã `A`, `S`, `C`.
+This snippet assumes the column and property exist and share the exact `A`, `S`, `C` code semantics.
 
-Không nên tái sử dụng chỉ vì hai cột cùng có kiểu `VARCHAR`. Một cột dùng `A` với nghĩa `APPROVED` không thể mặc định chia sẻ quy tắc `A -> ACTIVE`.
+Do not reuse a handler merely because two columns are both `VARCHAR`. A column where `A` means `APPROVED` cannot silently share the `A -> ACTIVE` rule.
 
-Tên handler nên phản ánh hợp đồng cần chuyển, tránh tên quá rộng như `StringHandler` cho một quy tắc chỉ đúng với mã trạng thái tài khoản cũ.
+Handler names should reflect the conversion contract; avoid overly broad names like `StringHandler` for a rule specific to legacy account state codes.
 
-Handler cũng không nên giữ trạng thái riêng của một hàng trong các biến thành viên có thể thay đổi. Instance handler có thể được dùng lại trong nhiều lời gọi hoặc nhiều luồng. Cài đặt stateless như ví dụ dễ dùng an toàn hơn.
+Handlers should also avoid holding per-row mutable state in instance fields. Handler instances may be reused across multiple calls or threads. A stateless implementation like the example is much safer.
 
-Không mặc định `@Autowired` sẽ hoạt động chỉ vì lớp handler nằm trong một dự án Spring Boot. Cách MyBatis tạo và đăng ký handler phải phù hợp với cơ chế tích hợp thực tế. Với chuyển đổi đơn giản, handler không phụ thuộc dịch vụ bên ngoài thường giúp cấu hình rõ ràng hơn.
+Do not assume `@Autowired` will work just because the handler class resides in a Spring Boot project. How MyBatis instantiates and registers handlers must match the actual integration setup. For simple conversions, handlers with no external service dependencies keep configuration clearer.
 
-## 11. Giới hạn trách nhiệm của TypeHandler
+## 11. Boundaries of TypeHandler responsibility
 
-Một handler cho từng trường nên tập trung chuyển **một giá trị JDBC** sang **một giá trị Java** theo hợp đồng xác định.
+A per-field handler should focus on converting **one JDBC value** into **one Java value** according to a defined contract.
 
-Những việc nên để ở nơi phù hợp khác:
+Things better left elsewhere:
 
-| Nhu cầu | Nơi thường phù hợp hơn |
+| Need | More appropriate place |
 | --- | --- |
-| Lấy thêm dữ liệu từ bảng khác | SQL join, nested query hoặc lớp truy cập dữ liệu có chủ đích |
-| Ghép nhiều cột thành cấu trúc quan hệ | `resultMap`, constructor, `association` hoặc projection |
-| Kiểm tra quyền của người gọi | Tầng nghiệp vụ/bảo mật |
-| Gửi thông báo hoặc ghi log nghiệp vụ cho từng hàng | Luồng nghiệp vụ được thiết kế rõ ràng |
-| Quyết định giá trị mặc định theo người dùng hiện tại | Chính sách nghiệp vụ, không phụ thuộc ngầm trong handler dùng chung |
+| Fetching extra data from other tables | SQL join, nested query, or intentional data-access layer |
+| Assembling multiple columns into a relational structure | `resultMap`, constructor, `association`, or projection |
+| Checking caller permissions | Business/security layer |
+| Sending notifications or writing business logs per row | Explicitly designed business workflow |
+| Determining defaults based on current user | Business policy, not hidden implicitly inside a shared handler |
 
-Không truy vấn thêm cơ sở dữ liệu bên trong một handler chỉ để giải nghĩa mỗi mã nếu điều đó làm phát sinh một truy vấn cho mỗi hàng. Nó có thể tạo vấn đề N+1 và làm việc đọc một cột phụ thuộc tài nguyên, giao dịch ngoài ý định.
+Do not issue extra database queries inside a handler to decode each code if that triggers a query per row. That can introduce an N+1 problem and tie reading a single column to unintended resources and transactions.
 
-Với JSON, hãy dùng bộ phân tích đúng định dạng và xác định kiểu đích rõ ràng thay vì tách chuỗi thủ công. Với số tiền hoặc đơn vị đo, quy tắc chuyển đơn vị và làm tròn phải được coi là hợp đồng dữ liệu, không chỉ là một phép ép kiểu.
+For JSON, use a proper format parser and define a clear target type instead of manual string splitting. For monetary amounts or units of measurement, unit-conversion and rounding rules must be treated as data contracts, not casual type casts.
 
-## 12. Kiểm thử handler cùng Mapper thật
+## 12. Testing the handler with a real Mapper
 
-### 12.1. Ca đọc thành công và `NULL`
+### 12.1. Success and `NULL` cases
 
-Với fixture nền, phần xác nhận JUnit có thể là:
+With the base fixture, JUnit assertions can look like:
 
 ```java
 AccountSnapshot active = mapper.findById(101L);
@@ -506,75 +506,75 @@ assertNull(withoutLegacyState.getLegacyState());
 assertEquals(AccountState.CLOSED, withoutLegacyState.getCurrentState());
 ```
 
-Đoạn này cần Mapper, DataSource, fixture và vòng đời `SqlSession` hoặc ngữ cảnh Spring đã thiết lập.
+This requires a real Mapper, DataSource, fixture, and configured `SqlSession` lifecycle or Spring context.
 
-Đặc biệt, hai cột cùng dùng `AccountState` nhưng khác định dạng là một ca quan trọng. Nó xác nhận handler mã cũ không vô tình áp sang cột lưu tên enum.
+In particular, having two columns use `AccountState` in different formats is an essential test case. It confirms the legacy code handler was not accidentally applied to the enum-name column.
 
-### 12.2. Ca mã không hợp lệ
+### 12.2. Invalid code case
 
-Tạo riêng một bản ghi thử có:
+Create a separate test record with:
 
 ```sql
 legacy_state_code = 'X'
 ```
 
-và xác nhận việc đọc thất bại theo hợp đồng. Khi xác nhận exception, xét cơ chế bọc lỗi của MyBatis thuần hoặc lớp tích hợp đang sử dụng; không chỉ đoán một lớp exception ở ngoài cùng.
+and verify that reading fails according to the contract. When asserting the exception, account for the error wrapping of plain MyBatis or the integration layer in use; do not just guess an outermost exception class.
 
-Nên có ca chuỗi rỗng, chữ thường hoặc khoảng trắng nếu dữ liệu thực tế có khả năng chứa các dạng này và chính sách xử lý đã được xác định.
+Include empty string, lowercase, or whitespace cases if production data could contain them and the handling policy has been defined.
 
-### 12.3. Ca ghi
+### 12.3. Write cases
 
-Nếu ứng dụng có ghi qua handler, xác nhận:
+If the application writes via the handler, verify:
 
-- `ACTIVE` được lưu đúng thành `A` ở cột mã cũ.
-- `CLOSED` được lưu đúng thành `C`.
-- Null được bind đúng theo kiểu JDBC và schema cho phép.
-- Cột tên enum vẫn lưu đúng `ACTIVE`, `SUSPENDED`, `CLOSED` theo hợp đồng của nó.
+- `ACTIVE` is stored as `A` in the legacy code column.
+- `CLOSED` is stored as `C`.
+- Null is bound properly according to the JDBC type and schema permissions.
+- The enum-name column still stores `ACTIVE`, `SUSPENDED`, `CLOSED` under its own contract.
 
-Cần kiểm tra giá trị ở cơ sở dữ liệu bằng cách đọc độc lập khi muốn chứng minh định dạng lưu, không chỉ đọc lại qua cùng handler.
+Inspect database values via an independent query when proving the stored format rather than only reading back through the same handler.
 
-### 12.4. Mức kiểm thử phù hợp
+### 12.4. Appropriate test levels
 
-Kiểm thử riêng logic chuyển mã có ích cho các trường hợp hợp lệ và không hợp lệ. Kiểm thử tích hợp Mapper mới chứng minh được tên cột, `resultMap`, handler thực sự được chọn và hành vi JDBC.
+Unit testing conversion logic in isolation is useful for valid and invalid inputs. Mapper integration tests prove the column names, `resultMap`, actual selected handler, and JDBC behavior.
 
-Mock Mapper chỉ cho bạn một đối tượng đã được tạo sẵn; nó không chứng minh `typeHandler` trong XML đã được khai báo đúng.
+Mocking a Mapper only returns a pre-built object; it does not prove `typeHandler` in XML was declared correctly.
 
-## 13. Các lỗi thường gặp
+## 13. Common errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 | --- | --- |
-| Enum không đọc được mã `A` | Trường đang dùng handler tên enum hoặc handler cục bộ chưa được gắn |
-| Cột lưu `ACTIVE` bỗng không đọc được sau khi thêm handler | Handler mã cũ đã bị đăng ký rộng hoặc áp nhầm trường |
-| Trường vẫn `null` dù handler đúng | SQL thiếu cột, alias sai, `column` không khớp hoặc dữ liệu thật sự null |
-| Một overload hoạt động, overload khác luôn null | Cài đặt thiếu một trong ba phương thức đọc |
-| Mã lạ biến mất âm thầm | Handler đang nuốt lỗi hoặc trả null cho dữ liệu không hợp lệ |
-| Đọc đúng nhưng ghi sai định dạng | Cấu hình kết quả không tự cấu hình placeholder ghi |
-| Null số trở thành số không | Handler primitive JDBC chưa kiểm tra `wasNull()` đúng |
-| Chỉ lỗi khi xử lý đồng thời | Handler giữ trạng thái mutable của các lần đọc |
-| Spring không inject được phụ thuộc vào handler | Cơ chế tạo handler không dùng instance do Spring quản lý như đã giả định |
+| Enum cannot read code `A` | Field is using the enum-name handler or local handler is not attached |
+| Column storing `ACTIVE` suddenly fails to read after adding handler | Legacy handler was registered too broadly or applied to the wrong field |
+| Field stays `null` despite right handler | SQL missing column, wrong alias, mismatched `column`, or data is actually null |
+| One overload works, another always returns null | Missing implementation in one of the three read methods |
+| Unknown codes disappear silently | Handler swallows errors or returns null for invalid data |
+| Reads right but writes wrong format | Result configuration does not automatically configure write placeholders |
+| Numeric null turns into zero | Primitive JDBC handler fails to check `wasNull()` properly |
+| Fails only under concurrency | Handler holds mutable state across reads |
+| Spring does not inject dependencies into handler | Handler instantiation does not use a Spring-managed instance as assumed |
 
-Khi chẩn đoán, hãy xác định statement và `resultMap` thực sự được sử dụng. Một lớp handler có mặt trên classpath không đồng nghĩa mọi trường cần nó đã được cấu hình đúng.
+When diagnosing, identify the statement and `resultMap` actually executed. Having a handler class on the classpath does not mean every field needing it is configured correctly.
 
-Cache không sửa một chuyển đổi sai. Nếu kết quả đã được ánh xạ sai rồi được giữ trong cache, việc sửa handler còn cần được triển khai và làm mới luồng đọc theo vòng đời cấu hình thực tế.
+Caching does not fix a bad conversion. If a wrongly mapped result has been cached, fixing the handler also requires deploying and refreshing read paths according to the configuration lifecycle.
 
-## 14. Bài thực hành
+## 14. Practice exercises
 
-1. Tạo enum, POJO, schema và dữ liệu như ví dụ.
-2. Viết `LegacyAccountStateTypeHandler` với đầy đủ ba phương thức đọc.
-3. Gắn handler vào đúng `legacyState` trong `resultMap`, giữ cột tên enum dùng quy tắc riêng.
-4. Đọc cả ba bản ghi, xác nhận mã cũ và tên enum đều trở thành đúng enum Java.
-5. Thêm một ca mã `X`, quyết định và kiểm tra chính sách lỗi rõ ràng.
-6. Nếu cần ghi dữ liệu, cấu hình handler tại placeholder rồi kiểm tra mã được lưu thật trong cột.
-7. Kiểm tra cấu hình package scan hoặc registry để bảo đảm phạm vi áp dụng phù hợp với ý định.
+1. Create the enum, POJO, schema, and data as shown in the example.
+2. Write `LegacyAccountStateTypeHandler` with all three read methods.
+3. Attach the handler specifically to `legacyState` in `resultMap`, keeping the enum-name column on its own rule.
+4. Read all three records and verify both legacy codes and enum names become the expected Java enums.
+5. Add a case with code `X`, and define and test a clear error policy.
+6. If writing data is needed, configure the handler on the placeholder and inspect the actual code stored in the column.
+7. Check package scan or registry configuration to ensure the scope of application matches intent.
 
-Bạn hoàn thành bài khi giải thích được vì sao hai thuộc tính cùng kiểu Java có thể cần hai handler khác nhau, và vì sao một cấu hình đọc cục bộ không tự trở thành quy tắc ghi hoặc quy tắc toàn cục.
+You have completed the exercise when you can explain why two properties of the same Java type may need two different handlers, and why a local read configuration does not automatically become a write rule or a global rule.
 
-## 15. Các điểm cần ghi nhớ
+## 15. Key takeaways
 
-- `typeHandler` trên một trường của `resultMap` cho phép chọn quy tắc chuyển đổi cục bộ.
-- `column`/`property` xác định nguồn và đích; handler xác định cách chuyển giá trị.
-- Cùng kiểu Java không có nghĩa mọi cột dùng cùng định dạng lưu trữ.
-- Cần cài đặt đúng các phương thức đọc, bảo toàn `NULL` và xử lý dữ liệu không hợp lệ có chủ đích.
-- Tham chiếu handler trực tiếp không đòi hỏi phải đăng ký nó thành mặc định toàn cục.
-- Cấu hình đọc kết quả và cấu hình tham số ghi là hai nơi cần được xem riêng.
-- Handler nên stateless, tập trung chuyển đổi dữ liệu và được kiểm chứng qua Mapper thật.
+- `typeHandler` on a `resultMap` field lets you choose a conversion rule locally.
+- `column`/`property` determine source and target; the handler determines value conversion.
+- Having the same Java type does not mean every column uses the same storage format.
+- Implement all read methods properly, preserve `NULL`, and handle invalid data intentionally.
+- Referencing a handler directly does not require registering it as a global default.
+- Result-read configuration and write-parameter configuration are two separate places to check.
+- Handlers should be stateless, focused on data conversion, and verified through a real Mapper.

@@ -1,17 +1,17 @@
-# Dead Letter Queue của Classic và Individual Dead Letter Strategy
+# Classic Dead Letter Queue and Individual Dead Letter Strategy
 
-> **Chương:** Gửi lại và DLQ  
-> **Trọng tâm:** Apache ActiveMQ **Classic**: lúc nào message đi vào Dead Letter Queue, sự khác biệt giữa `SharedDeadLetterStrategy` và `IndividualDeadLetterStrategy`, cách cấu hình `destinationPolicy`, quan sát, xử lý và kiểm chứng. Những khác biệt với Artemis được nêu ngắn để tránh dùng nhầm cấu hình.
+> **Chapter:** Redelivery and DLQ  
+> **Focus:** Apache ActiveMQ **Classic**: when messages enter the Dead Letter Queue, differences between `SharedDeadLetterStrategy` and `IndividualDeadLetterStrategy`, configuring `destinationPolicy`, observing, handling, and verifying. Differences with Artemis are briefly noted to avoid misapplying configurations.
 
-## 1. Vì sao cần DLQ riêng theo destination?
+## 1. Why Do We Need Per-Destination DLQs?
 
-Giả sử ba queue của hệ thống đặt hàng cùng dùng một broker Classic:
+Suppose three queues in an ordering system share a Classic broker:
 
-- `orders.payment`: xử lý thanh toán, lỗi có thể liên quan đến dữ liệu tài chính.
-- `orders.shipment`: xử lý vận chuyển, lỗi có thể do mã kho hoặc địa chỉ giao.
-- `notifications.email`: gửi email, lỗi có thể do mẫu thông báo.
+- `orders.payment`: payment processing; failures may involve financial data.
+- `orders.shipment`: shipment processing; failures may involve warehouse codes or shipping addresses.
+- `notifications.email`: sending emails; failures may involve notification templates.
 
-Nếu cả ba queue đều đẩy message không thể xử lý vào một hàng đợi chung `ActiveMQ.DLQ`, nhóm vận hành sẽ phải tự phân loại nguồn lỗi, độ ưu tiên và người chịu trách nhiệm. **Individual Dead Letter Strategy** cho phép tạo **DLQ riêng cho mỗi destination**, ví dụ:
+If all three queues push unprocessable messages into a single shared `ActiveMQ.DLQ`, the operations team must manually separate error sources, priorities, and owners. **Individual Dead Letter Strategy** lets you create **a dedicated DLQ per destination**, for example:
 
 ```text
 orders.payment        -> DLQ.orders.payment
@@ -19,58 +19,58 @@ orders.shipment       -> DLQ.orders.shipment
 notifications.email   -> DLQ.notifications.email
 ```
 
-Nhờ đó, từng nhóm có thể áp dụng cảnh báo, quyền truy cập, thời gian giữ và quy trình điều tra riêng. Đây là **cách tổ chức message thất bại**, không phải cơ chế giúp message tự động thành công sau khi vào DLQ.
+Each team can then apply separate alerts, access permissions, retention periods, and investigation workflows. This is a **way to organize failed messages**, not a mechanism that makes messages automatically succeed once inside a DLQ.
 
-### Hai tầng quyết định cần tách biệt
+### Two Decision Layers to Keep Separate
 
 ```mermaid
 flowchart LR
-    P["Producer"] --> Q[("Queue gốc\norders.payment")]
+    P["Producer"] --> Q[("Source queue\norders.payment")]
     Q --> C["Consumer\nrollback / recover"]
-    C -->|"Còn quyền redelivery"| Q
-    C -->|"Vượt giới hạn retry\nPoison ACK"| B["Classic broker"]
+    C -->|"Redeliveries remaining"| Q
+    C -->|"Retry limit exceeded\nPoison ACK"| B["Classic broker"]
     B -->|"DeadLetterStrategy"| D[("DLQ.orders.payment")]
-    D --> O["Kiểm tra, sửa lỗi,\nredrive có kiểm soát"]
+    D --> O["Inspect, fix error,\ncontrolled redrive"]
 ```
 
-**Tầng 1 — Khi nào message không còn được redeliver bình thường?** Trong đường JMS/OpenWire Classic thông dụng, **redelivery policy của client** xác định số lần thử lại; khi vượt giới hạn, client gửi **Poison ACK** báo broker rằng message không thể xử lý theo chính sách ấy.
+**Layer 1 — When is a message no longer redelivered normally?** In the standard Classic JMS/OpenWire path, the **client's redelivery policy** determines retry attempts; when exceeded, the client sends a **Poison ACK** telling the broker the message cannot be processed under that policy.
 
-**Tầng 2 — Message đó sẽ đi đâu?** **Dead-letter strategy trên broker**, thường đặt theo `destinationPolicy`, quyết định có chuyển message sang DLQ nào, dùng queue hay topic, và có xử lý message expired/nonpersistent hay không.
+**Layer 2 — Where does that message go?** The **broker's dead-letter strategy**, usually set via `destinationPolicy`, decides which DLQ receives the message, whether to use a queue or topic, and whether expired/non-persistent messages are handled.
 
-Nếu message liên tục bị xử lý lỗi nhưng client luôn retry không giới hạn, **không thể chỉ đặt `individualDeadLetterStrategy` rồi chờ message tự xuất hiện ở DLQ**. Ngược lại, nếu client gửi Poison ACK nhưng strategy mặc định là shared, message sẽ vào `ActiveMQ.DLQ`, không tự có `DLQ.orders.payment`.
+If a message repeatedly fails yet the client retries infinitely, **you cannot just configure `individualDeadLetterStrategy` and wait for the message to appear in the DLQ**. Conversely, if the client sends a Poison ACK while the default strategy is shared, the message enters `ActiveMQ.DLQ` rather than automatically creating `DLQ.orders.payment`.
 
-## 2. Shared DLQ và Individual DLQ khác nhau ở đâu?
+## 2. How Do Shared DLQ and Individual DLQ Differ?
 
-| Khía cạnh | SharedDeadLetterStrategy | IndividualDeadLetterStrategy |
+| Aspect | SharedDeadLetterStrategy | IndividualDeadLetterStrategy |
 | --- | --- | --- |
-| **DLQ mặc định** | Thường là một queue `ActiveMQ.DLQ` | DLQ được suy ra từ **tên destination gốc** |
-| **Phân loại lỗi** | Message nhiều nguồn tập trung; cần tra nguồn gốc | Tách backlog theo queue/topic của nguồn |
-| **Cấu hình** | `<sharedDeadLetterStrategy .../>` hoặc default Classic | `<individualDeadLetterStrategy queuePrefix="..." .../>` |
-| **Quan sát** | Một tổng backlog; cần filter/metadata để tìm nguồn | Metric, cảnh báo và consumer theo từng DLQ |
-| **Bảo mật** | Quyền truy cập DLQ chung thường rộng hơn cần thiết | Có thể chia role theo nhóm destination |
-| **Chi phí quản trị** | Ít queue hơn | Nhiều queue hơn, cần quy ước tên và cleanup |
-| **Tách biệt theo consumer** | Không | **Theo destination**, không đồng nghĩa mỗi consumer hoặc subscription đều có DLQ riêng |
+| **Default DLQ** | Usually one queue `ActiveMQ.DLQ` | DLQ derived from the **original destination name** |
+| **Error isolation** | Messages from many sources mixed; requires tracing origin | Separates backlog by source queue/topic |
+| **Configuration** | `<sharedDeadLetterStrategy .../>` or Classic default | `<individualDeadLetterStrategy queuePrefix="..." .../>` |
+| **Observability** | One total backlog; needs filters/metadata to locate source | Metrics, alerts, and consumers per DLQ |
+| **Security** | Shared DLQ permissions often broader than needed | Roles can be scoped by destination group |
+| **Admin overhead** | Fewer queues | More queues; requires naming conventions and cleanup |
+| **Per-consumer split** | No | **Per destination**, not a separate DLQ per consumer or subscription |
 
-Classic mặc định thường sử dụng một **shared DLQ `ActiveMQ.DLQ`**. Để chuyển sang individual DLQ, cấu hình policy cho **destination nguồn**; không phải đổi URL producer hay gọi `session.createQueue("DLQ...")` trong business code.
+Classic defaults to a **shared DLQ `ActiveMQ.DLQ`**. To switch to individual DLQs, configure the policy for the **source destination**—not by changing producer URLs or calling `session.createQueue("DLQ...")` in business code.
 
-### Quy tắc đặt tên bằng prefix/suffix
+### Prefix/Suffix Naming Rules
 
-Ví dụ cấu hình `queuePrefix="DLQ."`:
+Example configuring `queuePrefix="DLQ."`:
 
 ```text
-Queue gốc                 DLQ (queue)
+Source queue              DLQ (queue)
 orders.payment            DLQ.orders.payment
 orders.shipment           DLQ.orders.shipment
 notifications.email       DLQ.notifications.email
 ```
 
-Tên được hình thành bởi cấu hình strategy, không nhất thiết có queue DLQ khi broker vừa khởi động: queue đích có thể chỉ xuất hiện khi broker thực sự cần đưa một message vào đó, tùy cấu hình tạo destination.
+Names are formed by the strategy configuration; the DLQ does not necessarily exist when the broker boots: the target queue may only appear when the broker actually needs to move a message there, depending on destination creation settings.
 
-Đặt prefix dễ nhận diện, ví dụ `DLQ.`. Không nên đặt DLQ của cùng một nguồn dưới tên thay đổi theo phiên bản ứng dụng, pod hoặc request; nếu làm vậy các bản nâng cấp có thể tạo thêm queue bị bỏ quên.
+Choose a clear prefix such as `DLQ.`. Do not name DLQs for the same source using values that change per application version, pod, or request; doing so leaves orphaned queues behind across upgrades.
 
-## 3. Cấu hình `IndividualDeadLetterStrategy` cho queue Classic
+## 3. Configuring `IndividualDeadLetterStrategy` for Classic Queues
 
-Trong file cấu hình broker **ActiveMQ Classic** (thường là `activemq.xml`), đặt một policy dành cho các queue nguồn cần tách DLQ:
+In the **ActiveMQ Classic** broker config file (usually `activemq.xml`), add a policy for the source queues whose DLQs should be separated:
 
 ```xml
 <destinationPolicy>
@@ -90,22 +90,22 @@ Trong file cấu hình broker **ActiveMQ Classic** (thường là `activemq.xml`
 </destinationPolicy>
 ```
 
-Đây là **trích đoạn** thuộc phần cấu hình `<broker>` của Classic; cần ghép vào đúng vị trí XML hiện có của instance broker, không tạo một `<destinationPolicy>` thứ hai chỉ để copy ví dụ.
+This is an **excerpt** inside Classic's `<broker>` configuration; merge it into the existing XML location of your broker instance rather than creating a second `<destinationPolicy>` just to copy the sample.
 
-Giải nghĩa chính xác:
+Exact explanation:
 
-- `<policyEntry queue="orders.>">`: áp policy cho các **queue** có tên thuộc nhóm `orders.` theo cú pháp wildcard của Classic. Ví dụ `orders.payment` và `orders.shipment` khớp; `notifications.email` **không khớp**.
-- `<individualDeadLetterStrategy>`: tạo tên DLQ riêng theo destination nguồn.
-- `queuePrefix="DLQ."`: gắn `DLQ.` trước tên queue gốc, như `orders.payment → DLQ.orders.payment`.
-- `useQueueForQueueMessages="true"`: DLQ của message từ queue vẫn là **queue**, giúp vận hành theo kiểu competing consumer/QueueBrowser.
-- `processExpired="false"`: message **hết hạn TTL** không bị đưa vào DLQ theo policy này; dùng khi không muốn DLQ đầy bởi message không còn giá trị.
-- `processNonPersistent="false"`: không đưa message `NON_PERSISTENT` vào DLQ theo policy. Muốn thu thập cả message không persistent, đặt `true` **sau khi đánh giá chi phí tài nguyên**.
+- `<policyEntry queue="orders.>">`: applies the policy to **queues** matching the `orders.` subtree per Classic wildcard syntax. For example, `orders.payment` and `orders.shipment` match; `notifications.email` **does not match**.
+- `<individualDeadLetterStrategy>`: builds a separate DLQ name from the source destination.
+- `queuePrefix="DLQ."`: prepends `DLQ.` to the source queue name, e.g., `orders.payment → DLQ.orders.payment`.
+- `useQueueForQueueMessages="true"`: keeps the DLQ for queue messages as a **queue**, enabling competing consumers/`QueueBrowser` operations.
+- `processExpired="false"`: **TTL-expired** messages are not moved to the DLQ under this policy; useful when avoiding DLQ bloat from stale messages.
+- `processNonPersistent="false"`: omits `NON_PERSISTENT` messages from the DLQ under this policy. Set to `true` to capture non-persistent messages **only after evaluating resource cost**.
 
-**Ví dụ kiểm chứng:** gửi message persistent vào `orders.payment`; consumer rollback tới khi vượt redelivery limit; broker áp policy `orders.>` và gửi message sang `DLQ.orders.payment`. Với `notifications.email`, policy trên **không áp dụng**, nên nó theo policy khác hoặc shared DLQ mặc định.
+**Verification example:** send a persistent message to `orders.payment`; consumer rolls back until exceeding the redelivery limit; the broker applies `orders.>` and moves the message to `DLQ.orders.payment`. For `notifications.email`, the policy above **does not apply**, so it follows another matching policy or the default shared DLQ.
 
-### 3.1. Khi muốn tách tất cả queue
+### 3.1. When You Want to Separate All Queues
 
-Có thể dùng wildcard tổng quát:
+You can use a broad wildcard:
 
 ```xml
 <policyEntry queue=">">
@@ -117,13 +117,13 @@ Có thể dùng wildcard tổng quát:
 </policyEntry>
 ```
 
-Tuy nhiên `queue=">"` cũng có thể khớp **chính các queue DLQ**. Nếu tiếp tục đặt thời hạn hết hạn hoặc xử lý lại message độc một cách tùy tiện, DLQ có thể bị tạo vòng lặp hoặc phát sinh các bản sao khó vận hành. Nên ưu tiên **policy có phạm vi rõ**, tách policy quản lý DLQ, và kiểm tra hành vi khi message trong DLQ hết hạn hoặc bị rollback.
+However, `queue=">"` can also match **the DLQ queues themselves**. If expiration or ad-hoc reprocessing is applied to poison messages, DLQs can form loops or generate hard-to-manage duplicates. Prefer **explicitly scoped policies**, separate management policies for DLQs, and test behavior when DLQ messages expire or roll back.
 
-**Quy tắc thiết kế:** queue có tiền tố `DLQ.` là tài nguyên xử lý lỗi, không phải queue công việc bình thường. Không cho consumer nghiệp vụ tự subscribe các queue này bằng wildcard `>` nếu chưa có cơ chế riêng.
+**Design rule:** queues prefixed with `DLQ.` are error-handling resources, not ordinary work queues. Do not allow business consumers to auto-subscribe to them via `>` wildcards without dedicated handling.
 
-### 3.2. Cấu hình cho topic: phải dùng policy topic
+### 3.2. Configuring Topics: Use a Topic Policy
 
-Topic cần policy tương ứng, không dùng `queue="orders.>"` để áp cho một JMS topic. Ví dụ:
+Topics require their own policy; do not use `queue="orders.>"` for a JMS topic. Example:
 
 ```xml
 <policyEntry topic="events.>">
@@ -136,20 +136,20 @@ Topic cần policy tương ứng, không dùng `queue="orders.>"` để áp cho 
 </policyEntry>
 ```
 
-Ở đây message bị loại khỏi đường redelivery của **topic subscription** có thể chuyển sang **DLQ kiểu queue**, ví dụ tên bắt đầu `DLQ.Topic.` với tên topic gốc. Tên đó không tự động là một DLQ **riêng cho từng subscriber**; “individual” trong strategy được hiểu theo **destination**. Nếu nhiều durable subscriptions trên cùng topic cần cách ly lỗi hoàn toàn theo người đăng ký, phải thiết kế/kiểm chứng topology và policy cụ thể, không suy từ prefix.
+Here, messages dropped from a **topic subscription's** redelivery path can move to a **queue-backed DLQ** whose name starts with `DLQ.Topic.` followed by the original topic name. That name is not automatically a separate DLQ **per subscriber**; "individual" in the strategy means **per destination**. If multiple durable subscriptions on the same topic require strict per-subscriber error isolation, design and verify the specific topology and policy rather than assuming it from the prefix.
 
-**Bẫy Classic Virtual Topic:** Consumer của Virtual Topic thường đọc từ các **queue** dạng `Consumer.A.VirtualTopic.Orders`. Mặc dù sự kiện được publish lên topic, message nằm trong consumer queue là message của **queue destination**; policy `queue=...` phù hợp cho DLQ của queue đó. Đừng dùng policy `topic=...` và kỳ vọng nó nhất định bao trùm các consumer queue của Virtual Topic.
+**Classic Virtual Topic trap:** Virtual Topic consumers typically read from **queues** named like `Consumer.A.VirtualTopic.Orders`. Although events are published to a topic, messages sitting in the consumer queue belong to a **queue destination**; a `queue=...` policy governs that queue's DLQ. Do not configure `topic=...` expecting it to cover Virtual Topic consumer queues.
 
-## 4. Điều gì đưa một message vào DLQ của Classic?
+## 4. What Sends a Message into Classic's DLQ?
 
-Chuỗi điển hình khi consumer sử dụng **transacted session**:
+Typical sequence when a consumer uses a **transacted session**:
 
-1. Broker giao `M` tới consumer.
-2. Xử lý thất bại; consumer gọi `session.rollback()`.
-3. ActiveMQ client áp **RedeliveryPolicy** của connection: delay và giới hạn redelivery.
-4. Khi đã vượt `maximumRedeliveries`, client gửi **Poison ACK**.
-5. Broker xử lý Poison ACK theo **DeadLetterStrategy** của destination nguồn.
-6. Message phù hợp policy được chuyển sang DLQ; consumer bình thường không còn tiếp tục nhận message đó từ queue gốc.
+1. Broker delivers `M` to the consumer.
+2. Processing fails; consumer calls `session.rollback()`.
+3. ActiveMQ client applies the connection's **RedeliveryPolicy**: delay and redelivery limit.
+4. Once `maximumRedeliveries` is exceeded, the client sends a **Poison ACK**.
+5. Broker handles the Poison ACK according to the source destination's **DeadLetterStrategy**.
+6. Eligible messages move to the DLQ; normal consumers no longer keep receiving that message from the source queue.
 
 ```mermaid
 sequenceDiagram
@@ -163,49 +163,49 @@ sequenceDiagram
     C->>B: rollback
     B->>C: Redelivery #2
     C->>B: rollback
-    C->>B: Poison ACK (vượt max redeliveries)
-    B->>D: Chuyển message theo individual DLQ strategy
+    C->>B: Poison ACK (exceeded max redeliveries)
+    B->>D: Move message per individual DLQ strategy
 ```
 
-Sơ đồ mô tả tương tác logic: cách client giữ/prefetch message, gửi ACK và thực hiện rollback chi tiết phụ thuộc transport và phiên bản.
+The diagram shows logical interaction: exact client prefetching, ACKs, and rollback mechanics depend on transport and version.
 
-### Hiểu chính xác `maximumRedeliveries`
+### Understanding `maximumRedeliveries` Accurately
 
-Ví dụ đặt `maximumRedeliveries=2`:
+For example, with `maximumRedeliveries=2`:
 
-- **Delivery ban đầu**: lần xử lý thứ nhất.
-- **Redelivery #1**: lần xử lý thứ hai.
-- **Redelivery #2**: lần xử lý thứ ba.
-- Khi lần thứ ba lại bị rollback và đã vượt số lần phát lại cho phép, client báo poison để broker xử lý DLQ.
+- **Initial delivery**: first processing attempt.
+- **Redelivery #1**: second processing attempt.
+- **Redelivery #2**: third processing attempt.
+- When the third attempt also rolls back and allowed redeliveries are exhausted, the client reports poison so the broker handles DLQ routing.
 
-Vì vậy `maximumRedeliveries=2` không có nghĩa tổng cộng chỉ nhận message hai lần. Nó có nghĩa tối đa **hai lần giao lại**, ngoài delivery đầu tiên, trong trường hợp đường xử lý và provider policy được áp dụng như mong đợi.
+Thus `maximumRedeliveries=2` does not mean receiving the message only twice total. It means at most **two redeliveries** in addition to the initial delivery, assuming standard processing and provider policy apply as expected.
 
-**Phạm vi chính sách:** Trong cấu hình client OpenWire của Classic, `maximumRedeliveries`, `initialRedeliveryDelay`, `redeliveryDelay` và exponential backoff thường được đặt tại **RedeliveryPolicy của connection factory**. `deadLetterStrategy` là **policy broker**. Một số môi trường có **broker redelivery plugin** và những khả năng quản lý riêng, nhưng không được giả định thay cấu hình DLQ broker sẽ tự thay giới hạn retry phía client.
+**Policy scope:** In Classic OpenWire client configs, `maximumRedeliveries`, `initialRedeliveryDelay`, `redeliveryDelay`, and exponential backoff are usually set on the **connection factory's RedeliveryPolicy**. `deadLetterStrategy` is a **broker policy**. Some deployments add a **broker redelivery plugin** and other management features, but never assume changing broker DLQ config automatically alters client retry limits.
 
-### Những trường hợp khác cần tách ra
+### Other Scenarios to Separate
 
-| Tình huống | Có thể vào DLQ? | Cần kiểm tra |
+| Scenario | Can it enter the DLQ? | What to check |
 | --- | --- | --- |
-| Consumer rollback liên tục và vượt client redelivery limit | **Có**, theo đường Poison ACK và strategy | RedeliveryPolicy, Poison ACK, policy đúng destination |
-| Consumer crash đột ngột khi đang xử lý | Message chưa ACK có thể được giao lại; **chưa nhất thiết vào DLQ ngay** | Broker phát hiện connection chết và consumer mới nhận |
-| Message hết hạn TTL | Tùy `processExpired`; có thể **bị loại** thay vì DLQ | Giá trị TTL và dead-letter strategy |
-| Message `NON_PERSISTENT` bị poison | Tùy `processNonPersistent` | Mặc định Classic thường không đưa loại này vào DLQ |
-| Message không được route tới queue gốc | Không thể dựa vào strategy của một queue chưa nhận message | Destination, producer, policy route và quyền |
-| Message bị DLQ consumer rollback | Có thể làm phức tạp việc xử lý DLQ hoặc tạo vòng lặp khi policy không kiểm soát | Policy của chính DLQ, retry/TTL và chế độ đọc |
+| Consumer repeatedly rolls back past client redelivery limit | **Yes**, via Poison ACK and strategy | RedeliveryPolicy, Poison ACK, policy on exact destination |
+| Consumer crashes mid-processing | Unacknowledged message may be redelivered; **not necessarily in DLQ immediately** | Broker detecting dead connection and another consumer receiving |
+| Message TTL expires | Depends on `processExpired`; may be **discarded** instead of DLQ | TTL value and dead-letter strategy |
+| `NON_PERSISTENT` poison message | Depends on `processNonPersistent` | Classic default typically skips non-persistent messages |
+| Message never routed to source queue | Cannot rely on strategy of a queue that never received it | Destination, producer, routing policy, and permissions |
+| Message rolled back by a DLQ consumer | Can complicate DLQ handling or cause loops under uncontrolled policy | DLQ's own policy, retry/TTL, and read mode |
 
-**Không dùng `JMSXDeliveryCount` hoặc `JMSRedelivered` một cách đơn độc để quyết định rằng “message đã vào DLQ”.** Chúng phản ánh lịch sử delivery nhìn từ consumer; trạng thái thực tế phải kiểm tra trên destination DLQ của broker.
+**Never use `JMSXDeliveryCount` or `JMSRedelivered` alone to conclude "the message is in the DLQ."** They reflect delivery history from the consumer's view; actual status must be verified on the broker's DLQ destination.
 
-## 5. Code Java: tạo poison message rồi quan sát DLQ riêng
+## 5. Java Code: Creating a Poison Message and Observing the Individual DLQ
 
-Ví dụ dùng **ActiveMQ Classic 5.x** với `javax.jms` và OpenWire. Điều kiện:
+Example using **ActiveMQ Classic 5.x** with `javax.jms` and OpenWire. Prerequisites:
 
-- Broker Classic có listener `tcp://localhost:61616`.
-- Broker đã nạp policy `queue="orders.>"` ở mục 3 và đang chạy.
-- Queue test `orders.payment` không có consumer khác và không chứa backlog gây nhiễu.
-- User JMS có quyền gửi/nhận queue gốc và xem `DLQ.orders.payment`.
-- Chạy trong môi trường test, **không** rollback dữ liệu nghiệp vụ thật.
+- Classic broker listening on `tcp://localhost:61616`.
+- Broker has loaded the `queue="orders.>"` policy from Section 3 and is running.
+- Test queue `orders.payment` has no competing consumers and no stale backlog.
+- JMS user has send/receive permissions on the source queue and browse access on `DLQ.orders.payment`.
+- Run in a test environment; **never** roll back real business data.
 
-Maven dependency minh họa:
+Illustrative Maven dependency:
 
 ```xml
 <dependency>
@@ -276,7 +276,7 @@ public final class ClassicIndividualDlqDemo {
                                 + ", eventId=" + businessId
                                 + ", JMSRedelivered=" + m.getJMSRedelivered());
 
-                        // Cố tình không xử lý; kích hoạt chính sách retry.
+                        // Intentionally skip processing; trigger retry policy.
                         workerSession.rollback();
                     }
                 } finally {
@@ -286,7 +286,7 @@ public final class ClassicIndividualDlqDemo {
                 workerSession.close();
             }
 
-            // QueueBrowser chỉ đọc, không ACK/xóa message khỏi DLQ.
+            // QueueBrowser only reads, never ACKs/deletes from DLQ.
             Session inspectSession = connection.createSession(
                     false, Session.AUTO_ACKNOWLEDGE);
             try {
@@ -339,67 +339,67 @@ public final class ClassicIndividualDlqDemo {
 }
 ```
 
-**Kết quả kỳ vọng:** một message được giao lần đầu và hai lần redelivery, sau đó broker đưa vào `DLQ.orders.payment`. `QueueBrowser` có thể thấy property `eventId=evt-dlq-demo-001`. Nếu browser chưa thấy ngay, kiểm tra log, queue metrics và thời điểm Poison ACK thay vì tự động gửi hàng loạt bản sao mới.
+**Expected result:** one message receives an initial delivery and two redeliveries, after which the broker routes it to `DLQ.orders.payment`. `QueueBrowser` sees property `eventId=evt-dlq-demo-001`. If the browser does not show it immediately, check logs, queue metrics, and Poison ACK timing instead of repeatedly sending duplicate messages.
 
-**Điểm cần kiểm chứng khi chạy thực tế:**
+**Points to verify when running live:**
 
-1. `RedeliveryPolicy` được cấu hình ở **Classic client**, không phải trong `broker.xml`.
-2. `rollback()` trên một transacted session làm message được giao lại theo policy.
-3. Broker đọc policy của **`orders.payment`**, suy ra tên DLQ theo `queuePrefix`.
-4. `QueueBrowser` chỉ duyệt message và không tiêu thụ/ACK. Nếu thay bằng `MessageConsumer.receive()` và commit, bạn sẽ **xóa** message khỏi DLQ theo JMS semantics thông thường.
-5. Đoạn test này chỉ dùng một message và một consumer để dễ xác định số attempt; nếu queue có message khác, prefetch, nhiều consumer hoặc policy khác thì kết quả quan sát có thể khác.
+1. `RedeliveryPolicy` is configured on the **Classic client**, not in `broker.xml`.
+2. `rollback()` on a transacted session causes redelivery per policy.
+3. Broker reads the policy for **`orders.payment`** and derives the DLQ name via `queuePrefix`.
+4. `QueueBrowser` only browses messages without consuming/ACKing. Replacing it with `MessageConsumer.receive()` and commit will **remove** the message from the DLQ per standard JMS semantics.
+5. This test uses one message and one consumer so attempt counts are deterministic; other messages, prefetch, multiple consumers, or differing policies can change observed output.
 
-**Cảnh báo về version/API:** Classic 5.x thường dùng `javax.jms`, không phải `jakarta.jms`. Đây là ví dụ cho ActiveMQ Classic, **không chạy bằng Artemis client chỉ vì broker đều có port 61616**.
+**Version/API warning:** Classic 5.x typically uses `javax.jms`, not `jakarta.jms`. This example targets ActiveMQ Classic—**do not run it with an Artemis client merely because both brokers listen on port 61616**.
 
-## 6. Điều tra một message trong DLQ: đừng chỉ nhìn tên queue
+## 6. Investigating a Message in the DLQ: Look Beyond Queue Name
 
-DLQ là nơi **giữ bằng chứng lỗi** và triển khai quy trình sửa. Tối thiểu nên lưu/quan sát:
+The DLQ preserves **failure evidence** and supports recovery workflows. At minimum, record/inspect:
 
-| Thông tin | Để làm gì? | Nguồn |
+| Information | Purpose | Source |
 | --- | --- | --- |
-| **DLQ name** | Xác định luồng gây lỗi | Tên queue theo `queuePrefix` và destination policy |
-| **Destination gốc** | Biết nơi message cần quay lại nếu redrive | Broker/provider metadata hoặc bản ghi vận hành; kiểm tra bằng công cụ Classic |
-| **`JMSMessageID`** | Truy vết lần gửi qua broker | JMS header, không phải ID nghiệp vụ cố định |
-| **`eventId` / `orderId`** | Chống xử lý trùng và liên kết bản ghi DB | Property/body do ứng dụng định nghĩa |
-| **`JMSRedelivered` / delivery count** | Hỗ trợ hiểu lịch sử giao, nếu có | JMS/provider metadata |
-| **Exception/stack trace** | Tìm nguyên nhân payload, DB hoặc môi trường | Log consumer/APM, correlation ID |
-| **Thời gian tạo/sent/expired** | Đánh giá message đã quá hạn nghiệp vụ hay chưa | Header, timestamp nghiệp vụ |
-| **Message body/schemaVersion** | Kiểm tra tương thích contract | Payload và properties |
+| **DLQ name** | Identify failing flow | Queue name per `queuePrefix` and destination policy |
+| **Original destination** | Know where the message should return if redriven | Broker/provider metadata or ops log; inspect via Classic tools |
+| **`JMSMessageID`** | Trace broker send | JMS header, not a fixed business ID |
+| **`eventId` / `orderId`** | Prevent duplicate processing and link DB records | Application-defined property/body |
+| **`JMSRedelivered` / delivery count** | Aid understanding delivery history, if available | JMS/provider metadata |
+| **Exception/stack trace** | Diagnose payload, DB, or environment cause | Consumer/APM logs, correlation ID |
+| **Created/sent/expired timestamps** | Assess whether the message is still valid for business | Headers, business timestamps |
+| **Message body/`schemaVersion`** | Verify contract compatibility | Payload and properties |
 
-**Không giả định** một trường provider-specific nào luôn tồn tại và cùng tên trên mọi Classic version/protocol. Trong nhiều hệ thống, message vào DLQ không tự chứa toàn bộ Java exception của business handler; cần ghi log theo `eventId` hoặc correlation ID ngay lúc xử lý lỗi.
+**Do not assume** a provider-specific property always exists with the same name across every Classic version/protocol. In many setups, DLQ messages do not automatically embed full Java exceptions from the business handler; log by `eventId` or correlation ID at failure time.
 
-Nên cảnh báo theo **DLQ depth tăng**, tuổi message cũ nhất và tỷ lệ Poison ACK, không chỉ tổng message trong `ActiveMQ.DLQ`. Nếu đã bật individual DLQ, truy vấn riêng từng queue hoặc gom bằng wildcard query từ hệ thống monitoring; nếu chỉ nhìn shared DLQ sẽ bỏ sót lỗi.
+Alert on **DLQ depth growth**, oldest message age, and Poison ACK rate rather than only total count in `ActiveMQ.DLQ`. Once individual DLQs are enabled, query each queue or use wildcard discovery in monitoring; watching only the shared DLQ misses errors.
 
-### 6.1. Khi expired message vào DLQ
+### 6.1. When Expired Messages Enter the DLQ
 
-Nếu `processExpired=true`, expired message có thể được chuyển sang DLQ thay vì loại bỏ. Điều này hữu ích khi cần audit message quá hạn, nhưng gây nhiễu nếu các message TTL ngắn hết hạn hàng loạt.
+With `processExpired=true`, expired messages can be moved to the DLQ instead of discarded. This helps when auditing expired messages, though short-TTL messages expiring en masse create noise.
 
-Nếu cấu hình thời gian hết hạn mới cho **message trong DLQ**, cần tránh tình huống: message expired trong DLQ lại được chuyển sang một DLQ khác hoặc quay về chính DLQ do wildcard policy. Trong Classic, tính năng `expiration` trên dead-letter strategy cần được đặt trên **policy phù hợp**, không áp đại trà với `queue=">"` mà không kiểm chứng vòng đời expired message.
+If configuring a new expiration for **messages inside the DLQ**, prevent this loop: an expired message in the DLQ being moved to another DLQ or back into itself via wildcard policies. In Classic, `expiration` settings on a dead-letter strategy must target **an appropriate policy** rather than blindly applying `queue=">"` without verifying expired-message lifecycle.
 
-**Thực hành:** chọn một trong hai hướng có chủ đích:
-- Không đưa message expired vào DLQ (`processExpired=false`) nếu TTL có nghĩa “sau hạn thì không cần nữa”.
-- Đưa expired message vào DLQ để audit (`processExpired=true`), nhưng có chính sách retention/cleanup và kiểm thử hành vi expiration của chính DLQ.
+**Practice:** deliberately choose one of two paths:
+- Exclude expired messages from DLQ (`processExpired=false`) when TTL means "no longer needed after deadline."
+- Route expired messages to DLQ for auditing (`processExpired=true`), paired with retention/cleanup policies and testing of DLQ expiration behavior.
 
-## 7. Redrive từ Individual DLQ về queue gốc: chỉ làm sau khi sửa lỗi
+## 7. Redriving from Individual DLQ to Source Queue: Only After Fixing the Cause
 
-**Redrive** là gửi lại message từ DLQ đến destination có thể xử lý. Đây là thao tác **nghiệp vụ có rủi ro**, vì một message đã gây lỗi nhiều lần có thể lại làm consumer crash hoặc tạo duplicate.
+**Redrive** resends a message from a DLQ to a destination that can process it. This is a **risky business operation**, because a message that failed repeatedly can crash consumers again or create duplicates.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. **Phân loại nguyên nhân:** bug parser, schema không tương thích, thiếu dữ liệu, downstream outage hay payload không hợp lệ.
-2. **Sửa nguyên nhân và kiểm thử:** nếu không, redrive chỉ tạo vòng lặp queue gốc → DLQ → queue gốc.
-3. **Chọn phạm vi nhỏ:** lọc theo `eventId`, thời gian, loại lỗi; không chuyển toàn bộ DLQ ồ ạt.
-4. **Giữ khóa idempotency:** bảo toàn `eventId`/business key; gửi lại có thể có `JMSMessageID` mới.
-5. **Giới hạn tốc độ:** đặt batch size và theo dõi queue depth, consumer latency, redelivery count.
-6. **Kiểm chứng nghiệp vụ:** sau redrive, đối chiếu DB/side effects, không chỉ thấy message biến mất khỏi DLQ.
-7. **Ghi audit:** thời gian, người thực hiện, reason, DLQ nguồn, queue đích, số message thành công/thất bại.
+1. **Classify root cause:** parser bug, schema mismatch, missing data, downstream outage, or invalid payload.
+2. **Fix cause and test:** otherwise, redrive simply creates a source queue → DLQ → source queue loop.
+3. **Select a narrow scope:** filter by `eventId`, time window, or error type; never move the entire DLQ blindly.
+4. **Preserve idempotency keys:** keep `eventId`/business key intact; resending may generate a new `JMSMessageID`.
+5. **Rate-limit:** set batch sizes and watch queue depth, consumer latency, and redelivery counts.
+6. **Verify business state:** after redrive, verify DB/side effects rather than just checking that the DLQ emptied.
+7. **Audit:** log timestamp, operator, reason, source DLQ, target queue, and succeeded/failed counts.
 
-### 7.1. Di chuyển một `TextMessage` bằng một local JMS transaction
+### 7.1. Moving One `TextMessage` in a Local JMS Transaction
 
-Ví dụ với **cùng một Classic broker**; giả sử đã xác minh message là sự kiện đúng, đã sửa bug và có quyền trên cả hai queue:
+Example on the **same Classic broker**; assumes you verified the message is a valid event, fixed the bug, and hold permissions on both queues:
 
 ```java
-// connection: javax.jms.Connection đã tạo từ Classic factory.
+// connection: javax.jms.Connection created from a Classic factory.
 Session session = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 
@@ -421,14 +421,14 @@ try {
             TextMessage copy = session.createTextMessage(
                     ((TextMessage) incoming).getText());
 
-            // Sao chép có chủ đích những trường của ứng dụng.
+            // Deliberately copy allowed application fields.
             String eventId = incoming.getStringProperty("eventId");
             if (eventId == null) {
                 throw new JMSException("Missing eventId");
             }
             copy.setStringProperty("eventId", eventId);
 
-            // Send message mới, đồng thời ACK message DLQ khi commit.
+            // Send new message and ACK DLQ message together on commit.
             replayProducer.send(
                     original, copy, DeliveryMode.PERSISTENT, 4, 0L);
             session.commit();
@@ -444,99 +444,99 @@ try {
 }
 ```
 
-**Tính chất:** vì **nhận từ DLQ + gửi về queue gốc** nằm trong cùng transacted session và một broker, `commit` là một local JMS transaction. Nếu rollback thành công, message cũ vẫn ở DLQ và message mới chưa được chốt. Tuy nhiên, khi mất connection đúng lúc commit, **outcome có thể không rõ**; bên nhận phải xử lý idempotent theo `eventId`.
+**Property:** because **receiving from DLQ + sending to source queue** share the same transacted session and single broker, `commit` is a local JMS transaction. If rollback succeeds, the old message stays in the DLQ and the new message is not finalized. However, if connection drops right during commit, **the outcome may be ambiguous**; the receiver must handle `eventId` idempotently.
 
-**Không sao chép mù quáng toàn bộ JMS headers/properties của message DLQ.** Một số metadata phản ánh delivery cũ (destination, redelivery state, expiration, provider extensions). Dùng message mới và sao chép **những field nghiệp vụ được phép**, đồng thời lưu audit/redrive ID riêng. Đoạn ví dụ chỉ copy `eventId` và body, không phải một công cụ redrive tổng quát cho mọi message type.
+**Do not blindly copy all JMS headers/properties from the DLQ message.** Some metadata reflects prior delivery state (destination, redelivery state, expiration, provider extensions). Create a new message, copy **allowlisted business fields**, and store audit/redrive IDs separately. This snippet only copies `eventId` and body and is not a universal redrive tool for every message type.
 
-Nếu queue gốc và DLQ không cùng broker/session hoặc redrive đồng thời phải cập nhật database, local transaction ở trên **không** cung cấp atomicity xuyên các hệ thống. Dùng outbox/idempotency và quy trình khôi phục phù hợp.
+If the source queue and DLQ live on different brokers/sessions, or redrive must update a database simultaneously, the local transaction above **does not** provide cross-system atomicity. Use outbox/idempotency and an appropriate recovery workflow.
 
-## 8. Phân biệt Dead Letter Queue của Classic với Artemis
+## 8. Distinguishing Classic Dead Letter Queues from Artemis
 
-Đây là bài về **ActiveMQ Classic**; không copy XML `<individualDeadLetterStrategy>` vào Artemis.
+This lesson covers **ActiveMQ Classic**; do not paste `<individualDeadLetterStrategy>` XML into Artemis.
 
-| Tiêu chí | ActiveMQ Classic | ActiveMQ Artemis |
+| Criterion | ActiveMQ Classic | ActiveMQ Artemis |
 | --- | --- | --- |
-| Nơi định nghĩa DLQ | `<destinationPolicy>` / `<deadLetterStrategy>` | `<address-settings>` / `<dead-letter-address>` |
-| Trigger thường gặp | Client Classic báo **Poison ACK** khi vượt RedeliveryPolicy | Broker quản lý delivery attempts và dead-letter theo `max-delivery-attempts`/redelivery settings |
-| Shared mặc định | Thường `ActiveMQ.DLQ` | Phụ thuộc cấu hình address-settings; không mặc định suy ra tên Classic |
-| Tách DLQ theo nguồn | `IndividualDeadLetterStrategy` + prefix/suffix | Tổ chức dead-letter address/queue, có thể dùng auto-create DLQ theo phiên bản/cấu hình |
-| Thông số cấu hình | `queuePrefix`, `processExpired`, `processNonPersistent`, … | `dead-letter-address`, `max-delivery-attempts`, `redelivery-delay`, … |
+| Where DLQ is defined | `<destinationPolicy>` / `<deadLetterStrategy>` | `<address-settings>` / `<dead-letter-address>` |
+| Common trigger | Classic client sends **Poison ACK** after exceeding RedeliveryPolicy | Broker manages delivery attempts and dead-letters per `max-delivery-attempts`/redelivery settings |
+| Default shared DLQ | Typically `ActiveMQ.DLQ` | Depends on address-settings config; do not assume Classic naming |
+| Per-source DLQ separation | `IndividualDeadLetterStrategy` + prefix/suffix | Dead-letter address/queue structure; auto-create DLQ available depending on version/config |
+| Config attributes | `queuePrefix`, `processExpired`, `processNonPersistent`, … | `dead-letter-address`, `max-delivery-attempts`, `redelivery-delay`, … |
 
-Artemis có cấu trúc address/queue và redelivery riêng. Dù hai broker có thể cung cấp cùng giao diện Java JMS, file cấu hình DLQ và trách nhiệm client/broker **không thể hoán đổi trực tiếp**.
+Artemis has its own address/queue model and redelivery mechanics. Even though both brokers expose the Java JMS API, DLQ configuration files and client/broker responsibilities **are not directly interchangeable**.
 
-## 9. Checklist sự cố: message không vào đúng individual DLQ
+## 9. Troubleshooting Checklist: Message Not Entering the Expected Individual DLQ
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm chứng |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| Message vào `ActiveMQ.DLQ` thay vì `DLQ.orders.payment` | `policyEntry` không khớp source queue, XML chưa được nạp hoặc có policy khác | Kiểm tra destinationPolicy đang chạy và tên queue gốc |
-| Rollback nhiều lần nhưng không có DLQ | Client redelivery không giới hạn; chưa gửi Poison ACK; message còn được redeliver | Log redelivery, config `maximumRedeliveries` và client version |
-| DLQ không chứa message `NON_PERSISTENT` | `processNonPersistent=false` | Gửi thử một message persistent, so sánh |
-| Message TTL hết hạn nhưng không thấy DLQ | `processExpired=false` | Kiểm tra policy và `JMSExpiration` |
-| DLQ có nhiều message nhưng không biết lỗi | Không log lỗi consumer theo eventId | Thêm correlation ID trong log, metric và truy vết |
-| Nhiều queue `DLQ.*` không ai theo dõi | Tạo individual DLQ nhưng monitoring chỉ đọc `ActiveMQ.DLQ` | Discovery queue theo prefix, alert theo depth/age |
-| Redrive xong lại quay vào DLQ | Chưa sửa lỗi gốc, cùng payload poison hoặc max retry quá thấp | Canary redrive một message, xem exception trước khi bulk |
-| Message trong DLQ liên tục hết hạn/tự di chuyển | DLQ bị áp chính sách expiration/redispatch không phù hợp | Rà soát wildcard policy, retention và expiry behavior |
-| Consumer nhận từ DLQ rồi message biến mất | Reader dùng `receive` và đã ACK/commit | Dùng QueueBrowser để quan sát không phá dữ liệu, phân quyền thao tác |
-| Topic poison không vào DLQ dự kiến | Dùng policy `queue` cho topic hoặc topic subscriber mapping khác dự kiến | Kiểm tra `policyEntry topic="..."`, `useQueueForTopicMessages` và subscription |
+| Message goes to `ActiveMQ.DLQ` instead of `DLQ.orders.payment` | `policyEntry` doesn't match source queue, XML not reloaded, or another policy wins | Inspect active `destinationPolicy` and exact source queue name |
+| Repeated rollbacks yet nothing in DLQ | Unlimited client redeliveries; Poison ACK not sent; message still redelivering | Check redelivery logs, `maximumRedeliveries` config, and client version |
+| DLQ missing `NON_PERSISTENT` messages | `processNonPersistent=false` | Send a persistent test message and compare |
+| Message TTL expired yet missing from DLQ | `processExpired=false` | Check policy and `JMSExpiration` |
+| DLQ has many messages with unknown errors | Consumer errors not logged with `eventId` | Add correlation IDs to logs, metrics, and traces |
+| Many `DLQ.*` queues go unmonitored | Individual DLQs created while monitoring watches only `ActiveMQ.DLQ` | Discover queues by prefix; alert on depth/age |
+| Message loops right back to DLQ after redrive | Root cause unfixed, same poison payload, or max retries too low | Canary-redrive one message and inspect exception before bulk redrive |
+| Messages in DLQ keep expiring/moving | Unsuitable expiration/redispatch policy applied to DLQ | Audit wildcard policies, retention, and expiry behavior |
+| Consumer reads from DLQ and message disappears | Reader used `receive` and ACKed/committed | Use `QueueBrowser` for non-destructive inspection; restrict permissions |
+| Topic poison messages miss expected DLQ | Used `queue` policy for a topic, or topic subscriber mapping differs | Check `policyEntry topic="..."`, `useQueueForTopicMessages`, and subscriptions |
 
-## 10. Lab kiểm chứng với Classic
+## 10. Verification Labs with Classic
 
-**Điều kiện:** broker Classic test, quyền sửa `activemq.xml`, console/JMX/QueueBrowser và Java client `javax.jms`. Không thao tác trên DLQ production.
+**Prerequisites:** test Classic broker, permission to edit `activemq.xml`, console/JMX/`QueueBrowser`, and `javax.jms` Java client. Never experiment on production DLQs.
 
-### Lab A — Shared DLQ và individual DLQ
+### Lab A — Shared DLQ vs. Individual DLQ
 
-1. Không cấu hình individual strategy cho queue test `orders.payment`; cấu hình RedeliveryPolicy client `maximumRedeliveries=2`. Gửi một persistent message cố tình gây lỗi và rollback đến khi poison. Quan sát `ActiveMQ.DLQ` khi broker đang dùng shared strategy.
-2. Xóa message test theo quy trình test, thêm policy `queue="orders.>"` ở mục 3, khởi động/nạp lại broker theo cơ chế cấu hình được hỗ trợ.
-3. Gửi message mới vào `orders.payment`, làm lỗi tương tự. Kiểm tra `DLQ.orders.payment`; queue `ActiveMQ.DLQ` không còn là đích của message này.
-4. Gửi message vào `orders.shipment` và làm poison; kiểm tra một queue **khác** là `DLQ.orders.shipment`. Hai DLQ không chia sẻ message.
-5. Gửi message vào `notifications.email`; nếu không có policy riêng, kiểm tra nó theo shared/default strategy, không tự suy vào `DLQ.notifications.email`.
+1. Without an individual strategy on test queue `orders.payment`, set client `RedeliveryPolicy` `maximumRedeliveries=2`. Send a persistent poison message and roll back until poisoned. Observe `ActiveMQ.DLQ` while the broker uses the shared strategy.
+2. Clean up the test message per test procedure, add the `queue="orders.>"` policy from Section 3, and restart/reload the broker via supported config reload.
+3. Send a new message to `orders.payment` and fail it identically. Verify `DLQ.orders.payment`; `ActiveMQ.DLQ` no longer receives this message.
+4. Send a poison message to `orders.shipment`; check the **separate** queue `DLQ.orders.shipment`. The two DLQs do not mix messages.
+5. Send a message to `notifications.email`; without a matching policy, verify it uses the shared/default strategy rather than implicitly routing to `DLQ.notifications.email`.
 
-### Lab B — So sánh expired và nonpersistent
+### Lab B — Comparing Expired and Non-Persistent Messages
 
-1. Với `processExpired=false`, gửi persistent message TTL ngắn và không bật consumer. Đợi TTL hết, kích hoạt cơ chế broker xử lý expired và quan sát nó **không được DLQ hóa** theo policy này.
-2. Đổi `processExpired=true` trên broker test, lặp lại với message ID mới. Quan sát message expired có thể vào DLQ; lưu ý timing sweep/expiry của broker.
-3. Với `processNonPersistent=false`, gửi nonpersistent poison message và quan sát chính sách loại khỏi DLQ. Sau đó bật `true`, lặp lại test để thấy khác biệt.
-4. Ghi log/metrics để phân biệt message expired, poison và message bị thao tác thủ công; không đánh đồng mọi bản ghi ở DLQ là lỗi parse.
+1. With `processExpired=false`, send a short-TTL persistent message with no consumer running. Wait for TTL expiration, trigger broker expiry processing, and verify it is **not dead-lettered** under this policy.
+2. Change `processExpired=true` on the test broker and repeat with a new message ID. Observe the expired message entering the DLQ, noting the broker's expiry sweep timing.
+3. With `processNonPersistent=false`, send a non-persistent poison message and verify it is excluded from the DLQ. Toggle to `true` and repeat to observe the difference.
+4. Log/track metrics to distinguish expired, poison, and manually handled messages; do not treat every DLQ entry as a parse error.
 
-### Lab C — Redrive an toàn
+### Lab C — Safe Redrive
 
-1. Dùng QueueBrowser duyệt `DLQ.orders.payment` **không ACK**; ghi eventId, JMSMessageID, nguồn và thời điểm.
-2. Sửa logic consumer hoặc dữ liệu phụ thuộc rồi redrive **một** message với code `Session.SESSION_TRANSACTED`.
-3. Kiểm tra message mới xuất hiện ở queue gốc, message cũ biến mất khỏi DLQ **sau commit**.
-4. Gây rollback trước commit để xác minh message DLQ còn, message gốc chưa được chốt.
-5. Đối chiếu side effect tại database bằng eventId; nếu cùng event đã từng xử lý một phần, xác minh idempotency.
+1. Use `QueueBrowser` to inspect `DLQ.orders.payment` **without ACKing**; record `eventId`, `JMSMessageID`, origin, and timestamp.
+2. Fix consumer logic or dependent data, then redrive **one** message using `Session.SESSION_TRANSACTED`.
+3. Verify the new message appears in the source queue and the old one leaves the DLQ **after commit**.
+4. Force a rollback before commit to confirm the DLQ message remains and the source message is uncommitted.
+5. Reconcile database side effects by `eventId`; if the event partially ran earlier, verify idempotency.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Ai quyết định thời điểm poison theo luồng Classic JMS thông dụng?** — Client RedeliveryPolicy; khi vượt giới hạn, client gửi Poison ACK.
-2. **Ai quyết định queue DLQ đích?** — DeadLetterStrategy của broker đối với destination nguồn.
-3. **Mặc định Classic thường chuyển message độc đi đâu?** — Shared queue `ActiveMQ.DLQ`.
-4. **`IndividualDeadLetterStrategy` có tạo DLQ riêng cho mỗi consumer của một queue?** — Không, là theo destination.
-5. **`queuePrefix="DLQ."` tạo tên gì cho `orders.payment`?** — `DLQ.orders.payment`.
-6. **`maximumRedeliveries=2` tương đương tổng hai lần giao?** — Không; có thể là một delivery đầu và hai redelivery.
-7. **`processExpired=false` nghĩa là gì?** — Không đưa message expired vào DLQ theo strategy đó.
-8. **Một message `NON_PERSISTENT` poison luôn nằm trong DLQ?** — Không; phụ thuộc `processNonPersistent`.
-9. **Gọi `QueueBrowser` có xóa message DLQ không?** — Không; khác với receive rồi ACK/commit.
-10. **Redrive có bảo đảm business effect chỉ một lần không?** — Không; cần eventId và consumer idempotent.
+1. **Who decides when a message is poison in standard Classic JMS flows?** — Client `RedeliveryPolicy`; upon exceeding the limit, the client sends a Poison ACK.
+2. **Who decides the target DLQ?** — The broker's `DeadLetterStrategy` for the source destination.
+3. **Where does Classic send poison messages by default?** — Shared queue `ActiveMQ.DLQ`.
+4. **Does `IndividualDeadLetterStrategy` create a separate DLQ per consumer on a queue?** — No, it is per destination.
+5. **What queue name does `queuePrefix="DLQ."` produce for `orders.payment`?** — `DLQ.orders.payment`.
+6. **Does `maximumRedeliveries=2` mean two deliveries total?** — No; it allows one initial delivery plus two redeliveries.
+7. **What does `processExpired=false` mean?** — Do not move expired messages to the DLQ under that strategy.
+8. **Does a `NON_PERSISTENT` poison message always enter the DLQ?** — No; it depends on `processNonPersistent`.
+9. **Does calling `QueueBrowser` delete DLQ messages?** — No; unlike `receive` followed by ACK/commit.
+10. **Does redrive guarantee business effects occur only once?** — No; you need `eventId` and idempotent consumers.
 
-## 11. Checklist triển khai
+## 11. Deployment Checklist
 
-- [ ] Biết client đang dùng **ActiveMQ Classic OpenWire**, không nhầm cấu hình Artemis.
-- [ ] Đã giới hạn redelivery theo yêu cầu nghiệp vụ, hiểu cơ chế Poison ACK.
-- [ ] `destinationPolicy` chọn đúng queue/topic nguồn bằng wildcard có chủ đích.
-- [ ] Đã quyết định shared hay individual DLQ theo nhu cầu phân nhóm vận hành.
-- [ ] `queuePrefix` nhất quán, tránh trùng tên queue nghiệp vụ.
-- [ ] Đã xác định chính sách `processExpired` và `processNonPersistent` theo SLA/audit.
-- [ ] Policy áp cho DLQ không tạo vòng lặp expiry/dead-letter ngoài ý muốn.
-- [ ] Monitoring phát hiện các queue DLQ mới và cảnh báo theo depth/age.
-- [ ] Có quyền riêng cho producer/consumer DLQ, người điều tra và công cụ redrive.
-- [ ] Có quy trình redrive chọn lọc, audit và idempotency; không tự động replay vô hạn.
-- [ ] Đã kiểm thử persistent poison, nonpersistent poison, expired message và topic/virtual-topic nếu dùng.
-- [ ] Đã đối chiếu log consumer, JMS message metadata, broker metrics và business eventId trước khi kết luận.
+- [ ] Confirmed client uses **ActiveMQ Classic OpenWire**, not confused with Artemis configuration.
+- [ ] Bounded redeliveries per business requirements and understood Poison ACK mechanics.
+- [ ] `destinationPolicy` matches intended source queues/topics via deliberate wildcards.
+- [ ] Decided between shared vs. individual DLQs based on operational grouping needs.
+- [ ] Consistent `queuePrefix`, avoiding collisions with business queue names.
+- [ ] Defined `processExpired` and `processNonPersistent` policies per SLA/audit requirements.
+- [ ] Policy matching DLQs does not create unintended expiry/dead-letter loops.
+- [ ] Monitoring discovers new DLQ queues and alerts on depth/age.
+- [ ] Separate permissions for DLQ producers/consumers, investigators, and redrive tools.
+- [ ] Selective, audited, idempotent redrive process; no infinite auto-replay.
+- [ ] Tested persistent poison, non-persistent poison, expired messages, and topics/virtual topics if used.
+- [ ] Correlated consumer logs, JMS message metadata, broker metrics, and business `eventId` before drawing conclusions.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache ActiveMQ Classic — Message Redelivery and DLQ](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq): Shared/Individual DeadLetterStrategy, expired và nonpersistent.
-- [Apache ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): cách cấu hình `destinationPolicy` và các policy entries.
-- [Apache ActiveMQ Classic — Redelivery Policy](https://activemq.apache.org/components/classic/documentation/redelivery-policy): tham số redelivery của Classic client.
-- [Apache ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): đối chiếu cơ chế dead-letter của Artemis.
+- [Apache ActiveMQ Classic — Message Redelivery and DLQ](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq): Shared/Individual DeadLetterStrategy, expired, and non-persistent handling.
+- [Apache ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): configuring `destinationPolicy` and policy entries.
+- [Apache ActiveMQ Classic — Redelivery Policy](https://activemq.apache.org/components/classic/documentation/redelivery-policy): Classic client redelivery parameters.
+- [Apache ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): contrasting Artemis dead-letter mechanics.

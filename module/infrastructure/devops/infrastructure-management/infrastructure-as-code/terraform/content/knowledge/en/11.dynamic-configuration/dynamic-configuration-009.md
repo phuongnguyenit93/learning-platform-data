@@ -1,16 +1,16 @@
-# Biến đổi dữ liệu lồng nhau bằng flatten và for expression
+# Transforming Nested Data with flatten and for Expressions
 
-## Vì sao cần biến đổi dữ liệu lồng nhau?
+## Why Transform Nested Data?
 
-Trong Terraform, dữ liệu đầu vào thường được tổ chức theo cấu trúc phản ánh cách con người quản lý hạ tầng: mạng chứa nhiều subnet, ứng dụng chứa nhiều dịch vụ, nhóm người dùng chứa nhiều thành viên hoặc môi trường chứa nhiều thành phần. Cấu trúc lồng nhau giúp dữ liệu dễ đọc và thể hiện quan hệ cha con, nhưng một số resource cần một tập phần tử phẳng để dùng với `for_each`.
+In Terraform, input data is often organized in structures that reflect how people manage infrastructure: networks contain multiple subnets, applications contain multiple services, user groups contain multiple members, or environments contain multiple components. Nested structures make data readable and express parent-child relationships, yet some resources need a flat collection of elements for use with `for_each`.
 
-Hai công cụ HCL thường được kết hợp cho công việc này là **for expression** và hàm **`flatten`**. For expression duyệt collection để tạo list, map hoặc object mới; `flatten` chuyển một list có nhiều list con thành một list một chiều. Kết hợp chúng, ta có thể chuyển dữ liệu nhiều tầng thành các bản ghi có cấu trúc rõ ràng, sau đó tạo map với khóa ổn định cho từng resource instance.
+Two HCL tools commonly combined for this job are the **for expression** and the **`flatten`** function. A `for` expression iterates over a collection to produce a new list, map, or object; `flatten` turns a list containing nested sub-lists into a one-dimensional list. Combining them lets you convert multi-level data into clearly structured records, then build a map with stable keys for each resource instance.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, kỹ thuật này giúp cấu hình resource theo dữ liệu thay đổi mà không phải viết lặp từng khối HCL. Nó đặc biệt hữu ích khi quản lý nhiều mạng, subnet, route, rule hoặc thành phần có quan hệ phân cấp. Bài này tập trung vào cách duyệt collection, làm phẳng danh sách lồng nhau, tạo map cho `for_each` và tránh các lỗi thường gặp khi khóa hoặc kiểu dữ liệu không phù hợp.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, this technique enables configuring resources dynamically from changing data without duplicating HCL blocks. It is particularly useful when managing multiple networks, subnets, routes, rules, or hierarchically related components. This lesson focuses on iterating collections, flattening nested lists, creating maps for `for_each`, and avoiding common errors when keys or data types do not match.
 
-## For expression tạo collection mới
+## Creating New Collections with for Expressions
 
-For expression duyệt các phần tử của list, tuple, set, map hoặc object và tạo ra collection mới từ mỗi phần tử. Cú pháp phổ biến có hai dạng:
+A `for` expression iterates over elements of a list, tuple, set, map, or object and produces a new collection from each element. There are two common syntaxes:
 
 ```hcl
 [for value in collection : expression]
@@ -20,9 +20,9 @@ For expression duyệt các phần tử của list, tuple, set, map hoặc objec
 {for key, value in collection : key => expression}
 ```
 
-Dạng dấu ngoặc vuông `[]` tạo list. Dạng dấu ngoặc nhọn `{}` tạo object hoặc map với mỗi phần tử có một khóa và một giá trị. Với map hoặc object, có thể khai báo cả khóa và giá trị khi duyệt; với list, biến đầu tiên là giá trị phần tử và có thể lấy thêm chỉ số bằng biến thứ hai.
+Square brackets `[]` create a list. Curly braces `{}` create an object or map where each element has a key and a value. With a map or object, you can declare both key and value when iterating; with a list, the first variable is the element value and a second variable can optionally capture the index.
 
-Ví dụ chuyển danh sách tên thành chữ thường:
+Example converting a list of names to lowercase:
 
 ```hcl
 variable "service_names" {
@@ -37,11 +37,11 @@ locals {
 }
 ```
 
-`local.normalized_names` là list ` ["api", "worker", "scheduler"] `. For expression giữ thứ tự phần tử của list nguồn. Khi duyệt map hoặc object, Terraform dùng thứ tự khóa được sắp xếp theo thứ tự từ điển để tạo collection kết quả; vì vậy không nên dựa vào thứ tự ngẫu nhiên của một map.
+`local.normalized_names` is the list `["api", "worker", "scheduler"]`. A `for` expression preserves the element order of the source list. When iterating over a map or object, Terraform uses lexicographical key order to produce the resulting collection; therefore, do not rely on an arbitrary order of a map.
 
-### Duyệt map và object
+### Iterating Over Maps and Objects
 
-Khi collection là map hoặc object, có thể nhận cả khóa và giá trị:
+When the collection is a map or object, you can receive both key and value:
 
 ```hcl
 variable "environments" {
@@ -59,11 +59,11 @@ locals {
 }
 ```
 
-Trong biểu thức, `environment_name` là khóa map và `environment` là object tương ứng. Kết quả là một map mới giữ khóa môi trường, nhưng giá trị đã được tính lại.
+In this expression, `environment_name` is the map key and `environment` is the corresponding object. The result is a new map preserving the environment keys with recomputed values.
 
-### Lọc phần tử bằng điều kiện if
+### Filtering Elements with an if Condition
 
-For expression có thể thêm điều kiện `if` ở cuối để chỉ giữ các phần tử thỏa mãn tiêu chí:
+A `for` expression can include an `if` condition at the end to retain only elements matching a criterion:
 
 ```hcl
 locals {
@@ -75,11 +75,11 @@ locals {
 }
 ```
 
-Điều kiện lọc được đánh giá cho từng phần tử. Điều kiện cần có giá trị boolean xác định trong giai đoạn Terraform phải xây dựng collection. Nếu điều kiện phụ thuộc vào giá trị unknown, Terraform có thể không xác định được các khóa hoặc phần tử kết quả cần thiết cho kế hoạch.
+The filter condition is evaluated for each element. The condition must resolve to a known boolean value during the phase when Terraform builds the collection. If the condition depends on an unknown value, Terraform may not be able to determine the resulting keys or elements needed for the plan.
 
-### Dùng for expression lồng nhau
+### Using Nested for Expressions
 
-Một for expression có thể nằm trong biểu thức của for expression khác. Ví dụ, duyệt từng nhóm rồi duyệt thành viên trong nhóm:
+A `for` expression can appear inside the result expression of another `for` expression. For example, iterating over each team and then each member in the team:
 
 ```hcl
 variable "teams" {
@@ -100,13 +100,13 @@ locals {
 }
 ```
 
-For expression bên trong tạo một list bản ghi cho mỗi nhóm. For expression bên ngoài lại tạo list chứa các list đó. Kết quả là cấu trúc hai tầng, thích hợp để đưa qua `flatten` khi cần một danh sách tất cả thành viên.
+The inner `for` expression creates a list of records for each team. The outer `for` expression produces a list containing those lists. The result is a two-level structure suitable for passing to `flatten` when a single list of all members is needed.
 
-## Hàm flatten chuyển list lồng nhau thành list một chiều
+## The flatten Function Converts Nested Lists into a One-Dimensional List
 
-`flatten(list)` nhận một list và thay thế các phần tử là list con bằng nội dung của chúng. Hàm tiếp tục làm phẳng đệ quy các list con trực tiếp, cho đến khi các phần tử trong list kết quả không còn là list.
+`flatten(list)` takes a list and replaces any elements that are sub-lists with their contents. The function recursively flattens direct sub-lists until none of the elements in the resulting list are lists.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```hcl
 locals {
@@ -115,9 +115,9 @@ locals {
 }
 ```
 
-Giá trị `local.all_numbers` là `[1, 2, 3, 4, 5]`. Thứ tự các phần tử được giữ theo thứ tự duyệt từ list bên ngoài rồi đến từng list con.
+The value of `local.all_numbers` is `[1, 2, 3, 4, 5]`. Element order is preserved in the traversal order of the outer list followed by each sub-list.
 
-`flatten` chỉ làm phẳng các list lồng nhau trực tiếp. Hàm không đi xuyên qua map hoặc object để làm phẳng một list nằm trong thuộc tính của object:
+`flatten` only flattens directly nested lists. It does not reach inside maps or objects to flatten a list stored in an object attribute:
 
 ```hcl
 locals {
@@ -134,17 +134,17 @@ locals {
 }
 ```
 
-`flatten(local.records)` vẫn là list gồm hai object; các list `zones` bên trong object không bị tách ra. Nếu muốn lấy toàn bộ zone, cần dùng for expression để truy cập thuộc tính `zones`, tạo list lồng nhau rồi mới gọi `flatten`.
+`flatten(local.records)` remains a list of two objects; the `zones` lists inside the objects are not unpacked. To obtain all zones, use a `for` expression to access the `zones` attribute, creating a nested list, and then call `flatten`.
 
-## Kết hợp for expression và flatten
+## Combining for Expressions and flatten
 
-Mẫu phổ biến là dùng for expression ngoài để duyệt đối tượng cha, for expression trong để duyệt đối tượng con, sau đó dùng `flatten` để nối các list con thành một list duy nhất.
+A common pattern uses an outer `for` expression to iterate over parent objects, an inner `for` expression to iterate over child objects, and then `flatten` to concatenate the sub-lists into a single list.
 
-Giả sử cấu hình có nhiều mạng, mỗi mạng có một map subnet:
+Suppose a configuration has multiple networks, each with a map of subnets:
 
 ```hcl
 variable "networks" {
-  description = "Các mạng và subnet cần tạo."
+  description = "Networks and subnets to create."
   type = map(object({
     cidr_block = string
     subnets = map(object({
@@ -155,7 +155,7 @@ variable "networks" {
 }
 ```
 
-Dữ liệu đầu vào có thể được truyền từ file `.tfvars`:
+Input data can be supplied from a `.tfvars` file:
 
 ```hcl
 networks = {
@@ -184,7 +184,7 @@ networks = {
 }
 ```
 
-Ta có thể tạo list bản ghi phẳng như sau:
+We can construct a flat list of records as follows:
 
 ```hcl
 locals {
@@ -201,17 +201,17 @@ locals {
 }
 ```
 
-Quá trình biến đổi có thể hiểu theo ba bước:
+The transformation can be understood in three steps:
 
-1. For expression ngoài duyệt từng cặp `network_name` và `network` trong map `var.networks`.
-2. For expression trong duyệt từng cặp `subnet_name` và `subnet` của mạng hiện tại, tạo một list các object có đủ thông tin cha và con.
-3. `flatten` nối các list subnet của từng mạng thành một list bản ghi duy nhất.
+1. The outer `for` expression iterates over each `network_name` and `network` pair in the `var.networks` map.
+2. The inner `for` expression iterates over each `subnet_name` and `subnet` pair of the current network, creating a list of objects containing both parent and child information.
+3. `flatten` concatenates the subnet lists of all networks into a single list of records.
 
-Kết quả `local.subnet_records` có ba object, mỗi object đại diện cho một subnet. Mỗi bản ghi vẫn giữ `network_name` để biết subnet thuộc mạng nào. Việc làm phẳng cấu trúc không làm mất quan hệ cha con vì ta đã đưa khóa của đối tượng cha vào từng bản ghi con.
+The result `local.subnet_records` has three objects, each representing one subnet. Each record retains `network_name` so we know which network the subnet belongs to. Flattening the structure does not lose parent-child relationships because we included the parent object's key in each child record.
 
-## Chuyển list phẳng thành map có khóa ổn định cho for_each
+## Converting a Flat List into a Map with Stable Keys for for_each
 
-Resource dùng `for_each` cần một map hoặc set có thể xác định danh tính instance. List phẳng rất tiện để xử lý, nhưng nếu muốn tạo resource theo khóa có ý nghĩa, thường chuyển list đó thành map bằng một for expression:
+A resource using `for_each` needs a map or set that can identify instance identities. A flat list is convenient to process, so to create resources with meaningful keys, convert that list into a map using another `for` expression:
 
 ```hcl
 locals {
@@ -222,7 +222,7 @@ locals {
 }
 ```
 
-Map kết quả có các khóa:
+The resulting map has the keys:
 
 ```text
 production.app
@@ -230,9 +230,9 @@ production.data
 staging.app
 ```
 
-Mỗi giá trị là object chứa network name, subnet name, CIDR và availability zone. Khóa ghép từ tên mạng và tên subnet tạo định danh duy nhất trong phạm vi dữ liệu đầu vào. Nếu chỉ dùng `subnet_name`, hai mạng cùng có subnet `app` sẽ tạo khóa trùng nhau và Terraform báo lỗi khi dựng map.
+Each value is an object containing network name, subnet name, CIDR, and availability zone. Combining the network name and subnet name produces a unique identifier across the input data. Using only `subnet_name` would cause two networks that both have an `app` subnet to generate duplicate keys, causing Terraform to fail when building the map.
 
-Sau đó có thể dùng map này cho resource:
+You can then use this map for resources:
 
 ```hcl
 resource "aws_vpc" "this" {
@@ -258,9 +258,9 @@ resource "aws_subnet" "this" {
 }
 ```
 
-Terraform tạo một VPC cho mỗi khóa trong `var.networks`, rồi tạo một subnet cho mỗi khóa trong `local.subnets_by_key`. Biểu thức `aws_vpc.this[each.value.network_name].id` liên kết subnet với VPC đúng mạng. Khóa của map được xác định từ biến đầu vào, nên Terraform biết địa chỉ instance trước khi apply; ID VPC có thể unknown trong plan nhưng chỉ nằm ở giá trị thuộc tính `vpc_id`, không phải khóa `for_each`.
+Terraform creates one VPC for each key in `var.networks`, and then creates one subnet for each key in `local.subnets_by_key`. The expression `aws_vpc.this[each.value.network_name].id` links each subnet to the right network's VPC. The map keys are determined from input variables, so Terraform knows instance addresses before apply; the VPC ID may be unknown during plan, but it sits only in the `vpc_id` attribute value, not in the `for_each` key.
 
-Địa chỉ resource minh họa:
+Illustrative resource addresses:
 
 ```text
 aws_vpc.this["production"]
@@ -270,11 +270,11 @@ aws_subnet.this["production.data"]
 aws_subnet.this["staging.app"]
 ```
 
-Các khóa này có ý nghĩa hơn chỉ số list `[0]`, `[1]`, vì chúng gắn với định danh mạng và subnet. Khi thêm subnet mới, Terraform tạo instance mới theo khóa; khi thay đổi thuộc tính của một subnet mà không đổi khóa, địa chỉ instance được giữ nguyên.
+These keys are far more meaningful than list indices `[0]`, `[1]`, because they are bound to network and subnet identifiers. When adding a new subnet, Terraform creates a new instance under its key; when changing an attribute of a subnet without changing its key, the instance address is preserved.
 
-## Lọc dữ liệu trong quá trình biến đổi
+## Filtering Data During Transformation
 
-For expression có thể kết hợp `if` để loại bỏ phần tử không cần tạo resource. Giả sử mỗi subnet có thuộc tính `enabled`:
+A `for` expression can combine `if` to exclude elements that do not need resource creation. Suppose each subnet has an `enabled` attribute:
 
 ```hcl
 variable "networks" {
@@ -305,13 +305,13 @@ locals {
 }
 ```
 
-Chỉ subnet có `enabled = true` xuất hiện trong collection kết quả. Khi dùng map này làm `for_each`, thay đổi `enabled` từ `true` sang `false` làm khóa tương ứng biến mất; Terraform sẽ lập kế hoạch hủy resource instance được quản lý bằng khóa đó. Vì vậy, thuộc tính bật/tắt là một phần của ý định vòng đời hạ tầng và cần được review trong plan.
+Only subnets with `enabled = true` appear in the resulting collection. When using this map as `for_each`, changing `enabled` from `true` to `false` causes the corresponding key to disappear; Terraform will plan to destroy the resource instance managed under that key. Thus, an enable/disable attribute is part of infrastructure lifecycle intent and must be reviewed in the plan.
 
-Có thể đặt điều kiện ở for expression ngoài để bỏ qua toàn bộ mạng, hoặc ở for expression trong để lọc từng subnet. Hãy đặt điều kiện tại tầng dữ liệu mà nó mô tả để cấu hình dễ đọc và tránh lặp lại logic lọc.
+You can place the condition on the outer `for` expression to skip an entire network, or on the inner `for` expression to filter individual subnets. Place conditions at the data level they describe so the configuration stays readable and avoids duplicating filter logic.
 
-## Grouping mode khi khóa bị trùng
+## Grouping Mode When Keys Collide
 
-Khi tạo map bằng for expression, mỗi khóa phải duy nhất. Nếu nhiều phần tử cùng ánh xạ đến một khóa, Terraform báo lỗi trùng khóa. Khi mục tiêu là gom nhiều giá trị theo cùng khóa, có thể dùng grouping mode bằng dấu `...` sau biểu thức giá trị:
+When building a map with a `for` expression, every key must be unique. If multiple elements map to the same key, Terraform reports a duplicate key error. When the goal is to group multiple values under the same key, you can use grouping mode by adding `...` after the value expression:
 
 ```hcl
 variable "users" {
@@ -329,31 +329,31 @@ locals {
 }
 ```
 
-Kết quả là map trong đó mỗi team ánh xạ đến list tên thành viên. Dấu `...` yêu cầu Terraform gom các giá trị có cùng khóa vào một nhóm thay vì báo lỗi trùng khóa. Thứ tự phần tử trong nhóm được xác định theo thứ tự duyệt collection nguồn.
+The result is a map where each team maps to a list of member names. The `...` ellipsis tells Terraform to group values sharing the same key into a list instead of throwing a duplicate key error. Element order within each group follows the traversal order of the source collection.
 
-Grouping mode hữu ích khi tổng hợp dữ liệu để báo cáo hoặc tạo cấu hình theo nhóm. Với `for_each` resource, cần cân nhắc liệu mỗi nhóm có thực sự là một instance hay cần tạo một instance cho từng phần tử. Nếu cần từng thành viên là một resource riêng, hãy tạo khóa duy nhất, ví dụ ghép team và user key.
+Grouping mode is useful when aggregating data for reporting or building per-group configurations. With resource `for_each`, consider whether each group is genuinely one instance or whether an instance should be created per element. If each member needs its own resource, create unique keys, for example by combining the team and user key.
 
-## Phân biệt flatten, merge và các phép biến đổi khác
+## Distinguishing flatten, merge, and Other Transformations
 
-`flatten` chỉ làm phẳng list lồng nhau. Nó không hợp nhất map và không loại bỏ phần tử trùng. Một số thao tác có mục đích khác:
+`flatten` only flattens nested lists. It does not merge maps and does not deduplicate elements. Other operations serve different purposes:
 
-| Công cụ | Mục đích | Ví dụ kết quả |
+| Tool | Purpose | Example Result |
 |---|---|---|
-| `flatten` | Nối các list con thành một list | `flatten([[1, 2], [3]])` → `[1, 2, 3]` |
-| `merge` | Hợp nhất nhiều map/object; khóa trùng ở đối số sau ghi đè đối số trước | `merge({a = 1}, {b = 2})` → `{a = 1, b = 2}` |
-| `concat` | Nối các list ở một cấp | `concat([1], [2, 3])` → `[1, 2, 3]` |
-| `toset` | Chuyển collection thành set và loại phần tử trùng | `toset(["a", "a", "b"])` → `set(["a", "b"])` |
-| `distinct` | Loại phần tử trùng trong list và giữ lần xuất hiện đầu tiên | `distinct(["a", "a", "b"])` → `["a", "b"]` |
+| `flatten` | Concatenates sub-lists into a single list | `flatten([[1, 2], [3]])` → `[1, 2, 3]` |
+| `merge` | Merges multiple maps/objects; duplicate keys in later arguments override earlier ones | `merge({a = 1}, {b = 2})` → `{a = 1, b = 2}` |
+| `concat` | Concatenates lists at one level | `concat([1], [2, 3])` → `[1, 2, 3]` |
+| `toset` | Converts a collection into a set and removes duplicates | `toset(["a", "a", "b"])` → `set(["a", "b"])` |
+| `distinct` | Removes duplicates in a list while preserving first occurrence | `distinct(["a", "a", "b"])` → `["a", "b"]` |
 
-Không dùng `merge` để làm phẳng list lồng nhau, và không dùng `flatten` để hợp nhất các map. Chọn phép biến đổi theo kiểu dữ liệu thực tế để tránh ép kiểu ngoài ý muốn.
+Do not use `merge` to flatten nested lists, and do not use `flatten` to merge maps. Choose the transformation matching the actual data types to avoid unintended type conversions.
 
-## Lưu ý về kiểu dữ liệu và khóa for_each
+## Notes on Data Types and for_each Keys
 
-Terraform suy luận kiểu dữ liệu từ các biểu thức. Khi tạo list object bằng for expression, các object trong list cần có cấu trúc tương thích để Terraform suy ra kiểu collection nhất quán. Nếu một nhánh trả về string còn nhánh khác trả về object, cần chuẩn hóa biểu thức hoặc dùng điều kiện để tạo cùng kiểu dữ liệu.
+Terraform infers data types from expressions. When generating a list of objects via a `for` expression, the objects in the list must have compatible structures so Terraform can infer a consistent collection type. If one branch returns a string and another returns an object, normalize the expression or use conditions that yield the same data type.
 
-Với resource hoặc module dùng `for_each`, khóa của map hoặc phần tử của set phải biết trước khi Terraform thực hiện apply. Các giá trị bên trong map có thể chứa thuộc tính unknown, nhưng Terraform cần biết danh tính instance để xây dựng địa chỉ và đồ thị. Vì thế, không tạo khóa bằng ID của resource mới hoặc một giá trị chỉ có sau apply.
+For resources or modules using `for_each`, map keys or set elements must be known before Terraform executes apply. Map values can contain unknown attributes, but Terraform must know instance identities to construct addresses and the dependency graph. Therefore, do not construct keys using the ID of a newly created resource or a value only available after apply.
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ```hcl
 resource "aws_subnet" "this" {
@@ -367,23 +367,23 @@ resource "aws_subnet" "this" {
 }
 ```
 
-Nếu VPC được tạo trong cùng plan, ID của nó có thể unknown nên Terraform không thể xác định khóa `for_each`. Thay vào đó, dùng khóa ổn định lấy từ đầu vào như `network_name.subnet_name`, rồi tham chiếu ID VPC ở thuộc tính `vpc_id` như ví dụ trước.
+If the VPC is created in the same plan, its ID may be unknown, preventing Terraform from determining `for_each` keys. Instead, use stable keys taken from inputs such as `network_name.subnet_name`, and reference the VPC ID in the `vpc_id` attribute as shown earlier.
 
-Khóa nên ổn định theo ý nghĩa nghiệp vụ. Nếu đổi khóa, Terraform xem đó là địa chỉ instance khác và có thể đề xuất hủy instance cũ rồi tạo instance mới. Nếu chỉ đổi cách đặt tên nhưng vẫn muốn giữ nguyên đối tượng thực tế, hãy lập kế hoạch di chuyển địa chỉ bằng `moved` block hoặc cơ chế state phù hợp, rồi review plan.
+Keys should be stable in terms of business meaning. If a key changes, Terraform treats it as a different instance address and may propose destroying the old instance and creating a new one. If only a naming convention changed while the underlying object should remain intact, plan an address migration using a `moved` block or appropriate state mechanism, and review the plan.
 
-## Quy trình xây dựng cấu hình động
+## Workflow for Building Dynamic Configurations
 
-Khi chuyển dữ liệu lồng nhau thành nhiều resource, có thể đi theo quy trình sau:
+When transforming nested data into multiple resources, you can follow this workflow:
 
-1. **Mô tả kiểu đầu vào:** dùng `map(object(...))`, `list(object(...))` hoặc kiểu phù hợp để thể hiện cấu trúc cha con và thuộc tính bắt buộc.
-2. **Duyệt từng tầng:** viết for expression cho collection cha và collection con; đưa các thuộc tính cần dùng vào object trung gian.
-3. **Làm phẳng:** dùng `flatten` nếu kết quả là list chứa các list con.
-4. **Chọn khóa:** tạo map bằng for expression, ghép các khóa cha con để bảo đảm duy nhất và ổn định.
-5. **Lọc nếu cần:** đặt `if` ở đúng tầng để loại phần tử không cần quản lý.
-6. **Gắn resource:** dùng map đã chuẩn hóa cho `for_each`; giữ ID hoặc thuộc tính unknown ở giá trị resource thay vì ở khóa.
-7. **Kiểm tra:** chạy `terraform fmt`, `terraform validate` và `terraform plan`; kiểm tra số instance, địa chỉ và hành động create/update/replace/destroy.
+1. **Describe input types:** use `map(object(...))`, `list(object(...))`, or an appropriate type to model parent-child structures and required attributes.
+2. **Iterate each level:** write `for` expressions for the parent collection and child collection; place needed attributes into intermediate objects.
+3. **Flatten:** use `flatten` if the result is a list containing sub-lists.
+4. **Choose keys:** build a map with a `for` expression, combining parent and child keys to ensure uniqueness and stability.
+5. **Filter if needed:** place `if` at the appropriate level to exclude elements that should not be managed.
+6. **Attach to resource:** pass the normalized map to `for_each`; keep unknown IDs or attributes in resource values rather than keys.
+7. **Verify:** run `terraform fmt`, `terraform validate`, and `terraform plan`; verify instance counts, addresses, and create/update/replace/destroy actions.
 
-Một số biểu thức trung gian có thể quan sát bằng `terraform console`:
+Several intermediate expressions can be inspected using `terraform console`:
 
 ```hcl
 local.subnet_records
@@ -392,24 +392,24 @@ keys(local.subnets_by_key)
 values(local.subnets_by_key)
 ```
 
-Console giúp xem collection mà HCL tạo ra với các giá trị đầu vào hiện tại. Trong CI/CD, có thể chạy validate và plan tự động; apply vẫn cần theo quy trình phê duyệt và kiểm soát state của môi trường.
+The console lets you inspect the collections HCL builds with current input values. In CI/CD, validate and plan can run automatically; apply still requires environment-specific approval workflows and state controls.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and Troubleshooting
 
-**Quên dùng `flatten` sau for expression lồng nhau.** Kết quả vẫn là list chứa các list con, không phải list bản ghi phẳng. Kiểm tra cấu trúc collection trong console và bọc kết quả bằng `flatten(...)` nếu cần.
+**Forgetting `flatten` after nested `for` expressions.** The result remains a list of sub-lists rather than a flat list of records. Inspect the collection structure in the console and wrap the result with `flatten(...)` if needed.
 
-**Làm phẳng nhưng mất thông tin cha.** Nếu chỉ trả về object con, sau khi flatten bạn không còn biết phần tử thuộc mạng hoặc nhóm nào. Hãy đưa khóa cha vào từng object trung gian trước khi flatten.
+**Flattening while losing parent information.** If you only return child objects, after flattening you no longer know which network or group an element belonged to. Include the parent key in each intermediate object before flattening.
 
-**Khóa map bị trùng.** Nhiều phần tử con có thể dùng cùng tên ở các nhóm khác nhau. Ghép khóa cha và khóa con để tạo khóa duy nhất, hoặc dùng grouping mode nếu mục tiêu là gom nhiều giá trị theo một khóa.
+**Duplicate map keys.** Multiple child elements may share the same name across different groups. Combine parent and child keys to create unique keys, or use grouping mode if the goal is to group multiple values under one key.
 
-**Dùng nhầm grouping mode.** Dấu `...` làm map value trở thành nhóm list. Nếu cần mỗi phần tử là một instance `for_each`, hãy tạo khóa duy nhất thay vì gom chúng thành nhóm.
+**Misusing grouping mode.** The `...` suffix turns map values into grouped lists. If each element should be a separate `for_each` instance, create unique keys instead of grouping them.
 
-**Khóa for_each chưa biết trước apply.** Không dùng ID resource mới, timestamp hoặc giá trị provider chỉ trả sau apply làm khóa. Dùng khóa logic lấy từ input đã biết.
+**`for_each` keys unknown before apply.** Do not use new resource IDs, timestamps, or values returned only after apply as keys. Use logical keys derived from known inputs.
 
-**Thứ tự list thay đổi làm địa chỉ count dịch chuyển.** Nếu phần tử có danh tính riêng, cân nhắc chuyển sang map và `for_each` với khóa ổn định. Khi chuyển đổi resource hiện hữu, lập kế hoạch di chuyển địa chỉ để tránh thay thế ngoài ý muốn.
+**List order changes shifting `count` addresses.** If elements have distinct identities, consider switching to a map and `for_each` with stable keys. When converting existing resources, plan an address migration to avoid unintended replacements.
 
-**Nhầm flatten với merge.** `flatten` làm phẳng list; `merge` hợp nhất map/object. Kiểm tra kiểu collection trước khi chọn hàm.
+**Confusing `flatten` with `merge`.** `flatten` flattens lists; `merge` merges maps/objects. Check collection types before choosing a function.
 
-## Kết luận
+## Conclusion
 
-For expression cho phép duyệt, biến đổi và lọc collection; biểu thức lồng nhau tạo ra cấu trúc list nhiều tầng khi mỗi lần duyệt trả về một list con. `flatten` nối các list con thành một list phẳng, còn một for expression khác có thể chuyển list đó thành map với khóa duy nhất cho `for_each`. Khi biến đổi dữ liệu, hãy giữ thông tin cha trong từng bản ghi, chọn khóa ổn định và đã biết trước plan, phân biệt flatten với merge hoặc grouping mode, rồi kiểm tra địa chỉ resource và kế hoạch thay đổi. Cách tổ chức này giúp cấu hình Terraform xử lý dữ liệu lồng nhau rõ ràng, có thể mở rộng và dễ kiểm soát vòng đời tài nguyên.
+`for` expressions allow iterating, transforming, and filtering collections; nested expressions produce multi-level list structures when each iteration returns a sub-list. `flatten` concatenates sub-lists into a flat list, and another `for` expression can turn that list into a map with unique keys for `for_each`. When transforming data, preserve parent information in each record, choose stable keys known at plan time, distinguish `flatten` from `merge` or grouping mode, and inspect resource addresses and change plans. Organizing configurations this way helps Terraform handle nested data cleanly, scalably, and with predictable resource lifecycle control.

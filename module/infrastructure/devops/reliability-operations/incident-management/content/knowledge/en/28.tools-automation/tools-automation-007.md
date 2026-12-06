@@ -1,243 +1,243 @@
-# Bảo đảm thao tác tự động có tính lặp an toàn và chống tạo trùng
+# Ensuring Automated Operations Are Idempotent and Prevent Duplication
 
-> **Chương:** Công cụ và tự động hóa  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Tools and Automation  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Một automation xử lý payment timeout. Job gửi yêu cầu charge tới provider; provider đã ghi nhận giao dịch nhưng response bị mất trên đường về. Worker timeout và chạy lại job. Lần chạy thứ hai tạo một charge khác. Trong một tình huống khác, hai worker nhận cùng một message gần như đồng thời; cả hai đều kiểm tra thấy chưa có operation rồi cùng tạo resource. Một runbook replay queue cũng bị operator bấm hai lần sau khi màn hình không phản hồi.
+**Opening scenario.** A payment automation times out. A job sends a charge request to the provider; the provider records the transaction, but the response is lost in transit. The worker times out and re-runs the job. The second run creates another charge. In another scenario, two workers pick up the same message nearly simultaneously; both check and see no existing operation, then both create the resource. A queue-replay runbook is also clicked twice by an operator after the UI stops responding.
 
-Các tình huống này có chung một vấn đề: hệ thống không phân biệt được **một logical operation được thử nhiều lần** với **nhiều logical operations khác nhau**. Trong môi trường phân tán, timeout, retry, redelivery, worker crash và response bị mất là những tình huống bình thường. Một thao tác tự động phải được thiết kế để có thể chạy lại mà không tạo thêm side effect ngoài ý muốn.
+These scenarios share a single root problem: the system fails to distinguish **one logical operation retried multiple times** from **multiple distinct logical operations**. In distributed environments, timeouts, retries, redeliveries, worker crashes, and lost responses are normal events. Automated operations must be designed so they can be re-run without causing unintended side effects.
 
-**Tính lặp an toàn (idempotency)** nghĩa là khi cùng một logical operation được yêu cầu thực hiện nhiều lần, trạng thái hoặc business effect cuối cùng tương đương với việc thực hiện một lần, theo contract đã định. Cơ chế chống tạo trùng cần giữ identity của operation, ghi nhận trạng thái bền vững, xử lý request đồng thời và xác minh kết quả khi response không rõ ràng.
+**Idempotency (safe repeatability)** means that when the same logical operation is requested multiple times, the final system state or business effect is equivalent to executing it once, according to a defined contract. Duplication prevention requires preserving the operation's identity, persisting state durably, handling concurrent requests, and reconciling outcomes when responses are ambiguous.
 
-Trong DEVOPS_INCIDENT_MANAGEMENT, tự động hóa thường xuất hiện ở retry, queue consumer, failover, replay, reconciliation, restart, scale, credential rotation và recovery workflow. Nếu các thao tác này không an toàn khi lặp, automation có thể khuếch đại incident thay vì giảm thời gian khôi phục.
+In DEVOPS_INCIDENT_MANAGEMENT, automation commonly appears in retries, queue consumers, failovers, replays, reconciliations, restarts, scaling, credential rotations, and recovery workflows. If these operations are not safe when repeated, automation can amplify an incident instead of shortening recovery time.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning outcomes:** After this lesson, learners can:
 
-1. Giải thích idempotency và phân biệt với deduplication, at-most-once, at-least-once.
-2. Phân biệt logical operation với từng lần attempt.
-3. Thiết kế operation ID và idempotency key ổn định qua retry.
-4. Xác định key scope, payload fingerprint, conflict và retention.
-5. Lưu trạng thái operation bền vững và xử lý concurrent duplicates.
-6. Phân tích crash windows và ambiguous outcomes.
-7. Thiết kế retry, timeout, status lookup và reconciliation an toàn.
-8. Xử lý side effect ở external provider, database, queue và workflow.
-9. Dùng transactional outbox/inbox khi phù hợp.
-10. Áp dụng idempotency ở cấp workflow và từng step.
-11. Dùng locking, lease và fencing token đúng mục đích.
-12. Phân biệt command imperative với declarative convergence.
-13. Thiết kế replay/runbook automation có dry-run, approval, audit và stop conditions.
-14. Kiểm thử duplicate, concurrency, crash và retry để chứng minh tính lặp an toàn.
-15. Theo dõi hiệu quả, ownership và rủi ro của cơ chế chống tạo trùng.
+1. Explain idempotency and distinguish it from deduplication, at-most-once, and at-least-once semantics.
+2. Separate a logical operation from individual execution attempts.
+3. Design operation IDs and idempotency keys that remain stable across retries.
+4. Define key scoping, payload fingerprints, conflict handling, and retention.
+5. Persist operation states durably and handle concurrent duplicate requests.
+6. Analyze crash windows and ambiguous outcomes.
+7. Design safe retries, timeouts, status lookups, and reconciliations.
+8. Handle side effects across external providers, databases, queues, and workflows.
+9. Apply transactional outbox/inbox patterns where appropriate.
+10. Implement idempotency at both workflow and individual step levels.
+11. Use locks, leases, and fencing tokens appropriately.
+12. Distinguish imperative commands from declarative convergence.
+13. Design replay/runbook automation with dry-runs, approvals, auditing, and stop conditions.
+14. Test duplicates, concurrency, crashes, and retries to prove idempotency.
+15. Monitor effectiveness, ownership, and risks of duplication-prevention mechanisms.
 
-## 1. Logical operation và execution attempt
+## 1. Logical Operations and Execution Attempts
 
-Trước khi nói về retry, cần phân biệt hai khái niệm.
+Before discussing retries, distinguish two concepts:
 
-- **Logical operation:** công việc nghiệp vụ mà hệ thống muốn hoàn thành, ví dụ charge một đơn hàng, tạo một incident record, provision một database hoặc rotate một credential.
-- **Execution attempt:** một lần thử thực hiện logical operation đó. Một operation có thể có nhiều attempts do timeout, worker crash, redelivery hoặc retry policy.
+- **Logical operation:** the business task the system intends to complete—for example, charging an order, creating an incident record, provisioning a database, or rotating a credential.
+- **Execution attempt:** a single try at executing that logical operation. One operation may undergo multiple attempts due to timeouts, worker crashes, redeliveries, or retry policies.
 
-### 1.1. Ví dụ
+### 1.1. Example
 
-Một khách hàng bấm “Thanh toán” một lần. Client gửi request; gateway timeout; client retry; queue consumer redeliver message; worker chạy lại. Đây có thể vẫn là một logical payment operation với nhiều attempts.
+A customer clicks "Pay" once. The client sends a request; the gateway times out; the client retries; the queue consumer redelivers the message; the worker re-runs. This may still represent a single logical payment operation across multiple attempts.
 
-Nếu mỗi attempt tự sinh một operation ID mới, hệ thống có thể tạo nhiều business effects cho cùng một yêu cầu của khách hàng.
+If each attempt generates a fresh operation ID, the system can trigger multiple business effects for a single customer request.
 
-### 1.2. Identity phải tồn tại trước attempt đầu tiên
+### 1.2. Identity Must Exist Before the First Attempt
 
-Tạo operation ID/idempotency key khi logical operation được hình thành và lưu nó cùng business intent. Mọi retry, redelivery và recovery attempt của cùng operation phải dùng lại identity đó.
+Generate the operation ID/idempotency key when the logical operation is formed and persist it with the business intent. Every retry, redelivery, and recovery attempt for that operation must reuse the exact same identity.
 
-### 1.3. Operation mới phải có identity mới
+### 1.3. New Operations Require New Identities
 
-Hai lần người dùng chủ động mua hai sản phẩm khác nhau là hai logical operations, dù payload giống nhau. Không deduplicate chỉ vì hai request có nội dung giống nhau hoặc đến gần nhau về thời gian.
+Two deliberate customer purchases of separate items are two distinct logical operations, even with identical payloads. Never deduplicate simply because two requests share identical content or arrive close together in time.
 
-## 2. Idempotency là gì?
+## 2. What Is Idempotency?
 
-Trong toán học, một phép biến đổi idempotent thỏa mãn:
+In mathematics, an idempotent transformation satisfies:
 
 \[
 f(f(x)) = f(x)
 \]
 
-Trong hệ thống vận hành, ý nghĩa thực tế là lặp lại cùng một operation không làm phát sinh thêm business effect ngoài contract.
+In operational systems, the practical meaning is that repeating the same operation produces no extra business effects beyond the contract.
 
-### 2.1. Ví dụ idempotent
+### 2.1. Idempotent Examples
 
-- Đặt trạng thái service thành desired replicas bằng 5;
-- Đánh dấu một incident đã được acknowledge;
-- Ghi nhận một event đã xử lý với unique event ID;
-- Đặt một feature flag về giá trị xác định;
-- Đảm bảo một resource có tên và cấu hình xác định tồn tại.
+- Setting a service's desired replicas to 5;
+- Marking an incident as acknowledged;
+- Recording an event as processed under a unique event ID;
+- Setting a feature flag to a specific value;
+- Ensuring a resource with a given name and configuration exists.
 
-### 2.2. Ví dụ không tự nhiên idempotent
+### 2.2. Non-Naturally-Idempotent Examples
 
-- Tạo một charge;
-- Gửi một email;
-- Tăng counter thêm một đơn vị;
-- Tạo resource mới với tên ngẫu nhiên;
-- Cộng thêm 30 phút vào expiry;
-- Chạy một migration không kiểm tra trạng thái;
-- Replay toàn bộ queue mà không có deduplication.
+- Creating a charge;
+- Sending an email;
+- Incrementing a counter by one;
+- Creating a new resource with a random name;
+- Adding 30 minutes to an expiry;
+- Running an unchecked migration;
+- Replaying an entire queue without deduplication.
 
-Các thao tác không idempotent có thể được bao bọc bằng identity, unique constraint, state machine hoặc reconciliation để tạo ra contract lặp an toàn.
+Non-idempotent operations can be wrapped with identities, unique constraints, state machines, or reconciliation to deliver an idempotent contract.
 
-### 2.3. Idempotent không có nghĩa là không có tác động
+### 2.3. Idempotent Does Not Mean Harmless
 
-Lệnh “đặt replica count về 5” có thể thay đổi hệ thống lần đầu; lần chạy sau không tạo thêm thay đổi nếu trạng thái đã là 5. Idempotency nói về kết quả khi lặp lại cùng operation, không nói rằng operation luôn vô hại.
+"Set replica count to 5" may change the system on the first run; subsequent runs make no further change once the count is already 5. Idempotency describes the outcome of repeating the same operation—not that the operation itself is free of impact.
 
-## 3. Idempotency, deduplication và delivery semantics
+## 3. Idempotency, Deduplication, and Delivery Semantics
 
-Các khái niệm này liên quan nhưng không thay thế nhau.
+These concepts are related, yet do not replace one another.
 
-| Khái niệm | Ý nghĩa | Giới hạn |
+| Concept | Meaning | Limitations |
 | --- | --- | --- |
-| Idempotency | Lặp lại cùng logical operation không tạo thêm effect | Cần identity và contract rõ |
-| Deduplication | Nhận diện và bỏ qua event/request đã thấy | Cửa sổ lưu dấu có thể hết hạn; không tự xử lý side effect chưa rõ |
-| At-most-once delivery | Một message được giao tối đa một lần | Có thể mất message |
-| At-least-once delivery | Message có thể được giao nhiều lần cho tới khi xác nhận | Consumer phải chịu được duplicate |
-| Exactly-once claim | Mỗi business effect xảy ra đúng một lần | Không thể suy ra chỉ từ delivery guarantee hoặc một key |
-| Effectively-once outcome | Hệ thống tạo kết quả tương đương một lần nhờ dedup, atomicity và reconciliation | Phải xác định boundary và failure assumptions |
+| Idempotency | Repeating the same logical operation creates no extra effects | Requires clear identity and contract |
+| Deduplication | Recognizes and skips previously seen events/requests | Tracking window may expire; does not resolve ambiguous side effects |
+| At-most-once delivery | Message is delivered at most one time | Messages can be lost |
+| At-least-once delivery | Message may be delivered multiple times until acknowledged | Consumers must tolerate duplicates |
+| Exactly-once claim | Every business effect happens once | Cannot be inferred from delivery guarantees or a single key alone |
+| Effectively-once outcome | System achieves one-time equivalent results via dedup, atomicity, and reconciliation | Must define boundaries and failure assumptions |
 
-### 3.1. Vì sao at-least-once phổ biến?
+### 3.1. Why Is At-Least-Once Common?
 
-Nếu consumer crash trước acknowledgement, broker có thể giao message lại. Cơ chế này tránh mất việc nhưng tạo duplicate delivery. Consumer cần xử lý cùng event ID nhiều lần an toàn.
+If a consumer crashes before acknowledging, the broker can redeliver the message. This prevents lost work, yet creates duplicate deliveries. Consumers must safely handle receiving the same event ID multiple times.
 
-### 3.2. Exactly-once không phải phép màu của message broker
+### 3.2. Exactly-Once Is Not Message-Broker Magic
 
-Broker có thể cung cấp exactly-once semantics trong một phạm vi giao dịch nhất định, nhưng điều đó không tự bảo đảm side effect bên ngoài broker hoặc database xảy ra đúng một lần. Phải nêu rõ boundary mà guarantee bao phủ.
+A broker may offer exactly-once semantics within a narrow transactional boundary, yet that does not automatically guarantee external side effects across other APIs or databases happen once. Explicitly state the boundary any guarantee covers.
 
-### 3.3. Chọn effectively-once ở business boundary
+### 3.3. Aim for Effectively-Once at Business Boundaries
 
-Đối với charge, order, incident action hoặc provisioning, hãy bảo vệ business effect bằng operation identity, durable state, atomic write/unique constraint và status reconciliation.
+For charges, orders, incident actions, or provisioning, protect business effects using operation identities, durable state, atomic writes/unique constraints, and status reconciliation.
 
-## 4. Xác định side effect và business boundary
+## 4. Identifying Side Effects and Business Boundaries
 
-Trước khi thiết kế key, liệt kê tất cả side effects của operation:
+Before designing keys, list every side effect of the operation:
 
-- Ghi database;
-- Gọi external API;
-- Gửi message/event;
-- Gửi email/SMS;
-- Tạo resource cloud;
-- Thay đổi routing/traffic;
-- Rotate/revoke credential;
-- Tăng/giảm quota;
-- Ghi ledger hoặc cập nhật trạng thái nghiệp vụ.
+- Database writes;
+- External API calls;
+- Emitted messages/events;
+- Emails/SMS messages;
+- Cloud resource creation;
+- Traffic/routing changes;
+- Credential rotations/revocations;
+- Quota increments/decrements;
+- Ledger entries or business state updates.
 
-### 4.1. Một operation có thể có nhiều side effects
+### 4.1. One Operation Can Have Multiple Side Effects
 
-Ví dụ tạo order có thể gồm reserve inventory, authorize payment, ghi order, phát event và gửi confirmation. Nếu worker crash giữa các bước, retry toàn bộ workflow có thể lặp side effects đã hoàn tất.
+Creating an order may reserve inventory, authorize payment, write an order, emit an event, and send confirmation. If a worker crashes mid-flow, retrying the entire workflow could repeat completed side effects.
 
-### 4.2. Xác định business effect cần bảo vệ
+### 4.2. Identify the Business Effect to Protect
 
-Không chỉ hỏi “API có được gọi hai lần không?”. Hãy hỏi “khách hàng có thể bị charge hai lần không?”, “resource có bị tạo hai bản không?”, “một event có thể làm trạng thái lùi không?”.
+Do not only ask "Was the API called twice?" Ask "Could the customer be charged twice?", "Could two copies of the resource be created?", or "Could an event regress state?"
 
-### 4.3. Chia operation thành các bước có identity riêng
+### 4.3. Split Operations into Steps with Distinct Identities
 
-Một workflow lớn cần workflow ID và step ID ổn định. Mỗi step ghi trạng thái, output và side effect để có thể tiếp tục từ checkpoint thay vì chạy lại mù quáng.
+A large workflow needs a workflow ID and stable step IDs. Each step records state, output, and side effects so execution can resume from checkpoints rather than restarting blindly.
 
-## 5. Thiết kế operation ID và idempotency key
+## 5. Designing Operation IDs and Idempotency Keys
 
-Key phải đại diện cho logical operation, không đại diện cho một HTTP request hoặc một attempt.
+A key must represent a logical operation—not a single HTTP request or execution attempt.
 
-### 5.1. Nguồn tạo key
+### 5.1. Key Generation Sources
 
-Có thể dùng:
+Options include:
 
-- Client-generated UUID được lưu trước lần gửi đầu;
-- Server-generated operation ID được trả và lưu bền vững;
-- Business command ID ổn định do domain tạo;
-- Event ID ổn định từ producer.
+- Client-generated UUID saved before the first send;
+- Server-generated operation ID returned and durably persisted;
+- Stable domain-generated business command ID;
+- Stable event ID from the producer.
 
-Chọn một owner rõ ràng chịu trách nhiệm tạo và truyền identity.
+Designate one clear owner responsible for generating and propagating the identity.
 
-### 5.2. Key phải ổn định qua retry
+### 5.2. Keys Must Remain Stable Across Retries
 
-Retry sau timeout phải dùng lại key cũ. Không tạo key mới chỉ vì:
+Retries after timeouts must reuse the original key. Never generate a fresh key solely because of:
 
 - HTTP client timeout;
 - Worker restart;
 - Queue redelivery;
-- Người vận hành bấm retry;
-- Job scheduler chạy lại;
-- Response không đến được caller.
+- Operator clicking retry;
+- Job scheduler re-execution;
+- Response failing to reach the caller.
 
-### 5.3. Không dùng timestamp đơn lẻ làm key
+### 5.3. Never Use a Bare Timestamp as a Key
 
-Hai operation có thể xảy ra cùng millisecond; clock có thể lệch; timestamp không bảo đảm uniqueness hoặc phân biệt retry với operation mới. Có thể đưa timestamp vào metadata nhưng cần identity duy nhất ổn định.
+Two operations can occur within the same millisecond; clocks can skew; timestamps do not guarantee uniqueness or distinguish retries from new operations. Timestamps can be metadata, yet a stable unique identity is required.
 
-### 5.4. Key không phải credential
+### 5.4. Keys Are Not Credentials
 
-Không dùng key làm bằng chứng authorization. Caller vẫn phải được xác thực và được phép truy cập tenant/resource tương ứng.
+Never treat a key as authorization proof. Callers must still be authenticated and authorized for the respective tenant/resource.
 
-## 6. Key scope: tránh collision và cross-tenant reuse
+## 6. Key Scope: Preventing Collisions and Cross-Tenant Reuse
 
-Key cần được namespace theo business boundary.
+Keys must be namespaced by business boundary.
 
-### 6.1. Scope thường gồm
+### 6.1. Scope Typically Includes
 
 - Tenant/account;
-- Operation type hoặc API endpoint;
+- Operation type or API endpoint;
 - Resource/business object;
 - Environment;
-- Producer/client identity nếu contract yêu cầu.
+- Producer/client identity if required by contract.
 
-Ví dụ logical namespace:
+Logical namespace example:
 
 ~~~text
 tenant_id + operation_type + idempotency_key
 ~~~
 
-### 6.2. Không chia sẻ key giữa operation khác nhau
+### 6.2. Do Not Share Keys Across Different Operations
 
-Cùng một chuỗi key có thể hợp lệ ở hai tenant khác nhau hoặc hai operation type khác nhau nếu namespace tách biệt. Ngược lại, cùng key trong cùng scope phải được hiểu nhất quán.
+The same key string may be valid in two different tenants or two different operation types when namespaces are isolated. Conversely, the same key within the same scope must be interpreted consistently.
 
-### 6.3. Phân biệt environment
+### 6.3. Separate Environments
 
-Không để test key có thể va chạm với production operation. Tách storage, namespace và credentials giữa sandbox/staging/production.
+Ensure test keys cannot collide with production operations. Isolate storage, namespaces, and credentials across sandbox/staging/production.
 
-## 7. Payload fingerprint và key reuse conflict
+## 7. Payload Fingerprints and Key Reuse Conflicts
 
-Cùng key nhưng payload khác là một tình huống cần xử lý rõ.
+Same key with a different payload must be handled explicitly.
 
-### 7.1. Lưu fingerprint
+### 7.1. Storing Fingerprints
 
-Tạo canonical representation của các trường có ý nghĩa nghiệp vụ rồi tính hash/fingerprint. Không đưa các trường thay đổi theo attempt như trace ID hoặc request timestamp vào fingerprint nếu chúng không làm thay đổi business intent.
+Build a canonical representation of business-significant fields and compute a hash/fingerprint. Exclude per-attempt fields like trace IDs or request timestamps from the fingerprint if they do not alter business intent.
 
-### 7.2. Cùng key, cùng payload
+### 7.2. Same Key, Same Payload
 
-Trả lại kết quả đã lưu, trạng thái đang xử lý hoặc operation reference theo contract. Không thực hiện lại side effect.
+Return the stored result, in-progress status, or operation reference per contract. Never re-run side effects.
 
-### 7.3. Cùng key, payload khác
+### 7.3. Same Key, Different Payload
 
-Trả conflict hoặc lỗi contract rõ ràng. Không âm thầm coi payload mới là retry và không trả kết quả cũ mà không báo mismatch.
+Return an explicit conflict or contract error. Never silently treat a new payload as a retry, and never return the old result without flagging the mismatch.
 
-### 7.4. Canonicalization phải ổn định
+### 7.4. Canonicalization Must Be Deterministic
 
-Quy định cách chuẩn hóa field order, number formats, currency, timezone, default values và Unicode nếu chúng ảnh hưởng fingerprint. Hai payload tương đương về nghiệp vụ cần tạo fingerprint tương đương.
+Specify normalization rules for field order, number formats, currency, timezones, default values, and Unicode wherever they affect fingerprints. Two business-equivalent payloads must yield identical fingerprints.
 
-### 7.5. Không hash dữ liệu tùy tiện rồi coi là bảo đảm
+### 7.5. Do Not Hash Arbitrary Data and Assume Safety
 
-Fingerprint cần tính trên đúng các field tạo business intent. Hash không thay thế authorization, validation hoặc uniqueness constraint.
+Fingerprints must cover the exact fields forming business intent. Hashing does not replace authorization, validation, or uniqueness constraints.
 
-## 8. Lưu trạng thái idempotency bền vững
+## 8. Persisting Idempotency State Durably
 
-Một cache trong memory không đủ nếu worker restart hoặc request được xử lý ở node khác.
+An in-memory cache is insufficient if workers restart or requests land on different nodes.
 
-### 8.1. Record thường cần
+### 8.1. Records Typically Need
 
 - Scoped idempotency key;
 - Operation ID;
 - Payload fingerprint;
 - Status;
 - Created/updated timestamps;
-- Owner/lease nếu đang xử lý;
-- Result reference hoặc response summary;
+- Owner/lease while in progress;
+- Result reference or response summary;
 - Attempt count;
 - Last error/classification;
 - Expiry/retention time;
 - Correlation/trace reference.
 
-### 8.2. State machine gợi ý
+### 8.2. Suggested State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -254,380 +254,380 @@ stateDiagram-v2
     SUCCEEDED --> SUCCEEDED: duplicate returns stored result
 ~~~
 
-### 8.3. UNKNOWN là trạng thái thật
+### 8.3. UNKNOWN Is a Real State
 
-Nếu request có thể đã tạo side effect nhưng caller không nhận được response, không ghi FAILED chỉ vì timeout. Giữ UNKNOWN/PENDING, kiểm tra status bằng operation reference và reconcile trước khi quyết định retry.
+If a request may have produced a side effect yet the caller missed the response, never mark `FAILED` solely because of a timeout. Keep `UNKNOWN`/`PENDING`, inspect status via operation reference, and reconcile before deciding to retry.
 
-### 8.4. Không xóa state khi vừa có success
+### 8.4. Do Not Delete State Immediately Upon Success
 
-Nếu xóa idempotency record ngay sau success, một retry đến muộn có thể tạo side effect lần nữa. Retention phải bao phủ retry, redelivery, callback delay và manual replay horizon.
+Deleting the idempotency record right after success allows a late retry to re-execute the side effect. Retention must cover retry, redelivery, callback delay, and manual replay horizons.
 
-## 9. Xử lý duplicate request đồng thời
+## 9. Handling Concurrent Duplicate Requests
 
-Mẫu “đọc xem key có tồn tại không, nếu không thì tạo effect rồi lưu key” có race condition.
+The "read to check if key exists; if not, create effect then save key" pattern suffers from race conditions.
 
-### 9.1. Race condition
+### 9.1. Race Condition
 
-1. Worker A kiểm tra key: chưa tồn tại.
-2. Worker B kiểm tra key: chưa tồn tại.
-3. A tạo side effect.
-4. B cũng tạo side effect.
-5. Cả hai cùng ghi kết quả.
+1. Worker A checks key: absent.
+2. Worker B checks key: absent.
+3. A creates side effect.
+4. B also creates side effect.
+5. Both write outcomes.
 
-### 9.2. Dùng atomic reservation
+### 9.2. Use Atomic Reservation
 
-Tạo record với unique constraint trên scoped key hoặc dùng atomic insert/compare-and-set. Chỉ một worker giành được quyền tạo operation đầu tiên.
+Insert the record with a unique constraint on the scoped key, or use atomic insert/compare-and-set. Only one worker wins the initial claim on the operation.
 
-### 9.3. Worker thua cuộc phải làm gì?
+### 9.3. What Must the Losing Worker Do?
 
-- Đọc lại operation record;
-- Nếu SUCCEEDED, trả kết quả đã lưu;
-- Nếu IN_PROGRESS, chờ có giới hạn hoặc trả trạng thái đang xử lý;
-- Nếu UNKNOWN, chuyển sang status lookup/reconciliation;
-- Nếu payload fingerprint khác, trả conflict;
-- Không tự thực hiện side effect lần nữa.
+- Re-read the operation record;
+- If `SUCCEEDED`, return the stored result;
+- If `IN_PROGRESS`, wait within bounds or return an in-progress status;
+- If `UNKNOWN`, enter status lookup/reconciliation;
+- If the payload fingerprint differs, return a conflict;
+- Never re-execute the side effect itself.
 
-### 9.4. Không giữ transaction database mở trong lúc gọi network lâu
+### 9.4. Do Not Hold Database Transactions Open Across Long Network Calls
 
-Dùng transaction ngắn để claim operation và ghi checkpoint. Gọi dependency bên ngoài theo workflow có trạng thái bền vững; sau đó cập nhật kết quả. Cần xử lý crash window giữa side effect ngoài và local commit.
+Use short transactions to claim the operation and persist checkpoints. Invoke external dependencies within a durable stateful workflow, then update the result. Account for crash windows between external side effects and local commits.
 
-## 10. Atomicity và crash windows
+## 10. Atomicity and Crash Windows
 
-Idempotency record và business effect nên được commit nguyên tử khi chúng nằm trong cùng database boundary.
+Idempotency records and business effects should commit atomically whenever they share a database boundary.
 
-### 10.1. Cùng một database
+### 10.1. Within the Same Database
 
-Trong một transaction:
+Inside one transaction:
 
-1. Insert/claim idempotency record với unique key;
-2. Kiểm tra business invariant;
-3. Ghi business effect;
-4. Lưu result/status;
+1. Insert/claim idempotency record via unique key;
+2. Check business invariants;
+3. Write business effect;
+4. Save result/status;
 5. Commit.
 
-Nếu transaction rollback, cả effect và record rollback cùng nhau.
+If the transaction rolls back, both the effect and the record roll back together.
 
-### 10.2. External side effect không cùng transaction
+### 10.2. External Side Effects Outside the Transaction
 
-Không thể atomically commit local database và provider API chỉ bằng transaction local. Các crash windows cần được tính đến:
+Local database commits and external provider APIs cannot commit atomically via a local transaction alone. Account for crash windows:
 
-- Crash trước khi gửi request;
-- Provider nhận và xử lý, caller chưa nhận response;
-- Provider trả response, worker crash trước khi lưu result;
-- Local record lưu success nhưng event phát đi thất bại;
-- Callback đến trước khi local workflow cập nhật;
-- Retry đến trong lúc operation cũ vẫn IN_PROGRESS.
+- Crash before sending request;
+- Provider receives and processes, caller misses response;
+- Provider returns response, worker crashes before persisting result;
+- Local record saves success, yet emitted event fails;
+- Callback arrives before local workflow updates;
+- Retry arrives while the earlier attempt is still `IN_PROGRESS`.
 
-### 10.3. Cách giảm rủi ro
+### 10.3. Ways to Reduce Risk
 
-- Provider hỗ trợ idempotency key ổn định;
-- Có status query theo merchant reference/operation ID;
-- Ghi intent trước khi gọi external API;
-- Dùng outbox/inbox cho event;
-- Lưu state machine bền vững;
-- Reconcile các trạng thái UNKNOWN;
-- Chỉ retry khi biết operation an toàn để retry.
+- Provider supports stable idempotency keys;
+- Status queries exist by merchant reference/operation ID;
+- Persist intent before calling external APIs;
+- Use outbox/inbox for events;
+- Maintain a durable state machine;
+- Reconcile `UNKNOWN` states;
+- Retry only when the operation is known safe to retry.
 
-## 11. Retry an toàn
+## 11. Safe Retries
 
-Retry là cơ chế phục hồi transport/temporary failure, không phải bằng chứng operation chưa xảy ra.
+Retries recover from transport/temporary failures—they are not proof that the operation has not occurred.
 
-### 11.1. Phân loại kết quả
+### 11.1. Outcome Classification
 
-| Kết quả | Hành động thường phù hợp |
+| Outcome | Typical appropriate action |
 | --- | --- |
-| Validation/auth failure rõ ràng | Không retry; sửa request/permission |
-| Permanent business rejection | Ghi final failure theo contract |
-| Transient failure trước khi side effect có thể xảy ra | Retry cùng operation/key theo policy |
-| Timeout sau khi request có thể đã tới provider | UNKNOWN; status lookup/reconcile |
-| 429 có Retry-After | Tôn trọng thời gian và retry budget |
-| 5xx từ provider | Không mặc định side effect chưa xảy ra; theo contract và status |
-| Worker crash sau commit | Đọc operation state và trả stored result |
+| Clear validation/auth failure | Do not retry; fix request/permissions |
+| Permanent business rejection | Record final failure per contract |
+| Transient failure before side effect could occur | Retry same operation/key per policy |
+| Timeout after request may have reached provider | `UNKNOWN`; status lookup/reconcile |
+| 429 with Retry-After | Respect wait duration and retry budget |
+| 5xx from provider | Do not assume no side effect; follow contract and status |
+| Worker crash after commit | Read operation state and return stored result |
 
-### 11.2. Giữ nguyên key qua mọi attempt
+### 11.2. Preserve the Same Key Across All Attempts
 
-Retry phải tiếp tục cùng logical operation. Attempt ID có thể thay đổi để tracing, nhưng operation ID/idempotency key không đổi.
+Retries must continue the same logical operation. Attempt IDs may change for tracing, yet operation ID/idempotency key must stay constant.
 
-### 11.3. Có giới hạn
+### 11.3. Enforce Bounds
 
-Áp dụng overall deadline, maximum attempts, exponential backoff, jitter, retry budget và circuit breaker. Retry vô hạn có thể tạo incident thứ hai.
+Apply overall deadlines, max attempts, exponential backoff, jitter, retry budgets, and circuit breakers. Unbounded retries can trigger a secondary incident.
 
-### 11.4. Không retry side effect không idempotent một cách mù quáng
+### 11.4. Do Not Blindly Retry Non-Idempotent Side Effects
 
-Nếu dependency không hỗ trợ idempotency và status lookup, cần một policy riêng: manual reconciliation, compensating action hoặc escalation. Không tự tạo request mới với key khác.
+If a dependency lacks both idempotency and status lookups, establish a dedicated policy: manual reconciliation, compensating actions, or escalation. Never create a new request with a different key.
 
-## 12. External provider và ambiguous outcome
+## 12. External Providers and Ambiguous Outcomes
 
-Khi gọi PSP, cloud API, email gateway hoặc vendor, caller có thể không biết provider đã commit side effect hay chưa.
+When calling PSPs, cloud APIs, email gateways, or vendors, callers may not know whether the provider committed the side effect.
 
-### 12.1. Contract cần xác định
+### 12.1. Contract Questions to Confirm
 
-- Provider có nhận idempotency key không?
-- Key scope và retention bao lâu?
-- Cùng key/payload mismatch trả gì?
-- Duplicate request đang xử lý trả gì?
-- Có status lookup không?
-- Lookup consistency delay bao lâu?
-- Reference nào dùng để đối soát?
-- Provider có gửi callback không?
-- Callback có thể duplicate/out-of-order không?
+- Does the provider accept idempotency keys?
+- What is key scope and retention duration?
+- What does same key/payload mismatch return?
+- What does a duplicate in-progress request return?
+- Is there a status lookup endpoint?
+- What is lookup eventual consistency delay?
+- Which reference is used for reconciliation?
+- Does the provider send callbacks?
+- Can callbacks duplicate or arrive out of order?
 
-### 12.2. Nếu provider hỗ trợ idempotency
+### 12.2. When the Provider Supports Idempotency
 
-Truyền cùng key cho cùng logical operation, lưu provider reference và xử lý response theo contract. Không giả định retention vô hạn; ghi rõ thời gian key provider còn hiệu lực.
+Pass the same key for the same logical operation, store the provider reference, and handle responses per contract. Never assume infinite retention; document how long provider keys stay valid.
 
-### 12.3. Nếu provider không hỗ trợ idempotency
+### 12.3. When the Provider Lacks Idempotency
 
-Tạo merchant-side reference ổn định, dùng status lookup/reconciliation, lưu request/response evidence đã redaction và có quy trình manual review khi UNKNOWN. Nếu không thể chứng minh side effect chưa xảy ra, không tạo một operation mới chỉ để “thử lại”.
+Generate a stable merchant-side reference, use status lookup/reconciliation, store redacted request/response evidence, and maintain a manual review path for `UNKNOWN`. If you cannot prove the side effect never happened, do not spawn a new operation merely to "try again."
 
-### 12.4. Status lookup cũng có thể stale
+### 12.4. Status Lookups Can Also Be Stale
 
-Một lần query trả NOT_FOUND ngay sau timeout chưa chắc chứng minh request chưa được xử lý nếu provider có eventual consistency. Tuân thủ documented consistency window và escalation policy.
+A single query returning `NOT_FOUND` right after a timeout does not prove the request was unprocessed if the provider is eventually consistent. Honor documented consistency windows and escalation policies.
 
-## 13. Transactional outbox
+## 13. Transactional Outbox
 
-Outbox giải quyết vấn đề ghi business state và phát event trong hai hệ thống riêng.
+Outboxes solve dual-write problems between updating business state and publishing events across separate systems.
 
-### 13.1. Vấn đề dual write
+### 13.1. The Dual-Write Problem
 
-Ứng dụng commit order trong database rồi crash trước khi publish event. Hoặc publish event thành công rồi transaction database rollback. Hai trạng thái này làm hệ thống mất đồng bộ.
+An application commits an order in the database and crashes before publishing the event. Or it publishes the event, and the database transaction rolls back. Both leave systems out of sync.
 
-### 13.2. Cách dùng outbox
+### 13.2. How Outbox Works
 
-Trong cùng database transaction:
+Inside the same database transaction:
 
-- Ghi business state;
-- Ghi outbox event có event ID ổn định;
+- Write business state;
+- Write outbox event with a stable event ID;
 - Commit.
 
-Publisher đọc outbox và gửi event. Nếu publish thành công nhưng publisher crash trước khi đánh dấu sent, event có thể được gửi lại. Consumer vẫn cần idempotency/deduplication.
+A publisher reads the outbox and dispatches events. If publishing succeeds yet the publisher crashes before marking it sent, the event may be resent. Consumers still need idempotency/deduplication.
 
-### 13.3. Outbox không tự bảo đảm consumer exactly-once
+### 13.3. Outbox Does Not Guarantee Consumer Exactly-Once
 
-Outbox bảo đảm intent phát event được lưu cùng transaction business. Delivery thường vẫn có thể at-least-once. Consumer cần inbox/unique event ID hoặc business idempotency.
+Outbox guarantees the publishing intent commits atomically with business state. Delivery can still be at-least-once. Consumers require an inbox/unique event ID or business idempotency.
 
-## 14. Inbox và idempotent consumer
+## 14. Inbox and Idempotent Consumers
 
-Inbox lưu event đã được consumer nhận diện/xử lý trong boundary bền vững.
+An inbox tracks events seen/processed by the consumer inside a durable boundary.
 
-### 14.1. Mẫu xử lý
+### 14.1. Processing Pattern
 
-1. Nhận event có event ID ổn định;
-2. Insert inbox record với unique constraint;
-3. Nếu event đã tồn tại, trả acknowledgement theo contract mà không lặp effect;
-4. Nếu mới, áp dụng business transition và lưu kết quả trong transaction;
+1. Receive event with a stable event ID;
+2. Insert inbox record with a unique constraint;
+3. If the event already exists, return acknowledgement per contract without repeating effects;
+4. If new, apply business transition and persist outcome inside the transaction;
 5. Commit;
 6. Acknowledge broker.
 
-### 14.2. Crash sau commit trước ack
+### 14.2. Crash After Commit Before Ack
 
-Broker có thể giao lại event. Inbox unique key khiến lần giao lại nhận diện duplicate; consumer trả acknowledgement mà không lặp business effect.
+The broker may redeliver the event. The inbox unique key identifies the redelivery as a duplicate; the consumer acknowledges without repeating business effects.
 
-### 14.3. Không deduplicate chỉ bằng payload hash
+### 14.3. Do Not Deduplicate by Payload Hash Alone
 
-Hai event giống payload có thể là hai sự kiện nghiệp vụ hợp lệ. Dùng event ID/operation ID do producer tạo theo contract; payload hash chỉ là một tín hiệu bổ trợ.
+Two events with identical payloads can be two legitimate business occurrences. Use producer-generated event/operation IDs per contract; payload hashes serve only as secondary checks.
 
-## 15. Workflow nhiều bước và saga
+## 15. Multi-Step Workflows and Sagas
 
-Một workflow dài không thể luôn nằm trong một transaction. Hãy dùng durable workflow state và step identity.
+Long-running workflows cannot always fit inside a single transaction. Use durable workflow state and step identities.
 
-### 15.1. Mỗi step có trạng thái
+### 15.1. Every Step Has a State
 
-- NOT_STARTED;
-- IN_PROGRESS;
-- SUCCEEDED;
-- FAILED_RETRYABLE;
-- UNKNOWN;
-- COMPENSATING;
-- COMPENSATED;
-- FAILED_FINAL.
+- `NOT_STARTED`;
+- `IN_PROGRESS`;
+- `SUCCEEDED`;
+- `FAILED_RETRYABLE`;
+- `UNKNOWN`;
+- `COMPENSATING`;
+- `COMPENSATED`;
+- `FAILED_FINAL`.
 
-### 15.2. Step identity ổn định
+### 15.2. Stable Step Identities
 
-Workflow ID + step name/version tạo identity cho một bước. Retry step phải dùng cùng operation identity và lưu result để workflow tiếp tục từ checkpoint.
+`Workflow ID + step name/version` identifies a step. Step retries must reuse the same operation identity and save results so workflows resume from checkpoints.
 
-### 15.3. Saga compensation không phải rollback nguyên tử
+### 15.3. Saga Compensation Is Not an Atomic Rollback
 
-Nếu reserve inventory thành công nhưng payment thất bại, workflow có thể release inventory bằng một compensating action. Compensation là một business action mới có thể thất bại hoặc chạy lặp; nó cũng cần idempotency key và trạng thái riêng.
+If inventory reservation succeeds yet payment fails, the workflow can release inventory via a compensating action. Compensation is itself a new business action that can fail or repeat; it also needs its own idempotency key and state.
 
-### 15.4. Không chạy lại toàn workflow khi chỉ một step lỗi
+### 15.4. Do Not Re-Run an Entire Workflow When One Step Fails
 
-Đọc durable state, xác định step đã hoàn tất, step đang UNKNOWN và step an toàn để tiếp tục. Reconcile step UNKNOWN trước khi retry side effect.
+Read durable state to identify completed steps, `UNKNOWN` steps, and steps safe to resume. Reconcile `UNKNOWN` steps before retrying side effects.
 
-## 16. Idempotency ở cấp từng bước automation
+## 16. Step-Level Idempotency in Automation
 
-Runbook automation thường gồm nhiều lệnh: kiểm tra, scale, drain, restart, verify. Mỗi bước cần contract riêng.
+Runbook automation often chains checks, scaling, draining, restarts, and verifications. Each step needs its own contract.
 
-### 16.1. Phân loại thao tác
+### 16.1. Operation Classification
 
-| Thao tác | Rủi ro khi lặp | Thiết kế an toàn |
+| Operation | Risk on repeat | Safe design |
 | --- | --- | --- |
-| Read-only query | Thường thấp | Ghi timestamp/source; giới hạn tải |
-| Set desired replicas = N | Lặp thường hội tụ | Kiểm tra target và giới hạn |
-| Increment replicas by 1 | Tăng lặp ngoài ý muốn | Thay bằng set-to-target hoặc operation ID |
-| Restart instance | Có thể gián đoạn lặp | Ghi restart generation/operation và kiểm tra trạng thái |
-| Drain queue | Có thể bỏ sót hoặc lặp | Checkpoint, bounded batch, ack/dedup |
+| Read-only query | Typically low | Record timestamp/source; cap load |
+| Set desired replicas = N | Repeating usually converges | Validate target and limits |
+| Increment replicas by 1 | Unintended repeated scaling | Replace with set-to-target or operation ID |
+| Restart instance | Repeated disruption | Track restart generation/operation and verify state |
+| Drain queue | Skips or duplicates | Checkpoints, bounded batches, ack/dedup |
 | Replay messages | Duplicate side effects | Replay ID, event ID, consumer idempotency |
-| Rotate credential | Có thể tạo nhiều key/version | Rotation workflow ID, overlap, state reconciliation |
-| Failover | Có thể gây split brain | Fencing, leader state, explicit approval |
-| Create resource | Có thể tạo resource trùng | Stable resource key/name + unique ownership |
+| Rotate credential | Multiple keys/versions created | Rotation workflow ID, overlap, state reconciliation |
+| Failover | Split brain risk | Fencing, leader state, explicit approval |
+| Create resource | Duplicate resources created | Stable resource key/name + unique ownership |
 
-### 16.2. Chuyển command imperative thành desired state khi có thể
+### 16.2. Convert Imperative Commands to Desired State Where Possible
 
-“Tăng thêm một replica” phụ thuộc trạng thái hiện tại và không an toàn khi lặp. “Đảm bảo có 5 replicas” mô tả target và có thể hội tụ về cùng trạng thái.
+"Add one replica" depends on current state and is unsafe to repeat. "Ensure 5 replicas exist" states the target and converges to the same state.
 
-### 16.3. Một bước có side effect cần checkpoint
+### 16.3. Steps with Side Effects Need Checkpoints
 
-Trước và sau mỗi step, ghi operation ID, target, precondition, status, result, timestamp và next action. Khi restart workflow, đọc checkpoint thay vì chạy từ đầu.
+Before and after each step, record operation ID, target, preconditions, status, result, timestamp, and next action. When restarting a workflow, read checkpoints instead of starting over.
 
-## 17. Declarative convergence
+## 17. Declarative Convergence
 
-Controller declarative liên tục so sánh desired state với observed state và thực hiện điều chỉnh để hai trạng thái hội tụ.
+Declarative controllers continuously compare desired state against observed state and apply adjustments so the two converge.
 
-### 17.1. Vì sao hữu ích?
+### 17.1. Why Is This Helpful?
 
-Nếu controller chạy lại, nó không cần nhớ từng lần command đã được gửi; nó đọc trạng thái hiện tại và tiếp tục đưa hệ thống về desired state.
+If a controller restarts, it does not need to recall every individual command issued; it reads current state and continues driving the system toward desired state.
 
-### 17.2. Điều kiện để hội tụ an toàn
+### 17.2. Conditions for Safe Convergence
 
-- Desired state có identity/version;
-- Reconciliation loop có giới hạn tốc độ;
-- Operations có preconditions;
-- Side effects có deduplication;
-- Controller xử lý stale observations;
-- Có ownership và conflict resolution;
-- Không đảo ngược thay đổi mới hơn bằng state cũ.
+- Desired state has identity/version;
+- Reconciliation loops are rate-limited;
+- Operations have preconditions;
+- Side effects are deduplicated;
+- Controllers handle stale observations;
+- Ownership and conflict resolution exist;
+- Stale state never reverts newer changes.
 
-### 17.3. Declarative không có nghĩa là vô hại
+### 17.3. Declarative Does Not Mean Harmless
 
-Một controller có thể liên tục xóa resource ngoài ý muốn nếu desired state sai. Cần validate, diff/plan, approval cho thay đổi rủi ro cao và giới hạn blast radius.
+A controller can continuously delete resources unintentionally if desired state is wrong. Validate, diff/plan, require approvals for high-risk changes, and cap blast radius.
 
-## 18. Lock, lease và fencing token
+## 18. Locks, Leases, and Fencing Tokens
 
-Lock có thể giúp tránh concurrent execution, nhưng lock đơn lẻ không giải quyết mọi crash window.
+Locks help avoid concurrent execution, yet locks alone do not solve every crash window.
 
-### 18.1. Lock
+### 18.1. Locks
 
-Dùng lock để giới hạn một worker điều phối một resource hoặc workflow tại một thời điểm. Lock cần scope, owner, timeout và cách xử lý stale lock.
+Use locks to limit one worker coordinating a resource or workflow at a time. Locks require scope, owner, timeouts, and stale-lock handling.
 
-### 18.2. Lease
+### 18.2. Leases
 
-Lease có expiry cho phép hệ thống thu hồi ownership khi worker chết. Nhưng worker cũ có thể tiếp tục chạy sau khi lease hết hạn do pause hoặc network partition.
+Leases carry expiries so the system can reclaim ownership if a worker dies. However, an old worker can keep running after lease expiry due to pauses or network partitions.
 
-### 18.3. Fencing token
+### 18.3. Fencing Tokens
 
-Mỗi lần cấp lease tạo token tăng đơn điệu. Resource nhận write chỉ chấp nhận token mới hơn token đã thấy. Nhờ đó worker cũ không thể ghi đè sau khi lease đã được cấp cho worker mới.
+Each lease grant issues a monotonically increasing token. Storage/target resources accept writes only with a token newer than the highest seen so far. Thus, an old worker cannot overwrite after a lease passes to a new worker.
 
-### 18.4. Lock không thay idempotency
+### 18.4. Locks Do Not Replace Idempotency
 
-Request có thể được gửi lại sau khi lock được giải phóng; side effect cũ có thể đã commit. Vẫn cần operation ID, durable state và reconciliation.
+A request can arrive again after a lock is released; an earlier side effect may already be committed. Operation IDs, durable state, and reconciliation remain mandatory.
 
-## 19. Retention, TTL và key expiration
+## 19. Retention, TTL, and Key Expiration
 
-Idempotency record cần tồn tại đủ lâu để bao phủ mọi con đường retry/replay hợp lệ.
+Idempotency records must live long enough to span every legitimate retry/replay path.
 
-### 19.1. Tính retention horizon
+### 19.1. Calculating the Retention Horizon
 
-Xem xét:
+Consider:
 
 - Client retry window;
 - Queue retention/redelivery;
 - Maximum workflow duration;
-- Callback delay;
+- Callback delays;
 - Provider key retention;
-- Manual replay/backfill window;
-- Disaster recovery/restore window;
-- Business dispute/reconciliation window.
+- Manual replay/backfill windows;
+- Disaster recovery/restore windows;
+- Business dispute/reconciliation windows.
 
-### 19.2. TTL quá ngắn
+### 19.2. TTL Too Short
 
-Key hết hạn trước khi retry hoặc callback đến có thể làm request cũ trở thành operation mới, tạo duplicate effect.
+A key expiring before a retry or callback arrives turns an old request into a brand-new operation, causing duplicate effects.
 
-### 19.3. TTL quá dài
+### 19.3. TTL Too Long
 
-Record có thể tăng storage và làm khó việc key reuse. Dùng archival/compaction theo policy nhưng giữ tombstone hoặc business uniqueness nếu cần.
+Records can grow storage and complicate key reuse. Use policy-driven archival/compaction while keeping tombstones or business uniqueness where required.
 
-### 19.4. Key reuse sau expiry
+### 19.4. Key Reuse After Expiry
 
-Quy định rõ key có được dùng lại không. Với business operation có side effect quan trọng, thường nên dùng operation ID không tái sử dụng trong business retention horizon.
+Specify explicitly whether keys may be reused. For business operations with major side effects, prefer operation IDs that are never reused within the business retention horizon.
 
-## 20. Security và privacy của idempotency data
+## 20. Security and Privacy of Idempotency Data
 
-- Key không chứa PII hoặc payment data;
-- Không log raw secrets hoặc full sensitive payload;
-- Scope key theo tenant/account để ngăn cross-tenant collision;
-- Caller phải được authorization cho operation/result;
-- Fingerprint không lưu dữ liệu nhạy cảm không cần thiết;
-- Record có access control và retention;
-- Audit ai đọc/replay/override operation;
-- Không cho người dùng đoán key để xem trạng thái operation của người khác.
+- Keys must not contain PII or payment data;
+- Never log raw secrets or full sensitive payloads;
+- Scope keys by tenant/account to prevent cross-tenant collisions;
+- Callers must be authorized for the operation/result;
+- Fingerprints must not retain unnecessary sensitive data;
+- Records require access controls and retention;
+- Audit who reads/replays/overrides operations;
+- Never let users guess keys to inspect another user's operation status.
 
-## 21. Replay, backfill và thao tác thủ công
+## 21. Replays, Backfills, and Manual Operations
 
-Replay là một nguồn duplicate phổ biến vì người vận hành có thể không biết operation trước đã tạo side effect hay chưa.
+Replays are a frequent source of duplicates because operators may not know whether prior attempts already committed side effects.
 
-### 21.1. Trước khi replay
+### 21.1. Before Replaying
 
-1. Xác định logical operation/event IDs;
-2. Kiểm tra trạng thái hiện tại và idempotency record;
-3. Xác định side effect đã xảy ra chưa;
-4. Kiểm tra key còn trong retention window;
-5. Xác minh replay có dùng cùng identity không;
-6. Đánh giá blast radius và approval;
-7. Chạy dry-run/preview nếu có;
-8. Ghi decision và audit.
+1. Identify logical operation/event IDs;
+2. Inspect current state and idempotency records;
+3. Check whether side effects already occurred;
+4. Verify keys remain within retention windows;
+5. Confirm replays reuse the same identity;
+6. Assess blast radius and approvals;
+7. Run dry-run/preview if available;
+8. Record decision and audit.
 
-### 21.2. Replay theo batch có giới hạn
+### 21.2. Bounded Batch Replays
 
-Dùng batch size, rate limit, checkpoint, pause/resume và stop conditions. Không replay toàn bộ queue khi chưa xác định loại message và downstream capacity.
+Enforce batch sizes, rate limits, checkpoints, pause/resume, and stop conditions. Never replay an entire queue without identifying message types and downstream capacity.
 
-### 21.3. Manual retry cần giữ operation identity
+### 21.3. Manual Retries Must Preserve Operation Identity
 
-UI/tool nên hiển thị operation ID, status, last attempt và action an toàn tiếp theo. Nút “retry” không được tự tạo một logical operation mới khi trạng thái cũ UNKNOWN.
+UI/tools should show operation ID, status, last attempt, and safe next actions. A "retry" button must never spawn a fresh logical operation when the prior state is `UNKNOWN`.
 
-### 21.4. Không dùng delete-and-retry để chữa lỗi
+### 21.4. Do Not Use Delete-and-Retry to Fix Errors
 
-Xóa idempotency record hoặc inbox row có thể xóa bằng chứng chống trùng. Chỉ thực hiện cleanup theo retention/repair procedure đã được review và audit.
+Deleting idempotency records or inbox rows erases duplication-prevention evidence. Perform cleanups only via reviewed, audited retention/repair procedures.
 
-## 22. Dry-run, approval và safety controls
+## 22. Dry-Run, Approvals, and Safety Controls
 
-Tính lặp an toàn không thay thế kiểm soát quyền và blast radius.
+Idempotency does not replace permission and blast-radius controls.
 
-### 22.1. Dry-run
+### 22.1. Dry-Run
 
-Preview target, current state, planned changes, affected resources và expected side effects. Dry-run phải nói rõ phần nào được mô phỏng và phần nào không thể xác minh.
+Preview target, current state, planned changes, affected resources, and expected side effects. Dry-runs must clarify what is simulated vs. what cannot be verified.
 
-### 22.2. Approval
+### 22.2. Approvals
 
-Các thao tác như charge/refund, replay, failover, delete, rotate/revoke credential hoặc thay đổi traffic có thể cần approver theo policy. Approval gắn với operation ID, scope, payload fingerprint và expiry.
+Operations such as charges/refunds, replays, failovers, deletions, credential rotations/revocations, or traffic changes may require approvers per policy. Approvals bind to operation ID, scope, payload fingerprint, and expiry.
 
 ### 22.3. Guardrails
 
 - Least privilege;
-- Scope allowlist;
-- Rate/batch limit;
-- Concurrency limit;
+- Scope allowlists;
+- Rate/batch limits;
+- Concurrency limits;
 - Deadlines;
 - Kill switch;
 - Stop conditions;
-- Rollback/compensation plan;
-- Audit trail;
-- Human confirmation cho side effect rủi ro cao.
+- Rollback/compensation plans;
+- Audit trails;
+- Human confirmation for high-risk side effects.
 
-### 22.4. Approval không làm operation idempotent
+### 22.4. Approval Does Not Make an Operation Idempotent
 
-Nếu người dùng bấm approve hai lần, hệ thống vẫn phải chống thực hiện side effect trùng. Approval record và execution record là hai state riêng có liên kết.
+If a user clicks approve twice, the system must still block duplicate side effects. Approval records and execution records are two distinct linked states.
 
-## 23. Thiết kế API và automation contract
+## 23. Designing API and Automation Contracts
 
-Một API hỗ trợ idempotency cần quy định hành vi duplicate rõ ràng.
+An API supporting idempotency must define duplicate behavior unambiguously.
 
-### 23.1. Request contract
+### 23.1. Request Contract
 
-- Header/field mang idempotency key;
-- Scope của key;
+- Header/field carrying the idempotency key;
+- Key scope;
 - Operation ID;
-- Payload fingerprint rule;
+- Payload fingerprint rules;
 - Key retention;
 - Duplicate response semantics;
 - In-progress response semantics;
@@ -635,22 +635,22 @@ Một API hỗ trợ idempotency cần quy định hành vi duplicate rõ ràng.
 - Status lookup endpoint;
 - Authorization requirements.
 
-### 23.2. Response contract gợi ý
+### 23.2. Suggested Response Contract
 
-| Tình huống | Response behavior |
+| Scenario | Response behavior |
 | --- | --- |
-| Key mới | Claim operation và bắt đầu xử lý |
-| Key đã SUCCEEDED, payload giống | Trả stored result hoặc operation reference |
-| Key đang IN_PROGRESS | Trả status/in-progress reference hoặc wait bounded |
-| Key có payload khác | Conflict; không chạy side effect |
-| Key UNKNOWN | Trả UNKNOWN và hướng dẫn status lookup/reconciliation |
-| Key đã hết retention | Theo policy; không giả định an toàn để tạo lại |
+| New key | Claim operation and begin processing |
+| Key `SUCCEEDED`, same payload | Return stored result or operation reference |
+| Key `IN_PROGRESS` | Return status/in-progress reference or bounded wait |
+| Key with different payload | Conflict; do not execute side effect |
+| Key `UNKNOWN` | Return `UNKNOWN` and point to status lookup/reconciliation |
+| Key past retention | Per policy; never assume safe to recreate |
 
-### 23.3. Status lookup
+### 23.3. Status Lookup
 
-Cho phép caller tra cứu bằng operation ID/reference. Status endpoint cần authorization, freshness indication và semantics rõ về eventual consistency.
+Allow callers to query by operation ID/reference. Status endpoints require authorization, freshness indicators, and clear semantics around eventual consistency.
 
-## 24. Pseudocode cho atomic claim và xử lý duplicate
+## 24. Pseudocode for Atomic Claim and Duplicate Handling
 
 ~~~text
 function execute(command):
@@ -688,9 +688,9 @@ function execute(command):
     return existing.final_result
 ~~~
 
-Đây là pseudocode khái niệm. atomic_insert_if_absent phải được bảo vệ bằng unique constraint/transaction hoặc primitive atomic tương đương; không triển khai thành check-then-insert không đồng bộ.
+This is conceptual pseudocode. `atomic_insert_if_absent` must be backed by a unique constraint/transaction or equivalent atomic primitive; never implement it as an unsynchronized check-then-insert.
 
-## 25. Mẫu metadata cho idempotent automation
+## 25. Sample Metadata for Idempotent Automation
 
 ~~~yaml
 automation_operation:
@@ -728,260 +728,260 @@ automation_operation:
     actor: "<service-or-user>"
 ~~~
 
-Đây là mẫu thiết kế, không phải schema bắt buộc. Không ghi secret hoặc payload nhạy cảm trực tiếp vào record.
+This is a design template, not a mandatory schema. Never write secrets or sensitive payloads directly into the record.
 
-## 26. Case study A — Payment timeout sau provider commit
+## 26. Case Study A — Payment Timeout After Provider Commit
 
-### 26.1. Failure condition
+### 26.1. Failure Condition
 
-Provider đã charge nhưng response bị mất. Worker timeout và tạo key mới khi retry.
+Provider charged successfully, yet the response was lost. Worker timed out and generated a new key on retry.
 
-### 26.2. Cách sửa
+### 26.2. Fix
 
-- Sinh operation ID trước attempt đầu;
-- Giữ nguyên idempotency key qua retry;
-- Truyền key tới provider nếu contract hỗ trợ;
-- Lưu provider reference;
-- Timeout sau khi request có thể đã tới provider chuyển operation sang UNKNOWN;
-- Status lookup/reconciliation trước khi retry side effect.
+- Generate operation ID prior to first attempt;
+- Preserve the same idempotency key across retries;
+- Pass key to provider if supported by contract;
+- Store provider reference;
+- Timeouts after request could have reached provider transition operation to `UNKNOWN`;
+- Status lookup/reconciliation prior to retrying side effects.
 
 ### 26.3. Invariants
 
-- Một logical purchase chỉ có một charge;
-- UNKNOWN không bị coi là final failure;
-- Retry không tạo key mới;
-- Ledger và provider state được reconcile.
+- One logical purchase produces one charge;
+- `UNKNOWN` is never treated as a final failure;
+- Retries never generate new keys;
+- Ledger and provider states are reconciled.
 
-## 27. Case study B — Queue redelivery và consumer crash
+## 27. Case Study B — Queue Redelivery and Consumer Crash
 
-### 27.1. Failure condition
+### 27.1. Failure Condition
 
-Consumer ghi business state xong nhưng crash trước ack. Broker redeliver event.
+Consumer wrote business state, then crashed before ack. Broker redelivered the event.
 
-### 27.2. Cách sửa
+### 27.2. Fix
 
-- Producer phát event ID ổn định;
-- Consumer insert inbox record có unique constraint;
-- Business update và inbox state cùng transaction;
-- Ack sau commit;
-- Redelivery nhận diện duplicate và không lặp effect.
+- Producer emits stable event IDs;
+- Consumer inserts inbox record with unique constraint;
+- Business update and inbox state commit in the same transaction;
+- Ack after commit;
+- Redelivery detects duplicate and skips repeating effects.
 
 ### 27.3. Invariants
 
-- Một event ID chỉ tạo một business effect;
-- Event không bị mất do ack sớm;
-- DLQ/redrive có owner và replay policy.
+- One event ID creates one business effect;
+- Events are not lost by early acking;
+- DLQs/redrives have owners and replay policies.
 
-## 28. Case study C — Automation tăng replica nhiều lần
+## 28. Case Study C — Automation Scales Replicas Repeatedly
 
-### 28.1. Failure condition
+### 28.1. Failure Condition
 
-Job retry sau timeout và mỗi lần chạy lệnh “tăng thêm 2 replicas”. Service tăng từ 4 lên 6 rồi 8 rồi 10.
+Job retries after timeout and runs "add 2 replicas" each time. Service scales from 4 to 6, then 8, then 10.
 
-### 28.2. Cách sửa
+### 28.2. Fix
 
-Đổi operation thành “đảm bảo desired replicas = 6”, đọc observed state, giới hạn min/max, lưu operation ID và xác minh kết quả trước khi kết thúc.
+Change the operation to "ensure desired replicas = 6", read observed state, enforce min/max limits, store operation ID, and verify outcome before completing.
 
 ### 28.3. Invariants
 
-- Desired state là 6;
-- Repeated reconcile không làm tăng thêm replicas;
-- Capacity/tenant limits không bị vượt;
-- Controller có thể tiếp tục sau restart.
+- Desired state is 6;
+- Repeated reconciliations do not add extra replicas;
+- Capacity/tenant limits are never exceeded;
+- Controller can resume cleanly after restart.
 
-## 29. Case study D — Credential rotation chạy hai lần
+## 29. Case Study D — Credential Rotation Runs Twice
 
-### 29.1. Failure condition
+### 29.1. Failure Condition
 
-Worker crash sau khi tạo credential mới nhưng trước khi cập nhật secret reference. Retry tạo thêm credential; workload nhận các version không đồng nhất.
+Worker crashed after generating a new credential but before updating the secret reference. Retry created another credential; workloads received inconsistent versions.
 
-### 29.2. Cách sửa
+### 29.2. Fix
 
-- Rotation workflow ID ổn định;
-- Ghi credential version/reference ngay sau khi provider tạo;
-- Có state machine: CREATED, DISTRIBUTING, VERIFIED, OLD_REVOKED;
-- Retry tiếp tục step chưa hoàn tất;
-- Reconcile provider và secret store trước khi tạo version mới;
-- Revoke credential cũ sau khi rollout gates đạt.
+- Stable rotation workflow ID;
+- Persist credential version/reference immediately after provider creation;
+- State machine: `CREATED`, `DISTRIBUTING`, `VERIFIED`, `OLD_REVOKED`;
+- Retries resume incomplete steps;
+- Reconcile provider and secret store prior to creating a new version;
+- Revoke old credential only after rollout gates pass.
 
 ### 29.3. Invariants
 
-- Một rotation workflow không tạo credential vô hạn;
-- Mọi workload có thể xác định version hiện hành;
-- Credential cũ chỉ revoke khi điều kiện chuyển đổi đạt;
-- Retry không bỏ qua verification.
+- One rotation workflow does not spawn unbounded credentials;
+- Every workload can resolve the active version;
+- Old credentials are revoked only after transition criteria pass;
+- Retries never skip verification.
 
-## 30. Case study E — Failover bị gọi lặp
+## 30. Case Study E — Failover Invoked Twice
 
-### 30.1. Failure condition
+### 30.1. Failure Condition
 
-Hai automation cùng nhận alert và đồng thời promote hai replica khác nhau.
+Two automations received the alert and simultaneously promoted two different replicas.
 
-### 30.2. Cách sửa
+### 30.2. Fix
 
-- Một failover operation ID;
-- Atomic claim theo database cluster;
-- Leader epoch/fencing token tăng đơn điệu;
-- Verify current leader và replication lag;
-- Approval theo policy;
-- Status reconciliation trước khi retry promote;
-- Stop nếu topology hoặc epoch không rõ.
+- Single failover operation ID;
+- Atomic claim scoped to the database cluster;
+- Monotonically increasing leader epoch/fencing token;
+- Verify current leader and replication lag;
+- Policy-required approval;
+- Status reconciliation prior to retrying promotion;
+- Stop if topology or epoch is unclear.
 
 ### 30.3. Invariants
 
-- Chỉ một leader được quyền commit;
-- Fencing token cũ bị từ chối;
-- Failover retry không promote thêm node;
-- Client endpoint được cập nhật có kiểm soát.
+- Only one leader can commit;
+- Stale fencing tokens are rejected;
+- Failover retries never promote extra nodes;
+- Client endpoints update in a controlled manner.
 
-## 31. Case study F — Replay incident queue tạo duplicate notification
+## 31. Case Study F — Replaying Incident Queue Sends Duplicate Notifications
 
-### 31.1. Failure condition
+### 31.1. Failure Condition
 
-Operator replay toàn bộ message sau khi dashboard chậm cập nhật. Một phần message đã được xử lý thành công nhưng bị gửi lại.
+Operator replayed all messages after a dashboard updated slowly. Part of the batch had already succeeded and was sent again.
 
-### 31.2. Cách sửa
+### 31.2. Fix
 
-- Xác định event ID và operation status;
-- Preview batch và số lượng side effects;
-- Chỉ replay event chưa hoàn tất hoặc có semantics retry an toàn;
+- Identify event IDs and operation statuses;
+- Preview batch and expected side-effect counts;
+- Replay only incomplete events or ones with safe retry semantics;
 - Consumer inbox/dedup;
-- Batch size/rate limit;
-- Checkpoint, pause và audit.
+- Batch size/rate limits;
+- Checkpoints, pause controls, and auditing.
 
 ### 31.3. Invariants
 
-- Một notification business intent không gửi lặp ngoài policy;
-- Replay cùng event ID không tạo side effect thứ hai;
-- Operator nhìn thấy UNKNOWN và không được chọn blind replay.
+- One notification business intent does not resend outside policy;
+- Replaying the same event ID causes no second side effect;
+- Operators see `UNKNOWN` and cannot trigger blind replays.
 
-## 32. Anti-patterns thường gặp
+## 32. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Sinh key mới mỗi lần retry | Duplicate side effects | Giữ identity theo logical operation |
-| Key chỉ lưu trong memory | Mất dấu sau restart | Durable record |
-| Check-then-act không atomic | Race giữa workers | Unique constraint/atomic claim |
-| Coi timeout là failure cuối | Charge/resource trùng | UNKNOWN + reconciliation |
-| Dedup bằng payload hash | Gộp nhầm hai business events hợp lệ | Stable event/operation ID |
-| TTL ngắn hơn retry horizon | Duplicate đến muộn | Retention theo delivery/replay window |
-| Lock là cơ chế duy nhất | Worker cũ có thể tiếp tục sau lease expiry | Fencing + idempotency |
-| Retry vô hạn | Retry storm | Budget, deadline, backoff, jitter |
-| Retry toàn workflow | Lặp side effect đã hoàn tất | Durable step state |
-| Xóa record rồi replay | Mất bằng chứng chống trùng | Repair/reconciliation có audit |
-| Dùng “exactly once” không giới hạn boundary | False confidence | Mô tả guarantee cụ thể |
-| Approval không gắn operation | Approve hai lần tạo hai execution | Approval/operation identity |
-| Không lưu payload fingerprint | Key reuse với request khác | Canonical fingerprint và conflict |
-| Không có status lookup | UNKNOWN bị retry mù | Reconciliation path |
+| Generating new key per retry | Duplicate side effects | Keep identity tied to logical operation |
+| Storing keys only in memory | State lost on restart | Durable records |
+| Non-atomic check-then-act | Race between workers | Unique constraints/atomic claims |
+| Treating timeouts as final failure | Duplicate charges/resources | `UNKNOWN` + reconciliation |
+| Deduping by payload hash alone | Merges two valid distinct business events | Stable event/operation IDs |
+| TTL shorter than retry horizon | Late duplicates execute again | Retention covering delivery/replay windows |
+| Relying solely on locks | Old worker writes after lease expiry | Fencing + idempotency |
+| Infinite retries | Retry storms | Budgets, deadlines, backoff, jitter |
+| Retrying whole workflow | Repeats completed side effects | Durable step states |
+| Deleting records then replaying | Destroys dedup evidence | Audited repair/reconciliation |
+| Claiming "exactly once" without boundaries | False confidence | Define exact guarantees |
+| Unbound approvals | Approving twice triggers two runs | Bind approval/operation identities |
+| Omitting payload fingerprints | Key reuse with altered requests | Canonical fingerprints and conflicts |
+| No status lookup | Blindly retrying `UNKNOWN` | Reconciliation path |
 
-## 33. Observability cho idempotency
+## 33. Observability for Idempotency
 
-Theo dõi operation, không chỉ request attempts.
+Monitor operations, not just request attempts.
 
-### 33.1. Metrics hữu ích
+### 33.1. Useful Metrics
 
 - New logical operations;
 - Attempts per operation;
-- Duplicate request count;
-- Idempotency conflict count;
-- IN_PROGRESS age;
-- UNKNOWN count/age;
-- Reconciliation success/failure;
+- Duplicate request counts;
+- Idempotency conflict counts;
+- `IN_PROGRESS` age;
+- `UNKNOWN` count/age;
+- Reconciliation successes/failures;
 - Duplicate business effects detected;
 - Retry budget exhaustion;
 - Expired key/replay attempts;
-- Outbox lag/inbox duplicate rate;
-- Workflow step retry count.
+- Outbox lag/inbox duplicate rates;
+- Workflow step retry counts.
 
-### 33.2. Log và trace
+### 33.2. Logs and Traces
 
-Gắn operation ID, attempt ID, event ID, workflow ID và step ID. Không log raw key hoặc sensitive payload nếu không cần. Trace mỗi attempt nhưng liên kết chúng về cùng logical operation.
+Attach operation ID, attempt ID, event ID, workflow ID, and step ID. Avoid logging raw keys or sensitive payloads unnecessarily. Trace individual attempts while linking them to the same logical operation.
 
-### 33.3. Alert theo invariant
+### 33.3. Invariant-Based Alerts
 
-Alert khi UNKNOWN age vượt ngưỡng, IN_PROGRESS bị treo, idempotency conflict tăng bất thường, duplicate business effect được phát hiện hoặc outbox/inbox lag vượt policy.
+Alert when `UNKNOWN` age exceeds thresholds, `IN_PROGRESS` hangs, idempotency conflicts spike unexpectedly, duplicate business effects are detected, or outbox/inbox lag exceeds policy.
 
-## 34. Kiểm thử tính lặp an toàn
+## 34. Testing Idempotency
 
-Test suite cần mô phỏng duplicate và crash windows, không chỉ gọi hàm hai lần tuần tự.
+Test suites must simulate duplicates and crash windows, not simply call a function twice sequentially.
 
-### 34.1. Các test bắt buộc theo loại operation
+### 34.1. Mandatory Tests by Operation Type
 
-- Gửi cùng key, cùng payload tuần tự;
-- Gửi cùng key, cùng payload đồng thời;
-- Gửi cùng key, payload khác;
-- Crash trước side effect;
-- Crash sau side effect trước khi lưu result;
-- Timeout sau provider commit;
-- Redelivery sau commit trước ack;
-- Lease hết hạn khi worker cũ vẫn chạy;
-- Retry sau khi record gần hết TTL;
-- Manual replay trong khi operation còn IN_PROGRESS/UNKNOWN.
+- Same key, same payload sent sequentially;
+- Same key, same payload sent concurrently;
+- Same key, different payload sent;
+- Crash before side effect;
+- Crash after side effect before persisting result;
+- Timeout after provider commit;
+- Redelivery after commit before ack;
+- Lease expiration while old worker keeps running;
+- Retry near record TTL expiry;
+- Manual replay while operation is `IN_PROGRESS`/`UNKNOWN`.
 
-### 34.2. Expected assertions
+### 34.2. Expected Assertions
 
-- Chỉ một business effect;
-- Duplicate trả stored result hoặc status;
-- Payload conflict không thực thi;
-- UNKNOWN không bị retry mù;
-- Worker stale không thể ghi khi fencing token cũ;
-- State có thể phục hồi sau restart;
-- Audit record đầy đủ;
-- Key retention bao phủ retry horizon.
+- Exactly one business effect;
+- Duplicates return stored result or status;
+- Payload conflicts do not execute;
+- `UNKNOWN` is never blindly retried;
+- Stale workers cannot write with old fencing tokens;
+- State recovers cleanly after restarts;
+- Audit records are complete;
+- Key retention spans the retry horizon.
 
-### 34.3. Test phải kiểm tra failure trước và sau fix
+### 34.3. Verify Tests Fail Before Fix and Pass After Fix
 
-Chứng minh test thất bại với implementation lỗi hoặc fault setup, rồi pass với implementation đã sửa. Nếu test luôn pass, nó chưa chứng minh khả năng phát hiện regression.
+Prove tests fail against broken implementations or fault setups, then pass against fixed implementations. A test that always passes has not proven regression detection.
 
-## 35. Tabletop: automation bị chạy lặp trong incident
+## 35. Tabletop: Automation Executes Repeatedly During an Incident
 
-### 35.1. Kịch bản 40 phút
+### 35.1. 40-Minute Scenario
 
-| Mốc | Inject | Kỳ vọng |
+| Time | Inject | Expected response |
 | --- | --- | --- |
-| 00:00 | Provider timeout sau khi đã commit charge | Đánh dấu UNKNOWN |
-| 00:05 | Worker retry tạo key mới | Phát hiện vi phạm identity |
-| 00:10 | Hai worker claim cùng operation | Atomic reservation/unique key |
-| 00:15 | Worker crash sau side effect | Reconcile trước retry |
-| 00:20 | Queue redelivery sau commit trước ack | Inbox dedup |
-| 00:25 | Operator đề nghị xóa record rồi replay | Dừng và yêu cầu repair procedure |
-| 00:30 | Idempotency TTL sắp hết nhưng callback còn trễ | Giữ retention/tombstone phù hợp |
-| 00:35 | Lease worker cũ hết hạn nhưng worker vẫn chạy | Fencing token |
+| 00:00 | Provider times out after committing charge | Mark `UNKNOWN` |
+| 00:05 | Retry worker generates a new key | Flag identity violation |
+| 00:10 | Two workers claim same operation | Atomic reservation/unique key |
+| 00:15 | Worker crashes after side effect | Reconcile before retry |
+| 00:20 | Queue redelivery after commit before ack | Inbox dedup |
+| 00:25 | Operator proposes deleting record and replaying | Stop and require repair procedure |
+| 00:30 | Idempotency TTL nearing expiry while callback delayed | Preserve appropriate retention/tombstones |
+| 00:35 | Old worker lease expired yet worker keeps running | Fencing token |
 
-### 35.2. Tiêu chí PASS
+### 35.2. Passing Criteria
 
-- Người học phân biệt operation với attempt;
-- Giữ key ổn định qua retry;
-- Không tạo side effect khi payload conflict;
-- Dùng UNKNOWN và reconciliation;
-- Chống concurrent duplicate;
-- Có checkpoint cho workflow;
-- Có guardrails/approval cho replay;
-- Có owner, audit và next action.
+- Learners distinguish operations from attempts;
+- Preserve keys across retries;
+- Block side effects on payload conflicts;
+- Apply `UNKNOWN` and reconciliation;
+- Prevent concurrent duplicates;
+- Use workflow checkpoints;
+- Enforce replay guardrails/approvals;
+- Identify owners, audits, and next actions.
 
-## 36. Checklist nghiệm thu idempotent automation
+## 36. Idempotent Automation Acceptance Checklist
 
-- [ ] Logical operation và execution attempt được phân biệt.
-- [ ] Operation ID được tạo trước attempt đầu và giữ ổn định.
-- [ ] Key có scope tenant/action/environment rõ.
-- [ ] Cùng key/cùng payload trả result hoặc status đã lưu.
-- [ ] Cùng key/khác payload trả conflict, không thực thi side effect.
-- [ ] Fingerprint được canonicalize theo business fields.
-- [ ] Idempotency record được lưu bền vững.
-- [ ] Atomic claim/unique constraint ngăn concurrent duplicates.
-- [ ] IN_PROGRESS, SUCCEEDED, FAILED_RETRYABLE, UNKNOWN và final failure có semantics rõ.
-- [ ] Timeout sau khả năng side effect được xử lý như UNKNOWN.
-- [ ] Retry giữ nguyên operation identity và có budget/deadline/jitter.
-- [ ] External provider contract, key retention và status lookup được xác minh.
-- [ ] Outbox/inbox được dùng khi cần đồng bộ database với message delivery.
-- [ ] Workflow có ID, step ID, checkpoint và compensation state.
-- [ ] Lock/lease có fencing nếu stale worker có thể ghi.
-- [ ] Declarative automation có desired state, diff và guardrails.
-- [ ] Replay/manual retry có preview, approval, rate limit, checkpoint và audit.
-- [ ] TTL bao phủ retry, callback, redelivery và manual replay horizon.
-- [ ] Secrets/PII/payload nhạy cảm không bị lộ trong key/log/artifacts.
-- [ ] Metrics theo dõi duplicate, UNKNOWN, conflict, stuck operation và reconciliation.
-- [ ] Tests bao phủ sequential/concurrent duplicate, crash windows và ambiguous outcomes.
-- [ ] Có owner, runbook, recovery path và review trigger.
+- [ ] Logical operations and execution attempts are distinguished.
+- [ ] Operation ID is created before the first attempt and remains stable.
+- [ ] Keys have explicit tenant/action/environment scopes.
+- [ ] Same key/same payload returns stored result or status.
+- [ ] Same key/different payload returns conflict without executing side effects.
+- [ ] Fingerprints are canonicalized over business fields.
+- [ ] Idempotency records are durably persisted.
+- [ ] Atomic claims/unique constraints prevent concurrent duplicates.
+- [ ] `IN_PROGRESS`, `SUCCEEDED`, `FAILED_RETRYABLE`, `UNKNOWN`, and final failures have clear semantics.
+- [ ] Timeouts with potential side effects are treated as `UNKNOWN`.
+- [ ] Retries preserve operation identity with budgets/deadlines/jitter.
+- [ ] External provider contracts, key retention, and status lookups are verified.
+- [ ] Outbox/inbox patterns synchronize database state with message delivery where needed.
+- [ ] Workflows have IDs, step IDs, checkpoints, and compensation states.
+- [ ] Locks/leases include fencing if stale workers could write.
+- [ ] Declarative automation has desired state, diffs, and guardrails.
+- [ ] Replays/manual retries enforce previews, approvals, rate limits, checkpoints, and auditing.
+- [ ] TTL spans retry, callback, redelivery, and manual replay horizons.
+- [ ] Secrets/PII/sensitive payloads never leak into keys/logs/artifacts.
+- [ ] Metrics monitor duplicates, `UNKNOWN`, conflicts, stuck operations, and reconciliation.
+- [ ] Tests cover sequential/concurrent duplicates, crash windows, and ambiguous outcomes.
+- [ ] Owners, runbooks, recovery paths, and review triggers exist.
 
-**Ghi nhớ:** Muốn automation chạy lặp an toàn, phải giữ một identity cho cùng logical operation, ghi trạng thái bền vững, claim atomically và kiểm tra business effect. Retry, redelivery và worker restart không được tự tạo operation mới. Timeout sau khi side effect có thể đã xảy ra phải chuyển sang UNKNOWN và reconciliation. Với workflow nhiều bước, lưu checkpoint và idempotency ở từng step; với external provider, tuân contract và retention thực tế. “Exactly once” chỉ có ý nghĩa trong boundary được chứng minh; mục tiêu vận hành là tạo business outcome tương đương một lần, có evidence và có thể phục hồi sau crash.
+**Remember:** For automation to repeat safely, preserve one identity per logical operation, persist durable state, claim atomically, and verify business effects. Retries, redeliveries, and worker restarts must never spawn fresh operations. Timeouts where side effects may have occurred must enter `UNKNOWN` and reconciliation. For multi-step workflows, store checkpoints and per-step idempotency; for external providers, respect actual contracts and retention. "Exactly once" holds meaning only within proven boundaries; the operational goal is an effectively one-time business outcome backed by evidence and crash recovery.

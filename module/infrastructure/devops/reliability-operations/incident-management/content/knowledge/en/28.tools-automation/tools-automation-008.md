@@ -1,197 +1,197 @@
-# Đặt kiểm soát phê duyệt cho tự động hóa có thể thay đổi hệ thống
+# Putting Approval Controls on Automation That Can Modify Systems
 
-Tự động hóa incident response có thể giảm thời gian thao tác và tránh lỗi thủ công, nhưng nhiều hành động của nó tạo side effect trực tiếp: restart workload, đổi traffic routing, tắt feature flag, scale capacity, pause queue, sửa configuration, revoke credential hoặc chạy data recovery. Một workflow chạy đúng code vẫn có thể gây sự cố nếu chọn sai environment, scope quá rộng, dùng dữ liệu cũ hoặc thực hiện hành động vượt quyền. Vì vậy, approval phải là một phần của thiết kế automation, gắn với rủi ro và nội dung thao tác cụ thể.
+Incident response automation can cut operational time and avoid manual mistakes, yet many of its actions create direct side effects: restarting workloads, shifting traffic routing, disabling feature flags, scaling capacity, pausing queues, editing configurations, revoking credentials, or running data recovery. A bug-free workflow can still cause an outage if it targets the wrong environment, applies an overly broad scope, relies on stale data, or executes beyond authority. Approval must therefore be built directly into automation design, bound to risk and the exact operation details.
 
-Bài thuộc chương **Công cụ và tự động hóa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn thiết kế kiểm soát phê duyệt cho automation có thể thay đổi hệ thống. Nội dung bao gồm phân loại mức rủi ro; approval matrix; policy-as-code; xác thực danh tính và thẩm quyền approver; separation of duties; approval có scope và thời hạn; preview/diff; ràng buộc approval với payload; revalidation trước execute; idempotency/replay protection; execution guardrails; break-glass; audit; xử lý lỗi; kiểm thử và metrics.
+This lesson belongs to the **Tools and Automation** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It guides designing approval controls for system-modifying automation. Topics include risk classification; approval matrices; policy-as-code; verifying approver identity and authority; separation of duties; scoped and time-bounded approvals; previews/diffs; binding approvals to payloads; pre-execution revalidation; idempotency/replay protection; execution guardrails; break-glass; auditing; failure handling; testing; and metrics.
 
-> **Nguyên tắc:** Approval là sự đồng ý có chủ đích đối với một hành động, target, scope, thời điểm và phiên bản nội dung xác định. Không xem việc mở ticket, nhấn nút chung chung hoặc có người trong channel là approval. Nếu hành động thay đổi sau khi duyệt, trạng thái, quyền hạn hoặc điều kiện môi trường thay đổi, phải kiểm tra lại trước khi thực thi.
+> **Principle:** Approval is deliberate consent for a specific action, target, scope, timeframe, and content version. Opening a ticket, clicking a generic button, or being present in a channel does not constitute approval. If the action changes after approval, or if system state, permissions, or environmental conditions shift, everything must be revalidated before execution.
 
-Các mức rủi ro, role, ngưỡng và cấu hình trong bài là ví dụ đào tạo. Áp dụng policy, change management, security, privacy, data recovery và risk acceptance authority của tổ chức. Không tự tạo ngưỡng production hoặc suy diễn thẩm quyền từ chức danh chung.
+Risk tiers, roles, thresholds, and configurations in this lesson are training examples. Apply your organization's policies, change management, security, privacy, data recovery, and risk-acceptance authorities. Never invent production thresholds or infer authority from generic job titles.
 
-## 1. Vì sao automation cần approval control?
+## 1. Why Does Automation Need Approval Controls?
 
-Automation có thể thực hiện nhanh hơn con người, nhưng tốc độ cũng làm sai sót lan rộng nhanh hơn. Một lỗi mapping có thể restart nhầm service; một rule sai có thể tắt feature cho mọi tenant; một retry có thể tạo duplicate transaction; một bot có quyền admin có thể sửa resource ngoài incident scope.
+Automation acts faster than humans, yet speed also spreads mistakes faster. A mapping bug can restart the wrong service; a bad rule can disable a feature for every tenant; a retry can cause duplicate transactions; a bot with admin permissions can mutate resources outside incident scope.
 
-Approval control giúp:
+Approval controls ensure that:
 
-- Đảm bảo hành động đúng mục tiêu và đúng incident;
-- Xác minh người yêu cầu và người phê duyệt có thẩm quyền;
-- Giới hạn target, environment, tenant, region và số lượng resource;
-- Cho approver xem trước tác động và nội dung sẽ chạy;
-- Ngăn thay đổi payload sau approval;
-- Yêu cầu nhiều người xác nhận với thao tác rủi ro cao;
-- Ghi lại quyết định, evidence, actor và kết quả;
-- Bảo đảm có stop, expiry, rollback hoặc compensation path.
+- The action matches the right target and incident;
+- Requester and approver hold valid authority;
+- Target, environment, tenant, region, and resource counts stay bounded;
+- Approvers preview impact and exact execution content;
+- Payloads cannot be altered after approval;
+- High-risk operations require multiple confirmations;
+- Decisions, evidence, actors, and results are recorded;
+- Stop conditions, expiries, rollbacks, or compensation paths exist.
 
-Approval không thay thế testing, authorization, change control hay runtime guardrails. Đây là một lớp trong defense-in-depth.
+Approval does not replace testing, authorization, change control, or runtime guardrails. It is one layer in defense-in-depth.
 
-## 2. Xác định automation nào có side effect
+## 2. Identifying Which Automations Have Side Effects
 
-Phân biệt theo hành động thực tế, không theo tên workflow. Một workflow tên “health check” có thể chứa bước restart; một workflow “incident helper” có thể gửi thông báo ra khách hàng hoặc sửa production config.
+Classify by actual operations, not workflow names. A workflow named "health check" might contain a restart step; an "incident helper" might message customers or edit production config.
 
-| Nhóm hành động | Ví dụ | Side effect |
+| Action category | Examples | Side effects |
 |---|---|---|
-| **Read-only** | Đọc metrics, lấy deployment history, tổng hợp log | Không thay đổi trạng thái hệ thống |
-| **Draft-only** | Tạo bản nháp status update hoặc runbook suggestion | Tạo nội dung chưa phát hành |
-| **Bounded reversible** | Restart một instance đã drain, bật/tắt feature flag theo cohort | Thay đổi có phạm vi và có thể đảo ngược |
-| **Operational change** | Scale workload, shift traffic, pause/resume consumer | Có thể ảnh hưởng availability/capacity |
-| **Destructive/data change** | Xóa queue, restore database, replay event, sửa ledger | Có thể mất hoặc thay đổi dữ liệu |
-| **Security/access change** | Revoke credential, thay policy, cô lập tenant | Có thể ảnh hưởng access hoặc evidence |
-| **External communication** | Gửi thông báo customer/regulator/partner | Tác động ngoài hệ thống nội bộ, có thể không thu hồi |
+| **Read-only** | Read metrics, fetch deployment history, aggregate logs | No system state changes |
+| **Draft-only** | Draft status updates or runbook suggestions | Creates unpublished content |
+| **Bounded reversible** | Restart a drained instance, toggle a feature flag for a cohort | Scoped and reversible changes |
+| **Operational change** | Scale workloads, shift traffic, pause/resume consumers | Can affect availability/capacity |
+| **Destructive/data change** | Purge queues, restore databases, replay events, edit ledgers | Can lose or alter data |
+| **Security/access change** | Revoke credentials, edit policies, isolate tenants | Can affect access or evidence |
+| **External communication** | Notify customers/regulators/partners | Impact outside internal systems; may be irrevocable |
 
-Một workflow có nhiều bước phải được đánh giá theo bước có rủi ro cao nhất và theo tổ hợp side effect. Không phân loại toàn bộ workflow là read-only chỉ vì bước đầu tiên chỉ đọc dữ liệu.
+Multi-step workflows must be classified by their highest-risk step and the combined side effects. Never label an entire workflow read-only merely because step one only reads data.
 
-## 3. Phân loại mức rủi ro
+## 3. Risk Tier Classification
 
-Có thể dùng bốn mức làm khung ban đầu:
+Use four tiers as an initial framework:
 
-| Mức | Đặc điểm | Kiểm soát điển hình |
+| Tier | Characteristics | Typical controls |
 |---|---|---|
-| **R0 — Read-only** | Không mutation, không external send | Authorization đọc, audit theo policy |
-| **R1 — Low/bounded** | Tác động nhỏ, reversible, scope hẹp, blast radius thấp | Policy auto-approval hoặc một approver được ủy quyền |
-| **R2 — Significant** | Thay đổi production có thể ảnh hưởng một service/region/nhóm tenant | Human approval, preview, change reference, validation |
-| **R3 — High/critical** | Destructive, data/security-sensitive, cross-region, broad access hoặc khó đảo ngược | Dual control/multiple approvals, explicit scope, specialist authority, strong audit |
+| **R0 — Read-only** | No mutations, no external sends | Read authorization, audit per policy |
+| **R1 — Low/bounded** | Small impact, reversible, narrow scope, low blast radius | Policy auto-approval or single delegated approver |
+| **R2 — Significant** | Production changes capable of affecting a service/region/tenant group | Human approval, preview, change reference, validation |
+| **R3 — High/critical** | Destructive, data/security-sensitive, cross-region, broad access, or hard to reverse | Dual control/multiple approvals, explicit scope, specialist authority, strong auditing |
 
-Đây là mô hình minh họa. Tổ chức có thể dùng risk score hoặc nhiều tier hơn. Mức rủi ro cần xét cả impact, likelihood, reversibility, scope, sensitivity, uncertainty và khả năng phát hiện/khôi phục.
+This is an illustrative model. Organizations may use risk scores or additional tiers. Risk assessment should factor impact, likelihood, reversibility, scope, sensitivity, uncertainty, and detection/recovery capability.
 
-### 3.1. Các yếu tố tăng risk
+### 3.1. Factors That Increase Risk
 
-- Production hoặc environment có dữ liệu thật;
-- Nhiều tenant/region/service bị tác động;
-- Thao tác destructive hoặc khó đảo ngược;
-- Thay đổi database, identity, security policy hoặc payment state;
-- Tác động tới customer/regulatory communication;
-- Thiếu observability hoặc rollback path;
-- Thông tin target/scope không chắc chắn;
-- Hành động chạy đồng thời hoặc trên nhiều resource;
-- Có thể tạo duplicate side effect khi retry.
+- Production or environments with live data;
+- Multiple affected tenants/regions/services;
+- Destructive or hard-to-reverse operations;
+- Changes to databases, identity, security policies, or payment states;
+- Customer/regulatory communication impact;
+- Lack of observability or rollback paths;
+- Uncertain target/scope information;
+- Concurrent execution or multi-resource changes;
+- Potential for duplicate side effects on retry.
 
-### 3.2. Không chỉ dựa vào severity incident
+### 3.2. Do Not Rely Solely on Incident Severity
 
-Incident SEV1 không có nghĩa mọi action đều cần cùng loại approval; một thao tác read-only vẫn là read-only. Ngược lại, action destructive trong incident SEV3 vẫn cần kiểm soát cao. Incident severity và automation action risk là hai thuộc tính khác nhau.
+A SEV1 incident does not require identical approval for every action; a read-only query stays read-only. Conversely, a destructive action during a SEV3 incident still requires strict controls. Incident severity and automation action risk are distinct attributes.
 
-## 4. Lập approval matrix theo action và scope
+## 4. Building an Approval Matrix by Action and Scope
 
-Approval matrix xác định ai được yêu cầu, ai được duyệt, ai thực thi và khi nào cần nhiều approver.
+An approval matrix specifies who may request, who approves, who executes, and when multiple approvers are required.
 
-| Action | Scope | Approval mẫu | Kiểm soát bổ sung |
+| Action | Scope | Sample approval | Additional controls |
 |---|---|---|---|
-| Tạo draft incident update | Internal draft | Communications role hoặc policy auto | Không publish |
-| Restart một replica đã drain | Một instance | On-call/service operator | Health check, max one-at-a-time |
-| Tắt feature flag | Một cohort | Service owner/IC theo policy | Flag scope, expiry, verify |
-| Shift traffic | Một region/cohort | IC + service/platform approver | Capacity, canary, stop threshold |
-| Pause queue consumer | Queue cụ thể | Operations lead | Backlog/age monitoring |
-| Xóa/replay queue | Data domain | Data owner + designated approver | Snapshot, dedupe, dry-run |
+| Create draft incident update | Internal draft | Communications role or policy auto | Do not publish |
+| Restart a drained replica | Single instance | On-call/service operator | Health check, max one-at-a-time |
+| Disable feature flag | Single cohort | Service owner/IC per policy | Flag scope, expiry, verify |
+| Shift traffic | Single region/cohort | IC + service/platform approver | Capacity, canary, stop threshold |
+| Pause queue consumer | Specific queue | Operations lead | Backlog/age monitoring |
+| Purge/replay queue | Data domain | Data owner + designated approver | Snapshot, dedup, dry-run |
 | Restore database | Production dataset | Recovery authority + dual control | Recovery point, RPO/RTO, validation |
-| Revoke credential | Identity/security scope | Security authority hoặc emergency policy | Preserve evidence, replacement path |
+| Revoke credential | Identity/security scope | Security authority or emergency policy | Preserve evidence, replacement path |
 | Customer/regulatory notice | External audience | Authorized comms/legal/business role | Content/version/audience approval |
 
-Matrix thật phải chỉ rõ role, scope, backup approver, escalation path, time window và policy version. Không hard-code tên cá nhân khi on-call rotation thay đổi.
+Real matrices must detail roles, scopes, backup approvers, escalation paths, time windows, and policy versions. Never hard-code personal names when on-call rotations shift.
 
-## 5. Approval không đồng nghĩa authorization
+## 5. Approval Does Not Equal Authorization
 
-Hai câu hỏi cần được trả lời riêng:
+Two separate questions must be answered:
 
-- **Authorization:** identity này có quyền gọi API hoặc thay đổi resource này không?
-- **Approval:** hành động cụ thể này đã được người có thẩm quyền cho phép chưa?
+- **Authorization:** Does this identity have permission to call the API or modify this resource?
+- **Approval:** Has this specific action been permitted by an authorized decision-maker?
 
-Một service account có permission không có nghĩa mọi mutation đều được duyệt. Một người quản lý đã nhấn approve cũng không có nghĩa executor được cấp quyền truy cập resource. Cần kiểm tra cả hai trước khi chạy.
+A service account holding permissions does not mean every mutation is approved. A manager clicking approve does not mean the executor holds resource permissions. Verify both before running.
 
-Authorization nên được thực thi tại API/resource boundary. Approval service không được dùng như cách cấp quyền rộng hoặc thay thế IAM.
+Authorization should be enforced at the API/resource boundary. Never use the approval service to grant broad permissions or bypass IAM.
 
-## 6. Xác minh danh tính và thẩm quyền approver
+## 6. Verifying Approver Identity and Authority
 
-### 6.1. Xác thực identity
+### 6.1. Identity Verification
 
-Approval phải gắn với identity đã xác thực qua hệ thống danh tính được tổ chức tin cậy. Ghi actor ID, role/entitlement, authentication context và timestamp. Không chấp nhận tên hiển thị, comment tự do hoặc message trong chat làm bằng chứng duy nhất.
+Approvals must bind to an identity authenticated via a trusted organizational identity system. Log actor ID, role/entitlement, authentication context, and timestamp. Never accept display names, free-form comments, or chat messages as sole proof.
 
-### 6.2. Kiểm tra authority theo resource
+### 6.2. Resource-Scoped Authority Checks
 
-Approver cần thẩm quyền phù hợp với:
+Approvers need authority matching:
 
 - Service/environment;
 - Tenant/region/data domain;
-- Loại hành động;
+- Action type;
 - Risk tier;
 - Change window;
 - Security/privacy/business scope.
 
-Một người có quyền approve restart service A không tự động có quyền approve restore database B hoặc gửi thông báo pháp lý.
+Someone authorized to approve restarting Service A does not automatically hold authority to approve restoring Database B or issuing regulatory notices.
 
-### 6.3. Delegation và backup approver
+### 6.3. Delegation and Backup Approvers
 
-Nếu delegate được phép, ghi ai ủy quyền, scope, thời hạn và policy. Không dùng tài khoản chung. Khi approver chính không sẵn sàng, route tới backup role được định nghĩa; không tự hạ mức kiểm soát chỉ để tránh chờ.
+Where delegation is permitted, log delegator, scope, expiry, and policy. Never use shared accounts. When a primary approver is unavailable, route to a defined backup role; never downgrade controls just to avoid waiting.
 
-## 7. Separation of duties
+## 7. Separation of Duties
 
-Với hành động có rủi ro đáng kể, tách người yêu cầu, người phê duyệt và người thực thi khi có thể.
+For significant-risk actions, separate requester, approver, and executor wherever possible.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Requester** | Nêu mục tiêu, scope, evidence và lý do |
-| **Reviewer/approver** | Đánh giá risk, authority, preview và điều kiện |
-| **Executor** | Thực thi đúng payload được duyệt |
-| **Verifier** | Kiểm tra kết quả và side effects |
-| **Risk owner** | Theo dõi residual risk và chấp nhận trong thẩm quyền |
+| **Requester** | States objective, scope, evidence, and rationale |
+| **Reviewer/approver** | Evaluates risk, authority, preview, and preconditions |
+| **Executor** | Runs the exact approved payload |
+| **Verifier** | Inspects outcome and side effects |
+| **Risk owner** | Monitors residual risk and accepts within authority |
 
-Một người có thể giữ nhiều vai trò với action low-risk theo policy. Với destructive/security-sensitive action, yêu cầu độc lập rõ ràng hơn. Không để automation tự tạo request, tự approve và tự execute cùng một mutation chỉ vì workflow technically cho phép.
+One person may hold multiple roles for low-risk actions per policy. For destructive or security-sensitive actions, enforce stricter independence. Never let automation self-create, self-approve, and self-execute a mutation merely because the workflow technically allows it.
 
-## 8. Approval phải gắn với hành động cụ thể
+## 8. Approvals Must Bind to Concrete Actions
 
-Một approval record cần xác định:
+An approval record must specify:
 
-- Request ID và incident/change reference;
-- Action type và operation;
+- Request ID and incident/change reference;
+- Action type and operation;
 - Target resource IDs;
-- Environment, region, tenant và scope;
-- Payload/parameters hoặc immutable digest;
-- Expected effect và blast radius;
+- Environment, region, tenant, and scope;
+- Payload/parameters or immutable digest;
+- Expected effect and blast radius;
 - Risk tier;
-- Preconditions và stop conditions;
+- Preconditions and stop conditions;
 - Rollback/compensation plan;
 - Requested execution window;
-- Requester, approver, executor role;
-- Policy version và approval expiry.
+- Requester, approver, executor roles;
+- Policy version and approval expiry.
 
-Câu “Approved” không có context không đủ. Approver cần biết chính xác hành động nào được duyệt, ở đâu, trong phạm vi nào và tới khi nào.
+A bare "Approved" without context is insufficient. Approvers must know exactly what action is approved, where, within what scope, and until when.
 
-## 9. Preview, dry-run và impact analysis
+## 9. Previews, Dry-Runs, and Impact Analysis
 
-Trước approval, automation nên tạo preview dễ đọc:
+Before approval, automation should render a clear preview:
 
-- Resource hiện tại và target;
-- Trạng thái trước/sau dự kiến;
-- Các field/config sẽ thay đổi;
-- Số lượng resource/tenant/region;
-- Dependency và downstream effects;
-- Lệnh/API operation dự kiến;
+- Current and target resources;
+- Expected before/after states;
+- Fields/configs being changed;
+- Resource/tenant/region counts;
+- Dependencies and downstream effects;
+- Planned commands/API operations;
 - Data side effects;
-- Guardrails và stop conditions;
+- Guardrails and stop conditions;
 - Rollback/compensation;
-- Warnings, unknowns và missing telemetry.
+- Warnings, unknowns, and missing telemetry.
 
-Dry-run chỉ hữu ích nếu nó mô phỏng đúng semantics. Nếu API dry-run không bao gồm side effects của provider, cần ghi giới hạn. Approver không nên suy luận “không có diff” đồng nghĩa không có tác động.
+Dry-runs are useful only if they faithfully model execution semantics. If a dry-run API omits provider side effects, state that limitation. Approvers must never infer "no diff" means zero impact.
 
-### 9.1. Diff cần có context
+### 9.1. Diffs Require Context
 
-Với config update, hiển thị diff trước/sau. Với traffic shift, hiển thị tỷ lệ hiện tại/target và capacity. Với queue replay, hiển thị count, time range, dedupe strategy và target consumer. Với access change, hiển thị principal, permission và duration.
+For config updates, show before/after diffs. For traffic shifts, show current/target percentages and capacity. For queue replays, show counts, time ranges, dedup strategies, and target consumers. For access changes, show principals, permissions, and durations.
 
-## 10. Ràng buộc approval với payload đã duyệt
+## 10. Binding Approvals to the Approved Payload
 
-Đây là kiểm soát chống thay đổi giữa lúc approve và execute (time-of-check/time-of-use).
+This prevents modifications between approval and execution (time-of-check/time-of-use).
 
-1. Tạo request và normalize payload;
-2. Tạo immutable preview/version hoặc cryptographic digest;
-3. Approver xem đúng preview đó;
-4. Lưu approval cùng request ID, payload digest, target và policy version;
-5. Trước execute, tính lại digest và kiểm tra target/state;
-6. Nếu payload, scope, target hoặc policy thay đổi, invalidate approval và yêu cầu review lại.
+1. Create request and normalize payload;
+2. Generate immutable preview/version or cryptographic digest;
+3. Approver reviews that exact preview;
+4. Persist approval with request ID, payload digest, target, and policy version;
+5. Before executing, recompute digest and verify target/state;
+6. If payload, scope, target, or policy changes, invalidate approval and require re-review.
 
-Không cho phép thay một tham số quan trọng sau approval rồi tiếp tục dùng approval cũ. Việc thay đổi format không liên quan có thể được canonicalize, nhưng semantics của action phải giữ nguyên.
+Never permit editing a key parameter post-approval and reusing the old approval. Non-semantic formatting may be canonicalized, yet action semantics must stay identical.
 
-## 11. Approval lifecycle
+## 11. Approval Lifecycle
 
-Một state machine tham khảo:
+Reference state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -217,51 +217,51 @@ stateDiagram-v2
     Expired --> [*]
 ```
 
-State phải được lưu bền vững và transition có actor/time/reason. Không suy ra Approved từ việc request không bị phản hồi hoặc một timer hết hạn.
+State must be durably persisted, with transitions recording actor, timestamp, and reason. Never infer `Approved` from lack of response or an expiring timer.
 
-## 12. Approval có scope và thời hạn
+## 12. Scoped and Time-Bounded Approvals
 
-Approval cần giới hạn theo:
+Approvals must be constrained by:
 
-- Một incident/request cụ thể;
-- Một hoặc một tập target IDs đã xác định;
+- A specific incident/request;
+- One or a defined set of target IDs;
 - Environment/region/tenant;
-- Số lượng hoặc tỷ lệ resource tối đa;
-- Action và parameters;
+- Maximum resource count or percentage;
+- Action and parameters;
 - Execution window;
-- Một lần hoặc số lần thực hiện;
+- Single run or bounded count;
 - Policy version;
-- Điều kiện invalidation.
+- Invalidation conditions.
 
-Ví dụ approval cho canary 5% không cho phép tự mở rộng lên 100%. Nếu rollout cần mở rộng, workflow phải chạy decision gate và approval tương ứng theo policy.
+For example, approving a 5% canary does not authorize expanding to 100%. Scaling up a rollout requires running the corresponding decision gate and approval per policy.
 
 ### 12.1. Expiry
 
-Khi approval hết hạn, không execute. Requester có thể tạo request mới hoặc xin gia hạn theo policy, nhưng phải revalidate target, risk, policy và current system state. Không tự gia hạn vô hạn.
+Once an approval expires, do not execute. The requester can submit a new request or seek renewal per policy, revalidating target, risk, policy, and current system state. Never auto-extend indefinitely.
 
 ### 12.2. Invalidation
 
-Approval bị vô hiệu nếu payload/target thay đổi, incident state thay đổi đáng kể, risk tier tăng, approver mất authority, policy bị thu hồi, precondition không còn đúng hoặc execution window kết thúc.
+An approval becomes invalid if: payload/target changes; incident state shifts materially; risk tier rises; approver loses authority; policy is revoked; preconditions fail; or the execution window closes.
 
-## 13. Policy-as-code
+## 13. Policy-as-Code
 
-Policy-as-code giúp áp dụng nhất quán action classification, authority, required approvals và runtime constraints.
+Policy-as-code ensures consistent enforcement of action classifications, authority, required approvals, and runtime constraints.
 
-Một policy có thể quyết định:
+A policy can govern:
 
-- Action có được phép tự động chạy không;
-- Risk tier dựa trên environment, scope và reversibility;
-- Role nào được approve;
-- Có cần dual control không;
-- Required preview/evidence;
-- Expiry và execution window;
+- Whether an action can run automatically;
+- Risk tier based on environment, scope, and reversibility;
+- Which roles may approve;
+- Whether dual control is needed;
+- Required previews/evidence;
+- Expiry and execution windows;
 - Guardrails/limits;
 - Break-glass eligibility;
-- Audit và notification requirements.
+- Audit and notification rules.
 
-Policy cần owner, version, review, test và change control. Không để mỗi automation tự định nghĩa quy tắc approval riêng mà không có governance chung.
+Policies need owners, versions, reviews, tests, and change control. Never let individual automations define ad-hoc approval rules outside shared governance.
 
-### 13.1. Ví dụ policy YAML
+### 13.1. Example Policy YAML
 
 ```yaml
 policy_id: incident-automation-approval-v1
@@ -332,141 +332,141 @@ controls:
   invalidate_on_payload_change: true
 ```
 
-Đây là cấu hình minh họa, không phải policy production. Schema thật cần validate role, scope, action names, expiry, precedence và fail behavior.
+This is an illustrative configuration, not a production policy. Real schemas must validate roles, scopes, action names, expiries, precedence, and failure behaviors.
 
-## 14. Thực thi có guardrails
+## 14. Executing Within Guardrails
 
-Approval không đủ để bảo đảm execution an toàn. Ngay trước và trong khi chạy, cần:
+Approval alone does not guarantee safe execution. Immediately before and during execution, enforce:
 
 - Revalidate incident/request state;
-- Kiểm tra resource ownership và current version;
-- Kiểm tra authorization của executor;
-- Kiểm tra payload digest;
-- Giới hạn concurrency, rate và batch size;
-- Dùng canary/cohort nếu có thể;
-- Kiểm tra quota/capacity;
-- Dừng khi telemetry stale hoặc guardrail fail;
-- Ghi progress và partial success;
-- Chặn bước tiếp theo khi state không rõ.
+- Verify resource ownership and current version;
+- Verify executor authorization;
+- Verify payload digest;
+- Bound concurrency, rate, and batch size;
+- Use canary/cohort stages if possible;
+- Verify quotas/capacity;
+- Stop if telemetry goes stale or guardrails fail;
+- Record progress and partial successes;
+- Halt subsequent steps when state is uncertain.
 
-Guardrails nên được thực thi ở execution service/API, không chỉ là hướng dẫn trong approval UI.
+Guardrails should be enforced by the execution service/API—not merely shown as advice in the approval UI.
 
-## 15. Idempotency, duplicate request và replay protection
+## 15. Idempotency, Duplicate Requests, and Replay Protection
 
-Approval có thể bị submit nhiều lần hoặc webhook được gửi lại. Mỗi request/action cần idempotency key và unique execution record.
+Approvals may be submitted twice or webhooks resent. Every request/action requires an idempotency key and unique execution record.
 
-- Duplicate approval event không tạo thêm execution;
-- Retry sau timeout phải query execution state trước;
-- Một approval không được dùng cho action khác;
-- Request đã succeeded không được chạy lại nếu không có explicit re-execution policy;
-- Replay event cũ phải bị chặn bằng event ID/sequence/version;
-- Partial success phải ghi rõ target đã thay đổi và target còn lại.
+- Duplicate approval events never trigger extra executions;
+- Retries after timeouts query execution state first;
+- One approval cannot be reused for another action;
+- Already-succeeded requests never re-run without an explicit re-execution policy;
+- Stale replay events are blocked by event ID/sequence/version;
+- Partial successes record which targets changed and which remain.
 
-Idempotency không có nghĩa mọi hành động đều an toàn để retry. Với non-idempotent operation, cần reconciliation hoặc compensation.
+Idempotency does not mean every action is safe to retry. Non-idempotent operations need reconciliation or compensation.
 
-## 16. Concurrency và race conditions
+## 16. Concurrency and Race Conditions
 
-Hai request có thể cùng được duyệt trên cùng resource. Trước execute cần lock/lease hoặc compare-and-set theo resource version. Nếu state thay đổi từ sau preview, dừng và tạo preview mới.
+Two requests can be approved simultaneously on the same resource. Prior to execution, acquire a lock/lease or check resource version via compare-and-set. If state changed since preview, stop and regenerate the preview.
 
-Ví dụ: hai automation cùng giảm capacity; một automation khác vừa shift traffic; một người vừa disable flag thủ công; hoặc incident vừa chuyển sang resolved. Approval cũ không nên cho phép mutation trên state mới mà chưa được đánh giá.
+Examples: two automations scale capacity down simultaneously; another workflow shifts traffic; a human manually disables a flag; or the incident transitions to `resolved`. An old approval must never mutate a new, unreviewed state.
 
-## 17. Break-glass và emergency approval
+## 17. Break-Glass and Emergency Approvals
 
-Trong incident nghiêm trọng, thời gian chờ approval thông thường có thể làm tăng impact. Break-glass là một đường xử lý ngoại lệ được thiết kế trước, không phải bỏ toàn bộ kiểm soát.
+During critical incidents, waiting for standard approvals can worsen impact. Break-glass is a pre-designed exception path—not the removal of all controls.
 
-Cần xác định:
+Define:
 
-- Những action nào đủ điều kiện;
-- Trigger và người có quyền kích hoạt;
-- Identity đặc biệt và scope tối thiểu;
-- Thời hạn quyền;
-- Dual control nếu khả thi;
-- Notification tới IC/security/change authority;
-- Audit đầy đủ trước/trong/sau hành động;
-- Review bắt buộc sau khi sự cố ổn định;
-- Điều kiện revoke access.
+- Eligible actions;
+- Triggers and authorized activators;
+- Dedicated identity and minimal scope;
+- Privilege duration;
+- Dual control where feasible;
+- Notifications to IC/security/change authority;
+- Complete auditing before/during/after the action;
+- Mandatory post-incident review;
+- Access revocation conditions.
 
-Không dùng break-glass để bỏ qua security control, che giấu hành động hoặc hợp thức hóa mutation ngoài scope. Nếu không thể có approver thứ hai ngay lập tức, policy phải nói rõ ngoại lệ, điều kiện và hậu kiểm.
+Never use break-glass to bypass security controls, hide actions, or legitimize out-of-scope mutations. If a second approver cannot join immediately, policy must specify exceptions, conditions, and post-action review.
 
-## 18. Tự động approval có được không?
+## 18. Can Auto-Approval Be Used?
 
-Có thể cho phép policy auto-approval đối với action low-risk, bounded, reversible và có precondition/guardrail rõ. Ví dụ restart một replica đã drain trong giới hạn concurrency có thể được policy cho phép.
+Policy-based auto-approval can be used for low-risk, bounded, reversible actions with clear preconditions and guardrails—for example, restarting a single drained replica within concurrency limits.
 
-Auto-approval cần:
+Auto-approval requires:
 
 - Action allowlist;
-- Target/scope giới hạn;
-- Risk tier tối đa;
-- Policy version được phê duyệt;
-- Executor identity riêng;
-- Revalidation và runtime guardrails;
-- Rate/concurrency limit;
-- Audit và notification;
-- Kill switch cho automation;
-- Test và periodic review.
+- Bounded targets/scopes;
+- Maximum risk tier;
+- Approved policy version;
+- Dedicated executor identity;
+- Revalidation and runtime guardrails;
+- Rate/concurrency limits;
+- Auditing and notifications;
+- Automation kill switch;
+- Testing and periodic reviews.
 
-Không auto-approve chỉ vì action lặp lại nhiều lần. Tần suất cao không chứng minh risk thấp. Nếu environment, scope, data classification hoặc uncertainty thay đổi, rule phải đánh giá lại.
+Never auto-approve merely because an action repeats often. High frequency does not prove low risk. Whenever environment, scope, data classification, or uncertainty changes, rules must re-evaluate.
 
-## 19. Audit trail và evidence
+## 19. Audit Trails and Evidence
 
-Ghi lại ít nhất:
+Record at a minimum:
 
 - Request ID, incident/change ID;
 - Action type, target, scope;
-- Payload digest và preview reference;
-- Risk tier và policy version;
+- Payload digest and preview reference;
+- Risk tier and policy version;
 - Requester, approver, executor, verifier;
-- Approval/rejection reason;
+- Approval/rejection rationale;
 - Authentication/authority context;
-- Timestamps, expiry và execution window;
-- Preconditions/revalidation results;
+- Timestamps, expiry, and execution window;
+- Precondition/revalidation outcomes;
 - Execution events, API response references;
-- Partial/success/failure outcome;
+- Partial/success/failure outcomes;
 - Rollback/compensation actions;
-- Notifications và post-action review.
+- Notifications and post-action reviews.
 
-Audit nên append-only hoặc có kiểm soát chống sửa/xóa. Hạn chế lưu secrets và dữ liệu cá nhân; lưu reference an toàn tới evidence thay vì sao chép payload nhạy cảm.
+Audits should be append-only or tamper-protected. Avoid storing secrets and personal data; keep secure references to evidence instead of copying sensitive payloads.
 
-## 20. Failure handling
+## 20. Failure Handling
 
-| Failure | Rủi ro | Hành động |
+| Failure | Risk | Action |
 |---|---|---|
-| Approval service unavailable | Không xác định được quyền duyệt | Fail closed cho mutation cần approval; dùng emergency policy nếu đủ điều kiện |
-| Identity provider unavailable | Không xác thực actor | Không chấp nhận approval không xác minh |
-| Policy engine lỗi | Không phân loại/authorize được | Deny hoặc pause mutation |
-| Payload thay đổi sau approve | Approval không còn đúng | Invalidate và yêu cầu approve lại |
-| Approval hết hạn | Thực thi ngoài thời gian cho phép | Expire, revalidate và xin mới |
-| Duplicate webhook | Execute lặp | Idempotency key và execution registry |
-| Resource state thay đổi | Preview stale | Revalidate, regenerate diff |
-| Approver mất authority | Quyết định không hợp lệ | Kiểm tra entitlement tại execution |
-| Partial execution | Một phần resource đã đổi | Dừng phần còn lại, reconcile và quyết định tiếp |
-| Audit sink lỗi | Thiếu evidence | Buffer bền vững; hạn chế action nhạy cảm theo policy |
-| Executor permission thiếu | Mutation bị từ chối | Không mượn token người khác; route IAM owner |
+| Approval service unavailable | Cannot determine approval status | Fail closed for mutations needing approval; use emergency policy if eligible |
+| Identity provider unavailable | Cannot verify actor | Never accept unverified approvals |
+| Policy engine error | Cannot classify/authorize | Deny or pause mutations |
+| Payload changed post-approval | Approval no longer matches | Invalidate and require re-approval |
+| Approval expired | Execution outside permitted window | Expire, revalidate, and re-request |
+| Duplicate webhook | Repeated execution | Idempotency key and execution registry |
+| Resource state changed | Stale preview | Revalidate, regenerate diff |
+| Approver loses authority | Decision invalid | Check entitlements at execution time |
+| Partial execution | Subset of targets mutated | Stop remaining targets, reconcile, and decide next step |
+| Audit sink error | Missing evidence | Durable buffer; restrict sensitive actions per policy |
+| Executor lacks permission | Mutation rejected | Never borrow someone else's token; route to IAM owner |
 
-Không mặc định retry mọi lỗi. Lỗi transient có thể retry theo budget; lỗi authority, policy, payload mismatch hoặc precondition phải dừng và xử lý nguyên nhân.
+Do not blindly retry every error. Transient failures may retry within budget; authority, policy, payload mismatch, or precondition failures must halt and resolve root causes.
 
-## 21. Runbook xử lý một approval request
+## 21. Runbook for Handling an Approval Request
 
-1. Xác nhận incident/change reference và requester identity.
-2. Xác định action, target, environment và scope.
-3. Đọc risk classification và policy version.
-4. Kiểm tra preconditions, dependency và current state.
-5. Tạo preview/diff cùng expected impact và rollback path.
-6. Xác định approver role và separation-of-duties requirement.
-7. Gửi approval request gắn với payload digest và expiry.
-8. Lưu decision, actor, reason và timestamp.
-9. Trước execute, revalidate authority, payload, target, state và window.
-10. Execute qua identity có quyền tối thiểu.
-11. Theo dõi guardrails và stop conditions.
-12. Verify technical/business/data outcome.
-13. Ghi audit, notify owner và tạo follow-up nếu cần.
-14. Revoke temporary permission và đóng request theo state machine.
+1. Confirm incident/change reference and requester identity.
+2. Identify action, target, environment, and scope.
+3. Check risk classification and policy version.
+4. Verify preconditions, dependencies, and current state.
+5. Generate preview/diff with expected impact and rollback path.
+6. Determine approver role and separation-of-duties requirements.
+7. Send approval request bound to payload digest and expiry.
+8. Record decision, actor, reason, and timestamp.
+9. Before execution, revalidate authority, payload, target, state, and window.
+10. Execute using least-privilege identity.
+11. Monitor guardrails and stop conditions.
+12. Verify technical/business/data outcomes.
+13. Write audit log, notify owners, and create follow-ups if needed.
+14. Revoke temporary permissions and close request per state machine.
 
-### 21.1. Điều kiện dừng
+### 21.1. Stop Conditions
 
-Dừng trước execution nếu target mơ hồ, preview thiếu, payload digest mismatch, approver không đủ quyền, request hết hạn, risk tier tăng, telemetry stale, resource state thay đổi hoặc rollback/compensation path không sẵn sàng theo policy.
+Stop prior to execution if: target is ambiguous; preview is missing; payload digest mismatches; approver lacks authority; request is expired; risk tier increased; telemetry is stale; resource state changed; or rollback/compensation path is unready per policy.
 
-## 22. Mẫu approval request
+## 22. Approval Request Template
 
 ```markdown
 # Approval Request — INC-2026-042
@@ -515,9 +515,9 @@ Dừng trước execution nếu target mơ hồ, preview thiếu, payload digest
 - Rationale:
 ```
 
-## 23. Mẫu execution record
+## 23. Execution Record Template
 
-JSON minh họa:
+Illustrative JSON:
 
 ```json
 {
@@ -548,158 +548,158 @@ JSON minh họa:
 }
 ```
 
-Payload thực cần schema validation, identity reference đáng tin cậy, digest được tính trên canonical payload và không chứa secret. Ví dụ không cấp quyền hoặc chứng minh một approval thật.
+Real payloads need schema validation, trusted identity references, digests computed over canonical payloads, and zero secrets. The example neither grants authority nor proves a real approval.
 
-## 24. Kiểm thử approval controls
+## 24. Testing Approval Controls
 
-### 24.1. Policy tests
+### 24.1. Policy Tests
 
-- Read-only action không bị yêu cầu approval mutation không cần thiết;
-- Production mutation chọn đúng risk tier;
-- Destructive action yêu cầu đúng authority/dual control;
-- Requester không tự approve khi policy cấm;
-- Scope rộng hơn policy bị deny;
-- Approval hết hạn hoặc policy revoked không execute;
-- Break-glass chỉ hoạt động với trigger/role hợp lệ.
+- Read-only actions do not trigger unnecessary mutation approvals;
+- Production mutations select the right risk tier;
+- Destructive actions enforce appropriate authority/dual control;
+- Requesters cannot self-approve when banned by policy;
+- Scopes wider than policy are denied;
+- Expired approvals or revoked policies never execute;
+- Break-glass activates only with valid triggers/roles.
 
-### 24.2. Integration tests
+### 24.2. Integration Tests
 
-- Preview khớp payload thực thi;
-- Thay payload sau approve làm invalidation;
-- Authority được recheck trước execution;
-- Duplicate approval event không tạo duplicate action;
-- State change giữa approval và execute làm request pause;
-- Partial execution được reconcile;
-- Audit có đầy đủ actor, policy, digest và outcome;
-- Executor chỉ có permission cần thiết.
+- Previews match executed payloads;
+- Modifying payloads post-approval invalidates approval;
+- Authority is rechecked prior to execution;
+- Duplicate approval events never create duplicate actions;
+- State changes between approval and execution pause the request;
+- Partial executions are reconciled;
+- Audits capture actor, policy, digest, and outcome;
+- Executors hold only necessary permissions.
 
-### 24.3. Failure injection
+### 24.3. Failure Injection
 
-Thử approval API timeout, identity provider outage, stale resource version, policy update giữa hai bước, event replay, lock contention, approver entitlement revoked, audit sink unavailable và execution timeout sau partial success.
+Test approval API timeouts, identity provider outages, stale resource versions, policy updates between steps, event replays, lock contention, revoked approver entitlements, unavailable audit sinks, and execution timeouts after partial success.
 
-## 25. Metrics đánh giá approval governance
+## 25. Approval Governance Evaluation Metrics
 
-| Metric | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 |---|---|---|
-| **Approval coverage** | Tỷ lệ mutation đi qua control theo policy | Không tính read-only không cần approval |
-| **Unauthorized mutation attempts** | Lần action bị chặn do thiếu quyền/approval | Phân tích policy gap và misuse |
-| **Approval latency** | Thời gian từ request tới decision | Theo risk tier, không khuyến khích approve vội |
-| **Stale approval rejection** | Approval bị vô hiệu do payload/state/policy đổi | Kiểm tra preview/revalidation |
-| **Separation-of-duties compliance** | Tỷ lệ request tuân thủ role separation | Theo action class |
-| **Break-glass usage/review** | Số lần và chất lượng hậu kiểm | Tìm pattern lạm dụng hoặc gap |
-| **Duplicate execution rate** | Action lặp do retry/replay | Kiểm tra idempotency |
-| **Policy denial rate** | Request bị deny theo policy | Phân loại deny hợp lệ và policy sai |
-| **Audit completeness** | Tỷ lệ execution có đầy đủ evidence | Hỗ trợ investigation |
-| **Post-action validation coverage** | Tỷ lệ mutation có outcome verification | Không dùng API success thay thế |
+| **Approval coverage** | Percentage of mutations passing through policy controls | Exclude read-only queries not needing approval |
+| **Unauthorized mutation attempts** | Actions blocked due to missing permissions/approvals | Analyze policy gaps and misuse |
+| **Approval latency** | Time from request to decision | Segment by risk tier; avoid rushing reviews |
+| **Stale approval rejections** | Approvals invalidated by payload/state/policy shifts | Verify preview/revalidation |
+| **Separation-of-duties compliance** | Percentage of requests respecting role separation | By action class |
+| **Break-glass usage/review** | Frequency and post-review quality | Spot abuse patterns or gaps |
+| **Duplicate execution rate** | Repeated actions from retries/replays | Verify idempotency |
+| **Policy denial rate** | Requests denied by policy | Separate valid denials from misconfigured policies |
+| **Audit completeness** | Percentage of executions with full evidence | Supports investigations |
+| **Post-action validation coverage** | Percentage of mutations with outcome verification | Do not substitute API success |
 
-Không tối ưu approval latency bằng cách bỏ bớt review cần thiết. Mục tiêu là kiểm soát đúng rủi ro mà vẫn cho phép action hợp lệ diễn ra kịp thời.
+Never optimize approval latency by skipping necessary reviews. The goal is managing risk accurately while allowing legitimate actions to proceed on time.
 
-## 26. Tám tình huống luyện tập
+## 26. Eight Practice Scenarios
 
-### Tình huống A — Payload đổi sau approval
+### Scenario A — Payload Modified After Approval
 
-**Quan sát:** Approver duyệt shift 5% traffic, workflow sau đó đổi target thành 50%.
+**Observation:** Approver signs off on a 5% traffic shift; workflow later bumps the target to 50%.
 
-**Xử lý:** Digest mismatch làm approval invalid; tạo preview mới, tính lại risk và xin approval đúng scope.
+**Handling:** Digest mismatch invalidates approval; generate a new preview, recompute risk, and request approval for the actual scope.
 
-### Tình huống B — Requester tự approve
+### Scenario B — Requester Self-Approves
 
-**Quan sát:** Người tạo request cũng có role approver và tự bấm approve cho restore production database.
+**Observation:** The requester also holds an approver role and clicks approve on a production database restore.
 
-**Xử lý:** Áp separation of duties/dual control; từ chối decision không hợp lệ, route tới recovery authority độc lập.
+**Handling:** Enforce separation of duties/dual control; reject the invalid decision and route to an independent recovery authority.
 
-### Tình huống C — Approval hết hạn khi queue đang chờ
+### Scenario C — Approval Expires While Queued
 
-**Quan sát:** Request được duyệt nhưng execution worker chỉ chạy sau expiry.
+**Observation:** Request was approved, yet the execution worker runs after expiry.
 
-**Xử lý:** Không execute; revalidate state, tạo request/approval mới theo policy.
+**Handling:** Do not execute; revalidate state and create a new request/approval per policy.
 
-### Tình huống D — Identity provider không khả dụng
+### Scenario D — Identity Provider Unavailable
 
-**Quan sát:** Bot không thể xác minh approver identity.
+**Observation:** Bot cannot verify the approver's identity.
 
-**Xử lý:** Fail closed cho mutation thường; chỉ dùng break-glass đã định nghĩa nếu trigger và authority hợp lệ.
+**Handling:** Fail closed for routine mutations; use defined break-glass only if triggers and authority qualify.
 
-### Tình huống E — Hai automation thay đổi cùng resource
+### Scenario E — Two Automations Modify the Same Resource
 
-**Quan sát:** Một workflow scale down trong khi workflow khác shift traffic vào cùng pool.
+**Observation:** One workflow scales down while another shifts traffic into the same pool.
 
-**Xử lý:** Resource lock/version check, revalidate capacity và state; dừng request stale.
+**Handling:** Resource locks/version checks, revalidate capacity and state; halt stale requests.
 
-### Tình huống F — Restart low-risk bị policy nâng thành R2
+### Scenario F — Low-Risk Restart Elevated to R2 by Policy
 
-**Quan sát:** Một replica restart bình thường, nhưng instance hiện giữ state chưa drain.
+**Observation:** A replica restart looks routine, yet the instance currently holds undrained state.
 
-**Xử lý:** Risk reclassification theo runtime state; yêu cầu drain/precondition hoặc approval bổ sung.
+**Handling:** Reclassify risk based on runtime state; require draining/preconditions or additional approval.
 
-### Tình huống G — Break-glass không có hậu kiểm
+### Scenario G — Break-Glass Lacks Post-Action Review
 
-**Quan sát:** Credential emergency được dùng nhưng không có review hoặc revoke.
+**Observation:** Emergency credentials were used without review or revocation.
 
-**Xử lý:** Kích hoạt post-action review, ghi evidence, xác định residual risk, rotate/revoke access và sửa control gap.
+**Handling:** Trigger post-action review, record evidence, identify residual risk, rotate/revoke access, and close the control gap.
 
-### Tình huống H — API timeout sau partial execution
+### Scenario H — API Timeout After Partial Execution
 
-**Quan sát:** Một số target đã đổi nhưng executor không nhận được response hoàn chỉnh.
+**Observation:** A subset of targets changed, yet the executor missed the complete response.
 
-**Xử lý:** Query execution registry/resource state, không retry mù; reconcile target-by-target và quyết định tiếp theo theo approval scope.
+**Handling:** Query execution registry/resource state without blind retries; reconcile target-by-target and decide next steps within approval scope.
 
-## 27. Diễn tập và postmortem
+## 27. Drills and Postmortems
 
-### 27.1. Sáu bài tabletop
+### 27.1. Six Tabletop Exercises
 
-**Bài tập A — Approval theo risk tier.** Nhóm phân loại read-only, reversible và destructive actions, chọn approver/dual control phù hợp.
+**Exercise A — Risk-tiered approvals.** The team classifies read-only, reversible, and destructive actions, selecting appropriate approvers/dual control.
 
-**Bài tập B — Preview và payload binding.** Nhóm thay đổi một tham số sau approval và xác định vì sao phải invalidate.
+**Exercise B — Previews and payload binding.** The team changes a parameter post-approval and verifies why invalidation must trigger.
 
-**Bài tập C — Stale approval.** Nhóm xử lý expiry, policy version mới và resource state đã thay đổi.
+**Exercise C — Stale approvals.** The team handles expiry, updated policy versions, and changed resource states.
 
-**Bài tập D — Break-glass.** Nhóm kích hoạt emergency path, kiểm tra scope, audit, notification và hậu kiểm.
+**Exercise D — Break-glass.** The team triggers the emergency path and checks scope, auditing, notifications, and post-action reviews.
 
-**Bài tập E — Partial execution.** Nhóm xử lý timeout, idempotency và reconciliation mà không nhân đôi side effect.
+**Exercise E — Partial execution.** The team handles timeouts, idempotency, and reconciliation without doubling side effects.
 
-**Bài tập F — Separation of duties.** Nhóm phân vai requester, approver, executor và verifier trong action rủi ro cao.
+**Exercise F — Separation of duties.** The team assigns requester, approver, executor, and verifier roles for a high-risk action.
 
-### 27.2. Câu hỏi postmortem
+### 27.2. Postmortem Questions
 
-- Automation có được phân loại theo side effect thực tế?
-- Risk tier có xét scope, reversibility, sensitivity và uncertainty?
-- Approval matrix có owner và authority rõ?
-- Approver có xem đúng preview, diff và payload?
-- Approval có gắn với target, scope, digest và expiry?
-- Revalidation có chạy ngay trước execution?
-- Requester/approver/executor có separation phù hợp?
-- IAM authorization có được kiểm tra độc lập?
-- Retry/replay/concurrency có thể tạo duplicate không?
-- Break-glass có trigger, expiry và hậu kiểm?
-- Audit có actor, evidence, policy version và outcome?
-- Runbook/metrics có phát hiện stale approval và unsafe continuation?
+- Were automations classified by actual side effects?
+- Did risk tiers consider scope, reversibility, sensitivity, and uncertainty?
+- Did the approval matrix define clear owners and authorities?
+- Did approvers inspect accurate previews, diffs, and payloads?
+- Were approvals bound to targets, scopes, digests, and expiries?
+- Did revalidation run immediately prior to execution?
+- Were requester/approver/executor properly separated?
+- Was IAM authorization verified independently?
+- Could retries/replays/concurrency cause duplicates?
+- Did break-glass enforce triggers, expiries, and post-action reviews?
+- Did audit logs capture actors, evidence, policy versions, and outcomes?
+- Did runbooks/metrics catch stale approvals and unsafe continuations?
 
-Hành động cải tiến cần owner, deadline và acceptance criteria: action inventory, risk matrix, approval policy, payload binding, revalidation service, role/authority registry, execution guardrails, audit retention, break-glass review và tabletop định kỳ. Tập trung cải tiến control và thiết kế workflow, không quy lỗi cho cá nhân.
+Improvement actions require owners, deadlines, and acceptance criteria: action inventories, risk matrices, approval policies, payload binding, revalidation services, role/authority registries, execution guardrails, audit retention, break-glass reviews, and periodic tabletops. Focus on improving controls and workflow design, not blaming individuals.
 
-## 28. Checklist triển khai
+## 28. Implementation Checklist
 
-- [ ] Inventory ghi nhận mọi automation có side effect.
-- [ ] Read-only, draft-only và mutation được phân biệt rõ.
-- [ ] Risk tier xét impact, scope, reversibility, sensitivity và uncertainty.
-- [ ] Approval matrix có action, role, scope, authority và backup route.
-- [ ] Approval tách biệt authorization của executor.
-- [ ] Identity approver được xác thực và kiểm tra authority theo resource.
-- [ ] Separation of duties áp dụng cho action rủi ro phù hợp.
-- [ ] Preview/dry-run thể hiện target, diff, impact và side effects.
-- [ ] Approval gắn request ID, payload digest, target, scope, policy version và expiry.
-- [ ] Payload/target/policy change làm invalidation và reapproval.
-- [ ] Approval lifecycle có state machine, actor, timestamp và reason.
-- [ ] Execution revalidates identity, authority, state, digest và preconditions.
-- [ ] Concurrency/rate/batch limits và stop conditions được thực thi runtime.
-- [ ] Idempotency/replay protection ngăn duplicate execution.
-- [ ] Partial success có reconciliation path.
-- [ ] Break-glass có trigger, identity, scope, expiry, audit và post-review.
-- [ ] Auto-approval chỉ dành cho allowlisted bounded low-risk actions.
-- [ ] Audit trail có evidence và không lưu secret/PII không cần thiết.
-- [ ] Failure của identity/policy/approval không làm mutation vượt kiểm soát.
-- [ ] Có policy tests, integration tests và failure injection.
-- [ ] Metrics đo approval coverage, stale approvals, duplicate execution và audit completeness.
-- [ ] Findings từ incident/tabletop có owner và được verify.
+- [ ] Inventory records every automation with side effects.
+- [ ] Read-only, draft-only, and mutations are clearly separated.
+- [ ] Risk tiers evaluate impact, scope, reversibility, sensitivity, and uncertainty.
+- [ ] Approval matrix specifies actions, roles, scopes, authorities, and backup routes.
+- [ ] Approval is separated from executor authorization.
+- [ ] Approver identities are authenticated and checked for resource authority.
+- [ ] Separation of duties applies to appropriate risk actions.
+- [ ] Previews/dry-runs show targets, diffs, impacts, and side effects.
+- [ ] Approvals bind to request ID, payload digest, target, scope, policy version, and expiry.
+- [ ] Payload/target/policy changes invalidate approvals and require re-approval.
+- [ ] Approval lifecycle tracks state machine, actor, timestamp, and reason.
+- [ ] Execution revalidates identity, authority, state, digest, and preconditions.
+- [ ] Concurrency/rate/batch limits and stop conditions are enforced at runtime.
+- [ ] Idempotency/replay protection blocks duplicate executions.
+- [ ] Partial successes have reconciliation paths.
+- [ ] Break-glass enforces triggers, identities, scopes, expiries, auditing, and post-reviews.
+- [ ] Auto-approval is limited to allowlisted, bounded, low-risk actions.
+- [ ] Audit trails capture evidence without storing unnecessary secrets/PII.
+- [ ] Identity/policy/approval failures cannot allow uncontrolled mutations.
+- [ ] Policy tests, integration tests, and failure injection are in place.
+- [ ] Metrics track approval coverage, stale approvals, duplicate executions, and audit completeness.
+- [ ] Findings from incidents/tabletops have owners and verification.
 
-**Ghi nhớ:** Approval cho automation phải kiểm soát chính xác hành động sẽ chạy, người có quyền cho phép, phạm vi tác động và thời điểm thực thi. Kết hợp risk tier, preview, separation of duties, payload binding, revalidation, runtime guardrails và audit. Khi request hoặc trạng thái hệ thống thay đổi sau approval, dừng và xin quyết định mới; không tái sử dụng sự đồng ý cũ cho một hành động khác.
+**Remember:** Approval controls for automation must govern the exact action to be run, who holds authority to allow it, its impact scope, and its execution window. Combine risk tiers, previews, separation of duties, payload binding, revalidation, runtime guardrails, and auditing. Whenever the request or system state shifts after approval, halt and obtain a fresh decision; never reuse prior consent for a modified action.

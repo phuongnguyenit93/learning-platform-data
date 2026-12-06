@@ -1,55 +1,55 @@
-# Khoảng gửi KEEPALIVE và thời gian sống tối đa của kết nối
+# KEEPALIVE Interval and Connection Maximum Lifetime
 
-RSocket chạy trên một transport hướng kết nối như TCP hoặc WebSocket. Một kết nối có thể vẫn còn tồn tại ở phía ứng dụng trong khi đường truyền bên dưới đã bị đứt, thiết bị chuyển mạng hoặc một proxy đã loại bỏ kết nối nhàn rỗi. Nếu không có dữ liệu ứng dụng được gửi trong một khoảng thời gian dài, hai bên có thể không nhận ra ngay peer đã mất kết nối.
+RSocket runs over a connection-oriented transport such as TCP or WebSocket. A connection may still appear alive at the application layer while the underlying link has dropped, a device has switched networks, or a proxy has evicted an idle connection. If no application data is sent for an extended period, both sides may fail to notice immediately that the peer has lost connectivity.
 
-RSocket giải quyết việc kiểm tra tình trạng kết nối bằng **KEEPALIVE frame**. Khi thiết lập phiên, client gửi hai tham số trong SETUP: khoảng thời gian giữa các frame KEEPALIVE và thời gian tối đa client chờ server phản hồi trước khi coi server không còn hoạt động. Chọn hai giá trị này ảnh hưởng trực tiếp đến tốc độ phát hiện kết nối lỗi, tải mạng, pin thiết bị di động và độ ổn định khi mạng có độ trễ biến động.
+RSocket addresses connection health checking with the **KEEPALIVE frame**. During session setup, the client sends two parameters in SETUP: the interval between KEEPALIVE frames and the maximum duration the client waits for a server response before considering the server inactive. Choosing these two values directly affects how fast failed connections are detected, network load, mobile battery consumption, and stability when network latency fluctuates.
 
-## 1. KEEPALIVE kiểm tra điều gì?
+## 1. What Does KEEPALIVE Check?
 
-KEEPALIVE là frame ở cấp giao thức RSocket, dùng để xác nhận một kết nối vẫn có thể trao đổi frame với peer. Nó không phải một request nghiệp vụ và cũng không thuộc riêng một stream.
+KEEPALIVE is an RSocket protocol-layer frame used to confirm a connection can still exchange frames with the peer. It is not a business request and does not belong to any individual stream.
 
-Các đặc điểm chính:
+Key characteristics:
 
-- KEEPALIVE luôn dùng **Stream ID = 0**, vì nó áp dụng cho toàn bộ kết nối.
-- Client phải gửi KEEPALIVE định kỳ với cờ **R (Respond) = 1**.
-- Khi nhận KEEPALIVE có `R = 1`, peer phải gửi lại KEEPALIVE có `R = 0` và echo lại phần data đã nhận.
-- Server có thể chủ động gửi KEEPALIVE có `R = 1` khi ứng dụng yêu cầu; client nhận được cũng phải phản hồi theo quy tắc trên.
-- Nhận KEEPALIVE từ client cho server biết client còn hoạt động; nhận KEEPALIVE từ server cho client biết server còn hoạt động.
+- KEEPALIVE always uses **Stream ID = 0**, because it applies to the entire connection.
+- The client must send KEEPALIVE periodically with flag **R (Respond) = 1**.
+- Upon receiving a KEEPALIVE with `R = 1`, the peer must send back a KEEPALIVE with `R = 0` and echo the received data.
+- The server may proactively send a KEEPALIVE with `R = 1` when required by the application; a client receiving it must also respond according to the rule above.
+- Receiving KEEPALIVE from the client informs the server the client is still active; receiving KEEPALIVE from the server informs the client the server is still active.
 
-Hai phía có thể dùng KEEPALIVE để phát hiện đường truyền không còn hoạt động. Tuy nhiên, theo đặc tả, client là phía phải chủ động gửi định kỳ. Server có thể gửi chủ động theo yêu cầu ứng dụng, còn mọi peer nhận frame với `R = 1` đều phải phản hồi.
+Both sides can use KEEPALIVE to detect dead links. However, per the specification, the client is the party required to send proactively on a periodic basis. The server may send proactively per application needs, and any peer receiving a frame with `R = 1` must respond.
 
-## 2. Hai tham số trong SETUP
+## 2. Two Parameters in SETUP
 
-Client truyền hai tham số trong SETUP frame (Stream ID bằng `0`):
+The client passes two parameters in the SETUP frame (Stream ID equal to `0`):
 
-| Tham số | Ý nghĩa | Đơn vị và ràng buộc |
+| Parameter | Meaning | Units and Constraints |
 |---|---|---|
-| `Time Between KEEPALIVE Frames` | Khoảng thời gian client dự kiến giữa hai lần gửi KEEPALIVE định kỳ. | Millisecond, số unsigned 31-bit, MUST lớn hơn `0`. |
-| `Max Lifetime` | Khoảng thời gian client cho phép server không phản hồi KEEPALIVE trước khi client coi server đã chết hoặc không còn truy cập được. | Millisecond, số unsigned 31-bit, MUST lớn hơn `0`. |
+| `Time Between KEEPALIVE Frames` | Duration the client expects between two periodic KEEPALIVE sends. | Milliseconds, 31-bit unsigned integer, MUST be greater than `0`. |
+| `Max Lifetime` | Duration the client allows the server not to respond to KEEPALIVE before considering the server dead or unreachable. | Milliseconds, 31-bit unsigned integer, MUST be greater than `0`. |
 
-Hai giá trị đều được mã hóa trong SETUP dưới dạng số 31-bit. Phạm vi biểu diễn tối đa là `2^31 - 1` millisecond. Đây là tham số của phiên được client công bố lúc thiết lập kết nối, không phải giá trị cấu hình cho từng request hoặc từng stream.
+Both values are encoded in SETUP as 31-bit integers. The maximum representable range is `2^31 - 1` milliseconds. These are session parameters announced by the client at connection establishment, not configuration values for individual requests or streams.
 
 ### 2.1. Time Between KEEPALIVE Frames
 
-Tham số này là chu kỳ gửi KEEPALIVE của client. Ví dụ, nếu đặt `20.000 ms`, client sẽ gửi KEEPALIVE định kỳ với khoảng cách xấp xỉ 20 giây.
+This parameter is the client's KEEPALIVE sending period. For example, if set to `20,000 ms`, the client will send KEEPALIVE periodically at approximately 20-second intervals.
 
-Chu kỳ ngắn giúp peer sớm nhận ra kết nối đã mất, đồng thời tạo lưu lượng kiểm tra thường xuyên hơn. Chu kỳ dài giảm số frame và mức tiêu thụ năng lượng, nhưng làm chậm khả năng phát hiện sự cố. Chu kỳ cần phù hợp với loại mạng, thiết bị và thời gian nhàn rỗi mà proxy hoặc load balancer cho phép.
+A short interval helps peers detect lost connections sooner, while generating more frequent check traffic. A long interval reduces frame count and power consumption, but slows failure detection. The interval must match the network type, device, and idle duration permitted by proxies or load balancers.
 
-Đặc tả đưa ra các mốc tham khảo theo loại kết nối: khoảng `500 ms` có thể hợp lý cho kết nối giữa các server; với kết nối từ thiết bị di động đến server, khoảng gửi thường lớn hơn `30.000 ms`. Đây là ví dụ định hướng theo bối cảnh, không phải một giá trị bắt buộc cho mọi hệ thống.
+The specification provides reference benchmarks by connection type: around `500 ms` may be reasonable for server-to-server connections; for mobile-device-to-server connections, the sending interval is typically greater than `30,000 ms`. These are context-oriented examples, not mandatory values for every system.
 
 ### 2.2. Max Lifetime
 
-Max Lifetime là giới hạn chờ phản hồi mà client dùng để đánh giá server. Khi client gửi KEEPALIVE có `R = 1`, server phải phản hồi bằng KEEPALIVE có `R = 0`. Nếu server không phản hồi trong khoảng Max Lifetime, client có thể kết luận peer đã mất kết nối.
+Max Lifetime is the response wait limit the client uses to evaluate the server. When the client sends KEEPALIVE with `R = 1`, the server must respond with KEEPALIVE `R = 0`. If the server does not respond within Max Lifetime, the client may conclude the peer has lost connectivity.
 
-Đây là giới hạn chờ theo chiều client đánh giá server được mô tả trong SETUP. Nếu server cần một chính sách timeout riêng để phát hiện client ngừng gửi KEEPALIVE, implementation hoặc ứng dụng phía server phải quản lý chính sách đó; không nên mặc định rằng Max Lifetime trong SETUP cũng là timeout đối xứng cho server.
+This is the client-evaluating-server wait limit described in SETUP. If the server needs a separate timeout policy to detect a client that stops sending KEEPALIVE, the server-side implementation or application must manage that policy; do not assume Max Lifetime in SETUP is automatically a symmetric timeout for the server.
 
-Giá trị này cần đủ rộng để chịu được nhiều lần KEEPALIVE bị trễ hoặc thất lạc, độ trễ mạng tăng đột biến, scheduler tạm dừng và các khoảng dừng của runtime. Nếu đặt quá ngắn, client có thể đánh dấu một kết nối vẫn khỏe mạnh thành lỗi. Nếu đặt quá dài, ứng dụng phải chờ lâu mới nhận ra server đã mất.
+This value must be wide enough to tolerate multiple delayed or lost KEEPALIVE frames, sudden network latency spikes, scheduler pauses, and runtime pauses. If set too short, the client may falsely mark a healthy connection as failed. If set too long, the application has to wait a long time to realize the server is gone.
 
-Max Lifetime không phải tuổi thọ tối đa của TCP socket, không phải thời hạn của một stream, cũng không phải thời gian sống của session khi dùng Resume. Nó là ngưỡng chờ phản hồi KEEPALIVE mà client sử dụng cho việc phát hiện peer không còn hoạt động.
+Max Lifetime is not the maximum lifetime of a TCP socket, not the deadline of a stream, nor the session lifetime when using Resume. It is the KEEPALIVE response wait threshold the client uses for detecting an inactive peer.
 
-## 3. Trình tự trao đổi KEEPALIVE
+## 3. KEEPALIVE Exchange Sequence
 
-Một kết nối bình thường có trình tự khái quát như sau:
+A normal connection has the following general sequence:
 
 ```text
 Client                                      Server
@@ -63,7 +63,7 @@ Client                                      Server
   |                                            |
   |<--- KEEPALIVE (R=0, data=D) ---------------|
   |                                            |
-  |       ... chờ đến chu kỳ tiếp theo ...     |
+  |       ... wait until next interval ...     |
   |                                            |
   |---- KEEPALIVE (R=1, data=E) --------------->|
   |                                            |
@@ -71,38 +71,38 @@ Client                                      Server
   |                                            |
 ```
 
-Quy tắc echo data giúp bên gửi ghép phản hồi với KEEPALIVE đã phát. Peer phản hồi phải giữ nguyên data nhận được. Frame phản hồi có `R = 0`, do đó không kích hoạt thêm một vòng phản hồi mới.
+The data-echo rule helps the sender match responses with emitted KEEPALIVE frames. The responding peer must preserve the received data intact. The response frame has `R = 0`, so it does not trigger another round of responses.
 
-Nếu server chủ động gửi KEEPALIVE với `R = 1`, client cũng phải trả KEEPALIVE `R = 0` và echo data. Điều này cho phép server chủ động kiểm tra client khi ứng dụng cần, dù chu kỳ gửi định kỳ trong SETUP là trách nhiệm của client.
+If the server proactively sends KEEPALIVE with `R = 1`, the client must also return KEEPALIVE `R = 0` and echo the data. This allows the server to proactively check on the client when the application needs to, even though the periodic sending interval in SETUP is the client's responsibility.
 
-### 3.1. Các trường trong KEEPALIVE frame
+### 3.1. Fields in the KEEPALIVE Frame
 
-KEEPALIVE có Frame Type `0x03` và Stream ID bằng `0`. Phần nội dung gồm:
+KEEPALIVE has Frame Type `0x03` and Stream ID equal to `0`. Its content comprises:
 
-- Cờ `R` (Respond): yêu cầu peer phản hồi bằng KEEPALIVE hay không.
-- `Last Received Position`: vị trí đã nhận gần nhất, có thể dùng trong cơ chế Resume. Nếu implementation không hỗ trợ trường vị trí thì đặt bằng `0`.
-- `Data`: dữ liệu tùy chọn được peer echo lại trong frame phản hồi.
+- `R` (Respond) flag: whether the peer is requested to respond with KEEPALIVE.
+- `Last Received Position`: the most recently received position, usable in the Resume mechanism. If the implementation does not support the position field, set it to `0`.
+- `Data`: optional data echoed back by the peer in the response frame.
 
-`Last Received Position` phục vụ theo dõi tiến trình truyền khi có resumability. Nó không phải số thứ tự của request nghiệp vụ và không thay thế cờ `R` hoặc hai tham số thời gian trong SETUP.
+`Last Received Position` tracks transmission progress when resumability is enabled. It is not a business request sequence number and does not replace the `R` flag or the two timing parameters in SETUP.
 
-## 4. Chọn interval và max lifetime
+## 4. Choosing Interval and Max Lifetime
 
-Hai tham số giải quyết hai câu hỏi khác nhau: interval xác định tần suất gửi tín hiệu; max lifetime xác định thời gian chờ trước khi kết luận peer không phản hồi. Trong vận hành, max lifetime thường phải lớn hơn interval và đủ chứa một số chu kỳ bị trễ hoặc bỏ lỡ.
+The two parameters answer two different questions: interval determines the signal-sending frequency; max lifetime determines the wait time before concluding a peer is unresponsive. In operation, max lifetime generally must be greater than interval and large enough to accommodate several delayed or missed cycles.
 
-Ví dụ, một client-to-server nội bộ có thể bắt đầu với interval 20 giây và max lifetime 90 giây. Với hai giá trị này, client phát KEEPALIVE khoảng mỗi 20 giây và có khoảng chờ tối đa 90 giây cho phản hồi từ server trước khi xem kết nối là không còn hoạt động. Cần đo thực tế để điều chỉnh theo RTT, jitter, thời gian tạm dừng của JVM và chính sách timeout của hạ tầng.
+For example, an internal client-to-server connection might start with a 20-second interval and a 90-second max lifetime. With these two values, the client emits KEEPALIVE roughly every 20 seconds and has a maximum wait of about 90 seconds for a server response before considering the connection inactive. Measure in practice to tune for RTT, jitter, JVM pause durations, and infrastructure timeout policies.
 
-| Bối cảnh | Hướng chọn interval | Lưu ý khi chọn max lifetime |
+| Context | Interval Selection Guidance | Max Lifetime Considerations |
 |---|---|---|
-| Server-to-server trong mạng ổn định | Có thể ngắn; đặc tả nêu 500 ms là một mốc hợp lý. | Tính đến RTT, tải và thời gian scheduler có thể bị trễ; tránh timeout giả. |
-| Mobile-to-server | Thường dài hơn 30 giây theo ví dụ trong đặc tả. | Dự trù độ trễ và thời gian thiết bị chuyển mạng hoặc tạm ngủ; cân bằng với thời gian phát hiện lỗi. |
-| Qua proxy/load balancer có idle timeout | Chọn interval ngắn hơn ngưỡng nhàn rỗi của hạ tầng với khoảng an toàn. | Đủ lớn để chịu jitter, nhưng không vượt quá mục tiêu phát hiện lỗi của ứng dụng. |
-| Kết nối có lưu lượng thấp, nhưng cần phát hiện peer mất | Giữ chu kỳ đều theo yêu cầu phát hiện lỗi. | Đặt theo thời gian chờ lỗi mà sản phẩm chấp nhận được. |
+| Server-to-server on a stable network | Can be short; the spec notes 500 ms as a reasonable benchmark. | Account for RTT, load, and possible scheduler delays; avoid false timeouts. |
+| Mobile-to-server | Typically longer than 30 seconds per spec examples. | Allow for latency and device network switches or brief sleep; balance against failure detection time. |
+| Through proxy/load balancer with idle timeout | Choose an interval shorter than the infrastructure idle threshold with a safety margin. | Large enough to absorb jitter, without exceeding the application's failure detection target. |
+| Low-traffic connection needing fast peer-loss detection | Keep interval steady according to failure detection needs. | Set based on the failure wait time acceptable to the product. |
 
-Không có một cặp giá trị phù hợp với mọi ứng dụng. Trước khi chọn, hãy tìm hiểu idle timeout của load balancer, reverse proxy, NAT và firewall trên đường đi. Nếu interval dài hơn thời gian hạ tầng cho phép kết nối nhàn rỗi, transport có thể bị đóng trước khi RSocket kịp gửi KEEPALIVE tiếp theo.
+No single pair of values fits every application. Before choosing, investigate the idle timeouts of load balancers, reverse proxies, NATs, and firewalls along the path. If the interval exceeds the idle duration allowed by infrastructure, the transport may be closed before RSocket can send the next KEEPALIVE.
 
-## 5. Ví dụ cấu hình trong Java
+## 5. Java Configuration Example
 
-Với RSocket Java, client có thể cấu hình hai tham số thông qua `RSocketConnector.keepAlive(interval, maxLifeTime)`. Ví dụ dưới đây chọn chu kỳ 20 giây và ngưỡng chờ 90 giây:
+With RSocket Java, the client can configure the two parameters via `RSocketConnector.keepAlive(interval, maxLifeTime)`. The example below chooses a 20-second interval and a 90-second wait threshold:
 
 ```java
 import java.time.Duration;
@@ -116,54 +116,54 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ```
 
-`RSocketRequester.Builder.rsocketConnector(...)` cho phép tùy chỉnh `RSocketConnector` bên dưới. `keepAlive` nhận hai `Duration` theo thứ tự: khoảng gửi và thời gian tối đa chờ peer phản hồi. Hai giá trị này được đưa vào SETUP khi client mở kết nối. Ví dụ sử dụng TCP; nếu dùng WebSocket, có thể thay `.tcp("localhost", 7000)` bằng `.websocket(uri)`, còn nguyên tắc KEEPALIVE ở tầng RSocket vẫn giữ nguyên.
+`RSocketRequester.Builder.rsocketConnector(...)` lets you customize the underlying `RSocketConnector`. `keepAlive` takes two `Duration` arguments in order: sending interval and maximum wait time for peer response. These two values are placed in SETUP when the client opens a connection. The example uses TCP; for WebSocket, you can replace `.tcp("localhost", 7000)` with `.websocket(uri)`, while the RSocket-layer KEEPALIVE principles remain the same.
 
-Trong RSocket Java, mặc định của `RSocketConnector` là interval 20 giây và max lifetime 90 giây. Đây là mặc định của implementation Java, không phải giá trị mặc định bắt buộc của đặc tả giao thức. Hãy kiểm tra phiên bản thư viện đang dùng và cấu hình tường minh nếu ứng dụng có yêu cầu vận hành riêng.
+In RSocket Java, the defaults on `RSocketConnector` are a 20-second interval and a 90-second max lifetime. These are defaults of the Java implementation, not mandatory defaults of the protocol specification. Check the library version in use and configure explicitly if the application has specific operational requirements.
 
-## 6. Timeout, đóng kết nối và phục hồi
+## 6. Timeout, Connection Closing, and Recovery
 
-Khi không nhận được phản hồi trong Max Lifetime, client có thể xem server là không còn hoạt động. Ứng dụng thường cần xử lý tiếp theo, ví dụ:
+When no response is received within Max Lifetime, the client can consider the server inactive. The application typically needs to handle what follows, for example:
 
-1. Đánh dấu kết nối hiện tại không còn sẵn sàng và ngừng gửi request mới qua kết nối đó.
-2. Ghi nhận nguyên nhân, thời điểm KEEPALIVE cuối cùng và thời gian timeout để quan sát.
-3. Đóng hoặc loại bỏ kết nối theo hành vi của implementation.
-4. Nếu chính sách ứng dụng cho phép, tạo kết nối mới và thực hiện lại bước thiết lập phiên.
-5. Nếu sử dụng Resume, thử khôi phục session theo cấu hình Resume và trạng thái còn lưu; nếu không thể resume, ứng dụng cần có chiến lược kết nối mới và khôi phục trạng thái nghiệp vụ.
+1. Mark the current connection unavailable and stop sending new requests over it.
+2. Record the cause, timestamp of the last KEEPALIVE, and timeout duration for observability.
+3. Close or dispose of the connection per implementation behavior.
+4. If application policy permits, create a new connection and repeat the session setup step.
+5. If using Resume, attempt to restore the session per Resume configuration and retained state; if unable to resume, the application needs a strategy for creating a new connection and recovering business state.
 
-KEEPALIVE chỉ phát hiện peer hoặc đường truyền không phản hồi. Nó không tự định nghĩa retry request nghiệp vụ, không bảo đảm một lệnh chưa được xử lý, và không tự khôi phục stream sau khi kết nối đứt. Với request làm thay đổi dữ liệu, cần thiết kế idempotency key hoặc cơ chế truy vấn trạng thái để tránh thực hiện lặp khi client không biết server đã xử lý đến đâu.
+KEEPALIVE only detects an unresponsive peer or link. It does not define business request retries, does not guarantee an operation was not processed, and does not automatically recover streams after a connection drop. For state-mutating requests, design idempotency keys or status-query mechanisms to avoid duplicate execution when the client does not know how far the server processed.
 
-Đặc tả cũng phân biệt phát hiện transport chết với quyết định đóng do nhàn rỗi: thiếu KEEPALIVE có thể giúp phát hiện TCP half-open hoặc WebSocket chết, nhưng chính sách đóng kết nối vì không hoạt động thuộc về ứng dụng. Request keepalive và timeout semantics cũng là trách nhiệm của ứng dụng/implementation. Do đó, không nên xem KEEPALIVE là một chính sách quản lý vòng đời hoàn chỉnh.
+The specification also distinguishes detecting a dead transport from deciding to close due to idleness: missing KEEPALIVE can help detect half-open TCP or dead WebSocket connections, but the policy for closing idle connections belongs to the application. Request keepalive and timeout semantics are also the responsibility of the application/implementation. Thus, do not treat KEEPALIVE as a complete lifecycle management policy.
 
-## 7. Những lỗi cấu hình thường gặp
+## 7. Common Configuration Mistakes
 
-- **Interval quá dài so với idle timeout của hạ tầng:** proxy hoặc NAT có thể đóng kết nối trước khi frame KEEPALIVE tiếp theo được gửi.
-- **Interval quá ngắn:** tạo nhiều frame điều khiển, tăng tải CPU và mạng; trên thiết bị di động còn làm tăng tiêu thụ pin.
-- **Max Lifetime quá sát interval:** một chút jitter hoặc pause của JVM có thể tạo timeout giả.
-- **Max Lifetime quá lớn:** phát hiện kết nối chết chậm, khiến request mới có thể bị gửi vào một kết nối không còn hữu dụng.
-- **Nhầm Max Lifetime với tuổi thọ session:** Resume có thể duy trì session qua nhiều transport connection; Max Lifetime chỉ là ngưỡng chờ phản hồi KEEPALIVE theo SETUP.
-- **Cho rằng KEEPALIVE xác nhận nghiệp vụ:** KEEPALIVE chỉ kiểm tra kết nối. Nó không xác nhận một request đã được xử lý hoặc dữ liệu đã được commit.
-- **Phản hồi KEEPALIVE với `R = 1`:** peer nhận phải trả `R = 0`; nếu hai bên cứ yêu cầu phản hồi, có thể tạo vòng ping-pong không cần thiết.
+- **Interval too long relative to infrastructure idle timeout:** proxies or NATs may close the connection before the next KEEPALIVE frame is sent.
+- **Interval too short:** creates excessive control frames, increasing CPU and network load; on mobile devices, also increases battery drain.
+- **Max Lifetime too close to interval:** minor jitter or a JVM pause can trigger false timeouts.
+- **Max Lifetime too large:** slow dead-connection detection, causing new requests to be sent over an unusable connection.
+- **Confusing Max Lifetime with session lifetime:** Resume can maintain a session across multiple transport connections; Max Lifetime is solely the KEEPALIVE response wait threshold from SETUP.
+- **Assuming KEEPALIVE confirms business processing:** KEEPALIVE only checks connectivity. It does not confirm a request has been processed or data has been committed.
+- **Responding to KEEPALIVE with `R = 1`:** the receiving peer must reply with `R = 0`; if both sides keep requesting responses, an unnecessary ping-pong loop can occur.
 
-## 8. Kiểm thử và quan sát
+## 8. Testing and Observability
 
-Nên kiểm thử các tình huống sau trên đúng transport mà ứng dụng triển khai:
+Test the following scenarios on the exact transport the application deploys:
 
-1. Kết nối bình thường: client gửi KEEPALIVE định kỳ và server phản hồi đúng với `R = 0`, data được echo.
-2. Server chủ động gửi KEEPALIVE: client phản hồi đúng một lần và không tạo vòng phản hồi liên tục.
-3. Server không phản hồi: client phát hiện quá thời gian Max Lifetime theo hành vi của implementation.
-4. Mất gói hoặc tăng độ trễ: xác nhận cấu hình không tạo timeout giả trong mức jitter dự kiến.
-5. Kết nối nhàn rỗi qua proxy/NAT: xác nhận interval đủ ngắn để duy trì kết nối theo chính sách hạ tầng.
-6. Mạng di động chuyển từ Wi-Fi sang cellular hoặc thiết bị tạm ngủ: kiểm tra phát hiện lỗi, reconnect và Resume nếu có bật.
-7. Giá trị `0` hoặc vượt phạm vi trường 31-bit: xác nhận cấu hình bị từ chối hoặc được validate trước khi tạo SETUP.
+1. Normal connection: client sends periodic KEEPALIVE and server responds properly with `R = 0`, echoing data.
+2. Server proactively sends KEEPALIVE: client responds properly once and does not create a continuous response loop.
+3. Server unresponsive: client detects exceeding Max Lifetime according to implementation behavior.
+4. Packet loss or latency spikes: confirm configuration does not generate false timeouts within expected jitter bounds.
+5. Idle connection through proxy/NAT: confirm interval is short enough to keep the connection alive under infrastructure policy.
+6. Mobile network switching from Wi-Fi to cellular or device briefly sleeping: verify failure detection, reconnect, and Resume if enabled.
+7. Value `0` or exceeding the 31-bit field range: confirm configuration is rejected or validated before constructing SETUP.
 
-Trong môi trường production, nên theo dõi số KEEPALIVE gửi/nhận, thời điểm nhận gần nhất, số lần timeout, số lần reconnect, thời gian thiết lập lại kết nối và nguyên nhân đóng transport. Các chỉ số này giúp phân biệt server quá tải, mạng không ổn định và cấu hình timeout quá nhạy.
+In production, monitor sent/received KEEPALIVE counts, last-received timestamp, timeout counts, reconnect counts, reconnection duration, and transport close reasons. These metrics help distinguish an overloaded server, unstable network, and overly sensitive timeout configuration.
 
-## 9. Kết luận
+## 9. Conclusion
 
-`Time Between KEEPALIVE Frames` quy định chu kỳ client gửi tín hiệu kiểm tra kết nối; `Max Lifetime` quy định khoảng client chờ server phản hồi trước khi xem peer là không còn hoạt động. Client gửi KEEPALIVE định kỳ với `R = 1`, peer phản hồi bằng `R = 0` và echo data. Hãy chọn interval dựa trên loại mạng và idle timeout của hạ tầng, chọn max lifetime đủ chịu nhiều lần trễ hoặc mất phản hồi, rồi kiểm thử cùng chính sách reconnect/Resume của ứng dụng.
+`Time Between KEEPALIVE Frames` defines the client's period for sending connection-check signals; `Max Lifetime` defines how long the client waits for a server response before considering the peer inactive. The client sends periodic KEEPALIVE with `R = 1`, and the peer replies with `R = 0` and echoes data. Choose the interval based on network type and infrastructure idle timeouts, choose max lifetime large enough to tolerate multiple delays or lost responses, and test alongside the application's reconnect/Resume policy.
 
-Tài liệu tham khảo:
+References:
 
-- [RSocket Protocol – SETUP Frame và KEEPALIVE Frame](https://rsocket.io/about/protocol/)
+- [RSocket Protocol – SETUP Frame and KEEPALIVE Frame](https://rsocket.io/about/protocol/)
 - [RSocket Java – RSocketConnector](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)
-- [Spring Framework – RSocketRequester và cấu hình RSocketConnector](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Framework – RSocketRequester and RSocketConnector configuration](https://docs.spring.io/spring-framework/reference/rsocket.html)

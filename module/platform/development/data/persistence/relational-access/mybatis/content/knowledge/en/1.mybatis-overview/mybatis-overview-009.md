@@ -1,112 +1,112 @@
-# Những trường hợp phù hợp và giới hạn cần cân nhắc
+# Suitable Use Cases and Limitations to Consider
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong chương **Định hướng** của module **MYBATIS**, câu hỏi cần trả lời không chỉ là “MyBatis làm được gì?”, mà còn là “Khi nào quyền chủ động viết SQL mang lại lợi ích đủ lớn để bù cho công sức quản lý SQL?”.
+In the **Overview** chapter of the **MYBATIS** module, the question to answer is not only "What can MyBatis do?", but also "When does active control over writing SQL bring enough benefit to offset the effort of managing SQL?"
 
-MyBatis hỗ trợ ánh xạ tham số Java vào câu SQL và ánh xạ kết quả truy vấn trở lại đối tượng. Lập trình viên chủ động thiết kế câu lệnh, còn MyBatis cung cấp các cơ chế như Mapper, SqlSession, resultMap, SQL động và TypeHandler để tổ chức việc truy cập dữ liệu. Khi đi vào vận hành, nhóm phát triển vẫn cần quyết định ranh giới giao dịch, cách dùng cache, chế độ batch, cách tích hợp Spring Boot, kiểm thử và tối ưu truy vấn.
+MyBatis handles mapping Java parameters into SQL statements and mapping query results back to objects. Developers actively design the statements, while MyBatis provides mechanisms such as Mappers, `SqlSession`, `resultMap`, dynamic SQL, and `TypeHandler` to organize data access. When moving to production, the team still needs to decide transaction boundaries, cache usage, batch modes, Spring Boot integration, testing, and query optimization.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện loại bài toán mà MyBatis phát huy lợi thế.
-- Phân biệt quyền kiểm soát SQL với khả năng tự động hóa quản lý đối tượng.
-- Ước lượng chi phí bảo trì, kiểm thử và vận hành trước khi lựa chọn.
-- Giải thích vì sao một dự án có thể phù hợp với MyBatis ở một số phần nhưng cần cách tiếp cận khác ở những phần còn lại.
+- Identify types of problems where MyBatis offers clear advantages.
+- Distinguish SQL control from automated object lifecycle management.
+- Estimate maintenance, testing, and operational costs before making a choice.
+- Explain why a project may fit MyBatis in some parts while needing a different approach in the rest.
 
-## 2. Bản chất của lựa chọn: lấy SQL làm trung tâm
+## 2. Essence of the Choice: SQL at the Center
 
-Giả sử ứng dụng cần một danh sách đơn hàng gồm mã đơn, tên khách hàng, tổng tiền và trạng thái gần nhất. Dữ liệu nằm ở nhiều bảng, nhưng màn hình chỉ cần một mô hình kết quả phẳng.
+Suppose an application needs a list of orders containing order code, customer name, total amount, and latest status. The data lives across multiple tables, yet the screen only needs a flat result model.
 
-Với MyBatis, bạn có thể viết SQL cho đúng nhu cầu đó, chọn đúng các cột và ánh xạ trực tiếp vào DTO. Bạn không bắt buộc dựng toàn bộ đồ thị đối tượng tương ứng với các bảng để lấy dữ liệu cho màn hình.
+With MyBatis, you can write SQL tailored to that exact need, select the exact columns, and map them straight into a DTO. You are not forced to build an entire object graph mirroring the tables just to fetch data for a screen.
 
-Luồng tư duy thường là:
+The typical thought flow is:
 
 ```text
-Nhu cầu dữ liệu của nghiệp vụ
-    -> Thiết kế SQL và tham số
-    -> Xác định cấu trúc kết quả
-    -> Ánh xạ sang đối tượng Java
-    -> Kiểm thử tính đúng và hiệu năng
+Business data requirement
+    -> Design SQL and parameters
+    -> Define result structure
+    -> Map to Java objects
+    -> Test correctness and performance
 ```
 
-Lựa chọn này hợp lý khi SQL là thành phần quan trọng cần được đọc, rà soát và tối ưu trực tiếp. Nó đi kèm một cam kết: nhóm phải sở hữu và bảo trì SQL như mã nguồn sản phẩm.
+This choice makes sense when SQL is a critical asset that needs to be read, reviewed, and tuned directly. It carries a commitment: the team must own and maintain SQL as production source code.
 
-MyBatis thường được gọi là SQL mapper. Nó không cung cấp cơ chế theo dõi mọi thay đổi trên đối tượng rồi tự động chuyển các thay đổi đó thành lệnh cập nhật như mô hình persistence context và dirty checking thường gặp khi làm việc với JPA. Sau khi sửa một thuộc tính của đối tượng Java đã đọc ra, bạn vẫn phải gọi câu lệnh cập nhật phù hợp nếu muốn thay đổi dữ liệu trong cơ sở dữ liệu.
+MyBatis is commonly called a SQL mapper. It does not provide a mechanism that tracks every change on objects and automatically turns those changes into update commands like the persistence context and dirty checking commonly seen when working with JPA. After modifying a property on a Java object you read, you still have to invoke an appropriate update statement if you want to change data in the database.
 
-## 3. Những trường hợp MyBatis thường phù hợp
+## 3. Cases Where MyBatis Usually Fits Well
 
-### 3.1. Hệ thống có truy vấn đọc phức tạp
+### 3.1. Systems with Complex Read Queries
 
-Các màn hình tra cứu, bảng điều khiển nội bộ, báo cáo vận hành hoặc chức năng đối soát thường cần:
+Lookup screens, internal dashboards, operational reports, or reconciliation features often require:
 
-- JOIN nhiều bảng với điều kiện cụ thể.
-- Tổng hợp, phân nhóm và tính toán trên tập dữ liệu.
-- CTE hoặc hàm cửa sổ khi hệ quản trị hỗ trợ.
-- Chỉ lấy một tập con cột thay vì toàn bộ bản ghi.
-- Thay đổi hình dạng kết quả theo nhu cầu sử dụng.
+- Joining multiple tables with specific conditions.
+- Aggregating, grouping, and computing over datasets.
+- CTEs or window functions when supported by the DBMS.
+- Selecting only a subset of columns rather than whole records.
+- Varying result shapes according to usage needs.
 
-Ở đây, việc nhìn thấy toàn bộ câu SQL giúp lập trình viên và người phụ trách cơ sở dữ liệu cùng thảo luận trên một biểu diễn thống nhất. DTO có thể được thiết kế theo kết quả truy vấn, thay vì bị buộc theo cấu trúc từng bảng.
+Here, seeing the entire SQL statement lets developers and database specialists discuss on one shared representation. DTOs can be designed around query results rather than being constrained to individual table structures.
 
-Tuy nhiên, MyBatis không biến một báo cáo quét hàng trăm triệu dòng thành một truy vấn rẻ. Có thể bạn vẫn cần tiền tổng hợp, phân vùng, kho dữ liệu hoặc xử lý bất đồng bộ. Quyền viết SQL giúp triển khai phương án tối ưu; nó không thay thế thiết kế dữ liệu.
+However, MyBatis does not turn a report scanning hundreds of millions of rows into a cheap query. You may still need pre-aggregation, partitioning, a data warehouse, or asynchronous processing. Control over writing SQL helps implement the optimal plan; it does not replace data design.
 
-### 3.2. Cơ sở dữ liệu có sẵn và khó thay đổi
+### 3.2. Existing Databases That Are Hard to Change
 
-Một hệ thống cũ có thể có tên cột không nhất quán, khóa ghép, nhiều mã trạng thái, view hoặc thủ tục lưu trữ. Thiết kế bảng có thể phản ánh lịch sử tích hợp hơn là mô hình đối tượng lý tưởng.
+A legacy system may have inconsistent column names, composite keys, numerous status codes, views, or stored procedures. Table designs may reflect integration history rather than an idealized object model.
 
-MyBatis phù hợp khi nhóm muốn mô hình Java dễ hiểu nhưng vẫn cần làm việc với cấu trúc dữ liệu đó:
+MyBatis fits when the team wants an understandable Java model while still working against that data structure:
 
-- `resultMap` mô tả ánh xạ tường minh giữa cột và thuộc tính.
-- SQL có thể đặt bí danh cột để làm rõ ý nghĩa kết quả.
-- `TypeHandler` có thể chuyển đổi một số kiểu hoặc quy ước dữ liệu đặc thù.
-- Việc gọi thủ tục lưu trữ có thể được cấu hình khi cần, với hành vi còn phụ thuộc cơ sở dữ liệu và JDBC driver.
+- `resultMap` describes explicit mappings between columns and properties.
+- SQL can apply column aliases to clarify result semantics.
+- `TypeHandler` can convert specialized data types or conventions.
+- Calling stored procedures can be configured when needed, with behavior depending on the database and JDBC driver.
 
-Đây là khả năng thích nghi, không phải khả năng tự sửa một thiết kế dữ liệu bất hợp lý. Nếu quan hệ giữa các bảng thiếu ràng buộc hoặc dữ liệu đầu vào không nhất quán, ứng dụng vẫn phải xử lý các vấn đề đó.
+This is adaptability, not an ability to fix a flawed data design automatically. If table relationships lack constraints or input data is inconsistent, the application still has to address those issues.
 
-### 3.3. Cần kiểm soát chính xác câu lệnh và số lần truy cập
+### 3.3. Need for Precise Control Over Statements and Round Trips
 
-Một API có thể yêu cầu chỉ một câu SELECT trả về vài cột, hoặc một lệnh UPDATE phải có điều kiện phiên bản để tránh ghi đè thay đổi của người khác.
+An API may require a single SELECT returning a few columns, or an UPDATE carrying a version condition to avoid overwriting someone else's changes.
 
-Với MyBatis, câu SQL nằm trong phạm vi quản lý trực tiếp của nhóm. Điều đó thuận lợi khi cần rà soát:
+With MyBatis, the SQL stays within the team's direct management scope. This helps when reviewing:
 
-- Những cột nào được đọc và cập nhật.
-- Điều kiện lọc có đủ để giới hạn dữ liệu hay không.
-- Có cần khóa bản ghi hoặc kiểm tra phiên bản không.
-- Một luồng nghiệp vụ thực hiện bao nhiêu câu lệnh.
-- Truy vấn có tận dụng được chỉ mục phù hợp không.
+- Which columns are read and updated.
+- Whether filter conditions sufficiently bound the data.
+- Whether row locking or version checking is needed.
+- How many statements a business flow executes.
+- Whether the query can leverage an appropriate index.
 
-Dù vậy, ánh xạ dùng truy vấn lồng hoặc gọi Mapper trong vòng lặp vẫn có thể gây N+1. “Tự viết SQL” chỉ làm hành vi dễ quan sát hơn khi tổ chức tốt; nó không tự ngăn số lượng truy vấn tăng quá mức.
+Even so, mappings using nested queries or calling Mappers inside loops can still cause N+1. "Writing SQL yourself" only makes behavior easier to observe when well organized; it does not automatically stop query counts from growing excessively.
 
-### 3.4. Đội ngũ có năng lực SQL và quy trình review tương ứng
+### 3.4. Teams with SQL Proficiency and Matching Review Practices
 
-MyBatis thường phát huy tốt khi nhóm có thể đọc execution plan, hiểu chỉ mục, biết phân biệt thao tác trên từng dòng với thao tác theo tập và kiểm thử trên hệ quản trị mục tiêu.
+MyBatis tends to shine when the team can read execution plans, understand indexes, distinguish row-by-row processing from set-based operations, and test on the target DBMS.
 
-Nếu nhóm đã có SQL quan trọng được tối ưu, MyBatis có thể giúp đưa các câu lệnh đó vào ứng dụng Java với ánh xạ và ranh giới truy cập dữ liệu rõ ràng.
+If a team already has critical tuned SQL, MyBatis helps bring those statements into the Java application with clear mappings and data access boundaries.
 
-Ngược lại, nếu mọi câu SQL đều phải chờ một người duy nhất xử lý, việc chọn MyBatis có thể làm nút thắt đó lớn hơn. Năng lực vận hành và phân phối kiến thức trong nhóm là một phần của quyết định kỹ thuật.
+Conversely, if every SQL query must wait on a single person, choosing MyBatis can enlarge that bottleneck. Operational capability and knowledge distribution within the team are part of the technical decision.
 
-### 3.5. Ứng dụng có nhiều điều kiện tìm kiếm tùy chọn
+### 3.5. Applications with Many Optional Search Filters
 
-Màn hình tìm kiếm có thể lọc theo trạng thái, khoảng thời gian, người phụ trách hoặc danh sách đơn vị. SQL động của MyBatis giúp thêm bớt các phần câu lệnh có điều kiện.
+Search screens may filter by status, date range, assignee, or list of organizational units. MyBatis dynamic SQL helps conditionally include or omit parts of a statement.
 
-Lợi ích xuất hiện khi các điều kiện được tổ chức rõ ràng và dùng tham số đúng cách. Nếu một Mapper chứa quá nhiều nhánh nghiệp vụ không liên quan, câu lệnh vẫn khó kiểm thử và khó tối ưu. SQL động cần có giới hạn về độ phức tạp, giống mọi loại mã có nhiều nhánh.
+Benefits appear when conditions are organized clearly and parameters are used properly. If a Mapper packs too many unrelated business branches, the statement remains hard to test and optimize. Dynamic SQL needs complexity limits, just like any heavily branched code.
 
-### 3.6. Cần xử lý ghi theo lô có kiểm soát
+### 3.6. Need for Controlled Batch Writes
 
-Nhập dữ liệu hoặc cập nhật nhiều bản ghi có thể hưởng lợi từ chế độ batch và từ SQL được thiết kế theo tập. MyBatis cho phép triển khai các cách đó, nhưng ứng dụng phải quản lý kích thước lô, thời điểm flush và giao dịch.
+Data imports or bulk updates can benefit from batch mode and set-oriented SQL. MyBatis lets you implement those approaches, yet the application must manage batch sizes, flush timing, and transactions.
 
-Cần phân biệt ba việc:
+Three things must be distinguished:
 
-- Gọi nhiều câu lệnh rồi gom xử lý bằng JDBC batch.
-- Viết một câu SQL thao tác trên nhiều dòng.
-- Chia công việc thành nhiều giao dịch nhỏ.
+- Calling multiple statements and grouping execution with JDBC batching.
+- Writing a single SQL statement operating on multiple rows.
+- Splitting work into multiple smaller transactions.
 
-Ba cách có ảnh hưởng khác nhau đến bộ nhớ, thời gian giữ khóa, khả năng phục hồi và tính nguyên tử. Chọn MyBatis không quyết định thay những yếu tố này.
+The three approaches affect memory, lock hold duration, recoverability, and atomicity differently. Choosing MyBatis does not decide these factors for you.
 
-## 4. Ví dụ: API thống kê đơn hàng
+## 4. Example: Order Statistics API
 
-Giả sử một dịch vụ cần thống kê doanh thu theo khách hàng trong một khoảng thời gian. Kết quả gồm mã khách hàng, số đơn và tổng tiền. Đây là trường hợp tự nhiên để viết SQL tổng hợp rồi ánh xạ sang DTO.
+Suppose a service needs revenue statistics per customer over a time period. Results include customer ID, order count, and total amount. This is a natural case for writing aggregation SQL and mapping it to a DTO.
 
-Đối tượng kết quả Java:
+Java result object:
 
 ```java
 package example.orders;
@@ -162,7 +162,7 @@ public interface OrderReportMapper {
 }
 ```
 
-Mapper XML tương ứng:
+Corresponding Mapper XML:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -193,208 +193,208 @@ Mapper XML tương ứng:
 </mapper>
 ```
 
-Ví dụ minh họa cấu trúc ánh xạ, chưa phải một ứng dụng chạy độc lập. Để thực thi, cần có bảng `purchase_order`, cấu hình nguồn dữ liệu, đăng ký Mapper và các phụ thuộc MyBatis/JDBC tương thích. Cách ánh xạ thời gian phải phù hợp với kiểu cột và quy ước múi giờ của ứng dụng.
+The example illustrates mapping structure, not a standalone runnable application. To execute, the `purchase_order` table, data source configuration, Mapper registration, and compatible MyBatis/JDBC dependencies are required. Time mapping must match the column type and the application's time-zone conventions.
 
-Một số giả định cần làm rõ trước khi dùng trong sản phẩm:
+Several assumptions must be clarified before production use:
 
-- `from` và `to` bắt buộc có giá trị, đồng thời `from` phải nhỏ hơn `to`.
-- Khoảng thời gian dùng biên đầu bao gồm và biên cuối loại trừ để thuận tiện khi ghép các khoảng liên tiếp.
-- `total_amount` không rỗng và các giá trị được cộng có cùng đơn vị tiền tệ; nếu có nhiều loại tiền phải lọc hoặc nhóm thêm theo tiền tệ.
-- Khoảng thời gian và số khách hàng phải được giới hạn phù hợp; trả về `List` có thể tốn nhiều bộ nhớ nếu kết quả rất lớn.
+- `from` and `to` must be non-null, and `from` must be earlier than `to`.
+- The time interval uses an inclusive start and exclusive end to align consecutive intervals cleanly.
+- `total_amount` is non-null and summed values share the same currency; if multiple currencies exist, filter or group by currency as well.
+- Time range and customer count must be bounded appropriately; returning a `List` can consume significant memory if results are huge.
 
-Điểm phù hợp với MyBatis là câu SQL diễn đạt trực tiếp nhu cầu đọc. Nhóm nhìn rõ phép tổng hợp và có thể đo execution plan trên dữ liệu thực tế.
+What fits MyBatis is that the SQL directly expresses the read requirement. The team sees the aggregation clearly and can measure the execution plan on real data.
 
-Điểm phải tự chịu trách nhiệm là tính đúng của khoảng thời gian, quy tắc tính doanh thu, chỉ mục, giới hạn kết quả và các nhánh điều kiện. MyBatis không biết một đơn bị hủy có được tính vào doanh thu hay không.
+What you must take responsibility for is interval correctness, revenue calculation rules, indexes, result limits, and conditional branches. MyBatis does not know whether a cancelled order counts toward revenue.
 
-## 5. Những giới hạn cần cân nhắc
+## 5. Limitations to Consider
 
-### 5.1. Khối lượng SQL và ánh xạ có thể tăng nhanh
+### 5.1. SQL and Mapping Volume Can Grow Quickly
 
-Với nhiều bảng và chức năng CRUD đơn giản, nhóm có thể phải lặp lại các lệnh INSERT, SELECT, UPDATE và DELETE khá giống nhau. Khi thêm hoặc đổi một cột, cần kiểm tra các câu SQL và ánh xạ liên quan.
+With many tables and simple CRUD features, the team may have to repeat fairly similar INSERT, SELECT, UPDATE, and DELETE statements. When adding or renaming a column, related SQL statements and mappings must be checked.
 
-Công cụ sinh mã hoặc thư viện bổ trợ có thể giảm công việc này, nhưng đó là quyết định bổ sung. Không nên mặc định MyBatis lõi tự cung cấp toàn bộ chức năng của các công cụ mở rộng.
+Code generators or companion libraries can cut down this work, though that is an additional decision. Do not assume core MyBatis supplies all features of extension tools out of the box.
 
-Chi phí bảo trì còn bao gồm quy ước đặt tên, tổ chức Mapper, kiểm soát SQL trùng lặp và rà soát tương thích khi thay đổi schema.
+Maintenance cost also covers naming conventions, Mapper organization, controlling duplicate SQL, and compatibility checks when schemas change.
 
-### 5.2. Quản lý quan hệ đối tượng không tự động hoàn toàn
+### 5.2. Object Relationship Management Is Not Fully Automatic
 
-MyBatis hỗ trợ ánh xạ quan hệ qua `association`, `collection`, kết quả JOIN hoặc các truy vấn lồng. Tuy nhiên, nhóm phải chọn chiến lược tải dữ liệu và viết SQL phù hợp.
+MyBatis supports mapping relationships via `association`, `collection`, JOIN results, or nested queries. However, the team must choose the loading strategy and write the corresponding SQL.
 
-Ví dụ, trả về danh sách khách hàng rồi truy vấn đơn hàng cho từng khách có thể tạo một câu truy vấn ban đầu cộng thêm một câu cho mỗi khách. Dùng JOIN có thể giảm số lần truy cập nhưng lại làm số dòng trả về tăng do lặp dữ liệu phía cha.
+For instance, returning a list of customers and then querying orders per customer can create one initial query plus one per customer. Using a JOIN can cut round trips yet increase returned row counts due to parent-row duplication.
 
-Nếu nghiệp vụ thường xuyên thao tác trên đồ thị đối tượng lớn, kỳ vọng tự động theo dõi thay đổi, cascade và đồng bộ nhiều quan hệ, nên đánh giá một giải pháp ORM phù hợp. ORM cũng cần kiểm soát truy vấn và chiến lược tải dữ liệu; đây là sự khác nhau về mô hình làm việc, không phải bảo đảm rằng một công cụ luôn đơn giản hơn.
+If business logic frequently manipulates large object graphs and expects automatic change tracking, cascading, and multi-relationship synchronization, evaluate a suitable ORM solution. An ORM also requires controlling queries and fetch strategies; this is a difference in working model, not a guarantee that one tool is always simpler.
 
-### 5.3. Tính di động giữa các cơ sở dữ liệu phụ thuộc SQL
+### 5.3. Cross-Database Portability Depends on SQL
 
-Các câu SQL cơ bản có thể tương đối dễ chuyển. Những phần như phân trang, upsert, sinh khóa, kiểu JSON, khóa dòng và hàm xử lý thời gian có thể khác nhau giữa các hệ quản trị.
+Basic SQL statements can be relatively easy to port. Parts such as pagination, upserts, key generation, JSON types, row locking, and date/time functions can vary across DBMSs.
 
-MyBatis có cơ chế hỗ trợ lựa chọn câu lệnh theo cơ sở dữ liệu, nhưng việc đó không tự chuyển đổi mọi cú pháp hoặc ngữ nghĩa. Nhóm vẫn cần duy trì và kiểm thử các biến thể SQL.
+MyBatis provides mechanisms to select statements by database vendor, yet that does not automatically translate all syntax or semantics. The team still needs to maintain and test SQL variants.
 
-Nếu yêu cầu sản phẩm là hỗ trợ đồng thời nhiều hệ quản trị, hãy đưa chi phí này vào ước lượng ngay từ đầu. Việc có thể viết SQL riêng cho từng hệ là khả năng hỗ trợ, không phải tính di động miễn phí.
+If a product requirement is supporting multiple DBMSs concurrently, factor this cost into estimates from the beginning. Being able to write DBMS-specific SQL is a support feature, not free portability.
 
-### 5.4. SQL có lỗi thường chỉ lộ rõ khi đường thực thi được chạy
+### 5.4. Faulty SQL Often Surfaces Only When That Execution Path Runs
 
-Java có thể biên dịch thành công trong khi tên cột trong SQL bị sai. Một nhánh SQL động chỉ xuất hiện khi có đủ điều kiện đầu vào có thể chưa từng được chạy trong kiểm thử đơn giản.
+Java can compile cleanly while a column name in SQL is wrong. A dynamic SQL branch that only triggers under specific input conditions may never run in simple tests.
 
-Do đó, kiểm thử chỉ mock Mapper không đủ để chứng minh SQL đúng. Cần có kiểm thử tích hợp chạy các truy vấn quan trọng trên hệ quản trị mục tiêu, với schema và dữ liệu đại diện.
+Therefore, tests that only mock Mappers are insufficient to prove SQL correctness. Integration tests running critical queries against the target DBMS with representative schemas and data are needed.
 
-Cơ sở dữ liệu giả lập hoặc chạy trong bộ nhớ có thể hữu ích cho một số mục đích, nhưng không bảo đảm tái hiện đầy đủ cú pháp, kiểu dữ liệu, khóa và execution plan của môi trường triển khai.
+Mocked or in-memory databases can help for certain purposes, yet do not guarantee reproducing full syntax, data types, locking, and execution plans of the deployment environment.
 
-### 5.5. An toàn tham số cần được bảo vệ bằng thiết kế
+### 5.5. Parameter Safety Must Be Protected by Design
 
-Trong MyBatis, `#{value}` được dùng để liên kết giá trị tham số qua cơ chế prepared statement. `${value}` thay nội dung trực tiếp vào câu SQL và không nên nhận dữ liệu tùy ý từ người dùng.
+In MyBatis, `#{value}` binds parameter values via prepared statements. `${value}` substitutes content directly into SQL and must never receive arbitrary user input.
 
-Ví dụ, tên cột sắp xếp là một phần cấu trúc SQL, không phải giá trị có thể bind theo cách thông thường. Hãy ánh xạ lựa chọn của người dùng sang một tập tên cột cho phép, hoặc dùng các nhánh SQL chứa sẵn tên cột cố định.
+For example, a sort column name is part of SQL structure, not a value bindable the normal way. Map user choices to an allowlist of column names, or use SQL branches containing fixed column names.
 
-Tương tự, dùng tham số không tự giải quyết yêu cầu phân quyền dữ liệu. Nếu mỗi truy vấn phải giới hạn theo `tenant_id`, điều kiện đó cần xuất hiện trong thiết kế và được kiểm thử. Một SQL hợp lệ vẫn có thể trả về dữ liệu mà người gọi không được phép xem.
+Similarly, using parameters does not automatically solve data authorization requirements. If every query must be scoped by `tenant_id`, that condition must appear in the design and be tested. Syntactically valid SQL can still return data the caller is not permitted to see.
 
-### 5.6. Giao dịch và cạnh tranh cập nhật vẫn là trách nhiệm của ứng dụng
+### 5.6. Transactions and Concurrent Updates Remain Application Responsibilities
 
-MyBatis có thể tham gia quản lý giao dịch qua SqlSession hoặc qua tích hợp với Spring. Ranh giới giao dịch vẫn phải được đặt theo nghiệp vụ.
+MyBatis can participate in transaction management via `SqlSession` or Spring integration. Transaction boundaries must still be placed per business rules.
 
-Trong ứng dụng Spring Boot dùng MyBatis-Spring, các Mapper cần tham gia cùng nguồn dữ liệu và cơ chế giao dịch đã cấu hình. Không nên tự mở thêm một SqlSession độc lập giữa luồng nghiệp vụ rồi giả định mọi thao tác đều thuộc cùng giao dịch.
+In a Spring Boot app using MyBatis-Spring, Mappers must participate in the same configured data source and transaction mechanism. Do not open an independent `SqlSession` mid-flow and assume all operations belong to the same transaction.
 
-Các yêu cầu như cập nhật nguyên tử, kiểm tra phiên bản, xử lý deadlock hoặc thử lại có điều kiện đều cần thiết kế riêng. Ví dụ, nếu dùng optimistic locking bằng cột `version`, nhóm cần đưa điều kiện phiên bản vào UPDATE và kiểm tra số dòng bị ảnh hưởng. MyBatis lõi không tự suy ra quy tắc đó từ một thuộc tính Java tên là `version`.
+Requirements such as atomic updates, version checks, deadlock handling, or conditional retries require explicit design. For example, if using optimistic locking via a `version` column, the team must include the version condition in the UPDATE and check the affected row count. Core MyBatis does not infer that rule from a Java property named `version`.
 
-### 5.7. Cache không thay thế chiến lược nhất quán dữ liệu
+### 5.7. Caching Does Not Replace a Data Consistency Strategy
 
-MyBatis có local cache gắn với SqlSession và có thể cấu hình cache cấp hai. Những cơ chế này có phạm vi, điều kiện sử dụng và quy tắc làm mới riêng.
+MyBatis has a local cache tied to `SqlSession` and configurable second-level caching. These mechanisms have their own scopes, usage conditions, and invalidation rules.
 
-Không nên mặc định cache tự biết mọi thay đổi từ dịch vụ khác, job bên ngoài hoặc câu SQL chạy qua con đường khác. Đặc biệt, nhiều Mapper cùng đọc hoặc ghi một bảng có thể cần xem xét kỹ phạm vi cache và cơ chế vô hiệu hóa.
+Do not assume a cache automatically knows about changes from other services, external jobs, or SQL executed through other paths. In particular, multiple Mappers reading or writing the same table may require careful review of cache scopes and invalidation mechanisms.
 
-Trước khi bật cache, hãy xác định dữ liệu được phép cũ trong bao lâu, ai có thể cập nhật nó và cách quan sát vấn đề nhất quán. Ở phần định hướng, nguyên tắc quan trọng là chọn cache theo yêu cầu nghiệp vụ, không theo cảm giác rằng có cache thì mọi truy vấn sẽ tốt hơn.
+Before enabling caching, define how stale data is allowed to be, who can update it, and how consistency issues are observed. In the overview phase, the key rule is choosing caching based on business requirements, not on a gut feeling that caching makes every query better.
 
-### 5.8. Quyền kiểm soát SQL không bảo đảm hiệu năng
+### 5.8. Controlling SQL Does Not Guarantee Performance
 
-Một truy vấn thiếu chỉ mục, JOIN sai điều kiện, trả về quá nhiều cột hoặc phân trang sâu vẫn có thể chậm khi viết bằng MyBatis.
+A query missing an index, joining with wrong conditions, returning too many columns, or doing deep offset pagination can still be slow when written with MyBatis.
 
-Tương tự, batch không tự bảo đảm rằng mọi lỗi xuất hiện ngay ở lần gọi Mapper gây ra lỗi; lỗi có thể xuất hiện khi flush hoặc commit. Cách lấy số dòng ảnh hưởng và xử lý khóa sinh tự động cũng cần được kiểm tra theo JDBC driver và cấu hình thực tế.
+Likewise, batching does not guarantee errors surface immediately on the offending Mapper call; errors may appear at flush or commit time. Checking affected row counts and generated key handling must also be tested against the actual JDBC driver and configuration.
 
-Hiệu năng phải được đánh giá bằng dữ liệu: số câu SQL, lượng dữ liệu đọc, độ trễ, thời gian giữ kết nối, execution plan và hành vi khi có nhiều yêu cầu đồng thời.
+Performance must be evaluated with data: SQL count, data read volume, latency, connection hold time, execution plans, and behavior under concurrent requests.
 
-## 6. So sánh theo tiêu chí lựa chọn
+## 6. Comparison by Selection Criteria
 
-| Tiêu chí | MyBatis | JPA với một ORM như Hibernate | JDBC trực tiếp hoặc JdbcTemplate |
+| Criterion | MyBatis | JPA with an ORM like Hibernate | Raw JDBC or JdbcTemplate |
 | --- | --- | --- | --- |
-| Điểm khởi đầu thường gặp | SQL và cấu trúc kết quả | Mô hình thực thể và vòng đời đối tượng | SQL và thao tác JDBC |
-| Chủ động SQL | Trực tiếp trong Mapper | Có thể dùng truy vấn và native SQL; nhiều câu lệnh do ORM tạo | Trực tiếp |
-| Ánh xạ kết quả | Có cơ chế resultMap và TypeHandler | Ánh xạ thực thể; có các cách truy vấn DTO | Tự xử lý hoặc dùng RowMapper/cơ chế bổ trợ |
-| Theo dõi thay đổi đối tượng | Không có dirty checking theo mô hình persistence context | Có trong các điều kiện vòng đời và giao dịch tương ứng | Không có |
-| Công việc CRUD đơn giản | Thường cần viết hoặc sinh câu lệnh | Có nhiều khả năng tự động hóa theo thực thể | Thường cần viết câu lệnh và mã xử lý liên quan |
-| SQL đặc thù hệ quản trị | Dễ thể hiện trực tiếp; nhóm bảo trì khác biệt | Có thể dùng tính năng riêng hoặc native SQL | Dễ thể hiện trực tiếp; nhóm bảo trì khác biệt |
-| Trọng tâm kiểm thử | SQL, mapping, nhánh động, giao dịch | Mapping thực thể, truy vấn sinh ra, tải quan hệ, giao dịch | SQL, mapping thủ công, xử lý JDBC, giao dịch |
+| Common starting point | SQL and result structure | Entity model and object lifecycle | SQL and JDBC operations |
+| SQL control | Directly in Mapper | Queries and native SQL available; many statements generated by ORM | Direct |
+| Result mapping | Built-in resultMap and TypeHandler | Entity mapping; DTO query options | Manual or via RowMapper/helpers |
+| Object change tracking | No persistence-context dirty checking | Present under matching lifecycle and transaction conditions | None |
+| Simple CRUD tasks | Usually need to write or generate statements | Extensive entity-based automation | Usually need to write statements and related handling code |
+| DBMS-specific SQL | Easy to express directly; team maintains differences | Provider features or native SQL available | Easy to express directly; team maintains differences |
+| Testing focus | SQL, mapping, dynamic branches, transactions | Entity mapping, generated queries, relationship loading, transactions | SQL, manual mapping, JDBC handling, transactions |
 
-Bảng thể hiện khuynh hướng sử dụng, không phải ranh giới tuyệt đối. Ví dụ, JPA vẫn có thể phục vụ truy vấn báo cáo bằng native SQL; JdbcTemplate vẫn có thể được tổ chức thành một tầng truy cập dữ liệu rõ ràng. Lựa chọn nên xuất phát từ phần công việc chiếm nhiều thời gian và rủi ro nhất của ứng dụng.
+The table reflects typical tendencies, not absolute boundaries. For example, JPA can still serve reporting queries via native SQL; JdbcTemplate can still be organized into a clean data access layer. The choice should stem from the portion of work consuming the most time and carrying the most risk in the application.
 
-## 7. Khi nào nên cân nhắc phương án khác?
+## 7. When Should You Consider Another Option?
 
-### 7.1. CRUD chiếm ưu thế và mô hình thực thể tương đối ổn định
+### 7.1. CRUD Dominates and the Entity Model Is Fairly Stable
 
-Nếu phần lớn chức năng chỉ lưu, tìm và cập nhật thực thể với quan hệ quen thuộc, mức tự động hóa của một ORM có thể giảm đáng kể lượng SQL và ánh xạ cần duy trì.
+If most features merely save, find, and update entities with familiar relationships, an ORM's automation can substantially reduce the SQL and mappings to maintain.
 
-Hãy đánh giá dựa trên số lượng thao tác thực tế. Một vài báo cáo phức tạp chưa nhất thiết khiến toàn bộ hệ thống phải chuyển sang MyBatis.
+Evaluate based on actual operation counts. A few complex reports do not automatically force the entire system onto MyBatis.
 
-### 7.2. Lớp truy cập dữ liệu rất nhỏ
+### 7.2. The Data Access Layer Is Very Small
 
-Một công cụ nội bộ chỉ có vài câu SQL đơn giản có thể được phục vụ tốt bằng JDBC hoặc JdbcTemplate. Thêm MyBatis có thể chưa tạo đủ lợi ích để bù cho cấu hình và các quy ước mới.
+An internal utility with only a handful of simple SQL statements can be served well by JDBC or JdbcTemplate. Adding MyBatis may not provide enough benefit to offset new configuration and conventions.
 
-Ngược lại, khi số lượng ánh xạ và câu lệnh tăng, lợi ích tổ chức bằng Mapper có thể trở nên rõ ràng. Quy mô mã cần bảo trì quan trọng hơn số lượng người dùng của công cụ.
+Conversely, as the number of mappings and statements grows, the organizational benefits of Mappers can become clear. The scale of code to maintain matters more than the tool's user count.
 
-### 7.3. Cần luồng xử lý reactive xuyên suốt
+### 7.3. End-to-End Reactive Processing Is Required
 
-MyBatis thông thường làm việc trên JDBC, vốn có mô hình I/O blocking. Đưa lời gọi Mapper vào một pipeline reactive không tự biến truy cập cơ sở dữ liệu thành non-blocking.
+MyBatis normally operates over JDBC, which uses a blocking I/O model. Putting Mapper calls inside a reactive pipeline does not turn database access into non-blocking I/O.
 
-Nếu non-blocking là yêu cầu kiến trúc bắt buộc, hãy đánh giá giải pháp truy cập dữ liệu phù hợp với yêu cầu đó. Nếu chấp nhận JDBC blocking, cần thiết kế tài nguyên thực thi và giới hạn đồng thời tương ứng.
+If non-blocking is a mandatory architectural requirement, evaluate a data access solution suited to that requirement. If blocking JDBC is acceptable, design execution resources and concurrency limits accordingly.
 
-### 7.4. Chưa có khả năng kiểm thử SQL trên môi trường phù hợp
+### 7.4. Unable to Test SQL on a Suitable Environment Yet
 
-Nếu nhóm không có dữ liệu đại diện, không quan sát được câu SQL và không kiểm thử được các nhánh động, việc chọn một công cụ lấy SQL làm trung tâm sẽ đi kèm rủi ro khó kiểm soát.
+If the team lacks representative data, cannot observe SQL statements, and cannot test dynamic branches, adopting a SQL-centric tool carries hard-to-control risks.
 
-Đây có thể là lý do để đầu tư quy trình trước, thu hẹp phạm vi áp dụng hoặc chọn công cụ khác phù hợp hơn với năng lực hiện tại. Không có thư viện nào thay thế hoàn toàn việc kiểm thử truy cập dữ liệu.
+That may be a reason to invest in processes first, narrow adoption scope, or pick a tool better aligned with current capabilities. No library completely replaces testing data access.
 
-## 8. Ba tình huống ra quyết định
+## 8. Three Decision-Making Scenarios
 
-### Tình huống A: Cổng tra cứu giao dịch trên cơ sở dữ liệu có sẵn
+### Scenario A: Transaction Lookup Portal on an Existing Database
 
-Đặc điểm: nhiều bộ lọc, bảng do nhiều hệ thống cùng sử dụng, kết quả trả về DTO và yêu cầu tối ưu truy vấn cụ thể.
+Characteristics: many filters, tables shared by multiple systems, results returned as DTOs, and specific query tuning requirements.
 
-**Đánh giá:** MyBatis là ứng viên phù hợp. Nhóm cần chuẩn hóa tham số, giới hạn khoảng tra cứu, kiểm soát phân quyền dữ liệu và kiểm thử execution plan với dữ liệu đủ lớn. Nếu hệ thống khác cập nhật cùng bảng, cần đặc biệt thận trọng khi thiết kế cache.
+**Assessment:** MyBatis is a strong candidate. The team needs to standardize parameters, bound lookup ranges, enforce data authorization, and test execution plans on sufficiently large datasets. If other systems update the same tables, be especially cautious when designing caches.
 
-### Tình huống B: Ứng dụng quản lý danh mục mới, nhiều thao tác CRUD giống nhau
+### Scenario B: New Catalog Management App with Many Similar CRUD Operations
 
-Đặc điểm: mô hình dữ liệu đơn giản, ít truy vấn đặc thù và thời gian phát triển ban đầu là yếu tố quan trọng.
+Characteristics: simple data model, few specialized queries, and initial development speed matters.
 
-**Đánh giá:** Cần so sánh chi phí viết Mapper với mức tự động hóa của ORM hoặc giải pháp truy cập dữ liệu khác. MyBatis vẫn dùng được, nhưng quyền kiểm soát SQL có thể chưa phải lợi ích quyết định.
+**Assessment:** Compare the cost of writing Mappers against the automation of an ORM or another data access solution. MyBatis still works, yet SQL control might not be the decisive advantage here.
 
-### Tình huống C: Nhập nhiều bản ghi và cập nhật trạng thái liên quan
+### Scenario C: Bulk Record Import and Related Status Updates
 
-Đặc điểm: khối lượng ghi lớn, có ràng buộc dữ liệu và yêu cầu phục hồi khi lỗi giữa chừng.
+Characteristics: heavy write volume, data constraints, and mid-process failure recovery requirements.
 
-**Đánh giá:** MyBatis hỗ trợ triển khai SQL và batch, nhưng quyết định chính nằm ở đơn vị giao dịch, tính idempotent, kích thước lô và chiến lược xử lý lỗi. Nếu chia lô đồng nghĩa chia giao dịch, cần chấp nhận rõ khả năng một phần công việc đã commit trước khi phần sau thất bại.
+**Assessment:** MyBatis supports SQL and batch implementations, yet the core decisions lie in transaction unit size, idempotency, batch size, and error-handling strategy. If splitting batches means splitting transactions, explicitly accept the possibility that earlier chunks already committed when a later chunk fails.
 
-## 9. Kết hợp nhiều cách truy cập dữ liệu
+## 9. Combining Multiple Data Access Approaches
 
-Một ứng dụng có thể dùng ORM cho phần quản lý thực thể và MyBatis cho một số truy vấn đọc đặc thù. Cách kết hợp này có thể hữu ích khi ranh giới trách nhiệm rõ ràng.
+An application can use an ORM for entity management and MyBatis for specific read queries. This combination can be helpful when responsibility boundaries are clear.
 
-Trước khi áp dụng, cần trả lời:
+Before adopting it, answer:
 
-1. Hai cơ chế có tham gia đúng cùng giao dịch khi nghiệp vụ yêu cầu không?
-2. Nếu ORM đang giữ thay đổi chưa flush, truy vấn MyBatis có nhìn thấy dữ liệu đúng thời điểm không?
-3. Nếu MyBatis cập nhật dữ liệu, các đối tượng hoặc cache do ORM quản lý có bị cũ không?
-4. Nhóm có thể theo dõi tổng số câu SQL và truy nguyên đường ghi dữ liệu không?
+1. Do both mechanisms properly participate in the same transaction when business logic requires it?
+2. If the ORM holds unflushed changes, will a MyBatis query see the data at the right time?
+3. If MyBatis updates data, do objects or caches managed by the ORM become stale?
+4. Can the team trace total SQL counts and audit data write paths?
 
-Dùng hai công cụ làm tăng số trạng thái cần hiểu. Chỉ nên kết hợp khi lợi ích từ từng phần đủ rõ và nhóm có kiểm thử cho các điểm giao nhau, đặc biệt khi cả hai cùng ghi một bảng.
+Using two tools increases the number of states to understand. Combine them only when benefits from each side are clear enough and the team has tests for the intersection points, especially when both write to the same table.
 
-## 10. Cách đánh giá trước khi chốt công nghệ
+## 10. How to Evaluate Before Committing to a Technology
 
-Thay vì chỉ làm thử một câu SELECT đơn giản, hãy chọn một lát cắt đại diện cho hệ thống:
+Instead of trying just a simple SELECT, pick a representative vertical slice of the system:
 
-1. **Một truy vấn đọc khó:** có JOIN, bộ lọc và phân trang hoặc tổng hợp thực tế.
-2. **Một luồng ghi có giao dịch:** gồm ít nhất các thao tác cần thành công hoặc thất bại cùng nhau.
-3. **Một thay đổi schema:** thêm hoặc đổi một cột để quan sát số vị trí phải cập nhật.
-4. **Một tình huống lỗi:** dữ liệu vi phạm ràng buộc, cập nhật cạnh tranh hoặc lô ghi bị lỗi.
+1. **A hard read query:** with JOINs, filters, and realistic pagination or aggregation.
+2. **A transactional write flow:** containing at least operations that must succeed or fail together.
+3. **A schema change:** adding or renaming a column to observe how many places must be updated.
+4. **An error scenario:** data violating constraints, concurrent updates, or a failing write batch.
 
-Đánh giá các kết quả sau:
+Evaluate the following outcomes:
 
-| Câu hỏi | Bằng chứng nên thu thập |
+| Question | Evidence to collect |
 | --- | --- |
-| Có dễ hiểu và review không? | SQL, Mapper và mô hình kết quả có thể được người khác giải thích đúng |
-| Có đáp ứng hiệu năng không? | Số câu SQL, độ trễ và execution plan trên tập dữ liệu đại diện |
-| Thay đổi có tốn kém không? | Số ánh xạ, truy vấn và kiểm thử phải cập nhật khi schema đổi |
-| Giao dịch có đúng không? | Kiểm thử rollback và hành vi cập nhật cạnh tranh |
-| Có vận hành được không? | Khả năng quan sát lỗi SQL, thời gian truy vấn và tài nguyên kết nối |
-| Nhóm có làm chủ được không? | Nhiều thành viên có thể sửa và kiểm thử cùng một loại Mapper |
+| Is it easy to understand and review? | SQL, Mapper, and result model can be accurately explained by someone else |
+| Does it meet performance goals? | SQL counts, latency, and execution plans on representative datasets |
+| Are changes costly? | Number of mappings, queries, and tests updated when the schema changes |
+| Are transactions right? | Rollback tests and concurrent update behavior |
+| Is it operable? | Observability of SQL errors, query duration, and connection resources |
+| Can the team own it? | Multiple members can modify and test the same kind of Mapper |
 
-Không cần một thang điểm chung cho mọi dự án. Hãy xác định tiêu chí bắt buộc trước, rồi so sánh công cụ theo tiêu chí đó. Một giải pháp nhanh hơn một ít nhưng không đáp ứng yêu cầu giao dịch hoặc quá khó bảo trì có thể không phải lựa chọn phù hợp.
+No single universal scorecard fits every project. Define mandatory criteria first, then compare tools against those criteria. A slightly faster solution that fails transaction requirements or is too hard to maintain may not be the right choice.
 
-## 11. Những ngộ nhận nên tránh
+## 11. Misconceptions to Avoid
 
-**“MyBatis luôn nhanh hơn ORM.”** Hiệu năng phụ thuộc SQL thực thi, số lần truy cập, dữ liệu và cấu hình. Công cụ chỉ ảnh hưởng đến cách tạo và tổ chức những thao tác đó.
+**"MyBatis is always faster than ORM."** Performance depends on executed SQL, round trips, data, and configuration. The tool only affects how those operations are constructed and organized.
 
-**“Dùng MyBatis thì không cần hiểu JDBC.”** Kết nối, prepared statement, transaction, batch và driver vẫn ảnh hưởng trực tiếp đến hành vi ứng dụng.
+**"Using MyBatis means no need to understand JDBC."** Connections, prepared statements, transactions, batching, and drivers still directly affect application behavior.
 
-**“Tự viết SQL thì không gặp N+1.”** Truy vấn lồng, tải quan hệ và vòng lặp gọi Mapper vẫn có thể tạo nhiều lần truy cập không cần thiết.
+**"Writing SQL yourself avoids N+1."** Nested queries, relationship loading, and loops calling Mappers can still generate many unnecessary round trips.
 
-**“Spring Boot xử lý tự động mọi vấn đề giao dịch.”** Tích hợp giúp cấu hình và phối hợp tài nguyên, còn ranh giới nghiệp vụ, cấu hình nguồn dữ liệu và điều kiện rollback vẫn cần được thiết kế đúng.
+**"Spring Boot handles all transaction issues automatically."** Integration helps configure and coordinate resources, while business boundaries, data source configuration, and rollback conditions must still be designed properly.
 
-**“Bật cache là bước tối ưu mặc định.”** Cache chỉ phù hợp khi phạm vi và yêu cầu nhất quán dữ liệu đã được hiểu rõ.
+**"Enabling cache is a default optimization step."** Caching is appropriate only when scope and data consistency requirements are well understood.
 
-**“SQL động giải quyết mọi biến thể truy vấn.”** Nhiều nhánh có thể làm câu lệnh khó đọc, khó kiểm thử và có execution plan khác nhau. Đôi khi tách thành một số truy vấn có mục đích rõ ràng sẽ dễ bảo trì hơn.
+**"Dynamic SQL solves all query variants."** Too many branches can make statements hard to read, hard to test, and produce different execution plans. Sometimes splitting into focused queries with clear purposes is easier to maintain.
 
-## 12. Tự kiểm tra khả năng lựa chọn
+## 12. Self-Check on Decision-Making Ability
 
-1. Một API chỉ cần năm cột từ sáu bảng, trong khi mô hình thực thể có rất nhiều quan hệ. Vì sao MyBatis có thể phù hợp?
-2. Nếu nhóm muốn sửa đối tượng Java rồi hệ thống tự phát hiện các thuộc tính thay đổi để ghi xuống cơ sở dữ liệu, cần cân nhắc điều gì trước khi chọn MyBatis?
-3. Vì sao một câu SQL chạy đúng trên cơ sở dữ liệu kiểm thử trong bộ nhớ chưa đủ để bảo đảm chạy đúng trên môi trường triển khai?
-4. Khi một job bên ngoài cập nhật bảng được Mapper đọc, câu hỏi nào cần đặt ra trước khi bật cache cấp hai?
-5. Tại sao xử lý batch cần được đánh giá cùng kích thước giao dịch và cách phục hồi khi lỗi?
+1. An API needs only five columns from six tables, while the entity model has extensive relationships. Why might MyBatis fit?
+2. If the team wants to mutate Java objects and have the system auto-detect changed properties to write to the database, what must be considered before choosing MyBatis?
+3. Why is a SQL statement running fine on an in-memory test database insufficient to guarantee it runs properly in production?
+4. When an external job updates a table read by a Mapper, what questions must be asked before enabling second-level cache?
+5. Why must batch processing be evaluated alongside transaction size and error recovery?
 
-**Gợi ý trả lời:**
+**Answer Hints:**
 
-1. Có thể thiết kế SQL đúng nhu cầu và ánh xạ trực tiếp sang DTO, đồng thời kiểm soát tập cột và số lần truy cập. Vẫn phải kiểm tra số dòng và execution plan.
-2. MyBatis không có dirty checking theo mô hình persistence context; ứng dụng cần gọi lệnh ghi tường minh hoặc chọn giải pháp quản lý vòng đời đối tượng phù hợp.
-3. Cú pháp, kiểu dữ liệu, cách khóa và bộ tối ưu có thể khác. Cần kiểm thử tích hợp với hệ quản trị mục tiêu cho các hành vi quan trọng.
-4. Ai vô hiệu hóa dữ liệu cũ, mức độ cũ nào được chấp nhận và các đường cập nhật có nằm trong phạm vi quản lý của cache không?
-5. Batch ảnh hưởng cách gửi và thực thi câu lệnh; giao dịch quyết định tính nguyên tử. Nếu flush hoặc commit thất bại, cần biết dữ liệu nào đã được chấp nhận và cách chạy lại an toàn.
+1. You can design SQL matching the exact need and map directly to a DTO while controlling columns and round trips. Row counts and execution plans still need verification.
+2. MyBatis lacks persistence-context dirty checking; the application must call explicit write commands or choose a suitable object-lifecycle management solution.
+3. Syntax, data types, locking, and optimizers can differ. Integration tests against the target DBMS are needed for critical behaviors.
+4. Who invalidates stale data, how much staleness is acceptable, and are all update paths within the cache's management scope?
+5. Batching affects how statements are sent and executed; transactions define atomicity. If flush or commit fails, you need to know which data was accepted and how to rerun safely.
 
-Quyết định chọn MyBatis có cơ sở khi nhóm cần chủ động SQL, có khả năng kiểm thử và tối ưu truy vấn, đồng thời chấp nhận quản lý tường minh các câu lệnh và ánh xạ. Bước tiếp theo là học các cơ chế Mapper, SqlSession và resultMap trong mối liên hệ với những trách nhiệm đó.
+Choosing MyBatis is well grounded when the team needs active SQL control, has the ability to test and optimize queries, and accepts explicitly managing statements and mappings. The next step is learning Mapper, `SqlSession`, and `resultMap` mechanics in relation to those responsibilities.

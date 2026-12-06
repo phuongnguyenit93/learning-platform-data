@@ -1,25 +1,25 @@
-# EnumOrdinalTypeHandler và rủi ro khi thay đổi thứ tự enum
+# EnumOrdinalTypeHandler and Risks When Reordering Enums
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách ánh xạ tham số, kết quả về Java. Với enum, TypeHandler quyết định giá trị nào được lưu và cách dựng lại hằng enum khi đọc. `EnumOrdinalTypeHandler` dùng vị trí khai báo của hằng enum, thông qua `ordinal()`, làm giá trị số lưu trữ.
+In MYBATIS, the application proactively writes SQL and declares how parameters and results map to Java. For enums, TypeHandler decides which value gets stored and how the enum constant is reconstructed when reading. `EnumOrdinalTypeHandler` uses the enum constant's declaration position, via `ordinal()`, as the stored numeric value.
 
-Cách này tạo một hợp đồng quan trọng: thứ tự khai báo enum trở thành một phần ý nghĩa của dữ liệu đã lưu. Đổi thứ tự hoặc chèn hằng vào giữa có thể khiến một số nguyên cũ được đọc thành một trạng thái khác mà SQL không báo lỗi.
+This creates a critical contract: the declaration order of the enum becomes part of the meaning of stored data. Reordering or inserting a constant in the middle can cause an old integer to be read back as a different status without SQL reporting any error.
 
-Bài học thuộc chương **TypeHandler**, tập trung vào cơ chế ordinal, các kiểu thay đổi gây rủi ro, cấu hình Mapper và cách kiểm chứng tính tương thích giữa các phiên bản. Nội dung cũng liên quan đến migration, giao dịch và triển khai ứng dụng Java hoặc Spring Boot có nhiều phiên bản cùng hoạt động.
+This lesson belongs to the **TypeHandler** chapter and focuses on the ordinal mechanism, risky change patterns, Mapper configuration, and how to verify cross-version compatibility. The content also touches on migrations, transactions, and deploying Java or Spring Boot applications with multiple versions running concurrently.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `EnumOrdinalTypeHandler` ghi và đọc enum như thế nào.
-- Phân biệt ordinal với tên, mã nghiệp vụ và nhãn hiển thị.
-- Cấu hình handler tại một ánh xạ cụ thể hoặc đăng ký cho một enum.
-- Phân tích hậu quả của chèn, đổi chỗ, xóa và nối thêm hằng enum.
-- Viết kiểm tra dữ liệu cũ thay vì chỉ ghi–đọc trong cùng một phiên bản.
-- Lập kế hoạch chuyển sang một biểu diễn ổn định khi cần.
+- Explain how `EnumOrdinalTypeHandler` writes and reads enums.
+- Distinguish `ordinal` from name, business code, and display label.
+- Configure the handler at a specific mapping or register it for an enum.
+- Analyze the consequences of inserting, swapping, removing, and appending enum constants.
+- Write checks against legacy data instead of only writing and reading within the same version.
+- Plan a migration to a stable representation when needed.
 
-## 2. Ordinal là vị trí bắt đầu từ 0
+## 2. Ordinal Is a Zero-Based Position
 
-Một enum:
+An enum:
 
 ```java
 package com.example.order;
@@ -31,51 +31,51 @@ public enum OrderStatus {
 }
 ```
 
-Có bảng vị trí:
+Has the position table:
 
-| Hằng enum | ordinal() |
+| Enum Constant | `ordinal()` |
 | --- | --- |
 | `CREATED` | 0 |
 | `PAID` | 1 |
 | `CANCELLED` | 2 |
 
-`ordinal()` không được tính từ tên, không phải một mã trạng thái do bạn khai báo và không bắt đầu từ 1.
+`ordinal()` is not computed from the name, is not a declared status code, and does not start at 1.
 
-Ví dụ:
+For example:
 
 ```java
 System.out.println(OrderStatus.PAID.ordinal()); // 1
 ```
 
-Nếu enum còn có constructor và thuộc tính `code`, `EnumOrdinalTypeHandler` không tự chuyển sang dùng `code`. Nó vẫn dựa trên vị trí của hằng.
+Even if the enum has a constructor and a `code` property, `EnumOrdinalTypeHandler` does not switch to using `code`. It still relies on constant position.
 
-## 3. Handler dùng số đó theo hai chiều
+## 3. How the Handler Uses That Number in Both Directions
 
-Luồng ghi khái quát:
+Overview of the write flow:
 
 ```text
 OrderStatus.PAID
     → ordinal() = 1
-    → truyền số nguyên qua JDBC
-    → cột lưu giá trị 1
+    → pass integer through JDBC
+    → column stores value 1
 ```
 
-Luồng đọc khái quát:
+Overview of the read flow:
 
 ```text
-Cột có giá trị 1
-    → đọc số nguyên qua JDBC
-    → chọn hằng tại vị trí 1 trong enum hiện được nạp
-    → OrderStatus.PAID trong phiên bản ban đầu
+Column has value 1
+    → read integer through JDBC
+    → pick constant at position 1 in currently loaded enum
+    → OrderStatus.PAID in the original version
 ```
 
-Điểm quyết định nằm ở chữ **phiên bản hiện được nạp**. Dữ liệu số 1 không chứa thông tin rằng lúc ghi nó có tên PAID.
+The decisive point lies in the phrase **currently loaded version**. The numeric value `1` carries no information that it was named `PAID` when written.
 
-Với giá trị không nằm trong miền ordinal của enum đang dùng, handler không có một hằng hợp lệ để trả về và thao tác đọc có thể thất bại với lỗi được MyBatis bọc theo đường thực thi.
+For a value outside the ordinal range of the enum in use, the handler has no valid constant to return and the read operation can fail with an exception wrapped by MyBatis along the execution path.
 
-Ngược lại, một số vẫn nằm trong miền nhưng đã đổi ý nghĩa có thể được đọc thành công. Đây là loại lỗi khó nhận biết hơn vì cấu trúc SQL, kiểu JDBC và ràng buộc số đều có thể vẫn hợp lệ.
+Conversely, a number that stays within range yet changed meaning can be read successfully. This is a subtler bug because SQL structure, JDBC types, and numeric constraints can all remain valid.
 
-## 4. Ví dụ hoàn chỉnh với cấu hình tường minh
+## 4. Complete Example with Explicit Configuration
 
 ### 4.1. Schema
 
@@ -88,7 +88,7 @@ CREATE TABLE purchase_order (
 );
 ```
 
-Tên `status_ordinal` làm rõ cột đang lưu vị trí, không phải một mã số nghiệp vụ tùy ý. Ràng buộc CHECK giới hạn miền số của phiên bản minh họa, nhưng không biết tên hằng Java tương ứng.
+The name `status_ordinal` makes clear the column stores position rather than an arbitrary business code number. The `CHECK` constraint bounds the numeric domain of the illustrative version, yet knows nothing of Java constant names.
 
 ### 4.2. JavaBean
 
@@ -174,13 +174,13 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Handler được chỉ định cho cả ghi và đọc. `javaType` trong ánh xạ đọc công bố enum cần được dựng từ số nguyên.
+The handler is specified for both writes and reads. `javaType` in the read mapping declares the enum to construct from the integer.
 
-Đối tượng đầu vào JavaBean có thuộc tính `status` kiểu cụ thể giúp MyBatis xác định loại enum. Với các cấu trúc tham số không thể suy ra kiểu rõ, chẳng hạn Map chứa giá trị null, cần công bố kiểu Java phù hợp thay vì giả định handler tự biết mọi enum.
+A JavaBean input object with a concretely typed `status` property helps MyBatis determine the enum class. For parameter structures where the type cannot be clearly inferred, such as a `Map` containing a null value, declare the Java type explicitly instead of assuming the handler knows every enum automatically.
 
-Id được phía gọi cung cấp trong ví dụ. Các thuộc tính bắt buộc cần được kiểm tra trước khi gọi Mapper.
+IDs are supplied by the caller in the example. Required properties must be validated before calling the Mapper.
 
-### 4.5. Giá trị thật được lưu
+### 4.5. Actual stored value
 
 ```java
 OrderRecord order = new OrderRecord();
@@ -191,7 +191,7 @@ order.setStatus(OrderStatus.PAID);
 mapper.insert(order);
 ```
 
-Dòng lưu trữ:
+Stored row:
 
 ```text
 id = 100
@@ -199,11 +199,11 @@ order_number = ORD-100
 status_ordinal = 1
 ```
 
-Nếu nhìn trực tiếp cơ sở dữ liệu, cần bảng hợp đồng để hiểu số 1 mang nghĩa PAID. Tên enum không đi cùng số trong cột này.
+Looking directly at the database requires the contract table to know that 1 means `PAID`. The enum name is not stored alongside the number in this column.
 
-## 5. Các cách đăng ký và phạm vi ảnh hưởng
+## 5. Registration Methods and Impact Scope
 
-Thay cho khai báo cục bộ ở từng điểm, có thể đăng ký cho một enum trong cấu hình MyBatis:
+Instead of local declarations at every point, you can register for one enum in the MyBatis configuration:
 
 ```xml
 <typeHandlers>
@@ -213,9 +213,9 @@ Thay cho khai báo cục bộ ở từng điểm, có thể đăng ký cho một
 </typeHandlers>
 ```
 
-Khi dựa vào đăng ký, những ánh xạ thích hợp có thể chọn handler theo kiểu Java. Vẫn cần kiểm tra cách từng statement được cấu hình, đặc biệt nếu có ánh xạ cục bộ ghi đè hoặc những đường đọc/ghi dùng kiểu khác.
+When relying on registration, suitable mappings can pick the handler by Java type. Still inspect how each statement is configured, especially if local overrides exist or other read/write paths use different types.
 
-Một cấu hình toàn cục còn có thể chọn handler mặc định cho enum:
+A global configuration can also set the default handler for enums:
 
 ```xml
 <settings>
@@ -224,15 +224,15 @@ Một cấu hình toàn cục còn có thể chọn handler mặc định cho en
 </settings>
 ```
 
-Hai ví dụ trên là những lựa chọn cấu hình có phạm vi khác nhau, không phải các bước bắt buộc phải bật cùng lúc.
+The two snippets above are configuration options with different scopes, not mandatory steps to enable together.
 
-Đổi handler mặc định toàn cục có thể tác động tới nhiều enum và nhiều cột đang lưu tên hoặc mã theo hợp đồng khác. Không dùng thay đổi toàn cục để sửa riêng một thuộc tính mà chưa đánh giá các Mapper còn lại.
+Changing the global default handler can affect many enums and columns storing names or codes under different contracts. Do not use a global change just to fix a single property without evaluating all other Mappers.
 
-Trong cấu hình thông thường của MyBatis, `EnumTypeHandler` là cách xử lý enum dựa trên tên. `EnumOrdinalTypeHandler` là một lựa chọn riêng; chỉ đặt thuộc tính Java thành enum không có nghĩa cơ sở dữ liệu tự chuyển sang lưu ordinal.
+In standard MyBatis configuration, `EnumTypeHandler` is the name-based enum handler. `EnumOrdinalTypeHandler` is a separate choice; merely typing a Java property as an enum does not switch the database to storing ordinals.
 
-## 6. Chèn hằng ở giữa: lỗi có thể âm thầm
+## 6. Inserting a Constant in the Middle: Errors Can Be Silent
 
-Phiên bản ban đầu:
+Original version:
 
 ```java
 public enum OrderStatus {
@@ -242,7 +242,7 @@ public enum OrderStatus {
 }
 ```
 
-Một phiên bản mới thêm bước kiểm tra:
+A new version adds a review step:
 
 ```java
 public enum OrderStatus {
@@ -253,119 +253,119 @@ public enum OrderStatus {
 }
 ```
 
-Bảng đối chiếu dữ liệu đã lưu:
+Reconciliation table for previously stored data:
 
-| Giá trị DB cũ | Ý nghĩa khi được ghi | Phiên bản mới đọc thành |
+| Old DB Value | Meaning When Written | New Version Reads As |
 | --- | --- | --- |
-| 0 | CREATED | CREATED |
-| 1 | PAID | REVIEWING |
-| 2 | CANCELLED | PAID |
+| 0 | `CREATED` | `CREATED` |
+| 1 | `PAID` | `REVIEWING` |
+| 2 | `CANCELLED` | `PAID` |
 
-Các giá trị 0, 1, 2 vẫn là các ordinal hợp lệ của enum mới. Handler có thể đọc bình thường, nhưng đơn đã hủy bị hiểu thành đã thanh toán.
+Values 0, 1, and 2 remain valid ordinals of the new enum. The handler reads them cleanly, yet cancelled orders are interpreted as paid.
 
-CHECK `IN (0,1,2)` của schema cũ không phát hiện được sai nghĩa khi đọc các dòng này. Nếu mã mới ghi CANCELLED với ordinal 3, schema cũ có thể từ chối; việc nới CHECK cho phép số 3 cũng chưa sửa ý nghĩa các số cũ.
+The old schema's `CHECK (status_ordinal IN (0, 1, 2))` does not detect the semantic corruption when reading these rows. If new code writes `CANCELLED` with ordinal 3, the old schema may reject it; relaxing `CHECK` to permit 3 still leaves the old numbers' meanings broken.
 
-Một thay đổi enum tưởng nhỏ đã trở thành thay đổi định dạng dữ liệu.
+A seemingly minor enum edit has become a data-format change.
 
-## 7. Đổi chỗ, xóa và nối thêm có hậu quả khác nhau
+## 7. Swapping, Deleting, and Appending Have Different Consequences
 
-| Thay đổi | Điều có thể xảy ra với dữ liệu |
+| Change | What Can Happen to Data |
 | --- | --- |
-| Đổi chỗ hai hằng | Các số liên quan đổi nghĩa dù vẫn trong miền hợp lệ |
-| Chèn hằng vào đầu/giữa | Những vị trí sau điểm chèn bị dịch |
-| Xóa hằng ở giữa | Một số giá trị đổi nghĩa, một số có thể ra ngoài miền |
-| Xóa hằng cuối | Những dòng lưu ordinal cuối không còn hằng để đọc |
-| Nối thêm hằng cuối | Giá trị cũ giữ vị trí, nhưng giá trị mới có thể không đọc được ở phiên bản cũ |
-| Đổi tên hằng, giữ nguyên vị trí | Ordinal không đổi; vẫn cần đánh giá ý nghĩa và các hợp đồng khác |
+| Swap two constants | Affected numbers swap meaning while staying in valid range |
+| Insert constant at start/middle | Positions after the insertion point shift |
+| Delete constant in middle | Some values shift meaning; some may fall out of range |
+| Delete last constant | Rows holding the final ordinal lose any constant to map to |
+| Append constant at end | Old values keep positions, yet new values may be unreadable by older versions |
+| Rename constant, keep position | Ordinal stays unchanged; still evaluate semantics and other contracts |
 
-### 7.1. Xóa ở giữa có thể vừa sai nghĩa vừa báo lỗi
+### 7.1. Deleting in the middle can both corrupt meaning and throw errors
 
-Ban đầu `CREATED, PAID, CANCELLED`, sau đó xóa PAID để còn `CREATED, CANCELLED`:
-
-```text
-DB 1 trước là PAID → giờ thành CANCELLED.
-DB 2 trước là CANCELLED → không còn vị trí 2.
-```
-
-Không có một kiểu lỗi duy nhất cho mọi dòng sau thay đổi.
-
-### 7.2. Nối thêm cuối chưa bảo đảm tương thích hai chiều
-
-Thêm SHIPPED ở cuối giữ các ordinal 0, 1, 2 cũ. Mã mới đọc dữ liệu cũ có thể phù hợp về vị trí.
-
-Nhưng nếu mã mới ghi ordinal 3, một instance cũ chỉ có ba hằng không có cách đọc vị trí đó. Rolling deployment, tác vụ nền, consumer hoặc phiên bản rollback vẫn có thể gặp lỗi.
-
-Vì vậy, “thêm cuối không đổi dữ liệu cũ” không đồng nghĩa “toàn bộ hệ thống tương thích mọi phiên bản”.
-
-### 7.3. Đổi tên không thay ordinal nhưng có thể đổi ý nghĩa
-
-Ordinal giữ nguyên không chứng minh trạng thái nghiệp vụ giữ nguyên. Đổi PAID thành một tên khác nhưng đồng thời đổi cách xử lý trạng thái có thể là một migration ngữ nghĩa dù số không đổi.
-
-Ngoài ra, JSON, message, log hoặc API có thể dùng tên enum. Một thay đổi an toàn với cột ordinal chưa chắc an toàn với những hợp đồng đó.
-
-## 8. Rủi ro khi nhiều phiên bản cùng hoạt động
-
-Giả sử phiên bản A dùng bảng vị trí cũ, phiên bản B dùng bảng có REVIEWING ở giữa.
+Initially `CREATED, PAID, CANCELLED`, then removing `PAID` leaves `CREATED, CANCELLED`:
 
 ```text
-Phiên bản A ghi PAID = 1.
-Phiên bản B đọc 1 thành REVIEWING.
-
-Phiên bản B ghi PAID = 2.
-Phiên bản A đọc 2 thành CANCELLED.
+DB 1 previously PAID → now becomes CANCELLED.
+DB 2 previously CANCELLED → position 2 no longer exists.
 ```
 
-Cả hai đều có thể chạy SQL thành công. Một giao dịch chỉ bảo đảm các thao tác của nó theo cơ chế DB; nó không khiến hai tiến trình Java thống nhất lại bảng ordinal đang khác nhau.
+There is not even a single uniform failure mode across rows after the change.
 
-Cũng không giải quyết bằng cách xóa cache đơn thuần. Cache có thể là một khía cạnh cần xử lý sau thay đổi dữ liệu, nhưng sai hợp đồng lưu–đọc vẫn tồn tại dù đọc trực tiếp từ DB.
+### 7.2. Appending at the end does not guarantee bidirectional compatibility
 
-Trước khi thay đổi định dạng, cần xác định các thành phần đọc/ghi:
+Adding `SHIPPED` at the end preserves old ordinals 0, 1, and 2. New code reading old data matches by position.
 
-- Các instance ứng dụng còn chạy phiên bản cũ.
-- Tác vụ batch, cron và công cụ vận hành.
-- Dịch vụ hoặc consumer khác cùng dùng dữ liệu.
-- Script báo cáo, import/export và dữ liệu khôi phục.
-- Khả năng rollback ứng dụng sau khi dữ liệu mới đã được ghi.
+However, if new code writes ordinal 3, an older instance with only three constants has no way to read that position. Rolling deployments, background jobs, consumers, or rolled-back versions can still fail.
 
-Ordinal là một phần hợp đồng lưu trữ chung, không chỉ chi tiết riêng trong một file enum.
+Thus, "appending at the end does not alter old data" does not equal "the entire system is compatible across all versions."
 
-## 9. Giá trị ngoài miền và null
+### 7.3. Renaming leaves ordinal unchanged yet may alter meaning
 
-### 9.1. Số không có hằng tương ứng
+An unchanged ordinal does not prove the business state stayed the same. Renaming `PAID` to another name while also changing how the status is handled can be a semantic migration even though the number did not change.
 
-Nếu enum hiện có ba hằng, những số như -1 hoặc 99 không có vị trí hợp lệ. Handler không nên được kỳ vọng tự tìm một trạng thái gần nhất.
+In addition, JSON, messages, logs, or APIs may use the enum name. A change safe for an ordinal column is not necessarily safe for those contracts.
 
-Một lỗi đọc rõ ràng thường dễ chẩn đoán hơn việc im lặng đổi mã không nhận diện thành một trạng thái có hành vi nghiệp vụ mạnh như PAID.
+## 8. Risks When Multiple Versions Run Concurrently
 
-Tuy nhiên, không dựa vào lỗi ngoài miền như một cơ chế bảo vệ đầy đủ: số 1 có thể vẫn hợp lệ nhưng đã sai ý nghĩa sau khi đổi thứ tự.
-
-### 9.2. Null không phải ordinal 0
-
-Với cột nullable, SQL NULL cần được phân biệt với số 0 đại diện cho hằng đầu tiên. Khi đọc số nguyên qua JDBC, kiểm tra trạng thái null là phần quan trọng của handler; không tự viết một bộ chuyển đổi chỉ dùng `getInt()` rồi luôn lấy phần tử vị trí 0 cho giá trị null.
-
-Khi ghi null, `jdbcType=INTEGER` có thể giúp driver biết kiểu null của cột. Cột NOT NULL trong ví dụ vẫn cần validation/ràng buộc; handler không vượt qua schema.
-
-Không dùng CREATED làm giá trị thay thế cho mọi null hoặc mã sai nếu nghiệp vụ cần phân biệt chưa có trạng thái với trạng thái thật.
-
-## 10. Vì sao một test ghi–đọc cùng phiên bản có thể bỏ sót lỗi?
-
-Sau khi chèn REVIEWING, mã mới có thể:
+Suppose version A uses the old position table and version B uses the table with `REVIEWING` in the middle.
 
 ```text
-Ghi PAID → 2.
-Đọc lại 2 → PAID.
+Version A writes PAID = 1.
+Version B reads 1 as REVIEWING.
+
+Version B writes PAID = 2.
+Version A reads 2 as CANCELLED.
 ```
 
-Test round-trip vượt qua vì cả chiều ghi và đọc cùng dùng bảng ordinal mới. Nhưng dữ liệu cũ có `2 = CANCELLED` vẫn bị đọc thành PAID.
+Both can run SQL successfully. A transaction only ensures its operations according to DB mechanics; it does not reconcile two Java processes operating with mismatched ordinal tables.
 
-Do đó cần hai nhóm kiểm tra:
+Nor can this be fixed by simply clearing a cache. Caching may be an aspect to manage after data changes, yet the write–read contract mismatch persists even when reading straight from the DB.
 
-| Nhóm | Bảo vệ điều gì? |
+Before changing formats, identify all readers and writers:
+
+- Application instances still running the old version.
+- Batch jobs, crons, and operational tools.
+- Other services or consumers sharing the data.
+- Reporting scripts, import/export, and backup restoration data.
+- Ability to roll back the application after new data has been written.
+
+Ordinal is part of a shared storage contract, not just a private detail inside one enum file.
+
+## 9. Out-of-Range Values and Null
+
+### 9.1. Numbers without a matching constant
+
+If the current enum has three constants, numbers such as -1 or 99 have no valid position. The handler should not be expected to find a closest status.
+
+A clear read error is usually far easier to diagnose than silently converting an unrecognized code into a status with strong business consequences like `PAID`.
+
+However, do not rely on out-of-range errors as full protection: number 1 may stay within range while having changed meaning after reordering.
+
+### 9.2. Null is not ordinal 0
+
+For nullable columns, SQL NULL must be distinguished from 0 representing the first constant. When reading integers over JDBC, checking null state is a vital part of the handler; never write a converter that calls `getInt()` and blindly takes index 0 for a null value.
+
+When writing null, `jdbcType=INTEGER` helps tell the driver the column's null type. `NOT NULL` columns in the example still require validation/constraints; the handler does not bypass the schema.
+
+Do not use `CREATED` as a fallback for every null or invalid code if business logic must distinguish an unset status from a real status.
+
+## 10. Why Can a Same-Version Write–Read Test Miss the Bug?
+
+After inserting `REVIEWING`, the new code can:
+
+```text
+Write PAID → 2.
+Read back 2 → PAID.
+```
+
+The round-trip test passes because both write and read sides use the new ordinal table. Yet legacy data with `2 = CANCELLED` is still misread as `PAID`.
+
+Therefore, two test groups are needed:
+
+| Group | What Does It Protect? |
 | --- | --- |
-| Ghi–đọc trong phiên bản hiện tại | Hai chiều handler và JDBC/schema hoạt động cùng nhau |
-| Đọc fixture số đã lưu theo hợp đồng cũ | Ý nghĩa dữ liệu qua thời gian không bị đổi ngoài ý muốn |
+| Write–read in current version | Both handler directions and JDBC/schema work together |
+| Reading fixed numeric fixtures per old contract | Data meaning over time does not shift unexpectedly |
 
-Một fixture độc lập với enum hiện tại:
+A fixture independent of the current enum:
 
 ```sql
 INSERT INTO purchase_order (id, order_number, status_ordinal)
@@ -378,7 +378,7 @@ INSERT INTO purchase_order (id, order_number, status_ordinal)
 VALUES (102, 'ORD-102', 2);
 ```
 
-Những kỳ vọng theo hợp đồng cũ:
+Expectations per old contract:
 
 ```java
 assertEquals(OrderStatus.CREATED, mapper.findById(100L).getStatus());
@@ -386,15 +386,15 @@ assertEquals(OrderStatus.PAID, mapper.findById(101L).getStatus());
 assertEquals(OrderStatus.CANCELLED, mapper.findById(102L).getStatus());
 ```
 
-Các hàm assert thuộc framework kiểm thử, giả định Mapper và fixture đã được chuẩn bị. Nếu fixture cũng gọi `.ordinal()` của enum mới để sinh số, nó lại thay đổi theo mã và có thể che chính lỗi cần phát hiện.
+Assertions come from the test framework, assuming Mapper and fixtures are prepared. If the fixture itself calls `.ordinal()` on the new enum to generate numbers, it shifts along with the code and hides the exact bug it needs to catch.
 
-Nếu ordinal đang là hợp đồng phải giữ, các assertion vị trí như `PAID.ordinal() == 1` còn có thể là một chốt phát hiện đổi định dạng sớm. Con số ở đây có ý nghĩa lưu trữ bên ngoài mã Java, không chỉ kiểm tra một chi tiết ngẫu nhiên của triển khai.
+When ordinal is a contract that must be preserved, position assertions such as `PAID.ordinal() == 1` can also serve as an early guard against format drift. Here the number has external storage meaning beyond Java code, rather than testing an accidental implementation detail.
 
-## 11. Các biểu diễn thay thế và đánh đổi
+## 11. Alternative Representations and Trade-offs
 
-### 11.1. Lưu tên bằng EnumTypeHandler
+### 11.1. Storing names with EnumTypeHandler
 
-Một cột chuỗi có thể lưu:
+A string column can store:
 
 ```text
 CREATED
@@ -402,13 +402,13 @@ PAID
 CANCELLED
 ```
 
-Đổi thứ tự khai báo không đổi tên lưu trữ. Người vận hành cũng có thể đọc ý nghĩa dễ hơn so với 0, 1, 2.
+Reordering declarations does not change the stored name. Operators can also read the meaning more easily than 0, 1, 2.
 
-Tuy nhiên, đổi tên hằng hoặc bỏ tên cũ vẫn là thay đổi hợp đồng dữ liệu nếu dùng tên làm biểu diễn. Không có handler nào tự làm mọi thay đổi enum tương thích.
+However, renaming or removing old constants still changes the data contract when names are the representation. No handler automatically makes every enum change compatible.
 
-### 11.2. Dùng mã ổn định do nghiệp vụ công bố
+### 11.2. Using business-published stable codes
 
-Một enum khác có thể tách mã khỏi vị trí:
+Another enum can decouple codes from positions:
 
 ```java
 public enum StableOrderStatus {
@@ -433,47 +433,47 @@ public enum StableOrderStatus {
             case 90: return CANCELLED;
             default:
                 throw new IllegalArgumentException(
-                    "Mã trạng thái không nhận diện: " + code
+                    "Unrecognized status code: " + code
                 );
         }
     }
 }
 ```
 
-Một TypeHandler cho chiến lược này phải ghi `getDatabaseCode()` và đọc bằng bảng tra mã tương ứng. Dùng `EnumOrdinalTypeHandler` với enum có field databaseCode vẫn lưu ordinal 0, 1, 2; nó không tự biết getter mã.
+A TypeHandler for this strategy must write `getDatabaseCode()` and read via the corresponding lookup table. Using `EnumOrdinalTypeHandler` on an enum with a `databaseCode` field still stores ordinals 0, 1, 2; it does not automatically know about the code getter.
 
-Mã ổn định cho phép sắp xếp lại source mà không đổi số lưu. Nhưng mã đã công bố vẫn cần được quản lý: không tái dùng số cũ cho nghĩa khác, không khai báo trùng và có chính sách cho mã không nhận diện/null.
+Stable codes allow reordering source code without changing stored numbers. Still, published codes must be governed: never reuse old numbers for new meanings, forbid duplicates, and define a policy for unrecognized/null codes.
 
-### 11.3. Bảng trạng thái và khóa ngoại
+### 11.3. Status tables and foreign keys
 
-Nếu trạng thái có metadata hoặc cần được quản lý như dữ liệu, có thể có bảng mã với khóa ổn định. Mô hình Java cần phản ánh yêu cầu thực tế; không phải mọi tập trạng thái có thể thay đổi bằng dữ liệu đều nên bị đóng cứng thành enum.
+If statuses carry metadata or must be managed as data, a lookup table with stable keys may fit. The Java model should reflect real requirements; not every data-driven status set belongs hard-coded as an enum.
 
-| Biểu diễn | Độc lập với thứ tự source? | Điều vẫn cần quản lý |
+| Representation | Independent of Source Order? | What Still Must Be Managed |
 | --- | --- | --- |
-| Ordinal | Không | Vị trí cố định, tương thích phiên bản |
-| Tên enum | Có | Đổi tên/xóa tên, chuỗi cũ |
-| Mã ổn định | Có | Bảng mã và ý nghĩa không được tái sử dụng sai |
-| Khóa tới bảng trạng thái | Có nếu khóa ổn định | Schema, metadata và quy tắc nghiệp vụ |
+| Ordinal | No | Fixed position, version compatibility |
+| Enum name | Yes | Renaming/deleting names, old strings |
+| Stable code | Yes | Code table and preventing improper reuse |
+| Key to status table | Yes if keys are stable | Schema, metadata, and business rules |
 
-## 12. Chuyển dữ liệu ordinal sang mã ổn định
+## 12. Migrating Ordinal Data to Stable Codes
 
-Không chỉ đổi TypeHandler rồi triển khai. Cột cũ có số 1 mang nghĩa PAID; handler mã mới có thể mong số 20 cho PAID. Thay đổi một phía làm hợp đồng bị lệch.
+Do not merely swap the TypeHandler and deploy. The old column has `1` meaning `PAID`; the new code handler may expect `20` for `PAID`. Changing only one side breaks the contract.
 
-Một kế hoạch cần bắt đầu bằng bảng ánh xạ được xác nhận:
+A plan must start with a verified mapping table:
 
 ```text
-Định dạng cũ, theo phiên bản đã ghi dữ liệu:
+Old format, by the version that wrote the data:
     0 → CREATED
     1 → PAID
     2 → CANCELLED
 
-Định dạng mới:
+New format:
     CREATED   → 10
     PAID      → 20
     CANCELLED → 90
 ```
 
-### 12.1. Kiểm kê trước khi chuyển
+### 12.1. Inventory before migrating
 
 ```sql
 SELECT status_ordinal, COUNT(*)
@@ -482,13 +482,13 @@ GROUP BY status_ordinal
 ORDER BY status_ordinal;
 ```
 
-Cần xác định có giá trị null/ngoài miền, có nhiều phiên bản đã ghi với những bảng ordinal khác nhau hay không và có đủ bằng chứng để giải thích các số hiện tại không.
+Check whether nulls/out-of-range values exist, whether multiple versions wrote with different ordinal tables, and whether sufficient evidence exists to interpret the current numbers.
 
-Nếu trước đó đã có hai phiên bản cùng ghi cùng số với nghĩa khác, một CASE theo số có thể không phục hồi được dữ liệu. Cần tìm thêm version, lịch sử sự kiện, log hoặc nguồn nghiệp vụ để phân loại; không đoán từ thứ tự enum hiện tại.
+If two versions previously wrote the same number with different meanings, a numeric `CASE` alone may not recover the data. Look for version tags, event history, logs, or business records to classify rows; do not guess from current enum order.
 
-### 12.2. Minh họa chuyển qua cột mới
+### 12.2. Illustration of migrating through a new column
 
-Ví dụ SQL theo PostgreSQL, chỉ dành cho trường hợp bảng ánh xạ cũ đã được xác nhận:
+SQL example in PostgreSQL, strictly for cases where the old mapping table is confirmed:
 
 ```sql
 ALTER TABLE purchase_order
@@ -503,9 +503,9 @@ SET status_code_v2 = CASE status_ordinal
 END;
 ```
 
-Dùng cột mới giúp giữ lại biểu diễn cũ trong giai đoạn đối chiếu. Nhánh ELSE NULL không phải chính sách hoàn tất cho dữ liệu không nhận diện; nó làm lộ những dòng cần xử lý trước khi áp dụng hợp đồng mới.
+Using a new column preserves the old representation during reconciliation. The `ELSE NULL` branch is not a final policy for unrecognized data; it surfaces rows requiring resolution before enforcing the new contract.
 
-Kiểm tra tương quan:
+Verify correlation:
 
 ```sql
 SELECT status_ordinal, status_code_v2, COUNT(*)
@@ -514,96 +514,96 @@ GROUP BY status_ordinal, status_code_v2
 ORDER BY status_ordinal, status_code_v2;
 ```
 
-Sau khi đối chiếu và xử lý dữ liệu không hợp lệ, mới đặt ràng buộc NOT NULL/CHECK phù hợp cho định dạng mới theo quy trình migration.
+Only after reconciling and resolving invalid data should you add `NOT NULL`/`CHECK` constraints for the new format according to the migration procedure.
 
-### 12.3. Phối hợp ứng dụng và dữ liệu
+### 12.3. Coordinating application and data
 
-Các chiến lược có thể gồm dừng ghi trong một cửa sổ chuyển đổi hoặc mở rộng–chuyển tiếp–thu gọn với cột mới. Lựa chọn cần xét kích thước dữ liệu, khóa/giao dịch và khả năng nhiều phiên bản cùng chạy.
+Strategies can include a write-freeze maintenance window or expand–migrate–contract with a new column. Choices must consider data volume, locking/transactions, and multi-version operation.
 
-Cần xác định rõ:
+Clearly define:
 
-- Phiên bản nào đọc cột nào ở từng giai đoạn.
-- Có dual write hay không và hai cột được giữ nhất quán thế nào.
-- Khi nào backfill hoàn tất và được đối chiếu.
-- Khi nào bắt đầu ghi trạng thái mới mà phiên bản cũ chưa hiểu.
-- Rollback mã ứng dụng có đọc được dữ liệu đã chuyển hay không.
-- Khi nào có thể bỏ cột/handler cũ.
+- Which version reads which column at each phase.
+- Whether dual writes occur and how both columns stay consistent.
+- When backfill completes and is reconciled.
+- When writing new statuses not understood by old versions begins.
+- Whether rolling back app code can still read migrated data.
+- When the old column/handler can be dropped.
 
-Không chạy lại một phép chuyển ordinal trên cột đã được chuyển sang mã như thể dữ liệu vẫn ở định dạng cũ. Mỗi bước cần có trạng thái và điều kiện áp dụng rõ ràng.
+Do not rerun an ordinal migration on a column already converted to codes as if the data were still ordinals. Each step needs an explicit state and applicability condition.
 
-## 13. Khi hệ thống buộc phải tiếp tục dùng ordinal
+## 13. When a System Must Continue Using Ordinals
 
-Một hệ thống hiện hữu có thể chưa chuyển đổi ngay. Khi đó, cần xem bảng vị trí như hợp đồng lưu trữ:
+An existing system may not migrate immediately. In that case, treat the position table as a storage contract:
 
-- Công bố và kiểm tra ordinal đã được lưu.
-- Không đổi chỗ hoặc chèn vào giữa một cách tùy ý.
-- Không xóa hằng cũ khi dữ liệu vẫn dùng vị trí của nó; có thể cần giữ một hằng cũ không cho ghi mới theo quy trình rõ ràng.
-- Nếu nối thêm cuối, đánh giá đọc dữ liệu mới bằng phiên bản cũ.
-- Không tái dùng một vị trí cũ cho nghĩa mới.
-- Có fixture dữ liệu lịch sử và kiểm tra các thành phần đọc/ghi khác.
+- Publish and test the stored ordinals.
+- Never reorder or insert constants in the middle arbitrarily.
+- Never delete an old constant while data still uses its position; deprecate writing it through a clear process if needed.
+- If appending at the end, evaluate how older versions read the new data.
+- Never reuse an old position for a new meaning.
+- Maintain historical data fixtures and check all other readers/writers.
 
-Những biện pháp này làm hợp đồng được quản lý có chủ đích, không xóa đi sự phụ thuộc giữa vị trí source và dữ liệu.
+These measures manage the contract intentionally; they do not remove the coupling between source order and stored data.
 
-Không cần chuyển mọi hệ thống sang một biểu diễn khác trong một lần sửa nhỏ. Nhưng mọi thay đổi enum đang lưu ordinal cần được đánh giá như thay đổi dữ liệu, không chỉ là chỉnh thứ tự trình bày code.
+You do not have to migrate every system to another representation during a small fix. However, any edit to an ordinal-stored enum must be reviewed as a data change, not merely code presentation tidying.
 
-## 14. Ma trận kiểm thử nên có
+## 14. Recommended Test Matrix
 
-Các ca sau là hướng dẫn kiểm thử trong ứng dụng, không phải những lệnh đã được chạy trong bài.
+The cases below are application testing guidelines, not commands already executed in this lesson.
 
-| Ca | Điều cần xác nhận |
+| Case | What to Confirm |
 | --- | --- |
-| Ghi từng hằng hợp lệ | DB nhận đúng số theo hợp đồng |
-| Đọc fixture số cố định | Giữ ý nghĩa dữ liệu lịch sử |
-| Null khi được phép | Không bị biến thành hằng vị trí 0 |
-| Số âm hoặc vượt miền | Báo lỗi/phản ứng đúng chính sách |
-| Chèn/đổi thứ tự trong bản thử | Kiểm tra tương thích phát hiện sai nghĩa |
-| Nối thêm cuối | Mã mới đọc cũ và mã cũ đọc mới được đánh giá riêng |
-| Đổi handler cho một enum | Các đường ghi/đọc cùng áp dụng đúng chiến lược |
-| Thay mặc định toàn cục | Những enum khác không bị đổi định dạng ngoài ý muốn |
-| Migration | Đủ số dòng, đúng cặp mã cũ–mới, không còn dòng chưa xử lý |
-| Rollback/rolling deployment | Không có hai bảng mã xung đột cùng ghi vào một cột |
+| Write each valid constant | DB receives the exact number per contract |
+| Read fixed numeric fixtures | Preserves historical data meaning |
+| Null when permitted | Not turned into constant at position 0 |
+| Negative or out-of-range numbers | Error/reaction matches policy |
+| Insertion/reordering in a test branch | Compatibility checks catch semantic drift |
+| Appending at end | New-reads-old and old-reads-new evaluated separately |
+| Changing handler for one enum | Write/read paths apply the right strategy consistently |
+| Changing global default | Other enums do not change format unexpectedly |
+| Migration | Full row counts, exact old–new pairs, zero unresolved rows |
+| Rollback/rolling deployment | No two conflicting ordinal tables writing to one column |
 
-CHECK constraint có thể chặn giá trị ngoài tập cho phép, nhưng không chứng minh số 1 vẫn có nghĩa PAID. Test phải có kỳ vọng ngữ nghĩa độc lập với bảng ordinal hiện tại.
+A `CHECK` constraint can block out-of-range values, yet does not prove `1` still means `PAID`. Tests must state semantic expectations independently of the current enum's ordinal table.
 
-Một vòng round-trip cũng chưa kiểm tra hết migration. Cần xác nhận dữ liệu tồn tại trước khi mã mới chạy, và các giá trị mới mà mã cũ có thể còn nhìn thấy.
+A round-trip test does not cover migration either. Verify data existing before new code runs, and new values that old code might still encounter.
 
-## 15. Quy trình chẩn đoán trạng thái đọc sai
+## 15. Diagnosis Workflow for Misread Statuses
 
-1. Xác định cột đang lưu ordinal, tên enum hay mã riêng.
-2. Xem handler thực tế ở cả placeholder ghi và resultMap/đăng ký đọc.
-3. Liệt kê thứ tự enum của các phiên bản đã và đang hoạt động.
-4. Quan sát số thô trong DB, không chỉ JSON sau khi enum đã được dựng.
-5. Đối chiếu dữ liệu đó với bảng hợp đồng tại thời điểm ghi.
-6. Phân biệt số ngoài miền với số trong miền nhưng đổi nghĩa.
-7. Xác định mức độ lan tới cache, message, báo cáo và thao tác nghiệp vụ.
-8. Chọn cách sửa dữ liệu/mã dựa trên bằng chứng về nguồn ghi.
+1. Identify whether the column stores ordinal, enum name, or custom code.
+2. Inspect the actual handler on both write placeholders and read `resultMap`/registrations.
+3. List enum orderings across past and currently running versions.
+4. Inspect raw numbers in the DB, not just JSON produced after the enum is constructed.
+5. Reconcile that data with the contract table at the time of writing.
+6. Separate out-of-range numbers from in-range numbers whose meaning shifted.
+7. Assess blast radius across caches, messages, reports, and business actions.
+8. Pick data/code remediation based on evidence of the write source.
 
-Không sửa bằng cách sắp enum lại cho một vài dòng “trông đúng” mà chưa kiểm kê toàn tập dữ liệu và các phiên bản ghi khác. Một thứ tự làm nhóm dữ liệu này đúng có thể làm nhóm dữ liệu khác sai.
+Do not fix by shuffling the enum until a few rows "look right" without inventorying the whole dataset and other writers. An order that makes one group of rows right can break another group.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập 1: tính bảng ordinal
+### Exercise 1: compute the ordinal table
 
-Cho enum `NEW, APPROVED, REJECTED`. Viết giá trị lưu cho mỗi hằng. Sau đó chèn `REVIEWING` ở vị trí thứ hai và đối chiếu cách mã mới đọc các số cũ 0, 1, 2.
+Given enum `NEW, APPROVED, REJECTED`, write the stored value for each constant. Then insert `REVIEWING` at the second position and trace how new code reads old numbers 0, 1, 2.
 
-### Bài tập 2: round-trip vẫn vượt qua
+### Exercise 2: round-trip still passes
 
-Thiết kế một ca ghi–đọc cùng enum mới vẫn thành công, nhưng một fixture số cũ bị đọc sai. Giải thích vì sao hai ca xác nhận hai hợp đồng khác nhau.
+Design a case where write–read within the new enum succeeds, yet an old numeric fixture is misread. Explain why the two cases verify different contracts.
 
-### Bài tập 3: tương thích nhiều phiên bản
+### Exercise 3: multi-version compatibility
 
-Một phiên bản mới chỉ nối thêm hằng cuối. Xét riêng dữ liệu cũ được mã mới đọc, dữ liệu mới được mã cũ đọc và khả năng rollback. Nêu những điều kiện phải đáp ứng trước khi bắt đầu ghi ordinal mới.
+A new version only appends a constant at the end. Analyze separately old data read by new code, new data read by old code, and rollback capability. List conditions to satisfy before starting to write the new ordinal.
 
-### Bài tập 4: mã số độc lập
+### Exercise 4: independent numeric codes
 
-Tạo enum với mã 10, 20, 90. Mô tả chiều ghi/đọc của TypeHandler cho mã đó và giải thích vì sao EnumOrdinalTypeHandler không sử dụng getter mã.
+Create an enum with codes 10, 20, 90. Describe the write/read directions of a TypeHandler for those codes and explain why `EnumOrdinalTypeHandler` does not use the code getter.
 
-### Bài tập 5: migration có bằng chứng
+### Exercise 5: evidence-based migration
 
-Lập bảng chuyển từ ordinal cũ sang mã mới, cách tìm dữ liệu không nhận diện và các phép đối chiếu trước khi đổi ứng dụng sang đọc cột mới. Xác định thông tin cần thêm nếu trước đây đã có nhiều thứ tự enum cùng ghi dữ liệu.
+Build a conversion table from old ordinals to new codes, ways to find unrecognized data, and reconciliation checks before switching the application to read the new column. Identify extra information needed if multiple enum orders previously wrote data.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-`EnumOrdinalTypeHandler` lưu vị trí khai báo bắt đầu từ 0 và đọc theo vị trí của enum đang chạy. Thay đổi thứ tự có thể làm dữ liệu cũ đổi nghĩa mà không gây lỗi kiểu hoặc cú pháp SQL.
+`EnumOrdinalTypeHandler` stores the zero-based declaration position and reads by position in the running enum. Changing declaration order can alter the meaning of existing data without causing SQL type or syntax errors.
 
-Hãy quản lý ordinal như hợp đồng dữ liệu, kiểm thử bằng fixture số cố định và đánh giá cả đọc cũ/ghi mới lẫn đọc mới/ghi cũ. Khi cần độc lập với thứ tự source, chọn biểu diễn ổn định và chuyển dữ liệu cùng cấu hình theo một kế hoạch nhất quán.
+Manage ordinals as a data contract, test with fixed numeric fixtures, and evaluate both old-reads-new and new-reads-old. When independence from source order is needed, choose a stable representation and migrate data and configuration under a coordinated plan.

@@ -1,201 +1,201 @@
-# Phân biệt lỗi tạm thời với lỗi không thể sửa bằng thử lại
+# Distinguishing Transient Failures from Failures Unfixable by Retrying
 
-Một pipeline Java đang đọc sự kiện thanh toán từ broker, chuẩn hóa dữ liệu, tra cứu phân khúc khách hàng, lọc trạng thái `PAID`, tổng hợp doanh thu theo ngày rồi ghi xuống database. Có ba sự kiện xảy ra cùng lúc: dịch vụ tra cứu trả `503 Service Unavailable` trong vài giây; một bản ghi chứa `amountVnd=-10` trái hợp đồng; và một lệnh ghi database đã được commit nhưng phản hồi bị mất do timeout.
+A Java pipeline reads payment events from a broker, normalizes data, looks up customer segments, filters `PAID` status, aggregates daily revenue, and writes to a database. Three events happen at the same time: the lookup service returns `503 Service Unavailable` for a few seconds; a record contains `amountVnd=-10` violating the contract; and a database write committed on the server yet the response was lost to a timeout.
 
-Nếu chương trình **retry mọi lỗi như nhau**, bản ghi sai tiền sẽ chiếm tài nguyên vô hạn, còn lệnh ghi đã thành công có thể **cộng doanh thu hai lần**. Nếu chương trình **không retry bất cứ lỗi nào**, sự cố mạng thoáng qua có thể làm mất giao dịch hợp lệ. Vì vậy, xử lý lỗi đúng không phải đặt một vòng lặp `catch (Exception e) { retry(); }`, mà phải **phân loại nguyên nhân, xác định khả năng phục hồi, thời hạn, ảnh hưởng tới side effect và nơi lưu trạng thái chờ**.
+If the program **retries every error identically**, the negative-amount record wastes resources indefinitely, while the already-committed write may **double-count revenue**. If the program **never retries any error**, a brief network blip drops valid transactions. Therefore, proper error handling is not wrapping a `catch (Exception e) { retry(); }` loop, but **classifying the cause, determining recoverability, deadlines, impact on side effects, and where pending state is stored**.
 
-Bài thuộc chương **Lỗi và khôi phục** của module **DATA_PROCESSING**. Mục tiêu là vận dụng Java Collections và Stream API để thiết kế pipeline **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp**, đồng thời giữ đúng kết quả trong **batch, streaming và hệ phân tán**, kể cả khi có trạng thái, cửa sổ thời gian, backpressure, retry, checkpoint và dữ liệu đến muộn.
+This lesson belongs to the **Errors and Recovery** chapter of the **DATA_PROCESSING** module. The goal is to apply Java Collections and Stream API to design pipelines for **normalization, filtering, transformation, joining, grouping, and aggregation**, while preserving correctness in **batch, streaming, and distributed systems**, even with state, time windows, backpressure, retries, checkpoints, and late data.
 
-## 1. Phân biệt bản chất lỗi và quyết định có retry hay không
+## 1. Separating Error Nature from the Decision to Retry
 
-Có hai câu hỏi **không được gộp làm một**:
+Two questions **must not be conflated**:
 
-1. **Nguyên nhân có thể tự thay đổi theo thời gian mà không sửa chính bản ghi hay không?** Ví dụ kết nối mạng có thể phục hồi, còn một chuỗi ngày giờ sai cú pháp thường không tự trở thành đúng sau vài giây.
-2. **Thử lại có an toàn và hữu ích tại thời điểm này không?** Ngay cả khi nguyên nhân tạm thời, retry lệnh ghi tiền không idempotent sau timeout vẫn có thể gây trùng hiệu ứng; khi hết retry budget, phải chuyển trạng thái chờ/điều tra, **không tự tuyên bố dữ liệu sai vĩnh viễn**.
+1. **Can the cause change over time without modifying the record itself?** For instance, network connectivity can recover, whereas a syntactically invalid timestamp string does not become valid after a few seconds.
+2. **Is retrying safe and useful right now?** Even when the cause is transient, retrying a non-idempotent monetary write after a timeout risks duplicate effects; once the retry budget is exhausted, transition to a pending/investigation state—**never declare the data permanently invalid**.
 
-Các khái niệm:
+Key concepts:
 
-- **Lỗi tạm thời** (*transient failure*): điều kiện có khả năng phục hồi trong phạm vi xử lý được định nghĩa, ví dụ mạng gián đoạn, 503 do service bảo trì, database lock timeout hoặc quá tải 429.
-- **Lỗi không thể sửa bằng thử lại nguyên trạng** (*non-retryable as-is*): chạy lại **cùng payload, cùng schema, cùng rule và cùng dependency state** không tạo ra kết quả khác hữu ích; ví dụ amount âm khi hợp đồng chỉ cho phép không âm, chuỗi ngày giờ không hợp lệ, khóa nghiệp vụ thiếu, revision xung đột.
-- **Lỗi cấu hình/vận hành** (*operational/configuration failure*): có thể cần người vận hành sửa secret, ACL, schema, deployment, không phải lỗi dữ liệu. Nó có thể kéo dài, nhưng **không được tự đưa dữ liệu hợp lệ vào REJECTED**.
-- **Kết quả không chắc chắn** (*ambiguous outcome*): client bị timeout hoặc mất response nên **không biết** side effect ở sink đã commit hay chưa. Cần truy vấn trạng thái, idempotency key hoặc transaction trước khi lặp một phép ghi có hiệu ứng.
-- **Retry budget exhausted**: đã hết số lần hoặc thời hạn thử lại; đây là **trạng thái điều phối** (pending, escalated, dead-letter theo chính sách), **không chứng minh nguyên nhân đã biến thành lỗi nghiệp vụ vĩnh viễn**.
+- **Transient failure** (*transient failure*): a condition likely to recover within the defined processing scope, such as network glitches, 503 maintenance windows, database lock timeouts, or 429 overload.
+- **Non-retryable as-is failure** (*non-retryable as-is*): re-executing **the same payload, same schema, same rules, and same dependency state** yields no different useful outcome; e.g., negative amount when the contract requires non-negative, invalid timestamp strings, missing business keys, or conflicting revisions.
+- **Operational/configuration failure** (*operational/configuration failure*): may require operators to fix secrets, ACLs, schemas, or deployments—not a data error. It can persist, yet **valid data must never be routed to REJECTED**.
+- **Ambiguous outcome** (*ambiguous outcome*): the client timed out or lost the response and **does not know** whether the sink side effect committed. Inspect state, idempotency keys, or transactions before repeating a mutating write.
+- **Retry budget exhausted**: allowed attempts or elapsed deadline have run out; this is an **orchestration state** (pending, escalated, dead-lettered per policy), **not proof that the root cause became a permanent business error**.
 
-| Phân loại | Ví dụ | Quyết định thường phù hợp | Điều không được làm |
+| Classification | Example | Typically Appropriate Decision | What Not to Do |
 | --- | --- | --- | --- |
-| **Transient dependency** | 503, connection reset trước khi có response | Retry giới hạn, backoff+jitter, giữ input bền | Thử lại liên tục không giới hạn |
-| **Throttling** | 429 kèm `Retry-After` | Giảm tốc theo hướng dẫn, giới hạn concurrency | Mở thêm 100 worker để retry nhanh hơn |
-| **Permanent data violation** | Tiền âm, timestamp sai, trạng thái không thuộc enum | REJECTED/QUARANTINE có lý do và sourceRef | Retry cùng dữ liệu vô hạn |
-| **Unresolved reference** | Không tìm thấy customer trong snapshot **chưa hoàn tất** | PENDING/retry khi dimension có thể đến muộn | Khẳng định khách không tồn tại vĩnh viễn |
-| **Stable reference mismatch** | Customer thật sự không có trong snapshot đã chốt | REJECTED hoặc tuyến ngoại lệ nghiệp vụ | Retry lookup mù dù snapshot không đổi |
-| **Configuration failure** | Sai token, quyền truy cập, schema version | PAUSE/BLOCKED và báo vận hành; khắc phục config rồi tiếp tục | Đánh dấu toàn bộ record là INVALID_DATA |
-| **Ambiguous side effect** | DB đã commit nhưng client timeout | Dò idempotency/transaction, retry có khóa ổn định | Lặp `UPDATE total=total+amount` không bảo vệ |
-| **Deterministic code bug** | `NullPointerException` do code lỗi mọi record | Dừng lane/chạy hotfix, giữ dữ liệu để replay | Retry vô hạn mà không sửa code |
+| **Transient dependency** | 503, connection reset before response | Bounded retry, backoff+jitter, keep input durable | Retry endlessly without bounds |
+| **Throttling** | 429 with `Retry-After` | Slow down per guidance, cap concurrency | Spin up 100 more workers to retry faster |
+| **Permanent data violation** | Negative amount, invalid timestamp, non-enum status | REJECTED/QUARANTINE with reason and sourceRef | Retry same data indefinitely |
+| **Unresolved reference** | Customer missing in an **incomplete** snapshot | PENDING/retry when dimension may arrive late | Declare customer permanently nonexistent |
+| **Stable reference mismatch** | Customer truly absent in a finalized snapshot | REJECTED or business exception route | Blindly retry lookup against unchanged snapshot |
+| **Configuration failure** | Bad token, permissions, schema version | PAUSE/BLOCKED and alert ops; fix config then resume | Mark all records as INVALID_DATA |
+| **Ambiguous side effect** | DB committed while client timed out | Probe idempotency/transaction, retry with stable key | Repeat unprotected `UPDATE total=total+amount` |
+| **Deterministic code bug** | `NullPointerException` failing every record in code | Halt lane/deploy hotfix, retain data for replay | Retry forever without fixing code |
 
-**Không quyết định chỉ bằng tên exception hay HTTP status.** `404` có thể là resource thực sự không tồn tại, nhưng cũng có thể là dimension chưa đồng bộ ở hệ eventual consistency. `401` thường cần token/credential được sửa hoặc refresh trước khi thử lại, còn `403` thường cần xử lý quyền. Một `500` có thể thoáng qua hoặc là lỗi lặp theo cùng payload. Phân loại phải dựa trên **hợp đồng API, ngữ cảnh nghiệp vụ, attempt history và tín hiệu vận hành**.
+**Never decide solely from an exception class or HTTP status code.** `404` may mean a genuinely nonexistent resource, or an unsynchronized dimension under eventual consistency. `401` typically requires token/credential refresh or repair before retrying, while `403` typically requires fixing permissions. A `500` may be transient or deterministically triggered by the same payload. Classification must consider **API contract, business context, attempt history, and operational signals**.
 
-## 2. Bản ghi xấu không giống dịch vụ xấu
+## 2. Bad Records Are Not Bad Services
 
-Trong DATA_PROCESSING, nên tách ít nhất ba tầng xác minh:
+In DATA_PROCESSING, separate at least three verification layers:
 
 ```mermaid
 flowchart TD
     A["Source record + sourceRef"] --> B{"Validate schema / normalize"}
-    B -->|"Sai hợp đồng dữ liệu"| R["REJECTED: audit/quarantine bền"]
-    B -->|"Hợp lệ"| C{"Dependency / join có sẵn?"}
-    C -->|"503, 429, timeout"| P["PENDING: retry có ngân sách"]
-    C -->|"Thiếu trong snapshot đã chốt"| R
-    C -->|"Có dữ liệu tham chiếu"| D["Tạo decision / contribution"]
-    D --> E{"Sink đã commit?"}
-    E -->|"Thành công bền"| F["APPLIED: chốt progress"]
-    E -->|"Timeout không rõ kết quả"| U["Tra idempotency/commit status"]
-    U -->|"Có / chưa commit"| E
-    P -->|"Phục hồi"| C
-    P -->|"Hết budget"| H["Durable pending / DLQ / cảnh báo"]
+    B -->|"Violates data contract"| R["REJECTED: durable audit/quarantine"]
+    B -->|"Valid"| C{"Dependency / join available?"}
+    C -->|"503, 429, timeout"| P["PENDING: budgeted retry"]
+    C -->|"Missing in finalized snapshot"| R
+    C -->|"Reference data present"| D["Create decision / contribution"]
+    D --> E{"Sink committed?"}
+    E -->|"Durable success"| F["APPLIED: finalize progress"]
+    E -->|"Timeout, unknown outcome"| U["Query idempotency/commit status"]
+    U -->|"Committed / not yet committed"| E
+    P -->|"Recovered"| C
+    P -->|"Budget exhausted"| H["Durable pending / DLQ / alert"]
 ```
 
-### 2.1. Lỗi dữ liệu không thể tự sửa bằng lặp lại
+### 2.1. Data Errors That Cannot Self-Heal via Repetition
 
-Ví dụ hợp đồng của event thanh toán:
+Example contract for a payment event:
 
 ```text
 tenantId: nonblank
 eventId: nonblank
 status: PAID | CANCELLED
-amountVnd: chuỗi số nguyên >= 0
-eventTime: ISO-8601 có offset timezone
-customerId: nonblank, phải khớp dimension đã chốt
+amountVnd: non-negative integer string >= 0
+eventTime: ISO-8601 with timezone offset
+customerId: nonblank, must match finalized dimension
 ```
 
-Những bản ghi sau **không tự biến thành đúng** nếu chạy lại cùng logic:
+The following records **do not turn valid** when re-run under the same logic:
 
-| Input | Vì sao sai? | Cách xử lý |
+| Input | Why Invalid? | Handling |
 | --- | --- | --- |
-| `amountVnd="-10"` | Vi phạm quy tắc tiền không âm | REJECTED với `INVALID_AMOUNT` |
-| `status="COMPLETEDD"` | Giá trị ngoài enum | REJECTED với `INVALID_STATUS` |
-| `eventTime="2026-13-99"` | Không parse được offset timestamp | REJECTED với `INVALID_EVENT_TIME` |
-| `eventId=""` | Thiếu định danh chống trùng | REJECTED với `MISSING_EVENT_ID` |
-| Cùng `(tenantId,eventId)` nhưng amount khác | Mâu thuẫn logical identity | CONFLICT/REJECTED theo hợp đồng |
-| `revision=2` nhưng event sửa thành revision cũ `1` | Bản cũ, không phải hỏng mạng | STALE theo version policy, không retry để thành bản mới |
+| `amountVnd="-10"` | Violates non-negative money rule | REJECTED with `INVALID_AMOUNT` |
+| `status="COMPLETEDD"` | Value outside enum | REJECTED with `INVALID_STATUS` |
+| `eventTime="2026-13-99"` | Unparseable offset timestamp | REJECTED with `INVALID_EVENT_TIME` |
+| `eventId=""` | Missing deduplication identity | REJECTED with `MISSING_EVENT_ID` |
+| Same `(tenantId,eventId)` with different amount | Conflicting logical identity | CONFLICT/REJECTED per contract |
+| `revision=2` followed by stale event with `revision=1` | Stale version, not network corruption | STALE per version policy; do not retry into becoming newer |
 
-**REJECTED không đồng nghĩa xóa bỏ mọi dấu vết.** Phải ghi sourceRef, mã lỗi, quy tắc/schema version và trạng thái xử lý vào audit/quarantine bền **trước khi xác nhận nguồn đã xử lý xong**. Nếu tuyến quarantine cũng lỗi, đó lại là **lỗi hạ tầng có thể retry/dừng**, không được coi bản dữ liệu đã được từ chối thành công.
+**REJECTED does not mean erasing every trace.** Write sourceRef, error code, rule/schema version, and processing state to durable audit/quarantine **before acknowledging source completion**. If the quarantine route itself fails, that is an **infrastructure error eligible for retry/halting**—never treat the record as successfully rejected.
 
-### 2.2. Dữ liệu tham chiếu thiếu: cần biết snapshot có hoàn chỉnh không
+### 2.2. Missing Reference Data: Know Whether the Snapshot Is Complete
 
-Pipeline join `payment.customerId` với `customer.segment`:
+A pipeline joins `payment.customerId` with `customer.segment`:
 
 ```text
 Payment: (tenant=T1, customer=C99)
 
-Trường hợp A:
-  dimensionSnapshot=2026-11-29-v7 đã chốt
-  C99 không tồn tại và business contract bắt buộc C99 tồn tại
-  -> lỗi nghiệp vụ không sửa bằng retry cùng snapshot
+Case A:
+  dimensionSnapshot=2026-11-29-v7 is finalized
+  C99 does not exist and business contract mandates C99 exist
+  -> business error unfixable by retrying the same snapshot
 
-Trường hợp B:
-  dimensionSnapshot đang được tải, C99 dự kiến đến sau
-  -> PENDING theo event-time deadline / reference watermark
+Case B:
+  dimensionSnapshot is still loading; C99 is expected later
+  -> PENDING per event-time deadline / reference watermark
 
-Trường hợp C:
-  dimension service trả 503
-  -> chưa biết C99 có tồn tại hay không
-  -> lỗi hạ tầng, KHÔNG được gắn UNKNOWN_CUSTOMER
+Case C:
+  dimension service returns 503
+  -> unknown whether C99 exists
+  -> infrastructure failure, NEVER tag UNKNOWN_CUSTOMER
 ```
 
-Một lookup thất bại vì **dịch vụ không truy cập được** không cung cấp bằng chứng rằng **key nghiệp vụ thiếu**. Nếu tự gán `UNKNOWN_CUSTOMER` cho cả 503, bạn có thể làm mất giao dịch hợp lệ và khó phục hồi vì đã chốt offset quá sớm.
+A lookup failure due to an **unreachable service** provides zero evidence that the **business key is missing**. Tagging 503s as `UNKNOWN_CUSTOMER` drops valid transactions and hinders recovery if offsets were prematurely committed.
 
-### 2.3. Lỗi kết quả ghi khác lỗi input
+### 2.3. Write-Outcome Errors Differ from Input Errors
 
 ```text
-Sink nhận:
+Sink receives:
   upsert (tenant=T1,eventId=E5,amount=125)
 
-Sink commit: SUCCESS
+Sink commits: SUCCESS
 Response: LOST
-Client nhận: TIMEOUT
+Client sees: TIMEOUT
 ```
 
-Nếu client lặp `INSERT` hoặc `UPDATE total=total+125` không có idempotency, tiền có thể tăng hai lần. Đây là **uncertain write outcome**, không phải bản ghi thanh toán sai, và không thể xử lý chỉ bằng việc hỏi “timeout có retryable không?”.
+If the client repeats an unguarded `INSERT` or `UPDATE total=total+125`, money doubles. This is an **uncertain write outcome**, not a malformed payment record, and cannot be solved merely by asking "is timeout retryable?".
 
-Giải pháp thường là **idempotency key ổn định theo logical effect** và transaction/versioned upsert. Khi retry, sink phải có thể đáp “đã nhận hiệu ứng E5” mà **không cộng lần thứ hai**. Với commit giữa nhiều nhóm/window, cần hợp đồng atomic/changelog đủ mạnh để tránh áp nửa correction.
+The usual fix is a **stable idempotency key per logical effect** paired with transactional/versioned upserts. On retry, the sink must recognize "effect E5 already received" and **not add it a second time**. When commits span multiple groups/windows, enforce atomic/changelog contracts to avoid half-applied corrections.
 
-## 3. Chính sách quyết định: retry, reject, pending, block hay commit?
+## 3. Decision Policy: Retry, Reject, Pending, Block, or Commit?
 
-Không nhất thiết phải chỉ có hai trạng thái `SUCCESS` và `FAILED`. Một pipeline cần **trạng thái điều phối** đủ để giữ tính đúng khi bản ghi lỗi hoặc hạ tầng chập chờn.
+There need not be only two states `SUCCESS` and `FAILED`. Pipelines need **orchestration states** to preserve correctness across bad records and flaky infrastructure.
 
-| Decision | Nghĩa | Khi có thể chốt source progress? |
+| Decision | Meaning | When Can Source Progress Advance? |
 | --- | --- | --- |
-| `APPLIED` | Hiệu ứng logic đã được ghi/đảm bảo bền vững | Khi state/sink và source progress có giao thức an toàn |
-| `EXCLUDED` | Dữ liệu hợp lệ, bị loại khỏi **metric cụ thể** | Sau khi quyết định được audit/ghi nhận đúng hợp đồng |
-| `DUPLICATE` | Logical event đã có hiệu ứng, delivery gửi lặp | Sau khi xác minh trạng thái trước đủ bền |
-| `REJECTED` | Bản ghi vi phạm hợp đồng, đã cách ly có lý do | **Chỉ khi** quarantine/audit cần thiết đã ghi bền |
-| `PENDING_RETRY` | Lỗi có thể phục hồi, chưa xử lý xong | Không commit vượt nếu chưa chuyển sang durable pending |
-| `BLOCKED_CONFIG` | Chưa thể xử lý do secret/schema/quyền/systemic fault | Giữ/replay, chờ sửa cấu hình và đánh giá lại |
-| `UNKNOWN_COMMIT` | Không biết side effect đã commit hay chưa | Kiểm tra idempotency hoặc transaction status trước |
-| `STALE_REVISION` | Thay đổi cũ hơn state mới nhất | Theo hợp đồng revision, có audit cần thiết |
+| `APPLIED` | Logical effect durably persisted/guaranteed | When state/sink and source progress follow a safe protocol |
+| `EXCLUDED` | Valid data excluded from a **specific metric** | After the decision is audited/recorded per contract |
+| `DUPLICATE` | Logical event already applied, redelivered | After verifying prior state is durable |
+| `REJECTED` | Record violated contract, quarantined with reason | **Only when** required quarantine/audit is durably written |
+| `PENDING_RETRY` | Recoverable failure, not yet finished | Do not commit past without durable pending handoff |
+| `BLOCKED_CONFIG` | Blocked by secret/schema/permission/systemic fault | Hold/replay, fix configuration and re-evaluate |
+| `UNKNOWN_COMMIT` | Unclear if side effect committed | Check idempotency or transaction status first |
+| `STALE_REVISION` | Change older than latest state | Per revision contract, with required audit |
 
-**Điểm khó:** Chuyển một sự kiện sang `PENDING_RETRY` rồi commit source offset **chỉ an toàn** nếu chính record, lý do, attempts, deadline và khả năng replay đã được chuyển **bền vững** sang một inbox/pending queue độc lập. Nếu chỉ giữ `PENDING` trong `ArrayList` RAM và commit offset, crash có thể làm mất bản ghi.
+**Subtle trap:** Moving an event to `PENDING_RETRY` and committing the source offset is **safe only if** the record itself, reason, attempts, deadline, and replayability have been **durably transferred** to an independent inbox/pending queue. Keeping `PENDING` only in an in-memory `ArrayList` while committing offsets loses records on crash.
 
-### 3.1. Khả năng retry không phải thuộc tính vĩnh viễn của payload
+### 3.1. Retryability Is Not a Permanent Property of a Payload
 
 ```text
-Attempt 1: service trả HTTP 503 -> RETRYABLE
-Attempt 2: service trả HTTP 503 -> RETRYABLE
-Attempt 3: hết retry budget  -> PENDING/ESCALATED
+Attempt 1: service returns HTTP 503 -> RETRYABLE
+Attempt 2: service returns HTTP 503 -> RETRYABLE
+Attempt 3: retry budget exhausted  -> PENDING/ESCALATED
 
-Không được đổi nhãn thành INVALID_DATA
-chỉ vì đã thử 3 lần không được.
+Never relabel as INVALID_DATA
+simply because 3 attempts failed.
 ```
 
-Khi service phục hồi hoặc operator xử lý, bản gốc có thể được thử lại trong một **run khác**, với ngân sách và dấu vết riêng. Ngược lại, bản âm tiền `-10` không nên tiêu tốn cả ba attempt khi cùng schema/rule không đổi.
+Once the service recovers or an operator intervenes, the original event can be retried in **another run** with its own budget and trace. Conversely, `-10` should not burn all three attempts while schema and rules remain unchanged.
 
-### 3.2. Retry phải là một phép toán có thể chạy lại an toàn
+### 3.2. Retrying Must Be a Safe Operation
 
-Trước khi retry cần hỏi:
+Before retrying, ask:
 
-1. **Có thực sự phục hồi không?** Nếu cùng input và cùng trạng thái tất định luôn fail, retry là lãng phí.
-2. **Phép toán có side effect không?** Đọc dimension có thể retry tương đối dễ, còn ghi tổng tiền phải có idempotency.
-3. **Kết quả lần trước có chắc chắn thất bại không?** Timeout sau write thường **không xác định**.
-4. **Có deadline hoặc freshness SLO không?** Retry quá lâu khiến event hết hạn cửa sổ, API token hết hạn hoặc source vượt retention.
-5. **Có nguồn giữ được dữ liệu khi worker crash không?** Cần durable retry và checkpoint đúng.
-6. **Retry một record có chặn cả partition không?** Cần xử lý thứ tự, poison pill và đường pending/DLQ theo hợp đồng.
+1. **Is recovery actually possible?** If identical input and deterministic state always fail, retrying is wasteful.
+2. **Does the operation have side effects?** Pure dimension reads retry easily; monetary writes require idempotency.
+3. **Did the prior attempt definitely fail?** Write timeouts are usually **ambiguous**.
+4. **Is there a deadline or freshness SLO?** Retrying too long misses window deadlines, expires API tokens, or exceeds source retention.
+5. **Can data survive a worker crash?** Requires durable retry storage and proper checkpoints.
+6. **Does retrying one record block an entire partition?** Handle ordering, poison pills, and pending/DLQ routing per contract.
 
-### 3.3. Nhãn lỗi ổn định để vận hành
+### 3.3. Stable Error Labels for Operations
 
-Mỗi lỗi nên có thông tin tối thiểu:
+Every failure record should include minimum metadata:
 
 ```text
 sourceRef
-tenantId / logicalEventId (nếu được phép log)
+tenantId / logicalEventId (if permitted in logs)
 stage = VALIDATE | NORMALIZE | JOIN | AGGREGATE | SINK
 errorCode = INVALID_AMOUNT | LOOKUP_UNAVAILABLE | ...
 classification = DATA_PERMANENT | TRANSIENT | CONFIG | AMBIGUOUS
 attemptNumber, maxAttempts, firstSeenAt, lastAttemptAt
-nextRetryAt (nếu có), deadline
+nextRetryAt (if any), deadline
 schemaVersion / ruleVersion / referenceSnapshot
-sourcePartition/offset hoặc file/chunk ID
+sourcePartition/offset or file/chunk ID
 idempotencyKey, lastKnownCommitStatus
 decision = REJECTED | PENDING | APPLIED | ...
 ```
 
-Chỉ log định danh cần thiết theo chính sách bảo mật; không ghi access token, số thẻ, thông tin nhạy cảm hoặc toàn bộ payload nếu không có lý do và quyền phù hợp. Dấu vết phục vụ **đối soát và phục hồi**, không phải một lý do để vô hạn hóa lưu trữ.
+Log only identifiers allowed by security policy; never record access tokens, card numbers, sensitive PII, or full raw payloads without justification and authorization. Traces exist for **reconciliation and recovery**, not unbounded log bloat.
 
-## 4. Retry policy: giới hạn, backoff, jitter và Retry-After
+## 4. Retry Policy: Caps, Backoff, Jitter, and Retry-After
 
-Một retry policy phải có **ngân sách tài nguyên** thay vì chỉ `while (true)`.
+A retry policy needs a **resource budget**, not `while (true)`.
 
-| Thành phần | Vai trò | Ví dụ chính sách |
+| Component | Role | Policy Example |
 | --- | --- | --- |
-| `maxAttempts` | Giới hạn số **lần thử tổng cộng**, gồm lần đầu | 3 attempt, không phải 3 retry bổ sung |
-| `maxElapsedTime` | Giới hạn thời gian tồn tại một đợt retry | Không vượt freshness/dependency SLO |
-| `initialDelay` | Tránh retry ngay sau lỗi mạng/quota | 100 ms theo phép đo |
-| `exponentialBackoff` | Tăng độ trễ để dependency có cơ hội phục hồi | Base × 2^retryIndex, có cap |
-| `jitter` | Phân tán thời điểm thử để tránh đồng loạt | Random trong khoảng có kiểm soát |
-| `Retry-After` | Tôn trọng gợi ý throttling/service nếu hợp lệ | 429/503 có thể cung cấp delta hoặc HTTP-date |
-| `retryBudget` toàn hệ | Không để retry đè tải mới và sink | Max retry in-flight/bytes/requests per second |
-| `deadline/TTL` | Không tiếp tục khi đã vượt mục tiêu nghiệp vụ | Đưa PENDING/DLQ/backfill theo policy |
+| `maxAttempts` | Caps **total attempts**, including the initial one | 3 attempts, not 3 extra retries |
+| `maxElapsedTime` | Caps total lifetime of a retry cycle | Stay within freshness/dependency SLO |
+| `initialDelay` | Avoid immediate retry on network/quota failures | 100 ms based on measurements |
+| `exponentialBackoff` | Increase delay to give dependencies time to recover | Base × 2^retryIndex, capped |
+| `jitter` | Spread retry times to prevent synchronized bursts | Controlled randomization in range |
+| `Retry-After` | Respect server throttling/maintenance hints when valid | 429/503 may supply delta seconds or HTTP-date |
+| `retryBudget` system-wide | Prevent retries from starving new load and sinks | Max in-flight retries/bytes/requests per second |
+| `deadline/TTL` | Stop once business deadline passes | Route to PENDING/DLQ/backfill per policy |
 
-Một dãy định hướng:
+An illustrative sequence:
 
 ```text
 attempt 1 -> 503
@@ -204,62 +204,62 @@ attempt 2 -> 503
 wait ~200 ms + jitter
 attempt 3 -> SUCCESS
 
-Đây chỉ là lịch minh họa, không phải sleep bắt buộc trên mọi workload.
+This is an illustrative schedule, not mandatory sleep on every workload.
 ```
 
-**Không dùng `Thread.sleep` trong một worker CPU-bound mỗi khi dependency chậm** nếu điều đó giữ hàng ngàn thread chỉ để chờ. Trong streaming thực, ưu tiên **scheduler/backoff queue có giới hạn** hoặc connector async phù hợp, có kiểm soát thứ tự và ranh giới checkpoint.
+**Avoid `Thread.sleep` inside CPU-bound workers whenever a dependency slows down** if it pins thousands of threads idle. In real streaming systems, prefer **bounded schedulers/backoff queues** or proper async connectors while controlling ordering and checkpoint boundaries.
 
-### 4.1. Công thức và các rào chắn
+### 4.1. Formulas and Guardrails
 
-Một dạng exponential backoff:
+One form of exponential backoff:
 
 ```text
 baseDelay(k) = min(maxDelay, initialDelay × 2^(k-1))
 actualDelay(k) = jitter(baseDelay(k))
 ```
 
-Chỉ áp cho lần **retry thứ k** sau một attempt thất bại. Khi triển khai, tránh overflow số học, chuẩn hóa đơn vị ms/s, giới hạn tổng thời gian, và phối hợp `Retry-After` theo hợp đồng. Không cho phép một header Retry-After lỗi hoặc quá lớn khiến worker treo vô hạn: cần validation và upper bound.
+Applies to the **k-th retry** following a failed attempt. When implementing, guard against arithmetic overflow, standardize ms/s units, bound total elapsed time, and honor `Retry-After` per contract. Never let a malformed or huge `Retry-After` header hang a worker forever: validate and apply an upper bound.
 
-### 4.2. Retry storm và circuit breaker
+### 4.2. Retry Storms and Circuit Breakers
 
-Giả sử 10.000 event/s gọi một dịch vụ lookup đang lỗi. Mỗi event được retry ba lần trong một giây thì số call có thể vọt lên gần **30.000 call/s**. Dịch vụ vừa hồi phục có thể lập tức bị đánh sập lần nữa.
+Suppose 10,000 events/s call an unhealthy lookup service. If every event retries three times within a second, call volume spikes toward **30,000 calls/s**. A recovering service gets knocked down immediately again.
 
-Các biện pháp:
+Mitigations:
 
-- Giới hạn **retry concurrency**, queue bytes và rate;
-- Jitter để nhiều worker không thử đúng cùng một mốc;
-- Circuit breaker khi dependency lỗi diện rộng, sau đó thử **một lượng probe hạn chế**;
-- Bulkhead: một dependency chậm không chiếm hết thread/connection của sink khác;
-- Retry tập trung theo exception/code đã phân loại, **không retry mọi Exception**;
-- Theo dõi success-after-retry, số attempt và backlog của từng dependency;
-- Khi nhận `429`, tôn trọng quota và phản hồi `Retry-After` thay vì tăng song song.
+- Cap **retry concurrency**, queued bytes, and request rate;
+- Apply jitter so workers do not wake at the exact same millisecond;
+- Trip a circuit breaker on widespread dependency failures, allowing **limited probes** later;
+- Bulkhead: prevent one slow dependency from exhausting threads/connections of other sinks;
+- Retry strictly on classified exceptions/codes, **never retry every Exception**;
+- Monitor success-after-retry, attempt counts, and per-dependency backlogs;
+- On `429`, obey quotas and `Retry-After` instead of scaling up concurrency.
 
-Circuit breaker **không thay thế** durable pending/inbox: mở circuit chỉ ngăn gọi dependency đang hỏng, còn dữ liệu bắt buộc vẫn phải được giữ an toàn hoặc từ chối có thông báo.
+Circuit breakers **do not replace** durable pending/inbox queues: an open circuit stops calling the broken dependency, while mandatory data must still be retained safely or explicitly rejected.
 
-## 5. Bộ dữ liệu xuyên suốt: phân biệt lỗi thật với lỗi đang chờ
+## 5. End-to-End Dataset: Separating Real Errors from Pending Failures
 
-Giả sử một snapshot nguồn có **16 delivery** của hai tenant. Dữ liệu đầu vào phải được chuẩn hóa `status`, `eventTime` và `amountVnd`, join với **customer dimension snapshot đã chốt**, rồi mới gom nhóm doanh thu theo `(businessDay,tenantId,segment)`. Trong ví dụ, tất cả amount là VND nguyên, nguồn ghi timestamp có offset, ngày nghiệp vụ theo `Asia/Ho_Chi_Minh`.
+Suppose a source snapshot contains **16 deliveries** across two tenants. Input data must normalize `status`, `eventTime`, and `amountVnd`, join against a **finalized customer dimension snapshot**, and aggregate revenue by `(businessDay,tenantId,segment)`. In the example, all amounts are whole VND, source timestamps include offsets, and business days follow `Asia/Ho_Chi_Minh`.
 
-| STT | Event key | Amount VND | Diễn biến mô phỏng | Quyết định cuối của lượt xử lý |
+| # | Event key | Amount VND | Simulated Event | Final Run Decision |
 | ---: | --- | ---: | --- | --- |
-| 1 | T1/E1 | 100 | PAID hợp lệ | INCLUDED |
-| 2 | T1/E2 | 200 | Lookup 503 **hai lần**, lần ba thành công | INCLUDED sau retry |
-| 3 | T2/E3 | 50 | PAID hợp lệ | INCLUDED |
-| 4 | T1/E4 | 75 | Lookup 429 **một lần**, lần hai thành công | INCLUDED sau retry |
-| 5 | T1/E5 | 125 | Sink **đã áp hiệu ứng**, nhưng response đầu timeout | INCLUDED sau idempotent retry |
-| 6 | T2/E6 | 80 | PAID hợp lệ | INCLUDED |
-| 7 | T1/E7 | 120 | PAID hợp lệ | INCLUDED |
-| 8 | T1/E8 | -10 | Sai quy tắc tiền không âm | REJECTED ngay |
-| 9 | T1/E9 | 30 | `status=BOGUS` không thuộc enum | REJECTED ngay |
-| 10 | T1/E10 | 65 | Customer C9 không có trong snapshot **hoàn chỉnh** | REJECTED, không retry |
-| 11 | T2/E11 | 40 | Lookup luôn trả 503 trong **3 attempts** | PENDING, **không phải INVALID_DATA** |
-| 12 | T1/E12 | 500 | CANCELLED hợp lệ | EXCLUDED khỏi metric PAID |
-| 13 | T1/E1 | 100 | Gửi lại E1, cùng payload sau chuẩn hóa | DUPLICATE |
-| 14 | T1/E1 | 999 | Cùng event key, nhưng amount mâu thuẫn | REJECTED/CONFLICT |
-| 15 | T2/E15 | 60 | PAID hợp lệ | INCLUDED |
-| 16 | T1/E16 | 25 | PAID lúc 23:58 ngày **28/11** | INCLUDED |
+| 1 | T1/E1 | 100 | Valid PAID | INCLUDED |
+| 2 | T1/E2 | 200 | Lookup 503 **twice**, 3rd succeeds | INCLUDED after retry |
+| 3 | T2/E3 | 50 | Valid PAID | INCLUDED |
+| 4 | T1/E4 | 75 | Lookup 429 **once**, 2nd succeeds | INCLUDED after retry |
+| 5 | T1/E5 | 125 | Sink **applied effect**, first response timed out | INCLUDED after idempotent retry |
+| 6 | T2/E6 | 80 | Valid PAID | INCLUDED |
+| 7 | T1/E7 | 120 | Valid PAID | INCLUDED |
+| 8 | T1/E8 | -10 | Violates non-negative money rule | REJECTED immediately |
+| 9 | T1/E9 | 30 | `status=BOGUS` outside enum | REJECTED immediately |
+| 10 | T1/E10 | 65 | Customer C9 absent in **complete** snapshot | REJECTED, no retry |
+| 11 | T2/E11 | 40 | Lookup returns 503 across all **3 attempts** | PENDING, **not INVALID_DATA** |
+| 12 | T1/E12 | 500 | Valid CANCELLED | EXCLUDED from PAID metric |
+| 13 | T1/E1 | 100 | Redelivered E1, identical post-normalization payload | DUPLICATE |
+| 14 | T1/E1 | 999 | Same event key, conflicting amount | REJECTED/CONFLICT |
+| 15 | T2/E15 | 60 | Valid PAID | INCLUDED |
+| 16 | T1/E16 | 25 | PAID at 23:58 on **28/11** | INCLUDED |
 
-Trong snapshot:
+In the snapshot:
 
 ```text
 receivedDeliveries = 16
@@ -272,23 +272,23 @@ pending = 1
 16 = 9 + 1 + 1 + 4 + 1
 ```
 
-**E11 chưa giải quyết xong.** Vì thế tổng xử lý ở cuối lượt chạy **không phải báo cáo cuối cùng đã đủ dữ liệu nguồn**. Nếu E11 sau này được xử lý thành công với số tiền 40 VND, tổng tăng thêm 40 VND; nếu nó thật sự không thể phục hồi, cần quyết định xử lý theo hợp đồng dữ liệu, không tự lặng lẽ bỏ.
+**E11 is unresolved.** Hence the aggregated total at the end of this pass **is not a final complete report of all source data**. If E11 succeeds later with 40 VND, the total increases by 40 VND; if truly unrecoverable, handle per data contract rather than silently dropping it.
 
-### 5.1. Các nhóm đã áp thành công trong lượt chạy
+### 5.1. Successfully Applied Groups in This Run
 
-| Ngày nghiệp vụ | Tenant | Segment | Count | Sum VND |
+| Business Day | Tenant | Segment | Count | Sum VND |
 | --- | --- | --- | ---: | ---: |
 | 2026-11-28 | T1 | VIP | 1 | 25 |
 | 2026-11-29 | T1 | NEW | 2 | 325 |
 | 2026-11-29 | T1 | VIP | 3 | 295 |
 | 2026-11-29 | T2 | TRIAL | 3 | 190 |
-| **Tổng đã áp** | | | **9** | **835** |
+| **Total Applied** | | | **9** | **835** |
 
-Nếu E11 được xử lý thành công trong một đợt retry sau, nhóm `2026-11-29 / T2 / TRIAL` trở thành **count=4, sum=230**, tổng **10 PAID, 875 VND**. Sự khác biệt giữa 835 và 875 là **40 VND pending**, không được tự gọi là `REJECTED` hay `DUPLICATE`.
+If E11 succeeds in a later retry run, group `2026-11-29 / T2 / TRIAL` becomes **count=4, sum=230**, totaling **10 PAID, 875 VND**. The 40 VND gap between 835 and 875 is **40 VND pending**, never labeled `REJECTED` or `DUPLICATE`.
 
-### 5.2. Những con số về retry
+### 5.2. Retry Numbers
 
-Trong Java demo dưới đây:
+In the Java demo below:
 
 ```text
 maxAttemptsPerRecord = 3
@@ -298,30 +298,30 @@ E4: 429, SUCCESS               -> 2 attempts, 1 retry
 E5: AMBIGUOUS_TIMEOUT, SUCCESS -> 2 attempts, 1 retry
 E11: 503, 503, 503             -> 3 attempts, 2 retries, PENDING
 
-serviceAttempts (cả record không lỗi) = 18
+serviceAttempts (including error-free records) = 18
 retryTransitions = 6
 retryableFailuresObserved = 7
 sinkCalls = 10
 uniqueSinkEffects = 9
 ```
 
-**Số lượt thử dịch vụ không bằng số delivery nguồn**: bản lỗi parse được từ chối trước khi gọi dependency, bản trùng được nhận diện trước khi lookup, còn một event có thể cần nhiều attempt. Đây là lý do phải theo dõi **delivery count, logical event count, attempt count và sink effect count** riêng biệt.
+**Service attempts do not equal source deliveries**: parse errors are rejected before calling dependencies, duplicates are caught before lookups, and one event can span multiple attempts. That is why **delivery count, logical event count, attempt count, and sink effect count** must be tracked separately.
 
-## 6. Java 17: retry lỗi phục hồi được, từ chối dữ liệu sai, giữ pending
+## 6. Java 17: Retry Recoverable Failures, Reject Bad Data, Hold Pending
 
-Mã dưới đây tự chứa, sử dụng Java 17, `Map`, `List`, `record`, `BigDecimal` và Stream API cho đối soát. Không kết nối tới HTTP/DB thật: một lookup giả lập tạo 503/429 **theo số lần gọi**, còn sink giả lập có một **idempotency map** để tránh cộng tiền hai lần sau timeout.
+The code below is self-contained, using Java 17, `Map`, `List`, `record`, `BigDecimal`, and the Stream API for reconciliation. It connects to no real HTTP/DB: a simulated lookup produces 503/429 **by call count**, and a simulated sink holds an **idempotency map** to prevent double-counting after timeouts.
 
-Quy trình mỗi delivery:
+Workflow per delivery:
 
-1. **Normalize và validate** trước khi gọi dịch vụ: lỗi dữ liệu `INVALID_*` bị từ chối ngay, không retry.
-2. **So logical event key với các event đã hoàn tất:** cùng payload là `DUPLICATE`, payload mâu thuẫn là `REJECTED/CONFLICT`.
-3. **Lookup dimension** trong snapshot hoàn chỉnh: lỗi 503/429 là transient; không có C9 thật sự là data mismatch.
-4. Với `PAID`, **ghi effect theo idempotency key** `(tenant,eventId)`. Mô phỏng E5: sink ghi trước rồi ném timeout ở attempt đầu, lần sau trả kết quả thành công mà không cộng lại.
-5. Khi hết 3 attempts mà dependency vẫn chưa phục hồi, ghi **PENDING**. Một hệ thật chỉ được commit source progress khi pending đã được giữ bền vững.
+1. **Normalize and validate** before calling services: `INVALID_*` data errors reject immediately without retries.
+2. **Compare logical event key against completed events:** identical payload is `DUPLICATE`, conflicting payload is `REJECTED/CONFLICT`.
+3. **Lookup dimension** in the complete snapshot: 503/429 are transient; absent C9 is a true data mismatch.
+4. For `PAID`, **write effect by idempotency key** `(tenant,eventId)`. Models E5: the sink writes first, then throws a timeout on attempt 1, returning success on retry without re-adding.
+5. After 3 failed attempts while the dependency remains down, record **PENDING**. A real system must commit source progress only after pending state is durably persisted.
 
-### 6.1. Chương trình hoàn chỉnh
+### 6.1. Complete Program
 
-Lưu dưới tên `RetryClassificationDemo.java`:
+Save as `RetryClassificationDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -406,7 +406,7 @@ public class RetryClassificationDemo {
             throw new DataProblem("INVALID_STATUS");
         }
 
-        // Mô hình dữ liệu: VND nguyên không âm.
+        // Data model: non-negative whole VND.
         String money = required(raw.amountVnd(), "MISSING_AMOUNT");
         if (!money.matches("[0-9]+")) {
             throw new DataProblem("INVALID_AMOUNT");
@@ -424,7 +424,7 @@ public class RetryClassificationDemo {
             new EventKey(tenant, id), customer, status, amount, time);
     }
 
-    // Reference snapshot đã hoàn tất theo hợp đồng demo.
+    // Completed reference snapshot per demo contract.
     static final class DemoLookup {
         final Map<CustomerKey, String> snapshot = Map.of(
             new CustomerKey("T1", "C1"), "VIP",
@@ -457,9 +457,9 @@ public class RetryClassificationDemo {
         }
     }
 
-    // Sink giả lập: một logical effect chỉ được cộng một lần.
-    // Trong production, map + phép cộng cần transaction/constraint
-    // thực sự ở durable storage; Map RAM không bảo đảm qua crash.
+    // Simulated sink: one logical effect is added only once.
+    // In production, map + addition require real durable storage
+    // transactions/constraints; in-memory Map does not survive crashes.
     static final class DemoSink {
         final Map<EventKey, Effect> applied = new HashMap<>();
         final Map<GroupKey, Stats> groups = new TreeMap<>();
@@ -478,7 +478,7 @@ public class RetryClassificationDemo {
                     "SINK_IDEMPOTENCY_CONFLICT");
             }
 
-            // E5: effect được áp rồi response bị mất (timeout).
+            // E5: effect applied then response lost (timeout).
             if (event.key().equals(new EventKey("T1", "E5"))
                     && call == 1) {
                 throw new TransientFailure(
@@ -517,7 +517,7 @@ public class RetryClassificationDemo {
                 audit.add(new Audit(
                     raw.sourceRef(), "REJECTED",
                     problem.getMessage(), 0));
-                return; // Không retry input sai hợp đồng.
+                return; // Do not retry contract-violating input.
             }
 
             Event previous = completed.get(event.key());
@@ -534,7 +534,7 @@ public class RetryClassificationDemo {
             for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
                 serviceAttempts++;
                 try {
-                    // Một attempt có thể gọi cả lookup và sink.
+                    // One attempt may call both lookup and sink.
                     String segment = lookup.segment(event);
                     if (event.status().equals("CANCELLED")) {
                         completed.put(event.key(), event);
@@ -558,9 +558,9 @@ public class RetryClassificationDemo {
                     retryableFailures++;
                     if (attempt < MAX_ATTEMPTS) {
                         retryTransitions++;
-                        // Demo: lập tức thử lại để deterministic.
+                        // Demo: immediate retry for determinism.
                         // Production: backoff+jitter, Retry-After,
-                        // bounded scheduler và durable pending.
+                        // bounded scheduler, and durable pending.
                         continue;
                     }
                     audit.add(new Audit(
@@ -622,10 +622,10 @@ public class RetryClassificationDemo {
                 "2026-11-29T10:11:00+07:00"),
             raw(12, "T1", "E12", "C2", "CANCELLED", "500",
                 "2026-11-29T10:12:00+07:00"),
-            // Gửi lại E1 cùng Instant (UTC), status có whitespace.
+            // Redelivered E1 same Instant (UTC), status has whitespace.
             raw(13, "T1", "E1", "C1", " paid ", "100",
                 "2026-11-29T03:01:00Z"),
-            // Cùng event key nhưng payload amount mâu thuẫn.
+            // Same event key but conflicting amount payload.
             raw(14, "T1", "E1", "C1", "PAID", "999",
                 "2026-11-29T10:01:00+07:00"),
             raw(15, "T2", "E15", "C1", "PAID", "60",
@@ -710,9 +710,9 @@ public class RetryClassificationDemo {
 }
 ```
 
-### 6.2. Biên dịch và kết quả dự kiến
+### 6.2. Compilation and Expected Output
 
-Thực hành với Java 17:
+Practice with Java 17:
 
 ```text
 javac RetryClassificationDemo.java
@@ -731,35 +731,35 @@ RECONCILIATION=PASS
 FINAL_COMPLETENESS=PENDING_E11
 ```
 
-### 6.3. Đọc kết quả đúng nghĩa
+### 6.3. Reading the Results Properly
 
-- `E2` là một **giao dịch hợp lệ**: lookup 503 hai lần rồi thành công, được áp **một hiệu ứng 200 VND**.
-- `E4` có 429 ở lần đầu: sau khi dịch vụ cho phép lại, xử lý thành công **75 VND**, không tạo hai sự kiện.
-- `E5` được sink ghi **125 VND** rồi trả timeout mô phỏng. Lần gọi thứ hai thấy **idempotency key và payload trùng**, không tăng sum lần nữa.
-- `E8` và `E9` bị từ chối **trước dependency call**; lặp lại cùng input sẽ vẫn vi phạm schema/rule.
-- `E10` bị từ chối vì customer không tồn tại trong **snapshot đã chốt**. Nếu snapshot chưa hoàn chỉnh thì quyết định phải khác.
-- `E11` thử 3 lần vẫn gặp 503: chương trình chọn **PENDING**, không đổi lỗi kỹ thuật thành `UNKNOWN_CUSTOMER`.
-- `E12` hợp lệ nhưng `CANCELLED`, được **EXCLUDED**, không nằm trong 9 giao dịch PAID.
-- `E13` là một delivery trùng đã chuẩn hóa; `E14` cùng logical ID nhưng money khác, được cách ly theo **conflict policy**.
-- `E16` thuộc ngày **28/11** dù được xử lý sau các event ngày 29; ngày nhóm dùng **event time**, không phải lúc retry.
+- `E2` is a **valid transaction**: lookup returned 503 twice then succeeded, applying **one 200 VND effect**.
+- `E4` hit 429 on its first attempt: once permitted again, it succeeded with **75 VND**, creating no duplicate events.
+- `E5` had the sink write **125 VND** and then throw a simulated timeout. The second call saw the **matching idempotency key and payload**, without incrementing sum again.
+- `E8` and `E9` were rejected **before any dependency call**; repeating the same inputs still violates schema/rules.
+- `E10` was rejected because the customer does not exist in the **finalized snapshot**. If the snapshot were incomplete, the decision would differ.
+- `E11` tried 3 times and still got 503: the program chose **PENDING**, never turning a technical outage into `UNKNOWN_CUSTOMER`.
+- `E12` is valid yet `CANCELLED`, hence **EXCLUDED**, absent from the 9 PAID transactions.
+- `E13` is a normalized duplicate delivery; `E14` shares the logical ID with a different monetary amount, isolated under the **conflict policy**.
+- `E16` belongs to **28/11** despite arriving after events from the 29th; grouping uses **event time**, not retry time.
 
-### 6.4. Giới hạn chủ ý của demo
+### 6.4. Intentional Limitations of the Demo
 
-1. `DemoLookup` dùng **kịch bản lỗi định sẵn**, không phải HTTP client. 429/503 chỉ được **giả lập**, không có header Retry-After thực.
-2. Các attempt chạy **ngay lập tức** để bài toán có kết quả xác định. Production phải dùng **backoff+jitter, scheduler có giới hạn**, không copy vòng lặp này như retry policy vận hành.
-3. `DemoSink` lưu idempotency và group trong **RAM**; việc thêm hiệu ứng và map dedup chỉ là mô phỏng. Qua crash, cần **transaction hoặc durable unique constraint** và tiến độ nguồn nhất quán.
-4. `PENDING` mới nằm trong `List<Audit>` RAM; **không được commit source offset cho E11** như đã hoàn tất trong production. Cần chuyển sang durable pending/inbox hoặc để source giữ record để replay.
-5. Phần mềm không thực hiện actual Kafka partition assignment, consumer offset commit, window trigger, distributed checkpoint, DLQ, circuit breaker hoặc service authentication.
-6. Demo giả sử nguồn được duyệt **tuần tự**, nên `completed` và `DemoSink` không có thread đồng thời. Muốn xử lý nhiều thread, phải giữ **logical key ownership/atomicity**; `HashMap` thường không thread-safe.
-7. `RECONCILIATION=PASS` chỉ chứng minh **16 source deliveries đã được phân loại** và **9 applied effects** khớp golden dataset của lượt chạy; dòng `FINAL_COMPLETENESS=PENDING_E11` nhắc rằng snapshot **chưa thể xem là kết thúc đầy đủ**.
+1. `DemoLookup` uses a **hardcoded fault script**, not an HTTP client. 429/503 are **simulated**, without real `Retry-After` headers.
+2. Attempts execute **immediately** so the demo stays deterministic. Production must use **backoff+jitter and bounded schedulers**, never copying this loop as an operational retry policy.
+3. `DemoSink` keeps idempotency and groups in **RAM**; effect addition and dedup maps are merely simulated. Across crashes, you need **transactions or durable unique constraints** and consistent source progress.
+4. `PENDING` currently resides in an in-memory `List<Audit>`; **never commit the source offset for E11** as completed in production. Transition it to a durable pending/inbox or leave it unacked on the source for replay.
+5. The program does not implement actual Kafka partition assignment, consumer offset commits, window triggers, distributed checkpoints, DLQs, circuit breakers, or service authentication.
+6. The demo assumes the source is traversed **sequentially**, so `completed` and `DemoSink` experience no concurrent threads. For multi-threading, enforce **logical key ownership/atomicity**; `HashMap` is not thread-safe.
+7. `RECONCILIATION=PASS` proves only that **16 source deliveries were classified** and **9 applied effects** match the run's golden dataset; `FINAL_COMPLETENESS=PENDING_E11` reminds us the snapshot **cannot yet be considered completely finished**.
 
-## 7. Giữ đúng tiến độ nguồn khi một record phải chờ
+## 7. Preserving Source Progress When a Record Must Wait
 
-Phân loại lỗi chỉ là **bước đầu**. Một pipeline còn phải xác định được **record đang ở đâu sau khi không xử lý xong** và **khi nào có thể xác nhận nguồn**.
+Error classification is only the **first step**. A pipeline must also know **where a record goes when unfinished** and **when the source can be acknowledged**.
 
-### 7.1. Một partition có offset liên tiếp
+### 7.1. A Partition with Contiguous Offsets
 
-Giả sử consumer nhận:
+Suppose a consumer receives:
 
 ```text
 partition p0:
@@ -769,17 +769,17 @@ partition p0:
   offset 103: valid, applied
 ```
 
-Không được commit `nextOffset=104` chỉ vì handler đã chạy đến 103 nếu bản 101 **chỉ nằm trong RAM**, bởi khi crash, source có thể không phát lại 101. Có hai hướng:
+Never commit `nextOffset=104` merely because the handler reached 103 if 101 **lives only in RAM**, because on crash the source may not redeliver 101. Two options exist:
 
-**Hướng A — giữ thứ tự nghiêm ngặt:** dừng tiến partition tại 101, retry/backoff có giới hạn, để broker giữ các offset sau trong phạm vi retention. Ưu điểm đơn giản hóa thứ tự và khả năng replay; nhược điểm gây **head-of-line blocking** cho 102–103.
+**Option A — strict ordering:** stop partition progress at 101, run bounded retry/backoff, and let the broker retain later offsets within retention. Pros: simplifies ordering and replay; cons: causes **head-of-line blocking** for 102–103.
 
-**Hướng B — chuyển sang durable pending:** ghi bền `offset=101`, payload hoặc reference nguồn có thể replay, reason, attempts, deadline và idempotency key vào một kho pending riêng; chỉ khi handoff đó đã commit đúng hợp đồng, consumer mới có thể tiếp tục qua 101 và các offset sau. Khi pending phục hồi, xử lý lại **một hiệu ứng logic**. Ưu điểm tránh chặn toàn partition; nhược điểm phức tạp hóa đối soát, ordering và tính đầy đủ của kết quả.
+**Option B — transfer to durable pending:** durably persist `offset=101`, replayable payload or source reference, reason, attempts, deadline, and idempotency key to a dedicated pending store; only once that handoff commits per contract may the consumer advance past 101 and later offsets. When pending recovers, apply **one logical effect**. Pros: avoids blocking the whole partition; cons: complicates reconciliation, ordering, and result completeness.
 
-**Không phải hai hướng luôn hoán đổi được.** Nếu 101 và 102 là hai revision của **cùng order**, xử lý 102 trong khi 101 đang pending có thể phải dựa trên revision/state policy để không ghi lùi hoặc thiếu correction. Nếu 101 có thể tạo giá trị cần cho join downstream, bản 102 cũng có thể cần chờ theo key.
+**The two options are not always interchangeable.** If 101 and 102 are two revisions of **the same order**, processing 102 while 101 is pending may require a revision/state policy to avoid writing backward or missing corrections. If 101 produces a value needed by a downstream join, 102 may also need to wait by key.
 
-### 7.2. ACK/commit đối với bản bị từ chối
+### 7.2. ACK/Commit for Rejected Records
 
-Một bản `amount=-10` bị REJECTED **không nhất thiết phải chặn partition mãi mãi**. Có thể:
+A rejected `amount=-10` record **need not block a partition forever**. You can do:
 
 ```text
 validate -> REJECTED
@@ -787,148 +787,148 @@ validate -> REJECTED
   -> commit source position
 ```
 
-Nhưng nếu ghi quarantine lỗi:
+However, if writing quarantine fails:
 
 ```text
-validate -> REJECTED (quyết định trong RAM)
+validate -> REJECTED (in-memory decision)
   -> quarantine storage 503
-  -> KHÔNG commit như đã xử lý lỗi hoàn tất
+  -> Do NOT commit as error-handled complete
 ```
 
-Phần bị lỗi ở bước sau là **dịch vụ quarantine**, không phải bản dữ liệu đột nhiên chuyển từ permanent sang transient. Phải phân loại **lỗi của từng tầng**, không gộp toàn pipeline vào một biến `retryable` duy nhất.
+The subsequent failure belongs to the **quarantine service**, rather than the data record suddenly flipping from permanent to transient. Classify **each layer's failure separately**, never collapsing the whole pipeline into a single `retryable` boolean.
 
-### 7.3. Source–state–sink không tự atomic khi gọi nối tiếp
+### 7.3. Source–State–Sink Are Not Automatically Atomic When Called Sequentially
 
 ```text
-1. Đọc input
-2. Tính state / ghi sink
+1. Read input
+2. Compute state / write sink
 3. Commit source offset
 ```
 
-Nếu crash sau bước 2 trước bước 3, cùng input có thể được phát lại. Nếu sink dùng `UPDATE total=total+amount` không idempotent, kết quả tăng hai lần. Đổi thành:
+If a crash occurs after step 2 before step 3, the same input may be redelivered. If the sink runs a non-idempotent `UPDATE total=total+amount`, totals double. Flipping to:
 
 ```text
-1. Đọc input
+1. Read input
 2. Commit source offset
-3. Ghi sink
+3. Write sink
 ```
 
-lại tạo cửa sổ mất dữ liệu khi crash sau 2 trước 3 (**at-most-once risk**). Muốn giữ hiệu ứng đúng một lần phải dùng **transaction phù hợp, idempotent effect với source progress nhất quán**, hoặc một giao thức state/checkpoint được engine hỗ trợ. Không thể giải quyết chỉ bằng đổi thứ tự hai dòng code và mặc định không có crash.
+creates a data-loss window on crash after 2 before 3 (**at-most-once risk**). Guaranteeing an exact-once effect requires **proper transactions, idempotent effects aligned with source progress**, or engine-supported state/checkpoint protocols. Swapping two lines of code and assuming no crashes does not solve it.
 
-### 7.4. Replay từ DLQ
+### 7.4. Replaying from a DLQ
 
-Nếu một record đã được cách ly/đưa pending bền vững rồi quyết định chạy lại:
+When a durably quarantined/pending record is ready to rerun:
 
-- Giữ **logical event key và sourceRef gốc**; thêm `replayRunId/attemptId` riêng, không bịa eventId mới.
-- Kiểm tra schema/rule/reference version; có thể cần thay parser hoặc chốt snapshot mới.
-- Áp idempotency dựa trên **effect identity**, không dựa trên delivery attempt.
-- Nếu record đã từng ghi một phần ở sink, xử lý **ambiguous effect** trước khi replay.
-- Nếu sửa được bản dữ liệu bằng quy trình nghiệp vụ, lưu **bản sửa và audit trail** thay vì im lặng ghi đè sự kiện gốc.
+- Keep the **original logical event key and sourceRef**; attach a separate `replayRunId/attemptId` rather than inventing a new eventId.
+- Check schema/rule/reference versions; parser upgrades or newly finalized snapshots may be required.
+- Apply idempotency based on **effect identity**, not delivery attempt.
+- If the record already wrote partially to a sink, resolve the **ambiguous effect** prior to replay.
+- If repaired through a business workflow, persist the **correction and audit trail** rather than silently overwriting the original event.
 
-DLQ không phải “thùng rác vô hạn”. Nó cần retention, quyền truy cập, phân loại nguyên nhân, khả năng xem/chọn/replay, cảnh báo khi tăng nhanh và kiểm chứng sau xử lý.
+A DLQ is not an "unbounded trash bin". It requires retention policies, access controls, root-cause categorization, inspection/selection/replay tooling, spike alerts, and post-processing verification.
 
-## 8. Batch: lỗi một bản ghi không đồng nghĩa hỏng toàn bộ lô
+## 8. Batch: A Single Bad Record Does Not Mean the Whole Batch Failed
 
-Một batch `[100,150)` có 50 record. Trong đó:
+A batch `[100,150)` has 50 records:
 
-- 47 record hợp lệ, có thể hoàn tất;
-- 1 record `INVALID_AMOUNT` cố định;
-- 1 record lookup `503` cần retry;
-- 1 record ghi sink timeout chưa rõ đã commit hay chưa.
+- 47 valid records ready to complete;
+- 1 deterministic `INVALID_AMOUNT` record;
+- 1 record with lookup `503` needing retry;
+- 1 record whose sink write timed out with unknown commit status.
 
-Cách triển khai sai:
+Wrong implementation:
 
 ```java
 for (Raw record : batch) {
     try {
         process(record);
     } catch (Exception exception) {
-        retryWholeBatch(batch); // Có thể cộng 47 record lần nữa.
+        retryWholeBatch(batch); // May re-add the 47 records again.
     }
 }
 ```
 
-Một chính sách đúng phải chọn **granularity retry** theo tính nguyên tử của batch:
+A proper policy chooses **retry granularity** matching batch atomicity:
 
-| Tình huống | Phương án |
+| Situation | Approach |
 | --- | --- |
-| Batch là transaction all-or-nothing | Retry toàn batch nếu rollback được xác nhận, cùng idempotency/transaction key |
-| Sink có partial success theo từng row | Lưu kết quả row đã commit và retry chỉ phần chưa xong, hoặc idempotent upsert toàn bộ |
-| Một record sai schema | Cách ly record có sourceRef, tiếp tục phần khác nếu hợp đồng cho phép |
-| Lookup 503 của một nhóm record | Giữ pending per record/key; hạn chế chặn toàn batch nếu được phép |
-| Batch không cho phép partial outcome | Dừng/rollback toàn batch với dấu vết rõ ràng |
-| Ghi partial aggregate trước crash | Đánh dấu attempt, chỉ merge **logical partial** một lần |
+| Batch is an all-or-nothing transaction | Retry whole batch once rollback is confirmed, with idempotency/transaction key |
+| Sink allows per-row partial success | Persist committed row outcomes and retry only unfinished rows, or idempotently upsert all |
+| One record violates schema | Quarantine record with sourceRef, continue others if contract permits |
+| Lookup 503 for a subset of records | Keep pending per record/key; avoid blocking whole batch if allowed |
+| Batch forbids partial outcomes | Stop/roll back entire batch with clear trace |
+| Partial aggregate written before crash | Tag attempt; merge each **logical partial** only once |
 
-**Một batch chưa được định nghĩa là transaction** chỉ vì API trả về một danh sách kết quả. Một JDBC batch chẳng hạn có thể có tình huống thực thi một phần tùy cơ chế transaction/driver/database, nên cần xác minh commit status theo ứng dụng cụ thể.
+**A batch is not transactional** merely because an API returns a list of results. A JDBC batch, for example, can execute partially depending on transaction/driver/database mechanics, requiring verification of actual commit behavior.
 
-### 8.1. Partial aggregation và retry
+### 8.1. Partial Aggregation and Retries
 
-Trong xử lý dữ liệu, batch A có `(count=3,sum=150)` cho nhóm T1/VIP, batch B có `(count=2,sum=200)`. Tổng đúng là `(count=5,sum=350)`. Nếu batch B bị gửi hai lần sau timeout, cộng partial hai lần cho ra `(count=7,sum=550)`.
+In data processing, batch A has `(count=3,sum=150)` for T1/VIP, and batch B has `(count=2,sum=200)`. The true total is `(count=5,sum=350)`. If batch B is submitted twice after a timeout, merging the partial twice yields `(count=7,sum=550)`.
 
-Một partial nên có:
+A partial should carry:
 
 ```text
 partialId = (sourceSnapshot, partition, startOffset, endOffset,
              metricVersion, groupKey)
-attemptId = ID của lần chạy hiện tại
+attemptId = ID of current run
 
 source coverage: [startOffset,endOffset)
 commitStatus: STAGED | COMMITTED | ABORTED
 ```
 
-Chỉ **một phiên bản logical partial** được công bố cho mỗi phạm vi/metric khi phạm vi đó thực sự hoàn chỉnh. Nếu được chạy lại với rule version mới, phải xuất **version mới** hoặc rebuild có kiểm soát; không cộng kết quả của hai phiên bản định nghĩa khác nhau.
+Only **one logical partial version** is published per range/metric when that range is genuinely complete. If rerun under a new rule version, emit a **new version** or perform a controlled rebuild; never add results from different rule definitions together.
 
-### 8.2. Vấn đề khi hết retry budget ở batch
+### 8.2. Exhausting the Retry Budget in Batch
 
-Nếu 49/50 record đã hoàn tất, bản thứ 50 còn pending, không được gọi batch đã **đối soát đầy đủ**. Có thể:
+If 49/50 records completed and the 50th remains pending, never mark the batch **fully reconciled**. You can:
 
-- Công bố một bản **PRELIMINARY** hoặc `partial` với `pendingCount=1`;
-- Giữ output chưa final đến khi pending được giải quyết;
-- Tách pending thành hợp đồng bù/changelog, nhưng downstream phải chấp nhận **versioned correction**;
-- Đánh dấu `INCOMPLETE` và cảnh báo nếu vượt deadline.
+- Publish a **PRELIMINARY** or `partial` version with `pendingCount=1`;
+- Hold output as non-final until pending resolves;
+- Route pending to a compensation/changelog contract, provided downstream handles **versioned corrections**;
+- Mark `INCOMPLETE` and alert on deadline breach.
 
-Chọn phương án phụ thuộc nghiệp vụ. Báo cáo tài chính yêu cầu “đầy đủ đến offset n” không thể bỏ âm thầm bản pending trong khi vẫn đánh dấu snapshot final.
+The choice depends on business rules. Financial reports requiring "complete through offset n" cannot silently drop a pending record while marking the snapshot final.
 
-## 9. Streaming: retry, backpressure và dữ liệu đến muộn
+## 9. Streaming: Retries, Backpressure, and Late Data
 
-Trong streaming, nguồn có thể phát liên tục, nên một lỗi tạm thời không chỉ ảnh hưởng một bản ghi mà có thể gây **backlog**.
+In streaming, sources emit continuously, so prolonged transient failures cause **backlogs**.
 
-### 9.1. Lỗi tạm thời kéo dài thành quá tải
+### 9.1. Prolonged Transient Failures Turn Into Overload
 
-Giả sử:
+Suppose:
 
 ```text
-sourceOffered = 12.000 records/s
-processor/sink lúc bình thường = 15.000 records/s
-sink khi 503 liên tục = 0 records/s
+sourceOffered = 12,000 records/s
+normal processor/sink = 15,000 records/s
+sink during continuous 503 = 0 records/s
 ```
 
-Nếu sink dừng 30 giây, có thể tích lũy tới **360.000 records chưa hoàn tất** khi nguồn tiếp tục phát. **Không** để mỗi record retry liên tục trong một thread: cần bounded queue, giảm admission/poll, durable backlog và retry budget theo tổng tài nguyên.
+If the sink stalls for 30 seconds, up to **360,000 unfinished records** accumulate while the source keeps producing. **Never** spin each record retrying continuously in a thread: use bounded queues, throttle admission/polling, durable backlogs, and resource-capped retry budgets.
 
-Khi sink phục hồi, cần:
+When the sink recovers:
 
-- Xác định tốc độ catch-up thực: `capacity - newArrivalRate`;
-- Điều tiết replay để không làm sink tiếp tục quá tải;
-- Theo dõi `oldestUnprocessedAge` và nguy cơ hết broker retention;
-- Chốt source progress sau khi hiệu ứng hoặc durable handoff đạt điều kiện an toàn;
-- Phân biệt retry do lỗi với redelivery do consumer restart;
-- Kiểm tra completeness sau khi backlog giảm về mức bình thường.
+- Calculate true catch-up headroom: `capacity - newArrivalRate`;
+- Throttle replay so the sink does not overload again;
+- Track `oldestUnprocessedAge` and risk of exceeding broker retention;
+- Advance source progress only after durable effects or safe handoffs;
+- Distinguish error retries from consumer-restart redeliveries;
+- Verify completeness once backlog drains to normal.
 
-### 9.2. Event time không đổi vì retry chậm
+### 9.2. Event Time Does Not Change Because a Retry Was Delayed
 
-Event `E4` có `eventTime=10:07`, đến processor lúc 10:07 nhưng lookup 503 đến 10:18 mới phục hồi. Nếu số liệu định nghĩa theo event time, E4 vẫn thuộc các cửa sổ:
+Event `E4` has `eventTime=10:07`, arrives at 10:07, yet lookup 503 only recovers at 10:18. If metrics use event time, E4 still belongs to windows:
 
 ```text
-W=10 phút; S=5 phút
+W=10 minutes; S=5 minutes
 [10:00,10:10)
 [10:05,10:15)
 ```
 
-Không chuyển sang window 10:15–10:25 chỉ vì **processing time** là 10:18. Cửa sổ cũ có thể đã được phát, do đó cần **watermark/allowed lateness, upsert/retraction hoặc backfill** theo hợp đồng. Watermark phản ánh tiến độ event time theo giả định engine; không phải bằng chứng mọi event cũ đều đã đến.
+Do not move it to window 10:15–10:25 just because **processing time** is 10:18. Earlier windows may already have emitted, requiring **watermarks/allowed lateness, upserts/retractions, or backfills** per contract. Watermarks reflect engine event-time progress assumptions, not proof that all older events have arrived.
 
-### 9.3. Một event pending có thể ảnh hưởng nhiều cửa sổ
+### 9.3. One Pending Event Can Affect Multiple Windows
 
-Nếu event chưa được xử lý và thuộc **hai cửa sổ chồng lấn**, trạng thái source có **1 pending logical event**, nhưng aggregate có thể thiếu **2 window memberships**. Phép đối soát phải tính:
+If an unprocessed event belongs to **two overlapping windows**, the source shows **1 pending logical event**, yet aggregates lack **2 window memberships**. Reconciliation must account for:
 
 ```text
 uniqueIncludedEvents
@@ -938,73 +938,73 @@ appliedContributionsPerWindow
 lateOrPendingContributions
 ```
 
-Đừng áp `sum(window.count)=uniqueIncludedEvents` khi sliding windows có overlap. Nếu correction sửa event time từ 10:07 sang 10:16, phải **rút** đóng góp khỏi cửa sổ cũ và **thêm** vào các cửa sổ mới; retry không thể chỉ cộng amount lần nữa.
+Never assert `sum(window.count)=uniqueIncludedEvents` when sliding windows overlap. If a correction shifts event time from 10:07 to 10:16, **retract** contributions from the old windows and **add** to the new ones; retrying cannot simply add the amount again.
 
-### 9.4. Watermark và nguồn partition chậm
+### 9.4. Watermarks and Slow Partitions
 
-Một partition p0 có watermark 10:25, partition p1 đang backlog với watermark 10:05. Nếu engine tổng hợp cả hai, không được tự kết luận mọi cửa sổ trước 10:20 đều final chỉ từ p0. Có thể cần idle-partition handling và luật phối hợp watermark chính xác của framework.
+Partition p0 has watermark 10:25 while backlogged partition p1 has watermark 10:05. When the engine merges both, it must not conclude all windows before 10:20 are final solely from p0. Idle-partition handling and exact framework watermark rules may be required.
 
-Nếu p1 bị chậm vì dependency 503, việc tăng số threads của p0 không giải quyết event time lag chung. Nên đo **backlog/lag từng partition, lỗi theo dependency, state bytes và watermark lag**, rồi đưa ra chính sách pause/retry/backfill phù hợp.
+If p1 lags due to a 503 dependency, adding threads to p0 does not fix global event-time lag. Measure **per-partition backlog/lag, per-dependency errors, state bytes, and watermark lag**, and apply appropriate pause/retry/backfill policies.
 
-## 10. Xử lý phân tán: ownership, poison record và lỗi một phần
+## 10. Distributed Processing: Ownership, Poison Records, and Partial Failures
 
-### 10.1. Partition độc lập và thứ tự theo khóa
+### 10.1. Independent Partitions and Per-Key Ordering
 
-Trong cluster, lỗi lookup của bản ghi trên partition p2 không nhất thiết làm toàn bộ p0/p1 dừng. Nhưng nếu chuỗi sự kiện cùng `(tenantId,orderId)` nằm trên p2, chuyển một revision sang worker khác để “vượt qua” bản lỗi có thể phá **thứ tự revision**.
+In a cluster, a lookup failure on partition p2 does not require stopping p0/p1. Yet if a sequence of events sharing `(tenantId,orderId)` lives on p2, moving a later revision to another worker to "bypass" the failing one breaks **revision ordering**.
 
-Những lựa chọn:
+Options:
 
-| Đơn vị đang lỗi | Điều phối phù hợp |
+| Failing Unit | Appropriate Coordination |
 | --- | --- |
-| Stateless parse một record | Cách ly record lỗi, các record khác tiếp tục nếu không có quan hệ thứ tự |
-| Lookup của một customer key | Pending theo key, có thể giữ các fact cùng key khi join chưa đầy đủ |
-| Latest order revision | Giữ ownership theo `(tenantId,orderId)`, giải quyết gap/revision |
-| Hot group key aggregation | Partial/salting khi phép toán merge được, không salt order state tùy tiện |
-| Sink database lỗi toàn vùng | Giảm toàn pipeline admission, backoff và durable backlog |
-| Một source partition bị poison record | Quarantine bền và tiến offset có audit, hoặc dừng partition theo contract |
+| Stateless single-record parse | Isolate bad record; continue others if unordered |
+| Lookup for one customer key | Hold pending by key, optionally holding same-key facts during incomplete joins |
+| Latest order revision | Preserve ownership by `(tenantId,orderId)`, resolve gaps/revisions |
+| Hot group key aggregation | Partial/salting for mergeable operations; never salt order state arbitrarily |
+| Region-wide sink DB outage | Throttle pipeline-wide admission, backoff, durable backlog |
+| Single partition hit by poison record | Durable quarantine and audited offset advance, or halt partition per contract |
 
-### 10.2. Một bản ghi gây lỗi không thể retry mãi
+### 10.2. A Consistently Failing Record Cannot Retry Forever
 
-**Poison pill** là một record khiến cùng bước xử lý liên tục thất bại, ví dụ parser không chịu được schema mới hoặc một payload gây exception tất định. Nếu runtime cứ redeliver vô hạn trước một cursor, toàn partition có thể **không tiến được**.
+A **poison pill** is a record causing the same step to fail deterministically—such as a parser choking on a new schema or a deterministic payload exception. If the runtime redelivers infinitely ahead of a cursor, the entire partition **stalls**.
 
-Quy trình khắc phục:
+Remediation flow:
 
-1. Xác định đây là **data-contract violation** hay **bug/configuration**.
-2. Nếu data sai thật, ghi **durable quarantine** với sourceRef và reason, rồi tiến source theo chính sách.
-3. Nếu bug/code không tương thích, **dừng xử lý hoặc đưa pending để deploy bản sửa**; không tự gọi mọi record là dữ liệu xấu.
-4. Nếu message không thể đọc được vì format/version, lưu raw bytes/manifest ở nơi có quyền phù hợp để có thể replay sau khi nâng parser.
-5. Chỉ tăng offset sau khi quyết định lỗi và khả năng phục hồi đã có **dấu vết bền vững**.
+1. Determine whether it is a **data-contract violation** or a **bug/configuration** issue.
+2. If data is genuinely invalid, write **durable quarantine** with sourceRef and reason, then advance source per policy.
+3. If a bug or incompatible code, **halt processing or move to pending to deploy a fix**; never label everything bad data.
+4. If unreadable due to format/version, store raw bytes/manifest securely so replay can run once the parser upgrades.
+5. Advance the offset only after the error decision and recoverability have a **durable trail**.
 
-**Không phải mọi bản ghi gây lỗi nhiều lần đều là poison pill vĩnh viễn.** Một dịch vụ trả 503 100 lần cho cùng record vẫn có thể phục hồi sau khi sửa hệ thống; đó là sự cố hạ tầng kéo dài, không chứng minh payload sai.
+**Not every repeatedly failing record is a permanent poison pill.** A service returning 503 a hundred times for the same record may still succeed once fixed; that is a prolonged infrastructure outage, not proof of a bad payload.
 
-### 10.3. Rebalance và phép thử lại có thể bị chạy song song
+### 10.3. Rebalances Can Run Retries Concurrently
 
-Giả sử worker A đang xử lý E5 và timeout ở sink; consumer group rebalance đưa partition sang worker B, B phát lại E5. Trong một khoảng giao thời:
+Suppose worker A processes E5 and times out at the sink; a consumer group rebalance assigns the partition to worker B, which replays E5. During the overlap:
 
-- A có thể vẫn đang retry ghi;
-- B có thể bắt đầu xử lý lại;
-- Hai worker có thể thấy những phiên bản state khác nhau;
-- Nếu sink chỉ dùng phép cộng không idempotent, doanh thu có thể tăng **hai lần**.
+- A may still be retrying its write;
+- B may start processing anew;
+- Both workers may observe different state versions;
+- If the sink uses non-idempotent addition, revenue can double.
 
-Cần:
+Safeguards needed:
 
-- **Fencing token/owner epoch** hoặc cơ chế runtime ngăn owner cũ commit;
-- **Idempotent effect key** ổn định qua rebalance/restart;
-- **State checkpoint** tương ứng source positions;
-- **Logical partial ID** khác attempt ID;
-- **Monitoring** stale ownership, duplicate effect attempts và reconciliation mismatch.
+- **Fencing tokens/owner epochs** or runtime guarantees blocking old owners from committing;
+- **Idempotent effect keys** stable across rebalances/restarts;
+- **State checkpoints** aligned with source positions;
+- **Logical partial IDs** distinct from attempt IDs;
+- **Monitoring** stale ownership, duplicate effect attempts, and reconciliation mismatches.
 
-Không thể đảm bảo exactly-once effect chỉ bằng cách tăng số worker hoặc sử dụng `ConcurrentHashMap` tại một JVM.
+Exactly-once effects cannot be achieved merely by scaling workers or using `ConcurrentHashMap` inside one JVM.
 
-### 10.4. Lỗi toàn hệ không nên biến thành hàng triệu lỗi dữ liệu
+### 10.4. System-Wide Failures Must Not Become Millions of Data Errors
 
-Khi credential database sai, secret hết hạn, schema registry bị lỗi hoặc network toàn vùng mất kết nối, có thể thấy hàng triệu events “không xử lý được”. Nếu mọi record đều bị ghi `REJECTED`, pipeline sẽ mất khả năng phục hồi tự động sau khi config được sửa.
+When DB credentials break, secrets expire, schema registries fail, or regional networking drops, millions of events appear "unprocessable". Recording all of them as `REJECTED` prevents automatic recovery once config is restored.
 
-Phải có **phân loại cấp dependency/system**, dừng/circuit-breaker, giữ/replay nguồn và cảnh báo theo **incident**, thay vì tăng số bản ghi bị loại vì “data quality”. Sau sửa cấu hình, cần đối soát phạm vi backlog đã xử lý và hiệu ứng đã ghi.
+Enforce **dependency/system-level classification**, halt/circuit-break, retain/replay the source, and raise an **incident** alert rather than inflating "data quality" rejections. After fixing config, reconcile the processed backlog and committed effects.
 
-## 11. Đối soát trạng thái lỗi và hiệu ứng thực tế
+## 11. Reconciling Error States and Real Effects
 
-Trong ví dụ Java:
+In the Java example:
 
 ```text
 sourceDeliveries
@@ -1018,13 +1018,13 @@ sum(group.count) = appliedSinkUnique = 9
 sum(group.sum) = 835 VND
 ```
 
-**Đây là đối soát lượt chạy, không phải chứng minh nguồn đã hoàn tất**: E11 vẫn pending. Bản ghi đã chuyển pending bền và được xác nhận sau này phải có một **run/version ID mới**, nhưng **không tạo business event ID mới**.
+**This reconciles the run, not complete source closure**: E11 remains pending. A durably pending record confirmed later must carry a **new run/version ID** without **inventing a new business event ID**.
 
-### 11.1. Vì sao so tổng toàn hệ là chưa đủ?
+### 11.1. Why Global Totals Alone Are Insufficient
 
-Một giao dịch 100 VND có thể bị mất ở nhóm T1/VIP và một giao dịch 100 VND khác bị cộng thừa vào nhóm T2/TRIAL: tổng toàn hệ vẫn bằng nhau nhưng hai nhóm sai.
+A 100 VND transaction missing from T1/VIP and an extra 100 VND erroneously added to T2/TRIAL yield the exact same global total while both groups are wrong.
 
-Nên so:
+Compare:
 
 ```text
 sourceSnapshot / sourcePartitionOffsetVector
@@ -1035,22 +1035,22 @@ sourceEffectId / sinkOutputVersion
 latestEntityState / groupCount / groupSum
 ```
 
-Với một tập nguồn đã chốt và **không còn pending**, có thể chạy full recompute độc lập và so **hợp mọi GroupKey, count, sum, logical event identity**, không chỉ một con số toàn cục. Với pending còn tồn tại, phải phân biệt `PRELIMINARY` với `FINAL`.
+For a finalized source cut with **zero pending**, run an independent full recompute and compare **the union of all GroupKeys, counts, sums, and logical event identities**, not one global scalar. While pending items exist, distinguish `PRELIMINARY` from `FINAL`.
 
-### 11.2. Các phương trình không được áp sai phạm vi
+### 11.2. Equations Not to Misapply Across Scopes
 
-- `received=accepted+duplicate+rejected` **không đầy đủ** nếu còn `PENDING/BLOCKED`.
-- `accepted=paid+excluded` chỉ đúng nếu “accepted” là tập logical events đã quyết định xong theo định nghĩa này.
-- `sum(group.count)=included` đúng trong ví dụ **không có join fanout hoặc window overlap**; với sliding window cần dùng **membership count**.
-- `sink.writeCalls=appliedEvents` thường **sai** khi có retry: E5 tạo **hai calls**, nhưng một effect.
-- `retryAttempts=sourceDeliveries` thường **sai**: một delivery có thể đi qua nhiều attempt hoặc bị từ chối trước khi gọi dependency.
-- `checkpointNextOffset=processedCount` thường **sai** nếu có nhiều partition, gaps, pending hoặc nguồn retry.
+- `received=accepted+duplicate+rejected` is **incomplete** whenever `PENDING/BLOCKED` exists.
+- `accepted=paid+excluded` holds only if "accepted" means resolved logical events under this definition.
+- `sum(group.count)=included` holds in the demo **without join fanout or window overlap**; sliding windows require **membership counts**.
+- `sink.writeCalls=appliedEvents` is usually **false** under retries: E5 made **two calls** for one effect.
+- `retryAttempts=sourceDeliveries` is usually **false**: one delivery may take multiple attempts or reject before dependency calls.
+- `checkpointNextOffset=processedCount` is usually **false** with multiple partitions, gaps, pending items, or source retries.
 
-### 11.3. Đảm bảo tính đầy đủ của tuyến lỗi
+### 11.3. Ensuring Completeness of the Error Route
 
-Mỗi quyết định `REJECTED` phải có dữ liệu đủ để truy vết và quyết định replay. Nếu quarantine/audit bị lỗi, đó là bản ghi đang **PENDING/UNCOMMITTED**, không phải “từ chối đã hoàn tất”. Nếu một record đã gửi sang DLQ, cần giữ identity gốc để không ghi một business effect mới khi replay.
+Every `REJECTED` decision must retain data sufficient for tracing and replay decisions. If quarantine/audit writing fails, the record is **PENDING/UNCOMMITTED**, not "cleanly rejected". Once routed to a DLQ, preserve its original identity so replays do not emit a new business effect.
 
-Nên tách dashboard:
+Separate dashboards:
 
 ```text
 INPUT HEALTH:
@@ -1071,82 +1071,82 @@ COMPLETENESS:
   reconciliation diff by group and event key
 ```
 
-## 12. Quan sát lỗi: đo khả năng phục hồi thay vì chỉ đếm exception
+## 12. Observing Errors: Measure Recoverability Instead of Counting Exceptions
 
-Một dashboard chỉ có `exceptions_total` không trả lời được “pipeline có đang mất dữ liệu không?”, “retry có giúp được không?” hay “khi sink phục hồi có bắt kịp nguồn không?”.
+A dashboard showing only `exceptions_total` cannot answer "is the pipeline losing data?", "are retries helping?", or "when the sink recovers, will it catch up with the source?".
 
-| Metric | Mục đích | Dấu hiệu bất thường |
+| Metric | Purpose | Anomaly Signal |
 | --- | --- | --- |
-| `data_rejected_by_code` | Các lỗi hợp đồng dữ liệu đã được phân loại | Tăng đột biến sau schema change |
-| `transient_failure_by_dependency` | Lỗi kỹ thuật theo lookup, broker, sink | 503/timeout tập trung một dependency |
-| `retry_attempts_total` | Tổng lần thử, gồm các lần lặp | Nhiều attempt nhưng ít success |
-| `success_after_retry_total` | Retry mang lại kết quả hữu ích | Giảm mạnh dù tải nguồn không đổi |
-| `retry_budget_exhausted_total` | Bản ghi phải chuyển pending/escalation | Pending già đi, không có recovery |
-| `pending_records/bytes` | Khối lượng chưa giải quyết | Tăng không giới hạn, vượt capacity |
-| `oldest_pending_age` | Bản pending lâu nhất chưa được xử lý | Nguy cơ vượt SLO, retention, lateness |
-| `quarantine_write_failures` | Quyết định REJECTED chưa có dấu vết bền | Không thể commit source an toàn |
-| `idempotency_noop_count` | Retry hợp lệ của effect đã áp trước đó | Tăng sau sink timeout |
-| `ambiguous_commit_outcome_count` | Chưa biết write lần trước thành công chưa | Có nguy cơ double effect nếu retry bừa |
-| `sink_committed_effects` | Số logical effects được ghi bền | Không khớp số hoàn tất |
-| `source_lag_per_partition` | Backlog sau retry/pause | Partition bị poison hoặc service outage |
-| `retry_queue_depth/bytes` | Tài nguyên dành cho retry | Retry chiếm hết ngân sách input mới |
-| `checkpoint_age/failures` | Khả năng khôi phục chính xác | Replay nhiều, commit không tiến |
-| `watermark_lag` và `late_records` | Độ trễ event time do backlog | Window bị chốt muộn hoặc cần backfill |
-| `reconciliation_diff_by_group` | Kết quả nghiệp vụ sai từng nhóm | Mất, nhân đôi, join fanout hoặc sửa thời gian |
+| `data_rejected_by_code` | Classified data-contract violations | Sudden spike after schema change |
+| `transient_failure_by_dependency` | Technical failures by lookup, broker, sink | 503/timeouts concentrated on one dependency |
+| `retry_attempts_total` | Total attempts, including retries | Many attempts with few successes |
+| `success_after_retry_total` | Retries yielding useful completion | Drops sharply under steady source load |
+| `retry_budget_exhausted_total` | Records forced to pending/escalation | Pending aging without recovery |
+| `pending_records/bytes` | Unresolved volume | Unbounded growth nearing capacity |
+| `oldest_pending_age` | Oldest unresolved pending record | Risk of breaching SLO, retention, lateness |
+| `quarantine_write_failures` | REJECTED decisions lacking durable trail | Cannot safely commit source |
+| `idempotency_noop_count` | Valid retries of already-applied effects | Rises after sink timeouts |
+| `ambiguous_commit_outcome_count` | Unknown whether prior write succeeded | Risk of double effect on blind retries |
+| `sink_committed_effects` | Durably written logical effects | Mismatches completed count |
+| `source_lag_per_partition` | Backlog from retries/pauses | Partition hit by poison or service outage |
+| `retry_queue_depth/bytes` | Resources consumed by retries | Retries starving new input budget |
+| `checkpoint_age/failures` | Ability to recover accurately | Heavy replays, stalled commits |
+| `watermark_lag` and `late_records` | Event-time delay from backlogs | Windows closing late or needing backfill |
+| `reconciliation_diff_by_group` | Wrong business numbers per group | Drops, duplicates, join fanouts, or time shifts |
 
-### 12.1. Cần tách error rate khỏi data quality rate
+### 12.1. Separate Error Rate from Data Quality Rate
 
-Nếu một đợt database 503 kéo dài 2 phút khiến 200.000 records không ghi được, việc báo “200.000 dữ liệu lỗi” là **chẩn đoán sai**. Metric nên chỉ ra:
+If a 2-minute database 503 outage stalls 200,000 records, reporting "200,000 bad data records" is a **misdiagnosis**. Metrics should show:
 
 ```text
 Incident: SINK_UNAVAILABLE, affectedRecords=200000
-Data quality errors: không nhất thiết tăng
-Recovery: đang pending/replay sau khi sink phục hồi
+Data quality errors: unchanged
+Recovery: pending/replaying once sink recovers
 ```
 
-Ngược lại, nếu một bản release thay đổi parser khiến nhiều giá trị trạng thái hợp lệ trước đây bị từ chối, **data_rejected_by_code** có thể tăng mạnh; đây có thể là **lỗi tương thích phần mềm/schema**, không hẳn nguồn bỗng phát dữ liệu sai. Phải đối chiếu `schemaVersion` và `ruleVersion` trước khi kết luận.
+Conversely, if a release changes a parser and starts rejecting previously valid status values, **data_rejected_by_code** spikes; this may be a **software/schema compatibility bug**, not the source suddenly emitting bad data. Always cross-check `schemaVersion` and `ruleVersion` before concluding.
 
-### 12.2. Cảnh báo theo nguyên nhân và mức độ ảnh hưởng
+### 12.2. Alert by Root Cause and Impact
 
-Nên tránh alert một triệu lần cho một triệu record cùng vấp 503. Một thiết kế tốt có:
+Avoid firing one million alerts for one million records hitting the same 503. A sound design alerts on:
 
-- Cảnh báo **dependency incident** ở mức dịch vụ, kèm số partition/tenant và backlog bị ảnh hưởng;
-- Cảnh báo **data contract** theo reason code, source và schema version;
-- Cảnh báo **pending vượt hạn**, nguy cơ retention, độ trễ cửa sổ và số tiền chưa quyết toán;
-- Cảnh báo **idempotency conflict**, vì cùng logical event key nhưng payload/hiệu ứng khác có thể chỉ ra lỗi nguồn hoặc data corruption;
-- Cảnh báo **completeness mismatch** khi kết quả đã được công bố FINAL mà đối soát còn thiếu hoặc thừa.
+- **Dependency incidents** at the service level, annotated with impacted partitions/tenants and backlog;
+- **Data contracts** by reason code, source, and schema version;
+- **Pending threshold breaches**, retention risks, window delays, and unsettled monetary amounts;
+- **Idempotency conflicts**, since matching logical event keys with differing payloads/effects signal source bugs or data corruption;
+- **Completeness mismatches** when a FINAL output exhibits missing or extra items on reconciliation.
 
-## 13. Ma trận kiểm thử lỗi và phục hồi
+## 13. Error and Recovery Test Matrix
 
-Một hệ thống chỉ chạy happy path chưa chứng minh retry đúng. Cần **tiêm lỗi ở từng ranh giới** và quan sát cả số attempt, trạng thái record, source progress và hiệu ứng thực tế.
+Running only the happy path never proves retry correctness. **Inject faults at every boundary** and inspect attempt counts, record states, source progress, and real effects.
 
-| Kịch bản | Kỳ vọng | Bất biến cần kiểm |
+| Scenario | Expected Behavior | Invariant to Assert |
 | --- | --- | --- |
-| Amount âm | REJECTED ngay, không lookup/sink retry | Một audit record, không tăng tiền |
-| Status ngoài enum | REJECTED trước dependency call | Không đốt retry budget |
-| Timestamp sai offset | REJECTED có `INVALID_EVENT_TIME` | Không dùng processing time để thay thế |
-| Customer không có trong snapshot đã chốt | REJECTED/UNKNOWN_CUSTOMER đúng policy | Không retry vô hạn cùng snapshot |
-| Customer chưa có vì dimension chưa tải xong | PENDING theo key/snapshot | Không đánh đồng với không tồn tại |
-| Lookup 503 hai lần rồi success | Retry giới hạn và áp đúng một effect | Attempts=3, effectCount=1 |
-| Lookup 429 và Retry-After hợp lệ | Giảm tốc, thử lại sau thời hạn phù hợp | Không gây retry storm |
-| Lookup 503 liên tục hết budget | PENDING/ESCALATED, không REJECTED | Pending được giữ/replay bền |
-| Token/ACL sai | BLOCKED_CONFIG và báo vận hành | Không biến toàn bộ event thành dữ liệu xấu |
-| HTTP response timeout sau sink commit | Kiểm tra idempotency và retry an toàn | Một logical effect |
-| Sink chưa commit và timeout | Retry một effect key ổn định | Cuối cùng áp một lần hoặc pending có dấu vết |
-| Sink commit xong, worker crash trước offset commit | Replay được xử lý idempotent | Không cộng tiền hai lần |
-| Quarantine storage 503 | Không commit như đã cách ly thành công | Raw/sourceRef còn phục hồi được |
-| Batch có 49 valid + 1 invalid | Partial success/rollback theo contract | Đối soát đủ 50 decisions |
-| Batch partial success và retry toàn batch | Transaction hoặc idempotency bảo vệ từng effect | Không nhân các row đã commit |
-| Hai revision cùng order đến lệch | Quy tắc revision/stale/conflict đúng | Latest entity state chính xác |
-| Một partition có poison message | Cách ly bền hoặc dừng đúng policy | Không bỏ offset im lặng |
-| Rebalance giữa retry sink | Owner epoch/fencing và idempotent write | Không có hai writer áp trùng |
-| Dependency quá tải toàn vùng | Backoff, circuit breaker, durable backlog | Bounded in-flight/bytes |
-| Event đến muộn sau window đã phát | Upsert/retraction/backfill theo policy | Cùng event-time membership |
-| Retry DLQ sau sửa schema | Giữ original ID và audit replay | Không phát sinh business event giả |
+| Negative amount | Immediate REJECTED, no lookup/sink retries | One audit record, no money added |
+| Status outside enum | REJECTED before dependency calls | Zero retry budget wasted |
+| Timestamp missing/bad offset | REJECTED with `INVALID_EVENT_TIME` | Never substitutes processing time |
+| Customer absent in finalized snapshot | REJECTED/UNKNOWN_CUSTOMER per policy | Never retries infinitely against same snapshot |
+| Customer absent while dimension still loading | PENDING by key/snapshot | Never conflates with nonexistent |
+| Lookup 503 twice then success | Bounded retry and exactly one effect | Attempts=3, effectCount=1 |
+| Lookup 429 with valid Retry-After | Throttle, retry after required minimum | No retry storm |
+| Continuous lookup 503 exhausting budget | PENDING/ESCALATED, never REJECTED | Pending durably retained/replayed |
+| Invalid token/ACL | BLOCKED_CONFIG and alert ops | Never turns all events into bad data |
+| HTTP response timeout after sink commit | Check idempotency and retry safely | One logical effect |
+| Sink uncommitted and timed out | Retry with stable effect key | Eventually applies once or tracked pending |
+| Sink committed, worker crashes before offset commit | Replay handled idempotently | Money never added twice |
+| Quarantine storage 503 | Do not commit as quarantined | Raw/sourceRef remains recoverable |
+| Batch with 49 valid + 1 invalid | Partial success/rollback per contract | All 50 decisions reconciled |
+| Partial-success batch retried as a whole | Transactions or idempotency guard each effect | Already-committed rows never doubled |
+| Two revisions of same order arrive out of order | Correct revision/stale/conflict handling | Latest entity state accurate |
+| Partition hits a poison message | Durable quarantine or halt per policy | Offset never silently skipped |
+| Rebalance during sink retry | Owner epoch/fencing and idempotent write | No two writers apply twice |
+| Region-wide dependency overload | Backoff, circuit breaker, durable backlog | Bounded in-flight/bytes |
+| Late event after window emitted | Upsert/retraction/backfill per policy | Same event-time membership |
+| Replay DLQ after schema fix | Preserve original ID and replay audit | No fabricated business events |
 
-### 13.1. Test “không xử lý lỗi dữ liệu như transient”
+### 13.1. Test "Never Treat Data Errors as Transient"
 
-Với bản `amount=-10`:
+For `amount=-10`:
 
 ```text
 normalizeAttempts = 1
@@ -1155,35 +1155,35 @@ sinkCalls = 0
 decision = REJECTED/INVALID_AMOUNT
 ```
 
-Nếu hệ lặp nó 10.000 lần rồi cuối cùng vẫn REJECTED, retry policy đã **làm lãng phí tài nguyên** và có thể chặn các bản hợp lệ. Cách sửa là phân loại tại stage parse/validation trước khi tạo task retry.
+If the system retries it 10,000 times before returning REJECTED, the retry policy **wasted resources** and risked blocking valid records. Fix by classifying at parse/validation before creating retry tasks.
 
-### 13.2. Test “không xử lý lỗi hạ tầng như dữ liệu xấu”
+### 13.2. Test "Never Treat Infrastructure Failures as Bad Data"
 
-Với lookup `503`:
+For lookup `503`:
 
 ```text
-Input E11 vẫn đúng schema.
-Snapshot dimension chứa customer của E11.
-Lookup trả 503 trong mọi attempt của đợt hiện tại.
+Input E11 remains schema-valid.
+Dimension snapshot contains E11's customer.
+Lookup returns 503 across all attempts in current run.
 
 expectedDecision = PENDING
 not REJECTED/UNKNOWN_CUSTOMER
 ```
 
-Nếu một hệ báo `UNKNOWN_CUSTOMER` trong khi không thể truy vấn reference, nó có thể chốt sai và làm mất một record hợp lệ. Kết quả test phải bao gồm **nơi giữ pending** và điều kiện source offset tiến.
+If a system outputs `UNKNOWN_CUSTOMER` when unable to reach the reference service, it miscommits and drops a valid record. Tests must verify **where pending state lives** and source offset advancement rules.
 
-### 13.3. Test timeout sau commit
+### 13.3. Test Timeout After Commit
 
-Giả lập hai pha:
+Two-phase simulation:
 
 ```text
 Attempt 1:
     sink.commit(effectId=E5, amount=125)
-    response bị mất -> client thấy TIMEOUT
+    response lost -> client sees TIMEOUT
 
 Attempt 2:
     sink.apply(effectId=E5, amount=125)
-    thấy effectId đã commit -> NO-OP/SUCCESS
+    sees effectId already committed -> NO-OP/SUCCESS
 
 expected:
     sinkCalls=2
@@ -1191,122 +1191,122 @@ expected:
     sumAdded=125
 ```
 
-Chạy thêm biến thể **cùng effectId nhưng amount=999**: sink phải có **conflict policy**, không tự coi payload khác là cùng hiệu ứng hợp lệ để bỏ qua hoặc ghi đè bừa. Có thể cần tạm dừng và điều tra nguồn.
+Add a variant with **same effectId and amount=999**: the sink must enforce a **conflict policy**, never treating a different payload as the same valid effect to skip or overwrite blindly. Halting and investigating the source may be required.
 
-### 13.4. Test backpressure và retention
+### 13.4. Test Backpressure and Retention
 
-Giữ sink lỗi 60 giây trong khi nguồn phát 10.000 event/s:
+Keep the sink failing for 60 seconds while the source emits 10,000 events/s:
 
-- Xác nhận **không có queue RAM nào tăng vô hạn**;
-- Nguồn giảm tốc hoặc backlog được giữ trong broker/inbox theo contract;
-- `retryAttempts` không tăng thành một vòng lặp CPU nóng;
-- Có cảnh báo `oldestPendingAge` và khoảng cách tới retention;
-- Sau hồi phục, backlog giảm với tốc độ phù hợp công suất dư;
-- Đối soát mọi logical effect theo cùng source snapshot/offset cutoff.
+- Confirm **no RAM queue grows unboundedly**;
+- Source slows down or backlog remains in broker/inbox per contract;
+- `retryAttempts` does not spin in a hot CPU loop;
+- Alerts fire for `oldestPendingAge` and retention headroom;
+- After recovery, backlog drains at a rate matching spare capacity;
+- Reconcile all logical effects against the same source snapshot/offset cutoff.
 
-Nếu không thể giữ backlog đủ lâu, phải có **sự lựa chọn có công bố và xử lý hậu quả**. Không được vừa chấp nhận dữ liệu tài chính “không mất”, vừa để source retention hết hạn và xóa record trước khi sink hoàn tất.
+If backlogs cannot be retained long enough, make an **explicit, documented trade-off**. Never claim "zero-loss financial data" while letting source retention expire and delete records before the sink finishes.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `catch(Exception) -> retry` | Lỗi dữ liệu, code bug cũng bị retry | Phân loại theo stage, exception/code/contract |
-| `catch(Exception) -> REJECTED` | Lỗi mạng/config thành dữ liệu xấu | Tách TRANSIENT/CONFIG/AMBIGUOUS |
-| Coi 503 là khách hàng không tồn tại | Mất giao dịch hợp lệ | Phân biệt dependency unavailable và stable absence |
-| Coi mọi 404 luôn permanent | Sai với eventual consistency hoặc resource tạm chưa đồng bộ | Kiểm tra API/snapshot contract |
-| Retry 429 ngay lập tức | Tăng tải và bị throttle lâu hơn | Respect Retry-After, backoff+jitter |
-| Retry vô hạn một poison record | Chặn partition và tăng backlog | Quarantine bền hoặc stop/hotfix |
-| Hết budget thì đổi thành INVALID_DATA | Mất trạng thái lỗi thật | PENDING/ESCALATED, có sourceRef |
-| Retry `UPDATE total=total+amount` sau timeout | Double count nếu lần đầu đã commit | Idempotency/transaction/versioned upsert |
-| Dùng delivery attempt ID làm logical event ID | Retry có ID khác vẫn cộng thêm tiền | Stable business event key |
-| ACK khi pending chỉ nằm trong RAM | Crash làm mất event | Durable pending handoff hoặc giữ source uncommitted |
-| ACK khi quarantine chưa ghi bền | Không còn lý do/bản gốc để truy vết | Chỉ commit sau durable quarantine |
-| Mọi lỗi cùng một retry queue | Một dependency chết chặn cả pipeline | Bulkhead, key/partition budgets |
-| Dùng queue unbounded để tránh drop | OOM khi lỗi kéo dài | Bounded records/bytes, source backpressure |
-| Retry quá nhanh sau service phục hồi | Gây retry storm lần nữa | Jitter, circuit breaker, rate control |
-| Thấy ít duplicate thì coi đúng | Có thể thiếu/pending hiệu ứng | Source-to-sink reconciliation |
-| Chỉ so sum toàn cục | Các nhóm lệch bù trừ nhau | So union GroupKey, count/sum |
-| Dùng processing time cho event retry muộn | Sai window nghiệp vụ | Event time, lateness, correction |
-| Cộng partial đã fail và partial retry | Nhân đôi aggregate | Logical partial ID + commit status |
-| Nâng số threads để sửa lỗi 503 | Có thể ép dependency tải nặng hơn | Điều tiết, backoff, phục hồi dependency |
-| Gọi `RECONCILIATION=PASS` khi còn pending mà không ghi chú | Người dùng tưởng snapshot final | Công bố `PRELIMINARY/PENDING` rõ ràng |
+| `catch(Exception) -> retry` | Data errors and code bugs get retried | Classify by stage, exception/code/contract |
+| `catch(Exception) -> REJECTED` | Network/config outages become bad data | Separate TRANSIENT/CONFIG/AMBIGUOUS |
+| Treating 503 as nonexistent customer | Drops valid transactions | Distinguish unreachable dependency vs. stable absence |
+| Treating every 404 as permanent | Breaks under eventual consistency or delayed sync | Inspect API/snapshot contract |
+| Retrying 429 immediately | Increases load and prolongs throttling | Respect Retry-After, backoff+jitter |
+| Retrying a poison record endlessly | Blocks partition and grows backlog | Durable quarantine or stop/hotfix |
+| Relabeling exhausted budget as INVALID_DATA | Loses true error state | PENDING/ESCALATED with sourceRef |
+| Retrying `UPDATE total=total+amount` after timeout | Double-counts if first write committed | Idempotency/transactions/versioned upserts |
+| Using delivery attempt ID as logical event ID | Retries carry new IDs and add money again | Stable business event key |
+| ACK when pending exists only in RAM | Crash loses events | Durable pending handoff or keep source uncommitted |
+| ACK before quarantine is durable | Loses trace/raw input | Commit only after durable quarantine |
+| Putting all failures in one retry queue | One dead dependency stalls whole pipeline | Bulkheads, per-key/partition budgets |
+| Using unbounded queues to avoid drops | OOM on prolonged outages | Bounded records/bytes, source backpressure |
+| Retrying too fast right after service recovers | Triggers another retry storm | Jitter, circuit breakers, rate control |
+| Equating few duplicates with correctness | May have missing/pending effects | Source-to-sink reconciliation |
+| Checking only global sums | Group errors cancel out | Compare union of GroupKeys, counts/sums |
+| Using processing time for delayed retries | Corrupts business windows | Event time, lateness, corrections |
+| Summing failed partials and retried partials | Doubles aggregates | Logical partial ID + commit status |
+| Adding threads to fix 503s | Pushes failing dependency harder | Throttling, backoff, dependency recovery |
+| Printing `RECONCILIATION=PASS` while pending exists without notice | Readers mistake interim snapshot for final | Label `PRELIMINARY/PENDING` clearly |
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Phân loại.** Hãy phân loại những tình huống: (a) `amount=-10`, (b) lookup 503, (c) token hết hạn khiến API trả 401, (d) sink timeout sau khi ghi, (e) record có eventTime sai cú pháp. Với mỗi trường hợp, chọn retry/reject/pending/block/kiểm tra commit và giải thích.
+**Exercise 1 — Classification.** Classify these situations: (a) `amount=-10`, (b) lookup 503, (c) expired token returning HTTP 401, (d) sink timeout after write, (e) record with malformed eventTime syntax. For each, choose retry/reject/pending/block/commit-check and explain why.
 
-**Bài 2 — Retry budget.** `maxAttempts=3`, một event lookup trả 503 ở cả ba lần. Event nên được đánh dấu `INVALID_DATA` hay `PENDING`? Nếu consumer vẫn muốn commit vượt offset của event đó, điều kiện bền vững nào bắt buộc phải có?
+**Exercise 2 — Retry budget.** With `maxAttempts=3`, an event lookup returns 503 on all three calls. Should the event be tagged `INVALID_DATA` or `PENDING`? If the consumer wants to commit past that event's offset, what durability condition is mandatory?
 
-**Bài 3 — HTTP 404.** Một payment tham chiếu customer C99 nhưng lookup trả 404. Cùng mã 404 có thể dẫn đến hai quyết định khác nhau trong trường hợp nào? Hãy dựa trên tính đầy đủ của reference snapshot và chính sách eventual consistency.
+**Exercise 3 — HTTP 404.** A payment references customer C99 and lookup returns 404. In what two scenarios can the exact same 404 lead to different decisions? Base your answer on reference snapshot completeness and eventual consistency policies.
 
-**Bài 4 — Timeout sau commit.** Lệnh ghi `T1/E5=125 VND` đã thực sự commit, response bị mất. Ứng dụng thử lại hai lần nữa. Nếu chỉ dùng `UPDATE sum=sum+125`, tổng có thể tăng bao nhiêu? Hãy nêu khóa và giao thức tránh nhân đôi.
+**Exercise 4 — Timeout after commit.** Writing `T1/E5=125 VND` actually committed, yet the response was lost. The app retries twice more. Using bare `UPDATE sum=sum+125`, by how much could the total grow? Specify the key and protocol to prevent duplication.
 
-**Bài 5 — Java demo.** Với 16 delivery của bài, xác định `INCLUDED`, `EXCLUDED`, `DUPLICATE`, `REJECTED`, `PENDING`. Vì sao số `serviceAttempts=18` lớn hơn số delivery, còn `uniqueSinkEffects=9` nhỏ hơn `sinkCalls=10`?
+**Exercise 5 — Java demo.** Across the lesson's 16 deliveries, identify `INCLUDED`, `EXCLUDED`, `DUPLICATE`, `REJECTED`, `PENDING`. Why is `serviceAttempts=18` larger than deliveries, while `uniqueSinkEffects=9` is smaller than `sinkCalls=10`?
 
-**Bài 6 — 429.** Service trả 429 kèm Retry-After 2 giây, trong khi 1.000 worker cùng bị throttle. Nếu tất cả worker thử lại ngay, điều gì xảy ra? Nêu cách dùng jitter, retry budget, quota và circuit breaker.
+**Exercise 6 — 429.** A service returns 429 with Retry-After 2 seconds while 1,000 workers hit the limit together. What happens if all workers retry immediately? Explain how to combine jitter, retry budgets, quotas, and circuit breakers.
 
-**Bài 7 — Poison record.** Một message gây lỗi parse tất định và consumer liên tục được redeliver nó. Hai cách giải quyết là gì nếu lỗi là payload xấu thật và nếu lỗi là bug parser sau triển khai schema mới?
+**Exercise 7 — Poison record.** A message triggers a deterministic parse error and the consumer keeps getting it redelivered. What are two solutions if the cause is truly a malformed payload vs. a parser bug after a new schema rollout?
 
-**Bài 8 — Offset theo partition.** Partition p0 có offsets 100,101,102; bản 101 bị lookup 503, bản 102 xử lý được. Vì sao commit nextOffset=103 có thể nguy hiểm? So sánh dừng partition tại 101 với chuyển 101 sang durable pending.
+**Exercise 8 — Per-partition offsets.** Partition p0 has offsets 100,101,102; 101 hits lookup 503 while 102 succeeds. Why is committing nextOffset=103 dangerous? Compare halting the partition at 101 vs. moving 101 to durable pending.
 
-**Bài 9 — Batch partial.** Batch A tạo partial `(count=3,sum=150)`, batch B `(count=2,sum=200)`. Sau timeout, B được gửi lại và cả hai bản B đều được merge. Count/sum sai ra sao? Cần `partialId` và trạng thái commit thế nào?
+**Exercise 9 — Batch partials.** Batch A yields partial `(count=3,sum=150)`, batch B `(count=2,sum=200)`. After a timeout, B is resent and both B copies merge. What are the wrong count/sum? What `partialId` and commit statuses are needed?
 
-**Bài 10 — Đối soát pending.** Một snapshot có 100 records; handler quyết định 90 INCLUDED, 5 EXCLUDED, 2 REJECTED, 1 DUPLICATE và 2 PENDING. Có được ghi `FINAL_COMPLETE` không? Nếu doanh thu pending có thể là 300 VND thì báo cáo nên nêu gì?
+**Exercise 10 — Reconciling pending.** A snapshot has 100 records; the handler decides 90 INCLUDED, 5 EXCLUDED, 2 REJECTED, 1 DUPLICATE, and 2 PENDING. Can `FINAL_COMPLETE` be reported? If pending revenue might be 300 VND, what must the report state?
 
-**Bài 11 — Event time và retry.** E4 có eventTime 10:07; lookup chỉ phục hồi lúc 10:18. Với sliding window dài 10 phút trượt 5 phút, E4 thuộc các cửa sổ nào? Cần làm gì nếu window đã phát và state đã cleanup?
+**Exercise 11 — Event time and retries.** E4 has eventTime 10:07; lookup recovers at 10:18. With 10-minute sliding windows every 5 minutes, which windows does E4 belong to? What must happen if windows already emitted and state was cleaned up?
 
-**Bài 12 — Revision.** Order O1 có rev1 PAID 100, rev2 PAID 150, rev3 CANCELLED. Nếu rev2 đang pending nhưng rev3 đã tới, cách chia theo eventId và xử lý song song tùy ý có rủi ro gì? Hãy đề xuất keyed state/revision policy.
+**Exercise 12 — Revisions.** Order O1 has rev1 PAID 100, rev2 PAID 150, rev3 CANCELLED. If rev2 is pending while rev3 arrives, what risks arise from partitioning by eventId and processing in arbitrary parallel order? Propose a keyed state/revision policy.
 
-**Bài 13 — Load test.** Sink bị lỗi trong 30 giây, nguồn gửi 12.000 records/s. Ước lượng số record backlog nếu không làm rơi và sink không xử lý gì. Tại sao queue RAM 10.000 record không đủ nếu không có durable source/backpressure?
+**Exercise 13 — Load test.** The sink fails for 30 seconds while the source sends 12,000 records/s. Estimate the backlog if nothing drops and the sink processes zero records. Why is a 10,000-record RAM queue insufficient without a durable source/backpressure?
 
-**Bài 14 — Quarantine lỗi.** Bản amount âm được xác định là REJECTED, nhưng lúc ghi quarantine thì storage 503. Có được commit source offset không? Lỗi nào cần retry và vì sao?
+**Exercise 14 — Failing quarantine.** A negative-amount record is classified REJECTED, yet quarantine storage returns 503. May the source offset commit? Which failure should be retried and why?
 
-**Bài 15 — Thiết kế test.** Hãy chọn năm điểm tiêm lỗi để phân biệt: retry data bug, transient recoverable, ambiguous commit, pending loss và replay double count. Nêu ít nhất hai bất biến phải kiểm cho từng nhóm.
+**Exercise 15 — Test design.** Choose five fault-injection points to distinguish: retrying data bugs, transient recoverable failures, ambiguous commits, lost pending items, and replay double-counting. State at least two invariants to check per case.
 
-**Bài 16 — Chọn chính sách theo nghiệp vụ.** Một luồng telemetry được phép sampling, còn luồng thanh toán không được mất event. Cả hai gặp sink 503. Có nhất thiết cùng một hành vi retry/queue/DLQ không? Giải thích dựa trên tính đầy đủ, retention và loss budget.
+**Exercise 16 — Business-driven policy.** A telemetry stream allows sampling, whereas a payment stream cannot lose events. Both hit sink 503s. Must they share identical retry/queue/DLQ behavior? Explain using completeness, retention, and loss budgets.
 
-### Gợi ý đối chiếu
+### Reference Hints
 
-1. (a) và (e) là lỗi dữ liệu không sửa bằng retry cùng payload; (b) transient; (c) operational/config cần refresh/sửa quyền trước retry; (d) ambiguous, cần kiểm tra effect/idempotency.
-2. **PENDING/ESCALATED**, không phải INVALID_DATA; muốn commit vượt phải có durable pending handoff và khả năng replay.
-3. Snapshot chưa hoàn chỉnh thì có thể pending; snapshot hoàn chỉnh với hợp đồng key bắt buộc thì có thể REJECTED.
-4. Nếu áp ba lần không idempotent, tăng **375 VND** thay vì 125; effect key ổn định với transaction/unique constraint/version.
-5. **9 INCLUDED, 1 EXCLUDED, 1 DUPLICATE, 4 REJECTED, 1 PENDING**; retries làm attempts nhiều hơn deliveries, E5 ghi một effect qua hai sink calls.
-6. Retry storm khiến service tiếp tục quá tải; tôn trọng Retry-After, jitter và giới hạn concurrency/rate.
-7. Payload sai: quarantine bền rồi tiến offset theo policy; bug parser: dừng/giữ/replay sau hotfix, không gắn data invalid bừa.
-8. Nếu 101 chỉ pending trong RAM, commit tới 103 rồi crash làm mất 101; dừng partition hoặc durable handoff.
-9. Kết quả đúng `count=5,sum=350`, sai nếu merge B hai lần thành `count=7,sum=550`; chỉ một committed logical partial được tính.
-10. **Chưa**, còn 2 pending; báo cáo trạng thái PRELIMINARY và nêu số/tiền pending, không tự cộng vào sum đã commit.
-11. `[10:00,10:10)` và `[10:05,10:15)`; event-time window, late correction/backfill nếu đã cleanup.
-12. Cần route theo `(tenantId,orderId)` và revision-state để không áp lùi, rút/cộng đúng, xử lý gap/pending.
-13. Có thể phát sinh **360.000 records backlog**; phải giữ ở durable broker/inbox hoặc điều tiết nguồn, không đặt tất cả vào RAM.
-14. **Không** xem quarantine đã hoàn tất; retry lỗi hạ tầng của quarantine, giữ source record để replay.
-15. Crash trước/sau sink commit, 503→success, permanent bad payload, crash sau pending RAM, rebalance sau write; kiểm uniqueness và completeness theo source/commit/GroupKey.
-16. Telemetry best-effort có thể drop có metric và loss budget, thanh toán cần durability, retry an toàn, idempotency, reconcile và đủ retention.
+1. (a) and (e) are data errors unfixable by retrying the same payload; (b) transient; (c) operational/config requiring credential/permission repair before retry; (d) ambiguous, requiring effect/idempotency inspection.
+2. **PENDING/ESCALATED**, not INVALID_DATA; advancing past requires durable pending handoff and replayability.
+3. Incomplete snapshot allows pending; finalized snapshot with mandatory key contract yields REJECTED.
+4. Applied three times non-idempotently adds **375 VND** instead of 125; use stable effect keys with transactions/unique constraints/versions.
+5. **9 INCLUDED, 1 EXCLUDED, 1 DUPLICATE, 4 REJECTED, 1 PENDING**; retries make attempts exceed deliveries, while E5 writes one effect across two sink calls.
+6. Retry storms keep overloading the service; respect Retry-After, jitter, and concurrency/rate caps.
+7. Malformed payload: durable quarantine then advance offset per policy; parser bug: halt/hold/replay after hotfix rather than blindly tagging invalid data.
+8. If 101 is only pending in RAM, committing 103 and crashing loses 101; halt partition or use durable handoff.
+9. Correct result `count=5,sum=350`, wrong if B merges twice `count=7,sum=550`; count only one committed logical partial.
+10. **Not yet**, 2 pending remain; report PRELIMINARY status and disclose pending count/amount without adding it to committed sums.
+11. `[10:00,10:10)` and `[10:05,10:15)`; event-time windows, late correction/backfill if already cleaned up.
+12. Route by `(tenantId,orderId)` with revision state to avoid backward writes, retract/add properly, and handle gaps/pending.
+13. Generates **360,000 backlogged records**; hold in durable broker/inbox or throttle source rather than buffering everything in RAM.
+14. **Never** treat quarantine as complete; retry the quarantine's infrastructure error while retaining the source record for replay.
+15. Crash before/after sink commit, 503→success, permanent bad payload, crash after RAM pending, rebalance after write; verify uniqueness and completeness by source/commit/GroupKey.
+16. Best-effort telemetry can drop with metrics and loss budgets; payments require durability, safe retries, idempotency, reconciliation, and sufficient retention.
 
-## 16. Checklist trước khi đưa retry policy vào vận hành
+## 16. Checklist Before Putting a Retry Policy into Production
 
-| Câu hỏi | Điều cần được trả lời |
+| Question | What Must Be Answered |
 | --- | --- |
-| **Định nghĩa lỗi** | Có error taxonomy theo stage, dữ liệu, hạ tầng, config, ambiguous commit? |
-| **Phạm vi retry** | Retry record, batch, logical effect hay toàn task? |
-| **Idempotency** | Retry một sink call đã commit có tạo hiệu ứng mới không? |
-| **Ngân sách** | Max attempts, elapsed time, bytes, concurrency, retry age được giới hạn? |
-| **Backoff** | Có jitter/Retry-After và không gây retry storm? |
-| **Giữ dữ liệu** | Pending, DLQ và quarantine có thật sự bền qua crash? |
-| **Checkpoint** | Source progress không vượt trạng thái chưa được giữ an toàn? |
-| **Reference** | Phân biệt chưa có vì snapshot chậm với thật sự không khớp? |
-| **Schema/config** | Không biến code bug, token và ACL thành data REJECTED? |
-| **State/key** | Giữ identity, revision, ordering và owner khi retry/rebalance? |
-| **Window** | Event time, lateness và correction/backfill được định nghĩa? |
-| **Metrics** | Tách deliveries, attempts, retries, pending, committed effects? |
-| **Đối soát** | So cùng source snapshot/offset vector, version và các GroupKey? |
-| **Recovery** | Có runbook điều tra, replay, giới hạn retention, tiêu chí FINAL? |
+| **Error definition** | Is there an error taxonomy by stage, data, infra, config, and ambiguous commit? |
+| **Retry scope** | Retry a record, batch, logical effect, or entire task? |
+| **Idempotency** | Can retrying an already-committed sink call produce a new effect? |
+| **Budgets** | Are max attempts, elapsed time, bytes, concurrency, and retry age bounded? |
+| **Backoff** | Are jitter/Retry-After used to prevent retry storms? |
+| **Durability** | Do pending, DLQ, and quarantine genuinely survive crashes? |
+| **Checkpoints** | Does source progress avoid advancing past unsaved state? |
+| **References** | Are missing keys due to slow snapshots separated from true mismatches? |
+| **Schema/config** | Are code bugs, expired tokens, and ACL errors prevented from becoming data REJECTED? |
+| **State/keys** | Are identity, revisions, ordering, and ownership preserved across retries/rebalances? |
+| **Windows** | Are event time, lateness, and corrections/backfills defined? |
+| **Metrics** | Are deliveries, attempts, retries, pending, and committed effects tracked separately? |
+| **Reconciliation** | Are source snapshots/offset vectors, versions, and GroupKeys compared? |
+| **Recovery** | Are investigation runbooks, replay procedures, retention limits, and FINAL criteria in place? |
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Lỗi tạm thời** là điều kiện có thể phục hồi; **lỗi không thể sửa bằng thử lại nguyên trạng** là bản ghi/điều kiện chắc chắn không đổi kết quả nếu cứ lặp. Hết retry budget **không biến lỗi mạng thành lỗi dữ liệu**.
-- **Phân loại theo stage và hợp đồng**: parse/validation sai → REJECTED có audit; dependency 503/429 → retry có giới hạn hoặc PENDING; config/ACL → BLOCKED; sink timeout sau ghi → xử lý **ambiguous outcome** bằng idempotency.
-- **Retry không đủ để giữ tính đúng** nếu ACK, checkpoint, state và sink chưa được phối hợp. Một record pending chỉ trong RAM không thể được coi là đã xử lý xong khi commit source progress.
-- Với **batch, streaming và xử lý phân tán**, cần ngăn retry storm, poison record, hot partition và nhân partial sau crash/rebalance; đồng thời giữ event time, late-event policy, revision state và retraction đúng.
-- **Đối soát phải tính cả PENDING và BLOCKED**, tách **số lần thử** khỏi **số hiệu ứng đã commit**, so đầy đủ logical identity và count/sum theo từng nhóm. Khi còn pending, không công bố kết quả là **FINAL đầy đủ** nếu hợp đồng yêu cầu tất cả dữ liệu.
+- **Transient failures** are recoverable conditions; **non-retryable as-is failures** are records/conditions guaranteed not to change if repeated. Exhausting the retry budget **does not turn a network outage into a data error**.
+- **Classify by stage and contract**: parse/validation failures → audited REJECTED; 503/429 dependencies → bounded retry or PENDING; config/ACL → BLOCKED; post-write sink timeouts → resolve **ambiguous outcomes** via idempotency.
+- **Retries alone do not guarantee correctness** unless ACKs, checkpoints, state, and sinks coordinate. An event held pending only in RAM cannot be treated as processed when committing source progress.
+- In **batch, streaming, and distributed processing**, prevent retry storms, poison pills, hot partitions, and duplicated partials across crashes/rebalances while preserving event time, late-event policies, revision state, and accurate retractions.
+- **Reconciliation must include PENDING and BLOCKED**, separate **attempt counts** from **committed effects**, and verify full logical identities and per-group counts/sums. While pending records remain, never publish results as **complete FINAL** if the contract demands all data.

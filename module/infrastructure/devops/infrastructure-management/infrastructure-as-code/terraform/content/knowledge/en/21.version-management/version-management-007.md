@@ -1,35 +1,35 @@
-# Chuẩn bị checksum cho nhiều nền tảng thực thi
+# Preparing checksums for multiple execution platforms
 
-## Mục tiêu
+## Objectives
 
-Một nhóm có thể chạy cùng cấu hình Terraform trên nhiều môi trường: máy phát triển macOS Apple Silicon, laptop Windows, runner Linux x86-64 và runner Linux ARM64. Các nền tảng này không dùng cùng một gói provider nhị phân. Nếu lock file chỉ có checksum của nền tảng đã khởi tạo ban đầu, thành viên hoặc pipeline trên nền tảng khác có thể phải cập nhật `.terraform.lock.hcl` trong lúc chạy, hoặc không thể xác minh gói provider theo chế độ lock file chỉ đọc.
+A team may run the same Terraform configuration across multiple environments: Apple Silicon macOS developer machines, Windows laptops, Linux x86-64 runners, and Linux ARM64 runners. These platforms do not use the same binary provider packages. If a lock file only has checksums for the platform where it was originally initialized, team members or pipelines on other platforms may have to update `.terraform.lock.hcl` during execution, or fail to verify provider packages under read-only lock file mode.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương `Quản lý phiên bản`, bài này hướng dẫn chuẩn bị checksum provider cho tất cả nền tảng thực thi mà nhóm hỗ trợ, để cùng một lock file có thể được dùng nhất quán trên máy phát triển và CI/CD.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module guides hands-on infrastructure management with Terraform and HCL—from providers, resources, and modules to `plan`/`apply` workflows and the dependency graph—while helping you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure delivery. Within the `Version Management` chapter, this lesson covers preparing provider checksums for all execution platforms a team supports so the same lock file can be used consistently across developer machines and CI/CD.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-- Giải thích checksum bảo vệ tính toàn vẹn của provider package như thế nào.
-- Đọc các trường provider version, constraints và hashes trong `.terraform.lock.hcl`.
-- Phân biệt tên nền tảng `OS_ARCH` và chọn đúng các nền tảng nhóm thực sự sử dụng.
-- Dùng `terraform providers lock -platform` để thêm checksum cho nhiều nền tảng.
-- Phân biệt việc thêm checksum đa nền tảng với việc nâng cấp provider version.
-- Kiểm tra lock file trên runner thật bằng `terraform init -lockfile=readonly`.
-- Xử lý tình huống provider không hỗ trợ nền tảng hoặc thiếu checksum.
-- Quản lý lock file trong Git, registry/mirror và pipeline CI/CD.
+- Explain how checksums protect provider package integrity.
+- Read provider `version`, `constraints`, and `hashes` fields in `.terraform.lock.hcl`.
+- Distinguish `OS_ARCH` platform names and select the exact platforms the team actually uses.
+- Use `terraform providers lock -platform` to add checksums for multiple platforms.
+- Distinguish adding multi-platform checksums from upgrading provider versions.
+- Verify the lock file on real runners using `terraform init -lockfile=readonly`.
+- Handle cases where a provider does not support a platform or lacks checksums.
+- Manage lock files across Git, registries/mirrors, and CI/CD pipelines.
 
-## Vì sao cần checksum cho nhiều nền tảng?
+## Why are checksums needed for multiple platforms?
 
-Provider là plugin được Terraform tải về và thực thi để giao tiếp với API của nền tảng đích. Provider package thường được phân phối riêng theo hệ điều hành và kiến trúc CPU. Ví dụ, cùng một phiên bản AWS provider có thể có các gói dành cho Linux AMD64, Linux ARM64, macOS ARM64 và Windows AMD64.
+Providers are plugins downloaded and executed by Terraform to communicate with target platform APIs. Provider packages are typically distributed separately by OS and CPU architecture. For instance, the same AWS provider version can have separate packages for Linux AMD64, Linux ARM64, macOS ARM64, and Windows AMD64.
 
-Lock file `.terraform.lock.hcl` ghi nhận phiên bản provider đã chọn và danh sách checksum được Terraform tin cậy cho các gói tương ứng. Khi một máy chạy `terraform init`, Terraform chọn gói phù hợp với nền tảng hiện tại và xác minh gói đó với checksum trong lock file.
+The `.terraform.lock.hcl` lock file records the selected provider version and the list of checksums Terraform trusts for the corresponding packages. When a machine runs `terraform init`, Terraform selects the package matching the current platform and verifies it against checksums in the lock file.
 
-Nếu lock file chỉ chứa checksum cho `darwin_arm64`, một runner `linux_amd64` có thể cần bổ sung checksum khi khởi tạo. Khi nhiều máy cùng làm việc, điều này tạo ra các diff lock file khác nhau và khiến pipeline khó bảo đảm tính tái lập. Chuẩn bị checksum trước cho các nền tảng được hỗ trợ giúp lock file đã có đủ dữ liệu để mỗi runner xác minh package mà không cần tự ý thay đổi lock file.
+If the lock file only contains checksums for `darwin_arm64`, a `linux_amd64` runner may need to add checksums during initialization. When multiple machines collaborate, this creates differing lock file diffs and makes it harder for pipelines to ensure reproducibility. Preparing checksums upfront for supported platforms ensures the lock file already holds enough data for every runner to verify packages without modifying the lock file itself.
 
-Checksum giúp phát hiện package bị thay đổi so với package đã được tin cậy. Nó không chứng minh provider không có lỗ hổng, không thay thế việc xác minh nhà phát hành và cũng không bảo vệ nếu chính lock file bị thay đổi bởi một nguồn không đáng tin cậy.
+Checksums detect when a package differs from a trusted package. They do not prove a provider has no vulnerabilities, do not replace verifying the publisher, and do not protect if the lock file itself is modified by an untrusted source.
 
-## Lock file lưu những thông tin nào?
+## What information does the lock file store?
 
-Terraform tạo `.terraform.lock.hcl` tại root module. Một block provider thường có cấu trúc tương tự:
+Terraform generates `.terraform.lock.hcl` in the root module. A provider block usually has a structure like:
 
 ```hcl
 provider "registry.terraform.io/hashicorp/aws" {
@@ -42,34 +42,34 @@ provider "registry.terraform.io/hashicorp/aws" {
 }
 ```
 
-Các giá trị checksum trong ví dụ được rút gọn để minh họa; không tự tạo hoặc chép các dấu `...` vào lock file thật.
+Checksum values in this example are shortened for illustration; do not fabricate or copy `...` placeholders into a real lock file.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Provider address | Địa chỉ nguồn đầy đủ của provider, ví dụ `registry.terraform.io/hashicorp/aws` |
-| `version` | Phiên bản provider Terraform đã chọn và khóa |
-| `constraints` | Các ràng buộc phiên bản áp dụng cho provider trong cấu hình |
-| `hashes` | Các checksum mà Terraform chấp nhận để xác minh provider package |
+| Provider address | Full source address of the provider, e.g. `registry.terraform.io/hashicorp/aws` |
+| `version` | The provider version Terraform selected and locked |
+| `constraints` | Version constraints applied to the provider in the configuration |
+| `hashes` | Checksums Terraform accepts to verify provider packages |
 
-Hai tiền tố checksum thường gặp:
+Two common checksum prefixes:
 
-- `zh:` biểu diễn checksum SHA-256 của provider package dạng ZIP.
-- `h1:` biểu diễn checksum nội dung package theo định dạng hash của Terraform.
+- `zh:` represents the SHA-256 checksum of the ZIP-archived provider package.
+- `h1:` represents the checksum of package contents in Terraform's directory hash format.
 
-Một lock entry có thể chứa nhiều checksum vì các nền tảng có package khác nhau. Các checksum này không phải mật khẩu hay credential; chúng là dữ liệu xác minh tính toàn vẹn của package.
+A lock entry can contain multiple checksums because different platforms have different packages. These checksums are not passwords or credentials; they are integrity verification data for packages.
 
-Lock file ghi nhận lựa chọn provider cho root module. Các child module được gọi từ root module có thể bổ sung provider requirements; Terraform kết hợp những ràng buộc đó khi giải quyết provider dependency. Root module giữ lock file được dùng cho lần khởi tạo cấu hình đó.
+The lock file records provider selections for the root module. Child modules called by the root module can add provider requirements; Terraform combines those constraints when resolving provider dependencies. The root module holds the lock file used for that configuration initialization.
 
-## Tên nền tảng OS_ARCH
+## OS_ARCH platform names
 
-Tùy chọn `-platform` nhận giá trị theo dạng `OS_ARCH`, trong đó:
+The `-platform` option takes values formatted as `OS_ARCH`, where:
 
-- `OS` là tên hệ điều hành theo quy ước nền tảng của Terraform.
-- `ARCH` là kiến trúc CPU mà provider package được biên dịch cho.
+- `OS` is the operating system name following Terraform's platform convention.
+- `ARCH` is the CPU architecture the provider package was compiled for.
 
-Một số giá trị thường gặp:
+Common values:
 
-| Nền tảng | Giá trị `-platform` |
+| Platform | `-platform` value |
 |---|---|
 | Linux x86-64 | `linux_amd64` |
 | Linux ARM64 | `linux_arm64` |
@@ -78,37 +78,37 @@ Một số giá trị thường gặp:
 | Windows x86-64 | `windows_amd64` |
 | FreeBSD x86-64 | `freebsd_amd64` |
 
-Chỉ thêm những nền tảng mà nhóm thực sự dùng hoặc cần hỗ trợ. Ví dụ, nếu developer sử dụng macOS Apple Silicon, pipeline chạy Linux AMD64 và một số job chạy Linux ARM64, lock file nên có checksum cho cả ba nền tảng.
+Only add platforms that the team actually uses or needs to support. For example, if developers use Apple Silicon macOS, pipelines run Linux AMD64, and some jobs run Linux ARM64, the lock file should have checksums for all three platforms.
 
-Không nhầm kiến trúc CPU với phiên bản hệ điều hành. `linux_amd64` và `linux_arm64` là hai nền tảng khác nhau dù cùng chạy Linux; package provider cho một nền tảng không thể mặc định dùng cho nền tảng còn lại.
+Do not confuse CPU architectures with operating system versions. `linux_amd64` and `linux_arm64` are two distinct platforms even though both run Linux; a provider package for one platform cannot be used by default on the other.
 
-## Dùng terraform providers lock để chuẩn bị checksum
+## Using terraform providers lock to prepare checksums
 
-Lệnh `terraform providers lock` đọc provider requirements của cấu hình hiện tại và cập nhật lock file. Có thể lặp lại tùy chọn `-platform` để chỉ định nhiều nền tảng:
+The `terraform providers lock` command reads the current configuration's provider requirements and updates the lock file. You can repeat `-platform` to specify multiple platforms:
 
 ```shell
 terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64 -platform=windows_amd64
 ```
 
-Chạy lệnh từ thư mục root module chứa cấu hình Terraform. Terraform xem xét các provider mà cấu hình cần, lựa chọn phiên bản phù hợp với constraint và bổ sung checksum cho những nền tảng được chỉ định vào `.terraform.lock.hcl`.
+Run the command from the root module directory containing the Terraform configuration. Terraform inspects the providers required by the configuration, chooses versions matching constraints, and adds checksums for the specified platforms into `.terraform.lock.hcl`.
 
-Nếu lock file đã có phiên bản provider còn thỏa các ràng buộc, lệnh thường giữ lựa chọn đó và bổ sung dữ liệu checksum cần thiết. Nếu chưa có lựa chọn được khóa, Terraform cần giải quyết phiên bản phù hợp theo constraint. Vì vậy, hãy review cả trường `version` lẫn `hashes` sau khi chạy lệnh.
+If the lock file already has a provider version still satisfying constraints, the command typically keeps that selection and appends the needed checksum data. If no locked selection exists yet, Terraform must resolve a matching version per constraints. Therefore, review both the `version` and `hashes` fields after running the command.
 
-Ví dụ nhóm chỉ hỗ trợ Linux AMD64 và macOS ARM64:
+Example when the team only supports Linux AMD64 and macOS ARM64:
 
 ```shell
 terraform providers lock -platform=linux_amd64 -platform=darwin_arm64
 ```
 
-Không cần thêm mọi tổ hợp OS/architecture có thể tồn tại. Mỗi nền tảng bổ sung làm tăng số package cần xác minh và phạm vi hỗ trợ mà nhóm phải duy trì.
+There is no need to add every possible OS/architecture combination. Every added platform increases the number of packages to verify and the support scope the team must maintain.
 
-## Quy trình chuẩn bị lock file cho dự án mới
+## Workflow to prepare the lock file for a new project
 
-Một quy trình có thể thực hiện theo các bước sau:
+A workflow can be executed in the following steps:
 
-### 1. Khai báo provider requirements
+### 1. Declare provider requirements
 
-Trong root module, khai báo source address và version constraint cho các provider:
+In the root module, declare source addresses and version constraints for providers:
 
 ```hcl
 terraform {
@@ -128,111 +128,111 @@ terraform {
 }
 ```
 
-Mỗi module cần khai báo provider requirements mà chính module đó sử dụng. Root module là nơi Terraform giải quyết provider dependencies cho toàn bộ cấu hình được gọi và lưu lựa chọn provider trong lock file.
+Each module should declare the provider requirements that module itself uses. The root module is where Terraform resolves provider dependencies for the entire invoked configuration and stores provider selections in the lock file.
 
-### 2. Khởi tạo dependency ban đầu
+### 2. Initialize dependencies initially
 
 ```shell
 terraform init
 ```
 
-Lệnh init tải provider/module cần thiết cho nền tảng hiện tại và tạo hoặc cập nhật `.terraform.lock.hcl`. Lock file ban đầu có thể mới chỉ chứa checksum được bổ sung trong lần khởi tạo trên máy đang chạy.
+`init` downloads required providers/modules for the current platform and creates or updates `.terraform.lock.hcl`. The initial lock file may only contain checksums added during initialization on the running machine.
 
-### 3. Bổ sung checksum cho các nền tảng mục tiêu
+### 3. Add checksums for target platforms
 
 ```shell
 terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64 -platform=windows_amd64
 ```
 
-Lệnh cập nhật lock file để bao gồm checksum cho các nền tảng nhóm cần hỗ trợ. Nếu provider không phát hành package cho một nền tảng, lệnh có thể báo không tìm thấy package phù hợp; không thể tạo checksum hợp lệ cho một binary không tồn tại.
+This command updates the lock file to include checksums for the platforms the team needs to support. If a provider does not publish a package for a platform, the command may report no matching package found; valid checksums cannot be generated for a nonexistent binary.
 
-### 4. Review thay đổi lock file
+### 4. Review lock file changes
 
 ```shell
 git diff -- .terraform.lock.hcl
 ```
 
-Kiểm tra:
+Check:
 
-- Provider address có đúng namespace và source không?
-- Phiên bản provider có thay đổi ngoài dự kiến không?
-- Constraint có bị nới hoặc siết ngoài chủ đích không?
-- Checksum mới có tương ứng các nền tảng cần hỗ trợ không?
-- Có provider nào biến mất hoặc xuất hiện bất ngờ không?
+- Are provider addresses using the right namespaces and sources?
+- Did any provider version change unexpectedly?
+- Were constraints widened or tightened unintentionally?
+- Do new checksums correspond to the platforms needing support?
+- Did any provider disappear or appear unexpectedly?
 
-Không tự sửa hash bằng tay. Nếu có thay đổi phiên bản, xác định đó là kết quả của việc thêm checksum hay một đợt nâng cấp dependency riêng.
+Do not edit hashes manually. If a version changed, determine whether it resulted from adding checksums or belongs to a separate dependency upgrade.
 
-### 5. Commit lock file
+### 5. Commit the lock file
 
-Commit `.terraform.lock.hcl` cùng thay đổi cấu hình để developer và CI dùng cùng lựa chọn provider và cùng tập checksum. Không commit thư mục `.terraform/`, provider binaries đã tải hoặc state file chỉ vì chúng được tạo trong quá trình init.
+Commit `.terraform.lock.hcl` along with configuration changes so developers and CI use the same provider selection and checksum set. Do not commit the `.terraform/` directory, downloaded provider binaries, or state files just because they were created during `init`.
 
-## Bổ sung checksum khác với nâng cấp provider
+## Adding checksums vs. upgrading providers
 
-Hai thao tác này có mục tiêu khác nhau:
+These two operations have different goals:
 
-| Thao tác | Mục đích | Tác động mong đợi |
+| Operation | Purpose | Expected impact |
 |---|---|---|
-| `terraform providers lock -platform=...` | Thêm checksum cho các nền tảng được chỉ định | Mở rộng tập checksum trong lock file; thường giữ phiên bản đã khóa nếu còn thỏa constraint |
-| `terraform init -upgrade` | Tìm phiên bản provider/module mới hơn trong phạm vi constraint | Có thể thay đổi phiên bản provider đã chọn và lock file |
+| `terraform providers lock -platform=...` | Add checksums for specified platforms | Expands the checksum set in the lock file; usually keeps the locked version if still valid under constraints |
+| `terraform init -upgrade` | Find newer provider/module versions within constraints | Can change the selected provider version and update the lock file |
 
-Nếu muốn nâng cấp provider, thực hiện có chủ đích:
+If you want to upgrade providers, do so intentionally:
 
 ```shell
 terraform init -upgrade
 terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64 -platform=windows_amd64
 ```
 
-Sau đó review phiên bản được chọn, changelog của provider, checksum cho các nền tảng và plan của môi trường kiểm thử. Không dùng `-upgrade` trong mọi pipeline chỉ để bổ sung checksum; điều đó có thể làm dependency thay đổi ngoài ý muốn.
+Then review the selected versions, provider changelogs, platform checksums, and a plan in a test environment. Do not use `-upgrade` in every pipeline just to add checksums; that can alter dependencies unintentionally.
 
-## Xác minh trên runner bằng lock file chỉ đọc
+## Verifying on runners with a read-only lock file
 
-Sau khi chuẩn bị checksum đa nền tảng, kiểm tra lock file trên từng nền tảng mà nhóm hỗ trợ. Trên mỗi runner, chạy:
+After preparing multi-platform checksums, test the lock file on each platform the team supports. On each runner, execute:
 
 ```shell
 terraform init -lockfile=readonly
 terraform validate
 ```
 
-`-lockfile=readonly` yêu cầu init sử dụng lock file hiện có và không tự cập nhật file đó. Nếu checksum của package dành cho nền tảng runner chưa có hoặc package không khớp checksum được khóa, init sẽ thất bại thay vì âm thầm sửa lock file.
+`-lockfile=readonly` forces `init` to use the existing lock file without modifying it. If a checksum for the runner's platform package is missing or a package fails to match the locked checksum, `init` fails instead of silently editing the lock file.
 
-Một job matrix CI có thể chạy trên các runner Linux AMD64, Linux ARM64, macOS ARM64 và Windows AMD64. Mỗi job khởi tạo trên nền tảng thật của nó để xác minh provider package tương ứng có thể tải và kiểm tra bằng lock file.
+A CI matrix job can run across Linux AMD64, Linux ARM64, macOS ARM64, and Windows AMD64 runners. Each job initializes on its real platform to verify the matching provider package can be downloaded and validated against the lock file.
 
-Tùy chọn `-platform` của `terraform providers lock` chuẩn bị metadata checksum trong lock file; nó không biến một runner AMD64 thành ARM64 và cũng không thay thế việc kiểm thử init trên môi trường đích. Hãy dùng runner hoặc môi trường thực thi phù hợp để xác minh package.
+The `-platform` option of `terraform providers lock` prepares checksum metadata in the lock file; it does not turn an AMD64 runner into ARM64 and does not replace testing `init` on the target environment. Use real runners or matching execution environments to verify packages.
 
-## Registry, chữ ký và provider mirror
+## Registries, signatures, and provider mirrors
 
-Terraform có thể lấy provider package và thông tin checksum từ provider registry hoặc mirror được cấu hình. Khi provider origin công bố checksum và chữ ký nhà phát hành, Terraform có thể xác minh chữ ký để tăng độ tin cậy vào nguồn checksum. Kết quả của `terraform providers lock` có thể hiển thị thông tin về nhà phát hành và trạng thái xác minh chữ ký.
+Terraform can fetch provider packages and checksum information from a configured provider registry or mirror. When a provider origin publishes checksums and publisher signatures, Terraform can verify signatures to increase confidence in the checksum source. The output of `terraform providers lock` can display publisher details and signature verification status.
 
-Hãy review thông tin nhà phát hành theo chính sách tổ chức. Với provider chính thức, xác minh namespace và publisher đúng như dự kiến. Với provider nội bộ, cần có quy trình phát hành, ký và phân phối package đáng tin cậy.
+Review publisher details according to organizational policy. For official providers, verify the expected namespace and publisher. For internal providers, maintain a reliable release, signing, and package distribution workflow.
 
-Trong môi trường dùng filesystem/network mirror:
+In environments using filesystem/network mirrors:
 
-- Mirror phải lấy package từ nguồn đã được phê duyệt và giữ nguyên nội dung package.
-- Quy trình tạo lock file cần truy cập được checksum đáng tin cậy của provider origin hoặc nguồn mirror đã được xác thực.
-- Không chấp nhận checksum chỉ vì package được đặt trong một thư mục nội bộ.
-- Nếu tổ chức vận hành private provider registry, duy trì quy trình ký, công bố checksum và phân phối phiên bản cho từng nền tảng.
-- Khi runner không có internet, chuẩn bị lock file và mirror package từ môi trường kết nối đáng tin cậy trước khi triển khai.
+- Mirrors must pull packages from approved sources and preserve package contents unaltered.
+- The lock file generation process must access trusted checksums from the provider origin or an authenticated mirror source.
+- Never trust a checksum simply because a package was placed in an internal directory.
+- If the organization operates a private provider registry, maintain signing, checksum publishing, and version distribution workflows for each platform.
+- When runners lack internet access, prepare the lock file and mirror packages from a trusted connected environment before deploying.
 
-Checksum chỉ xác nhận package khớp với hash đã tin cậy. Nếu người tạo lock file lấy hash từ package bị thay thế hoặc registry không đáng tin, lock file có thể khóa nhầm package. Vì vậy, xác minh nguồn phát hành và review lock file là một phần của chuỗi cung ứng phần mềm.
+Checksums only confirm a package matches a trusted hash. If the person generating the lock file fetches hashes from a tampered package or untrusted registry, the lock file can lock a compromised package. Thus, verifying publishers and reviewing lock files are part of software supply chain security.
 
-## Xử lý provider không hỗ trợ nền tảng
+## Handling providers that do not support a platform
 
-Không phải provider nào cũng phát hành package cho mọi OS/architecture. Khi `terraform providers lock -platform` báo không có package cho nền tảng được yêu cầu:
+Not every provider publishes packages for all OS/architectures. When `terraform providers lock -platform` reports no package for a requested platform:
 
-1. Xác minh chính xác giá trị `OS_ARCH` đã nhập.
-2. Kiểm tra provider source address và phiên bản đang khóa.
-3. Kiểm tra danh sách platform mà provider publisher hỗ trợ.
-4. Xác định runner đó có thực sự cần được hỗ trợ không.
-5. Nếu cần nền tảng đó, chọn provider version có package phù hợp hoặc trao đổi với publisher/provider maintainer.
-6. Không sao chép checksum từ nền tảng khác hoặc tự tạo hash giả để vượt qua init.
+1. Verify the exact `OS_ARCH` value entered.
+2. Check the provider source address and currently locked version.
+3. Check the list of platforms supported by the provider publisher.
+4. Determine whether that runner truly needs to be supported.
+5. If that platform is needed, choose a provider version with matching packages or contact the publisher/provider maintainer.
+6. Never copy checksums from another platform or fabricate dummy hashes to get past `init`.
 
-Nếu provider nội bộ được build riêng, quy trình phát hành phải tạo package cho từng nền tảng mục tiêu, công bố checksum đáng tin cậy và bảo đảm mirror/registry cung cấp đúng package tương ứng.
+If an internal provider is built in-house, the release pipeline must build packages for each target platform, publish trusted checksums, and ensure mirrors/registries serve the matching packages.
 
-## Lock file chỉ khóa provider, không khóa module source
+## The lock file locks providers only, not module sources
 
-`.terraform.lock.hcl` quản lý lựa chọn và checksum của provider dependencies. Nó không khóa nội dung của child module theo cùng cơ chế.
+`.terraform.lock.hcl` manages selections and checksums for provider dependencies. It does not lock child module contents via the same mechanism.
 
-Với module Registry, khai báo version constraint trong module block:
+For Registry modules, declare version constraints in the `module` block:
 
 ```hcl
 module "network" {
@@ -241,7 +241,7 @@ module "network" {
 }
 ```
 
-Với module Git, dùng tag hoặc commit ref ổn định:
+For Git modules, use stable tags or commit refs:
 
 ```hcl
 module "network" {
@@ -249,13 +249,13 @@ module "network" {
 }
 ```
 
-Để tái lập toàn bộ cấu hình, cần quản lý riêng version/ref của module source, provider constraints, provider lock file và phiên bản Terraform CLI. Bổ sung checksum đa nền tảng không thay thế việc pin module version.
+To reproduce the entire configuration, separately manage module source versions/refs, provider constraints, provider lock files, and the Terraform CLI version. Adding multi-platform checksums does not replace pinning module versions.
 
-## Tổ chức lock file trong repository
+## Organizing lock files in a repository
 
-Một repository có thể chứa nhiều root module độc lập. Mỗi root module cần lock file phù hợp với provider requirements và các nền tảng thực thi của chính nó.
+A repository may contain multiple independent root modules. Each root module needs a lock file tailored to its own provider requirements and execution platforms.
 
-Ví dụ:
+Example:
 
 ```text
 infrastructure/
@@ -270,17 +270,17 @@ infrastructure/
     └── .terraform.lock.hcl
 ```
 
-Chạy `terraform providers lock` trong từng root module. Không dùng một lock file duy nhất cho nhiều root module độc lập nếu chúng có provider requirements hoặc version constraints khác nhau.
+Run `terraform providers lock` inside each root module. Do not reuse a single lock file across multiple independent root modules if they have different provider requirements or version constraints.
 
-Các child module được dùng như thành phần tái sử dụng thường không cần commit lock file riêng để áp đặt provider selection cho root module gọi chúng. Root module là nơi giải quyết và khóa provider dependencies cho lần triển khai.
+Child modules used as reusable components generally do not need to commit their own lock files to dictate provider selections for callers. Root modules are where provider dependencies are resolved and locked for deployment.
 
-## Tích hợp vào CI/CD
+## CI/CD integration
 
-Một pipeline có thể chia thành hai loại job:
+A pipeline can be divided into two job types:
 
-**Job cập nhật dependency:** chạy khi pull request thay đổi provider requirements hoặc chủ động nâng cấp provider. Job này tạo/cập nhật lock file cho toàn bộ platform mục tiêu, review diff và yêu cầu approval.
+**Dependency update job:** runs when a pull request changes provider requirements or intentionally upgrades providers. This job generates/updates the lock file for all target platforms, reviews the diff, and requires approval.
 
-**Job kiểm tra và triển khai:** sử dụng lock file đã commit, không tự nâng cấp dependency. Ví dụ:
+**Verification and deployment job:** uses the committed lock file without auto-upgrading dependencies. Example:
 
 ```shell
 terraform init -input=false -lockfile=readonly
@@ -288,45 +288,45 @@ terraform validate
 terraform plan -input=false -out=tfplan
 ```
 
-Job triển khai dùng saved plan đã được review theo quy trình riêng. Việc init ở chế độ readonly giúp pipeline phát hiện lock file chưa chuẩn bị đủ checksum cho runner hiện tại thay vì tạo một diff không được review.
+Deployment jobs use the saved plan reviewed in a separate process. Running `init` in read-only mode helps pipelines detect when a lock file lacks checksums for the current runner rather than creating an unreviewed diff.
 
-Một checklist CI nên xác nhận:
+A CI checklist should verify:
 
-- Phiên bản Terraform CLI nằm trong `required_version`.
-- Runner OS/architecture thuộc danh sách hỗ trợ.
-- Provider source và phiên bản có trong lock file.
-- Checksum phù hợp với platform của runner.
-- Job thường ngày dùng `-lockfile=readonly` và không tự chạy `-upgrade`.
-- Job nâng cấp dependency có review diff và kiểm thử plan.
-- Lock file được commit cùng thay đổi provider requirements.
-- Registry/mirror và chữ ký publisher tuân theo chính sách supply chain.
+- Terraform CLI version is within `required_version`.
+- Runner OS/architecture is in the supported list.
+- Provider sources and versions exist in the lock file.
+- Checksums match the runner's platform.
+- Routine jobs use `-lockfile=readonly` and do not auto-run `-upgrade`.
+- Dependency upgrade jobs include diff reviews and plan testing.
+- Lock files are committed alongside provider requirement changes.
+- Registries/mirrors and publisher signatures follow supply chain policies.
 
-## Lỗi thường gặp và cách xử lý
+## Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `terraform init` yêu cầu cập nhật lock file trên máy khác | Lock file chưa có checksum cho OS/architecture hiện tại | Chạy `terraform providers lock` với platform đó và commit thay đổi |
-| Init readonly thất bại do thiếu checksum | Nền tảng runner chưa được chuẩn bị trong lock file | Bổ sung `-platform=OS_ARCH` trong job dependency update rồi review |
-| Không tìm thấy provider package cho platform | Publisher không phát hành binary cho OS/architecture hoặc version đó | Kiểm tra platform hỗ trợ, chọn version/provider phù hợp hoặc đổi runner |
-| Lock file thay đổi phiên bản ngoài ý muốn | Chạy `terraform init -upgrade` hoặc constraint thay đổi | Review version/constraint; tách nâng cấp khỏi việc thêm checksum |
-| Hash không khớp | Package bị thay đổi, mirror không đồng nhất hoặc nguồn package khác | Dừng triển khai, xác minh publisher/registry/mirror và lock file; không bỏ qua xác minh |
-| Máy local và CI dùng provider khác nhau | Lock file không được commit hoặc pipeline không dùng lock file | Commit lock file và dùng `terraform init -lockfile=readonly` |
-| Đã thêm platform nhưng CI vẫn thất bại | Sai `OS_ARCH`, runner khác kiến trúc hoặc provider không có binary tương ứng | Kiểm tra nền tảng runner thực tế và package availability |
-| Tưởng lock file khóa cả module | Nhầm provider dependency lock với module source version | Pin module Registry version hoặc Git ref riêng |
+| `terraform init` wants to update lock file on another machine | Lock file lacks checksums for current OS/architecture | Run `terraform providers lock` with that platform and commit changes |
+| Read-only `init` fails due to missing checksum | Runner platform was not prepared in the lock file | Add `-platform=OS_ARCH` in a dependency update job and review |
+| Provider package not found for platform | Publisher did not release binary for that OS/architecture or version | Check supported platforms, pick matching version/provider, or switch runner |
+| Lock file version changed unexpectedly | Ran `terraform init -upgrade` or constraints changed | Review versions/constraints; separate upgrades from adding checksums |
+| Hash mismatch | Package modified, inconsistent mirror, or different package source | Stop deployment, verify publisher/registry/mirror and lock file; do not bypass verification |
+| Local machine and CI use different providers | Lock file not committed or pipeline ignores lock file | Commit lock file and use `terraform init -lockfile=readonly` |
+| Platform added but CI still fails | Wrong `OS_ARCH`, runner has different architecture, or provider lacks binary | Check actual runner platform and package availability |
+| Assuming lock file also locks modules | Confusing provider dependency locks with module source versions | Pin Registry module versions or Git refs separately |
 
-Khi gặp lỗi checksum, không xóa `.terraform.lock.hcl` như cách khắc phục đầu tiên. Xóa lock file có thể khiến Terraform chọn phiên bản provider khác và làm mất dấu vết lựa chọn đã review. Hãy xác định platform, package source và checksum đang thiếu hoặc không khớp trước khi thay đổi lock file.
+When encountering a checksum error, do not delete `.terraform.lock.hcl` as the first fix. Deleting the lock file can cause Terraform to pick a different provider version and lose track of reviewed selections. Identify the platform, package source, and missing or mismatched checksum before changing the lock file.
 
-## Bài tự kiểm tra
+## Self-check questions
 
-1. Vì sao một provider version có thể cần nhiều checksum trong cùng lock file?
-2. `linux_amd64` khác `linux_arm64` như thế nào?
-3. `terraform providers lock -platform=...` cập nhật thông tin nào trong `.terraform.lock.hcl`?
-4. Bổ sung checksum đa nền tảng có đồng nghĩa nâng cấp provider không?
-5. Vì sao CI nên dùng `terraform init -lockfile=readonly` sau khi lock file đã được chuẩn bị?
-6. Nếu provider không phát hành package cho một nền tảng, có thể lấy checksum từ nền tảng khác để thay thế không?
-7. Lock file có khóa phiên bản child module không? Cần quản lý module version bằng cách nào?
-8. Vì sao checksum cần được kết hợp với xác minh publisher và nguồn registry/mirror đáng tin cậy?
+1. Why can a single provider version require multiple checksums in the same lock file?
+2. How does `linux_amd64` differ from `linux_arm64`?
+3. What information does `terraform providers lock -platform=...` update in `.terraform.lock.hcl`?
+4. Does adding multi-platform checksums equate to upgrading a provider?
+5. Why should CI use `terraform init -lockfile=readonly` once the lock file is prepared?
+6. If a provider does not publish a package for a platform, can you copy a checksum from another platform as a substitute?
+7. Does the lock file lock child module versions? How should module versions be managed?
+8. Why must checksums be paired with publisher verification and trusted registries/mirrors?
 
-Bạn hoàn thành bài khi có thể xác định platform của từng runner, tạo lock file chứa checksum cho tất cả nền tảng được hỗ trợ, review thay đổi và xác minh rằng từng runner cài provider thành công mà không cần sửa lock file.
+You complete this lesson when you can identify each runner's platform, generate a lock file containing checksums for all supported platforms, review changes, and verify every runner installs providers cleanly without modifying the lock file.
 
-Trong module Terraform, `.terraform.lock.hcl` là một phần của quy trình kiểm soát dependency. Hãy chuẩn bị checksum đa nền tảng một lần trong thay đổi được review, commit lock file, rồi để các runner sử dụng chế độ readonly. Cách làm này giúp cùng một cấu hình dùng đúng provider package trên nhiều hệ điều hành và kiến trúc, đồng thời giữ thay đổi dependency trong một quy trình có thể truy vết.
+In a Terraform module, `.terraform.lock.hcl` is part of the dependency control workflow. Prepare multi-platform checksums once in a reviewed change, commit the lock file, and have runners use read-only mode. This approach ensures the same configuration uses exact provider packages across operating systems and architectures while keeping dependency changes within a traceable process.

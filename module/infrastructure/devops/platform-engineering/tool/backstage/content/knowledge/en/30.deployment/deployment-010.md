@@ -1,93 +1,93 @@
-# Thử phục hồi dịch vụ từ image, cấu hình và dữ liệu đã sao lưu
+# Testing Service Recovery from Backed-Up Images, Configuration, and Data
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Xác định các thành phần cần khôi phục để đưa DEVOPS_BACKSTAGE trở lại hoạt động.
-- Phân biệt image ứng dụng, cấu hình runtime, secret, database và dữ liệu ở các dịch vụ bên ngoài.
-- Lập recovery manifest gắn một bản phát hành với image digest, source commit, config revision và backup point.
-- Chọn logical backup hoặc PostgreSQL point-in-time recovery (PITR) theo RPO/RTO.
-- Khôi phục database và object storage trong môi trường cô lập trước khi mở traffic.
-- Đưa Backstage lên lại bằng image đã xác minh và cấu hình tương thích với dữ liệu.
-- Kiểm tra Catalog, Scaffolder, TechDocs, Search, authentication và plugin nội bộ sau phục hồi.
-- Phân biệt rollback Deployment với phục hồi dữ liệu và schema database.
-- Diễn tập DR, đo thời gian phục hồi và cập nhật runbook.
+- Identify all components needed to restore DEVOPS_BACKSTAGE back to operation.
+- Distinguish application images, runtime configuration, secrets, databases, and external service data.
+- Build a recovery manifest tying a release to an image digest, source commit, config revision, and backup point.
+- Choose logical backups or PostgreSQL point-in-time recovery (PITR) based on RPO/RTO.
+- Restore databases and object storage in an isolated environment before opening traffic.
+- Bring Backstage back up using verified images and data-compatible configurations.
+- Verify Catalog, Scaffolder, TechDocs, Search, authentication, and internal plugins after recovery.
+- Distinguish Deployment rollbacks from database schema/data recovery.
+- Conduct DR drills, measure recovery times, and update runbooks.
 
-## 1. Phạm vi và mô hình phục hồi
+## 1. Scope and recovery model
 
-DEVOPS_BACKSTAGE là developer portal kết hợp Software Catalog, metadata ownership, Software Templates, TechDocs, Search và các plugin tích hợp DevOps. Khi dịch vụ gặp sự cố lớn, khôi phục một container đang chạy chưa đủ. Portal có thể khởi động nhưng vẫn thiếu entity, trạng thái task, tài liệu đã publish, cấu hình xác thực hoặc quyền gọi các hệ thống bên ngoài.
+DEVOPS_BACKSTAGE is a developer portal combining Software Catalog, ownership metadata, Software Templates, TechDocs, Search, and DevOps integration plugins. After a major outage, merely bringing a container back to Running is not enough. The portal might start yet still miss entities, task states, published docs, authentication config, or permissions to call external systems.
 
-Một lần phục hồi đầy đủ phải ghép đúng các thành phần:
+A complete recovery must align all components:
 
-1. **Ứng dụng:** Docker image đã build và kiểm thử.
-2. **Cấu hình:** app-config, Kubernetes manifests/Helm values, feature flags và cấu hình plugin.
-3. **Secrets:** database credentials, OAuth client secret, SCM tokens, cloud identity và signing material do tổ chức quản lý.
-4. **Database:** dữ liệu của Catalog, Scaffolder và các backend plugin có persistence.
-5. **Object storage và file state:** TechDocs, uploads hoặc dữ liệu plugin lưu ngoài database.
-6. **Nguồn dữ liệu:** repository chứa catalog-info.yaml, template.yaml, docs và source code.
-7. **Dịch vụ phụ thuộc:** identity provider, Git provider, CI/CD, search engine, cache, monitoring và secret manager.
+1. **Application:** built and tested Docker image.
+2. **Configuration:** `app-config`, Kubernetes manifests/Helm values, feature flags, and plugin settings.
+3. **Secrets:** database credentials, OAuth client secrets, SCM tokens, cloud identities, and organization-managed signing material.
+4. **Database:** Catalog, Scaffolder, and persistent backend plugin data.
+5. **Object storage and file state:** TechDocs, uploads, or plugin data stored outside the database.
+6. **Data sources:** repositories holding `catalog-info.yaml`, `template.yaml`, docs, and source code.
+7. **Dependent services:** identity providers, Git providers, CI/CD, search engines, caches, monitoring, and secret managers.
 
-Backstage production deployment thường dùng Docker image, PostgreSQL, authentication provider và hạ tầng triển khai như Kubernetes hoặc ECS. Mỗi môi trường có thể dùng nền tảng khác nhau, nhưng recovery manifest cần chỉ ra chính xác phiên bản và dữ liệu tương ứng. [Backstage production deployment](https://backstage.io/docs/next/golden-path/deployment/)
+Production Backstage deployments usually rely on Docker images, PostgreSQL, authentication providers, and deployment platforms like Kubernetes or ECS. Environments vary by platform, yet the recovery manifest must pinpoint exact matching versions and datasets. [Backstage production deployment](https://backstage.io/docs/next/golden-path/deployment/)
 
-### 1.1. Định nghĩa RPO và RTO
+### 1.1. Defining RPO and RTO
 
-Trước khi chọn chiến lược backup, chủ hệ thống cần thống nhất:
+Before choosing a backup strategy, system owners must agree on:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, tính theo thời gian. RPO 15 phút nghĩa là sau sự cố, dữ liệu có thể phải quay về một thời điểm cách hiện tại không quá 15 phút.
-- **RTO (Recovery Time Objective):** thời gian tối đa để khôi phục dịch vụ về mức hoạt động đã định nghĩa.
+- **RPO (Recovery Point Objective):** maximum tolerable data loss measured in time. A 15-minute RPO means post-incident data may revert to a point no older than 15 minutes before the outage.
+- **RTO (Recovery Time Objective):** maximum time to restore the service to its defined operational level.
 
-Ví dụ mục tiêu minh họa cho DEVOPS_BACKSTAGE:
+Illustrative targets for DEVOPS_BACKSTAGE:
 
-| Thành phần | RPO mục tiêu | RTO mục tiêu | Chiến lược gợi ý |
+| Component | Target RPO | Target RTO | Suggested strategy |
 | --- | --- | --- | --- |
-| PostgreSQL production | 15 phút | 2 giờ | Base backup định kỳ, WAL archive và PITR. |
-| Docker image đã phát hành | 0 cho bản release đã duyệt | 30 phút | Registry retention/replication, deploy bằng digest. |
-| App config và manifests | 0 cho commit đã duyệt | 30 phút | Git, review và release tag. |
-| Secrets | Theo chính sách secret manager | 30-60 phút | Secret manager replication, recovery key và audit. |
-| TechDocs object storage | 1 giờ hoặc theo pipeline publish | 2 giờ | Bucket versioning/replication hoặc rebuild từ repository. |
-| Search index | Có thể rebuild | 2-4 giờ | Rebuild từ Catalog và các collator. |
+| Production PostgreSQL | 15 minutes | 2 hours | Periodic base backups, WAL archiving, and PITR. |
+| Released Docker image | 0 for approved releases | 30 minutes | Registry retention/replication, deploy by digest. |
+| App config and manifests | 0 for approved commits | 30 minutes | Git, reviews, and release tags. |
+| Secrets | Per secret manager policy | 30–60 minutes | Secret manager replication, recovery keys, and audits. |
+| TechDocs object storage | 1 hour or per publish pipeline | 2 hours | Bucket versioning/replication or rebuild from repositories. |
+| Search index | Rebuildable | 2–4 hours | Rebuild from Catalog and collators. |
 
-Đây là giá trị mẫu để xây dựng bài thực hành. Chủ hệ thống phải thay bằng mục tiêu đã được business owner và operations phê duyệt.
+These are sample values for structuring the lab. System owners must substitute targets approved by business owners and operations.
 
-### 1.2. Phân biệt dữ liệu gốc và dữ liệu có thể dựng lại
+### 1.2. Distinguishing primary data from rebuildable data
 
-Không phải mọi dữ liệu Backstage đều có cùng mức độ quan trọng:
+Not all Backstage data carries the same criticality:
 
-| Dữ liệu | Nguồn sự thật | Có thể dựng lại? | Cần backup? |
+| Data | Source of truth | Rebuildable? | Backup needed? |
 | --- | --- | --- | --- |
-| Entity descriptors | Git repositories hoặc entity providers | Có thể re-ingest, nhưng cần đúng commit/source state. | Có; backup database giúp phục hồi nhanh và giữ trạng thái xử lý. |
-| Scaffolder task history/state | Backend database | Không thể suy ra đầy đủ từ template. | Có. |
-| Custom plugin records | Database của plugin hoặc external service | Tùy nghiệp vụ. | Có nếu là dữ liệu nghiệp vụ. |
-| TechDocs generated sites | Repository docs + CI output hoặc object storage | Có thể generate lại nếu source và toolchain còn. | Có nếu RTO yêu cầu nhanh hoặc source không đủ để tái tạo chính xác. |
-| Search index | Catalog và các collator/source | Thường có thể rebuild. | Thường không cần backup riêng nếu rebuild nằm trong RTO. |
-| Cache | Database/object storage/source system | Có. | Thường không cần backup. |
-| Image | Container registry | Không nên build lại trong lúc DR. | Giữ image theo digest và retention policy. |
-| Secrets | Secret manager/KMS | Không thể dựng lại từ config công khai. | Cần quy trình recovery riêng, backup mã hóa và kiểm soát quyền. |
+| Entity descriptors | Git repositories or entity providers | Re-ingestible, though exact commit/source state matters. | Yes; database backups speed recovery and retain processing state. |
+| Scaffolder task history/state | Backend database | Cannot be fully derived from templates. | Yes. |
+| Custom plugin records | Plugin database or external service | Depends on business logic. | Yes if business data. |
+| TechDocs generated sites | Repository docs + CI output or object storage | Regenerable if source and toolchain remain intact. | Yes if tight RTO requires it or sources cannot reproduce identically. |
+| Search index | Catalog and collators/sources | Usually rebuildable. | Usually no separate backup needed if rebuild fits RTO. |
+| Cache | Database/object storage/source systems | Yes. | Usually no backup needed. |
+| Image | Container registry | Should not be rebuilt mid-DR. | Retain images by digest under retention policies. |
+| Secrets | Secret manager/KMS | Cannot be reconstructed from public config. | Requires dedicated recovery workflow, encrypted backups, and access controls. |
 
-Catalog thường ingest entity từ các nguồn authoritative như YAML trong source control rồi lưu, xử lý và phục vụ qua database. Vì vậy, repository vẫn là nguồn dữ liệu gốc của entity descriptor; database backup giúp giữ trạng thái và rút ngắn thời gian phục hồi. [The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/)
+The Catalog typically ingests entities from authoritative sources like YAML in source control, then stores, processes, and serves them via the database. Thus, repositories remain the primary source of entity descriptors; database backups preserve runtime state and reduce recovery time. [The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/)
 
-## 2. Recovery manifest: ghép đúng image, config và backup
+## 2. Recovery manifest: matching images, config, and backups
 
-Mỗi bản phát hành production nên có một manifest ghi lại các thành phần cần khôi phục. Không chọn image tag dạng latest hoặc dùng config hiện tại một cách phỏng đoán khi khôi phục dữ liệu cũ.
+Every production release should have a manifest recording the components needed for recovery. Never guess with mutable tags like `latest` or use current config blindly when restoring older data.
 
-### 2.1. Nội dung recovery manifest
+### 2.1. Recovery manifest contents
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| Release ID | backstage-2026.12.01.3 | Mã bản phát hành nội bộ. |
-| Source commit | Git commit SHA | Xác định source đã build. |
-| Image | registry.example.com/devops-backstage@sha256:... | Chọn đúng image bất biến. |
-| Build provenance | Attestation/SBOM reference | Xác minh image được tạo từ source và pipeline nào. |
-| Node/Backstage version | Theo release đã kiểm thử | Đối chiếu runtime và compatibility. |
-| Config revision | Git commit hoặc config bundle version | Khôi phục đúng app-config và manifests. |
-| Secret references | Secret ID + version, không ghi giá trị | Lấy đúng credential từ secret manager. |
-| Database backup | Backup ID, database list, timestamp | Chọn snapshot hoặc PITR target. |
-| Object storage version | Bucket/container + snapshot/version marker | Khôi phục TechDocs và file state. |
-| Schema/migration level | Release hoặc migration checkpoint | Kiểm tra compatibility giữa code và DB. |
-| Validation evidence | CI result, smoke-test report | Biết release nào đã qua kiểm tra. |
+| Release ID | `backstage-2026.12.01.3` | Internal release identifier. |
+| Source commit | Git commit SHA | Identifies built source code. |
+| Image | `registry.example.com/devops-backstage@sha256:...` | Selects the exact immutable image. |
+| Build provenance | Attestation/SBOM reference | Verifies which source and pipeline built the image. |
+| Node/Backstage version | Per tested release | Cross-checks runtime and compatibility. |
+| Config revision | Git commit or config bundle version | Restores matching `app-config` and manifests. |
+| Secret references | Secret ID + version, never values | Retrieves right credentials from secret manager. |
+| Database backup | Backup ID, database list, timestamp | Selects snapshot or PITR target. |
+| Object storage version | Bucket/container + snapshot/version marker | Restores TechDocs and file state. |
+| Schema/migration level | Release or migration checkpoint | Verifies compatibility between code and DB. |
+| Validation evidence | CI results, smoke-test report | Shows which release passed verification. |
 
-Ví dụ manifest rút gọn:
+Abbreviated manifest example:
 
 ```yaml
 release:
@@ -109,72 +109,72 @@ release:
     versionSet: backstage-prod-release-2026-12-01
 ```
 
-Các giá trị trên chỉ là placeholder. Không ghi password, token, private key hoặc nội dung secret vào manifest. Lưu manifest cùng release metadata trong nơi có audit và retention.
+All values above are placeholders. Never record passwords, tokens, private keys, or secret contents in manifests. Store manifests alongside release metadata in an audited, retained location.
 
-### 2.2. Dùng image digest thay cho tag mutable
+### 2.2. Using image digests instead of mutable tags
 
-Tag như stable, latest hoặc production có thể được trỏ sang image khác sau khi build. Digest xác định nội dung image cụ thể:
+Tags like `stable`, `latest`, or `production` can be repointed to another image after build. Digests identify exact image contents:
 
 ```bash
 docker pull registry.example.com/platform/devops-backstage@sha256:IMAGE_DIGEST
 docker image inspect registry.example.com/platform/devops-backstage@sha256:IMAGE_DIGEST
 ```
 
-Giữ image release trong registry đủ lâu để đáp ứng retention của DR. Nên replicate image sang registry hoặc region dự phòng. Khi phục hồi, deploy đúng digest đã qua kiểm thử, không rebuild image từ source trong lúc sự cố đang diễn ra.
+Retain release images in registries long enough to cover DR retention. Replicate images to a backup registry or region. During recovery, deploy the tested digest rather than rebuilding images from source mid-incident.
 
-### 2.3. Backup cấu hình và secrets
+### 2.3. Backing up configuration and secrets
 
-Đưa các file cấu hình không chứa secret vào source control:
+Keep non-secret configuration files in source control:
 
-- app-config.yaml và app-config.production.yaml.
-- Kubernetes Deployment, Service, Ingress, ConfigMap, NetworkPolicy và Helm values.
-- Cấu hình auth provider, plugin, TechDocs publisher và database connection structure.
-- Release manifest, migration notes và runbook.
+- `app-config.yaml` and `app-config.production.yaml`.
+- Kubernetes Deployment, Service, Ingress, ConfigMap, NetworkPolicy, and Helm values.
+- Auth provider, plugin, TechDocs publisher, and database connection structures.
+- Release manifests, migration notes, and runbooks.
 
-Secret chỉ lưu trong secret manager hoặc cơ chế runtime được tổ chức phê duyệt. Recovery plan phải có quyền truy cập secret manager, KMS key, workload identity và quy trình khôi phục key. Backup secret phải được mã hóa, tách quyền truy cập và có audit.
+Store secrets exclusively in a secret manager or organization-approved runtime mechanism. Recovery plans must ensure access to secret managers, KMS keys, workload identities, and key recovery procedures. Secret backups must be encrypted, access-segregated, and audited.
 
-Kubernetes Secret mặc định lưu giá trị dạng base64; base64 không phải mã hóa. Bật encryption at rest cho dữ liệu Secret trong cluster hoặc dùng external secret manager phù hợp. [Backstage Kubernetes deployment](https://backstage.io/docs/deployment/k8s/)
+Kubernetes Secrets store values in base64 by default; base64 is not encryption. Enable encryption at rest for Secrets in the cluster or use an appropriate external secret manager. [Backstage Kubernetes deployment](https://backstage.io/docs/deployment/k8s/)
 
-### 2.4. Kiểm tra tính nhất quán giữa các artifact
+### 2.4. Verifying consistency across artifacts
 
-Trước khi phát hành, ghi nhận:
+Before releasing, record:
 
-- Image digest được tạo từ source commit nào.
-- Config revision có tương thích với image đó không.
-- Secret references có tồn tại ở môi trường đích không.
-- Database schema/migration có tương thích với release không.
-- TechDocs publisher đang trỏ tới bucket/container nào.
-- Plugin nào có external state riêng.
+- Which source commit produced the image digest.
+- Whether the config revision is compatible with that image.
+- Whether secret references exist in the target environment.
+- Whether database schemas/migrations match the release.
+- Which bucket/container the TechDocs publisher targets.
+- Which plugins hold external state.
 
-Không dùng một backup database cũ với image mới nếu chưa kiểm tra migration. Cũng không dùng config của môi trường staging để phục hồi production chỉ vì cấu trúc tương tự.
+Never pair an old database backup with a new image without verifying migrations. Likewise, never use staging config to restore production simply because the structure looks similar.
 
-## 3. Thiết kế backup cho Backstage
+## 3. Designing backups for Backstage
 
-### 3.1. PostgreSQL là dữ liệu trạng thái chính
+### 3.1. PostgreSQL as primary state storage
 
-Backstage Database Service cấp Knex client cho từng backend plugin. Nếu không cấu hình backend.database, plugin có thể nhận database SQLite in-memory và dữ liệu sẽ mất khi service restart. Môi trường production nên dùng PostgreSQL được quản lý độc lập với vòng đời của Backstage pod.
+The Backstage Database Service provides a Knex client to each backend plugin. Without `backend.database` configured, plugins can receive an in-memory SQLite database whose data is lost on service restarts. Production should use PostgreSQL managed independently of Backstage pod lifecycles.
 
-Database service có scope theo plugin. Tùy cấu hình triển khai, có thể có một hoặc nhiều database logic; inventory phải liệt kê đầy đủ database, role, extension, schema và plugin owner. Không chỉ backup database có tên backstage rồi mặc định mọi plugin state đều nằm trong đó.
+The Database Service is plugin-scoped. Depending on deployment configuration, there may be one or multiple logical databases; inventories must list all databases, roles, extensions, schemas, and plugin owners. Never back up only a database named `backstage` assuming every plugin's state lives inside it.
 
-Backstage Database Service cho phép plugin chạy migration trong quá trình khởi tạo. Framework không tự quản lý schema migration cho mọi plugin; plugin hoặc module chịu trách nhiệm migration của mình. [Database Service](https://backstage.io/docs/next/backend-system/core-services/database/) và [Backend plugins](https://backstage.io/docs/plugins/backend-plugin/)
+The Backstage Database Service lets plugins run migrations during startup. The framework does not manage schema migrations across all plugins automatically; each plugin or module owns its migrations. [Database Service](https://backstage.io/docs/next/backend-system/core-services/database/) and [Backend plugins](https://backstage.io/docs/plugins/backend-plugin/)
 
-### 3.2. Chọn logical backup hay PITR
+### 3.2. Choosing logical backup vs. PITR
 
-PostgreSQL có hai hướng backup thường gặp:
+PostgreSQL offers two common backup approaches:
 
-| Phương pháp | Công cụ/cơ chế | Phù hợp với | Giới hạn |
+| Method | Tools/mechanism | Suited for | Limitations |
 | --- | --- | --- | --- |
-| Logical backup | pg_dump và pg_restore | Database nhỏ/vừa, chuyển database, restore chọn lọc hoặc sang server mới. | Phục hồi tới thời điểm dump; không replay WAL để chọn một thời điểm bất kỳ. |
-| Physical backup + WAL | Base backup, WAL archiving, PITR | RPO thấp, database lớn hoặc cần phục hồi tới thời điểm ngay trước lỗi. | Phức tạp hơn; cần chuỗi WAL liên tục và tương thích phiên bản/cluster. |
-| Managed database snapshot/PITR | Backup service của cloud/database provider | Production dùng managed PostgreSQL. | Phụ thuộc retention, region, restore time và tính năng của provider. |
+| Logical backup | `pg_dump` and `pg_restore` | Small/medium databases, database moves, selective restores, or migrating to newer servers. | Restores to dump timestamp; cannot replay WAL to arbitrary timestamps. |
+| Physical backup + WAL | Base backup, WAL archiving, PITR | Low RPO, large databases, or restoring right before an error. | More complex; requires continuous WAL chain and version/cluster compatibility. |
+| Managed database snapshot/PITR | Cloud/database provider backup service | Production using managed PostgreSQL. | Subject to provider retention, regions, restore times, and feature constraints. |
 
-pg_dump tạo snapshot nhất quán tại thời điểm bắt đầu dump và có thể restore sang phiên bản PostgreSQL mới hơn trong nhiều trường hợp. Archive format như custom (-Fc) dùng với pg_restore để chọn lọc hoặc chạy restore song song. [PostgreSQL SQL Dump](https://www.postgresql.org/docs/current/backup-dump.htm) và [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html)
+`pg_dump` creates a consistent snapshot at dump start and can restore to newer PostgreSQL versions in many cases. Custom archive formats (`-Fc`) work with `pg_restore` for selective or parallel restores. [PostgreSQL SQL Dump](https://www.postgresql.org/docs/current/backup-dump.htm) and [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html)
 
-Nếu cần PITR, dùng base backup kết hợp chuỗi WAL archive liên tục. pg_dump/pg_dumpall là logical dump, không chứa dữ liệu file-level cần để replay WAL. PITR khôi phục cả database cluster theo base backup/WAL, không phải một plugin database riêng lẻ. [PostgreSQL Continuous Archiving and PITR](https://www.postgresql.org/docs/current/continuous-archiving.html)
+If PITR is needed, combine base backups with continuous WAL archiving. `pg_dump`/`pg_dumpall` are logical dumps lacking the file-level data needed to replay WAL. PITR restores the entire database cluster per base backup/WAL, not an individual plugin database. [PostgreSQL Continuous Archiving and PITR](https://www.postgresql.org/docs/current/continuous-archiving.html)
 
-### 3.3. Ví dụ tạo logical backup
+### 3.3. Example creating a logical backup
 
-Với database Backstage nhỏ hoặc môi trường lab, có thể tạo custom-format dump:
+For a small Backstage database or lab environment, create a custom-format dump:
 
 ```bash
 pg_dump \
@@ -190,23 +190,23 @@ pg_dumpall \
   --username="$PGUSER"
 ```
 
-DATABASE_URL và thông tin kết nối được cấp qua secret manager hoặc môi trường bảo mật. Không đặt password trực tiếp trong command line hoặc ghi ra log. Nếu Backstage dùng nhiều database logic, tạo dump cho từng database và ghi rõ mapping trong recovery manifest. Globals dump giúp lưu role và các đối tượng cấp cluster cần thiết; review quyền và ownership trước khi áp dụng vào môi trường phục hồi.
+`DATABASE_URL` and connection details come from a secret manager or secure environment. Never pass passwords directly on the command line or log them. If Backstage uses multiple logical databases, dump each database and map them explicitly in the recovery manifest. A globals dump preserves cluster-level roles and objects; review permissions and ownership before applying to a recovery environment.
 
-File postgres-globals.sql cũng là dữ liệu nhạy cảm vì có thể chứa định nghĩa role và thông tin xác thực đã hash. Mã hóa và giới hạn quyền đọc giống database backup; không commit file này vào repository.
+`postgres-globals.sql` is also sensitive data because it may contain role definitions and hashed credentials. Encrypt and restrict read permissions just like database backups; never commit this file to a repository.
 
-Ghi nhận thêm:
+Also record:
 
-- PostgreSQL server major version và pg_dump client version.
-- Database names, owner roles, extensions và encoding.
-- Timestamp/time zone bắt đầu dump.
-- Exit code, warning và kích thước file.
-- Checksum của backup archive.
+- PostgreSQL server major version and `pg_dump` client version.
+- Database names, owner roles, extensions, and encoding.
+- Dump start timestamp and time zone.
+- Exit code, warnings, and file size.
+- Checksum of the backup archive.
 
-Không coi việc file dump được tạo ra là bằng chứng backup hợp lệ. Phải kiểm tra exit code, warning, checksum và thực hiện restore thử.
+Never treat the mere creation of a dump file as proof of a valid backup. Check exit codes, warnings, checksums, and perform restore tests.
 
-### 3.4. Ví dụ restore logical backup vào database mới
+### 3.4. Example restoring a logical backup into a new database
 
-Thực hiện restore vào database cô lập, không ghi đè database production đang hoạt động:
+Restore into an isolated database rather than overwriting active production:
 
 ```bash
 createdb \
@@ -223,148 +223,148 @@ pg_restore \
   backstage.dump
 ```
 
-Role backstage_app phải được tạo và cấp quyền phù hợp trước khi restore. Cần restore extension và role dependency theo đúng môi trường; không sao chép quyền superuser một cách máy móc. Nếu dump có owner/ACL cần giữ, thiết kế role mapping rõ ràng và kiểm tra trước khi chạy.
+The `backstage_app` role must be created and granted appropriate privileges before restoring. Restore required extensions and role dependencies per the target environment; never blindly copy superuser privileges. If a dump needs preserved owners/ACLs, design explicit role mappings and test beforehand.
 
-Nếu cần ghi đè database đã tồn tại, hãy dừng ứng dụng ghi vào database, xác nhận đích và có backup hiện trạng trước khi dùng tùy chọn --clean. Bài lab nên ưu tiên tạo database mới để tránh xóa nhầm dữ liệu.
+If overwriting an existing database is unavoidable, stop application writers, confirm the target, and back up the current state before using `--clean`. Labs should prefer creating a fresh database to avoid accidental data loss.
 
-### 3.5. Thiết lập PITR
+### 3.5. Setting up PITR
 
-Với PITR, quy trình tổng quát:
+General PITR workflow:
 
-1. Tạo base backup của PostgreSQL cluster.
-2. Bật WAL archiving và lưu WAL vào storage bền vững, độc lập với node database.
-3. Theo dõi archive command và cảnh báo khi WAL không được archive liên tục.
-4. Kiểm tra base backup và WAL có thể truy cập từ vùng phục hồi.
-5. Khi có sự cố, tạo cluster mới từ base backup đã chọn.
-6. Cấu hình recovery để replay WAL tới target time hoặc target transaction đã được phê duyệt.
-7. Xác minh database recovery hoàn tất, ghi lại timeline và recovery target.
-8. Mở kết nối Backstage vào database phục hồi sau khi đã kiểm tra schema và dữ liệu.
+1. Take a base backup of the PostgreSQL cluster.
+2. Enable WAL archiving and store WAL segments on durable storage independent of the database node.
+3. Monitor the archive command and alert if WAL archiving stalls.
+4. Verify base backups and WAL are reachable from the recovery region.
+5. During an incident, provision a new cluster from the selected base backup.
+6. Configure recovery to replay WAL to the approved target time or target transaction.
+7. Confirm database recovery completes; record the timeline and recovery target.
+8. Point Backstage to the restored database only after verifying schema and data.
 
-Nếu thiếu một đoạn WAL cần thiết, không thể replay tới target time mong muốn. Chọn một target time nằm trong phạm vi backup/WAL thực tế và ghi rõ phần dữ liệu có thể mất. PITR cần được diễn tập trên phiên bản PostgreSQL tương thích, không chỉ bật cấu hình archive rồi coi như đã có DR.
+If a required WAL segment is missing, replay cannot reach the desired target time. Select a target time covered by available backups/WAL and document any potential data loss. PITR must be rehearsed on a compatible PostgreSQL version, not assumed functional just because archive settings are enabled.
 
-### 3.6. Backup role, quyền và extension
+### 3.6. Backing up roles, permissions, and extensions
 
-Ngoài table data, Backstage có thể phụ thuộc:
+Beyond table data, Backstage may rely on:
 
-- Database roles và grants.
-- Schema, extension và collation.
-- Sequence, large object và migration bookkeeping tables.
-- SSL/TLS settings, CA bundle và network access.
-- Connection pool limits và database parameter group.
+- Database roles and grants.
+- Schemas, extensions, and collations.
+- Sequences, large objects, and migration bookkeeping tables.
+- SSL/TLS settings, CA bundles, and network access.
+- Connection pool limits and database parameter groups.
 
-Khôi phục data mà thiếu role hoặc extension có thể khiến backend khởi động nhưng một số plugin lỗi khi truy vấn. Lưu cấu hình database trong config repository và ghi các extension/role dependency trong recovery manifest.
+Restoring data without roles or extensions can let the backend start while certain plugins fail on queries. Store database infrastructure definitions in a config repository and list extension/role dependencies in the recovery manifest.
 
-### 3.7. Backup object storage cho TechDocs
+### 3.7. Backing up object storage for TechDocs
 
-TechDocs có thể lưu generated static files ở local filesystem hoặc external storage như AWS S3, Google Cloud Storage và Azure Blob Storage. Recommended setup tạo tài liệu trên CI/CD và publish lên external storage. External storage giúp nội dung không mất khi Backstage pod restart hoặc thay thế. [TechDocs architecture](https://backstage.io/docs/features/techdocs/architecture/) và [TechDocs configuration](https://backstage.io/docs/features/techdocs/configuration/)
+TechDocs can store generated static files on the local filesystem or external storage such as AWS S3, Google Cloud Storage, and Azure Blob Storage. The recommended setup builds docs in CI/CD and publishes to external storage so content survives Backstage pod restarts or replacements. [TechDocs architecture](https://backstage.io/docs/features/techdocs/architecture/) and [TechDocs configuration](https://backstage.io/docs/features/techdocs/configuration/)
 
-Đối với bucket/container production:
+For production buckets/containers:
 
-- Bật versioning hoặc cơ chế snapshot/replication mà provider hỗ trợ.
-- Dùng backup policy cho object, metadata, lifecycle và delete marker.
-- Giữ quyền đọc/ghi theo least privilege.
-- Lưu bucket name, region, prefix và version marker trong recovery manifest.
-- Kiểm tra restore một số entity docs đại diện, bao gồm asset và index.html.
-- Nếu dùng local publisher, đặt publish directory trên persistent volume và backup volume riêng; không coi container filesystem là dữ liệu bền vững.
+- Enable versioning or provider-supported snapshots/replication.
+- Apply backup policies to objects, metadata, lifecycles, and delete markers.
+- Enforce least-privilege read/write permissions.
+- Record bucket name, region, prefix, and version markers in the recovery manifest.
+- Test restoring representative doc entities, including assets and `index.html`.
+- If using the local publisher, place `publishDirectory` on a persistent volume and back up the volume separately; never treat container filesystems as durable.
 
-Nếu TechDocs builder là external, CI của từng repository là nơi generate và publish site. Có thể rebuild từ source, nhưng phải giữ toolchain, MkDocs plugins, TechDocs CLI và config tương thích với bản đã phát hành. [Configuring CI/CD for TechDocs](https://backstage.io/docs/features/techdocs/configuring-ci-cd/)
+With `builder: external`, each repository's CI generates and publishes sites. Rebuilding from source is possible, provided the toolchain, MkDocs plugins, TechDocs CLI, and configs remain compatible with the released state. [Configuring CI/CD for TechDocs](https://backstage.io/docs/features/techdocs/configuring-ci-cd/)
 
-### 3.8. Catalog, Search và các nguồn bên ngoài
+### 3.8. Catalog, Search, and external sources
 
-- **Catalog:** giữ database backup để phục hồi entity state nhanh; đồng thời bảo đảm các repository/provider nguồn vẫn truy cập được để refresh entity sau phục hồi.
-- **Search:** index thường có thể rebuild từ Catalog và các collator. Nếu rebuild mất nhiều thời gian, snapshot search engine có thể rút ngắn RTO nhưng phải tương thích với engine version.
-- **Scaffolder:** backup database vì task state/history có thể cần cho việc theo dõi tác vụ đã chạy hoặc còn dang dở.
-- **Custom plugins:** xác định plugin nào có bảng riêng, object storage riêng, queue hoặc external state.
-- **Identity provider và SCM:** trạng thái tài khoản/repository thuộc hệ thống ngoài. Backstage chỉ lưu cấu hình kết nối và dữ liệu được đồng bộ.
+- **Catalog:** keep database backups for fast entity state recovery, while ensuring source repositories/providers remain reachable to refresh entities afterward.
+- **Search:** indexes can usually be rebuilt from Catalog and collators. If rebuilds take too long, search engine snapshots can shorten RTO, provided they match the engine version.
+- **Scaffolder:** back up the database since task state/history may be needed to audit completed or interrupted runs.
+- **Custom plugins:** identify which plugins maintain dedicated tables, object storage, queues, or external state.
+- **Identity providers and SCM:** account/repository state belongs to external systems. Backstage stores only connection configs and synced data.
 
-Không đưa cache vào cùng mức ưu tiên với dữ liệu nghiệp vụ. Cache mất có thể làm tăng thời gian warm-up, nhưng không nên làm mất nguồn dữ liệu gốc.
+Do not prioritize caches alongside business data. Losing cache may slow warm-up, yet must never lose primary data.
 
-### 3.9. Bảo vệ backup
+### 3.9. Protecting backups
 
-- Mã hóa backup khi truyền và khi lưu.
-- Lưu ít nhất một bản ngoài failure domain của production.
-- Dùng immutable retention hoặc object lock nếu chính sách yêu cầu chống xóa/sửa.
-- Tách quyền tạo backup, đọc backup và xóa backup.
-- Ghi audit cho restore và truy cập dữ liệu backup.
-- Kiểm tra checksum sau upload/download.
-- Thử restore định kỳ trong tài khoản/project/namespace cô lập.
-- Không dùng backup production cho môi trường thử nghiệm nếu chưa có quy trình bảo vệ hoặc masking dữ liệu nhạy cảm.
+- Encrypt backups in transit and at rest.
+- Store at least one copy outside the production failure domain.
+- Use immutable retention or object lock if policy requires tamper/deletion protection.
+- Separate permissions for creating backups, reading backups, and deleting backups.
+- Log audits for restores and backup data access.
+- Verify checksums after uploads/downloads.
+- Test restores periodically in an isolated account/project/namespace.
+- Never use production backups in test environments without proper protection or sensitive-data masking.
 
-## 4. Quy trình phục hồi dịch vụ
+## 4. Service recovery workflow
 
-### 4.1. Kích hoạt và cô lập sự cố
+### 4.1. Activating and isolating the incident
 
-Khi production không còn hoạt động ổn định hoặc dữ liệu có nguy cơ bị hỏng:
+When production fails or data is at risk of corruption:
 
-1. Mở incident và chỉ định incident commander, database owner, platform operator và service owner.
-2. Ghi thời điểm phát hiện, phạm vi ảnh hưởng, dữ liệu cuối cùng được xác nhận tốt và các thay đổi gần nhất.
-3. Tạm dừng pipeline deploy, automation và thao tác ghi có thể làm thay đổi dữ liệu.
-4. Chặn traffic người dùng hoặc chuyển sang maintenance page.
-5. Dừng Backstage replicas và worker có thể tiếp tục ghi vào database/object storage trong lúc restore.
-6. Giữ nguyên log, audit trail và snapshot hiện trạng để điều tra.
-7. Chọn recovery point đã được phê duyệt theo RPO; xác định image/config release tương thích.
+1. Open an incident and designate incident commander, database owner, platform operator, and service owner.
+2. Record detection time, blast radius, last known good data point, and recent changes.
+3. Pause deploy pipelines, automation, and write operations that could alter data.
+4. Block user traffic or switch to a maintenance page.
+5. Stop Backstage replicas and workers that might continue writing to the database or object storage during restore.
+6. Preserve logs, audit trails, and current snapshots for investigation.
+7. Pick an approved recovery point matching RPO; identify the compatible image/config release.
 
-Không phục hồi trực tiếp đè lên nguồn production khi chưa xác nhận backup, recovery target và phạm vi dữ liệu. Nếu có thể, restore vào database/bucket mới trong vùng cô lập rồi chuyển traffic sau khi kiểm tra.
+Never restore directly over active production without confirming the backup, recovery target, and data scope. Whenever possible, restore into a new isolated database/bucket and shift traffic after verification.
 
-### 4.2. Xác định đúng recovery point
+### 4.2. Selecting the right recovery point
 
-Đối chiếu các mốc sau:
+Cross-check these markers:
 
-- Thời điểm backup database hoặc target time PITR.
-- Mốc snapshot/version của TechDocs bucket và object storage khác.
-- Commit nguồn Catalog/templates/docs.
-- Release ID, image digest và config revision.
-- Thời điểm thay đổi schema, plugin hoặc credential.
+- Database backup timestamp or PITR target time.
+- Snapshot/version marker for the TechDocs bucket and other object storage.
+- Source commits for Catalog/templates/docs.
+- Release ID, image digest, and config revision.
+- Timestamps of schema, plugin, or credential changes.
 
-Chọn một mốc nhất quán mà các thành phần có thể ghép lại. Nếu database được phục hồi về trước một lần publish TechDocs, có thể tài liệu mới hơn vẫn tồn tại trong bucket. Quyết định giữ hoặc rollback tài liệu phải theo chính sách nghiệp vụ; không giả định snapshot độc lập luôn đồng bộ tự động.
+Choose a consistent point where components align. If the database restores to before a TechDocs publish, newer docs may still sit in the bucket. Decide whether to keep or roll back docs per business policy; never assume independent snapshots stay synchronized automatically.
 
-### 4.3. Khôi phục database trước khi khởi động backend
+### 4.3. Restoring the database before starting the backend
 
-Với logical backup:
+For logical backups:
 
-1. Tạo PostgreSQL instance/database đích có version và extension tương thích.
-2. Khôi phục role, grants và database ownership cần thiết.
-3. Restore từng database logic từ archive.
-4. Chạy kiểm tra database connection, schema, migration tables, row counts và quyền.
-5. Giữ endpoint restore riêng, chưa cho Backstage production kết nối.
+1. Provision a target PostgreSQL instance/database with compatible version and extensions.
+2. Restore required roles, grants, and database ownership.
+3. Restore each logical database from its archive.
+4. Verify database connectivity, schemas, migration tables, row counts, and permissions.
+5. Keep the restored endpoint private, without connecting production Backstage yet.
 
-Với PITR:
+For PITR:
 
-1. Tạo cluster mới từ base backup đã chọn.
-2. Cấu hình WAL restore và target time.
-3. Đợi PostgreSQL hoàn tất recovery và chuyển sang trạng thái có thể nhận kết nối.
-4. Kiểm tra recovery target/time, database list, role, extension và log.
-5. Giữ cluster mới ở vùng cô lập cho tới khi Backstage xác minh xong.
+1. Provision a new cluster from the chosen base backup.
+2. Configure WAL restore and target time.
+3. Wait for PostgreSQL recovery to finish and accept connections.
+4. Verify recovery target/time, database list, roles, extensions, and logs.
+5. Keep the new cluster isolated until Backstage verification finishes.
 
-Nếu hệ thống dùng managed PostgreSQL, thực hiện restore snapshot/PITR theo thao tác của provider và ghi nhận endpoint mới. Không thay endpoint trong Backstage trước khi database đã sẵn sàng.
+If using managed PostgreSQL, trigger snapshot/PITR restore via provider tooling and note the new endpoint. Do not update Backstage's endpoint until the database is ready.
 
-### 4.4. Khôi phục object storage và file state
+### 4.4. Restoring object storage and file state
 
-Với TechDocs trên S3/GCS/Azure Blob:
+For TechDocs on S3/GCS/Azure Blob:
 
-1. Tạo bucket/container đích hoặc vùng restore riêng.
-2. Khôi phục object versions/snapshot theo recovery manifest.
-3. Kiểm tra quyền đọc/ghi, encryption key và lifecycle policy.
-4. Xác minh object mẫu, entity path, index.html, assets và metadata.
-5. Cập nhật publisher config trỏ tới bucket/container đích.
+1. Provision a target bucket/container or isolated restore area.
+2. Restore object versions/snapshots per the recovery manifest.
+3. Verify read/write permissions, encryption keys, and lifecycle policies.
+4. Spot-check sample objects, entity paths, `index.html`, assets, and metadata.
+5. Update publisher config to point to the target bucket/container.
 
-Nếu dùng local TechDocs publisher, khôi phục persistent volume hoặc backup directory vào đúng publishDirectory. Không khôi phục vào filesystem tạm của container nếu dữ liệu cần tồn tại sau lần restart tiếp theo.
+If using the local TechDocs publisher, restore the persistent volume or backup directory into the exact `publishDirectory`. Never restore into a container's ephemeral filesystem if data must survive restarts.
 
-### 4.5. Khôi phục cấu hình và secrets
+### 4.5. Restoring configuration and secrets
 
-Khôi phục đúng config revision:
+Restore the exact config revision:
 
-- Database endpoint và pool settings.
-- Auth provider, callback URL và public URL.
+- Database endpoints and pool settings.
+- Auth providers, callback URLs, and public URLs.
 - Git/SCM integrations.
 - TechDocs builder/publisher.
-- Search backend và cache endpoint.
-- Plugin configuration và external service URLs.
-- Kubernetes resources, ingress và resource limits.
+- Search backend and cache endpoints.
+- Plugin configurations and external service URLs.
+- Kubernetes resources, ingress, and resource limits.
 
-Lấy secret theo secret ID/version từ secret manager. Nếu credential cũ đã bị rotate hoặc nghi ngờ bị lộ, tạo credential mới thay vì khôi phục lại giá trị đã bị thu hồi. Kiểm tra quyền KMS/secret manager và workload identity của cluster phục hồi.
+Retrieve secrets by secret ID/version from the secret manager. If old credentials were rotated or suspected compromised, issue new credentials instead of restoring revoked ones. Verify KMS/secret manager permissions and workload identity in the recovery cluster.
 
-Ví dụ cấu hình Backstage dùng PostgreSQL và external TechDocs storage:
+Example Backstage config using PostgreSQL and external TechDocs storage:
 
 ```yaml
 backend:
@@ -385,24 +385,24 @@ techdocs:
       region: ${AWS_REGION}
 ```
 
-Đây là ví dụ cấu trúc. Credential được cấp qua Secret hoặc workload identity, không ghi giá trị thật trong app-config. Nếu publisher hoặc provider của môi trường khác AWS, thay bằng cấu hình tương ứng.
+This illustrates structure only. Credentials are supplied via Secrets or workload identity, never hardcoded in `app-config`. If your environment uses a different publisher or provider, adjust accordingly.
 
-### 4.6. Chọn image tương thích và kiểm soát schema migration
+### 4.6. Selecting compatible images and controlling schema migrations
 
-Trước khi khởi động Backstage, xác nhận image digest tương ứng với database recovery point. Đặc biệt chú ý migration:
+Before starting Backstage, confirm the image digest matches the database recovery point. Pay special attention to migrations:
 
-- Plugin có thể chạy migration khi backend khởi tạo.
-- Backstage framework không tự bảo đảm mọi custom plugin có migration tương thích.
-- Image mới có thể thay đổi schema mà image cũ không đọc được.
-- Rollback image không tự rollback database schema hoặc dữ liệu đã được ghi bởi phiên bản mới.
+- Plugins may run migrations during backend initialization.
+- The Backstage framework does not guarantee every custom plugin's migrations are reversible.
+- A newer image may alter schemas into formats unreadable by older images.
+- Rolling back an image does not roll back database schemas or data written by the newer version.
 
-Ưu tiên migration theo mô hình expand/contract: thêm schema tương thích trước, deploy code đọc/ghi tương thích, chuyển dữ liệu, rồi mới xóa schema cũ ở release sau. Nếu một migration không thể rollback an toàn, phải restore database về mốc tương thích hoặc triển khai forward fix đã được kiểm thử.
+Prefer expand/contract migrations: add compatible schemas first, deploy read/write compatible code, migrate data, and drop old schemas in a subsequent release. If a migration cannot safely roll back, restore the database to a compatible point or deploy a tested forward fix.
 
-Khi phục hồi, khởi động một replica trong môi trường cô lập trước. Theo dõi migration log và xác nhận hoàn tất. Chỉ mở rộng replicas sau khi schema và plugin startup đã ổn định.
+During recovery, start one replica first in an isolated environment. Watch migration logs and confirm completion. Scale up replicas only after schema and plugin startup stabilize.
 
-### 4.7. Triển khai Backstage bằng image digest
+### 4.7. Deploying Backstage by image digest
 
-Ví dụ Deployment rút gọn:
+Abbreviated Deployment example:
 
 ```yaml
 apiVersion: apps/v1
@@ -433,9 +433,9 @@ spec:
               containerPort: 7007
 ```
 
-Manifest chỉ minh họa cách pin image digest và tham chiếu ConfigMap/Secret. Readiness/liveness probes, service account, resource requests/limits, security context và network policy phải theo cấu hình đã được kiểm thử của tổ chức.
+The manifest illustrates pinning an image digest and referencing ConfigMaps/Secrets. Readiness/liveness probes, service accounts, resource requests/limits, security contexts, and network policies must follow your organization's tested configuration.
 
-Sau khi apply:
+After applying:
 
 ```bash
 kubectl apply -f kubernetes/backstage-deployment.yaml
@@ -444,27 +444,27 @@ kubectl get pods -n backstage -l app=backstage
 kubectl logs deployment/backstage -n backstage --tail=200
 ```
 
-Xác minh pod đã dùng đúng image digest, đọc được secret, kết nối database restore và truy cập được object storage/search provider.
+Verify the pod runs the exact image digest, reads secrets, connects to the restored database, and accesses object storage/search providers.
 
-### 4.8. Chuyển traffic và mở lại ghi dữ liệu
+### 4.8. Switching traffic and re-enabling writes
 
-Khi replica thử nghiệm đã qua kiểm tra:
+Once the test replica passes checks:
 
-1. Thử đăng nhập bằng tài khoản test.
-2. Kiểm tra Catalog entity và ownership.
-3. Mở TechDocs của một số entity đại diện.
-4. Kiểm tra Search và Scaffolder.
-5. Kiểm tra plugin Runbooks/DevOps và external integration ở chế độ read-only hoặc test credential.
-6. Xác nhận không có migration pending, lỗi database hoặc object storage permission.
-7. Mở ingress/load balancer và tăng replicas theo cấu hình mục tiêu.
-8. Cho phép lại scheduled task, CI webhook và write operation theo từng bước.
-9. Theo dõi metrics, logs, traces và alert trong cửa sổ giám sát sau phục hồi.
+1. Sign in with a test account.
+2. Verify Catalog entities and ownership.
+3. Open TechDocs for representative entities.
+4. Check Search and Scaffolder.
+5. Check Runbooks/DevOps plugins and external integrations in read-only mode or with test credentials.
+6. Confirm zero pending migrations, database errors, or object storage permission errors.
+7. Open ingress/load balancer and scale replicas to the target count.
+8. Re-enable scheduled tasks, CI webhooks, and write operations incrementally.
+9. Monitor metrics, logs, traces, and alerts across the post-recovery window.
 
-Không mở lại mọi automation cùng lúc. Một job cũ có thể được retry sau outage; kiểm tra idempotency để tránh tạo resource hoặc notification trùng lặp.
+Do not re-enable all automation at once. Stale jobs might retry after an outage; check idempotency to prevent duplicate resources or notifications.
 
-## 5. Kubernetes rollback không phải database restore
+## 5. Kubernetes rollback is not a database restore
 
-Kubernetes Deployment giữ lịch sử ReplicaSet và hỗ trợ rollback Pod template:
+Kubernetes Deployments keep ReplicaSet history and support rolling back Pod templates:
 
 ```bash
 kubectl rollout history deployment/backstage -n backstage
@@ -472,58 +472,58 @@ kubectl rollout undo deployment/backstage -n backstage
 kubectl rollout status deployment/backstage -n backstage
 ```
 
-Rollback giúp đưa image/config trong Pod template về revision trước. Nó không phục hồi PostgreSQL, object storage, secret manager, ConfigMap được quản lý độc lập hoặc trạng thái của hệ thống bên ngoài. Kubernetes ghi nhận Deployment revision khi Pod template thay đổi; scale replicas không tạo revision mới. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+Rollback reverts the image/config inside the Pod template to a prior revision. It does not restore PostgreSQL, object storage, secret managers, independently managed ConfigMaps, or external service state. Kubernetes records a Deployment revision when the Pod template changes; scaling replicas does not create a new revision. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 
-Trước khi dùng rollout undo:
+Before running `rollout undo`:
 
-- Xác định lỗi chỉ nằm ở application image/Pod template hay đã làm hỏng dữ liệu.
-- Kiểm tra database schema có tương thích với image cũ không.
-- Kiểm tra ConfigMap/Secret đã đổi riêng ngoài Pod template chưa.
-- Kiểm tra plugin migration hoặc background task đã ghi dữ liệu mới chưa.
+- Determine whether the fault lies strictly in the application image/Pod template or involves corrupted data.
+- Verify the database schema is compatible with the old image.
+- Check whether ConfigMaps/Secrets changed independently of the Pod template.
+- Check whether plugin migrations or background jobs wrote new data.
 
-Nếu database schema đã tiến lên và không tương thích với image cũ, rollback image có thể khiến backend crash hoặc đọc sai dữ liệu. Cần phục hồi database hoặc forward fix theo kế hoạch migration.
+If the database schema has moved forward incompatibly with the old image, rolling back the image can crash the backend or corrupt reads. Restore the database or apply a forward fix per the migration plan.
 
-### 5.1. Phân biệt ba thao tác
+### 5.1. Distinguishing three operations
 
-| Thao tác | Phục hồi gì? | Không phục hồi gì? |
+| Operation | What it restores | What it does not restore |
 | --- | --- | --- |
-| Rollback Deployment | Pod template, image và một số trường cấu hình trong template. | Database, bucket, secret và external service state. |
-| Redeploy image đã biết tốt | Code/runtime đúng phiên bản. | Dữ liệu đã mất hoặc schema đã bị thay đổi. |
-| Restore database/object storage | Dữ liệu tới một recovery point. | Image, app config, secret và plugin code. |
+| Rollback Deployment | Pod template, image, and template-embedded fields. | Database, buckets, secrets, and external service states. |
+| Redeploy known-good image | Exact code/runtime version. | Lost data or altered schemas. |
+| Restore database/object storage | Data back to a recovery point. | Image, app config, secrets, and plugin code. |
 
-Một lần DR đầy đủ thường cần phối hợp cả ba, cùng với việc xác minh tính tương thích.
+A full DR execution usually coordinates all three alongside compatibility verification.
 
-## 6. Xác minh sau phục hồi
+## 6. Post-recovery verification
 
-Không kết luận phục hồi thành công chỉ vì Pod ở trạng thái Running. Phải kiểm tra dữ liệu, API, tích hợp và luồng công việc mà người dùng thực sự cần.
+Never declare recovery complete solely because Pods are `Running`. Verify data, APIs, integrations, and workflows that users actually rely on.
 
-### 6.1. Kiểm tra hạ tầng và runtime
+### 6.1. Infrastructure and runtime checks
 
-| Kiểm tra | Bằng chứng cần có |
+| Check | Required evidence |
 | --- | --- |
-| Image | Pod chạy đúng digest đã ghi trong recovery manifest. |
-| Config | Config revision và secret versions khớp manifest. |
-| Database | Connection ổn định, đúng database/role, migration hoàn tất. |
-| Object storage | Backstage đọc được bucket/container và object mẫu. |
-| Kubernetes | Deployment rollout hoàn tất, replicas ready, không có CrashLoopBackOff. |
-| Network | Ingress, DNS, TLS và egress tới các dependency hoạt động. |
-| Observability | Logs, metrics, traces và alert được gửi về hệ thống giám sát. |
+| Image | Pods run the exact digest recorded in the recovery manifest. |
+| Config | Config revision and secret versions match the manifest. |
+| Database | Connections stable, right databases/roles, migrations complete. |
+| Object storage | Backstage reads target bucket/container and sample objects. |
+| Kubernetes | Deployment rollout complete, replicas ready, no `CrashLoopBackOff`. |
+| Network | Ingress, DNS, TLS, and egress to dependencies operational. |
+| Observability | Logs, metrics, traces, and alerts flowing to monitoring systems. |
 
-### 6.2. Kiểm tra chức năng Backstage
+### 6.2. Functional Backstage checks
 
-Thực hiện theo thứ tự từ ít side effect tới nhiều side effect:
+Run checks in order from lowest side effects to highest:
 
-1. Mở portal qua URL production hoặc URL kiểm thử cô lập.
-2. Đăng nhập bằng user test và xác minh identity resolver.
-3. Gọi Catalog API với token test và kiểm tra một số entity đã biết.
-4. Mở TechDocs của một số entity thuộc các team khác nhau.
-5. Thực hiện Search query có kết quả dự kiến.
-6. Kiểm tra Software Templates hiển thị và metadata ownership đúng.
-7. Xem trạng thái Scaffolder task cũ và xác định task nào bị gián đoạn.
-8. Kiểm tra Runbooks/DevOps plugins và các integration endpoint.
-9. Trong staging, chạy một template thử nghiệm tới repository test để xác minh publish/register workflow.
+1. Open the portal via the production URL or isolated test URL.
+2. Sign in as a test user and verify the identity resolver.
+3. Query the Catalog API with a test token and inspect known entities.
+4. Open TechDocs for entities belonging to different teams.
+5. Run a Search query expecting known results.
+6. Verify Software Templates render with accurate ownership metadata.
+7. Inspect past Scaffolder task statuses and identify interrupted tasks.
+8. Check Runbooks/DevOps plugins and integration endpoints.
+9. In staging, execute a test template targeting a test repository to verify publish/register workflows.
 
-Ví dụ kiểm tra Catalog API bằng token test:
+Example testing the Catalog API with a test token:
 
 ```bash
 curl --fail --silent --show-error \
@@ -531,264 +531,264 @@ curl --fail --silent --show-error \
   "$BACKSTAGE_URL/api/catalog/entities?limit=1"
 ```
 
-Không dùng write token production chỉ để smoke test. Với các chức năng tạo repository, mở pull request, chạy deployment hoặc gửi notification, chỉ thử trong staging bằng credential giới hạn.
+Never use production write tokens solely for smoke tests. For actions creating repositories, opening pull requests, triggering deployments, or sending notifications, test only in staging using scoped credentials.
 
-### 6.3. Kiểm tra tính toàn vẹn dữ liệu
+### 6.3. Data integrity checks
 
-- So sánh số lượng database logic và schema với recovery manifest.
-- Kiểm tra migration state và log của từng plugin.
-- So sánh số lượng Catalog entities với baseline đã lưu.
-- Kiểm tra một số entity cụ thể theo namespace/kind/name, owner và relation.
-- Xác minh Scaffolder task đang chạy trước outage không bị đánh dấu thành công sai.
-- Kiểm tra TechDocs assets và các trang có link tương đối.
-- Kiểm tra Search index đã rebuild đủ các collator cần thiết.
-- Kiểm tra custom plugin records, object count hoặc checksum theo nghiệp vụ.
+- Compare logical database and schema counts against the recovery manifest.
+- Inspect migration states and logs per plugin.
+- Compare Catalog entity counts against saved baselines.
+- Inspect specific entities by `namespace/kind/name`, owners, and relations.
+- Confirm Scaffolder tasks running before the outage are not falsely marked successful.
+- Inspect TechDocs assets and pages with relative links.
+- Verify the Search index has rebuilt across all required collators.
+- Verify custom plugin records, object counts, or business checksums.
 
-Nếu Catalog entity thiếu nhưng repository nguồn còn, xác minh provider/location và chạy refresh/re-ingestion theo quy trình của Catalog. Không nhập lại dữ liệu bằng tay trước khi xác định nguyên nhân.
+If Catalog entities are missing while source repositories remain intact, check providers/locations and trigger refreshes/re-ingestion via Catalog workflows. Never re-enter data manually before identifying the root cause.
 
-### 6.4. Kiểm tra scheduler và automation
+### 6.4. Scheduler and automation checks
 
-Sau khi phục hồi database, một số scheduled task có thể chạy lại hoặc bị trễ. Trước khi mở scheduler và webhook:
+After restoring the database, some scheduled tasks may re-run or run late. Before re-enabling schedulers and webhooks:
 
-- Xác định task nào đã chạy ở thời điểm backup và task nào còn pending.
-- Kiểm tra task idempotent hoặc có checkpoint.
-- Kiểm tra CI webhook không retry một operation đã hoàn tất.
-- Kiểm tra Scaffolder task không tạo duplicate repository/resource.
-- Kiểm tra notification/email/incident integration không phát lại side effect.
-- Chỉ bật lại scheduler theo từng plugin sau khi xác minh state.
+- Identify which tasks had run at backup time and which remain pending.
+- Verify tasks are idempotent or checkpointed.
+- Ensure CI webhooks do not replay already completed operations.
+- Ensure Scaffolder tasks do not create duplicate repositories/resources.
+- Ensure notification/email/incident integrations do not replay side effects.
+- Re-enable schedulers plugin by plugin after state verification.
 
-### 6.5. Theo dõi sau khi mở traffic
+### 6.5. Post-traffic monitoring
 
-Trong cửa sổ giám sát sau phục hồi, theo dõi:
+During the post-recovery observation window, monitor:
 
-- HTTP 5xx, 401/403 và latency của API.
-- Pod restarts, CPU/memory, readiness và event.
-- Database connection pool, lock, query latency và replication lag.
-- Catalog processing duration/error.
-- Scaffolder task queue, task failure và task age.
-- TechDocs storage error và publish/reader error.
-- Search indexing lag và query error.
-- External integration rate limit và authentication failure.
+- HTTP 5xx, 401/403, and API latency.
+- Pod restarts, CPU/memory, readiness, and events.
+- Database connection pools, locks, query latency, and replication lag.
+- Catalog processing duration/errors.
+- Scaffolder task queues, failures, and task age.
+- TechDocs storage errors and publish/reader errors.
+- Search indexing lag and query errors.
+- External integration rate limits and authentication failures.
 
-Giữ incident ở trạng thái monitoring cho tới khi các chỉ số ổn định qua khoảng thời gian đã định nghĩa. Ghi lại RPO/RTO thực tế, dữ liệu bị mất và các thao tác thủ công đã thực hiện.
+Keep the incident in monitoring status until metrics stabilize across the defined observation period. Record actual RPO/RTO, lost data, and manual interventions performed.
 
-## 7. Kiểm thử backup và diễn tập DR
+## 7. Backup verification and DR drills
 
-### 7.1. Backup job phải có kiểm chứng
+### 7.1. Backup jobs must be verified
 
-Mỗi lần backup nên tạo metadata gồm:
+Each backup should generate metadata containing:
 
-- Backup ID, timestamp và time zone.
-- Database/server version và danh sách database.
-- Backup type: logical, physical, snapshot hoặc PITR checkpoint.
+- Backup ID, timestamp, and time zone.
+- Database/server version and list of databases.
+- Backup type: logical, physical, snapshot, or PITR checkpoint.
 - Object storage snapshot/version marker.
-- Image digest/config revision liên quan.
-- Checksum, kích thước và vị trí lưu.
-- Kết quả upload, encryption và retention.
-- Owner và trạng thái kiểm tra gần nhất.
+- Associated image digest/config revision.
+- Checksum, size, and storage location.
+- Upload status, encryption, and retention.
+- Owner and last verification status.
 
-Alert khi backup thất bại, WAL archive bị gián đoạn, dung lượng backup tăng bất thường, retention sắp hết hoặc checksum không khớp.
+Alert when backups fail, WAL archiving breaks, backup sizes spike unexpectedly, retention nears expiration, or checksums mismatch.
 
-### 7.2. Kiểm tra restore định kỳ
+### 7.2. Periodic restore testing
 
-Một quy trình backup đáng tin cậy phải có restore test:
+A reliable backup process requires restore drills:
 
-1. Chọn backup ngẫu nhiên theo lịch.
-2. Khôi phục vào database và object storage cô lập.
-3. Deploy image/config tương ứng.
-4. Chạy migration và smoke test.
-5. So sánh dữ liệu mẫu với baseline.
-6. Đo thời gian restore, warm-up và kiểm thử chức năng.
-7. Xóa môi trường lab theo quy trình sau khi thu thập evidence.
-8. Ghi nhận lỗi và action item.
+1. Pick a random scheduled backup.
+2. Restore into an isolated database and object storage.
+3. Deploy the corresponding image and config.
+4. Run migrations and smoke tests.
+5. Compare sample data against baselines.
+6. Measure restore time, warm-up, and functional verification.
+7. Tear down the lab environment per procedure after collecting evidence.
+8. Record defects and action items.
 
-Tần suất restore test cần dựa trên RPO/RTO và mức độ thay đổi hệ thống. Production backup chưa từng restore thử không nên được xem là đã xác minh.
+Restore test frequency should match RPO/RTO and rate of system change. A production backup that has never been test-restored should not be considered verified.
 
-### 7.3. Kịch bản diễn tập
+### 7.3. Drill scenarios
 
-| Kịch bản | Mục tiêu kiểm tra | Kết quả mong đợi |
+| Scenario | Test objective | Expected outcome |
 | --- | --- | --- |
-| Database bị xóa nhầm | Logical restore hoặc PITR. | Database phục hồi đúng target time và plugin truy cập được. |
-| Migration gây lỗi | Chọn image/schema tương thích. | Không rollback image mù quáng; có kế hoạch DB restore hoặc forward fix. |
-| Region production mất | Registry, database backup, object storage và secrets ở vùng dự phòng. | Dựng portal ở vùng mới trong RTO. |
-| TechDocs bucket bị xóa | Object versioning/replication hoặc rebuild từ CI. | Trang docs và assets được khôi phục. |
-| Container registry unavailable | Image replication/retention. | Image digest đã duyệt vẫn tải được từ registry dự phòng. |
-| Secret manager không truy cập được | Recovery key, replica và quyền break-glass. | Khôi phục secret có audit mà không đưa giá trị vào ticket/chat. |
+| Accidental database deletion | Logical restore or PITR. | Database recovers to target time and plugins access data. |
+| Failed migration | Compatible image/schema selection. | No blind image rollback; DB restore or forward fix plan ready. |
+| Production region outage | Standby registry, DB backups, object storage, and secrets. | Portal stands up in standby region within RTO. |
+| TechDocs bucket deleted | Object versioning/replication or CI rebuild. | Doc pages and assets restored. |
+| Container registry unavailable | Image replication/retention. | Approved image digest still pulls from standby registry. |
+| Secret manager unreachable | Recovery keys, replicas, and break-glass access. | Secrets restored with audit trail without posting values in tickets/chat. |
 
-### 7.4. Vai trò trong buổi diễn tập
+### 7.4. Roles during a drill
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Incident commander | Kích hoạt DR, điều phối quyết định và thông tin. |
-| Database owner | Chọn backup/PITR target, restore và xác minh database. |
-| Platform operator | Khôi phục cluster, namespace, deployment, ingress và image. |
-| Security/secret owner | Cấp quyền break-glass và phục hồi secret an toàn. |
-| Backstage service owner | Kiểm tra plugin, Catalog, Scaffolder, TechDocs và Search. |
-| Scribe | Ghi timeline, RPO/RTO thực tế, evidence và action item. |
+| Incident commander | Activates DR, coordinates decisions and communications. |
+| Database owner | Picks backup/PITR target, executes restore, and verifies database. |
+| Platform operator | Restores cluster, namespace, deployment, ingress, and image. |
+| Security/secret owner | Grants break-glass access and safely restores secrets. |
+| Backstage service owner | Verifies plugins, Catalog, Scaffolder, TechDocs, and Search. |
+| Scribe | Records timeline, actual RPO/RTO, evidence, and action items. |
 
-### 7.5. Chỉ số đánh giá
+### 7.5. Evaluation metrics
 
-- Time to detect: thời gian từ sự cố tới khi được phát hiện.
-- Time to declare: thời gian từ phát hiện tới quyết định kích hoạt DR.
-- Time to restore database: thời gian phục hồi database tới target.
-- Time to restore application: thời gian image/config được deploy và ready.
-- Time to validate: thời gian hoàn tất smoke test và data validation.
-- Actual RPO: chênh lệch giữa sự cố và recovery point cuối cùng.
-- Actual RTO: thời gian tới khi dịch vụ đạt mức hoạt động đã định nghĩa.
-- Data integrity: tỷ lệ kiểm tra entity/plugin record/object thành công.
+- Time to detect: time from incident onset to detection.
+- Time to declare: time from detection to DR activation decision.
+- Time to restore database: time to recover the database to target.
+- Time to restore application: time for image/config to deploy and become ready.
+- Time to validate: time to finish smoke tests and data validation.
+- Actual RPO: gap between incident and final recovery point.
+- Actual RTO: time until the service reaches its defined operational level.
+- Data integrity: pass rate of entity/plugin record/object checks.
 
-Không chỉ đo tới lúc Pod Ready. RTO nên kết thúc khi người dùng có thể thực hiện các luồng công việc đã thống nhất và dữ liệu được xác minh.
+Do not stop the clock at Pod Ready. RTO should end only when users can execute agreed workflows and data is verified.
 
 ## 8. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Backend không khởi động sau restore | Database endpoint, role, extension hoặc secret sai. | Kiểm tra config revision, connection và database logs. |
-| Một số plugin báo thiếu table/column | Migration chưa chạy, sai database logic hoặc image không tương thích. | Kiểm tra plugin database mapping và migration log. |
-| Image cũ crash sau khi DB đã restore | Schema đã tiến lên bởi release mới. | Chọn image tương thích với schema hoặc restore DB về mốc phù hợp. |
-| Catalog entity thiếu | Database target time cũ hoặc entity provider/location chưa hoạt động. | Kiểm tra nguồn Git/provider và refresh theo quy trình. |
-| Scaffolder task ở trạng thái lạ | Restore snapshot giữa lúc task đang chạy. | Đối chiếu task history, external side effect và xử lý thủ công có kiểm soát. |
-| TechDocs trang mở nhưng thiếu asset | Bucket restore chưa đủ object/version hoặc prefix sai. | Kiểm tra bucketRootPath, entity path, object count và quyền GetObject. |
-| TechDocs backend báo AccessDenied | Workload identity/secret chưa được khôi phục hoặc IAM thiếu quyền. | Cấp quyền đọc/ghi tối thiểu và xác minh encryption key. |
-| Search không có kết quả | Index chưa được rebuild hoặc search backend chưa sẵn sàng. | Kiểm tra collators, scheduler và rebuild index. |
-| Login lỗi sau DR | OAuth callback/public URL/secret khác môi trường. | Khôi phục đúng auth config, secret version và callback URL. |
-| Pod Ready nhưng API trả 5xx | Dependency chưa sẵn sàng hoặc migration/plugin startup lỗi. | Kiểm tra logs, DB, object storage, search và plugin routes. |
-| Restore mất quá nhiều thời gian | Backup quá lớn, thiếu WAL, network hoặc object count lớn. | Đo riêng database, object storage và image pull; tối ưu RTO. |
-| PITR không tới được target time | WAL archive bị thiếu hoặc target nằm ngoài retention. | Chọn target hợp lệ gần nhất và ghi nhận actual RPO. |
-| pg_restore lỗi ownership/extension | Role/extension đích chưa được chuẩn bị. | Tạo role, extension và mapping trước khi restore. |
-| Deployment rollback xong vẫn lỗi | Chỉ Pod template được rollback; ConfigMap/DB vẫn mới. | Đối chiếu config và schema; phục hồi đồng bộ các thành phần. |
-| Replica mới ghi vào DB trong lúc restore | Ingress/worker chưa được cô lập. | Scale down hoặc chặn traffic và xác minh không còn writer. |
+| Backend fails to start after restore | Wrong database endpoint, role, extension, or secret. | Check config revision, connectivity, and database logs. |
+| Some plugins report missing tables/columns | Migrations not run, wrong logical DB, or incompatible image. | Check plugin database mapping and migration logs. |
+| Old image crashes against restored DB | Schema already advanced by a newer release. | Pick schema-compatible image or restore DB to matching point. |
+| Catalog entities missing | Older DB target time or entity provider/location inactive. | Inspect Git/provider sources and refresh per procedure. |
+| Scaffolder tasks in odd states | Snapshot taken mid-task execution. | Audit task history, external side effects, and resolve cleanly. |
+| TechDocs page opens missing assets | Incomplete bucket restore or wrong prefix. | Check `bucketRootPath`, entity path, object counts, and `GetObject` rights. |
+| TechDocs backend reports `AccessDenied` | Workload identity/secret not restored or IAM missing permissions. | Grant least-privilege read/write access and check encryption keys. |
+| Search returns no results | Index not rebuilt or search backend unready. | Check collators, scheduler, and rebuild index. |
+| Login fails after DR | OAuth callback/public URL/secret mismatch for environment. | Restore matching auth config, secret version, and callback URL. |
+| Pod Ready yet API returns 5xx | Dependency unready or migration/plugin startup failure. | Check logs, DB, object storage, search, and plugin routes. |
+| Restore takes too long | Oversized backup, missing WAL, network, or high object count. | Time database, object storage, and image pulls separately; optimize RTO. |
+| PITR misses target time | Missing WAL archive or target outside retention. | Choose closest valid target and record actual RPO. |
+| `pg_restore` fails on ownership/extensions | Target role/extension not prepared. | Pre-create roles, extensions, and mapping before restoring. |
+| Deployment rollback still errors | Only Pod template rolled back; ConfigMap/DB remain new. | Align config and schema; restore components together. |
+| New replica writes to DB during restore | Ingress/workers not isolated. | Scale down or block traffic and verify zero active writers. |
 
-## 9. Bài thực hành: phục hồi DEVOPS_BACKSTAGE trong môi trường staging
+## 9. Hands-on exercise: recovering DEVOPS_BACKSTAGE in staging
 
-### Đề bài
+### Prompt
 
-Giả lập DEVOPS_BACKSTAGE bị lỗi sau một bản phát hành. Nhóm có:
+Simulate a DEVOPS_BACKSTAGE failure following a bad release. The team has:
 
-- Một image digest đã được kiểm thử trước đó.
-- Một config revision đã lưu trong Git.
-- Một logical PostgreSQL backup.
-- Một bản backup/version marker của TechDocs bucket.
-- Secret test trong secret manager.
+- A previously tested image digest.
+- A config revision saved in Git.
+- A logical PostgreSQL backup.
+- A TechDocs bucket backup/version marker.
+- Test secrets in a secret manager.
 
-Hãy phục hồi portal vào namespace staging cô lập và chứng minh các chức năng cốt lõi hoạt động.
+Recover the portal into an isolated staging namespace and prove core features work.
 
-### Bước 1. Chuẩn bị recovery manifest
+### Step 1. Prepare the recovery manifest
 
-- Ghi release ID, source commit và image digest.
-- Ghi config revision và secret references.
-- Ghi database backup ID, PostgreSQL version và database list.
-- Ghi TechDocs bucket/version marker.
-- Chọn recovery target và RPO/RTO của bài lab.
+- Record release ID, source commit, and image digest.
+- Record config revision and secret references.
+- Record database backup ID, PostgreSQL version, and database list.
+- Record TechDocs bucket/version marker.
+- Define the lab's recovery target and RPO/RTO.
 
-### Bước 2. Khôi phục database
+### Step 2. Restore the database
 
-- Tạo PostgreSQL database mới trong staging.
-- Chuẩn bị role, grants và extension.
-- Restore logical dump bằng pg_restore.
-- Kiểm tra schema, migration tables và database access.
+- Create a new PostgreSQL database in staging.
+- Prepare roles, grants, and extensions.
+- Restore the logical dump using `pg_restore`.
+- Inspect schemas, migration tables, and database access.
 
-### Bước 3. Khôi phục TechDocs và config
+### Step 3. Restore TechDocs and config
 
-- Restore bucket/prefix hoặc copy object versions vào bucket test.
-- Kiểm tra index.html và assets của entity test.
-- Deploy ConfigMap và Secret test.
-- Xác minh config trỏ tới database/bucket staging.
+- Restore the bucket/prefix or copy object versions into a test bucket.
+- Inspect `index.html` and assets for a test entity.
+- Deploy test ConfigMap and Secret.
+- Verify config points to the staging database/bucket.
 
-### Bước 4. Deploy image đã biết tốt
+### Step 4. Deploy the known-good image
 
-- Dùng image digest trong recovery manifest.
-- Deploy một replica trước.
-- Theo dõi startup và plugin migrations.
-- Xác minh đúng image, config và database endpoint.
+- Use the image digest from the recovery manifest.
+- Deploy a single replica first.
+- Watch startup and plugin migrations.
+- Verify the right image, config, and database endpoint.
 
-### Bước 5. Kiểm tra chức năng
+### Step 5. Verify functionality
 
-- Đăng nhập bằng user test.
-- Kiểm tra Catalog entity, owner và relation.
-- Mở TechDocs.
-- Thực hiện Search query.
-- Kiểm tra Software Templates và Scaffolder task history.
-- Kiểm tra Runbooks plugin bằng credential test.
+- Sign in using a test user.
+- Check Catalog entities, owners, and relations.
+- Open TechDocs.
+- Run a Search query.
+- Inspect Software Templates and Scaffolder task history.
+- Test the Runbooks plugin with test credentials.
 
-### Bước 6. Diễn tập chuyển traffic
+### Step 6. Rehearse traffic cutover
 
-- Chạy smoke test và data validation.
-- Xác minh không còn writer ở môi trường cũ.
-- Mở ingress staging.
-- Tăng replicas lên cấu hình mục tiêu.
-- Theo dõi logs, metrics và lỗi tích hợp.
-- Ghi RPO/RTO thực tế và action item.
+- Run smoke tests and data validation.
+- Confirm zero writers remain in the old environment.
+- Open staging ingress.
+- Scale replicas to the target count.
+- Watch logs, metrics, and integration errors.
+- Record actual RPO/RTO and action items.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- [ ] Recovery manifest xác định image digest, config revision và backup IDs.
-- [ ] Image có thể pull từ registry và đúng digest.
-- [ ] PostgreSQL restore thành công và role/extension đầy đủ.
-- [ ] Schema tương thích với image đã chọn.
-- [ ] TechDocs bucket/prefix có thể đọc được.
-- [ ] Secrets được nạp từ secret manager, không nằm trong Git/log.
-- [ ] Catalog, Scaffolder, TechDocs, Search và Runbooks smoke test đạt.
-- [ ] Không có automation trùng lặp sau khi mở scheduler/webhook.
-- [ ] Actual RPO/RTO được ghi lại.
-- [ ] Restore test có evidence và action owner.
+- [ ] Recovery manifest identifies image digest, config revision, and backup IDs.
+- [ ] Image pulls from registry with the exact digest.
+- [ ] PostgreSQL restore succeeds with complete roles/extensions.
+- [ ] Schema is compatible with the selected image.
+- [ ] TechDocs bucket/prefix is readable.
+- [ ] Secrets load from the secret manager, never from Git/logs.
+- [ ] Catalog, Scaffolder, TechDocs, Search, and Runbooks smoke tests pass.
+- [ ] No duplicate automation triggers after re-enabling schedulers/webhooks.
+- [ ] Actual RPO/RTO recorded.
+- [ ] Restore test includes evidence and action owners.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Vì sao chỉ khôi phục Docker image chưa đủ?**
+**1. Why is restoring only the Docker image insufficient?**
 
-Image chứa code/runtime nhưng không chứa PostgreSQL data, secrets, object storage và external service state.
+The image holds code/runtime, not PostgreSQL data, secrets, object storage, or external service state.
 
-**2. Khi nào dùng pg_dump và khi nào dùng PITR?**
+**2. When should `pg_dump` be used versus PITR?**
 
-pg_dump phù hợp với logical backup/transfer và restore theo thời điểm dump. PITR dùng base backup và WAL để phục hồi cluster tới một target time.
+`pg_dump` fits logical backups/transfers and dump-time restores. PITR uses base backups and WAL to recover a cluster to a specific target time.
 
-**3. Vì sao phải backup WAL liên tục?**
+**3. Why must WAL be backed up continuously?**
 
-PITR cần chuỗi WAL đầy đủ từ base backup tới target time; thiếu WAL sẽ không replay được tới mốc mong muốn.
+PITR needs an unbroken WAL chain from the base backup to the target time; missing WAL prevents replaying to the desired point.
 
-**4. Vì sao cần ghép database backup với TechDocs object version?**
+**4. Why pair database backups with TechDocs object versions?**
 
-Hai hệ thống lưu state độc lập. Chọn mốc không tương thích có thể khiến Catalog và tài liệu được publish lệch nhau.
+Both systems store state independently. Mismatched points can leave Catalog and published docs out of sync.
 
-**5. Backstage có tự quản lý mọi schema migration không?**
+**5. Does Backstage automatically manage every schema migration?**
 
-Không. Plugin hoặc module chịu trách nhiệm migration của mình; cần kiểm tra migration state khi restore.
+No. Individual plugins or modules own their migrations; check migration states during restores.
 
-**6. Kubernetes rollout undo có phục hồi database không?**
+**6. Does `kubectl rollout undo` restore the database?**
 
-Không. Nó rollback Pod template; database, object storage và external state cần quy trình restore riêng.
+No. It reverts the Pod template; databases, object storage, and external state require dedicated restore procedures.
 
-**7. Vì sao nên restore vào môi trường cô lập?**
+**7. Why restore into an isolated environment first?**
 
-Để xác minh backup, schema, secret và tích hợp trước khi ghi đè production hoặc mở traffic.
+To verify backups, schemas, secrets, and integrations before overwriting production or exposing traffic.
 
-**8. Khi nào Search index cần backup?**
+**8. When does the Search index need backups?**
 
-Khi rebuild từ nguồn chậm hơn RTO. Nếu rebuild nhanh và dữ liệu là derived state, có thể tạo lại thay vì backup riêng.
+When rebuilding from source exceeds RTO. If rebuilds are fast and data is derived state, regenerating avoids separate backups.
 
-**9. Điều gì cần kiểm tra trước khi bật lại scheduled tasks?**
+**9. What should be checked before re-enabling scheduled tasks?**
 
-Task pending/running, idempotency, checkpoint và external side effect để tránh xử lý trùng sau outage.
+Pending/running tasks, idempotency, checkpoints, and external side effects to avoid duplicate processing after an outage.
 
-**10. RTO nên kết thúc khi nào?**
+**10. When should RTO measurement stop?**
 
-Khi các luồng công việc đã định nghĩa hoạt động và dữ liệu được xác minh, không chỉ khi Kubernetes báo Pod Ready.
+Once agreed workflows operate and data is verified, not merely when Kubernetes reports Pod Ready.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Deploying to production](https://backstage.io/docs/next/golden-path/deployment/): image, PostgreSQL, authentication, deployment, observability và scaling.
-- [Backstage — Deploying with Kubernetes](https://backstage.io/docs/deployment/k8s/): Deployment, Secret, Service và image rollout.
-- [Backstage — Scaling your deployment](https://backstage.io/docs/golden-path/deployment/scaling/): replicas dùng chung external database, cache và search services.
-- [Backstage — Database Service](https://backstage.io/docs/next/backend-system/core-services/database/): database per plugin, Knex client và migration example.
-- [Backstage — TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/): generated docs, external storage và recommended deployment.
-- [Backstage — TechDocs CI/CD](https://backstage.io/docs/features/techdocs/configuring-ci-cd/): generate/publish docs từ pipeline.
-- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): authoritative source, entity ingestion và Catalog database.
-- [PostgreSQL — SQL Dump](https://www.postgresql.org/docs/current/backup-dump.htm): logical backup và restore.
-- [PostgreSQL — pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html): restore archive, options và warning về source trust.
-- [PostgreSQL — Continuous Archiving and PITR](https://www.postgresql.org/docs/current/continuous-archiving.html): base backup, WAL archiving và point-in-time recovery.
-- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rollout history và rollback Pod template.
+- [Backstage — Deploying to production](https://backstage.io/docs/next/golden-path/deployment/): images, PostgreSQL, authentication, deployment, observability, and scaling.
+- [Backstage — Deploying with Kubernetes](https://backstage.io/docs/deployment/k8s/): Deployment, Secret, Service, and image rollouts.
+- [Backstage — Scaling your deployment](https://backstage.io/docs/golden-path/deployment/scaling/): replicas sharing external databases, caches, and search services.
+- [Backstage — Database Service](https://backstage.io/docs/next/backend-system/core-services/database/): database per plugin, Knex client, and migration examples.
+- [Backstage — TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/): generated docs, external storage, and recommended deployment.
+- [Backstage — TechDocs CI/CD](https://backstage.io/docs/features/techdocs/configuring-ci-cd/): generating/publishing docs from pipelines.
+- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): authoritative sources, entity ingestion, and Catalog database.
+- [PostgreSQL — SQL Dump](https://www.postgresql.org/docs/current/backup-dump.htm): logical backups and restores.
+- [PostgreSQL — pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html): restoring archives, options, and source trust warnings.
+- [PostgreSQL — Continuous Archiving and PITR](https://www.postgresql.org/docs/current/continuous-archiving.html): base backups, WAL archiving, and point-in-time recovery.
+- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rollout history and Pod template rollbacks.
 
-## Kết luận
+## Conclusion
 
-Phục hồi DEVOPS_BACKSTAGE cần ghép image digest, cấu hình, secret references, PostgreSQL data và object storage theo một recovery manifest. PostgreSQL logical dump phù hợp với restore theo snapshot; base backup cùng WAL hỗ trợ PITR khi cần RPO thấp. TechDocs có thể nằm trong external object storage, còn Catalog entity thường có nguồn gốc từ repository và Search index có thể rebuild. Trước khi mở traffic, cần xác minh schema migration tương thích với image, kiểm tra các chức năng portal và kiểm soát scheduler/webhook để tránh side effect trùng lặp. Kubernetes rollback chỉ quay lại Pod template; nó không thay thế việc phục hồi database và các dữ liệu bên ngoài.
+Recovering DEVOPS_BACKSTAGE requires aligning image digests, configurations, secret references, PostgreSQL data, and object storage via a recovery manifest. PostgreSQL logical dumps suit snapshot-based restores; base backups with WAL enable PITR when low RPO is required. TechDocs can live in external object storage, Catalog entities originate from repositories, and Search indexes can be rebuilt. Before opening traffic, confirm schema migrations are compatible with the image, verify portal features, and gate schedulers/webhooks to prevent duplicate side effects. Kubernetes rollbacks only revert Pod templates; they never replace restoring databases and external data.

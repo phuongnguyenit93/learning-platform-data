@@ -1,26 +1,26 @@
-# Giữ thông tin token ngoài dữ liệu trả về cho người dùng
+# Keeping Token Information Out of User-Facing Responses
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and context
 
-Trong module **SPRING_VAULT**, ứng dụng Java dùng Spring Vault và `VaultTemplate` để truy cập HashiCorp Vault: đọc KV secrets, mã hóa qua Transit, sử dụng PKI hoặc tương tác với các secrets engine khác. Dù xác thực theo Kubernetes/JWT, AppRole, userpass hay cơ chế workload identity, sau đăng nhập ứng dụng thường nhận một **Vault token** để gọi Vault theo policy được cấp.
+In the **SPRING_VAULT** module, Java applications use Spring Vault and `VaultTemplate` to access HashiCorp Vault: reading KV secrets, encrypting via Transit, using PKI, or interacting with other secrets engines. Whether authenticating via Kubernetes/JWT, AppRole, userpass, or a workload identity mechanism, after logging in the application typically receives a **Vault token** to call Vault according to granted policies.
 
-Bài thuộc chương **Phiên và vòng đời token** tập trung vào ranh giới bảo mật: **Vault token là thông tin nội bộ của backend, không phải dữ liệu nghiệp vụ cần trả cho người sử dụng ứng dụng**. Một endpoint HTTP có thể chỉ cần trả trạng thái chức năng, kết quả xử lý hoặc thông báo. Việc vô tình trả `auth.client_token`, `X-Vault-Token`, token accessor, metadata của phiên hay toàn bộ đối tượng Vault là nguy cơ lộ quyền truy cập Vault.
+This lesson belongs to the **Sessions and Token Lifecycle** chapter and focuses on a security boundary: **a Vault token is internal backend state, not business data to return to application users**. An HTTP endpoint may only need to return a functional status, processing result, or message. Accidentally returning `auth.client_token`, `X-Vault-Token`, a token accessor, session metadata, or an entire Vault object creates a risk of leaking Vault access.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định thông tin phiên/token của Vault phải được giữ ở đâu trong ứng dụng Java.
-2. Tách **xác thực với Vault** khỏi **xác thực người dùng gọi API của ứng dụng**.
-3. Thiết kế DTO theo danh sách trường được phép để response không vô tình chứa token và các metadata nhạy cảm.
-4. Xử lý thông báo lỗi, logging, HTTP header, tracing, monitoring mà không làm lộ credential.
-5. Dùng `VaultTemplate`/`SessionManager` theo đúng vai trò trong vòng đời token, kể cả khi renew hoặc re-login.
-6. Viết kiểm thử tích hợp kiểm tra **toàn bộ HTTP response thực tế**, thay vì chỉ nhìn dữ liệu giao diện hiển thị.
-7. Ứng phó khi đã có token bị lộ và phân biệt việc thu hồi token với xoay vòng secret.
+1. Identify where Vault session/token data must stay within a Java application.
+2. Separate **Vault authentication** from **authenticating users calling your application's API**.
+3. Design allowlist DTOs so responses cannot accidentally leak tokens and sensitive metadata.
+4. Handle error messages, logging, HTTP headers, tracing, and monitoring without exposing credentials.
+5. Use `VaultTemplate`/`SessionManager` in their proper role across the token lifecycle, including during renewal and re-login.
+6. Write integration tests inspecting **the entire actual HTTP response**, rather than looking only at what the UI renders.
+7. Respond when a token has leaked and distinguish token revocation from secret rotation.
 
-> **Nguyên tắc xuyên suốt:** Mọi token có khả năng gọi Vault phải được xem như credential. Chỉ đưa ra ngoài ranh giới tin cậy những trường dữ liệu đã được phê duyệt cho từng API. Kể cả endpoint dành cho admin cũng không mặc nhiên được trả Vault token của ứng dụng.
+> **Core principle:** Any token capable of calling Vault must be treated as a credential. Expose only explicitly approved fields across trust boundaries for each API. Even admin endpoints must not implicitly return the application's Vault token.
 
-## 2. Phân loại dữ liệu: điều gì không được xuất hiện trong API response?
+## 2. Data classification: what must never appear in an API response?
 
-Một lần đăng nhập Vault có thể trả response giống ví dụ **giả lập** sau:
+A Vault login may return a response like the **simulated** example below:
 
 ```json
 {
@@ -35,82 +35,82 @@ Một lần đăng nhập Vault có thể trả response giống ví dụ **gi�
 }
 ```
 
-Trong thực tế, token lookup còn có thể có `id`, `entity_id`, `creation_time`, `expire_time`, `path` và metadata liên quan đến danh tính. Một số secrets engine trả `lease_id`, `lease_duration` hoặc private keys/credentials riêng.
+In practice, token lookup can also return `id`, `entity_id`, `creation_time`, `expire_time`, `path`, and identity metadata. Some secrets engines return `lease_id`, `lease_duration`, or private keys/credentials.
 
-| Dữ liệu | Đặc điểm | Có nên trả cho người dùng API? |
+| Data | Characteristics | Should it be returned to API users? |
 | --- | --- | --- |
-| `auth.client_token`, `X-Vault-Token`, giá trị `VaultToken` | **Bearer credential** có thể được dùng để gọi Vault | **Không**; tuyệt đối không đưa qua JSON, header, cookie, URL hay lỗi |
-| `token_accessor`/`auth.accessor` | Định danh tham chiếu đến token; có thể dùng với API quản trị lookup/revoke theo quyền | **Không**; chỉ để hệ thống quản trị/audit có thẩm quyền xử lý |
-| `auth.policies`, `entity_id`, `token_type`, `auth.metadata` | Thông tin định danh, quyền và cấu trúc xác thực nội bộ | Không đưa vào response nghiệp vụ thông thường |
-| `auth.lease_duration`, `renewable`, `expire_time` | Thông tin vòng đời phiên Vault | Chỉ nên xuất ra telemetry nội bộ dạng đã chọn lọc, không trả mặc định |
-| `lease_id` từ dynamic secret | Định danh lease của credential/secret động | Không xuất cho người dùng nghiệp vụ; quản lý trong lớp lease nội bộ |
-| Giá trị KV secret, private key PKI, Transit key material | Bí mật nghiệp vụ hoặc khóa | Không trả trừ khi API có **nghiệp vụ cấp phát cụ thể**, đã được phê duyệt và bảo vệ |
-| `request_id` của Vault | Định danh tương quan request, không tự nó là bearer token | Hạn chế lộ; ưu tiên dùng correlation ID riêng của ứng dụng |
-| Trạng thái đơn hàng, thông báo hoặc feature flag được phép công bố | Dữ liệu nghiệp vụ đã xác thực quyền và kiểm tra độ nhạy cảm | Có, qua DTO đã định nghĩa |
+| `auth.client_token`, `X-Vault-Token`, `VaultToken` value | **Bearer credential** usable to call Vault | **No**; never put in JSON, headers, cookies, URLs, or errors |
+| `token_accessor` / `auth.accessor` | Reference ID to the token; usable with admin lookup/revoke APIs per permissions | **No**; restrict to authorized admin/audit systems |
+| `auth.policies`, `entity_id`, `token_type`, `auth.metadata` | Internal identity, permission, and auth structure details | Do not include in ordinary business responses |
+| `auth.lease_duration`, `renewable`, `expire_time` | Vault session lifecycle details | Emit only to sanitized internal telemetry, never return by default |
+| `lease_id` from dynamic secret | Lease identifier for a dynamic credential/secret | Do not expose to business users; manage in internal lease layer |
+| KV secret values, PKI private keys, Transit key material | Business secrets or keys | Do not return unless the API has an **explicit approved provisioning purpose** with strict protection |
+| Vault's `request_id` | Request correlation ID, not a bearer token itself | Minimize exposure; prefer the application's own correlation ID |
+| Order status, notice, or approved public feature flag | Authorized business data verified for sensitivity | Yes, via a defined DTO |
 
-**Token accessor không phải token để truy cập secret trực tiếp**, nhưng vẫn là metadata quản trị quan trọng: với quyền phù hợp, nó có thể được dùng trong các thao tác lookup/revoke. Do đó không đưa accessor vào response công khai hoặc log tùy tiện.
+**A token accessor is not a token for reading secrets directly**, yet it remains sensitive administrative metadata: with appropriate permissions, it can be used in lookup/revocation operations. Never include accessors in public responses or casual logs.
 
-Một trường hợp khác là **response wrapping token** của Vault: đây cũng là một credential có thể dùng để unwrap dữ liệu theo chính sách và TTL. Nếu ứng dụng thiết kế quy trình giao secret bằng response wrapping, đó phải là một API riêng với threat model và quyền được duyệt. Không được vô tình trả wrapping token vì serialize nguyên response Vault.
+Another case is Vault's **response wrapping token**: this too is a credential usable to unwrap data per policy and TTL. If an application designs a secret-delivery flow using response wrapping, it must be a dedicated API with an explicit threat model and approved permissions. Never return a wrapping token accidentally by serializing raw Vault responses.
 
-### Đừng nhầm ba loại token
+### Do not confuse three types of tokens
 
-- **Vault token:** backend dùng để gọi HashiCorp Vault. Đây là đối tượng cần bảo vệ trong bài học.
-- **Access token/JWT của người dùng ứng dụng:** có thể được trình duyệt hoặc mobile client gửi đến chính API của bạn. Quy tắc phát hành/trả token này thuộc hệ thống authentication của ứng dụng và cần chính sách riêng.
-- **Token/JWT đầu vào để login Vault:** ví dụ Kubernetes ServiceAccount JWT hoặc AppRole `secret_id`; cũng phải giữ trong môi trường backend đáng tin cậy.
+- **Vault token:** used by the backend to call HashiCorp Vault. This is the asset protected in this lesson.
+- **End-user access token/JWT:** may be sent by a browser or mobile client to your API itself. Rules for issuing/returning it belong to your application's user authentication system and require separate policies.
+- **Input token/JWT used to log into Vault:** such as a Kubernetes ServiceAccount JWT or AppRole `secret_id`; must also remain inside trusted backend boundaries.
 
-Dù chuỗi nào có tên là `token`, không được lấy `VaultToken` do backend dùng rồi gửi cho frontend để frontend tự gọi Vault. Điều đó phá vỡ ranh giới giữa ứng dụng và hệ thống quản lý bí mật.
+Even when multiple strings are named `token`, never take the backend's `VaultToken` and send it to the frontend so the frontend calls Vault directly. That breaks the boundary between the application and the secrets manager.
 
-## 3. Ranh giới kiến trúc: Vault là dịch vụ nội bộ của backend
+## 3. Architectural boundary: Vault is an internal backend service
 
 ```mermaid
 flowchart LR
-    U["Browser / Mobile / Client"] -->|HTTPS + quyền ứng dụng| C["REST Controller"]
+    U["Browser / Mobile / Client"] -->|HTTPS + user auth| C["REST Controller"]
     C --> D["Application Service"]
     D --> V["VaultTemplate"]
     A["ClientAuthentication"] --> S["SessionManager"]
-    S -->|Vault token nội bộ| V
-    V -->|X-Vault-Token qua TLS| H["HashiCorp Vault"]
+    S -->|Internal Vault token| V
+    V -->|X-Vault-Token over TLS| H["HashiCorp Vault"]
     H -->|Secret / operation result| V
     V --> D
-    D -->|Chọn trường công khai| R["Response DTO"]
+    D -->|Select public fields| R["Response DTO"]
     R --> C
-    C -->|JSON đã giới hạn| U
+    C -->|Bounded JSON| U
 ```
 
-Đây là hai vòng xác thực độc lập:
+These are two independent authentication loops:
 
-1. **Client → ứng dụng:** Spring Security hoặc cơ chế tương ứng xác thực người gọi, kiểm tra quyền thực hiện nghiệp vụ.
-2. **Ứng dụng → Vault:** Spring Vault xác thực ứng dụng/workload và lấy Vault token. Token được `SessionManager` quản lý để `VaultTemplate` sử dụng.
+1. **Client → application:** Spring Security or an equivalent mechanism authenticates the caller and checks business authorization.
+2. **Application → Vault:** Spring Vault authenticates the application/workload and acquires a Vault token. `SessionManager` manages that token for `VaultTemplate` to use.
 
-`SessionManager` là interface do Spring Vault cung cấp để quản lý phiên Vault. `LifecycleAwareSessionManager` có thể gia hạn token và xử lý vòng đời phù hợp; `AbstractVaultConfiguration` thường thiết lập session manager có nhận biết lifecycle. Ứng dụng nghiệp vụ chỉ cần gọi API cấp cao của `VaultTemplate`, không cần lấy token ra từ session manager để tự đặt vào response.
+`SessionManager` is Spring Vault's interface for managing a Vault session. `LifecycleAwareSessionManager` can renew tokens and manage lifecycles appropriately; `AbstractVaultConfiguration` normally configures a lifecycle-aware session manager. Business services simply call high-level `VaultTemplate` APIs without pulling tokens out of the session manager into responses.
 
-Hai cách dùng cần phân biệt:
+Two patterns to contrast:
 
-| Cách làm | Hệ quả |
+| Approach | Consequence |
 | --- | --- |
-| `VaultTemplate` đọc secret, service trích dữ liệu cần thiết và tạo DTO | Giữ ranh giới rõ ràng giữa dữ liệu nội bộ và dữ liệu trả client |
-| Controller trả trực tiếp `VaultResponse`, `Map` gốc, auth response hoặc `VaultToken` | Có thể làm lộ metadata, dữ liệu bí mật hoặc thêm trường nhạy cảm khi backend thay đổi |
-| Service trả `SessionManager.getSessionToken()` cho frontend | Frontend có thể sở hữu credential backend, xâm phạm nguyên tắc phân quyền |
-| Controller tự gọi Vault HTTP endpoint rồi chuyển tiếp toàn bộ body và headers | Nguy cơ chuyển tiếp `auth`, `lease_id`, `client_token`, `X-Vault-*` và thông báo lỗi nội bộ |
+| `VaultTemplate` reads secret; service extracts needed fields into a DTO | Maintains a clean boundary between internal data and client-facing data |
+| Controller returns `VaultResponse`, raw `Map`, auth response, or `VaultToken` directly | Risks leaking metadata, secrets, or newly added sensitive backend fields |
+| Service returns `SessionManager.getSessionToken()` to the frontend | Frontend gains backend credentials, violating privilege separation |
+| Controller calls a Vault HTTP endpoint and forwards full body and headers | Risks forwarding `auth`, `lease_id`, `client_token`, `X-Vault-*`, and internal errors |
 
-**Không có lớp frontend nào có thể “ẩn” dữ liệu đã đến trình duyệt.** Nếu browser Network tab nhận JSON chứa token, việc không render field đó lên giao diện không giúp token được bảo vệ.
+**No frontend layer can "hide" data that already arrived at the browser.** If the browser Network tab receives JSON containing a token, omitting that field from UI rendering does nothing to protect the token.
 
-## 4. Mẫu response sai và đúng
+## 4. Bad vs. good response patterns
 
-Giả sử ứng dụng có endpoint `GET /api/orders/public-notice` để hiển thị thông báo bảo trì, trong khi KV v2 chứa đồng thời thông báo công khai và cấu hình nội bộ.
+Suppose an application exposes `GET /api/orders/public-notice` to display maintenance notices, while KV v2 stores both public notices and internal config together.
 
-Dữ liệu nội bộ giả lập đọc từ Vault:
+Simulated internal data read from Vault:
 
 ```json
 {
   "enabled": true,
-  "publicMessage": "Dịch vụ thanh toán bảo trì lúc 22:00",
+  "publicMessage": "Payment service maintenance at 22:00",
   "paymentApiKey": "DEMO_SECRET_DO_NOT_EXPOSE",
   "privateCallbackUrl": "https://internal.example.invalid/callback"
 }
 ```
 
-### Không nên: chuyển nguyên dữ liệu Vault ra response
+### Don't: pass raw Vault data out in the response
 
 ```java
 @GetMapping("/api/orders/public-notice")
@@ -121,38 +121,38 @@ public VaultResponse unsafe(VaultTemplate vaultTemplate) {
 }
 ```
 
-Đoạn ví dụ trên minh họa **lỗi thiết kế**, không nên sử dụng trong production. Nó trả toàn bộ `VaultResponse`, bao gồm secret data có cả `paymentApiKey` và bất kỳ field mới nào được thêm sau này. Kể cả khi response này **không chứa Vault token** theo mặc định, việc trả nguyên dữ liệu vẫn làm lộ secret của ứng dụng. Nếu code tương tự được dùng với response từ endpoint đăng nhập hoặc token lookup, nguy cơ còn nghiêm trọng hơn vì xuất hiện dữ liệu xác thực.
+This snippet illustrates a **design flaw** and must never be used in production. It returns the entire `VaultResponse`, including secret data containing `paymentApiKey` and any new fields added later. Even if this response **does not include the Vault token** by default, returning raw data leaks application secrets. If similar code is used with a login or token-lookup response, the risk is even worse because authentication credentials appear directly.
 
-Cũng không nên dùng:
+Also never do this:
 
 ```java
-// Ví dụ phản diện: tuyệt đối không trả token của Vault session.
+// Anti-pattern: NEVER return the Vault session token.
 @GetMapping("/api/debug/vault-token")
 public String unsafeToken(SessionManager sessionManager) {
     return sessionManager.getSessionToken().getToken();
 }
 ```
 
-Không tạo endpoint debug như trên ở môi trường chạy thực tế. `VaultToken.getToken()` trả giá trị bearer token; người gọi nhận được nó có thể dùng trực tiếp với Vault theo quyền của token.
+Never create a debug endpoint like this in real environments. `VaultToken.getToken()` returns the bearer token value; anyone receiving it can call Vault directly with the token's full permissions.
 
-### Nên: định nghĩa response có các trường được phép
+### Do: define a response with explicitly allowed fields
 
-HTTP response mong đợi:
+Expected HTTP response:
 
 ```json
 {
   "enabled": true,
-  "message": "Dịch vụ thanh toán bảo trì lúc 22:00"
+  "message": "Payment service maintenance at 22:00"
 }
 ```
 
-Response này chỉ chứa hai thuộc tính cần hiển thị. Tên trường nội bộ, khóa API, session token, Vault policy và token TTL không xuất hiện. Cách triển khai DTO cho phép code review kiểm tra chính xác những gì được phép ra ngoài.
+This response contains only the two display properties. Internal field names, API keys, session tokens, Vault policies, and token TTLs never appear. Using an explicit DTO lets code review verify exactly what is allowed to leave the service.
 
-## 5. Cài đặt với `VaultTemplate` và DTO an toàn
+## 5. Implementation with `VaultTemplate` and a safe DTO
 
-Ví dụ dưới đây dùng **Java 17+**, Spring Boot và Spring Vault. Giả sử `VaultTemplate` đã được cấu hình xác thực workload (Kubernetes/JWT, AppRole hoặc cách phù hợp), backend KV v2 được mount tại `kv`, path `apps/orders-notice` tồn tại.
+The example below uses **Java 17+**, Spring Boot, and Spring Vault. Assume `VaultTemplate` is configured with workload authentication (Kubernetes/JWT, AppRole, or appropriate method), KV v2 is mounted at `kv`, and path `apps/orders-notice` exists.
 
-### 5.1. Policy Vault tối thiểu cho workload
+### 5.1. Least-privilege Vault policy for the workload
 
 ```hcl
 path "kv/data/apps/orders-notice" {
@@ -160,23 +160,23 @@ path "kv/data/apps/orders-notice" {
 }
 ```
 
-Policy này cho ứng dụng đọc đúng secret cần thiết. Nó không cho phép liệt kê toàn bộ Vault, quản lý token hoặc thay đổi dữ liệu. Nếu ứng dụng sử dụng Transit/PKI, cấp thêm quyền theo **endpoint nghiệp vụ cụ thể** thay vì gán policy quản trị rộng.
+This policy lets the application read only the needed secret. It does not permit listing all of Vault, managing tokens, or modifying data. If the app uses Transit/PKI, grant permissions per **specific business endpoint** instead of broad admin policies.
 
-### 5.2. Chỉ định DTO công khai
+### 5.2. Specify a public DTO
 
 ```java
 package example.orders.api;
 
-// Response riêng dành cho HTTP client. Không có trường token, policy hay secret.
+// Dedicated response for HTTP clients. Contains no token, policy, or secret fields.
 public record PublicNoticeResponse(
         boolean enabled,
         String message
 ) {}
 ```
 
-Không khai báo `Map<String, Object>` hoặc `VaultResponse` làm public response type khi định nghĩa contract có thể biết trước. Record ở đây cố định danh sách field; thêm một trường mới đòi hỏi thay đổi code có chủ đích.
+Never declare `Map<String, Object>` or `VaultResponse` as a public response type when a predictable contract can be defined. Here a `record` fixes the field list; adding any new field requires an intentional code change.
 
-### 5.3. Service đọc KV và chọn trường
+### 5.3. Service reading KV and selecting fields
 
 ```java
 package example.orders.service;
@@ -196,7 +196,7 @@ public class PublicNoticeService {
     private final VaultKeyValueOperations kv;
 
     public PublicNoticeService(VaultOperations vaultOperations) {
-        // "kv" là mount KV v2; Spring Vault tự xây endpoint /data/...
+        // "kv" is the KV v2 mount; Spring Vault constructs the /data/... endpoint.
         this.kv = vaultOperations.opsForKeyValue("kv", KeyValueBackend.KV_2);
     }
 
@@ -215,13 +215,13 @@ public class PublicNoticeService {
             throw new NoticeUnavailableException();
         }
 
-        // Chỉ hai trường này được đi qua ranh giới API.
+        // Only these two fields cross the API boundary.
         return new PublicNoticeResponse((Boolean) enabled, (String) publicMessage);
     }
 }
 ```
 
-Định nghĩa exception nghiệp vụ tối giản:
+Minimal business exception definition:
 
 ```java
 package example.orders.service;
@@ -233,11 +233,11 @@ public final class NoticeUnavailableException extends RuntimeException {
 }
 ```
 
-Service không gọi `getSessionToken()` hoặc đọc `auth.client_token`. `VaultOperations` được Spring Vault cấp cùng cấu hình session, và token chỉ được framework sử dụng cho request gửi đến Vault. Ngay cả khi secret chứa thêm field `paymentApiKey`, service **không đưa field đó vào DTO**.
+The service never calls `getSessionToken()` or reads `auth.client_token`. `VaultOperations` is supplied by Spring Vault with its session configuration, and the framework uses the token solely for requests sent to Vault. Even when the secret contains `paymentApiKey`, the service **never puts that field into the DTO**.
 
-Trong dự án có Spring Cloud Vault, cần bảo đảm bean `VaultOperations`/`VaultTemplate` đang dùng cùng cấu hình auth/session dự kiến. Không tự khởi tạo một `VaultTemplate` mới bằng token cố định, không lưu token vào đối tượng trả HTTP.
+In projects using Spring Cloud Vault, ensure the `VaultOperations`/`VaultTemplate` bean uses the intended auth/session config. Never construct a separate `VaultTemplate` with a fixed token or store tokens inside HTTP response objects.
 
-### 5.4. Controller chỉ trả DTO
+### 5.4. Controller returning only the DTO
 
 ```java
 package example.orders.api;
@@ -264,57 +264,57 @@ public class PublicNoticeController {
 }
 ```
 
-Tầng controller không biết tên Vault auth role, token, token accessor hay TTL. Nó chỉ biết contract dữ liệu nghiệp vụ. Đây là một cách thiết kế giúp giảm khả năng lộ token khi thay đổi cơ chế xác thực Vault trong tương lai.
+The controller layer knows nothing about Vault auth role names, tokens, token accessors, or TTLs. It knows only the business data contract. This design helps prevent token exposure even when Vault authentication mechanisms change in the future.
 
-Một DTO an toàn **không thay thế** xác thực và phân quyền ở API: endpoint nào dành cho khách hàng, quản trị viên hoặc người dùng nội bộ vẫn cần Spring Security/authorization riêng. Nếu dữ liệu từ Vault là một secret được phép cấp cho một client cụ thể, phải có thiết kế API cấp phát với kiểm soát quyền, thời hạn và audit; không thể xem việc trả secret là hành vi mặc định của DTO.
+A safe DTO **does not replace** API authentication and authorization: endpoints for customers, admins, or internal callers still require separate Spring Security/authorization checks. If data from Vault is a secret approved for delivery to a specific client, build a dedicated provisioning API with access controls, lifetimes, and auditing; never treat returning secrets as default DTO behavior.
 
-## 6. Không để token đi qua hệ thống log, lỗi và HTTP headers
+## 6. Keep tokens out of logs, errors, and HTTP headers
 
-Bảo vệ JSON response là bước cần thiết nhưng chưa đủ. Token có thể bị lộ qua nhiều đường khác:
+Protecting JSON responses is necessary but insufficient. Tokens can leak through many other channels:
 
-| Điểm thoát dữ liệu | Sai sót thường thấy | Cách bảo vệ |
+| Leakage point | Common mistake | How to protect |
 | --- | --- | --- |
-| JSON response | Trả `VaultResponse`, `auth` hoặc serialize object chứa token | DTO danh sách trường cho phép; test raw response |
-| Header HTTP | Sao chép toàn bộ Vault upstream headers ra downstream, gồm `X-Vault-Token` | Chỉ trả response header được định nghĩa; không forward header auth nội bộ |
-| Cookie | Đặt Vault token làm session cookie cho browser | Dùng session/token của **ứng dụng**, Vault session chỉ ở backend |
-| Query string/redirect URL | Đưa token vào `?token=...`, `Location` hoặc callback URL | Không gắn token vào URL; URL dễ bị lưu trong history và access logs |
-| Exception message | Trả `exception.getMessage()` hoặc `toString()` từ Vault client | Dùng error code và thông điệp tĩnh; chi tiết được kiểm soát ở kênh nội bộ |
-| Application logs | Log full request, response, auth headers, exception hoặc `VaultToken` | Redaction, structured logging với field allowlist, hạn chế mức DEBUG/TRACE |
-| APM/tracing | Thu thập tự động request/response bodies, headers, URL | Loại `Authorization`, `X-Vault-Token`, `client_token` và secret fields |
-| Metrics | Dùng token hoặc accessor làm label | Dùng số đếm, kết quả, loại auth/mount đã phân loại; tuyệt đối không dùng credential làm nhãn |
-| Actuator/diagnostics | Expose `/env`, `/configprops`, heapdump, thread dump | Giới hạn endpoint, quyền, network và chính sách hiển thị giá trị |
-| Crash dump/heap dump | Credential trong bộ nhớ vô tình nằm trong file chẩn đoán | Giới hạn quyền thu thập, nơi lưu và vòng đời file; kiểm soát truy cập nghiêm ngặt |
+| JSON response | Returning `VaultResponse`, `auth`, or serializing objects holding tokens | Allowlist DTO; test raw HTTP responses |
+| HTTP headers | Copying all upstream Vault headers downstream, including `X-Vault-Token` | Emit only defined response headers; never forward internal auth headers |
+| Cookies | Storing a Vault token as a browser session cookie | Use **application** sessions/tokens; keep Vault sessions backend-only |
+| Query string / redirect URL | Putting tokens in `?token=...`, `Location`, or callback URLs | Never put tokens in URLs; URLs end up in history and access logs |
+| Exception messages | Returning `exception.getMessage()` or `toString()` from Vault client | Return static error codes and messages; keep details in restricted internal channels |
+| Application logs | Logging full requests, responses, auth headers, exceptions, or `VaultToken` | Redaction, field-allowlisted structured logging, avoid DEBUG/TRACE in prod |
+| APM/tracing | Auto-capturing request/response bodies, headers, URLs | Strip `Authorization`, `X-Vault-Token`, `client_token`, and secret fields |
+| Metrics | Using tokens or accessors as labels | Use counts, outcomes, categorized auth/mount types; never use credentials as labels |
+| Actuator/diagnostics | Exposing `/env`, `/configprops`, heapdump, thread dump | Restrict endpoints, permissions, network access, and value-masking policies |
+| Crash/heap dumps | In-memory credentials captured in diagnostic files | Restrict capture privileges, storage, and retention; enforce strict access controls |
 
-Dù Vault audit device thường HMAC các giá trị chuỗi nhạy cảm, **application log của Java không mặc nhiên nhận được lớp bảo vệ đó**. Không suy ra rằng log `VaultResponse` hay body HTTP của ứng dụng sẽ được Vault tự che đi.
+Although Vault's audit device typically HMACs sensitive string values, **Java application logs do not receive that protection automatically**. Never assume logging `VaultResponse` or HTTP bodies in your app will be masked by Vault.
 
-### Ví dụ log cần tránh
+### Logging examples to avoid
 
 ```java
-// SAI: log trực tiếp token và có thể làm lộ credential.
+// WRONG: logs the token directly and risks credential exposure.
 // logger.info("Vault token={}", sessionManager.getSessionToken().getToken());
 
-// SAI: log raw response có thể chứa dữ liệu xác thực hoặc secret.
+// WRONG: logs raw response that may contain auth metadata or secrets.
 // logger.debug("Vault response={}", response);
 
-// NÊN: chỉ ghi thông tin nghiệp vụ không nhạy cảm.
+// DO: log only non-sensitive operational metadata.
 logger.info("Vault operation={}, result={}", "read-public-notice", "success");
 ```
 
-Ngay cả log chỉ chứa `accessor` cũng cần thiết kế theo thẩm quyền vận hành, vì accessor có thể hỗ trợ các thao tác quản trị token. Không ghi accessor đầy đủ chỉ để “không ghi token gốc”.
+Even logging only the `accessor` must follow operational authorization rules, since accessors support administrative token actions. Do not log full accessors just because "it isn't the raw token."
 
-## 7. Xử lý lỗi an toàn trong Spring Boot
+## 7. Safe error handling in Spring Boot
 
-Đây là một rủi ro thường bị bỏ sót:
+This is an often-overlooked risk:
 
 ```java
-// SAI: có thể phát tán thông điệp và chi tiết hệ thống nội bộ.
+// WRONG: may expose internal messages and system details.
 return ResponseEntity.status(500)
         .body(Map.of("error", vaultException.getMessage()));
 ```
 
-Một số exception mang theo đường dẫn nội bộ, metadata hoặc dữ liệu từ response upstream. Không được giả định mọi exception trong Spring Vault luôn an toàn để trả trực tiếp. Cần định nghĩa error contract đơn giản, không chứa token, password, private key hay thông điệp lỗi thô.
+Some exceptions carry internal paths, metadata, or data from upstream responses. Never assume every Spring Vault exception is safe to return verbatim. Define a simple error contract containing no tokens, passwords, private keys, or raw error messages.
 
-### Error handler minh họa
+### Illustrative error handler
 
 ```java
 package example.orders.api;
@@ -336,7 +336,7 @@ public class SafeApiErrorHandler {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(new ApiError(
                         "NOTICE_UNAVAILABLE",
-                        "Tạm thời không tải được thông báo"));
+                        "Notice is temporarily unavailable"));
     }
 
     @ExceptionHandler(VaultException.class)
@@ -344,59 +344,59 @@ public class SafeApiErrorHandler {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(new ApiError(
                         "BACKEND_TEMPORARILY_UNAVAILABLE",
-                        "Dịch vụ tạm thời không khả dụng"));
+                        "Service is temporarily unavailable"));
     }
 }
 ```
 
-Ví dụ trên dùng cùng HTTP 503 để đơn giản hóa bài học. Trong sản phẩm thực, cần phân loại lỗi **tạm thời** (Vault unavailable, timeout) với lỗi **cấu hình/quyền nội bộ** (policy sai, auth role sai) để chọn mã HTTP, alert và retry phù hợp. Điều quan trọng là **không chuyển nguyên 403/500 hoặc body lỗi từ Vault ra ngoài**, vì người gọi frontend không được tự động nhận thông tin quyền Vault của backend.
+The example above uses HTTP 503 for both to keep the lesson simple. In real production systems, distinguish **transient** failures (Vault unavailable, timeout) from **internal configuration/permission** errors (wrong policy, wrong auth role) to pick appropriate HTTP codes, alerts, and retries. Crucially, **never forward raw 403/500 statuses or error bodies from Vault externally**, because frontend callers must never learn backend Vault permissions.
 
-Response an toàn:
+Safe response:
 
 ```json
 {
   "code": "BACKEND_TEMPORARILY_UNAVAILABLE",
-  "message": "Dịch vụ tạm thời không khả dụng"
+  "message": "Service is temporarily unavailable"
 }
 ```
 
-Có thể thêm `requestId` do **ứng dụng** sinh để đối chiếu log; nó không nên là Vault token/accessor. Với lỗi 403 của Vault, hãy kiểm tra log/audit nội bộ để phân biệt ACL và token hết hạn, không phản hồi chi tiết policy hoặc path quản trị cho client.
+You can add an **application-generated** `requestId` for log correlation; it must not be a Vault token or accessor. For Vault 403 errors, inspect internal logs/audits to tell ACL failures from expired tokens without exposing policy details or admin paths to clients.
 
-## 8. Đừng coi `@JsonIgnore` là tuyến phòng thủ duy nhất
+## 8. Do not treat `@JsonIgnore` as the sole line of defense
 
-Jackson hỗ trợ `@JsonIgnore` và các annotation hạn chế serialize. Tuy nhiên, chỉ dựa vào annotation trong object nội bộ có một số rủi ro:
+Jackson supports `@JsonIgnore` and serialization-restricting annotations. However, relying solely on annotations inside internal objects carries risks:
 
-- Một đồng đội có thể tạo DTO mới rồi quên annotation.
-- Trả `Map` hoặc `JsonNode` có thể đi vòng qua annotation gắn trên class ban đầu.
-- Object lồng nhau, exception body hoặc response của API khác vẫn có thể xuất hiện token.
-- Việc vô tình đổi tên field hay thêm field từ thư viện có thể gây lộ dữ liệu mà không được review.
+- A teammate may create a new DTO and forget the annotation.
+- Returning a `Map` or `JsonNode` bypasses annotations on the original class.
+- Nested objects, exception bodies, or other API responses can still expose tokens.
+- Accidental field renames or library-added fields can leak unreviewed data.
 
-So sánh:
+Compare:
 
 ```java
-// Rủi ro: public model chứa cả trường bảo mật rồi che bằng annotation.
+// Risky: public model includes sensitive fields and tries to hide them with annotations.
 class MixedResponse {
     public String notice;
     @com.fasterxml.jackson.annotation.JsonIgnore
     public String vaultToken;
 }
 
-// Tốt hơn: contract public không có chỗ chứa token.
+// Better: public contract has no place to hold a token at all.
 record PublicNoticeResponse(boolean enabled, String message) {}
 ```
 
-Trong thiết kế tốt, **sự tồn tại của token không thuộc mô hình public response ngay từ đầu**. Annotation có thể là biện pháp bổ sung cho những object nội bộ cần serialize ở ngữ cảnh khác, nhưng DTO theo trường được phép vẫn rõ ràng và dễ kiểm thử hơn.
+In good design, **tokens do not exist in public response models in the first place**. Annotations can act as defense-in-depth for internal objects serialized elsewhere, yet an allowlist DTO remains clearer and easier to test.
 
-Tương tự, cấu hình toàn cục bỏ field có tên `token` bằng regex không đáng tin cậy: có token với tên field khác và cũng có field nghiệp vụ tên `token` không liên quan đến Vault. Hãy phân loại dữ liệu ở nguồn và định nghĩa contract rõ ràng.
+Similarly, global regex filters dropping fields named `token` are unreliable: tokens appear under other field names, and legitimate business fields named `token` may have nothing to do with Vault. Classify data at the source and define explicit contracts.
 
-## 9. Vòng đời token vẫn diễn ra hoàn toàn trong backend
+## 9. Token lifecycle still runs entirely inside the backend
 
-Điều quan trọng là **không cần tiết lộ Vault token cho client để token được gia hạn hoặc được thay mới**. Spring Vault có các thành phần:
+Crucially, **you never need to expose the Vault token to clients for it to be renewed or replaced**. Spring Vault provides:
 
-- `ClientAuthentication`: đăng nhập Vault qua Kubernetes, JWT, AppRole, userpass... và nhận token.
-- `SessionManager`: cung cấp token cho các request; `getSessionToken()` là phương thức nội bộ, không phải phương thức xây API response.
-- `LifecycleAwareSessionManager`: quản lý token có nhận biết vòng đời, có thể lên lịch renewal khi token renewable và xử lý đăng nhập lại khi token không dùng được theo cấu hình.
-- `VaultTemplate`: thực hiện thao tác KV/Transit/PKI bằng session nội bộ; controller chỉ nhận kết quả đã qua business service.
+- `ClientAuthentication`: logs into Vault via Kubernetes, JWT, AppRole, userpass, etc., and receives a token.
+- `SessionManager`: supplies tokens to requests; `getSessionToken()` is an internal method, not a helper for building API responses.
+- `LifecycleAwareSessionManager`: manages token lifecycle, scheduling renewals when renewable and handling re-login per configuration when tokens become unusable.
+- `VaultTemplate`: performs KV/Transit/PKI operations using the internal session; controllers receive only results processed by business services.
 
 ```mermaid
 sequenceDiagram
@@ -405,39 +405,39 @@ sequenceDiagram
     participant S as SessionManager
     participant V as Vault
     B->>C: GET /api/orders/public-notice
-    C->>S: Lấy phiên Vault nội bộ
-    alt Token chưa có hoặc không thể tiếp tục
-        S->>V: Login lại với auth credential của workload
-        V-->>S: Vault token mới + TTL
-    else Token còn hợp lệ
-        S-->>S: Dùng phiên hiện có / renew khi phù hợp
+    C->>S: Acquire internal Vault session
+    alt No token yet or cannot continue
+        S->>V: Re-login with workload auth credentials
+        V-->>S: New Vault token + TTL
+    else Token still valid
+        S-->>S: Use existing session / renew when appropriate
     end
-    C->>V: VaultTemplate đọc KV bằng token của phiên
+    C->>V: VaultTemplate reads KV using session token
     V-->>C: KV data
     C-->>B: { enabled, message }
-    Note over B,V: Vault token không nằm trong dữ liệu trao đổi với browser
+    Note over B,V: Vault token never appears in traffic with the browser
 ```
 
-TTL của Vault token là một vấn đề vận hành **giữa ứng dụng và Vault**. Người dùng không cần biết `client_token` hoặc `renewable` để hiển thị thông báo. Nếu yêu cầu “phiên người dùng hết hạn” cần được trả về từ ứng dụng, đó phải là trạng thái của **phiên ứng dụng** do hệ thống authentication phía client quản lý; không được dùng TTL Vault token để suy ra thời hạn đăng nhập của người dùng.
+Vault token TTL is an operational matter **between the application and Vault**. Users never need `client_token` or `renewable` to view a notice. If "user session expired" must be returned by the app, that must reflect the **application session** managed by client-facing authentication; never infer user login lifetime from Vault token TTL.
 
-### Các tình huống thay đổi vòng đời
+### Lifecycle transition scenarios
 
-| Tình huống | Xử lý nội bộ | HTTP response cho người dùng |
+| Scenario | Internal handling | HTTP response to user |
 | --- | --- | --- |
-| Vault token còn hiệu lực | `VaultTemplate` tiếp tục dùng session | DTO nghiệp vụ bình thường |
-| Token gần hết TTL và renewable | `SessionManager` cố gắng renew theo cơ chế phù hợp | DTO nghiệp vụ nếu operation thành công |
-| Token hết hạn/revoke, re-login được | Dùng `ClientAuthentication` đăng nhập lại | DTO nghiệp vụ sau khi phục hồi |
-| Re-login thất bại hoặc Vault mất kết nối | Ghi nhận lỗi nội bộ, backoff theo loại lỗi, alert | Mã lỗi ứng dụng an toàn; không tiết lộ credential |
-| Một secret lease cần renewal/revoke | Quản lý lease qua cơ chế Vault thích hợp | Chỉ trả trạng thái nghiệp vụ khi được phép |
-| Token bị nghi lộ | Thu hồi/rotate/re-login theo incident process | Không bao giờ trả token mới qua response để “khắc phục” |
+| Vault token valid | `VaultTemplate` keeps using session | Normal business DTO |
+| Token near TTL and renewable | `SessionManager` attempts renewal via appropriate mechanism | Business DTO if operation succeeds |
+| Token expired/revoked, re-login possible | Uses `ClientAuthentication` to re-login | Business DTO after recovery |
+| Re-login fails or Vault unreachable | Logs internal error, backs off by error type, alerts | Safe app error code; never exposes credentials |
+| A secret lease needs renewal/revocation | Manages lease via appropriate Vault mechanism | Returns business status only when authorized |
+| Suspected token leak | Revokes/rotates/re-logs in per incident process | Never returns new token in response as a "fix" |
 
-Không dùng token của một người dùng Vault duy nhất cho tất cả client mà không xác định cách phân quyền từng người dùng. Dù API response không rò token, backend vẫn phải áp dụng **authorization theo người gọi**, tránh một API có thể đọc secret thay mặt backend cho bất kỳ người nào không được phép.
+Never use one Vault user's token for all clients without per-user authorization. Even when API responses leak no tokens, the backend must enforce **caller authorization**, preventing an API from reading backend secrets on behalf of unauthorized users.
 
-## 10. Logging, Actuator, tracing và hạ tầng phụ trợ
+## 10. Logging, Actuator, tracing, and supporting infrastructure
 
-### 10.1. Cấu hình Actuator có giới hạn
+### 10.1. Restricted Actuator configuration
 
-Với ứng dụng dùng Spring Boot Actuator, có thể bắt đầu bằng cấu hình minh họa:
+For apps using Spring Boot Actuator, you can start with an illustrative configuration:
 
 ```yaml
 management:
@@ -452,64 +452,64 @@ management:
       show-values: never
 ```
 
-Cấu hình trên giúp hạn chế endpoint quản trị được public qua web và ẩn giá trị cấu hình nhạy cảm trong các endpoint tương ứng nếu được enable ở kênh khác. Trong production vẫn phải bảo vệ truy cập `health`/`info` theo độ nhạy cảm, cũng như chặn lộ dữ liệu qua heap dump, thread dump, logfile và cơ chế debug khác.
+This limits management endpoints exposed over HTTP and hides sensitive config values in those endpoints if enabled elsewhere. In production, still protect `health`/`info` access according to sensitivity, and block data exposure via heap dumps, thread dumps, log files, and other debug mechanisms.
 
-### 10.2. Quy tắc tracing và proxy
+### 10.2. Tracing and proxy rules
 
-Nếu API đi qua gateway, reverse proxy, service mesh hoặc APM:
+If traffic passes through gateways, reverse proxies, service meshes, or APMs:
 
-- Không ghi raw `Authorization`, `X-Vault-Token`, `X-Vault-Wrap-Token`, cookie, password, service account JWT.
-- Không tự động capture request/response body chứa secret hoặc auth response Vault.
-- Bảo vệ đường kết nối backend ↔ Vault bằng TLS, xác minh CA/hostname.
-- Chỉ dùng nhãn metrics dạng `operation=kv_read`, `result=success`, `auth_method=kubernetes`, không dùng chuỗi credential hoặc accessor.
-- Đặt cảnh báo dựa trên số lần login/renew/revoke thất bại, lỗi 403, latency và tính sẵn sàng; không cần đưa token vào dashboard.
+- Never record raw `Authorization`, `X-Vault-Token`, `X-Vault-Wrap-Token`, cookies, passwords, or service account JWTs.
+- Never auto-capture request/response bodies containing secrets or Vault auth responses.
+- Protect backend ↔ Vault transport with TLS and CA/hostname verification.
+- Use metric labels like `operation=kv_read`, `result=success`, `auth_method=kubernetes`—never credential strings or accessors.
+- Trigger alerts on login/renew/revoke failures, 403 spikes, latency, and availability; tokens do not belong on dashboards.
 
-Vault audit device ghi các sự kiện hoạt động phía Vault và theo mặc định HMAC phần lớn chuỗi nhạy cảm, nhưng chính sách audit vẫn cần bảo vệ quyền truy cập và cấu hình. Log do **Spring Boot, proxy, SDK hoặc APM** thu thập là những hệ thống khác; phải kiểm tra từng nơi.
+Vault's audit device logs Vault-side activity and HMACs most sensitive strings by default, yet audit access and configuration still need protection. Logs collected by **Spring Boot, proxies, SDKs, or APMs** are separate systems; verify every single one.
 
-### 10.3. Tránh tạo tuyến hỗ trợ vô tình làm lộ dữ liệu
+### 10.3. Avoid creating support shortcuts that accidentally leak data
 
-Một số cách xử lý sự cố dễ gây hậu quả:
+Common troubleshooting anti-patterns:
 
-- Tạo `/debug/vault-login` trả nguyên response auth để “xem TTL”.
-- Gửi `curl -v` chứa header token vào ticket hỗ trợ.
-- In `Map` toàn bộ data khi gặp lỗi parse secret.
-- Gắn token vào MDC/correlation ID để nối log.
-- Dùng token làm Prometheus label vì dễ tìm kiếm request.
-- Sao chép raw Vault HTTP response sang lỗi JSON để frontend tự xử lý.
+- Creating `/debug/vault-login` returning the raw auth response to "check TTL."
+- Pasting `curl -v` containing token headers into support tickets.
+- Printing the entire data `Map` when secret parsing fails.
+- Putting tokens into MDC/correlation IDs to join logs.
+- Using tokens as Prometheus labels for easier request filtering.
+- Copying raw Vault HTTP responses into JSON errors for the frontend to parse.
 
-Để kiểm tra TTL, dùng lookup/renewal telemetry ở hệ thống giám sát **nội bộ** với quyền thích hợp. Ví dụ CLI lab có thể chỉ trích các field không phải credential:
+To inspect TTL, use lookup/renewal telemetry in **internal** monitoring with proper privileges. A lab CLI example can extract only non-credential fields:
 
 ```bash
-# Thực hiện trong môi trường lab với token đã được cấp an toàn.
-# Không in trường id hoặc accessor, không lưu raw response.
+# Run in a lab environment with a securely provisioned token.
+# Do not print id or accessor fields; do not save raw responses.
 vault token lookup -format=json |
   jq '.data | {ttl, renewable, creation_ttl, expire_time}'
 ```
 
-Ngay cả giá trị TTL này không nhất thiết nên đưa cho client. API ứng dụng có thể cần một trạng thái khái quát như `available=true` nếu nghiệp vụ yêu cầu; không cần trình bày định danh token hoặc policy.
+Even this TTL value should not necessarily go to clients. An app API might return a coarse status like `available=true` if business logic requires it, without surfacing token identifiers or policies.
 
-## 11. Kiểm thử chống rò rỉ token
+## 11. Testing against token leaks
 
-Không chỉ unit test DTO. Cần kiểm thử tại **ranh giới HTTP**: toàn bộ status, headers, body và response khi có lỗi. Sử dụng Vault dev/Testcontainers hoặc giả lập Vault có kiểm soát, token **giả** để tránh làm lộ credential thật trong test output.
+Do not unit test DTOs alone. Test at the **HTTP boundary**: full status, headers, body, and error responses. Use a dev/Testcontainers Vault or controlled Vault mock with **dummy** tokens to avoid leaking real credentials in test output.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Đọc KV thành công, dữ liệu có thêm field `paymentApiKey` | HTTP JSON chỉ có `enabled` và `message` |
-| Vault auth trả `client_token` và `accessor` giả | Không có giá trị này trong HTTP response của ứng dụng |
-| Vault token được renew giữa hai request | Response hợp đồng nghiệp vụ vẫn giống nhau, không thêm metadata TTL |
-| Vault token hết hạn và session re-login thành công | Trả DTO bình thường; không lộ token mới |
-| Vault trả 403 do policy sai | Client nhận mã lỗi ứng dụng; không có raw Vault error/headers/token |
-| Vault timeout/unavailable | Response lỗi đã sanitize, log/trace không có credential |
-| Secret không tồn tại | Trả lỗi nghiệp vụ đúng contract, không chuyển nguyên data/metadata Vault |
-| Thêm field secret vào KV v2 | Field mới không xuất hiện trong response JSON |
-| Truy cập Actuator/log endpoints không được phép | Không thấy config, token, heap/log nhạy cảm |
-| Nâng phiên bản Spring Vault/Jackson | Snapshot/schema test vẫn chỉ chấp nhận các field public |
+| KV read succeeds, secret has extra `paymentApiKey` field | HTTP JSON contains only `enabled` and `message` |
+| Vault auth returns dummy `client_token` and `accessor` | Neither value appears in the application's HTTP response |
+| Vault token renews between two requests | Business response contract stays identical, no TTL metadata added |
+| Vault token expires and session re-logs in cleanly | Returns normal DTO; new token never exposed |
+| Vault returns 403 due to wrong policy | Client receives app error code; no raw Vault error/headers/token |
+| Vault timeout/unavailable | Sanitized error response; zero credentials in logs/traces |
+| Secret missing | Contract-compliant business error, never raw Vault data/metadata |
+| New secret field added to KV v2 | New field does not appear in JSON response |
+| Unauthorized access to Actuator/log endpoints | No sensitive config, tokens, heap, or logs exposed |
+| Spring Vault/Jackson version upgrade | Snapshot/schema tests still permit only public fields |
 
-### Ví dụ kiểm tra JSON ở mức HTTP
+### Example HTTP-level JSON inspection
 
-Khi thực hiện integration test với `MockMvc` hoặc gửi request vào ứng dụng test, hãy kiểm tra **body thực tế**:
+When running integration tests with `MockMvc` or hitting a test app, inspect the **actual response body**:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -534,8 +534,8 @@ class PublicNoticeResponseIT {
 
     @Test
     void publicResponseOnlyHasApprovedFields() throws Exception {
-        // Fixture Vault của bài test phải chứa dữ liệu hợp lệ và
-        // giá trị giả ở các trường nội bộ như paymentApiKey.
+        // Test Vault fixture must contain valid data and
+        // dummy values in internal fields such as paymentApiKey.
         String json = mockMvc.perform(get("/api/orders/public-notice"))
                 .andExpect(status().isOk())
                 .andReturn()
@@ -557,67 +557,67 @@ class PublicNoticeResponseIT {
 }
 ```
 
-Mẫu test trên giả định đã có fixture/integration test Vault tách biệt; nó không tự dựng Vault. Với test thật, nên **đưa sentinel giả duy nhất vào dữ liệu nguồn và auth response**, rồi xác minh sentinel không tồn tại trong response body, headers, error response và log được capture. Không coi việc field tên `token` không xuất hiện là đủ: token có thể bị in ra thành giá trị của field `message` hoặc lỗi.
+This test template assumes an external test Vault fixture is prepared; it does not start Vault itself. In real tests, **plant unique dummy sentinel values in source data and auth responses**, then verify those sentinels never appear in response bodies, headers, error responses, or captured logs. Do not treat the absence of a field literally named `token` as sufficient: tokens can be printed inside a `message` field or error text.
 
-Để kiểm tra HTTP headers, trong test có thể đọc `result.getResponse().getHeaderNames()` và kiểm tra allowlist; cần thử cả `2xx` lẫn `4xx/5xx`. Kiểm thử nên đo việc client thực sự nhận, không chỉ dựa vào annotation `@JsonIgnore` trong domain model.
+To verify HTTP headers, inspect `result.getResponse().getHeaderNames()` against an allowlist across both `2xx` and `4xx/5xx` paths. Tests should measure what clients actually receive, not rely solely on `@JsonIgnore` in domain models.
 
-### Kiểm thử không được gây lộ thật
+### Testing without causing real leaks
 
-- Chỉ dùng token test/fake trong fixture; tuyệt đối không commit live Vault token.
-- Nếu cần Vault thật cho integration test, dùng instance cô lập, policy tối thiểu, TTL ngắn và cleanup token/lease.
-- Với hệ thống log và APM, chạy test bằng sentinel có thể nhận biết để chứng minh redaction hoạt động mà không cần secret thật.
-- Không in full HTTP request/response của Vault vào CI artifact hoặc log báo cáo.
+- Use only test/dummy tokens in fixtures; never commit live Vault tokens.
+- If a real Vault is needed for integration tests, use an isolated instance, least-privilege policies, short TTLs, and token/lease cleanup.
+- For logging and APM checks, test with recognizable sentinels to prove redaction works without real secrets.
+- Never print full Vault HTTP requests/responses into CI artifacts or test reports.
 
-## 12. Quy trình xử lý khi phát hiện đã trả nhầm Vault token
+## 12. Incident workflow when a Vault token was accidentally returned
 
-Giả sử một phiên bản API đã vô tình trả trường `auth.client_token` cho client. Coi token đó **có thể đã bị sao chép**, kể cả khi ứng dụng frontend chưa hiển thị.
+Suppose an API release accidentally returned `auth.client_token` to clients. Treat that token as **potentially copied**, even if the frontend UI never displayed it.
 
-1. **Ngăn lộ thêm:** dừng hoặc sửa endpoint, triển khai response DTO chỉ chứa trường công khai; tắt việc ghi/forward auth response trên đường ra ngoài.
-2. **Xác định token và phạm vi quyền:** qua audit và nguồn quản trị đã được bảo vệ, xác minh Vault policy, token type, TTL và các hoạt động dùng token đã phát hành. Không dán token vào báo cáo sự cố.
-3. **Thu hồi credential liên quan:** dùng Vault token revoke hoặc cơ chế quản trị theo accessor nếu thẩm quyền cho phép; đánh giá child tokens và dynamic secret leases có thể bị ảnh hưởng.
-4. **Thay thế phiên hợp lệ:** cho workload đăng nhập lại bằng cơ chế auth an toàn, bảo đảm ứng dụng vẫn hoạt động và client không bao giờ nhận token mới.
-5. **Xử lý dữ liệu phụ trợ:** đánh giá browser cache, proxy, CDN, API logs, traces, APM, screenshots, test artifact và ticket có thể đã lưu token; xóa/giới hạn truy cập theo quy trình tổ chức.
-6. **Giám sát sau sự cố:** kiểm tra các yêu cầu Vault bất thường, quyền bị lợi dụng, endpoint đã dùng, khả năng cấp secret/dynamic credentials và độ bao phủ của alert.
-7. **Bổ sung kiểm thử:** test sentinel, DTO schema, logging và error path để tránh lặp lại lỗi.
+1. **Stop further exposure:** halt or patch the endpoint, deploy an allowlist-only response DTO, and disable logging/forwarding of auth responses outbound.
+2. **Identify the token and blast radius:** via protected audit and admin sources, verify Vault policies, token type, TTL, and actions performed using the issued token. Never paste the token into incident reports.
+3. **Revoke related credentials:** use Vault token revocation or accessor-based admin revocation if authorized; assess child tokens and dynamic secret leases that may be affected.
+4. **Replace with a valid session:** let the workload re-authenticate via a secure auth mechanism so the app stays operational and clients never receive the new token.
+5. **Purge secondary copies:** check browser caches, proxies, CDNs, API logs, traces, APMs, screenshots, test artifacts, and tickets that may have stored the token; purge/restrict access per organizational procedure.
+6. **Post-incident monitoring:** watch for anomalous Vault calls, abused permissions, accessed endpoints, dynamic secret/credential issuance, and alert coverage.
+7. **Add regression tests:** test sentinels, DTO schemas, logging, and error paths to prevent recurrence.
 
-**Chỉ chờ TTL tự hết hạn thường không đủ** nếu token đã có khả năng được sử dụng trái phép trong cửa sổ còn hiệu lực. Đồng thời, revoke Vault token có thể làm mất hiệu lực các lease phụ thuộc và ảnh hưởng workload đang chạy; cần phối hợp với quy trình rotation và khả năng phục hồi ứng dụng.
+**Merely waiting for TTL to expire is usually insufficient** if the token could already be abused within its remaining window. Meanwhile, revoking a Vault token can invalidate dependent leases and affect running workloads; coordinate with secret rotation and application recovery plans.
 
-## 13. Checklist review trước khi phát hành API
+## 13. Pre-release API review checklist
 
-| Câu hỏi review | Dấu hiệu đạt |
+| Review question | Passing sign |
 | --- | --- |
-| Controller có trả `VaultResponse`, `VaultToken` hoặc `Map` nội bộ không? | Không; chỉ trả DTO được duyệt |
-| Dữ liệu mới trong KV có tự xuất hiện trong response không? | Không; DTO không thay đổi nếu không sửa code |
-| Có đoạn nào gọi `getSessionToken().getToken()` để tạo response không? | Không |
-| API có forward nguyên auth/error headers từ Vault không? | Không |
-| Error handler có trả `Exception.getMessage()` trực tiếp không? | Không; dùng mã lỗi/thông điệp an toàn |
-| Logs, traces, metrics có chứa token/accessor/password/secret data không? | Không; capture/redaction đã kiểm tra |
-| API người dùng và Vault workload có quyền riêng không? | Có; API authorization và Vault ACL đều áp dụng |
-| Renew/re-login có cần client nhận token không? | Không; session manager quản lý nội bộ |
-| Integration test có dùng sentinel giả để tìm rò rỉ trong body/headers/error path không? | Có |
-| Có quy trình revoke và kiểm tra audit khi token bị lộ không? | Có |
+| Does the controller return `VaultResponse`, `VaultToken`, or internal `Map`? | No; returns approved DTO only |
+| Do new KV fields automatically appear in the response? | No; DTO stays fixed unless code changes |
+| Does any code call `getSessionToken().getToken()` to build a response? | No |
+| Does the API forward raw auth/error headers from Vault? | No |
+| Does the error handler return `Exception.getMessage()` directly? | No; uses safe error codes/messages |
+| Do logs, traces, or metrics contain tokens/accessors/passwords/secrets? | No; capture/redaction verified |
+| Do user APIs and Vault workloads enforce separate permissions? | Yes; both API authorization and Vault ACL apply |
+| Do renew/re-login require clients to receive tokens? | No; handled internally by session manager |
+| Do integration tests use dummy sentinels to check body/headers/error leaks? | Yes |
+| Is there an incident revocation and audit-check procedure if a token leaks? | Yes |
 
-## 14. Tổng kết và bài tập
+## 14. Summary and practice exercise
 
-Các nguyên tắc cần ghi nhớ:
+Principles to remember:
 
-- **Vault token thuộc backend.** `SessionManager` và `VaultTemplate` quản lý việc dùng token, renewal và re-login; HTTP client của ứng dụng không cần biết token.
-- Không chuyển nguyên `VaultResponse`, auth response, `VaultToken`, secret Map hoặc raw exception ra frontend.
-- Trả dữ liệu bằng **DTO chỉ định trường được phép**. Mô hình public API không nên có field token ngay từ đầu.
-- Token có thể rò qua **headers, error bodies, logs, traces, Actuator, heap dumps và CI artifacts** dù JSON thành công đã được bảo vệ.
-- Token accessor, metadata phiên và `lease_id` cũng là dữ liệu vận hành nội bộ cần kiểm soát.
-- Kiểm thử toàn bộ HTTP response và lỗi với **sentinel giả**; không dùng secret/token thật làm test fixture.
-- Khi đã rò credential, phải đánh giá quyền truy cập, revoke/rotate có kiểm soát và xử lý bản sao ở các hệ thống phụ trợ.
+- **Vault tokens belong strictly to the backend.** `SessionManager` and `VaultTemplate` manage token usage, renewal, and re-login; application HTTP clients never need the token.
+- Never forward raw `VaultResponse`, auth responses, `VaultToken`, secret `Map`s, or raw exceptions to the frontend.
+- Return data via **allowlist DTOs**. Public API models should have no token fields in the first place.
+- Tokens can leak through **headers, error bodies, logs, traces, Actuator, heap dumps, and CI artifacts** even when happy-path JSON is clean.
+- Token accessors, session metadata, and `lease_id` are also internal operational data requiring access control.
+- Test full HTTP responses and error paths with **dummy sentinels**; never use real secrets/tokens as test fixtures.
+- When a credential leaks, assess access blast radius, perform controlled revocation/rotation, and purge copies across supporting systems.
 
-**Bài tập thực hành:** Tạo một KV v2 secret thử nghiệm gồm `enabled`, `publicMessage` và một field riêng `paymentApiKey` chứa sentinel giả. Dùng `VaultTemplate` đọc secret; triển khai endpoint `GET /api/orders/public-notice` trả đúng hai trường public. Thử bổ sung vào KV một field tên `auth.client_token` có giá trị giả, xác minh endpoint không đổi. Tạo lỗi 403 hoặc timeout từ Vault dev, kiểm tra error response và captured logs. Sau cùng, giải thích vì sao cả Vault token lẫn trường secret mới không được “tự xuất hiện” trong response khi phát triển tính năng.
+**Practice exercise:** Create a test KV v2 secret containing `enabled`, `publicMessage`, and a private field `paymentApiKey` holding a dummy sentinel. Use `VaultTemplate` to read the secret and implement `GET /api/orders/public-notice` returning strictly the two public fields. Try adding a field named `auth.client_token` with a dummy value to KV and confirm the endpoint response stays unchanged. Trigger a 403 or timeout from dev Vault and inspect the error response and captured logs. Finally, explain why neither the Vault token nor newly added secret fields can "automatically appear" in responses as features evolve.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Introduction to VaultTemplate và Session Management](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
+- [Spring Vault — Introduction to VaultTemplate and Session Management](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
 - [Spring Vault — SessionManager API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/authentication/SessionManager.html)
 - [Spring Vault — LifecycleAwareSessionManager API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html)
 - [Spring Vault — VaultKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html)
 - [HashiCorp Vault — Token auth HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/token)
 - [HashiCorp Vault — Tokens and token lifecycle](https://developer.hashicorp.com/vault/docs/concepts/tokens)
-- [HashiCorp Vault — Audit devices và bảo vệ dữ liệu nhạy cảm](https://developer.hashicorp.com/vault/docs/audit)
+- [HashiCorp Vault — Audit devices and protecting sensitive data](https://developer.hashicorp.com/vault/docs/audit)
 - [OWASP — API Excessive Data Exposure](https://owasp.github.io/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/12-API_Testing/03-Excessive_Data_Exposure)

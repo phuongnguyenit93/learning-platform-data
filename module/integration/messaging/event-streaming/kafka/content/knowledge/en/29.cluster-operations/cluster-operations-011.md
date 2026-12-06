@@ -1,29 +1,29 @@
-# Triển khai trên Kubernetes: định danh ổn định, lưu trữ và phân bố nút
+# Deploying on Kubernetes: Stable Identity, Storage, and Node Placement
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka là hệ thống stateful: mỗi broker quản lý partition replicas và ghi dữ liệu vào log trên disk; trong KRaft, các node còn lưu metadata log của cluster. Khi chạy trên Kubernetes, pod có thể bị reschedule hoặc thay thế, worker node có thể bảo trì, và storage có thể được provision ở một availability zone cụ thể. Nếu chỉ coi Kafka như một Deployment stateless, cluster có thể mất dữ liệu, thay đổi node identity ngoài ý muốn hoặc đặt nhiều replica trên cùng failure domain.
+Kafka is a stateful system: each broker manages partition replicas and writes data to disk logs; in KRaft, nodes also store the cluster metadata log. When running on Kubernetes, pods can be rescheduled or replaced, worker nodes can undergo maintenance, and storage can be provisioned in a specific availability zone. Treating Kafka like a stateless Deployment can cause data loss, unintended node identity changes, or placement of multiple replicas in the same failure domain.
 
-Bài học giải thích cách triển khai Kafka trên Kubernetes bằng Strimzi Operator ở chế độ KRaft. Trọng tâm là phân biệt Kafka node ID với pod ordinal, giữ persistent volume gắn đúng node, tổ chức broker/controller node pools, và phân bố pod cùng partition replicas qua Kubernetes nodes và availability zones.
+This lesson explains how to deploy Kafka on Kubernetes using the Strimzi Operator in KRaft mode. The focus is on distinguishing Kafka node IDs from pod ordinals, keeping persistent volumes attached to the right nodes, organizing broker/controller node pools, and spreading pods and partition replicas across Kubernetes nodes and availability zones.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao Kafka cần định danh node ổn định và persistent storage.
-- Phân biệt Kafka cluster ID, node ID, pod name, pool name, PVC và PV.
-- Hiểu vai trò của KafkaNodePool trong Strimzi KRaft.
-- Chọn persistent-claim, JBOD và StorageClass phù hợp.
-- Bảo đảm PVC được giữ khi pod restart hoặc reschedule.
-- Phân bố broker/controller pods qua node và availability zone.
-- Kết hợp Kubernetes topology spread với Kafka rack awareness.
-- Thiết kế controller quorum và broker pools có failure domain rõ ràng.
-- Lập kế hoạch scale, thay broker, di chuyển storage và rolling update.
-- Kiểm tra readiness, PVC binding, replica health và KRaft metadata trước/sau thay đổi.
+- Explain why Kafka requires stable node identities and persistent storage.
+- Distinguish Kafka cluster ID, node ID, pod name, pool name, PVC, and PV.
+- Understand the role of `KafkaNodePool` in Strimzi KRaft.
+- Choose appropriate `persistent-claim`, JBOD, and `StorageClass` configurations.
+- Ensure PVCs are preserved across pod restarts or rescheduling.
+- Spread broker/controller pods across nodes and availability zones.
+- Combine Kubernetes topology spread with Kafka rack awareness.
+- Design controller quorums and broker pools with clear failure domains.
+- Plan scaling, broker replacement, storage migration, and rolling updates.
+- Check readiness, PVC binding, replica health, and KRaft metadata before and after changes.
 
-## 1. Vì sao Kafka cần định danh và storage ổn định?
+## 1. Why Does Kafka Need Stable Identity and Storage?
 
-Một Kafka broker không chỉ là một process nhận request. Nó sở hữu các partition replicas, lưu log segments, tham gia replication và có một định danh node trong cluster. Trong KRaft, node còn có thể giữ vai trò controller và lưu metadata log.
+A Kafka broker is not merely a stateless request-serving process. It owns partition replicas, stores log segments, participates in replication, and holds a node identity within the cluster. In KRaft, nodes can also hold controller roles and store the metadata log.
 
-Nếu pod bị xóa rồi tạo lại, Kubernetes có thể tạo pod mới trên worker node khác. Đây là hoạt động bình thường. Điều quan trọng là Kafka phải khởi động với đúng identity và dữ liệu của node đó, hoặc được thay thế theo một quy trình có kiểm soát.
+If a pod is deleted and recreated, Kubernetes may schedule the new pod on a different worker node. This is normal behavior. What matters is that Kafka starts up with the exact identity and data of that node, or is replaced through a controlled procedure.
 
 ~~~mermaid
 flowchart TB
@@ -41,32 +41,32 @@ flowchart TB
     V3 --> D3["Partition logs"]
 ~~~
 
-Kubernetes quản lý vòng đời pod và volume attachment. Kafka quản lý node identity, partition leadership, replicas và metadata. Operator như Strimzi phối hợp hai lớp đó để triển khai và reconcile cluster.
+Kubernetes manages pod lifecycles and volume attachments. Kafka manages node identity, partition leadership, replicas, and metadata. An operator like Strimzi coordinates those two layers to deploy and reconcile the cluster.
 
-### 1.1. Pod stateless và Kafka broker khác nhau
+### 1.1. Stateless pods and Kafka brokers differ
 
-Với ứng dụng stateless, nếu pod bị xóa, pod mới có thể khởi động từ image và lấy trạng thái từ database hoặc service bên ngoài. Với Kafka broker, dữ liệu partition thường nằm trên volume cục bộ của broker. Nếu pod mới khởi động với volume trống mà vẫn được xem là broker cũ, cluster cần phục hồi replicas từ các broker còn lại; việc này tiêu thụ network, disk và thời gian.
+For stateless applications, if a pod is deleted, a new pod starts from its image and retrieves state from an external database or service. For a Kafka broker, partition data normally resides on the broker's local volume. If a new pod starts with an empty volume while still treated as the old broker, the cluster must rebuild replicas from remaining brokers, consuming network, disk, and time.
 
-Persistent volume giúp dữ liệu sống lâu hơn vòng đời của pod. Tuy nhiên, volume chỉ là một phần của identity: broker còn cần đúng cluster metadata, node ID, log directory và cấu hình tương thích.
+Persistent volumes allow data to outlive individual pod lifecycles. However, the volume is only part of identity: the broker also needs matching cluster metadata, node ID, log directories, and compatible configuration.
 
-### 1.2. Hai loại định danh cần phân biệt
+### 1.2. Two sets of identities to distinguish
 
-| Định danh | Ý nghĩa | Vòng đời |
+| Identifier | Meaning | Lifecycle |
 |---|---|---|
-| Kafka cluster ID | Định danh logical Kafka cluster | Ổn định trong vòng đời cluster |
-| Kafka node ID | Định danh một broker/controller node trong cluster | Phải ổn định khi node được restart với cùng identity |
-| Pod name/ordinal | Định danh workload instance trong Kubernetes | Do operator/controller quản lý |
-| Node pool name | Nhóm Kafka nodes có role và cấu hình chung | Có thể tồn tại lâu dài; đổi tên thường là migration |
-| PVC name | Claim lưu trữ được gắn với node/volume | Phải được giữ khi cần giữ dữ liệu |
-| PV identity | Persistent volume thực tế do storage system cấp | Tồn tại theo reclaim policy và lifecycle của storage |
+| Kafka cluster ID | Identifier of the logical Kafka cluster | Stable across the cluster lifecycle |
+| Kafka node ID | Identifier of a broker/controller node in the cluster | Must remain stable when restarting with the same identity |
+| Pod name/ordinal | Workload instance identifier in Kubernetes | Managed by operator/controller |
+| Node pool name | Group of Kafka nodes sharing roles and configuration | Long-lived; renaming is usually a migration |
+| PVC name | Storage claim attached to a node/volume | Must be preserved when data retention is required |
+| PV identity | Actual persistent volume provisioned by the storage system | Lives per reclaim policy and storage lifecycle |
 
-Không mặc định pod ordinal luôn bằng Kafka node ID. Với Strimzi KafkaNodePool, node IDs được quản lý trên toàn cluster; chúng có thể không chạy liên tiếp trong một pool. Xem danh sách node IDs trong status của KafkaNodePool thay vì suy ra từ tên pod.
+Never assume a pod ordinal always equals the Kafka node ID. With Strimzi `KafkaNodePool`, node IDs are managed cluster-wide and may not be contiguous within a pool. Inspect `nodeIds` in the `KafkaNodePool` status rather than inferring from pod names.
 
-## 2. Kubernetes workload identity và Kafka node identity
+## 2. Kubernetes Workload Identity and Kafka Node Identity
 
-### 2.1. StatefulSet trong Kubernetes
+### 2.1. StatefulSet in Kubernetes
 
-StatefulSet cung cấp danh tính ổn định cho pod qua ordinal, network identity và volume claim templates. Ví dụ các pod có tên:
+A StatefulSet provides stable pod identities via ordinals, network identities, and volume claim templates. For example, pods named:
 
 ~~~text
 orders-kafka-0
@@ -74,64 +74,64 @@ orders-kafka-1
 orders-kafka-2
 ~~~
 
-Khi pod orders-kafka-1 được tạo lại, StatefulSet có thể tạo lại cùng ordinal và gắn lại PVC tương ứng nếu PVC/PV còn tồn tại và có thể attach trên node mới.
+When pod `orders-kafka-1` is recreated, the StatefulSet can recreate the same ordinal and reattach the corresponding PVC if the PVC/PV still exists and can attach on the new node.
 
-Headless Service cung cấp DNS ổn định cho các pod thuộc StatefulSet. PersistentVolumeClaim được tạo từ volumeClaimTemplates thường có tên gắn với StatefulSet và ordinal.
+A Headless Service provides stable DNS for StatefulSet pods. `PersistentVolumeClaim` objects created from `volumeClaimTemplates` typically include the StatefulSet name and ordinal.
 
-### 2.2. Strimzi quản lý Kafka pods bằng operator
+### 2.2. Strimzi manages Kafka pods via an operator
 
-Không nên tự tạo một StatefulSet song song để quản lý các broker mà Strimzi đang sở hữu. Trong các phiên bản Strimzi hiện hành, KafkaNodePool được quản lý bằng StrimziPodSet và Cluster Operator; operator tạo pod, service, secret, config map và PVC theo node pool.
+Do not create a parallel StatefulSet manually to manage brokers owned by Strimzi. In current Strimzi versions, `KafkaNodePool` is managed using `StrimziPodSet` and the Cluster Operator; the operator creates pods, services, secrets, config maps, and PVCs per node pool.
 
-Với Strimzi, tên pod và PVC có quy ước theo cluster, pool và pod/node index. Ví dụ:
+With Strimzi, pod and PVC names follow conventions based on cluster, pool, and pod/node index. For example:
 
 ~~~text
 Pod: my-cluster-brokers-0
 PVC: data-my-cluster-brokers-0
 ~~~
 
-Tên thực tế phụ thuộc tên cluster, node pool và loại storage. Với JBOD, PVC còn chứa volume ID trong tên.
+Exact names depend on cluster name, node pool, and storage type. With JBOD, the PVC name also includes the volume ID.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- StrimziPodSet/Cluster Operator là chủ sở hữu vòng đời pod Kafka.
-- KafkaNodePool mô tả số node, roles, storage và pod template.
-- Kafka resource mô tả cấu hình cluster và broker chung.
-- PVC là tài nguyên lưu trữ gắn với Kafka node.
-- Không sửa pod, PVC hoặc config do operator quản lý bằng tay nếu thao tác đó không nằm trong quy trình Strimzi hỗ trợ.
+- `StrimziPodSet`/Cluster Operator owns Kafka pod lifecycles.
+- `KafkaNodePool` describes node count, roles, storage, and pod templates.
+- The `Kafka` resource describes cluster-wide and shared broker configuration.
+- PVCs are storage resources bound to Kafka nodes.
+- Never manually edit pods, PVCs, or configs managed by the operator unless the action is part of a Strimzi-supported workflow.
 
-### 2.3. Node ID được Strimzi phân bổ
+### 2.3. Node IDs allocated by Strimzi
 
-Node ID được gán tuần tự trên toàn Kafka cluster theo quy tắc operator. Khi cluster có nhiều node pools, node ID trong một pool không nhất thiết liên tiếp. Khi scale up/down, operator chọn node ID theo chính sách mặc định hoặc theo annotation quản lý ID được hỗ trợ ở phiên bản Strimzi đang chạy.
+Node IDs are assigned sequentially across the Kafka cluster per operator rules. When a cluster has multiple node pools, node IDs within a single pool are not necessarily contiguous. When scaling up or down, the operator picks node IDs per default policy or ID-management annotations supported by the running Strimzi version.
 
-KafkaNodePool status có trường nodeIds để hiển thị các ID đang được pool sử dụng. Kiểm tra trường này trước khi:
+`KafkaNodePool` status includes a `nodeIds` field listing the IDs currently used by that pool. Check this field before:
 
-- Thêm hoặc xóa broker.
-- Chuyển node giữa các pools.
-- Thay đổi role broker/controller.
-- Di chuyển partition replicas.
-- Cập nhật hệ thống monitoring hoặc automation có tham chiếu node ID.
+- Adding or removing brokers.
+- Moving nodes between pools.
+- Changing broker/controller roles.
+- Moving partition replicas.
+- Updating monitoring or automation referencing node IDs.
 
-Không tái sử dụng node ID cho một process có data directory của node khác. Không tự thay node.id trong file cấu hình do operator sinh.
+Never reuse a node ID for a process using another node's data directory. Never manually modify `node.id` in operator-generated config files.
 
 ### 2.4. KRaft cluster identity
 
-KRaft dùng cluster ID và node ID để xác định node tham gia cluster. Mỗi node có metadata log; controller quorum sử dụng metadata log để đồng bộ cấu hình topic, partition, broker, replica và trạng thái cluster.
+KRaft uses cluster ID and node ID to identify nodes participating in the cluster. Each node holds a metadata log; the controller quorum uses the metadata log to synchronize topics, partitions, brokers, replicas, and cluster state.
 
-Khi một node restart với cùng PVC và identity, nó có thể tiếp tục từ metadata/data hiện có. Nếu volume bị mất và node được tạo lại với storage trống, operator/Kafka cần khởi tạo node theo quy trình được hỗ trợ và replicas phải được phục hồi từ cluster. Không tự chạy lệnh format storage hoặc thay cluster ID trên một cluster đang hoạt động.
+When a node restarts with its existing PVC and identity, it can resume from existing metadata/data. If a volume is lost and the node is recreated with empty storage, the operator/Kafka must initialize the node per supported workflows and replicas must recover from the cluster. Never manually run storage formatting commands or alter the cluster ID on a running cluster.
 
-## 3. KRaft node pools: broker và controller
+## 3. KRaft Node Pools: Brokers and Controllers
 
-Trong KRaft, mỗi node có một hoặc nhiều roles:
+In KRaft, each node holds one or more roles:
 
-- Broker: nhận produce/fetch, lưu partition replicas và phục vụ client.
-- Controller: tham gia quorum quản lý metadata cluster.
-- Dual-role: cùng thực hiện broker và controller duties.
+- Broker: handles produce/fetch, stores partition replicas, and serves clients.
+- Controller: participates in the quorum managing cluster metadata.
+- Dual-role: performs both broker and controller duties.
 
-Strimzi sử dụng Kafka resource kết hợp KafkaNodePool resources để định nghĩa KRaft cluster. Node pool có tên, số replicas, roles, storage, resource requests/limits và pod scheduling template.
+Strimzi uses the `Kafka` resource combined with `KafkaNodePool` resources to define a KRaft cluster. A node pool specifies name, replica count, roles, storage, resource requests/limits, and pod scheduling templates.
 
-### 3.1. Tách controller và broker pools
+### 3.1. Separating controller and broker pools
 
-Ở production, có thể tách controller-only pool và broker-only pool để cô lập tài nguyên control plane và data plane:
+In production, separating a controller-only pool and a broker-only pool isolates control plane resources from data plane resources:
 
 ~~~mermaid
 flowchart TB
@@ -156,29 +156,29 @@ flowchart TB
     C2 -. "metadata replication" .-> B2
 ~~~
 
-Ba controller nodes thường được dùng để có quorum chịu được một node failure. Controller quorum cần số node phù hợp với cơ chế majority; hai controller không thể tiếp tục quorum nếu một node mất.
+Three controller nodes are commonly used to form a quorum tolerating one node failure. The controller quorum requires enough nodes to preserve majority; two controllers cannot maintain quorum if one node fails.
 
-Broker pool có thể có nhiều nodes hơn controller pool vì lưu lượng data plane và dung lượng partition replicas thường tăng theo tải. Không cần scale controller cùng tỷ lệ với broker.
+The broker pool can contain more nodes than the controller pool because data plane traffic and partition replica storage grow with workload. Controllers do not need to scale proportionally with brokers.
 
-### 3.2. Controller quorum là thành phần nhạy cảm
+### 3.2. The controller quorum is a sensitive component
 
-Khả năng scale controller phụ thuộc Kafka version, quorum mode và operator version. Strimzi có các giới hạn riêng cho controller node pools; tài liệu phiên bản hiện hành có thể yêu cầu static quorum và không cho phép scale hoặc đổi role controller pool như broker-only pool.
+Controller scaling capabilities depend on Kafka version, quorum mode, and operator version. Strimzi enforces specific restrictions on controller node pools; current version documentation may require a static quorum and disallow scaling or changing roles of controller pools the way broker-only pools can.
 
-Với Strimzi 1.3.0, tài liệu operator mô tả việc dùng static controller quorum cho các deployment KRaft; do đó controller node pools không thể scale theo cách broker-only pool được scale. Đây là giới hạn của operator/quorum mode ở phiên bản đó, không phải quy tắc chung cho mọi Kafka distribution hoặc mọi phiên bản tương lai.
+In Strimzi 1.3.0, operator documentation describes using static controller quorums for KRaft deployments; consequently, controller node pools cannot be scaled the same way broker-only pools are scaled. This is a limitation of the operator/quorum mode in that release, not a universal rule for all Kafka distributions or future versions.
 
-Trước khi thay đổi controller replicas, role hoặc node pool:
+Before changing controller replicas, roles, or node pools:
 
-- Xác định Kafka version và Strimzi version thực tế.
-- Xác định controller quorum mode.
-- Đọc giới hạn scale/migration của đúng phiên bản operator.
-- Kiểm tra quorum health và controller membership.
-- Không xóa đồng thời nhiều controller pods/PVCs.
+- Verify the actual Kafka version and Strimzi version.
+- Verify the controller quorum mode.
+- Read scaling/migration limits for that exact operator version.
+- Check quorum health and controller membership.
+- Never delete multiple controller pods/PVCs simultaneously.
 
-Không áp dụng quy trình scale broker-only pool cho controller pool.
+Do not apply broker-only pool scaling procedures to controller pools.
 
-### 3.3. Ví dụ KafkaNodePool cho controller
+### 3.3. Example KafkaNodePool for controllers
 
-Ví dụ dưới đây minh họa controller-only pool ba node, dùng persistent claim:
+The example below illustrates a three-node controller-only pool using `persistent-claim`:
 
 ~~~yaml
 apiVersion: kafka.strimzi.io/v1
@@ -205,9 +205,9 @@ spec:
       memory: 4Gi
 ~~~
 
-Dung lượng 20Gi và tài nguyên CPU/memory chỉ là ví dụ. Hãy sizing controller metadata log theo số lượng topic/partition, tốc độ metadata changes, retention và khuyến nghị của phiên bản Kafka/operator.
+The 20Gi capacity and CPU/memory resources are illustrative only. Size the controller metadata log based on topic/partition count, rate of metadata changes, retention, and Kafka/operator recommendations.
 
-### 3.4. Ví dụ KafkaNodePool cho broker
+### 3.4. Example KafkaNodePool for brokers
 
 ~~~yaml
 apiVersion: kafka.strimzi.io/v1
@@ -234,11 +234,11 @@ spec:
       memory: 16Gi
 ~~~
 
-Đây là cấu hình minh họa; số broker và dung lượng phải được tính từ partition count, replication factor, retention, message size, throughput, compaction và growth forecast. Không dùng 1Ti hoặc 4 CPU làm mặc định cho mọi cluster.
+This is an illustrative configuration; broker counts and sizes must be calculated from partition count, replication factor, retention, message size, throughput, compaction, and growth forecasts. Do not treat `1Ti` or `4` CPUs as defaults for every cluster.
 
-## 4. Persistent storage: PVC, PV và StorageClass
+## 4. Persistent Storage: PVC, PV, and StorageClass
 
-Kafka ghi dữ liệu vào log directories. Trên Kubernetes, persistent storage thường được yêu cầu qua PersistentVolumeClaim (PVC), sau đó PVC được bind với PersistentVolume (PV) do storage provisioner cung cấp.
+Kafka writes data to log directories. On Kubernetes, persistent storage is typically requested via a `PersistentVolumeClaim` (PVC), which binds to a `PersistentVolume` (PV) provisioned by the storage provisioner.
 
 ~~~mermaid
 flowchart LR
@@ -251,31 +251,31 @@ flowchart LR
 
 ### 4.1. Ephemeral storage
 
-Ephemeral storage thường dựa trên emptyDir. Dữ liệu sống cùng pod lifecycle hoặc node local lifecycle tùy loại volume. Khi pod bị thay thế, dữ liệu có thể mất.
+Ephemeral storage typically relies on `emptyDir`. Data lives only for the pod lifecycle or local node lifecycle depending on volume type. When the pod is replaced, data can be lost.
 
-Ephemeral storage phù hợp cho lab hoặc workload có thể rebuild hoàn toàn từ replicas khác. Nó không phù hợp cho production Kafka cần giữ dữ liệu cục bộ lâu dài, đặc biệt topic có replication factor 1.
+Ephemeral storage fits labs or workloads that can be fully rebuilt from other replicas. It is unsuitable for production Kafka requiring durable local storage, especially for topics with replication factor 1.
 
 ### 4.2. Persistent claim
 
-Persistent-claim tạo PVC cho mỗi Kafka node. Khi pod restart hoặc được reschedule, operator/Kubernetes có thể attach lại volume cũ để node tiếp tục dùng dữ liệu đã lưu.
+`persistent-claim` creates a PVC for each Kafka node. When a pod restarts or is rescheduled, the operator/Kubernetes can reattach the existing volume so the node continues using stored data.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- StorageClass có provisioner và topology phù hợp.
-- PVC đã Bound.
-- PV có đủ capacity và access mode.
-- Volume có thể attach ở node/zone nơi pod được schedule.
-- Disk có IOPS/throughput phù hợp.
-- Filesystem và block storage được operator hỗ trợ.
-- Reclaim policy và deleteClaim có đúng ý định giữ/xóa dữ liệu.
+- The `StorageClass` has an appropriate provisioner and topology.
+- PVCs are `Bound`.
+- PVs have sufficient capacity and matching access modes.
+- Volumes can attach on the node/zone where pods are scheduled.
+- Disks provide adequate IOPS/throughput.
+- Filesystem and block storage types are supported by the operator.
+- `reclaimPolicy` and `deleteClaim` match data retention/deletion intent.
 
-Strimzi khuyến nghị block storage và chỉ kiểm thử chính thức với block storage theo tài liệu operator. Không mặc định mọi NFS/shared filesystem đều phù hợp với Kafka log directories.
+Strimzi recommends block storage and officially tests only with block storage per operator documentation. Do not assume all NFS/shared filesystems are suitable for Kafka log directories.
 
 ### 4.3. JBOD
 
-JBOD cho phép một broker sử dụng nhiều volume. Kafka có thể đặt log directories trên nhiều disk và phân bố partition replicas giữa các volume. JBOD hữu ích khi một volume không đủ capacity hoặc cần phân tách storage tiers.
+JBOD allows a single broker to use multiple volumes. Kafka can place log directories across multiple disks and spread partition replicas across volumes. JBOD is useful when a single volume lacks capacity or when separating storage tiers.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 storage:
@@ -291,15 +291,15 @@ storage:
       class: fast-block
 ~~~
 
-Volume ID là định danh của disk trong JBOD. Không đổi ID volume đã sử dụng. Khi thêm lại một volume ID từng bị xóa, cần kiểm tra PVC cũ đã được xử lý theo quy trình operator trước khi sử dụng lại.
+Volume ID is the identifier of a disk within JBOD. Never change volume IDs already in use. When re-adding a previously deleted volume ID, ensure the old PVC was handled per operator procedure before reusing it.
 
-### 4.4. StorageClass và volume binding
+### 4.4. StorageClass and volume binding
 
-StorageClass mô tả cách provision PV: loại disk, performance tier, encryption, topology và reclaim behavior tùy provisioner.
+A `StorageClass` describes how PVs are provisioned: disk type, performance tier, encryption, topology, and reclaim behavior depending on the provisioner.
 
-Với zonal storage, volume có thể chỉ attach được trong một availability zone. Cấu hình volumeBindingMode: WaitForFirstConsumer cho phép scheduler chọn node trước, rồi provisioner tạo volume phù hợp topology của node được chọn.
+With zonal storage, a volume may only attach within a single availability zone. Setting `volumeBindingMode: WaitForFirstConsumer` lets the scheduler pick a node first, after which the provisioner creates a volume matching the chosen node's topology.
 
-Ví dụ StorageClass minh họa:
+Illustrative `StorageClass` example:
 
 ~~~yaml
 apiVersion: storage.k8s.io/v1
@@ -314,35 +314,35 @@ parameters:
   tier: premium-ssd
 ~~~
 
-Tên provisioner và parameters là placeholder, phải thay bằng CSI driver thực tế. WaitForFirstConsumer không tự tạo rack awareness; nó chỉ phối hợp thời điểm provision volume với scheduling.
+Provisioner names and parameters are placeholders and must be replaced with your actual CSI driver. `WaitForFirstConsumer` does not create rack awareness on its own; it only defers volume provisioning until pod scheduling.
 
-### 4.5. PVC retention và deleteClaim
+### 4.5. PVC retention and deleteClaim
 
-Trong Strimzi PersistentClaimStorage, deleteClaim quyết định PVC có bị xóa khi Kafka node bị xóa hay không. Tài liệu API hiện hành nêu mặc định là false; đặt true có nghĩa operator có thể xóa PVC khi node bị xóa theo lifecycle tương ứng.
+In Strimzi `PersistentClaimStorage`, `deleteClaim` determines whether the PVC is deleted when the Kafka node is deleted. Current API documentation states the default is `false`; setting `true` means the operator can delete the PVC when the node is deleted per its lifecycle.
 
-Đối với broker data:
+For broker data:
 
-- Giữ deleteClaim: false nếu muốn PVC tiếp tục tồn tại khi node/pod bị thay thế theo quy trình operator.
-- Chỉ đặt true khi hiểu rõ lifecycle và chủ đích xóa claim.
-- Kiểm tra reclaimPolicy của StorageClass/PV.
-- Retain giữ PV sau khi claim bị xóa, nhưng không thay thế backup hoặc quy trình recovery.
-- Delete có thể khiến storage backend xóa volume sau khi PVC/PV được giải phóng.
+- Keep `deleteClaim: false` if PVCs must persist when nodes/pods are replaced per operator workflows.
+- Set `true` only when you understand the lifecycle and intend to delete claims.
+- Check `reclaimPolicy` on the `StorageClass`/PV.
+- `Retain` keeps the PV after claim deletion, though it does not replace backups or recovery workflows.
+- `Delete` can cause the storage backend to destroy the volume once the PVC/PV is released.
 
-Không xem deleteClaim: false là backup. PVC/PV vẫn có thể hỏng, bị xóa thủ công hoặc mất cùng storage backend.
+Never treat `deleteClaim: false` as a backup. PVCs/PVs can still be corrupted, manually deleted, or lost alongside the storage backend.
 
-## 5. Lưu trữ KRaft metadata log
+## 5. Storing the KRaft Metadata Log
 
-KRaft sử dụng metadata log nội bộ để lưu thay đổi cấu hình cluster. Mỗi node KRaft giữ bản sao metadata log theo vai trò và thiết kế cluster. Trong Strimzi, metadata log được lưu trên một volume của node; mặc định là volume có ID thấp nhất trong JBOD, trừ khi chỉ định volume bằng thuộc tính kraftMetadata.
+KRaft uses an internal metadata log to store cluster configuration changes. Each KRaft node keeps a copy of the metadata log per its role and cluster design. In Strimzi, the metadata log is stored on one volume of the node—by default the volume with the lowest ID in JBOD, unless a volume is designated via the `kraftMetadata` property.
 
-### 5.1. Broker và controller-only node
+### 5.1. Brokers and controller-only nodes
 
-Broker-only node có thể dùng cùng volume cho metadata log và partition replica data. Nếu dùng JBOD, một volume được chọn cho metadata log; các volume khác phục vụ partition data.
+Broker-only nodes can share a volume for both the metadata log and partition replica data. With JBOD, one volume is chosen for the metadata log while other volumes serve partition data.
 
-Controller-only node chỉ lưu metadata log. Vì metadata log nằm trên một volume, việc cấu hình JBOD nhiều volume cho controller-only node không làm tăng dung lượng metadata log hay tăng performance bằng cách chia metadata giữa nhiều disk.
+Controller-only nodes store only the metadata log. Because the metadata log resides on a single volume, configuring multi-volume JBOD on a controller-only node neither increases metadata log capacity nor improves performance by striping metadata across disks.
 
-### 5.2. Chọn volume cho metadata
+### 5.2. Selecting a volume for metadata
 
-Ví dụ chọn volume ID 1 cho KRaft metadata trong JBOD:
+Example choosing volume ID 1 for KRaft metadata in JBOD:
 
 ~~~yaml
 storage:
@@ -359,25 +359,25 @@ storage:
       kraftMetadata: shared
 ~~~
 
-Chỉ một volume được đánh dấu kraftMetadata: shared. Thay đổi volume lưu metadata có thể yêu cầu rolling update và tạo lại metadata log ở vị trí mới theo quy trình operator. Không đổi thuộc tính này tùy tiện trên cluster đang hoạt động.
+Only one volume may be marked `kraftMetadata: shared`. Changing which volume stores metadata can require a rolling update and rebuilding the metadata log at the new location per operator workflow. Never alter this property arbitrarily on a live cluster.
 
-## 6. Bố trí pod qua node và availability zone
+## 6. Placing Pods Across Nodes and Availability Zones
 
-Kubernetes scheduler quyết định pod chạy trên worker node nào. Nếu không có quy tắc, nhiều Kafka pods có thể cùng nằm trên một worker node hoặc một availability zone. Khi node/zone đó gặp sự cố, nhiều broker hoặc controller có thể cùng mất.
+The Kubernetes scheduler decides which worker node runs each pod. Without rules, multiple Kafka pods can land on the same worker node or availability zone. If that node/zone fails, multiple brokers or controllers can be lost together.
 
-Mục tiêu placement:
+Placement objectives:
 
-- Không đặt các broker replicas của cùng partition vào cùng failure domain.
-- Không đặt đa số controller quorum vào một node hoặc zone.
-- Tránh tranh chấp CPU, memory, disk và network với workload nặng khác.
-- Đảm bảo pod có thể được schedule lại khi node bảo trì.
-- Giữ volume topology tương thích với node được chọn.
+- Avoid placing broker replicas of the same partition in the same failure domain.
+- Avoid placing a majority of the controller quorum on one node or zone.
+- Avoid CPU, memory, disk, and network contention with other heavy workloads.
+- Ensure pods can be rescheduled during node maintenance.
+- Keep volume topology compatible with selected nodes.
 
 ### 6.1. Node affinity
 
-Node affinity chọn worker node theo label. Có thể dùng label zone, loại disk, instance type hoặc node pool riêng.
+Node affinity selects worker nodes by labels, such as zone, disk tier, instance type, or dedicated node pool labels.
 
-Ví dụ node affinity chỉ chọn node có disk tier:
+Example node affinity requiring a specific disk tier:
 
 ~~~yaml
 template:
@@ -393,11 +393,11 @@ template:
                     - kafka-ssd
 ~~~
 
-requiredDuringSchedulingIgnoredDuringExecution là điều kiện bắt buộc khi schedule. Nếu không có node phù hợp, pod ở trạng thái Pending. Với rule mềm, dùng preferredDuringSchedulingIgnoredDuringExecution và cân nhắc weight.
+`requiredDuringSchedulingIgnoredDuringExecution` is a hard scheduling constraint. If no matching node exists, the pod stays `Pending`. For a soft rule, use `preferredDuringSchedulingIgnoredDuringExecution` and tune weights.
 
 ### 6.2. Pod anti-affinity
 
-Pod anti-affinity giúp tránh đặt broker pods trên cùng Kubernetes worker node. Ví dụ:
+Pod anti-affinity helps avoid scheduling broker pods on the same Kubernetes worker node. Example:
 
 ~~~yaml
 template:
@@ -414,15 +414,15 @@ template:
                   strimzi.io/broker-role: "true"
 ~~~
 
-Rule preferred cố gắng tách broker nhưng vẫn cho phép scheduler đặt pod nếu cluster thiếu node. Nếu dùng required, mỗi broker cần worker node riêng phù hợp selector; thiếu node thì broker không schedule được.
+A `preferred` rule tries to separate brokers while still letting the scheduler place pods if the cluster is short on nodes. With `required`, each broker needs a distinct matching worker node; if nodes are lacking, brokers cannot schedule.
 
-Anti-affinity trên hostname chỉ tách pod theo worker node. Nó không bảo đảm các node nằm ở availability zone khác nhau.
+Anti-affinity on hostname separates pods only across worker nodes. It does not ensure nodes sit in different availability zones.
 
 ### 6.3. Topology spread constraints
 
-Topology spread constraints phân bố pod cân bằng qua các topology domains như hostname hoặc zone.
+Topology spread constraints distribute pods evenly across topology domains such as hostnames or zones.
 
-Ví dụ broker pods được spread qua zones:
+Example spreading broker pods across zones:
 
 ~~~yaml
 template:
@@ -437,35 +437,35 @@ template:
             strimzi.io/broker-role: "true"
 ~~~
 
-maxSkew: 1 yêu cầu số pod giữa các zone thỏa điều kiện lệch tối đa theo quy tắc scheduler. DoNotSchedule ưu tiên bảo đảm phân bố nhưng có thể để pod Pending nếu zone không còn capacity. ScheduleAnyway cho phép pod chạy khi không thể đạt phân bố lý tưởng, đổi lại mức bảo vệ yếu hơn.
+`maxSkew: 1` limits the pod count difference across eligible zones per scheduler rules. `DoNotSchedule` prioritizes strict spread but can leave pods `Pending` if a zone lacks capacity. `ScheduleAnyway` allows pods to run when ideal spread is impossible, trading off isolation strength.
 
-Hãy kiểm tra label selector khớp đúng pod của pool cần spread. Nếu selector bao gồm controller và broker cùng lúc, scheduler có thể phân bố tổng pods thay vì phân bố từng role riêng.
+Confirm label selectors match the exact pods of the pool being spread. If a selector matches both controllers and brokers together, the scheduler balances total combined pods rather than balancing each role separately.
 
 ### 6.4. Dedicated worker nodes
 
-Kafka broker có thể cần disk/network/CPU ổn định. Có thể dành worker nodes riêng cho Kafka bằng taints và tolerations kết hợp node affinity:
+Kafka brokers often need predictable disk/network/CPU performance. You can dedicate worker nodes to Kafka using taints and tolerations paired with node affinity:
 
 ~~~bash
 kubectl taint nodes worker-kafka-1 dedicated=kafka:NoSchedule
 kubectl label nodes worker-kafka-1 workload=kafka
 ~~~
 
-Pod cần toleration để được schedule lên node đã taint và node affinity để chọn đúng label. Taint không tự di chuyển pods đang chạy; cần rollout/scheduling phù hợp.
+Pods need a toleration to schedule onto tainted nodes and node affinity to select the matching label. Taints do not automatically evict already-running pods; appropriate rollout/scheduling is needed.
 
-Dedicated nodes giúp giảm noisy-neighbor nhưng làm giảm tính linh hoạt khi capacity thiếu. Cần có node dự phòng để pod có thể reschedule khi worker hỏng.
+Dedicated nodes reduce noisy-neighbor effects at the cost of reduced scheduling flexibility during capacity shortages. Keep spare nodes available so pods can reschedule when a worker fails.
 
-## 7. Kafka rack awareness và Kubernetes topology
+## 7. Kafka Rack Awareness and Kubernetes Topology
 
-Kubernetes placement và Kafka rack awareness là hai lớp khác nhau:
+Kubernetes placement and Kafka rack awareness are two separate layers:
 
-- Kubernetes topology spread/affinity quyết định pod chạy trên worker node/zone nào.
-- Kafka rack awareness giúp broker nhận biết rack/zone của mình để Kafka phân bố partition replicas qua các rack khác nhau.
+- Kubernetes topology spread/affinity decides which worker node/zone runs each pod.
+- Kafka rack awareness tells each broker its rack/zone so Kafka distributes partition replicas across distinct racks.
 
-Chỉ cấu hình một trong hai chưa đủ để bảo đảm fault tolerance theo zone.
+Configuring only one of the two is insufficient for zone-level fault tolerance.
 
-### 7.1. Cấu hình rack awareness bằng node label
+### 7.1. Configuring rack awareness via node labels
 
-Strimzi có thể đọc topology label của Kubernetes worker node và cấu hình broker.rack cho mỗi broker:
+Strimzi can read a Kubernetes worker node's topology label and configure `broker.rack` for each broker:
 
 ~~~yaml
 spec:
@@ -475,13 +475,13 @@ spec:
       topologyKey: topology.kubernetes.io/zone
 ~~~
 
-Khi broker.rack được cấu hình, Kafka cố gắng phân bố partition replicas qua nhiều rack khác nhau nhất có thể. Với topologyKey là zone, rack tương ứng với availability zone của worker node.
+When `broker.rack` is configured, Kafka attempts to spread partition replicas across as many racks as possible. With `topologyKey` set to zone, the rack corresponds to the worker node's availability zone.
 
-Rack awareness không tự đặt pods lên các zone khác nhau. Cần kết hợp topologySpreadConstraints hoặc affinity để bảo đảm broker pods thực sự được schedule qua các zone.
+Rack awareness does not place pods across zones by itself. Combine it with `topologySpreadConstraints` or affinity so broker pods are actually scheduled across zones.
 
-### 7.2. Ví dụ ba zone
+### 7.2. Three-zone example
 
-Giả sử cluster có ba availability zones:
+Suppose a cluster spans three availability zones:
 
 ~~~text
 zone-a: broker-0, controller-0
@@ -489,127 +489,127 @@ zone-b: broker-1, controller-1
 zone-c: broker-2, controller-2
 ~~~
 
-Với topic replication factor 3 và rack awareness, Kafka có thể phân bố ba replicas của partition qua ba zone khác nhau nếu số broker/rack và assignment capacity cho phép.
+With topic replication factor 3 and rack awareness, Kafka can place three replicas of a partition across three separate zones if broker counts/racks and assignment capacity allow.
 
-Không có bảo đảm mọi partition luôn có đúng một replica mỗi zone nếu:
+There is no guarantee every partition always has one replica per zone if:
 
-- Có ít hơn ba rack/zone khả dụng.
-- Một zone thiếu broker hoặc broker không đủ capacity.
-- Replication factor lớn hơn số rack khả dụng.
-- Replica assignment cũ chưa được cân bằng lại sau thay đổi topology.
-- Broker.rack không phản ánh đúng failure domain thực tế.
+- Fewer than three racks/zones are available.
+- One zone lacks brokers or brokers lack capacity.
+- Replication factor exceeds available racks.
+- Existing replica assignments have not been rebalanced after topology changes.
+- `broker.rack` does not reflect actual failure domains.
 
-Sau khi thay đổi placement/rack config, kiểm tra partition assignments và dùng công cụ reassignment phù hợp nếu cần.
+After updating placement/rack configs, inspect partition assignments and use appropriate reassignment tools if needed.
 
-## 8. PodDisruptionBudget và rolling operations
+## 8. PodDisruptionBudget and Rolling Operations
 
-PodDisruptionBudget (PDB) giới hạn số pod có thể bị voluntary disruption đồng thời qua các thao tác như drain node. PDB không ngăn được node failure, process crash hoặc mọi loại involuntary disruption.
+A `PodDisruptionBudget` (PDB) limits how many pods can experience voluntary disruptions simultaneously during operations such as node drains. A PDB does not prevent node failures, process crashes, or involuntary disruptions.
 
-Với Kafka:
+For Kafka:
 
-- Controller quorum phải giữ được majority trong lúc bảo trì.
-- Broker availability phụ thuộc replica placement, ISR và min.insync.replicas.
-- PDB không thay thế replication factor hoặc rack awareness.
-- Operator có thể quản lý PDB theo cách riêng; kiểm tra tài nguyên thực tế trước khi tạo PDB trùng hoặc xung đột.
+- The controller quorum must retain majority during maintenance.
+- Broker availability depends on replica placement, ISR, and `min.insync.replicas`.
+- PDBs do not replace replication factors or rack awareness.
+- Operators may manage PDBs on their own; inspect existing resources before creating overlapping or conflicting PDBs.
 
-### 8.1. Trước khi drain worker node
+### 8.1. Before draining a worker node
 
-1. Kiểm tra broker/controller pods đang chạy trên node.
-2. Kiểm tra KRaft quorum và controller health.
-3. Kiểm tra partition leaders, ISR và under-replicated partitions.
-4. Xác minh replicas của cùng partition không tập trung trên node/zone sắp drain.
-5. Kiểm tra PDB và capacity trên các worker nodes còn lại.
-6. Thực hiện drain từng node, không drain đồng thời nhiều failure domains.
-7. Chờ pod reschedule, volume attach và Kafka node phục hồi.
-8. Xác minh ISR/leader và controller quorum trở lại bình thường trước khi tiếp tục.
+1. Check which broker/controller pods run on the node.
+2. Check KRaft quorum and controller health.
+3. Check partition leaders, ISR, and under-replicated partitions.
+4. Confirm replicas of the same partition are not concentrated on the node/zone being drained.
+5. Check PDBs and capacity on remaining worker nodes.
+6. Drain one node at a time; never drain multiple failure domains concurrently.
+7. Wait for pod rescheduling, volume attachment, and Kafka node recovery.
+8. Confirm ISR/leaders and controller quorum return to normal before continuing.
 
-### 8.2. Rolling update
+### 8.2. Rolling updates
 
-Operator có thể thực hiện rolling update khi cấu hình broker, image, certificate hoặc storage thay đổi. Trong rolling update:
+The operator can perform rolling updates when broker configs, images, certificates, or storage change. During a rolling update:
 
-- Một node được restart theo thứ tự và chính sách operator.
-- Replica leaders có thể chuyển sang broker khác.
-- Client có thể gặp retry/latency spike ngắn.
-- Controller quorum phải tiếp tục có majority.
-- Broker cần đủ replica/ISR để đáp ứng min.insync.replicas.
+- Nodes restart one by one per operator order and policy.
+- Replica leaders may transfer to other brokers.
+- Clients may see brief retries/latency spikes.
+- The controller quorum must retain majority.
+- Brokers need enough replicas/ISR to meet `min.insync.replicas`.
 
-Không tự restart tất cả broker pods cùng lúc. Dùng operator reconciliation và quan sát trạng thái từng node.
+Never restart all broker pods simultaneously. Rely on operator reconciliation and observe each node's status.
 
-## 9. Storage expansion và migration
+## 9. Storage Expansion and Migration
 
-### 9.1. Tăng dung lượng persistent volume
+### 9.1. Increasing persistent volume capacity
 
-Nếu StorageClass/CSI driver hỗ trợ volume expansion, có thể tăng size của persistent-claim theo quy trình operator. Kubernetes không hỗ trợ giảm kích thước PVC thông thường.
+If the `StorageClass`/CSI driver supports volume expansion, you can increase `persistent-claim` size via the operator workflow. Kubernetes does not support standard PVC shrinking.
 
-Sau khi thay đổi storage size:
+After changing storage size:
 
-- Kiểm tra StorageClass có allowVolumeExpansion.
-- Xác minh CSI driver và backend hỗ trợ resize.
-- Theo dõi PVC conditions và PV capacity.
-- Chờ filesystem expansion hoàn tất.
-- Theo dõi operator rolling restart nếu phiên bản triển khai yêu cầu.
-- Xác minh broker log directories nhận dung lượng mới.
+- Check that the `StorageClass` has `allowVolumeExpansion`.
+- Confirm the CSI driver and backend support resizing.
+- Monitor PVC conditions and PV capacity.
+- Wait for filesystem expansion to finish.
+- Watch for operator rolling restarts if required by your deployed version.
+- Verify broker log directories see the new capacity.
 
-Không chỉnh trực tiếp PV capacity hoặc xóa PVC để ép resize.
+Never edit PV capacity directly or delete PVCs to force a resize.
 
-### 9.2. Đổi StorageClass
+### 9.2. Changing StorageClass
 
-Trong Strimzi 1.3.0, storage property của KafkaNodePool là cấu hình không thể cập nhật trực tiếp. Để đổi StorageClass hoặc storage layout của broker-only pool, quy trình phổ biến là:
+In Strimzi 1.3.0, the `storage` property of a `KafkaNodePool` cannot be updated in place. To change a broker-only pool's `StorageClass` or storage layout, the standard procedure is:
 
-1. Tạo broker-only node pool mới với StorageClass mới.
-2. Chờ pods và PVC mới Bound/Ready.
-3. Xác minh broker mới tham gia cluster.
-4. Dùng Cruise Control hoặc quy trình partition reassignment để di chuyển replicas khỏi broker cũ.
-5. Chờ reassignment hoàn tất và ISR khỏe.
-6. Xóa node pool cũ theo operator procedure.
-7. Kiểm tra PVC/PV cũ và reclaim policy trước khi cleanup.
+1. Create a new broker-only node pool with the new `StorageClass`.
+2. Wait for new pods and PVCs to become `Bound`/`Ready`.
+3. Confirm the new brokers joined the cluster.
+4. Use Cruise Control or partition reassignment workflows to move replicas off old brokers.
+5. Wait for reassignment to finish and ISR to stabilize.
+6. Delete the old node pool per operator procedure.
+7. Check old PVCs/PVs and reclaim policies before cleanup.
 
-Đây là migration dữ liệu, không chỉ là thay YAML. Cần tính network bandwidth, disk capacity, throttling và thời gian catch-up.
+This is a data migration, not just a YAML edit. Account for network bandwidth, disk capacity, throttling, and catch-up duration.
 
-### 9.3. Thêm hoặc bỏ JBOD volume
+### 9.3. Adding or removing JBOD volumes
 
-Khi thêm/bỏ volume:
+When adding/removing volumes:
 
-- Giữ ổn định volume IDs đã dùng.
-- Xác định partition replicas nằm trên volume nào.
-- Dùng công cụ reassignment/intra-broker disk balancing phù hợp.
-- Chỉ bỏ volume sau khi đã di chuyển hết dữ liệu cần thiết.
-- Kiểm tra metadata volume nếu volume được chọn lưu KRaft metadata.
+- Keep existing volume IDs stable.
+- Identify which partition replicas reside on which volumes.
+- Use appropriate reassignment/intra-broker disk balancing tools.
+- Remove a volume only after all needed data has been moved off it.
+- Check the metadata volume if a volume is designated for KRaft metadata.
 
-Không xóa PVC của volume còn chứa log segments cần thiết.
+Never delete a PVC for a volume still holding needed log segments.
 
-## 10. Scale broker và node pools
+## 10. Scaling Brokers and Node Pools
 
-### 10.1. Scale up broker-only pool
+### 10.1. Scaling up a broker-only pool
 
-Thêm broker không tự động làm partition replicas được phân bố lại tối ưu. Node mới có thể tham gia cluster nhưng ban đầu ít hoặc không có partition replicas.
+Adding brokers does not automatically redistribute partition replicas optimally. New nodes join the cluster but initially hold few or zero partition replicas.
 
-Quy trình:
+Procedure:
 
-1. Tăng replicas của broker-only KafkaNodePool theo operator-supported workflow.
-2. Chờ pod/PVC/volume sẵn sàng.
-3. Kiểm tra node ID được cấp trong KafkaNodePool status.
-4. Xác minh broker đăng ký trong cluster.
-5. Lập kế hoạch reassignment partition replicas.
-6. Giám sát network, disk I/O, replication lag và ISR.
-7. Kiểm tra phân bố leader/replicas sau reassignment.
+1. Increase `replicas` on the broker-only `KafkaNodePool` per operator-supported workflow.
+2. Wait for pods/PVCs/volumes to become ready.
+3. Check the assigned node IDs in `KafkaNodePool` status.
+4. Confirm brokers register in the cluster.
+5. Plan partition replica reassignments.
+6. Monitor network, disk I/O, replication lag, and ISR.
+7. Check leader/replica distribution after reassignment.
 
-### 10.2. Scale down broker-only pool
+### 10.2. Scaling down a broker-only pool
 
-Không chỉ giảm replicas và hy vọng operator tự di chuyển dữ liệu. Trước khi xóa broker:
+Do not simply reduce `replicas` and expect the operator to migrate data automatically. Before removing brokers:
 
-- Chọn broker sẽ loại bỏ.
-- Di chuyển partition replicas khỏi broker đó bằng Cruise Control hoặc reassignment plan.
-- Chờ reassignment hoàn tất.
-- Kiểm tra ISR và partition availability.
-- Xác minh dependencies có tham chiếu node ID.
-- Sau đó mới giảm node pool theo quy trình operator.
+- Choose which brokers to remove.
+- Move partition replicas off those brokers via Cruise Control or a reassignment plan.
+- Wait for reassignment to complete.
+- Verify ISR and partition availability.
+- Verify dependencies referencing node IDs.
+- Only then scale down the node pool per operator workflow.
 
-Node ID của broker chứa partition replicas có thể thay đổi khi thay broker hoặc reassignment. Cập nhật automation, monitoring và inventory phụ thuộc node ID.
+Node IDs of brokers holding partition replicas can change during broker replacement or reassignment. Update automation, monitoring, and inventories that depend on node IDs.
 
-### 10.3. Node IDs trong nhiều pools
+### 10.3. Node IDs across multiple pools
 
-Ví dụ cluster có controller pool và hai broker pools:
+Suppose a cluster has one controller pool and two broker pools:
 
 ~~~text
 controllers: node IDs [0, 1, 2]
@@ -617,66 +617,66 @@ brokers-a:   node IDs [3, 4, 5]
 brokers-b:   node IDs [6, 7, 8]
 ~~~
 
-Đây chỉ là ví dụ. Khi scale hoặc xóa node, ID có thể có gap và không liên tiếp trong từng pool. Không viết automation giả định node ID = pool ordinal hoặc ID luôn tăng theo đúng thứ tự pod.
+This is only an example. When scaling or removing nodes, IDs can have gaps and become non-contiguous within pools. Never write automation assuming `node ID = pool ordinal` or that IDs increase strictly by pod order.
 
-Strimzi hỗ trợ annotation quản lý node ID trong một số thao tác nâng cao. Chỉ sử dụng khi đã xác minh đúng cú pháp và khả năng hỗ trợ của phiên bản operator; mặc định nên để operator quản lý.
+Strimzi supports node ID management annotations in certain advanced operations. Use them only after verifying exact syntax and operator version support; by default let the operator manage IDs.
 
-## 11. Phục hồi pod, node và storage
+## 11. Recovering Pods, Nodes, and Storage
 
-### 11.1. Pod bị restart nhưng PVC còn
+### 11.1. Pod restarts while PVC remains
 
-Đây là tình huống thường gặp:
+This is a common scenario:
 
-1. Kubernetes tạo lại pod.
-2. PVC cũ được attach vào worker node phù hợp.
-3. Kafka process khởi động với node identity và log data hiện có.
-4. Broker kiểm tra log/metadata và phục hồi trạng thái.
-5. Replicas catch up và ISR được khôi phục.
+1. Kubernetes recreates the pod.
+2. The existing PVC attaches to an eligible worker node.
+3. The Kafka process starts with its existing node identity and log data.
+4. The broker checks logs/metadata and recovers state.
+5. Replicas catch up and ISR is restored.
 
-Theo dõi thời gian volume attach, broker startup, log recovery và replica catch-up. Pod Running chưa chắc broker đã sẵn sàng phục vụ toàn bộ partition.
+Monitor volume attachment time, broker startup, log recovery, and replica catch-up. A `Running` pod does not mean the broker is ready to serve all partitions yet.
 
-### 11.2. Worker node mất nhưng volume có thể attach lại
+### 11.2. Worker node lost while volume can reattach
 
-Với network block storage hỗ trợ multi-node failover theo policy, PVC có thể được attach sang worker node khác sau khi volume được detach khỏi node cũ. Thời gian failover phụ thuộc cloud/storage provider.
+With network block storage supporting multi-node failover per policy, a PVC can attach to another worker node once detached from the failed node. Failover time depends on the cloud/storage provider.
 
-Không ép attach cùng một volume read-write vào hai broker process cùng lúc. Điều này có thể làm hỏng log data.
+Never force-attach the same volume read-write to two broker processes simultaneously. Doing so can corrupt log data.
 
-### 11.3. PVC hoặc PV không khả dụng
+### 11.3. PVC or PV unavailable
 
-Kiểm tra:
+Check:
 
-- Pod events và PVC events.
-- PV phase, reclaim policy và node/zone affinity.
+- Pod events and PVC events.
+- PV phase, reclaim policy, and node/zone affinity.
 - StorageClass/provisioner/CSI controller.
-- Volume attachment object và trạng thái detach.
-- Disk full, I/O errors và filesystem errors.
-- Broker log về log directory failure.
+- `VolumeAttachment` objects and detach state.
+- Disk full, I/O errors, and filesystem errors.
+- Broker logs for log directory failures.
 
-Ưu tiên khôi phục volume cũ và dữ liệu gốc nếu có thể. Không xóa PVC để giải quyết lỗi mount trước khi hiểu tác động dữ liệu.
+Prioritize recovering the original volume and data whenever possible. Never delete a PVC to resolve a mount error before understanding the data impact.
 
-### 11.4. Broker mất storage hoàn toàn
+### 11.4. Broker loses storage completely
 
-Nếu không thể phục hồi storage:
+If storage is unrecoverable:
 
-1. Xác định partition replicas nào bị ảnh hưởng.
-2. Xác minh các replicas còn lại có đủ dữ liệu và ISR.
-3. Kiểm tra min.insync.replicas và availability của từng partition.
-4. Dùng quy trình thay broker được operator hỗ trợ.
-5. Khởi tạo node replacement với identity/storage đúng quy trình.
-6. Reassign hoặc replicate partition data từ broker còn khỏe.
-7. Theo dõi under-replicated partitions và disk/network load.
+1. Identify affected partition replicas.
+2. Confirm remaining replicas hold full data and ISR.
+3. Check `min.insync.replicas` and availability of each partition.
+4. Follow the operator-supported broker replacement workflow.
+5. Initialize the replacement node with proper identity/storage per procedure.
+6. Reassign or replicate partition data from healthy brokers.
+7. Monitor under-replicated partitions and disk/network load.
 
-Nếu topic có replication factor 1 và broker mất volume, không có replica khác để phục hồi dữ liệu. Đây là lý do không dùng ephemeral storage cho dữ liệu cần durability và không dùng replication factor 1 cho production quan trọng.
+If a topic has replication factor 1 and a broker loses its volume, no other replica exists to recover data. This is why ephemeral storage must not be used for durable data and RF=1 must not be used for critical production topics.
 
 ### 11.5. Controller storage failure
 
-Controller-only node lưu KRaft metadata log. Mất một controller có thể được quorum chịu đựng nếu vẫn còn majority khỏe. Mất majority khiến cluster không thể thực hiện các metadata operations bình thường và có thể ảnh hưởng hoạt động quản trị.
+Controller-only nodes store the KRaft metadata log. Losing one controller can be tolerated by the quorum while majority remains healthy. Losing majority prevents normal metadata operations and can impair cluster administration.
 
-Không xóa đồng thời controller PVCs. Phục hồi từng node theo hướng dẫn Kafka/Strimzi đúng version, xác minh metadata log replication và quorum health trước khi tiếp tục.
+Never delete controller PVCs simultaneously. Recover one node at a time per version-specific Kafka/Strimzi guidance, verifying metadata log replication and quorum health before continuing.
 
-## 12. Cấu hình tổng hợp: broker placement và rack awareness
+## 12. Combined Configuration: Broker Placement and Rack Awareness
 
-Ví dụ dưới đây chỉ minh họa các phần quan trọng của Kafka custom resource và broker node pool. Listener, TLS, authentication, resource sizing và các cấu hình khác phải được bổ sung theo môi trường.
+The example below illustrates only the key sections of the `Kafka` custom resource and broker node pool. Listeners, TLS, authentication, resource sizing, and other settings must be added per environment.
 
 ### 12.1. Kafka resource
 
@@ -693,10 +693,10 @@ spec:
     config:
       default.replication.factor: 3
       min.insync.replicas: 2
-  # Bổ sung listeners, authorization, logging và các phần cluster khác.
+  # Add listeners, authorization, logging, and other cluster sections.
 ~~~
 
-### 12.2. Broker node pool với zone spread
+### 12.2. Broker node pool with zone spread
 
 ~~~yaml
 apiVersion: kafka.strimzi.io/v1
@@ -736,9 +736,9 @@ spec:
                     strimzi.io/broker-role: "true"
 ~~~
 
-Các selector/labels cần được kiểm tra trên pod do operator tạo ra trong phiên bản đang dùng. Nếu labels thực tế khác, selector có thể không match và topology rule không có tác dụng.
+Selectors/labels must be checked against pods actually created by your operator version. If actual labels differ, selectors may not match and topology rules will have no effect.
 
-### 12.3. Kiểm tra node pools và pods
+### 12.3. Inspecting node pools and pods
 
 ~~~bash
 kubectl get kafkanodepool
@@ -750,19 +750,19 @@ kubectl get pv
 kubectl get storageclass
 ~~~
 
-Đối chiếu:
+Cross-check:
 
-- KafkaNodePool status: roles, replicas, nodeIds và conditions.
-- Pod: node, zone, readiness, restart count và events.
-- PVC: status Bound, capacity, storage class và volume.
-- PV: claimRef, node affinity và reclaim policy.
-- Broker: node ID, rack ID, listener và partition assignment.
+- `KafkaNodePool` status: roles, replicas, `nodeIds`, and conditions.
+- Pod: node, zone, readiness, restart count, and events.
+- PVC: `Bound` status, capacity, storage class, and volume.
+- PV: `claimRef`, node affinity, and reclaim policy.
+- Broker: node ID, rack ID, listeners, and partition assignments.
 
-## 13. Kiểm tra phân bố partition replicas
+## 13. Inspecting Partition Replica Distribution
 
-Kubernetes cho biết broker pod đang ở node/zone nào. Kafka cho biết partition replicas và leader đang ở broker nào. Cần kiểm tra cả hai lớp.
+Kubernetes tells you which node/zone a broker pod runs on. Kafka tells you which brokers hold partition replicas and leaders. Both layers must be checked.
 
-### 13.1. Liệt kê topic partition assignments
+### 13.1. Listing topic partition assignments
 
 ~~~bash
 kafka-topics.sh \
@@ -771,149 +771,149 @@ kafka-topics.sh \
   --topic orders
 ~~~
 
-Kết quả có leader, replicas và ISR theo partition. Đối chiếu broker ID với rack/zone tương ứng.
+Output shows leader, replicas, and ISR per partition. Map broker IDs to their corresponding racks/zones.
 
-### 13.2. Kiểm tra under-replicated partitions
+### 13.2. Checking under-replicated partitions
 
-Dùng metrics broker hoặc công cụ quản trị để theo dõi under-replicated partitions. Sau rolling update, node restart hoặc reassignment, chỉ tiếp tục thay đổi tiếp theo khi replica health trở lại mức mong đợi.
+Use broker metrics or administrative tools to monitor under-replicated partitions. After rolling updates, node restarts, or reassignments, proceed with the next change only once replica health returns to expectations.
 
 ### 13.3. Rack-aware reassignment
 
-Rack awareness ảnh hưởng cách Kafka chọn replica placement, nhưng partition replicas đã tồn tại có thể chưa được phân bố lại sau khi thay rack configuration. Dùng Cruise Control RackAwareGoal hoặc reassignment plan phù hợp để cân bằng lại.
+Rack awareness governs how Kafka picks replica placement, yet pre-existing partition replicas may not be rebalanced automatically after updating rack configuration. Use Cruise Control `RackAwareGoal` or an appropriate reassignment plan to rebalance.
 
-Không chạy reassignment lớn đồng thời với rolling restart hoặc storage migration nếu chưa đánh giá network/disk capacity.
+Do not run large reassignments concurrently with rolling restarts or storage migrations without evaluating network/disk capacity.
 
-## 14. Readiness, liveness và graceful shutdown
+## 14. Readiness, Liveness, and Graceful Shutdown
 
-Kubernetes probes kiểm tra process/container, còn Kafka health cần thêm trạng thái broker/controller và replication.
+Kubernetes probes check processes/containers, whereas Kafka health also requires broker/controller state and replication checks.
 
 ### 14.1. Readiness
 
-Readiness nên phản ánh node đã khởi động và có thể phục vụ theo tiêu chí operator hỗ trợ. Không tự tạo probe chỉ kiểm tra TCP port rồi kết luận toàn cluster khỏe.
+Readiness should reflect that the node has started and can serve traffic per operator-supported criteria. Never write a custom probe checking only a TCP port and conclude the entire cluster is healthy.
 
 ### 14.2. Liveness
 
-Liveness dùng để phát hiện process bị treo. Nếu đặt timeout quá ngắn, GC pause hoặc I/O chậm có thể khiến Kubernetes restart broker không cần thiết, làm tăng recovery/rebalance.
+Liveness detects hung processes. If timeouts are too short, GC pauses or slow I/O can cause Kubernetes to restart brokers unnecessarily, triggering extra recovery and rebalances.
 
 ### 14.3. Graceful shutdown
 
-Khi drain node hoặc rollout:
+During node drains or rollouts:
 
-- Cho broker thời gian shutdown đúng quy trình.
-- Tránh kill -9 hoặc force delete pod khi không cần thiết.
-- Theo dõi leader movement và ISR.
-- Bảo đảm controller quorum vẫn có majority.
-- Không xóa PVC như một phần của restart thông thường.
+- Give brokers time to shut down cleanly.
+- Avoid `kill -9` or force-deleting pods unless necessary.
+- Monitor leader movement and ISR.
+- Ensure the controller quorum keeps majority.
+- Never delete PVCs as part of a routine restart.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| Dùng Deployment stateless cho broker mà không quản lý identity/storage | Pod replacement có thể mất log data | Dùng operator/stateful workload với persistent storage |
-| Nhầm pod ordinal với node ID | Automation tham chiếu sai broker | Đọc KafkaNodePool status nodeIds |
-| Dùng ephemeral storage cho production data | Mất local replica khi pod/node mất | Persistent block storage |
-| Xóa PVC khi chỉ cần restart pod | Mất dữ liệu broker | Restart pod theo operator, giữ claim |
-| Đặt mọi broker trong một zone | Một zone failure làm mất nhiều replicas | Topology spread và rack awareness |
-| Chỉ cấu hình rack awareness | Pod vẫn có thể tập trung trên một zone | Kết hợp Kubernetes scheduling rules |
-| Dùng required anti-affinity nhưng thiếu worker nodes | Pod Pending, không thể phục hồi | Sizing node capacity hoặc chọn preferred |
-| Scale controller pool như broker pool | Có thể làm mất KRaft quorum | Tuân thủ giới hạn controller quorum |
-| Scale down broker trước khi di chuyển replicas | Partition mất replica hoặc availability | Reassign trước, scale sau |
-| Thay StorageClass trực tiếp trên node pool | Operator/API từ chối hoặc storage không được migrate | Tạo broker-only pool mới và di chuyển dữ liệu |
-| Dùng JBOD nhưng xóa volume còn dữ liệu | Mất partition log segments | Reassign dữ liệu trước khi bỏ volume |
-| Chỉ kiểm tra pod Running | Bỏ sót ISR/quorum unhealthy | Kiểm tra Kafka metadata và replication health |
+| Using a stateless Deployment for brokers without identity/storage management | Pod replacement can lose log data | Use operator/stateful workloads with persistent storage |
+| Confusing pod ordinal with node ID | Automation targets wrong broker | Read `KafkaNodePool` status `nodeIds` |
+| Using ephemeral storage for production data | Local replicas lost when pod/node is lost | Use persistent block storage |
+| Deleting a PVC when only a pod restart was needed | Loses broker data | Restart pods via operator; preserve claims |
+| Placing all brokers in one zone | Single zone failure wipes multiple replicas | Combine topology spread and rack awareness |
+| Configuring rack awareness alone | Pods can still cluster in one zone | Pair with Kubernetes scheduling rules |
+| Using `required` anti-affinity with too few worker nodes | Pods stay `Pending`, unable to recover | Size node capacity or use `preferred` |
+| Scaling controller pool like a broker pool | Can break KRaft quorum | Follow controller quorum constraints |
+| Scaling down brokers before moving replicas | Partitions lose replicas or availability | Reassign first, scale down after |
+| Changing `StorageClass` directly on a node pool | Operator/API rejects it or storage does not migrate | Create a new broker-only pool and migrate data |
+| Removing a JBOD volume still holding data | Loses partition log segments | Reassign data before removing the volume |
+| Checking only pod `Running` status | Misses unhealthy ISR/quorum | Check Kafka metadata and replication health |
 
-## 16. Checklist trước khi đưa lên production
+## 16. Production Readiness Checklist
 
-- Kafka chạy KRaft và KafkaNodePool roles được thiết kế rõ.
-- Kafka cluster ID và node IDs được operator quản lý ổn định.
-- Controller quorum có số node và placement phù hợp.
-- Broker-only pool có capacity và khả năng scale riêng.
-- Broker data dùng persistent block storage.
-- StorageClass có topology, expansion và reclaim policy đã được kiểm tra.
-- PVC deleteClaim được đặt theo chính sách giữ dữ liệu.
-- KRaft metadata log có volume được chọn rõ nếu dùng JBOD.
-- Broker pods được spread qua worker nodes và availability zones.
-- Rack awareness sử dụng topology label đúng với failure domain.
-- Replication factor và min.insync.replicas phù hợp số broker/zone.
-- Pod anti-affinity không làm cluster thiếu khả năng reschedule.
-- Taint/toleration/node affinity không khóa pod vào một node duy nhất.
-- PDB và rolling update không làm mất controller majority hoặc ISR.
-- Có quy trình drain node và storage recovery.
-- Có quy trình broker replacement và partition reassignment.
-- Có kiểm tra nodeIds, PVC/PV, rack ID, ISR và under-replicated partitions.
-- Có backup/recovery plan cho metadata và dữ liệu nghiệp vụ quan trọng.
+- Kafka runs KRaft with clearly designed `KafkaNodePool` roles.
+- Kafka cluster ID and node IDs are stably managed by the operator.
+- Controller quorum has appropriate node count and placement.
+- Broker-only pool has independent capacity and scaling capability.
+- Broker data uses persistent block storage.
+- `StorageClass` topology, expansion, and reclaim policies are verified.
+- PVC `deleteClaim` matches data retention policy.
+- KRaft metadata log has an explicitly selected volume when using JBOD.
+- Broker pods are spread across worker nodes and availability zones.
+- Rack awareness uses topology labels matching actual failure domains.
+- Replication factor and `min.insync.replicas` fit broker/zone counts.
+- Pod anti-affinity does not prevent cluster rescheduling.
+- Taints/tolerations/node affinity do not pin pods to a single node.
+- PDBs and rolling updates preserve controller majority and ISR.
+- Procedures exist for node drains and storage recovery.
+- Procedures exist for broker replacement and partition reassignment.
+- Checks verify `nodeIds`, PVCs/PVs, rack IDs, ISR, and under-replicated partitions.
+- Backup/recovery plans cover metadata and critical business data.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### Bài tập 1: Quan sát identity
+### Exercise 1: Observing identity
 
-1. Triển khai một Kafka KRaft cluster bằng Strimzi với hai KafkaNodePools.
-2. Liệt kê KafkaNodePool và xem status nodeIds.
-3. Liệt kê pod names và PVC names.
-4. Đối chiếu node ID, pod name, pool name và PVC.
-5. Giải thích vì sao không được giả định pod ordinal luôn là node ID.
+1. Deploy a Kafka KRaft cluster via Strimzi with two `KafkaNodePool` resources.
+2. List `KafkaNodePool` resources and inspect `status.nodeIds`.
+3. List pod names and PVC names.
+4. Map node ID, pod name, pool name, and PVC.
+5. Explain why pod ordinals must not be assumed equal to node IDs.
 
-### Bài tập 2: Kiểm tra persistence
+### Exercise 2: Testing persistence
 
-1. Gửi record vào topic có replication factor 3.
-2. Ghi nhận PVC/PV của một broker.
-3. Restart pod broker theo cách operator hỗ trợ.
-4. Xác minh PVC cũ được gắn lại.
-5. Kiểm tra broker log recovery và ISR.
+1. Produce records to a topic with replication factor 3.
+2. Record a broker's PVC/PV.
+3. Restart the broker pod via an operator-supported method.
+4. Verify the existing PVC reattaches.
+5. Check broker log recovery and ISR.
 
-Không xóa PVC trong bài tập này.
+Do not delete PVCs in this exercise.
 
-### Bài tập 3: Phân bố qua zones
+### Exercise 3: Zone distribution
 
-1. Chuẩn bị worker nodes có topology.kubernetes.io/zone.
-2. Cấu hình topologySpreadConstraints cho broker pool.
-3. Bật rack awareness theo zone label.
-4. Xác minh broker pods nằm trên các zones khác nhau.
-5. Kiểm tra partition replicas bằng kafka-topics --describe.
-6. So sánh pod placement với replica placement.
+1. Prepare worker nodes labeled with `topology.kubernetes.io/zone`.
+2. Configure `topologySpreadConstraints` on the broker pool.
+3. Enable rack awareness using the zone label.
+4. Verify broker pods run in distinct zones.
+5. Inspect partition replicas with `kafka-topics --describe`.
+6. Compare pod placement against replica placement.
 
-### Bài tập 4: Drain một worker node
+### Exercise 4: Draining a worker node
 
-1. Xác minh controller quorum, ISR và PDB.
-2. Chọn worker node đang chạy một broker.
-3. Drain node theo kế hoạch lab.
-4. Theo dõi pod reschedule và volume attach.
-5. Xác minh broker phục hồi, ISR và partition leaders.
-6. Giải thích vì sao PDB không bảo vệ khỏi mọi node failure.
+1. Verify controller quorum, ISR, and PDBs.
+2. Choose a worker node running a broker.
+3. Drain the node per lab plan.
+4. Watch pod rescheduling and volume attachment.
+5. Verify broker recovery, ISR, and partition leaders.
+6. Explain why a PDB does not protect against all node failures.
 
-### Bài tập 5: Di chuyển broker storage
+### Exercise 5: Migrating broker storage
 
-1. Tạo broker-only node pool mới với StorageClass khác.
-2. Chờ broker mới Ready.
-3. Tạo KafkaRebalance remove-brokers hoặc reassignment plan tương ứng.
-4. Theo dõi replica movement và network/disk load.
-5. Xác minh broker cũ không còn replicas cần giữ.
-6. Xóa node pool cũ theo operator workflow.
+1. Create a new broker-only node pool with a different `StorageClass`.
+2. Wait for new brokers to become `Ready`.
+3. Create a `KafkaRebalance` `remove-brokers` plan or corresponding reassignment plan.
+4. Monitor replica movement and network/disk load.
+5. Confirm old brokers retain no needed replicas.
+6. Delete the old node pool per operator workflow.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao Kafka broker cần identity ổn định?
-2. Kafka cluster ID khác node ID như thế nào?
-3. Vì sao pod ordinal không luôn bằng Kafka node ID?
-4. StatefulSet cung cấp những thuộc tính identity nào?
-5. Strimzi dùng thành phần nào để quản lý Kafka pods trong các phiên bản hiện hành?
-6. KafkaNodePool mô tả những thuộc tính nào?
-7. Vì sao KRaft controller quorum cần placement riêng?
-8. Ephemeral storage khác persistent-claim ra sao?
-9. PVC, PV và StorageClass có quan hệ thế nào?
-10. deleteClaim ảnh hưởng lifecycle PVC như thế nào?
-11. JBOD dùng volume IDs để làm gì?
-12. KRaft metadata log được lưu trên volume nào?
-13. Topology spread khác rack awareness như thế nào?
-14. Vì sao anti-affinity required có thể khiến pod Pending?
-15. Vì sao rack awareness không tự phân bố Kubernetes pods qua zones?
-16. Vì sao phải reassign partition replicas trước khi scale down broker?
-17. Điều gì có thể xảy ra nếu xóa PVC của broker?
-18. PDB bảo vệ được những tình huống nào và không bảo vệ được tình huống nào?
-19. Vì sao không scale controller pool như broker-only pool?
-20. Những trạng thái nào cần xác minh trước và sau rolling update?
+1. Why does a Kafka broker require a stable identity?
+2. How does Kafka cluster ID differ from node ID?
+3. Why does a pod ordinal not always equal a Kafka node ID?
+4. Which identity properties does a StatefulSet provide?
+5. Which component does Strimzi use to manage Kafka pods in current versions?
+6. What properties does `KafkaNodePool` describe?
+7. Why does a KRaft controller quorum require dedicated placement?
+8. How does ephemeral storage differ from `persistent-claim`?
+9. How are PVCs, PVs, and `StorageClass` related?
+10. How does `deleteClaim` affect PVC lifecycle?
+11. What are volume IDs used for in JBOD?
+12. Which volume stores the KRaft metadata log?
+13. How does topology spread differ from rack awareness?
+14. Why can `required` anti-affinity leave pods `Pending`?
+15. Why does rack awareness not distribute Kubernetes pods across zones by itself?
+16. Why must partition replicas be reassigned before scaling down brokers?
+17. What can happen if a broker's PVC is deleted?
+18. Which scenarios does a PDB protect against, and which does it not?
+19. Why should a controller pool not be scaled like a broker-only pool?
+20. Which states must be verified before and after a rolling update?
 
-## Tài liệu tham khảo
+## References
 
 - [Strimzi 1.3.0 – Deploying and Managing Kafka](https://strimzi.io/docs/operators/1.3.0/deploying)
 - [Strimzi 1.3.0 – Configuring Kafka and KafkaNodePool](https://strimzi.io/docs/operators/1.3.0/configuring)
@@ -924,4 +924,4 @@ Không xóa PVC trong bài tập này.
 - [Kubernetes – Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)
 - [Kubernetes – Assigning Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/)
 
-Triển khai Kafka trên Kubernetes cần giữ đúng cả Kafka identity lẫn storage identity. Persistent PVC giúp dữ liệu tồn tại qua vòng đời pod; node pools giúp quản lý broker/controller roles; topology spread quyết định pod nằm ở đâu; rack awareness giúp Kafka phân bố partition replicas theo failure domain. Khi bốn lớp này được thiết kế cùng nhau, cluster có thể chịu được restart, reschedule và bảo trì node với rủi ro dữ liệu được kiểm soát.
+Deploying Kafka on Kubernetes requires preserving both Kafka identity and storage identity. Persistent PVCs allow data to survive pod lifecycles; node pools manage broker/controller roles; topology spread governs where pods run; rack awareness enables Kafka to spread partition replicas across failure domains. When these four layers are designed together, a cluster can tolerate restarts, rescheduling, and node maintenance with controlled data risk.

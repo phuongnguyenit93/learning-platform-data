@@ -1,12 +1,12 @@
-# Vòng đời create, start, stop, close của kết nối
+# Connection Lifecycle: create, start, stop, and close
 
-> **Chương:** Lập trình JMS  
-> **Phạm vi:** Vòng đời kết nối của JMS/Jakarta Messaging khi ứng dụng Java giao tiếp với Apache ActiveMQ Artemis hoặc ActiveMQ Classic.  
-> **Trọng tâm:** Ý nghĩa chính xác của `createConnection()`, `start()`, `stop()`, `close()`; tác động tới producer, consumer, message đang xử lý, transaction và giải phóng tài nguyên.
+> **Chapter:** JMS Programming  
+> **Scope:** JMS/Jakarta Messaging connection lifecycle when a Java application communicates with Apache ActiveMQ Artemis or ActiveMQ Classic.  
+> **Focus:** Exact meaning of `createConnection()`, `start()`, `stop()`, and `close()`; effects on producers, consumers, in-flight messages, transactions, and resource release.
 
-## 1. Tình huống: kết nối đã tạo nhưng consumer chưa nhận message
+## 1. Scenario: connection created yet consumer receives no messages
 
-Một ứng dụng Java khởi tạo kết nối JMS tới Artemis, đăng ký consumer và bắt đầu gửi message thử nghiệm:
+A Java application initializes a JMS connection to Artemis, registers a consumer, and sends a test message:
 
 ```java
 Connection connection = factory.createConnection();
@@ -21,54 +21,54 @@ producer.send(session.createTextMessage("order-1001"));
 Message message = consumer.receive(1000);
 ```
 
-Đoạn code có thể nhận `null` ở bước cuối dù broker đang hoạt động và message đã vào queue: **kết nối JMS tạo mới ban đầu đang ở trạng thái stopped**. Để broker/provider giao message cho consumer, ứng dụng phải gọi:
+This code can receive `null` at the final step even though the broker is running and the message entered the queue: **a newly created JMS connection starts in the stopped state**. For the broker/provider to deliver messages to the consumer, the application must call:
 
 ```java
 connection.start();
 Message message = consumer.receive(1000);
 ```
 
-Lời gọi `start()` không phải “khởi động broker” hoặc “mở TCP lần đầu” theo một bảo đảm tuyệt đối. Đây là thao tác **cho phép delivery tới consumer của connection**. Một JMS provider có thể mở socket ngay trong `createConnection()` hoặc trì hoãn một số hoạt động mạng; ứng dụng không được dựa vào thời điểm socket được mở để suy đoán trạng thái nhận message.
+Calling `start()` does not mean "start the broker" or "open TCP for the first time" as an absolute guarantee. It is the operation that **enables message delivery to the connection's consumers**. A JMS provider may open a socket immediately during `createConnection()` or defer certain network activity; the application must not rely on when the socket opens to infer message-receiving readiness.
 
-Vì vậy hãy phân biệt bốn thao tác theo **ngữ nghĩa JMS**, thay vì nhìn vào tên hàm:
+Therefore, distinguish the four operations by **JMS semantics** rather than by method names:
 
-| Thao tác | Ý nghĩa theo hợp đồng JMS | Producer gửi message? | Consumer được nhận message mới? |
+| Operation | Meaning under the JMS contract | Can producer send messages? | Can consumer receive new messages? |
 | --- | --- | --- | --- |
-| `createConnection()` | Tạo một `Connection`, **ban đầu stopped**, dùng để tạo `Session` | Có thể tạo session/producer và gửi | **Chưa** cho phép delivery |
-| `connection.start()` | Cho phép provider bắt đầu/tiếp tục delivery trên connection | Có | **Có** |
-| `connection.stop()` | Tạm dừng delivery trên connection; đợi những listener đang chạy hoàn tất trước khi trả về | **Vẫn có thể gửi** | **Không giao thêm** cho consumer tới khi `start()` lại |
-| `connection.close()` | Đóng connection và các tài nguyên con, kết thúc vòng đời | Không dùng connection đã đóng để gửi | Không; cần tạo connection mới |
+| `createConnection()` | Creates a `Connection`, **initially stopped**, used to create `Session`s | Can create session/producer and send | Delivery **not yet** enabled |
+| `connection.start()` | Allows the provider to start/resume delivery on the connection | Yes | **Yes** |
+| `connection.stop()` | Pauses delivery on the connection; waits for running listeners to finish before returning | **Still able to send** | **No further delivery** to consumers until `start()` again |
+| `connection.close()` | Closes the connection and child resources, ending its lifecycle | Cannot use a closed connection to send | No; must create a new connection |
 
-**Nguyên tắc cốt lõi:** `start/stop` điều khiển **nhận message của một connection phía client**; `close` kết thúc **toàn bộ vòng đời connection**. Không thao tác nào trong số này là lệnh “tạm dừng broker”.
+**Core principle:** `start/stop` controls **client-side message reception on a connection**; `close` terminates **the entire connection lifecycle**. None of these operations is a "pause the broker" command.
 
-## 2. Mô hình trạng thái của một JMS `Connection`
+## 2. State model of a JMS `Connection`
 
 ```mermaid
 stateDiagram-v2
     [*] --> Stopped: createConnection()
     Stopped --> Started: start()
     Started --> Stopped: stop()
-    Stopped --> Stopped: stop() hoặc create session/producer/consumer
+    Stopped --> Stopped: stop() or create session/producer/consumer
     Started --> Started: start()
     Stopped --> Closed: close()
     Started --> Closed: close()
     Closed --> [*]
 ```
 
-Bảng trạng thái dễ nhớ:
+Easy-to-remember state table:
 
-| Trạng thái | Điều gì được phép? | Điều cần tránh |
+| State | What is allowed? | What to avoid |
 | --- | --- | --- |
-| **Created / stopped** | Tạo session, queue/topic object, producer, consumer, đăng ký listener, gửi message | Chờ `receive()` thành công mà quên `start()` |
-| **Started** | Gửi và nhận message; listener được provider gọi | Dùng cùng `Session` từ nhiều thread hoặc gọi `stop()` ngay trong `onMessage` |
-| **Stopped sau khi đã start** | Vẫn duy trì connection, session, subscription/consumer; có thể gửi; sau đó `start()` để tiếp tục | Coi `stop()` như rollback, unsubscribe hoặc giải phóng socket |
-| **Closed** | Có thể bỏ tham chiếu, tạo connection **mới** bằng factory | Dùng lại session/consumer của connection đã đóng hoặc gọi `start()` để “mở lại” |
+| **Created / stopped** | Create session, queue/topic objects, producer, consumer, register listener, send messages | Expecting `receive()` to succeed while forgetting `start()` |
+| **Started** | Send and receive messages; listeners are invoked by the provider | Using the same `Session` from multiple threads or calling `stop()` directly inside `onMessage` |
+| **Stopped after starting** | Retains connection, session, subscriptions/consumers; can still send; later call `start()` to resume | Treating `stop()` as rollback, unsubscribe, or socket release |
+| **Closed** | Can drop references and create a **new** connection via the factory | Reusing a session/consumer from a closed connection or calling `start()` to "reopen" |
 
-`start()` lặp lại khi connection đã started, cũng như `stop()` lặp lại khi connection đã stopped, không phải cách tạo thêm delivery hoặc sinh thêm kết nối. `close()` là trạng thái cuối; muốn giao tiếp tiếp thì gọi `ConnectionFactory.createConnection(...)` để tạo connection mới.
+Repeating `start()` when a connection is already started, or repeating `stop()` when already stopped, does not create extra deliveries or extra connections. `close()` is terminal; to keep communicating, call `ConnectionFactory.createConnection(...)` to create a new connection.
 
-### 2.1. Phạm vi trạng thái là **một connection**, không phải một session
+### 2.1. The state scope is **one connection**, not one session
 
-Một `Connection` có thể sở hữu nhiều `Session` và consumer:
+A `Connection` can own multiple `Session`s and consumers:
 
 ```text
 Connection (start / stop / close)
@@ -80,17 +80,17 @@ Connection (start / stop / close)
     +-- Session C -- Producer audit.events
 ```
 
-Khi gọi `connection.stop()`, việc delivery tới consumer của **cả session A và B** bị tạm dừng. Producer của session C không bị “cấm gửi” chỉ vì connection stopped. Muốn tạm dừng **một worker** nhưng các worker khác vẫn tiếp tục, không nên gộp tất cả vào một connection rồi dùng `stop()`. Có thể dùng connection riêng, dừng listener container tương ứng hoặc điều khiển consumer theo cơ chế của framework.
+When `connection.stop()` is called, delivery to consumers in **both sessions A and B** is paused. Session C's producer is not "forbidden to send" merely because the connection is stopped. If you want to pause **one worker** while others continue, do not put them all on one connection and call `stop()`. Use separate connections, pause the corresponding listener container, or control the consumer through framework mechanisms.
 
-**Threading:** JMS `Connection` được thiết kế để có thể chứa nhiều session; bản thân `Session` có mô hình xử lý tuần tự. Không biến một `Session` thành shared object giữa nhiều luồng worker đang đồng thời gửi/nhận/commit.
+**Threading:** A JMS `Connection` is designed to hold multiple sessions; `Session` itself follows a sequential processing model. Never turn one `Session` into a shared object accessed concurrently by multiple worker threads sending/receiving/committing.
 
-## 3. `createConnection()`: chuẩn bị tài nguyên nhưng chưa giao message
+## 3. `createConnection()`: prepares resources without delivering messages yet
 
-### 3.1. Những gì thường xảy ra khi tạo connection
+### 3.1. What typically happens when creating a connection
 
 ```java
 Connection connection = factory.createConnection();
-// Nếu cần đặt clientID, đặt sớm trước các thao tác bị ràng buộc.
+// If clientID is needed, set it early before constrained operations.
 connection.setClientID("billing-worker-a");
 
 Session session = connection.createSession(
@@ -101,19 +101,19 @@ MessageConsumer consumer = session.createConsumer(queue);
 connection.start();
 ```
 
-Thứ tự phổ biến:
+Common order:
 
-1. Lấy `ConnectionFactory` đã cấu hình broker URL, credential, TLS/failover.
-2. `createConnection()` (hoặc `createConnection(user, password)`) tạo đối tượng connection.
-3. Nếu cần `clientID` cho mô hình subscription phù hợp, đặt ở giai đoạn hợp lệ theo JMS/provider, **trước khi bắt đầu dùng connection theo cách giới hạn việc thay clientID**.
-4. Tạo `Session`, tạo producer/consumer, gắn `MessageListener` hoặc chuẩn bị synchronous receiver.
-5. `start()` khi muốn bắt đầu nhận.
+1. Obtain a `ConnectionFactory` configured with broker URL, credentials, TLS/failover.
+2. `createConnection()` (or `createConnection(user, password)`) creates the connection object.
+3. If a `clientID` is needed for the subscription model, set it during the valid stage per JMS/provider rules, **before using the connection in ways that forbid changing clientID**.
+4. Create `Session`, create producers/consumers, attach `MessageListener` or prepare synchronous receiver.
+5. Call `start()` when ready to begin receiving.
 
-Thực tế client provider có thể xác thực và kết nối socket sớm hoặc muộn khác nhau. Lỗi broker URL, credential và TLS có thể được phát hiện ở `createConnection()` hoặc khi thao tác kế tiếp; chương trình phải xử lý `JMSException` ở các điểm liên quan.
+In practice, client providers may authenticate and open sockets earlier or later. Broker URL, credential, and TLS errors may surface at `createConnection()` or on subsequent operations; the program must handle `JMSException` at the relevant points.
 
-### 3.2. Tạo consumer trước `start()` thường có ích
+### 3.2. Creating consumers before `start()` is often helpful
 
-Với một **non-durable topic subscriber**, message chỉ được giao theo thời điểm subscription tồn tại và quy tắc broker. Thiết lập subscriber/listener trước `start()` giúp tránh bật delivery quá sớm khi handler chưa sẵn sàng:
+For a **non-durable topic subscriber**, messages are delivered only according to when the subscription exists and broker rules. Setting up subscribers/listeners before `start()` prevents enabling delivery prematurely before handlers are ready:
 
 ```java
 Connection connection = factory.createConnection();
@@ -125,29 +125,29 @@ try {
     MessageConsumer consumer = session.createConsumer(events);
 
     consumer.setMessageListener(message -> {
-        // Handler đã đăng ký trước khi connection bắt đầu delivery.
-        System.out.println("Nhận: " + message);
+        // Handler registered before connection starts delivery.
+        System.out.println("Received: " + message);
     });
 
     connection.start();
 
-    // Ứng dụng tiếp tục phục vụ; vòng đời do thành phần sở hữu quản lý.
+    // Application continues serving; lifecycle managed by owning component.
 } finally {
     connection.close();
 }
 ```
 
-Ví dụ chỉ minh họa **thứ tự gọi API**: code thực tế phải giữ connection tồn tại trong suốt thời gian listener cần phục vụ. Khối `finally` chạy ngay sau thân `try` sẽ đóng connection; không sao chép nguyên ví dụ này rồi kỳ vọng listener chạy mãi. Với Spring hoặc Jakarta EE, framework thường quản lý vòng đời listener container và connection.
+This example only illustrates **API call ordering**: real code must keep the connection open for as long as the listener needs to serve. A `finally` block executing right after the `try` body will close the connection; do not copy this snippet verbatim expecting the listener to run forever. With Spring or Jakarta EE, the framework typically manages listener container and connection lifecycles.
 
-### 3.3. Đừng nhầm `createQueue()` với tạo physical queue trên broker
+### 3.3. Do not confuse `createQueue()` with creating a physical queue on the broker
 
-`session.createQueue("orders.tasks")` trước hết tạo **đối tượng destination của JMS**. Queue vật lý có sẵn, được auto-create hoặc bị từ chối tùy broker/configuration/quyền. `Connection.start()` không thay thế bước cấp quyền hay tạo queue trên Artemis.
+`session.createQueue("orders.tasks")` primarily creates a **JMS destination object**. Whether the physical queue already exists, is auto-created, or is rejected depends on the broker/configuration/permissions. `Connection.start()` does not substitute for granting permissions or creating queues on Artemis.
 
-Nếu muốn học riêng lifecycle mà không cần đặt trước queue cố định, có thể dùng `TemporaryQueue` của JMS trong **lab** (ví dụ đầy đủ ở phần 7). Đây là queue tạm gắn với connection, sẽ mất khi connection bị đóng; không dùng nó để đánh giá lưu giữ message qua restart broker.
+If you want to experiment with lifecycle alone without predefining permanent queues, you can use a JMS `TemporaryQueue` in a **lab** (full example in section 7). This is a temporary queue tied to the connection that disappears when the connection closes; do not use it to evaluate message retention across broker restarts.
 
-## 4. `start()`: bật delivery, không phải điều kiện để producer gửi
+## 4. `start()`: enables delivery, not a prerequisite for producers to send
 
-### 4.1. Producer có thể gửi khi connection vẫn stopped
+### 4.1. Producers can send while the connection is still stopped
 
 ```java
 Connection connection = factory.createConnection();
@@ -161,118 +161,118 @@ try {
 
     producer.send(session.createTextMessage("order-1001"));
 
-    // Connection đang stopped: consumer chưa nhận delivery.
-    Message beforeStart = consumer.receiveNoWait();  // dự kiến null
+    // Connection is stopped: consumer does not receive delivery yet.
+    Message beforeStart = consumer.receiveNoWait();  // expected null
 
     connection.start();
 
-    Message afterStart = consumer.receive(5_000);    // có thể nhận message
+    Message afterStart = consumer.receive(5_000);    // can receive message
 } finally {
     connection.close();
 }
 ```
 
-**Vì sao đúng?** Trong JMS, `start/stop` quản lý **message delivery tới client consumer**, không điều khiển quyền phát của producer. `send()` còn chịu ảnh hưởng của destination, broker persistence, transaction, flow control và mạng; nhưng việc connection đang stopped **không phải lệnh cấm producer**.
+**Why is this valid?** In JMS, `start/stop` manages **message delivery to client consumers**, not producer send capability. `send()` is still subject to destination, broker persistence, transactions, flow control, and networking; however, a stopped connection **does not forbid producers from sending**.
 
-`receiveNoWait()` trên connection stopped trả về `null`. Với `receive(timeout)`, không nên suy luận timeout là lỗi mạng nếu chưa gọi `start()`. Với `receive()` vô hạn, việc quên `start()` có thể khiến thread chờ rất lâu; các ứng dụng sản xuất nên có timeout, log lifecycle và khả năng shutdown.
+`receiveNoWait()` on a stopped connection returns `null`. With `receive(timeout)`, do not conclude a timeout is a network error if you forgot to call `start()`. With an unbounded `receive()`, forgetting `start()` can block the thread indefinitely; production applications should have timeouts, lifecycle logging, and shutdown support.
 
-### 4.2. Phân biệt bật delivery và acknowledgment
+### 4.2. Distinguish enabling delivery from acknowledgment
 
-`start()` **không** có nghĩa “commit” hoặc “acknowledge” một message:
+`start()` does **not** mean "commit" or "acknowledge" a message:
 
-- `AUTO_ACKNOWLEDGE`: provider ack theo quy tắc JMS khi `receive` thành công hoặc listener xử lý xong.
-- `CLIENT_ACKNOWLEDGE`: ứng dụng gọi `message.acknowledge()`; chú ý phạm vi acknowledgment theo session.
-- `SESSION_TRANSACTED`: consumer commit hoặc rollback session. `start()` không commit, `stop()` không rollback.
-- Với message đang ở trạng thái delivered/unacknowledged, việc tạm dừng rồi tiếp tục không thay thế logic xử lý idempotent.
+- `AUTO_ACKNOWLEDGE`: provider ACKs per JMS rules when `receive` succeeds or listener returns normally.
+- `CLIENT_ACKNOWLEDGE`: application calls `message.acknowledge()`; watch out for session-wide acknowledgment scope.
+- `SESSION_TRANSACTED`: consumer commits or rolls back the session. `start()` does not commit, and `stop()` does not roll back.
+- For messages already in delivered/unacknowledged state, pausing and resuming does not replace idempotent processing logic.
 
-Một số message có thể đã nằm trong **prefetch/client buffer** khi provider tạm dừng delivery. Điều quan trọng theo API là nó **không được giao mới cho consumer ở trạng thái stopped**, còn thời điểm broker chuyển byte, trừ credit hay dự trữ message phụ thuộc provider.
+Some messages may already sit in a **prefetch/client buffer** when the provider pauses delivery. What matters by API contract is that they **are not newly delivered to the consumer while stopped**, while the exact timing of broker byte transfers, credit deductions, or message buffering is provider-dependent.
 
-### 4.3. Đừng dùng `start()` làm cơ chế khắc phục mọi lỗi
+### 4.3. Do not treat `start()` as a cure-all for every failure
 
-Nếu `start()` đã gọi nhưng không nhận message, hãy phân biệt:
+If `start()` was called yet no messages arrive, check separately:
 
-- Destination sai tên hoặc queue khác địa chỉ/routing dự kiến.
-- Consumer chưa tạo, thiếu quyền read/consume.
-- Topic non-durable tạo sau khi message đã được gửi.
-- Message selector không khớp.
-- Queue còn message nhưng đã bị worker khác nhận hoặc đang inflight.
-- Transaction chưa commit, message đã hết hạn, DLQ hoặc broker đang failover.
-- Broker connection mất, client đang reconnect.
+- Wrong destination name or queue has a different address/routing than expected.
+- Consumer not created or lacks read/consume permissions.
+- Non-durable topic created after the message was already sent.
+- Message selector does not match.
+- Queue had messages, but another worker took them or they are in-flight.
+- Uncommitted transaction, expired message, DLQ, or broker failover.
+- Broker connection lost and client is reconnecting.
 
-`start()` chỉ mở cửa delivery ở **connection này**; các điều kiện trên vẫn phải được kiểm tra riêng.
+`start()` only opens the delivery gate on **this connection**; all the conditions above still require individual verification.
 
-## 5. `stop()`: tạm dừng delivery có kiểm soát
+## 5. `stop()`: controlled pause of delivery
 
-### 5.1. Điều gì vẫn tồn tại sau `stop()`?
+### 5.1. What remains intact after `stop()`?
 
 ```java
 connection.start();
-// Consumer đang nhận bình thường.
+// Consumer is receiving normally.
 
 connection.stop();
-// Connection, Session, MessageProducer, MessageConsumer vẫn là tài nguyên sống.
+// Connection, Session, MessageProducer, MessageConsumer remain live resources.
 
 producer.send(session.createTextMessage("sent-while-stopped"));
-// Producer vẫn được phép gửi.
+// Producer is still permitted to send.
 
 connection.start();
-// Consumer tiếp tục nhận theo quy tắc JMS/broker.
+// Consumer resumes receiving per JMS/broker rules.
 ```
 
-`stop()` **không**:
+`stop()` does **not**:
 
-- Đóng TCP connection theo hợp đồng API.
-- Xóa queue/topic trên broker.
-- Hủy durable subscription.
-- Unsubscribe non-durable consumer (consumer vẫn đang tồn tại trên connection).
-- Tự động commit/rollback transaction.
-- Thu hồi mọi message đã prefetch hoặc đang được xử lý.
-- Tạm dừng tất cả producer khác kết nối cùng broker.
+- Close the TCP connection per the API contract.
+- Delete queues/topics on the broker.
+- Cancel durable subscriptions.
+- Unsubscribe non-durable consumers (the consumer still exists on the connection).
+- Automatically commit/roll back transactions.
+- Reclaim every prefetched or in-progress message immediately.
+- Pause all other producers connected to the same broker.
 
-Nó hữu ích để tạo một **ranh giới tạm ngưng giao message** ở cấp client connection, ví dụ bảo trì một nhóm consumer, phối hợp shutdown hoặc tạm dừng kiểm thử.
+It is useful for establishing a **controlled pause boundary for message delivery** at the client connection level—for example, maintaining a group of consumers, coordinating shutdown, or pausing during tests.
 
-### 5.2. Điều quan trọng với `MessageListener` đang chạy
+### 5.2. Crucial behavior with an active `MessageListener`
 
-JMS yêu cầu `stop()` **không trả về trước khi các listener delivery đang thực thi kết thúc**. Hình dung:
+JMS requires `stop()` **not to return before currently executing listener deliveries finish**. Visualize:
 
 ```text
-Thread provider:  onMessage(M1) -----------------> return
-Thread quản lý:          stop() ------------------> return
-                        | chờ M1 kết thúc |
-Sau khi stop trả về: không bắt đầu thêm delivery mới trên connection.
+Provider thread:   onMessage(M1) -----------------> return
+Management thread:        stop() ------------------> return
+                         | waits for M1 to finish |
+After stop returns: no new deliveries start on the connection.
 ```
 
-Điều này không tự giải quyết bài toán transaction:
+This does not automatically solve transaction boundaries:
 
-- Listener dùng `AUTO_ACKNOWLEDGE` thường chỉ ack sau khi trả về thành công.
-- Listener dùng session transacted vẫn cần `commit()`/`rollback()` hợp lệ.
-- Nếu listener đang đợi API/DB vô hạn, `stop()` có thể **chờ lâu**; cần thiết kế timeout/interrupt/giới hạn thời gian handler phù hợp với mô hình thực thi.
-- Không gọi `connection.stop()` ngay bên trong `onMessage()` của một listener trên cùng connection: thao tác này cần chờ chính listener đang chạy và bị JMS cấm/đẩy vào tình huống lỗi hoặc deadlock tùy provider. Hãy gửi tín hiệu ra **thread sở hữu lifecycle** để dừng.
+- A listener using `AUTO_ACKNOWLEDGE` typically ACKs only after returning normally.
+- A listener using a transacted session still needs valid `commit()`/`rollback()`.
+- If a listener waits indefinitely on an API/DB call, `stop()` can **block for a long time**; design timeouts/interrupts/handler execution limits suited to the runtime model.
+- Do not call `connection.stop()` directly inside `onMessage()` of a listener on the same connection: the operation must wait for that very running listener to finish and is prohibited by JMS / causes an error or deadlock depending on the provider. Instead, signal the **lifecycle-owning thread** to stop.
 
-**Cũng không dùng `close()` trực tiếp trong `onMessage()` để tự hủy connection**. Tách logic xử lý message khỏi controller quản lý vòng đời để tránh xung đột callback/cleanup.
+**Similarly, do not call `close()` directly inside `onMessage()` to tear down its own connection.** Separate message-processing logic from the lifecycle controller to avoid callback/cleanup deadlocks.
 
-### 5.3. Mẫu dừng listener an toàn
+### 5.3. Safe pattern for stopping listeners
 
-Một mẫu quản lý trong Java SE:
+A management pattern in Java SE:
 
 ```text
-1. Đánh dấu ứng dụng đang shutdown, ngừng nhận công việc mới từ bên ngoài.
-2. Thread quản lý gọi connection.stop().
-3. Đợi stop() hoàn tất: không còn onMessage nào đang chạy.
-4. Hoàn tất/kiểm tra trạng thái transaction, commit/rollback khi cần.
-5. Đóng consumer/session và cuối cùng connection.close().
-6. Dừng executor, giải phóng tài nguyên ứng dụng.
+1. Mark application as shutting down, stop accepting new external work.
+2. Management thread calls connection.stop().
+3. Wait for stop() to complete: no onMessage invocations remain active.
+4. Complete/verify transaction state, commit/rollback as needed.
+5. Close consumer/session and finally connection.close().
+6. Shut down executors and release application resources.
 ```
 
-Nếu đang dùng session transacted với nhiều message trong một transaction, cần cân nhắc điểm commit **trước khi** shutdown. `stop()` không ngắt một listener đang chạy để tự rollback thay bạn.
+If using a transacted session with multiple messages in one transaction, consider commit points **before** shutdown. `stop()` does not interrupt a running listener to auto-rollback on your behalf.
 
-**Điều kiện cạnh tranh:** Nếu một thread gọi `stop()` đồng thời thread khác đang `start()` hoặc `close()`, kết quả dễ khó dự đoán ở mức ứng dụng. Có **một lifecycle owner** điều phối các chuyển trạng thái, và cho các handler gửi tín hiệu yêu cầu dừng thay vì tự điều khiển connection.
+**Race condition:** If one thread calls `stop()` concurrently with another thread calling `start()` or `close()`, application-level outcomes become unpredictable. Have **a single lifecycle owner** coordinate state transitions, and let handlers emit stop-request signals rather than manipulating the connection directly.
 
-## 6. `close()`: kết thúc vòng đời và xử lý tài nguyên
+## 6. `close()`: ending lifecycle and cleaning up resources
 
-### 6.1. `close()` đóng những gì?
+### 6.1. What does `close()` close?
 
-Một `Connection` sở hữu các `Session`; mỗi session sở hữu producer, consumer và tài nguyên liên quan. Gọi `connection.close()` giải phóng **tài nguyên JMS thuộc connection** (kể cả session/consumer chưa gọi `close()` riêng).
+A `Connection` owns its `Session`s; each session owns producers, consumers, and related resources. Calling `connection.close()` releases **JMS resources belonging to the connection** (including sessions/consumers not individually closed).
 
 ```java
 Connection connection = factory.createConnection();
@@ -283,37 +283,37 @@ try {
             session.createConsumer(session.createQueue("orders.tasks"));
 
     connection.start();
-    // Sử dụng connection...
+    // Use connection...
 } finally {
     connection.close();
 }
 ```
 
-Dù đóng trực tiếp connection là đủ để giải phóng các JMS object con, việc đóng từng producer/consumer/session có thể cần thiết để **chủ động giải phóng theo phạm vi ngắn hơn** khi connection vẫn còn phục vụ các session khác.
+Although closing the connection directly suffices to release child JMS objects, closing individual producers/consumers/sessions can be necessary to **proactively release resources on a shorter scope** while the connection still serves other sessions.
 
-Theo JMS, gọi `close()` trên connection đã đóng nên không tạo ra một connection mới. Nhưng **không** được dùng connection đã đóng để gọi `start()` hoặc khởi tạo lại session. Sau khi đóng, tạo một connection mới từ factory.
+Per JMS, calling `close()` on an already closed connection should be a no-op (not creating a new connection). However, you **must not** use a closed connection to call `start()` or create new sessions. Once closed, create a new connection from the factory.
 
-### 6.2. Tác động đến subscription và message
+### 6.2. Impact on subscriptions and messages
 
-| Tài nguyên/trạng thái | Khi đóng connection |
+| Resource/state | When closing connection |
 | --- | --- |
-| TCP, session, producer, consumer thuộc connection | Được giải phóng/đóng theo provider |
-| **TemporaryQueue/TemporaryTopic** tạo trên connection | Bị xóa theo vòng đời của connection |
-| Consumer **non-durable topic** | Subscription của consumer không còn hoạt động; message đến sau đó không dành cho consumer vừa đóng |
-| **Durable topic subscription** | Vẫn tồn tại cho tới khi được unsubscribe đúng quy tắc; queue/backlog chịu cấu hình retention/persistence |
-| Queue **durable, vật lý** | Không tự bị xóa chỉ vì client đóng connection |
-| Message đã được ack/commit thành công | Không “un-ack” hoặc rollback do gọi close sau đó |
-| Transaction còn mở/chưa commit | Không được dựa vào `close()` để commit; message chưa commit có thể được rollback/redeliver theo provider/contract |
+| TCP, session, producer, consumer belonging to connection | Released/closed per provider |
+| **TemporaryQueue/TemporaryTopic** created on connection | Deleted per the connection's lifecycle |
+| **Non-durable topic** consumer | Consumer's subscription is no longer active; later messages are not held for the closed consumer |
+| **Durable topic subscription** | Remains intact until properly unsubscribed; queue/backlog follows retention/persistence configuration |
+| **Durable, physical** queue | Not automatically deleted just because a client closes its connection |
+| Successfully acked/committed messages | Not "un-acked" or rolled back by calling close afterward |
+| Open/uncommitted transactions | Must not rely on `close()` to commit; uncommitted messages may be rolled back/redelivered per provider/contract |
 
-**Ranh giới quan trọng:** `close()` của **JMS connection** không tương đương “xóa queue”, “xóa durable subscription”, “xóa message trên broker” hay “tắt broker”.
+**Important boundary:** `close()` on a **JMS connection** does not equal "delete queue," "delete durable subscription," "delete messages on broker," or "shut down broker."
 
-### 6.3. Khi nào `close()` có thể chặn thread?
+### 6.3. When can `close()` block a thread?
 
-Giống `stop()`, `close()` cần điều phối việc giao message đang diễn ra và thu hồi tài nguyên. Nếu một listener chạy lâu, cleanup có thể không hoàn tất ngay; nếu provider đang failover hoặc network đang lỗi, thời gian close cũng phụ thuộc cấu hình timeout và phiên bản client.
+Like `stop()`, `close()` must coordinate in-progress message deliveries and reclaim resources. If a listener runs long, cleanup may not complete immediately; if the provider is failing over or the network is broken, close duration also depends on configured timeouts and client version.
 
-Đừng gọi close trên UI thread hoặc thread yêu cầu có SLA rất ngắn rồi giả định luôn kết thúc tức thì. Thiết kế **thời hạn shutdown**, hạn xử lý mỗi message và giám sát trạng thái các listener; tránh tắt tiến trình đột ngột ngay sau lệnh close khi còn transaction chưa xử lý.
+Do not call close on a UI thread or a request thread with a tight SLA assuming it always finishes instantaneously. Design a **shutdown deadline**, per-message processing bounds, and listener state monitoring; avoid forcefully killing the process immediately after close while transactions remain unprocessed.
 
-### 6.4. Ví dụ xử lý lỗi và đóng trong `finally`
+### 6.4. Error handling and closing in `finally`
 
 ```java
 Connection connection = null;
@@ -328,28 +328,28 @@ try {
 
     Message message = consumer.receive(5_000);
     if (message != null) {
-        // Xử lý nghiệp vụ / ghi nhận event ID.
+        // Business processing / record event ID.
     }
 } catch (JMSException ex) {
-    // Phân biệt broker/network/auth/transaction theo mã và linked exception.
+    // Distinguish broker/network/auth/transaction by code and linked exception.
     throw ex;
 } finally {
     if (connection != null) {
         try {
             connection.close();
         } catch (JMSException closeError) {
-            // Log cùng ngữ cảnh; tránh che mất lỗi nghiệp vụ ban đầu.
-            System.err.println("Không đóng được connection: " + closeError);
+            // Log with context; avoid masking the original business error.
+            System.err.println("Failed to close connection: " + closeError);
         }
     }
 }
 ```
 
-Với code sử dụng JMS 2.0, `Connection` cũng hỗ trợ `AutoCloseable` và có thể dùng `try-with-resources`. Trong Java SE hoặc thư viện tự quản lý connection, cách này giảm nguy cơ rò rỉ; trong container/framework, **người sở hữu connection** phải là nơi quyết định đóng nó.
+With JMS 2.0 code, `Connection` also implements `AutoCloseable` and works with `try-with-resources`. In Java SE or self-managed connection libraries, this reduces leak risk; in containers/frameworks, **the connection owner** must be the one deciding when to close it.
 
-## 7. Bài chạy được trên Artemis: kiểm chứng tuần tự create → start → stop → start → close
+## 7. Runnable Artemis lab: sequentially verifying create → start → stop → start → close
 
-Đây là bài lab tập trung đúng **vòng đời kết nối**, không đo throughput hay HA. Dùng **Apache ActiveMQ Artemis** hỗ trợ JMS 2.0 qua `javax.jms`. Ví dụ dependency sau tương thích mô hình client `artemis-jms-client` của Artemis 2.50.0; chọn phiên bản broker/client đã kiểm tra trong dự án nếu thay đổi.
+This lab focuses strictly on **connection lifecycle**, not throughput or HA. It uses **Apache ActiveMQ Artemis** supporting JMS 2.0 via `javax.jms`. The dependency example below matches the `artemis-jms-client` model of Artemis 2.50.0; select the broker/client versions verified in your project if changing them.
 
 ### 7.1. Maven dependency
 
@@ -367,11 +367,11 @@ Với code sử dụng JMS 2.0, `Connection` cũng hỗ trợ `AutoCloseable` v�
 </dependencies>
 ```
 
-Artemis client **gói `org.apache.activemq.artemis.jms.client`** dùng Artemis **Core wire protocol** phía dưới. Từ Artemis 2.50.0, Maven groupId chính thức của Artemis chuyển sang `org.apache.artemis`; với bản cũ kiểm tra lại dependency và API tương ứng. Ví dụ này dùng `javax.jms`; dự án `jakarta.jms` phải chọn `artemis-jakarta-client` và đổi toàn bộ import.
+The Artemis client **package `org.apache.activemq.artemis.jms.client`** uses the Artemis **Core wire protocol** underneath. Starting with Artemis 2.50.0, the official Maven groupId of Artemis moved to `org.apache.artemis`; for older versions, verify the corresponding dependency and API. This example uses `javax.jms`; `jakarta.jms` projects must choose `artemis-jakarta-client` and update all imports.
 
-Broker lab cần listener Core tại `tcp://localhost:61616`, cho phép kết nối và tạo temporary destination. Nếu broker yêu cầu xác thực, thay `createConnection()` bằng `createConnection(username, password)`; lấy credential từ nguồn cấu hình an toàn thay vì hard-code.
+The lab broker needs a Core listener at `tcp://localhost:61616` allowing connections and temporary destination creation. If the broker requires authentication, replace `createConnection()` with `createConnection(username, password)`; retrieve credentials from a secure config source rather than hard-coding.
 
-### 7.2. Java hoàn chỉnh
+### 7.2. Complete Java program
 
 ```java
 import javax.jms.Connection;
@@ -409,51 +409,51 @@ public final class ConnectionLifecycleProbe {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(brokerUrl);
 
-        // (1) createConnection(): connection ban đầu ở trạng thái stopped.
+        // (1) createConnection(): connection starts in stopped state.
         Connection connection = factory.createConnection();
         System.out.println("1. Connection created; delivery stopped");
 
         try {
-            // Mọi thao tác đều nằm trên main thread: một Session tuần tự.
+            // All operations on main thread: single sequential Session.
             Session session = connection.createSession(
                     false, Session.AUTO_ACKNOWLEDGE);
 
-            // Temp queue cô lập với các lần test khác; tự mất khi close().
+            // Temp queue isolated from other tests; removed on close().
             TemporaryQueue queue = session.createTemporaryQueue();
             MessageProducer producer = session.createProducer(queue);
             MessageConsumer consumer = session.createConsumer(queue);
 
-            // (2) Chưa start: producer vẫn có thể gửi.
+            // (2) Before start: producer can still send.
             producer.send(session.createTextMessage("M1"));
             require(consumer.receiveNoWait() == null,
                     "Stopped connection unexpectedly delivered M1");
             System.out.println("2. Sent M1, no consumer delivery before start");
 
-            // (3) start: cho phép nhận M1.
+            // (3) start: allows receiving M1.
             connection.start();
             Message first = consumer.receive(5_000);
             require(first != null, "Timed out waiting for M1");
             require("M1".equals(body(first)), "Wrong message: M1");
             System.out.println("3. Started -> received M1");
 
-            // (4) stop: tạm dừng nhận; producer vẫn gửi được.
+            // (4) stop: pauses receiving; producer can still send.
             connection.stop();
             producer.send(session.createTextMessage("M2"));
             require(consumer.receiveNoWait() == null,
                     "Stopped connection unexpectedly delivered M2");
             System.out.println("4. Stopped -> M2 sent, not delivered");
 
-            // (5) start lần nữa: nhận M2.
+            // (5) start again: receive M2.
             connection.start();
             Message second = consumer.receive(5_000);
             require(second != null, "Timed out waiting for M2");
             require("M2".equals(body(second)), "Wrong message: M2");
             System.out.println("5. Restarted delivery -> received M2");
 
-            // Không bắt buộc stop trước close; ở đây làm rõ trạng thái.
+            // stop before close is not mandatory; shown here to clarify state.
             connection.stop();
         } finally {
-            // (6) close kết thúc vòng đời, đóng session/consumer/temporary queue.
+            // (6) close ends lifecycle, closing session/consumer/temporary queue.
             connection.close();
             System.out.println("6. Connection closed");
         }
@@ -463,7 +463,7 @@ public final class ConnectionLifecycleProbe {
 }
 ```
 
-**Kết quả kỳ vọng:**
+**Expected output:**
 
 ```text
 1. Connection created; delivery stopped
@@ -475,25 +475,25 @@ public final class ConnectionLifecycleProbe {
 PASS: create/start/stop/start/close
 ```
 
-Điểm có thể kiểm chứng: **producer gửi thành công M1/M2 trong lúc connection stopped**, nhưng `receiveNoWait()` chưa giao chúng cho consumer; sau `start()`, `receive(5000)` nhận được. Queue tạm chỉ tồn tại trong vòng đời connection nên phép thử không đụng dữ liệu nghiệp vụ.
+Verifiable takeaway: **the producer successfully sent M1/M2 while the connection was stopped**, yet `receiveNoWait()` did not deliver them to the consumer; after `start()`, `receive(5000)` received them. The temporary queue exists only for the connection's lifetime, so the test touches no business data.
 
-**Lưu ý kiểm chứng:** Ví dụ giả định không có lỗi kết nối/bảo mật và broker cho phép temporary destination. Một message có thể được broker chuyển byte/prefetch ở thời điểm khác với lúc `receive()` trả về; kết quả bài test chứng minh **delivery qua JMS consumer**, không đo frame mạng.
+**Verification caveat:** The example assumes no connection/security errors and that the broker allows temporary destinations. A message may be transferred/prefetched by the broker at a different moment from when `receive()` returns; the test result proves **delivery via the JMS consumer**, not raw network frame timing.
 
-## 8. `JMSContext`: dễ bỏ sót vì mặc định auto-start
+## 8. `JMSContext`: easy to overlook because auto-start is enabled by default
 
-Với JMS 2.0/Jakarta Messaging, `JMSContext` gộp lifecycle của `Connection` và `Session` ở mức API. Đặc biệt, **mặc định `autoStart=true`**: khi tạo consumer, provider sẽ tự động start connection bên dưới.
+With JMS 2.0/Jakarta Messaging, `JMSContext` merges `Connection` and `Session` lifecycles at the API level. Notably, **`autoStart=true` by default**: when creating a consumer, the provider automatically starts the underlying connection.
 
 ```java
 try (JMSContext context = factory.createContext()) {
     Queue queue = context.createQueue("orders.tasks");
     JMSConsumer consumer = context.createConsumer(queue);
-    // Mặc định autoStart=true: có thể đã start delivery tại đây.
+    // Default autoStart=true: delivery may already be started here.
 }
 ```
 
-Vì vậy không được áp kết luận “tạo `JMSContext` rồi `createConsumer()` luôn stopped” như cách dùng `ConnectionFactory.createConnection()` cổ điển.
+Therefore, you must not carry over the conclusion "creating a `JMSContext` and calling `createConsumer()` always leaves it stopped" from the classic `ConnectionFactory.createConnection()` pattern.
 
-### 8.1. Điều khiển lifecycle thủ công với `setAutoStart(false)`
+### 8.1. Manual lifecycle control with `setAutoStart(false)`
 
 ```java
 import javax.jms.JMSConsumer;
@@ -504,46 +504,46 @@ import javax.jms.Queue;
 try (JMSContext context =
              factory.createContext(JMSContext.AUTO_ACKNOWLEDGE)) {
 
-    // Phải đặt trước khi tạo JMSConsumer.
+    // Must be set before creating JMSConsumer.
     context.setAutoStart(false);
 
     Queue queue = context.createQueue("orders.tasks");
     JMSConsumer consumer = context.createConsumer(queue);
 
-    // Có thể chuẩn bị producer/consumer khi delivery chưa được bật.
+    // Can prepare producer/consumer before delivery is enabled.
     context.createProducer().send(queue, "order-1001");
 
     Message beforeStart = consumer.receiveNoWait(); // null
     context.start();
 
-    Message afterStart = consumer.receive(5_000);  // nhận message
-    context.stop();                                // tạm dừng delivery
-}  // close() tự động
+    Message afterStart = consumer.receive(5_000);  // receives message
+    context.stop();                                // pauses delivery
+}  // automatic close()
 ```
 
-`context.setAutoStart(false)` chỉ tắt **cơ chế tự start** khi tạo consumer; không cấm gọi `context.start()` thủ công. Đặt tùy chọn này **sớm**, trước khi tạo consumer, để tránh consumer được cấp delivery ngoài ý muốn.
+`context.setAutoStart(false)` only disables **auto-starting** on consumer creation; it does not forbid calling `context.start()` manually. Set this option **early**, before creating the consumer, to avoid receiving deliveries prematurely.
 
-**Cảnh báo khi thử trong môi trường thật:** Nếu dùng queue chung với worker khác, không thể bảo đảm consumer ví dụ nhận chính message do producer ví dụ gửi. Dùng queue riêng hoặc `TemporaryQueue` để phép thử xác định.
+**Warning when testing in a real environment:** If using a queue shared with other workers, there is no guarantee the example consumer receives the exact message sent by the example producer. Use a dedicated queue or `TemporaryQueue` to keep tests deterministic.
 
-### 8.2. So sánh API cổ điển và Simplified API
+### 8.2. Comparing the Classic API and Simplified API
 
-| Câu hỏi | `Connection` + `Session` (JMS 1.1/2.0) | `JMSContext` (JMS 2.0/Jakarta) |
+| Question | `Connection` + `Session` (JMS 1.1/2.0) | `JMSContext` (JMS 2.0/Jakarta) |
 | --- | --- | --- |
-| Trạng thái nhận sau khi khởi tạo? | `Connection` mặc định **stopped** | Tự động start khi tạo consumer, **mặc định** `autoStart=true` |
-| Muốn chuẩn bị consumer rồi mới nhận? | Tạo consumer trước, gọi `connection.start()` sau | Gọi `context.setAutoStart(false)` **trước** khi tạo consumer; gọi `context.start()` sau |
-| Tạm dừng? | `connection.stop()` | `context.stop()` |
-| Kết thúc? | `connection.close()` (đóng tài nguyên con) | `context.close()` hoặc `try-with-resources` |
-| Có thể dùng chung context/session giữa nhiều worker? | Session có quy tắc sử dụng tuần tự | Vẫn phải tôn trọng quy tắc sử dụng tuần tự của session/context |
+| Receive state after initialization? | `Connection` is **stopped** by default | Auto-starts when creating consumer, **default** `autoStart=true` |
+| Want to prepare consumer before receiving? | Create consumer first, call `connection.start()` later | Call `context.setAutoStart(false)` **before** creating consumer; call `context.start()` later |
+| Pause? | `connection.stop()` | `context.stop()` |
+| Terminate? | `connection.close()` (closes child resources) | `context.close()` or `try-with-resources` |
+| Can context/session be shared across workers? | Session has sequential usage rules | Must still obey session/context sequential usage rules |
 
-Đừng nhầm `autoStart` của JMSContext với **auto-reconnect/failover** của client: một cái quyết định **khi nào bật delivery**, cái kia quyết định **khi nào kết nối lại sau sự cố mạng/broker**.
+Do not confuse `JMSContext`'s `autoStart` with client **auto-reconnect/failover**: one decides **when delivery is enabled**, while the other decides **when to reconnect after network/broker failures**.
 
-## 9. Giao dịch, acknowledgment và redelivery trong lúc stop/close
+## 9. Transactions, acknowledgment, and redelivery during stop/close
 
-Bài này tập trung **vòng đời connection**, nhưng ranh giới ack/transaction là điểm dễ gây mất hoặc nhân đôi hiệu ứng nghiệp vụ nhất.
+This article focuses on **connection lifecycle**, yet the ack/transaction boundary is where losing or duplicating business side effects happens most easily.
 
-### 9.1. `stop()` không commit transaction
+### 9.1. `stop()` does not commit transactions
 
-Với session transacted:
+With a transacted session:
 
 ```java
 Session txSession = connection.createSession(
@@ -557,7 +557,7 @@ Message message = consumer.receive(5_000);
 
 if (message != null) {
     try {
-        // Xử lý nghiệp vụ idempotent trước khi xác nhận JMS.
+        // Idempotent business processing before JMS confirmation.
         processOrder(message);
         txSession.commit();
     } catch (Exception ex) {
@@ -567,82 +567,82 @@ if (message != null) {
 }
 
 connection.stop();
-// Không làm transaction đã commit "mở" lại.
+// Does not "reopen" an already committed transaction.
 ```
 
-`processOrder` ở đây là hàm nghiệp vụ **minh họa**, không thuộc JMS API. Nếu cần transaction đồng nhất với DB thì phải chọn mẫu thiết kế phù hợp (ví dụ outbox, inbox, XA khi được hỗ trợ và có lý do rõ ràng); chỉ dùng `Session.SESSION_TRANSACTED` không tự đưa database vào cùng transaction.
+`processOrder` here is an **illustrative** business method, not part of the JMS API. If consistency with a DB transaction is required, pick an appropriate design pattern (such as outbox, inbox, or XA when supported and clearly justified); `Session.SESSION_TRANSACTED` alone does not include the database in the same transaction.
 
-### 9.2. Nếu lỗi xảy ra ngay khi chuyển trạng thái
+### 9.2. If failure occurs right during a state transition
 
-Xét trình tự:
+Consider the sequence:
 
 ```text
-t0  Consumer nhận message M
-t1  Handler cập nhật database thành công
-t2  Broker/network gián đoạn trước khi ack/commit JMS thành công
-t3  Ứng dụng stop/close hoặc provider reconnect
-t4  Broker có thể redeliver M
+t0  Consumer receives message M
+t1  Handler updates database successfully
+t2  Broker/network interrupted before JMS ack/commit succeeds
+t3  Application stops/closes or provider reconnects
+t4  Broker may redeliver M
 ```
 
-`stop()`/`close()` không bảo đảm nghiệp vụ `M` đã được xử lý đúng một lần. Khi ack/commit chưa chắc chắn, broker có thể giao lại message. Xử lý an toàn cần:
+`stop()`/`close()` does not guarantee business work `M` was processed exactly once. When ack/commit is uncertain, the broker may redeliver the message. Safe handling requires:
 
-- **Idempotency key** ổn định (ví dụ `eventId`, `orderId + version`) và lưu dấu đã xử lý.
-- Transaction/commit rõ ràng; log kết quả ack, rollback và lỗi.
-- Redelivery policy và DLQ để tránh retry vô hạn.
-- Phân biệt **message đã nhận** với **nghiệp vụ đã commit** và **JMS đã ack** trong metrics.
+- A stable **idempotency key** (e.g., `eventId`, `orderId + version`) and persisting processed markers.
+- Explicit transactions/commits; logging ack results, rollbacks, and errors.
+- Redelivery policies and DLQ to prevent infinite retries.
+- Distinguishing **message received** from **business work committed** and **JMS acked** in metrics.
 
-### 9.3. `close()` và message inflight
+### 9.3. `close()` and in-flight messages
 
-Nếu đóng connection khi có message đang xử lý, broker/provider có thể chuyển message chưa ack về trạng thái sẵn sàng giao lại theo chính sách delivery và transaction. Việc đóng không đồng nghĩa “message đã xử lý thành công”; cũng không được tự ý đánh dấu hoàn tất chỉ vì Java đã đi qua `finally`.
+If a connection is closed while messages are being processed, the broker/provider may return un-acked messages to a deliverable state per delivery and transaction policies. Closing does not mean "message processed successfully"; nor may you arbitrarily mark work complete simply because Java passed through `finally`.
 
-Trong ứng dụng cần shutdown êm, nên hoàn thành handler và commit/ack hợp lệ **trước** khi đóng. Nếu buộc phải tắt khẩn cấp, chấp nhận redelivery và dựa vào idempotency thay vì cố suy đoán trạng thái.
+In applications needing graceful shutdown, finish active handlers and complete valid commits/acks **before** closing. If forced to shut down urgently, accept redelivery and rely on idempotency rather than guessing state.
 
-## 10. Lỗi vòng đời thường gặp và cách nhận biết
+## 10. Common lifecycle errors and how to diagnose them
 
-| Hiện tượng | Nguyên nhân dễ gặp | Cách chẩn đoán |
+| Symptom | Likely cause | How to diagnose |
 | --- | --- | --- |
-| `receiveNoWait()` luôn `null` | Chưa gọi `start()`; message không có; selector sai; consumer khác lấy | Log trạng thái connection, queue depth, selector và consumer count |
-| `receive()` chờ mãi | Quên `start()` hoặc không có message | Sử dụng timeout, kiểm tra trước sau `start()` |
-| Listener không được gọi dù đã `setMessageListener` | Connection vẫn stopped hoặc chưa có message | Gọi `start()` từ lifecycle owner; kiểm tra subscribe/destination |
-| Producer gửi được nhưng consumer không nhận | Producer không bị chặn bởi stopped; hoặc sai queue/routing | Xác minh send, `JMSDestination` và trạng thái nhận |
-| `stop()` mất nhiều thời gian | `onMessage` đang chạy và chưa trả về | Trace handler, đo p99 thời gian xử lý, timeout downstream |
-| Gọi `stop()`/`close()` trong `onMessage` gây lỗi hoặc treo | Callback tự cố dừng connection đang giao chính message của nó | Báo tín hiệu cho thread quản lý lifecycle |
-| Message được giao lại sau restart/close | Chưa ack/commit, transaction rollback hoặc kết nối rơi | Kiểm tra `JMSRedelivered`, delivery count, DB idempotency |
-| `IllegalStateException`/`JMSException` khi `start()` lại | Connection đã `close()`, provider đang lỗi hoặc client object không còn hợp lệ | Tạo connection mới; phân tích linked exception |
-| Số connection trên broker tăng mãi | Thiếu `finally`/`close` hoặc lifecycle owner quản lý sai | Theo dõi JMX/console và stack trace tạo connection |
-| `JMSContext` nhận message “quá sớm” | Mặc định `autoStart=true` | `setAutoStart(false)` trước `createConsumer()` |
+| `receiveNoWait()` always returns `null` | `start()` not called; no messages; wrong selector; taken by another consumer | Log connection state, queue depth, selector, and consumer count |
+| `receive()` waits forever | Forgot `start()` or no messages exist | Use timeouts; check before and after `start()` |
+| Listener not called despite `setMessageListener` | Connection still stopped or no messages | Call `start()` from lifecycle owner; verify subscription/destination |
+| Producer sends fine yet consumer receives nothing | Producer is not blocked by stopped state; or wrong queue/routing | Verify send, `JMSDestination`, and receive state |
+| `stop()` takes a long time | `onMessage` is running and has not returned | Trace handler, measure p99 processing time, check downstream timeouts |
+| Calling `stop()`/`close()` in `onMessage` errors or hangs | Callback tries to stop the very connection delivering its message | Signal the lifecycle-managing thread instead |
+| Message redelivered after restart/close | Not acked/committed, transaction rolled back, or connection dropped | Inspect `JMSRedelivered`, delivery count, DB idempotency |
+| `IllegalStateException`/`JMSException` on restarting `start()` | Connection already `close()`d, provider failing, or client object invalid | Create a new connection; inspect linked exception |
+| Broker connection count keeps climbing | Missing `finally`/`close` or broken lifecycle ownership | Monitor JMX/console and stack traces of connection creation |
+| `JMSContext` receives messages "too early" | Default `autoStart=true` | Call `setAutoStart(false)` before `createConsumer()` |
 
-**Chú ý:** `JMSException` có thể chứa `getLinkedException()`. Log nguyên nhân lồng nhau giúp phân biệt lỗi state, authentication, broker failover, TLS và không nên quy mọi lỗi thành “chưa start”.
+**Note:** `JMSException` can contain `getLinkedException()`. Logging the nested cause helps distinguish state errors, authentication, broker failover, and TLS rather than blaming everything on "forgot start."
 
-## 11. Vận hành an toàn trong service, Spring và container
+## 11. Safe operation in services, Spring, and containers
 
-### 11.1. Lifecycle owner rõ ràng
+### 11.1. Clear lifecycle owner
 
-Một service có thể có ba dạng sở hữu tài nguyên:
+A service usually has one of three resource ownership models:
 
-1. **Java SE tự quản:** tạo connection một lần khi start service; tạo session/consumer theo worker; điều khiển `start/stop/close` từ thành phần quản lý; cleanup trong `finally`.
-2. **Spring JMS listener container:** container quản lý connection, session, consumer, start/stop và recovery. Không tự đóng connection mà container đang sử dụng trong một `@JmsListener`; điều khiển vòng đời qua API container/framework.
-3. **Jakarta EE managed JMS/Jakarta Messaging:** connection/context có thể do container quản lý, transaction và vòng đời chịu hạn chế của môi trường. Ưu tiên cơ chế tiêm/managed context thay vì tự gọi start/stop/close tùy ý bên trong component.
+1. **Self-managed Java SE:** create connection once at service startup; create sessions/consumers per worker; control `start/stop/close` from the manager component; clean up in `finally`.
+2. **Spring JMS listener container:** container manages connections, sessions, consumers, start/stop, and recovery. Do not manually close the container's connection inside a `@JmsListener`; control lifecycle via container/framework APIs.
+3. **Jakarta EE managed JMS/Jakarta Messaging:** connection/context may be container-managed, with transactions and lifecycle constrained by the environment. Prefer injection/managed contexts over calling start/stop/close arbitrarily inside components.
 
-### 11.2. Có nên gọi `stop()` trước mọi `close()`?
+### 11.2. Should `stop()` always be called before `close()`?
 
-**Không bắt buộc.** `close()` là thao tác kết thúc vòng đời và cũng phải điều phối delivery đang diễn ra. Gọi `stop()` trước `close()` hữu ích khi ứng dụng muốn **một điểm chặn nhận mới xác định**, sau đó đợi inflight hoàn tất và xử lý cleanup. Nếu connection không có listener đang chạy và tác vụ đã xong, `close()` trực tiếp là đủ.
+**Not mandatory.** `close()` terminates the lifecycle and also coordinates in-progress deliveries. Calling `stop()` before `close()` is useful when the application wants **a deterministic gate against new deliveries**, then waits for in-flight work to finish and handles cleanup. If the connection has no running listeners and tasks are done, calling `close()` directly is sufficient.
 
-Mô hình shutdown tham khảo:
+Reference shutdown pattern:
 
 ```java
 public void shutdown() {
-    Connection current = this.connection; // do lifecycle owner sở hữu
+    Connection current = this.connection; // owned by lifecycle owner
     if (current == null) return;
 
     try {
-        current.stop();   // Tạm dừng consumer delivery và đợi listener.
-        // Xác nhận các transaction/handler đã hoàn tất.
+        current.stop();   // Pause consumer delivery and wait for listeners.
+        // Verify transactions/handlers have finished.
     } catch (JMSException ex) {
         logLifecycleError("stop", ex);
     } finally {
         try {
-            current.close(); // Giải phóng dù stop có lỗi.
+            current.close(); // Release even if stop failed.
         } catch (JMSException ex) {
             logLifecycleError("close", ex);
         } finally {
@@ -652,92 +652,92 @@ public void shutdown() {
 }
 ```
 
-`logLifecycleError` là hàm minh họa của service. Trong hệ thống đa luồng, phải đồng bộ quyền sở hữu để không có thread khác tiếp tục dùng `current` sau khi bắt đầu shutdown.
+`logLifecycleError` is an illustrative service method. In multithreaded systems, synchronize ownership so no other thread continues using `current` after shutdown begins.
 
-### 11.3. Lifecycle connection khác failover/reconnect
+### 11.3. Connection lifecycle vs. failover/reconnect
 
-Nếu broker Artemis bị restart:
+If the Artemis broker restarts:
 
-- Client provider có thể thử reconnect/failover theo URL, connection factory và tham số đã cấu hình.
-- `Connection.start()` **không** có nghĩa “kết nối lại bằng mọi giá”, cũng không thiết lập HA.
-- `Connection.stop()` **không** đóng TCP để kích hoạt cơ chế failover.
-- `Connection.close()` là yêu cầu chủ động **chấm dứt** client connection.
+- Client providers may attempt reconnect/failover per configured URL, connection factory, and parameters.
+- `Connection.start()` does **not** mean "reconnect at all costs," nor does it configure HA.
+- `Connection.stop()` does **not** close TCP to trigger failover.
+- `Connection.close()` is an explicit request to **terminate** the client connection.
 
-Khi muốn kiểm tra HA, phải test failover/reconnect **riêng** với acknowledgement và transaction; không thay thế phép thử bằng vòng `stop/start`.
+To test HA, test failover/reconnect **separately** alongside acknowledgment and transactions; do not substitute a `stop/start` loop for failover testing.
 
-## 12. Bộ kiểm thử chấp nhận trên broker
+## 12. Broker acceptance test suite
 
-Với bài lab phần 7, cần kiểm tra cả hành vi dương và âm:
+For the section 7 lab, verify both positive and negative behaviors:
 
-| ID | Trình tự | Kỳ vọng | Ý nghĩa |
+| ID | Sequence | Expected | Meaning |
 | --- | --- | --- | --- |
-| L1 | `createConnection → createSession → createConsumer → send → receiveNoWait` | `null` | Delivery chưa bật |
-| L2 | Từ L1 gọi `start → receive(timeout)` | Nhận M1 | `start` cho phép delivery |
-| L3 | `stop → send(M2) → receiveNoWait` | `null` | `stop` không cấm producer nhưng ngăn delivery |
-| L4 | Từ L3 gọi `start → receive(timeout)` | Nhận M2 | Có thể tiếp tục cùng connection |
-| L5 | `stop` khi listener đang chạy | `stop` đợi listener trả về | Không cắt ngang một callback đang xử lý |
-| L6 | `close` sau khi dùng xong | Consumer/session/temp queue được dọn; client connection biến mất khỏi broker | Cleanup có tác dụng |
-| L7 | `start` trên connection đã `close` | Không phục hồi connection; xuất hiện lỗi trạng thái theo API/provider | `close` là terminal |
-| L8 | `JMSContext` với `setAutoStart(false)` trước consumer | Không delivery cho tới `context.start()` | Tách autoStart và start thủ công |
-| L9 | `JMSContext` mặc định autoStart | Có thể nhận sau khi consumer được tạo | Tránh nhầm hai API |
-| L10 | Đang xử lý transaction chưa commit rồi đóng/mất kết nối | Có thể redeliver; không coi đã ack | Lifecycle không thay thế transaction |
+| L1 | `createConnection → createSession → createConsumer → send → receiveNoWait` | `null` | Delivery not enabled yet |
+| L2 | From L1 call `start → receive(timeout)` | Receives M1 | `start` enables delivery |
+| L3 | `stop → send(M2) → receiveNoWait` | `null` | `stop` does not block producer yet stops delivery |
+| L4 | From L3 call `start → receive(timeout)` | Receives M2 | Same connection can resume |
+| L5 | `stop` while listener is running | `stop` waits for listener to return | Does not interrupt an active callback |
+| L6 | `close` after use | Consumer/session/temp queue cleaned up; client connection gone from broker | Cleanup works |
+| L7 | `start` on a `close`d connection | Does not recover connection; state error raised per API/provider | `close` is terminal |
+| L8 | `JMSContext` with `setAutoStart(false)` before consumer | No delivery until `context.start()` | Separates autoStart from manual start |
+| L9 | `JMSContext` default autoStart | Can receive right after consumer creation | Avoid confusing the two APIs |
+| L10 | Processing uncommitted transaction then close/disconnect | May redeliver; not considered acked | Lifecycle does not replace transaction |
 
-### 12.1. Quan sát trên Artemis Console/JMX
+### 12.1. Observing on Artemis Console/JMX
 
-Trước/sau mỗi bước, ghi:
+Before and after each step, record:
 
-- Số **connection** còn hoạt động và client ID nếu có.
-- Số **consumer** gắn với queue/temporary queue.
-- `messageCount` và `deliveringCount` của queue nếu broker cho phép quan sát.
-- Ack/commit thành công, rollback và redelivery trong log/metrics.
-- Sau `close()`, connection và temporary destination không còn tồn tại theo chính sách broker.
+- Active **connection** count and client ID if present.
+- **Consumer** count attached to the queue/temporary queue.
+- Queue `messageCount` and `deliveringCount` if observable on the broker.
+- Successful ack/commit, rollback, and redelivery in logs/metrics.
+- After `close()`, connection and temporary destinations no longer exist per broker policy.
 
-Lưu ý: broker metrics có thể phản ánh **prefetch/inflight** trước khi `receive()` của ứng dụng trả về; không dùng duy nhất một con số queue depth để khẳng định `start/stop` đã đúng. Bằng chứng tốt nhất là đối chiếu **thời điểm gọi API** với **message thực nhận** và trạng thái ack.
+Note: broker metrics may reflect **prefetch/inflight** before the application's `receive()` returns; do not rely solely on a queue depth number to prove `start/stop` behaved properly. The best evidence correlates **API call timestamps** with **actual received messages** and ack state.
 
-### 12.2. Tái hiện lỗi có chủ đích
+### 12.2. Deliberately reproducing failures
 
-Thực hiện ba ca trong lab độc lập:
+Run three isolated lab cases:
 
-- Bỏ `connection.start()` ở ví dụ phần 7: M1 vẫn gửi được nhưng consumer không được delivery.
-- Bỏ `setAutoStart(false)` ở ví dụ `JMSContext`: consumer có thể bắt đầu nhận trước khi ứng dụng gọi `context.start()`.
-- Đóng connection trước khi nhận M2, rồi cố gọi `start()` trên connection cũ: không thể tiếp tục; phải tạo connection mới.
+- Remove `connection.start()` in the section 7 example: M1 still sends, yet the consumer receives no delivery.
+- Remove `setAutoStart(false)` in the `JMSContext` example: the consumer may start receiving before the application calls `context.start()`.
+- Close the connection before receiving M2, then try calling `start()` on the old connection: cannot resume; must create a new connection.
 
-Không thử trên queue nghiệp vụ đang có dữ liệu thật. Temporary destination phù hợp để cô lập bài test vòng đời, còn kiểm thử durability nên dùng queue cố định được cấu hình bền vững và message ID riêng.
+Do not test on business queues carrying real data. Temporary destinations suit isolating lifecycle tests, while durability tests should use a dedicated persistent queue and distinct message IDs.
 
-## 13. Checklist cho code review
+## 13. Code review checklist
 
-- [ ] Có **một nơi rõ ràng** sở hữu và đóng connection.
-- [ ] Đã gọi `start()` khi dùng API `Connection` cổ điển để nhận message.
-- [ ] Đã hiểu `JMSContext` mặc định `autoStart=true`; nếu cần trì hoãn delivery thì đặt false trước khi tạo consumer.
-- [ ] Không dùng `stop()` để ngăn producer gửi hoặc để rollback session.
-- [ ] Không gọi `stop()`/`close()` trực tiếp bên trong `onMessage()` trên connection đang giao message.
-- [ ] Dùng `receive(timeout)`/`receiveNoWait()` phù hợp, không tạo vòng chờ vô hạn không có khả năng shutdown.
-- [ ] Có chiến lược ack/transaction và idempotency cho message inflight khi đóng/failover.
-- [ ] `close()` được gọi dù code thất bại; cleanup lỗi không che hoàn toàn lỗi gốc.
-- [ ] Không dùng lại connection/session/consumer sau khi connection đã đóng.
-- [ ] Nếu dùng framework/container quản lý JMS, không tự ý đóng tài nguyên của container.
-- [ ] Có log trạng thái create/start/stop/close và metrics connection/consumer đủ để phát hiện rò rỉ.
+- [ ] There is **one clear owner** responsible for creating and closing the connection.
+- [ ] `start()` is called when using the classic `Connection` API to receive messages.
+- [ ] `JMSContext` default `autoStart=true` is understood; if delaying delivery, set false before creating the consumer.
+- [ ] `stop()` is not used to block producers from sending or to roll back a session.
+- [ ] `stop()`/`close()` are not called directly inside `onMessage()` on the connection delivering the message.
+- [ ] `receive(timeout)`/`receiveNoWait()` are used properly without uninterruptible infinite wait loops.
+- [ ] Ack/transaction and idempotency strategies exist for in-flight messages during close/failover.
+- [ ] `close()` is called even on failure paths; cleanup errors do not completely mask the original error.
+- [ ] Closed connections/sessions/consumers are never reused after closing.
+- [ ] When using framework/container-managed JMS, container-owned resources are never closed manually.
+- [ ] Lifecycle logs for create/start/stop/close and connection/consumer metrics are sufficient to detect leaks.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Vừa gọi `createConnection()` rồi tạo consumer và `receiveNoWait()`, tại sao có thể luôn nhận `null` dù queue có message?
-2. Producer được phép gọi `send()` khi connection đang stopped không? `stop()` làm thay đổi điều gì?
-3. Nếu một connection có ba session/consumer, gọi `stop()` ảnh hưởng những consumer nào?
-4. Vì sao không nên gọi `connection.stop()` ngay từ `onMessage()`?
-5. `stop()` có commit transaction hay tự động trả message chưa ack về queue không?
-6. `close()` có xóa queue durable hoặc durable subscription không?
-7. JMSContext khác mô hình `Connection` cổ điển ở điểm nào khi tạo consumer?
-8. Vì sao đã thấy `connection.close()` trong log vẫn có thể xuất hiện redelivery sau khi service khởi động lại?
+1. Right after calling `createConnection()`, creating a consumer, and calling `receiveNoWait()`, why might it always return `null` even when the queue has messages?
+2. Is a producer allowed to call `send()` while the connection is stopped? What does `stop()` change?
+3. If one connection has three sessions/consumers, which consumers are affected by `stop()`?
+4. Why shouldn't you call `connection.stop()` directly inside `onMessage()`?
+5. Does `stop()` commit transactions or automatically return un-acked messages to the queue?
+6. Does `close()` delete durable queues or durable subscriptions?
+7. How does `JMSContext` differ from the classic `Connection` model when creating a consumer?
+8. Why can redelivery still appear after service restart even though `connection.close()` appears in the logs?
 
-**Định hướng đáp án:** (1) connection mới mặc định stopped; (2) gửi được, stop chỉ tạm dừng giao đến consumer; (3) tất cả consumer thuộc connection; (4) stop chờ listener đang chạy kết thúc; (5) không, commit/ack là cơ chế riêng; (6) không; (7) autoStart mặc định true; (8) còn transaction/ack chưa hoàn tất và kết quả xử lý có thể không chắc chắn.
+**Answer guide:** (1) new connections start stopped by default; (2) yes, stop only pauses delivery to consumers; (3) all consumers belonging to that connection; (4) stop waits for running listeners to finish; (5) no, commit/ack are separate mechanisms; (6) no; (7) `autoStart` defaults to true; (8) incomplete transactions/acks remained and processing outcome may be uncertain.
 
-## 15. Tài liệu đối chiếu
+## 15. Reference documentation
 
-- [Java EE 7 API — javax.jms.Connection](https://docs.oracle.com/javaee/7/api/javax/jms/Connection.html): hợp đồng `start()`, `stop()`, `close()`, cách sử dụng connection.
-- [Java EE 7 API — javax.jms.JMSContext](https://docs.oracle.com/javaee/7/api/javax/jms/JMSContext.html): `autoStart`, `setAutoStart`, `start/stop/close` trong Simplified API.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): định nghĩa trạng thái connection, delivery, session và transaction; chọn edition phù hợp `javax` hoặc `jakarta`.
-- [Apache ActiveMQ Artemis — Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html): chọn JMS/Jakarta client phù hợp phiên bản.
-- [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): tạo connection factory, JMS producer/consumer và kết nối broker.
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): queue/address và routing khi kiểm tra message trên broker.
+- [Java EE 7 API — javax.jms.Connection](https://docs.oracle.com/javaee/7/api/javax/jms/Connection.html): `start()`, `stop()`, `close()` contract and connection usage.
+- [Java EE 7 API — javax.jms.JMSContext](https://docs.oracle.com/javaee/7/api/javax/jms/JMSContext.html): `autoStart`, `setAutoStart`, `start/stop/close` in the Simplified API.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): definitions of connection states, delivery, sessions, and transactions; choose the edition matching `javax` or `jakarta`.
+- [Apache ActiveMQ Artemis — Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html): selecting version-appropriate JMS/Jakarta clients.
+- [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): creating connection factories, JMS producers/consumers, and connecting to the broker.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): queues/addresses and routing when inspecting messages on the broker.
 
-> **Điểm nhớ chính:** `createConnection()` tạo một connection **ban đầu stopped**; `start()` bật nhận message; `stop()` tạm dừng nhận nhưng vẫn giữ tài nguyên và không ngăn producer; `close()` giải phóng connection cùng tài nguyên con. Với `JMSContext`, hãy nhớ **autoStart mặc định true**, nên phải gọi `setAutoStart(false)` trước khi tạo consumer nếu muốn kiểm soát thời điểm bắt đầu nhận.
+> **Key takeaway:** `createConnection()` creates an **initially stopped** connection; `start()` enables message reception; `stop()` pauses reception while preserving resources and without blocking producers; `close()` releases the connection and child resources. With `JMSContext`, remember **`autoStart` defaults to true**, so call `setAutoStart(false)` before creating a consumer if you want to control when reception starts.

@@ -1,48 +1,48 @@
-# Secret không tồn tại, sai mount và sai phiên bản KV
+# Missing Secrets, Wrong Mounts, and KV Version Mismatches
 
-> **Spring Vault — Lỗi và khả năng phục hồi.** Ứng dụng Java truy cập HashiCorp Vault qua `VaultTemplate` hoặc `VaultOperations` có thể nhận `null`, lỗi HTTP `404`, `403` hay exception khi lấy secret. Những biểu hiện đó **không đồng nghĩa** với việc key chưa từng tồn tại. Cần phân biệt **secret không có giá trị để đọc**, **mount secrets engine sai**, **ứng dụng chọn sai KV v1/v2**, **policy thiếu quyền**, **KV v2 version đã bị xóa**, và **sự cố Vault tạm thời**. Bài này hướng dẫn chẩn đoán theo chứng cứ, viết adapter Java có lỗi phân loại, retry có kiểm soát và kiểm thử bằng Vault thật.
+> **Spring Vault — Errors and Resilience.** A Java application accessing HashiCorp Vault via `VaultTemplate` or `VaultOperations` may receive `null`, HTTP `404`, `403`, or an exception when reading a secret. Those symptoms **are not synonymous** with the key never having existed. You must distinguish between **a secret with no readable value**, **the wrong secrets engine mount**, **the application selecting the wrong KV v1/v2 backend**, **missing policy permissions**, **deleted KV v2 versions**, and **temporary Vault outages**. This lesson walks through evidence-based diagnosis, writing a Java adapter with typed error classification, controlled retries, and testing against a real Vault instance.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác mount, key path, KV v1/v2 và raw API route là các khái niệm khác nhau.
-2. Phân biệt secret không tồn tại với `404` do sai endpoint, sai mount, sai engine version hoặc hạn chế tiết lộ quyền.
-3. Kiểm tra phiên bản KV v2 bị soft-delete, destroy hoặc chưa được tạo bằng metadata khi đã được cấp quyền.
-4. Sử dụng `VaultOperations.opsForKeyValue(mount, KeyValueBackend.KV_2)` với đường dẫn **tương đối**, thay vì tự ghép `data/` không nhất quán.
-5. Đưa lỗi Vault về hợp đồng nghiệp vụ: thiếu secret bắt buộc, schema sai, lỗi truy cập, lỗi hạ tầng.
-6. Quyết định trường hợp nào được retry, trường hợp nào phải dừng xử lý (*fail closed*).
-7. Viết các test riêng cho missing key, wrong mount, KV version mismatch, deny ACL, và timeout/5xx.
+1. Explain accurately why mount, key path, KV v1/v2, and raw API routes are distinct concepts.
+2. Distinguish a missing secret from a `404` caused by the wrong endpoint, wrong mount, wrong engine version, or permission masking.
+3. Inspect KV v2 versions that are soft-deleted, destroyed, or not yet created via metadata when authorized.
+4. Use `VaultOperations.opsForKeyValue(mount, KeyValueBackend.KV_2)` with a **relative** path instead of inconsistently concatenating `data/`.
+5. Translate Vault errors into business contracts: missing required secret, invalid schema, access error, infrastructure error.
+6. Decide when retrying is allowed and when execution must halt (*fail closed*).
+7. Write dedicated tests for missing keys, wrong mounts, KV version mismatches, ACL denials, and timeouts/5xx responses.
 
-Ví dụ xuyên suốt: `orders-api` cần đọc `api-key` của cổng thanh toán từ Vault. Mount dự kiến là `secret/`, **KV version 2**, key logic `apps/orders-api/payment`. Bộ khóa minh họa dùng giá trị giả, không có credential thật.
+Running example: `orders-api` needs to read a payment gateway `api-key` from Vault. The expected mount is `secret/`, **KV version 2**, logical key `apps/orders-api/payment`. All example keys use dummy values, with no real credentials.
 
-## 2. Trước khi sửa mã: hiểu bốn tầng địa chỉ
+## 2. Before Changing Code: Understand the Four Addressing Layers
 
-Một request đọc KV có nhiều tầng. Chỉ cần sai một tầng, lỗi có thể trông giống missing secret.
+A KV read request spans multiple layers. A mistake in any single layer can look like a missing secret.
 
-| Tầng | Giá trị mẫu | Ai chịu trách nhiệm |
+| Layer | Sample Value | Who Is Responsible |
 |---|---|---|
-| Vault server | `https://vault.example.internal` | Cấu hình endpoint, TLS, DNS, HA |
-| Vault namespace (nếu sử dụng) | `team-a` | Vault Enterprise/HCP và client configuration |
-| Secrets engine mount | `secret/` | Operator bật KV engine, chỉ định version |
-| Relative key path | `apps/orders-api/payment` | Chủ hợp đồng secret của `orders-api` |
+| Vault server | `https://vault.example.internal` | Endpoint configuration, TLS, DNS, HA |
+| Vault namespace (if used) | `team-a` | Vault Enterprise/HCP and client configuration |
+| Secrets engine mount | `secret/` | Operator enabling the KV engine and specifying its version |
+| Relative key path | `apps/orders-api/payment` | Owner of the `orders-api` secret contract |
 
-Cùng một key logic nhưng raw HTTP route khác nhau:
+The same logical key maps to different raw HTTP routes:
 
-| Engine thực tế ở mount `secret/` | HTTP GET cho secret | Spring Vault typed operation |
+| Actual Engine at Mount `secret/` | HTTP GET for Secret | Spring Vault Typed Operation |
 |---|---|---|
 | KV v1 | `GET /v1/secret/apps/orders-api/payment` | `opsForKeyValue("secret", KV_1).get("apps/orders-api/payment")` |
 | KV v2 | `GET /v1/secret/data/apps/orders-api/payment` | `opsForKeyValue("secret", KV_2).get("apps/orders-api/payment")` |
 
-Segment `data/` là một **thành phần kỹ thuật của KV v2 HTTP API**. Khi gọi typed API, Spring Vault tự ghép segment này. Đừng viết:
+The `data/` segment is a **technical detail of the KV v2 HTTP API**. When calling the typed API, Spring Vault prepends this segment automatically. Do not write:
 
 ```java
-// Sai: đã truyền mount "secret" và KV_2 nhưng lại ghép route thô.
+// Wrong: passed mount "secret" and KV_2, yet still passed the raw route.
 vaultOperations.opsForKeyValue("secret", KeyValueBackend.KV_2)
         .get("secret/data/apps/orders-api/payment");
 ```
 
-Đúng là:
+The right way is:
 
 ```java
 VaultKeyValueOperations kv = vaultOperations.opsForKeyValue(
@@ -51,7 +51,7 @@ VaultKeyValueOperations kv = vaultOperations.opsForKeyValue(
 VaultResponse response = kv.get("apps/orders-api/payment");
 ```
 
-Sơ đồ định tuyến:
+Routing diagram:
 
 ```mermaid
 flowchart LR
@@ -64,24 +64,24 @@ flowchart LR
     F --> G
 ```
 
-Một thư mục `secret/` trong ứng dụng không chứng minh Vault có mount tên đó; một mount tên `kv/` không chứng minh đó là KV v1. Chỉ metadata cấu hình engine thực tế mới xác nhận.
+A folder named `secret/` in the application does not prove Vault has a mount by that name; a mount named `kv/` does not prove it is KV v1. Only the actual engine configuration metadata confirms it.
 
-## 3. KV v1 và KV v2: khác nhau nhiều hơn chữ `data/`
+## 3. KV v1 and KV v2: More Differences Than Just `data/`
 
-Hai chế độ KV đều lưu cặp key/value, nhưng khác đường dẫn, response và vòng đời.
+Both KV modes store key/value pairs, but differ in paths, responses, and lifecycles.
 
-| Thuộc tính | KV v1 | KV v2 |
+| Property | KV v1 | KV v2 |
 |---|---|---|
 | Read route | `<mount>/<key>` | `<mount>/data/<key>` |
-| Response raw | `data` chứa field secret | `data.data` chứa field; `data.metadata` chứa thông tin phiên bản |
-| History/version | Không lưu các version theo mô hình KV v2 | Có lịch sử và retention có giới hạn |
-| CAS | Không có CAS version như KV v2 | Có compare-and-set khi ghi theo version |
-| Soft-delete / undelete | Không có phiên bản để khôi phục kiểu KV v2 | Hỗ trợ soft-delete và undelete phiên bản chưa bị destroy |
-| Metadata/version | Không có endpoint tương ứng KV v2 | `<mount>/metadata/<key>` |
-| Liệt kê key | LIST theo path KV v1 | LIST theo `<mount>/metadata/<prefix>` |
-| Policy đọc | `<mount>/<key>` | `<mount>/data/<key>` |
+| Raw response | `data` contains secret fields | `data.data` contains fields; `data.metadata` contains version info |
+| History/versions | Does not retain versions like KV v2 | Retains version history up to configured limits |
+| CAS | No KV v2 version CAS | Supports compare-and-set on writes by version |
+| Soft-delete / undelete | No versions to restore like KV v2 | Supports soft-delete and undelete for non-destroyed versions |
+| Metadata/version | No KV v2 equivalent endpoint | `<mount>/metadata/<key>` |
+| Listing keys | LIST on KV v1 path | LIST on `<mount>/metadata/<prefix>` |
+| Read policy | `<mount>/<key>` | `<mount>/data/<key>` |
 
-Raw JSON KV v1:
+Raw KV v1 JSON:
 
 ```json
 {
@@ -91,7 +91,7 @@ Raw JSON KV v1:
 }
 ```
 
-Raw JSON KV v2 minh họa:
+Illustrative raw KV v2 JSON:
 
 ```json
 {
@@ -109,65 +109,65 @@ Raw JSON KV v2 minh họa:
 }
 ```
 
-`VaultKeyValueOperations.get(...)` hiểu cấu trúc KV v2 và trả `VaultResponse.getData()` là **map field của secret**. Nếu đã dùng typed API, đừng lấy `data.data` thêm một lần theo raw JSON, vì đó là hai lớp abstraction khác nhau.
+`VaultKeyValueOperations.get(...)` understands KV v2's structure and returns `VaultResponse.getData()` as **the map of secret fields**. When using the typed API, do not unwrap `data.data` a second time as in raw JSON, because those are two different abstraction layers.
 
-## 4. HTTP 404, 403 và `null` nói lên điều gì?
+## 4. What Do HTTP 404, 403, and `null` Tell You?
 
-Không một dấu hiệu đơn lẻ nào bảo đảm secret chưa từng được provision.
+No single symptom guarantees that a secret was never provisioned.
 
-| Dấu hiệu | Các nguyên nhân có thể | Hành động |
+| Symptom | Possible Causes | Action |
 |---|---|---|
-| `kv.get(path) == null` | Không có dữ liệu đọc được ở path/version; một số lỗi 404 có thể được client ánh xạ thành `null` | Xác nhận mount, engine version, ACL rồi mới xem là missing |
-| HTTP `404` | Key không có, route sai, mount sai, KV version mismatch, version đã delete/destroy; Vault có tình huống che trạng thái bằng 404 | Thu chứng cứ cấu hình và version |
-| HTTP `403` | Token/policy không được đọc đường dẫn; endpoint/namespace không đúng quyền | So khớp workload identity và ACL route |
-| HTTP `400` / `405` | Body/route/HTTP method không hợp lệ; backend không hỗ trợ operation | Kiểm tra version và đường dẫn kỹ thuật |
-| HTTP `401` hoặc token invalid | Lỗi auth, expired/revoked token hay session | Kiểm tra auth method và token lifecycle |
-| HTTP `5xx` / timeout | Vault sealed, HA/failover, kết nối, quá tải hoặc downstream | Retry có backoff và giới hạn |
-| HTTP `200` nhưng thiếu field | Secret tồn tại, **schema sai hợp đồng nghiệp vụ** | Dừng luồng phụ thuộc và sửa dữ liệu |
-| Lỗi TLS/x509 | Java không tin server certificate hoặc hostname sai | Sửa TLS trust, không tắt verification |
+| `kv.get(path) == null` | No readable data at that path/version; some 404 errors may be mapped to `null` by the client | Verify mount, engine version, and ACL before treating as missing |
+| HTTP `404` | Missing key, wrong route, wrong mount, KV version mismatch, deleted/destroyed version; Vault can mask state with 404 | Gather configuration and version evidence |
+| HTTP `403` | Token/policy cannot read the path; wrong endpoint/namespace permissions | Match workload identity and ACL route |
+| HTTP `400` / `405` | Invalid body/route/HTTP method; backend does not support the operation | Check version and technical path |
+| HTTP `401` or invalid token | Auth failure, expired/revoked token or session | Check auth method and token lifecycle |
+| HTTP `5xx` / timeout | Vault sealed, HA/failover, connectivity, overload, or downstream | Bounded retry with backoff |
+| HTTP `200` but missing field | Secret exists, **schema violates business contract** | Stop dependent flow and fix data |
+| TLS/x509 error | Java does not trust the server certificate or hostname mismatches | Fix TLS trust; do not disable verification |
 
-HashiCorp mô tả HTTP `404` của Vault là “invalid path” và trong một số tình huống **có thể dùng để tránh lộ trạng thái về resource/quyền**. Vì vậy không viết:
+HashiCorp describes Vault's HTTP `404` as "invalid path" and in some cases **it may be used to avoid disclosing resource or permission state**. Therefore, do not write:
 
 ```java
-// Sai về logic: không thể suy ra dữ liệu chưa từng tồn tại từ mọi 404.
+// Flawed logic: you cannot infer data never existed from every 404.
 // catch (HttpClientErrorException.NotFound e) { createDefaultKey(); }
 ```
 
-Cũng không dùng “thử `secret/` thất bại thì đọc `secret-prod/`” để tự chữa: khi đã xác định workload cần nguồn dữ liệu nào, fallback mount khác có thể đọc nhầm môi trường và vi phạm phân quyền.
+Nor should you self-heal with "if `secret/` fails, try reading `secret-prod/`": once a workload has an assigned data source, falling back to another mount can read the wrong environment and violate isolation boundaries.
 
-## 5. Runbook chẩn đoán theo thứ tự
+## 5. Step-by-Step Diagnostic Runbook
 
 ```mermaid
 flowchart TD
-    A["Read secret thất bại"] --> B["Vault URL + TLS + namespace"]
+    A["Secret read failed"] --> B["Vault URL + TLS + namespace"]
     B --> C["Workload token + auth method"]
-    C --> D["Mount được operator xác nhận"]
-    D --> E["KV_1 hay KV_2 thực tế"]
-    E --> F["Đúng HTTP route và relative path?"]
-    F --> G["Policy read trên đúng route?"]
-    G --> H["Key/version sống, soft-delete, destroy?"]
-    H --> I["Secret JSON đúng schema?"]
-    I --> J{"Transient hay cấu hình/dữ liệu?"}
-    J -->|"Transient"| K["Timeout + retry có giới hạn"]
-    J -->|"Cấu hình/dữ liệu"| L["Fail closed + cảnh báo + sửa nguồn"]
+    C --> D["Operator-confirmed mount"]
+    D --> E["Actual KV_1 or KV_2"]
+    E --> F["Correct HTTP route and relative path?"]
+    F --> G["Read policy on exact route?"]
+    G --> H["Key/version active, soft-deleted, destroyed?"]
+    H --> I["Secret JSON matches schema?"]
+    I --> J{"Transient or config/data?"}
+    J -->|"Transient"| K["Timeout + bounded retry"]
+    J -->|"Config/data"| L["Fail closed + alert + fix source"]
 ```
 
-### Bước 1 — Xác minh Vault address, namespace, identity
+### Step 1 — Verify Vault Address, Namespace, and Identity
 
-Dùng thông tin triển khai đã được phê duyệt để đối chiếu địa chỉ Vault mà Spring Vault thực sự kết nối. Trong Vault Enterprise namespace, cùng tên mount ở hai namespace có thể chỉ hai dữ liệu khác nhau. `vault status` xác nhận server có thể tiếp nhận yêu cầu, nhưng **không chứng minh token runtime có quyền đọc key**.
+Use approved deployment metadata to verify the Vault address Spring Vault actually connects to. In Vault Enterprise namespaces, the same mount name in two namespaces can point to completely different data. `vault status` confirms the server can accept requests, but **does not prove the runtime token has permission to read the key**.
 
-Không đưa `X-Vault-Token`, SecretID, response body hay plaintext secret vào ticket, metrics hoặc log.
+Never place `X-Vault-Token`, SecretID, response bodies, or plaintext secrets into tickets, metrics, or logs.
 
-### Bước 2 — Xác định mount và KV version bằng identity operator
+### Step 2 — Identify Mount and KV Version Using an Operator Identity
 
-Trên Vault lab hoặc môi trường được đội vận hành cấp phép:
+On a lab Vault or an environment authorized by operations:
 
 ```bash
 vault status
 vault secrets list -detailed
 ```
 
-Output minh họa:
+Illustrative output:
 
 ```text
 Path               Type    Options
@@ -176,32 +176,32 @@ secret/            kv      map[version:2]
 legacy-secret/     kv      map[version:1]
 ```
 
-Kiểm tra **path chính xác** và `options.version`. Workload chỉ đọc một secret thường không cần quyền liệt kê mọi mounts. Metadata cấu hình engine là đầu vào tin cậy của deployment, không phải dữ liệu runtime tự đoán từ exception.
+Check the **exact path** and `options.version`. Workloads that only read a single secret usually should not have permission to list all mounts. Engine configuration metadata is a trusted deployment input, not something guessed at runtime from exceptions.
 
-### Bước 3 — Đọc key đúng mount, không tự lắp segment kỹ thuật
+### Step 3 — Read the Key on the Right Mount Without Manually Assembling Technical Segments
 
-CLI sử dụng tham số mount minh bạch:
+The CLI uses explicit mount flags:
 
 ```bash
-# Đọc dữ liệu test tại mount KV v2 đã xác minh.
+# Read test data from the verified KV v2 mount.
 vault kv get -mount=secret apps/orders-api/payment
 
-# Chỉ dành cho KV v2, đọc một version cụ thể khi được cấp quyền.
+# KV v2 only: read a specific version when authorized.
 vault kv get -mount=secret -version=1 apps/orders-api/payment
 ```
 
-Nếu Vault CLI đọc được nhưng Java lỗi, hãy kiểm tra liệu operator CLI đang dùng **identity quyền cao hơn**, namespace khác hoặc CLI đã tự chọn đúng KV API trong khi Java vẫn gắn `KV_1`.
+If Vault CLI succeeds while Java fails, check whether the operator CLI is using a **higher-privileged identity**, a different namespace, or whether the CLI auto-detected the KV API while Java is pinned to `KV_1`.
 
-Raw HTTP route đối chiếu:
+Raw HTTP route comparison:
 
 ```text
 KV v1: GET /v1/secret/apps/orders-api/payment
 KV v2: GET /v1/secret/data/apps/orders-api/payment
 ```
 
-### Bước 4 — Kiểm tra policy cho **đúng** route
+### Step 4 — Check Policies for the **Exact** Route
 
-Policy KV v1 chỉ đọc key:
+KV v1 read-only policy for the key:
 
 ```hcl
 path "secret/apps/orders-api/payment" {
@@ -209,7 +209,7 @@ path "secret/apps/orders-api/payment" {
 }
 ```
 
-Policy KV v2 chỉ đọc data:
+KV v2 read-only policy for data:
 
 ```hcl
 path "secret/data/apps/orders-api/payment" {
@@ -217,7 +217,7 @@ path "secret/data/apps/orders-api/payment" {
 }
 ```
 
-Nếu operator cần kiểm tra version history, đó là quyền **khác**:
+If an operator needs to inspect version history, that is a **separate** permission:
 
 ```hcl
 path "secret/metadata/apps/orders-api/payment" {
@@ -225,52 +225,52 @@ path "secret/metadata/apps/orders-api/payment" {
 }
 ```
 
-Không cấp `list`, `update`, `delete`, `sudo` hoặc quyền read toàn mount cho workload chỉ cần một key. Policy phù hợp trên `secret/apps/...` của KV v1 **không tự động trở thành** policy của KV v2 tại `secret/data/apps/...`.
+Do not grant `list`, `update`, `delete`, `sudo`, or mount-wide read permissions to a workload that only needs one key. A valid KV v1 policy on `secret/apps/...` **does not automatically apply** to KV v2 at `secret/data/apps/...`.
 
-## 6. KV v2: “không đọc được” chưa chắc “chưa từng tồn tại”
+## 6. KV v2: "Unreadable" Does Not Always Mean "Never Existed"
 
-KV v2 lưu lịch sử có giới hạn. Một key có thể có metadata và các version nhưng version mặc định không còn dữ liệu để đọc.
+KV v2 keeps bounded version history. A key can have metadata and versions while the default version no longer has readable data.
 
-| Trạng thái version | Dấu hiệu | Ý nghĩa |
+| Version State | Indicator | Meaning |
 |---|---|---|
-| Key chưa được tạo | Không có dữ liệu/metadata của key | Có thể là lỗi provisioner hoặc path |
-| Có version hoạt động | `destroyed=false` và `deletion_time` trống | Có thể đọc nếu policy cho phép |
-| Soft-deleted | `deletion_time` khác rỗng | Chưa destroy, có thể undelete theo quyền |
-| Destroyed | `destroyed=true` | Dữ liệu của version đã bị phá hủy vĩnh viễn |
-| Metadata key đã xóa | Key cùng toàn bộ history bị xóa | Không thể dùng version API để phục hồi tại key |
-| Version bị retention dọn | Version cũ ngoài giới hạn `max_versions` | Không thể giả định đọc vô hạn version lịch sử |
+| Key never created | No data or metadata for the key | Could be a provisioner or path issue |
+| Active version exists | `destroyed=false` and `deletion_time` empty | Readable if policy permits |
+| Soft-deleted | `deletion_time` non-empty | Not destroyed; can be undeleted with proper permissions |
+| Destroyed | `destroyed=true` | Version data has been permanently destroyed |
+| Key metadata deleted | Key and all history deleted | Version API cannot restore the key |
+| Version pruned by retention | Older version beyond `max_versions` | Cannot assume infinite historical versions |
 
-Raw HTTP cho data và metadata:
+Raw HTTP for data and metadata:
 
 ```text
 GET /v1/secret/data/apps/orders-api/payment
 GET /v1/secret/metadata/apps/orders-api/payment
 ```
 
-API đầu đọc dữ liệu, API sau dành cho metadata, có quyền riêng. Nếu `data` không đọc được, identity vận hành được cấp quyền có thể xem metadata để phân biệt *deleted* và *destroyed*.
+The first API reads data; the second reads metadata under a separate permission. If `data` is unreadable, an authorized operations identity can inspect metadata to distinguish *deleted* from *destroyed*.
 
-**Không để ứng dụng tự undelete chỉ vì một request gặp 404.** Một phiên bản có thể bị delete nhằm cô lập credential bị lộ. Phục hồi hoặc đọc version cũ phải được chủ secret phê duyệt, xác minh version đó còn hợp lệ và không bị thu hồi vì sự cố bảo mật.
+**Do not let the application auto-undelete just because a request got 404.** A version may have been deleted to contain a compromised credential. Restoring or reading an older version must be approved by the secret owner after confirming the version is still valid and not revoked due to a security incident.
 
-## 7. Adapter Spring Vault theo hợp đồng nghiệp vụ
+## 7. A Spring Vault Adapter Built Around Business Contracts
 
-Một provider tốt trả **API key hợp lệ** hoặc **lỗi riêng**. Nó không trả raw `VaultResponse` về controller, và không trộn secret thiếu với network failure.
+A good provider returns a **valid API key** or a **domain-specific error**. It does not leak raw `VaultResponse` to controllers, and it does not conflate missing secrets with network failures.
 
-### 7.1. Hợp đồng provider và exceptions
+### 7.1. Provider Contract and Exceptions
 
 ```java
 // GatewaySecretProvider.java
 public interface GatewaySecretProvider {
 
     /**
-     * Trả API key hiện tại; không trả null.
-     * Thất bại được biểu diễn bằng exception riêng.
+     * Returns the current API key; never returns null.
+     * Failures are represented by dedicated exceptions.
      */
     String currentApiKey();
 }
 ```
 
 ```java
-// Mỗi public class đặt trong file .java riêng.
+// Place each public class in its own .java file.
 public class SecretNotFoundException extends RuntimeException {
     public SecretNotFoundException(String message) {
         super(message);
@@ -290,9 +290,9 @@ public class SecretReadFailureException extends RuntimeException {
 }
 ```
 
-Lỗi `SecretNotFoundException` chỉ mô tả “**required secret không có dữ liệu có thể dùng**” trong phạm vi adapter đã được cấu hình/kiểm chứng. Không dùng lỗi này làm chứng cứ forensic “key chưa từng tồn tại”.
+`SecretNotFoundException` only describes "**a required secret has no usable data**" within the configured and verified adapter scope. Do not treat this exception as forensic proof that "the key never existed".
 
-### 7.2. Đọc KV v2 theo đúng route, kiểm tra schema
+### 7.2. Reading KV v2 via the Right Route and Validating Schema
 
 ```java
 import java.util.Map;
@@ -314,7 +314,7 @@ public final class VaultGatewaySecretProvider
     private final VaultKeyValueOperations kv;
 
     public VaultGatewaySecretProvider(VaultOperations vault) {
-        // Version/mount là hợp đồng deploy được xác minh trước.
+        // Version and mount are pre-verified deployment contracts.
         this.kv = vault.opsForKeyValue(MOUNT, KeyValueBackend.KV_2);
     }
 
@@ -325,8 +325,8 @@ public final class VaultGatewaySecretProvider
         try {
             response = kv.get(KEY);
         } catch (VaultException ex) {
-            // 403, 5xx, mount sai, auth và các lỗi API có thể
-            // nằm trong cause. Không biến hết thành missing secret.
+            // 403, 5xx, wrong mount, auth, and API errors may
+            // appear in the cause. Do not turn everything into a missing secret.
             throw new SecretReadFailureException(
                     "Required Vault configuration is not readable", ex);
         }
@@ -348,13 +348,13 @@ public final class VaultGatewaySecretProvider
 }
 ```
 
-Mẫu sử dụng Java 17+ với pattern matching `instanceof`. Nếu dự án dùng Java cũ, viết lại phần kiểm tra kiểu theo cú pháp Java phù hợp. Cũng cần điều chỉnh nhánh transport exceptions nếu bản Spring Vault và HTTP client thực tế có exception ngoài `VaultException`. Không catch `RuntimeException` chung quanh cả business mapping rồi gán mọi lỗi thành network.
+This sample uses Java 17+ pattern matching `instanceof`. If your project uses an older Java version, rewrite the type check using compatible syntax. Also adjust transport exception handling if your actual Spring Vault and HTTP client versions throw exceptions outside `VaultException`. Do not catch `RuntimeException` broadly around business mapping and classify everything as a network error.
 
-**Không giả định `kv.get(KEY) == null` luôn có một nguyên nhân duy nhất.** Đối với service bắt buộc phải có secret, `null` được biến thành trạng thái *không có giá trị dùng được* trong hợp đồng; việc mount/version/ACL đã đúng là điều kiện cấu hình cần được xác minh riêng.
+**Do not assume `kv.get(KEY) == null` always has one single root cause.** For a service requiring a secret, `null` is translated into *no usable value* in the contract; confirming that mount/version/ACL are correct is a configuration prerequisite verified separately.
 
-### 7.3. Vì sao cần typed API thay raw `VaultOperations.read`?
+### 7.3. Why Prefer the Typed API Over Raw `VaultOperations.read`?
 
-Spring Vault cung cấp:
+Spring Vault provides:
 
 ```java
 VaultKeyValueOperations v1 = vault.opsForKeyValue(
@@ -363,49 +363,49 @@ VaultKeyValueOperations v1 = vault.opsForKeyValue(
 VaultKeyValueOperations v2 = vault.opsForKeyValue(
         "secret", KeyValueBackend.KV_2);
 
-// Cùng relative key path; thư viện tạo raw API route khác nhau.
+// Same relative key path; the library builds different raw API routes.
 VaultResponse old = v1.get("apps/orders-api/payment");
 VaultResponse current = v2.get("apps/orders-api/payment");
 ```
 
-Nếu cần chủ động đọc/ghi version, CAS hoặc metadata của KV v2, cân nhắc `VaultVersionedKeyValueOperations` thay vì buộc nghiệp vụ tự ghép `data/`, `metadata/` và `?version=`.
+If you need to explicitly read/write versions, CAS, or KV v2 metadata, consider `VaultVersionedKeyValueOperations` instead of forcing business code to assemble `data/`, `metadata/`, and `?version=` manually.
 
-### 7.4. Không lộ credential qua log hoặc exception
+### 7.4. Never Leak Credentials via Logs or Exceptions
 
-Tránh:
+Avoid:
 
 ```java
-// Sai: trả thẳng secret ra log hoặc response HTTP.
+// Wrong: exposing secrets directly to logs or HTTP responses.
 // log.info("Vault data={}", response.getData());
 // return ResponseEntity.ok(provider.currentApiKey());
 ```
 
-Giữ log ở mức cấu trúc:
+Keep logging structured:
 
 ```java
 log.warn("Payment secret is unavailable; errorType={}",
         ex.getClass().getSimpleName());
 ```
 
-Trong log nội bộ có thể bổ sung mã lỗi, operation và correlation ID đã được lọc. Không truyền raw response, `Vault token`, API key, stack trace chứa nội dung nhạy cảm hoặc chi tiết HTTP client thẳng đến người dùng cuối.
+Internal logs can include filtered error codes, operations, and correlation IDs. Never pass raw responses, `Vault token`, API keys, stack traces with sensitive contents, or raw HTTP client internals back to end users.
 
-## 8. Phân loại retry: lỗi tạm thời hay lỗi hợp đồng?
+## 8. Retry Classification: Transient Error or Contract Error?
 
-Đọc secret là thao tác về nguyên tắc có thể retry, nhưng chỉ sau khi phân loại nguyên nhân. Retry không làm mount sai trở thành đúng.
+Reading a secret is in principle retryable, but only after classifying the cause. Retrying does not make a wrong mount right.
 
-| Loại sự cố | Retry? | Lý do |
+| Incident Type | Retry? | Reason |
 |---|---|---|
-| Connection reset/timeout thoáng qua | Có, **giới hạn** | Có thể do hạ tầng tạm lỗi |
-| Vault 500/502/503 | Có, backoff và giới hạn tổng thời gian | Server tạm không sẵn sàng |
-| 429 / overload | Theo Retry-After/chính sách, hạn chế đồng loạt | Tránh tạo retry storm |
-| 412 eventual consistency (nếu áp dụng) | Có giới hạn | Dữ liệu có thể chưa đồng bộ |
-| 401/403 | Không retry đọc liên tục | Cần kiểm tra auth/role/policy |
-| 404 / sai KV route / wrong mount | Không retry vô hạn | Cần xác minh cấu hình/vòng đời secret |
-| 400/405 | Không | Thường là request/operation không hợp lệ |
-| Thiếu `api-key`/schema sai | Không | Cần sửa dữ liệu hay contract |
-| TLS hostname/certificate mismatch | Không bypass | Sửa truststore/certificate đúng kênh |
+| Transient connection reset/timeout | Yes, **bounded** | May be a temporary infrastructure glitch |
+| Vault 500/502/503 | Yes, with backoff and total time cap | Server temporarily unavailable |
+| 429 / overload | Honor Retry-After/policy, limit concurrency | Avoid creating a retry storm |
+| 412 eventual consistency (if applicable) | Bounded | Data may not have converged yet |
+| 401/403 | Do not continuously retry reads | Must inspect auth/role/policy |
+| 404 / wrong KV route / wrong mount | Do not retry indefinitely | Must verify config/secret lifecycle |
+| 400/405 | No | Usually an invalid request/operation |
+| Missing `api-key` / invalid schema | No | Data or contract must be fixed |
+| TLS hostname/certificate mismatch | Do not bypass | Fix truststore/certificate through proper channels |
 
-Ví dụ cấu hình khung Resilience4j:
+Skeleton Resilience4j configuration example:
 
 ```yaml
 resilience4j:
@@ -421,36 +421,36 @@ resilience4j:
         failureRateThreshold: 50
 ```
 
-Cấu hình này **chưa đủ** để chạy production: bổ sung predicate xác định lỗi transient theo exception/status code, giới hạn deadline, jitter và metric. Nếu đánh dấu mọi `SecretReadFailureException` là retryable, `403` cũng bị retry, làm tăng tải vô ích.
+This snippet is **not sufficient** on its own for production: add predicates identifying transient failures by exception/status code, deadline caps, jitter, and metrics. Marking every `SecretReadFailureException` as retryable would also retry `403`, adding pointless load.
 
-**Session manager** có thể quản lý vòng đời Vault client token theo auth method, nhưng không sửa một policy sai. Nếu token bị revoke hoặc đã hết maximum TTL, ứng dụng cần quy trình tái xác thực đúng workload, không cấp root token để bypass.
+**Session manager** can manage the Vault client token lifecycle per auth method, but cannot repair a broken policy. If a token is revoked or reaches its max TTL, the application needs proper workload re-authentication—never supply a root token as a bypass.
 
-### Cache và fallback
+### Caching and Fallback
 
-KV v2 version mới **không tự cập nhật** client Java đang giữ API key trong RAM. Cache chỉ phù hợp khi có TTL, điều kiện dùng stale, chính sách thu hồi và cập nhật được quy định. Không tự dùng cached credential khi secret bị chủ sở hữu revoke/delete vì sự cố bảo mật. Không đặt API key dự phòng trong `application.yml`.
+A new KV v2 version **does not automatically update** a Java client holding an API key in RAM. Caching is appropriate only with explicit TTLs, stale-use rules, revocation policies, and refresh procedures. Never keep using cached credentials when a secret was revoked/deleted by its owner due to a security incident. Never put fallback API keys in `application.yml`.
 
-## 9. Startup, readiness và quan sát vận hành
+## 9. Startup, Readiness, and Operational Observability
 
-Một lỗi mount/version có thể phát hiện **trước** khi bật traffic nếu deployment xác minh metadata engine và credential schema. Kiểm tra runtime nên nhẹ nhàng, tránh polling dồn dập.
+A mount/version mismatch can be detected **before** serving traffic if deployment validates engine metadata and credential schemas. Runtime checks should be lightweight and avoid aggressive polling.
 
-| Trạng thái | Hành vi gợi ý |
+| State | Recommended Behavior |
 |---|---|
-| STARTING | Chưa xác nhận Vault auth và secret bắt buộc; không nhận request phụ thuộc secret |
-| READY | Đã đọc secret và kiểm tra schema thành công; client nghiệp vụ có credential hợp lệ |
-| DEGRADED | Vault tạm lỗi; chỉ tiếp tục nếu chính sách cache cho phép, có giới hạn thời gian |
-| NOT_READY | Mount/version sai, secret thiếu, policy sai hoặc schema không hợp lệ |
+| STARTING | Vault auth and required secrets not yet verified; reject requests depending on secrets |
+| READY | Secret read and schema validation succeeded; business client holds valid credentials |
+| DEGRADED | Vault temporarily failing; continue only if cache policy allows, within time bounds |
+| NOT_READY | Wrong mount/version, missing secret, wrong policy, or invalid schema |
 
-Giám sát nên có: số lần đọc thành công/thất bại theo **loại lỗi**, HTTP status, latency p50/p95, số retry, circuit breaker state, số lần token renew/re-login lỗi và số lần secret contract thay đổi. Không đưa path động chứa PII vào metric labels; dùng tên logical secret được cho phép như `payment-gateway`.
+Monitoring should track: read successes/failures by **error category**, HTTP status, p50/p95 latency, retry counts, circuit breaker state, token renew/re-login failures, and secret contract failures. Do not put dynamic paths containing PII into metric labels; use allowlisted logical secret names such as `payment-gateway`.
 
-Tránh xuất thông tin secrets engine, version metadata, token hoặc raw error message ra public health endpoint. Những thông tin này thuộc chẩn đoán nội bộ đã phân quyền.
+Avoid exposing secrets engine details, version metadata, tokens, or raw error messages on public health endpoints. Those belong in authorized internal diagnostics.
 
-## 10. Kiểm thử tích hợp có hai mounts độc lập
+## 10. Integration Testing with Two Independent Mounts
 
-Unit test có thể xác minh mapping và exception, nhưng **không chứng minh** route, mount version, Vault ACL, soft delete hay HTTP status trên server thực. Dùng Vault dev/test với dữ liệu giả, tránh tác động mount sản xuất.
+Unit tests verify mapping and exceptions, but **do not prove** routes, mount versions, Vault ACLs, soft deletes, or HTTP statuses on a real server. Use a dev/test Vault with dummy data and avoid touching production mounts.
 
-### 10.1. Chuẩn bị fixture KV v1 và KV v2
+### 10.1. Preparing KV v1 and KV v2 Fixtures
 
-Trong Vault **chỉ dành cho test**, operator chạy:
+In a **test-only** Vault, an operator runs:
 
 ```bash
 vault secrets enable -path=kv1-it -version=1 kv
@@ -462,9 +462,9 @@ vault kv put -mount=kv2-it integration/payment api-key=dummy-v2
 vault secrets list -detailed
 ```
 
-Hai mounts có cùng relative key `integration/payment` nhưng các raw routes khác nhau.
+Both mounts share the relative key `integration/payment` while using different raw routes.
 
-### 10.2. JUnit 5 xác minh đúng backend
+### 10.2. JUnit 5 Verifying Matching Backends
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -506,28 +506,28 @@ class KvBackendVersionIT {
 }
 ```
 
-Test này cần Spring context đã cấu hình kết nối/auth tới instance Vault lab. Hai tên `kv1-it` và `kv2-it` do **fixture đã xác minh version**, không phải quy tắc đoán version từ chữ số trong mount.
+This test requires a Spring context configured to connect/authenticate to the lab Vault instance. The names `kv1-it` and `kv2-it` come from **fixtures with verified versions**, not a rule for guessing versions from digits in mount names.
 
-### 10.3. Ma trận kiểm thử lỗi bắt buộc
+### 10.3. Mandatory Failure Test Matrix
 
-| ID | Setup | Kỳ vọng |
+| ID | Setup | Expectation |
 |---|---|---|
-| K01 | Đúng KV v1/path/read ACL | Trả đúng `dummy-v1` |
-| K02 | Đúng KV v2/path/read ACL | Trả đúng `dummy-v2` |
-| K03 | KV v2 key chưa được tạo | Provider báo missing khi config/ACL đã xác minh |
-| K04 | Mount không tồn tại | Lỗi route/config; không giả định key chưa tồn tại |
-| K05 | Gọi `KV_1` trên mount KV v2 | Fail; không fallback sang engine khác |
-| K06 | Gọi `KV_2` trên mount KV v1 | Fail; không thêm/bỏ `data/` tại service |
-| K07 | Token thiếu `read` cho KV v2 `data/` | Lỗi quyền; không trả credential giả |
-| K08 | KV v2 latest version soft-deleted | Không đọc được theo route data; metadata giải thích khi có quyền |
-| K09 | KV v2 version destroyed | Không undelete; chỉ phục hồi qua quy trình backup/rotation |
-| K10 | Secret có `api-key` = null/number | Lỗi contract, không ép kiểu |
-| K11 | Token hết hạn hoặc namespace khác | Không được đánh dấu missing secret |
-| K12 | Vault 5xx/timeout | Có retry/backoff tối đa và cảnh báo |
-| K13 | Secret rotation nhưng client cache còn giá trị cũ | Phát hiện stale, kiểm tra refresh theo SLA |
-| K14 | Hai request cùng retry khi Vault quá tải | Không tạo retry storm |
+| K01 | Valid KV v1/path/read ACL | Returns `dummy-v1` |
+| K02 | Valid KV v2/path/read ACL | Returns `dummy-v2` |
+| K03 | KV v2 key not yet created | Provider reports missing once config/ACL are verified |
+| K04 | Nonexistent mount | Route/config error; do not assume key never existed |
+| K05 | Calling `KV_1` on a KV v2 mount | Fails; do not fall back to another engine |
+| K06 | Calling `KV_2` on a KV v1 mount | Fails; do not add/strip `data/` in the service |
+| K07 | Token missing `read` on KV v2 `data/` | Permission error; do not return fake credentials |
+| K08 | KV v2 latest version soft-deleted | Unreadable via data route; metadata explains when authorized |
+| K09 | KV v2 version destroyed | Cannot undelete; recover only via backup/rotation process |
+| K10 | Secret has `api-key` = null/number | Contract error; do not coerce types |
+| K11 | Expired token or wrong namespace | Must not be marked as a missing secret |
+| K12 | Vault 5xx/timeout | Bounded retry/backoff and alert |
+| K13 | Secret rotated while client cache holds old value | Detect staleness, verify refresh against SLA |
+| K14 | Concurrent requests retrying while Vault overloaded | Do not create a retry storm |
 
-### 10.4. Unit test cho nhánh `null`
+### 10.4. Unit Test for the `null` Branch
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -556,19 +556,19 @@ class VaultGatewaySecretProviderTest {
 }
 ```
 
-Mockito chỉ chứng minh branch ứng dụng; nó không thể kiểm thử một mount sai thật sự. Cần chạy integration tests riêng trước khi kết luận config/policy hoạt động trên Vault.
+Mockito only proves application branching; it cannot test an actually misconfigured mount. Run separate integration tests before concluding that configuration and policies work against Vault.
 
-## 11. Hai tình huống điều tra thực tế
+## 11. Two Real-World Investigation Scenarios
 
-### Tình huống A — CLI chạy được, Java sau nâng KV thất bại
+### Scenario A — CLI Works, Java Fails After KV Upgrade
 
-Operator chạy `vault kv get -mount=secret apps/orders-api/payment` thành công, nhưng Java code cũ:
+An operator runs `vault kv get -mount=secret apps/orders-api/payment` successfully, while legacy Java code:
 
 ```java
 vaultOperations.read("secret/apps/orders-api/payment");
 ```
 
-trả lỗi. Nguyên nhân có thể là mount đã nâng từ KV v1 lên KV v2 và Java vẫn gọi raw route cũ. Chuyển sang:
+throws an error. The likely cause is that the mount was upgraded from KV v1 to KV v2 while Java still calls the old raw route. Switch to:
 
 ```java
 vaultOperations.opsForKeyValue(
@@ -576,61 +576,60 @@ vaultOperations.opsForKeyValue(
         .get("apps/orders-api/payment");
 ```
 
-Rà soát thêm policy: quyền `read` trên `secret/apps/...` trước kia phải được thiết kế lại ở `secret/data/apps/...`. Identity operator đọc thành công **không** đồng nghĩa token ứng dụng đọc được.
+Also audit policies: a `read` permission previously on `secret/apps/...` must be updated for `secret/data/apps/...`. An operator identity succeeding **does not** guarantee the application token can read it.
 
-### Tình huống B — Sau rotation, secret trông như biến mất
+### Scenario B — After Rotation, Secret Appears to Vanish
 
-Ứng dụng gặp lỗi sau deploy; operator thấy KV v2 key vẫn có metadata nhưng latest version đã soft-delete do một bước rollback. Phân tích đúng là:
+An application fails after deployment; the operator sees the KV v2 key still has metadata, but the latest version was soft-deleted during a rollback step. The right analysis is:
 
-1. Xác minh endpoint, namespace, mount và engine version.
-2. Xác minh policy data read và metadata read của **identity phù hợp**.
-3. Xem history/version: version nào bị deleted/destroyed, version nào còn dùng được?
-4. Xác minh chủ secret có chủ đích thu hồi credential hay chỉ rollback nhầm.
-5. Chỉ khi được phép mới restore hoặc phát hành version mới; kiểm tra cache và downstream client cùng nhận thay đổi.
+1. Verify endpoint, namespace, mount, and engine version.
+2. Verify data read and metadata read policies for an **appropriate identity**.
+3. Inspect history/versions: which versions are deleted/destroyed, and which remain usable?
+4. Confirm with the secret owner whether the credential was intentionally revoked or accidentally rolled back.
+5. Only when authorized, restore or publish a new version; verify caches and downstream clients pick up the change.
 
-Không tự đọc “version trước đó” để cứu request nếu version mới bị thu hồi vì compromise.
+Never automatically read "the previous version" to rescue requests if the newer version was revoked due to a compromise.
 
-## 12. Những cách sửa nhanh gây nguy hiểm
+## 12. Dangerous Quick Fixes to Avoid
 
-| Cách sửa sai | Rủi ro | Cách đúng |
+| Bad Quick Fix | Risk | Right Approach |
 |---|---|---|
-| 404 thì tự thử cả `KV_1` và `KV_2` | Che cấu hình sai, có thể đọc nhầm route | Version do deployment xác minh |
-| 404 thì thử `secret/`, `kv/`, `prod/` | Vượt ranh giới môi trường/dữ liệu | Mount cố định theo workload |
-| 403 thì dùng root token | Che policy sai, tạo rủi ro toàn cluster | Sửa ACL/identity tối thiểu |
-| Missing thì tự tạo API key mặc định | Có thể gửi giao dịch bằng credential giả | Fail closed, provision chuẩn |
-| Network lỗi thì dùng cache vô hạn | Dùng credential đã revoked | Cache TTL và policy rõ |
-| Log toàn bộ `VaultResponse` | Lộ secret ở observability | Log mã lỗi/correlation ID an toàn |
-| Retry mọi lỗi 10 lần | Tăng tải mà không chữa config sai | Chỉ retry transient có backoff |
-| Tắt TLS verification | Lộ token/secret qua MITM | Sửa truststore và hostname |
-| Tự undelete KV v2 khi 404 | Khôi phục credential bị chủ động thu hồi | Operator duyệt và audit |
-| Trả raw exception cho client HTTP | Tiết lộ nội bộ Vault | Mapping lỗi ứng dụng an toàn |
+| On 404, try both `KV_1` and `KV_2` | Masks misconfiguration, may hit wrong route | Version verified by deployment |
+| On 404, probe `secret/`, `kv/`, `prod/` | Crosses environment/data boundaries | Fixed mount per workload |
+| On 403, use a root token | Hides broken policies, creates cluster-wide risk | Fix scoped ACL/identity |
+| On missing, create a default API key | May send transactions with fake credentials | Fail closed, provision properly |
+| On network failure, cache indefinitely | Uses revoked credentials | Explicit cache TTL and policy |
+| Log full `VaultResponse` | Leaks secrets into observability | Log safe error codes/correlation IDs |
+| Retry every error 10 times | Amplifies load without fixing misconfig | Retry only transient errors with backoff |
+| Disable TLS verification | Exposes tokens/secrets to MITM | Fix truststore and hostname |
+| Auto-undelete KV v2 on 404 | Restores intentionally revoked credentials | Operator approval and audit |
+| Return raw exceptions to HTTP clients | Leaks Vault internals | Safe domain error mapping |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. Mount `secret/` đã nâng thành KV v2. Vì sao `vault kv get` có thể thành công trong khi `VaultOperations.read("secret/apps/...")` thất bại?
-2. Với `opsForKeyValue("secret", KV_2)`, tại sao `kv.get("secret/data/apps/...")` là sai?
-3. Quyền `read` trên `secret/apps/orders-api/payment` có đủ cho KV v2 không? Viết policy đúng.
-4. Vì sao HTTP `404` không đủ để khẳng định key chưa từng tồn tại? Kể ít nhất ba nguyên nhân.
-5. Một version KV v2 có `deletion_time` khác rỗng và `destroyed=false`. Khác gì version có `destroyed=true`?
-6. Nếu secret trả JSON nhưng `api-key` là số thay vì String, provider nên ném loại lỗi nào?
-7. Token bị 403 và Vault bị 503: trường hợp nào được retry tự động? Cần giới hạn gì?
-8. Vì sao `LifecycleAwareSessionManager` renew token thành công vẫn không cập nhật API key trong HTTP client?
-9. Có nên cho ứng dụng tự thử nhiều mount rồi chọn mount đầu tiên thành công khi đọc không?
-10. Bạn cần test riêng missing, wrong mount, version mismatch. Vì sao một mock trả `null` không đủ để xác nhận ba trạng thái này?
+1. Mount `secret/` was upgraded to KV v2. Why can `vault kv get` succeed while `VaultOperations.read("secret/apps/...")` fails?
+2. With `opsForKeyValue("secret", KV_2)`, why is `kv.get("secret/data/apps/...")` wrong?
+3. Is `read` permission on `secret/apps/orders-api/payment` enough for KV v2? Write the correct policy.
+4. Why is HTTP `404` insufficient to prove a key never existed? Name at least three causes.
+5. A KV v2 version has a non-empty `deletion_time` and `destroyed=false`. How does that differ from `destroyed=true`?
+6. If the secret returns JSON where `api-key` is a number instead of a String, which error type should the provider throw?
+7. Token receives 403 vs. Vault returns 503: which case should be retried automatically? What limits are needed?
+8. Why does `LifecycleAwareSessionManager` successfully renewing a token still not update an API key cached in an HTTP client?
+9. Should an application try multiple mounts and pick the first one that succeeds on read?
+10. You need to test missing, wrong mount, and version mismatch separately. Why is a mock returning `null` insufficient to verify all three states?
 
-**Gợi ý:** (1) CLI KV phát hiện engine phù hợp, raw Java route vẫn của KV v1; (2) đã truyền mount và version, thư viện tự thêm `data/`; (3) policy KV v2 ở `secret/data/...`; (4) mount sai, version sai, xóa version, thiếu quyền hoặc namespace; (5) soft-delete có thể undelete, destroyed không thể; (6) `SecretContractException`; (7) 503 có thể backoff giới hạn, 403 cần sửa auth/policy; (8) client cache secret có vòng đời khác token; (9) không; (10) mock không kiểm chứng route/server/ACL.
+**Hints:** (1) KV CLI detects the engine version, while the raw Java route still targets KV v1; (2) mount and version are already supplied, so the library adds `data/`; (3) KV v2 policies target `secret/data/...`; (4) wrong mount, wrong version, deleted versions, missing permissions, or namespace mismatch; (5) soft-delete can be undeleted, destroyed cannot; (6) `SecretContractException`; (7) 503 can use bounded backoff, 403 requires fixing auth/policy; (8) client secret caching has a separate lifecycle from the token; (9) no; (10) mocks do not verify routes, server behavior, or ACLs.
 
-## 14. Tài liệu chính thức
+## 14. Official Documentation
 
-- [Spring Vault — Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): truy cập KV v1 và KV v2 qua typed operations.
-- [Spring Vault — VaultKeyValueOperations Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html): relative paths, `get`, `put`, version limitations.
-- [Spring Vault — KeyValueBackend Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperationsSupport.KeyValueBackend.html): `KV_1` và `KV_2`.
-- [Spring Vault — Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html): workload auth, token lifecycle và session manager.
-- [HashiCorp Vault — KV secrets engine](https://developer.hashicorp.com/vault/docs/secrets/kv): semantics của KV v1/v2.
-- [HashiCorp Vault — KV v1 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v1): raw route unversioned.
-- [HashiCorp Vault — KV v2 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): route `data/`, `metadata/`, soft-delete/destroy, retention.
-- [HashiCorp Vault — HTTP API response codes](https://developer.hashicorp.com/vault/api-docs): phân biệt 400/403/404/412/429/5xx.
-- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): capability/path cho least privilege.
+- [Spring Vault — Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): accessing KV v1 and KV v2 via typed operations.
+- [Spring Vault — VaultKeyValueOperations Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html): relative paths, `get`, `put`, and version limitations.
+- [Spring Vault — KeyValueBackend Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperationsSupport.KeyValueBackend.html): `KV_1` and `KV_2`.
+- [Spring Vault — Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html): workload auth, token lifecycle, and session manager.
+- [HashiCorp Vault — KV secrets engine](https://developer.hashicorp.com/vault/docs/secrets/kv): KV v1/v2 semantics.
+- [HashiCorp Vault — KV v1 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v1): unversioned raw routes.
+- [HashiCorp Vault — KV v2 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data/`, `metadata/`, soft-delete/destroy, and retention.
+- [HashiCorp Vault — HTTP API response codes](https://developer.hashicorp.com/vault/api-docs): distinguishing 400/403/404/412/429/5xx.
+- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): capabilities/paths for least privilege.
 
-> **Ghi nhớ:** trước khi giải thích `404`, `null` hoặc lỗi đọc secret, hãy đối chiếu **Vault endpoint + namespace → mount → KV version → route và ACL → key/version lifecycle → schema**. Ở Java, dùng `opsForKeyValue(mount, KV_1/KV_2)` với **relative key path**, phân biệt cấu hình sai và lỗi transient, fail closed khi secret bắt buộc không đọc được và chỉ retry khi có căn cứ.
-
+> **Remember:** before explaining away `404`, `null`, or a secret read failure, verify **Vault endpoint + namespace → mount → KV version → route and ACL → key/version lifecycle → schema**. In Java, use `opsForKeyValue(mount, KV_1/KV_2)` with a **relative key path**, separate misconfiguration from transient errors, fail closed when a required secret cannot be read, and retry only with solid justification.

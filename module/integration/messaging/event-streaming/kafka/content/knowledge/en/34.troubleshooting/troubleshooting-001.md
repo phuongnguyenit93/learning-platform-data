@@ -1,46 +1,46 @@
-# Không kết nối được do bootstrap, DNS hoặc advertised.listeners
+# Connection failures due to bootstrap, DNS, or advertised.listeners
 
-Lỗi kết nối Kafka thường xuất hiện dưới dạng timeout, connection refused, UnknownHost hoặc producer/consumer liên tục reconnect. Ba nhóm nguyên nhân cần kiểm tra đầu tiên là cấu hình bootstrap của client, phân giải DNS trong môi trường chạy ứng dụng và địa chỉ broker được công bố qua `advertised.listeners`.
+Kafka connection failures typically appear as timeouts, connection refused, UnknownHost, or producers/consumers continuously reconnecting. The first three areas to inspect are client bootstrap configuration, DNS resolution in the application's runtime environment, and the broker addresses published via `advertised.listeners`.
 
-Một tình huống dễ gây nhầm lẫn là client kết nối được bootstrap broker nhưng vẫn không produce hoặc consume được. Kafka dùng kết nối ban đầu để lấy metadata cluster; sau đó client kết nối trực tiếp tới broker đang giữ partition leader hoặc coordinator. Nếu metadata chứa hostname/port không truy cập được từ phía client, bước bootstrap có thể thành công nhưng các request tiếp theo vẫn thất bại.
+A common source of confusion is when a client connects to a bootstrap broker yet still fails to produce or consume. Kafka uses the initial connection to fetch cluster metadata; afterward, the client connects directly to the broker hosting the partition leader or coordinator. If metadata contains a hostname/port unreachable from the client, bootstrapping can succeed while subsequent requests fail.
 
-Bài học này xây dựng quy trình chẩn đoán từ đúng môi trường chạy client, đọc địa chỉ broker trong metadata, đối chiếu listener và sửa cấu hình theo topology bare metal, Docker hoặc Kubernetes.
+This lesson builds a diagnostic workflow starting from the client's exact runtime environment, reading broker addresses from metadata, cross-checking listeners, and fixing configuration according to bare-metal, Docker, or Kubernetes topologies.
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của `bootstrap.servers` và vì sao danh sách bootstrap không cần chứa mọi broker.
-- Phân biệt `listeners` với `advertised.listeners`.
-- Hiểu listener name, port và `listener.security.protocol.map`.
-- Nhận biết lỗi DNS, TCP, TLS, SASL và lỗi metadata routing qua thông báo client.
-- Kiểm tra hostname và port từ đúng máy, container hoặc pod đang chạy ứng dụng.
-- Dùng `kcat -L` hoặc Kafka CLI để xem broker endpoints mà cluster trả về.
-- Cấu hình listener nội bộ và listener bên ngoài cho Docker/Kubernetes.
-- Lập runbook xử lý lỗi kết nối mà không mở rộng port hoặc thay đổi cấu hình tùy tiện.
+- Explain the role of `bootstrap.servers` and why the bootstrap list does not need to contain every broker.
+- Distinguish `listeners` from `advertised.listeners`.
+- Understand listener names, ports, and `listener.security.protocol.map`.
+- Identify DNS, TCP, TLS, SASL, and metadata routing errors from client error messages.
+- Test hostnames and ports from the exact machine, container, or pod running the application.
+- Use `kcat -L` or Kafka CLI to inspect broker endpoints returned by the cluster.
+- Configure internal and external listeners for Docker/Kubernetes.
+- Establish a runbook for troubleshooting connection errors without opening extra ports or making arbitrary config changes.
 
-## 2. Luồng kết nối Kafka
+## 2. Kafka connection flow
 
-### 2.1. Bootstrap chỉ là điểm vào ban đầu
+### 2.1. Bootstrap is only the initial entry point
 
-`bootstrap.servers` là danh sách host/port client dùng để mở kết nối ban đầu tới cluster. Client lấy metadata từ một broker có thể truy cập được, sau đó tự khám phá broker và partition leader.
+`bootstrap.servers` is the list of host/port pairs a client uses to open an initial connection to the cluster. The client fetches metadata from one reachable broker, then discovers the remaining brokers and partition leaders on its own.
 
-Ví dụ:
+Example:
 
 ~~~properties
 bootstrap.servers=broker-1.example.net:9092,broker-2.example.net:9092
 ~~~
 
-Danh sách này:
+This list:
 
-- Nên có nhiều hơn một endpoint để client vẫn có thể bootstrap khi một broker ngừng hoạt động.
-- Không cần liệt kê toàn bộ broker.
-- Phải chứa hostname/port mà chính môi trường chạy client có thể truy cập.
-- Không phải danh sách thay thế cho địa chỉ broker trong metadata.
+- Should include more than one endpoint so the client can still bootstrap when one broker goes down.
+- Does not need to list every broker.
+- Must contain hostnames/ports reachable from the client's actual runtime environment.
+- Is not a replacement list for broker addresses in metadata.
 
-Nếu một endpoint bootstrap phân giải được nhưng broker down hoặc TCP không kết nối được, client có thể thử endpoint khác trong danh sách. Không dựa vào cơ chế này để bỏ qua hostname bootstrap sai: trong Kafka 4.4, bootstrap DNS mặc định được phân giải đồng bộ khi tạo client và lỗi phân giải có thể làm client construction thất bại. Nhưng nếu tất cả broker được metadata trả về đều không thể truy cập, việc thêm nhiều bootstrap endpoint không sửa được lỗi gốc.
+If one bootstrap endpoint resolves but that broker is down or TCP cannot connect, the client can try another endpoint in the list. Do not rely on this mechanism to skip an invalid bootstrap hostname: in Kafka 4.4, bootstrap DNS is resolved synchronously by default during client creation, and a resolution error can cause client construction to fail. Moreover, if all brokers returned by metadata are unreachable, adding more bootstrap endpoints will not fix the root error.
 
-### 2.2. Client dùng metadata để kết nối broker thật
+### 2.2. Clients use metadata to connect to actual brokers
 
 ~~~mermaid
 sequenceDiagram
@@ -49,50 +49,50 @@ sequenceDiagram
     participant B2 as Partition leader
     App->>B1: TCP + Kafka protocol
     B1-->>App: Metadata: broker IDs, hostnames, ports
-    App->>B2: Kết nối endpoint của leader
+    App->>B2: Connect to leader endpoint
     B2-->>App: Produce / Fetch response
 ~~~
 
-Ví dụ:
+Example:
 
-1. Client kết nối `bootstrap.servers=localhost:9092` thành công.
-2. Broker trả metadata cho ba broker: `kafka-1:9092`, `kafka-2:9092` và `kafka-3:9092`.
-3. Client đang chạy trên laptop, không phân giải được tên `kafka-2`.
-4. Khi partition leader nằm trên broker 2, producer/consumer timeout dù bootstrap broker 1 vẫn reachable.
+1. The client connects to `bootstrap.servers=localhost:9092` successfully.
+2. The broker returns metadata for three brokers: `kafka-1:9092`, `kafka-2:9092`, and `kafka-3:9092`.
+3. The client is running on a laptop and cannot resolve the name `kafka-2`.
+4. When a partition leader sits on broker 2, the producer/consumer times out even though bootstrap broker 1 remains reachable.
 
-Đó là lý do cần kiểm tra metadata sau khi bootstrap, không chỉ kiểm tra cổng bootstrap.
+That is why you must inspect metadata after bootstrapping, not just test the bootstrap port.
 
-### 2.3. Ba lớp cần tách riêng
+### 2.3. Three layers to separate
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| Bootstrap | Client gọi địa chỉ nào đầu tiên? | `broker-1.example.net:9092` |
-| Listener bind | Broker đang lắng nghe ở địa chỉ/interface nào? | `CLIENT://0.0.0.0:9092` |
-| Advertised endpoint | Broker công bố địa chỉ nào để client kết nối? | `CLIENT://broker-1.example.net:9092` |
+| Bootstrap | Which address does the client call first? | `broker-1.example.net:9092` |
+| Listener bind | Which address/interface is the broker listening on? | `CLIENT://0.0.0.0:9092` |
+| Advertised endpoint | Which address does the broker publish for clients to connect to? | `CLIENT://broker-1.example.net:9092` |
 
-Ba giá trị có thể khác nhau. Phải bảo đảm đường đi từ client đến endpoint được quảng bá tồn tại, DNS phân giải đúng và port tương ứng đang được mở.
+These three values can differ. You must ensure a network path exists from the client to the advertised endpoint, DNS resolves properly, and the corresponding port is open.
 
-## 3. Phân biệt listeners và advertised.listeners
+## 3. Distinguishing listeners and advertised.listeners
 
-### 3.1. listeners: địa chỉ broker bind để nhận kết nối
+### 3.1. listeners: addresses the broker binds to accept connections
 
-`listeners` xác định các endpoint broker mở socket để nhận request. Cú pháp:
+`listeners` defines the endpoints where the broker opens sockets to accept requests. Syntax:
 
 ~~~text
 LISTENER_NAME://hostname:port
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~properties
 listeners=CLIENT://0.0.0.0:9092
 ~~~
 
-`0.0.0.0` có nghĩa bind trên tất cả network interface IPv4 của máy. Nó phù hợp khi broker cần nhận kết nối qua interface/container network khác nhau.
+`0.0.0.0` means binding on all IPv4 network interfaces on the machine. This is appropriate when the broker must accept connections across different interfaces or container networks.
 
-Nếu để hostname là `localhost`, broker chỉ bind loopback. Client ở máy khác hoặc container khác thường không thể truy cập socket đó.
+If you set the hostname to `localhost`, the broker only binds loopback. Clients on other hosts or containers typically cannot reach that socket.
 
-Một số cấu hình hợp lệ:
+Some valid configurations:
 
 ~~~properties
 listeners=PLAINTEXT://myhost:9092,SSL://:9093
@@ -102,34 +102,34 @@ listeners=PLAINTEXT://myhost:9092,SSL://:9093
 listeners=CLIENT://0.0.0.0:9092,REPLICATION://10.10.0.5:9093
 ~~~
 
-Tên listener là nhãn định danh. Nếu tên listener không trùng tên security protocol chuẩn, phải ánh xạ nó bằng `listener.security.protocol.map`.
+The listener name is an identifier label. If a listener name does not match a standard security protocol name, you must map it via `listener.security.protocol.map`.
 
-### 3.2. advertised.listeners: địa chỉ broker công bố cho client
+### 3.2. advertised.listeners: addresses the broker publishes to clients
 
-`advertised.listeners` xác định địa chỉ broker công bố cho client và broker khác. Trong môi trường cloud/NAT/container, địa chỉ bind có thể khác địa chỉ mà client cần dùng.
+`advertised.listeners` specifies the addresses a broker publishes to clients and other brokers. In cloud/NAT/container environments, the bind address may differ from the address clients need to use.
 
-Ví dụ:
+Example:
 
 ~~~properties
 listeners=CLIENT://0.0.0.0:9092
 advertised.listeners=CLIENT://broker-1.example.net:9092
 ~~~
 
-Broker bind trên tất cả interface nhưng công bố hostname DNS mà client có thể truy cập.
+The broker binds on all interfaces yet advertises a DNS hostname reachable by clients.
 
-Các nguyên tắc:
+Principles:
 
-- Hostname phải phân giải được từ môi trường client.
-- Port phải được route tới đúng broker.
-- Không quảng bá `0.0.0.0`; đây là địa chỉ bind, không phải đích kết nối của client.
-- Nếu `advertised.listeners` không được cấu hình, Kafka dùng giá trị từ `listeners`. Vì vậy, khi `listeners` bind bằng `0.0.0.0`, hãy khai báo `advertised.listeners` bằng hostname/IP cụ thể; không để địa chỉ wildcard trở thành endpoint client nhận được.
-- Mỗi broker phải công bố endpoint đúng với listener mà client đã chọn.
+- The hostname must resolve from the client environment.
+- The port must be routed to the right broker.
+- Do not advertise `0.0.0.0`; it is a bind address, not a client connection target.
+- If `advertised.listeners` is not configured, Kafka uses the value from `listeners`. Therefore, when `listeners` binds `0.0.0.0`, declare `advertised.listeners` with a specific hostname/IP; do not let a wildcard address become the endpoint clients receive.
+- Each broker must advertise an endpoint matching the listener selected by the client.
 
-Trong KRaft, địa chỉ advertised broker được controller quản lý và broker lấy lại khi cần. Vì vậy, cần kiểm tra trạng thái/cấu hình broker và metadata mà cluster thực sự trả về, không chỉ nhìn một biến môi trường ở container.
+In KRaft, broker advertised addresses are managed by the controller and retrieved by brokers as needed. Therefore, check the effective broker state/config and the metadata actually returned by the cluster, not just a single container environment variable.
 
-### 3.3. Listener name và security protocol
+### 3.3. Listener names and security protocols
 
-Ví dụ:
+Example:
 
 ~~~properties
 listeners=INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092
@@ -138,71 +138,71 @@ listener.security.protocol.map=INTERNAL:PLAINTEXT,EXTERNAL:SASL_SSL
 inter.broker.listener.name=INTERNAL
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `INTERNAL` là listener nội bộ dùng PLAINTEXT trong ví dụ.
-- `EXTERNAL` là listener client bên ngoài dùng SASL_SSL.
-- `inter.broker.listener.name` chọn listener cho traffic giữa broker.
-- Client bên ngoài dùng endpoint `broker-1.example.net:29092` cùng cấu hình TLS/SASL tương ứng.
+- `INTERNAL` is the internal listener using `PLAINTEXT` in this example.
+- `EXTERNAL` is the external client listener using `SASL_SSL`.
+- `inter.broker.listener.name` selects the listener for inter-broker traffic.
+- External clients use the `broker-1.example.net:29092` endpoint with matching TLS/SASL configuration.
 
-Tên listener phải khớp giữa `listeners`, `advertised.listeners` và `listener.security.protocol.map`.
+Listener names must match across `listeners`, `advertised.listeners`, and `listener.security.protocol.map`.
 
-Không cấu hình một listener tên `EXTERNAL` nhưng lại thiếu mapping protocol. Khi đó broker có thể không khởi động hoặc không nhận kết nối theo cấu hình mong muốn.
+Do not configure a listener named `EXTERNAL` without a protocol mapping. Otherwise the broker may fail to start or fail to accept connections as intended.
 
-### 3.4. Listener broker, inter-broker và controller
+### 3.4. Broker, inter-broker, and controller listeners
 
-Trong KRaft, các luồng giao tiếp có mục đích khác nhau:
+In KRaft, communication streams serve distinct purposes:
 
-- Client kết nối tới listener broker.
-- Broker dùng `inter.broker.listener.name` cho giao tiếp broker-to-broker.
-- Controller dùng `controller.listener.names` cho giao tiếp KRaft quorum.
+- Clients connect to a broker listener.
+- Brokers use `inter.broker.listener.name` for broker-to-broker communication.
+- Controllers use `controller.listener.names` for KRaft quorum communication.
 
-Controller listener cần được cô lập khỏi mạng client thông thường. Client producer/consumer không dùng controller listener để gửi hoặc đọc record. Nếu client được cấu hình trỏ vào controller port, cần sửa endpoint sang broker listener phù hợp.
+Controller listeners should be isolated from regular client networks. Producer/consumer clients do not use controller listeners to send or read records. If a client is configured to point at a controller port, change the endpoint to the appropriate broker listener.
 
-## 4. Nhận diện lỗi theo thông báo
+## 4. Identifying errors from messages
 
-Thông báo lỗi giúp khoanh vùng lớp bị lỗi. Một lỗi DNS khác với lỗi TCP refused; một lỗi TLS khác với lỗi SASL.
+Error messages help narrow down the failing layer. A DNS error differs from TCP refused; a TLS error differs from a SASL error.
 
-| Dấu hiệu | Lớp có khả năng lỗi | Hướng kiểm tra đầu tiên |
+| Symptom | Likely failing layer | First check |
 |---|---|---|
-| `UnknownHostException`, `Name or service not known` | DNS | Hostname bootstrap hoặc hostname advertised |
-| `ConfigException: No resolvable bootstrap urls` | Bootstrap/DNS | Cú pháp và DNS của `bootstrap.servers` |
-| `Connection refused` | TCP/listener | Sai port, broker không listen hoặc port mapping |
-| `Connection timed out` | Network path | Firewall, security group, route, NAT hoặc packet drop |
-| `Node ... disconnected` sau bootstrap | Metadata endpoint/TCP | Host/port broker trong metadata |
+| `UnknownHostException`, `Name or service not known` | DNS | Bootstrap hostname or advertised hostname |
+| `ConfigException: No resolvable bootstrap urls` | Bootstrap/DNS | Syntax and DNS of `bootstrap.servers` |
+| `Connection refused` | TCP/listener | Wrong port, broker not listening, or port mapping |
+| `Connection timed out` | Network path | Firewall, security group, route, NAT, or packet drop |
+| `Node ... disconnected` after bootstrap | Metadata endpoint/TCP | Broker host/port in metadata |
 | `SSLHandshakeException` | TLS | Trust chain, protocol, certificate |
-| `No subject alternative DNS name matching` | TLS hostname | SAN certificate không khớp hostname advertised |
+| `No subject alternative DNS name matching` | TLS hostname | Certificate SAN does not match advertised hostname |
 | `SaslAuthenticationException` | SASL | Mechanism, username/password, JAAS |
-| `TopicAuthorizationException` | ACL | Quyền topic, không phải lỗi DNS/bootstrap |
+| `TopicAuthorizationException` | ACL | Topic permissions, not a DNS/bootstrap error |
 
-Một số client chỉ hiển thị lỗi tổng hợp sau nhiều lần retry. Hãy tìm nguyên nhân đầu tiên trong log, hostname và port đang được thử kết nối.
+Some clients only surface a summary error after multiple retries. Find the first root cause in the logs along with the exact hostname and port being attempted.
 
-## 5. Quy trình chẩn đoán từ client
+## 5. Client-side diagnostic workflow
 
-### Bước 1: Xác định chính xác môi trường chạy client
+### Step 1: Identify the exact client runtime environment
 
-Kiểm tra client chạy ở đâu:
+Verify where the client runs:
 
-- Máy developer.
-- Máy ảo hoặc server application.
+- Developer workstation.
+- VM or application server.
 - Docker container.
 - Kubernetes pod.
-- Cloud VM hoặc mạng VPC.
+- Cloud VM or VPC network.
 - CI runner.
 
-DNS và route phụ thuộc network namespace. `localhost` trong container là loopback của container; nó không tự trỏ tới host hoặc container Kafka khác.
+DNS and routing depend on the network namespace. `localhost` inside a container is that container's loopback; it does not automatically point to the host or another Kafka container.
 
-Chạy mọi phép kiểm tra từ đúng môi trường đó. Kiểm tra thành công trên laptop không chứng minh pod production cũng truy cập được broker.
+Run every check from that exact environment. A test succeeding on a laptop does not prove a production pod can reach the brokers.
 
-### Bước 2: Xác nhận bootstrap.servers
+### Step 2: Confirm bootstrap.servers
 
-Đọc cấu hình thực tế của ứng dụng, ví dụ:
+Inspect the effective application configuration, for example:
 
 ~~~properties
 bootstrap.servers=broker-1.example.net:9092,broker-2.example.net:9092
 ~~~
 
-Với Spring Boot:
+With Spring Boot:
 
 ~~~yaml
 spring:
@@ -212,27 +212,27 @@ spring:
       - broker-2.example.net:9092
 ~~~
 
-Kiểm tra:
+Check:
 
-- Hostname có đúng môi trường không?
-- Có thiếu port không?
-- Có vô tình dùng port nội bộ từ bên ngoài không?
-- Có ký tự thừa, dấu cách hoặc dấu phẩy sai không?
-- DNS có phân giải trong process/container không?
-- Các endpoint có cùng listener/security protocol không?
+- Are hostnames right for the environment?
+- Is a port missing?
+- Is an internal port accidentally used from outside?
+- Are there stray characters, spaces, or misplaced commas?
+- Does DNS resolve inside the process/container?
+- Do all endpoints belong to the same listener/security protocol?
 
-Đưa ít nhất hai bootstrap endpoint độc lập vào cấu hình production nếu topology cho phép. Nhưng không thêm địa chỉ ngẫu nhiên hoặc controller endpoint chỉ để giảm lỗi.
+Include at least two independent bootstrap endpoints in production configs when topology allows. Never add arbitrary addresses or controller endpoints just to reduce errors.
 
-### Bước 3: Kiểm tra DNS
+### Step 3: Test DNS
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Resolve-DnsName broker-1.example.net
 Resolve-DnsName broker-2.example.net
 ~~~
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 getent hosts broker-1.example.net
@@ -240,86 +240,86 @@ nslookup broker-1.example.net
 dig +short broker-1.example.net
 ~~~
 
-Kiểm tra mọi hostname trong `bootstrap.servers` và mọi hostname nhận được từ metadata.
+Test every hostname in `bootstrap.servers` and every hostname returned from metadata.
 
-Nếu DNS trả về nhiều IP, kiểm tra từng IP có cùng route và listener không. DNS có thể trả cả IPv4 và IPv6; một bản ghi AAAA sai hoặc chỉ có route IPv4 có thể khiến một số lần kết nối thất bại.
+If DNS returns multiple IPs, check that each IP shares the same route and listener. DNS may return both IPv4 and IPv6; a bad AAAA record or IPv4-only routing can cause intermittent connection failures.
 
-### Bước 4: Kiểm tra TCP tới port
+### Step 4: Test TCP connectivity to the port
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 Test-NetConnection broker-1.example.net -Port 9092
 Test-NetConnection broker-2.example.net -Port 9092
 ~~~
 
-Tập trung vào `TcpTestSucceeded`.
+Focus on `TcpTestSucceeded`.
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 nc -vz broker-1.example.net 9092
 nc -vz broker-2.example.net 9092
 ~~~
 
-Nếu DNS đúng nhưng TCP thất bại, kiểm tra:
+If DNS succeeds but TCP fails, check:
 
-- Broker có bind đúng interface không?
-- Port container có được publish không?
-- Firewall host có cho phép port không?
-- Cloud security group/network ACL có cho phép cả chiều đi và chiều về không?
-- Kubernetes Service/Endpoint có trỏ đúng pod và targetPort không?
-- NAT hoặc load balancer có chuyển tới đúng broker không?
+- Is the broker bound to the right interface?
+- Is the container port published?
+- Does the host firewall allow the port?
+- Do cloud security groups/network ACLs permit both inbound and outbound traffic?
+- Do Kubernetes Services/Endpoints point to the right pod and `targetPort`?
+- Does NAT or a load balancer forward to the right broker?
 
-Ping thành công không chứng minh TCP port Kafka mở. Ngược lại, ping có thể bị chặn trong khi TCP vẫn hoạt động. Hãy kiểm tra đúng port.
+A successful ping does not prove the Kafka TCP port is open. Conversely, ping may be blocked while TCP works. Always test the exact port.
 
-### Bước 5: Lấy metadata và xem broker endpoints
+### Step 5: Fetch metadata and inspect broker endpoints
 
-Nếu có `kcat`:
+If `kcat` is available:
 
 ~~~bash
 kcat -b broker-1.example.net:9092 -L
 ~~~
 
-Khi cần debug sâu hơn:
+For deeper debugging:
 
 ~~~bash
 kcat -b broker-1.example.net:9092 -L -d broker,metadata
 ~~~
 
-Output metadata sẽ liệt kê broker ID, hostname và port mà client nhận được. Ghi lại tất cả endpoint và kiểm tra DNS/TCP tới từng endpoint.
+The metadata output lists the broker IDs, hostnames, and ports received by the client. Record every endpoint and test DNS/TCP to each one.
 
-Nếu môi trường dùng SASL/TLS, truyền cấu hình xác thực phù hợp cho kcat; không kết luận lỗi advertised.listeners khi lệnh metadata bị dừng trước đó do authentication hoặc TLS.
+If the environment uses SASL/TLS, pass matching auth settings to `kcat`; do not conclude `advertised.listeners` is wrong when the metadata command stops earlier due to authentication or TLS failures.
 
-Có thể dùng Kafka CLI:
+You can also use Kafka CLI:
 
 ~~~bash
 bin/kafka-broker-api-versions.sh --bootstrap-server broker-1.example.net:9092
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server broker-1.example.net:9092 --list
 ~~~
 
-Các lệnh cần được cấp đúng client properties khi cluster bật SASL/SSL hoặc ACL.
+Commands require proper client properties when the cluster enforces SASL/SSL or ACLs.
 
-### Bước 6: Kiểm tra từng advertised endpoint
+### Step 6: Test each advertised endpoint
 
-Sau khi có metadata:
+Once you have metadata:
 
-1. Lập danh sách broker ID, hostname và port.
-2. Phân giải DNS từng hostname từ đúng client environment.
-3. Kiểm tra TCP tới từng hostname/port.
-4. Xác định listener/security protocol tương ứng.
-5. Thử lại producer/consumer.
+1. List all broker IDs, hostnames, and ports.
+2. Resolve DNS for each hostname from the exact client environment.
+3. Test TCP to each hostname/port.
+4. Confirm the corresponding listener/security protocol.
+5. Retry the producer/consumer.
 
-Không chỉ kiểm tra broker bootstrap. Partition leader hoặc group coordinator có thể nằm trên broker khác.
+Do not test only the bootstrap broker. The partition leader or group coordinator may reside on a different broker.
 
-### Bước 7: Đối chiếu cấu hình broker
+### Step 7: Cross-check broker configuration
 
-Kiểm tra cấu hình có hiệu lực của broker:
+Inspect the broker's effective configuration:
 
 ~~~properties
 listeners=CLIENT://0.0.0.0:9092
@@ -327,99 +327,99 @@ advertised.listeners=CLIENT://broker-1.example.net:9092
 listener.security.protocol.map=CLIENT:PLAINTEXT
 ~~~
 
-Với mỗi broker, hostname/port advertised phải ánh xạ tới đúng broker ID và port đang được route. Nếu cấu hình nhiều listener, kiểm tra client đã kết nối vào đúng listener.
+For each broker, the advertised hostname/port must map to the right broker ID and routed port. When multiple listeners are configured, confirm the client connects to the right listener.
 
-### Bước 8: Kiểm tra TLS/SASL sau khi TCP thông
+### Step 8: Check TLS/SASL after TCP succeeds
 
-Kết nối TCP thành công chỉ chứng minh socket reachable. Nó không chứng minh client và broker dùng cùng security protocol.
+A successful TCP connection only proves the socket is reachable. It does not prove the client and broker share the same security protocol.
 
-Nếu dùng TLS, kiểm tra certificate:
+If using TLS, inspect the certificate:
 
 ~~~bash
 openssl s_client -connect broker-1.example.net:9093 -servername broker-1.example.net -showcerts
 ~~~
 
-Xác nhận:
+Verify:
 
-- Certificate chain được client trust.
-- SAN có hostname client dùng để kết nối.
-- Certificate còn hạn.
-- Listener thực sự dùng SSL/SASL_SSL.
-- Client truststore/keystore đúng file và đúng password.
+- The certificate chain is trusted by the client.
+- SAN includes the hostname the client connects with.
+- The certificate is not expired.
+- The listener actually uses `SSL`/`SASL_SSL`.
+- Client truststore/keystore paths and passwords are correct.
 
-Nếu dùng SASL, xác nhận mechanism và credential khớp listener. Lỗi authentication cần được xử lý sau khi đã xác nhận DNS/TCP/TLS cơ bản.
+If using SASL, verify the mechanism and credentials match the listener. Authentication errors should be tackled after confirming basic DNS/TCP/TLS connectivity.
 
-## 6. Chẩn đoán lỗi DNS
+## 6. Diagnosing DNS errors
 
-### 6.1. Hostname không tồn tại hoặc sai search domain
+### 6.1. Non-existent hostname or wrong search domain
 
-Ví dụ broker quảng bá:
+For example, a broker advertises:
 
 ~~~text
 kafka-1:9092
 ~~~
 
-Tên này có thể phân giải trong Docker network hoặc Kubernetes namespace nhưng không phân giải trên laptop.
+This name may resolve inside a Docker network or Kubernetes namespace, yet fail to resolve on a laptop.
 
-Cách xử lý:
+Remediation:
 
-- Dùng DNS FQDN có thể truy cập từ client.
-- Cấu hình split-horizon DNS nếu mạng nội bộ và bên ngoài dùng hostname/IP khác nhau.
-- Kiểm tra search domain của pod/container.
-- Không dùng tên service nội bộ cho client chạy ngoài cluster.
-- Không dùng IP private cho client không có route tới VPC đó.
+- Use a DNS FQDN reachable from the client.
+- Configure split-horizon DNS if internal and external networks use different hostnames/IPs.
+- Check the search domain of the pod/container.
+- Do not use internal service names for clients running outside the cluster.
+- Do not use private IPs for clients without routing to that VPC.
 
-### 6.2. DNS trả IP sai hoặc cũ
+### 6.2. DNS returns wrong or stale IPs
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- A record trỏ IP cũ sau khi thay broker.
-- AAAA record tồn tại nhưng IPv6 route không hoạt động.
-- DNS cache của JVM/OS còn giữ địa chỉ cũ.
-- Split-horizon DNS trả kết quả khác nhau giữa host và container.
-- DNS load balancing phân phối tới một endpoint không cùng cấu hình listener.
+- An A record points to an old IP after replacing a broker.
+- An AAAA record exists while IPv6 routing does not work.
+- JVM/OS DNS cache holds a stale address.
+- Split-horizon DNS returns different results between host and container.
+- DNS load balancing distributes to an endpoint with a mismatched listener config.
 
-So sánh kết quả DNS từ host, container và pod. Nếu kết quả khác nhau, tìm nguyên nhân ở DNS view, namespace hoặc resolver trước khi thay cấu hình Kafka.
+Compare DNS resolution from host, container, and pod. If results differ, investigate DNS views, namespaces, or resolvers before changing Kafka config.
 
-### 6.3. Nhiều IP và client.dns.lookup
+### 6.3. Multiple IPs and client.dns.lookup
 
-Kafka client có cấu hình:
+Kafka clients have the setting:
 
 ~~~properties
 client.dns.lookup=use_all_dns_ips
 ~~~
 
-Đây là giá trị mặc định trong Kafka 4.4. Client lần lượt thử các IP mà DNS trả về; sau khi dùng hết danh sách, client có thể phân giải lại hostname. Cơ chế này hữu ích khi một hostname có nhiều IP, nhưng không sửa được bản ghi DNS sai hoặc IP không thể route.
+This is the default in Kafka 4.4. The client tries IPs returned by DNS sequentially; once the list is exhausted, it can re-resolve the hostname. This helps when a hostname has multiple IPs, but it does not fix invalid DNS records or unroutable IPs.
 
-Tùy chọn khác:
+Another option:
 
 ~~~properties
 client.dns.lookup=resolve_canonical_bootstrap_servers_only
 ~~~
 
-Tùy chọn này phân giải bootstrap address thành danh sách canonical hostname trước bootstrap, rồi hoạt động như `use_all_dns_ips`.
+This resolves bootstrap addresses into canonical hostnames before bootstrapping, then behaves like `use_all_dns_ips`.
 
-Đừng đổi DNS lookup mode để che một hostname advertised sai. Hãy bảo đảm mọi IP và hostname được trả về đều hợp lệ trong mạng client.
+Do not change DNS lookup mode to mask an invalid advertised hostname. Ensure every returned IP and hostname is valid in the client's network.
 
-### 6.4. bootstrap.resolve.timeout.ms trong Kafka 4.4
+### 6.4. bootstrap.resolve.timeout.ms in Kafka 4.4
 
-Kafka 4.4 có cấu hình:
+Kafka 4.4 includes the config:
 
 ~~~properties
 bootstrap.resolve.timeout.ms=0
 ~~~
 
-Giá trị mặc định 0 nghĩa là DNS được phân giải đồng bộ khi tạo client. Nếu phân giải thất bại, client nhận `ConfigException` và instance có thể không được tạo.
+The default of `0` means DNS is resolved synchronously at client creation. If resolution fails, the client receives `ConfigException` and the instance may fail to construct.
 
-Đặt giá trị dương sẽ chuyển DNS resolution sang bất đồng bộ và cho phép retry trong khoảng thời gian đã đặt. Khi hết thời gian, client có thể nhận `BootstrapResolutionException` không thể phục hồi; cần đóng và tạo lại client sau khi sửa DNS hoặc `bootstrap.servers`.
+Setting a positive value switches DNS resolution to asynchronous and allows retries within the configured window. When time expires, the client may receive an unrecoverable `BootstrapResolutionException`; you must close and recreate the client after fixing DNS or `bootstrap.servers`.
 
-Đây là tính năng đang evolving trong Kafka 4.4, có thể thay đổi tương thích ở minor release. Không xem nó là cách chữa DNS sai; chỉ dùng khi đã hiểu vòng đời client và chính sách retry.
+This is an evolving feature in Kafka 4.4, subject to compatibility changes in minor releases. Do not treat it as a cure for bad DNS; use it only when you understand client lifecycle and retry policies.
 
-## 7. Chẩn đoán advertised.listeners theo topology
+## 7. Diagnosing advertised.listeners by topology
 
-### 7.1. Bare metal hoặc VM
+### 7.1. Bare metal or VM
 
-Giả sử có ba broker trong cùng mạng nội bộ:
+Suppose three brokers sit on the same internal network:
 
 Broker 1 (`kafka-1`):
 
@@ -448,13 +448,13 @@ listener.security.protocol.map=CLIENT:PLAINTEXT
 inter.broker.listener.name=CLIENT
 ~~~
 
-Mỗi broker bind port 9092 trên interface của nó. DNS của từng hostname trỏ tới IP tương ứng. Client có thể bootstrap qua một hoặc nhiều hostname trong danh sách.
+Each broker binds port 9092 on its interface. DNS for each hostname points to the respective IP. Clients can bootstrap via one or more hostnames in the list.
 
-Nếu client ở mạng khác, phải bảo đảm route/firewall cho cả ba broker. Mở port tới broker 1 nhưng không mở broker 2/3 sẽ tạo ra lỗi chỉ xảy ra với partition có leader trên các broker đó.
+If the client is on another network, ensure routes/firewalls allow all three brokers. Opening port 9092 to broker 1 but not brokers 2/3 causes errors only for partitions whose leaders reside on those brokers.
 
-### 7.2. Docker: ứng dụng chạy cùng Docker network
+### 7.2. Docker: application running in the same Docker network
 
-Giả sử một broker có service name là `kafka`, ứng dụng và Kafka cùng ở một Docker network:
+Suppose a broker has service name `kafka`, and the application and Kafka share a Docker network:
 
 ~~~properties
 listeners=INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092
@@ -463,44 +463,44 @@ listener.security.protocol.map=INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
 inter.broker.listener.name=INTERNAL
 ~~~
 
-Port mapping ví dụ:
+Example port mapping:
 
 ~~~yaml
 ports:
   - "29092:29092"
 ~~~
 
-Ứng dụng trong cùng Docker network dùng:
+Applications inside the same Docker network use:
 
 ~~~properties
 bootstrap.servers=kafka:9092
 ~~~
 
-Ứng dụng chạy trực tiếp trên chính Docker host dùng:
+Applications running directly on the Docker host use:
 
 ~~~properties
 bootstrap.servers=localhost:29092
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- `kafka` là DNS service name chỉ có ý nghĩa trong Docker network tương ứng.
-- `localhost` từ bên trong application container trỏ về application container, không trỏ tới Kafka container.
-- `localhost:29092` chỉ phù hợp với client chạy trên Docker host đó.
-- Client ở máy khác phải dùng hostname/IP bên ngoài mà máy đó phân giải và route được; không quảng bá `localhost` cho client từ xa.
+- `kafka` is a Docker network service DNS name meaningful only inside that Docker network.
+- `localhost` inside an application container points to that application container, not the Kafka container.
+- `localhost:29092` works only for clients running on that Docker host.
+- Clients on remote machines must use an external hostname/IP resolvable and routable from those machines; never advertise `localhost` to remote clients.
 
-Đây là ví dụ một broker. Với nhiều broker, mỗi broker cần endpoint ngoài riêng có thể định tuyến đến đúng broker. Một bootstrap load balancer duy nhất không tự giải quyết việc client cần kết nối đến từng broker được metadata trả về.
+This is a single-broker example. With multiple brokers, each broker needs its own external endpoint routable to that specific broker. A single bootstrap load balancer does not solve the client's need to connect to each broker returned in metadata.
 
 ### 7.3. Kubernetes
 
-Trong Kubernetes, cần phân biệt:
+In Kubernetes, distinguish:
 
-- Bootstrap Service: điểm vào ban đầu.
-- Headless Service hoặc DNS StatefulSet: địa chỉ ổn định cho từng broker.
-- External Service/LoadBalancer/NodePort: đường vào từ ngoài cluster.
-- Controller listener: luồng nội bộ của KRaft.
+- Bootstrap Service: initial entry point.
+- Headless Service or StatefulSet DNS: stable address per broker.
+- External Service/LoadBalancer/NodePort: external ingress path.
+- Controller listener: internal KRaft quorum traffic.
 
-Một mô hình nội bộ thường dùng:
+A common internal pattern:
 
 ~~~text
 kafka-0.kafka-headless.namespace.svc.cluster.local:9092
@@ -508,96 +508,96 @@ kafka-1.kafka-headless.namespace.svc.cluster.local:9092
 kafka-2.kafka-headless.namespace.svc.cluster.local:9092
 ~~~
 
-Ứng dụng cùng cluster có thể bootstrap qua Service phù hợp, nhưng metadata broker vẫn cần trả về DNS của từng broker có thể truy cập từ namespace ứng dụng.
+In-cluster applications can bootstrap via an appropriate Service, yet broker metadata must still return per-broker DNS reachable from the application's namespace.
 
-Với client ngoài Kubernetes:
+For clients outside Kubernetes:
 
-- Cấp endpoint ngoài riêng cho từng broker, hoặc cơ chế định tuyến broker-aware.
-- Cấu hình advertised listener ngoài theo endpoint thực tế.
-- Kiểm tra NodePort/LoadBalancer, firewall, ingress và DNS.
-- Kiểm tra TLS SAN khớp hostname bên ngoài.
-- Không quảng bá `*.svc.cluster.local` cho client Internet hoặc máy ngoài cluster.
-- Không dùng controller service làm bootstrap broker cho producer/consumer.
+- Provide dedicated external endpoints per broker, or a broker-aware routing mechanism.
+- Configure external `advertised.listeners` to match the real external endpoints.
+- Check NodePort/LoadBalancer, firewalls, ingress, and DNS.
+- Verify TLS SANs match external hostnames.
+- Never advertise `*.svc.cluster.local` to Internet clients or machines outside the cluster.
+- Never use the controller service as bootstrap brokers for producers/consumers.
 
-Một Service chung có thể là bootstrap entry point, nhưng không thay thế các endpoint per-broker cần thiết sau khi client nhận metadata.
+A shared Service can serve as a bootstrap entry point, but it does not replace the per-broker endpoints required after the client receives metadata.
 
-### 7.4. Cloud, NAT và load balancer
+### 7.4. Cloud, NAT, and load balancers
 
-Trong môi trường cloud, broker có thể bind private interface nhưng client ngoài VPC cần public DNS/port. `advertised.listeners` phải công bố địa chỉ mà client có thể kết nối.
+In cloud environments, brokers may bind private interfaces while clients outside the VPC require public DNS/ports. `advertised.listeners` must publish addresses clients can connect to.
 
-Kiểm tra:
+Check:
 
-- Private/public DNS view.
-- NAT mapping và port forwarding.
-- Security group và network ACL.
-- Route table giữa subnet/VPC.
-- Firewall trên VM.
-- Health check của load balancer.
-- Endpoint per-broker và broker identity trong metadata.
+- Private/public DNS views.
+- NAT mappings and port forwarding.
+- Security groups and network ACLs.
+- Route tables across subnets/VPCs.
+- VM host firewalls.
+- Load balancer health checks.
+- Per-broker endpoints and broker identity in metadata.
 
-Không cấu hình tất cả broker quảng bá cùng một hostname/port load balancer trừ khi thiết kế proxy có thể định tuyến chính xác các kết nối Kafka tới đúng broker theo metadata. Kafka client cần liên hệ broker ID cụ thể, không chỉ một điểm cân bằng tải chung.
+Do not configure all brokers to advertise the same load balancer hostname/port unless a proxy design accurately routes Kafka connections to the right broker per metadata. Kafka clients must contact specific broker IDs, not just a generic load-balanced endpoint.
 
-## 8. Phân biệt lỗi network với lỗi TLS/SASL
+## 8. Distinguishing network errors from TLS/SASL errors
 
-Sau khi hostname phân giải đúng và TCP port mở, client vẫn có thể không hoàn tất Kafka handshake.
+Even after hostnames resolve and TCP ports are open, clients can still fail the Kafka handshake.
 
-### 8.1. Protocol map sai
+### 8.1. Mismatched protocol map
 
-Ví dụ broker dùng:
+For example, the broker uses:
 
 ~~~properties
 listeners=EXTERNAL://0.0.0.0:9093
 listener.security.protocol.map=EXTERNAL:SASL_SSL
 ~~~
 
-Client phải dùng SASL_SSL, truststore và SASL mechanism tương ứng. Nếu client dùng PLAINTEXT hoặc SSL mà không có SASL, handshake sẽ thất bại dù TCP connect thành công.
+Clients must use `SASL_SSL` with matching truststore and SASL mechanism. If a client uses `PLAINTEXT` or `SSL` without SASL, the handshake fails even though TCP succeeds.
 
-### 8.2. Certificate hostname không khớp
+### 8.2. Certificate hostname mismatch
 
-Nếu broker quảng bá `broker-1.example.net` nhưng certificate chỉ có SAN `kafka-1.internal`, client có thể báo hostname verification failure.
+If the broker advertises `broker-1.example.net` while the certificate only has SAN `kafka-1.internal`, the client can report a hostname verification failure.
 
-Cách xử lý:
+Remediation:
 
-- Phát hành certificate có SAN bao gồm hostname advertised.
-- Hoặc thay advertised hostname thành hostname đã có trong certificate và vẫn route được từ client.
-- Giữ hostname verification bật trong production.
-- Không tắt kiểm tra hostname để che lỗi DNS/certificate.
+- Issue a certificate with a SAN covering the advertised hostname.
+- Or change the advertised hostname to one already in the certificate that remains routable from clients.
+- Keep hostname verification enabled in production.
+- Never disable hostname verification to hide DNS/certificate mismatches.
 
 ### 8.3. SASL authentication
 
-Khi log báo `SaslAuthenticationException`, kiểm tra:
+When logs report `SaslAuthenticationException`, inspect:
 
-- SASL mechanism của client và listener.
-- Username/password hoặc token.
+- Client and listener SASL mechanisms.
+- Username/password or token.
 - JAAS config.
 - Credential rotation.
-- Listener prefix của broker configuration.
-- Clock skew nếu cơ chế xác thực dựa trên token có thời hạn.
+- Broker config listener prefixes.
+- Clock skew if using time-bound token authentication.
 
-Authentication failure khác với `UnknownHostException` và `Connection refused`; không nên đổi DNS để xử lý lỗi credential.
+Authentication failures differ from `UnknownHostException` and `Connection refused`; do not alter DNS to fix credential errors.
 
-## 9. Các công cụ hữu ích
+## 9. Useful tools
 
-| Công cụ | Mục đích | Kết quả cần xem |
+| Tool | Purpose | What to inspect |
 |---|---|---|
-| `Resolve-DnsName` | DNS trên Windows | A/AAAA, IP trả về |
-| `getent hosts` | DNS từ Linux | IP trong resolver của máy |
-| `dig` / `nslookup` | Tra cứu DNS | Bản ghi và resolver |
-| `Test-NetConnection` | TCP trên Windows | `TcpTestSucceeded` |
-| `nc -vz` | TCP trên Linux | Connect thành công/thất bại |
-| `kcat -L` | Lấy Kafka metadata | Broker IDs, hostnames, ports |
-| `kafka-broker-api-versions.sh` | Kiểm tra Kafka protocol endpoint | API versions và kết nối broker |
-| `openssl s_client` | Kiểm tra TLS | Certificate chain, SAN, handshake |
+| `Resolve-DnsName` | DNS on Windows | A/AAAA records, returned IPs |
+| `getent hosts` | DNS on Linux | IP from the machine's resolver |
+| `dig` / `nslookup` | DNS lookup | Records and resolver |
+| `Test-NetConnection` | TCP on Windows | `TcpTestSucceeded` |
+| `nc -vz` | TCP on Linux | Connect success/failure |
+| `kcat -L` | Fetch Kafka metadata | Broker IDs, hostnames, ports |
+| `kafka-broker-api-versions.sh` | Test Kafka protocol endpoint | API versions and broker connectivity |
+| `openssl s_client` | Inspect TLS | Certificate chain, SAN, handshake |
 
-### 9.1. Chạy trong Docker container
+### 9.1. Running inside a Docker container
 
-Ví dụ kiểm tra từ application container:
+Example testing from an application container:
 
 ~~~bash
 docker exec -it app-container sh
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 getent hosts kafka-1
@@ -605,71 +605,71 @@ nc -vz kafka-1 9092
 kcat -b kafka-1:9092 -L
 ~~~
 
-Nếu image không có `getent`, `nc` hoặc `kcat`, dùng một debug container trong cùng network namespace/network policy để kiểm tra. Không kết luận dựa trên kết quả chạy từ host khi ứng dụng thực tế nằm trong container.
+If the image lacks `getent`, `nc`, or `kcat`, run a debug container sharing the same network namespace/network policy to test. Never draw conclusions from host-side checks when the actual application runs inside a container.
 
-### 9.2. Chạy trong Kubernetes pod
+### 9.2. Running inside a Kubernetes pod
 
-Ví dụ:
+Example:
 
 ~~~bash
 kubectl exec -it deploy/order-service -- sh
 ~~~
 
-Trong pod, kiểm tra:
+Inside the pod, test:
 
 ~~~bash
 getent hosts kafka-0.kafka-headless.messaging.svc.cluster.local
 nc -vz kafka-0.kafka-headless.messaging.svc.cluster.local 9092
 ~~~
 
-Nếu DNS phân giải được nhưng TCP không thông, kiểm tra Service endpoints, NetworkPolicy, port mapping và listener bind. Nếu TCP thông nhưng Kafka client vẫn lỗi, lấy metadata bằng client/tool có cấu hình xác thực tương ứng.
+If DNS resolves but TCP fails, inspect Service endpoints, NetworkPolicy, port mappings, and listener binds. If TCP succeeds yet Kafka clients still fail, fetch metadata using a client/tool configured with matching authentication.
 
-## 10. Bảng quyết định nhanh
+## 10. Quick decision table
 
-| Quan sát | Kết luận tạm thời | Việc tiếp theo |
+| Observation | Tentative conclusion | Next step |
 |---|---|---|
-| Không resolve bootstrap hostname | Lỗi bootstrap DNS | Sửa `bootstrap.servers` hoặc DNS |
-| Bootstrap resolve được, TCP refused | Sai port/listener hoặc broker chưa listen | Kiểm tra `listeners`, process và port mapping |
-| Bootstrap TCP được, `kcat -L` trả hostname nội bộ | Metadata advertised sai với client network | Sửa `advertised.listeners` |
-| Metadata host resolve được, TCP timeout | Route/firewall/NAT | Mở đường tới từng broker advertised |
-| TCP được, TLS handshake lỗi | Security protocol/certificate | Kiểm tra protocol map, trust chain, SAN |
-| TLS được, SASL auth lỗi | Credential/mechanism | Kiểm tra SASL mechanism và JAAS |
-| Chỉ một số partition hoặc broker lỗi | Endpoint per-broker không đồng nhất | So sánh metadata và connectivity từng broker |
-| Chỉ app trong Docker lỗi | DNS/namespace/advertised listener | Kiểm tra từ container và listener nội bộ |
-| Chỉ client ngoài Kubernetes lỗi | Endpoint external chưa đúng | Kiểm tra external advertised listener per broker |
+| Cannot resolve bootstrap hostname | Bootstrap DNS error | Fix `bootstrap.servers` or DNS |
+| Bootstrap resolves, TCP refused | Wrong port/listener or broker not listening | Check `listeners`, process, and port mapping |
+| Bootstrap TCP works, `kcat -L` returns internal hostname | Metadata advertised wrong for client network | Fix `advertised.listeners` |
+| Metadata host resolves, TCP times out | Route/firewall/NAT | Open path to every advertised broker |
+| TCP works, TLS handshake fails | Security protocol/certificate | Check protocol map, trust chain, SAN |
+| TLS works, SASL auth fails | Credentials/mechanism | Check SASL mechanism and JAAS |
+| Only some partitions or brokers fail | Inconsistent per-broker endpoints | Compare metadata and connectivity per broker |
+| Only app in Docker fails | DNS/namespace/advertised listener | Test from container and internal listener |
+| Only clients outside Kubernetes fail | Incorrect external endpoints | Check external advertised listener per broker |
 
-## 11. Quy trình khắc phục có kiểm soát
+## 11. Controlled remediation workflow
 
-Khi xử lý incident, nên đi theo thứ tự sau:
+During an incident, follow this order:
 
-1. **Ghi nhận lỗi nguyên bản:** exception đầu tiên, hostname, port, client ID, thời điểm và môi trường chạy.
-2. **Chụp cấu hình client:** `bootstrap.servers`, security protocol, SASL mechanism và TLS settings.
-3. **Kiểm tra bootstrap DNS:** phân giải mọi hostname từ đúng container/pod/host.
-4. **Kiểm tra bootstrap TCP:** thử từng host/port, ghi lại IP và kết quả.
-5. **Lấy metadata:** dùng `kcat -L` hoặc Kafka CLI.
-6. **Kiểm tra từng advertised endpoint:** DNS và TCP tới mọi broker trong metadata.
-7. **Đối chiếu listener:** kiểm tra `listeners`, `advertised.listeners`, protocol map và inter-broker listener.
-8. **Kiểm tra security:** chỉ sau khi network path đúng, xác minh TLS/SASL.
-9. **Sửa đúng lớp:** sửa DNS, port route hoặc advertised address tại nguồn.
-10. **Xác minh sau thay đổi:** tạo client mới, lấy metadata mới và thử produce/consume.
-11. **Theo dõi toàn cluster:** kiểm tra tất cả broker và partition leader, không chỉ một node.
-12. **Ghi lại runbook:** lưu endpoint đúng theo network zone và cách kiểm tra tái lập.
+1. **Capture the verbatim error:** first exception, hostname, port, client ID, timestamp, and runtime environment.
+2. **Capture client config:** `bootstrap.servers`, security protocol, SASL mechanism, and TLS settings.
+3. **Test bootstrap DNS:** resolve every hostname from the exact container/pod/host.
+4. **Test bootstrap TCP:** test each host/port, recording IPs and outcomes.
+5. **Fetch metadata:** use `kcat -L` or Kafka CLI.
+6. **Test every advertised endpoint:** DNS and TCP to every broker in metadata.
+7. **Cross-check listeners:** verify `listeners`, `advertised.listeners`, protocol map, and inter-broker listener.
+8. **Verify security:** only after network paths are sound, validate TLS/SASL.
+9. **Fix the right layer:** fix DNS, port routing, or advertised addresses at the source.
+10. **Verify after change:** create a fresh client, fetch fresh metadata, and test produce/consume.
+11. **Monitor the whole cluster:** check all brokers and partition leaders, not just one node.
+12. **Document in runbook:** record correct endpoints per network zone and reproduction checks.
 
-Khi thay đổi `advertised.listeners`, phải tính đến tất cả client đang dùng listener đó và cách broker được route từ từng network zone. Thực hiện thay đổi theo quy trình cấu hình của phiên bản Kafka và triển khai có kiểm soát; không thay đồng loạt hostname/port khi chưa xác minh metadata mới.
+When changing `advertised.listeners`, account for every client using that listener and how brokers are routed from each network zone. Apply changes according to your Kafka version's configuration procedure with controlled rollout; do not bulk-change hostnames/ports without verifying updated metadata.
 
-## 12. Lab: tái hiện và sửa lỗi advertised.listeners
+## 12. Lab: reproducing and fixing advertised.listeners errors
 
-### Mục tiêu
+### Objective
 
-Tái hiện trường hợp bootstrap broker kết nối được nhưng metadata trả về địa chỉ broker không truy cập được, sau đó sửa listener và xác minh producer/consumer.
+Reproduce the scenario where the bootstrap broker is reachable yet metadata returns an unreachable broker address, then fix the listener and verify producer/consumer.
 
-### Bước 1: Khởi động cluster lab
+### Step 1: Start the lab cluster
 
-Dùng cluster một hoặc nhiều broker, ghi lại địa chỉ và port mà ứng dụng có thể truy cập. Nếu dùng Docker, bảo đảm ứng dụng và Kafka có network phù hợp.
+Use a single- or multi-broker cluster and note the address and port reachable by the application. If using Docker, ensure the app and Kafka share an appropriate network.
 
-### Bước 2: Cấu hình advertised hostname sai có chủ đích
+### Step 2: Intentionally misconfigure advertised hostname
 
-Ví dụ broker bind được trên port 9092 nhưng quảng bá:
+For example, the broker binds port 9092 yet advertises:
 
 ~~~properties
 listeners=CLIENT://0.0.0.0:9092
@@ -677,39 +677,39 @@ advertised.listeners=CLIENT://kafka-internal-only:9092
 listener.security.protocol.map=CLIENT:PLAINTEXT
 ~~~
 
-Chạy client từ máy không thể resolve `kafka-internal-only`.
+Run a client from a machine unable to resolve `kafka-internal-only`.
 
-### Bước 3: Xác nhận bootstrap
+### Step 3: Verify bootstrap
 
-Thử:
+Try:
 
 ~~~bash
 kcat -b localhost:9092 -L
 ~~~
 
-Nếu bootstrap thành công, output vẫn có thể liệt kê `kafka-internal-only:9092`. Ghi nhận hostname đó.
+If bootstrap succeeds, the output will still list `kafka-internal-only:9092`. Note that hostname.
 
-### Bước 4: Kiểm tra DNS/TCP advertised endpoint
+### Step 4: Test DNS/TCP for the advertised endpoint
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 Resolve-DnsName kafka-internal-only
 Test-NetConnection kafka-internal-only -Port 9092
 ~~~
 
-Hoặc Linux:
+Or Linux:
 
 ~~~bash
 getent hosts kafka-internal-only
 nc -vz kafka-internal-only 9092
 ~~~
 
-Ghi lại lỗi DNS hoặc TCP.
+Record the DNS or TCP failure.
 
-### Bước 5: Sửa advertised.listeners
+### Step 5: Fix advertised.listeners
 
-Cập nhật thành hostname mà client lab có thể truy cập:
+Update to a hostname reachable by the lab client:
 
 ~~~properties
 listeners=CLIENT://0.0.0.0:9092
@@ -717,21 +717,21 @@ advertised.listeners=CLIENT://localhost:9092
 listener.security.protocol.map=CLIENT:PLAINTEXT
 ~~~
 
-Cấu hình này chỉ phù hợp nếu client và broker truy cập qua cùng host/loopback. Nếu client nằm trong container khác, dùng service DNS của Docker network; nếu client ở máy từ xa, dùng hostname/IP routable từ máy đó.
+This configuration is only valid when client and broker communicate over the same host/loopback. If the client is in another container, use Docker network service DNS; if on a remote host, use a hostname/IP routable from that host.
 
-### Bước 6: Lấy lại metadata
+### Step 6: Re-fetch metadata
 
-Tạo kết nối client mới và chạy lại:
+Create a new client connection and re-run:
 
 ~~~bash
 kcat -b localhost:9092 -L
 ~~~
 
-Xác nhận broker endpoint trả về là hostname/port mong muốn.
+Confirm the returned broker endpoint matches the expected hostname/port.
 
-### Bước 7: Produce và consume
+### Step 7: Produce and consume
 
-Tạo topic lab, gửi và đọc một vài record:
+Create a lab topic, then produce and consume a few records:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic connectivity-lab --partitions 1 --replication-factor 1
@@ -745,60 +745,60 @@ bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic connecti
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic connectivity-lab --from-beginning
 ~~~
 
-Nếu cluster dùng SASL/SSL, thêm client properties phù hợp cho từng lệnh.
+If the cluster uses SASL/SSL, pass matching client properties to each command.
 
-### Bước 8: Ghi kết quả
+### Step 8: Record results
 
-Ghi lại:
+Document:
 
-- Bootstrap endpoint ban đầu.
-- Broker endpoint trước và sau khi sửa.
-- Kết quả DNS/TCP.
-- Kết quả `kcat -L`.
-- Kết quả produce/consume.
-- Listener config cuối cùng và network zone áp dụng.
+- Initial bootstrap endpoint.
+- Broker endpoint before and after the fix.
+- DNS/TCP test results.
+- `kcat -L` output.
+- Produce/consume results.
+- Final listener config and applicable network zone.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm tra bootstrap broker | Bỏ sót endpoint broker khác trong metadata | Kiểm tra toàn bộ broker được quảng bá |
-| Dùng `localhost` trong Docker cho client container | Client kết nối nhầm loopback của chính container | Dùng service DNS trong cùng network |
-| Quảng bá `0.0.0.0` | Client không có endpoint đích hợp lệ | Bind 0.0.0.0 nhưng advertise hostname/IP cụ thể |
-| Quảng bá hostname nội bộ cho client bên ngoài | DNS/route không tồn tại ở phía client | Dùng listener ngoài và DNS routable |
-| Chỉ mở port bootstrap | Client không kết nối được leader/coordinator trên broker khác | Mở đúng endpoint từng broker |
-| Dùng một listener cho mọi network zone | Không phân biệt route nội bộ/bên ngoài | Thiết kế INTERNAL/EXTERNAL listener |
-| Tất cả broker advertise cùng một endpoint | Client không tới đúng broker theo metadata | Cấp endpoint riêng hoặc proxy broker-aware |
-| Kiểm tra DNS từ host nhưng app ở pod | Kết quả kiểm tra không đại diện môi trường app | Chạy test từ đúng network namespace |
-| Đổi `client.dns.lookup` để né hostname sai | Vấn đề metadata/DNS vẫn còn | Sửa bản ghi DNS hoặc advertised endpoint |
-| Tắt TLS hostname verification | Giảm bảo vệ kết nối và che certificate sai | Sửa SAN/certificate hoặc hostname |
-| Dùng controller listener cho producer/consumer | Kết nối sai vai trò | Dùng broker client listener |
-| Nhầm SASL error với network error | Sửa sai lớp cấu hình | Phân loại DNS, TCP, TLS, SASL riêng |
-| Thêm nhiều bootstrap endpoint không kiểm tra | Vẫn lỗi nếu metadata endpoints không route | Kiểm tra metadata và từng broker |
+| Testing only the bootstrap broker | Misses unreachable broker endpoints in metadata | Test all advertised brokers |
+| Using `localhost` in Docker for container clients | Client connects to its own loopback | Use service DNS within the same network |
+| Advertising `0.0.0.0` | Client lacks a valid target endpoint | Bind `0.0.0.0` but advertise specific hostname/IP |
+| Advertising internal hostnames to external clients | DNS/routing missing on client side | Use external listener and routable DNS |
+| Opening only the bootstrap port | Client cannot reach leaders/coordinators on other brokers | Open endpoints for every broker |
+| Using one listener for all network zones | Cannot separate internal vs external routing | Design `INTERNAL`/`EXTERNAL` listeners |
+| All brokers advertising one shared endpoint | Client cannot reach specific brokers per metadata | Provide per-broker endpoints or broker-aware proxy |
+| Testing DNS from host while app runs in pod | Results do not reflect app environment | Run checks from exact network namespace |
+| Changing `client.dns.lookup` to dodge bad hostnames | Metadata/DNS flaw remains | Fix DNS record or advertised endpoint |
+| Disabling TLS hostname verification | Weakens connection security and masks bad certs | Fix SAN/certificate or hostname |
+| Using controller listener for producers/consumers | Wrong role connection | Use broker client listener |
+| Confusing SASL errors with network errors | Edits wrong config layer | Separate DNS, TCP, TLS, and SASL checks |
+| Adding untested bootstrap endpoints | Still fails if metadata endpoints are unroutable | Inspect metadata and every broker |
 
-## 14. Checklist production
+## 14. Production checklist
 
-- [ ] Ghi nhận client chạy trên host, container, pod hay VM nào.
-- [ ] Kiểm tra `bootstrap.servers` có ít nhất hai endpoint phù hợp.
-- [ ] Xác nhận mọi bootstrap hostname phân giải đúng.
-- [ ] Kiểm tra TCP tới từng bootstrap port.
-- [ ] Lấy metadata từ broker bằng `kcat -L` hoặc Kafka CLI.
-- [ ] Kiểm tra DNS của tất cả broker endpoints trong metadata.
-- [ ] Kiểm tra TCP tới tất cả advertised endpoints.
-- [ ] Xác nhận `listeners` bind trên interface phù hợp.
-- [ ] Xác nhận `advertised.listeners` công bố hostname/port routable.
-- [ ] Không quảng bá `0.0.0.0` hoặc loopback cho client ngoài host.
-- [ ] Xác nhận listener names và `listener.security.protocol.map` khớp.
-- [ ] Phân biệt client, inter-broker và controller listeners.
-- [ ] Xác nhận firewall, route, NAT, Service và NetworkPolicy.
-- [ ] Xác nhận TLS certificate SAN khớp advertised hostname.
-- [ ] Xác nhận SASL mechanism và credential.
-- [ ] Kiểm tra từng broker, không chỉ bootstrap broker.
-- [ ] Kiểm thử produce/consume từ đúng network zone.
-- [ ] Lưu lại endpoint matrix theo từng môi trường.
-- [ ] Theo dõi log reconnect, DNS và connection failure sau thay đổi.
+- [ ] Documented exact host, container, pod, or VM running the client.
+- [ ] Verified `bootstrap.servers` has at least two suitable endpoints.
+- [ ] Confirmed all bootstrap hostnames resolve properly.
+- [ ] Tested TCP to every bootstrap port.
+- [ ] Fetched cluster metadata with `kcat -L` or Kafka CLI.
+- [ ] Tested DNS for all broker endpoints in metadata.
+- [ ] Tested TCP to all advertised endpoints.
+- [ ] Confirmed `listeners` binds on appropriate interfaces.
+- [ ] Confirmed `advertised.listeners` publishes routable hostnames/ports.
+- [ ] Never advertising `0.0.0.0` or loopback to off-host clients.
+- [ ] Confirmed listener names and `listener.security.protocol.map` match.
+- [ ] Separated client, inter-broker, and controller listeners.
+- [ ] Verified firewalls, routes, NAT, Services, and NetworkPolicies.
+- [ ] Verified TLS certificate SAN matches advertised hostname.
+- [ ] Verified SASL mechanism and credentials.
+- [ ] Tested every broker, not just the bootstrap broker.
+- [ ] Verified produce/consume from the exact network zone.
+- [ ] Saved endpoint matrix per environment.
+- [ ] Monitored reconnect, DNS, and connection failure logs after changes.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [Apache Kafka 4.4 – Broker Configs](https://kafka.apache.org/44/configuration/broker-configs/)
 - [Apache Kafka 4.4 – Consumer and Share Consumer Configs](https://kafka.apache.org/44/configuration/consumer-configs/)
@@ -806,4 +806,4 @@ Ghi lại:
 - [Apache Kafka 4.4 – Listener Configuration](https://kafka.apache.org/44/security/listener-configuration/)
 - [Apache Kafka 4.4 – Security Model](https://kafka.apache.org/44/security/security-model/)
 
-Khi chẩn đoán Kafka connection failure, hãy theo luồng bootstrap → metadata → broker endpoint. Bootstrap thành công chỉ chứng minh client đã chạm được một broker; producer/consumer chỉ hoạt động ổn định khi mọi broker endpoint mà metadata công bố đều phân giải được, route được và dùng đúng security protocol từ môi trường chạy client.
+When diagnosing Kafka connection failures, follow the path bootstrap → metadata → broker endpoints. A successful bootstrap only proves the client reached one broker; producers/consumers only work reliably when every broker endpoint advertised in metadata resolves, routes, and speaks the expected security protocol from the client's runtime environment.

@@ -1,10 +1,10 @@
-# Metrics theo route template thay vì URI chứa ID
+# Route-Template Metrics Instead of ID-Containing URIs
 
-> **Module:** `INTEGRATION_API_REST` — chương **Quan sát hệ thống**. Bài học xây dựng HTTP metrics có độ phân giải hữu ích nhưng **cardinality hữu hạn** cho REST API: phân biệt URI thực với **route template**, dùng Spring Boot 3 / Micrometer / Actuator, tránh lộ ID và thông tin nhạy cảm, kiểm soát nhãn, phân tích latency/error rate, và kiểm thử bằng Java/Spring. Các nguyên tắc áp dụng cho API resource/URI, mã trạng thái HTTP, xác thực/phân quyền, cache, idempotency và các thao tác bất đồng bộ.
+> **Module:** `INTEGRATION_API_REST` — **Observability** chapter. This lesson builds HTTP metrics with useful granularity yet **bounded cardinality** for REST APIs: distinguishing actual URIs from **route templates**, using Spring Boot 3 / Micrometer / Actuator, avoiding ID and sensitive-data leaks, governing tags, analyzing latency/error rates, and testing with Java/Spring. The principles apply across API resources/URIs, HTTP status codes, authentication/authorization, caching, idempotency, and asynchronous operations.
 
-## 1. Một route, hàng triệu time series?
+## 1. One Route, Millions of Time Series?
 
-Ứng dụng quản lý đơn hàng có endpoint:
+An order-management app exposes:
 
 ~~~http
 GET /v1/orders/ord_7849?include=items HTTP/1.1
@@ -13,7 +13,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Framework thực sự định tuyến request này tới:
+The framework actually routes this request to:
 
 ~~~java
 @GetMapping("/v1/orders/{orderId}")
@@ -22,45 +22,45 @@ public OrderView getOrder(@PathVariable String orderId) {
 }
 ~~~
 
-Nếu ghi HTTP metric với nhãn `uri="/v1/orders/ord_7849"`, mỗi ID đơn mới tạo một giá trị nhãn mới. Khi đường dẫn còn chứa UUID, user ID, session ID hoặc số ngẫu nhiên, số lượng time series có thể tăng mãi. Dashboard chậm, storage tốn kém, scrape quá tải và cảnh báo mất độ tin cậy.
+If HTTP metrics carry the label `uri="/v1/orders/ord_7849"`, every new order ID spawns a new label value. When paths also include UUIDs, user IDs, session IDs, or random numbers, time-series counts grow without bound. Dashboards slow down, storage balloons, scrapes overload, and alerts lose reliability.
 
-**Nhãn nên là route template ổn định:** `uri="/v1/orders/{orderId}"`, kết hợp các chiều **hữu hạn** như method, status và một tên service đã được kiểm soát.
+**Labels should use the stable route template:** `uri="/v1/orders/{orderId}"`, paired with **bounded** dimensions such as method, status, and a controlled service name.
 
 ~~~text
-SAI:  api_requests_total{method="GET", uri="/v1/orders/ord_7849", status="200"}
-SAI:  api_requests_total{method="GET", uri="/v1/orders/ord_7850", status="200"}
+WRONG:   api_requests_total{method="GET", uri="/v1/orders/ord_7849", status="200"}
+WRONG:   api_requests_total{method="GET", uri="/v1/orders/ord_7850", status="200"}
 
-ĐÚNG: api_requests_total{method="GET", uri="/v1/orders/{orderId}", status="200"}
-      [counter tăng thêm 2 cho cùng một series]
+CORRECT: api_requests_total{method="GET", uri="/v1/orders/{orderId}", status="200"}
+         [counter increments by 2 on the same series]
 ~~~
 
-Mục tiêu không phải mất khả năng điều tra từng request: **metrics trả lời “route nào đang chậm hoặc lỗi?”; traces/logs có kiểm soát giúp điều tra một request cụ thể** bằng trace ID/correlation ID. Đừng ép metric labels làm chức năng của hệ thống search log.
+The goal is not to lose per-request debugging: **metrics answer "which route is slow or failing?"; access-controlled traces and logs investigate a specific request** via trace ID or correlation ID. Do not force metric labels to act as a log search engine.
 
-**Sau bài học**, bạn có thể:
+**After this lesson**, you can:
 
-- Giải thích cardinality và chi phí khi gắn URI/ID vào label.
-- Dùng route template do router xác định, không tự thay ID bằng regex ngẫu hứng.
-- Cấu hình Spring Boot/Micrometer và bảo vệ endpoint metrics.
-- Chọn tag hữu hạn cho method, route, status, outcome; tránh ID/tenant/user/token.
-- Xây bảng điều khiển request rate, 5xx ratio, p95 latency không làm nổ time series.
-- Viết integration test bảo đảm nhiều URI khác nhau cùng vào một label route, kể cả lỗi 404/401 và lỗi trước routing.
+- Explain cardinality and the cost of putting URIs/IDs into labels.
+- Use router-determined route templates instead of ad-hoc regex ID replacement.
+- Configure Spring Boot/Micrometer and secure the metrics endpoint.
+- Choose bounded tags for method, route, status, and outcome while avoiding IDs, tenants, users, and tokens.
+- Build dashboards for request rate, 5xx ratio, and p95 latency without exploding time series.
+- Write integration tests ensuring distinct URIs map to one route label, including 404/401 and pre-routing errors.
 
-## 2. Ba tên rất giống nhau nhưng khác nhau
+## 2. Three Very Similar Names with Different Meanings
 
-| Khái niệm | Ví dụ | Đưa vào HTTP metric label? |
+| Concept | Example | Include as HTTP Metric Label? |
 |---|---|---|
-| **Raw request target** | `/v1/orders/ord_7849?include=items` | **Không**: có ID/query |
-| **Path đã parse** | `/v1/orders/ord_7849` | **Không**: vẫn có ID |
-| **Route template** / matched pattern | `/v1/orders/{orderId}` | **Có**, sau khi xác minh từ router |
-| **Route không khớp** | `/v1/this-does-not-exist` | Label cố định như `NOT_FOUND` |
-| **Request ID / Trace ID** | `52ab...` | **Không** là label; dùng trong trace/log |
-| **URI của resource mới** trong `Location` | `/v1/orders/ord_7850` | **Không** là label |
+| **Raw request target** | `/v1/orders/ord_7849?include=items` | **No**: contains ID and query |
+| **Parsed path** | `/v1/orders/ord_7849` | **No**: still contains ID |
+| **Route template** / matched pattern | `/v1/orders/{orderId}` | **Yes**, once confirmed by the router |
+| **Unmatched route** | `/v1/this-does-not-exist` | Fixed label such as `NOT_FOUND` |
+| **Request ID / Trace ID** | `52ab...` | **No** label; use in traces/logs |
+| **Created resource URI** in `Location` | `/v1/orders/ord_7850` | **No** label |
 
-Với Spring MVC, route template được biết khi `HandlerMapping` tìm được handler, còn trong Spring WebFlux có matching mechanism tương ứng. Đừng gọi `request.getRequestURI()` rồi gửi trực tiếp vào `Timer.builder(...).tag("uri", ...)`.
+In Spring MVC, the route template is known once `HandlerMapping` resolves a handler; Spring WebFlux has an equivalent matching mechanism. Never pass `request.getRequestURI()` directly into `Timer.builder(...).tag("uri", ...)`.
 
-### 2.1. Metric label là một phần của hợp đồng vận hành
+### 2.1. Metric Labels Are Part of the Operational Contract
 
-Không chỉ giá trị nhãn mà **tên route** cũng cần ổn định. Ví dụ nhóm API sử dụng nhất quán:
+Not only label values, but **route template names** must remain stable. Suppose an API team consistently uses:
 
 ~~~text
 GET    /v1/orders/{orderId}
@@ -69,87 +69,87 @@ POST   /v1/orders
 GET    /v1/orders/{orderId}/items
 ~~~
 
-Nếu controller thay `{orderId}` thành `{id}`, URI public vẫn tương đương nhưng chuỗi template label thay, khiến dashboard/alerts có thể trông như “route cũ biến mất, route mới xuất hiện”. Cần review những thay đổi route-template tags như một **thay đổi metric contract** và cập nhật dashboard/recording rules tương ứng.
+If a controller renames `{orderId}` to `{id}`, the public URI remains equivalent while the template label string changes, making dashboards and alerts look like "the old route vanished and a new route appeared." Review route-template tag changes as a **metric contract change** and update dashboards and recording rules accordingly.
 
-### 2.2. Hai cách đếm một request là hai vấn đề khác nhau
+### 2.2. Two Ways to Count a Request Are Two Different Concerns
 
-Một API request có thể có:
+An API request can emit:
 
-1. **HTTP server metric:** đo mọi request, kết quả route/status và tổng latency.
-2. **Business metric:** ví dụ `orders.created` hoặc `payment.approved`, chỉ tăng **khi thao tác nghiệp vụ thực sự thành công**.
+1. **HTTP server metrics:** measuring every request, route/status outcome, and total latency.
+2. **Business metrics:** e.g., `orders.created` or `payment.approved`, incremented **only when the business operation truly succeeds**.
 
-Đừng đếm “đã tạo đơn” bằng số response `POST /orders 2xx` nếu có async `202`, retry idempotent, cancel hoặc response mất sau commit. Đồng thời đừng tự đếm HTTP request lần thứ hai bằng interceptor nếu Actuator đã có auto-instrumentation, trừ khi có nhu cầu metric khác được định nghĩa rõ.
+Do not count "orders created" from `POST /orders 2xx` responses when async `202`, idempotent retries, cancellations, or post-commit lost responses exist. Likewise, do not count HTTP requests a second time via a custom interceptor when Actuator auto-instrumentation is active unless defining a genuinely distinct metric.
 
-## 3. Cardinality: vì sao một nhãn xấu có thể lấn át hệ thống
+## 3. Cardinality: Why One Bad Label Overwhelms the System
 
-Một time series được phân biệt bởi **tên metric + toàn bộ tập label và giá trị của chúng**. Nếu cùng metric có:
+A time series is uniquely identified by **metric name + complete set of labels and values**. If a metric has:
 
 - 40 route templates,
 - 5 HTTP methods,
-- 6 status được quan sát,
-- 20 ứng dụng/instance,
-- và 15 histogram buckets (nếu bật histogram),
+- 6 observed statuses,
+- 20 application instances,
+- and 15 histogram buckets (if histograms are enabled),
 
-thì cỡ lý thuyết có thể tăng theo tích `40 × 5 × 6 × 20 × 15 = 360.000` series/bucket combinations trước khi tính thêm chiều khác. Đây chỉ là **ví dụ minh họa phép nhân**, không dự báo chính xác mọi runtime vì histogram còn có `_sum`/`_count`, bucket boundaries, missing combinations, các label hệ thống và scrape topology.
+theoretical cardinality can reach `40 × 5 × 6 × 20 × 15 = 360,000` series/bucket combinations before adding further dimensions. This is just an **illustrative multiplication**, not an exact prediction for every runtime, since histograms also add `_sum`/`_count`, bucket boundaries, missing combinations, system labels, and scrape topology.
 
-Nếu thay 40 route bằng **hàng triệu ID**, số series còn lớn hơn nhiều. **Hash ID không giải quyết cardinality**: ID được hash vẫn thường tạo một label value riêng, đồng thời có thể trở thành định danh truy vết người dùng.
+Replacing 40 routes with **millions of IDs** multiplies series vastly further. **Hashing IDs does not solve cardinality**: a hashed ID still produces a unique label value and can still serve as a user-tracking identifier.
 
-### 3.1. Phân loại nhãn cho metric HTTP
+### 3.1. Label Classification for HTTP Metrics
 
-| Tag/label | Cardinality | Khuyến nghị |
+| Tag / Label | Cardinality | Recommendation |
 |---|---|---|
-| `method` | Thấp, nếu giới hạn các method chuẩn | Dùng `GET/POST/PATCH/...`; fallback `OTHER` |
-| `route` hoặc Micrometer `uri` | Thấp, nếu là matched template | **Ưu tiên** |
-| `status` | Hữu hạn (HTTP status code) | Dùng cho error rate |
-| `outcome` (2xx/4xx/5xx) | Rất thấp | Phù hợp báo cáo tổng hợp |
-| `service`, `environment` | Hữu hạn khi do deploy config đặt | Được, có governance |
-| `tenantId`, `userId`, `orderId` | Cao/nhạy cảm | **Không** là tag HTTP |
-| `requestId`, `traceId` | Gần như duy nhất mỗi request | **Không** là tag |
-| `path`, query string, header/`Location` | Không giới hạn + có thể chứa secret | **Không** |
-| `exceptionMessage`, `email`, `token` | Không giới hạn/nhạy cảm | **Tuyệt đối tránh** |
+| `method` | Low, if restricted to standard methods | Use `GET/POST/PATCH/...`; fallback `OTHER` |
+| `route` or Micrometer `uri` | Low, if using matched template | **Preferred** |
+| `status` | Bounded (HTTP status code) | Use for error rates |
+| `outcome` (2xx/4xx/5xx) | Very low | Suitable for summary reporting |
+| `service`, `environment` | Bounded when set via deploy config | Allowed with governance |
+| `tenantId`, `userId`, `orderId` | High / sensitive | **Never** as an HTTP tag |
+| `requestId`, `traceId` | Nearly unique per request | **Never** as a tag |
+| `path`, query string, headers/`Location` | Unbounded + may leak secrets | **Never** |
+| `exceptionMessage`, `email`, `token` | Unbounded / sensitive | **Strictly avoid** |
 
-Ngay cả label `clientType` từ header cũng có thể bị client giả mạo bằng chuỗi không giới hạn. Chỉ dùng nếu server chuẩn hóa vào một **allowlist nhỏ** (ví dụ `web`, `mobile`, `batch`, `other`), không phản chiếu nguyên header.
+Even a `clientType` label read from a header can be spoofed by clients with unbounded strings. Use it only if the server normalizes into a **small allowlist** (e.g., `web`, `mobile`, `batch`, `other`) rather than echoing the raw header.
 
-### 3.2. Sơ đồ luồng đúng
+### 3.2. Correct Flow Diagram
 
 ~~~mermaid
 flowchart TD
     A["HTTP /v1/orders/ord_7849?include=items"] --> B["Spring routing / HandlerMapping"]
     B --> C{"Matched handler?"}
-    C -- "Có" --> D["Template /v1/orders/{orderId}"]
-    C -- "Không" --> E["Bounded fallback NOT_FOUND"]
+    C -- "Yes" --> D["Template /v1/orders/{orderId}"]
+    C -- "No" --> E["Bounded fallback NOT_FOUND"]
     D --> F["Low-cardinality labels"]
     E --> F
     F --> G["Micrometer / Prometheus time series"]
     B --> H["Trace ID + sanitized detailed logs"]
-    H --> I["Truy vết từng request khi cần"]
-    G --> J["RPS / 5xx / p95 theo route"]
+    H --> I["Trace individual requests when needed"]
+    G --> J["RPS / 5xx / p95 by route"]
 ~~~
 
-Lưu ý: route label là một **phân loại nhóm**. Bản thân metric không chứa order ID, nhưng người vận hành vẫn có thể liên hệ các request cụ thể qua trace ID đặt trong log/traces có phân quyền và retention phù hợp.
+Note: a route label is a **group classification**. Metrics themselves hold no order IDs, yet operators can still drill down to specific requests via trace IDs stored in access-controlled logs and traces with defined retention.
 
-## 4. Route template đến từ router, không phải từ suy đoán
+## 4. Route Templates Come from the Router, Not Guesswork
 
-Làm thế nào có được chuỗi `/v1/orders/{orderId}`? Cách tốt nhất là **lấy matched route từ HTTP framework**, vì framework biết quy tắc ưu tiên, biến path, regex constraint và mapping nào thật sự xử lý request.
+Where does `/v1/orders/{orderId}` come from? The cleanest source is **the HTTP framework's matched route**, because the router knows precedence rules, path variables, regex constraints, and which handler actually processed the request.
 
-### 4.1. Những trường hợp routing đặc biệt
+### 4.1. Special Routing Cases
 
-| Request | Kết quả có thể xảy ra | Tag metric an toàn |
+| Request | Possible Outcome | Safe Metric Tag |
 |---|---|---|
 | `GET /v1/orders/ord_42` | Matched GET route, 200 | `/v1/orders/{orderId}` |
-| `GET /v1/orders/missing` | Route matched nhưng service trả 404 | Vẫn có thể là `/v1/orders/{orderId}` |
-| `GET /v1/unknown/x/y` | Không tìm thấy route, 404 | `NOT_FOUND` hoặc `UNMATCHED` cố định |
-| `POST /v1/orders/ord_42` | Không có handler POST tương ứng, 405 | Label fallback hữu hạn; không raw path |
-| `GET /v1/orders/ord_42` với token thiếu | Security filter trả 401 **trước router** | `UNMATCHED`/`UNKNOWN` hữu hạn, không path thực |
-| GET có `If-None-Match` khớp | `304 Not Modified` | Route template và status 304 |
-| `PATCH /v1/orders/ord_42` bị `If-Match` stale | `412 Precondition Failed` | Matched PATCH route, status 412 |
-| API gateway chặn body quá lớn | `413` có thể xảy ra trước Spring | Metric do gateway sở hữu, dùng route/fallback riêng |
+| `GET /v1/orders/missing` | Route matched, service returns 404 | Can still be `/v1/orders/{orderId}` |
+| `GET /v1/unknown/x/y` | No route found, 404 | Fixed `NOT_FOUND` or `UNMATCHED` |
+| `POST /v1/orders/ord_42` | No matching POST handler, 405 | Bounded fallback label; no raw path |
+| `GET /v1/orders/ord_42` missing token | Security filter returns 401 **before router** | Bounded `UNMATCHED`/`UNKNOWN`, no real path |
+| GET with matching `If-None-Match` | `304 Not Modified` | Route template and status 304 |
+| `PATCH /v1/orders/ord_42` with stale `If-Match` | `412 Precondition Failed` | Matched PATCH route, status 412 |
+| API gateway rejects oversized body | `413` occurs before Spring | Owned by gateway metrics with dedicated route/fallback |
 
-**Đừng ép mọi 404 vào cùng một loại:** một handler đã match nhưng domain resource không tồn tại khác với một URI chưa match handler nào. Spring/agent có thể gắn tag fallback khác nhau theo phiên bản/runtime; hãy xem **scrape thật** và thiết kế dashboard chấp nhận fallback ổn định. Không cố gắn raw URI của 404 chưa matched để “giữ thông tin” — attacker có thể gửi vô hạn path ngẫu nhiên và phá metrics.
+**Do not lump all 404s together:** a matched handler whose domain resource does not exist differs from a URI matching no handler at all. Spring or agents may assign different fallback tags across versions/runtimes; inspect **actual scrape output** and build dashboards expecting stable fallbacks. Never record raw unmatched 404 URIs "just to see what was requested"—attackers can send infinite random paths and break your metrics.
 
-### 4.2. Vì sao regex “thay chuỗi số bằng {id}” không đủ?
+### 4.2. Why Regex "Replace Digits with `{id}`" Falls Short
 
-Các API có thể có:
+APIs commonly include:
 
 ~~~text
 /v1/users/42/orders/5501
@@ -159,22 +159,22 @@ Các API có thể có:
 /v1/search?q=secret
 ~~~
 
-Một regex chỉ nhận `\d+` bỏ sót UUID/ULID/slug, có thể thay nhầm segment cố định hoặc nhầm nhiều route. Query string vẫn mang giá trị tùy ý. Nếu không truy được matched pattern, dùng **fallback cố định** (`UNKNOWN`/`NOT_FOUND`) hoặc mapping thủ công **allowlist** đã xác minh, thay vì tự phân tích user input để sinh label.
+A regex matching `\d+` misses UUIDs, ULIDs, and slugs, and can accidentally rewrite fixed path segments or conflate distinct routes. Query strings also hold arbitrary values. When no matched pattern exists, use a **fixed fallback** (`UNKNOWN`/`NOT_FOUND`) or a verified manual **allowlist** mapping instead of parsing user input into labels.
 
-### 4.3. Không làm sai status khi báo cáo
+### 4.3. Do Not Misclassify Statuses in Reports
 
-Một request thất bại vì validation có `400`, thiếu quyền có `403`, precondition không còn khớp có `412`, bị rate limit có `429`, server không sẵn sàng có `503`. Route, method và status là ba chiều khác nhau: **status 412 không phải 5xx**, cũng không chứng minh SLO bị vi phạm theo định nghĩa nghiệp vụ của bạn.
+A validation failure returns `400`, missing permission returns `403`, a stale precondition returns `412`, rate limiting returns `429`, and an unavailable server returns `503`. Route, method, and status are independent dimensions: **status 412 is not a 5xx**, nor does it automatically violate your reliability SLO.
 
-Nếu đo tỷ lệ lỗi, cần chính sách: 5xx thường phản ánh sự cố server; 4xx có thể là client misuse, thử quyền, rate limiting hoặc business conflict. Đừng gộp mọi 4xx vào “server error rate”, nhưng cũng đừng bỏ qua một đợt tăng đột biến 401/403/429. Đối với cache, 304 là **thành công của conditional GET theo hợp đồng** dù thuộc nhóm 3xx; không nên coi đó là redirect error.
+Define an explicit error-rate policy: 5xx typically indicates server failure; 4xx can stem from client mistakes, authorization probes, rate limiting, or business conflicts. Never lump all 4xx into "server error rate," yet do not ignore spikes in 401/403/429 either. For caching, `304` is a **contract-valid conditional GET success** despite being in the 3xx range; never treat it as a redirect error.
 
-## 5. Spring Boot/Micrometer: tận dụng instrumentation có sẵn
+## 5. Spring Boot/Micrometer: Leveraging Built-In Instrumentation
 
-Với Spring Boot 3.x có Spring MVC/WebFlux, **Actuator + Micrometer Observation** có thể instrument HTTP server requests tự động khi tích hợp được cấu hình. Trong nhiều cấu hình Micrometer, meter logic có tên `http.server.requests` và tag `uri` được lấy từ **matched route template** chứ không phải raw path. Khi xuất Prometheus, một dạng metric thường thấy là `http_server_requests_seconds_count` / `_sum`, nhưng **tên metric và bộ label thực tế tùy phiên bản Micrometer/registry và cấu hình observation conventions**. Hãy kiểm tra endpoint scrape trên hệ thống của bạn.
+In Spring Boot 3.x with Spring MVC or WebFlux, **Actuator + Micrometer Observation** instruments HTTP server requests automatically when configured. Under many Micrometer setups, the logical meter is named `http.server.requests` and the `uri` tag uses the **matched route template** rather than the raw path. When exported to Prometheus, a common shape is `http_server_requests_seconds_count` / `_sum`, though **exact metric names and label sets depend on Micrometer/registry version and observation conventions**. Always inspect your running build's scrape endpoint.
 
-Các dependency thường dùng:
+Common dependencies:
 
 ~~~xml
-<!-- Trong build Maven của ứng dụng Spring Boot -->
+<!-- In a Spring Boot Maven build -->
 <dependency>
   <groupId>org.springframework.boot</groupId>
   <artifactId>spring-boot-starter-actuator</artifactId>
@@ -185,7 +185,7 @@ Các dependency thường dùng:
 </dependency>
 ~~~
 
-Với Gradle, dùng dependency tương đương. Ở nhiều dự án Spring Boot, Prometheus endpoint cần được cho phép trong cấu hình management, còn backend Prometheus phải được cấu hình scrape phù hợp:
+Use equivalent dependencies for Gradle. In many Spring Boot apps, management configuration enables the Prometheus endpoint while Prometheus is configured to scrape it:
 
 ~~~yaml
 management:
@@ -198,9 +198,9 @@ management:
       application: orders-api
 ~~~
 
-**Quan trọng:** cấu hình trên chỉ là mẫu demo. Không công khai `/actuator/prometheus` ra Internet. Bảo vệ endpoint bằng network policy, firewall, reverse proxy hoặc xác thực phù hợp; cân nhắc management port riêng, kiểm IP scraper và hạn chế truy cập metadata. `management.endpoints.web.exposure.include` không phải là cơ chế authentication.
+**Important:** this is a demo snippet only. Never expose `/actuator/prometheus` publicly to the Internet. Protect it with network policies, firewalls, reverse proxies, or proper authentication; consider a separate management port, scraper IP restrictions, and metadata access controls. `management.endpoints.web.exposure.include` is not an authentication mechanism.
 
-### 5.1. Controller Spring MVC và tên route
+### 5.1. Spring MVC Controller and Route Naming
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -235,11 +235,11 @@ record OrderView(String id, String status) {}
 record CreateOrder(String productId, int quantity) {}
 ~~~
 
-Lớp controller là ví dụ về routing, **chưa phải giải pháp auth production**. `readAuthorized`/`createAuthorized` phải xác minh principal/tenant/owner, kiểm input và trả các lỗi HTTP thích hợp. Với Security Filter Chain và Actuator hoạt động, request `GET /v1/orders/ord_42` được route tới pattern `/v1/orders/{orderId}`; không tự thêm một label `orderId=ord_42` vào HTTP Timer.
+This controller illustrates routing, **not production authorization**. `readAuthorized`/`createAuthorized` must verify principal/tenant/owner, validate inputs, and return proper HTTP errors. With SecurityFilterChain and Actuator active, `GET /v1/orders/ord_42` maps to pattern `/v1/orders/{orderId}`; never manually attach `orderId=ord_42` to the HTTP timer.
 
-### 5.2. Đọc meter mà không nhầm labels
+### 5.2. Inspecting Meters Without Confusing Labels
 
-Lúc test hoặc debug, có thể duyệt meter registry:
+During tests or debugging, you can inspect the meter registry:
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -254,17 +254,17 @@ httpMeters.forEach(m -> {
     String route = m.getId().getTag("uri");
     String method = m.getId().getTag("method");
     String status = m.getId().getTag("status");
-    // Không đọc raw request URI để thay route.
+    // Never fall back to raw request URI instead of route.
 });
 ~~~
 
-Đoạn code dùng `registry` đã inject và chỉ minh họa API `MeterRegistry`. Với Micrometer Observation conventions mới hoặc tùy biến, tên tag có thể là `uri` trong meter Prometheus, trong khi OpenTelemetry sử dụng semantic convention như `http.route`. Kiểm định cấu hình thực thay vì coi một label name là bất biến giữa mọi backend.
+This snippet uses an injected `registry` solely to illustrate the `MeterRegistry` API. Under newer or customized Micrometer Observation conventions, the Prometheus tag may be `uri` while OpenTelemetry conventions use `http.route`. Verify your actual configuration rather than assuming one label name holds across every backend.
 
-**Không ghi manual Timer/Counters cho mỗi request chỉ để bắt chước `http.server.requests` nếu auto-instrumentation đã hoạt động.** Kết quả sẽ dễ bị double-count khi một dashboard cộng cả hai. Custom business meters nên có tên, ý nghĩa và thời điểm tăng khác với HTTP meters.
+**Never record manual Timers/Counters per request just to mimic `http.server.requests` when auto-instrumentation is active.** Dashboards summing both will double-count traffic. Custom business meters should have distinct names, semantics, and recording points from HTTP meters.
 
-## 6. Nếu buộc phải tự instrument: chỉ nhận matched pattern đã kiểm soát
+## 6. If Custom Instrumentation Is Unavoidable: Accept Only Verified Matched Patterns
 
-Ở Spring MVC, `HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE` có thể cung cấp matched pattern sau khi router chọn handler. Helper dưới đây **không bao giờ dùng raw URI làm metric label** và chỉ công nhận những route đã được duyệt trong contract:
+In Spring MVC, `HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE` provides the matched pattern after router selection. The helper below **never uses the raw URI as a metric label** and admits only contract-approved routes:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -296,9 +296,9 @@ final class RouteLabels {
 }
 ~~~
 
-Điểm quan trọng: `getRequestURI()`, `getQueryString()`, giá trị `@PathVariable` và `X-Request-Id` **không** xuất hiện trong logic tạo label. `OTHER` và `UNMATCHED` là các giá trị hữu hạn. Nếu triển khai thêm route, cập nhật allowlist và test tương ứng. Không dùng `template.toString()` không có allowlist nếu matched route có thể được tạo động bởi plugin hoặc phần mềm bên thứ ba.
+Key detail: `getRequestURI()`, `getQueryString()`, `@PathVariable` values, and `X-Request-Id` **never** appear in label construction. `OTHER` and `UNMATCHED` are bounded values. When adding routes, update the allowlist and its tests. Never accept `template.toString()` without an allowlist if plugins or third-party modules can register dynamic routes.
 
-Ví dụ một **metric demo riêng** (không thay auto-observation) đếm request **đã match MVC handler**:
+Example **standalone demo metric** (not replacing auto-observation) counting requests that **matched an MVC handler**:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -330,17 +330,17 @@ class MatchedRouteProbe implements HandlerInterceptor {
 }
 ~~~
 
-Để hoạt động, interceptor cần đăng ký qua `WebMvcConfigurer.addInterceptors(...)`. **Đây không phải thay thế đầy đủ cho HTTP server instrumentation**: `afterCompletion` chỉ chạy khi request đi qua MVC interceptor; preflight/security rejection và 404 trước routing có thể **không** gọi nó. Dùng built-in HTTP observations cho số lượng request tổng; demo này chỉ cho thấy cách tạo label an toàn cho metric riêng.
+To run, register the interceptor via `WebMvcConfigurer.addInterceptors(...)`. **This is not a full substitute for HTTP server instrumentation**: `afterCompletion` runs only when requests reach the MVC interceptor; preflight checks, security rejections, and pre-routing 404s may **never** invoke it. Rely on built-in HTTP observations for total request counts; this demo merely shows safe label construction for custom metrics.
 
-Spring WebFlux không dùng `jakarta.servlet.http.HttpServletRequest` hay `HandlerInterceptor`. Trong reactive stack, lấy matched route/context từ cơ chế WebFlux observation/filter tương ứng; vẫn theo nguyên tắc **template hữu hạn, không raw URI**. Với API gateway, dùng route ID/template do gateway quản lý, không copy toàn `:path` làm label.
+Spring WebFlux does not use `jakarta.servlet.http.HttpServletRequest` or `HandlerInterceptor`. On the reactive stack, extract matched routes/context via the corresponding WebFlux observation/filter API while keeping the same rule: **bounded templates, never raw URIs**. At API gateways, use gateway-managed route IDs/templates rather than copying full `:path` into labels.
 
-## 7. Guardrails: giảm cardinality trước khi dữ liệu rời ứng dụng
+## 7. Guardrails: Capping Cardinality Before Data Leaves the App
 
-Kiểm tra cardinality phải diễn ra **trước khi register meter**, chứ không chỉ dựa vào việc biểu đồ tình cờ chưa quá lớn.
+Cardinality controls must operate **before meters are registered**, not merely after someone notices a graph looks huge.
 
-### 7.1. `MeterFilter` là hàng rào cuối cùng
+### 7.1. `MeterFilter` as a Last Line of Defense
 
-Micrometer cho phép giới hạn số **giá trị nhãn khác nhau** trên một nhóm meter. Ví dụ `uri` bị gắn quá nhiều route:
+Micrometer can cap the number of **distinct tag values** on a meter group—for example, if `uri` receives too many values:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -358,25 +358,25 @@ class MetricSafetyConfiguration {
 }
 ~~~
 
-Mẫu này áp dụng khi meter thực tên `http.server.requests` và tag key `uri`. **Nó chặn việc đăng ký thêm meter vượt ngưỡng, không tự nhóm các giá trị mới vào `OTHER`**; do đó có thể mất telemetry cho route mới sau khi chạm giới hạn. Hãy phát cảnh báo về số lượng tag values, sửa nguyên nhân từ nguồn và test cập nhật route. Giới hạn 100 chỉ là ví dụ, phải tính theo số route thật và chính sách của hệ thống.
+This applies when the actual meter is named `http.server.requests` with tag key `uri`. **It denies registration of new meters past the cap rather than collapsing new values into `OTHER`**, meaning telemetry for later routes can be dropped once the cap is hit. Alert on distinct tag counts, fix the root cause at the source, and test route additions. The limit of 100 is illustrative; size it to your real route count and policy.
 
-Nếu muốn **gom nhóm** các route không được nhận diện, hãy áp một chính sách thay tag sang `OTHER`/`UNMATCHED` **trước khi meter được tạo**, dựa vào matched route và allowlist. Đừng lấy vài giá trị ID đầu tiên làm nhãn rồi để `MeterFilter.deny()` bỏ hết request tiếp theo — dashboard lúc đó không còn đại diện cho traffic thực.
+To **collapse** unrecognized routes into `OTHER`/`UNMATCHED`, normalize tags **before meter creation** using matched routes and an allowlist. Never let the first few raw IDs claim the tag budget and then let `MeterFilter.deny()` drop all subsequent requests—dashboards would silently stop representing real traffic.
 
-### 7.2. Governance cho thêm nhãn
+### 7.2. Governance for Adding Labels
 
-Một đề xuất thêm `customerId`, `clientIp`, `userAgent` hoặc `errorDescription` vào metric phải trả lời:
- 
-- Nhãn có tối đa bao nhiêu giá trị ở tải cao, trong tháng và trong một năm?
-- Giá trị có được user hoặc HTTP client tự đặt không?
-- Có thể chứa PII, token, internal ID hoặc dữ liệu bị luật/chính sách hạn chế không?
-- Nhãn có cần thiết cho alert/SLO không, hay truy vết bằng trace ID là đủ?
-- Có allowlist, TTL/retention, regression test và owner chịu trách nhiệm không?
+Any proposal to add `customerId`, `clientIp`, `userAgent`, or `errorDescription` as a metric label must answer:
 
-Nếu vẫn cần phân tích usage theo khách hàng, hãy dùng **analytics pipeline có kiểm soát truy cập và aggregation** hoặc log/traces đã lọc thay vì biến `tenantId` thành label của mọi HTTP request. Ngay cả 200 tenants × 50 routes × 6 status × 10 instances cũng tạo phép nhân đáng kể.
+- How many distinct values can the label reach at peak load, over a month, and over a year?
+- Can users or HTTP clients control the value?
+- Could it contain PII, tokens, internal IDs, or legally/policy-restricted data?
+- Is the label truly required for alerts/SLOs, or is trace-ID lookup sufficient?
+- Does it have an allowlist, TTL/retention, regression test, and an accountable owner?
 
-### 7.3. Histogram và percentiles cũng tiêu thụ series
+If per-customer usage reporting is genuinely needed, use an **access-controlled aggregation/analytics pipeline** or filtered logs/traces instead of adding `tenantId` to every HTTP metric. Even 200 tenants × 50 routes × 6 statuses × 10 instances multiplies series dramatically.
 
-Để tính latency p95 theo nhiều instances trong Prometheus, thường cần **histogram buckets** hoặc native histograms tương thích; client-side percentile summaries không phải lúc nào cũng tổng hợp xuyên instances đúng cách. Ví dụ bật histogram cho meter được chọn:
+### 7.3. Histograms and Percentiles Also Multiply Series
+
+Computing cross-instance p95 latency in Prometheus usually requires **histogram buckets** or compatible native histograms; client-side percentile summaries generally cannot be aggregated accurately across instances. Example enabling histograms on a chosen meter:
 
 ~~~yaml
 management:
@@ -386,13 +386,13 @@ management:
         http.server.requests: true
 ~~~
 
-Tính năng/tên property còn phụ thuộc phiên bản Spring Boot/Micrometer. Kiểm tra thực tế có `_bucket` và nhãn `le` trước khi dùng `histogram_quantile`; bật histogram cho mọi route/method/status có thể tăng storage. Cân nhắc SLO buckets hoặc metrics aggregation theo route group, giữ giới hạn label budget.
+Exact property names and behavior depend on Spring Boot and Micrometer versions. Verify `_bucket` and `le` labels appear in real output before querying `histogram_quantile`; enabling histograms across every route/method/status raises storage cost. Consider targeted SLO buckets or route-group aggregation within your label budget.
 
-## 8. Dashboard Prometheus theo route template
+## 8. Prometheus Dashboards by Route Template
 
-Các truy vấn sau giả định exporter phát metric `http_server_requests_seconds_count`, `http_server_requests_seconds_bucket`, label `uri`, `method`, `status` và `application="orders-api"`. Đây là hình dạng thường gặp với Micrometer Prometheus; **hãy xác minh metric và label trên `/actuator/prometheus` của phiên bản thực tế** trước khi sao chép. Một số stack OpenTelemetry dùng tên/label khác.
+The queries below assume the exporter emits `http_server_requests_seconds_count`, `http_server_requests_seconds_bucket`, labels `uri`, `method`, `status`, and `application="orders-api"`. That matches a common Micrometer Prometheus setup; **verify exact metric and label names on `/actuator/prometheus` in your real build** before copying them. Some OpenTelemetry stacks use different names and labels.
 
-### 8.1. Request rate (RPS) theo route và method
+### 8.1. Request Rate (RPS) by Route and Method
 
 ~~~promql
 sum by (uri, method) (
@@ -400,9 +400,9 @@ sum by (uri, method) (
 )
 ~~~
 
-Vì `uri` ở đây là route template, tất cả GET cho `/v1/orders/{orderId}` cùng đóng góp vào một nhóm. Nếu dashboard hiển thị hàng chục nghìn giá trị dạng `/v1/orders/ord_*`, bạn đã phát hiện **label leak**, không phải API thực sự có hàng chục nghìn routes.
+Because `uri` is a route template, all GETs to `/v1/orders/{orderId}` roll into a single group. If a dashboard lists tens of thousands of `/v1/orders/ord_*` values, you have discovered a **label leak**, not an API with tens of thousands of routes.
 
-### 8.2. Tỷ lệ 5xx theo route
+### 8.2. 5xx Ratio by Route
 
 ~~~promql
 sum by (uri, method) (
@@ -421,9 +421,9 @@ clamp_min(
 )
 ~~~
 
-`clamp_min` ở ví dụ này chỉ tránh chia cho 0 trong dashboard; nó có thể làm méo tỷ lệ khi traffic rất thấp. Trong dashboard production, cân nhắc **chỉ hiện tỷ lệ cho route đủ mẫu** và cảnh báo theo error budget. Không trộn 412 (precondition stale) với 5xx; nếu 412 tăng mạnh, theo dõi như **xung đột đồng thời của nghiệp vụ** bằng biểu đồ riêng.
+`clamp_min` here only prevents division by zero on dashboards; it can distort ratios at very low traffic. On production dashboards, consider **displaying ratios only for routes with sufficient sample volume** and alerting via error budgets. Never lump `412` (stale precondition) into `5xx`; if `412` spikes, track it as **business concurrency contention** on its own chart.
 
-### 8.3. p95 latency từ histogram buckets
+### 8.3. p95 Latency from Histogram Buckets
 
 ~~~promql
 histogram_quantile(
@@ -436,31 +436,31 @@ histogram_quantile(
 )
 ~~~
 
-Truy vấn chỉ hoạt động theo mô hình **classic histograms** khi exporter có bucket và `le`. Nếu dùng native histograms hoặc metric conventions khác, phải đổi cách truy vấn. Histogram p95 có thể bị sai khi rất ít request hoặc bucket bố trí thô. Đừng gắn `orderId` vào histogram để “xem request chậm nhất”: dùng trace exemplar, span và logs cho request cụ thể.
+This query works only for **classic histograms** when the exporter emits buckets and `le`. Native histograms or other metric conventions require different queries. Histogram p95 can lose accuracy under low request counts or coarse buckets. Never attach `orderId` to histograms to "find the slowest request": use trace exemplars, spans, and logs for individual requests.
 
-### 8.4. Tách status bất thường và noise có chủ đích
+### 8.4. Separating Unusual Statuses and Intentional Noise
 
-Có thể xây biểu đồ số 401/403/404/409/412/429 theo route hoặc nhóm status. Nhưng cần giải thích:
- 
-- `401/403` tăng có thể là expired tokens hoặc traffic tấn công; nếu xảy ra **trước routing**, route label fallback như `UNKNOWN` vẫn là đúng.
-- `404 NOT_FOUND` từ scanning tự động phải được nhóm, không tạo từng time series cho path ngẫu nhiên.
-- `304` nhiều có thể là cache revalidation lành mạnh, không phải lỗi redirect.
-- `409` có thể là state conflict; `412` là stale `If-Match`, hai loại giúp điều tra khác nhau.
-- `429` do rate limiting làm giảm tải server, nên alert gắn với client UX và quota policy, không đánh đồng 429 với 500.
+Chart `401/403/404/409/412/429` by route or status group, while interpreting them accurately:
 
-Khi có nhiều instances, hãy **sum các counter/rate qua instance** trước khi tính tỷ lệ. Không tính trung bình đơn giản các p95 của từng instance để ra p95 toàn service. Histogram có thể hợp nhất theo bucket nếu cùng chuẩn bucket/tên metric.
+- Rising `401/403` may indicate expired tokens or probing; if returned **before routing**, a fallback route label like `UNKNOWN` is expected and proper.
+- Automated scanner `404 NOT_FOUND` traffic must collapse cleanly instead of spawning a time series per random path.
+- High `304` counts often reflect healthy cache revalidation, not redirect errors.
+- `409` indicates state conflicts while `412` indicates stale `If-Match`—keep them separate for diagnostics.
+- `429` from rate limiting protects server capacity, so tie alerts to client UX and quota policy rather than conflating `429` with `500`.
 
-## 9. Trace và log chi tiết mà không làm metric mất kiểm soát
+Across multiple instances, **sum counters/rates across instances** before computing ratios. Never average per-instance p95s to obtain a service-wide p95. Histograms aggregate cleanly across instances by summing buckets provided they share identical bucket boundaries and metric names.
 
-Một request `GET /v1/orders/ord_42` có thể tạo dữ liệu quan sát ở ba tầng:
+## 9. Detailed Traces and Logs Without Losing Control of Metrics
 
-| Hình thức | Mục đích | Dữ liệu nên có |
+One `GET /v1/orders/ord_42` request can emit observability across three layers:
+
+| Form | Purpose | Recommended Content |
 |---|---|---|
-| **Metric** | Báo động nhanh và tổng hợp theo route | method, route template, status, duration |
-| **Trace** | Xem dependency/critical path của request | span name như `GET /v1/orders/{orderId}`, trace ID, service span |
-| **Structured log** | Điều tra event cụ thể, với quyền truy cập phù hợp | timestamp, traceId, route, error code, sanitized context |
+| **Metric** | Fast alerting and route-level aggregation | method, route template, status, duration |
+| **Trace** | Dependency and critical-path view of a request | span name like `GET /v1/orders/{orderId}`, trace ID, service spans |
+| **Structured log** | Specific event investigation under access control | timestamp, traceId, route, error code, sanitized context |
 
-Ví dụ log theo cấu trúc:
+Structured log example:
 
 ~~~json
 {
@@ -475,39 +475,39 @@ Ví dụ log theo cấu trúc:
 }
 ~~~
 
-Không có token, email, nội dung request body hay raw `Location` trong ví dụ. Nếu thật sự phải điều tra order ID, đưa vào **audit/trace có chính sách thu thập riêng**, masking, retention ngắn và quyền đọc hạn chế; **không** thêm vào mọi metric label.
+Notice there are no tokens, emails, request bodies, or raw `Location` headers. When order IDs are genuinely needed for investigation, put them into **access-controlled audits/traces** with masking, short retention, and restricted read permissions—**not** into universal metric labels.
 
-### 9.1. Tracing cũng cần span name có cardinality hữu hạn
+### 9.1. Tracing Also Needs Low-Cardinality Span Names
 
-Với hệ thống dùng OpenTelemetry, một convention phổ biến đặt HTTP server span name dựa trên method + route template, còn attribute `http.route` biểu diễn template. Thuộc tính raw URL/path nếu được thu thập phải được xử lý riêng vì nguy cơ PII. Không đặt span name thành `GET /v1/orders/ord_42` cho mỗi request nếu mục tiêu là tổng hợp latency theo operation: backend tracing cũng bị phân mảnh grouping.
+In OpenTelemetry stacks, a common convention names HTTP server spans from method + route template while placing the template in `http.route`. If raw URL/path attributes are collected, scrub or restrict them due to PII risk. Never name spans `GET /v1/orders/ord_42` per request if you aggregate latency by operation: tracing backends will fragment groupings too.
 
-Có thể gắn **exemplar** trỏ từ một sample histogram/counter sang trace ID nếu instrumentation và storage hỗ trợ. Exemplar **khác với Prometheus label** của time series; trace ID không trở thành nhãn mới cho mọi request. Cần test mức độ hỗ trợ ở SDK, collector và query backend thật.
+You can attach **exemplars** pointing from a histogram/counter sample to a trace ID if supported by your instrumentation and storage. Exemplars **differ from Prometheus series labels**; the trace ID does not become a new label on every series. Test actual exemplar support across your SDK, collector, and query backend.
 
-### 9.2. Metrics cho nghiệp vụ cần ranh giới commit
+### 9.2. Business Metrics Require Commit Boundaries
 
-Trong API có idempotency, một POST thanh toán có thể nhận retry cùng `Idempotency-Key`. HTTP metric phải đếm **mỗi attempt**; business metric `payments.created` chỉ đếm **mỗi payment logic đã commit**. Với `202 Accepted` cho job bất đồng bộ, HTTP request duration không phải job processing duration: nên có metric `jobs.completed` và `job.duration` gắn nhãn job **type/status hữu hạn**, không gắn job ID.
+In an idempotent API, a payment `POST` may be retried with the same `Idempotency-Key`. HTTP metrics must count **every attempt**, whereas a business metric `payments.created` must count **each committed logical payment**. For asynchronous jobs returning `202 Accepted`, HTTP request duration is not job execution duration: maintain `jobs.completed` and `job.duration` tagged by **bounded job type/status**, never job ID.
 
-Tương tự `ETag`, `If-None-Match` và `If-Match` ảnh hưởng status (`304/412`), nhưng không nên ghi **giá trị ETag** vào metric tag. Nếu cần điều tra vì sao precondition thất bại, dùng trace/log có kiểm soát và một metric tổng `precondition.failures` theo route/status.
+Similarly, `ETag`, `If-None-Match`, and `If-Match` drive `304/412` statuses, yet **ETag values** must never become metric tags. To investigate why preconditions fail, use access-controlled traces/logs plus a summary `precondition.failures` metric by route and status.
 
-## 10. Bảo mật: telemetry cũng là một bề mặt dữ liệu
+## 10. Security: Telemetry Is Also a Data Surface
 
-Khi API có JWT Bearer, cookie, nhiều tenant và dữ liệu cá nhân, metrics phải tuân thủ ranh giới bảo mật như chính REST API:
+When APIs handle JWT Bearers, cookies, multiple tenants, and personal data, metrics must uphold the same security boundaries as the REST API itself:
 
-- **Không lộ token/API key/cookie:** không đưa `Authorization`, `Cookie`, `Set-Cookie`, URL có chữ ký, query string, raw path chứa secret vào label, log hoặc exemplar.
-- **Không biến tenant/user ID thành label:** số tenants thay đổi liên tục, còn user ID là dữ liệu định danh. Nếu cần báo cáo theo tenant, thiết kế analytics/audit có quyền riêng; cân nhắc mức gộp được cho phép.
-- **Không công khai Actuator:** `/actuator/prometheus` có thể cho biết routes, traffic, instance, error pattern và một phần topology. Dùng quản lý mạng và authentication phù hợp.
-- **Không dựa vào CORS để bảo vệ endpoint metrics:** curl/server-side HTTP clients không bị ràng buộc bởi browser CORS. Dùng security/network controls thật.
-- **Không tin `X-Forwarded-*`/`X-Request-Id` vô điều kiện:** proxy trusted mới được viết các header, normalize/limit giá trị nếu đưa vào logs; không dùng raw header làm metric label.
-- **Tránh leak 404/403 qua detail metrics:** không tạo nhãn `isForeignTenant=true` nếu nhãn đó có thể tiết lộ dữ liệu cá nhân hoặc tạo bề mặt suy đoán. Chỉ công khai status/route summary cho người có quyền đọc telemetry.
-- **Rate limit và metric DoS:** một attacker có thể gửi hàng nghìn URI lạ, HTTP methods lạ hoặc User-Agent ngẫu nhiên; label budget và low-card fallback phải chịu được tình huống ấy.
+- **Never leak tokens, API keys, or cookies:** keep `Authorization`, `Cookie`, `Set-Cookie`, signed URLs, query strings, and secret-bearing raw paths out of labels, logs, and exemplars.
+- **Never turn tenant/user IDs into labels:** tenant counts grow over time and user IDs are identifying data. For per-tenant reporting, build access-controlled analytics/audits with explicit aggregation governance.
+- **Never expose Actuator publicly:** `/actuator/prometheus` reveals route names, traffic patterns, instances, errors, and partial topology. Enforce network controls and authentication.
+- **Never rely on CORS to protect metrics endpoints:** `curl` and server-side HTTP clients ignore browser CORS. Use real security and network controls.
+- **Never trust `X-Forwarded-*`/`X-Request-Id` blindly:** only trusted proxies may set them; normalize/bound values before logging and never use raw headers as metric labels.
+- **Avoid leaking 404/403 details via metrics:** never add a label like `isForeignTenant=true` that reveals existence or creates an inference channel. Expose route/status summaries only to authorized telemetry readers.
+- **Rate limits and metric DoS:** attackers can flood thousands of bogus URIs, weird HTTP methods, or random User-Agents; your label budget and low-cardinality fallbacks must withstand them.
 
-**Quan sát được một lỗi không có nghĩa được phép lưu mọi dữ liệu của request.** Thiết kế metric với quyền truy cập, thời hạn lưu, cảnh báo và compliance giống dữ liệu vận hành khác.
+**Being able to observe an error does not mean you are permitted to store every byte of the request.** Govern metrics with access controls, retention limits, alerts, and compliance matching other operational data.
 
-## 11. Kiểm thử cardinality: nhiều ID vẫn là một route label
+## 11. Testing Cardinality: Many IDs Must Yield One Route Label
 
-**Đừng chỉ test metric tồn tại.** Phải chứng minh rằng thay đổi `orderId` **không tạo thêm series riêng** và request không match route không làm số giá trị `uri` tăng vô hạn.
+**Do not only test that a metric exists.** Prove that varying `orderId` **creates no extra series** and that unmatched requests do not grow distinct `uri` values unboundedly.
 
-### 11.1. Unit test helper không dùng raw path
+### 11.1. Unit Testing the Helper Against Raw Paths
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -533,12 +533,12 @@ class RouteLabelsTest {
         assertEquals("/v1/orders/{orderId}", RouteLabels.from(a));
         assertEquals(RouteLabels.from(a), RouteLabels.from(b));
 
-        // Chưa có matched handler: không dùng request URI làm fallback.
+        // No matched handler: never fall back to raw request URI.
         b.removeAttribute(
             HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         assertEquals("UNMATCHED", RouteLabels.from(b));
 
-        // Pattern chưa được duyệt: gom vào một giá trị hữu hạn.
+        // Unapproved pattern: collapse to a bounded fallback value.
         a.setAttribute(
             HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE,
             "/internal/{secretKey}");
@@ -548,11 +548,11 @@ class RouteLabelsTest {
 }
 ~~~
 
-Đây là test cho **helper minh họa** ở mục 6. Nó không chứng minh Spring Actuator tạo tag đúng, vì chưa có HTTP request thật và chưa chạy observation filters.
+This tests the **illustrative helper** from Section 6. It does not prove Spring Actuator assigns tags properly, because no real HTTP request or observation filter executed.
 
-### 11.2. Integration test với server thật và `MeterRegistry`
+### 11.2. Integration Testing with a Real Server and `MeterRegistry`
 
-Đối với auto-observation, ưu tiên `@SpringBootTest(webEnvironment = RANDOM_PORT)` để gọi HTTP thật. `MockMvc` là công cụ rất tốt cho contract REST, nhưng một số phiên bản/cấu hình chưa đi qua toàn bộ instrumentation HTTP network giống server thật. Ví dụ khung test:
+For auto-observation, prefer `@SpringBootTest(webEnvironment = RANDOM_PORT)` to issue real HTTP calls. While `MockMvc` is great for REST contract tests, some versions or setups bypass parts of real HTTP server instrumentation. Example test skeleton:
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -575,8 +575,8 @@ class RouteCardinalityIT {
 
     @Test
     void thirtyOrderIdsStillShareOneRouteTemplate() {
-        // Fixture: tạo sẵn 30 order của cùng tenant test.
-        // Thay bằng JWT do test issuer phát hành.
+        // Fixture: pre-seed 30 orders belonging to the test tenant.
+        // Replace with a JWT signed by your test issuer.
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(validTestJwt());
         HttpEntity<Void> request = new HttpEntity<>(headers);
@@ -597,7 +597,7 @@ class RouteCardinalityIT {
             "/v1/orders/{orderId}".equals(
                 m.getId().getTag("uri"))));
 
-        // Không một meter nào chứa ID từng request.
+        // No meter may contain an individual request ID.
         assertTrue(serverMeters.stream().noneMatch(m -> {
             String uriTag = m.getId().getTag("uri");
             return uriTag != null && uriTag.contains("/ord_");
@@ -605,65 +605,65 @@ class RouteCardinalityIT {
     }
 
     private String validTestJwt() {
-        // Fixture/helper cấp token hợp lệ cho tenant test.
+        // Fixture/helper issuing a valid token for the test tenant.
         throw new UnsupportedOperationException(
             "Implement with test issuer");
     }
 }
 ~~~
 
-**Đây là skeleton kiểm thử**, chưa chạy được nếu chưa seed 30 orders và thay `validTestJwt()` bằng token test hợp lệ với Resource Server. Với API công khai cho test, có thể dùng một route test-only thay vì JWT, nhưng **không vô hiệu bảo mật production** để làm metric test. Chạy bằng DB/test profile tương đương môi trường thực và có Actuator/Micrometer được khởi tạo. Nếu tên meter/tag thay theo phiên bản, chỉnh assertion theo **contract telemetry đã công bố**, không âm thầm hạ yêu cầu “không có ID”.
+**This is a test skeleton** and will not run until you seed 30 orders and implement `validTestJwt()` with a token trusted by your Resource Server. For public test routes you can omit JWT, but **never disable production security** just to test metrics. Run against a DB/test profile matching real behavior with Actuator/Micrometer initialized. If meter/tag names change between versions, update assertions to match your **documented telemetry contract** without relaxing the "no IDs" invariant.
 
-Cũng nên đo số lượng distinct route-tag values **trước và sau** 30 requests. Nó phải không tăng theo số ID. Với status có thể khác nhau (200/404), số series được phép tăng bởi status, **không bởi path values**. Muốn test metric đếm đủ 30 requests, đợi observation hoàn tất và assert timer count phù hợp, tránh race với background exporter.
+Also measure the count of distinct route-tag values **before and after** the 30 requests: it must not grow with the number of IDs. Series may legitimately grow for distinct statuses (200 vs. 404), **never for path values**. To assert all 30 requests were counted, wait for observations to finish and check timer count deltas while avoiding races with background exporters.
 
-### 11.3. Test lỗi trước routing và adversarial paths
+### 11.3. Testing Pre-Routing Errors and Adversarial Paths
 
-Dùng 100 đường dẫn ngẫu nhiên như `/not-a-route/a_1` tới `/not-a-route/a_100`. Nếu API không match handler nào, metric labels phải gom thành số nhỏ các giá trị cố định (`NOT_FOUND`/`UNKNOWN` tùy framework), **không chứa các suffix ngẫu nhiên**.
+Send 100 random paths from `/not-a-route/a_1` through `/not-a-route/a_100`. When no handler matches, metric labels must collapse into a small fixed set (`NOT_FOUND`/`UNKNOWN` depending on framework) **with zero random suffixes**.
 
-Gửi thêm:
- 
-- Request không Bearer token → 401 tại filter; label vẫn hữu hạn.
-- Request có route matched nhưng domain ID không tồn tại → 404; có thể mang matched template.
-- `GET` với `If-None-Match` khớp → 304; route/template không đổi.
-- `PATCH` với `If-Match` stale → 412; metric status riêng, route không đổi.
-- Lỗi bất ngờ dẫn tới 500, timeout upstream, rate limit 429 → không dùng exception message, client IP hay retry token làm tag.
-- Method không hỗ trợ và request path chứa UTF-8/percent-encoding → label không chứa raw encoding/ID.
+Also send:
 
-Với hệ thống có gateway, tạo test ở **cả gateway và app**: một lỗi 413 hoặc 401 trước khi chạm app sẽ không xuất hiện trong `http.server.requests` của app nhưng vẫn phải được tính trong metric gateway. Nếu dashboard dùng cả hai nguồn, xác định rõ request đi qua đâu để tránh đếm hai lần.
+- Requests missing a Bearer token → 401 at security filter; labels stay bounded.
+- Requests matching a route whose domain ID does not exist → 404; may carry the matched template.
+- `GET` with matching `If-None-Match` → 304; route template unchanged.
+- `PATCH` with stale `If-Match` → 412; distinct status metric, route unchanged.
+- Unexpected 500s, upstream timeouts, and 429 rate limits → never attach exception messages, client IPs, or retry tokens as tags.
+- Unsupported HTTP methods and paths with UTF-8/percent-encoding → labels contain no raw encodings or IDs.
 
-### 11.4. Hàng rào build/CI
+With a gateway in front, test **both gateway and app**: a 413 or 401 rejected before reaching the app will not appear in the app's `http.server.requests`, yet must appear in gateway metrics. If dashboards combine both sources, clarify request flow to avoid double-counting.
 
-Một test CI hoặc validation cấu hình có thể thất bại nếu:
+### 11.4. Build and CI Guardrails
 
-1. Có tag key `userId`, `tenantId`, `orderId`, `traceId`, `requestPath` ở HTTP meters.
-2. Có raw URI như `/v1/orders/ord_*` trong các giá trị `uri`.
-3. Số distinct `uri` values sau một nhóm random-ID requests tăng theo số request.
-4. `MeterFilter` chạm trần mà không có alert và không xác định được nguyên nhân.
-5. Đổi tên route template làm recording rules/alerts trống mà không được review.
+A CI test or config check should fail whenever:
 
-Những kiểm tra này bổ sung cho kiểm thử REST thông thường: status, body/Problem Details, phân trang, `ETag` và object-level authorization vẫn phải đúng.
+1. HTTP meters include `userId`, `tenantId`, `orderId`, `traceId`, or `requestPath` tag keys.
+2. `uri` values contain raw URIs like `/v1/orders/ord_*`.
+3. Distinct `uri` values increase proportionally with a batch of random-ID requests.
+4. `MeterFilter` hits its tag ceiling without an alert or root-cause investigation.
+5. Renaming a route template breaks recording rules or alerts without review.
 
-## 12. Bài thực hành: dashboard cho Orders API đa tenant
+These checks complement standard REST tests: HTTP status codes, Problem Details bodies, pagination, `ETag`s, and object-level authorization must still hold.
 
-**Bối cảnh:** hệ thống nhận `GET /v1/orders/{orderId}`, `PATCH /v1/orders/{orderId}`, `POST /v1/orders` và `GET /v1/orders` (phân trang). Người dùng có thể gửi hàng nghìn ID hợp lệ hoặc không tồn tại; API dùng JWT, tenant isolation, conditional requests và retry. Prometheus đang thấy hàng trăm nghìn series với label `uri` chứa ID.
+## 12. Hands-On Exercise: Dashboard for a Multi-Tenant Orders API
 
-**Yêu cầu:**
+**Context:** the system serves `GET /v1/orders/{orderId}`, `PATCH /v1/orders/{orderId}`, `POST /v1/orders`, and `GET /v1/orders` (paginated). Callers send thousands of valid or nonexistent IDs; the API uses JWTs, tenant isolation, conditional requests, and retries. Prometheus currently has hundreds of thousands of series with `uri` labels containing IDs.
 
-1. Chỉ rõ nguyên nhân cardinality; ước tính số series theo route/method/status/instance/buckets và so sánh với cách gắn ID.
-2. Chuyển HTTP instrumentation sang matched route template, quy ước fallback `NOT_FOUND`/`UNKNOWN`; không dùng regex thay số thay router.
-3. Cấu hình Spring Boot Actuator/Micrometer và bảo vệ `/actuator/prometheus`.
-4. Đưa ra ngân sách nhãn và `MeterFilter` để ngăn regression; giải thích vì sao `MeterFilter.deny()` không thay phép normalize từ đầu.
-5. Viết PromQL request rate, 5xx ratio và p95 latency theo route; tách 304, 412 và 429 khỏi server-error SLO.
-6. Viết unit test `RouteLabels` và integration test 100 order IDs cùng URI template; test 100 unmapped random paths.
-7. Thử token thiếu, cross-tenant, error 404/409/412/429/500 và khẳng định labels không chứa ID hay token.
-8. Đề xuất cách truy vấn một request cụ thể theo trace ID và logs đã lọc, không đặt trace ID thành metric label.
-9. Mô tả khi `POST /orders` được retry với cùng idempotency key: HTTP attempt counter tăng nhiều lần nhưng business `orders.created` chỉ tăng khi có một đơn mới.
-10. Đối chiếu route templates giữa Spring controllers, OpenAPI `/v1/orders/{orderId}` và dashboard queries; xác định quy trình review khi đổi tên biến path.
+**Requirements:**
 
-**Tiêu chí đạt:** số `uri` tag values tỷ lệ với **số route template đã triển khai**, không tỷ lệ với số order/users/requests; không có dữ liệu nhạy cảm trong labels; dashboard có thể phân biệt latency, 5xx và 4xx nghiệp vụ; test có thể phát hiện lại lỗi raw-path labels sau một refactor.
+1. Identify the cause of cardinality explosion; estimate series across routes, methods, statuses, instances, and buckets and compare against raw-ID labeling.
+2. Switch HTTP instrumentation to matched route templates with a `NOT_FOUND`/`UNKNOWN` fallback; do not replace the router with digit regexes.
+3. Configure Spring Boot Actuator/Micrometer and secure `/actuator/prometheus`.
+4. Propose a label budget and `MeterFilter` guardrail to prevent regressions; explain why `MeterFilter.deny()` cannot substitute for normalizing upfront.
+5. Write PromQL queries for request rate, 5xx ratio, and p95 latency per route; keep 304, 412, and 429 separate from server-error SLOs.
+6. Write `RouteLabels` unit tests plus integration tests with 100 order IDs sharing one URI template and 100 unmapped random paths.
+7. Test missing tokens, cross-tenant requests, and `404/409/412/429/500` errors, verifying no IDs or tokens appear in labels.
+8. Propose how to investigate an individual request via trace ID and filtered logs without putting `traceId` into metric labels.
+9. Describe behavior when `POST /orders` is retried with the same idempotency key: HTTP attempt counters increment repeatedly while business `orders.created` increments only once per new order.
+10. Reconcile route templates across Spring controllers, OpenAPI `/v1/orders/{orderId}`, and dashboard queries; define a review workflow for renaming path variables.
 
-## 13. Tổng kết
+**Acceptance criteria:** the number of distinct `uri` tag values scales with **deployed route templates**, not orders, users, or requests; zero sensitive data appears in labels; dashboards distinguish latency, 5xx, and business 4xx; and tests catch raw-path label regressions after refactoring.
 
-**Route template là đơn vị nhóm phù hợp cho HTTP metrics của REST API.** Raw URI chứa ID, query, token hoặc tên file làm tăng cardinality, có thể rò dữ liệu và khiến hệ thống observability khó vận hành. Với Spring Boot/Micrometer, ưu tiên instrumentation có sẵn lấy matched pattern từ router, rồi đặt guardrails bằng allowlist/budget và regression tests.
+## 13. Summary
 
-Giữ các nhãn **method + route template + status** và một số chiều thấp khác đủ để đo RPS, error rate, latency. Dùng **trace ID và logs/traces có kiểm soát** để điều tra request cụ thể; đừng làm metric labels trở thành kho chứa định danh. Quan sát tốt là đo **đúng mức độ tổng hợp**, bảo toàn chính sách bảo mật và kiểm chứng bằng request HTTP thật.
+**The route template is the right grouping unit for REST API HTTP metrics.** Raw URIs carrying IDs, query parameters, tokens, or filenames inflate cardinality, risk data leaks, and cripple observability backends. In Spring Boot/Micrometer, prefer built-in instrumentation that reads matched patterns from the router, reinforced by allowlist guardrails, tag budgets, and regression tests.
+
+Keep **method + route template + status** and a few bounded dimensions sufficient for RPS, error rates, and latency. Use **trace IDs and access-controlled logs/traces** to debug individual requests rather than turning metric labels into an ID warehouse. Good observability measures at the **right level of aggregation**, preserves security boundaries, and is verified against real HTTP traffic.

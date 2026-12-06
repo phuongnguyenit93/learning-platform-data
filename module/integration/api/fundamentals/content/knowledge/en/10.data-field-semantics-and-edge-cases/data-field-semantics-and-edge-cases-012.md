@@ -1,22 +1,22 @@
-# Ghi rõ độ chính xác, độ mới và nguồn gốc của dữ liệu trả về
+# Specifying Accuracy, Freshness, and Provenance of Returned Data
 
-Một API trả về `availableQuantity: 12` không đồng nghĩa kho **đang có chính xác 12 sản phẩm có thể bán ngay lúc client nhận response**. Con số đó có thể được tính từ snapshot 15 phút trước, đến từ một bản sao đọc chậm cập nhật, được làm tròn, hoặc lấy từ nhiều hệ thống chưa đồng bộ hoàn toàn. Nếu consumer không biết **độ chính xác**, **độ mới** và **nguồn gốc** của dữ liệu, nó có thể đưa ra quyết định nghiệp vụ sai dù response có `200 OK` và JSON hợp lệ.
+An API returning `availableQuantity: 12` does not automatically mean the warehouse **currently holds exactly 12 sellable units at the moment the client receives the response**. That figure could come from a snapshot 15 minutes old, a lagging read replica, rounding, or partially synchronized systems. If consumers do not know the data's **accuracy**, **freshness**, and **provenance**, they can make wrong business decisions despite receiving `200 OK` and valid JSON.
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, API là **hợp đồng giao tiếp giữa các hệ thống**: không chỉ định nghĩa request, response và schema, mà còn cần thống nhất ý nghĩa của dữ liệu, giới hạn tin cậy, cách xử lý lỗi và khả năng tương thích. Bài thuộc chương **Ngữ nghĩa của trường dữ liệu và các trường hợp biên**. Ta dùng một ví dụ xuyên suốt: ứng dụng bán hàng hỏi API kho về **tồn khả dụng** để quyết định có nhận đơn hay không.
+In **INTEGRATION_API_FUNDAMENTALS**, an API is a **communication contract between systems**: beyond defining requests, responses, and schemas, it must align on data semantics, trust boundaries, error handling, and compatibility. This lesson belongs to the **Data Field Semantics and Edge Cases** chapter. We use a running example: a commerce application querying an inventory API for **available stock** to decide whether to accept an order.
 
-Các endpoint, chính sách thời gian, số lượng, định danh nguồn và ngưỡng trong bài đều là **ví dụ thiết kế để học**, không phải một SLA hoặc quy định chung cho mọi API.
+All endpoints, time policies, quantities, source identifiers, and thresholds in this lesson are **illustrative design examples for learning**, not universal SLAs or rules for every API.
 
-## 1. Ba câu hỏi phải trả lời cho mỗi dữ liệu quan trọng
+## 1. Three Questions Every Critical Datum Must Answer
 
-| Chiều thông tin | Câu hỏi mà consumer cần trả lời | Ví dụ đối với `availableQuantity` |
+| Dimension | Question Consumers Must Answer | Example for `availableQuantity` |
 | --- | --- | --- |
-| **Độ chính xác và mức chắc chắn** (*accuracy, precision, uncertainty*) | Giá trị có đúng nghĩa, đúng đơn vị, đúng độ phân giải và đáng tin đến mức nào? | `12` là số nguyên đơn vị bán được, dựa trên quy tắc `onHand - reserved - damaged`; không phải dự báo. |
-| **Độ mới** (*freshness*) | Giá trị phản ánh thực tế tại thời điểm nào? Có còn đủ mới cho quyết định hiện tại không? | Tồn kho quan sát ở `09:00Z`, response tạo lúc `09:00:05Z`; consumer yêu cầu không cũ hơn 30 giây. |
-| **Nguồn gốc** (*provenance, lineage*) | Giá trị được lấy từ hệ thống nào và đã đi qua bước tính/biến đổi nào? | `inventory-ledger` là nguồn có thẩm quyền, tổng hợp bởi `availability-service`, snapshot `snap-7842`. |
+| **Accuracy, precision, and uncertainty** | Is the value semantically exact, in the right unit, at the right resolution, and how reliable is it? | `12` is an integer count of sellable units based on `onHand - reserved - damaged`, not a forecast. |
+| **Freshness** | As of what instant does the value reflect reality? Is it fresh enough for the current decision? | Stock observed at `09:00Z`, response generated at `09:00:05Z`; consumer requires data no older than 30 seconds. |
+| **Provenance / lineage** | Which system produced the value and what calculations/transformations did it pass through? | `inventory-ledger` is the authoritative source, aggregated by `availability-service`, snapshot `snap-7842`. |
 
-Ba chiều **độc lập** với nhau. Dữ liệu có thể vừa rất mới vừa sai (sensor hỏng hoặc ánh xạ sai đơn vị); rất chính xác so với sổ cái nhưng đã cũ (snapshot cuối ngày); hoặc có timestamp mới nhưng không rõ nguồn đáng tin cậy.
+These three dimensions are **independent**. Data can be brand-new yet wrong (faulty sensor or wrong unit mapping); perfectly accurate to the ledger yet stale (end-of-day snapshot); or stamped with a fresh timestamp without a trustworthy origin.
 
-### 1.1. Đọc một response thiếu ngữ cảnh
+### 1.1. Reading a Context-Free Response
 
 ```http
 HTTP/1.1 200 OK
@@ -28,18 +28,18 @@ Content-Type: application/json
 }
 ```
 
-Consumer chưa thể biết:
+The consumer still cannot tell:
 
-- `12` là sản phẩm, thùng hay kiện? Có tính hàng đã được giữ và hàng đang vận chuyển không?
-- Giá trị do hệ thống kho ghi nhận, dự đoán bằng thuật toán, hay nhập tay?
-- Nó được tính lúc nào: khi kho cập nhật, khi bộ đồng bộ chạy, hay khi API trả response?
-- Đây là dữ liệu của kho nào, tất cả kho hay một kho theo mặc định?
-- Nếu nguồn dữ liệu không khả dụng, API có trả lại giá trị cache cũ như bình thường không?
-- Độ trễ tối đa và cách phát hiện tình trạng không đủ mới được cam kết ra sao?
+- Does `12` mean individual units, boxes, or pallets? Does it deduct reserved stock or count in-transit stock?
+- Was the figure recorded by the warehouse ledger, predicted by a model, or manually entered?
+- When was it computed: on warehouse update, during sync, or when the API generated the response?
+- Which warehouse is this for—one default warehouse or all warehouses?
+- If the source is down, does the API silently serve stale cached numbers?
+- What is the maximum allowed lag and how is insufficient freshness signaled?
 
-Những câu hỏi ấy không được giải quyết chỉ bằng một header `Content-Type` hay status `200`.
+None of those questions are answered by `Content-Type` or status `200`.
 
-### 1.2. Response có ngữ cảnh rõ ràng hơn
+### 1.2. A Response with Clear Context
 
 ```http
 HTTP/1.1 200 OK
@@ -68,28 +68,28 @@ ETag: "wh-hcm-sku101-snap7842"
 }
 ```
 
-Trong hợp đồng minh họa, `asOf` chỉ **thời điểm snapshot nguồn thể hiện**, `generatedAt` chỉ **thời điểm API tạo representation**. `source.system` và `computation` giúp hiểu provenance. `quantityType: "observed"` cho biết đây không phải giá trị dự báo. `unit: "each"` định nghĩa đơn vị tính.
+In this illustrative contract, `asOf` indicates the **source snapshot instant**, while `generatedAt` indicates **when the API assembled the representation**. `source.system` and `computation` clarify provenance. `quantityType: "observed"` clarifies this is not a forecast. `unit: "each"` defines the unit.
 
-Đây **chưa tự động là bảo đảm độ chính xác tuyệt đối**: dù timestamp và nguồn được ghi đầy đủ, cách đo, công thức, quy trình đồng bộ và kiểm tra dữ liệu vẫn cần được xác nhận. Metadata giúp consumer **đánh giá** dữ liệu, không thay thế chất lượng dữ liệu nguồn.
+This **does not automatically guarantee absolute accuracy**: even with full timestamps and source metadata, measurement methods, formulas, sync pipelines, and data checks still need verification. Metadata helps consumers **evaluate** data; it does not replace source data quality.
 
-## 2. Độ chính xác: phân biệt đúng, đủ chi tiết và đủ chắc chắn
+## 2. Accuracy: Separating Correctness, Resolution, and Certainty
 
-Trong tài liệu API, các từ “chính xác” và “độ chính xác” thường bị dùng chung cho nhiều vấn đề. Để tránh hiểu nhầm, nên tách:
+In API documentation, “accuracy” and “precision” are often conflated across multiple concepts. To avoid ambiguity, distinguish:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Đúng nghĩa** (*semantic correctness*) | Trường đo đúng đối tượng, quy tắc và đơn vị đã công bố. | `availableQuantity` là số đơn vị có thể nhận đơn, không phải tổng nhập kho. |
-| **Độ đúng** (*accuracy*) | Giá trị gần thực tế/giá trị tham chiếu có thẩm quyền đến đâu, theo phương pháp kiểm tra đã chọn. | Sai lệch giữa tồn báo cáo và tồn kiểm kê thực tế. |
-| **Độ phân giải/độ chi tiết** (*precision / resolution*) | Đơn vị nhỏ nhất hoặc số chữ số mà phép đo, cách lưu và API có thể biểu diễn đáng tin. | Trọng lượng đo đến `0.01 kg`, không phải `0.000001 kg`. |
-| **Độ bất định** (*uncertainty*) | Khoảng hoặc mức chưa chắc chắn của dữ liệu, nếu có cơ sở định lượng. | Nhiệt độ cảm biến `25.0 ± 0.5 °C` theo phương pháp đo. |
-| **Mức tin cậy** (*confidence*) | Đánh giá khả năng đúng của dự báo/ước lượng theo mô hình và cách hiệu chuẩn đã công bố. | Xác suất giao đúng ngày 0,85 nếu là dự báo có kiểm chứng. |
-| **Độ đầy đủ** (*completeness*) | Các phần dữ liệu cần thiết có được bao phủ đầy đủ không. | Báo cáo có dữ liệu của 9/10 kho, một kho đang offline. |
+| **Semantic correctness** | Field measures the right entity, rule, and published unit. | `availableQuantity` means orderable units, not total stock receipts. |
+| **Accuracy** | How close the value is to reality or an authoritative reference under the chosen verification method. | Discrepancy between reported stock and physical cycle count. |
+| **Precision / resolution** | Smallest unit or digit count the measurement, storage, and API reliably express. | Weight measured to `0.01 kg`, not `0.000001 kg`. |
+| **Uncertainty** | Quantified margin or interval of uncertainty when empirically grounded. | Sensor temperature `25.0 ± 0.5 °C` per measurement method. |
+| **Confidence** | Calibrated probability that a forecast/estimate holds under published model and window rules. | `0.85` on-time delivery probability for a validated forecast. |
+| **Completeness** | Whether all required data slices are covered. | Report covers 9/10 warehouses; one warehouse is offline. |
 
-**Nhiều chữ số không chứng minh độ đúng cao.** Nếu cân có độ phân giải 0,1 kg, việc API trả `27.123456` không làm phép cân chính xác hơn. Nếu giá tồn kho do hệ thống nguồn ghi sai, việc làm tròn đúng hai chữ số cũng không sửa được dữ liệu.
+**More digits do not prove higher accuracy.** If a scale has 0.1 kg resolution, returning `27.123456` does not make the weighing more accurate. If the source ledger recorded stock wrongly, rounding cleanly to two decimals will not fix the data.
 
-### 2.1. Định nghĩa trường theo đơn vị và công thức
+### 2.1. Define Fields by Unit and Formula
 
-Giả sử API kho công bố:
+Suppose the inventory API publishes:
 
 ```text
 availableQuantity
@@ -97,18 +97,18 @@ availableQuantity
   unit: each
   scope: warehouseId + sku
   definition: max(0, onHand - reserved - damaged)
-  observation: snapshot sổ cái kho
-  negative values: không trả; trạng thái thiếu tồn thể hiện bằng trường khác
-  nullable: false khi dataQuality.status = current
+  observation: warehouse ledger snapshot
+  negative values: never returned; backorder status represented via separate field
+  nullable: false when dataQuality.status = current
 ```
 
-Đây là **định nghĩa ứng dụng**, không phải công thức tồn kho bắt buộc trong mọi doanh nghiệp. Có hệ thống phải trừ `allocated`, cộng hàng in-transit đủ điều kiện hoặc xử lý tồn âm. Contract cần mô tả công thức **cùng quy tắc cập nhật và biên giới nghiệp vụ**, tránh mỗi consumer tự hiểu.
+This is an **application-specific definition**, not a universal inventory formula for every company. Other systems might subtract `allocated`, add eligible in-transit stock, or expose negative stock. Contracts must state the formula **along with update rules and business boundaries** so consumers never invent interpretations.
 
-Không nên dùng `quantity: 12` mà không nói nó thuộc kho nào, đơn vị gì và là **số tồn thực, số khả dụng, số dự báo hay số đã được xác nhận**.
+Never expose `quantity: 12` without stating which warehouse, which unit, and whether it is **physical stock, available stock, forecast, or confirmed allocation**.
 
-### 2.2. Số thực, tiền tệ và làm tròn
+### 2.2. Decimals, Money, and Rounding
 
-Với tiền, khối lượng, tỷ giá, xác suất hoặc số liệu cảm biến, schema cần nêu **đơn vị, scale, quy tắc làm tròn và phạm vi hợp lệ**:
+For money, weight, FX rates, probabilities, or sensor readings, schemas must state **units, scale, rounding rules, and valid ranges**:
 
 ```json
 {
@@ -124,13 +124,13 @@ Với tiền, khối lượng, tỷ giá, xác suất hoặc số liệu cảm b
 }
 ```
 
-Biểu diễn số thập phân bằng **chuỗi có quy tắc** là một lựa chọn hữu ích khi yêu cầu giữ nguyên chữ số thập phân trên nhiều ngôn ngữ lập trình; lựa chọn khác có thể là **số nguyên đơn vị nhỏ nhất**. Đừng tùy tiện dùng số thực binary floating-point cho phép tính tiền quan trọng rồi xem JSON number là bảo đảm không có lỗi làm tròn.
+Representing decimals as **constrained strings** is a solid choice when decimal digits must survive across programming languages; another option is **integer minor units**. Never casually use binary floating-point numbers for critical financial math and treat JSON `number` as proof against rounding bugs.
 
-Nếu dùng kiểu string decimal, phải công bố regex/format, dấu thập phân, scale tối đa, miền giá trị, đơn vị và cách xử lý ký tự lạ. Với tiền tệ, **ISO 4217 code** chỉ định loại tiền nhưng không tự xác định toàn bộ quy tắc làm tròn, tỷ giá hay phép tính thuế của nghiệp vụ.
+When using decimal strings, publish the regex/format, decimal separator, max scale, value bounds, units, and invalid-character handling. For money, an **ISO 4217 code** identifies the currency yet does not define your business's rounding, FX, or tax rules.
 
-### 2.3. Ước lượng phải được gắn nhãn rõ
+### 2.3. Estimates Must Be Explicitly Labeled
 
-Ví dụ ETA giao hàng được mô hình dự báo tính:
+Example delivery ETA produced by a forecasting model:
 
 ```json
 {
@@ -147,17 +147,17 @@ Ví dụ ETA giao hàng được mô hình dự báo tính:
 }
 ```
 
-Khoảng thời gian trên là **ví dụ**, không hàm ý một khoảng tin cậy thống kê nếu hợp đồng không xác định. Nếu công bố `confidence: 0.9`, phải nói đó là xác suất của **sự kiện nào**, được hiệu chuẩn ra sao, ở **cửa sổ thời gian và tập dữ liệu** nào. Không nên sinh một con số “độ tin cậy 99%” tùy ý chỉ để response trông chính xác.
+The interval above is an **example**, not a statistical confidence interval unless defined by the contract. If exposing `confidence: 0.9`, state the **exact event**, calibration methodology, and **dataset/time window**. Never fabricate an arbitrary “99% confidence” number just to make responses look precise.
 
-### 2.4. Số không, null và không biết
+### 2.4. Zero, `null`, and Unknown
 
-Đây là trường hợp biên dễ gây lỗi:
+An error-prone edge case:
 
 ```json
 {"availableQuantity": 0}
 ```
 
-nghĩa là API **biết** số khả dụng bằng 0 theo định nghĩa hiện hành, trong khi:
+means the API **knows** available stock is zero under current rules, whereas:
 
 ```json
 {
@@ -169,68 +169,68 @@ nghĩa là API **biết** số khả dụng bằng 0 theo định nghĩa hiện 
 }
 ```
 
-nghĩa là **chưa biết số lượng** hoặc không thể cung cấp. Không được biến “không lấy được tồn” thành `0` nếu như vậy làm consumer nhầm “hết hàng” với “không có dữ liệu”. Tương tự, một mảng rỗng có thể nghĩa là “không có kết quả” hoặc “không truy vấn được” tùy contract; phải phân biệt rõ.
+means **stock is unknown** or cannot currently be supplied. Never turn “failed to fetch stock” into `0` if doing so leads consumers to confuse “out of stock” with “no data”. Similarly, an empty array may mean “no results” or “query unavailable” depending on the contract—distinguish them clearly.
 
-## 3. Độ mới: timestamp phải nói rõ thời điểm của sự kiện nào
+## 3. Freshness: Timestamps Must Name Which Event They Describe
 
-Chỉ thêm trường `timestamp` là chưa đủ. Một dữ liệu được lấy từ nhiều tầng có nhiều thời điểm khác nhau:
+Adding a generic `timestamp` field is not enough. Data flowing across multiple layers acquires several distinct timestamps:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant W as Hệ thống kho nguồn
-    participant S as Đồng bộ / Replica
-    participant A as API tổng hợp
+    participant W as Source Warehouse System
+    participant S as Sync / Replica
+    participant A as Aggregation API
     participant C as Client
-    W->>W: Tồn thực tế được ghi lúc 09:00:00Z
-    W-->>S: Sự kiện/snapshot 09:00:00Z
-    Note over S: Xử lý và lưu lúc 09:00:03Z
-    C->>A: GET inventory lúc 09:00:05Z
-    A->>S: Đọc bản sao
+    W->>W: Actual stock recorded at 09:00:00Z
+    W-->>S: Event/snapshot 09:00:00Z
+    Note over S: Processed and saved at 09:00:03Z
+    C->>A: GET inventory at 09:00:05Z
+    A->>S: Read replica
     S-->>A: Snapshot asOf 09:00:00Z
     A-->>C: 200, generatedAt 09:00:05Z
-    Note over C: generatedAt mới không có nghĩa dữ liệu nguồn mới
+    Note over C: Fresh generatedAt does not mean fresh source data
 ```
 
-### 3.1. Các trường thời gian phục vụ mục đích khác nhau
+### 3.1. Temporal Fields Serve Different Questions
 
-| Trường/khái niệm | Câu hỏi trả lời | Quy tắc minh họa |
+| Field / Concept | Question Answered | Illustrative Rule |
 | --- | --- | --- |
-| `eventOccurredAt` | Sự kiện nghiệp vụ xảy ra lúc nào? | Thời điểm sự kiện phát sinh tại nguồn, có thể đến trễ. |
-| `sourceUpdatedAt` | Bản ghi nguồn được sửa lần cuối lúc nào? | Nói về cập nhật bản ghi; **không tự là mốc kiểm chứng toàn snapshot**. |
-| `measuredAt` / `observedAt` | Phép đo hoặc quan sát thực tế xảy ra lúc nào? | Hữu ích cho sensor/telemetry; không dùng nhầm thời điểm ingest. |
-| `asOf` | Tập dữ liệu trả về phản ánh trạng thái tới mốc nào? | Mốc snapshot/watermark theo nguồn và chính sách đồng bộ. |
-| `ingestedAt` | Hệ thống nhận/lưu dữ liệu từ nguồn lúc nào? | Chỉ nói thời điểm tiếp nhận, không nói nguồn đã mới. |
-| `processedAt` | Pipeline xử lý biến đổi hoàn tất lúc nào? | Dùng chẩn đoán độ trễ xử lý. |
-| `generatedAt` | Representation API được tạo lúc nào? | Có thể rất mới dù nguồn là snapshot cũ. |
-| `expiresAt` / `validUntil` | Dữ liệu/khả năng sử dụng còn được coi là hợp lệ tới khi nào? | Phải có cơ chế thực thi và quy định ranh giới. |
+| `eventOccurredAt` | When did the business event happen? | Occurrence time at source; may arrive late. |
+| `sourceUpdatedAt` | When was the source record last modified? | Record update time; **does not verify whole-snapshot freshness**. |
+| `measuredAt` / `observedAt` | When did the physical measurement or observation happen? | Useful for sensors/telemetry; never confuse with ingestion time. |
+| `asOf` | Up to what instant does the returned dataset reflect state? | Snapshot/watermark instant per source and sync policy. |
+| `ingestedAt` | When did the system receive/store data from the source? | Tracks intake timing, not source freshness. |
+| `processedAt` | When did the transformation pipeline finish? | Diagnoses processing latency. |
+| `generatedAt` | When was the API representation constructed? | Can be brand-new even when backed by an old snapshot. |
+| `expiresAt` / `validUntil` | Until when is the data/usage considered valid? | Requires enforcement and explicit boundary rules. |
 
-Không bắt buộc mọi response đều phải mang **tất cả** những trường này. Với một trường quan trọng, tối thiểu cần chọn **mốc thời gian đủ để consumer đánh giá độ mới** và định nghĩa nó trong schema. Nếu không có mốc nguồn đáng tin, trả trạng thái `unknown` thay vì giả tạo `asOf = now`.
+Responses do not need to carry **all** of these fields. For critical values, include at least **the timestamp needed for consumers to assess freshness** and document it in the schema. If no reliable source timestamp exists, report `unknown` instead of faking `asOf = now`.
 
-### 3.2. Freshness được tính từ đâu?
+### 3.2. How Is Freshness Computed?
 
-Nếu `asOf` được công bố đáng tin cậy, độ tuổi dữ liệu tại thời điểm client quyết định có thể được ước lượng:
+If `asOf` is published reliably, data age at the client's decision instant can be estimated as:
 
 ```text
 dataAge ≈ decisionTime - asOf
 ```
 
-Nhưng phép tính **không phải chân lý tuyệt đối** nếu đồng hồ ở nguồn và client lệch nhau, snapshot có độ trễ không được đưa vào `asOf`, hoặc request đang đi qua cache. Đặc biệt:
+Yet this math **is not infallible** if source and client clocks skew, snapshot lag is excluded from `asOf`, or responses pass through caches. Specifically:
 
-- `generatedAt` chỉ đo tuổi của representation do API tạo, không phải tuổi của quan sát nguồn.
-- Nếu `asOf` là **watermark của stream**, cần nêu watermark bảo đảm điều gì về event đã xử lý, sự kiện đến muộn và khả năng sửa lại dữ liệu lịch sử.
-- Khi response chứa nhiều nguồn với thời điểm khác nhau, một `asOf` toàn cục không được gợi ý rằng **mọi trường** đều mới bằng nhau.
-- Nếu không thể đồng bộ đồng hồ giữa các nguồn, cần mô tả giới hạn sai lệch, hoặc dùng version/sequence theo nguồn để so thứ tự.
+- `generatedAt` measures only the age of the API representation, not the age of source observations.
+- If `asOf` is a **stream watermark**, document what the watermark guarantees regarding processed events, late arrivals, and historical corrections.
+- When a response combines multiple sources with differing timestamps, a single global `asOf` must never imply **all fields** are equally fresh.
+- When clocks cannot be synchronized tightly across sources, document skew tolerances or use per-source versions/sequences for ordering.
 
-### 3.3. Ví dụ về độ mới tối đa
+### 3.3. Example Maximum-Freshness Policy
 
-Hợp đồng ví dụ có thể quy định:
+An illustrative contract might state:
 
-> “Đối với `GET /v1/warehouses/{warehouseId}/inventory/{sku}`, provider trả `dataQuality.asOf`. Khi `dataQuality.status = current`, độ tuổi snapshot nguồn tại thời điểm đánh giá của provider **không quá 30 giây** theo đồng hồ được quản lý của hệ thống. Nếu không đạt, provider công bố `stale` hoặc trả lỗi theo chế độ truy vấn.”
+> “For `GET /v1/warehouses/{warehouseId}/inventory/{sku}`, the provider returns `dataQuality.asOf`. When `dataQuality.status = current`, source snapshot age at provider evaluation time is **at most 30 seconds** per the system's managed clock. Otherwise, the provider reports `stale` or returns an error depending on query mode.”
 
-Câu này tốt hơn lời hứa “API luôn real-time” vì nó nêu **nguồn, ngưỡng, cách xác định và phản ứng khi vi phạm**. Ngưỡng 30 giây chỉ minh họa; giao dịch thanh toán hoặc kiểm kê có thể yêu cầu chính sách khác.
+This is far stronger than promising “the API is always real-time” because it states **source, threshold, evaluation point, and violation behavior**. The 30-second threshold is illustrative; payments or cycle counts may require different policies.
 
-### 3.4. Chọn trạng thái freshness rõ ràng
+### 3.4. Explicit Freshness Statuses
 
 ```json
 {
@@ -247,34 +247,34 @@ Câu này tốt hơn lời hứa “API luôn real-time” vì nó nêu **nguồ
 }
 ```
 
-Ví dụ dùng enum:
+Example enum:
 
-| `dataQuality.status` | Nghĩa theo hợp đồng | Consumer nên làm gì? |
+| `dataQuality.status` | Contract Meaning | What Should Consumers Do? |
 | --- | --- | --- |
-| `current` | Dữ liệu đáp ứng **ngưỡng độ mới được công bố** | Dùng trong phạm vi cam kết; vẫn kiểm tra độ chính xác, quyền và trạng thái nghiệp vụ. |
-| `stale` | Có giá trị trước đây nhưng **không đáp ứng ngưỡng** | Chỉ dùng cho hoạt động cho phép dữ liệu cũ; không mặc định xác nhận giao dịch. |
-| `unavailable` | Không có giá trị có thể trả một cách đáng tin lúc này | Không biến thành số 0; thông báo/chuyển luồng theo hợp đồng. |
-| `unknown` | Không xác định được độ mới hoặc nguồn không cung cấp mốc đáng tin | Tránh dùng cho quyết định cần freshness chắc chắn. |
+| `current` | Data meets the **published freshness threshold** | Use within contract scope; still validate accuracy, auth, and business state. |
+| `stale` | Prior value exists, yet **fails freshness threshold** | Use only where stale data is acceptable; never auto-confirm transactions. |
+| `unavailable` | No reliable value can be returned right now | Never coerce to 0; notify or switch flows per contract. |
+| `unknown` | Freshness cannot be determined or source lacks trusted timestamp | Avoid for decisions requiring guaranteed freshness. |
 
-Đây là enum **của API ví dụ**, không phải bộ status tiêu chuẩn của HTTP. Đừng dùng `current` với ý nghĩa “chắc chắn chính xác tuyệt đối”; nó chỉ nói dữ liệu **đạt yêu cầu freshness** đã định.
+This is an **illustrative API enum**, not a standard HTTP status set. Never treat `current` as “guaranteed 100% accurate”; it only states the data **meets the defined freshness policy**.
 
-## 4. Metadata HTTP không thay thế thông tin độ mới của dữ liệu nguồn
+## 4. HTTP Metadata Does Not Replace Source Data Freshness
 
-HTTP có một số header hữu ích nhưng phải hiểu **phạm vi của chúng**.
+HTTP provides useful headers, provided you understand **their scope**.
 
-| HTTP metadata | Ý nghĩa chính | Không nên suy luận |
+| HTTP Metadata | Primary Meaning | Do Not Infer |
 | --- | --- | --- |
-| `Date` | Thời điểm thông điệp được sinh theo ngữ nghĩa HTTP | Dữ liệu nghiệp vụ vừa được quan sát lúc này. |
-| `Age` | Ước lượng thời gian response đã ở trong cache theo cơ chế HTTP caching | Độ tuổi snapshot nguồn bằng `Age`. |
-| `Cache-Control: max-age=...` | Độ tươi của **response đã lưu cache** theo chính sách HTTP | Tồn kho vật lý chỉ có TTL bằng `max-age` hoặc luôn đúng khi cache còn fresh. |
-| `ETag` | Validator cho representation được chọn | ETag là timestamp nguồn hoặc chứng nhận độ đúng. |
-| `Last-Modified` | Thời điểm sửa đổi representation theo origin | Mọi thành phần trong response đã được đo vào thời điểm đó. |
-| `Vary` | Những field của request ảnh hưởng tới chọn representation để cache | Tự giải quyết việc cache data cá nhân hoặc dữ liệu nhạy cảm. |
-| `Retry-After` | Gợi ý thời điểm/độ trễ trước khi gửi request lại trong ngữ cảnh thích hợp | Dữ liệu sẽ chắc chắn mới và chính xác sau khoảng thời gian đó. |
+| `Date` | When the HTTP message was generated per HTTP semantics | Business data was observed right now. |
+| `Age` | Estimated time response has lived in an HTTP cache | Source snapshot age equals `Age`. |
+| `Cache-Control: max-age=...` | Freshness of the **cached HTTP response** per HTTP caching rules | Physical stock only expires after `max-age` or stays valid while cached response is fresh. |
+| `ETag` | Validator for the selected representation | ETag is a source timestamp or accuracy certificate. |
+| `Last-Modified` | Last modification time of representation per origin | Every field in the response was measured at that instant. |
+| `Vary` | Request headers affecting cache key selection | Automatically solves caching of private/sensitive data. |
+| `Retry-After` | Suggested wait time/instant before retrying in applicable contexts | Data will definitely be fresh and accurate after that wait. |
 
-### 4.1. Hai loại “freshness” khác nhau
+### 4.1. Two Different Kinds of “Freshness”
 
-Xét response:
+Consider this response:
 
 ```http
 HTTP/1.1 200 OK
@@ -293,15 +293,15 @@ Content-Type: application/json
 }
 ```
 
-`max-age=20` nói một cache đủ điều kiện có thể xem response là **fresh trong 20 giây theo quy tắc cache**; nó **không nói tồn kho nguồn chỉ cũ tối đa 20 giây**. Ở thời điểm tạo response, snapshot đã cũ 35 giây. Nếu API cam kết ngưỡng 30 giây, `status: "current"` trong ví dụ **mâu thuẫn với chính sách**, dù response còn mới với cache.
+`max-age=20` tells eligible caches the response may be considered **fresh for 20 seconds under HTTP caching rules**; it **does not mean source inventory is at most 20 seconds old**. At response generation time, the snapshot is already 35 seconds old. If the API promises a 30-second threshold, `status: "current"` in the example **contradicts the policy**, even though the response is fresh to HTTP caches.
 
-Với dữ liệu giao dịch nhạy cảm hoặc phụ thuộc nhanh vào tồn kho, API có thể chọn `Cache-Control: no-store` hoặc chính sách chặt khác. Tuy nhiên, **tắt cache không làm hệ thống nguồn biến thành real-time**: replica, ETL hoặc sổ cái vẫn có độ trễ riêng.
+For fast-changing or transaction-sensitive data, an API may set `Cache-Control: no-store` or stricter caching rules. However, **disabling HTTP caching does not make the source system real-time**: replicas, ETL pipelines, and ledgers still have their own lag.
 
-### 4.2. `Age` và `ETag` giúp được gì?
+### 4.2. What Do `Age` and `ETag` Help With?
 
-Nếu response đi qua HTTP cache, `Age` hỗ trợ đánh giá tuổi response được phục vụ từ cache. Client vẫn phải kết hợp với `asOf` hoặc thời gian nguồn để đánh giá tuổi **dữ liệu nghiệp vụ**.
+When a response passes through an HTTP cache, `Age` helps assess the cached response's age. Clients must still combine it with `asOf` or source timestamps to evaluate **business data age**.
 
-`ETag` cho phép conditional request:
+`ETag` enables conditional requests:
 
 ```http
 GET /v1/warehouses/WH-HCM/inventory/SKU-101 HTTP/1.1
@@ -309,19 +309,19 @@ Host: api.warehouse.example
 If-None-Match: "snap-7842"
 ```
 
-Origin có thể trả `304 Not Modified` khi validator của representation được chọn vẫn khớp. Điều đó cho phép dùng lại representation đã lưu theo quy tắc HTTP, nhưng **không có nghĩa số tồn ngoài thực tế vẫn bằng 12**; nếu hệ thống nguồn chưa cập nhật, cùng snapshot cũ vẫn có thể được xác thực là chưa thay đổi. Cần phân biệt **representation chưa đổi** với **dữ liệu nghiệp vụ đủ mới**.
+The origin may return `304 Not Modified` when the selected representation's validator still matches. That lets clients reuse the cached representation per HTTP rules, yet **does not prove real-world stock is still 12**; if the source hasn't updated, the same stale snapshot still validates as unchanged. Distinguish **representation unchanged** from **business data fresh enough**.
 
-Khi response body chứa `generatedAt` thay đổi ở mỗi lần tạo, origin cũng phải thiết kế validator cho **representation thực tế**, chứ không tái sử dụng một **strong ETag** như thể hai representation với nội dung khác nhau giống hệt. Nếu muốn ETag đại diện cho snapshot nguồn, cần định nghĩa lại cách biểu diễn/caching hoặc chọn cơ chế validator phù hợp. **ETag không phải bản thay thế cho `asOf`**, và cách sinh nó phải được kiểm thử cùng schema response.
+When a response body embeds `generatedAt` changing on every call, the origin must align its validator with the **actual representation**, never reusing a **strong ETag** across representations with differing bytes. If ETag is meant to identify a source snapshot, design representation/caching semantics accordingly or choose an appropriate validator mechanism. **ETag is not a substitute for `asOf`**, and its generation must be tested alongside the response schema.
 
-### 4.3. Không lạm dụng HTTP status cho “thiếu một phần dữ liệu”
+### 4.3. Do Not Misuse HTTP Status Codes for “Partial Data”
 
-`206 Partial Content` có ngữ nghĩa liên quan tới **range request**, không nên dùng tùy tiện để báo “chỉ có dữ liệu 8/10 kho” trong JSON tổng hợp. Nếu API cho phép partial result, nên dùng một **schema response có `completeness` và `missingSources`** cùng mã status phù hợp với hợp đồng; nếu yêu cầu bắt buộc đủ dữ liệu, trả lỗi thích hợp (ví dụ `503 Service Unavailable` trong trường hợp phụ thuộc hiện không sẵn dùng), thay vì trả một số giả.
+`206 Partial Content` carries **HTTP range request** semantics and should not be misused to mean “only 8/10 warehouses responded” in an aggregated JSON payload. If an API permits partial results, design a **response schema with `completeness` and `missingSources`** and an appropriate status code per contract; if complete data is mandatory, return an appropriate error (e.g., `503 Service Unavailable` when a required dependency is down) instead of fabricating a number.
 
-`202 Accepted` chỉ phù hợp khi request được **nhận để xử lý nhưng chưa hoàn tất**, ví dụ API tạo job làm mới snapshot. Không dùng `202` như cách thay thế chung cho “giá trị tôi trả đã cũ”.
+`202 Accepted` fits only when a request is **accepted for asynchronous processing** (e.g., triggering a snapshot refresh job). Never use `202` as a generic stand-in for “my returned data is stale”.
 
-## 5. Nguồn gốc dữ liệu: xác định nguồn có thẩm quyền và đường đi
+## 5. Provenance: Identifying the Authoritative Source and Lineage
 
-**Provenance** mô tả dữ liệu đến từ đâu, ai chịu trách nhiệm và những bước nào đã biến đổi nó. Trong API tổng hợp, provenance quan trọng vì cùng một tên trường có thể được tính từ nhiều nguồn.
+**Provenance** describes where data originated, who owns it, and which transformations shaped it. In aggregated APIs, provenance matters because the same field name can be assembled from multiple sources.
 
 ```mermaid
 flowchart LR
@@ -329,42 +329,42 @@ flowchart LR
     B["Warehouse scanner<br/>physical count"]
     C["Availability service<br/>normalization + calculation"]
     D["Read replica / cache<br/>snapshot + lag"]
-    E["API inventory<br/>availableQuantity"]
-    F["Ứng dụng bán hàng"]
+    E["Inventory API<br/>availableQuantity"]
+    F["Commerce application"]
     A --> C
-    B -. "Kiểm kê / đối chiếu" .-> C
+    B -. "Cycle count / reconciliation" .-> C
     C --> D
     D --> E
     E --> F
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `inventory-ledger` có thể là **nguồn sự thật có thẩm quyền** (*source of truth*) cho giao dịch tồn.
-- Máy quét kho cung cấp phép đo để đối soát, không mặc nhiên thay thế sổ cái.
-- `availability-service` tính giá trị dẫn xuất dựa trên công thức và policy của nghiệp vụ.
-- Replica/cache có thể tạo độ trễ trước khi API trả dữ liệu.
+- `inventory-ledger` can be the **authoritative source of truth** for inventory transactions.
+- Warehouse scanners supply physical counts for reconciliation, not silently overriding the ledger.
+- `availability-service` computes derived values using business formulas and policies.
+- Replicas/caches can add lag before the API returns data.
 
-**Nêu tên một nguồn không chứng minh nó đáng tin**. Provider cần công bố nguồn đó có trách nhiệm quản lý dữ liệu nào, cơ chế kiểm soát nào xác nhận dữ liệu, và trường hợp nào chọn fallback.
+**Naming a source does not prove it is trustworthy.** Providers must publish which data each source owns, which controls validate it, and when fallbacks trigger.
 
-### 5.1. Source, lineage, snapshot và transformation khác nhau
+### 5.1. Source, Lineage, Snapshot, and Transformation Differ
 
-| Metadata | Ví dụ | Tại sao cần? |
+| Metadata | Example | Why Is It Needed? |
 | --- | --- | --- |
-| `source.system` | `inventory-ledger` | Biết hệ thống cung cấp dữ liệu gốc. |
-| `source.kind` | `authoritative`, `derived`, `external` | Biết vai trò nguồn theo hợp đồng, không phải nhãn bảo mật tự xác minh. |
-| `source.recordId` | `ledger-item-4381` | Đối chiếu bản ghi nguồn khi được phép. |
-| `source.snapshotId` | `snap-7842` | Cố định tập dữ liệu được dùng cho lần tính. |
-| `source.version` | `revision-471` | Hỗ trợ so thứ tự thay đổi hoặc điều tra dữ liệu bị trễ. |
-| `transformation.id` | `inventory-availability-v2` | Biết công thức/chính sách tính được áp dụng. |
-| `asOf` | `2026-11-27T09:00:00Z` | Hiểu mốc thời gian snapshot/phép đo. |
-| `quality.validationStatus` | `passed` hoặc `warning` | Biết dữ liệu qua các bước kiểm tra nào, không đồng nghĩa tuyệt đối đúng. |
+| `source.system` | `inventory-ledger` | Identifies the originating system. |
+| `source.kind` | `authoritative`, `derived`, `external` | Clarifies source role per contract, not self-claimed security trust. |
+| `source.recordId` | `ledger-item-4381` | Reconciles source records where permitted. |
+| `source.snapshotId` | `snap-7842` | Pins the dataset used for the computation. |
+| `source.version` | `revision-471` | Supports change ordering and investigating delayed data. |
+| `transformation.id` | `inventory-availability-v2` | Identifies the applied calculation formula/policy. |
+| `asOf` | `2026-11-27T09:00:00Z` | Clarifies snapshot/measurement timestamp. |
+| `quality.validationStatus` | `passed` or `warning` | Signals which checks ran, without implying absolute truth. |
 
-Không phải public API nào cũng nên công bố `recordId` nội bộ hoặc cấu trúc pipeline thật: dữ liệu đó có thể nhạy cảm, làm lộ kiến trúc hoặc tạo cam kết không cần thiết. Có thể cung cấp **mã nguồn logic**, **snapshot ID không đoán được**, loại phương pháp và mốc thời gian, còn thông tin chi tiết giữ trong log/trace nội bộ có kiểm soát.
+Not every public API should expose internal `recordId`s or pipeline topology: those can be sensitive, leak architecture, or create unwanted coupling. Expose **logical source codes**, **unguessable snapshot IDs**, method identifiers, and timestamps while keeping internal details in access-controlled logs/traces.
 
-### 5.2. Nhiều nguồn không phải một snapshot duy nhất
+### 5.2. Multiple Sources Do Not Form One Single Snapshot
 
-Một response tổng hợp:
+An aggregated response:
 
 ```json
 {
@@ -392,22 +392,22 @@ Một response tổng hợp:
 }
 ```
 
-`totalAvailable = 18` là phép cộng hai số ở **hai thời điểm khác nhau**, **không phải ảnh chụp nhất quán của toàn hệ thống tại 09:00Z**. Nếu ứng dụng cần phân bổ hàng đồng thời trên cả hai kho, cách tổng hợp này có thể không đủ.
+`totalAvailable = 18` sums two numbers from **two different instants**, **not a globally consistent snapshot at 09:00Z**. If an app needs to allocate stock concurrently across both warehouses, this aggregation may be insufficient.
 
-Không được dùng `generatedAt: 09:00:05Z` chung rồi xóa mất hai `asOf` riêng. Nếu API muốn cung cấp một watermark toàn cục, nó phải giải thích ý nghĩa, ví dụ **“mọi nguồn đã được xử lý ít nhất tới T”**, cách xử lý event đến muộn và dữ liệu bị sửa hồi tố.
+Never publish a single `generatedAt: 09:00:05Z` while hiding the two separate `asOf` timestamps. If an API provides a global watermark, explain its exact guarantee—e.g., **“all sources processed at least through T”**, plus late-event and retroactive-edit handling.
 
-### 5.3. Nhãn nguồn chỉ có giá trị khi có ranh giới tin cậy
+### 5.3. Source Labels Carry Value Only Across Trust Boundaries
 
-Nếu dữ liệu nguồn được chọn bởi client qua header `X-Source: trusted-ledger`, **không coi nhãn này là bằng chứng đã xác thực provenance**. Server phải tự xác minh nguồn và tạo metadata từ pipeline đáng tin. Với tích hợp liên tổ chức, có thể cần chữ ký sự kiện, kiểm tra integrity hoặc audit trail theo mô hình rủi ro; **ETag và checksum thông thường không phải bằng chứng danh tính của nhà phát hành**.
+If source selection arrives from a client via an `X-Source: trusted-ledger` header, **never treat that label as verified provenance**. The server must verify sources itself and generate metadata from trusted pipelines. For inter-organizational integrations, use event signatures, integrity checks, or audit trails per threat model; **standard ETags and checksums do not prove publisher identity**.
 
-## 6. Thiết kế hợp đồng cho dữ liệu hiện tại, cũ và thiếu
+## 6. Designing Contracts for Current, Stale, and Missing Data
 
-Một quyết định quan trọng là **API có được trả dữ liệu cũ khi nguồn đang lỗi hay không**. Có hai chế độ điển hình:
+A key design decision is **whether the API may return stale data when a source fails**. Two typical modes exist:
 
-- **Best effort:** trả giá trị tốt nhất đang có **kèm nhãn stale và mốc nguồn**, cho hoạt động không yêu cầu tính tức thời.
-- **Strict freshness:** không trả giá trị như thể còn đủ mới khi vượt ngưỡng; trả lỗi có mã rõ và hướng xử lý, hoặc khởi tạo công việc làm mới.
+- **Best effort:** returns the best available value **along with a `stale` flag and source timestamp**, for flows that tolerate older data.
+- **Strict freshness:** refuses to present data as fresh once past threshold; returns a clear error code and remediation path, or initiates a refresh job.
 
-### 6.1. Ví dụ yêu cầu freshness qua query được tài liệu hóa
+### 6.1. Example Documented Freshness Query Parameter
 
 ```http
 GET /v1/warehouses/WH-HCM/inventory/SKU-101?freshness=strict HTTP/1.1
@@ -416,19 +416,19 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Trong hợp đồng ví dụ:
+Under the example contract:
 
-| `freshness` | Điều kiện | Hành vi |
+| `freshness` | Condition | Behavior |
 | --- | --- | --- |
-| `strict` | `asOf` cách thời điểm đánh giá của server ≤ 30 giây và nguồn đáng tin | Trả `200`, `dataQuality.status: "current"`; nếu không đáp ứng thì báo lỗi, không trả dữ liệu cũ như dữ liệu mới. |
-| `best-effort` | Có snapshot hợp lệ gần nhất | Trả `200` với `current` hoặc `stale`, cả `asOf` và `reason` nếu stale. |
-| Không gửi | Theo default được công bố, ví dụ `best-effort` | Không tự thay đổi default khi nâng phiên bản mà chưa xét consumer cũ. |
+| `strict` | `asOf` within ≤ 30 seconds of server evaluation and source healthy | Return `200`, `dataQuality.status: "current"`; otherwise error, never serving stale data as current. |
+| `best-effort` | Latest valid snapshot available | Return `200` with `current` or `stale`, including `asOf` and `reason` if stale. |
+| Omitted | Published default, e.g., `best-effort` | Never silently change default on version upgrades without considering legacy consumers. |
 
-Ngưỡng và chế độ phải được **công bố cùng mục tiêu sử dụng**, không phải tùy chọn thần kỳ khiến nguồn luôn cập nhật tức thời. Provider có thể có một ngưỡng chung, nhiều ngưỡng theo resource, hoặc không hỗ trợ `strict`; không có quy tắc HTTP nào mặc định hiểu query `freshness`.
+Thresholds and modes must be **published with their intended use**, not treated as magic switches that force sources to become instant. A provider may define one global threshold, per-resource thresholds, or no `strict` mode; HTTP itself attaches no built-in meaning to a `freshness` query parameter.
 
-### 6.2. Khi strict không đáp ứng
+### 6.2. When Strict Freshness Cannot Be Met
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -438,7 +438,7 @@ Retry-After: 5
 
 {
   "type": "https://api.warehouse.example/problems/inventory-too-old",
-  "title": "Chưa có dữ liệu tồn kho đủ mới",
+  "title": "Sufficiently fresh inventory data unavailable",
   "status": 503,
   "code": "FRESHNESS_REQUIREMENT_NOT_MET",
   "requiredMaxAgeSeconds": 30,
@@ -446,38 +446,38 @@ Retry-After: 5
 }
 ```
 
-`503` là **một lựa chọn chính sách** khi phụ thuộc cần để đáp ứng yêu cầu tạm thời không sẵn dùng, không phải mã status được HTTP bắt buộc cho mọi dữ liệu stale. Có API có thể chọn lỗi khác theo mô hình dịch vụ; cần giữ nhất quán và tài liệu hóa. `Retry-After: 5` là gợi ý, **không bảo đảm sau 5 giây dữ liệu đã cập nhật**. Trường `code` và các thuộc tính tuổi là extension của body Problem Details theo ví dụ.
+`503` is **one policy choice** when a required dependency is temporarily unable to satisfy the request, not an HTTP-mandated status for all stale data. Other APIs may pick different errors per service model; stay consistent and document it. `Retry-After: 5` is a hint and **does not guarantee fresh data will be available in 5 seconds**. `code` and age properties are Problem Details extensions in the example.
 
-Nếu API không thể bảo đảm độ mới, không nên tự nhận `200 current` chỉ để tránh lỗi. Consumer cần biết khi nào phải **chặn giao dịch, hỏi lại người dùng hoặc chuyển sang quy trình đặt giữ hàng có xác nhận tồn thực tế**.
+When an API cannot guarantee freshness, it must not pretend `200 current` just to avoid returning errors. Consumers need to know when to **block transactions, prompt users, or fall back to an authoritative stock-reservation workflow**.
 
-### 6.3. Dữ liệu tồn kho đọc không phải lệnh giữ hàng
+### 6.3. Reading Inventory Is Not a Stock Reservation
 
-Đây là giới hạn nghiệp vụ quan trọng: ngay cả response tồn kho đủ mới và chính xác tại thời điểm đọc cũng **không bảo đảm** tồn còn đủ khi tạo reservation sau đó.
+This is a critical business limitation: even a fresh, accurate inventory read **does not guarantee** sufficient stock remains when creating a reservation afterward.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Ứng dụng bán hàng
+    participant C as Commerce App
     participant I as Inventory Read API
     participant R as Reservation API
     C->>I: GET SKU-101 (freshness=strict)
     I-->>C: 200, available=12, asOf=09:00:00Z
-    Note over C: Client hiển thị còn hàng
-    Note over I,R: Một đơn khác có thể thay đổi tồn
+    Note over C: Client displays in stock
+    Note over I,R: Another order may change stock
     C->>R: POST reservation quantity=12
-    R->>R: Kiểm tra và giữ hàng nguyên tử
-    alt Đủ hàng tại thời điểm thực thi
+    R->>R: Check and reserve stock atomically
+    alt Enough stock at execution time
         R-->>C: 201 Created
-    else Không đủ hàng
-        R-->>C: 409 hoặc lỗi nghiệp vụ theo hợp đồng
+    else Insufficient stock
+        R-->>C: 409 or business error per contract
     end
 ```
 
-**Freshness không đồng nghĩa reservation guarantee.** Quy trình đặt giữ hàng cần kiểm tra trạng thái và giao dịch phù hợp tại thời điểm ghi; không được dựa riêng vào một response `GET` trước đó để bảo đảm không oversell.
+**Freshness does not equal a reservation guarantee.** Reservation flows must check stock and mutate state atomically at write time; never rely solely on a preceding `GET` response to prevent overselling.
 
-## 7. Schema dữ liệu: xác định trường nào bắt buộc và khi nào có thể null
+## 7. Data Schemas: Required Fields and When `null` Is Permitted
 
-Để hợp đồng máy đọc được, ta có thể dùng OpenAPI 3.1/JSON Schema thể hiện metadata tối thiểu. Ví dụ **response đơn kho**, với ngưỡng `current` được mô tả thêm bằng prose và kiểm tra nghiệp vụ:
+To make the contract machine-readable, use OpenAPI 3.1/JSON Schema for minimal quality metadata. Example **single-warehouse response**, where the `current` threshold is further documented in prose and enforced in business logic:
 
 ```yaml
 type: object
@@ -493,8 +493,8 @@ properties:
     type: [integer, "null"]
     minimum: 0
     description: >
-      Số đơn vị có thể nhận đơn theo công thức kho.
-      null chỉ khi nguồn không thể cung cấp giá trị đáng tin.
+      Orderable unit count per warehouse formula.
+      null only when source cannot provide a reliable value.
   unit:
     type: string
     const: each
@@ -526,20 +526,20 @@ properties:
 additionalProperties: false
 ```
 
-Đây là **schema hình dạng**, chưa đủ để kiểm tra mọi bất biến liên trường. Hợp đồng còn phải quy định, ví dụ:
+This is a **shape schema**, insufficient alone for cross-field invariants. The contract must also define rules such as:
 
-- `status = current` hoặc `stale` → `availableQuantity` là integer đã xác minh theo chính sách, `asOf` bắt buộc.
-- `status = unavailable` → `availableQuantity = null`; `reason` mô tả nguồn lỗi nếu có thể công bố.
-- `status = unknown` → không tuyên bố đạt freshness dù có `generatedAt`.
-- `asOf` không được vượt quá thời gian tương lai ngoài giới hạn lệch đồng hồ cho phép.
-- `source.system` dùng mã logic được quản lý, không phải tên host/IP hạ tầng tùy ý.
-- Nếu `status = current` thì độ tuổi tính theo mốc được công bố phải **đạt ngưỡng**.
+- `status = current` or `stale` → `availableQuantity` is an integer verified under policy, `asOf` required.
+- `status = unavailable` → `availableQuantity = null`; `reason` describes the failure if safe to disclose.
+- `status = unknown` → never claim freshness compliance despite having `generatedAt`.
+- `asOf` must not lie in the future beyond allowed clock-skew tolerances.
+- `source.system` uses managed logical codes, not arbitrary internal hostnames or IPs.
+- If `status = current`, age measured from the published reference clock must **satisfy the threshold**.
 
-Các điều kiện có thể được mã hóa thêm bằng JSON Schema `if/then` hoặc `oneOf` theo phiên bản/công cụ phù hợp; dù vậy, tính mới theo đồng hồ và xác minh nguồn **vẫn cần kiểm tra ở runtime và test tích hợp**.
+Constraints can be partially encoded with JSON Schema `if/then` or `oneOf` where supported by tooling; nonetheless, clock-based freshness and source verification **must be enforced at runtime and tested in integration suites**.
 
-### 7.1. Dùng thời gian thống nhất
+### 7.1. Consistent Time Representation
 
-Với trường thời gian API, nên công bố chuẩn biểu diễn phù hợp, ví dụ timestamp RFC 3339 với offset rõ ràng:
+For API timestamps, publish a consistent representation standard, such as RFC 3339 timestamps with explicit offsets:
 
 ```json
 {
@@ -548,46 +548,46 @@ Với trường thời gian API, nên công bố chuẩn biểu diễn phù hợ
 }
 ```
 
-Hai timestamp trên cách nhau **5 giây**, không phải 7 giờ. Client phải phân tích timezone/offset đúng trước khi tính độ tuổi. Không nên gửi `"27/11/2026 09:00"` mà không có timezone hay quy ước; không dùng thời gian máy client như nguồn quyết định duy nhất khi đồng hồ không được quản lý.
+These two timestamps are **5 seconds** apart, not 7 hours. Clients must parse timezones/offsets properly before computing age. Never emit `"27/11/2026 09:00"` without a timezone or convention; never rely solely on unmanaged client clocks for freshness checks.
 
-Nếu timestamp được làm tròn tới giây, millisecond hay microsecond, cần biết **độ phân giải thực** và cách so sánh. Không tự gán các chữ số thập phân không có nguồn đo.
+If timestamps are rounded to seconds, milliseconds, or microseconds, document the **actual resolution** and comparison rules. Never fabricate fractional digits without measurement backing.
 
-### 7.2. Metadata ở body hay headers?
+### 7.2. Metadata in Body or Headers?
 
-Có thể đặt **metadata áp dụng cho toàn response** ở header theo hợp đồng, nhưng không có sẵn một header HTTP chuẩn để diễn đạt mọi `source`/`asOf` nghiệp vụ. Trong response chứa nhiều nguồn, đặt **per-field/per-item metadata trong body** thường rõ ràng hơn.
+**Response-wide metadata** can live in headers per contract, yet no standard HTTP header expresses arbitrary business `source`/`asOf` semantics. In responses aggregating multiple sources, **per-field/per-item metadata in the JSON body** is usually clearer.
 
-| Chọn nơi đặt | Khi phù hợp | Rủi ro cần tránh |
+| Placement | When Suitable | Risks to Avoid |
 | --- | --- | --- |
-| Header HTTP chuẩn (`Date`, `ETag`, `Cache-Control`) | Hành vi giao thức, caching, validation | Gán nhầm nghĩa “độ mới dữ liệu nguồn”. |
-| Header ứng dụng riêng | Metadata một giá trị áp dụng cho **toàn response**, ví dụ correlation ID | Proxy có thể loại bỏ; không hợp cho nhiều nguồn; phải tài liệu hóa và bảo vệ. |
-| Object `dataQuality` trong JSON | Freshness, quality và provenance theo item/field | Schema lớn hơn; cần giới hạn key, không lộ kiến trúc nội bộ. |
-| Endpoint metadata riêng | Truy vấn sâu audit/lineage dành cho client được phép | Thêm round-trip, rủi ro lệch thời điểm giữa dữ liệu và metadata. |
+| Standard HTTP headers (`Date`, `ETag`, `Cache-Control`) | Protocol behavior, caching, validation | Misreading as “source data freshness”. |
+| Custom application headers | Single response-wide metadata value, e.g., correlation ID | Proxies may strip; unsuitable for multi-source data; must be documented and secured. |
+| `dataQuality` object in JSON | Per-item/per-field freshness, quality, and provenance | Larger schema; limit keys and avoid exposing internal architecture. |
+| Separate metadata endpoint | Deep audit/lineage queries for authorized callers | Extra round-trip, risk of version drift between data and metadata. |
 
-Nếu metadata nằm ở endpoint khác, nên hỗ trợ **snapshot ID hoặc version** để đảm bảo người dùng tra thông tin provenance của **đúng phiên bản dữ liệu** đã thấy.
+If metadata lives at a separate endpoint, support **snapshot ID or version** lookup so callers inspect provenance for the **exact version** of data they read.
 
-## 8. Trường hợp biên trong hệ thống tổng hợp và đồng bộ
+## 8. Edge Cases in Aggregated and Synced Systems
 
-### 8.1. Nguồn đến muộn hoặc dữ liệu bị sửa hồi tố
+### 8.1. Late-Arriving Sources or Retroactive Edits
 
-Giả sử event ghi nhận tồn lúc `09:00Z`, nhưng đến `09:10Z` mới được đồng bộ. `ingestedAt` là `09:10Z`, còn `eventOccurredAt` là `09:00Z`. Nếu API đặt `asOf = ingestedAt` mà không giải thích, consumer có thể hiểu sai giá trị đã phản ánh mọi sự kiện đến `09:10Z`.
+Suppose a stock event occurred at `09:00Z` yet synced only at `09:10Z`. `ingestedAt` is `09:10Z`, while `eventOccurredAt` is `09:00Z`. Setting `asOf = ingestedAt` without explanation misleads consumers into thinking the figure reflects all events up through `09:10Z`.
 
-Một pipeline xử lý event đến muộn cần định nghĩa **watermark, cơ chế sửa lại kết quả, version của snapshot** và việc liệu `asOf` có thể lùi/tiến như thế nào. Đối với dữ liệu tài chính, còn có khác biệt giữa **thời điểm có hiệu lực nghiệp vụ** và **thời điểm hệ thống ghi nhận**, đôi khi cần cả hai.
+Pipelines handling late events need **watermarks, retroactive correction rules, snapshot versioning**, and clear rules on whether `asOf` can advance or rewind. Financial data also distinguishes **business effective time** from **system recorded time**, sometimes requiring both.
 
-### 8.2. Replica lag và failover
+### 8.2. Replica Lag and Failover
 
-Read replica có thể đọc snapshot cũ hơn primary; failover có thể khiến nguồn đọc chuyển giữa các replica với độ trễ khác nhau. Nếu API đọc tuần tự nhận `snapshot 7842` rồi `7839`, consumer có thể thấy dữ liệu “đi lùi”.
+Read replicas can trail primary databases; failover can switch reads across replicas with differing lag. Sequential reads returning `snapshot 7842` and then `7839` make data appear to “go backward”.
 
-Hợp đồng nên chọn:
+The contract should choose:
 
-- Chấp nhận eventual consistency với metadata version/as-of và hành vi rõ.
-- Yêu cầu **monotonic reads** hoặc “read-your-writes” qua session/version nếu nghiệp vụ cần.
-- Chuyển sang nguồn nhất quán hơn cho thao tác quyết định, có chi phí độ trễ và tải được tính trước.
+- Accept eventual consistency with explicit version/as-of metadata and clear behavior.
+- Provide **monotonic reads** or “read-your-writes” via sessions/versions if business logic requires it.
+- Route critical decision reads to a stronger consistency source, accounting for latency and load costs.
 
-Không mặc định rằng `generatedAt` tăng liên tục đồng nghĩa bản ghi nguồn cũng mới hơn. Khi cần so snapshot, **sequence/version theo nguồn đáng tin** có thể tốt hơn so timestamp không đồng bộ.
+Never assume monotonically increasing `generatedAt` implies newer source records. When comparing snapshots, **authoritative per-source sequences/versions** are more reliable than unsynchronized timestamps.
 
-### 8.3. Dữ liệu một phần
+### 8.3. Partial Data
 
-Tổng hợp tồn 10 kho, chỉ 8 kho trả kết quả:
+Aggregating stock across 10 warehouses when only 8 respond:
 
 ```json
 {
@@ -603,202 +603,202 @@ Tổng hợp tồn 10 kho, chỉ 8 kho trả kết quả:
 }
 ```
 
-Đây là **schema tổng hợp minh họa** với trạng thái `partial`, khác enum của response **một kho** ở phần trước. Không được trả `totalAvailable: 42` như thể đó là tổng của 10 kho. Tên trường `totalAvailableFromRespondingWarehouses` nói rõ phạm vi tính; nếu không thể trả `missingSources` vì bảo mật, ít nhất phải có mã coverage/quality đủ để consumer hiểu rằng dữ liệu chưa đủ.
+This is an **illustrative aggregated schema** with status `partial`, distinct from the **single-warehouse** enum shown earlier. Never return `totalAvailable: 42` as if it covered all 10 warehouses. Naming the field `totalAvailableFromRespondingWarehouses` makes scope clear; if `missingSources` must stay hidden for security, at least expose a coverage/quality indicator so consumers know data is incomplete.
 
-Nếu công bố một trường `totalAvailable`, cần định nghĩa liệu trong trường hợp thiếu dữ liệu nó được **bỏ đi, null, hoặc trả partial theo tên khác**, không thay đổi ngữ nghĩa im lặng.
+If publishing a `totalAvailable` field, explicitly define whether missing sources cause it to be **omitted, `null`, or returned as partial under another name**—never silently shift its meaning.
 
-### 8.4. Fallback có thể thay đổi loại dữ liệu
+### 8.4. Fallbacks Can Change the Data Type
 
-Khi sổ cái kho offline, hệ thống có thể dùng một bản dự báo. Nếu body vẫn là `quantityType: "observed"` thì đó là **sai lệch hợp đồng**. Một fallback đúng phải ghi rõ `quantityType: "estimated"` hoặc trả cấu trúc estimate khác; đồng thời ghi **source** và **methodVersion** thực tế đã sử dụng.
+When the warehouse ledger is offline, a system might fall back to a forecast. Keeping `quantityType: "observed"` in the body is a **contract violation**. A proper fallback must state `quantityType: "estimated"` or use a distinct estimate structure, recording the actual **source** and **methodVersion** used.
 
-Không nên gọi giá trị dự báo bằng tên trường mang cam kết “tồn thực” nếu consumer có thể dựa vào đó để nhận đơn ngay.
+Never return forecasted numbers under a field name promising “actual stock” if consumers use it to accept immediate orders.
 
-### 8.5. Snapshot nhất quán và kết quả truy vấn phân trang
+### 8.5. Snapshot Consistency Across Paginated Queries
 
-Một API tổng hợp nhiều trang có thể trả page 1 ở snapshot `v10` và page 2 ở `v12`, dẫn tới phần tử bị lặp hoặc bị bỏ sót khi dữ liệu thay đổi giữa hai lần đọc.
+A multi-page aggregation API could serve page 1 from snapshot `v10` and page 2 from `v12`, causing duplicated or skipped items when data changes mid-pagination.
 
-Nếu nghiệp vụ cần tập kết quả ổn định, có thể công bố **snapshot/cursor token** liên kết tới phiên bản dữ liệu và thời hạn token. Token phải được quản lý quyền truy cập và tránh lộ dữ liệu. Không chỉ có `asOf` ở page 1 rồi giả định mọi trang sau tự cùng snapshot.
+When consumers need a stable result set, issue a **snapshot/cursor token** pinned to a data version with a defined expiration. Protect tokens with access controls and avoid leaking internal data. Never publish `asOf` on page 1 and assume subsequent pages automatically share the same snapshot.
 
-## 9. Nguồn gốc, quyền riêng tư và khả năng kiểm toán
+## 9. Provenance, Privacy, and Auditability
 
-Metadata provenance có thể hỗ trợ đối soát, nhưng cũng có thể tiết lộ thông tin:
+Provenance metadata aids reconciliation, yet can also leak sensitive details:
 
-- Tên host nội bộ, cấu trúc database, topology replication hoặc vendor chưa công bố.
-- Định danh nhân viên đã nhập/chỉnh dữ liệu.
-- Mã chứng từ, khách hàng hoặc địa điểm không thuộc quyền xem của caller.
-- Chi tiết mô hình dự báo và nguồn dữ liệu kinh doanh nhạy cảm.
+- Internal hostnames, database topology, replication layout, or undisclosed vendors.
+- Employee identifiers who entered or edited records.
+- Document codes, customer IDs, or locations outside the caller's permissions.
+- Forecasting model internals and sensitive commercial data sources.
 
-Vì vậy, **không trả toàn bộ lineage nội bộ mặc định**. Một thiết kế theo vai trò có thể cung cấp `source.system` logic và `asOf` cho client phổ thông, còn audit trail chi tiết chỉ cho tài khoản vận hành có quyền.
+Therefore, **never expose full internal lineage by default**. A role-based design can expose logical `source.system` and `asOf` to regular clients while restricting detailed audit trails to authorized operations accounts.
 
-**Không tin metadata provenance đến từ request client** để phân quyền hay xác nhận tính đúng. Metadata nguồn nên được tạo từ pipeline đáng tin và lưu cùng version/snapshot; nếu cần bảo đảm liên tổ chức, có thể dùng kiểm tra chữ ký hoặc audit có bảo vệ theo mô hình rủi ro. Tránh ghi token hoặc dữ liệu cá nhân vào log chỉ để dễ truy vết.
+**Never trust provenance metadata arriving in client requests** for authorization or accuracy claims. Generate source metadata inside trusted pipelines and store it with versions/snapshots; for cross-organization assurance, use signatures or protected audit logs per threat model. Avoid logging tokens or personal data purely for traceability.
 
-## 10. Xử lý lỗi và chính sách consumer
+## 10. Error Handling and Consumer Policies
 
-### 10.1. Khi nào được sử dụng dữ liệu stale?
+### 10.1. When Can Stale Data Be Used?
 
-| Tác vụ consumer | Có thể dùng dữ liệu cũ không? | Quy tắc minh họa |
+| Consumer Task | Can Stale Data Be Used? | Illustrative Rule |
 | --- | --- | --- |
-| Hiển thị xu hướng tồn kho trên dashboard | Có thể, nếu hiển thị mốc as-of và cảnh báo | Không gắn nhãn “đang có” khi `status = stale`. |
-| Gợi ý sản phẩm sắp hết hàng | Có thể với mức sai số được thỏa thuận | Ghi chú độ trễ; không tự chặn bán nếu nguồn chưa chắc chắn. |
-| Quyết định có hiển thị nút “đặt hàng” | Tùy nghiệp vụ và chấp nhận rủi ro | Có thể hiển thị tham khảo, nhưng bước giữ hàng phải kiểm tra lại. |
-| Thực hiện lệnh giữ hàng/trừ tồn | Không dựa riêng vào GET cũ | Dùng thao tác ghi có kiểm tra tồn và tính nhất quán. |
-| Đối soát tài chính hoặc tính tiền cuối cùng | Thường cần nguồn/độ đúng được xác minh | Không dùng dữ liệu ước lượng không được hợp đồng cho phép. |
-| Phân tích lịch sử đã đóng sổ | Có thể dùng snapshot cố định | Thể hiện phiên bản, thời điểm hiệu lực và chỉnh sửa hồi tố nếu có. |
+| Displaying stock trends on dashboards | Yes, if showing `asOf` and warning | Never label as “live” when `status = stale`. |
+| Highlighting low-stock products | Yes, within agreed tolerance | Note lag; never auto-block sales on uncertain sources. |
+| Rendering an “Order” button | Depends on business and risk tolerance | May display provisionally, provided reservation re-verifies stock. |
+| Executing stock hold / deduction | Never rely solely on stale GET | Use write operations enforcing atomic stock and consistency checks. |
+| Financial reconciliation or final billing | Usually requires verified source/accuracy | Never use estimates unless explicitly permitted by contract. |
+| Closed-period historical analytics | Yes, using pinned snapshots | Track version, effective time, and any retroactive adjustments. |
 
-**Độ mới yêu cầu là yêu cầu nghiệp vụ, không chỉ kỹ thuật cache.** Một dashboard có thể chấp nhận chậm vài phút; thao tác giữ hàng phải kiểm tra đúng tại thời điểm thực thi. Provider và consumer nên thống nhất ngân sách độ trễ và kế hoạch khi không đáp ứng được.
+**Required freshness is a business requirement, not just a cache setting.** A dashboard can tolerate minutes of lag; a stock reservation must verify truth at execution time. Providers and consumers should agree on latency budgets and fallback plans when thresholds cannot be met.
 
-### 10.2. Không retry vô hạn để “ép dữ liệu mới”
+### 10.2. Do Not Retry Infinitely to “Force Fresh Data”
 
-Nếu API trả `503` do snapshot không đủ mới, gửi lại liên tục với tần suất cao có thể làm tăng tải nhưng không rút ngắn độ trễ đồng bộ. Consumer nên:
+If an API returns `503` because snapshots are too stale, rapid tight-loop retries increase load without reducing sync lag. Consumers should:
 
-1. Kiểm tra `code` trong Problem Details và `Retry-After` nếu có.
-2. Thực hiện backoff/jitter và giới hạn tổng deadline.
-3. Chọn fallback `best-effort` **chỉ khi luồng nghiệp vụ cho phép**.
-4. Nếu cần xác nhận tồn, gọi endpoint thao tác có bảo đảm nghiệp vụ thay vì cố tin vào `GET`.
-5. Ghi nhận trạng thái tạm thời chưa xác định để người dùng và hệ thống vận hành biết.
+1. Inspect `code` in Problem Details and `Retry-After` if present.
+2. Apply backoff/jitter and enforce an overall deadline.
+3. Fall back to `best-effort` **only when the business flow permits**.
+4. When stock confirmation is required, call a transactional operation endpoint rather than hammering `GET`.
+5. Record a temporary undetermined state for users and operations.
 
-### 10.3. Cách hiển thị sự không chắc chắn
+### 10.3. Presenting Uncertainty in UIs
 
-Nếu giao diện nhận `status = stale` với `asOf = 08:40Z`, nên nói “Dữ liệu tồn kho cập nhật lần cuối lúc 08:40 UTC; có thể đã thay đổi” thay vì “Còn đúng 12 sản phẩm”. Nếu không có dữ liệu, hiển thị “Chưa xác định” thay vì “Hết hàng”.
+When receiving `status = stale` with `asOf = 08:40Z`, show “Inventory last updated at 08:40 UTC; may have changed” rather than “Exactly 12 in stock”. When data is unavailable, show “Unavailable” rather than “Out of stock”.
 
-Client không được tự suy `estimatedDelivery.expectedAt` là hạn cam kết pháp lý. Cách hiển thị phải phản ánh **loại dữ liệu và mức chắc chắn** đã được công bố.
+Clients must never treat `estimatedDelivery.expectedAt` as a legally binding deadline. UI presentation must reflect the published **data kind and certainty**.
 
-## 11. Theo dõi chất lượng và SLO
+## 11. Quality Monitoring and SLOs
 
-Không thể vận hành một cam kết độ mới nếu không có đo lường. Một số chỉ số hữu ích:
+A freshness commitment cannot be operated without measurement. Useful metrics include:
 
-| Chỉ số | Định nghĩa vận hành minh họa | Lợi ích |
+| Metric | Illustrative Operational Definition | Benefit |
 | --- | --- | --- |
-| **Data age** | `responseEvaluatedAt - asOf` theo nguồn đã thống nhất | Phát hiện dữ liệu nguồn quá cũ. |
-| **Ingestion lag** | `ingestedAt - eventOccurredAt` nếu đồng hồ phù hợp | Phân biệt dữ liệu đến muộn và xử lý chậm. |
-| **Processing lag** | `processedAt - ingestedAt` | Đo thời gian xử lý nội bộ. |
-| **Freshness compliance** | Tỷ lệ request `strict` có snapshot đạt ngưỡng | Kiểm tra SLO được công bố. |
-| **Completeness** | Số nguồn/record hợp lệ trên tổng dự kiến | Nhận diện dữ liệu thiếu một phần. |
-| **Correction rate** | Tỷ lệ giá trị phải sửa sau đối soát | Đánh giá độ đúng của pipeline. |
-| **Provenance coverage** | Tỷ lệ response đủ metadata nguồn/version cần thiết | Phát hiện response không truy vết được. |
-| **Stale fallback rate** | Tỷ lệ response dùng dữ liệu cũ theo chính sách | Nhận biết sự phụ thuộc vào fallback tăng bất thường. |
+| **Data age** | `responseEvaluatedAt - asOf` per agreed clock source | Detects overly stale source data. |
+| **Ingestion lag** | `ingestedAt - eventOccurredAt` where clocks align | Separates late arrival from slow processing. |
+| **Processing lag** | `processedAt - ingestedAt` | Measures internal pipeline duration. |
+| **Freshness compliance** | Share of `strict` requests meeting snapshot threshold | Tracks published SLOs. |
+| **Completeness** | Valid responding sources/records vs. expected total | Detects partial data availability. |
+| **Correction rate** | Share of values revised after reconciliation | Evaluates pipeline accuracy. |
+| **Provenance coverage** | Share of responses carrying required source/version metadata | Catches untraceable responses. |
+| **Stale fallback rate** | Share of responses serving stale data under policy | Signals abnormal fallback reliance. |
 
-SLO phải được định nghĩa theo **đối tượng, cửa sổ đo, phân vị hoặc tỷ lệ**, ví dụ “99% lần truy vấn `strict` trong tháng trả snapshot có `dataAge ≤ 30s`, khi nguồn khỏe, không bao gồm tác vụ bảo trì đã công bố” — chỉ là ví dụ, không phải cam kết của bài học. Nếu thực tế `strict` trả lỗi khi không đạt ngưỡng, cần đo riêng **tỷ lệ đáp ứng thành công yêu cầu freshness** để không làm báo cáo ảo bằng cách chỉ lấy mẫu những request 200.
+SLOs must specify **scope, measurement window, percentiles or ratios**—e.g., “99% of `strict` queries per month return snapshots with `dataAge ≤ 30s` when sources are healthy, excluding announced maintenance” (an example only, not a guarantee). When `strict` errors on stale snapshots, measure **freshness compliance across all `strict` requests** rather than sampling only `200` responses, which would distort metrics.
 
-Đo chất lượng không được dựa duy nhất vào `generatedAt` của API vì nó sẽ che mất lag của nguồn.
+Never measure quality solely using API `generatedAt`, as that hides source lag.
 
-## 12. Ma trận kiểm thử hợp đồng
+## 12. Contract Testing Matrix
 
-| ID | Điều kiện | Kỳ vọng |
+| ID | Condition | Expectation |
 | --- | --- | --- |
-| QUAL-01 | Nguồn tồn đủ mới, số nguyên đúng đơn vị | `200` với `unit=each`, `status=current`, `asOf` nguồn, provenance hợp lệ. |
-| QUAL-02 | Snapshot được tạo 5 phút trước, API vừa dựng response | `generatedAt` mới nhưng `status=stale` theo ngưỡng; không đánh tráo với dữ liệu vừa đo. |
-| QUAL-03 | Snapshot cũ, request `freshness=strict` | Không trả số cũ như `current`; lỗi và mã được công bố theo hợp đồng. |
-| QUAL-04 | Snapshot cũ, request `best-effort` | Có thể trả số cũ kèm `stale`, `asOf` và lý do phù hợp. |
-| QUAL-05 | Nguồn không trả số nào | `availableQuantity=null` hoặc response lỗi theo hợp đồng; **không tự gán 0**. |
-| QUAL-06 | Tồn thực bằng 0 | Trả `0` và trạng thái dữ liệu phù hợp, phân biệt với unknown. |
-| QUAL-07 | Replica lag và `asOf` đi lùi | Provider công bố/kiểm soát chính sách consistency; client không dùng `generatedAt` để suy version tăng. |
-| QUAL-08 | Hai kho có `asOf` khác nhau | Metadata theo từng kho; aggregate không tuyên bố cùng snapshot nếu không có. |
-| QUAL-09 | 2 trong 10 nguồn không phản hồi | `completeness/coverage` đúng; không trả tổng partial dưới nhãn tổng đầy đủ. |
-| QUAL-10 | HTTP cache trả response có `Age` | Client hiểu `Age` là tuổi cached response, không thay thế `asOf` của dữ liệu. |
-| QUAL-11 | `If-None-Match` khớp, origin trả `304` | Cache validation chính xác; không tự nâng timestamp nguồn. |
-| QUAL-12 | JSON đo tiền/khối lượng có nhiều chữ số | Định dạng, scale, rounding, unit đúng hợp đồng; không gợi độ chính xác giả. |
-| QUAL-13 | Giá trị nguồn là dự báo thay vì quan sát | Trả `kind=forecast` hoặc schema phù hợp; không gắn nhãn observed. |
-| QUAL-14 | `asOf` ở tương lai do lệch đồng hồ | Phát hiện theo tolerance; không trả `current` thiếu căn cứ. |
-| QUAL-15 | `generatedAt` có offset `+07:00`, `asOf` có `Z` | So sánh đúng thời gian tuyệt đối, không sai 7 giờ. |
-| QUAL-16 | Consumer nhận trường `dataQuality.status` mới | Không tự coi trạng thái lạ là `current` để thực hiện nghiệp vụ nhạy cảm. |
-| QUAL-17 | Caller tenant A truy cập thông tin lineage tenant B | Không lộ source record ID hoặc dữ liệu vượt quyền. |
-| QUAL-18 | Snapshot ID tham chiếu bản cũ nhưng metadata mới | Phát hiện không nhất quán provenance/data, không đánh dấu dữ liệu đã kiểm chứng. |
-| QUAL-19 | GET còn tồn, một client khác vừa đặt giữ hàng | Thao tác reservation vẫn kiểm tra tồn tại thời điểm ghi; không oversell do GET trước đó. |
-| QUAL-20 | Pipeline mất event rồi sửa lại dữ liệu lịch sử | Version/as-of và chính sách correction rõ, consumer có thể đối soát. |
+| QUAL-01 | Source fresh enough, exact integer unit | `200` with `unit=each`, `status=current`, source `asOf`, valid provenance. |
+| QUAL-02 | Snapshot 5 minutes old, API just built response | Fresh `generatedAt` yet `status=stale` per threshold; never masked as live. |
+| QUAL-03 | Stale snapshot, `freshness=strict` request | Never returns stale count as `current`; documented error and code returned. |
+| QUAL-04 | Stale snapshot, `best-effort` request | May return stale value with `stale`, `asOf`, and appropriate reason. |
+| QUAL-05 | Source returns nothing | `availableQuantity=null` or error per contract; **never default to 0**. |
+| QUAL-06 | Actual stock is 0 | Returns `0` with valid status, distinct from unknown. |
+| QUAL-07 | Replica lag causes `asOf` to go backward | Provider enforces/documents consistency policy; client never uses `generatedAt` as monotonic version. |
+| QUAL-08 | Two warehouses have different `asOf` | Per-warehouse metadata; aggregate never claims a single snapshot unless true. |
+| QUAL-09 | 2 of 10 sources unresponsive | Accurate `completeness/coverage`; never label partial sum as full total. |
+| QUAL-10 | HTTP cache serves response with `Age` | Client treats `Age` as cached response age, not source `asOf`. |
+| QUAL-11 | `If-None-Match` matches, origin returns `304` | Accurate cache validation; never artificially advances source timestamp. |
+| QUAL-12 | JSON money/weight has multiple decimals | Format, scale, rounding, and unit follow contract; no false precision. |
+| QUAL-13 | Source value is a forecast rather than observation | Returns `kind=forecast` or appropriate schema; never labeled observed. |
+| QUAL-14 | Future `asOf` from clock skew | Detected against tolerance; never blindly marked `current`. |
+| QUAL-15 | `generatedAt` uses `+07:00`, `asOf` uses `Z` | Compares absolute instants accurately, never off by 7 hours. |
+| QUAL-16 | Consumer receives new `dataQuality.status` | Never treats unfamiliar status as `current` for sensitive actions. |
+| QUAL-17 | Tenant A caller probes tenant B lineage | No source record IDs or cross-tenant data leaked. |
+| QUAL-18 | Snapshot ID points to old version while metadata looks new | Inconsistency detected; data not marked verified. |
+| QUAL-19 | GET shows stock, concurrent client reserves it | Reservation re-validates stock at write time; no oversell from prior GET. |
+| QUAL-20 | Pipeline drops event then corrects history | Clear version/as-of and correction policy allow consumer reconciliation. |
 
-### 12.1. Mẫu tiêu chí chấp nhận
+### 12.1. Sample Acceptance Criteria
 
 ```text
 AC-FRESH-01
-Given snapshot inventory-ledger có asOf = 09:00:00Z
-And   provider đánh giá lúc 09:00:20Z, ngưỡng current = 30 giây
-When  client GET inventory với freshness=strict
-Then  response có status = current và asOf chính xác của snapshot
-And   availableQuantity có đơn vị/công thức theo hợp đồng
+Given inventory-ledger snapshot has asOf = 09:00:00Z
+And   provider evaluates at 09:00:20Z, current threshold = 30 seconds
+When  client GETs inventory with freshness=strict
+Then  response has status = current and exact snapshot asOf
+And   availableQuantity follows contract unit and formula
 
 AC-FRESH-02
-Given snapshot có asOf = 08:40:00Z và provider đánh giá lúc 09:00:00Z
-When  client GET inventory với freshness=strict
-Then  không trả số cũ dưới trạng thái current
-And   trả lỗi với code FRESHNESS_REQUIREMENT_NOT_MET theo hợp đồng
+Given snapshot has asOf = 08:40:00Z and provider evaluates at 09:00:00Z
+When  client GETs inventory with freshness=strict
+Then  stale figure is not returned as current
+And   error with code FRESHNESS_REQUIREMENT_NOT_MET is returned per contract
 
 AC-UNKNOWN-01
-Given hệ thống nguồn offline và không có snapshot hợp lệ
-When  client GET inventory theo chế độ cho phép biểu diễn unavailable
+Given source system is offline with no valid snapshot
+When  client GETs inventory under mode permitting unavailable representation
 Then  availableQuantity = null, dataQuality.status = unavailable
-And   không trả 0 hoặc giá trị ước đoán giả là observed
+And   does not return 0 or an estimated number disguised as observed
 ```
 
-Cần đo side effect, log/trace, timestamps và snapshot thật trong môi trường kiểm thử, không chỉ kiểm tra vài trường JSON. Nếu có nhiều replica hoặc pipeline event, bổ sung test race, event đến trễ, failover và clock skew.
+Test real side effects, logs/traces, timestamps, and snapshots in test environments rather than checking a few JSON fields. For multi-replica or event-driven architectures, add tests for races, late events, failovers, and clock skew.
 
-## 13. Bài tập tình huống và đáp án
+## 13. Case Exercises and Answers
 
-### Tình huống 1 — API trả `generatedAt` rất mới
+### Case 1 — API Returns a Very Recent `generatedAt`
 
-API trả `availableQuantity: 5`, `generatedAt = 09:00Z` nhưng dữ liệu được tổng hợp từ snapshot `asOf = 08:30Z`.
+The API returns `availableQuantity: 5`, `generatedAt = 09:00Z`, yet aggregates from a snapshot with `asOf = 08:30Z`.
 
-**Đáp án:** Response được **tạo mới**, nhưng **dữ liệu nguồn cũ 30 phút** tại 09:00Z. Client không thể dựa vào `generatedAt` để khẳng định tồn đủ mới. Provider cần công bố `asOf` và áp đúng trạng thái freshness.
+**Answer:** The response was **just generated**, yet the **source data is 30 minutes old** at 09:00Z. Clients cannot use `generatedAt` to assume stock is fresh. The provider must expose `asOf` and set the proper freshness status.
 
-### Tình huống 2 — Cảm biến gửi `27.123456 kg`
+### Case 2 — Sensor Reports `27.123456 kg`
 
-Thiết bị chỉ đo chính xác đến `0.1 kg` nhưng API trả sáu chữ số thập phân.
+The scale only measures accurately to `0.1 kg`, yet the API returns six decimal places.
 
-**Đáp án:** Đó là **độ chi tiết giả**. Contract cần mô tả resolution, sai số và cách làm tròn; không suy từ số chữ số sang accuracy.
+**Answer:** That is **false precision**. Contracts must specify resolution, error margins, and rounding—never infer accuracy from digit count.
 
-### Tình huống 3 — Mất kết nối kho, API trả `0`
+### Case 3 — Warehouse Timeout, API Returns `0`
 
-API chuyển lỗi `source_timeout` thành `availableQuantity: 0` vì không muốn frontend thấy null.
+The API converts `source_timeout` into `availableQuantity: 0` so the frontend avoids seeing `null`.
 
-**Đáp án:** Làm sai ngữ nghĩa giữa **“hết hàng”** và **“không biết tồn”**. Nên trả null/trạng thái unavailable hoặc lỗi theo hợp đồng, để consumer quyết định phù hợp.
+**Answer:** Corrupts the semantic distinction between **“out of stock”** and **“stock unknown”**. Return `null`/`unavailable` or an error per contract so consumers decide safely.
 
-### Tình huống 4 — HTTP cache báo response vẫn fresh
+### Case 4 — HTTP Cache Reports Response Still Fresh
 
-Response có `Cache-Control: max-age=60` và `Age: 10`, nhưng `asOf` của dữ liệu nguồn đã cách hiện tại 20 phút.
+Response carries `Cache-Control: max-age=60` and `Age: 10`, yet source `asOf` is 20 minutes old.
 
-**Đáp án:** HTTP cache freshness **khác** data freshness. Cache có thể còn được tái sử dụng theo rule HTTP, nhưng consumer cần xét mốc nguồn cho quyết định nghiệp vụ.
+**Answer:** HTTP cache freshness **differs** from data freshness. Caches may reuse the response under HTTP rules, while consumers must inspect source timestamps for business decisions.
 
-### Tình huống 5 — Tổng 10 kho chỉ có 8
+### Case 5 — 8 of 10 Warehouses Responded
 
-API tính tổng trên 8 kho phản hồi và đặt tên trường `totalAvailable`, không báo missing.
+The API sums the 8 responding warehouses under `totalAvailable` without reporting missing warehouses.
 
-**Đáp án:** Sai lệch phạm vi và completeness. Cần trả coverage, tên trường phản ánh “tổng nguồn có dữ liệu”, hoặc từ chối nếu contract yêu cầu đủ 10 kho.
+**Answer:** Scope and completeness mismatch. Return coverage metadata, rename to reflect “sum of responding sources”, or reject if the contract mandates all 10 warehouses.
 
-### Tình huống 6 — Nguồn gốc là tên một hệ thống
+### Case 6 — Provenance Claims `"trusted"`
 
-API trả `source: "trusted"` mà không có ID/version hoặc quy trình đảm bảo.
+The API returns `source: "trusted"` without IDs, versions, or verification processes.
 
-**Đáp án:** Nhãn “trusted” tự khai không chứng minh provenance hay accuracy. Cần mã nguồn logic có kiểm soát, snapshot/version, quy tắc biến đổi và audit phù hợp quyền truy cập.
+**Answer:** A self-declared `"trusted"` label proves neither provenance nor accuracy. Use controlled logical source codes, snapshots/versions, transformation rules, and authorized audit trails.
 
-### Tình huống 7 — Client đọc được số 12 rồi đặt giữ hàng 12
+### Case 7 — Client Reads 12, Then Reserves 12
 
-GET trả số 12 từ snapshot mới, nhưng sau đó một client khác giữ 4 sản phẩm.
+GET returns 12 from a fresh snapshot, yet another client immediately reserves 4 units.
 
-**Đáp án:** GET không khóa tài nguyên; reservation phải kiểm tra/giữ tồn nguyên tử theo hợp đồng. Freshness không bảo đảm kết quả của thao tác ghi sau đó.
+**Answer:** GET does not lock resources; reservations must check and hold stock atomically per contract. Freshness does not guarantee the outcome of subsequent writes.
 
-### Tình huống 8 — `status=stale` nhưng màn hình chỉ hiển thị “Còn 12”
+### Case 8 — `status=stale` Yet UI Shows “12 Left”
 
-Frontend bỏ qua `dataQuality` vì đã parse được số.
+The frontend ignores `dataQuality` once it parses the number.
 
-**Đáp án:** Consumer đã mất ngữ nghĩa quan trọng. Cần trình bày as-of/cảnh báo và hạn chế quyết định không phù hợp; không coi một trường số hợp lệ là cam kết tồn hiện thời.
+**Answer:** The consumer dropped critical semantics. Render the `asOf` time/warning and restrict inappropriate actions; never treat a syntactically valid number as a live guarantee.
 
-## 14. Checklist trước khi công bố API
+## 14. Pre-Release API Checklist
 
-1. **Định nghĩa trường**: `availableQuantity`, `amount`, `estimatedAt` hay `score` có ý nghĩa, đơn vị, phạm vi, null/default và công thức rõ chưa?
-2. **Độ đúng và độ phân giải**: tài liệu có phân biệt quan sát thực, ước lượng, khoảng bất định, precision, rounding và phương pháp kiểm chứng không?
-3. **Timestamp**: mỗi `asOf`/`observedAt`/`ingestedAt`/`generatedAt` có mốc nguồn, timezone và quy tắc lệch đồng hồ rõ không?
-4. **Freshness policy**: có ngưỡng, cách đánh giá, chế độ strict/best-effort và phản hồi khi nguồn chậm không?
-5. **Provenance**: source of truth, mã nguồn logic, snapshot/version và transformation có thể đối soát theo quyền không?
-6. **Nhiều nguồn**: aggregate có phản ánh mốc riêng, watermark, completeness, lag và fallback không?
-7. **HTTP metadata**: có phân biệt `Date`, `Age`, `Cache-Control`, `ETag` với độ mới **dữ liệu nghiệp vụ** không?
-8. **Trường hợp biên**: số 0/null/unknown, stale, partial, clock skew, late event, failover, empty result và snapshot đi lùi được xử lý rõ chưa?
-9. **Quyết định consumer**: dữ liệu nào chỉ để tham khảo, dữ liệu nào được phép tự động hóa, khi nào phải gọi thao tác ghi có xác nhận?
-10. **Bảo mật và hiệu năng**: provenance có lộ hạ tầng/PII không; việc trả metadata có bị quá cỡ và tạo tải không cần thiết không?
-11. **Tương thích**: thêm trường quality, đổi enum, thay công thức hay ngưỡng freshness có kế hoạch nâng cấp consumer không?
-12. **Kiểm thử và vận hành**: có test mất nguồn, timeout, retry, độ trễ, chất lượng dữ liệu, SLO và đối soát theo snapshot không?
+1. **Field definitions**: do `availableQuantity`, `amount`, `estimatedAt`, or `score` clearly define meaning, unit, range, `null`/defaults, and formulas?
+2. **Accuracy and resolution**: does documentation distinguish observed values, estimates, uncertainty intervals, precision, rounding, and verification methods?
+3. **Timestamps**: does each `asOf`/`observedAt`/`ingestedAt`/`generatedAt` document its origin clock, timezone, and skew rules?
+4. **Freshness policy**: are thresholds, evaluation rules, `strict`/`best-effort` modes, and slow-source errors defined?
+5. **Provenance**: can source of truth, logical source code, snapshot/version, and transformations be traced within access limits?
+6. **Multiple sources**: do aggregates reflect per-source timestamps, watermarks, completeness, lag, and fallbacks?
+7. **HTTP metadata**: are `Date`, `Age`, `Cache-Control`, and `ETag` clearly separated from **business data freshness**?
+8. **Edge cases**: are `0`/`null`/unknown, stale, partial, clock skew, late events, failover, empty results, and backward snapshots handled explicitly?
+9. **Consumer decisions**: which data is display-only, which allows automation, and when must transactional verification be called?
+10. **Security and performance**: does provenance avoid leaking infrastructure/PII, and does metadata stay compact without adding excessive overhead?
+11. **Compatibility**: is there a consumer upgrade plan when adding quality fields, changing enums, formulas, or freshness thresholds?
+12. **Testing and operations**: are source outages, timeouts, retries, lag, data quality, SLOs, and snapshot reconciliations tested?
 
-## Ghi nhớ
+## Takeaways
 
-**Độ chính xác** trả lời dữ liệu có đúng nghĩa, đúng đơn vị, đáng tin và có mức bất định nào. **Độ mới** trả lời dữ liệu phản ánh thực tế tới thời điểm nào, không phải chỉ API đã tạo response lúc nào. **Nguồn gốc** trả lời dữ liệu đến từ đâu, do ai chịu trách nhiệm và đã được biến đổi qua những bước nào.
+**Accuracy** answers whether data has the right meaning, right unit, trustworthiness, and uncertainty bounds. **Freshness** answers up to what instant data reflects reality, not merely when the API generated the response. **Provenance** answers where data originated, who owns it, and what transformations it passed through.
 
-Một API tích hợp đáng tin cậy không chỉ trả `200` với trường dữ liệu có kiểu đúng; nó giúp consumer biết **có thể dùng dữ liệu ấy để ra quyết định nào**, khi nào phải kiểm tra lại và làm gì nếu dữ liệu stale, partial hoặc unavailable. Khi các giới hạn này được ghi rõ trong schema, metadata, chính sách lỗi và tiêu chí kiểm thử, provider và consumer có thể phối hợp an toàn, đo được chất lượng và nâng cấp mà không biến một con số “có vẻ đúng” thành sai sót nghiệp vụ.
+A reliable integration API does more than return `200` with type-valid fields; it tells consumers **which decisions that data safely supports**, when they must re-verify, and how to handle stale, partial, or unavailable data. When those boundaries are documented in schemas, metadata, error policies, and test criteria, providers and consumers coordinate safely, measure quality, and evolve without turning a “plausible-looking number” into a business failure.

@@ -1,77 +1,77 @@
-# Mở kết nối bằng `DriverManager` trong JDBC
+# Opening a Connection Using `DriverManager` in JDBC
 
-`DriverManager` là điểm vào đơn giản nhất để một chương trình Java mở kết nối đến cơ sở dữ liệu quan hệ thông qua **Java Database Connectivity (JDBC)**. Lớp `java.sql.DriverManager` tiếp nhận một JDBC URL cùng thông tin xác thực, tìm JDBC driver thích hợp rồi trả về đối tượng `java.sql.Connection`. Từ kết nối này, ứng dụng có thể thực thi SQL, quản lý giao dịch và truy xuất kết quả.
+`DriverManager` is the simplest entry point for a Java program to open a connection to a relational database via **Java Database Connectivity (JDBC)**. The `java.sql.DriverManager` class accepts a JDBC URL along with authentication credentials, locates a suitable JDBC driver, and returns a `java.sql.Connection` object. Through this connection, the application can execute SQL, manage transactions, and retrieve results.
 
-Trong phạm vi quản lý kết nối, điều quan trọng không chỉ là gọi được `getConnection()`, mà còn là biết driver được tìm như thế nào, cung cấp cấu hình ra sao, xác định lỗi kết nối và đóng tài nguyên đúng lúc.
+Within the scope of connection management, what matters is not only calling `getConnection()`, but also knowing how drivers are located, how configuration is supplied, how connection errors are identified, and how resources are closed at the right time.
 
-## 1. Vai trò của `DriverManager` trong JDBC
+## 1. The Role of `DriverManager` in JDBC
 
-Một ứng dụng Java không tự nói giao thức riêng của PostgreSQL, MySQL hoặc một hệ quản trị quan hệ khác. **JDBC API** cung cấp các kiểu và phương thức chung; **JDBC driver** của từng hệ cơ sở dữ liệu chuyển lời gọi JDBC thành giao tiếp mà hệ đó hiểu.
+A Java application does not directly speak the proprietary protocol of PostgreSQL, MySQL, or another relational database management system. The **JDBC API** provides common types and methods; each database system's **JDBC driver** translates JDBC calls into communication that the system understands.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Java] --> B[DriverManager.getConnection]
-    B --> C{Có driver nhận JDBC URL?}
-    C -- Không --> D[SQLException: No suitable driver]
-    C -- Có --> E[JDBC driver tương ứng]
-    E --> F[Máy chủ cơ sở dữ liệu]
-    F -- Xác thực và thiết lập thành công --> G[Connection]
-    F -- Lỗi mạng, xác thực hoặc cấu hình --> H[SQLException]
+    A[Java Application] --> B[DriverManager.getConnection]
+    B --> C{Driver accepts JDBC URL?}
+    C -- No --> D[SQLException: No suitable driver]
+    C -- Yes --> E[Matching JDBC driver]
+    E --> F[Database Server]
+    F -- Authentication and setup succeed --> G[Connection]
+    F -- Network, auth, or config error --> H[SQLException]
     G --> I[PreparedStatement / Statement / ResultSet]
-    I --> J[Đóng tài nguyên và Connection]
+    I --> J[Close resources and Connection]
 ```
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `DriverManager` | Quản lý các driver JDBC được đăng ký và tìm driver phù hợp với URL khi mở kết nối. |
-| `Driver` | Hiện thực JDBC do nhà cung cấp cơ sở dữ liệu phát hành; hiểu URL và giao thức của hệ đó. |
-| JDBC URL | Chỉ ra kiểu driver và địa chỉ hoặc dữ liệu đích, theo cú pháp riêng của driver. |
-| `Connection` | Biểu diễn phiên làm việc với cơ sở dữ liệu; dùng để tạo câu lệnh, quản lý transaction và đóng kết nối. |
-| `SQLException` | Thông báo lỗi phát sinh trong quá trình thiết lập hoặc sử dụng kết nối. |
+| `DriverManager` | Manages registered JDBC drivers and finds a driver matching the URL when opening a connection. |
+| `Driver` | JDBC implementation released by the database vendor; understands that system's URL and protocol. |
+| JDBC URL | Specifies the driver type and target address or data source, following the driver's own syntax. |
+| `Connection` | Represents a session with the database; used to create statements, manage transactions, and close the connection. |
+| `SQLException` | Reports errors occurring during the establishment or use of a connection. |
 
-`DriverManager` thuộc gói `java.sql`, có sẵn trong Java. Tuy nhiên, **JDBC driver của cơ sở dữ liệu thường phải được thêm riêng vào dependency/runtime classpath**; chỉ có JDK là chưa đủ để kết nối PostgreSQL hay MySQL.
+`DriverManager` belongs to the `java.sql` package, which is built into Java. However, **the database's JDBC driver usually must be added separately to the dependency/runtime classpath**; the JDK alone is not enough to connect to PostgreSQL or MySQL.
 
-## 2. Chuẩn bị trước khi gọi `getConnection()`
+## 2. Prerequisites Before Calling `getConnection()`
 
-Để thử mở kết nối đến một cơ sở dữ liệu chạy trên máy chủ, cần có:
+To attempt opening a connection to a database running on a server, you need:
 
-1. Máy chủ cơ sở dữ liệu đang hoạt động và cho phép ứng dụng truy cập qua mạng.
-2. Tên cơ sở dữ liệu (hoặc cấu hình đích tương đương), host và port chính xác.
-3. Tài khoản có quyền kết nối, cùng phương thức xác thực phù hợp.
-4. JDBC driver đúng loại, có mặt khi chương trình **chạy**; dependency chỉ xuất hiện lúc biên dịch vẫn có thể dẫn đến lỗi runtime.
-5. JDBC URL tuân theo cú pháp của driver đó.
+1. A running database server that allows the application to access it over the network.
+2. The accurate database name (or equivalent target configuration), host, and port.
+3. An account with connection privileges, along with an appropriate authentication method.
+4. The right JDBC driver present at **runtime**; a dependency present only at compile time can still lead to runtime errors.
+5. A JDBC URL adhering to that driver's syntax.
 
-Ví dụ một số JDBC URL thường gặp:
+Examples of common JDBC URLs:
 
-| Hệ cơ sở dữ liệu | Ví dụ JDBC URL | Ghi chú |
+| Database System | JDBC URL Example | Notes |
 | --- | --- | --- |
-| PostgreSQL | `jdbc:postgresql://localhost:5432/appdb` | `5432` là cổng mặc định thường dùng của PostgreSQL. |
-| MySQL | `jdbc:mysql://localhost:3306/appdb` | `3306` là cổng mặc định thường dùng của MySQL. |
-| H2 trong bộ nhớ | `jdbc:h2:mem:testdb` | Cần H2 JDBC driver; dữ liệu thường tồn tại trong vòng đời database in-memory. |
-| SQLite | `jdbc:sqlite:./data/app.db` | Driver SQLite thường làm việc với tệp cục bộ thay vì máy chủ TCP. |
+| PostgreSQL | `jdbc:postgresql://localhost:5432/appdb` | `5432` is the commonly used default port for PostgreSQL. |
+| MySQL | `jdbc:mysql://localhost:3306/appdb` | `3306` is the commonly used default port for MySQL. |
+| H2 in-memory | `jdbc:h2:mem:testdb` | Requires the H2 JDBC driver; data typically exists for the lifetime of the in-memory database. |
+| SQLite | `jdbc:sqlite:./data/app.db` | The SQLite driver typically works with a local file instead of a TCP server. |
 
-Tiền tố `jdbc:` là quy ước chung. **Phần URL còn lại không có một định dạng host/port/database bắt buộc cho mọi hệ**: mỗi driver định nghĩa cú pháp, tham số và giá trị mặc định riêng. Không nên lấy URL của driver này rồi chỉ thay tên cơ sở dữ liệu để dùng với driver khác.
+The `jdbc:` prefix is a shared convention. **The rest of the URL does not have a single mandatory host/port/database format across all systems**: each driver defines its own syntax, parameters, and default values. Do not take one driver's URL and simply swap the database name to use with another driver.
 
-Ví dụ với PostgreSQL, có thể thêm JDBC driver qua Maven bằng tọa độ `org.postgresql:postgresql` hoặc qua Gradle bằng dependency cùng tọa độ và phiên bản phù hợp với dự án. Khi chạy, cần bảo đảm thư viện thật sự có mặt trên runtime classpath/module path. Mã Java bên dưới dùng JDBC API chuẩn và không cần import lớp PostgreSQL cụ thể.
+For example, with PostgreSQL, you can add the JDBC driver via Maven using the coordinates `org.postgresql:postgresql` or via Gradle with a dependency using the same coordinates and a version matching the project. At runtime, ensure the library is actually present on the runtime classpath/module path. The Java code below uses the standard JDBC API and does not need to import PostgreSQL-specific classes.
 
-## 3. Ba cách gọi `DriverManager.getConnection()`
+## 3. Three Ways to Call `DriverManager.getConnection()`
 
-`DriverManager` cung cấp ba overload phổ biến:
+`DriverManager` provides three common overloads:
 
 ```java
-// Thông tin kết nối nằm trong URL hoặc được driver suy ra từ cấu hình.
+// Connection information is in the URL or inferred by the driver from configuration.
 Connection c1 = DriverManager.getConnection(url);
 
-// URL, tên người dùng và mật khẩu được truyền thành tham số riêng.
+// URL, username, and password are passed as separate parameters.
 Connection c2 = DriverManager.getConnection(url, username, password);
 
-// Thuộc tính kết nối được tập hợp vào một đối tượng Properties.
+// Connection properties are collected into a Properties object.
 Connection c3 = DriverManager.getConnection(url, properties);
 ```
 
-Các đoạn trên minh họa chữ ký phương thức; nếu sử dụng thật, mỗi `Connection` phải được đóng sau khi dùng. Chi tiết từng cách:
+The snippets above illustrate method signatures; in real usage, each `Connection` must be closed after use. Details of each approach:
 
 ### 3.1. `getConnection(String url)`
 
@@ -79,11 +79,11 @@ Các đoạn trên minh họa chữ ký phương thức; nếu sử dụng thậ
 String url = "jdbc:h2:mem:demo";
 
 try (Connection connection = DriverManager.getConnection(url)) {
-    System.out.println("Đã mở kết nối: " + !connection.isClosed());
+    System.out.println("Connection opened: " + !connection.isClosed());
 }
 ```
 
-Ví dụ này giả định đã thêm H2 driver. Phương thức chỉ nhận URL; việc cần tài khoản hay mật khẩu và cách lấy chúng phụ thuộc driver/cấu hình cơ sở dữ liệu. **Không nên suy ra rằng overload một tham số sẽ tự đăng nhập được vào mọi database.**
+This example assumes the H2 driver has been added. The method takes only the URL; whether an account or password is required and how they are obtained depends on the driver/database configuration. **Do not infer that the single-parameter overload will automatically log into every database.**
 
 ### 3.2. `getConnection(String url, String user, String password)`
 
@@ -97,7 +97,7 @@ try (Connection connection = DriverManager.getConnection(url, user, password)) {
 }
 ```
 
-Đây là kiểu gọi phù hợp với các bài thực hành cơ bản: URL xác định đích kết nối, còn thông tin đăng nhập đi ở tham số riêng. Ví dụ giả định biến môi trường đã được cấu hình đầy đủ. Không chép mật khẩu thực vào mã nguồn, commit Git hoặc log.
+This call style is suitable for basic practice exercises: the URL specifies the connection target, while credentials are passed in separate parameters. The example assumes environment variables are fully configured. Do not copy real passwords into source code, Git commits, or logs.
 
 ### 3.3. `getConnection(String url, Properties info)`
 
@@ -116,27 +116,27 @@ public class PropertiesConnectionExample {
         properties.setProperty("password", System.getenv("DB_PASSWORD"));
 
         try (Connection connection = DriverManager.getConnection(url, properties)) {
-            System.out.println("Kết nối thành công");
+            System.out.println("Connection succeeded");
         }
     }
 }
 ```
 
-`Properties` thuận tiện khi cấu hình có nhiều tùy chọn. Hai khóa `user` và `password` thông dụng trong JDBC; các khóa bổ sung như SSL/TLS, thời gian chờ kết nối hoặc tên ứng dụng **phụ thuộc vào driver**. Cần đọc tài liệu của driver trước khi sử dụng khóa tùy chọn, vì một khóa không được hỗ trợ có thể bị bỏ qua hoặc xử lý khác dự kiến. Đoạn mã giả định các biến môi trường không `null` (vì `Properties.setProperty()` không nhận giá trị `null`).
+`Properties` is convenient when configuration has many options. The two keys `user` and `password` are standard in JDBC; additional keys such as SSL/TLS, connection timeout, or application name **depend on the driver**. Read the driver documentation before using optional keys, as an unsupported key may be ignored or handled differently than expected. The snippet assumes the environment variables are non-`null` (since `Properties.setProperty()` does not accept `null` values).
 
-Nếu một thông tin được khai báo đồng thời ở URL và `Properties`, không nên dựa vào thứ tự ưu tiên chung cho tất cả driver. Hãy đặt mỗi thuộc tính tại một nơi rõ ràng để tránh cấu hình mâu thuẫn.
+If a piece of information is declared in both the URL and `Properties`, do not rely on a single precedence order across all drivers. Place each property in one clear location to avoid conflicting configurations.
 
-## 4. Ví dụ hoàn chỉnh: mở và kiểm tra kết nối PostgreSQL
+## 4. Complete Example: Opening and Checking a PostgreSQL Connection
 
-Giả sử đã có database `appdb`, JDBC driver PostgreSQL trên runtime classpath, tài khoản có quyền đăng nhập và ba biến môi trường:
+Suppose you have a database `appdb`, the PostgreSQL JDBC driver on the runtime classpath, an account with login privileges, and three environment variables:
 
 ```text
 JDBC_URL=jdbc:postgresql://localhost:5432/appdb
 DB_USER=app_user
-DB_PASSWORD=<mật khẩu thực được cấu hình ngoài mã nguồn>
+DB_PASSWORD=<actual password configured outside source code>
 ```
 
-Đây là chương trình Java độc lập; chỉ sử dụng các lớp chuẩn thuộc gói `java.sql`:
+This is a standalone Java program; it uses only standard classes from the `java.sql` package:
 
 ```java
 import java.sql.Connection;
@@ -152,25 +152,25 @@ public final class OpenJdbcConnection {
         String password = System.getenv("DB_PASSWORD");
 
         if (isBlank(url) || isBlank(user) || password == null) {
-            System.err.println("Cần cấu hình JDBC_URL, DB_USER và DB_PASSWORD.");
+            System.err.println("JDBC_URL, DB_USER, and DB_PASSWORD must be configured.");
             return;
         }
 
         try (Connection connection = DriverManager.getConnection(url, user, password)) {
-            System.out.println("Đã kết nối tới: "
+            System.out.println("Connected to: "
                     + connection.getMetaData().getDatabaseProductName());
 
             try (PreparedStatement statement = connection.prepareStatement("SELECT 1 AS result");
                  ResultSet results = statement.executeQuery()) {
 
                 if (results.next()) {
-                    System.out.println("Kiểm tra SQL trả về: " + results.getInt("result"));
+                    System.out.println("SQL check returned: " + results.getInt("result"));
                 }
             }
         } catch (SQLException exception) {
-            System.err.println("Lỗi JDBC; SQLState=" + exception.getSQLState()
+            System.err.println("JDBC error; SQLState=" + exception.getSQLState()
                     + ", vendorCode=" + exception.getErrorCode());
-            // Ghi log chi tiết an toàn tại hệ thống quan sát của ứng dụng khi cần.
+            // Log safe details to the application's observability system when needed.
         }
     }
 
@@ -180,68 +180,68 @@ public final class OpenJdbcConnection {
 }
 ```
 
-Diễn giải các bước:
+Step-by-step explanation:
 
-1. Đọc cấu hình từ môi trường để tách thông tin nhạy cảm khỏi source code.
-2. Kiểm tra đầu vào trước khi gọi JDBC; lỗi thiếu cấu hình được báo sớm và rõ ràng.
-3. Gọi `DriverManager.getConnection(url, user, password)`. Nếu không tìm thấy driver, kết nối mạng thất bại hoặc đăng nhập bị từ chối, lời gọi ném `SQLException`.
-4. Dùng `Connection.getMetaData()` để xem loại database đã kết nối; ví dụ này chạy `SELECT 1` như phép kiểm tra đơn giản.
-5. Đóng `ResultSet`, `PreparedStatement` và `Connection` tự động bằng `try-with-resources`, kể cả khi SQL phát sinh lỗi.
-6. Khi lỗi xảy ra, ghi nhận `SQLState` và mã lỗi nhà cung cấp để hỗ trợ chẩn đoán. Không tự động in URL chứa mật khẩu hoặc toàn bộ cấu hình bí mật ra log.
+1. Read configuration from the environment to separate sensitive information from source code.
+2. Validate inputs before calling JDBC; missing configuration errors are reported early and clearly.
+3. Call `DriverManager.getConnection(url, user, password)`. If no driver is found, network connection fails, or login is rejected, the call throws `SQLException`.
+4. Use `Connection.getMetaData()` to inspect the database type connected; this example runs `SELECT 1` as a simple check.
+5. Automatically close `ResultSet`, `PreparedStatement`, and `Connection` using `try-with-resources`, even if SQL raises an error.
+6. When an error occurs, record `SQLState` and the vendor error code to aid diagnostics. Do not automatically print URLs containing passwords or full secret configurations to logs.
 
-`SELECT 1` xác nhận chương trình có thể thực thi một truy vấn đơn giản trong phiên làm việc vừa mở. Nó không chứng minh tài khoản có quyền với mọi bảng, transaction hay thao tác ghi của ứng dụng.
+`SELECT 1` confirms the program can execute a simple query in the newly opened session. It does not prove the account has permissions on all tables, transactions, or write operations of the application.
 
-## 5. Driver được phát hiện và đăng ký ra sao?
+## 5. How Are Drivers Discovered and Registered?
 
-Khi `getConnection()` được gọi, `DriverManager` thử các JDBC driver đã đăng ký, xác định driver có thể xử lý URL và yêu cầu driver thiết lập kết nối. Nếu không có driver phù hợp, lỗi thường là:
+When `getConnection()` is called, `DriverManager` tries the registered JDBC drivers, identifies a driver that can handle the URL, and asks the driver to establish a connection. If no suitable driver is found, the error is typically:
 
 ```text
 java.sql.SQLException: No suitable driver found for jdbc:postgresql://localhost:5432/appdb
 ```
 
-Từ **JDBC 4.0**, các driver hiện đại thường có thể tự được phát hiện thông qua cơ chế Service Provider của Java khi JAR được đặt và tải đúng trên runtime classpath/module path. Vì vậy, trong chương trình thông thường với driver hiện đại, không cần gọi thủ công `Class.forName()`.
+Since **JDBC 4.0**, modern drivers can typically be discovered automatically via Java's Service Provider mechanism when the JAR is placed and loaded properly on the runtime classpath/module path. Therefore, in normal programs using modern drivers, manually calling `Class.forName()` is unnecessary.
 
 ```java
-// Cách đăng ký driver thủ công, chủ yếu dùng với hệ thống/driver cũ
-// hoặc môi trường tải lớp đặc biệt:
+// Manual driver registration, mainly used with legacy systems/drivers
+// or special class-loading environments:
 Class.forName("org.postgresql.Driver");
 ```
 
-Đoạn mã trên yêu cầu xử lý `ClassNotFoundException` và không thay thế việc thêm driver JAR vào runtime. Việc thêm `Class.forName()` cũng không sửa được JDBC URL sai hoặc lỗi kết nối mạng.
+The snippet above requires handling `ClassNotFoundException` and does not replace adding the driver JAR to runtime. Adding `Class.forName()` also does not fix an invalid JDBC URL or network connection errors.
 
-Phân biệt nhanh:
+Quick distinction:
 
-| Hiện tượng | Ý nghĩa thường gặp |
+| Symptom | Common Meaning |
 | --- | --- |
-| `ClassNotFoundException` khi gọi `Class.forName(...)` | Không tải được lớp driver chỉ định. |
-| `No suitable driver` khi gọi `getConnection()` | Không có driver đã đăng ký chấp nhận URL đó, có thể vì thiếu driver hoặc URL sai. |
-| `Connection refused`, timeout, hoặc lỗi xác thực | Driver đã được gọi nhưng không thiết lập được phiên làm việc với database. |
+| `ClassNotFoundException` when calling `Class.forName(...)` | Unable to load the specified driver class. |
+| `No suitable driver` when calling `getConnection()` | No registered driver accepts that URL, possibly due to a missing driver or wrong URL. |
+| `Connection refused`, timeout, or authentication error | The driver was invoked but could not establish a session with the database. |
 
-## 6. Vòng đời kết nối và đóng tài nguyên
+## 6. Connection Lifecycle and Resource Closing
 
-`Connection` không phải biến cấu hình vô hại. Việc mở kết nối thường cần bắt tay mạng, xác thực và tài nguyên ở cả ứng dụng lẫn máy chủ. Nếu quên đóng, ứng dụng có thể làm cạn giới hạn kết nối hoặc tài nguyên.
+A `Connection` is not a harmless configuration variable. Opening a connection typically involves network handshakes, authentication, and resources on both the application and the server. Forgetting to close it can cause the application to exhaust connection limits or resources.
 
-**Ưu tiên `try-with-resources`** vì `Connection` triển khai `AutoCloseable`:
+**Prefer `try-with-resources`** because `Connection` implements `AutoCloseable`:
 
 ```java
 try (Connection connection = DriverManager.getConnection(url, user, password)) {
-    // Mọi thao tác JDBC cần thiết nằm trong phạm vi này.
-} // connection.close() được gọi tự động.
+    // All required JDBC operations stay within this scope.
+} // connection.close() is called automatically.
 ```
 
-Khi lồng thêm `Statement`/`PreparedStatement` và `ResultSet`, nên đóng cả ba kiểu tài nguyên. Các tài nguyên trong `try-with-resources` được đóng theo thứ tự ngược với thứ tự khai báo. Nếu một ngoại lệ xảy ra lúc xử lý SQL và một ngoại lệ khác xảy ra lúc đóng, Java có thể lưu ngoại lệ đóng dưới dạng *suppressed exception*; không nên bỏ mất ngoại lệ gốc khi chẩn đoán.
+When nesting `Statement`/`PreparedStatement` and `ResultSet`, close all three resource types. Resources in `try-with-resources` are closed in reverse order of their declaration. If an exception occurs during SQL processing and another exception occurs during closing, Java can record the closing exception as a *suppressed exception*; do not lose the original exception when diagnosing.
 
-### Kết nối và giao dịch
+### Connections and Transactions
 
-Sau khi kết nối thành công, hành vi mặc định thường là `autoCommit = true`: từng câu SQL cập nhật được commit theo quy tắc JDBC khi hoàn tất. Nếu muốn nhiều thao tác thuộc **cùng một transaction**, tắt `autoCommit`, chủ động `commit()` hoặc `rollback()` và đóng kết nối đúng cách.
+After connecting successfully, the default behavior is typically `autoCommit = true`: each SQL update statement is committed according to JDBC rules upon completion. If you want multiple operations to belong to **the same transaction**, disable `autoCommit`, explicitly call `commit()` or `rollback()`, and close the connection properly.
 
 ```java
 try (Connection connection = DriverManager.getConnection(url, user, password)) {
     connection.setAutoCommit(false);
 
     try {
-        // Thực hiện các thao tác SQL thuộc cùng một transaction tại đây.
-        // Ví dụ: gọi các PreparedStatement để cập nhật dữ liệu liên quan.
+        // Perform SQL operations belonging to the same transaction here.
+        // For example: invoke PreparedStatements to update related data.
         connection.commit();
     } catch (SQLException operationError) {
         try {
@@ -254,23 +254,23 @@ try (Connection connection = DriverManager.getConnection(url, user, password)) {
 }
 ```
 
-Đoạn mã transaction minh họa khuôn mẫu xử lý lỗi, chưa chứa thao tác SQL thực tế. **Không dựa vào hành vi tự rollback khi đóng một kết nối đang còn transaction chưa hoàn tất**; hãy quyết định commit hoặc rollback rõ ràng. Với ứng dụng lớn, transaction thường được quản lý ở tầng service hoặc framework phù hợp.
+The transaction snippet illustrates the error-handling pattern and does not yet contain actual SQL operations. **Do not rely on implicit rollback behavior when closing a connection with an incomplete transaction**; decide explicitly whether to commit or rollback. In larger applications, transactions are usually managed at the service layer or by an appropriate framework.
 
-## 7. Xử lý lỗi kết nối có phương pháp
+## 7. Methodical Connection Error Handling
 
-Không nên xử lý tất cả `SQLException` bằng cách liên tục thử lại. Trước tiên cần xác định lỗi thuộc cấu hình, xác thực, mạng, khả năng phục vụ của máy chủ hay giới hạn tài nguyên.
+Do not handle every `SQLException` by continuously retrying. First, determine whether the error stems from configuration, authentication, networking, server availability, or resource limits.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| `No suitable driver` | Thiếu JAR ở runtime hoặc tiền tố JDBC URL sai. | Kiểm tra dependency runtime, tên driver và URL. |
-| Không thể kết nối đến host/port | Máy chủ chưa chạy, port sai, DNS, firewall hoặc mạng không thông. | Kiểm tra host/port và quyền truy cập mạng từ máy chạy Java. |
-| Authentication failed / access denied | Sai tài khoản, mật khẩu hoặc chính sách xác thực. | Kiểm tra secret được nạp, tên người dùng và cấu hình truy cập của database. |
-| Database does not exist / unknown database | Tên database trong URL không tồn tại hoặc sai. | Đối chiếu tên database và quyền truy cập của tài khoản. |
-| Timeout khi mở kết nối | Máy chủ không phản hồi hoặc chính sách timeout chưa phù hợp. | Kiểm tra mạng, trạng thái DB và cấu hình timeout riêng của driver. |
-| Lỗi SSL/TLS | Sai chứng chỉ, CA tin cậy hoặc chế độ TLS. | Kiểm tra cấu hình TLS theo hướng dẫn chính thức của JDBC driver. |
-| Too many connections | Máy chủ đã đạt giới hạn số phiên hoặc ứng dụng rò rỉ kết nối. | Đo số kết nối đang mở, tìm chỗ thiếu `close()`, cân nhắc connection pool. |
+| `No suitable driver` | Missing JAR at runtime or wrong JDBC URL prefix. | Check runtime dependencies, driver name, and URL. |
+| Cannot connect to host/port | Server not running, wrong port, DNS, firewall, or unreachable network. | Check host/port and network access from the machine running Java. |
+| Authentication failed / access denied | Wrong username, password, or authentication policy. | Check loaded secrets, username, and database access configuration. |
+| Database does not exist / unknown database | Database name in the URL does not exist or is wrong. | Verify the database name and the account's access permissions. |
+| Timeout while opening connection | Server unresponsive or inappropriate timeout policy. | Check network, DB status, and driver-specific timeout settings. |
+| SSL/TLS error | Wrong certificate, trusted CA, or TLS mode. | Check TLS configuration against the official JDBC driver documentation. |
+| Too many connections | Server reached session limit or application is leaking connections. | Measure open connections, find missing `close()` calls, consider a connection pool. |
 
-`SQLException` cung cấp các thông tin thường hữu ích:
+`SQLException` provides commonly useful information:
 
 ```java
 catch (SQLException exception) {
@@ -278,60 +278,60 @@ catch (SQLException exception) {
     int vendorCode = exception.getErrorCode();
     SQLException next = exception.getNextException();
 
-    // Ghi nhận thông tin đã lọc an toàn và phân loại lỗi theo ngữ cảnh.
+    // Record safely filtered information and classify the error by context.
 }
 ```
 
-`SQLState` là mã phân loại lỗi theo quy ước JDBC/SQL, `vendorCode` do hệ cơ sở dữ liệu cung cấp. Cần đối chiếu tài liệu driver/database để diễn giải mã cụ thể; không phải mọi lỗi đều có mã đủ chi tiết hoặc giống nhau giữa các nhà cung cấp. `getNextException()` có thể cung cấp thêm nguyên nhân nối tiếp.
+`SQLState` is an error classification code following JDBC/SQL conventions, and `vendorCode` is provided by the database system. Consult the driver/database documentation to interpret specific codes; not every error has codes that are detailed enough or identical across vendors. `getNextException()` can provide chained causes.
 
-### Phân biệt các loại thời gian chờ
+### Distinguishing Timeout Types
 
-- **Login/connect timeout**: giới hạn chờ khi thiết lập phiên; `DriverManager.setLoginTimeout(seconds)` tác động đến cấu hình toàn cục của `DriverManager`, nhưng việc tuân thủ có thể phụ thuộc driver. Nhiều driver còn có tham số `connectTimeout` riêng.
-- **Query timeout**: giới hạn thời gian thực thi câu SQL, thường cấu hình qua `Statement.setQueryTimeout(seconds)` nếu driver hỗ trợ.
-- **Network/socket timeout**: liên quan đến chờ truyền dữ liệu khi kết nối đã tồn tại; có thể có cấu hình driver hoặc `Connection.setNetworkTimeout(...)` nếu được hỗ trợ.
+- **Login/connect timeout**: wait limit when establishing a session; `DriverManager.setLoginTimeout(seconds)` affects the global configuration of `DriverManager`, though compliance can depend on the driver. Many drivers also have a dedicated `connectTimeout` parameter.
+- **Query timeout**: limit on SQL statement execution time, typically configured via `Statement.setQueryTimeout(seconds)` if supported by the driver.
+- **Network/socket timeout**: relates to waiting for data transmission on an existing connection; may have driver configuration or `Connection.setNetworkTimeout(...)` if supported.
 
-Các giới hạn trên giải quyết các giai đoạn khác nhau. Chỉ đặt login timeout không bảo đảm mọi truy vấn hoặc mọi thao tác mạng sẽ có cùng giới hạn thời gian.
+These limits address different stages. Setting only a login timeout does not guarantee that every query or network operation will share the same time limit.
 
-## 8. Những thực hành nên áp dụng
+## 8. Recommended Practices
 
-**Quản lý thông tin xác thực.** Lấy tên người dùng/mật khẩu từ cấu hình bảo mật hoặc secret manager; giới hạn quyền database theo nhu cầu. Tránh đưa mật khẩu vào JDBC URL vì URL dễ bị ghi log, sao chép vào báo lỗi hoặc hệ thống giám sát.
+**Manage credentials.** Retrieve usernames/passwords from secure configuration or a secret manager; restrict database privileges as needed. Avoid putting passwords in the JDBC URL because URLs are easily logged or copied into error reports and monitoring systems.
 
-**Mã hóa và xác minh kết nối.** Với database từ xa, cấu hình TLS theo driver, bao gồm xác minh chứng chỉ và tên máy chủ khi phù hợp. Chế độ chỉ mã hóa đường truyền không nhất thiết đồng nghĩa xác minh được danh tính máy chủ.
+**Encrypt and verify connections.** For remote databases, configure TLS per the driver, including certificate and hostname verification where appropriate. Transport-only encryption does not necessarily mean server identity is verified.
 
-**Đóng tài nguyên nhất quán.** Mỗi luồng xử lý mở `Connection` phải có ranh giới đóng rõ ràng; không giữ một `Connection` toàn cục để chia sẻ tùy tiện giữa nhiều luồng hoặc yêu cầu.
+**Close resources consistently.** Every processing flow that opens a `Connection` must have a clear closing boundary; do not hold a single global `Connection` arbitrarily shared across multiple threads or requests.
 
-**Quản lý số lượng kết nối.** `DriverManager` thích hợp cho ví dụ học tập, tiện ích dòng lệnh và thao tác đơn giản. Ứng dụng server xử lý nhiều yêu cầu thường dùng `DataSource` với connection pool để tái sử dụng kết nối, giới hạn số phiên, theo dõi timeout và vòng đời tốt hơn. Trong pool, `close()` trên kết nối mượn thường có nghĩa là **trả về pool**, thay vì luôn đóng kết nối vật lý.
+**Manage connection count.** `DriverManager` is suitable for learning examples, command-line utilities, and simple operations. Server applications handling many requests usually use a `DataSource` with a connection pool to reuse connections, limit session counts, and better track timeouts and lifecycle. In a pool, `close()` on a borrowed connection usually means **returning it to the pool**, rather than always closing the physical connection.
 
-**Không nhầm kiểm tra trạng thái với bảo đảm kết nối luôn sống.** `connection.isClosed()` chỉ phản ánh trạng thái đóng được đối tượng biết; nó không bảo đảm mạng và database đang phục vụ. `connection.isValid(timeoutSeconds)` có thể kiểm tra khả năng còn sử dụng của phiên làm việc nếu driver hỗ trợ, nhưng kết nối vẫn có thể hỏng ngay sau phép kiểm tra. Mã ứng dụng luôn cần xử lý lỗi lúc thực thi SQL.
+**Do not confuse status checks with guaranteeing a connection is always alive.** `connection.isClosed()` only reflects the closed state known to the object; it does not guarantee the network and database are serving requests. `connection.isValid(timeoutSeconds)` can check whether the session is still usable if the driver supports it, but the connection can still break immediately after the check. Application code must always handle errors during SQL execution.
 
-**Ghi log đủ để sửa lỗi.** Log loại lỗi, SQLState, mã lỗi, thời điểm, hệ thống đích đã được che thông tin nhạy cảm. Không log mật khẩu, token hay toàn bộ thuộc tính kết nối có secret.
+**Log enough to debug.** Log the error type, SQLState, error code, timestamp, and target system with sensitive information masked. Do not log passwords, tokens, or full connection properties containing secrets.
 
-## 9. `DriverManager` và `DataSource` khác nhau ở đâu?
+## 9. How Do `DriverManager` and `DataSource` Differ?
 
-| Tiêu chí | `DriverManager` | `DataSource` / connection pool |
+| Criterion | `DriverManager` | `DataSource` / connection pool |
 | --- | --- | --- |
-| Cách lấy kết nối | Gọi static `DriverManager.getConnection(...)`. | Lấy từ đối tượng `DataSource` qua `getConnection()`. |
-| Cấu hình | Thường truyền URL và credentials tại vị trí gọi. | Có thể tập trung cấu hình tại một nơi, thông qua DI hoặc container. |
-| Tái sử dụng kết nối | Không cung cấp pooling sẵn. | Pooling có thể được cung cấp bằng một `DataSource` phù hợp. |
-| Tình huống tiêu biểu | Bài học JDBC, script, công cụ nhỏ. | Dịch vụ web, hệ thống có nhiều request đồng thời. |
+| How connections are obtained | Static call `DriverManager.getConnection(...)`. | Obtained from a `DataSource` object via `getConnection()`. |
+| Configuration | Typically passes URL and credentials at the call site. | Can centralize configuration in one place, via DI or container. |
+| Connection reuse | Does not provide built-in pooling. | Pooling can be provided by an appropriate `DataSource`. |
+| Typical use cases | JDBC lessons, scripts, small tools. | Web services, systems with high concurrent requests. |
 
-`DataSource` là một giao diện JDBC, **không phải mọi triển khai `DataSource` đều tự có pool**. Tính năng pooling đến từ cách triển khai hoặc thư viện được cấu hình. Dù lấy kết nối theo cách nào, mã sử dụng JDBC vẫn cần đóng tài nguyên đúng lúc.
+`DataSource` is a JDBC interface; **not every `DataSource` implementation comes with a pool**. Pooling capability comes from the configured implementation or library. Regardless of how connections are obtained, JDBC-using code still needs to close resources promptly.
 
-## 10. Bài tập tự thực hành
+## 10. Practice Exercises
 
-1. Chuẩn bị một PostgreSQL database thử nghiệm và thêm JDBC driver vào runtime. Tạo các biến `JDBC_URL`, `DB_USER`, `DB_PASSWORD`, rồi chạy `OpenJdbcConnection`; kiểm tra tên hệ quản trị và giá trị `1` được in ra.
-2. Đổi `JDBC_URL` sang một port không phục vụ, chạy lại và ghi nhận loại lỗi. Trả URL về đúng giá trị sau khi thử.
-3. Tạm loại JDBC driver khỏi runtime và so sánh thông báo lỗi với trường hợp sai mật khẩu. Xác định lỗi xảy ra ở bước chọn driver hay bước xác thực.
-4. Viết phiên bản dùng `Properties`, giữ nguyên giá trị `user`/`password`, rồi xác nhận kết nối được đóng bằng `try-with-resources`.
-5. Giải thích tại sao một ứng dụng web nhiều request nên cân nhắc connection pool, dù `DriverManager.getConnection()` đã hoạt động đúng.
+1. Prepare a test PostgreSQL database and add the JDBC driver to runtime. Set `JDBC_URL`, `DB_USER`, and `DB_PASSWORD`, then run `OpenJdbcConnection`; verify that the DBMS name and value `1` are printed.
+2. Change `JDBC_URL` to a port that is not serving, run again, and observe the error type. Restore the URL to the correct value afterward.
+3. Temporarily remove the JDBC driver from runtime and compare the error message with the wrong-password case. Identify whether the error occurs during driver selection or authentication.
+4. Write a version using `Properties`, keeping the same `user`/`password` values, and verify that the connection is closed via `try-with-resources`.
+5. Explain why a high-request web application should consider a connection pool, even when `DriverManager.getConnection()` already works correctly.
 
-**Tự kiểm tra kiến thức:** Nếu `DriverManager` báo `No suitable driver`, việc đổi mật khẩu có giải quyết được không? Thông thường là **không**: trước hết phải xác minh driver và JDBC URL. Nếu chương trình đăng nhập được nhưng sau đó báo lỗi ở một truy vấn, kết nối đã mở thành công không có nghĩa SQL, quyền truy cập và trạng thái database đều đúng.
+**Knowledge self-check:** If `DriverManager` reports `No suitable driver`, will changing the password solve it? Usually **no**: first verify the driver and JDBC URL. If the program logs in successfully but later fails on a query, an opened connection does not mean the SQL, access permissions, and database state are all valid.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `DriverManager.getConnection(...)` chọn JDBC driver phù hợp và trả về `Connection` hoặc ném `SQLException`.
-- Driver thực tế phải có trên runtime classpath/module path; driver hiện đại thường được tự động phát hiện qua JDBC Service Provider.
-- Chọn overload theo nhu cầu: URL đơn thuần, URL + credentials, hoặc URL + `Properties`.
-- Tách secret khỏi mã nguồn, cấu hình TLS/timeout có chủ đích và kiểm tra lỗi dựa trên `SQLState` cùng ngữ cảnh.
-- Dùng `try-with-resources` để bảo đảm đóng kết nối; khi xử lý transaction thủ công, chủ động `commit()`/`rollback()`.
-- Với ứng dụng nhiều kết nối đồng thời, cân nhắc `DataSource` có connection pool để quản lý tài nguyên hiệu quả.
+- `DriverManager.getConnection(...)` selects a matching JDBC driver and returns a `Connection` or throws `SQLException`.
+- The actual driver must be on the runtime classpath/module path; modern drivers are typically auto-discovered via the JDBC Service Provider mechanism.
+- Choose the overload based on needs: URL only, URL + credentials, or URL + `Properties`.
+- Separate secrets from source code, configure TLS/timeouts intentionally, and inspect errors based on `SQLState` and context.
+- Use `try-with-resources` to ensure connection closure; when handling transactions manually, explicitly `commit()`/`rollback()`.
+- For applications with many concurrent connections, consider a `DataSource` with a connection pool to manage resources efficiently.

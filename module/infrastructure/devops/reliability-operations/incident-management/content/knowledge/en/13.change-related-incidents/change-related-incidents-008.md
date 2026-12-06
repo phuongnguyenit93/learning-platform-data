@@ -1,609 +1,609 @@
-# Tránh chồng nhiều bản sửa khi chưa đánh giá kết quả bản trước
+# Avoiding Stacking Multiple Fixes Before Evaluating the Previous One
 
-Trong một incident checkout, đội trực phát hiện tỷ lệ timeout tăng sau khi thay đổi retry policy. Một kỹ sư giảm retry từ 5 xuống 2. Hai phút sau, SLI vẫn chưa cải thiện. Một nhóm khác đồng thời tăng timeout, nhóm gateway đổi route, nhóm database tăng connection pool, còn release owner bắt đầu deploy hotfix. Năm phút sau, checkout success tăng trở lại.
+During a checkout incident, on-call finds timeout rates climbing after a retry policy change. One engineer lowers retries from 5 to 2. Two minutes later, the SLI has not yet improved. Simultaneously, another team raises timeout, gateway swaps routes, database grows the connection pool, and the release owner starts deploying a hotfix. Five minutes later, checkout success rebounds.
 
-Dịch vụ có thể đã hồi phục, nhưng **đội không biết thay đổi nào đã giúp, thay đổi nào không cần thiết, hay một thay đổi đang che lấp tác động xấu của thay đổi khác**. Nếu lỗi quay lại, nhóm khó biết nên giữ, đảo hay sửa tiếp phần nào. Tệ hơn, các thay đổi có thể tương tác: retry tăng tải, pool lớn làm database cạn tài nguyên, timeout dài giữ request và connection lâu hơn, route shift đưa tải tới một vùng chưa warm-up.
+The service may have recovered, yet **the team does not know which change helped, which was unnecessary, or whether one change is masking bad effects from another**. If errors return, the team struggles to know what to keep, revert, or patch next. Worse, changes can interact: retries raise load, larger pools exhaust database resources, longer timeouts hold requests and connections longer, and route shifts push traffic to an unwarmed region.
 
-Đây là vấn đề **chồng nhiều bản sửa (stacking changes)**: tiếp tục đưa thêm thay đổi vào cùng hệ thống trước khi quan sát và đánh giá kết quả của thay đổi trước. Trong incident, tốc độ quan trọng, nhưng các thao tác liên tiếp không có checkpoint có thể tạo thêm rủi ro, làm mất khả năng quy kết tác động và khiến rollback trở nên khó hơn.
+This is the problem of **stacking changes**: pushing additional changes into the same system before observing and evaluating the outcome of the prior one. During incidents, speed matters, yet uncheckpointed rapid-fire edits create fresh risk, destroy causal attribution, and make rollback much harder.
 
-Bài **“Tránh chồng nhiều bản sửa khi chưa đánh giá kết quả bản trước”** thuộc chương **Ứng phó thay đổi**, module **DEVOPS_INCIDENT_MANAGEMENT**. Bài giúp đội ứng phó tổ chức thay đổi theo thứ tự có thể kiểm chứng: phát hiện và phân cấp tác động, điều phối Incident Command, chọn mitigation, theo dõi kết quả, quyết định bước tiếp theo, xác nhận phục hồi, truyền thông và học hỏi qua postmortem/runbook/diễn tập.
+The lesson **“Avoiding Stacking Multiple Fixes Before Evaluating the Previous One”** belongs to the **Change Response** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It helps responders sequence changes verifiably: detecting and classifying impact, coordinating Incident Command, selecting mitigations, observing outcomes, deciding next steps, confirming recovery, communicating, and learning through postmortems, runbooks, and drills.
 
-> **Nguyên tắc thực hành:** Khi có thể, thực hiện một thay đổi có mục tiêu rõ, quan sát kết quả trong khoảng phù hợp, rồi mới chọn thay đổi tiếp theo. Khi phải hành động song song để ngăn thiệt hại nghiêm trọng, hãy ghi rõ lý do, owner, phạm vi, phụ thuộc và tín hiệu riêng của từng hành động.
+> **Practical principle:** Whenever possible, execute one clearly targeted change, observe results over an appropriate window, and then choose the next change. When parallel actions are mandatory to halt severe ongoing harm, explicitly record each action’s rationale, owner, scope, dependencies, and distinct signal.
 
-Tình huống, mốc thời gian, con số, truy vấn và mẫu dưới đây là ví dụ học tập, không phải chính sách hoặc lệnh production của một tổ chức cụ thể. Mọi thay đổi thực tế cần tuân theo thẩm quyền, runbook, quy tắc dữ liệu và bảo mật của hệ thống.
+Scenarios, timestamps, figures, queries, and templates below are learning examples, not policies or production commands for any specific organization. Real changes must obey your system’s authority, runbooks, data rules, and security controls.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện **change stacking**, thay đổi chồng lấn và các thao tác có khả năng tương tác trong cùng incident.
-2. Giải thích vì sao nhiều thay đổi chưa được đánh giá làm giảm khả năng xác định tác động, tăng blast radius và gây khó khăn khi rollback.
-3. Xây dựng **baseline**, giả thuyết, expected signal, stop condition và observation window trước mỗi thay đổi.
-4. Phân biệt các loại thay đổi: mitigation, config adjustment, traffic shift, feature flag, deploy/rollback, data repair, failover và thay đổi bảo mật.
-5. Lập change ledger liên kết incident ID, change ID, owner, approval, phạm vi, thời gian và kết quả.
-6. Quyết định khi nào nên tuần tự hóa thay đổi và khi nào có thể chạy song song vì chi phí chờ hoặc nguy cơ đang lan.
-7. Đánh giá độ trễ telemetry, cache, retry, queue, session và hiệu ứng tích lũy trước khi kết luận một thay đổi không hiệu quả.
-8. Phát hiện thay đổi một phần, controller ghi đè, config drift và trạng thái runtime không đồng nhất.
-9. Dùng Incident Command để điều phối thay đổi, giao tiếp trạng thái và xác nhận phục hồi theo bằng chứng.
-10. Chuyển bài học thành guardrail, runbook, change freeze có phạm vi, diễn tập và cải tiến quy trình.
+1. Recognize **change stacking**, overlapping edits, and potentially interacting operations inside the same incident.
+2. Explain why multiple unevaluated changes destroy impact attribution, expand blast radius, and complicate rollback.
+3. Establish **baselines**, hypotheses, expected signals, stop conditions, and observation windows prior to each change.
+4. Distinguish change types: mitigation, config tuning, traffic shifts, feature flags, deploys/rollbacks, data repairs, failovers, and security edits.
+5. Maintain a change ledger linking incident ID, change ID, owner, approval, scope, timestamps, and outcomes.
+6. Decide when to serialize changes vs. when to parallelize due to waiting cost or spreading harm.
+7. Account for telemetry lag, caches, retries, queues, sessions, and cumulative effects before concluding a change failed.
+8. Detect partial applies, controller overwrites, config drift, and inconsistent runtime states.
+9. Use Incident Command to coordinate changes, communicate status, and verify recovery on evidence.
+10. Convert lessons into guardrails, runbooks, scoped change freezes, drills, and process improvements.
 
-## 2. Change stacking là gì?
+## 2. What Is Change Stacking?
 
-**Change stacking** xảy ra khi nhiều thay đổi được thực hiện trong một khoảng thời gian mà kết quả của từng thay đổi trước chưa được quan sát hoặc đánh giá đủ. Các thay đổi có thể thuộc cùng một đội hoặc nhiều đội khác nhau, cùng một service hoặc các thành phần phụ thuộc.
+**Change stacking** happens when multiple changes execute over a window before each earlier change’s result is adequately observed or evaluated. Changes may come from the same team or different teams, targeting one service or coupled dependencies.
 
-Ví dụ:
-- Giảm retry count nhưng chưa xem attempts/transaction và provider load.
-- Tăng timeout ngay sau đó vì request vẫn thất bại.
-- Tăng connection pool để bù latency.
-- Chuyển traffic sang region khác.
-- Deploy hotfix trước khi biết route shift có hiệu quả không.
-- Xóa cache để “làm mới trạng thái”.
-- Chạy data repair để xử lý những record phát sinh trong lúc các thay đổi kia chưa ổn định.
+Examples:
+- Lowering retry count without checking attempts/transaction and provider load.
+- Raising timeout immediately after because requests still fail.
+- Enlarging connection pools to compensate for latency.
+- Shifting traffic to another region.
+- Deploying a hotfix before knowing whether the route shift worked.
+- Purging caches to “refresh state.”
+- Running data repair on records generated while earlier changes remain unsettled.
 
-Mỗi hành động có thể hợp lý khi đứng riêng, nhưng **tổ hợp của chúng có thể tạo hành vi chưa được thử**.
+Each action may sound reasonable alone, yet **their combination can create untested behavior**.
 
-### 2.1. Không phải mọi thay đổi gần nhau đều là stacking
+### 2.1. Not All Nearby Changes Are Stacking
 
-Hai thay đổi có thể độc lập, được thiết kế và kiểm thử để chạy song song. Ví dụ, nhóm communications cập nhật thông báo khách hàng trong khi nhóm kỹ thuật thực hiện một config revert; việc cập nhật thông tin không làm thay đổi runtime. Hoặc một hệ thống tự dừng rollout theo guardrail đã được phê duyệt, đồng thời on-call thu thập trace chỉ đọc.
+Two changes can be independent, designed and tested to run concurrently. For example, communications updates a customer banner while engineering executes a config revert; messaging does not mutate runtime. Or an automated guardrail pauses rollout while on-call pulls read-only traces.
 
-Cần phân biệt:
+Distinguish:
 
-| Trường hợp | Có phải change stacking rủi ro? | Lý do |
+| Case | Risky Change Stacking? | Reason |
 |---|---|---|
-| Hai thao tác ghi cùng config key, không có phối hợp | **Có** | Tranh chấp trạng thái, thao tác sau ghi đè thao tác trước |
-| Revert retry rồi tăng timeout ngay trước khi đo | **Có** | Không biết thay đổi đầu đã có tác dụng chưa; hai tham số tương tác |
-| Pause promotion trong khi đọc dashboard | Thường không | Pause là mitigation có mục tiêu; đọc dashboard không đổi runtime |
-| Scale stable pool theo kế hoạch trong lúc chuẩn bị route shift | Có thể được kiểm soát | Hai thay đổi có phụ thuộc, cần owner và checkpoint |
-| Tắt flag và chạy data repair đồng thời | Rủi ro cao | Flag thay đổi luồng ghi trong khi data repair sửa trạng thái |
-| Hai nhóm thay đổi độc lập ở hai dịch vụ không chia sẻ phụ thuộc | Có thể không | Cần xác nhận thực sự không có dependency chung |
-| Failover vùng đồng thời đổi DNS và writer | Rủi ro cao | Routing và quyền ghi phải phối hợp, dễ split-brain |
-| Thông báo khách hàng trong lúc kỹ thuật xử lý | Không phải runtime stacking | Nhưng thông tin phải bám trạng thái đã xác minh |
+| Two uncoordinated edits to the same config key | **Yes** | State race; later write overwrites earlier one |
+| Reverting retries then raising timeout before measuring | **Yes** | Unknown if first change worked; parameters interact |
+| Pausing promotion while reading dashboards | Usually no | Pause is targeted containment; reading doesn’t mutate runtime |
+| Scaling stable pool per plan while prepping route shift | Controllable | Dependent steps needing explicit owners and checkpoints |
+| Toggling flag off while running data repair | High risk | Flag shifts write paths while repair mutates state |
+| Independent edits on two services sharing zero dependencies | Likely no | Must confirm truly zero shared dependencies |
+| Regional failover while changing DNS and write primary | High risk | Routing and write locks must coordinate to avoid split-brain |
+| Updating customers while engineers work | Not runtime stacking | Yet updates must stick to verified facts |
 
-### 2.2. Thay đổi không chỉ là deploy code
+### 2.2. Changes Go Beyond Code Deployments
 
-Trong incident, “change” bao gồm mọi hành động làm thay đổi trạng thái hoặc hành vi hệ thống:
-- Config, environment variable, feature flag, retry, timeout, rate limit.
-- Traffic routing, DNS, load balancer, service mesh, failover.
-- Scale replica, connection pool, quota, resource limits.
-- Application image, hotfix, rollback, dependency version.
-- Database schema, data migration, direct data repair.
-- Queue consumer, replay, DLQ, scheduler, background job.
-- IAM, secret, certificate, WAF, network policy.
-- Cache purge, index rebuild, session invalidation.
-- Tắt/bật alert, sampling, telemetry hoặc autoscaling.
+During an incident, a “change” covers any action altering system state or behavior:
+- Configs, environment variables, feature flags, retries, timeouts, rate limits.
+- Traffic routing, DNS, load balancers, service meshes, failovers.
+- Scaling replicas, connection pools, quotas, resource limits.
+- Application images, hotfixes, rollbacks, dependency versions.
+- Database schemas, data migrations, direct data repairs.
+- Queue consumers, replays, DLQs, schedulers, background jobs.
+- IAM, secrets, certificates, WAF, network policies.
+- Cache purges, index rebuilds, session invalidation.
+- Toggling alerts, sampling, telemetry, or autoscaling.
 
-Một hành động “chỉ thay config” vẫn có thể thay đổi hàng triệu request và tạo tác dụng phụ dữ liệu.
+A “just config” edit can still reshape millions of requests and trigger data side effects.
 
-### 2.3. Khác biệt giữa thay đổi, quan sát và quyết định
+### 2.3. Separating Change, Observation, and Decision
 
-- **Thay đổi:** làm runtime/desired state/hành vi khác đi.
-- **Quan sát:** đọc telemetry, logs, traces, audit hoặc trạng thái; nếu chỉ đọc và không tạo tải đáng kể thì không phải change stacking.
-- **Quyết định:** chọn hành động tiếp theo dựa trên bằng chứng.
-- **Xác minh:** đo hiệu lực và kết quả theo scope.
+- **Change:** alters runtime, desired state, or behavior.
+- **Observation:** reading telemetry, logs, traces, audits, or state; read-only checks without heavy load are not change stacking.
+- **Decision:** selecting the next action on evidence.
+- **Verification:** measuring effective status and outcomes in scope.
 
-Cần tách các bước này trong incident log để biết nhóm đang **thực sự thay đổi** hay chỉ đang thu thập thông tin.
+Separate these steps in incident logs so teams know whether they are **actively mutating** or merely gathering facts.
 
-## 3. Vì sao chồng thay đổi làm incident khó xử lý hơn?
+## 3. Why Stacking Changes Makes Incidents Harder
 
-### 3.1. Mất khả năng quy kết tác động
+### 3.1. Loss of Impact Attribution
 
-Nếu thay retry, timeout và route cùng lúc rồi SLI cải thiện, nhóm không biết:
-- Retry giảm có phải nguyên nhân chính?
-- Route shift có đưa request khỏi vùng provider lỗi?
-- Timeout dài hơn chỉ che lỗi chậm?
-- Một thay đổi có hiệu quả nhưng thay đổi khác gây hại ở cohort khác?
-- Tác động cải thiện do provider bên ngoài tự phục hồi?
+If retries, timeouts, and routes change together and SLIs recover, the team doesn’t know:
+- Was lowering retries the main driver?
+- Did the route shift move requests off a broken provider zone?
+- Did a longer timeout merely hide slowness?
+- Did one change help while another harmed a different cohort?
+- Did an external provider simply recover on its own?
 
-Không có câu trả lời làm giảm chất lượng postmortem và khiến lần sau phải thử lại từ đầu.
+Lacking answers weakens postmortems and forces guessing again next time.
 
-### 3.2. Các thay đổi có thể tương tác phi tuyến
+### 3.2. Nonlinear Interactions Between Changes
 
-Ví dụ:
-- Tăng timeout làm request giữ connection lâu hơn.
-- Tăng retry làm số request tới provider cao hơn.
-- Tăng pool làm nhiều query đồng thời hơn và database quá tải.
-- Shift traffic sang stable làm số connection tăng vượt headroom.
-- Purge cache gây cache miss đồng loạt, tạo tải lên DB.
-- Tắt flag giữa transaction khiến bước cuối chạy logic khác bước đầu.
+Examples:
+- Raising timeouts makes requests hold connections longer.
+- Raising retries multiplies calls to providers.
+- Enlarging pools pushes more concurrent queries onto an overloaded DB.
+- Shifting traffic to stable spikes connections past headroom.
+- Purging cache triggers a cache-miss storm slamming the DB.
+- Toggling a flag mid-transaction runs the end under different logic than the start.
 
-Tác động tổng hợp không nhất thiết bằng tổng tác động riêng. Một thay đổi có thể làm thay đổi điều kiện mà thay đổi tiếp theo dựa vào.
+Combined impact rarely equals the sum of individual effects. One change alters the baseline conditions the next change relies upon.
 
-### 3.3. Tạo trạng thái trung gian không được thiết kế
+### 3.3. Creating Unplanned Intermediate States
 
-Một thao tác có thể chỉ apply một phần. Nếu nhóm tiếp tục thao tác khác, trạng thái trung gian trở thành nền cho thay đổi sau:
-- 12/20 Pod nhận config mới, 8 Pod còn env override.
-- 60% traffic đã chuyển, 40% còn sticky sessions.
-- Backfill hoàn thành một số partition, job khác bắt đầu đọc dữ liệu trộn.
-- GitOps reconcile một phần resource, kỹ sư sửa tay resource khác.
-- Consumer đã dừng nhưng producer vẫn tiếp tục enqueue.
+An action may apply only partially. If teams keep layering edits, half-finished states become the foundation for subsequent edits:
+- 12/20 Pods load new config; 8 Pods keep env overrides.
+- 60% traffic shifts; 40% sticks via sessions.
+- Backfill finishes some partitions while another job reads mixed rows.
+- GitOps reconciles half the resources while engineers manually edit others.
+- Consumers stop while producers keep enqueuing.
 
-**Không biết trạng thái thực của thay đổi trước là lý do để dừng mở rộng thay đổi tiếp theo**, trừ khi hành động song song là biện pháp bảo vệ khẩn cấp đã được đánh giá.
+**Not knowing the real state of the prior change is reason to pause layering more changes**, unless parallel action is a vetted emergency safeguard.
 
-### 3.4. Rollback sau nhiều thay đổi trở nên mơ hồ
+### 3.4. Rollback After Multiple Edits Turns Ambiguous
 
-Nếu đã đổi năm tham số, câu hỏi “quay lại bản cũ” không còn đơn giản:
-- Revision nào là trạng thái cuối cùng tốt?
-- Có thay đổi nào cần giữ vì đã khắc phục một vấn đề độc lập?
-- Có dữ liệu được ghi trong khoảng thay đổi không?
-- Các thay đổi có phụ thuộc thứ tự đảo ngược?
-- Rollback một phần có phá điều kiện của phần còn lại?
+After changing five parameters, “revert to old” stops being simple:
+- Which revision was the last known-good state?
+- Must one change stay because it solved an unrelated problem?
+- Was data written between changes?
+- Do reverts depend on a specific reverse order?
+- Would reverting one piece break conditions needed by the rest?
 
-Một change ledger tốt giúp tránh phải tái dựng từ chat rời rạc.
+A clean change ledger prevents reconstructing history from scattered chat messages.
 
-### 3.5. Tăng tải điều phối và lỗi thao tác con người
+### 3.5. Higher Coordination Load and Human Error
 
-Nhiều nhóm có thể cùng chỉnh một resource. Người A revert, người B deploy hotfix, controller C tự reconcile, người D scale. Khi kết quả xấu đi, không rõ ai đang sở hữu trạng thái. Số lượng lệnh và context switching tăng, dễ nhầm region, revision hoặc giá trị.
+Multiple teams may touch one resource. Person A reverts, Person B ships a hotfix, Controller C reconciles, Person D scales. When metrics worsen, nobody knows who owns live state. Rising command volume and context switching breed mistakes in regions, revisions, or values.
 
-## 4. Một thay đổi tại một thời điểm: nguyên tắc và giới hạn
+## 4. One Change at a Time: Principle and Bounds
 
-**“Một thay đổi tại một thời điểm” là nguyên tắc giúp đo tác động**, không phải luật cứng buộc cả đội phải chờ tuần tự trong mọi tình huống.
+**“One change at a time” is a principle for isolating impact**, not a rigid law forcing teams to wait serially in every crisis.
 
-### 4.1. Khi nên tuần tự hóa
+### 4.1. When to Serialize
 
-Nên ưu tiên một hành động rồi quan sát khi:
-- Các thay đổi cùng tác động một service, config key, dependency hoặc user journey.
-- Chưa biết nguyên nhân và cần phép thử phân biệt giả thuyết.
-- Hành động có side effect hoặc khó đảo ngược.
-- Có độ trễ propagation/cache/session cần quan sát.
-- Stable pool đang gần giới hạn, mỗi thao tác có thể thay đổi capacity.
-- Có migration, queue, writer hoặc transaction state chưa rõ.
-- Nhiều nhóm cùng thao tác một resource.
+Prefer acting once and observing when:
+- Changes hit the same service, config key, dependency, or user journey.
+- Cause is unclear and tests must distinguish hypotheses.
+- Actions carry side effects or are hard to reverse.
+- Propagation, cache, or session lags must settle.
+- Stable pools sit near limits where any step shifts capacity.
+- Migrations, queues, writers, or transaction states are unclear.
+- Multiple teams touch a shared resource.
 
-### 4.2. Khi có thể chạy song song
+### 4.2. When Parallelism Works
 
-Có thể thực hiện song song nếu:
-- Hai công việc độc lập và không chia sẻ resource/side effect.
-- Một hành động chỉ đọc, thu thập bằng chứng, không gây tải đáng kể.
-- Một hành động bảo vệ người dùng khẩn cấp đã được ủy quyền và cần làm ngay, trong khi nhóm khác chuẩn bị phương án.
-- Có hai owner riêng, scope và expected signals riêng.
-- Thứ tự/phụ thuộc đã được thiết kế, thử nghiệm và ghi rõ.
-- Chờ tuần tự sẽ khiến tác động nghiêm trọng tiếp tục lan, và risk assessment chứng minh song song an toàn hơn.
+Parallel execution fits when:
+- Tasks are independent with zero shared resources or side effects.
+- One task is read-only evidence collection causing negligible load.
+- An authorized urgent user-protection step runs immediately while another team prepares follow-on options.
+- Separate owners, scopes, and distinct expected signals exist.
+- Ordering and dependencies are pre-designed, tested, and documented.
+- Serializing would let severe harm keep spreading, and risk review proves parallel execution is safer.
 
-Ví dụ: IC có thể giao một nhóm dừng promotion theo runbook đã pre-authorize, đồng thời nhóm khác kiểm tra provider health và nhóm communications chuẩn bị thông báo. Nhưng không nên để hai nhóm cùng thay retry/timeout trên một config service mà không phối hợp.
+For example, the IC can task one team with pausing promotion via a pre-authorized runbook while another checks provider health and communications drafts updates. Never let two teams edit retries/timeouts on the same config service uncoordinated.
 
-### 4.3. Nguyên tắc “một writer cho một trạng thái”
+### 4.3. “One Writer per State” Principle
 
-Với một resource/state cụ thể, cần biết ai là **owner duy nhất của thao tác thay đổi đang diễn ra**. Điều này không có nghĩa chỉ một người làm việc trong incident; nó ngăn nhiều người ghi đè trạng thái của nhau.
+For any specific resource or state, identify **one sole owner coordinating active mutations**. That does not restrict everyone else from working; it prevents teams from overwriting one another.
 
-- Một owner điều phối thay đổi route.
-- Một owner điều phối config key.
-- Một owner điều phối data repair.
-- Một nguồn quyết định duy nhất về incident priority và change ledger.
+- One owner coordinates route changes.
+- One owner coordinates config keys.
+- One owner coordinates data repairs.
+- One central decision source governs incident priorities and the change ledger.
 
-Nếu công cụ tự động là writer, phải biết controller nào sở hữu desired state và ai được phép thay đổi nguồn đó.
+When automation is a writer, know which controller owns desired state and who may update that source.
 
-### 4.4. Trường hợp cần thay đổi đồng thời vì an toàn
+### 4.4. When Safety Demands Concurrent Changes
 
-Giả sử một credential đang bị khai thác và hệ thống cần:
-1. Thu hồi credential.
-2. Chuyển workload sang credential mới.
-3. Cô lập route đang bị lạm dụng.
+Suppose a credential is actively exploited and the system must:
+1. Revoke the credential.
+2. Cut workloads to a new credential.
+3. Isolate the abused route.
 
-Thực hiện tuần tự thiếu kế hoạch có thể làm service outage hoặc kéo dài thời gian bị khai thác. Có thể cần **một kế hoạch phối hợp nhiều thao tác**, nhưng mỗi thao tác có owner, thứ tự, điều kiện trước/sau và bằng chứng riêng. “Không chồng thay đổi” không được dùng làm lý do trì hoãn hành động bảo vệ khẩn cấp.
+Unplanned serialization could cause an outage or prolong exploitation. You may need a **coordinated multi-action plan**, with each step carrying its own owner, sequence, pre/post conditions, and evidence. “Avoid stacking” must never delay vetted security containment.
 
-## 5. Phân biệt change stacking với điều tra song song
+## 5. Separating Change Stacking from Parallel Investigation
 
-Incident response tốt cần nhiều luồng làm việc đồng thời. Điều cần tránh là **nhiều thay đổi runtime không được điều phối**, chứ không phải cấm mọi công việc song song.
+Strong incident response runs multiple workstreams at once. Avoid **uncoordinated runtime mutations**, not parallel work overall.
 
-| Luồng công việc | Có thể chạy song song? | Cách kiểm soát |
+| Workstream | Can Run in Parallel? | Control |
 |---|---|---|
-| Thu logs/traces chỉ đọc | Thường có | Kiểm soát quyền và tải truy vấn |
-| Xác minh SLI/impact | Có | Định nghĩa chung về mẫu số/cửa sổ |
-| Kiểm tra config revision | Có | Chỉ đọc, không tự sửa |
-| Chuẩn bị hotfix trong branch | Có | Chưa deploy, có owner/review |
-| Soạn thông báo khách hàng | Có | Dùng facts đã xác minh, chưa gửi nếu chưa được duyệt |
-| Scale stable pool | Có thể | Kiểm tra capacity và coordination |
-| Revert config cùng key | Không nên để hai writer | Một owner và decision ID |
-| Data repair cùng lúc với replay queue | Rủi ro cao | Phải thiết kế thứ tự và idempotency |
-| Route shift cùng failover writer | Chỉ theo runbook phối hợp | Kiểm tra fencing/replication |
-| Hai nhóm deploy cùng service | Chỉ khi release system hỗ trợ và có kế hoạch | Change ledger, serialization/lock |
+| Read-only log/trace collection | Usually yes | Control permissions and query load |
+| Verifying SLIs/impact | Yes | Shared denominator/window definitions |
+| Checking config revisions | Yes | Read-only; no ad-hoc edits |
+| Prepping a hotfix on a branch | Yes | Undeployed; has owner/review |
+| Drafting customer updates | Yes | Use verified facts; hold sending until approved |
+| Scaling stable pool | Possibly | Check capacity and coordination |
+| Reverting config on same key | Never two writers | Single owner and decision ID |
+| Data repair alongside queue replay | High risk | Must engineer order and idempotency |
+| Route shift alongside writer failover | Only per coordinated runbook | Verify fencing/replication |
+| Two teams deploying same service | Only if release system supports and planned | Change ledger, serialization/locks |
 
-**Điều tra song song làm tăng tốc độ hiểu incident. Thay đổi song song chỉ nên diễn ra khi quan hệ phụ thuộc và tác động đã được quản lý.**
+**Parallel investigation accelerates understanding. Parallel mutation happens only once dependencies and impacts are managed.**
 
-## 6. Change ledger: nguồn trạng thái chung trong incident
+## 6. Change Ledger: The Incident’s Shared State Record
 
-Một **change ledger** là bảng hoặc record theo dõi mọi thay đổi liên quan đến incident. Nó giúp IC biết điều gì đang chạy, ai sở hữu, phạm vi nào đã thay và kết quả đã được đánh giá chưa.
+A **change ledger** tracks every change tied to an incident. It shows the IC what is running, who owns it, what scopes shifted, and whether outcomes are evaluated.
 
-### 6.1. Trường thông tin tối thiểu
+### 6.1. Minimum Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Incident ID | Liên kết với incident chính |
-| Change ID | Định danh riêng cho từng thao tác |
-| Proposed time / owner | Ai đề xuất, khi nào |
-| Approval / authority | Ai duyệt hoặc preauthorization nào áp dụng |
+| Incident ID | Links to primary incident |
+| Change ID | Unique identifier per operation |
+| Proposed time / owner | Who proposed and when |
+| Approval / authority | Who approved or which pre-authorization applies |
 | Exact action | Key, artifact, route, resource, data scope |
-| Before state | Revision/giá trị/traffic/runtime trước thao tác |
-| Expected effect | Tín hiệu dự kiến thay đổi |
-| Risk/dependencies | Dữ liệu, capacity, security, automation, các change khác |
+| Before state | Revision/value/traffic/runtime prior to action |
+| Expected effect | Signals predicted to shift |
+| Risks/dependencies | Data, capacity, security, automation, other changes |
 | Execution time/status | Requested, running, partial, applied, failed |
-| Effective evidence | Runtime/traffic thực đã đổi ở đâu |
-| Observation window | Cần quan sát tới khi nào và vì sao |
+| Effective evidence | Where runtime/traffic actually changed |
+| Observation window | How long to watch and why |
 | Outcome | Improved, unchanged, worsened, inconclusive |
-| Next decision | Giữ, dừng, đảo, mở rộng hoặc hành động mới |
-| Residual work | Pending data/jobs/tickets, owner và checkpoint |
+| Next decision | Keep, stop, revert, expand, or new action |
+| Residual work | Pending data/jobs/tickets, owner, and checkpoint |
 
-### 6.2. Ví dụ change ledger
+### 6.2. Example Change Ledger
 
-| ID | Thời điểm | Thay đổi | Owner | Trạng thái hiệu lực | Kết quả/đánh giá |
+| ID | Time | Change | Owner | Effective Status | Outcome/Assessment |
 |---|---|---|---|---|---|
-| CHG-01 | 09:15 | Pause promotion v4.8 | Release Owner | Controller xác nhận pause | Không mở rộng cohort |
-| CHG-02 | 09:18 | Retry count 5 → 2 ở region A | Config Owner | 24/24 Pod báo revision mới | Đang quan sát attempts/transaction |
-| CHG-03 | 09:20 | Tăng timeout 1s → 3s | Không được duyệt | **Chưa thực hiện** | Đề xuất chờ kết quả CHG-02 |
-| CHG-04 | 09:22 | Read-only query provider status | Data Owner | Đã thu dữ liệu tổng hợp | Xác định pending transactions |
-| CHG-05 | 09:27 | Scale stable pool +2 replicas | Platform Owner | Đã apply, warm-up | Capacity đủ cho route shift nếu cần |
+| CHG-01 | 09:15 | Pause promotion v4.8 | Release Owner | Controller confirmed pause | Cohort expansion halted |
+| CHG-02 | 09:18 | Retry count 5 → 2 in region A | Config Owner | 24/24 Pods report new revision | Observing attempts/transaction |
+| CHG-03 | 09:20 | Raise timeout 1s → 3s | Unapproved | **Not executed** | Proposal held awaiting CHG-02 outcome |
+| CHG-04 | 09:22 | Read-only provider status query | Data Owner | Aggregate data collected | Pending transactions identified |
+| CHG-05 | 09:27 | Scale stable pool +2 replicas | Platform Owner | Applied, warming up | Headroom ready if route shift needed |
 
-Ledger giúp mọi người thấy CHG-03 đang là **đề xuất**, không phải thay đổi đã chạy. Nếu một nhóm tự thực hiện, ledger phải cập nhật ngay bằng dữ kiện thật; không che thao tác.
+The ledger shows everyone CHG-03 is a **proposal**, not a live change. If any team acts unilaterally, update the ledger immediately with facts—never hide actions.
 
-### 6.3. Trạng thái change không nên chỉ có “done/not done”
+### 6.3. Change Status Should Exceed “Done / Not Done”
 
-Nên phân biệt:
-- **Proposed:** đã nêu phương án.
-- **Approved / preauthorized:** có quyền thực hiện trong scope.
-- **Queued:** công cụ nhận yêu cầu.
-- **Running:** thao tác đang thực hiện.
-- **Partially applied:** một phần resource đã đổi.
-- **Applied:** công cụ hoàn thành thao tác theo trạng thái của nó.
-- **Effective:** runtime/traffic/state thật áp dụng.
-- **Verified:** expected outcome đã được đánh giá.
-- **Stopped/failed/denied:** không tiếp tục hoặc không đạt.
-- **Reverted/compensated:** có hành động đưa trạng thái về hoặc bù đắp.
-- **Closed with residuals:** hành động đã đóng nhưng hậu quả tồn còn owner.
+Distinguish:
+- **Proposed:** option raised.
+- **Approved / preauthorized:** authorized within scope.
+- **Queued:** tool accepted request.
+- **Running:** actively executing.
+- **Partially applied:** subset of resources altered.
+- **Applied:** tool completed execution per its status.
+- **Effective:** runtime/traffic/state actually adopted it.
+- **Verified:** expected outcome evaluated.
+- **Stopped/failed/denied:** halted or rejected.
+- **Reverted/compensated:** action taken to reverse or compensate.
+- **Closed with residuals:** action closed while aftermath keeps an owner.
 
-Không chuyển thẳng từ **Approved** sang **Verified**.
+Never jump straight from **Approved** to **Verified**.
 
-## 7. Baseline trước mỗi thay đổi
+## 7. Baselines Prior to Each Change
 
-Không có baseline, nhóm không thể biết kết quả thay đổi có tốt hơn. Baseline không cần là báo cáo lớn; cần đủ để so sánh **cùng định nghĩa, cùng phạm vi và cửa sổ thời gian hợp lý**.
+Without a baseline, teams cannot tell whether a change helped. Baselines need not be huge reports; they need **consistent definitions, identical scope, and reasonable windows**.
 
-### 7.1. Baseline kỹ thuật
+### 7.1. Technical Baseline
 
-- Request volume và eligible transactions.
-- Error/success rate, latency p50/p95/p99.
-- CPU, memory, thread/connection pool, queue depth.
-- Database active/waiting connections, lock, I/O.
-- Provider latency, quota, retry attempts.
-- Routing weights, version distribution, config revision.
-- Queue lag, retries, DLQ, worker state.
-- Telemetry freshness và missing samples.
+- Request volume and eligible transactions.
+- Error/success rates, latency p50/p95/p99.
+- CPU, memory, thread/connection pools, queue depth.
+- Database active/waiting connections, locks, I/O.
+- Provider latency, quotas, retry attempts.
+- Routing weights, version distribution, config revisions.
+- Queue lag, retries, DLQs, worker state.
+- Telemetry freshness and missing samples.
 
-### 7.2. Baseline nghiệp vụ và dữ liệu
+### 7.2. Business and Data Baseline
 
-- Good business events theo định nghĩa.
-- Đơn/giao dịch pending/unknown.
-- Duplicate, invalid transition, mismatch ledger.
-- Cohort/tenant/region có ảnh hưởng.
-- Support reports và synthetic journey.
-- Side effects đã gửi ra ngoài.
-- Backlog và thời gian hoàn tất nghiệp vụ.
+- Defined good business events.
+- Pending/unknown orders or transactions.
+- Duplicates, invalid transitions, ledger mismatches.
+- Affected cohorts/tenants/regions.
+- Support reports and synthetic journeys.
+- Externally emitted side effects.
+- Backlog and business completion times.
 
-### 7.3. Baseline thay đổi
+### 7.3. Change Baseline
 
-- Artifact/config revision trước thao tác.
-- Desired state và effective state.
-- Các thay đổi gần đây có liên quan.
-- Owner của từng change đang mở.
-- Automation/controller có thể tiếp tục ghi đè.
-- Mốc thời gian có timezone và nguồn đo.
+- Pre-action artifact/config revisions.
+- Desired state and effective state.
+- Relevant recent changes.
+- Owners of every open change.
+- Automation/controllers that could overwrite.
+- Timestamps with timezones and sources.
 
-### 7.4. So sánh đúng phạm vi
+### 7.4. Scoped Comparisons
 
-Không so tổng lỗi toàn hệ thống trước và sau nếu traffic mix thay đổi mạnh. Ví dụ sau route shift, tenant enterprise có thể chiếm tỷ trọng traffic khác. Nên so:
-- Cùng cohort/region/version khi khả thi.
-- Cùng định nghĩa eligible transaction.
-- Cùng khoảng thời gian có độ trễ telemetry tương tự.
-- Tổng thể và phân đoạn riêng.
-- Tử số, mẫu số và số mẫu cùng hiển thị.
+Never compare overall before/after error rates if traffic mix shifted sharply. Post-shift, enterprise tenants may form a different share. Compare:
+- Same cohort/region/version when feasible.
+- Same eligible-transaction definition.
+- Comparable intervals with matching telemetry lag.
+- Overall and segmented views together.
+- Numerators, denominators, and sample counts side by side.
 
-## 8. Giả thuyết và expected signal trước khi sửa
+## 8. Hypotheses and Expected Signals Before Editing
 
-Mỗi thay đổi nên có một giả thuyết kiểm chứng được:
+Every change should carry a testable hypothesis:
 
-> **Nếu** thay đổi X là yếu tố đang góp phần gây triệu chứng Y, **thì sau khi** thực hiện action Z và chờ thời gian hiệu lực T, tín hiệu M sẽ thay đổi theo hướng dự đoán trong phạm vi S; nếu không, chúng ta sẽ dừng và xem lại giả thuyết.
+> **If** change X contributes to symptom Y, **then after** executing action Z and waiting effective delay T, signal M will shift in the predicted direction within scope S; otherwise, we will stop and revisit the hypothesis.
 
-Ví dụ:
-- Giả thuyết: retry count tăng làm provider bị khuếch đại tải.
-- Action: giảm retry từ 5 về 2 tại một vùng theo approval.
-- Expected: attempts per business transaction giảm, provider saturation giảm, checkout success tăng mà request volume không biến mất.
-- Stop: duplicate payment tăng, latency ở stable tăng hoặc provider saturation không giảm.
-- Review: sau propagation và cửa sổ đủ bao phủ retry/transaction timeout.
+Example:
+- Hypothesis: higher retry count amplifies provider load.
+- Action: lower retries from 5 to 2 in one region per approval.
+- Expected: attempts per business transaction drop, provider saturation drops, checkout success climbs without losing request volume.
+- Stop: duplicate payments rise, stable latency spikes, or provider saturation stays elevated.
+- Review: after propagation and a window spanning retry/transaction timeouts.
 
-### 8.1. Expected signal phải gắn với cơ chế
+### 8.1. Expected Signals Must Match the Mechanism
 
-| Thay đổi | Expected signal trực tiếp | Expected outcome người dùng |
+| Change | Direct Expected Signal | Expected User Outcome |
 |---|---|---|
-| Giảm retry | Attempts/transaction giảm | Provider bớt bão hòa, giao dịch mới hoàn tất đúng |
-| Tăng timeout | Client timeout giảm nếu phụ thuộc có thể đáp ứng | Tỷ lệ thành công tăng mà connection occupancy không gây nghẽn |
-| Shift traffic | Actual requests B giảm, A tăng tương ứng | User journey tổng thể phục hồi, A không quá tải |
-| Tắt feature flag | Evaluations/exposures của nhánh lỗi giảm | Lỗi theo cohort giảm, dữ liệu không bị sai |
-| Scale replicas | Capacity tăng sau warm-up | Latency/queue giảm, dependency vẫn ổn |
-| Read-only mode | Writes nguy hiểm giảm/không phát sinh | Dữ liệu được bảo vệ, chức năng hạn chế rõ |
-| Hotfix | Runtime digest mới và lỗi mục tiêu giảm | Hành trình nghiệp vụ đúng, không regression |
+| Lower retries | Attempts/transaction drop | Provider un-saturates; new transactions succeed cleanly |
+| Raise timeout | Client timeouts drop if downstream responds | Success rises without connection occupancy bottlenecking |
+| Shift traffic | Actual B requests drop, A rises proportionally | Overall user journey recovers; A doesn’t overload |
+| Disable feature flag | Faulty-branch evaluations/exposures drop | Cohort errors fall; data stays intact |
+| Scale replicas | Capacity rises post-warm-up | Latency/queues drop; dependencies stay stable |
+| Read-only mode | Risky writes drop/cease | Data protected; feature limits clear |
+| Hotfix | New runtime digest; target errors fall | Business journeys accurate; zero regressions |
 
-Nếu expected signal không thay đổi, **đừng mặc định cần thêm một thay đổi khác ngay**. Trước tiên kiểm tra thao tác đã effective chưa, metric có đủ mẫu/độ trễ không, giả thuyết có đúng không.
+If expected signals stay flat, **do not assume you instantly need another change**. First verify whether the edit is effective, whether metrics have samples/lag, and whether the hypothesis holds.
 
-## 9. Thay đổi có tương tác: lập bản đồ phụ thuộc
+## 9. Interacting Changes: Mapping Dependencies
 
-Một thay đổi có thể tác động tới nhiều thành phần. Trước khi thêm change thứ hai, hãy hỏi nó có **phụ thuộc, xung đột hay che lấp** kết quả của change thứ nhất không.
+One change can touch multiple components. Before adding a second change, ask whether it **depends on, conflicts with, or masks** the first change’s outcome.
 
-| Change A | Change B tiếp theo | Tương tác có thể xảy ra |
+| Change A | Next Change B | Possible Interaction |
 |---|---|---|
-| Giảm retry | Tăng timeout | Số lần gọi giảm nhưng mỗi request giữ tài nguyên lâu hơn |
-| Tăng connection pool | Scale replicas | Tổng connection tiềm năng tăng vượt DB cap |
-| Shift traffic | Scale stable pool | Thứ tự warm-up và chuyển tải quyết định saturation |
-| Tắt flag | Data repair | Luồng ghi mới có thể tiếp tục trong khi dữ liệu cũ đang sửa |
-| Pause consumer | Replay queue | Cạnh tranh consumer và duplicate side effects |
-| Purge cache | Shift traffic | Cache miss storm ở vùng nhận traffic |
-| Rollback binary | Schema migration | Binary cũ không đọc/ghi được schema hiện tại |
-| Revert IAM | Rotate secret | Workload có thể mất quyền hoặc dùng credential không hợp lệ |
-| Failover region | DNS change | Route tới vùng chưa được fencing/replication an toàn |
-| Tăng rate limit | Autoscaling | Tải dồn lên backend trước khi capacity sẵn sàng |
+| Lower retries | Raise timeout | Fewer attempts yet each request holds resources longer |
+| Enlarge connection pool | Scale replicas | Potential total connections exceed DB cap |
+| Shift traffic | Scale stable pool | Warm-up vs. traffic-shift order decides saturation |
+| Disable flag | Data repair | New writes may keep arriving while old records repair |
+| Pause consumers | Replay queue | Consumer races and duplicate side effects |
+| Purge cache | Shift traffic | Cache-miss storm hits target region |
+| Roll back binary | Schema migration | Old binary fails reading/writing current schema |
+| Revert IAM | Rotate secret | Workloads lose access or use invalid credentials |
+| Region failover | DNS change | Routes to region lacking safe fencing/replication |
+| Raise rate limits | Autoscaling | Traffic floods backend before capacity scales |
 
-### 9.1. Ma trận tương tác đơn giản
+### 9.1. Simple Interaction Matrix
 
-Có thể phân loại quan hệ:
-- **Độc lập:** không cùng resource, dependency hoặc user journey; có thể chạy song song nếu đã xác nhận.
-- **Phụ thuộc:** B chỉ nên chạy sau khi A đạt điều kiện (ví dụ scale xong mới shift).
-- **Xung đột:** A và B thay cùng key/resource; cần serialization hoặc một owner.
-- **Tác động lẫn nhau:** hai thay đổi khác resource nhưng cùng ảnh hưởng capacity/traffic/data.
-- **Che lấp:** B làm metric thay đổi khiến khó đánh giá A.
-- **Không rõ:** chưa có bằng chứng; xử lý như rủi ro cần kiểm tra trước khi song song.
+Classify relationships:
+- **Independent:** share no resources, dependencies, or journeys; safe in parallel once confirmed.
+- **Dependent:** B runs only after A clears a gate (e.g., scale before shifting).
+- **Conflicting:** A and B touch the same key/resource; serialize or assign one owner.
+- **Mutually coupled:** separate resources sharing capacity/traffic/data limits.
+- **Masking:** B alters metrics so A cannot be judged.
+- **Unknown:** unverified; treat as a risk to inspect prior to parallelizing.
 
-### 9.2. Ví dụ phụ thuộc: scale rồi shift
+### 9.2. Dependency Example: Scale Then Shift
 
-Nếu stable pool chưa đủ capacity, kế hoạch có thể:
-1. Kiểm tra DB/provider headroom.
-2. Scale thêm replica theo quyền.
-3. Chờ warm-up/readiness và xác minh capacity.
-4. Chuyển một phần traffic.
-5. Đo saturation và user SLI.
-6. Chuyển tiếp hoặc dừng theo guardrail.
+If stable lacks capacity, plan:
+1. Check DB/provider headroom.
+2. Scale replicas per authority.
+3. Wait for warm-up/readiness and verify capacity.
+4. Shift partial traffic.
+5. Measure saturation and user SLIs.
+6. Shift further or stop per guardrails.
 
-Nếu shift trước scale, A có thể overload; nếu scale mà không kiểm tra database, tổng connection có thể vượt giới hạn. Hai thay đổi liên quan nên có **điều kiện trước/sau** rõ, không phải thực hiện ngẫu nhiên cùng lúc.
+Shifting before scaling overloads A; scaling without checking the database breaches connection caps. Coupled changes need explicit **pre/post gates**, not random concurrency.
 
-### 9.3. Ví dụ che lấp: timeout và retry
+### 9.3. Masking Example: Timeout and Retry
 
-Tăng timeout có thể làm ít request thất bại sớm, nhưng request giữ connection lâu hơn. Giảm retry cùng lúc có thể làm provider bớt tải. Nếu SLI cải thiện, không thể nói timeout tốt hơn hay retry giảm mới là yếu tố quyết định. Nếu hai thay đổi phải chạy cùng nhau vì safety, ghi chúng là **một gói mitigation có nhiều action**, đo tín hiệu riêng khi có thể và không giả định đã xác định được nguyên nhân riêng lẻ.
+Raising timeout stops early failures while holding connections longer. Lowering retries eases provider load. If SLIs improve, you cannot tell whether longer timeout or fewer retries made the difference. If both must run together for safety, log them as **one multi-action mitigation package**, track distinct signals where possible, and never claim isolated root cause.
 
-## 10. Thứ tự và cửa sổ quan sát
+## 10. Sequencing and Observation Windows
 
-Không có một khoảng thời gian chờ cố định cho mọi thay đổi. Observation window phải phù hợp với **độ trễ hiệu lực, nhịp lưu lượng, TTL, thời gian transaction, retry và batch**.
+No universal wait time fits every change. Observation windows must match **effective lag, traffic cadence, TTLs, transaction lengths, retries, and batches**.
 
-### 10.1. Những nguồn trễ phổ biến
+### 10.1. Common Delay Sources
 
-| Nguồn | Độ trễ có thể xuất hiện |
+| Source | Possible Lag |
 |---|---|
-| Config service polling | SDK chỉ nhận ở lần poll tiếp theo |
-| Proxy/mesh propagation | Một số proxy nhận rule muộn |
-| Cache TTL | Giá trị cũ tồn tại tới hết TTL hoặc invalidation |
-| DNS resolver/client cache | Client còn route cũ sau thay đổi DNS |
-| Long-lived connection | Request mới không đổi nhưng kết nối cũ còn tới backend |
-| Retry/backoff | Tác động của request cũ tiếp tục sau thay đổi |
-| Queue/batch | Job đã enqueue tiếp tục được xử lý theo snapshot cũ |
-| Replication | Read replica nhận dữ liệu trễ |
-| Metrics aggregation | Dashboard hiển thị muộn so với event time |
-| Business cycle | Tác động chỉ thấy khi có giao dịch/chu kỳ phù hợp |
+| Config service polling | SDK picks up on next poll cycle |
+| Proxy/mesh propagation | Some proxies receive rules later |
+| Cache TTL | Stale values persist until expiry or invalidation |
+| DNS resolver/client cache | Clients hit old routes post-DNS edit |
+| Long-lived connections | New requests route cleanly while old connections linger |
+| Retry/backoff | Effects of older requests linger post-change |
+| Queues/batches | Enqueued jobs keep running on old snapshots |
+| Replication | Read replicas see updates with lag |
+| Metrics aggregation | Dashboards trail event time |
+| Business cycles | Impact surfaces only when matching transactions arrive |
 
-### 10.2. Observation window phải đủ để trả lời câu hỏi
+### 10.2. Observation Windows Must Answer the Question
 
-Ví dụ:
-- Muốn biết route đã đổi: đo proxy generation và actual request distribution; không nhất thiết chờ một giờ.
-- Muốn biết retry storm giảm: quan sát qua một số chu kỳ retry/backoff và provider metrics.
-- Muốn biết batch job ổn: chờ checkpoint/chu kỳ job liên quan.
-- Muốn biết lỗi thanh toán: theo dõi đủ giao dịch mới và trạng thái provider/ledger.
-- Muốn biết cache hết stale: xét TTL, invalidation và client/region thực tế.
+Examples:
+- Did routing change? Check proxy generation and live request splits—needn’t wait an hour.
+- Did retry storm ease? Watch across several retry/backoff cycles and provider metrics.
+- Are batch jobs healthy? Cover relevant job checkpoints/cycles.
+- Did payment failures stop? Watch enough new transactions and provider/ledger outcomes.
+- Did stale caches clear? Check TTLs, invalidation, and real clients/regions.
 
-**Chờ đủ bằng chứng không đồng nghĩa để người dùng tiếp tục chịu tác động.** Nếu có nguy cơ nghiêm trọng, có thể áp dụng biện pháp bảo vệ thứ hai song song, nhưng phải ghi rõ vì sao không thể chờ và cách tách đánh giá.
+**Waiting for sufficient evidence does not mean letting users suffer severe ongoing harm.** Under grave risk, run a second safeguard in parallel, explicitly logging why waiting wasn’t safe and how to evaluate each piece.
 
-### 10.3. Phân biệt chưa có hiệu lực và chưa có kết quả
+### 10.3. Distinguishing Not Yet Effective from Ineffective
 
-- Nếu revision chưa được runtime nhận, chưa thể đánh giá giả thuyết ở runtime.
-- Nếu revision đã effective nhưng metric chưa thay đổi, kiểm tra lag/sample và cơ chế.
-- Nếu metric trực tiếp thay đổi nhưng user outcome chưa đổi, xem dependency hoặc side effect.
-- Nếu user outcome tốt lên nhưng dữ liệu pending còn, trạng thái mới chỉ phục hồi một phần.
+- If runtime hasn’t loaded the revision, you cannot judge the runtime hypothesis yet.
+- If effective yet metrics haven’t moved, inspect lag/samples and mechanism.
+- If direct metrics shift yet user outcomes stay bad, inspect dependencies or side effects.
+- If user outcomes recover yet pending data remains, new flows are only partially restored.
 
-## 11. Khi thay đổi trước chưa có kết quả: quy trình quyết định bước tiếp
+## 11. When the Prior Change Shows No Result: Decision Flow for the Next Step
 
-Trước khi làm change thứ hai, đi qua trình tự:
+Before applying a second change, walk this sequence:
 
-1. **Xác minh change thứ nhất:** requested, applied, effective hay partial?
-2. **Xác minh phạm vi:** những instance, cohort, region, worker và client nào đã nhận?
-3. **Kiểm tra telemetry:** metric mới, đủ mẫu, không mất traffic và không bị aggregation delay?
-4. **So với expected signal:** đã thay đổi đúng chiều, chưa đủ thời gian hay không đổi?
-5. **Kiểm tra tác dụng phụ:** dữ liệu, dependency, capacity, queue, retries có tốt/xấu?
-6. **Đánh giá giả thuyết:** vẫn còn hợp lý hay đã bị bằng chứng phản bác?
-7. **Chọn bước tiếp:** giữ, dừng, đảo, mở rộng hoặc change mới với decision ID.
-8. **Xin phê duyệt/scope mới nếu cần:** không dùng approval cũ vượt phạm vi.
-9. **Ghi lý do:** tại sao change thứ hai cần thiết ngay lúc này, và rủi ro của việc chờ.
+1. **Verify the first change:** requested, applied, effective, or partial?
+2. **Verify scope:** which instances, cohorts, regions, workers, and clients received it?
+3. **Check telemetry:** are metrics fresh, well-sampled, unskewed by lost traffic or aggregation lag?
+4. **Compare to expected signal:** moving right, needing time, or flat?
+5. **Check side effects:** did data, dependencies, capacity, queues, or retries improve or worsen?
+6. **Reassess hypothesis:** still plausible or refuted by evidence?
+7. **Choose next step:** keep, stop, revert, expand, or new change with decision ID.
+8. **Obtain new approval/scope if needed:** never stretch old approvals out of scope.
+9. **Log rationale:** why the second change is needed now and the risk of waiting.
 
-### 11.1. Bốn kết quả của một change
+### 11.1. Four Change Outcomes
 
-| Kết quả | Ý nghĩa | Quyết định thường cần |
+| Outcome | Meaning | Typical Decision |
 |---|---|---|
-| **Effective + improved** | Thao tác có hiệu lực, tín hiệu tốt theo dự đoán | Giữ và tiếp tục quan sát; chưa vội thêm change |
-| **Effective + unchanged** | Đã áp dụng nhưng tín hiệu không đổi | Xem lại giả thuyết, metric và dependency trước change mới |
-| **Effective + worsened** | Đã áp dụng, tác động xấu hơn | Dừng/mở quyết định rollback/fallback theo safety |
-| **Not effective / partial** | Runtime chưa nhận hoặc chỉ một phần | Khắc phục propagation/scope trước khi kết luận cơ chế |
+| **Effective + improved** | Took effect; signals shifted as predicted | Hold and keep watching; resist stacking more edits |
+| **Effective + unchanged** | Applied yet signals did not move | Re-examine hypothesis, metrics, and dependencies before new change |
+| **Effective + worsened** | Applied and harm increased | Stop / execute rollback or fallback safely |
+| **Not effective / partial** | Runtime missed it or partially applied | Fix propagation/scope before judging mechanism |
 
-Một change có thể **cải thiện một metric và làm xấu metric khác**. Ví dụ giảm retry làm provider load giảm nhưng số transaction pending tăng; kết luận phải xét mục tiêu nghiệp vụ và rủi ro, không chỉ một dashboard.
+A change can **improve one metric while hurting another**. Lowering retries eases provider load while growing pending transactions; conclusions must weigh business goals and risks, not one chart.
 
-### 11.2. Không lặp thao tác chỉ vì chưa thấy dashboard đổi
+### 11.2. Never Repeat Commands Just Because Dashboards Stay Red
 
-Trước khi nhấn lại:
-- Có idempotent không?
-- Thao tác đầu đã chạy một phần chưa?
-- Revision có đổi nhưng runtime chưa nhận?
-- Dashboard có độ trễ hoặc truy vấn sai scope?
-- Một automation có đang ghi đè?
-- Việc lặp có gây duplicate job, notification, payment hoặc failover không?
+Before retrying:
+- Is the command idempotent?
+- Did the first attempt partially apply?
+- Did revisions update while runtime lagged?
+- Do dashboards lag or query the wrong scope?
+- Is automation overwriting it?
+- Could repeating trigger duplicate jobs, alerts, payments, or failovers?
 
-Nếu không biết, **đọc trạng thái và audit trước**. Không gửi lại lệnh mù.
+When unsure, **read state and audits first**. Never resend commands blindly.
 
-## 12. Cây quyết định: có nên thực hiện change tiếp theo?
+## 12. Decision Tree: Should We Apply the Next Change?
 
 ~~~mermaid
 flowchart TD
-    A["Change hiện tại đã được thực hiện"] --> B["Xác minh applied/effective/partial"]
-    B --> C{"Có tác động nghiêm trọng đang tiếp diễn?"}
-    C -- "Có" --> D["Bảo vệ người dùng ngay trong phạm vi an toàn"]
-    C -- "Không / đã giảm" --> E["Đọc baseline, telemetry và expected signal"]
-    D --> F["Ghi rõ lý do không thể chờ và action owner"]
-    F --> G["Có thể chạy song song an toàn?"]
-    G -- "Có" --> H["Kế hoạch phối hợp: scope, dependency, signals, stop"]
-    G -- "Không" --> I["Ưu tiên một mitigation, quan sát ngắn có mục tiêu"]
-    E --> J{"Change trước đã có kết quả đủ đánh giá?"}
-    J -- "Chưa" --> K["Chờ propagation/observation hoặc bổ sung bằng chứng"]
-    J -- "Có" --> L{"Expected signal đạt?"}
-    L -- "Đạt" --> M["Giữ trạng thái và theo dõi ổn định"]
-    L -- "Không / xấu hơn" --> N["Xem lại giả thuyết, rollback/fallback hoặc change mới"]
-    K --> O["Kiểm tra nguy cơ nếu chờ"]
+    A["Current change executed"] --> B["Verify applied / effective / partial state"]
+    B --> C{"Severe impact still ongoing?"}
+    C -- "Yes" --> D["Protect users immediately within safe bounds"]
+    C -- "No / reduced" --> E["Read baseline, telemetry, and expected signals"]
+    D --> F["Record rationale for not waiting and action owner"]
+    F --> G{"Safe to parallelize?"}
+    G -- "Yes" --> H["Coordinated plan: scope, dependencies, signals, stop"]
+    G -- "No" --> I["Prioritize one mitigation; short targeted observation"]
+    E --> J{"Prior change produced enough evaluation evidence?"}
+    J -- "Not yet" --> K["Wait propagation/observation or add evidence"]
+    J -- "Yes" --> L{"Expected signal met?"}
+    L -- "Met" --> M["Hold state and monitor stability"]
+    L -- "No / worse" --> N["Revisit hypothesis, rollback/fallback, or new change"]
+    K --> O["Check risk of waiting"]
     O --> G
-    H --> P["Thực hiện có điều phối và change ledger"]
+    H --> P["Execute coordinated plan and update change ledger"]
     I --> P
     N --> P
-    M --> Q["Bàn giao, restored scope và residual work"]
-    P --> R["Đánh giá hiệu quả từng action"]
+    M --> Q["Hand off, restored scope, and residual work"]
+    P --> R["Evaluate each action's outcome"]
     R --> Q
 ~~~
 
-Cây quyết định không phải yêu cầu chờ đủ mọi metric trước khi giảm hại. Nếu một thao tác có thể ngăn mất dữ liệu đang diễn ra và đã được ủy quyền, **thực hiện bảo vệ trước** rồi tiếp tục đánh giá. Điều cần tránh là thêm một thay đổi không có mục tiêu/owner/điều kiện chỉ vì change trước chưa làm dashboard đổi màu.
+The tree never demands waiting for every chart before stopping harm. If an authorized step halts live data loss, **protect first** and evaluate continuously. Avoid adding un-targeted, un-owned, un-gated changes simply because a dashboard didn’t flip green fast enough.
 
-## 13. Change hold/freeze có phạm vi trong incident
+## 13. Scoped Change Holds/Freezes During Incidents
 
-Khi có nhiều thay đổi liên tiếp, IC có thể áp dụng **change hold** để giữ trạng thái đủ ổn định cho điều tra và phục hồi. Đây là biện pháp điều phối, không phải lệnh cấm mọi hoạt động.
+When edits pile up, the IC can impose a **change hold** to stabilize state for investigation and recovery. It is a coordination tool, not a ban on all operations.
 
-### 13.1. Change hold nên mô tả rõ
+### 13.1. A Change Hold Should Specify
 
-- **Phạm vi:** service, region, cluster, resource, repo hoặc dependency.
-- **Loại thay đổi bị giữ:** release không thiết yếu, config tuning, migration, route change.
-- **Ngoại lệ:** emergency mitigation, security action, autoscaling/backup/monitoring cần thiết.
-- **Owner:** ai có quyền cho phép ngoại lệ.
-- **Thời điểm bắt đầu và review:** không để hold vô thời hạn.
-- **Điều kiện gỡ:** SLI ổn định, change ledger đầy đủ, nguyên nhân/guardrail đã được đánh giá theo policy.
+- **Scope:** services, regions, clusters, resources, repos, or dependencies.
+- **Held change types:** nonessential releases, config tuning, migrations, route edits.
+- **Exceptions:** emergency mitigations, security actions, vital autoscaling/backups/monitoring.
+- **Owner:** who grants exceptions.
+- **Start time and review checkpoint:** never leave holds indefinite.
+- **Lifting criteria:** stable SLIs, complete change ledger, cause/guardrails reviewed per policy.
 
-### 13.2. Vì sao freeze quá rộng có thể gây hại?
+### 13.2. Why Overbroad Freezes Backfire
 
-Một freeze không phân biệt có thể:
-- Ngăn autoscaling cần thiết để nhận tải sau route shift.
-- Chặn rotation chứng chỉ đang sắp hết hạn.
-- Ngăn backup hoặc bảo vệ dữ liệu.
-- Giữ một config lỗi vì người trực nghĩ không được đổi.
-- Ngăn rollback đã được phê duyệt trước.
+A blanket freeze can:
+- Block autoscaling needed after traffic shifts.
+- Block expiring certificate rotations.
+- Block backups or data protection.
+- Trap a broken config because on-call thinks edits are banned.
+- Block pre-approved rollbacks.
 
-Vì vậy, **hold phải giữ các thay đổi làm nhiễu và rủi ro**, đồng thời cho phép những mitigation cần thiết theo quyền.
+Thus, **holds block noisy and risky edits** while keeping authorized mitigations moving.
 
-### 13.3. Cách công bố change hold
+### 13.3. How to Announce a Change Hold
 
-> **INC-EXAMPLE-808 — Change hold từ 09:25 UTC+7:** tạm dừng các release tính năng và config tuning không liên quan trên checkout production region A/B. Các emergency mitigation theo runbook, hành động bảo vệ bảo mật, backup và điều chỉnh capacity do IC/authority được chỉ định xem xét. Mọi thay đổi vào checkout hoặc dependency chung phải có Change ID, owner và expected signal trong ledger. Review hold tại checkpoint 09:45.
+> **INC-EXAMPLE-808 — Change hold from 09:25 UTC+7:** pausing unrelated feature releases and config tuning on production checkout regions A/B. Runbook emergency mitigations, security protections, backups, and capacity adjustments are handled by IC/designated authority. Any change to checkout or shared dependencies must log a Change ID, owner, and expected signal in the ledger. Hold review at 09:45 checkpoint.
 
-Mẫu này làm rõ **phạm vi và ngoại lệ**, tránh việc các nhóm tự diễn giải khác nhau.
+This clarifies **scope and exceptions**, preventing teams from inventing conflicting interpretations.
 
-## 14. Kế hoạch phối hợp khi bắt buộc có nhiều thay đổi song song
+## 14. Coordination Plan When Parallel Changes Are Unavoidable
 
-Có tình huống không thể tuần tự hóa vì tác động đang lan. Ví dụ một vùng vừa bị lỗi routing vừa có credential bị lộ. Một kế hoạch song song vẫn phải có cấu trúc.
+Sometimes serialization fails because damage spreads fast—for instance, regional routing fails while a credential leaks. Even parallel plans need structure.
 
-### 14.1. Phân tách thành các workstream có ranh giới
+### 14.1. Splitting into Bounded Workstreams
 
-| Workstream | Ví dụ hành động | Owner | Phụ thuộc/điều kiện |
+| Workstream | Example Action | Owner | Dependency/Condition |
 |---|---|---|---|
-| **Containment** | Dừng promotion, giới hạn traffic | Release/Traffic Owner | Đã xác minh quyền và scope |
-| **Security** | Thu hồi credential bị lộ, cấp credential hợp lệ | Security/IAM Owner | Identity, dependency và rollout mới |
-| **Capacity** | Warm-up stable pool | Platform Owner | DB/provider headroom |
-| **Data safety** | Xác định transaction unknown | Data Owner | Source of truth và quyền chỉ đọc |
-| **Observation** | Theo dõi SLI, traffic, audit | Observability/Scribe | Baseline và labels thống nhất |
-| **Communication** | Cập nhật nội bộ/khách hàng | Communications Lead | Chỉ dùng facts đã xác minh |
+| **Containment** | Pause promotion, cap traffic | Release/Traffic Owner | Verified authority and scope |
+| **Security** | Revoke exposed key, issue valid key | Security/IAM Owner | Identities, dependencies, fresh rollout |
+| **Capacity** | Warm up stable pool | Platform Owner | DB/provider headroom |
+| **Data safety** | Identify unknown transactions | Data Owner | Source of truth and read-only access |
+| **Observation** | Watch SLIs, traffic, audits | Observability/Scribe | Unified baselines and labels |
+| **Communication** | Internal/customer updates | Communications Lead | Verified facts only |
 
-Mỗi workstream có một **action owner**, nhưng tất cả báo trạng thái cho IC và dùng cùng incident timeline.
+Each workstream has one **action owner**, while all report to the IC using a single incident timeline.
 
-### 14.2. Ghi phụ thuộc giữa các action
+### 14.2. Mapping Action Dependencies
 
 ~~~mermaid
 flowchart TD
-    A["Pause promotion"] --> B["Kiểm tra stable capacity"]
-    B --> C["Scale/warm-up stable pool nếu cần"]
-    C --> D["Verify readiness và dependency headroom"]
+    A["Pause promotion"] --> B["Check stable capacity"]
+    B --> C["Scale/warm-up stable pool if needed"]
+    C --> D["Verify readiness and dependency headroom"]
     D --> E["Shift new traffic"]
     E --> F["Drain in-flight canary work"]
-    F --> G["Verify SLI và data invariants"]
-    H["Data Owner: kiểm tra transaction unknown"] --> G
-    I["Scribe: ghi approval và audit"] -. "Xuyên suốt" .-> A
-    J["Communications: cập nhật trạng thái"] -. "Theo facts" .-> G
+    F --> G["Verify SLIs and data invariants"]
+    H["Data Owner: check unknown transactions"] --> G
+    I["Scribe: log approvals and audits"] -. "Throughout" .-> A
+    J["Communications: update status"] -. "Fact-based" .-> G
 ~~~
 
-Sơ đồ minh họa phụ thuộc, không phải thứ tự duy nhất. Trong sự cố bảo mật, thu hồi credential có thể phải chạy đồng thời với chuyển traffic; trong sự cố mất dữ liệu, chặn đường ghi nguy hiểm có thể được ưu tiên trước cả warm-up.
+The graph illustrates dependencies, not a single universal sequence. In security incidents, revoking credentials may run alongside traffic shifts; in data-corruption incidents, blocking risky writes may outrank warm-up.
 
-### 14.3. Định nghĩa “done” riêng cho mỗi workstream
+### 14.3. Distinct “Done” Definitions per Workstream
 
-Không ghi “mitigation done” khi một workstream chỉ gửi yêu cầu:
-- Pause: controller đã dừng promotion.
-- Capacity: replica đã ready và dependency còn headroom.
-- Shift: actual request distribution đổi theo scope.
-- Drain: in-flight sessions/jobs đã kết thúc hoặc có owner/plan.
-- Data: unknowns được phân loại hoặc giao đối soát.
-- Security: quyền/credential mới hiệu lực và quyền tạm được thu hồi.
-- Communications: nội dung được phát hành theo quyền và đúng trạng thái.
+Never mark “mitigation done” upon merely submitting requests:
+- Pause: controller confirmed halted promotion.
+- Capacity: replicas ready and dependencies hold headroom.
+- Shift: actual request distribution shifted per scope.
+- Drain: in-flight sessions/jobs finished or handed to owners/plans.
+- Data: unknowns classified or queued for reconciliation.
+- Security: new permissions/keys active and temporary access revoked.
+- Communications: approved updates published matching true state.
 
-## 15. Một thay đổi có thể gồm nhiều thao tác con
+## 15. One Change Can Contain Multiple Sub-Operations
 
-Không phải lúc nào cũng tách từng lệnh thành change độc lập. Một **gói mitigation có cấu trúc** có thể chứa nhiều thao tác cần thiết để đạt một mục tiêu chung, nhưng phải nêu rõ thứ tự và điều kiện.
+Not every command needs to be an isolated change. A **structured mitigation package** can bundle sub-steps sharing one objective, provided ordering and gates stay explicit.
 
-Ví dụ: “đưa checkout khỏi region A đang lỗi” có thể gồm:
-1. Warm-up stable capacity ở region B.
-2. Xác nhận replication lag và writer ownership.
-3. Thay traffic routing.
-4. Drain session và worker.
-5. Theo dõi data consistency.
+Example: “evacuate checkout from failing region A” may include:
+1. Warm up stable capacity in region B.
+2. Confirm replication lag and writer ownership.
+3. Update traffic routing.
+4. Drain sessions and workers.
+5. Watch data consistency.
 
-Đây không phải năm thao tác tùy ý; đó là **một kế hoạch có dependency** với mỗi bước được ghi nhận. Nếu bước 2 không đạt, không tự tiến tới bước 3.
+That is not five random tweaks; it is **one dependency-ordered plan** logging each step. If step 2 fails, do not proceed to step 3.
 
-### 15.1. Phân biệt package với stacking
+### 15.1. Package vs. Uncontrolled Stacking
 
-| Gói thay đổi được kiểm soát | Stacking thiếu kiểm soát |
+| Controlled Change Package | Uncontrolled Stacking |
 |---|---|
-| Mục tiêu chung rõ | Nhiều mục tiêu rời rạc |
-| Thứ tự/điều kiện trước sau xác định | Chạy lệnh tiếp vì lệnh trước chưa thấy kết quả |
-| Owner cho từng thao tác | Không rõ ai đang đổi resource |
-| Expected signal cho từng bước | Chỉ nhìn một dashboard tổng |
-| Scope và authority bao trùm hoặc tách đúng | Dùng approval cũ cho action mới |
-| Stop condition/fallback | Không có điều kiện dừng |
-| Change ledger và audit | Ghi rải rác trong chat |
+| Clear shared objective | Scattered disjoint goals |
+| Explicit pre/post dependencies | Firing next command because prior didn’t show results |
+| Owner per operation | Unclear who is altering which resource |
+| Expected signals per step | Watching only one aggregate dashboard |
+| Properly scoped/split authority | Stretching old approval onto new actions |
+| Stop conditions and fallbacks | Zero stop criteria |
+| Change ledger and audits | Scattered chat messages |
 
-### 15.2. Thao tác nguyên tử và thao tác từng phần
+### 15.2. Atomic vs. Partial Operations
 
-Nếu công cụ đảm bảo atomicity cho một nhóm resource, có thể dùng một transaction/change unit. Nếu không, phải xử lý trạng thái từng phần:
-- Xác định resource nào đã đổi.
-- Không chạy lại toàn bộ chỉ vì job trả lỗi.
-- Đọc audit/state trước.
-- Quyết định tiếp tục, bù đắp hoặc dừng theo quyền.
-- Ghi outcome của từng phần.
+If tooling guarantees atomicity across a resource group, treat it as one unit. Otherwise, handle partial states explicitly:
+- Identify which resources already mutated.
+- Never rerun blindly just because a job returned an error.
+- Read audits and observed state first.
+- Proceed, compensate, or stop under proper authority.
+- Log each part’s outcome.
 
-## 16. Xử lý khi một thay đổi bị apply một phần hoặc automation ghi đè
+## 16. Handling Partial Applies and Automation Overwrites
 
-Đây là một nguồn change stacking thường bị bỏ sót: nhóm nghĩ change A thất bại, bắt đầu change B, trong khi một phần A vẫn có hiệu lực.
+This is a frequently missed source of stacking: teams assume change A failed and launch change B while part of A remains live.
 
-### 16.1. Những trạng thái dễ gặp
+### 16.1. Common Scenarios
 
-- 12/20 Pod đã nạp config mới.
-- Một số route proxy đã nhận generation mới, một số còn cũ.
-- IaC apply đổi 3/5 resource rồi lỗi.
-- Migration đã commit một số batch nhưng chưa đánh dấu completed.
-- GitOps reconciler tiếp tục đưa desired state cũ vào runtime.
-- Một scheduled job tiếp tục ghi config sau thao tác thủ công.
-- Client SDK giữ cached flag trong khi server đã tắt.
+- 12/20 Pods loaded new config.
+- Some proxies picked up new route generation while others kept old ones.
+- IaC apply altered 3/5 resources before failing.
+- Migration committed batches without marking completed.
+- GitOps reconciler keeps pushing old desired state into runtime.
+- Scheduled job overwrites config after manual edits.
+- Client SDK caches flag after server disabled it.
 
-### 16.2. Trình tự xử lý
+### 16.2. Handling Sequence
 
-1. **Ngừng gửi lại lệnh mù** nếu chưa biết trạng thái.
-2. Đọc audit/job status và observed state theo resource.
-3. Lập danh sách expected vs confirmed.
-4. Xác định writer/controller nào còn hoạt động.
-5. Chọn một owner để đưa trạng thái về điểm kiểm soát.
-6. Chỉ tiếp tục/compensate khi đã biết phần nào đổi và có quyền.
-7. Xác minh runtime và user impact sau khi hội tụ.
+1. **Stop resending commands blindly** until state is known.
+2. Read audits, job status, and observed state per resource.
+3. List expected vs. confirmed.
+4. Identify which writers/controllers stay active.
+5. Assign one owner to bring state to a controlled point.
+6. Resume or compensate only once partial changes and authority are clear.
+7. Verify runtime and user impact after convergence.
 
-### 16.3. Ví dụ truy vấn chỉ đọc
+### 16.3. Read-Only Query Example
 
-Tên metric dưới đây là giả định. Chúng minh họa cách đối chiếu **số instance báo revision** với **tổng instance mong đợi**; không phải metric chuẩn của mọi nền tảng.
+Metric names below are hypothetical. They show how to compare **instances reporting a revision** against **expected total instances**; they are not universal metric names across platforms.
 
 ~~~promql
 # Count reporting instances by config revision.
@@ -619,11 +619,11 @@ count(
 )
 ~~~
 
-Hai con số không tự cho biết inventory đầy đủ nếu một node mất telemetry. Cần so với service discovery/orchestrator inventory theo quyền và độ mới, không coi số series đang báo là tổng thực.
+Neither count guarantees complete inventory if nodes drop telemetry. Cross-check against authorized service discovery/orchestrator inventories with freshness checks rather than treating reporting series as total reality.
 
-### 16.4. Automation là một actor thay đổi trạng thái
+### 16.4. Automation Is a State-Mutating Actor
 
-Trong change ledger, ghi controller/job như một actor:
+Log controllers/jobs as actors in the change ledger:
 - Pipeline promotion controller.
 - GitOps reconciler.
 - Autoscaler.
@@ -631,287 +631,287 @@ Trong change ledger, ghi controller/job như một actor:
 - Certificate rotation job.
 - Database migration runner.
 
-Nếu một controller tự động revert lại thay đổi vừa thực hiện, cần điều tra **desired state và owner của controller**, không lặp lệnh thủ công để đấu với automation.
+If a controller auto-reverts your edit, inspect **desired state and controller ownership** instead of fighting automation with manual retries.
 
-## 17. Khi phải đảo một chuỗi thay đổi
+## 17. When You Must Reverse a Chain of Changes
 
-Nếu nhiều change đã được thực hiện và phát hiện chúng làm hệ thống xấu hơn, không phải lúc nào cũng đảo theo thứ tự ngược máy móc. Cần xem dependency và side effects.
+If multiple changes rolled out and worsened the system, reversing them is not always mechanical reverse order. Check dependencies and side effects.
 
-### 17.1. Chuỗi ví dụ
+### 17.1. Example Chain
 
-1. Scale stable pool từ 10 lên 20 replicas.
-2. Shift traffic từ B sang A.
-3. Tăng timeout từ 1s lên 3s.
-4. Tắt retry flag.
+1. Scale stable pool 10 → 20 replicas.
+2. Shift traffic B → A.
+3. Raise timeout 1s → 3s.
+4. Disable retry flag.
 5. Restart workers.
 
-Nếu cần quay lại:
-- Có thể giữ replicas tăng thêm để duy trì capacity.
-- Route có thể chuyển lại từng phần nếu stable đang lỗi, nhưng phải cân nhắc dữ liệu/session.
-- Timeout và retry phải được đánh giá cùng nhau.
-- Restart workers có thể đã làm mất snapshot cũ; không thể “restart ngược”.
-- Dữ liệu và side effects đã xảy ra không được tự đảo bằng config.
+If reversing:
+- Keep added replicas if capacity is still needed.
+- Partial route reversal requires session/data checks if stable fails.
+- Timeout and retry must be assessed together.
+- Worker restarts discarded old snapshots—you cannot “un-restart.”
+- Written data and external side effects never auto-revert via config.
 
-**Rollback chuỗi thay đổi là một quyết định mới**, không phải thao tác undo tổng thể.
+**Reversing a change chain is a fresh decision**, not a bulk undo.
 
-### 17.2. Xây rollback map trước khi thực hiện
+### 17.2. Build a Rollback Map Before Acting
 
-| Change | Có thể revert? | Phụ thuộc | Bằng chứng trước khi revert |
+| Change | Reversible? | Dependencies | Pre-Revert Evidence |
 |---|---|---|---|
-| Scale replicas | Thường có thể điều chỉnh lại | Capacity/queue | Headroom sau giảm |
-| Traffic shift | Có điều kiện | Session/data/replication | Stable và canary compatibility |
-| Timeout | Có thể đổi lại | Retry, downstream latency | Effective value, request duration |
-| Feature flag | Có thể retarget | State đã tạo, SDK cache | Exposure và transaction boundary |
-| Data migration | Có thể không đảo được | Checkpoint, data loss | Data Owner, backup, invariants |
-| External payment | Không thể hoàn tác như config | Provider/ledger | Reconciliation/compensation |
+| Scale replicas | Usually adjustable | Capacity/queues | Post-scale-down headroom |
+| Traffic shift | Conditional | Sessions/data/replication | Stable and canary compatibility |
+| Timeout | Adjustable | Retries, downstream latency | Effective value, request durations |
+| Feature flag | Retargetable | Created state, SDK caches | Exposure and transaction bounds |
+| Data migration | Potentially irreversible | Checkpoints, data loss | Data Owner, backups, invariants |
+| External payment | Cannot revert like config | Provider/ledger | Reconciliation/compensation |
 
-### 17.3. Không xóa một change chỉ vì nó không phải nguyên nhân
+### 17.3. Never Remove a Change Solely Because It Wasn’t Root Cause
 
-Nếu scale pool giúp capacity tốt và vẫn cần thiết, có thể giữ. Nếu một flag được tắt để bảo vệ người dùng, không bật lại chỉ để khôi phục “trạng thái trước incident”. Đánh giá từng change theo **mục tiêu, rủi ro hiện tại và trạng thái cần đạt**, không theo thứ tự lịch sử đơn thuần.
+If scaling helped capacity and remains useful, keep it. If a flag disabled a user-harming flow, do not re-enable it just to match “pre-incident state.” Judge each change by **goals, current risk, and target state**, not mere chronological symmetry.
 
-## 18. Dữ liệu và side effects trong chuỗi thay đổi
+## 18. Data and Side Effects Across Sequential Changes
 
-Các thay đổi liên tiếp có thể khiến trạng thái dữ liệu khó hiểu:
-- Bản mới ghi enum mới, bản cũ đọc sai.
-- Một config làm retry, một config khác làm timeout, cùng một transaction có nhiều lần thử.
-- Queue consumer được đổi version trong lúc message cũ vẫn tồn.
-- Data repair chạy trước khi worker ngừng ghi.
-- Cache purge trong lúc phiên cũ còn hoạt động.
-- Failover vùng xảy ra khi replication chưa theo kịp.
+Back-to-back changes can tangle data state:
+- New version writes new enum; old version misreads.
+- One config alters retries while another alters timeouts, driving multi-attempt transactions.
+- Queue consumer version swaps while legacy messages sit in queue.
+- Data repair runs before workers stop writing.
+- Cache purges while active sessions use old shapes.
+- Region fails over while replication lags.
 
-### 18.1. Một nguồn sự thật cho trạng thái nghiệp vụ
+### 18.1. One Source of Truth for Business State
 
-Trước khi sửa hoặc replay:
-- Xác định source of truth: ledger, provider, database, event store hay domain system.
-- Phân biệt request, attempt, transaction và business outcome.
-- Kiểm tra idempotency key và deduplication.
-- Không coi HTTP timeout hoặc queue ack là trạng thái nghiệp vụ cuối.
-- Ghi pending/unknown và owner; không map chúng thành failed để làm dashboard sạch.
+Before repairing or replaying:
+- Identify source of truth: ledger, provider, database, event store, or domain system.
+- Separate request, attempt, transaction, and business outcome.
+- Check idempotency keys and deduplication.
+- Never treat HTTP timeouts or queue acks as final business state.
+- Track pending/unknowns with owners; never mark them failed to tidy dashboards.
 
-### 18.2. Chặn write trước data repair
+### 18.2. Halt Writes Before Data Repair
 
-Nếu data repair cần một tập record ổn định, có thể phải:
-1. Ngừng nhận write mới vào đường bị lỗi theo runbook.
-2. Để transaction đang chạy đạt safe checkpoint.
-3. Ghi snapshot/marker và xác định phạm vi record.
-4. Thực hiện dry-run và kiểm tra hậu điều kiện.
-5. Chỉ chạy repair sau khi có authority/data owner.
-6. Xác minh ledger/record/event sau thao tác.
-7. Mở write lại theo điều kiện được duyệt.
+When repair needs a stable dataset:
+1. Stop new writes onto broken paths per runbook.
+2. Let in-flight transactions hit safe checkpoints.
+3. Record snapshots/markers and target record scope.
+4. Dry-run and check post-conditions.
+5. Execute repair only with authority/Data Owner.
+6. Verify ledgers/records/events afterward.
+7. Reopen writes under approved criteria.
 
-Nếu sửa dữ liệu trong khi write lỗi vẫn tiếp tục, repair có thể bị ghi đè hoặc tạo thêm mismatch.
+Repairing while broken writes continue invites overwrites and worse mismatches.
 
-### 18.3. Queue replay không phải cách dọn backlog
+### 18.3. Queue Replay Is Not Backlog Cleanup
 
-Một replay có thể kích hoạt side effect lần nữa. Nếu có nhiều thay đổi consumer/producer liên tiếp, phải biết:
-- Message đã được ack chưa?
-- Side effect đã commit chưa?
-- Event version có được consumer mới đọc?
-- Idempotency/deduplication có hiệu lực?
-- Replay range có được xác định và audit?
-- DLQ có được giữ làm bằng chứng?
+Replaying can re-trigger side effects. After sequential consumer/producer shifts, confirm:
+- Was the message acked?
+- Did the side effect commit?
+- Can the current consumer parse the event version?
+- Do idempotency/deduplication guards hold?
+- Is the replay range bounded and audited?
+- Is the DLQ preserved for evidence?
 
-Không purge hoặc replay mù để làm chỉ số queue giảm.
+Never purge or blindly replay just to shrink queue graphs.
 
-## 19. Thẩm quyền và Incident Command khi có nhiều change owner
+## 19. Authority and Incident Command with Multiple Change Owners
 
-Khi nhiều đội tham gia, IC không cần biết mọi chi tiết lệnh nhưng phải giữ **một bức tranh chung về các thay đổi đang tác động tới incident**.
+When multiple teams engage, the IC need not know every CLI flag, yet must maintain **one shared view of changes hitting the incident**.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Incident Commander (IC)** | Xác định ưu tiên, SEV, change hold, checkpoint, điều phối parallel actions và trạng thái restored |
-| **Technical/Operations Lead** | Xây giả thuyết, đánh giá tương tác, sequencing, expected signals và stop/fallback |
-| **Change/Release Owner** | Quản lý approval, release/rollback, config, version và deployment state |
-| **Service/Platform Owner** | Nắm dependency, capacity, controller, routing và runtime inventory |
-| **Data/Domain Owner** | Kiểm tra transaction, migration, queue, side effects, idempotency và reconciliation |
-| **Security Lead** | Kiểm tra IAM/secret/WAF và quyền break-glass |
-| **Action Owner** | Một người chịu trách nhiệm cho từng thao tác/resource đang đổi |
-| **Scribe/Change Ledger Owner** | Ghi decision/change IDs, scope, timestamps, trạng thái và kết quả |
-| **Communications Lead** | Cập nhật facts, hypothesis, phạm vi và thời điểm tiếp |
-| **Support/Business Liaison** | Phản ánh khách hàng, hậu quả còn tồn và hướng dẫn an toàn |
+| **Incident Commander (IC)** | Sets priorities, SEV, change holds, checkpoints, coordinates parallel work, declares restored scope |
+| **Technical/Operations Lead** | Forms hypotheses, assesses interactions, sequencing, expected signals, stop/fallbacks |
+| **Change/Release Owner** | Manages approvals, releases/rollbacks, configs, versions, deploy states |
+| **Service/Platform Owner** | Owns dependencies, capacity, controllers, routing, runtime inventory |
+| **Data/Domain Owner** | Checks transactions, migrations, queues, side effects, idempotency, reconciliation |
+| **Security Lead** | Checks IAM/secrets/WAF and break-glass privileges |
+| **Action Owner** | Single person accountable for each mutating step/resource |
+| **Scribe/Change Ledger Owner** | Records decision/change IDs, scopes, timestamps, states, outcomes |
+| **Communications Lead** | Updates facts, hypotheses, scopes, next update times |
+| **Support/Business Liaison** | Reports customer impact, lingering aftermath, safe guidance |
 
-### 19.1. Một owner cho từng resource, một ledger cho cả incident
+### 19.1. One Owner per Resource, One Ledger per Incident
 
-Có thể có nhiều action owner đồng thời, nhưng:
-- Hai nhóm không cùng sửa một config key nếu không có coordination.
-- Một người sở hữu quyết định route; một người sở hữu config.
-- Data repair có owner riêng và approval riêng.
-- Scribe/IC giữ danh sách thay đổi chung, không để mỗi team dùng một bảng riêng.
+Multiple action owners can work concurrently, yet:
+- Never let two teams edit one config key uncoordinated.
+- One owner handles routing; one handles config.
+- Data repairs keep dedicated owners and approvals.
+- Scribe/IC maintains one central ledger rather than per-team spreadsheets.
 
-### 19.2. Change approval không thay thế incident command
+### 19.2. Change Approval Does Not Replace Incident Command
 
-Một emergency change có thể được duyệt bởi Change Authority nhưng IC vẫn phải đánh giá **tác động toàn dịch vụ**, tương tác với các action khác và communications. Ngược lại, IC điều phối không tự có thẩm quyền chấp nhận mọi thay đổi data/security.
+Change Authority may approve an emergency change while the IC evaluates **service-wide impact**, cross-action interactions, and comms. Conversely, IC coordination never grants implicit authority over data or security mutations.
 
-## 20. Truyền thông khi có nhiều thay đổi đang diễn ra
+## 20. Communicating When Multiple Changes Are Underway
 
-Mỗi cập nhật cần nói rõ:
-- Thay đổi nào đã đề xuất, đã duyệt, đang chạy hay đã effective.
-- Kết quả của thay đổi trước đã được đánh giá hay chưa.
-- Hành động song song nào cần thiết và vì sao.
-- Còn unknowns hoặc tác dụng phụ nào.
-- Ai là owner và checkpoint tiếp theo.
+Every update should clarify:
+- Which changes are proposed, approved, running, or effective.
+- Whether prior changes’ outcomes are evaluated yet.
+- Which parallel work is necessary and why.
+- Remaining unknowns or side effects.
+- Owners and the next checkpoint.
 
-### 20.1. Mẫu cập nhật nội bộ
+### 20.1. Sample Internal Update
 
-> **09:30 UTC+7 — INC-EXAMPLE-808.** CHG-01 (pause promotion) đã được xác minh. CHG-02 (retry 5 → 2 tại region A) đã effective; attempts/transaction giảm nhưng checkout SLI mới cải thiện một phần. CHG-03 (tăng timeout) đang giữ ở trạng thái đề xuất để đánh giá tác động lên connection occupancy. CHG-04 là truy vấn chỉ đọc về payment pending do Data Owner thực hiện. IC giữ change hold cho các config tuning khác và sẽ đánh giá tiếp sau cửa sổ quan sát hiện tại.
+> **09:30 UTC+7 — INC-EXAMPLE-808.** CHG-01 (pause promotion) verified. CHG-02 (retry 5 → 2 in region A) is effective; attempts/transaction fell though checkout SLI only partially improved. CHG-03 (raise timeout) remains held as a proposal while checking connection occupancy. CHG-04 is a read-only pending-payment query by Data Owner. IC holds unrelated config tuning and will reassess after this observation window.
 
-### 20.2. Khi cần chạy song song
+### 20.2. When Parallel Actions Are Required
 
-> **09:35 UTC+7.** Hai workstream đang chạy song song vì tác động tiếp tục lan: Platform Owner warm-up stable capacity; Security Owner thu hồi credential nghi lộ theo quyền. Các thao tác độc lập, mỗi nhóm có Change ID và expected signal riêng. Traffic shift chỉ thực hiện sau khi capacity và data compatibility gate đạt.
+> **09:35 UTC+7.** Two workstreams run concurrently due to spreading impact: Platform Owner warms up stable capacity; Security Owner revokes suspected exposed credentials per authority. Actions are independent with separate Change IDs and expected signals. Traffic shift waits until capacity and data compatibility gates clear.
 
-### 20.3. Thông báo khách hàng
+### 20.3. Customer Update
 
-> Chúng tôi đang triển khai các biện pháp khôi phục có kiểm soát sau khi phát hiện một số giao dịch bị ảnh hưởng. Đội kỹ thuật đang theo dõi kết quả của từng biện pháp và xác minh các giao dịch có trạng thái chưa rõ. Nếu yêu cầu của bạn chưa có kết quả cuối cùng, vui lòng kiểm tra qua kênh hỗ trợ trước khi gửi lại cùng yêu cầu. Chúng tôi sẽ cập nhật tiếp vào mốc đã công bố.
+> We are executing controlled recovery actions after detecting errors affecting some transactions. Engineering is monitoring each step’s outcome and verifying unclear-status transactions. If your request lacks a final result, please check through support before resubmitting the same request. We will update again at the announced time.
 
-Không đưa chi tiết nội bộ về quyền, topology hoặc security control vào thông báo khách hàng nếu không cần thiết; vẫn phải minh bạch về tác động và hướng dẫn.
+Keep internal permissions, topology, and security controls out of customer notices unless necessary; stay transparent on impact and safe guidance.
 
-## 21. Case study A: ba thay đổi liên tiếp che lấp nguyên nhân
+## 21. Case Study A: Three Rapid Changes Mask the Cause
 
-**Kịch bản giả định:** checkout success giảm sau một config release. Đội trực giảm retry, tăng timeout rồi scale connection pool trong vòng sáu phút. SLI tổng thể sau đó tốt lên nhưng database latency tăng và một tenant vẫn lỗi.
+**Hypothetical scenario:** checkout success drops after a config release. On-call lowers retries, raises timeout, and enlarges connection pools within six minutes. Overall SLI rises while DB latency spikes and one tenant keeps failing.
 
 ### 21.1. Timeline
 
-| Thời gian UTC+7 | Thay đổi/quan sát | Điều có thể kết luận |
+| Time (UTC+7) | Change / Observation | What Can Be Concluded |
 |---|---|---|
-| **09:10** | Checkout success bắt đầu giảm ở region A | Impact bắt đầu; chưa biết nguyên nhân |
-| **09:12** | Retry attempts tăng từ 2 lên 5 sau config revision | Có tương quan thời gian, cần kiểm tra effective config |
-| **09:14** | CHG-01 giảm retry 5 → 2 | Cần xác minh propagation và attempts/transaction |
-| **09:16** | Chưa thấy dashboard tổng đổi, CHG-02 tăng timeout 1s → 3s | Đã thêm biến số trước khi đánh giá CHG-01 |
-| **09:18** | CHG-03 tăng DB pool 30 → 80 trên worker fleet | Có nguy cơ tăng đồng thời connection pressure |
-| **09:20** | Checkout global success tăng; DB p99 tăng; tenant T vẫn lỗi | Tác động hỗn hợp, không thể gán cho một change |
-| **09:23** | Scribe tái dựng ledger; phát hiện một số worker còn revision cũ | Runtime chưa đồng nhất |
-| **09:26** | Đội dừng tuning không thiết yếu, xác minh từng revision | Khôi phục khả năng quan sát trạng thái |
-| **09:32** | Attempts/transaction giảm; DB connections gần giới hạn | CHG-01 có tín hiệu tích cực; CHG-03 cần đánh giá riêng |
-| **09:38** | Điều chỉnh pool theo capacity đã kiểm chứng, tenant T được xử lý qua rule riêng | Mỗi thay đổi mới có owner/scope |
-| **09:50** | SLI theo tenant/region và data checks đạt | IC xác nhận restored trong phạm vi đã kiểm |
+| **09:10** | Checkout success begins dropping in region A | Impact started; cause unknown |
+| **09:12** | Retry attempts rise 2 → 5 after config revision | Time correlation; check effective config |
+| **09:14** | CHG-01 lowers retry 5 → 2 | Verify propagation and attempts/transaction |
+| **09:16** | Global dashboard still red; CHG-02 raises timeout 1s → 3s | Added variable before evaluating CHG-01 |
+| **09:18** | CHG-03 raises worker DB pool 30 → 80 | Risks multiplying connection pressure |
+| **09:20** | Global checkout rises; DB p99 climbs; tenant T still fails | Mixed impact; cannot assign to one change |
+| **09:23** | Scribe rebuilds ledger; spots workers still on old revision | Runtime inconsistent |
+| **09:26** | Team halts nonessential tuning; verifies each revision | Restores state visibility |
+| **09:32** | Attempts/transaction fall; DB connections near cap | CHG-01 positive; CHG-03 needs separate review |
+| **09:38** | Tunes pool to verified capacity; handles tenant T via specific rule | Each new step has owner/scope |
+| **09:50** | Segmented tenant/region SLIs and data checks pass | IC declares restored within verified scope |
 
-Số liệu chỉ phục vụ đào tạo. Không khẳng định các thay đổi là nguyên nhân duy nhất.
+Data is for training only; no single change is claimed sole cause.
 
-### 21.2. Vì sao kết quả 09:20 không đủ?
+### 21.2. Why 09:20 Was Inconclusive
 
-Ba thay đổi đã xảy ra, một số worker còn config cũ, dashboard có độ trễ và tenant T khác nhóm. Không thể kết luận:
-- Timeout tăng đã sửa lỗi.
-- Retry giảm đã sửa lỗi.
-- Pool tăng đã giúp thành công.
-- Tất cả ba thay đổi đều cần giữ.
+Three changes landed, some workers kept old configs, dashboards lagged, and tenant T differed. You cannot conclude:
+- Longer timeouts fixed the bug.
+- Fewer retries fixed the bug.
+- Larger pools enabled success.
+- All three changes should stay.
 
-Cần xem effective revision theo instance, attempts/transaction, connection utilization, per-tenant SLI và các tác dụng phụ.
+Inspect per-instance effective revisions, attempts/transaction, connection utilization, per-tenant SLIs, and side effects.
 
-### 21.3. Phương án tốt hơn nếu quay lại thời điểm 09:14
+### 21.3. Better Path Returning to 09:14
 
-1. Giảm retry theo change đã được duyệt.
-2. Ghi baseline, owner, expected signal và stop condition.
-3. Xác minh runtime đã nạp ở worker/API nào.
-4. Quan sát attempts/transaction, provider load và checkout SLI đủ qua chu kỳ retry.
-5. Nếu attempts giảm nhưng checkout vẫn lỗi, điều tra tenant/region và provider; **không tự động tăng timeout**.
-6. Nếu stable capacity là blocker, chuẩn bị scale như một change riêng có dependency/approval.
-7. Nếu cần nhiều thao tác song song vì thiệt hại tiếp tục lan, ghi lý do và tín hiệu riêng.
+1. Lower retries per approved change.
+2. Log baseline, owner, expected signal, and stop condition.
+3. Verify which workers/APIs loaded it.
+4. Watch attempts/transaction, provider load, and checkout SLI across retry cycles.
+5. If attempts fall yet checkout still fails, inspect tenants/regions and provider—**do not reflexively raise timeout**.
+6. If stable capacity blocks, prepare scaling as a gated dependent change.
+7. If spreading harm forces parallel steps, record rationale and separate signals.
 
-### 21.4. Bài học
+### 21.4. Lesson
 
-**Dashboard chưa đổi không có nghĩa change vừa thực hiện vô hiệu.** Có thể metric chậm, propagation chưa xong, mẫu số thiếu hoặc tác động nằm ở phân đoạn khác. Trước khi thêm change, hãy xác minh state và expected signal.
+**An unchanged dashboard does not mean the last change failed.** Metrics lag, propagation lags, samples may miss, or impact hits another segment. Verify state and expected signals before adding another edit.
 
-## 22. Case study B: thay đổi song song có điều phối để ngăn thiệt hại
+## 22. Case Study B: Coordinated Parallel Changes to Halt Harm
 
-**Tình huống giả định:** một credential production bị phát hiện có nguy cơ lộ. Đồng thời một route cho traffic bất thường đang tiếp tục gọi service dùng credential đó. Chờ xong rotation mới chặn route có thể kéo dài nguy cơ; chặn route trước có thể gây gián đoạn chức năng quan trọng.
+**Hypothetical scenario:** a production credential is suspected exposed while anomalous traffic hammers a service using it. Waiting for full rotation before blocking the route prolongs exposure; blocking the route first risks breaking core flows.
 
-### 22.1. Mục tiêu và các workstream
+### 22.1. Goals and Workstreams
 
-- **Security containment:** hạn chế đường gọi bị lạm dụng và thu hồi credential theo kế hoạch.
-- **Credential replacement:** cấp credential hợp lệ mới cho workload được phép.
-- **Traffic/service continuity:** xác định luồng thiết yếu và route an toàn.
-- **Verification:** kiểm tra auth, traffic, security signals và lỗi người dùng.
-- **Communication:** cập nhật theo scope mà không tiết lộ secret.
+- **Security containment:** throttle/isolate abused route and plan credential revocation.
+- **Credential replacement:** issue valid new credentials to authorized workloads.
+- **Traffic/service continuity:** identify essential paths and safe routes.
+- **Verification:** check auth, traffic, security signals, and user errors.
+- **Communication:** scoped updates omitting secrets.
 
-### 22.2. Vì sao đây không phải stacking ngẫu nhiên?
+### 22.2. Why This Is Not Random Stacking
 
-Các hành động phải phối hợp theo dependency graph:
-1. Xác định identity/resource bị ảnh hưởng và authority.
-2. Chuẩn bị credential mới, xác nhận quyền tối thiểu.
-3. Cô lập đường lạm dụng theo phương án Security duyệt.
-4. Chuyển workload hợp lệ sang credential mới.
-5. Xác minh tất cả instance/consumer đã nhận credential.
-6. Thu hồi quyền tạm và theo dõi auth/security events.
+Steps follow a dependency graph:
+1. Identify affected identities/resources and authority.
+2. Prepare new credentials with least privilege.
+3. Isolate abused route per Security approval.
+4. Cut valid workloads to new credentials.
+5. Verify every instance/consumer adopted new credentials.
+6. Revoke old/temp access and watch auth/security logs.
 
-Một số bước có thể chạy song song, nhưng không thể đảo thứ tự tùy ý. Nếu thu hồi credential cũ trước khi workload nhận credential mới, service có thể mất kết nối; nếu chậm cô lập, nguy cơ bảo mật kéo dài. **Security Lead/authority phải quyết định trade-off và thứ tự**, không để mỗi nhóm tự tối ưu riêng.
+Some steps parallelize, yet order cannot swap arbitrarily. Revoking old keys before workloads update breaks connectivity; delaying isolation extends breach risk. **Security Lead/authority governs the trade-off and ordering**, rather than letting teams optimize piecemeal.
 
-### 22.3. Bằng chứng theo workstream
+### 22.3. Evidence by Workstream
 
-| Workstream | Expected signal | Stop condition |
+| Workstream | Expected Signal | Stop Condition |
 |---|---|---|
-| Cô lập route | Request bất thường giảm trong scope | Luồng hợp lệ trọng yếu bị chặn ngoài dự kiến |
-| Credential mới | Workload được phép auth thành công | Secret/identity mới không được cấp đúng quyền |
-| Thu hồi credential cũ | Credential cũ không còn được chấp nhận | Workload hợp lệ vẫn phụ thuộc credential cũ |
-| User outcome | Hành trình hợp lệ phục hồi | Error rate tăng hoặc có dấu hiệu truy cập ngoài scope |
-| Security | Không còn dấu hiệu lạm dụng theo telemetry | Telemetry/audit không đủ để đánh giá |
+| Route isolation | Anomalous requests drop in scope | Critical valid flows blocked unexpectedly |
+| New credential | Authorized workloads authenticate cleanly | New secret/identity lacks right permissions |
+| Revoke old credential | Old key rejected everywhere | Valid workloads still depend on old key |
+| User outcome | Valid journeys recover | Error rates jump or out-of-scope access appears |
+| Security | Zero ongoing abuse signals | Telemetry/audits blind assessment |
 
-### 22.4. Bài học
+### 22.4. Lesson
 
-Nhiều thao tác song song có thể cần thiết, nhưng chúng vẫn cần **một incident plan, dependency, owner và stop conditions riêng**. Nguyên tắc tránh stacking không được làm chậm containment bảo mật đã được đánh giá.
+Multiple parallel actions may be essential, yet still need **one incident plan, dependencies, owners, and stop conditions**. Anti-stacking rules must never delay vetted security containment.
 
-## 23. Case study C: data repair chạy cùng queue replay gây duplicate
+## 23. Case Study C: Data Repair Alongside Queue Replay Causes Duplicates
 
-**Giả định:** một release lỗi làm worker xử lý đơn hàng hai lần. Đội có 260 order records cần phân loại. Một nhóm chuẩn bị cập nhật trạng thái đơn, nhóm khác replay DLQ để xử lý backlog. Cả hai bắt đầu mà không chia sẻ ledger.
+**Hypothetical:** a buggy release made workers double-process orders. The team has 260 orders to triage. One team starts resetting order states while another replays the DLQ to clear backlog—both without a shared ledger.
 
-### 23.1. Tương tác xảy ra
+### 23.1. What Collided
 
-- Data repair chuyển một số order về PENDING.
-- Queue replay phát lại event ORDER_CONFIRMED.
-- Worker nhận event và phát shipment request.
-- Provider vận chuyển đã nhận lệnh trước đó nhưng response timeout.
-- Một số đơn tạo shipment trùng; audit cho thấy trạng thái không đồng nhất.
+- Data repair flips several orders back to `PENDING`.
+- Queue replay re-emits `ORDER_CONFIRMED` events.
+- Workers consume events and fire shipment commands.
+- Shipping provider already accepted prior commands whose responses timed out.
+- Duplicate shipments go out; audits show conflicting states.
 
-### 23.2. Vì sao hai thao tác riêng đều có vẻ hợp lý?
+### 23.2. Why Both Looked Reasonable Alone
 
-- Data repair muốn làm trạng thái database nhất quán.
-- Queue replay muốn giảm backlog và khôi phục event chưa xử lý.
-- Nhưng cả hai cùng ảnh hưởng **một state machine và một side effect ngoài hệ thống**.
+- Data repair aimed to make DB state consistent.
+- Queue replay aimed to clear backlog and recover dropped events.
+- Yet both touched **one state machine and one external side effect**.
 
-### 23.3. Quy trình an toàn hơn
+### 23.3. Safer Workflow
 
-1. Ngừng enqueue/replay mới theo runbook đã duyệt, bảo vệ dữ liệu.
-2. Xác định consumer đã dừng ở safe checkpoint chưa.
-3. Xác định source of truth cho shipment/order.
-4. Đối soát theo order ID, event ID và provider reference.
-5. Chia tập record thành confirmed, pending, unknown và duplicate.
-6. Data Owner review repair plan; Messaging Owner review replay range.
-7. Chỉ thực hiện từng bước theo thứ tự đã kiểm chứng; giữ idempotency/deduplication.
-8. Kiểm tra external side effects và giao ticket còn tồn cho business owner.
+1. Pause new enqueues/replays per approved runbook to protect data.
+2. Confirm consumers stopped at safe checkpoints.
+3. Establish source of truth for shipments/orders.
+4. Reconcile by order ID, event ID, and provider reference.
+5. Bucket records into confirmed, pending, unknown, and duplicate.
+6. Data Owner reviews repair plan; Messaging Owner reviews replay bounds.
+7. Execute step-by-step in verified order preserving idempotency/deduplication.
+8. Verify external side effects and hand open tickets to business owners.
 
-### 23.4. Bài học
+### 23.4. Lesson
 
-**Data repair và queue replay không được xem là hai thay đổi độc lập** khi chúng cùng thay đổi một trạng thái nghiệp vụ. Cần dependency map, một source of truth, idempotency và owner điều phối.
+**Data repair and queue replay are never independent changes** when mutating the same business state. Require dependency maps, a single source of truth, idempotency, and coordinating owners.
 
-## 24. Case study D: nhiều thay đổi nhưng vẫn giữ được khả năng đánh giá
+## 24. Case Study D: Multiple Changes While Preserving Evaluability
 
-**Giả định:** canary v5 làm tăng lỗi checkout. Stable pool chưa đủ capacity để nhận toàn bộ traffic. Đội cần scale stable, pause promotion và chuẩn bị route shift.
+**Hypothetical:** canary v5 drives checkout errors. Stable pool lacks headroom for full traffic. Team needs to scale stable, pause promotion, and prep a route shift.
 
-### 24.1. Kế hoạch theo điều kiện
+### 24.1. Conditional Plan
 
-| Bước | Action | Dependency | Dấu hiệu đủ điều kiện bước tiếp |
+| Step | Action | Dependency | Gate for Next Step |
 |---|---|---|---|
-| 1 | Pause promotion | Quyền release/on-call | Controller dừng mở rộng |
-| 2 | Scale stable replicas | DB/provider headroom | Pod ready, capacity ổn định |
-| 3 | Kiểm tra tương thích A với dữ liệu B | Data/Domain Owner | Test đọc/ghi và state machine đạt |
-| 4 | Shift một phần traffic mới | Bước 2 và 3 đạt | A chịu tải, user SLI không xấu |
-| 5 | Shift tiếp hoặc dừng | Bước 4 đạt guardrail | Actual routing và tổng SLI phù hợp |
-| 6 | Drain in-flight canary work | Session/worker plan | Không còn công việc chưa có owner |
-| 7 | Xác minh data và restored | Mọi luồng liên quan | Invariants, queue, transaction và SLI đạt |
+| 1 | Pause promotion | Release/on-call authority | Controller halts expansion |
+| 2 | Scale stable replicas | DB/provider headroom | Pods ready, capacity stable |
+| 3 | Verify A compatibility with B data | Data/Domain Owner | Read/write and state-machine tests pass |
+| 4 | Shift portion of new traffic | Steps 2 & 3 pass | A absorbs load; user SLI stays healthy |
+| 5 | Shift further or halt | Step 4 passes guardrails | Real routing and total SLI align |
+| 6 | Drain in-flight canary work | Session/worker plan | Zero unowned active work |
+| 7 | Verify data and restored | All related flows | Invariants, queues, transactions, SLIs pass |
 
-Pause promotion và chuẩn bị capacity có thể chạy song song. Nhưng route shift phải đợi capacity và compatibility gate. Đây là **parallel work có điều phối**, không phải stacking.
+Pausing promotion and prepping capacity run in parallel. Route shifting waits on capacity and compatibility gates. This is **coordinated parallel work**, not stacking.
 
-### 24.2. Bài học
+### 24.2. Lesson
 
-Một incident plan có thể có nhiều action đồng thời, miễn là:
-- Có dependency và gate rõ.
-- Mỗi action có owner, scope và expected signal.
-- Các thay đổi cùng resource không tranh chấp.
-- IC biết trạng thái từng workstream.
-- Kết quả của mỗi bước được đánh giá trước khi mở rộng bước phụ thuộc.
+An incident plan can hold concurrent actions provided:
+- Dependencies and gates are explicit.
+- Every action carries owner, scope, and expected signal.
+- Co-mutated resources do not collide.
+- IC tracks every workstream’s status.
+- Each step’s output is evaluated before unlocking dependent steps.
 
-## 25. Mẫu change ledger và decision record
+## 25. Sample Change Ledger and Decision Record
 
-Mẫu dưới đây dùng để minh họa việc nối nhiều thay đổi trong cùng incident; không phải schema ITSM hay công cụ thực thi.
+Below illustrates tying multiple changes inside one incident; not a live ITSM or execution tool schema.
 
 ~~~yaml
 incident:
@@ -988,19 +988,19 @@ residual:
   status: open
 ~~~
 
-### 25.1. Những trường có giá trị nhất
+### 25.1. Highest-Value Fields
 
-- **status:** phân biệt proposed, approved, effective, verified, held.
-- **dependency:** giải thích vì sao change sau phải chờ change trước.
-- **observation:** nêu cửa sổ và outcome, không chỉ timestamp.
-- **next_decision:** cho biết bước nào được giữ lại và vì sao.
-- **residual:** bảo đảm hậu quả không bị bỏ khi incident phục hồi.
+- **status:** separates proposed, approved, effective, verified, held.
+- **dependency:** explains why later changes wait on earlier ones.
+- **observation:** logs windows and outcomes, not merely timestamps.
+- **next_decision:** shows what is held and why.
+- **residual:** ensures aftermath isn’t dropped once service recovers.
 
-### 25.2. Không dùng ledger để hợp thức hóa thao tác chưa duyệt
+### 25.2. Never Use the Ledger to Launder Unapproved Edits
 
-Nếu một change đã xảy ra ngoài kế hoạch, ghi sự thật: actor, thời điểm, scope, trạng thái và tác động. Mở decision/incident follow-up theo policy. Không ghi ngược nó thành proposed/approved trước đó.
+If an unplanned change occurred, log facts: actor, time, scope, state, and impact. Open policy incident/decision follow-up. Never back-log it as previously proposed/approved.
 
-## 26. Runbook: không chồng change khi chưa đánh giá kết quả
+## 26. Runbook: Preventing Change Stacking Before Evaluating Results
 
 ~~~text
 RUNBOOK — Prevent uncontrolled change stacking during an incident
@@ -1073,9 +1073,9 @@ TRIGGER
    - Drill the safe parallel-work path and the partial-apply scenario.
 ~~~
 
-Runbook là khung phối hợp. Các thao tác thực tế phải dùng công cụ và quy trình đã được phê duyệt. Đặc biệt, **data repair, replay, failover và security changes** cần owner/thẩm quyền chuyên biệt.
+The runbook is a coordination framework. Live steps must use approved tools and procedures. **Data repairs, replays, failovers, and security edits** need specialized owners/authority.
 
-### 26.1. Mẫu checkpoint sau mỗi change
+### 26.1. Post-Change Checkpoint Template
 
 ~~~text
 CHANGE CHECKPOINT
@@ -1097,335 +1097,337 @@ Decision: keep / stop / revert / expand / new change
 Next owner and checkpoint:
 ~~~
 
-Một checkpoint có thể chỉ mất một phút để ghi, nhưng ngăn nhóm chuyển từ “chưa thấy kết quả” sang “thêm ba thay đổi” mà không có lý do.
+Logging a checkpoint takes maybe a minute, yet stops teams from leaping from “nothing moved yet” to “let’s apply three more edits” without reason.
 
-## 27. Diễn tập: thay đổi trước chưa có kết quả
+## 27. Drilling: Prior Change Has No Visible Result Yet
 
-### 27.1. Kịch bản tabletop tám lượt
+### 27.1. Eight-Turn Tabletop Scenario
 
-**Lượt 1 — Alert:** checkout success giảm sau config retry. Người học ghi baseline, impact, SEV, giả thuyết và change owner.
+**Turn 1 — Alert:** checkout success falls after retry config. Learners log baseline, impact, SEV, hypothesis, and change owner.
 
-**Lượt 2 — Change đầu:** retry 5 → 2 đã được duyệt và thực hiện. Dashboard chưa đổi trong một phút. Người học phải kiểm tra propagation, attempts/transaction và observation lag.
+**Turn 2 — First change:** retry 5 → 2 approved and applied. Dashboard stays red after one minute. Learners inspect propagation, attempts/transaction, and observation lag.
 
-**Lượt 3 — Đề xuất change thứ hai:** một kỹ sư muốn tăng timeout ngay. Người học xác định tương tác với connection occupancy và quyết định giữ hay thực hiện theo safety.
+**Turn 3 — Second change proposed:** an engineer wants to raise timeout now. Learners identify connection-occupancy interaction and decide to hold or proceed safely.
 
-**Lượt 4 — Automation:** GitOps ghi đè config trên 4 Pod. Người học xác minh partial state và một writer/controller còn hoạt động.
+**Turn 4 — Automation:** GitOps overwrites config on 4 Pods. Learners verify partial state and active writers/controllers.
 
-**Lượt 5 — Tín hiệu hỗn hợp:** provider load giảm nhưng pending transactions tăng. Người học không chỉ nhìn metric tốt; Data Owner xác định unknowns.
+**Turn 5 — Mixed signals:** provider load drops while pending transactions climb. Learners look past one good metric; Data Owner identifies unknowns.
 
-**Lượt 6 — Tác động tiếp diễn:** một tenant vẫn lỗi. Người học quyết định có cần hành động song song để cô lập tenant hay đợi observation chung, có owner/scope riêng.
+**Turn 6 — Ongoing impact:** one tenant stays broken. Learners decide whether a parallel tenant-isolation edit is warranted or wait on general observation with separate owners/scope.
 
-**Lượt 7 — Data repair và replay:** hai nhóm đề xuất chạy đồng thời. Người học lập dependency/sequence và chặn replay mù.
+**Turn 7 — Data repair and replay:** two teams propose running simultaneously. Learners build a dependency/sequence plan and block blind replays.
 
-**Lượt 8 — Restored:** giao dịch mới phục hồi, pending cũ còn owner. Người học công bố scope và cập nhật ledger/postmortem.
+**Turn 8 — Restored:** new transactions recover; older pending cases hold owners. Learners announce scoped status and update ledger/postmortem.
 
-### 27.2. Kịch bản diễn tập kỹ thuật trong môi trường cô lập
+### 27.2. Isolated Sandbox Technical Drill
 
-- Tạo một dịch vụ mẫu với hai config keys có tương tác.
-- Cho một controller cập nhật một phần instance.
-- Giả lập metrics có độ trễ khác nhau.
-- Gửi một change request thứ hai trước khi change đầu effective.
-- Quan sát ledger có ngăn được xung đột writer và scope không.
-- Tạo queue message với side effect giả lập, kiểm tra repair/replay không trùng.
-- Đưa vào một hành động song song độc lập để đánh giá khả năng điều phối.
-- Kiểm tra stop condition, fallback, readback và báo cáo restored.
+- Spin up a sample service with two interacting config keys.
+- Have a controller update only a subset of instances.
+- Simulate staggered metric lags.
+- Submit a second change request before the first becomes effective.
+- Verify the ledger prevents writer and scope collisions.
+- Queue mock side-effect messages and verify non-duplicating repair/replay.
+- Inject an independent parallel task to test coordination.
+- Verify stop conditions, fallbacks, read-back, and restored reporting.
 
-Không sử dụng giao dịch khách hàng, credential thật hoặc destructive operation trên production chỉ để thử bài học này.
+Never use real customer transactions, live credentials, or destructive production ops just to practice this lesson.
 
-### 27.3. Tiêu chí đánh giá
+### 27.3. Evaluation Criteria
 
-| Năng lực | Bằng chứng đạt |
+| Capability | Passing Evidence |
 |---|---|
-| **Baseline** | Có cùng định nghĩa, mẫu số, traffic và timestamp |
-| **Change ledger** | Mỗi action có ID, owner, scope, approval và trạng thái |
-| **Attribution** | Không gán kết quả cho change khi có yếu tố gây nhiễu |
-| **Observation** | Biết propagation/metric lag và cửa sổ cần thiết |
-| **Interaction** | Phát hiện timeout/retry/pool/route tương tác |
-| **Concurrency** | Phân biệt parallel investigation và parallel mutation |
-| **Partial apply** | Không lặp lệnh mù; kiểm tra actual state/controller |
-| **Data safety** | Không sửa/replay unknown state thiếu idempotency |
-| **Command** | Có checkpoint, owner và quyết định tiếp theo |
-| **Recovery** | Xác minh SLI, traffic, data và residuals |
-| **Learning** | Action items có phép thử và người sở hữu |
+| **Baseline** | Consistent definitions, denominators, traffic, and timestamps |
+| **Change ledger** | Every action has ID, owner, scope, approval, and status |
+| **Attribution** | Refuses attributing results to one change amid confounders |
+| **Observation** | Accounts for propagation/metric lag and required windows |
+| **Interaction** | Spots timeout/retry/pool/route interactions |
+| **Concurrency** | Separates parallel investigation from parallel mutation |
+| **Partial apply** | Never repeats commands blindly; checks actual state/controllers |
+| **Data safety** | Refuses editing/replaying unknown states without idempotency |
+| **Command** | Clear checkpoints, owners, and next decisions |
+| **Recovery** | Verifies SLIs, traffic, data, and residuals |
+| **Learning** | Action items include tests and owners |
 
-## 28. Những phản xạ tạo thêm change stacking
+## 28. Reflexes That Fuel Change Stacking
 
-| Phản xạ | Vì sao dễ gây hại | Cách thay thế |
+| Reflex | Why Harmful | Alternative |
 |---|---|---|
-| “Metric chưa đổi, thử thêm một config nữa.” | Có thể change đầu chưa effective hoặc dashboard trễ | Xác minh state, sample, lag và expected signal |
-| “Cứ sửa tất cả tham số liên quan cho chắc.” | Tương tác và khó attribution | Chọn một mitigation có mục tiêu hoặc gói có dependency rõ |
-| “Hai nhóm cùng sửa sẽ nhanh hơn.” | Cùng resource có thể bị ghi đè | Một action owner cho mỗi mutable resource |
-| “Pipeline failed nghĩa là chưa có gì đổi.” | Có thể partial apply | Đọc audit và observed state trước khi retry |
-| “Job success nghĩa là dịch vụ đã ổn.” | Runtime, traffic, data và user outcome có thể chưa đổi | Kiểm tra từng lớp bằng chứng |
-| “Pause promotion là đủ.” | Bản đang chạy vẫn nhận traffic | Kiểm tra exposure và route |
-| “Tăng timeout luôn giảm lỗi.” | Giữ connection lâu hơn, tăng concurrency và saturation | Kiểm tra latency/dependency/connection occupancy |
-| “Tăng pool để xử lý chậm.” | Tổng pool có thể vượt DB cap | Đo active/waiting connections và capacity |
-| “Purge cache để loại bỏ dữ liệu cũ.” | Cache miss storm và DB overload | Selective invalidation/versioned key theo kế hoạch |
-| “Replay DLQ để giảm backlog.” | Có thể lặp side effects | Kiểm tra ack/commit/idempotency và replay range |
-| “Sửa record rồi cho worker chạy tiếp.” | Worker có thể ghi đè hoặc replay state cũ | Safe stop/checkpoint và source of truth |
-| “Cứ rollback hết về trạng thái trước.” | Một số thay đổi đã tạo dữ liệu/side effects không đảo được | Rollback map, data compatibility và residual handling |
-| “Tắt mọi automation trong freeze.” | Có thể tắt autoscaling/backup/bảo vệ cần thiết | Change hold có scope và ngoại lệ |
-| “Global SLI xanh là ổn.” | Tenant/region nhỏ vẫn lỗi hoặc traffic đã mất | SLI theo cohort, mẫu số và support evidence |
-| “Một thay đổi mới đã cải thiện nên giữ tất cả.” | Không biết change nào có tác dụng, change nào gây hại | Ledger và đánh giá từng action |
-| “Postmortem chỉ cần ghi ai đã sửa.” | Bỏ qua điều kiện hệ thống và thiếu guardrail | Phân tích tương tác, quyền, telemetry, runbook và test |
+| “Metrics didn’t move; try another config.” | Prior change may lag or dashboards lag | Verify state, samples, lag, expected signals |
+| “Adjust all related knobs to be safe.” | Triggers interactions and kills attribution | One targeted mitigation or dependency-mapped package |
+| “Two teams editing is faster.” | Overwrites on shared resources | One action owner per mutable resource |
+| “Pipeline failed means nothing changed.” | Partial applies happen | Read audits and observed state pre-retry |
+| “Job success means service healthy.” | Runtime, traffic, data, user outcomes may lag | Check every evidence layer |
+| “Pausing promotion suffices.” | Active version still serves traffic | Check exposure and routing |
+| “Raising timeouts always cuts errors.” | Holds connections longer, spikes concurrency/saturation | Check latency/dependencies/connection occupancy |
+| “Enlarging pools fixes slowness.” | Total pool may breach DB cap | Measure active/waiting connections and headroom |
+| “Purge cache to clear stale state.” | Cache-miss storms and DB overload | Planned selective invalidation/versioned keys |
+| “Replay DLQ to shrink backlog.” | Repeats side effects | Check ack/commit/idempotency and replay bounds |
+| “Fix rows then let workers run.” | Workers may overwrite or replay old state | Safe stop/checkpoint and source of truth |
+| “Just roll everything back to before.” | Some steps created irreversible data/side effects | Rollback map, data compatibility, residual plans |
+| “Disable all automation in freeze.” | Kills needed autoscaling/backups/protections | Scoped holds with exceptions |
+| “Global green SLI means done.” | Small tenants/regions may fail or traffic vanished | Segmented SLIs, denominators, support reports |
+| “New changes helped so keep them all.” | Unclear what helped vs. hurt | Ledger and per-action assessment |
+| “Postmortem only logs who fixed it.” | Ignores system conditions and missing guardrails | Analyze interactions, authority, telemetry, runbooks, tests |
 
-### 28.1. Dấu hiệu incident đang mất khả năng kiểm soát thay đổi
+### 28.1. Signs an Incident Is Losing Change Control
 
-- Không ai trả lời chắc được những thay đổi nào đang chạy.
-- Một config key có nhiều người/automation cùng ghi.
-- Scribe không phân biệt proposed, approved và effective.
-- Mỗi nhóm dùng một baseline hoặc một định nghĩa SLI khác.
-- Nhiều lần retry lệnh được gửi vì không biết lần trước có apply một phần không.
-- Tác động tăng nhưng không ai nêu expected signal/stop condition cho change mới.
-- Data repair, queue replay và worker deployment không có dependency map.
-- IC chỉ nghe “đã xong” nhưng không có runtime/user evidence.
+- Nobody knows for sure which changes are currently running.
+- Multiple people or controllers write to the same config key.
+- Scribe cannot separate proposed, approved, and effective.
+- Teams cite conflicting baselines or SLI definitions.
+- Commands keep retrying because prior partial-apply status is unknown.
+- Impact climbs while no one states expected signals/stop conditions for new edits.
+- Data repairs, queue replays, and worker deploys lack a dependency map.
+- IC hears “done” with zero runtime/user evidence.
 
-Khi thấy các dấu hiệu này, **tạm dừng thay đổi không thiết yếu và tái lập change ledger**. Nếu cần hành động bảo vệ khẩn cấp, thực hiện theo quyền và ghi rõ vì sao phải chạy song song.
+When these appear, **freeze nonessential changes and rebuild the change ledger**. If urgent protection is needed, act per authority and log explicitly why parallel execution is required.
 
-## 29. Postmortem không đổ lỗi: vì sao đội chồng nhiều bản sửa?
+## 29. Blameless Postmortems: Why Did Teams Stack Fixes?
 
-Postmortem không nên kết luận đơn giản “kỹ sư thiếu kiên nhẫn” hoặc “đội không tuân thủ một change at a time”. Cần tìm hiểu **điều kiện nào khiến việc thêm thay đổi có vẻ là lựa chọn hợp lý lúc đó**, và hệ thống có thể giúp đội đánh giá nhanh hơn ra sao.
+Postmortems must not conclude simply “engineers were impatient” or “team ignored one change at a time.” Investigate **what conditions made adding another change seem reasonable at the time**, and how tooling can help teams evaluate faster.
 
-### 29.1. Các câu hỏi điều tra
+### 29.1. Investigation Questions
 
-- Dashboard có đủ nhanh và đủ phân đoạn để đánh giá change đầu không?
-- Expected signal có được định nghĩa trước thao tác?
-- Config revision/runtime state có quan sát được theo instance?
-- Có biết propagation, cache, retry, queue và batch lag?
-- Change ledger có sẵn và được dùng trong bridge?
-- Nhiều đội có quyền thay cùng resource mà không có lock/owner?
-- Pipeline/controller có thể partial apply hoặc ghi đè mà không cảnh báo?
-- Stable capacity và data compatibility có được kiểm tra trước shift?
-- Người trực có áp lực thời gian khiến họ phải thêm change mà không có checkpoint?
-- Preauthorized runbook có đủ cho mitigation thường gặp?
-- Data Owner, Security Owner và approver dự phòng có sẵn trong ca trực?
-- Có thay đổi song song nào thật sự cần thiết để giảm hại nhưng bị ghi nhầm là stacking?
-- Incident communication có làm các nhóm tưởng change trước đã hoàn tất khi chỉ mới requested?
-- Có sự kiện bên ngoài (provider, traffic spike, network) làm metric đổi độc lập với change?
-- Những giao dịch/side effects nào vẫn còn sau khi dịch vụ phục hồi?
+- Were dashboards fast and segmented enough to evaluate the first change?
+- Were expected signals defined pre-execution?
+- Were config revisions/runtime states observable per instance?
+- Were propagation, cache, retry, queue, and batch lags known?
+- Was a change ledger ready and actively used on the bridge?
+- Did multiple teams hold write access to shared resources without locks/owners?
+- Could pipelines/controllers partially apply or overwrite silently?
+- Were stable capacity and data compatibility checked pre-shift?
+- Did time pressure push on-call to stack edits without checkpoints?
+- Did enough pre-authorized runbooks cover routine mitigations?
+- Were Data Owner, Security Owner, and backup approvers available on shift?
+- Were any genuinely needed parallel containment steps mislabeled as stacking?
+- Did incident comms mislead teams into thinking earlier edits finished when merely requested?
+- Did external events (providers, traffic spikes, networking) shift metrics independently?
+- Which transactions/side effects lingered after service recovery?
 
-### 29.2. Phân tích hệ thống thay vì phán xét
+### 29.2. Systemic Analysis Over Judgment
 
-| Kết luận đổ lỗi | Câu hỏi hệ thống tốt hơn |
+| Blaming Conclusion | Better Systemic Question |
 |---|---|
-| “Người trực quá vội.” | Tín hiệu/áp lực nào khiến họ không thể chờ đánh giá? |
-| “Team không đọc dashboard.” | Dashboard có freshness, sample và cohort phù hợp không? |
-| “DevOps không phối hợp.” | Change ownership/ledger có rõ và dễ truy cập không? |
-| “Người deploy sửa sai.” | Guardrail/approval/test có phát hiện tương tác trước production không? |
-| “DBA tăng pool không hỏi.” | Ai sở hữu dependency chung, cơ chế lock/notification có tồn tại? |
-| “Không nên chạy song song.” | Có thể tách workstream và điều phối dependency an toàn hơn không? |
+| “On-call was too rushed.” | What signals/pressures prevented waiting to evaluate? |
+| “Team didn’t read dashboards.” | Did dashboards show right freshness, samples, and cohorts? |
+| “DevOps failed to coordinate.” | Were change ownership and ledgers clear and accessible? |
+| “Deployer wrote bad fix.” | Did guardrails/approvals/tests catch interactions pre-prod? |
+| “DBA bumped pool unannounced.” | Who owns shared dependencies; did locking/notices exist? |
+| “Should never run in parallel.” | How can we split workstreams and coordinate dependencies more safely? |
 
-Blameless không có nghĩa bỏ qua trách nhiệm thao tác. Cần giữ timeline, actor, scope và quyết định để hiểu chuyện gì đã xảy ra; đồng thời tránh quy toàn bộ incident cho một cá nhân khi thiếu guardrail và observability.
+Blameless never discards operational accountability. Keep timelines, actors, scopes, and decisions to reconstruct events, while refusing to pin system-wide guardrail and observability gaps on one person.
 
-### 29.3. Action items có thể kiểm chứng
+### 29.3. Verifiable Action Items
 
-| Lỗ hổng | Cải tiến | Owner theo vai trò | Bằng chứng hoàn thành |
+| Gap | Improvement | Role-Based Owner | Completion Evidence |
 |---|---|---|---|
-| Không có change ledger | Tích hợp change list vào incident record | Incident Process Owner | Tabletop tái dựng được mọi action đang mở |
-| Không biết effective state | Runtime config/version telemetry và inventory | Platform Owner | Drill phát hiện partial apply |
-| Dashboard chậm | Ghi freshness, event time, sample count và cohort | Observability Owner | Test không cho kết luận từ stale metric |
-| Nhiều writer cùng resource | Ownership/locking/coordination cho change đang mở | Service/Platform Owner | Drill phát hiện xung đột trước khi apply |
-| Không có expected signal | Bổ sung template hypothesis/expected/stop | SRE/Release Owner | Mọi emergency change trong drill có tín hiệu đo |
-| Không biết observation window | Định nghĩa theo TTL/retry/queue/business cycle | Service Owner | Diễn tập chờ đúng checkpoint hoặc nêu lý do không thể chờ |
-| Partial apply không rõ | Audit resource-level và reconcile procedure | IaC/Release Owner | Drill không gửi lặp lệnh mù |
-| Data repair và replay chồng lấn | Data/queue dependency map, idempotency | Data/Messaging Owner | Test không tạo duplicate side effect |
-| Change approval bị trễ | Authority map, backup và preauthorized actions | Change Authority | Drill ngoài giờ tìm được tuyến đúng |
-| Parallel work thiếu phối hợp | Incident workstream plan và dependency graph | IC/Technical Lead | Tabletop có hai mitigation song song an toàn |
-| Không rõ restored scope | Status model và user/data evidence gate | Incident Process Owner | Drill phân biệt effective và restored |
-| Hậu quả tồn không owner | Residual work register và reconciliation handoff | Domain/Business Owner | Pending items có owner và checkpoint |
+| No change ledger | Embed change list inside incident records | Incident Process Owner | Tabletop reconstructs every open action |
+| Invisible effective state | Runtime config/version telemetry and inventory | Platform Owner | Drill catches partial apply |
+| Slow dashboards | Display freshness, event time, sample counts, cohorts | Observability Owner | Tests prevent concluding from stale metrics |
+| Multiple writers on resource | Ownership/locking/coordination for open changes | Service/Platform Owner | Drill detects conflict pre-apply |
+| Missing expected signals | Add hypothesis/expected/stop template | SRE/Release Owner | All drill emergency edits state measurable signals |
+| Unknown observation windows | Define per TTL/retry/queue/business cycle | Service Owner | Drill waits to right checkpoint or logs wait risk |
+| Unclear partial apply | Resource-level audits and reconcile procedures | IaC/Release Owner | Drill avoids blind command retries |
+| Overlapping repair & replay | Data/queue dependency maps, idempotency | Data/Messaging Owner | Tests produce zero duplicate side effects |
+| Slow change approvals | Authority map, backups, pre-authorized actions | Change Authority | Off-hours drill finds right path |
+| Uncoordinated parallel work | Workstream plans and dependency graphs | IC/Technical Lead | Tabletop coordinates two safe parallel mitigations |
+| Unclear restored scope | Status model and user/data evidence gates | Incident Process Owner | Drill separates effective from restored |
+| Unowned aftermath | Residual register and reconciliation handoffs | Domain/Business Owner | Pending items hold owners and checkpoints |
 
-Mỗi action cần owner, mức ưu tiên, hạn và phép kiểm chứng. **Đóng ticket tài liệu không phải bằng chứng năng lực đã cải thiện**; cần thử runbook, telemetry hoặc quy trình mới trong một bài diễn tập.
+Each item needs an owner, priority, deadline, and test. **Closing a docs ticket does not prove improved capability**; validate runbooks, telemetry, and workflows in drills.
 
-## 30. Bài tập áp dụng có lời giải
+## 30. Applied Exercises with Solutions
 
-### Bài A — Chưa thấy metric đổi
+### Exercise A — Metrics Haven’t Shifted Yet
 
-Retry count vừa giảm từ 5 xuống 2. Sau một phút dashboard checkout vẫn đỏ. Một người muốn tăng timeout ngay.
+Retry count dropped from 5 to 2. After one minute, the checkout dashboard stays red. Someone wants to raise timeouts now.
 
-**Câu hỏi:** Bước tiếp theo?
+**Question:** Next step?
 
-**Gợi ý:** Kiểm tra change đã applied/effective chưa, propagation, attempts/transaction, sample/freshness và cửa sổ retry. Nếu không có nguy cơ khẩn cấp đòi hành động song song, chưa thêm timeout trước khi đánh giá CHG đầu.
+**Guidance:** Verify whether the change is applied/effective, propagation, attempts/transaction, samples/freshness, and retry cycles. Unless urgent spreading harm requires parallel containment, hold timeout edits until the first change is assessed.
 
-### Bài B — Thay đổi độc lập hay stacking?
+### Exercise B — Independent Work or Stacking?
 
-Trong incident, một nhóm truy vấn read-only để kiểm tra provider status; nhóm khác pause rollout theo runbook. Hai nhóm không cùng ghi resource.
+Mid-incident, one team runs read-only provider status queries while another pauses rollout per runbook. Zero shared resource writes.
 
-**Câu hỏi:** Có phải change stacking nguy hiểm?
+**Question:** Dangerous change stacking?
 
-**Gợi ý:** Không nhất thiết. Một hoạt động là đọc, hoạt động kia là containment đã được ủy quyền. Vẫn cần kiểm soát tải truy vấn và ghi action vào timeline, nhưng không nên cấm điều tra song song.
+**Guidance:** Not necessarily. One is read-only; the other is pre-authorized containment. Still cap query load and log actions on the timeline, without banning parallel investigation.
 
-### Bài C — Hai người cùng sửa config
+### Exercise C — Two People Editing Config
 
-Người A đổi retry count 5 → 2. Người B thấy metric chưa đổi nên đổi tiếp 2 → 1. Sau đó config controller đưa giá trị 5 trở lại.
+Person A flips retry count 5 → 2. Person B sees no movement and flips 2 → 1. Then a config controller restores 5.
 
-**Câu hỏi:** Cần xác minh gì?
+**Question:** What needs checking?
 
-**Gợi ý:** Change ledger, audit từng revision, owner/controller, effective value theo instance, source of truth và attempts/transaction. Không gửi lệnh lần nữa trước khi biết trạng thái hiện tại.
+**Guidance:** Change ledger, per-revision audits, owners/controllers, per-instance effective values, source of truth, and attempts/transaction. Send no more commands until live state is known.
 
-### Bài D — Pipeline báo failed
+### Exercise D — Pipeline Reports Failed
 
-IaC apply 5 resources, báo lỗi ở resource thứ tư. Một kỹ sư bấm apply lại ngay.
+IaC applies 5 resources and errors on the fourth. An engineer immediately hits re-apply.
 
-**Câu hỏi:** Rủi ro?
+**Question:** Risk?
 
-**Gợi ý:** Ba resource đầu có thể đã đổi. Đọc audit và observed state từng resource, xác định partial apply và controller, rồi mới tiếp tục hoặc compensate theo quyền.
+**Guidance:** The first three may have mutated. Read audits and per-resource observed state, check partial applies and controllers, then resume or compensate under authority.
 
-### Bài E — Timeout và retry
+### Exercise E — Timeouts and Retries
 
-Đội giảm retry và tăng timeout cùng lúc. Checkout success tăng, nhưng provider latency cũng tăng.
+Team cuts retries and raises timeouts simultaneously. Checkout success climbs while provider latency climbs too.
 
-**Câu hỏi:** Có thể kết luận thay đổi nào đúng?
+**Question:** Can you tell which change worked?
 
-**Gợi ý:** Chưa. Hai biến số có tương tác; xem attempts/transaction, request duration, connection occupancy, provider saturation và cohort. Có thể cần giữ một gói mitigation, nhưng không gán nguyên nhân riêng khi thiếu bằng chứng.
+**Guidance:** No. Both variables interact; inspect attempts/transaction, request duration, connection occupancy, provider saturation, and cohorts. Keep the package if needed, yet avoid claiming isolated causation without evidence.
 
-### Bài F — Tăng pool rồi scale
+### Exercise F — Raising Pools While Scaling
 
-Pool tối đa 30 connections mỗi Pod. Đội tăng từ 10 lên 40 Pods và pool từ 30 lên 60 đồng thời.
+Max pool is 30 connections/Pod. Team scales 10 → 40 Pods and raises pool 30 → 60 concurrently.
 
-**Câu hỏi:** Tổng khả năng connection tối đa thay đổi thế nào?
+**Question:** How does peak potential connection demand change?
 
-**Gợi ý:** Trước: 10 × 30 = 300. Sau: 40 × 60 = 2.400 connections tiềm năng, gấp 8 lần. Đây không phải số kết nối thực; cần đối chiếu DB cap, pool behavior và headroom trước khi giữ thay đổi.
+**Guidance:** Before: 10 × 30 = 300. After: 40 × 60 = 2,400 potential connections—8× higher. This is not actual open connections; check DB caps, pool allocation, and headroom before keeping edits.
 
-### Bài G — Metric tổng thể cải thiện
+### Exercise G — Aggregate Metric Improves
 
-Sau hai config changes, global checkout success tăng 99,5%, nhưng tenant T vẫn lỗi 100%.
+After two config edits, global checkout success hits 99.5%, yet tenant T still fails 100%.
 
-**Câu hỏi:** Đã restored?
+**Question:** Restored?
 
-**Gợi ý:** Chưa cho toàn bộ. Phân đoạn tenant, actual exposure, sample và data checks; công bố partial restored nếu các nhóm khác đạt và tenant T có owner xử lý.
+**Guidance:** Not globally. Check tenant segments, real exposure, samples, and data; declare partial restored if other groups pass and tenant T has an active owner.
 
-### Bài H — Data repair và replay
+### Exercise H — Data Repair and Replay
 
-Một nhóm sửa 100 order records về PENDING, nhóm khác replay DLQ có event ORDER_CONFIRMED cho cùng đơn.
+One team resets 100 orders to `PENDING` while another replays a DLQ holding `ORDER_CONFIRMED` events for the same orders.
 
-**Câu hỏi:** Vì sao phải dừng và phối hợp?
+**Question:** Why stop and coordinate?
 
-**Gợi ý:** Hai action cùng thay state machine và side effect shipment. Xác định source of truth, event/transaction ID, idempotency, in-flight consumer; lập thứ tự và phê duyệt riêng.
+**Guidance:** Both mutate the same state machine and shipment side effect. Confirm source of truth, event/transaction IDs, idempotency, in-flight consumers; sequence with distinct approvals.
 
-### Bài I — Scale song song với pause
+### Exercise I — Scaling Alongside Pausing
 
-Canary đang mở rộng, stable thiếu capacity. Đội pause promotion và đồng thời warm-up stable pool.
+Canary is expanding while stable lacks capacity. Team pauses promotion and warms up stable pool concurrently.
 
-**Câu hỏi:** Có vi phạm nguyên tắc tránh stacking không?
+**Question:** Does this violate anti-stacking?
 
-**Gợi ý:** Không nếu hai action có owner, scope, expected signal và không xung đột. Route shift chỉ tiến hành sau capacity/compatibility gate.
+**Guidance:** No, if both actions have clear owners, scopes, expected signals, and zero conflict. Route shifting still waits for capacity and compatibility gates.
 
-### Bài J — Credential lộ
+### Exercise J — Leaked Credential
 
-Một credential nghi lộ, nhóm security cần cô lập route trong khi nhóm platform chuẩn bị credential mới.
+A credential is suspected leaked; security needs to isolate the route while platform prepares new credentials.
 
-**Câu hỏi:** Có nên bắt security chờ platform xong?
+**Question:** Force security to wait for platform?
 
-**Gợi ý:** Không nếu nguy cơ đang diễn ra và phương án containment đã được Security authority đánh giá. Lập workstream song song có dependency, stop conditions và user continuity plan.
+**Guidance:** No, if abuse is active and containment is vetted by Security authority. Run parallel workstreams with dependencies, stop conditions, and continuity plans.
 
-### Bài K — Change đầu partial
+### Exercise K — First Change Partial
 
-Config service báo revision mới đã lưu; chỉ 16/20 Pod nạp, 4 Pod còn env override.
+Config service reports new revision saved; 16/20 Pods loaded it while 4 keep env overrides.
 
-**Câu hỏi:** Có nên tăng thêm timeout toàn bộ?
+**Question:** Raise global timeout anyway?
 
-**Gợi ý:** Không. Trước tiên xử lý partial effective state/override và đánh giá change đầu. Nếu tiếp tục thay key khác, trạng thái không đồng nhất càng khó hiểu.
+**Guidance:** No. Resolve partial effective state/overrides first and evaluate the initial change. Changing other keys deepens mixed-state confusion.
 
-### Bài L — Metric có độ trễ
+### Exercise L — Lagging Metrics
 
-Dashboard tổng hợp trễ 3 phút. Change vừa effective 30 giây trước. Người trực muốn revert lại vì chưa thấy improvement.
+Aggregate dashboard lags 3 minutes. A change became effective 30 seconds ago. On-call wants to revert because metrics haven’t improved.
 
-**Câu hỏi:** Cần làm gì?
+**Question:** What to do?
 
-**Gợi ý:** Đánh giá nguồn telemetry freshness, metric trực tiếp và stop condition. Nếu không có tác động xấu mới, không đảo chỉ vì dashboard chưa cập nhật. Nếu data/security risk nghiêm trọng, dùng mitigation an toàn khác trong lúc đo.
+**Guidance:** Check telemetry freshness, direct metrics, and stop conditions. Absent new negative impact, do not flip back purely over dashboard lag. If grave data/security harm continues, use another safe mitigation while measuring.
 
-### Bài M — Một thay đổi cải thiện metric nhưng xấu dữ liệu
+### Exercise M — One Change Helps Metrics Yet Hurts Data
 
-Giảm retry làm 5xx giảm, nhưng số transaction UNKNOWN tăng.
+Lowering retries drops 5xx rates, yet `UNKNOWN` transactions climb.
 
-**Câu hỏi:** Có coi là thành công?
+**Question:** Count as success?
 
-**Gợi ý:** Không chỉ dựa vào 5xx. Xác định provider/ledger state, idempotency, giao dịch pending và owner đối soát. Có thể mitigation giảm tải nhưng user/business outcome chưa restored.
+**Guidance:** Never rely on 5xx alone. Check provider/ledger states, idempotency, pending transactions, and reconciliation owners. Load dropped yet business outcomes aren’t restored.
 
-### Bài N — Hai team deploy cùng service
+### Exercise N — Two Teams Deploy the Same Service
 
-Team A hotfix API, team B revert image toàn service. Cả hai không biết nhau.
+Team A hotfixes the API while Team B reverts the service image, unaware of each other.
 
-**Câu hỏi:** Rủi ro?
+**Question:** Risk?
 
-**Gợi ý:** Artifact/desired state có thể ghi đè, một deploy xóa hotfix hoặc tạo version skew. IC/Release Owner giữ change ledger, một owner cho release resource và xác định sequencing.
+**Guidance:** Artifacts/desired state overwrite, wiping hotfixes or creating version skew. IC/Release Owner keeps one change ledger, single release-resource owner, and explicit sequencing.
 
-### Bài O — Hủy job có partial apply
+### Exercise O — Canceled Job with Partial Apply
 
-Migration job bị cancel, kỹ sư nghĩ không có thay đổi và deploy binary cũ.
+A migration job is canceled; the engineer assumes nothing changed and deploys the old binary.
 
-**Câu hỏi:** Điều cần xác minh?
+**Question:** What needs checking?
 
-**Gợi ý:** Migration checkpoint và các batch đã commit, schema thực, dữ liệu đã chuyển, old-reader/new-data, queue/consumer. Cancel không đồng nghĩa rollback nguyên tử.
+**Guidance:** Migration checkpoints, committed batches, real schema, converted rows, old-reader/new-data, queues/consumers. Cancel does not equal atomic rollback.
 
-### Bài P — Change freeze quá rộng
+### Exercise P — Overbroad Change Freeze
 
-IC freeze mọi thay đổi, khiến autoscaling không tăng capacity sau khi shift traffic.
+IC freezes all changes, blocking autoscaling from adding capacity post-shift.
 
-**Câu hỏi:** Cải thiện?
+**Question:** Improvement?
 
-**Gợi ý:** Change hold có scope và exception; giữ release/config tuning không thiết yếu nhưng cho phép emergency capacity, backup, monitoring và security action theo quyền.
+**Guidance:** Scoped change holds with exceptions; block nonessential releases/config tuning while allowing authorized capacity, backups, monitoring, and security work.
 
-### Bài Q — Change mới có expected signal riêng
+### Exercise Q — New Change Has Distinct Expected Signal
 
-Đội cần chạy hai thay đổi song song vì lỗi đang gây mất dữ liệu. Một là chặn writes nguy hiểm; hai là cô lập traffic tới vùng lỗi. Có thể làm không?
+Team needs two parallel changes to stop active data loss: one blocks risky writes, the other isolates traffic to the broken region. Acceptable?
 
-**Gợi ý:** Có thể nếu hai action độc lập hoặc dependency đã thiết kế, authority phù hợp, mỗi action có owner/expected/stop condition và IC điều phối. Không chờ tuần tự nếu delay làm mất dữ liệu nhiều hơn.
+**Question:** Can they run?
 
-### Bài R — SLI xanh nhưng chưa ổn định
+**Guidance:** Yes, if independent or dependencies are mapped, proper authority holds, each has owner/expected/stop conditions, and IC coordinates. Do not serialize if delay causes more data loss.
 
-Sau change, checkout success tốt trong 2 phút, nhưng retry backlog và cache TTL chưa qua chu kỳ.
+### Exercise R — Green SLI Yet Unstable
 
-**Câu hỏi:** Có nên công bố permanent fix?
+Checkout success stays green for 2 minutes post-change, yet retry backlogs and cache TTLs haven’t cycled.
 
-**Gợi ý:** Không. Có thể công bố mitigated/restored trong phạm vi nếu tiêu chí chính đạt, nhưng tiếp tục quan sát backlog/TTL và không gọi permanent fix khi chưa kiểm chứng ổn định dài hơn.
+**Question:** Declare permanent fix?
 
-## 31. Checklist: trước khi chồng thêm một bản sửa
+**Guidance:** No. Declare scoped mitigated/restored if main criteria hold, yet keep watching backlogs/TTLs and never call it permanent until longer stability proves out.
 
-Trước mỗi change tiếp theo trong incident, hãy kiểm tra:
+## 31. Checklist: Before Stacking Another Fix
 
-- [ ] **Change trước:** Đã biết proposed/approved/applied/effective/verified hay partial?
-- [ ] **Baseline:** Có metric trước thay đổi, traffic, sample, version và dữ liệu liên quan?
-- [ ] **Expected signal:** Đã nêu điều gì phải cải thiện nếu giả thuyết đúng?
-- [ ] **Observation window:** Đã tính propagation, cache, retries, sessions, queue và metrics lag?
-- [ ] **Freshness:** Dashboard/log có mới và đủ mẫu, hay đang hiển thị dữ liệu cũ?
-- [ ] **Scope:** Những instance, region, tenant, worker và client nào đã nhận?
-- [ ] **Side effects:** Có data drift, duplicate, pending, provider calls hoặc capacity changes?
-- [ ] **Interaction:** Change mới có cùng resource, dependency, user journey hoặc che lấp metric?
-- [ ] **Ownership:** Có action owner cho từng resource, không có hai writer tranh chấp?
-- [ ] **Authority:** Approval/preauthorization có bao phủ đúng action và scope?
-- [ ] **Parallelism:** Nếu chạy song song, lý do khẩn, dependency, owner và expected signals rõ?
-- [ ] **Partial apply:** Đã kiểm tra job/audit/observed state trước khi lặp lệnh?
-- [ ] **Change hold:** Các thay đổi không thiết yếu có được giữ đúng phạm vi, ngoại lệ có rõ?
-- [ ] **Stop/fallback:** Có điều kiện dừng, rollback/compensation và người quyết định?
-- [ ] **Data safety:** Source of truth, idempotency, queue/event và giao dịch unknown được bảo vệ?
-- [ ] **Capacity/security:** Stable pool, DB/provider, IAM/secret/WAF có rủi ro mới?
-- [ ] **Ledger:** Change ID, owner, scope, time, approval, state và outcome được cập nhật?
-- [ ] **Outcome:** User SLI, total traffic, cohort, data invariants có thay đổi đúng hướng?
-- [ ] **Next decision:** Có lý do bằng chứng để giữ, đảo, mở rộng hoặc thêm change?
-- [ ] **Residual:** Pending work có owner và checkpoint sau khi dịch vụ phục hồi?
+Before executing the next change mid-incident, check:
 
-Năm câu hỏi ngắn trước khi gửi thêm lệnh:
+- [ ] **Prior change:** Confirmed proposed/approved/applied/effective/verified or partial?
+- [ ] **Baseline:** Pre-change metrics, traffic, samples, versions, and related data logged?
+- [ ] **Expected signal:** Stated what must improve if the hypothesis holds?
+- [ ] **Observation window:** Accounted for propagation, caches, retries, sessions, queues, and metric lag?
+- [ ] **Freshness:** Dashboards/logs fresh and sampled, not showing stale history?
+- [ ] **Scope:** Which instances, regions, tenants, workers, and clients picked it up?
+- [ ] **Side effects:** Any data drift, duplicates, pending items, provider calls, or capacity shifts?
+- [ ] **Interaction:** Does the new edit hit shared resources, dependencies, journeys, or mask metrics?
+- [ ] **Ownership:** One action owner per mutable resource; zero competing writers?
+- [ ] **Authority:** Approval/pre-authorization covers exact action and scope?
+- [ ] **Parallelism:** If concurrent, urgent rationale, dependencies, owners, and distinct signals clear?
+- [ ] **Partial apply:** Checked jobs/audits/observed state before repeating commands?
+- [ ] **Change hold:** Nonessential changes held within right scope with clear exceptions?
+- [ ] **Stop/fallback:** Stop conditions, rollback/compensation, and decision-makers defined?
+- [ ] **Data safety:** Source of truth, idempotency, queues/events, and unknown transactions protected?
+- [ ] **Capacity/security:** Any new risks to stable pools, DB/providers, or IAM/secrets/WAF?
+- [ ] **Ledger:** Change ID, owner, scope, times, approvals, states, and outcomes updated?
+- [ ] **Outcome:** User SLIs, total traffic, cohorts, and data invariants moving right?
+- [ ] **Next decision:** Evidence-backed reason to keep, stop, revert, expand, or add a change?
+- [ ] **Residual:** Pending work owns clear owners and post-recovery checkpoints?
 
-> **Thay đổi trước đã thật sự có hiệu lực ở phạm vi nào?**  
-> **Tín hiệu dự kiến đã xuất hiện, chưa đủ thời gian hay đã bị bằng chứng phản bác?**  
-> **Thay đổi mới có tương tác hoặc che lấp kết quả của thay đổi trước không?**  
-> **Nếu phải chạy song song, ai sở hữu từng action, dependency và stop condition là gì?**  
-> **Bằng chứng nào sẽ cho biết người dùng và dữ liệu đã tốt lên sau cả chuỗi thay đổi?**
+Five brief questions before firing another command:
 
-## 32. Kết luận thực hành
+> **Across what scope did the previous change actually take effect?**  
+> **Have expected signals appeared, lagged for time, or been refuted by evidence?**  
+> **Will the next change interact with or mask the previous change’s outcome?**  
+> **If parallel execution is mandatory, who owns each action, and what are its dependencies and stop conditions?**  
+> **What evidence will prove users and data improved across the entire chain?**
 
-Tránh chồng nhiều bản sửa không có nghĩa làm incident chậm đi. Nó giúp mỗi hành động **có mục tiêu, owner, phạm vi, điều kiện an toàn và kết quả có thể đánh giá**. Một đội tốt vẫn có thể điều tra, chuẩn bị hotfix, warm-up capacity và truyền thông song song; điều cần kiểm soát là các thao tác cùng thay đổi runtime/data mà không hiểu quan hệ giữa chúng.
+## 32. Practical Conclusion
 
-Khi có thể, hãy:
-1. Ghi baseline và giả thuyết.
-2. Chọn mitigation ít rủi ro nhất có thể giảm tác động.
-3. Thực hiện trong đúng quyền và scope.
-4. Xác minh applied/effective state.
-5. Quan sát expected signal cùng dữ liệu, capacity và traffic.
-6. Quyết định giữ, dừng, đảo hoặc thêm thay đổi dựa trên bằng chứng.
-7. Cập nhật change ledger và bàn giao residual work.
+Avoiding stacking fixes does not mean slowing incident response down. It ensures every action has **a clear goal, owner, scope, safety bounds, and evaluable outcome**. Strong teams still investigate, prep hotfixes, warm up capacity, and communicate in parallel; what requires control is mutating shared runtime/data simultaneously without understanding interactions.
 
-Khi không thể chờ vì thiệt hại đang lan, hãy tổ chức nhiều workstream **có dependency, owner và stop conditions**, không biến emergency thành nhiều lệnh không kiểm soát. Incident Command giữ một bức tranh chung; từng action owner chịu trách nhiệm thao tác; Data/Security/Service Owner xác nhận phần rủi ro của mình; Scribe bảo toàn bằng chứng.
+Whenever possible:
+1. Record baseline and hypothesis.
+2. Pick the lowest-risk mitigation that cuts harm.
+3. Execute under proper authority and scope.
+4. Verify applied/effective state.
+5. Observe expected signals alongside data, capacity, and traffic.
+6. Decide on evidence to keep, stop, revert, or add edits.
+7. Update the change ledger and hand off residual work.
 
-**Một incident được xử lý tốt không phải là incident có nhiều bản sửa nhất hoặc ít bản sửa nhất. Đó là incident trong đó mỗi thay đổi được thực hiện có lý do, được đánh giá đúng thời điểm, và chuỗi hành động đưa dịch vụ cùng dữ liệu về trạng thái có thể xác minh.** Postmortem sau đó phải biến những gì đã học thành guardrail, telemetry, quyền được ủy quyền trước, change ledger và diễn tập giúp ca trực tiếp theo quyết định nhanh hơn với ít bất định hơn.
+When spreading harm forbids waiting, run structured workstreams **with explicit dependencies, owners, and stop conditions**, never turning emergencies into uncoordinated command storms. Incident Command keeps the big picture; action owners own execution; Data/Security/Service Owners verify domain risks; Scribe preserves evidence.
+
+**A well-handled incident is neither the one with the most fixes nor the fewest. It is the one where every change happens for a reason, is evaluated on time, and moves both service and data into a verifiable state.** Postmortems must turn those lessons into guardrails, telemetry, pre-authorized powers, change ledgers, and drills that let the next shift decide faster with less guesswork.

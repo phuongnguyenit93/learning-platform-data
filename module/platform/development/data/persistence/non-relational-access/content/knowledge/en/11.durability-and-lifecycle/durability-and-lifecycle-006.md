@@ -1,50 +1,50 @@
-# Xóa mềm, bản ghi đánh dấu xóa và thời điểm thu hồi dung lượng
+# Soft Delete, Deletion Markers (Tombstones), and Space Reclamation Timing
 
-Một API Java trả về `204 No Content` sau khi xóa tài khoản không đồng nghĩa dữ liệu đã biến mất khỏi bộ nhớ, đĩa, replica và bản sao lưu. Trên thực tế, hệ thống có thể chỉ **ẩn bản ghi khỏi truy vấn thông thường**, ghi một **dấu đánh dấu xóa (tombstone)** để các bản sao không làm sống lại dữ liệu, hoặc đã loại khóa khỏi không gian tên nhưng **chưa giải phóng bộ nhớ vật lý**. Ngay cả khi dung lượng đã sẵn sàng để dùng lại, kích thước tệp lưu trữ trên hệ điều hành cũng có thể chưa giảm.
+A Java API returning `204 No Content` after deleting an account does not mean the data has vanished from memory, disk, replicas, and backups. In practice, the system may only **hide the record from regular queries**, write a **deletion marker (tombstone)** so replicas do not resurrect the data, or remove the key from the keyspace without **yet freeing physical memory**. Even after space becomes eligible for reuse, storage file sizes on the operating system may still not shrink.
 
-Trong chương **Độ bền và vòng đời** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`, bài học này làm rõ ba khái niệm: **xóa mềm (soft delete)**, **bản ghi đánh dấu xóa (deletion marker/tombstone)** và **thời điểm thu hồi dung lượng (space reclamation)**. Ta sẽ thiết kế các thao tác đọc/ghi trong Java đối với MongoDB, Redis, Cassandra và Neo4j; phân tích TTL, replica, chỉ mục, transaction, compaction, backup và xử lý lỗi. Mục đích không phải áp một cơ chế xóa giống nhau lên mọi hệ NoSQL mà là giữ rõ **hợp đồng dữ liệu** và **bảo đảm thực tế** của từng kho.
+In the **Durability and Lifecycle** chapter of module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`, this lesson clarifies three concepts: **soft delete**, **deletion markers/tombstones**, and **space reclamation timing**. We will design Java read/write operations across MongoDB, Redis, Cassandra, and Neo4j; analyze TTL, replicas, indexes, transactions, compaction, backups, and error handling. The aim is not to force an identical deletion mechanism onto every NoSQL system, but to keep each store's **data contract** and **actual guarantees** clear.
 
-## 1. “Đã xóa” phải được định nghĩa theo từng lớp
+## 1. "Deleted" Must Be Defined Layer by Layer
 
-Hãy tưởng tượng người dùng bấm **Xóa tài khoản**. Có ít nhất năm câu hỏi khác nhau:
+Imagine a user clicks **Delete Account**. At least five distinct questions arise:
 
-1. **Ẩn khỏi sản phẩm:** API đọc bình thường còn trả tài khoản không?
-2. **Cấm sử dụng:** Có thể đăng nhập, ghi tiến độ, gửi sự kiện hoặc dùng khóa cũ không?
-3. **Có thể khôi phục:** Trong một thời hạn cho phép, quản trị viên có thể phục hồi tài khoản không?
-4. **Loại dữ liệu vật lý:** Bản ghi, chỉ mục, relationship hoặc key còn nằm trong cấu trúc lưu trữ không?
-5. **Xóa mọi bản sao:** Replica, snapshot, file backup, log, cache và hệ thống downstream còn dữ liệu không?
+1. **Hidden from product:** Do normal read APIs still return the account?
+2. **Usage blocked:** Can the user still log in, record progress, emit events, or use old keys?
+3. **Recoverable:** Within an allowed window, can an administrator restore the account?
+4. **Physical data removed:** Do records, indexes, relationships, or keys still remain in storage structures?
+5. **All copies erased:** Do replicas, snapshots, backup files, logs, caches, and downstream systems still retain data?
 
-Một lệnh `DELETE`/`DEL` chỉ trả lời được **một phần** các câu hỏi này. Ví dụ lệnh xóa mềm thường chỉ đổi trạng thái, còn MongoDB TTL mới xóa tài liệu sau thời hạn; Cassandra dùng tombstone và compaction để loại dữ liệu đã xóa; Redis có thể ẩn key trước khi thu hồi vùng nhớ; Neo4j cần xử lý cả relationship khi xóa node thật.
+A single `DELETE`/`DEL` command answers only **part** of these questions. For example, a soft delete typically only changes a status, whereas MongoDB TTL deletes the document after a deadline; Cassandra uses tombstones and compaction to purge deleted data; Redis can hide a key before reclaiming memory; Neo4j must also handle relationships when hard-deleting a node.
 
-| Trạng thái cần phân biệt | Người dùng có thấy dữ liệu không? | Dữ liệu vật lý còn không? | Có thể cần hành động gì tiếp? |
+| State to distinguish | Do users see the data? | Does physical data still exist? | What follow-up action may be needed? |
 | --- | --- | --- | --- |
-| **ACTIVE** | Có | Có | Đọc/ghi theo nghiệp vụ |
-| **SOFT_DELETED** | Không ở luồng thông thường | Có, vì đang giữ để khôi phục hoặc kiểm toán | Chặn quyền sử dụng, đặt thời hạn lưu giữ, lan truyền sự kiện xóa |
-| **LOGICALLY_DELETED** bằng marker/tombstone ở tầng kho | Không đối với truy vấn phù hợp | Có thể vẫn còn bản cũ và dấu xóa trong cấu trúc lưu trữ | Chờ đồng bộ replica và cơ chế dọn dẹp |
-| **RECLAIMABLE** | Không | Một phần dữ liệu cũ có thể đã hết điều kiện lưu giữ, đủ điều kiện thu hồi | Compaction, lazy free, TTL worker, purge job tùy hệ |
-| **REUSED/PHYSICALLY_RECLAIMED** | Không | Không còn bản ghi hoạt động trong cấu trúc tương ứng; vùng chứa có thể được dùng lại | Kiểm tra file store và chính sách backup/log riêng |
+| **ACTIVE** | Yes | Yes | Normal business reads/writes |
+| **SOFT_DELETED** | No in regular flows | Yes, retained for recovery or auditing | Block usage permissions, set retention deadline, propagate deletion events |
+| **LOGICALLY_DELETED** via store marker/tombstone | No for conforming queries | Old versions and deletion markers may still reside in storage structures | Wait for replica sync and cleanup mechanisms |
+| **RECLAIMABLE** | No | Some obsolete data has passed retention rules and qualifies for reclamation | Compaction, lazy free, TTL worker, purge job depending on system |
+| **REUSED/PHYSICALLY_RECLAIMED** | No | No active records remain in the corresponding structures; regions can be reused | Check store files and separate backup/log policies |
 
-**Quan trọng:** đây là mô hình khái niệm, không phải các trạng thái được tất cả driver tự tạo. Soft delete là một **quy ước ứng dụng**; tombstone của Cassandra là một **cấu trúc nội bộ có vai trò trong đồng bộ và loại dữ liệu**; thu hồi vật lý là một **hoạt động lưu trữ**. Không nên gọi cả ba là một.
+**Important:** this is a conceptual model, not states automatically generated by every driver. Soft delete is an **application convention**; Cassandra's tombstone is an **internal structure playing a role in sync and data removal**; physical reclamation is a **storage operation**. Do not treat all three as the same thing.
 
 ```mermaid
 flowchart TD
-    A[ACTIVE: dữ liệu đang phục vụ] --> B[SOFT_DELETED: ẩn và khóa thao tác]
-    B -->|Khôi phục được phép trước hạn| A
-    B -->|Hết hạn giữ / có lệnh purge| C[HARD DELETE / TTL EXPIRE]
-    C --> D[Tombstone / marker hoặc dữ liệu đủ điều kiện dọn]
-    D --> E[Replica, compaction hoặc lazy cleanup]
-    E --> F[Không còn giá trị khả dụng trong datastore]
-    F --> G[Vùng lưu trữ có thể được tái sử dụng]
-    G --> H{File trên OS đã thu nhỏ?}
-    H -->|Chưa chắc| I[Có thể cần bảo trì hoặc tái xây dựng]
-    H -->|Có| J[Đã trả dung lượng cho OS]
+    A[ACTIVE: data actively served] --> B[SOFT_DELETED: hidden and operations locked]
+    B -->|Recovery permitted before deadline| A
+    B -->|Retention expired / purge commanded| C[HARD DELETE / TTL EXPIRE]
+    C --> D[Tombstone / marker or data eligible for cleanup]
+    D --> E[Replicas, compaction, or lazy cleanup]
+    E --> F[No usable values left in datastore]
+    F --> G[Storage regions eligible for reuse]
+    G --> H{OS file shrunk?}
+    H -->|Not necessarily| I[May need maintenance or rebuild]
+    H -->|Yes| J[Space returned to OS]
 ```
 
-Nhánh phục hồi từ `SOFT_DELETED` chỉ áp dụng khi chính sách cho phép. Ở Cassandra, ghi một trường `status = 'DELETED'` **chưa phải tombstone nội bộ của Cassandra**; tombstone sinh ra từ xóa, hết TTL hoặc một số thao tác ghi giá trị xóa. Ở Redis hoặc Neo4j, thuật ngữ “tombstone” không nên bị hiểu là cơ chế compaction giống Cassandra.
+The recovery branch from `SOFT_DELETED` applies only when policy permits. In Cassandra, writing a field `status = 'DELETED'` **is not an internal Cassandra tombstone**; tombstones arise from deletes, TTL expirations, or certain null-writing operations. In Redis or Neo4j, "tombstone" should not be assumed to mean Cassandra-style compaction mechanics.
 
-## 2. Thiết kế xóa mềm theo hợp đồng nghiệp vụ
+## 2. Designing Soft Delete Around a Business Contract
 
-Xóa mềm là giữ lại thực thể nhưng đánh dấu nó không còn hoạt động. Một mô hình hồ sơ có thể gồm:
+Soft delete keeps an entity while marking it inactive. A profile model might look like:
 
 ```json
 {
@@ -58,73 +58,73 @@ Xóa mềm là giữ lại thực thể nhưng đánh dấu nó không còn ho�
 }
 ```
 
-Khi xóa mềm, hệ thống đổi `active: false`, ghi `deletedAt` và xác định `purgeAfter`. Điều quan trọng không chỉ là cập nhật trường; **mọi đường truy cập liên quan** phải hiểu trạng thái đó.
+On soft delete, the system flips `active: false`, records `deletedAt`, and sets `purgeAfter`. What matters is not just updating the fields; **every access path** must understand that state.
 
-| Đường nghiệp vụ | Khi thực thể đã xóa mềm |
+| Business path | When entity is soft-deleted |
 | --- | --- |
-| Đọc hồ sơ thông thường | Loại bản ghi đã xóa khỏi kết quả |
-| Xác thực, cấp quyền, ghi dữ liệu mới | Kiểm tra trạng thái đủ mới trước thao tác; không cho dùng tài khoản đã khóa |
-| Báo cáo/kiểm toán có phân quyền | Có thể vẫn đọc được dữ liệu đã xóa theo chính sách, có ghi nhận truy cập |
-| Khôi phục tài khoản | Chỉ trong thời hạn hợp lệ, theo điều kiện phiên bản và quyền quản trị |
-| Cleanup/purge | Chỉ xóa vật lý khi đạt điều kiện retention, legal hold và đồng bộ cần thiết |
-| Đồng bộ cache/read model/graph | Gửi sự kiện với ID/version để các bản sao không hiện lại dữ liệu cũ |
+| Normal profile reads | Exclude deleted records from results |
+| Auth, authorization, new writes | Check sufficiently fresh state before operating; forbid locked accounts |
+| Authorized reporting / audit | May still read deleted data per policy, with access logging |
+| Account recovery | Allowed only within valid window, subject to version and admin permissions |
+| Cleanup / purge | Physically delete only after retention, legal hold, and sync prerequisites pass |
+| Cache / read model / graph sync | Emit events with ID/version so copies do not resurface stale data |
 
-### 2.1. Không lọc xóa mềm chỉ ở giao diện
+### 2.1. Do Not Filter Soft Deletes Only in the UI
 
-Nếu màn hình chính lọc `active = true` nhưng API tìm kiếm, export, truy vấn theo email hoặc consumer không lọc, tài khoản “đã xóa” vẫn bị lộ hoặc tiếp tục tạo sự kiện. Nên tập trung quy tắc truy cập ở query port/repository phù hợp và kiểm tra ở **ranh giới nghiệp vụ quan trọng**.
+If the main screen filters `active = true` while search APIs, exports, email lookups, or consumers skip the filter, a "deleted" account still leaks or keeps emitting events. Centralize access rules in appropriate query ports/repositories and enforce checks at **critical business boundaries**.
 
-Dữ liệu liên quan cũng cần quy định vòng đời: xóa mềm user có xóa mềm đơn hàng, bình luận, file đính kèm, quan hệ trong graph không? Không thể giả định giống `ON DELETE CASCADE` trong mọi NoSQL. Có thể cần giữ dữ liệu giao dịch để đối soát nhưng ẩn hoặc tách danh tính cá nhân, tùy chính sách.
+Related data also needs lifecycle rules: does soft-deleting a user soft-delete orders, comments, attachments, or graph relationships? Never assume `ON DELETE CASCADE` behavior across all NoSQL stores. You may need to retain transaction data for reconciliation while masking or decoupling personal identity, depending on policy.
 
-### 2.2. Soft delete cần chống tranh chấp với update
+### 2.2. Soft Delete Must Guard Against Races with Updates
 
-Ví dụ user đang xóa tài khoản trong khi một request khác sửa email:
+For instance, a user deletes their account while another request updates their email:
 
 ```text
-T1 (delete): đọc active=true, version=7
-T2 (update): đọc active=true, version=7
-T1: đặt active=false, version=8
-T2: ghi đè toàn document từ bản version=7, đặt active=true
+T1 (delete): reads active=true, version=7
+T2 (update): reads active=true, version=7
+T1: sets active=false, version=8
+T2: overwrites full document from version=7 copy, setting active=true
 ```
 
-Nếu T2 dùng ghi đè không kiểm tra điều kiện, user có thể “sống lại” ngoài ý muốn. Hãy dùng **conditional update / optimistic concurrency** và yêu cầu mọi luồng cập nhật phải tôn trọng `active`, `version`. Việc phục hồi phải là **use case riêng** với kiểm tra quyền, không phải hệ quả tình cờ của thao tác `save`.
+If T2 performs an unconditional overwrite, the user can be unintentionally "resurrected." Use **conditional updates / optimistic concurrency** and require every update flow to respect `active` and `version`. Restoration must be an **explicit use case** with permission checks, never an accidental side effect of `save`.
 
-### 2.3. Có nên tái sử dụng khóa sau xóa mềm?
+### 2.3. Should Keys Be Reused After Soft Delete?
 
-Một user đã xóa mềm có thể vẫn giữ `email = lan@example.test`, trong khi người mới muốn đăng ký cùng email. Chính sách có thể là:
+A soft-deleted user may still hold `email = lan@example.test`, while a new person tries to register with that email. Policies may be:
 
-- **Không tái sử dụng:** giữ uniqueness suốt thời gian lưu bản ghi, đơn giản hơn nhưng ngăn đăng ký lại.
-- **Cho tái sử dụng với điều kiện:** ràng buộc duy nhất chỉ cho các tài khoản đang hoạt động, hoặc tách bảng/node giữ quyền sở hữu email theo quy tắc rõ ràng.
-- **Giữ thời gian chờ:** khóa định danh chưa được phép dùng lại cho tới khi hết thời hạn khôi phục.
+- **No reuse:** keep uniqueness for the record's entire lifetime—simpler, though it blocks re-registration.
+- **Conditional reuse:** enforce uniqueness only on active accounts, or separate an email-ownership table/node with explicit rules.
+- **Cooldown period:** disallow reusing the identifier until the recovery window closes.
 
-Dù theo cách nào, **không tái sử dụng ID nội bộ của tài khoản** để tránh sự kiện cũ, quan hệ đồ thị hoặc cache bị gắn nhầm với người mới. Quyết định tái sử dụng email phải được bảo đảm **ở nơi lưu trữ có khả năng kiểm tra điều kiện nguyên tử**, không chỉ `findByEmail` rồi `insert` trong Java.
+Regardless of choice, **never reuse internal account IDs**, preventing old events, graph relationships, or caches from attaching to a new person. Decisions on email reuse must be enforced **at a store capable of atomic conditional checks**, not `findByEmail` followed by `insert` in Java.
 
-## 3. Tombstone của Cassandra khác cờ `deleted = true`
+## 3. Cassandra Tombstones Differ from a `deleted = true` Flag
 
-Một **logical deletion marker** do ứng dụng tạo là dữ liệu bình thường thể hiện trạng thái, ví dụ `active = false` hoặc `deletedAt = ...`.
+An application-created **logical deletion marker** is ordinary data representing state, such as `active = false` or `deletedAt = ...`.
 
-Một **Cassandra tombstone** lại là thông tin nội bộ biểu diễn một thao tác xóa. Cassandra thường ghi dữ liệu theo cấu trúc LSM-tree: các SSTable bất biến có thể chứa nhiều phiên bản dữ liệu. Khi xóa một hàng hoặc một cột, hệ thống không cần ngay lập tức tìm và xóa mọi bản cũ trên tất cả SSTable/replica; nó ghi thông tin xóa với timestamp để quá trình đọc/hợp nhất biết dữ liệu cũ không còn hợp lệ.
+A **Cassandra tombstone**, by contrast, is internal metadata representing a deletion operation. Cassandra typically writes in an LSM-tree architecture: immutable SSTables can hold multiple versions of data. When deleting a row or column, the system does not immediately seek and erase every older copy across all SSTables and replicas; it records deletion info with a timestamp so reads and merges know older data is no longer valid.
 
-Tombstone còn sinh từ những tình huống như:
+Tombstones also arise from cases like:
 
-- CQL `DELETE` trên row, column hoặc partition.
-- Ghi `null` trong các trường hợp có nghĩa xóa giá trị.
-- TTL của cell hết hạn; dữ liệu hết TTL trở thành dữ liệu bị đánh dấu hết hạn/xóa theo cơ chế storage của Cassandra.
+- CQL `DELETE` on a row, column, or partition.
+- Writing `null` in contexts signifying value deletion.
+- Cell TTL expiration; TTL-expired data becomes marked as expired/deleted per Cassandra storage mechanics.
 
-**Mục đích quan trọng:** ngăn replica từng vắng mặt phục hồi rồi đưa giá trị cũ trở lại sau khi các replica khác đã ghi nhận xóa. Vì thế, tombstone không thể bị loại ngay lập tức chỉ vì truy vấn đọc không còn trả bản ghi.
+**Critical purpose:** prevent an offline replica that recovers later from reintroducing old values after other replicas recorded the delete. Hence, tombstones cannot be discarded immediately just because read queries no longer return the record.
 
-| Khái niệm | Soft delete của ứng dụng | Tombstone nội bộ Cassandra |
+| Concept | Application soft delete | Cassandra internal tombstone |
 | --- | --- | --- |
-| Ai tạo? | Code nghiệp vụ đặt field/trạng thái | Storage engine từ lệnh xóa, TTL hết hạn, thao tác tương đương |
-| Query thông thường có trả record không? | Có thể có nếu ứng dụng quên lọc | Giá trị bị tombstone che thường không còn được trả ra |
-| Có hỗ trợ “khôi phục” trực tiếp không? | Có thể đặt lại trạng thái nếu chính sách cho phép | Không phải cơ chế “undo”; cần một ghi mới theo semantics phù hợp |
-| Ảnh hưởng đến đĩa | Record vẫn còn, index vẫn có thể lưu | Bản cũ và tombstone có thể cùng tồn tại cho tới khi đủ điều kiện compaction |
-| Rủi ro chính | Lộ dữ liệu đã xóa, uniqueness, phục hồi sai | Tombstone accumulation, read amplification, dữ liệu cũ sống lại nếu repair/retention sai |
+| Who creates it? | Business code setting fields/status | Storage engine from deletes, TTL expiry, or equivalent operations |
+| Do normal queries return the record? | Possibly yes if app forgets to filter | Values shadowed by tombstones are normally no longer returned |
+| Does it support direct "undelete"? | Status can be flipped back if policy allows | Not an "undo" mechanism; requires a new write per engine semantics |
+| Impact on disk | Record stays; indexes may still store it | Old values and tombstones coexist until eligible for compaction |
+| Primary risk | Leaking deleted data, uniqueness issues, wrong restore | Tombstone accumulation, read amplification, data resurrection on bad repair/retention |
 
-## 4. MongoDB: cờ xóa mềm, partial unique index và TTL purge
+## 4. MongoDB: Soft-Delete Flags, Partial Unique Indexes, and TTL Purging
 
-MongoDB hỗ trợ thao tác nguyên tử trên **một document**. Thiết kế phổ biến là dùng `active` cho đường truy vấn thường và `deletedAt`/`purgeAfter` cho vòng đời.
+MongoDB supports atomic operations on **a single document**. A common design uses `active` for normal query paths and `deletedAt`/`purgeAfter` for lifecycle management.
 
-### 4.1. Đọc chỉ tài khoản còn hoạt động
+### 4.1. Reading Only Active Accounts
 
 ```javascript
 db.users.find({
@@ -133,9 +133,9 @@ db.users.find({
 }).sort({ _id: 1 }).limit(50);
 ```
 
-Nếu collection lớn, cần index phù hợp với điều kiện `tenantId`, `active` và cách sort. Đọc theo `_id` để xác thực một user cũng phải kiểm tra `active` thay vì mặc định cứ tìm được là còn quyền sử dụng.
+For large collections, create an index matching `tenantId`, `active`, and the sort order. Lookups by `_id` to authenticate a user must also check `active` rather than assuming finding the document implies active authorization.
 
-Một tài liệu mẫu đã xóa mềm:
+A sample soft-deleted document:
 
 ```javascript
 {
@@ -149,11 +149,11 @@ Một tài liệu mẫu đã xóa mềm:
 }
 ```
 
-Các thời điểm trên chỉ minh họa một chính sách giữ dữ liệu; thời hạn thực tế phải đến từ quy định sản phẩm/vận hành.
+These timestamps illustrate one retention policy; actual durations must come from product and operational rules.
 
-### 4.2. Unique index chỉ cho tài khoản đang hoạt động
+### 4.2. Unique Index Only for Active Accounts
 
-Nếu yêu cầu là **email duy nhất trong mỗi tenant đối với tài khoản active**, có thể dùng *partial unique index*:
+If the requirement is **unique email per tenant for active accounts**, you can use a *partial unique index*:
 
 ```javascript
 db.users.createIndex(
@@ -165,13 +165,13 @@ db.users.createIndex(
 );
 ```
 
-Điều kiện index này khác với unique index áp dụng cho **mọi** user. Khi chuyển `active` từ `true` sang `false`, document không còn thuộc tập được index kiểm tra uniqueness đó; một tài khoản active khác có thể nhận cùng email theo quy tắc nghiệp vụ.
+This index condition differs from a unique index across **all** users. Flipping `active` from `true` to `false` removes the document from the uniqueness-checked subset; another active account can then claim the same email per business rules.
 
-**Cảnh báo:** nếu hệ thống còn đường ghi có thể tự chuyển bản ghi cũ trở lại `active: true`, unique constraint có thể từ chối restore vì email đã được người khác sử dụng. Restore vì vậy phải kiểm tra xung đột và không âm thầm ghi đè người dùng mới. Nếu chưa có dữ liệu `active` chuẩn hóa, cần xử lý schema migration trước khi dựa vào partial index này.
+**Warning:** if the system has a path to restore an old record back to `active: true`, the unique constraint will reject the restore if someone else took that email. Restoration must therefore check for conflicts and never silently overwrite the new user. If `active` is not yet standardized across existing data, run a schema migration before relying on this partial index.
 
-### 4.3. Java Sync Driver: xóa mềm theo phiên bản
+### 4.3. Java Sync Driver: Version-Guarded Soft Delete
 
-Ví dụ sau giả sử `MongoCollection<Document> users` và `version` của các record đều được lưu cùng kiểu số. Chỉ người dùng đang hoạt động và có version mong đợi được chuyển sang trạng thái đã xóa:
+The following example assumes `MongoCollection<Document> users` and numeric `version` fields of consistent type. Only an active user at the expected version transitions to deleted:
 
 ```java
 import static com.mongodb.client.model.Filters.and;
@@ -206,18 +206,18 @@ UpdateResult result = users.updateOne(
 );
 
 if (result.getMatchedCount() == 1) {
-    // Trạng thái đã thay đổi từ active sang soft-deleted.
+    // Transitioned from active to soft-deleted.
 } else {
-    // Không tồn tại / đã xóa / version đã thay đổi;
-    // không được tự coi lỗi driver là kết quả điều kiện không khớp.
+    // Missing / already deleted / version changed;
+    // never treat a driver error as a condition mismatch.
 }
 ```
 
-Bộ lọc + cập nhật thực thi nguyên tử ở phạm vi một document. Nếu có workflow xóa dữ liệu liên quan nằm ở document khác, phải xem transaction, outbox hoặc quy trình bù trừ. Đặc biệt, **exception/timeout** sau lệnh không chứng minh server chưa xóa; dùng operation ID, version hoặc tra cứu authoritative state để đối soát.
+Filter + update execute atomically at single-document scope. If a workflow must delete related data in other documents, consider transactions, an outbox, or compensation workflows. In particular, an **exception/timeout** after the command does not prove the server did not delete; reconcile via operation ID, version, or querying authoritative state.
 
-### 4.4. MongoDB TTL index xóa vật lý không tức thời
+### 4.4. MongoDB TTL Index Physical Deletion Is Not Instant
 
-Đối với record đã xóa mềm và đến hạn purge, có thể tạo TTL index:
+For soft-deleted records due for purging, you can create a TTL index:
 
 ```javascript
 db.users.createIndex(
@@ -226,42 +226,42 @@ db.users.createIndex(
 );
 ```
 
-Chỉ những document có `purgeAfter` ở kiểu Date hợp lệ mới thuộc cơ chế TTL tương ứng. Khi thời điểm này qua đi, **TTL monitor** sẽ xóa document đủ điều kiện theo lịch làm việc và tải hệ thống; **không cam kết xóa đúng mili-giây** tại `purgeAfter`. Vì vậy:
+Only documents with `purgeAfter` of a valid Date type enter this TTL mechanism. Once that timestamp passes, the **TTL monitor** deletes eligible documents according to its schedule and system load; **millisecond-exact deletion at `purgeAfter` is not guaranteed**. Therefore:
 
-- API vẫn cần lọc `active: true` từ khi xóa mềm, không chờ TTL mới ẩn dữ liệu.
-- Document active không nên có `purgeAfter` ngoài ý muốn.
-- Nếu cần giữ hồ sơ do yêu cầu pháp lý hoặc chờ xóa dữ liệu liên quan, phải điều chỉnh/không đặt `purgeAfter` phù hợp, không sử dụng TTL tự động bất chấp legal hold.
-- TTL xóa document trong collection, **không tự xóa** mọi file, cache, Neo4j relationship, Cassandra event hay bản backup.
+- APIs must still filter `active: true` from the moment of soft delete, never waiting on TTL to hide data.
+- Active documents must not accidentally carry `purgeAfter`.
+- If a record must be kept for legal hold or pending deletion of related data, adjust or clear `purgeAfter` appropriately—never let automatic TTL override a legal hold.
+- TTL deletes documents from the collection; it **does not automatically delete** files, caches, Neo4j relationships, Cassandra events, or backups.
 
-### 4.5. Vì sao `storageSize` không giảm ngay?
+### 4.5. Why Does `storageSize` Not Shrink Immediately?
 
-Sau hard delete hoặc TTL delete, MongoDB có thể giải phóng các vùng bên trong cấu trúc lưu trữ để **tái sử dụng cho dữ liệu mới**. Với WiredTiger, kích thước tệp trên hệ điều hành hoặc chỉ số cấp phát không nhất thiết giảm ngay tương ứng số document bị xóa. Phân mảnh, index và cơ chế cấp phát ảnh hưởng kết quả.
+After hard deletes or TTL deletes, MongoDB can release internal regions within storage structures for **reuse by new data**. With WiredTiger, OS file sizes or allocated storage metrics do not necessarily shrink immediately in proportion to deleted documents. Fragmentation, indexes, and allocation mechanics affect results.
 
-Đừng tuyên bố “TTL xóa 1 GB thì ổ đĩa trả lại 1 GB ngay”. Các thao tác bảo trì như compact/tái tạo collection hoặc chiến lược xây dựng lại dữ liệu có chi phí và điều kiện riêng; chỉ thực hiện theo tài liệu và kế hoạch vận hành phù hợp phiên bản. Replica, snapshot và backup cần được xem xét độc lập.
+Never claim "TTL deleted 1 GB so the disk immediately returned 1 GB." Maintenance operations like compaction, collection rebuilds, or data-rebuild strategies carry their own costs and conditions; run them only per version-specific documentation and operational plans. Replicas, snapshots, and backups must be evaluated independently.
 
-## 5. Redis: hết TTL, `DEL`, `UNLINK` và bộ nhớ vật lý
+## 5. Redis: TTL Expiry, `DEL`, `UNLINK`, and Physical Memory
 
-Redis thường là kho key–value trong bộ nhớ (có tùy chọn persistence). Redis không sử dụng **Cassandra-style SSTable tombstone** cho mỗi key bị xóa. Khi nói “xóa key Redis”, nên tách **key không còn được tra cứu** và **vùng bộ nhớ đã được giải phóng**.
+Redis is primarily an in-memory key–value store (with optional persistence). Redis does not create **Cassandra-style SSTable tombstones** per deleted key. When speaking of "deleting a Redis key," separate **the key no longer being reachable via lookups** from **the memory region being freed**.
 
-### 5.1. Soft delete với Redis hash
+### 5.1. Soft Delete with a Redis Hash
 
-Ví dụ lưu profile dưới dạng hash:
+Example storing a profile as a hash:
 
 ```redis
 HSET profile:u42 active 1 city "Huế" version 7
 
-# Khi xóa mềm:
+# On soft delete:
 HSET profile:u42 active 0 deletedAt "2026-11-29T10:00:00Z" version 8
 EXPIRE profile:u42 86400
 ```
 
-Ứng dụng phải kiểm tra `active` khi đọc; `HGETALL` vẫn thấy hash trong thời hạn giữ. `EXPIRE 86400` đặt TTL 24 giờ cho **toàn bộ key**, không chỉ trường `deletedAt`. Hai lệnh `HSET` và `EXPIRE` trong ví dụ là **hai thao tác độc lập**; nếu cần bảo đảm cùng áp dụng và tránh race, có thể dùng Lua script hoặc giao dịch phù hợp, đồng thời hiểu giới hạn thực thi/phục hồi.
+The application must inspect `active` on reads; `HGETALL` still returns the hash during the retention window. `EXPIRE 86400` puts a 24-hour TTL on the **entire key**, not only the `deletedAt` field. `HSET` and `EXPIRE` here are **two independent operations**; if atomic application is needed to avoid races, use a Lua script or appropriate transaction while understanding execution and recovery limits.
 
-**Không dùng TTL của Redis như bản ghi khử trùng vĩnh viễn** cho thao tác quan trọng: key có thể hết hạn hoặc bị eviction tùy cấu hình bộ nhớ/persistence. Một tài khoản bị xóa không nên được coi “chưa từng tồn tại” chỉ vì marker TTL đã biến mất.
+**Never use Redis TTL as a permanent deduplication ledger** for critical operations: keys can expire or be evicted depending on memory and persistence settings. A deleted account must never be treated as "never existed" simply because a TTL marker vanished.
 
-### 5.2. TTL hết hạn vào lúc nào?
+### 5.2. When Does TTL Actually Expire?
 
-Redis có cơ chế loại key hết hạn khi được truy cập (*passive/lazy expiration*) và chủ động kiểm tra key hết hạn (*active expiration*). Vì vậy thời gian đặt `EXPIRE` là mốc **không còn hợp lệ về mặt logic khi hết hạn**, không phải cam kết rằng toàn bộ byte đã được thu hồi tại chính xác giây đó.
+Redis expires keys upon access (*passive/lazy expiration*) and via background sampling (*active expiration*). Thus `EXPIRE` defines when a key is **no longer logically valid once elapsed**, not a pledge that every byte is reclaimed at that exact second.
 
 ```redis
 TTL profile:u42
@@ -269,22 +269,22 @@ PTTL profile:u42
 EXISTS profile:u42
 ```
 
-`TTL`/`PTTL` báo thời gian còn lại hoặc mã đặc biệt cho key không tồn tại/không có expiry. Khi key hết hạn, một `GET`/`HGET` hợp lệ không nên trả giá trị hết hạn chỉ vì vùng nhớ chưa được thu hồi. Nhưng cần đo dung lượng thực tế riêng.
+`TTL`/`PTTL` report remaining time or special codes for non-existent or non-expiring keys. Once expired, a valid `GET`/`HGET` should never return the expired value just because memory has not yet been reclaimed. Still, measure actual memory separately.
 
-### 5.3. `DEL` và `UNLINK` khác nhau ở thu hồi bộ nhớ
+### 5.3. `DEL` and `UNLINK` Differ in Memory Reclamation
 
 ```redis
 DEL profile:u42
 UNLINK cached:large:user:export:42
 ```
 
-- `DEL` loại key khỏi keyspace và thực hiện việc giải phóng bộ nhớ của giá trị theo đường xử lý tương ứng; với cấu trúc lớn, chi phí giải phóng có thể đáng kể.
-- `UNLINK` tách key khỏi keyspace để lệnh trả về nhanh hơn trong nhiều trường hợp; việc thu hồi bộ nhớ của giá trị được chuyển sang đường xử lý bất đồng bộ khi phù hợp.
-- Cả hai làm key không còn được tìm qua keyspace sau khi thao tác được server áp dụng, nhưng **mức bộ nhớ hiển thị trong metric và lượng RAM trả cho hệ điều hành** có thể thay đổi muộn hơn vì allocator và phân mảnh.
+- `DEL` removes the key from the keyspace and reclaims value memory along the corresponding command path; for large structures, freeing cost can be significant.
+- `UNLINK` detaches the key from the keyspace so the command returns faster in many cases; value memory reclamation moves to an asynchronous background path where supported.
+- Both make the key unreachable in the keyspace once applied by the server, yet **reported memory metrics and RAM returned to the OS** may lag due to the allocator and fragmentation.
 
-Không suy từ `UNLINK` trả thành công rằng mọi bản sao Redis, AOF/RDB backup hoặc dữ liệu downstream đã hết giá trị. Replication và persistence có lịch áp dụng/bảo quản riêng.
+Never infer from `UNLINK` returning success that all Redis replicas, AOF/RDB backups, or downstream stores dropped the value. Replication and persistence follow separate apply and retention schedules.
 
-### 5.4. Đo memory thay vì nhìn mỗi số key
+### 5.4. Measuring Memory Rather Than Counting Keys Alone
 
 ```redis
 MEMORY USAGE profile:u42
@@ -292,15 +292,15 @@ INFO memory
 DBSIZE
 ```
 
-`DBSIZE` cho biết số key ở database đang xét (và có đặc điểm riêng trong Redis Cluster), **không** đo bao nhiêu byte RAM có thể trả cho OS. `INFO memory` và các metric allocator/fragmentation giúp phân biệt lượng bộ nhớ Redis cấp phát với RSS và memory used. Khi xóa nhiều key lớn, có thể cần đo thêm độ trễ lệnh, pending lazy free và fragmentation; không nên tối ưu chỉ theo `DBSIZE`.
+`DBSIZE` reports key count in the current database (with distinct behavior in Redis Cluster), **not** how many bytes of RAM return to the OS. `INFO memory` and allocator/fragmentation metrics separate Redis-allocated memory from RSS and used memory. When deleting many large keys, measure command latency, pending lazy-free queues, and fragmentation as well; do not optimize using `DBSIZE` alone.
 
-## 6. Cassandra: TTL và `DELETE` tạo tombstone; compaction mới thu hồi
+## 6. Cassandra: TTL and `DELETE` Create Tombstones; Compaction Reclaims
 
-Cassandra lưu dữ liệu trong memtable/SSTable theo LSM-tree và nhân bản trên nhiều node. Với dữ liệu đã xóa, hệ cần giữ thông tin xóa đủ lâu để **replica chưa bắt kịp không đưa bản cũ trở lại**.
+Cassandra stores data in memtables/SSTables in an LSM-tree and replicates across nodes. For deleted data, the system must preserve deletion info long enough that **lagging replicas do not bring old copies back**.
 
-### 6.1. Phân biệt soft delete của ứng dụng với hard delete CQL
+### 6.1. Distinguishing Application Soft Delete from CQL Hard Delete
 
-Giả sử bảng hồ sơ:
+Consider a profile table:
 
 ```sql
 CREATE TABLE profiles_by_id (
@@ -313,7 +313,7 @@ CREATE TABLE profiles_by_id (
 );
 ```
 
-Soft delete chỉ cập nhật trạng thái:
+Soft delete simply updates status:
 
 ```sql
 UPDATE profiles_by_id
@@ -322,20 +322,20 @@ SET status = 'DELETED',
 WHERE tenant_id = 't1' AND user_id = 'u42';
 ```
 
-Đây là **dữ liệu thông thường**; khi đọc theo khóa, ứng dụng vẫn có thể nhận hàng và phải loại theo `status`. Cassandra không tự tạo một “bộ lọc active” cho mọi truy vấn. Nếu cần liệt kê chỉ người dùng active ở quy mô lớn, hãy thiết kế **bảng theo mẫu truy vấn** hoặc cơ chế index phù hợp, không quét mọi partition rồi lọc `status` trong Java.
+This is **ordinary data**; reading by key still returns the row, so the application must exclude by `status`. Cassandra does not automatically add an "active filter" to queries. To list only active users at scale, design **query-driven tables** or appropriate indexing—do not scan every partition and filter `status` in Java.
 
-Ngược lại, lệnh xóa thật theo CQL:
+Conversely, a CQL hard delete:
 
 ```sql
 DELETE FROM profiles_by_id
 WHERE tenant_id = 't1' AND user_id = 'u42';
 ```
 
-Lệnh này ghi thông tin xóa tương ứng; các phiên bản cũ trên SSTable có thể vẫn còn vật lý trong thời gian sau đó. Khi một bản đọc đủ điều kiện đồng bộ và hòa giải nhận biết tombstone, dữ liệu đã bị xóa không nên xuất hiện lại như hàng active.
+This writes the corresponding deletion marker; older copies in SSTables may physically persist afterwards. Once a read reaches sufficient synchronization and reconciliation recognizing the tombstone, deleted data should no longer appear as an active row.
 
-### 6.2. TTL cũng tạo dữ liệu cần dọn sau khi hết hạn
+### 6.2. TTL Also Generates Data Needing Cleanup After Expiry
 
-Ví dụ luồng sự kiện chỉ cần giữ trong một thời hạn:
+Example activity stream retained for a bounded period:
 
 ```sql
 CREATE TABLE activity_by_user_day (
@@ -362,38 +362,38 @@ VALUES (
 USING TTL 604800;
 ```
 
-TTL 604800 giây tương đương 7 ngày. Trong Cassandra, TTL thường áp dụng cho các cell được ghi theo câu lệnh; khi hết hạn, chúng trở thành dữ liệu hết hiệu lực được biểu diễn/đối xử theo cơ chế tombstone. **Hết TTL không đồng nghĩa SSTable lập tức nhỏ đi**. Dữ liệu cũ, tombstone và các bản sao cần trải qua điều kiện thu hồi và compaction.
+A 604,800-second TTL equals 7 days. In Cassandra, TTL applies to the cells written by the statement; upon expiry, they become invalid data represented/handled via tombstone mechanics. **TTL expiry does not mean SSTables shrink immediately.** Old values, tombstones, and replicas must satisfy reclamation rules and compaction.
 
-Một bảng với quá nhiều TTL trên các cell có thời điểm hết hạn đan xen có thể tạo lượng tombstone đáng kể. Với workload thời gian, thiết kế **time bucket**, TTL/retention nhất quán và chiến lược compaction thích hợp là phần của mô hình dữ liệu, không chỉ là cài thêm một TTL mặc định.
+A table with heavily interleaved cell TTLs can generate massive tombstone overhead. For time-series workloads, designing **time buckets**, uniform TTL/retention, and suitable compaction strategies is part of data modeling, not just adding a default TTL.
 
-### 6.3. `gc_grace_seconds` là thời gian an toàn, không phải hẹn giờ xóa vật lý
+### 6.3. `gc_grace_seconds` Is a Safety Window, Not a Physical Deletion Timer
 
-Cassandra có thuộc tính bảng `gc_grace_seconds`, thường được cấu hình bằng một khoảng thời gian đủ để replica từng offline nhận được thông tin xóa thông qua các cơ chế đồng bộ/repair. Không được diễn giải `gc_grace_seconds = N` thành “đúng N giây sau `DELETE`, tombstone được xóa ngay”.
+Cassandra provides the table property `gc_grace_seconds`, normally sized long enough for an offline replica to receive deletion updates via sync/repair mechanisms. Never interpret `gc_grace_seconds = N` as "exactly N seconds after `DELETE`, tombstones vanish immediately."
 
-Để tombstone và dữ liệu cũ được thu hồi, còn cần xét:
+For tombstones and obsolete data to be reclaimed, you must also consider:
 
-1. Tombstone đã đủ điều kiện theo thời gian giữ và chính sách liên quan chưa?
-2. Các replica cần thiết đã có cơ hội đồng bộ thông tin xóa an toàn chưa?
-3. Compaction đã chọn được các SSTable phù hợp để loại bỏ dữ liệu cũ và marker chưa?
-4. Các SSTable chồng lấp hoặc phiên bản cũ khác có khiến việc loại tombstone không an toàn không?
-5. Có repair/backup/restore hoặc node vắng mặt kéo dài làm tăng rủi ro tái xuất hiện dữ liệu cũ (*zombie data*) không?
+1. Have tombstones passed their retention threshold and eligible policies?
+2. Have required replicas safely had a chance to synchronize the deletion info?
+3. Has compaction selected matching SSTables to purge old values and markers?
+4. Do overlapping SSTables or older versions make dropping the tombstone unsafe?
+5. Could repairs, backup restores, or extended node absences increase the risk of old data resurfacing (*zombie data*)?
 
-**Rủi ro zombie:** một replica bị offline lâu vẫn giữ giá trị cũ; nếu các replica khỏe đã loại tombstone quá sớm và chưa repair đúng, khi replica cũ quay lại dữ liệu cũ có thể được đồng bộ trở lại. Vì thế **không giảm `gc_grace_seconds` tùy tiện chỉ để hết tombstone nhanh hơn**. Việc giảm grace có các tiền điều kiện rất chặt về repair, trạng thái replica và cơ chế loại dữ liệu của đúng phiên bản Cassandra.
+**Zombie risk:** a replica offline for too long still holds old values; if healthy replicas drop tombstones prematurely without proper repairs, returning the old replica can propagate stale values back. Therefore **never lower `gc_grace_seconds` arbitrarily just to clear tombstones faster**. Reducing grace carries strict preconditions on repair cadence, replica availability, and the exact Cassandra version's purge mechanics.
 
-### 6.4. Tại sao quá nhiều tombstone khiến đọc chậm?
+### 6.4. Why Too Many Tombstones Slow Down Reads
 
-Giả sử API dùng Cassandra đọc 20 sự kiện mới nhất trong một partition. Nếu partition có hàng nghìn cell hết TTL xen kẽ, hệ có thể phải xem nhiều tombstone/phiên bản cũ mới tìm được 20 bản ghi còn sống. Đó là **read amplification**: số mục phải kiểm tra lớn hơn nhiều số mục trả về.
+Suppose an API uses Cassandra to fetch the latest 20 events in a partition. If that partition holds thousands of interleaved TTL-expired cells, the engine may scan many tombstones and obsolete versions to find 20 live records. That is **read amplification**: items inspected far exceed items returned.
 
-Các tác động thường gặp:
+Typical impacts:
 
-- Độ trễ đọc tăng, đặc biệt với partition lớn hoặc truy vấn theo phạm vi.
-- CPU, I/O và chi phí compaction tăng.
-- Truy vấn có thể sinh cảnh báo về số tombstone được quét; với ngưỡng/cấu hình liên quan có thể bị từ chối hoặc timeout.
-- Dung lượng SSTable không giảm chỉ vì `SELECT` trả ít kết quả hơn.
+- Higher read latency, especially on large partitions or range queries.
+- Increased CPU, I/O, and compaction cost.
+- Queries triggering tombstone-scan warnings, and failing or timing out past configured thresholds.
+- SSTable disk usage not dropping simply because `SELECT` returns fewer rows.
 
-Nên giám sát số tombstone quét, kích thước partition, compaction backlog, read latency và lịch repair. Hạn chế thiết kế “ghi thật nhiều hàng với TTL ngắn nhưng vẫn đọc một partition rất rộng”; tách dữ liệu theo ngày/giờ và chọn chiến lược compaction dựa trên workload có thể phù hợp hơn.
+Monitor tombstones scanned, partition sizes, compaction backlogs, read latency, and repair schedules. Avoid designs that "write huge volumes of short-TTL rows while querying a very wide partition"; bucket data by day/hour and select a workload-appropriate compaction strategy.
 
-### 6.5. Java Driver 4.x: xóa theo khóa và không nhầm kết quả
+### 6.5. Java Driver 4.x: Key-Based Delete Without Misinterpreting Outcomes
 
 ```java
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
@@ -408,13 +408,13 @@ BoundStatement statement = delete.bind("t1", "u42");
 cqlSession.execute(statement);
 ```
 
-Lệnh hoàn thành theo consistency level cấu hình **không chứng minh** SSTable trên tất cả replica đã được thu nhỏ. Nếu Java bị timeout, lệnh xóa có thể đã được một số replica nhận; cần chính sách retry/đối soát theo operation ID hoặc dữ liệu chuẩn, không suy rằng “chưa có xóa”. Khi cần bảo đảm điều kiện nghiệp vụ trước xóa, hãy đánh giá LWT hoặc mô hình trạng thái phù hợp; CQL `DELETE` thông thường không cung cấp giao dịch tổng quát xuyên nhiều partition.
+Completing at the configured consistency level **does not prove** SSTables across all replicas have shrunk. If Java times out, some replicas may already have received the delete; apply retry/reconciliation policies using an operation ID or authoritative state rather than assuming "no delete occurred." When business conditions must guard deletion, evaluate LWT or appropriate state modeling; standard CQL `DELETE` does not offer general multi-partition transactions.
 
-## 7. Neo4j: xóa thuộc tính, xóa node và xóa quan hệ là các hành vi khác nhau
+## 7. Neo4j: Deleting Properties, Nodes, and Relationships Are Different Behaviors
 
-Trong Neo4j, node có label/property và được nối bằng relationship. **Xóa mềm một node** bằng property không tự xóa các relationship đi qua node đó. Một truy vấn graph khác vẫn có thể tới node đã đánh dấu xóa nếu không lọc.
+In Neo4j, nodes carry labels/properties and connect via relationships. **Soft-deleting a node** via a property does not remove relationships traversing it. Other graph queries can still reach the marked node unless filtered.
 
-### 7.1. Soft delete node bằng property
+### 7.1. Soft-Deleting a Node via Property
 
 ```cypher
 MATCH (u:User {id: $userId})
@@ -424,7 +424,7 @@ SET u.active = false,
 RETURN u.id AS userId, u.deletedAt AS deletedAt;
 ```
 
-Các đường đọc bình thường nên bảo vệ cả **node bắt đầu** và **node được duyệt tới**:
+Normal read paths should guard both **the starting node** and **traversed nodes**:
 
 ```cypher
 MATCH (u:User {id: $userId, active: true})
@@ -434,42 +434,42 @@ ORDER BY followedId
 LIMIT $limit;
 ```
 
-Nếu chỉ lọc `u.active` mà bỏ `v.active`, truy vấn vẫn có thể trả người đã xóa mềm. Đây là khác biệt quan trọng giữa **lọc document** và **lọc cả hai phía của graph traversal**.
+Filtering only `u.active` while omitting `v.active` can still return soft-deleted users. This is a critical difference between **filtering documents** and **filtering both ends of a graph traversal**.
 
-Một index phục vụ đường đọc thường xuyên có thể là:
+An index supporting frequent reads could be:
 
 ```cypher
 CREATE INDEX active_user_by_tenant IF NOT EXISTS
 FOR (u:User) ON (u.tenantId, u.active);
 ```
 
-Có index không có nghĩa mọi truy vấn graph đều nhanh: cần biết điểm bắt đầu, độ sâu traversal, độ phân nhánh và kế hoạch truy vấn. Cấu trúc index phụ thuộc tần suất lọc/sort và phân bố dữ liệu thực tế.
+Having an index does not automatically make every graph query fast: check entry points, traversal depth, branching factor, and query plans. Index design depends on filter/sort frequency and actual data distribution.
 
-### 7.2. Xóa thật: `DELETE` so với `DETACH DELETE`
+### 7.2. Hard Delete: `DELETE` vs. `DETACH DELETE`
 
 ```cypher
-// Chỉ có thể xóa node nếu không còn relationship liên quan.
+// Only deletes node if zero attached relationships remain.
 MATCH (u:User {id: $userId})
 DELETE u;
 ```
 
 ```cypher
-// Xóa node cùng các relationship đang nối tới nó.
+// Deletes node along with all connected relationships.
 MATCH (u:User {id: $userId})
 DETACH DELETE u;
 ```
 
-`DELETE u` thất bại nếu node còn relationship; `DETACH DELETE` loại cả các relationship liên quan trong phạm vi transaction. Trên node có số cạnh rất lớn, thao tác detach có thể tốn nhiều công việc, lock và tài nguyên giao dịch. Cần thiết kế chia batch/quy trình bảo trì khi phù hợp, không gọi xóa toàn bộ một supernode qua HTTP request có deadline rất ngắn.
+`DELETE u` fails if any relationship remains; `DETACH DELETE` removes connected relationships within the transaction. On a supernode with massive edge counts, detaching can consume heavy work, locks, and transaction resources. Batch or schedule maintenance when appropriate—never delete an entire supernode inside an HTTP request with a tight deadline.
 
-**Lưu ý:** việc xóa một node thật không tự xóa dữ liệu bản sao nằm trong Redis, MongoDB, Cassandra hoặc file backup. Ngược lại, xóa mềm bằng `active=false` không có nghĩa relationship đã bị xóa vật lý.
+**Note:** hard-deleting a node does not delete copies in Redis, MongoDB, Cassandra, or backups. Conversely, soft-deleting with `active=false` does not mean relationships were physically deleted.
 
-### 7.3. Dung lượng Neo4j có trở lại hệ điều hành ngay không?
+### 7.3. Does Neo4j Space Return to the OS Immediately?
 
-Khi node/relationship/property được xóa, Neo4j có thể dùng lại các record ID/vùng lưu trữ theo cơ chế store. Điều đó không bảo đảm file store trên đĩa giảm ngay lập tức. Mức thay đổi thực tế phụ thuộc engine/phiên bản, index, checkpoint và quy trình bảo trì/tái xây dựng; nếu cần thu nhỏ đáng kể sau một đợt purge lớn, phải lập kế hoạch vận hành riêng và kiểm tra công cụ được hỗ trợ.
+When nodes, relationships, or properties are deleted, Neo4j can reuse record IDs/storage regions per store mechanics. That does not guarantee on-disk store files shrink immediately. Actual size changes depend on engine/version, indexes, checkpoints, and maintenance/rebuild procedures; if major disk shrinking is required after a large purge, plan dedicated operations using supported tools.
 
-Với **unique constraint**, xóa mềm node vẫn giữ các property định danh và có thể giữ giá trị ràng buộc. Nếu nghiệp vụ cho phép tái sử dụng email của user đã xóa, cần thiết kế uniqueness chỉ cho active identity theo cách được Neo4j hỗ trợ hoặc tách node “quyền sở hữu định danh”. Không giả định Neo4j có cùng `partialFilterExpression` như MongoDB.
+With **unique constraints**, soft-deleted nodes still retain identity properties and hold constraint slots. If business rules allow reusing a deleted user's email, model uniqueness exclusively for active identities in a Neo4j-supported way or separate an "identity ownership" node. Never assume Neo4j shares MongoDB's `partialFilterExpression`.
 
-### 7.4. Java Driver: xóa có kiểm soát
+### 7.4. Java Driver: Controlled Deletion
 
 ```java
 import org.neo4j.driver.Session;
@@ -488,200 +488,200 @@ try (Session session = neo4jDriver.session()) {
 }
 ```
 
-`executeWrite` có thể retry callback khi driver xử lý lỗi tạm thời. Không phát sự kiện bên ngoài hoặc gọi dịch vụ khác trong callback; side effect cần được điều phối qua một nguồn sự kiện bền vững. Muốn biết ai đã xóa và vì sao, ghi audit trong ranh giới phù hợp theo chính sách, không đưa bí mật vào log.
+`executeWrite` can retry callbacks when the driver handles transient errors. Never emit external events or call other services inside the callback; coordinate side effects via a durable event source. To audit who deleted what and why, log audit records within proper boundaries per policy without leaking secrets into logs.
 
-## 8. Thời điểm thu hồi dung lượng: so sánh trực tiếp bốn hệ
+## 8. Space Reclamation Timing: Direct Four-System Comparison
 
-Một phép đo như “số bản ghi không còn tìm thấy” **không tương đương** với “đã thu hồi vật lý tất cả byte”. Bảng dưới tách **mốc không còn đọc được** khỏi **mốc vùng lưu trữ có thể được tái sử dụng**.
+A measurement like "records no longer found" **does not equal** "all bytes physically reclaimed." The table below separates **no longer readable** from **storage eligible for reuse**.
 
-| Công nghệ | Xóa mềm thường dùng | Xóa logic/hard delete | Khi nào không còn trả dữ liệu? | Khi nào dung lượng được thu hồi? |
+| Technology | Common soft delete | Logical / hard delete | When does data stop returning? | When is space reclaimed? |
 | --- | --- | --- | --- | --- |
-| **MongoDB** | `active=false`, `deletedAt` | `deleteOne/deleteMany`, TTL monitor | Ngay khi bộ lọc loại soft-deleted; hoặc sau khi hard delete được áp dụng ở đường đọc đủ mới | Vùng nội bộ có thể được tái sử dụng sau xóa; file trên OS không nhất thiết thu nhỏ ngay |
-| **Redis** | Hash field `active=0` hoặc marker riêng | `DEL`, `UNLINK`, key hết TTL | Khi ứng dụng lọc active hoặc key đã bị xóa/hết hạn logic | `DEL` giải phóng theo đường xử lý lệnh; `UNLINK` có thể free async; allocator/RSS có thể trễ |
-| **Cassandra** | Cột `status='DELETED'` | CQL `DELETE` hoặc TTL hết hạn tạo tombstone | Bản đọc phù hợp không trả giá trị bị tombstone che | Chỉ khi đủ điều kiện tombstone GC và compaction an toàn; không phải đúng giờ `gc_grace` |
-| **Neo4j** | Property `active=false`/label riêng | `DELETE` / `DETACH DELETE` | Khi truy vấn lọc đúng; hoặc sau commit xóa node/relationship | Các vùng/record có thể được tái sử dụng; file store không chắc thu nhỏ ngay |
+| **MongoDB** | `active=false`, `deletedAt` | `deleteOne/deleteMany`, TTL monitor | Immediately when filters exclude soft-deleted; or after hard delete on a fresh enough read path | Internal regions reusable post-delete; OS files do not necessarily shrink right away |
+| **Redis** | Hash field `active=0` or separate marker | `DEL`, `UNLINK`, TTL expiry | When app filters active or key is deleted / logically expired | `DEL` frees on command path; `UNLINK` may free async; allocator/RSS may lag |
+| **Cassandra** | Column `status='DELETED'` | CQL `DELETE` or TTL expiry creating tombstones | Sufficiently consistent reads do not return shadowed values | Only when tombstone GC and safe compaction conditions pass; not at exact `gc_grace` |
+| **Neo4j** | Property `active=false` / separate label | `DELETE` / `DETACH DELETE` | When queries filter properly; or after node/relationship delete commit | Regions/records reusable; store files unlikely to shrink immediately |
 
-Còn một tầng khác là **dung lượng của backup/snapshot**: mỗi hệ có cơ chế lưu bản sao, checkpoint, log và retention riêng. Ngay cả khi database đang chạy đã thu hồi dung lượng, backup cũ vẫn có thể chứa dữ liệu đã xóa.
+There is another layer: **backup/snapshot storage**. Each system retains copies, checkpoints, logs, and schedules independently. Even after the live database reclaims space, older backups may still hold deleted data.
 
-### 8.1. Một dòng thời gian minh họa
-
-```text
-Ngày 0:  Người dùng yêu cầu xóa
-         -> source of truth đánh dấu SOFT_DELETED, API ẩn dữ liệu
-Ngày 0+: Consumer xóa/invalidate cache, ẩn node/quan hệ khỏi gợi ý
-Ngày 1:  Kiểm tra không còn tác vụ ghi dùng ID cũ
-Ngày 30: Nếu được phép và hết thời hạn khôi phục -> purge job/TTL delete
-Ngày 30+: Engine/replica/compaction/lazy free chạy theo chính sách riêng
-Ngày 30..N: Backup/snapshot hết thời hạn giữ riêng theo lịch
-```
-
-Đây **không phải SLA mặc định** của bất kỳ hệ nào. Nếu người dùng cần xóa ngay vì yêu cầu riêng, không được áp dụng lịch minh họa 30 ngày một cách máy móc. Việc xóa trong bản backup và ngăn khôi phục từ backup cũ phải được thiết kế bằng chính sách phù hợp.
-
-## 9. Retention, TTL, backup và yêu cầu xóa dữ liệu
-
-Cần tách bốn khái niệm:
-
-- **Retention policy:** dữ liệu được phép/cần giữ bao lâu, từ mốc nào và dưới điều kiện nào.
-- **TTL:** cơ chế sản phẩm làm dữ liệu hết hiệu lực hoặc đủ điều kiện xóa sau một khoảng thời gian; thường không xác nhận xóa vật lý ngay.
-- **Purge/compaction:** thao tác loại dữ liệu đã hết hiệu lực ra khỏi cấu trúc lưu trữ đang phục vụ.
-- **Backup retention:** thời gian các snapshot/bản sao lưu/lịch sử log vẫn được giữ và cách chúng được quản lý khi restore.
-
-Câu hỏi cần trả lời trước khi chọn TTL:
-
-1. TTL tính từ **lúc tạo**, **lúc cập nhật**, **lúc xóa mềm** hay **lúc hết thời gian khôi phục**?
-2. Nếu đối tượng có **legal hold** hoặc tranh chấp, cơ chế nào ngăn purge?
-3. Nếu backup từ tuần trước được restore, làm sao đảm bảo **không hồi sinh bản ghi đã xóa**?
-4. Có dữ liệu dẫn xuất trong cache, search index, graph, activity feed, object storage, analytics hoặc audit log không?
-5. Khi người dùng yêu cầu xác nhận đã xóa, ta đang xác nhận **ẩn khỏi sản phẩm**, **xóa ở nguồn chuẩn**, hay **xóa khỏi toàn bộ bản sao**?
-
-Đặc biệt, không tuyên bố một dữ liệu đã được “xóa vĩnh viễn khỏi mọi nơi” chỉ vì lệnh xóa ở database trả thành công. Các bản snapshot/backups thường được quản lý bằng vòng đời riêng; cần quy trình restore kèm replay dấu xóa/sự kiện purge và hạn chế truy cập dữ liệu cũ. Khi có yêu cầu pháp lý về xóa dữ liệu cá nhân, thiết kế phải căn cứ vào chính sách tuân thủ có thẩm quyền, không chỉ thông số driver.
-
-## 10. Tránh “sống lại” sau xóa do cạnh tranh hoặc sự kiện trễ
-
-Có hai cơ chế “sống lại” rất khác nhau:
-
-1. **Ứng dụng ghi đè trạng thái xóa:** request cũ đọc `active=true, version=7`, rồi ghi lại document sau khi một request khác đã xóa mềm ở version=8.
-2. **Dữ liệu cũ/replica/read model quay trở lại:** consumer áp dụng sự kiện `UPDATED(version=7)` sau sự kiện `DELETED(version=8)`; Cassandra có rủi ro zombie nếu quản lý tombstone/repair không an toàn; backup cũ được restore mà không áp dụng lại lệnh xóa.
-
-Một quy tắc hữu ích là **version tăng đơn điệu theo thực thể**, sự kiện có `eventId` và mọi projection chỉ áp dụng event phù hợp:
+### 8.1. An Illustrative Timeline
 
 ```text
-Sự kiện 201: USER_UPDATED   id=u42, version=7
-Sự kiện 202: USER_DELETED   id=u42, version=8
-Sự kiện 201 được phát lại sau sự kiện 202
-
-Nếu cache đã có version=8, reject event có version=7.
-Nếu sự kiện xóa cần chặn tái tạo key, phải giữ deletion watermark
-đủ lâu hoặc ở nơi lưu trữ bền vững để không quên version=8.
+Day 0:  User requests deletion
+        -> source of truth marks SOFT_DELETED; API hides data
+Day 0+: Consumers delete/invalidate caches, hide node/edges from recommendations
+Day 1:  Verify no in-flight write tasks still use old IDs
+Day 30: If permitted and recovery window expired -> purge job / TTL delete
+Day 30+: Engine / replicas / compaction / lazy free run per respective policies
+Day 30..N: Backups / snapshots age out per retention schedule
 ```
 
-Đơn thuần xóa hẳn key cache ở version=8 rồi không giữ bất kỳ marker nào có thể tạo một **lỗ hổng**: sự kiện cũ version=7 đến sau, consumer thấy key không tồn tại và **tạo lại key**. Giải pháp là giữ **tombstone nghiệp vụ/deletion watermark** với thời gian sống phù hợp, hoặc dựa vào nguồn chuẩn có kiểm tra version trước khi tạo lại. Đây là “tombstone” trong **hệ thống sự kiện**, không phải cấu trúc SSTable của Cassandra.
+This **is not a default SLA** for any store. When a user requires immediate erasure under specific rules, never blindly enforce a 30-day illustrative delay. Deletion inside backups and preventing old backups from resurrecting data must be designed explicitly.
 
-### 10.1. Xóa an toàn theo trạng thái
+## 9. Retention, TTL, Backups, and Data Deletion Requests
 
-Một use case xóa nên có các kết quả rõ ràng:
+Separate four concepts:
+
+- **Retention policy:** how long data is allowed or required to be kept, from what anchor, and under what conditions.
+- **TTL:** a product mechanism expiring or qualifying data for deletion after a period; rarely guarantees immediate physical erasure.
+- **Purge/compaction:** operations removing expired data from live serving storage structures.
+- **Backup retention:** how long snapshots, backups, and log history are kept and governed on restore.
+
+Questions to answer before setting TTL:
+
+1. Does TTL count from **creation**, **last update**, **soft delete**, or **end of recovery window**?
+2. If an object has a **legal hold** or dispute, what prevents purging?
+3. If last week's backup restores, how do you ensure **deleted records do not resurrect**?
+4. Is derived data sitting in caches, search indexes, graphs, activity feeds, object storage, analytics, or audit logs?
+5. When a user asks for deletion confirmation, are you confirming **hidden in product**, **deleted at authoritative source**, or **erased from all copies**?
+
+Specifically, never declare data "permanently wiped everywhere" merely because a database delete returned success. Snapshots/backups follow separate lifecycles; restore processes must replay deletion markers/purge events and restrict access to historical copies. Under legal personal-data erasure rules, anchor designs to authoritative compliance policy rather than driver flags alone.
+
+## 10. Preventing "Resurrection" After Deletion from Races or Late Events
+
+Two very different resurrection mechanisms exist:
+
+1. **Application overwriting deletion state:** a stale request reads `active=true, version=7` and writes the document back after another request soft-deleted at `version=8`.
+2. **Stale data/replica/read model returning:** a consumer applies `UPDATED(version=7)` after `DELETED(version=8)`; Cassandra risks zombie data if tombstones/repairs are unsafe; an old backup restores without replaying delete commands.
+
+A practical rule is **monotonically increasing per-entity versions**, event IDs, and projections applying only qualifying events:
 
 ```text
-APPLIED       Chuyển thành công ACTIVE -> SOFT_DELETED
-ALREADY_GONE  Đã xóa theo cùng operation/đã không còn active
-CONFLICT      Phiên bản hoặc điều kiện nghiệp vụ đã thay đổi
-NOT_ALLOWED   Không đủ quyền/đang có legal hold
-UNKNOWN       Không nhận đủ thông tin để biết ghi đã thành công chưa
+Event 201: USER_UPDATED   id=u42, version=7
+Event 202: USER_DELETED   id=u42, version=8
+Event 201 replayed after Event 202
+
+If cache already holds version=8, reject event with version=7.
+If delete event must block key recreation, retain a deletion watermark
+long enough or in durable storage so version=8 is not forgotten.
 ```
 
-Đây là **mô hình kết quả ứng dụng**, không phải mã trả về của mọi driver. Nếu timeout sau khi đã xóa, không nên tự khẳng định `APPLIED` hoặc `CONFLICT`; đọc lại trạng thái theo `operationId` và mức nhất quán phù hợp. Khi hard delete đã diễn ra, truy vấn trả “không thấy bản ghi” cũng không chứng minh mọi bản sao/backup đã bị loại.
+Merely deleting a cache key at `version=8` with zero retained marker creates a **hole**: when stale `version=7` arrives later, the consumer sees the key absent and **recreates it**. Keep a **business tombstone / deletion watermark** for an appropriate window, or validate against the authoritative source's version before recreating. This is an **event-system** tombstone, not Cassandra's SSTable structure.
 
-## 11. Xóa xuyên MongoDB, Redis, Cassandra và Neo4j
+### 10.1. State-Based Safe Deletion Outcomes
 
-Một hệ thống học tập có thể lưu user chuẩn ở MongoDB, cache profile ở Redis, nhật ký hoạt động ở Cassandra và quan hệ bạn học ở Neo4j. Không có giao dịch ACID chung mặc định cho bốn kho. Cách thiết kế thực tế là:
+A delete use case should yield clear outcomes:
+
+```text
+APPLIED       Successfully transitioned ACTIVE -> SOFT_DELETED
+ALREADY_GONE  Already deleted under same operation / no longer active
+CONFLICT      Version or business preconditions changed
+NOT_ALLOWED   Insufficient permissions / active legal hold
+UNKNOWN       Insufficient info to tell whether write succeeded
+```
+
+This is an **application outcome model**, not built-in return codes from every driver. If a timeout follows a delete, never guess `APPLIED` or `CONFLICT`; query state by `operationId` at appropriate consistency. Once hard deletion occurs, "record not found" also does not prove every replica or backup was cleared.
+
+## 11. Deleting Across MongoDB, Redis, Cassandra, and Neo4j
+
+A learning platform may store authoritative users in MongoDB, profile caches in Redis, activity logs in Cassandra, and study-buddy graphs in Neo4j. No default ACID transaction spans all four. A practical design is:
 
 ```mermaid
 sequenceDiagram
     participant API as Java API
-    participant M as MongoDB nguồn chuẩn
+    participant M as MongoDB authoritative source
     participant O as Outbox / worker
     participant R as Redis
     participant C as Cassandra
     participant N as Neo4j
     API->>M: Soft delete + version + durable delete event
-    M-->>API: Xác nhận theo write policy
-    O->>M: Đọc sự kiện xóa đã commit
-    O->>R: Invalidate / đặt marker version mới
-    O->>C: Ẩn/xóa activity theo chính sách retention
-    O->>N: Ẩn hoặc purge node/relationships
-    O->>M: ACK/checkpoint event sau xử lý phù hợp
+    M-->>API: Acknowledge per write policy
+    O->>M: Read committed delete event
+    O->>R: Invalidate / set new version marker
+    O->>C: Hide/delete activity per retention policy
+    O->>N: Hide or purge node/relationships
+    O->>M: ACK/checkpoint event after processing
 ```
 
-**Điều kiện của sơ đồ:** sự kiện xóa phải được lưu **bền vững gắn với thay đổi nguồn chuẩn**, ví dụ transactional outbox cùng ranh giới commit được hỗ trợ. Nếu Java ghi trạng thái xóa rồi chết trước khi phát message, downstream có thể không nhận được yêu cầu nếu không có outbox hoặc cơ chế tương đương.
+**Precondition of the diagram:** the deletion event must be persisted **durably alongside the source change**, e.g., a transactional outbox within a supported commit boundary. If Java records the soft delete and dies before emitting a message, downstream stores miss the request unless an outbox or equivalent mechanism exists.
 
-Các consumer cần:
+Consumers require:
 
-- **Idempotency:** xử lý lại cùng `eventId` mà không sinh lỗi hoặc tác dụng phụ không mong muốn.
-- **Ordering/version:** không để sự kiện cũ làm sống lại user sau sự kiện xóa.
-- **Retry và checkpoint:** nếu xóa Redis thành công nhưng Neo4j lỗi, phải tiếp tục xử lý Neo4j và không ghi nhận hoàn tất giả.
-- **Mốc lưu marker:** deletion watermark không được hết hạn sớm hơn cửa sổ phát lại sự kiện cũ.
-- **Quy tắc restore:** khi khôi phục từ backup, tái áp dụng các sự kiện xóa cần thiết trước khi dữ liệu cũ được công khai.
-- **Kiểm toán:** ghi kết quả từng đích và lý do chưa purge nhưng tránh log thông tin cá nhân không cần thiết.
+- **Idempotency:** re-processing the same `eventId` without errors or duplicate side effects.
+- **Ordering/version:** preventing stale events from resurrecting users after a delete.
+- **Retries and checkpoints:** if Redis succeeds yet Neo4j fails, keep retrying Neo4j without falsely marking completion.
+- **Marker retention:** deletion watermarks must not expire before the replay window for stale events closes.
+- **Restore rules:** when restoring backups, reapply necessary delete events before exposing stale data publicly.
+- **Auditing:** record per-target outcomes and purge deferral reasons while avoiding unnecessary personal data in logs.
 
-Nếu purge diễn ra sau một khoảng thời gian dài, cần cân nhắc giữ một **định danh xóa tối thiểu không chứa dữ liệu nhạy cảm** ở kho phù hợp để chống replay, thay vì giữ toàn bộ hồ sơ đã xóa vô thời hạn. Cửa sổ retention, legal hold và loại dữ liệu cần được xét cùng nhau.
+If final purging occurs long after soft delete, consider retaining a **minimal non-sensitive deletion identifier** in an appropriate store to prevent replay resurrection rather than keeping full deleted profiles indefinitely. Retention windows, legal holds, and data classes must be evaluated together.
 
-## 12. Dung lượng không giảm: chẩn đoán theo từng lớp
+## 12. Space Not Shrinking: Layer-by-Layer Diagnosis
 
-Giả sử hệ thống xóa 2 triệu tài khoản, API không còn trả chúng nhưng ổ đĩa vẫn gần đầy. Cần đặt câu hỏi theo thứ tự:
+Suppose a system deletes 2 million accounts; APIs no longer return them, yet disks stay nearly full. Ask in order:
 
-| Câu hỏi | Dấu hiệu | Hướng kiểm tra |
+| Question | Symptom | Where to check |
 | --- | --- | --- |
-| Đã hard delete chưa? | Record chỉ có `active=false` | Kiểm tra purge job/TTL và chính sách giữ |
-| Các bản sao đã bắt kịp chưa? | Replica lag, worker backlog | Đồng bộ/replay/checkpoint theo datastore |
-| Dữ liệu có tombstone chưa được compaction không? | Tombstone scan cao, SSTable vẫn lớn | Cassandra compaction/repair, gc grace, TTL và partition shape |
-| Bộ nhớ đã được free logic nhưng chưa trả OS không? | Redis key giảm, used memory/RSS chênh nhau | Allocator fragmentation, lazy free, memory metrics |
-| Engine giữ vùng để tái sử dụng không? | Document/node count giảm, store file không giảm | MongoDB/Neo4j storage reuse và quy trình maintenance |
-| Index còn lớn không? | Dung lượng index không theo số record hiện tại | Đánh giá index size, fragmentation và kế hoạch bảo trì |
-| Backup/snapshot còn giữ dữ liệu không? | Backup repository vẫn lớn | Chính sách backup retention và quy trình restore |
+| Was a hard delete even performed? | Records only have `active=false` | Check purge jobs, TTL, and retention policies |
+| Have replicas caught up? | Replica lag, worker backlog | Sync, replay, and checkpoints per datastore |
+| Is data sitting in uncompacted tombstones? | High tombstone scans, SSTables still large | Cassandra compaction/repair, gc grace, TTL, and partition shape |
+| Was memory freed logically yet not returned to OS? | Redis key count dropped, used memory vs. RSS diverges | Allocator fragmentation, lazy free, memory metrics |
+| Does the engine retain space for reuse? | Document/node count dropped, store file size unchanged | MongoDB/Neo4j storage reuse and maintenance procedures |
+| Are indexes still large? | Index size disproportionate to current record count | Evaluate index size, fragmentation, and maintenance plan |
+| Do backups/snapshots still hold the data? | Backup repository remains large | Backup retention policy and restore procedures |
 
-Một quy trình đo tốt ghi nhận **trước và sau**: số bản ghi active/deleted, số key hoặc node/relationship, dung lượng logical vs allocated, thời gian purge, CPU/I/O, p95/p99 latency và trạng thái replica. Không đặt mục tiêu “thu lại dung lượng ngay” bằng cách chạy compaction nặng trong giờ cao điểm khi vẫn đang phục vụ lưu lượng quan trọng.
+Good measurement captures **before and after**: active/deleted counts, keys or nodes/relationships, logical vs. allocated storage, purge duration, CPU/I/O, p95/p99 latency, and replica health. Never chase "instant disk shrinkage" by running heavy compaction during peak traffic hours.
 
-## 13. Kiểm thử vòng đời và sự cố
+## 13. Testing Lifecycle and Failure Scenarios
 
-Unit test mock repository không đủ để chứng minh TTL, compaction, failover hoặc độ trễ replica. Cần kiểm thử tích hợp với dữ liệu thật và tình huống lỗi có kiểm soát.
+Unit tests with mocked repositories cannot prove TTL, compaction, failover, or replica lag behavior. Run integration tests against real stores and controlled fault scenarios.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| User bị soft delete | Tất cả đường đọc public, tìm kiếm, export và kiểm tra quyền đều loại/khóa user |
-| Request update đồng thời với delete | Version/điều kiện ngăn cập nhật cũ làm `active=true` trở lại |
-| Khôi phục trong thời hạn | Có quyền và không bị conflict định danh; user có version mới sau restore |
-| MongoDB TTL đã đến hạn | Document cuối cùng được xóa theo cơ chế TTL nhưng không giả định đúng mili-giây |
-| MongoDB xóa nhiều record | `count` giảm; đo thêm storage/index size, không suy từ số record ra byte OS |
-| Redis `EXPIRE`/`DEL`/`UNLINK` | Key không còn khả dụng theo semantics; memory và RSS có thể giảm ở thời điểm khác |
-| Redis consumer nhận event cũ sau delete | Version marker ngăn cache tái tạo user đã xóa |
-| Cassandra xóa/hết TTL nhiều row | Truy vấn không trả row hết hiệu lực; tombstone scan và compaction được đo |
-| Cassandra một replica vắng mặt lâu | Repair/grace được kiểm soát, không để zombie data |
-| Neo4j soft delete user nhiều cạnh | Mọi traversal liên quan lọc node đã xóa; không lộ qua đề xuất |
-| Neo4j `DETACH DELETE` trên node fan-out lớn | Đo contention, thời gian thực thi, tài nguyên transaction |
-| Worker chết giữa xóa nhiều kho | Outbox replay, idempotency và trạng thái mục tiêu hội tụ |
-| Restore từ backup cũ | Các yêu cầu xóa sau thời điểm backup được phát lại trước khi mở đọc công khai |
+| User soft-deleted | All public reads, search, exports, and auth checks exclude/block the user |
+| Update racing with delete | Version/conditions prevent stale updates from flipping `active=true` back |
+| Recovery within window | Permissions and identifier conflict checks pass; user receives a new version on restore |
+| MongoDB TTL deadline passed | Documents eventually delete via TTL without assuming millisecond exactness |
+| MongoDB bulk deletes | `count` drops; check storage/index sizes too—never map record count straight to OS bytes |
+| Redis `EXPIRE`/`DEL`/`UNLINK` | Keys become unavailable per semantics; memory and RSS may drop later |
+| Redis consumer gets stale event after delete | Version marker prevents cache from recreating deleted user |
+| Cassandra deleting/TTL-expiring many rows | Queries skip expired rows; measure tombstone scans and compaction |
+| Cassandra replica offline long-term | Repair/grace controlled to prevent zombie data |
+| Neo4j soft-deleting well-connected user | Related traversals filter deleted nodes; no leaks via recommendations |
+| Neo4j `DETACH DELETE` on high-fan-out node | Measure contention, execution duration, transaction resources |
+| Worker dies mid-multi-store delete | Outbox replay, idempotency, and target state convergence |
+| Restore from old backup | Post-backup deletions replay before reopening public reads |
 
-Khi đo, không dùng một tỷ lệ phần trăm dung lượng giảm làm tiêu chí duy nhất. Cần kiểm tra **ẩn dữ liệu đúng, không bị khôi phục ngoài ý muốn, đủ khả năng đối soát và tuân thủ thời hạn retention**. Xóa có thể làm thay đổi performance: lượng tombstone, index, lock và workload của cleanup đều cần nằm trong capacity plan.
+When measuring, never make percentage of disk reclaimed your sole pass criterion. Verify **proper hiding, zero unintended resurrection, reconcilability, and retention compliance**. Deletes shift performance profiles: tombstones, indexes, locks, and cleanup workloads all belong in capacity plans.
 
-## 14. Bài tập vận dụng: xóa tài khoản sau 30 ngày có thể khôi phục
+## 14. Applied Exercise: Deleting an Account with a 30-Day Recovery Window
 
-Nền tảng học tập cần thực hiện quy trình:
+A learning platform needs this workflow:
 
-1. User `u42` yêu cầu xóa tài khoản; ngay lúc đó không được đăng nhập và không còn xuất hiện trong tìm kiếm hoặc gợi ý.
-2. Trong 30 ngày đầu, người có quyền có thể **khôi phục** tài khoản nếu địa chỉ email chưa bị cấp cho người khác.
-3. Sau 30 ngày, nếu không có legal hold, hệ thống thực hiện **purge** dữ liệu cá nhân ở MongoDB nguồn chuẩn, Redis cache, Cassandra activity feed và Neo4j graph theo chính sách.
-4. Có thể xảy ra mất mạng sau khi MongoDB ghi `deletedAt` nhưng trước khi worker cập nhật Redis.
-5. Sau khi xóa thành công, một sự kiện `USER_UPDATED(version=7)` bị phát lại, trong khi sự kiện xóa có `version=8`.
-6. Sau 45 ngày, hệ thống phải khôi phục một backup được tạo trước lúc user xóa.
+1. User `u42` requests account deletion; immediately block login and hide them from search and recommendations.
+2. During the first 30 days, authorized staff may **restore** the account if the email has not been claimed by someone else.
+3. After 30 days, absent a legal hold, the system **purges** personal data from MongoDB authoritative source, Redis cache, Cassandra activity feed, and Neo4j graph per policy.
+4. Network drops can occur after MongoDB writes `deletedAt` yet before workers update Redis.
+5. After successful deletion, a stale `USER_UPDATED(version=7)` event replays while deletion carried `version=8`.
+6. After 45 days, the system must restore a backup taken prior to the user's deletion.
 
-Hãy thiết kế:
+Design:
 
-- Schema nguồn chuẩn: `active`, `deletedAt`, `purgeAfter`, `version`, `operationId` và trạng thái legal hold.
-- API xóa mềm, khôi phục, purge với các kết quả `APPLIED`, `ALREADY_GONE`, `CONFLICT`, `UNKNOWN`.
-- MongoDB conditional update và TTL index. Vì sao TTL không phải cơ chế khóa quyền truy cập tức thời?
-- Redis nên dùng `DEL` hay `UNLINK` cho cache lớn? Có cần marker phiên bản để chống event cũ tái tạo key?
-- Cassandra dùng soft delete hay `DELETE`/TTL cho activity feed? Thời điểm nào tombstone được loại và vì sao `gc_grace_seconds` không phải đồng hồ thu hồi chính xác?
-- Neo4j xóa mềm node có đủ chưa nếu truy vấn vẫn duyệt tới node qua relationship? Khi nào cần `DETACH DELETE`?
-- Khi restore backup cũ, làm sao áp dụng lại danh sách xóa để không công khai user đã xóa?
-- Metric nào chứng minh user không thể truy cập sau ngày 0, dữ liệu được purge theo hạn và bộ nhớ thực sự được tái sử dụng theo tiến trình?
+- Authoritative schema: `active`, `deletedAt`, `purgeAfter`, `version`, `operationId`, and legal hold status.
+- Soft-delete, restore, and purge APIs with `APPLIED`, `ALREADY_GONE`, `CONFLICT`, and `UNKNOWN` outcomes.
+- MongoDB conditional updates and TTL index. Why is TTL not an immediate access-revocation mechanism?
+- Should Redis use `DEL` or `UNLINK` for large caches? Is a version marker needed to stop stale events from recreating keys?
+- Should Cassandra use soft delete or `DELETE`/TTL for activity feeds? When are tombstones cleared, and why is `gc_grace_seconds` not a precise reclamation timer?
+- In Neo4j, is soft-deleting the node enough if queries traverse into it via relationships? When is `DETACH DELETE` needed?
+- When restoring old backups, how do you reapply the deletion list so deleted users are not exposed?
+- Which metrics prove the user lost access on day 0, data purged on schedule, and storage is actually reused over time?
 
-**Gợi ý đối chiếu:** MongoDB là nguồn chuẩn, soft delete bằng update có điều kiện `active=true, version=7`; API kiểm tra quyền theo trạng thái authoritative. Outbox chứa `USER_DELETED(version=8)`; consumer xử lý theo event ID/version, không để bản cập nhật version=7 tạo lại cache/graph. Restore dùng điều kiện version và kiểm tra email uniqueness. Purge sau hạn thực hiện theo policy, không giao phó toàn bộ cho một lệnh TTL; Cassandra giữ tombstone để đồng bộ và chờ điều kiện compaction an toàn; Redis giải phóng key/memory theo semantics lệnh và allocator; Neo4j xóa cả quan hệ nếu đã đến thời điểm hard delete. Backup restore cần **replay các dấu xóa** trước khi phục vụ yêu cầu đọc.
+**Reference solution hints:** MongoDB is authoritative; soft delete via conditional update `active=true, version=7`; APIs enforce permissions against authoritative state. Outbox emits `USER_DELETED(version=8)`; consumers check event ID/version so `version=7` cannot recreate cache/graph entries. Restore checks version and email uniqueness. Post-window purge follows policy rather than offloading everything to a single TTL command; Cassandra retains tombstones for sync until safe compaction passes; Redis reclaims keys/memory per command and allocator semantics; Neo4j deletes attached edges when hard delete runs. Backup restores must **replay deletion markers** before serving read traffic.
 
-## 15. Checklist trước khi triển khai xóa
+## 15. Pre-Deployment Deletion Checklist
 
-1. **Mục đích:** Ẩn, chặn sử dụng, cho phép khôi phục, hay xóa khỏi hệ thống đang chạy và backup?
-2. **Trạng thái:** Soft delete được lưu ở đâu, ai có quyền đọc và trường hợp nào được phục hồi?
-3. **Điều kiện ghi:** Có dùng version/operation ID để tránh request cũ làm sống lại record không?
-4. **Query/index:** Mọi đường đọc public, search và traversal graph có lọc bản đã xóa không?
-5. **Khóa định danh:** Email/username có được tái sử dụng? Constraint nào giữ tính đúng đắn?
-6. **TTL/retention:** Mốc bắt đầu tính hạn, legal hold, chính sách backup và điều kiện purge là gì?
-7. **Replication:** Replica/consumer bị chậm hoặc tạm offline có thể làm hiện lại dữ liệu cũ không?
-8. **Thu hồi vật lý:** Cassandra tombstone/compaction, Redis lazy free/allocator, MongoDB/Neo4j store reuse được đo thế nào?
-9. **Lỗi:** Timeout sau xóa, worker chết trước ACK, restore backup cũ và event trễ được xử lý ra sao?
-10. **Bằng chứng:** Có metric/log kiểm toán về đã ẩn, đã purge, đã đối soát và các ngoại lệ được cho phép không?
+1. **Purpose:** Hide, block usage, allow recovery, or remove from live stores and backups?
+2. **State:** Where is soft delete stored, who can read it, and when can it be restored?
+3. **Write guards:** Are versions/operation IDs used so stale requests cannot resurrect records?
+4. **Queries/indexes:** Do all public reads, searches, and graph traversals filter out deleted entries?
+5. **Identity keys:** Can emails/usernames be reused? Which constraints enforce correctness?
+6. **TTL/retention:** What starts the clock, legal holds, backup policies, and purge triggers?
+7. **Replication:** Can lagging or temporarily offline replicas/consumers resurface stale data?
+8. **Physical reclamation:** How are Cassandra tombstones/compaction, Redis lazy free/allocators, and MongoDB/Neo4j store reuse measured?
+9. **Failures:** How are post-delete timeouts, mid-flight worker crashes, old backup restores, and late events handled?
+10. **Evidence:** Are there audit metrics/logs proving hiding, purging, reconciliation, and authorized exceptions?
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Xóa mềm**, **đánh dấu xóa** và **thu hồi dung lượng** là ba bước có thể cách nhau rất lâu. Soft delete là một quyết định nghiệp vụ; Cassandra tombstone là dấu thông tin xóa phục vụ storage/replication; TTL và hard delete làm dữ liệu hết hiệu lực hoặc rời khỏi đường đọc; compaction, lazy free hoặc tái sử dụng record mới quyết định khi nào vùng lưu trữ có thể được dùng lại.
+**Soft delete**, **deletion markers**, and **space reclamation** are three stages that may be separated by a long interval. Soft delete is a business decision; Cassandra tombstones are deletion metadata serving storage and replication; TTL and hard delete invalidate data or remove it from read paths; compaction, lazy freeing, or record reuse determine when storage regions become available again.
 
-Khi xây dựng Java service với MongoDB, Redis, Cassandra và Neo4j, hãy luôn ghi rõ **mốc xóa logic**, **phạm vi dữ liệu phải bị ẩn**, **đường khôi phục hợp lệ**, **thời gian giữ**, **cơ chế dọn vật lý** và **xử lý các bản sao/sự kiện đến trễ**. Một chức năng xóa chỉ hoàn chỉnh khi không còn rò rỉ dữ liệu qua truy vấn, không bị phục hồi ngoài ý muốn và có bằng chứng vận hành cho từng giai đoạn của vòng đời dữ liệu.
+When building Java services with MongoDB, Redis, Cassandra, and Neo4j, always specify **the logical deletion milestone**, **the scope of data to hide**, **valid recovery paths**, **retention duration**, **physical cleanup mechanisms**, and **handling of lagging replicas and late events**. Deletion is complete only when queries never leak data, unintended resurrection is prevented, and operational evidence covers every phase of the data lifecycle.

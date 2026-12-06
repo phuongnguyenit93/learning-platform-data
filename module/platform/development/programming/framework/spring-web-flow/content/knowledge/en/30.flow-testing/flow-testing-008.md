@@ -1,67 +1,67 @@
-# Thiết lập state hiện tại để kiểm tra một nhánh cụ thể
+# Setting the Current State to Test a Specific Branch
 
-Một flow đặt hàng có thể gồm nhập thông tin, kiểm tra tồn kho, xem lại, xác nhận và phục hồi khi dịch vụ gặp lỗi. Nếu mọi bài kiểm thử nhánh xác nhận đều phải đi từ màn hình đầu tiên, thay đổi ở bước nhập thông tin có thể làm nhiều test phía sau cùng thất bại, dù transition cần kiểm tra vẫn đúng.
+An order flow might consist of entering details, checking inventory, reviewing, confirming, and recovering when a service fails. If every test for the confirmation branch had to start from the first screen, a change in the entry step could break many downstream tests even though the transition under test is still correct.
 
-Trong chương **Kiểm thử flow** của module **SPRING_WEB_FLOW**, kỹ thuật đặt state hiện tại giúp khoanh vùng một hành vi: với execution đang ở một state, có dữ liệu và phụ thuộc xác định, một event sẽ dẫn tới kết quả nào? Cách kiểm thử này phù hợp với mục tiêu mô hình hóa hành trình bằng state, event và transition, đồng thời cần được kết hợp với kiểm thử khởi tạo, binding, validation và tích hợp Spring MVC ở những ranh giới tương ứng.
+In the **Flow Testing** chapter of the `SPRING_WEB_FLOW` module, setting the current state helps isolate behavior: given an execution at a specific state with known data and dependencies, what outcome does an event produce? This technique aligns with modeling journeys using states, events, and transitions, while still needing to be paired with startup, binding, validation, and Spring MVC integration tests at their respective boundaries.
 
-## 1. Hợp đồng của một bài kiểm thử nhánh
+## 1. Contract of a Branch Test
 
-Một test nhánh nên thể hiện rõ bốn yếu tố:
+A branch test should clearly state four elements:
 
-| Yếu tố | Ví dụ ở bước xác nhận đơn |
+| Element | Example in the order confirmation step |
 | --- | --- |
-| State xuất phát | `review` |
-| Tiền điều kiện | Có `order` và `total` trong `flowScope` |
-| Kích thích | Event `confirm` |
-| Kết quả quan sát | Flow kết thúc với outcome `done`; dịch vụ được gọi đúng một lần |
+| Starting state | `review` |
+| Preconditions | `order` and `total` present in `flowScope` |
+| Stimulus | Event `confirm` |
+| Observable result | Flow ends with outcome `done`; service is invoked exactly once |
 
-Có thể diễn đạt mục tiêu như một hợp đồng:
+You can express this goal as a contract:
 
 ```text
-Given: review + bản nháp hợp lệ + tổng tiền đã tính
-When:  confirm và dịch vụ trả accepted
-Then:  kết thúc với done, xuất tổng tiền và gọi dịch vụ một lần
+Given: review + valid draft + calculated total
+When:  confirm and service returns accepted
+Then:  ends with done, outputs total, and calls service once
 ```
 
-Đặt state chỉ cung cấp một phần của `Given`. Bản nháp, tổng tiền, người dùng hoặc dữ liệu khác mà nhánh cần phải do fixture chuẩn bị rõ ràng.
+Setting the state only provides part of the `Given`. The draft, total, user, or other data required by the branch must be explicitly prepared by the fixture.
 
-Một test chỉ gọi `setCurrentState("review")` rồi xác nhận state vẫn là `review` chủ yếu kiểm tra chính thao tác setup. Hành vi ứng dụng bắt đầu được kiểm chứng khi test phát event và quan sát kết quả xử lý.
+A test that only calls `setCurrentState("review")` and asserts the state is still `review` mostly tests the setup operation itself. Application behavior starts being verified when the test fires an event and observes the resulting processing.
 
-## 2. API kiểm thử và giới hạn của thao tác đặt state
+## 2. Testing APIs and Limitations of Setting State
 
-Với flow định nghĩa bằng XML, Spring Web Flow cung cấp `AbstractXmlFlowExecutionTests`. Lớp test chỉ định tài nguyên XML bằng `getResource(...)` và đăng ký stub hoặc mock qua `configureFlowBuilderContext(...)`. Đây là cơ sở để chạy định nghĩa flow với các phụ thuộc được kiểm soát mà không cần dựng một servlet container cho từng nhánh. Xem [API của AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
+For XML-defined flows, Spring Web Flow provides `AbstractXmlFlowExecutionTests`. The test class specifies the XML resource with `getResource(...)` and registers stubs or mocks via `configureFlowBuilderContext(...)`. This allows running the flow definition with controlled dependencies without spinning up a servlet container for every branch. See the [AbstractXmlFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
 
-Các phương thức thường xuất hiện trong test nhánh:
+Methods commonly used in branch tests:
 
-| Phương thức | Vai trò |
+| Method | Role |
 | --- | --- |
-| `setCurrentState("review")` | Đặt execution tại state cần làm điểm xuất phát |
-| `getFlowScope().put(...)` | Cung cấp dữ liệu của flow session đang hoạt động |
-| `getViewScope().put(...)` | Cung cấp dữ liệu riêng của view hiện tại khi phù hợp |
-| `getConversationScope().put(...)` | Cung cấp dữ liệu dùng chung trong conversation |
-| `resumeFlow(context)` | Cho flow tiếp tục xử lý request/event giả lập |
-| `assertCurrentStateEquals(...)` | Kiểm tra state khi execution còn hoạt động |
-| `assertFlowExecutionEnded()` | Kiểm tra execution đã kết thúc |
-| `assertFlowExecutionOutcomeEquals(...)` | Kiểm tra outcome khi execution kết thúc |
+| `setCurrentState("review")` | Places the execution at the desired starting state |
+| `getFlowScope().put(...)` | Populates data for the active flow session |
+| `getViewScope().put(...)` | Populates data scoped to the current view when appropriate |
+| `getConversationScope().put(...)` | Populates data shared across the conversation |
+| `resumeFlow(context)` | Resumes the flow to handle a simulated request/event |
+| `assertCurrentStateEquals(...)` | Checks the state when the execution is still active |
+| `assertFlowExecutionEnded()` | Checks that the execution has ended |
+| `assertFlowExecutionOutcomeEquals(...)` | Checks the outcome when the execution ends |
 
-Các helper trên thuộc hệ thống [AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html).
+These helpers belong to the [AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html) hierarchy.
 
-### Đặt state không phải đi tới state theo đường thông thường
+### Setting State Is Not Reaching the State Normally
 
-`setCurrentState(...)` có thể tạo và kích hoạt execution nếu chưa có execution được khởi tạo. Cơ chế bên dưới đặt trực tiếp state của session, bỏ qua thao tác khởi động flow thông thường. Nó không thực hiện chuỗi transition để đến state đó, cũng không tự chạy entry action của state được chọn. Có thể đối chiếu phần triển khai tại [FlowExecutionImpl.setCurrentState](https://github.com/spring-projects/spring-webflow/blob/main/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowExecutionImpl.java).
+`setCurrentState(...)` can create and activate an execution if one has not yet been initialized. Underneath, it directly sets the session's state, bypassing normal flow startup. It does not execute the sequence of transitions leading to that state, nor does it automatically run the chosen state's entry actions. See the implementation in [FlowExecutionImpl.setCurrentState](https://github.com/spring-projects/spring-webflow/blob/main/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowExecutionImpl.java).
 
-Hệ quả đối với fixture:
+Consequences for the fixture:
 
-- Không trông đợi `<on-start>` đã tạo model.
-- Không trông đợi `<on-entry>` của state xuất phát đã nạp dữ liệu.
-- Không trông đợi các action ở bước trước đã ghi giá trị vào scope.
-- Không coi input mapping hoặc lịch sử điều hướng trước đó là đã được kiểm chứng.
+- Do not expect `<on-start>` to have created the model.
+- Do not expect `<on-entry>` of the starting state to have loaded data.
+- Do not expect actions from earlier steps to have populated scope values.
+- Do not consider input mapping or prior navigation history to have been tested.
 
-Sau khi test phát event bằng `resumeFlow(...)`, các action và transition mà execution thực sự đi qua vẫn được thực thi. Nếu transition dẫn vào một state mới theo đường bình thường, entry action của state đích thuộc hành vi đang được chạy.
+Once the test dispatches an event with `resumeFlow(...)`, actions and transitions that the execution actually traverses are executed. If a transition enters a new state normally, the target state's entry actions are part of the exercised behavior.
 
-## 3. Flow mẫu: kiểm tra riêng các nhánh ở màn hình xem lại
+## 3. Sample Flow: Testing Branches on the Review Screen in Isolation
 
-Trong ví dụ này, người dùng có thể xác nhận, quay lại sửa hoặc hủy tại `review`. Xác nhận đi qua action-state `submit`; dịch vụ trả về `accepted` hoặc `rejected`.
+In this example, the user can confirm, go back to edit, or cancel at `review`. Confirming goes through `action-state submit`; the service returns `accepted` or `rejected`.
 
 ```mermaid
 stateDiagram-v2
@@ -76,7 +76,7 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Định nghĩa XML minh họa:
+Illustrative XML definition:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -118,17 +118,17 @@ stateDiagram-v2
 </flow>
 ```
 
-Chuỗi mà `orderService.submit(...)` trả về trở thành event cho các transition của `submit`. Đây là quy tắc ánh xạ kết quả action được mô tả trong [Spring Web Flow Reference Guide, Action Outcome Event Mappings](https://docs.spring.io/spring-webflow/docs/current/reference/index.html#action-state-outcome-event-mappings).
+The string returned by `orderService.submit(...)` becomes the event for `submit`'s transitions. This is the action result mapping rule described in [Spring Web Flow Reference Guide, Action Outcome Event Mappings](https://docs.spring.io/spring-webflow/docs/current/reference/index.html#action-state-outcome-event-mappings).
 
-Ví dụ chủ động tập trung vào điều phối, nên chưa khai báo model form, binder, validator hoặc đường xử lý exception. Trong ứng dụng thật, các thành phần đó phải được bổ sung theo hợp đồng màn hình và kiểm thử riêng. Kết quả `rejected` ở đây là một kết quả nghiệp vụ thông thường, không phải mô phỏng một exception đã được xử lý.
+This example intentionally focuses on orchestration, so it omits form models, binders, validators, and exception-handling paths. In a real application, those elements must be added per screen contract and tested separately. Here, `rejected` is a normal business result, not a simulation of a handled exception.
 
-Tệp XML cần là định nghĩa flow thật mà test muốn bảo vệ. Khi áp dụng vào dự án, hãy trỏ test vào XML sản phẩm thay vì sao chép XML sang một tệp test riêng rồi chỉ kiểm tra bản sao.
+The XML file must be the real flow definition the test aims to protect. When applying this to a project, point the test at the production XML rather than copying the XML to a separate test file and testing only the copy.
 
-## 4. Bộ test với fixture và stub dịch vụ rõ ràng
+## 4. Test Suite with Clear Fixtures and Service Stubs
 
-Đoạn Java sau dùng quy ước `public void test...()` của lớp cơ sở kế thừa `junit.framework.TestCase`. Dự án cần có JUnit tương thích; nếu chạy trên JUnit Platform thì phải có cơ chế chạy các test kiểu cũ, chẳng hạn Vintage engine với cấu hình phù hợp. Không thêm annotation JUnit Jupiter vào lớp này rồi mặc định cho rằng vòng đời và cơ chế phát hiện test đã tương thích. Quan hệ kế thừa được thể hiện trong [API AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
+The Java snippet below uses the `public void test...()` convention of the base class extending `junit.framework.TestCase`. The project needs a compatible JUnit setup; if running on JUnit Platform, provide a mechanism for running legacy-style tests, such as the Vintage engine with suitable configuration. Do not add JUnit Jupiter annotations to this class and assume lifecycle and test discovery are automatically compatible. The inheritance hierarchy is shown in the [AbstractXmlFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
 
-Đường dẫn `src/main/webapp/WEB-INF/flows/order/order-flow.xml` bên dưới là vị trí minh họa trong ứng dụng cần kiểm thử, không phải yêu cầu tạo thêm tệp khi đọc bài này.
+The path `src/main/webapp/WEB-INF/flows/order/order-flow.xml` below is an illustrative location in an application under test, not a requirement to create extra files while reading this lesson.
 
 ```java
 package com.example.order;
@@ -284,120 +284,120 @@ public class OrderFlowExecutionTests extends AbstractXmlFlowExecutionTests {
 }
 ```
 
-`OrderDraft` và `StubOrderService` là kiểu minh họa do ứng dụng định nghĩa. Model thật có thể có thêm thuộc tính, ràng buộc validation và yêu cầu serialization theo cấu hình lưu trạng thái flow. Stub chỉ mô phỏng hợp đồng mà định nghĩa flow gọi; nó không kiểm chứng việc lưu đơn ở database.
+`OrderDraft` and `StubOrderService` are illustrative application-defined types. Real models may have additional attributes, validation constraints, and serialization requirements depending on flow state storage settings. The stub only simulates the contract invoked by the flow definition; it does not test saving orders in a database.
 
-`MockExternalContext.setEventId(...)` cung cấp event cho môi trường test; không cần gắn tiền tố `_eventId_` vào tên event truyền cho helper. API này khác với quy ước đặt tên nút hoặc tham số trên một trang HTML thực tế. Xem [API MockExternalContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockExternalContext.html).
+`MockExternalContext.setEventId(...)` supplies the event to the test environment; there is no need to prepend `_eventId_` to the event name passed to the helper. This API differs from button or parameter naming conventions on a real HTML page. See the [MockExternalContext API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockExternalContext.html).
 
-## 5. Đọc kết quả test theo đúng ranh giới
+## 5. Interpreting Test Results Within the Right Boundaries
 
-### Nhánh chấp nhận
+### The Accepted Branch
 
-Ở `testReviewConfirmAcceptedEndsFlow`, điều kiện “đã có tổng tiền” được setup trực tiếp vì test bắt đầu tại `review`. Test kiểm tra đồng thời:
+In `testReviewConfirmAcceptedEndsFlow`, the precondition "total already exists" is set up directly because the test starts at `review`. The test simultaneously checks:
 
-- Outcome kết thúc đúng là `done`.
-- Output chứa tổng tiền được chuyển ra khỏi flow.
-- Dịch vụ nhận đúng bản nháp và số tiền.
-- Dịch vụ chỉ được gọi một lần trong request được test.
+- The ending outcome is `done`.
+- The output contains the total exported from the flow.
+- The service receives the exact draft and amount.
+- The service is called only once during the tested request.
 
-Một lần gọi trong test không chứng minh toàn hệ thống chống được gửi trùng khi người dùng refresh hoặc request bị retry. Điều đó cần cơ chế idempotency và kiểm thử ở ranh giới dịch vụ tương ứng.
+One call in a test does not prove the whole system prevents duplicate submissions on browser refresh or retried requests. That requires an idempotency mechanism and tests at the corresponding service boundary.
 
-Sau end-state, flow session đã kết thúc. Dữ liệu cần kiểm tra nên được lấy từ output hoặc đối tượng ghi nhận lời gọi, thay vì cố đọc `getFlowScope()` của một session không còn hoạt động. Các helper kết thúc và truy cập outcome được cung cấp trong [mã nguồn AbstractFlowExecutionTests](https://github.com/spring-projects/spring-webflow/blob/main/spring-webflow/src/main/java/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.java).
+After an end-state, the flow session has ended. Data to verify should be read from the outcome's output or the call-recording object, rather than attempting to read `getFlowScope()` on an inactive session. Termination and outcome access helpers are provided in [AbstractFlowExecutionTests source](https://github.com/spring-projects/spring-webflow/blob/main/spring-webflow/src/main/java/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.java).
 
-### Nhánh từ chối và tái nhập state
+### The Rejected Branch and Re-Entering the State
 
-Ở `testReviewConfirmRejectedReturnsToReview`, dịch vụ nhận tổng tiền cũ `120000`. Sau kết quả `rejected`, flow đi từ `submit` vào `review` theo transition bình thường, nên `<on-entry>` tính lại tổng tiền thành `125000`.
+In `testReviewConfirmRejectedReturnsToReview`, the service receives the prior total `120000`. After the `rejected` result, the flow transitions from `submit` back into `review` along a normal transition, so `<on-entry>` recalculates the total to `125000`.
 
-Hai assert về tổng tiền có mục đích khác nhau:
+The two total assertions serve different purposes:
 
 ```text
-submittedTotal == 120000  → dữ liệu gửi đi ở lần xác nhận này
-flowScope.total == 125000 → dữ liệu màn hình xem lại sau khi tái nhập state
+submittedTotal == 120000  → data sent during this confirmation attempt
+flowScope.total == 125000 → review screen data after re-entering the state
 ```
 
-Nếu chỉ kiểm tra state cuối cùng là `review`, test có thể bỏ sót lỗi không tính lại giá hoặc vô tình làm mất bản nháp. Các assert về dữ liệu làm rõ hành vi phục hồi của nhánh.
+If the test only checks that the final state is `review`, it might miss a failure to recalculate the price or an accidental loss of the draft. Data assertions clarify the branch's recovery behavior.
 
-### Nhánh quay lại và hủy
+### The Back and Cancel Branches
 
-Với `back`, điều quan trọng là giữ bản nháp và không gửi đơn. Với `cancel`, điều quan trọng là kết thúc đúng outcome và không gây tác dụng phụ gửi đơn.
+For `back`, the key is preserving the draft without submitting the order. For `cancel`, the key is ending with the right outcome without triggering submission side effects.
 
-Các assert phủ định như `submitCalls == 0` có giá trị khi chúng bảo vệ một ranh giới nghiệp vụ cụ thể. Không cần xác minh mọi lời gọi nội bộ của mọi helper chỉ vì stub có thể ghi nhận chúng.
+Negative assertions like `submitCalls == 0` are valuable when guarding a specific business boundary. There is no need to assert every internal call count on every helper simply because the stub can record them.
 
-## 6. Fixture phải tương ứng với một trạng thái có thể xảy ra
+## 6. Fixtures Must Represent a Reachable State
 
-Một fixture tốt mô tả điều kiện hợp lệ của state xuất phát. Với `review`, ví dụ đã chọn hợp đồng “bản nháp và tổng tiền đã tồn tại”. Do đó helper `givenReviewReady()` cung cấp cả hai.
+A good fixture describes valid preconditions for the starting state. For `review`, the example assumes the contract "draft and total already exist." Thus `givenReviewReady()` populates both.
 
-Nếu quên `total`, action `submit` sẽ nhận thiếu dữ liệu. Với flow mẫu, đó là lỗi setup khi test muốn mô phỏng một màn hình xem lại hợp lệ. Không nên thêm một nhánh mặc định “tự tính lại tổng tiền nếu null” vào sản phẩm chỉ để làm test nhánh chạy qua.
+If `total` is omitted, the `submit` action receives incomplete data. For the sample flow, that is a setup mistake when trying to simulate a valid review screen. Do not add a default "recalculate total if null" branch to production code just to make a branch test pass.
 
-Tuy nhiên, nếu yêu cầu sản phẩm thật cho phép dữ liệu hết hiệu lực hoặc thiếu một cách hợp lệ, hãy viết test riêng cho hợp đồng đó. Ví dụ:
+However, if real product requirements allow expired or legitimately missing data, write a dedicated test for that contract. For example:
 
 ```text
-Given: review còn tồn tại nhưng báo giá đã hết hạn
+Given: review still exists but the quote has expired
 When:  confirm
-Then:  không gửi đơn; tính lại báo giá hoặc đưa về bước xem lại
+Then:  do not submit order; recalculate quote or return to review step
 ```
 
-Khi ấy fixture “báo giá hết hạn” là chủ đích kiểm thử, và XML/action phải có hành vi tương ứng. Đừng nhập nhằng một fixture thiếu dữ liệu do sơ suất với một tình huống phục hồi đã được thiết kế.
+In that case, the "expired quote" fixture is an intentional test scenario, and the XML/action must implement the corresponding behavior. Never confuse an accidentally incomplete fixture with an intentionally designed recovery scenario.
 
-### Đặt dữ liệu vào đúng scope
+### Putting Data in the Right Scope
 
-| Dữ liệu | Vị trí fixture phù hợp trong ví dụ |
+| Data | Appropriate fixture location in example |
 | --- | --- |
-| Bản nháp qua nhiều state | `getFlowScope().put("order", ...)` |
-| Tổng tiền dùng khi xác nhận | `getFlowScope().put("total", ...)` |
-| Trạng thái chỉ dùng trong view hiện tại | `getViewScope().put(...)` nếu state thực sự dùng view scope |
-| Giá trị chia sẻ giữa flow cha và subflow | Conversation scope hoặc input/output theo hợp đồng |
-| Tham số của request mới | Request parameter map của external context |
-| Kết quả phản hồi của dịch vụ | Cấu hình stub/mock, không gán trước kết quả vào state đích |
+| Draft spanning multiple states | `getFlowScope().put("order", ...)` |
+| Total used on confirmation | `getFlowScope().put("total", ...)` |
+| State used only within current view | `getViewScope().put(...)` if the state actually uses view scope |
+| Values shared between parent and subflow | Conversation scope or input/output per contract |
+| Parameters of a new request | External context's request parameter map |
+| Service response results | Configure stub/mock; do not pre-assign results into target state |
 
-Gán vào flow scope không thay thế được binding. Nếu mục tiêu là kiểm tra chuyển chuỗi `"3"` từ request thành số lượng trong model, hãy tạo request phù hợp và dùng cấu hình view/binding tương ứng; không gán sẵn số `3` rồi kết luận binding đã đúng.
+Putting values in flow scope does not substitute for binding. If the goal is to test converting string `"3"` from a request into a quantity on the model, build the appropriate request and use matching view/binding configuration; do not pre-populate `3` and conclude binding works.
 
-Các biến tạm của request phải được chuẩn bị cho lần resume cần kiểm tra. Đừng coi request scope là nơi giữ dữ liệu lâu dài giữa các bước.
+Temporary request variables must be prepared for the specific resume turn being tested. Do not treat request scope as persistent storage across steps.
 
-## 7. State nào phù hợp làm điểm xuất phát?
+## 7. Which States Make Good Starting Points?
 
-Một `view-state` thường là điểm xuất phát tự nhiên vì execution đang chờ tương tác từ bên ngoài. Đặt state tại đây rồi gửi event mô phỏng tình huống người dùng bấm nút.
+A `view-state` is usually a natural starting point because execution is waiting for external interaction. Setting the state there and sending an event simulates a user clicking a button.
 
-Với `action-state`, `decision-state` hoặc `subflow-state`, việc đặt con trỏ trực tiếp không đồng nghĩa action đã được chạy, điều kiện đã được đánh giá hay subflow đã được khởi động. Để bảo vệ hành vi điều phối, nên bắt đầu từ state chờ tương tác ngay trước chúng rồi để transition thực sự đi vào các state đó.
+For an `action-state`, `decision-state`, or `subflow-state`, placing the cursor directly there does not mean the action ran, the condition evaluated, or the subflow started. To protect orchestration behavior, start from the interactive state immediately preceding them and let the transition enter those states naturally.
 
-Trong ví dụ, test bắt đầu tại `review`, gửi `confirm` rồi để engine tự đi qua `submit`. Nếu test đặt thẳng `submit` và giả định `orderService.submit(...)` đã được gọi, test đang dùng sai giả định về vòng đời.
+In the example, the test starts at `review`, sends `confirm`, and lets the engine pass through `submit`. If a test sets `submit` directly and assumes `orderService.submit(...)` already ran, the test relies on a false lifecycle assumption.
 
-Tương tự, `setCurrentState("addressForm")` không tự dựng một cây execution cha/con chỉ vì tên đó thuộc subflow địa chỉ. Kiểm thử subflow độc lập và kiểm thử flow cha gọi subflow là hai hợp đồng khác nhau. Với hợp đồng cha/con, hãy đi vào `subflow-state` theo đường thực thi hoặc đăng ký subflow giả theo cơ chế hỗ trợ của framework.
+Likewise, `setCurrentState("addressForm")` does not automatically construct a parent/child execution stack just because that name belongs to an address subflow. Testing a subflow independently and testing a parent flow calling a subflow are two different contracts. For the parent/child contract, enter the `subflow-state` via execution or register a fake subflow using the framework's supported mechanism.
 
-Không dùng `setCurrentState(...)` như một API điều hướng trong controller sản phẩm. Đây là công cụ phục vụ thiết lập execution cho kiểm thử; đường điều hướng người dùng vẫn phải được mô hình hóa bằng event, transition và hợp đồng dữ liệu.
+Never use `setCurrentState(...)` as a navigation API in production controllers. It is a testing utility for setting up executions; user navigation must still be modeled with events, transitions, and data contracts.
 
-## 8. Kết hợp test nhánh với test đi từ đầu
+## 8. Combining Branch Tests with Start-to-Finish Tests
 
-Test cuối cùng trong lớp mẫu gọi `startFlow(...)`, rồi phát `next`. Nó bảo vệ phần mà các test nhánh đã chủ động bỏ qua: tạo bản nháp và tính tổng tiền khi vào `review` theo đường thông thường.
+The last test in the sample class calls `startFlow(...)` and then dispatches `next`. It covers what the branch tests intentionally skipped: creating the draft and calculating the total when entering `review` through the normal path.
 
-Hai nhóm test có trách nhiệm bổ sung cho nhau:
+Both groups have complementary responsibilities:
 
-| Cách kiểm thử | Câu hỏi được trả lời |
+| Testing style | Question answered |
 | --- | --- |
-| Đặt trực tiếp `review`, phát `confirm` | Nhánh xác nhận xử lý đúng với tiền điều kiện đã biết không? |
-| `startFlow`, đi từ `edit` đến `review` | Tiền điều kiện của màn hình xem lại có được tạo đúng không? |
-| Test binding và validation | Dữ liệu request được chuyển đổi, kiểm tra và phản hồi lỗi đúng không? |
-| Test tích hợp Spring MVC và view | Event từ HTTP, flow URL và hiển thị có nối đúng không? |
-| Test phục hồi execution hoặc phiên | Sau mất phiên, snapshot cũ hoặc lỗi truy cập execution, ứng dụng phản hồi đúng không? |
+| Set `review` directly, send `confirm` | Does the confirmation branch behave properly given known preconditions? |
+| `startFlow`, go from `edit` to `review` | Are the review screen's preconditions created properly? |
+| Binding and validation tests | Is request data converted, validated, and error-reported properly? |
+| Spring MVC and view integration tests | Are HTTP events, flow URLs, and rendering wired properly? |
+| Execution or session recovery tests | After session loss, stale snapshots, or execution access errors, does the app respond properly? |
 
-Không cần biến mọi test nhánh thành một hành trình đầy đủ. Ngược lại, chỉ có test đặt state trực tiếp sẽ tạo khoảng trống: tất cả nhánh có thể xanh dù người dùng thật không đi tới được state đó vì khởi tạo đã hỏng.
+You do not need to turn every branch test into a full journey. Conversely, relying solely on direct state setup leaves a gap: every branch could be green while real users cannot reach that state because initialization is broken.
 
-Khi có logic phân quyền hoặc bất biến nghiệp vụ quan trọng, hãy kiểm tra nó tại nơi ứng dụng thực thi thật. Một fixture tự gán dữ liệu “đã được cấp quyền” không chứng minh cơ chế xác thực, phân quyền hoặc chống sửa tham số hoạt động.
+When important authorization logic or business invariants exist, test them where the application actually enforces them. A fixture that manually inserts "already authorized" data does not prove authentication, authorization, or parameter-tampering protection works.
 
-## 9. Những lỗi khiến test cho kết luận sai
+## 9. Mistakes That Lead to False Conclusions
 
-### Phát event trên một context nhưng resume bằng context khác
+### Setting an Event on One Context but Resuming with Another
 
 ```java
 MockExternalContext context = new MockExternalContext();
 context.setEventId("confirm");
 
-// Sai: context chứa event không được đưa cho engine.
+// Wrong: the context containing the event is not passed to the engine.
 resumeFlow(new MockExternalContext());
 ```
 
-Cần truyền chính `context` đã cấu hình vào `resumeFlow(context)`. Khi không có event cần thiết, state có thể vẫn đứng yên hoặc thực hiện một lần render; đó không phải bằng chứng rằng nhánh xác nhận đã được chạy.
+Pass the exact configured `context` into `resumeFlow(context)`. Without the expected event, the state may sit idle or re-render; that is not proof that the confirmation branch ran.
 
-### Ép state đích thay cho kích hoạt transition
+### Forcing the Target State Instead of Triggering Transitions
 
 ```java
 setCurrentState("review");
@@ -405,30 +405,30 @@ getFlowScope().put("order", order);
 setCurrentState("done");
 ```
 
-Đoạn này không kiểm chứng `confirm`, không gọi action gửi đơn theo đường chuyển state và không chứng minh flow đã kết thúc theo hợp đồng. Hãy phát event và assert outcome sau khi engine xử lý.
+This does not test `confirm`, does not invoke the order submission action along the state transition, and does not prove the flow ends according to contract. Fire the event and assert the outcome after engine processing.
 
-### Coi dữ liệu setup là kết quả
+### Treating Setup Data as a Test Result
 
-Nếu test tự gán `flowScope.total = 120000`, rồi chỉ kiểm tra nó vẫn bằng `120000` mà không phát event, test chưa bảo vệ phép tính tổng tiền. Muốn kiểm tra tính giá khi vào `review`, đi vào state qua transition bình thường như test khởi tạo trong ví dụ.
+If a test assigns `flowScope.total = 120000` and only verifies it is still `120000` without firing an event, the test does not guard price calculation. To test calculation on entering `review`, enter the state via a normal transition like the startup test in the example.
 
-### Stub quá dễ dãi
+### Overly Permissive Stubs
 
-Một stub nhận `null` rồi luôn trả `accepted` có thể khiến fixture thiếu dữ liệu vẫn qua test. Stub mẫu từ chối thiếu `order` hoặc `total` để phát hiện sai sót đó sớm. Đây chỉ là kiểm tra hợp đồng của test double; validation nghiệp vụ thật vẫn phải được kiểm thử riêng.
+A stub that accepts `null` and always returns `accepted` can let an incomplete fixture pass tests. The sample stub rejects missing `order` or `total` to catch those mistakes early. That is only a test-double contract check; real business validation must still be tested separately.
 
-### Dùng lại trạng thái biến đổi giữa nhiều test
+### Sharing Mutable State Across Multiple Tests
 
-Không dùng stub hoặc draft `static` có counter và dữ liệu thay đổi dùng chung cho cả bộ test. Với mô hình `TestCase` chuẩn, mỗi test có instance riêng; nếu tùy biến runner hoặc vòng đời, cần bảo đảm reset dữ liệu và phụ thuộc tương ứng. Mỗi nhánh phải chạy được độc lập với thứ tự thực thi.
+Do not use `static` stubs or drafts with mutable counters and fields shared across the test suite. In the standard `TestCase` model, each test gets its own instance; if customizing runners or lifecycles, ensure data and dependencies are reset accordingly. Every branch must run independently of execution order.
 
-## 10. Bài tập áp dụng
+## 10. Practice Exercise
 
-Với flow mẫu, hãy thiết kế thêm một event `editQuantity` tại `review` để quay lại `edit` mà chưa gửi đơn. Bài kiểm thử cần:
+On the sample flow, design an additional `editQuantity` event at `review` to return to `edit` without submitting the order. The test should:
 
-1. Đặt state `review` và cung cấp đúng dữ liệu đầu vào.
-2. Gửi event `editQuantity` qua một `MockExternalContext`.
-3. Kiểm tra state `edit` và bản nháp còn nguyên.
-4. Kiểm tra dịch vụ gửi đơn chưa được gọi.
-5. Chạy test riêng đi từ đầu để bảo đảm `review` vẫn có thể được truy cập theo hành trình thật.
+1. Set the state to `review` and supply valid input data.
+2. Send event `editQuantity` via a `MockExternalContext`.
+3. Verify state `edit` and that the draft remains intact.
+4. Verify the submission service has not been called.
+5. Run a separate test from the start to ensure `review` remains reachable through the real journey.
 
-Sau đó, cân nhắc thêm nhánh lỗi dịch vụ: xác định rõ dịch vụ ném exception nào, flow xử lý bằng cơ chế nào và dữ liệu nào phải còn khi phục hồi. Không chỉ đổi stub thành ném exception rồi kỳ vọng tự quay lại `review` nếu XML chưa có hợp đồng xử lý lỗi tương ứng.
+Next, consider adding a service error branch: specify which exception the service throws, which mechanism the flow uses to handle it, and what data must survive recovery. Do not simply change the stub to throw an exception and expect an automatic return to `review` unless the XML defines the matching error-handling contract.
 
-Kỹ thuật đặt state có giá trị khi fixture thể hiện đúng tiền điều kiện và event thực sự kích hoạt hành vi cần kiểm tra. State xuất phát giúp thu hẹp phạm vi; các assert về state, output, dữ liệu và tác dụng phụ mới xác định nhánh có đúng hay không.
+Setting the state is valuable when the fixture accurately reflects preconditions and an event genuinely triggers the behavior under test. The starting state narrows the scope; assertions on states, outputs, data, and side effects determine whether the branch is correct.

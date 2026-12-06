@@ -1,28 +1,28 @@
-# Đặt Mapper và SQL theo miền nghiệp vụ
+# Organizing Mappers and SQL by Business Domain
 
-Khi ứng dụng còn nhỏ, một package `mapper` và một thư mục `sql` có thể đủ để tìm mọi truy vấn. Khi số chức năng tăng lên, cách tổ chức này dễ tạo ra các lớp như `CommonMapper`, `SystemMapper` hoặc một `OrderMapper` chứa cả đơn hàng, tồn kho, báo cáo và thanh toán. Người sửa một chức năng phải tìm qua nhiều nơi và khó xác định ai sở hữu một câu SQL.
+When an application is small, a single `mapper` package and a single `sql` directory can be enough to locate every query. As the number of features grows, this organization easily produces classes such as `CommonMapper`, `SystemMapper`, or an `OrderMapper` that contains orders, inventory, reporting, and payments all together. Anyone modifying a feature has to search across multiple places and struggles to tell who owns a SQL statement.
 
-Với MyBatis, SQL là một phần quan trọng của mã ứng dụng. Tổ chức Mapper và XML theo miền nghiệp vụ giúp người đọc đi từ chức năng đến interface, câu SQL, tham số, `resultMap` và kiểm thử liên quan. Mục tiêu là có ranh giới dễ hiểu và dễ thay đổi, không phải tạo thật nhiều package hoặc buộc mỗi bảng phải có một Mapper riêng.
+With MyBatis, SQL is an important part of application code. Organizing Mappers and XML by business domain helps readers trace from a feature to its interface, SQL statements, parameters, `resultMap`, and related tests. The goal is to establish boundaries that are easy to understand and change, not to create an excessive number of packages or force every table to have its own Mapper.
 
-## 1. Bắt đầu từ năng lực nghiệp vụ
+## 1. Start from business capabilities
 
-Miền nghiệp vụ là một nhóm khái niệm và hành vi có quan hệ chặt chẽ, chẳng hạn:
+A business domain is a group of closely related concepts and behaviors, for example:
 
-- **Đơn hàng:** tạo đơn, xem chi tiết, chuyển trạng thái, lưu các dòng hàng.
-- **Danh mục:** quản lý sản phẩm và thông tin mô tả.
-- **Tồn kho:** số lượng khả dụng, giữ hàng và hoàn giữ hàng.
-- **Thanh toán:** ghi nhận giao dịch thanh toán và trạng thái xử lý.
-- **Báo cáo:** tổng hợp số liệu theo các mục tiêu phân tích cụ thể.
+- **Orders:** creating orders, viewing details, transitioning statuses, saving order items.
+- **Catalog:** managing products and descriptive information.
+- **Inventory:** available quantities, reservations, and releasing reservations.
+- **Payments:** recording payment transactions and processing statuses.
+- **Reporting:** aggregating metrics for specific analytical goals.
 
-Các tên này xuất phát từ công việc của hệ thống. Chúng có thể khác nhau giữa các dự án; không nên lấy một danh sách package cố định áp vào mọi ứng dụng.
+These names come from what the system does. They can differ across projects; you should not force a fixed package list onto every application.
 
-Một miền có thể làm việc với nhiều bảng. Ví dụ `orders` và `order_item` cùng phục vụ việc lưu một đơn hàng; bắt buộc tách thành hai Mapper chỉ vì có hai bảng chưa chắc làm mã rõ hơn.
+A domain can work with multiple tables. For instance, `orders` and `order_item` together serve the persistence of an order; forcing them into two separate Mappers just because there are two tables does not necessarily make the code clearer.
 
-Ngược lại, một bảng có thể được nhiều truy vấn đọc từ các góc nhìn khác nhau. Việc một truy vấn JOIN tới bảng của miền khác không tự làm nó trở thành một truy vấn “dùng chung”. Cần xác định chức năng nào chịu trách nhiệm về ý nghĩa và đầu ra của truy vấn đó.
+Conversely, a single table may be read by multiple queries from different perspectives. The fact that a query JOINs a table belonging to another domain does not automatically make it a "shared" query. You need to determine which feature is responsible for the meaning and output of that query.
 
-## 2. Cấu trúc thư mục có thể bắt đầu nhỏ
+## 2. Directory structure can start small
 
-Ví dụ dưới đây là một ứng dụng Spring Boot dùng MyBatis. Các package được nhóm theo chức năng, còn mã truy cập dữ liệu nằm trong phần persistence của mỗi chức năng.
+The example below is a Spring Boot application using MyBatis. Packages are grouped by feature, while data access code lives inside each feature's persistence area.
 
 ```text
 src/main/java/com/example/shop/
@@ -67,13 +67,13 @@ src/main/resources/
             └── SalesReportMapper.xml
 ```
 
-Cấu trúc này cho thấy cả Java interface và XML thuộc miền nào. Không bắt buộc cây resource phải giống hoàn toàn cây package Java. Điều bắt buộc về kỹ thuật nằm ở cách MyBatis nạp resource và liên kết namespace với interface.
+This structure shows which domain both the Java interface and the XML belong to. The resource tree is not required to mirror the Java package tree identically. What is technically required lies in how MyBatis loads resources and links the namespace to the interface.
 
-Các thư mục `domain` hoặc `application` chỉ nên tồn tại khi có trách nhiệm thực sự. Một chức năng đơn giản không cần tạo trước nhiều tầng rỗng. Ngược lại, nếu domain model có hành vi nghiệp vụ đáng kể, không nên biến nó thành nơi chứa mọi chi tiết JDBC chỉ để giảm số lượng lớp.
+Directories such as `domain` or `application` should exist only when they carry real responsibility. A simple feature does not need multiple empty layers created upfront. Conversely, if a domain model has significant business behavior, do not turn it into a place holding all JDBC details just to reduce the number of classes.
 
-### Tổ chức theo miền và tổ chức theo tầng có thể kết hợp
+### Domain-based and layer-based organization can be combined
 
-Cách tổ chức này vẫn có service, mapper và đối tượng dữ liệu. Điểm khác là các thành phần của một chức năng nằm gần nhau:
+This organization still has services, mappers, and data objects. The difference is that the components of a single feature live close to each other:
 
 ```text
 order/application
@@ -81,11 +81,11 @@ order/domain
 order/persistence/mybatis
 ```
 
-Khi sửa cách tìm đơn hàng, người đọc bắt đầu ở miền `order`, thay vì đi qua ba thư mục toàn cục `service`, `mapper`, `dto` chứa mã của toàn ứng dụng.
+When modifying how orders are searched, readers start in the `order` domain rather than traversing three global `service`, `mapper`, and `dto` directories containing code for the entire application.
 
-## 3. Hợp đồng giữa Mapper interface và XML
+## 3. Contract between the Mapper interface and XML
 
-Giả sử interface:
+Suppose we have this interface:
 
 ```java
 package com.example.shop.order.persistence.mybatis;
@@ -107,32 +107,32 @@ public interface OrderMapper {
 }
 ```
 
-XML phải có namespace tương ứng với tên đầy đủ của interface:
+The XML must have a namespace matching the fully qualified name of the interface:
 
 ```xml
 <mapper namespace="com.example.shop.order.persistence.mybatis.OrderMapper">
-  <!-- Các statement của OrderMapper -->
+  <!-- OrderMapper statements -->
 </mapper>
 ```
 
-Với cách dùng Mapper interface thông thường, các điểm cần giữ nhất quán là:
+With standard Mapper interface usage, the points to keep consistent are:
 
-| Thành phần | Ví dụ | Quy tắc |
+| Component | Example | Rule |
 |---|---|---|
-| Interface | `com.example.shop.order.persistence.mybatis.OrderMapper` | Được đăng ký với MyBatis |
-| Namespace XML | Cùng tên đầy đủ của interface | Không dựa vào tên file để thay thế namespace |
-| Method | `search` | Tương ứng statement ID `search` |
-| Statement ID đầy đủ | `com.example.shop.order.persistence.mybatis.OrderMapper.search` | Định danh statement trong cấu hình |
-| Tham số có tên | `@Param("criteria")` | SQL truy cập qua `criteria.*` |
-| Kiểu kết quả | `OrderSummaryRow` | Phù hợp các cột và ánh xạ kết quả |
+| Interface | `com.example.shop.order.persistence.mybatis.OrderMapper` | Registered with MyBatis |
+| XML Namespace | Same as the interface's fully qualified name | Do not rely on the filename to substitute for the namespace |
+| Method | `search` | Corresponds to statement ID `search` |
+| Fully qualified statement ID | `com.example.shop.order.persistence.mybatis.OrderMapper.search` | Identifies the statement in configuration |
+| Named parameter | `@Param("criteria")` | SQL accesses properties via `criteria.*` |
+| Result type | `OrderSummaryRow` | Matches the columns and result mapping |
 
-Tên file `OrderMapper.xml` là quy ước hữu ích để tìm kiếm. MyBatis không dùng riêng tên file để suy ra namespace hoặc tự sửa namespace khi di chuyển package.
+The filename `OrderMapper.xml` is a useful convention for searching. MyBatis does not use the filename alone to infer the namespace or automatically update the namespace when packages move.
 
-Không nên overload nhiều phương thức Mapper có cùng tên rồi kỳ vọng chúng tự chọn các SQL khác nhau dựa trên kiểu tham số. Trong cách ánh xạ statement thông thường, ID dựa trên tên phương thức, không phải một chữ ký overload Java đầy đủ. Hãy đặt tên khác nhau khi ý nghĩa truy vấn khác nhau.
+Do not overload multiple Mapper methods with the same name and expect them to automatically select different SQL statements based on parameter types. In standard statement mapping, the ID is based on the method name, not a full Java overloaded signature. Use different names when query meanings differ.
 
-## 4. SQL phản ánh chức năng, không chỉ tên bảng
+## 4. SQL reflects the feature, not just table names
 
-Ví dụ XML cho Mapper trên:
+Example XML for the Mapper above:
 
 ```xml
 <mapper namespace="com.example.shop.order.persistence.mybatis.OrderMapper">
@@ -170,63 +170,63 @@ Ví dụ XML cho Mapper trên:
 </mapper>
 ```
 
-Ví dụ phân trang dùng cú pháp `LIMIT ... OFFSET ...` của database hỗ trợ cú pháp này, chẳng hạn PostgreSQL. Dự án dùng database khác cần chọn cú pháp phù hợp. `OrderSearchCriteria` cung cấp các thuộc tính đọc được bởi MyBatis: `tenantId`, `status`, `limit`, `offset`; `OrderSummaryRow` cung cấp các thuộc tính theo `resultMap`.
+The pagination example uses `LIMIT ... OFFSET ...` syntax for databases that support it, such as PostgreSQL. Projects using other databases must choose the appropriate syntax. `OrderSearchCriteria` provides the properties readable by MyBatis: `tenantId`, `status`, `limit`, `offset`; `OrderSummaryRow` provides the properties according to `resultMap`.
 
-Tầng nhận yêu cầu hoặc service cần kiểm tra `limit`, `offset`, trạng thái và tenant trước khi gọi Mapper. Tenant phải đến từ ngữ cảnh đã được xác thực hoặc được kiểm tra quyền, không chỉ được tin vì nó nằm trong một DTO.
+The request-handling layer or service needs to validate `limit`, `offset`, status, and tenant before calling the Mapper. The tenant must come from an authenticated context or be authorization-checked, not merely trusted because it appears in a DTO.
 
-### 4.1. Vì sao dùng criteria riêng?
+### 4.1. Why use a separate criteria object?
 
-Một đối tượng tìm kiếm thể hiện đầu vào của truy vấn. Nó có thể chứa bộ lọc và phân trang mà domain object `Order` không có lý do phải chứa.
+A search object represents the input of a query. It can hold filters and pagination that the domain object `Order` has no reason to carry.
 
-Không nên tái sử dụng một đối tượng đơn hàng vừa để nhận dữ liệu tạo đơn, vừa làm bộ lọc tìm kiếm, vừa nhận kết quả JOIN chỉ vì các trường có vẻ gần nhau. Các mục đích này có quy tắc hợp lệ khác nhau.
+Do not reuse an order object to receive order-creation data, act as a search filter, and hold JOIN results all at once just because the fields look similar. These purposes have different validation rules.
 
-Với chỉ một hoặc hai giá trị, `@Param` trực tiếp có thể rõ hơn một lớp criteria. Chỉ tách lớp khi nó gom được một hợp đồng có ý nghĩa.
+When there are only one or two values, direct `@Param` annotations can be clearer than a criteria class. Only extract a class when it groups a meaningful contract.
 
-### 4.2. Vì sao kết quả tìm kiếm có Row hoặc projection riêng?
+### 4.2. Why do search results have a dedicated Row or projection?
 
-Danh sách đơn hàng thường cần một phần dữ liệu: mã đơn, tổng tiền, trạng thái, thời gian tạo. Nó không nhất thiết cần một domain object đầy đủ với toàn bộ dòng hàng và hành vi.
+An order list typically needs a subset of data: order number, total amount, status, creation time. It does not necessarily need a full domain object with all order items and behaviors.
 
-`OrderSummaryRow` thể hiện hình dạng dữ liệu truy vấn. Service có thể chuyển nó sang DTO của API nếu ranh giới ứng dụng yêu cầu. Không bắt buộc tạo thêm một bản sao DTO cho mỗi tầng nếu chúng không có sự khác biệt thực sự về hợp đồng.
+`OrderSummaryRow` represents the shape of the queried data. The service can convert it into an API DTO if application boundaries require it. You do not have to create an extra DTO copy for every layer if there is no real difference in contract.
 
-### 4.3. SQL chứa điều kiện đồng thời, service chứa quyết định nghiệp vụ
+### 4.3. SQL holds concurrency conditions; the service holds business decisions
 
-Điều kiện `status = #{expectedStatus}` giúp phát hiện trạng thái đã thay đổi trước khi cập nhật. Service vẫn cần quyết định chuyển trạng thái nào được phép và xử lý trường hợp không cập nhật được dòng nào.
+The condition `status = #{expectedStatus}` helps detect whether the status changed before updating. The service still needs to decide which status transitions are allowed and handle the case where no rows are updated.
 
-Với executor thực thi ngay thông thường, số dòng trả về có thể hỗ trợ kiểm tra cập nhật có điều kiện. Khi dùng BATCH, không được mặc định giá trị trả về ngay từ Mapper là số dòng thực thi cuối cùng; kết quả cần được xử lý theo vòng đời batch phù hợp.
+With a standard immediate executor, the returned row count can assist in checking conditional updates. When using `BATCH`, you must not assume the immediate return value from the Mapper is the final executed row count; results must be handled according to the appropriate batch lifecycle.
 
-Việc đặt SQL trong miền `order` không tự biến mọi quyết định trạng thái thành trách nhiệm của Mapper. Mapper làm việc với lưu trữ; quy tắc chuyển trạng thái cần có nơi sở hữu rõ ràng trong mã nghiệp vụ.
+Placing SQL inside the `order` domain does not automatically turn every status decision into the Mapper's responsibility. A Mapper deals with persistence; status transition rules need a clear owner in business code.
 
-## 5. Đặt truy vấn JOIN ở miền nào?
+## 5. Which domain should hold a JOIN query?
 
-Một câu JOIN không nhất thiết phải sống trong một package `common` hoặc `join`. Hãy bắt đầu từ mục đích của truy vấn và người sở hữu hợp đồng trả về.
+A JOIN query does not necessarily have to live in a `common` or `join` package. Start from the purpose of the query and the owner of the returned contract.
 
-| Truy vấn | Vị trí hợp lý để bắt đầu |
+| Query | Reasonable starting location |
 |---|---|
-| Chi tiết đơn hàng gồm các dòng hàng | Mapper hoặc query component của miền đơn hàng |
-| Tồn kho khả dụng theo sản phẩm và kho | Miền tồn kho |
-| Tổng doanh thu theo ngày | Chức năng báo cáo doanh thu |
-| Danh sách sản phẩm để hiển thị catalog | Miền danh mục |
-| Lịch sử xử lý thanh toán của một đơn | Miền thanh toán hoặc chức năng truy vấn được xác định rõ |
+| Order details including order items | Order domain's Mapper or query component |
+| Available inventory by product and warehouse | Inventory domain |
+| Total daily revenue | Sales reporting feature |
+| Product list for catalog display | Catalog domain |
+| Payment processing history of an order | Payment domain or a clearly defined query feature |
 
-Ví dụ báo cáo doanh thu có thể đọc `orders`, `order_item` và thông tin sản phẩm. Nếu đầu ra phục vụ báo cáo, đặt trong `SalesReportMapper` giúp hợp đồng, quyền sở hữu và kiểm thử rõ hơn là thêm phương thức vào `OrderMapper` chỉ vì `orders` xuất hiện đầu tiên trong SQL.
+For example, a sales report might read `orders`, `order_item`, and product information. If the output serves reporting, placing it in `SalesReportMapper` keeps the contract, ownership, and testing clearer than adding a method to `OrderMapper` simply because `orders` appears first in the SQL.
 
-### Phân biệt dữ liệu hiện tại và dữ liệu lịch sử
+### Distinguish current data from historical data
 
-Một chi tiết đơn hàng có thể cần tên sản phẩm tại thời điểm mua. JOIN sang tên sản phẩm hiện tại trong catalog có thể trả dữ liệu khác ý nghĩa, dù phép JOIN đúng về khóa ngoại.
+Order details may require the product name at the time of purchase. Joining to the current product name in the catalog may return data with a different meaning, even if the foreign-key JOIN is valid.
 
-Ranh giới nghiệp vụ giúp đặt câu hỏi đúng: tên cần hiển thị là snapshot đã lưu trong dòng hàng hay tên hiện tại? Người sở hữu chức năng đơn hàng cần quyết định hợp đồng đó trước khi chọn bảng và vị trí đặt SQL.
+Business boundaries help ask the right question: should the displayed name be the snapshot stored on the order line or the current name? The owner of the order feature must decide that contract before choosing tables and SQL placement.
 
-### Ranh giới đọc và ghi không nhất thiết giống nhau
+### Read and write boundaries do not have to be identical
 
-Một query phục vụ màn hình có thể đọc dữ liệu từ nhiều khu vực. Điều đó không có nghĩa Mapper của màn hình nên được phép ghi mọi bảng mà nó đọc.
+A query serving a UI screen may read data from multiple areas. That does not mean the screen's Mapper should be allowed to write to every table it reads.
 
-Đối với dữ liệu ghi, cần xác định miền nào chịu trách nhiệm về bất biến và các thao tác cập nhật. Một `ReportMapper` có thể JOIN bảng tồn kho, nhưng không vì thế mà trở thành nơi cập nhật số lượng tồn kho.
+For writes, you need to identify which domain is responsible for invariants and update operations. A `ReportMapper` may JOIN the inventory table, but that does not make it the place to update inventory quantities.
 
-Nếu hệ thống áp dụng ranh giới module nghiêm ngặt, việc đọc trực tiếp bảng của module khác cũng cần tuân theo hợp đồng kiến trúc. Tổ chức thư mục không thay thế quyết định đó.
+If the system enforces strict module boundaries, reading another module's tables directly must also follow architectural contracts. Directory organization does not replace that decision.
 
-## 6. Khi nào tách một Mapper thành nhiều Mapper?
+## 6. When to split one Mapper into multiple Mappers?
 
-Bắt đầu bằng `OrderMapper` là hợp lý nếu nó còn gọn và phục vụ một nhóm chức năng thống nhất. Khi lớn lên, có thể tách theo trách nhiệm:
+Starting with `OrderMapper` makes sense while it stays concise and serves a cohesive set of features. As it grows, you can split it by responsibility:
 
 ```text
 order/persistence/mybatis/
@@ -236,27 +236,27 @@ order/persistence/mybatis/
 └── OrderExportMapper.java
 ```
 
-Không nhất thiết phải tạo đủ bốn lớp. Các dấu hiệu đáng cân nhắc tách gồm:
+You do not necessarily need all four classes. Signs worth considering a split include:
 
-- Các nhóm phương thức thay đổi vì những lý do khác nhau.
-- Một Mapper có quá nhiều dạng kết quả và dependency khó theo dõi.
-- Truy vấn xuất dữ liệu hoặc báo cáo có đặc điểm hiệu năng khác truy vấn giao dịch.
-- Nhiều nhóm phát triển thường xuyên xung đột trên cùng file XML.
-- Quyền sở hữu nghiệp vụ của các nhóm SQL không còn giống nhau.
+- Groups of methods change for different reasons.
+- A single Mapper accumulates too many result shapes and hard-to-follow dependencies.
+- Data export or reporting queries have different performance characteristics from transactional queries.
+- Multiple teams frequently conflict on the same XML file.
+- Business ownership of different SQL groups is no longer the same.
 
-Tách `CommandMapper` và `QueryMapper` là một cách tổ chức mã, không tự đồng nghĩa hệ thống phải triển khai đầy đủ một kiến trúc CQRS hay hai kho dữ liệu.
+Splitting `CommandMapper` and `QueryMapper` is a code-organization technique; it does not automatically imply that the system must implement a full CQRS architecture or two separate data stores.
 
-Ngược lại, tách mỗi phương thức thành một Mapper riêng làm tăng số file mà không chắc tăng độ rõ. Hãy giữ một đơn vị có đủ sự gắn kết để người đọc hiểu được lý do nó tồn tại.
+Conversely, splitting every single method into its own Mapper increases the file count without necessarily improving clarity. Keep a unit cohesive enough for readers to understand why it exists.
 
-### Tách XML cũng làm thay đổi namespace
+### Splitting XML also changes namespaces
 
-Khi chuyển phương thức từ `OrderMapper` sang `OrderQueryMapper`, statement ID đầy đủ thay đổi theo interface mới. Cần cập nhật XML, những chỗ gọi bằng ID chuỗi, tham chiếu fragment hoặc cache nếu có.
+When moving a method from `OrderMapper` to `OrderQueryMapper`, the fully qualified statement ID changes to match the new interface. You must update the XML, any string-based ID callers, fragment references, or caches if present.
 
-Di chuyển chỉ file XML sang thư mục mới thường không làm đổi statement ID nếu namespace giữ nguyên và resource vẫn được nạp. Hai loại thay đổi này cần được phân biệt khi refactor.
+Moving only the XML file to a new directory usually does not change statement IDs if the namespace stays the same and the resource is still loaded. These two kinds of changes need to be distinguished during refactoring.
 
-## 7. Đăng ký Mapper và nạp XML là hai việc khác nhau
+## 7. Registering Mappers and loading XML are two separate steps
 
-Ví dụ cấu hình Spring:
+Example Spring configuration:
 
 ```java
 package com.example.shop.configuration;
@@ -275,50 +275,50 @@ public class MyBatisConfiguration {
 }
 ```
 
-Các package quét nên chứa đúng các interface cần đăng ký làm Mapper. Nếu package đó có cả các interface không phải Mapper, cần tổ chức lại hoặc thêm tiêu chí lọc thích hợp thay vì đăng ký mọi interface một cách vô ý.
+Scanned packages should contain only the interfaces meant to be registered as Mappers. If a package also contains non-Mapper interfaces, reorganize it or add an appropriate filter criterion instead of registering every interface inadvertently.
 
-Cấu hình resource cho MyBatis Spring Boot có thể là:
+Resource configuration for MyBatis Spring Boot might look like:
 
 ```yaml
 mybatis:
   mapper-locations: classpath*:mybatis/**/*.xml
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `@MapperScan` đăng ký các Mapper interface.
-- `mapper-locations` giúp factory nạp XML nằm trong cây resource đã chọn.
-- Namespace và statement ID liên kết lời gọi interface với SQL.
+- `@MapperScan` registers the Mapper interfaces.
+- `mapper-locations` lets the factory load XML files located in the chosen resource tree.
+- Namespace and statement ID link interface calls to SQL.
 
-Không thể sửa lỗi thiếu SQL chỉ bằng việc tăng phạm vi quét interface nếu XML chưa được nạp. Cũng không thể gọi một interface chưa được đăng ký chỉ vì XML của nó đã nằm đúng thư mục.
+You cannot fix a missing-SQL error simply by widening the interface scan scope if the XML has not been loaded. Nor can you invoke an unregistered interface just because its XML sits in the right directory.
 
-### Một số lỗi thường gặp
+### Some common errors
 
-| Biểu hiện | Điểm cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Không tạo được bean Mapper | Package scan, cấu hình factory, tiêu chí lọc |
-| `Invalid bound statement` | Namespace, method/ID, XML đã được nạp chưa |
-| Trùng statement ID | Resource được nạp nhiều lần hoặc khai báo trùng namespace/ID |
-| Chỉ lỗi sau khi đóng gói | XML có nằm trong classpath của artifact hay chỉ tồn tại trong source tree |
-| Mapper gọi nhầm datasource | Mapper scan đang gắn với `SqlSessionFactory` nào |
+| Cannot create Mapper bean | Package scan, factory configuration, filter criteria |
+| `Invalid bound statement` | Namespace, method/ID, whether the XML was loaded |
+| Duplicate statement ID | Resource loaded multiple times or duplicate namespace/ID declaration |
+| Fails only after packaging | Whether the XML is on the artifact classpath or only in the source tree |
+| Mapper hits the wrong datasource | Which `SqlSessionFactory` the Mapper scan is bound to |
 
-Với nhiều datasource hoặc nhiều `SqlSessionFactory`, mỗi nhóm Mapper cần được gắn với factory phù hợp, chẳng hạn qua cấu hình `sqlSessionFactoryRef` của `@MapperScan`. Ranh giới miền nghiệp vụ và ranh giới database có thể liên quan nhưng không nhất thiết trùng nhau.
+With multiple datasources or multiple `SqlSessionFactory` instances, each group of Mappers must be bound to the appropriate factory, for example via `@MapperScan`'s `sqlSessionFactoryRef` configuration. Business domain boundaries and database boundaries may be related, though they do not necessarily coincide.
 
-## 8. Giao dịch được tổ chức quanh use case
+## 8. Transactions are organized around use cases
 
-Một nghiệp vụ như đặt hàng có thể cần:
+A workflow like placing an order may need:
 
 ```text
-Bắt đầu giao dịch
-    → giữ tồn kho
-    → tạo đơn hàng
-    → lưu dòng hàng
-    → hoàn tất giao dịch
+Start transaction
+    → reserve inventory
+    → create order
+    → save order items
+    → complete transaction
 ```
 
-Việc `OrderMapper.xml` và `InventoryMapper.xml` nằm ở hai thư mục không tạo ra hai giao dịch. Với Spring và MyBatis-Spring, ranh giới giao dịch thường nằm ở phương thức service hoặc lớp điều phối use case.
+Having `OrderMapper.xml` and `InventoryMapper.xml` in two directories does not create two transactions. With Spring and MyBatis-Spring, the transaction boundary typically sits on a service method or a use-case orchestrator class.
 
-Một cách tổ chức khi cần giữ ranh giới module là:
+One way to organize when module boundaries must be preserved is:
 
 ```text
 checkout/application/CheckoutService
@@ -328,77 +328,77 @@ checkout/application/CheckoutService
         → OrderMapper
 ```
 
-Service điều phối gọi API ứng dụng của từng miền; các Mapper có thể được xem là chi tiết triển khai của miền sở hữu. Khi ứng dụng đơn giản hơn, service gọi nhiều Mapper trực tiếp vẫn có thể là lựa chọn hợp lý nếu dependency và trách nhiệm được thống nhất rõ.
+The orchestrating service calls each domain's application API; Mappers can be treated as implementation details of their owning domain. When an application is simpler, having a service call multiple Mappers directly can still be a reasonable choice if dependencies and responsibilities are clearly agreed upon.
 
-Muốn các thao tác cùng tham gia một giao dịch cục bộ, cấu hình datasource, transaction manager, factory và propagation phải tương thích. Một annotation `@Transactional` không tự ghép hai database độc lập thành một giao dịch nguyên tử.
+For operations to participate in the same local transaction, the datasource, transaction manager, factory, and propagation settings must be compatible. A `@Transactional` annotation does not automatically combine two independent databases into a single atomic transaction.
 
-Mapper không nên tự mở `SqlSession` rồi commit ở giữa use case đang được Spring quản lý. Điều đó làm ranh giới giao dịch trở nên khó hiểu và có thể khiến thao tác được commit dù nghiệp vụ tổng thể thất bại.
+A Mapper should not open its own `SqlSession` and commit in the middle of a Spring-managed use case. Doing so obscures transaction boundaries and can cause operations to commit even when the overall business workflow fails.
 
-## 9. Chia sẻ mã SQL mà vẫn giữ quyền sở hữu
+## 9. Sharing SQL while preserving ownership
 
-### Fragment trong cùng miền
+### Fragments within the same domain
 
-Một fragment như `summaryColumns` trong ví dụ thuộc hợp đồng đọc đơn hàng. Đặt gần các query dùng nó giúp thay đổi và kiểm thử thuận tiện.
+A fragment like `summaryColumns` in the example belongs to the order-reading contract. Placing it near the queries that use it makes changes and testing convenient.
 
-Có thể dùng `<sql>` và `<include>` để giảm lặp phần SQL có ý nghĩa thống nhất. Tuy nhiên, không cần trích mọi chuỗi xuất hiện hai lần thành fragment dùng chung. Một thay đổi nhỏ cho một màn hình không nên vô tình đổi nhiều chức năng chỉ vì chúng dùng chung một fragment quá tổng quát.
+You can use `<sql>` and `<include>` to reduce duplication of SQL parts with unified meaning. However, you do not need to extract every string appearing twice into a shared fragment. A small change for one screen should not accidentally alter multiple features just because they share an overly generic fragment.
 
-### Fragment qua namespace
+### Fragments across namespaces
 
-MyBatis cho phép tham chiếu fragment bằng ID đầy đủ. Khi dùng qua namespace, phải nhận thức rằng đã tạo dependency giữa các Mapper. Di chuyển hoặc đổi tên fragment có thể làm hỏng một miền khác.
+MyBatis allows referencing a fragment by its fully qualified ID. When using fragments across namespaces, be aware that you have created a dependency between Mappers. Moving or renaming the fragment can break another domain.
 
-Chỉ chia sẻ khi các bên thực sự muốn cùng chịu một hợp đồng thay đổi. Nếu hai câu SQL giống nhau ở hiện tại nhưng có lý do nghiệp vụ khác nhau, giữ riêng có thể dễ bảo trì hơn.
+Share only when all sides genuinely want to share a change contract. If two SQL statements look identical today for different business reasons, keeping them separate can be easier to maintain.
 
-### Cấu hình kỹ thuật dùng chung
+### Shared technical configuration
 
-Các thành phần như cấu hình MyBatis, interceptor tracing và một số `TypeHandler` có quy ước thống nhất toàn ứng dụng có thể nằm ở phần cấu hình hoặc hạ tầng chung.
+Components such as MyBatis configuration, tracing interceptors, and certain `TypeHandler` implementations that follow application-wide conventions can live in shared configuration or infrastructure areas.
 
-Một `TypeHandler` mã hóa enum đặc thù của đơn hàng lại có thể thuộc miền đơn hàng. Không đưa mọi class có chữ `Handler` hoặc mọi DTO vào một thư mục `common` chỉ vì nó có vẻ kỹ thuật.
+A `TypeHandler` encoding an order-specific enum, by contrast, may belong in the order domain. Do not put every class with `Handler` in its name or every DTO into a `common` folder simply because it looks technical.
 
-### Cache liên quan tới namespace
+### Namespace-related caching
 
-Second-level cache của MyBatis gắn với cấu hình namespace và có thể được chia sẻ có chủ ý qua `cache-ref`. Chia Mapper thành nhiều namespace không tự làm invalidation giữa chúng trở nên đầy đủ.
+MyBatis second-level cache is tied to namespace configuration and can be shared intentionally via `cache-ref`. Splitting a Mapper into multiple namespaces does not automatically make cache invalidation between them complete.
 
-Ví dụ `OrderQueryMapper` cache một kết quả đọc từ `orders`, trong khi `OrderCommandMapper` cập nhật cùng bảng nhưng không chia sẻ cơ chế invalidation phù hợp. Cache của query mapper có thể không được làm mới chỉ vì bảng vật lý giống nhau.
+For example, `OrderQueryMapper` caches a read from `orders`, while `OrderCommandMapper` updates the same table without sharing an appropriate invalidation mechanism. The query mapper's cache may not be refreshed merely because the underlying physical table is the same.
 
-Khi tách Mapper, cần xem lại chính sách cache dựa trên luồng đọc/ghi. Đừng suy luận rằng MyBatis theo dõi mọi bảng được JOIN để tự vô hiệu hóa mọi cache có liên quan.
+When splitting Mappers, review cache policies based on read/write flows. Do not assume MyBatis tracks every joined table to invalidate all related caches automatically.
 
-## 10. Lộ trình chuyển từ package mapper toàn cục
+## 10. Migration path from a global mapper package
 
-Không cần đổi toàn bộ hệ thống trong một lần. Có thể di chuyển theo một chức năng đủ nhỏ:
+You do not need to change the entire system at once. You can migrate feature by feature in small increments:
 
-1. **Chọn miền rõ ràng.** Ví dụ các truy vấn phục vụ tìm kiếm và cập nhật trạng thái đơn hàng.
-2. **Xác định người sở hữu.** Làm rõ truy vấn nào thuộc đơn hàng, truy vấn nào thuộc báo cáo hoặc tồn kho.
-3. **Di chuyển Java và XML.** Chọn cấu trúc đích, cập nhật package, namespace và cấu hình nạp tương ứng.
-4. **Cập nhật dependency.** Sửa import, injection, statement ID chuỗi, fragment và tham chiếu cache nếu có.
-5. **Kiểm chứng hành vi.** Bảo đảm factory nạp được mapper và truy vấn vẫn trả dữ liệu đúng.
-6. **Lặp lại theo chức năng.** Dùng quy ước đã hình thành, tránh để hai phong cách tổ chức cùng tồn tại vô thời hạn mà không có chủ đích.
+1. **Pick a clear domain.** For instance, queries serving order search and status updates.
+2. **Identify ownership.** Clarify which queries belong to orders and which belong to reporting or inventory.
+3. **Move Java and XML.** Choose the target structure and update packages, namespaces, and loading configuration accordingly.
+4. **Update dependencies.** Fix imports, injections, string statement IDs, fragments, and cache references if any.
+5. **Verify behavior.** Ensure the factory loads the mappers and queries still return accurate data.
+6. **Repeat by feature.** Follow the established conventions, avoiding two organization styles coexisting indefinitely without intention.
 
-Refactor vị trí file nên giữ nguyên ý nghĩa SQL nếu mục tiêu chỉ là tổ chức mã. Nếu cần sửa cả câu SQL và cấu trúc package, hãy làm thay đổi đủ rõ để người review phân biệt được hai loại tác động.
+File-location refactoring should preserve SQL semantics if the goal is solely code organization. If you need to modify both the SQL and the package structure, make the changes clear enough for reviewers to distinguish the two kinds of impact.
 
-Một trường hợp cần chú ý là XML đặt cạnh mã Java thay vì trong resource tree chuẩn. Khi di chuyển, phải kiểm tra cấu hình build có đưa XML vào artifact hay không; nhìn thấy file trong IDE chưa đủ để chứng minh ứng dụng đóng gói sẽ tìm thấy nó.
+One case to watch closely is XML placed alongside Java code instead of in the standard resource tree. When moving files, verify whether the build configuration includes XML in the artifact; seeing the file in an IDE is not enough to prove the packaged application will find it.
 
-## 11. Kiểm chứng quy ước tổ chức
+## 11. Verifying organizational conventions
 
-Các kiểm tra có ích là những kiểm tra chứng minh hệ thống vẫn liên kết và thực thi đúng:
+Useful checks are those that prove the system still wires together and executes properly:
 
-- Context hoặc factory tạo được các Mapper đã chuyển.
-- XML được nạp trong môi trường chạy và artifact đóng gói.
-- Mỗi method được ánh xạ đến đúng statement, không trùng ID.
-- Tham số có tên và `resultMap` vẫn phù hợp sau đổi package.
-- Truy vấn và cập nhật tiêu biểu của miền hoạt động đúng trên database kiểm thử phù hợp.
-- Luồng rollback xuyên các thao tác liên quan vẫn đúng.
-- Chính sách cache vẫn phù hợp khi namespace thay đổi.
+- The context or factory can instantiate the moved Mappers.
+- XML files are loaded in the runtime environment and packaged artifact.
+- Every method maps to the right statement with no duplicate IDs.
+- Named parameters and `resultMap` definitions still match after package changes.
+- Representative domain queries and updates run properly against a suitable test database.
+- Rollback flows across related operations still work as expected.
+- Cache policies remain appropriate when namespaces change.
 
-Không cần viết test chỉ để khẳng định một file nằm trong một thư mục nếu quy ước đó không có cơ chế thực thi đáng kể. Nếu dự án có nhiều nhóm và cần ranh giới module nghiêm ngặt, có thể bổ sung kiểm tra kiến trúc về dependency, chẳng hạn ngăn miền báo cáo ghi trực tiếp qua Mapper nội bộ của tồn kho.
+You do not need to write tests merely to assert that a file sits in a given directory if that convention has no meaningful enforcement mechanism. If a project has multiple teams and requires strict module boundaries, you can add architectural dependency checks, such as preventing the reporting domain from writing directly through inventory's internal Mapper.
 
-## 12. Tiêu chí để cấu trúc tiếp tục hữu ích
+## 12. Criteria to keep the structure useful
 
-Một cấu trúc tốt cho phép người mới trả lời nhanh:
+A good structure allows a newcomer to quickly answer:
 
-1. Chức năng này thuộc miền nào?
-2. Mapper nào chịu trách nhiệm đọc hoặc ghi dữ liệu đó?
-3. SQL nằm ở đâu và được liên kết bằng namespace nào?
-4. Ai sở hữu tham số, dạng kết quả và quy tắc nghiệp vụ liên quan?
-5. Giao dịch và cache có ranh giới ở đâu?
+1. Which domain does this feature belong to?
+2. Which Mapper is responsible for reading or writing that data?
+3. Where does the SQL live and under which namespace is it linked?
+4. Who owns the parameters, result shape, and related business rules?
+5. Where are the transaction and cache boundaries?
 
-Đặt Mapper và SQL theo miền nghiệp vụ giúp các câu trả lời nằm gần nhau. Giữ Mapper đủ gắn kết, SQL đủ tường minh và dependency đủ rõ; tách thêm lớp hoặc namespace khi có lý do thay đổi thực tế, đồng thời duy trì liên kết kỹ thuật giữa interface, XML, factory, giao dịch và cache.
+Placing Mappers and SQL by business domain keeps these answers close together. Keep Mappers cohesive, SQL explicit, and dependencies clear; split additional classes or namespaces when real reasons for change arise, while maintaining technical links across interfaces, XML, factories, transactions, and caches.

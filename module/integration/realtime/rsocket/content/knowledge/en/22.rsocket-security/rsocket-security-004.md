@@ -1,73 +1,73 @@
-# Metadata xác thực dạng simple authentication và bearer token
+# Simple Authentication and Bearer Token Authentication Metadata
 
-RSocket mang thông tin xác thực trong metadata của SETUP hoặc trong metadata của một request. Spring Security tích hợp các metadata extension này với cơ chế xác thực reactive để chuyển credential thành Authentication, sau đó áp dụng quy tắc phân quyền cho route và interaction.
+RSocket carries authentication information in the metadata of `SETUP` or in the metadata of an individual request. Spring Security integrates these metadata extensions with its reactive authentication mechanism to convert credentials into an `Authentication`, then applies authorization rules to routes and interactions.
 
-Hai cách phổ biến là Simple Authentication và Bearer Token Authentication. Simple Authentication gửi username/password theo định dạng metadata chuẩn của RSocket. Bearer Token gửi access token, thường là JWT, để server xác minh chữ ký và các claim trước khi tạo principal. Cả hai đều dùng MIME type xác thực của RSocket và có thể được gửi khi thiết lập connection hoặc theo từng request.
+Two common approaches are Simple Authentication and Bearer Token Authentication. Simple Authentication sends a username/password in RSocket's standard metadata format. Bearer Token sends an access token, typically a JWT, so the server can verify the signature and claims before building a principal. Both use RSocket's authentication MIME type and can be sent at connection setup or per request.
 
-## 1. Authentication metadata trong RSocket
+## 1. Authentication Metadata in RSocket
 
-RSocket tách data và metadata trong mỗi payload. Data thường chứa nội dung nghiệp vụ; metadata chứa thông tin điều khiển hoặc ngữ cảnh như route, tracing và authentication.
+RSocket separates data and metadata in every payload. Data typically holds business content; metadata holds control or contextual information such as routing, tracing, and authentication.
 
-Authentication metadata được nhận diện bằng MIME type chuẩn:
+Authentication metadata is identified by a standard MIME type:
 
 <code>message/x.rsocket.authentication.v0</code>
 
-Trong Java có thể lấy MIME type này bằng <code>WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION</code>. Không nên tự tạo MIME type gần giống hoặc dùng các hằng số cũ đã deprecated.
+In Java, this MIME type can be obtained via <code>WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION</code>. Do not invent a similar MIME type or use old deprecated constants.
 
-Metadata xác thực có thể được gửi ở hai thời điểm:
+Authentication metadata can be sent at two points:
 
-| Thời điểm | Cách gửi | Trường hợp phù hợp |
+| Timing | How It Is Sent | Suitable Use Case |
 | --- | --- | --- |
-| Khi mở connection | <code>setupMetadata(...)</code> | Một connection gắn với một người dùng hoặc một danh tính dịch vụ. |
-| Trong từng request | <code>metadata(...)</code> trên request spec | Một connection được nhiều người dùng hoặc nhiều principal chia sẻ. |
-| Cả hai thời điểm | Credential dịch vụ trong SETUP và credential người dùng trong từng request | Server cần xác thực ứng dụng kết nối và người dùng cuối riêng biệt. |
+| When opening connection | <code>setupMetadata(...)</code> | One connection bound to a single user or service identity. |
+| Inside each request | <code>metadata(...)</code> on request spec | One connection shared across multiple users or principals. |
+| Both points | Service credentials in SETUP and user credentials per request | Server needs to authenticate the connecting application and end user separately. |
 
-Nếu xác thực tại SETUP, danh tính được gắn với connection và có thể được dùng cho các request tiếp theo trên connection đó. Nếu connection được chia sẻ giữa nhiều người dùng, gửi credential theo từng request giúp server xác định đúng principal của từng thao tác.
+If authenticating at SETUP, the identity is attached to the connection and can be reused for subsequent requests on that connection. If a connection is shared among multiple users, sending credentials per request lets the server identify the right principal for each operation.
 
 ~~~text
-Authentication tại SETUP
+Authentication at SETUP
 Client -- SETUP + authentication metadata --> Server
-Client -- request A -----------------------> Server (principal của connection)
-Client -- request B -----------------------> Server (principal của connection)
+Client -- request A -----------------------> Server (connection principal)
+Client -- request B -----------------------> Server (connection principal)
 
-Authentication tại request
+Authentication at request
 Client -- SETUP ---------------------------> Server
-Client -- request A + token của user A ----> Server (principal A)
-Client -- request B + token của user B ----> Server (principal B)
+Client -- request A + user A token --------> Server (principal A)
+Client -- request B + user B token --------> Server (principal B)
 ~~~
 
-Authentication và authorization là hai bước riêng:
+Authentication and authorization are two distinct steps:
 
-- Authentication xác minh credential và xác định principal là ai.
-- Authorization kiểm tra principal có quyền thực hiện route hoặc thao tác đang yêu cầu hay không.
+- Authentication verifies credentials and determines who the principal is.
+- Authorization checks whether the principal has permission to execute the requested route or operation.
 
-Một token hợp lệ không có nghĩa người dùng được phép gọi mọi route.
+A valid token does not mean the user is allowed to invoke every route.
 
-## 2. Phân biệt Simple Authentication và Bearer Token
+## 2. Comparing Simple Authentication and Bearer Token
 
-| Tiêu chí | Simple Authentication | Bearer Token |
+| Criterion | Simple Authentication | Bearer Token |
 | --- | --- | --- |
-| Credential | Username và password | Access token, thường là JWT |
-| Metadata Java | <code>UsernamePasswordMetadata</code> | <code>BearerTokenMetadata</code> |
-| Encoder client | <code>SimpleAuthenticationEncoder</code> | <code>BearerTokenAuthenticationEncoder</code> |
-| Xác thực server | <code>simpleAuthentication(...)</code> | <code>jwt(...)</code> |
-| Nguồn xác minh | <code>ReactiveUserDetailsService</code> hoặc <code>ReactiveAuthenticationManager</code> | <code>ReactiveJwtDecoder</code> và các validator |
-| Trường hợp phù hợp | Hệ thống nội bộ, demo hoặc client đăng nhập bằng tài khoản | Tích hợp OAuth 2.0/OIDC, service-to-service hoặc client có access token |
+| Credentials | Username and password | Access token, typically JWT |
+| Java Metadata | <code>UsernamePasswordMetadata</code> | <code>BearerTokenMetadata</code> |
+| Client Encoder | <code>SimpleAuthenticationEncoder</code> | <code>BearerTokenAuthenticationEncoder</code> |
+| Server Auth | <code>simpleAuthentication(...)</code> | <code>jwt(...)</code> |
+| Verification Source | <code>ReactiveUserDetailsService</code> or <code>ReactiveAuthenticationManager</code> | <code>ReactiveJwtDecoder</code> and validators |
+| Suitable Use Case | Internal systems, demos, or account-based client logins | OAuth 2.0/OIDC integration, service-to-service, or clients with access tokens |
 
-Simple Authentication là extension xác thực riêng của RSocket, không phải HTTP Basic Authentication. RSocket Basic Authentication là bản draft cũ, đã được thay thế bởi Simple Authentication và chỉ còn hỗ trợ tương thích ngược. Các API <code>basicAuthentication(...)</code>, <code>BasicAuthenticationEncoder</code> cùng MIME type Basic cũ đã deprecated. Với dự án mới, hãy dùng Simple Authentication.
+Simple Authentication is RSocket's own authentication extension, not HTTP Basic Authentication. RSocket Basic Authentication was an older draft replaced by Simple Authentication and kept only for backward compatibility. The legacy <code>basicAuthentication(...)</code>, <code>BasicAuthenticationEncoder</code> APIs and old Basic MIME type are deprecated. For new projects, use Simple Authentication.
 
 ## 3. Simple Authentication Metadata Extension
 
-Simple Authentication mang username và password trong một metadata entry. Định dạng trên dây gồm độ dài username bằng một byte, các byte UTF-8 của username, sau đó là các byte UTF-8 của password.
+Simple Authentication carries a username and password in a single metadata entry. The wire format consists of a one-byte username length, UTF-8 bytes of the username, followed by UTF-8 bytes of the password.
 
-Spring Security cung cấp hai kiểu chính:
+Spring Security provides two main types:
 
-- <code>UsernamePasswordMetadata</code> giữ username và password ở phía client.
-- <code>SimpleAuthenticationEncoder</code> mã hóa đối tượng này thành metadata theo extension chuẩn.
+- <code>UsernamePasswordMetadata</code> holds the username and password on the client side.
+- <code>SimpleAuthenticationEncoder</code> encodes this object into metadata per the standard extension.
 
-MIME type dùng cho entry xác thực là <code>message/x.rsocket.authentication.v0</code>.
+The MIME type used for the authentication entry is <code>message/x.rsocket.authentication.v0</code>.
 
-Ví dụ tạo credential:
+Example creating credentials:
 
 ~~~java
 UsernamePasswordMetadata credentials =
@@ -78,11 +78,11 @@ MimeType authenticationMimeType = MimeTypeUtils.parseMimeType(
 );
 ~~~
 
-Không tự ghép chuỗi username:password, không Base64 credential theo cách của HTTP Basic và không dùng <code>UsernamePasswordMetadata.BASIC_AUTHENTICATION_MIME_TYPE</code>. Hãy để encoder của Spring Security tạo định dạng metadata đúng.
+Do not manually concatenate `username:password`, do not Base64-encode credentials like HTTP Basic, and do not use <code>UsernamePasswordMetadata.BASIC_AUTHENTICATION_MIME_TYPE</code>. Let Spring Security's encoder produce the proper metadata format.
 
-### 3.1. Cấu hình Simple Authentication ở server
+### 3.1. Configuring Simple Authentication on the Server
 
-Thêm các dependency Spring Security RSocket và messaging cùng với starter RSocket và Security. Khi dùng Spring Boot dependency management, không cần tự gắn version riêng cho từng artifact.
+Add the Spring Security RSocket and messaging dependencies alongside the RSocket and Security starters. When using Spring Boot dependency management, there is no need to specify versions for individual artifacts.
 
 ~~~xml
 <dependencies>
@@ -105,7 +105,7 @@ Thêm các dependency Spring Security RSocket và messaging cùng với starter 
 </dependencies>
 ~~~
 
-Khai báo <code>@EnableRSocketSecurity</code> và tạo <code>PayloadSocketAcceptorInterceptor</code>:
+Declare <code>@EnableRSocketSecurity</code> and create a <code>PayloadSocketAcceptorInterceptor</code>:
 
 ~~~java
 @Configuration
@@ -129,15 +129,15 @@ public class RSocketSecurityConfig {
 }
 ~~~
 
-<code>simpleAuthentication(...)</code> cài đặt bộ chuyển đổi authentication metadata để Spring Security đọc <code>UsernamePasswordMetadata</code> và xác thực credential. Quy tắc <code>setup().authenticated()</code> yêu cầu danh tính hợp lệ ngay khi mở connection; <code>anyRequest().authenticated()</code> yêu cầu request có metadata phải có principal đã xác thực.
+<code>simpleAuthentication(...)</code> registers the authentication metadata converter so Spring Security reads <code>UsernamePasswordMetadata</code> and authenticates credentials. The <code>setup().authenticated()</code> rule requires a valid identity immediately when opening the connection; <code>anyRequest().authenticated()</code> requires requests with metadata to have an authenticated principal.
 
-<code>anyExchange().permitAll()</code> trong ví dụ cho phép những exchange không khớp các quy tắc phía trên. Nếu ứng dụng cần chính sách mặc định chặt hơn, hãy thay bằng quy tắc phù hợp và kiểm tra cả SETUP, request lẫn các payload tiếp theo của request-channel. Các quy tắc được xét theo thứ tự; quy tắc khớp đầu tiên được áp dụng.
+<code>anyExchange().permitAll()</code> in the example allows exchanges that do not match the preceding rules. If the application needs a stricter default policy, replace it with an appropriate rule and check SETUP, requests, and subsequent request-channel payloads. Rules are evaluated in order; the first matching rule applies.
 
-Spring Boot có thể tự gắn <code>SecuritySocketAcceptorInterceptor</code> vào RSocket server khi các dependency tích hợp phù hợp được đưa vào classpath. Nếu không dùng Boot auto-configuration, cần đăng ký interceptor với <code>RSocketServerCustomizer</code> để nó thực sự tham gia xử lý connection.
+Spring Boot can automatically attach <code>SecuritySocketAcceptorInterceptor</code> to the RSocket server when the matching integration dependencies are on the classpath. Without Boot auto-configuration, register the interceptor with an <code>RSocketServerCustomizer</code> so it actively handles incoming connections.
 
-### 3.2. Nguồn người dùng và PasswordEncoder
+### 3.2. User Store and PasswordEncoder
 
-Trong ví dụ nhỏ, có thể dùng <code>MapReactiveUserDetailsService</code>. Mật khẩu lưu trữ phải được hash bằng <code>PasswordEncoder</code>; không lưu mật khẩu thô trong database hoặc file cấu hình.
+In small examples, <code>MapReactiveUserDetailsService</code> can be used. Stored passwords must be hashed with a <code>PasswordEncoder</code>; never store raw passwords in databases or configuration files.
 
 ~~~java
 @Bean
@@ -158,13 +158,13 @@ MapReactiveUserDetailsService userDetailsService(
 }
 ~~~
 
-<code>passwordFromSecretStore</code> đại diện cho mật khẩu được lấy từ secret store hoặc cấu hình bảo mật. Đây là cấu hình minh họa cho một tài khoản. Trong production, nên dùng nguồn người dùng reactive thực tế, quản lý vòng đời tài khoản, khóa tài khoản, đổi mật khẩu và chính sách credential theo yêu cầu của hệ thống. Không dùng <code>User.withDefaultPasswordEncoder()</code> cho ứng dụng production.
+<code>passwordFromSecretStore</code> represents a password retrieved from a secret store or secure configuration. This configuration illustrates a single account. In production, use a real reactive user store, manage account lifecycle, account locking, password changes, and credential policies per system requirements. Never use <code>User.withDefaultPasswordEncoder()</code> in production applications.
 
-<code>PasswordEncoder</code> bảo vệ mật khẩu được lưu trữ. Nó không mã hóa mật khẩu khi truyền trên mạng; transport vẫn cần TLS.
+<code>PasswordEncoder</code> protects stored passwords. It does not encrypt passwords in transit over the network; the transport still requires TLS.
 
-### 3.3. Gửi username/password trong SETUP
+### 3.3. Sending Username/Password in SETUP
 
-Client phải đăng ký <code>SimpleAuthenticationEncoder</code> trong <code>RSocketStrategies</code>. Nếu ứng dụng đã có JSON hoặc CBOR codec, hãy bổ sung encoder xác thực vào cùng bộ strategies để không làm mất codec nghiệp vụ.
+The client must register <code>SimpleAuthenticationEncoder</code> in <code>RSocketStrategies</code>. If the application already uses JSON or CBOR codecs, add the authentication encoder to the same strategies instance so business codecs are not lost.
 
 ~~~java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -190,13 +190,13 @@ Mono<RSocketRequester> requester = RSocketRequester.builder()
     .connectTcp("localhost", 7000);
 ~~~
 
-Khi client kết nối, credential được gửi trong SETUP. Server xác thực trước khi chấp nhận connection theo quy tắc đã cấu hình. Nếu credential sai hoặc tài khoản không hợp lệ, quá trình thiết lập có thể bị từ chối.
+When the client connects, credentials are sent in SETUP. The server authenticates before accepting the connection per configured rules. If credentials are wrong or the account is invalid, setup can be rejected.
 
-Với WebSocket, thay transport TCP bằng endpoint WebSocket tương ứng. Cách mã hóa Simple Authentication metadata không thay đổi theo transport; đường truyền production vẫn cần TLS, thường là <code>wss://</code> cho WebSocket.
+For WebSocket, replace the TCP transport with the corresponding WebSocket endpoint. Simple Authentication metadata encoding does not vary by transport; production links still require TLS, typically <code>wss://</code> for WebSocket.
 
-### 3.4. Gửi username/password trong từng request
+### 3.4. Sending Username/Password Per Request
 
-Nếu một RSocket connection được chia sẻ giữa nhiều người dùng, không nên xác thực một người dùng duy nhất ở SETUP rồi dùng chung principal đó cho mọi người. Thay vào đó, gửi credential trong metadata của request:
+If an RSocket connection is shared across multiple users, do not authenticate a single user at SETUP and share that principal for everyone. Instead, send credentials in each request's metadata:
 
 ~~~java
 Mono<OrderView> result = requester
@@ -206,29 +206,29 @@ Mono<OrderView> result = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Server dùng cùng <code>simpleAuthentication(...)</code> để giải mã metadata xác thực ở request. Mỗi request có thể được xác thực theo người dùng tương ứng.
+The server uses the same <code>simpleAuthentication(...)</code> to decode authentication metadata on the request. Each request can be authenticated for its respective user.
 
-Với cách này, chính sách server phải cho phép SETUP chưa xác thực bằng <code>setup().permitAll()</code> trong khi vẫn yêu cầu <code>anyRequest().authenticated()</code>. Mẫu cấu hình request-level ở phần 7 áp dụng cho cả Simple Authentication và Bearer Token.
+With this approach, the server policy must allow unauthenticated SETUP via <code>setup().permitAll()</code> while still requiring <code>anyRequest().authenticated()</code>. The request-level configuration pattern in section 7 applies to both Simple Authentication and Bearer Token.
 
-Gửi username/password ở mọi request làm tăng số lần truyền credential và yêu cầu bảo vệ transport nghiêm ngặt. Với hệ thống có authorization server, access token thường phù hợp hơn cho mô hình connection chia sẻ.
+Sending username/password on every request increases credential transmission frequency and demands strict transport protection. For systems with an authorization server, access tokens are usually better suited for shared-connection models.
 
 ## 4. Bearer Token Authentication Metadata Extension
 
-Bearer token cho phép client chứng minh quyền truy cập bằng access token do authorization server cấp. Trong Spring Security RSocket, cấu hình <code>.jwt(...)</code> hỗ trợ xác minh JWT và sử dụng các claim/authority của token cho authorization.
+Bearer tokens allow clients to prove access rights using an access token issued by an authorization server. In Spring Security RSocket, configuring <code>.jwt(...)</code> enables JWT verification and uses token claims/authorities for authorization.
 
-Các kiểu Java thường dùng:
+Common Java types:
 
-- <code>BearerTokenMetadata</code> giữ token dạng chuỗi.
-- <code>BearerTokenAuthenticationEncoder</code> mã hóa token thành bearer authentication metadata.
-- <code>ReactiveJwtDecoder</code> xác minh và giải mã JWT ở server.
+- <code>BearerTokenMetadata</code> holds the string token.
+- <code>BearerTokenAuthenticationEncoder</code> encodes the token into bearer authentication metadata.
+- <code>ReactiveJwtDecoder</code> verifies and decodes JWTs on the server.
 
-MIME type chuẩn vẫn là <code>message/x.rsocket.authentication.v0</code>, lấy từ <code>WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION</code>. Không dùng <code>BearerTokenMetadata.BEARER_AUTHENTICATION_MIME_TYPE</code> vì hằng số này đã deprecated.
+The standard MIME type remains <code>message/x.rsocket.authentication.v0</code>, obtained from <code>WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION</code>. Do not use <code>BearerTokenMetadata.BEARER_AUTHENTICATION_MIME_TYPE</code> because that constant is deprecated.
 
-Token truyền vào <code>BearerTokenMetadata</code> là giá trị access token thô, không thêm tiền tố chuỗi <code>Bearer </code>. Encoder chịu trách nhiệm tạo định dạng metadata theo extension.
+The token passed to <code>BearerTokenMetadata</code> is the raw access token value, without adding a <code>Bearer </code> prefix. The encoder is responsible for formatting the metadata per the extension.
 
-## 5. Cấu hình JWT ở server
+## 5. Configuring JWT on the Server
 
-Để xác minh JWT bằng Spring Security, thêm OAuth 2.0 Resource Server starter:
+To verify JWTs with Spring Security, add the OAuth 2.0 Resource Server starter:
 
 ~~~xml
 <dependency>
@@ -237,7 +237,7 @@ Token truyền vào <code>BearerTokenMetadata</code> là giá trị access token
 </dependency>
 ~~~
 
-Khai báo <code>ReactiveJwtDecoder</code> trỏ tới issuer của authorization server:
+Declare a <code>ReactiveJwtDecoder</code> pointing to the authorization server's issuer:
 
 ~~~java
 @Bean
@@ -248,9 +248,9 @@ ReactiveJwtDecoder jwtDecoder() {
 }
 ~~~
 
-Thay URL minh họa bằng issuer URI thật. Spring Security dùng metadata của issuer để tìm khóa xác minh và tạo decoder phù hợp. Nếu không dùng OIDC discovery, có thể cấu hình decoder theo khóa công khai hoặc cơ chế xác minh riêng.
+Replace the illustrative URL with the real issuer URI. Spring Security uses issuer metadata to discover verification keys and build the appropriate decoder. If OIDC discovery is not used, configure the decoder using a public key or custom verification mechanism.
 
-Kích hoạt JWT authentication trong RSocket Security:
+Enable JWT authentication in RSocket Security:
 
 ~~~java
 @Configuration
@@ -274,15 +274,15 @@ public class RSocketJwtSecurityConfig {
 }
 ~~~
 
-Ví dụ này cho phép SETUP chưa xác thực và yêu cầu các request có metadata phải được xác thực bằng bearer token. Nếu muốn xác thực ngay khi tạo connection, thay <code>setup().permitAll()</code> bằng <code>setup().authenticated()</code> và gửi token trong SETUP.
+This example allows unauthenticated SETUP and requires requests carrying metadata to be authenticated with a bearer token. To authenticate immediately upon connection creation, replace <code>setup().permitAll()</code> with <code>setup().authenticated()</code> and send the token in SETUP.
 
-<code>jwt(Customizer.withDefaults())</code> tự cấu hình converter để đọc bearer authentication metadata và sử dụng <code>ReactiveJwtDecoder</code> có trong application context. Nếu không có decoder phù hợp, cấu hình JWT không thể xác minh token.
+<code>jwt(Customizer.withDefaults())</code> automatically configures the converter to read bearer authentication metadata and use the <code>ReactiveJwtDecoder</code> present in the application context. Without an appropriate decoder, JWT configuration cannot verify tokens.
 
-DSL <code>.jwt(...)</code> tập trung vào JWT. Nếu authorization server cấp opaque access token, hãy dùng cơ chế introspection hoặc một <code>ReactiveAuthenticationManager</code> tùy chỉnh thay vì cố giải mã token đó bằng <code>ReactiveJwtDecoder</code>.
+The <code>.jwt(...)</code> DSL focuses on JWTs. If the authorization server issues opaque access tokens, use an introspection mechanism or a custom <code>ReactiveAuthenticationManager</code> instead of trying to decode them with <code>ReactiveJwtDecoder</code>.
 
-## 6. Gửi bearer token từ client
+## 6. Sending a Bearer Token from the Client
 
-Client cần đăng ký <code>BearerTokenAuthenticationEncoder</code> trong <code>RSocketStrategies</code>:
+The client must register <code>BearerTokenAuthenticationEncoder</code> in <code>RSocketStrategies</code>:
 
 ~~~java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -307,9 +307,9 @@ Mono<RSocketRequester> requester = RSocketRequester.builder()
     .connectTcp("localhost", 7000);
 ~~~
 
-Ví dụ gửi token ngay trong SETUP. Token được lấy từ luồng đăng nhập hoặc OAuth 2.0 client của ứng dụng; không hard-code token vào source code.
+This example sends the token directly in SETUP. Obtain the token from the application's login flow or OAuth 2.0 client; never hardcode tokens in source code.
 
-Nếu cần gửi token theo từng request:
+To send the token per request:
 
 ~~~java
 Mono<OrderView> order = requester
@@ -322,23 +322,23 @@ Mono<OrderView> order = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Encoder <code>BearerTokenAuthenticationEncoder</code> cần có trong strategies của requester để Spring ghi token theo định dạng bearer extension. Nếu chỉ gửi một <code>String</code> thông thường mà không dùng đúng encoder/metadata format, server có thể không nhận diện được token.
+<code>BearerTokenAuthenticationEncoder</code> must be in the requester's strategies so Spring writes the token in the bearer extension format. Passing a plain <code>String</code> without the proper encoder/metadata format may prevent the server from recognizing the token.
 
-## 7. Chọn xác thực tại SETUP hay từng request
+## 7. Choosing Authentication at SETUP vs. Per Request
 
-Lựa chọn thời điểm xác thực phụ thuộc vào cách ứng dụng sử dụng connection:
+Choosing when to authenticate depends on how the application uses connections:
 
-| Mô hình | Cách xác thực | Lợi ích | Điều cần cân nhắc |
+| Model | Authentication Approach | Benefits | Considerations |
 | --- | --- | --- | --- |
-| Mobile client riêng biệt | Token hoặc credential ở SETUP | Xác thực một lần cho connection của người dùng | Khi đổi người dùng hoặc credential, cần quản lý lại connection. |
-| Backend dùng chung một connection | Token trên từng request | Mỗi request mang principal của người dùng cuối | Client phải gắn đúng token cho từng request. |
-| Service identity + user identity | Credential dịch vụ ở SETUP, token người dùng ở request | Tách quyền kết nối dịch vụ và quyền thao tác người dùng | Cần quy tắc authorization cho cả hai lớp. |
+| Dedicated mobile client | Token or credentials at SETUP | Single authentication for the user's connection | When switching users or credentials, connection lifecycle must be managed. |
+| Backend sharing one connection | Token on every request | Each request carries the end user's principal | Client must attach the correct token on every request. |
+| Service identity + user identity | Service credentials at SETUP, user token on request | Separates service connection permission from user operation permission | Authorization rules needed for both layers. |
 
-Spring Security hỗ trợ xác thực ở SETUP, request time hoặc cả hai. Ví dụ, connection chỉ được mở bởi một service có authority <code>SETUP</code>, trong khi từng người dùng cuối được xác thực riêng trên các request. Như vậy, người dùng cuối không cần có quyền tạo connection mới.
+Spring Security supports authenticating at SETUP, at request time, or both. For example, a connection may only be opened by a service holding the <code>SETUP</code> authority, while each end user is authenticated separately on requests. That way, end users do not need permission to open new connections.
 
-### Quy tắc cho SETUP và request
+### Rules for SETUP and Requests
 
-Nếu xác thực tại SETUP:
+If authenticating at SETUP:
 
 ~~~java
 .authorizePayload(authorize -> authorize
@@ -348,7 +348,7 @@ Nếu xác thực tại SETUP:
 )
 ~~~
 
-Nếu xác thực theo từng request và cho phép tạo connection trước:
+If authenticating per request and allowing connection creation first:
 
 ~~~java
 .authorizePayload(authorize -> authorize
@@ -358,13 +358,13 @@ Nếu xác thực theo từng request và cho phép tạo connection trước:
 )
 ~~~
 
-<code>anyRequest()</code> khớp các request exchange; <code>anyExchange()</code> là quy tắc dự phòng cho các exchange còn lại. Vì vậy, cần hiểu rõ những payload nào mang metadata và thứ tự áp dụng rule. Với request-channel, request đầu tiên mở interaction và các payload tiếp theo có thể không mang metadata xác thực riêng; nếu mỗi phần tử cần quyết định quyền độc lập, hãy bổ sung kiểm tra quyền ở tầng nghiệp vụ cho từng phần tử.
+<code>anyRequest()</code> matches request exchanges; <code>anyExchange()</code> is the fallback rule for remaining exchanges. Therefore, understand which payloads carry metadata and the rule evaluation order. With request-channel, the first request opens the interaction and subsequent payloads may not carry separate authentication metadata; if each element needs independent permission decisions, add business-layer permission checks per element.
 
-## 8. Phân quyền theo route và authority
+## 8. Route and Authority Authorization
 
-Sau khi xác thực thành công, Spring Security đưa principal và authority vào security context của exchange. <code>authorizePayload</code> cho phép giới hạn quyền theo route, role hoặc authority.
+After successful authentication, Spring Security places the principal and authorities into the exchange's security context. <code>authorizePayload</code> restricts access by route, role, or authority.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Bean
@@ -386,123 +386,123 @@ PayloadSocketAcceptorInterceptor rsocketInterceptor(
 }
 ~~~
 
-Các route cụ thể phải được đặt trước <code>anyRequest()</code> vì rule được xét theo thứ tự và chỉ rule đầu tiên khớp được thực thi. <code>hasRole("ADMIN")</code> kiểm tra authority <code>ROLE_ADMIN</code>; <code>hasAuthority("SCOPE_orders.read")</code> kiểm tra đúng chuỗi authority.
+Specific routes must be placed before <code>anyRequest()</code> because rules are evaluated in order and only the first matching rule executes. <code>hasRole("ADMIN")</code> checks the <code>ROLE_ADMIN</code> authority; <code>hasAuthority("SCOPE_orders.read")</code> matches the exact authority string.
 
-Với JWT resource server, Spring Security mặc định ánh xạ scope trong claim thành authority có tiền tố <code>SCOPE_</code>. Nếu authorization server dùng claim hoặc quy ước role riêng, hãy cấu hình JWT authentication converter để ánh xạ claim thành authority theo hợp đồng của ứng dụng.
+With a JWT resource server, Spring Security maps claim scopes into <code>SCOPE_</code>-prefixed authorities by default. If the authorization server uses custom claims or role conventions, configure a JWT authentication converter to map claims to authorities per the application contract.
 
-Không chỉ dựa vào route để quyết định quyền truy cập dữ liệu. Ví dụ route <code>orders.read</code> có thể được gọi hợp lệ nhưng service vẫn phải kiểm tra người dùng có quyền xem đúng <code>orderId</code> trong payload và đơn hàng có thuộc tenant tương ứng hay không.
+Do not rely solely on routes to decide data access rights. For example, route <code>orders.read</code> may be legitimately invoked, yet the service must still verify whether the user is allowed to view that specific <code>orderId</code> and whether the order belongs to the corresponding tenant.
 
-## 9. Kiểm tra và xác thực JWT
+## 9. Verifying and Validating JWTs
 
-JWT thường có ba phần được mã hóa Base64URL: header, payload và signature. Chữ ký giúp server xác minh token được phát hành bởi issuer đáng tin cậy và nội dung chưa bị sửa đổi. JWT dạng JWS không mã hóa payload; người có token có thể đọc các claim.
+A JWT typically has three Base64URL-encoded parts: header, payload, and signature. The signature enables the server to verify the token was issued by a trusted issuer and has not been altered. JWS-signed JWTs do not encrypt the payload; anyone holding the token can read its claims.
 
-Các thuộc tính quan trọng cần xác minh:
+Important properties to verify:
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 | --- | --- |
-| Signature | Xác minh token được ký bởi khóa đáng tin cậy. |
-| <code>iss</code> | Xác minh issuer đúng authorization server. |
-| <code>exp</code> | Từ chối token đã hết hạn. |
-| <code>nbf</code> | Không chấp nhận token trước thời điểm bắt đầu hiệu lực. |
-| <code>aud</code> | Xác minh token được cấp cho resource server hiện tại. |
-| <code>scope</code> hoặc role claims | Ánh xạ quyền để authorization. |
+| Signature | Verify the token was signed by a trusted key. |
+| <code>iss</code> | Verify the issuer matches the authorization server. |
+| <code>exp</code> | Reject expired tokens. |
+| <code>nbf</code> | Do not accept tokens before their valid-from timestamp. |
+| <code>aud</code> | Verify the token was issued for the current resource server. |
+| <code>scope</code> or role claims | Map permissions for authorization. |
 
-<code>ReactiveJwtDecoders.fromIssuerLocation(...)</code> là cách khởi tạo thuận tiện cho issuer có discovery metadata. Nếu hệ thống yêu cầu audience cụ thể, hãy thêm validator cho <code>aud</code> thay vì cho rằng chỉ kiểm tra chữ ký và issuer đã đủ.
+<code>ReactiveJwtDecoders.fromIssuerLocation(...)</code> is a convenient factory for issuers with discovery metadata. If the system requires a specific audience, add an <code>aud</code> validator rather than assuming checking signature and issuer alone is sufficient.
 
-Không đưa mật khẩu, secret hoặc dữ liệu nhạy cảm vào JWT payload. Hạn chế ghi token vào log, trace, exception message hoặc metric label.
+Never put passwords, secrets, or sensitive data in the JWT payload. Avoid writing tokens into logs, traces, exception messages, or metric labels.
 
-## 10. Vòng đời access token và connection
+## 10. Access Token and Connection Lifecycle
 
-Bearer token có thời hạn và có thể bị thu hồi. Ứng dụng cần phối hợp vòng đời token với vòng đời RSocket connection:
+Bearer tokens expire and can be revoked. Applications must coordinate token lifecycles with RSocket connection lifecycles:
 
-1. Client lấy access token từ authorization server theo OAuth 2.0/OIDC flow phù hợp.
-2. Client gửi token trong SETUP hoặc metadata của từng request.
-3. Server xác minh token và áp dụng authorization.
-4. Khi token sắp hết hạn, client lấy token mới theo cơ chế OAuth đã cấu hình.
-5. Nếu xác thực theo từng request, client dùng token mới cho các request tiếp theo.
-6. Nếu xác thực ở SETUP, ứng dụng cần có chính sách đổi hoặc tái thiết lập connection khi danh tính/credential cần được xác minh lại.
+1. The client obtains an access token from the authorization server via the appropriate OAuth 2.0/OIDC flow.
+2. The client sends the token in SETUP or per-request metadata.
+3. The server verifies the token and enforces authorization.
+4. When the token nears expiration, the client fetches a new token per the configured OAuth flow.
+5. With per-request authentication, the client uses the new token on subsequent requests.
+6. With SETUP authentication, the application needs a policy to refresh or re-establish the connection when identity/credentials must be re-verified.
 
-Không gửi refresh token trong metadata RSocket như một access token. Refresh token chỉ nên được dùng với authorization server theo flow được thiết kế. Access token là credential dạng bearer: ai lấy được token có thể thử sử dụng nó trong thời hạn hiệu lực.
+Do not send refresh tokens in RSocket metadata as access tokens. Refresh tokens should only be used with the authorization server in the designed flow. Access tokens are bearer credentials: anyone obtaining a token can attempt to use it during its validity window.
 
-Đối với hệ thống cần thu hồi quyền tức thời, không chỉ dựa vào thời hạn JWT. Có thể cần token lifetime ngắn, introspection hoặc cơ chế thu hồi/denylist phù hợp, tùy mô hình bảo mật.
+For systems needing immediate permission revocation, do not rely solely on JWT expiration. Short token lifetimes, introspection, or appropriate revocation/denylist mechanisms may be required depending on the security model.
 
-## 11. Bảo vệ credential trên transport
+## 11. Protecting Credentials on the Transport
 
-Simple Authentication gửi username và password trong metadata theo định dạng giao thức; bản thân extension không mã hóa credential. Bearer token cũng là credential dạng bearer và có thể bị sử dụng lại nếu bị lộ.
+Simple Authentication sends username and password in metadata in protocol format; the extension itself does not encrypt credentials. Bearer tokens are also bearer credentials and can be replayed if exposed.
 
-Vì vậy:
+Therefore:
 
-- Dùng TLS cho TCP và WSS cho WebSocket trong môi trường production.
-- Không coi Base64, encoding metadata hoặc chữ ký JWT là mã hóa đường truyền.
-- Không ghi username/password, access token hoặc refresh token vào log.
-- Không đặt credential trong route, data nghiệp vụ hoặc query parameter.
-- Lưu password bằng password hash chuyên dụng như BCrypt hoặc Argon2 thông qua <code>PasswordEncoder</code>.
-- Cấp JWT với scope và thời hạn tối thiểu cần thiết.
-- Xác minh issuer, audience, expiry và quyền trước khi xử lý nghiệp vụ.
-- Xử lý token refresh và connection close theo chính sách thống nhất.
+- Use TLS for TCP and WSS for WebSocket in production environments.
+- Do not treat Base64, metadata encoding, or JWT signatures as transport encryption.
+- Never log usernames/passwords, access tokens, or refresh tokens.
+- Never place credentials in routes, business data, or query parameters.
+- Store passwords using dedicated password hashes like BCrypt or Argon2 via <code>PasswordEncoder</code>.
+- Issue JWTs with minimum necessary scopes and lifetimes.
+- Verify issuer, audience, expiry, and permissions before executing business logic.
+- Handle token refresh and connection closure under a consistent policy.
 
-Nếu client/server kết nối qua proxy hoặc gateway, cần bảo đảm TLS được kết thúc ở một điểm tin cậy và đoạn truyền tiếp theo cũng được bảo vệ. Không để metadata xác thực đi qua một hop nội bộ không mã hóa.
+If client/server connect through a proxy or gateway, ensure TLS terminates at a trusted point and the subsequent hop is also protected. Do not let authentication metadata travel over an unencrypted internal hop.
 
-## 12. Kiểm thử authentication và authorization
+## 12. Testing Authentication and Authorization
 
-Kiểm thử cần xác nhận credential được mã hóa đúng, server xác thực đúng và route bị từ chối khi principal không đủ quyền.
+Tests should verify that credentials are encoded correctly, the server authenticates properly, and routes reject principals lacking sufficient permissions.
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test Case | Execution | Expected Result |
 | --- | --- | --- |
-| Simple Authentication hợp lệ | Gửi <code>UsernamePasswordMetadata</code> đúng username/password | SETUP hoặc request được xác thực. |
-| Simple Authentication sai password | Gửi password không khớp | Connection hoặc request bị từ chối theo thời điểm xác thực. |
-| Thiếu authentication metadata | Gọi route yêu cầu authenticated | Authorization từ chối. |
-| JWT hợp lệ | Gửi bearer token có chữ ký và claim hợp lệ | Principal được tạo và route cho phép truy cập. |
-| JWT hết hạn | Gửi token có <code>exp</code> trong quá khứ | Authentication thất bại. |
-| JWT sai issuer hoặc audience | Gửi token không thuộc resource server | Decoder/validator từ chối. |
-| JWT thiếu scope | Gọi route yêu cầu scope cụ thể | Authentication có thể hợp lệ nhưng authorization bị từ chối. |
-| Token đổi theo request | Dùng một connection chung và hai principal | Mỗi request được xác thực bằng token tương ứng. |
-| Route quản trị | Principal không có <code>ROLE_ADMIN</code> gọi <code>admin.*</code> | Access bị từ chối. |
-| Channel nhiều phần tử | Gửi request-channel sau khi xác thực request mở đầu | Xác nhận rõ chính sách cho các payload tiếp theo. |
+| Valid Simple Authentication | Send <code>UsernamePasswordMetadata</code> with valid username/password | SETUP or request authenticated. |
+| Wrong Simple Authentication password | Send mismatched password | Connection or request rejected per authentication timing. |
+| Missing authentication metadata | Call route requiring authenticated | Authorization denies. |
+| Valid JWT | Send bearer token with valid signature and claims | Principal created and route permits access. |
+| Expired JWT | Send token with <code>exp</code> in the past | Authentication fails. |
+| Wrong JWT issuer or audience | Send token not meant for resource server | Decoder/validator rejects. |
+| JWT missing scope | Call route requiring specific scope | Authentication may succeed, but authorization is denied. |
+| Per-request token change | Use shared connection and two principals | Each request authenticated with its respective token. |
+| Admin route | Principal without <code>ROLE_ADMIN</code> calls <code>admin.*</code> | Access denied. |
+| Multi-element channel | Send request-channel after authenticating initial request | Confirm explicit policy for subsequent payloads. |
 
-Với unit test, có thể kiểm thử <code>ReactiveAuthenticationManager</code>, <code>ReactiveJwtDecoder</code> và converter. Với integration test, mở RSocket client/server thật để xác nhận metadata đi qua encoder, decoder, authentication interceptor và authorization rule.
+For unit tests, test <code>ReactiveAuthenticationManager</code>, <code>ReactiveJwtDecoder</code>, and converters. For integration tests, spin up a real RSocket client/server to confirm metadata passes through encoders, decoders, authentication interceptors, and authorization rules.
 
-## 13. Những lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Server không đọc được username/password | Chưa đăng ký <code>SimpleAuthenticationEncoder</code> hoặc MIME type sai. | Thêm encoder vào <code>RSocketStrategies</code> và dùng <code>MESSAGE_RSOCKET_AUTHENTICATION</code>. |
-| Simple Authentication bị từ chối dù password đúng | UserDetailsService không tìm thấy user hoặc password hash không khớp. | Kiểm tra user lookup và <code>PasswordEncoder</code>. |
-| Bearer token không được nhận diện | Thiếu <code>BearerTokenAuthenticationEncoder</code> hoặc metadata không đúng định dạng. | Đăng ký encoder và dùng <code>BearerTokenMetadata</code>. |
-| JWT luôn bị từ chối | Thiếu <code>ReactiveJwtDecoder</code>, sai issuer hoặc khóa xác minh. | Kiểm tra discovery URI, JWK Set và validator. |
-| JWT hợp lệ nhưng route bị từ chối | Authority không khớp với rule. | Kiểm tra scope/role mapping và thứ tự authorization rule. |
-| Kết nối được tạo nhưng request không được phép | Chỉ cho phép SETUP, chưa cấu hình rule cho request. | Thêm <code>anyRequest()</code> hoặc route rule phù hợp. |
-| Người dùng A nhìn thấy dữ liệu người dùng B | Nhiều người dùng dùng chung connection đã xác thực ở SETUP. | Xác thực theo từng request và kiểm tra quyền ở service. |
-| Token bị lộ trong log | Log toàn bộ metadata hoặc object credential. | Che credential và loại token khỏi log/trace. |
-| Credential truyền qua mạng dạng đọc được | Dùng TCP/WS không TLS. | Cấu hình TLS/WSS và xác minh chứng thư. |
+| Server cannot read username/password | <code>SimpleAuthenticationEncoder</code> not registered or wrong MIME type. | Add encoder to <code>RSocketStrategies</code> and use <code>MESSAGE_RSOCKET_AUTHENTICATION</code>. |
+| Simple Authentication rejected despite right password | UserDetailsService cannot find user or password hash mismatches. | Check user lookup and <code>PasswordEncoder</code>. |
+| Bearer token not recognized | Missing <code>BearerTokenAuthenticationEncoder</code> or malformed metadata. | Register encoder and use <code>BearerTokenMetadata</code>. |
+| JWT always rejected | Missing <code>ReactiveJwtDecoder</code>, wrong issuer, or wrong verification key. | Check discovery URI, JWK Set, and validators. |
+| Valid JWT but route denied | Authorities do not match rules. | Check scope/role mapping and authorization rule order. |
+| Connection established but requests disallowed | Only SETUP allowed; request rules unconfigured. | Add <code>anyRequest()</code> or appropriate route rules. |
+| User A sees User B's data | Multiple users share a connection authenticated at SETUP. | Authenticate per request and enforce permissions in service. |
+| Token leaked in logs | Logging full metadata or credential objects. | Redact credentials and strip tokens from logs/traces. |
+| Credentials sent in readable plaintext over network | Using TCP/WS without TLS. | Configure TLS/WSS and verify certificates. |
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Chọn Simple Authentication hoặc Bearer Token theo mô hình danh tính của client.
-- [ ] Dùng MIME type <code>message/x.rsocket.authentication.v0</code>.
-- [ ] Với Simple Authentication, đăng ký <code>SimpleAuthenticationEncoder</code>.
-- [ ] Với bearer token, đăng ký <code>BearerTokenAuthenticationEncoder</code>.
-- [ ] Cấu hình server bằng <code>simpleAuthentication(...)</code> hoặc <code>jwt(...)</code>.
-- [ ] Cung cấp <code>ReactiveUserDetailsService</code> hoặc <code>ReactiveJwtDecoder</code> tương ứng.
-- [ ] Định nghĩa rõ xác thực tại SETUP hay tại từng request.
-- [ ] Viết authorization rule cho route, setup và các exchange không có metadata.
-- [ ] Xác minh issuer, audience, expiry và scope của JWT.
-- [ ] Dùng TLS/WSS và không log credential.
-- [ ] Kiểm thử credential sai, token hết hạn, thiếu scope và request-channel.
-- [ ] Xác định chính sách token refresh, thu hồi và connection lifecycle.
+- [ ] Choose Simple Authentication or Bearer Token based on client identity model.
+- [ ] Use MIME type <code>message/x.rsocket.authentication.v0</code>.
+- [ ] For Simple Authentication, register <code>SimpleAuthenticationEncoder</code>.
+- [ ] For bearer tokens, register <code>BearerTokenAuthenticationEncoder</code>.
+- [ ] Configure server with <code>simpleAuthentication(...)</code> or <code>jwt(...)</code>.
+- [ ] Provide the corresponding <code>ReactiveUserDetailsService</code> or <code>ReactiveJwtDecoder</code>.
+- [ ] Clearly define authentication at SETUP vs. per request.
+- [ ] Write authorization rules for routes, setup, and metadata-less exchanges.
+- [ ] Validate JWT issuer, audience, expiry, and scopes.
+- [ ] Use TLS/WSS and never log credentials.
+- [ ] Test invalid credentials, expired tokens, missing scopes, and request-channel.
+- [ ] Define token refresh, revocation, and connection lifecycle policies.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- Simple Authentication dùng <code>UsernamePasswordMetadata</code> và <code>SimpleAuthenticationEncoder</code>; không dùng API Basic Authentication cũ đã deprecated.
-- Bearer token dùng <code>BearerTokenMetadata</code> và <code>BearerTokenAuthenticationEncoder</code>; token truyền vào là giá trị thô, không thêm tiền tố <code>Bearer </code>.
-- MIME type chuẩn cho authentication metadata là <code>message/x.rsocket.authentication.v0</code>, lấy qua <code>WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION</code>.
-- Server bật <code>.simpleAuthentication(...)</code> cho username/password hoặc <code>.jwt(...)</code> cho JWT; JWT cần <code>ReactiveJwtDecoder</code>.
-- Xác thực ở SETUP phù hợp với một principal trên một connection; xác thực ở từng request phù hợp với connection được nhiều người dùng chia sẻ.
-- <code>authorizePayload</code> phân quyền theo setup, route, request và exchange; rule được xét theo thứ tự.
-- JWT chữ ký không đồng nghĩa payload được mã hóa; cần TLS/WSS để bảo vệ credential trên đường truyền.
-- Authentication không thay thế authorization ở route và kiểm tra quyền trên tài nguyên nghiệp vụ.
+- Simple Authentication uses <code>UsernamePasswordMetadata</code> and <code>SimpleAuthenticationEncoder</code>; do not use deprecated Basic Authentication APIs.
+- Bearer tokens use <code>BearerTokenMetadata</code> and <code>BearerTokenAuthenticationEncoder</code>; pass the raw token value without adding the <code>Bearer </code> prefix.
+- The standard MIME type for authentication metadata is <code>message/x.rsocket.authentication.v0</code>, obtained via <code>WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION</code>.
+- Servers enable <code>.simpleAuthentication(...)</code> for username/password or <code>.jwt(...)</code> for JWT; JWT requires a <code>ReactiveJwtDecoder</code>.
+- Authentication at SETUP fits one principal per connection; per-request authentication fits connections shared by multiple users.
+- <code>authorizePayload</code> authorizes by setup, route, request, and exchange; rules are evaluated in order.
+- A signed JWT does not mean its payload is encrypted; TLS/WSS is required to protect credentials in transit.
+- Authentication does not replace route authorization and business resource permission checks.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — RSocket Security](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html)
 - [Spring Security — RSocketSecurity API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/annotation/rsocket/RSocketSecurity.html)

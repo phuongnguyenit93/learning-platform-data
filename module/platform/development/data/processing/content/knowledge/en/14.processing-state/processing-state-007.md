@@ -1,54 +1,54 @@
-# Giới hạn bộ nhớ khi số khóa hoặc dữ liệu chờ tăng
+# Bounding Memory When Key Cardinality or Pending Data Grows
 
-Một pipeline xử lý sự kiện có thể chạy ổn khi thử với 1.000 bản ghi nhưng hết bộ nhớ sau vài ngày vận hành, dù mỗi sự kiện rất nhỏ. Nguyên nhân không nhất thiết là đoạn mã bị “rò rỉ” theo nghĩa quên giải phóng đối tượng: hệ thống có thể **cố ý giữ ngày càng nhiều khóa nhóm, ID chống trùng, bản ghi đang đợi join hoặc hàng đợi chưa được xử lý**. Nếu không có giới hạn và chính sách vòng đời, những cấu trúc trạng thái hợp lệ về mặt chức năng vẫn có thể tăng đến khi JVM gặp `OutOfMemoryError`.
+An event-processing pipeline may run fine in tests with 1,000 records and then run out of memory after a few days in production, even when each individual event is tiny. The cause is not necessarily a "leak" in the sense of forgotten object references: the system may be **intentionally retaining more and more group keys, deduplication IDs, records awaiting joins, or unprocessed queues**. Without bounds and lifecycle policies, functionally valid state structures can still grow until the JVM hits `OutOfMemoryError`.
 
-Ví dụ, `Map<GroupKey, Statistics>` phục vụ tổng hợp doanh thu cần một mục cho mỗi nhóm đang hoạt động. Nếu ngày báo cáo và phân khúc cố định, số nhóm có thể nhỏ; nhưng nếu khóa nhóm chứa `eventId` gần như duy nhất, số mục có thể tăng theo số sự kiện. Tương tự, khi nguồn gửi 20.000 sự kiện/giây và bước xử lý tiếp theo chỉ làm được 15.000 sự kiện/giây, hàng đợi có thể tăng thêm khoảng **5.000 sự kiện mỗi giây** nếu không điều tiết tải.
+For instance, a `Map<GroupKey, Statistics>` aggregating revenue needs one entry per active group. If reporting dates and segments are fixed, group count stays small; yet if the group key includes an almost unique `eventId`, entry counts scale with event counts. Similarly, when a source sends 20,000 events/second and the next stage handles only 15,000 events/second, queues grow by roughly **5,000 events every second** without load throttling.
 
-Bài thuộc chương **Trạng thái xử lý** của module **DATA_PROCESSING**. Ta sẽ thiết kế **ngân sách bộ nhớ**, giới hạn số khóa và dữ liệu chờ, áp dụng backpressure, TTL, watermark, spill, checkpoint, phục hồi và kiểm chứng trong các pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng **Java Collections và Stream API**. Phạm vi bao gồm batch, streaming và xử lý phân tán.
+This lesson belongs to the **Processing State** chapter of **DATA_PROCESSING**. We will design **memory budgets**, bound key counts and pending data, apply backpressure, TTL, watermarks, spilling, checkpoints, recovery, and verification in pipelines performing normalization, filtering, transformation, grouping, joining, and aggregation with **Java Collections and the Stream API** across batch, streaming, and distributed processing.
 
-## 1. Phân biệt các loại bộ nhớ đang tiêu thụ
+## 1. Distinguishing Sources of Memory Consumption
 
-Không phải mọi đối tượng còn sống trên heap đều thuộc cùng một loại trạng thái.
+Not every live object on the heap belongs to the same category of state.
 
-| Loại dữ liệu giữ lại | Ví dụ | Vì sao tăng? | Vòng đời hợp lý |
+| Retained Data Type | Example | Why Does It Grow? | Proper Lifecycle |
 | --- | --- | --- | --- |
-| **Trạng thái theo khóa** (*keyed state*) | `Map<(tenant, window, segment), SumCount>` | Nhiều khóa duy nhất, nhiều cửa sổ hoạt động | Kết thúc cửa sổ, checkpoint, spill/partition, giải phóng theo điều kiện |
-| **Trạng thái chống trùng** | `Set<eventId>` hoặc key-store | ID mới liên tục xuất hiện | Giữ theo phạm vi phát lại/retention được công bố, sau đó dọn đúng chính sách |
-| **Dữ liệu chờ join** | Thanh toán đợi bản ghi khách hàng; bản ghi R đợi L | Hai nguồn đến lệch, bên tham chiếu chậm | Khớp thành công, timeout, watermark, bù từ raw hoặc cách ly |
-| **Hàng đợi chờ xử lý** | `ArrayDeque<Event>`, `BlockingQueue<Event>` | Nguồn nhanh hơn consumer hoặc sink chậm | Có sức chứa hữu hạn và backpressure |
-| **Buffer đọc/ghi** | Batch input, serialization, network buffer | Đọc trước quá nhiều, ghi sink không kịp | Kích thước hữu hạn, trả quyền khi đã ghi/ack |
-| **Dữ liệu trung gian** | `groupingBy`, `sorted`, `distinct`, `collect(toList())` | Phép toán cần lưu phần tử/khóa | Chỉ dùng khi tập hữu hạn vừa RAM hoặc chuyển sang external/distributed processing |
-| **Retry và dead-letter pending** | Hàng đợi sự kiện chờ thử lại | Lỗi hạ tầng kéo dài, timeout liên tục | Giới hạn, bền vững hóa, theo dõi số lần/thời hạn |
-| **Metadata/checkpoint** | Offset, snapshot version, file manifest | Nhiều partition/task/window | Bảo trì theo phiên bản và thời hạn phục hồi |
+| **Keyed state** | `Map<(tenant, window, segment), SumCount>` | Many distinct keys, many open windows | Window closure, checkpoint, spill/partition, conditional eviction |
+| **Deduplication state** | `Set<eventId>` or key store | New IDs arrive continuously | Retain for published replay/retention horizon, then evict per policy |
+| **Pending join data** | Payments waiting on customer rows; R waiting on L | Skewed streams, slow reference source | Match success, timeout, watermark, raw backfill or quarantine |
+| **Pending work queues** | `ArrayDeque<Event>`, `BlockingQueue<Event>` | Source faster than consumer or slow sink | Finite capacity and backpressure |
+| **Read/write buffers** | Input batches, serialization, network buffers | Excessive prefetching, slow sink writes | Bounded size, release upon write/ack |
+| **Intermediate collections** | `groupingBy`, `sorted`, `distinct`, `collect(toList())` | Operations requiring buffered elements/keys | Use only for bounded RAM-sized inputs or move to external/distributed processing |
+| **Retry and dead-letter pending** | Queue of events awaiting retry | Prolonged infra outages, continuous timeouts | Bounded, persisted durably, tracked by attempts/age |
+| **Metadata/checkpoints** | Offsets, snapshot versions, file manifests | Many partitions/tasks/windows | Maintained by version and recovery horizon |
 
-Sơ đồ luồng dữ liệu minh họa:
+Illustrative data flow diagram:
 
 ```mermaid
 flowchart LR
-    A["Nguồn liên tục"] --> B["Hàng đợi có giới hạn"]
-    B --> C["Chuẩn hóa, lọc, chống trùng"]
-    C --> D["Join / chờ tham chiếu"]
-    D --> E["State theo khóa và cửa sổ"]
-    E --> F["Ghi kết quả idempotent"]
-    E -. "Spill hoặc state store" .-> S["Đĩa / durable state"]
+    A["Continuous source"] --> B["Bounded queue"]
+    B --> C["Normalize, filter, dedup"]
+    C --> D["Join / await reference"]
+    D --> E["Per-key and window state"]
+    E --> F["Idempotent output write"]
+    E -. "Spill or state store" .-> S["Disk / durable state"]
     B -. "Backpressure" .-> A
-    D -. "Chờ có thời hạn" .-> T["Pending store / timeout"]
-    F -. "Checkpoint / commit" .-> K["Tiến độ nguồn"]
+    D -. "Bounded wait" .-> T["Pending store / timeout"]
+    F -. "Checkpoint / commit" .-> K["Source progress"]
 ```
 
-Một `HashMap` lớn có thể vừa là thuật toán tổng hợp đúng, vừa là lựa chọn vận hành nguy hiểm. **Bài toán giới hạn bộ nhớ** không thể giải chỉ bằng `System.gc()`: phải giới hạn **số phần tử còn phải giữ** hoặc chuyển chúng sang nơi lưu có vòng đời rõ ràng.
+A huge `HashMap` can be simultaneously algorithmically correct and operationally dangerous. **Bounding memory** cannot be solved by calling `System.gc()`: you must bound **how many items remain retained** or move them to storage with an explicit lifecycle.
 
-### 1.1. Ba câu hỏi trước khi giữ một trạng thái
+### 1.1. Three Questions Before Retaining State
 
-1. **Giữ để làm gì?** Chống trùng, tính tổng, đợi join, phục hồi, hay chỉ tối ưu hiệu năng?
-2. **Khi nào có thể bỏ hoặc thu gọn mà vẫn đúng?** Theo kết thúc snapshot, watermark, TTL nghiệp vụ, commit output, hoặc chuyển sang lưu bền vững?
-3. **Nếu không thể giữ hết trong RAM thì sao?** Dừng nhận và backpressure, spill ra đĩa, phân vùng, lưu state ngoài heap, hoặc thay đổi hợp đồng tính toán có kiểm soát?
+1. **Why retain it?** Deduplication, summation, awaiting joins, recovery, or merely performance optimization?
+2. **When can it be dropped or compacted safely?** Upon snapshot end, watermark progress, business TTL, output commit, or durable handoff?
+3. **What if it cannot all fit in RAM?** Pause ingestion with backpressure, spill to disk, partition, store off-heap, or adjust computation contracts explicitly?
 
-Đừng đặt `Map.clear()` theo chu kỳ chỉ vì memory tăng; việc xóa không kèm quy tắc có thể biến một phép tổng đúng thành kết quả mất dữ liệu hoặc đếm trùng.
+Never call `Map.clear()` on a timer just because memory rises; unruled deletion turns an accurate sum into data loss or double-counting.
 
-## 2. Ước lượng ngân sách bộ nhớ trước khi triển khai
+## 2. Estimating a Memory Budget Before Implementation
 
-Một giới hạn chỉ có ý nghĩa khi gắn với **số khóa**, **kích thước mỗi mục** và **dữ liệu chờ**. Ước lượng ban đầu:
+A bound is meaningful only when tied to **key counts**, **entry sizes**, and **pending queues**. Initial estimate:
 
 ```text
 M_state   ≈ activeKeys × avgBytesPerKeyAndState
@@ -59,38 +59,38 @@ M_heap ≈ M_state + M_queue + M_pending
          + buffers + serialization + runtime + headroom
 ```
 
-Đây là mô hình **định hướng**, không phải phép đo chính xác của JVM. Mỗi `HashMap.Entry`, đối tượng, `String`, `BigDecimal`, `HashSet` và buffer có overhead; `avgBytes` chịu ảnh hưởng của JDK, layout object, nén tham chiếu, allocator, GC, phân bố độ dài chuỗi, cách serialize và số lượng trường.
+This is a **directional model**, not an exact JVM measurement. Every `HashMap.Entry`, object, `String`, `BigDecimal`, `HashSet`, and buffer adds overhead; `avgBytes` depends on JDK, object layout, compressed oops, allocator, GC, string length distribution, serialization, and field counts.
 
-Ví dụ giả định, nếu có **2 triệu khóa đang hoạt động**, trung bình **300 byte/khóa** thì riêng state là khoảng **600 MB** (đơn vị thập phân) trước khi tính hàng đợi, buffer, object tạm và khoảng trống cho GC. Nếu mỗi hàng đợi giữ **100.000 bản ghi**, trung bình 1 KB/bản ghi, cần thêm khoảng **100 MB**. Các con số chỉ để lập ngân sách; phải đo bằng profiler, heap histogram, metric thực tế và kiểm thử tải với phân bố dữ liệu gần sản xuất.
+Hypothetically, **2 million active keys** averaging **300 bytes/key** consume roughly **600 MB** (decimal) for state alone before queues, buffers, temporary objects, and GC headroom. If each queue holds **100,000 records** averaging 1 KB/record, that adds another ~**100 MB**. Treat numbers as budgeting guides only; validate with profilers, heap histograms, real metrics, and load tests using production-like data distributions.
 
-### 2.1. Tốc độ tăng của hàng đợi
+### 2.1. Queue Growth Rate
 
-Nếu nguồn tạo ra `λ` sự kiện/giây và consumer xử lý được `μ` sự kiện/giây, trong khoảng ổn định mà `λ > μ`:
+If a source produces `λ` events/second and the consumer handles `μ` events/second, during a steady period with `λ > μ`:
 
 ```text
 backlogGrowthPerSecond ≈ λ - μ
 backlogAfterT ≈ initialBacklog + (λ - μ) × T
 ```
 
-Ví dụ `λ=20.000`, `μ=15.000`, sau 60 giây hàng đợi tăng thêm khoảng **300.000 bản ghi** nếu nguồn tiếp tục cấp dữ liệu và không có backpressure. Với 500 byte/bản ghi, phần payload và object đại diện đã có thể tốn khoảng **150 MB** theo ước lượng thô.
+For example, with `λ=20,000` and `μ=15,000`, after 60 seconds the queue grows by roughly **300,000 records** if the source keeps feeding without backpressure. At 500 bytes/record, payloads and wrapper objects alone roughly consume **150 MB**.
 
-**Backpressure** giúp giới hạn lượng dữ liệu *đang nằm trong bộ nhớ của đoạn pipeline*, nhưng bản ghi có thể chuyển sang **backlog ở broker hoặc storage**. Nó **không làm cho nhu cầu xử lý biến mất**, và không tự giải quyết bài toán công suất `μ < λ` kéo dài. Hệ thống vẫn phải theo dõi độ trễ, tăng năng lực hoặc giảm tốc nguồn theo cơ chế đã cam kết.
+**Backpressure** caps the data *currently residing inside that pipeline stage's memory*, yet records may shift into **broker or storage backlog**. It **does not eliminate the processing demand**, nor does it solve sustained `μ < λ` under-capacity. Systems must still monitor lag, scale capacity, or throttle sources per contracted mechanisms.
 
-### 2.2. Mật độ khóa (*key cardinality*) quan trọng hơn số bản ghi ở một số phép toán
+### 2.2. Key Cardinality Matters More Than Record Count for Certain Operations
 
-| Khóa nhóm | 1 triệu sự kiện giả định | Số nhóm tiềm năng | Nguy cơ |
+| Group Key | Hypothetical 1M Events | Potential Groups | Risk |
 | --- | ---: | ---: | --- |
-| `segment` có 5 loại | 1.000.000 | Tối đa 5 | Nhỏ nếu mỗi accumulator cố định |
-| `(businessDay, segment)` | 1.000.000 | Phụ thuộc số ngày đang mở | Tăng theo retention/window |
-| `customerId` | 1.000.000 | Tối đa 1 triệu | Map theo khách có thể rất lớn |
-| `eventId` gần như duy nhất | 1.000.000 | Gần 1 triệu | Gom nhóm không giảm dữ liệu |
-| `(customerId, windowStart)` | 1.000.000 | Phụ thuộc khách × số cửa sổ | Bùng nổ state khi cửa sổ chồng nhau |
+| `segment` with 5 values | 1,000,000 | At most 5 | Small if accumulators are fixed-size |
+| `(businessDay, segment)` | 1,000,000 | Depends on open days | Scales with retention/windows |
+| `customerId` | 1,000,000 | Up to 1 million | Per-customer map can grow very large |
+| Almost unique `eventId` | 1,000,000 | Nearly 1 million | Grouping achieves no data reduction |
+| `(customerId, windowStart)` | 1,000,000 | Customers × windows | State explosion when windows overlap |
 
-Không nên đưa một thuộc tính có độ biến thiên gần như không giới hạn vào `GroupKey` nếu chỉ số không thực sự cần phân biệt theo thuộc tính đó. Ngược lại, **không được xóa bớt thành phần khóa cần thiết** (như `tenantId`) để giảm RAM, vì điều đó có thể gộp nhầm dữ liệu hai tenant.
+Do not include nearly unbounded attributes in `GroupKey` unless metrics genuinely require breaking down by them. Conversely, **never strip necessary key components** (such as `tenantId`) just to save RAM, as that merges distinct tenants' data together.
 
-## 3. Giới hạn queue: backpressure khác bỏ bản ghi
+## 3. Bounding Queues: Backpressure Is Not Dropping Records
 
-Một `ArrayDeque` không tự giới hạn số phần tử khi ta liên tục `add`. `ArrayBlockingQueue` có sức chứa cố định và phân biệt được các tình huống:
+An `ArrayDeque` does not automatically limit its count when you keep calling `add`. `ArrayBlockingQueue` enforces fixed capacity and distinguishes full-queue outcomes:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -99,34 +99,34 @@ import java.util.concurrent.TimeUnit;
 
 BlockingQueue<String> queue = new ArrayBlockingQueue<>(100);
 
-// Trả false nếu queue đã đầy: người gọi phải xử lý trường hợp đó.
+// Returns false if queue is full: caller must handle it.
 boolean accepted = queue.offer("event-001");
 
-// Chờ có thời hạn khi queue đầy; không tự làm mất dữ liệu.
+// Waits up to a timeout when full; does not silently lose data.
 boolean acceptedWithTimeout =
     queue.offer("event-002", 500, TimeUnit.MILLISECONDS);
 ```
 
-**`offer` trả `false` không có nghĩa dữ liệu nguồn đã được lưu ở nơi an toàn.** Khi queue đầy, tầng thu thập phải thực hiện một trong những cách có hợp đồng:
+**`offer` returning `false` does not mean the source record was safely persisted.** When a queue fills, ingestion must take one of the contracted actions:
 
-- **Tạm dừng hoặc làm chậm đọc** từ nguồn có khả năng giữ backlog, ví dụ chỉ xác nhận offset sau khi xử lý/ghi bền vững thành công.
-- **Chờ có giới hạn**, kèm timeout và giám sát độ trễ; sau timeout báo tình trạng quá tải hoặc chuyển sang cơ chế bền vững.
-- **Ghi bền vững vào hàng đợi hoặc log** trước khi trả lời nguồn đã nhận thành công.
-- **Từ chối có thông báo để nguồn retry**, nếu giao thức và thỏa thuận cho phép.
-- **Loại có chủ đích** chỉ với dữ liệu *thật sự được phép mất*, có metric và lý do; không âm thầm bỏ sự kiện tài chính quan trọng.
+- **Pause or slow reading** from a backlog-capable source, e.g., committing offsets only after durable processing/writes succeed.
+- **Bounded wait**, with timeouts and latency monitoring; upon timeout, report overload or spill to durable storage.
+- **Persist durably to a queue or log** before acknowledging receipt to the source.
+- **Explicitly reject so the source can retry**, if protocols and SLAs allow.
+- **Intentional drop** only for data *explicitly permitted to be lost*, accompanied by metrics and reasons—never silently drop important financial events.
 
-Một lỗi phổ biến:
+A classic bug:
 
 ```java
-// Sai: queue đầy thì bản ghi biến mất mà caller không biết.
+// Wrong: when queue is full, records vanish without caller knowing.
 queue.offer(event);
 ```
 
-Khi không kiểm tra kết quả của `offer`, một hệ thống có thể báo “nhận đủ 100% sự kiện” dù queue đã từ chối nhiều bản ghi. Cũng cần nhớ `put` chặn vô hạn khi queue đầy nếu không có cơ chế timeout/hủy luồng; điều này có thể gây deadlock hoặc shutdown khó kiểm soát nếu thiết kế luồng sai.
+Ignoring `offer`'s return value lets a system report "100% events ingested" while the queue dropped many records. Remember also that `put` blocks indefinitely when full without timeout/cancellation mechanisms, risking deadlocks or hung shutdowns under poor thread design.
 
-## 4. State theo khóa: tại sao không được chỉ “xóa khóa cũ”
+## 4. Per-Key State: Why You Cannot Just "Evict Old Keys"
 
-Một ứng dụng tổng hợp có thể dùng:
+An aggregation job might use:
 
 ```java
 Map<GroupKey, Stats> states = new HashMap<>();
@@ -136,79 +136,79 @@ for (Event event : events) {
 }
 ```
 
-Nếu input là một `List` hữu hạn và số khóa vừa RAM, đây là cách đơn giản. Nhưng với stream liên tục, hàng triệu khách hoặc số cửa sổ không giới hạn, map có thể tăng mãi. Cách `states.clear()` sau mỗi 10.000 sự kiện là **sai** nếu kết quả của cùng khóa có thể xuất hiện ở các đoạn sau: tổng cho khóa đó sẽ bị reset.
+If input is a finite `List` and key counts fit in RAM, this is simple. With continuous streams, millions of customers, or unbounded windows, the map grows forever. Calling `states.clear()` every 10,000 events is **wrong** if the same keys recur later: their totals get reset.
 
-Các chiến lược có tính đúng khác nhau:
+Correctness-preserving strategies differ:
 
-| Cơ chế | Tiết kiệm RAM theo cách nào? | Điều kiện để không sai |
+| Mechanism | How It Saves RAM | Condition to Stay Accurate |
 | --- | --- | --- |
-| **Partial aggregation + merge** | Ghi tổng từng đoạn ra file/state store, giải phóng map của đoạn | Mọi partial được hợp nhất đúng một lần theo khóa |
-| **External sort/group** | Sort theo khóa ngoài RAM, duyệt một nhóm/lần | Đầu vào hữu hạn hoặc partition/cửa sổ được chốt |
-| **Partitioned state** | Chia khóa sang nhiều worker/partition | Cùng khóa được phối hợp đúng, có giới hạn/skew handling |
-| **Spill sang disk** | Di chuyển bớt trạng thái RAM sang file hoặc state backend | Khi khóa trở lại phải đọc/merge đúng state đã spill |
-| **TTL / eviction có chủ đích** | Dọn khóa không còn cần theo thời hạn | Dữ liệu muộn/retry có chính sách, output đã chốt và checkpoint nhất quán |
-| **State store ngoài heap** | Đặt phần lớn khóa/value trên disk, cache RAM giới hạn | Backend chịu được I/O, snapshot/recovery được kiểm chứng |
-| **Approximate data structures** | Giảm RAM cho distinct/quantile | Nghiệp vụ chấp nhận sai số và công bố ước lượng |
+| **Partial aggregation + merge** | Flush per-chunk totals to files/state store and clear chunk map | Every partial merges once per key |
+| **External sort/group** | Sort by key outside RAM, scan one group at a time | Bounded input or finalized partition/window |
+| **Partitioned state** | Split keys across multiple workers/partitions | Same keys route consistently, with skew bounds |
+| **Spill to disk** | Move excess RAM state to files or a state backend | Reload/merge spilled state when the key recurs |
+| **Intentional TTL / eviction** | Reclaim keys no longer needed past horizon | Late/retry policies, finalized outputs, aligned checkpoints |
+| **Off-heap / disk state store** | Keep most keys/values on disk with bounded RAM cache | Backend handles I/O; snapshots/recovery verified |
+| **Approximate data structures** | Shrink RAM for distinct/quantiles | Business accepts bounded error and discloses estimates |
 
-**Eviction bằng LRU hoặc số phần tử tối đa chỉ là chính sách bộ nhớ, không phải bằng chứng nhóm đã hoàn tất.** Nếu loại một `GroupKey` khỏi RAM, phải có bản partial bền vững hoặc trạng thái khác đủ để tiếp tục tính đúng, trừ khi hợp đồng cho phép loại đóng góp đó.
+**LRU or max-entry eviction is a memory policy, not proof a group is complete.** Evicting a `GroupKey` from RAM requires a durable partial or auxiliary state to continue computing accurately, unless the contract permits dropping that contribution.
 
-### 4.1. Partial aggregation: gộp các bản ghi cục bộ nhưng không mất dữ liệu
+### 4.1. Partial Aggregation: Merging Local Summaries Without Losing Data
 
-Giả sử hai lô có cùng khóa `(2026-11-29, VIP)`:
+Suppose two chunks share key `(2026-11-29, VIP)`:
 
 ```text
-Lô 1: count=2, sum=300.000 VND
-Lô 2: count=3, sum=175.000 VND
+Chunk 1: count=2, sum=300,000 VND
+Chunk 2: count=3, sum=175,000 VND
 
-Tổng cuối: count=2+3=5
-           sum=300.000+175.000=475.000 VND
+Final total: count=2+3=5
+             sum=300,000+175,000=475,000 VND
 ```
 
-Với `count/sum/min/max`, có thể kết hợp trạng thái từng phần. Với `average`, phải giữ **`(sum,count)`** rồi mới chia; không cộng hoặc lấy trung bình đơn giản của các `average` đã làm tròn. Với `countDistinct` chính xác, phải hợp nhất **tập ID khách**, không được cộng hai số distinct nếu cùng khách xuất hiện ở hai phần. Với `median/percentile`, cần thuật toán/state tương ứng.
+For `count/sum/min/max`, partial states combine directly. For `average`, keep **`(sum,count)`** and divide only at the end; never sum or unweighted-average rounded `average` values. For exact `countDistinct`, merge **customer ID sets**, never summing distinct counts if the same customer spans chunks. For `median/percentile`, use compatible algorithms/state.
 
-Nếu partial bị ghi lại sau retry, **cộng cả hai bản sao** vẫn làm sai kết quả. Mỗi partial nên có khóa định danh/version/attempt và cơ chế commit hoặc idempotency theo thiết kế.
+If a partial is written again after a retry, **summing both copies** corrupts the output. Every partial needs an identifying key/version/attempt and commit or idempotency semantics by design.
 
-### 4.2. TTL và thời gian không hoạt động
+### 4.2. TTL and Inactivity Windows
 
-TTL thường được hiểu là thời gian tồn tại của một trạng thái. Nhưng “đủ lâu” phụ thuộc loại state:
+TTL is commonly understood as how long state lives. Yet "long enough" depends on the state type:
 
-- Với **khóa chống trùng**, TTL phải xét khoảng thời gian nguồn có thể phát lại cùng `eventId`. Nếu xóa trước khi replay kết thúc, sự kiện có thể được tính lại.
-- Với **cửa sổ event time**, dọn state phải xét watermark, allowed lateness, đường xử lý dữ liệu đến sau và chính sách chốt kết quả.
-- Với **join chờ tham chiếu**, TTL phải xét độ trễ của nguồn còn lại và điều kiện phát `LEFT_ONLY`/quarantine.
-- Với **thống kê theo khách không giới hạn thời gian**, TTL theo một giờ có thể **làm mất lịch sử**; phải persist state hoặc định nghĩa lại phép đo theo cửa sổ.
+- For **dedup keys**, TTL must cover how long sources can replay the same `eventId`. Evicting before replays stop lets events get double-counted.
+- For **event-time windows**, state cleanup depends on watermarks, allowed lateness, late-data paths, and finalization rules.
+- For **pending join buffers**, TTL depends on the other stream's lag and conditions for emitting `LEFT_ONLY`/quarantine.
+- For **unbounded per-customer lifetime stats**, a one-hour TTL **loses history**; persist state durably or redefine the metric as windowed.
 
-**TTL không tự đảm bảo tính đúng.** Một số engine dùng TTL dựa trên **processing time**, một số cơ chế chốt cửa sổ dùng **event time/watermark**. Không được nhầm hai loại đồng hồ khi diễn giải bản ghi bị dọn.
+**TTL alone does not ensure correctness.** Some engines evaluate TTL on **processing time**, while window closing relies on **event time / watermarks**. Never confuse the two clocks when reasoning about evicted records.
 
-## 5. Ví dụ Java 17: giới hạn hàng đợi và số khóa hoạt động bằng spill
+## 5. Java 17 Example: Bounding Queues and Active Keys via Spilling
 
-Ví dụ sau minh họa một pipeline **batch hữu hạn** để dễ thấy dòng dữ liệu; cùng ý tưởng bounding có thể áp dụng cho một đoạn đã chốt của stream. Chương trình:
+The following example illustrates a **finite batch** pipeline to make the data flow clear; the same bounding ideas apply to finalized stream segments. The program:
 
-1. Đọc một file TSV mẫu **theo dòng**, không nạp toàn bộ file vào một `List` để xử lý.
-2. Giữ tối đa **3 bản ghi chờ** trong `ArrayDeque`.
-3. Chuẩn hóa `status`, `amountVnd`, `eventTime`; tạo khóa nhóm `(businessDay, tenantId, segment)`.
-4. Tính `count/sum` cho tối đa **2 khóa đang hoạt động**. Khi khóa thứ ba xuất hiện, ghi một partial của khóa cũ ra **file spill**, rồi mới bỏ khỏi RAM.
-5. Ghi bản ghi lỗi vào một file cách ly riêng, đếm bản ghi `CANCELLED` như **hợp lệ nhưng không thuộc doanh thu**.
-6. Sau khi xử lý xong, đọc lại các partial và **hợp nhất theo khóa**, kiểm chứng số lượng và tổng tiền.
+1. Reads a sample TSV file **line by line**, never loading the whole file into a `List`.
+2. Holds at most **3 pending records** in an `ArrayDeque`.
+3. Normalizes `status`, `amountVnd`, `eventTime`, and constructs group key `(businessDay, tenantId, segment)`.
+4. Accumulates `count/sum` for at most **2 active keys**. When a third key appears, flushes a partial of the oldest key to a **spill file** before removing it from RAM.
+5. Writes invalid records to a separate quarantine file, counting `CANCELLED` records as **valid yet excluded from revenue**.
+6. Once finished, reads partials back and **merges by key**, reconciling counts and total amounts.
 
-Đây là ví dụ cho **nguyên tắc bounded hot state và durable spill**, không phải triển khai checkpoint/exactly-once hoàn chỉnh. Phần hợp nhất cuối dùng một `TreeMap` trong RAM vì demo chỉ có ba nhóm; nếu số nhóm cuối rất lớn, phải thay bằng **external merge/grouping theo khóa hoặc backend có spill**, nếu không vấn đề bộ nhớ chỉ chuyển từ giai đoạn đầu sang giai đoạn cuối.
+This illustrates **bounded hot state and durable spilling**, not a complete checkpoint/exactly-once engine. The final merge uses an in-RAM `TreeMap` because the demo has only three groups; if final group counts are huge, replace it with **external sort-merge/grouping by key or a spill-capable backend**—otherwise memory pressure simply moves from the early stage to the merge stage.
 
-### Dữ liệu mẫu
+### Sample Data
 
-Các bản ghi đều thuộc tenant `T1`. Tổng cộng **12 lượt nhận** gồm **10 giao dịch PAID hợp lệ**, **1 giao dịch CANCELLED hợp lệ** và **1 bản ghi sai số tiền**. Ví dụ giả định `eventId` đã được kiểm tra duy nhất ở tầng trước; **chương trình này không có state chống trùng**. Nếu đưa bản ghi gửi lại vào ví dụ, nó sẽ được tính như bản ghi độc lập; trong production phải thêm bước dedup bền vững theo hợp đồng.
+All records belong to tenant `T1`. In total there are **12 arrivals**: **10 valid `PAID` transactions**, **1 valid `CANCELLED` transaction**, and **1 malformed amount**. The example assumes `eventId` uniqueness was already verified upstream; **this program holds no deduplication state**. Feeding duplicate arrivals into this demo would double-count them; production pipelines must add durable dedup per contract.
 
-Ba nhóm doanh thu dự kiến:
+Expected three revenue groups:
 
-| `businessDay` | `tenantId` | `segment` | Giao dịch được tính | Count | Sum (VND) |
+| `businessDay` | `tenantId` | `segment` | Included Transactions | Count | Sum (VND) |
 | --- | --- | --- | --- | ---: | ---: |
 | 2026-11-28 | T1 | NEW | A2, A7, A11 | 3 | 225 |
 | 2026-11-29 | T1 | NEW | A5, A10 | 2 | 225 |
 | 2026-11-29 | T1 | VIP | A1, A3, A6, A8, A12 | 5 | 400 |
 
-**Tổng: 10 giao dịch, 850 VND**. Các bản ghi của cùng một nhóm xuất hiện ở nhiều vị trí khác nhau, buộc chương trình phải **spill rồi merge** chứ không thể coi nhóm là đã kết thúc khi một khóa khác xuất hiện.
+**Total: 10 transactions, 850 VND.** Records for the same group arrive interspersed, forcing the program to **spill and merge** instead of treating a group as finished whenever another key appears.
 
-### Mã nguồn minh họa Java 17
+### Illustrative Java 17 Source Code
 
-Lưu ví dụ sau thành `BoundedProcessingStateDemo.java` khi thực hành:
+Save as `BoundedProcessingStateDemo.java` when practicing:
 
 ```java
 import java.io.BufferedReader;
@@ -354,7 +354,7 @@ public class BoundedProcessingStateDemo {
             event = normalize(raw);
         } catch (DataProblem ex) {
             m.rejected++;
-            // Raw được giữ trong input snapshot; log lỗi chỉ lưu vị trí và mã.
+            // Raw stays in input snapshot; error log tracks position & code.
             quarantine.write(raw.sourceRef() + "\t" + ex.getMessage());
             quarantine.newLine();
             return;
@@ -374,7 +374,7 @@ public class BoundedProcessingStateDemo {
                 Iterator<Map.Entry<GroupKey, Partial>> iterator =
                     active.entrySet().iterator();
                 Map.Entry<GroupKey, Partial> oldest = iterator.next();
-                // Ghi partial trước khi loại state khỏi bộ nhớ.
+                // Write partial before evicting state from memory.
                 writePartial(oldest.getKey(), oldest.getValue(), spill, m);
                 iterator.remove();
                 m.evictions++;
@@ -397,8 +397,8 @@ public class BoundedProcessingStateDemo {
 
     static Map<GroupKey, Partial> mergePartials(Path partialFile)
             throws IOException {
-        // Demo chỉ có ít nhóm cuối. Production cần external merge/state store
-        // khi số nhóm cuối cũng vượt bộ nhớ.
+        // Demo has few final groups. Production needs external merge/state
+        // store when final group counts also exceed memory.
         Map<GroupKey, Partial> result = new TreeMap<>();
         try (BufferedReader in =
                 Files.newBufferedReader(partialFile, StandardCharsets.UTF_8)) {
@@ -427,7 +427,7 @@ public class BoundedProcessingStateDemo {
             Path partialFile = dir.resolve("partials.tsv");
             Path quarantineFile = dir.resolve("rejected.tsv");
 
-            // Tập nhỏ cho demo; luồng xử lý phía dưới đọc theo dòng.
+            // Small sample dataset; processing loop reads line-by-line.
             Files.write(input, List.of(
                 "A1\tT1\tVIP\tPAID\t100\t2026-11-28T17:05:00Z",
                 "A2\tT1\tNEW\tPAID\t50\t2026-11-28T16:40:00Z",
@@ -459,8 +459,8 @@ public class BoundedProcessingStateDemo {
                 long lineNumber = 0;
                 while ((line = in.readLine()) != null) {
                     lineNumber++;
-                    // Đây là mô phỏng một consumer có tiến độ;
-                    // không cho pending vượt MAX_PENDING.
+                    // Simulates a progressing consumer;
+                    // prevents pending from exceeding MAX_PENDING.
                     if (pending.size() == MAX_PENDING) {
                         drainOne(pending, active, spill, quarantine, m);
                     }
@@ -471,7 +471,7 @@ public class BoundedProcessingStateDemo {
                     drainOne(pending, active, spill, quarantine, m);
                 }
 
-                // Đừng quên ghi cả các khóa vẫn hoạt động ở cuối batch.
+                // Do not forget keys still active at batch end.
                 for (Map.Entry<GroupKey, Partial> entry
                         : active.entrySet()) {
                     writePartial(entry.getKey(), entry.getValue(), spill, m);
@@ -511,7 +511,7 @@ public class BoundedProcessingStateDemo {
                 m.peakPending, m.peakActiveGroups,
                 m.evictions, m.partialRows);
         } finally {
-            // Chỉ xóa các file tạm thuộc thư mục riêng của demo.
+            // Delete only temp files inside this demo's temp directory.
             try (Stream<Path> files = Files.list(dir)) {
                 for (Path file : files.toList()) {
                     Files.deleteIfExists(file);
@@ -523,14 +523,14 @@ public class BoundedProcessingStateDemo {
 }
 ```
 
-Biên dịch và chạy ở môi trường Java 17 khi thực hành:
+Compile and run on Java 17 when practicing:
 
 ```text
 javac BoundedProcessingStateDemo.java
 java BoundedProcessingStateDemo
 ```
 
-**Kết quả dự kiến:**
+**Expected output:**
 
 ```text
 2026-11-28 | T1 | NEW | count=3 sum=225 VND
@@ -540,263 +540,263 @@ received=12 accepted=11 included=10 excluded=1 rejected=1 total=850 VND
 peakPending=3 peakActiveGroups=2 evictions=5 partialRows=7
 ```
 
-**Cách kiểm chứng bằng tay:**
+**Manual verification:**
 
-- `A4` là `CANCELLED`: hợp lệ, được tính vào `accepted` nhưng không vào doanh thu, nên `excluded=1`.
-- `A9` có `amountVnd=bad`: sai hợp đồng số nguyên VND, đi vào file cách ly và `rejected=1`.
-- Còn **10 PAID** hợp lệ: `A2+A7+A11=225` ở nhóm 28/11 NEW; `A5+A10=225` ở nhóm 29/11 NEW; `A1+A3+A6+A8+A12=400` ở nhóm 29/11 VIP. Tổng **850 VND**.
-- Do chỉ có thể giữ **2 khóa hoạt động**, nhiều nhóm bị đưa ra file partial rồi xuất hiện lại. Số lần *evict* khỏi map là **5**, cuối lô còn **2 partial** được ghi thêm, tổng **7 dòng partial**. Hợp nhất các dòng theo khóa phục hồi đầy đủ kết quả.
-- Queue có tối đa 3 bản ghi; khi đầy, demo **xử lý một bản ghi cũ trước khi nhận bản mới**, nên không bỏ dữ liệu.
+- `A4` is `CANCELLED`: valid, counted in `accepted` yet excluded from revenue, so `excluded=1`.
+- `A9` has `amountVnd=bad`: violates the integer VND contract, routed to quarantine, and `rejected=1`.
+- **10 valid `PAID`** transactions remain: `A2+A7+A11=225` in 28/11 NEW; `A5+A10=225` in 29/11 NEW; `A1+A3+A6+A8+A12=400` in 29/11 VIP. Total **850 VND**.
+- Because only **2 active keys** fit in memory, groups repeatedly spill to partials and reappear. There are **5** map evictions, plus **2 partials** flushed at batch end, yielding **7 partial rows**. Merging partials by key reconstructs the exact totals.
+- The queue holds at most 3 records; when full, the demo **processes an older record before accepting a new one**, dropping zero data.
 
-### 5.1. Giới hạn của ví dụ và cách mở rộng thực tế
+### 5.1. Example Limitations and Real-World Scaling
 
-Chương trình chủ ý đơn giản để tập trung vào **bounded state**. Những giới hạn cần hiểu rõ:
+This program is intentionally simple to highlight **bounded state**. Key limitations to understand:
 
-- **File mẫu:** `Files.write(List.of(...))` tạo 12 dòng thử; vòng xử lý thực tế của ví dụ đọc input bằng `BufferedReader`. Với nguồn hàng trăm GB, không được thay bằng `Files.readAllLines` hoặc `stream.collect(toList())`.
-- **Bộ nhớ chặng cuối:** `mergePartials` giữ mọi nhóm cuối trong `TreeMap`. Nếu có nhiều triệu nhóm, vẫn có thể hết RAM. Production cần **external sort + stream merge**, phân vùng file theo hash/range hoặc một state store có giới hạn cache, kèm cơ chế xử lý skew và đĩa.
-- **Giới hạn theo số phần tử:** `MAX_PENDING=3` và `MAX_ACTIVE_GROUPS=2` không phải ngân sách byte. Một bản ghi TSV có thể dài bất thường và một khóa chứa `String` rất dài. Cần thêm giới hạn kích thước dòng/bản ghi/khóa, buffer và bộ nhớ JVM.
-- **Spill không phải transaction:** `BufferedWriter` có thể buffer dữ liệu và việc gọi `writePartial` xong không chứng minh file đã bền vững sau crash. Production cần staging, manifest/commit, checksum, checkpoint và phục hồi để tránh mất hoặc ghi đôi partial.
-- **Không chống trùng:** chương trình giả định dữ liệu đã được xác nhận duy nhất theo `eventId` ở tầng trước; nếu không, tổng bị tăng khi nhận lại. Giải pháp thật cần key-store bền vững, TTL theo hợp đồng replay và idempotency.
-- **Không có worker song song thật:** queue ở đây mô phỏng một pipeline đọc và xử lý tuần tự. Với thread pool, Kafka, gRPC hoặc reactive streams, phải quản lý timeout, cancellation, tín hiệu backpressure, thứ tự commit và khả năng phục hồi.
-- **Bản ghi lỗi:** demo ghi `sourceRef + reason` và giữ bản raw trong file nguồn. Production cần snapshot input/offset có định danh bền, quyền truy cập, lưu data lỗi, chính sách retention và quy trình replay.
+- **Sample file:** `Files.write(List.of(...))` creates 12 sample lines; the actual processing loop reads via `BufferedReader`. For multi-hundred-GB sources, never substitute `Files.readAllLines` or `stream.collect(toList())`.
+- **Final-stage memory:** `mergePartials` stores every final group in a `TreeMap`. With millions of groups, that still exhausts RAM. Production needs **external sort + stream merge**, hash/range file partitioning, or a cache-bounded state store with skew and disk management.
+- **Count-only bounds:** `MAX_PENDING=3` and `MAX_ACTIVE_GROUPS=2` do not bound byte size. A TSV line or `String` key can be unusually long. Add line/record/key size limits, buffer caps, and JVM heap monitoring.
+- **Spilling is not a transaction:** `BufferedWriter` buffers writes, and finishing `writePartial` does not prove crash durability. Production requires staging, manifests/commits, checksums, checkpoints, and recovery to avoid lost or doubled partials.
+- **No deduplication:** the code assumes upstream verified `eventId` uniqueness; otherwise redeliveries inflate totals. Real pipelines require durable key stores, replay-aligned TTLs, and idempotency.
+- **No real parallel workers:** the queue simulates a sequential read-and-process pipeline. With thread pools, Kafka, gRPC, or reactive streams, manage timeouts, cancellations, backpressure signals, commit order, and recovery.
+- **Error records:** the demo logs `sourceRef + reason` while leaving raw payloads in the source file. Production requires identifiable input snapshots/offsets, access controls, quarantined payload storage, retention policies, and replay workflows.
 
-**Không có chiến lược an toàn nào vừa giữ mọi nhóm vô hạn trong một `HashMap` RAM hữu hạn, vừa trả kết quả toàn cục chính xác tức thì mà không dùng thêm lưu trữ, giới hạn thời gian/khóa hoặc giả định nghiệp vụ khác.**
+**No safe strategy simultaneously keeps unbounded groups inside a finite in-RAM `HashMap`, guarantees instant global accuracy, and avoids extra storage, time/key bounds, or additional business assumptions.**
 
-## 6. Đợi dữ liệu join: giới hạn chờ nhưng không suy đoán “không khớp”
+## 6. Waiting for Join Data: Bounding Waits Without Guessing "Unmatched"
 
-Một sự kiện thanh toán L đến lúc 10:03, nhưng bản ghi khách hàng R tương ứng đến lúc 10:08. Trong luồng liên tục, việc L chưa khớp ở 10:04 **chưa chứng minh** L là dữ liệu lỗi; nó có thể chỉ là **thiếu tham chiếu tạm thời**.
+A payment event L arrives at 10:03, while its matching customer record R arrives at 10:08. In a continuous stream, L being unmatched at 10:04 **does not prove** L is invalid data; it may simply be **awaiting late reference data**.
 
-Với một outer join/temporal join, có thể cần trạng thái:
+An outer or temporal join may need state such as:
 
 ```text
 PendingJoin = (sourceRef, eventId, joinKey,
                eventTime, deadline, leftPayloadRef, status)
 ```
 
-Nếu dùng `Map<JoinKey, List<PendingJoin>>` và không giới hạn:
+Using an unbounded `Map<JoinKey, List<PendingJoin>>` creates risks:
 
-- Một khóa nóng có thể chứa hàng triệu sự kiện chờ.
-- Một nguồn tham chiếu bị ngừng dài hạn làm `pendingCount` và tuổi chờ tăng liên tục.
-- Kết quả `LEFT_ONLY` có thể bị phát quá sớm; R đến sau cần sửa hoặc rút kết quả cũ.
+- A hot key can accumulate millions of pending events.
+- A stalled reference source causes `pendingCount` and wait age to climb continuously.
+- `LEFT_ONLY` might be emitted prematurely, forcing updates or retractions when R arrives later.
 
-**Chính sách đáng tin cậy** gồm:
+**Reliable policies** include:
 
-1. Giới hạn **số bản ghi chờ trên từng khóa**, trên mỗi partition và toàn pipeline, cộng giới hạn tổng byte.
-2. Khi đạt giới hạn, **dừng/giảm nhận hoặc chuyển bản chờ sang durable pending store**; không xóa âm thầm để map vừa bộ nhớ.
-3. Xác định **deadline theo loại thời gian**: processing time để quản trị vận hành, hay event time/window/watermark để quyết định kết quả join cuối.
-4. Với bản chờ quá hạn, áp chính sách **LEFT_ONLY có phiên bản**, quarantine hoặc batch backfill; luôn phân biệt **tham chiếu chưa đến** với **bản ghi sai**.
-5. Sau khi R đến, giải quyết tất cả bản L liên quan **đúng một lần**, tránh nhân đôi kết quả khi worker retry.
+1. Cap **pending records per key**, per partition, and across the pipeline, plus total byte limits.
+2. When caps hit, **pause/throttle ingestion or spill pending records to a durable pending store**; never silently drop entries just to keep the map small.
+3. Define **clock-specific deadlines**: processing time for operational bounds, or event time / watermarks for final join results.
+4. For timed-out pending records, apply versioned **`LEFT_ONLY`**, quarantine, or batch backfill—always separating **not-yet-arrived reference** from **invalid data**.
+5. Once R arrives, resolve all matching L records **exactly once**, avoiding duplicated outputs on worker retries.
 
-**Không khớp cục bộ không có nghĩa không khớp toàn cục.** Trong hệ nhiều worker, phải đảm bảo các khóa liên quan được repartition/broadcast đúng trước khi kết luận thiếu bản ghi đối tác.
+**Local non-match does not imply global non-match.** In multi-worker topologies, ensure keys are properly repartitioned or broadcast before concluding a partner record is absent.
 
-## 7. Cửa sổ thời gian, watermark và số khóa đang mở
+## 7. Time Windows, Watermarks, and Open Key Counts
 
-Giả sử pipeline tổng hợp `(customerId, windowStart)` theo cửa sổ 5 phút. Nếu có 100.000 khách và đồng thời phải giữ 12 cửa sổ đang mở, số mục state tối đa theo tích đơn giản có thể tới **1,2 triệu khóa** (trong thực tế phụ thuộc số khách hoạt động mỗi cửa sổ và phân bố sự kiện). Với sliding window chồng nhau, một sự kiện có thể thuộc nhiều cửa sổ, khiến lượng state/đóng góp còn tăng.
+Suppose a pipeline aggregates `(customerId, windowStart)` over 5-minute windows. With 100,000 customers and 12 simultaneously open windows, worst-case state entries could reach **1.2 million keys** (actual counts depend on active customers per window and event distribution). With overlapping sliding windows, one event spans multiple windows, multiplying state and contributions further.
 
-Các loại cửa sổ có đặc tính khác nhau:
+Window types behave differently:
 
-| Loại | Ví dụ | Tác động đến state |
+| Type | Example | Impact on State |
 | --- | --- | --- |
-| **Tumbling** | `[10:00,10:05)`, `[10:05,10:10)` | Mỗi event thuộc một cửa sổ theo trục được chọn |
-| **Sliding** | 10 phút, trượt mỗi 1 phút | Mỗi event có thể thuộc nhiều cửa sổ; số state hoạt động tăng |
-| **Session** | Kết thúc sau 15 phút không có event | Phải giữ/merge session theo key; event đến muộn có thể nối lại session |
-| **Global/unbounded** | Tổng doanh thu từ đầu hệ thống theo mọi khách | Trạng thái theo khách có thể tồn tại vô hạn nếu không có storage/vòng đời |
+| **Tumbling** | `[10:00,10:05)`, `[10:05,10:10)` | Each event belongs to one window on the chosen axis |
+| **Sliding** | 10 minutes, sliding every 1 minute | One event spans multiple windows; active state grows |
+| **Session** | Closes after 15 minutes of inactivity | Must maintain/merge sessions per key; late events can bridge sessions |
+| **Global/unbounded** | Lifetime revenue per customer | Per-customer state grows indefinitely without storage/lifecycle policies |
 
-### 7.1. Dọn state phải gắn với chính sách lateness
+### 7.1. State Cleanup Must Tie to Lateness Policies
 
-**Watermark** là tín hiệu tiến độ thời gian sự kiện theo giả định của hệ streaming; nó không bảo đảm tuyệt đối rằng không có sự kiện cũ đến sau. Khi cửa sổ được xem là đủ theo watermark, engine có thể phát kết quả, nhưng việc dọn state còn phụ thuộc **allowed lateness** và chính sách cập nhật muộn.
+A **watermark** signals streaming event-time progress by assumption; it does not strictly guarantee no older events will ever arrive. Once a window is complete per watermark, the engine can emit outputs, yet state cleanup still depends on **allowed lateness** and late-update rules.
 
-Ví dụ:
-
-```text
-Cửa sổ event time:       [10:00, 10:05)
-Watermark tiến qua:      10:05
-Chính sách lateness:     cho phép cập nhật thêm 5 phút
-Sự kiện eventTime=10:03 đến sau:
-    - trong ngưỡng hợp đồng: cập nhật window và upsert output
-    - sau ngưỡng hợp đồng: cách ly hoặc tính bù bằng batch
-```
-
-Mốc dọn trạng thái cuối cùng phải được **định nghĩa theo engine và hợp đồng**, không suy ra đơn giản rằng “clock hệ thống là 10:10 thì xóa mọi state trước đó”. Backpressure có thể khiến processing time cách xa event time.
-
-### 7.2. Không dùng TTL sai để giải quyết OOM
-
-Nếu state chứa `eventId` chống trùng để bảo đảm một sự kiện không được cộng lại khi replay trong 7 ngày, đổi TTL xuống 10 phút chỉ để giảm RAM sẽ khiến sự kiện gửi lại sau 1 giờ **được tính hai lần**. Tương tự, dọn cửa sổ sớm có thể khiến một event hợp lệ đến muộn không còn nhóm để cập nhật.
-
-Khi budget không đủ cho TTL nghiệp vụ, cần **state store ngoài RAM, phân vùng, compaction hoặc cách đối soát/bù**. Nếu buộc phải rút ngắn retention, phải trình bày rõ thay đổi bảo đảm và đường xử lý replay ngoài TTL, không âm thầm giảm chất lượng dữ liệu.
-
-## 8. Batch, streaming và phân tán: cùng một giới hạn nhưng cách áp dụng khác nhau
-
-### 8.1. Batch hữu hạn
-
-Batch có một snapshot input đã chốt. Ta có thể:
-
-- Đọc theo chunk hữu hạn và **partial aggregation**;
-- Ghi partial ra file/staging, dùng **external sort/group** để giảm bộ nhớ ở bước merge cuối;
-- Tính checksum, count, sum trước/sau mỗi lượt spill/merge;
-- Ghi kết quả chính thức chỉ sau khi xác nhận đủ dữ liệu, có version và nguyên tắc retry.
-
-Với input đã **sorted theo GroupKey**, có thể hoàn tất một nhóm khi khóa thay đổi và ghi ngay, chỉ giữ state cho một nhóm tại một thời điểm. Nhưng nếu nguồn không sorted, không được giả định nhóm sẽ không xuất hiện lại; cần sort hoặc partial merge.
-
-### 8.2. Streaming liên tục
-
-Trong streaming, đầu vào không có điểm kết thúc tự nhiên, nên việc gọi `stream.collect(Collectors.groupingBy(...))` trên luồng không giới hạn **không thể tạo kết quả cuối rồi kết thúc như batch**. Cần:
-
-- Trạng thái theo khóa/window có quản lý vòng đời;
-- Checkpoint và state backend để khôi phục khi crash;
-- Backpressure từ consumer về source có khả năng giữ backlog;
-- TTL/retention có ràng buộc lateness, replay, nhu cầu correction/retraction;
-- Chính sách upsert/delta của kết quả khi một window được cập nhật.
-
-Ví dụ nếu giao dịch có `eventTime=10:03`, xử lý lúc 10:12, nó vẫn thuộc cửa sổ event time `[10:00,10:05)`. Không chuyển giao dịch sang cửa sổ 10:10 chỉ vì backlog cao. Nếu cửa sổ đã công bố, phải sửa/upsert hoặc chuyển đường late-event theo hợp đồng.
-
-### 8.3. Xử lý phân tán
-
-Phân chia khóa cho nhiều worker giúp giảm state trên mỗi worker **khi các khóa được phân bố tương đối đều**. Nhưng:
-
-- **Hot key:** một khóa nhận phần lớn sự kiện; thêm worker không giúp nếu toàn bộ khóa vẫn buộc về một partition.
-- **Key skew:** một số tenant/segment lớn áp đảo; memory và checkpoint chậm tập trung trên vài worker.
-- **Shuffle và join:** số buffer/khóa có thể tăng cả ở sender lẫn receiver; cần giới hạn in-flight, byte và partition.
-- **Retry task:** không được tính cả partial output của attempt lỗi và attempt được commit.
-- **Repartition/rescale:** trạng thái phải được chuyển có kiểm soát, cùng khóa không được xuất hiện thành hai state “chính thức” độc lập.
-
-Các lựa chọn giảm skew có thể gồm **partial aggregation phía nguồn**, tách một khóa nóng thành các subkey kỹ thuật rồi **merge trở lại**, range/hash partition phù hợp hoặc dùng kỹ thuật salting được engine hỗ trợ. Tách khóa mà không có bước merge đúng sẽ làm thay đổi ngữ nghĩa của chỉ số.
-
-## 9. Độ đúng khi spill, checkpoint và retry
-
-Khi bộ nhớ chạm giới hạn, **ghi partial ra đĩa không đủ** nếu job có thể crash bất kỳ lúc nào. Ví dụ:
+Example:
 
 ```text
-1. Worker cập nhật state của 100 sự kiện.
-2. Worker ghi partial P1 xuống storage.
-3. Worker crash trước khi commit offset.
-4. Sau restart, 100 sự kiện được phát lại.
-5. Nếu P1 đã có hiệu lực và worker ghi thêm P2 cho 100 event đó,
-   tổng kết hợp P1+P2 sẽ bị nhân đôi.
+Event-time window:       [10:00, 10:05)
+Watermark passes:        10:05
+Lateness policy:         allows updates for 5 extra minutes
+Late event (10:03) arrives:
+    - within contract bound: update window and upsert output
+    - past contract bound: quarantine or handle via batch backfill
 ```
 
-Cần có giao thức bảo toàn:
+Final cleanup deadlines must be **defined by the engine and contract**, never simply inferred as "host wall clock is 10:10 so wipe everything earlier." Backpressure can push processing time far behind event time.
 
-| Thành phần | Cần ghi nhận |
+### 7.2. Never Misuse TTL to Solve OOM
+
+If `eventId` dedup state guarantees events are not double-counted across 7-day replays, lowering TTL to 10 minutes just to shrink RAM will cause replays after 1 hour to be **counted twice**. Similarly, premature window eviction strips valid late events of any group to update.
+
+When memory budgets cannot hold business TTLs, use **off-heap/disk state stores, partitioning, compaction, or reconciliation/backfill**. If retention must shrink, explicitly document the altered guarantee and out-of-TTL replay handling rather than silently degrading data quality.
+
+## 8. Batch, Streaming, and Distributed: Same Bounds, Different Mechanics
+
+### 8.1. Bounded Batch
+
+Batch jobs have a pinned input snapshot. You can:
+
+- Read in bounded chunks with **partial aggregation**;
+- Spill partials to staging files and use **external sort/group** to bound merge-phase memory;
+- Compute checksums, counts, and sums before and after each spill/merge;
+- Publish official outputs only after verifying completeness, versioning, and retry semantics.
+
+If inputs are already **sorted by `GroupKey`**, you can finalize and emit each group as soon as the key changes, holding only one group's state at a time. When unsorted, never assume a key won't reappear; sort or perform partial merges.
+
+### 8.2. Continuous Streaming
+
+In streaming, inputs have no natural end, so calling `stream.collect(Collectors.groupingBy(...))` over an unbounded stream **cannot produce a final summary and exit like batch**. You need:
+
+- Lifecycle-managed per-key/window state;
+- Checkpoints and a state backend to survive crashes;
+- Backpressure from consumers back to backlog-capable sources;
+- TTL/retention aligned with lateness, replays, and correction/retraction needs;
+- Upsert/delta output semantics when windows update.
+
+For example, a transaction with `eventTime=10:03` processed at 10:12 still belongs to `[10:00,10:05)`. Never shift it into the 10:10 window just because backlog grew. If 10:00 was already emitted, revise/upsert or route via the contracted late-event path.
+
+### 8.3. Distributed Processing
+
+Partitioning keys across workers reduces per-worker state **when keys distribute fairly evenly**. However:
+
+- **Hot keys:** one key receives most events; adding workers helps nothing if that key still routes to one partition.
+- **Key skew:** a few large tenants/segments dominate; memory and slow checkpoints concentrate on a few workers.
+- **Shuffles and joins:** buffers/keys can swell on both senders and receivers; bound in-flight records, bytes, and partitions.
+- **Task retries:** never combine partial outputs from failed attempts with committed attempts.
+- **Repartition/rescale:** migrate state cleanly; the same key must never split into two independent "authoritative" states.
+
+Skew mitigation includes **source-side partial aggregation**, splitting hot keys into technical subkeys and **merging back**, range/hash partitioning, or engine-supported salting. Splitting keys without a sound merge step corrupts metric semantics.
+
+## 9. Correctness Across Spills, Checkpoints, and Retries
+
+When memory fills, **writing partials to disk is not enough** if jobs can crash anytime. For example:
+
+```text
+1. Worker updates state for 100 events.
+2. Worker writes partial P1 to storage.
+3. Worker crashes before committing offset.
+4. On restart, the 100 events replay.
+5. If P1 remained active and worker writes P2 for those same 100 events,
+   merging P1+P2 double-counts them.
+```
+
+A preservation protocol is needed:
+
+| Component | What Must Be Recorded |
 | --- | --- |
-| **Nguồn** | Snapshot hoặc topic/partition/offset đã xử lý |
-| **Partial spill** | `runId`, partition, attempt/sequence, key phạm vi, count, checksum, commit status |
-| **State checkpoint** | Trạng thái đã chốt đi kèm tiến độ nguồn |
-| **Sink** | Khóa kết quả `(groupKey, outputVersion)`, idempotent upsert/transaction |
-| **Phục hồi** | Chỉ dùng partial đã commit, hoặc phục hồi cùng state/source offset nhất quán |
-| **Đối soát** | Số event đóng góp và tổng trước/sau spill/merge không đổi |
+| **Source** | Snapshot or processed topic/partition/offset |
+| **Partial spill** | `runId`, partition, attempt/sequence, key range, count, checksum, commit status |
+| **State checkpoint** | Finalized state paired with source progress |
+| **Sink** | Result key `(groupKey, outputVersion)`, idempotent upsert/transaction |
+| **Recovery** | Use only committed partials, or restore aligned state and source offsets |
+| **Reconciliation** | Contributing event counts and sums remain identical before/after spill and merge |
 
-Không thể suy ra bảo đảm **exactly-once effect** chỉ từ việc dùng `HashMap`, `ArrayDeque`, file spill hay checkpoint riêng lẻ. Tính đúng phụ thuộc sự phối hợp của nguồn, state, việc ghi partial và sink.
+**Exactly-once effect** cannot be inferred from using `HashMap`, `ArrayDeque`, spill files, or checkpoints in isolation. Correctness depends on coordinating source, state, spill writes, and sink.
 
-**Spill cũng có thể thất bại:** hết dung lượng disk, lỗi permission, file hỏng, partial bị cắt cụt, storage không sẵn sàng. Khi write thất bại, không được xóa state trong RAM rồi báo thành công. Trong demo, `IOException` đi lên tầng gọi để báo lỗi; production phải phục hồi từ snapshot/offset phù hợp, không chỉ retry một lời gọi ghi ở vị trí không rõ đã ghi một phần hay chưa.
+**Spills can also fail:** disk full, permission errors, corrupt or truncated files, unavailable storage. On write failure, never clear RAM state and report success. In the demo, `IOException` bubbles up to fail the run; production must recover from consistent snapshots/offsets rather than blindly retrying a write that may have partially succeeded.
 
-## 10. Quan sát và kiểm chứng giới hạn bộ nhớ
+## 10. Observing and Verifying Memory Limits
 
-Một giới hạn đáng tin phải được **đo và cảnh báo**, không chỉ đặt hằng số trong code.
+A trustworthy bound must be **measured and alerted**, not just hardcoded as constants.
 
-| Metric | Câu hỏi trả lời | Dấu hiệu cần điều tra |
+| Metric | Question Answered | Investigation Signal |
 | --- | --- | --- |
-| `active_state_keys` | Bao nhiêu khóa đang ở RAM/state backend? | Tăng theo thời gian dù cửa sổ cũ đã đóng |
-| `state_bytes` | State chiếm bao nhiêu byte? | Vượt budget, phân bố value quá lớn |
-| `pending_records`, `pending_bytes` | Bao nhiêu bản ghi đang chờ? | Gần sức chứa, p99 chờ tăng |
-| `pending_age_p95/p99` | Bản ghi chờ lâu đến đâu? | Tham chiếu hoặc consumer bị chậm |
-| `input_rate`, `output_rate` | Năng lực xử lý có theo kịp nguồn? | `λ > μ` kéo dài |
-| `source_lag`, `watermark_lag` | Backlog và tiến độ event time ra sao? | Cửa sổ không thể hoàn tất |
-| `spill_count`, `spill_bytes` | Có đang phải đẩy state ra đĩa nhiều không? | I/O tăng, merge chậm |
-| `spill_errors`, `free_disk_bytes` | Storage tạm có đủ tin cậy? | Không thể ghi partial, nguy cơ job lỗi |
-| `checkpoint_duration`, `checkpoint_failures` | Phục hồi được state đúng không? | Checkpoint kéo dài vượt khoảng mong muốn |
-| `hot_key_share`, `skew_ratio` | Có partition/khóa nóng không? | Một worker quá tải trong khi nơi khác rảnh |
-| `duplicate_count`, `late_count`, `rejected_count` | Có đang mất tính đúng do replay/lateness/lỗi? | Tăng sau thay đổi TTL/partition |
+| `active_state_keys` | How many keys sit in RAM / state backend? | Climbs over time even after old windows closed |
+| `state_bytes` | How many bytes does state occupy? | Exceeds budget or value sizes bloated |
+| `pending_records`, `pending_bytes` | How many records are queued? | Nearing capacity; rising p99 wait age |
+| `pending_age_p95/p99` | How long do records wait? | Reference source or consumer slowed down |
+| `input_rate`, `output_rate` | Does processing keep up with sources? | Sustained `λ > μ` |
+| `source_lag`, `watermark_lag` | How large are backlogs and event-time lag? | Windows unable to finalize |
+| `spill_count`, `spill_bytes` | Is state spilling heavily to disk? | Rising I/O, slowing merges |
+| `spill_errors`, `free_disk_bytes` | Is temp storage reliable? | Failing partials, job failure risk |
+| `checkpoint_duration`, `checkpoint_failures` | Can state recover cleanly? | Checkpoints taking longer than target interval |
+| `hot_key_share`, `skew_ratio` | Is a partition/key overloaded? | One worker saturated while others idle |
+| `duplicate_count`, `late_count`, `rejected_count` | Are replays/lateness/errors eroding correctness? | Spikes after TTL or partition changes |
 
-Ngoài `heapUsed`, nên quan sát **GC pause, allocation rate, off-heap/direct buffer, cache của state backend, RSS của process và disk I/O**. Giảm `HashMap` trên heap có thể chuyển áp lực sang RocksDB, bộ nhớ native hoặc đĩa; không có nghĩa tổng tài nguyên đã trở nên vô hạn.
+Beyond `heapUsed`, watch **GC pauses, allocation rates, off-heap/direct buffers, state-backend caches, process RSS, and disk I/O**. Shrinking heap `HashMap`s may shift pressure to RocksDB, native memory, or disk—total system resources remain finite.
 
-### 10.1. Bất biến chức năng và giới hạn tài nguyên
+### 10.1. Functional Invariants and Resource Bounds
 
-Với batch ví dụ đã chốt và **đầu vào không trùng theo hợp đồng**:
+For the finalized sample batch with **contracted non-duplicate inputs**:
 
 ```text
 received = accepted + rejected
 accepted = included + excluded
 sum(partial.count) = included
-sum(partial.sum) = sum(amountVnd của event included)
+sum(partial.sum) = sum(amountVnd of included events)
 
 pendingQueueSize <= MAX_PENDING
 activeGroupCount <= MAX_ACTIVE_GROUPS
 ```
 
-Sau merge:
+After merging:
 
 ```text
 sum(finalGroup.count) = sum(partial.count)
 sum(finalGroup.sum)   = sum(partial.sum)
 ```
 
-Nếu pipeline có **duplicate delivery, pending reference, retry hoặc nhiều cửa sổ chồng nhau**, phải đổi phương trình tương ứng. Chẳng hạn, với nhánh trùng loại trừ nhau:
+When pipelines involve **duplicate deliveries, pending references, retries, or overlapping windows**, adapt the equations. For instance, with mutually exclusive branches:
 
 ```text
 received = acceptedUnique + duplicates + rejected + pending
 ```
 
-Đối với streaming, đối soát phải dùng **cùng ranh giới checkpoint/offset và phiên bản kết quả**, không so số lượt nhận mới nhất với tổng cửa sổ đã chốt trước đó.
+For streaming, reconcile at **aligned checkpoint/offset boundaries and result versions**—never compare the latest raw arrival count against an earlier finalized window total.
 
-Một phép đối soát chỉ số lượng là chưa đủ: job có thể bỏ một partial và nhân đôi partial khác để số lượng vẫn khớp. Cần kiểm tra **định danh/nguồn, tổng tiền, checksum/manifest và khóa nhóm** theo yêu cầu; checksum không tự thay thế cơ chế lưu trữ/chữ ký tin cậy.
+Count-only reconciliation is insufficient: a job could drop one partial and duplicate another while counts still match. Verify **identities/sources, total amounts, checksums/manifests, and group keys** as needed; checksums do not replace trusted storage or cryptographic signatures.
 
-### 10.2. Kiểm thử biên
+### 10.2. Boundary Tests
 
-| Kịch bản | Kết quả bắt buộc |
+| Scenario | Required Outcome |
 | --- | --- |
-| Input rỗng | Không sinh số liệu giả, không đợi vô hạn |
-| Chỉ một nhóm nhưng 1 triệu sự kiện | State theo nhóm nhỏ; queue vẫn được giới hạn |
-| Mỗi event tạo một khóa mới | Số khóa active không vượt trần; partial được ghi và merge hoặc pipeline dừng an toàn |
-| Nhóm cũ xuất hiện lại sau khi bị spill | Kết quả merge bằng tính trực tiếp trên toàn tập |
-| Queue đạt capacity | Producer bị điều tiết, chờ có giới hạn hoặc chuyển durable queue; không drop im lặng |
-| Dòng dữ liệu có payload cực lớn | Có giới hạn byte/line, không chỉ giới hạn số record |
-| Nguồn tham chiếu dừng 1 giờ | Pending tăng có giới hạn; xử lý timeout đúng hợp đồng |
-| TTL dedup ngắn hơn cửa sổ replay | Phát hiện nguy cơ tính lại, không công bố exactly-once |
-| Sliding window / late event | Kết quả theo đúng membership/lateness; dọn state đúng lúc |
-| Crash sau spill trước commit offset | Không nhân đôi partial hiệu lực sau phục hồi |
-| Hết đĩa tạm | Không công bố output thiếu; có lỗi/điều tiết hoặc rollback an toàn |
-| Skew một khóa chiếm 90% input | Không một worker vượt ngân sách mà không được cảnh báo |
+| Empty input | Emits no bogus numbers; does not wait forever |
+| Single group with 1 million events | Group state stays small; queue remains bounded |
+| Every event creates a new key | Active keys never exceed ceiling; partials spill and merge or pipeline stops safely |
+| Old group recurs after spill | Merged result equals direct full-dataset calculation |
+| Queue hits capacity | Producer throttles, waits with bound, or routes to durable queue; no silent drops |
+| Record with massive payload | Byte/line size bounds enforced, not just record counts |
+| Reference source down for 1 hour | Pending grows boundedly; timeouts obey contract |
+| Dedup TTL shorter than replay window | Flags double-count risk; never claims exactly-once |
+| Sliding window / late events | Results respect membership/lateness; state cleans up on time |
+| Crash after spill, before offset commit | Recovery does not double-count active partials |
+| Temp disk exhausted | Never publishes incomplete output; errors, throttles, or rolls back safely |
+| Single key owns 90% of input | No worker breaches budget unalerted |
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách thiết kế tốt hơn |
+| Mistake | Why It Is Dangerous | Better Design |
 | --- | --- | --- |
-| Dùng `collect(toList())` trên dữ liệu quá lớn | Giữ toàn bộ input trong RAM | Đọc theo dòng/chunk, pipeline bounded |
-| Dùng `groupingBy` trên stream vô hạn | State không có điểm kết thúc | Keyed state/window và backend có vòng đời |
-| Tăng `-Xmx` mà không giới hạn số khóa | Chỉ trì hoãn lần đầy bộ nhớ tiếp theo | Kiểm soát cardinality, TTL và spill |
-| Dùng `HashMap.clear()` khi gần OOM | Mất tổng đã tích lũy | Persist partial/merge hoặc chốt window theo hợp đồng |
-| Bỏ qua kết quả `queue.offer` | Mất bản ghi khi queue đầy | Kiểm tra kết quả và backpressure/retry |
-| TTL dedup quá ngắn | Sự kiện replay bị đếm lần nữa | TTL theo replay horizon hoặc idempotency bền vững |
-| Xóa pending join ngay khi chưa thấy R | Đánh dấu `LEFT_ONLY` quá sớm | Chờ theo watermark/timeout, có cập nhật và audit |
-| Chỉ giới hạn số record, không giới hạn byte | Bản ghi lớn vẫn gây OOM | Bound byte, size/field length và buffer |
-| Merge partial bằng map vô hạn | Đẩy OOM sang giai đoạn merge | External sort/group, partition hoặc state store |
-| Retry spill mà không định danh attempt | Partial có thể bị cộng hai lần | Manifest, transaction/checkpoint, idempotent publish |
-| Thêm worker nhưng không xử lý hot key | Một partition vẫn nghẽn | Partial combiner, salting có merge, repartition |
-| Đếm `processingTime` thay event time | Backpressure làm sai cửa sổ | Giữ event time và policy lateness minh bạch |
+| Using `collect(toList())` on huge inputs | Retains entire input in RAM | Stream line-by-line or chunk-by-chunk with bounded pipeline |
+| Using `groupingBy` on unbounded streams | State has no closing boundary | Keyed/windowed state with managed lifecycles |
+| Raising `-Xmx` without bounding keys | Only delays the next OOM | Bound cardinality, TTL, and spilling |
+| Calling `HashMap.clear()` near OOM | Loses accumulated totals | Spill/merge partials or finalize windows per contract |
+| Ignoring `queue.offer` return value | Drops records silently on full queues | Check return value and apply backpressure/retries |
+| Setting dedup TTL too short | Replayed events get counted again | Align TTL with replay horizon or use durable idempotency |
+| Evicting pending join immediately without R | Emits `LEFT_ONLY` prematurely | Wait per watermark/timeout with updates and audit trail |
+| Bounding record counts without byte limits | Oversized records still cause OOM | Bound bytes, field lengths, and buffers |
+| Merging partials in an unbounded map | Shifts OOM to the merge phase | External sort/group, partitioning, or state store |
+| Retrying spills without attempt IDs | Same partial may be summed twice | Manifests, transactions/checkpoints, idempotent publishing |
+| Adding workers without addressing hot keys | One partition stays bottlenecked | Partial combiners, mergeable salting, repartitioning |
+| Using `processingTime` instead of event time | Backpressure shifts window assignments | Preserve event time and explicit lateness policies |
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-**Bài 1 — Ước lượng bộ nhớ.** Một pipeline giữ 800.000 khóa hoạt động, mỗi mục 250 byte theo ước lượng, và hàng đợi 50.000 sự kiện trung bình 600 byte. Hãy ước lượng tổng RAM cho hai phần này trước khi tính runtime và buffer. Vì sao một máy có 256 MB heap sẽ không đủ an toàn?
+**Exercise 1 — Memory estimation.** A pipeline retains 800,000 active keys at an estimated 250 bytes each, plus a queue of 50,000 events averaging 600 bytes. Estimate total RAM for both before runtime overhead and buffers. Why is a 256 MB heap unsafe?
 
-**Bài 2 — Tốc độ backlog.** Nguồn gửi 12.000 sự kiện/giây, consumer xử lý 9.500 sự kiện/giây. Nếu không backpressure, sau 2 phút backlog tăng thêm bao nhiêu sự kiện? Điều gì xảy ra nếu giới hạn queue 30.000 sự kiện và nguồn là broker giữ được message?
+**Exercise 2 — Backlog rate.** Source sends 12,000 events/s while consumer handles 9,500 events/s. Without backpressure, how many events accumulate in 2 minutes? What happens with a 30,000-event queue if the source is a durable broker?
 
-**Bài 3 — Partial aggregation.** Có hai partial cùng khóa `(2026-11-29, VIP)`: A có `count=2, sum=300`, B có `count=3, sum=175`. Tính tổng cuối. Nếu A được ghi hai lần do retry, làm sao tránh đếm trùng?
+**Exercise 3 — Partial aggregation.** Two partials share key `(2026-11-29, VIP)`: A has `count=2, sum=300`, B has `count=3, sum=175`. Compute the final total. If A was written twice due to a retry, how do you prevent double-counting?
 
-**Bài 4 — TTL và replay.** State chống trùng giữ ID chỉ 30 phút, nhưng broker có thể phát lại sau 2 ngày. Hãy giải thích lỗi có thể xảy ra và đề xuất hai hướng sửa có đánh đổi khác nhau.
+**Exercise 4 — TTL and replay.** Dedup state retains IDs for only 30 minutes, yet the broker can replay up to 2 days back. Explain the resulting bug and propose two fixes with different trade-offs.
 
-**Bài 5 — Pending join.** Một sự kiện thanh toán L đến 10:03, khách R đến 10:08. Nếu bộ nhớ chỉ cho phép 1.000 bản ghi chờ nhưng thực tế có 50.000 L chưa khớp, hãy đề xuất cơ chế tránh OOM mà không kết luận 49.000 bản ghi là lỗi.
+**Exercise 5 — Pending join.** Payment L arrives at 10:03, customer R at 10:08. If memory allows only 1,000 pending records while 50,000 unmatched Ls arrive, propose how to avoid OOM without falsely flagging 49,000 records as errors.
 
-**Bài 6 — Window và giới hạn.** Có 100.000 khách, 12 cửa sổ event time cùng mở, mỗi khách có thể xuất hiện trong mọi cửa sổ. Ước lượng số state key tối đa trong mô hình này. Đề xuất một cách giảm số cửa sổ hoặc chuyển state khỏi RAM mà không đổi sai event time.
+**Exercise 6 — Windows and limits.** With 100,000 customers and 12 concurrently open event-time windows where each customer can appear in all windows, estimate worst-case state keys. Propose one way to reduce window counts or offload state from RAM without corrupting event time.
 
-**Bài 7 — Kiểm thử chương trình.** Với dữ liệu của ví dụ Java, giải thích vì sao `peakPending=3`, `peakActiveGroups=2`, `evictions=5`, `partialRows=7`. Vì sao chương trình vẫn có giới hạn bộ nhớ ở bước merge cuối nếu input thực có 10 triệu nhóm?
+**Exercise 7 — Program verification.** Using the Java example's dataset, explain why `peakPending=3`, `peakActiveGroups=2`, `evictions=5`, and `partialRows=7`. Why does the program still hit a memory limit in the final merge if real inputs contain 10 million groups?
 
-**Gợi ý tự đối chiếu:** Bài 1 state khoảng **200 MB**, queue khoảng **30 MB**, tổng **230 MB** chưa tính overhead và headroom; Bài 2 `(12.000−9.500)×120=300.000` sự kiện, queue sẽ đầy nhanh và consumer phải điều tiết/để broker giữ backlog; Bài 3 `count=5, sum=475`, mỗi partial chỉ có hiệu lực một lần; Bài 4 tăng retention hoặc dùng durable idempotency/replay reconciliation; Bài 5 backpressure và durable pending store; Bài 6 tối đa khoảng **1,2 triệu khóa**; Bài 7 số partial bằng 5 lượt evict cộng 2 nhóm còn lại, còn `TreeMap` cuối vẫn tăng theo số nhóm duy nhất nên cần external merge hoặc backend phù hợp.
+**Self-check hints:** Ex 1: state ~**200 MB**, queue ~**30 MB**, totaling **230 MB** before overhead and headroom; Ex 2: `(12,000−9,500)×120=300,000` events—the queue fills quickly and the consumer must throttle while letting the broker hold backlog; Ex 3: `count=5, sum=475`, each partial applied at most once; Ex 4: extend retention or use durable idempotency/replay reconciliation; Ex 5: backpressure and a durable pending store; Ex 6: up to ~**1.2 million keys**; Ex 7: partials equal 5 evictions plus 2 remaining groups, while the final `TreeMap` still grows with distinct groups so external merge or an appropriate backend is required.
 
-### Ghi nhớ
+### Key Takeaways
 
-- Bộ nhớ có thể tăng vì **số khóa hoạt động, hàng đợi, bản ghi chờ join, trạng thái chống trùng và dữ liệu trung gian**, không chỉ vì “rò rỉ” object.
-- **Giới hạn số phần tử và byte**, ngân sách RAM, chỉ số throughput/lag và backpressure phải được thiết kế trước; queue đầy **không được âm thầm làm mất dữ liệu**.
-- **Spill và partial aggregation** có thể giữ số nhóm đang hoạt động trong RAM hữu hạn, nhưng cần merge đúng, lưu bền vững và bảo đảm không nhân đôi sau retry. Chặng hợp nhất cuối cũng phải kiểm soát memory.
-- **TTL, watermark và dọn state** là quyết định về tính đúng: dữ liệu đến muộn, replay và pending join đòi hỏi chính sách rõ ràng, không được xóa chỉ vì bộ nhớ gần đầy.
-- Trong batch, streaming và phân tán, phối hợp **state backend, partitioning, checkpoint, idempotency, backpressure, cơ chế lỗi và bất biến đối soát** mới giúp pipeline vừa giới hạn tài nguyên vừa giữ đúng kết quả.
+- Memory grows due to **active keys, queues, pending joins, deduplication state, and intermediate collections**—not solely object leaks.
+- **Count and byte limits**, RAM budgets, throughput/lag metrics, and backpressure must be designed upfront; full queues **must never silently drop data**.
+- **Spilling and partial aggregation** keep hot groups within finite RAM, yet require valid merges, durable persistence, and retry-safe uniqueness. Final merge phases must bound memory too.
+- **TTL, watermarks, and state eviction** are correctness decisions: late data, replays, and pending joins demand explicit policies rather than evicting purely because memory is tight.
+- Across batch, streaming, and distributed pipelines, coordinating **state backends, partitioning, checkpoints, idempotency, backpressure, error paths, and reconciliation invariants** bounds resources while keeping results accurate.

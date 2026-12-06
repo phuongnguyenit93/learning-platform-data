@@ -1,18 +1,18 @@
-# Kiểm tra dữ liệu nhiều dòng mà không tách bản ghi sai
+# Inspecting Multi-Line Data Without Splitting Records Incorrectly
 
-Khi xử lý JSON quy mô lớn, một nguồn dữ liệu có thể chứa hàng nghìn hoặc hàng triệu bản ghi. Đọc toàn bộ file vào một String, sau đó parse thành List, có thể làm bộ nhớ tăng mạnh. Chia file thành từng dòng rồi parse từng dòng có vẻ đơn giản, nhưng chỉ đúng khi định dạng nguồn quy định rõ mỗi dòng là một JSON document độc lập.
+When processing JSON at large scale, a data source may contain thousands or millions of records. Reading the entire file into a `String` and then parsing it into a `List` can cause memory usage to spike. Splitting the file line by line and parsing each line seems simple, but is only correct when the source format explicitly specifies that each line is an independent JSON document.
 
-JSON object có thể được trình bày trên nhiều dòng. Một JSON array có thể chứa nhiều object, mỗi object lại được format nhiều dòng. Nếu dùng ký tự xuống dòng làm ranh giới bản ghi cho mọi loại JSON, ứng dụng sẽ cắt một record thành nhiều mảnh và parse thất bại hoặc xử lý sai dữ liệu.
+A JSON object can be formatted across multiple lines. A JSON array can contain multiple objects, each formatted across multiple lines. Using newline characters as record boundaries for all kinds of JSON will slice one record into fragments and cause parsing to fail or data to be processed incorrectly.
 
-Nguyên tắc quan trọng là: **xác định framing của dữ liệu trước khi streaming; ranh giới bản ghi phải đến từ cấu trúc JSON hoặc giao thức truyền tải, không được suy đoán từ xuống dòng tùy ý.**
+The key principle is: **determine the data framing before streaming; record boundaries must come from JSON structure or the transport protocol, never guessed from arbitrary newlines.**
 
-## 1. Bản ghi và dòng vật lý là hai khái niệm khác nhau
+## 1. Record and Physical Line Are Two Different Concepts
 
-Một dòng vật lý là đoạn văn bản kết thúc bằng ký tự xuống dòng. Một bản ghi JSON là một JSON value hoàn chỉnh theo hợp đồng dữ liệu.
+A physical line is a segment of text terminated by a newline character. A JSON record is a complete JSON value according to the data contract.
 
-Hai khái niệm này chỉ trùng nhau khi định dạng quy định rõ điều đó, chẳng hạn JSON Lines.
+These two concepts coincide only when the format explicitly specifies so, such as JSON Lines.
 
-Ví dụ một object được format nhiều dòng:
+Example of an object formatted across multiple lines:
 
 ~~~json
 {
@@ -22,9 +22,9 @@ Ví dụ một object được format nhiều dòng:
 }
 ~~~
 
-Đây là một JSON document, dù nó chiếm nhiều dòng vật lý.
+This is a single JSON document, even though it occupies multiple physical lines.
 
-Ngược lại, JSON Lines có thể chứa ba bản ghi trên ba dòng:
+Conversely, JSON Lines can contain three records on three lines:
 
 ~~~json
 {"id":101,"name":"An","status":"ACTIVE"}
@@ -32,22 +32,22 @@ Ngược lại, JSON Lines có thể chứa ba bản ghi trên ba dòng:
 {"id":103,"name":"Chi","status":"PENDING"}
 ~~~
 
-Ở định dạng này, mỗi dòng không rỗng là một JSON value hoàn chỉnh. Việc đọc từng dòng rồi parse riêng là hợp lệ vì giao thức đã quy định ranh giới như vậy.
+In this format, each non-empty line is a complete JSON value. Reading line by line and parsing separately is valid because the protocol defined the boundary that way.
 
-| Định dạng | Một record có thể nhiều dòng? | Có thể dùng readLine() làm ranh giới? |
+| Format | Can one record span multiple lines? | Can `readLine()` be used as the boundary? |
 |---|---:|---:|
-| Một JSON object pretty-printed | Có | Không |
-| Một JSON array chứa nhiều object | Có | Không |
-| JSON Lines / NDJSON | Không, theo hợp đồng một JSON text mỗi dòng | Có |
-| Nhiều JSON root value nối tiếp, phân cách bằng whitespace | Có thể | Không |
-| JSON Text Sequences có Record Separator | Có | Không dùng newline đơn lẻ; dùng framing RS |
-| Dữ liệu chia thành các network chunk | Không liên quan đến dòng | Không |
+| A pretty-printed JSON object | Yes | No |
+| A JSON array containing multiple objects | Yes | No |
+| JSON Lines / NDJSON | No, per one-JSON-text-per-line contract | Yes |
+| Multiple consecutive root JSON values, whitespace-separated | Possibly | No |
+| JSON Text Sequences with Record Separator | Yes | Do not use standalone newlines; use RS framing |
+| Data split into network chunks | Unrelated to lines | No |
 
-Trước khi viết code, cần biết producer gửi loại nào. Tên file có đuôi .json hoặc .jsonl không đủ để chứng minh framing nếu không có hợp đồng rõ ràng.
+Before writing code, you need to know which type the producer sends. A `.json` or `.jsonl` filename extension is not enough to prove framing without a clear contract.
 
-## 2. Vì sao không được tách JSON tùy ý theo newline?
+## 2. Why Must JSON Not Be Split Arbitrarily by Newlines?
 
-JSON cho phép whitespace giữa các token. Whitespace có thể là dấu cách, tab, carriage return hoặc line feed. Vì vậy, một object hợp lệ có thể xuống dòng giữa các field:
+JSON allows whitespace between tokens. Whitespace can be spaces, tabs, carriage returns, or line feeds. Thus, a valid object can have line breaks between fields:
 
 ~~~json
 {
@@ -62,7 +62,7 @@ JSON cho phép whitespace giữa các token. Whitespace có thể là dấu các
 }
 ~~~
 
-Nếu gọi readLine() và parse từng dòng, ứng dụng sẽ nhận những mảnh như:
+If you call `readLine()` and parse each line, the application receives fragments such as:
 
 ~~~text
 {
@@ -70,13 +70,13 @@ Nếu gọi readLine() và parse từng dòng, ứng dụng sẽ nhận những 
     "id": 10,
 ~~~
 
-Đây không phải JSON document hoàn chỉnh. Parser sẽ báo lỗi vì object chưa kết thúc.
+This is not a complete JSON document. The parser will throw an error because the object has not ended.
 
-Một newline giữa các token chỉ là whitespace định dạng. Nó không đánh dấu kết thúc một JSON value.
+A newline between tokens is merely formatting whitespace. It does not mark the end of a JSON value.
 
-### 2.1. Newline bên trong chuỗi JSON
+### 2.1. Newlines Inside JSON Strings
 
-JSON string không được chứa ký tự điều khiển xuống dòng thô. Nếu nội dung cần biểu diễn newline, JSON dùng escape sequence như hai ký tự backslash và n:
+JSON strings cannot contain raw newline control characters. When content needs to represent a newline, JSON uses an escape sequence such as the two characters backslash and `n`:
 
 ~~~json
 {
@@ -84,69 +84,69 @@ JSON string không được chứa ký tự điều khiển xuống dòng thô. 
 }
 ~~~
 
-Khi parse, giá trị Java có thể chứa ký tự xuống dòng thực tế. Nhưng trong JSON source, escape sequence vẫn nằm trong cùng một JSON string và không tạo ranh giới bản ghi.
+When parsed, the Java value may contain an actual newline character. However, in the JSON source, the escape sequence stays inside the same JSON string and does not create a record boundary.
 
-Một parser streaming hiểu được trạng thái string, escape và cấu trúc lồng nhau. Việc tìm dấu xuống dòng bằng thao tác chuỗi không có đủ thông tin để xác định một JSON object đã hoàn tất hay chưa.
+A streaming parser understands string state, escaping, and nested structures. Searching for newlines via string operations lacks sufficient information to tell whether a JSON object has finished.
 
-### 2.2. Byte chunk cũng không phải ranh giới record
+### 2.2. Byte Chunks Are Not Record Boundaries Either
 
-Khi đọc từ socket, HTTP body hoặc file, một lần InputStream.read() có thể trả về một phần dữ liệu bất kỳ. Một chunk có thể kết thúc:
+When reading from a socket, HTTP body, or file, a single `InputStream.read()` call can return any partial chunk of data. A chunk can end:
 
-- Giữa tên field.
-- Giữa một chuỗi.
-- Giữa escape sequence.
-- Giữa chữ số của một số.
-- Giữa object hoặc array.
-- Ngay trước hoặc sau dấu phẩy.
+- In the middle of a field name.
+- In the middle of a string.
+- In the middle of an escape sequence.
+- Between digits of a number.
+- Inside an object or array.
+- Immediately before or after a comma.
 
-Không được giả định một lần read() tương ứng một dòng hoặc một JSON record. JsonParser được thiết kế để xử lý luồng byte/ký tự và giữ trạng thái qua các lần đọc.
+Never assume a single `read()` corresponds to a line or a JSON record. `JsonParser` is designed to process byte/character streams and maintain state across reads.
 
-## 3. Chọn framing trước khi chọn API Jackson
+## 3. Choose Framing Before Choosing the Jackson API
 
-Có bốn kiểu nguồn phổ biến:
+There are four common source types:
 
-1. **Một JSON document:** một object hoặc array ở root. Dùng ObjectMapper hoặc JsonParser theo cấu trúc.
-2. **JSON array lớn:** một root array chứa nhiều record. Dùng JsonParser để đọc từng phần tử.
-3. **JSON Lines / NDJSON:** mỗi dòng là một JSON value hoàn chỉnh. Dùng BufferedReader hoặc một reader có giới hạn dòng, parse từng dòng.
-4. **Nhiều root JSON value hoặc sequence có delimiter:** dùng MappingIterator hoặc parser theo giao thức framing đã quy định.
+1. **A single JSON document:** one object or array at the root. Use `ObjectMapper` or `JsonParser` according to structure.
+2. **Large JSON array:** one root array containing many records. Use `JsonParser` to read element by element.
+3. **JSON Lines / NDJSON:** each line is a complete JSON value. Use `BufferedReader` or a line-bounded reader, parsing line by line.
+4. **Multiple root JSON values or delimited sequence:** use `MappingIterator` or a parser matching the specified framing protocol.
 
-Sơ đồ lựa chọn:
+Selection diagram:
 
 ~~~text
-Nguồn dữ liệu JSON
+JSON data source
         |
         v
-Hợp đồng quy định record boundary?
+Contract specifies record boundary?
         |
-        +-- Một JSON array
+        +-- One JSON array
         |       |
         |       v
-        |   JsonParser đọc từng phần tử
+        |   JsonParser reads element by element
         |
-        +-- Một JSON object/document
+        +-- One JSON object/document
         |       |
         |       v
-        |   readValue/readTree hoặc parser
+        |   readValue/readTree or parser
         |
-        +-- Một JSON value mỗi dòng (JSONL)
+        +-- One JSON value per line (JSONL)
         |       |
         |       v
-        |   Đọc dòng rồi parse từng dòng
+        |   Read lines and parse line by line
         |
-        +-- Nhiều root value / sequence
+        +-- Multiple root values / sequence
                 |
                 v
-            MappingIterator hoặc
-            parser theo delimiter
+            MappingIterator or
+            delimiter-aware parser
 ~~~
 
-Không nên chọn cách đọc chỉ dựa trên việc file có nhiều newline. Cần biết producer có cam kết một JSON value trên mỗi dòng hay không.
+Do not choose a reading method solely based on whether a file contains many newlines. You must know whether the producer guarantees one JSON value per line.
 
-## 4. Đọc JSON array lớn bằng JsonParser
+## 4. Reading a Large JSON Array with JsonParser
 
-Đây là lựa chọn phù hợp khi file có một root array và mỗi phần tử là một record. Các phần tử có thể được pretty-print trên nhiều dòng; parser vẫn xác định được ranh giới nhờ token START_OBJECT và END_OBJECT.
+This is the appropriate choice when a file has a root array and each element is a record. Elements may be pretty-printed across multiple lines; the parser still identifies boundaries via `START_OBJECT` and `END_OBJECT` tokens.
 
-Ví dụ file:
+Example file:
 
 ~~~json
 [
@@ -165,7 +165,7 @@ Ví dụ file:
 ]
 ~~~
 
-Code đọc từng phần tử:
+Code to read element by element:
 
 ~~~java
 public void importUsers(
@@ -200,38 +200,38 @@ public void importUsers(
 }
 ~~~
 
-Vòng lặp tiến parser đến token bắt đầu của phần tử kế tiếp. ObjectMapper đọc hết phần tử hiện tại thành User. Phần tử có thể trải qua nhiều dòng; parser không cần biết dòng nào kết thúc record.
+The loop advances the parser to the start token of the next element. `ObjectMapper` reads the entire current element into a `User`. Elements can span multiple lines; the parser does not care which line ends a record.
 
-### 4.1. Vì sao cách này tiết kiệm bộ nhớ?
+### 4.1. Why Does This Save Memory?
 
-Nếu đọc cả file thành List<User>, bộ nhớ tăng theo tổng số record. Với streaming, ứng dụng chỉ cần giữ:
+If you read the whole file into `List<User>`, memory grows with the total number of records. With streaming, the application only needs to hold:
 
-- Buffer nội bộ của parser.
-- Object User hiện tại.
-- Dữ liệu mà handler đang cần.
-- Các batch hoặc queue được ứng dụng chủ động giữ.
+- The parser's internal buffers.
+- The current `User` object.
+- Data currently needed by the handler.
+- Batches or queues intentionally retained by the application.
 
-Nếu handler xử lý xong rồi giải phóng tham chiếu, ứng dụng không cần giữ toàn bộ danh sách.
+If the handler processes and drops references, the application does not have to retain the entire list.
 
-Streaming không tự động làm bộ nhớ hằng số trong mọi trường hợp. Nếu handler thêm mọi User vào một List khác, hoặc queue không giới hạn, bộ nhớ vẫn tăng theo số record.
+Streaming does not automatically guarantee constant memory in all cases. If the handler adds every `User` to another `List`, or an unbounded queue, memory still grows with the number of records.
 
-### 4.2. Kiểm tra root và trailing content
+### 4.2. Checking the Root and Trailing Content
 
-Một file có root array hợp lệ nên kết thúc sau END_ARRAY và whitespace. Nếu sau array còn một JSON object khác, đó là nội dung ngoài hợp đồng của một document đơn.
+A valid file with a root array should end after `END_ARRAY` and whitespace. If another JSON object follows the array, that is content outside the contract of a single document.
 
-Đọc token tiếp theo sau END_ARRAY giúp phát hiện dữ liệu thừa. Tùy phiên bản và cấu hình, có thể dùng DeserializationFeature.FAIL_ON_TRAILING_TOKENS khi đọc qua databind; với parser thủ công, tự kiểm tra token còn lại giúp ý định rõ ràng.
+Reading the next token after `END_ARRAY` detects extra data. Depending on version and configuration, you can use `DeserializationFeature.FAIL_ON_TRAILING_TOKENS` when reading through databind; with a manual parser, checking the remaining token explicitly makes intent clear.
 
-### 4.3. Record lỗi ở giữa array
+### 4.3. Faulty Record in the Middle of an Array
 
-Nếu một phần tử không deserialize được, có thể dừng import và báo lỗi với vị trí parser. Không nên mặc định bỏ qua vài byte rồi tìm object tiếp theo vì parser có thể đang ở giữa một cấu trúc lồng nhau.
+If an element fails to deserialize, you can stop the import and report the error with the parser location. Do not arbitrarily skip a few bytes looking for the next object because the parser might be in the middle of a nested structure.
 
-Nếu nghiệp vụ cần tiếp tục sau lỗi record, cần có cơ chế framing hoặc định dạng có thể xác định ranh giới record an toàn. JSON array đơn thuần không cung cấp delimiter độc lập cho từng object ngoài cấu trúc JSON; việc phục hồi sau cú pháp sai có thể không đáng tin cậy.
+If business logic needs to continue after a record error, you need a framing mechanism or format that can safely identify record boundaries. A plain JSON array does not provide independent delimiters per object outside the JSON structure itself; recovery after malformed syntax may be unreliable.
 
-## 5. JSON Lines / NDJSON: khi nào đọc từng dòng là đúng?
+## 5. JSON Lines / NDJSON: When Is Line-by-Line Reading Correct?
 
-JSON Lines (thường gọi JSONL hoặc NDJSON) là quy ước trong đó mỗi dòng chứa một JSON value hoàn chỉnh. Nhiều hệ thống log và pipeline dữ liệu dùng định dạng này vì dễ append, stream, grep và xử lý theo record.
+JSON Lines (often called JSONL or NDJSON) is a convention in which each line contains one complete JSON value. Many logging systems and data pipelines use this format because it is easy to append, stream, grep, and process record by record.
 
-Ví dụ:
+Example:
 
 ~~~json
 {"eventId":"e-1","type":"CREATED","userId":10}
@@ -239,18 +239,18 @@ Ví dụ:
 {"eventId":"e-3","type":"DELETED","userId":11}
 ~~~
 
-Trong định dạng này:
+In this format:
 
-- Mỗi dòng chứa một JSON document độc lập.
-- Một dòng không được chứa JSON document bị ngắt qua dòng kế tiếp.
-- Line ending thường là LF; CRLF cũng cần được xử lý theo hợp đồng.
-- Dòng cuối có thể kết thúc bằng EOF mà không có newline cuối.
-- Blank line cần được quy định là bỏ qua hay báo lỗi.
-- Mỗi dòng phải được parse độc lập.
+- Each line contains an independent JSON document.
+- One line must not contain a JSON document broken across to the next line.
+- Line endings are typically LF; CRLF must also be handled per contract.
+- The final line may end at EOF without a trailing newline.
+- Blank lines must be specified as either skipped or rejected.
+- Each line must be parsed independently.
 
-Đây là trường hợp hợp lệ để dùng BufferedReader.readLine().
+This is a valid case for using `BufferedReader.readLine()`.
 
-### 5.1. Ví dụ đọc JSON Lines
+### 5.1. Example of Reading JSON Lines
 
 ~~~java
 public void importEvents(
@@ -272,7 +272,7 @@ public void importEvents(
             lineNumber++;
 
             if (line.isBlank()) {
-                continue; // Chỉ bỏ dòng rỗng nếu hợp đồng cho phép.
+                continue; // Only skip blank lines if allowed by contract.
             }
 
             try {
@@ -289,38 +289,38 @@ public void importEvents(
 }
 ~~~
 
-Mỗi dòng được đưa cho ObjectReader như một JSON document độc lập. FAIL_ON_TRAILING_TOKENS giúp phát hiện trường hợp một dòng chứa thêm token sau giá trị đầu tiên, thay vì âm thầm chỉ đọc phần đầu.
+Each line is passed to `ObjectReader` as an independent JSON document. `FAIL_ON_TRAILING_TOKENS` catches cases where a line contains extra tokens after the first value, instead of silently reading only the first part.
 
-Nếu blank line không được phép, thay continue bằng lỗi có line number. Không nên tự chọn chính sách bỏ qua dòng rỗng nếu producer không cam kết điều đó.
+If blank lines are disallowed, replace `continue` with an error including the line number. Do not unilaterally choose to skip blank lines if the producer did not commit to that behavior.
 
-### 5.2. Vì sao cần FAIL_ON_TRAILING_TOKENS?
+### 5.2. Why Is FAIL_ON_TRAILING_TOKENS Needed?
 
-Giả sử một dòng chứa:
+Suppose a line contains:
 
 ~~~text
 {"id":1} {"id":2}
 ~~~
 
-Đây không phải một JSON Lines record đơn lẻ theo quy ước một JSON value mỗi dòng. Nếu reader chỉ đọc root value đầu tiên mà không kiểm tra trailing token, record thứ hai có thể bị bỏ qua âm thầm.
+This is not a single JSON Lines record under the one-JSON-value-per-line convention. If the reader only reads the first root value without checking for trailing tokens, the second record may be silently ignored.
 
-Bật FAIL_ON_TRAILING_TOKENS giúp đảm bảo một dòng chỉ chứa một JSON value hoàn chỉnh cùng whitespace được phép.
+Enabling `FAIL_ON_TRAILING_TOKENS` ensures a line contains only one complete JSON value plus permitted whitespace.
 
-### 5.3. readLine() có giới hạn kích thước không?
+### 5.3. Does readLine() Have a Size Limit?
 
-BufferedReader.readLine() tạo String cho toàn bộ dòng. Nếu file không tin cậy có một dòng cực lớn, phương thức này có thể cấp phát một lượng bộ nhớ rất lớn trước khi parser được gọi.
+`BufferedReader.readLine()` creates a `String` for the entire line. If an untrusted file has an enormous line, this method can allocate a huge amount of memory before the parser is even invoked.
 
-Với dữ liệu do bên ngoài kiểm soát, cần giới hạn kích thước record. Có thể:
+With externally controlled data, bound record size. You can:
 
-- Giới hạn tổng kích thước upload/request ở tầng HTTP hoặc storage.
-- Dùng một line reader có giới hạn số ký tự.
-- Từ chối record vượt giới hạn và ghi nhận vị trí.
-- Chọn JSON array streaming nếu record framing phù hợp hơn.
+- Limit total upload/request size at the HTTP or storage layer.
+- Use a line reader with a character-count limit.
+- Reject records exceeding the limit and record the position.
+- Choose JSON array streaming if record framing fits better.
 
-Không nên chỉ kiểm tra line.length() sau readLine() rồi cho rằng đã bảo vệ được bộ nhớ, vì String lớn đã được tạo trước khi kiểm tra.
+Do not just check `line.length()` after `readLine()` and assume memory is protected, because the large `String` has already been allocated before the check.
 
-## 6. JSONL không phải JSON pretty-printed
+## 6. JSONL Is Not Pretty-Printed JSON
 
-Một object nhiều dòng:
+A multi-line object:
 
 ~~~json
 {
@@ -329,9 +329,9 @@ Một object nhiều dòng:
 }
 ~~~
 
-không phải một record JSONL hợp lệ theo quy ước một JSON text trên mỗi dòng. Dòng đầu tiên chỉ có dấu mở object và các dòng tiếp theo là phần còn lại của cùng document.
+is not a valid JSONL record under the one-JSON-text-per-line convention. The first line only has the opening brace of the object, and the following lines are the rest of the same document.
 
-Nếu producer muốn tạo JSONL, hãy serialize mỗi object thành một dòng compact:
+If the producer wants to create JSONL, serialize each object onto one compact line:
 
 ~~~java
 ObjectWriter compactWriter = mapper.writer();
@@ -346,13 +346,13 @@ try (BufferedWriter output = Files.newBufferedWriter(
 }
 ~~~
 
-Không bật INDENT_OUTPUT cho JSONL writer. Pretty-print tạo line break bên trong object và phá vỡ quy tắc một record mỗi dòng.
+Do not enable `INDENT_OUTPUT` for a JSONL writer. Pretty-printing introduces line breaks inside objects and breaks the one-record-per-line rule.
 
-Nếu mỗi record cần nhiều dòng để dễ đọc, hãy chọn một framing khác như JSON array hoặc JSON Text Sequences thay vì gọi dữ liệu đó là JSONL.
+If each record needs multiple lines for readability, choose a different framing such as a JSON array or JSON Text Sequences instead of calling that data JSONL.
 
-## 7. Nhiều root JSON value nối tiếp
+## 7. Multiple Consecutive Root JSON Values
 
-Một số nguồn chứa nhiều JSON value ở root, mỗi value được phân cách bằng whitespace:
+Some sources contain multiple root-level JSON values, each separated by whitespace:
 
 ~~~text
 {"id":1,"name":"An"}
@@ -360,9 +360,9 @@ Một số nguồn chứa nhiều JSON value ở root, mỗi value được phâ
 {"id":3,"name":"Chi"}
 ~~~
 
-Trong ví dụ này, mỗi value tình cờ chiếm một dòng. Nhưng ranh giới được xác định bởi cú pháp JSON và whitespace giữa các root value, không phải bởi dòng vật lý. Một root object có thể được pretty-print trên nhiều dòng.
+In this example, each value happens to occupy one line. However, boundaries are defined by JSON syntax and whitespace between root values, not by physical lines. A root object could be pretty-printed across multiple lines.
 
-Jackson có thể đọc chuỗi root value bằng ObjectReader.readValues() và MappingIterator.
+Jackson can read a sequence of root values using `ObjectReader.readValues()` and `MappingIterator`.
 
 ~~~java
 public void importRootValues(
@@ -381,17 +381,17 @@ public void importRootValues(
 }
 ~~~
 
-Cách này phù hợp khi nguồn thực sự là sequence các root JSON value và Jackson có thể xác định ranh giới qua parser. MappingIterator quản lý việc đọc từng value mà không cần tạo List<User>.
+This approach fits when the source is truly a sequence of root JSON values and Jackson can determine boundaries via the parser. `MappingIterator` manages reading each value without creating a `List<User>`.
 
-Hãy xác định rõ ownership của InputStream và MappingIterator. Khi iterator tạo parser từ InputStream và được đóng, parser/nguồn có thể được đóng theo hợp đồng của ObjectReader. Nếu caller cần giữ nguồn mở, hãy dùng parser do caller tạo, tắt AUTO_CLOSE_SOURCE trước khi tạo iterator và đóng parser theo một ownership duy nhất.
+Clearly define ownership of `InputStream` and `MappingIterator`. When the iterator creates a parser from `InputStream` and is closed, the parser/source may be closed according to `ObjectReader`'s contract. If the caller needs to keep the source open, use a caller-created parser, disable `AUTO_CLOSE_SOURCE` before creating the iterator, and close the parser under a single ownership.
 
-Không nên dùng cách đọc root values nối tiếp thay cho JSON array nếu hợp đồng đã định nghĩa một root array. Hai framing này khác nhau và cần được producer/consumer thống nhất.
+Do not use consecutive root-value reading in place of a JSON array if the contract defines a root array. These two framings differ and must be agreed upon by producer and consumer.
 
-## 8. JSON Text Sequences và Record Separator
+## 8. JSON Text Sequences and Record Separator
 
-Một định dạng khác là JSON Text Sequences theo RFC 7464. Mỗi JSON text được mở đầu bằng ký tự Record Separator (RS, byte 0x1E), và thường kết thúc bằng line feed.
+Another format is JSON Text Sequences per RFC 7464. Each JSON text is preceded by the Record Separator character (RS, byte `0x1E`), and usually ends with a line feed.
 
-Hình dung:
+Visualization:
 
 ~~~text
 RS {"id":1,"name":"An"} LF
@@ -402,19 +402,19 @@ RS {
 RS {"id":3,"name":"Chi"} LF
 ~~~
 
-Điểm quan trọng là RS là delimiter của record. JSON text có thể chứa newline để pretty-print; newline không phải delimiter chính.
+The key point is that RS is the record delimiter. JSON texts can contain newlines for pretty-printing; newlines are not the primary delimiter.
 
-Cách framing này hữu ích khi stream có thể chứa JSON text nhiều dòng và consumer cần tìm điểm bắt đầu record rõ ràng. RS là ký tự điều khiển không được xuất hiện thô bên trong JSON string hợp lệ; nếu cần biểu diễn ký tự tương ứng, JSON phải escape nó.
+This framing is useful when streams may contain multi-line JSON texts and the consumer needs clear record start markers. RS is a control character not allowed unescaped inside a valid JSON string; if that character needs to be represented, JSON must escape it.
 
-Jackson Core parser không tự biến mọi giao thức sequence thành một record API giống JSONL. Ứng dụng cần xử lý framing RS theo đặc tả, sau đó đưa từng JSON text hoàn chỉnh vào parser. Khi triển khai, cần kiểm tra trường hợp RS bị chia giữa các byte chunk, record cuối bị cắt, LF cuối bị thiếu và dữ liệu rác giữa các record.
+Jackson Core parsers do not automatically turn every sequence protocol into a JSONL-like record API. The application must handle RS framing according to the specification, then feed each complete JSON text into the parser. When implementing, test cases where RS is split across byte chunks, the last record is truncated, the trailing LF is missing, and garbage data appears between records.
 
-Không tự thay delimiter của producer hoặc tự split theo newline nếu giao thức đã chọn RS.
+Do not alter the producer's delimiter or split on newlines if the protocol selected RS.
 
-## 9. Không dùng đếm dấu ngoặc để tách record
+## 9. Do Not Count Braces to Split Records
 
-Một giải pháp tự viết thường gặp là đếm dấu { và } để biết khi nào object kết thúc. Cách này rất dễ sai.
+A common hand-rolled solution is counting `{` and `}` to detect when an object ends. This is very error-prone.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -425,26 +425,26 @@ Ví dụ:
 }
 ~~~
 
-Dấu ngoặc nhọn trong string không mở hoặc đóng object. Một bộ đếm đơn giản sẽ hiểu sai nếu không theo dõi trạng thái string và escape.
+Curly braces inside a string do not open or close an object. A naive counter will misinterpret them if it does not track string and escape states.
 
-Còn phải xử lý:
+You would also have to handle:
 
-- Dấu ngoặc trong string.
-- Escape sequence trước dấu quote.
-- Object lồng nhau.
-- Array lồng nhau.
-- Scalar root value.
-- Whitespace giữa token.
-- Unicode và byte encoding.
-- JSON sai cú pháp hoặc bị cắt.
+- Braces inside strings.
+- Escape sequences before quote marks.
+- Nested objects.
+- Nested arrays.
+- Scalar root values.
+- Whitespace between tokens.
+- Unicode and byte encodings.
+- Malformed or truncated JSON.
 
-JsonParser đã thực hiện việc nhận diện token và trạng thái cú pháp. Hãy dùng parser thay vì tự viết bộ tách JSON dựa trên ký tự.
+`JsonParser` already handles token recognition and syntax state. Use the parser instead of writing a character-based JSON splitter.
 
-## 10. Đọc theo byte chunk không làm mất ranh giới JSON
+## 10. Reading by Byte Chunks Does Not Lose JSON Boundaries
 
-Với network stream, một lần đọc có thể chỉ trả một phần dữ liệu. Không nên parse mỗi chunk thành JSON độc lập.
+With network streams, a single read may return only part of the data. Never parse each chunk as an independent JSON document.
 
-Ví dụ một record JSON có thể bị chia như sau:
+For instance, one JSON record can be split as follows:
 
 ~~~text
 Chunk 1: {"eventId":"e-
@@ -452,62 +452,62 @@ Chunk 2: 100","status":"PRO
 Chunk 3: CESSED"}
 ~~~
 
-Ba chunk không phải ba record. Parser cần nhận dữ liệu liên tục và giữ trạng thái qua các lần đọc.
+Three chunks are not three records. The parser needs to receive data continuously and maintain state across reads.
 
-Nếu tự xây dựng buffer cho socket hoặc asynchronous channel, cần ghép các byte theo framing của giao thức trước khi parse. Với JSON array hoặc root-value sequence, dùng parser trực tiếp trên InputStream thường đơn giản hơn. Với JSONL, cần tích lũy cho đến line terminator nhưng vẫn phải áp dụng giới hạn kích thước dòng.
+If building buffers yourself for sockets or asynchronous channels, assemble bytes according to the protocol framing before parsing. For JSON arrays or root-value sequences, using a parser directly over an `InputStream` is usually simpler. For JSONL, accumulate until the line terminator while still enforcing a line size limit.
 
-## 11. Xử lý lỗi record mà không làm mất đồng bộ
+## 11. Handling Record Errors Without Losing Synchronization
 
-Chính sách lỗi phụ thuộc framing:
+Error policy depends on framing:
 
-| Framing | Có thể xác định record tiếp theo sau lỗi không? | Chiến lược thường dùng |
+| Framing | Can the next record be located after an error? | Common strategy |
 |---|---|---|
-| JSON array | Khó nếu cú pháp một phần tử làm hỏng cấu trúc | Dừng document hoặc quarantine toàn bộ file |
-| JSON Lines | Có thể chuyển sang dòng kế tiếp sau lỗi parse của một dòng | Ghi nhận line number, quarantine dòng lỗi và tiếp tục nếu hợp đồng cho phép |
-| Root values nối tiếp | Không phải lúc nào cũng an toàn sau lỗi cú pháp | Dừng sequence trừ khi framing cho phép đồng bộ lại |
-| JSON Text Sequences | RS tiếp theo có thể tạo điểm đồng bộ | Bỏ record lỗi đến RS tiếp theo theo đặc tả |
-| Network chunk không có framing | Không có ranh giới record rõ | Không thể tự phục hồi an toàn |
+| JSON array | Difficult if an element's syntax breaks structure | Stop the document or quarantine the entire file |
+| JSON Lines | Can move to the next line after a parse error on one line | Record line number, quarantine the faulty line, and continue if contract allows |
+| Consecutive root values | Not always safe after a syntax error | Stop sequence unless framing allows resynchronization |
+| JSON Text Sequences | Next RS can provide a sync point | Discard faulty record up to next RS per spec |
+| Unframed network chunks | No clear record boundary | Cannot safely self-recover |
 
-JSONL có lợi thế là mỗi dòng độc lập. Nếu một dòng sai cú pháp, consumer có thể ghi nhận dòng đó và thử dòng tiếp theo vì line ending là ranh giới hợp đồng.
+JSONL has the advantage that each line is independent. If one line has invalid syntax, the consumer can record that line and try the next line because line endings are contract boundaries.
 
-Tuy nhiên, cần phân biệt lỗi record với lỗi nguồn: file bị cắt, encoding hỏng hoặc I/O exception có thể làm phần còn lại không đáng tin. Không nên tiếp tục vô điều kiện.
+However, distinguish record errors from source errors: truncated files, broken encodings, or I/O exceptions can make the remainder untrustworthy. Do not continue unconditionally.
 
-### 11.1. Quarantine record lỗi
+### 11.1. Quarantining Faulty Records
 
-Với pipeline import, có thể lưu record lỗi vào vùng quarantine cùng metadata:
+In an import pipeline, you can save faulty records to a quarantine area with metadata:
 
-- Tên file hoặc partition nguồn.
-- Số dòng hoặc số thứ tự record.
-- Lý do parse/validation thất bại.
-- Raw line nếu được phép lưu.
-- Thời điểm tiếp nhận.
-- Version schema hoặc producer nếu có.
+- Source file name or partition.
+- Line number or record index.
+- Reason parse/validation failed.
+- Raw line if storing it is permitted.
+- Ingestion timestamp.
+- Schema or producer version if available.
 
-Raw payload có thể chứa dữ liệu cá nhân hoặc bí mật. Cần giới hạn quyền truy cập và thời gian lưu trữ; không ghi toàn bộ payload nhạy cảm vào log ứng dụng.
+Raw payloads can contain personal data or secrets. Restrict access permissions and retention duration; do not log entire sensitive payloads to application logs.
 
-### 11.2. Phân biệt parse error và validation error
+### 11.2. Distinguishing Parse Errors from Validation Errors
 
-Một dòng JSON có thể parse thành Event nhưng không đạt nghiệp vụ, ví dụ quantity âm. Với JSONL, có thể ghi nhận validation error của record đó và tiếp tục dòng sau nếu hợp đồng import cho phép.
+A JSON line may parse into an `Event` yet fail business validation, such as a negative quantity. With JSONL, you can record that record's validation error and continue to the next line if the import contract permits.
 
-Nếu JSON sai cú pháp, Jackson không thể tạo DTO. Hai loại lỗi nên có mã lỗi và báo cáo khác nhau để producer biết cần sửa cú pháp hay dữ liệu.
+If the JSON has invalid syntax, Jackson cannot construct the DTO. The two error kinds should have distinct error codes and reports so the producer knows whether to fix syntax or data.
 
-## 12. Kiểm soát line length, record count và tổng kích thước
+## 12. Controlling Line Length, Record Count, and Total Size
 
-Streaming không đồng nghĩa không giới hạn tài nguyên. Một JSONL file có thể chứa một dòng dài hàng gigabyte; một JSON array có thể có hàng trăm triệu phần tử.
+Streaming does not mean unbounded resources. A JSONL file can contain a line gigabytes long; a JSON array can have hundreds of millions of elements.
 
-Cần đặt giới hạn:
+Set limits on:
 
-- Tổng kích thước file hoặc HTTP body.
-- Kích thước tối đa của một record.
-- Số record trong một import.
-- Độ sâu lồng nhau và độ dài string/number.
-- Thời gian xử lý một record và toàn bộ job.
-- Kích thước batch ghi database.
-- Số record lỗi được phép trước khi dừng.
+- Total file or HTTP body size.
+- Maximum size of a single record.
+- Number of records in an import.
+- Nesting depth and string/number lengths.
+- Processing time per record and for the entire job.
+- Database write batch size.
+- Number of failed records allowed before stopping.
 
-Với Jackson 2 có hỗ trợ, StreamReadConstraints có thể giới hạn độ sâu và kích thước một số token. Nhưng giới hạn token không thay thế giới hạn tổng request hoặc giới hạn record của giao thức.
+With Jackson 2 versions that support it, `StreamReadConstraints` can limit depth and sizes of certain tokens. However, token limits do not replace total request limits or protocol record limits.
 
-Ví dụ cấu hình giới hạn parser:
+Example of configuring parser limits:
 
 ~~~java
 StreamReadConstraints constraints =
@@ -524,11 +524,11 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Các con số trên chỉ là ví dụ. Chọn giới hạn theo dữ liệu thực tế và phiên bản Jackson được quản lý trong dự án.
+The numbers above are examples only. Choose limits based on real data and the Jackson version managed in your project.
 
-## 13. Đọc JSONL với giới hạn kích thước dòng
+## 13. Reading JSONL with a Line Size Limit
 
-Nếu nguồn không tin cậy, BufferedReader.readLine() có thể cấp phát String rất lớn. Có thể dùng một hàm đọc dòng giới hạn số ký tự. Ví dụ sau nhận BufferedReader để dùng mark/reset khi xử lý CRLF:
+If the source is untrusted, `BufferedReader.readLine()` can allocate very large `String` objects. You can use a line-reading helper that bounds character count. The following example accepts a `BufferedReader` to use `mark`/`reset` when handling CRLF:
 
 ~~~java
 static String readBoundedLine(
@@ -572,11 +572,11 @@ static String readBoundedLine(
 }
 ~~~
 
-Hàm trả null khi đã đến EOF mà không còn ký tự nào. Một dòng cuối không có newline vẫn được trả về bình thường. CRLF được xem là một line terminator.
+The function returns `null` when EOF is reached with no remaining characters. A final line without a newline is still returned normally. CRLF is treated as a single line terminator.
 
-Khi dùng hàm này, cần kiểm tra maxChars lớn hơn 0 và chọn giới hạn phù hợp. Đây là giới hạn theo số ký tự Java, không phải số byte UTF-8. Nếu hợp đồng giới hạn theo byte, cần đếm byte ở tầng đọc byte hoặc giới hạn kích thước nguồn trước khi decode.
+When using this function, check that `maxChars` is greater than 0 and choose a suitable limit. This limit is in Java `char` count, not UTF-8 byte count. If the contract limits by bytes, count bytes at the byte-reading layer or bound source size before decoding.
 
-Có thể dùng trong importer:
+It can be used in an importer:
 
 ~~~java
 try (BufferedReader input = Files.newBufferedReader(
@@ -598,13 +598,13 @@ try (BufferedReader input = Files.newBufferedReader(
 }
 ~~~
 
-Nếu dòng vượt giới hạn, hàm ném IOException. Với một file import, thường nên dừng hoặc chuyển file sang trạng thái lỗi thay vì cố đọc phần còn lại của dòng như một record mới.
+If a line exceeds the limit, the function throws `IOException`. For an import file, you should typically stop or transition the file to an error state rather than trying to read the remainder of the line as a new record.
 
-## 14. Thiết kế writer theo đúng framing
+## 14. Designing Writers to Match Framing
 
-Producer phải ghi đúng định dạng mà consumer mong đợi.
+The producer must write the exact format the consumer expects.
 
-### 14.1. Ghi JSON array
+### 14.1. Writing a JSON Array
 
 ~~~java
 try (JsonGenerator generator = mapper.getFactory()
@@ -620,11 +620,11 @@ try (JsonGenerator generator = mapper.getFactory()
 }
 ~~~
 
-Mỗi User là một phần tử của cùng root array. Consumer đọc bằng JsonParser và không cần dựa vào dòng vật lý.
+Each `User` is an element of the same root array. The consumer reads with `JsonParser` and does not need to rely on physical lines.
 
-Nếu output stream do caller sở hữu và cần giữ mở, tắt AUTO_CLOSE_TARGET trên generator trước khi đóng nó; caller sẽ đóng stream sau.
+If the output stream is owned by the caller and must stay open, disable `AUTO_CLOSE_TARGET` on the generator before closing it; the caller will close the stream later.
 
-### 14.2. Ghi JSON Lines
+### 14.2. Writing JSON Lines
 
 ~~~java
 ObjectWriter writer = mapper.writer();
@@ -639,19 +639,19 @@ try (BufferedWriter output = Files.newBufferedWriter(
 }
 ~~~
 
-Không bật pretty printing cho mỗi event. Mỗi JSON value phải nằm gọn trên một dòng theo hợp đồng.
+Do not enable pretty printing for each event. Every JSON value must stay on a single line per the contract.
 
-### 14.3. Không trộn hai định dạng
+### 14.3. Do Not Mix Two Formats
 
-Không ghi một phần file theo JSON array rồi thêm các object JSON độc lập ở cuối. Cũng không ghi JSONL nhưng thỉnh thoảng serialize một object pretty-printed nhiều dòng.
+Do not write part of a file as a JSON array and then append independent JSON objects at the end. Nor write JSONL while occasionally serializing a multi-line pretty-printed object.
 
-Consumer chỉ có thể tách record đúng nếu producer tuân thủ một framing duy nhất đã công bố.
+Consumers can only split records properly if the producer adheres to a single declared framing.
 
-## 15. Kiểm thử ranh giới bản ghi
+## 15. Testing Record Boundaries
 
-Test nên chứng minh parser xử lý đúng từng loại framing và không cắt record theo dòng sai.
+Tests should prove the parser handles each framing type correctly and does not split records improperly by line.
 
-### 15.1. Pretty-printed JSON array vẫn là một document
+### 15.1. A Pretty-Printed JSON Array Is Still One Document
 
 ~~~java
 @Test
@@ -679,9 +679,9 @@ void readsMultilineObjectsInsideJsonArray() throws Exception {
 }
 ~~~
 
-Test này bảo vệ việc không dùng newline để chia object trong một array.
+This test guards against using newlines to split objects inside an array.
 
-### 15.2. JSON Lines parse từng dòng
+### 15.2. JSON Lines Parses Line by Line
 
 ~~~java
 @Test
@@ -710,7 +710,7 @@ void readsOneJsonValuePerLine() throws Exception {
 }
 ~~~
 
-### 15.3. Dòng có thêm root value phải bị từ chối
+### 15.3. A Line with Extra Root Values Must Be Rejected
 
 ~~~java
 @Test
@@ -724,65 +724,64 @@ void rejectsTwoJsonValuesOnOneJsonlLine() {
 }
 ~~~
 
-### 15.4. Dòng cuối không có newline vẫn được đọc
+### 15.4. A Final Line Without a Newline Is Still Read
 
-Test với StringReader hoặc file fixture không có newline ở cuối để bảo đảm record cuối không bị bỏ sót.
+Test with a `StringReader` or file fixture lacking a trailing newline to ensure the last record is not dropped.
 
-### 15.5. Test lỗi và giới hạn
+### 15.5. Testing Errors and Limits
 
-Nên bổ sung trường hợp:
+Additional cases to include:
 
-- CRLF và LF.
-- Dòng rỗng theo chính sách.
-- JSON string có escape sequence newline.
-- Một record pretty-printed nhiều dòng trong array.
-- JSONL có một dòng sai cú pháp.
-- Dòng vượt giới hạn kích thước.
-- File bị cắt giữa một record.
-- Array kết thúc thiếu dấu ngoặc.
-- Nội dung thừa sau root document.
-- Handler ném exception và parser/stream vẫn được đóng.
+- CRLF and LF.
+- Blank lines per policy.
+- JSON strings with escaped newline sequences.
+- A pretty-printed multi-line record inside an array.
+- JSONL with one syntactically invalid line.
+- Line exceeding the size limit.
+- File truncated mid-record.
+- Array ending with a missing bracket.
+- Extra content after the root document.
+- Handler throwing an exception while parser/stream still closes properly.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Parse từng dòng của JSON pretty-printed | Nhầm newline với record boundary | Dùng JsonParser theo cấu trúc JSON |
-| Cắt object theo dấu ngoặc bằng String split | Không xử lý string, escape và nesting | Dùng parser token |
-| Coi một lần InputStream.read() là một record | Network chunk không có framing | Dùng parser hoặc giao thức delimiter |
-| JSONL có object nhiều dòng | Producer vi phạm one-value-per-line | Ghi compact JSONL hoặc đổi framing |
-| Bỏ sót record cuối | Giả định file luôn có newline cuối | Xử lý dòng cuối tại EOF |
-| Bỏ qua JSON value thứ hai trên cùng dòng | Không kiểm tra trailing tokens | Bật FAIL_ON_TRAILING_TOKENS |
-| Một dòng cực lớn làm tăng RAM | readLine() không giới hạn kích thước | Bounded line reader và giới hạn upload |
-| Tiếp tục sau lỗi JSON array bằng cách tìm dấu } | Không có điểm đồng bộ an toàn | Dừng document hoặc dùng framing riêng |
-| Pretty-print JSONL | Newline trong record phá framing | Tắt INDENT_OUTPUT |
-| Gộp nhiều định dạng trong một file | Consumer không biết framing | Chọn và công bố một định dạng |
+| Parsing pretty-printed JSON line by line | Confusing newlines with record boundaries | Use `JsonParser` according to JSON structure |
+| Splitting objects by braces via `String.split` | Failing to handle strings, escaping, and nesting | Use parser tokens |
+| Treating one `InputStream.read()` as a record | Network chunks have no framing | Use a parser or delimiter protocol |
+| JSONL containing multi-line objects | Producer violates one-value-per-line | Write compact JSONL or change framing |
+| Missing the last record | Assuming files always end with a newline | Process the final line at EOF |
+| Skipping a second JSON value on the same line | Not checking trailing tokens | Enable `FAIL_ON_TRAILING_TOKENS` |
+| One huge line spikes RAM | `readLine()` has no size limit | Bounded line reader and upload limits |
+| Continuing after a JSON array error by scanning for `}` | No safe synchronization point | Stop the document or use separate framing |
+| Pretty-printing JSONL | Newlines inside records break framing | Disable `INDENT_OUTPUT` |
+| Mixing multiple formats in one file | Consumer cannot determine framing | Choose and publish one format |
 
-## 17. Quy trình lựa chọn và xử lý dữ liệu nhiều dòng
+## 17. Workflow for Choosing and Processing Multi-Line Data
 
-1. Xác định producer đang gửi JSON document, JSON array, JSONL hay sequence có delimiter.
-2. Xác định ranh giới record theo hợp đồng, không theo cách file được hiển thị trong editor.
-3. Nếu là JSON array, dùng JsonParser đọc từng phần tử.
-4. Nếu là JSONL, đọc từng dòng với giới hạn kích thước và parse từng dòng.
-5. Nếu là nhiều root value, dùng ObjectReader/MappingIterator hoặc parser theo framing đã công bố.
-6. Nếu dùng Record Separator, xử lý RS theo đặc tả trước khi parse từng JSON text.
-7. Kiểm tra trailing content, EOF và record bị cắt.
-8. Quy định xử lý blank line, malformed record, retry và quarantine.
-9. Đặt giới hạn file, record, token, số lượng và thời gian xử lý.
-10. Viết test chứng minh record nhiều dòng không bị tách sai và record một dòng không bị gộp với record kế tiếp.
+1. Determine whether the producer is sending a JSON document, JSON array, JSONL, or a delimited sequence.
+2. Identify record boundaries by the contract, not by how the file looks in an editor.
+3. If it is a JSON array, use `JsonParser` to read element by element.
+4. If it is JSONL, read line by line with a size limit and parse each line.
+5. If it is multiple root values, use `ObjectReader`/`MappingIterator` or a parser matching the published framing.
+6. If using Record Separator, handle RS per the spec before parsing each JSON text.
+7. Check trailing content, EOF, and truncated records.
+8. Define handling for blank lines, malformed records, retries, and quarantine.
+9. Set limits on file, record, token, count, and processing time.
+10. Write tests proving multi-line records are not split erroneously and single-line records are not merged with the next record.
 
-## 18. Nguyên tắc nên giữ
+## 18. Principles to Keep
 
-- Newline chỉ là ranh giới record khi định dạng cam kết điều đó, chẳng hạn JSON Lines.
-- JSON object và array có thể trải qua nhiều dòng; dùng cấu trúc token để nhận biết điểm kết thúc.
-- Network read chunk không phải record.
-- Không tự tách JSON bằng đếm dấu ngoặc hoặc String.split().
-- Dùng JsonParser cho JSON array lớn và MappingIterator cho sequence root value phù hợp.
-- Với JSONL, parse từng dòng hoàn chỉnh và kiểm tra trailing token.
-- Giới hạn kích thước dòng trước khi cấp phát String lớn.
-- Quy định rõ blank line, CRLF, dòng cuối không có newline và lỗi record.
-- Producer và consumer phải thống nhất cùng một framing.
-- Test cả pretty-printed JSON, JSONL, record lỗi và dữ liệu bị cắt.
+- Newlines are record boundaries only when the format guarantees it, such as JSON Lines.
+- JSON objects and arrays can span multiple lines; use token structure to recognize endpoints.
+- Network read chunks are not records.
+- Do not split JSON manually by counting braces or calling `String.split()`.
+- Use `JsonParser` for large JSON arrays and `MappingIterator` for appropriate root-value sequences.
+- For JSONL, parse each complete line and check trailing tokens.
+- Bound line size before allocating large `String` objects.
+- Clearly specify blank lines, CRLF, final lines without newlines, and record errors.
+- Producers and consumers must agree on the same framing.
+- Test pretty-printed JSON, JSONL, faulty records, and truncated data.
 
-Muốn xử lý dữ liệu nhiều dòng an toàn, trước hết phải xác định bản ghi được phân tách bằng cấu trúc JSON hay bằng quy ước truyền tải. JsonParser hiểu cấu trúc object/array và có thể đọc từng phần tử dù mỗi record trải qua nhiều dòng. BufferedReader.readLine() chỉ phù hợp khi producer cam kết JSON Lines, mỗi dòng là một JSON value hoàn chỉnh. Giữ ranh giới này rõ ràng giúp pipeline streaming tiết kiệm bộ nhớ mà không làm hỏng record hoặc âm thầm bỏ dữ liệu.
-
+To process multi-line data safely, you must first determine whether records are separated by JSON structure or by transport convention. `JsonParser` understands object/array structure and can read element by element even when each record spans multiple lines. `BufferedReader.readLine()` is only appropriate when the producer guarantees JSON Lines, with one complete JSON value per line. Keeping this boundary clear enables streaming pipelines to save memory without corrupting records or silently dropping data.

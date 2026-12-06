@@ -1,105 +1,105 @@
-# Vai trò nhãn SELinux khi chia sẻ thư mục host trên hệ thống có bật SELinux
+# Role of SELinux Labels When Sharing Host Directories on SELinux-Enabled Systems
 
-Trong chương **Lưu trữ dữ liệu với volume, bind mount và tmpfs**, bài học này giải thích vì sao container có thể gặp lỗi `Permission denied` khi bind mount một thư mục host trên máy Linux đang bật SELinux, dù quyền Unix và owner của file trông có vẻ đúng. Trọng tâm là nhãn bảo mật SELinux, cách Docker gắn nhãn cho thư mục được chia sẻ và ý nghĩa của hai tùy chọn `:z` và `:Z`.
+In the chapter **Data Storage with Volumes, Bind Mounts, and tmpfs**, this lesson explains why a container can encounter `Permission denied` errors when bind mounting a host directory on a Linux machine with SELinux enabled, even when Unix permissions and file ownership appear correct. The focus is on SELinux security labels, how Docker labels shared directories, and the meaning of the `:z` and `:Z` options.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Khi sử dụng volume và bind mount, ngoài quyền truy cập filesystem thông thường, người vận hành cần hiểu cơ chế kiểm soát truy cập bắt buộc của host. SELinux label giúp giới hạn dữ liệu mà tiến trình container có thể truy cập, kể cả khi tiến trình chạy với UID 0 bên trong container.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, as well as how containers differ from virtual machines. When using volumes and bind mounts, beyond regular filesystem access permissions, operators must understand the host's mandatory access control mechanisms. SELinux labels help restrict which data container processes can access, even when a process runs with UID 0 inside the container.
 
-## 1. Vì sao bind mount có thể bị SELinux từ chối?
+## 1. Why can a bind mount be denied by SELinux?
 
-Bind mount gắn một đường dẫn cụ thể trên host vào một đường dẫn trong container. Container nhìn thấy nội dung của đường dẫn host tại mount point, nhưng tiến trình trong container vẫn chịu các chính sách bảo mật của kernel host.
+A bind mount attaches a specific path on the host to a path inside the container. The container sees the contents of the host path at the mount point, yet processes inside the container remain subject to the host kernel's security policies.
 
-Trên hệ thống bật SELinux ở chế độ enforcing, quyền truy cập được kiểm tra theo hai lớp chính:
+On a system with SELinux in enforcing mode, access is checked in two primary layers:
 
-- **DAC (Discretionary Access Control):** quyền Unix như owner, group, mode bits, ACL và danh tính UID/GID của tiến trình.
-- **MAC (Mandatory Access Control):** chính sách SELinux dựa trên security context, type enforcement và các ràng buộc khác.
+- **DAC (Discretionary Access Control):** Unix permissions such as owner, group, mode bits, ACLs, and the process's UID/GID identity.
+- **MAC (Mandatory Access Control):** SELinux policies based on security contexts, type enforcement, and other constraints.
 
-Vì vậy, một lệnh `chmod` hoặc `chown` có thể làm cho DAC cho phép truy cập nhưng SELinux vẫn từ chối. Root bên trong container cũng không tự động vượt qua SELinux policy của host.
+Therefore, a `chmod` or `chown` command may make DAC allow access, yet SELinux still denies it. Root inside the container does not automatically bypass the host's SELinux policy either.
 
-Ví dụ, thư mục `/srv/orders-data` có quyền `755` và file thuộc sở hữu root. Container chạy tiến trình với UID 0 nhưng vẫn không đọc được file. Nguyên nhân có thể là file đang mang SELinux type dành cho nội dung host, trong khi tiến trình container chỉ được phép truy cập những type được policy container cho phép.
+For example, the `/srv/orders-data` directory has `755` permissions and files are owned by root. The container runs a process with UID `0`, yet still cannot read the files. The cause may be that the files carry an SELinux type intended for host content, whereas the container process is only permitted to access types allowed by container policy.
 
 ```mermaid
 flowchart TD
-    P[Tiến trình trong container yêu cầu đọc file]
-    DAC[Kiểm tra DAC<br/>UID/GID, mode, ACL]
-    MAC[Kiểm tra SELinux MAC<br/>process context và file context]
-    ALLOW[Cho phép truy cập]
-    DENY[Từ chối truy cập<br/>Permission denied / AVC]
+    P[Process in container requests file read]
+    DAC[Check DAC<br/>UID/GID, mode, ACL]
+    MAC[Check SELinux MAC<br/>process context and file context]
+    ALLOW[Allow access]
+    DENY[Deny access<br/>Permission denied / AVC]
     P --> DAC
-    DAC -->|DAC cho phép| MAC
-    DAC -->|DAC từ chối| DENY
-    MAC -->|Policy cho phép| ALLOW
-    MAC -->|Policy từ chối| DENY
+    DAC -->|DAC allows| MAC
+    DAC -->|DAC denies| DENY
+    MAC -->|Policy allows| ALLOW
+    MAC -->|Policy denies| DENY
 ```
 
-Để container đọc/ghi bind mount được, cả quyền DAC và chính sách SELinux đều phải cho phép thao tác đó. Nhãn SELinux không thay thế quyền Unix; hai cơ chế cùng được áp dụng.
+For a container to read/write a bind mount, both DAC permissions and SELinux policy must permit that operation. SELinux labels do not replace Unix permissions; both mechanisms are enforced together.
 
-## 2. SELinux security context gồm những gì?
+## 2. What does an SELinux security context consist of?
 
-SELinux gắn security context cho tiến trình và đối tượng như file, thư mục, socket. Dạng hiển thị thường có bốn thành phần:
+SELinux assigns a security context to processes and objects such as files, directories, and sockets. The display format typically has four components:
 
 ```text
 user:role:type:level
 ```
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ```text
 system_u:object_r:container_file_t:s0
 system_u:system_r:container_t:s0:c123,c456
 ```
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `user` | SELinux user gắn với đối tượng |
-| `role` | Role trong mô hình SELinux |
-| `type` | Type được dùng trong quy tắc type enforcement |
-| `level` | MLS/MCS level hoặc sensitivity và category |
+| `user` | SELinux user attached to the object |
+| `role` | Role in the SELinux model |
+| `type` | Type used in type enforcement rules |
+| `level` | MLS/MCS level or sensitivity and category |
 
-Trong môi trường container phổ biến, một tiến trình có thể chạy với type `container_t`. File được chuẩn bị để container truy cập thường có type `container_file_t`. Tên type cụ thể và chính sách có thể phụ thuộc bản phân phối Linux và gói policy container đã cài.
+In common container environments, a process may run with type `container_t`. Files prepared for container access typically have type `container_file_t`. Exact type names and policies depend on the Linux distribution and installed container policy packages.
 
 ### 2.1. Type enforcement
 
-SELinux policy quyết định type của tiến trình nào được phép thực hiện hành động nào trên type của đối tượng. Một tiến trình container mang type `container_t` không được mặc định truy cập mọi file trên host. Policy có thể cho phép nó đọc hoặc ghi file mang type phù hợp, chẳng hạn `container_file_t`, đồng thời từ chối các type nhạy cảm khác.
+SELinux policy decides which process type is allowed to perform which action on which object type. A container process carrying type `container_t` is not allowed by default to access every file on the host. Policy may allow it to read or write files carrying an appropriate type, such as `container_file_t`, while denying other sensitive types.
 
-Đây là lớp cô lập bổ sung: dù container có quyền Unix rộng, SELinux vẫn có thể ngăn tiến trình đọc file host không được cấp quyền theo policy.
+This is an additional isolation layer: even if a container has broad Unix permissions, SELinux can still prevent the process from reading host files not authorized by policy.
 
-### 2.2. MCS category và cô lập giữa các container
+### 2.2. MCS categories and isolation between containers
 
-Docker trên host có SELinux thường kết hợp type enforcement với MCS (Multi-Category Security) để cô lập container với nhau. Process label có thể chứa các category riêng, ví dụ `s0:c123,c456`. Mount label tương ứng có thể được đặt để chỉ container được gán category đó truy cập dữ liệu riêng.
+Docker on SELinux-enabled hosts commonly combines type enforcement with MCS (Multi-Category Security) to isolate containers from one another. Process labels can contain distinct categories, such as `s0:c123,c456`. Corresponding mount labels can be set so that only the container assigned that category can access its dedicated data.
 
-MCS giúp hạn chế trường hợp một container truy cập dữ liệu mà container khác đang sử dụng. Hai container cùng chạy bằng UID 0 vẫn có thể bị SELinux phân biệt dựa trên category.
+MCS helps restrict cases where one container accesses data used by another container. Two containers both running as UID `0` can still be separated by SELinux based on categories.
 
-## 3. Nhãn SELinux của thư mục host khi bind mount
+## 3. SELinux labels of host directories when bind mounting
 
-Một thư mục trên host có thể đang mang type như `default_t`, `var_t`, `home_root_t` hoặc type khác theo chính sách của hệ thống. Các type này không nhất thiết được policy cho phép tiến trình container truy cập.
+A directory on the host may carry types such as `default_t`, `var_t`, `home_root_t`, or another type per system policy. These types are not necessarily permitted for container process access by policy.
 
-Kiểm tra nhãn của thư mục:
+Inspect the directory's label:
 
 ```bash
 ls -Zd /srv/orders-data
 ls -Z /srv/orders-data
 ```
 
-`-Z` hiển thị SELinux context; `-d` yêu cầu `ls` hiển thị chính thư mục thay vì liệt kê nội dung. Ví dụ output có thể giống:
+`-Z` displays the SELinux context; `-d` tells `ls` to display the directory itself rather than listing its contents. Sample output may look like:
 
 ```text
 system_u:object_r:var_t:s0 /srv/orders-data
 ```
 
-Đây chỉ là ví dụ minh họa; context thực tế phụ thuộc hệ thống. Nếu container process không được phép truy cập type `var_t`, thao tác đọc/ghi có thể bị từ chối dù mode bits cho phép.
+This is only an illustrative example; actual contexts depend on the system. If the container process is not permitted to access type `var_t`, read/write operations may be denied even if mode bits allow them.
 
-Docker cung cấp hai tùy chọn relabel thường dùng trong cú pháp bind mount ngắn:
+Docker provides two common relabel options in the short bind mount syntax:
 
-- `:z`: gắn nhãn theo chế độ **shared**, dành cho dữ liệu có thể được nhiều container cùng truy cập.
-- `:Z`: gắn nhãn theo chế độ **private/unshared**, dành cho dữ liệu riêng của một container.
+- `:z`: labels in **shared** mode, for data that can be accessed concurrently by multiple containers.
+- `:Z`: labels in **private/unshared** mode, for data dedicated to a single container.
 
-Hai tùy chọn này yêu cầu Docker Engine và SELinux policy trên host hỗ trợ relabel. Docker thay đổi SELinux label trên nội dung đường dẫn host để phù hợp với cách container sử dụng mount.
+Both options require Docker Engine and the SELinux policy on the host to support relabeling. Docker changes the SELinux label on the host path's contents to match how the container uses the mount.
 
-## 4. Tùy chọn :z — chia sẻ thư mục cho nhiều container
+## 4. The :z option — sharing a directory across multiple containers
 
-Chữ `z` viết thường biểu thị chế độ shared. Docker relabel đường dẫn để nhiều container phù hợp policy có thể cùng truy cập dữ liệu đó.
+Lowercase `z` denotes shared mode. Docker relabels the path so multiple policy-compliant containers can access that data together.
 
-Ví dụ hai container web và worker cùng đọc thư mục asset:
+Example where a web container and a worker container both read an assets directory:
 
 ```bash
 docker run -d \
@@ -113,21 +113,21 @@ docker run -d \
   alpine:3.21 sleep infinity
 ```
 
-Trong ví dụ:
+In this example:
 
-- `/srv/shared-assets` là thư mục trên host.
-- Container `web` nhìn thấy thư mục tại `/usr/share/nginx/html`.
-- Container `asset-checker` nhìn thấy cùng nội dung tại `/data`.
-- `ro` giới hạn mount ở chế độ chỉ đọc.
-- `z` cho biết nội dung được chia sẻ giữa nhiều container theo SELinux policy.
+- `/srv/shared-assets` is the directory on the host.
+- Container `web` sees the directory at `/usr/share/nginx/html`.
+- Container `asset-checker` sees the same contents at `/data`.
+- `ro` restricts the mount to read-only mode.
+- `z` indicates the content is shared among multiple containers under SELinux policy.
 
-`z` không có nghĩa là dữ liệu được mở cho mọi tiến trình trên host hoặc mọi container bất kỳ. DAC, SELinux type enforcement, MCS policy và cấu hình mount vẫn được áp dụng. Chỉ những tiến trình có context phù hợp mới được phép truy cập.
+`z` does not mean the data is opened to every process on the host or any arbitrary container. DAC, SELinux type enforcement, MCS policy, and mount configuration still apply. Only processes with compatible contexts are allowed access.
 
-## 5. Tùy chọn :Z — thư mục riêng cho một container
+## 5. The :Z option — a private directory for a single container
 
-Chữ `Z` viết hoa biểu thị chế độ private/unshared. Docker đặt nhãn riêng cho mount để container được gán MCS category tương ứng có thể truy cập dữ liệu.
+Uppercase `Z` denotes private/unshared mode. Docker sets a dedicated label on the mount so the container assigned the matching MCS category can access the data.
 
-Ví dụ container xử lý dữ liệu riêng:
+Example container processing private data:
 
 ```bash
 docker run -d \
@@ -136,13 +136,13 @@ docker run -d \
   example/orders-worker:1.0
 ```
 
-Trong ví dụ, `/srv/orders-private` được relabel theo chế độ riêng cho container `orders-worker`. Đây là lựa chọn phù hợp khi dữ liệu không cần được chia sẻ với container khác.
+In this example, `/srv/orders-private` is relabeled in private mode for the `orders-worker` container. This is the right choice when the data does not need to be shared with other containers.
 
-### 5.1. Không dùng :Z cho thư mục cần chia sẻ
+### 5.1. Do not use :Z for directories that need sharing
 
-Nếu hai container cùng mount một thư mục bằng `:Z`, lần relabel của container sau có thể thay MCS category của thư mục. Container đầu tiên khi đó có thể không còn quyền truy cập.
+If two containers both mount the same directory with `:Z`, the second container's relabeling may change the directory's MCS category. The first container may then lose access.
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```bash
 docker run -d --name app-a \
@@ -152,27 +152,27 @@ docker run -d --name app-b \
   -v /srv/shared:/data:Z example/app-b:1.0
 ```
 
-Nếu cả hai container cần dùng chung dữ liệu, hãy cân nhắc `:z` và kiểm tra quyền truy cập theo policy. Nếu mỗi container cần dữ liệu riêng, tạo thư mục riêng và dùng `:Z` cho từng thư mục.
+If both containers need to share data, consider `:z` and verify access permissions under policy. If each container needs isolated data, create separate directories and use `:Z` for each directory.
 
-### 5.2. Phân biệt shared và private
+### 5.2. Distinguishing shared and private
 
-| Tình huống | Tùy chọn thường phù hợp |
+| Scenario | Typically Suitable Option |
 |---|---|
-| Một container dùng thư mục dữ liệu riêng | `:Z` |
-| Nhiều container cùng truy cập một thư mục | `:z` |
-| Một container chỉ đọc cấu hình riêng | `:ro,Z` |
-| Nhiều container cùng đọc thư mục cấu hình | `:ro,z` |
+| One container uses a private data directory | `:Z` |
+| Multiple containers access the same directory | `:z` |
+| One container reads private configuration only | `:ro,Z` |
+| Multiple containers read a shared configuration directory | `:ro,z` |
 
-Các ví dụ trên giả định host có SELinux enforcing và Docker Engine hỗ trợ SELinux relabel. Hãy xác nhận đúng phạm vi chia sẻ trước khi chạy vì relabel tác động trực tiếp đến label trên host.
+The examples above assume the host has SELinux enforcing and Docker Engine supports SELinux relabeling. Confirm the exact sharing scope before running because relabeling directly modifies labels on the host.
 
-## 6. Kết hợp SELinux label với quyền read-only
+## 6. Combining SELinux labels with read-only permissions
 
-SELinux relabel và chế độ read-only giải quyết hai vấn đề khác nhau:
+SELinux relabeling and read-only mode solve two different problems:
 
-- `:z` hoặc `:Z` thay đổi SELinux label để policy có thể cho phép container truy cập.
-- `:ro` giới hạn mount ở chế độ chỉ đọc, ngăn container ghi qua mount đó.
+- `:z` or `:Z` changes the SELinux label so policy can allow the container to access it.
+- `:ro` restricts the mount to read-only mode, preventing the container from writing through that mount.
 
-Ví dụ gắn thư mục cấu hình riêng ở chế độ chỉ đọc:
+Example attaching a private configuration directory in read-only mode:
 
 ```bash
 docker run -d \
@@ -181,29 +181,29 @@ docker run -d \
   example/app:1.0
 ```
 
-Container được phép đọc theo SELinux label phù hợp, nhưng mount không cho phép ghi vào thư mục đó. Nếu ứng dụng cần ghi dữ liệu, hãy dùng một volume hoặc bind mount riêng cho dữ liệu ghi thay vì chuyển toàn bộ cấu hình sang read-write.
+The container is permitted to read according to the matching SELinux label, yet the mount disallows writes to that directory. If the application needs to write data, use a separate volume or bind mount for writable data instead of switching the entire configuration to read-write.
 
-Read-only mount không ngăn ứng dụng ghi vào những đường dẫn khác trong container. Tương tự, relabel không tự cấp quyền DAC; owner, group, mode và ACL vẫn cần phù hợp với UID/GID của tiến trình.
+A read-only mount does not prevent the application from writing to other paths inside the container. Similarly, relabeling does not automatically grant DAC permissions; owner, group, mode, and ACLs still must match the process UID/GID.
 
-## 7. Cách Docker relabel đường dẫn host
+## 7. How Docker relabels host paths
 
-Khi dùng `:z` hoặc `:Z` trong bind mount, Docker thực hiện thao tác relabel trên nội dung đường dẫn nguồn để phù hợp chế độ chia sẻ được yêu cầu. Đây là thay đổi trên filesystem host, không chỉ là metadata tạm bên trong container.
+When using `:z` or `:Z` in a bind mount, Docker performs a relabel operation on the contents of the source path to match the requested sharing mode. This is a change on the host filesystem, not merely temporary metadata inside the container.
 
-Các hệ quả cần hiểu:
+Consequences to understand:
 
-- Label của file và thư mục host có thể thay đổi sau khi container được tạo.
-- Việc relabel thường áp dụng đệ quy cho nội dung trong thư mục mount.
-- Dịch vụ host khác đang truy cập cùng file có thể bị ảnh hưởng nếu policy của chúng yêu cầu label cũ.
-- `:Z` có thể thay MCS category của thư mục khi container khác được tạo với cùng đường dẫn.
-- Xóa container không đồng nghĩa Docker tự khôi phục label ban đầu của host.
+- Labels of host files and directories can change after the container is created.
+- Relabeling typically applies recursively to contents inside the mounted directory.
+- Other host services accessing the same files may be affected if their policies expect the old label.
+- `:Z` can change the directory's MCS category when another container is created with the same path.
+- Removing the container does not mean Docker automatically restores the host's original labels.
 
-Vì vậy, chỉ relabel thư mục dữ liệu được dành riêng cho ứng dụng. Không gắn `:z` hoặc `:Z` lên những đường dẫn rộng hoặc nhạy cảm như `/`, `/etc`, `/var`, `/home` hay thư mục chứa dữ liệu hệ thống dùng chung. Hãy tạo một thư mục con chuyên biệt, ví dụ `/srv/orders-data`, và xác định rõ container nào cần truy cập.
+Therefore, only relabel data directories dedicated to the application. Do not attach `:z` or `:Z` to broad or sensitive paths such as `/`, `/etc`, `/var`, `/home`, or directories containing shared system data. Create a dedicated subdirectory, such as `/srv/orders-data`, and clearly identify which containers need access.
 
-## 8. Cú pháp Docker và Docker Compose
+## 8. Docker and Docker Compose syntax
 
 ### 8.1. Docker CLI
 
-Tùy chọn `z` và `Z` thường được truyền qua cú pháp `-v`/`--volume`:
+The `z` and `Z` options are typically passed via the `-v`/`--volume` syntax:
 
 ```bash
 docker run -d \
@@ -212,11 +212,11 @@ docker run -d \
   example/orders-api:1.0
 ```
 
-Với bind mount dùng cú pháp `--mount`, Docker CLI có các trường đặt tên như `type`, `src` và `dst`, nhưng cú pháp relabel `z`/`Z` được tài liệu hóa qua dạng `-v`. Khi cần SELinux relabel, dùng cú pháp được Docker Engine đang triển khai hỗ trợ và kiểm tra tài liệu đúng phiên bản.
+For bind mounts using `--mount` syntax, the Docker CLI has named fields like `type`, `src`, and `dst`, while `z`/`Z` relabel syntax is documented through the `-v` form. When SELinux relabeling is required, use syntax supported by the deployed Docker Engine and verify the exact version's documentation.
 
 ### 8.2. Docker Compose
 
-Compose short syntax có thể truyền các tùy chọn mount sau dấu `:`:
+Compose short syntax can pass mount options after the `:` separator:
 
 ```yaml
 services:
@@ -227,37 +227,37 @@ services:
       - /srv/shared-config:/etc/orders:ro,z
 ```
 
-Trong ví dụ:
+In this example:
 
-- `/srv/orders-data` được gắn riêng cho service `api` bằng `Z`.
-- `/srv/shared-config` được gắn chỉ đọc và đánh dấu shared bằng `ro,z`.
+- `/srv/orders-data` is attached privately for the `api` service using `Z`.
+- `/srv/shared-config` is attached read-only and marked shared using `ro,z`.
 
-Trước khi dùng cùng một host path cho nhiều service, cần quyết định nó là dữ liệu riêng hay dữ liệu chia sẻ. Không nên dùng `Z` cho một thư mục được nhiều container cùng truy cập.
+Before using the same host path across multiple services, decide whether it is private or shared data. Do not use `Z` on a directory accessed concurrently by multiple containers.
 
-### 8.3. Named volume và bind mount
+### 8.3. Named volumes and bind mounts
 
-Chủ đề `:z`/`:Z` thường xuất hiện khi bind mount đường dẫn host cần Docker relabel. Named volume do Docker quản lý có vòng đời và vị trí khác bind mount; Docker có thể quản lý nhãn volume theo cơ chế riêng của engine và policy. Không nên áp dụng máy móc cú pháp relabel của bind mount cho mọi loại storage. Hãy xác định loại mount và kiểm tra hành vi của Docker Engine cụ thể.
+The `:z`/`:Z` topic commonly arises when bind mounting host paths that require Docker relabeling. Docker-managed named volumes have a different lifecycle and location than bind mounts; Docker may manage volume labels via the engine's and policy's own mechanisms. Do not mechanically apply bind mount relabel syntax to every storage type. Identify the mount type and verify the behavior of the specific Docker Engine.
 
-## 9. Kiểm tra SELinux trước và sau khi mount
+## 9. Checking SELinux before and after mounting
 
-### 9.1. Xác định chế độ SELinux
+### 9.1. Identifying SELinux mode
 
 ```bash
 getenforce
 sestatus
 ```
 
-Các trạng thái thường gặp:
+Common states:
 
-| Trạng thái | Hành vi |
+| State | Behavior |
 |---|---|
-| `Enforcing` | Policy được thực thi; truy cập vi phạm bị từ chối và thường có audit record |
-| `Permissive` | Policy được đánh giá và ghi nhận vi phạm nhưng không chặn thao tác |
-| `Disabled` | SELinux không thực thi policy |
+| `Enforcing` | Policy is enforced; violating accesses are denied and typically generate audit records |
+| `Permissive` | Policy is evaluated and violations are logged, but operations are not blocked |
+| `Disabled` | SELinux does not enforce policy |
 
-Nếu host đang `Disabled`, lỗi truy cập không đến từ SELinux enforcement. Nếu `Permissive`, log AVC vẫn có thể giúp phát hiện policy mismatch dù thao tác chưa bị chặn.
+If the host is `Disabled`, access errors do not stem from SELinux enforcement. If `Permissive`, AVC logs can still help uncover policy mismatches even though operations are not blocked yet.
 
-### 9.2. Xem label của thư mục và tiến trình
+### 9.2. Viewing directory and process labels
 
 ```bash
 ls -Zd /srv/orders-data
@@ -265,9 +265,9 @@ ls -Z /srv/orders-data
 ps -eZ | grep container
 ```
 
-`ls -Z` hiển thị context của file/thư mục. `ps -eZ` hiển thị context của tiến trình; khi container đang chạy, có thể kiểm tra process label và so sánh với mount label.
+`ls -Z` displays file/directory contexts. `ps -eZ` displays process contexts; while a container is running, you can inspect its process label and compare it with the mount label.
 
-Docker inspect cũng cung cấp thông tin label và mount:
+Docker inspect also provides label and mount details:
 
 ```bash
 docker inspect orders-api \
@@ -277,45 +277,45 @@ docker inspect orders-api \
   --format '{{json .Mounts}}'
 ```
 
-Các trường có thể trống hoặc khác nhau theo cấu hình và phiên bản engine. Hãy dùng chúng cùng `ls -Z` và audit log, không chỉ dựa vào một giá trị đơn lẻ.
+Fields may be empty or vary by configuration and engine version. Use them alongside `ls -Z` and audit logs rather than relying on a single value alone.
 
-### 9.3. Kiểm tra AVC denial
+### 9.3. Checking AVC denials
 
-Trên host có auditd và quyền quản trị phù hợp:
+On a host with `auditd` and appropriate administrative privileges:
 
 ```bash
 sudo ausearch -m AVC -ts recent
 ```
 
-Có thể lọc theo thời gian, process hoặc đường dẫn để tìm sự kiện liên quan. Một số hệ thống hỗ trợ `sealert` để giải thích audit event:
+You can filter by time, process, or path to find relevant events. Some systems support `sealert` to explain audit events:
 
 ```bash
 sudo sealert -a /var/log/audit/audit.log
 ```
 
-AVC denial cho biết SELinux đã từ chối một thao tác cụ thể, thường kèm source context, target context, class và permission. Đọc các trường này để xác định đúng file, tiến trình và hành động bị từ chối.
+An AVC denial indicates that SELinux denied a specific operation, typically including source context, target context, class, and permission. Read these fields to pinpoint the exact file, process, and denied action.
 
-## 10. Quy trình xử lý lỗi Permission denied
+## 10. Troubleshooting Permission denied errors
 
-Khi container không đọc hoặc ghi được bind mount trên host có SELinux, thực hiện theo trình tự:
+When a container cannot read or write a bind mount on an SELinux host, proceed in order:
 
-1. **Xác nhận đúng đường dẫn:** kiểm tra source trên host và destination trong container.
-2. **Kiểm tra container mount:** dùng `docker inspect` để xác nhận source, destination, chế độ RW và container thực sự dùng mount đó.
-3. **Kiểm tra DAC:** xem owner, group, mode và ACL bằng `ls -l`, `stat` hoặc `getfacl`.
-4. **Kiểm tra SELinux mode:** dùng `getenforce` để xác định enforcing, permissive hay disabled.
-5. **Kiểm tra file label:** dùng `ls -Zd` và `ls -Z` trên thư mục/file host.
-6. **Kiểm tra process label:** xem `docker inspect` và `ps -eZ`.
-7. **Đọc audit log:** tìm AVC denial tại thời điểm tái hiện lỗi.
-8. **Chọn chế độ chia sẻ:** dùng `:Z` cho dữ liệu riêng một container hoặc `:z` nếu nhiều container cần chia sẻ.
-9. **Kiểm tra lại DAC và ứng dụng:** xác minh user trong container có quyền cần thiết và ứng dụng không gặp lỗi khác.
+1. **Confirm exact paths:** verify the source on the host and destination inside the container.
+2. **Inspect container mounts:** use `docker inspect` to confirm source, destination, RW mode, and that the container actually uses that mount.
+3. **Check DAC:** check owner, group, mode, and ACLs using `ls -l`, `stat`, or `getfacl`.
+4. **Check SELinux mode:** use `getenforce` to see whether it is enforcing, permissive, or disabled.
+5. **Check file labels:** use `ls -Zd` and `ls -Z` on the host directory/files.
+6. **Check process labels:** inspect `docker inspect` and `ps -eZ`.
+7. **Read audit logs:** look for AVC denials at the time the error is reproduced.
+8. **Choose sharing mode:** use `:Z` for single-container private data or `:z` if multiple containers need to share.
+9. **Recheck DAC and application:** verify the container user has required permissions and the application encounters no other errors.
 
-Không nên giải quyết mọi lỗi bằng cách tắt SELinux hoặc gắn nhãn rộng toàn bộ filesystem. Trước tiên cần xác định chính xác source path, process context, file context và thao tác bị từ chối.
+Do not solve every error by disabling SELinux or broadly relabeling the entire filesystem. First pinpoint the exact source path, process context, file context, and denied operation.
 
-## 11. Ví dụ thực hành: một thư mục riêng và một thư mục chia sẻ
+## 11. Hands-on example: one private directory and one shared directory
 
-Các ví dụ dưới đây dành cho Linux host đã cài Docker Engine với SELinux policy container. Thực hiện trên thư mục lab riêng, không dùng thư mục dữ liệu production.
+The examples below are for a Linux host running Docker Engine with container SELinux policy installed. Perform them on dedicated lab directories, not production data directories.
 
-### 11.1. Chuẩn bị thư mục riêng
+### 11.1. Prepare dedicated directories
 
 ```bash
 sudo mkdir -p /srv/selinux-lab/private
@@ -324,7 +324,7 @@ echo 'private data' | sudo tee /srv/selinux-lab/private/message.txt
 echo 'shared data' | sudo tee /srv/selinux-lab/shared/message.txt
 ```
 
-### 11.2. Gắn thư mục riêng bằng :Z
+### 11.2. Mount the private directory with :Z
 
 ```bash
 docker run --rm \
@@ -333,13 +333,13 @@ docker run --rm \
   alpine:3.21 cat /data/message.txt
 ```
 
-Docker relabel thư mục private theo chế độ riêng cho container. `ro` chỉ cho phép đọc qua mount. Có thể kiểm tra label trên host sau khi chạy:
+Docker relabels the `private` directory in private mode for the container. `ro` only permits reading through the mount. You can inspect the label on the host after running:
 
 ```bash
 ls -Zd /srv/selinux-lab/private
 ```
 
-### 11.3. Hai container cùng đọc thư mục shared bằng :z
+### 11.3. Two containers reading the shared directory with :z
 
 ```bash
 docker run --rm \
@@ -353,80 +353,80 @@ docker run --rm \
   alpine:3.21 cat /data/message.txt
 ```
 
-`z` đánh dấu nội dung là shared cho các container phù hợp policy. Cả hai container có thể đọc cùng file mà không thay MCS label riêng theo từng container như chế độ `:Z`.
+`z` marks the contents as shared for policy-compliant containers. Both containers can read the same file without altering per-container private MCS labels as `:Z` does.
 
-### 11.4. Quan sát và dọn dẹp
+### 11.4. Observe and clean up
 
 ```bash
 ls -Zd /srv/selinux-lab/private /srv/selinux-lab/shared
 ```
 
-Sau khi hoàn tất, xóa dữ liệu lab nếu không cần giữ:
+When finished, remove the lab data if it does not need to be kept:
 
 ```bash
 sudo rm -rf /srv/selinux-lab
 ```
 
-Việc xóa thư mục lab không tự khôi phục label của thư mục khác. Trong thực tế, nếu cần khôi phục nhãn mặc định của một đường dẫn đã relabel, hãy dùng quy trình quản trị SELinux phù hợp cho đúng đường dẫn và policy của host.
+Removing the lab directory does not restore labels on other directories. In practice, if you need to restore default labels on a path that was relabeled, use an appropriate SELinux administrative procedure for that exact path and host policy.
 
-## 12. Khôi phục hoặc thiết lập label lâu dài
+## 12. Restoring or establishing long-term labels
 
-Docker relabel có thể thay đổi label host và thay đổi đó có thể còn sau khi container dừng hoặc bị xóa. Vì vậy, cần biết cách kiểm tra và khôi phục label theo chính sách của host.
+Docker relabeling can alter host labels, and those changes can remain after the container stops or is removed. Therefore, you need to know how to inspect and restore labels according to host policy.
 
-### 12.1. Khôi phục context mặc định
+### 12.1. Restoring default contexts
 
-`restorecon` đặt lại SELinux context theo file-context policy hiện hành:
+`restorecon` resets SELinux contexts according to the current file-context policy:
 
 ```bash
 sudo restorecon -Rv /srv/orders-data
 ```
 
-Lệnh này có thể đưa thư mục về label mặc định của policy, label đó có thể không còn phù hợp cho container. Sau khi restorecon, nếu container cần truy cập lại, phải thiết lập label hoặc chính sách mount phù hợp và kiểm tra bằng `ls -Z`.
+This command can return the directory to the policy's default label, which might no longer be suitable for containers. After running `restorecon`, if containers need access again, establish the appropriate label or mount policy and verify with `ls -Z`.
 
-### 12.2. Quy tắc file-context lâu dài
+### 12.2. Persistent file-context rules
 
-Trên hệ thống quản lý bằng SELinux policy, quản trị viên có thể định nghĩa file-context rule cho một thư mục ứng dụng bằng `semanage fcontext`, sau đó áp dụng bằng `restorecon`. Ví dụ minh họa cho một thư mục dữ liệu container dùng chung:
+On systems managed with SELinux policy, administrators can define a file-context rule for an application directory using `semanage fcontext`, then apply it with `restorecon`. Illustrative example for a shared container data directory:
 
 ```bash
 sudo semanage fcontext -a -t container_file_t '/srv/orders-data(/.*)?'
 sudo restorecon -Rv /srv/orders-data
 ```
 
-Quy tắc này gán type `container_file_t` cho đường dẫn theo policy đã khai báo. Nó phù hợp với tình huống cần quản lý label lâu dài theo chính sách host, nhưng không tự tạo MCS category riêng như `:Z`. Với private MCS labeling, hãy dùng cơ chế relabel do runtime hỗ trợ hoặc chính sách SELinux được quản trị viên thiết kế cụ thể.
+This rule assigns type `container_file_t` to the path per the declared policy. It works well when long-term label management under host policy is needed, though it does not automatically create a private MCS category like `:Z`. For private MCS labeling, use a runtime-supported relabel mechanism or an SELinux policy specifically designed by administrators.
 
-Không nên dùng `chcon` như cách quản lý lâu dài duy nhất. `chcon` thay đổi context trực tiếp nhưng thay đổi có thể bị `restorecon` ghi đè khi hệ thống áp dụng lại file-context policy. `semanage fcontext` kết hợp `restorecon` là cách quản lý rule bền vững hơn trên các bản phân phối hỗ trợ công cụ này.
+Do not use `chcon` as the sole long-term management method. `chcon` changes contexts directly, but changes can be overwritten by `restorecon` when the system reapplies file-context policies. `semanage fcontext` combined with `restorecon` is a more durable way to manage rules on distributions supporting these tools.
 
-### 12.3. Không tắt SELinux để né lỗi
+### 12.3. Do not disable SELinux to bypass errors
 
-Tắt SELinux hoặc chạy container với tùy chọn vô hiệu hóa label separation có thể làm mất lớp bảo vệ mà host đang dựa vào. Chỉ quản trị viên có thẩm quyền mới nên thay đổi chính sách bảo mật, và thay đổi phải dựa trên phân tích AVC cùng yêu cầu triển khai. Với lỗi bind mount thông thường, hãy sửa label đúng phạm vi và giữ SELinux enforcing.
+Disabling SELinux or running containers with options that disable label separation can remove a protection layer the host relies on. Only authorized administrators should modify security policies, and changes must be based on AVC analysis and deployment requirements. For typical bind mount errors, fix the label within the proper scope and keep SELinux enforcing.
 
-## 13. Các lỗi thường gặp và cách xử lý
+## 13. Common errors and resolutions
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Container báo `Permission denied` dù file có mode `755` | SELinux type hoặc MCS label không cho phép truy cập | Kiểm tra `getenforce`, `ls -Z`, process label và AVC; chọn `:z`/`:Z` phù hợp |
-| Container đầu tiên mất quyền sau khi chạy container thứ hai | Cùng thư mục bị relabel bằng `:Z` cho container thứ hai | Dùng `:z` nếu cần chia sẻ hoặc tách thư mục riêng cho từng container |
-| Host service khác không truy cập được thư mục sau relabel | Label host đã chuyển sang type/category dành cho container | Đánh giá tác động, khôi phục hoặc định nghĩa file-context policy phù hợp |
-| `:Z` không giải quyết được lỗi | Sai đường dẫn, DAC từ chối, SELinux policy chưa cài/hỗ trợ hoặc AVC khác | Kiểm tra mount thực tế, UID/GID, mode, audit log và Docker SELinux support |
-| `restorecon` làm container lại bị từ chối | Label mặc định được khôi phục không phải label container cần | Thiết lập policy file-context phù hợp hoặc dùng relabel runtime đúng mục đích |
-| Container chỉ cần đọc nhưng vẫn ghi được | Mount chưa đặt `ro` | Thêm `:ro` bên cạnh `z` hoặc `Z` |
-| Thư mục chia sẻ quá rộng | Relabel cả cây thư mục có dữ liệu host không liên quan | Tạo thư mục con chuyên biệt và chỉ mount/relabel đúng thư mục đó |
-| Root trong container vẫn bị từ chối | SELinux MAC độc lập với UID 0 trong container | Kiểm tra source/target context và policy, không chỉ chmod/chown |
+| Container reports `Permission denied` even though file has mode `755` | SELinux type or MCS label disallows access | Check `getenforce`, `ls -Z`, process label, and AVC; choose appropriate `:z`/`:Z` |
+| First container loses access after starting a second container | Same directory was relabeled with `:Z` for the second container | Use `:z` if sharing is needed, or separate directories per container |
+| Other host service cannot access directory after relabel | Host label switched to container-specific type/category | Assess impact, restore, or define matching file-context policy |
+| `:Z` does not resolve the error | Wrong path, DAC denial, missing/unsupported SELinux policy, or another AVC | Check actual mounts, UID/GID, mode, audit log, and Docker SELinux support |
+| `restorecon` causes container to be denied again | Restored default label is not the label the container requires | Configure appropriate file-context policy or use runtime relabeling purposefully |
+| Container should only read, yet can still write | Mount did not specify `ro` | Add `:ro` alongside `z` or `Z` |
+| Shared directory is too broad | Relabeled an entire tree containing unrelated host data | Create a dedicated subdirectory and mount/relabel only that directory |
+| Root in container is still denied | SELinux MAC operates independently of UID `0` inside the container | Check source/target contexts and policy, not just `chmod`/`chown` |
 
-## 14. Nguyên tắc vận hành an toàn
+## 14. Safe operational principles
 
-- Xác nhận host đang dùng SELinux và policy container được cài, bật đúng cách.
-- Chọn `:Z` cho thư mục riêng của một container; chọn `:z` cho thư mục thật sự cần chia sẻ giữa nhiều container.
-- Kết hợp `:ro` khi container chỉ cần đọc dữ liệu.
-- Chỉ relabel thư mục chuyên biệt dành cho ứng dụng, tránh đường dẫn hệ thống hoặc thư mục rộng.
-- Kiểm tra tác động đến dịch vụ host khác trước khi relabel dữ liệu đang được chia sẻ.
-- Giữ SELinux ở chế độ enforcing và xử lý AVC theo nguyên nhân.
-- Duy trì DAC permission phù hợp với UID/GID của tiến trình container.
-- Quản lý label lâu dài bằng file-context policy khi cần, đồng thời hiểu khác biệt giữa label shared và MCS private.
-- Kiểm thử mount, restart, recreate và backup/restore trong môi trường tương tự production.
+- Confirm the host uses SELinux and container policies are properly installed and enabled.
+- Choose `:Z` for a single container's private directory; choose `:z` for directories genuinely needing sharing across multiple containers.
+- Combine `:ro` when the container only needs to read data.
+- Only relabel dedicated directories meant for the application; avoid system paths or broad directories.
+- Check the impact on other host services before relabeling data already being shared.
+- Keep SELinux in enforcing mode and resolve AVCs by root cause.
+- Maintain DAC permissions matching the container process UID/GID.
+- Manage long-term labels with file-context policies when needed, while understanding the difference between shared labels and private MCS.
+- Test mounts, restarts, recreations, and backup/restore in a production-like environment.
 
-## 15. Kết luận
+## 15. Conclusion
 
-SELinux label quyết định tiến trình container có được phép truy cập file host hay không, bên cạnh quyền Unix thông thường. Khi bind mount thư mục trên host có SELinux, `:z` yêu cầu nhãn shared để nhiều container phù hợp policy có thể dùng chung; `:Z` yêu cầu nhãn private/unshared gắn với MCS category của một container. Có thể kết hợp các tùy chọn này với `:ro` để giới hạn mount ở chế độ chỉ đọc.
+SELinux labels determine whether a container process is permitted to access host files alongside regular Unix permissions. When bind mounting a directory on an SELinux-enabled host, `:z` requests a shared label so multiple policy-compliant containers can share it; `:Z` requests a private/unshared label tied to a single container's MCS category. You can combine these options with `:ro` to restrict the mount to read-only mode.
 
-Vì Docker relabel có thể thay đổi context trực tiếp trên host, cần chọn đúng thư mục, hiểu phạm vi chia sẻ và kiểm tra tác động đến tiến trình khác. Khi gặp lỗi, hãy đối chiếu DAC permissions, SELinux process/file context và AVC audit log. Giữ SELinux enforcing, áp dụng label tối thiểu cần thiết và kiểm thử vòng đời dữ liệu giúp bind mount hoạt động an toàn trên hệ thống Linux có SELinux.
+Because Docker relabeling can modify contexts directly on the host, choose directories carefully, understand sharing scope, and check impacts on other processes. When encountering errors, cross-check DAC permissions, SELinux process/file contexts, and AVC audit logs. Keeping SELinux enforcing, applying the minimal necessary labels, and testing data lifecycles helps bind mounts operate safely on SELinux-enabled Linux systems.

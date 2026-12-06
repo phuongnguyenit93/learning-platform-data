@@ -1,39 +1,39 @@
-# Ánh xạ giá trị cơ bản bằng ElementCollection
+# Mapping Basic Values with ElementCollection
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Tập hợp và Map
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Collections and Maps
 
-Một entity trong ứng dụng Java thường chứa không chỉ các thuộc tính đơn như `String title` hay `Long id` mà còn **tập hợp các giá trị đơn giản**: danh sách từ khóa, tập nhãn, nhiều số điện thoại phụ, danh sách ngôn ngữ hỗ trợ, hoặc một `Map` lưu các cặp khóa–giá trị cấu hình. Các phần tử này có thể chỉ là `String`, `Integer`, `Enum` hoặc những basic type khác, **không phải entity có định danh riêng**.
+An entity in a Java application often contains not only single-valued attributes like `String title` or `Long id`, but also **collections of simple values**: a list of keywords, a set of tags, multiple secondary phone numbers, a list of supported languages, or a `Map` storing configuration key–value pairs. These elements may simply be `String`, `Integer`, `Enum`, or other basic types, **not entities with their own identity**.
 
-Trong Jakarta Persistence (JPA), `@ElementCollection` cho phép ánh xạ một collection chứa **basic values** hoặc các đối tượng `@Embeddable`. Bài này tập trung vào nhánh **basic values**, tức là ánh xạ `Set<String>`, `List<String>`, `Set<Enum>`, `Map<String, String>` và các kiểu tương tự.
+In Jakarta Persistence (JPA), `@ElementCollection` allows mapping a collection containing **basic values** or `@Embeddable` objects. This lesson focuses on the **basic values** branch—namely mapping `Set<String>`, `List<String>`, `Set<Enum>`, `Map<String, String>`, and similar types.
 
-**Điểm cốt lõi:** `@ElementCollection` lưu các phần tử vào một **collection table** gắn với entity chủ sở hữu. Các phần tử không có `@Id` riêng, không được quản lý bằng `EntityManager.find`/`remove` như entity độc lập. Khi thêm hoặc xóa phần tử, JPA đồng bộ các hàng trong bảng giá trị theo vòng đời của **owner entity**.
+**Core point:** `@ElementCollection` stores elements in a **collection table** attached to the owning entity. Elements have no separate `@Id` and are not managed via `EntityManager.find`/`remove` as independent entities. When elements are added or removed, JPA synchronizes the rows in the value table according to the **owner entity**'s lifecycle.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một tập nhãn `Set<String>` nên là basic-value collection thay vì vội tạo một `@Entity Tag`.
-2. Khai báo `@ElementCollection` cùng `@CollectionTable`, `@JoinColumn` và `@Column`.
-3. Hiểu bảng phụ được tạo ra, foreign key về bảng owner và cách các phần tử được lưu.
-4. Phân biệt ngữ nghĩa `Set`, `List` và `Map` khi lưu các giá trị cơ bản.
-5. Dùng `@OrderColumn` để bảo toàn thứ tự của `List` và `@MapKeyColumn` để lưu khóa của `Map`.
-6. Ánh xạ enum bằng `@Enumerated(EnumType.STRING)` trong element collection.
-7. Thêm, xóa, thay thế giá trị trong transaction; hiểu cascade theo ownership, dirty checking và thời điểm flush.
-8. Truy vấn tập giá trị với `JOIN`, `MEMBER OF`, `KEY` và `VALUE` trong JPQL.
-9. Nhận diện chi phí cập nhật collection, truy vấn lazy, N+1, việc xóa/ghi lại hàng và ràng buộc unique/index.
-10. Chọn giữa `@ElementCollection`, `@OneToMany`, `@ManyToMany` và `AttributeConverter` theo nhu cầu nghiệp vụ.
+1. Explain why a set of tags `Set<String>` should be a basic-value collection instead of prematurely creating a `@Entity Tag`.
+2. Declare `@ElementCollection` together with `@CollectionTable`, `@JoinColumn`, and `@Column`.
+3. Understand the generated auxiliary table, the foreign key back to the owner table, and how elements are stored.
+4. Distinguish the semantics of `Set`, `List`, and `Map` when storing basic values.
+5. Use `@OrderColumn` to preserve `List` order and `@MapKeyColumn` to store `Map` keys.
+6. Map enums using `@Enumerated(EnumType.STRING)` in an element collection.
+7. Add, remove, and replace values within a transaction; understand ownership-based propagation, dirty checking, and flush timing.
+8. Query value collections using `JOIN`, `MEMBER OF`, `KEY`, and `VALUE` in JPQL.
+9. Identify collection update costs, lazy queries, N+1 issues, row delete/reinsert behavior, and unique/index constraints.
+10. Choose between `@ElementCollection`, `@OneToMany`, `@ManyToMany`, and `AttributeConverter` based on business needs.
 
-## 2. Bắt đầu bằng một yêu cầu nghiệp vụ
+## 2. Starting from a Business Requirement
 
-Giả sử hệ thống bài viết lưu:
+Suppose an article management system stores:
 
-- `Article` có định danh `id` và tiêu đề `title`.
-- Mỗi bài viết có **nhiều nhãn** như `"java"`, `"jpa"`, `"database"`.
-- Nhãn chỉ là chuỗi giá trị thuộc riêng bài viết: không cần người quản lý nhãn, không có ID riêng, không có ngày tạo hoặc trạng thái riêng.
-- Trong một bài viết, không được có hai nhãn trùng nhau sau khi chuẩn hóa.
+- `Article` with identifier `id` and title `title`.
+- Each article has **multiple tags** such as `"java"`, `"jpa"`, `"database"`.
+- A tag is simply a string value belonging solely to the article: there is no tag manager, no separate ID, and no separate creation date or status.
+- Within a single article, duplicate tags are not allowed after normalization.
 
-Tư duy Java:
+Java mindset:
 
 ```java
 class Article {
@@ -43,16 +43,16 @@ class Article {
 }
 ```
 
-Nếu chỉ thêm `@Entity` lên `Article` mà không khai báo cách lưu `tags`, JPA không thể tự coi một `Set<String>` như một cột `VARCHAR` đơn giản chứa nhiều hàng. Quan hệ dữ liệu phải được mô hình hóa rõ.
+If you merely put `@Entity` on `Article` without declaring how `tags` is persisted, JPA cannot automatically treat a `Set<String>` as a simple `VARCHAR` column holding multiple rows. The data relationship must be modeled explicitly.
 
-Một phương án quan hệ phù hợp:
+An appropriate relational design:
 
 ```text
 articles                            article_tags
 +----+---------------------+        +------------+-----------+
 | id | title               |        | article_id | tag_value |
 +----+---------------------+        +------------+-----------+
-| 10 | JPA cơ bản          |        | 10         | java      |
+| 10 | JPA Basics          |        | 10         | java      |
 | 20 | Persistence Context |        | 10         | jpa       |
 +----+---------------------+        | 10         | database  |
                                    | 20         | orm       |
@@ -65,20 +65,20 @@ Article#20
     tags = {"orm"}
 ```
 
-Bảng `articles` chứa **entity**. Bảng `article_tags` chứa **các giá trị thuộc entity**. Không cần bảng `tags` với entity ID riêng nếu domain chỉ cần các chuỗi nhãn.
+The `articles` table holds **entities**. The `article_tags` table holds **values belonging to entities**. There is no need for a `tags` table with separate entity IDs if the domain only requires tag strings.
 
-## 3. @ElementCollection thực sự đại diện cho điều gì?
+## 3. What Does @ElementCollection Actually Represent?
 
-Một mapping cơ bản:
+A basic mapping:
 
 ```java
 @ElementCollection
 private Set<String> tags = new HashSet<>();
 ```
 
-JPA hiểu `tags` là một collection các phần tử không phải entity, được quản lý theo owner. Các phần tử kiểu `String` là **basic type**. Với nhiều provider, collection được lưu ở bảng phụ có tên và cột theo quy ước mặc định; nhưng tên mặc định có thể gây bất ngờ và phụ thuộc naming strategy.
+JPA understands `tags` as a collection of non-entity elements managed through the owner. `String` elements are a **basic type**. With many providers, the collection is stored in an auxiliary table using default naming conventions for the table and columns; however, default names can be surprising and depend on the naming strategy.
 
-Để code rõ và có schema ổn định, nên chỉ định tên bảng và tên cột:
+For clear code and a stable schema, explicitly specify the table and column names:
 
 ```java
 @ElementCollection(fetch = FetchType.LAZY)
@@ -90,23 +90,23 @@ JPA hiểu `tags` là một collection các phần tử không phải entity, đ
 private Set<String> tags = new HashSet<>();
 ```
 
-Giải thích từng annotation:
+Explanation of each annotation:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| `@ElementCollection` | Xác định thuộc tính là collection của basic values hoặc embeddables, không phải collection entity |
-| `fetch = FetchType.LAZY` | Yêu cầu tải collection khi cần; `LAZY` cũng là mặc định cho element collection |
-| `@CollectionTable(name = "article_tags")` | Chỉ định bảng chứa các phần tử |
-| `joinColumns = @JoinColumn(name = "article_id")` | Chỉ định cột ở collection table tham chiếu ID của entity owner |
-| `@Column(name = "tag_value")` | Chỉ định cột chứa **giá trị String của mỗi phần tử** |
-| `nullable = false` | Diễn đạt rằng giá trị tag không được null ở schema/mapping |
-| `length = 40` | Metadata độ dài cho cột chuỗi, không thay thế validation nghiệp vụ |
+| `@ElementCollection` | Marks the attribute as a collection of basic values or embeddables, not an entity collection |
+| `fetch = FetchType.LAZY` | Requests loading the collection on demand; `LAZY` is also the default for element collections |
+| `@CollectionTable(name = "article_tags")` | Specifies the table storing the elements |
+| `joinColumns = @JoinColumn(name = "article_id")` | Specifies the column in the collection table referencing the owning entity's ID |
+| `@Column(name = "tag_value")` | Specifies the column holding **the `String` value of each element** |
+| `nullable = false` | Expresses that the tag value must not be null in the schema/mapping |
+| `length = 40` | Length metadata for the string column; does not replace business validation |
 
-**Điểm dễ nhầm:** `@JoinColumn(name = "article_id")` ở đây mô tả khóa ngoại **của bảng `article_tags`** về `articles`. Trong khi đó `@Column(name = "tag_value")` mô tả **nội dung phần tử**, không phải khóa ngoại hay thuộc tính của một entity `Tag`.
+**Common point of confusion:** `@JoinColumn(name = "article_id")` here describes the foreign key **on the `article_tags` table** pointing to `articles`. Meanwhile, `@Column(name = "tag_value")` describes **the element's content**, not a foreign key or an attribute of a `Tag` entity.
 
-### 3.1. DDL tương ứng
+### 3.1. Corresponding DDL
 
-Với một database hỗ trợ cú pháp dưới đây, schema có thể là:
+For a database supporting the syntax below, the schema can be:
 
 ```sql
 CREATE TABLE articles (
@@ -126,13 +126,13 @@ CREATE TABLE article_tags (
 );
 ```
 
-Đây là DDL minh họa gần với H2/PostgreSQL; database khác có thể dùng cú pháp identity khác. Khóa ngoại bảo đảm tag phải thuộc một article có thật. Unique constraint trên cặp `(article_id, tag_value)` giúp tránh hai tag giống nhau trong cùng bài viết **ở mức database**.
+This DDL is illustrative and close to H2/PostgreSQL; other databases may use different identity syntax. The foreign key guarantees that a tag belongs to a real article. The unique constraint on `(article_id, tag_value)` prevents two identical tags on the same article **at the database level**.
 
-Từ việc một `Set<String>` khử trùng lặp trong Java **không thể suy ra** database sẽ tự tạo unique constraint trên hai cột. Nếu uniqueness là invariant, hãy khai báo và kiểm tra constraint trong migration. Các provider có thể tạo DDL khác nhau tùy cấu hình; đừng coi tự sinh schema là hợp đồng vận hành của hệ thống thật.
+From the fact that `Set<String>` deduplicates in Java, **you cannot infer** that the database will automatically create a two-column unique constraint. If uniqueness is an invariant, declare and verify the constraint in migrations. Providers may generate different DDL depending on configuration; do not treat auto-generated schemas as the operational contract of a real system.
 
-## 4. Ví dụ hoàn chỉnh: Entity Article với tập Set<String>
+## 4. Complete Example: Article Entity with Set<String>
 
-### 4.1. Định nghĩa entity
+### 4.1. Defining the Entity
 
 ```java
 package demo.domain;
@@ -177,7 +177,7 @@ public class Article {
     private Set<String> tags = new HashSet<>();
 
     protected Article() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public Article(String title) {
@@ -232,35 +232,35 @@ public class Article {
 }
 ```
 
-Ở đây `tags` là tập các **String bất biến**. `addTag` và `removeTag` dùng cùng quy tắc chuẩn hóa, để `"JPA"` và `" jpa "` được coi như một tag `"jpa"`. Bộ quy tắc chuẩn hóa này là **quy ước nghiệp vụ của ví dụ**, không phải yêu cầu của JPA.
+Here `tags` is a set of **immutable `String`s**. `addTag` and `removeTag` apply the same normalization rule so that `"JPA"` and `" jpa "` are treated as a single `"jpa"` tag. This normalization rule is **a business convention of the example**, not a JPA requirement.
 
-Các ý thiết kế:
+Design notes:
 
-1. Chỉ entity `Article` có `@Id`. Phần tử `String` trong `tags` không có ID riêng.
-2. `tags` được khởi tạo bằng `HashSet` để khi tạo Article mới có thể thêm tag ngay trước khi persist.
-3. Getter trả về view không sửa trực tiếp để mọi thay đổi đi qua các phương thức domain có validation.
-4. `@ElementCollection` được quản lý bởi JPA khi `Article` là managed; không cần gọi `em.persist(tag)`.
-5. Có thể thêm tag cho Article trước khi persist; khi lưu owner, provider đồng bộ các giá trị.
-6. Không thể suy ra từ `HashSet` rằng thứ tự tag phải được bảo toàn trong database; `Set` không có thứ tự.
-7. Nếu muốn duy trì thứ tự hiển thị cố định, nên sắp xếp ở tầng đọc/DTO theo quy tắc rõ ràng, hoặc chọn một mô hình thứ tự phù hợp.
+1. Only the `Article` entity has an `@Id`. `String` elements in `tags` do not have their own IDs.
+2. `tags` is initialized with `HashSet` so tags can be added right when creating a new `Article` before persisting.
+3. The getter returns an unmodifiable view so all mutations go through validated domain methods.
+4. `@ElementCollection` is managed by JPA when `Article` is managed; there is no need to call `em.persist(tag)`.
+5. Tags can be added to an `Article` before persisting; when saving the owner, the provider synchronizes the values.
+6. Do not infer from `HashSet` that tag order will be preserved in the database; a `Set` is unordered.
+7. If you want a fixed display order, sort at the read/DTO layer using a clear rule, or choose an ordered model.
 
-### 4.2. Tại sao không lưu Set thành chuỗi phân cách dấu phẩy?
+### 4.2. Why Not Store the Set as a Comma-Separated String?
 
-Một giải pháp tưởng đơn giản:
+A seemingly simple solution:
 
 ```text
 articles.tags = "java,jpa,database"
 ```
 
-Có thể phù hợp với nhu cầu lưu một document nguyên khối trong một số hệ thống, nhưng gây nhiều bất tiện nếu ứng dụng cần tìm kiếm chính xác một tag, index tag, kiểm soát trùng, thêm/xóa một giá trị hoặc áp dụng constraint.
+This can work when storing an opaque monolithic document in some systems, but it causes major friction if the application needs to search for an exact tag, index tags, prevent duplicates, add/remove individual values, or enforce constraints.
 
-Với collection table, mỗi giá trị nằm ở một hàng riêng, cho phép tìm bằng SQL JOIN, đặt index và kiểm soát FK. Đây là một lựa chọn chuẩn hóa quan hệ dễ làm việc với JPA cho nhu cầu nhiều giá trị thuộc một entity.
+With a collection table, each value lives in its own row, enabling SQL `JOIN` lookups, indexing, and foreign key enforcement. It is a normalized relational option that integrates cleanly with JPA for multiple values belonging to one entity.
 
-Không có nghĩa mọi tập dữ liệu phải thành nhiều hàng: nếu nghiệp vụ **luôn lưu/đọc như một khối** và có yêu cầu riêng về JSON, converter hoặc cột array của database, thiết kế khác có thể phù hợp hơn. Nhưng `@ElementCollection` là điểm khởi đầu rõ ràng khi muốn truy vấn và quản lý từng giá trị theo mô hình quan hệ.
+That does not mean every dataset must become multiple rows: if the business **always stores/reads it as a single unit** and has specific needs for JSON, converters, or database array columns, another design may fit better. Still, `@ElementCollection` is a clear starting point when you want to query and manage individual values relationally.
 
-## 5. Persistence unit để chạy ví dụ
+## 5. Persistence Unit to Run the Example
 
-Một ứng dụng Java SE có thể khai báo file `src/main/resources/META-INF/persistence.xml`:
+A Java SE application can declare `src/main/resources/META-INF/persistence.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -285,7 +285,7 @@ Một ứng dụng Java SE có thể khai báo file `src/main/resources/META-INF
             <property name="jakarta.persistence.jdbc.user" value="sa"/>
             <property name="jakarta.persistence.jdbc.password" value=""/>
 
-            <!-- Chỉ dùng cho database tạm trong bài học. -->
+            <!-- Only for temporary databases in this lesson. -->
             <property name="hibernate.hbm2ddl.auto"
                       value="create-drop"/>
             <property name="hibernate.show_sql" value="true"/>
@@ -295,13 +295,13 @@ Một ứng dụng Java SE có thể khai báo file `src/main/resources/META-INF
 </persistence>
 ```
 
-Muốn chạy cần các dependency tương thích gồm Jakarta Persistence API, Hibernate ORM provider và H2 JDBC driver. `hibernate.*` là thuộc tính riêng của Hibernate, không phải API JPA chung.
+Running this requires compatible dependencies including the Jakarta Persistence API, Hibernate ORM provider, and H2 JDBC driver. `hibernate.*` are Hibernate-specific properties, not part of the standard JPA API.
 
-**Cảnh báo:** `hibernate.hbm2ddl.auto=create-drop` có thể tạo rồi xóa schema; chỉ dùng với database thử nghiệm. Với dữ liệu thật, hãy dùng migration được kiểm soát và ràng buộc đúng với database triển khai.
+**Warning:** `hibernate.hbm2ddl.auto=create-drop` creates and drops the schema; use it only with test databases. For real data, use controlled migrations and constraints matching your target database.
 
-## 6. Persist entity có ElementCollection
+## 6. Persisting an Entity with ElementCollection
 
-Đoạn chương trình sau cho thấy không có entity `Tag` nào cần được persist độc lập:
+The following program demonstrates that no `Tag` entity needs to be persisted independently:
 
 ```java
 package demo;
@@ -333,11 +333,11 @@ public class CreateArticleDemo {
             tx.begin();
 
             try {
-                Article article = new Article("Học JPA");
+                Article article = new Article("Learning JPA");
                 article.addTag("Java");
                 article.addTag(" JPA ");
                 article.addTag("database");
-                article.addTag("java"); // Trùng sau chuẩn hóa.
+                article.addTag("java"); // Duplicate after normalization.
 
                 em.persist(article);
 
@@ -362,11 +362,11 @@ public class CreateArticleDemo {
 }
 ```
 
-Sau commit, mô hình dữ liệu dự kiến:
+After commit, the expected data model is:
 
 ```text
 articles:
-  (id=1, title="Học JPA")
+  (id=1, title="Learning JPA")
 
 article_tags:
   (article_id=1, tag_value="java")
@@ -374,15 +374,15 @@ article_tags:
   (article_id=1, tag_value="database")
 ```
 
-ID cụ thể, thứ tự hàng và câu SQL thực tế có thể khác tùy database, provider và thời điểm đồng bộ. Ví dụ `GenerationType.IDENTITY` có thể làm INSERT hàng `articles` xảy ra sớm để lấy ID chủ sở hữu; các hàng `article_tags` được ghi theo quá trình đồng bộ persistence context.
+The exact IDs, row order, and generated SQL statements may vary depending on the database, provider, and synchronization timing. For example, `GenerationType.IDENTITY` may cause the `INSERT` into `articles` to run early to obtain the owner's ID; the `article_tags` rows are written during persistence context synchronization.
 
-**Vì sao không có `CascadeType.PERSIST` trên `tags`?** Vì đây là **element collection**, không phải association đến entity con. Các giá trị thuộc vòng đời owner theo semantics của `@ElementCollection`; không có đối tượng `Tag` mang identity để cascade `persist` đến.
+**Why is there no `CascadeType.PERSIST` on `tags`?** Because this is an **element collection**, not an association to a child entity. The values belong to the owner's lifecycle under `@ElementCollection` semantics; there is no `Tag` object carrying identity to cascade `persist` to.
 
-## 7. Đọc ElementCollection: lazy và persistence context
+## 7. Reading ElementCollection: Lazy Loading and Persistence Context
 
-`@ElementCollection` có mặc định `fetch = FetchType.LAZY`. Điều đó mô tả mong muốn trì hoãn tải collection cho đến khi cần; với JPA, `LAZY` là một **hint** mà provider có khả năng quyết định cách thực hiện. Cần quan sát SQL của stack cụ thể, không mặc định mọi provider/đường code đều tải đúng một cách.
+`@ElementCollection` defaults to `fetch = FetchType.LAZY`. This indicates the intent to defer loading the collection until needed; in JPA, `LAZY` is a **hint** whose execution strategy is decided by the provider. Observe the SQL of your specific stack rather than assuming every provider or code path loads in the exact same way.
 
-### 7.1. Tải Article trước, đọc tags sau
+### 7.1. Loading Article First, Reading Tags Later
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -392,14 +392,14 @@ try {
 
     System.out.println(article.getTitle());
 
-    // Có thể kích hoạt query bổ sung để tải collection.
+    // May trigger an additional query to load the collection.
     System.out.println(article.getTags().size());
 } finally {
     em.close();
 }
 ```
 
-Khi collection chưa được khởi tạo, provider có thể truy vấn:
+When the collection has not been initialized yet, the provider may query:
 
 ```sql
 SELECT article_id, tag_value
@@ -407,9 +407,9 @@ FROM article_tags
 WHERE article_id = ?;
 ```
 
-Không phải lúc nào cũng có một SQL riêng: provider có thể tải chung bằng join, fetch plan, cache hoặc tối ưu khác.
+It will not always be a separate SQL statement: the provider may load it together via joins, fetch plans, caching, or other optimizations.
 
-### 7.2. Đọc collection sau khi EntityManager đóng
+### 7.2. Reading the Collection After Closing EntityManager
 
 ```java
 Article detached;
@@ -424,19 +424,19 @@ try {
 System.out.println(detached.getTags().size());
 ```
 
-Nếu `tags` chưa được nạp và provider dùng lazy proxy/collection, việc truy cập sau khi persistence context đóng có thể ném exception như `LazyInitializationException` của Hibernate. Đây là **ngoại lệ provider**, không phải một class exception chuẩn của JPA.
+If `tags` was not loaded and the provider uses a lazy proxy/collection, accessing it after the persistence context closes can throw an exception such as Hibernate's `LazyInitializationException`. This is a **provider exception**, not a standard JPA exception class.
 
-Để tránh vấn đề, hãy chủ động lấy dữ liệu cần thiết **trong phạm vi context đang mở**, ví dụ:
+To avoid this issue, proactively fetch the required data **while the context is still open**, for example:
 
-- Load collection trước khi đóng EM, nếu use case thực sự cần.
-- Dùng JPQL fetch join hoặc entity graph phù hợp.
-- Trả DTO chứa tập giá trị đã được copy vào cấu trúc Java thuần thay vì đưa entity lazy ra ngoài phạm vi transaction.
+- Load the collection before closing the `EntityManager` if the use case genuinely needs it.
+- Use a JPQL fetch join or an appropriate entity graph.
+- Return a DTO containing the values copied into plain Java structures instead of passing lazy entities outside the transaction boundary.
 
-Không nên chuyển mọi element collection thành `EAGER` chỉ để tránh lỗi truy cập sau transaction: với danh sách nhiều Article, điều đó có thể tạo thêm truy vấn hoặc tải quá nhiều dữ liệu.
+Do not switch every element collection to `EAGER` merely to avoid post-transaction access errors: with a list of many `Article`s, that can trigger extra queries or load excessive data.
 
-## 8. Thêm, xóa và thay thế phần tử trên managed entity
+## 8. Adding, Removing, and Replacing Elements on a Managed Entity
 
-Khi entity `Article` đã được quản lý trong một transaction, thay đổi trên collection được provider theo dõi bằng cơ chế dirty checking/collection tracking.
+When an `Article` entity is managed within a transaction, changes to the collection are tracked by the provider's dirty checking / collection tracking mechanism.
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -467,10 +467,10 @@ try {
 }
 ```
 
-Về mặt ngữ nghĩa, database cần đạt trạng thái:
+Semantically, the database needs to reach the state:
 
 ```sql
--- Một cách thực hiện có thể có:
+-- One possible implementation:
 INSERT INTO article_tags (article_id, tag_value)
 VALUES (?, 'hibernate');
 
@@ -478,9 +478,9 @@ DELETE FROM article_tags
 WHERE article_id = ? AND tag_value = 'database';
 ```
 
-**Không nên khẳng định** Hibernate hay mọi JPA provider luôn phát đúng hai SQL này. Tùy collection type, cấu hình và cách provider xác định hàng đã thay đổi, nó có thể xóa/ghi lại một phần hoặc nhiều phần tử của collection. Điều quan trọng là **trạng thái sau transaction**, không phải giả định về câu lệnh cụ thể.
+**Do not assert** that Hibernate or every JPA provider always emits these exact two SQL statements. Depending on the collection type, configuration, and how the provider identifies changed rows, it may delete and rewrite some or many elements of the collection. What matters is **the state after the transaction**, not assumptions about specific SQL statements.
 
-### 8.1. Khi collection chưa có phần tử
+### 8.1. When the Collection Has No Elements Yet
 
 ```java
 Article article = new Article("New");
@@ -490,25 +490,25 @@ article.addTag("JPA");
 System.out.println(article.getTags().size()); // 1
 ```
 
-`Set<String>` sử dụng `String.equals()` để loại trùng. Vì `String` bất biến, giá trị thêm vào `HashSet` có `hashCode()` ổn định. Không có vấn đề generated ID của entity ở từng tag vì phần tử ở đây **không phải entity**.
+`Set<String>` uses `String.equals()` to deduplicate. Because `String` is immutable, values added to `HashSet` have a stable `hashCode()`. There is no entity generated-ID issue per tag because elements here **are not entities**.
 
-### 8.2. Có cần gọi em.persist(article) lại khi sửa tags không?
+### 8.2. Do You Need to Call em.persist(article) Again When Editing Tags?
 
-Không. Với entity đã managed, việc gọi các phương thức chỉnh sửa collection được quản lý sẽ được JPA xem xét khi flush. Không cần `em.persist` lần nữa, và `em.persist` cũng không phải một cách “lưu collection” độc lập.
+No. On an already managed entity, calling methods that modify the managed collection will be picked up by JPA on flush. You do not need to call `em.persist` again, nor is `em.persist` an independent way to "save a collection".
 
-Nếu Article đã **detached** vì EntityManager trước đó đóng, thay đổi trên collection detached **không tự động đồng bộ**. Có thể tải lại Article trong transaction mới rồi áp dụng thay đổi, hoặc dùng `merge` khi phù hợp và hiểu rõ cách provider merge state collection.
+If `Article` is already **detached** because the previous `EntityManager` closed, changes to the detached collection **are not automatically synchronized**. You can reload the `Article` in a new transaction and apply the changes, or use `merge` when appropriate while understanding how the provider merges collection state.
 
-### 8.3. Thận trọng với việc thay thế cả collection field
+### 8.3. Be Careful When Replacing the Entire Collection Field
 
-Đoạn code sau có thể gây khó theo dõi:
+The following code can make tracking difficult:
 
 ```java
 article.tags = new HashSet<>(incomingTags);
 ```
 
-Nó thay tham chiếu collection đã được provider bọc/tracking. Tùy provider và mapping, việc gán cả collection có thể làm phát sinh xóa/ghi lại hàng, hoặc những vấn đề với quản lý collection, đặc biệt nếu mapping có orphan-related behavior hay cấu hình đặc thù.
+It replaces the collection reference that the provider wrapped/tracked. Depending on the provider and mapping, reassigning the entire collection can trigger row deletions/reinsertions or collection-management issues, especially if the mapping has orphan-related behavior or specific configurations.
 
-Trong ứng dụng, thường nên cung cấp một phương thức domain cập nhật **collection hiện tại** theo tập giá trị đã chuẩn hóa:
+In an application, it is usually better to provide a domain method that updates **the existing collection** with a normalized set of values:
 
 ```java
 public void replaceTags(Set<String> inputs) {
@@ -524,9 +524,9 @@ public void replaceTags(Set<String> inputs) {
 }
 ```
 
-Đây là ví dụ phương thức bổ sung trong entity `Article`; không cần gắn setter công khai. Tuy nhiên, `clear/addAll` cũng không bảo đảm provider tạo SQL tối ưu: nếu hệ thống cập nhật rất thường xuyên và collection lớn, cần quan sát số lệnh thực tế và cân nhắc mô hình khác.
+This is an example of an additional method on the `Article` entity; there is no need to expose a public setter. Still, `clear`/`addAll` does not guarantee the provider will emit optimal SQL: if the system updates very frequently and the collection is large, inspect the actual SQL statements and consider another model.
 
-### 8.4. Những thay đổi trên collection chỉ có hiệu lực bền vững sau commit
+### 8.4. Collection Changes Only Become Durable After Commit
 
 ```text
 tx.begin()
@@ -535,20 +535,20 @@ tx.begin()
   +-- article.addTag("jpa")
   +-- article.removeTag("legacy")
   |
-  +-- flush có thể đồng bộ SQL
+  +-- flush may synchronize SQL
   |
-  +-- tx.commit() -> dữ liệu được xác nhận
-      hoặc
-      tx.rollback() -> không giữ thay đổi chưa commit
+  +-- tx.commit() -> data is confirmed
+      or
+      tx.rollback() -> uncommitted changes are not kept
 ```
 
-`flush()` không tương đương commit. Nếu provider đã chèn/xóa hàng `article_tags` trong transaction rồi transaction rollback, kết quả được hoàn tác theo quy tắc cơ sở dữ liệu.
+`flush()` is not equivalent to commit. If the provider inserted/deleted `article_tags` rows during the transaction and then the transaction rolls back, the results are rolled back according to database rules.
 
-## 9. Set<String>: tập giá trị không trùng
+## 9. Set<String>: A Set of Unique Values
 
-`Set` thích hợp khi **tính duy nhất** là một phần của nghiệp vụ và **thứ tự không quan trọng**.
+`Set` is appropriate when **uniqueness** is part of the business rules and **order does not matter**.
 
-Ví dụ:
+Example:
 
 ```java
 @ElementCollection
@@ -560,16 +560,16 @@ Ví dụ:
 private Set<String> tags = new HashSet<>();
 ```
 
-Các đặc điểm:
+Characteristics:
 
-- Trong Java, `Set` không lưu hai phần tử được xem là bằng nhau.
-- `HashSet` không bảo toàn thứ tự duyệt.
-- Để độc lập với trạng thái Java và bảo vệ dữ liệu khỏi ghi trực tiếp, thêm constraint `UNIQUE(article_id, tag_value)` vào schema nếu nghiệp vụ cần.
-- Một tag `"Java"` và `"java"` là **khác nhau** theo `String.equals()`. Nếu domain muốn không phân biệt chữ hoa/thường, chuẩn hóa đầu vào trước khi thêm; có thể bổ sung chính sách collation/index ở database.
+- In Java, `Set` does not store two elements considered equal.
+- `HashSet` does not preserve iteration order.
+- To be independent of Java state and protect data against direct writes, add a `UNIQUE(article_id, tag_value)` constraint to the schema if the business requires it.
+- `"Java"` and `"java"` are **different** under `String.equals()`. If the domain requires case-insensitivity, normalize inputs before adding; database collation/index policies can also be aligned.
 
-### 9.1. Set không thay thế ràng buộc trong database
+### 9.1. Set Does Not Replace Database Constraints
 
-Giả sử có hai transaction:
+Suppose two transactions run concurrently:
 
 ```text
 Transaction A                   Transaction B
@@ -579,19 +579,19 @@ addTag("new-tag")               addTag("new-tag")
 commit                          commit
 ```
 
-`Set` trong mỗi persistence context chỉ biết dữ liệu của transaction đó. Nếu database không có unique constraint và không có concurrency policy phù hợp, không thể dựa vào Java Set để loại trùng trong mọi tình huống concurrent write.
+The `Set` in each persistence context only sees data from that transaction. Without a database unique constraint and an appropriate concurrency policy, you cannot rely on a Java `Set` to deduplicate across all concurrent write scenarios.
 
-Với invariant “mỗi Article có tối đa một hàng cho mỗi tag”, dùng unique constraint `(article_id, tag_value)` và xử lý lỗi conflict trong transaction. Có thể dùng `@Version` trên owner để phát hiện một số cập nhật cạnh tranh, nhưng kết quả cụ thể khi thay đổi collection phụ thuộc mapping/provider và phương thức cập nhật. Constraint ở database vẫn là lớp bảo vệ quan trọng.
+For the invariant "each `Article` has at most one row per tag", use a unique constraint `(article_id, tag_value)` and handle conflict errors in the transaction. `@Version` on the owner can detect some concurrent updates, though exact behavior on collection changes depends on the mapping/provider and update method. A database constraint remains a critical safeguard.
 
-### 9.2. Khi một nhãn cần identity riêng
+### 9.2. When a Tag Needs Its Own Identity
 
-Nếu cần một danh mục tag có ID, mô tả, tên hiển thị, người tạo hoặc tag được chia sẻ với trạng thái riêng, `String` không còn biểu đạt đầy đủ mô hình. Khi đó có thể cần `Tag` là `@Entity` và association `@ManyToMany` hoặc entity bảng nối.
+If you need a tag catalog with IDs, descriptions, display names, creators, or shared tags with their own state, `String` no longer captures the full model. In that case, you may need `Tag` as an `@Entity` and a `@ManyToMany` association or a join-table entity.
 
-`@ElementCollection` hợp với **giá trị thuộc owner** hơn là những đối tượng cần lifecycle độc lập.
+`@ElementCollection` fits **values owned by the entity** better than objects requiring independent lifecycles.
 
-## 10. List<String>: danh sách có thể trùng và có thể cần thứ tự
+## 10. List<String>: A List That Allows Duplicates and May Need Order
 
-Nếu thứ tự phần tử có ý nghĩa, ví dụ các bước hướng dẫn hoặc danh sách gợi ý hiển thị theo thứ tự người dùng sắp xếp, `List<String>` có thể phù hợp.
+If element order is meaningful—such as instruction steps or a list of recommendations displayed in a user-defined sequence—`List<String>` may be appropriate.
 
 ```java
 @ElementCollection
@@ -603,9 +603,9 @@ Nếu thứ tự phần tử có ý nghĩa, ví dụ các bước hướng dẫn
 private List<String> keywords = new ArrayList<>();
 ```
 
-Một `List` cho phép phần tử trùng và có chỉ số khi dùng Java. **Nhưng việc lưu List không tự bảo đảm thứ tự duyệt sẽ giữ nguyên sau khi tải lại từ database** nếu không có mapping lưu thứ tự. SQL table không có khái niệm thứ tự hàng mặc định.
+A `List` allows duplicate elements and is indexed in Java. **However, persisting a `List` does not automatically guarantee that iteration order will be preserved after reloading from the database** unless the mapping stores the order. SQL tables have no default row order.
 
-### 10.1. Dùng @OrderColumn để lưu vị trí
+### 10.1. Using @OrderColumn to Store Position
 
 ```java
 @ElementCollection
@@ -618,74 +618,74 @@ Một `List` cho phép phần tử trùng và có chỉ số khi dùng Java. **N
 private List<String> steps = new ArrayList<>();
 ```
 
-Bảng phụ có thể là:
+The auxiliary table can be:
 
 ```text
 article_steps
 +------------+---------------+------------------------+
 | article_id | step_position | step_text              |
 +------------+---------------+------------------------+
-| 10         | 0             | Tạo entity             |
-| 10         | 1             | Thêm mapping           |
-| 10         | 2             | Chạy transaction       |
+| 10         | 0             | Create entity          |
+| 10         | 1             | Add mapping            |
+| 10         | 2             | Run transaction        |
 +------------+---------------+------------------------+
 ```
 
-`@OrderColumn` lưu vị trí phần tử vào một cột riêng. Provider quản lý giá trị chỉ số trong quá trình cập nhật collection. Về mặt dữ liệu, thứ tự thuộc về **vị trí trong danh sách**, không phải thứ tự từ điển của `step_text`.
+`@OrderColumn` stores the element position in a dedicated column. The provider manages index values when updating the collection. Data-wise, the order belongs to **the position in the list**, not lexicographical order of `step_text`.
 
-### 10.2. Điều gì xảy ra khi chèn vào đầu danh sách?
+### 10.2. What Happens When Inserting at the Beginning of the List?
 
-Giả sử:
+Suppose:
 
 ```java
-steps.add(0, "Chuẩn bị project");
+steps.add(0, "Prepare project");
 ```
 
-Các vị trí cũ có thể phải được cập nhật:
+Existing positions may have to be updated:
 
 ```text
-Trước:
-0 -> "Tạo entity"
-1 -> "Thêm mapping"
-2 -> "Chạy transaction"
+Before:
+0 -> "Create entity"
+1 -> "Add mapping"
+2 -> "Run transaction"
 
-Sau:
-0 -> "Chuẩn bị project"
-1 -> "Tạo entity"
-2 -> "Thêm mapping"
-3 -> "Chạy transaction"
+After:
+0 -> "Prepare project"
+1 -> "Create entity"
+2 -> "Add mapping"
+3 -> "Run transaction"
 ```
 
-Vì chỉ số của nhiều hàng thay đổi, provider có thể phát nhiều SQL. Đối với danh sách dài và thường chèn/xóa giữa danh sách, việc dùng `@OrderColumn` có thể tạo chi phí đáng kể.
+Because the indices of multiple rows change, the provider may emit multiple SQL statements. For long lists with frequent insertions/deletions in the middle, using `@OrderColumn` can incur significant cost.
 
-Nếu ứng dụng cần thứ tự bền vững nhưng mỗi phần tử còn có metadata riêng như thời điểm tạo, trạng thái và quyền chỉnh sửa, một entity con có cột vị trí do domain quản lý có thể phù hợp hơn.
+If the application needs durable ordering and each element also has its own metadata such as creation timestamp, status, and edit permissions, a child entity with a domain-managed position column may be more suitable.
 
-### 10.3. @OrderColumn khác @OrderBy
+### 10.3. @OrderColumn vs. @OrderBy
 
-- `@OrderColumn` **lưu vị trí List** trong một cột do provider quản lý. Thứ tự được duy trì theo thay đổi vị trí phần tử.
-- `@OrderBy` diễn đạt cách **sắp xếp kết quả truy xuất** theo giá trị/thuộc tính, không nhất thiết lưu vị trí do người dùng tùy ý sắp đặt.
+- `@OrderColumn` **stores the `List` position** in a provider-managed column. The order is maintained as element positions change.
+- `@OrderBy` specifies how to **sort retrieved results** by value/attribute, without necessarily storing user-defined positions.
 
-Với basic value collection, cú pháp `@OrderBy` và khả năng ordering tùy các quy tắc của đặc tả/provider; khi cần giữ thứ tự list như trong Java, `@OrderColumn` là giải pháp rõ ràng hơn.
+For basic value collections, `@OrderBy` syntax and ordering capabilities depend on specification/provider rules; when you need to preserve Java list order, `@OrderColumn` is the clearer solution.
 
-Đừng đặt `@OrderColumn` lên `Set` chỉ vì muốn kết quả duyệt có thứ tự: Set không đại diện tự nhiên cho một chuỗi vị trí có thể trùng. Hãy chọn collection type phù hợp nghiệp vụ trước.
+Do not place `@OrderColumn` on a `Set` just because you want ordered iteration: a `Set` does not naturally represent an indexed sequence that can contain duplicates. Choose the business-appropriate collection type first.
 
-### 10.4. Khi không có @OrderColumn
+### 10.4. Without @OrderColumn
 
-Nếu domain **không cần bảo toàn thứ tự**, `List<String>` có thể mang ý nghĩa giống một bag (cho phép trùng) ở góc nhìn persistence. Điều đó ảnh hưởng cách provider xác định từng hàng khi xóa một phần tử, vì các giá trị trùng nhau khó được phân biệt nếu bảng không có vị trí hoặc ID hàng độc lập.
+If the domain **does not require preserving order**, `List<String>` may carry bag semantics (allowing duplicates) from a persistence perspective. This affects how the provider identifies individual rows when removing an element, because duplicate values are hard to distinguish if the table has neither a position column nor a separate row ID.
 
-Với provider như Hibernate, thay đổi một bag có thể dẫn đến việc xóa/ghi lại nhiều hàng hơn mong đợi. Đây là một lý do phải quan sát SQL, nhất là với collection lớn.
+With providers like Hibernate, modifying a bag can lead to deleting and rewriting more rows than expected. That is one reason to inspect the generated SQL, especially for large collections.
 
-## 11. Map<String, String>: lưu cặp khóa–giá trị cơ bản
+## 11. Map<String, String>: Storing Basic Key–Value Pairs
 
-Một Article có thể có metadata đơn giản như:
+An `Article` may have simple metadata such as:
 
 ```text
 {"language": "vi", "format": "markdown", "difficulty": "beginner"}
 ```
 
-Nếu metadata chỉ là các chuỗi thuộc Article, không cần entity riêng cho mỗi cặp, có thể dùng `@ElementCollection` trên `Map<String, String>`.
+If metadata consists solely of strings belonging to the `Article` without needing a separate entity per pair, you can use `@ElementCollection` on `Map<String, String>`.
 
-### 11.1. Mapping Map
+### 11.1. Mapping the Map
 
 ```java
 import jakarta.persistence.CollectionTable;
@@ -708,16 +708,16 @@ import java.util.Map;
 private Map<String, String> metadata = new HashMap<>();
 ```
 
-Annotation có các vai trò khác nhau:
+The annotations have distinct roles:
 
-| Thành phần | Cột trong `article_metadata` |
+| Component | Column in `article_metadata` |
 |---|---|
-| `@JoinColumn(name = "article_id")` | Khóa ngoại về owner `Article` |
-| `@MapKeyColumn(name = "meta_key")` | **Khóa** của mỗi entry trong `Map` |
-| `@Column(name = "meta_value")` | **Giá trị** của mỗi entry |
-| `@ElementCollection` | Gắn toàn bộ map với lifecycle của owner |
+| `@JoinColumn(name = "article_id")` | Foreign key to owner `Article` |
+| `@MapKeyColumn(name = "meta_key")` | **Key** of each entry in the `Map` |
+| `@Column(name = "meta_value")` | **Value** of each entry |
+| `@ElementCollection` | Binds the entire map to the owner's lifecycle |
 
-DDL minh họa:
+Illustrative DDL:
 
 ```sql
 CREATE TABLE article_metadata (
@@ -733,11 +733,11 @@ CREATE TABLE article_metadata (
 );
 ```
 
-Ở đây `Map` có **mỗi key một value** trong Java. Muốn bảo vệ tính duy nhất của mỗi key dưới database, nên đặt unique constraint theo `(article_id, meta_key)`. Việc có/không cho phép `meta_value = NULL` phải được xác định theo domain.
+Here `Map` has **one value per key** in Java. To protect key uniqueness in the database, place a unique constraint on `(article_id, meta_key)`. Whether `meta_value = NULL` is permitted must be decided by the domain.
 
-### 11.2. Thêm và xóa entry
+### 11.2. Adding and Removing Entries
 
-Trong một class owner, có thể viết:
+Inside the owner class, you can write:
 
 ```java
 public void putMetadata(String key, String value) {
@@ -758,30 +758,30 @@ public void removeMetadata(String key) {
 }
 ```
 
-Nếu Article đã managed, JPA theo dõi thay đổi của map và đồng bộ collection table khi flush/commit. Không gọi `em.persist` cho từng `Map.Entry`.
+If `Article` is managed, JPA tracks changes to the map and synchronizes the collection table on flush/commit. Do not call `em.persist` for individual `Map.Entry` items.
 
-### 11.3. MapKeyColumn không phải MapKey của entity association
+### 11.3. MapKeyColumn Is Not MapKey for Entity Associations
 
-`@MapKeyColumn` lưu **key cơ bản** của map vào một cột trong collection table. Nó phù hợp với `Map<String, String>` hoặc các basic key type được hỗ trợ.
+`@MapKeyColumn` stores a map's **basic key** in a column in the collection table. It fits `Map<String, String>` or supported basic key types.
 
-`@MapKey` thường được thảo luận khi một map association có key lấy từ **thuộc tính của entity/value**, và nó có semantics khác. Với bài toán lưu khóa String riêng trong collection table, `@MapKeyColumn` là annotation trực tiếp, dễ đọc.
+`@MapKey` is typically discussed when a map association derives its key from **an attribute of the entity/value**, and it has different semantics. For storing separate `String` keys in a collection table, `@MapKeyColumn` is the direct, readable annotation.
 
-### 11.4. Map khác Set và List
+### 11.4. Map vs. Set and List
 
-| Collection Java | Phần tử | Ngữ nghĩa |
+| Java Collection | Element | Semantics |
 |---|---|---|
-| `Set<String>` | Một giá trị String | Không trùng theo equals; không có thứ tự |
-| `List<String>` | Một giá trị String mỗi vị trí | Có thứ tự trong Java; cho phép trùng |
-| `Map<String, String>` | Cặp `key → value` | Mỗi key là duy nhất; thay value theo key |
-| `Set<Enum>` | Một giá trị enum | Không trùng; lưu qua chiến lược enum mapping |
+| `Set<String>` | Single `String` value | Unique by `equals`; unordered |
+| `List<String>` | Single `String` value per position | Ordered in Java; allows duplicates |
+| `Map<String, String>` | `key -> value` pair | Each key is unique; replaces value by key |
+| `Set<Enum>` | Single enum value | Unique; stored via enum mapping strategy |
 
-Ví dụ `Map` không phải `List` các String dạng `"key=value"`: dùng map giúp domain truy cập theo key và database thể hiện rõ hai cột.
+For instance, a `Map` is not a `List` of strings formatted as `"key=value"`: using a map lets the domain look up by key and lets the database model the two columns explicitly.
 
-## 12. @ElementCollection với enum và basic type khác
+## 12. @ElementCollection with Enums and Other Basic Types
 
-`@ElementCollection` không chỉ dành cho `String`. Một entity có thể lưu tập các lựa chọn thuộc kiểu enum.
+`@ElementCollection` is not limited to `String`. An entity can store a set of enum choices.
 
-### 12.1. Tập enum
+### 12.1. Enum Sets
 
 ```java
 public enum Channel {
@@ -805,15 +805,15 @@ private Set<Channel> channels =
     EnumSet.noneOf(Channel.class);
 ```
 
-Đoạn trên là một field trong entity giả định `NotificationProfile` có `@Id` phù hợp. `EnumSet` là implementation chuyên cho enum trong Java và có thể được dùng khi khởi tạo giá trị trước persistence; provider có thể thay thế collection bằng implementation do nó quản lý.
+This snippet is a field in a hypothetical `NotificationProfile` entity with an appropriate `@Id`. `EnumSet` is Java's specialized enum set implementation and can be used to initialize values before persistence; the provider may replace the collection with its own managed implementation.
 
-**Nên cân nhắc `EnumType.STRING`** để lưu giá trị `"EMAIL"`, `"SMS"`, `"PUSH"`, thay vì ordinal `0`, `1`, `2`. Nếu sau này thay thứ tự phần tử trong enum, ordinal lưu trong database có nguy cơ bị diễn giải sai. Tuy nhiên, đổi tên constant cũng có thể làm dữ liệu STRING cũ không map được; cần migration và chính sách tương thích.
+**Consider `EnumType.STRING`** to store values `"EMAIL"`, `"SMS"`, `"PUSH"` instead of ordinals `0`, `1`, `2`. If the order of enum constants changes later, ordinals stored in the database risk being misinterpreted. However, renaming a constant can also break mapping for existing `STRING` data; migrations and compatibility policies are still needed.
 
-`EnumType.STRING` bảo đảm representation bằng tên enum theo quy tắc API, không tự cho phép đổi tên enum mà không migration.
+`EnumType.STRING` guarantees representation by enum name per API rules; it does not allow renaming enum constants without migration.
 
-### 12.2. Kiểu ngày và kiểu số
+### 12.2. Date and Numeric Types
 
-Tùy basic type được JPA provider hỗ trợ, bạn cũng có thể lưu:
+Depending on basic types supported by the JPA provider, you can also store:
 
 ```java
 @ElementCollection
@@ -825,15 +825,15 @@ Tùy basic type được JPA provider hỗ trợ, bạn cũng có thể lưu:
 private Set<Integer> luckyNumbers = new HashSet<>();
 ```
 
-Với `LocalDate`, `BigDecimal` và các basic type chuẩn, mapping cột cần tương thích với JDBC/database. Khi dùng kiểu ngày–giờ, cần phân biệt ngày lịch `LocalDate` với thời điểm có timezone/UTC; đừng mặc định mọi kiểu thời gian đều cùng semantics.
+With `LocalDate`, `BigDecimal`, and standard basic types, the column mapping must be compatible with JDBC/the database. When using date–time types, distinguish calendar dates `LocalDate` from instants with timezone/UTC; do not assume all temporal types share the same semantics.
 
-Nếu giá trị cần thêm quy tắc domain riêng (ví dụ mã quốc gia đã chuẩn hóa), có thể dùng value object và converter phù hợp, nhưng khả năng áp dụng converter cho phần tử collection cần được khai báo đúng nơi và kiểm tra theo phiên bản Jakarta Persistence/provider đang dùng. Bài này chủ yếu dùng basic types tiêu chuẩn để tránh trộn lẫn yêu cầu ánh xạ đặc thù.
+If a value needs custom domain rules (such as a normalized country code), a value object and an appropriate converter can be used, though applying converters to collection elements must be declared in the right place and verified against your Jakarta Persistence/provider version. This lesson primarily uses standard basic types to avoid mixing in specialized mapping requirements.
 
-### 12.3. @Enumerated và @MapKeyEnumerated
+### 12.3. @Enumerated and @MapKeyEnumerated
 
-Khi **giá trị phần tử** là enum, `@Enumerated(EnumType.STRING)` thường là lựa chọn rõ ràng. Khi **key của Map** là enum, JPA có `@MapKeyEnumerated` dành cho cách lưu key.
+When **the element value** is an enum, `@Enumerated(EnumType.STRING)` is usually the clear choice. When **the `Map` key** is an enum, JPA provides `@MapKeyEnumerated` to configure key storage.
 
-Ví dụ:
+Example:
 
 ```java
 @ElementCollection
@@ -848,15 +848,15 @@ private Map<Language, String> localizedTitles =
     new HashMap<>();
 ```
 
-`Language` là enum được ứng dụng định nghĩa, chẳng hạn `VI`, `EN`. Ví dụ trên cần đặt trong entity `Article`, khai báo enum và migration cho bảng tương ứng. Mục đích là minh họa **key enum** khác **value String**.
+`Language` is an application-defined enum, such as `VI`, `EN`. The snippet above belongs in the `Article` entity alongside the enum declaration and a migration for the corresponding table. Its purpose is to illustrate **an enum key** versus **a `String` value**.
 
-## 13. Truy vấn phần tử cơ bản bằng JPQL
+## 13. Querying Basic Elements with JPQL
 
-Một ưu điểm của collection table là có thể truy vấn **từng giá trị** thông qua cú pháp JPQL collection association.
+One advantage of a collection table is being able to query **individual values** using JPQL collection association syntax.
 
-### 13.1. Tìm tất cả Article có tag xác định
+### 13.1. Finding All Articles with a Specific Tag
 
-Cách 1 — dùng `JOIN`:
+Approach 1 — using `JOIN`:
 
 ```java
 List<Article> articles = em.createQuery(
@@ -868,11 +868,11 @@ List<Article> articles = em.createQuery(
     .getResultList();
 ```
 
-`t` ở đây đại diện **phần tử String** trong collection, không phải entity `Tag`. Provider tạo phép nối với collection table theo mapping.
+`t` here represents the **`String` element** in the collection, not a `Tag` entity. The provider generates a join with the collection table based on the mapping.
 
-`distinct` có thể hữu ích khi một query join với nhiều phần tử tạo hàng lặp ở kết quả; với predicate khớp một tag trong một Set unique, số bản ghi cụ thể tùy dữ liệu và cấu trúc query.
+`distinct` can be helpful when joining multiple elements produces duplicate parent rows in the result; with a predicate matching a single tag in a unique `Set`, exact record counts depend on the data and query structure.
 
-Cách 2 — dùng `MEMBER OF`:
+Approach 2 — using `MEMBER OF`:
 
 ```java
 List<Article> articles = em.createQuery(
@@ -883,9 +883,9 @@ List<Article> articles = em.createQuery(
     .getResultList();
 ```
 
-`MEMBER OF` diễn đạt “giá trị có là một phần tử của collection này không?”. Với basic collection, đây là cách diễn đạt trực tiếp, không cần viết tên bảng phụ ở tầng JPQL.
+`MEMBER OF` expresses "is this value an element of this collection?". For basic collections, it is a direct expression without referencing auxiliary table names at the JPQL level.
 
-### 13.2. Đếm phần tử
+### 13.2. Counting Elements
 
 ```java
 List<Article> results = em.createQuery(
@@ -896,13 +896,13 @@ List<Article> results = em.createQuery(
     .getResultList();
 ```
 
-`SIZE(a.tags)` trả kích thước collection theo ngữ nghĩa JPQL. Provider chuyển sang SQL phù hợp (thường có subquery hoặc cách tối ưu tương đương).
+`SIZE(a.tags)` returns the collection size under JPQL semantics. The provider translates it into appropriate SQL (typically a subquery or equivalent optimization).
 
-Nếu điều kiện đếm và lọc rất thường xuyên trên bảng phụ lớn, hãy xem query plan và chỉ số cần thiết.
+If counting and filtering conditions run very frequently on a large auxiliary table, inspect the query plan and required indexes.
 
-### 13.3. Query theo key/value trong Map
+### 13.3. Querying by Key/Value in a Map
 
-Với `Article.metadata` là `Map<String, String>`:
+With `Article.metadata` as `Map<String, String>`:
 
 ```java
 List<Article> markdownArticles = em.createQuery(
@@ -916,11 +916,11 @@ List<Article> markdownArticles = em.createQuery(
     .getResultList();
 ```
 
-`KEY(m)` lấy key của map entry, còn `VALUE(m)` lấy value. Các hàm này thuộc ngữ nghĩa JPQL cho map-valued association và không phải hàm SQL trực tiếp trên một cột JSON.
+`KEY(m)` retrieves the map entry's key, and `VALUE(m)` retrieves its value. These functions belong to JPQL semantics for map-valued associations and are not direct SQL functions on a JSON column.
 
-### 13.4. Query trả về giá trị String
+### 13.4. Query Returning String Values
 
-Nếu cần chỉ danh sách tag của Article, có thể chọn phần tử:
+If you only need an `Article`'s list of tags, you can select the elements directly:
 
 ```java
 List<String> tags = em.createQuery(
@@ -931,11 +931,11 @@ List<String> tags = em.createQuery(
     .getResultList();
 ```
 
-Ở đây kết quả là `List<String>`, không phải `List<Tag>`. Cách query riêng có thể có lợi khi API chỉ cần vài giá trị, không cần load toàn bộ Article.
+Here the result is `List<String>`, not `List<Tag>`. Querying separately can be beneficial when an API only needs a few values without loading the entire `Article`.
 
-### 13.5. Tránh dùng native SQL mà quên join condition
+### 13.5. Avoid Writing Native SQL Without the Join Condition
 
-Trong SQL thuần:
+In raw SQL:
 
 ```sql
 SELECT a.id, a.title
@@ -945,11 +945,11 @@ JOIN article_tags AS t
 WHERE t.tag_value = 'jpa';
 ```
 
-Nếu dùng native SQL, application chịu trách nhiệm viết điều kiện join, column names và chính sách tenant (nếu có). Với JPQL, provider suy ra liên kết từ mapping.
+With native SQL, the application is responsible for writing join conditions, column names, and tenant policies (if any). With JPQL, the provider derives the join from the mapping.
 
-## 14. Fetching, N+1 và chiến lược tải dữ liệu
+## 14. Fetching, N+1, and Data Loading Strategies
 
-Giả sử API hiển thị 100 bài viết, mỗi bài có 20 tag.
+Suppose an API displays 100 articles, each with 20 tags.
 
 ```java
 List<Article> articles = em.createQuery(
@@ -961,16 +961,16 @@ for (Article a : articles) {
 }
 ```
 
-Với lazy collection, một truy vấn tải 100 Article có thể kèm nhiều truy vấn phụ để tải tags khi vòng lặp lần lượt chạm vào collection. Đó là dạng **N+1**:
+With a lazy collection, one query loading 100 `Article`s can be followed by many secondary queries to load tags as the loop touches each collection. That is the **N+1** pattern:
 
 ```text
 1 query: SELECT articles ...
-N query: SELECT article_tags WHERE article_id = ?
+N queries: SELECT article_tags WHERE article_id = ?
 ```
 
-Không phải mọi provider và cấu hình đều đúng chính xác N+1 query: có thể có batch fetching, cache hoặc subselect optimization. Cần xem log SQL thay vì kết luận từ annotation.
+Not every provider and configuration produces exactly N+1 queries: batch fetching, caching, or subselect optimizations may be active. Inspect SQL logs rather than inferring from the annotation alone.
 
-### 14.1. Fetch join khi thực sự cần tập tag
+### 14.1. Fetch Join When the Tag Set Is Actually Needed
 
 ```java
 List<Article> articles = em.createQuery(
@@ -980,41 +980,41 @@ List<Article> articles = em.createQuery(
     .getResultList();
 ```
 
-`LEFT JOIN FETCH` giúp tải collection trong truy vấn chính theo cơ chế JPA. Tuy nhiên, nếu mỗi Article có nhiều tag, SQL JOIN có thể nhân số hàng:
+`LEFT JOIN FETCH` loads the collection in the main query via JPA's fetch-join mechanism. However, if each `Article` has many tags, the SQL join multiplies row counts:
 
 ```text
-Article#1 có 10 tag -> có thể tạo 10 hàng ở kết quả SQL.
-Article#2 có 20 tag -> có thể tạo 20 hàng ở kết quả SQL.
+Article#1 has 10 tags -> can produce 10 rows in the SQL result.
+Article#2 has 20 tags -> can produce 20 rows in the SQL result.
 ```
 
-JPA/provider cần tái dựng entity và collection từ các hàng này. `distinct` trong JPQL giúp diễn đạt kết quả entity duy nhất; chi tiết đẩy `DISTINCT` xuống SQL phụ thuộc provider/phiên bản.
+JPA/the provider must reconstruct entities and collections from these rows. `distinct` in JPQL expresses unique entity results; whether `DISTINCT` is pushed down to SQL depends on the provider/version.
 
-**Cần thận trọng khi phân trang cùng collection fetch join.** Giới hạn số hàng SQL không đồng nghĩa giới hạn số Article gốc; một số provider phải xử lý pagination trong bộ nhớ hoặc từ chối một số cấu hình. Với trang dữ liệu lớn, thường nên phân trang ID/entity trước rồi tải collection cho tập kết quả nhỏ qua query thứ hai.
+**Be cautious when paginating with a collection fetch join.** Limiting SQL rows does not equal limiting the number of root `Article`s; some providers must paginate in memory or reject certain configurations. For large datasets, usually paginate IDs/entities first and then fetch the collection for that small subset in a second query.
 
-### 14.2. Khi có nhiều collection
+### 14.2. When There Are Multiple Collections
 
-Một Article có thể có cả `tags`, `steps` và `metadata`. Fetch join nhiều collection cùng lúc có thể tạo phép nhân Cartesian:
+An `Article` might have `tags`, `steps`, and `metadata`. Fetch-joining multiple collections simultaneously can create a Cartesian product:
 
 ```text
-Article có 10 tags và 8 steps
--> join cả hai collection có thể tạo khoảng 80 hàng SQL.
+Article has 10 tags and 8 steps
+-> joining both collections can produce around 80 SQL rows.
 ```
 
-Một số provider (đặc biệt Hibernate) còn có giới hạn khi fetch đồng thời nhiều bag, ví dụ lỗi liên quan **multiple bag fetch**.
+Some providers (notably Hibernate) also impose restrictions on fetching multiple bags simultaneously, such as errors related to **multiple bag fetch**.
 
-Do đó, không dùng một câu query fetch toàn bộ mọi collection như quy tắc mặc định. Chọn dữ liệu thực sự cần cho use case, dùng query/projection/batch fetching phù hợp và quan sát số hàng SQL.
+Therefore, do not fetch every collection in one query as a default rule. Select only the data actually needed for the use case, use appropriate queries/projections/batch fetching, and monitor SQL row counts.
 
-### 14.3. Không đổi tất cả sang EAGER
+### 14.3. Do Not Switch Everything to EAGER
 
-`@ElementCollection(fetch = FetchType.EAGER)` yêu cầu provider tải collection eagerly, nhưng có thể làm chi phí tăng trên những đường code **không cần** giá trị collection. EAGER không bảo đảm một SQL duy nhất; provider có thể dùng các query bổ sung.
+`@ElementCollection(fetch = FetchType.EAGER)` instructs the provider to load the collection eagerly, which can increase cost on code paths that **do not need** the collection values. `EAGER` does not guarantee a single SQL query; the provider may still issue secondary queries.
 
-Ưu tiên thiết kế **fetch plan theo use case**: ví dụ màn hình danh sách chỉ cần title/count, còn màn hình chi tiết mới cần tags và metadata.
+Prefer designing **use-case-specific fetch plans**: for example, a list screen only needs titles/counts, while a detail screen needs tags and metadata.
 
-## 15. Vòng đời của basic elements gắn với owner
+## 15. Lifecycle of Basic Elements Tied to the Owner
 
-Đây là khác biệt lớn giữa `@ElementCollection` và association đến entity.
+This is the major difference between `@ElementCollection` and entity associations.
 
-### 15.1. Persist owner
+### 15.1. Persisting the Owner
 
 ```java
 Article article = new Article("JPA");
@@ -1024,17 +1024,17 @@ article.addTag("orm");
 em.persist(article);
 ```
 
-Provider lưu Article và các hàng thuộc `article_tags` theo transaction. Không có `Tag` entity cần `persist` riêng.
+The provider saves `Article` and the `article_tags` rows within the transaction. There is no `Tag` entity to `persist` separately.
 
-### 15.2. Gỡ một phần tử
+### 15.2. Removing an Element
 
 ```java
 article.removeTag("orm");
 ```
 
-Điều này có nghĩa hàng giá trị `"orm"` thuộc Article sẽ không còn trong collection sau khi đồng bộ thành công. **Không có entity `Tag`** bị đánh dấu removed trong persistence context, vì tag chỉ là một basic value.
+This means the `"orm"` value row belonging to `Article` will no longer exist in the collection after synchronization succeeds. **No `Tag` entity** is marked removed in the persistence context, because a tag is just a basic value.
 
-### 15.3. Xóa owner
+### 15.3. Deleting the Owner
 
 ```java
 Article managed = em.find(Article.class, articleId);
@@ -1044,38 +1044,38 @@ if (managed != null) {
 }
 ```
 
-Vì các hàng trong collection table thuộc owner, JPA/provider phải xử lý dữ liệu collection tương ứng khi xóa Article, hoặc phối hợp với database FK/cascade tùy cấu hình. Sau transaction thành công, không còn các hàng `article_tags` thuộc Article đã xóa.
+Because rows in the collection table belong to the owner, JPA/the provider must clean up the corresponding collection data when deleting `Article`, or coordinate with database FK/cascade rules depending on configuration. After the transaction succeeds, no `article_tags` rows remain for the deleted `Article`.
 
-**Không cần** `cascade = CascadeType.REMOVE` trên `@ElementCollection`; annotation này không định nghĩa thuộc tính `cascade` giống `@OneToMany`.
+**Do not add** `cascade = CascadeType.REMOVE` to `@ElementCollection`; this annotation does not define a `cascade` attribute like `@OneToMany`.
 
-### 15.4. Tách giá trị khỏi owner có làm mất giá trị ở nơi khác không?
+### 15.4. Does Removing a Value from One Owner Delete It Elsewhere?
 
-Nếu hai Article đều có tag `"jpa"`, database có thể lưu hai hàng:
+If two `Article`s both have the `"jpa"` tag, the database stores two rows:
 
 ```text
 (10, "jpa")
 (20, "jpa")
 ```
 
-Xóa tag của Article#10 **không xóa tag của Article#20**, vì đây là **hai hàng giá trị thuộc hai owner**. Chuỗi Java `"jpa"` không có ID và lifecycle chung.
+Deleting `Article#10`'s tag **does not delete `Article#20`'s tag**, because these are **two value rows belonging to two owners**. The Java string `"jpa"` has no shared ID or lifecycle.
 
-Ngược lại, nếu hệ thống dùng entity `Tag` chung cho toàn bộ bài viết, sẽ có bảng `tags` và bảng nối; việc gỡ liên kết giữa một Article và Tag không mặc nhiên xóa entity Tag đó.
+Conversely, if the system uses a shared `Tag` entity across all articles, there is a `tags` table and a join table; unlinking an `Article` from a `Tag` does not automatically delete the shared `Tag` entity.
 
-## 16. Collection value khác entity relationship
+## 16. Value Collections vs. Entity Relationships
 
-Để chọn đúng annotation, cần xác định phần tử có identity/lifecycle riêng không.
+To choose the right annotation, determine whether elements have their own identity/lifecycle.
 
-| Nhu cầu | Cơ chế JPA nên cân nhắc |
+| Requirement | JPA mechanism to consider |
 |---|---|
-| Article có các tag String riêng, chỉ quan tâm giá trị | `@ElementCollection Set<String>` |
-| User có danh sách số nguyên lựa chọn | `@ElementCollection List<Integer>` |
-| Article có map metadata String → String | `@ElementCollection Map<String,String>` |
-| Order có OrderLine là entity với ID, trạng thái và lifecycle | `@OneToMany` |
-| Article chia sẻ các Tag entity có mô tả/trạng thái riêng | `@ManyToMany` hoặc entity liên kết |
-| Một value object gồm nhiều field thuộc owner | `@Embedded` hoặc `@ElementCollection` của embeddable |
-| Một collection được lưu thành một cột JSON/text | Converter/JDBC type/provider-specific mapping khi phù hợp |
+| `Article` has its own `String` tags; only values matter | `@ElementCollection Set<String>` |
+| `User` has a list of chosen integers | `@ElementCollection List<Integer>` |
+| `Article` has a `String -> String` metadata map | `@ElementCollection Map<String,String>` |
+| `Order` has `OrderLine` entities with ID, status, and lifecycle | `@OneToMany` |
+| `Article`s share `Tag` entities with descriptions/status | `@ManyToMany` or a join entity |
+| A multi-field value object belonging to the owner | `@Embedded` or `@ElementCollection` of embeddables |
+| A collection stored as a single JSON/text column | Converter/JDBC type/provider-specific mapping when appropriate |
 
-### 16.1. ElementCollection không phải @OneToMany
+### 16.1. ElementCollection Is Not @OneToMany
 
 ```java
 // Basic elements:
@@ -1087,41 +1087,41 @@ private Set<String> tags;
 private List<Comment> comments;
 ```
 
-`String` không có `@Id` hay `EntityManager.find(String.class, ...)`. `Comment` nếu được khai báo `@Entity` sẽ có identity và có thể có lifecycle riêng. Không dùng `@OneToMany` cho `Set<String>` nếu String chỉ là giá trị cơ bản.
+`String` has no `@Id` or `EntityManager.find(String.class, ...)`. `Comment`, if declared as `@Entity`, has an identity and can have its own lifecycle. Do not use `@OneToMany` for `Set<String>` when strings are simply basic values.
 
-### 16.2. ElementCollection không phải AttributeConverter
+### 16.2. ElementCollection Is Not AttributeConverter
 
-Một `AttributeConverter<Set<String>, String>` tự viết có thể biến cả collection thành một chuỗi, nhưng JPA lúc ấy nhìn nó như **một basic attribute lưu trong một cột**, không phải một collection table với từng hàng giá trị.
+A custom `AttributeConverter<Set<String>, String>` can serialize an entire collection into one string, but JPA then sees it as **a single basic attribute stored in one column**, not a collection table with one row per value.
 
-Hệ quả:
+Consequences:
 
-- Query theo phần tử không còn dùng tự nhiên `JOIN a.tags` như `@ElementCollection`.
-- Schema không có FK và một hàng riêng cho từng tag.
-- Mỗi thay đổi nhỏ có thể cần ghi lại toàn bộ chuỗi/JSON.
-- Tính tương thích với SQL index, constraint và cách migrate khác đi.
+- Element-level queries can no longer naturally use `JOIN a.tags` as with `@ElementCollection`.
+- The schema has no foreign key or separate row per tag.
+- Every small change may require rewriting the entire string/JSON.
+- Compatibility with SQL indexes, constraints, and migrations differs.
 
-Khi cần tương tác quan hệ với từng phần tử, `@ElementCollection` thường diễn đạt tốt hơn. Khi cần lưu một cấu trúc nguyên khối trong một cột và database có khả năng phù hợp, converter/JSON mapping có thể có lợi.
+When relational interaction with individual elements is needed, `@ElementCollection` is usually more expressive. When storing a monolithic structure in a single column and the database supports it well, a converter/JSON mapping can be advantageous.
 
-### 16.3. Khi nào không nên dùng ElementCollection?
+### 16.3. When Should You Avoid ElementCollection?
 
-Hãy cân nhắc một entity con thay vì basic value nếu mỗi phần tử cần:
+Consider a child entity instead of basic values if each element needs:
 
-- ID để tham chiếu độc lập.
-- Người tạo, ngày tạo, trạng thái xử lý hoặc lịch sử thay đổi.
-- Optimistic locking riêng.
-- API CRUD độc lập.
-- Được nhiều owner chia sẻ cùng một bản ghi.
-- Lượng dữ liệu lớn, thường cập nhật từng phần tử và cần hiệu năng SQL tinh chỉnh.
+- An ID to be referenced independently.
+- Creator, creation date, processing status, or change history.
+- Its own optimistic locking.
+- Independent CRUD APIs.
+- To be shared across multiple owners as the same record.
+- Large data volume with frequent per-element updates requiring fine-tuned SQL performance.
 
-Không nên tạo entity chỉ để tránh chú thích `@ElementCollection`, nhưng cũng không nên ép một khái niệm có identity rõ ràng thành `String`.
+Do not create an entity just to avoid `@ElementCollection`, but do not force a concept with clear identity into a `String` either.
 
-## 17. Thiết kế schema: constraint, index và nullability
+## 17. Schema Design: Constraints, Indexes, and Nullability
 
-Các basic values không có khóa chính riêng theo mô hình entity; nhưng schema vẫn có thể dùng **primary key hoặc unique constraint ở collection table** để quản lý tính nhất quán.
+Basic values do not have entity primary keys, yet the schema can still use **primary keys or unique constraints on the collection table** to maintain consistency.
 
-### 17.1. Unique cho Set
+### 17.1. Uniqueness for Set
 
-Nếu Set lưu tag không trùng trong phạm vi một owner:
+If a `Set` stores unique tags per owner:
 
 ```sql
 ALTER TABLE article_tags
@@ -1129,32 +1129,32 @@ ADD CONSTRAINT uq_article_tags_value
 UNIQUE (article_id, tag_value);
 ```
 
-Cặp cột làm unique giúp tránh hai hàng giống nhau. Không nhất thiết phải khai báo primary key là chính cặp này, nhưng có thể là lựa chọn schema phù hợp nếu giá trị hoàn toàn định danh hàng trong tập.
+The unique column pair prevents duplicate rows. You do not necessarily have to make this exact pair the primary key, though doing so can be a clean schema choice if the value completely identifies a row in the set.
 
-### 17.2. Index cho query ngược từ tag đến Article
+### 17.2. Indexes for Reverse Lookups from Tag to Article
 
-Nếu query thường là “tìm mọi Article có tag java”, index:
+If queries frequently ask "find all `Article`s with tag `java`", an index:
 
 ```sql
 CREATE INDEX idx_article_tags_value
 ON article_tags (tag_value, article_id);
 ```
 
-có thể hữu ích, tùy optimizer/workload. Trong khi đó, index `(article_id, tag_value)` phục vụ tốt các truy vấn lấy tags theo article và kiểm tra uniqueness theo owner.
+can help, depending on the optimizer and workload. Meanwhile, an index on `(article_id, tag_value)` serves queries fetching tags by article and enforcing per-owner uniqueness.
 
-Thứ tự cột trong composite index ảnh hưởng cách query sử dụng index. Hãy xem `EXPLAIN` và dữ liệu thực tế trước khi quyết định chỉ số.
+Column order in a composite index affects how queries can use it. Inspect `EXPLAIN` plans and real data before deciding on indexes.
 
-### 17.3. Null elements và null keys
+### 17.3. Null Elements and Null Keys
 
-Với `Set<String>` hoặc `List<String>`, Java có thể chấp nhận `null` tùy implementation; nhưng database column có thể `NOT NULL`. Domain nên quyết định có cho phần tử null hay không. Một tag null thường không có ý nghĩa, nên factory/helper nên từ chối nó.
+With `Set<String>` or `List<String>`, Java may accept `null` depending on the implementation, while the database column may be `NOT NULL`. The domain should decide whether null elements are allowed. A null tag rarely makes sense, so factory/helper methods should reject it.
 
-Với `Map<String, String>`, không nên mặc định null key hợp lệ ở database. Nếu `meta_key` là thành phần unique/primary key logic, thường nên để `NOT NULL`. Null value có thể hợp lệ nếu domain muốn phân biệt “key có tồn tại nhưng giá trị chưa xác định” với “key không tồn tại”; nếu không, từ chối null value để tránh mơ hồ.
+With `Map<String, String>`, do not assume null keys are valid in the database. If `meta_key` is part of the logical unique/primary key, it should usually be `NOT NULL`. Null values may be valid if the domain distinguishes "key exists with unknown value" from "key does not exist"; otherwise, reject null values to avoid ambiguity.
 
-### 17.4. Index và constraint trong JPA hay trong migration?
+### 17.4. Indexes and Constraints in JPA vs. Migrations
 
-Có thể dùng metadata JPA như `@CollectionTable(uniqueConstraints = ...)` trong cấu hình, nhưng database có thể khác nhau về DDL sinh ra. Với hệ thống production, migration là nơi rõ ràng hơn để quản lý PK/FK/UNIQUE/INDEX và các quy tắc triển khai.
+You can declare JPA metadata such as `@CollectionTable(uniqueConstraints = ...)` in configuration, though databases vary in generated DDL. For production systems, migrations are a clearer place to manage PKs, FKs, `UNIQUE` constraints, indexes, and deployment rules.
 
-Ví dụ nếu muốn metadata unique trong collection table:
+For example, if you want unique metadata on the collection table:
 
 ```java
 @CollectionTable(
@@ -1166,13 +1166,13 @@ Ví dụ nếu muốn metadata unique trong collection table:
 )
 ```
 
-Cần import `jakarta.persistence.UniqueConstraint` và bảo đảm tên cột khớp `@Column(name="tag_value")`. Metadata không thay thế kiểm tra schema thực tế.
+Import `jakarta.persistence.UniqueConstraint` and make sure the column name matches `@Column(name="tag_value")`. Metadata does not replace verifying the actual schema.
 
-## 18. Trường hợp owner dùng khóa chính ghép
+## 18. When the Owner Uses a Composite Primary Key
 
-Nếu entity owner có `@EmbeddedId` gồm nhiều cột, collection table cũng phải chứa **đủ các cột join** để xác định owner.
+If the owning entity has an `@EmbeddedId` consisting of multiple columns, the collection table must also contain **all join columns** needed to identify the owner.
 
-Ví dụ một `Customer` có khóa `(tenant_id, customer_code)`, và tập ngôn ngữ yêu thích:
+For example, a `Customer` with key `(tenant_id, customer_code)` and a set of preferred languages:
 
 ```java
 @ElementCollection
@@ -1208,106 +1208,106 @@ CREATE TABLE customer_languages (
 );
 ```
 
-Đây là một collection của **basic String** vẫn được sở hữu bởi một entity có composite PK. `@JoinColumn.name` là cột trong **collection table**, `referencedColumnName` là cột trong bảng owner. Không được bỏ một phần khóa ghép nếu nó cần thiết để xác định một customer duy nhất.
+This is still a collection of **basic `String`s** owned by an entity with a composite PK. `@JoinColumn.name` names the column in the **collection table**, and `referencedColumnName` names the column in the owner's table. Do not omit any component of a composite key if it is required to uniquely identify a customer.
 
-## 19. Vấn đề hiệu năng khi cập nhật collection
+## 19. Performance Issues When Updating Collections
 
-Một collection có 5 phần tử và một collection có 50.000 phần tử không nên được quản lý giống nhau.
+A collection of 5 elements and a collection of 50,000 elements should not be managed the same way.
 
-### 19.1. Vì sao UPDATE nhỏ có thể tạo nhiều SQL?
+### 19.1. Why Can a Small Update Generate Multiple SQL Statements?
 
-Khác với entity con có `@Id` riêng, một giá trị String trong collection table có thể không có một surrogate key để provider chỉ rõ hàng cần cập nhật. Tùy mapping, collection type và provider, thay đổi phần tử có thể được biểu diễn thành:
+Unlike a child entity with its own `@Id`, a `String` value in a collection table may lack a surrogate key for the provider to pinpoint the exact row to update. Depending on the mapping, collection type, and provider, element changes may translate into:
 
-- `INSERT` một hàng mới.
-- `DELETE` một hàng theo owner + giá trị.
-- `DELETE` nhiều hàng rồi `INSERT` lại các hàng hiện có.
-- `UPDATE` hoặc tổ chức lại các vị trí của `List` có `@OrderColumn`.
+- `INSERT` of a new row.
+- `DELETE` of a row by owner + value.
+- `DELETE` of multiple rows followed by `INSERT` of the remaining rows.
+- `UPDATE` or reorganization of positions in a `List` with `@OrderColumn`.
 
-Ví dụ thay một giá trị trong `List<String>` với các giá trị trùng hoặc không có order column có thể khiến provider khó xác định hàng nào cần sửa một cách riêng biệt.
+For example, replacing a value in a `List<String>` that allows duplicates or lacks an order column can make it difficult for the provider to identify which specific row to modify.
 
-### 19.2. Có nên dùng Set thay List để tối ưu?
+### 19.2. Should You Use Set Instead of List to Optimize?
 
-Chọn `Set` nếu **nghiệp vụ cấm trùng**. Chọn `List` nếu **nghiệp vụ cần thứ tự hoặc phần tử trùng**. Không đổi semantics nghiệp vụ chỉ để hy vọng provider sinh SQL ít hơn.
+Choose `Set` if **the business forbids duplicates**. Choose `List` if **the business needs order or duplicate elements**. Do not change business semantics solely in hopes that the provider will emit fewer SQL statements.
 
-Tuy nhiên, cấu trúc và tính duy nhất của phần tử có thể ảnh hưởng mạnh đến khả năng provider xác định phần tử bị thay đổi. Đối với workload quan trọng, phải đo SQL thực tế với loại collection và provider đã chọn.
+That said, collection structure and element uniqueness strongly affect the provider's ability to pinpoint modified elements. For critical workloads, measure actual SQL with your chosen collection type and provider.
 
-### 19.3. Collection lớn không nên tải hết vào RAM để xóa một giá trị
+### 19.3. Large Collections Should Not Be Loaded into RAM Just to Remove One Value
 
-Nếu Article có hàng trăm nghìn tag (một mô hình có thể đã cần xem lại), cách:
+If an `Article` has hundreds of thousands of tags (a model that likely needs rethinking anyway), writing:
 
 ```java
 Article article = em.find(Article.class, articleId);
 article.removeTag("obsolete");
 ```
 
-có thể buộc tải cả collection tùy provider. Nếu cần cập nhật một hàng riêng lẻ với hiệu năng cao, cân nhắc entity con có ID, repository riêng, hoặc SQL chuyên biệt trong một transaction được kiểm soát. Những giải pháp đó cần xử lý đồng bộ persistence context và invariant, không phải chỉ thay một annotation.
+may force loading the entire collection depending on the provider. If high-performance single-row updates are needed, consider a child entity with an ID, a dedicated repository, or targeted SQL inside a controlled transaction. Such approaches must handle persistence context synchronization and invariants rather than just swapping an annotation.
 
-### 19.4. JDBC batching có giúp không?
+### 19.4. Does JDBC Batching Help?
 
-Nếu provider có thể gom nhiều `INSERT`/`DELETE` collection values, batching có thể giảm round-trip. Nhưng tính hiệu quả phụ thuộc provider, driver, kiểu generator của owner, transaction, SQL ordering và kích thước collection. Đừng suy luận “đã dùng `@ElementCollection` tức là tự động batch mọi phần tử”.
+If the provider can batch multiple `INSERT`/`DELETE` operations on collection values, batching can reduce round-trips. However, effectiveness depends on the provider, driver, owner ID generator type, transaction, SQL ordering, and collection size. Do not infer that "using `@ElementCollection` automatically batches every element".
 
-Quan sát số SQL statement, JDBC batch metrics, network latency và DB execution plan nếu performance là yêu cầu.
+Inspect SQL statement counts, JDBC batch metrics, network latency, and DB execution plans when performance matters.
 
-## 20. Đồng thời và tính nhất quán khi nhiều transaction sửa cùng collection
+## 20. Concurrency and Consistency When Multiple Transactions Edit the Same Collection
 
-Giả sử hai request cùng sửa tags của Article#10:
+Suppose two requests concurrently edit `Article#10`'s tags:
 
 ```text
-Transaction A: đọc tags = {"java"}
-Transaction B: đọc tags = {"java"}
+Transaction A: reads tags = {"java"}
+Transaction B: reads tags = {"java"}
 
-A thêm "jpa"
-B thêm "orm"
+A adds "jpa"
+B adds "orm"
 
-A commit
-B commit
+A commits
+B commits
 ```
 
-Kết quả cuối cùng có thể phụ thuộc provider, cách tracking collection, isolation và concurrency control. Không nên tự động kỳ vọng luôn có cả `"jpa"` và `"orm"` khi hai transaction cùng sửa collection trên cùng owner.
+The final outcome depends on the provider, collection tracking, isolation level, and concurrency control. Do not automatically expect both `"jpa"` and `"orm"` to be present when two transactions concurrently modify the collection on the same owner.
 
-### 20.1. @Version trên owner
+### 20.1. @Version on the Owner
 
-Một cách phổ biến để hỗ trợ optimistic locking là đặt version trên Article:
+A common approach to support optimistic locking is placing a version field on `Article`:
 
 ```java
 @Version
 private Long version;
 ```
 
-Khi provider theo dõi thay đổi collection và tăng version của owner theo mapping, một transaction khác có thể phát hiện version conflict. Nhưng cơ chế chính xác đối với **thay đổi collection riêng** có thể phụ thuộc provider/cấu hình, vì vậy cần kiểm thử trên stack hiện tại.
+When the provider tracks collection changes and increments the owner's version per the mapping, another transaction can detect a version conflict. However, exact behavior for **collection-only changes** can depend on the provider and configuration, so test it on your current stack.
 
-Nếu ứng dụng có đường ghi **native SQL** trực tiếp vào bảng phụ, nó có thể không làm tăng version owner một cách tự động. Khi đó phải có chính sách cập nhật version hoặc phối hợp transaction riêng.
+If the application has **native SQL** paths writing directly to the auxiliary table, they may not increment the owner's version automatically. In that case, you need an explicit version-update policy or separate transaction coordination.
 
-### 20.2. Unique constraint cho invariant cứng
+### 20.2. Unique Constraints for Hard Invariants
 
-Dù có optimistic locking, constraint `UNIQUE(article_id, tag_value)` vẫn cần thiết khi domain cấm tag trùng. Hai transaction có thể cùng cố thêm một tag: database constraint là lớp kiểm tra cuối cùng cho dữ liệu đã commit.
+Even with optimistic locking, a `UNIQUE(article_id, tag_value)` constraint remains necessary when the domain forbids duplicate tags. Two transactions might simultaneously try to add the same tag: the database constraint is the final check on committed data.
 
-### 20.3. Không xử lý lỗi bằng cách bỏ commit hoặc flush
+### 20.3. Do Not Handle Errors by Skipping Commit or Flush
 
-Nếu flush/commit ném exception do unique/FK/NOT NULL, hãy rollback transaction và xử lý conflict rõ ràng. Không tiếp tục dùng cùng transaction đã bị đánh dấu rollback-only để ghi các giá trị khác. Lỗi database là tín hiệu về quy tắc dữ liệu, không phải vấn đề có thể giải quyết bằng cách bỏ qua `em.flush()`.
+If flush/commit throws an exception due to unique, FK, or `NOT NULL` violations, roll back the transaction and handle the conflict explicitly. Do not keep using a transaction marked rollback-only to write other values. Database errors signal data rules, not issues to bypass by omitting `em.flush()`.
 
-## 21. Những lỗi thường gặp và cách xử lý
+## 21. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Không tạo được bảng collection | Tên `@CollectionTable`/`@JoinColumn` không khớp schema, quyền DB hoặc migration | Kiểm tra DDL thực, mapping và tên cột |
-| Collection được lưu nhưng không có phần tử | Owner chưa được persist/commit, chưa sửa managed entity, hoặc transaction rollback | Kiểm tra transaction và trạng thái managed |
-| Tag trùng xuất hiện trong DB | Không có unique constraint, SQL trực tiếp bỏ qua Set | Thêm constraint và xử lý dữ liệu cũ |
-| `List` tải lại sai thứ tự | Không lưu vị trí, thiếu `@OrderColumn` | Lưu thứ tự theo nhu cầu domain |
-| Lỗi nullability khi insert value | Cột `@Column(nullable=false)` nhận null | Validation trước khi add, xem schema |
-| `LazyInitializationException` | Truy cập collection lazy sau khi EM đóng | Fetch/DTO trong context còn mở |
-| N+1 khi đọc danh sách Article | Truy cập từng lazy collection | Fetch plan, batch/subselect phù hợp |
-| Thay một tag lại sinh nhiều DELETE/INSERT | Provider xử lý collection theo snapshot/loại collection | Đo SQL, cân nhắc mô hình có identity riêng |
-| `@ManyToMany`/`@OneToMany` bị dùng cho String | Phần tử là basic type, không phải entity | Chuyển sang `@ElementCollection` |
-| Tên cột map key/value bị đảo | Dùng `@Column` cho key hoặc nhầm `@MapKeyColumn` | MapKeyColumn → key, Column → value |
-| Chạy query theo `tag_value` trong JPQL bị lỗi | JPQL dùng tên field, không dùng tên cột SQL | Dùng `join a.tags t`, `t` hoặc `member of` |
-| Đổi tên enum làm load thất bại | Dữ liệu EnumType.STRING còn tên cũ | Migration dữ liệu enum |
-| Collection quá lớn và tốn RAM | Load hết collection khi chỉ cần một giá trị | Query/projection/thiết kế lại persistence |
-| Xóa owner bị lỗi FK | Schema hoặc provider chưa xử lý hàng phụ theo chính sách | Xem FK, transaction, DDL và mapping |
-| Map có entry cùng key nhiều lần do SQL trực tiếp | Thiếu unique constraint ở collection table | `UNIQUE(owner_id, map_key)` |
-| Collection detached đổi nhưng không lưu | Không thuộc managed persistence context | Tải lại owner/merge theo chính sách rõ ràng |
+| Collection table fails to be created | `@CollectionTable`/`@JoinColumn` names mismatch schema, DB permissions, or migrations | Check actual DDL, mapping, and column names |
+| Collection saved but has no elements | Owner not persisted/committed, detached entity edited, or transaction rolled back | Check transaction and managed state |
+| Duplicate tags appear in DB | Missing unique constraint, direct SQL bypassing `Set` | Add constraint and clean up old data |
+| `List` reloads in wrong order | Position not persisted, missing `@OrderColumn` | Persist order according to domain needs |
+| Nullability error when inserting value | `@Column(nullable=false)` column received null | Validate before adding; inspect schema |
+| `LazyInitializationException` | Accessing lazy collection after `EM` closed | Fetch or map to DTO while context is open |
+| N+1 when reading `Article` list | Accessing each lazy collection individually | Use appropriate fetch plan, batch/subselect |
+| Changing one tag emits many DELETE/INSERTs | Provider handles collection via snapshot/collection type | Measure SQL; consider a model with row identity |
+| `@ManyToMany`/`@OneToMany` used for `String` | Element is a basic type, not an entity | Switch to `@ElementCollection` |
+| Map key/value column names swapped | `@Column` used for key or `@MapKeyColumn` misused | `@MapKeyColumn` -> key, `@Column` -> value |
+| Querying by `tag_value` in JPQL fails | JPQL uses field names, not SQL column names | Use `join a.tags t`, `t`, or `member of` |
+| Renaming enum breaks loading | Old `EnumType.STRING` data still has old name | Migrate enum data |
+| Collection too large and uses too much RAM | Loading entire collection when only one value is needed | Use query/projection/redesign persistence |
+| Deleting owner fails with FK error | Schema or provider not handling auxiliary rows per policy | Check FKs, transactions, DDL, and mapping |
+| Map has multiple entries with same key via direct SQL | Missing unique constraint on collection table | `UNIQUE(owner_id, map_key)` |
+| Detached collection edited but not saved | Not in a managed persistence context | Reload owner or merge under a clear policy |
 
-### 21.1. Đừng nhầm @Column với @JoinColumn
+### 21.1. Do Not Confuse @Column with @JoinColumn
 
 ```java
 @CollectionTable(
@@ -1317,21 +1317,21 @@ Nếu flush/commit ném exception do unique/FK/NOT NULL, hãy rollback transacti
 @Column(name = "tag_value")
 ```
 
-`article_id` định danh **owner**. `tag_value` là **một phần tử String**. Nếu hai cột bị khai báo nhầm, provider có thể tạo schema không đúng hoặc báo lỗi mapping.
+`article_id` identifies **the owner**. `tag_value` is **one `String` element**. If the two columns are misconfigured, the provider may create an incorrect schema or throw a mapping error.
 
-### 21.2. Không gắn @Id lên từng String
+### 21.2. Do Not Put @Id on Individual Strings
 
-Một `String` không phải `@Entity`. Không có cách viết ý nghĩa như:
+A `String` is not an `@Entity`. There is no meaningful construct like:
 
 ```java
 @ElementCollection
-@Id // Không đúng trên collection value theo mục đích này.
+@Id // Incorrect on a value collection for this purpose.
 private Set<String> tags;
 ```
 
-`@Id` định danh một entity; không tạo identity riêng cho phần tử basic trong element collection. Nếu từng phần tử cần ID, hãy định nghĩa entity con phù hợp.
+`@Id` identifies an entity; it does not create separate identity for basic elements in an element collection. If each element needs an ID, define an appropriate child entity.
 
-### 21.3. Thứ tự của HashSet không ổn định
+### 21.3. HashSet Order Is Unstable
 
 ```java
 Set<String> tags = new HashSet<>();
@@ -1340,111 +1340,111 @@ tags.add("jpa");
 tags.add("database");
 ```
 
-Không bảo đảm lúc nào in collection cũng theo thứ tự vừa thêm, càng không bảo đảm database trả theo thứ tự đó. Nếu UI cần thứ tự chữ cái, sắp xếp khi tạo DTO hoặc dùng query có `ORDER BY` tương ứng.
+There is no guarantee the collection will print in insertion order, much less that the database will return rows in that order. If the UI needs alphabetical order, sort when building DTOs or use a query with an appropriate `ORDER BY`.
 
-### 21.4. Đừng giả định default table name là hợp đồng schema
+### 21.4. Do Not Treat Default Table Names as a Schema Contract
 
-Nếu không khai báo `@CollectionTable(name=...)`, provider tạo tên dựa trên entity/attribute và naming strategy. Khi đổi tên Java field hoặc thay provider/naming convention, schema có thể không còn khớp.
+If `@CollectionTable(name=...)` is omitted, the provider generates a name from the entity/attribute and naming strategy. Renaming a Java field or changing the provider/naming convention can break schema compatibility.
 
-Chỉ định tên bảng/cột rõ ràng giúp migration và quan sát SQL dễ quản lý hơn.
+Specifying table and column names explicitly makes migrations and SQL inspection easier to manage.
 
-## 22. Bài thực hành: Set, List và Map trong một dự án
+## 22. Hands-On Practice: Set, List, and Map in One Project
 
-Xây một ứng dụng Java SE với H2/Hibernate hoặc database JPA tương thích. Mục tiêu là quan sát dữ liệu trong **bảng phụ** và thay đổi của **managed collection**.
+Build a Java SE application with H2/Hibernate or a JPA-compatible database. The goal is to observe data in **auxiliary tables** and changes to **managed collections**.
 
-### Phần A — Set<String> tags
+### Part A — Set<String> tags
 
-1. Tạo entity `Article` và mapping `Set<String> tags` theo phần 4.
-2. Tạo Article có các tag `"JPA"`, `"java"`, `" java "`.
-3. Persist và commit.
-4. Kiểm tra Java Set chỉ còn các tag sau chuẩn hóa.
-5. Chạy SQL đọc `article_tags` và xác nhận mỗi tag thuộc đúng Article.
-6. Mở EntityManager mới, load Article, thêm `"orm"` và xóa `"jpa"`, commit.
-7. Quan sát SQL phát ra khi thay đổi collection.
-8. Thử thêm tag trùng trực tiếp bằng SQL để xem unique constraint hoạt động.
+1. Create the `Article` entity and `Set<String> tags` mapping following section 4.
+2. Create an `Article` with tags `"JPA"`, `"java"`, `" java "`.
+3. Persist and commit.
+4. Verify the Java `Set` contains only the normalized tags.
+5. Run SQL to read `article_tags` and confirm each tag belongs to the right `Article`.
+6. Open a new `EntityManager`, load the `Article`, add `"orm"` and remove `"jpa"`, and commit.
+7. Observe the SQL emitted when modifying the collection.
+8. Try inserting a duplicate tag directly via SQL to verify the unique constraint works.
 
-### Phần B — List<String> có thứ tự
+### Part B — Ordered List<String>
 
-1. Thêm field `steps` vào Article, mapping bằng `@ElementCollection`, `@CollectionTable` và `@OrderColumn`.
-2. Tạo các bước `"A"`, `"B"`, `"C"`.
-3. Commit, kiểm tra cột `step_position`.
-4. Tải lại Article, xác nhận thứ tự.
-5. Chèn `"X"` vào vị trí đầu và commit.
-6. Quan sát số SQL ảnh hưởng đến vị trí.
-7. Tạo biến thể không có `@OrderColumn` trong môi trường thử nghiệm và ghi nhận rằng không có hợp đồng bảo toàn thứ tự truy xuất.
+1. Add a `steps` field to `Article`, mapped with `@ElementCollection`, `@CollectionTable`, and `@OrderColumn`.
+2. Create steps `"A"`, `"B"`, `"C"`.
+3. Commit and inspect the `step_position` column.
+4. Reload `Article` and verify the order.
+5. Insert `"X"` at index 0 and commit.
+6. Observe the number of SQL statements affecting positions.
+7. Create a variant without `@OrderColumn` in a test environment and note that there is no contract preserving retrieval order.
 
-### Phần C — Map<String, String>
+### Part C — Map<String, String>
 
-1. Thêm `metadata` như phần 11.
-2. Ghi `("language", "vi")` và `("format", "markdown")`.
-3. Commit, kiểm tra bảng `article_metadata` có các cột `article_id`, `meta_key`, `meta_value`.
-4. Đổi `"format"` thành `"html"`, commit.
-5. Xóa `"language"`, commit.
-6. Truy vấn Article có `KEY(m)="format"` và `VALUE(m)="html"` bằng JPQL.
+1. Add `metadata` as in section 11.
+2. Put `("language", "vi")` and `("format", "markdown")`.
+3. Commit and verify `article_metadata` has columns `article_id`, `meta_key`, `meta_value`.
+4. Change `"format"` to `"html"` and commit.
+5. Remove `"language"` and commit.
+6. Query `Article`s with `KEY(m)="format"` and `VALUE(m)="html"` using JPQL.
 
-### Phần D — LAZY và N+1
+### Part D — LAZY and N+1
 
-1. Tạo khoảng 20 Article, mỗi Article có vài tag.
-2. Tải danh sách chỉ bằng `select a from Article a`.
-3. Đếm số SQL khi lần lượt gọi `getTags().size()`.
-4. So sánh với query `left join fetch a.tags`.
-5. Quan sát số hàng SQL khi fetch join một Article có nhiều tag.
-6. Nếu muốn phân trang, thử phương án query ID trang trước rồi fetch tags cho tập ID đó.
+1. Create around 20 `Article`s, each with several tags.
+2. Load the list using only `select a from Article a`.
+3. Count the SQL queries emitted when calling `getTags().size()` in a loop.
+4. Compare with `left join fetch a.tags`.
+5. Observe SQL row counts when fetch-joining an `Article` with many tags.
+6. If pagination is needed, test querying page IDs first and then fetching tags for that set of IDs.
 
-### Phần E — Xóa owner
+### Part E — Deleting the Owner
 
-1. Tạo Article có tags, steps và metadata.
-2. Commit và kiểm tra các bảng phụ.
-3. Trong transaction mới, xóa Article.
-4. Commit, kiểm tra không còn các hàng collection thuộc Article.
-5. So sánh với mô hình có entity `Tag` dùng chung: xóa liên kết không nên xóa entity Tag chung.
+1. Create an `Article` with tags, steps, and metadata.
+2. Commit and inspect the auxiliary tables.
+3. In a new transaction, delete the `Article`.
+4. Commit and confirm no collection rows remain for that `Article`.
+5. Compare with a model using a shared `Tag` entity: deleting a link should not delete the shared `Tag` entity.
 
-### Phần F — Transaction rollback
+### Part F — Transaction Rollback
 
-1. Bắt đầu transaction, load Article và thêm tag mới.
-2. `em.flush()` để yêu cầu đồng bộ dữ liệu.
-3. `tx.rollback()`.
-4. Mở EntityManager mới và xác nhận tag chưa được commit.
-5. Giải thích vì sao SQL được thực thi trong transaction không đồng nghĩa dữ liệu đã bền vững.
+1. Begin a transaction, load an `Article`, and add a new tag.
+2. Call `em.flush()` to trigger data synchronization.
+3. Call `tx.rollback()`.
+4. Open a new `EntityManager` and verify the tag was not committed.
+5. Explain why SQL executed inside a transaction does not mean the data is durable.
 
-### Mẫu bảng kết quả
+### Sample Result Table
 
-| Thử nghiệm | Collection type | Mapping bảng phụ | SQL có thể xuất hiện | Điều cần kiểm chứng |
+| Experiment | Collection type | Auxiliary table mapping | Possible SQL | What to verify |
 |---|---|---|---|---|
-| Thêm tag | `Set<String>` | `article_tags` | `INSERT` | Không trùng và owner đúng |
-| Xóa tag | `Set<String>` | `article_tags` | `DELETE` hoặc thay đổi nhiều hàng | Tag còn lại đúng |
-| Chèn bước đầu | `List<String>` | `article_steps` + vị trí | `INSERT/UPDATE` | Thứ tự sau khi tải lại |
-| Đổi value map | `Map<String,String>` | `article_metadata` | `UPDATE` hoặc `DELETE/INSERT` | Một key có value mới |
-| Lấy collection lazy | Mọi loại | Bảng phụ | `SELECT` khi truy cập | Không truy cập sau EM đóng nếu chưa load |
-| Xóa Article | Mọi loại | Các bảng phụ | `DELETE` | Không còn hàng thuộc owner |
-| Rollback | Mọi loại | Các bảng phụ | SQL trong transaction bị rollback | Không có dữ liệu commit mới |
+| Add tag | `Set<String>` | `article_tags` | `INSERT` | No duplicates and right owner |
+| Remove tag | `Set<String>` | `article_tags` | `DELETE` or multi-row update | Remaining tags are accurate |
+| Insert step at front | `List<String>` | `article_steps` + position | `INSERT/UPDATE` | Order after reload |
+| Change map value | `Map<String,String>` | `article_metadata` | `UPDATE` or `DELETE/INSERT` | One key has the new value |
+| Access lazy collection | Any | Auxiliary table | `SELECT` on access | Not accessed after `EM` close if unloaded |
+| Delete `Article` | Any | Auxiliary tables | `DELETE` | No rows left for owner |
+| Rollback | Any | Auxiliary tables | SQL rolled back in transaction | No newly committed data |
 
-**Lưu ý:** bảng ghi các khả năng SQL, không xác nhận chính xác số statement của một provider/version chưa chạy. Hãy dựa vào log JDBC, Hibernate statistics và truy vấn kiểm chứng trên database thử nghiệm.
+**Note:** This table lists SQL possibilities, not exact statement counts for an untested provider/version. Rely on JDBC logs, Hibernate statistics, and verification queries against a test database.
 
-## 23. Câu hỏi ôn tập
+## 23. Review Questions
 
-1. Khi nào nên chọn `@ElementCollection` thay vì `@OneToMany`?
-2. Một `Set<String>` dùng `@ElementCollection` có tạo ra entity `Tag` không?
-3. `@CollectionTable` và `@Column` khác nhau ở chỗ nào?
-4. Cột `article_id` trong collection table có vai trò gì?
-5. Vì sao `Set` không tự bảo đảm unique constraint ở database?
-6. Nếu hệ thống cần thứ tự cố định của `List` khi tải lại, cần annotation nào?
-7. Vì sao chèn phần tử vào đầu `List` có `@OrderColumn` có thể đắt?
-8. Trong một `Map<String,String>`, `@MapKeyColumn` ánh xạ phần nào?
-9. Muốn tìm Article chứa tag `"jpa"` bằng JPQL, có thể dùng những cách nào?
-10. `@ElementCollection` mặc định LAZY hay EAGER? Điều gì xảy ra nếu truy cập collection chưa tải ngoài persistence context?
-11. Khi owner bị xóa, các giá trị thuộc element collection phải có vòng đời ra sao?
-12. Có cần `CascadeType.PERSIST` để lưu từng String trong collection không?
-13. `@Enumerated(EnumType.STRING)` giúp tránh rủi ro nào so với ORDINAL?
-14. Tại sao query `JOIN FETCH` nhiều collection có thể nhân số hàng kết quả?
-15. Bulk SQL ghi trực tiếp bảng phụ có tự cập nhật collection đang managed không?
-16. Khi entity owner dùng composite primary key, `@CollectionTable.joinColumns` phải chứa thông tin gì?
-17. Nếu mỗi tag cần người tạo, thời điểm tạo và quyền xóa riêng, có nên vẫn dùng String không?
-18. Tại sao nên chuẩn hóa tag trước khi lưu, và tại sao vẫn cần database constraint?
-19. Khi thay đổi collection trong transaction rồi rollback, dữ liệu mới có được giữ không?
-20. Điều gì quyết định nên lưu nhiều giá trị thành collection table hay một cột JSON?
+1. When should you choose `@ElementCollection` instead of `@OneToMany`?
+2. Does a `Set<String>` mapped with `@ElementCollection` create a `Tag` entity?
+3. How do `@CollectionTable` and `@Column` differ?
+4. What is the role of the `article_id` column in the collection table?
+5. Why does `Set` not automatically guarantee a unique constraint in the database?
+6. If the system needs a fixed `List` order upon reload, which annotation is needed?
+7. Why can inserting an element at the beginning of a `List` with `@OrderColumn` be expensive?
+8. In a `Map<String,String>`, what part does `@MapKeyColumn` map?
+9. What ways can you use JPQL to find `Article`s containing the tag `"jpa"`?
+10. Is `@ElementCollection` `LAZY` or `EAGER` by default? What happens if an unloaded collection is accessed outside the persistence context?
+11. When the owner is deleted, what lifecycle must element collection values follow?
+12. Is `CascadeType.PERSIST` needed to save individual `String`s in a collection?
+13. What risk does `@Enumerated(EnumType.STRING)` avoid compared to `ORDINAL`?
+14. Why can a `JOIN FETCH` query across multiple collections multiply result row counts?
+15. Does bulk SQL writing directly to the auxiliary table automatically update a managed collection?
+16. When the owning entity uses a composite primary key, what must `@CollectionTable.joinColumns` contain?
+17. If each tag needs a creator, creation timestamp, and separate delete permissions, should you still use `String`?
+18. Why should tags be normalized before saving, and why is a database constraint still necessary?
+19. If a collection is modified inside a transaction and then rolled back, is the new data kept?
+20. What determines whether multiple values should be stored in a collection table or a single JSON column?
 
-## 24. Ghi nhớ trọng tâm
+## 24. Core Summary
 
 ```text
 @Entity Article
@@ -1467,23 +1467,22 @@ Xây một ứng dụng Java SE với H2/Hibernate hoặc database JPA tương t
             +-- @Column       -> meta_value
             +-- article_metadata(article_id, meta_key, meta_value)
 
-Article là Entity có identity.
-Tags, steps và metadata là tập hợp basic values.
-Collection table thuộc vòng đời của Article.
+Article is an Entity with identity.
+Tags, steps, and metadata are collections of basic values.
+Collection tables belong to Article's lifecycle.
 ```
 
-| Ý muốn thiết kế | Cách ánh xạ |
+| Design intent | Mapping approach |
 |---|---|
-| Lưu nhiều String thuộc một entity | `@ElementCollection` + `@CollectionTable` + `@Column` |
-| Chống trùng trong Java | `Set<String>` |
-| Chống trùng bền vững ở database | `UNIQUE(owner_id, value)` |
-| Lưu danh sách có vị trí | `List<String>` + `@OrderColumn` |
-| Lưu key/value đơn giản | `Map<K,V>` + `@MapKeyColumn` + `@Column` |
-| Lưu tập Enum | `@ElementCollection` + `@Enumerated(EnumType.STRING)` |
-| Tìm entity theo phần tử | JPQL `JOIN` hoặc `MEMBER OF` |
-| Tải collection theo nhu cầu | `LAZY` + fetch plan phù hợp use case |
-| Phần tử có identity/lifecycle riêng | Xem xét `@OneToMany`/`@ManyToMany` thay vì basic element collection |
-| Collection rất lớn/cập nhật thường xuyên | Đo SQL, xem lại schema và mô hình trước khi chọn |
+| Store multiple `String`s belonging to one entity | `@ElementCollection` + `@CollectionTable` + `@Column` |
+| Deduplicate in Java | `Set<String>` |
+| Enforce durable deduplication in the database | `UNIQUE(owner_id, value)` |
+| Store a positioned list | `List<String>` + `@OrderColumn` |
+| Store simple key/value pairs | `Map<K,V>` + `@MapKeyColumn` + `@Column` |
+| Store an `Enum` set | `@ElementCollection` + `@Enumerated(EnumType.STRING)` |
+| Find entities by element | JPQL `JOIN` or `MEMBER OF` |
+| Load collection on demand | `LAZY` + use-case-appropriate fetch plan |
+| Elements have separate identity/lifecycle | Consider `@OneToMany`/`@ManyToMany` instead of basic element collection |
+| Very large / frequently updated collection | Measure SQL, review schema and model before choosing |
 
-**Nguyên tắc cuối cùng:** dùng `@ElementCollection` khi **phần tử chỉ là giá trị thuộc entity sở hữu**, không cần identity độc lập. Hãy mô tả rõ **bảng phụ, khóa ngoại và cột giá trị**; chọn `Set`, `List` hay `Map` theo đúng ngữ nghĩa; quyết định thứ tự, uniqueness và constraint ở database; đồng thời quan sát chi phí SQL và chiến lược fetch khi collection lớn. Cách này giúp mã Java thể hiện đúng tập hợp nghiệp vụ mà vẫn giữ cấu trúc dữ liệu quan hệ minh bạch.
-
+**Final rule:** Use `@ElementCollection` when **elements are merely values belonging to the owning entity**, requiring no independent identity. Clearly specify the **auxiliary table, foreign key, and value column**; choose `Set`, `List`, or `Map` according to exact semantics; decide ordering, uniqueness, and database constraints; and monitor SQL costs and fetch strategies when collections grow large. This keeps your Java code aligned with business collections while preserving a transparent relational schema.

@@ -1,47 +1,47 @@
-# Đọc kế hoạch thực thi hoặc chỉ số truy vấn để kiểm tra giả định
+# Reading Execution Plans or Query Metrics to Verify Assumptions
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — truy cập dữ liệu NoSQL từ Java qua MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph), đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi.  
-> **Chương:** Truy vấn và chỉ mục. Chủ đề của bài là cách **đưa ra một giả định về truy vấn, thu thập bằng chứng từ hệ quản trị và xác định giả định ấy có đúng trên dữ liệu, tải và topology thực tế hay không**.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — accessing NoSQL data from Java via MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph), while evaluating indexes, consistency, transactions, scaling, and error handling.  
+> **Chapter:** Queries and Indexes. This lesson covers how to **formulate a query assumption, gather evidence from the database engine, and verify whether that assumption holds under real data, load, and topology**.
 
-Một truy vấn trả đúng 20 bản ghi không có nghĩa là nó chỉ đọc 20 bản ghi. Nó có thể quét hàng triệu document, lấy dữ liệu từ nhiều partition, tạo bộ sắp xếp lớn trong bộ nhớ, hoặc duyệt hàng trăm nghìn cạnh đồ thị rồi mới trả kết quả. Ngược lại, một chỉ mục tồn tại không có nghĩa optimizer sẽ sử dụng nó; thậm chí việc dùng chỉ mục có thể đắt hơn quét tuần tự trong một số điều kiện.
+A query returning the expected 20 records does not mean it only read 20 records. It might scan millions of documents, pull data from many partitions, run a huge in-memory sort, or traverse hundreds of thousands of graph edges before emitting results. Conversely, an index existing does not mean the optimizer will use it; in some cases, using an index can even cost more than a sequential scan.
 
-Không có một lệnh `EXPLAIN` chung áp dụng cho tất cả NoSQL. Với MongoDB và Neo4j có cơ chế hiển thị plan, Redis core chủ yếu cung cấp thống kê lệnh và cấu trúc dữ liệu, còn Cassandra cần kết hợp mô hình partition key với tracing và metrics. Kỹ năng quan trọng là **đọc đúng loại bằng chứng của mỗi hệ** rồi đối chiếu với giả thuyết ban đầu.
+There is no single universal `EXPLAIN` command across all NoSQL stores. MongoDB and Neo4j expose plan inspection mechanisms, core Redis primarily offers command statistics and data-structure metrics, while Cassandra pairs partition-key modeling with query tracing and metrics. The critical skill is **reading the right kind of evidence for each engine** and testing it against your initial hypothesis.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chuyển phát biểu mơ hồ như “truy vấn này nhanh vì có index” thành giả thuyết **có thể bác bỏ bằng số liệu**.
-2. Phân biệt **kế hoạch dự kiến**, **kế hoạch/hoạt động thực thi quan sát được** và **độ trễ thực tế tại ứng dụng Java**.
-3. Nhận diện dấu hiệu quét quá rộng, sắp xếp tốn chi phí, phân tán qua nhiều node/partition, hot partition, truy vấn nhiều vòng qua mạng và kết quả đọc thiếu ổn định.
-4. Sử dụng MongoDB `explain`, Redis `SLOWLOG`/`INFO`/latency metrics, Cassandra query tracing và Neo4j `EXPLAIN`/`PROFILE` theo đúng phạm vi của từng công cụ.
-5. Đề xuất và kiểm chứng thay đổi về index, query shape, partition key, data model hoặc paging mà không đánh đổi ngầm tính đúng đắn.
-6. Thiết kế phép đo công bằng với dữ liệu đại diện, p95/p99 latency, tải đồng thời và chi phí ghi/index.
+1. Turn vague claims like “this query is fast because it has an index” into **falsifiable hypotheses backed by metrics**.
+2. Distinguish **estimated plans**, **observed execution plans/metrics**, and **end-to-end Java application latency**.
+3. Recognize signs of broad scans, costly sorts, cross-node/partition scatter, hot partitions, multi-round-trip queries, and unstable reads.
+4. Use MongoDB `explain`, Redis `SLOWLOG`/`INFO`/latency metrics, Cassandra query tracing, and Neo4j `EXPLAIN`/`PROFILE` within each tool's proper scope.
+5. Propose and verify changes to indexes, query shapes, partition keys, data models, or paging without silently breaking correctness.
+6. Design fair benchmarks with representative datasets, p95/p99 latency, concurrent load, and write/index costs.
 
-## 2. Từ giả định sang một phép thử có thể kiểm chứng
+## 2. From Assumption to a Verifiable Test
 
-Ví dụ API:
+Example API:
 
 ```http
 GET /v1/orders?status=PAID&from=2026-11-01T00:00:00Z&pageSize=20
 ```
 
-Yêu cầu thực tế là “lấy 20 đơn PAID mới nhất của tenant hiện tại”. Một giả định yếu là “đã tạo index trên `status` nên truy vấn nhanh”. Một giả định tốt hơn:
+The real requirement is “fetch the 20 newest PAID orders for the current tenant”. A weak assumption is “we created an index on `status`, so the query is fast”. A stronger hypothesis:
 
-> Khi lọc bằng `tenantId` và `status`, sắp xếp `createdAt DESC, id DESC`, truy vấn đọc gần số bản ghi trả về nhờ chỉ mục phù hợp; không cần sort toàn tập; trong tải đại diện đạt p95 dưới ngân sách thời gian của API.
+> When filtering by `tenantId` and `status` and sorting `createdAt DESC, id DESC`, the query reads roughly as many records as returned via a fitting index; no full-set sort is needed; under representative load, p95 stays within the API latency budget.
 
-Để kiểm chứng phải nêu:
+To verify, specify:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
-| **Query contract** | `tenantId` bắt buộc; `status` là equality; ngày bắt đầu bao gồm; sort có tie-breaker duy nhất |
-| **Dữ liệu** | 20 triệu đơn, 500 tenant; một vài tenant lớn chiếm tỷ lệ cao; dữ liệu theo nhiều tháng |
-| **Giả thuyết** | Engine có thể giới hạn tập đọc, trả dữ liệu theo thứ tự cần thiết mà không quét toàn collection |
-| **Bằng chứng** | Plan/index được dùng, số bản ghi/chỉ mục được đọc, operator sort, rows/records thực trả và metrics theo node |
-| **SLO** | p95/p99 khi có tải đồng thời, ngân sách timeout của driver, tỷ lệ lỗi |
-| **Tiêu chí bác bỏ** | Scan nhiều hơn dự kiến, sort/spill lớn, nhiều partition/node, latency tăng mạnh ở trang sâu |
+| **Query contract** | Required `tenantId`; equality `status`; inclusive start date; sort with unique tie-breaker |
+| **Dataset** | 20 million orders, 500 tenants; a few giant tenants skew data; spans multiple months |
+| **Hypothesis** | Engine bounds read scope and emits results in order without scanning the whole collection |
+| **Evidence** | Plan/index used, records/index entries read, sort operators, actual rows returned, per-node metrics |
+| **SLO** | p95/p99 under concurrency, driver timeout budget, error rate |
+| **Falsification criteria** | Broader scans than expected, large sort/spill, multi-partition/node fan-out, deep-page latency spikes |
 
-Có thể viết thành checklist trước khi chạy thử:
+You can write a checklist before testing:
 
 ```text
 queryName: list_recent_paid_orders
@@ -49,57 +49,57 @@ input: tenantId, status, from, pageSize=20, cursor
 filter: tenantId = ? AND status = ? AND createdAt >= ?
 sort: createdAt DESC, id DESC
 expected_rows: 20
-expected_access: index/partition theo tenant + status + time
-expected_distribution: không quét toàn bộ dữ liệu của các tenant khác
+expected_access: index/partition by tenant + status + time
+expected_distribution: does not scan data belonging to other tenants
 observations: scanned/returned, sort, fan-out, latency_p95/p99
-decision: giữ nguyên / sửa index / sửa truy vấn / sửa data model
+decision: keep / adjust index / adjust query / remodel data
 ```
 
-Một phép đo không có thông tin cardinality, phân bố khóa hoặc trang truy vấn thường khó tái lập và dễ dẫn đến kết luận sai.
+A measurement missing cardinality, key distribution, or pagination depth details is hard to reproduce and prone to false conclusions.
 
-## 3. Hiểu đúng ba loại bằng chứng
+## 3. Properly Understanding Three Types of Evidence
 
-### 3.1. Plan dự kiến khác plan đã chạy
+### 3.1. Estimated Plans Differ from Executed Plans
 
-- **Plan dự kiến:** Optimizer cho biết đường truy cập, các operator, ước lượng số hàng và thứ tự thực thi. Đó là dự đoán dựa trên metadata/statistics.
-- **Plan có số liệu runtime:** Hệ thống chạy truy vấn (hoặc chạy một hình thức đo thực thi), báo bản ghi/operator đã xử lý, số lần truy cập chỉ mục, bộ nhớ, I/O hoặc thời gian. Nó phù hợp hơn để kiểm tra chi phí thực sự, nhưng có thể tăng tải.
-- **Số liệu application:** Thời gian Java chờ trả kết quả, số lần retry, timeout, lượng byte, pool wait và tỷ lệ lỗi. Nó gồm chi phí mạng, serialization, pagination và contention mà plan tại server có thể không phản ánh.
+- **Estimated plan:** Optimizer reports access paths, operators, estimated rows, and execution order. It is a prediction from metadata/statistics.
+- **Runtime-instrumented plan:** System executes the query (or runs an execution-stats mode), reporting actual records/operators processed, index accesses, memory, I/O, or time. Better for judging real cost, though it can add load.
+- **Application metrics:** Java wait time for results, retries, timeouts, byte counts, pool wait, and error rates. Captures network, serialization, pagination, and contention missed by server-only plans.
 
-**Ví dụ:** Server xử lý lệnh trong 4 ms nhưng Java đo 80 ms. Có thể do network RTT, connection pool đang bận, TLS, deserialization, fetch trang tiếp theo hoặc GC. Đổi index không chắc giải quyết được chênh lệch này.
+**Example:** Server executes a command in 4 ms while Java measures 80 ms. Network RTT, connection pool contention, TLS, deserialization, extra page fetches, or GC may be responsible. Changing an index will not fix that gap.
 
-### 3.2. Những chỉ số cần đọc trong bối cảnh
+### 3.2. Reading Metrics in Context
 
-| Chỉ số/khái niệm | Nó giúp hỏi điều gì? | Không được suy ra điều gì? |
+| Metric / Concept | What Question Does It Ask? | What Must Not Be Inferred? |
 | --- | --- | --- |
-| **Returned rows/documents** | Bao nhiêu kết quả thực trả? | Không nói engine đã đọc bao nhiêu để tạo ra chúng |
-| **Examined/scanned records** | Bao nhiêu ứng viên phải kiểm tra? | Không đồng nghĩa toàn bộ bản ghi đã gửi về client |
-| **Index entries examined** | Chỉ mục có thu hẹp tập tìm kiếm không? | Nhiều index entries chưa chắc tệ nếu truy vấn có selectivity đặc thù |
-| **Sort/top-k/temporary work** | Sắp xếp dùng index hay cần vật hóa tập lớn? | Không phải mọi `SORT` đều sai; nhiều sort nhỏ vẫn chấp nhận |
-| **DB hits, SSTables, tombstones, partition fan-out** | Chi phí nội bộ theo mô hình lưu trữ | Các chỉ số này khác nhau giữa MongoDB, Cassandra và Neo4j |
-| **Cache hit/miss, disk I/O** | Tốc độ phụ thuộc cache nóng hay đọc đĩa? | Cache tốt trong lần thử không bảo đảm production luôn tốt |
-| **p50/p95/p99 latency** | Tail latency dưới tải có đạt SLO không? | Một phép chạy nhanh đơn lẻ không chứng minh p95 |
-| **Write amplification/index size** | Chỉ mục mới có làm chậm ghi và tăng storage không? | Chỉ nhìn read latency là chưa đủ |
+| **Returned rows/documents** | How many results came back? | Does not tell how many records the engine read to produce them |
+| **Examined/scanned records** | How many candidates were checked? | Does not mean all inspected records crossed the network |
+| **Index entries examined** | Did the index narrow the search space? | Many index entries are not always bad under certain selectivities |
+| **Sort/top-k/temporary work** | Does sorting use index order or materialize large sets? | Not every `SORT` is wrong; tiny sorts can be fine |
+| **DB hits, SSTables, tombstones, partition fan-out** | Storage-model-specific internal cost | Metrics differ across MongoDB, Cassandra, and Neo4j |
+| **Cache hit/miss, disk I/O** | Did speed depend on warm cache or disk reads? | Warm-cache test speed does not guarantee production performance |
+| **p50/p95/p99 latency** | Does tail latency under load meet SLOs? | One fast isolated run does not prove p95 |
+| **Write amplification/index size** | Did the new index slow writes or bloat storage? | Checking read latency alone is incomplete |
 
-Một tỷ số đơn giản để đặt câu hỏi trong MongoDB:
+A simple diagnostic ratio in MongoDB:
 
 ```text
 scan_amplification = totalDocsExamined / max(1, nReturned)
 ```
 
-Nếu đọc 100.000 document để trả 20 kết quả, tỷ số là 5.000. Đây là tín hiệu cần điều tra, **không phải ngưỡng đúng/sai áp dụng cho mọi truy vấn**. Nếu `nReturned = 0` nhưng quét nhiều, cần báo riêng vì tỷ số có thể che giấu vấn đề không có kết quả.
+Reading 100,000 documents to return 20 gives a ratio of 5,000. That signals something to investigate, **not a universal pass/fail threshold for all queries**. If `nReturned = 0` after heavy scanning, report it separately so the ratio does not mask wasteful empty-result scans.
 
-### 3.3. Điều kiện khiến benchmark đánh lừa
+### 3.3. Conditions That Make Benchmarks Misleading
 
-- Dataset vài nghìn bản ghi có thể khiến full scan nhìn vẫn nhanh, dù trên production có hàng chục triệu bản ghi.
-- Tenant phổ biến và tenant hiếm có selectivity khác nhau; chỉ đo một tenant có thể bỏ qua trường hợp xấu.
-- Cache đã nóng, lưu trữ SSD, phiên bản engine hay replica topology khác production làm kết quả lệch.
-- Truy vấn ở offset 0 thường nhanh hơn offset sâu hoặc cursor sau nhiều lần cuộn.
-- Ghi hoặc index rebuild chạy đồng thời có thể làm tail latency tăng dù median gần như không đổi.
-- Các mức consistency/read preference khác nhau có thể chọn node khác nhau và thay đổi kết quả/latency.
+- Datasets of a few thousand records make full scans appear fast even though production holds tens of millions.
+- Common vs. rare tenants have different selectivities; testing one tenant misses worst cases.
+- Warm caches, fast SSDs, engine versions, or replica topologies differing from production skew numbers.
+- Queries at offset 0 run faster than deep offsets or cursors far down a feed.
+- Concurrent writes or index rebuilds spike tail latency even when median barely moves.
+- Varying consistency/read-preference settings pick different nodes and alter results/latency.
 
-## 4. MongoDB: dùng explain để đọc đường truy cập
+## 4. MongoDB: Using `explain` to Inspect the Access Path
 
-MongoDB có thông tin kế hoạch qua `explain`. Một truy vấn dùng document store có dạng:
+MongoDB exposes plan information via `explain`. A document-store query looks like:
 
 ```javascript
 db.orders.find({
@@ -112,7 +112,7 @@ db.orders.find({
 .explain("executionStats");
 ```
 
-Chỉ mục ứng viên tương ứng với các điều kiện equality rồi sort/range:
+A candidate index matching equality filters followed by sort/range:
 
 ```javascript
 db.orders.createIndex({
@@ -123,34 +123,34 @@ db.orders.createIndex({
 });
 ```
 
-Không nên mặc định chỉ mục này luôn tối ưu: truy vấn bỏ `status`, dùng sort khác, có filter selectivity khác hoặc chạy trên shard khác có thể cần đường truy cập khác. Quyết định cuối cùng phải dựa trên plan và số liệu.
+Never assume this index is always optimal: queries omitting `status`, sorting differently, having different filter selectivity, or hitting different shards may require another path. Base final decisions on plans and metrics.
 
-### 4.1. Các chế độ explain
+### 4.1. `explain` Modes
 
-| Chế độ | Thông tin chính | Dùng khi |
+| Mode | Primary Information | When to Use |
 | --- | --- | --- |
-| `queryPlanner` | Query planner, winning plan, những phương án được cân nhắc | Xác định index và operator dự kiến, ít thông tin runtime |
-| `executionStats` | Kế hoạch thực thi và thống kê như số record trả/được đọc | Kiểm tra độ khuếch đại đọc và chi phí cho bộ tham số cụ thể |
-| `allPlansExecution` | Thống kê thêm về các phương án ứng viên trong giai đoạn đánh giá | Điều tra planner chọn phương án nào, cần thận trọng chi phí |
+| `queryPlanner` | Query planner, winning plan, rejected candidate plans | Identify intended indexes and operators with minimal runtime cost |
+| `executionStats` | Winning execution plan and runtime stats like returned/examined counts | Measure read amplification and cost for specific parameters |
+| `allPlansExecution` | Extra execution stats across candidate plans during plan selection | Investigate why planner chose a plan; watch overhead closely |
 
-`executionStats` chạy công việc để thu thập thống kê; tùy truy vấn có thể tốn I/O và CPU. Tránh chạy truy vấn nặng với explain trên production mà không đánh giá phạm vi, thời gian và tải. Explain cũng không tự phản ánh toàn bộ plan cache, networking và retry của ứng dụng.
+`executionStats` executes work to gather statistics; depending on the query, it consumes I/O and CPU. Avoid running heavy `explain` queries in production without assessing scope, duration, and load. Also, `explain` does not capture full plan-cache dynamics, networking, or client retries.
 
-### 4.2. Đọc các dấu hiệu thường gặp
+### 4.2. Reading Common Signals
 
-| Dấu hiệu trong plan/metrics | Cách hiểu đúng | Hướng điều tra |
+| Plan / Metric Signal | Correct Interpretation | Investigation Direction |
 | --- | --- | --- |
-| `COLLSCAN` | Quét collection, thường xét nhiều document | Thiếu index, index không phù hợp, filter ít chọn lọc hoặc collection nhỏ |
-| `IXSCAN` | Đọc dải khóa trong index | Xem index bounds, keys examined và fetch thêm document |
-| `FETCH` | Lấy document từ collection sau index | Có cần lấy nhiều field ngoài index không? |
-| `SORT` hoặc bước sắp xếp | Thứ tự không được thỏa trực tiếp bởi đường đọc theo index | Kiểm tra equality prefix, sort order, tie-breaker, compound index |
-| `totalDocsExamined` lớn hơn nhiều `nReturned` | Kiểm tra nhiều document để trả ít kết quả | Độ chọn lọc, thứ tự field trong index, điều kiện filter |
-| `totalKeysExamined` lớn | Index scan vẫn rộng | Range, filter và partition/shard targeting |
-| Nhiều shard/node tham gia | Truy vấn cần hợp nhất kết quả phân tán | Xem shard key, routing và scatter-gather |
-| Spill/temp work hoặc sort memory cao | Tập trung gian lớn, tác động bộ nhớ/đĩa | Giảm tập ứng viên, giới hạn/trật tự index, thay query shape |
+| `COLLSCAN` | Collection scan, typically inspecting many documents | Missing index, unsuitable index, low-selectivity filter, or tiny collection |
+| `IXSCAN` | Scanning key bounds in an index | Inspect index bounds, keys examined, and subsequent document fetches |
+| `FETCH` | Retrieving full documents from collection after index scan | Do we need non-indexed fields? |
+| `SORT` or explicit sort stage | Ordering not directly satisfied by index read order | Check equality prefix, sort direction, tie-breakers, compound index |
+| `totalDocsExamined` far larger than `nReturned` | Many documents inspected to return few results | Selectivity, index field order, filter predicates |
+| Large `totalKeysExamined` | Index scan remains broad | Range bounds, filters, and partition/shard targeting |
+| Multiple shards/nodes involved | Query merges distributed results | Check shard key, routing, and scatter-gather |
+| High sort memory / temp spill | Large intermediate set stressing RAM/disk | Shrink candidate set, index bounds/order, reshape query |
 
-Tên stage và cấu trúc nested plan có thể thay đổi theo phiên bản MongoDB và query execution engine (chẳng hạn classic hoặc slot-based). Hãy đọc theo **ý nghĩa operator** và các metrics có thật trong output, không xây parser chỉ dựa vào một đường JSON cố định chưa kiểm chứng.
+Stage names and nested plan structures vary across MongoDB versions and execution engines (e.g., classic vs. slot-based). Read **operator semantics** and actual metrics rather than hardcoding brittle JSON-path parsers without verification.
 
-Ví dụ số liệu **giả định** trước tối ưu:
+**Illustrative** pre-optimization stats:
 
 ```json
 {
@@ -162,7 +162,7 @@ Ví dụ số liệu **giả định** trước tối ưu:
 }
 ```
 
-Con số này gợi ý một cuộc quét quá rộng so với 20 kết quả trả về. Sau khi tạo index, số liệu **giả định** có thể trở thành:
+These numbers point to an excessively wide scan for 20 returned items. After adding an index, **illustrative** numbers might become:
 
 ```json
 {
@@ -174,16 +174,16 @@ Con số này gợi ý một cuộc quét quá rộng so với 20 kết quả tr
 }
 ```
 
-Hai JSON trên chỉ minh họa các trường cần nhìn; chúng không phải output đo từ một hệ thống thật và chưa chứng minh p95. Còn cần xem chi phí dựng/duy trì index, dung lượng index, insert/update rate và kết quả dưới tải.
+These two JSON snippets only show which fields to watch; they are not real system benchmarks and do not prove p95. You must still check index build/maintenance cost, index size, insert/update rates, and behavior under load.
 
-### 4.3. Java MongoDB Sync Driver: lấy explain có kiểm soát
+### 4.3. Java MongoDB Sync Driver: Controlled `explain`
 
-Với `database` là `MongoDatabase` đã kết nối và `fromDate` là `java.util.Date`:
+With `database` as a connected `MongoDatabase` and `fromDate` as `java.util.Date`:
 
 ```java
 import org.bson.Document;
 
-// Dùng command explain, không phụ thuộc chuỗi log của driver.
+// Use the explain command rather than parsing driver log strings.
 Document find = new Document("find", "orders")
     .append("filter", new Document("tenantId", "t-42")
         .append("status", "PAID")
@@ -202,22 +202,22 @@ long returned = stats.get("nReturned", Number.class).longValue();
 long docsExamined =
     stats.get("totalDocsExamined", Number.class).longValue();
 
-// Gửi metrics theo queryName, không log toàn bộ tham số/PII.
+// Emit metrics by queryName; do not log full parameters/PII.
 System.out.printf(
     "recent_paid_orders returned=%d examined=%d%n",
     returned, docsExamined
 );
 ```
 
-Đây là ví dụ dùng `runCommand` trong môi trường kiểm thử; không đưa lệnh explain này vào đường xử lý mọi request production. Nếu cần kiểm tra index cụ thể, có thể so sánh truy vấn dùng index hint ở môi trường an toàn, nhưng **hint tốt trong một tập tham số không chứng minh nó tối ưu cho tất cả tenant**. Với aggregation pipeline, dùng cơ chế explain tương ứng và kiểm tra các bước `$match`, `$sort`, `$group`, `$lookup`.
+This snippet uses `runCommand` in test environments; never place `explain` on every production request path. To evaluate a specific index in a safe environment, you can compare with an index hint, yet **a hint that helps one parameter set does not prove optimality for all tenants**. For aggregation pipelines, use the corresponding explain mechanism and inspect `$match`, `$sort`, `$group`, and `$lookup`.
 
-**Điểm cần kiểm tra thêm:** Query có dùng cùng collation và read concern/read preference như API thật không? Truy vấn sharded có targeted shard không? Phần projection có dẫn tới fetch nhiều dữ liệu lớn không? Dữ liệu với `status = PAID` chiếm tỷ lệ bao nhiêu?
+**Additional checks:** Does the query share the same collation and read concern/preference as the production API? Does a sharded query target specific shards? Does projection force fetching large documents? What percentage of records match `status = PAID`?
 
-## 5. Redis: không có execution plan tổng quát cho các lệnh core
+## 5. Redis: No Universal Execution Plan for Core Commands
 
-Redis core lưu dữ liệu theo các cấu trúc như String, Hash, Set, Sorted Set, List và Stream. Thay vì optimizer SQL chung, ứng dụng thường **chọn trực tiếp lệnh và cấu trúc dữ liệu**. Vì vậy, giả thuyết quan trọng là “lệnh này hoạt động trên bao nhiêu phần tử, có chặn luồng xử lý hay làm quá nhiều round-trip không?”.
+Core Redis stores data in structures like String, Hash, Set, Sorted Set, List, and Stream. Instead of a general SQL optimizer, applications **explicitly choose commands and data structures**. Thus the key question is: “How many elements does this command touch, could it block the server thread, or cause too many round trips?”
 
-Ví dụ một bảng xếp hạng theo tenant/ngày dùng Sorted Set:
+Example daily tenant leaderboard using a Sorted Set:
 
 ```redis
 ZCARD rank:t-42:2026-11-29
@@ -225,21 +225,21 @@ ZRANGE rank:t-42:2026-11-29 0 19 REV WITHSCORES
 MEMORY USAGE rank:t-42:2026-11-29
 ```
 
-Lệnh `ZRANGE ... REV` lấy 20 phần tử có rank cao. Nếu UI cần lọc thêm nhiều thuộc tính không nằm trong cấu trúc này rồi lọc lại ở Java, bạn có thể phải lấy quá nhiều phần tử để tìm đủ 20 kết quả. Thêm một key ZSET cho mỗi tổ hợp filter có thể giảm chi phí đọc nhưng tăng bộ nhớ và công việc đồng bộ khi ghi.
+`ZRANGE ... REV` grabs the top 20 entries. If the UI needs additional filters missing from this structure and filters afterward in Java, you might fetch far too many entries just to yield 20 results. Maintaining a ZSET per filter combination speeds reads at the cost of memory and write synchronization.
 
-### 5.1. Các nguồn metrics có thể sử dụng
+### 5.1. Available Metric Sources
 
-| Lệnh/công cụ | Đọc được gì? | Giới hạn |
+| Command / Tool | What Can Be Read? | Limitations |
 | --- | --- | --- |
-| `SLOWLOG GET 10` | Một số lệnh gần đây vượt ngưỡng slowlog; thời gian xử lý phía server | Không gồm toàn bộ network I/O; phụ thuộc ngưỡng và cấu hình; không đại diện toàn bộ traffic |
-| `INFO commandstats` | Số lần gọi, thời gian CPU tích lũy và các chỉ số theo loại lệnh được server cung cấp | Tổng hợp theo loại lệnh, **không** tách tự nhiên từng key hoặc từng queryName |
-| `LATENCY DOCTOR` | Phân tích các sự kiện latency mà Redis đã theo dõi | Tùy cấu hình latency monitor và phiên bản |
-| `LATENCY HISTOGRAM` | Phân bố latency theo lệnh trong phiên bản Redis hỗ trợ | Không nhất thiết có ở mọi server/managed service |
-| `MEMORY USAGE key` | Ước lượng bộ nhớ dùng cho key | Không bao gồm mọi chi phí workload của ứng dụng |
-| `SLOWLOG LEN`, `SLOWLOG GET` | Tần suất và mẫu slow command | Không phải mẫu ngẫu nhiên của tất cả request |
-| Redis Search `FT.PROFILE` (nếu có module/tính năng) | Profile truy vấn tìm kiếm của Redis Search | **Không** phải lệnh EXPLAIN chung cho Redis core |
+| `SLOWLOG GET 10` | Recent commands exceeding slowlog threshold; server execution duration | Excludes full network I/O; depends on configured threshold; not representative of all traffic |
+| `INFO commandstats` | Call counts, cumulative CPU time, and stats per server command type | Aggregated by command type, **not** separated by key or queryName |
+| `LATENCY DOCTOR` | Analyzes latency events tracked by Redis | Depends on latency monitor settings and version |
+| `LATENCY HISTOGRAM` | Per-command latency distributions in supporting Redis versions | Not guaranteed available on all servers/managed services |
+| `MEMORY USAGE key` | Estimates memory consumed by a key | Excludes broader application workload costs |
+| `SLOWLOG LEN`, `SLOWLOG GET` | Frequency and samples of slow commands | Not a random sample of all requests |
+| Redis Search `FT.PROFILE` (if module/feature enabled) | Profiles Redis Search queries | **Not** a general EXPLAIN for core Redis |
 
-Trong staging, có thể khảo sát:
+In staging, inspect:
 
 ```redis
 SLOWLOG GET 10
@@ -248,11 +248,11 @@ LATENCY DOCTOR
 LATENCY HISTOGRAM
 ```
 
-Một kết luận có căn cứ cần đối chiếu với độ trễ phía client. Nếu Redis server xử lý `HGET` nhanh nhưng p99 API cao, có thể ứng dụng gọi 200 lệnh tuần tự hoặc pool/network nghẽn. `MONITOR` có thể gây tải đáng kể và lộ thông tin lệnh; không dùng để đo thường xuyên trên hệ production bận rộn.
+Sound conclusions compare server stats against client-side latency. If Redis executes `HGET` fast while API p99 stays high, the application may be making 200 sequential calls or hitting pool/network bottlenecks. `MONITOR` adds substantial overhead and exposes command payloads; never run it routinely on busy production systems.
 
-### 5.2. Java với Lettuce: đo latency của cả thao tác
+### 5.2. Java with Lettuce: Measuring Full Operation Latency
 
-Ví dụ với `connection` đã được quản lý:
+Assuming a managed `connection`:
 
 ```java
 import java.util.List;
@@ -266,27 +266,27 @@ List<String> memberIds = connection.sync()
 long elapsedNanos = System.nanoTime() - started;
 long elapsedMicros = elapsedNanos / 1_000L;
 
-// Ghi histogram theo queryName; không gắn tag bằng userId/key tùy ý.
+// Record histogram by queryName; never tag with arbitrary userId/keys.
 recordLatency("redis_top20_by_tenant", elapsedNanos);
 ```
 
-`recordLatency` là helper đo metrics của ứng dụng; ví dụ không định nghĩa thư viện metrics cụ thể. Giá trị trên gồm latency mà caller nhìn thấy, không chỉ CPU Redis. Dưới tải, thu thập histogram và p95/p99; đừng so sánh một lần gọi đầu tiên khi cache lạnh với một lần đã warm rồi kết luận.
+`recordLatency` is an application metrics helper; the example does not mandate a specific metrics library. The timing reflects caller-observed latency, not just Redis CPU. Under load, collect histograms and p95/p99; never compare an initial cold-cache run against a warmed run.
 
-### 5.3. Những giả định Redis dễ sai
+### 5.3. Easy-to-Make Wrong Redis Assumptions
 
-- “`SCAN` trả toàn bộ key trong thứ tự mong muốn”: `SCAN` chỉ là cursor duyệt dần, **không phải truy vấn sắp xếp nghiệp vụ**, có thể trả lặp khi keyspace thay đổi.
-- “Dùng Redis sẽ không có truy vấn chậm”: lệnh có độ phức tạp lớn trên key khổng lồ, Lua script dài, tập hợp lớn hoặc trả hàng MB vẫn có thể chặn server.
-- “Một `MGET` tương đương hàng trăm `GET`”: lượng dữ liệu truyền và thiết kế key/cluster vẫn quan trọng; mẻ quá lớn cũng gây spike.
-- “Index tự xuất hiện cho mọi field JSON”: Redis Hash/String không cung cấp query planner tìm kiếm tùy ý; cần thiết kế index phụ hoặc tính năng tìm kiếm cụ thể.
-- “Pipelining làm lệnh server rẻ hơn”: nó chủ yếu giảm round-trip mạng; không làm giảm độ phức tạp thuật toán của mỗi lệnh và không tự tạo transaction.
+- “`SCAN` returns all keys in desired order”: `SCAN` is an incremental cursor, **not a business-ordered query**, and can emit duplicates when the keyspace mutates.
+- “Redis has no slow queries”: high-complexity commands on huge keys, long Lua scripts, massive sets, or multi-MB replies can block the server.
+- “One `MGET` equals hundreds of `GET`s”: transferred payload size and key/cluster slot layout still matter; oversized batches cause spikes.
+- “Every JSON field gets indexed automatically”: Redis Hashes/Strings offer no arbitrary query planner; build auxiliary indexes or use dedicated search features.
+- “Pipelining makes server commands cheaper”: it primarily cuts network round trips; it does not reduce each command's algorithmic complexity or create transactions.
 
-## 6. Cassandra: suy luận từ partition key, tracing và metrics
+## 6. Cassandra: Reasoning from Partition Keys, Tracing, and Metrics
 
-Cassandra được thiết kế để truy cập theo **partition key** và các cột clustering theo thứ tự định nghĩa. Không có một lệnh `EXPLAIN` CQL tổng quát tương đương plan của RDBMS/MongoDB. Bằng chứng đến từ schema/đường định tuyến, **query tracing**, số liệu đọc, tombstone, SSTable, node metrics và latency driver.
+Cassandra accesses data by **partition key** and clustering columns in declared order. There is no universal CQL `EXPLAIN` equivalent to RDBMS/MongoDB plans. Evidence comes from schema/routing alignment, **query tracing**, read stats, tombstones, SSTables, node metrics, and driver latency.
 
-### 6.1. Bảng theo truy vấn và điều cần kiểm chứng
+### 6.1. Query-Driven Table and What to Verify
 
-Giả sử thường đọc đơn PAID của một tenant trong một tháng, mới nhất trước:
+Suppose we frequently read a tenant's PAID orders in a month, newest first:
 
 ```sql
 CREATE TABLE orders_by_tenant_status_month (
@@ -305,7 +305,7 @@ CREATE TABLE orders_by_tenant_status_month (
 );
 ```
 
-Truy vấn hợp lệ trong một partition:
+Valid single-partition query:
 
 ```sql
 SELECT order_id, created_at, amount
@@ -316,13 +316,13 @@ WHERE tenant_id = 't-42'
 LIMIT 20;
 ```
 
-Giả định kiểm chứng: câu truy vấn này định vị đúng một partition và đọc theo clustering order, thay vì quét các partition của toàn cluster. **Nhưng** nếu partition của tenant lớn chứa hàng chục triệu bản ghi trong một tháng, nó vẫn có thể trở thành hot/wide partition; `LIMIT 20` không tự bảo đảm độ trễ tốt ở mọi trạng thái SSTable/tombstone.
+Hypothesis to verify: this query targets a single partition and reads in clustering order instead of scanning partitions across the cluster. **However**, if a huge tenant accumulates tens of millions of records in a single month, it becomes a hot/wide partition; `LIMIT 20` does not guarantee low latency across dense SSTables or tombstones.
 
-Nếu API yêu cầu gộp kết quả ba tháng, query trên là **ba partition riêng**. Ứng dụng phải khai báo cách hợp nhất theo sort và phân trang; không thể cho rằng CQL tự sắp xếp toàn bộ ba partition theo `created_at`.
+If an API merges results across three months, that spans **three separate partitions**. The application must define merge sorting and pagination; never assume CQL globally orders across three partitions by `created_at`.
 
-### 6.2. Query tracing trong cqlsh
+### 6.2. Query Tracing in `cqlsh`
 
-Trên môi trường được phép chạy tracing:
+In environments where tracing is permitted:
 
 ```sql
 TRACING ON;
@@ -337,26 +337,26 @@ LIMIT 20;
 TRACING OFF;
 ```
 
-Tracing có thể cho biết coordinator, hoạt động gửi yêu cầu đến replica, các bước xử lý và thời gian tương ứng. Chi tiết cụ thể phụ thuộc phiên bản, configuration và đường truy vấn. Tracing **có overhead**; dùng có chọn lọc khi điều tra, không bật cho tất cả request production.
+Tracing reveals the coordinator, replica requests, internal processing steps, and microsecond timings. Exact output varies by version, configuration, and query path. Tracing **incurs overhead**; enable selectively during investigation, never across all production traffic.
 
-Các chỉ số bổ sung cần xem:
+Additional metrics to check:
 
-| Bằng chứng | Câu hỏi điều tra |
+| Evidence | Investigation Question |
 | --- | --- |
-| Partition key đã ràng buộc đầy đủ? | Có chạm đúng một/tập nhỏ partition không? |
-| Coordinator/replica và network hops | Có gọi qua datacenter hoặc node không mong muốn không? |
-| Local read latency, read timeout | Độ trễ đọc thuộc node hay network/client? |
-| Tombstones scanned/read | Xóa/TTL nhiều có làm tăng chi phí kiểm tra dữ liệu đã hết hạn không? |
-| SSTables per read, compaction backlog | Một lần đọc phải tìm qua nhiều tệp lưu trữ? |
-| Partition size và số hàng | Có wide/hot partition vì chọn khóa phân vùng không phù hợp? |
-| Paging requests | Driver đang tải bao nhiêu page cho một HTTP request? |
-| Consistency level | Mức `LOCAL_ONE`/`LOCAL_QUORUM` phù hợp hợp đồng nhất quán và topology? |
+| Full partition key bound? | Does it hit a single or tiny set of partitions? |
+| Coordinator/replicas and network hops | Are calls crossing datacenters or hitting unintended nodes? |
+| Local read latency, read timeouts | Is latency inside nodes or network/client? |
+| Tombstones scanned/read | Are heavy deletes/TTLs forcing excessive expired-data scans? |
+| SSTables per read, compaction backlog | Must a read consult too many storage files? |
+| Partition size and row count | Did an unsuitable partition key create wide/hot partitions? |
+| Paging requests | How many pages does the driver fetch per HTTP request? |
+| Consistency level | Does `LOCAL_ONE`/`LOCAL_QUORUM` fit consistency contracts and topology? |
 
-`nodetool tablestats` và `nodetool tablehistograms` (khi được phép và phiên bản hỗ trợ) có thể giúp đánh giá table, latency, partition/tombstone distribution; đây là số liệu vận hành, không phải query plan cá nhân cho một câu SELECT. Đo metrics cả coordinator/replica thay vì chỉ nhìn một node.
+`nodetool tablestats` and `nodetool tablehistograms` (where allowed and supported) help evaluate table latency and partition/tombstone distributions; these are operational statistics rather than per-SELECT query plans. Monitor both coordinator and replica metrics instead of checking only one node.
 
-### 6.3. Java Driver 4: kiểm soát query và tracing khi điều tra
+### 6.3. Java Driver 4: Controlling Queries and Investigative Tracing
 
-Giả sử `session` là `CqlSession` được dùng lại và các trường partition đã có giá trị:
+Assuming a reused `CqlSession` `session` and populated partition fields:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
@@ -373,35 +373,35 @@ PreparedStatement prepared = session.prepare(
 BoundStatement statement = prepared.bind(
     tenantId, status, month
 ).setPageSize(20);
-// Chỉ bật tracing có kiểm soát khi điều tra:
+// Enable tracing selectively only during investigation:
 // statement = statement.setTracing(true);
 
 long start = System.nanoTime();
 ResultSet result = session.execute(statement);
-// Chỉ tiêu thụ số hàng được phép; ResultSet có thể tự fetch thêm
-// nếu ứng dụng duyệt toàn bộ hoặc thay đổi giới hạn truy vấn.
+// Consume only allowed rows; ResultSet can auto-fetch more pages
+// if the application iterates all rows or alters query bounds.
 var rows = result.all();
 long elapsedNanos = System.nanoTime() - start;
 
 recordLatency("cassandra_recent_paid_orders", elapsedNanos);
 ```
 
-`recordLatency` là helper của ứng dụng. Với `LIMIT 20` và page size 20, ví dụ giới hạn tập kết quả truy vấn. Trên query lớn hơn, `ResultSet.all()` có thể tải **nhiều page**; không dùng nó trong API phân trang vô hạn mà không suy xét. Muốn inspect trace ID hoặc request metadata, dùng `ExecutionInfo`/tracing API phù hợp phiên bản driver, và xác minh đang đọc đúng page cần phân tích.
+`recordLatency` is an application helper. With `LIMIT 20` and page size 20, this bounds the query result. On larger queries, `ResultSet.all()` can pull **many pages**; never use it carelessly in unbounded pagination APIs. To inspect trace IDs or request metadata, use `ExecutionInfo`/tracing APIs for your driver version, ensuring you read the exact page under analysis.
 
-### 6.4. Lý do cần đổi mô hình dữ liệu thay vì “thêm index”
+### 6.4. Why You Need Data Remodeling Instead of “Adding an Index”
 
-Cassandra không cho phép mọi tổ hợp `WHERE` và `ORDER BY` tự do như một document database. Nếu truy vấn liên tục đòi lọc theo `amount` nhưng schema chỉ được partition theo `tenant_id` và clustering theo thời gian, thêm `ALLOW FILTERING` thường là cách vượt rào không có chi phí dự đoán tốt. Cần cân nhắc bảng theo truy vấn, phân vùng lại, indexing được phiên bản hỗ trợ hoặc một hệ tìm kiếm riêng.
+Cassandra does not permit arbitrary `WHERE` and `ORDER BY` combinations like a document database. If queries repeatedly filter by `amount` on a table partitioned by `tenant_id` and clustered by time, adding `ALLOW FILTERING` bypasses checks with unpredictable cost. Consider query-driven tables, repartitioning, version-supported indexing, or a dedicated search store.
 
-Đồng thời phải kiểm tra **chi phí ghi đồng bộ nhiều bảng**, sửa dữ liệu/TTL và khả năng kết quả không đồng bộ giữa các bảng theo từng điều kiện nhất quán. Một bảng phục vụ query tốt nhưng tạo hot partition hay amplification ghi lớn vẫn chưa phải thiết kế hoàn chỉnh.
+Also evaluate **multi-table write sync cost**, updates/TTLs, and consistency drift across tables under various failure conditions. A table serving reads fast while creating hot partitions or massive write amplification is still an incomplete design.
 
-## 7. Neo4j: EXPLAIN và PROFILE cho truy vấn đồ thị
+## 7. Neo4j: `EXPLAIN` and `PROFILE` for Graph Queries
 
-Neo4j có hai cơ chế Cypher hữu ích:
+Neo4j offers two useful Cypher diagnostic prefixes:
 
-- `EXPLAIN`: Trả **kế hoạch dự kiến**, thường không chạy truy vấn để trả dữ liệu.
-- `PROFILE`: **Thực thi** câu truy vấn và cung cấp số liệu operator, rows, DB hits, bộ nhớ/page cache khi được hỗ trợ, giúp thấy chỗ tốn kém thực tế.
+- `EXPLAIN`: Returns the **estimated plan**, normally without executing the query to fetch data.
+- `PROFILE`: **Executes** the query and reports per-operator metrics—rows, DB hits, memory/page cache where supported—exposing actual bottlenecks.
 
-Ví dụ danh sách đơn của một người dùng:
+Example customer order list:
 
 ```cypher
 EXPLAIN
@@ -412,7 +412,7 @@ ORDER BY o.createdAt DESC, o.id DESC
 LIMIT 20;
 ```
 
-Khi đã đánh giá truy vấn là **read-only** và phù hợp để thực thi trong môi trường kiểm thử:
+Once verified **read-only** and safe to run in a test environment:
 
 ```cypher
 PROFILE
@@ -423,26 +423,26 @@ ORDER BY o.createdAt DESC, o.id DESC
 LIMIT 20;
 ```
 
-**Không chạy `PROFILE` bừa bãi cho câu lệnh ghi trên production**: PROFILE thực thi truy vấn và có thể tạo thay đổi. Ví dụ trên chỉ đọc để minh họa.
+**Never run `PROFILE` carelessly on write statements in production**: PROFILE executes the query and mutates state. The example above is read-only for illustration.
 
-### 7.1. Các operator cần xem
+### 7.1. Operators to Inspect
 
-| Dấu hiệu | Ý nghĩa cần điều tra |
+| Signal | What to Investigate |
 | --- | --- |
-| `NodeByLabelScan` | Quét nhiều node của label; có thể phù hợp cho label rất nhỏ nhưng tốn với tập lớn |
-| `NodeIndexSeek` / index scan | Khởi đầu bằng index; xem độ chọn lọc của predicate và rows sau đó |
-| `Expand` / relationship traversal | Độ phân nhánh của các node có làm tăng số hàng trung gian không? |
-| `Filter` | Có quá nhiều candidate rồi mới loại bỏ không? |
-| `Sort` / `Top` | Có phải sắp xếp nhiều kết quả trước khi lấy `LIMIT` không? |
-| `Aggregation` / `Distinct` | Có phải gom nhiều đường đi hoặc khử trùng lặp lớn không? |
-| `Rows` | Operator trung gian trả bao nhiêu dòng thực tế? |
-| `DB Hits` | Mức truy cập storage qua operator; không đồng nhất với số network call |
-| `Page Cache Hits/Misses` | Truy vấn hưởng lợi bao nhiêu từ cache; cần xem dữ liệu nóng/lạnh |
-| `Estimated Rows` so với `Rows` | Chênh lệch lớn gợi ý thống kê/cardinality estimation hoặc dữ liệu lệch |
+| `NodeByLabelScan` | Scans nodes with a label; fine for tiny labels, costly at scale |
+| `NodeIndexSeek` / index scan | Index-backed entry; inspect predicate selectivity and downstream rows |
+| `Expand` / relationship traversal | Does node degree multiply intermediate row counts? |
+| `Filter` | Are too many candidates produced only to be discarded? |
+| `Sort` / `Top` | Must many rows be sorted before taking `LIMIT`? |
+| `Aggregation` / `Distinct` | Are huge paths being grouped or deduplicated? |
+| `Rows` | How many actual rows pass between operators? |
+| `DB Hits` | Storage access work per operator; distinct from network call count |
+| `Page Cache Hits/Misses` | How much cache helps; inspect warm vs. cold behavior |
+| `Estimated Rows` vs. `Rows` | Large divergence points to stale stats/cardinality skew |
 
-Ví dụ: Có index trên `:User(id)` và truy vấn nhanh tìm được một người dùng, nhưng người đó có một triệu quan hệ `PLACED`. Kế hoạch có thể bắt đầu bằng index seek rất tốt rồi **expand một triệu cạnh**, filter status và sắp xếp để lấy 20 đơn. Index ở bước đầu đúng nhưng toàn query vẫn chậm. Có thể cần thay đường truy cập, thêm thuộc tính để query hiệu quả hơn, dùng mô hình/quan hệ phục vụ đọc hoặc chia workload cho các tenant có độ phân nhánh cực lớn.
+Example: an index on `:User(id)` locates a user immediately, yet that user has one million `PLACED` relationships. The plan starts with a fast index seek, then **expands one million edges**, filters status, and sorts to take 20 orders. The starting index worked, yet the overall query stayed slow. You may need a new access path, direct property querying, read-oriented modeling, or workload isolation for high-fan-out tenants.
 
-### 7.2. Java Neo4j Driver: quan sát profile
+### 7.2. Java Neo4j Driver: Inspecting Profiles
 
 ```java
 import org.neo4j.driver.Session;
@@ -469,44 +469,44 @@ try (Session neoSession = neo4jDriver.session(
         )).consume()
     );
 
-    // Chỉ dùng để chẩn đoán trong môi trường được phép.
+    // Use strictly for diagnostics in permitted environments.
     var root = summary.profile();
     String rootOperator = root.operatorType();
     recordPlanOperator("neo4j_recent_orders", rootOperator);
 }
 ```
 
-`neo4jDriver` được dùng lại. `recordPlanOperator` là helper riêng; trong phân tích thực tế, cần đi qua cây children/operator và xem các `Rows`, `DB Hits` cùng query params đã được khử dữ liệu nhạy cảm. Không log raw profile chứa thông tin nghiệp vụ khi chưa có chính sách bảo vệ log.
+`neo4jDriver` is reused. `recordPlanOperator` is a custom helper; in real analysis, traverse the operator tree children and inspect `Rows`, `DB Hits`, and sanitized parameters. Never log raw profiles containing business PII without log protection policies.
 
-**Đừng kết luận “đã có index” là đủ:** Neo4j planner có thể chọn không dùng index đó vì shape truy vấn, cardinality và quan hệ. `EXPLAIN` và `PROFILE` mới cho thấy tuyến thực tế. Index cho `Order(status, createdAt)` chỉ có thể phát huy khi query plan có đường bắt đầu/lookup phù hợp; truy vấn đi từ `User` rồi duyệt quan hệ vẫn có thể tốn chi phí lớn.
+**Do not conclude “having an index” is enough:** Neo4j's planner may skip an index due to query shape, cardinality, or relationships. `EXPLAIN` and `PROFILE` reveal the actual route. An index on `Order(status, createdAt)` only helps if the plan enters via that lookup; traversing from `User` can still incur heavy edge expansion.
 
-## 8. Cùng một giả định, bốn loại bằng chứng khác nhau
+## 8. One Assumption, Four Different Kinds of Evidence
 
-Hãy xét truy vấn “lấy 20 kết quả mới nhất theo tenant và điều kiện”:
+Consider the query “fetch the 20 newest items by tenant and condition”:
 
-| Hệ | Truy vấn/cấu trúc phục vụ đọc | Bằng chứng nên kiểm tra | Sai lầm phổ biến |
+| Store | Query / Read Structure | Evidence to Inspect | Common Mistake |
 | --- | --- | --- | --- |
-| **MongoDB** | `find + filter + sort + limit`, compound index | `explain`: plan, keys/docs examined, sort, shard targeting | Chỉ thấy `IXSCAN` rồi bỏ qua lượng dữ liệu đã đọc |
-| **Redis** | ZSET/Hash/index phụ theo tenant | Slowlog, commandstats, key cardinality, client latency, số round-trip | Coi một lệnh đơn lẻ nhanh là cả API nhanh |
-| **Cassandra** | Partition key + clustering order + page | Tracing, node/driver metrics, tombstones/SSTables, partition size | Có `LIMIT 20` nên tin rằng luôn chỉ đọc 20 cell |
-| **Neo4j** | MATCH quan hệ, filter, ORDER BY, LIMIT | `EXPLAIN`/`PROFILE`, Rows, DB Hits, Expand, Top/Sort | Index seek ở bước đầu che giấu graph expansion lớn |
+| **MongoDB** | `find + filter + sort + limit`, compound index | `explain`: plan, keys/docs examined, sort, shard targeting | Seeing `IXSCAN` and ignoring examined volume |
+| **Redis** | ZSET/Hash/secondary index per tenant | Slowlog, commandstats, key cardinality, client latency, round trips | Assuming fast single commands imply a fast API |
+| **Cassandra** | Partition key + clustering order + paging | Tracing, node/driver metrics, tombstones/SSTables, partition size | Trusting `LIMIT 20` to mean only 20 cells read |
+| **Neo4j** | Relationship `MATCH`, filter, `ORDER BY`, `LIMIT` | `EXPLAIN`/`PROFILE`, Rows, DB Hits, Expand, Top/Sort | Initial index seek hiding massive graph expansion |
 
-### Ví dụ phản biện
+### Counterexample Reasoning
 
-Giả sử một test cho kết quả **minh họa**:
+Suppose an **illustrative** test reports:
 
-| Nơi đo | Kết quả quan sát | Khả năng cần điều tra |
+| Observation Point | Observed Result | Likely Cause to Investigate |
 | --- | --- | --- |
-| MongoDB: trả 20, đọc 450.000 document | Scan quá rộng | Compound index/filter/order chưa khớp |
-| Redis: server `ZRANGE` dưới 1 ms, API 110 ms | Network/pipeline hoặc client | N+1 round-trip lấy chi tiết sau ZSET |
-| Cassandra: coordinator đọc nhiều tombstone | TTL/xóa và compaction | Partition quá rộng hoặc dữ liệu hết hạn dày |
-| Neo4j: `NodeIndexSeek` trả 1 user, `Expand` ra 800.000 rows | Bùng nổ cardinality | Query shape và quan hệ fan-out, không chỉ index ID |
+| MongoDB: returned 20, read 450,000 docs | Overly broad scan | Compound index/filter/order mismatch |
+| Redis: server `ZRANGE` under 1 ms, API 110 ms | Network/pipelining or client | N+1 round trips fetching details after ZSET |
+| Cassandra: coordinator reads many tombstones | TTL/deletes and compaction | Oversized partition or dense expired rows |
+| Neo4j: `NodeIndexSeek` yields 1 user, `Expand` hits 800,000 rows | Cardinality explosion | Query shape and fan-out edges, not the ID index |
 
-Đây là ví dụ logic để luyện cách đọc, **không phải benchmark đã chạy**. Khi đánh giá thật, lưu cả điều kiện test, version, topology và nguồn số liệu.
+These are logical exercises for interpreting metrics, **not executed benchmarks**. Real evaluations must record test conditions, versions, topology, and metric sources.
 
-## 9. Đo từ Java để nối bằng chứng từ server với hành vi ứng dụng
+## 9. Instrumenting Java to Connect Server Evidence with Application Behavior
 
-Query plan không trực tiếp cho biết SLA của HTTP. Ứng dụng Java nên đo cùng một `queryName` qua các driver mà vẫn phân biệt mỗi store:
+Query plans do not directly reveal HTTP SLAs. Java applications should time the same `queryName` across drivers while distinguishing each store:
 
 ```java
 static <T> T observeQuery(
@@ -523,7 +523,7 @@ static <T> T observeQuery(
     }
 }
 
-// Ví dụ:
+// Example:
 // List<Document> orders = observeQuery(
 //     "mongodb", "recent_paid_orders",
 //     () -> collection.find(filter).sort(sort).limit(20)
@@ -531,34 +531,34 @@ static <T> T observeQuery(
 // );
 ```
 
-`recordLatency` là helper ứng dụng tự xây hoặc thay bằng Micrometer/OpenTelemetry. Với Java reactive/asynchronous, đo từ lúc bắt đầu request tới khi nhận đầy đủ response/page, **không dừng đồng hồ ngay khi tạo đối tượng publisher/future**.
+`recordLatency` is a custom helper or replaced with Micrometer/OpenTelemetry. In reactive/asynchronous Java, measure from request start until full response/page completion—**do not stop the clock right after constructing a publisher/future**.
 
-Metrics hữu ích:
+Useful metrics:
 
-- `queryName`, `store`, loại thao tác đọc/ghi, loại lỗi, p50/p95/p99, timeout và retry count.
-- Connection acquisition wait, pool active/idle, server selection time, số round-trip, số bytes trả về và số page fetch.
-- Query shape được chuẩn hóa, không chứa user ID, tài khoản, số điện thoại hoặc giá trị filter nhạy cảm.
-- Consistency/read preference và routing (primary/replica/datacenter) nếu ảnh hưởng giả định.
-- Cache hit/miss, request concurrency, số lần chạy lệnh trên mỗi HTTP request.
+- `queryName`, `store`, read/write type, error kind, p50/p95/p99, timeouts, and retry counts.
+- Connection acquisition wait, active/idle pool counts, server selection time, round trips, bytes returned, and page fetches.
+- Normalized query shape—never user IDs, accounts, phone numbers, or sensitive filter literals.
+- Consistency/read preference and routing (primary/replica/datacenter) when relevant to assumptions.
+- Cache hit/miss, request concurrency, command executions per HTTP request.
 
-Tránh tag metrics bằng `tenantId`, `userId`, key Redis hoặc tham số tùy ý vì gây **cardinality explosion** và có thể làm lộ dữ liệu. Kết hợp trace ID ở mức điều tra với log an toàn khi cần.
+Avoid tagging metrics with `tenantId`, `userId`, Redis keys, or arbitrary parameters due to **cardinality explosion** and data leakage risks. Pair with trace IDs and safe logging when deep diagnostics are needed.
 
-## 10. Quy trình điều tra truy vấn chậm có thể lặp lại
+## 10. A Repeatable Slow-Query Investigation Process
 
-Thực hiện theo thứ tự sau để kết luận có căn cứ:
+Follow this sequence for evidence-backed conclusions:
 
-1. **Chốt kết quả đúng:** Lấy đúng filter, sort, tenant isolation, giới hạn trang và mức nhất quán cần đáp ứng. Một tối ưu trả thiếu dữ liệu không được coi là thành công.
-2. **Ghi query shape:** SQL-like/CQL/Cypher/Redis commands, parameter types, projected fields, page size, index/schema, phiên bản driver/server.
-3. **Chọn dữ liệu đại diện:** Tenant nhỏ và lớn, khóa nóng, số phần tử phân phối lệch, giá trị filter thường và hiếm, dữ liệu cũ/được xóa.
-4. **Thu bằng chứng ban đầu:** MongoDB explain, Redis command/latency metrics, Cassandra tracing, Neo4j PROFILE. Chỉ bật công cụ có overhead khi có kế hoạch giới hạn.
-5. **Đối chiếu đường truy cập:** Index hay scan? Đọc nhiều hay ít candidate? Sort ở đâu? Bao nhiêu partition/shard/replica? Có graph expansion, tombstone hoặc N+1 calls không?
-6. **Đề xuất một thay đổi có giả thuyết rõ:** Ví dụ thêm compound index, đổi clustering key/bucket, thay rank structure, viết query bắt đầu từ nhánh selective hơn hoặc thêm projection.
-7. **Đo lại với cùng dữ liệu/tải:** So sánh p50/p95/p99, throughput, index size, CPU/memory, write latency, compaction và error rate; làm nhiều mẫu nếu biến động cao.
-8. **Thử concurrency và sự cố:** Đọc/ghi đồng thời, failover, cache lạnh, timeout, thay replica hoặc partition mạng; ghi lại giới hạn của môi trường thử.
-9. **Kiểm tra correctness regression:** Sort, filter, pagination, duplicate/missing, permission, consistency, transaction boundary và idempotency.
-10. **Ghi kết luận cùng bằng chứng:** Kết quả nào xác nhận giả thuyết? Đâu là giả định còn chưa được thử? Quy tắc rollback nếu sau triển khai p99 xấu đi?
+1. **Lock down correct results:** confirm exact filters, sort, tenant isolation, page bounds, and consistency level. An optimization dropping valid records is a failure.
+2. **Record query shape:** query/CQL/Cypher/Redis commands, parameter types, projected fields, page size, indexes/schemas, driver/server versions.
+3. **Prepare representative data:** small and giant tenants, hot keys, skewed item counts, common and rare filter values, legacy/deleted records.
+4. **Collect baseline evidence:** MongoDB explain, Redis command/latency metrics, Cassandra tracing, Neo4j PROFILE. Bound overhead-heavy diagnostics carefully.
+5. **Audit access path:** index vs. scan? Few or many candidates? Where does sorting happen? How many partitions/shards/replicas? Graph expansion, tombstones, or N+1 calls?
+6. **Propose one hypothesis-driven change:** e.g., add a compound index, adjust clustering keys/buckets, change ranking structures, start from a more selective node, or tighten projection.
+7. **Re-measure under identical data/load:** compare p50/p95/p99, throughput, index size, CPU/RAM, write latency, compaction, and error rate; run multiple samples if variance is high.
+8. **Test concurrency and failures:** concurrent reads/writes, failovers, cold caches, timeouts, replica shifts, or network partitions; note test-environment limits.
+9. **Run correctness regressions:** sorting, filtering, pagination, duplicates/missing items, permissions, consistency, transaction bounds, and idempotency.
+10. **Document verdict and evidence:** which observations confirmed the hypothesis, which assumptions remain untested, and rollback criteria if production p99 degrades.
 
-### Mẫu biên bản đánh giá
+### Evaluation Report Template
 
 ```text
 queryName: recent_paid_orders
@@ -577,81 +577,80 @@ correctness: filter / sort / pagination / tenant isolation
 decision: accept / reject / need_more_evidence
 ```
 
-Chỉ nên so sánh “trước” và “sau” khi các yếu tố khác được giữ tương đương. Một lần chạy sau tối ưu khi cache đã nóng nhưng trước tối ưu ở cache lạnh không phải bằng chứng mạnh.
+Compare “before” and “after” only when all other variables match. A warm-cache post-change run compared against a cold-cache baseline is weak evidence.
 
-## 11. Khi nào nên thay chỉ mục, truy vấn hay mô hình dữ liệu?
+## 11. When to Change Indexes, Queries, or Data Models?
 
-| Bằng chứng | Hướng thay đổi có thể hợp lý | Cần kiểm chứng thêm |
+| Evidence | Plausible Change | What Else to Verify |
 | --- | --- | --- |
-| MongoDB quét rộng do equality + sort không khớp | Compound index theo mẫu truy vấn | Write overhead, index size, index selection với filter khác |
-| MongoDB chọn index kém cho một số tenant | Xem thống kê, plan shape, index design và query variants | Tránh hint toàn cục nếu parameter skew lớn |
-| Redis nhiều `GET` tuần tự sau `ZRANGE` | Pipelining/batching hoặc gộp dữ liệu phù hợp | Payload size, cache consistency, cluster slots |
-| Redis key/ZSET cực lớn | Chia bucket, giữ cấu trúc phục vụ truy vấn | Correct ordering khi merge, memory/maintenance |
-| Cassandra đọc nhiều partition cho một danh sách | Thiết kế bảng theo query, partition/bucket | Hot partition, write amplification, consistency giữa bảng |
-| Cassandra tombstone nhiều | Xem TTL/delete pattern, compaction, schema | Retention nghiệp vụ, phục hồi replica và giới hạn xóa |
-| Neo4j nhiều `Expand` rồi mới lọc | Đổi điểm xuất phát, thiết kế quan hệ/index, lọc sớm | Đúng cardinality và semantics đồ thị |
-| Neo4j sort/aggregate rất lớn | Giảm số candidate, phân trang, index/query design | Có bảo toàn thứ tự toàn phần và kết quả không |
-| Mọi store: server nhanh, client chậm | Giảm round-trip, sửa pool/network/serialization | Đo riêng connection wait, bytes và retries |
+| MongoDB broad scan from equality + sort mismatch | Compound index matching query shape | Write overhead, index size, plan selection for other filters |
+| MongoDB picks poor index for some tenants | Inspect stats, plan shape, index design, query variants | Avoid global hints under heavy parameter skew |
+| Redis many sequential `GET`s after `ZRANGE` | Pipelining/batching or embedding fitting summary | Payload size, cache consistency, cluster slots |
+| Redis huge key/ZSET | Bucket keys, maintain query-tailored structures | Merge ordering accuracy, memory/maintenance |
+| Cassandra reads many partitions for one list | Query-driven table, partitioning/bucketing | Hot partitions, write amplification, cross-table consistency |
+| Cassandra dense tombstones | Review TTL/delete patterns, compaction, schema | Business retention, replica repair, delete bounds |
+| Neo4j large `Expand` before filtering | Change starting point, remodel edges/indexes, filter early | Accurate cardinality and graph semantics |
+| Neo4j huge sort/aggregate | Shrink candidate set, paginate, redesign index/query | Preserves total order and exact results? |
+| Any store: fast server, slow client | Cut round trips, tune pools/network/serialization | Measure connection wait, bytes, retries separately |
 
-Thêm index không miễn phí: tăng dung lượng đĩa/bộ nhớ, làm chậm ghi, tốn thời gian tạo/rebuild và làm công việc replication/compaction thay đổi. Có khi **sửa API contract hoặc mô hình lưu trữ** hiệu quả hơn thêm nhiều index đuổi theo từng tổ hợp filter.
+Adding indexes is never free: they consume disk/RAM, slow writes, require build/rebuild time, and alter replication/compaction work. Sometimes **adjusting the API contract or storage model** beats chasing every filter combination with new indexes.
 
-## 12. Các lỗi phân tích cần tránh
+## 12. Analytical Pitfalls to Avoid
 
-1. **Kết luận chỉ từ tên index**: index tồn tại không có nghĩa query sử dụng nó; query dùng index cũng chưa chắc scan ít.
-2. **Nhìn `LIMIT 20` là đủ**: máy chủ có thể scan và sort nhiều dữ liệu trước khi lấy 20.
-3. **Đọc một plan rồi áp cho mọi tham số**: tenant skew, phân bố status/time và giá trị hiếm có thể đổi hiệu năng.
-4. **Đánh đồng plan với SLO**: plan không gồm mọi chi phí client, network, pool và retry.
-5. **Dùng `SCAN` Redis như bộ lọc/index**: nó không có bảo đảm sort/filter nghiệp vụ và vẫn có độ phức tạp theo keyspace.
-6. **Tin Cassandra tự có global ORDER BY**: clustering order được định nghĩa theo partition; cần xử lý merge nếu qua nhiều partition.
-7. **Dùng `ALLOW FILTERING` như cách sửa hiệu năng**: nó có thể cho query chạy nhưng scan rất rộng.
-8. **Chỉ tối ưu bước đầu của Cypher**: index seek tốt chưa loại bỏ traversal/sort/aggregation quá lớn phía sau.
-9. **Bỏ qua cost cập nhật index**: read cải thiện nhưng write p99, index size và compaction xấu đi.
-10. **Bật trace/profile nặng trên production vô hạn**: có thể làm tăng tải và ảnh hưởng kết quả đo; sampling và môi trường thử phải có giới hạn.
-11. **So sánh cache nóng với cache lạnh**: thay đổi điều kiện ngoài dự kiến khiến kết luận sai.
-12. **Tối ưu bằng cách bỏ điều kiện quyền/consistency**: nhanh hơn nhưng sai hợp đồng, không phải tối ưu thành công.
+1. **Concluding from index names alone**: an index existing does not mean a query uses it or scans few entries.
+2. **Assuming `LIMIT 20` is enough**: the server can still scan and sort massive datasets before taking 20.
+3. **Generalizing one plan across all parameters**: tenant skew, status/time distributions, and rare values change performance.
+4. **Equating server plan with SLO**: plans exclude client, network, pool, and retry delays.
+5. **Treating Redis `SCAN` as a filter/index**: it provides no business sort/filter guarantees and still scales with keyspace.
+6. **Assuming Cassandra provides global `ORDER BY`**: clustering order holds per partition; cross-partition queries require merging.
+7. **Using `ALLOW FILTERING` as a performance fix**: it lets queries execute via broad scans.
+8. **Optimizing only Cypher's first hop**: a fast index seek does not prevent massive downstream traversals/sorts/aggregations.
+9. **Ignoring index update costs**: reads speed up while write p99, index size, and compaction worsen.
+10. **Running heavy tracing/profiling unbounded in production**: inflates load and distorts measurements; bound sampling and environments.
+11. **Comparing warm caches to cold caches**: uncontrolled variable changes invalidate conclusions.
+12. **Optimizing by dropping authorization/consistency predicates**: faster yet breaks contracts—not a valid optimization.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-**Bối cảnh:** Dịch vụ Java có ba endpoint:
+**Context:** A Java service has three endpoints:
 
-- `/orders/recent` tìm 20 đơn PAID mới nhất cho tenant, dữ liệu MongoDB.
-- `/rank/top` trả 20 thành viên đầu theo điểm ngày hiện tại từ Redis ZSET.
-- `/feed/events` trả 20 sự kiện mới nhất từ Cassandra theo account/bucket, và một truy vấn Neo4j tìm 20 quan hệ gần đây của người dùng.
+- `/orders/recent` fetches a tenant's 20 newest PAID orders from MongoDB.
+- `/rank/top` returns today's top 20 ranked members from a Redis ZSET.
+- `/feed/events` returns the 20 newest events from Cassandra by account/bucket, alongside a Neo4j query finding a user's 20 recent relationships.
 
-Dưới đây là số liệu **giả định phục vụ bài tập**:
+Below are **illustrative metrics for the exercise**:
 
-| Workload | Bằng chứng | Yêu cầu bạn phân tích |
+| Workload | Evidence | What You Need to Analyze |
 | --- | --- | --- |
-| MongoDB | `nReturned=20`, `docsExamined=600000`, có operator sort | Đề xuất compound index và điều kiện query để giảm scan |
-| Redis | `ZRANGE` server nhanh nhưng API thực hiện 80 `HGET` tuần tự, p99 cao | Đề xuất giảm round-trip; nêu tác động của việc lưu summary trong ZSET/cache |
-| Cassandra | Query một tháng nhanh, query qua 12 tháng chậm; tombstone tăng do TTL | Phác thảo cursor/merge nhiều bucket và kiểm tra tombstone |
-| Neo4j | Index seek tìm 1 User, `Expand` 1.2 triệu rows, cuối cùng `LIMIT 20` | Tìm nguyên nhân fan-out và đề xuất query/data model thay thế |
+| MongoDB | `nReturned=20`, `docsExamined=600000`, includes sort operator | Propose compound index and query predicates to cut scanning |
+| Redis | Server `ZRANGE` fast, yet API runs 80 sequential `HGET`s, high p99 | Propose reducing round trips; state impact of storing summaries in ZSET/cache |
+| Cassandra | 1-month query fast, 12-month query slow; tombstones rising from TTL | Sketch multi-bucket cursor/merge and tombstone investigation |
+| Neo4j | Index seek finds 1 User, `Expand` hits 1.2M rows, finally `LIMIT 20` | Identify fan-out root cause and propose alternate query/data model |
 
-**Yêu cầu nộp:**
+**Deliverables:**
 
-1. Viết giả thuyết ban đầu của từng truy vấn, kèm tiêu chí có thể bác bỏ.
-2. Chỉ ra lệnh/công cụ thu bằng chứng và **thứ cần đọc trong kết quả**, không chỉ tên công cụ.
-3. Phân biệt kết quả plan/tracing với latency người dùng cuối nhìn thấy.
-4. Đề xuất một thay đổi cho mỗi workload và một phép thử kiểm tra thay đổi đó **giữ đúng lọc, sort, pagination và quyền truy cập**.
-5. Thiết kế thí nghiệm có tenant nhỏ/lớn, ít nhất hai mức tải đồng thời, cache lạnh/nóng và đo p95/p99.
-6. Nêu chi phí phụ của mỗi phương án: index duy trì lúc ghi, Redis memory và invalidation, Cassandra nhiều bảng, Neo4j mô hình quan hệ.
-7. Trình bày lúc nào không thể đưa ra kết luận vì thiếu thông số như topology, phân bố dữ liệu hoặc mức consistency.
+1. Write an initial hypothesis for each query with falsification criteria.
+2. Name the diagnostic command/tool and **exact output fields to inspect**, not just the tool name.
+3. Separate plan/tracing timings from end-user observed latency.
+4. Propose one change per workload plus a test verifying the change **preserves filtering, sorting, pagination, and access control**.
+5. Design an experiment covering small/large tenants, at least two concurrency levels, cold/warm caches, and p95/p99 measurements.
+6. Document secondary costs for each solution: write-time index overhead, Redis memory/invalidation, Cassandra multi-table sync, Neo4j relationship remodeling.
+7. State when conclusions cannot be drawn due to missing parameters such as topology, data distribution, or consistency level.
 
-**Gợi ý:** Đừng đề xuất “thêm index cho tất cả” như một đáp án chung. Dấu hiệu Redis chủ yếu liên quan số round-trip ứng dụng, Cassandra liên quan partition/TTL/tombstone, Neo4j liên quan traversal; mỗi hệ đòi bằng chứng riêng.
+**Hint:** Do not propose “add indexes everywhere” as a blanket answer. Redis points mainly to application round trips, Cassandra to partitions/TTLs/tombstones, and Neo4j to graph traversals; each engine demands its own evidence.
 
-## 14. Checklist trước khi chấp nhận tối ưu truy vấn
+## 14. Checklist Before Accepting a Query Optimization
 
-- [ ] Giả thuyết được viết thành câu có tiêu chí đo, không chỉ “truy vấn sẽ nhanh”.
-- [ ] Query shape, filter, sort, projection, page size và tham số đại diện đã được lưu.
-- [ ] Đọc đúng công cụ của store: MongoDB explain, Redis command/latency metrics, Cassandra tracing, Neo4j EXPLAIN/PROFILE.
-- [ ] Phân biệt plan dự kiến, số liệu thực thi và latency đo từ Java.
-- [ ] Đã kiểm tra scans, examined/returned, sort, fan-out, DB hits, tombstones và số round-trip theo khả năng từng hệ.
-- [ ] Có test tenant nhỏ/lớn, khóa nóng, thời gian/partition khác nhau, cache nóng/lạnh và trang sâu.
-- [ ] Đã đo p95/p99 và error/timeout dưới concurrency thực tế thay vì một lần chạy.
-- [ ] Quyết định về index, query hoặc data model tính cả chi phí ghi, memory/storage và vận hành.
-- [ ] Phân tích an toàn các thao tác EXPLAIN/PROFILE/tracing có overhead; không chạy tùy tiện truy vấn ghi.
-- [ ] Quy tắc phân quyền tenant, tính nhất quán, thứ tự phân trang và kết quả nghiệp vụ vẫn được giữ.
-- [ ] Có biên bản trước/sau với phiên bản, topology, cấu hình và bằng chứng có thể kiểm chứng.
+- [ ] Hypothesis is phrased with measurable criteria, not just “the query will be fast”.
+- [ ] Query shape, filters, sort, projection, page size, and representative parameters are recorded.
+- [ ] Store-appropriate tools were read: MongoDB explain, Redis command/latency metrics, Cassandra tracing, Neo4j EXPLAIN/PROFILE.
+- [ ] Estimated plans, runtime execution metrics, and Java client latency are tracked separately.
+- [ ] Scans, examined/returned counts, sorts, fan-out, DB hits, tombstones, and round trips are checked per engine.
+- [ ] Tested small/large tenants, hot keys, varied time windows/partitions, warm/cold caches, and deep pages.
+- [ ] Measured p95/p99 and errors/timeouts under realistic concurrency rather than a single run.
+- [ ] Index, query, or data model decisions account for write cost, memory/storage, and operations.
+- [ ] Overhead-heavy `EXPLAIN`/`PROFILE`/tracing executed safely; never run blindly on write queries.
+- [ ] Tenant isolation, consistency, pagination order, and business correctness remain intact.
+- [ ] Before/after report records versions, topology, configuration, and verifiable evidence.
 
-**Tiêu chí hoàn thành:** Người thiết kế không dừng ở việc biết câu truy vấn *có index*, mà phải **chứng minh đường đọc thực tế**, **biết hệ thống đã xử lý bao nhiêu dữ liệu để trả kết quả**, **đo latency của Java dưới tải** và **nêu được chi phí cùng giới hạn của phương án cải thiện**. Chỉ khi kết quả đúng và số liệu phù hợp SLO, giả định tối ưu mới được coi là đã kiểm chứng.
-
+**Completion criterion:** Engineers never stop at knowing a query *has an index*; they **prove the actual read path**, **measure how much data the system processed to answer**, **measure Java latency under load**, and **state the costs and limits of the improvement**. Only when results are correct and metrics meet SLOs is an optimization hypothesis considered verified.

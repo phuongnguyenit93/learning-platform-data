@@ -1,26 +1,26 @@
-# XmlRootElement, XmlType, XmlElement và mô tả cấu trúc XML
+# XmlRootElement, XmlType, XmlElement, and Describing XML Structure
 
-Trong **Spring Web Services (Spring-WS)**, SOAP client và endpoint trao đổi XML theo hợp đồng XSD/WSDL. Khi ứng dụng viết bằng Java, **JAXB (Jakarta XML Binding)** giúp ánh xạ cấu trúc đó sang object để lập trình viên không phải tự nối chuỗi XML. Các annotation `@XmlRootElement`, `@XmlType` và `@XmlElement` rất giống nhau về tên nhưng mô tả **ba khái niệm khác nhau**: một **phần tử gốc**, một **kiểu XML**, và một **phần tử con** được ánh xạ vào thuộc tính Java.
+In **Spring Web Services (Spring-WS)**, SOAP clients and endpoints exchange XML governed by an XSD/WSDL contract. When applications are written in Java, **JAXB (Jakarta XML Binding)** maps that structure to objects so developers do not have to concatenate raw XML strings. The annotations `@XmlRootElement`, `@XmlType`, and `@XmlElement` look similar in name yet describe **three distinct concepts**: a **root element**, an **XML type**, and a **child element** mapped to a Java property.
 
-Đối với module **SPRING_WEB_SERVICES**, hiểu ba annotation này là điều kiện để làm **contract-first**: bắt đầu bằng XSD/WSDL, sinh mã JAXB, dùng `Jaxb2Marshaller` trong Spring OXM, nhận/gửi SOAP payload qua `@PayloadRoot` và `WebServiceTemplate`, rồi kiểm tra tương thích. Một annotation sai namespace hoặc sai thứ tự phần tử có thể khiến SOAP request không được định tuyến, JAXB báo `unexpected element` hoặc đối tác từ chối thông điệp dù dữ liệu nghiệp vụ có vẻ đúng.
+For the **SPRING_WEB_SERVICES** module, understanding these three annotations is essential for **contract-first** development: starting with XSD/WSDL, generating JAXB code, configuring `Jaxb2Marshaller` in Spring OXM, receiving/sending SOAP payloads via `@PayloadRoot` and `WebServiceTemplate`, and testing compatibility. A single wrong namespace or element ordering on an annotation can keep a SOAP request from routing, trigger `unexpected element` in JAXB, or cause partners to reject messages even when business data looks right.
 
-Bài học giải thích mối liên hệ giữa XSD và các annotation, vì sao có lúc một lớp JAXB có `@XmlRootElement` và có lúc phải dùng `JAXBElement<T>`, cách phân biệt cấu trúc XML với ràng buộc validation, cùng quy trình kiểm tra kết quả sinh mã trong ứng dụng Spring-WS.
+This lesson explains how XSD relates to these annotations, why a JAXB class sometimes has `@XmlRootElement` and other times requires `JAXBElement<T>`, how to distinguish XML structure from validation constraints, and how to inspect generated code in a Spring-WS application.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **global element**, **complex type**, **local element** và tên đầy đủ **QName** trong XSD.
-- Giải thích nhiệm vụ của `@XmlRootElement`, `@XmlType`, `@XmlElement` và những annotation hỗ trợ như `@XmlSchema`, `@XmlAccessorType`, `@XmlAttribute`.
-- Đọc `propOrder` để dự đoán thứ tự phần tử XML khi marshal và nhận diện sai khác với `xs:sequence`.
-- Xác định khi nào JAXB sử dụng lớp Java như root, khi nào phải dùng `ObjectFactory` và `JAXBElement`.
-- Giải thích ảnh hưởng của `minOccurs`, `nillable`, kiểu dữ liệu và namespace đến Java binding.
-- Cấu hình JAXB trong Spring OXM và đối chiếu SOAP payload với QName trong XSD/WSDL.
-- Viết kiểm thử marshal/unmarshal và XSD validation để phát hiện sai cấu trúc.
+- Distinguish **global element**, **complex type**, **local element**, and full **QName** in XSD.
+- Explain the responsibilities of `@XmlRootElement`, `@XmlType`, `@XmlElement`, and supporting annotations such as `@XmlSchema`, `@XmlAccessorType`, and `@XmlAttribute`.
+- Read `propOrder` to predict XML element ordering when marshalling and spot mismatches with `xs:sequence`.
+- Determine when JAXB uses a Java class directly as a root and when `ObjectFactory` and `JAXBElement` are needed.
+- Explain how `minOccurs`, `nillable`, data types, and namespaces affect Java bindings.
+- Configure JAXB in Spring OXM and align SOAP payloads with XSD/WSDL QNames.
+- Write marshalling/unmarshalling and XSD validation tests to detect structural mismatches.
 
-## 2. Ba lớp khái niệm: element, type, property
+## 2. Three Conceptual Layers: Element, Type, Property
 
-Hãy bắt đầu bằng ví dụ tối giản:
+Let us start with a minimal example:
 
 ```xml
 <ord:SubmitOrderRequest
@@ -30,29 +30,29 @@ Hãy bắt đầu bằng ví dụ tối giản:
 </ord:SubmitOrderRequest>
 ```
 
-Một người đọc XML nhìn thấy phần tử gốc `SubmitOrderRequest`, hai phần tử con `requestId` và `quantity`. XSD còn có thể gán các phần tử ấy cho những **kiểu dữ liệu** cụ thể. JAXB cần giữ được cả cấu trúc cây phần tử lẫn kiểu của từng giá trị.
+A reader sees the root element `SubmitOrderRequest` and two child elements `requestId` and `quantity`. XSD can also assign specific **data types** to those elements. JAXB must preserve both the element tree structure and the type of each value.
 
-| Cấp mô tả | Trong XSD | Trong Java/JAXB thường gặp | Ví dụ |
+| Descriptive Layer | In XSD | Typical in Java/JAXB | Example |
 |---|---|---|---|
-| **Global element** | `xs:element` khai báo trực tiếp dưới `xs:schema` | `@XmlRootElement` trên lớp hoặc `@XmlElementDecl`/`JAXBElement` | `SubmitOrderRequest` |
-| **Complex type** | `xs:complexType` | `@XmlType` trên lớp Java | Kiểu chứa `requestId`, `quantity` |
-| **Local element** | `xs:element` nằm trong nội dung một type | `@XmlElement` trên field/property | `requestId` |
+| **Global element** | `xs:element` declared directly under `xs:schema` | `@XmlRootElement` on class or `@XmlElementDecl`/`JAXBElement` | `SubmitOrderRequest` |
+| **Complex type** | `xs:complexType` | `@XmlType` on Java class | Type containing `requestId`, `quantity` |
+| **Local element** | `xs:element` inside a type's content | `@XmlElement` on field/property | `requestId` |
 | **Attribute** | `xs:attribute` | `@XmlAttribute` | `source="portal"` |
-| **Namespace** | `targetNamespace`, `elementFormDefault`, `form` | `@XmlSchema`, `namespace` trong annotation | `https://example.org/contracts/order/v1` |
+| **Namespace** | `targetNamespace`, `elementFormDefault`, `form` | `@XmlSchema`, `namespace` in annotations | `https://example.org/contracts/order/v1` |
 
-**Điểm mấu chốt:** tên của **phần tử** và tên của **kiểu** có thể khác nhau. Một kiểu XSD được dùng làm nội dung cho nhiều phần tử gốc khác nhau. `@XmlType` mô tả kiểu; một mình nó không tạo được danh tính của mọi root element có thể sử dụng kiểu đó.
+**Key point:** the name of an **element** and the name of a **type** can differ. A single XSD type may serve as the content for multiple distinct root elements. `@XmlType` describes the type; on its own, it does not establish the identity of every root element that may use that type.
 
-Tên mở rộng (expanded name) của XML element là cặp **namespace URI + local name**, thường được viết:
+The expanded name of an XML element is the pair **namespace URI + local name**, commonly written as:
 
 ```text
 {https://example.org/contracts/order/v1}SubmitOrderRequest
 ```
 
-Prefix `ord` chỉ là bí danh của URI trong tài liệu XML; thay `ord` bằng `x` nhưng giữ nguyên URI sẽ không đổi QName.
+The prefix `ord` is merely an alias for the URI within the XML document; changing `ord` to `x` while keeping the same URI does not change the QName.
 
-## 3. XSD mẫu xuyên suốt: yêu cầu và kết quả tạo đơn hàng
+## 3. Running Sample XSD: Order Submission Request and Response
 
-Xét `order-v1.xsd` dùng cho dịch vụ SOAP theo hướng contract-first:
+Consider `order-v1.xsd` for a contract-first SOAP service:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -63,7 +63,7 @@ Xét `order-v1.xsd` dùng cho dịch vụ SOAP theo hướng contract-first:
     elementFormDefault="qualified"
     attributeFormDefault="unqualified">
 
-    <!-- Global element có anonymous complex type -->
+    <!-- Global element with an anonymous complex type -->
     <xs:element name="SubmitOrderRequest">
         <xs:complexType>
             <xs:sequence>
@@ -79,7 +79,7 @@ Xét `order-v1.xsd` dùng cho dịch vụ SOAP theo hướng contract-first:
         </xs:complexType>
     </xs:element>
 
-    <!-- Một named complex type dùng lại được -->
+    <!-- A reusable named complex type -->
     <xs:complexType name="OrderResultType">
         <xs:sequence>
             <xs:element name="orderId" type="xs:string"/>
@@ -87,28 +87,28 @@ Xét `order-v1.xsd` dùng cho dịch vụ SOAP theo hướng contract-first:
         </xs:sequence>
     </xs:complexType>
 
-    <!-- Global element tham chiếu đến named type -->
+    <!-- Global element referencing the named type -->
     <xs:element name="SubmitOrderResponse"
                 type="ord:OrderResultType"/>
 </xs:schema>
 ```
 
-Nhìn vào schema có hai kiểu tổ chức:
+Looking at the schema, there are two organizational styles:
 
-1. `SubmitOrderRequest` là **global element** khai báo trực tiếp một **anonymous complex type**: kiểu không có `name` riêng trong schema. JAXB generator thường tạo lớp tương ứng với root element này và có thể gắn `@XmlRootElement` lên lớp.
-2. `OrderResultType` là **named complex type**. `SubmitOrderResponse` là một global element có **tên riêng** nhưng dùng kiểu `OrderResultType`. JAXB generator thường sinh lớp `OrderResultType` ánh xạ kiểu và `ObjectFactory` để tạo `JAXBElement<OrderResultType>` mang tên root `SubmitOrderResponse`.
+1. `SubmitOrderRequest` is a **global element** directly declaring an **anonymous complex type**: a type with no standalone `name` in the schema. JAXB generators usually create a class for this root element and can annotate it with `@XmlRootElement`.
+2. `OrderResultType` is a **named complex type**. `SubmitOrderResponse` is a global element with its **own name** referencing `OrderResultType`. JAXB generators typically generate an `OrderResultType` class for the type and an `ObjectFactory` method creating a `JAXBElement<OrderResultType>` carrying the root name `SubmitOrderResponse`.
 
-Các dạng sinh cụ thể có thể khác theo phiên bản XJC và binding customization; hãy đọc mã đã sinh thay vì mặc định mọi global element đều trở thành một lớp `@XmlRootElement`.
+Exact generated forms can vary by XJC version and binding customizations; inspect the generated code rather than assuming every global element becomes an `@XmlRootElement` class.
 
-Trong payload:
+In the payload:
 
-- `requestId` phải có mặt trước `quantity` vì `xs:sequence`.
-- `quantity` phải là số nguyên dương theo XSD; khi sinh JAXB thường được ánh xạ sang `BigInteger`.
-- `memo` là phần tử tùy chọn vì `minOccurs="0"`.
-- `source` là **thuộc tính XML**, không phải phần tử con; với `attributeFormDefault="unqualified"` nó không có namespace khi viết không prefix.
-- Các phần tử con như `requestId` thuộc namespace của schema nhờ `elementFormDefault="qualified"`.
+- `requestId` must precede `quantity` due to `xs:sequence`.
+- `quantity` must be a positive integer per the XSD; JAXB generation typically maps this to `BigInteger`.
+- `memo` is optional because `minOccurs="0"`.
+- `source` is an **XML attribute**, not a child element; with `attributeFormDefault="unqualified"`, it carries no namespace when written unprefixed.
+- Child elements like `requestId` belong to the schema namespace due to `elementFormDefault="qualified"`.
 
-Ví dụ XML hợp lệ của yêu cầu:
+Valid XML example of the request:
 
 ```xml
 <ord:SubmitOrderRequest
@@ -120,11 +120,11 @@ Ví dụ XML hợp lệ của yêu cầu:
 </ord:SubmitOrderRequest>
 ```
 
-## 4. `@XmlRootElement`: tên phần tử gốc khi marshal một object
+## 4. `@XmlRootElement`: Root Element Name When Marshalling an Object
 
-Annotation `@XmlRootElement` khai báo tên XML element dùng làm root cho một đối tượng JAXB có lớp được gắn annotation.
+The `@XmlRootElement` annotation declares the XML element name used as the root for a JAXB object whose class carries the annotation.
 
-Ví dụ **mã minh họa** tương ứng với global element `SubmitOrderRequest`; cách XJC đặt tên field, getter và annotation thực tế có thể khác:
+Example **illustrative code** corresponding to the global element `SubmitOrderRequest`; exact field names, getters, and annotations generated by XJC may vary:
 
 ```java
 package org.example.order.contract;
@@ -159,18 +159,18 @@ public class SubmitOrderRequest {
     @XmlAttribute(name = "source")
     protected String source;
 
-    // Getter/setter được lược bớt để tập trung vào annotation.
+    // Getters/setters omitted to focus on annotations.
 }
 ```
 
-Ở đây:
+Here:
 
-- `@XmlRootElement(name = "SubmitOrderRequest")` xác định **local name** của XML root khi marshal lớp này trực tiếp.
-- Namespace của root được xác định từ `namespace` khai báo ở annotation hoặc từ cấu hình namespace của package như `@XmlSchema`. Trong ví dụ, package sẽ được cấu hình ở mục tiếp theo.
-- `@XmlType(name = "")` biểu đạt một **anonymous XML type**, phù hợp kiểu XSD không có tên riêng bên trong global element.
-- JAXB có thể marshal trực tiếp một instance `SubmitOrderRequest` vì đã biết tên root.
+- `@XmlRootElement(name = "SubmitOrderRequest")` specifies the **local name** of the XML root when marshalling this class directly.
+- The root namespace comes from `namespace` on the annotation or from package-level namespace configuration such as `@XmlSchema`. In this example, the package is configured in the next section.
+- `@XmlType(name = "")` denotes an **anonymous XML type**, matching the unnamed XSD type inside the global element.
+- JAXB can marshal an instance of `SubmitOrderRequest` directly because it already knows the root element name.
 
-Có thể ghi rõ namespace trong `@XmlRootElement`:
+You can specify the namespace explicitly in `@XmlRootElement`:
 
 ```java
 @XmlRootElement(
@@ -179,22 +179,22 @@ Có thể ghi rõ namespace trong `@XmlRootElement`:
 )
 ```
 
-Tuy nhiên, trong mã sinh từ XSD, nhiều thuộc tính namespace được kế thừa từ package-level `@XmlSchema` để tránh lặp chuỗi URI ở mỗi field. Không nên sửa annotation trong thư mục generated sources chỉ để “chỉnh” namespace; hãy sửa schema hoặc binding configuration và sinh lại mã.
+However, in XSD-generated code, many namespace attributes are inherited from package-level `@XmlSchema` to avoid repeating the URI on every field. Do not edit annotations inside the generated-sources folder just to "fix" namespaces; fix the schema or binding configuration and regenerate.
 
-### Không có `@XmlRootElement` thì sao?
+### What If `@XmlRootElement` Is Absent?
 
-Một lớp có `@XmlType` nhưng không có `@XmlRootElement` vẫn có thể đại diện cho **kiểu dữ liệu XML hợp lệ**. Tuy nhiên, khi marshal object đó như root mà không cung cấp tên phần tử qua cách khác, JAXB thường không biết dùng QName nào và có thể báo lỗi kiểu:
+A class annotated with `@XmlType` but lacking `@XmlRootElement` can still represent a **valid XML data type**. However, when marshalling that object as a root without supplying an element name through another mechanism, JAXB typically does not know which QName to use and throws an error like:
 
 ```text
 unable to marshal type "...OrderResultType" as an element
 because it is missing an @XmlRootElement annotation
 ```
 
-Giải pháp đúng trong trường hợp global element tham chiếu tới named type là dùng `JAXBElement<T>`/`ObjectFactory` do XJC sinh ra, không tự thêm `@XmlRootElement` tùy tiện làm thay đổi mô hình contract.
+The right solution when a global element references a named type is to use the `JAXBElement<T>`/`ObjectFactory` generated by XJC—never arbitrarily add `@XmlRootElement` in a way that alters the contract model.
 
-## 5. `@XmlSchema`: cấu hình namespace mặc định cho package
+## 5. `@XmlSchema`: Configuring the Default Namespace for a Package
 
-XSD định nghĩa namespace và quy tắc qualified/unqualified. Trong JAXB, một phần thông tin tương ứng có thể được khai báo trong `package-info.java`:
+XSD defines namespaces and element/attribute qualification rules. In JAXB, the corresponding configuration can be declared in `package-info.java`:
 
 ```java
 @jakarta.xml.bind.annotation.XmlSchema(
@@ -207,31 +207,31 @@ XSD định nghĩa namespace và quy tắc qualified/unqualified. Trong JAXB, m�
 package org.example.order.contract;
 ```
 
-Với package này:
+With this package configuration:
 
-- Phần tử root `SubmitOrderRequest` có thể lấy namespace nghiệp vụ thông qua `@XmlRootElement` với giá trị `namespace` mặc định phù hợp.
-- Các field `@XmlElement` không ghi `namespace` có thể được ánh xạ vào namespace nghiệp vụ khi package quy định qualified.
-- Thuộc tính `source` dùng `@XmlAttribute` không prefix và không namespace.
-- Prefix XML cụ thể (`ord`, `ns2` hoặc default namespace) có thể được marshaller tự chọn; **prefix không tham gia định danh QName**.
+- Root element `SubmitOrderRequest` can pick up the business namespace via `@XmlRootElement` using its default namespace behavior.
+- `@XmlElement` fields that do not specify `namespace` map into the business namespace when the package specifies `QUALIFIED`.
+- Attribute `source` using `@XmlAttribute` appears unprefixed and without a namespace.
+- The specific XML prefix (`ord`, `ns2`, or default namespace) may be chosen by the marshaller; **prefixes do not participate in QName identity**.
 
-Lưu ý chi tiết: `@XmlSchema` áp dụng theo **package Java**, không tự áp dụng cho mọi package trong một project. Nếu generated code trải qua nhiều package hoặc schema import nhiều namespace, cần đối chiếu từng `package-info.java` và `@XmlElement(namespace=...)`.
+Important detail: `@XmlSchema` applies per **Java package**, not across every package in a project. When generated code spans multiple packages or schemas import multiple namespaces, verify each `package-info.java` and `@XmlElement(namespace=...)`.
 
-Không nhầm namespace nghiệp vụ với:
+Do not confuse the business namespace with:
 
-- Namespace SOAP Envelope 1.1: `http://schemas.xmlsoap.org/soap/envelope/`.
-- Namespace SOAP Envelope 1.2: `http://www.w3.org/2003/05/soap-envelope`.
-- HTTP endpoint URL, chẳng hạn `https://api.example.org/ws`.
+- SOAP 1.1 Envelope namespace: `http://schemas.xmlsoap.org/soap/envelope/`.
+- SOAP 1.2 Envelope namespace: `http://www.w3.org/2003/05/soap-envelope`.
+- HTTP endpoint URL, such as `https://api.example.org/ws`.
 
-Các giá trị này có thể đều là URI nhưng làm những việc khác nhau trong hệ thống.
+All of these may look like URIs, yet they serve completely different roles in the system.
 
-## 6. `@XmlType`: hình dạng XML type và thứ tự phần tử
+## 6. `@XmlType`: XML Type Shape and Element Order
 
-`@XmlType` mô tả một Java class tương ứng với XML Schema type. Hai thuộc tính rất đáng chú ý:
+`@XmlType` describes a Java class corresponding to an XML Schema type. Two attributes deserve special attention:
 
-- `name`: tên XML type. `name=""` biểu đạt anonymous type; `name="OrderResultType"` biểu đạt named type có QName riêng.
-- `propOrder`: thứ tự các **element-valued Java properties** trong nội dung XML, đặc biệt khi XSD dùng `xs:sequence`. Thuộc tính XML như `source` không nằm trong `propOrder`.
+- `name`: the XML type name. `name=""` indicates an anonymous type; `name="OrderResultType"` indicates a named type with its own QName.
+- `propOrder`: the order of **element-valued Java properties** inside the XML content, particularly when the XSD uses `xs:sequence`. XML attributes such as `source` are not listed in `propOrder`.
 
-Ví dụ named type từ XSD:
+Example of a named type from XSD:
 
 ```java
 package org.example.order.contract;
@@ -253,11 +253,11 @@ public class OrderResultType {
 
     protected boolean accepted;
 
-    // Getter/setter do JAXB generator sinh được lược bỏ.
+    // Getters/setters generated by JAXB omitted.
 }
 ```
 
-Dạng XML hợp lệ cho một element dùng kiểu này:
+Valid XML for an element using this type:
 
 ```xml
 <ord:SubmitOrderResponse
@@ -267,11 +267,11 @@ Dạng XML hợp lệ cho một element dùng kiểu này:
 </ord:SubmitOrderResponse>
 ```
 
-Mặc dù class tên `OrderResultType`, phần tử gốc trong thông điệp là `SubmitOrderResponse` vì **global element declaration** của XSD đặt tên như vậy.
+Even though the class is named `OrderResultType`, the root element in the message is `SubmitOrderResponse` because the XSD's **global element declaration** names it so.
 
-### `propOrder` hoạt động ra sao?
+### How Does `propOrder` Work?
 
-Giả sử XML Schema có:
+Suppose the XML Schema has:
 
 ```xml
 <xs:sequence>
@@ -281,22 +281,22 @@ Giả sử XML Schema có:
 </xs:sequence>
 ```
 
-`propOrder={"requestId", "quantity", "memo"}` phản ánh đúng thứ tự cấu trúc. Nếu đổi thành `{"quantity", "requestId", "memo"}`, JAXB có thể xuất XML khác thứ tự schema. XML vẫn well-formed nhưng có thể **không hợp lệ khi validate XSD**.
+`propOrder={"requestId", "quantity", "memo"}` reflects the exact structural order. Changing it to `{"quantity", "requestId", "memo"}` causes JAXB to emit XML in an order that differs from the schema. The XML remains well-formed, yet it will **fail XSD validation**.
 
-Tên trong `propOrder` là **tên property Java**, không phải QName XML và cũng không nhất thiết bằng local name trong XML nếu `@XmlElement(name=...)` đổi tên.
+The names inside `propOrder` are **Java property names**, not XML QNames and not necessarily the XML local names if `@XmlElement(name=...)` renames an element.
 
-Có hai lỗi cần chú ý:
+Watch for two pitfalls:
 
-1. Khi dùng `@XmlAccessorType(XmlAccessType.FIELD)`, `propOrder` phải nhất quán với các field được JAXB coi là XML element; liệt kê sai tên hoặc thiếu property có thể gây lỗi khởi tạo JAXB context.
-2. `@XmlAttribute` được tuần tự hóa thành attribute XML; thứ tự attribute không mang cùng ý nghĩa với thứ tự `xs:sequence` và không liệt kê trong `propOrder`.
+1. With `@XmlAccessorType(XmlAccessType.FIELD)`, `propOrder` must stay consistent with the fields JAXB treats as XML elements; misspelling or omitting a property can cause `JAXBContext` initialization errors.
+2. `@XmlAttribute` serializes as an XML attribute; attribute order carries no `xs:sequence` meaning and must not appear in `propOrder`.
 
-**Không nên dùng `@XmlType` để tự “sửa” thứ tự XSD**. Với contract-first, sửa schema gốc trước, sinh lại JAXB rồi kiểm tra các bản XML mẫu.
+**Never use `@XmlType` to hand-patch XSD ordering.** In contract-first design, update the source schema first, regenerate JAXB, and verify sample XML.
 
-## 7. `@XmlElement`: tên, namespace và ràng buộc phần tử con
+## 7. `@XmlElement`: Child Element Name, Namespace, and Constraints
 
-`@XmlElement` ánh xạ một field hoặc property Java thành **XML child element**.
+`@XmlElement` maps a Java field or property to an **XML child element**.
 
-Ví dụ:
+Example:
 
 ```java
 @XmlElement(
@@ -307,36 +307,36 @@ Ví dụ:
 protected String requestId;
 ```
 
-Các thuộc tính thường gặp:
+Common attributes:
 
-| Thuộc tính | Mục đích | Điều cần lưu ý |
+| Attribute | Purpose | Key Considerations |
 |---|---|---|
-| `name` | Tên cục bộ của element XML. | Có thể khác tên field Java. |
-| `namespace` | Namespace URI của element. | Thường được suy từ `@XmlSchema`; prefix không phải một phần của giá trị. |
-| `required` | Gợi ý element bắt buộc cho schema/binding. | **Không phải phép validate mọi giá trị null** khi marshal. |
-| `nillable` | Cho phép biểu diễn `xsi:nil="true"`. | Không đồng nghĩa với `minOccurs="0"`; việc phân biệt absent/nil phụ thuộc binding. |
-| `defaultValue` | Giá trị mặc định gắn với XML schema element. | Không tương đương với việc khởi tạo mặc định mọi Java field. |
-| `type` | Chỉ định Java type được JAXB dùng trong một số trường hợp. | Không thay thế quy tắc XML type trong XSD hợp đồng. |
+| `name` | Local name of the XML element. | Can differ from the Java field name. |
+| `namespace` | Namespace URI of the element. | Usually inherited from `@XmlSchema`; prefixes are not part of the value. |
+| `required` | Hints that the element is required for schema/binding. | **Does not validate every null value** at marshal time. |
+| `nillable` | Allows representing `xsi:nil="true"`. | Not synonymous with `minOccurs="0"`; distinguishing absent/nil depends on binding. |
+| `defaultValue` | Default value associated with the XML schema element. | Not equivalent to default-initializing every Java field. |
+| `type` | Specifies the Java type used by JAXB in certain cases. | Does not replace XML type rules in the contract XSD. |
 
-### `required=true` có buộc Java runtime từ chối null?
+### Does `required=true` Force the Java Runtime to Reject Null?
 
-Không nên dựa vào annotation này như bộ kiểm tra schema hoàn chỉnh. Trong nhiều trường hợp, JAXB marshaller vẫn tạo XML thiếu phần tử bắt buộc nếu Java field null và không bật XSD validation. Khi cần bắt lỗi trước khi gửi SOAP, hãy **cấu hình schema validation** hoặc kiểm tra giá trị nghiệp vụ rõ ràng.
+Do not rely on this annotation as a complete schema validator. In many cases, the JAXB marshaller still emits XML missing a required element when a Java field is `null` and XSD validation is disabled. To catch errors before sending SOAP, **enable schema validation** or validate business data explicitly.
 
-Ví dụ:
+Example:
 
 ```java
 @XmlElement(required = true)
 protected String requestId;
 ```
 
-Nếu `requestId == null`, một implementation có thể không ghi phần tử. Khi đó XML thiếu `requestId` và vi phạm `minOccurs="1"` của XSD. Đừng kết luận rằng có `required=true` nghĩa là object luôn hợp lệ.
+If `requestId == null`, an implementation may omit the element completely. The resulting XML lacks `requestId` and violates the XSD's `minOccurs="1"`. Never assume `required=true` guarantees an object is always valid.
 
-### `minOccurs=0`, phần tử rỗng và `xsi:nil` khác nhau
+### `minOccurs=0`, Empty Elements, and `xsi:nil` Differ
 
-Xem ba trạng thái:
+Compare these three states:
 
 ```xml
-<!-- 1. Không có element: có thể hợp lệ nếu minOccurs=0 -->
+<!-- 1. Element absent: valid when minOccurs=0 -->
 <ord:SubmitOrderRequest ...>
     <ord:requestId>REQ-1</ord:requestId>
     <ord:quantity>1</ord:quantity>
@@ -344,45 +344,45 @@ Xem ba trạng thái:
 ```
 
 ```xml
-<!-- 2. Element hiện diện với nội dung rỗng -->
+<!-- 2. Element present with empty content -->
 <ord:memo xmlns:ord="https://example.org/contracts/order/v1"/>
 ```
 
 ```xml
-<!-- 3. Element khai báo nil (chỉ hợp lệ khi nillable=true) -->
+<!-- 3. Element marked nil (valid only when nillable=true) -->
 <ord:memo xmlns:ord="https://example.org/contracts/order/v1"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:nil="true"/>
 ```
 
-Trong XSD ví dụ, `memo minOccurs=0` nhưng không khai báo `nillable=true`, vì vậy có thể **bỏ hẳn `memo`** hoặc truyền một chuỗi rỗng; nhưng không được dùng `xsi:nil="true"` nếu vẫn giữ nillable mặc định false.
+In the sample XSD, `memo` has `minOccurs=0` without `nillable=true`, so callers may **omit `memo` completely** or pass an empty string; they must not use `xsi:nil="true"` while `nillable` remains its default `false`.
 
-Khi XSD có **cả `minOccurs=0` và `nillable=true`**, cần phân biệt “không gửi element” với “có element nhưng nil”. Binding JAXB có thể dùng `JAXBElement<T>` trong một số tình huống để biểu diễn riêng những trạng thái này. Mã sinh cụ thể phụ thuộc schema và phiên bản công cụ.
+When an XSD sets **both `minOccurs=0` and `nillable=true`**, distinguishing "element omitted" from "element present and nil" becomes necessary. JAXB bindings can use `JAXBElement<T>` in some situations to represent these states distinctly. Exact generated code depends on the schema and toolchain version.
 
-### Kiểu Java không tự thể hiện toàn bộ giới hạn XSD
+### Java Types Do Not Automatically Enforce All XSD Restrictions
 
-`xs:positiveInteger` có thể sinh thành `BigInteger`; nhưng `new BigInteger("-3")` vẫn là giá trị Java hợp lệ. XSD validator mới xác nhận rằng giá trị này không được phép xuất hiện trong tài liệu XML theo hợp đồng.
+`xs:positiveInteger` may map to `BigInteger`; however, `new BigInteger("-3")` is still a valid Java value. An XSD validator is what confirms that negative numbers are forbidden by the XML contract.
 
-Tương tự, `@XmlElement(required=true)` không đảm bảo `xs:pattern`, `xs:maxLength`, `xs:enumeration` hoặc kiểm tra domain như “mã đơn hàng phải tồn tại”. Đó là những tầng kiểm tra khác nhau.
+Likewise, `@XmlElement(required=true)` does not enforce `xs:pattern`, `xs:maxLength`, `xs:enumeration`, or domain rules like "the order ID must exist." Those belong to separate validation layers.
 
-## 8. Các annotation hỗ trợ để tránh đọc sai cây XML
+## 8. Supporting Annotations to Avoid Misreading the XML Tree
 
-Ba annotation chính thường xuất hiện cùng các annotation sau:
+The three main annotations often appear alongside these supporting annotations:
 
-| Annotation | Vai trò | Ví dụ |
+| Annotation | Role | Example |
 |---|---|---|
-| `@XmlAccessorType` | Chọn truy cập field/getter/setter khi JAXB phân tích Java class. | `XmlAccessType.FIELD`. |
-| `@XmlAttribute` | Ánh xạ Java property thành XML attribute, không thành child element. | `source="portal"`. |
-| `@XmlSchemaType` | Ghi rõ XML Schema built-in type phù hợp trong một số ánh xạ. | `positiveInteger` cho `BigInteger`. |
-| `@XmlTransient` | Loại một property khỏi XML mapping. | Field dùng tính toán nội bộ. |
-| `@XmlElementWrapper` | Tạo element chứa một collection theo mô hình code-first/thủ công. | `<lines><line>...</line></lines>`. |
-| `@XmlElementRef` | Ánh xạ tham chiếu đến global element có QName được khai báo. | Collection có global element refs. |
-| `@XmlElements` | Mô tả nhiều lựa chọn tên element cho một property. | Nội dung tương ứng `xs:choice`. |
-| `@XmlEnum` / `@XmlEnumValue` | Ánh xạ XSD enumeration. | `NEW`, `SHIPPED`. |
+| `@XmlAccessorType` | Selects field vs. getter/setter access when JAXB inspects a Java class. | `XmlAccessType.FIELD`. |
+| `@XmlAttribute` | Maps a Java property to an XML attribute rather than a child element. | `source="portal"`. |
+| `@XmlSchemaType` | Records the matching XML Schema built-in type in certain mappings. | `positiveInteger` for `BigInteger`. |
+| `@XmlTransient` | Excludes a property from XML mapping. | Internal computed fields. |
+| `@XmlElementWrapper` | Creates a wrapper element around a collection in code-first/manual models. | `<lines><line>...</line></lines>`. |
+| `@XmlElementRef` | Maps references to declared global elements by QName. | Collections holding global element refs. |
+| `@XmlElements` | Describes multiple element-name choices for one property. | Content corresponding to `xs:choice`. |
+| `@XmlEnum` / `@XmlEnumValue` | Maps XSD enumerations. | `NEW`, `SHIPPED`. |
 
-### `@XmlAccessorType` và lỗi marshal hai lần
+### `@XmlAccessorType` and Double-Marshalling Errors
 
-Giả sử class có field `requestId` và getter `getRequestId()`. Nếu không nhất quán access strategy và annotation, JAXB có thể nhìn thấy hai property hoặc gặp lỗi trùng tên property.
+Suppose a class has both a `requestId` field and a `getRequestId()` getter. With an inconsistent access strategy and annotations, JAXB may see two properties or fail with a duplicate property error.
 
 ```java
 @XmlAccessorType(XmlAccessType.FIELD)
@@ -396,11 +396,11 @@ public class Example {
 }
 ```
 
-Với `FIELD`, JAXB bind field và getter thường chỉ phục vụ API Java. Trong mã handwritten, có thể dùng `PROPERTY` để bind getter/setter thay vì field, nhưng phải tránh đặt annotation trên cả hai phía theo cách tạo hai mappings.
+With `FIELD`, JAXB binds the field while the getter serves the Java API. In hand-written code, you can use `PROPERTY` to bind getters/setters instead of fields, but avoid annotating both sides in a way that creates duplicate mappings.
 
-### `@XmlAttribute` không tuân theo default namespace của element
+### `@XmlAttribute` Does Not Inherit the Element's Default Namespace
 
-Ví dụ `source`:
+Example `source`:
 
 ```xml
 <ord:SubmitOrderRequest
@@ -410,11 +410,11 @@ Ví dụ `source`:
 </ord:SubmitOrderRequest>
 ```
 
-`source` là attribute **không namespace** theo XSD minh họa. Việc root có prefix `ord` không làm cho `source` tự thuộc namespace `ord`. Nếu một attribute phải có namespace, cần mapping namespace có hiệu lực và thường sử dụng prefix trong XML.
+`source` is an **unqualified (namespaceless) attribute** per the sample XSD. Having an `ord` prefix on the root element does not put `source` into the `ord` namespace. If an attribute must carry a namespace, it needs an active namespace mapping and is normally prefixed in XML.
 
-### Collection wrapper: phân biệt cấu trúc code-first với XSD đã có
+### Collection Wrappers: Distinguish Code-First Structures from Existing XSDs
 
-Nếu contract có:
+If a contract has:
 
 ```xml
 <ord:lines>
@@ -427,7 +427,7 @@ Nếu contract có:
 </ord:lines>
 ```
 
-một ánh xạ viết tay **có thể** dùng:
+a hand-written mapping **might** use:
 
 ```java
 @XmlElementWrapper(name = "lines")
@@ -435,11 +435,11 @@ một ánh xạ viết tay **có thể** dùng:
 private java.util.List<OrderLine> lines;
 ```
 
-Tuy nhiên, XJC sinh từ XSD có thể chọn **lớp wrapper `Lines`** với danh sách `line` thay vì dùng `@XmlElementWrapper`. Hãy coi mã sinh là sản phẩm của contract và binding compiler; đừng tùy tiện thay thành annotation khác nếu chưa so XML marshal với schema.
+However, XJC generating from XSD may instead generate a **wrapper class `Lines`** containing a `line` list rather than `@XmlElementWrapper`. Treat generated code as the product of the contract and binding compiler; do not swap it for different annotations without verifying marshalled XML against the schema.
 
-## 9. Named type và global element: khi cần `JAXBElement`/`ObjectFactory`
+## 9. Named Types and Global Elements: When `JAXBElement`/`ObjectFactory` Is Needed
 
-Quay lại hai khai báo trong `order-v1.xsd`:
+Revisit the two declarations in `order-v1.xsd`:
 
 ```xml
 <xs:complexType name="OrderResultType">
@@ -453,11 +453,11 @@ Quay lại hai khai báo trong `order-v1.xsd`:
             type="ord:OrderResultType"/>
 ```
 
-`OrderResultType` mô tả **nội dung kiểu XML**. `SubmitOrderResponse` định nghĩa **tên global element** mang nội dung đó.
+`OrderResultType` describes the **XML type content**. `SubmitOrderResponse` defines the **global element name** carrying that content.
 
-Tách biệt hai khái niệm này rất quan trọng vì cùng một named type có thể được sử dụng bởi nhiều global elements. Nếu mỗi type được tự động coi là một root cố định, JAXB không còn biết khi nào phải xuất phần tử `SubmitOrderResponse` hay một phần tử khác dùng cùng type.
+Separating these two concepts matters because a single named type can be reused by multiple global elements. If every type were automatically treated as a fixed root, JAXB would not know whether to emit `SubmitOrderResponse` or another element sharing that type.
 
-Trong trường hợp này, một lớp sinh mã thường có:
+In this case, a generated class usually looks like:
 
 ```java
 @XmlAccessorType(XmlAccessType.FIELD)
@@ -470,11 +470,11 @@ public class OrderResultType {
     protected String orderId;
     protected boolean accepted;
 
-    // Getter/setter được lược bớt.
+    // Getters/setters omitted.
 }
 ```
 
-Và `ObjectFactory` tạo wrapper có QName của global element:
+And `ObjectFactory` creates a wrapper carrying the global element's QName:
 
 ```java
 package org.example.order.contract;
@@ -505,9 +505,9 @@ public class ObjectFactory {
 }
 ```
 
-Đây là **ví dụ rút gọn** chỉ giữ một factory method để giải thích mapping. `ObjectFactory` thật do XJC sinh có thể có thêm các phương thức khởi tạo lớp khác và annotation tương ứng. Dùng factory do công cụ sinh cung cấp, tránh tự sao chép code một cách không cần thiết.
+This is an **abbreviated example** keeping only one factory method to explain the mapping. A real `ObjectFactory` generated by XJC may include additional creation methods and annotations. Use the factory provided by the code generator and avoid duplicating boilerplate unnecessarily.
 
-Sử dụng:
+Usage:
 
 ```java
 OrderResultType result = new OrderResultType();
@@ -519,15 +519,15 @@ JAXBElement<OrderResultType> response =
     factory.createSubmitOrderResponse(result);
 ```
 
-`response.getName()` trả QName `{https://example.org/contracts/order/v1}SubmitOrderResponse`. `response.getValue()` trả object `OrderResultType`.
+`response.getName()` returns the QName `{https://example.org/contracts/order/v1}SubmitOrderResponse`. `response.getValue()` returns the `OrderResultType` object.
 
-**Quan trọng:** `JAXBElement` cung cấp tên phần tử gốc qua QName; `@XmlType` vẫn mô tả kiểu bên trong. Không thêm `@XmlRootElement(name="SubmitOrderResponse")` lên `OrderResultType` chỉ để tránh dùng `JAXBElement` nếu một type dùng cho nhiều element hoặc nếu việc này lệch contract.
+**Important:** `JAXBElement` supplies the root element name via QName; `@XmlType` continues to describe the inner type. Never add `@XmlRootElement(name="SubmitOrderResponse")` to `OrderResultType` just to avoid `JAXBElement` if the type can be shared by multiple elements or if doing so diverges from the contract.
 
-Lớp `javax.xml.namespace.QName` thuộc JDK và vẫn sử dụng package `javax.xml.namespace` ngay cả trong stack JAXB Jakarta.
+The `javax.xml.namespace.QName` class belongs to the JDK and retains the `javax.xml.namespace` package even in a Jakarta JAXB stack.
 
-## 10. Marshal và unmarshal thực tế bằng Jakarta JAXB
+## 10. Practical Marshalling and Unmarshalling with Jakarta JAXB
 
-Để minh họa trực tiếp quá trình chuyển object ↔ XML, giả sử các class và factory từ mục trước đã được sinh đầy đủ, có getter/setter. Ví dụ với Java 17 và Jakarta JAXB:
+To illustrate object ↔ XML conversion directly, assume the classes and factory from the previous section were fully generated with getters and setters. Example with Java 17 and Jakarta JAXB:
 
 ```java
 import java.math.BigInteger;
@@ -540,7 +540,7 @@ import org.example.order.contract.ObjectFactory;
 import org.example.order.contract.OrderResultType;
 import org.example.order.contract.SubmitOrderRequest;
 
-// JAXBContext nhận biết các lớp/factory thuộc hợp đồng.
+// JAXBContext registers the contract classes and factory.
 JAXBContext context = JAXBContext.newInstance(
     SubmitOrderRequest.class,
     OrderResultType.class,
@@ -555,10 +555,10 @@ request.setSource("portal");
 Marshaller marshaller = context.createMarshaller();
 marshaller.setProperty(Marshaller.JAXB_FORMATTED_OUTPUT, true);
 
-// Đã có @XmlRootElement: có thể marshal request trực tiếp.
+// Has @XmlRootElement: can marshal request directly.
 marshaller.marshal(request, System.out);
 
-// Với response named type: bao bằng JAXBElement có QName global element.
+// For response named type: wrap in JAXBElement with global element QName.
 OrderResultType result = new OrderResultType();
 result.setOrderId("ORD-9001");
 result.setAccepted(true);
@@ -569,9 +569,9 @@ JAXBElement<OrderResultType> response =
 marshaller.marshal(response, System.out);
 ```
 
-Đoạn mã đặt trong ngữ cảnh chương trình có xử lý `JAXBException`; lớp Java được sinh từ XSD cần được đưa vào classpath cùng JAXB runtime. Mục đích là minh họa ranh giới giữa **object type** và **element name**, không phải một chương trình standalone đã chứa `main`.
+This snippet assumes a program context handling `JAXBException`, with XSD-generated classes and a JAXB runtime on the classpath. Its purpose is to clarify the boundary between **object type** and **element name**, not to serve as a standalone `main` program.
 
-Unmarshal có thể đọc XML thành object từ root đã khai báo; ví dụ:
+Unmarshalling reads XML into an object from its declared root; example:
 
 ```java
 import java.io.StringReader;
@@ -579,7 +579,7 @@ import jakarta.xml.bind.JAXBElement;
 import jakarta.xml.bind.Unmarshaller;
 import javax.xml.transform.stream.StreamSource;
 
-// Giả sử "xml" chứa đúng SubmitOrderResponse theo XSD.
+// Assume "xml" contains a valid SubmitOrderResponse per XSD.
 Unmarshaller unmarshaller = context.createUnmarshaller();
 
 JAXBElement<OrderResultType> parsed =
@@ -592,13 +592,13 @@ System.out.println(parsed.getName());
 System.out.println(parsed.getValue().getOrderId());
 ```
 
-Overload `unmarshal(Source, Class<T>)` trả về `JAXBElement<T>`, nên ta luôn có thể kiểm tra QName. Nếu dùng `unmarshal(Source)` không khai báo kiểu, kiểu object trả về phụ thuộc mapping root, ví dụ class có `@XmlRootElement` hoặc `JAXBElement` từ `@XmlElementDecl`.
+The `unmarshal(Source, Class<T>)` overload returns `JAXBElement<T>`, allowing you to inspect the QName directly. Using the untyped `unmarshal(Source)` overload returns either an `@XmlRootElement` class or a `JAXBElement` from `@XmlElementDecl`, depending on the root mapping.
 
-Không dùng kết quả unmarshal chỉ để cast sang class Java rồi mặc định QName là đúng. Trong tích hợp SOAP, QName sai có thể khiến endpoint mapping hoặc schema validator từ chối thông điệp trước khi tới code nghiệp vụ.
+Do not merely cast the unmarshalled result to a Java class and assume the QName was right. In SOAP integrations, a wrong QName can cause endpoint mappings or schema validators to reject the message before it ever reaches business logic.
 
-### Bật XSD validation nếu cần bảo đảm contract
+### Enabling XSD Validation to Enforce the Contract
 
-JAXB có thể marshal/unmarshal mà **không tự kiểm tra mọi ràng buộc XSD**. Muốn phát hiện thiếu `requestId`, `quantity=-1` hoặc sai `xs:sequence`, có thể cung cấp `Schema` cho `Marshaller`/`Unmarshaller`:
+JAXB can marshal/unmarshal **without automatically checking all XSD constraints**. To catch missing `requestId`, `quantity=-1`, or bad `xs:sequence` ordering, supply a `Schema` to the `Marshaller`/`Unmarshaller`:
 
 ```java
 import javax.xml.XMLConstants;
@@ -617,13 +617,13 @@ marshaller.setSchema(schema);
 unmarshaller.setSchema(schema);
 ```
 
-Khi xử lý XML không đáng tin, phải đồng thời áp dụng **cấu hình parser an toàn**: hạn chế DTD/external entities, kiểm soát truy cập tới schema ngoài, giới hạn kích thước thông điệp và dùng schema nguồn tin cậy. Code minh họa trên tập trung vào gắn schema; nó không thay thế cấu hình chống XXE, entity expansion và WS-Security.
+When handling untrusted XML, also apply **secure parser settings**: disable or restrict DTDs/external entities, restrict external schema access, bound message size, and load schemas from trusted sources. The snippet above illustrates attaching a schema; it does not replace XXE, entity expansion, and WS-Security protections.
 
-## 11. Dùng trong Spring OXM và Spring Web Services
+## 11. Usage in Spring OXM and Spring Web Services
 
-Spring OXM cung cấp `Jaxb2Marshaller`, một adapter triển khai cả `Marshaller` và `Unmarshaller`. Nó có thể được dùng bởi SOAP server và client.
+Spring OXM provides `Jaxb2Marshaller`, an adapter implementing both `Marshaller` and `Unmarshaller`. It can be shared across SOAP servers and clients.
 
-Ví dụ cấu hình một bean:
+Example bean configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -642,11 +642,11 @@ public class XmlBindingConfiguration {
 }
 ```
 
-`setContextPath` phù hợp khi package chứa cấu trúc JAXB context do XJC sinh (ví dụ `ObjectFactory` hoặc `jaxb.index`). Nếu package không có metadata cần thiết, sử dụng `setClassesToBeBound(...)` và kiểm tra root element declarations tương ứng. Với stack mới, generated JAXB classes và runtime phải thuộc hệ Jakarta tương thích.
+`setContextPath` works when the package contains JAXB context artifacts generated by XJC (such as `ObjectFactory` or `jaxb.index`). If a package lacks those metadata files, use `setClassesToBeBound(...)` and verify root element declarations. On modern stacks, generated JAXB classes and runtime must belong to the compatible Jakarta generation.
 
-### SOAP endpoint nhận request và tạo response
+### SOAP Endpoint Receiving Requests and Returning Responses
 
-Giả sử WSDL 1.1 dùng `SubmitOrderRequest` làm input và `SubmitOrderResponse` làm output; các `wsdl:part` tham chiếu đến đúng **global element** trong XSD:
+Suppose WSDL 1.1 uses `SubmitOrderRequest` as input and `SubmitOrderResponse` as output; each `wsdl:part` references the exact **global element** in the XSD:
 
 ```xml
 <wsdl:message name="SubmitOrderInput"
@@ -662,7 +662,7 @@ Giả sử WSDL 1.1 dùng `SubmitOrderRequest` làm input và `SubmitOrderRespon
 </wsdl:message>
 ```
 
-Trong Spring-WS, `@PayloadRoot` thường định tuyến theo QName của **phần tử gốc trong SOAP Body**, không theo tên class Java hay tên complex type:
+In Spring-WS, `@PayloadRoot` routes based on the QName of the **root element inside the SOAP Body**, not the Java class name or complex type name:
 
 ```java
 import jakarta.xml.bind.JAXBElement;
@@ -693,11 +693,11 @@ public class OrderEndpoint {
 }
 ```
 
-Ví dụ rút gọn chưa có import các lớp contract, xác thực hay service nghiệp vụ. Nó giả định cấu hình JAXB endpoint adapter/`Jaxb2Marshaller` đã hỗ trợ các kiểu đó. Trong triển khai thật, xử lý transaction/idempotency và SOAP Fault cần được thực hiện theo hợp đồng. Ý nghĩa chính là: **request** có root nhờ `@XmlRootElement`; **response** là `JAXBElement<OrderResultType>` mang QName `SubmitOrderResponse`.
+This abbreviated example omits contract class imports, authorization, and business services. It assumes the JAXB endpoint adapter/`Jaxb2Marshaller` configuration supports those types. In production implementations, handle transactions/idempotency and SOAP Faults according to the contract. The key point is: the **request** has a root via `@XmlRootElement`; the **response** is a `JAXBElement<OrderResultType>` carrying the `SubmitOrderResponse` QName.
 
-### SOAP client gửi và nhận object JAXB
+### SOAP Client Sending and Receiving JAXB Objects
 
-Với client Spring-WS, `WebServiceTemplate` có thể dùng cùng marshaller/unmarshaller:
+On a Spring-WS client, `WebServiceTemplate` can use the same marshaller/unmarshaller:
 
 ```java
 import org.springframework.ws.client.core.WebServiceTemplate;
@@ -715,30 +715,30 @@ request.setQuantity(java.math.BigInteger.valueOf(2));
 Object rawResponse = template.marshalSendAndReceive(request);
 ```
 
-Biến `orderMarshaller` là bean `Jaxb2Marshaller` ở trên. Kiểu `rawResponse` phụ thuộc cách JAXB ánh xạ phần tử output và loại unmarshalling được cấu hình; trong ví dụ có global element gắn với named type, kết quả thường là `JAXBElement<OrderResultType>`. Hãy kiểm tra QName và type trước khi ép kiểu.
+Here `orderMarshaller` is the `Jaxb2Marshaller` bean defined above. The runtime type of `rawResponse` depends on how JAXB maps the output element and how unmarshalling is configured; in our example with a global element pointing to a named type, the result is typically `JAXBElement<OrderResultType>`. Verify the QName and type before casting.
 
-Endpoint URI, SOAP version, SOAPAction, chứng chỉ TLS, WS-Security và timeout được cấu hình ở các tầng khác nhau. Các JAXB annotation chỉ mô tả **XML payload**, không tự cấu hình HTTP, SOAP Envelope hay chữ ký số.
+Endpoint URI, SOAP version, `SOAPAction`, TLS certificates, WS-Security, and timeouts are configured at separate layers. JAXB annotations describe only the **XML payload**; they do not configure HTTP, the SOAP Envelope, or digital signatures.
 
-## 12. Khi XML khác kỳ vọng: nhận diện lỗi từ annotation
+## 12. When XML Differs from Expectations: Diagnosing Errors from Annotations
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| `unable to marshal ... missing @XmlRootElement` | Class là named type, chưa có root element wrapper. | Dùng `ObjectFactory`/`JAXBElement` theo global element trong XSD. |
-| `unexpected element (uri:..., local:...)` | QName root thực tế khác mapping hoặc package namespace sai. | So `@XmlRootElement`/`@XmlElementDecl`, `@XmlSchema` với XSD và SOAP Body. |
-| Payload có prefix khác mẫu XML | JAXB được phép chọn prefix khác nhưng cùng namespace. | Kiểm tra QName, tránh so raw XML theo prefix. |
-| Phần tử con không có namespace | Package thiếu/khác `@XmlSchema` hoặc khai báo `@XmlElement(namespace)` sai. | Kiểm tra `elementFormDefault` và tên mở rộng của child. |
-| XSD từ chối sai thứ tự | `propOrder` không trùng `xs:sequence` hoặc object mapping đã sửa tay. | So thứ tự trong XSD và mã sinh; regenerate. |
-| XML thiếu phần tử bắt buộc | Java field null, JAXB không validate đầy đủ. | Kiểm tra `required`, dữ liệu đầu vào và bật XSD validation. |
-| Java primitive không biểu diễn được “vắng mặt” | `minOccurs=0` nhưng binding dùng primitive hoặc mapping chưa phù hợp. | Kiểm tra nullable wrapper type hoặc binding customization. |
-| `xsi:nil` không hợp lệ | Dùng nil với element không nillable. | So `nillable`, `minOccurs` và mapping của `JAXBElement`. |
-| Attribute xuất thành child element | Dùng `@XmlElement` thay cho `@XmlAttribute`. | Kiểm tra định nghĩa `xs:attribute`. |
-| JAXB context báo duplicate property | Field và getter cùng được bind sai cách. | Kiểm tra `@XmlAccessorType` và vị trí annotation. |
-| Client/endpoint chạy nhưng schema đối tác từ chối | Generated JAXB dựa trên schema cũ hoặc runtime không bật validation. | So XSD/WSDL phiên bản phát hành, tái sinh mã và chạy contract tests. |
-| `ClassNotFoundException`/`NoClassDefFoundError` liên quan JAXB | Runtime/API thiếu hoặc trộn `javax.xml.bind` và `jakarta.xml.bind`. | Kiểm tra dependency tree theo phiên bản Java/Spring. |
+| `unable to marshal ... missing @XmlRootElement` | Class is a named type without a root element wrapper. | Use `ObjectFactory`/`JAXBElement` matching the global element in XSD. |
+| `unexpected element (uri:..., local:...)` | Actual root QName differs from mapping, or package namespace is wrong. | Compare `@XmlRootElement`/`@XmlElementDecl` and `@XmlSchema` against XSD and SOAP Body. |
+| Payload has a different prefix than sample XML | JAXB may pick a different prefix while keeping the same namespace. | Check QNames; avoid comparing raw XML by prefix. |
+| Child elements lack a namespace | Package lacks/mismatches `@XmlSchema`, or `@XmlElement(namespace)` is wrong. | Check `elementFormDefault` and child expanded names. |
+| XSD rejects element ordering | `propOrder` differs from `xs:sequence`, or mappings were hand-edited. | Compare XSD sequence and generated code; regenerate. |
+| XML omits a required element | Java field is `null` and JAXB validation is not enabled. | Check `required`, input data, and enable XSD validation. |
+| Java primitive cannot represent "absent" | `minOccurs=0` mapped to primitive or mismatched binding. | Check nullable wrapper types or binding customizations. |
+| Invalid `xsi:nil` | Nil used on a non-nillable element. | Compare `nillable`, `minOccurs`, and `JAXBElement` mapping. |
+| Attribute emitted as child element | `@XmlElement` used instead of `@XmlAttribute`. | Check the `xs:attribute` declaration. |
+| JAXB context reports duplicate property | Both field and getter are bound improperly. | Check `@XmlAccessorType` and annotation placement. |
+| Client/endpoint runs, yet partner schema rejects it | Generated JAXB came from an older schema or runtime lacks validation. | Compare published XSD/WSDL versions, regenerate code, and run contract tests. |
+| JAXB-related `ClassNotFoundException`/`NoClassDefFoundError` | Missing runtime/API or mixed `javax.xml.bind` and `jakarta.xml.bind`. | Inspect dependency tree for your Java/Spring versions. |
 
-### Không nhầm cấu trúc XML với SOAP Fault
+### Do Not Confuse XML Structure with SOAP Faults
 
-`@XmlRootElement` và `@XmlElement` có thể mô tả **payload nghiệp vụ** hoặc một **element trong Fault detail**, nhưng SOAP Fault có cấu trúc protocol riêng. Ví dụ SOAP 1.1:
+`@XmlRootElement` and `@XmlElement` can describe a **business payload** or an **element inside a Fault detail**, yet a SOAP Fault has its own protocol structure. SOAP 1.1 example:
 
 ```xml
 <soap:Body xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
@@ -755,60 +755,60 @@ Endpoint URI, SOAP version, SOAPAction, chứng chỉ TLS, WS-Security và timeo
 </soap:Body>
 ```
 
-Element `ord:ValidationFault` có thể được JAXB ánh xạ theo XSD, nhưng **khai báo một lớp JAXB không làm Spring-WS tự phát sinh Fault detail như contract**. Cần cấu hình xử lý ngoại lệ/interceptor/Fault resolver và kiểm thử bản SOAP Fault thực tế.
+The `ord:ValidationFault` element can be mapped by JAXB from XSD, but **declaring a JAXB class does not make Spring-WS automatically emit contract-compliant Fault details**. You must configure exception handling, interceptors, or Fault resolvers and test real SOAP Fault output.
 
-Tương tự, XSD hợp lệ không chứng minh chữ ký WS-Security, Timestamp hay chứng chỉ đáng tin. Các kiểm soát bảo mật là lớp kiểm tra bổ sung.
+Likewise, valid XSD structure does not prove a valid WS-Security signature, Timestamp, or trusted certificate. Security controls form an additional verification layer.
 
-## 13. Contract-first: sinh lại mã khi XSD thay đổi
+## 13. Contract-First: Regenerating Code When the XSD Changes
 
-Một quy trình đúng cho dịch vụ tích hợp:
+A proper workflow for integration services:
 
 ```mermaid
 flowchart TD
-    A["XSD/WSDL được phê duyệt"] --> B["Sinh JAXB bằng XJC/plugin"]
-    B --> C["Đọc @XmlRootElement, @XmlType, @XmlElement, ObjectFactory"]
-    C --> D["Cấu hình Spring OXM / SOAP endpoint & client"]
+    A["Approved XSD/WSDL"] --> B["Generate JAXB via XJC/plugin"]
+    B --> C["Inspect @XmlRootElement, @XmlType, @XmlElement, ObjectFactory"]
+    C --> D["Configure Spring OXM / SOAP endpoint & client"]
     D --> E["Marshal/unmarshal golden XML messages"]
-    E --> F["Validate XML bằng XSD, kiểm SOAP QName"]
-    F --> G["Kiểm thử SOAP request/response/Fault với đối tác"]
+    E --> F["Validate XML against XSD, verify SOAP QNames"]
+    F --> G["Test SOAP request/response/Fault with partner"]
 ```
 
-Đối với Spring Boot 3.x/Spring-WS 4.x và các stack Jakarta hiện đại, mã sinh JAXB thường dùng `jakarta.xml.bind.annotation.*`. Với hệ cũ, code có thể dùng `javax.xml.bind.annotation.*`. Không trộn hai hệ API và runtime tùy tiện. Riêng các gói XML chuẩn của JDK như `javax.xml.namespace.QName`, `javax.xml.validation.SchemaFactory` vẫn giữ tên `javax.xml`.
+For Spring Boot 3.x / Spring-WS 4.x and modern Jakarta stacks, JAXB-generated code typically uses `jakarta.xml.bind.annotation.*`. Legacy stacks may use `javax.xml.bind.annotation.*`. Do not mix the two API and runtime families arbitrarily. Meanwhile, standard JDK XML packages such as `javax.xml.namespace.QName` and `javax.xml.validation.SchemaFactory` retain `javax.xml` names.
 
-Các thay đổi XSD cần đặc biệt chú ý:
+XSD changes requiring special attention:
 
-- **Đổi `targetNamespace`:** QName root và phần tử con có thể đổi; annotation/package mapping phải sinh lại.
-- **Đổi tên global element:** `@XmlRootElement` hoặc `@XmlElementDecl`/`ObjectFactory` phải phản ánh tên mới.
-- **Đổi named type:** `@XmlType(name=...)` và kiểu Java tương ứng có thể đổi; không giả định giữ nguyên API.
-- **Đảo `xs:sequence`:** ảnh hưởng `propOrder` và thông điệp trên wire.
-- **Thêm field `minOccurs=1`:** client cũ thiếu field có thể không tương thích.
-- **Thêm field `minOccurs=0`:** thường dễ bảo toàn request cũ, nhưng vẫn phải test consumer/client cũ đọc dữ liệu mới.
-- **Đổi `nillable`/enum/pattern:** ảnh hưởng nội dung được chấp nhận, có thể thay đổi Java binding và validation.
+- **Changing `targetNamespace`:** root and child QNames may change; annotations and package mappings must be regenerated.
+- **Renaming a global element:** `@XmlRootElement` or `@XmlElementDecl`/`ObjectFactory` must reflect the new name.
+- **Renaming a named type:** `@XmlType(name=...)` and the corresponding Java type may change; do not assume the Java API stays intact.
+- **Reordering `xs:sequence`:** impacts `propOrder` and wire messages.
+- **Adding a `minOccurs=1` field:** older clients omitting the field can break compatibility.
+- **Adding a `minOccurs=0` field:** usually preserves older requests, yet older consumers/clients reading new responses must still be tested.
+- **Changing `nillable`/enum/pattern:** changes accepted content and may alter Java bindings and validation.
 
-Tuyệt đối không coi thư mục generated sources là chỗ sửa hợp đồng lâu dài. Khi cần đổi package, quy tắc đặt tên hoặc một dạng mapping, hãy dùng **JAXB binding customization** (nếu hợp lệ với generator) hoặc sửa XSD, rồi sinh mã ổn định trong build.
+Never treat the generated-sources folder as a permanent place to edit the contract. When you need to change packages, naming rules, or a mapping form, use a **JAXB binding customization** (if supported by the generator) or update the XSD, then regenerate deterministically in the build.
 
-## 14. Kiểm thử JAXB: đúng QName, đúng thứ tự, đúng schema
+## 14. Testing JAXB: Right QName, Right Order, Right Schema
 
-Một bộ kiểm thử tốt không chỉ gọi `marshal` và kiểm tra không ném exception. Nên kiểm tra chính xác những gì hợp đồng công bố.
+A strong test suite does more than call `marshal` and assert no exception was thrown. Verify the exact guarantees published by the contract.
 
-| Ca | Đầu vào | Điều cần xác nhận |
+| Case | Input | What to Verify |
 |---|---|---|
-| P01 | `SubmitOrderRequest` đủ dữ liệu | Root có QName `{https://example.org/contracts/order/v1}SubmitOrderRequest`. |
-| P02 | `requestId` và `quantity` hợp lệ | Thứ tự child element đúng `xs:sequence` và giá trị serialize đúng. |
-| P03 | `memo=null` | Element tùy chọn vắng mặt theo mapping/XSD. |
-| P04 | `source="portal"` | XML attribute `source`, không biến thành child `<source>`. |
-| P05 | Response dùng `ObjectFactory` | QName root là `SubmitOrderResponse`, type bên trong `OrderResultType`. |
-| P06 | Prefix `ord` đổi thành `x` nhưng URI giữ nguyên | Unmarshal/validation vẫn chấp nhận như cùng QName. |
-| N01 | `quantity=-1` | XSD validation từ chối `xs:positiveInteger`. |
-| N02 | XML thiếu `requestId` | XSD validation từ chối phần tử bắt buộc. |
-| N03 | XML đảo `quantity` trước `requestId` | XSD validation từ chối sai `xs:sequence`. |
-| N04 | Payload dùng namespace `.../order/v2` | Không khớp global element QName của `v1`. |
-| N05 | `memo xsi:nil="true"` với XSD hiện tại | XSD validation từ chối vì `nillable` mặc định false. |
-| N06 | Marshal trực tiếp một `OrderResultType` không root wrapper | JAXB có thể báo thiếu `@XmlRootElement`; dùng `JAXBElement`. |
+| P01 | Complete `SubmitOrderRequest` | Root has QName `{https://example.org/contracts/order/v1}SubmitOrderRequest`. |
+| P02 | Valid `requestId` and `quantity` | Child element order matches `xs:sequence` and values serialize accurately. |
+| P03 | `memo=null` | Optional element is omitted per mapping/XSD. |
+| P04 | `source="portal"` | Emits XML attribute `source`, not child element `<source>`. |
+| P05 | Response using `ObjectFactory` | Root QName is `SubmitOrderResponse`; inner type is `OrderResultType`. |
+| P06 | Prefix `ord` changed to `x` with same URI | Unmarshalling/validation still accepts it as the same QName. |
+| N01 | `quantity=-1` | XSD validation rejects `xs:positiveInteger` violation. |
+| N02 | XML missing `requestId` | XSD validation rejects missing required element. |
+| N03 | XML places `quantity` before `requestId` | XSD validation rejects `xs:sequence` violation. |
+| N04 | Payload uses namespace `.../order/v2` | Does not match `v1` global element QName. |
+| N05 | `memo xsi:nil="true"` with current XSD | XSD validation rejects because `nillable` defaults to `false`. |
+| N06 | Directly marshalling `OrderResultType` without root wrapper | JAXB reports missing `@XmlRootElement`; use `JAXBElement`. |
 
-### Kiểm tra schema độc lập
+### Standalone Schema Verification
 
-Ví dụ Java minh họa một cách bật kiểm tra XSD với Jakarta JAXB:
+Java snippet illustrating one way to enable XSD validation with Jakarta JAXB:
 
 ```java
 import javax.xml.XMLConstants;
@@ -833,24 +833,24 @@ marshaller.setSchema(schema);
 marshaller.marshal(request, System.out);
 ```
 
-Đây là phần lõi của test; trong ứng dụng thật cần import đúng lớp contract, khởi tạo `request` và xử lý ngoại lệ. XSD ở đây là tệp **do dự án kiểm soát**, không lấy schema do bên gửi XML tùy ý chỉ định. Với XML không tin cậy, hãy harden parser và hạn chế truy cập DTD/schema bên ngoài, kể cả khi bật validation.
+This is the core test logic; in a real application, import the contract classes, initialize `request`, and handle exceptions. Here the XSD is a **project-controlled file**, never a schema specified arbitrarily by an XML sender. For untrusted XML, harden the parser and restrict external DTD/schema access even when validation is enabled.
 
-### Kiểm thử ở cấp Spring-WS
+### Testing at the Spring-WS Level
 
-Kết hợp các lớp kiểm tra:
+Combine these testing layers:
 
-1. **JAXB unit test:** so QName và cấu trúc XML marshal/unmarshal.
-2. **XSD validation test:** xác minh dữ liệu hợp lệ/không hợp lệ theo schema, không phụ thuộc việc marshaller có tự kiểm tra hay không.
-3. **Endpoint test:** dùng `MockWebServiceClient` gửi SOAP payload thật, xác nhận `@PayloadRoot` và response/Fault.
-4. **Client test:** dùng `MockWebServiceServer` kiểm XML request gửi qua `WebServiceTemplate` và khả năng unmarshal SOAP response/Fault.
-5. **Transport/security test:** thử HTTP/TLS/WS-Security và chứng chỉ, vì JAXB annotations không bao quát các lớp này.
-6. **Compatibility test:** dùng WSDL/XSD và golden messages công bố cho đối tác; tránh assert prefix XML cụ thể vì prefix có thể đổi mà QName không đổi.
+1. **JAXB unit tests:** verify QNames and marshalled/unmarshalled XML structure.
+2. **XSD validation tests:** verify valid/invalid payloads against the schema independently of whether the marshaller validates automatically.
+3. **Endpoint tests:** use `MockWebServiceClient` to send real SOAP payloads and verify `@PayloadRoot` and responses/Faults.
+4. **Client tests:** use `MockWebServiceServer` to inspect outgoing XML requests from `WebServiceTemplate` and unmarshalling of SOAP responses/Faults.
+5. **Transport/security tests:** test HTTP, TLS, WS-Security, and certificates, since JAXB annotations do not cover those layers.
+6. **Compatibility tests:** test against published WSDLs/XSDs and golden messages; avoid asserting specific XML prefixes since prefixes can vary without changing QNames.
 
-Một cách assert XML hợp lý là dùng XML parser namespace-aware/XPath hoặc công cụ so sánh XML có nhận thức namespace; không nên so chuỗi nguyên vẹn chỉ vì JAXB đã thay `ord` bằng `ns2`.
+A sound way to assert XML is with a namespace-aware XML parser/XPath or namespace-aware XML comparison tool; never fail a raw string assertion simply because JAXB used `ns2` instead of `ord`.
 
-## 15. Bài thực hành đọc annotation và dự đoán XML
+## 15. Hands-On Exercise: Reading Annotations and Predicting XML
 
-Cho lớp:
+Given the class:
 
 ```java
 @XmlAccessorType(XmlAccessType.FIELD)
@@ -868,7 +868,7 @@ public class PaymentType {
 }
 ```
 
-Và factory:
+And factory:
 
 ```java
 @XmlElementDecl(namespace = "urn:example:payment",
@@ -882,28 +882,28 @@ public JAXBElement<PaymentType> createSubmitPayment(
 }
 ```
 
-Giả sử các phần tử con `transactionId` và `amount` cũng được ánh xạ vào namespace `urn:example:payment` bởi cấu hình package-level tương ứng.
+Assume child elements `transactionId` and `amount` are also mapped into the `urn:example:payment` namespace via the corresponding package-level configuration.
 
-**Hãy xác định:**
+**Determine:**
 
-1. `PaymentType` là XML type hay XML root element?
-2. Khi marshal object `PaymentType` trực tiếp, tại sao có thể thiếu QName root?
-3. Khi marshal `createSubmitPayment(payment)`, tên phần tử gốc là gì?
-4. Nếu đảo `amount` lên trước `transactionId` trong `propOrder` trong khi XSD yêu cầu thứ tự ban đầu, nguy cơ gì xảy ra?
-5. `@XmlElement(required=true)` có đủ bảo đảm Java field `amount` không bao giờ null không?
-6. Nếu prefix đổi từ `p` sang `pay` nhưng cùng URI, hai XML có khác QName không?
+1. Is `PaymentType` an XML type or an XML root element?
+2. When marshalling a `PaymentType` object directly, why might the root QName be missing?
+3. When marshalling `createSubmitPayment(payment)`, what is the root element name?
+4. If `amount` is moved before `transactionId` in `propOrder` while the XSD mandates the original order, what risk arises?
+5. Is `@XmlElement(required=true)` enough to guarantee the Java field `amount` can never be null?
+6. If the prefix changes from `p` to `pay` while keeping the same URI, do the two XML documents differ in QName?
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-1. `PaymentType` ánh xạ một **named XML type**; lớp chưa khai báo `@XmlRootElement`.
-2. Cần global element name riêng để marshal như root; `JAXBElement` mang thông tin đó.
-3. QName root là `{urn:example:payment}SubmitPayment`.
-4. XML có thể đảo thứ tự con và bị XSD validator từ chối.
-5. Không. Cần validation/kiểm tra dữ liệu; annotation không bảo đảm mọi ràng buộc runtime.
-6. Không khác QName nếu namespace URI và local name giữ nguyên.
+1. `PaymentType` maps a **named XML type**; the class does not declare `@XmlRootElement`.
+2. A separate global element name is required to marshal as a root; `JAXBElement` supplies that information.
+3. The root QName is `{urn:example:payment}SubmitPayment`.
+4. The XML may emit children out of order and be rejected by the XSD validator.
+5. No. Explicit validation/data checks are needed; the annotation does not enforce all runtime constraints.
+6. No QName difference as long as the namespace URI and local name remain the same.
 
-## 16. Tổng kết
+## 16. Summary
 
-`@XmlRootElement` mô tả **tên phần tử gốc**, `@XmlType` mô tả **XML schema type và thứ tự các property phần tử**, còn `@XmlElement` ánh xạ **field/property thành phần tử con**. Chúng thường được phối hợp với `@XmlSchema` cho namespace, `@XmlAccessorType` cho chiến lược bind field/property, `@XmlAttribute` cho thuộc tính và `JAXBElement`/`ObjectFactory` khi một named type được dùng bởi global element có QName riêng.
+`@XmlRootElement` describes the **root element name**, `@XmlType` describes the **XML schema type and element property order**, and `@XmlElement` maps a **field/property to a child element**. They work alongside `@XmlSchema` for namespaces, `@XmlAccessorType` for field/property binding strategies, `@XmlAttribute` for attributes, and `JAXBElement`/`ObjectFactory` whenever a named type is used by a global element with its own QName.
 
-Trong Spring Web Services theo hướng **contract-first**, hãy đọc XSD trước, sinh JAXB bằng công cụ tương thích, kiểm tra QName/`propOrder` trong mã sinh rồi mới dùng `Jaxb2Marshaller`, `@PayloadRoot` và SOAP client. Các annotation giúp ánh xạ cấu trúc XML nhưng không tự thay thế XSD validation, xử lý SOAP Fault, XML security, WS-Security hay kiểm thử tương thích. Một hệ thống tích hợp ổn định cần cả mapping đúng, contract được công bố rõ ràng và kiểm thử trên SOAP message thực tế.
+In **contract-first** Spring Web Services, read the XSD first, generate JAXB with a compatible toolchain, inspect QNames and `propOrder` in generated code, and only then wire `Jaxb2Marshaller`, `@PayloadRoot`, and SOAP clients. Annotations map XML structure, but they do not replace XSD validation, SOAP Fault handling, XML security, WS-Security, or compatibility testing. A reliable integration system requires accurate mappings, a clearly published contract, and tests against real SOAP messages.

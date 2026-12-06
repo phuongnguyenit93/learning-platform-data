@@ -1,34 +1,34 @@
-# Cấu hình ignoreDifferences bằng JSON pointer hoặc JQ expression
+# Configuring ignoreDifferences with JSON Pointers or JQ Expressions
 
-Một tài nguyên có thể khác Git vì một controller được giao quyền thay đổi một phần cấu hình. Ví dụ HPA điều khiển số replica, webhook thêm một init container hoặc một controller cập nhật checksum. Khi khác biệt đó có chủ đích, Argo CD có thể được cấu hình bỏ qua đúng trường trong phép so sánh.
+A resource may differ from Git because another controller is authorized to modify part of its configuration. For example, HPA controls replica count, a webhook injects an init container, or a controller updates a checksum. When that difference is intentional, Argo CD can be configured to ignore the exact field during comparison.
 
-`ignoreDifferences` cần thể hiện ranh giới quản lý đã hiểu rõ. Nó không sửa lỗi manifest, không cấp quyền cho controller khác và không tự ngăn mọi lần sync ghi lại trường đang bị bỏ qua.
+`ignoreDifferences` should reflect a well-understood management boundary. It does not fix invalid manifests, grant permissions to other controllers, or by itself prevent future syncs from overwriting the ignored field.
 
-Bài học hướng dẫn chọn resource, viết JSON Pointer/JQ chính xác và kiểm chứng rule bằng cả thay đổi được phép lẫn thay đổi vẫn phải bị phát hiện.
+This lesson walks through selecting resources, writing accurate JSON Pointers / JQ expressions, and verifying rules against both permitted changes and changes that must still be detected.
 
-## 1. Hiểu rule tác động vào đâu
+## 1. Understanding Where the Rule Takes Effect
 
-Có thể hình dung phép so sánh:
+The comparison can be visualized as:
 
 ~~~mermaid
 flowchart LR
-    A["Desired manifests"] --> C["Chuẩn hóa theo cấu hình diff"]
+    A["Desired manifests"] --> C["Normalize per diff configuration"]
     B["Live resource"] --> C
-    C --> D["So sánh phần còn lại"]
-    D --> E["Sync status và diff"]
-    A --> F["Sync theo policy và sync options"]
+    C --> D["Compare remainder"]
+    D --> E["Sync status and diff"]
+    A --> F["Sync per policy and sync options"]
     B --> F
 ~~~
 
-Khi bỏ qua một đường dẫn, Argo CD loại khác biệt đó khỏi cách tính diff theo cấu hình. Nó không xóa trường tương ứng khỏi live resource chỉ vì rule chứa đường dẫn đó.
+When ignoring a path, Argo CD excludes that difference from diff calculation per the configuration. It does not delete the corresponding field from the live resource just because the rule lists that path.
 
-Ví dụ Git có `replicas: 2`, HPA đã đưa live thành `5`. Nếu chỉ khác replicas và rule phù hợp, phép so sánh có thể không coi khác biệt đó là drift. Nếu image thay đổi ngoài ý định, image vẫn phải được so sánh.
+For example, Git specifies `replicas: 2`, and HPA scaled live to `5`. If only replicas differ and an appropriate rule applies, comparison may not treat that difference as drift. If the image changes unintentionally, the image must still be compared.
 
-Argo CD cho phép chọn đường dẫn bằng `jsonPointers`, `jqPathExpressions` hoặc dựa trên field manager. Bài tập trung vào hai cách chọn đường dẫn; xem [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
+Argo CD lets you select paths via `jsonPointers`, `jqPathExpressions`, or by field manager. This lesson focuses on the two path-selection approaches; see [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
 
-## 2. Chọn đúng resource trước khi chọn field
+## 2. Select the Right Resource Before Selecting the Field
 
-Một rule cấp Application:
+An Application-level rule:
 
 ~~~yaml
 spec:
@@ -41,26 +41,26 @@ spec:
         - /spec/replicas
 ~~~
 
-Bốn trường đầu xác định phạm vi:
+The first four fields define scope:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `group` | API group, không gồm version |
-| `kind` | Loại tài nguyên |
-| `name` | Tên resource cụ thể nếu cần thu hẹp |
-| `namespace` | Namespace của resource nếu cần thu hẹp |
+| `group` | API group, without version |
+| `kind` | Resource kind |
+| `name` | Specific resource name when narrowing scope |
+| `namespace` | Resource namespace when narrowing scope |
 
-Với Deployment `apps/v1`, dùng `group: apps`, không dùng `group: apps/v1`. Với core API như ConfigMap, có thể ghi `group: ""`.
+For an `apps/v1` Deployment, use `group: apps`, not `group: apps/v1`. For core APIs like ConfigMap, specify `group: ""`.
 
-`namespace` trong rule là namespace của workload, không phải namespace chứa Application. Một Application ở `argocd` quản lý Deployment trong `orders-dev` thì rule cần khớp `orders-dev`.
+`namespace` in the rule is the workload's namespace, not the namespace holding the Application. If an Application in `argocd` manages a Deployment in `orders-dev`, the rule must match `orders-dev`.
 
-Nếu bỏ name và namespace, rule có thể tác động nhiều resource cùng group/kind của Application. Điều này cần có chủ đích. Không bắt đầu bằng `group: '*'`, `kind: '*'` chỉ để chắc rằng rule được áp dụng.
+If you omit `name` and `namespace`, the rule can apply to multiple resources of the same group/kind in the Application. That should be intentional. Do not start with `group: '*'`, `kind: '*'` just to be sure the rule takes effect.
 
-Đọc identity từ manifests đã render và live state. Nếu Kustomize thêm prefix hoặc Helm sinh tên từ release, tên trong file nguồn chưa chắc là tên resource cuối cùng.
+Read the identity from rendered manifests and live state. If Kustomize adds a prefix or Helm derives names from the release name, the name in the source file may not be the final resource name.
 
-## 3. JSON Pointer phù hợp với đường dẫn cấu trúc cố định
+## 3. JSON Pointer Suits Fixed Structural Paths
 
-JSON Pointer đi từ gốc object bằng các phần ngăn bởi `/`:
+A JSON Pointer traverses from the root of the object using `/`-separated tokens:
 
 ~~~text
 /spec/replicas
@@ -68,9 +68,9 @@ JSON Pointer đi từ gốc object bằng các phần ngăn bởi `/`:
 /data/RUNTIME_CHECKSUM
 ~~~
 
-Đây không phải JSONPath của kubectl và không phải một JSON Patch chứa `op`, `path`, `value`. Trong `jsonPointers`, bạn chỉ khai báo chuỗi đường dẫn.
+This is not kubectl JSONPath, and it is not a JSON Patch containing `op`, `path`, `value`. In `jsonPointers`, you only declare path strings.
 
-Ví dụ bỏ qua một khóa ConfigMap:
+Example ignoring a ConfigMap key:
 
 ~~~yaml
 spec:
@@ -83,15 +83,15 @@ spec:
         - /data/RUNTIME_CHECKSUM
 ~~~
 
-Rule này không bỏ qua toàn bộ `data`. Những khóa khác, chẳng hạn `BUSINESS_MESSAGE`, vẫn được so sánh.
+This rule does not ignore all of `data`. Other keys, such as `BUSINESS_MESSAGE`, are still compared.
 
-JSON Pointer có thể dùng chỉ số array, ví dụ `/spec/template/spec/containers/0/image`. Nhưng chỉ số là vị trí, không phải tên container. Nếu thứ tự container thay đổi, rule có thể tác động sai đối tượng. Với list có danh tính theo nội dung, nên xem JQ.
+JSON Pointer can use array indices, e.g., `/spec/template/spec/containers/0/image`. However, an index is positional, not a container name. If container order changes, the rule can affect the wrong object. For lists whose elements have content-based identity, consider JQ.
 
-Cú pháp tiêu chuẩn được định nghĩa trong [RFC 6901 — JSON Pointer](https://datatracker.ietf.org/doc/html/rfc6901).
+The standard syntax is defined in [RFC 6901 — JSON Pointer](https://datatracker.ietf.org/doc/html/rfc6901).
 
-## 4. Escape dấu / và ~ trong tên khóa
+## 4. Escaping `/` and `~` in Key Names
 
-Một annotation có tên:
+An annotation named:
 
 ~~~yaml
 metadata:
@@ -99,31 +99,31 @@ metadata:
     platform.example.com/runtime-id: "instance-42"
 ~~~
 
-Đường dẫn đúng:
+Correct path:
 
 ~~~yaml
 jsonPointers:
   - /metadata/annotations/platform.example.com~1runtime-id
 ~~~
 
-Phần `platform.example.com/runtime-id` là một tên khóa. Dấu `/` bên trong khóa phải viết thành `~1` để không bị hiểu là bước xuống một object con.
+`platform.example.com/runtime-id` is a single key name. The `/` inside the key must be written as `~1` so it is not interpreted as stepping into a child object.
 
-Quy tắc:
+Rules:
 
-| Ký tự trong tên khóa | Biểu diễn trong token JSON Pointer |
+| Character in Key Name | Representation in JSON Pointer Token |
 | --- | --- |
 | `/` | `~1` |
 | `~` | `~0` |
 
-Ví dụ khóa `a~b/c` trở thành token `a~0b~1c`.
+For example, the key `a~b/c` becomes token `a~0b~1c`.
 
-Không thay toàn bộ dấu `/` của đường dẫn bằng `~1`. Những dấu `/` dùng để phân chia object vẫn giữ nguyên; chỉ escape ký tự nằm bên trong một tên khóa.
+Do not replace every `/` in the path with `~1`. The `/` delimiters separating object levels stay as-is; escape only characters inside a single key name.
 
-Đường dẫn sai có thể không khớp trường mong muốn. Trước khi mở rộng phạm vi ignore, hãy kiểm tra escape và tên resource.
+A malformed path may fail to match the intended field. Before widening ignore scope, verify escaping and resource names.
 
-## 5. JQ chọn phần tử list theo nội dung
+## 5. JQ Selects List Elements by Content
 
-Giả sử webhook thêm init container `platform-bootstrap`. Rule có thể chọn theo tên:
+Suppose a webhook injects init container `platform-bootstrap`. A rule can select by name:
 
 ~~~yaml
 spec:
@@ -138,11 +138,11 @@ spec:
           | select(.name == "platform-bootstrap")
 ~~~
 
-Biểu thức đi qua các init container và chọn phần tử có tên chính xác. `[]?` giúp xử lý trường hợp list không có theo cú pháp optional iteration.
+The expression iterates through init containers and selects the element with the exact name. `[]?` handles cases where the list is absent using optional iteration syntax.
 
-Rule trên chọn **toàn bộ object init container**. Mọi khác biệt trong phần tử đó, gồm image, command, env và securityContext, có thể nằm trong phạm vi bị bỏ qua. Chỉ dùng khi đó đúng là đơn vị cấu hình controller khác được giao quản lý.
+The rule above selects **the entire init container object**. Any differences inside that element—including `image`, `command`, `env`, and `securityContext`—can fall under the ignored scope. Use this only when that entire element is the unit delegated to the other controller.
 
-Nếu chỉ image của một init container đã tồn tại ở cả hai phía được giao cho controller khác, có thể thu hẹp:
+If only the image of an init container that already exists on both sides is owned by another controller, you can narrow it:
 
 ~~~yaml
 jqPathExpressions:
@@ -152,13 +152,13 @@ jqPathExpressions:
     | .image
 ~~~
 
-Hai rule không tương đương. Bỏ qua một field không nhất thiết che được sự xuất hiện của cả object mới chỉ có ở live.
+The two rules are not equivalent. Ignoring a single field may not mask the appearance of an entire new object present only in live.
 
-Không dùng `.spec.template.spec.initContainers` nếu mục tiêu chỉ là một init container. Rule đó bỏ qua cả list, bao gồm những phần tử do đội ứng dụng quản lý.
+Do not use `.spec.template.spec.initContainers` if the goal is only one init container. That rule ignores the entire list, including elements managed by the application team.
 
-## 6. Chọn env hoặc webhook theo danh tính
+## 6. Selecting Env Vars or Webhooks by Identity
 
-Ví dụ bỏ qua một biến môi trường được inject vào đúng container `api`:
+Example ignoring an environment variable injected into the `api` container specifically:
 
 ~~~yaml
 jqPathExpressions:
@@ -169,9 +169,9 @@ jqPathExpressions:
     | select(.name == "PLATFORM_INSTANCE_ID")
 ~~~
 
-Biểu thức chọn toàn bộ phần tử env có tên đó, không bỏ qua các biến còn lại hoặc các container khác.
+The expression selects the whole env entry with that name, without ignoring remaining variables or other containers.
 
-Nếu webhook thay đổi `caBundle` trong một webhook configuration, có thể chọn phần tử theo tên rồi chọn field:
+If a webhook controller updates `caBundle` in a webhook configuration, you can select the element by name and then its field:
 
 ~~~yaml
 spec:
@@ -186,36 +186,36 @@ spec:
           | .clientConfig.caBundle
 ~~~
 
-Đối tượng này cluster-scoped nên ví dụ không đặt namespace. Rule chọn một webhook và một field, thay vì toàn bộ danh sách webhooks.
+This object is cluster-scoped, so the example omits `namespace`. The rule targets one webhook and one field rather than the entire `webhooks` list.
 
-JQ trong `jqPathExpressions` cần là biểu thức chọn vị trí cần bỏ qua. Không coi nó như chương trình tùy ý để tạo một bản manifest mới. Các khái niệm iteration, pipe và `select` có trong [jq manual](https://jqlang.org/manual/).
+JQ in `jqPathExpressions` must be an expression selecting locations to ignore. Do not treat it as an arbitrary program to synthesize a new manifest. Concepts of iteration, pipes, and `select` are covered in the [jq manual](https://jqlang.org/manual/).
 
-Môi trường Argo CD đánh giá biểu thức qua implementation của nó. Thử cú pháp bằng jq local giúp xem phần tử được chọn, nhưng kiểm chứng cuối cùng vẫn là diff do phiên bản Argo CD thực tế tạo.
+Argo CD evaluates expressions through its own implementation. Testing syntax locally with `jq` helps verify which element gets selected, but final verification is the diff produced by the actual Argo CD version.
 
-## 7. Kiểm tra JQ bằng file biểu thức
+## 7. Testing JQ Using an Expression File
 
-Để tránh nhầm escape giữa YAML, shell và JQ, tạo file `ignore-preview.jq`:
+To avoid escaping mistakes across YAML, shell, and JQ, create a file `ignore-preview.jq`:
 
 ~~~jq
 .spec.template.spec.initContainers[]?
 | select(.name == "platform-bootstrap")
 ~~~
 
-Với Deployment lab hiện có:
+With an existing lab Deployment:
 
 ~~~powershell
 kubectl -n orders-dev get deployment orders-api -o json | jq -f ./ignore-preview.jq
 ~~~
 
-Lệnh chỉ in phần tử được chọn. Nó không cập nhật Deployment và chưa kích hoạt rule trong Argo CD.
+This command only prints the selected element. It does not update the Deployment and does not activate the rule in Argo CD.
 
-Cần kiểm tra ít nhất ba tình huống:
+Test at least three scenarios:
 
-1. List có phần tử đúng tên: chỉ phần tử đó được chọn.
-2. List đổi thứ tự: vẫn chọn đúng tên.
-3. List không có phần tử đó: không chọn nhầm phần tử khác.
+1. List has the element with the matching name: only that element is selected.
+2. List order changes: the right name is still selected.
+3. List lacks that element: no other element is selected by mistake.
 
-Có thể tạo một fixture JSON local thay vì đọc workload thật:
+You can create a local JSON fixture instead of reading a live workload:
 
 ~~~json
 {
@@ -238,17 +238,17 @@ Có thể tạo một fixture JSON local thay vì đọc workload thật:
 }
 ~~~
 
-Lưu thành `deployment-fixture.json` rồi chạy:
+Save it as `deployment-fixture.json` and run:
 
 ~~~powershell
 jq -f ./ignore-preview.jq ./deployment-fixture.json
 ~~~
 
-Đây là fixture cho bộ lọc, không phải Deployment đầy đủ để apply. Đổi thứ tự hai phần tử và xác nhận kết quả chọn vẫn đúng. Sau đó so sánh với một JSON Pointer dùng index để thấy khác biệt.
+This is a fixture for filter testing, not a full Deployment to apply. Swap the order of the two elements and confirm selection still works. Then compare it with an index-based JSON Pointer to see the difference.
 
-## 8. ignoreDifferences mặc định chỉ điều khiển diff
+## 8. ignoreDifferences Only Controls Diff by Default
 
-Đây là ranh giới quan trọng:
+This is a critical boundary:
 
 ~~~yaml
 spec:
@@ -261,11 +261,11 @@ spec:
         - /spec/replicas
 ~~~
 
-Rule có thể làm thay đổi trạng thái so sánh. Nhưng trong sync mặc định, desired state vẫn được áp dụng theo cơ chế sync hiện có. Trường bị ignore trong diff có thể vẫn bị ghi lại khi resource được sync vì một lý do khác.
+The rule can change the comparison status. Yet during a default sync, desired state is still applied according to the active sync mechanism. A field ignored in the diff may still be overwritten when the resource is synced for another reason.
 
-Ví dụ replicas live là `5` do HPA. Bạn đổi image trong Git và sync. Chỉ có rule diff chưa đủ để kết luận replicas sẽ luôn được giữ `5` trong mọi apply mode.
+For example, live replicas are `5` due to HPA. You change the image in Git and sync. A diff rule alone is not enough to conclude replicas will always stay `5` across all apply modes.
 
-Nếu cần Argo CD xét rule ở bước sync, khai báo:
+If Argo CD needs to honor the rule during the sync step, declare:
 
 ~~~yaml
 spec:
@@ -282,32 +282,32 @@ spec:
       - RespectIgnoreDifferences=true
 ~~~
 
-Tùy chọn thực hiện việc chuẩn bị desired state theo rule trước khi apply. Nó có hiệu lực khi live resource đã tồn tại; lần tạo mới chưa có live thì desired được apply như khai báo. Xem [Respect ignore differences configs](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
+This option prepares desired state using the rule prior to apply. It applies when the live resource already exists; on initial creation with no live object, desired is applied as declared. See [Respect ignore differences configs](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
 
-Tùy chọn không tự cấp ownership Kubernetes cho HPA, operator hoặc người dùng khác. Cần thiết kế cả nguồn manifests và phân công field. Với HPA, cũng cần xem có nên bỏ replicas khỏi nguồn cấu hình hay không.
+This option does not grant Kubernetes ownership to HPA, operators, or other users. Design both the manifest sources and field assignments. For HPA, also evaluate whether `replicas` should be omitted from the configuration source altogether.
 
-## 9. Các cơ chế khác có tên gần giống
+## 9. Other Mechanisms with Similar-Sounding Names
 
-| Cơ chế | Vấn đề chính được giải quyết |
+| Mechanism | Primary Problem Addressed |
 | --- | --- |
-| `ignoreDifferences` | Bỏ một số khác biệt khỏi phép so sánh |
-| `RespectIgnoreDifferences=true` | Xét cấu hình ignore trong bước sync theo điều kiện hỗ trợ |
-| `ignoreResourceUpdates` | Giảm update kích hoạt reconcile theo cấu hình |
-| `managedFieldsManagers` | Chọn các field theo manager trong managedFields |
-| Bỏ qua/exclude một loại resource | Thay đổi phạm vi theo dõi hoặc quản lý resource theo cấu hình |
-| Bỏ một field khỏi Git | Thay đổi cấu hình desired mà nguồn chịu trách nhiệm |
+| `ignoreDifferences` | Excludes certain differences from comparison |
+| `RespectIgnoreDifferences=true` | Applies ignore configuration during sync under supported conditions |
+| `ignoreResourceUpdates` | Reduces updates that trigger reconciliation per configuration |
+| `managedFieldsManagers` | Selects fields by manager in `managedFields` |
+| Excluding/ignoring a resource type | Changes resource tracking or management scope per configuration |
+| Removing a field from Git | Changes the desired configuration the source is responsible for |
 
-Không dùng rule diff thay cho mọi cơ chế trên. Một field không tạo diff không có nghĩa không còn sự kiện reconcile hoặc không thể ảnh hưởng health.
+Do not use diff rules in place of all the mechanisms above. A field that produces no diff does not mean reconciliation events stop or that it cannot affect health.
 
-Argo CD có cấu hình liên hệ một số ignoreDifferences hệ thống với việc bỏ qua resource update; cần đọc cấu hình của cài đặt thay vì giả định chúng hoàn toàn độc lập hoặc luôn đồng nhất. Xem [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/).
+Argo CD has configuration linking certain system-level `ignoreDifferences` with ignoring resource updates; read the installation's actual configuration rather than assuming they are completely independent or always identical. See [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/).
 
-Bài không sử dụng manager wildcard như một cách rút gọn mọi path. Một manager có thể sở hữu nhiều field hơn bạn muốn bỏ qua; cần đọc managedFields thực tế nếu chọn cách đó.
+This lesson does not use manager wildcards as a shortcut for all paths. One manager may own more fields than you intend to ignore; inspect actual `managedFields` if choosing that approach.
 
-## 10. Chọn cấp Application trước khi mở rộng hệ thống
+## 10. Prefer Application Scope Before Expanding System-Wide
 
-Rule trong `spec.ignoreDifferences` giới hạn ở tài nguyên của Application. Đây thường là phạm vi dễ thử nghiệm và review khi nguyên nhân chỉ liên quan một ứng dụng.
+Rules in `spec.ignoreDifferences` are limited to the Application's resources. This is usually the easiest scope to test and review when the cause pertains to a single application.
 
-Rule hệ thống nằm trong `argocd-cm` có thể ảnh hưởng mọi Application phù hợp group/kind. Ví dụ:
+System-wide rules live in `argocd-cm` and can affect every Application matching the group/kind. Example:
 
 ~~~yaml
 apiVersion: v1
@@ -321,42 +321,42 @@ data:
       - '.webhooks[]? | select(.name == "inject.platform.example.com") | .clientConfig.caBundle'
 ~~~
 
-Đây là đoạn minh họa cấu hình cần được hợp nhất với ConfigMap hiện có, không phải file thay thế toàn bộ dữ liệu cài đặt.
+This snippet illustrates configuration to merge into the existing ConfigMap, not a file replacing the entire installation settings.
 
-Dù biểu thức chọn một tên webhook, phạm vi cấu hình vẫn là hệ thống cho kind đó. Chỉ chuyển rule lên đây khi nguyên nhân chung, chủ sở hữu và kiểm tra hồi quy đã rõ.
+Even though the expression selects one webhook name, the configuration scope remains system-wide for that kind. Promote a rule here only when the common cause, owner, and regression checks are clear.
 
-Kiểm tra các rule ở nhiều cấp khi điều tra: một rule Application đã xóa nhưng rule hệ thống còn tồn tại có thể tiếp tục làm một khác biệt không xuất hiện.
+Inspect rules at multiple levels when investigating: an Application rule may have been removed while a system rule still exists and keeps hiding a difference.
 
-Một số phiên bản còn hỗ trợ cấu hình ignore bằng annotation resource với phạm vi cú pháp riêng. Không chuyển nguyên JQ expression vào một cơ chế chỉ hỗ trợ JSON Pointer; đối chiếu schema và tài liệu đúng phiên bản trước khi dùng.
+Some versions also support resource-level ignore configuration via annotations with their own syntax scope. Do not copy a JQ expression verbatim into a mechanism that only supports JSON Pointers; check schema and documentation for your exact version before use.
 
-## 11. Giữ biểu thức đủ hẹp và đủ nhanh
+## 11. Keep Expressions Narrow and Fast
 
-Một rule cần trả lời:
+A rule should answer:
 
-- Ai chịu trách nhiệm field này?
-- Vì sao desired và live khác nhau?
-- Chọn chính xác resource và phần tử nào?
-- Rule có che image, quyền, endpoint hoặc dữ liệu cần kiểm soát không?
-- Bằng chứng nào cho thấy các field khác vẫn được phát hiện?
+- Who is responsible for this field?
+- Why do desired and live differ?
+- Exactly which resource and element are selected?
+- Does the rule mask images, permissions, endpoints, or data requiring control?
+- What evidence shows other fields are still detected?
 
-Ví dụ không phù hợp cho một khác biệt replicas đơn lẻ:
+Unsuitable example for a single `replicas` difference:
 
 ~~~yaml
 jsonPointers:
   - /spec
 ~~~
 
-Rule đó bỏ qua cả cấu hình chức năng của resource, vượt xa mục đích ban đầu.
+That rule ignores the entire functional configuration of the resource, going far beyond the original intent.
 
-Tương tự, `.spec.template.spec.containers[]?` chọn mọi container. Chỉ cần một `select` thiếu hoặc chọn nhầm tên cũng có thể mở rộng phạm vi.
+Similarly, `.spec.template.spec.containers[]?` selects every container. Even a missing `select` or wrong name can widen the scope.
 
-Argo CD giới hạn thời gian đánh giá JQ; tài liệu hiện tại nêu mặc định một giây và cấu hình `ignore.normalizer.jq.timeout` trong `argocd-cmd-params-cm`. Trước khi tăng timeout, thu hẹp resource và biểu thức, tránh duyệt đệ quy không cần thiết. Tham khảo [JQ expression timeout](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/#jq-path-expression-timeout).
+Argo CD bounds JQ evaluation time; current documentation notes a default of one second and the `ignore.normalizer.jq.timeout` setting in `argocd-cmd-params-cm`. Before increasing the timeout, narrow the resource and expression and avoid unnecessary recursive traversal. Refer to [JQ expression timeout](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/#jq-path-expression-timeout).
 
-Tăng timeout là lựa chọn vận hành có ảnh hưởng tài nguyên xử lý, không phải bước bắt buộc cho các biểu thức đơn giản trong bài.
+Increasing the timeout is an operational choice affecting processing resources, not a required step for simple expressions in this lesson.
 
-## 12. Bài thực hành JSON Pointer bằng ConfigMap
+## 12. Lab: JSON Pointer Using a ConfigMap
 
-Repository lab có:
+Lab repository contains:
 
 ~~~text
 runtime-config/
@@ -404,17 +404,17 @@ spec:
         - /data/RUNTIME_CHECKSUM
 ~~~
 
-Thay URL, chuẩn bị project cho phép nguồn/đích/ConfigMap và namespace lab. Manifest chưa bật auto-sync; cũng chưa bật RespectIgnoreDifferences để tách phép so sánh khỏi hành vi sync.
+Replace the URL, prepare the project allowing the source/destination/ConfigMap, and create the lab namespace. The manifest omits auto-sync and also omits `RespectIgnoreDifferences` to separate comparison from sync behavior.
 
-Tạo và sync baseline trong lab, rồi sửa live:
+Create and sync the baseline in the lab, then edit live:
 
 ~~~powershell
 kubectl -n ignore-lab edit configmap ignore-demo
 ~~~
 
-Đổi riêng `RUNTIME_CHECKSUM` thành `runtime-99`. Thao tác thủ công này mô phỏng field do controller khác quản lý; bài không triển khai một checksum controller thật.
+Change only `RUNTIME_CHECKSUM` to `runtime-99`. This manual edit simulates a field managed by another controller; the lab does not deploy an actual checksum controller.
 
-Kiểm tra:
+Inspect:
 
 ~~~powershell
 argocd app get ignore-lab --refresh
@@ -422,23 +422,23 @@ argocd app diff ignore-lab
 kubectl -n ignore-lab get configmap ignore-demo -o yaml
 ~~~
 
-Nếu chỉ có khác biệt checksum và rule khớp, khác biệt đó không nên làm resource OutOfSync. Giá trị live vẫn là `runtime-99`; rule không xóa hoặc đưa nó vào Git.
+If only the checksum differs and the rule matches, that difference should not mark the resource `OutOfSync`. The live value remains `runtime-99`; the rule neither deletes it nor puts it into Git.
 
-Tiếp tục đổi live `BUSINESS_MESSAGE` thành `unexpected-live`. Refresh và xem diff: thay đổi nghiệp vụ vẫn phải được phát hiện. Nếu không, điều tra rule rộng hơn hoặc cấu hình hệ thống trước khi kết luận bài đạt.
+Next, edit live `BUSINESS_MESSAGE` to `unexpected-live`. Refresh and check the diff: the business change must still be detected. If not, investigate broader rules or system settings before marking the lab complete.
 
-## 13. Kiểm chứng khác biệt giữa diff và sync
+## 13. Verifying the Difference Between Diff and Sync
 
-Sau khi đã hiểu phép so sánh:
+Once comparison behavior is clear:
 
-1. Giữ checksum live là `runtime-99`.
-2. Trong Git, đổi `BUSINESS_MESSAGE` thành `from-git-v2`.
-3. Refresh và xem diff để xác nhận chỉ thay đổi nghiệp vụ được thể hiện.
-4. Thực hiện sync đã được xác nhận trong lab.
-5. Đọc lại cả hai trường data và ghi kết quả.
+1. Keep live checksum at `runtime-99`.
+2. In Git, change `BUSINESS_MESSAGE` to `from-git-v2`.
+3. Refresh and view the diff to confirm only the business change appears.
+4. Perform the approved lab sync.
+5. Read both data fields back and record the outcome.
 
-Không có RespectIgnoreDifferences, checksum có thể được apply lại từ desired trong một lần sync. Quan sát hành vi theo phiên bản và apply mode thực tế; không suy ra từ việc field bị ẩn ở diff rằng nó chắc chắn được bảo toàn.
+Without `RespectIgnoreDifferences`, the checksum may be re-applied from desired during a sync. Observe actual behavior per your version and apply mode; do not deduce from a field being hidden in the diff that it is guaranteed to be preserved.
 
-Tiếp theo thêm vào nguồn quản lý Application:
+Next, add to the authoritative Application source:
 
 ~~~yaml
 syncPolicy:
@@ -446,55 +446,55 @@ syncPolicy:
     - RespectIgnoreDifferences=true
 ~~~
 
-Sửa lại checksum live nếu cần, tạo một thay đổi nghiệp vụ mới trong Git và sync lần nữa. Kiểm tra checksum hiện có được giữ theo rule trong khi BUSINESS_MESSAGE được cập nhật.
+Restore the live checksum if needed, make a new business change in Git, and sync again. Verify the existing checksum is preserved per the rule while `BUSINESS_MESSAGE` is updated.
 
-Đây là resource đã tồn tại. Với lần tạo đầu tiên, không có live field để bảo toàn; giá trị `init-0` trong manifest vẫn có thể được tạo.
+This applies to an existing resource. On initial creation, there is no live field to preserve; the `init-0` value in the manifest can still be created.
 
-Không bật auto-sync chỉ để chứng minh tùy chọn hoạt động. Kiểm tra từng thao tác giúp phân biệt nguyên nhân của kết quả.
+Do not turn on auto-sync just to prove the option works. Testing each operation individually helps isolate the cause of each result.
 
-## 14. Bài thực hành JQ và kiểm tra phạm vi
+## 14. Lab: JQ and Scope Verification
 
-Dùng fixture hoặc Deployment lab có hai init container:
+Use a fixture or lab Deployment with two init containers:
 
-- `platform-bootstrap` là phần được giao controller nền tảng quản lý.
-- `app-migration` do đội ứng dụng quản lý.
+- `platform-bootstrap` is delegated to a platform controller.
+- `app-migration` is managed by the application team.
 
-Thực hiện:
+Perform:
 
-1. Viết JQ chọn chính xác `platform-bootstrap` và preview bằng file filter.
-2. Đổi thứ tự initContainers, xác nhận vẫn chọn đúng phần tử.
-3. Thử tên không tồn tại, xác nhận không chọn nhầm.
-4. Nếu tạo rule trong Application, dùng name/namespace cụ thể.
-5. Đổi một field của phần tử được ignore trong live lab, kiểm tra diff.
-6. Đổi một field tương ứng của `app-migration`, xác nhận diff vẫn phát hiện.
-7. Thu hẹp xuống `.image` nếu quyền quản lý chỉ bao gồm image và cấu trúc hai phía phù hợp.
+1. Write JQ selecting `platform-bootstrap` accurately and preview with the filter file.
+2. Reorder `initContainers` and confirm the right element is still selected.
+3. Try a nonexistent name and confirm nothing is selected by mistake.
+4. If creating the rule in the Application, specify exact `name`/`namespace`.
+5. Change a field on the ignored element in the live lab and check the diff.
+6. Change a corresponding field on `app-migration` and confirm the diff still detects it.
+7. Narrow down to `.image` if management authority covers only the image and both sides match in structure.
 
-Không cần apply fixture JSON thiếu cấu trúc Kubernetes. Nếu dùng workload thật, phải chuẩn bị manifest đầy đủ, image phù hợp và phạm vi môi trường thực hành riêng.
+Do not apply an incomplete JSON fixture lacking full Kubernetes structure. If using a real workload, prepare complete manifests, valid images, and a dedicated lab environment scope.
 
-Kiểm tra âm tính ở bước 6 quan trọng như việc “không còn diff” ở bước 5. Nó chứng minh rule chưa che mất phần đội ứng dụng cần kiểm soát.
+The negative check in step 6 is just as important as "no diff" in step 5. It proves the rule did not mask parts the application team still needs to control.
 
-## 15. Điều tra rule không hoạt động như dự kiến
+## 15. Troubleshooting Rules That Do Not Behave as Expected
 
-| Quan sát | Điều cần kiểm tra |
+| Observation | What to Check |
 | --- | --- |
-| Field vẫn xuất hiện trong diff | Rule có khớp group, kind, name và namespace đã render không? |
-| Annotation có dấu / vẫn khác | Đã dùng `~1` trong đúng token JSON Pointer chưa? |
-| JQ không chọn gì | Tên phần tử, đường dẫn và cấu trúc live/desired có đúng không? |
-| Rule chọn nhầm container sau đổi thứ tự | Có đang dùng index cố định thay vì select theo name không? |
-| Cả list biến mất khỏi diff | Expression có chọn list hoặc mọi phần tử quá rộng không? |
-| Field không tạo diff nhưng vẫn đổi sau sync | Có RespectIgnoreDifferences và live resource tồn tại không? |
-| Xóa rule Application mà vẫn không có diff | Có rule hệ thống, annotation hoặc chuẩn hóa khác không? |
-| JQ báo timeout | Có selector rộng hoặc biểu thức tốn chi phí không? |
-| Application Synced nhưng health lỗi | Diff và health là hai câu hỏi khác nhau |
-| Hard refresh không khôi phục drift đã ignore | Refresh vẫn áp dụng cấu hình diff hiện tại |
+| Field still appears in diff | Does the rule match the rendered group, kind, name, and namespace? |
+| Annotation with `/` still differs | Was `~1` used in the right JSON Pointer token? |
+| JQ selects nothing | Are element name, path, and live/desired structure accurate? |
+| Rule selects wrong container after reorder | Is a fixed index being used instead of selecting by name? |
+| Entire list disappears from diff | Is the expression selecting the list or matching too broadly? |
+| Field creates no diff yet changes after sync | Is `RespectIgnoreDifferences` enabled and did the live resource exist? |
+| Removing Application rule still leaves no diff | Is there a system rule, annotation, or other normalization? |
+| JQ reports timeout | Is there a broad selector or expensive expression? |
+| Application is Synced yet health fails | Diff and health are two separate questions |
+| Hard refresh does not revert ignored drift | Refresh still applies the active diff configuration |
 
-Thu thập desired manifests và live object cùng revision, đồng thời xem conditions/lỗi normalizer. Không sửa nhiều rule cùng lúc rồi chỉ nhìn trạng thái tổng quát.
+Collect desired manifests and live objects along with the revision, and inspect conditions/normalizer errors. Do not edit multiple rules at once and only look at the overall status.
 
-Đối với dữ liệu nhạy cảm, chỉ chia sẻ field cần điều tra sau khi loại bỏ bí mật. Một biểu thức bỏ qua không làm dữ liệu gốc biến mất khỏi quyền đọc Kubernetes hoặc mọi output khác.
+For sensitive data, share only the fields needed for investigation after redacting secrets. An ignore expression does not remove the underlying data from Kubernetes read permissions or all other outputs.
 
-## 16. Ghi nhận ranh giới quản lý và rà soát rule
+## 16. Recording Management Boundaries and Reviewing Rules
 
-Một rule nên được lưu cùng lời giải thích trong nguồn cấu hình hoặc hồ sơ vận hành:
+A rule should be stored alongside an explanation in the configuration source or operational record:
 
 ~~~text
 Application:
@@ -511,6 +511,6 @@ Version/configuration tested:
 Review condition or removal plan:
 ~~~
 
-Khi controller inject đổi cấu trúc, chart đổi tên resource hoặc ứng dụng thêm container mới, kiểm tra lại rule. Một rule từng đúng có thể trở nên không khớp hoặc quá rộng sau thay đổi nguồn.
+When an injecting controller changes its structure, a chart renames a resource, or an app adds a new container, re-check the rule. A rule that used to be accurate can become mismatched or overly broad after source changes.
 
-Bài học đạt yêu cầu khi bạn viết được rule chọn đúng field hoặc phần tử, giải thích được tác động lên diff và sync, đồng thời chứng minh một thay đổi ngoài phạm vi vẫn được Argo CD phát hiện.
+This lesson meets its goal when you can write a rule targeting the exact field or element, explain its impact on diff and sync, and prove that an out-of-scope change is still detected by Argo CD.

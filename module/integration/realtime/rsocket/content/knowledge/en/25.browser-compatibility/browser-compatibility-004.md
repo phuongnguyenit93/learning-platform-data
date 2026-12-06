@@ -1,24 +1,24 @@
-# Đăng ký, hủy và dọn dẹp luồng theo vòng đời giao diện
+# Subscribing, Cancelling, and Cleaning Up Streams Across the UI Lifecycle
 
-Ứng dụng trình duyệt thường chỉ cần nhận dữ liệu realtime khi một màn hình đang hiển thị. Ví dụ, trang chi tiết đơn hàng đăng ký luồng cập nhật trạng thái khi người dùng mở trang và dừng nhận dữ liệu khi họ rời đi. Nếu mỗi lần render lại tạo thêm một subscription, hoặc component đã unmount nhưng stream vẫn chạy, ứng dụng có thể nhận sự kiện trùng, cập nhật state đã hết vòng đời và giữ tài nguyên mạng không cần thiết.
+Browser applications typically only need realtime data while a screen is visible. For example, an order detail page subscribes to a status update stream when the user opens the page and stops receiving data when they leave. If every re-render creates another subscription, or a component unmounts while its stream keeps running, the application can receive duplicate events, update stale state, and hold unnecessary network resources.
 
-Với RSocket, client gọi request-stream hoặc request-channel để nhận dữ liệu bất đồng bộ. Subscription của stream có vòng đời riêng, độc lập với kết nối RSocket bên dưới. Vì vậy cần quản lý hai lớp:
+With RSocket, a client invokes request-stream or request-channel to receive data asynchronously. A stream's subscription has its own lifecycle, independent of the underlying RSocket connection. Therefore, two layers must be managed:
 
-- **Kết nối RSocket:** thường được chia sẻ ở cấp ứng dụng hoặc phiên đăng nhập.
-- **Subscription của giao diện:** được tạo khi màn hình cần dữ liệu và bị hủy khi màn hình không còn cần.
+- **RSocket connection:** typically shared at the application or login session level.
+- **UI subscription:** created when a screen needs data and cancelled when the screen no longer needs it.
 
-Khi component rời màn hình, hãy hủy subscription tương ứng bằng cancellation. Chỉ đóng kết nối RSocket khi chủ sở hữu kết nối không còn consumer nào hoặc ứng dụng đang kết thúc phiên.
+When a component leaves the screen, cancel its corresponding subscription via cancellation. Only close the RSocket connection when the connection owner has no remaining consumers or the application is ending the session.
 
-## 1. Vòng đời giao diện và vòng đời stream
+## 1. UI Lifecycle and Stream Lifecycle
 
-Một màn hình theo dõi đơn hàng có thể trải qua các bước:
+An order-tracking screen typically goes through these steps:
 
-1. Component được mount và nhận mã đơn hàng cần theo dõi.
-2. Ứng dụng lấy một RSocket connection đang hoạt động từ connection manager.
-3. Client gửi request-stream tới route orders.events.
-4. Server phát các sự kiện trạng thái; client cập nhật giao diện.
-5. Khi component unmount hoặc mã đơn hàng thay đổi, client hủy stream cũ.
-6. Nếu cần theo dõi đơn hàng khác, component đăng ký stream mới với request mới.
+1. The component mounts and receives the order ID to watch.
+2. The application acquires an active RSocket connection from the connection manager.
+3. The client sends a request-stream to route `orders.events`.
+4. The server emits status events; the client updates the UI.
+5. When the component unmounts or the order ID changes, the client cancels the old stream.
+6. If it needs to track another order, the component subscribes to a new stream with a new request.
 
 ~~~mermaid
 sequenceDiagram
@@ -30,40 +30,40 @@ sequenceDiagram
     M-->>UI: shared RSocket socket
     UI->>C: requestStream(orders.events)
     C->>S: REQUEST_STREAM
-    loop Màn hình còn hoạt động
+    loop While screen is active
         S-->>C: PAYLOAD OrderEvent
         C-->>UI: onNext(event)
     end
     UI->>C: subscription.cancel()
     C->>S: CANCEL (stream ID)
-    Note over S: Dừng nguồn dữ liệu và dọn tài nguyên của stream
-    Note over M,C: Kết nối dùng chung vẫn có thể phục vụ màn hình khác
+    Note over S: Stop data source and clean up stream resources
+    Note over M,C: Shared connection can still serve other screens
 ~~~
 
-Việc hủy stream không nhất thiết đóng socket. Một kết nối RSocket có thể multiplex nhiều stream; hủy một stream chỉ kết thúc tương tác tương ứng.
+Cancelling a stream does not necessarily close the socket. One RSocket connection can multiplex multiple streams; cancelling one stream only terminates that specific interaction.
 
-## 2. Phân biệt connect, subscribe và cancel
+## 2. Distinguishing Connect, Subscribe, and Cancel
 
-Ba thao tác này có ý nghĩa khác nhau:
+These actions have distinct meanings:
 
-| Thao tác | Phạm vi | Ý nghĩa |
+| Action | Scope | Meaning |
 |---|---|---|
-| Connect | Kết nối RSocket | Mở transport và thiết lập phiên RSocket |
-| Subscribe | Một tương tác/stream | Bắt đầu nhận dữ liệu từ request-stream hoặc request-channel |
-| Cancel | Một subscription | Yêu cầu dừng stream cụ thể đang hoạt động |
-| Close connection | Toàn bộ phiên | Đóng RSocket socket và các tương tác còn lại |
+| Connect | RSocket connection | Opens the transport and establishes an RSocket session |
+| Subscribe | One interaction/stream | Starts receiving data from request-stream or request-channel |
+| Cancel | One subscription | Requests stopping a specific active stream |
+| Close connection | Entire session | Closes the RSocket socket and remaining interactions |
 
-Nếu một trang web mở kết nối RSocket dùng chung, mỗi component chỉ nên quản lý subscription mà component đó tạo. Component không nên gọi close connection trong cleanup nếu các component khác vẫn dùng cùng socket.
+If a web page opens a shared RSocket connection, each component should only manage the subscriptions it creates. A component must not call close connection during cleanup if other components are still using the same socket.
 
-Connection manager có thể cung cấp một lease hoặc reference count. Mỗi màn hình acquire một lease khi cần socket và release lease khi kết thúc. Manager chỉ đóng kết nối khi không còn consumer và chính sách ứng dụng cho phép đóng.
+The connection manager can provide a lease or reference count. Each screen acquires a lease when it needs the socket and releases the lease when finished. The manager only closes the connection when no consumers remain and application policy permits closing.
 
-## 3. Đăng ký request-stream trong trình duyệt
+## 3. Subscribing to Request-Stream in the Browser
 
-Trong trình duyệt, RSocket thường chạy trên WebSocket vì mã JavaScript trong trang không thể tự mở raw TCP socket tới server. Client kết nối bằng WebSocket hoặc secure WebSocket (WSS), hoàn tất setup RSocket rồi mới gọi các interaction. Bài này giả định connection manager đã thiết lập socket bằng transport phù hợp.
+In the browser, RSocket typically runs over WebSocket because JavaScript on a web page cannot open raw TCP sockets to a server on its own. The client connects over WebSocket or secure WebSocket (WSS), completes RSocket setup, and then invokes interactions. This lesson assumes the connection manager has already established a socket using the appropriate transport.
 
-RSocket JavaScript cung cấp request-stream dưới dạng Flowable. Khi subscribe, client nhận một Subscription; có thể gọi request(n) để yêu cầu số phần tử và cancel() để hủy tương tác.
+RSocket JavaScript exposes request-stream as a `Flowable`. Upon subscribing, the client receives a `Subscription`; it can call `request(n)` to request a number of items and `cancel()` to cancel the interaction.
 
-Ví dụ sau dùng các hàm encode/decode do ứng dụng định nghĩa để chuyển request và payload theo codec đã thống nhất với server:
+The following example uses application-defined encode/decode functions to convert requests and payloads using the codec agreed upon with the server:
 
 ~~~javascript
 function watchOrderEvents(socket, orderId, onEvent, onError) {
@@ -83,14 +83,14 @@ function watchOrderEvents(socket, orderId, onEvent, onError) {
         return;
       }
 
-      // Chỉ yêu cầu phần tử tiếp theo sau khi xử lý phần tử hiện tại.
+      // Only request the next item after processing the current item.
       streamSubscription?.request(1);
     },
     onError(error) {
       onError(error);
     },
     onComplete() {
-      // Server đã hoàn tất luồng một cách bình thường.
+      // Server completed the stream normally.
     }
   });
 
@@ -98,15 +98,15 @@ function watchOrderEvents(socket, orderId, onEvent, onError) {
 }
 ~~~
 
-encodeOrderEventsRequest và decodeOrderEvent là adapter của ứng dụng. Chúng phải dùng đúng data MIME type, metadata MIME type và route mà server mong đợi. Đoạn code tập trung vào vòng đời Flowable: nhận Subscription, phát demand, xử lý phần tử và trả về hàm cleanup.
+`encodeOrderEventsRequest` and `decodeOrderEvent` are application adapters. They must use the exact data MIME type, metadata MIME type, and route expected by the server. This snippet focuses on the `Flowable` lifecycle: receiving `Subscription`, issuing demand, handling items, and returning a cleanup function.
 
-Không nên gọi request(Infinity) cho một luồng dài nếu giao diện không thể xử lý dữ liệu với tốc độ tương ứng. Yêu cầu một phần tử mỗi lần là cách đơn giản để minh họa demand có kiểm soát. Với tải lớn, có thể yêu cầu theo batch và dùng hàng đợi có giới hạn.
+Avoid calling `request(Infinity)` on a long-lived stream if the UI cannot process data at a matching rate. Requesting one item at a time is a simple way to demonstrate controlled demand. Under higher load, you can request in batches and use a bounded queue.
 
-## 4. Gắn subscription với vòng đời React
+## 4. Binding Subscriptions to the React Lifecycle
 
-Trong React, useEffect phù hợp để đồng bộ component với một subscription bên ngoài. Effect tạo stream khi dependency thay đổi; hàm cleanup hủy stream trước khi effect chạy lại hoặc component unmount.
+In React, `useEffect` fits synchronizing a component with an external subscription. The effect creates the stream when dependencies change; the cleanup function cancels the stream before the effect re-runs or the component unmounts.
 
-Ví dụ giả định connectionManager.acquire() trả về một lease có socket và release(). Manager quản lý kết nối dùng chung; component chỉ sở hữu stream của chính nó.
+The example assumes `connectionManager.acquire()` returns a lease with `socket` and `release()`. The manager owns the shared connection; the component owns only its own stream.
 
 ~~~jsx
 import { useEffect, useState } from "react";
@@ -173,9 +173,9 @@ export function OrderEvents({ connectionManager, orderId }) {
 
   return (
     <section>
-      <h2>Trạng thái đơn hàng {orderId}</h2>
-      {error && <p role="alert">Không thể nhận cập nhật.</p>}
-      {finished && <p>Luồng cập nhật đã kết thúc.</p>}
+      <h2>Order Status {orderId}</h2>
+      {error && <p role="alert">Unable to receive updates.</p>}
+      {finished && <p>Update stream has ended.</p>}
       <ul>
         {events.map((event) => (
           <li key={event.sequence}>
@@ -188,22 +188,22 @@ export function OrderEvents({ connectionManager, orderId }) {
 }
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Biến disposed ngăn callback cập nhật state sau khi component đã rời màn hình.
-- streamSubscription.cancel() dừng đúng request-stream mà component đã đăng ký.
-- lease.release() báo cho connection manager rằng component không còn sử dụng socket.
-- Effect phụ thuộc vào connectionManager và orderId; khi orderId đổi, stream cũ được cleanup trước khi stream mới được tạo.
-- Cleanup không tự gọi socket.close(), vì socket có thể đang được component khác sử dụng.
+- The `disposed` flag prevents callbacks from updating state after the component has left the screen.
+- `streamSubscription.cancel()` stops the exact request-stream the component subscribed to.
+- `lease.release()` notifies the connection manager that the component is no longer using the socket.
+- The effect depends on `connectionManager` and `orderId`; when `orderId` changes, the old stream is cleaned up before the new stream starts.
+- Cleanup does not call `socket.close()`, because the socket may still be in use by other components.
 
-Trong ví dụ, events được reset khi orderId thay đổi để không trộn lịch sử của hai đơn hàng. Nếu màn hình cần quay lại lịch sử trước đó, hãy lưu state theo orderId. Dù chọn cách nào, nên giới hạn số event giữ trong state để tránh tăng bộ nhớ vô hạn trên màn hình mở lâu.
+In the example, `events` is reset when `orderId` changes so histories of two orders do not mix. If the screen needs to revisit previous history, store state keyed by `orderId`. Either way, bound the number of events kept in state to avoid unbounded memory growth on long-open screens.
 
-## 5. Tránh đăng ký lặp do render
+## 5. Avoiding Duplicate Subscriptions Caused by Rendering
 
-Không tạo subscription trực tiếp trong phần thân function component:
+Do not create subscriptions directly inside the body of a function component:
 
 ~~~jsx
-// Không nên: mỗi lần render có thể tạo thêm một stream.
+// Avoid: every render may create another stream.
 function OrderEvents({ socket, orderId }) {
   socket.requestStream(encodeOrderEventsRequest(orderId))
     .subscribe({
@@ -214,30 +214,30 @@ function OrderEvents({ socket, orderId }) {
 }
 ~~~
 
-React có thể render component nhiều lần do state, props, parent render hoặc chế độ kiểm tra trong môi trường development. Đặt subscribe trong render khiến mỗi lần render có thể mở một stream mới, trong khi không có cleanup gắn với subscription.
+React can render a component multiple times due to state, props, parent renders, or development checks. Subscribing during render can open a new stream on every render with no cleanup attached to the subscription.
 
-Hãy tạo subscription trong useEffect hoặc một hook chuyên trách có cleanup. Giữ connectionManager ổn định bằng context/provider hoặc một service singleton có lifecycle rõ ràng; nếu tạo một object manager mới ở mỗi render, effect sẽ liên tục cleanup và đăng ký lại.
+Create subscriptions inside `useEffect` or a dedicated hook with cleanup. Keep `connectionManager` stable via a context/provider or a singleton service with a clear lifecycle; creating a new manager object on every render causes the effect to continually clean up and re-subscribe.
 
-React Strict Mode trong development có thể chạy chu kỳ setup-cleanup-setup để phát hiện side effect thiếu cleanup. Một subscription được quản lý đúng phải chịu được chu kỳ này mà không để lại stream cũ.
+React Strict Mode in development may run a setup-cleanup-setup cycle to detect side effects missing cleanup. A properly managed subscription must withstand this cycle without leaving stale streams behind.
 
-## 6. Khi tham số màn hình thay đổi
+## 6. When Screen Parameters Change
 
-Giả sử component đang theo dõi ORD-1001 và người dùng chuyển sang ORD-1002. Effect sẽ chạy cleanup của stream cũ, sau đó đăng ký stream mới. Cleanup phải hủy subscription trước khi request mới được bắt đầu để tránh nhận sự kiện từ cả hai đơn hàng cùng lúc.
+Suppose a component is watching `ORD-1001` and the user switches to `ORD-1002`. The effect runs cleanup for the old stream, then subscribes to the new stream. Cleanup must cancel the subscription before the new request begins to avoid receiving events for both orders simultaneously.
 
-Nếu callback bất đồng bộ hoàn tất sau cleanup, cờ disposed ngăn nó thay đổi state. Nếu ứng dụng cần phân biệt rõ dữ liệu cũ và mới, có thể gắn orderId vào mỗi event và kiểm tra trước khi cập nhật.
+If an asynchronous callback resolves after cleanup, the `disposed` flag prevents it from mutating state. If the application needs to distinguish old and new data explicitly, attach `orderId` to each event and verify it before updating.
 
-Đừng dùng một biến subscription toàn cục cho mọi component. Hai màn hình có thể theo dõi hai route khác nhau trên cùng socket; mỗi component cần giữ handle của stream riêng.
+Never use a single global subscription variable across all components. Two screens may watch different routes on the same socket; each component must hold its own stream handle.
 
-## 7. Hủy stream và backpressure ở trình duyệt
+## 7. Cancelling Streams and Backpressure in the Browser
 
-Flowable của RSocket JS sử dụng demand để điều tiết số payload được chuyển tới subscriber. Client có thể:
+RSocket JS `Flowable` uses demand to throttle how many payloads are delivered to the subscriber. The client can:
 
-- Yêu cầu một phần tử với request(1) rồi yêu cầu phần tiếp theo sau khi xử lý xong.
-- Yêu cầu một batch nhỏ nếu UI có thể xử lý theo lô.
-- Tạm dừng yêu cầu phần tử mới khi tab hoặc màn hình không thể xử lý dữ liệu.
-- Gọi cancel() khi component không còn quan tâm đến stream.
+- Request one item with `request(1)` and request the next after finishing processing.
+- Request a small batch if the UI can process items in batches.
+- Pause requesting new items when the tab or screen cannot process data.
+- Call `cancel()` when the component no longer cares about the stream.
 
-Nếu xử lý payload bất đồng bộ, không nên tăng demand ngay khi bắt đầu xử lý. Có thể yêu cầu phần tử tiếp theo sau khi thao tác hiện tại hoàn tất:
+If payload processing is asynchronous, do not increase demand immediately when processing starts. Request the next item after the current operation completes:
 
 ~~~javascript
 onNext(payload) {
@@ -250,13 +250,13 @@ onNext(payload) {
 }
 ~~~
 
-Ví dụ này giả định processEvent trả về Promise và subscriber đã lưu streamSubscription. Với nhiều phần tử đang được xử lý song song, hãy giới hạn số tác vụ đồng thời và số phần tử chờ. Backpressure ở tầng RSocket không tự giới hạn một hàng đợi JavaScript mà ứng dụng tự tạo không giới hạn.
+This example assumes `processEvent` returns a `Promise` and the subscriber saved `streamSubscription`. When processing multiple items concurrently, cap concurrency and pending items. Backpressure at the RSocket layer does not automatically bound an unbounded JavaScript queue created by the application itself.
 
-## 8. Server cần phản ứng với CANCEL
+## 8. The Server Must React to CANCEL
 
-Khi client hủy một request-stream, RSocket gửi frame CANCEL cho stream tương ứng. Phía server cần để cancellation truyền tới publisher và nguồn dữ liệu bên dưới.
+When a client cancels a request-stream, RSocket sends a `CANCEL` frame for that stream. The server must allow cancellation to propagate to the publisher and the underlying data source.
 
-Ví dụ handler Spring:
+Spring handler example:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -286,9 +286,9 @@ public class OrderEventsController {
 }
 ~~~
 
-doFinally được gọi khi stream complete, error hoặc cancel. Có thể dùng nó để ghi metric và log vòng đời. Nếu nguồn dữ liệu mở tài nguyên cần đóng bất đồng bộ, hãy dùng cơ chế quản lý tài nguyên như Flux.usingWhen để bảo đảm cleanup ở cả ba đường kết thúc.
+`doFinally` is invoked when the stream completes, errors, or cancels. It can be used for metrics and lifecycle logging. If the data source opens resources requiring asynchronous closure, use resource management such as `Flux.usingWhen` to ensure cleanup across all three termination paths.
 
-Ví dụ quản lý một subscription tới event source:
+Example managing a subscription to an event source:
 
 ~~~java
 public Flux<OrderEvent> watch(String orderId) {
@@ -302,25 +302,25 @@ public Flux<OrderEvent> watch(String orderId) {
 }
 ~~~
 
-EventHandle và eventSource là abstraction do ứng dụng định nghĩa. close() trả về Publisher<Void> để việc dọn dẹp bất đồng bộ được hoàn tất. Khi client cancel, usingWhen gọi nhánh cleanup tương ứng; nếu không quản lý resource, consumer hoặc listener có thể còn tồn tại sau khi UI đã rời màn hình.
+`EventHandle` and `eventSource` are application-defined abstractions. `close()` returns `Publisher<Void>` so asynchronous cleanup completes properly. When the client cancels, `usingWhen` invokes the corresponding cleanup branch; without resource management, consumers or listeners may linger after the UI has left the screen.
 
-Cancellation chỉ yêu cầu dừng tương tác. Nó không thể đảo ngược tác dụng phụ mà server đã thực hiện trước khi nhận CANCEL. Vì vậy request-stream theo dõi dữ liệu nên ưu tiên thao tác đọc; với thao tác ghi, cần thiết kế idempotency và xác nhận kết quả riêng.
+Cancellation only requests stopping the interaction. It cannot undo side effects the server already performed before receiving `CANCEL`. Therefore, data-watching request-streams should favor read operations; for write operations, design idempotency and separate result confirmation.
 
-## 9. Phân biệt cancel, complete và error
+## 9. Distinguishing Cancel, Complete, and Error
 
-Ba tín hiệu kết thúc cần được xử lý khác nhau:
+The three termination signals require different handling:
 
-| Tín hiệu | Ai khởi tạo? | Ý nghĩa ở UI | Xử lý phù hợp |
+| Signal | Initiated by | Meaning in UI | Appropriate handling |
 |---|---|---|---|
-| Cancel | Subscriber/client | Người dùng rời màn hình hoặc không cần dữ liệu nữa | Dừng stream, giải phóng tài nguyên |
-| Complete | Publisher/server | Nguồn dữ liệu đã phát xong bình thường | Đánh dấu hoàn tất; không tự coi là lỗi |
-| Error | Publisher hoặc transport | Không thể tiếp tục nhận dữ liệu | Hiển thị lỗi, ghi log và cân nhắc reconnect |
+| Cancel | Subscriber/client | User left the screen or no longer needs data | Stop stream, release resources |
+| Complete | Publisher/server | Data source finished emitting normally | Mark completed; do not treat as an error |
+| Error | Publisher or transport | Cannot continue receiving data | Display error, log, and consider reconnect |
 
-Khi component unmount, cleanup chủ động gọi cancel. Không cần cập nhật UI thành trạng thái lỗi chỉ vì chính component đã hủy subscription. Callback onError có thể xuất hiện do lỗi thật trước khi cleanup; hãy kiểm tra disposed để không cập nhật state sau unmount.
+When a component unmounts, cleanup proactively calls cancel. Do not transition the UI into an error state merely because the component itself cancelled the subscription. An `onError` callback may still arrive from a real error before cleanup; check `disposed` so state is not updated after unmount.
 
-## 10. Quản lý kết nối dùng chung bằng lease
+## 10. Managing Shared Connections with Leases
 
-Một ứng dụng có thể có nhiều màn hình cùng dùng một RSocket socket. Connection manager nên tách trách nhiệm quản lý socket khỏi trách nhiệm quản lý stream:
+An application may have multiple screens sharing one RSocket socket. The connection manager should separate socket management from stream management:
 
 ~~~javascript
 class RSocketConnectionManager {
@@ -350,7 +350,7 @@ class RSocketConnectionManager {
           if (released) return;
           released = true;
           this.references -= 1;
-          // Chính sách đóng socket được quyết định ở cấp manager.
+          // Socket closure policy is decided at the manager level.
         }
       };
     } catch (error) {
@@ -361,15 +361,15 @@ class RSocketConnectionManager {
 }
 ~~~
 
-Đây là skeleton minh họa ownership; triển khai production cần xử lý race khi nhiều acquire cùng lúc, socket bị đóng, connect thất bại và reconnect. Khi references về 0, manager có thể giữ socket trong một khoảng idle để tái sử dụng hoặc đóng socket theo chính sách ứng dụng. Không đóng socket chỉ vì một component release nếu vẫn còn lease khác.
+This is an ownership skeleton; production implementations must handle concurrent acquire races, closed sockets, failed connects, and reconnection. When `references` reaches 0, the manager can keep the socket idle for a period for reuse or close it per application policy. Never close the socket just because one component released while other leases remain active.
 
-Khi người dùng đăng xuất, manager cần hủy các stream thuộc phiên người dùng, đóng kết nối theo chính sách bảo mật và xóa credential khỏi bộ nhớ. Khi chuyển tài khoản, không tái sử dụng một session đã mang danh tính cũ nếu mô hình xác thực của ứng dụng gắn identity ở cấp SETUP.
+When a user logs out, the manager must cancel streams belonging to that user's session, close the connection per security policy, and clear credentials from memory. When switching accounts, do not reuse a session carrying an old identity if the application's authentication model binds identity at `SETUP`.
 
-## 11. Reconnect và đăng ký lại stream
+## 11. Reconnect and Re-subscribing to Streams
 
-Nếu transport bị lỗi, stream hiện tại kết thúc bằng error. Subscription đã kết thúc không tự hoạt động trở lại chỉ vì connection manager mở socket mới. Ứng dụng phải quyết định có đăng ký lại hay không.
+If the transport fails, active streams terminate with an error. Terminated subscriptions do not automatically resume just because the connection manager opens a new socket. The application must decide whether to re-subscribe.
 
-Với một luồng sự kiện có sequence number, có thể lưu sequence cuối cùng đã xử lý và gửi nó trong request tiếp theo:
+For an event stream with sequence numbers, you can save the last processed sequence and send it in the next request:
 
 ~~~javascript
 let lastProcessedSequence = 0;
@@ -402,28 +402,28 @@ function subscribeFrom(socket, orderId) {
 }
 ~~~
 
-Đoạn code mô tả ý tưởng cursor; trong triển khai thật cần giữ tham chiếu Subscription trong scope để cancel và yêu cầu demand đúng cách. Cursor chỉ nên được cập nhật sau khi sự kiện đã được áp dụng thành công. Nếu client xử lý xong nhưng chưa lưu cursor, server có thể phát lại sự kiện; handler cần chịu được duplicate.
+This snippet illustrates the cursor concept; real implementations must keep the `Subscription` reference in scope to cancel and request demand properly. The cursor should only be updated after an event is successfully applied. If the client finishes processing before saving the cursor, the server may replay the event; handlers must tolerate duplicates.
 
-Reconnect và resubscribe là phục hồi ở tầng ứng dụng. RSocket Resume, nếu được cấu hình và hỗ trợ ở cả hai đầu, có thể khôi phục session và các stream còn trong trạng thái lưu giữ. Nếu resume thất bại hoặc client khởi động lại, ứng dụng vẫn cần cơ chế cursor/replay nghiệp vụ để phục hồi dữ liệu.
+Reconnect and resubscribe represent application-layer recovery. RSocket Resume, if configured and supported at both ends, can restore the session and retained streams. If resume fails or the client restarts, the application still needs business cursor/replay mechanisms to recover data.
 
-Khi retry kết nối, dùng backoff có giới hạn và jitter để tránh nhiều tab hoặc nhiều client cùng reconnect dồn dập. Hãy tránh tạo nhiều vòng reconnect đồng thời cho cùng một connection manager.
+When retrying connections, use bounded backoff with jitter to avoid many tabs or clients reconnecting in bursts. Avoid spawning multiple concurrent reconnect loops for the same connection manager.
 
-## 12. Tab nền, điều hướng và đóng trình duyệt
+## 12. Background Tabs, Navigation, and Closing the Browser
 
-Trình duyệt có thể giảm tần suất timer hoặc tạm dừng một số công việc khi tab ở nền. Ứng dụng cần quyết định theo yêu cầu sản phẩm:
+Browsers may throttle timers or pause certain work when a tab is in the background. Applications must decide based on product requirements:
 
-- Tiếp tục giữ stream nếu người dùng cần nhận dữ liệu ngay khi quay lại.
-- Hủy stream khi tab ẩn nếu dữ liệu có thể lấy lại bằng snapshot hoặc cursor.
-- Giữ kết nối nhưng tạm giảm demand nếu muốn tiết kiệm xử lý.
-- Khi tab visible trở lại, kiểm tra socket còn hoạt động; nếu không, reconnect và resubscribe.
+- Keep the stream open if the user needs data immediately upon returning.
+- Cancel the stream when the tab is hidden if data can be recovered via snapshot or cursor.
+- Keep the connection open while temporarily reducing demand to save processing.
+- When the tab becomes visible again, check whether the socket is still active; if not, reconnect and resubscribe.
 
-Không dựa hoàn toàn vào beforeunload để dọn dẹp. Trình duyệt có thể đóng tab đột ngột hoặc giới hạn thời gian chạy handler. Cleanup trong lifecycle của component, quản lý connection ở cấp ứng dụng và timeout phía server vẫn cần thiết.
+Do not rely solely on `beforeunload` for cleanup. Browsers can close tabs abruptly or limit handler execution time. Component lifecycle cleanup, application-level connection management, and server-side timeouts remain necessary.
 
-Nếu dùng nhiều tab, mỗi tab có thể có một connection riêng hoặc chia sẻ một connection qua cơ chế phối hợp như SharedWorker. Dù chọn cách nào, phải xác định rõ ai sở hữu socket và ai được quyền đóng nó. Một tab không được đóng kết nối đang phục vụ tab khác.
+With multiple tabs, each tab can maintain its own connection or share one through a coordination mechanism such as `SharedWorker`. Either way, clearly define who owns the socket and who is permitted to close it. One tab must never close a connection serving another tab.
 
-## 13. Tránh lỗi stale callback và dữ liệu cũ
+## 13. Avoiding Stale Callbacks and Stale Data
 
-Callback của stream có thể chạy sau khi props đã đổi hoặc component đã unmount. Cờ disposed ngăn cập nhật state sau cleanup, nhưng với pipeline phức tạp có thể cần thêm generation ID:
+Stream callbacks can run after props have changed or a component has unmounted. The `disposed` flag blocks state updates after cleanup, while complex pipelines may also benefit from a generation ID:
 
 ~~~javascript
 let generation = 0;
@@ -443,26 +443,26 @@ function stopWatching(cancel) {
 }
 ~~~
 
-Generation ID giúp bỏ qua callback đến muộn từ subscription cũ sau khi một subscription mới đã bắt đầu. Không thay thế cancel; nó chỉ là lớp bảo vệ bổ sung ở phía UI.
+A generation ID ignores late callbacks from an older subscription after a newer subscription has started. It does not replace `cancel`; it serves as an extra UI-side safeguard.
 
-Khi stream phát dữ liệu nhanh, tránh nối mảng state vô hạn. Có thể giữ N sự kiện mới nhất, gom dữ liệu theo batch hoặc dùng store có giới hạn. Nếu giao diện chỉ cần trạng thái mới nhất, có thể ghi đè snapshot thay vì giữ toàn bộ lịch sử.
+When a stream emits rapidly, avoid appending to a state array indefinitely. You can retain only the latest N events, batch updates, or use a bounded store. If the UI only needs the latest state, overwrite a snapshot instead of keeping the full history.
 
-## 14. Kiểm thử đăng ký, hủy và cleanup
+## 14. Testing Subscription, Cancellation, and Cleanup
 
-Một bộ kiểm thử nên xác nhận hành vi ở cả client và server:
+A test suite should verify behavior on both client and server:
 
-1. Mount màn hình tạo đúng một subscription cho route cần theo dõi.
-2. Render lại không tạo subscription mới ngoài ý muốn.
-3. Đổi orderId hủy stream cũ trước khi đăng ký stream mới.
-4. Unmount gọi cancel đúng một lần và không cập nhật state sau cleanup.
-5. Release lease không đóng socket khi còn component khác đang dùng.
-6. Server nhận CANCEL và dừng publisher hoặc giải phóng event listener.
-7. Server complete tự nhiên được hiển thị khác với error.
-8. Transport lỗi dẫn tới reconnect có giới hạn và resubscribe từ cursor.
-9. Sự kiện phát lại không làm trạng thái nghiệp vụ bị áp dụng hai lần.
-10. Nhiều component theo dõi các route khác nhau mà không hủy nhầm subscription của nhau.
+1. Mounting a screen creates exactly one subscription for the watched route.
+2. Re-rendering does not create unintended new subscriptions.
+3. Changing `orderId` cancels the old stream before subscribing to the new stream.
+4. Unmounting calls `cancel` exactly once and performs no state updates after cleanup.
+5. Releasing a lease does not close the socket while other components are using it.
+6. The server receives `CANCEL` and stops the publisher or frees the event listener.
+7. Natural server completion is displayed differently from an error.
+8. Transport errors trigger bounded reconnect and resubscribe from the cursor.
+9. Replayed events do not apply business state twice.
+10. Multiple components watch different routes without cancelling each other's subscriptions.
 
-Ở phía server, có thể dùng StepVerifier để kiểm tra cancellation:
+On the server side, you can use `StepVerifier` to test cancellation:
 
 ~~~java
 StepVerifier.create(controller.watch(
@@ -474,27 +474,27 @@ StepVerifier.create(controller.watch(
     .verify();
 ~~~
 
-Để xác nhận cleanup thực sự chạy, gắn một counter hoặc mock vào resource handle và kiểm tra close() được gọi sau cancellation. Integration test qua transport thật có thể bổ sung xác nhận CANCEL được chuyển tới server và nguồn dữ liệu được giải phóng.
+To confirm cleanup actually ran, attach a counter or mock to the resource handle and verify `close()` is called after cancellation. Integration tests over a real transport can additionally confirm `CANCEL` reaches the server and the data source is released.
 
-Ở phía trình duyệt, dùng test framework của UI để mount/unmount component và mock Flowable. Kiểm tra subscription.cancel() được gọi, lease.release() được gọi và callback đến muộn không làm thay đổi state sau unmount.
+On the browser side, use your UI test framework to mount/unmount components and mock `Flowable`. Verify `subscription.cancel()` is called, `lease.release()` is called, and late callbacks do not mutate state after unmount.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-Trước khi đưa stream realtime vào một màn hình, hãy xác nhận:
+Before adding a realtime stream to a screen, verify:
 
-- Connection manager có ownership rõ ràng và được chia sẻ ở đúng cấp.
-- Mỗi component giữ handle subscription riêng.
-- Đăng ký stream nằm trong lifecycle hook/effect, không nằm trong render.
-- Cleanup hủy subscription và release lease.
-- Chỉ connection manager hoặc chủ sở hữu mới đóng socket.
-- Client phát demand có giới hạn và xử lý lỗi/complete riêng biệt.
-- Server phản ứng với CANCEL và dọn tài nguyên upstream.
-- Reconnect không tạo vòng lặp vô hạn hoặc nhiều kết nối trùng.
-- Resubscribe có cursor/sequence nếu cần tránh mất dữ liệu.
-- UI giới hạn bộ nhớ và bỏ qua callback stale.
+- The connection manager has clear ownership and is shared at the proper level.
+- Each component holds its own subscription handle.
+- Stream subscription lives in a lifecycle hook/effect, not in render.
+- Cleanup cancels the subscription and releases the lease.
+- Only the connection manager or owner closes the socket.
+- The client issues bounded demand and handles errors separately from completion.
+- The server reacts to `CANCEL` and cleans up upstream resources.
+- Reconnect does not create infinite loops or duplicate connections.
+- Resubscribe uses a cursor/sequence if data loss must be avoided.
+- The UI bounds memory and ignores stale callbacks.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Đăng ký và hủy stream phải gắn với vòng đời của giao diện. Component tạo request-stream khi cần dữ liệu, giữ Subscription để điều tiết demand và gọi cancel khi unmount hoặc khi tham số theo dõi thay đổi. Server cần truyền cancellation tới publisher và giải phóng listener, consumer hoặc tài nguyên liên quan.
+Stream subscription and cancellation must align with the UI lifecycle. A component initiates a request-stream when it needs data, retains the `Subscription` to throttle demand, and calls `cancel` on unmount or when watched parameters change. The server must propagate cancellation to the publisher and release listeners, consumers, or associated resources.
 
-Kết nối RSocket thường thuộc quyền quản lý của ứng dụng hoặc session, còn từng stream thuộc component sử dụng nó. Tách hai vòng đời này giúp nhiều màn hình chia sẻ socket an toàn, tránh đăng ký trùng và không đóng nhầm kết nối. Khi cần phục hồi sau lỗi mạng, reconnect và resubscribe phải dùng chính sách riêng, có cursor nếu cần replay dữ liệu chính xác.
+The RSocket connection typically belongs to the application or session, while each stream belongs to the component consuming it. Separating these two lifecycles lets multiple screens share a socket safely, avoids duplicate subscriptions, and prevents prematurely closing connections. When recovery from network failures is needed, reconnect and resubscribe must follow an explicit policy, with cursors when exact data replay is required.

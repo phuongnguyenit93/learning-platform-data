@@ -1,84 +1,84 @@
-# ViewFactory và việc tạo view
+# ViewFactory and View Creation
 
-Trong Spring Web Flow, một `view-state` đại diện cho bước mà người dùng nhìn thấy một màn hình và gửi event để tiếp tục hành trình. Flow engine cần biết view nào sẽ được hiển thị, cách tạo hoặc khôi phục view ở request tiếp theo, cách đọc event từ request và cách render view. Phần việc này được tổ chức qua hai abstraction: **`ViewFactoryCreator`** và **`ViewFactory`**.
+In Spring Web Flow, a `view-state` represents a step where the user sees a screen and submits an event to continue the journey. The flow engine needs to know which view to display, how to create or restore that view on the next request, how to decode events from the request, and how to render the view. This work is organized through two abstractions: **`ViewFactoryCreator`** and **`ViewFactory`**.
 
-`ViewFactoryCreator` tham gia khi flow definition được xây dựng. Nó tạo ra một `ViewFactory` cho mỗi `view-state`. Khi flow chạy, `ViewFactory` cung cấp đối tượng `View` phù hợp với request hiện tại. Trong ứng dụng Spring MVC, `MvcViewFactoryCreator` kết nối Web Flow với Spring MVC `ViewResolver`; trong ứng dụng JSF, `JsfViewFactoryCreator` kết nối với vòng đời và component tree của JSF.
+`ViewFactoryCreator` participates when the flow definition is built. It creates a `ViewFactory` for each `view-state`. At runtime, `ViewFactory` supplies a `View` object appropriate for the current request. In a Spring MVC application, `MvcViewFactoryCreator` connects Web Flow to Spring MVC `ViewResolver`s; in a JSF application, `JsfViewFactoryCreator` connects to the JSF lifecycle and component tree.
 
-Phân biệt hai thời điểm này giúp chẩn đoán các lỗi như view không tìm thấy, template được phân giải sai thư mục, resolver MVC không được Web Flow sử dụng hoặc cấu hình view factory không phù hợp với công nghệ giao diện.
+Distinguishing these two phases helps diagnose errors such as view not found, templates resolved from the wrong directory, MVC resolvers ignored by Web Flow, or a view factory configuration mismatched with the UI technology.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `ViewFactoryCreator`, `ViewFactory` và `View`.
-2. Phân biệt thời điểm build flow với thời điểm thực thi flow.
-3. Mô tả cách một `view-state` nhận view factory và dùng factory để render view.
-4. Hiểu cách Web Flow suy ra view ID từ state ID hoặc nhận view ID qua thuộc tính `view`.
-5. Phân biệt flow-relative, absolute và logical view ID.
-6. Cấu hình `MvcViewFactoryCreator` với view resolver sẵn có của Spring MVC.
-7. Biết khi nào dùng `JsfViewFactoryCreator` trong tích hợp JSF.
-8. Tùy chỉnh suffix, event parameter, data binding và message code resolver khi cần.
-9. Kiểm tra các lỗi thường gặp trong quá trình phân giải và render view.
+1. Explain the roles of `ViewFactoryCreator`, `ViewFactory`, and `View`.
+2. Distinguish flow build time from flow execution time.
+3. Describe how a `view-state` obtains a view factory and uses it to render views.
+4. Understand how Web Flow infers a view ID from the state ID or reads it via the `view` attribute.
+5. Distinguish flow-relative, absolute, and logical view IDs.
+6. Configure `MvcViewFactoryCreator` with existing Spring MVC view resolvers.
+7. Know when to use `JsfViewFactoryCreator` in JSF integrations.
+8. Customize suffixes, event parameters, data binding, and message code resolvers when needed.
+9. Troubleshoot common errors during view resolution and rendering.
 
-## 2. Vị trí của ViewFactory trong kiến trúc thực thi
+## 2. Where ViewFactory Sits in the Execution Architecture
 
-Một flow XML định nghĩa các state và transition. Với mỗi `view-state`, flow builder cần tạo một đối tượng có thể cung cấp view trong lúc thực thi. `ViewFactoryCreator` là điểm mở rộng để flow builder tạo đối tượng đó mà không phải phụ thuộc trực tiếp vào JSP, Thymeleaf, JSF hay một thư viện view cụ thể.
+A flow XML file defines states and transitions. For each `view-state`, the flow builder must create an object capable of providing views at runtime. `ViewFactoryCreator` is the extension point enabling the flow builder to create that object without depending directly on JSP, Thymeleaf, JSF, or any specific view library.
 
-Sơ đồ dưới đây tách hai giai đoạn:
+The diagram below separates the two phases:
 
 ```mermaid
 flowchart TD
-    subgraph BUILD["Giai đoạn build flow"]
+    subgraph BUILD["Flow build phase"]
         A["Flow XML"] --> B["FlowBuilder"]
         C["FlowBuilderServices"] --> B
         D["ViewFactoryCreator"] --> B
         B --> E["ViewState"]
-        E --> F["ViewFactory gắn vào state"]
+        E --> F["ViewFactory attached to state"]
     end
-    subgraph RUN["Giai đoạn thực thi"]
-        G["HTTP request / FlowExecutor"] --> H["Flow execution vào ViewState"]
+    subgraph RUN["Execution phase"]
+        G["HTTP request / FlowExecutor"] --> H["Flow execution enters ViewState"]
         H --> I["ViewFactory.getView(RequestContext)"]
         I --> J["View implementation"]
-        J --> K["ViewResolver hoặc JSF ViewHandler"]
+        J --> K["ViewResolver or JSF ViewHandler"]
         K --> L["Render response"]
-        L --> M["Browser hiển thị và phát event"]
+        L --> M["Browser displays and fires event"]
         M --> G
     end
     F --> H
 ```
 
-Ở giai đoạn build, flow builder đọc `view-state`, xác định view ID và gọi `ViewFactoryCreator` để tạo factory. Factory được gắn vào state trong flow definition.
+At build time, the flow builder reads `view-state`, determines the view ID, and invokes `ViewFactoryCreator` to create the factory. The factory is attached to the state inside the flow definition.
 
-Ở giai đoạn runtime, flow đi vào `view-state` hoặc khôi phục state đang chờ event. Factory cung cấp `View` cho request hiện tại. View implementation xử lý việc render và cách giải mã event theo công nghệ giao diện đang dùng.
+At runtime, the flow enters `view-state` or restores a state awaiting an event. The factory supplies a `View` for the current request. The `View` implementation handles rendering and event decoding according to the UI technology in use.
 
-## 3. Phân biệt ba abstraction
+## 3. Distinguishing the Three Abstractions
 
-| Thành phần | Vai trò | Câu hỏi được giải quyết |
+| Component | Role | Question Answered |
 | --- | --- | --- |
-| `ViewFactoryCreator` | Tạo `ViewFactory` trong lúc build flow | Với công nghệ view này, cần loại factory nào? |
-| `ViewFactory` | Tạo hoặc khôi phục `View` theo request context | Ở request hiện tại, view nào cần tham gia flow execution? |
-| `View` | Render giao diện và tham gia xử lý event của view-state | Cần gửi response nào và event nào đã được phát? |
+| `ViewFactoryCreator` | Creates `ViewFactory` during flow build time | For this view technology, which kind of factory is needed? |
+| `ViewFactory` | Creates or restores `View` for a request context | For the current request, which view participates in flow execution? |
+| `View` | Renders the UI and participates in handling view-state events | What response should be sent, and which event was fired? |
 
 ### 3.1. ViewFactoryCreator
 
-`ViewFactoryCreator` là SPI (Service Provider Interface) của Web Flow. Nó che giấu chi tiết triển khai view factory khỏi flow builder. Các phương thức quan trọng gồm:
+`ViewFactoryCreator` is a Web Flow SPI (Service Provider Interface). It hides view factory implementation details from the flow builder. Its key methods include:
 
-- `createViewFactory(...)`: tạo factory có khả năng cung cấp view cho một view ID.
-- `getViewIdByConvention(viewStateId)`: xác định view ID mặc định khi flow không khai báo thuộc tính `view`.
+- `createViewFactory(...)`: creates a factory capable of providing views for a view ID.
+- `getViewIdByConvention(viewStateId)`: determines the default view ID when the flow does not declare a `view` attribute.
 
-Khi tạo factory, flow builder truyền các thông tin cần thiết như:
+When creating a factory, the flow builder passes needed metadata such as:
 
-- Biểu thức view ID.
-- `ExpressionParser` để đánh giá biểu thức.
-- `ConversionService` để chuyển đổi/định dạng dữ liệu.
-- `BinderConfiguration` mô tả cấu hình binding của view-state.
-- Validator và `ValidationHintResolver` dùng cho model validation.
+- The view ID expression.
+- `ExpressionParser` to evaluate expressions.
+- `ConversionService` for data conversion/formatting.
+- `BinderConfiguration` describing the view-state's binding configuration.
+- Validator and `ValidationHintResolver` for model validation.
 
-Nhờ nhận các dịch vụ này, factory được tạo ra với cấu hình nhất quán với flow builder services.
+Receiving these services ensures the created factory has a configuration consistent with `FlowBuilderServices`.
 
 ### 3.2. ViewFactory
 
-`ViewFactory` là factory cấp runtime. Hợp đồng chính của nó là:
+`ViewFactory` is a runtime factory. Its primary contract is:
 
 ```java
 import org.springframework.webflow.execution.RequestContext;
@@ -89,19 +89,19 @@ public interface ViewFactory {
 }
 ```
 
-`getView` nhận `RequestContext` của lần thực thi hiện tại và trả về `View` cần render. Factory đóng gói cách tạo hoặc khôi phục view implementation, bao gồm cả việc áp dụng request values để xác định event do người dùng phát ra.
+`getView` receives the current execution's `RequestContext` and returns the `View` to render. The factory encapsulates how the `View` implementation is created or restored, including applying request values to determine user-fired events.
 
-Một view-state giữ `ViewFactory`, không giữ một HTML document cố định. Điều này cho phép Web Flow tạo view phù hợp mỗi lần flow được tiếp tục qua request mới.
+A `view-state` holds a `ViewFactory`, not a fixed HTML document. This allows Web Flow to create an appropriate view each time the flow resumes across a new request.
 
 ### 3.3. View
 
-`View` là abstraction ở gần tầng trình bày hơn. Tùy tích hợp, đó có thể là một Spring MVC view được bọc bởi Web Flow hoặc một JSF view làm việc với `UIViewRoot` và JSF lifecycle.
+`View` is an abstraction closer to the presentation layer. Depending on integration, it can be a Spring MVC view wrapped by Web Flow or a JSF view working with `UIViewRoot` and the JSF lifecycle.
 
-View có trách nhiệm phối hợp việc render với request context và giải mã event theo công nghệ view. Ví dụ, một Spring MVC view có thể đọc request parameter `_eventId` hoặc `_eventId_submit`; JSF view nhận event qua component/action lifecycle của JSF.
+The view is responsible for coordinating rendering with the request context and decoding events per the view technology. For example, a Spring MVC view may read the `_eventId` or `_eventId_submit` request parameter; a JSF view receives events via the JSF component/action lifecycle.
 
-## 4. Khi flow builder tạo ViewFactory
+## 4. When the Flow Builder Creates a ViewFactory
 
-Giả sử flow có hai màn hình:
+Suppose a flow has two screens:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -121,89 +121,89 @@ Giả sử flow có hai màn hình:
 </flow>
 ```
 
-Trong lúc build flow:
+During flow build time:
 
-1. Flow builder đọc `enterBookingDetails`.
-2. Vì state không khai báo `view`, builder yêu cầu `ViewFactoryCreator` lấy view ID theo convention từ state ID.
-3. Builder gọi `createViewFactory(...)` để tạo factory cho view ID đó.
-4. Factory được gắn vào `enterBookingDetails`.
-5. Builder đọc `reviewBooking`, lấy view ID tường minh `booking/review`, rồi tạo factory tương ứng.
+1. The flow builder reads `enterBookingDetails`.
+2. Because the state omits `view`, the builder asks `ViewFactoryCreator` for a view ID by convention from the state ID.
+3. The builder calls `createViewFactory(...)` to create a factory for that view ID.
+4. The factory is attached to `enterBookingDetails`.
+5. The builder reads `reviewBooking`, takes the explicit view ID `booking/review`, and creates its corresponding factory.
 
-Như vậy, hai state có thể dùng hai view ID khác nhau nhưng vẫn cùng một loại view factory. Nếu ứng dụng thay công nghệ view, có thể cấu hình creator/resolver mới mà không phải thay đổi logic transition trong flow.
+Thus, two states can use different view IDs while sharing the same kind of view factory. If the application changes view technologies, you can configure a new creator/resolver without altering transition logic in the flow.
 
-## 5. Cách Web Flow xác định view ID
+## 5. How Web Flow Determines the View ID
 
-Một `view-state` có thể lấy view ID theo convention hoặc khai báo tường minh qua thuộc tính `view`.
+A `view-state` can derive its view ID by convention or declare it explicitly via the `view` attribute.
 
-### 5.1. View ID theo convention
+### 5.1. View ID by Convention
 
-Khi không khai báo `view`, Web Flow dùng ID của view-state làm view ID mặc định:
+When `view` is omitted, Web Flow uses the view-state's ID as the default view ID:
 
 ```xml
 <view-state id="enterBookingDetails" />
 ```
 
-Với `MvcViewFactoryCreator` mặc định, view tương đối được tìm trong thư mục làm việc của flow. Suffix mặc định của `FlowResourceFlowViewResolver` là `.jsp`, vì vậy một flow đặt tại:
+With the default `MvcViewFactoryCreator`, relative views are looked up in the flow's working directory. The default suffix of `FlowResourceFlowViewResolver` is `.jsp`, so a flow located at:
 
 ```text
 /WEB-INF/flows/booking/booking.xml
 ```
 
-có thể dùng template:
+can use the template:
 
 ```text
 /WEB-INF/flows/booking/enterBookingDetails.jsp
 ```
 
-Convention giúp flow XML ngắn và dễ đọc khi tên state trùng tên template.
+Convention keeps flow XML short and readable when state names match template names.
 
-### 5.2. Flow-relative view ID
+### 5.2. Flow-Relative View ID
 
-Thuộc tính `view` có thể chỉ đường dẫn tương đối với thư mục làm việc của flow:
+The `view` attribute can specify a path relative to the flow's working directory:
 
 ```xml
 <view-state id="reviewBooking" view="booking/review.jsp" />
 ```
 
-Nếu flow nằm trong `/WEB-INF/flows/booking/booking.xml`, đường dẫn trên được hiểu tương đối với thư mục `/WEB-INF/flows/booking/`.
+If the flow lives at `/WEB-INF/flows/booking/booking.xml`, that path is resolved relative to `/WEB-INF/flows/booking/`.
 
-### 5.3. Absolute view ID
+### 5.3. Absolute View ID
 
-Có thể chỉ rõ đường dẫn tuyệt đối trong web application:
+You can specify an absolute path within the web application:
 
 ```xml
 <view-state id="reviewBooking"
             view="/WEB-INF/views/booking/review.jsp" />
 ```
 
-Cách này hữu ích khi nhiều flow dùng chung view nằm ở thư mục tập trung.
+This approach is helpful when multiple flows share views located in a central directory.
 
-### 5.4. Logical view ID
+### 5.4. Logical View ID
 
-Khi dùng Spring MVC `ViewResolver`, view ID có thể là tên logic thay vì đường dẫn file:
+When using a Spring MVC `ViewResolver`, the view ID can be a logical name rather than a file path:
 
 ```xml
 <view-state id="reviewBooking" view="booking/review" />
 ```
 
-Một `InternalResourceViewResolver`, `ThymeleafViewResolver` hoặc resolver khác có thể ánh xạ `booking/review` thành template thực tế. Khi dùng logical ID, phải bảo đảm resolver tương ứng được đưa vào `MvcViewFactoryCreator`.
+An `InternalResourceViewResolver`, `ThymeleafViewResolver`, or other resolver can map `booking/review` to an actual template. When using logical IDs, make sure the corresponding resolver is wired into `MvcViewFactoryCreator`.
 
-| Kiểu view ID | Ví dụ | Cách phân giải |
+| View ID Type | Example | Resolution Mechanism |
 | --- | --- | --- |
-| Convention | `id="enterBookingDetails"` | Lấy view ID theo state ID |
-| Flow-relative | `view="booking/review.jsp"` | Tương đối với thư mục flow |
-| Absolute | `view="/WEB-INF/views/booking/review.jsp"` | Đường dẫn trong web application |
-| Logical | `view="booking/review"` | Được Spring MVC `ViewResolver` phân giải |
+| Convention | `id="enterBookingDetails"` | Derives view ID from state ID |
+| Flow-relative | `view="booking/review.jsp"` | Relative to flow directory |
+| Absolute | `view="/WEB-INF/views/booking/review.jsp"` | Path within the web application |
+| Logical | `view="booking/review"` | Resolved by Spring MVC `ViewResolver` |
 
-## 6. MvcViewFactoryCreator trong Spring MVC
+## 6. MvcViewFactoryCreator in Spring MVC
 
-`MvcViewFactoryCreator` tạo các view factory sử dụng view system của Spring MVC. Nó là lựa chọn phù hợp khi flow render JSP, Thymeleaf, FreeMarker hoặc một công nghệ view đã tích hợp với Spring MVC.
+`MvcViewFactoryCreator` creates view factories backed by Spring MVC's view system. It is the right choice when flows render JSP, Thymeleaf, FreeMarker, or another view technology integrated with Spring MVC.
 
-Theo mặc định, creator có thể phân giải view-relative resources như JSP trong thư mục làm việc của flow. Nó cũng hỗ trợ dùng lại các `ViewResolver` đã được khai báo trong Spring MVC application context.
+By default, the creator can resolve flow-relative resources such as JSPs inside the flow's working directory. It also supports reusing `ViewResolver`s already declared in the Spring MVC application context.
 
-### 6.1. Dùng view resolver đã có
+### 6.1. Using an Existing View Resolver
 
-Giả sử ứng dụng có `ViewResolver` tên `mvcViewResolver`. Có thể nối resolver này vào `MvcViewFactoryCreator`:
+Suppose the application has a `ViewResolver` named `mvcViewResolver`. You can wire it into `MvcViewFactoryCreator`:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -226,13 +226,13 @@ Giả sử ứng dụng có `ViewResolver` tên `mvcViewResolver`. Có thể n�
 </bean>
 ```
 
-Điểm quan trọng là `flow-registry` tham chiếu đúng `flow-builder-services`. Nếu chỉ khai báo bean `MvcViewFactoryCreator` nhưng không đưa nó vào dịch vụ build flow mà registry sử dụng, flow vẫn có thể được build bằng creator mặc định.
+Crucially, `flow-registry` must reference the right `flow-builder-services`. If you declare an `MvcViewFactoryCreator` bean without wiring it into the flow builder services used by the registry, flows may still be built using the default creator.
 
-Khi có nhiều Spring MVC view resolver, truyền chúng theo thứ tự ưu tiên mong muốn. Creator sẽ lần lượt dùng chuỗi resolver đó để phân giải view ID.
+When multiple Spring MVC view resolvers exist, pass them in the desired priority order. The creator uses that resolver chain sequentially to resolve view IDs.
 
-### 6.2. Cấu hình bằng Java
+### 6.2. Configuration in Java
 
-Với Java configuration, có thể tạo creator và đưa nó vào `FlowBuilderServices`:
+With Java configuration, you can create the creator and pass it into `FlowBuilderServices`:
 
 ```java
 import java.util.List;
@@ -278,49 +278,49 @@ public class BookingFlowConfiguration extends AbstractFlowConfiguration {
 }
 ```
 
-`FlowBuilderServices` là tập dịch vụ dùng trong lúc xây dựng flow. Ở đây, registry được tạo bằng chính `FlowBuilderServices` có `MvcViewFactoryCreator`, nên các view-state trong flow được cấu hình theo resolver đã chọn.
+`FlowBuilderServices` is the suite of services used during flow building. Here, the registry is built with the exact `FlowBuilderServices` carrying `MvcViewFactoryCreator`, so view-states in the flow are configured with the chosen resolver.
 
-Ứng dụng vẫn cần khai báo `FlowExecutor` và tích hợp HTTP adapter/mapping theo cấu hình Spring Web Flow thông thường. `FlowExecutor` điều khiển flow execution ở runtime; nó không thay thế nhiệm vụ tạo view factory của flow builder.
+The application still needs to declare `FlowExecutor` and HTTP adapter/mapping integration per standard Spring Web Flow configuration. `FlowExecutor` drives flow execution at runtime; it does not replace the flow builder's job of creating view factories.
 
-## 7. Các tùy chọn thường dùng của MvcViewFactoryCreator
+## 7. Common Options on MvcViewFactoryCreator
 
-Không phải ứng dụng nào cũng cần tùy chỉnh mọi thuộc tính. Hãy bắt đầu bằng resolver hiện có và chỉ cấu hình thêm khi có yêu cầu cụ thể.
+Not every application needs to customize every property. Start with your existing resolver and configure extras only when specific requirements arise.
 
-| Thuộc tính/phương thức | Ý nghĩa | Khi nào cần |
+| Property/Method | Meaning | When Needed |
 | --- | --- | --- |
-| `setViewResolvers(...)` | Đặt chuỗi Spring MVC `ViewResolver` | Dùng logical view ID hoặc tái sử dụng resolver của ứng dụng |
-| `setDefaultViewSuffix(...)` | Đổi suffix mặc định của flow-relative resource; mặc định `.jsp` | Template convention dùng `.html`, `.ftl` hoặc suffix khác |
-| `setFlowViewResolver(...)` | Cung cấp `FlowViewResolver` tùy chỉnh | Cần kiểm soát đầy đủ cách Web Flow tìm `View` |
-| `setUseSpringBeanBinding(true)` | Dùng Spring `BeanWrapper` cho data binding | Muốn dùng cơ chế binding của Spring MVC |
-| `setEventIdParameterName(...)` | Đổi tên request parameter chứa event ID; mặc định `_eventId` | View/client dùng giao thức event parameter riêng |
-| `setFieldMarkerPrefix(...)` | Đặt prefix cho marker của field rỗng; mặc định `_` | Tùy biến cách nhận biết checkbox/field rỗng |
-| `setMessageCodesResolver(...)` | Tùy chỉnh cách tạo message code cho binding/validation errors | Muốn đồng nhất message code với Spring MVC controller |
+| `setViewResolvers(...)` | Sets the Spring MVC `ViewResolver` chain | Using logical view IDs or reusing application resolvers |
+| `setDefaultViewSuffix(...)` | Changes the default suffix for flow-relative resources; default `.jsp` | Convention templates use `.html`, `.ftl`, or another suffix |
+| `setFlowViewResolver(...)` | Supplies a custom `FlowViewResolver` | Need full control over how Web Flow resolves `View`s |
+| `setUseSpringBeanBinding(true)` | Uses Spring `BeanWrapper` for data binding | Want Spring MVC's bean binding behavior |
+| `setEventIdParameterName(...)` | Renames the request parameter carrying the event ID; default `_eventId` | Views/clients use a custom event parameter protocol |
+| `setFieldMarkerPrefix(...)` | Sets the prefix for empty-field markers; default `_` | Customizing detection of unchecked checkboxes / empty fields |
+| `setMessageCodesResolver(...)` | Customizes how message codes are generated for binding/validation errors | Want message codes consistent with Spring MVC controllers |
 
-`setUseSpringBeanBinding(true)` là tùy chọn, không phải điều kiện bắt buộc để dùng Spring MVC view. Mặc định của thuộc tính này là `false`; khi bật, Web Flow dùng Spring `BeanWrapper` cho binding.
+`setUseSpringBeanBinding(true)` is optional, not a prerequisite for using Spring MVC views. Its default is `false`; when enabled, Web Flow uses Spring's `BeanWrapper` for binding.
 
-Nếu không cấu hình `MessageCodesResolver`, Web Flow dùng `WebFlowMessageCodesResolver`. Có thể cung cấp `DefaultMessageCodesResolver` nếu muốn quy tắc message code nhất quán với Spring MVC controllers.
+If no `MessageCodesResolver` is configured, Web Flow uses `WebFlowMessageCodesResolver`. You can provide `DefaultMessageCodesResolver` if you want message code conventions consistent with Spring MVC controllers.
 
-## 8. FlowBuilderServices và FlowRegistry
+## 8. FlowBuilderServices and FlowRegistry
 
-`ViewFactoryCreator` không được cấu hình trực tiếp trên từng request. Nó là một trong các dịch vụ được flow builder sử dụng khi dựng flow definition.
+`ViewFactoryCreator` is not configured per request. It is one of the services used by the flow builder when constructing flow definitions.
 
-Các dịch vụ build flow có thể gồm:
+Flow-building services can include:
 
-- `ConversionService`: chuyển đổi kiểu dữ liệu khi xử lý input, action result và binding.
-- `ExpressionParser`: đánh giá biểu thức trong flow definition.
-- `ViewFactoryCreator`: tạo factory cho view-state.
-- Validator và `ValidationHintResolver`: hỗ trợ validation model.
+- `ConversionService`: converts data types when processing inputs, action results, and binding.
+- `ExpressionParser`: evaluates expressions inside flow definitions.
+- `ViewFactoryCreator`: creates factories for `view-state`s.
+- Validator and `ValidationHintResolver`: support model validation.
 
-`FlowRegistry` quản lý các flow definition đã đăng ký. Khi registry được tạo, nó dùng `FlowBuilderServices` để build các flow từ XML hoặc nguồn định nghĩa khác.
+`FlowRegistry` manages registered flow definitions. When the registry is created, it uses `FlowBuilderServices` to build flows from XML or other definition sources.
 
-`FlowExecutor` là dịch vụ trung tâm thực thi flow. Trong một ứng dụng Spring MVC, `FlowHandlerMapping` và `FlowHandlerAdapter`/`FlowController` định tuyến HTTP request tới executor. Các thành phần này làm việc ở runtime sau khi flow definition đã được xây dựng.
+`FlowExecutor` is the central service that executes flows. In a Spring MVC application, `FlowHandlerMapping` and `FlowHandlerAdapter`/`FlowController` route HTTP requests to the executor. These components operate at runtime after flow definitions have already been built.
 
 ```mermaid
 flowchart LR
     A["Flow XML"] --> B["FlowRegistry"]
     C["FlowBuilderServices"] --> B
     C --> D["ViewFactoryCreator"]
-    D --> E["ViewFactory cho từng view-state"]
+    D --> E["ViewFactory per view-state"]
     B --> F["FlowExecutor"]
     F --> G["Flow execution"]
     G --> E
@@ -328,13 +328,13 @@ flowchart LR
     H --> I["Spring MVC ViewResolver"]
 ```
 
-Khi `flow-builder-services` không được khai báo, Web Flow sử dụng các dịch vụ mặc định. Khi khai báo `flow-builder-services`, chỉ cần tham chiếu những dịch vụ muốn thay đổi; các dịch vụ còn lại tiếp tục dùng mặc định.
+When `flow-builder-services` is omitted, Web Flow uses default services. When `flow-builder-services` is declared, you only need to reference the services you want to override; the rest continue using defaults.
 
-## 9. JSF sử dụng JsfViewFactoryCreator
+## 9. JSF Uses JsfViewFactoryCreator
 
-JSF không phân giải view bằng Spring MVC `ViewResolver`. Nó có component tree, `FacesContext`, `ViewHandler` và lifecycle riêng. Vì vậy, tích hợp JSF dùng `JsfViewFactoryCreator` để tạo JSF-specific `ViewFactory`.
+JSF does not resolve views using Spring MVC `ViewResolver`s. It has its own component tree, `FacesContext`, `ViewHandler`, and lifecycle. Therefore, JSF integration uses `JsfViewFactoryCreator` to produce JSF-specific `ViewFactory` instances.
 
-Trong cấu hình JSF, `JsfViewFactoryCreator` là creator mặc định của JSF-specific `FlowBuilderServicesBuilder`. Có thể chỉ định rõ creator nếu muốn thể hiện cấu hình:
+In a JSF configuration, `JsfViewFactoryCreator` is the default creator of the JSF-specific `FlowBuilderServicesBuilder`. You can specify the creator explicitly to make configuration clear:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -355,44 +355,44 @@ public class FacesFlowConfiguration extends AbstractFacesFlowConfiguration {
 }
 ```
 
-`JsfViewFactoryCreator` tạo `JsfViewFactory`, còn factory này cung cấp JSF-specific `View`. Nó phối hợp với JSF lifecycle để khôi phục view và xử lý component events.
+`JsfViewFactoryCreator` creates `JsfViewFactory`, which in turn provides JSF-specific `View`s. It collaborates with the JSF lifecycle to restore views and handle component events.
 
-Trong ứng dụng JSF đầy đủ, còn cần cấu hình `FlowFacesContextLifecycleListener` cho flow executor và dùng `JsfFlowHandlerAdapter` để tích hợp request. Đoạn code trên chỉ minh họa việc chọn creator trong flow builder services.
+In a full JSF application, you also need to configure `FlowFacesContextLifecycleListener` on the flow executor and use `JsfFlowHandlerAdapter` for request integration. The snippet above illustrates only selecting the creator in `FlowBuilderServices`.
 
-Không đưa `MvcViewFactoryCreator` vào flow chạy trên JSF chỉ vì ứng dụng cũng có Spring MVC bean. Hãy chọn creator phù hợp với công nghệ view thực sự được flow sử dụng.
+Do not wire `MvcViewFactoryCreator` into a JSF-based flow simply because the application also contains Spring MVC beans. Pick the creator that matches the view technology actually used by the flow.
 
-## 10. Tạo view theo từng request
+## 10. Creating Views Per Request
 
-Sau khi flow definition đã có `ViewFactory`, runtime sử dụng factory khi state cần hiển thị view.
+Once a flow definition has its `ViewFactory` instances, runtime uses the factory whenever a state needs to display a view.
 
-Một chu trình đơn giản:
+A simple cycle:
 
-1. Người dùng mở flow; flow chuyển vào view-state đầu tiên.
-2. View-state yêu cầu factory cung cấp `View` cho `RequestContext`.
-3. View được render bằng công nghệ giao diện đã cấu hình.
-4. Browser gửi request tiếp theo với event do người dùng chọn.
-5. View implementation giải mã event và trả event cho flow execution.
-6. Flow xử lý binding/validation/action và transition.
-7. Nếu flow vẫn ở view-state hiện tại, factory cung cấp view cho lần render tiếp theo; nếu flow chuyển state, factory của state mới được sử dụng.
+1. The user opens the flow; the flow transitions into the first `view-state`.
+2. The `view-state` asks its factory for a `View` given the `RequestContext`.
+3. The view is rendered using the configured UI technology.
+4. The browser sends the next request with the user's chosen event.
+5. The `View` implementation decodes the event and returns it to the flow execution.
+6. The flow handles binding/validation/actions and transitions.
+7. If the flow stays on the current `view-state`, the factory supplies the view for the next render; if the flow transitions to another state, the new state's factory is used.
 
-Với Spring MVC, view implementation phối hợp với `ViewResolver` và `View` của Spring MVC. Với JSF, `JsfViewFactory` làm việc với JSF view/lifecycle. Flow engine không cần biết chi tiết về template engine hoặc component library.
+With Spring MVC, the `View` implementation collaborates with Spring MVC's `ViewResolver` and `View`. With JSF, `JsfViewFactory` works with JSF views/lifecycle. The flow engine does not need to know details about the template engine or component library.
 
-### 10.1. View-state có thể render nhiều lần
+### 10.1. A View-State Can Render Multiple Times
 
-Một view-state có thể được render ban đầu, sau đó render lại sau event hoặc Ajax request. Vì vậy, `ViewFactory` phải hỗ trợ khôi phục view và xử lý request tiếp theo của cùng flow execution.
+A `view-state` may render initially, then re-render after an event or Ajax request. Therefore, `ViewFactory` must support restoring views and processing subsequent requests for the same flow execution.
 
-Ví dụ, state tìm kiếm có thể giữ `searchCriteria` trong `viewScope`. Khi người dùng nhấn Next, event làm thay đổi trang kết quả và view được render lại. Factory cung cấp view tương ứng với state hiện tại để trình bày dữ liệu mới.
+For instance, a search state can keep `searchCriteria` in `viewScope`. When the user clicks Next, the event updates the results page and the view re-renders. The factory supplies a view corresponding to the current state to present the new data.
 
-### 10.2. View ID và event ID là hai khái niệm khác nhau
+### 10.2. View ID and Event ID Are Two Different Concepts
 
-- View ID chỉ ra template hoặc logical view cần render, ví dụ `booking/review`.
-- Event ID chỉ ra thao tác người dùng vừa phát, ví dụ `confirm`.
+- View ID identifies the template or logical view to render, such as `booking/review`.
+- Event ID identifies the user action just fired, such as `confirm`.
 
-Đổi view ID không tự đổi transition. Tương tự, đổi tên event parameter không làm template được phân giải sang một file khác.
+Changing the view ID does not automatically change transitions. Likewise, renaming the event parameter does not make a template resolve to a different file.
 
-## 11. Ví dụ hoàn chỉnh: flow đặt phòng dùng Spring MVC resolver
+## 11. Complete Example: Booking Flow Using a Spring MVC Resolver
 
-Giả sử ứng dụng dùng `InternalResourceViewResolver` để render JSP. Flow định nghĩa hai màn hình:
+Suppose the application uses `InternalResourceViewResolver` to render JSPs. The flow defines two screens:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -415,7 +415,7 @@ Giả sử ứng dụng dùng `InternalResourceViewResolver` để render JSP. F
 </flow>
 ```
 
-Resolver MVC:
+MVC resolver:
 
 ```xml
 <bean id="mvcViewResolver"
@@ -425,7 +425,7 @@ Resolver MVC:
 </bean>
 ```
 
-`MvcViewFactoryCreator` dùng resolver đó:
+`MvcViewFactoryCreator` using that resolver:
 
 ```xml
 <bean id="mvcViewFactoryCreator"
@@ -438,28 +438,28 @@ Resolver MVC:
 </bean>
 ```
 
-Khi flow yêu cầu logical view ID `booking/enterBookingDetails`, resolver ánh xạ nó thành:
+When the flow requests the logical view ID `booking/enterBookingDetails`, the resolver maps it to:
 
 ```text
 /WEB-INF/jsp/booking/enterBookingDetails.jsp
 ```
 
-Tương tự, `booking/reviewBooking` được ánh xạ thành `/WEB-INF/jsp/booking/reviewBooking.jsp`.
+Similarly, `booking/reviewBooking` is mapped to `/WEB-INF/jsp/booking/reviewBooking.jsp`.
 
-Trong ví dụ này, `view-state` không cần biết prefix hoặc suffix của resolver. Flow chỉ giữ logical view ID; Spring MVC chịu trách nhiệm tìm template vật lý.
+In this example, the `view-state` does not need to know the resolver's prefix or suffix. The flow only holds the logical view ID; Spring MVC is responsible for finding the physical template.
 
-## 12. Khi nào cần viết ViewFactoryCreator tùy chỉnh?
+## 12. When Should You Write a Custom ViewFactoryCreator?
 
-Hầu hết ứng dụng nên dùng `MvcViewFactoryCreator` hoặc `JsfViewFactoryCreator` đã có. Chỉ cần tự triển khai `ViewFactoryCreator` khi công nghệ view không được hỗ trợ bởi các tích hợp sẵn, hoặc khi ứng dụng có quy tắc tạo/khôi phục view riêng.
+Most applications should use the existing `MvcViewFactoryCreator` or `JsfViewFactoryCreator`. You only need to implement `ViewFactoryCreator` yourself when your view technology is unsupported by the built-in integrations, or when the application has custom view creation/restoration rules.
 
-Một implementation tùy chỉnh phải giải quyết ít nhất hai việc:
+A custom implementation must solve at least two tasks:
 
-1. Chọn view ID mặc định từ state ID khi flow không chỉ định `view`.
-2. Tạo `ViewFactory` từ view ID và các dịch vụ build flow được truyền vào.
+1. Choose a default view ID from the state ID when the flow does not specify `view`.
+2. Create a `ViewFactory` from the view ID and the flow-building services passed in.
 
-Ví dụ skeleton để thấy vị trí mở rộng:
+Skeleton example showing the extension point:
 
-Đoạn code sau là skeleton SPI; import và phần triển khai nội bộ của `CustomViewFactory` được lược bỏ vì phụ thuộc công nghệ view mà ứng dụng chọn.
+The following code is an SPI skeleton; imports and the internal implementation of `CustomViewFactory` are omitted because they depend on the view technology your application chooses.
 
 ```java
 public class CustomViewFactoryCreator implements ViewFactoryCreator {
@@ -478,8 +478,8 @@ public class CustomViewFactoryCreator implements ViewFactoryCreator {
             Validator validator,
             ValidationHintResolver validationHintResolver) {
 
-        // Tạo factory phù hợp với công nghệ view của ứng dụng.
-        // Factory sẽ cung cấp View thông qua getView(RequestContext).
+        // Create a factory suitable for your application's view technology.
+        // The factory will provide Views via getView(RequestContext).
         return new CustomViewFactory(
                 viewId,
                 expressionParser,
@@ -491,105 +491,105 @@ public class CustomViewFactoryCreator implements ViewFactoryCreator {
 }
 ```
 
-`CustomViewFactory` ở đây là lớp do ứng dụng tự triển khai, không phải class có sẵn trong Spring Web Flow. Trong triển khai thật, factory phải xử lý việc tạo/khôi phục view, render response và giải mã event theo hợp đồng của `View`.
+`CustomViewFactory` here is an application-implemented class, not a built-in Spring Web Flow class. In a real implementation, the factory must handle creating/restoring views, rendering responses, and decoding events per the `View` contract.
 
-Nếu chỉ cần thay cách phân giải tên view trong Spring MVC, hãy cân nhắc `setViewResolvers(...)` hoặc `setFlowViewResolver(...)` trước khi viết một creator hoàn toàn mới.
+If you only need to change how view names are resolved in Spring MVC, consider `setViewResolvers(...)` or `setFlowViewResolver(...)` before writing an entirely new creator.
 
-## 13. Kiểm thử cấu hình tạo view
+## 13. Testing View-Creation Configuration
 
-Có thể chia kiểm thử thành hai lớp:
+Testing can be divided into two layers:
 
-**Kiểm thử flow execution**
+**Flow execution testing**
 
-- Flow definition được registry load thành công.
-- View-state bắt đầu đúng state.
-- Event được xử lý và transition tới state dự kiến.
-- Model/binding/validation của view-state vẫn hoạt động sau khi thay creator.
+- The flow definition loads successfully from the registry.
+- The view-state starts on the expected state.
+- Events are processed and transition to the expected states.
+- View-state models/binding/validation still work after changing the creator.
 
-`AbstractXmlFlowExecutionTests` phù hợp để kiểm thử flow XML và các chuyển trạng thái. Tuy nhiên, một test execution đơn giản chưa chứng minh `ViewResolver` thật sự render đúng template.
+`AbstractXmlFlowExecutionTests` is suitable for testing XML flows and state transitions. However, a simple execution test does not prove that the real `ViewResolver` renders the right template.
 
-**Kiểm thử tích hợp view**
+**View integration testing**
 
-- Nạp Spring application context với `FlowBuilderServices`, registry và resolver thực tế.
-- Gửi request tới flow qua adapter/mapping.
-- Xác minh logical view ID được ánh xạ tới đúng template.
-- Xác minh response chứa nội dung của view mong đợi.
-- Gửi event từ view và xác minh flow tiếp tục đúng state.
+- Load the Spring application context with `FlowBuilderServices`, the registry, and the actual resolver.
+- Send requests to the flow through the adapter/mapping.
+- Verify that logical view IDs map to the expected templates.
+- Verify that the response contains the expected view content.
+- Submit events from the view and verify the flow advances to the right state.
 
-Nếu dùng JSF, kiểm thử thêm JSF lifecycle và view restoration. Nếu dùng Ajax/fragment, kiểm tra response fragment và DOM target ở tầng browser; không chỉ kiểm tra state của flow.
+If using JSF, also test the JSF lifecycle and view restoration. If using Ajax/fragments, test response fragments and DOM targets at the browser layer; do not only assert flow state.
 
-## 14. Lỗi thường gặp khi tạo và phân giải view
+## 14. Common Errors When Creating and Resolving Views
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra hoặc sửa |
+| Symptom | Common Cause | How to Check or Fix |
 | --- | --- | --- |
-| Flow báo không tìm thấy view | View ID theo convention không khớp tên template | Kiểm tra state ID, flow directory và suffix |
-| Template tồn tại nhưng Web Flow không tìm thấy | Flow dùng flow-relative ID nhưng file nằm ở thư mục khác | Dùng đúng đường dẫn tương đối hoặc absolute ID |
-| MVC controller render được nhưng flow không render | Flow builder không dùng resolver của MVC | Đưa resolver vào `MvcViewFactoryCreator` |
-| Đã khai báo creator nhưng không có hiệu lực | `flow-registry` không tham chiếu `flow-builder-services` chứa creator đó | Kiểm tra `flow-builder-services` của registry |
-| Logical view ID bị coi là đường dẫn resource | Chưa cấu hình `ViewResolver` chain | Dùng `setViewResolvers(...)` hoặc view ID dạng resource |
-| Resolver chọn nhầm template | Có nhiều resolver và thứ tự không phù hợp | Sắp xếp resolver theo thứ tự ưu tiên |
-| JSP được tìm với suffix sai | `defaultViewSuffix` không phù hợp hoặc resolver prefix/suffix sai | Kiểm tra cấu hình suffix và đường dẫn |
-| Binding khác hành vi Spring MVC | `useSpringBeanBinding` chưa được bật trong khi ứng dụng kỳ vọng `BeanWrapper` | Kiểm tra `setUseSpringBeanBinding(true)` |
-| Message code khác controller MVC | Web Flow đang dùng `WebFlowMessageCodesResolver` mặc định | Cấu hình `DefaultMessageCodesResolver` nếu cần cùng quy tắc |
-| JSF view không khôi phục đúng | Dùng MVC creator/resolver cho flow JSF | Dùng `JsfViewFactoryCreator` và JSF integration |
-| View render đúng lần đầu nhưng lỗi khi postback | View factory/view implementation không xử lý đúng việc khôi phục view hoặc giải mã event | Kiểm tra request event và lifecycle của view technology |
-| View ID trong flow sai chính tả | Thuộc tính `view` không khớp logical name hoặc resource | Kiểm tra view ID và mapping của resolver |
+| Flow reports view not found | Convention view ID does not match template name | Check state ID, flow directory, and suffix |
+| Template exists but Web Flow cannot find it | Flow uses flow-relative ID while file sits in another directory | Use the right relative path or an absolute ID |
+| MVC controller renders fine, but flow fails to render | Flow builder does not use MVC's resolver | Pass the resolver into `MvcViewFactoryCreator` |
+| Creator declared as a bean but has no effect | `flow-registry` does not reference `flow-builder-services` containing that creator | Check `flow-builder-services` on the registry |
+| Logical view ID treated as a resource path | `ViewResolver` chain not configured | Use `setViewResolvers(...)` or a resource-style view ID |
+| Resolver picks the wrong template | Multiple resolvers configured in the wrong order | Order resolvers by priority |
+| JSP looked up with wrong suffix | `defaultViewSuffix` mismatch or wrong resolver prefix/suffix | Check suffix configuration and paths |
+| Binding behaves differently from Spring MVC | `useSpringBeanBinding` is disabled while app expects `BeanWrapper` | Check `setUseSpringBeanBinding(true)` |
+| Message codes differ from MVC controllers | Web Flow uses `WebFlowMessageCodesResolver` by default | Configure `DefaultMessageCodesResolver` if matching rules are needed |
+| JSF view fails to restore properly | MVC creator/resolver used for a JSF flow | Use `JsfViewFactoryCreator` and JSF integration |
+| View renders on first pass but fails on postback | View factory/view implementation mishandles view restoration or event decoding | Inspect request events and the view technology's lifecycle |
+| Typo in flow view ID | `view` attribute does not match logical name or resource | Check the view ID and resolver mappings |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Tạo flow `support-request` gồm ba màn hình:
+Create a `support-request` flow with three screens:
 
-1. `enterContactDetails`: nhập email và thông tin liên hệ.
-2. `describeIssue`: mô tả vấn đề.
-3. `reviewRequest`: xem lại và gửi yêu cầu.
+1. `enterContactDetails`: enter email and contact info.
+2. `describeIssue`: describe the issue.
+3. `reviewRequest`: review and submit the request.
 
-Yêu cầu:
+Requirements:
 
-- Dùng convention cho `enterContactDetails`.
-- Dùng flow-relative view ID cho `describeIssue`.
-- Dùng logical view ID `support/review` cho `reviewRequest`.
-- Cấu hình `MvcViewFactoryCreator` với một Spring MVC `ViewResolver`.
-- Nối creator vào `FlowBuilderServices` và registry.
-- Xác minh resolver ánh xạ đúng cả ba view.
-- Thử đổi suffix mặc định và quan sát view ID theo convention thay đổi ra sao.
-- Viết integration test kiểm tra response của từng view và event chuyển state.
+- Use convention for `enterContactDetails`.
+- Use a flow-relative view ID for `describeIssue`.
+- Use the logical view ID `support/review` for `reviewRequest`.
+- Configure `MvcViewFactoryCreator` with a Spring MVC `ViewResolver`.
+- Wire the creator into `FlowBuilderServices` and the registry.
+- Verify the resolver maps all three views correctly.
+- Try changing the default suffix and observe how convention view IDs change.
+- Write an integration test checking the response of each view and state transition events.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-- `ViewFactoryCreator` được gọi ở giai đoạn build flow hay mỗi lần HTTP request?
-- Vì sao `ViewFactory` nhận `RequestContext` khi tạo view?
-- Khi nào nên dùng logical view ID thay cho đường dẫn JSP?
-- `MvcViewFactoryCreator` khác `JsfViewFactoryCreator` ở điểm nào?
-- Nếu `FlowRegistry` không dùng `FlowBuilderServices` đã cấu hình, điều gì xảy ra?
-- Vì sao flow execution test chưa đủ để chứng minh template đã được render đúng?
+- Is `ViewFactoryCreator` called during flow build time or on every HTTP request?
+- Why does `ViewFactory` take `RequestContext` when creating a view?
+- When should you use a logical view ID instead of a JSP path?
+- How does `MvcViewFactoryCreator` differ from `JsfViewFactoryCreator`?
+- If `FlowRegistry` does not use the configured `FlowBuilderServices`, what happens?
+- Why is a flow execution test insufficient to prove a template renders properly?
 
-## 16. Checklist cấu hình ViewFactory
+## 16. ViewFactory Configuration Checklist
 
-- [ ] Mỗi `view-state` có view ID hợp lệ theo convention hoặc thuộc tính `view`.
-- [ ] Đã xác định view ID là flow-relative, absolute hay logical.
-- [ ] `ViewFactoryCreator` phù hợp với công nghệ view của ứng dụng.
-- [ ] Nếu dùng Spring MVC, resolver cần thiết được đưa vào `MvcViewFactoryCreator`.
-- [ ] Resolver được sắp xếp đúng thứ tự nếu có nhiều resolver.
-- [ ] `FlowRegistry` sử dụng `FlowBuilderServices` chứa creator mong muốn.
-- [ ] Suffix mặc định phù hợp với template khi dùng flow-relative resources.
-- [ ] Data binding, conversion và validator được truyền qua cấu hình build flow phù hợp.
-- [ ] Nếu dùng JSF, flow được build với `JsfViewFactoryCreator`/JSF integration.
-- [ ] Có integration test xác minh view thực tế được phân giải và render.
+- [ ] Every `view-state` has a valid view ID via convention or the `view` attribute.
+- [ ] Each view ID is clearly identified as flow-relative, absolute, or logical.
+- [ ] `ViewFactoryCreator` matches the application's view technology.
+- [ ] If using Spring MVC, required resolvers are wired into `MvcViewFactoryCreator`.
+- [ ] Resolvers are ordered properly when multiple resolvers are present.
+- [ ] `FlowRegistry` uses the `FlowBuilderServices` containing the desired creator.
+- [ ] Default suffix matches templates when using flow-relative resources.
+- [ ] Data binding, conversion, and validators are passed through the appropriate flow-building configuration.
+- [ ] If using JSF, flows are built with `JsfViewFactoryCreator`/JSF integration.
+- [ ] Integration tests verify that real views are resolved and rendered.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- `ViewFactoryCreator` là SPI được flow builder dùng để tạo `ViewFactory` cho các `view-state`.
-- `ViewFactory` cung cấp `View` theo `RequestContext`; nó đóng gói việc tạo/khôi phục view và giải mã event.
-- `View` là abstraction render giao diện theo công nghệ view cụ thể.
-- `view-state` dùng state ID làm view ID theo convention nếu không khai báo `view`.
-- View ID có thể là flow-relative path, absolute path hoặc logical name do Spring MVC `ViewResolver` phân giải.
-- `MvcViewFactoryCreator` kết nối flow với Spring MVC view system; `JsfViewFactoryCreator` dùng JSF view/lifecycle.
-- `FlowBuilderServices` chứa `ViewFactoryCreator` và các dịch vụ build flow khác; `FlowRegistry` phải dùng đúng builder services đó.
-- `FlowExecutor` điều khiển flow ở runtime; nó không thay thế nhiệm vụ tạo view factory lúc build flow.
-- Chỉ viết creator tùy chỉnh khi các creator/resolver tích hợp sẵn không đáp ứng công nghệ view của ứng dụng.
-- Kiểm thử cần xác minh cả flow transition lẫn template/view được render thật.
+- `ViewFactoryCreator` is the SPI used by the flow builder to create `ViewFactory` instances for `view-state`s.
+- `ViewFactory` provides `View` instances for a `RequestContext`; it encapsulates view creation/restoration and event decoding.
+- `View` is the abstraction that renders UI according to a specific view technology.
+- `view-state` uses the state ID as the view ID by convention if `view` is omitted.
+- A view ID can be a flow-relative path, an absolute path, or a logical name resolved by a Spring MVC `ViewResolver`.
+- `MvcViewFactoryCreator` connects flows to Spring MVC's view system; `JsfViewFactoryCreator` uses JSF views/lifecycle.
+- `FlowBuilderServices` holds `ViewFactoryCreator` and other flow-building services; `FlowRegistry` must use that `FlowBuilderServices`.
+- `FlowExecutor` drives flows at runtime; it does not replace the flow builder's job of creating view factories at build time.
+- Only write a custom creator when built-in creators/resolvers cannot support your application's view technology.
+- Testing must verify both flow transitions and real template/view rendering.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow 3.0.2 Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_rendering_views)
 - [Spring Web Flow 3.0.2 Reference Guide — Configuring Custom FlowBuilder Services](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_configuring_custom_flowbuilder_services)

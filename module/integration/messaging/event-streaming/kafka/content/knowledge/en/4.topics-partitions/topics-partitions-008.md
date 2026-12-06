@@ -1,25 +1,25 @@
-# Tăng số partition và ảnh hưởng đến ánh xạ key
+# Increasing Partitions and Its Impact on Key Mapping
 
-Trong Kafka, partition là đơn vị lưu trữ, thứ tự và xử lý song song của một topic. Tăng số partition có thể giúp topic tiếp nhận nhiều luồng ghi hơn và cho consumer group xử lý song song nhiều hơn. Tuy nhiên, với producer dùng key để chọn partition, thay đổi số partition cũng làm thay đổi phép ánh xạ từ key sang partition. Một key trước đây được ghi vào partition này có thể được chuyển sang partition khác trong những lần gửi tiếp theo.
+In Kafka, a partition is the unit of storage, ordering, and parallel processing for a topic. Increasing the partition count can allow a topic to accept more parallel writes and enable consumer groups to process with higher concurrency. However, for producers that use keys to select partitions, changing the partition count also changes the key-to-partition mapping. A key previously written to one partition may be routed to another partition on subsequent sends.
 
-Đây là thay đổi kiến trúc, không chỉ là thao tác tăng một con số cấu hình. Các record cũ vẫn nằm trong partition ban đầu, trong khi record mới có thể được ghi sang partition mới. Vì Kafka chỉ bảo đảm thứ tự trong từng partition, việc một key xuất hiện ở hai partition có thể làm mất thứ tự quan sát được giữa lịch sử cũ và sự kiện mới. Với topic compacted, cùng key có thể còn xuất hiện ở nhiều partition và compaction không hợp nhất chúng trên toàn topic.
+This is an architectural change, not merely bumping a configuration number. Older records remain in their original partitions, while new records may be written to new partitions. Because Kafka only guarantees order within each partition, a key appearing in two partitions can break observed ordering between older history and newer events. For compacted topics, the same key may also end up in multiple partitions, and compaction does not merge them across the topic.
 
-Bài viết này giải thích cách Kafka ánh xạ key, điều gì xảy ra khi tăng partition, các rủi ro với ordering và log compaction, cũng như cách lập kế hoạch mở rộng an toàn cho hệ thống Java/Spring Kafka.
+This article explains how Kafka maps keys, what happens when partitions are increased, the risks to ordering and log compaction, and how to plan safe scaling for Java/Spring Kafka systems.
 
-## 1. Partition và key trong một topic
+## 1. Partitions and Keys in a Topic
 
-Một topic được chia thành một hoặc nhiều partition. Mỗi partition là một log độc lập, trong đó record được nối tiếp và có offset tăng dần. Kafka bảo đảm thứ tự đọc trong một partition. Giữa các partition khác nhau không có một thứ tự tổng thể.
+A topic is divided into one or more partitions. Each partition is an independent log where records are appended with strictly increasing offsets. Kafka guarantees read order within a partition. Across different partitions, there is no total order.
 
-Producer có thể gửi record theo một trong các cách:
+Producers can send records in one of several ways:
 
-- Chỉ định trực tiếp partition trong ProducerRecord.
-- Gửi key và để partitioner chọn partition.
-- Gửi record không có key và để partitioner phân phối record.
-- Sử dụng custom partitioner để áp dụng quy tắc định tuyến riêng.
+- Explicitly specify the partition in `ProducerRecord`.
+- Send a key and let the partitioner pick the partition.
+- Send a keyless record and let the partitioner distribute records.
+- Use a custom partitioner to apply custom routing rules.
 
-Trong trường hợp phổ biến nhất, producer gửi một key nghiệp vụ như orderId, customerId hoặc accountId. Key giúp các record thuộc cùng thực thể được đưa về cùng partition. Consumer trong cùng group có thể xử lý các partition khác nhau song song, trong khi các record của cùng key được đọc theo thứ tự trong partition đó.
+In the most common case, a producer sends a business key such as `orderId`, `customerId`, or `accountId`. The key routes records belonging to the same entity to the same partition. Consumers in the same group can process different partitions in parallel, while records for the same key are read in order within that partition.
 
-Ví dụ, topic orders có bốn partition:
+For example, an `orders` topic with four partitions:
 
 ~~~text
 orders
@@ -29,156 +29,156 @@ orders
   partition 3: order-103, order-107, order-111, ...
 ~~~
 
-Đây chỉ là hình minh họa. Trong thực tế, partition được chọn bằng hàm băm trên key đã serialize, không phải bằng cách lấy phần số trong orderId.
+This is purely an illustration. In practice, partitions are chosen by hashing the serialized key, not by taking the numeric suffix of `orderId`.
 
-Nếu mọi sự kiện của order-100 được gửi với cùng key, cùng serializer, cùng partitioner và cùng số partition, producer sẽ định tuyến chúng về cùng partition. Consumer có thể xử lý các sự kiện đó theo thứ tự offset trong partition.
+If every event for `order-100` is sent with the same key, same serializer, same partitioner, and same partition count, the producer routes them to the same partition. Consumers can process those events in offset order within the partition.
 
-## 2. Kafka ánh xạ key sang partition như thế nào?
+## 2. How Does Kafka Map Keys to Partitions?
 
-Với Java producer dùng partitioner mặc định và record có key, Kafka thường chọn partition bằng cách băm byte của key đã serialize rồi lấy phần dư theo số partition.
+With a Java producer using the default partitioner and a keyed record, Kafka typically selects the partition by hashing the bytes of the serialized key and taking the modulo with the partition count.
 
-Có thể biểu diễn khái quát như sau:
+This can be expressed generally as:
 
 \[
 partition = positiveHash(serializedKey) \bmod partitionCount
 \]
 
-Với DefaultPartitioner phổ biến của Kafka Java client, hàm băm dựa trên Murmur2. Điều cần chú ý là Kafka băm **byte sau serialize**, không băm trực tiếp đối tượng Java hay chuỗi ký tự mà người phát triển nhìn thấy.
+In the common `DefaultPartitioner` of the Kafka Java client, hashing is based on Murmur2. Note that Kafka hashes **the serialized bytes**, not the Java object or character string seen by the developer.
 
-Ví dụ, nếu key là chuỗi order-42 và StringSerializer tạo ra một dãy byte xác định, producer dùng dãy byte đó để tính partition. Nếu hai producer serialize cùng key thành hai dãy byte khác nhau, chúng có thể chọn hai partition khác nhau dù giá trị hiển thị giống nhau.
+For example, if the key is the string `order-42` and `StringSerializer` produces a deterministic byte sequence, the producer uses those bytes to calculate the partition. If two producers serialize the same key into two different byte sequences, they may choose two different partitions even though the displayed values look identical.
 
-Một số yếu tố quyết định kết quả ánh xạ:
+Factors determining the mapping result:
 
-- **Nội dung key:** hai key khác nhau có thể cho kết quả hash khác nhau.
-- **Serializer:** cùng đối tượng nhưng cách serialize khác có thể tạo byte khác.
-- **Partitioner:** partitioner mặc định và custom partitioner có thể dùng thuật toán khác nhau.
-- **Số partition:** là mẫu số của phép ánh xạ; thay đổi nó có thể làm thay đổi partition của key.
-- **Partition được chỉ định tường minh:** nếu ProducerRecord đã chỉ định partition, producer không cần chọn partition bằng hash key.
+- **Key content:** two different keys can produce different hashes.
+- **Serializer:** the same object serialized differently produces different bytes.
+- **Partitioner:** the default partitioner and custom partitioners can use different algorithms.
+- **Partition count:** acts as the modulus of the mapping; changing it can change a key's partition.
+- **Explicitly specified partition:** if `ProducerRecord` specifies a partition, the producer does not pick a partition by key hash.
 
-Với record không có key, producer không thể dùng hash theo thực thể. Default partitioner của Java client hiện đại thường dùng sticky partitioning: giữ một partition trong một khoảng gửi để gom batch hiệu quả rồi chuyển sang partition khác khi cần. Vì vậy, null key cũng không tạo ra bảo đảm ordering theo một thực thể cụ thể.
+For keyless records, the producer cannot hash by entity. Modern Java clients' default partitioners generally use sticky partitioning: sticking to one partition for a batching window to pack batches efficiently, then switching when appropriate. Thus, null keys also provide no per-entity ordering guarantee.
 
-### Ví dụ với bốn partition
+### Example with Four Partitions
 
-Giả sử một key có giá trị hash dương minh họa là 42. Với bốn partition:
+Suppose a key has an illustrative positive hash value of 42. With four partitions:
 
 \[
 42 \bmod 4 = 2
 \]
 
-Key đó được ghi vào partition 2.
+That key is written to partition 2.
 
-Nếu topic được tăng từ bốn lên sáu partition, phép tính trở thành:
+If the topic is increased from four to six partitions, the calculation becomes:
 
 \[
 42 \bmod 6 = 0
 \]
 
-Cùng key đó có thể được ghi vào partition 0 trong các lần gửi mới.
+The same key may now be written to partition 0 on new sends.
 
-Một key khác có hash minh họa là 12:
+Another key with an illustrative hash of 12:
 
 \[
 12 \bmod 4 = 0,\qquad 12 \bmod 6 = 0
 \]
 
-Key này vẫn được ánh xạ vào partition 0. Vì vậy, không phải mọi key đều chắc chắn chuyển partition khi tăng số partition; nhưng ứng dụng không nên dựa vào việc một số key tình cờ giữ nguyên vị trí.
+This key still maps to partition 0. Thus, not every key is guaranteed to move partitions when partitions increase; however, applications must not rely on some keys coincidentally staying put.
 
-Các con số 42 và 12 ở đây chỉ minh họa phép modulo, không phải kết quả hash thực tế của các chuỗi orderId tương ứng.
+The numbers 42 and 12 here only illustrate modulo arithmetic, not actual hash outputs for those `orderId` strings.
 
-## 3. Điều gì thay đổi khi tăng số partition?
+## 3. What Changes When Increasing Partitions?
 
-Giả sử topic orders đang có bốn partition và được tăng lên sáu partition.
+Suppose the `orders` topic currently has four partitions and is increased to six partitions.
 
-Trước khi mở rộng, các record mới được định tuyến vào partition 0 đến 3. Sau khi mở rộng, producer có thể định tuyến record vào partition 0 đến 5 tùy kết quả partitioner.
+Before scaling, new records were routed into partitions 0 through 3. After scaling, producers may route records into partitions 0 through 5 depending on partitioner output.
 
-Có ba điều cần tách biệt:
+Three facts must be kept distinct:
 
-1. **Partition cũ vẫn tồn tại.** Partition 0 đến 3 không bị đổi ID hoặc tự động đổi tên.
-2. **Partition mới được tạo thêm.** Partition 4 và 5 ban đầu chưa có record do topic mới được mở rộng; các record mới có thể bắt đầu được ghi vào chúng.
-3. **Record cũ không tự di chuyển.** Kafka không đọc lại toàn bộ log để phân phối record cũ sang sáu partition theo ánh xạ mới.
+1. **Old partitions still exist.** Partitions 0 through 3 do not change IDs or get renamed automatically.
+2. **New partitions are added.** Partitions 4 and 5 initially hold no records since the topic was just expanded; new records can start being written to them.
+3. **Old records do not move automatically.** Kafka does not re-read the entire log to redistribute old records across six partitions under the new mapping.
 
-Do đó, lịch sử của một key có thể bị chia thành hai phần:
+Consequently, a key's history can split into two parts:
 
 ~~~text
-Trước khi tăng partition:
+Before increasing partitions:
   order-42 -> partition 2
       offset 0: OrderCreated
       offset 8: PaymentAuthorized
       offset 15: OrderPacked
 
-Sau khi tăng từ 4 lên 6:
-  order-42 -> partition 0 (theo hash và số partition mới)
+After increasing from 4 to 6:
+  order-42 -> partition 0 (per hash and new partition count)
       offset 0: OrderShipped
       offset 1: OrderDelivered
 
-Lịch sử vẫn còn ở partition 2;
-các sự kiện mới có thể xuất hiện ở partition 0.
+History remains in partition 2;
+new events may appear in partition 0.
 ~~~
 
-Offset chỉ có ý nghĩa bên trong partition. Offset 1 của partition 0 không thể so sánh trực tiếp với offset 15 của partition 2 để suy ra thứ tự nghiệp vụ. Consumer group cũng có thể xử lý hai partition ở các thời điểm khác nhau.
+Offsets only have meaning inside a partition. Offset 1 of partition 0 cannot be directly compared with offset 15 of partition 2 to deduce business order. Consumer groups may also process the two partitions at different times.
 
-### Tăng partition không phải là di chuyển dữ liệu
+### Increasing Partitions Is Not Data Migration
 
-Thao tác tăng partition không thực hiện repartition toàn bộ record hiện có. Nó mở rộng cấu trúc topic để các lần ghi tiếp theo có thể sử dụng thêm partition.
+Increasing partitions does not repartition existing records. It expands the topic layout so subsequent writes can use additional partitions.
 
-Nếu cần toàn bộ lịch sử của một key nằm trong cùng partition mới, phải thực hiện một quy trình di chuyển hoặc phát lại dữ liệu có kiểm soát sang topic đích. Chỉ tăng số partition không đáp ứng yêu cầu đó.
+If a key's entire history must reside in the same new partition, you must execute a controlled migration or data replay workflow to a target topic. Simply increasing partitions does not accomplish that.
 
-### Tăng partition không tự động tăng replication factor
+### Increasing Partitions Does Not Automatically Increase Replication Factor
 
-Partition count và replication factor là hai cấu hình khác nhau:
+Partition count and replication factor are two separate configurations:
 
-- Partition count quyết định số log độc lập và mức song song tiềm năng.
-- Replication factor quyết định số bản sao của mỗi partition trên các broker.
+- Partition count determines the number of independent logs and potential parallelism.
+- Replication factor determines the number of copies of each partition across brokers.
 
-Tăng partition không có nghĩa là tăng replication factor. Cần kiểm tra việc gán replica cho partition mới, phân bố leader và tải giữa các broker theo chính sách cụm.
+Increasing partitions does not increase the replication factor. You must verify replica assignment for the new partitions, leader distribution, and load across brokers according to cluster policies.
 
-## 4. Ảnh hưởng đến thứ tự sự kiện theo key
+## 4. Impact on Per-Key Event Ordering
 
-Kafka bảo đảm thứ tự record trong một partition, không bảo đảm thứ tự giữa các partition. Khi số partition thay đổi, cùng một key có thể được ánh xạ sang partition khác. Đây là rủi ro quan trọng nhất nếu nghiệp vụ phụ thuộc thứ tự theo thực thể.
+Kafka guarantees record order within a single partition, not across partitions. When partition counts change, the same key may map to a different partition. This is the primary risk when business logic relies on per-entity order.
 
-Giả sử đơn hàng order-42 có các sự kiện:
+Suppose order `order-42` emits events:
 
 1. OrderCreated
 2. PaymentAuthorized
 3. OrderShipped
 
-Trước khi mở rộng, cả ba sự kiện được ghi vào partition 2. Consumer đọc theo offset nên quan sát được thứ tự này.
+Before scaling, all three events were written to partition 2. Consumers reading by offset observe this order.
 
-Sau khi tăng partition, OrderDelivered có thể được ghi vào partition 0. Nếu consumer xử lý partition 0 trước khi hoàn tất các record còn lại ở partition 2, hệ thống có thể quan sát OrderDelivered trước OrderShipped.
+After increasing partitions, `OrderDelivered` may be written to partition 0. If a consumer processes partition 0 before finishing remaining records in partition 2, the system may observe `OrderDelivered` before `OrderShipped`.
 
-Điều này có thể gây ra các lỗi nghiệp vụ:
+This can cause business bugs:
 
-- Trạng thái đơn hàng bị lùi về trạng thái cũ khi sự kiện đến muộn được áp dụng sau.
-- Read model hiển thị sai trạng thái trong một khoảng thời gian.
-- Một consumer phát thông báo hoặc gọi dịch vụ ngoài theo thứ tự không mong muốn.
-- Logic kiểm tra chuyển trạng thái từ chối sự kiện vì nó đến trước sự kiện tiền nhiệm.
-- Retry và xử lý song song làm thứ tự quan sát càng khó dự đoán.
+- Order state reverts to an older state when delayed events are applied afterward.
+- Read models display incorrect status temporarily.
+- A consumer sends notifications or invokes external services in an unintended order.
+- State-transition validation rejects an event because it arrives ahead of its prerequisite event.
+- Retries and parallel processing make observed ordering even less predictable.
 
-Ngay cả khi chỉ có một consumer instance, consumer vẫn đọc nhiều partition và không có thứ tự tổng thể giữa chúng. Nếu listener hoặc ứng dụng xử lý song song, khả năng hoàn thành công việc lệch thứ tự còn rõ hơn.
+Even with a single consumer instance, the consumer reads multiple partitions with no global order between them. If listeners or application logic process concurrently, out-of-order task completion becomes even more pronounced.
 
-### Khi key vẫn ở cùng partition
+### When a Key Stays on the Same Partition
 
-Một số key có thể tình cờ vẫn ánh xạ đến cùng partition ID sau khi tăng partition. Những key đó tiếp tục có lịch sử cũ và record mới trong cùng log. Tuy nhiên, đây là kết quả của phép hash và modulo, không phải bảo đảm chung cho topic.
+Some keys may coincidentally keep mapping to the same partition ID after a partition increase. Those keys continue having old history and new records in the same log. However, this is purely an artifact of hash and modulo math, not a topic-wide guarantee.
 
-Không nên thiết kế tính đúng đắn nghiệp vụ dựa trên giả định rằng key sẽ không đổi partition.
+Never build business correctness on the assumption that a key will not change partitions.
 
-### Cách bảo vệ tính đúng đắn nghiệp vụ
+### How to Protect Business Correctness
 
-Nếu thứ tự là yêu cầu bắt buộc, hãy bổ sung cơ chế kiểm tra ở tầng ứng dụng:
+If ordering is mandatory, add verification mechanisms at the application layer:
 
-- Gắn sequence number tăng dần theo thực thể hoặc phiên bản trạng thái.
-- Consumer chỉ áp dụng sự kiện có version hợp lệ; sự kiện cũ hoặc trùng lặp được bỏ qua hoặc đưa vào quy trình xử lý riêng.
-- Dùng cập nhật có điều kiện trong cơ sở dữ liệu, ví dụ chỉ cập nhật khi version mới lớn hơn version hiện tại.
-- Thiết kế handler idempotent để sự kiện được giao lại không làm lặp side effect.
-- Với nghiệp vụ cần xử lý tuần tự tuyệt đối, duy trì một tuyến xử lý ổn định cho key và thực hiện cutover có kiểm soát khi thay đổi tuyến.
+- Attach monotonically increasing per-entity sequence numbers or state versions.
+- Consumers apply only valid next versions; stale or duplicate events are skipped or routed to special handling.
+- Use conditional database updates, e.g., updating only when the new version exceeds the current version.
+- Design idempotent handlers so redelivered events do not repeat side effects.
+- For strict sequential requirements, maintain a stable routing lane per key and perform controlled cutovers when changing routes.
 
-Sequence number không tạo ra thứ tự vận chuyển giữa hai partition. Nó giúp ứng dụng phát hiện và kiểm soát thứ tự nghiệp vụ khi record đến lệch thứ tự.
+Sequence numbers do not enforce transport order between two partitions. They enable applications to detect and govern business order when records arrive out of order.
 
-## 5. Ảnh hưởng đặc biệt với compacted topic
+## 5. Special Impact on Compacted Topics
 
-Với topic bật log compaction, Kafka giữ trạng thái mới nhất theo key trong từng partition. Compaction hoạt động trên từng partition, không quét toàn bộ topic để hợp nhất các key giống nhau nằm ở các partition khác nhau.
+With log compaction enabled, Kafka retains the latest state per key within each partition. Compaction runs per partition; it does not scan the whole topic to merge identical keys sitting in different partitions.
 
-Nếu một key trước đây được ghi vào partition 2, nhưng sau khi tăng partition lại được ghi vào partition 0, topic có thể chứa:
+If a key was previously written to partition 2, then after increasing partitions is written to partition 0, the topic may contain:
 
 ~~~text
 partition 2:
@@ -188,9 +188,9 @@ partition 0:
   key=customer-42, value=SUSPENDED
 ~~~
 
-Mặc dù hai record có cùng key, log cleaner không hợp nhất chúng xuyên partition. Cả hai giá trị có thể còn tồn tại sau compaction.
+Even though both records share the same key, the log cleaner does not merge them across partitions. Both values can remain after compaction.
 
-Vấn đề nghiêm trọng hơn khi có tombstone:
+The problem becomes worse with tombstones:
 
 ~~~text
 partition 2:
@@ -200,48 +200,48 @@ partition 0:
   key=customer-42, value=null   (tombstone)
 ~~~
 
-Tombstone ở partition 0 chỉ đánh dấu xóa key trong phạm vi partition đó. Nó không xóa record ACTIVE ở partition 2. Nếu consumer dựng state store bằng cách đọc nhiều partition và xử lý không có một thứ tự toàn cục, trạng thái cuối cùng có thể không như mong đợi.
+The tombstone in partition 0 only marks the key deleted within that partition. It does not remove the `ACTIVE` record in partition 2. If a consumer builds a state store by reading multiple partitions without global ordering, the final state may not match expectations.
 
-Vì vậy, việc tăng partition của compacted topic đang lưu trạng thái theo key cần được xem xét rất cẩn thận. Hợp đồng phổ biến của compacted topic giả định cùng một key luôn được đưa về cùng partition trong suốt vòng đời của dữ liệu. Thay đổi số partition có thể phá vỡ giả định này đối với các lần ghi mới.
+Therefore, increasing partitions on a compacted topic storing per-key state must be evaluated very carefully. The standard contract of a compacted topic assumes the same key always routes to the same partition throughout the data lifecycle. Changing partition counts can break that assumption for new writes.
 
-Nếu cần thay đổi cấu trúc compacted topic, hãy lập kế hoạch di chuyển sang topic mới, chuyển toàn bộ lịch sử hoặc trạng thái cần thiết theo một ánh xạ nhất quán, xác định điểm cutover và kiểm tra kết quả state store trước khi chuyển consumer.
+If a compacted topic's layout must change, plan a migration to a new topic, transfer full required history or state under a consistent mapping, define a cutover point, and verify state store output before switching consumers.
 
-## 6. Tăng partition ảnh hưởng consumer group ra sao?
+## 6. How Does Increasing Partitions Affect Consumer Groups?
 
-Trong một consumer group, mỗi partition tại một thời điểm được gán cho tối đa một consumer trong group. Nhiều consumer có thể xử lý song song các partition khác nhau.
+Within a consumer group, each partition is assigned to at most one consumer in the group at a time. Multiple consumers can process different partitions in parallel.
 
-Ví dụ:
+Example:
 
-| Số partition | Số consumer trong group | Mức sử dụng song song tối đa |
+| Partition Count | Consumers in Group | Max Parallel Utilization |
 |---:|---:|---|
-| 4 | 1 | 1 consumer xử lý 4 partition |
-| 4 | 2 | Tối đa 2 consumer hoạt động |
-| 4 | 4 | Tối đa 4 consumer hoạt động |
-| 4 | 6 | 2 consumer không được gán partition |
-| 8 | 4 | Tối đa 4 consumer, mỗi consumer có thể nhận nhiều partition |
-| 8 | 8 | Tối đa 8 consumer hoạt động |
+| 4 | 1 | 1 consumer handles 4 partitions |
+| 4 | 2 | Up to 2 active consumers |
+| 4 | 4 | Up to 4 active consumers |
+| 4 | 6 | 2 consumers receive no partitions |
+| 8 | 4 | Up to 4 consumers, each may receive multiple partitions |
+| 8 | 8 | Up to 8 active consumers |
 
-Tăng partition có thể tạo thêm cơ hội song song cho consumer group, nhưng không tự khởi tạo thêm consumer. Nếu group vẫn chỉ có hai consumer, việc tăng từ bốn lên tám partition không làm số consumer hoạt động vượt quá hai.
+Increasing partitions creates more opportunity for consumer group parallelism, but it does not automatically spin up extra consumers. If the group still has only two consumers, scaling from four to eight partitions does not increase active consumers beyond two.
 
-Khi metadata topic thay đổi, consumer group có thể thực hiện rebalance để phân bổ lại partition. Trong quá trình rebalance, việc xử lý có thể tạm dừng hoặc bị gián đoạn tùy assignor, giao thức rebalance và cấu hình client. Với cooperative rebalancing, việc thu hồi và phân bổ lại có thể diễn ra theo từng phần, nhưng ứng dụng vẫn cần tính đến thay đổi assignment.
+When topic metadata changes, the consumer group may trigger a rebalance to redistribute partitions. During a rebalance, processing may pause or be interrupted depending on the assignor, rebalance protocol, and client configuration. With cooperative rebalancing, revocation and reassignment can occur incrementally, yet applications must still account for assignment changes.
 
-Một số tác động vận hành khác:
+Other operational impacts:
 
-- Consumer cần cập nhật metadata để nhận biết partition mới.
-- Assignment thay đổi có thể làm tăng thời gian rebalance và ảnh hưởng latency.
-- Mỗi partition bổ sung thêm chi phí quản lý log, index, file, metadata và replica trên broker.
-- Nhiều partition hơn có thể làm tăng chi phí phục hồi, leader election và xử lý khi broker mất kết nối.
-- Số partition cao không tự động giải quyết một key nóng, vì tất cả record của key đó vẫn được định tuyến về một partition tại một thời điểm.
+- Consumers must refresh metadata to discover new partitions.
+- Assignment changes can lengthen rebalances and affect latency.
+- Each extra partition adds broker overhead for logs, indexes, files, metadata, and replicas.
+- More partitions can increase recovery cost, leader election overhead, and disruption when brokers disconnect.
+- Higher partition counts do not resolve a hot key, since all records for that key still route to one partition at a time.
 
-### Partition count đặt giới hạn song song, không phải mục tiêu tự thân
+### Partition Count Sets the Parallelism Ceiling, Not an End Goal
 
-Trong một consumer group, số partition thường giới hạn số consumer có thể thực sự xử lý đồng thời. Tuy nhiên, chọn số partition quá lớn cũng có chi phí trên broker, client và vận hành. Hãy xác định số consumer dự kiến, throughput trên mỗi partition, kích thước record, độ trễ và khả năng mở rộng của cụm trước khi quyết định.
+In a consumer group, partition count generally caps how many consumers can process simultaneously. However, choosing too many partitions also carries broker, client, and operational costs. Determine expected consumers, per-partition throughput, record sizes, latency, and cluster scalability before deciding.
 
-## 7. Ví dụ tăng partition bằng CLI và Java AdminClient
+## 7. Example: Increasing Partitions via CLI and Java AdminClient
 
-### Dùng kafka-topics.sh
+### Using kafka-topics.sh
 
-Giả sử topic orders có bốn partition và muốn tăng lên tám:
+Suppose the `orders` topic has four partitions and should be increased to eight:
 
 ~~~bash
 kafka-topics.sh \
@@ -251,9 +251,9 @@ kafka-topics.sh \
   --partitions 8
 ~~~
 
-Giá trị truyền vào là tổng số partition mong muốn sau khi thay đổi, không phải số partition cần cộng thêm. Trong ví dụ này, Kafka tăng từ bốn lên tám.
+The value passed is the desired total partition count after the change, not the number of partitions to add. In this example, Kafka increases from four to eight.
 
-Kiểm tra cấu trúc topic:
+Inspect the topic layout:
 
 ~~~bash
 kafka-topics.sh \
@@ -262,13 +262,13 @@ kafka-topics.sh \
   --topic orders
 ~~~
 
-Đầu ra cho biết số partition và replica assignment. Hãy kiểm tra leader, replica và ISR của các partition mới sau khi thay đổi.
+The output shows partition counts and replica assignments. Verify leaders, replicas, and ISRs of the new partitions after the change.
 
-Kafka cho phép tăng số partition của topic, nhưng không hỗ trợ giảm số partition trực tiếp. Nếu cần ít partition hơn, thường phải tạo topic mới và di chuyển dữ liệu theo kế hoạch.
+Kafka allows increasing a topic's partition count, but does not support directly decreasing partitions. If fewer partitions are needed, you typically must create a new topic and migrate data according to plan.
 
-### Dùng AdminClient trong Java
+### Using AdminClient in Java
 
-Có thể quản lý partition bằng Kafka AdminClient:
+Partitions can be managed with Kafka `AdminClient`:
 
 ~~~java
 import java.util.Map;
@@ -296,102 +296,102 @@ public class TopicPartitionManager {
 }
 ~~~
 
-Trong ứng dụng thực tế, thao tác quản trị topic thường được thực hiện bởi deployment job hoặc thành phần quản trị có quyền phù hợp, thay vì để mọi instance của service tự ý thay đổi cấu trúc topic khi khởi động.
+In production systems, topic administration is typically executed by a deployment job or authorized governance component rather than letting every service instance alter topic topology at startup.
 
-Lệnh createPartitions chỉ hoàn thành thao tác tạo partition. Nó không tự di chuyển record cũ, không đảm bảo key giữ nguyên partition và cũng không kiểm tra rằng thứ tự nghiệp vụ vẫn đúng. Các điều kiện đó phải được đánh giá riêng.
+`createPartitions` only completes partition creation. It does not migrate old records, guarantee keys stay on their partitions, or verify business order remains intact. Those conditions must be evaluated separately.
 
-## 8. Khi nào nên tăng partition?
+## 8. When Should You Increase Partitions?
 
-Tăng partition là lựa chọn phù hợp khi có bằng chứng rằng số partition hiện tại đang giới hạn throughput hoặc parallelism và hệ thống có đủ tài nguyên để vận hành thêm partition.
+Increasing partitions is appropriate when evidence shows the current partition count limits throughput or parallelism and the cluster has enough resources to operate additional partitions.
 
-Các dấu hiệu nên kiểm tra:
+Signals to check:
 
-- Consumer lag tăng kéo dài dù consumer đã được tối ưu và có đủ tài nguyên.
-- Số consumer hoạt động bị giới hạn bởi số partition hiện tại.
-- Throughput trên mỗi partition đã chạm giới hạn thực tế của producer, broker hoặc consumer.
-- Dữ liệu có đủ số lượng key để phân phối tải đều qua nhiều partition.
-- Broker còn khả năng đáp ứng chi phí bổ sung về storage, replication, file và network.
+- Consumer lag grows persistently even after consumers are tuned and adequately provisioned.
+- Active consumer count is capped by the current partition count.
+- Per-partition throughput has hit practical producer, broker, or consumer limits.
+- Data contains enough distinct keys to distribute load evenly across more partitions.
+- Brokers have headroom for additional storage, replication, file handles, and network costs.
 
-Tuy nhiên, nếu chỉ có một key nóng chiếm phần lớn lưu lượng, tăng partition không chia nhỏ tải của key đó. Vì key vẫn được định tuyến vào một partition, consumer xử lý key nóng vẫn có thể trở thành nút thắt. Khi đó cần xem xét mô hình key, cách chia thực thể, giới hạn nghiệp vụ hoặc thiết kế xử lý riêng cho hot key.
+However, if a single hot key accounts for most traffic, increasing partitions does not split that key's load. Because the key still routes to one partition, the consumer handling that hot key remains a bottleneck. In that case, re-examine the key model, entity granularity, business limits, or dedicated hot-key handling.
 
-Trước khi tăng partition, hãy đánh giá:
+Before increasing partitions, evaluate:
 
-1. Topic có yêu cầu ordering nghiêm ngặt theo key không?
-2. Topic có bật compaction và đang được dùng làm nguồn dựng state không?
-3. Producer có dùng default partitioner, custom partitioner hay chỉ định partition trực tiếp?
-4. Các producer có dùng cùng serializer và quy tắc tạo key không?
-5. Consumer có chịu được sự kiện của cùng thực thể xuất hiện ở nhiều partition không?
-6. Số consumer, broker, replica và tài nguyên lưu trữ có phù hợp với số partition mới không?
-7. Có thể thực hiện thay đổi trong thời điểm tải thấp và quan sát rebalance không?
+1. Does the topic have strict per-key ordering requirements?
+2. Is the topic compacted and used as a source for state reconstruction?
+3. Do producers use the default partitioner, a custom partitioner, or explicit partition assignment?
+4. Do all producers use identical serializers and key-generation rules?
+5. Can consumers tolerate events for the same entity appearing across multiple partitions?
+6. Do consumer counts, brokers, replicas, and storage align with the new partition count?
+7. Can the change be executed during low traffic while monitoring rebalances?
 
-Nếu topic lưu event history mà ứng dụng chỉ cần đọc toàn bộ sự kiện, việc mở rộng có thể chấp nhận được sau khi đánh giá ordering. Nếu topic lưu trạng thái compacted theo key hoặc nghiệp vụ phụ thuộc thứ tự chặt chẽ, cần thiết kế migration trước khi thay đổi.
+If the topic stores an event history where applications simply consume all events, scaling may be acceptable after assessing ordering. If the topic stores key-compacted state or business logic depends on strict ordering, design a migration before making changes.
 
-## 9. Các phương án giữ ánh xạ key ổn định khi cần mở rộng
+## 9. Approaches for Keeping Key Mappings Stable When Scaling
 
-Không có một cách tăng partition nào tự động giữ nguyên ánh xạ key cho mọi topic. Lựa chọn phụ thuộc yêu cầu ordering, compaction, khả năng downtime và cách consumer dựng trạng thái.
+No partition-increase method automatically preserves key mappings for every topic. The right choice depends on ordering needs, compaction, acceptable downtime, and how consumers build state.
 
-### Giữ số partition và tối ưu trước
+### Keep Partition Count Fixed and Optimize First
 
-Nếu chưa thực sự cần thêm partition, có thể tối ưu producer batching, compression, linger, số request đồng thời, consumer xử lý theo lô, truy vấn cơ sở dữ liệu và cấu hình broker. Đây là lựa chọn ít tác động đến key mapping nhất.
+Before adding partitions, optimize producer batching, compression, linger, concurrent requests, batch consumer processing, database queries, and broker settings. This option has the least impact on key mapping.
 
-### Dùng custom partitioner hoặc bảng định tuyến ổn định
+### Use a Custom Partitioner or Stable Routing Table
 
-Ứng dụng có thể quản lý một ánh xạ rõ ràng từ key hoặc logical shard sang partition. Khi thêm partition, hệ thống chỉ chuyển những shard được chọn sau một kế hoạch cutover. Cách này đòi hỏi mọi producer tuân thủ cùng một bảng định tuyến và phiên bản cấu hình.
+Applications can maintain an explicit mapping from keys or logical shards to partitions. When adding partitions, the system moves only selected shards following a cutover plan. This requires every producer to obey the exact same routing table and configuration version.
 
-Không nên chỉ thêm một custom partitioner dùng modulo mới rồi cho rằng đã giữ ổn định key. Nếu thuật toán vẫn lấy hash modulo số partition hiện tại, vấn đề remapping vẫn còn.
+Do not just add a custom partitioner that still computes modulo over the current partition count and assume key stability is solved. If the algorithm still reduces hash modulo current partition count, remapping still occurs.
 
-### Dùng virtual shard
+### Use Virtual Shards
 
-Thay vì ánh xạ trực tiếp key vào số partition vật lý, ứng dụng ánh xạ key vào một tập virtual shard có số lượng ổn định. Một bảng định tuyến riêng ánh xạ virtual shard sang partition vật lý. Khi mở rộng, có thể chuyển quyền sở hữu một số shard theo từng đợt.
+Instead of mapping keys directly to physical partitions, map keys onto a fixed number of virtual shards. A separate routing table maps virtual shards to physical partitions. When scaling, ownership of selected shards can be shifted in batches.
 
-Virtual shard giúp kiểm soát phạm vi di chuyển, nhưng không loại bỏ bài toán chuyển dữ liệu và thứ tự. Khi một shard được chuyển sang partition khác, cần xác định điểm dừng ghi, chuyển trạng thái hoặc lịch sử cần thiết, rồi mới chuyển producer sang tuyến mới.
+Virtual shards bound the blast radius of migration, yet do not eliminate data movement and ordering concerns. When a shard moves to another partition, define a write pause, migrate required state or history, and only then flip producers to the new route.
 
-### Tạo topic mới và migrate có kiểm soát
+### Create a New Topic and Migrate Under Control
 
-Với compacted topic hoặc luồng yêu cầu thứ tự chặt chẽ, tạo topic mới thường dễ kiểm soát hơn việc thay đổi trực tiếp partition count của topic đang chạy.
+For compacted topics or streams requiring strict ordering, creating a new topic is often easier to control than altering a live topic's partition count in place.
 
-Một quy trình migration có thể gồm:
+A migration plan can include:
 
-1. Tạo topic mới với số partition và replication factor đã tính toán.
-2. Xác định key serializer, partitioner và quy tắc định tuyến cố định cho topic đích.
-3. Chọn điểm cutover hoặc tạm dừng ghi để tránh hai tuyến cùng phát sự kiện không đồng bộ.
-4. Chuyển trạng thái hiện tại hoặc phát lại lịch sử cần thiết sang topic mới, bảo đảm tất cả sự kiện của cùng key đi theo cùng một tuyến.
-5. Ghi nhận event ID hoặc sequence number để consumer phát hiện trùng lặp và sự kiện đến sai thứ tự.
-6. Kiểm tra số lượng record, trạng thái theo key, tombstone, lag và replica assignment.
-7. Chuyển consumer và producer sang topic mới theo một thời điểm được kiểm soát.
-8. Chỉ ngừng topic cũ sau khi xác nhận không còn consumer hoặc quy trình cần dữ liệu từ topic đó.
+1. Create the new topic with sized partition count and replication factor.
+2. Lock down key serializer, partitioner, and routing rules for the target topic.
+3. Choose a cutover point or pause writes to prevent two paths from emitting unsynchronized events.
+4. Migrate current state or replay required history to the new topic, ensuring all events for the same key follow one route.
+5. Record event IDs or sequence numbers so consumers detect duplicates and out-of-order arrivals.
+6. Verify record counts, per-key state, tombstones, lag, and replica assignment.
+7. Switch consumers and producers to the new topic at a controlled checkpoint.
+8. Retire the old topic only after confirming no consumers or processes still depend on it.
 
-Chi tiết migration phải phù hợp với retention, dung lượng dữ liệu, thời gian downtime cho phép và yêu cầu lưu lịch sử. Không nên xóa topic cũ ngay sau khi producer đổi cấu hình.
+Migration details must fit retention, data volume, allowable downtime, and history requirements. Never delete the old topic immediately after updating producer configs.
 
-## 10. Checklist trước và sau khi tăng partition
+## 10. Pre- and Post-Increase Checklist
 
-| Thời điểm | Việc cần kiểm tra |
+| Timing | Items to Verify |
 |---|---|
-| Trước thay đổi | Ghi lại partition count, replica assignment, leader và ISR |
-| Trước thay đổi | Xác nhận topic có compact hay không, có yêu cầu ordering theo key không |
-| Trước thay đổi | Kiểm tra serializer, partitioner và cách tạo key ở tất cả producer |
-| Trước thay đổi | Ước lượng số consumer, throughput, storage và broker capacity |
-| Khi thay đổi | Tăng đến tổng partition count mong muốn và theo dõi lỗi Admin API |
-| Sau thay đổi | Kiểm tra partition mới, leader, replica và ISR |
-| Sau thay đổi | Theo dõi consumer rebalance, lag, throughput và latency |
-| Sau thay đổi | Kiểm tra cùng key có bị xuất hiện ở partition khác nhau hay không |
-| Sau thay đổi | Xác minh sequence/version, trạng thái nghiệp vụ và hành vi duplicate |
-| Sau thay đổi | Với compacted topic, kiểm tra state store và tombstone trên toàn bộ luồng dữ liệu |
+| Before change | Record partition count, replica assignment, leaders, and ISRs |
+| Before change | Confirm whether the topic is compacted and whether key ordering is required |
+| Before change | Audit serializers, partitioners, and key construction across all producers |
+| Before change | Estimate consumer count, throughput, storage, and broker capacity |
+| During change | Increase to the desired total partition count and watch for Admin API errors |
+| After change | Inspect new partitions, leaders, replicas, and ISRs |
+| After change | Monitor consumer rebalances, lag, throughput, and latency |
+| After change | Verify whether the same key appears in different partitions |
+| After change | Validate sequences/versions, business states, and duplicate behavior |
+| After change | For compacted topics, inspect state stores and tombstones end-to-end |
 
-Một đợt mở rộng chỉ nên được coi là ổn định khi hệ thống đạt throughput mục tiêu, consumer group hoạt động bình thường và các bất biến nghiệp vụ theo key vẫn được giữ.
+A scaling event should be considered stable only once the system hits target throughput, consumer groups operate normally, and per-key business invariants hold.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-- **“Tăng partition sẽ tự chia lại record cũ.”** Kafka giữ record cũ trong partition ban đầu. Việc tăng partition chỉ mở thêm nơi ghi cho record mới.
-- **“Cùng key luôn ở cùng partition dù số partition thay đổi.”** Điều đó chỉ đúng khi các yếu tố định tuyến, gồm partition count, serializer và partitioner, vẫn tương thích.
-- **“Tăng partition luôn làm tăng throughput.”** Nó tăng khả năng song song tiềm năng. Broker, producer, consumer, network hoặc một key nóng vẫn có thể là nút thắt.
-- **“Một consumer group có thể xử lý song song không giới hạn.”** Số partition giới hạn số consumer có thể được gán partition tại cùng thời điểm.
-- **“Compaction tự hợp nhất cùng key ở mọi partition.”** Compaction diễn ra trong từng partition. Cùng key nằm ở hai partition có thể còn hai giá trị độc lập.
-- **“Tăng partition tương đương tăng replication factor.”** Hai cấu hình giải quyết hai vấn đề khác nhau: parallelism và độ dư thừa dữ liệu.
-- **“Có thể giảm partition count bằng lệnh alter.”** Kafka hỗ trợ tăng partition trực tiếp; giảm số partition thường cần tạo topic mới và migrate dữ liệu.
+- **"Increasing partitions automatically redistributes old records."** Kafka keeps old records in their original partitions. Increasing partitions only opens space for new writes.
+- **"The same key always stays in the same partition even when partition count changes."** That holds only while routing inputs—including partition count, serializer, and partitioner—remain compatible.
+- **"Increasing partitions always increases throughput."** It increases potential parallelism. Brokers, producers, consumers, network, or a hot key can still be the bottleneck.
+- **"A consumer group can scale parallelism without limit."** Partition count caps how many consumers can be assigned partitions concurrently.
+- **"Compaction automatically merges identical keys across all partitions."** Compaction runs per partition. The same key in two partitions can retain two independent values.
+- **"Increasing partitions is equivalent to increasing replication factor."** Those two configurations solve two different problems: parallelism and data redundancy.
+- **"You can reduce partition count with an alter command."** Kafka supports increasing partitions directly; reducing partitions typically requires creating a new topic and migrating data.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Tăng số partition có thể cải thiện khả năng mở rộng và parallelism của Kafka, nhưng cũng thay đổi phép ánh xạ key của các record mới. Các record cũ không được di chuyển, vì vậy cùng một key có thể có lịch sử ở partition cũ và sự kiện mới ở partition khác. Điều này ảnh hưởng trực tiếp đến ordering, consumer processing và đặc biệt là compacted topic.
+Increasing the partition count can improve Kafka scalability and parallelism, but it also alters key mapping for new records. Existing records are not relocated, so a single key can end up with history in an old partition and new events in another. This directly affects ordering, consumer processing, and especially compacted topics.
 
-Trước khi mở rộng, hãy xác định rõ yêu cầu ordering theo key, serializer và partitioner đang dùng, trạng thái compaction, năng lực consumer group và tài nguyên broker. Với luồng không phụ thuộc thứ tự toàn cục, tăng partition có thể là một bước mở rộng phù hợp sau khi kiểm tra tải. Với compacted topic hoặc nghiệp vụ cần thứ tự chặt chẽ, hãy dùng chiến lược định tuyến ổn định và migration có kiểm soát để giữ tính nhất quán của dữ liệu.
+Before scaling, clarify per-key ordering needs, active serializers and partitioners, compaction status, consumer group capacity, and broker resources. For streams without global ordering dependencies, increasing partitions can be an appropriate scaling step after load testing. For compacted topics or strict ordering requirements, rely on stable routing strategies and controlled migrations to preserve data consistency.

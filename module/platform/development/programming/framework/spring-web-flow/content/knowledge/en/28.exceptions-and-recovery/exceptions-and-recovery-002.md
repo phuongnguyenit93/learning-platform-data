@@ -1,19 +1,19 @@
-# Bắt lỗi trong action và trả sự kiện có ý nghĩa
+# Catching Errors in Actions and Returning Meaningful Events
 
-> **Chương:** Ngoại lệ và phục hồi  
-> **Mục tiêu:** Thiết kế action trong Spring Web Flow có khả năng nhận diện kết quả nghiệp vụ, bắt đúng những lỗi kỹ thuật có thể xử lý và trả về **event có ý nghĩa** để flow đi theo transition phù hợp. Bài học sử dụng một quy trình đặt lịch làm ví dụ, kết hợp Java, XML, form binding, MessageContext, scope, transaction và kiểm thử.
+> **Chapter:** Exceptions and Recovery  
+> **Goal:** Design an action in Spring Web Flow capable of recognizing business outcomes, catching only recoverable technical errors, and returning **meaningful events** so the flow follows the appropriate transitions. This lesson uses an appointment booking journey as an example, combining Java, XML, form binding, MessageContext, scopes, transactions, and testing.
 
-## 1. Action nằm ở đâu trong hành trình Web Flow?
+## 1. Where Does the Action Sit in a Web Flow Journey?
 
-Giả sử một người đặt lịch tư vấn theo quy trình **chọn khung giờ → nhập thông tin → xem lại → xác nhận**. Khi nhấn **Xác nhận**, người dùng mong đợi một trong các kết quả:
+Suppose a person books a consultation following the process **choose time slot → enter details → review → confirm**. When clicking **Confirm**, the user expects one of these outcomes:
 
-- Lịch được tạo thành công.
-- Khung giờ vừa được người khác đặt, cần chọn lại.
-- Yêu cầu đã được ghi nhận ở lần gửi trước, nên hiển thị lại kết quả đó.
-- Hệ thống chưa xác định được yêu cầu đã ghi thành công hay chưa.
-- Một dịch vụ cần thiết tạm thời không sẵn sàng, phải có đường phục hồi.
+- The appointment is created successfully.
+- The slot was just booked by someone else, requiring a new selection.
+- The request was already recorded on a previous submission, so that result should be displayed again.
+- The system cannot determine whether the request was saved successfully or not.
+- A required service is temporarily unavailable, requiring a recovery path.
 
-Trong **Spring Web Flow (SWF)**, các màn hình thường là `view-state`; thao tác gọi service để kiểm tra và lưu thường nằm ở `action-state`. **Action** tạo kết quả cho flow; **event** là tín hiệu kết quả; **transition** biến tín hiệu ấy thành việc đi tới state thích hợp.
+In **Spring Web Flow (SWF)**, screens are usually `view-state`s; operations calling services to validate and save usually reside in an `action-state`. The **action** produces an outcome for the flow; the **event** is the outcome signal; the **transition** turns that signal into navigation to the appropriate state.
 
 ~~~mermaid
 flowchart TD
@@ -24,66 +24,66 @@ flowchart TD
     B -->|"lookupUnavailable"| F["view-state: temporaryProblem"]
 ~~~
 
-Người dùng chỉ gửi event **confirm**. Các event **booked**, **slotUnavailable**, **statusUnknown** và **lookupUnavailable** phát sinh từ action sau khi gọi service. Vì thế, không nên gắn toàn bộ trường hợp “không thành công” với một event chung `error` không có ngữ nghĩa.
+The user only sends the **confirm** event. The **booked**, **slotUnavailable**, **statusUnknown**, and **lookupUnavailable** events originate from the action after calling the service. Therefore, you should not lump every "unsuccessful" case into a single meaningless `error` event.
 
-Điều hành trình cần biết là **kết quả nào đã được xác định** và **bước nào giúp người dùng tiếp tục một cách an toàn**.
+What the journey needs to know is **which outcome has been determined** and **which step helps the user proceed safely**.
 
-## 2. Phân biệt kết quả nghiệp vụ và ngoại lệ kỹ thuật
+## 2. Distinguish Business Outcomes from Technical Exceptions
 
-Trước khi viết một khối `try/catch`, hãy phân loại kết quả. Một yêu cầu bị từ chối theo quy tắc nghiệp vụ không nhất thiết là exception; ngược lại, exception kỹ thuật có thể xảy ra khi hệ thống chưa biết kết quả.
+Before writing a `try/catch` block, classify the outcomes. A request rejected by business rules is not necessarily an exception; conversely, a technical exception can occur while the system still does not know the outcome.
 
-| Tình huống | Bản chất | Cách action nên xử lý |
+| Situation | Nature | How the Action Should Handle It |
 | --- | --- | --- |
-| Khung giờ đã có người đặt | Kết quả nghiệp vụ đã biết | Nhận outcome `SLOT_UNAVAILABLE`, phát event `slotUnavailable` |
-| Đã đặt thành công với cùng request ID | Kết quả hợp lệ của thao tác lặp | Trả lại mã đặt chỗ cũ, phát event `booked` |
-| Form thiếu email | Lỗi binding/validation ở view-state | Giữ form, hiển thị lỗi field, chưa gọi action ghi |
-| Tra cứu danh sách giờ tạm timeout **trước khi ghi** | Lỗi kỹ thuật có thể xử lý an toàn | Phát `lookupUnavailable` nếu lớp service phân loại được |
-| Timeout sau khi gửi lệnh ghi, chưa biết đã commit chưa | Trạng thái ghi **không xác định** | Phát `statusUnknown`, chuyển sang kiểm tra kết quả |
-| NullPointerException do lỗi lập trình | Lỗi kỹ thuật ngoài dự kiến | Để cơ chế xử lý exception ghi nhận, không giả vờ là lỗi người dùng |
-| Không có quyền tạo lịch | Lỗi xác thực/phân quyền hoặc kết quả chính sách được bảo vệ | Từ chối theo tầng bảo mật/service, không bỏ qua quyền bằng transition |
+| Time slot already taken | Known business outcome | Receive `SLOT_UNAVAILABLE` outcome, emit `slotUnavailable` event |
+| Already booked with the same request ID | Valid outcome of a duplicate operation | Return existing booking ID, emit `booked` event |
+| Form missing email | Binding/validation error at view-state | Keep form, show field error, do not call write action |
+| Time-slot lookup timed out **before writing** | Safely handleable technical error | Emit `lookupUnavailable` if the service layer classifies it |
+| Timeout after sending write command, commit status unknown | Write state **unknown** | Emit `statusUnknown`, transition to status verification |
+| NullPointerException due to programming bug | Unexpected technical error | Let the exception-handling mechanism record it; do not pretend it is a user error |
+| No permission to create booking | Auth/authz error or protected policy outcome | Reject via security/service layer; do not bypass permissions with a transition |
 
-Mẫu tư duy cần áp dụng:
+Mental model to apply:
 
 ~~~text
-Action nhận yêu cầu
+Action receives request
     |
-    +-- Service trả kết quả nghiệp vụ rõ ràng
+    +-- Service returns clear business outcome
     |       +-- CONFIRMED         -> event booked
-    |       +-- SLOT_UNAVAILABLE -> event slotUnavailable
-    |       +-- ALREADY_BOOKED   -> event booked (cùng kết quả cũ)
+    |       +-- SLOT_UNAVAILABLE  -> event slotUnavailable
+    |       +-- ALREADY_BOOKED    -> event booked (same prior result)
     |
-    +-- Service nhận diện sự cố kỹ thuật có thể xử lý
-    |       +-- Chưa có side effect -> event lookupUnavailable
-    |       +-- Kết quả ghi chưa rõ -> event statusUnknown
+    +-- Service identifies handleable technical failure
+    |       +-- No side effects yet    -> event lookupUnavailable
+    |       +-- Write outcome unclear  -> event statusUnknown
     |
-    +-- Exception ngoài dự kiến -> cơ chế exception handling
+    +-- Unexpected exception -> exception handling mechanism
 ~~~
 
-**Lưu ý:** Một message `ERROR` hiển thị cho người dùng và một event `slotUnavailable` có hai vai trò riêng. Message diễn giải vấn đề; event chọn transition. Thêm message vào `MessageContext` không tự động kích hoạt transition `on="error"`.
+**Note:** An `ERROR` message shown to the user and a `slotUnavailable` event serve two separate roles. The message explains the issue; the event selects the transition. Adding a message to `MessageContext` does not automatically trigger an `on="error"` transition.
 
-## 3. Chọn tên event theo ý nghĩa kết quả
+## 3. Name Events After Outcome Semantics
 
-Event ID là một phần hợp đồng giữa action và flow definition. Các tên nên giúp người đọc hiểu trạng thái sau khi action chạy.
+The event ID is part of the contract between the action and the flow definition. Names should help readers understand the state after the action runs.
 
-| Event | Nghĩa được cam kết | State đích đề xuất |
+| Event | Committed Meaning | Suggested Target State |
 | --- | --- | --- |
-| `booked` | Hệ thống biết đã có lịch xác nhận, gồm trường hợp request lặp trả kết quả cũ | `completed` |
-| `slotUnavailable` | Hệ thống biết giờ yêu cầu không còn khả dụng | `chooseSlot` |
-| `lookupUnavailable` | Tác vụ tra cứu an toàn đã thất bại trước khi ghi | `temporaryProblem` |
-| `statusUnknown` | Chưa xác định lệnh ghi đã commit hay chưa | `pendingConfirmation` |
-| `pending` | Yêu cầu vẫn đang được đối soát | `pendingConfirmation` |
-| `requiresSupport` | Không thể tự xác định kết quả trong chính sách hiện tại | `manualRecovery` |
+| `booked` | The system knows a confirmed booking exists, including when a repeated request returns the prior result | `completed` |
+| `slotUnavailable` | The system knows the requested slot is no longer available | `chooseSlot` |
+| `lookupUnavailable` | A safe lookup operation failed prior to any write | `temporaryProblem` |
+| `statusUnknown` | Unknown whether the write command committed or not | `pendingConfirmation` |
+| `pending` | The request is still being reconciled | `pendingConfirmation` |
+| `requiresSupport` | Unable to automatically determine the outcome under current policy | `manualRecovery` |
 
-Tên `error` không phải lúc nào cũng sai, nhưng với nhiều đường phục hồi nó khiến người đọc phải xem code mới biết người dùng cần làm gì. Các tên `slotUnavailable`, `statusUnknown` giúp test và log rõ ràng hơn.
+The name `error` is not always wrong, but when there are multiple recovery paths, it forces readers to inspect code to know what the user needs to do. Names like `slotUnavailable` and `statusUnknown` make tests and logs clearer.
 
-**Không nên đặt event theo tên exception Java** như `SQLTimeoutException`. Flow cần mô tả kết quả ở mức nghiệp vụ/trải nghiệm. Chi tiết hạ tầng nằm trong service và log.
+**Avoid naming events after Java exceptions** such as `SQLTimeoutException`. The flow should describe outcomes at the business/experience level. Infrastructure details belong in services and logs.
 
-## 4. Thiết kế hợp đồng kết quả của service trước khi viết action
+## 4. Design the Service Result Contract Before Writing the Action
 
-Một hướng dễ hiểu là để service trả về kiểu kết quả biểu diễn **những outcome dự kiến**, thay vì ném exception cho mọi nhánh.
+A straightforward approach is having the service return a result type representing **expected outcomes**, rather than throwing exceptions for every branch.
 
 ~~~java
-// Các kiểu nghiệp vụ minh họa, do ứng dụng tự định nghĩa.
+// Illustrative business types defined by the application.
 public enum BookingStatus {
     CONFIRMED,
     ALREADY_CONFIRMED,
@@ -109,31 +109,31 @@ public final class BookingResult {
 }
 
 public interface BookingService {
-    // Bảo đảm idempotency theo requestId ổn định của một ý định đặt lịch.
+    // Guarantees idempotency by the stable requestId of a booking intent.
     BookingResult submitOnce(BookingDraft draft);
 
-    // Chỉ đọc/đối soát trạng thái theo requestId, không tạo lịch mới.
+    // Read-only/reconciliation status lookup by requestId; creates no new booking.
     BookingLookupResult findByRequestId(String requestId);
 }
 ~~~
 
-`BookingDraft` và `BookingLookupResult` là các kiểu nghiệp vụ ứng dụng cần triển khai. Đối với code minh họa bên dưới, giả sử `BookingDraft` chứa `requestId`, `slotId` và thông tin người đặt. **requestId được tạo một lần cho một ý định đặt lịch và được giữ khi người dùng Back, sửa form hoặc retry.**
+`BookingDraft` and `BookingLookupResult` are business types the application needs to implement. For the illustrative code below, assume `BookingDraft` contains `requestId`, `slotId`, and booker details. **The `requestId` is generated once per booking intent and preserved when the user navigates Back, edits the form, or retries.**
 
-Hợp đồng `submitOnce` cần xác định rõ:
+The `submitOnce` contract must clearly specify:
 
-1. Khi ghi thành công, trả `CONFIRMED` cùng `bookingId`.
-2. Nếu cùng `requestId` đã ghi trước đó, trả `ALREADY_CONFIRMED` và chính `bookingId` cũ.
-3. Khi khung giờ không còn, trả `SLOT_UNAVAILABLE`, không tạo bản ghi.
-4. Khi không biết thao tác ghi đã commit chưa, báo **trạng thái không xác định** theo hợp đồng kỹ thuật riêng; không khẳng định `SLOT_UNAVAILABLE`.
-5. Lỗi lập trình hoặc cấu hình ngoài dự kiến được để lộ cho cơ chế xử lý exception chung, không chuyển thành outcome nghiệp vụ giả.
+1. On successful write, return `CONFIRMED` with `bookingId`.
+2. If the same `requestId` was previously recorded, return `ALREADY_CONFIRMED` and the same prior `bookingId`.
+3. When the slot is gone, return `SLOT_UNAVAILABLE` and create no record.
+4. When it is unknown whether the write committed, signal **unknown status** via a dedicated technical contract; do not claim `SLOT_UNAVAILABLE`.
+5. Unexpected programming or configuration bugs are exposed to the general exception-handling mechanism rather than turned into fake business outcomes.
 
-Service phải giữ bất biến ở tầng database bằng transaction, ràng buộc unique và xử lý đồng thời. **Kiểm tra trước rồi INSERT** mà không có ràng buộc phù hợp vẫn có race condition.
+The service must enforce invariants at the database layer using transactions, unique constraints, and concurrency handling. **Check-then-INSERT** without proper constraints still suffers from race conditions.
 
-## 5. Action chuyển kết quả thành event trong Java
+## 5. Action Converting Outcomes to Events in Java
 
-Spring Web Flow cung cấp `org.springframework.webflow.execution.Event` để biểu diễn event và `RequestContext` để truy cập ngữ cảnh hiện tại. Một action bean thông thường có thể có method trả về `Event`, được gọi bằng biểu thức `evaluate` trong flow XML.
+Spring Web Flow provides `org.springframework.webflow.execution.Event` to represent events and `RequestContext` to access the current context. A plain action bean can have a method returning `Event`, invoked via an `evaluate` expression in flow XML.
 
-Ví dụ dưới đây minh họa **đường xử lý chính**. Hai exception `AvailabilityLookupUnavailableException` và `BookingOutcomeUnknownException` là **kiểu do ứng dụng tự định nghĩa**, chỉ được service ném khi đã xác định đúng tính chất sự cố.
+The example below illustrates the **primary handling path**. The two exceptions `AvailabilityLookupUnavailableException` and `BookingOutcomeUnknownException` are **application-defined types**, thrown by the service only when the nature of the failure is accurately identified.
 
 ~~~java
 import org.springframework.binding.message.MessageBuilder;
@@ -153,7 +153,7 @@ public final class BookingAction {
                 (BookingDraft) context.getFlowScope().get("draft");
 
         if (draft == null || draft.getRequestId() == null) {
-            // Bất biến lập trình bị vi phạm; không giả vờ lỗi form.
+            // Programming invariant violated; do not pretend it is a form error.
             throw new IllegalStateException(
                     "Missing booking draft or requestId");
         }
@@ -175,28 +175,28 @@ public final class BookingAction {
                                 .source("slotId")
                                 .code("booking.slot.unavailable")
                                 .defaultText(
-                                        "Khung giờ đã hết. Vui lòng chọn lại.")
+                                        "The time slot is taken. Please choose another.")
                                 .build());
                 return new Event(this, "slotUnavailable");
             }
 
-            // Outcome chưa được định nghĩa: lỗi hợp đồng service.
+            // Undefined outcome: service contract violation.
             throw new IllegalStateException(
                     "Unsupported booking status: " + result.getStatus());
 
         } catch (AvailabilityLookupUnavailableException ex) {
-            // Chỉ bắt khi service bảo đảm chưa phát sinh tác vụ ghi.
+            // Only catch when the service guarantees no write operation occurred.
             context.getMessageContext().addMessage(
                     new MessageBuilder()
                             .warning()
                             .code("booking.lookup.unavailable")
                             .defaultText(
-                                    "Chưa kiểm tra được lịch trống.")
+                                    "Could not check available time slots.")
                             .build());
             return new Event(this, "lookupUnavailable");
 
         } catch (BookingOutcomeUnknownException ex) {
-            // Có thể đã commit: giữ requestId để đối soát, không tạo ID mới.
+            // May have already committed: keep requestId for reconciliation, do not create a new ID.
             context.getFlowScope().put(
                     "pendingRequestId", draft.getRequestId());
             return new Event(this, "statusUnknown");
@@ -205,24 +205,24 @@ public final class BookingAction {
 }
 ~~~
 
-Đây là khung dạy học: các kiểu `BookingDraft`, exception và service phải được ứng dụng triển khai, bean phải được đăng ký và hành vi lưu/tra cứu cần được kiểm thử. **Không được ném `AvailabilityLookupUnavailableException` cho một timeout có thể xảy ra sau khi ghi**, vì nhánh đó gợi ý người dùng thử lại.
+This is a teaching skeleton: `BookingDraft`, the exceptions, and the service must be implemented by the application, the bean must be registered, and save/lookup behavior must be tested. **Never throw `AvailabilityLookupUnavailableException` for a timeout that might have occurred after a write**, because that branch encourages the user to retry.
 
-### 5.1. Vì sao không bắt `Exception` hoặc `Throwable`?
+### 5.1. Why Not Catch `Exception` or `Throwable`?
 
-Mẫu nguy hiểm:
+A dangerous pattern:
 
 ~~~java
 try {
     bookingService.submitOnce(draft);
     return new Event(this, "booked");
 } catch (Exception ex) {
-    return new Event(this, "slotUnavailable"); // SAI
+    return new Event(this, "slotUnavailable"); // WRONG
 }
 ~~~
 
-Một exception có thể là lỗi database, sai cấu hình, thiếu quyền, bug hoặc trạng thái ghi chưa xác định. Chuyển tất cả thành `slotUnavailable` làm người dùng hiểu sai sự thật và gây khó chẩn đoán vận hành.
+An exception could be a database failure, misconfiguration, missing permission, bug, or indeterminate write state. Turning everything into `slotUnavailable` misleads the user and makes operational diagnostics difficult.
 
-Ngay cả:
+Even:
 
 ~~~java
 catch (Exception ex) {
@@ -230,24 +230,24 @@ catch (Exception ex) {
 }
 ~~~
 
-cũng nguy hiểm nếu action vừa thực hiện thao tác ghi. Retry có thể tạo side effect lặp lại nếu tầng nghiệp vụ không thực sự idempotent.
+is dangerous if the action just performed a write operation. Retrying can create duplicate side effects if the business layer is not truly idempotent.
 
-**Chỉ bắt loại lỗi mà action biết cách xử lý đúng.** Các exception ngoài dự kiến phải đi theo chiến lược exception handling của Web Flow/Spring MVC và được ghi nhận ở tầng quan sát phù hợp.
+**Catch only the error types that the action knows how to handle properly.** Unexpected exceptions must follow Web Flow/Spring MVC's exception-handling strategy and be recorded at the appropriate observability layer.
 
-### 5.2. Bắt exception tại ranh giới phù hợp
+### 5.2. Catch Exceptions at the Appropriate Boundary
 
-Không phải exception nào cũng cần bắt trong action:
+Not every exception belongs inside an action's catch block:
 
-- **Validation đầu vào:** xử lý ở form binding/validator của `view-state`.
-- **Kết quả nghiệp vụ dự kiến:** service trả enum/result type rõ ràng.
-- **Lỗi kỹ thuật có nhánh phục hồi được kiểm chứng:** action có thể bắt exception chuyên biệt và trả event.
-- **Lỗi ngoài dự kiến:** để exception handler của ứng dụng ghi log và trả phản hồi an toàn.
+- **Input validation:** handled in the `view-state` form binding/validator.
+- **Expected business outcomes:** service returns an explicit enum/result type.
+- **Technical errors with a verified recovery branch:** action may catch a specific exception and return an event.
+- **Unexpected errors:** let the application's exception handler log and return a safe response.
 
-Nếu service của thư viện bên ngoài ném exception cho tình trạng hết chỗ, có thể **chuyển exception chuyên biệt thành kết quả nghiệp vụ ở lớp adapter/service**. Điều này giữ action độc lập với tên exception của nhà cung cấp.
+If a third-party library service throws an exception for a sold-out condition, you can **translate that specific exception into a business outcome in an adapter/service layer**. This keeps the action decoupled from vendor exception names.
 
-## 6. Định nghĩa transition tương ứng trong XML
+## 6. Define Corresponding Transitions in XML
 
-Flow XML dưới đây minh họa cách outcome của `BookingAction.submit` dẫn tới các state. Các view, bean, lớp model và cấu hình Spring MVC là phần ứng dụng phải cung cấp.
+The flow XML below illustrates how `BookingAction.submit` outcomes lead to states. Views, beans, model classes, and Spring MVC configuration must be provided by the application.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -260,7 +260,7 @@ Flow XML dưới đây minh họa cách outcome của `BookingAction.submit` d�
 
     <var name="draft" class="com.example.booking.BookingDraft"/>
 
-    <!-- Tạo requestId một lần; hàm này cần thiết lập draft. -->
+    <!-- Generate requestId once; this method must initialize the draft. -->
     <on-start>
         <evaluate expression="bookingService.initializeDraft(draft)"/>
     </on-start>
@@ -310,24 +310,24 @@ Flow XML dưới đây minh họa cách outcome của `BookingAction.submit` d�
 </flow>
 ~~~
 
-Trong ví dụ, **`checkStatus` phải là thao tác tra cứu trạng thái**, không gọi lại lệnh tạo lịch. Method `bookingAction.checkStatus(requestContext)` là hợp đồng cần được triển khai riêng, với các event `booked`, `pending` và `requiresSupport`. `initializeDraft` cũng là method ứng dụng tự cung cấp; nó tạo một request ID ổn định khi bắt đầu flow.
+In this example, **`checkStatus` must be a status-lookup operation**, never re-invoking the booking creation command. The `bookingAction.checkStatus(requestContext)` method is a contract to be implemented separately, returning the `booked`, `pending`, and `requiresSupport` events. `initializeDraft` is likewise an application-provided method; it generates a stable request ID when the flow starts.
 
-### 6.1. Vì sao `temporaryProblem` và `pendingConfirmation` khác nhau?
+### 6.1. Why Are `temporaryProblem` and `pendingConfirmation` Different?
 
-- **temporaryProblem:** service đã phân loại được việc tra cứu thất bại **trước khi thao tác ghi**. Retry có thể được phép nếu thỏa chính sách về số lần thử, khoảng chờ và quyền.
-- **pendingConfirmation:** lệnh ghi **có thể đã được thực hiện**. Người dùng được xem trạng thái hoặc yêu cầu hỗ trợ, không tự động tạo một yêu cầu mới.
+- **temporaryProblem:** the service classified the failure as a lookup error **before any write operation**. A retry may be allowed if it satisfies policies on attempt count, backoff, and permissions.
+- **pendingConfirmation:** the write command **may have already executed**. The user can check status or request support, without automatically creating a new request.
 
-Nếu dùng cùng một state `error` với nút `Retry` cho cả hai, người dùng có thể vô tình tạo đặt lịch trùng. Sự khác biệt trong event giúp diễn đạt chính sách phục hồi ngay trên sơ đồ flow.
+If you use the same `error` state with a `Retry` button for both, the user could accidentally create duplicate bookings. The distinction in events expresses the recovery policy directly on the flow diagram.
 
-### 6.2. Một event không có transition phù hợp
+### 6.2. An Event Without a Matching Transition
 
-Nếu action trả `statusUnknown` nhưng XML chỉ khai báo `booked` và `slotUnavailable`, flow sẽ không tự biết phải đi đâu. Hành vi với event không được xử lý phụ thuộc cấu hình/framework, có thể dẫn đến lỗi thực thi.
+If the action returns `statusUnknown` while XML only declares `booked` and `slotUnavailable`, the flow will not know where to go. Behavior for an unhandled event depends on configuration/framework and can lead to an execution error.
 
-Để tránh điều này, cần **kiểm tra tập event action có thể phát ra khớp với các transition của state** và có test cho từng nhánh. Khi thêm outcome nghiệp vụ mới vào service, phải cập nhật hợp đồng event/transition và view phục hồi tương ứng.
+To prevent this, **verify that the set of events an action can emit matches the state's transitions** and write tests for each branch. Whenever you add a new business outcome to the service, update the event/transition contract and corresponding recovery view.
 
-## 7. AbstractAction và event kết quả
+## 7. AbstractAction and Result Events
 
-Ngoài method bean thông thường, Spring Web Flow có cơ sở hạ tầng `org.springframework.webflow.action.AbstractAction` để triển khai action. Một implementation có thể override `doExecute(RequestContext)` và trả về `Event`:
+Besides plain bean methods, Spring Web Flow provides the `org.springframework.webflow.action.AbstractAction` base infrastructure for implementing actions. An implementation can override `doExecute(RequestContext)` and return an `Event`:
 
 ~~~java
 import org.springframework.webflow.action.AbstractAction;
@@ -351,18 +351,18 @@ public final class CheckPolicyAction extends AbstractAction {
 }
 ~~~
 
-`EligibilityService` là service minh họa do ứng dụng viết. Cách đăng ký action bean và gọi trong flow definition tùy mô hình cấu hình. Chọn method bean hay `AbstractAction` dựa trên khả năng tái sử dụng, kiểm thử và convention của dự án; **nguyên tắc phân loại outcome và exception không thay đổi**.
+`EligibilityService` is an illustrative application-written service. How the action bean is registered and invoked in the flow definition depends on the configuration style. Choosing a bean method or `AbstractAction` depends on reusability, testability, and project conventions; **the principles for classifying outcomes and exceptions remain unchanged**.
 
-**Khi kết quả là boolean đơn giản**, event `eligible`/`notEligible` dễ hiểu. Với nghiệp vụ nhiều kết quả, kiểu enum/result rõ nghĩa ở service tránh việc nhét hàng loạt nhánh exception vào action.
+**When the outcome is a simple boolean**, `eligible`/`notEligible` events are easy to follow. For business logic with multiple outcomes, an explicit enum/result type on the service avoids stuffing a chain of exception branches into the action.
 
-## 8. MessageContext: báo lỗi cho người dùng mà vẫn giữ event rõ nghĩa
+## 8. MessageContext: Reporting Errors to the User While Keeping Meaningful Events
 
-Một action thường cần trả **hai loại thông tin khác nhau**:
+An action often needs to return **two distinct kinds of information**:
 
-1. **Event ID** để flow chọn transition.
-2. **Message** để giao diện giải thích tình huống.
+1. **Event ID** so the flow chooses a transition.
+2. **Message** so the UI explains the situation.
 
-Spring Web Flow cung cấp `RequestContext.getMessageContext()` và `MessageBuilder` để thêm message:
+Spring Web Flow provides `RequestContext.getMessageContext()` and `MessageBuilder` to add messages:
 
 ~~~java
 context.getMessageContext().addMessage(
@@ -370,202 +370,202 @@ context.getMessageContext().addMessage(
                 .error()
                 .source("slotId")
                 .code("booking.slot.unavailable")
-                .defaultText("Khung giờ này đã có người đặt.")
+                .defaultText("This time slot is already booked.")
                 .build());
 
 return new Event(this, "slotUnavailable");
 ~~~
 
-Trong đoạn này:
+In this snippet:
 
-- `error()` là mức độ thông báo.
-- `source("slotId")` gắn thông báo với field chọn giờ.
-- `code(...)` là khóa i18n để tra cứu tiếng Việt/tiếng Anh.
-- `defaultText(...)` là nội dung dự phòng.
-- Event `slotUnavailable` mới là thứ flow dùng để chuyển sang `chooseSlot`.
+- `error()` is the severity level.
+- `source("slotId")` binds the message to the slot selection field.
+- `code(...)` is the i18n key for looking up localized text.
+- `defaultText(...)` is the fallback text.
+- The `slotUnavailable` event is what the flow actually uses to transition to `chooseSlot`.
 
-Một file tài nguyên có thể định nghĩa:
+A resource bundle file can define:
 
 ~~~properties
-# messages_vi.properties
-booking.slot.unavailable=Khung giờ này đã được đặt. Vui lòng chọn lại.
-booking.lookup.unavailable=Chưa tải được danh sách giờ trống. Vui lòng thử lại.
-booking.status.unknown=Chưa xác nhận được kết quả. Hãy kiểm tra trạng thái.
+# messages_en.properties
+booking.slot.unavailable=This time slot has already been booked. Please choose another.
+booking.lookup.unavailable=Could not load available time slots. Please try again.
+booking.status.unknown=Could not confirm the result yet. Please check the status.
 ~~~
 
-### 8.1. Cảnh báo về vòng đời thông báo
+### 8.1. Warning About Message Lifecycle
 
-Message được thêm ở action-state **không mặc nhiên tồn tại qua mọi redirect và thay đổi state**. Cần kiểm tra cách Web Flow truyền/hiển thị `MessageContext` với view engine và phiên bản đang dùng.
+Messages added in an action-state **do not automatically survive across every redirect and state change**. Check how Web Flow passes/renders `MessageContext` with your view engine and version in use.
 
-Nếu `slotUnavailable` phải tồn tại qua nhiều bước, có thể giữ **mã lý do nghiệp vụ** trong scope phù hợp rồi tạo message khi render view đích, hoặc dùng cơ chế thông báo có vòng đời ngắn được cấu hình rõ ràng. Tránh để banner lỗi tồn tại mãi trong HTTP session chung.
+If `slotUnavailable` must persist across multiple steps, you can keep a **business reason code** in an appropriate scope and build the message when rendering the target view, or use a clearly configured short-lived messaging mechanism. Avoid leaving error banners stuck indefinitely in a shared HTTP session.
 
-## 9. Không retry khi chưa biết thao tác ghi đã commit hay chưa
+## 9. Do Not Retry When You Do Not Know Whether the Write Committed
 
-Đây là tình huống phục hồi quan trọng nhất. Giả sử service đã gửi lệnh tạo booking đến database hoặc hệ thống ngoài, nhưng **response bị mất**. Action nhận timeout; người dùng chưa biết có booking hay không.
+This is the most critical recovery scenario. Suppose the service sent a create-booking command to the database or an external system, and **the response was lost**. The action receives a timeout; the user does not know whether a booking exists.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant F as Flow action
     participant S as BookingService
     participant D as Database
     U->>F: Confirm
     F->>S: submitOnce(requestId=R123)
-    S->>D: Ghi booking R123
-    D-->>S: Commit thành công
-    Note over S,F: Response thất lạc/timeout
-    S--xF: Kết quả chưa xác định
-    F-->>U: statusUnknown, kiểm tra trạng thái
+    S->>D: Write booking R123
+    D-->>S: Commit succeeded
+    Note over S,F: Response lost / timeout
+    S--xF: Outcome undetermined
+    F-->>U: statusUnknown, check status
 ~~~
 
-**Timeout không chứng minh thất bại**. Nếu action bắt `Exception` và trả event `failed`, người dùng có thể nghĩ chưa có đặt chỗ và bấm tạo mới. Cách an toàn hơn:
+**A timeout does not prove failure.** If the action catches `Exception` and returns a `failed` event, the user might think no booking exists and click to create a new one. A safer approach:
 
-1. Giữ nguyên **requestId** của ý định đặt lịch.
-2. Đưa flow đến `pendingConfirmation`, hiển thị trạng thái chưa chắc chắn.
-3. Tra cứu bằng `findByRequestId(requestId)` hoặc cơ chế reconciliation của hệ thống.
-4. Nếu đã xác nhận, hiển thị lại booking cũ.
-5. Nếu vẫn chưa xác định được, giữ đường kiểm tra lại hoặc hỗ trợ; không tự khẳng định đã thất bại.
+1. Preserve the **requestId** of the booking intent.
+2. Transition the flow to `pendingConfirmation`, showing an uncertain status.
+3. Look up via `findByRequestId(requestId)` or the system's reconciliation mechanism.
+4. If confirmed, display the existing booking again.
+5. If still undetermined, keep the check-again or support path; never claim failure without proof.
 
-**Idempotency key** phải gắn với một thao tác logic, không dùng execution key của Web Flow làm khóa. Execution key có thể thay đổi khi flow tiến qua các snapshot; một thao tác nghiệp vụ vẫn cần cùng requestId qua retry.
+The **idempotency key** must be tied to a logical operation, rather than using the Web Flow execution key as the key. The execution key can change as the flow advances across snapshots; a single business operation still requires the same `requestId` across retries.
 
-### 9.1. Chống trùng ở service và database
+### 9.1. Deduplication in Service and Database
 
-Pseudocode cho `submitOnce`:
+Pseudocode for `submitOnce`:
 
 ~~~text
 submitOnce(draft):
-    xác thực người dùng và kiểm tra quyền
-    bắt đầu transaction
-    tìm booking theo (userId, requestId)
-    nếu đã có:
-        trả ALREADY_CONFIRMED + bookingId cũ
-    kiểm tra khung giờ và điều kiện hiện hành
-    nếu không hợp lệ:
-        trả SLOT_UNAVAILABLE
-    tạo booking với unique(userId, requestId)
+    authenticate user and check permissions
+    begin transaction
+    find booking by (userId, requestId)
+    if found:
+        return ALREADY_CONFIRMED + existing bookingId
+    check time slot and current conditions
+    if invalid:
+        return SLOT_UNAVAILABLE
+    insert booking with unique(userId, requestId)
     commit
-    trả CONFIRMED + bookingId mới
+    return CONFIRMED + new bookingId
 ~~~
 
-Đây là nguyên tắc, chưa phải thuật toán đồng thời hoàn chỉnh. Ràng buộc unique trong database, xử lý race condition, lock/version tài nguyên và quy tắc transaction phải được thiết kế tương ứng. Nếu service trả kết quả trước khi transaction commit bền vững, thông báo `booked` có thể là sai.
+This states the principle, not a complete concurrency algorithm. Database unique constraints, race condition handling, resource locks/versioning, and transaction rules must be designed accordingly. If the service returns a result before the transaction durably commits, the `booked` notification could be wrong.
 
-### 9.2. Retry an toàn có điều kiện
+### 9.2. Conditional Safe Retry
 
-Retry **có thể** phù hợp khi:
+Retry **may** be appropriate when:
 
-- Chỉ gọi một thao tác đọc hoặc kiểm tra không có side effect.
-- Hệ thống có idempotency theo cùng requestId và xác định rõ kết quả của lần trước.
-- Có giới hạn số lần, khoảng đợi, timeout và cơ chế chống tải tăng đột biến.
+- Calling only a read or check operation with no side effects.
+- The system enforces idempotency by the same `requestId` and reliably resolves prior outcomes.
+- There are caps on attempts, backoff intervals, timeouts, and safeguards against traffic spikes.
 
-Không nên tự retry vô hạn trong một `action-state`: một request HTTP sẽ bị giữ quá lâu, khó phản hồi kịp thời. Nhiều trường hợp cần quay lại view-state để người dùng được biết sự cố và quyết định hành động.
+Do not run infinite retries inside a single `action-state`: an HTTP request will be held too long and fail to respond in time. Often you need to return to a view-state so the user is informed of the issue and decides the next action.
 
-## 10. Lỗi validation và exception trong action
+## 10. Validation Errors and Exceptions Inside Actions
 
-Một flow thực tế xử lý form binding và validation **trước khi đi đến action ghi**:
+A practical flow handles form binding and validation **before reaching the write action**:
 
 ~~~mermaid
 flowchart TD
     A["view-state: chooseSlot"] -->|"next"| B["Binding/Validation"]
-    B -->|"sai dữ liệu"| A
-    B -->|"hợp lệ"| C["view-state: review"]
+    B -->|"invalid data"| A
+    B -->|"valid"| C["view-state: review"]
     C -->|"confirm"| D["action-state: submitBooking"]
     D -->|"booked"| E["completed"]
     D -->|"slotUnavailable"| A
     D -->|"statusUnknown"| F["pendingConfirmation"]
 ~~~
 
-Một email sai định dạng, `slotId` rỗng hoặc ngày không hợp lệ thường nên trả **field error** ngay tại form bằng validation. Không cần biến mọi lỗi nhập liệu thành exception trong `submitBooking`.
+A malformed email, empty `slotId`, or invalid date should usually return a **field error** directly on the form via validation. There is no need to turn every input error into an exception inside `submitBooking`.
 
-Tuy nhiên, service vẫn phải **kiểm tra lại** dữ liệu và bất biến trước khi ghi: giữa lúc người dùng thấy trang review và nhấn confirm, khung giờ có thể bị người khác đặt. Đường từ chối nghiệp vụ `slotUnavailable` chính là nơi điều kiện đó được phản ánh lên flow.
+However, the service must still **re-verify** data and invariants before writing: between the moment the user sees the review page and clicks confirm, another user could book the slot. The `slotUnavailable` business rejection path is where that condition surfaces to the flow.
 
-### 10.1. `bind="false"` trên các event chỉ điều hướng
+### 10.1. `bind="false"` on Navigation-Only Events
 
-Ở màn hình review:
+On the review screen:
 
 ~~~xml
 <transition on="edit" to="chooseSlot" bind="false"/>
 <transition on="confirm" to="submitBooking" bind="false"/>
 ~~~
 
-Vì review không phải form nhập, hai event trên có thể bỏ qua binding. Với một view có dữ liệu đang sửa, `bind="false"` sẽ bỏ qua những giá trị chưa được cập nhật vào model; cần chọn theo yêu cầu trải nghiệm.
+Because review is not an input form, these two events can skip binding. On a view with editable data, `bind="false"` ignores unpersisted form inputs; choose based on UX requirements.
 
-## 11. Exception handler và lỗi ngoài dự kiến
+## 11. Exception Handlers and Unexpected Errors
 
-**Action chỉ nên bắt những lỗi mà nó có chính sách xử lý cụ thể.** Những lỗi như sai cấu hình expression, bean không tồn tại, bug null reference hay lỗi hạ tầng không phân loại được cần được chuyển đến cơ chế xử lý exception phù hợp của Web Flow và ứng dụng web.
+**An action should catch only the errors for which it has a specific handling policy.** Errors such as invalid expressions, missing beans, null reference bugs, or unclassified infrastructure failures must go to the appropriate exception-handling mechanism of Web Flow and the web application.
 
-Một chiến lược tốt thường có các lớp trách nhiệm:
+A good strategy typically separates responsibilities by layer:
 
-| Vị trí | Trách nhiệm |
+| Location | Responsibility |
 | --- | --- |
-| Validator / Binder | Báo sai đầu vào và giữ form |
-| Domain service | Trả business outcome đã biết, bảo vệ bất biến và transaction |
-| Adapter hạ tầng | Chuyển lỗi thư viện thành lỗi kỹ thuật chuyên biệt khi có đủ bằng chứng |
-| Action | Ánh xạ outcome/exception chuyên biệt thành event được định nghĩa |
-| Exception handler của flow / tầng web | Ghi log, bảo vệ thông tin, trả trang lỗi an toàn cho lỗi chưa xử lý |
+| Validator / Binder | Report invalid input and stay on form |
+| Domain service | Return known business outcomes, protect invariants and transactions |
+| Infrastructure adapter | Translate library errors into specialized technical exceptions when evidence suffices |
+| Action | Map specialized outcomes/exceptions into defined events |
+| Flow / web layer exception handler | Log, protect sensitive info, return a safe error page for unhandled errors |
 
-Web Flow có cơ chế xử lý exception trong vòng đời flow execution; cách đăng ký handler và các loại exception cụ thể phụ thuộc phiên bản/cấu hình. **Không nên coi `<transition on="error">` là cách bắt Java exception chung.** Transition nhận event đã phát ra; exception chưa được xử lý đi theo cơ chế khác.
+Web Flow provides exception-handling mechanisms in the flow execution lifecycle; how handlers are registered and which specific exception types apply depend on version/configuration. **Do not treat `<transition on="error">` as a generic Java exception catcher.** Transitions accept emitted events; unhandled exceptions follow a different mechanism.
 
-### 11.1. Logging đủ thông tin nhưng không lộ dữ liệu
+### 11.1. Informative Logging Without Leaking Data
 
-Khi xử lý một exception kỹ thuật đã phân loại, hệ thống có thể log:
+When handling a classified technical exception, the system can log:
 
-- Flow ID và state đang xử lý.
-- Mã tương quan/tracing.
-- Loại lỗi kỹ thuật, dependency thất bại và thời điểm.
-- Request ID nghiệp vụ đã được che giấu hoặc quản lý theo chính sách log.
+- Current flow ID and state being processed.
+- Correlation/tracing ID.
+- Technical error type, failed dependency, and timestamp.
+- Business request ID masked or governed per logging policy.
 
-Không ghi mật khẩu, token, thông tin cá nhân nhạy cảm hay toàn bộ model form vào log. Không trả stack trace hoặc SQL chi tiết trong `MessageContext` cho trình duyệt.
+Do not log passwords, tokens, sensitive personal data, or the entire form model. Do not expose stack traces or SQL details in `MessageContext` to the browser.
 
-## 12. Scope và phiên khi flow cần phục hồi
+## 12. Scope and Session When the Flow Needs Recovery
 
-Sau event `slotUnavailable`, người dùng thường muốn chọn lại giờ nhưng giữ tên, email. Vì vậy, một `BookingDraft` nhỏ gọn trong **flowScope** phù hợp hơn việc đặt toàn bộ bản nháp vào biến static hoặc session chung.
+After a `slotUnavailable` event, the user usually wants to pick a new time slot while keeping their name and email. Thus, a compact `BookingDraft` in **flowScope** is better than placing the whole draft in a static variable or shared session attribute.
 
-| Dữ liệu | Phạm vi gợi ý | Vì sao |
+| Data | Suggested Scope | Why |
 | --- | --- | --- |
-| Thông tin liên hệ và slot đang chọn | `flowScope` | Cần qua nhiều state của một execution |
-| `requestId` của thao tác đặt lịch | `flowScope` và cơ chế bền vững phù hợp khi cần đối soát | Giữ ổn định qua retry và timeout |
-| Danh sách giờ gợi ý riêng màn hình | `viewScope` hoặc nạp lại theo request | Không cần giữ quá lâu |
-| Thông báo lỗi field | `MessageContext`/validation | Hiển thị đúng bước và chu kỳ xử lý |
-| Booking đã commit | Database | Dữ liệu bền vững, không phụ thuộc flow execution |
+| Contact info and selected slot | `flowScope` | Needed across multiple states of one execution |
+| Booking operation `requestId` | `flowScope` and durable storage when reconciliation is needed | Kept stable across retries and timeouts |
+| Screen-specific suggested slots list | `viewScope` or reloaded per request | Does not need long-term retention |
+| Field error messages | `MessageContext`/validation | Displayed at the right step and processing cycle |
+| Committed booking | Database | Durable data independent of flow execution |
 
-Nếu **session/flow execution hết hạn** trước lúc người dùng kiểm tra kết quả, không nên tạo một requestId mới rồi đoán rằng booking chưa được tạo. Đường phục hồi dài hạn phải dùng nguồn dữ liệu bền vững và xác minh quyền người dùng.
+If **the session/flow execution expires** before the user checks the result, do not generate a new `requestId` and assume no booking was created. Long-term recovery paths must use durable data sources and verify user permissions.
 
-Một flow execution có thể có snapshot cũ. Việc Back/Forward của trình duyệt hoặc khôi phục snapshot cũ cũng **không rollback** những transaction đã commit. Bảo vệ chống submit lặp phải nằm ở service/database.
+A flow execution can also have old snapshots. Browser Back/Forward navigation or restoring an old snapshot **does not roll back** already committed transactions. Duplicate-submission protection must live in the service/database.
 
-## 13. Subflow và exception: nên trả điều gì cho flow cha?
+## 13. Subflows and Exceptions: What Should Be Returned to the Parent Flow?
 
-Một flow đăng ký có thể gọi subflow **verifyPhone**. Khi flow con kết thúc, flow cha cần nhận một kết quả có ý nghĩa như `verified` hoặc `cancelled`. Nếu vượt số lần thử, kết quả `locked` có thể đưa flow cha tới màn hình giải thích.
+A registration flow may call a **verifyPhone** subflow. When the subflow finishes, the parent flow needs a meaningful result such as `verified` or `cancelled`. If attempt limits are exceeded, a `locked` outcome can lead the parent flow to an explanation screen.
 
 ~~~mermaid
 flowchart TD
-    A["Flow cha: review"] --> B["subflow-state: verifyPhone"]
-    B --> C["Flow con: enterCode"]
-    C -->|"verified"| D["Flow con: end verified"]
-    C -->|"locked"| E["Flow con: end locked"]
-    D -->|"outcome verified"| F["Flow cha: submitBooking"]
-    E -->|"outcome locked"| G["Flow cha: recovery"]
+    A["Parent flow: review"] --> B["subflow-state: verifyPhone"]
+    B --> C["Subflow: enterCode"]
+    C -->|"verified"| D["Subflow: end verified"]
+    C -->|"locked"| E["Subflow: end locked"]
+    D -->|"outcome verified"| F["Parent flow: submitBooking"]
+    E -->|"outcome locked"| G["Parent flow: recovery"]
 ~~~
 
-Nếu trong subflow có lỗi cấu hình hoặc dịch vụ xác minh bị lỗi kỹ thuật, **không nên tự động phát `verified` hoặc `locked`**. Nó cần một đường phục hồi kỹ thuật thích hợp hoặc handler ngoại lệ.
+If a configuration bug or technical verification service failure occurs inside the subflow, **do not automatically emit `verified` or `locked`**. It needs an appropriate technical recovery path or exception handler.
 
-Flow con nên trả **outcome và dữ liệu kết quả có hợp đồng rõ ràng** qua input/output; flow cha tự quyết định thông báo/transition tương ứng. Không dựa vào việc message của view con sẽ tự tồn tại ở mọi view của flow cha.
+The subflow should return **outcomes and result data with a clear contract** via input/output; the parent flow decides the corresponding messages/transitions. Do not rely on messages from a child view automatically surviving across every view of the parent flow.
 
-## 14. Kiểm thử action có bắt lỗi và trả đúng event không?
+## 14. Testing Whether the Action Catches Errors and Returns the Right Events
 
-Một bộ test hữu ích phải ép từng outcome cụ thể và kiểm tra **event, transition, side effect, message**.
+A useful test suite must force each specific outcome and verify **events, transitions, side effects, and messages**.
 
-| Trường hợp | Service trả về hoặc ném gì | Event mong đợi | Kết quả cần xác minh |
+| Case | What Service Returns or Throws | Expected Event | Result to Verify |
 | --- | --- | --- | --- |
-| Tạo booking thành công | `CONFIRMED` | `booked` | Có bookingId, đi `completed` |
-| Request đã xử lý trước đó | `ALREADY_CONFIRMED` | `booked` | Dùng ID cũ, không tạo booking mới |
-| Khung giờ hết | `SLOT_UNAVAILABLE` | `slotUnavailable` | Đến `chooseSlot`, có message thích hợp |
-| Tra cứu tạm lỗi trước write | `AvailabilityLookupUnavailableException` | `lookupUnavailable` | Đến `temporaryProblem`, chưa ghi DB |
-| Kết quả ghi chưa xác định | `BookingOutcomeUnknownException` | `statusUnknown` | Giữ requestId, đến `pendingConfirmation` |
-| Ngoại lệ lập trình | `NullPointerException` ngoài dự kiến | Không có event nghiệp vụ giả | Exception handler nhận được |
-| Service trả trạng thái lạ | Outcome không có trong contract | Exception lỗi hợp đồng | Không âm thầm coi là thành công |
-| Xác nhận hai lần cùng request ID | Hai request đồng thời | Kết quả đúng theo idempotency | Tối đa một booking cho ý định đó |
+| Booking created successfully | `CONFIRMED` | `booked` | `bookingId` present, goes to `completed` |
+| Previously processed request | `ALREADY_CONFIRMED` | `booked` | Reuses old ID, no new booking created |
+| Time slot taken | `SLOT_UNAVAILABLE` | `slotUnavailable` | Goes to `chooseSlot`, appropriate message shown |
+| Lookup temporarily failed before write | `AvailabilityLookupUnavailableException` | `lookupUnavailable` | Goes to `temporaryProblem`, nothing written to DB |
+| Write outcome undetermined | `BookingOutcomeUnknownException` | `statusUnknown` | Keeps `requestId`, goes to `pendingConfirmation` |
+| Programming exception | Unexpected `NullPointerException` | No fake business event | Exception handler receives it |
+| Service returns unknown status | Outcome missing from contract | Contract error exception | Not silently treated as success |
+| Two confirmations with same request ID | Two concurrent requests | Accurate idempotency result | At most one booking for that intent |
 
-### 14.1. Unit test của action (pseudocode)
+### 14.1. Action Unit Test (Pseudocode)
 
 ~~~text
 given draft.requestId = "R123"
@@ -582,11 +582,11 @@ assert messageContext contains:
 assert bookingId has not been created
 ~~~
 
-Đây là **pseudocode**, không phải một API Java để chạy nguyên văn. Khi triển khai, dùng mock/stub cho service và RequestContext phù hợp phiên bản Web Flow.
+This is **pseudocode**, not a Java API to run verbatim. When implementing, use mocks/stubs for the service and a `RequestContext` appropriate for your Web Flow version.
 
-### 14.2. Flow test: action event có dẫn tới đúng state không?
+### 14.2. Flow Test: Do Action Events Lead to the Right States?
 
-Ngoài unit test, cần test flow XML:
+Besides unit tests, test the flow XML:
 
 ~~~text
 start flow booking
@@ -598,55 +598,55 @@ submit checkStatus, result PENDING  -> state pendingConfirmation
 submit checkStatus, result BOOKED   -> state completed
 ~~~
 
-Các lời gọi là mô tả kịch bản, không phải cú pháp test cố định. Test phải xác nhận người dùng **không thể phát event `confirm` từ state không có transition đó** và lỗi validation giữ họ ở form.
+The calls describe scenarios, not fixed test syntax. Tests must confirm that users **cannot trigger the `confirm` event from a state lacking that transition** and that validation errors keep them on the form.
 
-### 14.3. Integration test của transaction
+### 14.3. Transaction Integration Test
 
-Unit test action không chứng minh idempotency. Cần integration test với repository/database hoặc fake đủ sát thực tế để xác minh:
+Action unit tests do not prove idempotency. Integration tests against a real repository/database or realistic fake are needed to verify:
 
-- Hai request có cùng `requestId` không tạo hai bản ghi.
-- Timeout sau khi commit được đối soát lại thành booking cũ.
-- Slot bị chiếm giữa bước review và confirm không cho ghi trùng.
-- Request từ tab cũ, snapshot cũ hoặc phiên hết hạn không vượt qua phân quyền.
-- Việc retry có giới hạn và không quay vòng vô hạn tại action-state.
+- Two requests with the same `requestId` do not create two records.
+- A timeout after commit reconciles back to the existing booking.
+- A slot taken between review and confirm prevents duplicate writes.
+- Requests from old tabs, stale snapshots, or expired sessions cannot bypass authorization.
+- Retries are bounded and never spin infinitely in an `action-state`.
 
-## 15. Những lỗi thường gặp khi xử lý exception trong action
+## 15. Common Mistakes When Handling Exceptions in Actions
 
-### Bắt mọi exception rồi trả `error`
+### Catching Every Exception and Returning `error`
 
-Code trở nên ngắn nhưng mất khả năng phân biệt dữ liệu sai, lỗi quyền, bug và trạng thái ghi chưa xác định. Nên dùng outcome có kiểu và các exception chuyên biệt.
+The code looks short, but loses the ability to distinguish bad data, permission errors, bugs, and unknown write states. Use typed outcomes and specialized exceptions instead.
 
-### Đặt tên event trùng tên exception Java
+### Naming Events After Java Exceptions
 
-Tên `SQLTimeoutException` làm flow phụ thuộc vào hạ tầng. Hãy dùng `lookupUnavailable` hoặc `statusUnknown` khi trạng thái đã được phân loại đúng.
+A name like `SQLTimeoutException` couples the flow to infrastructure. Use `lookupUnavailable` or `statusUnknown` once the state is accurately classified.
 
-### Thêm message nhưng quên trả event
+### Adding a Message but Forgetting to Return an Event
 
-Message giúp hiển thị lỗi, **không tự chọn transition**. Action cần trả event phù hợp hoặc để exception handler tiếp quản.
+Messages help display errors; they **do not automatically choose a transition**. The action must return an appropriate event or let an exception handler take over.
 
-### Trả event phục hồi nhưng XML không có transition
+### Returning a Recovery Event Without a Transition in XML
 
-Nếu Java có `statusUnknown` mà XML không có `on="statusUnknown"`, flow có thể mắc lỗi xử lý. Kiểm tra hợp đồng Java/XML và viết test từng outcome.
+If Java emits `statusUnknown` while XML lacks `on="statusUnknown"`, the flow can run into a handling error. Check the Java/XML contract and test each outcome.
 
-### Gộp mọi lỗi kỹ thuật thành `retry`
+### Lumping Every Technical Error into `retry`
 
-Retry sau một commit không rõ ràng có thể tạo side effect trùng. Đối soát bằng request ID ổn định; chỉ retry khi an toàn hoặc service thật sự idempotent.
+Retrying after an ambiguous commit can cause duplicate side effects. Reconcile using a stable request ID; retry only when safe or when the service is genuinely idempotent.
 
-### Thử lại bằng requestId mới
+### Retrying With a New requestId
 
-Một ý định nghiệp vụ có thể bị ghi thành nhiều giao dịch. Request ID phải được giữ xuyên các lần thử hợp lệ và được bảo vệ bởi database.
+One business intent can be recorded as multiple transactions. The request ID must be preserved across valid attempts and enforced by the database.
 
-### Gửi message “đã thất bại” khi chưa biết kết quả
+### Showing a "Failed" Message When the Outcome Is Unknown
 
-Mất response sau commit không chứng minh giao dịch thất bại. Cần trình bày **“chưa xác nhận được”** và cho kiểm tra trạng thái.
+A lost response after commit does not prove the transaction failed. Present **"unconfirmed"** and allow checking the status.
 
-### Dùng message lỗi kỹ thuật để bỏ qua kiểm tra quyền
+### Using Technical Error Messages to Bypass Permission Checks
 
-Mọi lần gọi service ghi/đối soát vẫn cần xác thực và phân quyền. Không vì thao tác trước timeout mà cho phép client gửi một event bí mật để bỏ qua policy.
+Every write/reconciliation service call still requires authentication and authorization. Never let a prior timeout allow the client to send a hidden event that bypasses policy.
 
-## 16. Bài thực hành: refactor action xử lý lỗi sai cách
+## 16. Practice Exercise: Refactor a Flawed Error-Handling Action
 
-Cho action ban đầu sau:
+Given the initial action below:
 
 ~~~java
 public Event confirm(RequestContext context) {
@@ -658,37 +658,37 @@ public Event confirm(RequestContext context) {
         context.getMessageContext().addMessage(
                 new MessageBuilder()
                         .error()
-                        .defaultText("Đăng ký thất bại. Nhấn thử lại.")
+                        .defaultText("Registration failed. Click try again.")
                         .build());
         return new Event(this, "error");
     }
 }
 ~~~
 
-**Yêu cầu sửa:**
+**Refactoring requirements:**
 
-1. Định nghĩa ít nhất ba outcome nghiệp vụ có tên và ý nghĩa rõ ràng: thành công, yêu cầu đã xử lý, và không đủ điều kiện.
-2. Tạo một exception chuyên biệt cho lỗi tra cứu có thể retry **khi chắc chắn chưa ghi**; tạo một trạng thái riêng cho việc không biết transaction đã commit chưa.
-3. Trả các event như `confirmed`, `notEligible`, `lookupUnavailable`, `statusUnknown` và viết XML transition tương ứng.
-4. Giữ một request ID cố định qua Back, sửa form, retry và đối soát.
-5. Thêm `MessageContext` với code, source và severity phù hợp cho lỗi có thể hiển thị; không đưa stack trace ra view.
-6. Thiết kế state `pendingConfirmation` chỉ cho phép **tra cứu kết quả** và các bước phục hồi an toàn.
-7. Viết unit test từng event, flow test từng transition và integration test submit lặp khi mất response.
+1. Define at least three business outcomes with clear names and semantics: success, already processed, and ineligible.
+2. Create a specialized exception for a lookup error that is retryable **when no write has occurred**; create a separate state for when it is unknown whether the transaction committed.
+3. Return events such as `confirmed`, `notEligible`, `lookupUnavailable`, `statusUnknown` and write corresponding XML transitions.
+4. Keep a fixed request ID across Back navigation, form edits, retries, and reconciliation.
+5. Add `MessageContext` entries with appropriate code, source, and severity for displayable errors; never expose stack traces to the view.
+6. Design the `pendingConfirmation` state so it only allows **status lookup** and safe recovery steps.
+7. Write unit tests per event, flow tests per transition, and integration tests for duplicate submission on lost responses.
 
-**Tiêu chí đạt:** Người dùng nhận thông tin phù hợp với điều hệ thống thực sự biết; service không tạo bản ghi trùng; lỗi lập trình không bị ngụy trang thành từ chối nghiệp vụ; mọi event action trả về đều có đường đi được định nghĩa và kiểm thử.
+**Acceptance criteria:** Users receive information matching what the system actually knows; the service creates no duplicate records; programming bugs are not disguised as business rejections; every event returned by the action has a defined and tested path.
 
-## 17. Tổng kết và câu hỏi ôn tập
+## 17. Summary and Review Questions
 
-Trong Spring Web Flow, action nên **dịch kết quả service thành event có ý nghĩa** để `action-state` chọn transition. **Kết quả nghiệp vụ dự kiến** nên được mô hình hóa bằng kiểu kết quả rõ ràng. **Exception kỹ thuật** chỉ nên được bắt khi action biết cách phục hồi đúng; lỗi chưa xử lý đi theo cơ chế exception handling của hệ thống. **MessageContext** giải thích cho người dùng, còn **event/transition** điều phối flow.
+In Spring Web Flow, actions should **translate service results into meaningful events** so `action-state` selects the right transition. **Expected business outcomes** should be modeled with explicit result types. **Technical exceptions** should only be caught when the action knows how to recover properly; unhandled errors go to the system's exception-handling mechanism. **MessageContext** explains things to the user, while **events/transitions** orchestrate the flow.
 
-Khi thao tác ghi có thể đã commit nhưng response bị mất, hãy phát một kết quả kiểu **`statusUnknown`**, giữ request ID và đối soát thay vì kết luận thất bại hay gửi lại vô điều kiện. Scope, session, browser history và subflow ảnh hưởng cách người dùng quay lại một bước; chúng không thay thế transaction, quyền truy cập hoặc idempotency ở service/database.
+When a write operation may have committed but the response was lost, emit an outcome like **`statusUnknown`**, keep the request ID, and reconcile rather than concluding failure or retrying unconditionally. Scopes, sessions, browser history, and subflows affect how users return to a step; they never replace transactions, access controls, or idempotency in the service/database.
 
-**Câu hỏi ôn tập:**
+**Review questions:**
 
-1. Vì sao `SLOT_UNAVAILABLE` thường nên là outcome nghiệp vụ thay vì một exception kỹ thuật chung?
-2. Message `ERROR` khác event `slotUnavailable` ở vai trò nào?
-3. Có nên bắt `RuntimeException` rồi trả `retry` cho mọi lỗi không? Vì sao?
-4. Nếu timeout xuất hiện sau khi lệnh INSERT đã commit, event nào phù hợp và tại sao?
-5. Nếu action trả `statusUnknown` nhưng XML không có transition tương ứng, cần kiểm tra điều gì?
-6. Vì sao request ID nghiệp vụ phải độc lập với execution key của Web Flow?
-7. Làm sao kiểm thử riêng tính đúng của event/transition và tính idempotent của database?
+1. Why should `SLOT_UNAVAILABLE` usually be a business outcome rather than a generic technical exception?
+2. How does an `ERROR` message differ in role from a `slotUnavailable` event?
+3. Should you catch `RuntimeException` and return `retry` for all errors? Why or why not?
+4. If a timeout occurs after an INSERT commits, which event is appropriate and why?
+5. If an action returns `statusUnknown` but XML lacks a matching transition, what needs to be checked?
+6. Why must a business request ID be independent of the Web Flow execution key?
+7. How do you separately test event/transition correctness and database idempotency?

@@ -1,214 +1,214 @@
-# Kiểm tra đường gọi khẩn cấp và kênh dự phòng
+# Testing Emergency Call Paths and Fallback Channels
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Mô tả toàn bộ **đường gọi khẩn cấp (emergency paging/call path)** từ tín hiệu giám sát đến **người có năng lực thực sự xác nhận tiếp nhận**, phân biệt các trạng thái `fired`, `routed`, `sent`, `delivered` và `acknowledged`.
-- Xác định **điểm lỗi chung (common-mode failure)** khiến đường chính và đường dự phòng cùng thất bại, đặc biệt khi cả hai phụ thuộc một nhà cung cấp, đường mạng, hệ thống danh tính hoặc nguồn dữ liệu lịch trực.
-- Thiết kế và kiểm thử **kênh dự phòng**, **call tree**, tuyến primary/backup, escalation cuối và phương thức kích hoạt thủ công khi nền tảng paging không hoạt động.
-- Xây dựng bài thử **mô phỏng, end-to-end có kiểm soát và tabletop gián đoạn**, có người tham gia, điều kiện an toàn, kết quả mong đợi và bằng chứng khách quan.
-- Ứng phó khi người trực không nhận cuộc gọi, ACK không truyền về hệ thống, lịch lỗi, SSO/MFA không khả dụng hoặc công cụ incident bridge bị gián đoạn.
-- Phân tích kết quả kiểm thử, sửa runbook/danh bạ/routing và sử dụng postmortem không đổ lỗi để duy trì khả năng ứng phó liên tục.
+- Describe the entire **emergency paging/call path** from monitoring signal to a **capable human confirming intake**, distinguishing `fired`, `routed`, `sent`, `delivered`, and `acknowledged`.
+- Identify **common-mode failures** that break both primary and fallback paths simultaneously, especially shared providers, networks, identity systems, or schedule data sources.
+- Design and test **fallback channels**, **call trees**, primary/backup tiers, final escalation, and manual activation when the paging platform fails.
+- Build tests spanning **simulation, controlled end-to-end tests, and outage tabletops** with clear participants, safety bounds, expected outcomes, and objective evidence.
+- Respond when responders miss calls, ACKs fail to sync back, schedules break, SSO/MFA goes down, or the incident bridge fails.
+- Analyze test results, fix runbooks/directories/routing, and use blameless postmortems to sustain continuous readiness.
 
-Bài thuộc chương **Trực vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Trong module này, người học rèn luyện từ **phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command** đến **điều tra, giảm thiểu và xác nhận khôi phục**, rồi tiếp tục với **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Nếu kênh gọi khẩn cấp không hoạt động, ngay cả một cảnh báo kỹ thuật chính xác cũng có thể không bao giờ đến được người xử lý. Vì vậy, khả năng liên lạc phải được **kiểm thử như một thành phần của độ tin cậy dịch vụ**, không chỉ được mô tả trong tài liệu.
+This lesson belongs to the **On-Call Operations** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. Across this module, learners practice **detection, impact severity classification, Incident Command, investigation, mitigation, and recovery verification**, followed by **emergency communications, blameless postmortems, runbook improvements, and response drills**. If the emergency call path fails, even an accurate technical alert may never reach someone who can act. Reachability must therefore be **tested like any other component of service reliability**, not merely documented on paper.
 
-> **Nguyên tắc:** “Công cụ báo đã gửi notification” không đồng nghĩa “responder đã nhận trách nhiệm”. Đường dự phòng chỉ có ý nghĩa khi được kích hoạt **trong điều kiện đường chính thất bại**, có người thật nhận, có khả năng khởi động triage và không chia sẻ tất cả điểm lỗi với đường chính.
+> **Principle:** "Tooling reports notification sent" does not mean "a responder accepted accountability." A fallback path only matters if it activates **while the primary path is failing**, reaches a real person, enables triage to start, and does not share every failure mode with the primary path.
 
-## 1. Đường gọi khẩn cấp là gì và tại sao phải kiểm tra?
+## 1. What Is an Emergency Call Path and Why Test It?
 
-**Đường gọi khẩn cấp** là chuỗi hệ thống, chính sách và con người dùng để huy động responder khi tín hiệu có thể biểu thị sự cố nghiêm trọng. Chuỗi tối thiểu gồm:
+**An emergency call path** is the chain of systems, policies, and people that mobilizes responders when signals indicate a potentially major incident. Minimum chain:
 
-1. **Nguồn phát hiện:** SLI/alert rule, synthetic monitoring, khách hàng hoặc bộ phận hỗ trợ báo sự cố.
-2. **Định tuyến:** chọn owner, severity, chính sách paging và lịch trực có hiệu lực.
-3. **Liên lạc:** phát push, gọi thoại, SMS hoặc kênh khẩn cấp khác theo policy.
-4. **Tiếp nhận:** đúng người xác nhận ACK, biết sự cố thuộc dịch vụ nào và bắt đầu hành động.
-5. **Leo thang:** nếu người được gọi không phản hồi, gọi backup/tuyến cuối, hoặc kích hoạt thủ tục dự phòng.
-6. **Điều phối:** khi đạt tiêu chí incident, mời IC và các đội liên quan; giữ liên lạc và lịch sử quyết định.
-7. **Duy trì và khôi phục đường liên lạc:** nếu công cụ chính lỗi, dùng tuyến khác và đối soát sau khi hệ thống phục hồi.
+1. **Detection source:** SLI/alert rule, synthetic monitoring, customer or support escalation.
+2. **Routing:** selects owner, severity, paging policy, and active on-call schedule.
+3. **Delivery:** emits push, voice call, SMS, or alternate emergency channel per policy.
+4. **Intake:** right person ACKs, identifies the affected service, and starts acting.
+5. **Escalation:** if unacknowledged, calls backup/final tier, or activates fallback procedure.
+6. **Coordination:** when incident criteria are met, invites IC and relevant teams; maintains comms and decision logs.
+7. **Maintaining and restoring comms:** if primary tooling fails, operates via alternate path and reconciles after recovery.
 
-### 1.1. Các trạng thái không được gộp làm một
+### 1.1. States That Must Never Be Conflated
 
-| Trạng thái | Điều biết chắc | Điều chưa thể kết luận |
+| State | Known for certain | Not yet proven |
 | --- | --- | --- |
-| **Alert fired** | Có tín hiệu đủ điều kiện phát alert | Đã chọn đúng đội hay chưa |
-| **Routed** | Routing engine đã xác định đích theo rule | Lịch trực có người và thông tin liên hệ hoạt động hay chưa |
-| **Sent/accepted by provider** | Thành phần gửi đã chấp nhận yêu cầu | Điện thoại người trực đã nhận hay chưa |
-| **Delivered** | Nhà cung cấp báo một kênh được giao thành công theo định nghĩa của họ | Người trực đã thấy/nghe và nhận trách nhiệm hay chưa |
-| **Read/opened** | Có tín hiệu người dùng đã mở thông báo, nếu có | Đã nhận nhiệm vụ hay có thể xử lý hay chưa |
-| **ACK hợp lệ** | Một responder đủ điều kiện nhận trách nhiệm ban đầu | Đã điều tra/giảm thiểu/khôi phục hay chưa |
-| **Engaged/active** | Có bằng chứng responder đang triage, thông báo tiến độ hoặc huy động hỗ trợ | Incident đã khôi phục hay chưa |
-| **Mitigated/recovered** | Tác động giảm/đạt tiêu chí phục hồi tương ứng | Mọi dữ liệu, backlog, nghĩa vụ hậu sự cố đã hoàn tất hay chưa |
+| **Alert fired** | Signal met rule criteria | Whether right team was chosen |
+| **Routed** | Routing engine picked a target per rules | Whether schedule is staffed or contacts work |
+| **Sent / accepted by provider** | Sending service accepted the API call | Whether responder's phone received anything |
+| **Delivered** | Provider reports channel delivery per its semantics | Whether responder saw/heard it and took ownership |
+| **Read / opened** | Signal user viewed notification, if supported | Whether they accepted the task or can act |
+| **Valid ACK** | Eligible responder accepted initial intake responsibility | Whether investigation/mitigation/recovery succeeded |
+| **Engaged / active** | Evidence responder is triaging, updating, or mobilizing help | Whether incident has recovered |
+| **Mitigated / recovered** | Impact reduced / recovery criteria met | Whether all data, backlog, and post-incident obligations finished |
 
-Điểm đích của bài thử **đường gọi** không phải `sent=true`, mà ít nhất phải chứng minh **người có trách nhiệm phù hợp đã tiếp nhận và có thể bước vào quy trình ứng phó**. Nếu bài thử chỉ xác minh API gửi trả mã thành công, phải gọi đúng tên là **test tích hợp gửi**, không tự tuyên bố end-to-end.
+The end goal of a **call-path test** is not `sent=true`; it must prove **the right accountable person received intake and can enter the response workflow**. If a test only verifies that a sending API returns HTTP 200, label it accurately as a **delivery integration test**, never an end-to-end test.
 
-### 1.2. Bức tranh toàn chuỗi
+### 1.2. End-to-End Picture
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn alert / phát hiện độc lập"] --> B["Alert router + service catalog"]
-    B --> C["Resolve lịch primary/backup"]
-    C --> D["Nền tảng paging chính"]
-    D --> E["Push / thoại / SMS"]
-    E --> F{"Có người ACK hợp lệ?"}
-    F -- "Có" --> G["Triage + IC khi cần"]
-    F -- "Không" --> H["Backup / escalation"]
+    A["Alert source / independent detection"] --> B["Alert router + service catalog"]
+    B --> C["Resolve primary/backup schedule"]
+    C --> D["Primary paging platform"]
+    D --> E["Push / voice / SMS"]
+    E --> F{"Valid human ACK?"}
+    F -- "Yes" --> G["Triage + IC when needed"]
+    F -- "No" --> H["Backup / escalation"]
     H --> G
-    B -. "Hệ thống chính không hoạt động" .-> I["Tuyến khẩn cấp dự phòng"]
-    I --> J["Danh bạ/Call tree được bảo vệ"]
-    J --> K["Kênh độc lập + xác nhận bằng người"]
+    B -. "Primary path unavailable" .-> I["Emergency fallback route"]
+    I --> J["Protected directory / call tree"]
+    J --> K["Independent channel + human confirmation"]
     K --> G
-    G --> L["Timeline / truyền thông / xác minh khôi phục"]
+    G --> L["Timeline / comms / recovery verification"]
 ~~~
 
-**Lưu ý:** mũi tên dự phòng chỉ đúng nếu có một cơ chế **phát hiện chính đường chính đã hỏng** và một người/đội đủ quyền **kích hoạt tuyến dự phòng**. Nếu alert vẫn nằm yên trong router bị lỗi và không hệ thống nào biết, sơ đồ trên giấy không giúp ứng phó.
+**Note:** the fallback dashed arrow only works if a mechanism **detects the primary path is broken** and an authorized person/team **activates fallback**. If alerts sit trapped inside a broken router and nobody notices, paper diagrams will not save response.
 
-## 2. Xác định các điểm có thể thất bại
+## 2. Identifying Potential Failure Points
 
-Khả năng dự phòng thường bị đánh giá quá cao vì người vận hành chỉ thay **kênh hiển thị**, không thay **phụ thuộc gây lỗi**.
+Redundancy is frequently overestimated when operators change only the **display channel** while keeping the **underlying dependency that failed**.
 
-### 2.1. Bản đồ lỗi theo từng chặng
+### 2.1. Failure Map by Hop
 
-| Chặng | Lỗi điển hình | Tín hiệu phát hiện | Hướng dự phòng hoặc điều tra |
+| Hop | Typical failure | Detection signal | Fallback or investigation path |
 | --- | --- | --- | --- |
-| **Nguồn alert** | Monitoring/collector mất dữ liệu, alert rule không chạy | Không có heartbeat, kiểm tra tổng hợp độc lập thất bại | Synthetic check ngoài vùng lỗi, báo thủ công từ support |
-| **Alert router** | Rule sai, queue tích tụ, webhook/API lỗi | Routing error, độ trễ, event thử không tới provider | Intake thủ công theo runbook, nguồn alert độc lập |
-| **Catalog/lịch** | Không có owner, schedule rỗng, override/cached roster cũ | Resolver không tìm được primary/backup | Tuyến fallback có lịch riêng và người trực hợp lệ |
-| **Paging provider** | API lỗi, status giả thành công, dịch vụ ngừng hoạt động | Health/status độc lập, canary không có ACK | Công cụ/kênh liên lạc không phụ thuộc provider đó |
-| **Nhà mạng/thiết bị** | Hết pin, DND, SIM lỗi, roaming, vùng mất sóng | Không ACK dù đã gửi; test kênh không đạt | Backup ở thiết bị/mạng khác nếu có; call tree |
-| **Danh tính/SSO/MFA** | Không đăng nhập để xem/ACK được | Login failure, quyền bị thu hồi, sự cố identity | Quy trình nhận liên lạc và ghi ACK thủ công đã phê duyệt |
-| **Con người** | Nghỉ đột xuất, cùng người primary/backup, quá tải | No-ACK, không có cập nhật, coverage gap | Escalation người dự phòng và phân phối nguồn lực |
-| **Incident bridge** | Chat/video/bridge phụ thuộc một dịch vụ bị lỗi | Không join được, mất cập nhật | Kênh hội thoại khẩn cấp khác và nhật ký tạm |
-| **Danh bạ offline** | Bản cũ, không thể mở, không rõ ai có quyền sử dụng | Diễn tập mở danh bạ thất bại, người đã rời nhóm còn tên | Bảo trì, kiểm thử quyền truy cập và bản dự phòng được bảo vệ |
+| **Alert source** | Monitoring/collector drops data, rule stops evaluating | Missing heartbeat, independent synthetic fails | Synthetic check outside fault zone, manual report via support |
+| **Alert router** | Bad rule, backed-up queue, webhook/API error | Routing errors, latency, test event never hits provider | Manual intake per runbook, independent alert source |
+| **Catalog / schedule** | Missing owner, empty schedule, stale override/cached roster | Resolver fails to return primary/backup | Staffed fallback tier with own schedule and valid responders |
+| **Paging provider** | API failure, false success status, service outage | Independent health check, missing canary ACK | Comms tool/channel independent of that provider |
+| **Carrier / device** | Dead battery, DND, bad SIM, roaming, dead zone | No ACK despite delivery; channel test fails | Backup on different device/carrier if available; call tree |
+| **Identity / SSO / MFA** | Cannot sign in to view or ACK | Login failures, revoked rights, identity outage | Approved manual contact and manual ACK logging procedure |
+| **Human** | Sudden leave, primary equals backup, overload | No-ACK, zero updates, coverage gap | Escalate to backup staff and redistribute load |
+| **Incident bridge** | Chat/video/bridge shares a failing dependency | Cannot join, missing updates | Alternate emergency voice/chat channel and temporary log |
+| **Offline directory** | Stale copy, unreadable, unclear access rights | Drill fails to open directory, departed names remain | Maintain, test access, and keep protected backup copy |
 
-### 2.2. Mô hình lỗi chung
+### 2.2. Common-Mode Failures
 
-Giả sử đường chính gửi **push** và đường dự phòng gửi **SMS**, nhưng cả hai được phát từ **cùng một paging provider**. Nếu ứng dụng trên điện thoại bị lỗi, SMS có thể giúp. Nhưng nếu API/tenant của paging provider ngừng hoạt động, cả push và SMS có thể cùng không được kích hoạt.
+Suppose primary sends **push** and backup sends **SMS**, yet both originate from the **same paging provider**. If the phone app breaks, SMS helps. If the paging provider's API or tenant goes down, push and SMS fail together.
 
-Tương tự:
+Similarly:
 
-- Hai tài khoản chat dùng cùng một **SSO** không còn độc lập khi identity provider lỗi.
-- Hai số điện thoại nằm trên **cùng nhà mạng** có thể cùng bị ảnh hưởng bởi sự cố mạng diện rộng.
-- Một bản danh bạ “offline” lưu trong cùng cloud drive yêu cầu **đăng nhập SSO đang lỗi** không phải giải pháp offline.
-- Hai ứng dụng paging cùng truy vấn **một schedule database** có thể cùng chọn sai người nếu lịch bị cấu hình sai.
-- Gọi người dự phòng **trùng chính người primary** không tăng khả năng có responder.
+- Two chat workspaces behind the same **SSO** lose independence when the identity provider fails.
+- Two phone numbers on the **same carrier** can fail together in a regional carrier outage.
+- An "offline" directory stored on a cloud drive requiring **that same broken SSO** is not offline-ready.
+- Two paging apps reading the **same schedule database** both pick the wrong responder if the schedule is misconfigured.
+- Paging a backup who is the **same person as primary** adds zero resilience.
 
-**Độc lập là tương đối và theo kịch bản lỗi**, không có đường nào hoàn toàn miễn nhiễm. Mục tiêu là tránh để một lỗi đơn lẻ loại bỏ mọi cách đưa thông tin tới người trực.
+**Independence is relative to specific failure scenarios**; no path is immune to everything. The goal is ensuring no single failure wipes out every path to a responder.
 
-### 2.3. Bảng kiểm tra độc lập giữa các đường
+### 2.3. Independence Check Matrix
 
-| Phụ thuộc | Đường chính (ví dụ) | Dự phòng yếu | Dự phòng tốt hơn cho lỗi đó |
+| Dependency | Primary path (example) | Weak fallback | Stronger fallback for that failure |
 | --- | --- | --- | --- |
-| Nền tảng paging | Provider A gửi push | SMS cũng từ Provider A | Kích hoạt qua kênh/call tree có thành phần gửi không phụ thuộc Provider A |
-| Mạng thiết bị | Điện thoại trên mạng X | Ứng dụng khác cùng điện thoại/mạng X | Đầu mối backup ở mạng/thiết bị/địa điểm khác khi tổ chức có điều kiện |
-| Danh tính | Đăng nhập bằng SSO chính | Link khẩn cấp cũng yêu cầu SSO chính | Thủ tục truy cập khẩn cấp được phê duyệt và kiểm tra riêng |
-| Lịch trực | Schedule trong provider A | Screenshot một tháng trước | Danh sách liên hệ dự phòng có owner, phiên bản, hạn rà soát và xác thực |
-| Incident chat | Workspace chat chính | Kênh khác cùng workspace | Cầu thoại/kênh ngoài failure domain của workspace đó |
-| Người trực | An primary | An cũng là backup | Chi hoặc người dự phòng đủ năng lực đã đồng ý |
+| Paging platform | Provider A push | SMS also from Provider A | Call tree / channel whose transport does not depend on Provider A |
+| Device network | Phone on Carrier X | Another app on same phone/Carrier X | Backup responder on different carrier/device/location where feasible |
+| Identity | Sign in via primary SSO | Emergency link also requires primary SSO | Approved emergency-access procedure tested independently |
+| Schedule | Schedule inside Provider A | Month-old screenshot | Maintained backup roster with owner, version, review expiry, and verification |
+| Incident chat | Main chat workspace | Another channel in same workspace | Voice bridge/channel outside that workspace's failure domain |
+| Responder | An primary | An also backup | Chi or another qualified consenting backup |
 
-**Không công bố một kênh là độc lập chỉ dựa vào tên nhà cung cấp.** Phải kiểm tra các thành phần dùng chung: Internet, DNS, SSO, điện, thiết bị, người sở hữu, webhook, lịch và credential.
+**Never claim two paths are independent based solely on vendor names.** Audit shared components: Internet, DNS, SSO, power, devices, owners, webhooks, schedules, and credentials.
 
-## 3. Phân loại đường chính, đường dự phòng và tuyến cuối
+## 3. Classifying Primary, Backup, and Final Fallback Paths
 
-### 3.1. Ba lớp liên hệ cần rõ
+### 3.1. Three Distinct Layers
 
-- **Đường chính:** kênh thường ngày dùng để phát alert và nhận ACK theo escalation policy.
-- **Đường dự phòng cấp một:** kênh/đội thay thế khi primary không ACK hoặc một loại giao hàng thất bại; có thể vẫn dùng cùng provider nếu chính sách đánh giá rủi ro chấp nhận được.
-- **Đường khẩn cấp độc lập:** thủ tục/manual call tree hoặc nền tảng khác có thể hoạt động khi **toàn bộ paging provider, SSO hoặc hệ thống routing chính** gặp lỗi.
+- **Primary path:** everyday path for emitting alerts and capturing ACKs per escalation policy.
+- **First-tier backup path:** alternate responder/channel when primary misses ACK or one delivery mode fails; may share provider if risk policy accepts that trade-off.
+- **Independent emergency path:** manual call tree or alternate platform usable when **the entire primary paging provider, SSO, or router fails**.
 
-Ví dụ: push rồi gọi thoại từ cùng provider là **đa kênh notification**, không phải bằng chứng provider-independent fallback. Cần nói chính xác **kịch bản nào được dự phòng**.
+For example, push followed by voice call from the same provider is **multi-channel notification**, not proof of provider-independent fallback. State precisely **which failure scenario each fallback covers**.
 
-### 3.2. Khác biệt giữa no-ACK escalation và provider outage
+### 3.2. No-ACK Escalation vs. Provider Outage
 
-| Trạng thái | Cần làm | Vì sao |
+| State | Required action | Why |
 | --- | --- | --- |
-| Primary không ACK nhưng provider vẫn hoạt động | Page backup rồi tuyến cuối theo timer | Có thể chỉ một người/thiết bị không sẵn sàng |
-| Provider báo gửi thất bại hoặc outage xác minh được | Kích hoạt đường độc lập ngay theo policy, không đợi hết mọi timer | Các retry trên cùng provider có khả năng đều thất bại |
-| Provider báo gửi thành công nhưng không ai ACK | Tiếp tục backup/tuyến cuối; song song xác minh delivery và chất lượng kênh | `sent` không bảo đảm con người nhận |
-| Không truy vấn được schedule | Dùng tuyến intake/call tree có owner và bản roster được bảo trì | Có thể đang thiếu dữ liệu người trực, không chỉ thiếu kênh |
-| Alert rule không tạo sự kiện | Kích hoạt từ synthetic check/nguồn báo khác, dùng tuyến thủ công | Provider paging khỏe vẫn không có việc để gửi |
-| Có ACK nhưng người trực không thể hành động | Functional escalation, huy động người có quyền/SME | Đây không còn chỉ là bài toán gửi notification |
+| Primary misses ACK while provider is healthy | Page backup then final tier per timer | Likely one person or device unavailable |
+| Provider reports send errors or verified outage | Activate independent path immediately per policy; do not wait out all timers | Retries on the same broken provider will likely fail |
+| Provider reports sent yet zero ACKs arrive | Continue backup/final tier; check delivery and channel health in parallel | `sent` never guarantees human receipt |
+| Schedule unqueryable | Use owned intake/call tree and maintained roster | Missing responder data, not just transport |
+| Alert rule fails to fire events | Trigger from synthetic check / alternate report via manual path | Healthy paging provider has nothing to send |
+| ACKed yet responder cannot act | Functional escalation to authorized operator/SME | Beyond notification delivery now |
 
-**Mục đích không phải gọi càng nhiều càng tốt.** Phải có một người được công bố nhận trách nhiệm, các đội khác được phân vai, tránh nhiều người cùng thao tác production do nhận thông tin từ các kênh khác nhau.
+**The goal is not calling as many people as possible.** One announced owner must hold accountability, supporting teams take clear roles, and responders avoid conflicting production edits caused by fragmented channels.
 
-## 4. Điều kiện trước khi được coi là có tuyến dự phòng
+## 4. Prerequisites Before Claiming a Fallback Path Exists
 
-Một tuyến dự phòng không hoàn chỉnh nếu chỉ có vài số điện thoại trong bảng tính.
+A fallback path is incomplete if it is just a few phone numbers in a spreadsheet.
 
-### 4.1. Năng lực tối thiểu của tuyến dự phòng
+### 4.1. Minimum Capabilities of a Fallback Path
 
-1. **Người kích hoạt:** ai nhận biết đường chính lỗi và có quyền bắt đầu thủ tục? Có người trực cho chính vai trò này không?
-2. **Điều kiện kích hoạt:** timeout hoặc tín hiệu nào đủ để chuyển kênh, có trường hợp khẩn cấp nào phải kích hoạt ngay?
-3. **Nguồn liên hệ:** roster/call tree chính thức, có người duy trì và đủ cập nhật.
-4. **Đường liên lạc khác:** thoại, nền tảng khác, liên hệ trực tiếp qua nhóm được phân quyền; bảo đảm không dựa vào đúng thành phần bị hỏng.
-5. **Người nhận:** primary/backup/incident intake có đủ năng lực, quyền và khả năng triage.
-6. **Xác nhận nhận việc:** quy tắc ACK bằng lời hoặc qua công cụ còn hoạt động; không coi chuông đổ là đã nhận.
-7. **Chuyển cấp khi không phản hồi:** số bước tối đa hợp lý, thời hạn và tuyến cuối rõ ràng.
-8. **Phương thức phối hợp:** incident bridge dự phòng và nơi ghi timeline khi chat/ticket chính không hoạt động.
-9. **Điểm quay lại đường chính:** điều kiện xác minh provider đã hồi phục, đối soát sự kiện và ngăn gửi trùng.
-10. **Bảo vệ thông tin:** phương thức liên hệ nhạy cảm được lưu/tra theo chính sách, có kiểm soát truy cập, sao lưu và kiểm thử khả năng mở khi SSO lỗi.
+1. **Activator:** who detects primary path failure and holds authority to initiate fallback? Is that role staffed?
+2. **Activation criteria:** which timeout or signal triggers switching channels, and when does immediate activation bypass timers?
+3. **Contact source:** official maintained roster/call tree kept current.
+4. **Alternate transport:** voice, another platform, authorized direct contacts; verify it avoids the broken component.
+5. **Recipient:** qualified, authorized primary/backup/incident intake able to triage.
+6. **Intake confirmation:** verbal or surviving-tool ACK rule; ringing alone is never acceptance.
+7. **Non-response escalation:** sensible step cap, deadlines, and explicit final tier.
+8. **Coordination venue:** backup incident bridge and temporary timeline location if main chat/ticketing is down.
+9. **Failback criteria:** how to verify primary provider recovery, reconcile events, and prevent duplicate pages.
+10. **Information protection:** sensitive contact data stored/accessed per policy, with access control, backups, and tested access when SSO is down.
 
-### 4.2. Bất biến cần luôn đúng
+### 4.2. Invariants That Must Hold
 
-- Với mỗi dịch vụ critical, **luôn có ít nhất một đầu mối có thể chịu trách nhiệm trong giờ cam kết**; backup và escalation có hiệu lực.
-- Tuyến dự phòng **không dùng lại chính người không sẵn sàng** nếu có thể tránh; không dựa độc nhất vào một thiết bị.
-- Mỗi bước gọi có **người gọi, người nhận dự kiến, thời hạn, cách xác nhận và bước tiếp**.
-- Nếu vẫn chưa có responder, trạng thái phải là **critical unowned**, không đổi thành “đã xử lý” chỉ vì đã gọi hết danh sách.
-- Người dùng kênh dự phòng **không vượt quyền sản xuất**, không mượn tài khoản/OTP, không chuyển dữ liệu khách hàng sang kênh không an toàn.
-- Khi được kích hoạt, phải có cách **đồng bộ trạng thái và ownership** với hệ thống incident chính khi phục hồi.
+- Every critical service has **at least one reachable accountable contact during committed hours**; backup and escalation stay valid.
+- Fallback **avoids re-calling the known unavailable person** where possible; never relies solely on one device.
+- Each call hop defines **caller, expected recipient, deadline, confirmation method, and next step**.
+- While no responder confirms, status remains **critical unowned**—never mark "handled" just because the list was dialed.
+- Fallback users **never exceed production privileges**, borrow accounts/OTPs, or push customer data onto insecure channels.
+- Once triggered, there must be a path to **reconcile status and ownership** back into main incident systems upon recovery.
 
-## 5. Thiết kế call tree khẩn cấp
+## 5. Designing an Emergency Call Tree
 
-**Call tree** là quy trình liên hệ có thứ tự hoặc phân nhánh để tìm đúng responder và mở rộng nguồn lực khi cần. Nó có thể thực hiện thủ công, bằng tự động hóa hoặc kết hợp.
+**A call tree** is an ordered or branching contact procedure to find an accountable responder and expand capacity when needed. It can run manually, automatically, or both.
 
-### 5.1. Mẫu call tree cho một dịch vụ quan trọng
+### 5.1. Sample Call Tree for a Critical Service
 
-Giả sử Payment API production do đội Core Payment sở hữu và có tuyến incident intake độc lập.
+Suppose production Payment API is owned by Core Payment with an independent incident intake path.
 
 ~~~mermaid
 flowchart TD
-    S["Phát hiện đường paging chính không khả dụng"] --> A["Người kích hoạt khẩn cấp / intake"]
-    A --> B["Liên hệ primary có hiệu lực"]
-    B --> C{"Primary xác nhận nhận?"}
-    C -- "Có" --> R["Triage + ghi nhận responder"]
-    C -- "Không / quá hạn" --> D["Liên hệ backup theo roster"]
-    D --> E{"Backup xác nhận nhận?"}
-    E -- "Có" --> R
-    E -- "Không / quá hạn" --> F["Tuyến cuối / đội phản ứng khẩn cấp"]
-    F --> G{"Có người nhận trách nhiệm?"}
-    G -- "Có" --> R
-    G -- "Chưa" --> H["Tiếp tục emergency protocol; báo tình trạng critical unowned"]
-    R --> I["Kích hoạt IC/SME nếu severity yêu cầu"]
-    I --> J["Liên lạc dự phòng + timeline tạm"]
+    S["Primary paging path unavailable detected"] --> A["Emergency activator / intake"]
+    A --> B["Contact active primary"]
+    B --> C{"Primary confirms intake?"}
+    C -- "Yes" --> R["Triage + log responder"]
+    C -- "No / timeout" --> D["Contact scheduled backup from roster"]
+    D --> E{"Backup confirms intake?"}
+    E -- "Yes" --> R
+    E -- "No / timeout" --> F["Final tier / emergency response team"]
+    F --> G{"Someone takes accountability?"}
+    G -- "Yes" --> R
+    G -- "Not yet" --> H["Continue emergency protocol; flag critical unowned"]
+    R --> I["Activate IC/SMEs if severity requires"]
+    I --> J["Fallback comms + temporary timeline"]
 ~~~
 
-Nhánh “critical unowned” phải là **trạng thái hành động tiếp**, không phải điểm dừng. Nếu ca trực thực tế không có người nhận, đây là rủi ro rất lớn cần gọi đội điều phối có thẩm quyền tìm nguồn lực ngay.
+The "critical unowned" branch must be an **active continuation state**, not a dead end. When a real shift has zero responders, escalate immediately to authorized coordination leadership to mobilize staff.
 
-### 5.2. Mẫu bảng vai trò call tree
+### 5.2. Sample Call-Tree Role Table
 
-| Cấp | Người/đội được phân giải từ đâu | Vai trò | Khi chuyển sang cấp sau |
+| Tier | Where resolved from | Role | When to advance to next tier |
 | --- | --- | --- | --- |
-| **Cấp 0 – Người kích hoạt** | Incident intake hoặc người giám sát tuyến chính | Nhận biết lỗi, mở thủ tục, ghi timeline | Nếu không tự liên hệ được responder |
-| **Cấp 1 – Primary** | Schedule/roster còn hiệu lực | ACK, triage dịch vụ | Không ACK/không khả dụng trước hạn |
-| **Cấp 2 – Backup** | Lịch dự phòng được kiểm tra | Nhận trách nhiệm hoặc hỗ trợ chính | Không ACK, thiếu quyền hoặc quá tải |
-| **Cấp 3 – Tuyến cuối** | Đầu mối phản ứng khẩn cấp được ủy quyền | Huy động người đủ năng lực, điều phối fallback | Vẫn chưa có người nhận → khẩn cấp chưa có owner |
-| **IC / chuyên gia** | IC rota và SME theo service catalog | Điều phối incident, giải quyết phụ thuộc | Được kích hoạt theo severity/năng lực, không nhất thiết tuần tự |
+| **Tier 0 – Activator** | Incident intake or primary-path watcher | Detects outage, opens procedure, logs timeline | If unable to reach responders directly |
+| **Tier 1 – Primary** | Active schedule/roster | ACK, service triage | No ACK / unavailable by deadline |
+| **Tier 2 – Backup** | Verified backup schedule | Take ownership or primary support | No ACK, missing rights, or overloaded |
+| **Tier 3 – Final tier** | Authorized emergency response contact | Mobilize capable staff, coordinate fallback | Still no owner → critical unowned emergency |
+| **IC / specialists** | IC rota and catalog SMEs | Coordinate incident, resolve dependencies | Triggered by severity/capability, not strictly sequential |
 
-Các cấp trên là **ví dụ thiết kế**, không phải sơ đồ nhân sự của tổ chức thật. Roster không nên đặt số điện thoại thật trong tài liệu học; phương thức liên hệ được tra qua kho có phân quyền và có lộ trình mở khi hệ thống danh tính chính lỗi.
+These tiers are **design examples**, not an actual org chart. Never place real phone numbers in training docs; resolve contact methods via access-controlled stores with tested emergency retrieval if primary identity fails.
 
-### 5.3. Quy tắc một cuộc gọi khẩn cấp có ích
+### 5.3. Rules for an Effective Emergency Call
 
-Người gọi cần nói tối thiểu:
+The caller must state at minimum:
 
-> “Đây là kiểm tra/ứng phó khẩn cấp cho **Payment API production**, mã sự kiện **INC-EXAMPLE-77**. Hệ thống paging chính đang lỗi; tác động đã xác minh là tỷ lệ thanh toán thành công giảm mạnh từ **02:10 ICT**. Anh/chị có thể **nhận vai trò responder** và xác nhận sẽ vào kênh điều phối dự phòng không? Nếu không, hãy báo ngay để tôi gọi người kế tiếp.”
+> "This is an emergency test/response for **production Payment API**, event ID **INC-EXAMPLE-77**. Primary paging is down; verified impact is payment success rate dropping sharply since **02:10 ICT**. Can you **accept the responder role** and confirm joining the fallback coordination channel? If not, tell me immediately so I can call the next person."
 
-Nếu đây là **diễn tập**, mở đầu phải nêu rõ “DIỄN TẬP, KHÔNG CÓ SỰ CỐ KHÁCH HÀNG” và chỉ gọi người đã được sắp xếp tham gia.
+If it is a **drill**, open immediately with "DRILL, NO CUSTOMER INCIDENT" and call only scheduled participants.
 
-**Xác nhận hợp lệ** cần có: định danh người nhận, dịch vụ/incident, vai trò tiếp nhận, thời điểm và cách liên lạc tiếp. Có thể dùng nguyên tắc **read-back**: người nhận nhắc lại nhiệm vụ và mốc cập nhật để giảm nghe nhầm trong hoàn cảnh căng thẳng.
+**Valid confirmation** includes: recipient identity, service/incident, accepted role, timestamp, and next contact path. Use **read-back**: the recipient repeats back the task and update time to prevent mishearing under stress.
 
-### 5.4. Cách ghi ACK thủ công
+### 5.4. Recording Manual ACKs
 
-Khi hệ thống paging/SSO không hoạt động, người trực không thể nhấn nút ACK. Theo policy, có thể ghi trong timeline tạm:
+When paging/SSO is down, responders cannot click ACK. Per policy, log in the temporary timeline:
 
 ~~~text
 2026-12-01 02:15:30 +07:00
@@ -225,81 +225,81 @@ Next_update: 02:25 +07:00
 Evidence_location: restricted-emergency-log
 ~~~
 
-Đây là **dữ liệu giả**, không chứa danh tính/số điện thoại thật. Cần phân biệt **người gọi khẳng định đã gọi** với **người nhận đã xác nhận trách nhiệm**. Khi công cụ chính phục hồi, ghi lại sự kiện theo cơ chế incident audit thích hợp mà không giả tạo timestamp hay sửa lịch sử.
+This is **synthetic data**, free of real names/phone numbers. Distinguish **caller claims they dialed** from **recipient confirmed accountability**. Once primary tooling recovers, backfill into official incident audit logs without faking timestamps or rewriting history.
 
-## 6. Bảo đảm đường dự phòng đủ độc lập
+## 6. Ensuring Fallback Paths Are Truly Independent
 
-### 6.1. Phân tích failure domain trước khi chọn kênh
+### 6.1. Failure-Domain Analysis Before Choosing Channels
 
-Một cách thực hành là lập ma trận “lỗi gì làm kênh nào ngừng hoạt động”.
+A practical approach is building a matrix of "which failure breaks which channel."
 
-| Lỗi mô phỏng | Push qua provider A | Gọi thoại qua provider A | Gọi trực tiếp theo danh bạ bảo vệ qua kênh B | Kênh incident dự phòng |
+| Simulated failure | Push via Provider A | Voice via Provider A | Direct call from protected roster via Channel B | Fallback incident channel |
 | --- | --- | --- | --- | --- |
-| Ứng dụng push trên máy primary không nhận | Có thể lỗi | Có thể hoạt động | Có thể hoạt động | Phụ thuộc người/thiết bị |
-| API provider A lỗi | **Không tin cậy** | **Không tin cậy** | Có thể hoạt động nếu không qua A | Có thể hoạt động nếu độc lập |
-| SSO chính lỗi | Có thể bị ảnh hưởng lúc đăng nhập/ACK | Có thể gửi nhưng khó ACK qua app | Có thể hoạt động với quyền dự phòng phù hợp | Phải kiểm tra có dùng SSO chung không |
-| Nhà mạng primary mất sóng | Có thể lỗi | Có thể lỗi nếu cùng mạng | Cần thử người/nhà mạng khác | Có thể dùng kết nối mạng khác |
-| Schedule bị cấu hình sai | Có thể gọi sai | Có thể gọi sai | Chỉ hoạt động nếu roster dự phòng được kiểm chứng độc lập | Không tự xác định đúng người |
-| Điện/mạng vùng chính mất rộng | Có thể lỗi | Có thể lỗi | Phải có người/địa điểm/kênh ngoài vùng ảnh hưởng | Phụ thuộc vùng, thiết bị và kết nối |
-| Hai người cùng không khả dụng | Không có ACK | Không có ACK | Cần tuyến cuối đủ năng lực | Kênh chat khỏe cũng không tạo nhân sự |
+| Primary push app broken | May fail | May work | May work | Depends on person/device |
+| Provider A API outage | **Unreliable** | **Unreliable** | Works if independent of A | Works if independent |
+| Primary SSO outage | May block login/ACK | May ring, hard to ACK in app | Works with proper emergency access | Check if sharing same SSO |
+| Primary carrier dead zone | May fail | Fails on same carrier | Test alternate person/carrier | Can use alternate network |
+| Schedule misconfigured | Calls wrong person | Calls wrong person | Works only if backup roster verified independently | Does not auto-pick person |
+| Regional power/net outage | May fail | May fail | Needs out-of-region responder/channel | Depends on region, devices, connectivity |
+| Both responders unavailable | No ACK | No ACK | Needs capable final tier | Healthy chat still creates zero staff |
 
-**“Có thể hoạt động” không có nghĩa đã kiểm chứng.** Bài test phải đo đúng kịch bản và bằng chứng. Đừng mặc định điện thoại, SMS, PSTN hoặc hai nhà mạng luôn độc lập; các dịch vụ có thể dùng chung upstream hoặc hạ tầng vật lý.
+**"May work" is not verified.** Tests must prove exact scenarios with evidence. Never assume voice, SMS, PSTN, or two carriers are automatically independent; services can share upstream providers or physical infrastructure.
 
-### 6.2. Giữ kênh dự phòng sẵn dùng nhưng an toàn
+### 6.2. Keeping Fallback Ready Yet Secure
 
-- Xác định ai được đọc **roster khẩn cấp** và ai được kích hoạt call tree; áp dụng quyền tối thiểu.
-- Thiết kế thủ tục **emergency access** khi SSO chính lỗi, có phê duyệt, lưu vết và đánh giá sau sử dụng.
-- Bảo trì thông tin responder khi chuyển ca, nghỉ phép, đổi thiết bị, gia nhập/rời đội.
-- Không đặt danh bạ cá nhân, số điện thoại, OTP, recovery code, token hoặc mật khẩu vào repo hay runbook rộng quyền.
-- Ghi phiên bản hoặc thời điểm xác minh của bản roster được phép dùng offline; bảo đảm có thể truy cập khi mạng/identity chính bị lỗi.
-- Có phương án khi người duy trì danh bạ cũng chính là người mất liên lạc.
-- Tách **dữ liệu liên hệ** khỏi **thông tin kỹ thuật nhạy cảm**: khi gọi qua kênh ít bảo mật, chỉ trao đổi mã incident, phạm vi và cách vào kênh chính thức được phê duyệt.
+- Define who may read the **emergency roster** and who triggers the call tree; enforce least privilege.
+- Design **emergency access** for primary SSO outages with approval, audit trails, and post-use review.
+- Maintain responder info across shift swaps, leave, device changes, and onboarding/offboarding.
+- Never put personal directories, phone numbers, OTPs, recovery codes, tokens, or passwords into repos or broad runbooks.
+- Stamp versions or verification dates on approved offline rosters; verify access when primary network/identity fails.
+- Plan for when the directory maintainer is the person unreachable.
+- Separate **contact data** from **sensitive technical details**: on less-secure fallback channels, exchange only incident ID, scope, and how to enter the official approved channel.
 
-Nếu quy định tổ chức không cho phép bản sao offline một số thông tin liên hệ, cần thiết kế **phương án truy cập khẩn cấp được phê duyệt** tương đương và kiểm thử trong tình huống mất hệ thống chính. Không tự tạo danh bạ cá nhân ngoài kiểm soát vì mục đích dự phòng.
+If policy prohibits offline copies of certain contact details, design an equivalent **approved emergency-access method** and test it under simulated primary-system outage. Never keep unsanctioned personal contact spreadsheets.
 
-## 7. Kiểm thử đường chính và dự phòng có những mức nào?
+## 7. Levels of Testing Primary and Fallback Paths
 
-Một kiểm tra API ping đơn lẻ không thể thay thế end-to-end. Có thể sử dụng bốn mức:
+A single API ping cannot replace end-to-end verification. Use four levels:
 
-| Mức | Mục tiêu | Ví dụ | Giới hạn |
+| Level | Goal | Example | Limitation |
 | --- | --- | --- | --- |
-| **L1 – Kiểm tra cấu hình** | Rule, schedule, contact, backup, quyền đều hợp lệ | Xem resolver primary/backup tại các mốc | Không chứng minh notification được giao |
-| **L2 – Mô phỏng luồng (dry-run)** | Logic escalation/fallback chọn đúng vai trò và kênh | Sự kiện giả lập primary no-ACK, provider outage | Không chứng minh thiết bị/người thật phản hồi |
-| **L3 – Test end-to-end có kiểm soát** | Từ sự kiện thử đến đúng người nhận và ACK | Page được đánh dấu TEST đến responder đã đồng ý | Nếu chỉ thử trong điều kiện bình thường, chưa chứng minh fallback |
-| **L4 – Diễn tập gián đoạn thành phần (tabletop/chaos có kiểm soát)** | Kênh dự phòng hoạt động khi một phụ thuộc được giả lập mất | Mô phỏng provider A unavailable, mở call tree B và ghi ACK thủ công | Phải tránh ảnh hưởng người dùng hoặc che incident thật |
+| **L1 – Config check** | Rules, schedules, contacts, backup, access all valid | Inspect primary/backup resolver at timestamps | Does not prove notifications deliver |
+| **L2 – Flow simulation (dry-run)** | Escalation/fallback logic picks right roles and channels | Mock primary no-ACK, provider outage | Does not prove devices or humans respond |
+| **L3 – Controlled end-to-end test** | From test event to right recipient and ACK | TEST-labeled page to consenting responder | Testing only healthy conditions leaves fallback unproven |
+| **L4 – Component-outage drill (tabletop / controlled chaos)** | Fallback works while a dependency is simulated down | Simulate Provider A down, run Call Tree B, log manual ACK | Must avoid user impact or masking real incidents |
 
-Mỗi mức tạo bằng chứng riêng. Tốt nhất là **kết hợp nhiều mức theo rủi ro**, không mặc định phải gây gián đoạn thật ở production để chứng minh fallback.
+Each level yields distinct evidence. Combine **levels by risk**, avoiding breaking production just to prove fallback works.
 
-### 7.1. Những gì không nên làm trong buổi thử
+### 7.1. What Not to Do During Tests
 
-- Không tạo Sev1 giả vào luồng khách hàng thật làm tăng alarm fatigue hoặc mở nhầm incident nếu chưa được phê duyệt.
-- Không cố tình vô hiệu provider paging production để xem người trực có “tự xoay xở” được không.
-- Không gọi dịch vụ cứu hộ/cơ quan khẩn cấp công cộng để kiểm tra đường gọi nội bộ.
-- Không phát thông báo tới người chưa biết và chưa đồng ý tham gia diễn tập, trừ bài test vận hành đã được phê duyệt theo chính sách.
-- Không thử tràn SMS/cuộc gọi, không reset lịch/SSO production, không phát tán số điện thoại hoặc thông tin nhạy cảm.
-- Không lấy một phản hồi “đã thấy tin nhắn” thay cho bằng chứng có người nhận trách nhiệm nếu mục tiêu bài thử là ACK.
+- Never inject fake Sev1s into real customer streams causing alarm fatigue or false incidents without approval.
+- Never intentionally break the production paging provider just to see if responders "figure it out."
+- Never call public emergency services to test internal call paths.
+- Never notify unbriefed, non-consenting people except under policy-approved operational audits.
+- Never flood SMS/voice, reset production schedules/SSO, or leak phone numbers or secrets.
+- Never accept "saw the message" as proof of accountability when the test target is ACK.
 
-## 8. Chuẩn bị một cuộc diễn tập đường khẩn cấp
+## 8. Preparing an Emergency Call-Path Drill
 
-### 8.1. Định nghĩa phạm vi và điều kiện thành công
+### 8.1. Defining Scope and Success Criteria
 
-Trước buổi test, ghi rõ:
+Before testing, document:
 
-1. **Kịch bản:** chỉ lỗi push, hay lỗi toàn paging provider, SSO, schedule hoặc mất liên lạc với primary?
-2. **Đối tượng:** một dịch vụ/đội/schedule, một region và khung hỗ trợ được chọn.
-3. **Người tham gia:** primary, backup, người kích hoạt, người giữ đồng hồ, observer, IC giả lập hoặc người điều phối.
-4. **Tín hiệu thử:** event có định danh và nhãn `exercise=true`, tách khỏi cảnh báo thật.
-5. **Kênh được dùng:** đường chính, dự phòng và kênh điều phối; ai có quyền mở roster.
-6. **Giới hạn an toàn:** không gây ảnh hưởng production, ai có quyền dừng, không liên hệ ngoài danh sách.
-7. **Giả định thời gian:** ngưỡng ACK/escalation được phê duyệt cho bài tập, không ngụ ý SLA của mọi hệ thống.
-8. **Điều kiện đạt:** đúng người nhận, ACK bằng lời/hệ thống, thời gian và trace, mở được kênh phối hợp.
-9. **Điều kiện dừng:** alert khách hàng thật đang xảy ra, người tham gia bận ứng phó, rò rỉ dữ liệu, nguy cơ page nhầm hoặc lỗi vượt phạm vi.
-10. **Nơi lưu bằng chứng:** nhật ký diễn tập có phân quyền, ticket sửa và người chịu trách nhiệm.
+1. **Scenario:** push-only failure, full paging provider outage, SSO outage, schedule failure, or unreachable primary?
+2. **Target:** selected service/team/schedule, region, and support window.
+3. **Participants:** primary, backup, activator, timekeeper, observer, mock IC or facilitator.
+4. **Test signal:** uniquely identified event tagged `exercise=true`, isolated from live alerts.
+5. **Channels used:** primary, fallback, coordination venue; who may unlock the roster.
+6. **Safety bounds:** zero production impact, stop authority, no out-of-scope calls.
+7. **Timing assumptions:** drill-approved ACK/escalation thresholds, not implying universal SLAs.
+8. **Pass criteria:** right recipient, verbal/tool ACK, timing and trace, fallback bridge opened.
+9. **Abort conditions:** real customer alert arrives, participant pulled into live response, data leak, mispage risk, or out-of-bounds error.
+10. **Evidence store:** access-controlled drill log, fix tickets, and owners.
 
-### 8.2. Ví dụ hợp đồng kiểm thử
+### 8.2. Example Test Contract
 
 ~~~yaml
-# PSEUDO-DATA: ví dụ kế hoạch diễn tập, không phải cú pháp cấu hình công cụ.
+# PSEUDO-DATA: drill plan example, not live tool syntax.
 exercise_id: "DRILL-CALLPATH-009"
 service_id: payment-api
 environment: simulated
@@ -330,434 +330,434 @@ evidence:
   create_corrective_ticket_on_failure: true
 ~~~
 
-Các tên trong YAML là giả định. Khi công cụ có sandbox thật, sử dụng môi trường đó. Khi test liên quan hệ thống chính, cần quyền phê duyệt và thiết kế để **không làm mất đường phản hồi incident thực**.
+Names in YAML are hypothetical. Use real sandboxes when tools provide them. When touching primary systems, obtain approval and design tests so **live incident paths remain intact**.
 
-### 8.3. Bước preflight
+### 8.3. Preflight Steps
 
-- [ ] Danh sách người tham gia và mức được phép gọi đã được xác nhận.
-- [ ] Kiểm tra lịch hiện tại/giờ giao ca; không đè lên Sev1/Sev2 đang xử lý.
-- [ ] Kênh chính và kênh dự phòng có kết quả kiểm tra quyền truy cập.
-- [ ] Người kích hoạt biết cách mở roster/call tree **khi provider A và SSO A không hoạt động** theo kịch bản.
-- [ ] Người quan sát có đồng hồ thống nhất, mẫu log và điều kiện dừng.
-- [ ] Đã thống nhất câu mở đầu “DIỄN TẬP – KHÔNG CÓ SỰ CỐ THẬT”.
-- [ ] Có phương án xử lý nếu bài thử vô tình tạo thông báo thật hoặc kênh chính bị gián đoạn.
+- [ ] Participant list and permitted call scope confirmed.
+- [ ] Checked active schedule/handover times; no clash with open Sev1/Sev2.
+- [ ] Primary and fallback channels passed access checks.
+- [ ] Activator knows how to unlock roster/call tree **while Provider A and SSO A are considered down** per scenario.
+- [ ] Observer has synchronized clock, log template, and abort criteria.
+- [ ] Agreed opening phrase "DRILL – NO REAL INCIDENT."
+- [ ] Recovery plan ready if test accidentally emits real pages or disrupts primary channels.
 
-## 9. Quy trình kiểm tra end-to-end
+## 9. End-to-End Verification Procedure
 
-### 9.1. Giai đoạn A – Kiểm tra định tuyến theo lịch
+### 9.1. Phase A – Schedule Routing Check
 
-Đặt các mốc thử ở **trước, đúng và sau ranh giới giao ca**, kiểm tra primary/backup được hệ thống phân giải có đúng người không. Mọi override, nghỉ phép, timezone, thay đổi owner và ca đặc biệt đều cần phản ánh.
+Pick test timestamps **before, at, and after shift handover**, verifying primary/backup resolve accurately. Overrides, leave, time zones, ownership changes, and special shifts must all reflect properly.
 
-**Điều kiện đạt:** không có ca trống, không dùng một người làm primary lẫn backup ngoài cơ chế đã duyệt, người được chọn có kênh liên hệ hợp lệ.
+**Pass criteria:** zero gaps, no single person holding both primary and backup outside approved rules, valid contact channels on resolved responders.
 
-### 9.2. Giai đoạn B – Test đường chính
+### 9.2. Phase B – Primary Path Test
 
-Tạo một notification thử có nhãn rõ trong phạm vi được phép. Theo dõi:
+Emit a clearly labeled test notification within permitted scope. Trace:
 
-1. Event được alert router chấp nhận và chọn đúng service/team.
-2. Resolver chọn đúng người có hiệu lực.
-3. Paging provider nhận yêu cầu, phát notification qua kênh dự kiến.
-4. Thiết bị/tài khoản của responder được xác minh đã nhận **trong điều kiện test**.
-5. Người nhận ACK bằng cách chính thức và báo có thể bắt đầu triage.
-6. Audit lưu được ID, thời điểm, rule và người nhận.
+1. Alert router accepts event and picks right service/team.
+2. Resolver selects right active responder.
+3. Paging provider accepts request and sends over expected channel.
+4. Responder's device/account confirms receipt **under test conditions**.
+5. Responder ACKs officially and confirms ability to start triage.
+6. Audit log retains ID, timestamps, rule, and recipient.
 
-Nếu một bước lỗi, **đánh dấu fail ở đúng bước đó**, không làm mờ thành “đã test paging”.
+If any hop fails, **mark FAIL at that exact hop** rather than blurring it into "paging tested."
 
-### 9.3. Giai đoạn C – Test no-ACK và backup
+### 9.3. Phase C – No-ACK and Backup Test
 
-Trong bài diễn tập được thiết kế để primary **không ACK**, người quan sát kiểm tra hệ thống gọi backup theo ngưỡng. Không reset timer vì một lần gửi lại. Backup xác nhận nhận qua kênh thử và có một người sở hữu phản hồi ban đầu.
+In a drill where primary intentionally **does not ACK**, observer verifies backup is paged at threshold. Retries never reset the timer. Backup confirms via test channel and holds clear initial ownership.
 
-Tại ranh giới ACK đến muộn, phải ghi cả việc backup đã được page và việc primary có mặt lại; người điều phối phân vai rõ, tránh hai responder cùng chạy thao tác production.
+At the late-ACK boundary, log both the backup page and primary reappearing; coordinator assigns clear roles to prevent conflicting production changes.
 
-### 9.4. Giai đoạn D – Test provider outage và kênh độc lập
+### 9.4. Phase D – Provider Outage and Independent Channel Test
 
-**Không tắt thật provider A trong production.** Có thể mô phỏng failure ở tầng điều khiển/sandbox hoặc tabletop:
+**Never turn off Provider A in production.** Simulate failure at control/sandbox layer or tabletop:
 
-- Tuyên bố “provider A không dùng được”, cấm dùng kênh phụ thuộc A trong kịch bản.
-- Người kích hoạt dùng nguồn roster dự phòng đã được duyệt, không tra lại provider A.
-- Gọi người dự phòng bằng kênh B theo chính sách test.
-- Người nhận xác nhận **bằng read-back**: incident ID, vai trò, bước đầu và thời điểm cập nhật.
-- Chuyển sang bridge dự phòng; observer đánh giá các thành phần chung có thật sự được loại bỏ chưa.
-- Ghi timeline tạm, thời gian kích hoạt, thời gian đến ACK, lỗi và cách khắc phục.
+- Declare "Provider A unavailable," banning any tool depending on A during the scenario.
+- Activator retrieves approved backup roster without querying Provider A.
+- Calls backup via Channel B per test policy.
+- Recipient confirms **via read-back**: incident ID, role, initial step, and update time.
+- Moves to fallback bridge; observer verifies shared dependencies were truly bypassed.
+- Records temporary timeline, activation time, time to ACK, failures, and fixes.
 
-**Điều kiện đạt:** kịch bản chứng minh có một đường từ **phát hiện lỗi của đường chính** đến **responder thực sự nhận trách nhiệm**. Một cuộc gọi thử thành công từ máy của người quản lý, nhưng không ai biết khi nào phải gọi, **chưa đủ**.
+**Pass criteria:** scenario proves a working path from **detecting primary-path outage** to **a real responder accepting accountability**. One successful call from a manager's phone when nobody knows when to initiate it is **insufficient**.
 
-### 9.5. Giai đoạn E – Kiểm tra hòa giải sau khi hệ thống chính phục hồi
+### 9.5. Phase E – Post-Recovery Reconciliation Check
 
-- Ghi nhận các lần page thủ công, người ACK và nhiệm vụ được giao.
-- Đối chiếu event ID với alert/incident chính, không tạo incident trùng cho cùng tác động.
-- Xác định owner duy nhất hoặc phân vai rõ cho các đầu việc đang mở.
-- Không phát lại hàng loạt page cũ mà không kiểm soát dedup và mức độ còn tác động.
-- Khôi phục lịch, policy, cầu hội thoại và bộ giám sát chính; kiểm tra bằng event thử.
-- Lưu thời điểm outage, thời điểm fallback hoạt động, mốc phục hồi và ticket sửa.
-- Chỉ đóng bài thử khi cả **đường liên lạc** lẫn **bản ghi trách nhiệm** đã được xác minh.
+- Record manual pages, ACKs, and assigned tasks.
+- Match event IDs to main alerts/incidents without spawning duplicate incidents for the same impact.
+- Confirm single coordinator or clear owners for open streams.
+- Avoid replaying a flood of stale pages without dedup and live-impact checks.
+- Restore primary schedules, policies, bridges, and monitoring; verify with a test event.
+- Retain outage start, fallback activation, recovery time, and fix tickets.
+- Close test only once both **call path** and **accountability records** are verified.
 
-## 10. Bộ kịch bản kiểm tra bắt buộc theo failure mode
+## 10. Mandatory Test Suite by Failure Mode
 
-| ID | Tình huống kiểm thử | Kỳ vọng có thể quan sát |
+| ID | Test scenario | Observable expectation |
 | --- | --- | --- |
-| **CP01** | Sự kiện thử khẩn cấp ở giờ trực bình thường | Đúng primary theo schedule, ACK hợp lệ, có audit |
-| **CP02** | Primary không ACK | Backup được gọi đúng policy, người nhận nhiệm vụ rõ |
-| **CP03** | Cả primary và backup không ACK | Tuyến cuối được kích hoạt; tình trạng chưa có responder không bị che |
-| **CP04** | Push bị chặn trên thiết bị primary | Kênh khác/backup hoạt động, có ACK của người thật |
-| **CP05** | API paging provider A không khả dụng (giả lập) | Phát hiện lỗi và kích hoạt kênh độc lập |
-| **CP06** | Provider A báo gửi thành công nhưng không có ACK | Escalation không dừng vì `sent` hay `delivered` |
-| **CP07** | SSO/MFA chính không truy cập được | Có thủ tục liên lạc/ghi ACK đã phê duyệt, không chia sẻ credential |
-| **CP08** | Không truy vấn được schedule | Roster/fallback có phiên bản và người đủ năng lực, không dùng tên cũ |
-| **CP09** | Call tree phụ thuộc cùng provider lỗi | Test phát hiện điểm lỗi chung, **không** tính là fallback độc lập đạt |
-| **CP10** | Nhà mạng/thiết bị của primary mất liên lạc | Có người/kênh khác đủ độc lập theo kịch bản |
-| **CP11** | Người trực đổi ca giữa bài test | Event mới đến người mới; incident đang xử lý giữ owner theo bàn giao |
-| **CP12** | Người trong roster đã rời nhóm | Không gọi người đó; sửa roster và xác minh nguồn liên hệ |
-| **CP13** | ACK đến đúng lúc page backup | Log có cả sự kiện, công bố người chịu trách nhiệm, không thao tác trùng |
-| **CP14** | Provider khôi phục và phát lại event cũ | Dedup/reconciliation, không tạo nhiều incident sai |
-| **CP15** | Chat/bridge chính cũng ngừng hoạt động | Bridge/kênh tạm hoạt động, người điều phối rõ |
-| **CP16** | Có Sev1 thật trong khi đang diễn tập | Dừng diễn tập, ưu tiên ứng phó thật, không nhầm message |
-| **CP17** | Hai Sev1 đồng thời và nhân lực hạn chế | IC/backup phân phối nguồn lực, không bỏ alert mới |
-| **CP18** | Kênh dự phòng có số liên hệ nhạy cảm | Người được phép truy cập đúng, không lộ dữ liệu trong log test |
-| **CP19** | Kích hoạt dự phòng khi nguồn giám sát chính chết | Có tín hiệu/đầu mối độc lập phát hiện và gọi đúng người |
-| **CP20** | Người nhận kênh B ACK nhưng thiếu quyền triage | Functional escalation được kích hoạt; không coi bài thử end-to-end đầy đủ |
-| **CP21** | Danh bạ offline không mở được khi SSO lỗi | Phát hiện thất bại; yêu cầu phương án emergency access khác đã duyệt |
-| **CP22** | Có silence một alert nhưng tín hiệu mới critical xuất hiện | Không làm mất đường huy động theo policy; kiểm tra tác động thật |
-| **CP23** | Kênh gọi thoại báo đổ chuông nhưng không ai trả lời | Chưa có ACK; đi tiếp backup/tuyến cuối |
-| **CP24** | Failover route đúng nhưng audit không lưu được | Bài test đánh dấu thiếu bằng chứng; dùng sổ tạm và sửa logging |
-| **CP25** | Người trực chỉ có một điện thoại và hai ứng dụng | Đánh giá rõ mức dự phòng hạn chế; thêm fallback nhân sự/kênh nếu cần |
+| **CP01** | Urgent test event during normal shift | Right scheduled primary, valid ACK, complete audit |
+| **CP02** | Primary misses ACK | Backup paged per policy, task owner clear |
+| **CP03** | Both primary and backup miss ACK | Final tier triggered; unowned state not masked |
+| **CP04** | Push blocked on primary device | Alternate channel/backup works with human ACK |
+| **CP05** | Provider A API unavailable (simulated) | Outage detected and independent channel activated |
+| **CP06** | Provider A reports sent yet zero ACK | Escalation does not halt on `sent` or `delivered` |
+| **CP07** | Primary SSO/MFA unreachable | Approved manual contact/ACK path works without sharing credentials |
+| **CP08** | Schedule unqueryable | Versioned fallback roster has qualified staff, no stale names |
+| **CP09** | Call tree depends on same failing provider | Test catches common-mode failure; **does not** pass independent fallback |
+| **CP10** | Primary's carrier/device unreachable | Sufficiently independent person/channel works per scenario |
+| **CP11** | Shift change occurs mid-test | New event hits incoming person; open incident keeps handed-over owner |
+| **CP12** | Person in roster left team | Not paged; roster fixed and contacts verified |
+| **CP13** | ACK arrives right as backup gets paged | Logs record both, clear owner announced, no duplicate actions |
+| **CP14** | Provider recovers and replays old events | Dedup/reconciliation prevents duplicate false incidents |
+| **CP15** | Main chat/bridge also goes down | Temporary bridge/channel works, coordinator clear |
+| **CP16** | Real Sev1 hits during drill | Drill aborts, live response prioritized, no message confusion |
+| **CP17** | Two concurrent Sev1s with tight staffing | IC/backup split load without dropping new alerts |
+| **CP18** | Fallback channel contains sensitive contacts | Proper access control; no sensitive leaks in test logs |
+| **CP19** | Trigger fallback when primary monitoring dies | Independent signal/contact detects and calls right person |
+| **CP20** | Channel B recipient ACKs without triage rights | Functional escalation triggers; not marked full end-to-end pass |
+| **CP21** | Offline directory fails to open when SSO breaks | Failure caught; requires approved emergency access fix |
+| **CP22** | Alert silenced yet new critical signal arrives | Mobilization path preserved per policy; real impact checked |
+| **CP23** | Voice channel rings with no answer | No ACK yet; advances to backup/final tier |
+| **CP24** | Failover routes right yet audit fails to save | Test flagged missing evidence; use temp log and fix logging |
+| **CP25** | Responder relies on one phone for two apps | Limited redundancy noted; add staffing/channel fallback if needed |
 
-**Kết quả “không đạt” là dữ liệu có ích**, không phải lý do che giấu. Mỗi case thiếu năng lực/fallback cần owner sửa, mức độ rủi ro, thời hạn và kết quả test lại. Không gọi “pass” khi bài thử bỏ qua thành phần đang được tuyên bố là dự phòng.
+**"Fail" results are valuable data**, never something to hide. Each missing capability/fallback gets a fix owner, risk rating, deadline, and retest result. Never mark "pass" if the test skipped the exact component claimed as backup.
 
-## 11. Mẫu runbook kích hoạt đường dự phòng
+## 11. Call-Path Fallback Runbook Template
 
-Một runbook trực vận hành nên có **đường vào ngắn**, dùng được ngay khi thiếu mạng hoặc thiếu thời gian. Mẫu dưới là cấu trúc tham khảo; thông tin liên hệ thực tế cần nằm trong hệ thống có quyền hạn.
+An operational runbook needs a **short entry point** usable even under poor network or time pressure. Template below is illustrative; real contact details belong in access-controlled tools.
 
 ~~~markdown
 # Emergency call-path fallback — <service / policy>
 
-## 1. Khi nào kích hoạt?
-- Dịch vụ / môi trường và điều kiện severity:
-- Tín hiệu provider/alert router/schedule/SSO không khả dụng:
-- Người có quyền kích hoạt:
-- Kênh ghi tình trạng khẩn cấp khi incident system lỗi:
+## 1. When to activate
+- Service / environment and severity conditions:
+- Signals of provider/alert router/schedule/SSO unavailability:
+- Roles authorized to activate:
+- Emergency log location if incident system is down:
 
-## 2. Cách lấy roster liên hệ được phê duyệt
-- Nguồn chính thức:
-- Nguồn emergency access khi nguồn chính không sẵn:
-- Người chịu trách nhiệm cập nhật / thời điểm kiểm tra gần nhất:
-- Cách xác minh roster không quá hạn:
-- Không sao chép số cá nhân / token vào đây.
+## 2. Retrieving approved contact roster
+- Primary source:
+- Emergency-access source when primary is unavailable:
+- Maintainer / last verified date:
+- How to confirm roster is not expired:
+- Do not copy personal phone numbers / tokens here.
 
-## 3. Thứ tự liên hệ
-| Bước | Vai trò | Kênh độc lập | Hạn xác nhận | Nếu không phản hồi |
+## 3. Contact order
+| Step | Role | Independent channel | Confirmation deadline | If unresponsive |
 | --- | --- | --- | --- | --- |
-| 1 | Primary có hiệu lực | <kênh được duyệt> | <theo policy> | Gọi backup |
-| 2 | Backup có hiệu lực | <kênh được duyệt> | <theo policy> | Gọi tuyến cuối |
-| 3 | Incident intake/last resort | <kênh được duyệt> | <theo policy> | Báo critical unowned và tiếp tục khẩn cấp |
+| 1 | Active primary | <approved channel> | <per policy> | Call backup |
+| 2 | Active backup | <approved channel> | <per policy> | Call final tier |
+| 3 | Incident intake / last resort | <approved channel> | <per policy> | Flag critical unowned and continue emergency path |
 
 ## 4. ACK / read-back
-- Người nhận, vai trò, service, incident ID:
-- Nhiệm vụ và người sở hữu tác động:
-- Mốc cập nhật, kênh trao đổi:
-- Thời điểm nhận trách nhiệm theo timezone:
-- Ghi ở đâu khi hệ thống chính lỗi:
+- Recipient, role, service, incident ID:
+- Task and impact owner:
+- Update deadline, comms channel:
+- Accountability timestamp with time zone:
+- Where to log while primary tools are down:
 
-## 5. Điều phối
-- Kích hoạt IC theo severity:
-- Cầu thoại/kênh hội thoại dự phòng:
-- Chuyên gia theo dependency và cách chuyển cấp:
-- Quy tắc không thực hiện thay đổi production khi chưa có quyền:
-- Người phụ trách truyền thông và scribe:
+## 5. Coordination
+- Activate IC per severity:
+- Fallback voice bridge / chat channel:
+- Dependency specialists and escalation paths:
+- Rule against unauthorized production changes:
+- Communications lead and scribe:
 
-## 6. Trở về trạng thái bình thường
-- Điều kiện chứng minh paging chính phục hồi:
-- Cách đồng bộ ACK/timeline, loại trùng:
-- Kiểm tra schedule/policy và test event:
-- Người phê duyệt tắt fallback, mốc đóng:
-- Ticket cập nhật runbook/danh bạ/kênh:
+## 6. Returning to normal operations
+- Criteria proving primary paging recovered:
+- Syncing ACKs/timelines, deduplicating:
+- Checking schedules/policies and test event:
+- Who approves closing fallback, close timestamp:
+- Follow-up tickets for runbook/directory/channel fixes:
 ~~~
 
-### 11.1. Mẫu lệnh điều phối trong buổi diễn tập
+### 11.1. Sample Drill Dispatch Prompt
 
-> **DIỄN TẬP – không có sự cố thật.** Giả lập provider paging chính không hoạt động từ 14:00 ICT. Người kích hoạt dùng roster dự phòng đã duyệt và liên hệ backup qua kênh B. Người nhận xác nhận bằng lời: “Tôi đã nhận nhiệm vụ responder cho sự kiện DRILL-CALLPATH-009, đang sẵn sàng mở dashboard thử nghiệm và sẽ cập nhật lúc 14:10”. Người quan sát ghi thời điểm, kênh, sự xác nhận và điểm phụ thuộc thất bại.
+> **DRILL – no real incident.** Simulating primary paging provider outage from 14:00 ICT. Activator uses approved backup roster and contacts backup on Channel B. Recipient confirms verbally: "I accept responder duty for drill event DRILL-CALLPATH-009, ready to open test dashboard, next update at 14:10." Observer logs timestamp, channel, confirmation, and injected failure point.
 
-Một runbook dài khó đọc dưới áp lực nên có phần **quick-start 5–8 bước** ở đầu hoặc liên kết rõ tới quy trình kích hoạt khẩn cấp. Các trường chi tiết phục vụ người điều phối và hậu sự cố, không được che khuất bước hành động đầu tiên.
+Long runbooks are hard to scan under stress, so place a **5–8 step quick-start** at the top or link straight to emergency activation. Detailed fields serve coordinators and post-incident review without burying the first step.
 
-## 12. Quan sát và phát hiện hỏng đường gọi
+## 12. Observing and Detecting Call-Path Failures
 
-Nếu **không ai biết đường gọi đang hỏng**, một kênh dự phòng dù hoạt động tốt vẫn không được kích hoạt. Đây là vấn đề quan sát chính hệ thống ứng phó.
+If **nobody knows the call path is broken**, even a well-built fallback stays unused. This is an observability problem for the response system itself.
 
-### 12.1. Tín hiệu giám sát cần có
+### 12.1. Monitoring Signals to Have
 
-| Tín hiệu | Ý nghĩa | Cách phản ứng |
+| Signal | Meaning | Response |
 | --- | --- | --- |
-| **Paging API errors** | Provider trả lỗi xác thực, lỗi 5xx hoặc không thể gửi | Xác minh phạm vi, dùng fallback nếu alert critical bị ảnh hưởng |
-| **Queue delivery lag** | Notification tích tụ hoặc trễ nhiều bất thường | Kiểm tra router, provider và liên hệ tuyến độc lập |
-| **Unacknowledged critical** | Alert quan trọng chưa có người ACK | Gọi backup/tuyến cuối, xác minh thực sự có người nhận |
-| **Schedule coverage gap** | Lịch không có primary/backup hợp lệ trong giờ hỗ trợ | Chỉ định người nhận tạm và sửa lịch |
-| **Unexpected fallback volume** | Nhiều event vào tuyến fallback | Điều tra metadata, owner, provider, tích hợp |
-| **Contact test failing** | Kênh push/voice/SMS của responder không hoạt động | Chuyển người/kênh, sửa profile và thử lại |
-| **Dead-man / heartbeat missing** | Thành phần giám sát không phát tín hiệu định kỳ đúng mong đợi | Điều tra xem monitoring/routing có bị mù hay không |
-| **Independent canary missed** | Test đầu cuối định kỳ không nhận ACK hợp lệ trong điều kiện đã định | Xem đây là lỗi của đường ứng phó; kích hoạt khắc phục phù hợp |
-| **Fallback roster stale** | Danh bạ chưa được xác minh hoặc có người rời đội | Bảo trì roster, kiểm tra emergency access |
+| **Paging API errors** | Provider returns auth errors, 5xx, or send failures | Check scope, switch to fallback if critical alerts affected |
+| **Queue delivery lag** | Notifications piling up or abnormally delayed | Check router, provider, and notify via independent channel |
+| **Unacknowledged critical** | Critical alert lacks human ACK | Page backup/final tier, confirm real intake |
+| **Schedule coverage gap** | Schedule missing valid primary/backup during support hours | Assign interim owner and fix schedule |
+| **Unexpected fallback volume** | Spike in events hitting fallback path | Investigate metadata, owner, provider, integrations |
+| **Contact test failing** | Responder push/voice/SMS channel fails | Swap person/channel, fix profile, retest |
+| **Dead-man / heartbeat missing** | Monitoring component stops emitting periodic signal | Investigate whether monitoring/routing went blind |
+| **Independent canary missed** | Periodic end-to-end test fails to get valid ACK as expected | Treat as call-path outage; trigger remediation |
+| **Fallback roster stale** | Directory unverified or lists departed staff | Refresh roster, test emergency access |
 
-**Không phát cảnh báo “paging provider hỏng” chỉ qua chính paging provider đó.** Một phương án có thể dùng **giám sát độc lập với các phụ thuộc quan trọng**, có đầu mối nhận được bằng đường khác. Khi chưa có hệ thống độc lập hoàn chỉnh, cần ghi rủi ro còn lại và xây dựng quy trình báo thủ công từ vận hành/support.
+**Never send "paging provider is down" alerts solely through that paging provider.** Use **independent monitoring outside critical dependencies** routed via an alternate path. Where full independence does not yet exist, document residual risk and establish manual reporting from operations/support.
 
-### 12.2. Phân biệt độ trễ phát hiện và độ trễ gọi
+### 12.2. Separating Detection Latency from Call Latency
 
-Để không che một điểm lỗi:
+To avoid masking a failing hop:
 
 ~~~text
-T_detect_alert       = lúc nguồn giám sát tạo alert
-T_route              = lúc router chọn đội/lịch
-T_first_page_attempt = lúc thử gửi notification đầu tiên
-T_primary_ack        = lúc primary ACK hợp lệ (nếu có)
-T_fallback_trigger   = lúc xác nhận cần kênh dự phòng
-T_fallback_ack       = lúc responder xác nhận nhận qua fallback
+T_detect_alert       = when monitoring creates the alert
+T_route              = when router selects team/schedule
+T_first_page_attempt = when first notification attempt starts
+T_primary_ack        = when primary validly ACKs (if any)
+T_fallback_trigger   = when fallback need is confirmed
+T_fallback_ack       = when responder confirms via fallback
 
-Alert-to-human-ACK   = T_ACK_hợp_lệ_đầu_tiên - T_detect_alert
+Alert-to-human-ACK   = T_first_valid_ACK - T_detect_alert
 Fallback-activation  = T_fallback_trigger - T_first_page_attempt
 Fallback-to-ACK      = T_fallback_ack - T_fallback_trigger
 ~~~
 
-Đây là tên mốc **minh họa**, không phải bộ chuẩn chung. Khi không có ACK, **không gán thời gian bằng 0**; phải báo riêng tỷ lệ unowned/no-ACK hoặc thời gian chờ bị kiểm duyệt. Với kịch bản nguồn alert chết, cần đo từ mốc **tín hiệu kiểm thử/gián đoạn được phát hiện bởi nguồn độc lập**, không giả định alert chính tồn tại.
+These milestone names are **illustrative**, not a universal standard. When no ACK arrives, **never assign time = 0**; report unowned/no-ACK rates or censored wait times separately. When testing dead alert sources, measure from when the **independent check or outage was detected**, not assuming primary alerts existed.
 
-## 13. Bằng chứng, audit và tiêu chí đạt
+## 13. Evidence, Audits, and Pass Criteria
 
-### 13.1. Bản ghi kiểm thử tối thiểu
+### 13.1. Minimum Test Record
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| **Exercise ID / incident ID** | Một định danh xuyên toàn bộ các kênh |
-| **Phạm vi và giả định lỗi** | Dịch vụ, severity giả lập, thành phần bị coi là ngừng hoạt động |
-| **Phiên bản rule/lịch/roster** | Các nguồn được sử dụng để xác định người gọi |
-| **Timestamp có timezone** | Bắt đầu, phát hiện lỗi, gọi primary, backup, kích hoạt fallback, ACK, kết thúc |
-| **Kênh và failure domain** | Nhà cung cấp/thành phần dùng chung theo mức đủ để đánh giá độc lập |
-| **Delivery và ACK tách biệt** | Kết quả gửi, giao, người xác nhận, cách xác nhận |
-| **Nguồn lực/đầu việc** | Người/đội giữ ownership, IC/SME nếu cần |
-| **Safety checks** | Không tác động người dùng, không gọi nhầm ngoài phạm vi, không lộ thông tin |
-| **Kết quả** | PASS / FAIL / BLOCKED kèm lý do và tiêu chí khách quan |
-| **Follow-up** | Ticket, owner sửa, hạn, lần test lại và kết quả |
+| **Exercise ID / incident ID** | Single identifier spanning all channels |
+| **Scope and failure assumption** | Service, simulated severity, components treated as down |
+| **Rule/schedule/roster versions** | Exact sources used to resolve contacts |
+| **Timestamps with time zone** | Start, failure detection, primary/backup calls, fallback activation, ACK, end |
+| **Channels and failure domains** | Providers/shared components noted enough to assess independence |
+| **Delivery vs. ACK separated** | Send, delivered, confirmer, confirmation method |
+| **Resources / tasks** | People/teams holding ownership, IC/SMEs if needed |
+| **Safety checks** | Zero user impact, zero unintended calls, zero data leaks |
+| **Result** | PASS / FAIL / BLOCKED with rationale and objective criteria |
+| **Follow-up** | Ticket, fix owner, deadline, retest date and outcome |
 
-Không nên lưu số điện thoại hoặc bản ghi cuộc gọi chứa dữ liệu cá nhân nhạy cảm rộng rãi để “làm bằng chứng”. Hãy lưu **định danh vai trò, ID sự kiện, dấu thời gian, kênh và xác nhận đã được kiểm toán** theo chính sách.
+Avoid storing raw phone numbers or call recordings holding sensitive PII broadly as "test proof." Store **role identifiers, event IDs, timestamps, channels, and audited confirmations** per policy.
 
-### 13.2. Đánh giá kết quả theo cấp độ
+### 13.2. Tiered Outcome Grading
 
-- **PASS end-to-end:** đúng alert thử → đúng responder → người thật ACK → có thể bắt đầu quy trình, trong các điều kiện bài thử mô tả; timeline và safety đầy đủ.
-- **PASS fallback theo kịch bản:** đường chính được mô phỏng thất bại, cơ chế phát hiện/kích hoạt thay thế hoạt động, kênh B đưa sự kiện tới người thật, có ACK và điều phối; không dùng chung điểm lỗi đang kiểm tra.
-- **PARTIAL:** tuyến được mở nhưng chưa có ACK, hoặc đã có ACK mà chỉ có thể xem tin nhắn, không thể triage; nêu rõ phần đã và chưa đạt.
-- **FAIL:** không có responder, không mở được roster, gọi sai người, vượt giới hạn an toàn hoặc thiếu kênh thay thế trong kịch bản đã cam kết.
-- **BLOCKED:** bài thử phải dừng vì Sev1 thật, người không đồng ý tham gia hoặc điều kiện an toàn không thỏa. Không tự chuyển BLOCKED thành PASS.
+- **PASS end-to-end:** test alert → right responder → human ACK → able to start workflow under documented test conditions; complete timeline and safety.
+- **PASS fallback per scenario:** primary path simulated down, detection/activation worked, Channel B reached real human with ACK and coordination; shared zero failure domain with tested outage.
+- **PARTIAL:** channel opened without ACK, or ACKed while only able to read messages without triage ability; note what passed and failed.
+- **FAIL:** no responder, couldn't open roster, called wrong person, breached safety limits, or missing alternate path in committed scenario.
+- **BLOCKED:** drill halted by real Sev1, missing participant consent, or unsafe conditions. Never convert BLOCKED into PASS.
 
-Báo cáo đúng sự thật quan trọng hơn báo cáo đạt tỷ lệ cao. Bài thử có kết quả một phần là cơ sở để điều chỉnh kiến trúc dự phòng và diễn tập lại.
+Honest reporting beats inflated pass rates. Partial results drive architecture upgrades and retesting.
 
-## 14. Case study: provider paging hỏng đồng thời SSO lỗi
+## 14. Case Study: Paging Provider Outage Concurrent with SSO Outage
 
-**Bối cảnh giả định:** Payment API production đang có biểu hiện tăng lỗi thanh toán. Trong cùng khoảng thời gian, provider paging A không xử lý API request, còn hệ thống đăng nhập SSO của tổ chức cũng gián đoạn. Đội có roster khẩn cấp được duy trì theo cơ chế truy cập đã duyệt, kênh liên hệ B và incident bridge độc lập với workspace chính.
+**Hypothetical context:** Production Payment API shows rising payment failures. Simultaneously, Paging Provider A drops API requests and corporate SSO goes down. Team maintains an emergency roster with approved emergency access, Channel B, and an incident bridge independent of main chat workspace.
 
-### 14.1. Dòng thời gian minh họa
+### 14.1. Illustrative Timeline
 
-| Mốc giờ ICT | Sự kiện | Điều gì phải được xác minh |
+| Time (ICT) | Event | What must be verified |
 | --- | --- | --- |
-| **02:10** | Synthetic check độc lập ghi nhận tỷ lệ giao dịch thành công giảm mạnh | Tín hiệu đến được đầu mối intake khi alert router/paging chính không hoạt động |
-| **02:11** | Health check độc lập báo API paging A không khả dụng | Không chờ retry vô hạn trên provider A |
-| **02:12** | Người kích hoạt xác nhận áp dụng emergency protocol | Có người chịu trách nhiệm bắt đầu call tree |
-| **02:13** | Truy cập roster dự phòng bằng thủ tục đã duyệt, không cần SSO đang lỗi | Roster cập nhật, đúng primary/backup và quyền truy cập |
-| **02:14** | Primary chưa liên hệ được qua tuyến dự phòng | Ghi sự kiện không ACK và chuyển cấp đúng policy |
-| **02:16** | Backup nhận cuộc gọi từ kênh B, read-back sự kiện và xác nhận làm responder | Đây là **ACK bằng người thật**; ownership được ghi |
-| **02:18** | Backup vào bridge B, đánh giá SLI và tác động | Có thể bắt đầu triage dù chat/pager chính lỗi |
-| **02:20** | Xác minh Sev1; gọi IC và SME theo kênh khả dụng | IC nhận trách nhiệm điều phối, vai trò kỹ thuật rõ |
-| **02:29** | Phương án giảm thiểu được duyệt bắt đầu giảm lỗi | Tiếp tục theo dõi SLI, dữ liệu, backlog và rủi ro |
-| **02:45** | Paging A có tín hiệu phục hồi nhưng SSO vẫn chưa ổn định | Chưa vội bỏ fallback nếu không kiểm tra lại |
-| **03:05** | Pager/SSO đạt điều kiện khôi phục đã định, event test đi hết đường | Đối soát timeline, owner, retry và thông báo trước khi tắt fallback |
+| **02:10** | Independent synthetic check detects sharp drop in transaction success | Signal reaches intake even when primary router/paging fails |
+| **02:11** | Independent health check reports Provider A API down | Do not wait endlessly retrying Provider A |
+| **02:12** | Activator confirms engaging emergency protocol | Accountable role kicks off call tree |
+| **02:13** | Opens fallback roster via approved non-SSO procedure | Roster current, right primary/backup, access works |
+| **02:14** | Primary unreachable on fallback path | Log no-ACK event and escalate per policy |
+| **02:16** | Backup answers Channel B call, reads back event, accepts responder role | Counts as **human ACK**; ownership logged |
+| **02:18** | Backup joins Bridge B, checks SLIs and impact | Can begin triage despite broken main chat/pager |
+| **02:20** | Confirms Sev1; summons IC and SMEs over surviving channels | IC assumes coordination, tech roles clear |
+| **02:29** | Approved mitigation starts cutting errors | Continue watching SLIs, data, backlog, risks |
+| **02:45** | Paging A shows recovery signs while SSO stays unstable | Do not drop fallback prematurely without full check |
+| **03:05** | Pager/SSO meet defined recovery criteria, test event passes end-to-end | Reconcile timeline, owners, retries, and notices before exiting fallback |
 
-**Tất cả thời gian, tên hệ thống và hiệu quả giảm thiểu là dữ liệu giả định.** Mục tiêu case study là năng lực **tiếp nhận và phối hợp ứng phó**; nó không bảo đảm mọi sự cố dịch vụ sẽ được khôi phục trong khoảng thời gian đó.
+**All times, systems, and mitigation results are hypothetical.** The goal is proving **intake and response coordination**; it never guarantees every service outage fixes within that duration.
 
-### 14.2. Các điểm quyết định cần đánh giá
+### 14.2. Decision Points to Evaluate
 
-**Điểm 1 – Nếu synthetic check cũng phụ thuộc vùng đang lỗi?** Cần một nguồn nhận biết khác hoặc quy trình báo thủ công được phê duyệt. Bài kiểm tra phải xác định liệu có thật sự tồn tại **kênh phát hiện** độc lập hay không.
+**Point 1 – What if the synthetic check also depends on the failing region?** Need an out-of-region detector or approved manual reporting flow. Tests must prove an independent **detection channel** actually exists.
 
-**Điểm 2 – Nếu roster offline mở được nhưng đã cũ?** Không được kết luận pass. Cần tuyến intake/đầu mối cuối có danh sách cập nhật, bảo trì roster và xác định cơ chế cập nhật khi đổi ca. Roster không phù hợp có thể tệ hơn không có vì tạo cảm giác an toàn giả.
+**Point 2 – What if the offline roster opens yet is outdated?** Cannot mark pass. Need an updated intake/final tier, roster maintenance, and swap-sync rules. A stale roster can be worse than none by creating false confidence.
 
-**Điểm 3 – Nếu backup nghe máy nhưng không đủ quyền production?** Đã có ACK ban đầu nhưng chưa đủ năng lực xử lý. Backup phải gọi người có quyền/SME đúng policy, giữ trách nhiệm theo dõi, không mượn tài khoản.
+**Point 3 – What if backup answers yet lacks production rights?** Initial ACK occurred yet execution capacity is missing. Backup summons an authorized operator/SME per policy, retains tracking, and never borrows credentials.
 
-**Điểm 4 – Nếu provider A phục hồi và gửi lại các page cũ?** IC/tuyến điều phối xác định một incident/owner chính, đánh dấu những event trùng và kiểm tra alert nào vẫn còn tác động. Không để replay tạo hàng chục responder tự thực hiện thay đổi.
+**Point 4 – What if Provider A recovers and replays old pages?** IC/coordinator anchors one main incident/owner, marks duplicates, and checks which alerts remain active. Never let replays trigger dozens of responders making conflicting edits.
 
-**Điểm 5 – Nếu SSO vẫn hỏng nhưng paging báo đã khỏe?** Đường chính chưa chắc đủ **ACK và incident response**. Có thể giữ fallback cho đến khi cả khả năng đăng nhập, phân giải lịch, gửi thông báo và xác nhận người nhận đạt điều kiện.
+**Point 5 – What if SSO stays broken while paging looks healthy?** Primary path may still lack full **ACK and incident response** capability. Keep fallback active until sign-in, schedule lookup, delivery, and human intake all meet criteria.
 
-## 15. Khôi phục và chuyển ngược từ fallback về đường chính
+## 15. Recovery and Failback from Fallback to Primary Path
 
-**Chuyển ngược (failback)** không phải chỉ bật một công tắc. Nếu khôi phục quá sớm, một incident đang xử lý có thể mất người nhận hoặc timeline bị chia thành hai nơi.
+**Failback** is more than flipping a switch. Returning too soon can leave an active incident unowned or split timelines across two venues.
 
-### 15.1. Điều kiện failback nên được xác minh
+### 15.1. Failback Criteria to Verify
 
-- Provider chính có thông tin khôi phục và test độc lập xác nhận API/notification hoạt động.
-- Routing policy và lịch primary/backup hiện hành được phân giải chính xác.
-- Contact methods của người trực thực sự nhận được test notification và ACK theo điều kiện đã duyệt.
-- SSO/MFA và quyền mở incident/runbook đáp ứng nhu cầu tối thiểu; nếu không, fallback vẫn có thể cần duy trì.
-- Alert queue/retry được kiểm soát để tránh page trùng/đánh thức người sai.
-- Incident đang mở có IC, responder, chuyên gia và nhịp truyền thông thống nhất.
-- Nhật ký khẩn cấp đã được **đối soát**, không làm sai thời điểm xảy ra sự kiện.
-- Người được ủy quyền công bố thời điểm **ngừng fallback**, ai giám sát khoảng đầu và điều kiện bật lại nếu lỗi tái diễn.
+- Primary provider publishes recovery and independent tests confirm API/notifications work.
+- Active routing policies and primary/backup schedules resolve accurately.
+- Active responder contact methods receive test notifications and ACK per approved criteria.
+- SSO/MFA and incident/runbook access meet minimum needs; otherwise keep fallback active.
+- Alert queues/retries controlled to avoid duplicate pages waking the wrong people.
+- Open incidents keep unified IC, responders, specialists, and update cadence.
+- Emergency logs are **reconciled** without distorting real event timestamps.
+- Authorized role announces **fallback close time**, who monitors initial period, and re-activation triggers if errors return.
 
-### 15.2. Nguyên tắc khôi phục audit
+### 15.2. Audit Recovery Principles
 
-Ghi phân biệt:
+Keep distinct records of:
 
-1. **Thời gian sự kiện thực tế** (theo đồng hồ của người gọi/observer).
-2. **Thời gian được nhập lại** vào hệ thống sau khi công cụ hồi phục.
-3. **Nguồn xác minh** ACK thủ công và người thực hiện nhập.
-4. **Trạng thái còn mở** và các thay đổi được thực hiện trong giai đoạn fallback.
+1. **Actual event timestamp** (per caller/observer clock).
+2. **Backfill entry timestamp** once primary systems recover.
+3. **Verification source** for manual ACK and who entered it.
+4. **Open statuses** and changes executed during fallback.
 
-Không thay sự kiện thủ công thành “ACK qua ứng dụng lúc 02:16” nếu thực tế ứng dụng không hoạt động. Kết quả postmortem cần thấy **những gì hệ thống không làm được** để sửa nguyên nhân.
+Never rewrite a manual event as "app ACK at 02:16" if the app was down. Postmortems need to see **what the system failed to do** in order to fix root causes.
 
-## 16. Tần suất bảo trì và đo chất lượng
+## 16. Maintenance Cadence and Quality Metrics
 
-### 16.1. Khi nào cần kiểm tra lại?
+### 16.1. When Must Re-Testing Occur?
 
-Không có một tần suất phù hợp cho mọi tổ chức. Hãy chọn theo **rủi ro, mức độ tác động và tốc độ thay đổi**:
+No single cadence fits every organization. Match frequency to **risk, impact, and rate of change**:
 
-- Khi thêm/bỏ người trong rotation hoặc đổi đầu mối tuyến cuối.
-- Khi đổi số liên hệ, thiết bị, SSO, provider hoặc kênh dự phòng.
-- Khi chuyển owner dịch vụ hoặc thay policy Sev1/Sev2.
-- Trước đợt phát hành trọng yếu, cao điểm kinh doanh hoặc diễn tập incident lớn.
-- Sau một lỗi no-ACK, misroute, provider outage hoặc kết quả bài thử thất bại.
-- Trong chu kỳ diễn tập định kỳ đã được tổ chức phê duyệt, phân bổ để không tạo tải trực quá mức.
+- When adding/removing rotation members or changing final-tier contacts.
+- When changing phone numbers, devices, SSO, providers, or fallback channels.
+- When transferring service ownership or changing Sev1/Sev2 policies.
+- Before major releases, peak retail events, or major incident exercises.
+- After a no-ACK failure, misroute, provider outage, or failed test.
+- On an organization-approved periodic drill schedule paced to avoid excessive on-call fatigue.
 
-Với đường critical, kiểm tra cấu hình thường xuyên có thể hợp lý; **test gọi thật** nên được tổ chức có kiểm soát và không làm người trực mất ngủ vì diễn tập không cần thiết.
+For critical paths, frequent config checks make sense; **live voice/page tests** should run under control without disrupting sleep unnecessarily.
 
-### 16.2. Chỉ số minh họa
+### 16.2. Illustrative Metrics
 
-| Chỉ số | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 | --- | --- | --- |
-| **Primary path success** | Tỷ lệ bài thử thuộc phạm vi có ACK qua đường chính | Không đại diện fallback khi provider lỗi |
-| **Fallback activation success** | Tỷ lệ kịch bản cần fallback đã kích hoạt được nó | Phải xét cả lỗi không ai phát hiện provider hỏng |
-| **Fallback-to-human-ACK latency** | Thời gian từ kích hoạt fallback tới người thật xác nhận | Tách khỏi thời gian phát hiện lỗi và định tuyến |
-| **Unowned critical duration** | Thời gian alert critical không có responder hợp lệ | Chỉ số rủi ro cao; không giấu các trường hợp không bao giờ ACK |
-| **Independent-path coverage** | Tỷ lệ dịch vụ critical có đường thử đạt cho failure mode đã định | Ghi rõ kịch bản; không tuyên bố độc lập tuyệt đối |
-| **Stale contact/roster rate** | Tỷ lệ liên hệ lỗi thời/tuyến không có người hợp lệ | Cần cải thiện quy trình đổi ca/offboarding |
-| **Call tree hop success** | Tỷ lệ các bước liên hệ dẫn đến xác nhận nhiệm vụ đúng | Xem xét ngưỡng và số bước quá nhiều |
-| **Exercise pass by failure mode** | Tỷ lệ bài test đạt trên từng dạng lỗi | Báo riêng provider, SSO, schedule, thiết bị, network |
-| **Audit completeness** | Tỷ lệ bài thử có đủ ID, timestamp, ACK, route, owner | Audit thiếu làm khó điều tra và cải tiến |
-| **Corrective-action closure** | Việc sửa sau bài test có bằng chứng test lại đạt | Đóng ticket chưa chắc đã hết rủi ro |
+| **Primary path success** | In-scope tests ACKed via primary path | Does not represent provider-outage fallback |
+| **Fallback activation success** | Scenarios needing fallback that triggered properly | Must account for undetected provider outages |
+| **Fallback-to-human-ACK latency** | From fallback activation to real human confirmation | Separate from failure detection and routing time |
+| **Unowned critical duration** | Time critical alerts lacked an eligible responder | High-risk metric; never hide never-ACKed alerts |
+| **Independent-path coverage** | Critical services with passing test for defined failure mode | Name exact scenario; never claim absolute independence |
+| **Stale contact/roster rate** | Share of outdated contacts or unstaffed routes | Fix swap and offboarding workflows |
+| **Call tree hop success** | Share of contact attempts yielding valid confirmation | Check deadlines and overly deep hop chains |
+| **Exercise pass by failure mode** | Test pass rate segmented by failure type | Report provider, SSO, schedule, device, network separately |
+| **Audit completeness** | Tests preserving full ID, timestamps, ACK, route, owner | Missing audit hinders investigation and fixes |
+| **Corrective-action closure** | Post-test fixes backed by passing retests | Closing a ticket alone does not retire risk |
 
 ~~~text
 Fallback activation success (%) =
-    Số kịch bản cần fallback mà hệ thống/người trực kích hoạt đúng
-    ------------------------------------------------------------- × 100
-               Tổng số kịch bản cần fallback đã kiểm tra
+    Scenarios requiring fallback where system/on-call activated properly
+    ------------------------------------------------------------------- × 100
+                 Total fallback-required scenarios tested
 
 End-to-end human ACK success (%) =
-    Số bài thử hợp lệ tới được responder đủ điều kiện và có ACK
-    ---------------------------------------------------------- × 100
-                   Tổng số bài thử hợp lệ
+    Valid tests reaching an eligible responder with confirmed ACK
+    ------------------------------------------------------------- × 100
+                       Total valid tests run
 ~~~
 
-**Mẫu số phải minh bạch.** Nếu chỉ test khi provider khỏe, tỷ lệ pass 100% không chứng minh đường dự phòng. Khi báo cáo TTA, những alert không ACK phải có thống kê riêng; không loại khỏi kết quả mà không nói rõ.
+**Keep denominators transparent.** Testing only while the provider is healthy yields 100% pass rates without proving fallback. When reporting TTA, report unACKed alerts separately rather than silently excluding them.
 
-### 16.3. Postmortem không đổ lỗi
+### 16.3. Blameless Postmortems
 
-Nếu một sự cố bị chậm vì không liên hệ được người trực, nên phân tích:
+If an incident slowed down because responders could not be reached, analyze:
 
-- Đường hỏng ở đoạn nào: phát hiện, routing, schedule, provider, carrier, thiết bị, identity hay ACK?
-- Tuyến dự phòng có chung điểm lỗi với tuyến chính không?
-- Ai có trách nhiệm kích hoạt và có biết điều kiện kích hoạt không?
-- Roster còn cập nhật, có mở được khi công cụ danh tính lỗi không?
-- Primary/backup có sẵn sàng, đủ quyền và không bị quá tải không?
-- Điều kiện để thử, chấp nhận và đo ACK có rõ ràng không?
-- Phải dùng kênh dự phòng bao lâu và failback có tạo sự kiện trùng không?
-- Bài test hoặc tín hiệu quan sát nào có thể phát hiện lỗi trước sự cố thật?
-- Hành động sửa có người sở hữu, mốc hoàn tất và tiêu chí **kiểm thử lại** không?
+- Which hop broke: detection, routing, schedule, provider, carrier, device, identity, or ACK?
+- Did the fallback share a failure mode with the primary path?
+- Who owned activation and did they know the trigger conditions?
+- Was the roster current and accessible without primary identity?
+- Were primary/backup available, authorized, and not overloaded?
+- Were test, acceptance, and ACK measurement rules clear?
+- How long did fallback run, and did failback spawn duplicates?
+- What test or monitoring signal could have caught the flaw beforehand?
+- Do fixes have owners, due dates, and **retest criteria**?
 
-Mục đích là **cải tiến kiến trúc liên lạc, quy trình trực, khả năng quan sát và runbook**, không đổ lỗi cho người gặp lỗi thiết bị hoặc người không nhận thông báo do hệ thống.
+The goal is **improving communication architecture, on-call workflows, observability, and runbooks**—never blaming someone for a broken device or undelivered system alert.
 
-## 17. Bài thực hành: thiết kế hai tuyến dự phòng
+## 17. Practice Exercise: Designing Two Fallback Paths
 
-### 17.1. Đề bài
+### 17.1. Prompt
 
-Đội Core Payment trực Payment API production 24×7. Primary là An, backup là Chi. Hệ thống:
+Core Payment covers production Payment API 24×7. An is primary, Chi is backup. Setup:
 
-- Monitoring và alert router tạo page qua **provider A**.
-- Provider A được cấu hình gửi **push rồi SMS**; cả hai phụ thuộc cùng API A.
-- Lịch trực nằm trong provider A; một bản snapshot roster được lưu trong cloud drive yêu cầu **SSO chung**.
-- Người trực dùng một điện thoại cho cả push/SMS.
-- Incident bridge chính nằm trên cùng hệ thống SSO.
-- Có đầu mối incident intake riêng với kênh liên hệ B, nhưng chưa có quy trình kích hoạt tự động/tài liệu rõ.
-- Đội cần chuẩn bị cho kịch bản **provider A và SSO cùng lỗi** trong giờ cao điểm.
+- Monitoring and alert router send pages via **Provider A**.
+- Provider A is configured for **push then SMS**; both use Provider A's API.
+- On-call schedule lives in Provider A; a roster snapshot sits in cloud drive behind **shared SSO**.
+- Responders carry one phone for both push and SMS.
+- Main incident bridge runs on the same SSO system.
+- Separate incident intake contact exists with Channel B, lacking automated triggers or clear docs.
+- Team must prepare for **Provider A and SSO failing simultaneously** during peak hours.
 
-### 17.2. Câu hỏi
+### 17.2. Questions
 
-1. Trong mô hình trên, **push và SMS có thực sự dự phòng lỗi provider A không**? Vì sao?
-2. Bản roster trên cloud drive có dùng được khi SSO lỗi không?
-3. Đầu mối nào phải phát hiện provider A bị lỗi và **kích hoạt kênh B**? Nếu monitoring chính cũng lỗi thì sao?
-4. Cần những vai trò nào trong call tree để chắc chắn không bỏ alert critical?
-5. Nếu An không nghe máy nhưng Chi xác nhận nhận bằng cuộc gọi, phải lưu bằng chứng gì?
-6. Nếu Chi không có quyền xem log production, sự kiện đã “hoàn tất ứng phó” chưa?
-7. Làm sao thử độc lập của kênh B mà **không làm gián đoạn provider A ở production**?
-8. Khi provider A phục hồi và gửi lại 20 page, làm sao tránh mở lại cùng một incident?
-9. Nêu ba tiêu chí PASS và hai trường hợp FAIL của diễn tập này.
-10. Tạo một checklist cập nhật roster, emergency access và runbook sau bài test.
+1. In this setup, **do push and SMS genuinely back up a Provider A outage**? Why?
+2. Does the cloud-drive roster work when SSO is down?
+3. Who must detect Provider A is down and **activate Channel B**? What if primary monitoring is also down?
+4. Which call-tree roles ensure no critical alert drops?
+5. If An does not answer yet Chi confirms via phone call, what evidence must be logged?
+6. If Chi lacks production log access, is response "complete"?
+7. How do you test Channel B independence **without breaking Provider A in production**?
+8. When Provider A recovers and replays 20 pages, how do you avoid reopening duplicate incidents?
+9. State three PASS criteria and two FAIL cases for this drill.
+10. Create a post-test update checklist for roster, emergency access, and runbooks.
 
-### 17.3. Gợi ý đáp án
+### 17.3. Suggested Answers
 
-**1.** Không. Push và SMS có thể bù lỗi của ứng dụng push hoặc mạng của một thiết bị, nhưng cùng phụ thuộc API provider A nên không chứng minh được khả năng phản hồi khi A lỗi.
+**1.** No. Push and SMS cover app crashes or single-device data drops, yet both depend on Provider A's API and fail together when A goes down.
 
-**2.** Không chắc; nếu phải đăng nhập qua SSO đang lỗi thì không thể dựa vào bản này. Cần phương án truy cập khẩn cấp/roster đã phê duyệt có khả năng hoạt động trong điều kiện SSO chính mất.
+**2.** Unlikely; if opening it requires broken SSO, it cannot be relied upon. Establish an approved emergency-access/roster method independent of primary SSO.
 
-**3.** Đầu mối intake hoặc hệ thống giám sát **độc lập** phải có trách nhiệm phát hiện và kích hoạt. Nếu nguồn giám sát cùng failure domain, cần synthetic check ở nơi khác hoặc quy trình báo thủ công được chấp thuận.
+**3.** Intake contact or an **independent monitoring check** must own detection and activation. If monitoring shares the failure domain, add out-of-band synthetic checks or approved manual reporting.
 
-**4.** Người kích hoạt, primary/backup có hiệu lực, tuyến cuối, IC/incident intake khi cần và SME theo tác động; mỗi bước có ngưỡng và xác nhận. Không cần đưa tất cả vào cuộc gọi đầu tiên nếu chưa đạt điều kiện.
+**4.** Activator, active primary/backup, final tier, IC/intake as needed, and impact SMEs; each hop has deadlines and confirmation. Do not blast everyone on the first ring if criteria are unmet.
 
-**5.** Lưu event ID, giờ có timezone, người gọi/nhận theo định danh vai trò, kênh B, xác nhận read-back, nhiệm vụ Chi nhận, nơi ghi timeline tạm và mốc cập nhật.
+**5.** Log event ID, timestamp with time zone, caller/receiver by role ID, Channel B, read-back confirmation, Chi's accepted task, temp timeline location, and next update time.
 
-**6.** Chưa. Có ACK ban đầu nhưng vẫn phải **functional escalation** tới người đủ quyền và duy trì ownership, đồng thời đánh giá khả năng triage.
+**6.** No. Initial ACK occurred, yet **functional escalation** to an authorized operator is required while preserving ownership and assessing triage ability.
 
-**7.** Dùng sandbox hoặc tabletop với giả định A unavailable; yêu cầu người kích hoạt không dùng bất cứ công cụ nào phụ thuộc A; dùng kênh B đến responder tham gia thử, ghi kết quả và xem xét các dependency chung.
+**7.** Use sandbox or tabletop assuming A unavailable; bar activator from any tool tied to A; reach consenting test responders via Channel B, log outcomes, and audit shared dependencies.
 
-**8.** Reconcile event ID với incident đang mở, dùng dedup và cập nhật timeline; IC công bố chủ sở hữu, không để notification replay tạo nhiều luồng thay đổi.
+**8.** Reconcile event IDs against the open incident, deduplicate, and update timeline; IC confirms single owner so replays do not spawn competing change streams.
 
-**9.** Ví dụ PASS: phát hiện được lỗi A, truy cập được roster độc lập, người thật ACK và mở bridge B. FAIL: roster không mở được vì SSO; hoặc đã gọi nhưng không ai xác nhận nhận trách nhiệm.
+**9.** Example PASS: A outage caught, independent roster opened, human ACKs, Bridge B started. FAIL: roster blocked by SSO; or calls placed with nobody confirming ownership.
 
-**10.** Có owner roster, thời hạn rà soát, kiểm tra emergency access theo policy, khả năng liên hệ đầu mối B, runbook kích hoạt ngắn gọn và ticket khắc phục các điểm chung phát hiện.
+**10.** Roster owner, review expiry, policy-compliant emergency access check, Channel B reachability, concise activation runbook, and tickets fixing discovered common-mode flaws.
 
-### 17.4. Tiêu chí đánh giá
+### 17.4. Evaluation Criteria
 
-Bài thực hành đạt yêu cầu khi người học chứng minh **không nhầm “nhiều kênh” với “nhiều failure domain”**, giải thích ai phát hiện và kích hoạt fallback, đưa được một alert thử tới **người thật đủ điều kiện nhận nhiệm vụ**, giữ bảo mật thông tin liên hệ, có bằng chứng và cách hòa giải sau outage. Không cần biết số điện thoại cá nhân hay dùng hệ thống sản xuất thật để trả lời.
+Passing submissions prove the learner **does not confuse "multiple channels" with "multiple failure domains"**, clarifies who detects and activates fallback, routes a test alert to **an eligible real responder accepting the task**, protects contact privacy, and captures evidence plus post-outage reconciliation—without needing personal phone numbers or live production impact.
 
-## 18. Checklist trước khi công nhận một đường khẩn cấp là sẵn sàng
+## 18. Pre-Readiness Checklist for Emergency Call Paths
 
-### Kiến trúc và coverage
+### Architecture and Coverage
 
-- [ ] Đã vẽ chuỗi phát hiện → routing → schedule → provider → thiết bị → ACK → responder.
-- [ ] Đã nhận diện failure domain chung: provider, network, DNS, SSO, schedule, thiết bị, con người và bridge.
-- [ ] Có primary/backup/tuyến cuối với người đủ năng lực và quyền trong giờ cam kết.
-- [ ] Có cách phát hiện **đường chính hỏng** đủ độc lập để kích hoạt fallback.
-- [ ] Đường dự phòng phục vụ được **đúng kịch bản lỗi đã cam kết**; giới hạn được ghi rõ.
+- [ ] Mapped detection → routing → schedule → provider → device → ACK → responder.
+- [ ] Identified shared failure domains: provider, network, DNS, SSO, schedule, devices, humans, and bridge.
+- [ ] Primary/backup/final tier staffed with qualified, authorized people during committed hours.
+- [ ] Independent detection exists to spot **primary-path failure** and trigger fallback.
+- [ ] Fallback covers **committed failure scenarios** with documented limits.
 
-### Call tree và bảo mật
+### Call Tree and Security
 
-- [ ] Call tree có người kích hoạt, thứ tự liên hệ, hạn xác nhận và bước tiếp nếu không ACK.
-- [ ] Có thủ tục emergency access hợp lệ vào roster; đã thử khi SSO chính được coi là không hoạt động.
-- [ ] Danh bạ có owner, phiên bản, lịch cập nhật, cơ chế offboarding.
-- [ ] Không lưu số điện thoại cá nhân, OTP, token hoặc mật khẩu ở kênh không được phép.
-- [ ] Manual ACK có định danh, timestamp, read-back và nơi ghi log tạm.
-- [ ] Có incident bridge thay thế và vai trò IC/communications rõ khi sự cố nghiêm trọng.
+- [ ] Call tree defines activator, call order, confirmation deadlines, and next step on no-ACK.
+- [ ] Approved emergency access to roster exists and passed testing with primary SSO simulated down.
+- [ ] Directory has owner, version, refresh schedule, and offboarding process.
+- [ ] Zero personal phone numbers, OTPs, tokens, or passwords in unapproved channels.
+- [ ] Manual ACK records identity, timestamp, read-back, and temp log venue.
+- [ ] Alternate incident bridge and clear IC/comms roles exist for major outages.
 
-### Diễn tập và bằng chứng
+### Drills and Evidence
 
-- [ ] Đã thử cấu hình lịch/route và kiểm thử end-to-end với event có nhãn TEST.
-- [ ] Đã thử no-ACK, provider outage giả lập, SSO lỗi, roster lỗi, lịch trống và ACK đến trễ.
-- [ ] Không gây mất kênh ứng phó production hoặc làm phiền người không tham gia khi chưa được phép.
-- [ ] Kết quả phân biệt sent/delivered/human ACK; có PASS/FAIL/BLOCKED theo điều kiện quan sát.
-- [ ] Có ID, policy/roster version, mốc thời gian và người nhận trách nhiệm.
-- [ ] Bài test thất bại có ticket, owner sửa và kế hoạch thử lại.
+- [ ] Tested schedule/route config and controlled end-to-end TEST-labeled events.
+- [ ] Drilled no-ACK, simulated provider outage, broken SSO, broken roster, empty schedule, and late ACK.
+- [ ] Avoided disrupting live response paths or paging unbriefed people without permission.
+- [ ] Results separate sent/delivered/human ACK; graded PASS/FAIL/BLOCKED objectively.
+- [ ] Logs preserve ID, policy/roster versions, timestamps, and accountable owners.
+- [ ] Failed tests have tickets, fix owners, and retest plans.
 
-### Phục hồi và cải tiến
+### Recovery and Improvement
 
-- [ ] Có điều kiện chuyển ngược từ fallback sang đường chính và test xác minh.
-- [ ] Có quy trình đồng bộ ACK/timeline, dedup/replay, owner và nhiệm vụ đang mở.
-- [ ] Theo dõi unowned critical, độ trễ fallback, chất lượng contact và tỷ lệ bài test đạt theo failure mode.
-- [ ] Đã cập nhật runbook, lịch trực, routing, danh bạ và bài tập dựa trên phát hiện.
-- [ ] Mọi phân tích hậu sự cố hướng vào nguyên nhân hệ thống và **postmortem không đổ lỗi**.
+- [ ] Failback criteria from fallback to primary path and verification test defined.
+- [ ] Reconciliation workflow exists for ACKs/timelines, dedup/replays, owners, and open tasks.
+- [ ] Track unowned critical duration, fallback latency, contact freshness, and failure-mode pass rates.
+- [ ] Updated runbooks, schedules, routing, directories, and exercises from findings.
+- [ ] All post-incident analysis targets systemic causes and **blameless postmortems**.
 
-## Tổng kết
+## Summary
 
-Một đường gọi khẩn cấp đáng tin cậy không được đánh giá bằng số lượng kênh hay lời hứa của nhà cung cấp, mà bằng **khả năng đưa thông tin tới đúng người thật, nhận xác nhận trách nhiệm và khởi động ứng phó ngay cả khi một thành phần quan trọng gặp lỗi**.
+A trustworthy emergency call path is judged not by channel count or vendor promises, but by **its ability to reach the right real person, secure confirmed accountability, and start response even when a core dependency fails**.
 
-Để đạt điều đó, đội trực vận hành phải **vẽ và kiểm tra phụ thuộc, duy trì primary/backup và call tree, thiết kế kênh không chia sẻ điểm lỗi quan trọng, xác định ai kích hoạt fallback, diễn tập end-to-end an toàn, lưu ACK/timeline trung thực và kiểm tra khả năng failback**. Những bằng chứng này hỗ trợ Incident Command, chuyển cấp, truyền thông trong khủng hoảng và cải tiến runbook/postmortem, giúp giảm nguy cơ một sự cố nghiêm trọng bị bỏ mặc vì không ai nhận được lời gọi.
+To achieve that, on-call teams must **map and verify dependencies, maintain primary/backup and call trees, design fallbacks outside key shared failure domains, define who activates fallback, drill end-to-end safely, record ACKs/timelines honestly, and test failback**. This evidence strengthens Incident Command, escalations, crisis communications, and runbook/postmortem improvements—cutting the risk of a major incident sitting unowned because nobody received the call.

@@ -1,113 +1,113 @@
-# ErrorHandler, ngoại lệ trong listener và tác động đến redelivery
+# ErrorHandler, Exceptions in Listeners, and Their Impact on Redelivery
 
-> **Chương:** Spring JMS  
-> **Phạm vi:** Spring Framework JMS / Spring Boot dùng Apache ActiveMQ Classic hoặc Artemis. Ví dụ chính theo Spring Boot 3.x, Spring Framework 6.x và `jakarta.jms`; nếu ứng dụng dùng Spring 5/Boot 2 thì chuyển sang `javax.jms` và client tương thích.  
-> **Mục tiêu:** Hiểu ngoại lệ từ `@JmsListener` đi qua lớp adapter, container, transaction và broker như thế nào; phân biệt `ErrorHandler` của container với `JmsListenerErrorHandler` của method; cấu hình rollback/redelivery/DLQ, quan sát lỗi và xây consumer an toàn khi xử lý DB.
+> **Chapter:** Spring JMS  
+> **Scope:** Spring Framework JMS / Spring Boot with Apache ActiveMQ Classic or Artemis. Main examples follow Spring Boot 3.x, Spring Framework 6.x, and `jakarta.jms`; if your application uses Spring 5 / Boot 2, switch to `javax.jms` and compatible clients.  
+> **Goal:** Understand how exceptions from `@JmsListener` travel through the adapter, container, transaction, and broker; distinguish container `ErrorHandler` from method-level `JmsListenerErrorHandler`; configure rollback/redelivery/DLQ, observe errors, and build safe consumers for DB processing.
 
-## 1. Tình huống: listener ném exception nhưng message vẫn biến mất
+## 1. Scenario: The Listener Throws an Exception Yet the Message Still Disappears
 
-Một listener xử lý lệnh phát hành hóa đơn:
+A listener handles invoice-creation commands:
 
 ```java
 @JmsListener(destination = "billing.commands")
 public void onInvoice(String orderId) {
     invoiceService.createInvoice(orderId);
-    // Có thể ném DataAccessException hoặc RuntimeException.
+    // May throw DataAccessException or RuntimeException.
 }
 ```
 
-Người viết code kỳ vọng: “Phương thức ném exception thì ActiveMQ sẽ giao lại”. Điều này **không luôn đúng**. Với Spring JMS, phải xét:
+The author expects: "If the method throws an exception, ActiveMQ will redeliver." That is **not always true**. In Spring JMS, you must examine:
 
-1. Container nhận message theo **acknowledgment/transaction mode** nào?
-2. Exception có **thoát khỏi listener adapter** để container nhận biết không?
-3. Container làm `acknowledge`, `recover`, `commit` hay `rollback` khi listener kết thúc?
-4. Broker/client có **redelivery policy**, delay, giới hạn attempts và DLQ không?
-5. Các `ErrorHandler` đang được đặt **ở tầng nào**, có làm exception biến thành kết quả “thành công” không?
+1. Which **acknowledgment/transaction mode** the container uses to receive messages.
+2. Whether the exception **escapes the listener adapter** so the container sees it.
+3. Whether the container performs `acknowledge`, `recover`, `commit`, or `rollback` when the listener exits.
+4. Whether the broker/client defines a **redelivery policy**, delay, attempt limit, and DLQ.
+5. Where `ErrorHandler`s are attached and whether any of them turn the exception into a "successful" outcome.
 
-Một `ErrorHandler` chỉ ghi log **không đồng nghĩa** “yêu cầu broker retry”. Một `try/catch` trong listener rồi trả về bình thường **có thể khiến container commit/ack message đã thất bại nghiệp vụ**.
+An `ErrorHandler` that merely logs **does not mean** "tell the broker to retry." A `try/catch` inside the listener that returns normally **can cause the container to commit/ack a failed business delivery**.
 
-### 1.1. Sơ đồ luồng lỗi
+### 1.1. Error Flow Diagram
 
 ```mermaid
 flowchart TD
-    B["Broker dispatch message"] --> C["Spring listener container<br/>Session + Consumer"]
+    B["Broker dispatches message"] --> C["Spring listener container<br/>Session + Consumer"]
     C --> A["Messaging adapter<br/>convert + resolve arguments"]
     A --> M["@JmsListener method"]
-    M --> D{"Method/adapter<br/>kết thúc thế nào?"}
-    D -->|"Bình thường"| OK["Container commit/ack<br/>theo mode"]
-    D -->|"Exception thoát ra"| FAIL["Container xử lý thất bại<br/>rollback/recover nếu cấu hình phù hợp"]
-    FAIL --> EH["Container ErrorHandler<br/>quan sát/log/metrics"]
+    M --> D{"How does method/adapter<br/>exit?"}
+    D -->|"Normally"| OK["Container commits/acks<br/>per mode"]
+    D -->|"Exception escapes"| FAIL["Container handles failure<br/>rollback/recover if configured"]
+    FAIL --> EH["Container ErrorHandler<br/>observe/log/metrics"]
     FAIL --> R["Provider/broker redelivery policy"]
-    R --> RET["Giao lại một lần khác"]
-    R --> DLQ["DLQ khi vượt ngưỡng<br/>và có dead-letter policy"]
-    OK --> FIN["Broker coi delivery đã xong"]
+    R --> RET["Redelivered on another attempt"]
+    R --> DLQ["DLQ when threshold exceeded<br/>and dead-letter policy exists"]
+    OK --> FIN["Broker considers delivery complete"]
 ```
 
-Sơ đồ mô tả đường thành công/thất bại **theo ngữ nghĩa**, không phải khẳng định thứ tự nội bộ tuyệt đối của mọi phiên bản Spring/provider. Đặc biệt, việc container có thể rollback hay không phụ thuộc mode và transaction ownership.
+This diagram shows the **semantic** success/failure paths, not an absolute guarantee of internal ordering across all Spring/provider versions. Specifically, whether the container rolls back depends on mode and transaction ownership.
 
-**Nguyên tắc xuyên suốt bài:** với consumer có side effect quan trọng, ưu tiên **Session transacted do listener container quản lý**, để lỗi chưa xử lý **thoát khỏi listener**; broker/client điều khiển redelivery, và business handler phải **idempotent**.
+**Core principle throughout this lesson:** for consumers with important side effects, prefer **container-managed transacted Sessions**, let unhandled errors **escape the listener**, let broker/client policies drive redelivery, and make business handlers **idempotent**.
 
-## 2. Ba ranh giới cần tách: exception, acknowledgment, redelivery
+## 2. Three Boundaries to Separate: Exceptions, Acknowledgment, and Redelivery
 
-| Ranh giới | Thành phần quyết định | Ý nghĩa thực tế |
+| Boundary | Deciding Component | Practical Meaning |
 |---|---|---|
-| Exception từ business code | Listener, adapter và hook lỗi method | Đã trả bình thường hay vẫn báo thất bại? |
-| Ack/rollback của delivery hiện tại | Spring listener container + JMS Session/transaction manager | Broker coi message đã hoàn tất hay phải đủ điều kiện giao lại? |
-| Delay/attempt/DLQ | JMS provider và broker policy Classic/Artemis | Khi nào giao lại, tối đa bao nhiêu lần, cuối cùng đặt ở đâu? |
+| Business code exception | Listener, adapter, and method error hook | Did execution return normally or report failure? |
+| Ack/rollback of current delivery | Spring listener container + JMS Session/transaction manager | Does the broker consider the message done or eligible for redelivery? |
+| Delay / attempts / DLQ | JMS provider and Classic/Artemis broker policy | When to retry, how many times, and where it lands afterward? |
 
-Spring `ErrorHandler` **không phải** API gửi lệnh “retry n lần” đến ActiveMQ. Nó là hook quan sát/xử lý ngoại lệ **sau khi một lỗi đã đi vào đường xử lý của container**. Muốn redelivery đáng tin cậy, phải giữ đúng **transaction/acknowledgment semantics**.
+Spring's `ErrorHandler` is **not** an API commanding ActiveMQ to "retry N times." It is an observation/handling hook **after a failure enters the container's error path**. For reliable redelivery, preserve proper **transaction/acknowledgment semantics**.
 
-### 2.1. Một exception Java không tự biến thành JMS rollback
+### 2.1. A Java Exception Does Not Automatically Become a JMS Rollback
 
 ```java
 try {
     businessService.process(orderId);
 } catch (RuntimeException ex) {
     log.error("process failed", ex);
-    // Không throw: method kết thúc bình thường.
+    // Not rethrown: method exits normally.
 }
 ```
 
-Nếu container đang quản lý transacted Session, nhìn từ listener adapter đây có thể là một invocation **thành công**. Container có thể `commit()` JMS transaction và message không được giao lại, dù business side effect thất bại.
+When the container manages a transacted Session, from the listener adapter's perspective this looks like a **successful** invocation. The container may `commit()` the JMS transaction and the message will never be redelivered, even though business side effects failed.
 
-Ngược lại:
+Conversely:
 
 ```java
 try {
     businessService.process(orderId);
 } catch (RuntimeException ex) {
     log.warn("process failed; request rollback", ex);
-    throw ex; // Để container thấy failure.
+    throw ex; // Let container see the failure.
 }
 ```
 
-Nếu container dùng local JMS transaction, exception thoát ra là tín hiệu để container rollback; message có thể redeliver theo policy.
+When the container uses a local JMS transaction, the escaping exception signals the container to roll back; the message can then redeliver per policy.
 
-### 2.2. Khi nào nên bắt ngoại lệ mà không throw?
+### 2.2. When Should You Catch an Exception Without Rethrowing?
 
-Khi ứng dụng **đã xử lý dứt điểm** message theo contract, ví dụ:
+Only when the application has **definitively resolved** the message according to contract, for example:
 
-- Duplicate `eventId` đã được DB ghi nhận và không cần side effect nữa.
-- Lệnh yêu cầu đối tượng đã hủy và business policy quy định bỏ qua có audit.
-- Message không hợp lệ đã được ghi **bền vững** vào quarantine riêng theo cơ chế atomic/được đối soát, và nghiệp vụ chủ động xác nhận bỏ qua.
+- A duplicate `eventId` is already recorded in the DB and no further side effect is needed.
+- The command targets an already-cancelled entity and business policy dictates audited skip.
+- An invalid message has been **durably** persisted to a separate quarantine via an atomic/reconcilable mechanism and business rules confirm skipping.
 
-**Không** bắt rồi bỏ qua chỉ để log sạch hoặc tránh DLQ. Nếu công việc còn phải retry, để exception thoát ra sau khi log ở đúng tầng; nếu công việc không thể retry, phải có quyết định từ chối/poison/quarantine minh bạch.
+**Never** catch and ignore errors just to keep logs clean or avoid the DLQ. If work must be retried, let the exception escape after logging at the right layer; if work cannot be retried, establish an explicit reject/poison/quarantine decision.
 
-## 3. AUTO_ACKNOWLEDGE, CLIENT_ACKNOWLEDGE và transacted Session khác nhau ra sao?
+## 3. How AUTO_ACKNOWLEDGE, CLIENT_ACKNOWLEDGE, and Transacted Sessions Differ
 
-Đây là điểm quyết định việc Java exception có dẫn tới redelivery thực tế hay không.
+This determines whether a Java exception actually triggers redelivery.
 
-| Chế độ nhận | Khi listener thành công | Khi listener ném exception | Khuyến nghị |
+| Receive Mode | On Listener Success | On Listener Exception | Recommendation |
 |---|---|---|---|
-| `AUTO_ACKNOWLEDGE` của `DefaultMessageListenerContainer` | Provider/container auto-ack theo cơ chế container | Với DMLC, message có thể đã được ack **trước listener execution**; không có redelivery đáng tin chỉ vì method throw | Không dùng làm cơ chế retry cho xử lý DB quan trọng |
-| `DUPS_OK_ACKNOWLEDGE` | Ack trì hoãn theo JMS/provider | Không xây bảo đảm rollback từ exception; duplicate/ack timing phụ thuộc provider | Chỉ dùng khi chấp nhận semantics lỏng hơn |
-| `CLIENT_ACKNOWLEDGE` | DMLC có thể ack sau listener thành công | Có cơ chế `recover`/best-effort redelivery theo Spring, nhưng phụ thuộc lifecycle/provider | Dùng khi đã hiểu phạm vi Session; thường ưu tiên transaction |
-| `sessionTransacted=true` | Container `commit()` sau listener thành công | Container `rollback()` khi failure thoát ra; message có thể redeliver | **Lựa chọn thực dụng** khi cần retry |
-| JTA/XA do transaction manager quản lý | Theo global transaction và enlistment | Rollback do transaction manager theo rules | Chỉ dùng khi thực sự cấu hình XA và recovery |
+| `AUTO_ACKNOWLEDGE` in `DefaultMessageListenerContainer` | Provider/container auto-acks per container mechanics | In DMLC, the message may already be acked **before listener execution**; no reliable redelivery just from throwing | Do not use as a retry mechanism for critical DB work |
+| `DUPS_OK_ACKNOWLEDGE` | Lazy/deferred ack per JMS/provider | Do not build rollback guarantees on exceptions; duplicates/ack timing depend on provider | Use only when looser semantics are acceptable |
+| `CLIENT_ACKNOWLEDGE` | DMLC can ack after listener succeeds | Supports Spring `recover`/best-effort redelivery, but depends on lifecycle/provider | Use only if Session scope is understood; transactions are usually preferred |
+| `sessionTransacted=true` | Container `commit()`s after listener succeeds | Container `rollback()`s when failure escapes; message may redeliver | **Practical default** when retry is needed |
+| JTA/XA managed by transaction manager | Follows global transaction and enlistment | Rollback governed by transaction manager rules | Use only when XA and recovery are truly configured |
 
-**Lưu ý về DMLC:** Trong Spring `DefaultMessageListenerContainer`, chế độ `AUTO_ACKNOWLEDGE` có thể acknowledge trước khi gọi listener. Không lấy cách callback JMS `MessageListener` thuần túy hoạt động ở mọi provider để suy ra rằng Spring DMLC sẽ redeliver khi method throw. Hãy kiểm tra container và phiên bản thực tế.
+**Note on DMLC:** In Spring's `DefaultMessageListenerContainer`, `AUTO_ACKNOWLEDGE` can acknowledge before invoking the listener. Do not extrapolate from plain JMS `MessageListener` behavior across providers to assume Spring DMLC will redeliver when a method throws. Always verify your container and version behavior.
 
-### 3.1. `sessionTransacted=true` thay đổi điều gì?
+### 3.1. What Does `sessionTransacted=true` Change?
 
 ```java
 DefaultJmsListenerContainerFactory factory =
@@ -116,45 +116,45 @@ DefaultJmsListenerContainerFactory factory =
 factory.setSessionTransacted(true);
 ```
 
-Với **local JMS transaction do container sở hữu**:
+With a **container-owned local JMS transaction**:
 
-1. Container receive message trong transacted Session.
-2. Listener chạy business logic.
-3. Nếu listener hoàn thành bình thường, container `commit()` Session.
-4. Nếu listener/adapter báo lỗi, container `rollback()` Session.
-5. Broker/client áp chính sách redelivery trên message chưa được commit.
+1. Container receives the message in a transacted Session.
+2. Listener executes business logic.
+3. On normal completion, container calls `Session.commit()`.
+4. On listener/adapter failure, container calls `Session.rollback()`.
+5. Broker/client applies the redelivery policy to the uncommitted message.
 
-Đây là ranh giới **JMS transaction**, không phải JDBC transaction. Dù listener gọi service có `@Transactional` cho database, Spring vẫn có thể đang dùng **hai local transactions độc lập**.
+This is a **JMS transaction** boundary, not a JDBC transaction. Even if the listener calls a `@Transactional` DB service, Spring may still be running **two independent local transactions**.
 
-### 3.2. Vì sao `CLIENT_ACKNOWLEDGE` không tương đương commit từng message?
+### 3.2. Why Doesn't `CLIENT_ACKNOWLEDGE` Equal Per-Message Commit?
 
-Trong JMS, `Message.acknowledge()` có phạm vi **Session** theo hợp đồng, không phải chỉ Java object đang gọi. Nếu ứng dụng cố tự ack từ một thread khác trong khi Spring container đang quản lý Session thì có thể gây race và ack chéo. Với `@JmsListener`, nên để container quản lý ack/transaction thay vì gọi `acknowledge()` tự phát.
+In JMS, `Message.acknowledge()` is **Session-scoped** by specification, not restricted to the single Java object being called. Calling `acknowledge()` manually from another thread while Spring manages the Session causes races and cross-acknowledgments. With `@JmsListener`, let the container manage acks/transactions instead of calling `acknowledge()` ad hoc.
 
-## 4. Hai loại ErrorHandler của Spring JMS: rất dễ nhầm
+## 4. Two ErrorHandler Types in Spring JMS: Very Easy to Confuse
 
-Spring có ít nhất hai điểm xử lý lỗi liên quan tới listener annotation:
+Spring offers at least two error-handling hooks for annotated listeners:
 
-| Tên | Package / kiểu | Phạm vi | Có thể làm gì? | Không được kỳ vọng |
+| Name | Package / Type | Scope | What It Can Do | What Not to Expect |
 |---|---|---|---|---|
-| **Container `ErrorHandler`** | `org.springframework.util.ErrorHandler` | Lỗi thoát khỏi listener/container invocation và được container báo | Ghi log, metrics, alert; quan sát nguyên nhân | Không thay broker policy, không có message payload/Session trong chữ ký |
-| **Method `JmsListenerErrorHandler`** | `org.springframework.jms.listener.adapter.JmsListenerErrorHandler` | Lỗi trong đường invocation của `@JmsListener` adapter | Quan sát Spring `Message<?>`, trả giá trị fallback/reply hoặc rethrow exception | Không coi việc trả bình thường là tự động rollback |
+| **Container `ErrorHandler`** | `org.springframework.util.ErrorHandler` | Errors escaping the listener/container invocation and reported by the container | Log, metrics, alerting; observe root cause | Does not replace broker policy; signature lacks message payload and Session |
+| **Method `JmsListenerErrorHandler`** | `org.springframework.jms.listener.adapter.JmsListenerErrorHandler` | Errors within the `@JmsListener` adapter invocation path | Inspect Spring `Message<?>`, return a fallback/reply value, or rethrow the exception | Returning normally does not automatically roll back |
 
-Khác biệt quan trọng là **phương thức nhận tham số và cách xử lý exception**.
+The crucial difference lies in **the method parameters and how exceptions propagate**.
 
-### 4.1. Container ErrorHandler chỉ nhận `Throwable`
+### 4.1. Container ErrorHandler Only Receives `Throwable`
 
 ```java
 import org.springframework.util.ErrorHandler;
 
 ErrorHandler logging = error -> {
-    // Không có tham số JMS Message hay Session tại đây.
+    // No JMS Message or Session parameter here.
     logger.error("Unhandled JMS listener exception", error);
 };
 ```
 
-Hook này là nơi ghi nhận lỗi **đã thoát ra từ callback**. Trong đường listener container dùng transaction, xử lý rollback/ack được quyết định bởi container và transaction mode; không cần ném một exception mới từ `ErrorHandler` để “buộc broker retry”.
+This hook records failures **that already escaped the callback**. In a transacted listener container, rollback/ack is handled by the container and transaction mode; never throw a new exception from `ErrorHandler` trying to "force the broker to retry."
 
-### 4.2. Method JmsListenerErrorHandler nhận Spring Message và exception
+### 4.2. Method JmsListenerErrorHandler Receives Spring Message and Exception
 
 ```java
 import org.springframework.jms.listener.adapter.JmsListenerErrorHandler;
@@ -166,27 +166,27 @@ JmsListenerErrorHandler methodHandler = (message, exception) -> {
 };
 ```
 
-`message` ở đây là **Spring Messaging `Message<?>`** được tạo bởi adapter, không phải mặc nhiên một raw `jakarta.jms.Message`. Method handler có thể xử lý lỗi rồi **return normally**; khi đó adapter có thể xem invocation đã hoàn tất và container không nhìn thấy thất bại để rollback. Nếu phải redeliver, **rethrow**.
+Here `message` is a **Spring Messaging `Message<?>`** built by the adapter, not directly a raw `jakarta.jms.Message`. The method handler may handle the error and **return normally**, in which case the adapter treats the invocation as resolved and the container never sees a failure to roll back. If redelivery is required, **rethrow**.
 
-**Không dùng method handler để che lỗi conversion/validation nếu chưa có cơ chế quarantine hoặc audit đáng tin cậy.**
+**Do not use a method handler to mask conversion/validation errors unless a reliable quarantine or audit exists.**
 
-### 4.3. Đừng log hai lần ở cả hai handler mà không có lý do
+### 4.3. Avoid Double-Logging in Both Handlers Without Reason
 
-Nếu method handler log rồi rethrow, container ErrorHandler cũng có thể log cùng stack trace. Có thể:
+If the method handler logs and rethrows, the container ErrorHandler may log the exact same stack trace again. Options:
 
-- Log mức nhẹ/có `eventId` ở tầng method, container handler tăng counter failure;
-- Chỉ log stack trace một lần ở tầng container;
-- Dùng tracing/span attributes và metrics để ghép thông tin ngữ cảnh.
+- Log lightweight context/`eventId` at the method level and increment a failure counter in the container handler;
+- Log the full stack trace once at the container level;
+- Use tracing/span attributes and metrics to tie context together.
 
-Hạn chế log body nhạy cảm, access token, card data và các field PII. Nếu cần event ID ở ErrorHandler container, dùng MDC/tracing context được thiết kế và cleanup đúng, vì chữ ký `handleError(Throwable)` không cung cấp message trực tiếp.
+Avoid logging sensitive bodies, access tokens, card data, or PII fields. If you need an event ID inside the container `ErrorHandler`, use properly scoped and cleaned MDC/tracing context, since `handleError(Throwable)` does not pass the message directly.
 
-## 5. Cấu hình Spring Boot 3: transacted listener + container ErrorHandler
+## 5. Spring Boot 3 Setup: Transacted Listener + Container ErrorHandler
 
-Ví dụ dành cho **Spring Boot 3.x + Spring Framework 6.x + Jakarta Messaging**. Broker Artemis chạy ngoài ứng dụng ở `tcp://127.0.0.1:61616`. Với ActiveMQ Classic, thay dependency/client và thuộc tính broker; **logic Spring listener container giữ nguyên**.
+This example targets **Spring Boot 3.x + Spring Framework 6.x + Jakarta Messaging** with an external Artemis broker at `tcp://127.0.0.1:61616`. For ActiveMQ Classic, change the dependency/client and broker properties; **Spring listener container logic stays the same**.
 
-### 5.1. Dependency và endpoint
+### 5.1. Dependency and Endpoint
 
-Maven với Spring Boot parent/BOM quản lý version:
+Maven with Spring Boot parent/BOM version management:
 
 ```xml
 <dependency>
@@ -195,7 +195,7 @@ Maven với Spring Boot parent/BOM quản lý version:
 </dependency>
 ```
 
-Application YAML minh họa:
+Illustrative Application YAML:
 
 ```yaml
 spring:
@@ -204,9 +204,9 @@ spring:
     broker-url: tcp://127.0.0.1:61616
 ```
 
-Không nên cài đồng thời starter Classic và Artemis chỉ để thử một ví dụ; hai provider có `ConnectionFactory` khác nhau và có thể khiến cấu hình lựa chọn bean trở nên mơ hồ.
+Do not install both Classic and Artemis starters simultaneously just to run an example; the two providers expose different `ConnectionFactory` implementations and can make bean selection ambiguous.
 
-### 5.2. Cấu hình listener container factory
+### 5.2. Configuring the Listener Container Factory
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -230,9 +230,9 @@ public class ReliableJmsListenerConfig {
     @Bean
     public ErrorHandler containerJmsErrorHandler() {
         return error -> {
-            // Chỉ quan sát. Không tự ack hay giả định đang có JMS Session.
+            // Observe only. Do not ack manually or assume a JMS Session is present.
             log.error("Unhandled JMS listener failure", error);
-            // Thêm counter/trace, alert theo nhu cầu.
+            // Add counters/traces/alerts as needed.
         };
     }
 
@@ -245,11 +245,11 @@ public class ReliableJmsListenerConfig {
         DefaultJmsListenerContainerFactory factory =
                 new DefaultJmsListenerContainerFactory();
 
-        // Giữ các setting mặc định/Boot customizers hiện có.
+        // Keep existing defaults / Boot customizers.
         configurer.configure(factory, connectionFactory);
 
-        // Ghi đè tường minh để exception trong listener kích hoạt
-        // rollback của LOCAL JMS transaction.
+        // Explicitly override so listener exceptions trigger
+        // rollback of the LOCAL JMS transaction.
         factory.setSessionTransacted(true);
         factory.setConcurrency("2-6");
         factory.setErrorHandler(containerJmsErrorHandler);
@@ -258,15 +258,15 @@ public class ReliableJmsListenerConfig {
 }
 ```
 
-**Kiểm tra sau khởi động:**
+**Checks after startup:**
 
-1. `@JmsListener` phải chỉ định đúng `containerFactory="reliableJmsListenerFactory"`; nếu không nó có thể dùng factory mặc định với transaction mode khác.
-2. `configurer.configure(...)` nhận autoconfiguration hiện có; các setter sau đó ghi đè phần liên quan một cách có chủ đích.
-3. `factory.setSessionTransacted(true)` giả định **local JMS transaction**. Nếu ứng dụng dùng JTA/transaction manager khác cho container, cần quyết định một transaction owner rõ ràng và không áp cấu hình local tx mù quáng.
-4. `ErrorHandler` ở trên chỉ để log/metrics; **không** gọi `session.rollback()` ở đây vì callback không được cấp Session và container chịu trách nhiệm transaction.
-5. `concurrency="2-6"` khiến nhiều Session/consumer lane có thể hoạt động. Không chia sẻ raw Session giữa các lane; điều chỉnh theo DB pool, broker resource và tải thật.
+1. `@JmsListener` must specify `containerFactory="reliableJmsListenerFactory"`; otherwise it may fall back to a default factory with a different transaction mode.
+2. `configurer.configure(...)` applies existing auto-configuration; subsequent setters deliberately override those properties.
+3. `factory.setSessionTransacted(true)` assumes a **local JMS transaction**. If the app uses JTA or another transaction manager on the container, choose one clear transaction owner instead of blindly applying local tx settings.
+4. The `ErrorHandler` above is only for logging/metrics; **never** call `session.rollback()` there—it receives no Session, and the container owns the transaction.
+5. `concurrency="2-6"` spins up multiple Session/consumer lanes. Never share raw Sessions across lanes; size concurrency to DB pools, broker resources, and measured load.
 
-### 5.3. Listener cho phép exception thoát ra
+### 5.3. Listener Allowing Exceptions to Escape
 
 ```java
 import org.springframework.jms.annotation.JmsListener;
@@ -290,15 +290,15 @@ public class BillingListener {
             String orderId,
             @Header("eventId") String eventId) {
 
-        // Lỗi DB/validation không được nuốt.
-        // Spring nhận JMS custom property eventId như message header
-        // khi sử dụng header mapping phù hợp.
+        // DB/validation errors must not be swallowed.
+        // Spring exposes custom JMS property eventId as a message header
+        // when appropriate header mapping is active.
         billingService.createInvoiceOnce(eventId, orderId);
     }
 }
 ```
 
-Producer đi kèm để tạo message test:
+Accompanying producer to send a test message:
 
 ```java
 import org.springframework.jms.core.JmsTemplate;
@@ -312,11 +312,11 @@ jmsTemplate.convertAndSend(
 );
 ```
 
-`@Header("eventId")` giả định adapter/header mapper mặc định hoặc một mapper được cấu hình để đưa custom JMS property thành Spring header. Nếu dự án dùng custom `MessageConverter`/`HeaderMapper`, **test ánh xạ này**; property thiếu có thể gây lỗi argument resolution trước khi method chạy.
+`@Header("eventId")` assumes the default adapter/header mapper (or a custom mapper) maps custom JMS properties into Spring headers. If using a custom `MessageConverter`/`HeaderMapper`, **test this mapping**; a missing property can fail argument resolution before the method runs.
 
-## 6. Test một exception transient: rollback rồi xử lý thành công
+## 6. Testing a Transient Exception: Rollback Then Succeed
 
-Để thấy đường retry, một ví dụ đơn giản cố tình thất bại lần đầu cho từng `eventId`.
+To observe the retry path, a simple demo intentionally fails the first attempt per `eventId`.
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -346,7 +346,7 @@ public class DemoBillingService {
 }
 ```
 
-Nếu listener gọi `DemoBillingService` và Session là transacted:
+When the listener calls `DemoBillingService` in a transacted Session:
 
 ```mermaid
 sequenceDiagram
@@ -359,27 +359,27 @@ sequenceDiagram
     L--xC: IllegalStateException
     C->>B: JMS rollback (local transacted Session)
     C->>H: report Throwable
-    B->>C: redelivery theo policy
-    C->>L: onMessage lần 2
+    B->>C: redelivery per policy
+    C->>L: onMessage attempt 2
     L-->>C: return normally
     C->>B: JMS commit / ack
 ```
 
-**Đây chỉ là mô phỏng**, không phải idempotency production: map `attempts` nằm trong RAM, mất khi JVM restart, và không bảo vệ side effect sau DB commit nếu JMS commit thất bại. Với nghiệp vụ thật, dùng khóa `eventId` bền vững trong DB.
+**This is only a simulation**, not production idempotency: the `attempts` map lives in RAM, disappears on JVM restart, and does not protect side effects after a DB commit if JMS commit fails. For real workloads, persist `eventId` durably in the DB.
 
-### 6.1. Những gì nên quan sát
+### 6.1. What to Observe
 
-- Listener được gọi lần đầu, ném exception.
-- Container error handler thấy failure và log/metrics tăng một lần tương ứng.
-- Broker/client có lần delivery tiếp theo; `JMSRedelivered` hoặc `JMSXDeliveryCount` có thể phản ánh redelivery theo provider.
-- Ở lần chạy thành công, container commit và message không còn pending.
-- Nếu số attempts chạm giới hạn do broker/client cấu hình, message cuối cùng có thể vào DLQ.
+- Listener runs on the first attempt and throws an exception.
+- Container error handler observes the failure and logs/increments metrics once.
+- Broker/client delivers the message again; `JMSRedelivered` or `JMSXDeliveryCount` reflects redelivery per provider behavior.
+- On the successful run, the container commits and the message leaves pending state.
+- If attempts hit the broker/client limit, the message eventually enters the DLQ.
 
-**Không chỉ đếm số log exception để suy ra số broker attempts**. Conversion error có thể xảy ra trước method, consumer có thể restart, các attempts có thể kéo dài qua instance khác.
+**Do not count exception log lines alone to infer exact broker attempt counts.** Conversion errors can happen before the method runs, consumers can restart, and attempts may span multiple instances.
 
-## 7. Method-level `JmsListenerErrorHandler`: return hay rethrow quyết định gì?
+## 7. Method-Level `JmsListenerErrorHandler`: Return vs. Rethrow
 
-`@JmsListener` có thể tham chiếu một handler theo tên bean:
+`@JmsListener` can reference a bean by name:
 
 ```java
 import org.slf4j.Logger;
@@ -399,13 +399,13 @@ public class MethodHandlerConfig {
         return (message, exception) -> {
             log.warn("Billing listener method failed; will propagate",
                     exception);
-            throw exception; // Để container thấy failure và rollback.
+            throw exception; // Let container see failure and roll back.
         };
     }
 }
 ```
 
-Gắn vào listener:
+Attach it to the listener:
 
 ```java
 @JmsListener(
@@ -418,82 +418,82 @@ public void onMessage(String orderId) {
 }
 ```
 
-**Nếu method handler rethrow**, exception vẫn đi lên container. Với Session transacted, container xử lý rollback và broker xem message đủ điều kiện redelivery.
+**When the method handler rethrows**, the exception reaches the container. In a transacted Session, the container rolls back and the broker treats the message as eligible for redelivery.
 
-Ngược lại, cách sau nguy hiểm nếu lỗi nghiệp vụ còn phải retry:
+By contrast, the following pattern is dangerous when business errors require retry:
 
 ```java
 @Bean("swallowingBillingErrorHandler")
 JmsListenerErrorHandler swallowingBillingErrorHandler() {
     return (message, exception) -> {
         log.error("Failure logged but swallowed", exception);
-        return null; // Adapter có thể xem lỗi đã được xử lý!
+        return null; // Adapter may treat the error as handled!
     };
 }
 ```
 
-Khi handler trả kết quả bình thường và không có ngoại lệ khác, container có thể **commit JMS transaction**. Message có thể bị ack dù hóa đơn chưa được ghi. Nếu dùng reply semantics, giá trị trả về còn có thể ảnh hưởng thông điệp phản hồi tùy annotation/adapter.
+When the handler returns normally with no further exception, the container may **commit the JMS transaction**. The message is acked even though the invoice was never saved. If reply semantics (`@SendTo`) are active, the return value may also affect any reply message depending on the annotation/adapter.
 
-### 7.1. Khi nào method handler có thể return thành công?
+### 7.1. When Can a Method Handler Return Normally?
 
-Chỉ khi nghiệp vụ **cố ý quyết định message đã được xử lý theo một kết quả cuối**. Ví dụ dữ liệu được xác minh chắc chắn là lệnh không còn hiệu lực và một audit record bền vững đã ghi thành công. Lúc đó việc ack message có thể đúng theo hợp đồng.
+Only when the business logic **deliberately decides the message has reached a terminal resolution**. For example, the command is confirmed obsolete and a durable audit record has already been written. Only then is acking the message valid per contract.
 
-Không dùng `return null` để “đẩy lỗi sang container ErrorHandler”: theo đường adapter, lỗi đã có thể bị **nuốt tại tầng method**, container ErrorHandler sẽ **không nhận được exception đó**.
+Never use `return null` hoping to "forward the error to the container ErrorHandler": on the adapter path, the error has already been **swallowed at the method level**, and the container ErrorHandler will **never receive that exception**.
 
-### 7.2. Một phân biệt về phạm vi lỗi
+### 7.2. A Distinction on Error Scope
 
-`JmsListenerErrorHandler` dành cho lỗi trong đường xử lý của annotated listener adapter. Không bảo đảm nó nhận mọi vấn đề ở mức transport, broker reconnect hoặc receive loop trước khi message đến adapter. Các lỗi cơ sở hạ tầng khác có thể được container phục hồi/log theo đường riêng; cần quan sát container status/connection failures, không chỉ đếm callback ở method error handler.
+`JmsListenerErrorHandler` handles exceptions inside the annotated listener adapter's execution path. Do not assume it intercepts transport-level problems, broker reconnects, or receive-loop failures before a message reaches the adapter. Infrastructure failures are handled via container recovery/logging paths; monitor container status and connection failures as well, not just method error handler callbacks.
 
-## 8. Exception classification: retryable, permanent và lỗi chưa rõ
+## 8. Exception Classification: Retryable, Permanent, and Unknown
 
-Không phải exception nào cũng nên retry giống nhau, nhưng **Spring ErrorHandler không tự phân loại theo nghĩa broker sẽ biết Java exception class**.
+Not every exception should be retried identically, yet **Spring's ErrorHandler does not classify exceptions in a way that informs the broker of Java exception types**.
 
-| Tình huống | Retry? | Chính sách ứng dụng nên làm |
+| Situation | Retry? | Recommended Application Policy |
 |---|---|---|
-| DB connection timeout/temporary lock | Thường có | Rethrow; redelivery delay/backoff hữu hạn |
-| HTTP 503 từ dependency tạm thời | Thường có | Rethrow, nhưng giới hạn attempt và tổng deadline |
-| Message malformed JSON, schema sai vĩnh viễn | Không có ích khi retry y nguyên | Quarantine/DLQ và điều tra schema; không retry vô hạn |
-| Thiếu trường bắt buộc | Thường permanent | Có audit và cơ chế reject rõ; tránh vòng poison |
-| Business duplicate đã ghi nhận thành công | Không cần làm lại | Idempotent no-op, return normally rồi commit JMS |
-| DB commit thành công nhưng JMS commit không rõ | Có thể redeliver | Dedupe bằng DB eventId, không coi là business failure |
-| Không rõ là transient hay permanent | Theo policy hữu hạn | Rethrow, quan sát, DLQ nếu quá ngưỡng |
+| DB connection timeout / temporary lock | Usually yes | Rethrow; bounded redelivery delay/backoff |
+| HTTP 503 from temporary dependency | Usually yes | Rethrow, with bounded attempts and overall deadline |
+| Malformed JSON, permanently invalid schema | Useless to retry identically | Quarantine/DLQ and investigate schema; never loop forever |
+| Missing required field | Usually permanent | Audit and explicit rejection; avoid poison loops |
+| Duplicate business event already recorded | No need to redo | Idempotent no-op, return normally to commit JMS |
+| DB committed, JMS commit outcome uncertain | May redeliver | Deduplicate via DB `eventId`; do not treat as business error |
+| Unclear whether transient or permanent | Bounded retry policy | Rethrow, observe, move to DLQ past threshold |
 
-**Broker không tự đọc Java `IllegalArgumentException` hay `SQLException` để quyết định retry/skip.** Broker/client chỉ thấy delivery chưa được commit/ack, rồi áp policy đã cấu hình. Nếu cần phân luồng theo class ngoại lệ, ứng dụng phải chủ động thiết kế chiến lược riêng.
+**The broker does not inspect Java `IllegalArgumentException` or `SQLException` to decide retry vs. skip.** The broker/client only sees an uncommitted/unacked delivery and applies its configured policy. Separating paths by exception class requires explicit application design.
 
-### 8.1. Không `Thread.sleep` trong ErrorHandler để tạo retry delay
+### 8.1. Never `Thread.sleep` Inside ErrorHandler to Delay Retries
 
 ```java
-// SAI: giữ thread listener, không tạo rollback/delivery mới.
+// WRONG: ties up the listener thread without triggering rollback or new delivery.
 error -> Thread.sleep(10_000L);
 ```
 
-Đợi trong listener/ErrorHandler chỉ chiếm thread và Session, có thể làm throughput giảm mạnh; nó không tạo policy retry ở broker. Dùng redelivery-delay/backoff của broker/client, đồng thời giới hạn số attempts và chuyển DLQ khi cần.
+Sleeping in the listener/ErrorHandler pins the thread and Session, severely throttling throughput without configuring broker retries. Use broker/client redelivery-delay/backoff along with attempt limits and DLQ routing.
 
-### 8.2. Bẫy “bắt ngoại lệ để gửi DLQ thủ công”
+### 8.2. Trap: "Catch Exception and Manually Send to DLQ"
 
 ```java
 try {
     process(message);
 } catch (Exception ex) {
     jmsTemplate.convertAndSend("billing.DLQ", payload);
-    return; // Container có thể ack message gốc.
+    return; // Container may ack the original message.
 }
 ```
 
-Ở đây lệnh gửi DLQ và ack message gốc có thể nằm trong **hai transaction khác nhau**; crash giữa chúng gây mất hoặc nhân đôi message. Thêm nữa, tên DLQ thủ công có thể **không phải DLQ broker** đang quản lý.
+Here sending to the DLQ and acking the original message can happen in **two separate transactions**; crashing in between drops or duplicates the message. Moreover, a manually named DLQ may **not be the broker-managed DLQ**.
 
-Lựa chọn an toàn mặc định: **để exception thoát ra → rollback → broker retry có giới hạn → broker-managed DLQ**. Nếu cần quarantine chủ động, thiết kế atomic JMS transfer (cùng transacted Session khi phù hợp), outbox hoặc reconciliation; kiểm tra idempotency và quyền truy cập thay vì gửi thủ công trong ErrorHandler rồi ack không điều kiện.
+The safe default is: **let the exception escape → rollback → bounded broker retry → broker-managed DLQ**. If active quarantine is needed, design an atomic JMS transfer (sharing the transacted Session when applicable), an outbox, or reconciliation—verifying idempotency and permissions instead of sending manually inside an ErrorHandler and acking unconditionally.
 
-## 9. Cấu hình redelivery và DLQ: Classic khác Artemis
+## 9. Configuring Redelivery and DLQ: Classic vs. Artemis
 
-Container Spring chỉ quyết định cách hoàn tất/rollback delivery đang nhận. **Giới hạn số lần, delay và DLQ thuộc policy của provider/broker**.
+The Spring container only governs how the current delivery is completed or rolled back. **Attempt limits, delays, and DLQs belong to provider/broker policy.**
 
-### 9.1. ActiveMQ Artemis: `address-settings` trên broker
+### 9.1. ActiveMQ Artemis: Broker `address-settings`
 
-Ví dụ phần `broker.xml`, với address `billing.commands` và dead-letter queue rõ ràng:
+Example `broker.xml` snippet with address `billing.commands` and an explicit dead-letter queue:
 
 ```xml
-<!-- Các fragment nằm đúng vùng tương ứng của broker.xml Artemis. -->
+<!-- Fragments belong inside the corresponding sections of Artemis broker.xml. -->
 <address-settings>
     <address-setting match="billing.#">
         <redelivery-delay>2000</redelivery-delay>
@@ -516,21 +516,21 @@ Ví dụ phần `broker.xml`, với address `billing.commands` và dead-letter q
 </addresses>
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `redelivery-delay` tính theo mili giây, broker điều phối việc giao lại theo policy.
-- `max-delivery-attempts` giới hạn delivery attempts theo semantics/version Artemis; kiểm thử số callback thực tế, không cộng trừ tùy tiện.
-- `dead-letter-address` quyết định đích khi message vượt ngưỡng; phải provision/đảm bảo queue nhận DLQ phù hợp. Nếu thiếu dead-letter handling, message có thể bị loại bỏ theo broker policy.
-- `address-setting match="billing.#"` áp rule cho address phù hợp; quy tắc này **không phải** Spring `ErrorHandler`.
-- Đảm bảo XML đặt vào **đúng các phần hiện có**, không tạo bản `<address-settings>` hoặc `<addresses>` lặp sai schema.
+- `redelivery-delay` is in milliseconds; the broker schedules redelivery per policy.
+- `max-delivery-attempts` caps delivery attempts per Artemis semantics/version; verify actual callback counts in tests rather than guessing off-by-one math.
+- `dead-letter-address` specifies the target once attempts exceed the threshold; provision/ensure the DLQ queue exists. Without dead-letter handling, messages may be dropped per broker policy.
+- `address-setting match="billing.#"` matches addresses by pattern; this rule is **not** Spring `ErrorHandler`.
+- Insert XML into the **existing sections** rather than creating duplicate `<address-settings>` or `<addresses>` elements.
 
-Artemis có thể có delivery count và cờ redelivered trên message nhận, nhưng đừng dùng số lần Spring ErrorHandler được gọi để coi bằng số attempts broker chính xác.
+Artemis sets delivery counts and the redelivered flag on incoming messages, but do not treat the Spring ErrorHandler invocation count as guaranteed identical to broker attempt counts.
 
-### 9.2. ActiveMQ Classic: client redelivery policy và Poison ACK
+### 9.2. ActiveMQ Classic: Client Redelivery Policy and Poison ACK
 
-Trong Classic/OpenWire, `RedeliveryPolicy` phía client điều chỉnh attempts/delay; khi vượt giới hạn, client có thể gửi **Poison ACK** để broker dead-letter theo strategy.
+In Classic/OpenWire, client-side `RedeliveryPolicy` configures attempts/delays; once exceeded, the client sends a **Poison ACK** so the broker dead-letters the message per strategy.
 
-Ví dụ Java cấu hình **client Classic**:
+Java example configuring the **Classic client**:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -547,26 +547,26 @@ policy.setUseExponentialBackOff(true);
 policy.setBackOffMultiplier(2.0);
 ```
 
-Dùng raw factory này cho Spring listener container tương ứng với đúng version/namespace. Nếu chạy Spring Boot 3 (Jakarta), chọn **Classic client tương thích Jakarta**, không lấy client legacy `javax.jms` gắn vào `jakarta.jms.ConnectionFactory`.
+Wire this raw factory into the Spring listener container matching your version/namespace. On Spring Boot 3 (Jakarta), use a **Jakarta-compatible Classic client** rather than wiring a legacy `javax.jms` client into `jakarta.jms.ConnectionFactory`.
 
-**Điểm chung:** với cả Classic và Artemis, nếu listener **không rollback** do ack mode hoặc vì exception bị nuốt, policy redelivery có thể **không được kích hoạt**, dù thiết lập attempts/delay chính xác.
+**Common rule:** in both Classic and Artemis, if the listener **does not roll back** due to ack mode or swallowed exceptions, redelivery policies **may never trigger**, even with valid attempts/delays configured.
 
-## 10. Transaction database và cửa sổ crash sau khi xử lý xong
+## 10. Database Transactions and the Post-Processing Crash Window
 
-Trong một listener tạo hóa đơn ở PostgreSQL:
+In a listener creating invoices in PostgreSQL:
 
 ```text
 JMS receive (local transacted Session)
     -> BEGIN DB transaction
     -> INSERT invoice + processed_event
     -> DB COMMIT
-    -> Listener return normally
+    -> Listener returns normally
     -> JMS Session COMMIT
 ```
 
-Nếu JVM crash **sau DB commit, trước JMS commit**, broker có thể giao lại cùng message. Đó là redelivery **hợp lệ**, không phải lỗi của ErrorHandler. Consumer cần idempotent.
+If the JVM crashes **after DB commit and before JMS commit**, the broker may redeliver the same message. That is **legitimate** redelivery, not an ErrorHandler bug. Consumers must be idempotent.
 
-### 10.1. Ví dụ idempotency với DB transaction
+### 10.1. Idempotency Example with a DB Transaction
 
 PostgreSQL:
 
@@ -583,7 +583,7 @@ CREATE TABLE invoice_requests (
 );
 ```
 
-Service Spring gọi trong listener:
+Spring service called inside the listener:
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -611,7 +611,7 @@ public class BillingService {
             eventId);
 
         if (inserted == 0) {
-            // Một lần nhận trước đã commit business effect.
+            // A prior delivery already committed the business effect.
             return;
         }
 
@@ -619,30 +619,30 @@ public class BillingService {
             "INSERT INTO invoice_requests(order_id) VALUES (?) " +
             "ON CONFLICT (order_id) DO NOTHING",
             orderId);
-        // DB commit khi method @Transactional return thành công.
+        // DB commits when @Transactional method returns normally.
     }
 }
 ```
 
-Với Spring proxy transactions hoạt động đúng, **dấu đã xử lý và invoice được commit trong một DB transaction**. Nếu SQL thứ hai lỗi, DB transaction rollback cả dấu `processed_events`; exception thoát qua listener dẫn tới JMS rollback trong container transacted.
+With Spring proxy transactions active, **the processed marker and the invoice commit in one DB transaction**. If the second SQL statement fails, the DB transaction rolls back `processed_events` as well; the escaping exception triggers JMS rollback in the transacted container.
 
-Nếu DB commit thành công nhưng JMS rollback, lần redelivery nhận ra `eventId` đã tồn tại và **không tạo hóa đơn thứ hai**, rồi listener return để container commit JMS.
+If the DB commits yet JMS rolls back, the redelivery sees `eventId` already exists, **skips creating a duplicate invoice**, and returns so the container commits JMS.
 
-**Cảnh báo:** `@Transactional` ở đây quản lý DB transaction bởi bean `transactionManager` đã được cấu hình phù hợp; nó **không tự gộp** JMS local transaction vào DB. Nếu ứng dụng có nhiều transaction managers, chọn đúng bean tường minh và kiểm tra việc gọi method đi qua Spring proxy (không tự gọi method `@Transactional` trong cùng class).
+**Warning:** `@Transactional` here manages the DB transaction via the configured `transactionManager` bean; it **does not fold** the local JMS transaction into the DB. If multiple transaction managers exist, name the bean explicitly and verify calls pass through the Spring proxy (no self-invocation of `@Transactional` methods within the same class).
 
-### 10.2. Vì sao không retry vô hạn chỉ để “đảm bảo không mất”?
+### 10.2. Why Not Retry Infinitely Just to "Never Lose Anything"?
 
-Một poison message thiếu `eventId` không thể đi qua validation. Nếu listener throw mãi, queue có thể bị giữ lâu, consumer bị chiếm dụng và redelivery trở thành vòng lặp. Bảo vệ bằng:
+A poison message missing `eventId` can never pass validation. Throwing forever clogs the queue, ties up consumers, and turns redelivery into a loop. Protect with:
 
-- Giới hạn attempts tại broker/client.
-- Redelivery delay/backoff phù hợp.
-- Dead-letter queue được cấu hình và giám sát.
-- Runbook phân tích lỗi schema, DB hoặc secret/authorization.
-- Redrive chỉ sau khi sửa nguyên nhân, giữ nguyên `eventId` khi cần dedupe.
+- Bounded attempts on broker/client.
+- Appropriate redelivery delay/backoff.
+- Configured and monitored dead-letter queues.
+- Runbooks to diagnose schema, DB, or secret/authorization failures.
+- Redriving only after fixing the root cause, preserving `eventId` for deduplication.
 
-## 11. Conversion/validation exception xảy ra trước business method
+## 11. Conversion/Validation Exceptions Occur Before the Business Method
 
-Một `@JmsListener` có thể nhận payload dạng object qua `MessageConverter` hoặc JSON mapping:
+A `@JmsListener` can receive an object payload via `MessageConverter` or JSON mapping:
 
 ```java
 @JmsListener(
@@ -655,208 +655,208 @@ public void onInvoice(InvoiceCommand command) {
 }
 ```
 
-Nếu message bị sai JSON, converter không tạo được `InvoiceCommand` hoặc header bắt buộc thiếu, **method có thể không chạy** nhưng listener adapter vẫn báo lỗi. Khi Session transacted, lỗi không được xử lý có thể dẫn tới rollback và redelivery **cùng payload sai** cho đến DLQ.
+If JSON is malformed, the converter cannot construct `InvoiceCommand`, or a required header is absent, **the method may never run** yet the listener adapter still fails. In a transacted Session, an unhandled error causes rollback and redelivery of **the same bad payload** until it hits the DLQ.
 
-Đó là lý do cần test **ít nhất hai loại lỗi**:
+Therefore test **at least two error categories**:
 
-1. **Business exception** phát sinh sau khi method bắt đầu, ví dụ DB timeout.
-2. **Adapter/conversion exception** trước khi method chạy, ví dụ JSON không hợp lệ, property sai kiểu hoặc parameter resolver thất bại.
+1. **Business exceptions** raised after the method starts, e.g., DB timeout.
+2. **Adapter/conversion exceptions** before the method runs, e.g., invalid JSON, wrong property type, or parameter resolution failure.
 
-**Không mặc định** cả hai loại lỗi đều đi qua đúng method-level handler trong mọi trường hợp cấu hình; đối chiếu hook thực tế ở phiên bản Spring đang chạy. Container-level ErrorHandler và container logs/metrics vẫn cần được theo dõi.
+**Do not assume** both categories go through the exact same method-level handler in every configuration; verify the actual hooks in your Spring version. Container-level `ErrorHandler` and container logs/metrics must still be monitored.
 
-### 11.1. Tránh log payload thô cho malformed messages
+### 11.1. Avoid Logging Raw Payloads of Malformed Messages
 
-Message lỗi có thể chứa JSON rất lớn hoặc dữ liệu nhạy cảm. Chỉ lưu các trường safe như message ID, destination, schema version, `eventId` nếu hợp lệ, exception class và trace ID. Với dữ liệu lỗi cần phân tích sâu, dùng khu vực quarantine có ACL, retention và masking thay vì in toàn bộ body vào log.
+Bad messages can contain huge JSON or sensitive data. Log only safe metadata such as message ID, destination, schema version, `eventId` if valid, exception class, and trace ID. When raw data is needed for deep investigation, store it in a quarantine area with ACLs, retention, and masking rather than dumping entire bodies into logs.
 
-## 12. Concurrency, listener container recovery và tác động tới số lần thử
+## 12. Concurrency, Listener Container Recovery, and Attempt Counts
 
-Khi cấu hình:
+When configured with:
 
 ```java
 factory.setConcurrency("2-6");
 ```
 
-container có thể duy trì nhiều consumer với **Session độc lập**. Message rollback ở Session A có thể được giao lại cho Session A hoặc consumer khác tùy broker/provider/prefetch, scheduling và khả năng sẵn sàng.
+the container maintains multiple consumers with **independent Sessions**. A message rolled back in Session A may redeliver to Session A or to another consumer depending on broker/provider/prefetch, scheduling, and availability.
 
-### 12.1. Exception của một listener không nhất thiết hạ cả container
+### 12.1. An Exception in One Listener Does Not Necessarily Take Down the Container
 
-Spring DMLC được thiết kế quản lý consumer workers và recovery. Một business exception thông thường thường được container ghi nhận và xử lý theo mode; nó **không nhất thiết** làm toàn bộ application/service chết. Tránh dùng `System.exit`, stop connection từ handler hoặc throw lỗi không có kế hoạch để buộc restart.
+Spring DMLC is designed to manage consumer workers and recovery. A normal business exception is captured and handled according to the container's mode; it **does not necessarily** kill the whole application/service. Avoid calling `System.exit`, stopping connections from inside handlers, or throwing unplanned errors to force restarts.
 
-Nếu broker mất kết nối, lỗi receive/connection có thể đi theo **recovery loop của container**, không giống một business exception đã vào method. Cần giám sát cả:
+If the broker disconnects, receive/connection errors follow the **container's recovery loop**, unlike a business exception inside the method. Monitor all of:
 
 - `ErrorHandler` events.
 - Container startup/recovery failures.
-- Broker consumer count và queue pending/in-flight.
-- Connection churn, listener concurrency và executor starvation.
+- Broker consumer counts and pending/in-flight queue depth.
+- Connection churn, listener concurrency, and executor starvation.
 
-### 12.2. Prefetch và chờ retry có thể ảnh hưởng thứ tự
+### 12.2. Prefetch and Retry Delays Can Affect Ordering
 
-ActiveMQ Classic prefetch và Artemis consumer window giúp client nhận trước nhiều message. Khi một message rollback:
+ActiveMQ Classic prefetch and Artemis consumer windows allow clients to buffer multiple messages ahead of time. When one message rolls back:
 
-- Message có thể được redeliver trễ theo policy.
-- Message khác có thể được xử lý trước, nhất là với nhiều consumers.
-- Một consumer có thể giữ nhiều message in-flight, tạo chênh lệch fairness.
-- `JMSXDeliveryCount` có thể tăng theo provider behavior, nhưng không phải counter business attempts tuyệt đối.
+- It may redeliver after a delay per policy.
+- Subsequent messages may finish first, especially with multiple consumers.
+- One consumer can hold several messages in flight, creating fairness skew.
+- `JMSXDeliveryCount` increments per provider rules, not necessarily matching an exact business-attempt counter.
 
-Nếu nghiệp vụ yêu cầu thứ tự theo `orderId`, cần sequence/idempotency và cơ chế grouping/routing phù hợp; **không suy ra thứ tự hoàn tất** từ việc listener concurrency bằng một hay broker queue có FIFO.
+If business logic needs ordering per `orderId`, use sequence/idempotency and proper grouping/routing; **do not infer completion order** just from concurrency=1 or a FIFO queue.
 
-### 12.3. Không tự chia sẻ JMS Session giữa thread
+### 12.3. Never Share a JMS Session Across Threads
 
-Mỗi DMLC invoker có lifecycle Session/Consumer do container quản lý. Không truyền raw Session hoặc JMS Message từ listener sang executor khác để ack sau; callback có thể trả về và container commit trước khi executor hoàn tất công việc.
+Each DMLC invoker owns a container-managed Session/Consumer lifecycle. Never pass a raw Session or JMS Message from a listener to another executor to ack later; the callback can return and the container can commit before the executor finishes.
 
-Nếu cần offload, lưu công việc bền vững (DB/outbox/queue khác) **trước khi return**, hoặc để listener container scale số Session/consumer và xử lý đồng bộ trong callback.
+To offload work, persist it durably (DB/outbox/another queue) **before returning**, or scale Sessions/consumers on the listener container and process synchronously inside the callback.
 
-## 13. Thực hành: kiểm chứng ErrorHandler có/không tác động redelivery
+## 13. Hands-On Lab: Verifying Whether ErrorHandler Affects Redelivery
 
-Dùng broker test riêng, queue `billing.commands` trống, message persistent có `eventId`. Bật log để thấy container factory, transaction mode, broker delivery count, DLQ và handler invocation. Không chạy fault injection hoặc poison test trên production.
+Use an isolated test broker, an empty `billing.commands` queue, and persistent messages with `eventId`. Enable logging to see container factory, transaction mode, broker delivery count, DLQ, and handler invocations. Never run fault injection or poison tests in production.
 
-### Bài A — `AUTO_ACKNOWLEDGE` không bảo đảm rollback
+### Exercise A — `AUTO_ACKNOWLEDGE` Does Not Guarantee Rollback
 
-1. Dùng `DefaultJmsListenerContainerFactory` với `sessionTransacted=false` và `AUTO_ACKNOWLEDGE`.
-2. Listener luôn ném `IllegalStateException`.
-3. Gửi một message.
-4. Quan sát số lần method chạy, queue pending và DLQ.
-5. So sánh với các bài B/C.
+1. Use `DefaultJmsListenerContainerFactory` with `sessionTransacted=false` and `AUTO_ACKNOWLEDGE`.
+2. Have the listener always throw `IllegalStateException`.
+3. Send one message.
+4. Observe method execution count, queue pending depth, and DLQ.
+5. Compare against Exercises B and C.
 
-**PASS:** hiểu rằng dù Spring ghi exception, không được suy ra message sẽ redeliver nếu đã auto-ack; biết xác định điểm ack của DMLC/version đang dùng.
+**PASS:** recognize that even though Spring logs the exception, you cannot assume the message will redeliver if already auto-acked; verify the exact ack point of your DMLC version.
 
-### Bài B — Transacted Session, method throw, broker redelivery
+### Exercise B — Transacted Session, Method Throws, Broker Redelivers
 
-1. Dùng `reliableJmsListenerFactory` với `sessionTransacted=true`.
-2. Listener cố tình throw ở lần xử lý đầu theo `eventId`, lần hai return thành công.
-3. Gửi một persistent message.
-4. Ghi `JMSRedelivered`, `JMSXDeliveryCount` (nếu có), log ErrorHandler và số lần method được gọi.
-5. Đối chiếu broker queue count sau lần commit thành công.
+1. Use `reliableJmsListenerFactory` with `sessionTransacted=true`.
+2. Have the listener throw on the first attempt for a given `eventId`, and return normally on the second.
+3. Send a persistent message.
+4. Record `JMSRedelivered`, `JMSXDeliveryCount` (if present), ErrorHandler logs, and method invocation count.
+5. Verify broker queue count drops after the successful commit.
 
-**PASS:** có rollback sau lần fail và delivery tiếp theo thành công; không cần ErrorHandler gọi thủ công `rollback()`.
+**PASS:** rollback occurs after the failure and the next delivery succeeds without `ErrorHandler` calling `rollback()` manually.
 
-### Bài C — Nuốt exception ngay trong listener
+### Exercise C — Swallowing Exceptions Inside the Listener
 
-1. Giữ container transacted như B.
-2. Đổi listener thành `try/catch` chỉ log rồi return.
-3. Cố tình làm handler lỗi.
-4. Kiểm tra broker đã ack/commit hay chưa; method có được gọi lại không.
-5. Sửa thành catch + rethrow và thử lại trên queue sạch.
+1. Keep the container transacted as in B.
+2. Wrap the listener in `try/catch` that only logs and returns.
+3. Force the handler to fail.
+4. Check whether the broker acked/committed and whether the method is retried.
+5. Change to catch + rethrow and retry on a clean queue.
 
-**PASS:** chứng minh **exception propagation** là yếu tố quan trọng; ErrorHandler không được gọi khi lỗi bị nuốt trước container.
+**PASS:** proves **exception propagation** is decisive; `ErrorHandler` is not invoked when the error is swallowed before reaching the container.
 
-### Bài D — Method `JmsListenerErrorHandler` return vs rethrow
+### Exercise D — Method `JmsListenerErrorHandler` Return vs. Rethrow
 
-1. Bật `@JmsListener(errorHandler="swallowingBillingErrorHandler")`.
-2. Gây lỗi ở method; handler `return null`.
-3. Quan sát container ErrorHandler và delivery outcome.
-4. Chuyển method handler sang `rethrowingBillingErrorHandler`.
-5. Dùng cùng broker policy, thử lại với message test mới.
+1. Enable `@JmsListener(errorHandler="swallowingBillingErrorHandler")`.
+2. Trigger a method error; handler does `return null`.
+3. Observe container `ErrorHandler` and delivery outcome.
+4. Switch the method handler to `rethrowingBillingErrorHandler`.
+5. Under the same broker policy, retest with a fresh message.
 
-**PASS:** khi handler rethrow, container nhìn thấy lỗi và rollback trong local transacted Session; khi handler return bình thường, message có thể được commit.
+**PASS:** when the handler rethrows, the container observes the failure and rolls back in the local transacted Session; when it returns normally, the message can be committed.
 
-### Bài E — Poison message và DLQ
+### Exercise E — Poison Message and DLQ
 
-1. Artemis: cấu hình `max-delivery-attempts` hữu hạn, `dead-letter-address` và queue DLQ; hoặc Classic: cấu hình client redelivery hữu hạn + DLQ policy.
-2. Gửi message malformed mà converter/validation không thể xử lý.
-3. Theo dõi attempts, delay, DLQ.
-4. Kiểm tra payload và metadata của DLQ có đủ để điều tra không.
-5. Sửa nguyên nhân, redrive một message test với `eventId` giữ nguyên.
+1. Artemis: configure finite `max-delivery-attempts`, `dead-letter-address`, and a DLQ queue; or Classic: configure finite client redelivery + DLQ policy.
+2. Send a malformed message that converter/validation rejects.
+3. Track attempts, delays, and the DLQ.
+4. Confirm DLQ payload and metadata suffice for investigation.
+5. Fix the root cause and redrive one test message keeping the same `eventId`.
 
-**PASS:** message cuối cùng được cô lập theo policy, không lặp vô hạn; việc redrive không tạo business side effect trùng.
+**PASS:** the message is isolated per policy instead of looping endlessly; redriving does not duplicate business side effects.
 
-### Bài F — DB commit thành công nhưng JMS commit thất bại
+### Exercise F — DB Commits Yet JMS Commit Fails
 
-1. Dùng `BillingService.createInvoiceOnce` với unique `eventId` trong DB.
-2. Tiêm sự cố **sau DB commit, trước JMS commit** bằng điểm chặn/fault injection trên môi trường staging.
-3. Restart consumer để broker redeliver.
-4. Xác nhận `processed_events` có đúng một row cho `eventId`.
-5. Xác nhận `invoice_requests` không phát sinh duplicate side effect, message cuối cùng được JMS commit.
+1. Use `BillingService.createInvoiceOnce` with unique `eventId` in DB.
+2. Inject a failure **after DB commit, before JMS commit** via a breakpoint or fault injection in staging.
+3. Restart the consumer so the broker redelivers.
+4. Confirm `processed_events` has exactly one row for `eventId`.
+5. Confirm `invoice_requests` has no duplicate side effect and the message eventually commits in JMS.
 
-**PASS:** phân biệt redelivery hợp lệ với lỗi idempotency và chứng minh transaction JMS riêng với DB.
+**PASS:** distinguishes legitimate redelivery from idempotency bugs and proves JMS transactions are separate from DB transactions.
 
-### Bài G — Nhiều consumer và phân phối lại message lỗi
+### Exercise G — Multiple Consumers and Redelivery Distribution
 
-1. Tăng `concurrency=3`, bật broker redelivery delay.
-2. Gửi 20 message có event ID, một message poison.
-3. Log instance/worker/thread, delivery count và outcome.
-4. Quan sát poison có thể đến cùng hoặc khác worker, và message khác có thể hoàn tất trước.
-5. Đối chiếu `unique eventId` trong DB và DLQ count.
+1. Raise `concurrency=3` and enable broker redelivery delay.
+2. Send 20 messages with event IDs, one being poison.
+3. Log instance/worker/thread, delivery count, and outcome.
+4. Observe that the poison message may arrive on the same or a different worker, while other messages finish ahead of it.
+5. Reconcile `unique eventId` in DB and DLQ counts.
 
-**PASS:** không dựa vào thread identity để chống trùng hoặc bảo đảm thứ tự; worker nào nhận lại cũng xử lý theo cùng contract.
+**PASS:** never rely on thread identity for deduplication or ordering; whichever worker receives a redelivery enforces the same contract.
 
-### Bài H — Phân biệt business exception và transport recovery
+### Exercise H — Separating Business Exceptions from Transport Recovery
 
-1. Với broker đang hoạt động, cho listener throw `IllegalStateException` và quan sát ErrorHandler.
-2. Trong bài test riêng, dừng/restart broker khi consumer đang chờ.
-3. Quan sát container recovery logs, consumer count, và có hay không invocation ErrorHandler.
-4. Xác minh reconnect và consumer tạo lại resource đúng.
-5. Gửi event mới sau khi phục hồi, kiểm tra xử lý bình thường.
+1. With a healthy broker, have the listener throw `IllegalStateException` and observe `ErrorHandler`.
+2. In a separate test, stop/restart the broker while consumers are waiting.
+3. Observe container recovery logs, consumer counts, and whether `ErrorHandler` fires.
+4. Verify reconnection and resource recreation.
+5. Send a new event post-recovery and verify normal processing.
 
-**PASS:** không dùng số callback `ErrorHandler` làm toàn bộ chỉ số broker outage; theo dõi riêng receive/recovery errors.
+**PASS:** never treat `ErrorHandler` callback count as the sole measure of broker outages; monitor receive/recovery errors separately.
 
-### Bảng ghi kết quả
+### Results Recording Table
 
-| Case | Listener outcome | Container mode | Method handler | Container ErrorHandler | Redelivery/DLQ dự kiến | Kết quả |
+| Case | Listener Outcome | Container Mode | Method Handler | Container ErrorHandler | Expected Redelivery/DLQ | Result |
 |---|---|---|---|---|---|---|
-| A | Throw | AUTO_ACK | Không | Log | Không bảo đảm | |
-| B | Throw lần đầu | Transacted | Không | Log | Rollback, retry | |
-| C | Catch rồi return | Transacted | Không | Không thấy exception | Commit, không retry | |
-| D1 | Throw, method handler return | Transacted | Swallow | Có thể không gọi | Không retry | |
-| D2 | Throw, method handler rethrow | Transacted | Rethrow | Log | Rollback, retry | |
-| E | Throw mọi lần | Transacted | Rethrow | Log | Retry hữu hạn rồi DLQ | |
-| F | DB commit, JMS chưa | Transacted | Không | Theo lỗi | Redelivery, DB idempotent | |
-| H | Broker outage | Theo cấu hình | Không có method call | Tùy đường lỗi | Container recovery | |
+| A | Throws | AUTO_ACK | None | Logs | Not guaranteed | |
+| B | Throws first time | Transacted | None | Logs | Rollback, retry | |
+| C | Catch then return | Transacted | None | Sees no exception | Commit, no retry | |
+| D1 | Throws, method handler returns | Transacted | Swallow | May not be called | No retry | |
+| D2 | Throws, method handler rethrows | Transacted | Rethrow | Logs | Rollback, retry | |
+| E | Throws every time | Transacted | Rethrow | Logs | Bounded retry then DLQ | |
+| F | DB committed, JMS not | Transacted | None | Depends on error | Redelivery, DB idempotent | |
+| H | Broker outage | Per config | No method call | Depends on error path | Container recovery | |
 
-## 14. Những lỗi thường gặp khi troubleshoot
+## 14. Common Troubleshooting Pitfalls
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Common Cause | How to Verify |
 |---|---|---|
-| Log `ErrorHandler` có exception nhưng message không retry | DMLC AUTO_ACK hoặc method handler/catch đã biến lỗi thành thành công | Đọc transaction mode, method error flow, queue ack metrics |
-| Listener tự catch lỗi và vẫn return | Container coi invocation thành công | Rethrow nếu cần rollback; hoặc audit skip có chủ đích |
-| `ErrorHandler` không được gọi nhưng service không xử lý | Lỗi đã bị method error handler nuốt hoặc converter/transport đi qua đường khác | Kiểm tra method handler và container recovery logs |
-| ErrorHandler log hai lần cùng stack trace | Method handler rethrow và container handler cùng log | Quy định log ownership/mức độ |
-| Poison message retry vô hạn | Broker/client retry policy không giới hạn hoặc thiếu DLQ | Cấu hình finite attempts và dead-letter destination |
-| Message vào DLQ sau vài lần dù handler không hề chạy | Conversion/validation lỗi trước method | Kiểm tra converter, header mapper, schema, DLQ metadata |
-| Listener hết lỗi nhưng DB có duplicate | DB commit trước JMS commit, redelivery hợp lệ | Unique eventId trong DB transaction |
-| `Thread.sleep` trong error handler làm throughput sụt | Giữ worker/Session, không phải broker retry delay | Di chuyển delay sang provider/broker policy |
-| Spring container không rollback dù có `sessionTransacted=true` trong file khác | `@JmsListener` dùng **container factory khác** | In effective bean/container config, kiểm tra `containerFactory` attribute |
-| Broker healthy nhưng nhiều consumer bị kẹt | Handler blocking, DB pool cạn, prefetch/in-flight lớn | Thread dump, latency DB, Session count, queue metrics |
-| Classic policy chỉnh không có tác dụng trên Artemis | Dùng nhầm client implementation | Xác định provider/protocol và broker-specific policy |
-| Transport outage nhưng ErrorHandler không thấy | Receive/reconnect chạy trong container recovery path | Quan sát infrastructure logs và health checks |
+| `ErrorHandler` logs exception, yet message never retries | DMLC AUTO_ACK, or method handler/catch turned failure into success | Inspect transaction mode, method error flow, queue ack metrics |
+| Listener catches error and returns | Container considers invocation successful | Rethrow if rollback is needed; or perform intentional audited skip |
+| `ErrorHandler` not called, yet service didn't process | Error swallowed by method error handler or conversion/transport took another path | Inspect method handler and container recovery logs |
+| ErrorHandler logs the same stack trace twice | Method handler rethrows and container handler also logs | Define clear logging ownership/levels |
+| Poison message retries infinitely | Unbounded broker/client retry policy or missing DLQ | Set finite attempts and dead-letter destination |
+| Message lands in DLQ after a few tries without handler ever running | Conversion/validation failed before method | Check converter, header mapper, schema, DLQ metadata |
+| Listener stops erroring, yet DB has duplicates | DB committed before JMS commit; legitimate redelivery | Enforce unique `eventId` in DB transaction |
+| `Thread.sleep` in error handler craters throughput | Pins worker/Session; not a broker retry delay | Move delay to provider/broker policy |
+| Spring container doesn't roll back despite `sessionTransacted=true` in another file | `@JmsListener` points to a **different container factory** | Print effective bean/container config, check `containerFactory` attribute |
+| Broker healthy yet many consumers appear stuck | Blocking handler, exhausted DB pool, large prefetch/in-flight | Thread dumps, DB latency, Session count, queue metrics |
+| Classic policy tweaks do nothing on Artemis | Wrong client implementation | Verify provider/protocol and broker-specific policies |
+| Transport outage not visible in ErrorHandler | Receive/reconnect runs in container recovery path | Check infrastructure logs and health checks |
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- [ ] Xác định rõ `@JmsListener` đang dùng container factory nào và mode `AUTO_ACK`, `CLIENT_ACK` hay transacted.
-- [ ] Consumer có side effect quan trọng dùng local JMS transaction/container rollback hoặc transaction manager được cấu hình có chủ đích.
-- [ ] Business exception cần retry **thoát khỏi listener**; không catch rồi return chỉ để ghi log.
-- [ ] Container `ErrorHandler` chủ yếu làm observability; không kỳ vọng nó gửi lệnh retry hoặc có raw JMS Message.
-- [ ] Nếu dùng `@JmsListener(errorHandler=...)`, đã xác định rõ return vs rethrow và ảnh hưởng tới commit/rollback.
-- [ ] Không log stack trace hai lần và không log payload nhạy cảm trong ErrorHandler.
-- [ ] Broker/client có finite redelivery attempts, delay/backoff và DLQ thực sự nhận message.
-- [ ] Đã thử conversion errors, business errors, duplicate và poison messages.
-- [ ] Consumer idempotent theo `eventId` bền vững; database transaction không tự gộp với JMS transaction.
-- [ ] Không tự chuyển message sang DLQ bằng side-effect send rồi ack nếu chưa đảm bảo transaction/reconciliation.
-- [ ] Không sleep trong handler để delay retry và không offload rồi return trước khi durable business work hoàn tất.
-- [ ] Mỗi listener lane có Session độc lập, concurrency và broker prefetch/window đã đo.
-- [ ] Có metrics error count, rollback/ack, delivery count, DLQ age, broker recovery và duplicate side effect.
-- [ ] Đã diễn tập DB commit → JVM crash → JMS redelivery và broker restart/reconnect.
-- [ ] Đúng Spring Boot/Spring Framework/JMS namespace và provider Classic/Artemis tương thích.
+- [ ] Identify which container factory `@JmsListener` uses and whether mode is `AUTO_ACK`, `CLIENT_ACK`, or transacted.
+- [ ] Consumers with important side effects use local JMS transactions / container rollback or an intentionally configured transaction manager.
+- [ ] Retryable business exceptions **escape the listener**; never catch and return just to log.
+- [ ] Container `ErrorHandler` is primarily for observability; do not expect it to issue retry commands or provide raw JMS Messages.
+- [ ] If using `@JmsListener(errorHandler=...)`, define return vs. rethrow and its impact on commit/rollback explicitly.
+- [ ] Avoid logging duplicate stack traces or sensitive payloads inside `ErrorHandler`.
+- [ ] Broker/client defines finite redelivery attempts, delay/backoff, and a working DLQ that actually receives messages.
+- [ ] Test conversion errors, business errors, duplicates, and poison messages.
+- [ ] Consumers are idempotent by durable `eventId`; DB transactions do not automatically merge with JMS transactions.
+- [ ] Never manually forward to DLQ as a side effect and ack unless transaction/reconciliation guarantees hold.
+- [ ] Never sleep in handlers to delay retries, and never offload async work and return before durable work completes.
+- [ ] Every listener lane has an independent Session; concurrency and broker prefetch/window are measured.
+- [ ] Metrics cover error count, rollback/ack, delivery count, DLQ age, broker recovery, and duplicate side effects.
+- [ ] Rehearse DB commit → JVM crash → JMS redelivery and broker restart/reconnect.
+- [ ] Verify matching Spring Boot / Spring Framework / JMS namespace and Classic/Artemis provider compatibility.
 
-## 16. Tài liệu tham khảo và câu hỏi ôn tập
+## 16. References and Review Questions
 
-### Tài liệu chính thức
+### Official Documentation
 
-1. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): listener containers, acknowledgment, transacted sessions và `@JmsListener`.
-2. [Spring Framework — AbstractMessageListenerContainer API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/listener/AbstractMessageListenerContainer.html): `setErrorHandler`, transaction/ack và xử lý ngoại lệ.
-3. [Spring Framework — DefaultMessageListenerContainer API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/listener/DefaultMessageListenerContainer.html): lifecycle, concurrency, recovery và behavior acknowledgment.
-4. [Spring Framework — JmsListenerErrorHandler API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/listener/adapter/JmsListenerErrorHandler.html): lỗi từ annotated method và xử lý bằng method handler.
-5. [Apache ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): client policy, Poison ACK và DLQ.
-6. [Apache ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery delay, max attempts và dead-letter address.
-7. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): Session, transaction và acknowledgment semantics.
+1. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): listener containers, acknowledgment, transacted sessions, and `@JmsListener`.
+2. [Spring Framework — AbstractMessageListenerContainer API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/listener/AbstractMessageListenerContainer.html): `setErrorHandler`, transactions/acks, and exception handling.
+3. [Spring Framework — DefaultMessageListenerContainer API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/listener/DefaultMessageListenerContainer.html): lifecycle, concurrency, recovery, and acknowledgment behavior.
+4. [Spring Framework — JmsListenerErrorHandler API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/listener/adapter/JmsListenerErrorHandler.html): errors from annotated methods and method-handler processing.
+5. [Apache ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): client policy, Poison ACK, and DLQ.
+6. [Apache ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery delay, max attempts, and dead-letter addresses.
+7. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): Session, transaction, and acknowledgment semantics.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Vì sao `ErrorHandler` có thể log được exception nhưng broker vẫn không giao lại message?
-2. Khi method handler bắt exception và `return null`, transacted Session có thể làm gì?
-3. Cấu hình `sessionTransacted=true` giúp gì khi business code ném `RuntimeException`?
-4. Nếu database đã commit nhưng JMS chưa commit trước khi crash, vì sao phải có unique `eventId`?
-5. Một message JSON sai schema bị retry tới DLQ nhưng `@JmsListener` không được gọi lần nào: lỗi có thể nằm ở đâu?
-6. Vì sao transport reconnect error có thể không được nhận qua `JmsListenerErrorHandler`?
+1. Why might `ErrorHandler` log an exception while the broker still does not redeliver the message?
+2. When a method handler catches an exception and does `return null`, what can a transacted Session do?
+3. How does `sessionTransacted=true` help when business code throws `RuntimeException`?
+4. If the database commits yet JMS has not committed before a crash, why is a unique `eventId` mandatory?
+5. A schema-invalid JSON message retries into the DLQ without `@JmsListener` ever being called: where can the failure be occurring?
+6. Why might a transport reconnect error not be delivered to `JmsListenerErrorHandler`?
 
-> **Ghi nhớ:** **Exception phải thoát qua listener adapter để container biết xử lý đã thất bại; Session/transaction mode quyết định ack hay rollback; provider/broker policy mới quyết định redelivery, delay và DLQ.** `ErrorHandler` của container chủ yếu để quan sát, trong khi `JmsListenerErrorHandler` có thể **nuốt hoặc truyền tiếp** lỗi của annotated method. Với nghiệp vụ cần độ tin cậy, dùng transacted listener, retry hữu hạn, DLQ và idempotent DB processing — không lấy một dòng log exception làm bằng chứng message sẽ được xử lý lại.
+> **Takeaway:** **Exceptions must escape through the listener adapter so the container knows processing failed; Session/transaction mode decides ack vs. rollback; provider/broker policy decides redelivery, delay, and DLQ.** Container `ErrorHandler` is primarily for observation, whereas `JmsListenerErrorHandler` can **swallow or propagate** annotated-method errors. For reliable business workflows, use transacted listeners, bounded retries, DLQs, and idempotent DB processing—never treat a single exception log line as proof a message will be retried.

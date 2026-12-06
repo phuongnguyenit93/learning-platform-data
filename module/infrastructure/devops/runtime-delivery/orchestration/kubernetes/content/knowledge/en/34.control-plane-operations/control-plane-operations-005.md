@@ -1,63 +1,63 @@
-# Bảo vệ endpoint API, kết nối etcd và tài khoản quản trị
+# Protecting the API Endpoint, etcd Connections, and Administrative Accounts
 
-## 1. Vì sao phải bảo vệ đồng thời ba lớp?
+## 1. Why protect all three layers simultaneously?
 
-Control plane của Kubernetes điều phối **trạng thái mong muốn** của cluster. Nếu endpoint API server bị truy cập trái phép, kênh API server–etcd bị gián đoạn hoặc tài khoản quản trị bị lạm dụng, hậu quả không chỉ là mất khả năng chạy lệnh `kubectl`: một bên có quyền cao có thể sửa workload, đọc Secret, thay chính sách mạng, tạo tài khoản mới hoặc làm mất tính nhất quán của dữ liệu điều phối.
+The Kubernetes control plane coordinates the cluster's **desired state**. If the API server endpoint is accessed without authorization, the API server–etcd channel is disrupted, or an administrative account is abused, the consequence goes far beyond losing `kubectl`: a highly privileged party could modify workloads, read Secrets, alter network policies, create new accounts, or corrupt orchestration state consistency.
 
-Ba lớp liên quan trực tiếp:
+Three directly interconnected layers:
 
-1. **Endpoint API server** là cửa vào cho người vận hành, controller, kubelet và các thành phần tích hợp. Cần kiểm soát đường mạng, TLS, authentication, authorization và audit.
-2. **etcd** lưu trạng thái cluster phía sau API server. Cần bảo vệ TLS hai chiều, mạng nội bộ, tính sẵn sàng quorum, đĩa, chứng chỉ và bản sao lưu.
-3. **Tài khoản quản trị** là nguồn quyền thao tác. Cần danh tính riêng, phân quyền tối thiểu, xác thực mạnh, vòng đời credential, theo dõi truy cập và phương án khẩn cấp.
+1. **The API server endpoint** is the entry point for operators, controllers, kubelets, and integrations. Network paths, TLS, authentication, authorization, and audit must be controlled.
+2. **etcd** stores cluster state behind the API server. Mutual TLS, internal networking, quorum availability, disks, certificates, and backups must be protected.
+3. **Administrative accounts** are the source of operational privileges. Dedicated identities, least-privilege permissions, strong authentication, credential lifecycles, access monitoring, and emergency procedures are required.
 
-**Mục tiêu bài học:** kiểm tra đường đi của yêu cầu quản trị, xác định điểm cần bảo vệ, thực hành các lệnh chẩn đoán an toàn và lập quy trình xử lý khi API server, etcd hoặc credential quản trị có vấn đề.
+**Lesson objectives:** trace the administrative request path, identify points needing protection, practice safe diagnostic commands, and establish handling procedures when the API server, etcd, or administrative credentials encounter issues.
 
-**Bối cảnh minh họa:** Kubernetes với API server HTTPS và có thể dùng kubeadm/static Pod để quản lý control plane. Các cluster do nhà cung cấp quản lý (managed Kubernetes) có thể ẩn etcd, cấu hình API server và quyền truy cập máy control plane; khi đó thao tác qua control plane provider, IAM, audit và giao diện vận hành chính thức thay vì sửa tệp trên máy.
+**Illustrative context:** Kubernetes with an HTTPS API server, possibly using kubeadm/static Pods to manage the control plane. Managed Kubernetes clusters provided by cloud vendors may hide etcd, API server configurations, and control plane host access; in those environments, operate through the provider's control plane, IAM, audit, and official operational interfaces rather than editing files on hosts.
 
-## 2. Kiến trúc đường truy cập và ranh giới tin cậy
+## 2. Access path architecture and trust boundaries
 
 ~~~mermaid
 flowchart LR
-    U["Quản trị viên / CI-CD"] -->|"TLS, authentication"| LB["DNS / VIP / Load Balancer"]
-    N["Kubelet / controller / scheduler"] -->|"TLS, danh tính riêng"| LB
-    LB -->|"HTTPS API, thường 6443"| API["kube-apiserver"]
-    API -->|"Authorization, Admission, Audit"| R["Thao tác lên trạng thái cluster"]
-    API -->|"mTLS client, thường 2379"| ETCD["etcd cluster"]
-    ETCD <-->|"mTLS peer, thường 2380"| PEERS["Các thành viên etcd"]
+    U["Administrators / CI-CD"] -->|"TLS, authentication"| LB["DNS / VIP / Load Balancer"]
+    N["Kubelet / controller / scheduler"] -->|"TLS, distinct identity"| LB
+    LB -->|"HTTPS API, typically 6443"| API["kube-apiserver"]
+    API -->|"Authorization, Admission, Audit"| R["Operations on cluster state"]
+    API -->|"mTLS client, typically 2379"| ETCD["etcd cluster"]
+    ETCD <-->|"mTLS peer, typically 2380"| PEERS["etcd members"]
 ~~~
 
-Trong thực tế, controller-manager/scheduler có thể kết nối qua địa chỉ API nội bộ thay vì đi đúng tuyến VIP như client bên ngoài. Sơ đồ mô tả các vai trò logic, không khẳng định mọi kết nối đều đi qua một load balancer.
+In practice, controller-manager/scheduler may connect via an internal API address rather than traversing the exact same VIP path as external clients. The diagram depicts logical roles and does not imply every connection passes through one load balancer.
 
-| Kết nối | Cổng thường gặp | Cần bảo vệ điều gì? |
+| Connection | Common port | What needs protection? |
 | --- | --- | --- |
-| Client/kubelet/controller → kube-apiserver | TCP **6443** (phổ biến, có thể tùy chỉnh) | Reachability có kiểm soát, chứng chỉ server, authentication, authorization, rate/flow control, audit. |
-| kube-apiserver → etcd client API | TCP **2379** (phổ biến) | mTLS, chỉ cho phép thành phần cần thiết, tên/địa chỉ endpoint hợp lệ, quorum và latency. |
-| etcd member ↔ etcd member | TCP **2380** (phổ biến) | mTLS peer, membership đúng, kết nối ổn định, mạng đáng tin cậy. |
-| API server → kubelet | TCP **10250** (phổ biến) | Mạng và xác thực/ủy quyền của kubelet; liên quan `kubectl logs`/`exec` tùy đường đi cụ thể. |
+| Client/kubelet/controller → kube-apiserver | TCP **6443** (common, customizable) | Controlled reachability, server certificate, authentication, authorization, rate/flow control, audit. |
+| kube-apiserver → etcd client API | TCP **2379** (common) | mTLS, restricted to required components, valid endpoint names/addresses, quorum, and latency. |
+| etcd member ↔ etcd member | TCP **2380** (common) | Peer mTLS, accurate membership, stable connectivity, reliable network. |
+| API server → kubelet | TCP **10250** (common) | Network and kubelet authentication/authorization; relates to `kubectl logs`/`exec` depending on path. |
 
-Cổng trong bảng là **thông lệ, không phải mặc định bất biến**. Hãy đối chiếu cấu hình khởi chạy thực tế, tài liệu distribution và firewall của môi trường.
+Ports in this table are **conventions, not immutable defaults**. Always verify actual startup configurations, distribution documentation, and environment firewall rules.
 
-**Nguyên tắc ranh giới tin cậy:** người dùng và automation chỉ nên chạm đến API endpoint theo nhu cầu. Kết nối trực tiếp tới etcd phải giới hạn cho thành phần quản trị etcd và API server được cho phép. **Không mở cổng etcd 2379/2380 ra Internet** hoặc cho toàn bộ mạng người dùng chỉ để tiện chẩn đoán.
+**Trust boundary principle:** users and automation should only touch the API endpoint as needed. Direct access to etcd must be restricted to authorized etcd management components and API servers. **Never expose etcd ports 2379/2380 to the Internet** or to general user networks just for convenient diagnostics.
 
-## 3. Bảo vệ endpoint Kubernetes API server
+## 3. Protecting the Kubernetes API server endpoint
 
-### 3.1. Giới hạn bề mặt mạng và bảo đảm khả dụng
+### 3.1. Limiting network exposure and ensuring availability
 
-Một API endpoint có thể là địa chỉ riêng trong VPC, endpoint công khai có danh sách CIDR được phép truy cập, hoặc endpoint đi qua cơ chế truy cập riêng như VPN/bastion. Lựa chọn phụ thuộc node, runner CI/CD, hệ thống giám sát và vị trí người vận hành.
+An API endpoint may be a private address inside a VPC, a public endpoint with an allowed CIDR list, or an endpoint reached via private access mechanisms like a VPN/bastion. The choice depends on nodes, CI/CD runners, monitoring systems, and operator locations.
 
-Những kiểm soát cần xem xét:
+Controls to consider:
 
-- **Chỉ cho phép nguồn truy cập hợp lệ:** bảo vệ bằng firewall/security group/ACL/endpoint access policy. Liệt kê đầy đủ đường truy cập của kubelet, control-plane components, operator, CI/CD và integration trước khi siết mạng.
-- **Bảo toàn TLS end-to-end:** endpoint server có chứng chỉ hợp lệ, CA đáng tin cậy và SAN khớp với DNS/VIP mà client dùng. Không bật `insecure-skip-tls-verify` để “chữa nhanh” lỗi chứng chỉ.
-- **HA endpoint đúng cách:** nhiều API server sau VIP/load balancer, health check phù hợp, DNS và certificate SAN nhất quán; kiểm tra dự phòng của đường mạng/LB.
-- **Bảo vệ khỏi quá tải:** quan sát lỗi `429 Too Many Requests`, API Priority and Fairness, request latency và số kết nối. Không coi “mở thêm API server” là đủ nếu etcd hoặc hạ tầng nền đang nghẽn.
-- **Cô lập môi trường:** tách endpoint và credential của production khỏi môi trường thực hành; đánh dấu rõ context trước khi thao tác.
+- **Allow only legitimate sources:** protect with firewalls/security groups/ACLs/endpoint access policies. Inventory all access paths for kubelets, control-plane components, operators, CI/CD, and integrations before tightening network rules.
+- **Maintain end-to-end TLS:** the server endpoint has a valid certificate, trusted CA, and SANs matching the DNS/VIP clients call. Never enable `insecure-skip-tls-verify` as a "quick fix" for certificate errors.
+- **Implement endpoint HA properly:** multiple API servers behind a VIP/load balancer, appropriate health checks, consistent DNS and certificate SANs; verify network/LB redundancy.
+- **Protect against overload:** watch for `429 Too Many Requests`, API Priority and Fairness, request latency, and connection counts. Do not assume "adding more API servers" is sufficient if etcd or underlying infrastructure is bottlenecked.
+- **Isolate environments:** separate production endpoints and credentials from practice environments; clearly check context before acting.
 
-Đối với Pod `hostNetwork` của kube-apiserver hoặc static Pod trên control-plane node, **NetworkPolicy dành cho Pod thông thường có thể không áp dụng theo cách mong muốn**. Thường cần dùng firewall/ACL ở lớp mạng node hoặc chính sách endpoint của provider; kiểm chứng trên mạng thật.
+For `hostNetwork` Pods of kube-apiserver or static Pods on control-plane nodes, **ordinary Pod NetworkPolicies may not apply as intended**. Node-level network firewalls/ACLs or provider endpoint policies are usually required; verify on the real network.
 
-### 3.2. Kiểm tra context, TLS và tình trạng endpoint
+### 3.2. Checking context, TLS, and endpoint health
 
-Từ máy quản trị có kubeconfig và quyền hợp lệ:
+From an administrative workstation with valid kubeconfig and permissions:
 
 ~~~bash
 kubectl config current-context
@@ -68,48 +68,48 @@ kubectl get --raw='/readyz?verbose'
 kubectl get nodes -o wide
 ~~~
 
-- `/livez` cho tín hiệu liveness của API server; **không thay thế** readiness hoặc kiểm tra thao tác API thực.
-- `/readyz?verbose` giúp thấy các kiểm tra readiness; có thể chỉ ra vấn đề giao tiếp với etcd hoặc bước khởi tạo. Quyền truy cập health endpoint tùy cấu hình cluster.
-- `kubectl config view --minify` giúp xác định endpoint và context đang dùng; **không dùng `--raw` khi cần chia sẻ kết quả** vì có thể tiết lộ credential.
-- Nếu kubeconfig trỏ nhầm cluster hoặc context, dừng tại đây để tránh thao tác lên môi trường không chủ đích.
+- `/livez` signals API server liveness; **it does not replace** readiness or testing real API operations.
+- `/readyz?verbose` surfaces readiness checks; it can reveal etcd communication or initialization issues. Health endpoint permissions depend on cluster configuration.
+- `kubectl config view --minify` identifies the active endpoint and context; **do not include `--raw` when sharing output** since it may expose credentials.
+- If kubeconfig points to the wrong cluster or context, stop immediately to avoid acting on an unintended environment.
 
-Có thể quan sát chứng chỉ server từ một máy có kết nối được đến endpoint:
+You can observe the server certificate from a machine able to reach the endpoint:
 
 ~~~bash
 openssl s_client -connect api.example.internal:6443 -servername api.example.internal -showcerts </dev/null
 ~~~
 
-Lệnh trên hiển thị chuỗi certificate và thông tin TLS để chẩn đoán, **không tự bảo đảm việc xác minh CA và tên endpoint thành công**. Dùng `kubectl` với CA đáng tin cậy hoặc công cụ TLS có cấu hình xác minh thích hợp để kết luận kết nối bảo mật hợp lệ. Thay `api.example.internal` bằng endpoint thật; không công khai khóa riêng hay token từ kubeconfig.
+This command prints the certificate chain and TLS details for diagnostics; **it does not by itself guarantee CA validation and endpoint hostname verification succeed**. Use `kubectl` with a trusted CA or a TLS tool configured with proper verification to confirm a valid secure connection. Replace `api.example.internal` with the real endpoint; never expose private keys or tokens from kubeconfig.
 
-### 3.3. Các bước kiểm soát tại API server
+### 3.3. Control stages at the API server
 
-Một request đi qua **authentication → authorization → admission** trước khi thay đổi tài nguyên được lưu vào etcd:
+A request passes through **authentication → authorization → admission** before resource changes are persisted to etcd:
 
-| Lớp | Vai trò | Điểm kiểm tra |
+| Layer | Role | Inspection points |
 | --- | --- | --- |
-| Authentication | Xác định danh tính client: X.509, token ServiceAccount, OIDC hoặc cơ chế khác. | Issuer/CA, nhóm người dùng, thời hạn token/cert, revocation/lifecycle, hệ IdP. |
-| Authorization | Quyết định danh tính có quyền thực hiện verb trên resource hay không. | RBAC, Node authorization, quyền giả danh `impersonate`, binding quá rộng. |
-| Admission | Validate/mutate đối tượng trước khi ghi trạng thái. | Admission controller/webhook, chính sách Pod, timeout/failure policy. |
-| Audit | Ghi nhận request, ai thao tác, ở đâu, kết quả và thời gian. | Audit policy, lưu trữ, quyền đọc, retention và cảnh báo. |
+| Authentication | Identifies the caller: X.509, ServiceAccount token, OIDC, or other methods. | Issuer/CA, user groups, token/cert expiration, revocation/lifecycle, IdP system. |
+| Authorization | Decides whether the identity may perform the verb on the resource. | RBAC, Node authorization, `impersonate` privileges, overly broad bindings. |
+| Admission | Validates/mutates objects before persisting state. | Admission controllers/webhooks, Pod policies, timeout/failure policies. |
+| Audit | Records requests, actor, source, outcome, and timestamp. | Audit policy, storage, read permissions, retention, and alerting. |
 
-Trên cluster dùng kubeadm, kube-apiserver thường chạy như static Pod với manifest tại `/etc/kubernetes/manifests/kube-apiserver.yaml`. Tham số phổ biến có thể gồm `--client-ca-file`, `--authorization-mode`, `--enable-admission-plugins`, `--etcd-servers`, `--etcd-cafile`, `--etcd-certfile` và `--etcd-keyfile`. **Chỉ quan sát và xác minh trong bước chẩn đoán**: sửa manifest static Pod sẽ khiến kubelet tái tạo Pod và có thể làm gián đoạn API server. Đường dẫn/flags ở managed cluster có thể không truy cập được.
+On kubeadm clusters, kube-apiserver typically runs as a static Pod with its manifest at `/etc/kubernetes/manifests/kube-apiserver.yaml`. Common flags may include `--client-ca-file`, `--authorization-mode`, `--enable-admission-plugins`, `--etcd-servers`, `--etcd-cafile`, `--etcd-certfile`, and `--etcd-keyfile`. **Observe and verify only during diagnostics**: editing a static Pod manifest causes kubelet to recreate the Pod and can disrupt the API server. Paths/flags may be inaccessible in managed clusters.
 
-## 4. Bảo vệ đường API server–etcd
+## 4. Protecting the API server–etcd path
 
-etcd là kho key-value nhất quán lưu dữ liệu điều phối Kubernetes. Trong mô hình **stacked etcd**, thành viên etcd chạy cùng các máy control plane; trong mô hình **external etcd**, các thành viên chạy trên máy riêng. Ở cả hai mô hình, API server kết nối đến **etcd client endpoint** bằng TLS, thường có **client certificate** để xác thực hai chiều.
+etcd is the consistent key-value store persisting Kubernetes orchestration data. In **stacked etcd**, etcd members share machines with the control plane; in **external etcd**, members run on dedicated hosts. In both topologies, the API server connects to **etcd client endpoints** over TLS, usually with **client certificates** for mutual authentication.
 
-### 4.1. Certificate và vai trò kết nối
+### 4.1. Certificates and connection roles
 
-| Chứng chỉ | Bên sử dụng | Bên xác minh |
+| Certificate | Used by | Verified by |
 | --- | --- | --- |
-| **etcd server certificate** | etcd phục vụ kết nối HTTPS client. | API server/etcdctl cần tin cậy CA, kiểm tra tên/SAN phù hợp. |
-| **API server etcd client certificate** | kube-apiserver khi kết nối etcd. | etcd xác minh danh tính client nếu bật client certificate authentication. |
-| **etcd peer certificate** | Thành viên etcd nói chuyện với peer qua mạng peer. | Thành viên etcd còn lại xác minh mTLS và CA peer. |
-| **CA certificate/private CA key** | Hệ thống ký/xác minh certificate. | CA key phải được bảo vệ riêng, không sao chép vào công cụ chẩn đoán hoặc ticket. |
+| **etcd server certificate** | etcd serving HTTPS client connections. | API server/etcdctl must trust CA and verify matching names/SANs. |
+| **API server etcd client certificate** | kube-apiserver when connecting to etcd. | etcd verifies client identity when client certificate auth is enabled. |
+| **etcd peer certificate** | etcd members talking to peers over the peer network. | Other etcd members verify mTLS and the peer CA. |
+| **CA certificate/private CA key** | System signing/verifying certificates. | CA key must be protected separately; never copy into diagnostic tools or tickets. |
 
-Nếu log báo `x509: certificate has expired`, cần xác định đang lỗi ở **đường API server → etcd**, **etcd peer → peer** hay **client → API server**; không gia hạn ngẫu nhiên tất cả chứng chỉ. Sai SAN khi đổi IP/DNS của endpoint cũng có thể gây lỗi dù certificate chưa hết hạn.
+If logs report `x509: certificate has expired`, determine whether the failure is on **API server → etcd**, **etcd peer → peer**, or **client → API server**; do not randomly renew all certificates. Wrong SANs after IP/DNS changes can also break connections even when certificates are unexpired.
 
-Trong kubeadm, ví dụ đường dẫn thường gặp là `/etc/kubernetes/pki/etcd/` và `/etc/kubernetes/pki/apiserver-etcd-client.crt`; managed cluster có mô hình khác. Chỉ xem metadata công khai của chứng chỉ; không in nội dung private key:
+In kubeadm, common example paths are `/etc/kubernetes/pki/etcd/` and `/etc/kubernetes/pki/apiserver-etcd-client.crt`; managed clusters follow different models. Inspect only public certificate metadata; never print private key contents:
 
 ~~~bash
 sudo openssl x509 -in /etc/kubernetes/pki/apiserver-etcd-client.crt -noout -subject -issuer -dates
@@ -118,29 +118,29 @@ sudo openssl x509 -in /etc/kubernetes/pki/etcd/peer.crt -noout -subject -issuer 
 timedatectl status
 ~~~
 
-Đồng hồ hệ thống lệch có thể khiến certificate bị coi là chưa có hiệu lực hoặc hết hạn. Quản lý xoay vòng certificate của etcd/API server phải tuân theo công cụ và chính sách của bản phân phối; thay đổi CA có thể yêu cầu kế hoạch tin cậy kép và phối hợp nhiều thành phần.
+Clock skew can cause certificates to be treated as not yet valid or expired. Rotation of etcd/API server certificates must follow distribution tooling and policy; changing a CA may require dual-trust planning and multi-component coordination.
 
-### 4.2. Quorum và điều kiện sẵn sàng
+### 4.2. Quorum and availability conditions
 
-etcd dùng **Raft quorum**: phần lớn voting members phải liên lạc được để xử lý ghi với tính nhất quán mong muốn. Với **3 voting members**, cần ít nhất **2**; với **5**, cần ít nhất **3**. Thêm nhiều thành viên không hợp lý hoặc đặt toàn bộ thành viên chung một failure domain có thể làm giảm khả dụng.
+etcd uses **Raft quorum**: a majority of voting members must be reachable to process writes with desired consistency. With **3 voting members**, at least **2** are needed; with **5**, at least **3**. Adding members unreasonably or placing all members in a single failure domain can reduce availability.
 
-Một API server có thể vẫn lắng nghe TCP 6443 nhưng trả lỗi khi etcd mất quorum, latency tăng, hoặc kết nối TLS lỗi. Cần đọc readiness cùng metric/log của etcd; một lần TCP connect thành công không đủ chứng minh control plane khỏe.
+An API server can keep listening on TCP 6443 yet return errors when etcd loses quorum, latency spikes, or TLS connections fail. Read readiness alongside etcd metrics/logs; a successful TCP connect is not enough to prove the control plane is healthy.
 
-Các chỉ báo đáng quan sát:
+Key indicators to observe:
 
-- Thành viên có leader/quorum, endpoint health, raft term và thành viên đang online.
-- Độ trễ disk fsync/WAL, đĩa còn trống, inode, network latency/packet loss giữa peers.
-- Lỗi `context deadline exceeded`, `etcdserver: request timed out`, `leader changed`, `database space exceeded`, TLS handshake.
-- Tốc độ request tới API server, độ trễ storage và tỷ lệ lỗi cập nhật tài nguyên.
+- Whether members have a leader/quorum, endpoint health, Raft term, and online members.
+- Disk fsync/WAL latency, free disk space, inodes, inter-peer network latency/packet loss.
+- Errors like `context deadline exceeded`, `etcdserver: request timed out`, `leader changed`, `database space exceeded`, TLS handshake failures.
+- API server request rate, storage latency, and resource update error rate.
 
-**Không tự ý xóa member, thay `--initial-cluster`, xóa thư mục dữ liệu hay chạy phục hồi từ snapshot trên cluster đang hoạt động** chỉ vì một endpoint health báo lỗi. Việc thay membership hoặc restore có thể gây mất quorum, mất dữ liệu hay tạo cụm bất nhất.
+**Never arbitrarily remove members, change `--initial-cluster`, delete data directories, or restore from snapshots on a live cluster** merely because an endpoint health check fails. Altering membership or restoring can cause quorum loss, data loss, or split/inconsistent clusters.
 
-### 4.3. Kiểm tra etcd bằng các lệnh có kiểm soát
+### 4.3. Controlled etcd inspection commands
 
-Trong môi trường **kubeadm stacked etcd**, khi có quyền quản trị trên máy control plane, `etcdctl` có thể dùng các tệp chứng chỉ đã cấp:
+In a **kubeadm stacked etcd** environment, with administrative access on a control plane machine, `etcdctl` can use the provisioned certificates:
 
 ~~~bash
-# Ví dụ trên chính node chạy stacked etcd kubeadm
+# Example on a node running kubeadm stacked etcd
 sudo etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/healthcheck-client.crt --key=/etc/kubernetes/pki/etcd/healthcheck-client.key endpoint health
 
 sudo etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/healthcheck-client.crt --key=/etc/kubernetes/pki/etcd/healthcheck-client.key endpoint status --write-out=table
@@ -148,9 +148,9 @@ sudo etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etc
 sudo etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/healthcheck-client.crt --key=/etc/kubernetes/pki/etcd/healthcheck-client.key member list --write-out=table
 ~~~
 
-Các lệnh trên là **ví dụ**, chỉ hợp lệ nếu endpoint, chương trình `etcdctl`, phiên bản và chứng chỉ được cấu hình đúng. Không phải mọi node đều có `etcdctl`; `127.0.0.1` chỉ kiểm tra instance cục bộ, **không xác minh được mọi member**. Với external etcd, phải dùng endpoint, CA và danh tính client được phép tương ứng. Tránh đưa private key vào đầu ra log/chia sẻ terminal.
+These commands are **examples**, valid only if endpoints, the `etcdctl` binary, version, and certificates are properly configured. Not every node has `etcdctl`; `127.0.0.1` checks only the local instance and **does not verify all members**. With external etcd, use the corresponding authorized endpoints, CA, and client identity. Avoid exposing private keys in terminal logs/shared output.
 
-Khi API server vẫn đáp ứng:
+While the API server still responds:
 
 ~~~bash
 kubectl get --raw='/readyz?verbose'
@@ -158,38 +158,38 @@ kubectl -n kube-system get pods -o wide
 kubectl -n kube-system get events --sort-by=.lastTimestamp
 ~~~
 
-Với kubeadm, etcd có thể chạy dạng static Pod và xuất hiện dưới dạng mirror Pod trong namespace `kube-system`. Nếu API server đã mất kết nối hoàn toàn, cần chẩn đoán ở node control plane bằng system logs, `crictl` và công cụ etcd được hỗ trợ; `kubectl` sẽ không cung cấp dữ liệu mới.
+With kubeadm, etcd may run as a static Pod and appear as a mirror Pod in `kube-system`. If the API server is completely unreachable, diagnose on control plane nodes via system logs, `crictl`, and supported etcd tools; `kubectl` will not provide fresh data.
 
-### 4.4. Bảo vệ dữ liệu và backup etcd
+### 4.4. Protecting etcd data and backups
 
-etcd chứa trạng thái cluster, có thể gồm **Secret**, credential và thông tin nhạy cảm khác. TLS bảo vệ dữ liệu **trên đường truyền**; **encryption at rest** của Kubernetes là cơ chế bổ sung được cấu hình ở API server cho các tài nguyên được chọn. Nó không thay thế bảo vệ quyền đọc file data/snapshot, disk encryption, IAM hoặc backup.
+etcd holds cluster state, which can include **Secrets**, credentials, and other sensitive data. TLS protects data **in transit**; Kubernetes **encryption at rest** is an additional mechanism configured at the API server for selected resources. It does not replace read-permission controls on data/snapshot files, disk encryption, IAM, or backups.
 
-Bản snapshot etcd phải được xem là dữ liệu nhạy cảm:
+etcd snapshots must be treated as sensitive data:
 
-- Sao lưu định kỳ qua quy trình chính thức, dùng client certificate hợp lệ và lưu vào nơi được mã hóa, phân quyền chặt.
-- Quản lý vòng đời, địa điểm lưu, key management và kiểm tra khả năng **restore trên môi trường cô lập**.
-- Đồng bộ kế hoạch backup/restore với tài nguyên bên ngoài etcd (PV, storage, hệ dịch vụ cloud, external secrets). Snapshot etcd **không** tự sao lưu dữ liệu volume của ứng dụng.
-- Khi disaster recovery, theo runbook dành cho đúng phiên bản/topology; phân biệt **snapshot được chụp** với **quy trình restore** và nhất quán của các thành viên.
+- Back up periodically via formal procedures using valid client certificates, storing backups in an encrypted, tightly access-controlled location.
+- Manage lifecycle, storage location, key management, and test **restores in an isolated environment**.
+- Coordinate backup/restore plans with resources outside etcd (PVs, storage, cloud services, external secrets). An etcd snapshot **does not** back up application volume data automatically.
+- During disaster recovery, follow the runbook for the exact version/topology; distinguish **taking a snapshot** from **the restore procedure** and member consistency.
 
-Lệnh `etcdctl snapshot save` là thao tác ghi một file chứa dữ liệu cluster, chỉ dùng theo quy trình backup được phê duyệt và tại vị trí lưu an toàn. Không đưa snapshot, certificate private key hoặc trích xuất nội dung key-value lên nơi chia sẻ công khai.
+`etcdctl snapshot save` writes a file containing cluster data; run it only per approved backup procedures into a secure location. Never upload snapshots, certificate private keys, or key-value dumps to public shares.
 
-## 5. Quản trị danh tính: mỗi chủ thể một phạm vi quyền
+## 5. Identity governance: one scope of permissions per subject
 
-**Authentication** trả lời “ai đang gọi?”. **Authorization** trả lời “chủ thể đó được làm gì?”. Hai bước độc lập: một certificate hợp lệ không có nghĩa được phép làm quản trị viên cluster.
+**Authentication** answers "who is calling?". **Authorization** answers "what is that subject allowed to do?". The two steps are independent: a valid certificate does not imply cluster-administrator privileges.
 
-| Loại danh tính | Cách cấp phổ biến | Quy tắc vận hành |
+| Identity type | Common issuance | Operational rules |
 | --- | --- | --- |
-| **Người vận hành** | OIDC/IdP hoặc certificate client theo chính sách. | Danh tính cá nhân, MFA qua IdP khi hỗ trợ, nhóm RBAC tương ứng vai trò. |
-| **CI/CD pipeline** | Credential thời hạn ngắn, identity federation hoặc ServiceAccount được giới hạn. | Tách theo namespace/môi trường; quyền triển khai đúng resource cần thiết. |
-| **Workload/Controller** | ServiceAccount với projected token được quản lý. | Tách ServiceAccount theo workload; hạn chế verb/resource; không mount token khi không cần gọi API. |
-| **Kubelet** | Chứng chỉ danh tính node và Node authorizer/NodeRestriction khi cấu hình. | Không dùng certificate của kubelet làm credential người quản trị. |
-| **Tài khoản khẩn cấp (break-glass)** | Credential đặc quyền kiểm soát ngoài luồng theo runbook. | Cất giữ an toàn, dùng có lý do/ghi nhận, xoay vòng và rà soát sau mỗi lần sử dụng. |
+| **Human operators** | OIDC/IdP or policy-controlled client certificates. | Individual identities, MFA via IdP when supported, RBAC groups aligned with roles. |
+| **CI/CD pipelines** | Short-lived credentials, identity federation, or scoped ServiceAccounts. | Separate by namespace/environment; grant permissions only on required resources. |
+| **Workloads/Controllers** | ServiceAccounts with managed projected tokens. | Separate ServiceAccounts per workload; restrict verbs/resources; do not mount tokens when API access is unnecessary. |
+| **Kubelet** | Node-identity certificates with Node authorizer/NodeRestriction when configured. | Never use kubelet certificates as human administrator credentials. |
+| **Emergency accounts (break-glass)** | Out-of-band privileged credentials controlled by runbook. | Store securely, use with justification/logging, rotate and audit after every use. |
 
-**Không dùng chung kubeconfig `cluster-admin`** cho cả nhóm hoặc nhúng vào pipeline/Pod. Kubeconfig là tệp cấu hình, có thể mang client key, token hoặc lệnh plugin xác thực; phải bảo vệ như credential. Không in `kubectl config view --raw` trong log build hoặc gửi tệp kubeconfig qua chat không bảo mật.
+**Never share a `cluster-admin` kubeconfig** across a team or embed it in pipelines/Pods. Kubeconfig is a configuration file that can carry client keys, tokens, or auth plugin commands; protect it like a credential. Never print `kubectl config view --raw` in build logs or send kubeconfig files over insecure chat.
 
-### 5.1. Kiểm tra quyền đang có
+### 5.1. Auditing existing permissions
 
-Từ đúng context, kiểm tra danh tính và quyền trước khi thao tác:
+From the right context, verify identity and permissions before acting:
 
 ~~~bash
 kubectl config current-context
@@ -202,13 +202,13 @@ kubectl get rolebindings -n team-a
 kubectl get clusterrolebindings
 ~~~
 
-Lệnh `kubectl auth whoami` phụ thuộc phiên bản máy khách/cluster hỗ trợ SelfSubjectReview. `kubectl auth can-i --list` cung cấp bức tranh RBAC theo ngữ cảnh và có giới hạn với các quy tắc phức tạp; thử quyền trên **resource + verb + namespace cụ thể** là bằng chứng tốt hơn cho mục đích chẩn đoán. Việc xem RoleBinding/ClusterRoleBinding đòi hỏi quyền đọc tương ứng.
+`kubectl auth whoami` depends on client/cluster support for SelfSubjectReview. `kubectl auth can-i --list` gives a contextual RBAC overview and has limitations with complex rules; testing a specific **resource + verb + namespace** provides stronger diagnostic evidence. Viewing RoleBindings/ClusterRoleBindings requires corresponding read permissions.
 
-Nếu kiểm tra bằng **impersonation** (`--as`, `--as-group`), cần có quyền `impersonate`; quyền này rất nhạy cảm vì có thể dùng để giả danh chủ thể mạnh hơn. Không cấp quyền impersonation rộng chỉ để tiện kiểm thử.
+Testing with **impersonation** (`--as`, `--as-group`) requires the `impersonate` permission, which is highly sensitive because it lets a caller act as a more privileged subject. Do not grant broad impersonation rights merely for convenient testing.
 
-### 5.2. Ví dụ RBAC namespace-scoped
+### 5.2. Namespace-scoped RBAC example
 
-Nhóm vận hành ứng dụng `platform-operators` chỉ cần đọc Deployment trong namespace `team-a`. Đây là ví dụ **Role và RoleBinding**, giả định namespace `team-a` đã tồn tại và provider xác thực đưa group `platform-operators` vào danh tính người dùng.
+Application operations group `platform-operators` only needs to read Deployments in namespace `team-a`. Below is a **Role and RoleBinding** example, assuming namespace `team-a` exists and the auth provider maps users into group `platform-operators`.
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -236,34 +236,34 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Role này không cho quyền sửa Deployment, đọc Secret, xem Pod logs hoặc thao tác ở namespace khác. Nếu có binding khác hoặc ClusterRoleBinding đang trao quyền rộng hơn cho cùng danh tính, quyền thực tế là **hợp của mọi quyền được cấp**; Kubernetes RBAC không có quy tắc deny để triệt tiêu quyền đã nhận.
+This Role does not grant permission to edit Deployments, read Secrets, view Pod logs, or act in other namespaces. If another binding or ClusterRoleBinding grants broader privileges to the same identity, effective permissions are the **union of all granted rights**; Kubernetes RBAC has no deny rules to subtract granted permissions.
 
-Các quyền cần giám sát đặc biệt:
+Permissions requiring special scrutiny:
 
 - `cluster-admin`, wildcard verbs/resources, `bind`, `escalate`, `impersonate`.
-- `create` Pod hoặc thay Pod template, có thể cho phép thực thi workload với ServiceAccount có quyền riêng và truy cập tài nguyên node/volume nếu chính sách khác không chặn.
-- `get/list/watch` Secrets; `create` `serviceaccounts/token`; các quyền quản lý RoleBinding/ClusterRoleBinding.
-- Quyền truy cập `pods/exec`, `pods/attach`, `pods/portforward` hoặc tài nguyên truy cập gián tiếp tới dữ liệu nhạy cảm.
+- `create` Pods or editing Pod templates, which may allow running workloads with a privileged ServiceAccount and accessing node/volume resources if other policies do not block it.
+- `get/list/watch` Secrets; `create` `serviceaccounts/token`; permissions to manage RoleBindings/ClusterRoleBindings.
+- Access to `pods/exec`, `pods/attach`, `pods/portforward`, or resources providing indirect access to sensitive data.
 
-Vì RBAC là kiểm soát authorization của API server, phải kết hợp admission policy, Pod Security Admission và kiểm soát workload/network tương ứng để hạn chế đường leo thang đặc quyền.
+Because RBAC only enforces API server authorization, combine it with admission policies, Pod Security Admission, and appropriate workload/network controls to limit privilege escalation paths.
 
-### 5.3. Vòng đời credential
+### 5.3. Credential lifecycle
 
-Một quy trình trưởng thành cần có:
+A mature process includes:
 
-1. **Cấp phát:** phê duyệt phạm vi cụ thể, định danh riêng, thời hạn và môi trường.
-2. **Sử dụng:** truy cập từ thiết bị/runner tin cậy, MFA/IdP nếu áp dụng, tránh ghi token/key vào log.
-3. **Rà soát:** định kỳ đối chiếu thành viên group, RoleBinding, ClusterRoleBinding, tài khoản dịch vụ và quyền không còn dùng.
-4. **Thu hồi:** chấm dứt quyền group/binding, vô hiệu hóa credential tại IdP/issuer và thay thông tin bị lộ.
-5. **Khẩn cấp:** credential break-glass có người chịu trách nhiệm, ghi nhận mục đích, kiểm tra audit và rotate sau khi dùng.
+1. **Provisioning:** approve specific scope, individual identity, expiration, and environment.
+2. **Usage:** access from trusted devices/runners, MFA/IdP where applicable, avoiding logging tokens/keys.
+3. **Review:** periodically audit group memberships, RoleBindings, ClusterRoleBindings, service accounts, and unused permissions.
+4. **Revocation:** remove group/binding rights, disable credentials at the IdP/issuer, and replace exposed secrets.
+5. **Emergency:** break-glass credentials have an accountable owner, documented purpose, audit review, and post-use rotation.
 
-Đặc biệt, certificate client X.509 được API server tin cậy có thể khó thu hồi ngay theo cách của token/IdP; giới hạn thời hạn cấp và quy trình CA/credential rotation phải là một phần của thiết kế. **Xóa RoleBinding không tự vô hiệu hóa credential**, mà thu hồi quyền tương ứng ở tầng authorization; cần xử lý cả hai tầng khi credential bị lộ.
+In particular, X.509 client certificates trusted by the API server can be difficult to revoke immediately the way tokens/IdP sessions can; short lifetimes and CA/credential rotation procedures must be built into the design. **Deleting a RoleBinding does not invalidate the credential itself**, it only removes authorization rights; handle both layers when a credential is leaked.
 
-## 6. Audit và phát hiện hành vi bất thường
+## 6. Auditing and detecting anomalous behavior
 
-Kubernetes audit có thể ghi metadata request, danh tính, verb, tài nguyên, kết quả và thời điểm; cách ghi phụ thuộc audit policy và backend. Không nên chọn mức ghi body request/response cho mọi tài nguyên vì có thể lộ dữ liệu nhạy cảm, nhất là Secret.
+Kubernetes audit can log request metadata, identity, verb, resource, outcome, and timestamp; exact logging depends on audit policy and backend. Avoid logging request/response bodies for all resources because sensitive data—especially Secrets—can be exposed.
 
-Ví dụ **audit policy mang tính minh họa**, dùng mức `Metadata` cho mọi yêu cầu, tập trung vào quyền và hành vi mà không ghi request/response body:
+An **illustrative audit policy** using `Metadata` level for all requests, focusing on permissions and actions without logging request/response bodies:
 
 ~~~yaml
 apiVersion: audit.k8s.io/v1
@@ -272,46 +272,46 @@ rules:
   - level: Metadata
 ~~~
 
-Để bật policy còn phải cấu hình `kube-apiserver` với audit policy file, backend/log sink, dung lượng, rotation, retention và quyền truy cập phù hợp; đây là thay đổi control plane cần triển khai có kiểm soát. Mức `Metadata` vẫn có thể tạo lượng log đáng kể. Không sao chép mẫu này vào production mà không ước lượng chi phí và thiết kế retention.
+Enabling a policy also requires configuring `kube-apiserver` with the audit policy file, backend/log sink, disk sizing, rotation, retention, and access permissions; this is a control plane change that must be rolled out under change control. Even `Metadata` level can generate substantial log volume. Do not copy this snippet into production without estimating cost and designing retention.
 
-Các sự kiện cần ưu tiên cảnh báo: thao tác quyền cao ngoài khung vận hành, tạo ClusterRoleBinding tới `cluster-admin`, tạo hoặc xuất token bất thường, tạo Pod đặc quyền, thay policy bảo mật, xóa nhiều tài nguyên, loạt lỗi `401/403`, thay đổi certificate hoặc endpoint.
+High-priority events to alert on: privileged actions outside operational windows, creating ClusterRoleBindings to `cluster-admin`, unusual token creation or export, creating privileged Pods, changing security policies, bulk resource deletions, spikes in `401/403` errors, and certificate or endpoint modifications.
 
-Tùy mô hình triển khai, kết hợp **API audit**, **IdP sign-in logs**, **cloud IAM logs**, **network flow logs**, **etcd/control-plane metrics** và hệ thống tập trung. Audit chỉ hữu dụng khi log được bảo toàn khỏi quyền sửa/xóa của chủ thể bị theo dõi.
+Depending on the deployment model, correlate **API audit**, **IdP sign-in logs**, **cloud IAM logs**, **network flow logs**, **etcd/control-plane metrics**, and centralized SIEM. Auditing is only effective if logs are protected from modification or deletion by the monitored actors.
 
-## 7. Quy trình chẩn đoán khi control plane có sự cố
+## 7. Diagnostic workflow when the control plane has issues
 
-### 7.1. Sơ đồ quyết định
+### 7.1. Decision flowchart
 
 ~~~mermaid
 flowchart TD
-    A["kubectl thất bại / API bị chậm"] --> B{"Kết nối được endpoint TCP/TLS?"}
-    B -->|"Không"| C["DNS, VIP/LB, route, ACL, TLS SAN/CA, API process"]
-    B -->|"Có"| D{"Có 401/403?"}
-    D -->|"Có"| E["Authentication, token/cert, RBAC và nhóm danh tính"]
-    D -->|"Không"| F{"readyz và thao tác đọc có khỏe?"}
-    F -->|"Không"| G["API logs, etcd TLS/quorum, latency/storage"]
-    F -->|"Có"| H["Admission webhook, request throttling, resource cụ thể"]
+    A["kubectl fails / API slow"] --> B{"Can reach endpoint via TCP/TLS?"}
+    B -->|"No"| C["DNS, VIP/LB, routes, ACLs, TLS SAN/CA, API process"]
+    B -->|"Yes"| D{"Any 401/403?"}
+    D -->|"Yes"| E["Authentication, token/cert, RBAC, and identity groups"]
+    D -->|"No"| F{"Are readyz and read operations healthy?"}
+    F -->|"No"| G["API logs, etcd TLS/quorum, latency/storage"]
+    F -->|"Yes"| H["Admission webhooks, request throttling, specific resources"]
 ~~~
 
-Sơ đồ là thứ tự **thu hẹp giả thuyết**, không thay thế log. Lỗi `403` có thể đến từ nhiều tầng, và lỗi của một webhook có thể chỉ ảnh hưởng một nhóm thao tác tạo/cập nhật.
+This diagram shows an order for **narrowing hypotheses**, not a replacement for logs. `403` errors can originate from multiple layers, and a failing webhook may affect only certain create/update operations.
 
-### 7.2. Triệu chứng, bằng chứng và hướng xử lý
+### 7.2. Symptoms, evidence, and prioritized remediation
 
-| Triệu chứng | Bằng chứng cần thu thập | Hướng xử lý ưu tiên |
+| Symptom | Evidence to collect | Priority action |
 | --- | --- | --- |
-| `i/o timeout`, `connection refused` tới API | DNS, VIP/LB backend, firewall, port, trạng thái API server. | Khôi phục đường mạng/endpoint theo topology; xác định có mất HA backend không. |
-| `x509: certificate signed by unknown authority` | CA kubeconfig, certificate server, endpoint SAN, thay CA gần đây. | Khôi phục chuỗi trust hợp lệ; không tắt TLS verification. |
-| `x509: certificate has expired or is not yet valid` | Loại certificate, issuer, `notBefore/notAfter`, NTP. | Gia hạn/rotate đúng credential qua công cụ quản lý chính thức. |
-| `Unauthorized` (401) | Danh tính/token, expiration, issuer, audience, IdP. | Sửa authentication hoặc cấp credential đúng. |
-| `Forbidden` (403) | `kubectl auth can-i`, binding, nhóm, verb/resource/namespace. | Sửa quyền theo nhu cầu tối thiểu; tránh gán tạm `cluster-admin`. |
-| API sống nhưng `readyz` lỗi phần etcd | API logs, etcd endpoint health, TLS, quorum và latency. | Chẩn đoán kết nối/certificate/quorum/disk, không xóa dữ liệu etcd. |
-| API 429, latency cao | API Priority and Fairness, metrics, request nguồn nào tăng, etcd latency. | Giảm tải đúng client, điều chỉnh cấu hình dựa trên đo lường. |
-| Ghi resource thất bại nhưng đọc vẫn ổn | Admission webhook, quota, policy, timeout, etcd write. | Kiểm tra webhook và phản hồi API cụ thể. |
+| `i/o timeout`, `connection refused` to API | DNS, VIP/LB backends, firewalls, ports, API server status. | Restore network/endpoint path per topology; verify if HA backends were lost. |
+| `x509: certificate signed by unknown authority` | Kubeconfig CA, server cert, endpoint SANs, recent CA changes. | Restore valid trust chain; never disable TLS verification. |
+| `x509: certificate has expired or is not yet valid` | Certificate type, issuer, `notBefore/notAfter`, NTP. | Renew/rotate the affected credential via official management tools. |
+| `Unauthorized` (401) | Identity/token, expiration, issuer, audience, IdP. | Fix authentication or issue proper credentials. |
+| `Forbidden` (403) | `kubectl auth can-i`, bindings, groups, verb/resource/namespace. | Adjust permissions to least privilege; avoid temporary `cluster-admin`. |
+| API alive yet `readyz` fails on etcd | API logs, etcd endpoint health, TLS, quorum, and latency. | Diagnose connectivity/certs/quorum/disk; never delete etcd data. |
+| API 429, high latency | API Priority and Fairness, metrics, which clients spike requests, etcd latency. | Reduce load from the right client, tune config based on measurements. |
+| Resource writes fail while reads work | Admission webhooks, quotas, policies, timeouts, etcd writes. | Inspect webhooks and exact API error responses. |
 
-### 7.3. Lệnh kiểm tra liên kết các lớp
+### 7.3. Cross-layer verification commands
 
 ~~~bash
-# Từ máy có quyền quản trị
+# From an authorized administrative host
 kubectl config current-context
 kubectl get --raw='/livez'
 kubectl get --raw='/readyz?verbose'
@@ -320,75 +320,75 @@ kubectl auth can-i get nodes
 kubectl get nodes
 kubectl get events -A --sort-by=.lastTimestamp
 
-# Trên máy control plane dùng kubeadm/static Pod
+# On a kubeadm/static-Pod control plane host
 sudo ls -l /etc/kubernetes/manifests/
 sudo crictl ps -a
 sudo journalctl -u kubelet --since "30 minutes ago" --no-pager
 ~~~
 
-Ở kubeadm, API server có thể là static Pod được kubelet quản lý; khi API không phản hồi, `crictl` và log kubelet trên control-plane node là đường quan sát quan trọng. Kiểm tra `crictl` đã trỏ đến đúng CRI socket (containerd/CRI-O) theo cấu hình node. Không ghi lại kubeconfig/token/private key vào hệ thống log hoặc ticket.
+In kubeadm, the API server may be a static Pod managed by kubelet; when the API stops responding, `crictl` and kubelet logs on control-plane nodes are primary observation channels. Verify `crictl` points to the right CRI socket (`containerd`/`CRI-O`) per node configuration. Never record kubeconfigs/tokens/private keys into logging systems or tickets.
 
-## 8. Runbook thay đổi có kiểm soát
+## 8. Controlled change runbooks
 
-### Trường hợp A — Hạn chế API endpoint đang bị mở quá rộng
+### Case A — Restricting an overly exposed API endpoint
 
-1. Ghi nhận endpoint, CIDR đang được phép và danh sách client thực tế (node, control plane, automation, người vận hành, monitoring).
-2. Xác định chính sách mạng/provider cần đổi, kiểm chứng đường dự phòng vào cluster và thứ tự cập nhật giữa LB/firewall/clients.
-3. Thử thay đổi trong môi trường kiểm chứng; triển khai theo cửa sổ bảo trì phù hợp và giám sát `/readyz`, lỗi kết nối, hoạt động kubelet và pipeline.
-4. Xác minh client hợp lệ vẫn truy cập được, nguồn ngoài phạm vi bị từ chối, không mất quorum hay endpoint dự phòng.
-5. Ghi lại cấu hình hiện trạng, cách rollback và bằng chứng kiểm thử.
+1. Record the endpoint, currently permitted CIDRs, and real clients (nodes, control plane, automation, operators, monitoring).
+2. Identify the network/provider policy to change, verify fallback cluster access paths, and confirm update order across LB/firewall/clients.
+3. Test the change in a verification environment; roll out within a maintenance window while watching `/readyz`, connection errors, kubelet health, and pipelines.
+4. Confirm legitimate clients still connect, out-of-scope sources are denied, and neither quorum nor redundant endpoints were lost.
+5. Document the active configuration, rollback steps, and test evidence.
 
-**Chú ý:** chặn nhầm đường kubelet/control-plane → API có thể khiến node `Unknown`, controller mất khả năng điều phối hoặc rollout bị treo dù API server còn chạy.
+**Caution:** accidentally blocking kubelet/control-plane → API paths can drive nodes to `Unknown`, prevent controllers from reconciling, or stall rollouts even while the API server remains running.
 
-### Trường hợp B — API không kết nối được etcd
+### Case B — API cannot connect to etcd
 
-1. Chụp log API server, health/readiness và các lỗi TLS/timeout. Xác định endpoint etcd được cấu hình.
-2. Kiểm tra TLS certificate của API server etcd client và etcd server, đồng hồ node, kết nối mạng tới 2379.
-3. Kiểm tra từng member/quorum qua công cụ etcd được cấp quyền; phân biệt mất một member với mất đa số quorum.
-4. Kiểm tra disk/latency, lỗi `database space exceeded`, network peer và thay đổi cấu hình gần nhất.
-5. Chỉ thực hiện rotate certificate, thay member hoặc restore theo runbook cho đúng topology; bảo vệ snapshot và dữ liệu nhạy cảm.
-6. Xác minh API `/readyz`, thao tác đọc/ghi được phép, metric latency và workload reconciliation trở về bình thường.
+1. Capture API server logs, health/readiness output, and TLS/timeout errors. Identify configured etcd endpoints.
+2. Check TLS certificates for API server etcd client and etcd server, node clocks, and network connectivity to port 2379.
+3. Inspect each member/quorum via authorized etcd tools; distinguish losing one member from losing quorum majority.
+4. Check disk/latency, `database space exceeded` errors, peer networking, and recent configuration changes.
+5. Perform certificate rotation, member replacement, or restore strictly according to topology runbooks; protect snapshots and sensitive data.
+6. Verify API `/readyz`, permitted read/write operations, latency metrics, and workload reconciliation return to normal.
 
-### Trường hợp C — Nghi ngờ lộ credential quản trị
+### Case C — Suspected administrative credential exposure
 
-1. Xác định **danh tính, loại credential, phạm vi quyền**, thời điểm khả nghi và hệ thống sử dụng credential.
-2. Giảm thiểu quyền và vô hiệu hóa credential theo khả năng của IdP/issuer/PKI; thực hiện từ một danh tính quản trị **độc lập đã xác thực**.
-3. Rotate secret/token/key/certificate theo cơ chế hỗ trợ; kiểm tra automation và service bị ảnh hưởng để tránh gây ngừng hoạt động ngoài dự kiến.
-4. Rà soát audit cho thay đổi RBAC, ServiceAccount, Secret, Pod đặc quyền, webhook/policy và hoạt động khác của danh tính.
-5. Khôi phục quyền cần thiết theo nguyên tắc tối thiểu, theo dõi sau sự cố và lưu biên bản ứng phó. Với sự cố nghiêm trọng, cần theo quy trình incident response và bảo toàn bằng chứng.
+1. Identify the **identity, credential type, permission scope**, suspected exposure window, and systems using the credential.
+2. Reduce privileges and invalidate the credential per IdP/issuer/PKI capabilities; act from an **independent verified** administrative identity.
+3. Rotate affected secrets/tokens/keys/certificates via supported mechanisms; check dependent automation and services to prevent unintended outages.
+4. Audit logs for changes to RBAC, ServiceAccounts, Secrets, privileged Pods, webhooks/policies, and other actions by that identity.
+5. Restore necessary rights under least privilege, monitor post-incident, and record the response report. For severe incidents, follow the formal incident response process and preserve evidence.
 
-**Không chia sẻ credential mới trong ticket/chat**, kể cả để “kiểm tra tạm”. Với tài khoản đặc quyền, ưu tiên phát hành credential ngắn hạn qua quy trình identity chính thức.
+**Never share new credentials in tickets/chat**, even for a "quick check." For privileged accounts, favor short-lived credentials issued through formal identity workflows.
 
-## 9. Bài thực hành tình huống
+## 9. Scenario exercise
 
-**Bối cảnh:** sau khi cập nhật rule firewall cho control plane, một số runner triển khai báo `kubectl: i/o timeout`. Người vận hành nội bộ vẫn chạy được `kubectl get nodes`, nhưng `/readyz` thỉnh thoảng trả kết quả thất bại cho bước kiểm tra etcd. Nhóm cũng vừa tạo RoleBinding cho namespace `payments`.
+**Context:** after updating firewall rules for the control plane, several deployment runners report `kubectl: i/o timeout`. Internal operators can still run `kubectl get nodes`, yet `/readyz` intermittently fails on the etcd check. The team also recently created a RoleBinding in the `payments` namespace.
 
-**Yêu cầu:** tách các tín hiệu thành các nhánh chẩn đoán thay vì quy tất cả về RBAC.
+**Task:** separate the signals into distinct diagnostic branches instead of attributing everything to RBAC.
 
-| Quan sát | Giả thuyết ưu tiên | Bằng chứng để xác nhận |
+| Observation | Priority hypothesis | Evidence to confirm |
 | --- | --- | --- |
-| Runner ngoài mạng mới timeout trước khi nhận phản hồi API | Source CIDR, DNS, routing hoặc firewall/LB. | Network path của runner, allowlist, log LB/firewall. |
-| Người vận hành nội bộ `get nodes` thành công | API còn khả dụng với một số client và request. | Kết nối TLS, danh tính, `readyz` và tỷ lệ lỗi theo thời gian. |
-| `readyz` thỉnh thoảng báo etcd không khỏe | Giao tiếp etcd, quorum, TLS, đĩa hoặc latency. | API log, endpoint health/status, metrics và network giữa peers. |
-| RoleBinding mới cấp quyền cho nhóm trong `payments` | Ảnh hưởng authorization trong namespace, không giải thích trực tiếp lỗi TCP timeout. | `kubectl auth can-i`, RoleBinding/ClusterRoleBinding của danh tính. |
+| External runners time out before getting an API response | Source CIDR, DNS, routing, or firewall/LB. | Runner network path, allowlists, LB/firewall logs. |
+| Internal operators run `get nodes` successfully | API remains reachable for certain clients and requests. | TLS connection, identity, `readyz`, and error rate over time. |
+| `readyz` intermittently reports etcd unhealthy | etcd communication, quorum, TLS, disk, or latency. | API logs, endpoint health/status, metrics, and inter-peer networking. |
+| New RoleBinding granted group rights in `payments` | Affects authorization inside the namespace; does not directly explain TCP timeouts. | `kubectl auth can-i`, RoleBindings/ClusterRoleBindings for the identity. |
 
-**Bài giải kỳ vọng:** xác định ít nhất hai vấn đề độc lập nếu bằng chứng cho thấy đường mạng runner bị chặn và etcd thiếu ổn định; đánh giá RBAC riêng theo `401/403` và quyền thực tế. Không cấp `cluster-admin` để xử lý lỗi `timeout`; không restart/restore etcd chỉ vì một lần `readyz` thất bại.
+**Expected solution:** identify at least two independent issues if evidence shows runner networking is blocked and etcd is unstable; evaluate RBAC separately via `401/403` and effective permissions. Do not grant `cluster-admin` to fix a `timeout` error; do not restart or restore etcd solely because of a single `readyz` failure.
 
-**Tiêu chí hoàn thành:** nêu rõ endpoint, client, loại lỗi và mốc thời gian; đề xuất một thay đổi có phạm vi cụ thể cho mỗi nguyên nhân đã xác minh; mô tả cách xác nhận API healthy, etcd có quorum, quyền đúng và workload tiếp tục được điều phối sau thay đổi.
+**Completion criteria:** state exact endpoints, clients, error types, and timestamps; propose one scoped change per verified root cause; describe how to confirm the API is healthy, etcd has quorum, permissions are accurate, and workloads continue reconciling after the changes.
 
-## 10. Checklist kiểm tra định kỳ cho control plane
+## 10. Periodic control plane verification checklist
 
-| Câu hỏi | Bằng chứng hoặc hành động cần có |
+| Question | Required evidence or action |
 | --- | --- |
-| Endpoint API có giới hạn nguồn truy cập phù hợp? | Chính sách endpoint/firewall, bản đồ client hợp lệ, kiểm chứng kết nối ngoài/đúng phạm vi. |
-| TLS API server có hợp lệ? | CA trust, SAN endpoint, hạn certificate, kế hoạch rotation. |
-| API thực sự sẵn sàng xử lý yêu cầu? | `/livez`, `/readyz`, request latency/error, HA backend. |
-| etcd có được cách ly và bảo vệ mTLS? | Kết nối 2379/2380 giới hạn, issuer/SAN certificate, config endpoint. |
-| etcd còn quorum và sức khỏe storage? | Health/status các member, leader, disk, fsync, network giữa peers. |
-| Backup có thể phục hồi? | Snapshot bảo mật, retention, kiểm thử restore cô lập, runbook nhất quán topology. |
-| Ai đang có quyền cao? | Group IdP, ClusterRoleBinding, RoleBinding, quyền `escalate/bind/impersonate`. |
-| Credential có vòng đời rõ ràng? | MFA/IdP, thời hạn token/cert, thu hồi, secret handling, break-glass. |
-| Audit có đủ cho điều tra? | Policy, backend, retention, giám sát thay đổi quyền và hoạt động bất thường. |
-| Có kế hoạch thao tác an toàn? | Backup hiện hành, phạm vi tác động, giám sát, phương án rollback/khôi phục. |
+| Does the API endpoint restrict access sources properly? | Endpoint/firewall policy, valid client map, verified in-scope/out-of-scope access. |
+| Is API server TLS valid? | CA trust, endpoint SANs, certificate expiration, rotation plan. |
+| Is the API genuinely ready to process requests? | `/livez`, `/readyz`, request latency/errors, HA backends. |
+| Is etcd isolated and protected by mTLS? | Restricted 2379/2380 access, cert issuers/SANs, endpoint config. |
+| Does etcd retain quorum and storage health? | Member health/status, leader, disk, fsync, inter-peer network. |
+| Are backups recoverable? | Secured snapshots, retention, isolated restore tests, topology-consistent runbooks. |
+| Who holds high privileges? | IdP groups, ClusterRoleBindings, RoleBindings, `escalate/bind/impersonate` rights. |
+| Do credentials have clear lifecycles? | MFA/IdP, token/cert lifetimes, revocation, secret handling, break-glass. |
+| Is auditing sufficient for investigations? | Policy, backend, retention, monitoring of permission changes and anomalies. |
+| Is there a safe operations plan? | Current backups, blast radius, monitoring, rollback/recovery plan. |
 
-**Ghi nhớ:** **bảo vệ control plane** là bảo vệ đồng thời đường vào API, trạng thái trong etcd và quyền của chủ thể gọi API. Các kiểm tra kỹ thuật phải trả lời được ba câu hỏi: *ai được phép kết nối và thao tác*, *đường API–etcd có an toàn và có quorum không*, và *khôi phục sự cố có duy trì được trạng thái mong muốn của workload không*. Khi có lỗi, kiểm tra bằng chứng theo từng lớp rồi thay đổi có kiểm soát, tránh thao tác phá hủy trạng thái cluster.
+**Remember:** **protecting the control plane** means simultaneously protecting the API entry point, state inside etcd, and caller permissions. Technical checks must answer three questions: *who is allowed to connect and act*, *is the API–etcd path secure and in quorum*, and *does incident recovery preserve desired workload state*. During failures, verify evidence layer by layer and make controlled changes, avoiding actions that destroy cluster state.

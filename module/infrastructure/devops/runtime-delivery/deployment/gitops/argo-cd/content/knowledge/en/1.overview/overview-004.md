@@ -1,57 +1,57 @@
-# Mối quan hệ giữa Git, manifest, Application và tài nguyên Kubernetes
+# Relationship Between Git, Manifests, Applications, and Kubernetes Resources
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Bài học giúp bạn lần theo một thay đổi từ commit Git đến tài nguyên đang chạy; phân biệt file cấu hình với đối tượng trong cluster; đọc vai trò của `Application`; xác định nguồn cần sửa khi cấu hình, kết quả render hoặc trạng thái thực tế không như dự định.
+This lesson helps you trace a change from a Git commit to running resources; distinguish configuration files from objects in the cluster; understand the role of `Application`; and pinpoint which source to fix when configuration, rendered output, or live state does not behave as intended.
 
-Đây là kiến thức nền của module `DEVOPS_ARGO_CD`: dùng Git làm nơi quản lý trạng thái mong muốn và dùng Argo CD đối soát, phân phối ứng dụng Kubernetes. Mô hình trong bài cũng hỗ trợ học ApplicationSet, Helm/Kustomize, drift và khôi phục cấu hình ở các bước tiếp theo.
+This is foundational knowledge for the `DEVOPS_ARGO_CD` module: using Git to manage desired state and Argo CD to reconcile and deliver Kubernetes applications. The model in this lesson also supports learning ApplicationSet, Helm/Kustomize, drift, and configuration recovery in subsequent steps.
 
-## 1. Bốn khái niệm nằm ở những tầng khác nhau
+## 1. Four Concepts Residing at Different Layers
 
-| Khái niệm | Nó là gì? | Ví dụ |
+| Concept | What is it? | Example |
 | --- | --- | --- |
-| Git | Hệ thống lưu và kiểm soát phiên bản của nguồn cấu hình | Repository triển khai với nhánh `main` và lịch sử commit |
-| Manifest | Khai báo tài nguyên Kubernetes, trực tiếp hoặc được sinh ra từ cấu hình | Deployment và Service dạng YAML |
-| Application | Đối tượng Argo CD nối nguồn cấu hình với một đích triển khai và chính sách | `catalog-dev` đọc overlay dev rồi quản lý tài nguyên ở namespace tương ứng |
-| Tài nguyên live | Đối tượng đã tồn tại trong Kubernetes API | Deployment, Service, ReplicaSet và Pod thực tế |
+| Git | System storing and version-controlling configuration sources | Deployment repository with `main` branch and commit history |
+| Manifest | Kubernetes resource declaration, written directly or generated from configuration | YAML Deployment and Service |
+| Application | Argo CD object connecting a configuration source to a deployment target and policy | `catalog-dev` reads the dev overlay and manages resources in the corresponding namespace |
+| Live resources | Objects already existing in the Kubernetes API | Actual Deployment, Service, ReplicaSet, and Pods |
 
-`Application` cũng là một tài nguyên Kubernetes, nhưng thuộc API mở rộng của Argo CD. Vai trò của nó là khai báo cách quản lý một tập tài nguyên khác. File `application.yaml` lưu trong Git chỉ trở thành đối tượng Application có hiệu lực sau khi được tạo hoặc cập nhật trên cluster có Argo CD và CRD cần thiết. [Tham chiếu Application](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+`Application` is also a Kubernetes resource, belonging to Argo CD's extended API. Its role is to declare how a set of other resources is managed. An `application.yaml` file stored in Git only becomes an active Application object after it is created or updated in a cluster that has Argo CD and the required CRDs. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Ví dụ, repository có thể chứa cả file Application và cấu hình Deployment. Argo CD không tự biết toàn bộ nội dung của mọi repository: phải có một Application được đăng ký với nguồn, revision và đường dẫn cần xử lý.
+For instance, a repository can hold both Application files and Deployment configurations. Argo CD does not automatically know the entire contents of every repository: an Application must be registered with the source, revision, and path to process.
 
-## 2. Luồng dữ liệu từ Git đến workload
+## 2. Data Flow from Git to Workloads
 
 ```mermaid
 flowchart TD
-    G[Git: repository và revision] --> S[Application chọn source và path]
-    S --> R[Render YAML, Helm hoặc Kustomize]
-    R --> D[Manifest mong muốn]
-    D --> C[Argo CD so sánh và sync theo chính sách]
-    L[Tài nguyên live trong Kubernetes API] --> C
-    C -->|Tạo, cập nhật hoặc prune khi được cho phép| L
-    L --> K[Controller Kubernetes]
-    K --> W[ReplicaSet, Pod và trạng thái vận hành]
-    W -->|Quan sát qua Kubernetes API| L
+    G[Git: repository and revision] --> S[Application selects source and path]
+    S --> R[Render YAML, Helm, or Kustomize]
+    R --> D[Desired manifests]
+    D --> C[Argo CD compares and syncs per policy]
+    L[Live resources in Kubernetes API] --> C
+    C -->|Create, update, or prune when permitted| L
+    L --> K[Kubernetes controllers]
+    K --> W[ReplicaSet, Pods, and operational state]
+    W -->|Observed via Kubernetes API| L
 ```
 
-Có thể dùng mô hình tư duy sau:
+The following mental model can be used:
 
 ```text
-desired = Render(source tại revision, path, tham số, đầu vào phụ thuộc)
-live    = Các tài nguyên thực tế được quan sát trong cluster đích
-diff    = Khác biệt theo quy tắc so sánh của Argo CD
-sync    = Đưa tài nguyên về desired theo chính sách và quyền được cấp
+desired = Render(source at revision, path, parameters, dependent inputs)
+live    = Actual resources observed in the target cluster
+diff    = Differences per Argo CD comparison rules
+sync    = Bring resources to desired per granted policy and permissions
 ```
 
-Đây là mô tả khái niệm, không phải công thức API. Bước render quyết định YAML cuối cùng được đối soát; việc chỉ mở một file đầu vào chưa đủ để kết luận chính xác những gì sẽ được triển khai.
+This is a conceptual description, not an API formula. The render step determines the final YAML reconciled; simply opening one input file is insufficient to conclude exactly what will be deployed.
 
-Ví dụ, base khai báo một replica nhưng overlay dev sửa thành hai. Nếu Application trỏ đúng overlay, trạng thái đích là hai replica. Sửa base rồi chỉ nhìn base có thể khiến người vận hành hiểu sai cấu hình cuối cùng.
+For example, the base declares one replica while the dev overlay overrides it to two. If the Application points to the overlay, the target state is two replicas. Editing the base and looking only at the base can mislead an operator about the final configuration.
 
-Argo CD cung cấp cơ chế render, so sánh và đồng bộ, còn controller Kubernetes thực hiện hành vi của từng loại tài nguyên. [Kiến trúc Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
+Argo CD provides rendering, comparison, and synchronization mechanisms, while Kubernetes controllers execute the behavior of each resource kind. [Argo CD Architecture](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
 
-## 3. Git xác định phiên bản nào của cấu hình?
+## 3. How Does Git Determine Which Configuration Version?
 
-Với nguồn Git, ba thông tin quan trọng là:
+For a Git source, three key pieces of information are:
 
 ```yaml
 source:
@@ -60,47 +60,47 @@ source:
   path: apps/catalog/overlays/dev
 ```
 
-- `repoURL` chọn repository.
-- `targetRevision` chọn Git reference, chẳng hạn nhánh, tag hoặc commit.
-- `path` chọn thư mục nguồn trong repository tại revision được chọn.
+- `repoURL` selects the repository.
+- `targetRevision` selects the Git reference, such as a branch, tag, or commit.
+- `path` selects the source directory inside the repository at the chosen revision.
 
-Nhánh `main` có thể tiếp tục nhận commit. Khi Application theo dõi nhánh này, phiên bản cấu hình đích có thể thay đổi theo nhánh. Nếu pin một commit SHA, thay đổi mới trên `main` không tự làm Application chuyển sang commit mới; cần cập nhật revision được theo dõi. Các tham số override của Application vẫn là đầu vào cần kiểm tra. [Chiến lược theo dõi revision](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+The `main` branch can continue receiving commits. When an Application tracks this branch, the target configuration version can change along with the branch. If pinned to a commit SHA, new changes on `main` will not automatically move the Application to the new commit; the tracked revision must be updated. Application override parameters remain inputs to check as well. [Revision Tracking Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-`targetRevision: main` không có nghĩa dùng image tag `main`. Revision Git chọn phiên bản cấu hình; trường `image` trong manifest chọn container image. Hai phiên bản có thể liên hệ qua quy trình CI nhưng không tự đồng nhất.
+`targetRevision: main` does not mean using the `main` image tag. The Git revision selects the configuration version; the `image` field in the manifest selects the container image. The two versions may be linked through CI processes, but they are not automatically identical.
 
-Ví dụ:
+Example:
 
 ```text
-Commit mã nguồn A → CI build image catalog-api:1.4.2
-Commit cấu hình B → đổi manifest để dùng image catalog-api:1.4.2
-Application      → theo dõi repository cấu hình ở commit B
+Source commit A → CI builds image catalog-api:1.4.2
+Config commit B → updates manifest to use image catalog-api:1.4.2
+Application     → tracks config repository at commit B
 ```
 
-CI build được image mới mà chưa cập nhật nguồn cấu hình thì trạng thái đích vẫn có thể giữ image cũ. Tương tự, push file lên nhánh feature không làm Application theo dõi `main` triển khai thay đổi đó.
+If CI builds a new image without updating the configuration source, the target state can still retain the old image. Similarly, pushing a file to a feature branch does not cause an Application tracking `main` to deploy that change.
 
-Để truy vết một bản phát hành, nên ghi nhận cả revision cấu hình và danh tính image. Digest hoặc tag bất biến giúp tránh việc cùng một tham chiếu image trỏ đến nội dung khác theo thời gian.
+To trace a release, record both the configuration revision and the image identity. Digests or immutable tags help avoid having the same image reference point to different contents over time.
 
-## 4. Manifest đầu vào và manifest sau render
+## 4. Input Manifests vs. Rendered Manifests
 
-Manifest Kubernetes thường có dạng YAML hoặc JSON, mô tả loại tài nguyên, metadata và cấu hình. Khi được gửi tới Kubernetes API, khai báo này được dùng để tạo hoặc cập nhật đối tượng. Đối tượng live còn có các trường do hệ thống tạo và trạng thái do controller cập nhật. [Đối tượng trong Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/).
+Kubernetes manifests are usually YAML or JSON, describing resource kind, metadata, and configuration. When submitted to the Kubernetes API, this declaration is used to create or update objects. Live objects also contain system-generated fields and controller-updated status. [Objects In Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/).
 
-Trong repository, cấu hình có thể ở một trong các dạng sau:
+In a repository, configuration can take one of the following forms:
 
-| Dạng nguồn | Đầu vào thường gặp | Kết quả cần quan tâm |
+| Source format | Common inputs | Output that matters |
 | --- | --- | --- |
-| YAML trực tiếp | `deployment.yaml`, `service.yaml` | Những đối tượng được đọc từ thư mục nguồn |
-| Kustomize | Base, overlay, patch, `kustomization.yaml` | Các đối tượng sau khi ghép và biến đổi |
-| Helm | Chart, values và tham số | Các đối tượng sau khi template được render |
+| Raw YAML | `deployment.yaml`, `service.yaml` | Objects read from the source directory |
+| Kustomize | Base, overlay, patches, `kustomization.yaml` | Objects after merging and transformation |
+| Helm | Chart, values, and parameters | Objects after templates are rendered |
 
-Với Kustomize, Application thường trỏ tới overlay cần dùng. Khi có `kustomization.yaml` ở nguồn thích hợp, Argo CD có thể nhận diện và render bằng Kustomize. [Kustomize trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+With Kustomize, the Application typically points to the desired overlay. When `kustomization.yaml` exists in the appropriate source, Argo CD detects and renders it using Kustomize. [Kustomize in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-Với Helm, Argo CD dùng Helm để tạo manifest; vòng đời đồng bộ thuộc Argo CD. Vì vậy không thể suy ra hoạt động triển khai chỉ bằng việc tìm một Helm release được cài theo cách thủ công. [Helm trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
+With Helm, Argo CD uses Helm to generate manifests; sync lifecycle belongs to Argo CD. Therefore, deployment activity cannot be inferred solely by looking for a manually installed Helm release. [Helm in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
 
-Hãy kiểm tra kết quả render khi dùng patch, values hoặc override. Nếu values chứa `replicaCount: 2` nhưng tham số có độ ưu tiên cao hơn đặt giá trị khác, file values riêng lẻ không đại diện đầy đủ cho trạng thái đích.
+Inspect rendered output when using patches, values, or overrides. If values specify `replicaCount: 2` while a higher-precedence parameter sets another value, the standalone values file does not fully represent the target state.
 
-## 5. Ví dụ xuyên suốt: một repository, một overlay, một Application
+## 5. End-to-End Example: One Repository, One Overlay, One Application
 
-Ví dụ sau minh họa cấu trúc dữ liệu. Địa chỉ Git và image là địa chỉ mẫu, cần thay bằng nguồn thật nếu thực hành. Giả định Argo CD đã được cài trong namespace `argocd`, có quyền truy cập repository và namespace `catalog-dev` đã tồn tại trên cluster đích.
+The following example illustrates the data structure. Git and image addresses are samples and must be replaced with real sources if practiced. It assumes Argo CD is installed in namespace `argocd`, has repository access, and namespace `catalog-dev` already exists on the target cluster.
 
 ```text
 catalog-deploy/
@@ -117,7 +117,7 @@ catalog-deploy/
                 └── kustomization.yaml
 ```
 
-### 5.1. Base định nghĩa các tài nguyên dùng chung
+### 5.1. Base Defines Shared Resources
 
 File `apps/catalog/base/deployment.yaml`:
 
@@ -170,9 +170,9 @@ resources:
   - service.yaml
 ```
 
-Các manifest được rút gọn để làm rõ quan hệ dữ liệu. Khi đưa vào vận hành cần bổ sung cấu hình phù hợp cho ứng dụng, chẳng hạn resources và probes.
+These manifests are abbreviated to highlight data relationships. In production operations, add appropriate application configurations such as resources and probes.
 
-### 5.2. Overlay xác định cấu hình dev
+### 5.2. Overlay Defines Dev Configuration
 
 File `apps/catalog/overlays/dev/kustomization.yaml`:
 
@@ -190,11 +190,11 @@ images:
     newTag: 1.4.2
 ```
 
-Kết quả render có Deployment và Service trong namespace `catalog-dev`. Deployment cuối cùng dùng hai replica và image `1.4.2`, dù base vẫn ghi một replica và image `1.4.1`.
+The rendered output includes a Deployment and a Service in namespace `catalog-dev`. The final Deployment uses two replicas and image `1.4.2`, even though the base still specifies one replica and image `1.4.1`.
 
-Không cần lưu thêm một bản sao manifest sau render trong cùng luồng quản lý chỉ để Argo CD đọc được overlay. Nếu tổ chức chọn quy trình lưu manifest đã render vào repository riêng, cần xác định rõ repository nào là nguồn mà Application thực sự theo dõi.
+There is no need to store an extra copy of post-render manifests in the same management flow just so Argo CD can read the overlay. If an organization chooses a workflow storing rendered manifests in a separate repository, clearly identify which repository the Application actually tracks.
 
-### 5.3. Application nối overlay với cluster đích
+### 5.3. Application Connects Overlay to Target Cluster
 
 File `argocd/catalog-dev.yaml`:
 
@@ -216,37 +216,37 @@ spec:
   syncPolicy: {}
 ```
 
-`server: https://kubernetes.default.svc` ở ví dụ chọn cluster nơi Argo CD đang chạy. `metadata.namespace: argocd` là nơi chứa Application; `destination.namespace: catalog-dev` là đích cho workload. Overlay cũng đặt namespace `catalog-dev`, nên hai phần thống nhất.
+`server: https://kubernetes.default.svc` in this example selects the cluster where Argo CD runs. `metadata.namespace: argocd` is where the Application resides; `destination.namespace: catalog-dev` is the target for workloads. The overlay also sets namespace `catalog-dev`, so both align.
 
-Đối với tài nguyên có namespace, destination cung cấp namespace khi manifest chưa đặt namespace riêng; nó không tự sửa mọi namespace đã ghi rõ trong manifest. Tài nguyên cluster scoped, như ClusterRole, không thuộc namespace chỉ vì Application khai báo một destination namespace. [Các trường source và destination](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+For namespaced resources, destination supplies the namespace when the manifest does not specify its own; it does not automatically overwrite every namespace explicitly written in manifests. Cluster-scoped resources, such as ClusterRoles, do not become namespaced just because the Application declares a destination namespace. [Source and Destination Fields](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Ví dụ chưa bật automated sync. Có thể tạo Application bằng `kubectl apply` trong context cluster quản lý, rồi kiểm tra và sync qua UI/CLI theo quy trình. File Application ở thư mục `argocd/` không nằm trong `path` của workload, nên không được overlay này tự đọc chỉ vì cùng repository.
+The example does not enable automated sync yet. You can create the Application via `kubectl apply` in the management cluster context, then inspect and sync through the UI/CLI per workflow. The Application file in `argocd/` is not inside the workload `path`, so it is not automatically read by this overlay merely because it shares the same repository.
 
-## 6. Những đối tượng nào sẽ xuất hiện trong cluster?
+## 6. Which Objects Appear in the Cluster?
 
-Sau khi tạo Application và đồng bộ thành công, có hai nhóm đối tượng cần phân biệt:
+After creating the Application and syncing successfully, two groups of objects should be distinguished:
 
 ```text
 Namespace argocd
 └── Application/catalog-dev
 
 Namespace catalog-dev
-├── Deployment/catalog-api       ← khai báo từ nguồn
-│   └── ReplicaSet/...           ← controller Deployment quản lý
-│       ├── Pod/...              ← controller ReplicaSet quản lý
+├── Deployment/catalog-api       ← declared from source
+│   └── ReplicaSet/...           ← managed by Deployment controller
+│       ├── Pod/...              ← managed by ReplicaSet controller
 │       └── Pod/...
-└── Service/catalog-api          ← khai báo từ nguồn
+└── Service/catalog-api          ← declared from source
 ```
 
-Deployment mô tả mong muốn về Pod template và số replica. Kubernetes dùng các controller để tạo và duy trì tài nguyên phụ thuộc. Trong ví dụ, Git không cần chứa từng Pod có tên được sinh tự động. Quan hệ sở hữu giữa đối tượng Kubernetes có thể được biểu diễn bằng `ownerReferences`; cơ chế này còn liên quan đến garbage collection. [Owners và dependents trong Kubernetes](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
+Deployment describes the desired Pod template and replica count. Kubernetes uses controllers to create and maintain dependent resources. In this example, Git does not need to contain individual Pods with auto-generated names. Ownership relationships between Kubernetes objects can be expressed via `ownerReferences`; this mechanism also relates to garbage collection. [Owners and Dependents in Kubernetes](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
 
-Argo CD có thể hiển thị cây tài nguyên gồm cả Deployment, ReplicaSet và Pod để giúp quan sát. Việc một Pod hiện trong cây không có nghĩa người dùng đã khai báo trực tiếp Pod đó trong Git.
+Argo CD can display a resource tree containing the Deployment, ReplicaSet, and Pods for visibility. A Pod appearing in the tree does not mean the user declared that Pod directly in Git.
 
-Cũng không nên hiểu rằng Application là owner Kubernetes của mọi workload qua `ownerReferences`. Quan hệ tracking của Argo CD và quan hệ owner/dependent của Kubernetes là những cơ chế riêng.
+Nor should you assume the Application is the Kubernetes owner of all workloads via `ownerReferences`. Argo CD's tracking relationship and Kubernetes's owner/dependent relationship are separate mechanisms.
 
-## 7. Argo CD biết tài nguyên thuộc Application nào bằng cách nào?
+## 7. How Does Argo CD Know Which Resources Belong to an Application?
 
-Argo CD có cơ chế resource tracking bằng annotation hoặc label tùy cấu hình. Ví dụ về annotation tracking:
+Argo CD has resource tracking mechanisms using annotations or labels depending on configuration. Example of annotation tracking:
 
 ```yaml
 metadata:
@@ -254,9 +254,9 @@ metadata:
     argocd.argoproj.io/tracking-id: catalog-dev:apps/Deployment:catalog-dev/catalog-api
 ```
 
-Cấu trúc này liên hệ Application với group, kind, namespace và name của tài nguyên. Khi chẩn đoán, cần kiểm tra phương thức tracking đang dùng trong hệ thống; tên Application giống tên namespace không phải cơ chế thiết lập quyền sở hữu. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+This structure associates the Application with the resource's group, kind, namespace, and name. When diagnosing, check which tracking method is active in the system; an Application name matching a namespace name is not an ownership mechanism. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Trong cluster đích, một tài nguyên được đối chiếu theo danh tính như:
+In the target cluster, a resource is matched by an identity such as:
 
 ```text
 group=apps
@@ -265,68 +265,68 @@ namespace=catalog-dev
 name=catalog-api
 ```
 
-Tên file `deployment.yaml` không phải danh tính của Deployment trong Kubernetes. Từ đó có hai hệ quả thực tế:
+The filename `deployment.yaml` is not the identity of the Deployment in Kubernetes. This yields two practical consequences:
 
-- Đổi tên file nhưng giữ kết quả render và danh tính đối tượng có thể không làm workload thay đổi.
-- Đổi `metadata.name` tạo ra danh tính khác; tài nguyên tên cũ có thể cần được prune theo chính sách.
+- Renaming the file while keeping the rendered output and object identity intact may leave the workload unchanged.
+- Changing `metadata.name` creates a different identity; the resource with the old name may need to be pruned per policy.
 
-Mỗi đối tượng live còn có UID do Kubernetes cấp. Xóa rồi tạo lại đối tượng cùng tên không làm UID cũ được giữ nguyên. Vì thế việc truy vết một lần tái tạo không nên chỉ dựa vào tên.
+Each live object also has a Kubernetes-assigned UID. Deleting and recreating an object with the same name does not preserve the old UID. Therefore, tracing a recreation event should not rely solely on names.
 
-Một namespace có thể chứa tài nguyên của nhiều Application hoặc tài nguyên do cách khác tạo. Không nên cho rằng mọi đối tượng trong `catalog-dev` đều thuộc `Application/catalog-dev`.
+A namespace can contain resources from multiple Applications or resources created by other means. Do not assume every object in `catalog-dev` belongs to `Application/catalog-dev`.
 
-## 8. Vì sao live YAML khác Git nhưng không nhất thiết là lỗi?
+## 8. Why Does Live YAML Differ from Git Without Necessarily Being an Error?
 
-Sau khi API server tiếp nhận manifest, đối tượng live có thể có:
+After the API server accepts a manifest, the live object may contain:
 
-- Metadata do hệ thống tạo, như UID, resource version và thời điểm tạo.
-- Giá trị mặc định hoặc trường do admission/controller bổ sung.
-- `status` phản ánh tình trạng hiện tại.
-- Thay đổi thuộc các field do controller khác quản lý.
+- System-generated metadata, such as UID, resource version, and creation timestamp.
+- Default values or fields added by admission webhooks/controllers.
+- `status` reflecting current conditions.
+- Changes belonging to fields managed by other controllers.
 
-Argo CD so sánh trạng thái theo quy tắc của nó; đây không phải so sánh nguyên văn hai file YAML. Cần phân biệt khác biệt có ý nghĩa đối với trạng thái mong muốn với dữ liệu vận hành do cluster tạo ra. Các khái niệm target state và live state được trình bày trong [Core Concepts](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
+Argo CD compares state using its own rules; it is not a verbatim diff of two YAML files. Distinguish meaningful differences in desired state from cluster-generated operational data. The concepts of target state and live state are covered in [Core Concepts](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
 
-Ví dụ, `status.availableReplicas: 2` được Kubernetes cập nhật không cần copy về Git. Ngược lại, image bị sửa trực tiếp từ `1.4.2` sang `1.4.0` là thay đổi cấu hình cần điều tra nếu Git vẫn yêu cầu `1.4.2`.
+For example, `status.availableReplicas: 2` updated by Kubernetes does not need to be copied back to Git. Conversely, an image modified directly from `1.4.2` to `1.4.0` is a configuration change requiring investigation if Git still requests `1.4.2`.
 
-Nếu có HPA, cần quyết định có quản lý `replicas` từ Git hay giao field này cho autoscaler và cấu hình so sánh thích hợp. Bỏ qua một khác biệt phải dựa trên quyền sở hữu field rõ ràng; bỏ qua quá rộng có thể làm mất tín hiệu drift cần thiết.
+If an HPA is present, decide whether to manage `replicas` from Git or delegate that field to the autoscaler and configure comparison appropriately. Ignoring a difference must be based on clear field ownership; overly broad ignores can suppress essential drift signals.
 
-Không nên xuất toàn bộ live object rồi commit nguyên trạng làm manifest chuẩn. Trước hết cần loại các thông tin do hệ thống quản lý và xác định phần khai báo thực sự muốn sở hữu.
+Do not export an entire live object and commit it verbatim as the standard manifest. First strip system-managed metadata and identify the declarations you genuinely intend to own.
 
-## 9. Một thay đổi có thể ảnh hưởng nhiều Application
+## 9. One Change Can Affect Multiple Applications
 
-Một repository có thể chứa nhiều ứng dụng hoặc môi trường. Một thư mục cũng có thể được nhiều Application sử dụng với đích hoặc tham số khác nhau. Không có quy tắc bắt buộc “một repository bằng một Application”.
+One repository can hold multiple applications or environments. One directory can also be used by multiple Applications with different targets or parameters. There is no mandatory rule that "one repository equals one Application."
 
-Ví dụ, nếu sau này thêm overlay prod cùng tham chiếu `../../base`, sửa base có thể tác động tới cả kết quả render dev và prod. Mức ảnh hưởng còn phụ thuộc revision mà từng Application theo dõi và những patch của từng overlay. Review cần xét các bên sử dụng cấu hình chung, không chỉ tên thư mục vừa sửa.
+For instance, if a prod overlay is later added referencing `../../base`, editing the base can affect both dev and prod rendered outputs. Impact also depends on which revision each Application tracks and each overlay's patches. Reviews should inspect consumers of shared configurations, not just the name of the modified directory.
 
-Một Application cũng có thể tổng hợp nhiều nguồn qua `spec.sources`, chẳng hạn chart bên ngoài kết hợp values nằm trong Git. Khi dùng `sources`, trường `source` đơn bị bỏ qua. Nhiều nguồn giúp ghép các đầu vào có liên quan; không nên dùng nó để gom tùy tiện nhiều ứng dụng độc lập. [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+An Application can also combine multiple sources via `spec.sources`, such as an external chart combined with values stored in Git. When `sources` is used, the singular `source` field is ignored. Multiple sources help join related inputs; do not use it to arbitrarily lump independent applications together. [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-ApplicationSet bổ sung một tầng sinh các Application từ generator và template. Nếu Application được ApplicationSet quản lý, cần tìm nguồn template khi muốn thay đổi bền vững phần cấu hình được sinh. [Giới thiệu ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/).
+ApplicationSet adds a layer generating Applications from generators and templates. If an Application is managed by an ApplicationSet, locate the template source when making persistent changes to the generated configuration. [ApplicationSet Introduction](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/).
 
-## 10. Thêm, sửa, xóa trong Git có tác động gì?
+## 10. What Effect Do Additions, Edits, and Deletions in Git Have?
 
-| Thao tác | Trạng thái mong muốn có thể thay đổi thế nào? | Điều cần xác minh |
+| Action | How might desired state change? | What to verify |
 | --- | --- | --- |
-| Thêm manifest và đưa vào đầu vào render | Xuất hiện đối tượng mới | Manifest có thực sự được nguồn hiện tại đọc không? |
-| Đổi image trong overlay được theo dõi | Pod template của Deployment đổi | Revision đã được Argo CD nhận và có diff chưa? |
-| Đổi file nhưng không đổi kết quả render | Tập đối tượng đích có thể giữ nguyên | So sánh manifest cuối cùng |
-| Xóa manifest khỏi tập render | Đối tượng cũ không còn trong desired | Prune có được yêu cầu hoặc cho phép không? |
-| Di chuyển overlay sang đường dẫn khác | Source path cũ có thể không còn hợp lệ | Application có được cập nhật cùng thay đổi không? |
-| Sửa trực tiếp Deployment live | Git và live có thể lệch | Ai sở hữu thay đổi và chính sách self-heal là gì? |
+| Add manifest and include in render inputs | New object appears | Is the manifest actually read by the current source? |
+| Change image in tracked overlay | Deployment's Pod template changes | Has Argo CD picked up the revision and shown a diff? |
+| Edit file without changing rendered output | Target object set may remain unchanged | Compare final manifests |
+| Remove manifest from render set | Old object is no longer in desired | Is pruning requested or permitted? |
+| Move overlay to another path | Old source path may become invalid | Was the Application updated alongside the change? |
+| Edit live Deployment directly | Git and live may diverge | Who owns the change and what is the self-heal policy? |
 
-Auto-sync, self-heal và prune là các lựa chọn riêng. Xóa file khỏi Git không mặc định khiến tài nguyên tự bị xóa; cần xét chính sách và thao tác đồng bộ. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Auto-sync, self-heal, and prune are separate options. Deleting a file from Git does not automatically delete the resource; consider policy and sync operations. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Xóa bản thân Application là tình huống khác với xóa một manifest workload. Tùy cách xóa và finalizer liên quan, tài nguyên được quản lý có thể được giữ lại hoặc bị xóa theo cơ chế cascading deletion. Không thể suy ra kết quả chỉ từ việc file Application biến mất khỏi repository; còn phải biết thành phần nào quản lý đối tượng Application đó. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+Deleting the Application itself is a different scenario from deleting a workload manifest. Depending on deletion method and associated finalizers, managed resources may be retained or deleted via cascading deletion. You cannot infer the outcome merely from an Application file disappearing from a repository; you must also know which component manages that Application object. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-## 11. Lần theo nguồn khi kết quả không như mong muốn
+## 11. Tracing Back to the Source When Results Do Not Match Expectations
 
-Một trình tự kiểm tra hữu ích là đi từ Application tới kết quả render rồi tới tài nguyên live:
+A useful inspection order goes from Application to rendered output to live resources:
 
-1. Xác định đúng Application và đúng cluster; đọc source, revision, path và destination.
-2. Xác định revision thực tế đang được so sánh hoặc đã sync.
-3. Xem manifest sau render, bao gồm ảnh hưởng của values, patch và override.
-4. Xem diff với tài nguyên live.
-5. Kiểm tra sync operation và tài nguyên Kubernetes nếu thao tác thất bại hoặc workload không sẵn sàng.
+1. Identify the exact Application and cluster; read source, revision, path, and destination.
+2. Identify the actual revision currently compared or synced.
+3. Inspect post-render manifests, including effects of values, patches, and overrides.
+4. Inspect the diff against live resources.
+5. Check the sync operation and Kubernetes resources if the operation failed or the workload is not ready.
 
-Ví dụ các lệnh quan sát, giả định CLI đã kết nối đúng Argo CD và `kubectl` đang dùng đúng context:
+Example inspection commands, assuming the CLI is connected to the right Argo CD instance and `kubectl` uses the right context:
 
 ```bash
 argocd app get catalog-dev
@@ -337,28 +337,28 @@ kubectl get deployment catalog-api -n catalog-dev -o yaml
 kubectl get pods,services -n catalog-dev
 ```
 
-Các lệnh này quan sát các tầng khác nhau. `argocd app manifests` giúp xem phía manifest của Application; `kubectl get deployment` cho biết đối tượng hiện có trong context Kubernetes được chọn. Nếu hai công cụ đang trỏ tới hai hệ thống khác nhau, phép so sánh của người vận hành sẽ sai ngay từ đầu.
+These commands inspect different layers. `argocd app manifests` views the Application's manifest side; `kubectl get deployment` shows the object currently present in the selected Kubernetes context. If the two tools point to different systems, the operator's comparison is wrong from the start.
 
-Ví dụ: bạn thấy Git đã ghi image `1.4.2` nhưng cluster vẫn chạy `1.4.1`. Nguyên nhân có thể là sửa nhầm nhánh, Application pin commit cũ, path trỏ nhầm overlay, override chọn image khác, chưa sync hoặc sync thất bại. Trước khi sửa nóng, hãy xác định tầng nào làm thay đổi chưa đi tiếp được.
+For example, you see Git lists image `1.4.2` while the cluster still runs `1.4.1`. Causes could include editing the wrong branch, Application pinning an old commit, path pointing to the wrong overlay, an override selecting a different image, not syncing yet, or a failed sync. Before hotfixing, pinpoint which layer prevented the change from progressing.
 
-## 12. Tự kiểm tra mô hình
+## 12. Self-Check Your Mental Model
 
-Với ví dụ trong bài, hãy trả lời:
+Using the lesson's example, answer:
 
-1. Vì sao base ghi một replica nhưng desired có hai?
-2. Commit thêm `notes/deployment.yaml` vào repository có tự tạo Deployment không?
-3. Application ở namespace `argocd` có bắt buộc workload cũng ở `argocd` không?
-4. Có cần commit YAML của hai Pod do Deployment tạo ra không?
-5. Đổi tên `deployment.yaml` thành `api.yaml` có bắt buộc tạo Deployment mới không?
-6. Vì sao sửa overlay dev có thể chưa làm prod thay đổi?
+1. Why does the base specify one replica while desired has two?
+2. Does committing `notes/deployment.yaml` to the repository automatically create a Deployment?
+3. Does an Application in namespace `argocd` require its workloads to also be in `argocd`?
+4. Do you need to commit YAML for the two Pods spawned by the Deployment?
+5. Does renaming `deployment.yaml` to `api.yaml` necessarily create a new Deployment?
+6. Why might editing the dev overlay leave prod unchanged?
 
-Gợi ý trả lời:
+Answer hints:
 
-1. Overlay dev tham gia render và thay số replica thành hai.
-2. Chỉ có tác động khi file thuộc đầu vào mà Application thực sự xử lý.
-3. Không; nơi chứa Application và nơi chứa workload là hai thông tin riêng.
-4. Không trong mô hình này; controller Kubernetes tạo và duy trì Pod từ khai báo Deployment.
-5. Không; cần xét danh tính và kết quả manifest, không chỉ tên file.
-6. Prod có thể đọc overlay hoặc revision khác; cần kiểm tra Application tương ứng.
+1. The dev overlay participates in rendering and changes the replica count to two.
+2. It only has an effect if the file belongs to inputs the Application actually processes.
+3. No; where the Application resides and where workloads reside are two separate settings.
+4. Not in this model; Kubernetes controllers create and maintain Pods from the Deployment declaration.
+5. No; consider object identity and manifest output, not just filenames.
+6. Prod may read a different overlay or revision; check the corresponding Application.
 
-Khi đọc một cấu hình triển khai, hãy tìm đủ bốn điều: **nguồn phiên bản nào, manifest cuối cùng là gì, Application nào nối nó với đích nào, và tài nguyên live nào đang được quản lý**. Nắm rõ chuỗi này giúp bạn chỉnh đúng nơi và giải thích được từng bước một thay đổi đi vào cluster.
+When reading a deployment configuration, identify all four elements: **which source version, what the final manifests are, which Application connects it to which target, and which live resources are being managed**. Mastering this chain lets you edit in the right place and explain every step of how a change enters the cluster.

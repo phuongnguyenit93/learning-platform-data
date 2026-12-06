@@ -1,135 +1,135 @@
-# Yêu cầu về tính nhất quán, độ bền và phạm vi giao dịch
+# Consistency, Durability, and Transaction Scope Requirements
 
-> **Học phần:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — truy cập dữ liệu NoSQL từ ứng dụng Java. Trong chương **Lựa chọn kho dữ liệu**, bài này xây dựng cách xác định yêu cầu về tính nhất quán, độ bền và giao dịch trước khi chọn giữa document store (MongoDB), key-value store (Redis), wide-column store (Cassandra) và graph database (Neo4j).
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — accessing NoSQL data from Java applications. In the **Store Selection** chapter, this lesson establishes how to define requirements for consistency, durability, and transactions before choosing among a document store (MongoDB), key-value store (Redis), wide-column store (Cassandra), and graph database (Neo4j).
 
-Một hệ thống có thể đọc/ghi rất nhanh nhưng vẫn chọn sai kho dữ liệu nếu không biết **khi nào dữ liệu mới phải xuất hiện**, **một ghi nhận đã được xác nhận có thể mất trong sự cố nào** và **những thay đổi nào phải thành công hoặc thất bại cùng nhau**. Ba câu hỏi đó quyết định nhiều hơn tên gọi “NoSQL”.
+A system can read and write very fast and still choose the wrong data store if it does not know **when new data must become visible**, **under which failures an acknowledged write may be lost**, and **which changes must succeed or fail together**. Those three questions matter far more than the label "NoSQL".
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chuyển yêu cầu nghiệp vụ thành hợp đồng rõ ràng về mức độ mới của dữ liệu, độ bền sau ghi và phạm vi giao dịch.
-2. Phân biệt *consistency của các bản sao*, *consistency của bất biến nghiệp vụ*, *atomicity* và *isolation*; tránh suy luận rằng một tùy chọn “quorum” tự động giải quyết mọi vấn đề.
-3. Giải thích ý nghĩa của xác nhận ghi (acknowledgement), bản sao, nhật ký bền vững, sao lưu và các chỉ số RPO/RTO.
-4. So sánh các cơ chế liên quan trong MongoDB, Redis, Cassandra và Neo4j; biết nơi cần dùng giao dịch nhiều bản ghi hoặc thiết kế lại ranh giới dữ liệu.
-5. Thiết kế thao tác Java an toàn trước cạnh tranh đồng thời, timeout, retry và trạng thái “không biết ghi đã thành công hay chưa”.
+1. Turn business requirements into clear contracts for data freshness, post-write durability, and transaction scope.
+2. Distinguish *replica consistency*, *business-invariant consistency*, *atomicity*, and *isolation*; avoid assuming a "quorum" option automatically solves everything.
+3. Explain write acknowledgements, replicas, durable logs, backups, and RPO/RTO metrics.
+4. Compare relevant mechanisms across MongoDB, Redis, Cassandra, and Neo4j; recognize when multi-record transactions or redesigned data boundaries are needed.
+5. Design Java operations that are safe against concurrency races, timeouts, retries, and "unknown write outcome" states.
 
-## 2. Bắt đầu bằng một hợp đồng dữ liệu
+## 2. Start with a Data Contract
 
-Cùng một ứng dụng thương mại điện tử có nhiều loại dữ liệu với yêu cầu khác nhau:
+A single e-commerce application has multiple data types with different requirements:
 
-| Nghiệp vụ | Bất biến và khả năng nhìn thấy dữ liệu | Độ bền sau xác nhận | Ranh giới cập nhật |
+| Business Operation | Invariants and Data Visibility | Durability After Ack | Update Boundary |
 | --- | --- | --- | --- |
-| Giữ hàng của một SKU | Không cho số lượng tồn giảm dưới 0; hai yêu cầu đồng thời không được cùng lấy đơn vị hàng cuối | Sau khi báo giữ thành công, mất một tiến trình ứng dụng không làm mất lệnh giữ | Đọc điều kiện và trừ tồn phải là **một thao tác nguyên tử** |
-| Tạo đơn hàng kèm trừ tồn | Không được có đơn đã xác nhận mà tồn chưa được xử lý theo thiết kế nghiệp vụ | Bằng chứng đơn hàng phải tồn tại sau sự cố đã định nghĩa | Nhiều bản ghi cần **một giao dịch** hoặc một quy trình phân tán có bù trừ |
-| Bộ đếm lượt xem | Có thể hiển thị số liệu trễ vài giây; có thể tổng hợp lại | Có thể chấp nhận mất một phần số đếm gần nhất nếu có nguồn tái tạo | Một khóa/đếm, không cần giao dịch đa bản ghi |
-| Quan hệ bạn bè trên đồ thị | Khi xác nhận kết nối, nút và cạnh cần thỏa ràng buộc nghiệp vụ | Quan hệ đã xác nhận cần sống sót qua sự cố máy chủ dự kiến | Nhiều nút/cạnh trong cùng cơ sở dữ liệu đồ thị |
-| Sự kiện đo lường | Người đọc chấp nhận dữ liệu đến chậm; không được nhân đôi sự kiện khi gửi lại | Phải biết mất tối đa bao nhiêu sự kiện trong lỗi nút/vùng | Ghi theo khóa phân vùng, bảo đảm xử lý lặp bằng mã sự kiện |
+| Reserve stock for one SKU | Available quantity must not drop below 0; two concurrent requests must not claim the last unit | After reporting reservation success, losing an app process must not lose the reservation | Checking the condition and deducting stock must be **one atomic operation** |
+| Create order and deduct stock | No confirmed order may exist without the corresponding stock update per business design | Order evidence must survive defined failures | Multiple records require **one transaction** or a distributed workflow with compensation |
+| View counter | Metrics may display a few seconds late; can be recomputed | Losing a portion of recent counts is acceptable if a source exists to rebuild | Single key/counter; no multi-record transaction needed |
+| Graph friendship relationship | Once connection is confirmed, nodes and edges must satisfy business constraints | Confirmed relationships must survive expected server failures | Multiple nodes/edges within the same graph database |
+| Telemetry events | Readers accept delayed data; events must not be duplicated on resend | Must know maximum events lost on node/zone failure | Partition-keyed writes; duplicate handling via event ID |
 
-Viết hợp đồng dưới dạng kiểm chứng được thay vì ghi “cần consistency cao”:
+Write contracts in verifiable terms rather than writing "needs high consistency":
 
-- **Visibility:** Sau khi API trả `201 Created`, phiên của người tạo phải đọc lại được đơn hàng; màn hình thống kê được phép chậm tối đa 5 giây.
-- **Invariant:** `available >= 0` tại mọi thời điểm được hệ thống xác nhận. Bất biến phải được bảo vệ bởi cơ chế đồng thời thực sự, không chỉ bằng `if` trong Java.
-- **Durability:** Sau khi phản hồi thành công, hệ thống phải chịu được lỗi một nút dữ liệu theo cấu hình triển khai; yêu cầu riêng nếu muốn chịu mất cả vùng.
-- **Atomic scope:** Thay đổi của đơn và bản ghi tồn phải cùng được commit, hoặc hệ thống phải thể hiện rõ trạng thái trung gian để bù trừ.
-- **Failure contract:** Nếu client timeout sau khi gửi lệnh, có thể truy vấn bằng `requestId` để xác định kết quả mà không thực hiện hiệu ứng hai lần.
-- **SLO:** Đặt giới hạn độ trễ p95/p99, tải, tỷ lệ lỗi, mức sẵn sàng và điều kiện mạng có thể gặp.
+- **Visibility:** After the API returns `201 Created`, the creator's session must be able to read back the order; analytics screens may lag up to 5 seconds.
+- **Invariant:** `available >= 0` at every system-acknowledged state. Invariants must be enforced by real concurrency mechanisms, not merely an `if` check in Java.
+- **Durability:** After a success response, the system must tolerate losing one data node per deployment configuration; separate requirements apply if surviving a full zone loss is required.
+- **Atomic scope:** Order changes and stock record changes must commit together, or the system must represent intermediate states explicitly for compensation.
+- **Failure contract:** If a client times out after sending a command, it can query by `requestId` to determine the outcome without applying the effect twice.
+- **SLO:** Set limits for p95/p99 latency, load, error rate, availability, and expected network conditions.
 
-Hai thông số thường đi cùng yêu cầu độ bền:
+Two metrics typically accompany durability requirements:
 
-- **RPO (Recovery Point Objective):** Lượng dữ liệu tối đa có thể mất khi khôi phục, thường diễn tả bằng thời gian hoặc số sự kiện. RPO = 0 là yêu cầu rất mạnh, phải gắn với một loại sự cố cụ thể.
-- **RTO (Recovery Time Objective):** Khoảng thời gian tối đa để dịch vụ khôi phục hoạt động, khác với lượng dữ liệu bị mất.
+- **RPO (Recovery Point Objective):** Maximum acceptable data loss upon recovery, usually expressed as time or event count. RPO = 0 is a very strong requirement and must be tied to a specific failure class.
+- **RTO (Recovery Time Objective):** Maximum acceptable time to restore service operation, distinct from the amount of data lost.
 
-## 3. “Tính nhất quán” có nhiều nghĩa
+## 3. "Consistency" Has Multiple Meanings
 
-### 3.1. Tính nhất quán của bản sao: một lần ghi được nhìn thấy lúc nào?
+### 3.1. Replica Consistency: When Does a Write Become Visible?
 
-Khi dữ liệu được sao chép tới nhiều nút, một lần đọc có thể đi tới nút chưa nhận cập nhật. Những mô hình cần phân biệt:
+When data is replicated across multiple nodes, a read may hit a node that has not yet received an update. Models to distinguish:
 
-| Mô hình / bảo đảm | Ý nghĩa thực tế | Ví dụ cần cân nhắc |
+| Model / Guarantee | Practical Meaning | Cases to Consider |
 | --- | --- | --- |
-| **Linearizability** | Mỗi thao tác trên đối tượng có vẻ xảy ra tại một thời điểm duy nhất giữa lúc bắt đầu và kết thúc; đọc bắt đầu sau ghi thành công phải thấy kết quả của ghi đó | Khóa điều phối, quyết định sở hữu tài nguyên |
-| **Strong consistency** | Tên gọi chung, cần hỏi chính xác là linearizable, serializable, hay đọc bản sao mới nhất theo một chính sách cụ thể | Không dùng từ “strong” làm điều kiện kiểm thử |
-| **Read-your-writes** | Một phiên đọc thấy chính các ghi đã thành công của phiên ấy | Người mua vừa tạo đơn phải thấy đơn |
-| **Monotonic reads** | Cùng một phiên không nhìn thấy dữ liệu lùi về phiên bản cũ hơn sau khi đã thấy phiên bản mới | Đổi giữa các read replica |
-| **Causal consistency** | Những thao tác có quan hệ nhân quả được quan sát theo đúng thứ tự; không nhất thiết mọi thao tác độc lập đều có một thứ tự toàn cục | Ghi bình luận sau khi tạo bài viết |
-| **Eventual consistency** | Nếu ngừng ghi và mạng hồi phục, các bản sao cuối cùng hội tụ; trong thời gian chuyển tiếp có thể đọc giá trị cũ | Bảng đếm, gợi ý, dữ liệu cache |
+| **Linearizability** | Every operation on an object appears to occur at a single point in time between start and completion; a read starting after a successful write must see that write's result | Coordination locks, resource ownership decisions |
+| **Strong consistency** | Umbrella term; must ask specifically whether linearizable, serializable, or reading the latest replica under a specific policy is meant | Do not use the word "strong" as a test criterion |
+| **Read-your-writes** | A session's reads observe the successful writes made by that same session | A buyer who just placed an order must see it |
+| **Monotonic reads** | Within the same session, reads do not revert to an older version after already observing a newer one | Switching across read replicas |
+| **Causal consistency** | Causally related operations are observed in order; unrelated operations need not share a single global order | Posting a comment after creating a post |
+| **Eventual consistency** | If writes stop and the network heals, replicas eventually converge; stale values may be read in the meantime | Counters, recommendations, cached data |
 
-**Linearizability** nói về thứ tự theo thời gian thực của thao tác; **serializability** nói về tính tương đương với một lịch thực hiện tuần tự của *các giao dịch*. Một hệ thống có thể cung cấp isolation ở mức snapshot cho giao dịch mà không đạt serializable trong mọi tình huống.
+**Linearizability** describes real-time ordering of single-object operations; **serializability** describes equivalence to some serial execution schedule of *transactions*. A system can provide snapshot isolation for transactions without achieving serializability in all scenarios.
 
-### 3.2. Tính nhất quán của bất biến nghiệp vụ
+### 3.2. Business-Invariant Consistency
 
-Đây là chữ **C** trong ACID: mọi giao dịch được commit phải giữ dữ liệu thỏa các ràng buộc được định nghĩa. Ví dụ, khi chuyển tiền, tổng tiền ở hai tài khoản không tự tăng hoặc giảm; khi đặt hàng, tồn kho không âm.
+This is the **C** in ACID: every committed transaction must leave data satisfying defined constraints. For instance, during a fund transfer, the sum across both accounts must not spontaneously increase or decrease; when placing an order, inventory must not go negative.
 
-Việc đọc từ quorum hoặc chọn nút primary **không tự động** bảo vệ ràng buộc nhiều bản ghi. Nếu ứng dụng đọc `stock = 1`, kiểm tra trong Java rồi gửi một lệnh trừ sau đó, hai luồng có thể cùng vượt qua bước kiểm tra. Cần cập nhật có điều kiện ngay trong storage, transaction thích hợp hoặc mô hình dữ liệu khác.
+Reading from a quorum or routing to a primary node **does not automatically** protect multi-record constraints. If the application reads `stock = 1`, checks it in Java, and then sends a decrement command, two threads can both pass the check. You need a conditional update directly in storage, an appropriate transaction, or a different data model.
 
-### 3.3. Replica quorum không phải là giao dịch
+### 3.3. Replica Quorum Is Not a Transaction
 
-Với replication factor `RF`, một số hệ dùng mức đọc `R` và mức ghi `W`. Điều kiện `R + W > RF` tạo sự giao nhau về mặt tập nút *trong những giả định cụ thể*. Nhưng nó không mặc nhiên cung cấp linearizability, thứ tự cập nhật xuyên khóa, isolation, hay tự động xử lý đồng hồ và ghi đồng thời. Cassandra còn dùng cơ chế hòa giải phiên bản và có đường xử lý riêng cho lightweight transaction.
+Given replication factor `RF`, some systems use read level `R` and write level `W`. The condition `R + W > RF` creates node-set overlap *under specific assumptions*. However, it does not inherently provide linearizability, cross-key update ordering, isolation, or automatic handling of clocks and concurrent writes. Cassandra also relies on version reconciliation and provides a separate path for lightweight transactions.
 
-Tương tự, CAP đề cập lựa chọn giữa **consistency và khả năng phục vụ một số yêu cầu khi xảy ra network partition**. Không thể gắn nhãn cố định “CP” hay “AP” cho mọi API của một sản phẩm: kết quả phụ thuộc topology, mức nhất quán được chọn, cách định tuyến và thao tác cụ thể. Trong điều kiện mạng bình thường, đánh đổi độ trễ với consistency vẫn tồn tại.
+Similarly, CAP addresses the trade-off between **consistency and serving certain requests during a network partition**. You cannot stamp a fixed "CP" or "AP" label onto every API of a product: outcomes depend on topology, chosen consistency levels, routing, and specific operations. Even during normal network conditions, the trade-off between latency and consistency still exists.
 
-## 4. Độ bền: thành công ở tầng nào?
+## 4. Durability: Success at Which Layer?
 
-Hãy tách các mốc sau:
+Separate the following milestones:
 
-1. Lệnh đã tới tiến trình máy chủ.
-2. Máy chủ đã áp dụng thay đổi vào cấu trúc dữ liệu trong bộ nhớ.
-3. Thay đổi đã được ghi vào log/bộ nhớ bền vững theo chính sách fsync.
-4. Một số bản sao đã nhận và xác nhận ghi.
-5. Ứng dụng nhận phản hồi thành công.
-6. Dữ liệu đã có bản sao dự phòng, bản sao lưu và quy trình khôi phục có kiểm chứng.
+1. The command reached the server process.
+2. The server applied the change to in-memory data structures.
+3. The change was written to a durable log/storage according to the fsync policy.
+4. A subset of replicas received and acknowledged the write.
+5. The application received a success response.
+6. The data has standby replicas, backups, and a verified recovery procedure.
 
-Các mốc không đồng nghĩa. “Đã tới hai replica” có thể chưa đồng nghĩa “hai replica đã fsync”. “Đã fsync ở một máy” không đảm bảo chịu được mất cả máy nếu không có bản sao. “Có ba bản sao” cũng không thay thế backup khi xóa nhầm hoặc dữ liệu bị mã hóa hỏng.
+These milestones are not synonymous. "Reached two replicas" may not mean "both replicas called fsync". "Fsynced on one machine" does not guarantee surviving full machine loss without replicas. "Having three replicas" also does not replace backups when accidental deletion or data corruption occurs.
 
-| Cơ chế | Bảo vệ chủ yếu | Giới hạn cần làm rõ |
+| Mechanism | Primary Protection | Limitations to Clarify |
 | --- | --- | --- |
-| Journal / write-ahead log / commit log | Khôi phục thay đổi sau khi tiến trình hoặc nút khởi động lại | Phụ thuộc chính sách flush/fsync và trạng thái ổ đĩa |
-| Xác nhận ghi từ nhiều bản sao | Giảm rủi ro mất dữ liệu khi một nút hỏng | Bản sao có thể cùng lỗi do nguồn điện, rack hoặc vùng |
-| AOF / snapshot | Khôi phục trạng thái của hệ lưu trong bộ nhớ | Mức mất dữ liệu phụ thuộc chế độ đồng bộ và thời điểm snapshot |
-| Backup được thử restore | Khôi phục sau xóa nhầm, hỏng dữ liệu, mất cụm | Tần suất backup tạo ra RPO riêng; restore cần thời gian |
-| Idempotency và audit log | Kiểm soát phát lại yêu cầu, giải quyết ghi không rõ kết quả | Không thay thế ghi bền vững của dữ liệu gốc |
+| Journal / write-ahead log / commit log | Recover changes after a process or node restarts | Depends on flush/fsync policy and disk state |
+| Multi-replica write acknowledgement | Reduces data loss risk when a single node fails | Replicas may share failure domains such as power, rack, or zone |
+| AOF / snapshot | Restores state of an in-memory store | Data loss window depends on sync mode and snapshot timing |
+| Restore-tested backups | Recovers from accidental deletion, data corruption, cluster loss | Backup frequency creates its own RPO; restore takes time |
+| Idempotency and audit log | Controls request replay, resolves uncertain write outcomes | Does not replace durable persistence of primary data |
 
-**Ví dụ:** Redis bật AOF với `appendfsync everysec` thường đánh đổi một khoảng mất cập nhật gần thời điểm sự cố để đạt throughput; đó không phải lời cam kết cứng “chỉ mất đúng 1 giây”. MongoDB `writeConcern: "majority"` đòi ghi được xác nhận bởi đa số thành viên có quyền bỏ phiếu theo cấu hình, nhưng mức chịu lỗi còn phụ thuộc phân bố replica và chính sách journaling. Cassandra cần xét cả consistency level, replication factor lẫn cách đồng bộ commit log. Neo4j có giao dịch ACID trong một database, song mức chịu mất nút/vùng vẫn phụ thuộc cách triển khai cluster.
+**Examples:** Enabling Redis AOF with `appendfsync everysec` generally trades a window of recent updates near a crash for throughput; it is not a hard promise of "losing at most exactly 1 second". MongoDB `writeConcern: "majority"` requires write acknowledgement from a majority of voting members per configuration, yet fault tolerance still depends on replica placement and journaling policy. Cassandra requires examining consistency level, replication factor, and commit-log synchronization. Neo4j provides ACID transactions within a single database, while surviving node/zone loss still depends on cluster deployment.
 
-Khi định nghĩa “không được mất dữ liệu”, luôn nêu rõ tình huống: **crash một process, mất một node, mất một availability zone, mất một region, mất kết nối mạng, hoặc thao tác xóa nhầm**. Các tình huống này dẫn tới thiết kế khác nhau.
+When defining "must not lose data", always state the scenario: **single process crash, single node loss, availability zone loss, region loss, network partition, or accidental deletion**. Each scenario drives different designs.
 
-## 5. Phạm vi giao dịch và mức cô lập
+## 5. Transaction Scope and Isolation Levels
 
-Bốn thuộc tính ACID cần hiểu đúng:
+Understand the four ACID properties accurately:
 
-- **Atomicity:** Các thay đổi trong ranh giới giao dịch được commit cùng nhau hoặc không được commit.
-- **Consistency:** Những ràng buộc dữ liệu được giữ nếu transaction và ứng dụng khai báo/thi hành chúng đúng.
-- **Isolation:** Các giao dịch đồng thời ảnh hưởng nhau đến mức nào; snapshot isolation không loại bỏ mọi trường hợp write skew.
-- **Durability:** Transaction đã được xác nhận sẽ sống sót theo chính sách lưu trữ và failure model.
+- **Atomicity:** Changes within a transaction boundary commit together or not at all.
+- **Consistency:** Data constraints hold provided the transaction and application declare and enforce them properly.
+- **Isolation:** How much concurrent transactions affect each other; snapshot isolation does not eliminate all write skew anomalies.
+- **Durability:** Confirmed transactions survive according to storage policies and the failure model.
 
-Trước khi chọn store, hãy vẽ ranh giới dữ liệu cần nguyên tử. Đây có thể là một document, một key, một partition, nhiều document trong cùng MongoDB deployment, hoặc một tập nút/cạnh trong một Neo4j database. **Giao dịch giữa MongoDB + Redis + Cassandra + Neo4j không tự nhiên trở thành một transaction duy nhất.** Nếu phải phối hợp nhiều hệ, dùng outbox, saga và thao tác bù trừ có theo dõi trạng thái.
+Before picking a store, draw the data boundary that must be atomic. This may be one document, one key, one partition, multiple documents within the same MongoDB deployment, or a set of nodes/edges in one Neo4j database. **Operations across MongoDB + Redis + Cassandra + Neo4j do not naturally combine into a single transaction.** When coordinating multiple systems, use outbox, saga, and tracked compensation steps.
 
-### 5.1. So sánh theo cơ chế thực tế
+### 5.1. Comparison by Practical Mechanisms
 
-| Hệ lưu trữ | Khả năng kiểm soát đọc/ghi | Độ bền cần cấu hình | Ranh giới nguyên tử/giao dịch | Điểm dễ hiểu sai |
+| Storage System | Read/Write Controls | Durability to Configure | Atomic/Transaction Boundary | Common Misconceptions |
 | --- | --- | --- | --- | --- |
-| **MongoDB** — document | `readConcern`, `readPreference`, `writeConcern`; có `"linearizable"` cho những đọc một document phù hợp điều kiện | `w: "majority"`, journal theo chính sách triển khai, topology replica set/sharded cluster | Thao tác trên **một document** nguyên tử; hỗ trợ transaction **nhiều document/collection** trong deployment hỗ trợ | `readConcern: "majority"` không tự nó đồng nghĩa mọi đọc đều linearizable; transaction snapshot không tự giải quyết mọi write skew |
-| **Redis** — key-value/in-memory | Lệnh đơn trên instance được xử lý tuần tự; đọc từ replica có thể trễ vì replication thường bất đồng bộ | RDB, AOF và `appendfsync`; có thể dùng `WAIT` để chờ replica xác nhận đã nhận ghi | Lệnh đơn nguyên tử; `MULTI/EXEC` và Lua tạo nhóm thao tác nguyên tử về thực thi trên server; `WATCH` hỗ trợ optimistic concurrency | `MULTI/EXEC` không tự rollback các lệnh đã chạy khi lệnh sau báo lỗi; `WAIT` không biến Redis thành hệ commit đồng thuận hoặc tự bảo đảm fsync |
-| **Cassandra** — wide-column | `ONE`, `LOCAL_QUORUM`, `QUORUM`, `ALL` tùy topology; `SERIAL`/`LOCAL_SERIAL` cho LWT | Replication factor, commit log và chính sách flush; cần tính riêng mỗi datacenter | Cập nhật ở granularity row/partition; `IF ...` dùng lightweight transaction để so sánh và ghi có điều kiện trong phạm vi hỗ trợ | Logged batch không cung cấp isolation và rollback kiểu SQL cho nhiều partition; quorum thường không thay thế LWT |
-| **Neo4j** — graph | Giao dịch đọc/ghi với driver routing; bookmarks giúp giữ thứ tự nhân quả giữa phiên | Log, lưu trữ bền vững, cluster và backup theo cấu hình | ACID transaction cho nhiều nút/cạnh trong **một database** | Không suy ra transaction nguyên tử xuyên nhiều database hoặc dịch vụ bên ngoài; bookmark không phải transaction phân tán |
+| **MongoDB** — document | `readConcern`, `readPreference`, `writeConcern`; `"linearizable"` available for qualifying single-document reads | `w: "majority"`, journaling per deployment policy, replica set/sharded cluster topology | Single-**document** operations are atomic; supports **multi-document/collection** transactions in supported deployments | `readConcern: "majority"` alone does not make all reads linearizable; snapshot transactions do not automatically prevent all write skew |
+| **Redis** — key-value/in-memory | Single commands on an instance execute sequentially; replica reads may lag because replication is typically async | RDB, AOF, and `appendfsync`; `WAIT` can wait for replicas to acknowledge receiving writes | Single commands are atomic; `MULTI/EXEC` and Lua execute a group of commands atomically on the server; `WATCH` aids optimistic concurrency | `MULTI/EXEC` does not automatically roll back earlier commands if a later command errors; `WAIT` does not turn Redis into consensus commit or guarantee fsync |
+| **Cassandra** — wide-column | `ONE`, `LOCAL_QUORUM`, `QUORUM`, `ALL` depending on topology; `SERIAL`/`LOCAL_SERIAL` for LWT | Replication factor, commit log, and flush policy; must account per datacenter | Updates at row/partition granularity; `IF ...` uses lightweight transactions for compare-and-set within supported scope | Logged batches do not provide SQL-style isolation and multi-partition rollback; regular quorums do not replace LWT |
+| **Neo4j** — graph | Read/write transactions with driver routing; bookmarks preserve causal order across sessions | Logs, durable storage, clustering, and backups per configuration | ACID transactions across multiple nodes/edges within **one database** | Do not assume atomic transactions across multiple databases or external services; bookmarks are not distributed transactions |
 
-Bảng chỉ trình bày **cơ chế có thể cấu hình**, chưa phải cam kết của một deployment cụ thể. Khi vận hành phải xác định phiên bản, loại cluster, tài nguyên lưu trữ, số replica, vị trí datacenter và tham số driver.
+The table describes **configurable mechanisms**, not guarantees of a specific deployment. In production, verify version, cluster type, storage resources, replica count, datacenter placement, and driver parameters.
 
-### 5.2. Thiết kế theo ranh giới dữ liệu
+### 5.2. Designing Around Data Boundaries
 
-- **MongoDB:** Nếu mọi dữ liệu cần đồng bộ nằm gọn trong một document với kích thước và mẫu truy vấn hợp lý, thao tác đơn document thường đơn giản hơn transaction nhiều document. Khi một bất biến thực sự trải trên nhiều document, dùng transaction và đánh giá chi phí lock, retry, độ trễ.
-- **Redis:** Đưa phép kiểm tra và cập nhật liên quan vào **một lệnh, script hoặc transaction với `WATCH`**. Với Redis Cluster, các khóa của thao tác nhiều khóa cần thỏa quy tắc cùng hash slot. Dùng Redis làm cache/lock/đếm cần phân tích cả mất ghi sau failover.
-- **Cassandra:** Thiết kế schema theo truy vấn và partition key. LWT hỗ trợ compare-and-set có điều kiện, nhưng tốn chi phí đồng thuận; không lấy logged batch xuyên nhiều partition làm cơ chế giữ bất biến kế toán.
-- **Neo4j:** Dùng transaction để cập nhật nhiều quan hệ/nút có liên quan trong cùng database; bổ sung constraint và quy tắc xử lý concurrent update để bảo vệ tính hợp lệ.
+- **MongoDB:** If all data needing synchronization fits cleanly in a single document with reasonable size and query patterns, single-document operations are simpler than multi-document transactions. When an invariant genuinely spans multiple documents, use transactions and evaluate lock, retry, and latency costs.
+- **Redis:** Put related checks and updates into **one command, script, or transaction with `WATCH`**. With Redis Cluster, keys in multi-key operations must satisfy hash-slot co-location rules. Using Redis for caches/locks/counters also requires analyzing lost writes after failover.
+- **Cassandra:** Design schemas around queries and partition keys. LWT supports conditional compare-and-set, but incurs consensus overhead; do not rely on logged batches across partitions as an accounting-invariant mechanism.
+- **Neo4j:** Use transactions to update related relationships/nodes within the same database; add constraints and concurrent-update handling rules to protect validity.
 
-## 6. Ví dụ triển khai từ ứng dụng Java
+## 6. Implementation Examples from a Java Application
 
-Các đoạn code dưới đây minh họa phần quan trọng của hợp đồng dữ liệu; giả định driver đã được cấu hình và các biến `client`, `session`, collection, khóa nghiệp vụ đã tồn tại. Cần kiểm tra API theo phiên bản driver đang dùng khi đưa vào dự án.
+The snippets below illustrate key parts of the data contract; they assume drivers are already configured and variables like `client`, `session`, collections, and business keys exist. Check exact APIs for your driver version before adopting in a project.
 
-### 6.1. MongoDB: giữ bất biến tồn kho và tạo đơn cùng transaction
+### 6.1. MongoDB: Enforcing Inventory Invariants and Creating an Order in One Transaction
 
-Nếu chỉ cần trừ tồn một document, thao tác `updateOne` có điều kiện `available >= qty` là đủ để tránh hai request cùng lấy phần hàng cuối. Khi phải **tạo đơn và trừ tồn nguyên tử**, dùng transaction nhiều document:
+If only deducting stock on a single document, a conditional `updateOne` checking `available >= qty` suffices to prevent two requests from taking the last unit. When you must **create an order and deduct stock atomically**, use a multi-document transaction:
 
 ```java
 TransactionOptions options = TransactionOptions.builder()
@@ -149,7 +149,7 @@ try (ClientSession session = mongoClient.startSession()) {
         );
 
         if (stock.getModifiedCount() != 1) {
-            throw new IllegalStateException("Khong du ton kho");
+            throw new IllegalStateException("Insufficient stock");
         }
 
         orders.insertOne(
@@ -164,11 +164,11 @@ try (ClientSession session = mongoClient.startSession()) {
 }
 ```
 
-Bất biến được thực thi **bên trong MongoDB**, không dựa vào một lần đọc rồi tính toán ở Java. Mã đơn hàng `orderId` cần duy nhất (có unique index) và request cần có cơ chế idempotency. Callback của `withTransaction` có thể được gọi lại khi driver retry lỗi tạm thời; không gửi email, tính phí dịch vụ ngoài hoặc phát thông báo trực tiếp bên trong callback. Khi cần phát sự kiện “đơn đã tạo”, ghi outbox cùng transaction và phát sau commit.
+The invariant is enforced **inside MongoDB**, not via a read followed by Java-side calculation. The `orderId` must be unique (with a unique index) and requests need idempotency handling. The `withTransaction` callback can be re-invoked when the driver retries transient errors; do not send emails, charge external services, or emit notifications directly inside the callback. When an "order created" event must be published, write an outbox record in the same transaction and publish after commit.
 
-### 6.2. Redis: kiểm tra và trừ tồn trong một script nguyên tử
+### 6.2. Redis: Checking and Deducting Stock in One Atomic Script
 
-Không thực hiện hai lệnh tách biệt kiểu `GET stock`, kiểm tra trong Java, rồi `DECRBY`; giữa hai lệnh, request khác có thể thay đổi số lượng. Một Lua script chạy nguyên tử trên Redis server đối với các lệnh nó thực hiện:
+Do not issue two separate commands such as `GET stock`, check in Java, and then `DECRBY`; another request can modify the count between the two commands. A Lua script runs atomically on the Redis server with respect to the commands it executes:
 
 ```java
 String reserveScript = """
@@ -189,15 +189,15 @@ Long reserved = redisCommands.eval(
 );
 
 if (reserved != 1L) {
-    throw new IllegalStateException("Khong du ton kho");
+    throw new IllegalStateException("Insufficient stock");
 }
 ```
 
-Phép kiểm tra và trừ tồn sẽ không bị xen ngang bởi lệnh khác trên instance đang thực thi. Nhưng **atomicity trong bộ nhớ không đồng nghĩa durability sau failover**. Nếu kết quả này là cơ sở xác nhận đơn hàng có giá trị pháp lý/tài chính, cần thiết kế nguồn lưu bền vững và cách hòa giải khi Redis đổi primary. Script cũng không cung cấp rollback tổng quát nếu bản thân script ghi một phần rồi phát sinh lỗi; nên viết ngắn, xác thực tham số và kiểm soát lỗi trước cập nhật.
+Checking and deducting will not be interleaved by other commands on the executing instance. However, **in-memory atomicity does not equal durability across failovers**. If this outcome backs legally or financially binding orders, design a durable backing store and reconciliation when Redis promotes a new primary. Scripts also do not provide general rollback if the script performs partial writes and then errors; keep scripts short, validate inputs, and guard errors before mutating.
 
-### 6.3. Cassandra: compare-and-set bằng lightweight transaction
+### 6.3. Cassandra: Compare-and-Set via Lightweight Transactions
 
-Một trường hợp phù hợp là cập nhật có điều kiện trên **cùng partition key**. Giá trị kỳ vọng được đọc trước; lệnh CAS chỉ thành công nếu trạng thái vẫn khớp.
+A valid use case is a conditional update on the **same partition key**. The expected value is read beforehand; the CAS command succeeds only if the state still matches.
 
 ```java
 PreparedStatement prepared = cassandraSession.prepare(
@@ -215,15 +215,15 @@ Row result = cassandraSession.execute(statement).one();
 boolean applied = result != null && result.getBoolean("[applied]");
 
 if (!applied) {
-    // Đọc lại trạng thái và quyết định thử lại theo quy tắc nghiệp vụ.
+    // Re-read state and decide whether to retry according to business rules.
 }
 ```
 
-LWT có chi phí cao hơn ghi thông thường do thực hiện giao thức đồng thuận. `LOCAL_QUORUM` và `LOCAL_SERIAL` chỉ thích hợp khi giả định topology, datacenter và yêu cầu consistency tương ứng được thỏa mãn. Nếu cần điều kiện xuyên nhiều partition, thiết kế lại aggregate hoặc áp dụng workflow thay vì coi nhiều LWT riêng lẻ là một transaction.
+LWT incurs higher latency than standard writes because it executes a consensus protocol. `LOCAL_QUORUM` and `LOCAL_SERIAL` are only appropriate when the corresponding topology, datacenter, and consistency assumptions hold. If conditions span multiple partitions, redesign the aggregate or apply a workflow rather than treating separate LWTs as one transaction.
 
-### 6.4. Neo4j: thay đổi quan hệ trong một transaction
+### 6.4. Neo4j: Modifying Relationships in One Transaction
 
-Khi nghiệp vụ dựa vào quan hệ, transaction của Neo4j cho phép gộp nhiều thay đổi trên graph vào một đơn vị commit:
+When business logic depends on relationships, Neo4j transactions let you group multiple graph changes into a single commit unit:
 
 ```java
 try (org.neo4j.driver.Session session =
@@ -242,68 +242,68 @@ try (org.neo4j.driver.Session session =
 }
 ```
 
-`executeWrite` có cơ chế retry đối với một số lỗi tạm thời; callback phải tránh side effect bên ngoài graph. Đặt uniqueness constraint phù hợp trên `:User(id)`, kiểm soát tình huống hai đỉnh không tồn tại và dùng bookmark/session thích hợp nếu phiên đọc kế tiếp cần thấy thay đổi vừa ghi trên cluster.
+`executeWrite` includes retry handling for certain transient errors; callbacks must avoid side effects outside the graph. Place an appropriate uniqueness constraint on `:User(id)`, handle cases where either node does not exist, and use bookmarks/sessions appropriately if subsequent reads must observe recent writes across a cluster.
 
-## 7. Bảng ra quyết định theo yêu cầu
+## 7. Requirements-Based Decision Table
 
-| Trường hợp | Hợp đồng tối thiểu | Hướng thiết kế đáng khảo sát | Khi nào cần cân nhắc lại |
+| Scenario | Minimum Contract | Design Direction Worth Exploring | When to Reconsider |
 | --- | --- | --- | --- |
-| Hồ sơ người dùng là một document | Update nguyên tử một hồ sơ, đọc lại phiên bản vừa ghi | MongoDB document + conditional update; read/write concern theo SLO | Nhiều hồ sơ phải cùng thỏa một bất biến |
-| Cache phiên đăng nhập có TTL | Một khóa cập nhật nguyên tử, chấp nhận mất cache và tái tạo | Redis `SET ... NX EX` hoặc thao tác khóa tương ứng | Cache thực chất là nơi duy nhất lưu quyền truy cập không thể khôi phục |
-| Bộ đếm / bảng xếp hạng | Update nhanh, chịu được phục hồi bằng nguồn sự kiện | Redis với AOF/replica phù hợp, hoặc pipeline tổng hợp | Không được mất một đơn vị đếm nào trong mọi kiểu lỗi |
-| Sự kiện lớn, ghi phân tán | Scale theo partition; RPO, cấp đọc/ghi và chống gửi trùng rõ ràng | Cassandra với partition key, replication factor và consistency level được kiểm chứng | Có transaction nhiều partition và isolation mạnh |
-| Mối quan hệ cần cập nhật nhiều cạnh | Giữ constraint graph và commit cùng nhau | Neo4j transaction trong một database | Cần commit đồng thời với thanh toán hay một store khác |
-| Đơn hàng và tồn kho | Không có đơn xác nhận nếu cập nhật tồn liên quan chưa hoàn thành | MongoDB transaction nếu dữ liệu cùng deployment; hoặc workflow trạng thái + outbox/saga | Giao dịch trải nhiều loại store, nhiều dịch vụ, yêu cầu throughput quá cao cho transaction |
+| User profile as one document | Atomic update of one profile, read back latest version | MongoDB document + conditional update; read/write concern per SLO | Multiple profiles must jointly satisfy an invariant |
+| Login session cache with TTL | Single-key atomic update, tolerate cache loss and rebuild | Redis `SET ... NX EX` or equivalent key operation | Cache is actually the sole unrecoverable store of access grants |
+| Counters / leaderboards | Fast updates, tolerate recovery from event source | Redis with suitable AOF/replicas, or aggregation pipeline | Zero unit loss required across every failure class |
+| High-volume distributed events | Partition scaling; clear RPO, read/write levels, and deduplication | Cassandra with verified partition key, replication factor, and consistency level | Cross-partition transactions with strong isolation |
+| Relationships needing multi-edge updates | Preserve graph constraints and commit together | Neo4j transaction within one database | Must commit atomically with payment or another store |
+| Orders and inventory | No confirmed order without completing corresponding stock update | MongoDB transaction if co-located in same deployment; or state workflow + outbox/saga | Transactions span multiple store types, services, or exceed transaction throughput limits |
 
-**Không chọn chỉ từ bảng này.** Chạy thử với phân bố khóa, mẫu truy vấn, số replica, sự cố và độ trễ thực tế; cùng một công nghệ có thể phù hợp hoặc không tùy contract của từng nghiệp vụ.
+**Do not choose from this table alone.** Test with realistic key distribution, query shapes, replica counts, failures, and latency; the same technology may or may not fit depending on each operation's contract.
 
-## 8. Timeout, retry và kết quả ghi chưa xác định
+## 8. Timeouts, Retries, and Uncertain Write Outcomes
 
-Đây là trường hợp thường xuyên gây trùng đơn hoặc trừ tiền hai lần:
+This scenario frequently causes duplicate orders or double charges:
 
 ```mermaid
 sequenceDiagram
-    participant J as Ứng dụng Java
-    participant D as Kho dữ liệu
-    J->>D: Ghi với requestId = R123
-    D->>D: Ghi/commit thành công
-    D--xJ: Phản hồi bị mất trên mạng
-    Note over J: Timeout không chứng minh ghi thất bại
-    J->>D: Truy vấn hoặc retry với R123
-    D->>D: Kiểm tra idempotency, đối chiếu kết quả
-    D-->>J: Trả trạng thái đã có
+    participant J as Java Application
+    participant D as Data Store
+    J->>D: Write with requestId = R123
+    D->>D: Write/commit succeeds
+    D--xJ: Response lost on the network
+    Note over J: Timeout does not prove write failed
+    J->>D: Query or retry with R123
+    D->>D: Check idempotency, reconcile result
+    D-->>J: Return existing status
 ```
 
-Nguyên tắc xử lý:
+Handling principles:
 
-1. **Gán mã idempotency bền vững** theo thao tác nghiệp vụ (`orderId`, `paymentRequestId`, `eventId`); đặt unique constraint hoặc cơ chế compare-and-set phù hợp. Redis TTL key chỉ chống lặp trong khoảng TTL và theo khả năng sống sót của Redis.
-2. **Tách “thất bại chắc chắn” khỏi “chưa biết kết quả”.** Timeout có thể xảy ra sau commit. Trước khi retry một tác vụ không lặp an toàn, đọc lại trạng thái bằng mã nghiệp vụ.
-3. **Retry có giới hạn**, dùng backoff + jitter; chỉ retry lỗi tạm thời theo tài liệu driver. Lỗi validation, vi phạm unique, không đủ hàng không tự khắc phục bằng retry vô hạn.
-4. **Đừng phát tác động ngoài transaction trong callback được tự động retry.** Dùng outbox hoặc hàng đợi với consumer idempotent nếu cần email, thanh toán, sự kiện tích hợp.
-5. **Phân biệt read/write consistency với failover semantics.** Sau chuyển primary, kiểm tra lại dữ liệu có đúng phiên bản, token hoặc thứ tự mong muốn hay không.
-6. **Quan sát được quyết định của storage:** Ghi log requestId, attempt, consistency level, read/write concern, trạng thái commit, error code, latency, số lần retry. Tránh log bí mật và dữ liệu cá nhân thô.
+1. **Assign a durable idempotency key** per business action (`orderId`, `paymentRequestId`, `eventId`); enforce a unique constraint or suitable compare-and-set mechanism. A Redis TTL key only prevents duplicates within the TTL window and up to Redis's survivability.
+2. **Separate "confirmed failure" from "unknown outcome".** Timeouts can happen after commit. Before retrying a non-idempotent task, read back state by business key.
+3. **Bound retries** using exponential backoff + jitter; retry only transient errors per driver documentation. Validation errors, unique violations, and out-of-stock errors are not fixed by infinite retries.
+4. **Do not trigger external side effects inside auto-retried transaction callbacks.** Use an outbox or queue with idempotent consumers for emails, payments, and integration events.
+5. **Distinguish read/write consistency from failover semantics.** After primary promotion, verify whether data matches the expected version, token, or ordering.
+6. **Make storage decisions observable:** log `requestId`, attempt, consistency level, read/write concern, commit status, error code, latency, and retry count. Avoid logging secrets and raw personal data.
 
-## 9. Kiểm chứng bằng thí nghiệm và tiêu chí chấp nhận
+## 9. Verification Through Experiments and Acceptance Criteria
 
-Lý thuyết consistency chỉ hữu ích khi được kiểm tra trong deployment dự kiến. Với mỗi ràng buộc, nêu đầu vào, sự cố và kết quả được phép:
+Consistency theory is only useful when tested in the target deployment. For each constraint, specify inputs, injected faults, and allowed outcomes:
 
-| Thử nghiệm | Cách tiến hành | Tiêu chí quan sát |
+| Test | How to Execute | Observation Criteria |
 | --- | --- | --- |
-| Cạnh tranh giữ hàng | 100 request đồng thời giữ 1 sản phẩm còn 1 đơn vị | Có đúng 1 lần thành công; tồn không âm |
-| Read-your-writes | Ghi thành công, ngay lập tức đọc qua đường định tuyến production | Đọc được phiên bản vừa ghi nếu hợp đồng yêu cầu |
-| Timeout sau commit | Chặn/mất response sau khi server commit; gửi lại cùng `requestId` | Không sinh hai đơn/hai lần trừ tiền; có đường truy vấn kết quả |
-| Mất một node | Sau ACK, dừng một node dữ liệu và chuyển phục vụ sang node khác | Không mất dữ liệu vượt RPO đã cam kết; RTO đạt mục tiêu |
-| Lỗi đồng thời đa vùng | Cắt kết nối giữa các datacenter theo kịch bản vận hành | Các operation cần từ chối hoặc chấp nhận được hành xử đúng theo policy |
-| Khôi phục backup | Restore vào môi trường riêng rồi kiểm tra tính toàn vẹn | RPO/RTO và liên kết nghiệp vụ được kiểm chứng thực tế |
-| Độ trễ của mức consistency | Benchmark `ONE` so với `LOCAL_QUORUM`, đơn document so với transaction, v.v. | Đo p95/p99, timeout, throughput và số lần retry dưới tải phù hợp |
+| Contended stock reservation | 100 concurrent requests reserving 1 SKU with quantity 1 remaining | Exactly 1 succeeds; stock never goes negative |
+| Read-your-writes | Write succeeds, immediately read through production routing path | Reads the newly written version if required by contract |
+| Post-commit timeout | Drop/block response after server commit; resend same `requestId` | No duplicate order/charge; status lookup path works |
+| Single-node loss | After ACK, stop one data node and route traffic to remaining nodes | Data loss does not exceed committed RPO; RTO meets target |
+| Multi-zone simultaneous failure | Sever connectivity between datacenters per operational scenario | Operations reject or accept strictly per policy |
+| Backup restore | Restore into an isolated environment and validate integrity | RPO/RTO and business referential integrity verified |
+| Consistency level latency | Benchmark `ONE` vs. `LOCAL_QUORUM`, single-document vs. transaction, etc. | Measure p95/p99, timeouts, throughput, and retries under target load |
 
-Với môi trường thử nghiệm Cassandra, số replica và datacenter phải khớp ý nghĩa của consistency level; với MongoDB cần triển khai replica set/sharded cluster phù hợp mới kiểm thử chính xác transaction và write concern; với Redis cần thử đúng chế độ AOF/replica/failover; với Neo4j kiểm tra session routing, bookmark và cluster thực tế.
+In Cassandra tests, replica counts and datacenters must match the semantics of the chosen consistency levels; MongoDB requires an actual replica set/sharded cluster to properly test transactions and write concerns; Redis must be tested with the exact AOF/replica/failover configuration; Neo4j requires testing session routing, bookmarks, and an actual cluster.
 
-## 10. Bài tập thiết kế
+## 10. Design Exercise
 
-**Bối cảnh:** Dịch vụ Java quản lý kho, tạo đơn hàng, hiển thị số lượt xem và đề xuất người dùng kết bạn. Hệ thống dự kiến dùng MongoDB, Redis, Cassandra và Neo4j.
+**Context:** A Java service manages inventory, creates orders, displays view counts, and recommends friend connections. The system is considering MongoDB, Redis, Cassandra, and Neo4j.
 
-Hãy lập bảng cho từng loại dữ liệu với các trường:
+Build a table for each data type with these fields:
 
 ```text
 operation
@@ -317,24 +317,23 @@ retry_and_idempotency_rule
 test_that_proves_the_contract
 ```
 
-Đánh giá ba thay đổi yêu cầu:
+Evaluate three requirement scenarios:
 
-1. **Lượt xem chỉ dùng để hiển thị:** Nếu mất số đếm trong lần reboot gần nhất thì có thể tổng hợp lại. Bạn có cần transaction nhiều khóa không? Chính sách AOF/snapshot, backup, retry phải đáp ứng điều gì?
-2. **Giữ món hàng cuối cùng:** Hai người đặt cùng một SKU đồng thời. Chứng minh thao tác kiểm tra và giảm tồn không có race condition. Nếu cần ghi đơn hàng ở collection khác, ranh giới giao dịch thay đổi ra sao?
-3. **Luồng gợi ý bạn bè:** Kết nối `FOLLOWS` đã commit nhưng replica đọc còn chậm. Ứng dụng cần bảo đảm “tôi vừa theo dõi thì tôi nhìn thấy ngay”; dùng session, bookmark và đường định tuyến đọc thế nào? Điều gì xảy ra khi người dùng chuyển thiết bị?
+1. **Display-only view counts:** Losing recent counts during a reboot can be recomputed from logs. Do you need multi-key transactions? What must AOF/snapshot, backup, and retry policies satisfy?
+2. **Reserving the last item:** Two users order the same SKU concurrently. Prove the check-and-decrement has no race condition. If an order must also be written to another collection, how does the transaction boundary change?
+3. **Friend suggestion flow:** A `FOLLOWS` connection committed, yet a read replica lags. The app must guarantee "if I just followed someone, I see it immediately"; how should sessions, bookmarks, and read routing be used? What happens when the user switches devices?
 
-**Gợi ý tự kiểm tra:** Một phương án có thể chọn Redis để tăng tốc đếm có nguồn tái tạo; MongoDB conditional update/transaction cho đơn và tồn khi đặt chung database; Neo4j transaction và causal bookmark cho quan hệ; Cassandra cho luồng sự kiện khối lượng lớn nếu schema theo partition và consistency contract được chấp nhận. Mỗi lựa chọn đều phải chứng minh bằng failure test, không chỉ bằng tên công nghệ.
+**Self-check hints:** One candidate design might use Redis to accelerate counters with a rebuild source; MongoDB conditional updates/transactions for orders and stock when placed in the same database; Neo4j transactions and causal bookmarks for relationships; Cassandra for high-volume event streams if partition-based schemas and consistency contracts are acceptable. Every choice must be proven by failure tests, not just product names.
 
-## 11. Những lỗi thiết kế cần nhận diện
+## 11. Design Pitfalls to Catch Early
 
-- Đọc giá trị, kiểm tra bằng Java, rồi cập nhật riêng và cho rằng đã bảo vệ được invariant đồng thời.
-- Coi `w: "majority"`, `LOCAL_QUORUM` hoặc `WAIT` là tên gọi thay thế nhau của “ACID”.
-- Cho rằng mọi giao dịch có snapshot isolation đều serializable.
-- Dùng transaction/batch nhiều khóa hoặc nhiều partition như một transaction phân tán có rollback khi công nghệ không cấp bảo đảm đó.
-- Xem ACK từ driver là cam kết tồn tại qua mọi sự cố, không định nghĩa failure model, disk flush, replication và RPO.
-- Retry mọi timeout bằng cách gọi lại phép `INCR`, trừ tồn, tạo đơn hoặc thanh toán mà không có idempotency.
-- Chỉ kiểm tra lúc mọi node khỏe mạnh; bỏ qua read replica trễ, failover, mạng phân vùng, phục hồi backup và thay đổi cấu hình.
-- Đưa mọi dữ liệu vào store có độ trễ thấp nhất mà không tách nguồn sự thật, cache, dữ liệu suy diễn và dữ liệu cần giao dịch.
+- Reading a value, checking it in Java, and issuing a separate update while assuming concurrent invariants are protected.
+- Treating `w: "majority"`, `LOCAL_QUORUM`, or `WAIT` as interchangeable synonyms for "ACID".
+- Assuming all transactions with snapshot isolation are serializable.
+- Using multi-key or multi-partition batches as distributed rollback transactions when the technology offers no such guarantee.
+- Treating a driver ACK as survival across all failures without defining failure models, disk flushes, replication, and RPO.
+- Retrying every timeout by blindly re-invoking `INCR`, stock deduction, order creation, or payment without idempotency.
+- Testing only when all nodes are healthy; ignoring lagging read replicas, failovers, network partitions, backup restores, and config changes.
+- Putting all data into the lowest-latency store without separating sources of truth, caches, derived views, and transactional data.
 
-**Tiêu chí hoàn thành:** Với mỗi thao tác quan trọng, người thiết kế phải chỉ ra được (1) bất biến phải giữ, (2) ai nhìn thấy ghi và khi nào, (3) mức độ sống sót sau sự cố, (4) ranh giới commit, (5) cách xử lý kết quả ghi không rõ, và (6) phép thử chứng minh những cam kết đó. Khi sáu điều này đã rõ, việc chọn driver và kho lưu trữ NoSQL mới có cơ sở kỹ thuật.
-
+**Definition of done:** For every critical operation, the designer must specify (1) invariants to protect, (2) who sees writes and when, (3) survivability across failures, (4) commit boundaries, (5) how uncertain write outcomes are handled, and (6) tests proving those commitments. Once these six points are clear, selecting a Java driver and NoSQL store stands on solid engineering ground.

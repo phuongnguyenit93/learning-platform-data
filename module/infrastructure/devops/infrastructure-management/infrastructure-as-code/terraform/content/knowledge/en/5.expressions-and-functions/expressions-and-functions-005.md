@@ -1,22 +1,22 @@
-# Kết hợp các hàm xử lý chuỗi, số và tập hợp
+# Combining String, Numeric, and Collection Functions
 
-Terraform sử dụng biểu thức HCL để tính giá trị cho biến cục bộ, thuộc tính resource, output và module input. Các hàm dựng sẵn giúp chuẩn hóa chuỗi, tính toán số, lọc hoặc biến đổi tập hợp và kết hợp dữ liệu từ nhiều nguồn. Khi ghép các hàm theo từng bước, cấu hình có thể chuyển dữ liệu đầu vào chưa chuẩn hóa thành giá trị nhất quán để triển khai hạ tầng.
+Terraform uses HCL expressions to compute values for local values, resource attributes, outputs, and module inputs. Built-in functions help normalize strings, perform numeric calculations, filter or transform collections, and combine data from multiple sources. When chaining functions step by step, a configuration can turn unnormalized input data into consistent values for infrastructure deployment.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, biểu thức thường xuất hiện trong tên resource, tags, CIDR, cấu hình mạng, số lượng bản sao, danh sách subnet và điều kiện tạo tài nguyên. Bài học này tập trung vào cách dùng các hàm xử lý chuỗi, số và tập hợp, sau đó kết hợp chúng trong một ví dụ HCL gần với tình huống vận hành.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, expressions commonly appear in resource names, tags, CIDRs, network configurations, replica counts, subnet lists, and resource creation conditions. This lesson focuses on using string, numeric, and collection functions, then combining them in an HCL example close to operational scenarios.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Dùng các hàm chuỗi để chuẩn hóa, tách, ghép và định dạng dữ liệu.
-- Dùng các hàm số để tính tổng, giới hạn, làm tròn và chuyển đổi giá trị.
-- Dùng các hàm tập hợp để lọc, loại trùng, sắp xếp, làm phẳng và tra cứu dữ liệu.
-- Kết hợp nhiều hàm trong `locals`, variable validation và thuộc tính resource.
-- Kiểm tra biểu thức bằng Terraform Console và xử lý các trường hợp đầu vào không hợp lệ.
+- Use string functions to normalize, split, join, and format data.
+- Use numeric functions to sum, clamp, round, and convert values.
+- Use collection functions to filter, deduplicate, sort, flatten, and look up data.
+- Combine multiple functions in `locals`, variable validation, and resource attributes.
+- Test expressions using Terraform Console and handle invalid input cases.
 
-## 1. Cách gọi hàm trong biểu thức HCL
+## 1. Calling Functions in HCL Expressions
 
-Hàm HCL có dạng `ten_ham(tham_so_1, tham_so_2, ...)`. Các hàm nhận giá trị đầu vào và trả về một giá trị; có hàm trả về string hoặc number, có hàm trả về list, set hay map. Có thể lồng một hàm bên trong hàm khác:
+HCL functions have the form `function_name(arg_1, arg_2, ...)`. Functions take input values and return a value; some return a string or number, while others return a list, set, or map. You can nest one function inside another:
 
 ```hcl
 locals {
@@ -24,34 +24,34 @@ locals {
 }
 ```
 
-Terraform đánh giá biểu thức để xác định giá trị cuối cùng. Với biểu thức lồng nhiều hàm, hãy đọc từ trong ra ngoài: `trimspace` bỏ khoảng trắng ở hai đầu, `replace` thay dấu cách bằng dấu gạch ngang, rồi `lower` chuyển thành chữ thường. Kết quả là `catalog-api`.
+Terraform evaluates the expression to determine the final value. With nested function calls, read from the inside out: `trimspace` removes leading and trailing spaces, `replace` replaces spaces with hyphens, and then `lower` converts to lowercase. The result is `catalog-api`.
 
-Hàm không thay đổi trực tiếp biến đầu vào. Muốn dùng kết quả, hãy gán nó vào `locals`, output hoặc thuộc tính resource. Tách biểu thức phức tạp thành các local có tên rõ nghĩa thường giúp cấu hình dễ đọc, kiểm thử và xem xét trong `terraform plan`.
+Functions do not modify input variables directly. To use the result, assign it to `locals`, an output, or a resource attribute. Splitting complex expressions into meaningfully named locals generally makes configurations easier to read, test, and review in `terraform plan`.
 
-## 2. Hàm xử lý chuỗi
+## 2. String Functions
 
-Chuỗi thường được dùng cho tên resource, tên môi trường, tags, mô tả, đường dẫn file và dữ liệu đầu ra. Các hàm chuỗi giúp xử lý dữ liệu nhập từ người dùng hoặc từ module khác trước khi đưa vào provider.
+Strings are commonly used for resource names, environment names, tags, descriptions, file paths, and output data. String functions help process data entered by users or passed from other modules before sending it to a provider.
 
-| Hàm | Công dụng | Ví dụ |
+| Function | Purpose | Example |
 | --- | --- | --- |
-| `lower(string)` | Chuyển thành chữ thường | `lower("Prod")` → `"prod"` |
-| `upper(string)` | Chuyển thành chữ hoa | `upper("api")` → `"API"` |
-| `title(string)` | Viết hoa chữ đầu của từ | `title("catalog service")` → `"Catalog Service"` |
-| `trimspace(string)` | Bỏ khoảng trắng ở hai đầu | `trimspace("  api  ")` → `"api"` |
-| `trim(string, cutset)` | Bỏ các ký tự thuộc cutset ở hai đầu | `trim("--api--", "-")` → `"api"` |
-| `trimprefix(string, prefix)` | Bỏ tiền tố nếu chuỗi bắt đầu bằng tiền tố đó | `trimprefix("env-prod", "env-")` → `"prod"` |
-| `trimsuffix(string, suffix)` | Bỏ hậu tố nếu chuỗi kết thúc bằng hậu tố đó | `trimsuffix("api.log", ".log")` → `"api"` |
-| `replace(string, search, replacement)` | Thay chuỗi con hoặc mẫu biểu thức chính quy | `replace("api service", " ", "-")` → `"api-service"` |
-| `split(separator, string)` | Tách chuỗi thành list | `split(",", "dev,test")` → `["dev", "test"]` |
-| `join(separator, list)` | Ghép các phần tử list thành chuỗi | `join(",", ["dev", "test"])` → `"dev,test"` |
-| `format(spec, values...)` | Định dạng chuỗi theo placeholder | `format("%s-%02d", "subnet", 3)` → `"subnet-03"` |
-| `formatlist(spec, values...)` | Định dạng từng phần tử thành một list string | `formatlist("subnet-%02d", [1, 2])` → `["subnet-01", "subnet-02"]` |
-| `substr(string, offset, length)` | Lấy một đoạn chuỗi theo vị trí và độ dài | Dùng để trích một phần mã định danh. |
-| `chomp(string)` | Bỏ ký tự xuống dòng cuối chuỗi nếu có | Hữu ích khi xử lý nội dung đọc từ file. |
+| `lower(string)` | Convert to lowercase | `lower("Prod")` → `"prod"` |
+| `upper(string)` | Convert to uppercase | `upper("api")` → `"API"` |
+| `title(string)` | Capitalize the first letter of each word | `title("catalog service")` → `"Catalog Service"` |
+| `trimspace(string)` | Remove leading and trailing whitespace | `trimspace("  api  ")` → `"api"` |
+| `trim(string, cutset)` | Remove characters in cutset from both ends | `trim("--api--", "-")` → `"api"` |
+| `trimprefix(string, prefix)` | Remove prefix if the string starts with it | `trimprefix("env-prod", "env-")` → `"prod"` |
+| `trimsuffix(string, suffix)` | Remove suffix if the string ends with it | `trimsuffix("api.log", ".log")` → `"api"` |
+| `replace(string, search, replacement)` | Replace substring or regex pattern | `replace("api service", " ", "-")` → `"api-service"` |
+| `split(separator, string)` | Split string into a list | `split(",", "dev,test")` → `["dev", "test"]` |
+| `join(separator, list)` | Join list elements into a string | `join(",", ["dev", "test"])` → `"dev,test"` |
+| `format(spec, values...)` | Format string using placeholders | `format("%s-%02d", "subnet", 3)` → `"subnet-03"` |
+| `formatlist(spec, values...)` | Format each element into a list of strings | `formatlist("subnet-%02d", [1, 2])` → `["subnet-01", "subnet-02"]` |
+| `substr(string, offset, length)` | Extract a substring by offset and length | Used to extract part of an identifier. |
+| `chomp(string)` | Remove trailing newline characters if present | Useful when processing content read from a file. |
 
-### Chuẩn hóa tên resource
+### Normalizing Resource Names
 
-Tên nhập vào có thể chứa chữ hoa, khoảng trắng hoặc ký tự phân cách không thống nhất. Có thể chuẩn hóa trước khi dùng:
+Entered names may contain uppercase letters, spaces, or inconsistent separators. They can be normalized before use:
 
 ```hcl
 variable "service_name" {
@@ -65,11 +65,11 @@ locals {
 }
 ```
 
-`local.service_slug` có giá trị `catalog-api`; `local.display_name` có giá trị hiển thị dễ đọc. Chuẩn hóa tên giúp thống nhất cách đặt tên, nhưng cần kiểm tra quy tắc tên riêng của từng nền tảng: có provider yêu cầu ký tự, độ dài hoặc định dạng cụ thể. Không giả định một chuỗi hợp lệ với mọi loại resource.
+`local.service_slug` has the value `catalog-api`; `local.display_name` has a human-readable display value. Normalizing names enforces consistent naming, but you must check each platform's naming rules: providers can require specific characters, lengths, or formats. Do not assume one string is valid for every resource type.
 
-### Tách và ghép dữ liệu
+### Splitting and Joining Data
 
-Giả sử một biến chứa các vùng được phân tách bằng dấu phẩy:
+Suppose a variable contains comma-separated regions:
 
 ```hcl
 variable "region_csv" {
@@ -86,11 +86,11 @@ locals {
 }
 ```
 
-`split` tạo list từ chuỗi; biểu thức `for` gọi `trimspace` cho từng phần tử để bỏ khoảng trắng dư; `join` ghép list thành một chuỗi hiển thị. Kết quả list là ba vùng đã được chuẩn hóa. Nếu dữ liệu đầu vào có phần tử rỗng như `"dev,,prod"`, cần loại phần tử rỗng bằng `compact` ở bước xử lý collection.
+`split` creates a list from the string; the `for` expression calls `trimspace` on each element to remove extra whitespace; `join` merges the list into a display string. The resulting list contains three normalized regions. If the input data has empty elements like `"dev,,prod"`, remove empty elements using `compact` during collection processing.
 
-### Định dạng và kiểm tra chuỗi
+### Formatting and Checking Strings
 
-`format` hữu ích khi cần tạo tên có số thứ tự hoặc ghép nhiều thành phần:
+`format` is useful when generating numbered names or combining multiple components:
 
 ```hcl
 locals {
@@ -99,9 +99,9 @@ locals {
 }
 ```
 
-Placeholder phổ biến gồm `%s` cho chuỗi, `%d` cho số nguyên và `%f` cho số thực. Có thể thêm độ rộng như `%02d` để đệm số bằng số 0. Đảm bảo kiểu tham số tương ứng với placeholder.
+Common placeholders include `%s` for strings, `%d` for integers, and `%f` for floats. You can add width specifiers like `%02d` to zero-pad numbers. Ensure argument types match the placeholders.
 
-Khi cần kiểm tra một mẫu, dùng `regex` hoặc `regexall`. `regex` trả về kết quả khớp đầu tiên và báo lỗi nếu không khớp; `regexall` trả về list các kết quả khớp, có thể là list rỗng. `can` thường được dùng để biến thao tác có thể lỗi thành điều kiện boolean:
+When checking a pattern, use `regex` or `regexall`. `regex` returns the first match and raises an error if there is no match; `regexall` returns a list of matches, which may be empty. `can` is commonly used to turn a potentially failing operation into a boolean condition:
 
 ```hcl
 locals {
@@ -110,27 +110,27 @@ locals {
 }
 ```
 
-Biểu thức chính quy của Terraform sử dụng cú pháp RE2. Nếu dùng regex trong chuỗi HCL, cần chú ý escape dấu gạch chéo ngược theo quy tắc chuỗi HCL. Không dùng regex để thay thế một bộ phân tích dữ liệu phức tạp khi định dạng có cấu trúc rõ ràng như JSON hoặc YAML; với dữ liệu đó, dùng hàm giải mã tương ứng.
+Terraform regular expressions use RE2 syntax. When using regex inside HCL strings, pay attention to escaping backslashes according to HCL string rules. Do not use regex to replace a proper parser when data has an explicit structured format like JSON or YAML; for such data, use the corresponding decoding functions.
 
-## 3. Hàm xử lý số
+## 3. Numeric Functions
 
-Hàm số thường được dùng để tính số lượng bản sao, kích thước đĩa, timeout, giới hạn tài nguyên hoặc làm tròn kết quả tính toán.
+Numeric functions are commonly used to compute replica counts, disk sizes, timeouts, resource limits, or round calculated results.
 
-| Hàm | Công dụng | Ví dụ |
+| Function | Purpose | Example |
 | --- | --- | --- |
-| `abs(number)` | Giá trị tuyệt đối | `abs(-5)` → `5` |
-| `ceil(number)` | Làm tròn lên số nguyên gần nhất | `ceil(2.1)` → `3` |
-| `floor(number)` | Làm tròn xuống số nguyên gần nhất | `floor(2.9)` → `2` |
-| `max(numbers...)` | Lấy giá trị lớn nhất | `max(2, 5, 3)` → `5` |
-| `min(numbers...)` | Lấy giá trị nhỏ nhất | `min(2, 5, 3)` → `2` |
-| `pow(number, exponent)` | Lũy thừa | `pow(2, 3)` → `8` |
-| `log(number, base)` | Logarithm theo cơ số | `log(8, 2)` → `3` |
-| `signum(number)` | Trả về dấu của số: -1, 0 hoặc 1 | `signum(-7)` → `-1` |
-| `sum(list)` | Tính tổng các số trong list | `sum([2, 3, 4])` → `9` |
-| `parseint(string, base)` | Phân tích số nguyên theo cơ số | `parseint("ff", 16)` → `255` |
-| `tonumber(string)` | Chuyển chuỗi số thành number | `tonumber("42")` → `42` |
+| `abs(number)` | Absolute value | `abs(-5)` → `5` |
+| `ceil(number)` | Round up to the nearest integer | `ceil(2.1)` → `3` |
+| `floor(number)` | Round down to the nearest integer | `floor(2.9)` → `2` |
+| `max(numbers...)` | Return the largest value | `max(2, 5, 3)` → `5` |
+| `min(numbers...)` | Return the smallest value | `min(2, 5, 3)` → `2` |
+| `pow(number, exponent)` | Exponentiation | `pow(2, 3)` → `8` |
+| `log(number, base)` | Logarithm with given base | `log(8, 2)` → `3` |
+| `signum(number)` | Return sign of a number: -1, 0, or 1 | `signum(-7)` → `-1` |
+| `sum(list)` | Sum numbers in a list | `sum([2, 3, 4])` → `9` |
+| `parseint(string, base)` | Parse integer in given base | `parseint("ff", 16)` → `255` |
+| `tonumber(string)` | Convert numeric string to number | `tonumber("42")` → `42` |
 
-Ví dụ tính số replica từ các mức tải dự kiến:
+Example calculating replica counts from expected load levels:
 
 ```hcl
 variable "replica_counts" {
@@ -147,11 +147,11 @@ locals {
 }
 ```
 
-Trong ví dụ, toán tử `...` mở rộng list thành các tham số riêng cho hàm `min` hoặc `max`. `sum` nhận trực tiếp list số. Cần bảo đảm list có ít nhất một phần tử trước khi tính trung bình hoặc mở rộng list vào hàm cần tham số; list rỗng không cung cấp dữ liệu để tính toán.
+In the example, the `...` operator expands the list into separate arguments for `min` or `max`. `sum` accepts a list of numbers directly. Ensure the list has at least one element before computing an average or expanding the list into functions requiring arguments; an empty list provides no data for calculation.
 
-### Giới hạn và làm tròn
+### Clamping and Rounding
 
-Khi tính một giá trị triển khai, thường cần giới hạn kết quả trong một khoảng hợp lệ:
+When calculating a deployment value, you often need to bound the result within a valid range:
 
 ```hcl
 locals {
@@ -161,51 +161,51 @@ locals {
 }
 ```
 
-`max(1, value)` đặt mức tối thiểu; `min(10, value)` đặt mức tối đa. Cách ghép này có thể hữu ích cho cấu hình giới hạn, nhưng không thay thế validation. Nếu người dùng nhập dữ liệu ngoài phạm vi cho phép, cần quyết định rõ là từ chối đầu vào hay chủ động điều chỉnh. Không âm thầm clamp giá trị nếu điều đó có thể che giấu cấu hình sai.
+`max(1, value)` sets a minimum; `min(10, value)` sets a maximum. This combination can be useful for bounded configurations, but it does not replace validation. If a user enters data outside the allowed range, decide explicitly whether to reject the input or intentionally adjust it. Do not silently clamp values if doing so could hide a misconfiguration.
 
-Ví dụ kiểm tra số lượng replica bằng validation:
+Example validating replica count:
 
 ```hcl
 variable "replica_count" {
-  description = "Số bản sao của dịch vụ"
+  description = "Number of service replicas"
   type        = number
   default     = 2
 
   validation {
     condition     = var.replica_count >= 1 && var.replica_count <= 10 && floor(var.replica_count) == var.replica_count
-    error_message = "replica_count phải là số nguyên từ 1 đến 10."
+    error_message = "replica_count must be an integer between 1 and 10."
   }
 }
 ```
 
-Điều kiện trên kiểm tra giá trị nằm trong khoảng và không có phần thập phân. Nếu cần một số nguyên trong HCL, hãy nhớ rằng Terraform dùng kiểu `number`; không có kiểu `integer` riêng trong type constraint.
+The condition above checks that the value is within range and has no fractional part. If you need an integer in HCL, remember that Terraform uses the `number` type; there is no separate `integer` type in type constraints.
 
-## 4. Hàm xử lý tập hợp
+## 4. Collection Functions
 
-Collection functions làm việc với list, tuple, set và map. Chúng giúp kết hợp dữ liệu, loại phần tử dư, tra cứu theo khóa và tạo cấu trúc mới.
+Collection functions work with lists, tuples, sets, and maps. They help combine data, remove extra elements, look up by key, and build new structures.
 
-| Hàm | Công dụng | Lưu ý |
+| Function | Purpose | Notes |
 | --- | --- | --- |
-| `length(value)` | Đếm phần tử hoặc độ dài chuỗi | Với list/set/map, trả số phần tử. |
-| `concat(list1, list2, ...)` | Nối nhiều list | Giữ thứ tự các phần tử được nối. |
-| `flatten(list)` | Làm phẳng các list lồng nhau | Chỉ làm phẳng các list lồng; không biến map thành list. |
-| `distinct(list)` | Loại phần tử trùng | Giữ lần xuất hiện đầu tiên trong list. |
-| `compact(list)` | Loại chuỗi rỗng khỏi list string | Giá trị `null` trong list string cũng được xử lý như chuỗi rỗng. |
-| `sort(list)` | Sắp xếp list string theo thứ tự từ điển | Không dùng để sắp xếp số như số học nếu giá trị đã chuyển thành string. |
-| `reverse(list)` | Đảo thứ tự list | Không làm thay đổi list đầu vào. |
-| `slice(list, start, end)` | Lấy đoạn list | `end` là vị trí kết thúc không bao gồm. |
-| `contains(collection, value)` | Kiểm tra có phần tử | Trả về boolean. |
-| `index(list, value)` | Tìm chỉ số đầu tiên của giá trị | Báo lỗi nếu không tìm thấy. |
-| `keys(map)` | Lấy list khóa | Khóa được trả theo thứ tự từ điển. |
-| `values(map)` | Lấy list giá trị | Thứ tự tương ứng với list từ `keys`. |
-| `lookup(map, key, default)` | Tra cứu khóa có giá trị mặc định | Tránh lỗi khi khóa không tồn tại. |
-| `merge(map1, map2, ...)` | Gộp nhiều map | Map đứng sau ghi đè khóa trùng của map đứng trước. |
-| `zipmap(keys, values)` | Tạo map từ hai list | Hai list nên có cùng số phần tử. |
-| `setunion`, `setintersection`, `setsubtract` | Hợp, giao, hiệu của các set | Đầu vào cần là set tương thích. |
+| `length(value)` | Count elements or string length | For lists/sets/maps, returns element count. |
+| `concat(list1, list2, ...)` | Concatenate multiple lists | Preserves order of concatenated elements. |
+| `flatten(list)` | Flatten nested lists | Only flattens nested lists; does not convert maps to lists. |
+| `distinct(list)` | Remove duplicate elements | Keeps the first occurrence in the list. |
+| `compact(list)` | Remove empty strings from a string list | `null` values in a string list are also treated like empty strings. |
+| `sort(list)` | Sort a string list lexicographically | Do not use to sort numbers numerically if values were converted to strings. |
+| `reverse(list)` | Reverse list order | Does not mutate the input list. |
+| `slice(list, start, end)` | Extract a slice of a list | `end` is the exclusive end index. |
+| `contains(collection, value)` | Check if element is present | Returns a boolean. |
+| `index(list, value)` | Find first index of value | Raises an error if not found. |
+| `keys(map)` | Get list of keys | Keys are returned in lexicographical order. |
+| `values(map)` | Get list of values | Order corresponds to the list from `keys`. |
+| `lookup(map, key, default)` | Look up key with default value | Prevents error when key does not exist. |
+| `merge(map1, map2, ...)` | Merge multiple maps | Later maps override duplicate keys from earlier maps. |
+| `zipmap(keys, values)` | Create a map from two lists | Both lists should have the same number of elements. |
+| `setunion`, `setintersection`, `setsubtract` | Union, intersection, difference of sets | Inputs must be compatible sets. |
 
-### Làm phẳng, loại trùng và sắp xếp
+### Flattening, Deduplicating, and Sorting
 
-Một module có thể nhận subnet theo nhóm availability zone. Dữ liệu ban đầu là list lồng nhau:
+A module might receive subnets grouped by availability zone. The initial data is a nested list:
 
 ```hcl
 locals {
@@ -220,9 +220,9 @@ locals {
 }
 ```
 
-`flatten` chuyển list lồng thành một list phẳng; `distinct` loại CIDR trùng; `sort` sắp xếp chuỗi để kết quả có thứ tự ổn định. Kết quả có ba CIDR duy nhất. Thứ tự ổn định hữu ích khi tạo báo cáo hoặc danh sách có index, nhưng không nên dùng index của list làm định danh resource nếu danh sách có thể thay đổi.
+`flatten` converts nested lists into a flat list; `distinct` removes duplicate CIDRs; `sort` sorts strings so the result has a stable order. The result has three unique CIDRs. Stable ordering is useful when generating reports or indexed lists, but do not use list indices as resource identifiers if the list can change.
 
-### Lọc phần tử rỗng và chọn đoạn list
+### Filtering Empty Elements and Slicing Lists
 
 ```hcl
 locals {
@@ -233,7 +233,7 @@ locals {
 }
 ```
 
-`compact` loại chuỗi rỗng `""`, nhưng không tự loại chuỗi chỉ chứa khoảng trắng. Nếu cần loại giá trị như `" "`, hãy chuẩn hóa từng phần tử trước:
+`compact` removes empty strings `""`, but does not automatically remove strings containing only whitespace. If you need to remove values like `" "`, normalize each element first:
 
 ```hcl
 locals {
@@ -243,9 +243,9 @@ locals {
 }
 ```
 
-Kết hợp `trimspace`, `compact` và `distinct` giúp chuẩn hóa danh sách tên trước khi sử dụng.
+Combining `trimspace`, `compact`, and `distinct` cleans up a list of names before use.
 
-### Tra cứu và gộp map
+### Looking Up and Merging Maps
 
 ```hcl
 locals {
@@ -265,9 +265,9 @@ locals {
 }
 ```
 
-Khi khóa `Team` xuất hiện trong cả hai map, giá trị ở map đứng sau sẽ được dùng. Do đó `local.team_name` là `application`. Thứ tự truyền vào `merge` rất quan trọng; đặt map mặc định trước và map override sau để thể hiện rõ ưu tiên cấu hình.
+When the `Team` key appears in both maps, the value from the later map is used. Therefore `local.team_name` is `application`. Argument order in `merge` matters; put default maps first and override maps later to make configuration precedence clear.
 
-### Phép toán trên tập hợp
+### Set Operations
 
 ```hcl
 locals {
@@ -280,29 +280,29 @@ locals {
 }
 ```
 
-`setunion` trả tập hợp tất cả giá trị có trong ít nhất một set; `setintersection` trả các giá trị chung; `setsubtract(A, B)` trả các giá trị có trong A nhưng không có trong B. Những hàm này phù hợp khi so sánh tập tính năng, tập quyền hoặc tập CIDR được phép.
+`setunion` returns a set of all values present in at least one set; `setintersection` returns common values; `setsubtract(A, B)` returns values in A that are not in B. These functions are suitable for comparing sets of features, permissions, or allowed CIDRs.
 
-## 5. Kết hợp hàm chuỗi, số và tập hợp trong một cấu hình
+## 5. Combining String, Numeric, and Collection Functions in One Configuration
 
-Trong thực tế, một giá trị thường đi qua nhiều bước xử lý. Ví dụ: nhận tên dịch vụ và môi trường từ input, chuẩn hóa chuỗi, làm phẳng danh sách subnet, loại trùng, tính số replica và gộp tags. Hãy tách mỗi bước thành local có tên mô tả mục đích.
+In practice, a value often goes through multiple processing steps. For example: receiving a service name and environment from inputs, normalizing strings, flattening subnet lists, removing duplicates, computing replica counts, and merging tags. Separate each step into a local with a name describing its purpose.
 
-Ví dụ root module dưới đây chỉ tính toán dữ liệu và xuất kết quả; không tạo tài nguyên cloud:
+The root module example below only computes data and outputs results; it does not create cloud resources:
 
 ```hcl
 variable "service_name" {
-  description = "Tên dịch vụ do người dùng nhập"
+  description = "Service name entered by user"
   type        = string
   default     = " Catalog API "
 }
 
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
   default     = "Prod"
 
   validation {
     condition     = contains(["dev", "test", "prod"], lower(trimspace(var.environment)))
-    error_message = "environment phải là dev, test hoặc prod."
+    error_message = "environment must be dev, test, or prod."
   }
 }
 
@@ -312,12 +312,12 @@ variable "replica_counts" {
 
   validation {
     condition     = length(var.replica_counts) > 0 && alltrue([for count in var.replica_counts : count >= 1 && floor(count) == count])
-    error_message = "replica_counts phải chứa ít nhất một số nguyên dương."
+    error_message = "replica_counts must contain at least one positive integer."
   }
 }
 
 variable "subnet_groups" {
-  description = "Các nhóm CIDR subnet có thể có phần tử trùng"
+  description = "Subnet CIDR groups that may contain duplicates"
   type        = list(list(string))
   default = [
     ["10.10.1.0/24", "10.10.2.0/24"],
@@ -326,7 +326,7 @@ variable "subnet_groups" {
 }
 
 variable "custom_tags" {
-  description = "Tags bổ sung có thể ghi đè tags mặc định"
+  description = "Additional tags that can override default tags"
   type        = map(string)
   default = {
     Owner = "platform-team"
@@ -334,28 +334,28 @@ variable "custom_tags" {
 }
 
 locals {
-  # Chuẩn hóa chuỗi đầu vào.
+  # Normalize input strings.
   service_slug = lower(replace(trimspace(var.service_name), " ", "-"))
   environment  = lower(trimspace(var.environment))
   deployment_id = format("%s-%s", local.environment, local.service_slug)
 
-  # Tính toán số lượng bản sao.
+  # Calculate replica counts.
   replica_total   = sum(var.replica_counts)
   replica_average = local.replica_total / length(var.replica_counts)
   replica_target  = ceil(local.replica_average)
   replica_peak    = max(var.replica_counts...)
 
-  # Chuẩn hóa và loại CIDR trùng.
+  # Normalize and deduplicate CIDRs.
   flat_subnets   = flatten(var.subnet_groups)
   unique_subnets = distinct(local.flat_subnets)
   subnet_cidrs   = sort(local.unique_subnets)
 
-  # Tạo nhãn subnet có số thứ tự.
+  # Generate numbered subnet labels.
   subnet_names = [
     for index, cidr in local.subnet_cidrs : format("%s-subnet-%02d", local.service_slug, index + 1)
   ]
 
-  # Map sau có quyền ghi đè khóa trùng trong map trước.
+  # Later map overrides duplicate keys in earlier map.
   default_tags = {
     Service     = local.service_slug
     Environment = local.environment
@@ -378,21 +378,21 @@ output "deployment_summary" {
 }
 ```
 
-Khi đánh giá cấu hình:
+When evaluating the configuration:
 
-1. `trimspace`, `replace` và `lower` tạo slug nhất quán từ tên dịch vụ.
-2. `sum`, `length`, phép chia và `ceil` tính số replica trung bình làm tròn lên; toán tử `...` đưa các phần tử list vào `max` để tìm mức cao nhất.
-3. `flatten`, `distinct` và `sort` tạo danh sách CIDR phẳng, duy nhất và ổn định.
-4. `format` tạo nhãn subnet có số thứ tự hai chữ số.
-5. `merge` gộp tags mặc định với tags người dùng, trong đó giá trị tùy chỉnh ghi đè khóa trùng.
+1. `trimspace`, `replace`, and `lower` produce a consistent slug from the service name.
+2. `sum`, `length`, division, and `ceil` calculate the average replica count rounded up; the `...` operator passes list elements to `max` to find the peak level.
+3. `flatten`, `distinct`, and `sort` create a flat, unique, and stable list of CIDRs.
+4. `format` generates two-digit numbered subnet labels.
+5. `merge` combines default tags with user tags, where custom values override duplicate keys.
 
-`output` giúp quan sát kết quả tính toán sau khi Terraform đánh giá cấu hình. Trong dự án thực tế, có thể sử dụng các local này trong thuộc tính resource hoặc truyền sang module con.
+`output` lets you inspect the computed results after Terraform evaluates the configuration. In a real project, these locals can be used in resource attributes or passed to child modules.
 
-## 6. Dùng hàm trong validation và xử lý giá trị thiếu
+## 6. Using Functions in Validation and Handling Missing Values
 
-Hàm có thể được dùng trong `validation` để kiểm tra đầu vào ngay tại variable. Ví dụ ở trên dùng `lower`, `trimspace` và `contains` để cho phép cách viết `Prod`, ` prod ` hoặc `prod` nhưng chuẩn hóa giá trị trong local.
+Functions can be used inside `validation` to check inputs right at the variable level. The example above uses `lower`, `trimspace`, and `contains` to allow `Prod`, ` prod `, or `prod` while normalizing the value in a local.
 
-Với giá trị có thể là `null` hoặc chuỗi rỗng, có thể dùng `coalesce` để chọn giá trị đầu tiên khác `null` và khác chuỗi rỗng:
+For values that might be `null` or an empty string, you can use `coalesce` to pick the first value that is neither `null` nor an empty string:
 
 ```hcl
 variable "optional_region" {
@@ -406,7 +406,7 @@ locals {
 }
 ```
 
-Nếu muốn coi chuỗi chỉ chứa khoảng trắng là không có giá trị, hãy chuẩn hóa trước:
+If you want to treat a whitespace-only string as missing, normalize it first:
 
 ```hcl
 locals {
@@ -415,9 +415,9 @@ locals {
 }
 ```
 
-`coalesce` không bỏ qua chuỗi chỉ chứa khoảng trắng nếu chưa `trimspace`. Với list, `coalescelist` chọn list khác rỗng đầu tiên. Nếu một biểu thức có thể gây lỗi và cần giá trị dự phòng, `try` có thể chọn biểu thức đầu tiên không lỗi; `can` trả về boolean cho biết biểu thức có đánh giá thành công hay không. Dùng chúng có mục đích rõ ràng, tránh che lỗi cấu hình thực sự.
+`coalesce` does not skip whitespace-only strings without `trimspace`. For lists, `coalescelist` selects the first non-empty list. If an expression might fail and needs a fallback value, `try` can select the first expression without error; `can` returns a boolean indicating whether the expression evaluates successfully. Use them purposefully to avoid hiding real configuration errors.
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -426,11 +426,11 @@ locals {
 }
 ```
 
-Ở đây `try` cung cấp port mặc định nếu chuỗi không chuyển được thành số; `can` cho phép kiểm tra tính hợp lệ. Trong module dùng cho triển khai thật, thường nên báo lỗi validation cho đầu vào sai thay vì âm thầm dùng giá trị mặc định.
+Here `try` provides a default port if the string cannot be converted to a number; `can` checks validity. In modules used for real deployments, it is usually better to fail validation on invalid inputs rather than silently falling back to a default value.
 
-## 7. Nguyên tắc khi ghép nhiều hàm
+## 7. Principles When Chaining Multiple Functions
 
-Biểu thức có nhiều lớp xử lý có thể khó đọc nếu viết tất cả trên một dòng. Hãy chia thành các bước trung gian:
+Expressions with many processing layers can become hard to read if written all on one line. Split them into intermediate steps:
 
 ```hcl
 locals {
@@ -441,24 +441,24 @@ locals {
 }
 ```
 
-Một số nguyên tắc hữu ích:
+Some helpful principles:
 
-- **Giữ đúng kiểu:** kiểm tra kiểu trả về của từng hàm trước khi truyền sang hàm tiếp theo.
-- **Xử lý dữ liệu thiếu:** kiểm tra list rỗng, khóa map không tồn tại, `null` và chuỗi rỗng trước khi truy cập.
-- **Không giả định thứ tự:** set không có thứ tự; map có quy tắc thứ tự khi chuyển sang list qua `keys`/`values`; dùng `sort` khi cần thứ tự hiển thị ổn định.
-- **Không che lỗi:** chỉ dùng `try` hoặc giá trị mặc định khi hành vi dự phòng là chủ đích.
-- **Tôn trọng quy tắc provider:** chuỗi đã chuẩn hóa vẫn phải đáp ứng giới hạn tên, kích thước và định dạng của dịch vụ đích.
-- **Dễ xem xét:** đặt biểu thức phức tạp trong `locals` có tên thể hiện ý nghĩa thay vì lặp lại ở nhiều resource.
+- **Keep types accurate:** check each function's return type before passing it to the next function.
+- **Handle missing data:** check for empty lists, non-existent map keys, `null`, and empty strings before accessing them.
+- **Do not assume order:** sets are unordered; maps follow ordering rules when converted to lists via `keys`/`values`; use `sort` when stable display order is required.
+- **Do not mask errors:** only use `try` or default values when fallback behavior is intentional.
+- **Respect provider rules:** normalized strings must still meet the name, size, and format limits of the target service.
+- **Keep reviewable:** place complex expressions in meaningfully named `locals` rather than repeating them across multiple resources.
 
-## 8. Kiểm tra biểu thức bằng Terraform Console
+## 8. Testing Expressions with Terraform Console
 
-`terraform console` cho phép đánh giá trực tiếp biểu thức trong ngữ cảnh cấu hình hiện tại. Từ thư mục root module đã khai báo các biến và local, chạy:
+`terraform console` lets you evaluate expressions directly within the current configuration context. From the root module directory where variables and locals are declared, run:
 
 ```bash
 terraform console
 ```
 
-Thử một số biểu thức độc lập:
+Test several standalone expressions:
 
 ```hcl
 lower(replace(trimspace(" Catalog API "), " ", "-"))
@@ -469,27 +469,27 @@ sort(flatten([["b", "a"], ["c", "a"]]))
 merge({Team = "platform"}, {Team = "app", Env = "dev"})
 ```
 
-Console giúp quan sát kiểu và giá trị trả về trước khi dùng biểu thức trong resource. Nếu biểu thức phụ thuộc variable bắt buộc, hãy cung cấp giá trị đầu vào bằng file biến hoặc tham số phù hợp. Sau khi kiểm tra, chạy `terraform fmt -check` và `terraform validate` để phát hiện lỗi định dạng và cấu hình.
+The console helps inspect return types and values before using expressions in resources. If an expression depends on a required variable, supply input values using a variable file or appropriate flags. After checking, run `terraform fmt -check` and `terraform validate` to catch formatting and configuration errors.
 
-## 9. Lỗi thường gặp
+## 9. Common Errors
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Handle |
 | --- | --- | --- |
-| `lower` hoặc `trimspace` báo sai kiểu | Đầu vào không phải string hoặc đang là `null` | Kiểm tra type constraint và xử lý null trước khi gọi hàm. |
-| `split` tạo phần tử rỗng | Chuỗi có dấu phân cách liên tiếp hoặc ở đầu/cuối | Dùng `trimspace` và `compact` sau khi tách. |
-| `tonumber` báo lỗi | Chuỗi không biểu diễn được thành số | Dùng validation hoặc `can` để kiểm tra; chỉ dùng `try` khi có giá trị dự phòng hợp lệ. |
-| `max` hoặc `min` không nhận list | Hàm cần các tham số số riêng lẻ | Dùng cú pháp mở rộng `max(var.values...)` hoặc `min(var.values...)`. |
-| `sum` không hoạt động với list string | Hàm yêu cầu list number | Chuyển đổi có kiểm soát từng phần tử bằng `tonumber` và xác thực dữ liệu. |
-| `slice` vượt phạm vi | Chỉ số cuối lớn hơn độ dài list hoặc start không hợp lệ | Dùng `min`/`max` để giới hạn chỉ số và kiểm tra list rỗng. |
-| `lookup` trả về mặc định | Khóa không tồn tại hoặc viết sai chính tả | Kiểm tra `keys(map)` và tên khóa đầu vào. |
-| `merge` cho kết quả khác dự kiến | Map đứng sau ghi đè khóa trùng | Đổi thứ tự tham số hoặc tách map mặc định và map override rõ ràng. |
-| `distinct` không loại chuỗi có khoảng trắng khác nhau | `"api"` và `" api "` là hai chuỗi khác nhau | Chuẩn hóa từng phần tử bằng `trimspace` trước `distinct`. |
+| `lower` or `trimspace` reports type error | Input is not a string or is `null` | Check type constraint and handle null before calling the function. |
+| `split` creates empty elements | String has consecutive separators or leading/trailing separators | Use `trimspace` and `compact` after splitting. |
+| `tonumber` raises an error | String cannot be represented as a number | Use validation or `can` to check; only use `try` when a valid fallback exists. |
+| `max` or `min` does not accept a list | Functions require individual numeric arguments | Use expansion syntax `max(var.values...)` or `min(var.values...)`. |
+| `sum` does not work on a string list | Function requires a list of numbers | Convert each element intentionally with `tonumber` and validate data. |
+| `slice` out of range | End index exceeds list length or start is invalid | Use `min`/`max` to bound indices and check for empty lists. |
+| `lookup` returns default | Key does not exist or is misspelled | Check `keys(map)` and input key spelling. |
+| `merge` gives unexpected result | Later map overrides duplicate keys | Reorder arguments or clearly separate default maps and override maps. |
+| `distinct` does not remove strings with differing whitespace | `"api"` and `" api "` are two different strings | Normalize each element with `trimspace` before `distinct`. |
 
-Khi lỗi xuất hiện, xác định giá trị và kiểu của từng đối số trước. Đừng nối thêm nhiều hàm để che một đầu vào sai; hãy sửa tại nơi dữ liệu được nhập hoặc chuẩn hóa để các bước phía sau có hợp đồng kiểu rõ ràng.
+When errors occur, determine the value and type of each argument first. Do not chain more functions to mask bad input; fix it where data is entered or normalized so downstream steps have a clear type contract.
 
-## 10. Bài thực hành
+## 10. Hands-On Exercise
 
-Tạo root module nhỏ để xử lý dữ liệu đầu vào cho một dịch vụ web. Khai báo các biến sau:
+Create a small root module to process input data for a web service. Declare the following variables:
 
 ```hcl
 variable "service_name" {
@@ -529,25 +529,25 @@ variable "custom_tags" {
 }
 ```
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Chuẩn hóa tên dịch vụ thành slug chữ thường, bỏ khoảng trắng đầu/cuối và thay khoảng trắng giữa bằng dấu gạch ngang.
-2. Chuẩn hóa môi trường thành chữ thường và kiểm tra chỉ nhận `dev`, `test` hoặc `prod`.
-3. Dùng `split`, `trimspace`, `compact` và `distinct` để tạo list vùng duy nhất từ `regions_csv`.
-4. Dùng `sort` để tạo thứ tự ổn định cho danh sách vùng.
-5. Dùng `sum`, `length`, `ceil`, `min` và `max` để tính tổng, trung bình, số replica mục tiêu và khoảng replica.
-6. Dùng `merge` để gộp tags; giải thích vì sao `Team` nhận giá trị từ `custom_tags`.
-7. Dùng `format` để tạo nhãn cho từng vùng và xuất kết quả bằng một output object.
-8. Thử đầu vào rỗng, chuỗi có khoảng trắng dư và một chuỗi replica không hợp lệ; ghi lại cách validation hoặc `can` phát hiện lỗi.
+1. Normalize the service name into a lowercase slug, removing leading/trailing whitespace and replacing inner spaces with hyphens.
+2. Normalize the environment to lowercase and validate that it only accepts `dev`, `test`, or `prod`.
+3. Use `split`, `trimspace`, `compact`, and `distinct` to create a list of unique regions from `regions_csv`.
+4. Use `sort` to produce a stable order for the region list.
+5. Use `sum`, `length`, `ceil`, `min`, and `max` to compute total, average, target replica count, and replica range.
+6. Use `merge` to combine tags; explain why `Team` takes its value from `custom_tags`.
+7. Use `format` to generate labels for each region and output the result as an output object.
+8. Test empty inputs, strings with extra whitespace, and an invalid replica sequence; record how validation or `can` detects the errors.
 
-Kiểm tra kết quả bằng `terraform console`, sau đó chạy `terraform fmt -check` và `terraform validate`. Không cần tạo tài nguyên cloud cho bài thực hành xử lý biểu thức.
+Check results with `terraform console`, then run `terraform fmt -check` and `terraform validate`. No cloud resources need to be created for this expression-handling exercise.
 
-## Tự kiểm tra
+## Self-Check
 
-- Vì sao nên dùng `trimspace` trước `lower` hoặc `replace` khi chuẩn hóa tên?
-- `split` và `join` có quan hệ chuyển đổi dữ liệu như thế nào?
-- Khi nào cần dùng cú pháp mở rộng `...` cho `max` và `min`?
-- `flatten`, `distinct` và `sort` giải quyết ba vấn đề khác nhau nào?
-- `merge` xử lý khóa trùng theo thứ tự tham số ra sao?
-- Khi nào dùng `try` hoặc `can`, và vì sao không nên dùng chúng để che mọi lỗi đầu vào?
-- Vì sao cần kết hợp hàm với variable validation trước khi đưa giá trị vào resource?
+- Why should you use `trimspace` before `lower` or `replace` when normalizing names?
+- How do `split` and `join` relate in terms of data transformation?
+- When do you need to use the expansion syntax `...` for `max` and `min`?
+- What three distinct problems do `flatten`, `distinct`, and `sort` solve?
+- How does `merge` handle duplicate keys based on argument order?
+- When should you use `try` or `can`, and why should they not be used to hide all input errors?
+- Why is it important to combine functions with variable validation before passing values to resources?

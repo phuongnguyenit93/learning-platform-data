@@ -1,197 +1,197 @@
-# Phân biệt cảnh báo khẩn cấp, công việc theo lịch và thông tin tham khảo
+# Distinguishing Urgent Alerts, Scheduled Tasks, and Informational Notifications
 
-Trong vận hành dịch vụ, cùng một tín hiệu có thể tạo ra nhiều loại thông báo khác nhau. Một lần triển khai thành công, một chứng chỉ sắp hết hạn và tỷ lệ lỗi tăng mạnh đều là sự kiện đáng ghi nhận, nhưng không nên được gửi đến người trực theo cùng một cách. Nếu mọi thông báo đều phát chuông, người trực sẽ khó nhận ra tình huống cần xử lý ngay. Nếu mọi việc đều nằm trong bảng theo dõi, sự cố có thể không được chú ý kịp thời.
+In service operations, the same signal can produce very different types of notifications. A successful deployment, an expiring certificate, and a surging error rate are all events worth recording, yet they should not reach the on-call engineer in the same way. If every notification rings an alarm, responders struggle to spot situations needing immediate action. If everything sits passively on a dashboard, incidents may go unnoticed until too late.
 
-Thiết kế cảnh báo vận hành có thể hành động bắt đầu bằng việc phân loại đúng mục đích của thông tin. Ba nhóm cần phân biệt là **cảnh báo khẩn cấp**, **công việc theo lịch** và **thông tin tham khảo**. Tiêu chí chính là hành động cần thực hiện, thời hạn thực hiện và hậu quả nếu không hành động đúng hạn. Tên metric, mức log hay việc một hệ thống vừa phát ra event không tự quyết định nhóm thông tin.
+Designing actionable operational alerts begins by properly classifying the purpose of information. The three categories to distinguish are **urgent alerts**, **scheduled tasks**, and **informational notifications**. The primary criteria are the required action, the deadline to act, and the consequences of missing that deadline. Metric names, log levels, or the fact that a system emitted an event do not by themselves determine the category.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích sự khác nhau giữa một sự kiện, một cảnh báo cần phản ứng ngay, một công việc có hạn hoàn thành và một thông báo chỉ nhằm cung cấp ngữ cảnh.
-- Chọn kênh gửi phù hợp với thời hạn hành động và mức độ ảnh hưởng tới người dùng.
-- Nhận biết khi nào một công việc theo lịch cần được nâng thành cảnh báo khẩn cấp.
-- Kiểm tra một cảnh báo có đủ thông tin để người nhận hiểu vấn đề, xác định trách nhiệm và bắt đầu xử lý hay không.
+- Explain the difference between an event, an alert requiring immediate response, a task with a completion deadline, and a notification providing context only.
+- Select delivery channels matching action deadlines and user impact levels.
+- Recognize when a scheduled task needs to be escalated to an urgent alert.
+- Verify whether an alert carries enough information for the recipient to understand the issue, identify ownership, and begin handling it.
 
-## 1. Phân loại theo hành động cần thực hiện
+## 1. Classify by Required Action
 
-Một hệ thống giám sát có thể thu thập metric, log, trace và event. Những dữ liệu đó là **tín hiệu quan sát**. Khi một điều kiện được thỏa mãn, hệ thống có thể tạo ra một thông báo. Tuy nhiên, không phải thông báo nào cũng là cảnh báo đánh thức người trực.
+A monitoring system can collect metrics, logs, traces, and events. Those data points are **observability signals**. When a condition is met, the system can generate a notification. However, not every notification is an alert that wakes up an on-call responder.
 
-Có thể dùng ba khái niệm sau để tránh nhầm lẫn:
+Use these three concepts to avoid confusion:
 
-- **Sự kiện (event):** ghi nhận điều đã xảy ra, chẳng hạn một lần triển khai hoàn tất, một pod được khởi tạo hoặc một bản sao lưu chạy xong.
-- **Cảnh báo (alert):** cho biết một điều kiện vận hành cần người có trách nhiệm phản ứng trong một khoảng thời gian xác định. Cảnh báo tốt chỉ ra triệu chứng, ảnh hưởng và hành động tiếp theo.
-- **Thông báo (notification):** chuyển thông tin tới người hoặc hệ thống nhận. Thông báo có thể là cảnh báo khẩn cấp, lời nhắc công việc hoặc tin tham khảo.
+- **Event:** records something that happened, such as a completed deployment, a newly started pod, or a finished backup.
+- **Alert:** indicates an operational condition requiring an accountable person to respond within a defined timeframe. A good alert states the symptom, impact, and next action.
+- **Notification:** delivers information to a person or receiving system. A notification may be an urgent alert, a task reminder, or an informational update.
 
-Vì vậy, câu hỏi quan trọng không phải là “Hệ thống có phát hiện điều gì không?” mà là “Người nhận cần làm gì, muộn nhất khi nào, và điều gì sẽ xảy ra nếu họ không làm?”.
+Thus, the key question is not "Did the system detect something?" but "What must the recipient do, by when at the latest, and what happens if they do not?"
 
-## 2. Cảnh báo khẩn cấp: cần người phản ứng trong thời hạn ngắn
+## 2. Urgent Alerts: Immediate Human Response Within a Short Deadline
 
-Cảnh báo khẩn cấp được dùng khi dịch vụ đang bị ảnh hưởng hoặc có nguy cơ rõ ràng sẽ bị ảnh hưởng trước lần kiểm tra vận hành thông thường tiếp theo. Người trực cần can thiệp trong một thời hạn ngắn để giảm thiểu tác động tới người dùng, bảo vệ SLO hoặc ngăn sự cố lan rộng.
+Urgent alerts are used when a service is currently impacted or faces a clear risk of impact before the next routine operational check. The on-call responder must intervene within a short window to mitigate user impact, protect SLOs, or stop the incident from spreading.
 
-Một tín hiệu phù hợp để tạo cảnh báo khẩn cấp thường đáp ứng cả ba điều kiện:
+A signal suitable for an urgent alert typically meets all three criteria:
 
-1. **Có tác động hoặc rủi ro gần:** chức năng quan trọng đang lỗi, người dùng không thể hoàn thành tác vụ, hoặc tốc độ tiêu hao ngân sách lỗi cho thấy SLO có thể bị vi phạm trước khi đội ngũ kịp xử lý theo lịch.
-2. **Thời gian phản ứng có ý nghĩa:** nếu chờ đến ca làm việc tiếp theo hoặc cuộc họp vận hành kế tiếp, tác động sẽ tăng lên đáng kể.
-3. **Có người có thể hành động:** đã xác định đội chịu trách nhiệm và có bước kiểm tra, giảm thiểu hoặc khôi phục được mô tả trong runbook.
+1. **Active impact or imminent risk:** a critical function is failing, users cannot complete tasks, or error budget burn rate indicates the SLO may be breached before the team can address it on a normal schedule.
+2. **Response timing matters:** waiting until the next work shift or next operations meeting will significantly increase the impact.
+3. **Someone can take action:** an accountable team is identified and verification, mitigation, or recovery steps are documented in a runbook.
 
-Ví dụ: tỷ lệ lỗi của API thanh toán tăng liên tục trong vài phút, số giao dịch thất bại tăng và burn rate của SLO cao. Đây là tình huống cần định tuyến tới đội trực dịch vụ thanh toán. Nội dung cảnh báo nên cho biết endpoint bị ảnh hưởng, khoảng thời gian quan sát, mức lỗi, mức độ ảnh hưởng tới giao dịch, liên kết dashboard và runbook xử lý.
+Example: the payment API error rate rises continuously for several minutes, failed transactions climb, and the SLO burn rate is high. This warrants routing to the payment service on-call team. The alert content should specify the affected endpoint, observation window, error rate, transaction impact, dashboard link, and runbook.
 
-Kênh thường dùng là paging hoặc kênh trực có cơ chế xác nhận và escalation. Chat có thể được dùng để phối hợp sau khi người trực nhận cảnh báo, nhưng một tin nhắn chat không có xác nhận hoặc cơ chế chuyển cấp không nên là đường truyền duy nhất cho sự cố cần phản ứng ngay.
+Typical channels are paging or on-call channels with acknowledgment and escalation mechanisms. Chat can be used for coordination after an engineer takes the alert, but a chat message lacking acknowledgment or escalation should not be the sole delivery path for an incident requiring immediate response.
 
-Không nên đánh thức người trực chỉ vì một metric vừa vượt ngưỡng trong một mẫu đo. Cần chọn ngưỡng, khoảng thời gian duy trì và điều kiện kết hợp phù hợp với hành vi dịch vụ. Ưu tiên tín hiệu triệu chứng gắn với trải nghiệm người dùng và SLO, thay vì tạo một cảnh báo riêng cho mọi nguyên nhân kỹ thuật có thể xảy ra.
+Do not wake on-call responders simply because a metric crossed a threshold in a single sample. Choose thresholds, sustain durations, and combined conditions suited to the service's behavior. Favor symptom signals tied to user experience and SLOs instead of creating separate alerts for every conceivable technical cause.
 
-## 3. Công việc theo lịch: có người phụ trách và hạn hoàn thành
+## 3. Scheduled Tasks: Assigned Owner and Completion Deadline
 
-Công việc theo lịch là hoạt động đã biết trước, có thể lập kế hoạch và thường không đòi hỏi phản ứng ngay khi lời nhắc được tạo. Công việc có thể lặp lại theo ngày, tuần, tháng hoặc theo mốc vòng đời của hệ thống.
+Scheduled tasks are foreseen activities that can be planned and normally do not demand immediate reaction when a reminder is created. Tasks may recur daily, weekly, monthly, or along system lifecycle milestones.
 
-Ví dụ:
+Examples:
 
-- Gia hạn chứng chỉ TLS trước ngày hết hạn.
-- Kiểm tra dung lượng và dự báo tăng trưởng mỗi tuần.
-- Thử khôi phục bản sao lưu theo lịch hàng tháng.
-- Rà soát quyền truy cập của tài khoản dịch vụ theo quý.
-- Thực hiện bảo trì trong cửa sổ thay đổi đã được phê duyệt.
+- Renewing TLS certificates before expiration.
+- Reviewing capacity and forecasting growth weekly.
+- Testing backup restoration on a monthly schedule.
+- Reviewing service account access permissions quarterly.
+- Performing maintenance during an approved change window.
 
-Nhóm này nên được quản lý bằng ticket, lịch vận hành hoặc hệ thống quản lý công việc. Mỗi mục cần có người phụ trách, hạn hoàn thành, tần suất (nếu lặp lại), tiêu chí hoàn tất và hướng dẫn thực hiện. Có thể gửi lời nhắc trước hạn và chuyển cấp khi công việc quá hạn theo chính sách của đội.
+This category should be managed via tickets, operational calendars, or work tracking systems. Each item needs an owner, due date, cadence (if recurring), completion criteria, and execution instructions. Pre-deadline reminders and overdue escalations can be configured per team policy.
 
-Một lời nhắc “chứng chỉ sẽ hết hạn sau 30 ngày” thường là công việc theo lịch: người phụ trách có đủ thời gian để lên kế hoạch gia hạn. Việc gửi thông báo này qua pager lúc nửa đêm sẽ làm gián đoạn người trực mà không tạo thêm giá trị.
+A reminder that "certificate expires in 30 days" is typically a scheduled task: the owner has plenty of time to plan the renewal. Sending this notification via pager at midnight disrupts the on-call engineer without adding value.
 
-Tuy nhiên, công việc theo lịch có thể chuyển thành cảnh báo khẩn cấp khi rủi ro thay đổi. Nếu chứng chỉ sắp hết hạn trong vài giờ, đang được dùng bởi một endpoint quan trọng và không còn đủ thời gian xử lý theo quy trình bình thường, hệ thống cần định tuyến sự việc tới người trực. Tương tự, một lần kiểm thử khôi phục bị bỏ lỡ có thể bắt đầu bằng ticket; nếu sự chậm trễ khiến mục tiêu RPO/RTO không còn được bảo đảm trong một sự cố đang diễn ra, mức phản ứng phải được nâng lên.
+However, a scheduled task can escalate into an urgent alert when risk changes. If a certificate is about to expire within hours, serves a critical endpoint, and can no longer be handled through normal processes in time, the system must route the issue to the on-call engineer. Similarly, a missed backup test may start as a ticket; if delays threaten RPO/RTO objectives during an active incident, the response level must be raised.
 
-Điểm phân biệt là **hạn hoàn thành của công việc** so với **thời hạn cần phản ứng để ngăn tác động**. Một công việc có thể quá hạn mà chưa tạo ra sự cố khẩn cấp; ngược lại, một rủi ro ban đầu được theo dõi theo lịch có thể trở nên khẩn cấp khi thời gian còn lại quá ngắn.
+The distinction lies in the **task completion deadline** versus the **response deadline to prevent impact**. A task can be overdue without creating an urgent incident; conversely, a risk initially tracked on a schedule can become urgent when remaining time grows too short.
 
-## 4. Thông tin tham khảo: cung cấp ngữ cảnh, không yêu cầu hành động ngay
+## 4. Informational Notifications: Providing Context Without Immediate Action
 
-Thông tin tham khảo giúp đội ngũ hiểu điều gì đang diễn ra, lưu lại dấu vết hoặc theo dõi xu hướng. Khi nhận thông tin, người đọc không cần dừng công việc hiện tại để phản ứng và không có hạn xử lý tức thời.
+Informational notifications help teams understand what is happening, preserve an audit trail, or track trends. Upon receiving one, the reader does not need to interrupt current work to respond and faces no immediate action deadline.
 
-Ví dụ:
+Examples:
 
-- Triển khai phiên bản mới hoàn tất và các kiểm tra sau triển khai đều đạt.
-- Một pod được thay thế trong quá trình tự phục hồi bình thường, không có suy giảm dịch vụ.
-- Dung lượng đĩa tăng nhẹ nhưng vẫn nằm trong vùng vận hành an toàn.
-- Báo cáo tuần cho thấy p95 latency ổn định và ngân sách lỗi còn đủ.
-- Một thay đổi cấu hình đã được ghi nhận để phục vụ điều tra sau này.
+- A new version deployment completed and post-deployment checks passed.
+- A pod was replaced during normal self-healing with no service degradation.
+- Disk usage increased slightly while remaining well within safe operating bounds.
+- A weekly report shows p95 latency is stable and error budget remains healthy.
+- A configuration change was logged for future investigation.
 
-Thông tin này phù hợp với dashboard, trang trạng thái, log sự kiện, kênh cập nhật ít gián đoạn hoặc bản tổng hợp định kỳ. Nội dung cần có dấu thời gian, dịch vụ liên quan và liên kết tới dữ liệu chi tiết khi hữu ích. Không nên yêu cầu người nhận xác nhận hoặc phản hồi nếu thực tế không có hành động nào được mong đợi.
+This information belongs on dashboards, status pages, event logs, low-interruption update channels, or periodic digests. Content should include timestamps, affected services, and links to detailed records when helpful. Do not require recipients to acknowledge or reply if no action is actually expected.
 
-Thông tin tham khảo vẫn có giá trị vận hành. Nó hỗ trợ phân tích xu hướng, kiểm toán thay đổi và điều tra sự cố. Giá trị đó không có nghĩa là cần gửi mọi event tới kênh chat của đội trực. Có thể giữ event trong hệ thống quan sát và chỉ đưa những thay đổi đáng chú ý vào bản tổng hợp.
+Informational updates still carry operational value. They support trend analysis, change auditing, and incident investigation. That value does not mean sending every event into the on-call team's chat channel. Keep events in the observability system and surface notable changes in digests.
 
-## 5. So sánh ba nhóm
+## 5. Comparing the Three Categories
 
-| Tiêu chí | Cảnh báo khẩn cấp | Công việc theo lịch | Thông tin tham khảo |
+| Criterion | Urgent Alert | Scheduled Task | Informational Notification |
 |---|---|---|---|
-| Mục đích | Ngăn hoặc giảm tác động đang xảy ra/sắp xảy ra | Hoàn thành một hoạt động đã lên kế hoạch | Cung cấp ngữ cảnh và dấu vết |
-| Hành động mong đợi | Can thiệp, chẩn đoán, giảm thiểu hoặc khôi phục | Thực hiện công việc theo quy trình | Không cần hành động ngay |
-| Thời hạn | Ngắn; được xác định theo thời gian chịu đựng của dịch vụ | Có ngày/giờ đến hạn | Không có hạn phản ứng |
-| Người nhận | Đội trực hoặc người chịu trách nhiệm xử lý sự cố | Chủ sở hữu công việc/đội vận hành | Người theo dõi, dashboard hoặc kênh tổng hợp |
-| Kênh phù hợp | Pager hoặc kênh trực có xác nhận và escalation | Ticket, lịch, lời nhắc và cơ chế theo dõi quá hạn | Dashboard, event log, trang trạng thái, digest |
-| Ví dụ | Tỷ lệ lỗi thanh toán tăng mạnh, SLO đang bị đe dọa | Lên lịch gia hạn chứng chỉ còn 30 ngày | Triển khai thành công, không có suy giảm |
+| Purpose | Prevent or reduce active/imminent impact | Complete a planned activity | Provide context and audit trail |
+| Expected action | Intervene, diagnose, mitigate, or recover | Execute work per procedure | No immediate action needed |
+| Deadline | Short; dictated by service tolerance | Scheduled due date/time | No response deadline |
+| Recipient | On-call team or incident responder | Task owner / operations team | Observers, dashboards, or digest channels |
+| Appropriate channel | Pager or on-call channel with acknowledgment and escalation | Ticket, calendar, reminders, and overdue tracking | Dashboard, event log, status page, digest |
+| Example | Payment error rate surging, SLO threatened | Schedule renewal for certificate expiring in 30 days | Successful deployment, no degradation |
 
-Không nên dùng tên mức độ nghiêm trọng để thay thế toàn bộ quyết định phân loại. **Mức độ ảnh hưởng (severity)** mô tả phạm vi và hậu quả của vấn đề; **độ khẩn cấp (urgency)** mô tả còn bao nhiêu thời gian để phản ứng; **mức ưu tiên (priority)** là cách tổ chức kết hợp các yếu tố đó để quyết định thứ tự xử lý. Quy ước P1/P2/P3 hoặc SEV1/SEV2 khác nhau giữa các tổ chức, vì vậy cần định nghĩa rõ trong chính sách nội bộ thay vì mặc định rằng một nhãn luôn có cùng ý nghĩa ở mọi nơi.
+Do not use severity labels to substitute for the entire classification decision. **Severity** describes the scope and consequence of an issue; **urgency** describes how much time remains to react; **priority** is how the organization combines these to decide execution order. Conventions like P1/P2/P3 or SEV1/SEV2 vary across organizations, so define them clearly in internal policy rather than assuming a label carries universal meaning.
 
-## 6. Quy trình quyết định khi thiết kế một thông báo
+## 6. Decision Workflow When Designing a Notification
 
-Khi một rule hoặc event mới được đề xuất, hãy đi lần lượt qua các câu hỏi sau:
+When a new rule or event is proposed, walk through these questions in order:
 
-1. **Có ảnh hưởng tới người dùng hoặc rủi ro SLO đáng kể không?** Kiểm tra chức năng bị ảnh hưởng, số người dùng/giao dịch liên quan, mức độ suy giảm và tốc độ tiêu hao ngân sách lỗi. Một metric bất thường nhưng không có tác động và không báo trước rủi ro gần có thể chỉ cần theo dõi.
-2. **Nếu không có ai can thiệp ngay, tình hình có xấu đi trước lần xử lý theo lịch tiếp theo không?** Nếu có, xem xét cảnh báo khẩn cấp. Nếu không, xác định có cần một công việc được giao hạn hay chỉ cần lưu thông tin.
-3. **Có hành động cụ thể và người chịu trách nhiệm không?** Nếu không thể nói người nhận cần kiểm tra hoặc làm gì, rule chưa đủ điều kiện trở thành cảnh báo có thể hành động. Hãy bổ sung runbook, xác định owner hoặc hạ xuống thông tin tham khảo.
-4. **Kênh nào phù hợp với thời hạn?** Dùng pager cho phản ứng khẩn cấp; ticket/lịch cho công việc có hạn; dashboard hoặc digest cho thông tin không cần phản ứng ngay.
-5. **Điều kiện nào làm thay đổi phân loại?** Xác định trước ngưỡng quá hạn, thời gian còn lại, mức ảnh hưởng hoặc burn rate khiến công việc được nâng cấp. Cũng xác định điều kiện hồi phục để ngừng paging và đóng/cập nhật công việc.
+1. **Is there significant user impact or SLO risk?** Check the affected feature, impacted users/transactions, degradation level, and error budget burn rate. An unusual metric with no impact and no near-term risk may only need monitoring.
+2. **If no one intervenes now, will the situation worsen before the next scheduled handling?** If yes, consider an urgent alert. If no, decide whether a tracked task with a deadline is needed or simply storing the information.
+3. **Are there concrete actions and an accountable owner?** If you cannot state what the recipient should check or do, the rule does not qualify as an actionable alert. Add a runbook, identify an owner, or downgrade it to informational.
+4. **Which channel matches the deadline?** Use a pager for urgent response; tickets/calendars for scheduled tasks; dashboards or digests for information requiring no immediate action.
+5. **What conditions change the classification?** Predefine overdue thresholds, remaining time, impact levels, or burn rates that escalate a task. Also define recovery conditions to stop paging and close or update related tickets.
 
-Có thể tóm tắt quyết định như sau:
+The decision can be summarized as follows:
 
 ```text
-                 Một tín hiệu hoặc sự kiện
-                           |
-             Có hành động cần thực hiện không?
-                    /                 \
-                  Không                Có
-                   |                   |
-          Lưu làm thông tin       Cần hành động ngay
-          tham khảo?              để tránh tác động gần?
-                                  /             \
-                                Có              Không
+                  A signal or event
+                          |
+             Is any action required?
+                 /              \
+                No              Yes
+                |                |
+        Store as informational  Is immediate action needed
+        notification?           to prevent imminent impact?
+                                 /              \
+                               Yes               No
                                 |                 |
-                         Cảnh báo khẩn cấp   Công việc theo lịch
+                          Urgent alert      Scheduled task
 ```
 
-Sơ đồ là hướng dẫn phân loại ban đầu. Nếu một sự kiện không cần hành động ngay nhưng vẫn có rủi ro cần xử lý trước một hạn cụ thể, hãy tạo công việc có owner và due date. Nếu không có hành động nào được yêu cầu, lưu sự kiện ở nơi có thể tra cứu thay vì tạo ticket chỉ để có người nhận.
+The diagram provides initial classification guidance. If an event does not require immediate action yet still carries risk needing remediation by a specific deadline, create a task with an owner and due date. If no action is required, store the event where it can be queried rather than opening a ticket just to assign someone.
 
-## 7. Ví dụ ở ranh giới giữa các nhóm
+## 7. Boundary Examples Between Categories
 
-| Tình huống | Phân loại ban đầu | Khi nào cần đổi nhóm? |
+| Situation | Initial Classification | When to Reclassify |
 |---|---|---|
-| Chứng chỉ còn hạn 30 ngày | Công việc theo lịch | Nâng thành cảnh báo khẩn cấp khi thời gian còn lại đe dọa tính liên tục của endpoint và không còn đủ thời gian theo quy trình gia hạn bình thường |
-| Một lần backup hoàn tất thành công | Thông tin tham khảo hoặc trạng thái trong báo cáo backup | Nếu backup thất bại, tạo công việc khắc phục; nâng cấp khi chuỗi backup bị gián đoạn tới mức đe dọa RPO hoặc đang ảnh hưởng khả năng phục hồi |
-| CPU tăng trong một khoảng ngắn nhưng request vẫn bình thường | Thông tin tham khảo/dashboard | Nâng cấp nếu tình trạng kéo dài, làm suy giảm dịch vụ hoặc dự báo tài nguyên cạn trước khi có thể xử lý theo lịch |
-| Triển khai phiên bản mới thành công | Thông tin tham khảo | Nếu sau triển khai tỷ lệ lỗi tăng và người dùng không thể hoàn thành tác vụ, phát cảnh báo khẩn cấp |
-| Báo cáo rà soát quyền truy cập đến hạn cuối tháng | Công việc theo lịch | Nếu phát hiện thông tin xác thực bị lộ hoặc đang bị lạm dụng, xử lý như sự cố khẩn cấp theo quy trình an ninh |
+| Certificate has 30 days remaining | Scheduled task | Escalate to urgent alert when remaining time threatens endpoint continuity and normal renewal processes no longer suffice |
+| A backup completes successfully | Informational notification or status in backup report | If backup fails, create a remediation task; escalate when consecutive failures threaten RPO or active recovery capability |
+| Brief CPU spike while requests stay normal | Informational notification / dashboard | Escalate if sustained, degrading the service, or projected to exhaust resources before scheduled handling |
+| New release deploys successfully | Informational notification | If error rate rises post-deploy and users cannot complete tasks, fire an urgent alert |
+| Access review report due at month-end | Scheduled task | If credentials are found exposed or actively abused, treat as an urgent security incident |
 
-Các ví dụ cho thấy phân loại phụ thuộc vào trạng thái hiện tại và thời gian còn lại. Không nên gắn cứng một loại thông báo với một metric. Cùng metric dung lượng đĩa có thể là thông tin tham khảo ở mức thấp, công việc theo lịch khi còn đủ thời gian mở rộng dung lượng, hoặc cảnh báo khẩn cấp khi phân vùng chứa dữ liệu quan trọng sắp đầy và dịch vụ có nguy cơ dừng.
+These examples illustrate that classification depends on current state and remaining time. Never hard-bind a notification type to a metric. The same disk capacity metric can be informational at low usage, a scheduled task when ample time remains to expand storage, or an urgent alert when a critical data partition is nearly full and the service risks stopping.
 
-## 8. Nội dung tối thiểu của từng loại
+## 8. Minimum Content for Each Category
 
-Với **cảnh báo khẩn cấp**, người trực cần đọc được ngay:
+For **urgent alerts**, the on-call responder must immediately see:
 
-- Dịch vụ, môi trường và thành phần bị ảnh hưởng.
-- Triệu chứng, ngưỡng, khoảng thời gian và thời điểm bắt đầu.
-- Ảnh hưởng tới người dùng hoặc SLO; số liệu chứng minh nhận định.
-- Đội/ca trực nhận trách nhiệm và mức ưu tiên theo quy ước của tổ chức.
-- Hành động đầu tiên, liên kết dashboard và runbook.
-- Điều kiện xác nhận đã phục hồi hoặc điều kiện chuyển cấp.
+- Affected service, environment, and component.
+- Symptom, threshold, duration, and start time.
+- User or SLO impact; supporting figures proving the assessment.
+- Accountable on-call team/shift and priority per organizational convention.
+- First action, dashboard links, and runbook.
+- Criteria to confirm recovery or escalate.
 
-Với **công việc theo lịch**, ticket hoặc mục lịch cần có:
+For **scheduled tasks**, the ticket or calendar item should include:
 
-- Mô tả kết quả cần đạt và tiêu chí hoàn tất.
-- Owner chịu trách nhiệm, người phối hợp nếu có và ngày đến hạn.
-- Chu kỳ lặp lại hoặc thời điểm cần bắt đầu chuẩn bị.
-- Hướng dẫn, quyền truy cập và bằng chứng cần lưu sau khi hoàn tất.
-- Quy tắc nhắc trước hạn, xử lý quá hạn và nâng cấp khi rủi ro tăng.
+- Description of desired outcome and completion criteria.
+- Accountable owner, collaborators if any, and due date.
+- Recurrence cycle or when preparation must start.
+- Instructions, required permissions, and evidence to retain upon completion.
+- Pre-due reminders, overdue handling, and escalation rules when risk increases.
 
-Với **thông tin tham khảo**, nên cung cấp:
+For **informational notifications**, provide:
 
-- Sự kiện hoặc thay đổi đã xảy ra và dấu thời gian.
-- Dịch vụ/thành phần liên quan.
-- Kết quả hoặc trạng thái quan sát được.
-- Liên kết tới dashboard, log hay bản ghi chi tiết nếu cần tra cứu.
-- Ghi rõ không yêu cầu phản ứng nếu người nhận không cần làm gì.
+- Event or change that occurred and timestamp.
+- Related service/component.
+- Observed outcome or state.
+- Links to dashboards, logs, or detailed records for reference.
+- Clear indication that no response is required if the recipient has nothing to do.
 
-## 9. Những lỗi phân loại thường gặp
+## 9. Common Classification Mistakes
 
-- **Gửi mọi lần vượt ngưỡng tới pager:** một dao động ngắn hoặc metric ít liên quan tới trải nghiệm người dùng có thể tạo nhiều lần đánh thức. Hãy đánh giá thời gian duy trì, tương quan với triệu chứng dịch vụ và tác động SLO.
-- **Đưa mọi việc vào ticket:** sự cố đang làm gián đoạn người dùng cần cơ chế phản ứng ngay; ticket thông thường có thể không được đọc kịp.
-- **Dùng chat làm nơi chứa mọi event:** luồng chat quá nhiều sẽ che khuất thông tin quan trọng và khiến người nhận bỏ qua thông báo.
-- **Tạo cảnh báo nhưng không có hành động:** người trực không biết phải kiểm tra gì, không có runbook hoặc không có owner. Đây là dấu hiệu rule cần được thiết kế lại.
-- **Không nâng cấp khi rủi ro thay đổi:** lời nhắc ban đầu có thể trở nên khẩn cấp khi thời hạn tới gần hoặc tác động tăng. Cần định nghĩa ngưỡng chuyển nhóm và người chịu trách nhiệm theo dõi.
-- **Không đóng hoặc cập nhật khi điều kiện đã hết:** cảnh báo vẫn tiếp tục gửi sau khi dịch vụ hồi phục sẽ làm giảm niềm tin vào hệ thống. Cần có điều kiện resolve rõ ràng và cập nhật ticket liên quan.
+- **Sending every threshold crossing to the pager:** brief fluctuations or metrics weakly tied to user experience cause unnecessary wake-ups. Evaluate sustain duration, correlation with service symptoms, and SLO impact.
+- **Putting everything into tickets:** incidents actively disrupting users require immediate response mechanisms; standard tickets may not be read in time.
+- **Using chat as a dumping ground for every event:** noisy chat streams bury critical information and train recipients to ignore notifications.
+- **Creating alerts without actions:** on-call engineers do not know what to check, lack a runbook, or have no owner. This signals the rule needs redesign.
+- **Failing to escalate when risk shifts:** an initial reminder can become urgent as deadlines approach or impact grows. Define category-transition thresholds and monitoring owners.
+- **Failing to close or update after conditions clear:** alerts that keep firing after service recovery erode trust in the system. Define clear resolution criteria and update linked tickets.
 
-## 10. Tự kiểm tra trước khi đưa vào vận hành
+## 10. Pre-Production Self-Check
 
-Trước khi bật một rule hoặc quy trình thông báo, hãy kiểm tra:
+Before enabling a rule or notification workflow, verify:
 
-- [ ] Đã xác định rõ đây là cảnh báo khẩn cấp, công việc theo lịch hay thông tin tham khảo.
-- [ ] Đã nêu được hành động mong đợi và thời hạn hành động.
-- [ ] Việc chọn nhóm có xét tới ảnh hưởng người dùng, sức khỏe dịch vụ và SLO.
-- [ ] Đã có owner và kênh định tuyến phù hợp.
-- [ ] Cảnh báo khẩn cấp có runbook, tín hiệu phục hồi và cơ chế xác nhận/chuyển cấp.
-- [ ] Công việc theo lịch có due date, tiêu chí hoàn tất và quy tắc xử lý quá hạn.
-- [ ] Thông tin tham khảo không tạo gián đoạn hoặc yêu cầu xác nhận không cần thiết.
-- [ ] Đã xác định trường hợp khiến một thông tin được nâng cấp hoặc hạ cấp.
+- [ ] Clearly identified as an urgent alert, scheduled task, or informational notification.
+- [ ] Expected action and action deadline stated.
+- [ ] Category choice accounts for user impact, service health, and SLOs.
+- [ ] Owner and appropriate routing channel assigned.
+- [ ] Urgent alerts have a runbook, recovery signal, and acknowledgment/escalation mechanism.
+- [ ] Scheduled tasks have a due date, completion criteria, and overdue handling rules.
+- [ ] Informational notifications create no unnecessary interruption or acknowledgment prompts.
+- [ ] Conditions under which an item is escalated or downgraded are defined.
 
-### Bài tập phân loại
+### Classification Exercise
 
-Hãy chọn nhóm phù hợp và giải thích lý do cho từng trường hợp:
+Choose the appropriate category and explain why for each case:
 
-1. p95 latency tăng trong một phút, nhưng tỷ lệ lỗi và trải nghiệm người dùng chưa thay đổi.
-2. Tỷ lệ lỗi của chức năng đăng nhập tăng liên tục, người dùng không thể đăng nhập và burn rate SLO vượt ngưỡng phản ứng.
-3. Đội vận hành cần kiểm thử khôi phục backup vào thứ Sáu tuần tới.
-4. Một bản triển khai hoàn tất, smoke test đạt và các chỉ số dịch vụ ổn định.
-5. Công việc gia hạn chứng chỉ đã quá hạn; chứng chỉ sẽ hết hiệu lực trong thời gian ngắn và endpoint quan trọng có nguy cơ ngừng phục vụ.
+1. p95 latency rises for one minute, while error rate and user experience remain unchanged.
+2. Login error rate increases continuously, users cannot sign in, and SLO burn rate crosses the response threshold.
+3. The operations team needs to run a backup restoration test next Friday.
+4. A deployment completes, smoke tests pass, and service metrics are stable.
+5. A certificate renewal task is overdue; the certificate expires shortly and a critical endpoint risks going down.
 
-**Gợi ý đáp án:** (1) Thông tin tham khảo hoặc theo dõi dashboard; cần thêm bằng chứng trước khi paging. (2) Cảnh báo khẩn cấp vì có tác động người dùng và cần phản ứng nhanh. (3) Công việc theo lịch với owner và hạn hoàn thành. (4) Thông tin tham khảo. (5) Nâng từ công việc theo lịch thành cảnh báo khẩn cấp nếu thời gian còn lại và mức ảnh hưởng khiến quy trình bình thường không còn đủ để ngăn gián đoạn.
+**Suggested answers:** (1) Informational notification or dashboard observation; more evidence is needed before paging. (2) Urgent alert due to user impact and need for rapid response. (3) Scheduled task with an owner and due date. (4) Informational notification. (5) Escalate from scheduled task to urgent alert if remaining time and impact make normal processes insufficient to prevent disruption.
 
-## Kết luận
+## Conclusion
 
-Một chiến lược cảnh báo tốt bảo vệ sự chú ý của người trực. Chỉ gửi cảnh báo khẩn cấp khi cần phản ứng trong thời hạn ngắn; quản lý hoạt động có thể lên kế hoạch bằng ticket và lịch; giữ thông tin không cần hành động ở dashboard, event log hoặc bản tổng hợp. Khi phân loại, luôn xét ảnh hưởng tới người dùng, sức khỏe dịch vụ, SLO, thời gian còn lại và hành động cụ thể. Cách làm này giúp cảnh báo trở thành tín hiệu vận hành có thể hành động thay vì một luồng thông báo gây nhiễu.
+A strong alerting strategy protects the on-call responder's attention. Send urgent alerts only when action is required within a short window; manage plannable activities with tickets and calendars; keep non-actionable updates on dashboards, event logs, or digests. When classifying, always weigh user impact, service health, SLOs, remaining time, and concrete actions. Doing so turns alerts into actionable operational signals instead of a noisy stream of notifications.

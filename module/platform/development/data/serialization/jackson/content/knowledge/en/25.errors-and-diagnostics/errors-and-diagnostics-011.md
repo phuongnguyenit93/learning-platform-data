@@ -1,19 +1,19 @@
-# Tránh tiếp tục sử dụng parser sau lỗi khi không xác định được ranh giới
+# Avoiding Reusing a Parser After an Error When Boundaries Are Undefined
 
-Jackson streaming parser đọc JSON tuần tự và duy trì trạng thái về token, object, array cùng vị trí hiện tại. Khi gặp lỗi cú pháp hoặc lỗi I/O, trạng thái parser có thể không còn ở một ranh giới mà ứng dụng hiểu chắc chắn. Nếu tiếp tục gọi `nextToken()` hoặc cố bỏ qua phần còn lại, ứng dụng có thể đọc nhầm dữ liệu, bỏ sót lỗi hoặc xử lý một phần payload như thể đó là một record hợp lệ.
+Jackson's streaming parser reads JSON sequentially and maintains state about tokens, objects, arrays, and the current position. When a syntax or I/O error occurs, the parser state may no longer sit at a boundary the application can reason about reliably. Continuing to call `nextToken()` or trying to skip the remainder can cause the application to misread data, miss errors, or process part of a payload as if it were a valid record.
 
-Nguyên tắc an toàn là: **chỉ tiếp tục sau lỗi khi định dạng nguồn có ranh giới record độc lập và code đã khôi phục được đúng ranh giới đó**. Với một JSON document liên tục bị sai cú pháp, Jackson không cung cấp cơ chế tổng quát để tự tìm điểm bắt đầu của JSON hợp lệ tiếp theo. Hãy dừng lần parse đó, đóng parser và xử lý lỗi ở cấp document. Nếu cần tiếp tục xử lý record sau một record lỗi, hãy thiết kế framing ở bên ngoài JSON, chẳng hạn NDJSON hoặc JSON Text Sequences.
+The safe rule is: **continue after an error only when the source format has independent record boundaries and code has recovered cleanly to that exact boundary**. For a continuous JSON document with invalid syntax, Jackson provides no general mechanism to locate the start of the next valid JSON value. Stop that parse run, close the parser, and handle the failure at the document level. If you need to keep processing records after a faulty record, design framing outside JSON, such as NDJSON or JSON Text Sequences.
 
-## 1. Parser là một máy trạng thái
+## 1. A parser is a state machine
 
-Một `JsonParser` không phải bộ tìm kiếm chuỗi JSON độc lập cho từng lần gọi. Nó giữ trạng thái đọc:
+A `JsonParser` is not an independent JSON-string scanner on each call. It maintains reading state:
 
-- Token hiện tại như `START_OBJECT`, `FIELD_NAME`, `VALUE_STRING` hoặc `END_ARRAY`.
-- Parsing context hiện tại và các context cha.
-- Vị trí trong nguồn dữ liệu.
-- Trạng thái bộ đệm và nguồn InputStream/Reader.
+- Current token such as `START_OBJECT`, `FIELD_NAME`, `VALUE_STRING`, or `END_ARRAY`.
+- Current parsing context and parent contexts.
+- Position in the data source.
+- Buffer state and underlying `InputStream`/`Reader`.
 
-Với JSON hợp lệ:
+With valid JSON:
 
 ~~~json
 {
@@ -24,9 +24,9 @@ Với JSON hợp lệ:
 }
 ~~~
 
-Parser đi qua một chuỗi token có cấu trúc. Mỗi token chỉ có ý nghĩa trong quan hệ với token trước đó và context hiện tại.
+The parser walks through a structured sequence of tokens. Each token has meaning only in relation to preceding tokens and the current context.
 
-Nếu nguồn bị hỏng giữa chừng:
+If the source breaks mid-way:
 
 ~~~json
 {
@@ -37,31 +37,31 @@ Nếu nguồn bị hỏng giữa chừng:
 }
 ~~~
 
-parser có thể ném `JsonParseException` khi đang đọc giá trị của `id`. Tại thời điểm đó, tài liệu không còn tuân theo grammar JSON. Parser không thể biết phần byte tiếp theo là phần còn lại của record hiện tại, một dấu ngoặc bị thiếu hay dữ liệu của một record mới được nối vào.
+the parser may throw `JsonParseException` while reading the value of `id`. At that moment, the document no longer obeys JSON grammar. The parser cannot tell whether the next bytes are the rest of the current record, a missing brace, or data from a newly concatenated record.
 
-## 2. Phân biệt lỗi cú pháp, lỗi ánh xạ và lỗi nghiệp vụ
+## 2. Distinguishing syntax errors, mapping errors, and business errors
 
-Không phải lỗi nào trong pipeline cũng có cùng khả năng tiếp tục.
+Not all pipeline errors share the same ability to continue.
 
-| Loại lỗi | Ví dụ | Có thể tiếp tục không? |
+| Error type | Example | Can continue? |
 |---|---|---|
-| Lỗi cú pháp JSON | Thiếu dấu ngoặc, dấu phẩy sai, string không đóng | Thường phải dừng document nếu không có framing độc lập |
-| Lỗi I/O | Stream bị ngắt, socket timeout, file không đọc được | Thường phải dừng nguồn hiện tại; không biết byte tiếp theo có đầy đủ hay không |
-| Lỗi ánh xạ | Chuỗi không chuyển được sang enum, number vượt miền kiểu đích | Chỉ tiếp tục nếu ranh giới value/record đã được tiêu thụ và xác định chắc chắn |
-| Lỗi validation nghiệp vụ | Email sai định dạng, trạng thái không được phép | Có thể bỏ record và tiếp tục nếu record JSON đã được parse trọn vẹn |
-| Lỗi xử lý downstream | Database hoặc service từ chối một record | Có thể tiếp tục theo chính sách batch nếu ranh giới record vẫn rõ |
+| JSON syntax error | Missing brace, wrong comma, unclosed string | Usually must stop the document if no independent framing exists |
+| I/O error | Dropped stream, socket timeout, unreadable file | Usually must stop current source; unknown whether subsequent bytes are complete |
+| Mapping error | String sent to enum, number outside target range | Continue only if the value/record boundary was completely consumed and verified |
+| Business validation error | Invalid email format, disallowed status | Can skip record and continue if the JSON record was fully parsed |
+| Downstream processing error | Database or service rejects one record | Can continue per batch policy if record boundaries remain clear |
 
-Ví dụ:
+Examples:
 
-- `{"id": }` là lỗi cú pháp. Parser không thể hoàn tất cấu trúc object.
-- `{"id": "abc"}` đọc được thành JSON hợp lệ, nhưng có thể gây lỗi ánh xạ nếu DTO yêu cầu số nguyên.
-- `{"id": 10, "email": "not-an-email"}` có thể ánh xạ thành DTO thành công nhưng thất bại ở validation nghiệp vụ.
+- `{"id": }` is a syntax error. The parser cannot complete the object structure.
+- `{"id": "abc"}` parses as valid JSON, yet may cause a mapping error if the DTO expects an integer.
+- `{"id": 10, "email": "not-an-email"}` can map to a DTO successfully while failing business validation.
 
-Cách xử lý phụ thuộc vào việc parser đã đọc xong một record hay chưa. Lỗi validation sau khi đã có object hoàn chỉnh thường có thể cô lập theo record. Lỗi cú pháp giữa một JSON document liên tục thì không.
+How to handle depends on whether the parser has finished reading one record. Validation errors after a complete object is constructed can usually be isolated per record. Syntax errors midway through a continuous JSON document cannot.
 
-## 3. Không tiếp tục gọi nextToken() sau JsonParseException
+## 3. Do not keep calling nextToken() after JsonParseException
 
-Một mẫu nguy hiểm là bắt lỗi rồi tiếp tục vòng lặp:
+A dangerous pattern is catching errors and continuing the loop:
 
 ~~~java
 try (JsonParser parser = factory.createParser(input)) {
@@ -70,21 +70,21 @@ try (JsonParser parser = factory.createParser(input)) {
             processCurrentToken(parser);
         } catch (JsonProcessingException ex) {
             log.warn("Bad token", ex);
-            // Tiếp tục đọc token kế tiếp
+            // Continue reading the next token
         }
     }
 }
 ~~~
 
-Mẫu này không an toàn nếu lỗi phát sinh từ parser hoặc quá trình đọc cấu trúc. Parser có thể đã dừng ở vị trí giữa token hoặc trong một cấu trúc chưa đóng. Gọi `nextToken()` tiếp không có nghĩa là parser đã đồng bộ lại.
+This pattern is unsafe if the error originated from the parser or structure reading. The parser may have stopped mid-token or inside an unclosed structure. Calling `nextToken()` again does not mean the parser has resynchronized.
 
-Ngay cả khi lần gọi tiếp theo trả về một token, điều đó cũng không chứng minh phần tài liệu trước đó đã hợp lệ hoặc token mới thuộc một record độc lập.
+Even if the next call returns a token, that does not prove the preceding portion of the document was valid or that the new token belongs to an independent record.
 
-Đối với lỗi cú pháp hoặc I/O, hãy để exception thoát ra khỏi vòng lặp, đóng parser và đánh dấu document/batch theo chính sách thất bại.
+For syntax or I/O errors, let the exception exit the loop, close the parser, and mark the document/batch according to your failure policy.
 
-## 4. Không dùng skipChildren() như một cơ chế phục hồi cú pháp
+## 4. Do not use skipChildren() as a syntax recovery mechanism
 
-`skipChildren()` hữu ích khi parser đang ở một token mở container hợp lệ:
+`skipChildren()` is useful when the parser is positioned on a valid container-opening token:
 
 ~~~java
 if (parser.currentToken() == JsonToken.START_OBJECT
@@ -93,42 +93,42 @@ if (parser.currentToken() == JsonToken.START_OBJECT
 }
 ~~~
 
-Nó bỏ qua các token con cho đến token đóng tương ứng. Phương thức này giả định parser đang ở trong một cấu trúc JSON có thể đọc và duyệt được.
+It skips child tokens until the matching closing token. This method assumes the parser is inside a readable, traversable JSON structure.
 
-Nếu parser vừa ném lỗi cú pháp do container thiếu dấu đóng hoặc value sai định dạng, `skipChildren()` không thể tự suy ra dấu đóng đúng. Nó cũng không phải thao tác "bỏ đến object tiếp theo".
+If the parser just threw a syntax error due to a container missing a closing delimiter or malformed values, `skipChildren()` cannot infer the right closing delimiter. Nor is it a "skip to the next object" operation.
 
-Chỉ gọi `skipChildren()` khi:
+Call `skipChildren()` only when:
 
-- Parser không ở trạng thái lỗi.
-- Token hiện tại là `START_OBJECT` hoặc `START_ARRAY`.
-- Ứng dụng chủ động bỏ qua một nhánh hợp lệ, không phải đang cố cứu một document sai cú pháp.
+- The parser is not in an error state.
+- The current token is `START_OBJECT` or `START_ARRAY`.
+- The application intentionally skips a valid branch, not when trying to rescue a syntactically broken document.
 
-## 5. Ranh giới JSON document không thể suy ra bằng cách tìm dấu ngoặc
+## 5. JSON document boundaries cannot be inferred by scanning for braces
 
-Một số cách phục hồi tự viết thường tìm ký tự `{` hoặc `[` tiếp theo trong input rồi tạo parser mới từ vị trí đó. Cách này không đáng tin cậy.
+Some homegrown recovery approaches scan for the next `{` or `[` character in the input and create a new parser from there. This approach is unreliable.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
-  "message": "text có ký tự } và { trong string",
+  "message": "text containing } and { inside a string",
   "payload": {"id": 1}
 }
 ~~~
 
-Dấu ngoặc trong string không phải delimiter cấu trúc. Ngoài ra:
+Braces inside strings are not structural delimiters. Moreover:
 
-- Object có thể lồng nhiều cấp.
-- String có thể chứa escape cho dấu ngoặc kép hoặc cho chính ký tự gạch chéo ngược.
-- JSON có thể có whitespace và line break ở nhiều vị trí.
-- Một dấu ngoặc mở sau lỗi có thể thuộc payload hỏng hiện tại, không phải record mới.
-- Nếu lỗi xảy ra do encoding hoặc stream bị cắt, phần byte tiếp theo cũng có thể không hoàn chỉnh.
+- Objects can be nested many levels deep.
+- Strings can contain escapes for double quotes or backslashes themselves.
+- JSON can have whitespace and line breaks in many places.
+- An opening brace after an error may belong to the current corrupted payload, not a new record.
+- If the error came from encoding or a truncated stream, subsequent bytes may also be incomplete.
 
-Vì vậy, không thể khôi phục ranh giới JSON tổng quát chỉ bằng cách tìm dấu ngoặc tiếp theo. Muốn phục hồi, định dạng truyền tải phải cung cấp framing độc lập.
+Therefore, general JSON boundaries cannot be recovered merely by looking for the next brace. To recover, the transport format must provide independent framing.
 
-## 6. Xử lý một JSON document đơn: lỗi thì dừng và đóng parser
+## 6. Handling a single JSON document: fail, stop, and close the parser
 
-Với một JSON document thông thường, hãy để lỗi parse kết thúc lần đọc. Dùng try-with-resources để parser và tài nguyên thuộc quyền sở hữu của method được đóng.
+For a standard JSON document, let parse errors end the read operation. Use try-with-resources so the parser and resources owned by the method are closed.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -150,19 +150,19 @@ public Document readDocument(
 
         return readDocumentBody(parser);
     } catch (JsonProcessingException ex) {
-        // Ghi nhận document lỗi rồi truyền lỗi lên tầng gọi.
+        // Record the failed document and propagate the error to the caller.
         throw ex;
     }
 }
 ~~~
 
-Trong ví dụ, `JsonProcessingException` được ném lại để caller quyết định trả HTTP 400, đưa file vào vùng quarantine hoặc đánh dấu message thất bại. Vì exception này thuộc hệ thống exception I/O của Jackson, method có thể khai báo `throws IOException`.
+In this example, `JsonProcessingException` is rethrown so the caller decides whether to return HTTP 400, move the file to quarantine, or mark the message failed. Because this exception belongs to Jackson's I/O exception hierarchy, the method can declare `throws IOException`.
 
-Không tiếp tục dùng parser sau khi exception đã thoát khỏi thao tác đọc. Try-with-resources đóng parser ngay cả khi method return hoặc exception được ném ra.
+Never keep using the parser after an exception has escaped the read operation. Try-with-resources closes the parser whether the method returns normally or throws.
 
-## 7. Ghi lại vị trí và context trước khi parser bị đóng
+## 7. Recording location and context before the parser closes
 
-Vị trí lỗi giúp chẩn đoán payload. Với `JsonProcessingException`, có thể lấy location trực tiếp từ exception. Khi phát hiện lỗi nghiệp vụ trong lúc parser còn hợp lệ, có thể lấy thêm context và path hiện tại.
+Error locations help diagnose payloads. With `JsonProcessingException`, the location can be read directly from the exception. When detecting business errors while the parser is still valid, you can also capture the current context and path.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonLocation;
@@ -174,7 +174,7 @@ import java.io.InputStream;
 
 try (JsonParser parser = factory.createParser(input)) {
     while (parser.nextToken() != null) {
-        // Xử lý token
+        // Process token
     }
 } catch (JsonProcessingException ex) {
     JsonLocation location = ex.getLocation();
@@ -194,13 +194,13 @@ try (JsonParser parser = factory.createParser(input)) {
 }
 ~~~
 
-Với lỗi ánh xạ, `JsonMappingException` còn có thể chứa path reference để chỉ ra property hoặc index gây lỗi. Có thể dùng `getPathReference()` khi log.
+For mapping errors, `JsonMappingException` may also contain a path reference pointing to the failing property or index. Use `getPathReference()` when logging.
 
-Không ghi toàn bộ payload nhạy cảm vào log chỉ để chẩn đoán. Nên ghi correlation ID, tên file/message, offset nếu có, line/column và path; nếu cần giữ payload lỗi, dùng vùng lưu trữ được kiểm soát quyền và thời hạn.
+Never log full sensitive payloads just for diagnostics. Log correlation ID, file/message name, offset if available, line/column, and path; if failed payloads must be retained, use storage with controlled access and retention limits.
 
-## 8. Nếu cần tiếp tục sau một record lỗi, hãy tạo framing độc lập
+## 8. If you need to continue after a failed record, create independent framing
 
-Một JSON array lớn vẫn chỉ là một JSON document:
+A large JSON array is still a single JSON document:
 
 ~~~json
 [
@@ -210,19 +210,19 @@ Một JSON array lớn vẫn chỉ là một JSON document:
 ]
 ~~~
 
-Nếu object thứ hai sai cú pháp, parser có thể không biết nơi object thứ hai kết thúc để tìm object thứ ba. Dấu phẩy và dấu ngoặc chỉ có ý nghĩa khi cấu trúc hiện tại còn hợp lệ.
+If the second object has invalid syntax, the parser may not know where the second object ends to find the third object. Commas and braces have meaning only while the current structure remains valid.
 
-Nếu nghiệp vụ cần xử lý độc lập từng record và tiếp tục khi một record sai, hãy dùng định dạng có ranh giới record rõ ràng, ví dụ:
+If business requirements call for processing records independently and continuing when one fails, use a format with explicit record boundaries, such as:
 
-- NDJSON: mỗi dòng chứa một JSON document.
-- JSON Text Sequences (RFC 7464): mỗi JSON text được phân cách bằng Record Separator (RS).
-- Một giao thức message có length prefix hoặc frame riêng.
+- NDJSON: each line contains one JSON document.
+- JSON Text Sequences (RFC 7464): each JSON text is separated by a Record Separator (RS).
+- A message protocol with explicit length prefixes or per-message frames.
 
-Ranh giới này phải thuộc hợp đồng producer/consumer. Không thể tự giả định một file JSON array hiện có thực ra là NDJSON.
+This boundary must belong to the producer/consumer contract. You cannot arbitrarily treat an existing JSON array file as NDJSON.
 
-## 9. NDJSON: cô lập lỗi theo từng dòng
+## 9. NDJSON: isolating errors line by line
 
-NDJSON (Newline Delimited JSON) lưu mỗi record JSON trên một dòng riêng:
+NDJSON (Newline Delimited JSON) stores each JSON record on its own line:
 
 ~~~text
 {"id":1,"name":"An"}
@@ -230,9 +230,9 @@ NDJSON (Newline Delimited JSON) lưu mỗi record JSON trên một dòng riêng:
 {"id":3,"name":"Chi"}
 ~~~
 
-Ứng dụng đọc từng dòng, tạo một lần deserialize độc lập cho mỗi dòng. Nếu dòng thứ hai sai cú pháp, có thể từ chối dòng đó rồi tiếp tục dòng thứ ba vì newline đã xác định ranh giới record.
+The application reads line by line and runs an independent deserialization for each line. If the second line has invalid syntax, that line can be rejected and processing can proceed to the third line because newlines define record boundaries.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -258,7 +258,7 @@ public void processNdjson(
             lineNumber++;
 
             if (line.isBlank()) {
-                // Chỉ bỏ dòng trắng nếu hợp đồng NDJSON của ứng dụng cho phép.
+                // Skip blank lines only if the application's NDJSON contract permits it.
                 continue;
             }
 
@@ -267,14 +267,14 @@ public void processNdjson(
                 process(event);
             } catch (JsonProcessingException ex) {
                 reportRejectedRecord(lineNumber, ex);
-                // Record này đã bị cô lập bởi newline; đọc dòng kế tiếp.
+                // This record is isolated by newline; read the next line.
             }
         }
     }
 }
 ~~~
 
-Tạo reader với kiểm tra trailing token:
+Create the reader with trailing token checking:
 
 ~~~java
 ObjectReader eventReader = mapper
@@ -282,25 +282,25 @@ ObjectReader eventReader = mapper
     .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 ~~~
 
-Cấu hình này giúp bảo đảm mỗi dòng chỉ chứa một JSON value hoàn chỉnh. Nếu một dòng chứa JSON hợp lệ rồi có thêm token khác, record bị từ chối thay vì âm thầm bỏ phần đuôi.
+This configuration ensures each line contains exactly one complete JSON value. If a line contains valid JSON followed by extra tokens, the record is rejected instead of silently dropping the tail.
 
-### 9.1. Giới hạn của phục hồi theo dòng
+### 9.1. Limits of line-based recovery
 
-NDJSON chỉ cho phép tiếp tục khi framing vẫn còn đáng tin cậy:
+NDJSON allows continuing only while framing remains reliable:
 
-- Một record phải nằm trên một dòng vật lý.
-- JSON string không được chứa raw newline; newline bên trong string phải được escape.
-- Encoding phải được xác định, thường là UTF-8.
-- Nếu InputStream gặp lỗi I/O, không thể giả định rằng dòng tiếp theo sẽ đầy đủ.
-- Dòng quá dài cần giới hạn kích thước để tránh tiêu thụ bộ nhớ không kiểm soát.
+- Each record must fit on one physical line.
+- JSON strings must not contain raw newlines; newlines inside strings must be escaped.
+- Encoding must be defined, typically UTF-8.
+- If `InputStream` throws an I/O error, you cannot assume the next line will be complete.
+- Overly long lines must be size-capped to prevent unbounded memory consumption.
 
-Trong ví dụ, lỗi JSON của một dòng được cô lập; lỗi I/O của BufferedReader thoát khỏi method và dừng batch. Đây là khác biệt quan trọng: newline giúp cô lập record, nhưng không thể sửa một stream bị mất byte hoặc bị ngắt giữa quá trình đọc.
+In the example, JSON errors on a single line are isolated; `IOException` from `BufferedReader` exits the method and stops the batch. This distinction is vital: newlines isolate records, yet cannot repair a stream missing bytes or severed mid-read.
 
-## 10. JSON Text Sequences: delimiter RS rõ ràng
+## 10. JSON Text Sequences: explicit RS delimiters
 
-RFC 7464 định nghĩa JSON Text Sequences. Mỗi JSON text được bắt đầu bằng ký tự Record Separator (RS, byte `0x1E`), thường theo sau là JSON text và line feed.
+RFC 7464 defines JSON Text Sequences. Each JSON text starts with a Record Separator character (RS, byte `0x1E`), typically followed by JSON text and a line feed.
 
-Hình dạng khái quát:
+General shape:
 
 ~~~text
 <RS>{"id":1,"name":"An"}<LF>
@@ -308,23 +308,23 @@ Hình dạng khái quát:
 <RS>{"id":3,"name":"Chi"}<LF>
 ~~~
 
-Vì RS là framing marker riêng, consumer có thể tìm record tiếp theo sau khi đã kết thúc hoặc loại bỏ record hiện tại theo quy tắc của RFC. Ký tự điều khiển RS không được xuất hiện thô trong JSON string hợp lệ; nếu cần biểu diễn nó trong string, JSON dùng escape.
+Because RS is a dedicated framing marker, consumers can locate the next record after ending or discarding the current record per RFC rules. Raw RS control characters cannot appear inside valid JSON strings; if a string needs to represent it, JSON uses escapes.
 
-Khi dùng JSON Text Sequences:
+When using JSON Text Sequences:
 
-- Dùng parser/decoder hiểu RFC 7464 hoặc tự triển khai framing đúng chuẩn ở tầng byte.
-- Chỉ tạo parser JSON cho phần text thuộc một sequence element.
-- Áp dụng giới hạn kích thước cho từng record.
-- Xác định rõ cách xử lý record rỗng, JSON text không hợp lệ và record cuối bị cắt.
-- Không coi một JSON array thông thường là JSON Text Sequence.
+- Use a parser/decoder that understands RFC 7464, or implement framing properly at the byte layer.
+- Instantiate a JSON parser only for the text belonging to one sequence element.
+- Enforce size limits per record.
+- Define clearly how empty records, invalid JSON texts, and truncated final records are handled.
+- Do not treat a regular JSON array as a JSON Text Sequence.
 
-Jackson Core cung cấp parser JSON, nhưng việc tách RS framing là trách nhiệm của tầng protocol/decoder hoặc thư viện chuyên dụng. Chỉ đưa một stream nhiều JSON text liên tiếp vào parser không tự biến nó thành RFC 7464.
+Jackson Core supplies the JSON parser, while splitting RS framing is the responsibility of the protocol/decoder layer or a specialized library. Feeding a stream of consecutive JSON texts directly to a parser does not automatically turn it into RFC 7464.
 
-## 11. Trong một JSON array, phân biệt lỗi parse với lỗi validation record
+## 11. Inside a JSON array, distinguish parse errors from record validation errors
 
-Nếu toàn bộ array hợp lệ về cú pháp nhưng một record không đạt quy tắc nghiệp vụ, có thể tiếp tục sau record đó vì parser đã đọc hết record.
+If the entire array is syntactically valid yet one record fails business rules, processing can continue after that record because the parser has finished reading it.
 
-Một cách làm là đọc mỗi phần tử thành một `JsonNode`, sau đó bind và validate:
+One approach is reading each element into a `JsonNode`, then binding and validating:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonParser;
@@ -351,7 +351,7 @@ public void processArray(
                 throw new IOException("Unexpected end of JSON array");
             }
 
-            // readTree tiêu thụ trọn một JSON value hiện tại.
+            // readTree consumes one complete current JSON value.
             JsonNode recordTree = mapper.readTree(parser);
 
             try {
@@ -360,25 +360,25 @@ public void processArray(
                 process(event);
             } catch (JsonProcessingException ex) {
                 reportRejectedRecord(recordTree, ex);
-                // Parser đã ở sau record tree hợp lệ; có thể đọc phần tử tiếp.
+                // Parser is already past a valid record tree; can read the next element.
             } catch (ValidationException ex) {
                 reportRejectedRecord(recordTree, ex);
-                // Parser đã ở sau record tree hợp lệ; có thể đọc phần tử tiếp.
+                // Parser is already past a valid record tree; can read the next element.
             }
         }
     }
 }
 ~~~
 
-Điểm quan trọng là `readTree(parser)` phải đọc thành công toàn bộ một JSON value trước khi code bắt lỗi mapping/validation. Sau đó, `treeToValue(recordTree, Event.class)` và `validate(event)` làm việc trên tree trong bộ nhớ, không còn điều khiển vị trí parser của array.
+Crucially, `readTree(parser)` must successfully read an entire JSON value before code catches mapping/validation errors. Afterward, `treeToValue(recordTree, Event.class)` and `validate(event)` operate on the in-memory tree without manipulating the array parser's position.
 
-Nếu `readTree(parser)` gặp lỗi cú pháp giữa record, exception thoát ra ngoài vòng lặp và toàn bộ document bị dừng. Không bắt lỗi đó rồi tiếp tục `nextToken()`.
+If `readTree(parser)` hits a syntax error mid-record, the exception exits the loop and halts the entire document. Never catch that error and continue calling `nextToken()`.
 
-Cách này giữ bộ nhớ theo kích thước của một record tree, không phải toàn bộ array. Nếu một record có thể rất lớn, cần giới hạn kích thước/depth hoặc dùng một mô hình xử lý khác. Nếu cần ánh xạ streaming trực tiếp vào DTO mà không tạo tree, chỉ nên tiếp tục sau lỗi mapping khi đã chứng minh parser đã tiêu thụ trọn record và vị trí hiện tại vẫn ở ranh giới an toàn; nếu không, hãy dừng document.
+This approach bounds memory to the size of one record tree rather than the whole array. If a single record can be huge, cap size/depth or use a different processing model. If direct streaming mapping into a DTO without building a tree is required, continue after a mapping error only if you have proven the parser consumed the full record and its current position sits on a safe boundary; otherwise, halt the document.
 
-## 12. Vì sao không nên catch mọi exception bên trong vòng lặp record?
+## 12. Why avoid catching every exception inside a record loop?
 
-Ví dụ không nên dùng:
+Pattern to avoid:
 
 ~~~java
 while (parser.nextToken() == JsonToken.START_OBJECT) {
@@ -392,53 +392,53 @@ while (parser.nextToken() == JsonToken.START_OBJECT) {
 }
 ~~~
 
-Có nhiều vấn đề:
+There are multiple problems:
 
-- `readValue` có thể thất bại khi đang đọc một nested field, trước khi object kết thúc.
-- Parser có thể đang ở scalar token, token mở container hoặc vị trí không thể suy ra bằng logic chung.
-- `skipChildren()` chỉ có ý nghĩa nếu parser đang ở token mở container hợp lệ.
-- Catch `Exception` còn che cả lỗi lập trình, lỗi I/O và lỗi downstream.
-- Vòng lặp có thể tiếp tục từ một token nằm sâu bên trong record trước, rồi xử lý nhầm như record cấp ngoài.
+- `readValue` can fail while reading a nested field, before the object ends.
+- The parser may be positioned on a scalar token, a container-opening token, or an indeterminate position that generic logic cannot infer.
+- `skipChildren()` makes sense only if the parser is positioned on a valid container-opening token.
+- Catching `Exception` also masks programming bugs, I/O errors, and downstream errors.
+- The loop may resume from a token deep inside the previous record and mistakenly process it as an outer record.
 
-Nếu cần cô lập lỗi mapping theo record trong một array hợp lệ, hãy parse trọn record thành tree trước rồi bind/validate sau. Nếu không thể parse trọn record, không có ranh giới đáng tin cậy để tiếp tục.
+If mapping errors must be isolated per record inside a valid array, parse each record completely into a tree first, then bind and validate afterward. If a record cannot be parsed completely, there is no reliable boundary to continue from.
 
-## 13. Lỗi I/O không giống lỗi một record JSON
+## 13. I/O errors are not the same as a single bad JSON record
 
-Ngay cả khi định dạng có newline hoặc RS, lỗi I/O có thể xảy ra giữa delimiter và record. Ví dụ socket bị đóng khi consumer mới đọc được một phần dòng.
+Even when a format uses newlines or RS delimiters, I/O errors can happen mid-record between delimiters. For example, a socket closes when the consumer has read only half a line.
 
-Khi InputStream ném IOException:
+When `InputStream` throws `IOException`:
 
-- Không thể giả định parser hoặc reader đã nhận đủ byte.
-- Không thể tiếp tục chỉ bằng cách gọi lại `nextToken()`.
-- Nếu nguồn là HTTP body hoặc socket, cần kết thúc request/connection theo API sở hữu nó.
-- Nếu nguồn là file có thể đọc lại, có thể khởi động lại từ checkpoint đã xác nhận, nhưng checkpoint phải nằm ở ranh giới record đã hoàn tất.
+- You cannot assume the parser or reader received all bytes.
+- You cannot continue simply by calling `nextToken()` again.
+- If the source is an HTTP body or socket, close the request/connection per the owning API.
+- If the source is a re-readable file, you can restart from a confirmed checkpoint, provided the checkpoint sits on a completed record boundary.
 
-Với stream mạng, timeout, retry và reconnect thuộc tầng transport. Jackson parser không tự khôi phục kết nối hoặc xác định record bị thiếu byte.
+With network streams, timeouts, retries, and reconnects belong to the transport layer. Jackson's parser cannot restore dropped connections or determine which bytes a record is missing.
 
-## 14. Đầu ra cũng cần xử lý khi parse bị lỗi
+## 14. Output also needs cleanup when parsing fails
 
-Một pipeline có thể đọc JSON rồi ghi JSON mới bằng `JsonGenerator`. Nếu lỗi xảy ra sau khi đã ghi một phần output, file đích có thể chứa document dở dang.
+A pipeline may read JSON and write new JSON with `JsonGenerator`. If an error happens after writing partial output, the destination file may contain an incomplete document.
 
-Không nên để consumer khác đọc file tạm như một tài liệu hoàn chỉnh. Với file, có thể:
+Do not let another consumer read a partial file as a finished document. For files, you can:
 
-1. Ghi vào file tạm.
-2. Chỉ đóng và commit file khi parse/transform hoàn tất.
-3. Nếu parse lỗi hoặc I/O lỗi, xóa file tạm hoặc chuyển vào vùng quarantine.
-4. Dùng atomic move nếu filesystem hỗ trợ.
+1. Write to a temporary file.
+2. Close and commit the file only after parsing/transformation finishes cleanly.
+3. On parse or I/O failure, delete the temporary file or move it to quarantine.
+4. Use atomic move if supported by the filesystem.
 
-Với HTTP response đã gửi một phần body, server không thể thu hồi các byte đã gửi. Hãy xác định lỗi trước khi bắt đầu response nếu có thể, hoặc dùng giao thức streaming có record framing và trạng thái kết thúc rõ ràng.
+With HTTP responses where body bytes have already started streaming, the server cannot recall already-sent bytes. Detect errors before starting the response whenever possible, or use a streaming protocol with record framing and explicit completion status.
 
-## 15. Giới hạn tài nguyên và chống payload gây quá tải
+## 15. Resource limits and protecting against overloading payloads
 
-Một parser có thể đọc được cú pháp nhưng payload vẫn có thể tiêu tốn quá nhiều tài nguyên:
+A parser may be able to read valid syntax while the payload still consumes excessive resources:
 
-- Object/array lồng quá sâu.
-- String hoặc number token rất dài.
-- Một NDJSON record có kích thước bất thường.
-- Quá nhiều field hoặc record.
-- Một stream không bao giờ kết thúc.
+- Deeply nested objects/arrays.
+- Very long string or number tokens.
+- An abnormally large NDJSON record.
+- Too many fields or records.
+- A stream that never ends.
 
-Với Jackson 2.x, có thể cấu hình `StreamReadConstraints` trên `JsonFactory` để giới hạn độ sâu nesting, độ dài string/number và một số giới hạn đọc khác, tùy phiên bản:
+In Jackson 2.x, configure `StreamReadConstraints` on `JsonFactory` to cap nesting depth, string/number length, and other read limits depending on the version:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -455,47 +455,46 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ~~~
 
-Các con số trong ví dụ chỉ minh họa; chọn giới hạn theo kích thước payload hợp lệ của hệ thống. Giới hạn parser không thay thế giới hạn tổng request, timeout, số record và giới hạn ở tầng HTTP/message broker.
+The numbers in the example are illustrative; pick limits suited to your system's valid payload sizes. Parser limits do not replace overall request limits, timeouts, record counts, and HTTP/message broker limits.
 
-## 16. Chiến lược phục hồi theo từng loại nguồn
+## 16. Recovery strategies by source type
 
-| Nguồn | Ranh giới đáng tin cậy | Khi một record sai cú pháp |
+| Source | Reliable boundary | When one record has invalid syntax |
 |---|---|---|
-| Một JSON document | Chỉ có root document | Dừng document, đóng parser |
-| Một JSON array lớn | Các phần tử chỉ phân biệt được khi grammar còn hợp lệ | Nếu lỗi cú pháp giữa phần tử, dừng document |
-| NDJSON | Newline giữa các JSON text | Từ chối dòng lỗi, đọc dòng tiếp nếu I/O còn tốt |
-| JSON Text Sequences | Record Separator (RS) | Khôi phục tại sequence marker theo RFC/decoder |
-| Message broker, mỗi message là một JSON document | Message boundary do broker cung cấp | Từ chối/quarantine message, tiếp tục message kế |
-| HTTP body chứa một JSON document | Body của request/response | Dừng xử lý body; không tự tìm JSON tiếp theo |
+| Single JSON document | Only the root document | Halt document, close parser |
+| Large JSON array | Elements are distinguishable only while grammar holds | If syntax fails mid-element, halt document |
+| NDJSON | Newlines between JSON texts | Reject faulty line, read next line if I/O remains healthy |
+| JSON Text Sequences | Record Separator (RS) | Recover at sequence marker per RFC/decoder |
+| Message broker, one JSON document per message | Message boundary provided by broker | Reject/quarantine message, continue to next message |
+| HTTP body containing one JSON document | Request/response body | Stop processing body; do not scan for next JSON |
 
-Ranh giới do message broker hoặc protocol cung cấp thường là cách cô lập lỗi tốt nhất: mỗi message được parse bằng một parser riêng. Một message hỏng không làm parser của message tiếp theo mất trạng thái.
+Boundaries provided by message brokers or framing protocols are usually the cleanest way to isolate failures: each message is parsed with its own parser. One broken message never leaves the next message's parser in a broken state.
 
-## 17. Checklist khi parser phát sinh lỗi
+## 17. Checklist when a parser raises an error
 
-Khi có exception, hãy xác định theo thứ tự:
+When an exception occurs, determine in order:
 
-1. Lỗi đến từ parser syntax, databinding, validation hay I/O?
-2. Parser đã đọc trọn JSON value/record hiện tại chưa?
-3. Định dạng nguồn có delimiter hoặc message boundary độc lập không?
-4. Ranh giới tiếp theo có thể xác định mà không đoán cấu trúc JSON không?
-5. Nếu không xác định được ranh giới, đã dừng lần parse và đóng parser chưa?
-6. Nếu có thể tiếp tục, mỗi record tiếp theo có được parse bằng parser mới không?
-7. Record lỗi có được log/quarantine mà không lộ dữ liệu nhạy cảm không?
-8. Output dở dang có bị ngăn commit không?
-9. Có giới hạn kích thước, nesting depth, timeout và số record không?
+1. Did the error come from parser syntax, databinding, validation, or I/O?
+2. Did the parser finish reading the current JSON value/record?
+3. Does the source format have independent delimiters or message boundaries?
+4. Can the next boundary be located without guessing JSON structure?
+5. If boundaries cannot be determined, did you stop parsing and close the parser?
+6. If continuing is possible, is each subsequent record parsed with a fresh parser?
+7. Are failed records logged/quarantined without exposing sensitive data?
+8. Is incomplete output prevented from committing?
+9. Are limits enforced on size, nesting depth, timeouts, and record counts?
 
-Nếu câu trả lời cho câu 2 hoặc 4 là không, hãy dừng parser hiện tại. Không cố đồng bộ lại bằng cách tìm token tùy ý.
+If the answer to question 2 or 4 is no, stop the current parser. Do not attempt to resynchronize by hunting for arbitrary tokens.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-- `JsonParser` là stateful; sau lỗi cú pháp hoặc I/O, không giả định parser vẫn ở ranh giới JSON hợp lệ.
-- Không tiếp tục `nextToken()` sau `JsonParseException` nếu không có framing và quy tắc phục hồi được xác định rõ.
-- `skipChildren()` bỏ qua một container hợp lệ; nó không sửa JSON sai cú pháp.
-- Không tìm dấu `{` hoặc `[` tiếp theo để phục hồi, vì dấu ngoặc có thể nằm trong string hoặc nested structure.
-- Với một JSON document hoặc array bị lỗi cú pháp giữa chừng, dừng lần parse và đóng parser.
-- Có thể bỏ record lỗi trong NDJSON hoặc JSON Text Sequences vì protocol cung cấp ranh giới độc lập.
-- Trong một array hợp lệ, có thể đọc trọn từng record thành `JsonNode`, rồi bind/validate riêng; lỗi parse khi đọc tree vẫn phải dừng document.
-- Phân biệt lỗi syntax, mapping, validation và I/O để chỉ tiếp tục ở nơi ranh giới còn chắc chắn.
-- Ghi location/path để chẩn đoán, nhưng không log payload nhạy cảm không cần thiết.
-- Commit output sau khi toàn bộ thao tác hoàn tất; giới hạn độ sâu, kích thước token, record và thời gian xử lý.
-
+- `JsonParser` is stateful; after a syntax or I/O error, never assume it remains on a valid JSON boundary.
+- Do not continue calling `nextToken()` after `JsonParseException` without explicit framing and a defined recovery rule.
+- `skipChildren()` skips a valid container; it does not repair syntactically invalid JSON.
+- Do not search for the next `{` or `[` to recover, because braces can appear inside strings or nested structures.
+- For a single JSON document or array failing syntax mid-way, stop the parse run and close the parser.
+- Faulty records can be skipped in NDJSON or JSON Text Sequences because the protocol supplies independent boundaries.
+- Inside a valid array, each record can be read completely into a `JsonNode` and then bound/validated separately; parse errors while reading the tree must still halt the document.
+- Distinguish syntax, mapping, validation, and I/O errors so continuation happens only where boundaries remain certain.
+- Log locations/paths for diagnostics, while avoiding unnecessary logging of sensitive payloads.
+- Commit output only after the entire operation finishes; cap nesting depth, token sizes, records, and processing time.

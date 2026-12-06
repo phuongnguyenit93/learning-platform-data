@@ -1,261 +1,261 @@
-# Đánh giá lại chiến lược khi các biện pháp giảm thiểu không hiệu quả
+# Reassessing Strategy When Mitigations Are Ineffective
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Nhận biết các dấu hiệu cho thấy biện pháp giảm thiểu không đạt mục tiêu, chỉ có tác dụng một phần, làm phát sinh tác động mới hoặc không còn phù hợp với tình hình incident.
-2. Phân biệt mitigation failure với độ trễ của telemetry, sai lệch phép đo, thời gian lan truyền, dao động tự nhiên và việc tiêu chí thành công chưa được xác định rõ.
-3. Đánh giá lại impact, blast radius, xu hướng, giả thuyết nguyên nhân, dependency và rủi ro trước khi quyết định thay đổi chiến lược.
-4. Tổ chức một vòng reassessment có cấu trúc: nhận diện tín hiệu, cập nhật tình hình, xác định mục tiêu, tạo phương án, đánh giá trade-off, ra quyết định, thực thi và xác minh.
-5. So sánh các lựa chọn như tiếp tục điều chỉnh mitigation, rollback, failover, traffic shift, degradation có kiểm soát, cô lập thành phần, hạn chế tải, tạm dừng queue hoặc kích hoạt quy trình dự phòng.
-6. Đặt guardrail, stop condition, owner, approval, rollback path và tiêu chí thành công/thất bại trước khi triển khai thay đổi có rủi ro.
-7. Phân định quyền quyết định giữa Incident Commander, Technical Lead, Service Owner, Business/Data Owner, Security và các nhóm phụ trách dependency.
-8. Thực hiện thử nghiệm có kiểm soát trong major incident, giới hạn phạm vi, quan sát kết quả và tránh nhiều thay đổi đồng thời làm mất khả năng xác định nguyên nhân.
-9. Truyền thông kịp thời khi chiến lược thay đổi, nêu rõ điều gì đã thử, điều gì chưa đạt, tác động hiện tại, hành động mới và mốc cập nhật tiếp theo.
-10. Ghi decision log, cập nhật runbook và postmortem không đổ lỗi để giảm khả năng lặp lại cùng một kiểu mitigation failure.
+1. Recognize signals showing that a mitigation fails to meet its objective, delivers only partial relief, introduces new harm, or no longer fits incident conditions.
+2. Distinguish mitigation failure from telemetry lag, measurement bias, propagation delay, natural variance, and poorly defined success criteria.
+3. Re-evaluate impact, blast radius, trends, causal hypotheses, dependencies, and risks before switching strategies.
+4. Run a structured reassessment loop: detect signals, rebuild situational awareness, refine objectives, generate options, weigh trade-offs, decide, execute, and verify.
+5. Compare options such as tuning active mitigations, rolling back, failing over, shifting traffic, controlled degradation, component isolation, load shedding, pausing queues, or invoking continuity workflows.
+6. Establish guardrails, stop conditions, owners, approvals, rollback paths, and pass/fail criteria before deploying risky changes.
+7. Clarify decision rights across Incident Commander, Technical Lead, Service Owner, Business/Data Owner, Security, and dependency teams.
+8. Run controlled experiments during major incidents—bounding scope, observing results, and avoiding concurrent changes that obscure attribution.
+9. Communicate promptly when strategy changes, clearly stating what was tried, what fell short, current impact, new actions, and the next update checkpoint.
+10. Maintain decision logs, update runbooks, and run blameless postmortems to curb recurring mitigation failures.
 
-Bài thuộc chương **Sự cố nghiêm trọng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **đánh giá lại chiến lược khi các biện pháp giảm thiểu không hiệu quả** trong major incident.
+This lesson belongs to the **Major Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command through investigation, mitigation, and recovery verification; it also develops emergency communications, blameless postmortems, runbook improvement, and drills. This lesson focuses on **reassessing strategy when mitigations prove ineffective** during major incidents.
 
-> **Nguyên tắc:** Khi mitigation không đạt mục tiêu, hãy cập nhật tình hình và đánh giá lại giả thuyết trước khi tiếp tục tăng mức can thiệp. Một quyết định mới cần có mục tiêu, bằng chứng, owner, rủi ro, điều kiện dừng và cách xác minh. Không tiếp tục một biện pháp chỉ vì đã đầu tư nhiều công sức vào nó.
+> **Principle:** When a mitigation fails to meet its goal, refresh situational awareness and revisit hypotheses before escalating intervention intensity. Every new decision requires an objective, evidence, an owner, risk bounds, stop conditions, and verification. Never stick with a failing measure merely out of sunk effort.
 
-Tên dịch vụ, incident ID, ngưỡng, thời gian, số liệu, hành động và tổ chức trong bài là **ví dụ giả định để đào tạo**. Không xem ví dụ là lệnh vận hành, policy, SLA hoặc ngưỡng mặc định. Thay đổi thực tế phải theo runbook, change authority, safety/security control và Incident Command process của tổ chức.
+Service names, incident IDs, thresholds, timestamps, metrics, actions, and organizations in this lesson are **hypothetical training examples**. Never treat examples as live operational commands, policies, SLAs, or default thresholds. Real production changes follow your organization's runbooks, change authorities, safety/security controls, and Incident Command process.
 
 ---
 
-## 1. Vì sao cần đánh giá lại chiến lược?
+## 1. Why Reassess Strategy?
 
-Trong major incident, nhóm thường chọn một biện pháp đầu tiên dựa trên dữ kiện chưa đầy đủ. Mitigation có thể là rollback, traffic shift, failover, scale capacity, disable feature, rate limit hoặc cô lập dependency. Biện pháp ban đầu là một giả thuyết hành động: nếu tác động đến từ cơ chế X, thay đổi Y sẽ làm triệu chứng giảm mà không tạo rủi ro lớn hơn.
+During major incidents, teams often choose a first mitigation under incomplete information—a rollback, traffic shift, failover, capacity scale-up, feature disable, rate limit, or dependency isolation. An initial mitigation is an action hypothesis: if impact stems from mechanism X, applying change Y should lower symptoms without introducing worse risk.
 
-Nếu kết quả không như dự kiến, nhóm cần đánh giá lại:
-- Giả thuyết nguyên nhân có đúng không?
-- Biện pháp đã được thực thi đầy đủ chưa?
-- Tác động có giảm trong đúng scope và cửa sổ đo không?
-- Có metric nào chưa cập nhật hoặc không đại diện cho user journey?
-- Biện pháp có chuyển lỗi sang component khác?
-- Scope incident có mở rộng?
-- Dependency hoặc capacity đã thay đổi?
-- Còn lựa chọn nào an toàn và hiệu quả hơn?
+When outcomes fall short, the team must re-evaluate:
+- Does the causal hypothesis still hold?
+- Did the mitigation actually take effect completely?
+- Did impact drop in the intended scope and measurement window?
+- Are key metrics lagging or failing to reflect user journeys?
+- Did the mitigation simply push errors to another component?
+- Did the incident's scope expand?
+- Did dependencies or capacities shift?
+- Is there a safer, more effective alternative?
 
-### 1.1. Mitigation không phải mục tiêu cuối cùng
+### 1.1. Mitigation Is Not the Final Goal
 
-Mục tiêu của mitigation là giảm tác động tới người dùng và hệ thống, tạo điều kiện phục hồi an toàn. Một thay đổi kỹ thuật có thể hoàn tất nhưng không đạt mục tiêu. Ví dụ:
-- Rollback hoàn tất nhưng lỗi vẫn xảy ra vì nguyên nhân nằm ở dependency.
-- Traffic shift giảm lỗi ở một region nhưng làm region đích quá tải.
-- Scale consumer làm queue drain nhanh hơn nhưng database bắt đầu saturation.
-- Disable feature giảm lỗi nhưng làm hỏng một hành trình nghiệp vụ khác.
-- Failover khôi phục availability nhưng dữ liệu chưa đồng bộ.
+Mitigation aims to cut harm to users and systems, creating breathing room for safe recovery. A technical change can finish executing yet fail its objective. Examples:
+- Rollback completes, yet errors persist because the fault sits in an external dependency.
+- Traffic shift cuts errors in one region while overloading the destination region.
+- Scaling consumers drains queues faster while saturating the database.
+- Disabling a feature removes errors while breaking another business journey.
+- Failover restores availability while leaving data out of sync.
 
-Đừng đánh giá thành công chỉ bằng việc change/job hoàn tất. Hãy đánh giá outcome theo recovery/mitigation criteria.
+Never judge success by job/change completion alone. Judge outcomes against recovery and mitigation criteria.
 
-### 1.2. Reassessment là một phần bình thường của Incident Command
+### 1.2. Reassessment Is a Normal Part of Incident Command
 
-Thay đổi chiến lược không phải dấu hiệu thiếu năng lực. Trong incident phức tạp, các quyết định đầu tiên thường dựa trên xác suất và dữ liệu không đầy đủ. Điều quan trọng là:
-- Nhận ra khi bằng chứng thay đổi.
-- Không bám vào giả thuyết cũ.
-- Ghi lại lý do đổi hướng.
-- Kiểm soát rủi ro của phương án mới.
-- Truyền thông cho đúng nhóm.
-- Xác minh kết quả sau mỗi bước.
+Changing strategy is not a sign of incompetence. In complex incidents, early calls rely on probabilities and partial data. What matters is:
+- Noticing promptly when evidence shifts.
+- Letting go of disproved hypotheses.
+- Recording why direction changed.
+- Bounding the risk of the new approach.
+- Communicating clearly to affected groups.
+- Verifying results after every step.
 
-### 1.3. Không nhầm kiên trì với tiếp tục lặp lại
+### 1.3. Do Not Confuse Persistence with Repetition
 
-Kiên trì là tiếp tục theo đuổi mục tiêu phục hồi bằng cách thích ứng với bằng chứng. Lặp lại cùng một thao tác không thay đổi điều kiện, không có tiêu chí mới và không đánh giá tác động là hành vi có thể kéo dài incident hoặc làm sự cố nặng hơn.
+Persistence means pursuing recovery by adapting to fresh evidence. Repeating the exact same action unchanged, with no new criteria and no impact review, prolongs outages and risks worsening harm.
 
-## 2. Phân biệt mitigation, workaround và recovery
+## 2. Distinguishing Mitigation, Workaround, and Recovery
 
-Trước khi đánh giá hiệu quả, phải xác định biện pháp đang thực hiện nhằm đạt kết quả gì.
+Before judging effectiveness, clarify what a measure was intended to achieve.
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| **Mitigation** | Giảm mức độ hoặc phạm vi tác động | Chuyển traffic khỏi pool lỗi. |
-| **Workaround** | Cung cấp đường thao tác tạm thời có điều kiện cho người dùng/đội vận hành | Dùng web thay mobile trong scope đã kiểm chứng. |
-| **Containment** | Ngăn tác động lan rộng hoặc ngăn một hành vi nguy hiểm tiếp diễn | Cô lập một thành phần hoặc tạm dừng xử lý một loại request. |
-| **Recovery** | Đưa user journey/service về trạng thái đáp ứng criteria | Checkout end-to-end đạt tiêu chí. |
-| **Rollback** | Đưa thay đổi về phiên bản/trạng thái trước theo quy trình | Revert release gây regression. |
-| **Failover** | Chuyển sang thành phần/vùng dự phòng | Chuyển workload sang region dự phòng. |
-| **Resolution** | Xác nhận incident không còn gây tác động trong scope theo policy | Incident chuyển Resolved sau xác minh. |
+| **Mitigation** | Reduce impact severity or scope | Shift traffic away from a failing pool. |
+| **Workaround** | Provide a conditional temporary path for users/ops | Use web instead of mobile in verified scope. |
+| **Containment** | Halt impact spread or stop an ongoing harmful behavior | Isolate a component or pause one request class. |
+| **Recovery** | Return user journeys/services to target criteria | End-to-end checkout passes criteria. |
+| **Rollback** | Revert a change to a prior version/state per process | Revert a regression-inducing release. |
+| **Failover** | Switch over to standby components/regions | Shift workloads to a backup region. |
+| **Resolution** | Confirm incident no longer harms in-scope journeys per policy | Incident moves to Resolved post-verification. |
 
-Một mitigation có thể thành công dù chưa phục hồi toàn bộ dịch vụ. Ví dụ giảm blast radius trong khi nhóm điều tra tiếp. Ngược lại, một mitigation có thể hoàn tất về mặt thao tác nhưng không đạt mục tiêu tác động.
+A mitigation can succeed without fully restoring the service—for instance, shrinking blast radius while teams dig deeper. Conversely, a change can complete cleanly operationally while failing its impact objective.
 
-### 2.1. Định nghĩa outcome trước khi thực hiện
+### 2.1. Define Expected Outcomes Before Acting
 
-Mỗi biện pháp cần nói rõ:
-- Tác động nào muốn giảm?
-- Segment nào được bảo vệ?
-- Metric/user journey nào sẽ thay đổi?
-- Trong khoảng thời gian nào kỳ vọng thấy kết quả?
-- Tác dụng phụ nào có thể xuất hiện?
-- Điều kiện nào cho thấy biện pháp không hiệu quả?
-- Điều kiện nào cho phép chuyển sang bước tiếp?
+Every mitigation should specify:
+- Which impact are we reducing?
+- Which segment is protected?
+- Which metrics/user journeys should move?
+- Within what window do we expect signal?
+- What side effects could appear?
+- What signals prove ineffectiveness?
+- What conditions clear the next step?
 
-Nếu không có outcome đo được, nhóm sẽ khó phân biệt hiệu quả với cảm giác “có vẻ tốt hơn”.
+Without measurable outcomes upfront, teams struggle to separate real improvement from wishful "looks better."
 
-## 3. Nhận biết dấu hiệu mitigation không hiệu quả
+## 3. Recognizing Signs of Ineffective Mitigation
 
-Mitigation failure không chỉ là error rate không giảm. Có nhiều kiểu thất bại khác nhau, và mỗi kiểu dẫn tới một cách reassessment khác nhau.
+Mitigation failure means more than flat error rates. Failure patterns vary, each prompting a different reassessment path.
 
-### 3.1. Không tạo ra hiệu quả mong đợi
+### 3.1. Zero Expected Benefit
 
-- Error rate hoặc latency không thay đổi sau cửa sổ quan sát hợp lý.
-- User journey vẫn fail.
-- Queue/backlog không giảm như dự kiến.
-- Số lượng customer reports không thay đổi.
-- Impact vẫn tiếp tục ở đúng segment mà biện pháp nhắm tới.
+- Error rates or latency remain flat past a reasonable observation window.
+- User journeys continue failing.
+- Queues/backlogs fail to drain as expected.
+- Customer reports stay flat.
+- Impact persists in the exact segment targeted.
 
-### 3.2. Hiệu quả chỉ một phần
+### 3.2. Partial Effectiveness Only
 
-- Web phục hồi nhưng Mobile không.
-- Một region tốt hơn nhưng region khác xấu đi.
-- Một loại request được xử lý nhưng transaction reconciliation vẫn mở.
-- Error rate giảm nhưng latency vẫn khiến thao tác không thể hoàn tất.
-- Tác động chuyển sang downstream dependency.
+- Web recovers while Mobile keeps failing.
+- One region improves while another degrades.
+- One request type passes while transaction reconciliation remains open.
+- Error rate drops, yet high latency still blocks completion.
+- Harm shifts onto a downstream dependency.
 
-Đây có thể là partial mitigation, không nhất thiết là hoàn toàn thất bại. Cần cập nhật scope và quyết định có tiếp tục hay cần chiến lược bổ sung.
+This indicates partial mitigation rather than total failure. Refresh scope and decide whether to retain it alongside an added strategy.
 
-### 3.3. Tác dụng ngược hoặc tạo tác động mới
+### 3.3. Backfire or Newly Created Harm
 
-- Traffic shift làm quá tải vùng đích.
-- Retry tăng gây retry storm.
-- Scale worker làm database saturation.
-- Failover tạo replication lag hoặc data consistency issue.
-- Disable feature làm hỏng một workflow khác.
-- Rate limit bảo vệ backend nhưng chặn cả traffic hợp lệ quan trọng.
-- Manual process tạo duplicate hoặc mất audit.
+- Traffic shift overloads destination region.
+- Higher retries ignite a retry storm.
+- Worker scaling saturates the database.
+- Failover introduces replication lag or data-consistency issues.
+- Disabling a feature breaks a different workflow.
+- Rate limits shield the backend yet drop legitimate critical traffic.
+- Manual processes cause duplicates or lose audit trails.
 
-Khi mitigation tạo tác động nghiêm trọng hơn, ưu tiên containment/stop theo quyền đã định nghĩa.
+When a mitigation causes worse harm, prioritize authorized containment/stopping immediately.
 
-### 3.4. Tình hình xấu đi dù biện pháp đang chạy
+### 3.4. Conditions Worsen While Mitigation Runs
 
-- Blast radius mở rộng.
-- Số tenant/client bị ảnh hưởng tăng.
-- Saturation hoặc dependency failure tăng.
-- Mức độ incident phải nâng theo severity policy.
-- Có thêm tín hiệu data integrity/security.
-- On-call/Support không thể xử lý volume phát sinh.
+- Blast radius expands.
+- More tenants/clients suffer impact.
+- Saturation or dependency failures climb.
+- Incident severity must upgrade per policy.
+- New data-integrity or security signals appear.
+- On-call/Support cannot absorb incoming volume.
 
-Không đợi tới khi toàn bộ mitigation kết thúc mới reassess nếu tín hiệu cho thấy rủi ro đang tăng.
+Never wait for a mitigation rollout to finish before reassessing if live signals show rising danger.
 
-### 3.5. Không thể xác minh hiệu quả
+### 3.5. Unable to Verify Effectiveness
 
-- Monitoring thiếu hoặc stale.
-- Metrics mâu thuẫn.
-- Không có synthetic cho user journey bị ảnh hưởng.
-- Thay đổi chưa lan tới toàn bộ instance.
-- Traffic quá thấp để kết luận.
-- Dữ liệu quan sát chỉ bao phủ một region.
-- Chưa biết cửa sổ đo phù hợp.
+- Monitoring is missing or stale.
+- Metrics contradict one another.
+- No synthetics cover the broken user journey.
+- Changes haven't reached every instance.
+- Traffic is too sparse for conclusions.
+- Telemetry covers one region only.
+- Proper observation window is unknown.
 
-Không có bằng chứng hiệu quả không đồng nghĩa chắc chắn biện pháp thất bại; nhưng cũng không đủ cơ sở để tuyên bố thành công. Cần bổ sung quan sát hoặc dùng một cách xác minh khác.
+Lack of evidence proves neither failure nor success. Gather independent checks or another verification signal.
 
-## 4. Phân biệt mitigation failure với độ trễ đo lường
+## 4. Separating Mitigation Failure from Measurement Lag
 
-Trong hệ thống phân tán, metrics, logs, cache, replication và customer reports có độ trễ khác nhau. Nếu nhóm kết luận quá sớm, có thể đổi chiến lược không cần thiết; nếu chờ quá lâu, có thể kéo dài tác động.
+In distributed systems, metrics, logs, caches, replication, and user reports lag at different speeds. Concluding too early wastes pivots; waiting too long extends pain.
 
-### 4.1. Các loại độ trễ
+### 4.1. Common Sources of Lag
 
 - Telemetry ingestion delay.
-- Dashboard aggregation window.
+- Dashboard aggregation windows.
 - Cache/edge propagation.
 - DNS/configuration propagation.
 - Queue processing lag.
 - Replication lag.
-- Client retry/backoff window.
-- Delayed customer reports.
-- Synthetic schedule interval.
+- Client retry/backoff windows.
+- Delayed customer support reports.
+- Synthetic probe intervals.
 
-### 4.2. Câu hỏi kiểm tra
+### 4.2. Verification Questions
 
-1. Biện pháp đã thực sự được áp dụng trên toàn bộ scope chưa?
-2. Có xác nhận từ change/job status không?
-3. Metric được đo theo cửa sổ nào?
-4. Có đủ traffic/sample để kết luận?
-5. Có nguồn độc lập như synthetic hoặc transaction record không?
-6. Có phân biệt lỗi mới và request bắt đầu trước mitigation không?
-7. Có segment nào chưa nhận config mới?
-8. Có dependency cần thời gian ổn định?
+1. Has the change actually applied across the whole intended scope?
+2. Do change/job statuses confirm completion?
+3. What window is the metric aggregating over?
+4. Is traffic/sample volume adequate to judge?
+5. Are independent signals available—synthetics or transaction records?
+6. Are new errors separated from requests that started pre-mitigation?
+7. Did any segment fail to pick up the new config?
+8. Does any dependency need warm-up/stabilization time?
 
-### 4.3. Dùng nhiều nguồn evidence
+### 4.3. Triangulating Across Multiple Evidence Sources
 
-Ví dụ traffic shift vừa hoàn tất:
-- Load balancer cho thấy traffic đã chuyển.
-- Gateway error rate giảm.
-- Mobile synthetic vẫn fail.
-- Queue backlog tiếp tục tăng.
+Suppose a traffic shift finishes:
+- Load balancer shows traffic moved.
+- Gateway error rate dropped.
+- Mobile synthetics still fail.
+- Queue backlog keeps growing.
 
-Kết luận hợp lý có thể là mitigation đã giảm một phần lỗi gateway nhưng chưa phục hồi toàn bộ user journey và backlog. Không dùng một metric tốt để che phần còn lại.
+A sound conclusion: the shift cut partial gateway errors yet failed to heal the full user journey and backlog. Never let one rosy metric conceal remaining damage.
 
-### 4.4. Đặt cửa sổ quan sát phù hợp
+### 4.4. Setting Appropriate Observation Windows
 
-Cửa sổ quan sát phụ thuộc loại thay đổi và tốc độ hệ thống. Không có một số phút mặc định cho mọi mitigation. Dựa vào:
+Observation windows depend on change type and system dynamics—no fixed minute count fits everywhere. Factor in:
 - Propagation time.
 - Request volume.
 - Retry behavior.
 - Queue drain rate.
 - Stability criteria.
-- Risk nếu chờ thêm.
-- Policy/runbook.
+- Risk of waiting longer.
+- Policy/runbooks.
 
-Nếu tác động đang tăng hoặc có nguy cơ dữ liệu/an toàn, không chờ hết cửa sổ thông thường mới hành động.
+If harm is accelerating or data/safety is threatened, never sit idle waiting out a standard observation timer.
 
-## 5. Thiết lập trigger và stop condition trước khi triển khai
+## 5. Setting Triggers and Stop Conditions Before Deployment
 
-Một mitigation có kiểm soát cần biết lúc nào tiếp tục, lúc nào dừng, lúc nào rollback và lúc nào gọi escalation.
+Controlled mitigations define upfront when to advance, pause, roll back, or escalate.
 
-### 5.1. Trigger reassessment
+### 5.1. Reassessment Triggers
 
-- Kết quả không đạt mục tiêu sau cửa sổ quan sát.
-- Metric/user journey vượt ngưỡng xấu hơn đã định.
-- Dependency không sẵn sàng.
-- Scope hoặc severity tăng.
-- Giả thuyết chính bị bằng chứng bác bỏ.
-- Tác dụng phụ xuất hiện.
-- Owner không thể xác nhận trạng thái.
-- Mitigation vượt thời gian/volume/impact guardrail.
-- Một phương án mới có thể giảm rủi ro đáng kể.
+- Target outcomes unmet after the observation window.
+- Metrics/user journeys breach worse thresholds.
+- Required dependencies unavailable.
+- Scope or severity increases.
+- Primary hypothesis disproved by evidence.
+- Unintended side effects emerge.
+- Owner unable to confirm state.
+- Mitigation exceeds duration/volume/impact guardrails.
+- A better option emerges that sharply cuts risk.
 
-### 5.2. Stop condition
+### 5.2. Stop Conditions
 
-Ví dụ:
-- Data integrity có dấu hiệu suy giảm.
-- Duplicate transaction tăng.
-- Security control bị ảnh hưởng.
-- Region đích tiến gần capacity limit theo policy.
-- Error rate của user journey khác tăng ngoài ngưỡng.
-- Queue/backlog vượt khả năng phục hồi.
-- Rollback path không còn an toàn.
-- Thay đổi tạo blast radius lớn hơn.
+Examples:
+- Signs of degrading data integrity.
+- Rising duplicate transactions.
+- Compromised security controls.
+- Destination region nearing capacity guardrail per policy.
+- Error rates on other user journeys breaching thresholds.
+- Queues/backlogs outgrowing recovery capacity.
+- Rollback path ceasing to be safe.
+- Action expanding blast radius.
 
-Ngưỡng phải do service owner/runbook/risk authority xác định. Không tự lấy số minh họa trong tài liệu làm ngưỡng thật.
+Real thresholds belong to service owners, runbooks, and risk authorities—never borrow lesson examples as live thresholds.
 
-### 5.3. Quyền dừng khẩn cấp
+### 5.3. Emergency Stop Authority
 
-Xác định trước ai được phép:
+Define upfront who may:
 - Pause rollout.
 - Revert change.
-- Stop traffic shift.
+- Halt traffic shift.
 - Disable workaround.
 - Isolate component.
-- Escalate tới IC/Service Owner/Security.
+- Escalate to IC/Service Owner/Security.
 
-Trong một số quy trình, on-call có thể được trao quyền emergency stop để ngăn tác động tăng, sau đó phải báo IC và ghi audit. Quyền này phải được định nghĩa, không tự suy ra.
+Some policies empower on-call engineers to hit emergency stop unilaterally to prevent worsening harm, reporting immediately to the IC and logging audit trails. Define that authority explicitly rather than guessing.
 
-## 6. Vòng reassessment có cấu trúc
+## 6. Structured Reassessment Loop
 
-Khi mitigation không hiệu quả, đừng nhảy ngay sang một thay đổi lớn. Thực hiện vòng đánh giá ngắn, có owner và thời hạn quyết định.
+When a mitigation misses, resist jumping impulsively to a massive gamble. Run a tight reassessment cycle with owners and decision deadlines.
 
-### 6.1. Tám bước reassessment
+### 6.1. Eight Reassessment Steps
 
-1. **Recognize:** ghi nhận trigger và thời điểm phát hiện.
-2. **Stabilize:** bảo vệ người dùng/hệ thống, dừng hành động gây hại nếu cần.
-3. **Rebuild situation picture:** cập nhật impact, scope, trend, dependencies và uncertainty.
-4. **Recheck hypothesis:** xác định giả thuyết nào còn đúng, sai hoặc chưa đủ bằng chứng.
-5. **Define objective:** chốt outcome ưu tiên của bước tiếp theo.
-6. **Generate and compare options:** đưa ra phương án khả thi và đánh giá trade-off.
-7. **Decide and execute:** IC/authority quyết định, owner triển khai theo guardrail.
-8. **Verify and communicate:** kiểm chứng kết quả, cập nhật incident record và audience.
+1. **Recognize:** log trigger and discovery timestamp.
+2. **Stabilize:** protect users/systems; halt harmful changes if needed.
+3. **Rebuild situation picture:** refresh impact, scope, trends, dependencies, uncertainty.
+4. **Recheck hypotheses:** mark what holds, what broke, what lacks proof.
+5. **Define objective:** lock priority outcome for the next step.
+6. **Generate and compare options:** list viable choices and trade-offs.
+7. **Decide and execute:** IC/authority locks decision; owner deploys within guardrails.
+8. **Verify and communicate:** validate outcomes, update incident records and audiences.
 
-### 6.2. Sơ đồ vòng reassessment
+### 6.2. Reassessment Loop Diagram
 
 ```mermaid
 flowchart TD
@@ -273,193 +273,193 @@ flowchart TD
     K --> L["Update SITREP, decision log and communications"]
 ```
 
-### 6.3. Đặt timebox cho quyết định, không timebox giả tạo cho recovery
+### 6.3. Timebox Decisions, Not Artificial Recovery Promises
 
-Trong major incident, reassessment cần diễn ra nhanh. IC có thể đặt checkpoint để nhóm cung cấp dữ kiện và lựa chọn. Nhưng không nên ép team hứa một thời điểm phục hồi không có cơ sở chỉ vì cần kết thúc cuộc họp.
+Reassessment must move fast during major incidents. The IC can timebox teams to deliver facts and options at checkpoints, yet must never bully teams into promising baseless recovery ETAs just to wrap up a meeting.
 
-### 6.4. Giữ một situation picture thống nhất
+### 6.4. Keeping One Shared Situation Picture
 
-Trước khi chọn phương án, đảm bảo các nhóm đang nhìn cùng:
+Before picking a new move, ensure teams align on:
 - Current impact.
-- Timeline và trend.
+- Timeline and trends.
 - Mitigation state.
-- Known/unknown.
+- Knowns/unknowns.
 - Dependency health.
-- Customer action/risk.
+- Customer actions/risks.
 - Resource/owner availability.
-- Current severity và escalation.
+- Active severity and escalations.
 
-Nếu các nhóm dùng các dashboard hoặc scope khác nhau, ghi rõ điểm khác biệt.
+If teams read mismatched dashboards or scopes, explicitly note the discrepancy.
 
-## 7. Cập nhật impact và blast radius
+## 7. Refreshing Impact and Blast Radius
 
-Mitigation không hiệu quả có thể là dấu hiệu nhóm hiểu chưa đúng phạm vi hoặc cơ chế lan truyền.
+An ineffective mitigation often signals the team misjudged scope or propagation mechanics.
 
-### 7.1. Cập nhật theo nhiều chiều
+### 7.1. Multi-Dimensional Re-Scoping
 
 - Region/zone.
-- Component/service dependency.
+- Component/service dependencies.
 - Client/version.
 - Tenant/customer segment.
 - API/operation.
-- Data type/transaction type.
+- Data/transaction class.
 - User journey.
 - Time window.
-- Downstream/upstream dependency.
+- Downstream/upstream dependencies.
 
-### 7.2. Xác định impact trực tiếp và gián tiếp
+### 7.2. Separating Direct and Indirect Impacts
 
-Ví dụ:
-- Gateway timeout là triệu chứng trực tiếp.
-- Queue backlog là hậu quả downstream.
-- Support volume tăng là tác động vận hành.
-- Transaction state unknown là rủi ro nghiệp vụ.
-- Partner callback delay là tác động tích lũy.
+Examples:
+- Gateway timeout is a direct symptom.
+- Queue backlog is a downstream consequence.
+- Spiking support tickets is an operational impact.
+- Unknown transaction states are business risk.
+- Partner callback lag is cumulative impact.
 
-Một mitigation chỉ giải quyết triệu chứng trực tiếp có thể không giải quyết tác động gián tiếp.
+A mitigation curing direct symptoms may leave indirect impacts unaddressed.
 
-### 7.3. Reassess severity theo policy
+### 7.3. Reassessing Severity per Policy
 
-Nếu impact tăng, ảnh hưởng critical customer, dữ liệu hoặc security, IC phải đánh giá lại severity/escalation theo incident policy. Không giữ severity cũ vì muốn tránh huy động thêm nguồn lực.
+If impact grows or hits critical customers, data, or security, the IC must upgrade severity/escalation per policy. Never suppress severity just to avoid paging more people.
 
-### 7.4. Không để aggregate che segment xấu
+### 7.4. Never Let Aggregates Hide Bad Segments
 
-Error rate tổng thể có thể giảm nhưng một tenant hoặc region quan trọng vẫn lỗi. Xem metrics theo segment có ý nghĩa với người dùng và hợp đồng.
+Aggregate error rates may drop while one key tenant or region stays broken. Inspect metrics segmented along user- and contract-relevant boundaries.
 
-## 8. Kiểm tra lại giả thuyết nguyên nhân
+## 8. Re-evaluating Causal Hypotheses
 
-Khi mitigation không hiệu quả, có thể nguyên nhân ban đầu sai, chỉ đúng một phần hoặc còn một yếu tố góp phần chưa được xem xét.
+When mitigation misses, the initial hypothesis may be wrong, incomplete, or missing a concurrent contributing factor.
 
-### 8.1. Tách symptom, mechanism và root cause
+### 8.1. Separate Symptom, Mechanism, and Root Cause
 
-- **Symptom:** điều người dùng/hệ thống quan sát được, ví dụ timeout.
-- **Mechanism:** cơ chế kỹ thuật gần gây symptom, ví dụ connection pool exhausted.
-- **Root cause/contributing factors:** điều kiện hệ thống khiến cơ chế xảy ra và không được ngăn chặn/phát hiện sớm.
+- **Symptom:** observable failure at user/system edge (e.g., timeouts).
+- **Mechanism:** proximate technical behavior causing symptoms (e.g., connection pool exhausted).
+- **Root cause/contributing factors:** systemic conditions enabling the mechanism and delaying prevention/detection.
 
-Không nhầm việc giảm symptom với xử lý nguyên nhân. Một mitigation có thể chỉ che symptom tạm thời.
+Never equate suppressing a symptom with removing its cause. A mitigation may only mask symptoms briefly.
 
-### 8.2. Revisit giả thuyết bằng bằng chứng
+### 8.2. Stress-Test Hypotheses Against Evidence
 
-Hỏi:
-- Bằng chứng ban đầu có đại diện cho toàn scope?
-- Có correlation bị nhầm thành causation?
-- Có dependency khác cùng thay đổi?
-- Có traffic pattern hoặc data condition mới?
-- Có sự cố thứ hai trùng thời điểm?
-- Mitigation có thực sự tác động vào mechanism được giả định?
-- Có thể có nhiều nguyên nhân đồng thời?
+Ask:
+- Did initial evidence cover the full scope?
+- Was correlation mistaken for causation?
+- Did another dependency change concurrently?
+- Did traffic patterns or data conditions shift?
+- Is a second concurrent incident occurring?
+- Did the mitigation actually act upon the assumed mechanism?
+- Could multiple causes act together?
 
-### 8.3. Tránh tunnel vision
+### 8.3. Avoiding Tunnel Vision
 
-Đừng để một nhóm tiếp tục điều tra một giả thuyết chỉ vì họ đã đầu tư nhiều thời gian. IC có thể yêu cầu một nhóm độc lập review evidence, tạo competing hypotheses hoặc phân chia workstream để kiểm tra song song mà không tạo nhiều thay đổi production đồng thời.
+Never let a group keep chasing one pet theory purely out of sunk time. The IC can ask an independent reviewer to inspect evidence, list competing hypotheses, or run parallel read-only workstreams without firing competing production edits.
 
-### 8.4. Ghi rõ confidence
+### 8.4. Marking Confidence Explicitly
 
-Dùng:
+Use consistent labels:
 - Confirmed.
 - Strongly supported.
 - Plausible/under investigation.
 - Disproved.
 - Unknown.
 
-Định nghĩa theo quy trình. Không gắn xác suất phần trăm tùy ý.
+Follow internal definitions rather than inventing arbitrary percentages.
 
-## 9. Xác định mục tiêu ưu tiên trước khi chọn biện pháp mới
+## 9. Locking Priority Objectives Before Picking the Next Measure
 
-Một major incident có thể có nhiều mục tiêu cạnh tranh: bảo vệ dữ liệu, duy trì availability, giảm customer impact, bảo toàn evidence, khôi phục transaction processing và ngăn lan rộng.
+Major incidents juggle competing aims: safeguarding data, maintaining availability, curbing user impact, preserving evidence, restoring transactions, and blocking spread.
 
-### 9.1. Thứ tự ưu tiên cần được chốt
+### 9.1. Clear Priority Hierarchy
 
-Tùy policy và incident:
-1. Bảo vệ con người, dữ liệu và security.
-2. Ngăn tác động lan rộng hoặc không thể đảo ngược.
-3. Duy trì các hành trình critical đã xác định.
-4. Khôi phục service trong scope ưu tiên.
-5. Xử lý backlog/reconciliation an toàn.
-6. Giảm tác động tới khách hàng và partner.
-7. Khôi phục hoạt động bình thường và đóng follow-up.
+Depending on policy and incident:
+1. Protect people, data, and security.
+2. Stop expanding or irreversible harms.
+3. Sustain critical identified journeys.
+4. Restore services in priority scope.
+5. Clear backlogs and reconcile safely.
+6. Reduce customer and partner disruption.
+7. Return to normal ops and close follow-ups.
 
-Không coi availability là ưu tiên tuyệt đối nếu cách khôi phục có thể làm sai dữ liệu hoặc phá vỡ security control.
+Never treat availability as absolute if restoring it corrupts data or breaks security controls.
 
-### 9.2. Nêu rõ mục tiêu của vòng tiếp theo
+### 9.2. State the Next Round's Concrete Objective
 
-Ví dụ:
-- “Giảm timeout của Checkout Mobile APAC mà không tăng duplicate transaction.”
-- “Ngăn queue backlog tiếp tục tăng trong khi bảo vệ database capacity.”
-- “Khôi phục read-only access trước; tạm giữ write path cho tới khi data consistency được xác nhận.”
+Examples:
+- "Cut APAC Mobile Checkout timeouts without increasing duplicate transactions."
+- "Halt queue backlog growth while protecting database capacity."
+- "Restore read-only access first; hold writes until data consistency confirms."
 
-Mục tiêu cụ thể giúp đánh giá phương án và trade-off.
+Concrete objectives sharpen option comparison and trade-offs.
 
-## 10. Tạo các phương án thay thế
+## 10. Generating Alternative Options
 
-Khi biện pháp hiện tại không hiệu quả, nhóm cần có danh sách lựa chọn khả thi thay vì chỉ nói “thử cách khác”.
+When the active plan fails, build a concrete list of viable candidates instead of vaguely saying "try something else."
 
-### 10.1. Nhóm phương án thường gặp
+### 10.1. Common Option Categories
 
-| Nhóm | Mô tả | Khi có thể cân nhắc |
+| Category | Description | When to Consider |
 | --- | --- | --- |
-| **Adjust current mitigation** | Điều chỉnh scope/parameter/rollout | Cơ chế vẫn đúng nhưng mức áp dụng chưa đủ hoặc quá rộng. |
-| **Rollback** | Hoàn nguyên thay đổi gần nhất | Có bằng chứng change góp phần gây lỗi và rollback an toàn. |
-| **Failover** | Chuyển sang vùng/hệ thống dự phòng | Dependency dự phòng đủ khỏe, dữ liệu và routing được xác minh. |
-| **Traffic shift** | Chuyển/giới hạn traffic giữa pool/region | Có capacity và blast radius rõ. |
-| **Controlled degradation** | Tắt chức năng phụ hoặc giới hạn hành trình | Giữ được chức năng critical với rủi ro được chấp nhận. |
-| **Isolation/containment** | Cô lập thành phần hoặc loại request | Ngăn lỗi lan rộng hoặc bảo vệ data/security. |
-| **Rate limiting/load shedding** | Giới hạn tải có chủ đích | Bảo vệ dependency và giữ ưu tiên cho traffic critical. |
-| **Pause queue/processing** | Tạm dừng consumer/replay | Ngăn xử lý sai hoặc overload; cần quản lý backlog. |
-| **Capacity adjustment** | Tăng/giảm worker/resource | Bottleneck và downstream headroom đã được hiểu. |
-| **Vendor/partner escalation** | Yêu cầu hỗ trợ dependency ngoài | Có bằng chứng phụ thuộc và escalation path. |
-| **Manual continuity process** | Quy trình dự phòng có kiểm soát | Được business/data owner phê duyệt, có audit/reconciliation. |
-| **No further change yet** | Giữ ổn định, tăng quan sát hoặc thu thập evidence | Thay đổi mới có rủi ro lớn hơn lợi ích hoặc evidence chưa đủ. |
+| **Adjust current mitigation** | Tune scope, parameters, or rollout | Mechanism holds, yet sizing/scope missed. |
+| **Rollback** | Revert latest change | Evidence ties change to errors and rollback is safe. |
+| **Failover** | Move to backup region/system | Backup dependencies healthy; data & routing verified. |
+| **Traffic shift** | Route/cap load across pools/regions | Capacity and blast radius clear. |
+| **Controlled degradation** | Disable non-core features or cap journeys | Keeps critical functions running at accepted trade-off. |
+| **Isolation/containment** | Quarantine component or request class | Stops cascade or protects data/security. |
+| **Rate limiting/load shedding** | Intentionally throttle load | Shields dependencies and prioritizes critical traffic. |
+| **Pause queue/processing** | Pause consumers/replays | Prevents bad writes or overload; requires backlog tracking. |
+| **Capacity adjustment** | Scale workers/resources up or down | Bottleneck and downstream headroom understood. |
+| **Vendor/partner escalation** | Escalate external dependency | Dependency evidence and escalation path exist. |
+| **Manual continuity process** | Controlled fallback workflow | Business/data owner approved, with audit/reconciliation. |
+| **No further change yet** | Hold steady, boost telemetry, gather facts | New changes carry more risk than benefit or data too thin. |
 
-Không phải phương án nào cũng phù hợp mọi hệ thống. Dùng runbook, architecture, policy và authority của dịch vụ.
+Every option obeys real architecture, runbooks, policies, and service authority.
 
-### 10.2. Cân nhắc phương án kết hợp
+### 10.2. Considering Combined Measures
 
-Có thể cần:
-- Rate limit để bảo vệ database.
-- Traffic shift một phần để giảm impact.
-- Disable feature phụ để giữ checkout.
-- Reconciliation workstream để xử lý transaction unknown.
+Sometimes you combine:
+- Rate limits protecting the database.
+- Partial traffic shift reducing impact.
+- Disabling secondary features to preserve checkout.
+- A reconciliation stream handling unknown transactions.
 
-Nhưng mỗi thay đổi cần owner và quan hệ phụ thuộc rõ. Nhiều thay đổi đồng thời có thể làm khó xác định thay đổi nào có tác dụng hoặc gây regression.
+Ensure every step has an owner and clear dependencies. Firing multiple changes simultaneously clouds causal evaluation.
 
-### 10.3. Không thay đổi chỉ để thể hiện hành động
+### 10.3. Never Change Production Just to Look Busy
 
-Nếu chưa có phương án an toàn, có thể giữ nguyên trạng thái, tăng monitoring, bảo vệ người dùng, huy động specialist và thu thập evidence. Một quyết định “chưa thay đổi” vẫn cần lý do, checkpoint và điều kiện xem xét lại.
+If no safe change exists, hold steady, sharpen monitoring, warn users, page specialists, and gather evidence. A decision to "make no change right now" still gets logged with rationale, checkpoint, and revisit criteria.
 
-## 11. Đánh giá trade-off và rủi ro của từng phương án
+## 11. Weighing Trade-Offs and Risks Across Options
 
-So sánh phương án bằng tiêu chí thống nhất, không chỉ bằng thời gian triển khai ước tính.
+Compare options along uniform dimensions—not merely quickest execution time.
 
-### 11.1. Bộ tiêu chí
+### 11.1. Evaluation Dimensions
 
 - Expected impact reduction.
 - Time to effect.
-- Probability/uncertainty of success.
-- Blast radius if it fails.
-- Data integrity/security risk.
+- Success probability and uncertainty.
+- Failure blast radius.
+- Data integrity / security risk.
 - Reversibility.
-- Capacity/dependency requirements.
-- Customer/business disruption.
+- Capacity / dependency needs.
+- Customer / business disruption.
 - Validation effort.
-- Operator workload and cognitive load.
-- Compliance/contract constraints.
-- Rollback/fallback readiness.
+- Operator workload & cognitive load.
+- Compliance / contractual limits.
+- Rollback / fallback readiness.
 
-### 11.2. Ma trận so sánh
+### 11.2. Comparison Matrix
 
-| Option | Expected benefit | Main risk | Reversibility | Evidence needed |
+| Option | Expected Benefit | Primary Risk | Reversibility | Evidence Needed |
 | --- | --- | --- | --- | --- |
-| Adjust traffic shift | Giảm lỗi ở segment đang ảnh hưởng | Quá tải target region | Có thể đảo nếu routing plan cho phép | Capacity và routing health. |
-| Rollback release | Loại bỏ regression do change | Schema/config không tương thích | Phụ thuộc rollback plan | Change correlation và compatibility. |
-| Failover | Chuyển sang dependency dự phòng | Data lag/capacity/region blast radius | Có thể phức tạp | Replication, capacity, routing test. |
-| Disable non-critical feature | Giảm tải dependency | Mất chức năng phụ | Thường có thể bật lại theo policy | Feature dependency và user impact. |
-| Pause queue | Ngăn xử lý sai/overload | Backlog tăng, SLA downstream | Có thể resume | Queue semantics, retention, idempotency. |
+| Tune traffic shift | Cuts errors in affected slice | Overloads destination region | Reversible if routing allows | Capacity & routing health. |
+| Roll back release | Removes change-driven regression | Incompatible schema/config | Depends on rollback plan | Change correlation & compatibility. |
+| Failover | Switches to backup dependency | Data lag, capacity, region blast radius | Can be complex | Replication, capacity, routing tests. |
+| Disable non-critical feature | Cuts dependency load | Loses secondary feature | Usually toggleable per policy | Feature dependencies & user impact. |
+| Pause queue | Stops bad processing/overload | Backlog climbs, downstream SLAs | Resumable | Queue semantics, retention, idempotency. |
 
-### 11.3. Phân biệt tốc độ và thời gian tới outcome
+### 11.3. Execution Speed vs. Time-to-Outcome
 
-Một thao tác mất 2 phút để triển khai chưa chắc phục hồi nhanh hơn phương án mất 10 phút nếu nó tạo thêm 2 giờ reconciliation. Ước tính cả:
-- Preparation/approval.
+A 2-minute tweak is not faster than a 10-minute plan if the 2-minute tweak triggers 2 hours of data cleanup. Estimate end-to-end:
+- Prep / approval.
 - Execution.
 - Propagation.
 - Validation.
@@ -467,166 +467,166 @@ Một thao tác mất 2 phút để triển khai chưa chắc phục hồi nhanh
 - Rollback if needed.
 - Downstream cleanup.
 
-### 11.4. Đánh giá downside trước
+### 11.4. Evaluate Downside First
 
-Hỏi “nếu phương án này thất bại, điều gì tệ nhất có thể xảy ra?” trước khi hỏi “nó có thể giúp nhanh thế nào?”. Với major incident, downside có thể là mất dữ liệu, duplicate charge, mở rộng outage hoặc phá hủy evidence.
+Ask "if this fails, what is the worst plausible outcome?" before asking "how fast might it help?" In major incidents, downside means lost data, double charges, wider outages, or wiped forensic trails.
 
-## 12. Chọn giữa tiếp tục, điều chỉnh, rollback, failover hay degradation
+## 12. Choosing Between Continuing, Tuning, Rollback, Failover, or Degradation
 
-### 12.1. Tiếp tục mitigation hiện tại
+### 12.1. Continue Current Mitigation
 
-Có thể tiếp tục khi:
-- Biện pháp vẫn phù hợp với giả thuyết.
-- Kết quả đang cải thiện theo trend hợp lý.
-- Không có stop condition.
-- Cửa sổ quan sát và tiêu chí rõ.
-- Owner có thể xác minh tiếp.
+Appropriate when:
+- Measure still matches active hypothesis.
+- Metrics improve along a plausible trend.
+- Zero stop conditions triggered.
+- Observation window and criteria remain clear.
+- Owners can continue verifying.
 
-### 12.2. Điều chỉnh mitigation
+### 12.2. Tune Mitigation
 
-Cân nhắc khi:
-- Biện pháp đúng hướng nhưng scope/parameter chưa phù hợp.
-- Có segment không nhận thay đổi.
-- Capacity hoặc dependency cần điều chỉnh.
-- Bằng chứng cho thấy có thể cải thiện mà không tăng rủi ro đáng kể.
+Appropriate when:
+- Direction works, yet scope/parameters miss.
+- Certain segments missed the rollout.
+- Capacity/dependency settings need adjustment.
+- Evidence supports tuning without raising risk substantially.
 
-Chỉ thay đổi những biến cần thiết và ghi lại để biết tác động.
+Adjust only needed variables and record changes cleanly.
 
 ### 12.3. Rollback
 
-Cân nhắc khi:
-- Có bằng chứng thay đổi gần đây góp phần gây incident.
-- Rollback plan đã được đánh giá.
-- Schema/data compatibility và migration state được hiểu.
-- Có owner, verification và fallback.
-- Rủi ro rollback thấp hơn rủi ro tiếp tục.
+Appropriate when:
+- Evidence links a recent change to the incident.
+- Rollback plan passed safety review.
+- Schema/data compatibility and migrations are understood.
+- Owner, verification, and fallback exist.
+- Rollback risk is lower than continuing forward.
 
-Không rollback theo cảm giác hoặc vì “thay đổi mới nhất chắc là nguyên nhân”.
+Never roll back on hunch or simply because "it was the latest deploy."
 
 ### 12.4. Failover
 
-Cân nhắc khi:
-- Primary dependency không thể phục hồi trong thời gian chấp nhận được.
-- Secondary có capacity và data state phù hợp.
-- Routing, DNS, replication và failback đã được hiểu.
-- Có thể xác minh transaction consistency.
-- Owner và rollback/failback path sẵn sàng.
+Appropriate when:
+- Primary dependency cannot recover in time.
+- Secondary holds needed capacity and clean data state.
+- Routing, DNS, replication, and failback are understood.
+- Transaction consistency can be verified.
+- Owner and backout/failback paths are ready.
 
-Failover có thể chuyển sự cố sang vùng khác; phải đánh giá blast radius của target.
+Failover can transplant failures across regions; evaluate target blast radius upfront.
 
-### 12.5. Controlled degradation
+### 12.5. Controlled Degradation
 
-Có thể giữ chức năng critical bằng cách tạm tắt chức năng phụ, giới hạn loại request hoặc giảm feature scope. Phải xác định:
-- Chức năng nào còn hoạt động.
-- Chức năng nào tạm unavailable.
+Preserve critical flows by disabling secondary features, throttling request classes, or narrowing capability. Specify:
+- What stays operational.
+- What temporarily turns off.
 - Customer/business impact.
-- Quyền phê duyệt.
-- Cách khôi phục feature.
-- Cách thông báo.
+- Approval authority.
+- How features re-enable.
+- How users are informed.
 
-Không mô tả degraded service như fully operational.
+Never describe degraded service as fully operational.
 
-### 12.6. Containment hoặc pause
+### 12.6. Containment or Pause
 
-Khi dữ liệu, security hoặc hệ thống có nguy cơ bị tổn hại, dừng một loại xử lý có thể là lựa chọn phù hợp hơn cố gắng giữ availability. Cần ghi lý do, impact và kế hoạch resume/reconcile.
+When data, security, or core systems face ongoing harm, halting processing beats chasing superficial availability. Log rationale, impact, and resume/reconcile plans.
 
-## 13. Thử nghiệm có kiểm soát trong major incident
+## 13. Controlled Experiments During Major Incidents
 
-Khi cần thử một phương án mới, thiết kế thử nghiệm đủ nhỏ để kết quả có thể diễn giải và đủ an toàn để giới hạn tác động.
+When testing a new option, keep tests small enough to interpret and safe enough to bound harm.
 
-### 13.1. Trước khi thử
+### 13.1. Before Testing
 
-- Hypothesis: thay đổi nào sẽ cải thiện outcome nào?
-- Scope: segment/region/traffic nào được thử?
-- Baseline: trạng thái trước thay đổi.
-- Success criteria: metric và user journey nào phải cải thiện?
-- Failure criteria: điều gì khiến dừng?
+- Hypothesis: which change improves which outcome?
+- Scope: exact segment/region/traffic slice?
+- Baseline: pre-test state.
+- Success criteria: which metrics/journeys must improve?
+- Failure criteria: what halts the test?
 - Guardrails: capacity, data, security, customer impact.
-- Owner: người thực thi và người quan sát.
-- Approval: ai cho phép?
-- Rollback: cách đưa về trạng thái an toàn.
-- Communication: ai cần biết trước/sau?
+- Owners: executor and observer.
+- Approval: rightful authorizer?
+- Rollback: how to revert safely.
+- Comms: who needs before/after notice?
 
-### 13.2. Canary hoặc staged rollout
+### 13.2. Canary or Staged Rollouts
 
-Nếu kiến trúc hỗ trợ, có thể thử trên một segment nhỏ có kiểm soát trước khi mở rộng. Nhưng canary chỉ hữu ích khi:
-- Segment đại diện cho failure mode.
-- Traffic đủ để quan sát.
-- Blast radius được giới hạn.
-- Có khả năng dừng nhanh.
-- Có cách so sánh với baseline/control.
-- Không làm chậm containment cần thiết.
+Where architecture permits, test on a controlled slice before scaling up. Canaries work only when:
+- Slice represents the failure mode.
+- Traffic gives statistical signal.
+- Blast radius stays bounded.
+- Fast abort exists.
+- Clean comparison against baseline/control exists.
+- Canarying does not delay urgent containment.
 
-Không canary một thay đổi nếu tác động đang lan nhanh và policy yêu cầu containment ngay.
+Never canary a change when harm spreads rapidly and policy mandates immediate containment.
 
-### 13.3. Một thay đổi tại một thời điểm khi có thể
+### 13.3. One Change at a Time Where Possible
 
-Thay đổi nhiều yếu tố đồng thời làm khó biết yếu tố nào có tác dụng. Nếu cần nhiều thay đổi phối hợp, ghi dependency và thứ tự, có owner cho từng phần và xác định cách đánh giá tổng thể.
+Flipping multiple knobs together obscures which helped. Sequence changes, observe, and log individually when viable. Where urgent containment forces concurrent moves, document dependencies, order, rationale, and joint stop triggers.
 
-### 13.4. Không biến production thành phòng thí nghiệm tùy tiện
+### 13.4. Never Turn Production into an Uncontrolled Lab
 
-Thử nghiệm phải có mục tiêu, quyền, giới hạn và rollback. Không thực hiện thao tác destructive hoặc thử nghiệm không có guardrail chỉ vì đang trong incident.
+Experiments still obey goals, approvals, bounds, and rollbacks. Never run destructive or unguarded probes "because we're already in an incident."
 
-## 14. Điều phối quyết định trong Incident Command
+## 14. Coordinating Strategy Pivots in Incident Command
 
-Khi chiến lược đổi, vai trò và quyền quyết định phải rõ để tránh nhiều nhóm đưa ra chỉ thị xung đột.
+When strategy pivots, keep roles and authority crisp to prevent conflicting orders.
 
-### 14.1. Vai trò chính
+### 14.1. Key Roles During Reassessment
 
-| Vai trò | Trách nhiệm khi reassessment |
+| Role | Responsibility During Reassessment |
 | --- | --- |
-| **Incident Commander (IC)** | Duy trì situation picture, ưu tiên, điều phối decision point, phê duyệt/escalate theo authority. |
-| **Technical Lead** | Đề xuất và so sánh phương án kỹ thuật, nêu rủi ro/dependency, xác minh outcome. |
-| **Service Owner** | Chịu trách nhiệm về service behavior, recovery criteria và change/rollback authority. |
-| **Business/Data Owner** | Đánh giá nghiệp vụ, transaction correctness, data impact và continuity. |
-| **Security/Privacy Lead** | Đánh giá rủi ro security/privacy và quyền xử lý. |
-| **Operations/Change Owner** | Thực thi thay đổi, ghi trạng thái và rollback readiness. |
-| **Comms Lead** | Cập nhật stakeholder/customer messages theo facts và quyết định. |
-| **Scribe** | Ghi decision log, timestamps, owners, rationale và outcomes. |
-| **Liaison/Partner Owner** | Điều phối vendor/partner dependency và xác nhận thông tin bên ngoài. |
+| **Incident Commander (IC)** | Hold situation picture, priorities, decision checkpoints, approve/escalate per authority. |
+| **Technical Lead** | Propose and compare technical options, surface risks/dependencies, verify outcomes. |
+| **Service Owner** | Own service behavior, recovery criteria, change/rollback authority. |
+| **Business/Data Owner** | Assess business impact, transaction correctness, data risk, continuity. |
+| **Security/Privacy Lead** | Assess security/privacy risk and specialized authorities. |
+| **Operations/Change Owner** | Execute approved changes, track state, keep rollback ready. |
+| **Comms Lead** | Align stakeholder/customer updates with verified facts and decisions. |
+| **Scribe** | Log decisions, timestamps, owners, rationale, outcomes. |
+| **Liaison/Partner Owner** | Coordinate external vendor/partner dependencies and confirm replies. |
 
-### 14.2. IC không cần tự chọn mọi chi tiết kỹ thuật
+### 14.2. The IC Does Not Pick Every Technical Detail Alone
 
-Technical Lead cung cấp phương án và trade-off. IC chịu trách nhiệm điều phối, ưu tiên và decision authority theo incident process. Các thay đổi có rủi ro đặc thù cần service/security/data owner phê duyệt theo quyền.
+Technical Lead brings vetted options and trade-offs. IC manages coordination, priorities, and incident authority. Specialized risk moves require rightful service/security/data owner sign-off.
 
-### 14.3. Khi cần nâng cấp quyền quyết định
+### 14.3. When Decision Authority Must Escalate
 
-Escalate khi:
-- Phương án vượt change authority của nhóm hiện tại.
-- Có nguy cơ data/security/financial impact lớn.
-- Cần quyết định business continuity hoặc customer priority.
-- Có dependency vendor/partner cấp cao.
-- Các nhóm không thống nhất trade-off.
-- Nguồn lực/authority hiện tại không đủ.
-- Severity tăng theo policy.
+Escalate when:
+- Option exceeds current team's change authority.
+- Severe data/security/financial risks arise.
+- Business continuity or customer-tier trade-offs emerge.
+- Senior vendor/partner coordination is required.
+- Teams deadlock over trade-offs.
+- Staffing/authority falls short.
+- Severity upgrades under policy.
 
-### 14.4. Tránh chỉ đạo song song
+### 14.4. Preventing Parallel Conflicting Directives
 
-Một thay đổi production phải có owner và một decision record. Các nhóm khác không tự chạy phương án đối nghịch khi chưa điều phối. Nếu emergency stop được kích hoạt để bảo vệ hệ thống, phải báo IC ngay và cập nhật record.
+One production change has one owner and one decision record. Other teams never launch competing fixes uncoordinated. If emergency stop fires to protect systems, notify the IC and update the log immediately.
 
-## 15. Decision log: ghi lại vì sao đổi chiến lược
+## 15. Decision Logs: Explaining Why Strategy Changed
 
-Decision log giúp ca trực tiếp theo hiểu vì sao biện pháp cũ dừng, điều gì đã được thử và điều kiện nào cần giữ.
+Decision logs show incoming shifts why prior mitigations stopped, what was tried, and which bounds remain active.
 
-### 15.1. Trường thông tin
+### 15.1. Key Fields
 
-- Decision ID/time.
-- Incident ID/severity.
+- Decision ID / timestamp.
+- Incident ID / severity.
 - Situation snapshot.
-- Mitigation hiện tại và outcome.
-- Trigger khiến reassess.
-- Evidence và uncertainty.
-- Options considered.
-- Risks/trade-offs.
-- Decision/owner/approver.
-- Execution steps/reference.
-- Success/failure/stop criteria.
+- Current mitigation and outcome.
+- Reassessment trigger.
+- Evidence and uncertainty.
+- Options weighed.
+- Risks / trade-offs.
+- Decision / owner / approver.
+- Execution steps / references.
+- Pass / fail / stop criteria.
 - Rollback plan.
-- Expected and actual outcome.
-- Communication required.
+- Expected vs. actual outcome.
+- Required comms.
 - Review time.
 
-### 15.2. Mẫu decision record
+### 15.2. Sample Decision Record
 
 ```yaml
 decision_id: DEC-INC-20260416-07
@@ -662,482 +662,477 @@ verification:
 next_review_at: "2026-04-16T03:35:00Z"
 ```
 
-Mẫu chỉ minh họa. Không sao chép ngưỡng, lựa chọn hoặc timestamp thành quyết định thật.
+Illustrative only—never copy these numbers, options, or timestamps as live rulings.
 
-### 15.3. Ghi cả phương án bị từ chối
+### 15.3. Log Rejected Options Too
 
-Lưu lý do vì sao rollback/failover hoặc option khác chưa được chọn. Điều này giúp người sau không lặp lại phân tích và hiểu trade-off tại thời điểm đó.
+Document why rollback, failover, or other alternatives were passed over. This stops incoming shifts from wasting cycles re-analyzing dead ends and captures real-time trade-offs.
 
-## 16. Thực thi thay đổi an toàn
+## 16. Safe Change Execution
 
-Sau khi quyết định, thực thi theo change/runbook process phù hợp với incident. Khẩn cấp không có nghĩa bỏ qua kiểm soát cần thiết.
+Once decided, run the change under incident-appropriate change/runbook governance. Urgency never excuses dropping essential controls.
 
-### 16.1. Trước khi thực thi
+### 16.1. Pre-Execution
 
-- Owner và backup đã nhận nhiệm vụ.
-- Scope/target đã xác nhận.
-- Precondition và dependency rõ.
-- Approval đúng authority.
-- Rollback/stop procedure sẵn sàng.
-- Monitoring và verifier được bố trí.
-- Các nhóm bị ảnh hưởng được thông báo.
-- Scribe ghi decision reference.
+- Owner and backup accepted task.
+- Scope/target verified.
+- Preconditions and dependencies clear.
+- Rightful approvals obtained.
+- Rollback/stop steps ready.
+- Monitoring and verifier positioned.
+- Affected teams notified.
+- Scribe logged decision ref.
 
-### 16.2. Trong khi thực thi
+### 16.2. During Execution
 
-- Thực hiện từng bước theo thứ tự.
-- Ghi timestamp và kết quả.
-- Theo dõi side effects.
-- Không mở rộng scope ngoài quyết định.
-- Dừng khi stop condition xuất hiện.
-- Báo IC nếu execution lệch kế hoạch.
-- Giữ kênh liên lạc rõ ràng.
+- Follow ordered steps.
+- Log timestamps and results.
+- Watch side effects.
+- Never silently expand scope.
+- Halt immediately on stop triggers.
+- Alert IC if execution deviates.
+- Keep comms crisp.
 
-### 16.3. Sau khi thực thi
+### 16.3. Post-Execution
 
-- Xác nhận change state.
-- Kiểm tra outcome và unintended effects.
-- So sánh với baseline.
-- Xác minh theo segment.
-- Kiểm tra data/security/business correctness.
-- Quyết định tiếp tục, mở rộng, rollback hoặc reassess.
-- Cập nhật SITREP và communication channels.
+- Verify final change state.
+- Check outcomes and unintended side effects.
+- Compare against baseline.
+- Verify across segments.
+- Validate data/security/business correctness.
+- Decide to hold, expand, roll back, or reassess.
+- Update SITREP and comms channels.
 
-### 16.4. Không đồng nhất change complete với mitigation successful
+### 16.4. Never Equate Change Complete with Mitigation Successful
 
-Job thành công, deployment xanh hoặc config đã đổi chỉ chứng minh thao tác kỹ thuật hoàn tất. Chỉ gọi mitigation successful khi outcome criteria đạt và evidence đủ.
+Green jobs, finished deploys, or applied configs prove technical execution only. Call mitigation successful solely once outcome criteria pass with verified evidence.
 
-## 17. Khi rollback hoặc failover cũng thất bại
+## 17. When Rollback and Failover Both Fail
 
-Một số incident có nhiều lựa chọn ban đầu không khả thi. Khi phương án thứ hai cũng không hiệu quả, cần tránh tiếp tục tăng độ phức tạp mà không cập nhật tình hình.
+Some incidents defeat the first two backup plans. When plan B also misses, resist piling on complexity blindly without updating situational awareness.
 
-### 17.1. Dấu hiệu cần escalation
+### 17.1. Escalation Signals
 
-- Nhiều mitigation độc lập không đạt.
-- Không còn rollback path an toàn.
-- Primary và secondary đều suy giảm.
-- Data state không rõ.
-- Dependency ngoài không có ETA hoặc không đáp ứng.
-- Blast radius tiếp tục mở rộng.
-- Nhóm không thể duy trì observability.
-- Authority/resource hiện tại không đủ.
+- Multiple independent mitigations failed.
+- No safe rollback path remains.
+- Both primary and secondary degraded.
+- Data state unclear.
+- External dependency offers no ETA or stays broken.
+- Blast radius keeps expanding.
+- Observability lost.
+- Current staffing/authority insufficient.
 
-### 17.2. Chuyển từ sửa lỗi sang bảo vệ dịch vụ
+### 17.2. Pivoting from Fixing to Protecting the Service
 
-Có thể cần:
-- Giữ chức năng critical, disable chức năng phụ.
-- Giới hạn loại traffic.
-- Cô lập một dependency.
-- Dừng queue hoặc một processing path.
-- Kích hoạt business continuity.
-- Điều phối vendor/partner escalation.
-- Bảo vệ evidence và dữ liệu.
-- Tăng hỗ trợ khách hàng và thông báo giới hạn rõ.
+Consider:
+- Keep core paths alive while disabling non-essential features.
+- Shed or shape specific traffic classes.
+- Isolate a failing dependency.
+- Pause queues or processing paths.
+- Invoke business continuity.
+- Escalate vendors/partners cleanly.
+- Preserve evidence and protect data.
+- Strengthen support capacity and publish clear user limits.
 
-Lựa chọn phải theo risk authority và policy. Không tự tạo một chế độ vận hành mới chưa được kiểm chứng.
+Choices obey risk authorities and policy—never invent unvetted operating modes mid-crisis.
 
-### 17.3. Khi chưa có phương án phục hồi an toàn
+### 17.3. When No Safe Recovery Path Exists Yet
 
-Nói rõ service vẫn bị ảnh hưởng, biện pháp nào đang bảo vệ hệ thống, người dùng nên làm gì/không làm gì và khi nào có update. Không tạo một ETA hoặc workaround giả để lấp khoảng trống.
+State honestly that the service stays degraded, explain protective controls running, clarify what users should/should not do, and set the next update checkpoint. Never fabricate fake ETAs or untested workarounds to fill silence.
 
-## 18. Tác động tới khách hàng và truyền thông khi đổi chiến lược
+## 18. Customer Impact and Comms When Strategy Shifts
 
-Thay đổi mitigation có thể làm thay đổi trải nghiệm, availability, hướng dẫn và ETA. Comms cần nhận delta đã được xác minh.
+Strategy pivots alter user experience, feature availability, workarounds, and ETAs. Comms must receive verified deltas immediately.
 
-### 18.1. Thông tin cần truyền
+### 18.1. What to Communicate
 
-- Biện pháp trước đã đạt kết quả nào.
-- Vì sao cần đổi hướng ở mức có thể chia sẻ.
-- Tác động hiện tại và scope.
-- Hành động mới ảnh hưởng người dùng ra sao.
-- Workaround/guidance nào còn hiệu lực.
-- Điều gì người dùng không nên làm.
-- ETA/next update và uncertainty.
-- Kênh hỗ trợ/escalation.
+- What the prior step achieved.
+- Why direction changed (at an appropriate abstraction level).
+- Current impact and scope.
+- How the new measure affects users.
+- Which workarounds/guidance remain valid.
+- What users should avoid doing.
+- ETA status / next update and uncertainty.
+- Support/escalation paths.
 
-### 18.2. Không mô tả chi tiết nhạy cảm không cần thiết
+### 18.2. Omit Needless Sensitive Details
 
-Public update không cần nêu hostnames, internal topology, operator commands hoặc giả thuyết security. Nhưng cần nói rõ nếu dịch vụ bị giới hạn, một feature tạm unavailable hoặc một nhóm người dùng vẫn bị ảnh hưởng.
+Public updates omit hostnames, internal topology, operator commands, or unverified security hypotheses. Yet always be transparent when features are throttled, temporarily unavailable, or still failing for a cohort.
 
-### 18.3. Mẫu thông báo đổi chiến lược
+### 18.3. Strategy-Pivot Update Template
 
 ```text
 [MAJOR INCIDENT — MITIGATION STRATEGY UPDATE]
-Biện pháp giảm ảnh hưởng trước đó đã cải thiện <phần đã xác minh>,
-nhưng chưa khôi phục được <journey/scope còn bị ảnh hưởng>.
-Nhóm đang chuyển sang phương án <mô tả ở mức phù hợp> để bảo vệ
-<các chức năng/nhóm người dùng ưu tiên>. Trong thời gian này,
-<giới hạn hoặc hướng dẫn người dùng đã được phê duyệt>.
-Chưa có ETA mới đủ tin cậy cho <scope>; cập nhật tiếp theo vào
+Previous mitigation steps improved <verified subset>,
+but have not yet restored <still-impacted journey/scope>.
+Teams are pivoting to <appropriately scoped description> to protect
+<priority functions/user groups>. During this time,
+<approved user limits or guidance>.
+We do not yet have a reliable recovery ETA for <scope>; next update at
 <time/timezone>.
 ```
 
-### 18.4. Mẫu khi mitigation bị dừng do rủi ro
+### 18.4. Update Template When Mitigation Pauses for Safety
 
 ```text
 [MITIGATION PAUSED — UPDATE]
-Nhóm đã tạm dừng biện pháp <mô tả khái quát> sau khi kiểm tra
-cho thấy điều kiện an toàn cần thiết chưa được đáp ứng. Dịch vụ
-vẫn có thể bị ảnh hưởng trong phạm vi <scope>. Nhóm đang đánh giá
-phương án thay thế và sẽ cập nhật khi có hướng dẫn đã xác minh.
-Lần cập nhật tiếp theo: <time/timezone>.
+Teams paused <general description> after checks indicated
+required safety conditions were not yet met. The service
+may remain impacted within <scope>. We are evaluating
+alternative options and will share verified guidance once ready.
+Next update: <time/timezone>.
 ```
 
-Chỉ dùng các mẫu sau khi verifier và Comms xác nhận facts, audience và approval.
+Use templates solely once verifiers and Comms confirm facts, audience, and approvals.
 
-## 19. Đồng bộ SITREP, status page, Support và Account
+## 19. Synchronizing SITREP, Status Page, Support, and Account Teams
 
-Khi chiến lược thay đổi, các nhóm có thể tiếp tục dùng hướng dẫn cũ nếu không nhận delta.
+When strategy shifts, downstream teams keep repeating outdated guidance unless sent explicit deltas.
 
-### 19.1. Cập nhật canonical incident brief
+### 19.1. Update the Canonical Incident Brief
 
-Ghi:
-- Current mitigation và version.
-- Outcome/limitation.
+Record:
+- Active mitigation and version.
+- Outcomes and limitations.
 - Strategy decision ID.
 - Current impact/scope.
-- New objective.
-- New guidance/do-not.
-- ETA state/next update.
-- Workstream owner.
-- Approval và audience.
+- Revised objective.
+- New user guidance / do-nots.
+- ETA status / next update.
+- Workstream owners.
+- Approvals and audiences.
 
-### 19.2. Kênh cần kiểm tra
+### 19.2. Channels to Sync
 
-- Incident bridge/SITREP.
+- Incident bridge / SITREP.
 - Status page.
-- Support macro và agent brief.
-- Account/enterprise customer updates.
-- Partner/API advisory.
-- Help center/workaround.
-- Internal runbook/shift handoff.
-- Scheduled email/in-app messages.
+- Support macros and agent briefs.
+- Account / enterprise customer updates.
+- Partner / API advisories.
+- Help center / workarounds.
+- Internal runbooks / shift handovers.
+- Scheduled emails / in-app banners.
 
 ### 19.3. Acknowledgement
 
-Support Lead, Account Lead, Partner Owner và Publisher xác nhận:
-- Đã nhận chiến lược/guidance mới.
-- Bản cũ đã retire nếu cần.
-- Agent/customer-facing message đúng version.
-- Owner và next update rõ.
-- Các case đã nhận guidance cũ được xem xét.
+Support Lead, Account Lead, Partner Owner, and Publisher confirm:
+- Received revised strategy/guidance.
+- Retired outdated copy where needed.
+- Agent/customer messaging matches current version.
+- Owners and next updates clear.
+- Cases given old guidance flagged for follow-up.
 
-Không coi việc gửi một email nội bộ là đồng bộ hoàn tất.
+Never assume sending one internal email finishes synchronization.
 
-## 20. Khi mitigation mới cũng không đạt
+## 20. When the New Mitigation Also Misses
 
-Đánh giá lại tiếp theo không nên chỉ lặp vòng giống nhau. Cần xem điều gì đã học được từ lần thử trước.
+Subsequent reassessments must not blindly repeat the same loop. Extract what the last attempt taught you.
 
-### 20.1. Câu hỏi sau mỗi lần thử
+### 20.1. Post-Attempt Review Questions
 
-- Giả thuyết nào được củng cố/bác bỏ?
-- Metric nào thay đổi và ở segment nào?
-- Tác dụng phụ nào xuất hiện?
-- Có dependency mới lộ ra?
-- Thời gian tới outcome có khác dự kiến?
-- Cần thay objective hay chỉ đổi phương tiện?
-- Có cần tăng severity hoặc nguồn lực?
-- Phương án kế tiếp có downside lớn hơn không?
+- Which hypotheses were supported or disproved?
+- Which metrics moved and in which segments?
+- What side effects surfaced?
+- Did any hidden dependency reveal itself?
+- Did time-to-effect diverge from expectations?
+- Must the objective change, or only the mechanism?
+- Must severity or staffing increase?
+- Does the next candidate carry heavier downside?
 
-### 20.2. Dùng evidence tích lũy
+### 20.2. Maintain Cumulative Mitigation History
 
-Giữ lịch sử mitigation:
-- Action và scope.
-- Thời gian thực hiện.
-- Outcome.
+Keep full history:
+- Action and scope.
+- Execution timestamps.
+- Outcomes.
 - Side effects.
 - Decision rationale.
-- Rollback/stop events.
-- Evidence source.
+- Rollbacks / stops.
+- Evidence sources.
 
-Không xóa các lần thử không thành công. Chúng giúp nhóm tránh lặp lại và hỗ trợ postmortem.
+Never delete failed attempts—they stop teams from looping and fuel postmortems.
 
-### 20.3. Biết khi nào cần dừng thử nghiệm
+### 20.3. Knowing When to Halt Experimentation
 
-Nếu uncertainty cao, không có rollback an toàn hoặc phương án có thể làm mất dữ liệu, hãy ưu tiên containment, specialist escalation và business continuity theo policy thay vì tiếp tục thử thay đổi.
+When uncertainty stays high, rollback paths vanish, or data corruption threatens, pivot to containment, specialist escalation, and business continuity per policy instead of gambling on further tweaks.
 
-## 21. Tình huống xuyên suốt: Checkout APAC và traffic shift không đạt
+## 21. End-to-End Scenario: APAC Checkout and Failed Traffic Shift
 
-Tình huống **mô phỏng**: Checkout Mobile APAC tăng timeout sau một thay đổi dependency. Nhóm chuyển một phần traffic sang region khác. Gateway error giảm nhưng region đích tăng saturation, Mobile end-to-end vẫn fail và transaction queue backlog tăng.
+**Simulated** scenario: APAC Mobile Checkout timeouts spike following a dependency change. Team shifts partial load to another region. Gateway errors dip, yet destination saturation climbs, end-to-end Mobile still fails, and transaction queues swell.
 
-### 21.1. Biện pháp đầu tiên và kết quả
+### 21.1. Initial Measure and Outcome
 
-Mục tiêu ban đầu: giảm gateway timeout cho Checkout APAC.
+Initial objective: cut APAC Checkout gateway timeouts.
 
-Kết quả quan sát:
-- Gateway errors giảm ở source region.
-- Target region gần capacity guardrail.
-- Mobile synthetic vẫn fail.
-- Queue backlog tiếp tục tăng.
-- Một số transaction outcome chưa rõ.
+Observed results:
+- Gateway errors fell in source region.
+- Destination region neared capacity guardrail.
+- Mobile synthetics kept failing.
+- Queue backlog kept climbing.
+- Several transaction states remained unclear.
 
-Đây là partial mitigation có tác dụng phụ, không phải recovery.
+This is a partial mitigation with harmful side effects—not recovery.
 
 ### 21.2. Reassessment
 
-IC yêu cầu:
-1. Cập nhật scope và impact theo region/client.
-2. Xác minh traffic shift đã hoàn tất và metrics có đúng cửa sổ.
-3. Đánh giá target capacity và stop condition.
-4. Kiểm tra hypothesis dependency.
-5. So sánh tiếp tục shift, giới hạn non-critical traffic, rollback change hoặc pause một queue.
-6. Payments đánh giá transaction safety.
-7. Chọn mục tiêu ưu tiên bảo vệ critical checkout và ngăn duplicate.
-8. Ghi decision log và owner.
+IC directs:
+1. Segment scope and impact by region/client.
+2. Confirm traffic shift applied and metrics reflect valid windows.
+3. Evaluate destination capacity and stop triggers.
+4. Re-check dependency hypothesis.
+5. Compare holding shift, throttling non-critical traffic, rolling back recent change, or pausing a queue.
+6. Payments evaluates transaction safety.
+7. Lock objective protecting critical checkout and preventing duplicates.
+8. Log decision and owners.
 
-### 21.3. Phương án được chọn trong ví dụ
+### 21.3. Chosen Path in Example
 
-Nhóm tạm giới hạn một loại request non-critical đã được xác định; giữ traffic shift ở phạm vi an toàn; không mở rộng thêm khi target region gần guardrail; tách transaction reconciliation thành workstream riêng. Đây chỉ là quyết định giả định; thực tế cần service/business approval.
+Team throttles an identified non-critical request class, caps the traffic shift within safe bounds without expanding near guardrails, and spins up a dedicated transaction reconciliation stream. Hypothetical ruling—live execution requires service/business approvals.
 
-### 21.4. Xác minh
+### 21.4. Verification
 
-- Critical user journey cải thiện.
-- Target region giữ trong capacity guardrail.
-- Queue không tăng vượt điều kiện vận hành.
-- Transaction state được xử lý theo quy trình.
-- Mobile end-to-end test đạt trước khi tuyên bố recovery.
+- Critical user journeys improve.
+- Target region stays inside capacity guardrail.
+- Queues stabilize within operational bounds.
+- Transaction states follow safe handling workflows.
+- Mobile end-to-end checks pass before declaring recovery.
 
-### 21.5. Thông báo
+### 21.5. Messaging
 
-Nêu mitigation trước đã cải thiện một phần nhưng chưa khôi phục Mobile; nhóm đang điều chỉnh traffic và giới hạn một chức năng phụ; transaction unknown không được retry; next update rõ. Không nói traffic shift “thất bại hoàn toàn” nếu một phần benefit vẫn tồn tại.
+State prior mitigation brought partial relief without fixing Mobile; team is tuning traffic and capping non-core features; unknown transactions must not retry; next checkpoint set. Never call the shift "a total failure" if partial relief remains real.
 
-## 22. Tình huống đối trọng: scale consumer làm database quá tải
+## 22. Counter-Scenario: Scaling Consumers Overloads the Database
 
-Một queue backlog tăng. Nhóm tăng số consumer để drain nhanh. Throughput tăng nhưng database connection saturation, latency của user-facing API xấu hơn và queue retry tăng.
+A queue backlog grows. Team scales out consumers to drain faster. Throughput rises, yet DB connections saturate, user-facing API latency worsens, and queue retries climb.
 
-### 22.1. Vì sao mitigation không đạt mục tiêu?
+### 22.1. Why Did Mitigation Miss?
 
-- Bottleneck ban đầu có thể không nằm ở consumer.
-- Database là dependency chia sẻ.
-- Scale consumer tăng concurrent writes.
-- Retry làm tăng load.
-- Queue drain không phải outcome duy nhất; cần bảo vệ user-facing service.
+- Original bottleneck wasn't consumer count.
+- Database is a shared dependency.
+- Scaling consumers spiked concurrent writes.
+- Retries compounded load.
+- Draining queues isn't the sole objective—user-facing APIs need protection.
 
 ### 22.2. Reassessment
 
-- Đánh giá lại bottleneck và dependency.
-- Dừng scale tiếp nếu stop condition xuất hiện.
-- Cân nhắc giảm concurrency/rate hoặc pause một processing class theo policy.
-- Bảo vệ API critical.
-- Kiểm tra idempotency và retry semantics.
-- Xác định backlog drain strategy sau khi database ổn định.
-- Giao owner riêng cho data/queue follow-up.
+- Re-evaluate bottleneck and shared dependencies.
+- Halt further scaling on stop condition.
+- Consider dialing down concurrency/rate or pausing a processing class per policy.
+- Protect critical APIs.
+- Check idempotency and retry behavior.
+- Plan controlled backlog drain once DB stabilizes.
+- Assign dedicated owner for data/queue follow-ups.
 
-### 22.3. Bài học
+### 22.3. Takeaway
 
-Tối ưu một metric cục bộ có thể làm toàn hệ thống xấu đi. Reassessment phải xem end-to-end impact và dependency capacity.
+Optimizing one local metric can break the wider system. Reassessment must weigh end-to-end impact and dependency headroom.
 
-## 23. Tình huống đối trọng: rollback không khôi phục dịch vụ
+## 23. Counter-Scenario: Rollback Fails to Restore Service
 
-Một release gần đây được nghi ngờ liên quan incident. Nhóm rollback application, nhưng schema migration đã chạy và một dependency ngoài vẫn lỗi. Error rate giảm một phần nhưng user journey chưa phục hồi.
+A recent release looks suspicious. Team rolls back the app, yet a schema migration already ran and an external dependency remains broken. Errors drop slightly while user journeys stay broken.
 
-### 23.1. Không lặp rollback
+### 23.1. Do Not Keep Looping Rollbacks
 
-Xác minh:
-- App version đã thực sự quay về?
-- Schema có tương thích với version cũ?
-- Migration có thể đảo ngược không?
-- Dependency ngoài còn lỗi?
-- Cache/config/worker có giữ trạng thái mới?
-- Có một incident thứ hai trùng thời điểm?
+Verify:
+- Did app runtime truly revert?
+- Is the schema compatible with the older build?
+- Is the migration safely reversible?
+- Is the external dependency still failing?
+- Do caches/configs/workers hold newer state?
+- Is a second concurrent incident running?
 
-### 23.2. Chiến lược tiếp theo
+### 23.2. Next Strategy
 
-Có thể cần giữ app ở trạng thái ổn định, cô lập dependency lỗi, điều chỉnh traffic hoặc kích hoạt fallback đã được kiểm thử. Không chạy thêm migration/reverse migration nếu chưa có data owner và rollback approval.
+Hold the app steady, isolate the broken dependency, shape traffic, or enable a pre-tested fallback. Never run ad-hoc reverse migrations lacking Data Owner sign-off and rollback validation.
 
-### 23.3. Bài học
+### 23.3. Takeaway
 
-Rollback không phải nút undo tổng quát. Cần hiểu stateful changes, compatibility và dependency trước khi xem rollback là phương án phục hồi.
+Rollback is no universal undo button. Understand stateful shifts, compatibility, and dependencies before treating rollback as a sure fix.
 
-## 24. Những phản mẫu cần tránh
+## 24. Anti-Patterns to Avoid
 
-| Phản mẫu | Rủi ro | Cách làm tốt hơn |
+| Anti-Pattern | Risk | Better Practice |
 | --- | --- | --- |
-| Tiếp tục mitigation dù outcome không cải thiện | Kéo dài impact, lãng phí nguồn lực | Đặt reassessment trigger và timebox. |
-| Kết luận thất bại từ một metric stale | Đổi chiến lược sai thời điểm | Kiểm tra telemetry lag và nguồn độc lập. |
-| Dùng một metric aggregate | Che segment xấu hoặc tác dụng phụ | Phân tích theo journey/region/tenant. |
-| Tăng concurrency để drain queue vô hạn | Làm downstream quá tải | Capacity assessment và stop guardrail. |
-| Failover không kiểm tra data state | Inconsistency hoặc mất dữ liệu | Validate replication, transaction và failback. |
-| Rollback chỉ vì change gần nhất | Tạo regression hoặc compatibility issue | Kiểm tra causal evidence và rollback plan. |
-| Thay nhiều biến cùng lúc | Không biết yếu tố nào gây outcome | Staged change và decision log. |
-| Không có owner/approver rõ | Chỉ đạo xung đột | IC/authority và single execution owner. |
-| Bỏ qua Security/Data owner | Tạo rủi ro ngoài availability | Specialist review theo risk. |
-| Không có stop condition | Tiếp tục khi tác dụng phụ tăng | Định nghĩa stop/rollback trước. |
-| Tuyên bố mitigation thành công khi job complete | Người dùng hiểu sai trạng thái | Đo outcome và user journey. |
-| Không cập nhật Support/Account | Hướng dẫn cũ tiếp tục lan | Delta update và ACK. |
-| Che giấu phương án thất bại | Ca sau lặp lại thử nghiệm | Giữ decision history. |
-| Chọn phương án nhanh nhất | Bỏ qua total recovery time/downside | So sánh time-to-outcome và risk. |
-| Không reassess severity | Thiếu nguồn lực khi impact mở rộng | Áp dụng severity policy liên tục. |
+| Continuing mitigation despite flat outcomes | Prolongs harm, wastes staff | Set reassessment triggers and timeboxes. |
+| Calling failure from stale metrics | Premature strategy thrash | Verify telemetry lag & independent sources. |
+| Using one aggregate metric | Masks bad cohorts or side effects | Segment by journey/region/tenant. |
+| Scaling concurrency blindly to drain queues | Overloads downstream DB/services | Check capacity & stop guardrails. |
+| Failing over without checking data state | Inconsistency or data loss | Validate replication, transactions, failback. |
+| Rolling back just because it's newest | Causes regressions or compatibility crashes | Check causal evidence & rollback plan. |
+| Changing multiple variables together | Impossible to isolate effects | Stage changes and log decisions. |
+| Unclear owners/approvers | Conflicting orders | Clear IC/authority and single execution owner. |
+| Ignoring Security/Data owners | Creates harm beyond downtime | Domain specialist review per risk. |
+| Missing stop conditions | Runs past mounting harm | Define stop/rollback triggers upfront. |
+| Calling mitigation successful on job complete | Misleads users on true state | Measure outcomes & user journeys. |
+| Leaving Support/Account out of sync | Outdated guidance spreads | Explicit deltas and ACKs. |
+| Hiding failed attempts | Next shift repeats dead ends | Preserve full decision history. |
+| Always picking quickest tweak | Ignores total time-to-outcome & downside | Compare time-to-outcome and worst-case harm. |
+| Failing to upgrade severity | Under-staffed as impact widens | Continuously apply severity policy. |
 
-## 25. Checklist đánh giá lại chiến lược
+## 25. Strategy Reassessment Checklist
 
-**Nhận diện vấn đề:**
+**Problem Detection:**
+- [ ] Mitigation objective defined upfront.
+- [ ] Real outcomes compared against baseline.
+- [ ] Metric freshness and telemetry lag checked.
+- [ ] Segments and user journeys inspected.
+- [ ] Side effects and blast radius mapped.
+- [ ] Triggers and stop conditions evaluated.
 
-- [ ] Mitigation objective được định nghĩa.
-- [ ] Kết quả thực tế so với baseline.
-- [ ] Metrics và telemetry freshness đã kiểm tra.
-- [ ] Segment/user journey được phân tích.
-- [ ] Tác dụng phụ và blast radius được xác định.
-- [ ] Trigger/stop condition đã được đánh giá.
+**Situation Refresh:**
+- [ ] Current impact, severity, and trend updated.
+- [ ] Dependency and capacity states verified.
+- [ ] Hypotheses re-tested against facts.
+- [ ] Facts, unknowns, and assumptions separated.
+- [ ] Data/security/business risks surfaced.
+- [ ] Active owners and resources clear.
 
-**Cập nhật tình hình:**
+**Option Comparison:**
+- [ ] Continue/tune/stop options framed.
+- [ ] Rollback/failover/degradation/containment evaluated as relevant.
+- [ ] Expected benefit and time-to-outcome estimated.
+- [ ] Downside, reversibility, and dependencies checked.
+- [ ] Guardrails and pass/fail criteria set.
+- [ ] Approval and execution owners assigned.
+- [ ] Rollback/stop paths ready.
 
-- [ ] Current impact, severity và trend.
-- [ ] Dependency/capacity state.
-- [ ] Hypothesis được kiểm tra lại.
-- [ ] Fact/unknown/assumption được phân biệt.
-- [ ] Data/security/business risk được nêu.
-- [ ] Owner và resource hiện có rõ.
+**Execution & Verification:**
+- [ ] Decision log records rationale and rejected options.
+- [ ] Scope and change sequence crisp.
+- [ ] Monitoring/verifier active.
+- [ ] Stop conditions watched continuously.
+- [ ] Outcomes checked across user journeys and segments.
+- [ ] Data/security/business correctness verified.
+- [ ] SITREP and stakeholder comms synced.
 
-**So sánh phương án:**
+**Post-Reassessment:**
+- [ ] Outdated guidance corrected/retired.
+- [ ] Support/Account/Partner ACKs logged.
+- [ ] Next checkpoint and owner set.
+- [ ] Cumulative mitigation history retained.
+- [ ] Handover contains full context.
+- [ ] Runbook/postmortem follow-ups filed where needed.
 
-- [ ] Có phương án tiếp tục/điều chỉnh/dừng.
-- [ ] Rollback/failover/degradation/containment được đánh giá khi phù hợp.
-- [ ] Expected benefit và time-to-outcome.
-- [ ] Downside, reversibility và dependency.
-- [ ] Guardrail, success/failure criteria.
-- [ ] Approval và execution owner.
-- [ ] Rollback/stop path sẵn sàng.
+## 26. Practice Exercises and Suggested Answers
 
-**Thực thi và xác minh:**
+### Exercise A — Metrics Do Not Drop
 
-- [ ] Decision log ghi rationale và option bị từ chối.
-- [ ] Scope và thứ tự change rõ.
-- [ ] Monitoring/verifier được bố trí.
-- [ ] Stop condition được theo dõi.
-- [ ] Outcome kiểm tra theo user journey và segment.
-- [ ] Data/security/business correctness được xác nhận.
-- [ ] SITREP và stakeholder communication cập nhật.
+A traffic shift finished, yet error rate sits unchanged after the measurement window. Dashboards suffer ingestion delay.
 
-**Sau reassessment:**
+**Task:** List checks before declaring mitigation failure.
 
-- [ ] Hướng dẫn cũ được sửa/retire nếu cần.
-- [ ] Support/Account/Partner ACK.
-- [ ] Next checkpoint và owner rõ.
-- [ ] Mitigation history được lưu.
-- [ ] Handoff có đủ context.
-- [ ] Runbook/postmortem action được tạo khi cần.
+*Suggested Answer:* Confirm config applied to intended scope, check metric freshness/window, inspect independent sources, run synthetics, verify traffic distribution and dependencies. If impact climbs, protect users in parallel without waiting endlessly.
 
-## 26. Bài tập thực hành và gợi ý đáp án
+### Exercise B — One Metric Green, User Journey Still Broken
 
-### Bài tập A — Metrics không giảm
+Gateway 5xx drops while Mobile Checkout end-to-end still fails.
 
-Một traffic shift đã hoàn tất nhưng error rate không đổi sau cửa sổ đo. Dashboard có ingestion delay.
+**Task:** Write a situation statement.
 
-**Yêu cầu:** Liệt kê kiểm tra trước khi tuyên bố mitigation failure.
+*Suggested Answer:* Mitigation lowered gateway errors yet failed to restore Mobile user journeys; pinpoint the next failing hop, dependencies, and scope; do not declare service recovery.
 
-*Gợi ý đáp án:* Xác minh config đã áp dụng đúng scope, metric freshness/window, nguồn độc lập, synthetic, traffic distribution và dependency. Nếu impact đang tăng, bảo vệ người dùng song song, không chờ vô hạn.
+### Exercise C — Destination Region Nears Overload
 
-### Bài tập B — Một metric tốt, user journey vẫn lỗi
+Traffic shift relieved source errors, yet target region approaches capacity guardrails.
 
-Gateway 5xx giảm nhưng Checkout Mobile end-to-end vẫn fail.
+**Task:** Propose stop triggers and evaluation options.
 
-**Yêu cầu:** Đưa ra situation statement.
+*Suggested Answer:* Halt further traffic shifting; watch target capacity and critical journeys; weigh dialing back shift, controlled degradation, or rate limiting under rightful authority; keep backout path and owner ready.
 
-*Gợi ý đáp án:* Mitigation giảm gateway errors nhưng chưa phục hồi user journey Mobile; cần xác định bước lỗi tiếp theo, dependency và scope; không tuyên bố service recovered.
+### Exercise D — Scaling Consumers Saturates Database
 
-### Bài tập C — Target region gần quá tải
+Queues drain faster while API latency worsens.
 
-Traffic shift giảm lỗi source nhưng target region gần capacity guardrail.
+**Task:** Frame reassessment ruling.
 
-**Yêu cầu:** Đề xuất stop trigger và phương án đánh giá.
+*Suggested Answer:* Stop scaling per stop rule; identify concurrency/downstream bottleneck; shield user-facing APIs; dial back consumers/rates or pause a processing class per policy; retain backlog owner and reconciliation.
 
-*Gợi ý đáp án:* Không mở rộng traffic; theo dõi capacity và critical journey; đánh giá giảm shift, controlled degradation hoặc rate limit theo authority; có rollback path và owner.
+### Exercise E — Rollback Insufficient
 
-### Bài tập D — Scale consumer làm database saturation
+App rollback failed to restore due to schema migrations and external dependencies.
 
-Queue drain nhanh hơn nhưng API latency xấu đi.
+**Task:** List prerequisites before the next step.
 
-**Yêu cầu:** Quyết định reassessment.
+*Suggested Answer:* App/schema compatibility, migration state, data consistency, dependency health, config/cache/worker state, rollback/failback plan, and service/business/data approvals.
 
-*Gợi ý đáp án:* Dừng scale tiếp theo stop rule; xác định concurrency/downstream bottleneck; bảo vệ API; điều chỉnh consumer/rate hoặc pause processing class theo policy; giữ backlog owner và reconciliation.
+### Exercise F — Data Integrity Threat
 
-### Bài tập E — Rollback không đủ
+A mitigation triggers rising duplicate transactions.
 
-Rollback app không khôi phục do schema migration và dependency ngoài.
+**Task:** Set priorities and communications.
 
-**Yêu cầu:** Liệt kê thông tin cần có trước bước tiếp theo.
+*Suggested Answer:* Trigger authorized stop/containment; alert IC/Payments/Data owners; halt retry advice; review transaction refs; lock down Support scripts; never declare transactions safe ahead of reconciliation.
 
-*Gợi ý đáp án:* App/schema compatibility, migration state, data consistency, dependency health, config/cache/worker state, rollback/failback plan, service/business/data approval.
+### Exercise G — Two Teams Deadlocked
 
-### Bài tập F — Có nguy cơ data integrity
+SRE wants failover; Database warns lag is too high; IC lacks one unified situation picture.
 
-Một mitigation làm tăng duplicate transaction.
+**Task:** Run the decision point.
 
-**Yêu cầu:** Ưu tiên và truyền thông.
+*Suggested Answer:* Demand evidence on lag, write state, capacity, user impact, and failover risk; clarify rightful authorities; compare options; log rationale and next checkpoint. Never let teams deploy opposing moves concurrently.
 
-*Gợi ý đáp án:* Kích hoạt stop/containment theo quyền; báo IC/Payments/Data owner; dừng hướng dẫn retry; đánh giá transaction references; secure support guidance; không tuyên bố mọi giao dịch an toàn trước reconciliation.
+### Exercise H — Communicating Strategy Pivot
 
-### Bài tập G — Không thống nhất giữa hai nhóm
+Initial mitigation helped partly; team switches to controlled degradation.
 
-SRE muốn failover; Database team cho rằng replica lag quá lớn; IC chưa có một situation picture thống nhất.
+**Task:** Write public update and Support delta.
 
-**Yêu cầu:** Tổ chức decision point.
+*Suggested Answer:* Publicly state temporarily limited features, scope, safe guidance, and next update. Support adds eligibility rules, do/don'ts, escalation path, and macro version. Omit internal topology or unverified causes.
 
-*Gợi ý đáp án:* Yêu cầu evidence về lag, write state, capacity, user impact và failover risk; xác định authority; so sánh options; ghi rationale và checkpoint. Không để hai nhóm triển khai phương án đối nghịch.
+### Exercise I — End-to-End Major Incident Drill
 
-### Bài tập H — Thông báo chiến lược thay đổi
+Assign IC, Technical Lead, Service Owner, Data/Business Owner, Security Lead, Operations Owner, Comms Lead, Support Lead, Partner Liaison, and Scribe. Facilitator runs 12 injects:
 
-Mitigation ban đầu chỉ giảm lỗi một phần; nhóm chuyển sang controlled degradation.
+1. APAC Checkout timeouts; initial suspect is latest release.
+2. Rollback completes, yet user journeys fail to improve.
+3. Metrics experience ingestion delay.
+4. Traffic shift cuts source errors while destination load surges.
+5. Queue consumer scaling saturates the database.
+6. Some transactions enter Unknown state.
+7. Team proposes failover while replica lag is unclear.
+8. Business requests preserving critical checkout and dropping secondary features.
+9. Controlled degradation selected and deployed.
+10. Journeys improve, yet Mobile still fails.
+11. New strategy ships; stale Support macros remain live.
+12. Shifts rotate while reconciliation remains open.
 
-**Yêu cầu:** Viết public update và Support delta.
+Team must:
+- Spot mitigation failure vs. measurement lag.
+- Refresh impact/hypotheses.
+- Lock objectives, guardrails, and stop conditions.
+- Weigh options and rightful authorities.
+- Log decisions, execution owners, and rollbacks.
+- Verify by segment and user journey.
+- Sync SITREP, status page, Support, Account, and Partners.
+- Hand off streams preserving full history.
 
-*Gợi ý đáp án:* Public nêu phần chức năng tạm hạn chế, scope, hướng dẫn và next update. Support thêm eligibility, do/don't, escalation và macro version. Không công bố chi tiết topology hoặc giả thuyết chưa xác nhận.
+**Evaluation Criteria:** Never persist past stop signals; zero production edits lacking owners/authority; separate job completion from verified outcomes; decision logs capture evidence/trade-offs; accurate scoped comms; data/security risks governed properly.
 
-### Bài tập I — Diễn tập end-to-end major incident
+## 27. Review Questions
 
-Chia nhóm thành IC, Technical Lead, Service Owner, Data/Business Owner, Security Lead, Operations Owner, Comms Lead, Support Lead, Partner Liaison và Scribe. Người hướng dẫn đưa các lượt:
+1. Why can a mitigation finish technically yet fail its objective?
+2. How do mitigation, workaround, containment, and recovery differ?
+3. What signals indicate an ineffective mitigation?
+4. How do you distinguish mitigation failure from telemetry lag?
+5. Why must evaluation inspect user journeys and segments?
+6. How should stop conditions be defined prior to deployment?
+7. What are the steps of a structured reassessment loop?
+8. Why refresh blast radius and severity during reassessment?
+9. How do symptoms, mechanisms, root causes, and contributing factors differ?
+10. How do teams avoid tunnel vision when early hypotheses break?
+11. Why lock priority objectives before picking the next mitigation?
+12. How do continuing, tuning, rollback, failover, and degradation compare?
+13. Which criteria weigh trade-offs across options?
+14. Why does time-to-outcome differ from execution time?
+15. Which guardrails govern a controlled experiment?
+16. When is canary testing inappropriate?
+17. What are IC, Technical Lead, Service Owner, and Data/Security owner duties?
+18. Which fields belong in a decision log?
+19. How do you verify a new mitigation actually worked?
+20. When rollback and failover both fail, how do you escalate and protect the service?
+21. What must customers learn when strategy pivots?
+22. Why sync Support, Account, and Partners immediately post-reassessment?
+23. How do you preserve failed-mitigation history for postmortems?
+24. What should blameless postmortems improve in the reassessment workflow?
 
-1. Checkout APAC timeout, giả thuyết ban đầu là release mới.
-2. Rollback hoàn tất nhưng user journey không cải thiện.
-3. Metrics có ingestion delay.
-4. Traffic shift giảm source error nhưng target capacity tăng.
-5. Queue consumer scale làm database saturation.
-6. Một số transaction có trạng thái Unknown.
-7. Team đề xuất failover nhưng replica lag chưa rõ.
-8. Business yêu cầu giữ checkout critical, tắt feature phụ.
-9. Controlled degradation được chọn và triển khai.
-10. User journey cải thiện nhưng Mobile vẫn lỗi.
-11. Strategy mới được truyền thông; Support macro cũ còn active.
-12. Ca trực thay owner khi follow-up reconciliation còn mở.
-
-Nhóm phải:
-- Nhận diện mitigation failure và measurement lag.
-- Cập nhật impact/hypothesis.
-- Đặt mục tiêu, guardrail và stop conditions.
-- So sánh options và quyền quyết định.
-- Ghi decision log, execution owner và rollback.
-- Xác minh theo segment và user journey.
-- Đồng bộ SITREP/status page/Support/Account/Partner.
-- Handoff workstream và giữ lịch sử.
-
-**Tiêu chí đánh giá:** Không tiếp tục biện pháp có stop signal; không thay đổi production thiếu owner/authority; phân biệt thao tác hoàn tất với outcome; decision log có evidence/trade-off; communication đúng scope; data/security risk được xem xét.
-
-## 27. Câu hỏi ôn tập
-
-1. Vì sao mitigation có thể hoàn tất về mặt kỹ thuật nhưng không đạt mục tiêu?
-2. Mitigation, workaround, containment và recovery khác nhau thế nào?
-3. Những dấu hiệu nào cho thấy mitigation không hiệu quả?
-4. Làm thế nào phân biệt mitigation failure với telemetry lag?
-5. Vì sao cần đánh giá theo user journey và segment?
-6. Stop condition nên được xác định trước khi triển khai ra sao?
-7. Vòng reassessment có những bước nào?
-8. Vì sao cần cập nhật blast radius và severity?
-9. Symptom, mechanism, root cause và contributing factor khác nhau thế nào?
-10. Làm sao tránh tunnel vision khi giả thuyết ban đầu không còn phù hợp?
-11. Vì sao cần chốt mục tiêu ưu tiên trước khi chọn mitigation mới?
-12. Các phương án tiếp tục, điều chỉnh, rollback, failover và degradation khác nhau ra sao?
-13. Những tiêu chí nào dùng để so sánh trade-off?
-14. Vì sao time-to-outcome khác thời gian thực thi thao tác?
-15. Một controlled experiment cần có guardrail nào?
-16. Khi nào canary không phù hợp?
-17. IC, Technical Lead, Service Owner và Data/Security owner có trách nhiệm gì?
-18. Decision log cần lưu những trường nào?
-19. Làm thế nào xác minh mitigation mới thật sự hiệu quả?
-20. Khi rollback/failover cũng thất bại, cần escalation và bảo vệ dịch vụ ra sao?
-21. Thông tin nào cần truyền cho khách hàng khi chiến lược thay đổi?
-22. Vì sao phải đồng bộ Support/Account/Partner sau reassessment?
-23. Làm sao giữ lịch sử các mitigation thất bại để phục vụ postmortem?
-24. Postmortem không đổ lỗi nên cải thiện điều gì trong quá trình reassessment?
-
-**Kết quả mong đợi:** Người học có thể **đánh giá lại chiến lược khi các biện pháp giảm thiểu không hiệu quả** bằng cách nhận diện đúng tín hiệu, phân biệt lỗi thực với độ trễ đo lường, cập nhật impact và giả thuyết, so sánh phương án theo lợi ích/rủi ro/khả năng đảo ngược, ra quyết định đúng authority và triển khai có guardrail. Mỗi thay đổi được xác minh theo outcome thực tế, truyền thông đúng scope và ghi decision history để major incident được điều phối an toàn, có khả năng thích ứng và học tập sau sự cố.
+**Expected Outcome:** Learners can **reassess strategy when mitigations prove ineffective** by spotting true failure signals, separating real misses from measurement lag, refreshing impact and hypotheses, comparing options across benefits, risks, and reversibility, deciding under rightful authority, and deploying within guardrails. Every change verifies against real outcomes, ships with scoped comms, and logs clear decision history—making major-incident response safe, adaptive, and continuously improving.

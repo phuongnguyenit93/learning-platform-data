@@ -1,12 +1,12 @@
-# Đăng ký tường minh với MapperFactoryBean
+# Explicit Registration with MapperFactoryBean
 
-`MapperFactoryBean` là thành phần của MyBatis-Spring dùng để đăng ký một mapper interface thành bean Spring một cách tường minh. Thay vì quét cả package, ứng dụng chỉ rõ interface nào cần tạo proxy và proxy đó sử dụng `SqlSessionFactory` hoặc `SqlSessionTemplate` nào.
+`MapperFactoryBean` is a MyBatis-Spring component used to explicitly register a mapper interface as a Spring bean. Instead of scanning an entire package, the application specifies which interface needs a proxy and which `SqlSessionFactory` or `SqlSessionTemplate` that proxy uses.
 
-Cách này phù hợp khi số mapper nhỏ, cần kiểm soát danh sách mapper, đang duy trì cấu hình XML hoặc có nhiều datasource và muốn thể hiện quan hệ từng mapper với hạ tầng truy cập dữ liệu. Sau khi đăng ký, service vẫn tiêm interface mapper như thông thường; không cần tự viết class triển khai các phương thức SQL.
+This approach fits when the number of mappers is small, when you want strict control over the mapper list, when maintaining XML configuration, or when you have multiple data sources and want to show each mapper's link to data access infrastructure. After registration, services still inject the mapper interface as usual; there is no need to write a class implementing the SQL methods manually.
 
-## 1. MapperFactoryBean tạo ra đối tượng gì?
+## 1. What Object Does MapperFactoryBean Produce?
 
-Giả sử có interface:
+Suppose you have an interface:
 
 ```java
 public interface CustomerMapper {
@@ -14,61 +14,61 @@ public interface CustomerMapper {
 }
 ```
 
-Không thể dùng `new CustomerMapper()` vì đây là interface. MyBatis tạo proxy để chuyển lời gọi phương thức thành lời gọi mapped statement. `MapperFactoryBean` đưa proxy đó vào vòng đời quản lý bean của Spring.
+You cannot write `new CustomerMapper()` because this is an interface. MyBatis creates a proxy to translate method calls into mapped statement calls. `MapperFactoryBean` brings that proxy into Spring's bean management lifecycle.
 
 ```text
 MapperFactoryBean<CustomerMapper>
             |
-            | tạo/cung cấp sản phẩm
+            | creates/provides product
             v
-Proxy triển khai CustomerMapper
+Proxy implementing CustomerMapper
             |
             v
 SqlSessionTemplate
             |
             v
-SqlSessionFactory -> DataSource -> Cơ sở dữ liệu
+SqlSessionFactory -> DataSource -> Database
 ```
 
-Ba khái niệm dễ nhầm:
+Three easily confused concepts:
 
-| Thành phần | Sản phẩm hoặc vai trò |
+| Component | Product or Role |
 |---|---|
-| `SqlSessionFactoryBean` | Xây dựng `SqlSessionFactory` |
-| `MapperFactoryBean<T>` | Cung cấp proxy triển khai interface mapper `T` |
-| `SqlSessionTemplate` | Thực hiện thao tác session phù hợp với tích hợp Spring |
+| `SqlSessionFactoryBean` | Builds `SqlSessionFactory` |
+| `MapperFactoryBean<T>` | Provides a proxy implementing mapper interface `T` |
+| `SqlSessionTemplate` | Executes session operations aligned with Spring integration |
 
-`MapperFactoryBean` không tự tạo datasource, không tự tạo bảng và không tự suy ra SQL từ tên phương thức. SQL phải được khai báo bằng mapper XML hoặc annotation MyBatis tương ứng.
+`MapperFactoryBean` does not create a data source, create tables, or infer SQL from method names. SQL must be declared via mapper XML or corresponding MyBatis annotations.
 
-## 2. Khi nào chọn đăng ký tường minh?
+## 2. When to Choose Explicit Registration?
 
-| Tình huống | Lợi ích |
+| Situation | Benefit |
 |---|---|
-| Chỉ có vài mapper | Thấy ngay danh sách bean truy cập dữ liệu |
-| Module chỉ cho phép một tập mapper cụ thể | Không đăng ký nhầm interface khác trong package |
-| Nhiều datasource/factory | Thể hiện trực tiếp mapper dùng template nào |
-| Dự án cấu hình Spring XML | Không cần thay toàn bộ cách cấu hình chỉ để thêm mapper |
-| Kiểm thử một phần tầng persistence | Chọn đúng mapper cần đưa vào context |
+| Only a few mappers | The list of data-access beans is immediately visible |
+| A module allows only a specific set of mappers | Avoids accidentally registering other interfaces in the package |
+| Multiple data sources/factories | Directly shows which template a mapper uses |
+| Spring XML configuration project | No need to change the entire configuration style just to add a mapper |
+| Testing a slice of the persistence layer | Selects only the exact mappers to bring into the context |
 
-Khi có hàng trăm mapper có cùng quy tắc liên kết, `@MapperScan` thường giảm cấu hình lặp. Hai cách đều dựa trên hạ tầng tạo mapper proxy; khác biệt chính là cách khai báo những interface được đăng ký.
+When there are hundreds of mappers following the same wiring rule, `@MapperScan` usually reduces repetitive configuration. Both approaches rely on the same mapper proxy creation infrastructure; the main difference is how registered interfaces are declared.
 
-Không đăng ký tường minh rồi đồng thời quét trùng cùng interface với cùng tên bean. Điều đó có thể gây xung đột, ghi đè hoặc khiến quan hệ giữa mapper và factory không còn rõ ràng.
+Do not register an interface explicitly while simultaneously scanning the same interface with the same bean name. That can cause conflicts, overrides, or make the relationship between the mapper and factory unclear.
 
-## 3. Điều kiện trước khi tạo bean
+## 3. Prerequisites Before Creating the Bean
 
-Ứng dụng cần:
+The application needs:
 
-- Các dependency MyBatis, MyBatis-Spring và Spring tương thích với bộ phiên bản của dự án.
-- Một `DataSource` được Spring quản lý.
-- Một `SqlSessionFactory` được tạo từ datasource đó.
-- Một nguồn mapped statement hợp lệ: mapper XML hoặc annotation.
-- Transaction manager phù hợp nếu mapper tham gia giao dịch Spring.
+- MyBatis, MyBatis-Spring, and Spring dependencies compatible with the project's version set.
+- A Spring-managed `DataSource`.
+- A `SqlSessionFactory` built from that data source.
+- A valid source of mapped statements: mapper XML or annotations.
+- An appropriate transaction manager if the mapper participates in Spring transactions.
 
-Bài này dùng cấu hình Java trước, sau đó trình bày cách tương ứng bằng XML. Ví dụ giả định bean `DataSource` đã tồn tại; ứng dụng có thể cung cấp nó từ pool kết nối, cấu hình riêng hoặc hạ tầng tự cấu hình đang sử dụng.
+This article presents Java configuration first, followed by the equivalent XML setup. Examples assume the `DataSource` bean already exists; the application can supply it from a connection pool, custom configuration, or active auto-configuration infrastructure.
 
-## 4. Khai báo interface và SQL
+## 4. Declaring the Interface and SQL
 
-### 4.1. Mapper interface
+### 4.1. Mapper Interface
 
 ```java
 package example.persistence.mapper;
@@ -83,19 +83,19 @@ public interface CustomerMapper {
 }
 ```
 
-Interface không cần `@Component` hoặc `@Repository` để cấu hình `MapperFactoryBean` hoạt động. Bean sẽ được đăng ký bằng phương thức `@Bean` ở bước tiếp theo.
+The interface does not need `@Component` or `@Repository` for `MapperFactoryBean` configuration to work. The bean will be registered via a `@Bean` method in the next step.
 
-`@Mapper` cũng không phải điều kiện bắt buộc trong cách đăng ký này. Việc đánh dấu interface và việc đăng ký bean là hai vấn đề khác nhau; ở đây ứng dụng trực tiếp chỉ định interface cho factory bean.
+`@Mapper` is also not required with this registration style. Marking an interface and registering a bean are separate concerns; here the application directly passes the interface to the factory bean.
 
 ### 4.2. Mapper XML
 
-Đặt tài nguyên ở:
+Place the resource at:
 
 ```text
 src/main/resources/mybatis/mapper/CustomerMapper.xml
 ```
 
-Nội dung:
+Contents:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -118,9 +118,9 @@ Nội dung:
 </mapper>
 ```
 
-Namespace phải khớp tên đầy đủ của interface; ID statement phải khớp phương thức tương ứng. Tên tham số trong XML được cung cấp bởi `@Param`.
+The namespace must match the interface's fully qualified name; statement IDs must match the corresponding methods. Parameter names in XML are supplied by `@Param`.
 
-Bảng minh họa:
+Illustrative table:
 
 ```sql
 CREATE TABLE customer_account (
@@ -132,11 +132,11 @@ INSERT INTO customer_account(id, display_name)
 VALUES (10, 'Nguyen An');
 ```
 
-Schema cần được chuẩn bị bằng migration hoặc cơ chế kiểm thử của dự án. Tạo mapper bean không tự chạy các câu SQL tạo bảng này.
+The schema must be prepared by migrations or the project's test setup. Creating a mapper bean does not automatically execute these table-creation SQL statements.
 
-## 5. Cấu hình Java đầy đủ
+## 5. Complete Java Configuration
 
-Ví dụ dưới đây tạo factory, template, transaction manager và đăng ký đúng một mapper. Không dùng `@MapperScan` cho package này.
+The example below creates the factory, template, transaction manager, and registers exactly one mapper. `@MapperScan` is not used for this package.
 
 ```java
 package example.config;
@@ -172,7 +172,7 @@ public class PersistenceConfig {
                         .getResources("classpath*:mybatis/mapper/CustomerMapper.xml");
 
         if (mapperResources.length == 0) {
-            throw new IllegalStateException("Không tìm thấy CustomerMapper.xml");
+            throw new IllegalStateException("CustomerMapper.xml not found");
         }
 
         factoryBean.setMapperLocations(mapperResources);
@@ -202,13 +202,13 @@ public class PersistenceConfig {
 }
 ```
 
-### 5.1. Phương thức @Bean trả factory bean
+### 5.1. @Bean Method Returning the Factory Bean
 
-Phương thức `customerMapper` trả `MapperFactoryBean<CustomerMapper>`, để Spring quản lý vòng đời của thành phần này. Khi service yêu cầu `CustomerMapper`, Spring cung cấp sản phẩm của factory bean: proxy mapper.
+The `customerMapper` method returns `MapperFactoryBean<CustomerMapper>`, letting Spring manage this component's lifecycle. When a service requests `CustomerMapper`, Spring supplies the factory bean's product: the mapper proxy.
 
-Không cần gọi `getObject()` thủ công trong phương thức trên. Việc để Spring khởi tạo factory bean giúp các bước kiểm tra cấu hình và đăng ký mapper diễn ra theo vòng đời phù hợp.
+There is no need to call `getObject()` manually in the method above. Letting Spring initialize the factory bean ensures configuration checks and mapper registration happen at the right lifecycle stage.
 
-Tên bean mặc định là tên phương thức, tức `customerMapper`. Có thể đổi tên tường minh:
+The default bean name is the method name, `customerMapper`. You can specify a custom name explicitly:
 
 ```java
 @Bean("customerReadMapper")
@@ -221,17 +221,17 @@ public MapperFactoryBean<CustomerMapper> customerReadMapper(
 }
 ```
 
-Đây là ví dụ thay thế về tên bean, không cần thêm một bean thứ hai chỉ để áp dụng tên mới.
+This is an alternative example showing bean naming; do not add a second bean just to apply a new name.
 
-### 5.2. Tại sao liên kết qua SqlSessionTemplate?
+### 5.2. Why Bind Through SqlSessionTemplate?
 
-`SqlSessionTemplate` tích hợp thao tác MyBatis với quản lý giao dịch và tài nguyên của Spring. Mapper proxy dùng template để lấy session phù hợp với ngữ cảnh thực thi, thay vì giữ cố định một session tự mở cho toàn bộ vòng đời ứng dụng.
+`SqlSessionTemplate` integrates MyBatis operations with Spring's transaction and resource management. The mapper proxy uses the template to obtain a session suitable for the execution context, rather than holding a single manually opened session for the application's entire lifetime.
 
-Có thể tiêm mapper bean vào singleton service. Điều đó không có nghĩa một `DefaultSqlSession` được dùng chung tùy ý giữa mọi luồng. Template điều phối session theo hạ tầng Spring; code nghiệp vụ vẫn phải tự quản lý tính an toàn của dữ liệu mutable và trạng thái riêng của service.
+You can inject the mapper bean into a singleton service. That does not mean a `DefaultSqlSession` is arbitrarily shared across all threads. The template coordinates sessions through Spring infrastructure; business code still remains responsible for managing the safety of mutable data and the service's own state.
 
-### 5.3. Có thể dùng setter thay constructor
+### 5.3. Using a Setter Instead of the Constructor
 
-Hai cách sau có cùng mục đích chỉ định interface:
+Both approaches serve the same purpose of specifying the interface:
 
 ```java
 MapperFactoryBean<CustomerMapper> factoryBean =
@@ -244,11 +244,11 @@ MapperFactoryBean<CustomerMapper> factoryBean =
 factoryBean.setMapperInterface(CustomerMapper.class);
 ```
 
-Dùng constructor thường làm đầu vào bắt buộc dễ nhìn hơn. Khi dùng XML, thuộc tính `mapperInterface` tương ứng thường được khai báo bằng setter.
+Using the constructor generally makes the required input clearer. When using XML, the corresponding `mapperInterface` property is typically configured via setter injection.
 
-## 6. Liên kết trực tiếp với SqlSessionFactory
+## 6. Binding Directly to SqlSessionFactory
 
-Nếu không cần chọn một template đã cấu hình riêng, có thể cung cấp factory:
+If you do not need to select a separately configured template, you can supply the factory:
 
 ```java
 @Bean
@@ -261,22 +261,22 @@ public MapperFactoryBean<CustomerMapper> customerMapper(
 }
 ```
 
-Hạ tầng hỗ trợ của MyBatis-Spring sử dụng một `SqlSessionTemplate` tương ứng khi cấu hình theo cách này. Đây vẫn là mapper tích hợp Spring, không phải mapper lấy từ một session tự mở rồi giữ mãi.
+MyBatis-Spring's supporting infrastructure uses an appropriate `SqlSessionTemplate` when configured this way. This is still a Spring-integrated mapper, not one obtained from a manually opened session and held permanently.
 
-Hai lựa chọn nên được thể hiện rõ:
+Both options should be expressed clearly:
 
-| Đầu vào | Khi phù hợp |
+| Input | When Appropriate |
 |---|---|
-| `setSqlSessionTemplate(...)` | Muốn dùng đúng template đã được cấu hình hoặc chọn riêng |
-| `setSqlSessionFactory(...)` | Muốn liên kết mapper với factory, không cần template riêng ở điểm khai báo |
+| `setSqlSessionTemplate(...)` | You want to use a specific pre-configured or separately selected template |
+| `setSqlSessionFactory(...)` | You want to bind the mapper to a factory without needing a custom template at the declaration site |
 
-Chọn một cách làm nguồn liên kết rõ ràng cho mapper, tránh đặt cả hai chỉ để “chắc chắn”. Đặc biệt, nếu có template dùng executor type hoặc tùy chỉnh riêng, cung cấp chính template đó sẽ thể hiện ý định tốt hơn.
+Choose one as the clear binding source for the mapper; avoid setting both just "to be safe." In particular, if a template uses a custom executor type or custom settings, passing that template directly expresses intent more clearly.
 
-Đoạn này thay thế phương thức `customerMapper` trong cấu hình chính; không khai báo thêm một bean trùng tên.
+This snippet replaces the `customerMapper` method in the main configuration; do not declare another bean with the same name.
 
-## 7. Đăng ký tường minh bằng Spring XML
+## 7. Explicit Registration with Spring XML
 
-Với dự án sử dụng Spring XML, cấu hình tương ứng có thể viết như sau. Ví dụ giả định bean `dataSource` đã được khai báo trong context này hoặc context liên quan.
+For projects using Spring XML, the equivalent configuration can be written as follows. The example assumes a `dataSource` bean is already declared in this or an associated context.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -317,17 +317,17 @@ Với dự án sử dụng Spring XML, cấu hình tương ứng có thể viế
 </beans>
 ```
 
-Spring chuyển giá trị tên class ở `mapperInterface` sang kiểu `Class` phù hợp. Giá trị này là interface Java, không phải đường dẫn XML hoặc namespace tùy ý không tồn tại dưới dạng interface.
+Spring converts the class name value in `mapperInterface` to the corresponding `Class` type. This value is a Java interface, not an XML path or an arbitrary namespace that does not exist as an interface.
 
-Nếu chọn liên kết qua factory, thay thuộc tính `sqlSessionTemplate` bằng:
+If choosing to bind via the factory, replace the `sqlSessionTemplate` property with:
 
 ```xml
 <property name="sqlSessionFactory" ref="sqlSessionFactory"/>
 ```
 
-Không cần thay đổi interface mapper hoặc service khi chuyển cách khai báo bean giữa Java và XML. Hãy dùng một cấu hình sở hữu rõ ràng để tránh cùng mapper bị đăng ký từ cả hai nguồn.
+Neither the mapper interface nor the service needs changes when switching bean declarations between Java and XML. Maintain a single clear owner for configuration so the same mapper is not registered from both sources.
 
-## 8. Tiêm mapper vào service và quản lý giao dịch
+## 8. Injecting the Mapper into a Service and Managing Transactions
 
 ```java
 package example.application;
@@ -348,44 +348,44 @@ public class CustomerService {
     public String renameAndRead(long id, String displayName) {
         int affectedRows = customerMapper.rename(id, displayName);
         if (affectedRows != 1) {
-            throw new IllegalStateException("Không cập nhật đúng một khách hàng");
+            throw new IllegalStateException("Did not update exactly one customer");
         }
         return customerMapper.findDisplayNameById(id);
     }
 }
 ```
 
-Service cần được Spring đăng ký bằng component scan hoặc khai báo bean. Đăng ký mapper không tự quét hoặc tạo mọi service sử dụng nó.
+The service must be registered in Spring via component scan or bean declaration. Registering a mapper does not automatically scan or create every service that uses it.
 
-Khi phương thức được gọi qua proxy giao dịch và cấu hình datasource/transaction manager đúng, các thao tác mapper tham gia giao dịch Spring tương ứng. Với quy tắc mặc định, `IllegalStateException` là runtime exception nên làm rollback.
+When the method is called through the transaction proxy and the data source/transaction manager configuration is correct, mapper operations join the corresponding Spring transaction. Under default rules, `IllegalStateException` is a runtime exception and triggers rollback.
 
-Không tự gọi `commit`, `rollback` hoặc `close` trên session do tích hợp Spring quản lý. Ngoài ra, lời gọi nội bộ trong cùng service thường không đi qua proxy để tạo thêm hành vi `@Transactional` theo kiểu proxy mặc định.
+Do not manually call `commit`, `rollback`, or `close` on sessions managed by Spring integration. Moreover, internal calls within the same service generally do not pass through the proxy to apply additional `@Transactional` behavior under the default proxy model.
 
-`MapperFactoryBean` cũng không có nghĩa mỗi phương thức mapper tự tạo một giao dịch bao trùm toàn bộ nghiệp vụ. Ranh giới giao dịch nhiều thao tác thường được đặt ở service.
+`MapperFactoryBean` also does not mean each mapper method automatically creates a transaction spanning the entire business operation. Multi-operation transaction boundaries are typically placed at the service level.
 
-## 9. Interface được đăng ký vào cấu hình MyBatis thế nào?
+## 9. How Is the Interface Registered in MyBatis Configuration?
 
-Ngoài việc trở thành bean Spring, interface còn phải được MyBatis biết đến. Theo hành vi mặc định, `MapperFactoryBean` có thể thêm mapper interface vào cấu hình nếu nó chưa được đăng ký. Thuộc tính liên quan là `addToConfig`, mặc định `true`.
+Besides becoming a Spring bean, the interface must also be known to MyBatis. By default, `MapperFactoryBean` can add the mapper interface to the configuration if it is not yet registered. The relevant property is `addToConfig`, which defaults to `true`.
 
 ```java
 factoryBean.setAddToConfig(true);
 ```
 
-Thông thường không cần đặt lại giá trị mặc định này.
+Normally there is no need to change this default value.
 
-Nếu cấu hình:
+If configured as:
 
 ```java
 factoryBean.setAddToConfig(false);
 ```
 
-ứng dụng phải bảo đảm interface đã được đăng ký vào cấu hình MyBatis bằng con đường phù hợp. Nếu chưa, việc tạo hoặc sử dụng mapper có thể lỗi vì MyBatis không biết interface đó.
+the application must ensure the interface has already been registered in MyBatis configuration via an appropriate path. Otherwise, creating or using the mapper may fail because MyBatis does not recognize that interface.
 
-Không dùng `addToConfig=false` như một cách “tắt kiểm tra cho chạy nhanh hơn”. Đây là lựa chọn về trách nhiệm đăng ký mapper, không phải nút sửa lỗi thiếu SQL.
+Do not use `addToConfig=false` as a way to "disable checks to run faster." It is a choice about registration responsibility, not a toggle to fix missing SQL.
 
-### 9.1. Đăng ký interface không tạo SQL từ tên phương thức
+### 9.1. Registering an Interface Does Not Generate SQL from Method Names
 
-Một interface được MyBatis biết đến nhưng không có statement cho phương thức vẫn có thể gây lỗi khi phương thức đó được gọi. Cần kiểm tra cả hai:
+An interface known to MyBatis without a statement for a method will still fail when that method is called. Both conditions must be verified:
 
 ```java
 configuration.hasMapper(CustomerMapper.class);
@@ -396,17 +396,17 @@ configuration.hasStatement(
         "example.persistence.mapper.CustomerMapper.findDisplayNameById");
 ```
 
-Điều kiện đầu không thay thế điều kiện sau.
+The first condition does not substitute for the second.
 
-### 9.2. XML theo vị trí quy ước
+### 9.2. XML at the Conventional Location
 
-Trong quá trình đăng ký mapper, MyBatis có thể tìm XML theo vị trí quy ước trùng đường dẫn package của interface. Ví dụ interface `example.persistence.mapper.CustomerMapper` có tài nguyên tương ứng `example/persistence/mapper/CustomerMapper.xml` trên classpath.
+During mapper registration, MyBatis can look for XML at the conventional location matching the interface's package path. For example, interface `example.persistence.mapper.CustomerMapper` has a corresponding resource `example/persistence/mapper/CustomerMapper.xml` on the classpath.
 
-Tuy nhiên, XML ở thư mục tùy chọn như `mybatis/mapper/CustomerMapper.xml` cần được nạp bằng cấu hình thích hợp, như `setMapperLocations` trong ví dụ. Không mặc định `MapperFactoryBean` sẽ quét mọi file XML trong tài nguyên của dự án.
+However, XML placed in a custom folder such as `mybatis/mapper/CustomerMapper.xml` must be loaded through appropriate configuration, such as `setMapperLocations` in the example. Do not assume `MapperFactoryBean` scans all XML files in project resources automatically.
 
-## 10. Nhiều factory và chọn đúng mapper
+## 10. Multiple Factories and Selecting the Right Mapper
 
-Giả sử ứng dụng có một datasource nghiệp vụ và một datasource báo cáo. Việc đăng ký tường minh cho thấy mapper nào sử dụng template nào:
+Suppose an application has an operational data source and a reporting data source. Explicit registration makes it obvious which template each mapper uses:
 
 ```java
 @Bean("businessCustomerMapper")
@@ -430,9 +430,9 @@ public MapperFactoryBean<CustomerMapper> reportCustomerMapper(
 }
 ```
 
-`@Qualifier` nằm trong `org.springframework.beans.factory.annotation`. Mỗi template và factory thực tế phải được cấu hình trước, với mapped statement phù hợp trong chính cấu hình MyBatis của nó.
+`@Qualifier` resides in `org.springframework.beans.factory.annotation`. Each actual template and factory must be pre-configured, with appropriate mapped statements in its own MyBatis configuration.
 
-Khi tiêm theo cùng một interface, cần chọn bean:
+When injecting by the same interface type, select the bean explicitly:
 
 ```java
 public CustomerService(
@@ -441,13 +441,13 @@ public CustomerService(
 }
 ```
 
-Đây là ví dụ về lựa chọn bean; trong dự án thực tế, các mapper đọc/ghi thường có thể được tách interface để thể hiện quyền thao tác rõ hơn. Chỉ đổi tên bean không tự ngăn một mapper có phương thức ghi truy cập datasource báo cáo.
+This is an example of bean selection; in real projects, read and write mappers are often split into separate interfaces to express operational permissions more clearly. Simply renaming a bean does not prevent a mapper containing write methods from accessing the reporting data source.
 
-Ranh giới giao dịch cũng phải chọn transaction manager tương ứng. Một mapper được gắn đúng template không tự làm một transaction manager của datasource khác quản lý nó.
+Transaction boundaries must also select the matching transaction manager. A mapper bound to the right template does not cause a transaction manager from another data source to manage it.
 
-## 11. FactoryBean và sản phẩm trong ApplicationContext
+## 11. FactoryBean and Its Product in ApplicationContext
 
-Có thể kiểm tra cơ chế `FactoryBean` bằng cách lấy bean:
+You can verify the `FactoryBean` mechanism by fetching the beans:
 
 ```java
 CustomerMapper mapper =
@@ -457,78 +457,78 @@ MapperFactoryBean<?> factoryBean =
         context.getBean("&customerMapper", MapperFactoryBean.class);
 ```
 
-- `customerMapper` trả sản phẩm mapper proxy.
-- `&customerMapper` trả chính đối tượng factory bean.
+- `customerMapper` returns the mapper proxy product.
+- `&customerMapper` returns the factory bean object itself.
 
-Trong service, tiêm `CustomerMapper` là đủ. Không tiêm `MapperFactoryBean` rồi gọi `getObject()` cho từng lần truy vấn.
+In services, injecting `CustomerMapper` is sufficient. Do not inject `MapperFactoryBean` and call `getObject()` on every query.
 
-Factory bean công bố sản phẩm singleton theo hợp đồng của nó trong Spring. Điều đó giúp tái sử dụng mapper proxy, còn session thực tế được template điều phối. Không suy ra rằng tất cả kết quả trả về từ mapper đều bất biến hoặc an toàn để nhiều luồng cùng sửa.
+The factory bean exposes its product as a singleton per its Spring contract. That enables reusing the mapper proxy while actual sessions are coordinated by the template. Do not infer that all results returned from a mapper are immutable or safe for concurrent mutation across threads.
 
-## 12. Kiểm tra cấu hình
+## 12. Verifying Configuration
 
-Một kiểm tra ban đầu có thể xác nhận:
+An initial check can verify:
 
 ```java
 CustomerMapper mapper = context.getBean(CustomerMapper.class);
 SqlSessionFactory factory = context.getBean(SqlSessionFactory.class);
 
 if (!factory.getConfiguration().hasMapper(CustomerMapper.class)) {
-    throw new IllegalStateException("Mapper chưa có trong cấu hình MyBatis");
+    throw new IllegalStateException("Mapper not present in MyBatis configuration");
 }
 
 if (!factory.getConfiguration().hasStatement(
         "example.persistence.mapper.CustomerMapper.findDisplayNameById")) {
-    throw new IllegalStateException("Chưa nạp statement đọc khách hàng");
+    throw new IllegalStateException("Customer read statement not loaded");
 }
 ```
 
-Việc lấy được bean và có statement chỉ xác nhận một phần cấu hình. Kiểm thử tích hợp nên dùng schema và dữ liệu đại diện để xác nhận:
+Obtaining the bean and finding the statement only confirms part of the configuration. Integration tests should use a representative schema and data to verify:
 
-1. Gọi `findDisplayNameById(10)` trả tên đã chuẩn bị.
-2. Gọi service qua Spring để cập nhật và đọc lại trong giao dịch.
-3. Tạo ngoại lệ sau một lệnh ghi để kiểm tra rollback.
-4. Dùng một lần đọc độc lập sau khi giao dịch kết thúc để kiểm tra trạng thái thật.
+1. Calling `findDisplayNameById(10)` returns the prepared name.
+2. Calling the service through Spring updates and reads back inside a transaction.
+3. Raising an exception after a write verifies rollback.
+4. Using an independent read after the transaction ends checks the true persisted state.
 
-Với nhiều factory, kiểm tra trên đúng factory mà mapper được liên kết, đồng thời kiểm tra datasource thực sự được truy cập. Một test chỉ nhìn thấy statement trong factory mặc định có thể bỏ sót việc mapper nghiệp vụ đang dùng factory khác.
+With multiple factories, verify on the exact factory to which the mapper is bound, and check which data source is actually accessed. A test that only checks the statement in the default factory might miss that the business mapper is actually using a different factory.
 
-Không dùng mock mapper để kết luận `MapperFactoryBean` và mapper XML đã hoạt động. Mock hữu ích cho kiểm thử service, nhưng bỏ qua chính phần tích hợp cần xác nhận ở đây.
+Do not use mock mappers to conclude that `MapperFactoryBean` and mapper XML work. Mocks are useful for testing services, but they skip the exact integration layer that needs verification here.
 
-## 13. Các lỗi thường gặp
+## 13. Common Errors
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Không tìm thấy bean mapper | Lớp cấu hình chưa được nạp hoặc bean tường minh chưa được khai báo |
-| Có nhiều bean cùng interface | Dùng qualifier, tên bean hoặc điều chỉnh cấu hình trùng |
-| Bean trùng tên với kết quả quét | Không quét trùng interface đã đăng ký tường minh |
-| Không có `SqlSessionFactory` hoặc `SqlSessionTemplate` | Factory bean mapper chưa được liên kết với hạ tầng session |
-| Interface chưa được MyBatis biết đến | Kiểm tra `addToConfig` và đăng ký interface |
-| `Invalid bound statement (not found)` | XML chưa nạp, namespace/ID sai hoặc mapper dùng nhầm factory |
-| Chạy được trên IDE nhưng lỗi khi đóng gói | XML chưa vào artifact hoặc vị trí classpath không đúng |
-| Giao dịch không bao phủ mapper | Template, factory và transaction manager không cùng datasource tương ứng |
-| Lấy bean trả về kiểu ngoài dự kiến | Phân biệt tên bean thường với tên có tiền tố `&` |
+| Mapper bean not found | Configuration class not loaded or explicit bean not declared |
+| Multiple beans for the same interface | Use qualifiers, bean names, or resolve duplicate configuration |
+| Bean name collision with scan results | Do not scan an interface that is already registered explicitly |
+| Missing `SqlSessionFactory` or `SqlSessionTemplate` | Mapper factory bean is not linked to session infrastructure |
+| Interface not known to MyBatis | Check `addToConfig` and interface registration |
+| `Invalid bound statement (not found)` | XML not loaded, wrong namespace/ID, or mapper uses wrong factory |
+| Works in IDE but fails when packaged | XML missing from artifact or incorrect classpath location |
+| Transaction does not cover the mapper | Template, factory, and transaction manager do not use the same data source |
+| Bean lookup returns unexpected type | Distinguish regular bean name from `&`-prefixed name |
 
-Khi lỗi tạo bean được bọc nhiều lớp, hãy đọc nguyên nhân sâu nhất. Một statement XML sai có thể được báo bên ngoài như lỗi khởi tạo mapper hoặc factory; sửa tên bean không giải quyết lỗi SQL mapping bên trong.
+When bean-creation errors are wrapped through multiple layers, read the deepest root cause. A broken XML statement may be reported externally as a mapper or factory initialization failure; renaming the bean will not fix the underlying SQL mapping error.
 
-## 14. So sánh với quét mapper
+## 14. Comparison with Mapper Scanning
 
-| Tiêu chí | MapperFactoryBean tường minh | Mapper scan |
+| Criterion | Explicit MapperFactoryBean | Mapper Scan |
 |---|---|---|
-| Danh sách mapper | Khai báo từng interface | Tìm theo package và điều kiện quét |
-| Liên kết template/factory | Thể hiện tại mỗi bean hoặc cấu hình dùng chung | Theo cấu hình scanner tương ứng |
-| Số lượng cấu hình | Tăng theo số mapper | Gọn khi nhiều mapper cùng quy tắc |
-| Kiểm soát phạm vi | Rõ từng bean | Phụ thuộc package và điều kiện quét |
-| Cách gọi từ service | Tiêm interface mapper | Tiêm interface mapper |
+| Mapper list | Declared per interface | Discovered by package and scan criteria |
+| Template/factory binding | Shown on each bean or shared config | Configured per scanner |
+| Configuration volume | Grows with number of mappers | Concise when many mappers follow one rule |
+| Scope control | Explicit per bean | Depends on packages and scan filters |
+| Usage from services | Inject mapper interface | Inject mapper interface |
 
-Không có yêu cầu phải chọn một cách duy nhất cho toàn ứng dụng, nhưng phạm vi mỗi cách phải rõ để không trùng đăng ký. Với Spring Boot, cũng cần xem hạ tầng tự cấu hình và quét đang được kích hoạt để không dựa vào giả định rằng bean thủ công hoàn toàn tách biệt khỏi các bean tự tạo.
+There is no requirement to pick a single approach for the entire application, but the scope of each must be clear so registrations do not overlap. With Spring Boot, also review active auto-configuration and scanning rather than assuming manual beans are completely isolated from auto-created ones.
 
-## 15. Nguyên tắc áp dụng
+## 15. Principles to Apply
 
-- Chỉ định interface Java đúng cho `MapperFactoryBean`.
-- Chọn rõ `SqlSessionTemplate` hoặc `SqlSessionFactory` mà mapper sử dụng.
-- Nạp SQL bằng XML hoặc annotation; không nhầm đăng ký interface với khai báo statement.
-- Để Spring quản lý vòng đời factory bean và proxy được tạo.
-- Tiêm mapper interface vào service, đặt giao dịch ở ranh giới nghiệp vụ phù hợp.
-- Tránh quét trùng mapper và dùng qualifier khi có nhiều bean cùng kiểu.
-- Kiểm tra cả cấu hình và truy vấn thật, đặc biệt với nhiều datasource.
+- Specify the exact Java interface for `MapperFactoryBean`.
+- Explicitly choose the `SqlSessionTemplate` or `SqlSessionFactory` used by the mapper.
+- Load SQL via XML or annotations; do not confuse registering an interface with declaring statements.
+- Let Spring manage the lifecycle of the factory bean and the generated proxy.
+- Inject the mapper interface into services, placing transactions at appropriate business boundaries.
+- Avoid duplicate mapper scanning and use qualifiers when multiple beans of the same type exist.
+- Verify both configuration and real queries, especially with multiple data sources.
 
-Đăng ký tường minh giúp quan hệ giữa mapper và hạ tầng session được nhìn thấy ngay trong cấu hình. Khi quan hệ đó đúng, service sử dụng một interface Java rõ ràng, còn MyBatis-Spring chịu trách nhiệm kết nối lời gọi với SQL, session và giao dịch do Spring quản lý.
+Explicit registration makes the relationship between a mapper and session infrastructure immediately visible in configuration. When that relationship is right, services work against a clean Java interface, while MyBatis-Spring connects calls to SQL, sessions, and Spring-managed transactions.

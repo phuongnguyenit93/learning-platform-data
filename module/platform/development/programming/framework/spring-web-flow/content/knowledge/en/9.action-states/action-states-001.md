@@ -1,54 +1,54 @@
-# Vai trò của action-state trong xử lý không cần màn hình
+# The Role of action-state in Screenless Processing
 
-Trong **Spring Web Flow**, một hành trình web thường đi qua nhiều bước: người dùng nhập dữ liệu, xác nhận, hệ thống xử lý nghiệp vụ, rồi hiển thị kết quả. Không phải bước nào cũng cần trang HTML hay biểu mẫu. **`action-state`** biểu diễn một bước mà luồng cần **thực thi logic ở phía máy chủ và chuyển tiếp dựa trên kết quả**, thay vì dừng lại chờ người dùng thao tác trên màn hình.
+In **Spring Web Flow**, a web journey typically moves through multiple steps: the user enters data, confirms, the system processes business logic, and then displays the result. Not every step requires an HTML page or a form. An **`action-state`** represents a step where the flow needs to **execute server-side logic and transition based on the outcome**, instead of pausing to wait for user interaction on a screen.
 
-Đây là một phần quan trọng của cách Spring Web Flow mô hình hóa hành trình nhiều bước bằng **state, event, transition và subflow**: giao diện có trách nhiệm tương tác, còn các bước xử lý tự động được đặt tại những trạng thái riêng, có đường đi rõ ràng và có thể kiểm thử.
+This is a key part of how Spring Web Flow models multi-step journeys using **states, events, transitions, and subflows**: the UI is responsible for interaction, while automated processing steps are placed in dedicated states with clear, testable paths.
 
-## 1. Action-state giải quyết vấn đề gì?
+## 1. What problem does action-state solve?
 
-Giả sử luồng đặt hàng gồm các bước:
+Suppose an order placement flow consists of the following steps:
 
-1. Người dùng kiểm tra giỏ hàng và nhấn **Xác nhận**.
-2. Hệ thống kiểm tra và giữ hàng trong kho.
-3. Nếu giữ hàng thành công, hệ thống hiển thị thông tin xác nhận; nếu hết hàng, quay lại màn hình giỏ hàng.
-4. Nếu dịch vụ kho tạm thời không khả dụng, hiển thị màn hình lỗi để người dùng có thể thử lại.
+1. The user reviews the shopping cart and clicks **Confirm**.
+2. The system checks and reserves items in inventory.
+3. If inventory reservation succeeds, the system displays the confirmation details; if out of stock, it returns to the cart screen.
+4. If the inventory service is temporarily unavailable, it displays an error screen so the user can retry.
 
-Bước 2 là một thao tác nghiệp vụ, **không phải một màn hình**. Nếu điều hướng được đặt rải rác trong controller, mỗi nhánh thành công, thất bại, thử lại sẽ phải tự quyết định trang tiếp theo. Trong Spring Web Flow, ta đặt thao tác giữ hàng vào `action-state`; kết quả của thao tác được biểu diễn bằng **event**, còn các hướng đi được mô tả bằng **transition** trong định nghĩa flow.
+Step 2 is a business operation, **not a screen**. If navigation logic is scattered across controllers, each branch for success, failure, and retry must independently decide the next page. In Spring Web Flow, you place the inventory reservation operation in an `action-state`; the outcome of the operation is represented as an **event**, and the navigation paths are described using **transitions** in the flow definition.
 
 ```mermaid
 flowchart LR
-    A["view-state: reviewOrder<br/>Người dùng xác nhận"] -->|"confirm"| B["action-state: reserveInventory<br/>Gọi dịch vụ kho"]
-    B -->|"reserved"| C["view-state: showReceipt<br/>Hiển thị kết quả"]
+    A["view-state: reviewOrder<br/>User confirms"] -->|"confirm"| B["action-state: reserveInventory<br/>Call inventory service"]
+    B -->|"reserved"| C["view-state: showReceipt<br/>Display result"]
     B -->|"unavailable"| A
-    B -->|"failed"| D["view-state: technicalError<br/>Thông báo và thử lại"]
+    B -->|"failed"| D["view-state: technicalError<br/>Notify and retry"]
     D -->|"retry"| B
 ```
 
-Điểm cần ghi nhớ: **action-state không sinh màn hình và cũng không tự tạo một tác vụ chạy nền**. Nó được thực thi khi flow đi vào trạng thái đó, thường ngay trong chu kỳ xử lý yêu cầu HTTP đang tiếp diễn. Flow tiếp tục đi qua các transition cho đến khi gặp một trạng thái cần hiển thị/chờ tương tác hoặc kết thúc.
+Key point to remember: **an action-state does not render a screen and does not automatically create a background job**. It executes when the flow enters that state, usually within the current HTTP request processing cycle. The flow continues following transitions until it reaches a state that needs to display a view/wait for interaction or terminates.
 
-## 2. Phân biệt action-state với các loại state khác
+## 2. Distinguishing action-state from other state types
 
-| Thành phần | Công việc chính | Có chờ thao tác trên màn hình? | Ví dụ |
+| Component | Primary responsibility | Waits for screen interaction? | Example |
 | --- | --- | --- | --- |
-| `view-state` | Hiển thị view; tiếp nhận event, binding và validation của tương tác người dùng | Có | Nhập địa chỉ, xác nhận đơn |
-| `action-state` | Gọi logic nghiệp vụ rồi phát sinh event cho transition tiếp theo | Không | Giữ hàng, tính phí, ghi nhận đơn |
-| `decision-state` | Đánh giá một điều kiện để chọn nhánh | Không | Phân nhánh theo hạn mức hoặc quyền |
-| `subflow-state` | Gọi một flow con và nhận outcome khi flow con kết thúc | Tùy các state bên trong flow con | Chạy quy trình xác thực bổ sung |
-| `end-state` | Kết thúc flow hoặc trả outcome cho flow cha | Không tiếp tục trong flow hiện tại | Hoàn tất, hủy |
+| `view-state` | Renders a view; accepts user interaction events, binding, and validation | Yes | Enter address, confirm order |
+| `action-state` | Invokes business logic and produces an event for the next transition | No | Reserve inventory, calculate fees, record order |
+| `decision-state` | Evaluates a condition to choose a branch | No | Branch by limit or permission |
+| `subflow-state` | Calls a subflow and receives an outcome when the subflow ends | Depends on states inside the subflow | Run an additional verification workflow |
+| `end-state` | Ends the flow or returns an outcome to the parent flow | Does not continue in the current flow | Completed, cancelled |
 
-**Khi nào chọn `action-state`?** Khi có một thao tác cần thực thi: gọi service, kiểm tra quy tắc nghiệp vụ phức tạp, lưu dữ liệu, gọi API hoặc ghi nhận kết quả. Nếu chỉ cần kiểm tra một biểu thức điều kiện để chọn nhánh mà không có công việc nghiệp vụ tương ứng, `decision-state` thường diễn đạt ý đồ rõ hơn.
+**When should you choose `action-state`?** When there is an operation to execute: calling a service, checking complex business rules, saving data, calling an API, or recording a result. If you only need to evaluate a conditional expression to pick a branch without performing a corresponding business task, `decision-state` usually expresses the intent more clearly.
 
-## 3. Vòng đời của một action-state
+## 3. Lifecycle of an action-state
 
-Một lần đi qua `action-state` thường diễn ra như sau:
+Passing through an `action-state` typically proceeds as follows:
 
-1. Transition từ state trước dẫn flow vào `action-state`.
-2. Spring Web Flow thực thi action đã khai báo, ví dụ một lời gọi tới Spring bean.
-3. Action trả về kết quả được Spring Web Flow diễn giải thành một **event**; với action tự trả `Event`, tên event là `Event.getId()`.
-4. Flow tìm `transition` tương ứng với event đó và đi đến state đích.
-5. Nếu state đích cũng là trạng thái tự động, quá trình có thể tiếp tục trong cùng lượt xử lý; nếu là `view-state`, flow hiển thị view và chờ tương tác.
+1. A transition from the previous state moves the flow into the `action-state`.
+2. Spring Web Flow executes the declared action, such as a call to a Spring bean.
+3. The action returns a result that Spring Web Flow interprets as an **event**; for an action that directly returns an `Event`, the event name is `Event.getId()`.
+4. The flow looks up the `transition` matching that event and moves to the target state.
+5. If the target state is also an automated state, execution can continue within the same processing turn; if it is a `view-state`, the flow renders the view and waits for interaction.
 
-Ví dụ khung:
+Skeleton example:
 
 ```xml
 <action-state id="reserveInventory">
@@ -59,20 +59,20 @@ Ví dụ khung:
 </action-state>
 ```
 
-Ở đây:
+Here:
 
-- `id="reserveInventory"` xác định trạng thái xử lý.
-- `evaluate` gọi phương thức `reserve(...)` trên Spring bean `inventoryAction`.
-- `flowScope.order` cung cấp dữ liệu đơn hàng đang được flow quản lý.
-- Các `transition on="..."` mô tả các kết quả nghiệp vụ có thể xảy ra và state đích tương ứng.
+- `id="reserveInventory"` identifies the processing state.
+- `evaluate` invokes the `reserve(...)` method on the `inventoryAction` Spring bean.
+- `flowScope.order` provides the order data managed by the flow.
+- The `transition on="..."` elements describe the possible business outcomes and their corresponding target states.
 
-**Không nên bỏ ngỏ các kết quả thực tế có thể phát sinh.** Một event không có transition phù hợp có thể khiến flow không chuyển tiếp được; ngoại lệ Java cũng không tự động trở thành event `failed` hay `error`. Phần xử lý ngoại lệ phải được thiết kế rõ ràng.
+**Do not leave realistic outcomes unhandled.** An event without a matching transition can prevent the flow from proceeding; Java exceptions also do not automatically become a `failed` or `error` event. Exception handling must be designed explicitly.
 
-## 4. Ví dụ hoàn chỉnh: giữ hàng sau bước xác nhận
+## 4. Complete example: reserving inventory after confirmation
 
-### 4.1. Định nghĩa flow bằng XML
+### 4.1. Defining the flow in XML
 
-Giả sử ứng dụng có model `com.example.checkout.Order`, Spring bean `inventoryAction` và các view tương ứng. Đây là một flow rút gọn, tập trung vào nhiệm vụ của `action-state`:
+Suppose the application has the `com.example.checkout.Order` model, the `inventoryAction` Spring bean, and the corresponding views. Below is a streamlined flow focused on the role of `action-state`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -82,16 +82,16 @@ Giả sử ứng dụng có model `com.example.checkout.Order`, Spring bean `inv
           http://www.springframework.org/schema/webflow
           http://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Tạo order trong phạm vi flow -->
+    <!-- Create order in flow scope -->
     <var name="order" class="com.example.checkout.Order" />
 
-    <!-- Trạng thái có giao diện để người dùng xem và xác nhận đơn -->
+    <!-- View state for the user to review and confirm the order -->
     <view-state id="reviewOrder" view="checkout/review" model="order">
         <transition on="confirm" to="reserveInventory" />
         <transition on="cancel" to="cancelled" />
     </view-state>
 
-    <!-- Không hiển thị view: gọi nghiệp vụ và chuyển theo event -->
+    <!-- No view rendered: invoke business logic and transition by event -->
     <action-state id="reserveInventory">
         <evaluate expression="inventoryAction.reserve(flowScope.order)" />
         <transition on="reserved" to="showReceipt" />
@@ -113,13 +113,13 @@ Giả sử ứng dụng có model `com.example.checkout.Order`, Spring bean `inv
 </flow>
 ```
 
-Trong ví dụ này, `reviewOrder` là nơi người dùng thao tác và nơi hệ thống nhận event `confirm`. Khi event hợp lệ dẫn tới `reserveInventory`, Spring Web Flow tự thực hiện thao tác giữ hàng; không có yêu cầu người dùng gửi thêm một lần nhấp chuột để bắt đầu action.
+In this example, `reviewOrder` is where the user interacts and where the system receives the `confirm` event. When a valid event transitions to `reserveInventory`, Spring Web Flow executes the inventory reservation operation automatically; no extra user click is required to start the action.
 
-Lưu ý: `<var>` khởi tạo một biến trong flow; lớp `Order` và các view phải tồn tại trong ứng dụng thật. Việc binding/validation dữ liệu biểu mẫu phải được cấu hình phù hợp với model và yêu cầu nghiệp vụ của ứng dụng trước khi cho phép event `confirm` đi vào bước ghi dữ liệu.
+Note: `<var>` initializes a variable in the flow; the `Order` class and views must exist in the actual application. Form data binding/validation must be configured appropriately for the application's model and business requirements before allowing the `confirm` event to proceed to the data-writing step.
 
-### 4.2. Action trả về event nghiệp vụ
+### 4.2. Action returning business events
 
-Một cách rõ ràng để điều khiển các nhánh là để phương thức được `evaluate` gọi trả về `org.springframework.webflow.execution.Event`. Ví dụ minh họa:
+A clear way to control branching is to have the method invoked by `evaluate` return `org.springframework.webflow.execution.Event`. Illustrative example:
 
 ```java
 package com.example.checkout;
@@ -138,8 +138,8 @@ public class InventoryAction {
 
     public Event reserve(Order order) {
         try {
-            // requestKey đại diện cho một lần đặt hàng,
-            // giúp service nhận ra các lần gửi lại cùng yêu cầu.
+            // requestKey represents a single order attempt,
+            // helping the service recognize retries of the same request.
             Reservation reservation = inventoryService.reserve(
                 order.getItems(), order.getRequestKey());
 
@@ -148,7 +148,7 @@ public class InventoryAction {
             return new Event(this, "reserved");
 
         } catch (OutOfStockException ex) {
-            order.setErrorMessage("Một số mặt hàng đã hết hàng.");
+            order.setErrorMessage("Some items are out of stock.");
             return new Event(this, "unavailable");
 
         } catch (InventoryTemporarilyUnavailableException ex) {
@@ -158,35 +158,35 @@ public class InventoryAction {
 }
 ```
 
-Các kiểu `Order`, `Reservation`, `InventoryService` và các ngoại lệ là thành phần nghiệp vụ minh họa, cần được triển khai theo ứng dụng. Phần quan trọng nằm ở **hợp đồng event** giữa action và flow:
+The `Order`, `Reservation`, `InventoryService` types and the exceptions are illustrative business components that must be implemented according to the application. The key part lies in the **event contract** between the action and the flow:
 
-| Kết quả từ service | Event do action trả về | Transition | Hành vi người dùng thấy |
+| Result from service | Event returned by action | Transition | User-visible behavior |
 | --- | --- | --- | --- |
-| Giữ hàng thành công | `reserved` | `showReceipt` | Trang xác nhận đơn |
-| Hết hàng | `unavailable` | `reviewOrder` | Quay lại đơn và hiển thị thông báo |
-| Dịch vụ kho tạm lỗi | `failed` | `technicalError` | Trang thông báo lỗi, có thể thử lại |
+| Reservation succeeded | `reserved` | `showReceipt` | Order confirmation page |
+| Out of stock | `unavailable` | `reviewOrder` | Return to order and display message |
+| Inventory service temporarily failed | `failed` | `technicalError` | Error notification page, retry possible |
 
-Như vậy, Java action quyết định **điều gì đã xảy ra**; XML flow quyết định **sau kết quả đó sẽ đi đâu**. Có thể đổi màn hình hoặc bổ sung nhánh xử lý trong flow mà không phải trộn đường dẫn view vào mã service.
+Thus, the Java action decides **what happened**; the XML flow decides **where to go next after that result**. You can change screens or add processing branches in the flow without mixing view paths into service code.
 
-### 4.3. Đường đi trong một yêu cầu
+### 4.3. Execution path within a request
 
-Khi người dùng gửi event `confirm` từ màn hình `reviewOrder`, flow tiếp tục như sau:
+When the user submits the `confirm` event from the `reviewOrder` screen, the flow proceeds as follows:
 
 ```text
 HTTP request: confirm
-  -> view-state reviewOrder tiếp nhận event và xử lý binding/validation
+  -> view-state reviewOrder receives the event and handles binding/validation
   -> transition: reviewOrder -> reserveInventory
   -> evaluate: inventoryAction.reserve(flowScope.order)
   -> Event("reserved") / Event("unavailable") / Event("failed")
-  -> transition khớp event
-  -> đi đến view-state tương ứng để render kết quả
+  -> transition matching the event
+  -> moves to the corresponding view-state to render the result
 ```
 
-Do `reserveInventory` không chờ người dùng, nó thường chỉ là một trạng thái trung gian trong lượt xử lý này. Hành trình có thể tiếp tục qua nhiều action-state liên tiếp; thiết kế nên tránh vòng lặp tự động không có điều kiện dừng.
+Because `reserveInventory` does not wait for the user, it is typically just an intermediate state in this processing turn. The journey can continue through multiple consecutive action-states; the design should avoid automatic loops without a stopping condition.
 
-## 5. Action, dữ liệu trả về và event khác nhau thế nào?
+## 5. How do actions, return data, and events differ?
 
-Không phải mọi action đều cần tự xây dựng `Event`. Với thao tác tính toán trả về dữ liệu, có thể lưu kết quả vào scope và sử dụng event thành công mặc định của bước đánh giá:
+Not every action needs to construct an `Event` itself. For a calculation operation that returns data, you can store the result in a scope and use the default success event of the evaluation step:
 
 ```xml
 <action-state id="calculateShipping">
@@ -196,12 +196,12 @@ Không phải mọi action đều cần tự xây dựng `Event`. Với thao tá
 </action-state>
 ```
 
-Trường hợp này có **hai kết quả cần phân biệt**:
+In this case, there are **two results to distinguish**:
 
-- **Dữ liệu nghiệp vụ**: đối tượng báo giá được đặt vào `flowScope.shippingQuote` nhờ thuộc tính `result`.
-- **Event điều hướng**: event `success` cho biết bước đánh giá đã thực thi thành công và được transition sử dụng.
+- **Business data**: the quote object placed into `flowScope.shippingQuote` via the `result` attribute.
+- **Navigation event**: the `success` event indicating the evaluation step executed successfully and used by the transition.
 
-Nếu mục tiêu chủ yếu là phân nhánh dựa trên thuộc tính của một đối tượng kết quả, một mẫu dễ đọc là `action-state` thực hiện phép tính, sau đó `decision-state` đánh giá điều kiện:
+If the primary goal is to branch based on a property of a result object, a readable pattern is an `action-state` performing the calculation, followed by a `decision-state` evaluating the condition:
 
 ```xml
 <action-state id="checkOrderLimit">
@@ -217,79 +217,79 @@ Nếu mục tiêu chủ yếu là phân nhánh dựa trên thuộc tính của m
 </decision-state>
 ```
 
-Trong thực tế, cần quyết định trước phương thức action trả về **`Event` để định tuyến trực tiếp** hay trả về **dữ liệu để lưu vào scope rồi đánh giá tiếp**. Không nên ngầm coi một giá trị `false`, một đối tượng rỗng hoặc một ngoại lệ bất kỳ là event `error`; contract điều hướng phải được xác định và kiểm thử theo kiểu action đang sử dụng.
+In practice, you should decide upfront whether the action method returns an **`Event` for direct routing** or returns **data to store in scope for subsequent evaluation**. Do not implicitly assume a `false` value, an empty object, or an arbitrary exception becomes an `error` event; the navigation contract must be defined and tested according to the type of action being used.
 
-## 6. Phối hợp với form binding và validation
+## 6. Coordinating with form binding and validation
 
-Trong flow nhiều bước, `view-state` chịu trách nhiệm thu thập thông tin người dùng; `action-state` thường xử lý những dữ liệu đã vượt qua kiểm tra đầu vào. Trình tự khuyến nghị là:
+In a multi-step flow, `view-state` is responsible for collecting user input; `action-state` typically processes data that has already passed input checks. The recommended sequence is:
 
-1. Tại `view-state`, bind dữ liệu form vào model và kiểm tra các ràng buộc nhập liệu.
-2. Chỉ cho event hợp lệ đi tới `action-state`.
-3. Tại `action-state`, kiểm tra tiếp các quy tắc nghiệp vụ phụ thuộc hệ thống bên ngoài (tồn kho, hạn mức, trạng thái thanh toán...).
-4. Trả event thành công hoặc sự cố có thể xử lý; với lỗi cần người dùng sửa dữ liệu, chuyển về một `view-state` có thông báo phù hợp.
+1. In `view-state`, bind form data to the model and validate input constraints.
+2. Allow only valid events to proceed to `action-state`.
+3. In `action-state`, validate further business rules that depend on external systems (inventory, credit limits, payment status, etc.).
+4. Return a success event or a handleable issue event; for errors requiring the user to fix data, transition back to a `view-state` with an appropriate message.
 
-**Validation form và kiểm tra nghiệp vụ không thay thế nhau.** Ví dụ số lượng đặt mua là số nguyên dương có thể kiểm tra khi bind form; còn lượng hàng thực tế có sẵn phải được dịch vụ kho kiểm tra khi giữ hàng. Khi quay lại `reviewOrder`, form vẫn phải có dữ liệu cần thiết để người dùng điều chỉnh.
+**Form validation and business checks do not replace each other.** For example, checking that order quantity is a positive integer can be done during form binding; whereas actual available stock must be verified by the inventory service when reserving. When returning to `reviewOrder`, the form must still retain the necessary data for the user to adjust.
 
-Không nên đặt toàn bộ validation hiển thị lỗi vào `action-state` nếu framework đã có cơ chế binding và validation trong `view-state`; điều đó khiến thông báo lỗi, chuyển trạng thái và logic kiểm tra trở nên khó theo dõi.
+Avoid placing all error-display validation inside `action-state` when the framework already provides binding and validation mechanisms in `view-state`; doing so makes error messages, state transitions, and validation logic harder to follow.
 
-## 7. Quản lý dữ liệu theo scope
+## 7. Managing data by scope
 
-Action-state thường đọc và ghi dữ liệu mà những state tiếp theo sẽ sử dụng. Chọn scope dựa trên thời gian dữ liệu cần tồn tại:
+An action-state often reads and writes data that subsequent states will use. Choose the scope based on how long the data needs to live:
 
-| Scope | Phạm vi sử dụng | Cách dùng trong hành trình |
+| Scope | Usage lifespan | How it is used in the journey |
 | --- | --- | --- |
-| `requestScope` | Chỉ trong lượt request đang xử lý | Dữ liệu tạm phục vụ một lượt tính toán |
-| `flashScope` | Dữ liệu ngắn hạn phục vụ lượt hiển thị kế tiếp của flow | Thông báo thành công hoặc lỗi cần đưa ra view |
-| `viewScope` | Dữ liệu gắn với một `view-state` đang hoạt động | Trạng thái riêng của màn hình nhập liệu |
-| `flowScope` | Suốt lần thực thi flow hiện tại | Đơn hàng, mã giữ hàng, lựa chọn đã hoàn tất |
-| `conversationScope` | Trong conversation, có thể chia sẻ với những subflow liên quan | Dữ liệu xuyên các flow con thuộc cùng hành trình |
+| `requestScope` | Only within the currently executing request | Temporary data for a single calculation turn |
+| `flashScope` | Short-lived data for the next view render of the flow | Success or error messages to display on the view |
+| `viewScope` | Data tied to an active `view-state` | Screen-specific state of an input view |
+| `flowScope` | Throughout the current flow execution | Order, reservation code, completed selections |
+| `conversationScope` | Within the conversation, shareable with related subflows | Data spanning subflows in the same journey |
 
-Ví dụ `flowScope.order` trong `evaluate` là tham chiếu tới đơn hàng hiện tại. Phương thức Java có thể cập nhật đối tượng đó, giúp state đích đọc được thông tin đã xử lý. Nếu cần lưu một đối tượng mới trả về từ service, có thể dùng `result="flowScope.someValue"` như ví dụ tính phí vận chuyển.
+For example, `flowScope.order` in `evaluate` references the current order. The Java method can update that object so the target state can read the processed information. If you need to store a new object returned from a service, you can use `result="flowScope.someValue"` as in the shipping calculation example.
 
-**Chọn scope nhỏ nhất đủ dùng.** Không lưu dữ liệu yêu cầu tồn tại lâu dài chỉ trong request scope; cũng không đưa các đối tượng lớn, thông tin nhạy cảm hoặc tài nguyên không thể tuần tự hóa vào conversation một cách tùy tiện. Cơ chế lưu và khôi phục flow execution phụ thuộc cấu hình repository của Spring Web Flow, nên model giữ trong scope phải phù hợp với chiến lược lưu trữ đó.
+**Choose the smallest sufficient scope.** Do not store data required across multiple steps solely in request scope; nor should you arbitrarily put large objects, sensitive information, or non-serializable resources into conversation scope. Saving and restoring flow execution depends on Spring Web Flow's repository configuration, so models kept in scope must be compatible with that storage strategy.
 
-## 8. Xử lý lỗi, thử lại và tính nhất quán
+## 8. Error handling, retries, and consistency
 
-Vì `action-state` thường thực hiện thao tác có tác dụng phụ, mọi nhánh lỗi cần được xem xét từ góc độ nghiệp vụ:
+Because `action-state` often performs operations with side effects, every error branch needs to be considered from a business perspective:
 
-**Lỗi dự kiến.** Ví dụ hết hàng, hạn mức không đủ hoặc mã giảm giá hết hạn. Action có thể chuyển chúng thành các event nghiệp vụ như `unavailable`, `rejected`, để flow quay về màn hình tương ứng.
+**Expected errors.** For example, out of stock, insufficient limit, or expired promo code. The action can translate these into business events like `unavailable` or `rejected`, allowing the flow to return to the corresponding screen.
 
-**Lỗi kỹ thuật có khả năng phục hồi.** Ví dụ dịch vụ kho tạm ngắt kết nối. Action có thể trả event `failed` cho một lỗi đã được phân loại, sau đó flow đưa tới màn hình cho phép thử lại hoặc hủy.
+**Recoverable technical errors.** For example, temporary disconnection from the inventory service. The action can return a `failed` event for a categorized error, and the flow then leads to a screen allowing retry or cancellation.
 
-**Ngoại lệ chưa xử lý.** Ngoại lệ phát sinh từ action không mặc nhiên biến thành event `error`. Chúng sẽ được cơ chế xử lý ngoại lệ của flow/ứng dụng tiếp nhận hoặc khiến việc thực thi thất bại. Nên có chính sách xử lý rõ ràng thay vì bắt toàn bộ `Exception` rồi luôn trả `success`.
+**Unhandled exceptions.** Exceptions thrown from an action do not automatically turn into an `error` event. They will be picked up by the flow/application exception-handling mechanism or cause execution to fail. Define an explicit handling policy instead of catching all `Exception` types and always returning `success`.
 
-**Thử lại sau lỗi.** Nếu người dùng có thể kích hoạt event `retry`, một thao tác đã thành công một phần có thể được gọi lần nữa. Cần thiết kế **idempotency** ở tầng service, chẳng hạn truyền một `requestKey` ổn định cho mỗi đơn và bảo đảm lần thử lại cùng khóa không tạo hai lần giữ hàng hay thanh toán.
+**Retry after failure.** If the user can trigger a `retry` event, an operation that partially succeeded may be invoked again. Design **idempotency** at the service layer—for instance, passing a stable `requestKey` per order and ensuring retries with the same key do not create duplicate reservations or payments.
 
-**Transaction.** Một `action-state` không tự tạo transaction nghiệp vụ. Với thao tác cần tính nguyên tử, đặt ranh giới transaction ở service, thường qua cơ chế `@Transactional` của Spring, và xác định rõ ranh giới khi gọi hệ thống bên ngoài. Không giữ transaction cơ sở dữ liệu mở trong lúc chờ người dùng ở `view-state`.
+**Transactions.** An `action-state` does not create a business transaction on its own. For operations requiring atomicity, place transaction boundaries on the service, typically via Spring's `@Transactional` mechanism, and clearly define boundaries when calling external systems. Never keep a database transaction open while waiting for the user in a `view-state`.
 
-**Tác vụ lâu.** Action-state thường chạy đồng bộ trong xử lý flow. Với công việc mất nhiều thời gian, có thể gửi công việc tới hàng đợi/job riêng, lưu mã theo dõi rồi điều hướng tới màn hình chờ hoặc trạng thái kiểm tra tiến độ. Không nên mặc định action-state tự cung cấp thực thi bất đồng bộ.
+**Long-running tasks.** An action-state typically runs synchronously during flow execution. For time-consuming work, dispatch the task to a separate queue/job, save a tracking ID, and navigate to a waiting screen or progress-checking state. Do not assume action-state provides asynchronous execution out of the box.
 
-## 9. Kết hợp với subflow và Spring MVC
+## 9. Combining with subflows and Spring MVC
 
-Action-state là một phần của flow, không phải một controller độc lập. Trong ứng dụng tích hợp Spring MVC, các thành phần như `FlowHandlerMapping`, `FlowHandlerAdapter` và `FlowExecutor` giúp đưa request tới flow phù hợp. Khi một event kích hoạt transition vào `action-state`, **Spring Web Flow** thực thi action và tiếp tục điều hướng theo cấu hình flow.
+An action-state is part of a flow, not a standalone controller. In a Spring MVC-integrated application, components such as `FlowHandlerMapping`, `FlowHandlerAdapter`, and `FlowExecutor` route requests to the appropriate flow. When an event triggers a transition into an `action-state`, **Spring Web Flow** executes the action and continues navigating according to the flow configuration.
 
-Một quy trình lớn có thể đưa phần phê duyệt hoặc xác thực bổ sung vào `subflow-state`. Flow con vẫn có thể chứa nhiều `view-state` và `action-state` của riêng nó, sau đó trả outcome về flow cha. Quy tắc chung vẫn giữ nguyên: **state mô tả bước của hành trình; event mô tả kết quả; transition mô tả hướng đi**.
+A large process can move additional approval or verification steps into a `subflow-state`. The subflow can still contain its own `view-state` and `action-state` elements and then return an outcome to the parent flow. The general rule remains the same: **states describe journey steps; events describe outcomes; transitions describe directions**.
 
-Ví dụ phân chia trách nhiệm:
+Example separation of responsibilities:
 
-| Lớp/thành phần | Trách nhiệm |
+| Class/component | Responsibility |
 | --- | --- |
-| Spring MVC và bộ điều hợp Web Flow | Chuyển HTTP request vào flow executor |
-| Flow XML | Định nghĩa state, event, transition, nhánh thất bại và hoàn tất |
-| `InventoryAction` | Phối hợp lời gọi nghiệp vụ, chuyển kết quả sang event |
-| `InventoryService` | Thực thi quy tắc giữ hàng, giao dịch, idempotency và truy cập hệ thống kho |
-| View / form | Nhập dữ liệu, hiển thị trạng thái và nhận tương tác |
+| Spring MVC and Web Flow adapters | Route HTTP requests into the flow executor |
+| Flow XML | Define states, events, transitions, failure and completion branches |
+| `InventoryAction` | Coordinate business calls and translate results into events |
+| `InventoryService` | Enforce reservation rules, transactions, idempotency, and inventory system access |
+| View / form | Collect input, display status, and capture user interaction |
 
-Tách trách nhiệm như vậy giúp đơn giản hóa controller và giữ logic điều hướng nhiều bước trong một bản mô tả flow có thể quan sát, thay đổi và kiểm thử.
+Separating responsibilities this way simplifies controllers and keeps multi-step navigation logic in a flow definition that is easy to inspect, modify, and test.
 
-## 10. Kiểm thử action-state và khả năng phục hồi flow
+## 10. Testing action-states and flow resilience
 
-Nên kiểm thử ở **hai mức**: action riêng lẻ và hành trình chuyển trạng thái.
+Testing should be done at **two levels**: the isolated action and the state-transition journey.
 
-**Kiểm thử action riêng lẻ** bằng một service giả lập, khẳng định event và dữ liệu model được cập nhật đúng. Ví dụ với trường hợp giữ hàng thành công:
+**Test the action in isolation** with a mocked service, asserting that the event and model data are updated properly. Example for a successful reservation case:
 
 ```java
-// Minh họa ý tưởng unit test với JUnit và service đã được mock.
+// Illustrates the unit test idea with JUnit and a mocked service.
 Order order = givenValidOrderWithStableRequestKey();
 given(inventoryService.reserve(order.getItems(), order.getRequestKey()))
     .willReturn(new Reservation("RES-001"));
@@ -300,37 +300,37 @@ assertEquals("reserved", event.getId());
 assertEquals("RES-001", order.getReservationCode());
 ```
 
-Đoạn trên là phác thảo kiểm thử: các helper tạo dữ liệu và mock service cần được cài đặt trong dự án kiểm thử thực tế.
+The snippet above is a test outline: data-builder helpers and service mocks need to be implemented in the actual test project.
 
-**Kiểm thử flow** phải bắt đầu tại `reviewOrder`, gửi event `confirm`, cho action trả về từng kết quả và xác nhận active state tiếp theo. Có thể sử dụng bộ hỗ trợ kiểm thử flow của Spring Web Flow và các mock external context phù hợp với phiên bản thư viện.
+**Flow tests** should start at `reviewOrder`, send the `confirm` event, have the action return each outcome, and assert the next active state. You can use Spring Web Flow's flow testing support and mock external contexts appropriate for your library version.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Form không hợp lệ | Tiếp tục ở `reviewOrder`, chưa gọi dịch vụ giữ hàng |
-| Action trả `reserved` | Chuyển tới `showReceipt`, mã giữ hàng tồn tại trong flow |
-| Action trả `unavailable` | Quay về `reviewOrder`, dữ liệu đơn và thông báo lỗi vẫn dùng được |
-| Action trả `failed` | Chuyển tới `technicalError` |
-| Người dùng chọn `retry` | Gọi lại action với khóa idempotency phù hợp, không tạo giao dịch trùng |
-| Action ném ngoại lệ không dự kiến | Cơ chế xử lý lỗi được kích hoạt đúng, không bị coi là thành công |
-| Flow có subflow hoặc resume sau request | Những dữ liệu cần lưu đã được đặt đúng scope và còn hợp lệ |
+| Invalid form | Remains at `reviewOrder`, reservation service not called |
+| Action returns `reserved` | Transitions to `showReceipt`, reservation code present in flow |
+| Action returns `unavailable` | Returns to `reviewOrder`, order data and error message still available |
+| Action returns `failed` | Transitions to `technicalError` |
+| User selects `retry` | Re-invokes action with proper idempotency key, no duplicate transaction created |
+| Action throws unexpected exception | Error-handling mechanism triggers properly, not treated as success |
+| Flow with subflow or resume after request | Data requiring persistence is placed in the right scope and remains valid |
 
-Ngoài kết quả state, nên kiểm tra **số lần gọi service**, dữ liệu ghi và hành vi khi nhận cùng một event nhiều lần. Đây thường là nơi phát hiện lỗi xử lý lặp trong hành trình giao dịch thực tế.
+Beyond state outcomes, check the **number of service invocations**, written data, and behavior when receiving the same event multiple times. This is often where duplicate-processing bugs surface in real transactional journeys.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Thực hiện thao tác ghi dữ liệu ngay trong `view-state` mà không xác định rõ thời điểm | Khó phân biệt xử lý form và xử lý nghiệp vụ; có thể gọi service trước khi dữ liệu hợp lệ | Chuyển bước nghiệp vụ tự động sang `action-state` khi hợp lý |
-| Đặt logic điều hướng UI trong service | Service phụ thuộc view và nhiều nhánh khó kiểm soát | Trả event; để XML flow ánh xạ event thành transition |
-| Không khai báo đường đi cho event thất bại | Luồng không có transition phù hợp | Liệt kê và kiểm thử các kết quả nghiệp vụ quan trọng |
-| Nghĩ ngoại lệ Java tự động tạo event `error` | Nhánh `on="error"` có thể không chạy | Chuyển lỗi dự kiến thành event hoặc cấu hình xử lý ngoại lệ rõ ràng |
-| Đặt thông tin cần qua nhiều bước trong `requestScope` | Mất dữ liệu khi sang request khác | Chọn `flowScope` hoặc scope phù hợp với vòng đời dữ liệu |
-| Cho action tự gọi lại liên tục sau thất bại | Vòng lặp tự động hoặc gọi API quá nhiều | Chuyển về màn hình quyết định, giới hạn retry và kiểm soát idempotency |
-| Tạo side effect không thể thử lại an toàn | Đặt hàng, giữ hàng hoặc thanh toán trùng | Dùng khóa nghiệp vụ, giao dịch và cơ chế chống gửi lặp tại service |
-| Chạy tác vụ dài đồng bộ trong action | Request chậm, có thể timeout | Tách job nền và dùng flow để theo dõi trạng thái |
+| Performing data-write operations directly in `view-state` without clear timing | Hard to distinguish form handling from business processing; may call service before data is valid | Move automated business steps to `action-state` when appropriate |
+| Putting UI navigation logic inside the service | Service becomes coupled to views with hard-to-manage branches | Return events; let the XML flow map events to transitions |
+| Failing to declare paths for failure events | Flow has no matching transition | Enumerate and test significant business outcomes |
+| Assuming Java exceptions automatically produce an `error` event | The `on="error"` branch may never execute | Translate expected errors into events or configure explicit exception handling |
+| Putting multi-step data in `requestScope` | Data is lost on the next request | Choose `flowScope` or a scope matching the data's lifecycle |
+| Letting an action continuously call itself after failure | Infinite automatic loop or excessive API calls | Transition to a decision screen, limit retries, and enforce idempotency |
+| Creating side effects that cannot be safely retried | Duplicate orders, reservations, or payments | Use business keys, transactions, and duplicate-submission protection in the service |
+| Running long tasks synchronously inside an action | Slow requests, potential timeouts | Offload to a background job and use the flow to track status |
 
-## 12. Nguyên tắc áp dụng
+## 12. Guiding principles
 
-Khi thiết kế một hành trình nhiều bước, hãy đặt câu hỏi: **bước hiện tại cần tương tác người dùng, chỉ chọn nhánh, hay thực hiện nghiệp vụ?** Với bước thực hiện nghiệp vụ không cần màn hình, `action-state` là lựa chọn tự nhiên. Thiết kế tốt thường có một action dễ hiểu, các event mang ý nghĩa nghiệp vụ, transition bao phủ các kết quả quan trọng, scope được chọn theo vòng đời dữ liệu và service bảo đảm an toàn khi thử lại.
+When designing a multi-step journey, ask: **does the current step require user interaction, only branching, or executing business logic?** For a step that executes business logic without needing a screen, `action-state` is the natural choice. A solid design typically features a clear action, business-meaningful events, transitions covering all significant outcomes, scopes chosen according to data lifecycle, and a service that guarantees safe retries.
 
-Nhờ cách tổ chức này, Spring Web Flow thể hiện rõ cả **đường đi bình thường** lẫn **đường phục hồi sau lỗi**; người phát triển có thể đọc định nghĩa flow để hiểu toàn bộ hành trình mà không phải lần theo nhiều controller và các lệnh điều hướng nằm rải rác trong mã nguồn.
+Organized this way, Spring Web Flow clearly expresses both the **happy path** and **error-recovery paths**; developers can read the flow definition to understand the entire journey without tracing multiple controllers and navigation statements scattered throughout the codebase.

@@ -1,96 +1,96 @@
-# Kiểm tra token CSRF cho các yêu cầu thay đổi trạng thái
+# Testing CSRF Tokens for State-Changing Requests
 
-Một flow Spring Web Flow thường xử lý dữ liệu qua nhiều request: người dùng mở màn hình, nhập biểu mẫu, chuyển bước, xác nhận hoặc hủy thao tác. Khi ứng dụng dùng xác thực dựa trên session/cookie, trình duyệt có thể tự gửi thông tin đăng nhập kèm request. Kẻ tấn công có thể lợi dụng hành vi đó để khiến trình duyệt gửi một yêu cầu thay đổi dữ liệu ngoài ý muốn. Đây là kiểu tấn công **Cross-Site Request Forgery (CSRF)**.
+A Spring Web Flow application typically processes data across multiple requests: a user opens a screen, fills out a form, moves between steps, confirms, or cancels. When an application uses session/cookie-based authentication, the browser can automatically send credentials along with requests. An attacker can exploit this behavior to trick the browser into sending an unintended state-changing request. This attack is **Cross-Site Request Forgery (CSRF)**.
 
-Spring Security bảo vệ các request thay đổi trạng thái bằng **CSRF token**. Với Spring Web Flow, điều quan trọng là mọi POST/PUT/PATCH/DELETE đi vào FlowExecutor và có thể làm thay đổi execution hoặc dữ liệu nghiệp vụ đều phải đi qua cơ chế kiểm tra token. Một flow execution key, event ID hay URL tiếp tục flow không thay thế được CSRF token.
+Spring Security protects state-changing requests with a **CSRF token**. In Spring Web Flow, every POST/PUT/PATCH/DELETE reaching FlowExecutor that can alter the execution or business data must go through token verification. A flow execution key, event ID, or flow continuation URL does not replace a CSRF token.
 
-Bài này thuộc chương **Kiểm thử tích hợp** của module **SPRING_WEB_FLOW**. Nội dung kết nối state, event, transition, form binding, validation, scope, Spring MVC, subflow và phục hồi flow execution. Bạn sẽ cấu hình bảo vệ, đưa token vào form/Ajax request, kiểm tra filter chain và viết integration test cho token thiếu, sai và hợp lệ.
+This lesson belongs to the **Integration Testing** chapter of the **SPRING_WEB_FLOW** module. It ties together states, events, transitions, form binding, validation, scopes, Spring MVC, subflows, and flow execution recovery. You will configure protection, include tokens in form/Ajax requests, test the filter chain, and write integration tests for missing, invalid, and valid tokens.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao request tiếp tục flow cần CSRF protection khi dùng session/cookie authentication.
-2. Phân biệt CSRF token với flow execution key, event ID, session ID và authentication.
-3. Bảo đảm form JSP/Spring Form Tags gửi token khi phát event của Web Flow.
-4. Gửi token qua header hoặc form data khi dùng Ajax.
-5. Giữ CSRF protection cho cả flow cha, subflow và các URL FlowExecutor.
-6. Kiểm thử token thiếu, token sai, token hợp lệ, request an toàn và request Ajax bằng Spring Security Test/MockMvc.
-7. Xử lý token hết hạn, session thay đổi và response 403 mà không vô tình thực hiện lại thao tác ghi.
+1. Explain why flow continuation requests need CSRF protection when using session/cookie authentication.
+2. Distinguish a CSRF token from a flow execution key, event ID, session ID, and authentication.
+3. Ensure JSP/Spring Form Tags submit the token when firing Web Flow events.
+4. Send the token via header or form data when using Ajax.
+5. Maintain CSRF protection across parent flows, subflows, and FlowExecutor URLs.
+6. Test missing, invalid, and valid tokens, safe requests, and Ajax requests using Spring Security Test/MockMvc.
+7. Handle expired tokens, session changes, and 403 responses without accidentally re-executing write operations.
 
-## 1. CSRF xảy ra như thế nào trong một flow nhiều bước?
+## 1. How Does CSRF Happen in a Multi-Step Flow?
 
-Giả sử người dùng đã đăng nhập vào ứng dụng đặt hàng. Trình duyệt giữ session cookie và tự gửi cookie đó tới domain ứng dụng. Người dùng mở một trang bên ngoài có nội dung độc hại. Trang đó cố gửi một POST tới endpoint đang xử lý flow checkout, chẳng hạn event xác nhận đơn hàng.
+Suppose a user is logged into an ordering application. The browser holds the session cookie and automatically sends it to the application's domain. The user opens a malicious external page. That page attempts to send a POST to the endpoint handling the checkout flow, such as an order-confirmation event.
 
-Nếu server chỉ kiểm tra session cookie, request có thể được xem là đến từ người dùng đã đăng nhập. Browser gửi cookie tự động; nó không chứng minh người dùng chủ động bấm nút xác nhận trong ứng dụng.
+If the server only checks the session cookie, the request may look like it came from the authenticated user. The browser sends cookies automatically; it does not prove the user intentionally clicked the confirm button inside the application.
 
-CSRF token bổ sung một giá trị khó đoán mà trang bên ngoài không thể đọc từ origin của ứng dụng. Server so sánh token nhận được với token hợp lệ gắn với request/session hoặc cơ chế repository đã cấu hình. Request thiếu hoặc sai token bị từ chối trước khi event của Web Flow được xử lý.
+A CSRF token adds an unpredictable value that an external page cannot read across origins. The server compares the received token against the valid token bound to the request/session or configured repository. Requests missing or carrying an invalid token are rejected before any Web Flow event is processed.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
-    participant A as Ứng dụng Spring
+    participant U as User
+    participant B as Browser
+    participant A as Spring App
     participant S as Spring Security
     participant W as Spring Web Flow
 
-    U->>B: Đăng nhập và mở flow checkout
-    B->>A: GET màn hình flow
+    U->>B: Log in and open checkout flow
+    B->>A: GET flow screen
     A-->>B: HTML + CSRF token + flowExecutionUrl
-    U->>B: Bấm Xác nhận
+    U->>B: Click Confirm
     B->>S: POST flowExecutionUrl + event + CSRF token
-    S->>S: Kiểm tra token
-    alt Token hợp lệ
-        S->>W: Cho phép request tiếp tục
-        W->>W: Xử lý event confirm
-        W-->>B: Response của flow
-    else Token thiếu hoặc sai
+    S->>S: Validate token
+    alt Valid token
+        S->>W: Allow request to continue
+        W->>W: Process confirm event
+        W-->>B: Flow response
+    else Missing or invalid token
         S-->>B: 403 Forbidden
-        Note over W: Flow event không được xử lý
+        Note over W: Flow event is not processed
     end
 ```
 
-Điểm kiểm soát thường nằm trong Spring Security filter chain, trước khi request được chuyển tới Spring MVC/FlowExecutor. Vì vậy, với token sai, transition confirm và action đặt hàng không được chạy.
+The enforcement point usually sits in the Spring Security filter chain, before the request reaches Spring MVC/FlowExecutor. Thus, with an invalid token, the confirm transition and order-placement action never execute.
 
-### Vì sao flow nhiều bước vẫn cần token?
+### Why Do Multi-Step Flows Still Need Tokens?
 
-Mỗi lần submit form có thể:
+Each form submission can:
 
-- Cập nhật model trong flowScope hoặc viewScope.
-- Chuyển sang view-state khác.
-- Gọi subflow.
-- Ghi dữ liệu hoặc thực hiện side effect.
-- Kết thúc flow execution.
+- Update the model in flowScope or viewScope.
+- Transition to another view-state.
+- Invoke a subflow.
+- Persist data or trigger side effects.
+- End the flow execution.
 
-Một request có thể chỉ chuyển state nhưng vẫn thay đổi trạng thái execution. Hãy bảo vệ các request đó khi chúng dùng cơ chế xác thực tự động của browser.
+A request might only change states yet still mutate execution state. Protect those requests whenever they rely on automatic browser credentials.
 
-## 2. Phân biệt CSRF token với các định danh khác
+## 2. Distinguishing the CSRF Token from Other Identifiers
 
-Các giá trị dưới đây thường xuất hiện cùng nhau trong request Web Flow nhưng có mục đích khác nhau:
+The values below frequently appear together in a Web Flow request, yet serve distinct purposes:
 
-| Giá trị | Mục đích | Có thay thế CSRF token không? |
+| Value | Purpose | Replaces CSRF Token? |
 | --- | --- | --- |
-| CSRF token | Chứng minh request có token mà trang hợp lệ của ứng dụng nhận được | Đây là giá trị được kiểm tra cho CSRF |
-| Flow execution key/URL | Xác định execution cần tiếp tục | Không |
-| Event ID, ví dụ _eventId_confirm | Chọn transition/event trong flow | Không |
-| Session cookie | Nhận diện session đã xác thực | Không |
-| Authentication principal | Xác định người dùng đã đăng nhập | Không |
-| Authorization check | Xác định người dùng có quyền làm hành động hay không | Không |
+| CSRF token | Proves the request carries a token issued to a valid app page | This is the value checked for CSRF |
+| Flow execution key/URL | Identifies which execution to resume | No |
+| Event ID, e.g. _eventId_confirm | Selects a transition/event in the flow | No |
+| Session cookie | Identifies the authenticated session | No |
+| Authentication principal | Identifies the logged-in user | No |
+| Authorization check | Determines whether the user has permission to act | No |
 
-Một URL như flowExecutionUrl có thể chứa execution key. Kẻ tấn công không thể đọc nội dung trang cùng origin để lấy token nếu không có lỗ hổng khác, nhưng không nên coi execution key là cơ chế CSRF. URL có thể bị lộ qua log, lịch sử, referrer hoặc các đường dẫn chia sẻ; CSRF token phải được truyền theo cơ chế riêng.
+A URL like flowExecutionUrl may contain an execution key. While attackers cannot read same-origin page content without another vulnerability, you must not treat an execution key as a CSRF mechanism. URLs can leak through logs, browser history, referrers, or shared links; CSRF tokens must travel via their own mechanism.
 
-CSRF cũng không thay thế authorization. Một request có token hợp lệ vẫn phải kiểm tra người dùng có quyền xác nhận đúng đơn hàng hay không.
+CSRF also does not replace authorization. A request with a valid token must still verify the user is authorized to confirm that specific order.
 
-## 3. Phương thức HTTP và nguyên tắc thay đổi trạng thái
+## 3. HTTP Methods and State-Changing Principles
 
-Theo cấu hình CSRF mặc định phổ biến của Spring Security, các phương thức an toàn GET, HEAD, TRACE, OPTIONS thường không yêu cầu CSRF token; các phương thức thay đổi trạng thái như POST, PUT, PATCH, DELETE được kiểm tra.
+Under Spring Security's standard default CSRF configuration, safe methods GET, HEAD, TRACE, and OPTIONS normally do not require a CSRF token; state-changing methods such as POST, PUT, PATCH, and DELETE are checked.
 
-Vì vậy, thiết kế flow nên tuân thủ:
+Accordingly, flow design should follow:
 
-- GET dùng để mở trang, render view hoặc đọc dữ liệu.
-- POST dùng để gửi event làm thay đổi execution hoặc dữ liệu nghiệp vụ.
-- PUT, PATCH, DELETE nếu được ứng dụng sử dụng cũng cần token theo cấu hình bảo vệ.
-- Không đặt thao tác xác nhận, hủy đặt chỗ, thanh toán hay cập nhật dữ liệu trên GET.
+- GET is used to open pages, render views, or read data.
+- POST is used to submit events that alter execution or business data.
+- PUT, PATCH, and DELETE, if used by the app, also require tokens per security configuration.
+- Never place confirmation, booking cancellation, payment, or data mutation operations on GET.
 
-Ví dụ flow:
+Flow example:
 
 ```xml
 <view-state id="reviewOrder" view="checkout/review">
@@ -105,13 +105,13 @@ Ví dụ flow:
 </action-state>
 ```
 
-Các event confirm và cancel được gửi bằng POST từ form. Việc render màn reviewOrder bằng GET không nên tự submit đơn hoặc hủy đơn.
+The confirm and cancel events are sent via POST from a form. Rendering the reviewOrder screen via GET must never auto-submit or auto-cancel an order.
 
-**Lưu ý:** Spring Security quyết định request nào cần token dựa trên HTTP method và cấu hình matcher, chứ không tự hiểu event nào trong XML là nghiệp vụ thay đổi trạng thái. Nếu ứng dụng dùng GET để gửi event có side effect, bộ lọc mặc định có thể không bảo vệ event đó. Hãy sửa thiết kế HTTP method thay vì dựa vào tên event.
+**Note:** Spring Security decides which requests need a token based on the HTTP method and matcher configuration, not by inspecting which XML events mutate business state. If an app uses GET to send side-effecting events, the default filter will not protect those events. Fix the HTTP method design rather than relying on event names.
 
-## 4. Bật CSRF protection trong Spring Security
+## 4. Enabling CSRF Protection in Spring Security
 
-Trong ứng dụng Spring Security hiện đại, CSRF protection được bật mặc định với cấu hình web thông thường. Có thể cấu hình tường minh để người đọc thấy chính sách:
+In modern Spring Security applications, CSRF protection is enabled by default for standard web configurations. You can configure it explicitly so the policy is clear to readers:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -132,42 +132,42 @@ SecurityFilterChain applicationSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là cấu hình minh họa cho Spring Security 6.x. Ứng dụng cần bổ sung chính sách đăng nhập, phân quyền và các matcher phù hợp với URL thực tế. Với phiên bản cũ hoặc XML namespace, cú pháp cấu hình khác nhưng nguyên tắc vẫn là để CSRF filter bảo vệ endpoint nhận request của flow.
+This is an illustrative configuration for Spring Security 6.x. Applications must add login policies, authorization rules, and matchers fitting real URLs. In older versions or XML namespace configs, syntax differs, yet the principle remains letting the CSRF filter guard endpoints receiving flow requests.
 
-### Không loại FlowExecutor khỏi CSRF matcher
+### Do Not Exclude FlowExecutor from the CSRF Matcher
 
-Một lỗi nguy hiểm là thêm ngoại lệ rộng như bỏ qua toàn bộ /flows/**, /webflow/** hoặc endpoint xử lý event vì “Web Flow đã có execution key”. Execution key không chống CSRF. Nếu FlowExecutor nhận POST dùng session cookie, request đó vẫn cần token.
+A dangerous mistake is adding a broad exception ignoring all `/flows/**`, `/webflow/**`, or event-handling endpoints because "Web Flow already has an execution key." Execution keys do not stop CSRF. If FlowExecutor accepts POSTs authenticated via session cookies, those requests still need tokens.
 
-Chỉ loại trừ một endpoint khi có lý do kiến trúc cụ thể, chẳng hạn API stateless không dùng credential tự động gửi bởi browser, và đã có cơ chế xác thực phù hợp. Không tạo ngoại lệ cho toàn bộ ứng dụng để sửa lỗi 403 trên một form.
+Only exclude an endpoint for a concrete architectural reason—such as a stateless API that does not rely on browser-sent credentials and uses a proper alternative auth scheme. Never create app-wide exemptions just to silence a 403 on a form.
 
-### Filter chain phải bao phủ URL thực tế
+### The Filter Chain Must Cover Actual URLs
 
-Kiểm tra mapping của DispatcherServlet, FlowHandlerMapping và FlowExecutor trong ứng dụng. Spring Security cần áp dụng cho URL mà browser thực sự POST tới, không chỉ URL trang hiển thị. Nếu request đi vào một servlet path khác hoặc một filter chain riêng, hãy kiểm tra thứ tự và matcher tương ứng.
+Check mappings for DispatcherServlet, FlowHandlerMapping, and FlowExecutor in the application. Spring Security must apply to the URL the browser actually POSTs to, not only the display page URL. If requests enter a different servlet path or a separate filter chain, inspect ordering and matchers accordingly.
 
-## 5. Token được lưu và xác minh như thế nào?
+## 5. How Are Tokens Stored and Verified?
 
-Spring Security dùng CsrfTokenRepository để lưu và tải token. Cấu hình mặc định dựa trên HTTP session (HttpSessionCsrfTokenRepository) trong nhiều cấu hình servlet truyền thống. Khi render form, ứng dụng đưa token vào HTML; khi browser submit, token quay lại trong parameter hoặc header theo chính sách.
+Spring Security uses CsrfTokenRepository to save and load tokens. The default configuration relies on the HTTP session (HttpSessionCsrfTokenRepository) in many traditional servlet setups. When rendering forms, the app embeds the token into HTML; on submit, the browser returns it in a parameter or header per policy.
 
-Hai mô hình thường gặp:
+Two common models:
 
-| Repository | Nơi lưu token | Cách browser gửi thường gặp |
+| Repository | Token Storage | Typical Browser Submission |
 | --- | --- | --- |
-| HttpSessionCsrfTokenRepository | HTTP session phía server | Hidden form parameter hoặc request header |
-| CookieCsrfTokenRepository | Cookie CSRF, thường tên XSRF-TOKEN | Header X-XSRF-TOKEN hoặc parameter theo cấu hình |
+| HttpSessionCsrfTokenRepository | Server-side HTTP session | Hidden form parameter or request header |
+| CookieCsrfTokenRepository | CSRF cookie, often named XSRF-TOKEN | X-XSRF-TOKEN header or configured parameter |
 
-CookieCsrfTokenRepository hữu ích với SPA/Ajax vì JavaScript có thể đọc cookie token để gửi header. Cookie cần được cấu hình cẩn thận; nếu JavaScript phải đọc cookie, cookie đó không thể đặt HttpOnly. Không đưa session cookie ra JavaScript chỉ để giải quyết CSRF.
+CookieCsrfTokenRepository is helpful for SPAs/Ajax because JavaScript can read the token cookie to populate a header. Cookies must be configured carefully; if JavaScript must read the cookie, it cannot be marked HttpOnly. Never expose the session cookie to JavaScript merely to handle CSRF.
 
-### Token có thể được tạo trì hoãn hoặc thay đổi
+### Tokens May Be Deferred or Rotated
 
-Một số phiên bản Spring Security hiện đại dùng deferred token và cơ chế masking để giảm rủi ro BREACH. Vì vậy cách token xuất hiện trong request attribute/HTML có thể khác giữa phiên bản. Hãy dùng integration của Spring Security với Spring MVC form tags hoặc lấy CsrfToken theo API đúng phiên bản, thay vì tự tái tạo token.
+Some modern Spring Security versions use deferred tokens and token masking to mitigate BREACH attacks. Consequently, how tokens appear in request attributes/HTML can vary across versions. Rely on Spring Security's integration with Spring MVC form tags or fetch CsrfToken via version-appropriate APIs rather than reconstructing tokens manually.
 
-Sau đăng nhập, đăng xuất hoặc thay đổi session, token có thể bị xóa và tạo lại. Trang/JavaScript giữ token cũ có thể nhận 403 ở request kế tiếp. Cần render hoặc lấy token mới theo luồng xác thực của ứng dụng.
+After login, logout, or session changes, tokens may be cleared and regenerated. Pages/JavaScript holding stale tokens will receive 403 on the next request. Re-render or fetch a fresh token following the app's auth flow.
 
-## 6. Đưa token vào JSP dùng Spring Form Tags
+## 6. Including Tokens in JSP Using Spring Form Tags
 
-Với JSP sử dụng Spring Form Tags, Spring MVC có cơ chế RequestDataValueProcessor. Khi tích hợp CsrfRequestDataValueProcessor của Spring Security đúng cách, tag form:form có thể tự chèn hidden CSRF field vào form.
+For JSPs using Spring Form Tags, Spring MVC provides RequestDataValueProcessor. When Spring Security's CsrfRequestDataValueProcessor is properly integrated, `<form:form>` automatically injects a hidden CSRF field into the form.
 
-Ví dụ:
+Example:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -179,22 +179,22 @@ Ví dụ:
     <form:input path="deliveryNote"/>
 
     <button type="submit" name="_eventId_confirm" value="">
-        Xác nhận đơn hàng
+        Confirm Order
     </button>
 
     <button type="submit" name="_eventId_cancel" value="">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ```
 
-Trong ví dụ, flowExecutionUrl là URL tiếp tục execution; _eventId_confirm và _eventId_cancel chọn event. CSRF token là field riêng do Spring Security/MVC integration đưa vào.
+In the example, flowExecutionUrl is the execution continuation URL; _eventId_confirm and _eventId_cancel choose the event. The CSRF token is a separate field inserted by Spring Security/MVC integration.
 
-**Đừng chỉ nhìn source JSP để kết luận token đã được gửi.** Hãy mở HTML sau render hoặc Network request để xác nhận form thực tế có hidden field token. Nếu RequestDataValueProcessor không được cấu hình hoặc view không dùng Spring Form Tags, token có thể không tự xuất hiện.
+**Do not look only at JSP source to assume the token is sent.** Inspect rendered HTML or Network requests to verify the actual form contains the hidden token field. If RequestDataValueProcessor is not wired or the view skips Spring Form Tags, the token may not appear automatically.
 
-### Form HTML thuần
+### Plain HTML Forms
 
-Với HTML form tự viết, thêm hidden field theo CsrfToken mà Spring Security expose trong request:
+For hand-written HTML forms, add a hidden field from the CsrfToken exposed by Spring Security in the request:
 
 ```jsp
 <form action="${flowExecutionUrl}" method="post">
@@ -205,44 +205,44 @@ Với HTML form tự viết, thêm hidden field theo CsrfToken mà Spring Securi
     <input name="deliveryNote" type="text"/>
 
     <button type="submit" name="_eventId_confirm" value="">
-        Xác nhận
+        Confirm
     </button>
 </form>
 ```
 
-Trong JSP thực tế, nên escape giá trị đưa vào attribute HTML, ví dụ dùng c:out hoặc cơ chế escaping phù hợp. Tên request attribute _csrf và cách expose token cần đối chiếu với phiên bản Spring Security đang chạy.
+In production JSPs, escape values placed inside HTML attributes using `c:out` or an appropriate escaping mechanism. Check the exact `_csrf` attribute name and exposure behavior against your running Spring Security version.
 
-Nếu form:form đã tự thêm token, không chèn thêm hidden field thứ hai cùng tên một cách máy móc. Một form chỉ cần gửi token hợp lệ theo contract đã cấu hình.
+If `form:form` already inserts the token automatically, do not blindly add a second hidden field with the same name. A form only needs to send a valid token matching the configured contract.
 
-## 7. Kết hợp flowExecutionUrl, event ID và token
+## 7. Combining flowExecutionUrl, Event ID, and Token
 
-Một request POST của Web Flow thường cần đủ ba phần:
+A Web Flow POST request typically needs all three parts:
 
-1. **URL execution hiện tại** để FlowExecutor tiếp tục đúng flow execution.
-2. **Event parameter** để Web Flow chọn transition.
-3. **CSRF token** để Spring Security xác minh request.
+1. **Current execution URL** so FlowExecutor resumes the right flow execution.
+2. **Event parameter** so Web Flow selects the transition.
+3. **CSRF token** so Spring Security validates the request.
 
-Ví dụ payload khái niệm:
+Conceptual payload example:
 
 ```text
 POST /app/flowExecution?execution=e1s4
 
-deliveryNote=Giao+giờ+hành+chính
+deliveryNote=Deliver+during+business+hours
 _eventId_confirm=
 _csrf=<token>
 ```
 
-Tên parameter CSRF mặc định thường là _csrf, nhưng có thể thay đổi theo repository/configuration. execution=e1s4 chỉ là ví dụ minh họa; URL thật phải lấy từ view đang render.
+The default CSRF parameter name is commonly `_csrf`, though it can change per repository/configuration. `execution=e1s4` is illustrative only; real URLs must come from the rendered view.
 
-Nếu thiếu execution key, flow có thể không resume đúng execution. Nếu thiếu event ID, Web Flow không biết event nào được gửi. Nếu thiếu CSRF token, Spring Security từ chối request trước khi Web Flow xử lý. Đây là ba lỗi khác nhau và cần chẩn đoán riêng.
+If the execution key is missing, the flow may fail to resume the right execution. If the event ID is missing, Web Flow does not know which event was fired. If the CSRF token is missing, Spring Security rejects the request before Web Flow handles it. These are three distinct failures requiring separate diagnosis.
 
-## 8. Gửi CSRF token trong Ajax/fetch
+## 8. Sending CSRF Tokens in Ajax/fetch
 
-Khi dùng Ajax để submit event Web Flow, token cần được gửi theo một trong hai cách: nằm trong FormData như hidden form field, hoặc được gửi qua header mà server chấp nhận.
+When using Ajax to submit a Web Flow event, send the token in one of two ways: inside FormData like a hidden form field, or via a server-accepted HTTP header.
 
-### Cách A: gửi hidden field cùng FormData
+### Option A: Send Hidden Field Inside FormData
 
-Nếu form đã chứa hidden token, new FormData(form) sẽ đưa token vào payload:
+If the form already includes the hidden token, `new FormData(form)` includes it in the payload:
 
 ```javascript
 async function submitFlowEvent(form, eventName) {
@@ -259,18 +259,18 @@ async function submitFlowEvent(form, eventName) {
 }
 ```
 
-Đoạn ví dụ giả định token parameter là _csrf, đã có sẵn trong form. Không tự đặt Content-Type khi gửi FormData; browser cần tự thêm multipart boundary.
+This example assumes the token parameter is already inside the form (such as `_csrf`). Do not manually set `Content-Type` when sending `FormData`; the browser must add the multipart boundary itself.
 
-### Cách B: gửi token qua header
+### Option B: Send Token via Header
 
-Một trang có thể render token và tên header thành meta tag:
+A page can render the token and header name as meta tags:
 
 ```jsp
 <meta name="_csrf" content="${_csrf.token}"/>
 <meta name="_csrf_header" content="${_csrf.headerName}"/>
 ```
 
-JavaScript đọc hai giá trị và gửi header:
+JavaScript reads both values and sends the header:
 
 ```javascript
 async function postFlowEvent(form, eventName) {
@@ -280,7 +280,7 @@ async function postFlowEvent(form, eventName) {
         document.querySelector('meta[name="_csrf_header"]');
 
     if (!tokenElement || !headerElement) {
-        throw new Error("Trang chưa cung cấp CSRF token");
+        throw new Error("Page did not provide a CSRF token");
     }
 
     const headers = {};
@@ -298,33 +298,33 @@ async function postFlowEvent(form, eventName) {
 }
 ```
 
-Tên header phụ thuộc CsrfTokenRepository và cấu hình. Với CookieCsrfTokenRepository, tên header thường là X-XSRF-TOKEN; với repository session, header mặc định thường là X-CSRF-TOKEN. Hãy đọc headerName được expose thay vì hard-code khi có thể.
+The header name depends on CsrfTokenRepository and configuration. With CookieCsrfTokenRepository, it is commonly `X-XSRF-TOKEN`; with the session repository, the default header is commonly `X-CSRF-TOKEN`. Read the exposed `headerName` rather than hardcoding whenever possible.
 
-Nếu token đã có trong FormData, có thể dùng cách A và không cần gửi thêm header. Nếu dùng header, bảo đảm header name và token khớp với cấu hình server. Không gửi token trong query string hoặc URL.
+If the token is already inside FormData, Option A works without adding a header. If using headers, make sure header name and token match server config. Never put tokens in query strings or URLs.
 
-### Xử lý response 403
+### Handling 403 Responses
 
-Ajax client cần phân biệt 403 CSRF/authentication/authorization với response fragment thành công:
+Ajax clients must distinguish a 403 CSRF/authentication/authorization error from a successful fragment response:
 
 ```javascript
 const response = await postFlowEvent(form, "confirm");
 
 if (response.status === 403) {
-    // Hiển thị thông báo và yêu cầu tải lại/đồng bộ token.
-    // Không tự động gửi lại thao tác confirm.
-    throw new Error("Yêu cầu bị từ chối; hãy tải lại trang và thử lại.");
+    // Show message and ask user to reload/sync token.
+    // Do not automatically resend the confirm operation.
+    throw new Error("Request rejected; please reload the page and try again.");
 }
 
 if (!response.ok) {
-    throw new Error("Không thể xử lý yêu cầu flow.");
+    throw new Error("Unable to process flow request.");
 }
 ```
 
-Không parse trang lỗi 403 hoặc trang login thành resultsPanel. Không tự động retry event confirm với token cũ; thao tác có side effect cần được người dùng xác nhận lại sau khi token/session được làm mới.
+Never parse a 403 error page or login page into a resultsPanel. Never auto-retry a confirm event with an old token; side-effecting operations require explicit re-confirmation by the user after token/session refresh.
 
-## 9. Cookie repository, SameSite và các lớp phòng vệ
+## 9. Cookie Repository, SameSite, and Defense in Depth
 
-Với SPA hoặc ứng dụng dùng JavaScript nhiều, có thể chọn CookieCsrfTokenRepository. Cấu hình minh họa:
+For SPAs or JavaScript-heavy apps, you may choose CookieCsrfTokenRepository. Illustrative configuration:
 
 ```java
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
@@ -346,17 +346,17 @@ SecurityFilterChain applicationSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-withHttpOnlyFalse() cho phép JavaScript đọc cookie CSRF để gửi header. Chỉ dùng lựa chọn này khi client cần đọc cookie và hiểu rõ rủi ro XSS: nếu trang có XSS, script độc hại cùng origin có thể đọc token. CSRF token không chống XSS.
+`withHttpOnlyFalse()` lets JavaScript read the CSRF cookie to set headers. Use this option only when clients need to read the cookie and you understand XSS risks: if an XSS vulnerability exists, malicious same-origin scripts can read the token. CSRF tokens do not defend against XSS.
 
-Cookie SameSite có thể giảm một số request cross-site, nhưng chỉ là lớp phòng vệ bổ sung. Nó không thay thế token vì cấu hình browser, luồng điều hướng, subdomain và yêu cầu tích hợp có thể khác nhau. CORS cũng không thay thế CSRF: CORS kiểm soát việc đọc/chia sẻ response cross-origin, còn CSRF tập trung vào request được browser gửi kèm credential.
+SameSite cookies reduce certain cross-site requests, yet serve only as a supplemental defense. They do not replace tokens because browser behavior, navigation paths, subdomains, and integration needs vary. CORS also does not replace CSRF: CORS governs cross-origin response reading/sharing, whereas CSRF focuses on requests sent by browsers with ambient credentials.
 
-Ngoài token, ứng dụng vẫn cần HTTPS cho phiên đăng nhập; cookie session Secure, HttpOnly và SameSite phù hợp; output encoding và phòng chống XSS; authorization cho từng đơn hàng/tài nguyên; kiểm tra Origin/Referer như lớp bổ sung nếu phù hợp; không log CSRF token hoặc đưa token vào URL.
+Beyond tokens, apps still need HTTPS for authenticated sessions; properly configured Secure, HttpOnly, and SameSite session cookies; output encoding and XSS defenses; per-order/resource authorization; Origin/Referer checks as extra defense if appropriate; and never logging CSRF tokens or putting them in URLs.
 
-## 10. Bảo vệ mọi event thay đổi trạng thái, kể cả subflow
+## 10. Protecting Every State-Changing Event, Including Subflows
 
-Khi parent gọi subflow, request browser vẫn đi vào endpoint xử lý flow execution. Các event bên trong child như continue, confirm, cancel cũng thường được gửi bằng POST tới execution URL đang hoạt động.
+When a parent flow calls a subflow, browser requests still target the flow execution endpoint. Events inside the child such as continue, confirm, and cancel are also typically sent via POST to the active execution URL.
 
-Ví dụ:
+Example:
 
 ```xml
 <subflow-state id="payment" subflow="payment">
@@ -366,54 +366,54 @@ Ví dụ:
 </subflow-state>
 ```
 
-Form trong child cũng phải gửi CSRF token. Không có một token riêng cho child trừ khi ứng dụng tự thiết kế cơ chế đó; thông thường request vẫn được Spring Security kiểm tra theo repository/token hiện hành.
+Forms inside the child flow must also send CSRF tokens. There is no separate token per child unless custom-built; normally requests are checked by Spring Security using the active repository/token.
 
-Cần rà soát form ở view-state đầu tiên; form ở view-state review/confirm; nút hủy và quay lại nếu gửi POST; event trong subflow; request Ajax phân trang/lọc có làm thay đổi flow execution; endpoint upload hoặc endpoint hỗ trợ flow nếu có; request bắt đầu flow bằng POST nếu endpoint đó thay đổi trạng thái.
+Review: forms in the initial view-state; forms in review/confirm view-states; cancel and back buttons if sent via POST; events inside subflows; Ajax pagination/filtering requests that mutate flow execution; upload endpoints or flow helper endpoints if any; and POST flow-launch requests if that endpoint alters state.
 
-Một transition nội bộ có thể không ghi database nhưng vẫn thay đổi flow execution. Nếu request dùng POST và nằm trong security filter chain, nó vẫn phải gửi token.
+An internal transition might not write to a database yet still mutates flow execution. If the request uses POST inside the security filter chain, it must still send the token.
 
-## 11. Tránh loại trừ CSRF cho FlowExecutor một cách rộng
+## 11. Avoiding Broad CSRF Exclusions for FlowExecutor
 
-Khi gặp lỗi 403, đôi khi người phát triển thêm matcher bỏ qua CSRF cho toàn bộ URL flow. Điều đó làm mất lớp bảo vệ đúng nơi cần bảo vệ.
+When hitting a 403, developers sometimes add a matcher ignoring CSRF across all flow URLs. That removes protection right where it is needed.
 
-Không dùng cấu hình kiểu:
+Avoid configurations like:
 
 ```java
-// Không dùng ngoại lệ rộng như thế này cho endpoint flow có session.
+// Do not use broad exemptions like this for session-backed flow endpoints.
 http.csrf(csrf -> csrf
     .ignoringRequestMatchers("/flow/**")
 );
 ```
 
-Nếu có một endpoint thực sự cần miễn CSRF, hãy chứng minh nó không dùng credential tự động gửi bởi browser và có cơ chế bảo vệ thay thế. Đối với flow Web MVC dựa trên session cookie, form event nên tiếp tục được bảo vệ.
+If an endpoint genuinely needs CSRF exemption, prove it does not rely on browser-sent ambient credentials and has alternative protection. For session-cookie-based Web MVC flows, form events should remain protected.
 
-Nếu ứng dụng có API stateless dùng bearer token trong Authorization header mà browser không tự gắn credential, đánh giá riêng endpoint đó theo threat model. Không suy rộng kết luận này sang các form Web Flow dùng session.
+If the app has stateless APIs using bearer tokens in the Authorization header where browsers do not attach credentials automatically, evaluate those endpoints separately under your threat model. Never generalize that reasoning to session-backed Web Flow forms.
 
-## 12. CSRF và validation/binding là hai lớp kiểm tra khác nhau
+## 12. CSRF and Validation/Binding Are Two Separate Layers
 
-CSRF filter chạy trước khi Web Flow bind form hoặc xử lý event. Vì vậy:
+The CSRF filter runs before Web Flow binds forms or processes events. Therefore:
 
-| Tình huống | Tầng xử lý | Kết quả thường thấy |
+| Situation | Processing Layer | Typical Outcome |
 | --- | --- | --- |
-| Token thiếu/sai | Spring Security CSRF filter | 403; flow event không chạy |
-| Token hợp lệ nhưng field sai kiểu | Web Flow binding/conversion | Binding error; view có thể render lại |
-| Token hợp lệ nhưng dữ liệu không thỏa quy tắc | Web Flow validation | Validation message; transition có thể không hoàn tất |
-| Token và dữ liệu hợp lệ nhưng user không có quyền | Authorization/service | 403 hoặc outcome từ chối theo chính sách |
-| Token hợp lệ, dữ liệu hợp lệ, service thành công | Flow/action/service | Transition và side effect theo thiết kế |
+| Missing/invalid token | Spring Security CSRF filter | 403; flow event does not run |
+| Valid token but wrong field type | Web Flow binding/conversion | Binding error; view may re-render |
+| Valid token but data breaks rules | Web Flow validation | Validation message; transition may not complete |
+| Valid token and data, user lacks permission | Authorization/service | 403 or denial outcome per policy |
+| Valid token, valid data, service succeeds | Flow/action/service | Transition and side effects per design |
 
-Không sửa lỗi binding bằng cách tắt CSRF. Không sửa lỗi 403 CSRF bằng cách thay validator. Đọc response status và log của filter chain để xác định request bị chặn ở tầng nào.
+Never fix binding bugs by disabling CSRF. Never fix CSRF 403 errors by swapping validators. Read response statuses and filter chain logs to see which layer blocked the request.
 
-### Validation thất bại không phải lý do bỏ token
+### Validation Failure Is No Reason to Skip Tokens
 
-Khi người dùng gửi form sai dữ liệu, request vẫn là POST và cần token. Token chứng minh request đến từ trang hợp lệ; validation chứng minh dữ liệu phù hợp. Hai kiểm tra phục vụ mục tiêu khác nhau.
+When a user submits invalid form data, the request is still a POST and needs a token. The token proves the request came from a legitimate page; validation checks whether the data meets rules. Both checks serve distinct purposes.
 
-## 13. Kiểm thử tích hợp bằng MockMvc và Spring Security Test
+## 13. Integration Testing with MockMvc and Spring Security Test
 
-Unit test cho action hoặc transition không đủ để chứng minh CSRF filter hoạt động. Cần test request đi qua **security filter chain thực tế** trước khi tới FlowExecutor.
+Unit tests on actions or transitions cannot prove the CSRF filter works. You must test requests passing through **the real security filter chain** before reaching FlowExecutor.
 
-Spring Security Test cung cấp request post processor csrf() để thêm token hợp lệ cho MockMvc. Có thể dùng csrf().useInvalidToken() để mô phỏng token sai và csrf().asHeader() để kiểm thử cách gửi qua header. API cụ thể cần đối chiếu phiên bản spring-security-test của dự án.
+Spring Security Test provides the `csrf()` request post-processor to attach a valid token in MockMvc. You can use `csrf().useInvalidToken()` to simulate a bad token and `csrf().asHeader()` to test header submission. Verify exact APIs against your project's `spring-security-test` version.
 
-Ví dụ kiểm thử POST event:
+Example testing a POST event:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -439,14 +439,14 @@ void confirmRequiresValidCsrfToken() throws Exception {
             .with(csrf()))
         .andReturn();
 
-    // Assert response/state theo PRG và view strategy của ứng dụng.
+    // Assert response/state per the app's PRG and view strategy.
     assertThat(accepted.getResponse().getStatus()).isNotEqualTo(403);
 }
 ```
 
-Đoạn cuối minh họa ý tưởng; response status thực tế của Web Flow có thể là redirect hoặc status khác tùy view/PRG configuration. Trong test dự án, hãy assert kết quả phù hợp với flow, đồng thời kiểm tra state/action thay vì mặc định mọi POST hợp lệ phải trả 200.
+The final assertion illustrates the concept; actual Web Flow response status may be a redirect or another status depending on view/PRG settings. In project tests, assert outcomes matching the flow, inspecting state/actions rather than assuming every valid POST returns 200.
 
-### Kiểm tra header cho Ajax
+### Testing Header Submission for Ajax
 
 ```java
 @Test
@@ -460,183 +460,183 @@ void ajaxEventAcceptsConfiguredCsrfHeader() throws Exception {
 }
 ```
 
-Test này giả định header mặc định của test post processor phù hợp với repository/configuration. Nếu ứng dụng dùng custom header hoặc cookie repository, kiểm tra đúng tên header và cookie trong request.
+This test assumes the test post-processor's default header matches repository/configuration. If the app uses a custom header or cookie repository, verify exact header names and cookies in the request.
 
-### Giữ session và execution URL nhất quán
+### Keeping Session and Execution URL Consistent
 
-Một integration test thực tế nên:
+A realistic integration test should:
 
-1. Gửi GET để mở flow.
-2. Lấy session và flowExecutionUrl từ response/view đã render.
-3. Lấy CSRF token thực tế từ HTML hoặc request attribute.
-4. Gửi POST với cùng session, execution URL và event ID.
-5. Gửi lại request không có token để xác nhận 403.
-6. Assert action/service không được gọi khi token sai.
-7. Gửi token hợp lệ và assert flow chuyển state hoặc service được gọi đúng một lần.
+1. Send GET to open the flow.
+2. Extract the session and flowExecutionUrl from the rendered response/view.
+3. Extract the real CSRF token from HTML or request attributes.
+4. Send POST with the same session, execution URL, and event ID.
+5. Resend without a token to confirm 403.
+6. Assert actions/services are not invoked when the token is invalid.
+7. Send a valid token and assert the flow transitions or the service runs exactly once.
 
-Không dùng một URL execution giả định hoặc session mới cho mỗi bước nếu mục tiêu là kiểm tra cùng một flow execution.
+Never use a fabricated execution URL or a fresh session per step when testing a single flow execution.
 
-## 14. Bộ test bắt buộc cho token CSRF
+## 14. Mandatory Test Suite for CSRF Tokens
 
-| ID | Kịch bản | Điều cần xác nhận |
+| ID | Scenario | What Must Be Verified |
 | --- | --- | --- |
-| T1 | GET mở flow | Trang được render; token có thể được tạo/expose theo cấu hình |
-| T2 | GET không có token | Request đọc/render an toàn không bị CSRF filter chặn |
-| T3 | POST event thiếu token | 403; transition không chạy |
-| T4 | POST event có token sai | 403; action/service không được gọi |
-| T5 | POST event có token hợp lệ | Request qua filter và Web Flow xử lý event |
-| T6 | POST confirm | Token được kiểm tra trước action ghi đơn |
-| T7 | POST cancel | Token vẫn được yêu cầu nếu request dùng session |
-| T8 | POST event trong subflow | Child event được bảo vệ |
-| T9 | Ajax gửi token parameter | Filter chấp nhận token hợp lệ |
-| T10 | Ajax gửi token header | Filter chấp nhận đúng header theo repository |
-| T11 | Token cũ sau login/logout | Client lấy token mới hoặc xử lý 403 |
-| T12 | Session hết hạn | Không tự động xác nhận lại với execution/token cũ |
-| T13 | Flow URL không nằm trong matcher dự kiến | Test phát hiện filter chain không bao phủ endpoint |
-| T14 | Custom matcher/ignore rule | Không vô tình miễn CSRF cho FlowExecutor |
-| T15 | GET có side effect | Kiến trúc/test phát hiện thao tác thay đổi trạng thái dùng sai method |
-| T16 | Hai execution khác nhau | Token/session không bị trộn sai |
-| T17 | Token hợp lệ nhưng user thiếu quyền | Authorization vẫn từ chối |
-| T18 | Request có token nhưng binding lỗi | Binding error được xử lý riêng, không phải CSRF 403 |
-| T19 | Response 403 trong Ajax | Client hiển thị lỗi, không parse như fragment |
-| T20 | Retry sau 403 | Không tự động lặp event ghi nghiệp vụ |
+| T1 | GET opens flow | Page renders; token is generated/exposed per config |
+| T2 | GET without token | Safe read/render request is not blocked by CSRF filter |
+| T3 | POST event missing token | 403; transition does not run |
+| T4 | POST event with invalid token | 403; action/service is not called |
+| T5 | POST event with valid token | Request passes filter and Web Flow processes event |
+| T6 | POST confirm | Token checked before order-writing action |
+| T7 | POST cancel | Token still required if request uses session |
+| T8 | POST event inside subflow | Child events are protected |
+| T9 | Ajax sends token parameter | Filter accepts valid token |
+| T10 | Ajax sends token header | Filter accepts right header per repository |
+| T11 | Stale token after login/logout | Client fetches fresh token or handles 403 |
+| T12 | Expired session | Does not auto-reconfirm with stale execution/token |
+| T13 | Flow URL outside expected matcher | Test detects filter chain does not cover endpoint |
+| T14 | Custom matcher/ignore rule | Does not accidentally exempt FlowExecutor from CSRF |
+| T15 | GET with side effects | Architecture/test catches state mutation on wrong method |
+| T16 | Two distinct executions | Tokens/sessions are not cross-mixed |
+| T17 | Valid token yet user lacks permission | Authorization still rejects |
+| T18 | Valid token yet binding error | Binding error handled separately, not CSRF 403 |
+| T19 | 403 response in Ajax | Client displays error, does not parse as fragment |
+| T20 | Retry after 403 | Does not auto-repeat write business event |
 
-### Assert side effect không chạy khi token sai
+### Asserting Side Effects Do Not Run on Invalid Tokens
 
-Chỉ kiểm tra status 403 có thể chưa đủ nếu cấu hình filter chain hoặc test setup không đi qua action mong muốn. Hãy mock service và xác nhận nó không được gọi:
+Checking status 403 alone may be insufficient if filter chain setup or test wiring bypasses the intended action. Mock the service and verify it was never called:
 
 ```java
 verify(orderService, never()).submit(any());
 ```
 
-Với request token hợp lệ, assert service được gọi đúng một lần sau khi flow tới action-state. Đây là bằng chứng hữu ích rằng CSRF filter đứng trước luồng nghiệp vụ.
+For requests with a valid token, assert the service runs exactly once when the flow reaches the action-state. This is strong evidence that the CSRF filter stands ahead of business logic.
 
-## 15. Kiểm thử HTML form đã render
+## 15. Testing Rendered HTML Forms
 
-Test server-side token processor nên xác minh HTML thực tế:
+Server-side token processor tests should inspect actual HTML:
 
-- Form action là flowExecutionUrl hiện tại.
-- Form dùng method POST cho event thay đổi trạng thái.
-- Có hidden input mang đúng parameter name CSRF.
-- Event submitter có tên _eventId_<event>.
-- Không có nhiều hidden field CSRF xung đột.
-- Không đưa token vào URL.
-- Khi dùng Spring Form Tags, kiểm tra RequestDataValueProcessor thực sự chèn token.
+- Form action is the current flowExecutionUrl.
+- Form uses POST method for state-changing events.
+- A hidden input carries the right CSRF parameter name.
+- Event submitters are named `_eventId_<event>`.
+- No conflicting duplicate CSRF hidden fields exist.
+- Token is not placed inside URLs.
+- When using Spring Form Tags, verify RequestDataValueProcessor actually inserts the token.
 
-Nếu view dùng HTML thuần, kiểm tra hidden input được tạo từ CsrfToken. Nếu view dùng JSF, cần xác minh cách JSF form/Ajax request tích hợp token với Spring Security; đừng giả định Spring Form Tags và JSF có cùng cơ chế.
+For plain HTML views, verify the hidden input generated from CsrfToken. For JSF views, verify how JSF forms/Ajax requests integrate tokens with Spring Security; never assume Spring Form Tags and JSF behave identically.
 
-Một test snapshot HTML có thể hữu ích, nhưng integration test request thật vẫn cần thiết để xác minh server từ chối token sai.
+HTML snapshot checks are useful, yet real HTTP integration tests remain essential to prove the server rejects bad tokens.
 
-## 16. Token hết hạn, login/logout và phục hồi flow
+## 16. Expired Tokens, Login/Logout, and Flow Recovery
 
-CSRF token có thể không còn hợp lệ sau khi session bị invalidated, người dùng đăng xuất/đăng nhập lại hoặc ứng dụng xoay token. Flow execution cũng có thể hết hạn độc lập. Hai trạng thái này không giống nhau:
+CSRF tokens can become invalid after session invalidation, logout/login, or token rotation. Flow executions can also expire independently. These states are not identical:
 
-| Lỗi | Dấu hiệu | Cách phục hồi |
+| Error | Symptom | Recovery Approach |
 | --- | --- | --- |
-| CSRF token thiếu/sai | 403 từ security filter | Tải trang/refresh token theo cơ chế ứng dụng |
-| Session hết hạn | Có thể chuyển login hoặc 401/403 tùy cấu hình | Đăng nhập lại; khởi chạy hoặc khôi phục flow theo chính sách |
-| Execution hết hạn | FlowExecutor không resume được execution | Khởi chạy flow mới hoặc khôi phục draft bền vững |
-| Event không hợp lệ | Flow không tìm thấy transition phù hợp | Hiển thị lỗi flow/event và kiểm tra state |
-| Authorization thất bại | User không có quyền với resource | Từ chối truy cập; không chỉ refresh token |
+| Missing/invalid CSRF token | 403 from security filter | Reload page / refresh token per app mechanism |
+| Expired session | May redirect to login or return 401/403 per config | Re-authenticate; launch or recover flow per policy |
+| Expired execution | FlowExecutor cannot resume execution | Launch fresh flow or restore durable draft |
+| Invalid event | Flow finds no matching transition | Display flow/event error and inspect state |
+| Authorization failure | User lacks permission on resource | Deny access; do not merely refresh token |
 
-Khi Ajax nhận 403, không tự động gửi lại confirm với token cũ. Hãy hiển thị thông báo, tải lại trang hoặc lấy token mới, xác nhận execution còn hợp lệ rồi yêu cầu người dùng thực hiện lại thao tác. Với thao tác ghi quan trọng, service vẫn cần idempotency để chống gửi lặp do người dùng refresh hoặc double-click.
+When Ajax receives 403, never auto-resend confirm with the old token. Display a notice, reload the page or fetch a new token, confirm the execution is still valid, and ask the user to retry. For critical write operations, the service still needs idempotency to prevent duplicates from refreshes or double-clicks.
 
-Nếu session hết hạn nhưng đơn hàng đã được tạo ở request trước, việc retry phải tra cứu trạng thái đơn theo idempotency/correlation key trước khi tạo mới. CSRF protection không thay thế transaction hay idempotency.
+If the session expires after an earlier request already created the order, retries must query order status by an idempotency/correlation key before creating a new one. CSRF protection does not replace transactions or idempotency.
 
-## 17. Chẩn đoán lỗi 403 theo thứ tự
+## 17. Step-by-Step Diagnosis of 403 Errors
 
-Khi request Web Flow nhận 403, hãy xác định nó bị từ chối ở tầng nào.
+When a Web Flow request receives 403, pinpoint which layer rejected it.
 
 ```mermaid
 flowchart TD
-    A["POST event Web Flow nhận 403"] --> B{"Request có qua đúng SecurityFilterChain?"}
-    B -->|Không| C["Kiểm tra servlet mapping và filter chain matcher"]
-    B -->|Có| D{"CSRF token có được gửi?"}
-    D -->|Không| E["Kiểm tra hidden field, RequestDataValueProcessor hoặc Ajax"]
-    D -->|Có| F{"Parameter/header đúng repository?"}
-    F -->|Không| G["Đối chiếu parameterName, headerName và cookie"]
-    F -->|Có| H{"Token/session còn hợp lệ?"}
-    H -->|Không| I["Làm mới token/session; xử lý execution hết hạn"]
-    H -->|Có| J["Kiểm tra authorization, access denied handler và log"]
+    A["Web Flow POST event gets 403"] --> B{"Did request hit the right SecurityFilterChain?"}
+    B -->|No| C["Check servlet mapping and filter chain matchers"]
+    B -->|Yes| D{"Was a CSRF token sent?"}
+    D -->|No| E["Check hidden field, RequestDataValueProcessor, or Ajax"]
+    D -->|Yes| F{"Do parameter/header match repository?"}
+    F -->|No| G["Compare parameterName, headerName, and cookie"]
+    F -->|Yes| H{"Are token and session still valid?"}
+    H -->|No| I["Refresh token/session; handle expired execution"]
+    H -->|Yes| J["Check authorization, access denied handler, and logs"]
 ```
 
-Checklist chẩn đoán:
+Diagnostic checklist:
 
-1. Xác nhận request method là POST/PUT/PATCH/DELETE như dự kiến.
-2. Xác nhận URL thực tế được Spring Security filter chain bảo vệ.
-3. Xem Network request có token parameter hoặc header không.
-4. Đối chiếu tên parameter/header với CsrfToken.
-5. Kiểm tra session cookie có được gửi và session còn tồn tại không.
-6. Kiểm tra token có bị stale sau login/logout không.
-7. Kiểm tra có custom CsrfTokenRepository hoặc RequestMatcher không.
-8. Đọc log/access denied handler để phân biệt CSRF với authorization.
-9. Xác nhận request không bị chuyển thành POST thiếu token do JavaScript tạo FormData sai.
-10. Chỉ sau khi filter chấp nhận request mới điều tra event/transition của Web Flow.
+1. Confirm request method is POST/PUT/PATCH/DELETE as expected.
+2. Confirm the actual URL is protected by the Spring Security filter chain.
+3. Check Network requests for a token parameter or header.
+4. Compare parameter/header names against CsrfToken.
+5. Verify the session cookie was sent and the session still exists.
+6. Check whether the token became stale after login/logout.
+7. Check for any custom CsrfTokenRepository or RequestMatcher.
+8. Inspect logs/access denied handler to distinguish CSRF from authorization.
+9. Verify JavaScript didn't accidentally construct FormData without the token.
+10. Only after the filter accepts the request should you investigate Web Flow events/transitions.
 
-Không log giá trị token đầy đủ. Nếu cần correlation, log request ID, endpoint, method, kết quả CSRF validation và trạng thái session ở mức an toàn.
+Never log full token values. For correlation, log safe metadata such as request ID, endpoint, method, CSRF validation outcome, and session status.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ flow execution key là CSRF token | Request cross-site vẫn có thể dùng session cookie | Gửi và kiểm tra token riêng |
-| Đưa event confirm lên GET | Filter mặc định có thể không yêu cầu token cho GET | Dùng POST cho event thay đổi trạng thái |
-| Bỏ qua CSRF cho toàn bộ URL FlowExecutor | Mọi event dựa trên session mất lớp bảo vệ | Giữ filter bảo vệ endpoint flow |
-| Cho rằng form:form luôn có token trong mọi cấu hình | Request thiếu token và nhận 403 | Kiểm tra RequestDataValueProcessor và HTML render |
-| Dùng form HTML thuần nhưng quên hidden input | POST không có token | Thêm hidden field theo CsrfToken |
-| Ajax chỉ gửi execution URL và event | Thiếu token header/parameter | Thêm token vào FormData hoặc header |
-| Hard-code header không khớp repository | Server không tìm được token | Dùng headerName/cấu hình thực tế |
-| Xem SameSite hoặc CORS là thay thế CSRF | Còn đường request cross-site chưa được bảo vệ | Dùng token và các lớp phòng vệ bổ sung |
-| Tắt CSRF để sửa lỗi 403 | Làm mất bảo vệ request dùng session | Sửa form, token và filter chain |
-| Tự retry confirm sau 403 | Có thể lặp side effect khi trạng thái không rõ | Làm mới token và xác nhận lại có kiểm soát |
-| Chỉ test token hợp lệ | Không phát hiện filter bị vô hiệu hóa | Test thiếu, sai và hợp lệ |
-| Chỉ test filter mà không test FlowExecutor | Không chứng minh event/action không chạy khi token sai | Assert state và service invocation |
+| Thinking flow execution key is a CSRF token | Cross-site requests can still leverage session cookies | Send and verify a dedicated CSRF token |
+| Putting confirm event on GET | Default filter may skip token checks on GET | Use POST for state-changing events |
+| Ignoring CSRF on all FlowExecutor URLs | All session-backed events lose protection | Keep filter protecting flow endpoints |
+| Assuming form:form always emits tokens in every setup | Requests miss token and receive 403 | Verify RequestDataValueProcessor and rendered HTML |
+| Using plain HTML form without hidden input | POST lacks token | Add hidden field from CsrfToken |
+| Ajax sends only execution URL and event | Missing token header/parameter | Add token to FormData or header |
+| Hardcoding header mismatched with repository | Server cannot locate token | Use actual headerName/config |
+| Treating SameSite or CORS as CSRF replacements | Unprotected cross-site request paths remain | Use tokens plus layered defenses |
+| Disabling CSRF to fix 403 errors | Removes protection for session requests | Fix form, token, and filter chain |
+| Auto-retrying confirm after 403 | May repeat side effects when state is unclear | Refresh token and confirm deliberately |
+| Testing only valid tokens | Fails to catch disabled filters | Test missing, invalid, and valid tokens |
+| Testing filter without testing FlowExecutor | Fails to prove event/action didn't run on bad token | Assert state and service invocations |
 
-## 19. Bài thực hành: bảo vệ flow checkout và payment subflow
+## 19. Practice Exercise: Protecting a Checkout Flow and Payment Subflow
 
-Hãy xây dựng một integration test cho flow checkout gọi subflow payment.
+Build an integration test for a checkout flow that invokes a payment subflow.
 
-Các request cần bảo vệ:
+Requests to protect:
 
-1. POST continue từ màn nhập địa chỉ.
-2. POST choosePayment để mở subflow.
-3. POST confirm trong payment child.
-4. POST cancel hoặc back trong child.
-5. POST placeOrder ở flow cha.
-6. Ajax POST search hoặc refresh nếu event đó cập nhật flow execution.
+1. POST continue from the shipping address screen.
+2. POST choosePayment to launch the subflow.
+3. POST confirm inside the payment child flow.
+4. POST cancel or back inside the child flow.
+5. POST placeOrder in the parent flow.
+6. Ajax POST search or refresh if that event mutates flow execution.
 
-Yêu cầu:
+Requirements:
 
-- Cấu hình Spring Security bảo vệ URL FlowExecutor.
-- Form dùng flowExecutionUrl và gửi CSRF token.
-- Ajax dùng token parameter hoặc header theo repository.
-- Viết test thiếu token, token sai, token hợp lệ.
-- Với token sai, assert payment/order service không được gọi.
-- Với token hợp lệ, assert đúng transition và service invocation.
-- Kiểm tra response 403 không bị client parse thành fragment.
-- Kiểm tra token sau login/logout và session timeout.
-- Xác nhận event GET không thực hiện side effect.
-- Không thêm ignore matcher rộng cho flow endpoint.
+- Configure Spring Security to protect FlowExecutor URLs.
+- Forms use flowExecutionUrl and submit the CSRF token.
+- Ajax sends the token parameter or header per repository.
+- Write tests for missing token, invalid token, and valid token.
+- With an invalid token, assert payment/order services are never called.
+- With a valid token, assert the right transition and service invocation occur.
+- Verify 403 responses are not parsed as UI fragments by the client.
+- Test token behavior after login/logout and session timeout.
+- Confirm GET events trigger no side effects.
+- Do not add broad ignore matchers for flow endpoints.
 
-Đầu ra mong đợi gồm cấu hình SecurityFilterChain, một view JSP hoặc HTML, Ajax helper, test MockMvc và bảng kết quả test. Ghi rõ version Spring Security/Spring Web Flow để đối chiếu API.
+Expected deliverables include SecurityFilterChain configuration, a JSP or HTML view, an Ajax helper, MockMvc tests, and a test results table. Note the Spring Security/Spring Web Flow versions for API alignment.
 
-## 20. Checklist trước khi hoàn tất
+## 20. Pre-Completion Checklist
 
-- [ ] CSRF protection được bật cho ứng dụng dùng session/cookie authentication.
-- [ ] URL thực tế của FlowExecutor nằm trong SecurityFilterChain.
-- [ ] Không miễn CSRF cho toàn bộ endpoint flow chỉ vì có execution key.
-- [ ] Request thay đổi trạng thái dùng POST/PUT/PATCH/DELETE phù hợp.
-- [ ] GET chỉ render/đọc và không tạo side effect.
-- [ ] Form JSP/Spring Form Tags gửi token qua RequestDataValueProcessor hoặc hidden field.
-- [ ] Form HTML thuần có hidden token đúng parameter name.
-- [ ] Ajax gửi token qua FormData hoặc header đúng repository.
-- [ ] flowExecutionUrl, event ID và CSRF token được xử lý như ba giá trị riêng.
-- [ ] Subflow events và event hủy/quay lại cũng được bảo vệ.
-- [ ] CSRF 403 được phân biệt với binding, validation, authentication và authorization.
-- [ ] Client không tự retry event ghi sau 403 bằng token cũ.
-- [ ] Có test token thiếu, sai, hợp lệ, header, form parameter và request GET.
-- [ ] Test xác nhận action/service không chạy khi token sai.
-- [ ] Token không xuất hiện trong URL, log hoặc dữ liệu chia sẻ.
-- [ ] Session/token rotation và execution expiry có hướng phục hồi rõ ràng.
+- [ ] CSRF protection is enabled for session/cookie-authenticated apps.
+- [ ] Actual FlowExecutor URLs are covered by SecurityFilterChain.
+- [ ] Flow endpoints are not exempted from CSRF merely because they use execution keys.
+- [ ] State-changing requests use POST/PUT/PATCH/DELETE appropriately.
+- [ ] GET only renders/reads and causes no side effects.
+- [ ] JSP/Spring Form Tags submit tokens via RequestDataValueProcessor or hidden fields.
+- [ ] Plain HTML forms contain a hidden token with the exact parameter name.
+- [ ] Ajax sends tokens via FormData or header matching the repository.
+- [ ] flowExecutionUrl, event ID, and CSRF token are handled as three distinct values.
+- [ ] Subflow events and cancel/back events are also protected.
+- [ ] CSRF 403 is distinguished from binding, validation, authentication, and authorization.
+- [ ] Clients do not auto-retry write events after 403 using stale tokens.
+- [ ] Tests cover missing, invalid, and valid tokens, headers, form parameters, and GET requests.
+- [ ] Tests confirm actions/services do not execute when tokens are invalid.
+- [ ] Tokens never appear in URLs, logs, or shared data.
+- [ ] Session/token rotation and execution expiry have clear recovery paths.
 
-**Kết luận:** trong Spring Web Flow, CSRF token bảo vệ các request mà browser gửi kèm session/cookie để tiếp tục execution và phát event. Hãy giữ riêng ba thành phần **flow execution URL**, **event ID** và **CSRF token**; dùng POST cho thao tác thay đổi trạng thái; đưa token vào form/Ajax request; và kiểm thử filter chain trước khi event đến FlowExecutor. Khi token thiếu hoặc sai, request phải bị từ chối trước action nghiệp vụ. Khi token hợp lệ, Web Flow vẫn cần binding, validation, authorization và idempotency theo đúng trách nhiệm của từng tầng.
+**Conclusion:** In Spring Web Flow, CSRF tokens protect requests that browsers send with session/cookie credentials to resume executions and fire events. Keep **flow execution URL**, **event ID**, and **CSRF token** distinct; use POST for state-changing actions; include tokens in forms and Ajax requests; and test the filter chain before events reach FlowExecutor. When a token is missing or invalid, the request must be rejected prior to business actions. When the token is valid, Web Flow still requires binding, validation, authorization, and idempotency according to each layer's responsibility.

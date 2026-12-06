@@ -1,25 +1,25 @@
-# Nhận diện điểm lỗi duy nhất và giới hạn tự phục hồi đa máy
+# Identifying Single Points of Failure and Multi-Host Self-Healing Limits
 
-Một ứng dụng Docker Compose chạy ba container `gateway`, `api` và `db` trên một máy có thể vượt healthcheck, có `restart: unless-stopped` và vẫn **ngừng phục vụ hoàn toàn nếu chính máy đó mất điện, ổ đĩa hỏng hoặc mất kết nối mạng**. Kể cả tăng `api` lên ba replica, nếu mọi replica vẫn nằm trên cùng một Docker Engine/host, chúng cùng chịu rủi ro từ nguồn điện, hệ điều hành, Docker daemon, filesystem, network uplink và tài nguyên vật lý của host. **Nhiều container không đồng nghĩa nhiều miền lỗi (failure domains).**
+A Docker Compose application running three containers—`gateway`, `api`, and `db`—on one machine can pass healthchecks, use `restart: unless-stopped`, and still **stop serving completely if that single machine loses power, suffers disk failure, or loses network connectivity**. Even scaling `api` to three replicas, as long as every replica runs on the same Docker Engine/host, they share the same risk from power, OS, Docker daemon, filesystem, network uplink, and host physical hardware. **Multiple containers do not equal multiple failure domains.**
 
-Trong môi trường phát triển và kiểm thử tích hợp, triển khai một host bằng Docker Compose rất hữu ích: dễ tái tạo service, network, volume, environment, healthcheck, secrets và phụ thuộc. Trong vận hành thực tế, chính sự đơn giản này cũng đặt ra giới hạn: Compose standalone **không tự chuyển container sang host khác** nếu host chứa Docker Engine không còn hoạt động. Một policy restart hoặc healthcheck có thể hỗ trợ phục hồi **trong phạm vi Engine đang chạy**, nhưng không biến hệ thống thành cụm HA đa máy.
+In development and integration testing environments, single-host deployment with Docker Compose is very effective: easy to reproduce services, networks, volumes, environments, healthchecks, secrets, and dependencies. In real operations, that same simplicity defines clear limits: standalone Compose **cannot automatically move containers to another host** when the host running the Docker Engine stops working. Restart policies and healthchecks can aid recovery **within an active Engine**, yet cannot turn a stack into a multi-node HA cluster.
 
-Bài thuộc chương **Triển khai trên một host** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là nhận diện các **single points of failure (SPOF)** ở hạ tầng và ứng dụng, xây bảng khả năng tự phục hồi theo từng kiểu sự cố, thực hành trên stack **Nginx → Python API → PostgreSQL** có named volume và secret, xác minh hành vi khi dừng service hoặc làm tiến trình lỗi, rồi xác định khi nào cần backup ngoài host, máy thay thế hoặc một hệ điều phối đa node thay vì tiếp tục điều chỉnh Compose.
+This lesson belongs to the **Single-Host Deployment** chapter of the **DEVOPS_DOCKER_COMPOSE** module. Its goal is to identify **single points of failure (SPOFs)** across infrastructure and applications, build a self-recovery capability table by failure mode, practice on an **Nginx → Python API → PostgreSQL** stack with named volume and secret, verify behavior when stopping services or crashing processes, and determine when off-host backups, standby machines, or a multi-node orchestrator are needed instead of continuing to tune Compose.
 
-> **An toàn thực hành:** Các lệnh `stop`, `start` và mô phỏng crash chỉ chạy trên project lab disposable, **không áp dụng trên production/shared Docker daemon**. Các password và địa chỉ trong bài chỉ là dữ liệu ví dụ. Những lệnh sau là hướng dẫn để người học tự kiểm chứng; STEP 4 không chạy Docker runtime hoặc thử phá hỏng máy thật.
+> **Practice safety:** `stop`, `start`, and simulated crash commands must run only on disposable lab projects, **never on production or shared Docker daemons**. Passwords and addresses in this lesson are illustrative data only. These commands are guides for self-verification; do not run destructive runtime experiments or attempt to break real machines.
 
-## 1. Điểm lỗi duy nhất là gì? Vì sao ba container vẫn có thể cùng ngừng?
+## 1. What Is a Single Point of Failure? Why Can Three Containers Stop Together?
 
-**Single point of failure (SPOF)** là thành phần mà một lỗi của nó có thể khiến chức năng cần cung cấp không còn khả dụng, vì không có đường thay thế đáp ứng được yêu cầu. SPOF không nhất thiết là một container: nó có thể là host vật lý, nguồn điện, disk chứa dữ liệu, một reverse proxy duy nhất, một database primary duy nhất, một NIC/uplink hoặc một dịch vụ phụ thuộc bên ngoài.
+A **single point of failure (SPOF)** is any component whose failure makes the required functionality unavailable because no fallback path meets the requirement. An SPOF does not have to be a container: it can be a physical host, power feed, data disk, lone reverse proxy, lone primary database, NIC/uplink, or an external dependency.
 
-Một triển khai trên một host có cấu trúc:
+A single-host deployment structure looks like:
 
 ```text
                         Client
                           │
                        DNS/route
                           │
-                 Host A: một máy
+                  Host A: one machine
            ┌──────────────┴────────────────┐
            │    Docker Engine + kernel     │
            │                               │
@@ -35,99 +35,99 @@ Một triển khai trên một host có cấu trúc:
            │  local named volume           │
            └──────────────┬────────────────┘
                           │
-            nguồn điện / RAM / CPU / disk /
-              mạng / OS / Docker daemon
+            power / RAM / CPU / disk /
+              network / OS / Docker daemon
                           │
-                 Cùng miền lỗi host A
+                 Shared Host A failure domain
 ```
 
-Một lỗi ở `api` không nhất thiết làm mất `db`. Nhưng **lỗi toàn host** làm cả gateway, API và database cùng không thể phục vụ. Nếu named volume chỉ nằm trên ổ đĩa host A, mất ổ đĩa còn có thể làm mất **bản dữ liệu đang lưu**, không chỉ gây downtime.
+An error inside `api` does not necessarily take down `db`. However, a **full host failure** takes down gateway, API, and database together. If the named volume resides only on Host A's drive, losing that drive can also destroy **the live data itself**, not just cause downtime.
 
-### Hai trục đánh giá: chức năng và miền lỗi
+### Two Assessment Axes: Functionality and Failure Domain
 
-| Thành phần | Nếu thành phần lỗi thì điều gì xảy ra? | Có còn thành phần thay thế không? |
+| Component | What Happens If It Fails? | Is There a Fallback? |
 | --- | --- | --- |
-| Một tiến trình API | Request tới replica đó thất bại | Có thể restart hoặc các replica khác xử lý nếu đã cấu hình routing phù hợp |
-| Gateway duy nhất | Client mất điểm vào, dù API/DB còn chạy | Không, nếu không có ingress/proxy thay thế |
-| PostgreSQL duy nhất | Luồng cần ghi/đọc DB không hoàn thành | Không, nếu chưa có replication/failover và ứng dụng kết nối lại được |
-| Named volume trên một SSD | Không còn truy cập hoặc mất dữ liệu khi SSD hỏng | Không, nếu chưa có backup/replica độc lập |
-| Host A | Toàn bộ container cùng dừng phục vụ | Không, nếu không có host B và cơ chế chuyển tải |
-| DNS hoặc mạng upstream | Client không tới được điểm vào | Chỉ khi có đường mạng/DNS/ingress thay thế đã kiểm thử |
-| External payment/email/queue | Một phần nghiệp vụ thất bại dù local services healthy | Phụ thuộc kiến trúc dự phòng, retry và hợp đồng dịch vụ |
+| One API process | Requests hitting that replica fail | May restart or other replicas serve if proper routing is configured |
+| Lone gateway | Clients lose the entry point even while API/DB run | No, without an alternate ingress/proxy |
+| Lone PostgreSQL | Flows needing DB reads/writes fail | No, without replication/failover and app reconnect handling |
+| Named volume on one SSD | Data becomes unreachable or lost if SSD fails | No, without independent backups/replicas |
+| Host A | All containers stop serving together | No, without Host B and traffic/workload cutover |
+| DNS or upstream network | Clients cannot reach the entry point | Only with tested alternate network/DNS/ingress paths |
+| External payment/email/queue | Part of business workflow fails while local services stay healthy | Depends on fallback architecture, retries, and SLAs |
 
-**Điểm mấu chốt:** Cần định nghĩa chức năng cần bảo vệ. Một hệ thống có thể vẫn trả trang tĩnh khi DB hỏng nhưng chức năng đặt hàng không dùng được; do đó đừng chỉ nhìn “website có trả HTTP 200” để kết luận không có SPOF.
+**Key takeaway:** Define which functions must be protected. A site might still return static pages when the DB is down while order checkout fails; never look only at "website returned HTTP 200" to conclude there is no SPOF.
 
-## 2. Phân biệt restart, healthcheck, replica và khôi phục đa máy
+## 2. Distinguishing Restarts, Healthchecks, Replicas, and Multi-Host Recovery
 
-Docker Compose khai báo mô hình và điều phối thao tác trên Docker Engine đang được chọn. Docker Engine cung cấp chính sách restart cho container. Hai tầng này khác với một cluster scheduler có thể quyết định đặt workload lên **host khác**.
+Docker Compose declares the model and drives operations on the targeted Docker Engine. Docker Engine enforces container restart policies. These two layers differ from a cluster scheduler capable of placing workloads onto **another host**.
 
-| Cơ chế | Điều kiện/tác dụng chính | Những gì **không** tự thực hiện |
+| Mechanism | Primary Condition / Effect | What It Does **Not** Do Automatically |
 | --- | --- | --- |
-| `restart: on-failure` | Engine cố restart container khi tiến trình chính exit nonzero theo policy | Không restart chỉ vì `unhealthy`; không di chuyển giữa host |
-| `restart: unless-stopped` | Engine xử lý tự restart theo policy, tôn trọng trạng thái dừng thủ công | Không làm host mất điện tự sống lại; không tạo node dự phòng |
-| `healthcheck` | Chạy phép thử trong container để ghi trạng thái `healthy`/`unhealthy` | Không tự sửa bug, đổi traffic hoặc restart container chỉ vì unhealthy |
-| `depends_on.condition: service_healthy` | Compose chờ dependency đạt health ở giai đoạn start theo mô hình | Không bảo đảm dependency luôn sống sau khi app đã start |
-| `docker compose up --scale api=3` | Tạo/giảm số container `api` trên daemon hiện tại | Không tự autoscale theo CPU; không phân tán đa host |
-| Backup | Tạo bản sao dữ liệu để khôi phục có kế hoạch | Không tự duy trì HTTP availability hoặc tự failover |
-| Docker Swarm / Kubernetes | Có thể duy trì desired workload và reschedule trên cluster nhiều node | Không tự bảo đảm zero downtime, dữ liệu phân tán hay recovery nếu cluster thiếu tài nguyên |
+| `restart: on-failure` | Engine tries restarting container when main process exits non-zero per policy | Does not restart just for `unhealthy`; does not move across hosts |
+| `restart: unless-stopped` | Engine auto-restarts per policy, respecting manual-stop state | Does not revive a powered-off host; does not create standby nodes |
+| `healthcheck` | Runs a probe inside container to record `healthy`/`unhealthy` | Does not fix bugs, shift traffic, or restart containers solely for unhealthy |
+| `depends_on.condition: service_healthy` | Compose waits for dependency health at start per model | Does not keep dependency alive after the app starts |
+| `docker compose up --scale api=3` | Creates/reduces `api` container count on current daemon | Does not autoscale by CPU; does not distribute across multiple hosts |
+| Backups | Creates data copies for planned recovery | Does not maintain HTTP availability or auto-fail over |
+| Docker Swarm / Kubernetes | Can maintain desired workload counts and reschedule across multi-node clusters | Does not guarantee zero downtime, distributed data, or recovery if cluster lacks capacity |
 
-### Một container `unhealthy` vẫn có thể `running`
+### An `unhealthy` Container Can Stay `running`
 
-Nếu endpoint healthcheck của API trả 503 nhưng tiến trình Python chưa thoát, Docker thường ghi `State.Status=running` cùng `State.Health.Status=unhealthy`. Docker Engine **không mặc định tự restart vì health status đó**. Đổi `restart: always` không làm probe 503 trở thành 200. Cần điều tra dependency, sửa probe/app, hoặc thiết kế controller bên ngoài nếu yêu cầu thay container theo health.
+If an API's healthcheck endpoint returns 503 while the Python process keeps running, Docker typically reports `State.Status=running` alongside `State.Health.Status=unhealthy`. The Docker Engine **does not automatically restart solely because of that health status**. Changing to `restart: always` will not turn a 503 probe into 200. Investigate dependencies, fix the probe/app, or build an external controller if health-driven container replacement is required.
 
-### Restart không có nghĩa reschedule
+### Restart Does Not Mean Reschedule
 
-Khi PID 1 lỗi và Engine vẫn hoạt động, restart policy có thể đưa **cùng container** chạy lại trên **cùng daemon**. Nếu cả kernel/host A đã chết, daemon A không còn khả năng thực hiện policy. `docker compose up -d` cũng không âm thầm kết nối một host B để tạo container thay thế.
+When PID 1 dies while the Engine stays up, a restart policy brings the **same container** back on the **same daemon**. If Host A's kernel/machine dies, daemon A can no longer enforce any policy. `docker compose up -d` also will not silently connect to Host B to spin up replacement containers.
 
-### Ba replica trên host A vẫn chia sẻ host A
+### Three Replicas on Host A Still Share Host A
 
 ```text
 Host A
 ┌─────────────────────────────────┐
 │ api-1   api-2   api-3           │
-│      cùng Docker Engine        │
-│      cùng CPU/RAM/power/network │
+│      same Docker Engine         │
+│      same CPU/RAM/power/network │
 └─────────────────────────────────┘
               │
-      Host A không còn
+         Host A lost
               ▼
-        Cả ba đều mất
+         All three lost
 ```
 
-Một replica có thể thay thế capacity của **process** khác, nhưng không thay thế **failure domain**. Muốn chịu được mất host, workload phải được trải qua nhiều node đủ điều kiện và có hạ tầng kết nối/định tuyến phục hồi phù hợp.
+Additional replicas absorb capacity or **process** crashes, not **failure domains**. To survive losing a host, workloads must span multiple qualified nodes backed by resilient networking and traffic routing.
 
-## 3. Phân loại sự cố trước khi quyết định cách bảo vệ
+## 3. Classify Failure Modes Before Choosing Protections
 
-Không phải lỗi nào cũng cần Kubernetes; và không phải lỗi nào `restart` giải quyết được.
+Not every bug demands Kubernetes; and not every failure can be solved by `restart`.
 
-| Sự cố | Phạm vi ảnh hưởng điển hình | Compose/Engine trên một host có thể làm gì? | Còn thiếu gì? |
+| Failure | Typical Blast Radius | What Can Single-Host Compose/Engine Do? | What Is Still Missing? |
 | --- | --- | --- | --- |
-| API exit nonzero | Một container API | Restart theo policy, nếu daemon còn hoạt động | App phải sẵn sàng lại, retry/idempotency và giám sát |
-| API deadlock nhưng PID vẫn sống | Có thể một endpoint/replica | Healthcheck phát hiện nếu probe đúng | Không có controller built-in thay thế unhealthy |
-| DB process crash | Luồng cần DB bị gián đoạn | Có thể restart container trên cùng host | Recovery DB, kiểm tra dữ liệu và reconnect clients |
-| Nginx gateway stop | Toàn bộ client đi qua gateway mất điểm vào | Có thể start/restart gateway | Ingress redundancy và routing khi có nhiều node |
-| Docker daemon restart | Nhiều container trong daemon bị tác động tùy tình huống | Policy có thể khởi động lại container đủ điều kiện sau khi daemon hoạt động | Không cứu được nếu host không trở lại; cần kiểm tra readiness |
-| Host OS/kernel/power down | Mọi service trên host | **Không thể tự chạy lệnh khi host mất** | Host khác + scheduler/failover + ingress |
-| SSD đầy | App/log/DB có thể lỗi ghi | Quan sát và giải phóng tài nguyên có kiểm soát | Dung lượng, quota, log rotation, cảnh báo và storage dự phòng |
-| SSD hỏng/mất PGDATA | Dữ liệu database có thể mất hoặc không đọc được | Restart không làm tái tạo dữ liệu cũ | Backup ngoài host, restore đã diễn tập hoặc DB replication |
-| Sai secret, schema migration lỗi | Service có thể running nhưng không thực hiện nghiệp vụ | Log/healthcheck giúp phát hiện | Quản lý cấu hình, rollback và migration an toàn |
-| External DNS/uplink hỏng | Client không thể đến host | Container có thể vẫn healthy nội bộ | Đường mạng/DNS/ingress thay thế và giám sát từ ngoài |
-| Registry không truy cập được | Deploy/pull image mới có thể thất bại | Container đang chạy có thể vẫn phục vụ | Image cache/registry dự phòng theo nhu cầu recovery |
+| API exits non-zero | One API container | Restart per policy if daemon stays up | App recovery, retries/idempotency, and monitoring |
+| API deadlocks while PID stays alive | Potentially one endpoint/replica | Healthcheck detects it if probe is sound | No built-in controller replacing unhealthy containers |
+| DB process crashes | DB-dependent flows interrupted | Can restart container on same host | DB recovery, data integrity checks, client reconnects |
+| Nginx gateway stops | All clients routing via gateway lose entry point | Can start/restart gateway | Ingress redundancy and multi-node routing |
+| Docker daemon restarts | Multiple containers impacted depending on config | Policies restart eligible containers once daemon returns | Helpless if host never returns; readiness checks still needed |
+| Host OS/kernel/power down | Every service on the host | **Cannot execute anything when host is dead** | Another host + scheduler/failover + ingress |
+| SSD full | App/log/DB writes fail | Inspect and clean resources carefully | Disk headroom, quotas, log rotation, alerts, spare storage |
+| SSD fails / PGDATA lost | Database data lost or unreadable | Restarting cannot recreate old data | Off-host backups, rehearsed restores, or DB replication |
+| Bad secret, failed schema migration | Service runs yet business logic fails | Logs/healthchecks reveal errors | Config management, rollbacks, and safe migrations |
+| External DNS/uplink failure | Clients cannot reach the host | Containers may stay healthy internally | Alternate network/DNS/ingress paths and off-host monitoring |
+| Unreachable registry | Deploying/pulling new images fails | Running containers can continue serving | Image caches / standby registry per recovery needs |
 
-**Đánh giá nên dựa trên tình huống cụ thể**, chẳng hạn “một process crash”, “một container unhealthy”, “một host mất hoàn toàn”, “một ổ đĩa không thể phục hồi”, “dịch vụ đã trở lại nhưng dữ liệu thiếu”. Những tình huống này có biện pháp và mục tiêu khôi phục khác nhau.
+**Evaluate concrete scenarios**, such as "one process crash," "one unhealthy container," "complete host loss," "unrecoverable disk failure," or "service returned yet data is missing." Each scenario requires different safeguards and recovery targets.
 
-## 4. Phòng lab: một host chạy ba tầng và giữ dữ liệu trong named volume
+## 4. Lab: Single Host Running Three Tiers with Data in a Named Volume
 
-Lab sử dụng stack có đường đi:
+The lab uses a stack structured as:
 
 ```text
 Host: http://127.0.0.1:18091
           │
           ▼
  gateway (Nginx:80)
-     ├─ GET /health      → gateway tự trả 200
-     ├─ GET /ready       → proxy tới API readiness
-     └─ /api/visits      → proxy tới Python API
+     ├─ GET /health      → gateway responds 200 directly
+     ├─ GET /ready       → proxies to API readiness
+     └─ /api/visits      → proxies to Python API
                                │
                                ▼
                        db (PostgreSQL:5432)
@@ -136,17 +136,17 @@ Host: http://127.0.0.1:18091
                         named volume db_data
 ```
 
-Thực hành sẽ **cố ý phân biệt**:
+This exercise **intentionally distinguishes**:
 
-- Gateway còn trả `/health` ngay cả khi API hoặc DB gặp lỗi.
-- API có `/health/live` (process sống) và `/health/ready` (truy vấn DB thật).
-- Một lệnh POST ghi bộ đếm vào PostgreSQL để kiểm chứng dữ liệu qua restart/recreate, không nhầm “container chạy” với “nghiệp vụ đúng”.
-- Khi dừng API hay DB, lỗi có thể xảy ra dù các container còn lại vẫn hoạt động.
-- Khi tiến trình API bị kết thúc bất thường, restart policy có thể phục hồi **trên cùng host**.
+- Gateway keeps returning `/health` even when API or DB fails.
+- API exposes `/health/live` (process alive) and `/health/ready` (runs real DB query).
+- POST writes a counter to PostgreSQL to test persistence across restarts/recreations without confusing "container up" with "business function works."
+- Stopping API or DB breaks functionality even while remaining containers stay up.
+- Killing the API process abnormally recovers **on the same host** via restart policy.
 
-Đây là lab nhỏ cho môi trường phát triển, **không phải reference production hoàn chỉnh**. API dùng Python standard library và một role bootstrap có quyền rộng để giảm bước chuẩn bị; production cần role ít quyền, TLS/auth, pooling, observability, backup, kiểm soát resource và reverse proxy có service discovery phù hợp.
+This is a minimal dev lab, **not a complete production reference**. The API uses Python's standard library and a broad bootstrap role to simplify setup; production requires least-privilege roles, TLS/auth, connection pooling, observability, backups, resource limits, and service-discovery-aware reverse proxies.
 
-### 4.1. Các tệp cần tạo
+### 4.1. Files to Create
 
 ```text
 single-host-spof-lab/
@@ -163,25 +163,25 @@ single-host-spof-lab/
     └── db_password.txt
 ```
 
-Từ một thư mục **lab mới** trên máy chỉ dùng để thử nghiệm, Bash/Zsh/WSL2:
+Inside a fresh **lab directory** on a test-only machine, Bash/Zsh/WSL2:
 
 ```bash
 mkdir -p api nginx db secrets
 printf 'only-for-single-host-lab\n' > secrets/db_password.txt
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path '.\api', '.\nginx', '.\db', '.\secrets' | Out-Null
 Set-Content -Path '.\secrets\db_password.txt' -Value 'only-for-single-host-lab'
 ```
 
-Password trong bài là công khai để học, **không sử dụng trên server thật**. Nếu đưa lab vào Git, phải loại file secret thực khỏi version control; secret file của Compose local vẫn phụ thuộc quyền trên host và không tự bảo đảm mã hóa at-rest.
+The password here is public for learning; **never use it on real servers**. If placing the lab in Git, exclude real secret files from version control; local Compose secret files still depend on host file permissions and are not encrypted at rest automatically.
 
-### 4.2. Compose file hoàn chỉnh
+### 4.2. Complete Compose File
 
-Lưu `compose.yaml`:
+Save `compose.yaml`:
 
 ```yaml
 name: single-host-spof-lab
@@ -277,18 +277,18 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Giải thích cấu trúc:
+Structure explanation:
 
-1. Chỉ `gateway` publish cổng `127.0.0.1:18091`; `api` và `db` không trực tiếp mở host port. Trong nhiều môi trường Docker Desktop/remote context, cách truy cập published loopback cần được xác minh trên **host daemon đích**.
-2. `gateway` và `api` chung `app_net`; `api` và `db` chung `data_net`. Gateway không có đường mạng trực tiếp tới DB qua network đã khai báo. `internal: true` hỗ trợ cô lập network dữ liệu nhưng không phải thay thế firewall hoặc SQL grants.
-3. `depends_on` giúp điều phối startup: DB healthy → API healthy → gateway start. Nó **không** tự gửi traffic sang gateway khác hoặc bảo đảm dependent sẽ luôn khỏe nếu DB gặp lỗi về sau.
-4. `restart: unless-stopped` hỗ trợ Engine xử lý process exit theo policy, nhưng **không tự restart container bị stop thủ công** và không chuyển workload sang host B.
-5. `db_data` là **named volume** được quản lý bởi Docker Engine của host chạy stack. Khi host mất disk, volume không tự được nhân bản sang máy khác.
-6. `db_password` là secret file dùng cho DB bootstrap và API truy cập. Thay file secret **không tự đổi password role đã có trong cluster PostgreSQL**.
-7. File `001-init.sql` chạy trong lần khởi tạo cluster **đầu tiên**; nó không tự chạy lại khi container được restart hoặc database đã có dữ liệu trong volume.
-8. Cấu hình `healthcheck` của gateway chỉ gọi chính Nginx; app healthcheck kiểm tra SQL thật, nhưng cả hai vẫn chưa chứng minh khả năng phục vụ khi **host không còn hoạt động**.
+1. Only `gateway` publishes `127.0.0.1:18091`; `api` and `db` open no host ports directly. Across Docker Desktop or remote contexts, verify loopback accessibility on the **target daemon host**.
+2. `gateway` and `api` share `app_net`; `api` and `db` share `data_net`. Gateway has no direct network route to DB under these network settings. `internal: true` helps isolate the data network, though it does not replace firewalls or SQL grants.
+3. `depends_on` orders startup: DB healthy → API healthy → gateway start. It does **not** shift traffic to another gateway or keep dependents healthy if DB fails later.
+4. `restart: unless-stopped` tells the Engine to handle process exits per policy, yet **does not auto-restart manually stopped containers** and never moves workloads to Host B.
+5. `db_data` is a **named volume** managed by the stack host's Docker Engine. When the host loses its disk, the volume is not automatically replicated elsewhere.
+6. `db_password` is a secret file used for DB bootstrap and API connections. Editing the secret file **does not automatically alter existing role passwords in the PostgreSQL cluster**.
+7. `001-init.sql` runs only during **first-time** cluster initialization; it does not re-run on container restarts or when the volume already contains data.
+8. Gateway's `healthcheck` calls only Nginx itself; the app healthcheck executes real SQL, yet neither proves service continuity when **the host is no longer operational**.
 
-### 4.3. Khởi tạo bảng trong `db/001-init.sql`
+### 4.3. Initialize the Table in `db/001-init.sql`
 
 ```sql
 CREATE TABLE IF NOT EXISTS public.visit_count (
@@ -301,9 +301,9 @@ VALUES (1, 0)
 ON CONFLICT (id) DO NOTHING;
 ```
 
-Chỉ có một hàng `id=1` làm bộ đếm lab. `ON CONFLICT DO NOTHING` cho phép câu INSERT không tạo hàng trùng trong tình huống cần chạy lại SQL bằng migration riêng. Tuy nhiên file init được PostgreSQL image chính thức đọc **khi PGDATA chưa có cluster**, không phải mỗi lần chạy Compose.
+Only one row `id=1` serves as the lab counter. `ON CONFLICT DO NOTHING` makes the INSERT idempotent if SQL must ever re-run in a separate migration. Remember the official PostgreSQL image runs init files **only when PGDATA has no cluster yet**, not on every Compose run.
 
-### 4.4. API image trong `api/requirements.txt` và `api/Dockerfile`
+### 4.4. API Image in `api/requirements.txt` and `api/Dockerfile`
 
 ```text
 psycopg[binary]==3.2.3
@@ -322,11 +322,11 @@ EXPOSE 8080
 CMD ["python", "-u", "app.py"]
 ```
 
-API dùng thư viện HTTP của Python, còn Psycopg 3 giúp gửi SQL đến PostgreSQL. Lần build đầu tiên có thể cần tải base image và package từ registry/index phù hợp. `USER 10001` chạy process không dùng root; file app và secret phải có quyền đọc thích hợp. Đối với production nên dùng WSGI/ASGI server thích hợp, quản lý workers, signal, timeout, pool, CPU/memory và cập nhật dependency bảo mật.
+The API uses Python's HTTP server and Psycopg 3 to query PostgreSQL. Initial builds pull the base image and packages from appropriate registries/indexes. `USER 10001` runs non-root; ensure app files and secrets have readable permissions. Production should use an appropriate WSGI/ASGI server, worker management, signal handling, timeouts, connection pooling, CPU/memory limits, and security patching.
 
-### 4.5. API: phân biệt liveness, readiness và ghi dữ liệu
+### 4.5. API: Separating Liveness, Readiness, and Data Writes
 
-Lưu `api/app.py`:
+Save `api/app.py`:
 
 ```python
 import json
@@ -411,16 +411,16 @@ print("API_LISTENING_8080", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 ```
 
-Điểm cần hiểu:
+Key takeaways:
 
-- `GET /health/live` không hỏi database, nên chỉ chứng minh process HTTP còn phản hồi.
-- `GET /health/ready` thực hiện `SELECT` qua tài khoản và network của app, nên phát hiện DB không truy cập được hoặc bảng thiếu.
-- `GET /api/visits` trả dữ liệu thật từ PostgreSQL; `POST /api/visits` tăng bộ đếm bằng một câu `UPDATE ... RETURNING`. Transaction được commit khi thoát thành công khỏi connection context.
-- Ứng dụng có thể chạy nhưng trả `503` nếu DB hỏng. Đây là phản ứng tốt hơn việc gán mọi lỗi DB thành “API container chết”.
-- HTTP probe không thay thế test nghiệp vụ toàn diện. `POST` trong lab **không có idempotency key**; retry tự động sau timeout có thể tăng bộ đếm hai lần nếu lần đầu đã commit.
-- Code log **loại lỗi**, không in mật khẩu; dự án thật cần logs có cấu trúc, request ID, metrics và truy vết tương quan.
+- `GET /health/live` does not query the database, proving only that the HTTP process responds.
+- `GET /health/ready` runs a `SELECT` using the app's credentials and network, catching DB unreachability or missing tables.
+- `GET /api/visits` returns real PostgreSQL data; `POST /api/visits` increments the counter via `UPDATE ... RETURNING`. Transactions commit upon clean exit from the connection context.
+- The app keeps running while returning `503` if DB fails—better than conflating every DB error with "API container dead."
+- HTTP probes do not replace full business testing. `POST` in the lab **lacks an idempotency key**; blind client retries after a timeout could double-increment if the first write committed.
+- Logs print **exception class names** without printing passwords; real projects need structured logs, request IDs, metrics, and correlation tracing.
 
-### 4.6. Gateway trong `nginx/default.conf`
+### 4.6. Gateway in `nginx/default.conf`
 
 ```nginx
 server {
@@ -454,15 +454,15 @@ server {
 }
 ```
 
-`proxy_pass http://api:8080;` trong block `/api/` giữ đường dẫn dạng `/api/visits` để trùng với route của Python. `GET /health` tự trả `200` tại Nginx **ngay cả khi API/DB lỗi**; `GET /ready` truy cập tới backend nên kiểm tra được một phần đường đi. Đừng gọi `/health` một lần rồi kết luận end-to-end thành công.
+`proxy_pass http://api:8080;` inside `/api/` preserves the `/api/visits` path matching Python's routes. `GET /health` returns `200` straight from Nginx **even when API/DB are down**; `GET /ready` calls the backend and tests part of the chain. Never call `/health` alone and declare end-to-end success.
 
-**Giới hạn DNS/upstream:** Nginx trong cấu hình lab có thể resolve tên `api` khi tải cấu hình và cache địa chỉ. Nếu API container được **recreate** với IP khác, gateway có thể giữ upstream IP cũ, trả `502` dù API mới healthy. Trong lab, xác minh/reload Nginx hoặc recreate gateway có kiểm soát. Production phải thiết kế dynamic DNS/service discovery và health-aware routing phù hợp; **không** xem lab này là load balancer HA.
+**DNS/upstream limit:** Nginx in this lab config resolves `api` when loading configuration and caches the IP. If the API container is **recreated** with a new IP, the gateway may hold the stale upstream IP and return `502` even after the new API is healthy. In the lab, verify/reload Nginx or recreate the gateway deliberately. Production requires dynamic DNS/service discovery and health-aware routing; **never** treat this lab as an HA load balancer.
 
-## 5. Chạy lab và ghi lại trạng thái baseline
+## 5. Run the Lab and Record Baseline State
 
-### Bước 1 — Preflight
+### Step 1 — Preflight
 
-Từ thư mục `single-host-spof-lab` đã chứa các file trên:
+From `single-host-spof-lab` holding the files above:
 
 ```bash
 docker context show
@@ -471,24 +471,24 @@ docker compose -p single-host-spof-lab -f compose.yaml config --quiet
 docker compose -p single-host-spof-lab -f compose.yaml config --services
 ```
 
-Xác nhận Docker context/daemon **thuộc môi trường thực hành**, không phải production hoặc remote server có dữ liệu thật. `config --quiet` chỉ kiểm tra cấu hình Compose, **không** chứng minh Docker daemon hay volume target an toàn. Nếu cổng `18091` đã được dùng, đổi mapping host port trong file và các lệnh `curl` cho nhất quán.
+Confirm the Docker context/daemon **belongs to your practice environment**, not production or a remote server holding real data. `config --quiet` validates only Compose syntax, **not** whether the daemon or target volume is safe. If port `18091` is occupied, change the host port mapping in the file and `curl` commands consistently.
 
-### Bước 2 — Dựng stack
+### Step 2 — Bring Up the Stack
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml up -d --build
 docker compose -p single-host-spof-lab -f compose.yaml ps -a
 ```
 
-Kỳ vọng sau thời gian khởi động phù hợp:
+Expected after startup settles:
 
-| Service | Trạng thái thường gặp | Lưu ý |
+| Service | Typical Status | Notes |
 | --- | --- | --- |
-| `db` | `Up (healthy)` | `pg_isready` cho thấy server nhận kết nối, không test SQL grants của API |
-| `api` | `Up (healthy)` | Healthcheck yêu cầu đọc bộ đếm trong DB thành công |
-| `gateway` | `Up (healthy)` | Chỉ chứng minh endpoint `/health` của Nginx trả lời |
+| `db` | `Up (healthy)` | `pg_isready` proves server accepts connections, not API SQL grants |
+| `api` | `Up (healthy)` | Healthcheck requires reading the counter from DB cleanly |
+| `gateway` | `Up (healthy)` | Proves only that Nginx's own `/health` endpoint responds |
 
-Xem log theo tầng:
+Inspect logs by tier:
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml logs --tail=60 db
@@ -496,11 +496,11 @@ docker compose -p single-host-spof-lab -f compose.yaml logs --tail=60 api
 docker compose -p single-host-spof-lab -f compose.yaml logs --tail=60 gateway
 ```
 
-Với volume mới, PostgreSQL bootstrap và chạy `db/001-init.sql`, tạo hàng `total=0`. Nếu dùng volume từ lần trước, bộ đếm **không tự trở lại 0**, và file init **không tự chạy lại**. Không xóa volume chỉ vì số đếm khác kỳ vọng.
+With a fresh volume, PostgreSQL bootstraps and runs `db/001-init.sql`, inserting `total=0`. If reusing a prior volume, the counter **does not reset to 0** and the init file **does not re-run**. Never delete a volume solely because the counter value differs from expectations.
 
-### Bước 3 — Kiểm chứng qua gateway và database
+### Step 3 — Verify Through Gateway and Database
 
-Từ host chạy Docker daemon local của lab:
+From the host running the local lab Docker daemon:
 
 ```bash
 curl -i http://127.0.0.1:18091/health
@@ -511,7 +511,7 @@ curl -i -X POST http://127.0.0.1:18091/api/visits
 curl -i http://127.0.0.1:18091/api/visits
 ```
 
-Kỳ vọng với database mới:
+Expected on a fresh database:
 
 ```text
 GET  /health       → 200 "gateway-ok"
@@ -521,9 +521,9 @@ POST /api/visits   → 200 {"visits":1}
 GET  /api/visits   → 200 {"ready":true,"visits":1}
 ```
 
-Nếu đã từng POST trước đó trên volume cùng project, giá trị có thể lớn hơn; hãy ghi lại **số đếm thực tế** trước khi tạo yêu cầu tiếp theo. Trên PowerShell, dùng `curl.exe` khi cần cú pháp curl CLI thay vì alias `curl` của một số phiên bản.
+If POST ran previously against the same project volume, the count will be higher; record the **actual baseline count** before issuing the next request. In PowerShell, use `curl.exe` when native `curl` flags are needed instead of aliases.
 
-Đối chiếu dữ liệu PostgreSQL:
+Cross-check PostgreSQL directly:
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml exec -T db \
@@ -531,13 +531,13 @@ docker compose -p single-host-spof-lab -f compose.yaml exec -T db \
   -c 'SELECT id, total FROM public.visit_count;'
 ```
 
-Phản hồi client và dữ liệu DB phải nhất quán. Lệnh SQL trong container DB dùng kết nối local cho lab; nó **không** thay cho phép test qua gateway → API → DB. Bộ đếm chỉ minh họa một trạng thái bền vững; hệ thống thật còn phải bảo vệ transaction, backup, quyền truy cập và dữ liệu nhạy cảm.
+Client responses and DB rows must match. Running SQL inside the DB container tests locally for the lab; it **does not** substitute for testing gateway → API → DB. The counter demonstrates persistent state; real systems must also protect transactions, backups, access rights, and sensitive data.
 
-## 6. Thử lỗi cấp service: mất gateway, mất API và mất DB
+## 6. Service-Level Failure Tests: Losing Gateway, API, and DB
 
-### Tình huống A — Gateway dừng nhưng API/DB còn sống
+### Scenario A — Gateway Stops While API/DB Remain Alive
 
-Trên **project lab riêng**, chạy:
+On an **isolated lab project**, run:
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml stop gateway
@@ -545,18 +545,18 @@ docker compose -p single-host-spof-lab -f compose.yaml ps -a
 curl -i http://127.0.0.1:18091/health
 ```
 
-Kỳ vọng `curl` không thể kết nối hoặc không nhận được HTTP từ gateway. Trong khi đó `api` và `db` có thể vẫn `healthy`. Đây là bằng chứng **gateway duy nhất là SPOF của điểm vào**. `restart: unless-stopped` không lập tức bật lại container vừa được **dừng thủ công** bằng Compose.
+Expect `curl` to fail connecting or receive no HTTP response from gateway, while `api` and `db` stay `healthy`. This proves a **single gateway is an entry-point SPOF**. `restart: unless-stopped` does not immediately restart a container **manually stopped** with Compose.
 
-Khôi phục gateway:
+Restore gateway:
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml start gateway
 curl -i http://127.0.0.1:18091/health
 ```
 
-**Không rút ra kết luận “cứ restart policy là gateway tự phục hồi khỏi mọi lỗi”.** Lệnh stop chủ động khác với việc process crash; Engine áp dụng restart policy theo ngữ nghĩa riêng của manual stop.
+**Do not conclude "because we set a restart policy, gateway recovers automatically from every failure."** Intentional `stop` differs from a process crash; the Engine applies distinct manual-stop semantics.
 
-### Tình huống B — API dừng, gateway vẫn trả health 200
+### Scenario B — API Stops While Gateway Still Returns Health 200
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml stop api
@@ -567,9 +567,9 @@ curl -i http://127.0.0.1:18091/ready
 curl -i http://127.0.0.1:18091/api/visits
 ```
 
-Kỳ vọng `/health` của Nginx vẫn `200`, nhưng `/ready` và `/api/visits` có thể trả `502 Bad Gateway` hoặc lỗi upstream vì API không còn phục vụ. Đây là **false confidence** nếu bạn chỉ kiểm tra liveness gateway mà không kiểm tra đường đi nghiệp vụ.
+Expect Nginx `/health` to stay `200`, while `/ready` and `/api/visits` return `502 Bad Gateway` or upstream errors because the API is gone. Checking only gateway liveness without testing business paths gives **false confidence**.
 
-Khôi phục:
+Restore:
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml start api
@@ -577,7 +577,7 @@ docker compose -p single-host-spof-lab -f compose.yaml ps -a
 curl -i http://127.0.0.1:18091/ready
 ```
 
-Đợi API sẵn sàng lại trước khi kết luận. Nếu request qua gateway vẫn trả `502` sau **recreate** API, kiểm tra DNS/upstream của Nginx:
+Wait for API readiness before concluding. If gateway still returns `502` after **recreating** the API, inspect Nginx DNS/upstream state:
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml \
@@ -586,9 +586,9 @@ docker compose -p single-host-spof-lab -f compose.yaml \
   exec -T gateway nginx -s reload
 ```
 
-Việc reload chỉ là bước chẩn đoán/khắc phục trong lab; HA thực tế cần cơ chế upstream discovery đúng và nhiều điểm vào thích hợp.
+Manual reload is only a lab diagnostic/remediation step; true HA needs proper upstream discovery and redundant entry points.
 
-### Tình huống C — Database dừng, API còn process nhưng không ready
+### Scenario C — Database Stops; API Process Lives Yet Is Not Ready
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml stop db
@@ -599,9 +599,9 @@ curl -i http://127.0.0.1:18091/ready
 curl -i http://127.0.0.1:18091/api/visits
 ```
 
-Kỳ vọng gateway có thể vẫn `200` ở `/health`, nhưng readiness/API cần DB có thể trả `503`. Sau các lần healthcheck liên tiếp thất bại, `api` có thể chuyển sang `unhealthy` trong khi PID 1 vẫn chạy. Đây **không** phải tín hiệu để xóa volume hay khởi tạo lại database.
+Expect gateway `/health` to remain `200`, while readiness/DB-backed API endpoints return `503`. After consecutive failed healthchecks, `api` transitions to `unhealthy` even as PID 1 keeps running. This is **not** a signal to delete the volume or re-initialize the database.
 
-Khôi phục DB:
+Restore DB:
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml start db
@@ -613,63 +613,63 @@ docker compose -p single-host-spof-lab -f compose.yaml exec -T db \
   -c 'SELECT id, total FROM public.visit_count;'
 ```
 
-Khi DB trở lại và API tạo kết nối mới, bộ đếm phải **giữ giá trị trước khi dừng**. Named volume còn nhưng vẫn nằm trên **cùng host và ổ đĩa**; nó không phải bản sao off-host và không đủ để phục hồi sau khi host/disk bị mất hoàn toàn.
+Once DB recovers and the API reconnects, the counter must **retain its pre-stop value**. The named volume persists yet still sits on the **same host and disk**; it is not an off-host copy and cannot recover from total host/disk loss.
 
-### Kết quả rút ra từ ba tình huống
+### Takeaways from the Three Scenarios
 
-| Service lỗi | Gateway `/health` | Client `/api/visits` | Biện pháp phục hồi trong lab |
+| Failing Service | Gateway `/health` | Client `/api/visits` | Lab Recovery Action |
 | --- | --- | --- | --- |
-| `gateway` dừng | Không truy cập được | Không truy cập được | `start gateway` trên cùng host |
-| `api` dừng | Vẫn có thể `200` | Lỗi upstream/`502` | `start api`, kiểm tra/reload proxy nếu cần |
-| `db` dừng | Vẫn có thể `200` | API thường báo `503` | `start db`, xác nhận DB/readiness và dữ liệu |
+| `gateway` stopped | Unreachable | Unreachable | `start gateway` on same host |
+| `api` stopped | Still `200` | Upstream error / `502` | `start api`; check/reload proxy if needed |
+| `db` stopped | Still `200` | API usually returns `503` | `start db`, confirm DB/readiness and data |
 
-Đây là **mất một tầng dịch vụ trên host vẫn hoạt động**. Nó chưa mô phỏng mất nguồn điện, ổ đĩa, network host hay daemon. Không được gọi các phép thử trên là “đã chứng minh auto failover đa máy”.
+These simulate **losing one service tier while the host stays alive**. They do not simulate power loss, disk failure, host networking loss, or daemon failure. Never claim these tests "proved multi-host auto-failover."
 
-## 7. Thử lỗi tiến trình bất thường và hiểu chính sách restart
+## 7. Simulate Abnormal Process Crash and Understand Restart Policies
 
-Thí nghiệm sau chỉ dành cho **container API của project lab**, không tác động sang host khác. Khi đã khôi phục API và DB về trạng thái `healthy`, lấy container ID hiện tại:
+The next experiment targets **only the lab project's API container**, affecting no other hosts. Once API and DB are back to `healthy`, grab the current container ID:
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml ps -a -q api
 ```
 
-Để mô phỏng tiến trình chính bị kết thúc bất thường, chạy **từ trong API container**:
+To simulate an unexpected termination of the primary process, run **inside the API container**:
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml exec -T api \
   python -c 'import os,signal; os.kill(1,signal.SIGKILL)'
 ```
 
-Lệnh `exec` này có thể tự báo lỗi hoặc mất kết nối vì PID 1 trong container bị kill, **đó là tình huống cố tình tạo**. Vì `api` khai báo `restart: unless-stopped` và Engine vẫn hoạt động, Engine thường sẽ thử restart lại container theo policy. Chờ vài nhịp và quan sát:
+This `exec` command itself may error or drop connection because PID 1 inside the container was killed—**that is intentional**. Since `api` sets `restart: unless-stopped` and the Engine remains running, the Engine will normally try restarting the container per policy. Wait a few seconds and inspect:
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml ps -a
 docker compose -p single-host-spof-lab -f compose.yaml logs --tail=60 api
 ```
 
-Để xem số lần Engine restart, thay `CONTAINER_ID` bằng ID thực của API container hiện còn:
+To check the Engine's restart count, replace `CONTAINER_ID` with the real API container ID:
 
 ```bash
 docker inspect CONTAINER_ID \
   --format 'status={{.State.Status}} restarts={{.RestartCount}} exit={{.State.ExitCode}}'
 ```
 
-`CONTAINER_ID` là placeholder, **không chạy nguyên văn**. Khi container được restart bởi Engine, thường ID vẫn giữ; khi bị **recreate** qua Compose, ID sẽ khác. Trạng thái `healthy` có thể trở lại sau khi Python process start và truy vấn DB thành công.
+`CONTAINER_ID` is a placeholder—**do not run it literally**. When restarted by the Engine, the ID usually stays the same; when **recreated** via Compose, the ID changes. `healthy` status should return once Python restarts and queries the DB cleanly.
 
-**Phân biệt ba trường hợp:**
+**Distinguish three cases:**
 
-1. **Process exit/crash:** restart policy có thể được Engine thực thi trên cùng container/host.
-2. **Process vẫn sống nhưng readiness thất bại:** healthcheck báo `unhealthy`, nhưng restart policy không mặc định được kích hoạt bởi health status đơn thuần.
-3. **Cả host mất:** Docker Engine không chạy được policy, không có nơi để restart container **nếu không có host khác và cơ chế điều phối độc lập**.
+1. **Process exit/crash:** restart policies can be enforced by the Engine on the same container/host.
+2. **Process alive yet readiness failing:** healthcheck reports `unhealthy`, though restart policies do not trigger solely from health status by default.
+3. **Entire host lost:** Docker Engine cannot run policies and has nowhere to restart containers **without another host and an independent orchestration layer**.
 
-Một ứng dụng có thể phục hồi process nhưng mất request đang xử lý, session trong RAM hoặc kết nối TCP hiện hành. Vì vậy cần graceful shutdown, retry/backoff, idempotency và kiểm thử dữ liệu sau phục hồi; “container Up” chưa đồng nghĩa người dùng không thấy lỗi.
+An application can recover its process while still losing in-flight requests, in-memory sessions, or active TCP connections. Therefore, graceful shutdown, retries/backoff, idempotency, and post-recovery data checks remain essential; "container Up" does not mean users saw zero errors.
 
-## 8. Lỗi toàn host: giới hạn không thể vượt qua bằng một Compose file
+## 8. Full Host Failure: Limits That Cannot Be Crossed with One Compose File
 
-Hãy tưởng tượng host A mất nguồn điện trong lúc toàn stack đang chạy:
+Imagine Host A loses power while the entire stack runs:
 
 ```text
-                 TRƯỚC LỖI
+                 BEFORE FAILURE
 
      ┌────────── Host A ──────────┐
      │ gateway  api  db           │
@@ -677,53 +677,53 @@ Hãy tưởng tượng host A mất nguồn điện trong lúc toàn stack đang
      │ network / Engine / volume  │
      └────────────────────────────┘
                     │
-           Nguồn điện host A mất
+             Host A loses power
                     ▼
-                 SAU LỖI
+                 AFTER FAILURE
 
-     Host A không thể phục vụ:
+     Host A cannot serve:
        gateway: unreachable
        api:     unreachable
        db:      unreachable
-       volume:  không truy cập được
+       volume:  inaccessible
 
-     Host B? Không tồn tại trong Compose standalone
-     Scheduler? Không có controller đa node
+     Host B? Does not exist in standalone Compose
+     Scheduler? No multi-node controller
 ```
 
-Không có healthcheck nào chạy được khi host không hoạt động, và daemon trên host đó cũng không thể bắt đầu container. Một dịch vụ giám sát từ ngoài có thể **phát hiện** host lỗi, nhưng muốn **khôi phục**, nó cần một host khác, quyền điều khiển hạ tầng, image, cấu hình, secrets và dữ liệu có thể sử dụng ở host đó.
+No healthcheck runs when the host is down, and its daemon cannot start containers. An external monitoring service can **detect** the host failure, yet **recovering** requires another host, infrastructure control rights, images, configs, secrets, and usable data on that host.
 
-### Vì sao không nên thử bằng cách tắt máy đang dùng?
+### Why Should You Not Test This by Shutting Down Your Active Machine?
 
-Đừng chạy `shutdown`/`poweroff`, ngắt network thật, xóa thư mục Docker data-root hoặc làm đầy ổ đĩa trên máy làm việc/shared server chỉ để chứng minh SPOF. Những hành động này có thể gây mất dữ liệu, làm hỏng các project khác và khó phục hồi. Nếu tổ chức muốn diễn tập lỗi host, dùng **VM/cluster test được ủy quyền**, có snapshot/backup, giới hạn blast radius, kế hoạch khôi phục và người vận hành chịu trách nhiệm.
+Never run `shutdown`/`poweroff`, yank real networks, wipe Docker data-root, or fill up disks on your workstation or shared servers just to prove an SPOF. Doing so risks data loss, breaks other projects, and complicates recovery. When an organization needs host-failure drills, run them on **authorized test VMs/clusters** with snapshots/backups, bounded blast radius, a recovery plan, and accountable operators.
 
-### Một kế hoạch diễn tập host failure đúng nghĩa
+### What a Real Host-Failure Drill Looks Like
 
-1. Dựng ít nhất hai **host độc lập** thuộc môi trường thử nghiệm và chuẩn bị image/registry đã được phê duyệt.
-2. Đặt service vào cluster scheduler hoặc thiết kế cơ chế chuyển tải có người vận hành, có health/readiness và ingress đúng.
-3. Xác minh dữ liệu có đường khôi phục khác host A: replicated storage, database replication hoặc backup restore.
-4. Thử tắt/mất kết nối **một VM test** trong phạm vi được phép.
-5. Đo thời gian client mất dịch vụ, thời gian phát hiện, thời gian ứng dụng sẵn sàng ở host còn lại và mức dữ liệu cần khôi phục.
-6. Sau diễn tập, kiểm tra dữ liệu, queue/job, session và khả năng vận hành khi một node còn lại thiếu capacity.
+1. Stand up at least two **independent hosts** in a test environment with approved images/registries.
+2. Place services on a cluster scheduler or an operator-run cutover path with health/readiness and proper ingress.
+3. Ensure data has a recovery path outside Host A: replicated storage, database replication, or backup/restore.
+4. Shut down or disconnect **one test VM** within approved bounds.
+5. Measure client downtime, detection time, time until readiness on the surviving host, and any data recovery needed.
+6. Post-drill, inspect data, queues/jobs, sessions, and whether the remaining node had sufficient capacity.
 
-Nếu mới chỉ dựng thêm một host B mà không có cơ chế tự schedule/recover, đó là **có máy dự phòng**, chưa chắc là **tự phục hồi đa máy**.
+Merely provisioning a second Host B without scheduling/recovery automation gives you a **standby machine**, not **multi-host self-healing**.
 
-## 9. Dữ liệu bền vững không đồng nghĩa dữ liệu được dự phòng
+## 9. Persistent Data Does Not Equal Backed-Up Data
 
-Trong lab, `db_data:/var/lib/postgresql/data` giúp dữ liệu tồn tại qua container restart/recreate và `docker compose down` thông thường. Nó **không** tạo một bản copy của database trên host B.
+In the lab, `db_data:/var/lib/postgresql/data` keeps data across container restarts/recreations and normal `docker compose down`. It does **not** copy the database onto Host B.
 
-| Biện pháp | Bảo vệ được điều gì? | Không bảo vệ được điều gì? |
+| Measure | What Does It Protect Against? | What Does It Fail to Protect Against? |
 | --- | --- | --- |
-| Docker named volume | Dữ liệu không nằm trong writable layer của container | Host/disk failure hoặc xóa nhầm volume |
-| `restart: unless-stopped` | Một số lỗi process trên daemon còn hoạt động | Host chết, database corruption, mất disk |
-| `docker compose down` không kèm `--volumes` | Giữ named volume managed theo mặc định | Không tạo backup và không bảo đảm app availability |
-| `pg_dump` trên cùng host rồi lưu cùng ổ đĩa | Có bản dump logic để phục hồi một số tình huống | Mất toàn bộ ổ đĩa/host cũng có thể mất dump |
-| Backup copy sang hệ thống độc lập | Có nguồn restore khi host/volume mất | Không bảo đảm zero downtime hoặc không mất transaction sau bản backup |
-| PostgreSQL replication qua host khác | Có thể giảm RPO/RTO theo mode và failover thiết kế | Không thay backup, không chống mọi lỗi logic/xóa nhầm được replicate |
+| Docker named volume | Keeps data out of container writable layers | Host/disk failure or accidental volume deletion |
+| `restart: unless-stopped` | Some process crashes while daemon runs | Host death, DB corruption, disk loss |
+| `docker compose down` without `--volumes` | Preserves managed named volumes by default | Does not create backups or guarantee app availability |
+| `pg_dump` saved on the same disk on the same host | Provides logical dump for some recoveries | Losing that disk/host can wipe the dump too |
+| Off-host backup copy | Provides restore source when host/volume dies | Does not give zero downtime or transactions committed after backup |
+| Cross-host PostgreSQL replication | Can lower RPO/RTO per sync mode and failover design | Does not replace backups; logical errors/accidental deletes replicate too |
 
-### Ví dụ backup logic trên lab
+### Logical Backup Example in the Lab
 
-Sau khi DB đã healthy, từ Bash/Zsh/WSL2 trên **máy chạy Docker CLI**:
+Once DB is healthy, from Bash/Zsh/WSL2 on the **machine running Docker CLI**:
 
 ```bash
 mkdir -p backups
@@ -731,38 +731,38 @@ docker compose -p single-host-spof-lab -f compose.yaml exec -T db \
   pg_dump -U lab_admin -d labdb -Fc > backups/labdb.dump
 ```
 
-`-T` tránh pseudo-TTY khi stream dữ liệu nhị phân, còn `>` là redirection của **shell đang chạy lệnh**, do đó file đích được tạo ở phía client. Nếu dùng remote Docker context, đó có thể là máy laptop/CI chứ không phải host chạy daemon. Trên một số PowerShell cũ, redirect chương trình native có thể làm thay đổi byte nhị phân; phải dùng phương pháp stream/backup tương thích platform, **không mặc định cùng lệnh hoạt động an toàn trên mọi shell**.
+`-T` avoids pseudo-TTY corruption when streaming binary bytes, while `>` is **redirection in the client shell**, creating the destination file on the CLI host. With a remote Docker context, that could be your laptop/CI rather than the daemon host. On older PowerShell versions, native command redirection can alter binary bytes; use a platform-appropriate binary-safe streaming/backup method rather than assuming the exact same command works across every shell.
 
-Lệnh này tạo **một bản dump logic của database `labdb`**, chưa bao gồm mọi role/global object hoặc toàn bộ cấu hình cluster. Một backup chỉ được coi là hữu ích khi bạn có **quy trình restore đã diễn tập** ở một môi trường khác, giữ credential, quyền, schema, extension và version tương thích phù hợp.
+This command generates **a logical dump of database `labdb`**, omitting server-level roles/globals or full cluster configs. A backup is useful only when paired with a **rehearsed restore procedure** in a separate environment keeping matching credentials, permissions, schemas, extensions, and versions.
 
-### Vì sao backup phải ra ngoài miền lỗi host?
+### Why Must Backups Leave the Host Failure Domain?
 
-Nếu backup nằm ngay trên SSD của host A và SSD đó hỏng, **bản chính và bản backup cùng mất**. Muốn chống mất host, cần lưu ở một vị trí độc lập: object storage có chính sách phiên bản/retention, máy backup riêng hoặc giải pháp được phê duyệt, đồng thời bảo vệ encryption/access và định kỳ thử restore. Không coi một ổ khác cùng máy hay một named volume thứ hai là bản sao chống lỗi toàn host.
+If backups live on Host A's SSD and that SSD dies, **both primary data and backups are lost together**. To survive host loss, store copies independently: versioned/retention-managed object storage, a separate backup server, or an approved solution with encryption/access controls and periodic restore drills. Never treat another directory on the same drive or a second named volume on the same machine as an off-host copy.
 
-### RPO và RTO phải được định nghĩa trước
+### RPO and RTO Must Be Defined Up Front
 
-- **RPO (Recovery Point Objective)**: mức dữ liệu tối đa có thể mất theo thời gian khi phục hồi. Nếu chỉ có backup mỗi đêm, có thể mất các giao dịch sau bản backup gần nhất; con số thực tế phụ thuộc chính sách, thời điểm backup thành công và log archive.
-- **RTO (Recovery Time Objective)**: thời gian mục tiêu để khôi phục chức năng sau sự cố. Nó bao gồm phát hiện lỗi, cấp máy, lấy image/secrets, phục hồi database, bật app và xác minh luồng nghiệp vụ.
-- **Replication** có thể giảm khả năng mất dữ liệu/tăng tốc failover nhưng vẫn có rủi ro lag, split-brain, corruption hoặc thao tác xóa nhầm được replicate; **backup** và **replication** giải quyết các nhóm rủi ro khác nhau.
+- **RPO (Recovery Point Objective)**: maximum data loss measured in time acceptable upon recovery. Nightly backups risk losing transactions committed since the last backup; real figures depend on policy, last verified backup timestamp, and log archiving.
+- **RTO (Recovery Time Objective)**: target time to restore service functionality after an incident. It encompasses detection, provisioning, fetching images/secrets, restoring the database, starting the app, and verifying business flows.
+- **Replication** can reduce data loss and speed up failover, yet carries risks of lag, split-brain, corruption, or replicated accidental deletes; **backups** and **replication** mitigate different failure classes.
 
-Với hệ thống chịu downtime được, một Compose host kèm backup off-host và runbook phục hồi thủ công có thể đáp ứng mục tiêu. Với RTO rất thấp hoặc yêu cầu chịu mất node tự động, cần nhiều failure domains và thiết kế điều phối/dữ liệu phức tạp hơn.
+For systems tolerating downtime, a single Compose host plus off-host backups and manual recovery runbooks can meet targets. For ultra-low RTO or automatic node-loss survivability, multiple failure domains and more sophisticated orchestration/data layers are required.
 
-## 10. Kiểm tra SPOF ngay cả khi đã có nhiều replica API
+## 10. Check for SPOFs Even with Multiple API Replicas
 
-Giả sử thay một API thành ba replica trên **cùng host**:
+Suppose we scale one API to three replicas on the **same host**:
 
 ```bash
-# Ví dụ cú pháp, KHÔNG chạy trên lab hiện tại nếu chưa chuẩn bị
-# upstream discovery/load balancing cho nhiều replica.
+# Syntax example; DO NOT run on the current lab unless configured with
+# multi-replica upstream discovery/load balancing.
 docker compose -p example-app -f compose.yaml up -d --scale api=3
 ```
 
-Việc có ba container `api` chỉ giúp giảm phụ thuộc vào **một process API**, và chỉ có ý nghĩa khi proxy có thể phân phối request tới replica healthy. Nếu Nginx cấu hình một upstream duy nhất được resolve một lần hoặc giữ IP cũ, client vẫn có thể gặp lỗi dù replica khác running.
+Having three `api` containers reduces reliance on **one API process**, and helps only if the proxy distributes traffic across healthy replicas. If Nginx resolves one upstream once or caches an old IP, clients can still see failures even while other replicas run.
 
-Cần kiểm tra toàn chuỗi:
+Inspect the entire chain:
 
 ```text
-                      Một host A
+                      One Host A
            ┌──────────────────────────┐
 Client ────┤ gateway (1)              │
            │   ├─ api-1               │
@@ -775,82 +775,82 @@ Client ────┤ gateway (1)              │
            └──────────────────────────┘
 ```
 
-Những SPOF còn nguyên: **host**, **gateway**, **database**, **lưu trữ**, **uplink**. Thêm replica API cũng có thể **tăng** áp lực database connection pool, CPU/RAM trên host và lượng log. Không tự tăng nguồn lực vật lý chỉ vì thêm container.
+Remaining SPOFs: **host**, **gateway**, **database**, **storage**, and **uplink**. Adding API replicas can also **increase** pressure on DB connection pools, host CPU/RAM, and log volume. Adding containers never creates extra physical hardware.
 
-### Khi scale nhiều replica, tránh những bẫy
+### Pitfalls to Avoid When Scaling Replicas
 
-- `container_name` cố định làm service không scale được theo mô hình thông thường.
-- Publish cùng **host port cố định** ở mọi replica gây port collision.
-- Session/cache giữ trong RAM của một replica có thể khiến request sang replica khác mất state.
-- Cron/scheduled job chạy trong mọi replica có thể thực hiện hành động nhiều lần.
-- Một DB stateful không trở thành cụm replication bằng `--scale db=3`; **không cho nhiều PostgreSQL độc lập dùng chung một PGDATA theo cách tùy tiện**.
-- Giảm replica khi đang xử lý request cần drain, graceful shutdown và idempotency.
+- Fixed `container_name` prevents standard scaling.
+- Publishing the same **fixed host port** on every replica causes port collisions.
+- In-memory sessions/caches inside one replica lose state when requests hit another replica.
+- Cron/scheduled jobs running inside every replica execute tasks multiple times.
+- A stateful DB never becomes a replication cluster via `--scale db=3`; **never let multiple independent PostgreSQL instances share one PGDATA carelessly**.
+- Scaling down while handling requests requires draining, graceful shutdown, and idempotency.
 
-**Kết luận của mục này:** Scale là một quyết định năng lực/khả năng chịu lỗi process, **không tự thay đổi miền lỗi chung của cả host**.
+**Section takeaway:** Scaling addresses capacity/process resilience, **not the host's shared failure domain**.
 
-## 11. Khi nào cần chuyển từ một host sang mô hình tự phục hồi đa máy?
+## 11. When to Move from a Single Host to Multi-Host Self-Healing?
 
-Có ba mức triển khai dễ bị gộp nhầm:
+Three deployment tiers are easily confused:
 
-| Mức | Cơ chế | Khả năng chịu lỗi |
+| Tier | Mechanism | Fault Tolerance |
 | --- | --- | --- |
-| **Một host + Compose** | `up`/`down`, restart policy, healthcheck, volume cục bộ | Một số lỗi process/container; phụ thuộc host đang sống |
-| **Nhiều host, phục hồi thủ công** | Host dự phòng, backup/restore, runbook, DNS/ingress có thao tác | Có thể khôi phục sau mất host nhưng phụ thuộc thao tác/quy trình |
-| **Cluster có scheduler/desired state** | Docker Swarm/Kubernetes hoặc hệ điều phối tương đương, nhiều node | Có thể phát hiện workload thiếu và reschedule khi điều kiện hạ tầng cho phép |
+| **Single host + Compose** | `up`/`down`, restart policies, healthchecks, local volumes | Some process/container failures; depends on host staying alive |
+| **Multi-host, manual recovery** | Standby hosts, backup/restore, runbooks, manual DNS/ingress shift | Can recover from host loss, limited by manual execution speed |
+| **Cluster with scheduler / desired state** | Docker Swarm/Kubernetes or equivalent across multiple nodes | Can detect missing workloads and reschedule when infra capacity permits |
 
-**Docker Swarm:** Một service có desired replica count, manager và scheduler có thể đặt task lên node khác nếu cluster đủ năng lực. Tuy nhiên, một **manager/quorum** hoặc cluster không đủ node vẫn có rủi ro; Swarm không mặc định autoscale theo CPU như Kubernetes HPA, và storage stateful cần thiết kế riêng.
+**Docker Swarm:** Services maintain desired replica counts, and managers/schedulers place tasks onto other nodes if the cluster has capacity. Yet **manager/quorum** loss or insufficient nodes still causes failures; Swarm does not autoscale by CPU like Kubernetes HPA by default, and stateful storage needs separate design.
 
-**Kubernetes:** Deployment/ReplicaSet duy trì số pod mong muốn và scheduler chọn node khả dụng; probes giúp readiness/liveness ở phạm vi workload; Service/Ingress đưa traffic đến endpoint theo cấu hình. **HPA** chỉ thay số replica theo metrics khi được thiết lập; node autoscaling là lớp riêng. Kubernetes không tự sao chép dữ liệu PGDATA, không tự cấp thêm node khi thiếu capacity nếu chưa có cơ chế phù hợp, và không mặc định bảo đảm mọi request không gián đoạn.
+**Kubernetes:** Deployments/ReplicaSets maintain desired pod counts and the scheduler selects available nodes; probes handle workload liveness/readiness; Services/Ingress route traffic to ready endpoints. **HPA** scales replicas by metrics when configured; node autoscaling is a separate layer. Kubernetes does not replicate local PGDATA automatically, cannot add nodes out of thin air without infrastructure autoscalers, and does not guarantee zero-interruption requests by default.
 
-### Kiến trúc nhiều host vẫn có thể còn SPOF
+### Multi-Host Architectures Can Still Retain SPOFs
 
 ```text
                  Client
                    │
-             [gateway duy nhất]  ← vẫn SPOF
+             [lone gateway]      ← still an SPOF
                    │
              Load balancing
                 /       \
              Host A     Host B
                api-1     api-2
                 \         /
-               [db primary duy nhất] ← vẫn SPOF
-                       │
-                 [local disk]       ← vẫn SPOF
+              [lone primary DB]  ← still an SPOF
+                      │
+                [local disk]     ← still an SPOF
 ```
 
-Muốn đạt yêu cầu HA thực sự, phải xem **ingress redundancy, phân bố node theo failure domain, network, control plane/quorum, database failover, storage, secrets, registry, observability và DNS**. Nhiều host chỉ làm giảm một nhóm lỗi nếu các tầng khác vẫn tập trung.
+True HA requires examining **ingress redundancy, node placement across failure domains, networking, control-plane/quorum, database failover, storage, secrets, registries, observability, and DNS**. Multiple hosts solve only one slice if remaining tiers stay centralized.
 
-### Một số câu hỏi quyết định có cần HA đa node
+### Questions to Decide Whether Multi-Node HA Is Needed
 
-1. **RTO/RPO yêu cầu bao nhiêu?** Một đợt phục hồi bằng tay từ backup có đáp ứng được không?
-2. **Nếu cả host biến mất, ai và ở đâu sẽ tạo lại workload?** Runbook thủ công hay scheduler tự động?
-3. **Dữ liệu hiện ở đâu?** Volume local, shared storage, managed database hay replication nhiều node?
-4. **Nếu gateway/DB lỗi, client có địa chỉ thay thế không?** Ai cập nhật traffic và kiểm tra readiness?
-5. **Nếu chỉ còn một node, node đó có đủ CPU/RAM/disk để nhận workload?**
-6. **Có diễn tập node failure và restore chưa?** Cấu hình HA trên giấy chưa phải bằng chứng vận hành.
+1. **What are target RTO/RPO?** Can manual recovery from backups meet them?
+2. **If an entire host disappears, what/who recreates workloads and where?** Manual runbook or automated scheduler?
+3. **Where does data live?** Local volume, shared storage, managed database, or multi-node replication?
+4. **If gateway/DB fails, do clients have an alternate entry point?** Who shifts traffic and verifies readiness?
+5. **If one node dies, do surviving nodes have enough CPU/RAM/disk to absorb the load?**
+6. **Have node failures and restores actually been rehearsed?** HA diagrams on paper are not operational proof.
 
-Không cần chuyển lên Kubernetes chỉ vì có ba service nhỏ trên một host. Nếu yêu cầu downtime cho phép và đã có giám sát, backup off-host, test restore và runbook, Compose single-host có thể là lựa chọn hợp lý. Điểm quan trọng là **ghi rõ giới hạn** thay vì tuyên bố có self-healing đa máy khi chưa có.
+Do not jump to Kubernetes merely for three small services on one host. If downtime tolerance permits and you have monitoring, off-host backups, restore tests, and runbooks, single-host Compose can be entirely reasonable. What matters is **stating limits clearly** rather than claiming multi-host self-healing where none exists.
 
-## 12. Giám sát từ ngoài host và phân biệt tín hiệu “xanh” giả
+## 12. Off-Host Monitoring and Spotting "False Green" Signals
 
-Một hệ thống giám sát **chạy trên chính host A** có thể mất cùng host khi A gặp sự cố. Để phát hiện host failure, cần ít nhất một phép kiểm tra độc lập từ bên ngoài miền lỗi đó, ví dụ một external HTTP/TCP probe, uptime monitor, cloud instance health hoặc agent được giám sát từ control plane khác.
+A monitoring system **running on Host A itself** goes down alongside Host A. Detecting host failures requires at least one independent check outside that failure domain—such as an external HTTP/TCP probe, uptime monitor, cloud instance health check, or agent monitored from a separate control plane.
 
-### Tín hiệu nên có ở từng tầng
+### Signals Needed at Each Layer
 
-| Phạm vi | Tín hiệu | Mục đích |
+| Scope | Signal | Purpose |
 | --- | --- | --- |
-| Host | CPU, RAM, disk free/inodes, network uplink, Docker daemon reachability | Phát hiện host quá tải, thiếu dung lượng hoặc không phản hồi |
-| Container | `ps -a`, exit code, `RestartCount`, `OOMKilled` | Phân biệt process crash/restart/OOM |
-| Healthcheck | `State.Health.Status` và `.State.Health.Log` | Phát hiện probe thất bại, không nhầm với lifecycle state |
-| Gateway | HTTP `/health` và upstream `/ready` | Phân biệt Nginx sống và API/DB sẵn sàng |
-| API/DB | Lỗi SQL, latency, connection usage, transaction | Phát hiện dependency và bottleneck nghiệp vụ |
-| External client | Truy vấn đi từ ngoài host tới entrypoint thật | Phát hiện mất route/DNS/host mà probe nội bộ không thấy |
-| Backup/restore | Lần backup thành công, tuổi bản sao, kết quả restore drill | Chứng minh khả năng phục hồi dữ liệu khi host mất |
+| Host | CPU, RAM, free disk/inodes, network uplink, Docker daemon reachability | Detects host overload, low space, or unresponsiveness |
+| Container | `ps -a`, exit codes, `RestartCount`, `OOMKilled` | Separates crashes, restarts, and OOMs |
+| Healthcheck | `State.Health.Status` and `.State.Health.Log` | Detects failing probes without confusing them with lifecycle state |
+| Gateway | HTTP `/health` and upstream `/ready` | Separates live Nginx from ready API/DB |
+| API/DB | SQL errors, latency, connection usage, transactions | Catches dependency bottlenecks |
+| External client | Probes from off-host hitting the true entry point | Catches route/DNS/host losses missed by internal probes |
+| Backup/restore | Last successful backup, copy age, restore drill outcomes | Proves data recovery readiness when the host dies |
 
-Không log mật khẩu, nội dung secret file hoặc toàn bộ `docker inspect .Config.Env` vào pipeline công khai. Logs cần có timestamp, service, request ID khi phù hợp, lý do lỗi và được bảo vệ về quyền truy cập/retention.
+Never log passwords, secret file contents, or full `docker inspect .Config.Env` to public pipelines. Logs need timestamps, service names, request IDs where suitable, error reasons, and proper access/retention controls.
 
-### Các lệnh thu bằng chứng tại host còn hoạt động
+### Commands to Capture Evidence While Host Is Still Up
 
 ```bash
 docker context show
@@ -859,7 +859,7 @@ docker compose -p single-host-spof-lab -f compose.yaml logs --tail=100
 docker compose -p single-host-spof-lab -f compose.yaml ps -a -q api
 ```
 
-Với container ID đúng, dùng:
+Using the real container ID:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -869,24 +869,24 @@ docker inspect CONTAINER_ID \
   --format '{{if .State.Health}}{{json .State.Health.Log}}{{end}}'
 ```
 
-Những lệnh này **không chạy được nếu Docker daemon/host đã mất**. Khi đó cần dựa trên hệ thống giám sát/logs bên ngoài host và kế hoạch khôi phục riêng, không coi việc thiếu output CLI là lỗi duy nhất của Compose.
+These commands **cannot run once the Docker daemon/host is dead**. At that point, rely on off-host monitoring/logs and dedicated recovery plans—never blame Compose CLI output absence as the root failure.
 
-## 13. Vòng đời container, named volume và thao tác an toàn khi phục hồi
+## 13. Container Lifecycle, Named Volumes, and Safe Recovery Actions
 
-| Thao tác | Tác động thường gặp | Giới hạn/rủi ro |
+| Action | Typical Effect | Limits/Risks |
 | --- | --- | --- |
-| `docker compose restart api` | Restart container hiện tại | Không đọc lại YAML/env/mount mới; không chuyển host |
-| `docker compose up -d api` | Hội tụ service và có thể recreate nếu cấu hình thay đổi | Không tự di chuyển workload sang daemon khác |
-| `docker compose up -d --force-recreate api` | Tạo API container mới trên daemon hiện tại | IP có thể đổi, proxy upstream có thể cache IP cũ |
-| `docker compose stop db` | Dừng container DB có chủ đích | Restart policy không nhất thiết tự bật lại; app có thể `503` |
-| `docker compose down` | Dừng/gỡ container/network project | Giữ named volume thông thường, nhưng làm toàn stack ngừng phục vụ |
-| `docker compose down --volumes` | Gỡ thêm named/anonymous volume do project quản lý | **Có thể xóa dữ liệu PostgreSQL** |
-| `docker volume prune` | Xóa các volume không dùng theo phạm vi daemon/phiên bản | Có thể tác động project khác; không dùng để chữa SPOF |
-| Restore sang host mới | Tạo tài nguyên rồi phục hồi dữ liệu từ backup/replica | Cần target, secrets, schema, version và thử nghiệm độc lập |
+| `docker compose restart api` | Restarts existing container | Ignores edited YAML/env/mounts; never changes hosts |
+| `docker compose up -d api` | Reconciles service and recreates if config changed | Never moves workloads to another daemon |
+| `docker compose up -d --force-recreate api` | Creates fresh API container on current daemon | IP may change; proxy upstream may cache stale IP |
+| `docker compose stop db` | Intentionally stops DB container | Restart policy does not automatically revive it; app may 503 |
+| `docker compose down` | Stops/removes project containers/networks | Keeps named volumes normally, yet takes the whole stack down |
+| `docker compose down --volumes` | Also removes project-managed named/anonymous volumes | **Can delete PostgreSQL data** |
+| `docker volume prune` | Deletes unused volumes across daemon/version scope | May wipe other projects; never cures SPOFs |
+| Restore to new host | Provisions resources then restores data from backup/replica | Needs target, secrets, schema, version, and independent testing |
 
-### Giữ dữ liệu sau down/up trong lab
+### Data Persistence Across `down/up` in the Lab
 
-Khi đã ghi ít nhất một lượt `POST /api/visits` và ghi nhận `total`:
+After executing at least one `POST /api/visits` and recording `total`:
 
 ```bash
 docker compose -p single-host-spof-lab -f compose.yaml down
@@ -896,9 +896,9 @@ docker compose -p single-host-spof-lab -f compose.yaml up -d
 curl -i http://127.0.0.1:18091/api/visits
 ```
 
-Sau khi cả stack ready, số đếm thường giữ nguyên vì named volume còn. Điều này chứng minh **persistence qua vòng đời container trên cùng host**, không chứng minh host failure tolerance. Không dùng `down --volumes` để reset môi trường nếu volume có dữ liệu cần bảo toàn.
+Once the stack returns ready, the count persists because the named volume stayed intact. This proves **persistence across container lifecycles on the same host**, not host-failure tolerance. Never run `down --volumes` to reset environments holding data you want to keep.
 
-Nếu database có dấu hiệu “mất” sau đổi project name, Docker context, volume source hoặc mount target, dừng các thao tác ghi/xóa và đối chiếu:
+If the database ever seems "lost" after changing project names, Docker contexts, volume sources, or mount targets, halt writes/deletions and check:
 
 ```bash
 docker context show
@@ -907,117 +907,117 @@ docker compose -p single-host-spof-lab -f compose.yaml ps -a
 docker volume inspect single-host-spof-lab_db_data
 ```
 
-Compose project name mặc định tham gia tên resource; `single-host-spof-lab_db_data` chỉ là tên dự kiến khi không override tên volume. Một Docker context trỏ tới daemon khác có thể có volume tên giống nhưng dữ liệu khác.
+Compose project names prefix default resource names; `single-host-spof-lab_db_data` is expected only when un-overridden. A Docker context pointing to a different daemon can hold a identically named volume with completely different data.
 
-## 14. Ma trận chẩn đoán khi single-host stack không còn phục vụ
+## 14. Diagnostic Matrix When a Single-Host Stack Stops Serving
 
-| Triệu chứng | Điểm lỗi nghi ngờ | Cách xác minh và bước xử lý |
+| Symptom | Suspected Failure Point | Verification and Next Steps |
 | --- | --- | --- |
-| Không SSH được, Docker API không phản hồi, external monitor cũng báo host down | Host/network/power/kernel | Kiểm tra hạ tầng từ ngoài host, theo runbook; không chạy prune hoặc reset dữ liệu khi chưa biết trạng thái |
-| Host ping được nhưng Docker daemon không trả lời | Docker Engine/socket/daemon hoặc quyền truy cập | Kiểm tra daemon theo quyền quản trị, logs/service manager; không mặc định host đã mất |
-| `gateway` unhealthy nhưng API/DB healthy | Nginx config, host port, health probe | `ps -a`, logs gateway, `nginx -t`, thử /health từ đúng nguồn |
-| `/health` 200, `/ready` 502 | Gateway chạy nhưng upstream API không tới được | API state, network, DNS/upstream stale sau recreate |
-| `/health` 200, `/ready` 503 | API đã được gọi nhưng DB/schema chưa ready | App logs, DB health, secret, SQL/query từ app |
-| API running nhưng unhealthy | Healthcheck readiness không qua, có thể DB lỗi | Inspect Health.Log, thử SQL/TCP, không coi PID running là healthy |
-| Process API crash rồi `RestartCount` tăng | Engine restart policy hoạt động | Kiểm tra nguyên nhân crash, request failures và readiness; restart loop không phải phục hồi thành công |
-| DB process restart nhưng dữ liệu vẫn có | Volume còn, PostgreSQL recovery thành công | Kiểm tra table, transaction, log recovery và app reconnect |
-| DB không lên vì disk full | Thiếu disk/inode, WAL/log, storage problem | Bảo vệ dữ liệu, xem disk usage/alerts, tăng capacity/dọn có kế hoạch; không xóa PGDATA |
-| Sau `down/up` thấy database mới | Sai project/daemon/volume/mount/PGDATA | So Docker context và mount thật, tìm volume cũ trước mọi lệnh ghi |
-| Ba API replica cùng mất | Cùng host/daemon hoặc shared dependency | Đánh giá failure domain, capacity và kiến trúc đa node |
-| Host mới đã chạy app nhưng không có dữ liệu | Chưa restore, sai backup/volume hoặc thiếu secret/DB | Restore có kiểm soát, xác minh RPO, schema, GRANT và dữ liệu |
-| Backup file vẫn ở host vừa hỏng | Backup cùng failure domain | Thiết kế off-host backup, retention và restore drill |
-| CI báo xanh dù client không truy cập được | Chỉ kiểm tra `ps` hoặc gateway /health | Thêm external/synthetic E2E check và assert trạng thái DB |
-| Scale backend nhưng mọi request vẫn vào một IP | Proxy cache upstream, không có discovery/LB phù hợp | Kiểm tra DNS/reload và thiết kế dynamic routing |
+| Cannot SSH, Docker API unresponsive, external monitor reports down | Host/network/power/kernel | Check infra from off-host per runbook; never prune or reset data blindly |
+| Host pings yet Docker daemon unreachable | Docker Engine/socket/daemon or permissions | Check daemon via admin access, logs/service manager; don't assume host dead |
+| `gateway` unhealthy while API/DB healthy | Nginx config, host port, health probe | `ps -a`, gateway logs, `nginx -t`, probe `/health` from right source |
+| `/health` 200, `/ready` 502 | Gateway up yet API upstream unreachable | API state, networks, stale DNS/upstream after recreate |
+| `/health` 200, `/ready` 503 | API reachable yet DB/schema unready | App logs, DB health, secrets, SQL/queries from app |
+| API running yet unhealthy | Readiness probe failing, likely DB issue | Inspect `Health.Log`, test SQL/TCP; don't confuse running PID with healthy |
+| API crashes and `RestartCount` climbs | Engine restart policy acting | Investigate crash root cause, failed requests, readiness; loop ≠ recovery |
+| DB restarts yet data persists | Volume intact, PostgreSQL recovered cleanly | Check tables, transactions, recovery logs, app reconnects |
+| DB fails to start due to disk full | Exhausted disk/inodes, WAL/logs, storage issue | Protect data, check usage/alerts, expand/clean safely; never delete PGDATA |
+| After `down/up` database appears empty | Wrong project/daemon/volume/mount/PGDATA | Compare Docker context and mounts; locate old volume before writes |
+| Three API replicas die together | Shared host/daemon or shared dependency | Evaluate failure domains, capacity, multi-node design |
+| New host runs app yet data is empty | Restore skipped, wrong backup/volume, missing secret/DB | Execute controlled restore; verify RPO, schemas, GRANTs, and data |
+| Backup file sits on the dead host | Backup shared failure domain | Implement off-host backups, retention, and restore drills |
+| CI green while clients fail connecting | Tested only `ps` or gateway `/health` | Add external/synthetic E2E checks asserting DB state |
+| Scaled backend yet all traffic hits one IP | Proxy caches upstream without dynamic discovery/LB | Fix DNS/reloads and design dynamic routing |
 
-### Quy trình phân loại sự cố theo phạm vi
+### Scoping Triage Workflow
 
 ```text
-Client từ ngoài host không gọi được?
+External client cannot reach app?
    │
-   ├─ Host/daemon đều unreachable
-   │    └─ Hạ tầng, network, backup/failover/runbook
+   ├─ Host/daemon both unreachable
+   │    └─ Infra, network, backup/failover/runbook
    │
    └─ Host/daemon reachable
         │
-        ├─ Gateway lỗi
-        │    └─ port, Nginx, TLS, routing
+        ├─ Gateway broken
+        │    └─ ports, Nginx, TLS, routing
         │
-        ├─ API lỗi hoặc unhealthy
-        │    └─ PID1, health log, DB dependency, code
+        ├─ API broken or unhealthy
+        │    └─ PID 1, health logs, DB dependency, code
         │
-        └─ API healthy nhưng nghiệp vụ lỗi
-             └─ schema, credentials, transaction,
-                dữ liệu, queue/external dependency
+        └─ API healthy yet business flow fails
+             └─ schema, credentials, transactions,
+                data, queues/external dependencies
 ```
 
-Đừng bắt đầu bằng `docker compose down -v` hoặc `docker system prune`. Hãy xác định **host, daemon, project, service, container, volume và dữ liệu nào thực sự bị ảnh hưởng** rồi mới chọn biện pháp phục hồi.
+Never open with `docker compose down -v` or `docker system prune`. Pinpoint **which host, daemon, project, service, container, volume, and data are actually impacted** before choosing remediation.
 
-## 15. Kiểm thử và vận hành một host có giới hạn được ghi rõ
+## 15. Testing and Operating a Single Host with Documented Limits
 
-Một bản triển khai Compose single-host đáng tin cậy có thể dùng các biện pháp thực dụng sau, ngay cả khi chưa chọn một cluster:
+A reliable single-host Compose deployment can apply these practical controls even without a cluster:
 
-1. **Có inventory rõ ràng:** Docker context/daemon, địa chỉ host, đường dẫn dữ liệu, tên project, dịch vụ có host port, phiên bản image và người chịu trách nhiệm.
-2. **Giới hạn truy cập:** không publish DB ra Internet; chỉ gateway được expose khi cần, qua TLS và cơ chế auth phù hợp; secrets/SSH keys không nằm trong Git.
-3. **Resource limits và disk monitoring:** giới hạn CPU/RAM/PID cho các service phù hợp, kiểm soát log rotation và cảnh báo khi disk/inode thấp.
-4. **Healthcheck và readiness có ý nghĩa:** kiểm tra gateway, app và kết nối DB nhưng không chạy tác vụ ghi dữ liệu trong healthcheck.
-5. **Restart policy có hiểu biết:** dùng cho process exit thích hợp, tránh restart loop che bug; kết hợp logs và cảnh báo khi restart count tăng.
-6. **Backup off-host và restore drill:** xác minh tần suất backup, retention, mã hóa, quyền, checksum nếu phù hợp và khả năng phục hồi thực tế.
-7. **Runbook phục hồi host:** người trực, kênh cảnh báo, nơi cấp VM mới, image registry, secrets, bước restore, kiểm tra DNS/ingress và nghiệm thu dữ liệu.
-8. **Test mất tầng và phục hồi:** dừng từng service **trong môi trường test** để xác minh kỳ vọng, không thử phá host thật khi chưa có bài diễn tập được duyệt.
-9. **Giám sát từ ngoài host:** internal healthcheck không phát hiện đầy đủ mất nguồn/mạng của chính host.
-10. **Định nghĩa RTO/RPO công khai:** dùng để quyết định khi nào cần nhiều host, replication và orchestrator thay vì chỉ tăng replica local.
+1. **Clear inventory:** Docker context/daemon, host address, data paths, project name, host-published ports, image versions, and owners.
+2. **Access restrictions:** never publish DB to the Internet; expose only gateway as needed behind TLS and appropriate auth; keep secrets/SSH keys out of Git.
+3. **Resource limits and disk monitoring:** cap CPU/RAM/PIDs appropriately, enforce log rotation, and alert on low disk/inodes.
+4. **Meaningful healthchecks and readiness:** test gateway, app, and DB connectivity without executing mutating writes in healthchecks.
+5. **Informed restart policies:** handle process exits appropriately without letting restart loops hide bugs; alert on rising restart counts.
+6. **Off-host backups and restore drills:** verify backup frequency, retention, encryption, permissions, checksums, and real restore execution.
+7. **Host recovery runbook:** on-call contacts, alert channels, provisioning new VMs, registries, secrets, restore steps, DNS/ingress cutover, and data acceptance checks.
+8. **Tier-loss and recovery tests:** stop individual services **in test environments** to verify behavior; never break real hosts without approved drills.
+9. **Off-host monitoring:** internal healthchecks cannot detect full host power/network outages.
+10. **Published RTO/RPO:** use them to decide when multiple hosts, replication, and orchestrators are needed instead of adding local replicas.
 
-### Bài kiểm tra CI nên tách thành nhiều cấp
+### Separate CI Tests into Distinct Tiers
 
-| Cấp | Kiểm tra | Không được kết luận quá mức |
+| Tier | Check | Avoid Overclaiming |
 | --- | --- | --- |
-| Compose model | `docker compose config --quiet` | YAML hợp lệ không đồng nghĩa hạ tầng HA |
-| Runtime/health | `ps -a`, health, exit code | Container khỏe không đồng nghĩa nghiệp vụ đúng |
-| E2E | `GET /ready`, `POST`/`GET` bộ đếm, query DB | Một lần pass không chứng minh chịu mất host |
-| Persistence | `down/up` giữ named volume và dữ liệu | Không chứng minh chống disk loss |
-| Process recovery | Crash API trong project disposable, xem restart count | Không chứng minh multi-node failover |
-| Restore drill | Restore backup trên môi trường test khác host | Không mặc định đạt RTO/RPO nếu chưa đo thời gian/độ trễ backup |
-| Multi-node HA test | Node failure trên cluster test, service reschedule và dữ liệu đúng | Không thể thay thế bằng việc kill một container local |
+| Compose model | `docker compose config --quiet` | Valid YAML does not mean HA infrastructure |
+| Runtime/health | `ps -a`, health, exit codes | Healthy containers do not mean business logic is sound |
+| E2E | `GET /ready`, `POST`/`GET` counter, DB query | Passing once does not prove host-loss resilience |
+| Persistence | `down/up` retains named volume and data | Does not prove disk-loss protection |
+| Process recovery | Crash API in disposable project, inspect restart count | Does not prove multi-node failover |
+| Restore drill | Restore backup onto a separate test host | Does not guarantee RTO/RPO until durations and backup lag are measured |
+| Multi-node HA test | Node failure in cluster test, rescheduling and data check | Cannot be substituted by killing a local container |
 
-Các test có side effect cần **Docker daemon/project/volume test riêng**, credential không có quyền ghi production và cleanup có phạm vi. Khi CI chạy nhiều job trên cùng host, đặt project name duy nhất và tránh host port cố định va chạm; không dùng `down --volumes` trên shared daemon chỉ để giúp test lần sau “sạch”.
+Side-effecting tests need **isolated test Docker daemons/projects/volumes**, non-production credentials, and scoped cleanup. When CI runs concurrent jobs on one host, assign unique project names and avoid fixed host-port collisions; never run `down --volumes` on a shared daemon just to leave tests "clean."
 
-## 16. Checklist và câu hỏi tự kiểm tra
+## 16. Checklist and Self-Check Questions
 
-- [ ] Biết **SPOF** có thể nằm ở host, power, disk, gateway, DB, network hoặc dependency ngoài container.
-- [ ] Hiểu nhiều container/replica trên **cùng một host** vẫn chia sẻ failure domain host đó.
-- [ ] Phân biệt `restart` policy với healthcheck: `unhealthy` không tự kích hoạt Engine restart theo mặc định.
-- [ ] Biết `depends_on.service_healthy` giúp startup nhưng không quản lý toàn bộ vòng đời hoặc failover giữa các máy.
-- [ ] Không nhầm `docker compose up --scale api=3` với autoscaling hoặc multi-node self-healing.
-- [ ] Xác định được gateway duy nhất và database duy nhất là SPOF theo đường nghiệp vụ tương ứng.
-- [ ] Biết healthcheck gateway `200` có thể đúng khi API/DB đã mất khả năng phục vụ.
-- [ ] Có thể dừng/khởi động lại từng service **trong lab** và đối chiếu response HTTP, container state, SQL.
-- [ ] Biết đọc `docker inspect` để xem health, exit code, `RestartCount`, `OOMKilled`.
-- [ ] Phân biệt dữ liệu còn qua `down/up` với backup ngoài host và khả năng phục hồi sau disk failure.
-- [ ] Hiểu `down --volumes`/prune có thể xóa dữ liệu; không dùng như một bước chữa lỗi tùy tiện.
-- [ ] Biết RTO và RPO phải được xác định, đo và kiểm chứng qua diễn tập restore/failover.
-- [ ] Khi cần chịu mất host, có thiết kế host dự phòng, ingress routing, scheduler và storage/database phù hợp.
-- [ ] Biết Swarm/Kubernetes có thể reschedule workload nhưng không tự cung cấp mọi khả năng HA, data replication hay zero downtime.
-- [ ] Có giám sát độc lập **ngoài host** để phát hiện sự cố của chính host.
-- [ ] Không thử ngắt nguồn, xóa data-root, kill Docker host hoặc phá network production để “chứng minh” SPOF.
+- [ ] Understand **SPOFs** can exist at host, power, disk, gateway, DB, network, or external dependencies.
+- [ ] Understand multiple containers/replicas on **one host** still share that host's failure domain.
+- [ ] Distinguish `restart` policies from healthchecks: `unhealthy` does not trigger Engine restarts by default.
+- [ ] Understand `depends_on.service_healthy` helps startup, not full-lifecycle management or cross-host failover.
+- [ ] Never confuse `docker compose up --scale api=3` with autoscaling or multi-node self-healing.
+- [ ] Identify a lone gateway and lone database as SPOFs along their respective request paths.
+- [ ] Know gateway `/health` `200` can still return even when API/DB are dead.
+- [ ] Able to stop/start individual services **in the lab** and correlate HTTP responses, container states, and SQL.
+- [ ] Able to read `docker inspect` for health, exit code, `RestartCount`, and `OOMKilled`.
+- [ ] Distinguish data surviving `down/up` from off-host backups and disk-failure recovery.
+- [ ] Understand `down --volumes`/prune can wipe data; never use as casual troubleshooting.
+- [ ] Know RTO and RPO must be defined, measured, and validated through restore/failover drills.
+- [ ] When host-loss survivability is needed, design standby hosts, ingress routing, schedulers, and suitable storage/DBs.
+- [ ] Know Swarm/Kubernetes reschedule workloads yet do not automatically guarantee HA, data replication, or zero downtime.
+- [ ] Have independent **off-host** monitoring to detect failures of the host itself.
+- [ ] Never cut power, delete data-root, kill Docker hosts, or break production networks to "demonstrate" an SPOF.
 
-**Câu hỏi 1:** Stack có `gateway`, `api` và `db` đều healthy. Khi host mất điện, Compose có tự chạy các container đó trên host khác không? **Không.** Docker Compose standalone điều khiển daemon hiện tại; không có scheduler đa node.
+**Question 1:** A stack has `gateway`, `api`, and `db` all healthy. When the host loses power, does Compose automatically run those containers on another host? **No.** Standalone Docker Compose controls only the targeted daemon; it has no multi-node scheduler.
 
-**Câu hỏi 2:** API có ba replica trên host A. Nếu kernel host A panic, các replica có giữ được dịch vụ không? **Không.** Cả ba cùng thuộc failure domain host A; cần phân bố qua host độc lập và ingress có failover.
+**Question 2:** The API has three replicas on Host A. If Host A suffers a kernel panic, do the replicas keep serving? **No.** All three share Host A's failure domain; distribute across independent hosts behind failover-capable ingress.
 
-**Câu hỏi 3:** `restart: unless-stopped` có tự restart container khi healthcheck đánh dấu `unhealthy` nhưng PID 1 vẫn chạy không? **Không mặc định.** Engine restart policy phản ứng với lifecycle/process, không với nhãn unhealthy đơn thuần.
+**Question 3:** Does `restart: unless-stopped` restart a container when its healthcheck marks it `unhealthy` while PID 1 keeps running? **Not by default.** Engine restart policies react to lifecycle/process exits, not unhealthy labels alone.
 
-**Câu hỏi 4:** `GET /health` của gateway trả `200`, trong khi `GET /api/visits` trả `503`. Có mâu thuẫn không? **Không.** Gateway có thể sống nhưng API không truy cập được DB; probe một tầng không chứng minh toàn luồng.
+**Question 4:** Gateway `GET /health` returns `200`, while `GET /api/visits` returns `503`. Is that a contradiction? **No.** The gateway is alive while the API cannot reach the DB; probing one layer does not verify the whole flow.
 
-**Câu hỏi 5:** Named volume PostgreSQL còn sau `docker compose down`. Điều đó chứng minh dữ liệu sẽ sống sau khi SSD host bị hỏng không? **Không.** Volume vẫn nằm trên storage của host đó; cần backup off-host/replication đã kiểm thử.
+**Question 5:** The PostgreSQL named volume survived `docker compose down`. Does that prove data survives Host SSD failure? **No.** The volume still resides on that host's storage; tested off-host backups/replication are needed.
 
-**Câu hỏi 6:** Có host B nhưng chưa triển khai scheduler, chưa restore database và chưa cập nhật ingress. Có thể gọi là tự phục hồi đa máy không? **Không.** Host dự phòng chưa đủ; cần quy trình/thiết bị tự động hoặc thủ công được xác minh, cộng đường dữ liệu và traffic tới host B.
+**Question 6:** Host B exists, yet lacks a scheduler, restored database, and updated ingress. Is that multi-host self-healing? **No.** A standby host alone is not enough; you need verified automated or manual recovery plus data and traffic cutover paths to Host B.
 
-**Câu hỏi 7:** Khi Docker daemon đã mất hoàn toàn, lệnh `docker compose ps` không chạy được. Nên dựa vào đâu để phát hiện lỗi? **External monitoring, infrastructure alerts, network checks và logs bên ngoài host**, rồi kích hoạt runbook khôi phục.
+**Question 7:** When the Docker daemon dies completely, `docker compose ps` cannot run. What do you rely on to detect the outage? **External monitoring, infrastructure alerts, network checks, and off-host logs**, then execute the recovery runbook.
 
-**Câu hỏi 8:** Vì sao tăng API từ một lên năm replica có thể khiến database chậm hơn? **Mỗi replica có connection pool và số request đồng thời riêng**, có thể đẩy DB vượt giới hạn; scale backend không tự tăng CPU/connection capacity của DB.
+**Question 8:** Why can scaling API from one to five replicas slow the database down? **Each replica opens its own connection pool and concurrent queries**, potentially overloading DB limits; scaling backends never increases DB CPU or connection capacity.
 
-**Câu hỏi 9:** Nên dùng Kubernetes luôn cho mọi dự án chỉ vì Compose có SPOF ở host không? **Không.** Chọn nền tảng theo RTO/RPO, chi phí, năng lực vận hành và rủi ro; với downtime chấp nhận được, Compose + backup off-host + runbook + giám sát có thể phù hợp.
+**Question 9:** Should every project adopt Kubernetes just because Compose has a host SPOF? **No.** Choose platforms by RTO/RPO, cost, operational capacity, and risk; where downtime is acceptable, Compose + off-host backups + runbooks + monitoring can fit well.
 
-**Câu hỏi 10:** Điều gì chưa được chứng minh khi một test crash API rồi thấy `RestartCount` tăng? **Chưa chứng minh phục hồi sau mất host hoặc mất disk**, chưa chứng minh dữ liệu không mất hay client không thấy lỗi; chỉ chứng minh một hành vi restart trong daemon hiện tại.
+**Question 10:** What remains unproven when an API crash test shows `RestartCount` incrementing? **Host-loss and disk-loss recovery remain unproven**, as do zero data loss and zero client errors; it only proves restart behavior inside the live daemon.
 
-**Kết luận:** Docker Compose phù hợp để triển khai và vận hành ứng dụng nhiều container **trên một host**, nhưng khả năng tự phục hồi của restart policy và healthcheck chủ yếu nằm **trong giới hạn Docker Engine còn hoạt động**. Gateway duy nhất, database duy nhất, local volume, network uplink và đặc biệt **toàn bộ host** có thể vẫn là điểm lỗi duy nhất. Hãy nhận diện failure domains, kiểm tra các tình huống lỗi ở nhiều tầng, bảo vệ dữ liệu bằng backup off-host và restore drill, rồi dùng RTO/RPO để quyết định có cần nhiều máy, scheduler và database failover hay không. **Không coi tăng replica hoặc container healthy là bằng chứng tự phục hồi đa máy.**
+**Conclusion:** Docker Compose excels at deploying and operating multi-container apps **on a single host**, yet the self-healing of restart policies and healthchecks acts primarily **within a running Docker Engine**. A single gateway, single database, local volume, network uplink, and especially **the entire host** remain single points of failure. Identify failure domains, test failures across layers, protect data with off-host backups and restore drills, and use RTO/RPO to decide when multiple machines, schedulers, and database failover are warranted. **Never treat extra local replicas or healthy containers as proof of multi-host self-healing.**

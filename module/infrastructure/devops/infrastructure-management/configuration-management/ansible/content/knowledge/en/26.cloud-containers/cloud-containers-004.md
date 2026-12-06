@@ -1,63 +1,63 @@
-# Chạy tác vụ gọi API tại control node hoặc máy được ủy quyền trong Ansible
+# Running API Tasks on the Control Node or a Delegated Machine in Ansible
 
-## 1. Bài toán của Cloud và container
+## 1. The Cloud and Container Problem
 
-Không phải mọi tác vụ Ansible đều cần chạy trên máy có tên trong `hosts`. Khi triển khai ứng dụng lên đám mây hoặc nền tảng container, playbook có thể cần gọi **API quản lý** để tra cứu phiên bản phát hành, tạo tài nguyên cloud, cập nhật cấu hình Kubernetes hoặc kiểm tra trạng thái registry. Những API này thường được truy cập từ **control node** hay một **máy được ủy quyền** có mạng, công cụ và credential phù hợp, thay vì từ từng máy ứng dụng.
+Not every Ansible task needs to run on the machines listed in `hosts`. When deploying applications to the cloud or container platforms, a playbook may need to call **management APIs** to look up release versions, create cloud resources, update Kubernetes configurations, or inspect registry status. These APIs are typically accessed from the **control node** or a **delegated machine** that has the appropriate network access, tools, and credentials, rather than from every application host.
 
-Ví dụ, inventory có 20 máy `appservers`, nhưng hệ thống chỉ cần hỏi API phát hành **một lần** để lấy bản ứng dụng đã duyệt. Nếu đặt task gọi API như task thông thường trong play có `hosts: appservers`, Ansible có thể gọi API đến 20 lần, mỗi lần từ một host khác nhau. Điều này vừa dư thừa, vừa đòi 20 máy có quyền và đường mạng ra API. Thiết kế phù hợp là tách bước tra cứu API trên control node khỏi bước áp dụng kết quả trên các máy đích.
+For example, an inventory has 20 `appservers`, yet the system only needs to query the release API **once** to retrieve the approved application version. Placing the API call as a normal task inside a play targeting `hosts: appservers` would cause Ansible to call the API 20 times, once from each host. That is both redundant and requires all 20 machines to have API permissions and network egress. The right design separates the API lookup on the control node from applying the result on target machines.
 
-Trong lộ trình quản lý cấu hình hạ tầng bằng Ansible, nội dung này kết nối kiến thức về **inventory, playbook, module, biến Jinja2, roles, collections và Vault** với vận hành Cloud và container: biết module chạy ở đâu, credential tồn tại ở đâu và thay đổi hạ tầng đi qua ranh giới quyền hạn nào.
+In the Ansible infrastructure configuration management track, this topic connects knowledge of **inventories, playbooks, modules, Jinja2 variables, roles, collections, and Vault** to Cloud and container operations: knowing where modules run, where credentials reside, and which authorization boundaries infrastructure changes cross.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **control node**, **managed host**, **delegated host** và dịch vụ API.
-2. Dùng `hosts: localhost`, `connection: local` hoặc `delegate_to` để điều khiển vị trí thực thi tác vụ.
-3. Dùng `ansible.builtin.uri` để truy vấn hoặc gửi yêu cầu HTTP API có xác thực và kiểm tra phản hồi.
-4. Hiểu `run_once`, `serial`, `inventory_hostname`, `register`, `set_fact` và `delegate_facts` khi thực thi từ máy được ủy quyền.
-5. Tích hợp kết quả API vào việc triển khai ứng dụng lên nhiều máy và dùng collections chuyên biệt cho cloud/container.
-6. Bảo vệ token, hạn chế API call trùng lặp, dự báo tác động và chẩn đoán lỗi mạng hoặc quyền.
+1. Distinguish **control node**, **managed host**, **delegated host**, and API services.
+2. Use `hosts: localhost`, `connection: local`, or `delegate_to` to control where tasks execute.
+3. Use `ansible.builtin.uri` to query or send authenticated HTTP API requests and validate responses.
+4. Understand `run_once`, `serial`, `inventory_hostname`, `register`, `set_fact`, and `delegate_facts` when executing from a delegated machine.
+5. Integrate API results into multi-host application deployments and use specialized collections for cloud/containers.
+6. Protect tokens, avoid duplicate API calls, anticipate impact, and diagnose network or permission errors.
 
-## 2. Những máy nào tham gia một lần chạy?
+## 2. Which Machines Participate in a Run?
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| **Control node** | Máy chạy tiến trình `ansible-playbook`, đọc inventory và dựng task | Laptop DevOps, runner CI, execution environment của Controller/AWX |
-| **Managed host** | Máy thuộc tập `hosts` mà play nhắm tới | `app01`, `app02`, VM Linux hoặc Windows |
-| **Delegated host** | Máy thực sự nhận thực thi một task đã có `delegate_to` | `localhost`, máy trung gian `api_runner` có quyền gọi cloud API |
-| **API endpoint** | Dịch vụ nhận yêu cầu HTTP/API từ nơi module chạy | API release, Kubernetes API server, AWS API, registry nội bộ |
+| **Control node** | Machine running the `ansible-playbook` process, reading inventory and building tasks | DevOps laptop, CI runner, Controller/AWX execution environment |
+| **Managed host** | Machine in the `hosts` target set of the play | `app01`, `app02`, Linux or Windows VMs |
+| **Delegated host** | Machine actually executing a task marked with `delegate_to` | `localhost`, bastion/gateway `api_runner` permitted to call cloud APIs |
+| **API endpoint** | Service receiving HTTP/API requests from where the module executes | Release API, Kubernetes API server, AWS API, internal registry |
 
 ```mermaid
 flowchart LR
-    C[Control node: ansible-playbook] --> T[Task trong playbook]
-    T -->|Thường| H[Managed host: app01]
-    T -->|delegate_to localhost| L[Control node chạy module]
-    T -->|delegate_to api_runner| R[Máy được ủy quyền]
-    L --> API[Cloud hoặc container API]
+    C[Control node: ansible-playbook] --> T[Task in playbook]
+    T -->|Normal| H[Managed host: app01]
+    T -->|delegate_to localhost| L[Control node runs module]
+    T -->|delegate_to api_runner| R[Delegated machine]
+    L --> API[Cloud or container API]
     R --> API
-    H --> APP[Cấu hình ứng dụng trên host]
+    H --> APP[Configure app on host]
 ```
 
-**Điểm mấu chốt:** `hosts` quyết định **những inventory host mà play áp dụng**, còn `delegate_to` thay đổi **nơi thực thi module của một task**. Dù task được ủy quyền, `inventory_hostname` vẫn là host gốc của lượt task, trừ khi bạn chủ động tham chiếu một biến khác. Khi không có `delegate_to`, module thông thường chạy tại từng host được chọn; những action/plugin có bản chất chạy trên controller là ngoại lệ cần xem tài liệu riêng.
+**Core principle:** `hosts` determines **which inventory hosts the play applies to**, while `delegate_to` changes **where a single task's module executes**. Even when a task is delegated, `inventory_hostname` remains the original host of that task iteration unless you explicitly reference another variable. Without `delegate_to`, standard modules run on each selected host; action/plugins inherently executed on the controller are exceptions requiring per-module documentation checks.
 
-Với `delegate_to: localhost`, tiến trình điều khiển tạo task nhưng module thực thi trong môi trường cục bộ của job. Trên **Automation Controller/AWX**, `localhost` thường là môi trường chạy job hoặc execution environment, **không phải** laptop của người kích hoạt. Với `delegate_to: api_runner`, module được truyền đến `api_runner` và chạy tại đó; đường mạng đến API, Python SDK và quyền filesystem cần tồn tại trên máy được ủy quyền.
+With `delegate_to: localhost`, the control process builds the task and the module executes inside the local job runtime. On **Automation Controller/AWX**, `localhost` is typically the job runner or execution environment, **not** the triggering user's laptop. With `delegate_to: api_runner`, the module is transferred to `api_runner` and executed there; network connectivity to the API, Python SDKs, and filesystem permissions must exist on that delegated machine.
 
-Module `ansible.builtin.uri` trong các ví dụ nhắm tới host thực thi **POSIX** (Linux/macOS phù hợp). Nếu muốn gọi HTTP API **ngay trên một máy Windows**, xem module `ansible.windows.win_uri` và kết nối Windows tương ứng. Ủy quyền một task `ansible.builtin.uri` đến Windows host qua WinRM không biến module Linux thành module Windows.
+The `ansible.builtin.uri` module in these examples targets **POSIX** execution hosts (Linux/macOS). If you need to make an HTTP API call **directly on a Windows machine**, use `ansible.windows.win_uri` and the corresponding Windows connection. Delegating an `ansible.builtin.uri` task to a Windows host over WinRM does not turn a Linux module into a Windows module.
 
-## 3. Ba mẫu điều khiển vị trí thực thi
+## 3. Three Patterns for Controlling Execution Location
 
-### 3.1. Một play riêng `hosts: localhost`
+### 3.1. A dedicated `hosts: localhost` play
 
-Khi tác vụ API có phạm vi toàn đợt triển khai (ví dụ lấy version duy nhất), cách rõ nhất là tạo một play chạy trên localhost:
+When an API task applies to the entire deployment (e.g., fetching a single release version), the clearest pattern is a separate play running on localhost:
 
 ```yaml
 ---
-- name: Lay thong tin release tren control node
+- name: Fetch release info on control node
   hosts: localhost
   connection: local
   gather_facts: false
   become: false
   tasks:
-    - name: Kiem tra ket noi den API
+    - name: Check API connectivity
       ansible.builtin.uri:
         url: https://api.example.test/health
         method: GET
@@ -68,23 +68,23 @@ Khi tác vụ API có phạm vi toàn đợt triển khai (ví dụ lấy versio
       check_mode: false
 ```
 
-Nếu inventory không định nghĩa `localhost`, Ansible có thể tạo **implicit localhost** cho nhiều trường hợp sử dụng. Khai báo `connection: local` làm ý định rõ ràng: không SSH quay lại chính máy điều khiển. `become: false` tránh vô tình sử dụng quyền nâng cao do play hay môi trường kế thừa.
+If the inventory does not define `localhost`, Ansible can create an **implicit localhost** in many cases. Declaring `connection: local` makes intent explicit: do not SSH back into the controller itself. `become: false` prevents accidentally inheriting privilege escalation from a play or environment.
 
-Trong một số môi trường Python virtualenv, khi khai báo kết nối local thủ công, có thể cần `ansible_python_interpreter: '{{ ansible_playbook_python }}'` để module sử dụng đúng interpreter đang chạy Ansible thay vì một bản Python mặc định khác. Task GET ở trên đặt `check_mode: false` để **vẫn thực hiện truy vấn đọc** trong lượt `--check`; chỉ làm điều này khi endpoint không gây thay đổi trạng thái.
+In some Python virtualenv setups, when defining a local connection manually, you may need `ansible_python_interpreter: '{{ ansible_playbook_python }}'` so modules use the exact interpreter running Ansible rather than another system Python. The GET task above sets `check_mode: false` so **the read-only query still executes** during `--check` runs; do this only when the endpoint causes no state changes.
 
-Ưu điểm: một play localhost chỉ chạy tác vụ API một lần, tách rõ API khỏi các host ứng dụng, dễ truyền dữ liệu sang play sau qua `hostvars['localhost']`.
+Advantage: a localhost play runs API tasks once, cleanly separates API calls from app hosts, and passes data to subsequent plays via `hostvars['localhost']`.
 
-### 3.2. `delegate_to: localhost` trong play của managed hosts
+### 3.2. `delegate_to: localhost` inside a managed-hosts play
 
-Đôi khi mỗi host cần gửi trạng thái riêng tới một API, nhưng bản thân host không được truy cập API:
+Sometimes each host needs to report its own status to an API, yet the hosts themselves lack API access:
 
 ```yaml
 ---
-- name: Bao cao tung host ve he thong quan ly
+- name: Report each host to management system
   hosts: appservers
   gather_facts: false
   tasks:
-    - name: Gui ten host vao API tu control node
+    - name: Send hostname to API from control node
       ansible.builtin.uri:
         url: https://api.example.test/v1/host-reports
         method: POST
@@ -98,14 +98,14 @@ Trong một số môi trường Python virtualenv, khi khai báo kết nối loc
       become: false
 ```
 
-Task này thực thi tại control node **một lần cho mỗi host** của play. Với 20 host, có thể có 20 yêu cầu API; điều đó phù hợp với báo cáo theo từng host nhưng không phù hợp với thao tác chỉ nên xảy ra một lần cho toàn môi trường. API ghi dữ liệu như ví dụ phải có cơ chế tránh tạo bản ghi trùng nếu playbook được chạy lại; `POST` không tự nhiên có tính idempotent.
+This task executes on the control node **once per host** in the play. With 20 hosts, there will be 20 API requests; that fits per-host reporting but does not fit operations meant to happen once globally. A write API like this must prevent duplicate records on playbook re-runs; `POST` is not inherently idempotent.
 
-### 3.3. `delegate_to: api_runner` trên máy trung gian
+### 3.3. `delegate_to: api_runner` on a gateway machine
 
-Một số tổ chức chỉ cho phép máy trong mạng quản trị gọi API cloud. Ta có thể định nghĩa host `api_runner` trong inventory với credential SSH và Python phù hợp rồi ủy quyền task:
+Some organizations allow only machines in a management network to call cloud APIs. You can define `api_runner` in inventory with appropriate SSH credentials and Python, then delegate tasks to it:
 
 ```yaml
-- name: Truy van API tu may quan tri trung gian
+- name: Query API from management gateway machine
   ansible.builtin.uri:
     url: https://api.internal.example.test/v1/status
     method: GET
@@ -117,31 +117,31 @@ Một số tổ chức chỉ cho phép máy trong mạng quản trị gọi API 
   changed_when: false
 ```
 
-`api_runner` phải được Ansible kết nối thành công; việc chỉ ghi tên trong `delegate_to` không tự mở một kết nối mạng trung gian hay tạo proxy. Task gọi API sử dụng **mạng từ `api_runner` đến endpoint**. Nếu delegated node cần thư viện Python/SDK, chúng phải được cài trong Python environment mà Ansible module sử dụng trên delegated node.
+`api_runner` must be reachable by Ansible; merely naming it in `delegate_to` does not automatically open an intermediate network hop or proxy. The API call uses **the network path from `api_runner` to the endpoint**. If the delegated node needs Python libraries/SDKs, they must be installed in the Python environment used by Ansible modules on that delegated node.
 
-Một task được delegate vẫn thuộc **ngữ cảnh host gốc** về lịch thực thi và biến `inventory_hostname`. Vì vậy, nếu task ở trên nằm trong play `hosts: appservers`, Ansible vẫn có thể gọi API cho từng app server, chỉ khác rằng lời gọi xuất phát từ `api_runner`. Muốn API được gọi một lần toàn bộ, sử dụng play riêng cho `api_runner` hoặc thiết kế có `run_once` với những lưu ý ở mục 8.
+A delegated task still belongs to the **original host context** regarding execution scheduling and `inventory_hostname`. Therefore, if the task above sits in a `hosts: appservers` play, Ansible will still invoke the API once per app server, only originating from `api_runner`. To call the API once overall, use a separate play targeting `api_runner` or design with `run_once` keeping the caveats in section 8 in mind.
 
-## 4. `ansible.builtin.uri`: module chung để gọi REST API
+## 4. `ansible.builtin.uri`: General Module for REST API Calls
 
-`ansible.builtin.uri` gửi yêu cầu HTTP(S) **từ nơi module được thực thi**. Nó phù hợp để gọi API nội bộ hoặc các endpoint chưa có module Ansible chuyên biệt. Các tham số thường dùng:
+`ansible.builtin.uri` sends HTTP(S) requests **from wherever the module executes**. It fits internal APIs or endpoints without a dedicated Ansible module. Common parameters:
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 |---|---|---|
-| `url` | Endpoint đầy đủ | `https://api.example.test/v1/releases` |
+| `url` | Full endpoint | `https://api.example.test/v1/releases` |
 | `method` | HTTP verb | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
-| `headers` | HTTP headers như `Accept`, `Authorization` | `Authorization: Bearer ...` |
-| `body_format: json` | Tuần tự hóa `body` thành JSON; đặt Content-Type thích hợp | Gửi object trong body |
-| `status_code` | Danh sách HTTP status được coi là hợp lệ | `[200, 201]` |
-| `return_content` | Trả nội dung response khi cần | `true` |
-| `validate_certs` | Xác thực chứng chỉ HTTPS | `true` |
-| `timeout` | Giới hạn thời gian chờ yêu cầu | `30` giây |
-| `url_username`, `url_password` | Basic Auth nếu API yêu cầu | Biến được bảo vệ |
-| `force_basic_auth` | Gửi Basic Auth ngay từ đầu nếu cần | Chỉ bật khi endpoint tin cậy và yêu cầu |
+| `headers` | HTTP headers such as `Accept`, `Authorization` | `Authorization: Bearer ...` |
+| `body_format: json` | Serializes `body` to JSON; sets appropriate Content-Type | Send object in body |
+| `status_code` | List of HTTP statuses considered valid | `[200, 201]` |
+| `return_content` | Returns response body when needed | `true` |
+| `validate_certs` | Verify HTTPS certificates | `true` |
+| `timeout` | Request timeout limit | `30` seconds |
+| `url_username`, `url_password` | Basic Auth if required by API | Protected variables |
+| `force_basic_auth` | Send Basic Auth preemptively if needed | Enable only when endpoint is trusted and requires it |
 
-Ví dụ API được bảo vệ bằng Bearer token:
+Example API protected by a Bearer token:
 
 ```yaml
-- name: Lay metadata phien ban ung dung da duoc duyet
+- name: Fetch approved application version metadata
   ansible.builtin.uri:
     url: https://api.example.test/v1/releases/demo-api/production
     method: GET
@@ -159,26 +159,26 @@ Ví dụ API được bảo vệ bằng Bearer token:
   no_log: true
 ```
 
-Nếu response có `Content-Type: application/json` hợp lệ, kết quả `uri` thường chứa dữ liệu đã giải mã JSON trong trường `release_response.json`; có thể kiểm tra `release_response.status`, `release_response.json.version` và các trường tài liệu API công bố. **Không mặc định mọi API đều trả JSON**, hoặc mọi lỗi sẽ kèm trường `json`; cần kiểm tra response schema trước khi truy cập trường lồng nhau.
+When the response has a valid `Content-Type: application/json`, the `uri` result normally includes parsed JSON data in `release_response.json`; you can check `release_response.status`, `release_response.json.version`, and documented fields. **Do not assume every API returns JSON**, or that error responses include a `json` field; validate the response schema before accessing nested fields.
 
-`changed_when: false` diễn đạt rằng `GET` chỉ đọc thông tin. `no_log: true` ngăn thông tin token và nội dung response nhạy cảm xuất hiện trong output thông thường của Ansible. Không nên đặt `no_log` lên mọi task một cách mù quáng vì sẽ làm khó chẩn đoán; chỉ che các task có dữ liệu nhạy cảm và xuất ra kết quả đã làm sạch khi cần quan sát.
+`changed_when: false` expresses that `GET` is read-only. `no_log: true` prevents tokens and sensitive response contents from appearing in normal Ansible output. Do not blindly put `no_log` on every task as it hinders troubleshooting; mask only tasks carrying sensitive data and print sanitized results when visibility is needed.
 
-Đối với API trả về `404` cho tài nguyên chưa tồn tại, có thể chấp nhận `status_code: [200, 404]` và xử lý hai nhánh rõ ràng. Khi API trả `429`, `500`, `502` hoặc timeout, xem cơ chế retry/backoff, rate limit và tính idempotent của HTTP verb trước khi gửi lại yêu cầu.
+For APIs returning `404` when a resource does not exist yet, you can accept `status_code: [200, 404]` and handle both branches explicitly. When an API returns `429`, `500`, `502`, or times out, evaluate retry/backoff, rate limits, and HTTP verb idempotency before resending requests.
 
-## 5. Ví dụ đầy đủ: tra cứu release tại control node, triển khai trên nhiều máy
+## 5. Complete Example: Query Release on Control Node, Deploy Across Multiple Machines
 
-Tình huống: hệ thống API phát hành giữ metadata bản `demo-api` đã được duyệt cho production. API trả JSON theo hợp đồng giả định:
+Scenario: the release API stores metadata for the approved `demo-api` production version. The API returns JSON matching a hypothetical contract:
 
 ```json
 {
   "version": "1.8.3",
-  "sha256": "<chuỗi 64 ký tự hex SHA-256 của artifact đã phê duyệt>"
+  "sha256": "<64-character hex SHA-256 string of the approved artifact>"
 }
 ```
 
-Đây là **dữ liệu minh họa**, không phải response có thật. Tên miền `example.test`, tên app, đường dẫn và inventory trong bài phải được thay bằng thông tin thật ở môi trường lab. Để giá trị checksum có ý nghĩa, endpoint này phải là **nguồn phát hành đã được xác thực, có quyền xuất bản kiểm soát**; không được lấy hash không rõ nguồn rồi xem đó là bằng chứng artifact an toàn.
+This is **illustrative data**, not a real response. The `example.test` domain, app name, paths, and inventory here must be replaced with real lab values. For checksum validation to be meaningful, this endpoint must be an **authenticated release source with controlled publishing permissions**; never fetch a hash from an untrusted source and treat it as proof of artifact safety.
 
-Giả sử control node có kết nối tới API phát hành và máy ứng dụng có kết nối tới kho artifact HTTPS. Trong môi trường CI, token được cấp qua biến môi trường `RELEASE_API_TOKEN` từ secret store. Không đặt token trực tiếp vào repository.
+Suppose the control node has connectivity to the release API and application machines can reach the HTTPS artifact repository. In CI, the token is supplied via the `RELEASE_API_TOKEN` environment variable from a secret store. Never commit tokens directly into the repository.
 
 ### 5.1. Inventory
 
@@ -195,14 +195,14 @@ all:
           ansible_host: 192.0.2.11
 ```
 
-Hai địa chỉ trên thuộc dải ví dụ dùng cho tài liệu. Chúng không phải máy chủ có thể kết nối để chạy bài lab trực tiếp.
+These two addresses come from the documentation example range. They are not live hosts you can connect to directly for the lab.
 
-### 5.2. Playbook gồm hai play
+### 5.2. Two-play playbook
 
 ```yaml
 # deploy-demo-api.yml
 ---
-- name: Lay thong tin release da phe duyet tren control node
+- name: Fetch approved release info on control node
   hosts: localhost
   connection: local
   gather_facts: false
@@ -213,14 +213,14 @@ Hai địa chỉ trên thuộc dải ví dụ dùng cho tài liệu. Chúng khô
     release_api_token: "{{ lookup('ansible.builtin.env', 'RELEASE_API_TOKEN') }}"
 
   tasks:
-    - name: Xac nhan control node nhan duoc API token
+    - name: Confirm control node received API token
       ansible.builtin.assert:
         that:
           - release_api_token | length > 0
-        fail_msg: 'Chua co RELEASE_API_TOKEN tu secret store duoc phep'
+        fail_msg: 'Missing RELEASE_API_TOKEN from authorized secret store'
       no_log: true
 
-    - name: Doc release metadata tu API
+    - name: Read release metadata from API
       ansible.builtin.uri:
         url: '{{ release_api_url }}'
         method: GET
@@ -236,7 +236,7 @@ Hai địa chỉ trên thuộc dải ví dụ dùng cho tài liệu. Chúng khô
       check_mode: false
       no_log: true
 
-    - name: Kiem tra contract cua release metadata
+    - name: Validate release metadata contract
       ansible.builtin.assert:
         that:
           - release_response.json is defined
@@ -245,15 +245,15 @@ Hai địa chỉ trên thuộc dải ví dụ dùng cho tài liệu. Chúng khô
           - release_response.json.sha256 is defined
           - release_response.json.version is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
           - release_response.json.sha256 is match('^[0-9A-Fa-f]{64}$')
-        fail_msg: 'Release API tra ve metadata khong hop le'
+        fail_msg: 'Release API returned invalid metadata'
       no_log: true
 
-    - name: Luu gia tri release can trien khai cho play tiep theo
+    - name: Store release values to deploy for next play
       ansible.builtin.set_fact:
         approved_release_version: '{{ release_response.json.version }}'
         approved_release_sha256: '{{ release_response.json.sha256 }}'
 
-- name: Phan phoi cung mot release len nhom application servers
+- name: Distribute the same release across application servers
   hosts: appservers
   become: true
   gather_facts: false
@@ -265,7 +265,7 @@ Hai địa chỉ trên thuộc dải ví dụ dùng cho tài liệu. Chúng khô
     artifact_filename: "demo-api-{{ artifact_version }}.jar"
 
   tasks:
-    - name: Tao thu muc luu release
+    - name: Create release storage directory
       ansible.builtin.file:
         path: '{{ artifact_dir }}'
         state: directory
@@ -273,7 +273,7 @@ Hai địa chỉ trên thuộc dải ví dụ dùng cho tài liệu. Chúng khô
         group: root
         mode: '0755'
 
-    - name: Tai dung artifact va xac minh SHA-256
+    - name: Download exact artifact and verify SHA-256
       ansible.builtin.get_url:
         url: 'https://artifacts.example.test/demo-api/{{ artifact_version }}/{{ artifact_filename }}'
         dest: '{{ artifact_dir }}/{{ artifact_filename }}'
@@ -283,46 +283,46 @@ Hai địa chỉ trên thuộc dải ví dụ dùng cho tài liệu. Chúng khô
         mode: '0644'
         validate_certs: true
 
-    - name: Tinh checksum cua file tren may dich
+    - name: Compute file checksum on target machine
       ansible.builtin.stat:
         path: '{{ artifact_dir }}/{{ artifact_filename }}'
         checksum_algorithm: sha256
         get_checksum: true
       register: artifact_file
 
-    - name: Xac nhan artifact duoc nhan dung
+    - name: Confirm artifact received matches approved release
       ansible.builtin.assert:
         that:
           - artifact_file.stat.exists
           - artifact_file.stat.isreg
           - (artifact_file.stat.checksum | lower) == (artifact_sha256 | lower)
-        fail_msg: 'Artifact tai may dich khong khop release da duyet'
+        fail_msg: 'Artifact on target machine does not match approved release'
 ```
 
-Luồng vận hành:
+Execution flow:
 
-1. **Play 1** chạy trên `localhost` duy nhất, kiểm tra token, gọi API metadata và xác thực cấu trúc JSON.
-2. `set_fact` lưu `approved_release_version` và `approved_release_sha256` trên host `localhost` trong phiên thực thi playbook.
-3. **Play 2** dùng `hostvars['localhost']` đọc đúng hai giá trị đó cho tất cả `appservers`. Không gọi API thêm một lần nữa cho từng host.
-4. `get_url` được thực thi trên **mỗi managed host**, kiểm tra checksum trong lúc tải; `stat`/`assert` xác minh đường dẫn và tệp cuối cùng.
-5. Playbook dừng sau bước chuẩn bị artifact. Việc kích hoạt service hoặc container mới chỉ nên được thực hiện ở một bước tiếp theo sau các kiểm tra và phê duyệt cần thiết.
+1. **Play 1** runs solely on `localhost`, validates the token, calls the metadata API, and checks the JSON structure.
+2. `set_fact` stores `approved_release_version` and `approved_release_sha256` on `localhost` for the duration of the playbook run.
+3. **Play 2** uses `hostvars['localhost']` to read those exact two values for all `appservers`. No extra API calls are made per host.
+4. `get_url` runs on **each managed host**, verifying the checksum during download; `stat`/`assert` verifies the final path and file.
+5. The playbook stops after staging the artifact. Activating the new service or container should happen in a subsequent step after required checks and approvals.
 
-**Giới hạn:** Ví dụ là một thiết kế minh họa, cần API trả đúng schema đã giả định và máy đích có quyền ghi, kết nối tới artifact registry. Trong thực tế, cần xử lý authentication của kho artifact, phiên bản Java, health check và rollback. Nếu play 1 lỗi thì play 2 không có dữ liệu cần thiết để chạy; không nên tự thay bằng một bản release không được duyệt.
+**Limitations:** This is an illustrative design requiring an API matching the assumed schema and target machines with write permissions and connectivity to the artifact registry. Real deployments must handle artifact repository auth, Java runtime versions, health checks, and rollback. If Play 1 fails, Play 2 lacks the inputs to proceed; do not fall back to an unapproved release.
 
-## 6. Khi chỉ control node được phép ra Internet
+## 6. When Only the Control Node Has Internet Access
 
-Ở nhiều môi trường cloud riêng hoặc vùng production tách mạng, các máy ứng dụng không được phép truy cập kho bên ngoài. Khi đó, có thể **tải artifact một lần ở control node rồi chuyển qua Ansible**. Khác biệt quan trọng với ví dụ mục 5 là hướng truyền file:
+In many private cloud or segmented production environments, application servers cannot access external repositories. In that case, you can **download the artifact once on the control node and transfer it via Ansible**. The key difference from section 5 is the file transfer direction:
 
-| Thiết kế | Nơi thực sự tải | Nơi nhận file | Module phân phối |
+| Design | Where Download Actually Runs | Destination | Distribution Module |
 |---|---|---|---|
-| `get_url` trong play `hosts: appservers` | Mỗi `appserver` | Chính `appserver` | Không cần thêm khi đã tải trên host |
-| `get_url` trong play `hosts: localhost` | Control node | Mỗi `appserver` | `ansible.builtin.copy` với `src` local |
-| `get_url` với `delegate_to: api_runner` | Máy được ủy quyền | Managed hosts | Phải thiết kế bước chuyển từ delegated host đến control/managed host |
+| `get_url` in `hosts: appservers` play | Each `appserver` | Same `appserver` | None needed once downloaded on host |
+| `get_url` in `hosts: localhost` play | Control node | Each `appserver` | `ansible.builtin.copy` with local `src` |
+| `get_url` with `delegate_to: api_runner` | Delegated machine | Managed hosts | Requires explicit transfer from delegated host to control/managed host |
 
-Ví dụ tải tại control node (đã có `artifact_version` và `artifact_sha256` được xác minh):
+Example downloading on the control node (assuming verified `artifact_version` and `artifact_sha256`):
 
 ```yaml
-- name: Tai artifact tren control node
+- name: Download artifact on control node
   ansible.builtin.get_url:
     url: 'https://artifacts.example.test/demo-api/{{ artifact_version }}/demo-api-{{ artifact_version }}.jar'
     dest: '/var/tmp/demo-api-{{ artifact_version }}.jar'
@@ -333,7 +333,7 @@ Ví dụ tải tại control node (đã có `artifact_version` và `artifact_sha
   become: false
   run_once: true
 
-- name: Chep artifact tu control node len managed host
+- name: Copy artifact from control node to managed hosts
   ansible.builtin.copy:
     src: '/var/tmp/demo-api-{{ artifact_version }}.jar'
     dest: '/opt/demo-api/releases/demo-api-{{ artifact_version }}.jar'
@@ -342,16 +342,16 @@ Ví dụ tải tại control node (đã có `artifact_version` và `artifact_sha
     mode: '0644'
 ```
 
-Đây là **đoạn task bổ sung**, giả định thư mục đích trên managed host tồn tại và nơi lưu `/var/tmp` trên control node được phép sử dụng. Cần tạo cache riêng với quyền tối thiểu, dọn tệp sau job và xác minh lại SHA-256 trên từng managed host. `copy` không dùng `remote_src: true` vì `src` nằm trên controller. Nếu ngược lại nguồn nằm ngay trên managed host, `remote_src: true` mới thích hợp.
+This is a **supplemental task snippet**, assuming the target directory exists on managed hosts and storing in `/var/tmp` on the control node is permitted. Create a dedicated cache directory with minimal permissions, clean up files after the job, and re-verify SHA-256 on each managed host. `copy` omits `remote_src: true` because `src` resides on the controller. Conversely, if the source already sits on the managed host, `remote_src: true` applies.
 
-Lưu ý `run_once` trong play dùng `serial` chỉ chạy một lần **trên mỗi batch** (xem mục 8); nếu cần tải đúng một lần cho toàn workflow, nên thực hiện trong play riêng `hosts: localhost` trước khi bắt đầu play triển khai. Với Controller/AWX, filesystem cục bộ của execution environment có thể bị xóa sau job; không coi `/var/tmp` là kho cache bền vững.
+Note that `run_once` in a play using `serial` executes once **per batch** (see section 8); if you need a download to happen strictly once for the entire workflow, put it in a separate `hosts: localhost` play before the deployment play. In Controller/AWX, the local filesystem of the execution environment may be wiped after the job; do not treat `/var/tmp` as persistent cache.
 
-## 7. Gọi API qua máy được ủy quyền: mạng, runtime và kết quả
+## 7. Calling APIs via a Delegated Machine: Network, Runtime, and Results
 
-Giả sử máy `api_runner` là một Linux host trong mạng quản trị có thể truy cập cloud API, còn control node và appservers không có đường mạng trực tiếp. Inventory tối thiểu có thể khai báo:
+Suppose `api_runner` is a Linux host inside the management network that can reach cloud APIs, while the control node and appservers lack direct network access. A minimal inventory can declare:
 
 ```yaml
-# inventory.yml - doan bo sung cho vi du
+# inventory.yml - supplemental snippet for example
 all:
   children:
     api_gateways:
@@ -360,20 +360,20 @@ all:
           ansible_host: 192.0.2.50
 ```
 
-Các biến xác thực SSH của `api_runner` nên được cấp từ inventory/credential store đúng môi trường; ví dụ cố ý không đưa mật khẩu vào file. Ansible **kết nối tới `api_runner` như một managed host** để thực thi module, nên tài khoản đó cần được phép chạy Python module và mạng ra API. Không cần cấp quyền root cho yêu cầu HTTP đọc trạng thái.
+SSH auth variables for `api_runner` should come from the environment's inventory/credential store; the example intentionally omits passwords. Ansible **connects to `api_runner` like a managed host** to execute modules, so that account must be allowed to run Python modules and reach the API over the network. Root privileges are not needed for read-only HTTP status requests.
 
-### 7.1. Một play API chạy hẳn trên gateway
+### 7.1. Dedicated API play running directly on the gateway
 
-Nếu mục tiêu là chỉ gọi API một lần từ gateway, tạo play riêng nhắm trực tiếp gateway thay vì delegate từ toàn bộ nhóm ứng dụng:
+If the goal is to call an API once from the gateway, create a separate play targeting the gateway directly instead of delegating from the entire application group:
 
 ```yaml
 ---
-- name: Kiem tra registry tu may gateway quan tri
+- name: Check registry from management gateway machine
   hosts: api_runner
   gather_facts: false
   become: false
   tasks:
-    - name: Goi API registry qua mang gateway
+    - name: Call registry API over gateway network
       ansible.builtin.uri:
         url: https://registry.internal.example.test/v2/
         method: GET
@@ -383,17 +383,17 @@ Nếu mục tiêu là chỉ gọi API một lần từ gateway, tạo play riên
       register: registry_probe
       changed_when: false
 
-    - name: In HTTP status, khong in token hoac body
+    - name: Print HTTP status without token or body
       ansible.builtin.debug:
         msg: 'Registry status: {{ registry_probe.status }}'
 ```
 
-Với Docker Registry v2, HTTP `401` có thể là phản hồi dự kiến của một endpoint yêu cầu xác thực; nó chứng minh kết nối HTTP hoạt động **nhưng không chứng minh có quyền pull image**. Cần gọi tiếp API được phép bằng credential phù hợp và kiểm tra yêu cầu thực tế. Tên miền trong ví dụ không phải registry có thật.
+With Docker Registry v2, HTTP `401` can be the expected response from an endpoint requiring authentication; it proves HTTP connectivity works **but does not prove image pull permissions**. Follow up by calling an authorized API with valid credentials and checking real requirements. The domain in the example is not a real registry.
 
-### 7.2. Ủy quyền một task từ play hiện tại
+### 7.2. Delegating a single task from the current play
 
 ```yaml
-- name: Kiem tra API tu api_runner thay cho tung appserver
+- name: Check API from api_runner instead of each appserver
   ansible.builtin.uri:
     url: https://api.internal.example.test/v1/health
     method: GET
@@ -405,24 +405,24 @@ Với Docker Registry v2, HTTP `401` có thể là phản hồi dự kiến củ
   changed_when: false
 ```
 
-Task trên chạy ở gateway nhưng `api_probe` được **register trong ngữ cảnh host gốc** đang được play xử lý. Nếu play có nhiều appservers, mỗi host có thể có kết quả riêng. `delegate_to` không tự lưu `api_probe` vào `hostvars['api_runner']`, cũng không tự giảm số lần gọi API.
+This task executes on the gateway, yet `api_probe` is **registered in the original host's context** currently processed by the play. If the play targets multiple appservers, each host gets its own result. `delegate_to` does not automatically save `api_probe` under `hostvars['api_runner']`, nor does it reduce the number of API calls.
 
-`delegate_facts: true` có thể dùng với các module trả về Ansible facts hoặc `set_fact` để gán facts cho host được ủy quyền, thay vì host gốc. Tuy nhiên, nhiều host cùng ghi một fact lên gateway có thể tạo kết quả khó dự đoán. Khi cần một tập biến chung, mẫu **play riêng cho localhost/gateway → `set_fact` → play triển khai đọc bằng `hostvars`** thường dễ hiểu và an toàn hơn.
+`delegate_facts: true` can be used with modules returning Ansible facts or `set_fact` to assign facts to the delegated host rather than the original host. However, multiple hosts writing the same fact onto the gateway can produce unpredictable outcomes. When shared variables are needed, the **separate play on localhost/gateway → `set_fact` → deployment play reading via `hostvars`** pattern is clearer and safer.
 
-### 7.3. Biến và thư viện cần nằm ở đúng chỗ
+### 7.3. Variables and libraries must be in the right place
 
-- `inventory_hostname` vẫn là tên managed host gốc trong một task được delegate. Dùng `hostvars['api_runner']` nếu thật sự cần biến của gateway, và `hostvars[inventory_hostname]` nếu cần dữ liệu của máy ứng dụng.
-- Phần lớn **lookup plugins** (ví dụ `lookup('ansible.builtin.env', 'TOKEN')`) được thực hiện khi render biểu thức trên control node. Chúng không tự đọc biến môi trường của gateway dù task có `delegate_to: api_runner`.
-- HTTP request do `ansible.builtin.uri` thực hiện sẽ đi từ nơi module chạy. Proxy, DNS, CA certificates và firewall của máy đó quyết định khả năng kết nối.
-- `environment:` của task có thể đặt biến môi trường cho module trên delegated host; cần bảo vệ giá trị đó và tránh log. Với API credential, ưu tiên secret store và cơ chế cấp quyền tối thiểu.
-- Nếu dùng module cloud có Python SDK, SDK phải hiện diện trong Python interpreter ở nơi module **thực thi**. Với `delegate_to: localhost` đó là control node/execution environment; với `delegate_to: api_runner` đó là gateway.
+- `inventory_hostname` remains the original managed host name inside a delegated task. Use `hostvars['api_runner']` if you genuinely need variables from the gateway, and `hostvars[inventory_hostname]` for application host data.
+- Most **lookup plugins** (such as `lookup('ansible.builtin.env', 'TOKEN')`) are evaluated when rendering expressions on the control node. They do not automatically read environment variables on the gateway even if the task has `delegate_to: api_runner`.
+- HTTP requests made by `ansible.builtin.uri` originate from where the module runs. Proxies, DNS, CA certificates, and firewalls on that machine govern connectivity.
+- Task-level `environment:` sets environment variables for the module on the delegated host; protect those values and avoid logging them. For API credentials, prefer secret stores and least-privilege issuance mechanisms.
+- If using cloud modules backed by a Python SDK, the SDK must reside in the Python interpreter where the module **executes**. With `delegate_to: localhost`, that is the control node/execution environment; with `delegate_to: api_runner`, that is the gateway.
 
-## 8. `run_once`, `serial` và tránh gọi API trùng lặp
+## 8. `run_once`, `serial`, and Avoiding Duplicate API Calls
 
-**`delegate_to` không đồng nghĩa `run_once`.** Số lần thực thi phụ thuộc các host của play và chiến lược chạy task. Ví dụ:
+**`delegate_to` does not mean `run_once`.** Execution count depends on the play's target hosts and task execution strategy. Example:
 
 ```yaml
-- name: Tra cuu API mot lan trong dot host dang xu ly
+- name: Query API once in the current host batch
   ansible.builtin.uri:
     url: https://api.example.test/v1/releases/demo-api/production
     method: GET
@@ -434,20 +434,20 @@ Task trên chạy ở gateway nhưng `api_probe` được **register trong ngữ
   changed_when: false
 ```
 
-| Ngữ cảnh | Task có chạy mấy lần? | Quyết định thiết kế |
+| Context | How Many Times Does the Task Run? | Design Choice |
 |---|---|---|
-| `hosts: appservers`, không `delegate_to`, không `run_once` | Thông thường một lần trên mỗi appserver | Dùng cho cấu hình/kiểm tra trên từng host |
-| `hosts: appservers`, có `delegate_to: localhost`, không `run_once` | Một lần **tại localhost cho mỗi appserver** | Dùng khi API cần xử lý từng host |
-| `hosts: appservers`, có `delegate_to: localhost` và `run_once: true` | Một lần trên nhóm host được xử lý cùng lượt | Hợp lý với tác vụ chung trong play đơn giản |
-| Play dùng `serial: 2` và `run_once: true` | `run_once` có thể chạy một lần cho **mỗi batch** hai host | Không dùng mẫu này khi API chỉ được ghi một lần toàn deployment |
-| Một play riêng `hosts: localhost` trước play `hosts: appservers` | Một lần cho play localhost | Phù hợp cho metadata chung, cập nhật hạ tầng toàn cục |
+| `hosts: appservers`, no `delegate_to`, no `run_once` | Typically once per appserver | Use for per-host configuration/checks |
+| `hosts: appservers`, `delegate_to: localhost`, no `run_once` | Once **on localhost per appserver** | Use when the API must process each host individually |
+| `hosts: appservers`, `delegate_to: localhost`, and `run_once: true` | Once across the hosts processed in that batch | Reasonable for shared tasks in simple plays |
+| Play using `serial: 2` and `run_once: true` | `run_once` may run once **per batch** of two hosts | Do not use this pattern when an API must only write once per deployment |
+| Separate `hosts: localhost` play before `hosts: appservers` play | Once for the localhost play | Suitable for shared metadata and global infrastructure updates |
 
-**Cảnh báo về chiến lược chạy:** với một số execution strategy như `free`, `run_once` không được bảo đảm theo cách bạn kỳ vọng. Khi API có thao tác tạo/xóa tài nguyên một lần duy nhất, dùng play riêng nhắm một host điều phối hoặc API có cơ chế idempotency/locking. `run_once` cũng không phải khóa phân tán giữa nhiều job Ansible chạy đồng thời.
+**Warning on execution strategies:** with some execution strategies like `free`, `run_once` is not guaranteed to behave as you might expect. When an API performs a one-time create/delete operation, use a separate play targeting a single orchestration host or an API with idempotency/locking. `run_once` is also not a distributed lock across concurrent Ansible jobs.
 
-Đối với API theo từng host nhưng bị giới hạn tốc độ, có thể thêm:
+For per-host APIs with rate limits, you can add:
 
 ```yaml
-- name: Bao cao trang thai theo tung host va han che dong thoi
+- name: Report status per host with concurrency limit
   ansible.builtin.uri:
     url: https://api.example.test/v1/host-status
     method: POST
@@ -461,31 +461,31 @@ Task trên chạy ở gateway nhưng `api_probe` được **register trong ngữ
   throttle: 1
 ```
 
-`throttle: 1` giới hạn số lượt task cùng lúc trên các host trong một job; **không** giới hạn tốc độ request của các job khác đang chạy song song. Đối với API rate limit chặt, dùng kiểm soát ở tầng pipeline hoặc gateway cùng cơ chế retry/backoff được tính toán phù hợp. Cần làm cho endpoint nhận báo cáo có tính idempotent nếu trạng thái có thể được gửi lặp lại.
+`throttle: 1` limits concurrent task execution across hosts within a single job; it does **not** throttle requests from other parallel jobs. For strict API rate limits, enforce controls at the pipeline or gateway level alongside well-calculated retry/backoff logic. Ensure reporting endpoints are idempotent if status reports may be retried.
 
-## 9. Dùng collection chuyên biệt thay cho REST thủ công khi phù hợp
+## 9. Use Dedicated Collections Instead of Manual REST When Appropriate
 
-`ansible.builtin.uri` cho phép gọi một HTTP endpoint bất kỳ, nhưng với cloud và container phổ biến, **module trong collection chuyên biệt** thường có khả năng mô tả trạng thái mong muốn, đọc kết quả trả về và hỗ trợ idempotency rõ hơn. Những collection này vẫn tuân theo quy tắc nơi thực thi của Ansible.
+`ansible.builtin.uri` lets you call any HTTP endpoint, yet for common clouds and containers, **modules in specialized collections** typically express desired state, parse responses, and handle idempotency better. These collections still follow Ansible's execution-location rules.
 
-| Nhu cầu | Collection/module tham khảo | Nơi thường chạy và điều kiện cần |
+| Need | Reference Collection/Module | Typical Execution Location & Prerequisites |
 |---|---|---|
-| Tra cứu tài nguyên Kubernetes | `kubernetes.core.k8s_info` | Control node/gateway có quyền truy cập Kubernetes API, kubeconfig và thư viện Python theo yêu cầu module |
-| Tạo/cập nhật đối tượng Kubernetes | `kubernetes.core.k8s` | Nơi thực thi có quyền RBAC phù hợp; nên khai báo resource definition và `state` |
-| Tra cứu EC2 từ AWS | `amazon.aws.ec2_instance_info` | Control node/gateway có AWS credentials, `boto3`/`botocore` và đường mạng AWS API |
-| Quản lý EC2 | `amazon.aws.ec2_instance` | Dùng IAM quyền tối thiểu, region và resource tags phù hợp |
-| Tra cứu Docker container | `community.docker.docker_container_info` | Nơi module chạy có thể kết nối Docker daemon/API, có thư viện cần thiết theo tài liệu phiên bản |
-| Quản lý Docker container | `community.docker.docker_container` | Có quyền Docker API và cấu hình image/port/volume đúng; không mặc định cần chạy trên chính application host |
+| Query Kubernetes resources | `kubernetes.core.k8s_info` | Control node/gateway with Kubernetes API access, kubeconfig, and required Python libraries |
+| Create/update Kubernetes objects | `kubernetes.core.k8s` | Execution environment with proper RBAC; declare resource definition and `state` |
+| Query EC2 on AWS | `amazon.aws.ec2_instance_info` | Control node/gateway with AWS credentials, `boto3`/`botocore`, and AWS API connectivity |
+| Manage EC2 | `amazon.aws.ec2_instance` | Least-privilege IAM, appropriate region, and resource tags |
+| Query Docker containers | `community.docker.docker_container_info` | Location able to reach Docker daemon/API with version-required libraries |
+| Manage Docker containers | `community.docker.docker_container` | Docker API access and accurate image/port/volume config; does not always have to run on the app host itself |
 
-**Ví dụ kiểm tra Kubernetes namespace từ control node:**
+**Example checking a Kubernetes namespace from the control node:**
 
 ```yaml
 ---
-- name: Doc doi tuong Kubernetes tu control node
+- name: Read Kubernetes object from control node
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Tim namespace training
+    - name: Find training namespace
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Namespace
@@ -493,18 +493,18 @@ Task trên chạy ở gateway nhưng `api_probe` được **register trong ngữ
       register: namespace_info
 ```
 
-Ví dụ giả định `kubernetes.core` đã cài, control node có Python dependencies đúng phiên bản và có `kubeconfig` được cấp quyền. `k8s_info` chỉ tra cứu; `namespace_info.resources` có thể là danh sách rỗng nếu namespace chưa tồn tại. Không mặc định kubeconfig nằm ở laptop người dùng khi chạy job trên Controller/AWX.
+This example assumes `kubernetes.core` is installed, the control node has compatible Python dependencies, and an authorized `kubeconfig` is available. `k8s_info` is read-only; `namespace_info.resources` may be an empty list if the namespace does not exist. Do not assume a kubeconfig on a user's laptop exists when running jobs on Controller/AWX.
 
-**Ví dụ kiểm tra EC2 bằng AWS API:**
+**Example checking EC2 via AWS API:**
 
 ```yaml
 ---
-- name: Tra cuu EC2 tu control node
+- name: Query EC2 from control node
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Lay thong tin instances cua moi truong staging
+    - name: Get staging environment instances
       amazon.aws.ec2_instance_info:
         region: ap-southeast-1
         filters:
@@ -512,23 +512,23 @@ Ví dụ giả định `kubernetes.core` đã cài, control node có Python depe
       register: ec2_info
 ```
 
-Ví dụ là thao tác đọc. Phải cài collection `amazon.aws` và thư viện yêu cầu, cấp AWS credentials theo chính sách IAM của tổ chức. IAM role, môi trường hoặc kho credential cần được thiết lập trong **runtime** thực tế, không đưa access key vào playbook.
+This is a read operation. Install the `amazon.aws` collection and required libraries, and provide AWS credentials per organizational IAM policy. IAM roles, environment vars, or credential stores must be configured in the actual **runtime**, never embedding access keys in playbooks.
 
-**Ví dụ tra cứu Docker daemon có thể truy cập từ nơi chạy module:**
+**Example querying a Docker daemon reachable from where the module runs:**
 
 ```yaml
-- name: Tra cuu container demo-api
+- name: Query demo-api container
   community.docker.docker_container_info:
     name: demo-api
   register: container_info
 ```
 
-Task chỉ thành công khi module kết nối được đến Docker daemon đích theo cấu hình Docker connection (`docker_host` hoặc môi trường tương ứng). Nếu play chạy trên controller nhưng daemon ở host khác, cần cấu hình endpoint và quyền một cách rõ ràng; không suy ra rằng inventory host tự biến thành Docker endpoint. Quyền truy cập Docker socket/API thường rất mạnh, phải giới hạn tài khoản và đường truyền.
+This task succeeds only if the module can connect to the target Docker daemon per Docker connection settings (`docker_host` or corresponding environment variables). If the play runs on the controller while the daemon lives on another host, explicitly configure the endpoint and access; do not assume inventory hosts automatically act as Docker endpoints. Docker socket/API access is usually highly privileged and must have strict account and transport controls.
 
-### Khóa collection và kiểm chứng runtime
+### Pinning collections and verifying runtime
 
 ```yaml
-# requirements.yml - chi la mau cau truc; chon version da kiem tra cho du an.
+# requirements.yml - structural template only; choose tested versions for your project.
 ---
 collections:
   - name: kubernetes.core
@@ -537,28 +537,28 @@ collections:
 ```
 
 ```bash
-# Cai vao moi truong su dung cho ansible-playbook.
+# Install into the environment used by ansible-playbook.
 ansible-galaxy collection install -r requirements.yml
 
-# Xem collections da cai va tai lieu module.
+# Inspect installed collections and module docs.
 ansible-galaxy collection list
 ansible-doc -t module kubernetes.core.k8s_info
 ansible-doc -t module amazon.aws.ec2_instance_info
 ansible-doc -t module community.docker.docker_container_info
 ```
 
-Trong triển khai thật, nên thêm trường `version` với **phiên bản đã kiểm chứng** và xây execution environment kèm Python dependencies tương ứng. Không phải collection nào cũng mang đủ SDK cần thiết; `ansible-galaxy collection install` không thay thế việc cài thư viện Python và cấu hình credential cho từng API.
+In real deployments, add `version` fields with **tested versions** and build an execution environment containing the matching Python dependencies. Not every collection bundles its own SDKs; `ansible-galaxy collection install` does not replace installing Python libraries or configuring credentials for each API.
 
-## 10. Idempotency và check mode với REST API
+## 10. Idempotency and Check Mode with REST APIs
 
-Một tác vụ `GET` là đọc dữ liệu và có thể đặt `changed_when: false`. Nhưng `POST`, `PATCH`, `PUT`, `DELETE` có thể làm thay đổi hệ thống ngoài Ansible. `ansible.builtin.uri` không tự biến một thao tác ghi tùy ý thành **idempotent**; bạn cần thiết kế trạng thái mong muốn.
+A `GET` task reads data and can set `changed_when: false`. However, `POST`, `PATCH`, `PUT`, and `DELETE` can mutate systems outside Ansible. `ansible.builtin.uri` does not automatically make an arbitrary write operation **idempotent**; you must model the desired state.
 
-### 10.1. Đọc trạng thái trước rồi mới ghi
+### 10.1. Read state first before writing
 
-Ví dụ API nội bộ hỗ trợ GET `/v1/policies/demo-api` trả `200` khi tồn tại và `404` khi chưa có, và hỗ trợ `PUT` để tạo resource theo tên cố định:
+Suppose an internal API supports `GET /v1/policies/demo-api` returning `200` when present and `404` when absent, and supports `PUT` to create a resource by fixed name:
 
 ```yaml
-- name: Kiem tra policy tren API
+- name: Check policy on API
   ansible.builtin.uri:
     url: https://api.example.test/v1/policies/demo-api
     method: GET
@@ -570,7 +570,7 @@ Ví dụ API nội bộ hỗ trợ GET `/v1/policies/demo-api` trả `200` khi t
   changed_when: false
   check_mode: false
 
-- name: Tao policy neu chua co
+- name: Create policy if missing
   ansible.builtin.uri:
     url: https://api.example.test/v1/policies/demo-api
     method: PUT
@@ -588,16 +588,16 @@ Ví dụ API nội bộ hỗ trợ GET `/v1/policies/demo-api` trả `200` khi t
   changed_when: true
 ```
 
-Đây là hợp đồng **API giả định**, không phải API cloud có thật. `GET` được cho phép thực hiện ngay cả khi playbook ở check mode vì đây là truy vấn đọc; task `PUT` bị bỏ qua trong check mode. Nếu policy đã tồn tại nhưng cấu hình khác giá trị mong muốn, ví dụ này **chưa xử lý drift**: cần đọc các trường hiện tại, so sánh giá trị, rồi `PUT`/`PATCH` chỉ khi thật sự khác. API phải xác định rõ tính chất idempotent của request và quy tắc xử lý xung đột.
+This is a **hypothetical API contract**, not a real cloud API. `GET` is permitted to run even in check mode because it is read-only; the `PUT` task is skipped in check mode. If the policy already exists with different configuration than desired, this example **does not handle drift yet**: you would read the current fields, compare values, and send `PUT`/`PATCH` only when they genuinely differ. The API must clearly define request idempotency and conflict rules.
 
-`ansible.builtin.uri` không cung cấp mô phỏng check mode đầy đủ cho mọi HTTP verb. Trong môi trường có yêu cầu preview, có thể thiết kế thêm task so sánh dữ liệu hiện tại và in **kế hoạch thay đổi đã loại bỏ secrets**; không gọi API ghi khi `ansible_check_mode` là true. Một lệnh `--check` thành công không bảo đảm cloud API đã chấp nhận thay đổi tương lai.
+`ansible.builtin.uri` does not provide full check-mode simulation for every HTTP verb. In environments requiring previews, you can add tasks comparing live data and printing a **sanitized change plan**; never invoke mutating APIs when `ansible_check_mode` is true. A passing `--check` run does not guarantee the cloud API will accept the future change.
 
-### 10.2. Retry và nguy cơ gửi trùng
+### 10.2. Retries and duplicate-submission risk
 
-Đối với GET an toàn, có thể retry có giới hạn khi gặp lỗi tạm thời:
+For safe GETs, bounded retries can handle transient errors:
 
 ```yaml
-- name: Doc health API voi retry co gioi han
+- name: Read health API with bounded retries
   ansible.builtin.uri:
     url: https://api.example.test/health
     method: GET
@@ -612,36 +612,36 @@ Ví dụ API nội bộ hỗ trợ GET `/v1/policies/demo-api` trả `200` khi t
   changed_when: false
 ```
 
-Không sao chép chính sách retry GET sang `POST` tạo tài nguyên mà không kiểm tra API: nếu lần gọi đầu thành công nhưng client bị timeout, gọi lại có thể tạo **bản ghi thứ hai**. Với API ghi, ưu tiên module idempotent, idempotency key do server hỗ trợ, `PUT` vào resource có định danh cố định hoặc bước đối chiếu trạng thái trước khi retry.
+Do not copy a GET retry policy onto a resource-creating `POST` without checking API semantics: if the first call succeeds on the server while the client times out, retrying could create a **second record**. For write APIs, prefer idempotent modules, server-supported idempotency keys, `PUT` against deterministically named resources, or a state reconciliation check before retrying.
 
-## 11. Credential, Vault và bảo vệ đường kết nối
+## 11. Credentials, Vault, and Transport Security
 
-API cloud, container registry và hệ thống phát hành thường dùng token, khóa API, tài khoản dịch vụ, IAM role, kubeconfig hoặc certificate. **Quyết định nơi chạy module cũng là quyết định nơi credential phải được phép sử dụng.** Với API task chạy tại `localhost`, secret thường phải được cấp cho runner hoặc execution environment; với delegated gateway, có thể cần cơ chế cấp secret an toàn tới gateway hoặc cung cấp credential của gateway đã được phê duyệt.
+Cloud APIs, container registries, and release systems commonly use tokens, API keys, service accounts, IAM roles, kubeconfigs, or certificates. **Choosing where a module runs also determines where credentials must be permitted to be used.** For API tasks running on `localhost`, secrets normally go to the runner or execution environment; for a delegated gateway, you need a secure secret delivery mechanism to the gateway or approved gateway-bound credentials.
 
-### 11.1. Cấp token từ nguồn được bảo vệ
+### 11.1. Supplying tokens from protected sources
 
-Trong ví dụ ở mục 5, `lookup('ansible.builtin.env', 'RELEASE_API_TOKEN')` đọc biến môi trường của **control node**, nên có thể kết hợp với CI secret store hoặc credential injection của nền tảng điều khiển. Nếu chạy cục bộ, người vận hành có thể dùng Ansible Vault để lưu một biến mã hóa và truyền `--vault-id` khi chạy, nhưng không đưa tệp chứa mật khẩu giải mã Vault vào Git.
+In section 5, `lookup('ansible.builtin.env', 'RELEASE_API_TOKEN')` reads the **control node's** environment variables, integrating easily with CI secret stores or platform credential injection. When running locally, operators can use Ansible Vault to store an encrypted variable and pass `--vault-id` at runtime, without committing the Vault decryption password file to Git.
 
 ```yaml
-# Vi du ve bien logic trong file Ansible Vault da duoc ma hoa.
-release_api_token: '<token-thuc-te-chi-nhap-qua-ansible-vault>'
+# Logical variable example inside an encrypted Ansible Vault file.
+release_api_token: '<actual-token-entered-only-via-ansible-vault>'
 ```
 
-Khi dùng Vault, hãy bỏ cách đọc biến từ môi trường trong playbook hoặc cấu hình thứ tự ưu tiên rõ ràng; không giữ hai nguồn token mâu thuẫn cùng tên. File Vault mã hóa có thể đặt cùng project, còn mật khẩu giải mã nên nằm trong kho credential riêng. `no_log: true` cho task dùng token; không `debug` biến này và không lưu response nhạy cảm thành artifact CI.
+When using Vault, remove environment variable lookups from the playbook or define clear precedence; do not keep conflicting sources under the same variable name. Encrypted Vault files can live in the project, while decryption passwords belong in a separate credential store. Apply `no_log: true` on tasks using tokens; never `debug` those variables and never save sensitive responses as CI artifacts.
 
-### 11.2. TLS, redirects và chính sách mạng
+### 11.2. TLS, redirects, and network policy
 
-- Luôn ưu tiên API `https://` và `validate_certs: true`; cài CA nội bộ phù hợp thay vì tắt xác minh chứng chỉ.
-- Giữ URL API ở miền chính thức, hạn chế redirect tới host khác. `ansible.builtin.uri` có `follow_redirects` và `unredirected_headers`: nếu cần theo redirect, cân nhắc không chuyển tiếp `Authorization` ngoài endpoint tin cậy.
-- Chỉ cấp IAM role, Kubernetes RBAC hoặc token cho phạm vi resource và HTTP operation cần dùng. Một task chỉ đọc namespace không cần quyền xóa cluster.
-- Khi dùng delegated host, kiểm tra network egress từ host đó. Việc mô tả `delegate_to` trong YAML không thay thế rule firewall, route hoặc cấu hình proxy.
-- Với Kubernetes, kubeconfig thường chứa endpoint và thông tin xác thực; bảo vệ file này và giới hạn đối tượng có thể xem hoặc gắn nó vào job.
-- Với Docker API, quyền điều khiển daemon có thể dẫn tới quyền rất cao trên máy Docker; không phơi socket/API công khai hoặc dùng kết nối không xác thực.
+- Always prefer `https://` APIs and `validate_certs: true`; install internal CAs properly instead of disabling certificate verification.
+- Keep API URLs on official domains and restrict redirects to external hosts. `ansible.builtin.uri` supports `follow_redirects` and `unredirected_headers`: if redirects must be followed, avoid forwarding `Authorization` outside trusted endpoints.
+- Scope IAM roles, Kubernetes RBAC, or tokens to only required resources and HTTP operations. A namespace-read task needs no cluster-delete privileges.
+- When using a delegated host, verify network egress from that host. Writing `delegate_to` in YAML does not replace firewall rules, routes, or proxy settings.
+- With Kubernetes, kubeconfigs typically contain endpoints and auth credentials; protect those files and restrict who can inspect or attach them to jobs.
+- With the Docker API, daemon control privileges can translate into high privilege on the Docker host; never expose unauthenticated sockets/APIs or bind them publicly.
 
-### 11.3. Không in dữ liệu nhạy cảm
+### 11.3. Never print sensitive data
 
 ```yaml
-- name: Doc API co token duoc bao ve
+- name: Read API with protected token
   ansible.builtin.uri:
     url: https://api.example.test/v1/private/status
     method: GET
@@ -656,138 +656,138 @@ Khi dùng Vault, hãy bỏ cách đọc biến từ môi trường trong playboo
   changed_when: false
 ```
 
-`no_log` giảm nguy cơ lộ request/response trong Ansible output, nhưng không kiểm soát log ở proxy, API gateway hay hệ thống audit của nhà cung cấp. Khi cần log để giám sát, chỉ in mã trạng thái, request ID hoặc thông tin không nhạy cảm đã được lọc. Không in raw headers, bearer token hoặc toàn bộ response khi chưa phân loại dữ liệu.
+`no_log` reduces exposure of requests/responses in Ansible output, yet it does not control logs in proxies, API gateways, or provider audit systems. When logging for observability, print only status codes, request IDs, or filtered non-sensitive fields. Never print raw headers, bearer tokens, or full unclassified responses.
 
-## 12. Đưa tác vụ API vào CI và Automation Controller/AWX
+## 12. Integrating API Tasks into CI and Automation Controller/AWX
 
-### 12.1. Với CI
+### 12.1. In CI
 
-Một pipeline CI/CD triển khai cloud có thể thực hiện:
+A cloud deployment CI/CD pipeline can follow this flow:
 
-1. Checkout project Ansible tại commit đã được duyệt.
-2. Chuẩn bị Python environment và collections đã **khóa phiên bản**; đồng bộ manifest release.
-3. Cấp API token ngắn hạn từ CI secret store cho job được phép chạy, tránh cấp secret production cho pull request không đáng tin cậy.
-4. Chạy play điều phối API trên `localhost` của runner và xác minh response trước bước thay đổi máy.
-5. Chạy phần triển khai trên inventory canary/production theo chính sách duyệt và ghi lại release version, job ID, kết quả kiểm chứng.
-6. Thu hồi/để hết hạn token khi job kết thúc; không lưu token trong cache, artifact hoặc log.
+1. Check out the Ansible project at an approved commit.
+2. Prepare the **version-pinned** Python environment and collections; align release manifests.
+3. Inject short-lived API tokens from the CI secret store for authorized jobs, avoiding exposing production secrets to untrusted pull requests.
+4. Run the API orchestration play on the runner's `localhost` and validate responses before mutating machines.
+5. Run deployment against canary/production inventories per approval policies and record release version, job ID, and verification outcomes.
+6. Revoke/expire tokens when the job completes; never leave tokens in caches, artifacts, or logs.
 
-Đối với API AWS hoặc Kubernetes, có thể dùng credential theo workload identity/IAM role hoặc service account theo khả năng nền tảng thay vì lưu access key dài hạn. Kiểm tra xem identity được cấp trong **tiến trình thực thi Ansible** hay chỉ tồn tại ở bước build trước đó.
+For AWS or Kubernetes APIs, use workload identity/IAM roles or service accounts where the platform supports them rather than storing long-lived access keys. Verify whether the identity is available inside the **Ansible execution process** or only during an earlier build step.
 
-### 12.2. Với Automation Controller/AWX
+### 12.2. In Automation Controller/AWX
 
-| Thành phần | Tác dụng |
+| Component | Purpose |
 |---|---|
-| Project | Cung cấp playbook, inventory liên quan và revision mã |
-| Inventory | Nhóm managed hosts và, nếu cần, gateway `api_runner` |
-| Execution Environment | Chứa Ansible, collection và Python SDK cần để gọi API từ `localhost` |
-| Credential | Cấp quyền SSH cho gateway/managed hosts hoặc thông tin xác thực cloud/API qua cơ chế phù hợp |
-| Job Template | Kết hợp project, playbook, inventory, execution environment và credential |
-| Workflow/Approval | Điều phối bước đọc metadata, phê duyệt, áp dụng thay đổi và kiểm tra sau triển khai |
+| Project | Supplies playbooks, associated inventories, and code revisions |
+| Inventory | Groups managed hosts and, if needed, the `api_runner` gateway |
+| Execution Environment | Bundles Ansible, collections, and Python SDKs required to call APIs from `localhost` |
+| Credential | Supplies SSH access for gateway/managed hosts or cloud/API credentials via appropriate mechanisms |
+| Job Template | Combines project, playbook, inventory, execution environment, and credentials |
+| Workflow/Approval | Orchestrates metadata reads, approvals, change execution, and post-deploy verification |
 
-Khi dùng `hosts: localhost` hoặc `delegate_to: localhost` trong Job Template, module chạy trong **execution environment của job**; nếu module thiếu `kubernetes` Python package hoặc AWS SDK, việc cài vào laptop cá nhân không giải quyết được lỗi. Khi dùng `delegate_to: api_runner`, module chạy trên gateway và cần phụ thuộc tương ứng tại đó. Bước kiểm tra mạng, CA và credential phải diễn ra **tại đúng nơi module chạy**.
+When using `hosts: localhost` or `delegate_to: localhost` in a Job Template, modules execute inside the **job's execution environment**; if it lacks the `kubernetes` Python package or AWS SDK, installing them on a personal laptop will not fix the error. When using `delegate_to: api_runner`, modules execute on the gateway and require corresponding dependencies there. Network, CA, and credential checks must occur **on the exact machine where the module runs**.
 
-Job có quyền dùng cloud credential có thể tạo hoặc xóa tài nguyên ngay cả khi người kích hoạt không nhìn thấy secret ở dạng rõ. Bởi vậy, cần kiểm soát quyền chạy/sửa Job Template, quyền gắn credential, sửa project và inventory; xem chúng như một phần của chính sách quản lý quyền API.
+A job holding cloud credentials can create or delete resources even if the operator who triggered it cannot view the secret in plaintext. Therefore, control permissions to run/edit Job Templates, attach credentials, and modify projects and inventories; treat them as part of your API access governance policy.
 
-## 13. Khắc phục sự cố theo nơi thực thi
+## 13. Troubleshooting by Execution Location
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | Where to Check |
 |---|---|---|
-| `uri` không kết nối được API | DNS, firewall, proxy, CA hoặc đường mạng tại nơi thực thi module | Xác định task đang chạy ở localhost, gateway hay managed host rồi kiểm tra từ máy đó |
-| `delegate_to: localhost` gọi API nhiều lần | Task nằm trong play nhiều host, không có `run_once` hoặc play riêng | Tách play localhost hoặc thiết kế số lần gọi đúng yêu cầu |
-| `run_once` vẫn gửi nhiều request | Play có `serial` chia thành nhiều batch | Chuyển tác vụ toàn cục thành play riêng trước khi rollout |
-| `401 Unauthorized` | Token sai/hết hạn hoặc thiếu thông tin xác thực | Xác minh nguồn credential và phạm vi quyền, không in token ra log |
-| `403 Forbidden` | Identity hợp lệ nhưng không có quyền API/RBAC/IAM | Kiểm tra permission/role tối thiểu cho endpoint và tài nguyên |
-| Lỗi TLS/CA | Chứng chỉ API chưa được tin cậy trong runtime | Cài CA đúng vào delegated host/EE và giữ `validate_certs: true` |
-| API trả JSON nhưng task `undefined` | Response khác schema hoặc lỗi HTTP không có trường JSON | Xem status và schema bằng dữ liệu an toàn; dùng `assert` trước khi truy cập field |
-| `kubernetes.core` báo thiếu module Python | Collection có nhưng chưa cài SDK vào nơi module chạy | Kiểm tra Python interpreter và requirements trong EE hoặc delegated host |
-| `amazon.aws` không thấy credential | IAM role/token chỉ tồn tại trên host khác hoặc job khác | Kiểm tra identity trong nơi gọi AWS API và vùng `region` |
-| Docker API bị từ chối | Sai Docker socket/endpoint, TLS hoặc permission | Kiểm tra quyền kết nối daemon và không mở rộng quyền ngoài nhu cầu |
-| `--check` làm API task bị skipped | `uri` không hỗ trợ check mode đầy đủ | Cho phép GET chỉ đọc chạy với `check_mode: false`; chặn các thao tác ghi |
-| Task tạo resource chạy lặp lại | Gọi `POST` không kiểm tra trạng thái hoặc không có idempotency key | Dùng module chuyên biệt, query trước khi ghi và logic so sánh |
-| `register` không có ở `hostvars['api_runner']` | `delegate_to` không tự chuyển ownership của biến register | Đọc biến trên host gốc, hoặc dùng play riêng/set_fact và `delegate_facts` phù hợp |
-| Local thành công, Controller thất bại | Execution environment khác phiên bản, thiếu SDK/kubeconfig/CA | Đối chiếu image EE, collections, network và credential của Job Template |
+| `uri` cannot reach API | DNS, firewall, proxy, CA, or network path where module executes | Identify whether task runs on localhost, gateway, or managed host and test from that machine |
+| `delegate_to: localhost` calls API many times | Task sits inside a multi-host play without `run_once` or a separate play | Split out a localhost play or align call count with intent |
+| `run_once` still sends multiple requests | Play uses `serial` splitting hosts into multiple batches | Move global tasks into a separate play before rollout |
+| `401 Unauthorized` | Wrong/expired token or missing auth credentials | Verify credential source and scope without printing tokens to logs |
+| `403 Forbidden` | Valid identity lacking API/RBAC/IAM permissions | Check least-privilege permissions/roles for the endpoint and resource |
+| TLS/CA error | API certificate not trusted in runtime | Install proper CA in delegated host/EE and keep `validate_certs: true` |
+| API returns JSON but task fails `undefined` | Response schema mismatch or HTTP error lacks JSON body | Inspect status and schema safely; use `assert` before accessing nested fields |
+| `kubernetes.core` reports missing Python module | Collection installed without SDK where module runs | Check Python interpreter and requirements in EE or delegated host |
+| `amazon.aws` cannot find credentials | IAM role/token exists only on a different host or job | Verify active identity where AWS API runs and check `region` |
+| Docker API refused | Wrong Docker socket/endpoint, TLS, or permissions | Check daemon connectivity permissions without granting excessive privileges |
+| `--check` skips API tasks | `uri` lacks full check-mode simulation | Allow read-only GETs with `check_mode: false`; block mutating calls |
+| Resource creation repeats on re-runs | Unchecked `POST` or missing idempotency key | Use specialized modules, query before writing, and compare state |
+| `register` missing in `hostvars['api_runner']` | `delegate_to` does not transfer `register` ownership | Read variable on original host, or use a dedicated play/`set_fact` and `delegate_facts` appropriately |
+| Works locally, fails on Controller | Execution environment differs in versions or lacks SDK/kubeconfig/CA | Compare EE image, collections, networking, and Job Template credentials |
 
-Để chẩn đoán nhất quán, hãy trả lời theo thứ tự: **Task thuộc play nào? Module chạy trên máy nào? Máy đó có đường mạng và DNS tới API không? Credential/SDK có được cung cấp tại đó không? API trả status/schema gì? Tác vụ ghi có thực sự idempotent không?** Tránh sửa lỗi bằng cách đưa thêm token vào repository hoặc tắt xác minh TLS.
+To diagnose consistently, answer in order: **Which play does the task belong to? Which machine runs the module? Does that machine have network connectivity and DNS to the API? Are credentials/SDKs available there? What status/schema did the API return? Are write operations truly idempotent?** Never fix errors by committing tokens into the repository or disabling TLS verification.
 
-### Kiểm tra playbook trước khi chạy thật
+### Verifying playbooks before live execution
 
 ```bash
-# Kiem tra cu phap playbook va inventory.
+# Check playbook and inventory syntax.
 ansible-playbook -i inventory.yml deploy-demo-api.yml --syntax-check
 
-# Kiem tra du bao. Doc canh bao ve get_url va uri trong check mode.
+# Preview run. Note caveats about get_url and uri in check mode.
 ansible-playbook -i inventory.yml deploy-demo-api.yml --check
 
-# Chay tren moi truong co credential va quyen duoc phep.
+# Run in an environment with authorized credentials and permissions.
 ansible-playbook -i inventory.yml deploy-demo-api.yml
 
-# Chay lai de quan sat cac task co thay doi khong can thiet.
+# Re-run to observe whether tasks make unnecessary changes.
 ansible-playbook -i inventory.yml deploy-demo-api.yml
 ```
 
-Ví dụ ở mục 5 cần biến môi trường `RELEASE_API_TOKEN` và endpoint thật đã được cấp quyền; các URL/IP mẫu không truy cập được. Với `--check`, module `uri` thường bị bỏ qua nếu không ép thực thi GET đọc; module `get_url` cũng chỉ mô phỏng một phần, nên lần check có thể không có tệp để `stat`/`assert`. Một check run **không đủ chứng minh artifact hoặc cloud resource đã được tạo đúng**. Cần lượt kiểm tra thực tế trên môi trường đại diện và bước xác minh trạng thái cuối.
+The example in section 5 requires the `RELEASE_API_TOKEN` environment variable and an authorized live endpoint; sample URLs/IPs are unreachable. With `--check`, `uri` is normally skipped unless read-only GET execution is explicitly enabled; `get_url` also only partially simulates, so check runs may leave no file for `stat`/`assert`. A check run **is not sufficient proof that artifacts or cloud resources were correctly created**. Live verification in a representative environment and final state checks remain mandatory.
 
-## 14. Bài tập thực hành có hướng dẫn
+## 14. Guided Practice Exercises
 
-### Tình huống A — API chỉ cần gọi một lần
+### Scenario A — An API needing only one call
 
-**Đề:** Playbook cấu hình 30 máy `appservers`, đồng thời cần gọi API cấp mã release đúng một lần trước khi chạy. Bạn chọn `run_once` trong một play đang dùng `serial: 5` hay tách play localhost?
+**Prompt:** A playbook configures 30 `appservers` and must call an API once to obtain a release version before proceeding. Do you pick `run_once` inside a play using `serial: 5` or a separate `localhost` play?
 
-**Gợi ý:** Tách **play `hosts: localhost`** để gọi API một lần rồi lưu metadata với `set_fact`. Play cho 30 máy đọc qua `hostvars['localhost']` và dùng `serial` để triển khai theo batch. `run_once` trong play có `serial` có thể chạy lại mỗi batch.
+**Hint:** Split out a **`hosts: localhost` play** to call the API once and store metadata with `set_fact`. The 30-machine play reads via `hostvars['localhost']` and uses `serial` for batched rollouts. `run_once` inside a `serial` play can re-execute on every batch.
 
-### Tình huống B — Máy gọi API nằm trong mạng quản trị
+### Scenario B — API caller sits in a management network
 
-**Đề:** Laptop có thể kết nối SSH tới `api_runner` nhưng không truy cập Kubernetes API. Máy `api_runner` có mạng tới cluster. Cần đặt `delegate_to` và thư viện ở đâu?
+**Prompt:** Your laptop can SSH to `api_runner` but cannot reach the Kubernetes API. `api_runner` can reach the cluster. Where should `delegate_to` and libraries live?
 
-**Gợi ý:** Dùng `delegate_to: api_runner` hoặc play `hosts: api_runner`, cài collection/SDK cần thiết trên nơi thực thi module, cấp kubeconfig/RBAC phù hợp tại đó. Xác nhận TLS/CA, không cho rằng SDK trên laptop được sử dụng từ xa.
+**Hint:** Use `delegate_to: api_runner` or a `hosts: api_runner` play, install the required collection/SDK where the module executes, and provision appropriate kubeconfig/RBAC there. Verify TLS/CA trust rather than assuming SDKs on your laptop are used remotely.
 
-### Tình huống C — Kết quả bị gắn nhầm host
+### Scenario C — Registered result attached to the wrong host
 
-**Đề:** Task nằm trong play `hosts: appservers` nhưng có `delegate_to: localhost` và `register: api_result`. Sau đó một task tìm `hostvars['localhost']['api_result']` và báo không có. Vì sao?
+**Prompt:** A task inside a `hosts: appservers` play has `delegate_to: localhost` and `register: api_result`. A later task looks up `hostvars['localhost']['api_result']` and fails as undefined. Why?
 
-**Gợi ý:** `delegate_to` đổi nơi chạy module; kết quả `register` vẫn gắn với **host gốc** của task. Muốn biến chung, tạo play riêng localhost rồi `set_fact`, hoặc dùng cơ chế phân phối kết quả một cách có chủ đích.
+**Hint:** `delegate_to` changes where the module executes; `register` results remain attached to the task's **original host**. For shared variables, create a separate `localhost` play with `set_fact`, or distribute results intentionally.
 
-### Tình huống D — Check mode bỏ qua bước kiểm tra API
+### Scenario D — Check mode skips API validation
 
-**Đề:** Một task `uri` GET chạy khi triển khai thật nhưng bị `skipped` ở lượt `--check`. Có nên đặt `check_mode: false` cho mọi task API không?
+**Prompt:** A `uri` GET task runs during live deployment but is `skipped` during `--check`. Should you set `check_mode: false` on every API task?
 
-**Gợi ý:** Không. Có thể cho phép **GET chỉ đọc** chạy trong check mode bằng `check_mode: false`, `changed_when: false`. Với `POST`/`PUT`/`DELETE`, cần tránh thay đổi tài nguyên khi đang xem trước; tách bước đọc và bước ghi bằng điều kiện rõ ràng.
+**Hint:** No. You can allow **read-only GETs** in check mode with `check_mode: false` and `changed_when: false`. For `POST`/`PUT`/`DELETE`, prevent mutating resources during previews; separate read and write steps with explicit conditions.
 
-### Tình huống E — Retry sinh trùng tài nguyên
+### Scenario E — Retries create duplicate resources
 
-**Đề:** API tạo VM trả timeout sau khi server đã nhận lệnh. Ansible retry `POST` và tạo thêm một VM. Thiết kế sửa thế nào?
+**Prompt:** A VM creation API times out after the server accepted the request. Ansible retries the `POST` and creates a second VM. How do you redesign this?
 
-**Gợi ý:** Sử dụng module cloud idempotent hoặc idempotency key do API hỗ trợ. Kiểm tra resource ID/trạng thái sau timeout trước khi gửi lại. Không mặc định `until`/`retries` an toàn cho mọi thao tác ghi.
+**Hint:** Use an idempotent cloud module or an API-supported idempotency key. Check resource ID/state after a timeout before resending. Never assume `until`/`retries` is safe for all write operations.
 
-### Tình huống F — Rò rỉ token khi đổi sang gateway
+### Scenario F — Token leak after switching to a gateway
 
-**Đề:** Task gọi API chuyển từ `localhost` sang `api_runner`; lập trình viên in toàn bộ `register` để kiểm tra. Rủi ro gì xuất hiện?
+**Prompt:** An API task moves from `localhost` to `api_runner`; a developer prints the entire `register` variable for debugging. What risk arises?
 
-**Gợi ý:** Headers hoặc response có thể chứa token và dữ liệu nhạy cảm. Dùng secret store, `no_log: true` cho task nhạy cảm; chỉ hiển thị status hoặc trường đã lọc. Kiểm tra cách token đến delegated host và quyền xem job logs.
+**Hint:** Headers or responses may expose tokens and sensitive data. Use a secret store, set `no_log: true` on sensitive tasks, and display only status codes or filtered fields. Inspect how tokens reach the delegated host and who can view job logs.
 
-## 15. Checklist thiết kế tác vụ Cloud/container API
+## 15. Cloud/Container API Task Design Checklist
 
-- [ ] Xác định rõ API cần đọc hay ghi và **số lần** thao tác mong muốn.
-- [ ] Chọn `hosts: localhost`, `delegate_to: localhost`, play trên `api_runner` hoặc task trực tiếp trên managed host theo vị trí mạng thật.
-- [ ] Kiểm tra `inventory_hostname`, `run_once`, `serial` và phạm vi của biến `register`/`set_fact`.
-- [ ] Dùng FQCN của module; ưu tiên collection cloud/container có hỗ trợ desired state khi có.
-- [ ] Cài collection và Python dependencies trong **nơi module sẽ thực thi**, gồm execution environment hoặc delegated gateway.
-- [ ] Cấp token/IAM/kubeconfig từ nguồn bảo vệ; giới hạn quyền và không in secrets vào log.
-- [ ] Xác minh HTTPS, CA, redirect, proxy, DNS và network egress từ nơi gọi API.
-- [ ] Kiểm tra `status_code`, JSON schema và trường hợp API không trả nội dung như kỳ vọng.
-- [ ] Khi dùng `--limit`, vẫn bao gồm play điều phối `localhost`/`api_runner` cần thiết; không giới hạn chỉ vào nhóm appservers rồi bỏ mất nguồn dữ liệu của play sau.
-- [ ] Phân biệt GET đọc với thao tác ghi; thiết kế idempotency và retry an toàn.
-- [ ] Không xem `--check` là bằng chứng đã gọi và xác minh API thành công nếu module không hỗ trợ check mode.
-- [ ] Kiểm thử trong lab/canary, giới hạn rollout và đối chiếu trạng thái cloud/ứng dụng sau thay đổi.
+- [ ] Clearly distinguish read vs. write APIs and the desired **execution count**.
+- [ ] Choose `hosts: localhost`, `delegate_to: localhost`, a play on `api_runner`, or direct execution on managed hosts based on actual network topology.
+- [ ] Verify `inventory_hostname`, `run_once`, `serial`, and the scope of `register`/`set_fact` variables.
+- [ ] Use module FQCNs; prefer cloud/container collections supporting desired state where available.
+- [ ] Install collections and Python dependencies **where the module executes**, including execution environments or delegated gateways.
+- [ ] Supply tokens/IAM/kubeconfig from protected sources; restrict permissions and never print secrets to logs.
+- [ ] Verify HTTPS, CAs, redirects, proxies, DNS, and network egress from the API-calling machine.
+- [ ] Validate `status_code`, JSON schemas, and cases where the API returns unexpected payloads.
+- [ ] When using `--limit`, still include required `localhost`/`api_runner` orchestration plays; avoid limiting solely to appservers and losing data needed by later plays.
+- [ ] Separate read GETs from write operations; design idempotency and safe retries.
+- [ ] Do not treat `--check` as proof that API calls succeeded if the module lacks check-mode support.
+- [ ] Test in lab/canary, limit rollouts, and verify cloud/application state after changes.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Ansible — Controlling where tasks run: delegation and local actions](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html): `delegate_to`, `delegate_facts`, local actions và số lần thực thi.
-- [Ansible — Controlling playbook execution: strategies and more](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): `run_once`, `serial`, `throttle` và batch.
-- [Ansible — `ansible.builtin.uri`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html): HTTP API, status, header, body, TLS và check mode; trên Windows xem `ansible.windows.win_uri`.
-- [Ansible — `ansible.builtin.get_url`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/get_url_module.html): tải artifact và kiểm tra checksum.
-- [Collection `kubernetes.core`](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/index.html): module truy vấn và quản lý Kubernetes.
-- [Collection `amazon.aws`](https://docs.ansible.com/projects/ansible/latest/collections/amazon/aws/index.html): các module quản lý AWS.
-- [Collection `community.docker`](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/index.html): quản lý Docker API và container.
+- [Ansible — Controlling where tasks run: delegation and local actions](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html): `delegate_to`, `delegate_facts`, local actions, and execution counts.
+- [Ansible — Controlling playbook execution: strategies and more](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): `run_once`, `serial`, `throttle`, and batching.
+- [Ansible — `ansible.builtin.uri`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html): HTTP APIs, status codes, headers, bodies, TLS, and check mode; on Windows see `ansible.windows.win_uri`.
+- [Ansible — `ansible.builtin.get_url`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/get_url_module.html): downloading artifacts and verifying checksums.
+- [Collection `kubernetes.core`](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/index.html): modules for querying and managing Kubernetes.
+- [Collection `amazon.aws`](https://docs.ansible.com/projects/ansible/latest/collections/amazon/aws/index.html): modules for managing AWS.
+- [Collection `community.docker`](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/index.html): managing Docker APIs and containers.
 
-**Kết luận:** Khi Ansible điều khiển Cloud và container, điều quan trọng là **chạy module tại đúng nơi có quyền và đường mạng tới API**, chọn rõ task chạy mỗi host hay một lần chung, và quản lý kết quả giữa các play một cách nhất quán. Sử dụng play localhost, `delegate_to`, `run_once` có kiểm soát, credential được bảo vệ và module phù hợp giúp tự động hóa API an toàn hơn, giảm request dư thừa và triển khai nhiều máy với cùng dữ liệu phát hành đã được xác minh.
+**Conclusion:** When Ansible drives Cloud and container platforms, what matters is **running modules in the exact location with permissions and network connectivity to the API**, explicitly choosing per-host versus global execution, and managing results consistently across plays. Using `localhost` plays, `delegate_to`, controlled `run_once`, protected credentials, and suitable modules makes API automation safer, reduces redundant requests, and deploys across many machines using the same verified release data.

@@ -1,46 +1,46 @@
-# Định cỡ trạng thái và chi phí khôi phục khi thay đổi quy mô
+# State Sizing and Recovery Cost When Scaling
 
-## 1. Vấn đề: thêm worker không tự làm state nhỏ đi hoặc khôi phục nhanh hơn
+## 1. The Problem: Adding Workers Does Not Automatically Shrink State or Speed Up Recovery
 
-Trong **DATA_PROCESSING**, pipeline đọc, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections/Stream API, đồng thời phải giải quyết batch, streaming, xử lý phân tán, cửa sổ thời gian, điều tiết tải và tính đúng khi xảy ra lỗi.
+In **DATA_PROCESSING**, pipelines read, normalize, filter, transform, join, group, and aggregate using Java Collections/Stream API while addressing batch, streaming, distributed execution, time windows, backpressure, and correctness under failure.
 
-Trong một batch hữu hạn, `HashMap<GroupKey, Totals>` thường được giải phóng sau khi run hoàn tất. Với **streaming có trạng thái**, một hệ thống có thể giữ nhiều triệu khóa trong ngày hoặc tháng: ảnh hiện hành của đơn hàng, dedup ID, giá trị tổng theo nhóm, các cửa sổ chưa đóng, timer, bảng join đợi sự kiện tương ứng, và vị trí nguồn cần để replay.
+In a bounded batch job, a `HashMap<GroupKey, Totals>` usually frees up once the run completes. In **stateful streaming**, a system can retain millions of keys over days or months: current order snapshots, dedup IDs, group totals, open windows, timers, join buffers awaiting partner events, and source positions needed for replay.
 
-Giả sử một pipeline có **640 MiB live state** trên hai worker. Khi tăng thành ba worker, người vận hành kỳ vọng CPU và độ trễ giảm. Nhưng phải trả lời:
+Suppose a pipeline holds **640 MiB of live state** across two workers. When scaling out to three workers, operators expect lower CPU and latency. Yet you must answer:
 
-- Những **shard/key-group** nào phải đổi owner và có bao nhiêu byte cần chuyển?
-- State có nằm trong heap Java, native memory, RocksDB, SSD hay kho checkpoint từ xa?
-- Dung lượng **live state** khác thế nào với **dung lượng checkpoint**, **trạng thái tạm khi di chuyển** và **RAM cần cho restore**?
-- Khi một worker ngừng đột ngột, cần bao lâu để **phát hiện lỗi → lấy state → replay → chạy bình thường**?
-- Nếu backlog tiếp tục tăng lúc khôi phục, có đủ thông lượng để **đuổi kịp nguồn** không?
-- Retry, repartition và thay đổi parallelism có làm **tính trùng bản ghi** hoặc **lùi revision** không?
-- Khi **scale-in**, tổng state có thực sự nằm vừa trên số worker ít hơn, kể cả headroom và key nóng?
+- Which **shards / key-groups** must change owners and how many bytes must move?
+- Does state live in Java heap, native memory, RocksDB, SSD, or a remote checkpoint store?
+- How does **live state** differ from **checkpoint size**, **transient migration state**, and **RAM needed for restore**?
+- When a worker crashes suddenly, how long does **failure detection → state fetch → replay → steady operation** take?
+- If backlog grows during recovery, is throughput high enough to **catch up to the source**?
+- Do retries, repartitioning, or parallelism changes cause **double-counting** or **version regressions**?
+- On **scale-in**, does total state genuinely fit on fewer workers including headroom and hot keys?
 
-Chủ đề bài học không chỉ là “chia tổng số byte cho số worker”. Ta cần một mô hình **định cỡ trạng thái, phương án gán shard, chi phí di chuyển, khả năng khôi phục và các bất biến dữ liệu** có thể đo/kiểm thử.
+This lesson goes beyond "divide total bytes by worker count." You need a measurable, testable model of **state sizing, shard assignment, migration cost, recoverability, and data invariants**.
 
-**Kết luận định hướng:** thay đổi số worker có thể giảm tải trung bình cho mỗi worker, nhưng **không tự giảm tổng lượng state logic**, không tự chia được hot key, và có thể gây downtime/lag nếu phải di chuyển dữ liệu lớn. Chỉ scale khi **placement, resource budget, restore và commit protocol** đã được kiểm chứng.
+**Guiding conclusion:** changing worker count lowers average per-worker load, yet **never shrinks total logical state**, never splits hot keys by itself, and can cause downtime/lag when moving large data. Scale only once **placement, resource budgets, restores, and commit protocols** are verified.
 
-## 2. “Trạng thái” gồm nhiều lớp, không phải một HashMap
+## 2. "State" Has Multiple Layers, Not Just One HashMap
 
-Để định cỡ đúng, phải biết **state được sử dụng để làm gì** và có thể tái tạo từ nguồn nào.
+To size properly, know **what each state holds** and which source can reconstruct it.
 
-| Loại state | Khóa ví dụ | Giá trị ví dụ | Vì sao tồn tại |
-| --- | --- | --- | --- |
-| **Entity/current state** | `(tenantId,orderId)` | Revision, region, amount, deleted | Chọn ảnh hiện hành, biết đóng góp cũ để retract |
-| **Aggregate state** | `(tenantId,region)` | `(sumCents,count)` | Tổng hợp tăng dần theo nhóm |
-| **Window state** | `(groupKey,windowStart)` | Accumulator, dữ liệu dở dang | Tổng hợp theo event-time/processing-time window |
-| **Dedup state** | `(sourceId,eventId)` | Fingerprint hoặc mốc đã xử lý | Không đếm bản gửi lại trong phạm vi retention |
-| **Join state** | `(joinKey,side)` | Event chờ match, version, timeout | Join hai luồng không đồng bộ |
-| **Timer metadata** | `(key,timestamp,timerType)` | Callback/expiry | Kích hoạt đóng cửa sổ, timeout hoặc TTL |
-| **Source progress** | `(source,partition)` | Next offset/commit position | Khôi phục vị trí đọc phù hợp với state |
-| **Output/commit metadata** | `(run,partition,resultVersion)` | Commit ID, fencing token | Tránh duplicate side effects |
-| **Buffer và in-flight** | Stage/queue/worker | Event chưa commit, RPC pending | Điều tiết tải, chưa chắc là state bền vững |
+| State Type | Example Key | Example Value | Why It Exists |
+|---|---|---|---|
+| **Entity / current state** | `(tenantId,orderId)` | Revision, region, amount, deleted | Pick active image; know prior contribution for retraction |
+| **Aggregate state** | `(tenantId,region)` | `(sumCents,count)` | Incremental group aggregation |
+| **Window state** | `(groupKey,windowStart)` | Accumulator, in-progress data | Event-time / processing-time window totals |
+| **Dedup state** | `(sourceId,eventId)` | Fingerprint or processed marker | Avoid recounting redeliveries within retention |
+| **Join state** | `(joinKey,side)` | Waiting events, version, timeout | Join two asynchronous streams |
+| **Timer metadata** | `(key,timestamp,timerType)` | Callback / expiry | Trigger window closures, timeouts, or TTLs |
+| **Source progress** | `(source,partition)` | Next offset / commit position | Restore read cursors aligned with state |
+| **Output / commit metadata** | `(run,partition,resultVersion)` | Commit ID, fencing token | Prevent duplicate side effects |
+| **Buffers and in-flight** | Stage/queue/worker | Uncommitted events, pending RPCs | Load throttling; usually non-durable |
 
-**Không phải tất cả nằm trong một state backend.** Source offset có thể ở coordinator, timer trong operator runtime, dedup ở embedded store, sink metadata trong database. Tuy vậy, **mọi phần có liên quan đến tính đúng** phải được khôi phục theo một ranh giới nhất quán.
+**Not all state sits in one backend.** Source offsets may live on a coordinator, timers in operator runtimes, dedup in an embedded store, and sink metadata in a database. Still, **everything affecting correctness** must recover across one consistent boundary.
 
-### 2.1. Ví dụ state hiện hành theo khóa
+### 2.1. Example of Keyed Current State
 
-Một đơn hàng có revision:
+Order revisions:
 
 ~~~text
 E01: (tenant=A, order=DH01), revision=1, region=HCM, amount=10000
@@ -48,74 +48,74 @@ E02: (tenant=A, order=DH01), revision=2, region=HN,  amount=13000
 E03: (tenant=A, order=DH01), revision=3, deleted=true
 ~~~
 
-Nếu công bố doanh thu của **đơn hiện hành không bị xóa**, state cần nhớ ít nhất phiên bản có thẩm quyền của DH01. Khi E02 đến, pipeline **rút** đóng góp HCM cũ rồi **cộng** đóng góp HN mới; E03 phải rút đóng góp HN. Nếu chỉ checkpoint `sum/count` mà bỏ entity revision/tombstone, một E01 được replay muộn có thể **phục sinh đơn**.
+To publish revenue for **active, non-deleted orders**, state must remember at least the authoritative version of DH01. When E02 arrives, the pipeline **retracts** old HCM contribution and **adds** new HN contribution; E03 retracts HN. Checkpointing only `sum/count` without entity revisions/tombstones lets a late replay of E01 **resurrect the order**.
 
-State không chỉ ảnh hưởng hiệu năng mà còn bảo vệ **ngữ nghĩa nghiệp vụ**. Không được cắt state để giảm RAM rồi giả định dedup/retraction vẫn đúng.
+State protects **business semantics**, not just performance. Never trim state to save RAM while assuming dedup/retractions stay accurate.
 
-### 2.2. Live state, stored state và checkpoint khác nhau
+### 2.2. Live State, Stored State, and Checkpoints Differ
 
-- **Live logical state:** dữ liệu đang có hiệu lực theo hợp đồng, ví dụ N ảnh đơn hiện hành và các window chưa đóng.
-- **In-memory footprint:** heap/native allocations, cache, hash buckets, object headers, serializer buffers, direct buffers; có thể **lớn hơn payload logic**.
-- **Local persisted state:** SST files, WAL, embedded DB hoặc snapshot local; có thể chứa phiên bản cũ/compaction debt.
-- **Remote checkpoint:** bản lưu bền vững dùng để phục hồi; dung lượng phụ thuộc full/incremental snapshot, compression và metadata.
-- **Transferred bytes:** lượng thực sự di chuyển qua mạng khi rescale/restore, có thể ít hơn, bằng hoặc lớn hơn live state.
-- **Temporary peak state:** thời điểm hai owner cùng giữ bản sao, hoặc snapshot + delta + restore cùng tồn tại.
+- **Live logical state:** currently active contract data, e.g., N current orders and open windows.
+- **In-memory footprint:** heap/native allocations, caches, hash buckets, object headers, serializer buffers, direct buffers; can **exceed logical payload size**.
+- **Local persisted state:** SST files, WAL, embedded DBs, or local snapshots; may carry stale versions / compaction debt.
+- **Remote checkpoint:** durable backup for recovery; size depends on full/incremental snapshots, compression, and metadata.
+- **Transferred bytes:** bytes actually moved over the network during rescale/restore; can be less than, equal to, or larger than live state.
+- **Temporary peak state:** overlap while two owners hold copies, or snapshot + delta + restore coexist.
 
-**Không đồng nhất `state_size_bytes` với `heap_used_bytes`.** Một engine RocksDB có phần lớn state trên SSD nhưng vẫn dùng RAM cho block cache, memtable, index và network buffers. Ngược lại một `HashMap` Java có overhead lớn hơn kích thước serialized key/value.
+**Never equate `state_size_bytes` with `heap_used_bytes`.** RocksDB stores most state on SSD yet still uses RAM for block caches, memtables, indexes, and network buffers. Conversely, a Java `HashMap` adds far more RAM overhead than serialized key/value bytes.
 
-## 3. Cần những số đo gì để định cỡ?
+## 3. What Measurements Are Needed for Sizing?
 
-Một bài toán sizing cần ít nhất năm nhóm thông tin.
+Sizing requires at least five measurement groups.
 
-### 3.1. Quy mô theo khóa
+### 3.1. Scale by Keys
 
-| Metric | Ý nghĩa |
-| --- | --- |
-| `active_entity_keys` | Số thực thể cần nhớ ảnh hiện hành |
-| `aggregate_group_keys` | Số nhóm tổng còn tồn tại |
-| `open_window_keys` | Số cửa sổ theo khóa chưa được dọn |
-| `dedup_entries` | Số event ID còn trong dedup horizon |
-| `pending_join_keys` | Những key đang đợi nguồn còn lại |
-| `timers_scheduled` | Số timer runtime phải theo dõi |
-| `keys_added_per_second` / `keys_expired_per_second` | State có tăng dài hạn hay ổn định? |
-| `hot_key_fraction` | Một vài key chiếm bao nhiêu phần lưu lượng |
+| Metric | Meaning |
+|---|---|
+| `active_entity_keys` | Entities needing current-image tracking |
+| `aggregate_group_keys` | Live aggregate groups |
+| `open_window_keys` | Unexpired keyed windows |
+| `dedup_entries` | Event IDs within the dedup horizon |
+| `pending_join_keys` | Keys awaiting partner-stream matches |
+| `timers_scheduled` | Active runtime timers |
+| `keys_added_per_second` / `keys_expired_per_second` | Is state growing long-term or steady? |
+| `hot_key_fraction` | Share of traffic concentrated on top keys |
 
-Một map có **100 triệu key** mỗi key nhỏ có thể nặng hơn một map có 1 triệu key với value lớn; đồng thời workload cập nhật có thể tập trung vào 1% key dù bộ nhớ phân bố khá đều. **Cân bằng byte không đồng nghĩa cân bằng CPU.**
+A map with **100 million tiny keys** can weigh more than 1 million keys with large values; update traffic can also hammer 1% of keys even when bytes look balanced. **Balanced bytes do not guarantee balanced CPU.**
 
-### 3.2. Dung lượng lưu
+### 3.2. Storage Footprint
 
-Đo bằng các nguồn có thẩm quyền tùy engine:
+Measure via engine-authoritative sources:
 
-- Heap/live bytes và GC overhead trên worker.
-- Native/off-heap memory, state-store cache, memtable, index.
-- Local disk usage, WAL/SST, compaction backlog.
-- Full checkpoint bytes; incremental delta bytes **theo từng chu kỳ**, không chỉ tổng.
-- Network bytes đọc/ghi khi checkpoint, restore và rescale.
-- Temporary/staging space và headroom khi snapshot hoặc phân vùng lại.
+- Heap/live bytes and GC overhead per worker.
+- Native/off-heap memory, state-store caches, memtables, indexes.
+- Local disk usage, WAL/SSTs, compaction backlog.
+- Full checkpoint bytes; incremental delta bytes **per cycle**, not just cumulative totals.
+- Network bytes read/written during checkpoints, restores, and rescales.
+- Temporary/staging space and headroom during snapshots or repartitioning.
 
-Nếu dùng một `HashMap` trong Java, có thể lấy sampling/heap dump **trên dữ liệu đại diện** để ước lượng overhead; không dùng kích thước JSON serialized làm bằng chứng về heap.
+For Java `HashMap`s, inspect sampling/heap dumps **on representative data** to measure overhead; never use serialized JSON size as proof of heap footprint.
 
-### 3.3. Thông lượng và độ trễ
+### 3.3. Throughput and Latency
 
-Đo `input_events/s`, `processed_events/s`, `source_lag`, `checkpoint_duration`, `restore_throughput`, `state_read/write_latency`, `GC_pause`, `network_utilization`, `disk_IOPS` và `p95/p99 end-to-end latency`. Khi restore, tốc độ quan trọng là **thông lượng bền vững có thể đạt khi nhiều worker cùng khôi phục**, không phải tốc độ đỉnh của một file download.
+Measure `input_events/s`, `processed_events/s`, `source_lag`, `checkpoint_duration`, `restore_throughput`, `state_read/write_latency`, `GC_pause`, `network_utilization`, `disk_IOPS`, and `p95/p99 end-to-end latency`. For restores, the key rate is **sustainable throughput when multiple workers restore simultaneously**, not peak single-file download speed.
 
-### 3.4. Tính tái lập
+### 3.4. Reproducibility
 
-Phải biết snapshot/checkpoint thuộc:
+Know which exact metadata each snapshot/checkpoint belongs to:
 
 - `jobId`, `ruleVersion`, `schemaVersion`, code/operator version;
-- source generation, topic/partition và vị trí offset theo từng partition;
-- watermark/timer state và window policy khi có;
-- partitioner/key serializer/hash version, key-group assignment;
-- sink transaction/commit ID và fencing/owner epoch;
-- reference/dimension version cho join;
-- trạng thái của các phần đầu vào đã commit.
+- source generation, topic/partition, and per-partition offset position;
+- watermark/timer state and window policy where applicable;
+- partitioner/key serializer/hash versions, key-group assignments;
+- sink transaction/commit IDs and fencing/owner epochs;
+- reference/dimension versions for joins;
+- committed status of input slices.
 
-Nếu dữ liệu hoặc code đổi nghĩa, **đọc lại được bytes cũ** vẫn chưa bảo đảm tạo cùng kết quả.
+If data or code meanings drift, **reading old bytes cleanly** still fails to guarantee identical results.
 
-## 4. Ước lượng memory: không lấy tổng state chia đơn giản cho số worker
+## 4. Estimating Memory: Never Simply Divide Total State by Worker Count
 
-Một mô hình thực dụng cho worker `w`:
+A practical model for worker `w`:
 
 \[
 M_{\mathrm{required},w}\approx
@@ -126,16 +126,16 @@ M_{\mathrm{required},w}\approx
 +M_{\mathrm{reserve},w}.
 \]
 
-Trong đó:
+Where:
 
-- `S_owned,w` là số byte state **logic/serialized** thuộc worker;
-- `α_w` là hệ số chuyển từ state bytes sang footprint thực tế theo **backend và dữ liệu đo được**, không là hằng số toàn ngành;
-- `M_runtime` gồm JVM, thư viện, thread stacks, metadata;
-- `M_buffers` gồm queue, join/window buffers, network, operator in-flight;
-- `M_migration` là overhead tạm khi nhận/gửi shard, snapshot, compaction;
-- `M_reserve` để tránh sát ngưỡng và vẫn hoạt động khi burst/GC/checkpoint.
+- `S_owned,w` is **logical/serialized** state bytes owned by the worker;
+- `α_w` is the multiplier from state bytes to real footprint per **measured backend and data**, not a universal industry constant;
+- `M_runtime` covers JVM, libraries, thread stacks, metadata;
+- `M_buffers` covers queues, join/window buffers, network, in-flight ops;
+- `M_migration` is transient overhead sending/receiving shards, snapshots, compaction;
+- `M_reserve` keeps margin for bursts, GC, and checkpoints.
 
-Một **effective state budget** tính từ giới hạn bộ nhớ sẽ là:
+An **effective state budget** derived from memory caps is:
 
 \[
 S_{\mathrm{budget},w}
@@ -147,11 +147,11 @@ S_{\mathrm{budget},w}
 -M_{\mathrm{reserve}}}{\alpha_w}
 \]
 
-nếu mẫu đo thực tế hỗ trợ mô hình gần tuyến tính và các đại lượng không bị đếm đôi.
+provided empirical samples support a roughly linear model without double-counting terms.
 
-### 4.1. Ví dụ tính ngân sách
+### 4.1. Budget Calculation Example
 
-Giả sử mỗi worker có giới hạn RAM là **768 MiB**. Đã dành riêng **128 MiB** cho runtime/buffers/headroom theo một tình huống **ổn định chưa di chuyển** và hệ số footprint **α=1,5**:
+Suppose each worker has a **768 MiB** RAM limit, reserving **128 MiB** for runtime/buffers/headroom in a **steady non-migrating** state with footprint factor **α = 1.5**:
 
 \[
 S_{\mathrm{budget}}\approx
@@ -159,26 +159,26 @@ S_{\mathrm{budget}}\approx
 \approx426.7\ \mathrm{MiB}.
 \]
 
-Ta đặt ngưỡng thiết kế **420 MiB serialized-state tương đương** mỗi worker, thấp hơn cận tính toán một chút. Các con số này **chỉ dùng cho ví dụ**, không phải cấu hình RAM gợi ý cho production.
+Set a design threshold of **420 MiB serialized-state equivalent** per worker, slightly below the computed bound. These numbers are **illustrative only**, not production RAM sizing advice.
 
-**Quan trọng:** 420 MiB chỉ là **budget ổn định** theo giả thiết. Trong rescale, có thể cần thêm bộ nhớ để giữ **state cũ và state đang nhận** đồng thời; cần một kế hoạch migration rõ, không lấy 420 làm bảo đảm peak memory khi copy shard.
+**Important:** 420 MiB is an assumed **steady-state budget**. During rescaling, extra memory may hold **old and incoming state simultaneously**; plan migration headroom explicitly instead of treating 420 MiB as a peak-memory guarantee during shard copies.
 
-### 4.2. Một key có thể lớn hơn một shard
+### 4.2. One Key Can Exceed a Shard
 
-Có engine chia state thành key-groups/shards và phân bổ lại những đơn vị đó. Nhưng nếu **một key đơn lẻ** chứa rất nhiều dữ liệu (ví dụ một session/join key tích lũy hàng triệu sự kiện), việc thêm worker **không** chia nhỏ key đó khi yêu cầu thứ tự/update nguyên tử theo key.
+Engines split state into key-groups/shards and reassign those units. Yet if **a single key** holds massive data (e.g., a session/join key accumulating millions of events), adding workers **cannot** split that key when per-key atomic updates/ordering are required.
 
-Cần phân biệt:
+Distinguish:
 
-- **Số partition vật lý** của nguồn.
-- **Số key-groups/shards** có thể điều phối.
-- **Số worker/task** đang sở hữu key-groups.
-- **Độ lớn và update rate của mỗi key hoặc shard**.
+- **Physical source partitions.**
+- **Schedulable key-groups/shards.**
+- **Workers/tasks** owning key-groups.
+- **Size and update rate per key or shard.**
 
-Nếu có 8 shard nhưng tăng từ 8 lên 32 worker, không phải 32 worker đều được chia state có ích: nhiều worker có thể không có shard, trừ khi thay đổi cách chia một cách hợp lệ.
+With 8 shards, scaling from 8 to 32 workers cannot give all 32 workers useful state: excess workers remain shardless unless partitioning changes legitimately.
 
-## 5. Sharding, placement và key-group là ranh giới chuyển state
+## 5. Sharding, Placement, and Key-Groups as State-Migration Boundaries
 
-Hãy xem mỗi shard là **đơn vị di chuyển và phục hồi**, gồm một tập key có cùng ownership theo partitioner. Một state layout:
+Treat each shard as a **unit of migration and recovery**, grouping keys that share ownership under the partitioner:
 
 ~~~text
 Source partitions -> keyBy(OrderKey) -> state shards/key-groups
@@ -186,7 +186,7 @@ Source partitions -> keyBy(OrderKey) -> state shards/key-groups
                                      -> Worker 1: S1,S2,S4
 ~~~
 
-Một phương án scale-out sang ba worker:
+A scale-out layout onto three workers:
 
 ~~~text
 Worker 0: S0
@@ -194,61 +194,61 @@ Worker 1: S1,S4
 Worker 2: S2,S3,S5
 ~~~
 
-Những shard chuyển owner phải được **copy/restore**, có khả năng cần di chuyển timer/dedup state và gắn lại nguồn/đầu ra. Đưa mỗi key về owner mới mà **chỉ chuyển aggregate sum** là sai nếu còn phải chọn revision, retract và dedup.
+Shards changing owners must be **copied/restored**, potentially migrating timers/dedup state and reattaching inputs/outputs. Moving keys to a new owner by **transferring only aggregate sums** breaks revision selection, retractions, and dedup.
 
-### 5.1. Vì sao cần shard ổn định?
+### 5.1. Why Stable Shards Matter
 
-Một công thức phân phối ngây thơ như `hash(key) % workerCount` có thể chuyển rất nhiều key khi `workerCount` đổi. Dùng **logical shards/key-groups** ổn định rồi ánh xạ shards sang workers cho phép quản lý di chuyển ở mức đơn vị rõ ràng.
+A naive `hash(key) % workerCount` moves huge numbers of keys whenever `workerCount` shifts. Decoupling **stable logical shards / key-groups** and mapping shards to workers keeps migrations scoped to explicit units.
 
-Không phải engine nào cũng dùng công thức shard giống nhau; key-group max parallelism, serializer, hash function và khả năng rescale có thể bị cố định bởi cấu hình/phiên bản. **Không đổi key serializer hoặc partitioner** một cách tùy tiện trong lúc khôi phục nếu state chưa được migrate theo một quy trình tương thích.
+Engines differ in shard formulas; max key-group parallelism, serializers, hashes, and rescale support can be locked by config/version. **Never swap key serializers or partitioners arbitrarily** during recovery unless state migrates under a compatible process.
 
-### 5.2. Chi phí placement không chỉ là bộ nhớ
+### 5.2. Placement Cost Goes Beyond Memory
 
-Một phương án gán shard tốt thường xét đồng thời:
+Sound shard assignment weighs together:
 
-- `stateBytes` cần giữ và chuyển.
-- `eventsPerSecond`, CPU/time mỗi event, hot key.
-- Chênh lệch source locality/network.
-- SSD IOPS, compaction, checkpoint write/read bandwidth.
-- Tenant isolation và giới hạn truy cập.
-- Chi phí di chuyển khi chuyển từ placement cũ.
-- Mức độ đồng thời của recovery và headroom tạm.
-- Khả năng rollback, fencing và ảnh hưởng tới SLA.
+- `stateBytes` retained and moved.
+- `eventsPerSecond`, CPU/time per event, hot keys.
+- Source locality / network differences.
+- SSD IOPS, compaction, checkpoint read/write bandwidth.
+- Tenant isolation and access boundaries.
+- Migration bytes relative to the prior placement.
+- Recovery concurrency and temporary headroom.
+- Rollback, fencing, and SLA impact.
 
-Cân bằng **byte** mà bỏ qua `eventsPerSecond` có thể đặt mọi shard nóng vào cùng một worker, gây lag dù state size tương đối nhỏ.
+Balancing **bytes** while ignoring `eventsPerSecond` can pack all hot shards onto one worker, causing lag even with modest state sizes.
 
-## 6. Scale-out, scale-in và rebalance khác nhau thế nào?
+## 6. How Scale-Out, Scale-In, and Rebalance Differ
 
-| Thao tác | Điều thay đổi | Rủi ro chính |
-| --- | --- | --- |
-| **Scale-out** | Thêm worker/slot, chuyển một phần shard | Network restore, checkpoint, owner handover, tạm giữ bản sao |
-| **Scale-in** | Giảm worker, gom shard về worker còn lại | Không đủ RAM/disk/CPU, backlog, thời gian draining |
-| **Rebalance** | Đổi owner hoặc layout ở cùng số worker | Migration không cần thiết, jitter, hotspot mới |
-| **Restart cùng layout** | Worker cũ mất, khôi phục trên worker thay thế | Restore từ checkpoint và replay |
-| **Upgrade code/schema** | Có thể giữ số worker nhưng đổi state format | Serializer compatibility, data migration, rollback |
-| **Change key partitioner** | Thay cách key tới shard | Có thể cần repartition toàn state, tăng mạnh chi phí |
+| Action | What Changes | Primary Risks |
+|---|---|---|
+| **Scale-out** | Adds workers/slots, moves subset of shards | Network restore, checkpoints, owner handoff, temporary duplicate copies |
+| **Scale-in** | Removes workers, packs shards onto fewer nodes | Insufficient RAM/disk/CPU, backlog, draining duration |
+| **Rebalance** | Shifts owners/layout at same worker count | Unnecessary migration, jitter, new hotspots |
+| **Restart same layout** | Lost worker replaced | Checkpoint restore and replay |
+| **Code/schema upgrade** | Worker count may stay fixed while state format shifts | Serializer compatibility, data migration, rollback |
+| **Change key partitioner** | Alters key→shard mapping | May require full state repartitioning at steep cost |
 
-### 6.1. Scale-out không tự giảm tổng state
+### 6.1. Scale-Out Does Not Shrink Total State
 
-Với tổng state logic 640 MiB, thêm worker từ 2 lên 3 **không làm 640 thành 430**. Kỳ vọng hợp lý là **phân bố lại** khoảng 640 MiB và giảm mức sử dụng của một số worker, nếu shard đủ nhỏ để chuyển và có tài nguyên phù hợp.
+With 640 MiB of logical state, scaling from 2 to 3 workers **does not turn 640 into 430**. The realistic expectation is **spreading** ~640 MiB to ease individual workers, provided shards are small enough and resources exist.
 
-Cũng cần nhớ hiệu ứng **state growth**: sau scale-out, nếu thêm nhiều key hoặc giữ dedup dài hơn, tổng state có thể tiếp tục tăng. Phải mô hình hóa tốc độ tăng chứ không chỉ chụp một ảnh hiện tại.
+Watch for **state growth**: post-scale-out, adding keys or longer dedup horizons continues growing total state. Model growth rates rather than snapshotting one point in time.
 
-### 6.2. Scale-in phải kiểm tra tính khả thi
+### 6.2. Scale-In Must Verify Feasibility
 
-Nếu tổng live state 640 MiB và mỗi worker chỉ có **420 MiB effective state budget**, **một worker** không thể chứa toàn bộ state theo giả định trên:
+If total live state is 640 MiB and one worker holds only a **420 MiB effective state budget**, **one worker** cannot hold everything under these assumptions:
 
 \[
 640 > 420.
 \]
 
-Dù thuật toán placement tốt thế nào, đó là **ràng buộc dung lượng**. Trước khi giảm từ hai worker xuống một, phải tăng capacity, giảm state bằng một **chính sách dữ liệu hợp lệ**, hoặc chấp nhận kiến trúc storage khác đã được kiểm chứng.
+No matter how clever the placement algorithm, that is a **hard capacity constraint**. Before shrinking from two workers to one, raise capacity, shrink state via a **valid data policy**, or move to a verified different storage architecture.
 
-Một kế hoạch scale-in không được chỉ dựa trên CPU thấp ở thời điểm quan sát; state, retention, peak memory, network và thời gian replay mới quyết định nó có an toàn không.
+Never plan scale-in solely from low observed CPU; state, retention, peak memory, network, and replay time dictate safety.
 
-## 7. Mô hình chi phí di chuyển state
+## 7. Modeling State-Migration Cost
 
-Gọi `owner_old(s)`, `owner_new(s)` là owner của shard s trước và sau rebalance. Lượng state cần di chuyển logic:
+Let `owner_old(s)` and `owner_new(s)` be shard `s`'s owners before and after rebalancing. Logical state moved is:
 
 \[
 B_{\mathrm{moved}}=
@@ -256,17 +256,17 @@ B_{\mathrm{moved}}=
 stateBytes(s).
 \]
 
-Trong thực tế, byte **truyền qua mạng** có thể khác:
+Actual **bytes crossing the network** may differ:
 
-- Checkpoint incremental có thể tái sử dụng file đã có hoặc tải chỉ phần delta.
-- Compression có thể làm giảm transfer bytes.
-- Cần gửi thêm metadata, index, WAL hoặc phần chênh lệch trong thời gian chuyển.
-- Một shard có thể được copy tới nhiều replica.
-- Rebalance thất bại và thử lại có thể truyền cùng state nhiều lần.
+- Incremental checkpoints reuse existing files or pull deltas only.
+- Compression shrinks transfer bytes.
+- Extra metadata, indexes, WALs, or catch-up deltas must travel during handoff.
+- Shards may replicate to multiple replicas.
+- Failed/retried rebalances can transfer state multiple times.
 
-### 7.1. Ước lượng thời gian di chuyển
+### 7.1. Estimating Migration Duration
 
-Một lower bound theo network/shared storage throughput:
+A lower bound from effective network/shared-storage bandwidth:
 
 \[
 T_{\mathrm{transfer,ideal}}\gtrsim
@@ -274,43 +274,43 @@ T_{\mathrm{transfer,ideal}}\gtrsim
 {BW_{\mathrm{effective}}}.
 \]
 
-Nếu chuyển **230 MiB** và đạt **100 MiB/s** bền vững trên ranh giới đang xét, riêng thời gian truyền lý tưởng đã khoảng **2,3 giây**. Hệ thống thật còn có phát hiện/cấp quyền, snapshot, checksum, restore index, timer, replay, GC, checkpoint và công bố.
+Moving **230 MiB** at **100 MiB/s** sustained gives an ideal transfer floor of **2.3 seconds**. Real systems add detection/assignment, snapshotting, checksums, index restoration, timers, replay, GC, checkpoints, and publication.
 
-Nếu ba worker cùng đọc checkpoint từ một kho có **băng thông tổng 100 MiB/s**, không được tính mỗi worker có 100 MiB/s độc lập. Phải đo **bottleneck chia sẻ**. Với shard nhỏ, chi phí cố định mỗi file/task có thể chiếm đáng kể hơn byte chuyển.
+If three workers read checkpoints simultaneously from a store with **100 MiB/s total bandwidth**, never assume each gets 100 MiB/s independently. Size around **shared bottlenecks**. For small shards, per-file/per-task fixed overhead can outweigh byte transfers.
 
-### 7.2. Cân bằng state với giảm lượng phải chuyển
+### 7.2. Balancing State vs. Minimizing Bytes Moved
 
-Một thuật toán cân bằng từ đầu có thể chuyển rất nhiều shard dù tải cũ vẫn chấp nhận được. Khi rescale, có thể dùng **migration-aware placement**:
+Rebalancing from scratch may move far more shards than necessary when old placements are mostly fine. On rescale, use **migration-aware placement**:
 
-1. Bảo đảm không worker nào vượt budget.
-2. Giảm skew **byte, CPU, update rate** theo mục tiêu.
-3. Ưu tiên giữ owner cũ nếu vẫn đáp ứng ràng buộc.
-4. Giới hạn tổng moved bytes mỗi đợt.
-5. Chuyển theo waves với quota băng thông và headroom.
-6. Chỉ tăng quy mô tiếp khi metric/quality gate đạt.
+1. Keep every worker within budget.
+2. Reduce **byte, CPU, and update-rate** skew toward targets.
+3. Prefer keeping existing owners when constraints still hold.
+4. Cap total moved bytes per wave.
+5. Migrate in waves within bandwidth and headroom quotas.
+6. Proceed with further scaling only when metrics/quality gates pass.
 
-**Tối ưu placement là bài toán nhiều mục tiêu.** Ví dụ Java ở phần 12 dùng greedy theo byte để minh họa; nó **không** tối ưu toàn cục chi phí di chuyển, không tự cân bằng CPU và không tự quản lý transfer.
+**Placement optimization is multi-objective.** Section 12's Java greedy heuristic balances bytes to illustrate concepts; it **does not** minimize moved bytes globally, balance CPU, or orchestrate real transfers.
 
-## 8. Cần đồng thời đo khả năng khôi phục và khả năng đuổi kịp backlog
+## 8. Measure Both Recoverability and Backlog Catch-Up
 
-Khôi phục sau worker failure không chỉ là tải state xuống máy.
+Recovery after worker failure is more than downloading state.
 
-Một đường phục hồi điển hình:
+Typical recovery path:
 
 ~~~mermaid
 flowchart TD
-    A["Worker mất kết nối / timeout"] --> B["Phát hiện lỗi, xác định owner mới"]
-    B --> C["Đọc checkpoint có thẩm quyền"]
-    C --> D["Restore keyed state, timer, window, dedup"]
-    D --> E["Khôi phục source positions cùng checkpoint"]
-    E --> F["Replay phần log chưa commit"]
-    F --> G["Bắt kịp lag và xử lý dữ liệu mới"]
-    G --> H["Sink commit/publish, tiến tới trạng thái ổn định"]
-    B --> I["Fencing owner cũ, chặn commit trễ"]
+    A["Worker disconnects / times out"] --> B["Detect failure, assign new owner"]
+    B --> C["Read authoritative checkpoint"]
+    C --> D["Restore keyed state, timers, windows, dedup"]
+    D --> E["Restore aligned source positions"]
+    E --> F["Replay uncommitted log tail"]
+    F --> G["Catch up lag and process live events"]
+    G --> H["Sink commit/publish toward steady state"]
+    B --> I["Fence old owner, block late commits"]
     I --> H
 ~~~
 
-Tổng thời gian phục hồi có thể mô tả gần đúng:
+Approximate total recovery time:
 
 \[
 T_{\mathrm{recover}}\approx
@@ -323,19 +323,19 @@ T_{\mathrm{warmup}}+
 T_{\mathrm{commit}}.
 \]
 
-Các giai đoạn có thể chồng lấp, nên không coi công thức là SLA của mọi engine. Để lập kế hoạch bảo thủ, tính đường găng và băng thông thực tế; kiểm tra lại bằng fault injection.
+Phases can overlap, so never treat this as a universal SLA formula. Plan conservatively around critical paths and real bandwidth, verified via fault injection.
 
-### 8.1. Ví dụ restore và replay
+### 8.1. Restore and Replay Example
 
-Một shard có:
+A shard has:
 
-- **200 MiB** bytes cần restore từ checkpoint.
-- Tốc độ restore hiệu dụng **50 MiB/s** trên node đó.
-- **120.000 event** cần replay sau checkpoint.
-- Tốc độ replay bền vững **20.000 event/s**.
-- Chi phí phát hiện/cấp quyền/khởi động giả định **2 giây**.
+- **200 MiB** to restore from checkpoint.
+- **50 MiB/s** effective restore speed on that node.
+- **120,000 events** to replay post-checkpoint.
+- **20,000 events/s** sustainable replay rate.
+- Assumed **2 seconds** detection/assignment/startup overhead.
 
-Ước lượng tuần tự:
+Sequential estimate:
 
 \[
 T_{\mathrm{download}}\approx200/50=4\,s
@@ -349,17 +349,17 @@ T_{\mathrm{replay}}\approx120000/20000=6\,s
 T_{\mathrm{total,illustrative}}\approx2+4+6=12\,s
 \]
 
-**12 giây chỉ là ước lượng theo giả thiết.** Nếu phải restore timer/index, verify checksum, xử lý lỗi sink hoặc replay đi kèm external join, thời gian cao hơn. Một số engine có thể pipeline nhiều bước, nhưng vẫn cần đo recovery end-to-end.
+**12 seconds is an illustrative estimate.** Restoring timers/indexes, verifying checksums, handling sink errors, or replaying external joins adds more time. Some engines pipeline stages, yet end-to-end recovery still requires measurement.
 
-### 8.2. Bài toán catch-up
+### 8.2. The Catch-Up Problem
 
-Giả sử sau restore, nguồn tiếp tục tạo `λ=12.000 event/s` cho shard, còn worker xử lý ổn định được `μ=20.000 event/s`. Nếu tồn đọng `L=120.000 event`, tốc độ **giảm backlog** lý tưởng là:
+Suppose post-restore, the source keeps producing `λ = 12,000 events/s` for the shard while the worker sustains `μ = 20,000 events/s`. With `L = 120,000` backlog events, the ideal **backlog drain rate** is:
 
 \[
-\mu-\lambda=8.000\ event/s.
+\mu-\lambda=8,000\ \text{events/s}.
 \]
 
-Thời gian bắt kịp nếu cả hai tốc độ giữ nguyên:
+Time to catch up if both rates hold steady:
 
 \[
 T_{\mathrm{catchup}}\approx
@@ -367,44 +367,44 @@ T_{\mathrm{catchup}}\approx
 =\frac{120000}{8000}=15\ s.
 \]
 
-Nếu `μ≤λ`, backlog **không tự giảm** trong mô hình ổn định; hệ thống có thể restore thành công nhưng **không trở lại SLA**. Scale-out phải tăng năng lực xử lý thật sự của **shard/key nóng**, hoặc giảm tải nguồn theo hợp đồng, không chỉ cộng RAM cho state.
+If `μ ≤ λ`, backlog **never shrinks** under steady rates; the system restores state yet **never returns to SLA**. Scale-out must raise real processing capacity on **hot shards/keys** or throttle sources per contract—not just add state RAM.
 
-### 8.3. Đừng dùng throughput đỉnh để tính RTO
+### 8.3. Never Use Peak Single-Node Throughput to Size RTO
 
-Restore 1 GiB trong 10 giây ở một lần chạy đơn lẻ **không** chứng minh khi **10 worker đồng loạt restart** vẫn đạt 10 giây. Shared checkpoint store, object request limits, network, CPU decompress, disk IOPS và authentication đều có thể là bottleneck. Cần đo recovery khi **một worker chết**, **nhiều worker chết** và **scale giữa tải đỉnh**.
+Restoring 1 GiB in 10 seconds in an isolated test **does not** prove **10 simultaneously restarting workers** finish in 10 seconds. Shared checkpoint stores, object request caps, network links, decompression CPU, disk IOPS, and auth can all bottleneck. Test recovery under **one dead worker**, **multiple dead workers**, and **scaling at peak load**.
 
-## 9. Checkpoint đầy đủ và checkpoint tăng dần
+## 9. Full vs. Incremental Checkpoints
 
-### 9.1. Full checkpoint
+### 9.1. Full Checkpoints
 
-Một full checkpoint tạo ảnh state tại một ranh giới nhất quán. Ưu điểm: cách hiểu restore có thể đơn giản hơn. Nhược điểm: nếu state rất lớn, chi phí **đọc/ghi và thời gian lưu trữ** mỗi lần checkpoint có thể cao.
+A full checkpoint snapshots all state at a consistent cut. Pros: simpler restore reasoning. Cons: with huge state, **read/write I/O and storage duration** per checkpoint grow large.
 
-### 9.2. Incremental checkpoint
+### 9.2. Incremental Checkpoints
 
-Incremental checkpoint lưu **những phần thay đổi** hoặc các file mới, có thể tham chiếu dữ liệu trạng thái đã có từ checkpoint trước. Điều này thường giảm byte ghi trong từng lần, nhưng:
+Incremental checkpoints persist **changes** or new files referencing prior checkpoint files. This shrinks bytes written per cycle, yet:
 
-- Restore có thể cần **nhiều file/delta/metadata** hoặc một cấu trúc file đã compact.
-- Phải quản lý **dependency/retention** của các checkpoint được tham chiếu.
-- Checkpoint nhỏ mỗi lần **không** bảo đảm restore nhỏ hoặc nhanh.
-- Nếu key-heavy update liên tục làm nhiều file thay đổi, lượng delta vẫn lớn.
-- Compaction, upload, metadata, network và checksum ảnh hưởng chi phí.
+- Restores may pull **multiple files/deltas/metadata** or a compacted bundle.
+- **Dependencies/retention** across referenced checkpoints must be managed.
+- Small per-cycle checkpoints **do not** guarantee small or fast restores.
+- Heavy key updates touching many files still produce large deltas.
+- Compaction, uploads, metadata, network, and checksums all add cost.
 
-**Không kết luận “incremental checkpoint 10 MiB ⇒ chỉ restore 10 MiB”.** Có thể phải nạp lại toàn bộ trạng thái tương đương 200 MiB cộng phần chênh.
+**Never conclude "10 MiB incremental checkpoint ⇒ 10 MiB restore."** Restoring may still load 200 MiB of base state plus deltas.
 
-### 9.3. Thời gian checkpoint và tần suất
+### 9.3. Checkpoint Duration and Frequency
 
-Chọn chu kỳ checkpoint là một đánh đổi:
+Picking checkpoint intervals is a trade-off:
 
-- **Quá thưa:** replay sau crash có thể dài, RTO tăng và retention log có thể không đủ.
-- **Quá dày:** I/O checkpoint cạnh tranh với xử lý thường, tăng overhead/sink transactions.
-- **Checkpoint bị treo:** state tiếp tục tăng, lần checkpoint sau lớn hơn hoặc backlog tăng.
-- **Checkpoint không nhất quán:** dữ liệu và source offsets không cùng lát cắt, gây mất/nhân đôi sau replay.
+- **Too infrequent:** long crash replays, worse RTO, risk of outrunning log retention.
+- **Too frequent:** checkpoint I/O competes with normal traffic, raising overhead/sink transaction cost.
+- **Stalled checkpoints:** state keeps growing, inflating subsequent checkpoints and backlogs.
+- **Inconsistent checkpoints:** state and source offsets fall out of alignment, losing or duplicating data on replay.
 
-Một kế hoạch dùng `checkpoint_interval` cần theo dõi **thời gian hoàn thành checkpoint, số lần fail, độ tuổi checkpoint gần nhất, bytes và thời gian restore**, không chỉ đặt số giây.
+When configuring `checkpoint_interval`, monitor **checkpoint completion time, failure count, last-checkpoint age, bytes, and restore duration**—not just the configured seconds.
 
-## 10. State, source offsets và sink commit phải đi cùng nhau
+## 10. State, Source Offsets, and Sink Commits Must Move Together
 
-Một checkpoint logic có thể mang:
+A logical checkpoint might capture:
 
 ~~~yaml
 checkpoint:
@@ -425,95 +425,95 @@ checkpoint:
     committed_result_version: 42
 ~~~
 
-Các tên trường chỉ là **metadata minh họa**, không phải định dạng chuẩn chung. Nếu checkpoint nói “next offset 1200” thì state phải thể hiện **tất cả dữ liệu có thẩm quyền trước vị trí 1200 đã được xử lý tương ứng**, theo mô hình nguồn và engine.
+Field names here are **illustrative metadata**, not a universal format. If the checkpoint says "next offset 1200," state must reflect **all authoritative records before 1200 processed accordingly**, per source and engine semantics.
 
-### 10.1. Mất dữ liệu vì checkpoint đi trước state
-
-~~~text
-Offset 1199 đã đọc, enqueue vào RAM
-Source commit nextOffset = 1200
-Worker chết trước khi áp state/sink cho 1199
-Restore bắt đầu đọc ở 1200
--> 1199 không còn được xử lý: MẤT ĐÓNG GÓP
-~~~
-
-Một queue trong RAM không phải commit. Read/enqueue/process/commit cần được phân biệt.
-
-### 10.2. Tính trùng vì state đi trước checkpoint
+### 10.1. Data Loss When Checkpoint Outruns State
 
 ~~~text
-Event 1199 đã cộng vào aggregate và sink
-Checkpoint source vẫn ở 1199
-Worker chết
-Replay lại event 1199
--> Nếu không có transaction/dedup/idempotent sink: CỘNG TRÙNG
+Offset 1199 read, enqueued in RAM
+Source commits nextOffset = 1200
+Worker dies before applying state/sink for 1199
+Restore resumes reading at 1200
+-> 1199 is never processed: LOST CONTRIBUTION
 ~~~
 
-Không thể chỉ “cộng đúng” trong Java mà tránh lỗi này. Engine/store cần giao thức checkpoint và sink tương thích, hoặc **idempotent output** theo khóa và version.
+An in-RAM queue is not a commit. Separate read, enqueue, process, and commit.
 
-### 10.3. Khi thay owner cần fencing
+### 10.2. Double-Counting When State Outruns Checkpoint
 
-Worker A sở hữu shard S3, có epoch 41, bị pause dài. Scheduler cấp shard cho worker B epoch 42; B restore và commit một bản mới. A tỉnh lại và cố ghi dữ liệu từ epoch 41.
+~~~text
+Event 1199 added to aggregate and sink
+Source checkpoint remains at 1199
+Worker dies
+Replays event 1199
+-> Without transactions/dedup/idempotent sink: DOUBLE-COUNTED
+~~~
 
-Cần **fencing token / lease epoch / conditional commit** tại chỗ phát side effect. Chỉ kiểm tra “A đang chạy?” ở scheduler không đủ; khi lease hết, A vẫn có thể tiếp tục RPC nếu không bị ngăn ở sink/state store.
+Clean Java addition alone cannot prevent this. Engine/store needs compatible checkpoint-and-sink protocols or **idempotent outputs** by key and version.
 
-Một mô hình đúng không buộc mọi hệ thống phải có một dạng token duy nhất, nhưng **phải có cách loại ghi trễ từ owner không còn thẩm quyền**.
+### 10.3. Changing Owners Requires Fencing
 
-## 11. Backpressure trong lúc rescale hoặc phục hồi
+Worker A owns shard S3 at epoch 41 and hits a long pause. Scheduler assigns the shard to Worker B at epoch 42; B restores and commits a new version. A wakes up and tries writing from epoch 41.
 
-Thay đổi scale thường làm throughput suy giảm tạm thời:
+Enforce **fencing tokens / lease epochs / conditional commits** wherever side effects occur. Checking "Is A still running?" in the scheduler alone fails; once leases expire, A can still send in-flight RPCs unless blocked at the sink/state store.
 
-- Worker đang xuất/nhập state cần CPU, đĩa và network.
-- Một số shard tạm dừng nhận event hoặc giữ chúng ở broker/queue.
-- Reducer hoặc sink chờ trạng thái nhất quán.
-- Rebalance có thể đưa các key nóng tới worker mới chưa warm cache.
+Good designs do not dictate one exact token format, yet **must block late writes from revoked owners**.
 
-Với streaming, khi downstream chậm, **backpressure** có thể lan lên reader. Nhưng **broker retention** vẫn có giới hạn; sự kiện mới có thể tiếp tục được publisher ghi vào log.
+## 11. Backpressure During Rescaling or Recovery
 
-### 11.1. Giữ backlog ở nơi an toàn
+Scaling often dips throughput temporarily:
 
-Ưu tiên buffer có độ bền/retention phù hợp hoặc pause source theo cơ chế connector hỗ trợ. Không mở rộng `ArrayDeque`/`LinkedBlockingQueue` vô hạn để vượt qua quá trình restore.
+- Workers exporting/importing state burn CPU, disk, and network.
+- Some shards pause ingestion or buffer at brokers/queues.
+- Reducers or sinks wait on consistent state.
+- Rebalancing routes hot keys to cold workers with uncached state.
 
-Nếu một partition bị pause 20 phút ở tốc độ đầu vào 5.000 event/s, có thể có khoảng **6 triệu event** cần xử lý bù, chưa tính burst và retry. Phải kiểm tra:
+In streaming, slow downstreams propagate **backpressure** to readers. Yet **broker retention** stays finite while publishers keep appending new events.
 
-- Log retention có giữ đủ đến khi worker bắt kịp?
-- Lượng backlog có vượt throughput catch-up không?
-- State TTL/watermark có loại nhầm event đến muộn sau khi resume?
-- Việc tạo thêm retry có làm tăng tải sink trong lúc phục hồi?
+### 11.1. Hold Backlogs Somewhere Safe
 
-### 11.2. Watermark khác checkpoint
+Prefer durable/retained buffers or connector-supported source pausing. Never grow unbounded `ArrayDeque`/`LinkedBlockingQueue` structures in RAM to ride out restores.
 
-**Watermark** mô tả tiến độ event time theo một chính sách; **source offset** mô tả vị trí log; **checkpoint** lưu state và vị trí nguồn đã xử lý. Khi scale, không được nhảy watermark theo processing time mới nhất để “đuổi kịp”, bởi sự kiện event time cũ chưa xử lý có thể vẫn nằm trong broker.
+Pausing a partition for 20 minutes at 5,000 events/s accumulates ~**6 million events** to catch up, before bursts and retries. Verify:
 
-Nếu watermark tiến quá xa, window state có thể bị dọn trước khi đọc hết backlog. Cần xác định chính sách idle partition, allowed lateness và late correction cùng engine thực tế.
+- Does log retention outlast worker catch-up?
+- Does backlog exceed catch-up capacity?
+- Will state TTL/watermarks prematurely drop events arriving after resume?
+- Do extra retries overload the sink during recovery?
 
-## 12. Java 17: mô phỏng placement và lượng state cần chuyển khi scale
+### 11.2. Watermarks Differ From Checkpoints
 
-Ví dụ dưới đây là **một chương trình Java 17 độc lập**. Nó mô hình hóa 6 shard có state khác nhau, gán vào 2 worker rồi tính phương án mới trên 3 worker.
+**Watermarks** track event-time progress per policy; **source offsets** track log positions; **checkpoints** persist aligned state and processed positions. When scaling, never jump watermarks to current processing time to "catch up," since older event-time records still sit unread in the broker.
 
-Mục tiêu học tập:
+If watermarks jump ahead, window state evicts before reading the backlog. Confirm idle-partition policies, allowed lateness, and late corrections on the target engine.
 
-1. Xác minh **tổng state không đổi** khi đổi worker count.
-2. Kiểm tra **effective state budget** theo worker.
-3. Ước lượng **moved bytes** khi owner thay đổi.
-4. Phát hiện scale-in bất khả thi theo tổng budget.
-5. Không coi phép cân bằng dung lượng là giải pháp hot key/CPU hay migration production.
+## 12. Java 17: Simulating Placement and State Moved When Scaling
 
-### 12.1. Bộ dữ liệu minh họa
+Below is a **standalone Java 17 program** modeling 6 unevenly sized shards assigned across 2 workers and re-planned across 3 workers.
 
-| Shard | Live state | Key count | Update rate (event/s) |
+Learning goals:
+
+1. Verify **total state stays constant** when worker count changes.
+2. Enforce **effective state budget** per worker.
+3. Estimate **moved bytes** when owners change.
+4. Detect infeasible scale-in via total budget bounds.
+5. Never confuse byte-capacity balancing with hot-key/CPU balancing or production migration.
+
+### 12.1. Illustrative Dataset
+
+| Shard | Live State | Key Count | Update Rate (events/s) |
 | --- | ---: | ---: | ---: |
-| S0 | 200 MiB | 50.000 | 10.000 |
-| S1 | 150 MiB | 40.000 | 8.000 |
-| S2 | 100 MiB | 30.000 | 5.000 |
-| S3 | 80 MiB | 25.000 | 4.000 |
-| S4 | 60 MiB | 18.000 | 3.000 |
-| S5 | 50 MiB | 15.000 | 2.000 |
-| **Tổng** | **640 MiB** | **178.000** | **32.000** |
+| S0 | 200 MiB | 50,000 | 10,000 |
+| S1 | 150 MiB | 40,000 | 8,000 |
+| S2 | 100 MiB | 30,000 | 5,000 |
+| S3 | 80 MiB | 25,000 | 4,000 |
+| S4 | 60 MiB | 18,000 | 3,000 |
+| S5 | 50 MiB | 15,000 | 2,000 |
+| **Total** | **640 MiB** | **178,000** | **32,000** |
 
-Mọi worker có **effective budget 420 MiB**, đã giả định trừ phần overhead ổn định như phần 4. Một thuật toán **greedy lớn trước, đặt vào worker hiện đang ít byte nhất còn đủ chỗ** được dùng để minh họa placement. Đây là **heuristic**, có thể thất bại dù tồn tại lời giải khác và không tối thiểu hóa số byte cần chuyển.
+Every worker has an **effective budget of 420 MiB** after steady-state overhead as in Section 4. A **largest-first greedy heuristic placing onto the least-loaded worker with space** illustrates placement. It is a **heuristic** that can fail even when exact solutions exist and does not minimize moved bytes.
 
-### 12.2. Mã chạy độc lập
+### 12.2. Standalone Code
 
 ~~~java
 import java.util.*;
@@ -605,8 +605,8 @@ public final class StateRescalingPlanner {
                         "Duplicate shard ID");
             }
 
-            // Chọn worker nhẹ nhất còn đủ chỗ.
-            // Tie-breaker là worker ID: kết quả deterministic.
+            // Pick least-loaded worker with enough capacity.
+            // Tie-break by worker ID so result is deterministic.
             Worker choice = null;
             for (Worker worker : orderedWorkers) {
                 long used = usage.get(worker.id());
@@ -763,8 +763,8 @@ public final class StateRescalingPlanner {
                 "IDEAL_TRANSFER = %.2f s%n",
                 idealTransferSeconds);
 
-        // Scale-in xuống 1 worker không thể chứa 640 MiB
-        // trong state budget 420 MiB, bất kể placement.
+        // Scaling in to 1 worker cannot hold 640 MiB
+        // within a 420 MiB state budget regardless of placement.
         if (originalTotal <= stateBudget) {
             throw new AssertionError(
                     "Expected capacity infeasibility");
@@ -773,7 +773,7 @@ public final class StateRescalingPlanner {
 }
 ~~~
 
-### 12.3. Kết quả kỳ vọng
+### 12.3. Expected Output
 
 ~~~text
 BEFORE
@@ -791,246 +791,246 @@ MOVED = 230 MiB
 IDEAL_TRANSFER = 2.30 s
 ~~~
 
-Sau scale-out, tổng state vẫn **640 MiB**. Tải byte cân hơn nhưng **230 MiB** trạng thái đã đổi owner.
+After scale-out, total state stays **640 MiB**. Byte load balances better while **230 MiB** of state changed owners.
 
-### 12.4. Vì sao không gọi đây là giải pháp placement production?
+### 12.4. Why This Is Not a Production Placement Solver
 
-**Greedy chỉ dựa vào byte:** mã không dùng `keyCount` hay `eventsPerSecond` trong quyết định, dù chúng được lưu để nhấn mạnh **CPU/throughput skew**. Nó cũng không tối thiểu hóa moved bytes so với placement cũ.
+**Byte-only greedy:** the code ignores `keyCount` and `eventsPerSecond` in placement decisions, even though those fields highlight **CPU/throughput skew**. Nor does it minimize moved bytes relative to the prior placement.
 
-**Không giải bài toán bin packing tối ưu:** nếu greedy không tìm được chỗ cho một shard, **không chứng minh mọi phương án đều bất khả thi**. Chỉ có ràng buộc tổng 640 MiB > một budget 420 MiB là bằng chứng chắc chắn scale-in xuống một worker không thể đáp ứng theo mô hình này.
+**Not an optimal bin-packing solver:** if greedy fails to fit a shard, **that does not prove no valid placement exists**. Only the total constraint `640 MiB > one 420 MiB budget` proves scale-in to one worker is infeasible in this model.
 
-**Không phản ánh peak memory:** ví dụ chỉ kiểm tra placement **trước** và **sau**. Trong khi copy, source và destination có thể giữ cùng shard một thời gian; phải đo bộ nhớ tạm, mốc cutover và thứ tự waves.
+**Does not reflect peak memory:** the example checks **before** and **after** placements only. During copies, source and destination may hold the same shard concurrently; measure transient memory, cutover points, and wave ordering.
 
-**Không thực hiện migration:** việc tính `oldOwner != newOwner` không chuyển bytes, không xử lý checksum, checkpoint, source offset, timer, state store hay sink commit. Một deployment phải sử dụng cơ chế state restore/rescale được engine hỗ trợ.
+**Does not execute real migration:** flagging `oldOwner != newOwner` moves zero bytes and skips checksums, checkpoints, source offsets, timers, state stores, and sink commits. Production deployments must rely on engine-supported state restore/rescale mechanisms.
 
-**Không coi 2,3 giây là RTO:** đó chỉ là **lower bound truyền state** với 100 MiB/s giả định, không bao gồm detection, scheduling, restore CPU, replay, warmup và backpressure.
+**Do not treat 2.30 seconds as RTO:** it is merely an ideal **state-transfer lower bound** at an assumed 100 MiB/s, excluding detection, scheduling, restore CPU, replay, warmup, and backpressure.
 
-**Không bảo đảm every key unique:** một shard chứa nhiều key và chương trình sizing không kiểm tra state schema/partitioner; trong hệ thực, phải bảo đảm key-groups không giao nhau, source partitions đầy đủ và không xử lý cùng event hai lần.
+**Does not guarantee key uniqueness:** a shard holds many keys and this sizing planner does not inspect state schemas/partitioners; real systems must verify disjoint key-groups, complete source partitions, and single processing of every event.
 
-## 13. Tại sao scale-out có thể không cải thiện throughput?
+## 13. Why Scale-Out Can Fail to Improve Throughput
 
-Một ví dụ:
+Example:
 
 ~~~text
-Shard S0: 200 MiB, 10.000 events/s
-Shard S1: 150 MiB,  8.000 events/s
-Shard S2: 100 MiB,  5.000 events/s
+Shard S0: 200 MiB, 10,000 events/s
+Shard S1: 150 MiB,  8,000 events/s
+Shard S2: 100 MiB,  5,000 events/s
 ...
 ~~~
 
-Giả sử worker W0 sau scale chỉ giữ S0; nếu riêng S0 đã cần 95% CPU của worker, W0 **vẫn nóng**. Thêm W3 mà không có cách chia S0 sẽ không giảm tải trên owner S0.
+Suppose post-scale worker W0 holds only S0; if S0 alone consumes 95% of W0's CPU, W0 **stays hot**. Adding W3 without splitting S0 will not relieve S0's owner.
 
-Cần phân biệt:
+Distinguish:
 
-- **Memory skew:** một worker giữ quá nhiều byte state.
-- **Compute skew:** một worker xử lý quá nhiều event/giây hoặc event quá đắt.
-- **Hot key:** một key đơn lẻ tạo nhiều update, không thể chia độc lập nếu cần thứ tự.
-- **Source partition skew:** một partition log có phần lớn lưu lượng.
-- **Sink skew:** một nhóm output cùng khóa ghi vào một hàng/partition đích.
+- **Memory skew:** one worker holds too many state bytes.
+- **Compute skew:** one worker handles too many events/s or overly expensive events.
+- **Hot key:** one key drives heavy updates and cannot split when ordering matters.
+- **Source partition skew:** one log partition carries most traffic.
+- **Sink skew:** one output group key hammers one target row/partition.
 
-Tối ưu có thể gồm **local pre-aggregation**, chia shard theo một partitioner mới **có migration an toàn**, tách state thực thể và state aggregate thành hai stage, hoặc thay đổi grain/chiến lược join được nghiệp vụ cho phép.
+Mitigations include **local pre-aggregation**, re-sharding via a new partitioner **with safe migration**, splitting entity state from aggregate state into two stages, or altering join grain/strategy where business rules allow.
 
-### 13.1. Không tự salt khóa state của thực thể
+### 13.1. Never Arbitrarily Salt Entity State Keys
 
-Nếu pipeline theo dõi latest revision của `(tenantId,orderId)`, hai revision phải được đối chiếu tại cùng owner hoặc một cơ chế thứ tự có thẩm quyền. Chia ngẫu nhiên cùng OrderKey sang hai shard để cân CPU có thể làm mỗi nơi giữ một bản hiện hành, rồi **cộng hai lần**.
+If a pipeline tracks latest revisions of `(tenantId,orderId)`, revisions must meet at one owner or an authoritative ordering mechanism. Randomly salting the same `OrderKey` across two shards to balance CPU lets both keep separate "latest" images and **double-count**.
 
-Nếu aggregate `sum/count` có thể merge, có thể dùng **partial pre-aggregation** ở nhiều worker, rồi merge theo `GroupKey`, nhưng phải giải quyết **dedup/revision/retraction** ở tầng thực thể trước khi phát delta.
+When `sum/count` aggregates can merge, use **partial pre-aggregation** across workers and merge by `GroupKey`, yet resolve **dedup/revisions/retractions** at the entity tier before emitting deltas.
 
-## 14. Khi nào cần lưu nhiều dữ liệu hơn để giảm thời gian khôi phục?
+## 14. When Keeping More Redundant Data Speeds Up Recovery
 
-Tối ưu restore không đồng nghĩa **giảm mọi bản sao**. Một số kiến trúc chủ động giữ:
+Optimizing restores does not mean **eliminating every copy**. Architectures often retain:
 
-- Checkpoint bền vững ở storage từ xa.
-- Local cache/state replica để tăng tốc failover.
-- WAL/change log cho phép replay state gần nhất.
-- Snapshot base + delta logs.
-- Metadata/lineage để tái tạo từ nguồn.
+- Durable checkpoints on remote storage.
+- Local caches/state replicas to accelerate failover.
+- WALs/changelogs allowing near-current state replay.
+- Base snapshots + delta logs.
+- Metadata/lineage to rebuild from source.
 
-**Đổi lại:** tiêu thụ thêm storage, network, chi phí sao chép và phải quản lý consistency. Một hot standby có thể rút ngắn RTO nhưng vẫn cần fencing nếu active worker sống lại sau timeout.
+**Trade-off:** extra storage, network, replication cost, and consistency management. A hot standby cuts RTO yet still needs fencing if the old active worker revives after a timeout.
 
-### 14.1. Local recovery hay remote restore?
+### 14.1. Local Recovery vs. Remote Restore
 
-| Trường hợp | Lợi ích có thể có | Ràng buộc |
-| --- | --- | --- |
-| Local files còn sau process restart trên cùng node | Tránh tải lại toàn bộ | Node/disk vẫn tồn tại, files nhất quán |
-| Checkpoint remote | Phục hồi dù node mất | Network/storage bandwidth, restore time |
-| Replica/warm standby | Failover nhanh hơn | Chi phí lưu, tiến độ replicate, fencing |
-| Replay từ event log | Có thể tái dựng state từ đầu hoặc snapshot cũ | Nguồn giữ đủ lịch sử, CPU và thời gian replay |
-| Incremental restore | Tái sử dụng các file không đổi | Phụ thuộc backend, checksum, reference chain |
+| Option | Potential Benefit | Constraint |
+|---|---|---|
+| Local files survive process restart on same node | Avoids full remote download | Node/disk survived and files stayed consistent |
+| Remote checkpoint | Recovers even on total node loss | Network/storage bandwidth, restore time |
+| Replica / warm standby | Faster failover | Storage cost, replication lag, fencing |
+| Replay from event log | Rebuilds state from scratch or older snapshot | Source retains history; replay CPU and time |
+| Incremental restore | Reuses unchanged files | Backend, checksums, reference chains |
 
-Không thể “replay toàn bộ log từ đầu” nếu retention nguồn đã xóa một phần hoặc event chứa giá trị không đủ tái dựng state. Nếu chọn phương án replay-only, phải tính **thời gian dựng lại toàn bộ state**, không chỉ độ trễ đọc 1 event.
+You cannot "replay the whole log from scratch" if source retention already purged early segments or events lack sufficient data to reconstruct state. For replay-only recovery, measure **total time to rebuild full state**, not single-event read latency.
 
-## 15. TTL và compaction ảnh hưởng sizing lẫn correctness
+## 15. TTL and Compaction Affect Both Sizing and Correctness
 
-### 15.1. TTL không phải thao tác miễn phí
+### 15.1. TTL Is Not Free
 
-Giảm thời hạn giữ dedup IDs, window state hoặc tombstones có thể giảm `stateBytes`, nhưng đổi ngữ nghĩa:
+Shortening retention on dedup IDs, window state, or tombstones lowers `stateBytes`, yet alters semantics:
 
-- Dedup ID hết hạn trước khi nguồn retry cũ → bản sao có thể được tính như mới.
-- Tombstone bị xóa trước khi revision cũ đến → thực thể đã xóa có thể bị phục sinh.
-- Window state bị dọn trước khi late event được chấp nhận → thiếu cập nhật hoặc phải chạy correction.
-- Join state bị loại quá sớm → sự kiện ghép muộn trở thành unmatched.
+- Dedup ID expires before an old source retry arrives → duplicate counts as new.
+- Tombstone evicted before an older revision arrives → deleted entity resurrects.
+- Window state purged before late events arrive → missed updates or forced corrections.
+- Join state expires too soon → delayed matches become unmatched.
 
-**Sửa retention để giảm memory là sửa hợp đồng xử lý dữ liệu**, không chỉ là cấu hình hệ thống. Cần đánh giá replay horizon, late-data SLA, nguồn và chính sách đính chính.
+**Shortening retention to save memory modifies the data processing contract**, not just a tuning knob. Evaluate replay horizons, late-data SLAs, sources, and correction policies.
 
-### 15.2. Storage compaction và checkpoint
+### 15.2. Storage Compaction and Checkpoints
 
-Với embedded state store, xóa logic không chắc lập tức giảm dung lượng file: compaction/garbage collection có thể diễn ra sau. Có thể thấy:
+In embedded state stores, logical deletes do not immediately shrink file sizes: compaction/GC runs later. You may observe:
 
 ~~~text
-Logical live entries giảm
-Storage bytes không giảm ngay
-Compaction CPU/disk tăng tạm
-Checkpoint delta hoặc restore bytes thay đổi theo file layout
+Logical live entries drop
+Storage bytes stay flat briefly
+Compaction CPU/disk spikes temporarily
+Checkpoint delta or restore bytes shift with file layout
 ~~~
 
-Đo cả **live-key count, local storage, compaction backlog, checkpoint bytes và restore latency**. Đừng chọn scale-in chỉ vì dashboard logical state size vừa giảm mà chưa xét footprint thật.
+Track **live-key count, local storage, compaction backlog, checkpoint bytes, and restore latency**. Never trigger scale-in just because a dashboard's logical state size dipped without checking real physical footprints.
 
-## 16. Chi phí khi thay đổi mã, schema và cấu hình parallelism
+## 16. Cost of Changing Code, Schemas, and Parallelism Configs
 
-Thay đổi quy mô có thể diễn ra đồng thời với deploy. Một số engine yêu cầu snapshot/savepoint tương thích để khôi phục state cũ với code mới.
+Scaling often coincides with code deployments. Engines often require compatible snapshots/savepoints to restore old state into new code.
 
-### 16.1. Serializer và state schema
+### 16.1. Serializers and State Schemas
 
-Thay `OrderKey(String tenantId,String orderId)` thành một khóa chỉ có `orderId` sẽ gộp các tenant; **đây là thay đổi ngữ nghĩa**, không phải một tối ưu serializer. Thay cách encode key có thể thay hash/partitioner, khiến state cũ không được tìm thấy ở key mới.
+Changing `OrderKey(String tenantId,String orderId)` to `orderId` alone merges tenants; **that is a semantic change**, not a serializer optimization. Changing key encoding also changes hashes/partitioners, stranding old state under unreachable keys.
 
-Cần:
+Requirements:
 
-1. Định nghĩa version của state schema và serializer.
-2. Kiểm tra engine hỗ trợ upgrade/migration theo phiên bản nào.
-3. Nếu cần, viết **state migration** có đối soát.
-4. Thực hiện checkpoint/savepoint có thẩm quyền.
-5. Kiểm thử restore từ snapshot cũ với code mới trên dữ liệu đại diện.
-6. Có kế hoạch rollback không làm lệch sink/result version.
+1. Version state schemas and serializers explicitly.
+2. Check which upgrades/migrations the engine supports across versions.
+3. Write reconciled **state migrations** when needed.
+4. Take an authoritative checkpoint/savepoint.
+5. Test restoring old snapshots under new code using representative data.
+6. Keep a rollback plan that never regresses sink/result versions.
 
-### 16.2. Cấu hình số key-groups
+### 16.2. Configuring Key-Group Counts
 
-Một engine có thể dùng số key-groups tối đa cố định khi tạo job; tăng parallelism **vượt số đơn vị chia khả dụng** có thể không mang lại lợi ích và đôi khi không được hỗ trợ nếu không thay cấu hình hoặc migrate state.
+Engines may lock maximum key-groups at job creation; raising parallelism **above available split units** yields no benefit and may fail without config updates or state migration.
 
-Do đó **số worker mới** không đủ để suy ra **số shard có thể phân bổ**. Trước rescale, cần xác nhận cách engine ánh xạ key → key-group, tính ổn định của mapping và ràng buộc max parallelism cụ thể.
+Thus **new worker count** does not automatically dictate **assignable shards**. Before rescaling, verify how the engine maps keys → key-groups, mapping stability, and concrete max-parallelism bounds.
 
-## 17. Quy trình scale có thể kiểm toán
+## 17. An Auditable Scaling Workflow
 
-Một kế hoạch thực tế nên có **cửa vào, điểm cắt, kiểm chứng và khả năng rollback**.
+A practical plan needs **entry gates, cutover points, verification, and rollback paths**.
 
-### 17.1. Trước khi scale
+### 17.1. Before Scaling
 
-1. Ghi nhận `jobId/ruleVersion/stateSchema`, input source generations, key partitioner.
-2. Chụp số liệu `stateBytes` theo shard/worker, update rate, CPU/heap/GC/SSD.
-3. Đo checkpoint size/duration, restore throughput và source lag.
-4. Chốt ràng buộc RAM/disk/CPU/network/tenant và headroom migration.
-5. Tính placement mục tiêu, moved bytes, shard skew và expected catch-up.
-6. Xác minh **snapshot/offset/watermark/sink commit** có thể khôi phục.
-7. Kiểm tra source log retention và snapshot/reference data còn sẵn.
-8. Đặt chất lượng đầu ra và ngưỡng rollback có thể quan sát.
+1. Record `jobId/ruleVersion/stateSchema`, input source generations, and key partitioners.
+2. Capture `stateBytes` per shard/worker, update rates, CPU/heap/GC/SSD.
+3. Measure checkpoint size/duration, restore throughput, and source lag.
+4. Lock RAM/disk/CPU/network/tenant bounds and migration headroom.
+5. Compute target placement, moved bytes, shard skew, and expected catch-up.
+6. Verify **snapshots/offsets/watermarks/sink commits** can recover cleanly.
+7. Confirm source log retention and snapshot/reference availability.
+8. Set observable output quality and rollback thresholds.
 
-### 17.2. Trong lúc scale
+### 17.2. During Scaling
 
 ~~~mermaid
 flowchart TD
-    A["Chốt checkpoint/savepoint hợp lệ"] --> B["Lập kế hoạch owner mới"]
-    B --> C["Giới hạn migration waves / network"]
-    C --> D["Copy / restore state + timer + offsets"]
-    D --> E["Fencing owner cũ, activate owner mới"]
-    E --> F["Replay từ vị trí chốt"]
-    F --> G["Xác minh sum/count/lag/checkpoint"]
+    A["Take valid checkpoint/savepoint"] --> B["Plan new owners"]
+    B --> C["Bound migration waves / network"]
+    C --> D["Copy / restore state + timers + offsets"]
+    D --> E["Fence old owner, activate new owner"]
+    E --> F["Replay from pinned position"]
+    F --> G["Verify sum/count/lag/checkpoints"]
     G --> H{"PASS?"}
-    H -- "Có" --> I["Mở lưu lượng và ghi nhận topology mới"]
-    H -- "Không" --> J["Dừng publish, điều tra hoặc rollback có kiểm soát"]
+    H -- "Yes" --> I["Open traffic and record new topology"]
+    H -- "No" --> J["Halt publish, investigate or controlled rollback"]
 ~~~
 
-Sơ đồ là trình tự **logic**, không phải yêu cầu mọi engine có đúng các lệnh đó. Một số nền tảng thực hiện rescale bằng restart từ savepoint; một số cho handover online; một số cần checkpoint barrier. Chọn giao thức **có thật của hệ thống đang chạy**.
+This flowchart shows a **logical sequence**, not a mandate that every engine exposes identical commands. Some platforms rescale via savepoint restarts, others do online handovers, and others use checkpoint barriers. Follow your **actual runtime's supported protocol**.
 
-### 17.3. Sau khi scale
+### 17.3. After Scaling
 
-- Đối soát tổng active entities và group sum/count theo một snapshot tham chiếu.
-- Theo dõi `source_lag` có giảm hay tiếp tục tăng.
-- Kiểm tra checkpoint mới hoàn thành và restore từ topology mới có hoạt động.
-- Kiểm tra không có duplicated partial/result version hoặc worker cũ ghi đè.
-- So sánh p95/p99 processing latency, CPU, memory, disk I/O, GC, network.
-- Theo dõi hot shard/partition, retry storm, backlog và sink commit latency.
-- Ghi nhận số moved bytes thực tế so với ước lượng và lý do lệch.
+- Reconcile total active entities and group sum/count against a reference snapshot.
+- Confirm `source_lag` drains rather than growing.
+- Verify new checkpoints complete and restores on the new topology succeed.
+- Confirm zero duplicate partials/result versions or stale-worker overwrites.
+- Compare p95/p99 processing latency, CPU, memory, disk I/O, GC, and network.
+- Watch hot shards/partitions, retry storms, backlogs, and sink commit latency.
+- Record actual moved bytes against estimates and explain any variances.
 
-**Không kết luận scale thành công** chỉ vì UI hiển thị số replica mới. Cần chứng minh hệ thống **trở về trạng thái ổn định và dữ liệu vẫn đúng**.
+**Never declare a scale successful** merely because the UI shows the new replica count. Prove the system **stabilized and preserved data accuracy**.
 
-## 18. Metric tối thiểu cho sizing và recovery
+## 18. Minimum Metrics for Sizing and Recovery
 
-| Metric | Câu hỏi vận hành |
-| --- | --- |
-| `state_bytes_live_by_shard` | Shard nào nặng nhất? |
-| `state_bytes_physical_by_worker` | RAM/disk thật của backend ra sao? |
-| `state_keys_by_type` | Entity, dedup, aggregate, join, timer bao nhiêu? |
-| `state_growth_bytes_per_hour` | Khi nào chạm giới hạn theo xu thế? |
-| `update_events_per_shard` | Shard nóng có nghẽn CPU? |
-| `cpu_utilization`, `gc_pause` | Worker có đủ headroom? |
-| `heap_used` / `native_used` / `disk_free` | Có đủ chỗ cho peak migration? |
-| `checkpoint_size_full/delta` | Bản chốt lớn bao nhiêu? |
-| `checkpoint_duration` / `checkpoint_failures` | Có chốt kịp khi tải cao không? |
-| `last_successful_checkpoint_age` | Nếu crash bây giờ, replay bao xa? |
-| `restore_bytes` / `restore_throughput` | Tải state bền vững mất bao lâu? |
-| `replay_events` / `replay_rate` | Backlog sau checkpoint có bắt kịp? |
-| `source_lag_by_partition` | Có partition nào không theo kịp? |
-| `rebalance_moved_bytes` / `migration_duration` | Scale tốn bao nhiêu? |
-| `shard_ownership_epoch` / `fencing_rejects` | Owner cũ có bị chặn commit? |
-| `backpressure_time` / `queue_age` | Lag có chuyển sang buffer/broker? |
-| `watermark_lag` / `late_event_count` | Rescale làm late data tăng không? |
-| `sink_commit_latency` / `duplicate_rejects` | Output có bị ghi lại hay chậm? |
-| `result_reconciliation_error` | Sum/count có khớp snapshot tham chiếu? |
-| `recovery_RTO_p95` | Thời gian phục hồi thực tế ở mức xấu ra sao? |
+| Metric | Operational Question |
+|---|---|
+| `state_bytes_live_by_shard` | Which shard is heaviest? |
+| `state_bytes_physical_by_worker` | What is the backend's real RAM/disk footprint? |
+| `state_keys_by_type` | Counts of entity, dedup, aggregate, join, and timer keys? |
+| `state_growth_bytes_per_hour` | When will limits be hit at current trends? |
+| `update_events_per_shard` | Is a hot shard CPU-bottlenecked? |
+| `cpu_utilization`, `gc_pause` | Do workers retain headroom? |
+| `heap_used` / `native_used` / `disk_free` | Is there room for peak migration? |
+| `checkpoint_size_full/delta` | How big are checkpoints? |
+| `checkpoint_duration` / `checkpoint_failures` | Do checkpoints finish under peak load? |
+| `last_successful_checkpoint_age` | If we crash now, how far back is replay? |
+| `restore_bytes` / `restore_throughput` | How long does durable state download take? |
+| `replay_events` / `replay_rate` | Can post-checkpoint backlogs catch up? |
+| `source_lag_by_partition` | Is any partition falling behind? |
+| `rebalance_moved_bytes` / `migration_duration` | How expensive was scaling? |
+| `shard_ownership_epoch` / `fencing_rejects` | Are stale owners blocked from committing? |
+| `backpressure_time` / `queue_age` | Is lag backing up into buffers/brokers? |
+| `watermark_lag` / `late_event_count` | Did rescaling spike late data? |
+| `sink_commit_latency` / `duplicate_rejects` | Are outputs slowing or re-writing? |
+| `result_reconciliation_error` | Do sums/counts match the reference snapshot? |
+| `recovery_RTO_p95` | What is real worst-case recovery time? |
 
-Theo dõi **đỉnh và phân bố per-shard**, không chỉ trung bình toàn cụm. Một worker có 200 MiB state và 99% CPU có thể chậm hơn worker 400 MiB và 20% CPU; mục tiêu scale phụ thuộc workload.
+Track **peaks and per-shard distributions**, not cluster averages alone. A worker with 200 MiB state at 99% CPU can lag worse than one with 400 MiB at 20% CPU; scaling targets depend on the workload.
 
-## 19. Ma trận kiểm thử trước khi tin vào kế hoạch rescale
+## 19. Test Matrix Before Trusting a Rescale Plan
 
-| Tình huống | Tiêu chí PASS |
-| --- | --- |
-| Cùng tập shard, đổi 2→3 worker | Tổng byte và tập shard không đổi |
-| Mọi worker trong steady state | Không vượt effective state budget |
-| Dữ liệu shard rỗng | Không tạo lỗi chia 0/hạch toán sai |
-| Shard lớn hơn budget bất kỳ worker | Không cố gán; báo blocker |
-| Tổng bytes vượt tổng budget | Không báo placement hợp lệ |
-| Greedy thất bại nhưng có thể có lời giải khác | Không kết luận bất khả thi tuyệt đối |
-| Scale-in 2→1 với 640 MiB >420 MiB | Từ chối theo ràng buộc tổng |
-| Worker memory gần ngưỡng | Kiểm tra peak migration/headroom, không chỉ final placement |
-| Nhiều key nhóm nhưng ít event | Đo state bytes, tránh tối ưu nhầm CPU |
-| Một hot key có phần lớn event | Thêm worker không tự giải quyết hot key |
-| Checkpoint full lớn | Đo restore/replay thật, không chỉ snapshot bytes |
-| Incremental checkpoint nhỏ | Không giả định restore nhỏ bằng delta gần nhất |
-| Source log retention ngắn hơn downtime | Chặn restore/replay không đủ dữ liệu |
-| Crash trước source offset commit | Replay không bỏ sót event |
-| Crash sau sink write trước checkpoint | Không nhân đôi output |
-| Owner cũ tỉnh lại sau lease expiry | Fencing chặn commit cũ |
-| Rebalance cùng OrderKey qua worker khác | Revision/tombstone/dedup giữ nguyên tính đúng |
-| Timer/open-window state di chuyển | Không phát trùng/mất cửa sổ |
-| Watermark khi pause/replay | Không bỏ late event sai chính sách |
-| Partition nguồn thay đổi | State/cursor mapping tương thích và đủ coverage |
-| Rule/schema serializer đổi | State restore/migration đúng phiên bản |
-| Tăng/giảm workers nhiều lần | Không leak state hoặc nhân output |
-| Checkpoint store bị giới hạn throughput | RTO đo khi nhiều worker phục hồi |
-| Mất node chứa state local | Restore từ remote/bản dự phòng đúng |
-| Rescale khi source đang burst | Backpressure và catch-up không mất dữ liệu |
-| Sink chậm hoặc quota cứng | Scale compute không làm vượt quota hoặc sai checkpoint |
-| Reconciliation với baseline | Sum/count và khóa nghiệp vụ tương đương |
+| Scenario | PASS Criterion |
+|---|---|
+| Same shard set, 2→3 workers | Total bytes and shard set unchanged |
+| Every worker in steady state | Within effective state budget |
+| Empty shard | No divide-by-zero or misaccounting errors |
+| Shard larger than any worker's budget | Never forces placement; raises blocker |
+| Total bytes exceed total budget | Never reports valid placement |
+| Greedy fails while exact solution might exist | Never claims absolute infeasibility |
+| Scale-in 2→1 with `640 MiB > 420 MiB` | Rejected by total capacity constraint |
+| Worker memory near threshold | Checks peak migration/headroom, not just final placement |
+| Many group keys, few events | Measures state bytes; avoids mis-optimizing CPU |
+| One hot key takes most events | Adding workers does not split the hot key |
+| Large full checkpoint | Measures real restore/replay, not just snapshot bytes |
+| Small incremental checkpoint | Never assumes restore equals latest delta alone |
+| Source retention shorter than downtime | Flags insufficient data for restore/replay |
+| Crash before source offset commit | Replay loses zero events |
+| Crash after sink write before checkpoint | Zero duplicate outputs |
+| Old owner revives post-lease-expiry | Fencing blocks stale commits |
+| Rebalance moves `OrderKey` across workers | Revisions/tombstones/dedup stay accurate |
+| Timers / open-window state migrates | No duplicate or dropped window emissions |
+| Watermark during pause/replay | Never drops late events against policy |
+| Source partitions change | State/cursor mapping stays compatible with full coverage |
+| Rule/schema serializer changes | State restores/migrates with version checks |
+| Repeated scale up/down cycles | Zero state leaks or multiplied outputs |
+| Throttled checkpoint store | RTO measured with multiple workers recovering together |
+| Node holding local state dies | Recovers accurately from remote/replica |
+| Rescale during source burst | Backpressure and catch-up lose zero data |
+| Slow sink or hard quota | Scaling compute never breaches quotas or breaks checkpoints |
+| Reconciliation against baseline | Sums/counts and business keys equivalent |
 
-### 19.1. Kiểm thử tính chất
+### 19.1. Property-Based Testing
 
-Với những shard không giao nhau và một checkpoint nhất quán:
+Given disjoint shards and a consistent checkpoint:
 
-1. **State conservation:** tổng live state logic theo shard không thay đổi chỉ do đổi owner; các byte vật lý/overhead có thể đổi.
-2. **Ownership uniqueness:** tại ranh giới commit, mỗi shard/key-group có đúng **một owner có thẩm quyền**; owner cũ bị fencing nếu còn chạy.
-3. **Coverage:** tập shard sau rescale bao phủ đúng các key trước rescale, không thiếu và không nhân bản.
-4. **Partition invariance:** trên cùng input/rule, output theo `GroupKey` không đổi khi phân vùng/worker count đổi, với phép toán phù hợp.
-5. **Replay equivalence:** khôi phục checkpoint rồi replay phần log hợp lệ cho cùng state nghiệp vụ như xử lý liên tục một lần.
-6. **Output idempotency:** cùng partition hoặc event được xử lý lại không tạo đóng góp phụ ở sink.
-7. **Window/timer integrity:** không bỏ hoặc phát trùng window do state/timer bị migrate sai.
-8. **Capacity constraint:** cả steady state và peak migration đều nằm trong budget thực tế đã xác nhận.
+1. **State conservation:** total logical live state across shards does not change merely from changing owners; physical/overhead bytes may vary.
+2. **Ownership uniqueness:** at commit boundaries, each shard/key-group has **one authoritative owner**; stale owners are fenced if still running.
+3. **Coverage:** post-rescale shard set covers the exact same keys as pre-rescale, with no drops or duplicates.
+4. **Partition invariance:** on identical input/rules, `GroupKey` outputs do not change when partitions/worker counts shift, for compatible operations.
+5. **Replay equivalence:** restoring a checkpoint and replaying valid log tails produces the exact business state of uninterrupted single-pass processing.
+6. **Output idempotency:** reprocessing a partition or event never adds extra contributions at the sink.
+7. **Window/timer integrity:** zero missed or duplicated window firings from mis-migrated state/timers.
+8. **Capacity constraint:** both steady-state and peak migration footprints fit within verified real budgets.
 
-Độ bằng nhau cần được hiểu theo kiểu số: `long` có `Math.addExact` giúp phát hiện tràn; `BigDecimal` có scale cần được chuẩn hóa nếu kiểm tra biểu diễn; `double` có sai số phụ thuộc thứ tự merge, nên cần tolerance hoặc thuật toán số/tái lập được định nghĩa.
+Interpret equality by numeric type: `long` uses `Math.addExact` to catch overflows; `BigDecimal` normalizes scales when checking representations; `double` depends on merge order, requiring tolerances or reproducible numeric algorithms.
 
-### 19.2. Ví dụ assertion độc lập cho planner Java
+### 19.2. Standalone Assertion Example for the Java Planner
 
 ~~~java
-// Đặt trong phương thức test với shards như ví dụ phần 12.
+// Place inside a test method using the Section 12 shards.
 var two = StateRescalingPlanner.planGreedy(
         shards, java.util.List.of(
                 new StateRescalingPlanner.Worker(
@@ -1060,80 +1060,80 @@ if (movedBytes != 230L * 1024 * 1024
 }
 ~~~
 
-Đoạn này chỉ kiểm tra **heuristic placement trong RAM**, không phải test restore, checkpoint hay tính đúng nghiệp vụ. Muốn kiểm chứng end-to-end, cần giả lập mất worker, thay owner, replay, sink timeout, rollback và so kết quả với bản tính tham chiếu từ input snapshot có thể tái lập.
+This checks only **in-RAM heuristic placement**, not restores, checkpoints, or business correctness. End-to-end validation requires simulating worker loss, owner handoffs, replays, sink timeouts, rollbacks, and comparing against a reference computation over a reproducible snapshot.
 
-## 20. Bài tập thực hành có đáp án
+## 20. Practice Exercises with Answers
 
-Một pipeline có **640 MiB state logic** trên **6 shard** như phần 12. Hai worker ban đầu có effective budget **420 MiB/worker**. Hệ thống muốn thêm worker, rồi có ý định scale-in khi giảm tải.
+A pipeline has **640 MiB logical state** across **6 shards** as in Section 12. Two initial workers each have an effective budget of **420 MiB/worker**. The team plans to scale out, and later scale in during off-peak hours.
 
-**Câu hỏi 1.** Thêm worker từ 2 lên 3 có làm tổng live state giảm từ 640 MiB xuống 320 MiB không?
+**Question 1.** Does scaling from 2 to 3 workers reduce total live state from 640 MiB to 320 MiB?
 
-**Đáp án:** **Không.** Tổng state nghiệp vụ vẫn 640 MiB nếu không đổi đầu vào/TTL/rule. Ta chỉ thay đổi cách sở hữu và lượng state phải di chuyển.
+**Answer:** **No.** Total business state stays 640 MiB unless inputs/TTLs/rules change. Only ownership and bytes transferred change.
 
-**Câu hỏi 2.** Placement minh họa sau scale là gì?
+**Question 2.** What is the illustrative post-scale placement?
 
-**Đáp án:** `W0=200 MiB`, `W1=210 MiB`, `W2=230 MiB`. Tổng bằng 640 MiB, mỗi worker nằm trong budget 420 MiB **ở steady state**.
+**Answer:** `W0=200 MiB`, `W1=210 MiB`, `W2=230 MiB`. Total equals 640 MiB, with every worker inside its 420 MiB **steady-state** budget.
 
-**Câu hỏi 3.** Bao nhiêu state cần đổi owner theo phương án đó?
+**Question 3.** How much state changes owners in that plan?
 
-**Đáp án:** `S2=100 MiB`, `S3=80 MiB`, `S5=50 MiB`, tổng **230 MiB**. Byte truyền thật có thể khác do compression, checkpoint layout và retry.
+**Answer:** `S2=100 MiB`, `S3=80 MiB`, `S5=50 MiB`, totaling **230 MiB**. Actual transmitted bytes can differ due to compression, checkpoint layout, and retries.
 
-**Câu hỏi 4.** 100 MiB/s có nghĩa migration chắc chắn xong trong 2,3 giây?
+**Question 4.** Does 100 MiB/s guarantee migration completes in 2.3 seconds?
 
-**Đáp án:** **Không.** 2,3 giây là ước lượng lý tưởng cho phần truyền 230 MiB nếu đạt throughput đó. Nó chưa gồm snapshot, restore, replay, owner fencing, warmup và checkpoint.
+**Answer:** **No.** 2.3 seconds is an ideal floor for moving 230 MiB at that rate. It excludes snapshots, restores, replays, owner fencing, warmup, and checkpoints.
 
-**Câu hỏi 5.** Có thể scale-in xuống một worker budget 420 MiB không?
+**Question 5.** Can we scale in to a single worker with a 420 MiB budget?
 
-**Đáp án:** Không theo mô hình state này: **640 MiB > 420 MiB**. Phải thay budget/kiến trúc hoặc giảm state theo **chính sách dữ liệu hợp lệ** trước.
+**Answer:** Not under this state model: **640 MiB > 420 MiB**. You must raise budgets/change architecture or trim state under a **valid data policy** first.
 
-**Câu hỏi 6.** Checkpoint gần nhất ghi 200 MiB, restore bền vững 50 MiB/s và còn 120.000 event replay ở 20.000 event/s. Ước lượng tuần tự cơ bản?
+**Question 6.** Latest checkpoint is 200 MiB, sustained restore is 50 MiB/s, and 120,000 events remain to replay at 20,000 events/s. Basic sequential estimate?
 
-**Đáp án:** Khoảng **4 giây restore + 6 giây replay = 10 giây**, chưa tính phát hiện, khởi động, warmup và sink. Nếu cộng thêm 2 giây overhead minh họa thì khoảng **12 giây**. Cần đo thực nghiệm.
+**Answer:** Roughly **4s restore + 6s replay = 10s**, excluding detection, startup, warmup, and sinks. Adding the illustrative 2s overhead gives ~**12s**. Measure empirically.
 
-**Câu hỏi 7.** Trong lúc catch-up, worker xử lý 20.000 event/s, nguồn tiếp tục 12.000 event/s và còn 120.000 backlog. Mất bao lâu để bắt kịp ở tốc độ ổn định?
+**Question 7.** During catch-up, the worker processes 20,000 events/s while the source keeps sending 12,000 events/s, with 120,000 backlog remaining. How long to catch up at steady rates?
 
-**Đáp án:** Tốc độ giảm backlog là **8.000 event/s**; khoảng **15 giây**. Nếu worker chỉ đạt 10.000 event/s, backlog không tự giảm dưới nguồn 12.000 event/s.
+**Answer:** Net backlog drain is **8,000 events/s**; roughly **15 seconds**. If the worker only sustained 10,000 events/s, backlog would never clear against a 12,000 events/s source.
 
-**Câu hỏi 8.** Một incremental checkpoint có delta cuối là 8 MiB; có thể kết luận restore chỉ tải 8 MiB không?
+**Question 8.** An incremental checkpoint's latest delta is 8 MiB; can we conclude restores download only 8 MiB?
 
-**Đáp án:** **Không.** Restore có thể cần baseline, nhiều delta, file SST và metadata; phải đo byte và thời gian khôi phục thật.
+**Answer:** **No.** Restores may pull the base, multiple deltas, SST files, and metadata; measure actual restore bytes and time.
 
-**Câu hỏi 9.** S0 là shard có ít byte hơn nhiều shard khác nhưng chiếm 80% CPU. Thêm RAM và chia các shard còn lại có chắc sửa được lag của S0 không?
+**Question 9.** Shard S0 holds fewer bytes than others yet burns 80% CPU. Will adding RAM and splitting other shards cure S0's lag?
 
-**Đáp án:** **Không.** Đây là **compute/hot-key skew**. Cần xử lý placement theo update rate, chia toán tử theo cách bảo toàn thứ tự state, pre-aggregate an toàn hoặc thay kiến trúc.
+**Answer:** **No.** This is **compute/hot-key skew**. Address placement by update rate, split operators in order-preserving ways, pre-aggregate safely, or adjust architecture.
 
-**Câu hỏi 10.** Vì sao cần fencing khi worker A mất lease và worker B restore cùng shard?
+**Question 10.** Why is fencing needed when Worker A loses its lease and Worker B restores the same shard?
 
-**Đáp án:** A có thể tỉnh lại sau GC pause/network partition và phát side effect cũ. Fencing ở commit/sink ngăn A ghi đè trạng thái do B đã công bố.
+**Answer:** A may wake from a GC pause or network partition and emit stale side effects. Fencing at commits/sinks prevents A from overwriting state published by B.
 
-**Câu hỏi 11.** Có nên giảm TTL dedup từ bảy ngày còn một giờ chỉ để giảm state?
+**Question 11.** Should we cut dedup TTL from seven days to one hour just to shrink state?
 
-**Đáp án:** Chỉ khi **replay/late-data horizon và hợp đồng nghiệp vụ** cho phép, hoặc có cơ chế chống trùng khác. Nếu nguồn có thể replay event sau hai ngày, giảm TTL có thể làm tính trùng.
+**Answer:** Only if the **replay/late-data horizon and business contract** allow it, or another dedup store covers the gap. If sources can replay two-day-old events, cutting TTL risks double-counting.
 
-**Câu hỏi 12.** Nếu dashboard báo “3 workers RUNNING”, làm sao kết luận scale thành công?
+**Question 12.** If the dashboard says "3 workers RUNNING," how do we verify the scale succeeded?
 
-**Đáp án:** Cần kiểm tra đủ **shard ownership, checkpoint mới, source lag và catch-up, restore khả thi, peak memory, sink commit, sum/count đối soát và p95/p99 latency**. Số worker chỉ là một tín hiệu về topology.
+**Answer:** Verify **shard ownership, fresh checkpoints, source lag draining, working restores, peak memory, sink commits, sum/count reconciliation, and p95/p99 latency**. Worker count alone only reflects topology.
 
-## 21. Checklist triển khai và vận hành
+## 21. Deployment and Operations Checklist
 
-Trước khi quyết định tăng/giảm quy mô, hãy xác nhận:
+Before scaling up or down, confirm:
 
-- **State inventory:** Có định nghĩa entity/window/dedup/join/timer/source/sink state và retention cho từng loại?
-- **Sizes:** Có số đo live/physical/checkpoint bytes theo **shard và worker**, không chỉ tổng cụm?
-- **Budget:** Có headroom heap/native/disk/network/GC và **peak migration**, không chỉ steady state?
-- **Placement:** Shard đủ nhỏ để cân tải? Partitioner/key serializer/max parallelism có tương thích?
-- **Skew:** Có dữ liệu events/s, CPU/key và hot partition? Có shard nào không thể chia?
-- **Restore:** Có số đo checkpoint load, state rehydrate, WAL/delta dependencies và replay throughput?
-- **RTO:** Có tính cả detect/assign/restore/replay/catch-up/sink; test multi-worker failure?
-- **Retention:** Source log có đủ dài để replay sau checkpoint cũ hoặc downtime?
-- **Consistency:** Source positions, keyed state, timers/watermark và sink commit có cùng ranh giới?
-- **Ownership:** Có lease/epoch/fencing để ngăn worker cũ ghi sau handover?
-- **Retry:** Partial/event gửi lại có bị cộng trùng không; idempotent sink đã được kiểm chứng?
-- **Scale-in:** Tổng state và peak usage có nằm trong ngân sách worker còn lại?
-- **Versioning:** Rule, state schema, key serializer, dimension versions có hợp đồng migration?
-- **Backpressure:** Khi restore, backlog ở broker/queue có bền vững và trong retention không?
-- **Monitoring:** Có moved bytes, checkpoint age, source lag, restore RTO, state growth và reconciliation?
-- **Rollback:** Có snapshot/savepoint hợp lệ và đường về topology cũ không làm lùi kết quả?
-- **Verification:** Đã thử scale 2→3→2, crash sau commit, mất owner, update/tombstone, hot key và late event?
+- **State inventory:** are entity, window, dedup, join, timer, source, and sink states plus retentions explicitly defined?
+- **Sizes:** are live/physical/checkpoint bytes measured **per shard and worker**, not only cluster-wide?
+- **Budgets:** is headroom reserved for heap/native/disk/network/GC and **peak migration**, not just steady state?
+- **Placement:** are shards small enough to balance load? Are partitioners/key serializers/max parallelism compatible?
+- **Skew:** are `events/s`, per-key CPU, and hot partitions measured? Are any shards unsplittable?
+- **Restore:** are checkpoint loads, state rehydration, WAL/delta dependencies, and replay throughput measured?
+- **RTO:** does RTO cover detect/assign/restore/replay/catch-up/sink, tested under multi-worker failure?
+- **Retention:** do source logs retain long enough to replay past old checkpoints or outages?
+- **Consistency:** do source positions, keyed state, timers/watermarks, and sink commits share aligned boundaries?
+- **Ownership:** do leases/epochs/fencing block old owners from writing post-handover?
+- **Retries:** are resent partials/events blocked from double-counting via verified idempotent sinks?
+- **Scale-in:** do total state and peak usage fit inside remaining workers' budgets?
+- **Versioning:** do rules, state schemas, key serializers, and dimensions have migration contracts?
+- **Backpressure:** during restores, are broker/queue backlogs durable and safely within retention?
+- **Monitoring:** are moved bytes, checkpoint age, source lag, restore RTO, state growth, and reconciliation tracked?
+- **Rollback:** are valid snapshots/savepoints and rollback paths available without regressing outputs?
+- **Verification:** tested scaling 2→3→2, post-commit crashes, lost owners, updates/tombstones, hot keys, and late events?
 
-**Kết luận:** **Định cỡ trạng thái** là bài toán đồng thời về **số khóa, loại state, footprint của backend, memory/disk headroom và tốc độ tăng**, còn **chi phí khôi phục khi thay đổi quy mô** là bài toán **placement, lượng state phải chuyển, checkpoint, source replay, owner handover và khả năng bắt kịp backlog**. Trong DATA_PROCESSING, số worker chỉ là một tham số: muốn mở rộng pipeline Java Collections/Stream API sang streaming/phân tán an toàn, phải bảo vệ **tính nhất quán state–source–sink, phiên bản dữ liệu và quyền sở hữu**, đồng thời đo RTO, skew và kết quả nghiệp vụ trước khi kết luận một lần scale là thành công.
+**Conclusion:** **State sizing** balances **key counts, state types, backend footprints, memory/disk headroom, and growth rates**, while **recovery cost when scaling** depends on **placement, state bytes moved, checkpoints, source replay, owner handoffs, and backlog catch-up capacity**. In DATA_PROCESSING, worker count is only one parameter: scaling Java Collections/Stream API pipelines safely into streaming/distributed execution requires protecting **state–source–sink consistency, data versions, and ownership**, while measuring RTO, skew, and business results before calling any scale a success.

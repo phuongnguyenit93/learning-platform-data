@@ -1,79 +1,79 @@
-# Tái dựng image khi nền tảng hoặc phụ thuộc cần vá
+# Rebuilding Images When Base Platforms or Dependencies Require Patching
 
-## 1. Vấn đề: image đã build thành công không có nghĩa tiếp tục an toàn
+## 1. The problem: a previously built image does not stay safe forever
 
-Một image Docker có thể vượt qua unit test và quét bảo mật ở thời điểm phát hành, nhưng vài tuần sau xuất hiện lỗ hổng mới trong **base image, gói hệ điều hành, thư viện ngôn ngữ, công cụ runtime hoặc một phụ thuộc bắc cầu**. Dù source code của ứng dụng không đổi, image đã phát hành vẫn có thể chứa những thành phần cần được cập nhật.
+A Docker image can pass unit tests and security scans at release time, yet weeks later new vulnerabilities emerge in the **base image, OS packages, language libraries, runtime tools, or a transitive dependency**. Even if the application's source code has not changed, the released image can still contain components that must be updated.
 
-Ví dụ: ứng dụng Python đang chạy bằng image tự xây từ `python:3.13-slim-bookworm`. Một bản vá bảo mật được nhà phân phối Debian hoặc dự án Python phát hành. Việc **restart container** đang chạy không tự thay filesystem hoặc binary được lấy từ image cũ. Nếu build lại mà BuildKit vẫn dùng layer cache hoặc Dockerfile pin một base digest cũ, artifact mới cũng có thể **chưa chứa bản vá**.
+For example, a Python application runs on an image built from `python:3.13-slim-bookworm`. A security patch is released by the Debian distributor or the Python project. **Restarting the running container** does not replace the filesystem or binaries coming from the old image. If you rebuild while BuildKit still uses layer caches or the Dockerfile pins an old base digest, the new artifact may **still lack the patch**.
 
-Vấn đề của bài học là hiểu và thực hiện vòng đời:
+The goal of this lesson is understanding and executing the lifecycle:
 
-**Phát hiện → xác định thành phần bị ảnh hưởng → chọn bản vá → tái dựng image → kiểm chứng artifact → phát hành digest mới → thay container đang chạy → giám sát/rollback.**
+**Detect → identify affected components → select patch → rebuild image → verify artifact → publish new digest → replace running containers → monitor/roll back.**
 
-Bài thuộc chương **An toàn chuỗi cung ứng** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**, tập trung vào Docker Engine, image/container, Dockerfile, BuildKit, Compose, mạng/volume, kiểm soát tài nguyên và vận hành khi cần cập nhật bảo mật.
+This lesson belongs to the **Supply Chain Security** chapter of module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**, focusing on Docker Engine, images/containers, Dockerfiles, BuildKit, Compose, networks/volumes, resource limits, and operations during security updates.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao image bất biến phải được **tái dựng/phát hành** khi nền tảng hoặc thư viện cần vá, thay vì chỉ restart container.
-2. Phân loại lỗi ở **base image, OS packages, language dependencies, build tools và ứng dụng**.
-3. Hiểu sự khác nhau giữa **tag thay đổi**, **digest bất biến**, image ID nội bộ, manifest đa nền tảng và container đang chạy.
-4. Hiểu vì sao `docker pull`, `docker compose pull`, `docker compose build` và `docker compose up` giải quyết **những khâu khác nhau**.
-5. Sử dụng `--pull`, `--no-cache` và cơ chế vô hiệu hóa cache có chủ đích; không coi việc build thành công là chứng cứ bản vá đã hiện diện.
-6. Cập nhật lockfile/phụ thuộc, dùng SBOM, vulnerability scanning, chính sách độ nghiêm trọng và advisory của nhà cung cấp để xác minh bản vá.
-7. Thiết kế CI/CD có image digest, kiểm thử, quét, provenance/signature phù hợp, promotion và khả năng rollback.
-8. Tái dựng và chạy một ứng dụng lab Python + Compose, kiểm tra image ID được triển khai mà không dùng image production.
-9. Phân biệt **cần vá ngay** với **phải đánh giá tính khai thác và khả năng tương thích**; không nâng phiên bản bừa bãi.
-10. Xử lý sự cố khi build cache cũ, registry tag chưa đổi, lockfile không đổi, container chưa recreate hoặc scanner vẫn báo CVE.
+1. Explain why immutable images must be **rebuilt/republished** when platforms or libraries need patching, rather than just restarting containers.
+2. Classify vulnerabilities across **base images, OS packages, language dependencies, build tools, and application code**.
+3. Understand differences among **mutable tags**, **immutable digests**, local image IDs, multi-platform manifests, and running containers.
+4. Understand why `docker pull`, `docker compose pull`, `docker compose build`, and `docker compose up` address **different stages**.
+5. Use `--pull`, `--no-cache`, and intentional cache invalidation rather than treating a successful build as proof the patch is present.
+6. Update lockfiles/dependencies and use SBOMs, vulnerability scanning, severity policies, and vendor advisories to verify patches.
+7. Design CI/CD with image digests, testing, scanning, appropriate provenance/signatures, promotion, and rollback capability.
+8. Rebuild and run a Python + Compose lab app, verifying the deployed image ID without using production images.
+9. Distinguish **urgent patching** from **assessing exploitability and compatibility**, avoiding reckless version bumps.
+10. Troubleshoot stale build caches, unchanged registry tags, unchanged lockfiles, un-recreated containers, or scanners still reporting CVEs.
 
-## 2. Bản vá cần đi qua những lớp nào?
+## 2. Which layers must a patch pass through?
 
-### 2.1 Chuỗi cung ứng image nhiều lớp
+### 2.1 Multi-layered image supply chain
 
-Một container không chỉ chứa mã ứng dụng. Nó có thể gồm:
+A container contains more than application code. It can include:
 
-- Hệ điều hành/distribution base, thư viện nền và CA certificates.
-- Runtime hoặc compiler như Node.js, Python, Java, .NET, Go.
-- Các gói hệ điều hành cài thêm bằng `apt`, `apk` hoặc package manager khác.
-- Các thư viện trực tiếp trong `package.json`, `requirements.txt`, `pom.xml`, `go.mod`.
-- Phụ thuộc bắc cầu do các thư viện trực tiếp kéo theo.
-- Binary tự tải từ Internet trong `RUN curl ...`, build tools và plugins.
-- Artifacts copy từ các build stages khác.
-- Cấu hình và chương trình của chính ứng dụng.
+- Base OS/distribution, underlying libraries, and CA certificates.
+- Runtimes or compilers such as Node.js, Python, Java, .NET, Go.
+- Additional OS packages installed via `apt`, `apk`, or another package manager.
+- Direct libraries in `package.json`, `requirements.txt`, `pom.xml`, `go.mod`.
+- Transitive dependencies pulled in by direct libraries.
+- Binaries manually fetched from the Internet in `RUN curl ...`, build tools, and plugins.
+- Artifacts copied from other build stages.
+- Application configurations and executables.
 
 ```mermaid
 flowchart TB
     SOURCE["Source + dependency manifests + lockfiles"] --> BUILD["BuildKit / Dockerfile"]
     BASE["Base image / OS packages / language runtime"] --> BUILD
-    TOOL["Build tools và third-party artifacts"] --> BUILD
-    BUILD --> IMAGE["Image mới: layers + config + manifest"]
+    TOOL["Build tools and third-party artifacts"] --> BUILD
+    BUILD --> IMAGE["New image: layers + config + manifest"]
     IMAGE --> SBOM["SBOM + vulnerability scan"]
-    IMAGE --> REG["Registry: release tag và digest"]
-    REG --> DEPLOY["Compose/Engine deploy và recreate container"]
-    DEPLOY --> VERIFY["Kiểm chứng runtime, metrics, logs và inventory"]
+    IMAGE --> REG["Registry: release tag and digest"]
+    REG --> DEPLOY["Compose/Engine deploy and recreate container"]
+    DEPLOY --> VERIFY["Verify runtime, metrics, logs, and inventory"]
 ```
 
-Nếu một thư viện OpenSSL do distribution cung cấp được vá, source Python của bạn **có thể không cần sửa** nhưng image chứa thư viện đó vẫn phải được xây lại từ gói đã vá. Ngược lại, nếu lỗ hổng nằm trong một package của ứng dụng được pin bởi lockfile, chỉ cập nhật base image sẽ **không sửa** package đó.
+If a distribution-provided OpenSSL library is patched, your Python source **may need no edits**, yet the image containing that library must still be rebuilt with the patched package. Conversely, if the flaw lives inside an application package pinned by a lockfile, updating only the base image will **not fix** that package.
 
-### 2.2 Ma trận nguồn lỗ hổng
+### 2.2 Matrix of vulnerability sources
 
-| Vị trí bị ảnh hưởng | Ví dụ nguyên nhân | Thao tác cần xem xét | Cách kiểm chứng |
+| Affected location | Example cause | Action to consider | How to verify |
 | --- | --- | --- | --- |
-| **Base image** | Runtime hoặc OS base có advisory | Chọn base tag/digest có bản vá, build lại | Base digest, image scan, OS/runtime versions |
-| **OS package cài thêm** | `apt-get install` lấy package cũ hoặc layer đã cache | Cập nhật nguồn gói, rebuild bước install | Package inventory + distro security advisory |
-| **Thư viện trực tiếp** | Package được pin ở phiên bản bị ảnh hưởng | Cập nhật manifest + lockfile, test | Dependency tree, package versions, scanner |
-| **Phụ thuộc bắc cầu** | Package con bị ảnh hưởng | Update parent/override phù hợp và regenerate lock | Lockfile + transitive dependency scan |
-| **Build tool** | Compiler, plugin hay downloader có CVE | Update tool/build image và review artifact | Tool version, build trace, provenance |
-| **Mã ứng dụng** | Lỗi trong code nghiệp vụ | Sửa source, thêm regression tests | Tests, code review, security tests |
-| **Artifact tải thủ công** | Binary được download theo URL mutable | Xác minh checksum/signature, chọn artifact đã vá | Verified release digest/signature |
-| **Platform-specific layer** | CVE ảnh hưởng riêng `amd64` hoặc `arm64` | Tái dựng và quét từng architecture được phát hành | Per-platform manifest/image/SBOM |
+| **Base image** | Runtime or base OS has an advisory | Select patched base tag/digest and rebuild | Base digest, image scan, OS/runtime versions |
+| **Added OS package** | `apt-get install` pulled an old package or cached layer | Refresh package sources, rebuild install step | Package inventory + distro security advisory |
+| **Direct library** | Package pinned at an affected version | Update manifest + lockfile, test | Dependency tree, package versions, scanner |
+| **Transitive dependency** | Sub-package affected | Update parent/apply override appropriately and regenerate lock | Lockfile + transitive dependency scan |
+| **Build tool** | Compiler, plugin, or downloader has a CVE | Update tool/build image and review artifacts | Tool version, build trace, provenance |
+| **Application code** | Bug in business logic | Fix source, add regression tests | Tests, code review, security tests |
+| **Manually downloaded artifact** | Binary fetched from a mutable URL | Verify checksum/signature, choose patched artifact | Verified release digest/signature |
+| **Platform-specific layer** | CVE affects `amd64` or `arm64` specifically | Rebuild and scan each published architecture | Per-platform manifest/image/SBOM |
 
-**Không có một lệnh Docker duy nhất tự vá đúng mọi lớp.** Cần tìm chính xác *thành phần bị ảnh hưởng* và *phiên bản thực sự nằm trong artifact đang triển khai*.
+**No single Docker command automatically patches every layer.** You must locate the exact *affected component* and the *actual version inside the deployed artifact*.
 
-## 3. Bốn đối tượng không được đánh đồng: source, image, tag và container
+## 3. Four objects never to equate: source, image, tag, and container
 
-### 3.1 Source code không thay đổi nhưng image có thể phải đổi
+### 3.1 Source code unchanged, yet the image may need to change
 
-Một commit Git chỉ mô tả source và manifest. Với Dockerfile dạng:
+A Git commit describes only source and manifests. With a Dockerfile like:
 
 ```dockerfile
 FROM python:3.13-slim-bookworm
@@ -81,182 +81,182 @@ COPY app.py /app/app.py
 CMD ["python", "/app/app.py"]
 ```
 
-nội dung image còn phụ thuộc vào **digest mà tag `python:3.13-slim-bookworm` trỏ tới** tại thời điểm build và hành vi builder/cache. Nếu upstream base được cập nhật, cùng Dockerfile có thể tạo image khác ở hai thời điểm.
+image contents also depend on **which digest `python:3.13-slim-bookworm` points to** at build time and builder/cache behavior. If the upstream base updates, the same Dockerfile can yield different images at different times.
 
-Ngược lại, nếu BuildKit không lấy base mới hoặc Dockerfile đã pin digest cũ, source không đổi và image vẫn có thể cũ. Vì thế **một build run thành công không đồng nghĩa đã nhận bản vá mới**.
+Conversely, if BuildKit skips fetching the newer base or the Dockerfile pins an old digest, source stays unchanged and the image stays old. Hence **a successful build run does not guarantee the new patch arrived**.
 
-### 3.2 Tag là tên tham chiếu; digest là định danh nội dung
+### 3.2 A tag is a reference name; a digest is a content identifier
 
-Ví dụ:
+Example:
 
 ```text
 example/app:1.2.3
 example/app:security-2026-11
-example/app@sha256:<digest-đã-xác-minh>
+example/app@sha256:<verified-digest>
 ```
 
-- **Tag** là tên dễ đọc để tham chiếu image; về nguyên tắc registry tag có thể được cập nhật sang manifest khác, trừ khi registry có chính sách immutable tags.
-- **Digest** xác định nội dung của một object trong mô hình OCI/Docker registry. Digest thay đổi khi nội dung artifact tương ứng đổi.
-- **Image ID** mà Docker Engine local hiển thị thường là digest của image config, **không được coi luôn bằng registry manifest digest**.
-- Với multi-platform image, một **index/manifest list digest** có thể tham chiếu các **platform-specific manifest digests** khác nhau.
+- A **tag** is a human-readable name referencing an image; in principle, registry tags can be updated to another manifest unless the registry enforces immutable tags.
+- A **digest** identifies an object's content in the OCI/Docker registry model. The digest changes whenever the corresponding artifact content changes.
+- **Image ID** displayed by local Docker Engine is typically the image config digest, **never assumed equal to the registry manifest digest**.
+- For multi-platform images, an **index/manifest list digest** can reference different **platform-specific manifest digests**.
 
-Không lấy timestamp, tag `latest` hay tên release làm bằng chứng duy nhất cho bản vá. Lưu đúng **digest của artifact đã quét, thử nghiệm và phê duyệt**.
+Do not use timestamps, `latest` tags, or release names as the sole proof of patching. Record the exact **digest of the scanned, tested, and approved artifact**.
 
-### 3.3 Tại sao pin digest vừa tốt vừa tạo trách nhiệm?
+### 3.3 Why digest pinning is both beneficial and creates responsibility
 
-Pin:
+Pinning:
 
 ```dockerfile
-# Ví dụ cú pháp; phải thay digest placeholder bằng digest thật được xác minh.
+# Syntax example; replace placeholder digest with an actual verified digest.
 FROM python:3.13-slim-bookworm@sha256:<verified-digest>
 ```
 
-giúp tránh việc một tag trôi âm thầm làm build thay đổi. Nhưng **digest bị pin không tự di chuyển khi vendor phát hành bản vá mới**. Để nhận bản vá, cần chủ động xác minh digest mới, sửa Dockerfile, review, build và thử nghiệm.
+prevents a drifting tag from silently altering builds. Yet **a pinned digest does not move automatically when vendors release new patches**. To receive patches, you must actively verify the new digest, update the Dockerfile, review, build, and test.
 
-Đây không phải mâu thuẫn: **reproducibility** và **patch freshness** là hai mục tiêu phải được quản lý cùng nhau. Build có kiểm soát nghĩa là cập nhật có chủ đích, không phải để mọi lần build tự lấy phiên bản mới nhất bất kể tương thích.
+This is not a contradiction: **reproducibility** and **patch freshness** are two goals that must be managed together. Controlled builds mean updating intentionally, not letting every build grab whatever is newest regardless of compatibility.
 
-### 3.4 Container đang chạy gắn với image ID lúc được tạo
+### 3.4 Running containers stay bound to the image ID at creation time
 
 ```mermaid
 flowchart LR
-    OLD["Image digest A"] --> C1["Container hiện tại"]
+    OLD["Image digest A"] --> C1["Current container"]
     PATCH["Rebuild image → digest B"] --> REG["Registry/local image store"]
     REG --> RECREATE["Recreate / rollout container"]
-    RECREATE --> C2["Container mới chạy digest B"]
-    OLD -.->|"Restart container cũ không thay image"| C1
+    RECREATE --> C2["New container running digest B"]
+    OLD -.->|"Restarting old container does not swap image"| C1
 ```
 
-Nếu bạn tag image mới là `example/app:patched` nhưng chưa thay container đang chạy, process vẫn dùng filesystem của image cũ. **Build, push và deploy là ba thao tác khác nhau.**
+If you tag a new image `example/app:patched` without replacing the running container, the process continues using the old image's filesystem. **Build, push, and deploy are three separate operations.**
 
-## 4. Khi nào phải tái dựng image?
+## 4. When must an image be rebuilt?
 
-### 4.1 Các sự kiện kích hoạt
+### 4.1 Triggering events
 
-- Advisory/CVE mới của base OS, runtime hoặc package nằm trong image.
-- Image scanner phát hiện dependency bị ảnh hưởng ở artifact đang chạy.
-- Upstream base image phát hành bản vá bảo mật đã được nhà phân phối xác nhận.
-- Language runtime cũ hết thời gian hỗ trợ bảo mật.
-- Lockfile có package đã có fixed version phù hợp.
-- Bộ CA certificates, trust store hoặc chính sách TLS cần cập nhật.
-- Toolchain/builder đã có bản vá liên quan đến artifact trust.
-- Một thành phần cần được rebuild vì chính sách định kỳ, dù source ứng dụng không đổi.
-- Incident response yêu cầu thay credential bị lộ và **đảm bảo credential không bị nhúng vào image**.
-- Một base distribution hoặc architecture cụ thể không còn được bảo trì.
+- New advisory/CVE for the base OS, runtime, or a package inside the image.
+- Image scanner detects an affected dependency in a running artifact.
+- Upstream base image releases a security patch confirmed by the distributor.
+- Older language runtime reaches end of security support.
+- Lockfile contains a package with an appropriate fixed version available.
+- CA certificate bundles, trust stores, or TLS policies require updating.
+- Toolchain/builder receives a patch affecting artifact trust.
+- A component must be rebuilt due to periodic policy, even with unchanged app source.
+- Incident response requires rotating exposed credentials and **verifying no credentials are baked into the image**.
+- A specific base distribution or architecture is no longer maintained.
 
-**Không nên biến mọi lần phát hành patch thành nâng cấp major version không kiểm soát.** Phải xét độ ảnh hưởng, tính khai thác, bản vá sẵn có, khả năng tương thích và phương án phục hồi.
+**Do not turn every patch release into an uncontrolled major-version upgrade.** Evaluate impact, exploitability, patch availability, compatibility, and recovery plans.
 
-### 4.2 Có phải cứ xuất hiện CVE là cần dừng production ngay?
+### 4.2 Must every CVE halt production immediately?
 
-Không phải mọi CVE đều có cùng mức rủi ro. Cần kết hợp:
+Not all CVEs carry equal risk. Combine:
 
-1. **Thành phần bị ảnh hưởng có thật trong image hoặc runtime không?**
-2. **Phiên bản cài có thuộc khoảng bị ảnh hưởng không?**
-3. **Nhà cung cấp/distribution đã có bản sửa hay backport chưa?**
-4. **Ứng dụng có thực sự sử dụng code path dễ bị khai thác không?**
-5. **Dịch vụ có lộ ra Internet hoặc vùng network tin cậy thấp không?**
-6. **Đã có bằng chứng exploit thực tế hay cảnh báo khai thác tích cực chưa?**
-7. **Có biện pháp giảm thiểu tạm nào đáng tin trước khi deploy patch không?**
-8. **Bản vá có gây thay đổi API/ABI/schema/protocol không?**
+1. **Is the affected component actually present in the image or runtime?**
+2. **Does the installed version fall within the affected range?**
+3. **Has the vendor/distribution released a fix or backport?**
+4. **Does the application actually use the vulnerable code path?**
+5. **Is the service exposed to the Internet or low-trust network zones?**
+6. **Is there real-world exploit evidence or active exploitation alerts?**
+7. **Are reliable temporary mitigations available before deploying the patch?**
+8. **Does the patch introduce API/ABI/schema/protocol changes?**
 
-CVSS và số lượng CVE giúp ưu tiên, nhưng **không phải tiêu chí duy nhất**. Thông tin khả năng khai thác, tác động nghiệp vụ, độ phơi nhiễm và advisory chính thức có thể làm một CVE ở mức severity thấp hơn trở thành ưu tiên cao.
+CVSS and CVE counts help prioritize, yet **they are not the sole criterion**. Exploitability intelligence, business impact, exposure, and official advisories can elevate a lower-severity CVE to high priority.
 
-### 4.3 Khi chưa có bản vá
+### 4.3 When no patch exists yet
 
-Nếu chưa có fixed version:
+If no fixed version is available:
 
-- Xác minh chính xác affected package/path và vendor advisory.
-- Xem có thể vô hiệu hóa tính năng hoặc giảm quyền/network exposure không.
-- Cân nhắc thay package/base distribution bằng lựa chọn còn hỗ trợ khi khả thi.
-- Giới hạn traffic, quyền process/container, egress và thông tin nhạy cảm.
-- Tăng monitoring/alerting cho dấu hiệu khai thác.
-- Tạo exception có owner, ngày hết hạn và điều kiện xem lại.
-- Theo dõi advisory để tái dựng ngay khi có bản sửa phù hợp.
+- Verify the exact affected package/path and vendor advisory.
+- Check whether features can be disabled or privileges/network exposure narrowed.
+- Consider switching to a still-supported package/base distribution if feasible.
+- Restrict traffic, process/container privileges, egress, and sensitive data access.
+- Increase monitoring/alerting for exploitation signs.
+- Create an exception with owner, expiration date, and review conditions.
+- Track advisories to rebuild immediately once an appropriate fix arrives.
 
-**Không xóa package/đổi major version bừa bãi trên production chỉ để làm sạch báo cáo scanner.**
+**Never randomly delete packages or force major-version bumps in production just to clean up scanner reports.**
 
-## 5. Phân loại chính xác nguồn cần vá trước khi rebuild
+## 5. Classify the exact patch source before rebuilding
 
-### 5.1 Base image và gói hệ điều hành
+### 5.1 Base images and OS packages
 
-Một base như `python:3.13-slim-bookworm` chứa các packages từ distro và runtime Python. Có hai hướng cập nhật:
+A base like `python:3.13-slim-bookworm` includes distro packages and the Python runtime. There are two update paths:
 
-- **Base image refresh:** upstream official/trusted image tag đã được xây lại với các bản vá OS/runtime.
-- **OS package install/update trong Dockerfile:** layer `apt-get` hoặc `apk` của ứng dụng có thể cần chạy lại để nhận gói mới.
+- **Base image refresh:** an upstream official/trusted image tag was rebuilt with OS/runtime patches.
+- **OS package install/update in Dockerfile:** the application's `apt-get` or `apk` layer may need to re-run to pull newer packages.
 
-Nếu Dockerfile dùng image pin digest, dù upstream tag mới đã có bản vá, `--pull` cũng không tự thay digest đã pin. Cần chọn digest mới được xác minh.
+If the Dockerfile uses a digest-pinned base image, even when the upstream tag has a patch, `--pull` will not automatically swap the pinned digest. You must choose a new verified digest.
 
-**Cảnh báo:** phiên bản upstream hiển thị có thể vẫn “cũ” vì distribution đã **backport patch** mà không nâng số phiên bản upstream theo cách scanner mong đợi. Đối chiếu distro security advisory/changelog thay vì mặc định mọi version nhỏ hơn upstream là vulnerable.
+**Warning:** the displayed upstream version may still look “old” because the distribution **backported the patch** without bumping the upstream version number in the way scanners expect. Cross-check distro security advisories/changelogs rather than assuming every version lower than upstream is vulnerable.
 
-### 5.2 Language dependency và lockfile
+### 5.2 Language dependencies and lockfiles
 
-Với ứng dụng Node.js:
+For Node.js apps:
 
 ```text
 package.json
 package-lock.json
 ```
 
-Với Python có thể là `requirements.txt` có version/hashes, một lockfile do package manager tạo hoặc file dự án tương ứng. Với Java có dependency graph/build tool và cơ chế lock hoặc BOM; với Go là `go.mod`/`go.sum`.
+For Python, this may be `requirements.txt` with versions/hashes, a package-manager lockfile, or corresponding project files. For Java, dependency graphs/build tools and locking or BOMs; for Go, `go.mod`/`go.sum`.
 
-Một image được build lại từ **cùng lockfile vẫn cài phiên bản cũ**, kể cả khi upstream package đã có release vá. Cần update **manifest/lockfile** có kiểm soát, rồi chạy kiểm thử tương thích.
+An image rebuilt from the **same lockfile still installs the old version**, even when the upstream package has a patched release. Update **manifest/lockfile** under control, then run compatibility tests.
 
-### 5.3 Phụ thuộc bắc cầu
+### 5.3 Transitive dependencies
 
-CVE có thể nằm ở package **không xuất hiện trực tiếp** trong `package.json`. Package ấy được kéo bởi thư viện khác. Không nên chỉnh tay lockfile để thay một phiên bản bắc cầu nếu package manager có cơ chế quản lý dependency graph; cần dùng resolver, overrides/dependency constraints khi thích hợp, rồi review toàn bộ thay đổi.
+A CVE can sit in a package **absent directly** from `package.json`, pulled in by another library. Avoid hand-editing lockfiles to swap a transitive version when your package manager manages the dependency graph; use the resolver, overrides/dependency constraints where appropriate, and review all changes.
 
-Một dependency update có thể làm thay nhiều transitive packages. Do vậy cần chạy regression tests chứ không chỉ xem `npm ci` thành công.
+A single dependency update can shift many transitive packages. Always run regression tests rather than assuming `npm ci` succeeding is enough.
 
-### 5.4 Build dependency khác runtime dependency
+### 5.4 Build dependencies differ from runtime dependencies
 
-Một compiler, bundler hoặc test framework có thể bị CVE nhưng **không có mặt trong runtime image**, đặc biệt khi dùng multi-stage build. Rủi ro của nó vẫn có thể ảnh hưởng **build pipeline** hoặc artifact được tạo (đầu độc kết quả build), nhưng không tự bằng rủi ro runtime của một thư viện đang nhận request từ Internet.
+A compiler, bundler, or test framework can have a CVE yet **be absent from the runtime image**, especially with multi-stage builds. Its risk can still affect the **build pipeline** or produced artifacts (build output tampering), yet it is not equivalent to runtime risk in an Internet-facing library.
 
-SBOM/scanner cần phản ánh **đúng stage/ảnh đang đánh giá**, không nhầm “builder dependency có CVE” với “runtime container có CVE”. Đồng thời phải có kiểm soát riêng cho builder trust.
+SBOMs/scanners must reflect the **exact stage/image under assessment**, never confusing “builder dependency has a CVE” with “runtime container has a CVE”. Maintain separate controls for builder trust at the same time.
 
-## 6. Mutable tags, digest pinning và tần suất cập nhật
+## 6. Mutable tags, digest pinning, and update cadence
 
-### 6.1 Tag có thể đổi nhưng container không tự theo
+### 6.1 Tags can change, yet containers do not follow automatically
 
 ```bash
-# Thao tác truy vấn/kéo image; không tái tạo container app đang chạy.
+# Queries/pulls the image; does not recreate the running app container.
 docker pull python:3.13-slim-bookworm
 ```
 
-Sau lệnh trên, local image store có thể có phiên bản mới của base tag. **Container cũ không tự nâng cấp.** Image ứng dụng đã xây từ base cũ cũng không tự đổi. Cần **rebuild image ứng dụng**, rồi tạo lại container sử dụng image mới.
+After this command, the local image store may hold a new version of the base tag. **Old containers do not upgrade automatically.** Application images built on top of the old base do not change automatically either. You must **rebuild the app image**, then recreate containers using the new image.
 
-### 6.2 Registry source of truth: tag và digest
+### 6.2 Registry source of truth: tag and digest
 
-Khi dùng Buildx:
+When using Buildx:
 
 ```bash
 docker buildx imagetools inspect python:3.13-slim-bookworm
 ```
 
-Lệnh cho thấy thông tin manifest/index trên registry theo quyền truy cập, driver và kết nối Internet. Trong môi trường multi-platform, đọc kỹ manifest digest và platform descriptors.
+This command reveals manifest/index info in the registry per access rights, driver, and Internet connectivity. In multi-platform setups, carefully read manifest digests and platform descriptors.
 
-Không so sánh một **image ID local** với **manifest list digest** rồi kết luận chúng khác nhau nghĩa là image đã bị giả mạo. Phải so đúng đối tượng/digest cấp tương ứng.
+Do not compare a **local image ID** against a **manifest list digest** and conclude they differ because of tampering. Always compare matching object/digest levels.
 
-### 6.3 Cập nhật base có kiểm soát
+### 6.3 Controlled base updates
 
-Một quy trình phù hợp:
+A sound workflow:
 
-1. Xác định base image và digest đang dùng ở image production.
-2. Tìm phiên bản/digest ứng viên có patch theo advisory/nguồn image được tin cậy.
-3. Xác minh support lifecycle, distribution, architecture và compatibility.
-4. Cập nhật `FROM ...@sha256:...` nếu project pin digest, hoặc policy tag/rebuild nếu dùng tag.
-5. Build lại, kiểm tra SBOM và security scan.
-6. Test integration/performance trước khi promote.
-7. Deploy **digest của artifact đã duyệt**, không phải một tag có thể bị thay ở giữa pipeline.
-8. Theo dõi drift, ghi release record và tiếp tục chu kỳ cập nhật.
+1. Identify the base image and digest currently used in production images.
+2. Locate candidate patched versions/digests from trusted advisories/image sources.
+3. Verify support lifecycle, distribution, architecture, and compatibility.
+4. Update `FROM ...@sha256:...` if the project pins digests, or follow tag/rebuild policy if using tags.
+5. Rebuild, check SBOM, and run security scans.
+6. Run integration/performance tests before promoting.
+7. Deploy the **approved artifact digest**, not a tag that could shift mid-pipeline.
+8. Monitor drift, save release records, and continue the update cycle.
 
-**Pinning không được trở thành lý do trì hoãn bản vá**; cần có bot hoặc workflow chủ động đề xuất digest mới kèm review.
+**Pinning must never become an excuse to delay patches**; run bots or workflows that proactively propose new digests with review.
 
-## 7. BuildKit cache: nhanh hơn nhưng có thể che việc chưa cập nhật
+## 7. BuildKit cache: faster builds, yet can mask missing updates
 
-### 7.1 Build cache làm gì?
+### 7.1 What does the build cache do?
 
-BuildKit phân tích dependency giữa các steps, source, build parameters và layers. Nếu một step có input và cache key phù hợp, builder có thể **reuse kết quả cũ** thay vì chạy lại.
+BuildKit analyzes dependencies across steps, sources, build parameters, and layers. When a step has matching inputs and cache keys, the builder can **reuse the old result** instead of re-executing it.
 
-Điều này rất tốt cho tốc độ, nhưng với các lệnh lấy nội dung từ bên ngoài như:
+This is great for speed, yet for instructions pulling external content such as:
 
 ```dockerfile
 FROM debian:bookworm-slim
@@ -266,48 +266,48 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 ```
 
-một step `RUN` có thể được cache nếu các điều kiện cache không thay đổi. **`apt-get update` nằm trong Dockerfile không đảm bảo nó sẽ thực thi ở mọi build.** Nếu bước này được reuse, packages trước đó có thể vẫn là phiên bản cũ.
+a `RUN` step can hit the cache if cache inputs remain unchanged. **Having `apt-get update` in the Dockerfile does not guarantee it runs on every build.** If that step is reused, previously installed packages can remain outdated versions.
 
-### 7.2 Các cờ có vai trò khác nhau
+### 7.2 Flags with different roles
 
-| Cờ/lệnh | Tác dụng | Không đảm bảo |
+| Flag/command | Effect | What it does not guarantee |
 | --- | --- | --- |
-| `docker buildx build --pull ...` | Yêu cầu builder thử lấy base image mới hơn khi dùng tag | Không cập nhật digest đã pin, lockfile và mọi cached `RUN` theo mọi trường hợp |
-| `docker buildx build --no-cache ...` | Không dùng cache cho các Dockerfile build steps | Không tự cập nhật phiên bản dependency bị pin hoặc digest cũ |
-| `docker buildx build --pull --no-cache ...` | Fresh base resolution và thực thi lại steps theo cấu hình | Không tự sửa CVE nếu upstream chưa có fixed version |
-| `docker compose build --pull ...` | Yêu cầu pull base cho service build trong ngữ cảnh Compose hỗ trợ | Không deploy container mới |
-| `docker compose build --no-cache ...` | Rebuild không dùng layer cache cho service được chọn | Không tự đổi lockfile/`FROM` digest |
-| `docker compose up -d ...` | Áp model/runtime và có thể recreate containers | Không phải lệnh quét CVE hoặc chọn bản vá |
-| `docker compose pull` | Lấy service image từ registry theo cấu hình | Không tự rebuild image có `build:` từ base mới |
+| `docker buildx build --pull ...` | Asks builder to check for newer base image when using tags | Does not update pinned digests, lockfiles, or all cached `RUN` steps in every case |
+| `docker buildx build --no-cache ...` | Disables cache for Dockerfile build steps | Does not automatically update pinned dependency versions or old digests |
+| `docker buildx build --pull --no-cache ...` | Fresh base resolution and re-executes steps per config | Does not fix CVEs if upstream lacks a fixed version |
+| `docker compose build --pull ...` | Requests pulling base for built services in supporting Compose contexts | Does not deploy new containers |
+| `docker compose build --no-cache ...` | Rebuilds selected service without layer cache | Does not automatically alter lockfiles/`FROM` digests |
+| `docker compose up -d ...` | Applies model/runtime and can recreate containers | Not a CVE-scanning or patch-selection command |
+| `docker compose pull` | Fetches service images from registry per config | Does not automatically rebuild `build:` services from newer bases |
 
-Không đưa `--no-cache` vào mọi build định kỳ mà không cân nhắc thời gian và tải registry. Dùng **cache có kiểm soát** cho build bình thường; khi nghi ngờ cached OS/package layer ngăn cập nhật, dùng rebuild sạch có chủ đích và so sánh kết quả.
+Avoid adding `--no-cache` to every routine build without weighing build duration and registry load. Use **controlled caching** for normal builds; when suspecting cached OS/package layers block updates, run an intentional clean rebuild and compare results.
 
-### 7.3 Cẩn thận với external dependencies
+### 7.3 Beware of external dependencies
 
-Nếu `RUN curl https://example.invalid/tool/latest -o tool`, kết quả phụ thuộc vào nội dung remote tại thời điểm thực thi. Cache có thể giữ file cũ; `--no-cache` có thể lấy file mới mà **chưa hề được kiểm chứng**.
+With `RUN curl https://example.invalid/tool/latest -o tool`, results depend on remote content at execution time. Caching can hold an old file; `--no-cache` can pull a new file that **has never been verified**.
 
-Giải pháp tốt hơn:
+Better approach:
 
-- Chọn phiên bản artifact cụ thể.
-- Kiểm tra hash/signature từ kênh được tin cậy.
-- Dùng HTTPS và registry/repository đáng tin.
-- Lưu digest/version nguồn vào release metadata.
-- Giới hạn egress và build secrets.
-- Đánh giá lại nếu upstream artifact bị thay đổi.
+- Select a specific artifact version.
+- Verify hashes/signatures from a trusted channel.
+- Use HTTPS and trusted registries/repositories.
+- Record source digest/version in release metadata.
+- Restrict egress and build secrets.
+- Re-evaluate if the upstream artifact changes.
 
-**Freshness không thay thế trust.**
+**Freshness does not replace trust.**
 
-### 7.4 Secret mount và cache
+### 7.4 Secret mounts and caching
 
-BuildKit secret mounts được thiết kế để cấp secret tạm thời; **nội dung secret không nên được coi là input tự động làm thay cache key**. Nếu một build step phụ thuộc vào nội dung remote mà credential cho phép truy cập, thay credential không mặc nhiên làm artifact được download thay đổi hoặc bảo đảm step chạy lại.
+BuildKit secret mounts supply temporary secrets; **secret contents must not be treated as inputs that automatically alter cache keys**. If a build step depends on remote content accessed via credentials, rotating the credential does not automatically alter downloaded artifacts or ensure the step re-runs.
 
-Không đặt bí mật vào `ARG` chỉ để ép invalidate cache. Khi cần rebuild step phụ thuộc nguồn remote, dùng lựa chọn cache invalidation phi nhạy cảm được kiểm soát và kiểm tra artifact.
+Never put secrets into `ARG` just to force cache invalidation. When forcing a rebuild of a step depending on remote sources, use controlled non-sensitive cache invalidation options and inspect the resulting artifact.
 
-## 8. Cập nhật packages trong Dockerfile và source lockfile
+## 8. Updating packages in Dockerfiles and source lockfiles
 
-### 8.1 OS packages nên cài có kỷ luật
+### 8.1 Disciplined OS package installation
 
-Mẫu Debian-based:
+Debian-based pattern:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -318,20 +318,20 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 ```
 
-Thực hành tốt:
+Good practices:
 
-- Kết hợp `apt-get update` và `apt-get install` trong **một `RUN`** để tránh dùng package index cũ từ một layer riêng.
-- Không cài thêm tool hệ thống nếu ứng dụng không cần.
-- Chọn distribution/repository còn được hỗ trợ.
-- Khi khẩn cấp, rebuild với base và package lists cập nhật.
-- Kiểm tra distro advisory để biết fixed version, đặc biệt với security backports.
-- Kiểm tra runtime không chạy root nếu không cần.
+- Combine `apt-get update` and `apt-get install` in **one `RUN`** to avoid using a stale package index from an earlier layer.
+- Never install extra system tools unless needed by the application.
+- Select a still-supported distribution/repository.
+- In emergencies, rebuild with refreshed base and package lists.
+- Check distro advisories for fixed versions, especially security backports.
+- Verify runtime does not run as root unnecessarily.
 
-`apt-get upgrade` trong Dockerfile **không phải chiến lược vá dài hạn duy nhất**: nó có thể làm build thay đổi khó dự đoán nếu không có snapshot/pinning và không thay việc cập nhật base/runtime có kiểm soát. Tùy chính sách, có thể chọn rebuilt base được bảo trì hoặc cập nhật gói có lựa chọn rõ.
+Running `apt-get upgrade` in a Dockerfile **is not the sole long-term patching strategy**: it can introduce unpredictable build changes without snapshots/pinning and does not replace controlled base/runtime updates. Depending on policy, select maintained rebuilt bases or explicit, targeted package updates.
 
-### 8.2 Node.js: thay lockfile rồi build với `npm ci`
+### 8.2 Node.js: update lockfile then build with `npm ci`
 
-Ví dụ Dockerfile ứng dụng Node.js minh họa **giai đoạn cài production dependencies**:
+Example Node.js application Dockerfile illustrating the **production dependency install stage**:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -350,139 +350,139 @@ USER node
 CMD ["node", "src/server.js"]
 ```
 
-Đây là template: source phải có `package.json`, `package-lock.json` và `src/server.js` hợp lệ. Nó không phải ứng dụng lab chính.
+This is a template: source must provide valid `package.json`, `package-lock.json`, and `src/server.js`. It is not the main lab app.
 
-**Quy trình khi có CVE ở npm dependency**:
+**Workflow when an npm dependency has a CVE**:
 
-1. Kiểm tra package bị ảnh hưởng và fixed version từ advisory, package tree/SBOM.
-2. Cập nhật manifest và lockfile bằng package manager, review thay đổi.
-3. Chạy `npm ci` để xác nhận lockfile có thể cài lại một cách nhất quán.
-4. Chạy tests/typechecks/build.
-5. Build lại image với artifact và base đã phê duyệt.
-6. Quét image mới và kiểm tra phiên bản package thực tế.
-7. Triển khai đúng image digest đã kiểm thử.
+1. Verify the affected package and fixed version from advisories, package tree/SBOM.
+2. Update manifest and lockfile via the package manager and review the diff.
+3. Run `npm ci` to confirm the lockfile installs cleanly and consistently.
+4. Run tests/typechecks/builds.
+5. Rebuild the image with approved artifacts and base.
+6. Scan the new image and verify the actual package version.
+7. Deploy the exact tested image digest.
 
-`npm ci` **không tự chọn phiên bản mới hơn đã được vá** nếu lockfile vẫn pin bản cũ. `npm audit` có thể cung cấp thông tin, nhưng kết quả cần đối chiếu với advisory và tình huống sản phẩm; không dùng `npm audit fix --force` không review chỉ để làm sạch số CVE.
+`npm ci` **does not automatically pick a newer patched version** if the lockfile still pins the old one. `npm audit` provides signals, yet results must be cross-checked against advisories and product context; never run unreviewed `npm audit fix --force` just to reduce CVE counts.
 
-### 8.3 Python, Go và Java có yêu cầu tương tự
+### 8.3 Python, Go, and Java share similar requirements
 
-- **Python:** update dependency constraints/lockfile; có thể dùng file requirements với hashes (`pip install --require-hashes ...` khi tất cả deps có hashes hợp lệ), xây lại wheels/venv rồi scan image.
-- **Go:** cập nhật `go.mod`/`go.sum` qua module tools, kiểm tra version module bắc cầu, recompile binary với toolchain đã vá; binary tĩnh có thể chứa các thư viện compile vào executable.
-- **Java:** update dependency versions/BOM/build plugins và JDK/JRE image; test compatibility rồi xây lại JAR/native image. Chỉ update JRE chưa chắc sửa lỗ hổng thư viện trong application JAR.
-- **.NET:** update NuGet dependencies/lock và .NET runtime/SDK images; build/test/scan lại.
+- **Python:** update dependency constraints/lockfiles; optionally use hashed requirements (`pip install --require-hashes ...` when all deps have valid hashes), rebuild wheels/venvs, then scan the image.
+- **Go:** update `go.mod`/`go.sum` via module tooling, check transitive module versions, recompile binaries with a patched toolchain; static binaries can retain compiled-in vulnerable libraries.
+- **Java:** update dependency versions/BOMs/build plugins and JDK/JRE images; test compatibility and rebuild JARs/native images. Updating only the JRE will not patch a vulnerable library inside an application JAR.
+- **.NET:** update NuGet dependencies/locks and .NET runtime/SDK images; rebuild/test/rescan.
 
-**Điểm chung:** thay đổi nguồn/lockfile được review và artifact thực sự cài/biên dịch từ phiên bản đã vá.
+**Common thread:** reviewed source/lockfile updates and artifacts actually installed/compiled from the patched versions.
 
-### 8.4 Chống “dependency drift” giữa build và deploy
+### 8.4 Preventing “dependency drift” between build and deploy
 
-Có thể khác biệt giữa:
+Differences can emerge between:
 
-- Manifest khai báo trong repository.
-- Lockfile đã commit.
-- Packages thật trong image.
-- SBOM scanner sinh ra.
-- Thư viện tải động vào runtime (nếu ứng dụng làm vậy).
+- Manifests declared in the repository.
+- Committed lockfiles.
+- Actual packages inside the image.
+- SBOMs generated by scanners.
+- Libraries dynamically loaded at runtime (if the app does so).
 
-Không coi một `package.json` nhìn đúng là đủ. Cần đối chiếu **artifact đã build**. Việc container tự tải code/packages khi khởi động cũng nên được kiểm soát; nếu làm điều đó, image digest không còn mô tả đầy đủ những thành phần runtime đang được dùng.
+Never treat a `package.json` that “looks right” as sufficient. Verify the **built artifact**. Containers that download code/packages at startup should also be controlled; otherwise, the image digest no longer fully describes the components running.
 
-## 9. Rebuild bảo mật khác với “bấm build lại”
+## 9. Security rebuilds differ from “just clicking rebuild”
 
-### 9.1 Định nghĩa kết quả cần đạt
+### 9.1 Defining the required outcome
 
-Một **security rebuild hợp lệ** cần có bằng chứng:
+A valid **security rebuild** requires evidence that:
 
-- Đã biết **image/digest cũ** và thành phần/phiên bản bị ảnh hưởng.
-- Đã chọn base/package/dependency version có patch hoặc mitigation được chấp nhận.
-- Image mới được build bởi builder/runner tin cậy từ source đã kiểm thử.
-- Artifact mới có danh sách packages được dùng để kiểm tra CVE.
-- Bản vá được chứng minh ở **đúng component**: version, distro fix status, package metadata hoặc advisory.
-- CI tests, policy gates, scan và kiểm tra tương thích đạt.
-- Release record gắn image digest đã phê duyệt.
-- Đã recreate/rollout containers dùng artifact mới.
-- Inventory runtime chứng minh không còn những instances bắt buộc phải thay chạy image cũ.
-- Có phương án rollback/fix-forward và giám sát.
+- The **old image/digest** and affected component/version are known.
+- A base/package/dependency version with an accepted patch or mitigation was chosen.
+- The new image was built by a trusted builder/runner from tested source.
+- The new artifact has a package inventory used for CVE checks.
+- The patch is proven in the **exact component**: version, distro fix status, package metadata, or advisory.
+- CI tests, policy gates, scans, and compatibility checks pass.
+- Release records bind the approved image digest.
+- Containers were recreated/rolled out with the new artifact.
+- Runtime inventory proves no instances required to upgrade remain on the old image.
+- Rollback/fix-forward plans and monitoring exist.
 
-**Nếu một bước chưa xảy ra, “build success” chỉ là một kết quả trung gian.**
+**If any step is missing, “build success” is only an intermediate state.**
 
-### 9.2 Cần build mới kể cả khi code không đổi
+### 9.2 Rebuilds are needed even when code does not change
 
-Với base tag đã có patch, đôi khi chỉ thay base digest và build lại là đủ. Với image chứa package OS cài từ repository, build cần chạy lại step install khi version chưa được cập nhật. Với dependency của ứng dụng, cần sửa lockfile.
+For base tags that received patches, sometimes changing the base digest and rebuilding suffices. For images with OS packages installed from repositories, the build must re-execute install steps when versions lagged. For application dependencies, lockfiles must be edited.
 
-Sau đó image digest mới có thể khác dù code Git không đổi. Đây là lý do phải theo dõi cả **source revision** và **dependency/base provenance**, thay vì chỉ dựa vào commit hash.
+The new image digest may change even though Git code did not. That is why you must track both **source revision** and **dependency/base provenance**, rather than relying solely on commit hashes.
 
-### 9.3 Khi image mới có cùng digest
+### 9.3 When the new image produces the exact same digest
 
-Không khẳng định mọi build lại sẽ sinh ra digest khác. Nếu tất cả inputs giống nhau và build reproducible, hai lần build có thể tạo cùng nội dung/digest.
+Do not assume every rebuild yields a different digest. If all inputs match and builds are reproducible, two builds can yield identical content/digests.
 
-Điều đó **có thể đúng** nếu không có thành phần nào thay đổi. Nhưng nếu mục tiêu là vá CVE và image digest vẫn như cũ, phải kiểm tra xem:
+That **can be valid** when nothing changed. However, if the goal was patching a CVE and the image digest stayed identical, check:
 
-- Upstream base/package đã có bản vá chưa?
-- Dockerfile có pin digest cũ không?
-- Lockfile đã thay chưa?
-- Builder có dùng cache cũ không?
-- Package bị ảnh hưởng có thật trong artifact không?
-- Build đang chạy đúng platform không?
-- Scanner có báo một CVE đã được distro backport hoặc false positive không?
+- Has the upstream base/package released a patch yet?
+- Does the Dockerfile pin an old digest?
+- Did the lockfile change?
+- Did the builder reuse a stale cache?
+- Does the affected package actually exist in the artifact?
+- Is the build targeting the right platform?
+- Is the scanner reporting a distro-backported CVE or false positive?
 
-Không cố thay digest bằng cách thêm timestamp nếu artifact thực chất chưa nhận patch. **Thay đổi định danh không phải bản vá.**
+Never try to force a digest change by injecting timestamps if the artifact did not actually receive a patch. **Changing an identifier is not a patch.**
 
-## 10. Quét CVE, SBOM, provenance và chữ ký: mỗi thứ chứng minh khác nhau
+## 10. CVE scans, SBOMs, provenance, and signatures: each proves something different
 
-### 10.1 Quét image là đầu vào quyết định, không phải chân lý tuyệt đối
+### 10.1 Image scanning is decision input, not absolute truth
 
-Vulnerability scanner đối chiếu packages trong image với dữ liệu advisory. Một báo cáo có thể:
+Vulnerability scanners compare image packages against advisory feeds. A report can:
 
-- Chỉ ra package thực sự bị ảnh hưởng.
-- Bỏ sót package đóng gói bất thường hoặc static binary.
-- Gắn nhầm CVE khi distro đã backport patch.
-- Có độ trễ so với advisory vendor.
-- Báo một phụ thuộc không nằm trên đường runtime đang khai thác.
-- Không phát hiện logic flaw hoặc malicious dependency không có CVE.
+- Pinpoint genuinely affected packages.
+- Miss atypically packaged software or static binaries.
+- Misreport CVEs when distros backported patches.
+- Lag behind vendor advisories.
+- Flag a dependency off any reachable runtime path.
+- Miss logic flaws or malicious dependencies without CVEs.
 
-Do đó, scan phải đi cùng **vendor advisory, SBOM inventory và risk assessment**. Khi scanner khác kết quả, đừng tắt scan; hãy điều tra package identity, version normalization và dữ liệu nguồn.
+Therefore, pair scans with **vendor advisories, SBOM inventories, and risk assessments**. When scanners disagree, never turn off scanning; investigate package identity, version normalization, and source feeds.
 
-### 10.2 SBOM trả lời câu hỏi “có những thành phần nào?”
+### 10.2 SBOM answers “which components exist?”
 
-**Software Bill of Materials (SBOM)** là inventory các components/dependencies và quan hệ có thể được ghi nhận trong một artifact.
+A **Software Bill of Materials (SBOM)** is an inventory of components/dependencies and recorded relationships in an artifact.
 
-Nó giúp:
+It helps:
 
-- Xác định image nào chứa package bị ảnh hưởng khi có CVE mới.
-- So sánh thành phần **trước/sau rebuild**.
-- Hỗ trợ audit và vulnerability management.
-- Đưa input cho scanner/VEX hoặc công cụ phân tích tương thích.
+- Identify which images contain an affected package when a new CVE breaks.
+- Compare components **before/after a rebuild**.
+- Support audits and vulnerability management.
+- Feed inputs to scanners/VEX or compatibility tools.
 
-SBOM **không tự chứng minh** artifact an toàn hay được build từ source đã được tin cậy. Chất lượng SBOM phụ thuộc vào cách thu thập; một phần library động hoặc binary lạ có thể cần điều tra riêng.
+An SBOM **does not by itself prove** an artifact is safe or built from trusted sources. SBOM quality depends on collection methods; dynamic libraries or custom binaries may need separate investigation.
 
-### 10.3 Provenance trả lời câu hỏi “artifact được build bằng gì?”
+### 10.3 Provenance answers “from what was the artifact built?”
 
-Build provenance/attestation có thể ghi:
+Build provenance/attestations can record:
 
-- Builder identity và cách build được khai báo.
+- Builder identity and declared build method.
 - Source reference/commit.
-- Build parameters và dependency inputs theo mode được hỗ trợ.
-- Mối liên hệ giữa artifact và quá trình tạo nó.
+- Build parameters and dependency inputs per supported mode.
+- Linkage between the artifact and its creation process.
 
-**Lưu ý về bảo mật:** không đưa secrets vào `ARG`/parameters rồi tin rằng attestation sẽ tự redact. Provenance là **bằng chứng nguồn gốc**, không phải bộ lọc secret.
+**Security note:** never put secrets into `ARG`/parameters assuming attestations will redact them automatically. Provenance is **origin evidence**, not a secret filter.
 
-### 10.4 Chữ ký và policy xác minh artifact
+### 10.4 Signatures and artifact verification policies
 
-Ký image/digest giúp xác nhận artifact được chứng thực bởi một identity/key được tin cậy theo policy. Nhưng chữ ký không đồng nghĩa CVE-free: **image bị lỗi vẫn có thể được ký hợp lệ**.
+Signing images/digests confirms an artifact was attested by a policy-trusted identity/key. Yet signatures do not mean CVE-free: **a vulnerable image can still be validly signed**.
 
-Để dùng trong deploy gate, có thể yêu cầu:
+Deployment gates may require:
 
-1. Registry và repository được phép.
-2. Digest đúng artifact đã duyệt.
-3. Signer identity/signature hợp lệ.
-4. Provenance phù hợp pipeline được tin cậy.
-5. Scan/SBOM/exception status thỏa chính sách tại thời điểm triển khai.
-6. Thử nghiệm ứng dụng đạt.
+1. Permitted registry and repository.
+2. Digest matching the approved artifact.
+3. Valid signer identity/signature.
+4. Provenance matching a trusted pipeline.
+5. Scan/SBOM/exception status satisfying policy at deploy time.
+6. Passing application tests.
 
-Cơ chế cụ thể (cosign, notation hoặc công cụ tương tự) cần được cấu hình theo môi trường và chính sách; không mặc định Docker Compose tự xác minh chữ ký trước `up`.
+Specific tooling (cosign, notation, or equivalents) must be configured per environment and policy; do not assume Docker Compose automatically verifies signatures before `up`.
 
-### 10.5 Buildx SBOM/provenance tham khảo
+### 10.5 Buildx SBOM/provenance reference
 
-Với builder/registry hỗ trợ attestation và quyền đã được cấp, ví dụ **khái niệm**:
+With builders/registries supporting attestations and proper permissions, **conceptual** example:
 
 ```bash
 docker buildx build \
@@ -494,24 +494,24 @@ docker buildx build \
   .
 ```
 
-Lệnh trên **không phải bài lab để chạy nguyên xi**: registry domain là placeholder, cần login, multi-platform builder và nguồn code hợp lệ. Một số image stores/build drivers có khả năng lưu/hiển thị attestations khác nhau; cần xác minh artifact được đẩy lên registry thực sự có metadata mong muốn.
+This command **is not a lab to run verbatim**: the registry domain is a placeholder, requiring login, a multi-platform builder, and valid source code. Image stores/build drivers differ in storing/displaying attestations; verify the pushed artifact in the registry actually holds the expected metadata.
 
-**Không ghép một SBOM từ source tùy ý với digest của một image khác rồi coi đó là bằng chứng.**
+**Never pair an SBOM from an arbitrary source with the digest of a different image and call it evidence.**
 
-## 11. Tái dựng và quét theo kiến trúc CPU
+## 11. Rebuilding and scanning per CPU architecture
 
-### 11.1 Multi-platform manifest không phải một binary duy nhất
+### 11.1 Multi-platform manifests are not a single binary
 
-Khi phát hành image hỗ trợ:
+When releasing images supporting:
 
 ```text
 linux/amd64
 linux/arm64
 ```
 
-registry có thể lưu một index/manifest list trỏ tới **hai platform-specific images**. Một bản vá trên amd64 không tự chứng minh arm64 cũng có fixed packages.
+a registry can store an index/manifest list pointing to **two platform-specific images**. A patch on amd64 does not prove arm64 also has fixed packages.
 
-Ví dụ Buildx:
+Buildx example:
 
 ```bash
 docker buildx build \
@@ -520,100 +520,100 @@ docker buildx build \
   --push .
 ```
 
-Đây là mẫu cho pipeline đã cấu hình builder phù hợp, **không thực thi trong lab**.
+This is a template for a properly configured pipeline, **not executed in the lab**.
 
-### 11.2 Điểm cần kiểm tra
+### 11.2 Checkpoints
 
-- Mỗi platform có base digest tương ứng, có thể khác package versions.
-- Bản vá distro/runtime có sẵn cho mọi architecture được hỗ trợ chưa?
-- Binary tự compile có đúng `GOARCH`/target architecture và toolchain không?
-- Dependency tải riêng từng architecture có checksum/signature được xác minh không?
-- Scanner/SBOM có đánh giá artifact đúng platform hay chỉ manifest tổng?
-- CI có chạy smoke tests trên kiến trúc phù hợp hoặc dùng emulator có giới hạn không?
+- Each platform has its own base digest and potentially different package versions.
+- Are distro/runtime patches published for every supported architecture?
+- Do custom-compiled binaries target the right `GOARCH`/architecture and toolchain?
+- Are per-architecture downloaded dependencies checksum/signature-verified?
+- Did scanners/SBOMs evaluate each platform's artifact rather than only an abstract manifest?
+- Did CI run smoke tests on real target architectures or under emulation limits?
 
-Một scanner báo image index sạch nhưng không phân tích đủ platform-specific layers có thể làm bạn hiểu nhầm mức độ bảo vệ. Gắn kết **digest cấp index và digest từng platform** vào inventory khi cần assurance cao.
+A scanner marking an image index clean without inspecting platform-specific layers thoroughly can give false confidence. Bind **index-level digests and per-platform digests** in inventories for high assurance.
 
-### 11.3 Không quên rebuild các variants của một sản phẩm
+### 11.3 Remember to rebuild all product variants
 
-Nếu tổ chức phát hành các variants như `alpine`, `debian-slim`, `debug`, `fips` hoặc `arm64`, một CVE trong shared dependency có thể yêu cầu rebuild **nhiều tags/artifacts**. Chỉ cập nhật `:latest` không thay thế các bản vẫn đang dùng ở staging/production/khách hàng.
+If an organization publishes variants like `alpine`, `debian-slim`, `debug`, `fips`, or `arm64`, a CVE in a shared dependency can require rebuilding **multiple tags/artifacts**. Updating only `:latest` leaves staging/production/customer variants unpatched.
 
-## 12. Quy trình CI/CD khi một bản vá được phát hành
+## 12. CI/CD workflow when a patch is released
 
-### 12.1 Pipeline theo các cổng kiểm soát
+### 12.1 Gated pipeline
 
 ```mermaid
 flowchart TD
-    ALERT["Advisory / scanner alert / vendor patch"] --> INVENTORY["Tìm image, package, digest, environment bị ảnh hưởng"]
-    INVENTORY --> DECIDE["Chọn fixed version / mitigation + mức ưu tiên"]
+    ALERT["Advisory / scanner alert / vendor patch"] --> INVENTORY["Locate affected images, packages, digests, environments"]
+    INVENTORY --> DECIDE["Choose fixed version / mitigation + priority"]
     DECIDE --> CHANGE["Update FROM digest / package lockfiles / build inputs"]
     CHANGE --> BUILD["Trusted BuildKit rebuild"]
     BUILD --> CHECK{"Scan + tests + policy PASS?"}
-    CHECK -->|"Không"| HALT["Không promote; điều tra / exception có kiểm soát"]
-    CHECK -->|"Có"| SIGN["Ghi SBOM, provenance, signature theo policy"]
-    SIGN --> PUSH["Đẩy digest mới lên registry"]
-    PUSH --> ROLL["Rollout có kiểm soát"]
-    ROLL --> VALID["Kiểm tra running image ID/digest + app metrics"]
-    VALID --> CLOSE["Đóng remediation ticket và cập nhật inventory"]
+    CHECK -->|"No"| HALT["Block promotion; investigate / controlled exception"]
+    CHECK -->|"Yes"| SIGN["Record SBOM, provenance, signature per policy"]
+    SIGN --> PUSH["Push new digest to registry"]
+    PUSH --> ROLL["Controlled rollout"]
+    ROLL --> VALID["Verify running image ID/digest + app metrics"]
+    VALID --> CLOSE["Close remediation ticket and update inventory"]
 ```
 
-### 12.2 Gợi ý phân chia trách nhiệm
+### 12.2 Suggested separation of responsibilities
 
-| Bước | Người/nhóm chịu trách nhiệm | Bằng chứng cần có |
+| Step | Accountable person/team | Required evidence |
 | --- | --- | --- |
-| Phát hiện và triage | Security/Platform/Owner | CVE/advisory, affected package, severity/exposure |
-| Chọn bản vá | Application + Platform | Fixed version, compatibility/risk note |
+| Detection and triage | Security/Platform/Owner | CVE/advisory, affected package, severity/exposure |
+| Patch selection | Application + Platform | Fixed version, compatibility/risk notes |
 | Update Dockerfile/lock | Developer/reviewer | Pull request, source diff, tests |
-| Rebuild | CI trusted runner | Build logs an toàn, source revision, base digest |
-| Scan và test | Security gate/QA | Scan report, SBOM, automated tests |
+| Rebuild | Trusted CI runner | Secure build logs, source revision, base digest |
+| Scan and test | Security gate/QA | Scan report, SBOM, automated tests |
 | Release promotion | Release owner | Image digest, signer, approval |
 | Deploy | Operations/Platform | Change record, target environment, rollout outcome |
 | Verify | Service owner/SRE | Runtime inventory, health, metrics, rollback readiness |
-| Closure | Security/Owner | Bằng chứng remediate/exception, follow-up |
+| Closure | Security/Owner | Remediation/exception evidence, follow-up |
 
-**Trách nhiệm phân tách** giúp tránh chuyện một người chỉ sửa tag rồi tự đánh dấu CVE đã được xử lý mà không kiểm tra runtime.
+**Separating duties** prevents someone from simply moving a tag and marking a CVE resolved without checking runtime.
 
-### 12.3 Điều gì nên được lưu trong release record?
+### 12.3 What should be stored in a release record?
 
-Một bản ghi tối thiểu:
+A minimal record:
 
 ```text
 release_id: patched-2026-11-example
 service: orders-api
-source_revision: <git-commit-đã-xác-minh>
-base_image: <base-ref-và-digest-đã-xác-minh>
+source_revision: <verified-git-commit>
+base_image: <verified-base-ref-and-digest>
 app_image_digest: sha256:<registry-manifest-digest>
 platforms: linux/amd64, linux/arm64
 patched_components: <package/fixed-version>
 tests: PASS
 vulnerability_policy: PASS / reviewed exception
-sbom_ref: <artifact-được-gắn-đúng-digest>
-provenance_ref: <attestation-được-xác-minh>
+sbom_ref: <artifact-bound-to-exact-digest>
+provenance_ref: <verified-attestation>
 deployment_status: VERIFIED
-rollback_digest: sha256:<digest-trước-đó>
+rollback_digest: sha256:<previous-digest>
 ```
 
-Toàn bộ trường trong khối trên là **placeholder quy trình**, không phải chứng cứ đã có bản vá nào ở một hệ thống cụ thể.
+Every field in this block is a **workflow placeholder**, not evidence of an actual patch on any specific system.
 
-### 12.4 Các điều kiện phải chặn deploy
+### 12.4 Conditions that must block deployment
 
-- Không rõ image nào đang chạy hoặc không biết DB/host mục tiêu.
-- Không xác định được fixed version cho component quan trọng.
-- Bản vá không được phản ánh trong SBOM/package inventory.
-- Scan còn lỗ hổng vượt policy mà không có exception được duyệt.
-- Test tương thích/schema/data migration thất bại.
-- Image mới không có digest/signature/provenance theo policy bắt buộc.
-- Một platform được phát hành nhưng chưa build/scan/test.
-- Không có phương án rollback hoặc khả năng khôi phục dữ liệu khi thay đổi tác động schema.
+- Unknown which image is running or which DB/host is targeted.
+- No fixed version identified for a critical component.
+- Patch is not reflected in the SBOM/package inventory.
+- Scan retains policy-blocking vulnerabilities without an approved exception.
+- Compatibility/schema/data migration tests fail.
+- New image lacks policy-mandated digest/signature/provenance.
+- A released platform was not built/scanned/tested.
+- No rollback plan or data recovery capability when schema-impacting changes occur.
 
-Không “tạm tắt hết scan” chỉ để phát hành nhanh trong sự cố khẩn cấp. Nếu cần ngoại lệ, phải có chủ sở hữu, mức rủi ro, thời hạn và biện pháp bù trừ được phê duyệt.
+Never “temporarily turn off all scans” just to ship fast during an urgent incident. If an exception is needed, require an approved owner, risk assessment, expiration date, and compensating controls.
 
-## 13. Thực hành A: dựng lại image Python khi base cần làm mới
+## 13. Practice A: rebuilding a Python image when the base needs refreshing
 
-**Mục tiêu:** tạo image ứng dụng từ base tag, ghi nhận identity trước và sau rebuild; hiểu sự khác nhau giữa `--pull`/`--no-cache` và thao tác recreate container. Bài thực hành **không cần CVE thật**, không đòi secret hoặc registry production.
+**Goal:** build an application image from a base tag, record identities before and after rebuilding, and understand the difference between `--pull`/`--no-cache` and recreating containers. This lab **requires no real CVEs**, secrets, or production registries.
 
-**Điều kiện:** Docker Engine chạy Linux containers, Docker Compose plugin và BuildKit/Buildx hoạt động, có thể pull `python:3.13-slim-bookworm`, môi trường cho phép build/test, cổng host `18089` đang trống. Chạy trên Docker Engine **lab riêng** hoặc có quyền sử dụng được phê duyệt. Các lệnh shell dạng POSIX; môi trường Windows/PowerShell cần điều chỉnh cú pháp quoting và substitution.
+**Prerequisites:** Docker Engine running Linux containers, working Docker Compose plugin and BuildKit/Buildx, ability to pull `python:3.13-slim-bookworm`, build/test permissions, and free host port `18089`. Run on an **isolated lab** Docker Engine or with approved permissions. Shell commands are POSIX-style; Windows/PowerShell requires adjusting quoting and substitution syntax.
 
-### 13.1 Cấu trúc dự án
+### 13.1 Project structure
 
 ```text
 rebuild-patch-lab-009/
@@ -623,11 +623,11 @@ rebuild-patch-lab-009/
 └── .dockerignore
 ```
 
-Project cố định tên `rebuild-patch-lab-009`. Trước khi chạy, bảo đảm tên này chưa được dùng trên Engine và không xung đột tài nguyên của người khác. **Không chạy trên Compose project production.**
+Fix the project name to `rebuild-patch-lab-009`. Before running, verify this name is unused on the Engine and conflicts with no one else's resources. **Never run on a production Compose project.**
 
-### 13.2 Mã HTTP Python dùng standard library
+### 13.2 Python HTTP code using the standard library
 
-Tạo `app.py`:
+Create `app.py`:
 
 ```python
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -662,11 +662,11 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 ```
 
-Đây là **server minh họa**, không có authentication/TLS/rate limiting và không phù hợp làm production HTTP server. Dùng standard library để tách rõ câu chuyện **base image patch** khỏi chuyện cập nhật external Python packages.
+This is an **illustrative server** lacking authentication/TLS/rate limiting and unsuitable as a production HTTP server. Using the standard library isolates **base image patching** from updating external Python packages.
 
 ### 13.3 Dockerfile
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -683,19 +683,19 @@ EXPOSE 8080
 CMD ["python", "/srv/app/app.py"]
 ```
 
-Giải thích:
+Explanation:
 
-- `FROM` dùng **base tag minh họa**, chưa pin digest; lab nhằm quan sát refresh khi base tag có thể thay.
-- Không có `apt-get` hay thư viện Python ngoài; nếu base upstream đã được vá, rebuild với `--pull` có thể nhận bản vá.
-- `COPY --chown` và `USER 65532` chạy process không phải root.
-- `EXPOSE 8080` chỉ là metadata, **không publish cổng host**.
-- Không có password/token trong Dockerfile.
+- `FROM` uses an **illustrative base tag**, not yet digest-pinned; the lab observes refreshing when the base tag can move.
+- No `apt-get` or external Python libraries; if the upstream base was patched, rebuilding with `--pull` can pick up the patch.
+- `COPY --chown` and `USER 65532` run the process as non-root.
+- `EXPOSE 8080` is metadata only and **does not publish a host port**.
+- No passwords/tokens appear in the Dockerfile.
 
-**Production:** dùng base digest hoặc cơ chế update được phê duyệt, scan và đối chiếu support lifecycle. Không coi một tag cụ thể là “luôn đã vá” ở mọi thời điểm.
+**Production:** use base digests or approved update workflows, scan, and check support lifecycles. Never treat any specific tag as “always patched” at all times.
 
 ### 13.4 Compose file
 
-Tạo `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 name: rebuild-patch-lab-009
@@ -723,9 +723,9 @@ services:
     restart: "no"
 ```
 
-Chỉ có một service, không gắn volume dữ liệu và không chứa secret. Cổng host **chỉ bind loopback**; không phục vụ ra Internet. Với Docker context từ xa, loopback ở **host daemon**, không phải laptop có CLI; lab giả định Engine local.
+There is only one service, no data volumes, and no secrets. The host port **binds loopback only**; it does not serve the Internet. With remote Docker contexts, loopback sits on the **daemon host**, not the CLI laptop; this lab assumes a local Engine.
 
-### 13.5 .dockerignore
+### 13.5 `.dockerignore`
 
 ```dockerignore
 .git
@@ -740,7 +740,7 @@ backups/
 *.key
 ```
 
-Dù lab không chứa credentials, thói quen loại bỏ các file không cần khỏi build context giúp tránh một rủi ro chuỗi cung ứng phổ biến. `.dockerignore` không thay quyền filesystem/secret manager.
+Although the lab holds no credentials, excluding unneeded files from the build context prevents a common supply-chain risk. `.dockerignore` does not replace filesystem permissions or secret managers.
 
 ### 13.6 Preflight
 
@@ -753,9 +753,9 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-Xác minh Engine/project đúng. `config --quiet` chỉ kiểm tra model, không chạy container hoặc chứng minh image đã có bản vá.
+Verify the right Engine/project. `config --quiet` checks only the Compose model; it does not run containers or prove images are patched.
 
-### 13.7 Build và chạy lần đầu
+### 13.7 Initial build and run
 
 ```bash
 docker compose build api
@@ -765,9 +765,9 @@ curl -i http://127.0.0.1:18089/health
 curl -i http://127.0.0.1:18089/
 ```
 
-Nếu image kéo/build thành công và app khởi động, `/health` trả HTTP 200 với body `ok`, trang `/` hiển thị app revision và Python version.
+If the image pulls/builds cleanly and the app starts, `/health` returns HTTP 200 with body `ok`, and `/` displays the app revision and Python version.
 
-Ghi lại **image ID** local:
+Record the local **image ID**:
 
 ```bash
 docker image inspect \
@@ -775,11 +775,11 @@ docker image inspect \
   rebuild-patch-lab-009:local
 ```
 
-Lệnh cho biết local image ID, **không phải lúc nào cũng là registry manifest digest**. Ghi vào sổ thí nghiệm thay vì đổi tên artifact để tạo khác biệt giả.
+This returns the local image ID, **not always the registry manifest digest**. Record it in your lab notes instead of renaming artifacts to fake differences.
 
-### 13.8 Rebuild với fresh base và bước không cache
+### 13.8 Rebuild with fresh base and no cache
 
-Trong lab:
+In the lab:
 
 ```bash
 docker compose build --pull --no-cache api
@@ -788,17 +788,17 @@ docker image inspect \
   rebuild-patch-lab-009:local
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `--pull` yêu cầu lấy base mới nếu có trên registry theo cơ chế builder.
-- `--no-cache` tránh reuse build step cached result.
-- Lệnh này **chỉ thay image local được gắn tag**, chưa tự thay container đang chạy.
-- Nếu base upstream và source không đổi, image ID có thể **vẫn giống hoặc khác do metadata/tính tái lập build**; không xem ID khác là bằng chứng patch.
-- Nếu source có digest pin cũ hoặc không có bản vá ở upstream, rebuild sạch không tự chữa CVE.
+- `--pull` requests pulling a newer base if available in the registry per builder mechanics.
+- `--no-cache` avoids reusing cached build step outputs.
+- This command **updates only the tagged local image**; it does not replace running containers.
+- If the upstream base and source have not changed, the image ID may **stay identical or differ due to build metadata/reproducibility**; never treat a different ID as proof of patching.
+- If the source pins an old digest or upstream lacks a patch, a clean rebuild does not fix the CVE.
 
-Để hiểu tính khả dụng của bản vá, cần **kiểm tra package/runtime versions và advisory**, không chỉ so image ID. Trong môi trường không có Internet, `--pull` có thể thất bại; đừng vượt policy bằng cách trỏ ngẫu nhiên sang registry không được phép.
+To verify patch availability, **check package/runtime versions and advisories**, not just image IDs. In offline environments, `--pull` may fail; never bypass policy by pointing randomly to unauthorized registries.
 
-### 13.9 Recreate container để áp image mới
+### 13.9 Recreate container to apply the new image
 
 ```bash
 docker compose up -d --force-recreate api
@@ -806,9 +806,9 @@ docker compose ps
 curl -i http://127.0.0.1:18089/health
 ```
 
-`--force-recreate` dùng để đảm bảo container được tạo lại trong lab ngay cả khi image/config có vẻ không đổi. Với production, rollout cần có chiến lược giữ availability, readiness, connection draining và backup nếu có state.
+`--force-recreate` ensures the container is recreated in the lab even if image/config appear unchanged. In production, rollouts need strategies preserving availability, readiness, connection draining, and backups if stateful.
 
-Kiểm tra **container runtime đang trỏ tới image ID nào**:
+Check **which image ID the running container points to**:
 
 ```bash
 docker inspect \
@@ -816,7 +816,7 @@ docker inspect \
   "$(docker compose ps -q api)"
 ```
 
-Đối chiếu với local image ID đã ghi ở bước trước:
+Compare against the local image ID recorded earlier:
 
 ```bash
 docker image inspect \
@@ -824,41 +824,41 @@ docker image inspect \
   rebuild-patch-lab-009:local
 ```
 
-Hai giá trị này so được ở cấp **local image ID**. Nếu khác, container có thể vẫn dùng image khác/cũ, hoặc CLI đang trỏ context khác. Đừng so chúng trực tiếp với manifest index digest của registry.
+These two values match at the **local image ID** level. If they differ, the container still uses another/older image, or the CLI targets a different context. Never compare them directly against a registry manifest index digest.
 
-### 13.10 Thử sự khác nhau giữa restart và recreate
+### 13.10 Observe the difference between restart and recreate
 
-Nếu chỉ:
+If you run only:
 
 ```bash
 docker compose restart api
 ```
 
-thì Docker **restart container hiện có**, không lấy lại base image hay build image mới. Đây là lý do “restart để vá CVE trong filesystem layer” không đủ.
+Docker **restarts the existing container**, fetching neither a new base image nor building a new image. That is why “restarting to patch a CVE in filesystem layers” fails.
 
-Khi có một image mới, một thao tác deploy/recreate mới cần thay container. Không nhầm `docker compose pull` với `up` hoặc `restart`.
+When a new image exists, a deploy/recreate operation must replace the container. Do not confuse `docker compose pull` with `up` or `restart`.
 
-### 13.11 Dọn lab
+### 13.11 Clean up lab
 
 ```bash
 docker compose down
 ```
 
-Lệnh dừng/gỡ container/network theo project; image build local vẫn có thể còn. Nếu không còn container dùng và đã xác minh đúng image lab:
+This stops/removes project containers/networks; the local built image may remain. Once confirmed no container uses it and it is the exact lab image:
 
 ```bash
 docker image rm rebuild-patch-lab-009:local
 ```
 
-Không chạy `docker system prune -a` hoặc xóa images/volumes của các dự án khác chỉ để dọn lab. Bài này không khai báo named volumes.
+Never run `docker system prune -a` or delete other projects' images/volumes just to clean up a lab. This lab declares no named volumes.
 
-## 14. Thực hành B: cập nhật một dependency bị ảnh hưởng
+## 14. Practice B: updating an affected dependency
 
-**Mục tiêu:** hiểu vì sao chỉ chạy `--pull --no-cache` vẫn không đủ nếu CVE nằm trong thư viện được pin ở lockfile.
+**Goal:** understand why running `--pull --no-cache` alone is still insufficient if the CVE sits in a library pinned in a lockfile.
 
-### 14.1 Tình huống ứng dụng Node.js
+### 14.1 Node.js application scenario
 
-Giả sử `package-lock.json` khóa một dependency ở version bị ảnh hưởng. Dockerfile có:
+Suppose `package-lock.json` pins a dependency at an affected version. The Dockerfile contains:
 
 ```dockerfile
 FROM node:24-bookworm-slim
@@ -870,34 +870,34 @@ USER node
 CMD ["node", "src/server.js"]
 ```
 
-Cần có app `src/server.js` hợp lệ; đây là **mẫu nghiên cứu**, không phải lab chạy độc lập như phần 13.
+A valid `src/server.js` app is required; this is a **case study**, not a standalone runnable lab like Section 13.
 
-Ngay cả khi làm:
+Even if you run:
 
 ```bash
 docker buildx build --pull --no-cache -t example/node-app:test --load .
 ```
 
-`npm ci` vẫn cố dùng dependency versions từ lockfile. Nếu lockfile chưa thay, rebuild có thể **tái tạo đúng package bị ảnh hưởng**.
+`npm ci` still installs exact dependency versions from the lockfile. Without updating the lockfile, rebuilding **reproduces the exact same affected package**.
 
-### 14.2 Quy trình update dependency có kiểm soát
+### 14.2 Controlled dependency update workflow
 
-Trong nhánh phát triển đã được phép:
+In an authorized development branch:
 
-1. Xác nhận advisory và package bị ảnh hưởng, bao gồm transitive dependencies.
-2. Xác định fixed version phù hợp semantic version/compatibility.
-3. Dùng package manager cập nhật dependency với phiên bản được duyệt.
-4. Commit đồng thời manifest và lockfile đã thay.
-5. Chạy `npm ci` từ lockfile mới trong môi trường sạch.
-6. Chạy unit/integration tests, API compatibility và smoke tests.
-7. Build lại image từ lockfile mới, scan artifact.
-8. Promote đúng image digest và rollout với quan sát.
+1. Confirm the advisory and affected package, including transitive dependencies.
+2. Identify a fixed version matching semantic versioning/compatibility.
+3. Use the package manager to update the dependency to the approved version.
+4. Commit both the manifest and updated lockfile together.
+5. Run `npm ci` from the new lockfile in a clean environment.
+6. Run unit/integration tests, API compatibility, and smoke tests.
+7. Rebuild the image from the new lockfile and scan the artifact.
+8. Promote the exact image digest and roll out with monitoring.
 
-**Không có một version package cụ thể được khuyến nghị trong bài**, vì CVE, advisory và fixed versions phụ thuộc vào thời điểm và project thực tế. Không nâng mọi package lên phiên bản cao nhất chỉ để thấy dependency scanner ít cảnh báo.
+**No specific package version is recommended in this lesson**, because CVEs, advisories, and fixed versions depend on time and actual projects. Never bump every package to its highest version solely to make dependency scanners show fewer warnings.
 
-### 14.3 Kiểm tra dependency tree mà không lộ secrets
+### 14.3 Inspecting dependency trees without leaking secrets
 
-Ví dụ công cụ Node:
+Example Node commands:
 
 ```bash
 npm ci
@@ -905,13 +905,13 @@ npm ls --all
 npm audit --omit=dev
 ```
 
-Đây là các lệnh tham khảo trong một repo Node hợp lệ, không phải bước bắt buộc của lab Python. `npm ls --all` có thể trả exit code khác 0 khi dependency tree có vấn đề; `npm audit` có thể cần mạng và dữ liệu advisory phù hợp. Không in `.npmrc` chứa registry token lên log.
+These are reference commands for a valid Node repo, not required steps in the Python lab. `npm ls --all` may exit non-zero when dependency trees have issues; `npm audit` may require network access and advisory feeds. Never print `.npmrc` holding registry tokens to logs.
 
-**Không dùng `npm audit fix --force` trong production branch mà chưa review/test**, vì nó có thể kéo thay đổi major và tạo lỗi tương thích.
+**Never run `npm audit fix --force` on a production branch without review/testing**, as it can introduce major-version changes and compatibility regressions.
 
-### 14.4 Ghi bằng chứng sau update
+### 14.4 Recording evidence after an update
 
-Một báo cáo có thể ghi:
+A report might record:
 
 ```text
 affected_component: <package>
@@ -926,284 +926,283 @@ integration_tests: PASS
 rollout_verified: yes
 ```
 
-Đây là template, không phải kết quả đã thực thi. Nếu scan vẫn báo CVE, quay lại xác minh package thực tế và distro/vendor advisory.
+This is a template, not executed results. If scans still report the CVE, return to verifying the actual installed package and distro/vendor advisories.
 
-## 15. Triển khai image vá mà không phá vỡ ứng dụng
+## 15. Deploying patched images without breaking applications
 
-### 15.1 Release bằng digest thay vì tag mutable
+### 15.1 Releasing by digest instead of mutable tags
 
-Một cách quản lý phù hợp:
+A proper management pattern:
 
 ```yaml
 services:
   api:
-    # Digest ở đây là placeholder, cần thay bằng manifest digest thật.
+    # Digest here is a placeholder; replace with an actual manifest digest.
     image: registry.example.invalid/team/orders-api@sha256:<approved-digest>
 ```
 
-Docker Compose có thể tham chiếu image bằng digest. Khi release bản vá:
+Docker Compose can reference images by digest. When releasing a patch:
 
-1. Thay digest được tham chiếu trong tệp triển khai hoặc hệ thống cấu hình.
-2. Kiểm tra quyền registry và image thực tồn tại trên các platforms cần thiết.
-3. Xác minh signature/provenance/scan theo policy.
-4. Gọi Compose deploy phù hợp để tạo containers sử dụng artifact mới.
-5. Đợi health/readiness rồi kiểm tra đường request quan trọng.
-6. Ghi container/image inventory sau rollout.
+1. Replace the referenced digest in the deployment file or configuration system.
+2. Check registry permissions and confirm the image exists across required platforms.
+3. Verify signatures/provenance/scans per policy.
+4. Invoke the appropriate Compose deploy to spawn containers using the new artifact.
+5. Wait for health/readiness, then verify critical request paths.
+6. Record container/image inventory post-rollout.
 
-**Không phải mọi tệp Compose có thể dùng placeholder như trên**; cần điền digest đã xác minh trước khi thực thi.
+**Not every Compose file can use placeholders like above**; supply the verified digest before execution.
 
-### 15.2 `docker compose pull` chưa đủ
+### 15.2 `docker compose pull` is not enough
 
-Với service dùng `image:` từ registry:
+For services using `image:` from a registry:
 
 ```bash
 docker compose pull api
 docker compose up -d api
 ```
 
-Trong môi trường cho phép, chuỗi này có thể cập nhật image local và áp model để container dùng image mới, nhưng **điều kiện recreate và pull policy** phụ thuộc trạng thái/config và phiên bản Compose. Để bảo đảm chọn đúng artifact, dùng digest/version cụ thể và kiểm tra image ID thực tế sau deploy.
+In allowed environments, this sequence updates the local image and applies the model so containers use the new image, yet **recreation conditions and pull policies** depend on state/config and Compose version. To guarantee selecting the right artifact, use explicit digests/versions and verify actual running image IDs post-deploy.
 
-Với service có `build:`, `docker compose pull` **không thay thế việc rebuild Dockerfile** từ base/package đã vá. Cần chạy `docker compose build --pull ...` hoặc xây artifact qua CI rồi dùng `image:` từ registry.
+For services with `build:`, `docker compose pull` **does not replace rebuilding the Dockerfile** from patched bases/packages. Run `docker compose build --pull ...` or build artifacts via CI and deploy via registry `image:`.
 
-### 15.3 `docker compose restart` không triển khai image mới
+### 15.3 `docker compose restart` does not deploy a new image
 
 ```bash
 docker compose restart api
 ```
 
-Lệnh chỉ restart containers theo phạm vi được chọn, **không build, không thay image ID**, không thay toàn bộ environment/mount config mới. Dùng nó sau `docker pull` mà không recreate không giải quyết lỗ hổng trong image đã dùng.
+This restarts containers within the selected scope—it **neither builds, swaps image IDs, nor applies new environment/mount configs**. Running it after `docker pull` without recreating containers fails to remediate vulnerabilities in the active image.
 
-### 15.4 Rủi ro trạng thái và dữ liệu
+### 15.4 State and data risks
 
-Một image mới có thể thay:
+A new image can alter:
 
-- Runtime ABI và thư viện hệ điều hành.
+- Runtime ABI and OS libraries.
 - TLS defaults/certificate authorities.
 - Language runtime behavior.
 - Application dependency APIs.
 - DB client/protocol handling.
-- File ownership và volume mount permissions.
-- Healthcheck output hoặc signal handling.
+- File ownership and volume mount permissions.
+- Healthcheck outputs or signal handling.
 
-Bản vá bảo mật vẫn phải được test như một release. Với database, **không xóa volume** để triển khai image mới. Nếu schema migration cần thiết, thực hiện job migration có kiểm soát, bảo đảm tương thích app cũ/mới và có backup/rollback plan.
+Security patches must still be tested like any release. For databases, **never delete volumes** to deploy a new image. If schema migrations are required, run controlled migration jobs ensuring old/new app compatibility, with backup/rollback plans.
 
-### 15.5 Rollout và rollback có kiểm soát
+### 15.5 Controlled rollout and rollback
 
-Một quy trình production có thể gồm:
+A production process may include:
 
-- Deploy lên staging với dữ liệu giả/đã bảo vệ.
-- Smoke/integration/performance tests và kiểm tra bảo mật.
-- Canary hoặc blue/green khi kiến trúc cho phép.
-- Theo dõi lỗi HTTP, latency, CPU/RAM/PIDs và kết nối downstream.
-- Giữ digest bản cũ trong release registry cho rollback **nếu policy cho phép và rủi ro chấp nhận được**.
-- Không rollback trở lại image có lỗ hổng đang bị khai thác chỉ vì bản mới có một lỗi nhẹ mà không đánh giá rủi ro; cân nhắc fix-forward hoặc mitigation.
+- Deploying to staging with dummy/protected data.
+- Running smoke/integration/performance tests and security checks.
+- Canary or blue/green rollouts where architecture permits.
+- Monitoring HTTP errors, latency, CPU/RAM/PIDs, and downstream connections.
+- Retaining the previous digest in the release registry for rollback **if policy allows and risk is acceptable**.
+- Never rolling back to an image with an actively exploited flaw just because the new build has a minor bug without assessing risk; consider fix-forward or mitigations.
 
-Compose standalone không tự cung cấp HA đa node hay canary traffic routing. Cần hạ tầng/điều phối và quy trình tương ứng nếu yêu cầu zero-downtime.
+Standalone Compose does not provide multi-node HA or canary traffic routing. Appropriate orchestration/infrastructure and procedures are needed if zero-downtime is required.
 
-## 16. Khi nào nên dùng rebuild định kỳ và khi nào khẩn cấp?
+## 16. When to use scheduled rebuilds vs. urgent rebuilds?
 
-### 16.1 Hai nhịp vận hành bổ sung cho nhau
+### 16.1 Two complementary operational cadences
 
-**Rebuild định kỳ** giúp hấp thụ những cập nhật security/quality đã được phân phối theo kế hoạch, dù ứng dụng không có code changes. Có thể triển khai cùng dependency update bot, image scanning và lịch review.
+**Scheduled rebuilds** absorb routine security/quality updates on a planned cadence, even without application code changes. They pair well with dependency update bots, image scanning, and review schedules.
 
-**Rebuild khẩn cấp** xảy ra khi có lỗ hổng nghiêm trọng liên quan đến thành phần đang chạy, exploit khả thi hoặc yêu cầu tuân thủ gấp. Nó cần quy trình rút gọn có phê duyệt nhưng **không bỏ qua xác minh artifact và runtime**.
+**Urgent rebuilds** occur when critical vulnerabilities affect running components, exploits are feasible, or urgent compliance demands arise. They use an expedited approval path while **never skipping artifact and runtime verification**.
 
-### 16.2 Ưu tiên theo mức phơi nhiễm
+### 16.2 Prioritizing by exposure
 
-Ví dụ:
+Examples:
 
-| Trường hợp | Cách ưu tiên |
+| Case | Prioritization approach |
 | --- | --- |
-| RCE trong runtime package của API public, có exploit thực tế | Điều tra và ưu tiên giảm thiểu/vá khẩn cấp |
-| CVE chỉ trong build tool được chạy trên trusted CI | Đánh giá ảnh hưởng tới build pipeline/supply chain và kế hoạch update |
-| Package đã được distro backport patch | Xác minh vendor advisory, tránh kết luận sai từ upstream version |
-| Thư viện nằm trong final image nhưng không có code path sử dụng | Vẫn đánh giá exposure và policy; có thể cần giảm thiểu hoặc cleanup |
-| Dependency dev không có trong final image nhưng có trong build | Cần đánh giá builder trust thay vì chỉ runtime exposure |
-| Base distribution hết hỗ trợ | Lập migration base/runtime rõ ràng, không trông chờ security patch tiếp |
-| Không có bản vá từ upstream | Mitigation, exception được kiểm soát, theo dõi advisory |
+| RCE in runtime package of a public API with active exploits | Investigate and prioritize urgent mitigation/patching |
+| CVE only in a build tool running on trusted CI | Assess impact on build pipeline/supply chain and schedule update |
+| Package already patched by distro backport | Verify vendor advisory; avoid false conclusions from upstream versions |
+| Library present in final image with no code path calling it | Still assess exposure and policy; may mitigate or clean up |
+| Dev dependency absent from final image yet present in build | Assess builder trust rather than solely runtime exposure |
+| Base distribution reached end-of-support | Create clear base/runtime migration plan; do not expect future security patches |
+| No upstream patch available | Mitigation, controlled exception, advisory tracking |
 
-**Tái dựng định kỳ không thay việc theo dõi CVE liên tục**, còn hotfix không thay chiến lược cập nhật dài hạn.
+**Scheduled rebuilds do not replace continuous CVE monitoring**, and hotfixes do not replace long-term update strategies.
 
-### 16.3 Chỉ số đội vận hành nên theo dõi
+### 16.3 Metrics operations teams should track
 
-- Số image deployments đang dùng digest bị ảnh hưởng.
-- **Thời gian từ advisory đến triage**, từ patch available đến build/deploy.
-- Tỷ lệ images chạy trên base ngoài support.
-- Tuổi của base/runtime/dependency versions theo policy.
-- Số policy exceptions, owner và thời hạn.
-- Tỷ lệ release có SBOM/provenance/signature theo yêu cầu.
-- Số trường hợp scan PASS nhưng runtime chưa dùng image mới.
-- Tỷ lệ rollback/hotfix regression và mức bao phủ tests.
-- Trạng thái các platforms/variants còn cần vá.
+- Number of image deployments running an affected digest.
+- **Time from advisory to triage**, and from patch availability to build/deploy.
+- Percentage of images running on out-of-support bases.
+- Age of base/runtime/dependency versions relative to policy.
+- Count of policy exceptions, owners, and expiration dates.
+- Percentage of releases with required SBOM/provenance/signatures.
+- Instances where scans PASS yet runtime has not switched to the new image.
+- Rollback/hotfix regression rates and test coverage.
+- Patch status across all platforms/variants.
 
-Mục tiêu là **giảm thời gian phơi nhiễm và tăng độ tin cậy**, không chạy nhiều lệnh rebuild chỉ để làm đẹp dashboard.
+The goal is **reducing exposure time and increasing reliability**, not running extra rebuilds solely to improve dashboard metrics.
 
-## 17. Runbook sự cố: CVE xuất hiện trong image đang chạy
+## 17. Incident runbook: CVE detected in a running image
 
-### 17.1 Chuẩn bị trước khi nhận alert
+### 17.1 Prepare before receiving an alert
 
-Đội vận hành nên lưu inventory:
+Operations teams should maintain an inventory:
 
 - Environment, service, owner, criticality.
-- Registry URL và image digest đang deploy.
-- Image platforms và các variants.
-- Base OS/runtime và image creation/build provenance.
+- Registry URL and currently deployed image digest.
+- Image platforms and variants.
+- Base OS/runtime and image creation/build provenance.
 - SBOM/dependency inventory.
 - Build source revision, Dockerfile/lockfile.
-- Người có quyền release, backup/rollback và các yếu tố phụ thuộc.
+- Release approvers, backup/rollback procedures, and dependencies.
 
-Không có inventory, rất dễ sửa một tag trong source nhưng bỏ sót production image đang chạy từ digest khác.
+Without an inventory, it is easy to patch a source tag while missing a production instance still running a different digest.
 
-### 17.2 Triage trong 8 bước
+### 17.2 Eight-step triage
 
-1. **Xác nhận alert:** CVE/advisory, affected/fixed versions và thành phần.
-2. **Định vị:** artifact digests và environments nào thật sự chứa component đó?
-3. **Phân loại exposure:** public/private, runtime/build-time, platform, exploit evidence, blast radius.
-4. **Chọn mitigation tạm:** nếu cần, WAF/network control, disable feature, deny risky traffic, quyền tối thiểu; phải test tác động.
-5. **Chọn patch artifact:** base digest, OS package hoặc lockfile version đã được phê duyệt.
-6. **Build và kiểm tra:** CI trusted runner, SBOM/scanner, tests và provenance.
-7. **Deploy:** đúng digest, rollout có kiểm soát, xác minh instances không còn dùng artifact cũ.
-8. **Kết thúc:** audit, metrics, bằng chứng bản vá, update inventory và bài học phòng ngừa.
+1. **Confirm alert:** CVE/advisory, affected/fixed versions, and component.
+2. **Locate:** which artifact digests and environments actually contain that component?
+3. **Classify exposure:** public/private, runtime/build-time, platform, exploit evidence, blast radius.
+4. **Apply temporary mitigation:** if needed, WAF/network controls, disable features, block risky traffic, enforce least privilege; test impact.
+5. **Select patch artifact:** approved base digest, OS package, or lockfile version.
+6. **Build and verify:** trusted CI runner, SBOM/scanners, tests, and provenance.
+7. **Deploy:** exact digest, controlled rollout, verify no instances remain on old artifacts.
+8. **Close:** audit, metrics, patch evidence, update inventory, and preventive lessons learned.
 
-### 17.3 Không chữa cháy bằng cách chạy `apt upgrade` trong container đang chạy
+### 17.3 Never firefight by running `apt upgrade` inside a running container
 
-Một số người có thể vào container rồi chạy:
+Someone might exec into a container and run:
 
 ```bash
-# Không phải cách phát hành bản vá container nên dựa vào.
+# Not a container patching method to rely on.
 docker exec -it <container-id> sh
-# rồi chạy package-manager upgrade thủ công
+# and manually run package-manager upgrades
 ```
 
-Cách này làm thay đổi **writable layer của một container cụ thể**, không cập nhật image artifact, không kiểm soát các replicas khác và có thể mất khi container bị recreate. Nó gây configuration drift và khó audit/rollback.
+This modifies only **one container's writable layer**, leaves the image artifact unchanged, misses other replicas, and vanishes when the container is recreated. It causes configuration drift and breaks auditability/rollbacks.
 
-**Tái dựng image từ nguồn được kiểm soát, scan/test và deploy artifact mới** mới là cách sửa đúng theo mô hình immutable infrastructure. Chỉ thao tác khẩn cấp trong container nếu đã có runbook và phân tích rủi ro, không coi đó là kết quả vá chính thức.
+**Rebuilding images from controlled sources, scanning/testing, and deploying new artifacts** is the right fix under immutable infrastructure. Operate directly inside a container only under an approved emergency runbook with risk analysis—never treat it as an official patch.
 
-## 18. Sự cố thường gặp khi tái dựng image
+## 18. Common issues when rebuilding images
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng chẩn đoán/khắc phục |
+| Symptom | Common cause | Diagnosis/remediation |
 | --- | --- | --- |
-| Build thành công nhưng scanner vẫn báo CVE base | `FROM` pin digest cũ, upstream chưa vá, scanner lag/backport | So base digest, distro advisory, updated base candidate |
-| `--pull` không thay base | Digest đã pin hoặc registry tag chưa đổi | Cập nhật digest theo policy, không đổ lỗi cho cache ngay |
-| `--no-cache` vẫn giữ package vulnerable | Package bị pin ở lockfile/requirements | Update manifest + lockfile, verify package installed |
-| Bản vá OS chưa có dù base tag mới | Distro chưa phát hành gói fixed cho architecture | Đối chiếu distro advisory, mitigation/exception |
-| Scanner bảo CVE đã fix nhưng version string “cũ” | Distro backport giữ upstream version | Kiểm tra package release/build, vendor security status |
-| `docker pull` xong app vẫn vulnerable | Chỉ cập nhật image local, chưa rebuild/apply | Rebuild app và recreate container, verify image ID |
-| `docker compose pull` xong app vẫn chạy bản cũ | Service có `build:` hoặc chưa `up` | Xác định nguồn image, build/pull đúng loại và recreate |
-| `docker compose restart` không nhận patch | Restart không đổi image filesystem | Áp image digest mới bằng rollout/recreate |
-| Image tag mới nhưng digest không đổi | Artifact thực không thay hoặc tag chỉ đổi tên | Xác định package/version/vulnerability fixed, không tin tên tag |
-| Digest mới nhưng package version vẫn vulnerable | Chỉ đổi metadata hoặc dependency update sai chỗ | Xem SBOM và installed package trong final image |
-| Node dependency vẫn cũ sau rebuild | `npm ci` dùng lockfile cũ | Cập nhật package-lock với review, test rồi build |
-| Python package vẫn cũ | Requirements/lock bị pin | Update constraints/hashes/lock, verify installed versions |
-| Go binary vẫn báo CVE dù base đã đổi | Library compile vào binary/toolchain cũ | Rebuild binary bằng fixed module/toolchain và scan |
-| Multi-platform chỉ có amd64 được vá | Build/scan không bao phủ arm64 | Kiểm tra từng manifest/platform; build lại variants |
-| CI scanner PASS nhưng production alert không hết | Deploy chưa thay image IDs hoặc alert inventory stale | Kiểm tra runtime digest/IDs và inventory update |
-| Scan reports từ hai công cụ khác nhau | Data sources/package identity khác | So evidence, distro advisory, scanner version |
-| Build cache có kết quả cũ | External inputs không nằm trong cache key | Rebuild có chủ đích, kiểm tra remote artifact trust |
-| Dùng `RUN curl latest` lấy artifact nguy hiểm | Mutable URL, không checksum | Pin version/digest, verify signature/hash |
-| Rebuild tăng lỗi HTTP sau release | Runtime/API incompatibility | Smoke/regression tests, canary, fix-forward/rollback có đánh giá |
-| Container startup fail vì UID/volume | Base image/user/paths thay đổi | Kiểm tra ownership, mounts, non-root compatibility |
-| Image mới không pull được | Registry auth, repository policy, kiến trúc sai | Kiểm tra digest/manifest/platform, quyền và network |
-| Cùng tag nhưng nodes chạy image khác nhau | Tag mutable và cache local khác nhau | Deploy bằng digest và xác minh per-instance |
-| Scan image dev sạch nhưng production vẫn bị ảnh hưởng | Scan nhầm image/stage/platform | Đối chiếu đúng digest production |
-| CI thiếu SBOM/attestation khi push | Builder/registry không hỗ trợ hoặc metadata không được lưu | Kiểm tra buildx driver, registry artifacts, pipeline |
-| Có secret trong provenance/log | Dùng token qua build ARG hoặc in config | Rotate, chuyển sang secret mounts, bảo vệ logs/artifacts |
-| `docker system prune` xóa dữ liệu không liên quan | Dùng lệnh dọn toàn Engine để “buộc lấy bản mới” | Không prune bừa; chọn build flags và đúng project |
-| Rollback app nhưng database đã migrate | DB state không đảo ngược theo image | Expand-contract, DB migration plan, backup/fix-forward |
+| Build succeeds yet scanner still flags base CVE | `FROM` pins old digest, upstream unpatched, scanner lag/backport | Compare base digests, distro advisories, updated base candidates |
+| `--pull` does not swap base | Pinned digest or unchanged registry tag | Update digest per policy; do not blame cache immediately |
+| `--no-cache` still keeps vulnerable package | Package pinned in lockfile/requirements | Update manifest + lockfile; verify installed package |
+| OS patch missing despite newer base tag | Distro hasn't released fixed package for that architecture | Check distro advisories, mitigation/exception |
+| Scanner flags CVE yet version string looks “old” | Distro backport preserved upstream version | Check package release/build, vendor security status |
+| `docker pull` done yet app stays vulnerable | Updated only local image, didn't rebuild/apply | Rebuild app and recreate containers; verify image IDs |
+| `docker compose pull` done yet app runs old version | Service uses `build:` or didn't run `up` | Check image source, build/pull properly, and recreate |
+| `docker compose restart` misses patch | Restart doesn't swap image filesystem | Apply new image digest via rollout/recreate |
+| New tag yet digest unchanged | Artifact didn't actually change or only tag renamed | Verify package/version/vulnerability fixed; distrust tag names |
+| New digest yet package version still vulnerable | Only metadata changed or dependency updated in wrong place | Inspect SBOM and installed packages in final image |
+| Node dependency stays old after rebuild | `npm ci` used stale lockfile | Update `package-lock` under review, test, then build |
+| Python package stays old | Requirements/lock pinned | Update constraints/hashes/lock; verify installed versions |
+| Go binary still flags CVE despite base swap | Vulnerable library compiled into binary/old toolchain | Rebuild binary with fixed module/toolchain and scan |
+| Multi-platform patched only on amd64 | Build/scan omitted arm64 | Inspect each manifest/platform; rebuild variants |
+| CI scanner PASSES yet production alerts persist | Deployment didn't swap image IDs or alert inventory stale | Check runtime digests/IDs and inventory updates |
+| Two tools report differently | Different data sources/package identities | Compare evidence, distro advisories, scanner versions |
+| Build cache holds stale outputs | External inputs absent from cache key | Intentional rebuild, check remote artifact trust |
+| `RUN curl latest` fetched risky artifact | Mutable URL, no checksum | Pin version/digest, verify signature/hash |
+| Rebuild increases HTTP errors post-release | Runtime/API incompatibility | Smoke/regression tests, canary, evaluated fix-forward/rollback |
+| Container startup fails over UID/volumes | Base image/user/paths shifted | Check ownership, mounts, non-root compatibility |
+| New image fails to pull | Registry auth, repo policy, wrong architecture | Check digest/manifest/platform, permissions, and network |
+| Same tag yet nodes run different images | Mutable tag and differing local caches | Deploy by digest and verify per instance |
+| Dev scan clean yet production still affected | Scanned wrong image/stage/platform | Cross-check exact production digest |
+| CI lacks SBOM/attestation after push | Unsupported builder/registry or metadata unsaved | Check buildx driver, registry artifacts, pipeline |
+| Secrets leaked in provenance/logs | Token passed via build `ARG` or printed config | Rotate, switch to secret mounts, protect logs/artifacts |
+| `docker system prune` deleted unrelated data | Used Engine-wide cleanup to “force fresh pull” | Avoid blind pruning; use proper build flags and project scope |
+| App rolled back yet database already migrated | DB state doesn't revert with image | Expand-contract, DB migration plans, backups/fix-forward |
 
-### 18.1 Quy trình debug từ nhẹ tới sâu
+### 18.1 Light-to-deep debugging workflow
 
-1. **Đúng Engine/context?** `docker context show`.
-2. **Đúng project/service/image?** `docker compose config --services`, `docker compose ps -a`.
-3. **Đúng base digest?** Kiểm tra `FROM` và registry digest theo cách được cho phép.
-4. **Đúng lockfile?** Xem dependency update được commit và cài trong build không.
-5. **Build có thực sự chạy lại step cần patch?** Xem BuildKit logs và lựa chọn cache.
-6. **Final image đã chứa fixed package?** Đối chiếu SBOM/scanner/vendor advisory.
-7. **Artifact nào được push/promote?** Ghi registry manifest digest.
-8. **Container đang chạy artifact nào?** So image ID/digest của deployment thực.
-9. **Ứng dụng khỏe sau deploy?** Healthcheck, logs, metrics, smoke tests.
-10. **Inventory/security alert đã đồng bộ?** Ghi lại bằng chứng và xử lý false positive theo policy.
+1. **Right Engine/context?** `docker context show`.
+2. **Right project/service/image?** `docker compose config --services`, `docker compose ps -a`.
+3. **Right base digest?** Check `FROM` and registry digests via authorized tooling.
+4. **Right lockfile?** Confirm dependency updates were committed and installed in the build.
+5. **Did the build actually re-run patched steps?** Inspect BuildKit logs and cache choices.
+6. **Does the final image hold the fixed package?** Cross-check SBOM/scanners/vendor advisories.
+7. **Which artifact was pushed/promoted?** Record registry manifest digest.
+8. **Which artifact is the container running?** Compare actual deployed image ID/digest.
+9. **Is the app healthy post-deploy?** Healthchecks, logs, metrics, smoke tests.
+10. **Are inventory/security alerts synchronized?** Record evidence and handle false positives per policy.
 
-Không gửi raw `docker inspect` chứa environment secrets hoặc logs nhạy cảm lên kênh công khai chỉ để debug một CVE.
+Never post raw `docker inspect` output holding environment secrets or sensitive logs to public channels just to debug a CVE.
 
-## 19. Checklist tái dựng image an toàn
+## 19. Safe image rebuild checklist
 
-### Trước khi build
+### Before building
 
-- [ ] Đã xác định CVE/advisory, affected/fixed packages và mức độ phơi nhiễm.
-- [ ] Biết image digest thực đang chạy ở từng môi trường/platform.
-- [ ] Đã chọn fixed base digest hoặc dependency versions được review.
-- [ ] Manifest/lockfiles đã được cập nhật theo đúng package manager.
-- [ ] Distro backports và scanner false positives được điều tra khi cần.
-- [ ] Dockerfile không tải binary mutable không checksum/signature.
-- [ ] Không có secret trong `ARG`, `ENV`, source, build context hoặc logs.
-- [ ] CI builder và dependency sources được tin cậy.
-- [ ] Dự kiến những cached steps nào cần invalidate.
-- [ ] Có compatibility tests và rollback plan nếu runtime/OS thay đổi.
+- [ ] Identified CVE/advisory, affected/fixed packages, and exposure level.
+- [ ] Know the exact running image digest per environment/platform.
+- [ ] Selected reviewed fixed base digests or dependency versions.
+- [ ] Manifests/lockfiles updated via the proper package manager.
+- [ ] Distro backports and scanner false positives investigated when applicable.
+- [ ] Dockerfile fetches no mutable binaries without checksums/signatures.
+- [ ] Zero secrets in `ARG`, `ENV`, source, build context, or logs.
+- [ ] CI builders and dependency sources are trusted.
+- [ ] Identified which cached steps require invalidation.
+- [ ] Compatibility tests and rollback plans ready if runtime/OS changes.
 
-### Sau build và trước release
+### After building and before releasing
 
-- [ ] Build chạy thành công trên các target platforms.
-- [ ] Base/package versions trong final image đã được kiểm tra.
-- [ ] SBOM gắn đúng image digest/version.
-- [ ] Vulnerability scan thỏa policy hoặc có exception được duyệt.
-- [ ] Unit/integration tests, startup và readiness checks đạt.
-- [ ] Provenance/signature có mặt và được xác minh theo policy nếu bắt buộc.
-- [ ] Image digest được lưu trong release record.
-- [ ] Không để provenance/cache/logs lộ token build.
-- [ ] Không chỉ đổi tag/timestamp để tạo cảm giác đã vá.
-- [ ] Không dùng artifact khác với image đã test để deploy.
+- [ ] Build succeeded across all target platforms.
+- [ ] Base/package versions in the final image verified.
+- [ ] SBOM bound to the exact image digest/version.
+- [ ] Vulnerability scan satisfies policy or has an approved exception.
+- [ ] Unit/integration tests, startup, and readiness checks pass.
+- [ ] Provenance/signatures present and verified per policy if mandatory.
+- [ ] Image digest saved in the release record.
+- [ ] Provenance/caches/logs leak no build tokens.
+- [ ] Did not merely swap tags/timestamps to fake patching.
+- [ ] Did not deploy an artifact different from the tested image.
 
-### Trong rollout và sau deploy
+### During rollout and post-deploy
 
-- [ ] Đúng Docker context, Compose project và môi trường đích.
-- [ ] Đã recreate/rollout containers để dùng image mới.
-- [ ] Kiểm tra runtime image ID/manifest digest theo đúng cấp so sánh.
-- [ ] Tất cả service replicas/variants bắt buộc đã được cập nhật.
-- [ ] Không xóa database/volumes để “cài bản vá”.
-- [ ] Healthcheck/smoke tests và metrics không báo regression.
-- [ ] Có giám sát error rate, latency, CPU/RAM/PIDs và logs.
-- [ ] Không rollback về một image có lỗ hổng không chấp nhận được nếu thiếu đánh giá rủi ro.
-- [ ] Security inventory/ticket cập nhật bằng chứng fix.
-- [ ] Lịch đánh giá bản vá tiếp theo và owner đã rõ.
+- [ ] Exact Docker context, Compose project, and target environment confirmed.
+- [ ] Containers recreated/rolled out to use the new image.
+- [ ] Verified runtime image ID/manifest digest at the matching comparison level.
+- [ ] All required service replicas/variants updated.
+- [ ] Never deleted databases/volumes to “apply a patch”.
+- [ ] Healthchecks/smoke tests and metrics show no regressions.
+- [ ] Monitoring error rates, latency, CPU/RAM/PIDs, and logs.
+- [ ] Never roll back to an image with unacceptable vulnerabilities without risk assessment.
+- [ ] Security inventory/tickets updated with fix evidence.
+- [ ] Next patch review schedule and owner clearly defined.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. **Vì sao source code không đổi nhưng Docker image vẫn cần rebuild?** Base/runtime/OS packages hoặc dependencies có thể cần bản vá.
-2. **Restart container có tự lấy base image mới không?** Không; container cũ vẫn dùng image ID lúc được tạo.
-3. **`docker pull` có tự rebuild image ứng dụng được dựng từ base đó không?** Không.
-4. **Tag và digest khác nhau như thế nào?** Tag là reference có thể được cập nhật, digest định danh nội dung artifact theo cấp manifest/config liên quan.
-5. **Image ID local có luôn bằng registry multi-platform index digest không?** Không.
-6. **Pin `FROM@sha256` có tự nhận bản vá mới không?** Không; cần chọn và cập nhật digest được duyệt.
-7. **`--pull` có tác dụng gì trong rebuild?** Yêu cầu cập nhật base resolution khi dùng tag theo cơ chế builder.
-8. **`--no-cache` có tự update lockfile không?** Không.
-9. **Vì sao `apt-get update` trong Dockerfile có thể chưa chạy?** Build layer có thể được reuse từ cache.
-10. **Cách nhận bản vá OS package đúng?** Chọn nguồn/base đã vá, thực thi lại bước install khi cần, đối chiếu distro advisory và quét artifact.
-11. **Nếu scanner thấy package upstream version cũ, luôn là lỗ hổng chưa fix?** Không; distro có thể backport security patch.
-12. **`npm ci` có tự chọn fixed dependency mới khi package-lock vẫn cũ không?** Không.
-13. **Vì sao phải xét phụ thuộc bắc cầu?** CVE có thể nằm ở package chỉ được kéo bởi thư viện khác.
-14. **Builder-stage CVE có phải luôn là runtime CVE?** Không; nhưng vẫn có thể tạo rủi ro cho build pipeline/supply chain.
-15. **SBOM trả lời câu hỏi gì?** Artifact có những components/dependencies nào theo khả năng inventory.
-16. **SBOM có chứng minh image không có CVE không?** Không.
-17. **Provenance có thể chứng minh điều gì?** Thông tin về builder/source/parameters theo attestation, không phải an toàn tuyệt đối.
-18. **Image signature có chứng minh image đã vá CVE không?** Không; nó hỗ trợ xác minh artifact/signer, cần scan/test riêng.
-19. **Vì sao cần quét từng architecture?** Multi-platform index có thể trỏ tới layers và packages khác nhau theo kiến trúc.
-20. **Có nên dùng `npm audit fix --force` không review trên nhánh production?** Không; có thể kéo major changes và gây regression.
-21. **Vì sao không dùng `RUN curl latest` để cập nhật tool?** Nguồn mutable khó kiểm chứng; cần version, checksum/signature.
-22. **Khi scanner báo CVE mà vendor nói đã backport, nên làm gì?** Đối chiếu package release/advisory và document kết luận theo policy.
-23. **Nếu image digest mới nhưng container vẫn dùng ID cũ, bản vá đã được triển khai chưa?** Chưa ở container đó.
-24. **Lệnh `docker compose restart` có thay image không?** Không.
-25. **`docker compose pull` có thay `compose build` để vá base của image tự build không?** Không.
-26. **Có nên chạy `apt upgrade` trong container production để vá chính thức?** Không theo mô hình immutable images; cần rebuild/deploy image mới.
-27. **Vì sao cần giữ image digest cũ cho rollback nhưng vẫn cân nhắc CVE?** Rollback phục hồi chức năng nhưng có thể tái mở lỗ hổng; phải đánh giá rủi ro.
-28. **Khi nào hotfix cần được ưu tiên?** Khi exposure/exploitability/tác động nghiệp vụ và advisory cho thấy rủi ro cao.
-29. **Không có fixed version thì nên làm gì?** Mitigation, exception có owner/thời hạn và tiếp tục theo dõi.
-30. **Vì sao một build thành công không đủ để đóng remediation ticket?** Chưa chứng minh package đã vá hoặc runtime đã chạy image mới.
-31. **Nếu Go binary chứa library vulnerable, đổi base có đủ không?** Không nhất thiết; có thể cần update module/toolchain và recompile.
-32. **Nếu CVE chỉ có trên linux/arm64, có cần quét đúng platform không?** Có, vì per-platform artifacts có thể khác nhau.
-33. **`--no-cache` có nên bật ở tất cả build mãi mãi không?** Không mặc định; chọn chính sách cache và invalidate đúng lúc, cân bằng tốc độ và bằng chứng patch.
-34. **Vì sao cần kiểm tra application compatibility sau vá base?** Runtime/ABI/TLS/CA/permission thay đổi có thể làm app hỏng.
-35. **Ba bằng chứng cuối cùng quan trọng là gì?** Artifact chứa fixed component, image digest đã được kiểm thử, và các containers thực sự chạy artifact đó.
+1. **Why do Docker images still need rebuilding even when source code hasn't changed?** Base/runtime/OS packages or dependencies may need patches.
+2. **Does restarting a container automatically pull a newer base image?** No; old containers remain on the image ID from creation time.
+3. **Does `docker pull` automatically rebuild application images built on that base?** No.
+4. **How do tags and digests differ?** Tags are updatable references; digests identify artifact content at the corresponding manifest/config level.
+5. **Is a local image ID always equal to a registry multi-platform index digest?** No.
+6. **Does pinning `FROM@sha256` automatically pick up new patches?** No; you must select and update to an approved digest.
+7. **What does `--pull` do during a rebuild?** Requests refreshing base resolution when using tags per builder behavior.
+8. **Does `--no-cache` automatically update lockfiles?** No.
+9. **Why might `apt-get update` in a Dockerfile fail to run?** The build layer may be reused from cache.
+10. **What is the right way to receive OS package patches?** Choose patched sources/bases, re-run install steps when needed, cross-check distro advisories, and scan artifacts.
+11. **If a scanner flags an old upstream package version, is it always an unfixed vulnerability?** No; distros may backport security patches.
+12. **Does `npm ci` automatically select a newer fixed dependency while `package-lock` stays old?** No.
+13. **Why consider transitive dependencies?** CVEs can reside in packages pulled indirectly by other libraries.
+14. **Is a builder-stage CVE always a runtime CVE?** No; yet it can still introduce build pipeline/supply-chain risks.
+15. **What question does an SBOM answer?** Which components/dependencies an artifact contains within inventory capabilities.
+16. **Does an SBOM prove an image has zero CVEs?** No.
+17. **What can provenance prove?** Builder/source/parameter info per attestation—not absolute safety.
+18. **Does an image signature prove CVEs were patched?** No; it helps verify artifact/signer identity, requiring separate scans/tests.
+19. **Why scan each architecture?** Multi-platform indices can point to different layers and packages per architecture.
+20. **Should unreviewed `npm audit fix --force` run on production branches?** No; it can introduce major changes and regressions.
+21. **Why avoid `RUN curl latest` to update tools?** Mutable origins are hard to verify; require pinned versions and checksums/signatures.
+22. **When a scanner flags a CVE yet the vendor says backported, what should you do?** Cross-check package releases/advisories and document conclusions per policy.
+23. **If a new image digest exists while containers still run the old ID, is the patch deployed?** Not on those containers.
+24. **Does `docker compose restart` swap images?** No.
+25. **Does `docker compose pull` replace `compose build` to patch bases of self-built images?** No.
+26. **Should `apt upgrade` be run inside production containers as an official patch?** Not under immutable image models; rebuild/deploy new images.
+27. **Why retain old image digests for rollbacks while still evaluating CVEs?** Rollbacks restore functionality yet can reopen flaws; assess risk.
+28. **When should hotfixes take priority?** When exposure/exploitability/business impact and advisories indicate high risk.
+29. **What should happen when no fixed version exists?** Mitigations, owner/time-bound exceptions, and ongoing monitoring.
+30. **Why is a successful build insufficient to close a remediation ticket?** It has not proven the package is patched or that runtime runs the new image.
+31. **If a Go binary embeds a vulnerable library, is swapping the base image enough?** Not necessarily; you may need to update modules/toolchain and recompile.
+32. **If a CVE affects only `linux/arm64`, must that exact platform be scanned?** Yes, because per-platform artifacts can differ.
+33. **Should `--no-cache` be enabled on all builds forever?** Not by default; choose cache policies and invalidate intentionally, balancing speed and patch evidence.
+34. **Why verify application compatibility after patching the base?** Runtime/ABI/TLS/CA/permission shifts can break apps.
+35. **What are the three most important pieces of final evidence?** Artifact contains the fixed component, the image digest was tested, and running containers actually execute that artifact.
 
-**Ghi nhớ:** **Vá một Docker image không phải là restart container hay thay tên tag.** Khi base platform, OS package, runtime hoặc dependency cần cập nhật, hãy **xác định component và fixed version → sửa base digest/lockfile → rebuild với cache có kiểm soát → xác minh SBOM/scan/tests → phát hành artifact digest được duyệt → recreate/rollout containers → kiểm tra runtime inventory**. Kết hợp thông tin advisory, distro backports, multi-platform coverage, provenance/signatures và kế hoạch rollback. Đừng bỏ qua bước cuối: **bản vá chỉ thực sự có hiệu lực với workload khi những container phục vụ đang chạy image có thành phần đã được sửa**.
-
+**Key takeaway:** **Patching a Docker image is not restarting containers or swapping tag names.** When base platforms, OS packages, runtimes, or dependencies need updating, **identify affected components and fixed versions → update base digests/lockfiles → rebuild with controlled caching → verify SBOM/scans/tests → publish approved artifact digests → recreate/roll out containers → verify runtime inventory**. Combine advisories, distro backports, multi-platform coverage, provenance/signatures, and rollback plans. Never skip the final step: **a patch protects workloads only when serving containers actually run the image holding the fixed components**.

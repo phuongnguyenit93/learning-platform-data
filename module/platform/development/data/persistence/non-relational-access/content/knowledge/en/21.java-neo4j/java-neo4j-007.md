@@ -1,12 +1,12 @@
-# Spring Data Neo4j với @Node, @Relationship và định danh
+# Spring Data Neo4j with @Node, @Relationship, and Identity
 
-## 1. Đặt vấn đề: đối tượng Java được ánh xạ thành graph như thế nào?
+## 1. Problem Statement: How Are Java Objects Mapped to a Graph?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, lập trình viên Java làm việc với các mô hình NoSQL gồm MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). **Spring Data Neo4j (SDN)** cung cấp mô hình ánh xạ Java object sang **node và relationship** trong Neo4j, kết hợp repository, Cypher, transaction và các thành phần của Spring.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java developers work with NoSQL models including MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). **Spring Data Neo4j (SDN)** provides a model for mapping Java objects to **nodes and relationships** in Neo4j, integrating repositories, Cypher, transactions, and Spring components.
 
-Tuy có các annotation quen thuộc như `@Id` và cơ chế repository, Neo4j **không phải JPA với tên bảng khác đi**. Một đối tượng Java có thể đại diện một node; một trường tham chiếu hoặc tập hợp có thể biểu diễn **cạnh có hướng**; một class riêng có thể chứa thuộc tính của relationship. Quan trọng hơn, cần hiểu đâu là **định danh ổn định của domain**, đâu là ID nội bộ của Neo4j và **lúc gọi `save(...)` sẽ thay đổi phần nào của graph**.
+Despite familiar annotations like `@Id` and the repository abstraction, Neo4j **is not JPA with renamed tables**. A Java object can represent a node; a reference field or collection can represent a **directed edge**; a separate class can hold relationship properties. More importantly, you must understand what constitutes a **stable domain identity**, what constitutes a Neo4j internal ID, and **which parts of the graph `save(...)` will modify**.
 
-Ví dụ nền tảng học tập có:
+Our learning platform example contains:
 
 ```text
 (:User {uid:'u-42', tenantId:'t-7', displayName:'An'})
@@ -17,49 +17,49 @@ Ví dụ nền tảng học tập có:
 (:Article {articleId:'a-9'})-[:TAGGED_WITH]->(:Topic {slug:'neo4j'})
 ```
 
-Ứng dụng Java cần:
+The Java application needs to:
 
-- Lưu User, Article, Topic với khóa nghiệp vụ không đổi giữa các lần đọc/ghi.
-- Biểu diễn `FOLLOWS`, `AUTHORED`, `TAGGED_WITH` bằng các relationship type có hướng.
-- Lưu `followedAt` trên cạnh theo dõi mà **không biến cạnh thành node một cách tùy tiện**.
-- Đọc một user và các quan hệ cần thiết, tránh vô tình tải hàng triệu hàng xóm.
-- Xóa hoặc tạo một cạnh mà **không ghi lại toàn bộ graph**.
-- Duy trì tính đúng khi hai request tạo cùng node/relationship, khi query thiếu dữ liệu, hoặc khi retry xảy ra sau timeout.
+- Store User, Article, and Topic with business keys invariant across reads and writes.
+- Represent `FOLLOWS`, `AUTHORED`, and `TAGGED_WITH` as directed relationship types.
+- Store `followedAt` on the follow edge without **arbitrarily turning the edge into a node**.
+- Read a user and required relationships while avoiding accidentally loading millions of neighbors.
+- Delete or create a single edge without **rewriting the entire graph**.
+- Maintain correctness when two requests create the same node/relationship, when queries find no data, or when retries happen after a timeout.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vai trò của `@Node`, `@Id`, `@GeneratedValue`, `@Property` và `@Relationship`.
-2. Phân biệt **business ID**, **Neo4j internal ID**, **element ID** và **relationship identity**.
-3. Ánh xạ một node với quan hệ một-nhiều, hướng `OUTGOING`/`INCOMING` và tập hợp.
-4. Dùng `@RelationshipProperties`, `@TargetNode`, `@RelationshipId` cho cạnh mang thuộc tính.
-5. Thiết kế uniqueness constraint/index phù hợp với schema và phạm vi tenant.
-6. Hiểu ranh giới graph được load/save để tránh lỗi **xóa hoặc tạo cạnh ngoài ý muốn**.
-7. Kết hợp `Neo4jRepository`, `@Query`, `Neo4jClient` và transaction cho các thao tác phù hợp.
-8. Viết integration test xác minh **node, relationship, chiều cạnh và định danh thực tế**, không chỉ object Java.
+1. Explain the roles of `@Node`, `@Id`, `@GeneratedValue`, `@Property`, and `@Relationship`.
+2. Distinguish **business ID**, **Neo4j internal ID**, **element ID**, and **relationship identity**.
+3. Map a node with one-to-many relationships, `OUTGOING`/`INCOMING` directions, and collections.
+4. Use `@RelationshipProperties`, `@TargetNode`, and `@RelationshipId` for edges carrying properties.
+5. Design uniqueness constraints/indexes matching the schema and tenant scope.
+6. Understand the loaded/saved graph boundary to avoid **unintended edge deletion or creation**.
+7. Combine `Neo4jRepository`, `@Query`, `Neo4jClient`, and transactions for appropriate operations.
+8. Write integration tests verifying **actual nodes, relationships, edge directions, and identities**, not only Java objects.
 
-### 1.2. Phạm vi API
+### 1.2. API Scope
 
-Các ví dụ sử dụng phong cách **Spring Data Neo4j thế hệ hiện đại** (Spring Data Neo4j 6.x/7.x, Neo4j 5.x hoặc phiên bản tương thích) và Java 17+. Một số constructor, auto-configuration, repository query, annotation bổ sung và khả năng schema constraint có thể khác theo phiên bản. Mỗi dự án cần xác nhận **bộ phiên bản Spring Boot – Spring Data Neo4j – Neo4j Java Driver – Neo4j Server** thực tế.
+Examples follow **modern Spring Data Neo4j** style (Spring Data Neo4j 6.x/7.x, Neo4j 5.x or compatible versions) and Java 17+. Specific constructors, auto-configuration, repository queries, additional annotations, and schema constraint capabilities may vary by version. Every project should verify its exact **Spring Boot – Spring Data Neo4j – Neo4j Java Driver – Neo4j Server** version matrix.
 
-Không trộn các hướng dẫn từ **Neo4j-OGM cũ** với Spring Data Neo4j hiện đại: metadata, session lifecycle và cơ chế quản lý entity đã thay đổi đáng kể. Bài học dùng các kiểu phổ biến trong package `org.springframework.data.neo4j.core.schema`; không áp dụng annotation JPA `@Entity`/`@OneToMany` để ánh xạ graph.
+Do not mix guides from **legacy Neo4j-OGM** with modern Spring Data Neo4j: metadata, session lifecycles, and entity management mechanics have changed substantially. This lesson uses common types from `org.springframework.data.neo4j.core.schema`; do not apply JPA annotations `@Entity`/`@OneToMany` to map graphs.
 
-## 2. Từ mô hình đồ thị đến mô hình đối tượng
+## 2. From the Graph Model to the Object Model
 
-Neo4j có ba thành phần chính:
+Neo4j has three core primitives:
 
-| Neo4j | Ví dụ | Java/SDN tương ứng |
+| Neo4j | Example | Java/SDN Equivalent |
 |---|---|---|
-| Node | `(:User {uid:'u-42'})` | Class có `@Node("User")` |
-| Label | `User`, `Article`, `Topic` | Label của entity, có thể từ `@Node` |
-| Node property | `uid`, `displayName` | Field/getter, có thể `@Property` |
-| Relationship type | `FOLLOWS`, `AUTHORED` | Trường có `@Relationship(type=...)` |
-| Relationship direction | `(a)-[:FOLLOWS]->(b)` | `Relationship.Direction.OUTGOING` từ entity chứa trường |
-| Relationship property | `followedAt`, `role` | Class có `@RelationshipProperties` và `@TargetNode` |
-| ID node thuộc domain | `uid = 'u-42'` | `@Id String uid` được ứng dụng gán |
-| ID relationship trong mô hình ánh xạ | ID riêng cho một cạnh | `@RelationshipId` trong relationship properties |
-| Constraint/index | `REQUIRE u.uid IS UNIQUE` | DDL Cypher quản lý schema; annotation không thay thế migration |
+| Node | `(:User {uid:'u-42'})` | Class annotated with `@Node("User")` |
+| Label | `User`, `Article`, `Topic` | Entity label, specified via `@Node` |
+| Node property | `uid`, `displayName` | Field/getter, optionally `@Property` |
+| Relationship type | `FOLLOWS`, `AUTHORED` | Field annotated with `@Relationship(type=...)` |
+| Relationship direction | `(a)-[:FOLLOWS]->(b)` | `Relationship.Direction.OUTGOING` from the owning entity |
+| Relationship property | `followedAt`, `role` | Class with `@RelationshipProperties` and `@TargetNode` |
+| Domain node ID | `uid = 'u-42'` | Application-assigned `@Id String uid` |
+| Mapped relationship ID | Internal edge identity | `@RelationshipId` inside relationship properties |
+| Constraint/index | `REQUIRE u.uid IS UNIQUE` | Schema-managed Cypher DDL; annotations do not replace migrations |
 
 ```mermaid
 flowchart LR
@@ -68,11 +68,11 @@ flowchart LR
     A -->|TAGGED_WITH| T["Topic neo4j"]
 ```
 
-**Đơn vị liên kết được lưu trong graph không đồng nghĩa cấu trúc object mà REST API nên trả.** Ví dụ User có nhiều bài viết nhưng một endpoint chỉ cần `displayName`; nếu serialize entity graph thẳng sang JSON, có thể sinh payload quá lớn, vòng lặp tham chiếu hoặc lộ properties ngoài hợp đồng.
+**The connected structure stored in the graph does not equal the object shape a REST API should return.** For example, a User may author many articles while an endpoint only needs `displayName`; serializing the entity graph straight to JSON can produce oversized payloads, circular references, or leak out-of-contract properties.
 
-### 2.1. Hướng quan hệ là một quyết định domain
+### 2.1. Relationship Direction Is a Domain Decision
 
-Định nghĩa:
+Definitions:
 
 ```cypher
 (follower:User)-[:FOLLOWS]->(followed:User)
@@ -80,28 +80,28 @@ flowchart LR
 (article:Article)-[:TAGGED_WITH]->(topic:Topic)
 ```
 
-Trong Java, field `following` của User có thể dùng `OUTGOING`. Field `followers` (nếu cần) sẽ dùng `INCOMING`. Hai field cùng tham chiếu loại `User` nhưng **không đại diện cùng hướng**. Không đảo `INCOMING` chỉ vì tên property trông giống một quan hệ hai chiều của JPA.
+In Java, User's `following` field can use `OUTGOING`. A `followers` field (if needed) uses `INCOMING`. Both fields reference `User` yet **do not represent the same direction**. Never flip `INCOMING` merely because a property name resembles a bidirectional JPA association.
 
-### 2.2. Định nghĩa aggregate trước khi mã hóa
+### 2.2. Define the Aggregate Before Writing Code
 
-Một người dùng có thể theo dõi hàng nghìn tài khoản; một Topic nổi tiếng có thể chứa hàng triệu bài. Không nên giả định:
+A user might follow thousands of accounts; a popular Topic can hold millions of articles. Never assume:
 
 ```text
-User -> mọi followers -> mọi authors -> mọi articles -> mọi topics
+User -> all followers -> all authors -> all articles -> all topics
 ```
 
-là một aggregate object hợp lý để tải/sửa trong một `save`. Hãy xác định **ranh giới thao tác**:
+is a sensible aggregate object to load/modify in one `save`. Define **operational boundaries**:
 
-- Cập nhật tên User: chỉ cần thuộc tính của node User.
-- Theo dõi một User: tạo một cạnh có hướng và metadata.
-- Tìm hai-hop recommendations: query Cypher chuyên biệt, không tải toàn bộ graph vào Java.
-- Thay đổi Topic của Article: sửa tập relationship liên quan, có xét cạnh hiện tại.
+- Updating a User's name: needs only the User node's properties.
+- Following a User: creates one directed edge and metadata.
+- Finding two-hop recommendations: dedicated Cypher query, never loading the whole graph into Java.
+- Changing an Article's Topics: updates the relevant relationship set while respecting existing edges.
 
-Spring Data Neo4j thuận tiện cho các graph **có ranh giới load/save rõ ràng**. Với traversal tùy ý hoặc supernode, thường nên dùng query trả **DTO/projection** thay vì một entity có tất cả relationship collections.
+Spring Data Neo4j is convenient for graphs with **clear load/save boundaries**. For arbitrary traversals or supernodes, prefer queries returning **DTOs/projections** over an entity carrying every relationship collection.
 
-## 3. @Node và định danh do ứng dụng cấp
+## 3. @Node and Application-Assigned Identity
 
-Một node entity đơn giản:
+A simple node entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -119,7 +119,7 @@ public class UserNode {
     private String displayName;
 
     protected UserNode() {
-        // Constructor phục vụ cơ chế mapping khi phù hợp.
+        // Constructor for mapping mechanisms where needed.
     }
 
     public UserNode(String uid, String tenantId, String displayName) {
@@ -138,9 +138,9 @@ public class UserNode {
 }
 ```
 
-Ở đây `@Node("User")` chỉ rõ label, `@Id` đánh dấu **property Java được SDN coi là entity ID**, và `@Property("display_name")` đổi tên property lưu trong Neo4j. Với ứng dụng gán `uid = 'u-42'` trước khi save, đây là **ID ổn định theo nghiệp vụ**, không phải internal Neo4j ID.
+Here `@Node("User")` declares the label, `@Id` marks the **Java property SDN treats as the entity ID**, and `@Property("display_name")` maps the stored Neo4j property name. When the application assigns `uid = 'u-42'` prior to saving, this is a **stable business ID**, not a Neo4j internal ID.
 
-Một representation mong muốn:
+Expected representation:
 
 ```cypher
 (:User {
@@ -150,21 +150,21 @@ Một representation mong muốn:
 })
 ```
 
-**Chú ý:** Neo4j là một graph property store; việc khai báo class Java không tự đảm bảo **uniqueness ở database**. Nếu hai request đồng thời cố tạo User cùng uid mà không có constraint, có thể tạo duplicate dữ liệu (tùy mẫu ghi/Cypher và concurrency). Cần constraint/transaction phù hợp.
+**Note:** Neo4j is a property graph store; declaring a Java class does not automatically enforce **database-level uniqueness**. If two concurrent requests try to create a User with the same `uid` without a constraint, duplicate data can appear (depending on write patterns/Cypher and concurrency). Enforce appropriate constraints and transactions.
 
-### 3.1. Tại sao không dùng tên class làm label một cách vô thức?
+### 3.1. Why Not Rely Implicitly on Class Names as Labels?
 
-`@Node` không ghi tên collection như MongoDB; nó định nghĩa **label** dùng khi match node. Việc đổi tên class Java, label hoặc field property có thể làm các câu Cypher và migration không còn khớp:
+`@Node` does not name a collection like MongoDB; it defines the **label** used to match nodes. Renaming a Java class, label, or property field can cause existing Cypher queries and migrations to mismatch:
 
 ```cypher
 MATCH (u:User {uid: $uid}) RETURN u;
 ```
 
-Nếu database có label `User` nhưng class mới chỉ match `Account`, một số repository query có thể trả rỗng như “dữ liệu mất”. Nên cố định label trong annotation và quản lý schema migration khi muốn đổi.
+If the database stores label `User` while a renamed class matches `Account`, repository queries can return empty as if "data disappeared." Fix the label explicitly in the annotation and manage schema migrations when changing it.
 
-### 3.2. Không trả thẳng entity ra HTTP
+### 3.2. Never Return Entities Directly Over HTTP
 
-Mẫu API nên có DTO riêng:
+APIs should use dedicated DTOs:
 
 ```java
 record UserSummary(String uid, String displayName) {}
@@ -175,26 +175,26 @@ UserSummary toSummary(UserNode user) {
 }
 ```
 
-Nếu sau này entity có `Set<UserNode> following`, Jackson có thể đi sâu vào graph và gặp cycle hoặc lộ thông tin. Tách DTO tránh phụ thuộc không cần thiết giữa **hợp đồng persistence** và **hợp đồng HTTP**.
+If the entity later gains `Set<UserNode> following`, Jackson can traverse deep into the graph, hitting cycles or leaking fields. Separating DTOs prevents unintended coupling between the **persistence contract** and the **HTTP contract**.
 
-## 4. @Id, @GeneratedValue và bẫy định danh
+## 4. @Id, @GeneratedValue, and Identity Traps
 
-Trong Spring Data Neo4j, **định danh của object Java** không nên bị hiểu đồng nhất với ID nội bộ của Neo4j.
+In Spring Data Neo4j, **Java object identity** must not be conflated with Neo4j internal IDs.
 
-### 4.1. Những loại ID cần phân biệt
+### 4.1. Types of IDs to Distinguish
 
-| Loại | Ví dụ | Thuộc tính quan trọng |
+| Type | Example | Key Characteristic |
 |---|---|---|
-| **Business ID** được gán trước khi save | `uid = 'u-42'`, `articleId = 'a-9'` | Ổn định để truyền qua API, event, cache và hệ khác |
-| **UUID application-generated** | `uid = UUID.randomUUID().toString()` | Có thể tạo trước transaction; cần ghi lại và reuse khi retry |
-| **Internal ID kiểu số của Neo4j** | ID do server cấp cho node/relationship | Không nên dùng làm ID nghiệp vụ; khả năng tái sử dụng/thay đổi theo lifecycle |
-| **Element ID của Neo4j** | ID dạng chuỗi do engine cung cấp | Phục vụ nhận diện phần tử theo semantics/phiên bản Neo4j, không nên coi là business ID vĩnh viễn |
-| **Relationship ID trong SDN** | `@RelationshipId` trên relationship properties | Phục vụ ánh xạ cạnh; khác với ID node |
-| **ID dùng xuyên các kho** | `orderId` trong MongoDB, Neo4j, Redis | Nên là khóa logic có hợp đồng rõ, không dùng internal ID của một kho |
+| **Business ID** assigned before save | `uid = 'u-42'`, `articleId = 'a-9'` | Stable for passing across APIs, events, caches, and other stores |
+| **Application-generated UUID** | `uid = UUID.randomUUID().toString()` | Created prior to transaction; must be recorded and reused on retries |
+| **Neo4j numeric internal ID** | Server-assigned node/relationship ID | Never use as business ID; subject to reuse/change across lifecycles |
+| **Neo4j Element ID** | Engine-supplied string ID | Identifies elements per Neo4j version semantics; avoid treating as permanent business ID |
+| **SDN Relationship ID** | `@RelationshipId` on relationship properties | Used for edge mapping; distinct from node IDs |
+| **Cross-store ID** | `orderId` across MongoDB, Neo4j, Redis | Should be a well-defined logical key, never one store's internal ID |
 
-### 4.2. @GeneratedValue không có nghĩa UUID vĩnh viễn
+### 4.2. @GeneratedValue Does Not Mean Permanent Business UUID
 
-Spring Data Neo4j có `@GeneratedValue` và các cơ chế ID generator được hỗ trợ theo phiên bản, ví dụ generator dựa trên ID nội bộ hoặc UUID. Một biểu diễn có thể gặp trong dự án:
+Spring Data Neo4j provides `@GeneratedValue` and version-supported ID generators, such as internal-ID or UUID generators. A pattern seen in projects:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -211,31 +211,31 @@ class LegacyImportNode {
 }
 ```
 
-Đoạn này **chỉ minh họa cơ chế ID tạo tự động ở mức mapping**; nó không phải lời khuyên dùng internal ID làm primary business key. Với các phiên bản Neo4j/SDN gần đây, cơ chế ID nội bộ và element ID cần được đánh giá theo API được hỗ trợ; không lưu hoặc gửi internal ID qua message bus rồi coi là identity bất biến.
+This snippet **only illustrates automatic ID generation at the mapping layer**; it is not a recommendation to use internal IDs as primary business keys. In recent Neo4j/SDN versions, evaluate internal ID and element ID mechanics against supported APIs; never store or emit internal IDs over a message bus as immutable identity.
 
-Một cách dễ kiểm soát hơn trong bài toán đa kho là **tạo UUID ổn định trước khi ghi**:
+A more controllable approach for multi-store systems is **generating a stable UUID prior to writing**:
 
 ```java
 import java.util.UUID;
 
-String uid = UUID.randomUUID().toString(); // Chỉ tạo một lần.
+String uid = UUID.randomUUID().toString(); // Generated once only.
 UserNode user = new UserNode(uid, "t-7", "An");
-// Nếu retry cùng lệnh tạo user, phải dùng lại uid đã ghi nhận,
-// không tự gọi randomUUID() lần nữa.
+// If retrying the same create command, reuse the recorded uid;
+// never call randomUUID() a second time.
 ```
 
-Không nhất thiết phải dùng `@GeneratedValue` khi ID đã được application cấp. Với các trường hợp cần UUID generator do SDN quản lý, xác minh đúng generator class và mapping của **phiên bản thư viện**; code minh họa không cần phụ thuộc một tên generator có thể thay đổi.
+`@GeneratedValue` is unnecessary when the application supplies the ID. When using SDN-managed UUID generators, verify the exact generator class and mapping in your **library version**; illustrative code should not rely on generator names that may shift across versions.
 
-### 4.3. Multi-tenancy và composite business key
+### 4.3. Multi-tenancy and Composite Business Keys
 
-Trong nhiều hệ thống, `userId` chỉ duy nhất **trong tenant**, ví dụ cả tenant A và B đều có `userId='42'`. Trong khi đó, `@Id` phổ biến gắn vào **một property của class**, không tự thể hiện một composite identity với hai Java fields như JPA `@EmbeddedId`.
+In many systems, `userId` is unique only **within a tenant**—for example, both tenant A and tenant B have `userId='42'`. Meanwhile, `@Id` typically binds to **a single class property**, rather than natively expressing a two-field composite identity like JPA `@EmbeddedId`.
 
-Hai hướng phổ biến:
+Two common approaches:
 
-1. Dùng **UID toàn cục** làm `@Id` và lưu `tenantId + externalUserId` như thuộc tính nghiệp vụ; tạo unique constraint trên cặp này.
-2. Dùng **một application ID được xây từ tuple tenant+externalUserId** theo encoding không va chạm, đặt vào một property ID và vẫn giữ các fields nghiệp vụ phục vụ query.
+1. Use a **global UID** as `@Id` and store `tenantId + externalUserId` as business properties, backed by a unique constraint on that pair.
+2. Use an **application ID constructed from the tenant+externalUserId tuple** via collision-free encoding in a single ID property, while still keeping the separate business fields for querying.
 
-Ví dụ index bảo vệ domain key:
+Example indexes protecting domain keys:
 
 ```cypher
 CREATE CONSTRAINT user_uid_unique IF NOT EXISTS
@@ -247,34 +247,34 @@ FOR (u:User)
 REQUIRE (u.tenantId, u.externalUserId) IS UNIQUE;
 ```
 
-Constraint thứ hai áp dụng khi graph thực sự có property `externalUserId`; class `UserNode` đơn giản ở mục 3 chưa khai báo field này. Khi triển khai multi-tenancy, cần bổ sung nó vào model/schema và migration đồng bộ. Không viết constraint cho property chưa được ứng dụng sở hữu rồi kỳ vọng mọi truy vấn tự có tenant scoping.
+The second constraint applies only when the graph actually holds `externalUserId`; the minimal `UserNode` in Section 3 omitted that field. When implementing multi-tenancy, add it to the model/schema and migrate synchronously. Never declare constraints for properties the application does not populate expecting tenant scoping to appear automatically.
 
-### 4.4. Retry không được làm đổi business ID
+### 4.4. Retries Must Never Change the Business ID
 
-Giả sử Java đã gửi lệnh CREATE User tới Neo4j; response bị mất trước khi caller nhận:
+Suppose Java sends a CREATE User write to Neo4j and the response drops before the caller receives it:
 
 ```text
-T1  Application tạo uid = 9f... rồi gửi save.
-T2  Neo4j có thể đã commit user.
+T1  Application generates uid = 9f... and calls save.
+T2  Neo4j may have committed the user.
 T3  Network timeout.
-T4  Application tạo UUID khác và retry -> user duplicate.
+T4  Application generates a new UUID and retries -> duplicate user.
 ```
 
-Để chống trùng:
+To prevent duplicates:
 
-- Tạo ID ổn định **theo logical command**, không theo mỗi attempt.
-- Giữ payload fingerprint/operation ID khi cần phát hiện reuse.
-- Thiết lập uniqueness constraint trên business key.
-- Khi timeout không rõ, đọc lại trạng thái theo key trước khi quyết định tạo bản ghi mới.
-- Không coi `MERGE` là giải pháp end-to-end exactly-once nếu có side effect ở hệ khác.
+- Generate stable IDs **per logical command**, not per execution attempt.
+- Keep payload fingerprints/operation IDs when reuse detection is needed.
+- Enforce uniqueness constraints on business keys.
+- On ambiguous timeouts, read back state by key before deciding to create a new record.
+- Never treat `MERGE` as end-to-end exactly-once when side effects span external systems.
 
-## 5. @Relationship: ánh xạ cạnh có hướng
+## 5. @Relationship: Mapping Directed Edges
 
-Khác JPA, một field relationship trong SDN không chỉ là foreign key. Nó biểu diễn **mẫu cạnh có type và hướng** trong graph. Ví dụ ta mở rộng `UserNode` ở mục 3 để lưu những người mà user đang theo dõi.
+Unlike JPA, an SDN relationship field is not merely a foreign key. It represents a **typed, directed edge pattern** in the graph. Let us extend `UserNode` from Section 3 to track followed users.
 
-### 5.1. Cạnh outbound từ User
+### 5.1. Outbound Edges from User
 
-Thêm field sau vào class `UserNode` ở mục 3:
+Add the following field to `UserNode` from Section 3:
 
 ```java
 import java.util.HashSet;
@@ -288,17 +288,17 @@ import org.springframework.data.neo4j.core.schema.Relationship;
 private Set<UserNode> following = new HashSet<>();
 ```
 
-Khi `u42.following` chứa `u51`, relationship tương ứng có hướng:
+When `u42.following` contains `u51`, the stored relationship direction is:
 
 ```cypher
 (:User {uid:'u-42'})-[:FOLLOWS]->(:User {uid:'u-51'})
 ```
 
-`OUTGOING` được xác định **từ node chứa field** (u-42) tới node được tham chiếu (u-51). Tên field Java `following` là tên trong object model, còn type lưu trong Neo4j là `FOLLOWS` theo `type = ...`. Đổi tên field không nhất thiết phải đổi relationship type.
+`OUTGOING` runs **from the node declaring the field** (`u-42`) toward the referenced node (`u-51`). Java field name `following` belongs to the object model, while Neo4j stores relationship type `FOLLOWS` from `type = ...`. Renaming the Java field does not require changing the relationship type.
 
-### 5.2. Incoming là quan hệ nhìn từ đầu còn lại
+### 5.2. Incoming Is the Relationship Viewed from the Opposite End
 
-Nếu một use case cần xem ai theo dõi user, có thể định nghĩa:
+If a use case needs to see who follows a user, you can define:
 
 ```java
 @Relationship(
@@ -308,46 +308,46 @@ Nếu một use case cần xem ai theo dõi user, có thể định nghĩa:
 private Set<UserNode> followers = new HashSet<>();
 ```
 
-Nó match:
+This matches:
 
 ```cypher
 (follower:User)-[:FOLLOWS]->(thisUser:User)
 ```
 
-**Không bắt buộc** khai báo cả `following` và `followers` trên cùng class. Nếu làm vậy, object graph hai chiều có thể phình lớn, tạo cycle khi serialize JSON và phức tạp khi save. Nên chỉ ánh xạ những relationship mà aggregate cần, còn chiều truy vấn khác có thể lấy bằng repository/query trả DTO.
+It is **not mandatory** to map both `following` and `followers` on the same class. Doing so can balloon the bidirectional object graph, create JSON serialization cycles, and complicate saves. Prefer mapping only relationships the aggregate genuinely needs, querying the opposite direction via repository/Cypher DTO projections.
 
-### 5.3. Hướng không phụ thuộc tên field
+### 5.3. Direction Does Not Depend on Field Names
 
-| Field ở User | Annotation | Neo4j pattern |
+| Field on User | Annotation | Neo4j Pattern |
 |---|---|---|
 | `following` | `OUTGOING, "FOLLOWS"` | `(thisUser)-[:FOLLOWS]->(other)` |
 | `followers` | `INCOMING, "FOLLOWS"` | `(other)-[:FOLLOWS]->(thisUser)` |
 | `authoredArticles` | `OUTGOING, "AUTHORED"` | `(thisUser)-[:AUTHORED]->(article)` |
-| `taggedArticles` ở Topic | `INCOMING, "TAGGED_WITH"` | `(article)-[:TAGGED_WITH]->(thisTopic)` |
+| `taggedArticles` on Topic | `INCOMING, "TAGGED_WITH"` | `(article)-[:TAGGED_WITH]->(thisTopic)` |
 
-Khi schema graph đổi hướng relationship, cần sửa **truy vấn Cypher, annotations, data migration và tests**. Không thể chỉ thay chữ “incoming/outgoing” trong Java rồi giả định các cạnh lưu trong Neo4j được đảo hướng tự động.
+Changing relationship direction in the graph schema requires updating **Cypher queries, annotations, data migrations, and tests**. Changing `"incoming/outgoing"` in Java alone will not flip existing edges in Neo4j.
 
-### 5.4. Quan hệ một-một và một-nhiều
+### 5.4. One-to-One and One-to-Many Relationships
 
-SDN có thể ánh xạ field tham chiếu một target hoặc một collection targets:
+SDN can map single-target fields or target collections:
 
 ```java
-// Một author profile cụ thể (khi nghiệp vụ xác định chỉ một cạnh).
+// One specific author profile (when business rules allow at most one edge).
 @Relationship(type = "HAS_PROFILE")
 private ProfileNode profile;
 
-// Nhiều chủ đề mà article thuộc về.
+// Multiple topics belonging to an article.
 @Relationship(type = "TAGGED_WITH")
 private Set<TopicNode> topics = new HashSet<>();
 ```
 
-Ví dụ là những trường **minh họa thêm vào các entity tương ứng**, không phải code hoàn chỉnh đứng độc lập. Một Java field đơn không tự tạo **database uniqueness constraint** rằng mọi source chỉ được có một cạnh loại đó; nếu writer khác tạo thêm cạnh bằng Cypher, graph có thể chứa nhiều relationship mà Java model không biểu diễn được như một giá trị đơn. Cần xác định invariant và kiểm soát tại đường ghi/transaction phù hợp.
+These are **illustrative fields added to their respective entities**, not standalone complete classes. A single Java reference field does not create a **database uniqueness constraint** restricting a source to one edge of that type; if another writer creates a second edge via Cypher, the graph holds multiple relationships that a single-valued Java field cannot express. Enforce invariants at write paths and transactions.
 
-Tương tự, `Set<TopicNode>` không bảo đảm duy nhất dựa trên business identity nếu `equals/hashCode` viết sai hoặc có hai entity objects đại diện cùng node. Database constraint, định danh và cách quản lý collection phải nhất quán.
+Likewise, `Set<TopicNode>` does not guarantee uniqueness by business identity if `equals/hashCode` are broken or two entity instances represent the same node. Database constraints, identity rules, and collection management must align.
 
-### 5.5. Những quan hệ không cần map vào entity
+### 5.5. Relationships That Need Not Be Mapped onto Entities
 
-Giả sử API cần tìm gợi ý bạn bè trong ba hop:
+Suppose an API finds friend suggestions within three hops:
 
 ```cypher
 MATCH (u:User {uid: $uid})
@@ -359,11 +359,11 @@ ORDER BY hopCount ASC, uid ASC
 LIMIT $limit;
 ```
 
-Không cần viết `Set<UserNode> following` rồi **tải ba lớp User objects vào RAM** chỉ để tính recommendation. Query trực tiếp trả `uid/hopCount` thường có phạm vi, projection và performance rõ hơn. Neo4j hỗ trợ query graph tại database; SDN entities không thay thế Cypher cho traversal có điều kiện.
+You do not need `Set<UserNode> following` to **load three layers of User objects into RAM** just to compute recommendations. A direct query returning `uid/hopCount` has clearer bounds, projections, and performance. Neo4j executes graph queries at the database; SDN entities do not replace Cypher for conditional traversals.
 
-## 6. @RelationshipProperties, @TargetNode và @RelationshipId
+## 6. @RelationshipProperties, @TargetNode, and @RelationshipId
 
-Một cạnh có thể mang thông tin nghiệp vụ. Ví dụ:
+An edge can carry business attributes. For example:
 
 ```cypher
 (:User {uid:'u-42'})
@@ -374,9 +374,9 @@ Một cạnh có thể mang thông tin nghiệp vụ. Ví dụ:
 (:User {uid:'u-51'})
 ```
 
-Chỉ khai báo `Set<UserNode> following` là đủ để biểu diễn **sự tồn tại cạnh**, nhưng muốn đọc/ghi các properties như `followedAt` và `notificationLevel` thì nên dùng class đại diện relationship.
+Declaring `Set<UserNode> following` suffices to represent **edge existence**, whereas reading/writing edge properties like `followedAt` and `notificationLevel` calls for a relationship-properties class.
 
-### 6.1. Định nghĩa relationship properties class
+### 6.1. Defining a Relationship Properties Class
 
 ```java
 import java.time.ZonedDateTime;
@@ -418,99 +418,99 @@ public class FollowLink {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `@RelationshipProperties`: class chứa dữ liệu của **cạnh**, không phải một `@Node` độc lập.
-- `@TargetNode`: chỉ rõ node đích mà relationship nối đến.
-- `@RelationshipId`: chỗ SDN giữ nhận diện của relationship đã được lưu; thường dùng cùng `@GeneratedValue` theo mapping được hỗ trợ.
-- Các field còn lại như `followedAt` và `notificationLevel`: relationship properties.
-- `Long id` ở đây là **ID phục vụ mapping của cạnh**, không nên expose làm ID bền vững qua API/event. Đối với trường hợp yêu cầu business identity bền vững cho cạnh, xem phần 9.
+- `@RelationshipProperties`: class holding data of an **edge**, not an independent `@Node`.
+- `@TargetNode`: specifies the target node the relationship points to.
+- `@RelationshipId`: holds SDN's mapping identity for a persisted relationship; commonly paired with `@GeneratedValue` per supported mapping.
+- Remaining fields like `followedAt` and `notificationLevel`: relationship properties.
+- `Long id` here is a **mapping ID for the edge** and should not be exposed as a durable API/event ID. For edges needing a durable business identity, see Section 9.
 
-**Cẩn thận với tên import:** `@RelationshipId` không phải `@Id` của node. Không đánh dấu `FollowLink` thành `@Node` chỉ để có một ID; nếu muốn quan hệ tự nó là entity có lifecycle độc lập phức tạp, cần cân nhắc mô hình **reified relationship** (node trung gian) như một quyết định domain riêng.
+**Watch your imports:** `@RelationshipId` is not a node's `@Id`. Never annotate `FollowLink` with `@Node` just to give it an ID; if the relationship genuinely has an independent lifecycle, evaluate a **reified relationship** (intermediate node) as a deliberate domain decision.
 
-### 6.2. Thay field relationship trên source
+### 6.2. Changing the Relationship Field on the Source
 
-Trên class `UserNode`, sử dụng **một trong hai kiểu biểu diễn**, không đăng ký đồng thời hai field `FOLLOWS OUTGOING` có ngữ nghĩa chồng chéo:
+On `UserNode`, use **one of the two representations**, never two overlapping `FOLLOWS OUTGOING` fields:
 
-**Phiên bản A — không cần thuộc tính cạnh:**
+**Variant A — no edge properties needed:**
 
 ```java
 @Relationship(type = "FOLLOWS", direction = Relationship.Direction.OUTGOING)
 private Set<UserNode> following = new HashSet<>();
 ```
 
-**Phiên bản B — cần thuộc tính cạnh:**
+**Variant B — edge properties needed:**
 
 ```java
 @Relationship(type = "FOLLOWS", direction = Relationship.Direction.OUTGOING)
 private Set<FollowLink> following = new HashSet<>();
 ```
 
-Ở phiên bản B, mỗi `FollowLink` chứa `@TargetNode UserNode` và properties riêng. Khi lưu graph, mối quan hệ có các property tương ứng. **Không đặt cả A và B lên cùng entity** để tránh hai đường mapping cùng relationship type không được quản lý rõ.
+In Variant B, each `FollowLink` holds `@TargetNode UserNode` and its own properties. When saving the graph, the relationship stores those properties. **Never place both A and B on the same entity** to avoid unmanaged dual mappings for the same relationship type.
 
-### 6.3. Một class relationship không tự chứa source node
+### 6.3. A Relationship Class Does Not Hold the Source Node
 
-`FollowLink` có `@TargetNode followed`, nhưng **nguồn của cạnh là `UserNode` đang sở hữu field `following`**. Vì vậy:
+`FollowLink` has `@TargetNode followed`, while **the edge source is the `UserNode` owning the `following` field**. Hence:
 
 ```text
-UserNode(u-42).following chứa FollowLink(target=u-51)
+UserNode(u-42).following contains FollowLink(target=u-51)
     => (u-42)-[:FOLLOWS { ... }]->(u-51)
 ```
 
-Không cần thêm một `@SourceNode` tương tự vào class relationship; mô hình mapping của SDN xác định source qua property `@Relationship` trên owner entity.
+Do not add an analogous `@SourceNode` to the relationship class; SDN's mapping model resolves the source from the `@Relationship` owner entity.
 
-### 6.4. Trường hợp một node có nhiều relationship cùng type và target
+### 6.4. Multiple Relationships with the Same Type and Target
 
-Neo4j cho phép nhiều relationships có cùng type và cùng hai endpoints về mặt cấu trúc. Ví dụ hai cạnh `FOLLOWS` của u-42 đến u-51 có thể tồn tại nếu writer chạy `CREATE` hai lần. Nếu domain quy định **một user chỉ follow một user một lần**, cần:
+Structurally, Neo4j permits multiple relationships of the same type between the same two endpoints. For example, two `FOLLOWS` edges from `u-42` to `u-51` can exist if a writer runs `CREATE` twice. If the domain specifies **one user can follow another user at most once**, you must:
 
-1. Định nghĩa business identity của relation, ví dụ tuple `(tenantId, followerUid, followedUid)`.
-2. Đảm bảo nodes có unique business ID.
-3. Chọn thao tác `MERGE`/transaction phù hợp khi tạo cạnh; kiểm soát race và cân nhắc constraint trên relationship property nếu phiên bản/edition hỗ trợ.
-4. Viết integration test với concurrent requests, duplicate retries.
+1. Define the relationship's business identity, e.g., `(tenantId, followerUid, followedUid)`.
+2. Ensure nodes have unique business IDs.
+3. Choose suitable `MERGE`/transaction patterns when creating edges; guard against races and consider relationship property constraints if your Neo4j edition/version supports them.
+4. Write integration tests with concurrent requests and duplicate retries.
 
-`@RelationshipId` phục vụ **nhận diện cạnh đã được map**, không tự cấm tạo hai cạnh `FOLLOWS` tương đương về nghĩa. Không dùng internal ID để phát hiện “người A đã follow B” khi retry.
+`@RelationshipId` serves **mapping of a persisted edge**, not preventing duplicate semantic `FOLLOWS` edges. Never use internal IDs to detect "A already followed B" on retries.
 
-### 6.5. Khi nào nên dùng node trung gian?
+### 6.5. When Should an Intermediate Node Be Used?
 
-Nếu quan hệ có lịch sử, trạng thái workflow, nhiều actor hoặc cần tham chiếu từ các relationship khác, một node có định danh nghiệp vụ riêng có thể phù hợp:
+If the relationship has history, workflow states, multiple actors, or needs incoming/outgoing edges of its own, an intermediate node with its own business ID can fit:
 
 ```text
 (:User)-[:MADE_REQUEST]->(:FollowRequest {requestId, state, createdAt})
 (:FollowRequest)-[:TARGETS]->(:User)
 ```
 
-Tuy nhiên, cách này tăng số node/hop, thay đổi query/index và vòng đời. Với `FOLLOWS` đơn giản có `followedAt`, `@RelationshipProperties` thường là biểu diễn tự nhiên hơn.
+However, this adds nodes and hops, changing queries, indexes, and lifecycles. For simple `FOLLOWS` with `followedAt`, `@RelationshipProperties` is usually the natural fit.
 
-## 7. Relationship collection và vòng đời của graph khi save
+## 7. Relationship Collections and Graph Lifecycle on Save
 
-Một khác biệt lớn với thao tác cập nhật một document theo ID trong MongoDB là **SDN có thể phải đồng bộ các quan hệ của aggregate graph** khi gọi repository `save(...)`. Các quan hệ được map, trạng thái loaded/unloaded và cách SDN xây query save đều ảnh hưởng thao tác thực tế.
+A major difference from updating a single MongoDB document by ID is that **SDN may synchronize the aggregate graph's mapped relationships** when calling repository `save(...)`. Mapped relationships, loaded/unloaded state, and how SDN generates save queries all affect what actually gets written.
 
-### 7.1. Một danh sách relationship không phải “chỉ là JSON field”
+### 7.1. A Relationship List Is Not "Just a JSON Field"
 
-Ví dụ:
+Example:
 
 ```java
 UserNode user = repository.findById("u-42").orElseThrow();
-// Giả sử repository đã load một aggregate có following
-// được map đầy đủ theo query/metadata đang dùng.
+// Suppose repository loaded an aggregate whose following
+// collection was fully mapped per active query/metadata.
 user.getFollowing().clear();
 repository.save(user);
 ```
 
-Code là **ví dụ minh họa**: `getFollowing()` chỉ tồn tại nếu entity được mở rộng với field/method tương ứng ở mục 5 hoặc 6. Nếu collection thực sự đại diện tập relationship mà SDN đang quản lý, việc xóa phần tử rồi save **có thể khiến các cạnh tương ứng bị xóa trong graph**. Không được coi thao tác này là “chỉ sửa collection Java tạm thời”.
+This is an **illustrative example**: `getFollowing()` exists only if the entity defines the corresponding field/accessor from Section 5 or 6. When a collection represents SDN-managed relationships, clearing it and calling `save` **can delete the corresponding edges in the graph**. Never treat this as "merely modifying a temporary Java collection."
 
-Rủi ro đặc biệt lớn khi:
+Risk is especially high when:
 
-- Một custom `@Query` chỉ trả **một phần** relationships.
-- API load 10 followers đầu bằng paging rồi lưu nguyên entity như “trạng thái đầy đủ”.
-- Entity được tạo mới từ HTTP DTO chỉ có `uid` và vài properties rồi `save` như toàn bộ aggregate.
-- Hai request load cùng graph, mỗi request sửa một nhóm edge, sau đó save dựa trên snapshot cũ.
+- A custom `@Query` loads only a **subset** of relationships.
+- An API loads the first 10 followers via pagination and saves the entity as if it were the "full state."
+- An entity is constructed from an HTTP DTO holding only `uid` and a few properties, then passed to `save`.
+- Two requests load the same graph, each edits a different edge subset, and both save stale snapshots.
 
-**Semantics chính xác** (cạnh nào được load, giữ lại, xóa, khôi phục) phụ thuộc phiên bản SDN, mapping context và đường query, nên phải **kiểm thử trên database thật**. Nguyên tắc an toàn là **không dùng một entity load một phần để thay thế toàn bộ graph state**.
+**Exact semantics** (which edges are loaded, retained, deleted, or preserved) depend on SDN version, mapping context, and query path, so **test against a real database**. The safe rule is **never use a partially loaded entity to overwrite whole-graph state**.
 
-### 7.2. Cập nhật riêng property khác cập nhật cả aggregate
+### 7.2. Updating One Property Differs from Saving the Whole Aggregate
 
-Nếu chỉ cần đổi display name, có thể dùng một **targeted Cypher update**:
+To change only display name, use a **targeted Cypher update**:
 
 ```cypher
 MATCH (u:User {uid: $uid, tenantId: $tenantId})
@@ -518,53 +518,53 @@ SET u.display_name = $displayName
 RETURN u.uid AS uid;
 ```
 
-Thao tác chỉ đặt property cụ thể của node, không tự duyệt hoặc đồng bộ `FOLLOWS`. Đây là lựa chọn phù hợp khi aggregate có rất nhiều relationships hoặc kết quả load được phân trang.
+This touches only the target node property without traversing or syncing `FOLLOWS`. It is the right choice when aggregates have many relationships or paginated reads.
 
-Đối chiếu:
+Comparison:
 
-| Tình huống | Cách thường cân nhắc |
+| Situation | Common Approach to Consider |
 |---|---|
-| Tạo User nhỏ chưa có relationships | Repository `save` với business ID ổn định |
-| Đổi một property User | Targeted Cypher hoặc update phù hợp repository |
-| Tạo một relationship FOLLOWS | Targeted Cypher với lookup source/target và quy tắc idempotency |
-| Thay đổi một thuộc tính trên cạnh | Match đúng relationship theo business identity rồi `SET r.property` |
-| Lưu một aggregate nhỏ đã load đầy đủ | Repository save có thể phù hợp |
-| Graph vài nghìn/millions relationships | Không serialize/load/save toàn graph; dùng query giới hạn |
+| Creating a small User with no relationships yet | Repository `save` with stable business ID |
+| Changing one User property | Targeted Cypher or repository-appropriate update |
+| Creating one FOLLOWS relationship | Targeted Cypher with source/target lookup and idempotency rules |
+| Updating a property on one edge | Match the exact relationship by business identity and `SET r.property` |
+| Saving a small fully loaded aggregate | Repository `save` may fit |
+| Graph with thousands/millions of relationships | Never serialize/load/save the full graph; use bounded queries |
 
-### 7.3. Spring Data Neo4j không đồng nhất với JPA dirty checking
+### 7.3. Spring Data Neo4j Is Not Identical to JPA Dirty Checking
 
-Đừng áp dụng máy móc:
+Do not apply JPA habits mechanically:
 
 ```text
-JPA: entity managed + change field + flush at commit.
-Neo4j SDN: object graph + mapping/save query theo API SDN.
+JPA: managed entity + mutate field + flush at commit.
+Neo4j SDN: object graph + mapping/save queries per SDN API.
 ```
 
-SDN có persistence state/mapping riêng, không phải Hibernate persistence context quản lý dirty checking giống JPA. Hãy xác định rõ **thao tác nào thực sự ghi database**, lifecycle transaction và query được gửi. Không dựa vào giả định “đổi field của object Java trong transaction là database tự lưu” khi chưa gọi API lưu phù hợp.
+SDN has its own persistence mapping/state rather than Hibernate's dirty-checking persistence context. Know **exactly which calls write to the database**, transaction lifecycles, and generated queries. Never assume "mutating a Java object field inside a transaction saves automatically" without invoking the proper persistence call.
 
-### 7.4. Cycle khi map quan hệ hai chiều
+### 7.4. Cycles When Mapping Bidirectional Relationships
 
-Đồ thị có thể có:
+Graphs can contain cycles:
 
 ```text
 u-42 -> u-51 -> u-90 -> u-42
 ```
 
-Nếu mỗi `UserNode` chứa cả `following` lẫn `followers`, serialization hoặc debugging tự động (ví dụ Lombok `@Data` sinh `toString`/`equals`/`hashCode` theo mọi field) có thể đi vào cycle và gây stack overflow, hoặc kích hoạt ghi sâu không mong muốn.
+If every `UserNode` holds both `following` and `followers`, automatic serialization or debugging (such as Lombok `@Data` generating `toString`/`equals`/`hashCode` across all fields) can hit infinite recursion or trigger unexpectedly deep saves.
 
-Ưu tiên:
+Prefer:
 
-- Entity equality dựa trên ID bất biến đã cấp, tránh dereference relationship collections.
-- Không đưa toàn relationship collections vào `toString()`.
-- API response dùng DTO, không expose entity trực tiếp.
-- Giới hạn trường được ánh xạ, truy vấn riêng những chiều cần dùng.
-- Kiểm thử save/load ở graph có cycle, nhiều relationship và supernode.
+- Basing entity `equals`/`hashCode` on immutable assigned IDs without dereferencing relationship collections.
+- Omitting relationship collections from `toString()`.
+- Returning DTOs from APIs rather than exposing entities directly.
+- Mapping only necessary fields and querying other directions separately.
+- Testing load/save on cyclic graphs, high-edge-count graphs, and supernodes.
 
-## 8. Neo4jRepository: đọc và ghi entity theo khóa
+## 8. Neo4jRepository: Reading and Writing Entities by Key
 
-Spring Data Neo4j có repository abstraction, cho phép triển khai các thao tác CRUD và một số truy vấn theo tên method. Đây là điểm khởi đầu phù hợp cho **entity có ranh giới truy cập tương đối nhỏ**, nhưng không phải thay thế hoàn toàn Cypher.
+Spring Data Neo4j provides a repository abstraction for CRUD and derived query methods. It is a good starting point for **entities with small, well-bounded access scopes**, not a complete replacement for Cypher.
 
-### 8.1. Định nghĩa repository
+### 8.1. Defining a Repository
 
 ```java
 import java.util.Optional;
@@ -577,16 +577,16 @@ public interface UserRepository extends Neo4jRepository<UserNode, String> {
 }
 ```
 
-Ở đây:
+Here:
 
-- `UserNode` là entity có `@Node("User")`.
-- `String` là **kiểu Java của property `@Id`**, không phải kiểu ID nội bộ.
-- `findById("u-42")` của repository tìm theo entity ID đã map.
-- Method derived `findByUidAndTenantId` thể hiện predicate lookup theo hai properties; hiệu quả phụ thuộc constraint/index và mapping.
+- `UserNode` is the entity annotated with `@Node("User")`.
+- `String` is the **Java type of the `@Id` property**, not an internal ID type.
+- `findById("u-42")` looks up by mapped entity ID.
+- Derived method `findByUidAndTenantId` expresses a two-property predicate lookup; performance depends on constraints/indexes and mapping.
 
-Với business ID toàn cục, `findById` có thể phù hợp cho thao tác quản trị nội bộ nhưng **không đủ cho authorization**. Một API đa tenant vẫn cần xác minh user thuộc tenant được phép, chẳng hạn bằng `findByUidAndTenantId` và kiểm tra principal ở application layer.
+With a global business ID, `findById` suits internal administrative operations yet **is insufficient for multi-tenant authorization**. Multi-tenant APIs still need to verify the user belongs to the authorized tenant, e.g., via `findByUidAndTenantId` and principal checks at the application layer.
 
-### 8.2. Tạo User có ID được cấp trước
+### 8.2. Creating a User with a Pre-assigned ID
 
 ```java
 import java.util.UUID;
@@ -600,37 +600,37 @@ if (!uid.equals(saved.getUid())) {
 }
 ```
 
-Ứng dụng gán ID **trước khi gọi save** và phải giữ ID ổn định trong một logical request. Trong một hệ có idempotency key, ID có thể được tạo một lần khi tiếp nhận command và được lưu theo command ID.
+The application assigns the ID **before calling save** and must preserve that ID across retries of the logical request. In systems with idempotency keys, the ID can be generated once on command intake and stored with the command ID.
 
-`save(entity)` là API lưu **entity graph theo mapping hiện hành**; không phải câu `INSERT IGNORE` luôn vô hại và không tự có tính “chỉ tạo nếu chưa có”. Uniqueness constraint, business state và concurrent writes vẫn cần thiết kế.
+`save(entity)` persists **the entity graph according to active mapping**; it is not a harmless `INSERT IGNORE` nor inherently "create-only if absent." Uniqueness constraints, business state, and concurrent writes still require explicit design.
 
-### 8.3. Repository có thể load cả relationship được map
+### 8.3. Repositories May Load Mapped Relationships Too
 
-Khi `UserNode` có field `following`, query/mapper của SDN có thể tải và ánh xạ relationships tùy trường hợp, depth/pattern và cấu hình. Không nên suy rằng:
+When `UserNode` declares `following`, SDN queries/mappers may fetch and populate relationships depending on the query, depth/pattern, and configuration. Never assume:
 
 ```java
 UserNode user = repository.findById(uid).orElseThrow();
 ```
 
-luôn chỉ lấy đúng một node không có cạnh, hoặc luôn tải **mọi** cạnh trong graph. Kết quả phụ thuộc repository query, metadata, phiên bản SDN và cách traversal của mapping. Nếu user có nhiều follower hoặc một graph có cycle, phải xem query/metrics thật và cân nhắc tách read model.
+always fetches strictly one isolated node, nor always fetches **every** edge in the graph. Behavior depends on the repository query, metadata, SDN version, and mapping traversal. For users with many followers or cyclic graphs, inspect generated queries/metrics and consider separate read models.
 
-### 8.4. Derived queries chỉ là một lớp tiện ích
+### 8.4. Derived Queries Are Only a Convenience Layer
 
-Những truy vấn đơn giản như tìm User theo uid hoặc Article theo articleId có thể dùng tên method. Nhưng với:
+Simple lookups like finding a User by `uid` or Article by `articleId` fit derived method names. However, for:
 
-- Tìm bạn bè hai/ba hop.
-- Tính shortest path.
-- Lọc quyền theo toàn path.
-- Kiểm tra số relationship theo timestamp.
-- Trả top-N bài theo mối quan hệ và score.
+- Finding two/three-hop friends.
+- Computing shortest paths.
+- Filtering permissions across full paths.
+- Counting relationships within timestamp ranges.
+- Returning top-N articles by relationship weight/score.
 
-Cypher tường minh thường rõ ràng và dễ PROFILE hơn. **Đừng kéo toàn graph về Java rồi lọc** chỉ vì chưa biết cách viết `@Query`.
+explicit Cypher is clearer and easier to `PROFILE`. **Never pull the whole graph into Java and filter in memory** just to avoid writing `@Query`.
 
-## 9. @Query và vai trò của định danh trong Cypher
+## 9. @Query and the Role of Identity in Cypher
 
-Repository có thể dùng `@Query` cho graph patterns rõ nghĩa. Quan trọng: **Neo4j identity của node vẫn là business key/constraint**, không nên phụ thuộc vào ID nội bộ hoặc vị trí node trong kết quả.
+Repositories can use `@Query` for clear graph patterns. Crucially, **node identity in Neo4j remains the business key/constraint**, not internal IDs or row positions.
 
-### 9.1. Query một node theo tenant
+### 9.1. Querying a Node Scoped by Tenant
 
 ```java
 import java.util.Optional;
@@ -651,11 +651,11 @@ public interface UserLookupRepository
 }
 ```
 
-Đây là ví dụ **chỉ trả node `u`**, không trả relationship columns. Nếu class UserNode có field `following`, kết quả map vào entity có thể **không phản ánh toàn bộ cạnh FOLLOWS hiện có**. Không dùng entity trả về từ query chỉ lấy node như một bản graph hoàn chỉnh rồi gọi `save` để “sửa một field” khi chưa kiểm thử chính xác tác động lên relationships.
+This example **returns only node `u`**, without relationship columns. If `UserNode` has a `following` field, the mapped entity may **not reflect existing FOLLOWS edges**. Never take an entity returned by a node-only query and call `save` to "update one field" without verifying its effect on relationships.
 
-### 9.2. Đọc ID của những người đang theo dõi
+### 9.2. Reading Followed User IDs
 
-Nếu chỉ cần danh sách ID, một query projection giảm khối lượng mapping:
+When only IDs are needed, a projection query cuts mapping overhead:
 
 ```cypher
 MATCH (u:User {uid: $uid, tenantId: $tenantId})
@@ -666,11 +666,11 @@ ORDER BY followedUid
 LIMIT $limit;
 ```
 
-Query này không cần tạo `UserNode` cho mỗi v, không cần mang toàn `following` trong root aggregate. Khi ánh xạ kết quả vào DTO/projection của repository, **hình dạng columns/aliases phải khớp kiểu kết quả** theo cơ chế SDN phiên bản đang dùng.
+This avoids constructing `UserNode` instances for each `v` or loading `following` on the root aggregate. When mapping into repository DTOs/projections, **column shapes and aliases must match** what your SDN version expects.
 
-Đối với query khác domain, luôn parameterize `uid`, `tenantId` và `limit`. Không nối raw user input thành Cypher string, đặc biệt khi lọc theo ID, tên người hoặc đoạn tìm kiếm.
+Always parameterize `uid`, `tenantId`, and `limit`. Never concatenate raw user input into Cypher strings, especially for IDs, names, or search terms.
 
-### 9.3. Đọc quan hệ có thuộc tính
+### 9.3. Reading Relationships with Properties
 
 ```cypher
 MATCH (u:User {uid: $uid, tenantId: $tenantId})
@@ -683,25 +683,25 @@ ORDER BY followedUid
 LIMIT $limit;
 ```
 
-Đối với read-only list API, có thể trả **DTO** thay vì toàn bộ `FollowLink` domain object. Relationship properties class có giá trị khi save/load aggregate cần thông tin trên cạnh; còn query projection trực tiếp thường nhẹ hơn cho một bảng hiển thị.
+For read-only list APIs, return a **DTO** rather than `FollowLink` domain objects. Relationship properties classes shine when saving/loading aggregates needing edge fields; direct query projections are lighter for display lists.
 
-### 9.4. Không dùng internal ID làm khóa giữa các dịch vụ
+### 9.4. Never Use Internal IDs as Cross-Service Keys
 
-Cypher có các hàm làm việc với ID/element ID do Neo4j cung cấp, nhưng chúng không phải business key vĩnh viễn:
+Cypher provides functions for Neo4j internal/element IDs, yet they are not permanent business keys:
 
 ```cypher
-// Một request nghiệp vụ nên lookup bằng property có constraint.
+// A business request should look up by a constrained property.
 MATCH (u:User {uid: $uid})
 RETURN u.uid AS uid;
 ```
 
-Đối với hệ có MongoDB orderId, Redis cache key và Cassandra event identity, **truyền business ID** giữa services. Nếu lưu `id(u)`/`elementId(u)` như một external foreign key lâu dài, thao tác delete/recreate/restore hoặc nâng cấp có thể làm identity mất ý nghĩa. Những ID nội bộ có ích trong phạm vi driver/query tương ứng nhưng không thay thế định danh của domain.
+In systems combining MongoDB `orderId`, Redis cache keys, and Cassandra event identities, **pass business IDs** between services. Storing `id(u)`/`elementId(u)` as a long-term external foreign key risks breakage across deletes/recreates, restores, or upgrades. Internal IDs are useful within driver/query internals, not as domain identity.
 
-## 10. Neo4jClient: targeted Cypher thay vì lưu toàn graph
+## 10. Neo4jClient: Targeted Cypher Instead of Saving the Whole Graph
 
-Spring Data Neo4j cung cấp `Neo4jClient` để chạy Cypher theo phong cách Spring, kết hợp mapping và transaction. Nó phù hợp khi cần **chạm chính xác một node hoặc relationship** mà repository aggregate save có thể quá rộng.
+Spring Data Neo4j offers `Neo4jClient` for executing Cypher in Spring style with mapping and transaction integration. It fits when you want to **touch one exact node or relationship** where repository aggregate saves are overly broad.
 
-### 10.1. Cập nhật tên User không duyệt các cạnh
+### 10.1. Updating User Name Without Touching Edges
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -730,7 +730,7 @@ final class UserNameWriter {
 }
 ```
 
-Đoạn trên cập nhật **một property node**, không có lệnh xóa/ghi relationship. Tuy nhiên, khi MATCH không tìm thấy User, query không sửa gì; **không được coi thành công yên lặng là đã cập nhật đúng một node** nếu API cần phân biệt not-found. Có thể trả số node được match:
+This updates **one node property** without deleting or rewriting relationships. However, when `MATCH` finds no User, the query modifies nothing; **never mistake silent execution for having updated one node** when the API must distinguish not-found. You can return the matched count:
 
 ```cypher
 MATCH (u:User {uid: $uid, tenantId: $tenantId})
@@ -738,9 +738,9 @@ SET u.display_name = $displayName
 RETURN count(u) AS updatedCount;
 ```
 
-Và kiểm tra `updatedCount == 1` ở Java. Nếu ứng dụng quan tâm quyền, hãy xác thực tenant/ownership trước và trong đường update, không cho caller tùy ý chọn UID của người khác.
+and assert `updatedCount == 1` in Java. For authorization, verify tenant/ownership before and during the update rather than letting callers pass arbitrary UIDs.
 
-### 10.2. Tạo một cạnh FOLLOWS có hướng
+### 10.2. Creating One Directed FOLLOWS Edge
 
 ```cypher
 MATCH (from:User {uid: $fromUid, tenantId: $tenantId})
@@ -752,17 +752,17 @@ ON CREATE SET r.followedAt = datetime($followedAt),
 RETURN from.uid AS fromUid, to.uid AS toUid;
 ```
 
-Điểm tốt của query:
+Strengths of this query:
 
-- Match hai endpoints theo **business key** và cùng tenant trước.
-- Không tạo node User ngầm khi UID chưa tồn tại.
-- `WHERE from <> to` từ chối self-follow nếu domain cấm.
-- `MERGE` thể hiện mong muốn không tạo cạnh mới khi pattern đã tồn tại.
-- `ON CREATE` chỉ gán metadata khi cạnh mới được tạo; không ghi đè `followedAt` trên mỗi lần retry.
+- Matches both endpoints by **business key** within the same tenant first.
+- Never silently creates User nodes when UIDs do not exist.
+- `WHERE from <> to` rejects self-follows if disallowed by the domain.
+- `MERGE` expresses intent not to create another edge if the pattern exists.
+- `ON CREATE` sets metadata only when newly created, avoiding overwriting `followedAt` on retries.
 
-Giới hạn: **MERGE không tự hứa uniqueness trong mọi race** khi concurrent writers và schema không có cơ chế ràng buộc phù hợp. Cần kiểm thử đồng thời, uniqueness ở node, cơ chế transaction/idempotency theo business key và cân nhắc relationship key/constraint phù hợp nếu edition/phiên bản Neo4j hỗ trợ.
+Limitation: **MERGE does not guarantee uniqueness under every race** when concurrent writers run without appropriate constraints/locking. Test concurrency, enforce node uniqueness, apply transaction/idempotency rules by business key, and consider relationship key constraints if your Neo4j edition/version supports them.
 
-### 10.3. Xóa một cạnh, không xóa node
+### 10.3. Deleting One Edge Without Deleting Nodes
 
 ```cypher
 MATCH (from:User {uid: $fromUid, tenantId: $tenantId})
@@ -772,11 +772,11 @@ DELETE r
 RETURN count(r) AS removed;
 ```
 
-`DELETE r` chỉ xóa **relationship đã match**, không xóa hai User nodes. Trong trường hợp có nhiều FOLLOWS giữa cùng hai endpoints, query có thể xóa nhiều cạnh; API cần quy định có chấp nhận xóa tất cả hay chỉ một business relationship được định danh.
+`DELETE r` deletes **matched relationships only**, preserving both User nodes. If duplicate `FOLLOWS` edges exist between those two endpoints, this deletes all of them; decide by policy whether unfollow removes all edges or targets a specifically identified relationship.
 
-Khi yêu cầu “bỏ follow” phải idempotent, việc không tìm thấy cạnh có thể được xem là trạng thái đích đã đạt, nhưng vẫn phải phân biệt **User không tồn tại** và **caller không có quyền** theo hợp đồng bảo mật.
+When "unfollow" must be idempotent, finding zero edges may mean the target state already holds, though you must still separate **User does not exist** from **caller lacks permission** per security contract.
 
-### 10.4. Trả DTO từ Neo4jClient
+### 10.4. Returning DTOs from Neo4jClient
 
 ```java
 import java.util.Collection;
@@ -819,23 +819,23 @@ final class FollowedUserReader {
 }
 ```
 
-Đây là cách map trực tiếp columns sang DTO nhỏ, không load `Set<UserNode>` và không trả `Node` raw. Tên methods/callback của `Neo4jClient` cần được dùng theo phiên bản Spring Data Neo4j trong dự án; ví dụ minh họa nhánh imperative, không dùng cho stack reactive nếu chưa chọn các API tương ứng.
+This maps columns straight to small DTOs without loading `Set<UserNode>` or returning raw `Node` values. Match `Neo4jClient` method/callback signatures to your project's Spring Data Neo4j version; the example shows the imperative stack, not reactive APIs.
 
-### 10.5. Cảnh báo khi trộn repository save và targeted update
+### 10.5. Warning Against Mixing Repository Save and Targeted Updates
 
-Một transaction/service có thể:
+A transaction/service might:
 
-1. Load User và các relationships.
-2. Dùng Cypher trực tiếp đổi thuộc tính/cạnh.
-3. Sau đó gọi `userRepository.save(user)` với object đã load **trước bước 2**.
+1. Load a User and relationships.
+2. Run direct Cypher to update properties/edges.
+3. Call `userRepository.save(user)` with the object loaded **before step 2**.
 
-Điều này có nguy cơ **ghi đè trạng thái mới bằng state cũ** hoặc đồng bộ lại relationship collection theo snapshot cũ. Hãy chọn một phương pháp sở hữu rõ ràng cho từng command và quản lý version/concurrency. Nếu phải phối hợp hai kiểu API trong cùng transaction, cần tính lại aggregate state từ nguồn mới nhất hoặc dùng các guard có điều kiện.
+This risks **overwriting newer state with stale state** or re-syncing relationship collections to an old snapshot. Assign clear ownership per command and enforce versioning/concurrency. If two APIs must combine in one transaction, reload or guard state conditionally.
 
-## 11. Transaction, optimistic locking và kết quả không chắc chắn
+## 11. Transactions, Optimistic Locking, and Uncertain Outcomes
 
-Neo4j hỗ trợ transaction cho graph operations trong phạm vi database/topology được triển khai. Spring Data Neo4j tích hợp với Spring transaction management, cho phép gom các bước ghi Neo4j trong cùng một unit of work.
+Neo4j supports transactions for graph operations within the deployed database/topology. Spring Data Neo4j integrates with Spring transaction management so Neo4j writes share a unit of work.
 
-### 11.1. Dùng @Transactional đúng phạm vi
+### 11.1. Scoping @Transactional Properly
 
 ```java
 import org.springframework.stereotype.Service;
@@ -881,11 +881,11 @@ public class FollowService {
 }
 ```
 
-Ví dụ là một transaction **chỉ với Neo4j**. Nó giả định ID và tenant đã được validate/ủy quyền trước khi gọi service. `true` chỉ cho biết pattern match/merge thành công tại thời điểm giao dịch; không có nghĩa một email notification hoặc một MongoDB record ở ngoài Neo4j cũng đã được ghi.
+This transaction **covers Neo4j only**. It assumes IDs and tenant are validated/authorized prior to the service call. `true` means pattern match/merge succeeded at transaction time, not that an email notification or MongoDB record outside Neo4j also wrote.
 
-Nếu `false`, cần phân biệt source không tồn tại, target không tồn tại và caller không có quyền theo policy. Không trả raw lỗi “User B tồn tại ở tenant khác” cho một caller không được phép tra cứu User B.
+When `false`, distinguish missing source, missing target, and unauthorized caller per policy. Never leak "User B exists in another tenant" to an unauthorized caller.
 
-### 11.2. Read-only transaction
+### 11.2. Read-Only Transactions
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -899,41 +899,41 @@ public UserSummary readSummary(String tenantId, String uid) {
 }
 ```
 
-Đây là method minh họa nằm trong một Spring service có `userRepository` đã inject. `readOnly=true` truyền ý định chỉ đọc vào transaction infrastructure theo hỗ trợ của framework; không dùng nó thay thế database authorization hoặc kiểm soát query nặng.
+This illustrative method belongs inside a Spring service with `userRepository` injected. `readOnly=true` signals read-only intent to transaction infrastructure as supported by the framework; never use it instead of database authorization or heavy-query guards.
 
-### 11.3. Optimistic locking bằng @Version
+### 11.3. Optimistic Locking with @Version
 
-Khi hai request load cùng User rồi cập nhật display name, có nguy cơ **lost update**:
+When two requests load the same User and update display name, **lost updates** can occur:
 
 ```text
-T1  A đọc name='An', version=4.
-T2  B đọc name='An', version=4.
-T3  A đổi name='Anh', lưu version=5.
-T4  B đổi name='Bình', ghi đè nếu không kiểm tra version.
+T1  A reads name='An', version=4.
+T2  B reads name='An', version=4.
+T3  A changes name='Anh', saves version=5.
+T4  B changes name='Bình', overwrites without checking version.
 ```
 
-Spring Data cung cấp optimistic locking trên các entity/versions được hỗ trợ bằng annotation như:
+Spring Data supports optimistic locking on supported entities/versions via annotations like:
 
 ```java
 import org.springframework.data.annotation.Version;
 
-// Thêm vào UserNode khi SDN version đang dùng hỗ trợ:
+// Add to UserNode when supported by your SDN version:
 @Version
 private Long version;
 ```
 
-Với repository save do SDN quản lý, trường version có thể được kiểm tra/tăng theo cơ chế optimistic locking của framework; khi ghi trên version cũ, cần xử lý conflict thay vì coi thành công. **Phải kiểm tra API và behavior của phiên bản SDN**; đặc biệt không tự suy rằng `@Version` bảo vệ mọi đường ghi.
+With SDN-managed repository saves, the version field is checked/incremented per the framework's optimistic locking mechanism; writing against an old version raises a conflict rather than succeeding silently. **Verify API and behavior in your SDN version**; never assume `@Version` guards every write path automatically.
 
-Quan trọng:
+Crucially:
 
-- Nếu **Cypher trực tiếp** thực hiện `SET u.display_name = ...` mà không kiểm tra version, nó có thể **bỏ qua optimistic locking của repository**.
-- Nếu một writer khác không cập nhật version, phiên bản lưu có thể không phản ánh mutation đó.
-- Optimistic locking của một User không tự bảo vệ bất biến trên nhiều User, Article hoặc những side effects bên ngoài Neo4j.
-- Version là **cơ chế kiểm soát cạnh tranh**, không phải một lựa chọn “để query nhanh hơn”.
+- If **direct Cypher** runs `SET u.display_name = ...` without checking version, it can **bypass repository optimistic locking**.
+- If another writer omits updating version, stored versions can fall behind mutations.
+- Optimistic locking on one User does not guard invariants across multiple Users, Articles, or external side effects outside Neo4j.
+- Versioning is a **concurrency control mechanism**, not an option "to make queries faster."
 
-### 11.4. Conditional update với version trong Cypher
+### 11.4. Conditional Update with Version in Cypher
 
-Khi muốn thao tác **targeted update** vẫn bảo vệ concurrency:
+When a **targeted update** still needs concurrency protection:
 
 ```cypher
 MATCH (u:User {uid: $uid, tenantId: $tenantId})
@@ -943,28 +943,28 @@ SET u.display_name = $displayName,
 RETURN u.uid AS uid, u.version AS newVersion;
 ```
 
-Nếu không có row trả về, có thể là User không tồn tại hoặc version không khớp. Dịch vụ nên đọc lại/đối chiếu để trả lỗi `NOT_FOUND` hoặc `CONFLICT` một cách phù hợp, không tự retry vô hạn khi business intent đã cũ.
+If zero rows return, either the User does not exist or the version mismatched. Re-read/reconcile to return `NOT_FOUND` or `CONFLICT` appropriately rather than retrying infinitely with stale business intent.
 
-**Chỉ áp dụng mẫu này khi property version đang được quản lý thống nhất.** Nếu SDN mặc định có tên property khác hoặc chiến lược `@Version` riêng, phải đối chiếu và giữ cùng cơ chế. Không có bảo đảm đúng nếu một phần code tăng `u.version` còn phần khác update node nhưng quên version.
+**Apply this pattern only when the version property is managed consistently across all writers.** If SDN uses a specific property name or `@Version` convention, align with it. Correctness breaks if one path increments `u.version` while another updates the node without updating version.
 
-### 11.5. Timeout sau commit và idempotency
+### 11.5. Timeout After Commit and Idempotency
 
-Giả sử Neo4j commit relationship, nhưng client Java timeout trước khi nhận ACK:
+Suppose Neo4j commits a relationship, yet the Java client times out before receiving the ACK:
 
 ```text
-T1  Java gửi FOLLOW(from=u-42,to=u-51,requestId=R42).
-T2  Neo4j có thể đã commit FOLLOWS.
-T3  Response mất do sự cố mạng.
-T4  Java gửi lại R42.
+T1  Java sends FOLLOW(from=u-42,to=u-51,requestId=R42).
+T2  Neo4j may have committed FOLLOWS.
+T3  Response is lost due to network failure.
+T4  Java resends R42.
 ```
 
-Ứng dụng **không được suy ra “timeout nghĩa là chưa có cạnh”**. Một thao tác idempotent nên có business key ổn định; dùng MATCH/MERGE đúng pattern, constraint phù hợp và kiểm tra trạng thái hiện tại. Nếu còn side effect (notification, audit, event), cần receipt/outbox hoặc workflow có ID chống gửi lại.
+The application **must not conclude "timeout means the edge was not written."** Idempotent operations need stable business keys, proper MATCH/MERGE patterns, constraints, and state lookups. When external side effects exist (notifications, audits, events), use receipts/outbox or deduplicated workflow IDs.
 
-Một callback transaction được retry bởi driver/framework có thể **chạy nhiều lần**; tuyệt đối tránh gửi email, gọi payment API hoặc ghi Redis counter không idempotent **bên trong callback retryable**.
+Transaction callbacks retried by the driver/framework can **execute multiple times**; strictly avoid sending emails, calling payment APIs, or incrementing non-idempotent Redis counters **inside retryable callbacks**.
 
-### 11.6. Neo4j transaction không bao trùm các kho NoSQL khác
+### 11.6. Neo4j Transactions Do Not Cover Other NoSQL Stores
 
-Một Spring method:
+A Spring method running:
 
 ```text
 Neo4j: MERGE relationship
@@ -973,15 +973,15 @@ Redis: SET cache
 Cassandra: INSERT audit event
 ```
 
-không tự có một **distributed ACID transaction** chỉ bởi annotation `@Transactional`. Transaction manager được chọn thường quản lý một resource; phối hợp nhiều kho cần thiết kế orchestration, outbox/saga, idempotent consumers và reconciliation theo đúng source of truth.
+does not automatically form a **distributed ACID transaction** just because of `@Transactional`. The selected transaction manager normally manages one resource; coordinating multiple stores requires orchestration, outbox/sagas, idempotent consumers, and reconciliation anchored at the proper source of truth.
 
-## 12. Uniqueness constraint và định danh ở mức database
+## 12. Uniqueness Constraints and Database-Level Identity
 
-Annotation là mô tả mapping trong Java. **Constraint Neo4j mới bảo vệ dữ liệu khi có nhiều writer và khi có truy cập trực tiếp ngoài SDN**.
+Annotations describe mapping in Java. **Neo4j constraints protect data when multiple writers or direct non-SDN access exist.**
 
-### 12.1. Node identity constraint
+### 12.1. Node Identity Constraints
 
-Nếu UID toàn cục được lưu trên User:
+When global UIDs are stored on User:
 
 ```cypher
 CREATE CONSTRAINT user_uid_unique IF NOT EXISTS
@@ -989,7 +989,7 @@ FOR (u:User)
 REQUIRE u.uid IS UNIQUE;
 ```
 
-Với Article và Topic:
+For Article and Topic:
 
 ```cypher
 CREATE CONSTRAINT article_id_unique IF NOT EXISTS
@@ -1001,51 +1001,51 @@ FOR (t:Topic)
 REQUIRE (t.tenantId, t.slug) IS UNIQUE;
 ```
 
-Các constraint tạo điều kiện bảo vệ uniqueness ở database và có thể tạo index backing phù hợp cho lookup, nhưng chúng **không tự bảo đảm dữ liệu đầy đủ** nếu các property được phép thiếu. Khi muốn bắt buộc identity property hiện diện, cần cơ chế validation/constraint cho existence hoặc node key phù hợp Neo4j edition/phiên bản.
+Constraints enforce database uniqueness and provide backing indexes for lookups, yet they **do not guarantee property presence** if properties may be null/omitted. When identity properties must always exist, use existence or node-key constraints supported by your Neo4j edition/version alongside validation.
 
-### 12.2. Vì sao uniqueness cần thiết với MERGE?
+### 12.2. Why Is Uniqueness Essential with MERGE?
 
-Xét hai requests:
+Consider two requests:
 
 ```cypher
 MERGE (u:User {uid: 'u-42'})
 ON CREATE SET u.tenantId = 't-7';
 ```
 
-Nếu không có uniqueness constraint, concurrent writes hoặc code tạo node qua `CREATE` có thể tạo các node có cùng business UID. `MERGE` **không phải unique constraint thay thế**. Khi constraint tồn tại, cuộc đua có thể dẫn tới **conflict/error ở một writer**, cần phân loại và xử lý; không tiếp tục như thể cả hai đều tạo một identity riêng.
+Without a uniqueness constraint, concurrent writes or `CREATE` paths can produce multiple nodes sharing the same business UID. `MERGE` **is not a substitute for a unique constraint**. With the constraint in place, a race produces a **conflict/error on one writer**, which must be classified and handled rather than pretending both created distinct identities.
 
-Một ngoại lệ không phải lời giải: “tìm thấy hai nodes thì lấy node đầu tiên”. Điều này biến inconsistency thành behavior khó đoán và có thể làm relationship liên kết sai người.
+A common anti-fix—"if two nodes are found, take the first"—turns inconsistency into unpredictable behavior and can attach relationships to the wrong node.
 
-### 12.3. Identity relationship không giống identity node
+### 12.3. Relationship Identity Differs from Node Identity
 
-Đồ thị:
+A graph:
 
 ```cypher
 (u1)-[r1:FOLLOWS]->(u2)
 (u1)-[r2:FOLLOWS]->(u2)
 ```
 
-có thể có hai relationship khác nhau cùng endpoints và type. `@RelationshipId` trong object `FollowLink` cho phép SDN nhận diện một cạnh trong quá trình mapping, **không tự cấm r1 và r2 cùng tồn tại**.
+can hold two distinct relationships with identical endpoints and type. `@RelationshipId` in `FollowLink` lets SDN identify one mapped edge, **not automatically forbid `r1` and `r2` from coexisting**.
 
-Nếu nghiệp vụ yêu cầu “một cặp follower–followed chỉ có một quan hệ”, lựa chọn gồm:
+If business rules dictate "at most one relationship per follower–followed pair," options include:
 
-1. Giữ endpoint node identity với uniqueness constraints.
-2. Dùng transaction/`MERGE` pattern được thiết kế rõ, kiểm thử concurrency và retry.
-3. Nếu dùng relationship key riêng như `followKey`, tạo ràng buộc uniqueness tương ứng khi Neo4j edition/phiên bản hỗ trợ.
-4. Xây cleanup/migration cho các duplicate edges đã tồn tại; constraint mới không tự dọn dữ liệu lỗi trước khi tạo.
+1. Enforcing uniqueness constraints on endpoint node identities.
+2. Using clear transaction/`MERGE` patterns tested under concurrency and retries.
+3. Adding a relationship key like `followKey` with a relationship uniqueness constraint when supported by your Neo4j edition/version.
+4. Cleaning/migrating existing duplicate edges; new constraints do not automatically clean legacy duplicates.
 
-### 12.4. Khi cần một cạnh có business ID
+### 12.4. When an Edge Needs Its Own Business ID
 
-Một event có thể tham chiếu “mối quan hệ membership M42”, cần identity bền vững khi di chuyển qua Kafka, Cassandra và Neo4j. **Không dùng internal relationship ID** trong event. Có thể:
+An event might reference "membership relationship M42," needing a durable identity across Kafka, Cassandra, and Neo4j. **Never use the internal relationship ID** in events. Instead:
 
-- Lưu một property `membershipId = 'M42'` trên relationship và enforce uniqueness khi có tính năng tương ứng.
-- Hoặc mô hình membership là node `(:Membership {membershipId:'M42'})` nếu lifecycle, trạng thái, audit history và các kết nối khác khiến nó thực sự là aggregate độc lập.
+- Store a `membershipId = 'M42'` property on the relationship and enforce uniqueness where supported.
+- Or model membership as a node `(:Membership {membershipId:'M42'})` if its lifecycle, states, audit history, and extra edges make it an independent aggregate.
 
-Chọn dựa trên domain, không coi mọi relationship cần business ID hoặc mọi relationship props phải biến thành node.
+Decide from domain requirements rather than giving every edge a business ID or turning every relationship with properties into a node.
 
-## 13. Property mapping: kiểu dữ liệu và những gì không phải document
+## 13. Property Mapping: Data Types and What Is Not a Document
 
-Neo4j property model khác MongoDB document. Một node có properties nhưng không phải một nested JSON object tùy ý chứa toàn bộ cấu trúc con:
+Neo4j's property model differs from MongoDB documents. A node holds properties, not an arbitrary nested JSON object containing whole sub-structures:
 
 ```cypher
 (:User {
@@ -1056,72 +1056,72 @@ Neo4j property model khác MongoDB document. Một node có properties nhưng kh
 })
 ```
 
-### 13.1. Kiểu property thông dụng
+### 13.1. Common Property Types
 
-| Java/domain | Neo4j property thường dùng | Cần chú ý |
+| Java / Domain | Common Neo4j Property | Things to Watch |
 |---|---|---|
-| `String` | String | UTF-8, độ dài, chuẩn hóa và indexing |
-| `long`/`Long` | Integer | Không dùng internal ID làm business key |
-| `double`/`Double` | Float | Không phù hợp tiền tệ cần chính xác thập phân |
-| `boolean`/`Boolean` | Boolean | Phân biệt thiếu property với false |
-| `String[]`/list kiểu đơn giản được hỗ trợ | Array/List property | Các giá trị phải phù hợp property value types của Neo4j |
-| `LocalDate` | Date | Không có thời điểm/offset |
-| `LocalDateTime` | LocalDateTime | Không chứa timezone |
-| `ZonedDateTime` | DateTime | Có instant/zone theo representation được hỗ trợ |
-| `BigDecimal` | Không nên giả định native decimal tùy ý | Quy định representation bảo toàn độ chính xác |
-| Object graph nested tùy ý | Không tự là nested document property | Dùng node+relationship hoặc flatten conversion |
+| `String` | String | UTF-8, length limits, normalization, and indexing |
+| `long`/`Long` | Integer | Never use internal ID as business key |
+| `double`/`Double` | Float | Unsuitable for exact decimal currency |
+| `boolean`/`Boolean` | Boolean | Distinguish missing property from `false` |
+| `String[]`/supported simple lists | Array/List property | Elements must fit Neo4j property value types |
+| `LocalDate` | Date | No time-of-day or offset |
+| `LocalDateTime` | LocalDateTime | Contains no timezone |
+| `ZonedDateTime` | DateTime | Carries instant/zone per supported representation |
+| `BigDecimal` | Do not assume arbitrary native decimal | Define precision-preserving representation |
+| Arbitrary nested object graph | Not natively a nested document property | Use nodes+relationships or flattened conversions |
 
-Chọn currency/minor units hoặc representation Decimal theo domain. Neo4j không có cùng tập kiểu BSON như MongoDB; dùng Double cho giá tiền chỉ vì property mapping đơn giản có thể gây sai số. Nếu ứng dụng phải lọc theo số tiền chính xác, cân nhắc lưu `priceMinorUnits` trong phạm vi `long` và `currency` như String (cùng quy tắc đã thống nhất với source).
+Choose minor currency units or decimal representations per domain. Neo4j lacks MongoDB's BSON type set; storing prices as `Double` merely for mapping convenience risks rounding drift. If exact monetary filtering is needed, consider storing `priceMinorUnits` as `long` and `currency` as `String` (consistent with the source of truth).
 
-### 13.2. @Property chỉ đổi tên property
+### 13.2. @Property Only Renames the Property
 
 ```java
 @Property("display_name")
 private String displayName;
 ```
 
-Annotation trên **không** biến field thành một node khác hoặc relationship. Nó đổi mapping property. Nếu database trước đây có `displayName` nhưng code mới đọc `display_name`, đó là **thay đổi schema**, cần migration và tương thích khi rolling deployment.
+This annotation **does not** turn a field into a separate node or relationship. It changes the property mapping name. If the database previously stored `displayName` and new code reads `display_name`, that is a **schema change** requiring migration and rolling-deployment compatibility.
 
-### 13.3. Null khác một giá trị mặc định
+### 13.3. Null Differs from a Default Value
 
-Trong Neo4j, property không có giá trị có hành vi khác với String rỗng hoặc số 0. Đừng lưu:
+In Neo4j, an absent property behaves differently from an empty string or `0`. Avoid storing:
 
 ```text
 priceMinorUnits = 0
 ```
 
-chỉ vì một node cũ thiếu giá. Nếu giá không biết, nghiệp vụ phải quyết định dùng null/thiếu property, trạng thái `UNKNOWN` hoặc từ chối/migrate dữ liệu. Entity constructor/validation cần bảo vệ invariant; annotation mapping không tự đảm bảo mọi domain rule.
+merely because an old node lacked a price. When a value is unknown, decide whether to keep it null/absent, mark `UNKNOWN`, or reject/migrate the data. Entity constructors/validation enforce invariants; mapping annotations alone do not enforce domain rules.
 
-### 13.4. Complex values nên ánh xạ ra sao?
+### 13.4. How Should Complex Values Be Mapped?
 
-Nếu Java có:
+Given:
 
 ```java
 record Address(String city, String postalCode) {}
 ```
 
-các lựa chọn:
+options include:
 
-- Flatten thành hai properties `addressCity`, `addressPostalCode` của User.
-- Dùng cơ chế conversion/composite property mapping được Spring Data Neo4j hỗ trợ **khi cấu trúc đơn giản và nhất quán**, kiểm tra tên property và converter.
-- Tạo `(:Address)` node và relationship nếu địa chỉ có identity, được chia sẻ, query quan hệ hoặc có lifecycle riêng.
-- Lưu một String JSON khi đó thực sự là payload opaque; hiểu rằng Neo4j không tự index/query subfield như document mapping của MongoDB.
+- Flatten into two properties `addressCity` and `addressPostalCode` on User.
+- Use SDN-supported composite property mapping/converters **when the structure is simple and uniform**, verifying property names and converters.
+- Model `(:Address)` as a node and relationship if addresses have identity, sharing, relational queries, or separate lifecycles.
+- Store a JSON string when it is genuinely an opaque payload, recognizing Neo4j will not index/query subfields like MongoDB documents.
 
-**Không bắt chước MongoDB embedded document bằng cách nhét object Java tùy ý vào một Neo4j property**; codec/mapping không tự xử lý mọi nested Map và list of objects.
+**Never mimic MongoDB embedded documents by stuffing arbitrary Java objects into a Neo4j property**; codecs/mappers do not automatically handle arbitrary nested maps and lists of objects.
 
-### 13.5. Ngày giờ trên relationship
+### 13.5. Temporal Values on Relationships
 
-`FollowLink.followedAt` dùng `ZonedDateTime` trong ví dụ để có kiểu thời gian tương thích với Neo4j temporal values theo driver/mapping hiện đại. Nếu client gửi timestamp text:
+`FollowLink.followedAt` uses `ZonedDateTime` in our example to align with Neo4j temporal values in modern drivers/mappers. If clients submit text timestamps:
 
 ```cypher
 SET r.followedAt = datetime($followedAt)
 ```
 
-thì cần validate ISO timestamp/zone theo chính sách. Không coi `LocalDateTime` không có timezone là cùng ngữ nghĩa với instant UTC. Với event ordering qua nhiều service, dùng revision/sequence ổn định khi cần, không dựa hoàn toàn vào đồng hồ mỗi JVM.
+validate ISO format/zones per policy. Never treat a zone-less `LocalDateTime` as equivalent to a UTC instant. For cross-service event ordering, rely on stable revisions/sequences rather than JVM clocks alone.
 
-### 13.6. Serialization Java khác persistence mapping
+### 13.6. Java Serialization Differs from Persistence Mapping
 
-Ba lớp độc lập:
+Three independent layers:
 
 ```mermaid
 flowchart LR
@@ -1130,15 +1130,15 @@ flowchart LR
     C --> D[(Neo4j nodes, edges, properties)]
 ```
 
-Một `@JsonIgnore` trên Java class không thay thế authorization hoặc SDN mapping. Một `@Relationship` cũng không quyết định Jackson sẽ render graph như thế nào. Tách DTO và mapping, tránh lộ toàn node/cạnh có chứa data nhạy cảm.
+`@JsonIgnore` on a Java class neither replaces authorization nor changes SDN mapping. Nor does `@Relationship` dictate how Jackson renders the graph. Separate DTOs from persistence entities to avoid exposing whole nodes/edges with sensitive fields.
 
-## 14. Index, query plan và mô hình hóa đường đọc
+## 14. Indexes, Query Plans, and Modeling Read Paths
 
-Một `@Id String uid` định nghĩa ID cho SDN; **query performance và uniqueness ở Neo4j** vẫn cần schema phù hợp. Đối với graph nhiều triệu node, chọn **nút neo có index** trước khi mở rộng quan hệ thường là quyết định quan trọng.
+`@Id String uid` defines SDN entity identity; **Neo4j query performance and uniqueness** still require proper schema definitions. On graphs with millions of nodes, picking an **indexed anchor node** before expanding relationships is critical.
 
-### 14.1. Index phục vụ lookup source node
+### 14.1. Indexes for Source Node Lookups
 
-Ví dụ:
+Example:
 
 ```cypher
 CREATE CONSTRAINT user_uid_unique IF NOT EXISTS
@@ -1150,7 +1150,7 @@ FOR (u:User)
 ON (u.tenantId);
 ```
 
-Query theo ID:
+Lookup by ID:
 
 ```cypher
 MATCH (u:User {uid: $uid, tenantId: $tenantId})
@@ -1161,9 +1161,9 @@ ORDER BY followedUid
 LIMIT $limit;
 ```
 
-Neo4j có thể dùng backing index của unique constraint trên `uid` để tìm rất ít source nodes rồi kiểm tra tenant và mở rộng FOLLOWS. Nhưng **có index không bảo đảm query chắc chắn dùng index**: planner cân nhắc predicate, statistics, graph cardinality và runtime. Với query chỉ lọc `tenantId`, một tenant rất lớn vẫn có thể tạo nhiều node dù index hỗ trợ tìm tenant.
+Neo4j can use the unique constraint's backing index on `uid` to locate few source nodes, then verify tenant and expand `FOLLOWS`. Still, **having an index does not guarantee a query uses it**: the planner weighs predicates, statistics, cardinality, and runtime. A query filtering only `tenantId` for a huge tenant can still touch vast numbers of nodes despite an index.
 
-### 14.2. PROFILE và EXPLAIN
+### 14.2. PROFILE and EXPLAIN
 
 ```cypher
 EXPLAIN
@@ -1172,7 +1172,7 @@ MATCH (u)-[:FOLLOWS]->(other:User)
 RETURN other.uid;
 ```
 
-`EXPLAIN` hiển thị kế hoạch dự kiến và không thực thi data query. `PROFILE`:
+`EXPLAIN` shows the planned operators without executing data operations. `PROFILE`:
 
 ```cypher
 PROFILE
@@ -1182,25 +1182,25 @@ RETURN other.uid
 LIMIT 20;
 ```
 
-thực thi query và cung cấp runtime statistics khi được hỗ trợ. Chỉ dùng `PROFILE` cho read query phù hợp trong môi trường được cấp quyền; nó thực thi cả write query nếu bạn đưa vào.
+executes the query and reports runtime statistics where supported. Use `PROFILE` only on read queries in authorized environments; it will execute write mutations if given a write query.
 
-Kiểm tra:
+Inspect:
 
-| Operator/khái niệm plan | Điều cần quan sát |
+| Plan Operator / Concept | What to Observe |
 |---|---|
-| `NodeUniqueIndexSeek` / index seek | Có lookup source bằng key chọn lọc không? |
-| `NodeByLabelScan` / all nodes scan | Có quét nhiều node không cần thiết? |
-| `Expand(All)` / relationship expansion | Từ một source tạo bao nhiêu rows? |
-| `VarLengthExpand` | Path độ dài biến thiên có upper bound và fan-out hợp lý không? |
-| `Filter` | Điều kiện tenant/status được áp sau bao nhiêu rows? |
-| `Sort`, `Distinct`, `Aggregation` | Có materialize nhiều rows để trả vài kết quả không? |
-| DB hits, rows và memory | Chi phí thực tế nằm ở lookup hay traversal? |
+| `NodeUniqueIndexSeek` / index seek | Does the source lookup use a selective key? |
+| `NodeByLabelScan` / all nodes scan | Is it scanning unneeded nodes? |
+| `Expand(All)` / relationship expansion | How many rows fan out from one source? |
+| `VarLengthExpand` | Do variable-length paths have upper bounds and controlled fan-out? |
+| `Filter` | Are tenant/status predicates applied only after expensive traversal? |
+| `Sort`, `Distinct`, `Aggregation` | Does it materialize many rows just to return a few? |
+| DB hits, rows, and memory | Is cost in the anchor lookup or in the traversal? |
 
-Một User được tìm bằng index nhưng có **10 triệu followers** vẫn có thể là supernode. Index chỉ giúp tìm gốc, không biến toàn bộ traversal thành O(1). Không mặc định query `LIMIT 20` sẽ không tốn nhiều công việc nếu cần sort/filter trước limit.
+A User located via index who has **10 million followers** is still a supernode. An index speeds up locating the root, not turning the entire traversal into O(1). Never assume `LIMIT 20` avoids heavy sorting/filtering prior to the limit.
 
-### 14.3. Query từ relationship không cần load object graph
+### 14.3. Querying Relationships Without Loading an Object Graph
 
-Muốn tìm người được u-42 theo dõi nhiều nhất hai hop:
+To find users within two hops of `u-42`:
 
 ```cypher
 MATCH (start:User {uid: $uid, tenantId: $tenantId})
@@ -1213,23 +1213,23 @@ ORDER BY minHops, candidateUid
 LIMIT $limit;
 ```
 
-Query không yêu cầu khai báo `@Relationship` hai lớp trên entity để Java tự traverse. Nó dùng Cypher xử lý graph và trả DTO. Nếu hướng relationship, tenant filter hoặc hop bound sai, việc SDN entity mapping “chạy được” không thể cứu tính đúng của query.
+This query requires no two-layer `@Relationship` mapping on the entity for Java to traverse. It processes the graph in Cypher and returns DTOs. If relationship direction, tenant filters, or hop bounds are wrong, "working" SDN entity mapping will not save query correctness.
 
-### 14.4. Tạo index không đồng nghĩa migration đã hoàn tất
+### 14.4. Creating an Index Does Not Complete a Migration
 
-Trước khi tạo unique constraint:
+Before adding a unique constraint:
 
-1. Thống kê duplicate business keys (nếu đã có dữ liệu).
-2. Làm sạch identity, chuẩn hóa property name/type.
-3. Triển khai migration index/constraint có quản lý phiên bản.
-4. Kiểm tra schema object đã **online** trước khi dựa vào index.
-5. Phân tích query plan/latency trước và sau migration.
+1. Audit duplicate business keys (if data already exists).
+2. Clean identities and normalize property names/types.
+3. Deploy version-controlled index/constraint migrations.
+4. Verify schema objects are **online** before relying on them.
+5. Inspect query plans/latencies before and after migration.
 
-Nếu dữ liệu đang có duplicate `User.uid`, tạo unique constraint có thể thất bại. Không tự sửa bằng cách xóa ngẫu nhiên một node, vì các relationships có thể đang nối đến cả hai bản ghi và cần quy trình merge/rewire theo business key.
+If existing data has duplicate `User.uid` values, creating the unique constraint will fail. Never "fix" duplicates by deleting one node randomly, because relationships may point to both records and require a business-key merge/rewire workflow.
 
-## 15. Multi-tenancy, quyền truy cập và kiểm soát graph scope
+## 15. Multi-tenancy, Access Control, and Graph Scope
 
-Một trường `tenantId` trên User không tự tạo **tenant isolation** cho mọi graph path. Giả sử:
+A `tenantId` property on User does not automatically enforce **tenant isolation** across graph paths. Suppose:
 
 ```cypher
 (:User {uid:'u-42', tenantId:'t-7'})
@@ -1237,11 +1237,11 @@ Một trường `tenantId` trên User không tự tạo **tenant isolation** cho
 (:User {uid:'u-88', tenantId:'t-8'})
 ```
 
-Nếu policy cấm cross-tenant follow, cạnh trên là **dữ liệu không hợp lệ** dù cả hai nodes có unique UID. Một query neo ở User t-7 nhưng không lọc target vẫn có thể trả node của tenant t-8.
+If policy forbids cross-tenant follows, that edge is **invalid data** even though both nodes have unique UIDs. A query anchored at a `t-7` User without filtering targets can expose a `t-8` node.
 
-### 15.1. Bảo vệ ở đường ghi và đường đọc
+### 15.1. Guarding Both Write and Read Paths
 
-Khi tạo cạnh:
+When creating edges:
 
 ```cypher
 MATCH (from:User {uid: $fromUid, tenantId: $tenantId})
@@ -1250,9 +1250,9 @@ WHERE from <> to
 MERGE (from)-[:FOLLOWS]->(to);
 ```
 
-Đường ghi chỉ nối endpoints cùng tenant, trong trường hợp chính sách ứng dụng không cho cross tenant. Nhưng một hệ có nhiều writers, scripts hoặc admin tooling phải **tuân cùng invariant**. Không chỉ dựa vào một service duy nhất đã validate.
+The write path links only endpoints in the same tenant when cross-tenant links are prohibited. Every writer, script, and admin tool must **enforce the same invariant**—relying on a single validated service is insufficient.
 
-Khi đọc nhiều hop:
+When reading multiple hops:
 
 ```cypher
 MATCH (start:User {uid: $uid, tenantId: $tenantId})
@@ -1262,29 +1262,29 @@ RETURN DISTINCT candidate.uid AS uid
 LIMIT $limit;
 ```
 
-Filter `all(...)` hạn chế kết quả logic theo tenant, nhưng planner có thể phải expand qua một số path trước khi áp predicate. Vì vậy cần **tránh tạo cross-tenant edges tại nguồn**, không coi post-filter là biện pháp đầy đủ cho cả correctness lẫn performance.
+The `all(...)` predicate restricts logical results by tenant, though the planner may expand paths before checking predicates. Therefore **prevent cross-tenant edges at write time** rather than relying solely on post-filtering for correctness and performance.
 
-### 15.2. @Id không phải authorization
+### 15.2. @Id Is Not Authorization
 
-`userRepository.findById(uid)` nhận ID hợp lệ và có thể tìm đúng User bất kể caller có quyền. Cần:
+`userRepository.findById(uid)` accepts any valid ID and can retrieve the User regardless of caller permissions. Ensure:
 
-- Xác thực principal/tenant từ ngữ cảnh được tin cậy.
-- Áp điều kiện tenant/ownership vào query.
-- Kiểm soát những loại relationship được phép đọc/ghi.
-- Trả projection theo quyền, không serialize raw entity graph.
-- Có Neo4j role/privilege/network controls tương ứng edition và deployment.
+- Principal/tenant verification from trusted auth context.
+- Tenant/ownership predicates in queries.
+- Restrictions on readable/writable relationship types.
+- Authorized projections rather than raw entity-graph serialization.
+- Neo4j roles/privileges/network controls matching your edition and deployment.
 
-Không để HTTP client truyền một `tenantId` tùy ý rồi coi nó là bằng chứng được phép đọc tenant đó.
+Never accept an arbitrary `tenantId` from an HTTP client and treat it as proof of access rights.
 
-### 15.3. Dữ liệu nhạy cảm trên relationship
+### 15.3. Sensitive Data on Relationships
 
-Một cạnh `(:User)-[:HAS_ACCESS {scope, grantedBy}]->(:Resource)` có thể chứa thông tin phân quyền hoặc nguồn cấp quyền. Khi trả `FollowLink` hoặc `UserNode`, không mặc định mọi property đều được gửi ra API.
+An edge `(:User)-[:HAS_ACCESS {scope, grantedBy}]->(:Resource)` can carry authorization metadata. When returning `FollowLink` or `UserNode`, never expose all properties by default.
 
-Với quyền truy cập, không dùng một graph projection có thể trễ để quyết định cấp quyền tài chính/bảo mật nếu yêu cầu phải **thu hồi có hiệu lực ngay**. Cần nguồn có thẩm quyền và consistency contract rõ ràng.
+For access control decisions, never rely on a lagging graph projection when revocations must take **immediate effect**. Use an authoritative source with a strict consistency contract.
 
-### 15.4. Cypher injection và dynamic labels/types
+### 15.4. Cypher Injection and Dynamic Labels/Types
 
-Đúng:
+Right:
 
 ```java
 client.query("""
@@ -1297,118 +1297,118 @@ client.query("""
     .one();
 ```
 
-Sai:
+Wrong:
 
 ```java
-// Phản mẫu: nối input trực tiếp vào query.
+// Anti-pattern: concatenating input directly into query.
 String query = "MATCH (u:User {uid:'" + uid + "'}) RETURN u";
 ```
 
-Không nối tên label, relationship type hoặc số hop không giới hạn do client cung cấp. Nếu yêu cầu dynamic traversal, chỉ chọn từ các **query templates/type allowlists** đã kiểm tra, giới hạn depth và quyền. Khả năng dynamic labels/types của Cypher phụ thuộc Neo4j version; đừng giả định mọi vị trí cú pháp đều hỗ trợ parameter substitution đơn giản.
+Never concatenate client-supplied labels, relationship types, or unbounded hop counts. For dynamic traversals, pick strictly from verified **query templates/type allowlists**, bounding depth and permissions. Dynamic label/type syntax depends on Neo4j version; do not assume every syntax position supports simple parameter substitution.
 
-## 16. Schema migration và tính tương thích khi đổi mapping
+## 16. Schema Migration and Mapping Compatibility
 
-Đổi `@Node`, `@Property`, `@Id` hoặc `@Relationship(type=...)` **là thay đổi hợp đồng persistence**, không chỉ là refactor Java.
+Changing `@Node`, `@Property`, `@Id`, or `@Relationship(type=...)` **alters the persistence contract**, not just Java code.
 
-### 16.1. Đổi tên node property
+### 16.1. Renaming a Node Property
 
-Ví dụ từ:
+For example, moving from:
 
 ```text
 User.displayName
 ```
 
-sang:
+to:
 
 ```text
 User.display_name
 ```
 
-Các bước nên làm:
+Recommended steps:
 
-1. Inventory dữ liệu cũ, writers/readers và các Cypher query ngoài SDN.
-2. Triển khai reader tương thích với cả tên cũ/mới khi cần rolling upgrade.
-3. Chuyển writers sang representation mới tại thời điểm có kiểm soát.
-4. Backfill dữ liệu cũ với checkpoint, batching nhỏ và idempotency.
-5. Thêm/đổi index/constraint cho property mới sau khi kiểm tra dữ liệu.
-6. Xác minh count, giá trị, tenant và sự tồn tại các relationships.
-7. Xóa nhánh đọc cũ/chỉ mục cũ khi không còn writer hoặc consumer phụ thuộc.
+1. Inventory legacy data, writers/readers, and non-SDN Cypher queries.
+2. Deploy readers compatible with both old and new names during rolling upgrades.
+3. Switch writers to the new representation in a controlled rollout.
+4. Backfill old records in small, checkpointed, idempotent batches.
+5. Add/swap indexes and constraints on the new property after verifying data.
+6. Verify counts, values, tenants, and intact relationships.
+7. Remove legacy read fallbacks and old indexes once no writers/consumers depend on them.
 
-Không đặt `@Property("display_name")` rồi nghĩ Neo4j tự đổi tên các property đã được lưu trước đó.
+Changing `@Property("display_name")` does not make Neo4j rename previously stored properties automatically.
 
-### 16.2. Đổi một node business ID
+### 16.2. Changing a Node Business ID
 
-Nếu `uid` dùng làm khóa ở Redis cache, MongoDB foreign reference, Cassandra event và Neo4j graph, việc đổi nó có thể ảnh hưởng **toàn hệ thống**. Đừng dùng `SET u.uid = $newUid` một cách tùy tiện mà không quản lý mapping:
+If `uid` serves as a key across Redis caches, MongoDB foreign references, Cassandra events, and Neo4j, changing it impacts **the entire system**. Never run `SET u.uid = $newUid` arbitrarily without managing downstream mapping:
 
-- Idempotency receipt/event key có thể dùng UID cũ.
-- Graph relationships vẫn nối đến cùng node nhưng các consumers theo UID cũ không tìm được.
-- Unique constraint có thể phát sinh conflict nếu UID mới đã tồn tại.
-- Các Java entity được load trước khi đổi UID có state identity cũ.
+- Idempotency receipts/event keys may reference the old UID.
+- Graph relationships still point to the node, while consumers tracking the old UID miss it.
+- Unique constraints will conflict if the new UID already exists.
+- Previously loaded Java entities hold stale identity state.
 
-Một business identity tốt thường **bất biến**. Nếu sản phẩm cần đổi tên hiển thị hoặc external handle, giữ một UID nội bộ ổn định và tách property có thể sửa.
+Good business identities are **immutable**. If users can change handles or display names, keep an immutable internal UID and separate the mutable display/handle property.
 
-### 16.3. Đổi relationship type hoặc hướng
+### 16.3. Changing Relationship Type or Direction
 
-Chuyển:
+Changing:
 
 ```cypher
 (a)-[:FOLLOWS]->(b)
 ```
 
-thành:
+to:
 
 ```cypher
 (b)-[:FOLLOWED_BY]->(a)
 ```
 
-không chỉ sửa `@Relationship(type=...)`. Cần migrate graph relationship data, cập nhật Cypher query, derived read models, API contract và tests. Với rolling deployment, phải quản lý tương thích giữa version cũ/mới để tránh **hai types cùng tồn tại** hoặc writer cũ tái tạo edge đã migrate.
+is never just editing `@Relationship(type=...)`. You must migrate relationship data, update Cypher queries, derived read models, API contracts, and tests. During rolling deployments, maintain dual compatibility to avoid **splitting edges across two types** or having old writers recreate migrated edges.
 
-### 16.4. Nếu Neo4j là projection từ hệ khác
+### 16.4. When Neo4j Is a Projection from Another Store
 
-Ví dụ MongoDB Order là nguồn chính; Neo4j chứa:
+For example, MongoDB holds authoritative Orders; Neo4j stores:
 
 ```text
 (:User {uid})-[:PLACED]->(:Order {orderId})
 ```
 
-Outbox event có business ID và revision; consumer Neo4j tạo node/cạnh theo ID, rồi có thể rebuild từ nguồn khi projection mất. Khi đó:
+Outbox events carry business IDs and revisions; the Neo4j consumer creates nodes/edges by ID and can rebuild from the source if the projection is lost. In this model:
 
-- Không lưu MongoDB ObjectId hay Neo4j internal ID như một khóa chung tùy tiện.
-- Chọn một **external business ID** có ngữ nghĩa rõ, không đổi sau retry.
-- Consumer xử lý duplicate/out-of-order event; tránh event cũ ghi ngược thuộc tính/cạnh mới.
-- API phân biệt “Order không có trong source” với “Neo4j projection chưa cập nhật”.
-- Không dùng transaction Spring Neo4j như bằng chứng MongoDB và graph đã commit cùng lúc.
+- Never share MongoDB ObjectIds or Neo4j internal IDs arbitrarily as cross-store keys.
+- Use a well-defined **external business ID** stable across retries.
+- Handle duplicate and out-of-order events so older events never overwrite newer properties/edges.
+- Distinguish in the API between "Order missing in source" and "Neo4j projection lagging."
+- Never treat a Spring Neo4j transaction as committing MongoDB and graph together.
 
-### 16.5. Khi version cũ và mới cùng chạy
+### 16.5. When Old and New Versions Run Side by Side
 
-Một thời gian có thể có:
+Temporarily, deployments may run:
 
 ```text
 Version A: @Relationship(type="FOLLOWS")
 Version B: @Relationship(type="IS_FOLLOWING")
 ```
 
-Nếu hai version cùng ghi, dữ liệu có thể tách làm hai loại relationship. Cần kế hoạch expand–migrate–contract, quan sát số cạnh theo type và ngừng writer cũ trước khi xóa schema cũ. Với graph lớn, backfill/rewire có thể tạo nhiều log/transaction và chạm supernodes; giới hạn batch, timeout và sử dụng công cụ migration an toàn.
+If both versions write concurrently, data splits across two relationship types. Follow an expand–migrate–contract plan, monitor edge counts per type, and retire old writers before dropping legacy schema. On large graphs, backfills/rewires can hit supernodes and generate heavy transaction logs; bound batch sizes, timeouts, and run safe migration tooling.
 
-## 17. Kiểm thử Spring Data Neo4j: từ object đến graph thực
+## 17. Testing Spring Data Neo4j: From Objects to the Real Graph
 
-Unit test entity constructor và repository interface là chưa đủ. Phải chứng minh **Spring Data Neo4j thực sự lưu đúng labels, node properties, relationship type, chiều cạnh, relationship properties và ID** trên một Neo4j test instance.
+Unit tests on entity constructors and repository interfaces are insufficient. You must prove **Spring Data Neo4j actually writes the expected labels, node properties, relationship types, edge directions, relationship properties, and IDs** against a real Neo4j test instance.
 
-### 17.1. Các tầng test
+### 17.1. Test Layers
 
-| Tầng | Nội dung | Giới hạn |
+| Layer | Scope | Limitations |
 |---|---|---|
-| Unit test domain | Validate UID, tenant, giá trị nullable, constructor | Không chứng minh mapping Neo4j đúng |
-| Repository/mapping integration test | `@Node`, `@Id`, `@Property`, `@Relationship` và Cypher đọc lại | Cần database Neo4j và schema phù hợp |
-| Relationship properties test | `@TargetNode`, `@RelationshipId`, property của cạnh | Cần kiểm tra chiều cạnh và duplicate khi save |
-| Concurrency/transaction test | Duplicate node creation, optimistic locking, merge edges | Cần nhiều transactions và điều kiện race thực |
-| Query plan/performance test | Index seek, expansion, supernode, payload | Test graph nhỏ không dự đoán được production |
-| Fault-injection test | Network timeout, commit outcome unknown, driver retry | Cần test environment kiểm soát sự cố |
-| Cross-store workflow test | Outbox, Redis cache, Cassandra audit | Không thuộc một Neo4j transaction |
+| Domain unit tests | Validate UIDs, tenants, nullability, constructors | Do not verify Neo4j mapping |
+| Repository/mapping integration tests | `@Node`, `@Id`, `@Property`, `@Relationship`, and raw Cypher verification | Requires Neo4j DB and matching schema |
+| Relationship properties tests | `@TargetNode`, `@RelationshipId`, edge properties | Must check direction and duplicates on save |
+| Concurrency/transaction tests | Duplicate node creation, optimistic locking, edge merges | Needs concurrent transactions and real race conditions |
+| Query plan/performance tests | Index seeks, expansions, supernodes, payloads | Small test graphs do not predict production scale |
+| Fault-injection tests | Network timeouts, unknown commit outcomes, driver retries | Needs controlled fault testbed |
+| Cross-store workflow tests | Outbox, Redis cache, Cassandra audit | Outside single Neo4j transaction scope |
 
-### 17.2. @DataNeo4jTest: không tự cấp Neo4j server
+### 17.2. @DataNeo4jTest Does Not Provision a Neo4j Server Automatically
 
-Với Spring Boot test slice trong phiên bản có hỗ trợ:
+With the Spring Boot test slice in supporting versions:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1441,16 +1441,16 @@ class UserMappingTest {
 }
 ```
 
-Ví dụ minh họa Spring Boot 3.x test slice. Test cần Neo4j connection/test database **được cung cấp riêng** (chẳng hạn Testcontainers, Neo4j Test Harness hoặc instance test có cấu hình); `@DataNeo4jTest` **không tự dựng một Neo4j cluster**. Không chạy trên database production, và mỗi test phải dùng dữ liệu/transaction cleanup phù hợp để tránh ảnh hưởng lẫn nhau.
+Example illustrates a Spring Boot 3.x test slice. The test requires a **separately provisioned** Neo4j connection/test database (e.g., Testcontainers, Neo4j Test Harness, or a dedicated test instance); `@DataNeo4jTest` **does not spin up a Neo4j cluster on its own**. Never run against production, and isolate/clean up test data per test to prevent cross-test pollution.
 
-Nếu database test chưa tạo unique constraint `User(uid)`, test lưu một User có thể pass nhưng **chưa chứng minh chống duplicate concurrency**. Cần chạy schema migration/test setup trước khi test hành vi constraint.
+If the test database lacks the `User(uid)` unique constraint, saving one User may pass without **proving concurrent duplicate protection**. Apply schema migrations/test setup before running constraint tests.
 
-### 17.3. Kiểm tra relationship direction bằng Cypher
+### 17.3. Verifying Relationship Direction with Cypher
 
-Sau khi thêm method/field `following` theo **phiên bản A** mục 6 vào `UserNode`:
+After adding `following` per **Variant A** in Section 6 to `UserNode`:
 
 ```java
-// Thêm vào UserNode nếu dùng Set<UserNode> following:
+// Add to UserNode when using Set<UserNode> following:
 public void addFollowing(UserNode target) {
     if (target == null) {
         throw new IllegalArgumentException("Target required");
@@ -1459,7 +1459,7 @@ public void addFollowing(UserNode target) {
 }
 ```
 
-Một integration test có thể:
+An integration test can run:
 
 ```java
 UserNode u42 = new UserNode("test-u42", "test-tenant", "An");
@@ -1470,7 +1470,7 @@ u42.addFollowing(u51);
 repository.save(u42);
 ```
 
-Sau đó **đọc lại graph bằng Cypher**, không chỉ dựa vào collection Java:
+Then **read back the graph using Cypher**, not just the Java collection:
 
 ```cypher
 MATCH (from:User {uid:'test-u42'})
@@ -1483,11 +1483,11 @@ EXISTS {
 } AS oppositeDirection;
 ```
 
-Kỳ vọng `correctDirection = true` và `oppositeDirection = false` nếu fixture sạch, không có mối quan hệ khác. Thử đổi annotation sang `INCOMING` trong một branch/test riêng sẽ thể hiện sự khác biệt. Với version B (relationship properties), cần dùng `FollowLink` và assert `r.followedAt`/`r.notificationLevel` cũng như target.
+Expect `correctDirection = true` and `oppositeDirection = false` on a clean fixture. Flipping the annotation to `INCOMING` in a separate branch/test demonstrates the contrast. For Variant B (relationship properties), use `FollowLink` and assert `r.followedAt`/`r.notificationLevel` as well as the target.
 
-### 17.4. Kiểm tra property của cạnh
+### 17.4. Verifying Edge Properties
 
-Với variant `Set<FollowLink> following`, ứng dụng cần dùng `FollowLink(new UserNode(...), timestamp, "ALL")` và lưu source. Sau khi save, đọc:
+With `Set<FollowLink> following`, instantiate `FollowLink(new UserNode(...), timestamp, "ALL")` and save the source. Afterward, query:
 
 ```cypher
 MATCH (from:User {uid: $fromUid, tenantId: $tenantId})
@@ -1498,294 +1498,294 @@ RETURN count(r) AS relationCount,
        collect(r.followedAt) AS followedAtValues;
 ```
 
-Kỳ vọng đúng **một cạnh** khi domain cấm duplicates, và các property có giá trị mong muốn. Sau khi cập nhật link, xác minh SDN đã giữ đúng target và cập nhật property đúng cạnh, không tạo cạnh thứ hai với internal relationship ID mới.
+Expect **exactly one edge** when the domain forbids duplicates, and matching property values. After updating the link, verify SDN kept the same target and updated the existing edge rather than creating a second edge with a new internal relationship ID.
 
-**Trường hợp quan trọng:** nếu tạo một `FollowLink` mới với `@RelationshipId` null để “cập nhật cạnh cũ”, framework có thể xem đó là relationship mới. Cần thao tác trên link đã load hoặc dùng targeted Cypher match theo business identity, theo contract mapping của version đang sử dụng.
+**Important case:** creating a fresh `FollowLink` with a null `@RelationshipId` to "update an existing edge" can cause the framework to treat it as a brand-new relationship. Mutate the loaded link or run targeted Cypher matching by business identity per your SDN version's mapping contract.
 
-### 17.5. Ma trận test về định danh
+### 17.5. Identity Test Matrix
 
-| Ca kiểm thử | Kết quả cần chứng minh |
+| Test Case | Behavior to Prove |
 |---|---|
-| Save User với UID trước khi ghi | UID không bị đổi sau save/read |
-| Hai users cùng UID khi có constraint | Không cho tạo hai node khác nhau với cùng business identity |
-| Hai tenants có externalUserId trùng | Không nhầm tenant nếu có UID toàn cục hoặc composite business constraint |
-| Đổi displayName | UID và relationships giữ nguyên |
-| Delete rồi recreate theo UID | Business semantics được định nghĩa, không coi internal ID cũ là còn hiệu lực |
-| Relationship có `@RelationshipId` | Save/read lại giữ đúng target/properties |
-| Cùng endpoints được follow hai lần | Hệ thống xử lý đúng business uniqueness, không tạo duplicate ngoài ý muốn |
-| Retry tạo User sau timeout | Dùng lại logical UID/operation ID |
-| Version cũ ghi với optimistic lock | Có conflict, không ghi đè yên lặng |
-| Targeted Cypher update không dùng version | Test chứng minh guard cần được thêm nếu muốn optimistic lock |
+| Save User with pre-assigned UID | UID remains unchanged across save/read |
+| Two users with same UID under constraint | Prevents two distinct nodes sharing the same business identity |
+| Two tenants with identical `externalUserId` | Never confuses tenants via global UID or composite business constraint |
+| Change `displayName` | UID and relationships remain intact |
+| Delete then recreate by UID | Business semantics defined; old internal ID is not treated as valid |
+| Relationship with `@RelationshipId` | Save/reload retains right target and properties |
+| Following same endpoints twice | Enforces business uniqueness without accidental duplicates |
+| Retry User creation after timeout | Reuses logical UID / operation ID |
+| Stale version save with optimistic lock | Raises conflict rather than silently overwriting |
+| Targeted Cypher update omitting version | Test demonstrates version guard must be explicit if optimistic locking is desired |
 
-### 17.6. Ma trận test về graph load/save
+### 17.6. Graph Load/Save Test Matrix
 
-| Ca kiểm thử | Nguy cơ kiểm tra |
+| Test Case | Risk Tested |
 |---|---|
-| User có 0 followers | Không crash/null cycle, DTO không tạo quan hệ giả |
-| User có 10.000 followers | Không load/save toàn graph trong request đơn giản ngoài dự kiến |
-| User có cycle FOLLOWS | Entity serialization không stack overflow |
-| Query trả chỉ một node User | Không coi graph partial là aggregate đầy đủ rồi save |
-| Query trả subset 10 cạnh | Lưu subset không làm mất cạnh chưa load |
-| Hai request sửa hai cạnh khác nhau | Không dùng snapshot cũ làm mất update của nhau |
-| Xóa một FOLLOWS | Chỉ cạnh mong muốn biến mất; hai User nodes còn |
-| Đổi direction annotation | Test phát hiện chiều cạnh sai thay vì trả rỗng mà không điều tra |
-| Có cross-tenant relationship lỗi | Đọc không lộ tenant khác; đường ghi không tạo mới |
-| DTO API từ entity có relationships | Không lộ toàn graph, properties hoặc IDs nội bộ |
+| User with 0 followers | No crashes/null cycles; DTO emits no fake edges |
+| User with 10,000 followers | Simple requests do not unexpectedly load/save the whole graph |
+| User with `FOLLOWS` cycle | Entity serialization does not stack overflow |
+| Query returning single User node | Partially loaded entity is not treated as full aggregate on `save` |
+| Query returning subset of 10 edges | Saving subset does not wipe unloaded edges |
+| Two requests editing different edges | Stale snapshots do not erase each other's updates |
+| Deleting one `FOLLOWS` edge | Only target edge disappears; both User nodes remain |
+| Changing direction annotation | Test catches inverted direction instead of silently returning empty |
+| Invalid cross-tenant edge present | Reads never leak other tenants; writes never create cross-tenant links |
+| API DTO from entity with relationships | Never leaks whole graph, internal properties, or internal IDs |
 
-Một test quan trọng là **chạy chính xác luồng load → mutate → save mà production sẽ dùng**; không chỉ chạy query Cypher khác rồi kết luận cơ chế graph synchronization của SDN đã an toàn.
+An essential test is **running the exact load → mutate → save flow used in production**, rather than testing one Cypher query and assuming SDN's graph synchronization is safe.
 
-### 17.7. Test concurrency và hiệu năng
+### 17.7. Concurrency and Performance Tests
 
-Tạo hai transactions đồng thời:
+Run two concurrent transactions:
 
 ```text
-T1: load User version=3, sửa displayName='A'.
-T2: load User version=3, sửa displayName='B'.
-T1: save -> thành công version=4.
-T2: save -> phải phát hiện conflict nếu có optimistic locking.
+T1: load User version=3, set displayName='A'.
+T2: load User version=3, set displayName='B'.
+T1: save -> succeeds version=4.
+T2: save -> must detect conflict when optimistic locking is active.
 ```
 
-Với relationship:
+For relationships:
 
 ```text
 T1: FOLLOW u-42 -> u-51.
 T2: FOLLOW u-42 -> u-51.
 ```
 
-Nếu business cho phép một cạnh duy nhất, kiểm tra **số edges sau hai commits**, không chỉ trả status 200. Khi dùng MERGE, concurrency/uniqueness semantics phải được kiểm tra trên server/edition đang dùng.
+When business rules permit one edge, assert **edge count after both commits**, not merely HTTP 200 responses. With `MERGE`, verify concurrency/uniqueness semantics on your actual Neo4j server/edition.
 
-Với graph có supernode, benchmark `findById`, query DTO và save aggregate riêng biệt. Đo latency p95/p99, số node/cạnh được load, memory, DB hits và kích thước response. Không dựa trên một graph test chứa ba nodes để suy hiệu năng với 10 triệu relationships.
+On graphs with supernodes, benchmark `findById`, DTO queries, and aggregate saves separately. Measure p95/p99 latency, loaded node/edge counts, memory, DB hits, and response sizes. Never extrapolate performance for 10 million relationships from a three-node test graph.
 
-## 18. Lỗi thường gặp và cách khắc phục
+## 18. Common Mistakes and How to Fix Them
 
-### 18.1. Lỗi mapping/type và schema
+### 18.1. Mapping/Type and Schema Mistakes
 
-| Tình huống | Dấu hiệu | Hướng xử lý |
+| Situation | Symptom | Remediation |
 |---|---|---|
-| Entity thiếu `@Node` đúng label | Repository query không match graph mong muốn | So sánh label thật và mapping/migration |
-| `@Id` lưu business UID nhưng query dùng internal ID | Lookup sai/không ổn định qua lifecycle | Dùng property UID có constraint |
-| Dùng `@GeneratedValue Long` làm external ID | Identity có thể mất ý nghĩa sau recreate/restore | Chọn business ID ổn định |
-| Chỉ dùng `@Id` mà thiếu uniqueness constraint | Concurrent writer có thể tạo duplicate node | DDL constraint và test concurrency |
-| Dùng `@Relationship(INCOMING)` thay vì `OUTGOING` | Đọc sai hướng hoặc tạo cạnh ngược | Viết Cypher fixture + test chiều cạnh |
-| `FollowLink` thiếu `@TargetNode` | Không có target mapping đúng | Tạo class relationship properties chuẩn |
-| Nhầm `@RelationshipId` với business ID | Expose identifier không bền vững qua API | Lưu property business key riêng nếu cần |
-| Đổi `@Property` mà không migrate dữ liệu | Property mới null/giá trị thiếu | Expand–migrate–contract |
-| Lưu nested object như MongoDB document | Mapping sai property hoặc lỗi conversion | Flatten, conversion được hỗ trợ hoặc node+relationship |
-| Tạo constraint trên dữ liệu duplicate | DDL thất bại | Inventory/dedup theo nghiệp vụ trước |
+| Entity missing `@Node` with right label | Repository query misses intended graph | Align real labels with mapping/migrations |
+| `@Id` stores business UID while query uses internal ID | Wrong or unstable lookups across lifecycles | Query constrained UID property |
+| Exposing `@GeneratedValue Long` externally | Identity breaks across recreates/restores | Choose stable business IDs |
+| Relying on `@Id` without uniqueness constraint | Concurrent writers create duplicate nodes | Add DDL constraints and concurrency tests |
+| Using `@Relationship(INCOMING)` instead of `OUTGOING` | Reads wrong direction or writes inverted edges | Write Cypher fixtures + edge direction tests |
+| `FollowLink` missing `@TargetNode` | Broken target mapping | Define standard relationship properties class |
+| Confusing `@RelationshipId` with business ID | Exposes non-durable ID in APIs | Store explicit business key property if needed |
+| Changing `@Property` without data migration | New property reads null/missing | Expand–migrate–contract |
+| Storing nested objects like MongoDB documents | Mapping errors or conversion failures | Flatten, use supported converters, or model nodes+edges |
+| Creating constraint on duplicate data | DDL fails | Audit and deduplicate per business rules first |
 
-### 18.2. Lỗi graph save và concurrency
+### 18.2. Graph Save and Concurrency Mistakes
 
-| Tình huống | Hậu quả | Hướng xử lý |
+| Situation | Consequence | Remediation |
 |---|---|---|
-| Lưu lại entity chỉ được đọc một phần | Có nguy cơ đồng bộ/xóa cạnh ngoài ý muốn | Dùng targeted query hoặc load đầy đủ phạm vi quản lý |
-| Dùng DTO request như toàn bộ entity graph để save | Field/relationship không được gửi có thể bị hiểu sai | Command DTO và thao tác theo use case |
-| Đặt cả following và followers hai chiều không giới hạn | Object cycle, tải lớn, serialize sai | Một chiều mapping cần thiết hoặc query DTO |
-| Lombok `@Data` trên graph entities | `equals/hashCode/toString` đi qua cyclic relations | Viết equality theo stable ID, không in graph |
-| Hai writer cùng cập nhật object cũ | Lost update | `@Version` hoặc conditional Cypher với version |
-| Cypher bypass version check | Optimistic locking của repository không bảo vệ | Cùng version policy ở mọi đường ghi |
-| `MERGE` được coi là unique constraint | Duplicate under races/schema khác | Database constraint phù hợp, retry/conflict test |
-| Retry tạo UID mới sau timeout | Logical command thành nhiều nodes | Giữ UID/operation ID ổn định |
-| Gọi service khác trong callback retryable | Side effect bị thực thi nhiều lần | Outbox/operation receipt và transaction ranh giới rõ |
+| Saving partially loaded entity | Risk of unintended edge sync/deletion | Use targeted queries or load full managed scope |
+| Using client request DTO directly as entity graph to save | Omitted fields/edges misinterpreted | Use command DTOs and use-case-specific writes |
+| Mapping unbounded bidirectional following/followers | Object cycles, huge loads, bad serialization | Map one needed direction or query DTOs |
+| Lombok `@Data` on graph entities | `equals/hashCode/toString` traverse cyclic relations | Base equality on stable ID; omit graph fields from `toString` |
+| Two writers updating stale objects | Lost updates | `@Version` or conditional Cypher with version |
+| Cypher bypassing version checks | Repository optimistic locking bypassed | Enforce uniform version policy across all write paths |
+| Treating `MERGE` as a unique constraint | Duplicates under races/schema gaps | Proper DB constraints plus retry/conflict tests |
+| Minting a new UID on retry after timeout | One logical command creates multiple nodes | Keep UID/operation ID stable |
+| Calling external services inside retryable callbacks | Side effects execute multiple times | Outbox/operation receipts and clean transaction boundaries |
 
-### 18.3. Lỗi truy vấn và vận hành
+### 18.3. Query and Operational Mistakes
 
-| Tình huống | Hậu quả | Hướng xử lý |
+| Situation | Consequence | Remediation |
 |---|---|---|
-| Fetch toàn User graph chỉ để trả displayName | Tốn memory, CPU, network | Query/projection chỉ lấy property cần |
-| Dùng `MATCH ... *` không giới hạn hops | Path explosion | Bounded traversal/timeout |
-| Chỉ có index trên source rồi coi mọi traversal rẻ | Supernode làm expansions rất lớn | PROFILE, giới hạn quan hệ, read model riêng |
-| Filter tenant chỉ trên node gốc | Có thể traverse sang tenant khác | Tenant invariant ở read/write paths |
-| Trả raw entity trong REST | Cycle, lộ properties nhạy cảm | DTO/schema projection |
-| Nối input vào Cypher | Injection và query plan không ổn định | Parameters, allowlists |
-| Không xác định database/session | Query nhầm database môi trường | Cấu hình routing/database rõ |
-| Test chỉ với mock repository | Không phát hiện mapping direction/constraint | Neo4j integration tests |
-| Tưởng Neo4j transaction bao gồm Redis/MongoDB | Cross-store inconsistency | Source of truth, outbox, saga |
+| Fetching whole User graph just for `displayName` | Wastes memory, CPU, network | Query/project only needed properties |
+| Using `MATCH ... *` with unbounded hops | Path explosion | Bounded traversals and timeouts |
+| Assuming source index makes all traversals cheap | Supernodes cause massive expansions | `PROFILE`, bound edges, dedicated read models |
+| Filtering tenant only on root node | Traversals leak into other tenants | Enforce tenant invariants on read and write paths |
+| Returning raw entities from REST | Cycles, sensitive property exposure | DTO/schema projections |
+| Concatenating input into Cypher | Injection and unstable query plans | Parameterization and allowlists |
+| Omitting explicit database/session config | Queries hit wrong environment database | Explicit routing/database configuration |
+| Testing only with mocked repositories | Misses direction/constraint bugs | Neo4j integration tests |
+| Assuming Neo4j transactions cover Redis/MongoDB | Cross-store inconsistency | Source of truth, outbox, sagas |
 
-## 19. Bài tập thực hành và câu hỏi tự kiểm tra
+## 19. Practice Exercises and Self-Check Questions
 
-### Bài tập 1 — @Node và business identity
+### Exercise 1 — @Node and Business Identity
 
-Thiết kế `UserNode` chứa `uid` (định danh toàn cục), `tenantId`, `externalUserId`, `displayName` và `createdAt`.
+Design `UserNode` containing `uid` (global identifier), `tenantId`, `externalUserId`, `displayName`, and `createdAt`.
 
-1. Dùng `@Node("User")` và `@Id` đúng property.
-2. Dùng `@Property("display_name")` để map tên hiển thị.
-3. Tạo uniqueness constraints trên `uid` và cặp `(tenantId, externalUserId)`.
-4. Viết repository tìm User theo `uid + tenantId`.
-5. Chứng minh vì sao không nên dùng Neo4j internal ID làm external ID trong REST.
-6. Giải thích điều gì xảy ra khi Java retry create với UID mới sau timeout.
+1. Apply `@Node("User")` and `@Id` on the right property.
+2. Map the display name using `@Property("display_name")`.
+3. Define uniqueness constraints on `uid` and `(tenantId, externalUserId)`.
+4. Write a repository method looking up User by `uid + tenantId`.
+5. Prove why Neo4j internal IDs must not serve as external REST IDs.
+6. Explain what happens when Java retries creation with a fresh UID after a timeout.
 
-### Bài tập 2 — Một chiều hay hai chiều @Relationship?
+### Exercise 2 — Unidirectional or Bidirectional @Relationship?
 
-Graph có `(follower)-[:FOLLOWS]->(followed)`.
+Graph contains `(follower)-[:FOLLOWS]->(followed)`.
 
-1. Thêm `@Relationship(type="FOLLOWS", direction=OUTGOING)` vào User.
-2. Viết query Cypher kiểm chứng hướng từ A sang B.
-3. Viết một query lấy inbound followers mà **không cần** thêm field incoming vào User class.
-4. Giải thích khi nào thêm field `followers` gây object cycle.
-5. Kiểm thử User có 100.000 inbound followers: vì sao trả DTO nhẹ thường tốt hơn load graph?
+1. Add `@Relationship(type="FOLLOWS", direction=OUTGOING)` to User.
+2. Write a Cypher query verifying direction from A to B.
+3. Write a query fetching inbound followers **without** adding an incoming field to the User class.
+4. Explain when adding a `followers` field causes object cycles.
+5. Test a User with 100,000 inbound followers: why is returning lightweight DTOs preferable to loading the graph?
 
-### Bài tập 3 — Relationship có properties
+### Exercise 3 — Relationships with Properties
 
-Quan hệ `FOLLOWS` có `followedAt`, `notificationLevel`:
+`FOLLOWS` carries `followedAt` and `notificationLevel`:
 
-1. Tạo class `FollowLink` dùng `@RelationshipProperties`.
-2. Dùng `@TargetNode` để liên kết đến User đích.
-3. Dùng `@RelationshipId` theo mapping SDN hiện hành.
-4. Ghi một edge và đọc lại `r.followedAt`/`r.notificationLevel` bằng Cypher.
-5. Đọc link, sửa notificationLevel rồi save; xác minh không tạo cạnh mới.
-6. Thử retry tạo edge cùng cặp người dùng; xác định cách ngăn duplicate.
+1. Create `FollowLink` using `@RelationshipProperties`.
+2. Use `@TargetNode` to reference the target User.
+3. Add `@RelationshipId` per current SDN mapping.
+4. Write an edge and read back `r.followedAt`/`r.notificationLevel` via Cypher.
+5. Load the link, update `notificationLevel`, and save; verify no duplicate edge was created.
+6. Retry creating an edge between the same user pair; identify how to prevent duplicates.
 
-### Bài tập 4 — Repository save so với targeted Cypher
+### Exercise 4 — Repository Save vs. Targeted Cypher
 
-Một API chỉ đổi displayName của User có 50.000 followers:
+An API only changes `displayName` on a User with 50,000 followers:
 
-1. Viết cách dùng repository `findById → setDisplayName → save`.
-2. Viết cách dùng `Neo4jClient` chỉ `SET u.display_name`.
-3. So sánh số node/edge được load, số Cypher operations, memory và p99.
-4. Tạo một custom query chỉ trả node User mà không trả relationships; lưu lại object và kiểm tra tác động lên các edges trong phiên bản SDN bạn đang dùng.
-5. Đề xuất rule khi nào dùng repository aggregate save, khi nào dùng targeted update.
+1. Implement via repository `findById → setDisplayName → save`.
+2. Implement via `Neo4jClient` running only `SET u.display_name`.
+3. Compare loaded nodes/edges, Cypher operations, memory, and p99.
+4. Create a custom query returning only the User node without relationships; save that object and inspect the effect on edges in your SDN version.
+5. Propose rules for when to use repository aggregate save vs. targeted updates.
 
-### Bài tập 5 — Optimistic locking
+### Exercise 5 — Optimistic Locking
 
-Hai transactions cùng đọc User version 5 rồi sửa displayName:
+Two transactions concurrently read User version 5 and update `displayName`:
 
-1. Thêm `@Version` vào UserNode theo phiên bản SDN được chọn.
-2. Ghi test concurrent update qua repository save.
-3. Xác định exception hoặc kết quả conflict khi writer sau dùng version cũ.
-4. Viết Cypher `MATCH ... WHERE u.version=$expectedVersion SET ...`.
-5. Giải thích vì sao một `Neo4jClient SET` bỏ qua version khiến bảo vệ optimistic locking không còn đầy đủ.
+1. Add `@Version` to `UserNode` per your chosen SDN version.
+2. Write a concurrent update test using repository save.
+3. Identify the exception or conflict outcome when the second writer submits a stale version.
+4. Write Cypher `MATCH ... WHERE u.version=$expectedVersion SET ...`.
+5. Explain why a `Neo4jClient SET` ignoring version weakens optimistic locking protection.
 
-### Bài tập 6 — Neo4j là projection của hệ nhiều kho
+### Exercise 6 — Neo4j as a Projection in a Multi-Store System
 
-MongoDB giữ Order là source of truth; Neo4j lưu User–Order–Product graph; Redis cache trang gợi ý; Cassandra lưu audit events.
+MongoDB holds authoritative Orders; Neo4j stores the User–Order–Product graph; Redis caches recommendation pages; Cassandra stores audit events.
 
-1. Chọn business IDs dùng xuyên bốn kho, không dùng Neo4j internal ID.
-2. Thiết kế unique constraints cho User, Order, Product.
-3. Thiết kế event từ outbox MongoDB có event ID/revision.
-4. Viết Cypher consumer tạo node/edge với keys ổn định và chịu retry.
-5. Nếu Redis/Neo4j bị lỗi sau khi MongoDB commit, mô tả reconciliation.
-6. Vì sao `@Transactional` của Spring Data Neo4j không commit MongoDB và Cassandra cùng lúc?
+1. Choose business IDs shared across all four stores without Neo4j internal IDs.
+2. Design unique constraints for User, Order, and Product.
+3. Design MongoDB outbox events carrying event IDs and revisions.
+4. Write a replay-safe Cypher consumer creating nodes/edges by stable keys.
+5. If Redis/Neo4j fails after MongoDB commits, describe reconciliation.
+6. Why does Spring Data Neo4j's `@Transactional` not commit MongoDB and Cassandra atomically?
 
-### Bài tập 7 — Bảo mật và multitenancy
+### Exercise 7 — Security and Multitenancy
 
-Hai User thuộc tenant khác nhau có `externalUserId='42'`:
+Two Users in different tenants share `externalUserId='42'`:
 
-1. Giải thích vì sao `@Id String externalUserId` có thể không phù hợp nếu chỉ unique theo tenant.
-2. Đề xuất UID toàn cục và constraint `(tenantId, externalUserId)`.
-3. Viết Cypher follow giới hạn cả hai endpoints cùng tenant.
-4. Tạo thử một cạnh cross-tenant trong database test riêng; query đọc phải lọc toàn path.
-5. Giải thích vì sao một filter `where uid = ...` chưa chứng minh caller có quyền.
+1. Explain why `@Id String externalUserId` is unsuitable when only unique per tenant.
+2. Propose a global UID plus a `(tenantId, externalUserId)` constraint.
+3. Write Cypher for `follow` restricting both endpoints to the same tenant.
+4. Seed a cross-tenant edge in a dedicated test database; ensure read queries filter the entire path.
+5. Explain why `WHERE uid = ...` alone does not prove caller authorization.
 
-### Bài tập 8 — Kiểm thử thực tế
+### Exercise 8 — Practical Testing
 
-Thiết lập Neo4j test database (có thể qua Testcontainers hoặc Test Harness) và viết tests:
+Set up a Neo4j test database (via Testcontainers or Test Harness) and write tests:
 
-1. Save User rồi query raw Cypher kiểm tra label và property `display_name`.
-2. Tạo FOLLOWS cạnh outbound, assert chiều đúng.
-3. Tạo `FollowLink` với relationship properties, đọc lại và sửa metadata.
-4. Thử hai concurrent User creations với cùng UID và uniqueness constraint.
-5. Thử save một entity load một phần rồi kiểm tra các relationships chưa load.
-6. Chạy `EXPLAIN`/`PROFILE` trên graph có source indexed và supernode.
-7. Kiểm thử retry idempotent và timeout sau mutation với fault injection phù hợp.
+1. Save a User then query raw Cypher to check the label and `display_name` property.
+2. Create an outbound `FOLLOWS` edge and assert exact direction.
+3. Create `FollowLink` with relationship properties, read back, and edit metadata.
+4. Run two concurrent User creations with the same UID under a uniqueness constraint.
+5. Save a partially loaded entity and inspect unloaded relationships.
+6. Run `EXPLAIN`/`PROFILE` on a graph with an indexed source and a supernode.
+7. Test idempotent retries and post-mutation timeouts with controlled fault injection.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `@Node` khác `@Entity` của JPA ở mô hình dữ liệu nào?
-2. `@Id` của SDN có bắt buộc là internal Neo4j ID không?
-3. Vì sao nên dùng UID do ứng dụng cấp khi cần ID xuyên MongoDB, Redis, Cassandra và Neo4j?
-4. `@GeneratedValue` có luôn tạo business UUID ổn định không?
-5. `@Property("display_name")` làm gì, và không làm gì?
-6. `@Relationship(Direction.OUTGOING)` được hiểu từ node nào?
-7. Khi nào cần `@RelationshipProperties` và `@TargetNode`?
-8. `@RelationshipId` có tự bảo đảm FOLLOWS giữa hai User là duy nhất không?
-9. `Set<UserNode> following` khác `Set<FollowLink> following` ở điều gì?
-10. Khi nào một node trung gian đại diện membership/follow request là thiết kế tốt hơn cạnh đơn?
-11. Vì sao lưu entity graph chỉ load một phần có thể rủi ro?
-12. Nếu muốn đổi một property User, vì sao targeted Cypher có thể phù hợp hơn save toàn aggregate?
-13. Nếu dùng `@Version` rồi cập nhật node bằng Cypher không kiểm tra version, điều gì xảy ra?
-14. MERGE và unique constraint có cùng vai trò không?
-15. Query `MATCH (u:User {uid:$uid})` có tự bảo đảm quyền tenant không?
-16. Tại sao chỉ có index trên node bắt đầu chưa chắc làm traversal 3-hop rẻ?
-17. Vì sao trả entity trực tiếp qua HTTP có thể gây cycle hoặc lộ dữ liệu?
-18. Neo4jClient hỗ trợ gì so với Neo4jRepository?
-19. Test mock repository có chứng minh relationship direction được lưu đúng không?
-20. Khi database query timeout, có thể suy ra mutation chưa commit không?
-21. Đổi label/property/relationship type có phải chỉ là refactor Java không?
-22. Làm sao xử lý sự kiện trùng hoặc đến sai thứ tự khi Neo4j là projection?
+1. How does `@Node` differ from JPA's `@Entity` in its data model?
+2. Must SDN's `@Id` be a Neo4j internal ID?
+3. Why use application-assigned UIDs when sharing IDs across MongoDB, Redis, Cassandra, and Neo4j?
+4. Does `@GeneratedValue` always produce a stable business UUID?
+5. What does `@Property("display_name")` do, and what does it not do?
+6. From which node is `@Relationship(Direction.OUTGOING)` interpreted?
+7. When are `@RelationshipProperties` and `@TargetNode` needed?
+8. Does `@RelationshipId` guarantee at most one `FOLLOWS` edge between two Users?
+9. How does `Set<UserNode> following` differ from `Set<FollowLink> following`?
+10. When is an intermediate node for membership/follow requests better than a simple edge?
+11. Why can saving a partially loaded entity graph be risky?
+12. To update one User property, why might targeted Cypher fit better than saving the whole aggregate?
+13. If you use `@Version` and then update a node via Cypher without checking version, what happens?
+14. Do `MERGE` and unique constraints serve the exact same role?
+15. Does `MATCH (u:User {uid:$uid})` automatically enforce tenant permissions?
+16. Why doesn't an index on the starting node guarantee a cheap 3-hop traversal?
+17. Why can returning an entity directly over HTTP cause cycles or data leaks?
+18. What does `Neo4jClient` offer compared to `Neo4jRepository`?
+19. Do mocked repository tests prove relationship directions are persisted properly?
+20. When a database query times out, can you conclude the mutation did not commit?
+21. Is renaming a label, property, or relationship type merely a Java refactor?
+22. How do you handle duplicate or out-of-order events when Neo4j is a projection?
 
-## 20. Checklist triển khai và kết luận
+## 20. Implementation Checklist and Conclusion
 
-### 20.1. Quy trình thiết kế từ domain đến graph
+### 20.1. Design Workflow from Domain to Graph
 
 ```mermaid
 flowchart TD
-    A[Xác định truy vấn và bất biến nghiệp vụ] --> B[Chọn node labels và loại relationships]
-    B --> C[Chọn business IDs ổn định và tenant scope]
-    C --> D[Tạo uniqueness constraints và indexes]
-    D --> E[Ánh xạ @Node / @Id / @Property]
-    E --> F{Cần properties trên cạnh?}
-    F -->|Không| G[@Relationship tới target node]
-    F -->|Có| H[@RelationshipProperties + @TargetNode + @RelationshipId]
-    G --> I[Định nghĩa ranh giới load/save]
+    A[Identify queries and business invariants] --> B[Choose node labels and relationship types]
+    B --> C[Select stable business IDs and tenant scope]
+    C --> D[Create uniqueness constraints and indexes]
+    D --> E[Map @Node / @Id / @Property]
+    E --> F{Need edge properties?}
+    F -->|No| G[@Relationship to target node]
+    F -->|Yes| H[@RelationshipProperties + @TargetNode + @RelationshipId]
+    G --> I[Define load/save boundaries]
     H --> I
-    I --> J[Repository hoặc targeted Cypher/Neo4jClient]
-    J --> K[Transactions, version, idempotency]
-    K --> L[Integration tests trên graph thật]
-    L --> M[EXPLAIN/PROFILE, vận hành, migration]
+    I --> J[Repository or targeted Cypher/Neo4jClient]
+    J --> K[Transactions, versioning, idempotency]
+    K --> L[Integration tests on real graph]
+    L --> M[EXPLAIN/PROFILE, operations, migrations]
 ```
 
-### 20.2. Checklist trước khi đưa lên production
+### 20.2. Production Readiness Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Evidence Required |
 |---|---|
-| Node có business ID bền vững chưa? | `@Id`/UID strategy, uniqueness constraint và test retry |
-| Tenant identity có thể bị nhầm không? | UID toàn cục hoặc composite business constraint, tenant-scoped queries |
-| Relationship type/hướng đúng chưa? | Cypher fixture kiểm tra `(source)-[:TYPE]->(target)` |
-| Cạnh có properties quan trọng không? | `@RelationshipProperties` + `@TargetNode` + mapping/test ID |
-| Một User có bao nhiêu neighbors? | Phân bố degree thực, giới hạn mapping/traversal |
-| Có tránh serialize raw entity vào REST không? | DTO/projection và authorization tests |
-| Có index phục vụ lookup không? | `SHOW INDEXES`, `EXPLAIN`/`PROFILE`, latency |
-| Repository save có thể thay đổi những cạnh nào? | Test load–mutate–save trên graph có dữ liệu phụ |
-| Có optimistic locking/guard không? | Test hai writers cùng version, targeted Cypher tương thích |
-| Retry sau timeout có tạo duplicate không? | Stable operation ID, node/relationship uniqueness và reconciliation |
-| Khi change schema thì xử lý dữ liệu cũ thế nào? | Expand–migrate–contract, checkpoint, rollback plan |
-| Dữ liệu có nguồn chuẩn ở kho khác không? | Outbox/event revision và projection recovery |
-| Lỗi transient/permanent được phân loại chưa? | Retry policy có giới hạn, metric và alert |
-| Session/connection được quản lý đúng không? | Driver/template lifecycle theo Spring config, không tạo mới mỗi request |
-| Có kiểm thử database thật không? | Node labels/properties, edge direction, concurrency và index behavior |
+| Do nodes have durable business IDs? | `@Id`/UID strategy, uniqueness constraints, and retry tests |
+| Can tenant identities collide? | Global UIDs or composite business constraints, tenant-scoped queries |
+| Are relationship types and directions accurate? | Cypher fixtures verifying `(source)-[:TYPE]->(target)` |
+| Do edges carry important properties? | `@RelationshipProperties` + `@TargetNode` + ID mapping/tests |
+| How many neighbors can a User have? | Real degree distribution, mapping/traversal bounds |
+| Are raw entities kept out of REST responses? | DTOs/projections and authorization tests |
+| Are lookup indexes in place? | `SHOW INDEXES`, `EXPLAIN`/`PROFILE`, latency measurements |
+| Which edges can repository `save` alter? | Load–mutate–save tests on populated graphs |
+| Are optimistic locks/guards enforced? | Concurrent dual-writer version tests, compatible targeted Cypher |
+| Can post-timeout retries create duplicates? | Stable operation IDs, node/edge uniqueness, reconciliation |
+| How is legacy data handled on schema changes? | Expand–migrate–contract, checkpoints, rollback plans |
+| Is the authoritative source in another store? | Outbox/event revisions and projection recovery |
+| Are transient vs. permanent errors classified? | Bounded retry policies, metrics, and alerts |
+| Are sessions/connections managed properly? | Spring-managed driver/template lifecycles, never per-request |
+| Is everything verified against a real DB? | Labels/properties, edge directions, concurrency, and index plans |
 
-### 20.3. So sánh ba lựa chọn thường gặp
+### 20.3. Comparing Common Options
 
-| Lựa chọn | Phù hợp khi | Nguy cơ nếu dùng sai |
+| Option | Best When | Risk If Misused |
 |---|---|---|
-| `Neo4jRepository<UserNode, String>` | CRUD aggregate có mapping rõ, graph nhỏ hoặc được kiểm soát | Save object graph load một phần làm đồng bộ relationship ngoài dự kiến |
-| `@Query` trên repository | Query có pattern cụ thể và muốn tích hợp với repository | Entity result không có đủ relationships; mapping/projection sai |
-| `Neo4jClient` targeted Cypher | Update một field/cạnh, read projection, traversal có bound | Bỏ qua optimistic locking/version nếu không tự guard |
-| Neo4j Java Driver thuần | Cần kiểm soát transaction/session/routing ở mức thấp | Tự quản lý mapping/transaction/resource lifecycle nhiều hơn |
+| `Neo4jRepository<UserNode, String>` | Aggregate CRUD with clean mapping on small or bounded graphs | Saving partially loaded graphs may sync relationships unexpectedly |
+| `@Query` on repository | Pattern-specific queries integrated with repositories | Returned entities may omit edges; projection mapping mistakes |
+| `Neo4jClient` targeted Cypher | Single-field/edge updates, read projections, bounded traversals | Bypasses optimistic locking/versioning unless explicitly guarded |
+| Raw Neo4j Java Driver | Low-level control over transactions, sessions, and routing | More boilerplate for mapping, transactions, and resource lifecycles |
 
-Không có một API luôn đúng cho mọi use case. Những **aggregate nhỏ** có thể hưởng lợi từ repository; những **quan hệ có số lượng lớn hoặc thay đổi thường xuyên** thường đáng cân nhắc targeted query; những bài toán graph sâu cần query/algorithm được PROFILE trên dữ liệu đại diện.
+No single API fits every use case. **Small aggregates** benefit from repositories; **high-fan-out or frequently mutated relationships** favor targeted queries; deep graph algorithms require `PROFILE` verification on representative data.
 
-### 20.4. Phân biệt các loại “định danh”
+### 20.4. Distinguishing Kinds of "Identity"
 
-Một số nhầm lẫn có thể gây lỗi nghiêm trọng:
+Common confusions that cause serious bugs:
 
-- `@Id` xác định **entity identity trong SDN**, không tự tạo uniqueness toàn cluster nếu thiếu ràng buộc database.
-- `@GeneratedValue` là một **cơ chế tạo ID**, không đồng nghĩa ID đó ổn định vĩnh viễn ở mọi backup, restore và môi trường.
-- `@RelationshipId` giúp quản lý **cạnh đã được ánh xạ**, không đồng nghĩa uniqueness business relationship.
-- `tenantId` là **thuộc tính phạm vi**, không tự thay authentication và authorization.
-- `@Version` là cơ chế **optimistic concurrency** theo đường ghi có hỗ trợ, không phải transaction xuyên các loại datastore.
-- `@Relationship` định nghĩa **type/hướng cạnh**, không phải chỉ một field Java được serialize vào node.
+- `@Id` defines **SDN entity identity**, not cluster-wide uniqueness without database constraints.
+- `@GeneratedValue` is an **ID generation mechanism**, not a guarantee of permanence across backups, restores, and environments.
+- `@RelationshipId` tracks **mapped edge identity**, not business relationship uniqueness.
+- `tenantId` is a **scoping property**, not authentication or authorization.
+- `@Version` provides **optimistic concurrency** on supporting write paths, not cross-datastore transactions.
+- `@Relationship` defines **edge type/direction**, not merely a Java field serialized inside a node.
 
-### 20.5. Kết luận
+### 20.5. Conclusion
 
-**Spring Data Neo4j chuyển một phần mô hình Java thành nodes và relationships, nhưng tính đúng của graph phải được bảo vệ đồng thời ở ba lớp: domain, mapping và database.** Hãy:
+**Spring Data Neo4j translates Java models into nodes and relationships, yet graph correctness must be protected across three layers simultaneously: domain, mapping, and database.** Specifically:
 
-1. Dùng `@Node` cho entity graph, `@Id` gắn với **business identity ổn định** khi có thể, và tạo unique constraints/indexes cho lookup.
-2. Dùng `@Relationship(type, direction)` đúng hướng; khi cần thuộc tính cạnh, dùng `@RelationshipProperties` và `@TargetNode`/`@RelationshipId` đúng vai trò.
-3. Xác định **ranh giới graph được đọc và lưu**; tránh dùng entity không đầy đủ để thay thế toàn bộ aggregate.
-4. Ưu tiên `Neo4jRepository` cho CRUD phù hợp, còn **Neo4jClient/Cypher** cho cập nhật một field/cạnh, graph traversal và projection có giới hạn.
-5. Kiểm soát **concurrent writes, version, uniqueness, retry và idempotency**; timeout không phải bằng chứng chưa commit.
-6. Bảo vệ **tenant, quyền truy cập, output DTO và giới hạn tài nguyên** khi mở rộng relationship.
-7. Kiểm thử **graph thật** và query plan, không chỉ Java object; quản lý schema migration và downstream consumers khi đổi label/property/type.
+1. Use `@Node` for graph entities, `@Id` bound to **stable business identities** wherever possible, and create unique constraints/indexes for lookups.
+2. Apply `@Relationship(type, direction)` with the right orientation; when edges need properties, use `@RelationshipProperties`, `@TargetNode`, and `@RelationshipId` in their proper roles.
+3. Define **load and save graph boundaries**; never let an incomplete entity replace an entire aggregate.
+4. Prefer `Neo4jRepository` for suitable CRUD, and **`Neo4jClient`/Cypher** for single-field/edge updates, graph traversals, and bounded projections.
+5. Enforce **concurrency control, versioning, uniqueness, retries, and idempotency**; timeouts never prove a write did not commit.
+6. Protect **tenants, access permissions, output DTOs, and resource limits** when expanding relationships.
+7. Test against **real graphs** and inspect query plans, not just Java objects; manage schema migrations and downstream consumers whenever changing labels, properties, or types.
 
-Trong hệ thống sử dụng MongoDB, Redis, Cassandra và Neo4j, những khóa nghiệp vụ có hợp đồng rõ ràng cho phép kết nối dữ liệu qua các kho mà **không lệ thuộc vào internal ID của bất kỳ database nào**. Nếu Neo4j chỉ là projection, hãy cho phép rebuild, chống xử lý trùng và khai báo rõ độ trễ. Nếu Neo4j là nguồn có thẩm quyền cho một phần graph, đảm bảo schema constraints, transaction và truy vấn phù hợp với những bất biến đó.
+In systems combining MongoDB, Redis, Cassandra, and Neo4j, clear business-key contracts connect data across stores **without depending on any database's internal ID**. When Neo4j is a projection, design for rebuilds, deduplication, and explicit lag; when Neo4j is authoritative for part of the graph, enforce schema constraints, transactions, and queries matching those invariants.

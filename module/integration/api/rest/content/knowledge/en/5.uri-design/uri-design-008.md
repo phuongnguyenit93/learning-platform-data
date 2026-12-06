@@ -1,28 +1,28 @@
-# Query lặp, danh sách tham số và quy ước tuần tự hóa
+# Repeated Query Parameters, Parameter Lists, and Serialization Conventions
 
-Một URI như `/orders?status=PAID&status=SHIPPED` có hai lần xuất hiện của key `status`. Đó có thể là cách biểu diễn một danh sách hợp lệ. Trong khi đó, `/orders?page=0&page=1` lại có hai giá trị cạnh tranh cho một tham số phân trang vốn chỉ được nhận một giá trị. Chỉ nhìn thấy key lặp chưa đủ để quyết định request đúng hay sai: quyết định phải dựa vào hợp đồng của từng tham số.
+A URI like `/orders?status=PAID&status=SHIPPED` has two occurrences of the `status` key. That can be a valid list representation. By contrast, `/orders?page=0&page=1` carries two competing values for a pagination parameter that may accept only a single value. Seeing a repeated key alone is not enough to judge whether a request is valid or invalid: the decision must come from each parameter's contract.
 
-Trong chương **Thiết kế URI** của module `INTEGRATION_API_REST`, bài này tập trung vào cách biến ý định lọc, sắp xếp và phân trang thành query có thể được client, Java/Spring, gateway và công cụ OpenAPI hiểu thống nhất. Mục tiêu là thiết kế một hợp đồng dữ liệu rõ ràng, có thể triển khai và kiểm thử được.
+In the **URI Design** chapter of the `INTEGRATION_API_REST` module, this lesson focuses on turning filtering, sorting, and pagination intents into queries that clients, Java/Spring, gateways, and OpenAPI tools interpret consistently. The goal is designing a clear, implementable, testable data contract.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Chọn cách biểu diễn danh sách và phân biệt nó với tham số đơn bị lặp.
-- Quy định ý nghĩa của thứ tự, phần tử trùng, tham số vắng mặt và giá trị rỗng.
-- Khai báo đúng quy ước tuần tự hóa trong OpenAPI.
-- Tiếp nhận toàn bộ giá trị tại server, kiểm tra hợp đồng rồi mới chuyển thành bộ lọc nghiệp vụ.
-- Nhận diện tác động của quy ước query đến cache, chữ ký request và xử lý lỗi.
+- Choose how to represent lists and distinguish them from invalid repeated scalar parameters.
+- Specify semantics for ordering, duplicate items, absent parameters, and empty values.
+- Declare serialization conventions accurately in OpenAPI.
+- Capture all values on the server, validate against the contract, and only then translate into business filters.
+- Identify how query conventions affect caching, request signing, and error handling.
 
-## 1. Query không tự mang kiểu dữ liệu của ứng dụng
+## 1. Queries Do Not Automatically Carry Application Data Types
 
-Xét URI sau:
+Consider the URI:
 
 ```text
 /orders?status=PAID&status=SHIPPED&sort=-createdAt&sort=id&page=0
 ```
 
-Ở mức cú pháp URI, query là phần sau dấu `?`, trước fragment nếu có. URI tổng quát không bắt buộc query phải là một map, một mảng hay một tài liệu JSON. Cách dùng `&` để ngăn các cặp và `=` để ngăn tên với giá trị là quy ước phổ biến của ứng dụng và các thư viện web.
+At the URI syntax level, the query is the part after `?`, before any fragment. Generic URI syntax does not require a query to be a map, an array, or a JSON document. Using `&` to separate pairs and `=` to separate names from values is a widespread convention among applications and web libraries.
 
-Theo quy ước đó, nên hình dung đầu vào của request là một **chuỗi các cặp tên–giá trị**, có thể chứa cùng một tên nhiều lần:
+Under that convention, think of request input as a **sequence of name–value pairs** in which the same name can appear multiple times:
 
 ```text
 ("status", "PAID")
@@ -32,48 +32,48 @@ Theo quy ước đó, nên hình dung đầu vào của request là một **chu�
 ("page", "0")
 ```
 
-Một cấu trúc như `Map<String, String>` không biểu diễn đủ đầu vào này. Nếu thư viện tự giữ giá trị đầu hoặc cuối, server có thể mất thông tin trước khi kiểm tra được request.
+A structure like `Map<String, String>` cannot fully represent this input. If a library silently keeps only the first or last value, the server can lose information before validating the request.
 
-Cấu trúc như `MultiValueMap<String, String>` phù hợp hơn khi cần giữ danh sách giá trị của từng key. Tuy nhiên, nó không có nghĩa là hợp đồng phải cho phép mọi key xuất hiện nhiều lần. Parser vẫn phải phân biệt:
+A structure like `MultiValueMap<String, String>` is better suited for preserving the list of values per key. However, that does not mean the contract must allow every key to repeat. The parser must still distinguish:
 
-| Tham số | Kiểu theo hợp đồng | Ví dụ hợp lệ | Khi key lặp |
+| Parameter | Contract type | Valid example | When key repeats |
 |---|---|---|---|
-| `status` | Danh sách trạng thái | `status=PAID&status=SHIPPED` | Được phép trong giới hạn |
-| `sort` | Danh sách tiêu chí có thứ tự | `sort=-createdAt&sort=id` | Được phép; giữ thứ tự |
-| `page` | Một số nguyên | `page=0` | Từ chối |
-| `size` | Một số nguyên | `size=20` | Từ chối |
+| `status` | List of statuses | `status=PAID&status=SHIPPED` | Allowed within limits |
+| `sort` | Ordered list of criteria | `sort=-createdAt&sort=id` | Allowed; order preserved |
+| `page` | Single integer | `page=0` | Rejected |
+| `size` | Single integer | `size=20` | Rejected |
 
-**Key lặp**, **giá trị trùng** và **thứ tự phần tử** là ba vấn đề khác nhau. Cần có quyết định riêng cho từng vấn đề.
+**Repeated keys**, **duplicate values**, and **element order** are three distinct issues. Make an explicit decision for each one.
 
-## 2. Những cách phổ biến để tuần tự hóa danh sách
+## 2. Common Ways to Serialize Lists
 
-Một danh sách logic:
+A logical list:
 
 ```json
 ["PAID", "SHIPPED"]
 ```
 
-có thể được đưa vào query bằng nhiều cách:
+can be placed in a query in several ways:
 
-| Cách biểu diễn | Query minh họa | Điều phải làm rõ |
+| Representation | Illustrative query | What must be clarified |
 |---|---|---|
-| Lặp cùng key | `status=PAID&status=SHIPPED` | Server phải đọc được nhiều giá trị |
-| Phân cách bằng dấu phẩy | `status=PAID,SHIPPED` | Dấu phẩy trong chính một phần tử được xử lý thế nào |
-| Phân cách bằng dấu cách | `status=PAID%20SHIPPED` | Khoảng trắng là dữ liệu hay dấu phân cách |
-| Phân cách bằng dấu gạch đứng | `status=PAID%7CSHIPPED` | Dấu `|` thuộc dữ liệu được biểu diễn thế nào |
-| Key có cặp ngoặc | `status%5B%5D=PAID&status%5B%5D=SHIPPED` | `status[]` chỉ có ý nghĩa mảng nếu framework hoặc hợp đồng quy định |
-| Key có chỉ số | `status%5B0%5D=PAID&status%5B1%5D=SHIPPED` | Quy tắc chỉ số, lỗ trống và phần tử trùng chỉ số |
-| JSON trong một giá trị | `status=%5B%22PAID%22%2C%22SHIPPED%22%5D` | Cần bộ tuần tự hóa và parser JSON được khai báo rõ |
+| Repeated key | `status=PAID&status=SHIPPED` | Server must read multiple values |
+| Comma-delimited | `status=PAID,SHIPPED` | How commas inside an element are handled |
+| Space-delimited | `status=PAID%20SHIPPED` | Whether spaces are data or delimiters |
+| Pipe-delimited | `status=PAID%7CSHIPPED` | How `|` inside data is represented |
+| Bracketed key | `status%5B%5D=PAID&status%5B%5D=SHIPPED` | `status[]` means an array only if the framework or contract defines it |
+| Indexed key | `status%5B0%5D=PAID&status%5B1%5D=SHIPPED` | Indexing rules, gaps, and duplicate indexes |
+| JSON in one value | `status=%5B%22PAID%22%2C%22SHIPPED%22%5D` | Requires explicitly documented JSON serializer and parser |
 
-Không có quy tắc HTTP tổng quát nào biến mọi dạng trên thành cùng một mảng. Nếu backend đang đọc key `status`, key có tên thực tế là `status[]` có thể bị coi là tham số khác.
+No universal HTTP rule turns all the forms above into the same array. If the backend reads key `status`, an actual key named `status[]` may be treated as a different parameter.
 
-Với danh sách đơn giản, **lặp cùng key thường là lựa chọn dễ duy trì**. Mỗi giá trị có ranh giới rõ ràng, không cần chọn thêm một dấu phân cách bên trong giá trị, và có thể mô tả trực tiếp bằng OpenAPI.
+For simple lists, **repeating the same key is usually the easiest option to maintain**. Each value has clear boundaries, no extra inner delimiter needs to be chosen, and it can be described directly in OpenAPI.
 
-Điều đó không có nghĩa là hệ thống cũ đang dùng dấu phẩy bắt buộc phải đổi. Với một tập giá trị đóng như mã trạng thái, dấu phẩy có thể phù hợp nếu hợp đồng và các công cụ đã hỗ trợ nhất quán. Điều quan trọng là chọn và công bố một quy ước chính thức.
+That does not mean legacy systems using commas must change. For a closed set of values such as status codes, commas can work well if contracts and tooling support them consistently. What matters is choosing and publishing one canonical convention.
 
-### 2.1. Không tự trộn nhiều quy ước
+### 2.1. Do Not Mix Conventions Silently
 
-Nếu hợp đồng chọn query lặp, request này có hai phần tử:
+If the contract picks repeated keys, this request has two elements:
 
 ```text
 /orders?status=PAID,SHIPPED&status=CANCELLED
@@ -83,25 +83,25 @@ Nếu hợp đồng chọn query lặp, request này có hai phần tử:
 ["PAID,SHIPPED", "CANCELLED"]
 ```
 
-Nó không tự động có ba phần tử. Nếu `PAID,SHIPPED` không phải một giá trị enum hợp lệ, server phải trả lỗi theo hợp đồng.
+It does not automatically have three elements. If `PAID,SHIPPED` is not a valid enum value, the server must return an error per the contract.
 
-Việc âm thầm hỗ trợ cả query lặp lẫn dấu phẩy khiến mỗi client có thể tạo ra cách hiểu khác nhau. Nếu cần giai đoạn chuyển đổi tương thích, phải quy định rõ cách phát hiện định dạng, trường hợp mơ hồ, thời hạn hỗ trợ và cách kiểm thử từng dạng.
+Silently accepting both repeated keys and commas causes clients to develop divergent understandings. If a compatibility migration period is required, specify format detection rules, ambiguous cases, support timeline, and test cases for each format.
 
-### 2.2. Dấu phẩy trong phần tử là một vấn đề thực sự
+### 2.2. Commas Inside Values Are a Real Problem
 
-Giả sử một tag có nội dung `research,design`. Với query lặp, nó là một phần tử:
+Suppose a tag has value `research,design`. With repeated keys, it is a single element:
 
 ```text
 /articles?tag=research%2Cdesign&tag=java
 ```
 
-Nếu chọn danh sách phân cách bằng dấu phẩy, cần phân biệt dấu phẩy dùng làm dấu phân cách với dấu phẩy thuộc nội dung tag. Percent-encoding không tự giải quyết vấn đề nếu thư viện đã giải mã toàn bộ giá trị rồi mới tách bằng `,`.
+If using comma-delimited lists, you must distinguish commas acting as delimiters from commas belonging to tag content. Percent-encoding does not solve this if a library decodes the entire value first and then splits on `,`.
 
-Một parser hiểu định dạng có thể cần giữ thông tin ở dạng thô trước khi giải mã, hoặc hợp đồng phải giới hạn tập ký tự của từng phần tử. Khi chuỗi tự do có thể chứa dấu phân cách, query lặp thường giúp tránh được lớp mơ hồ này.
+A format-aware parser may need to preserve raw boundaries before decoding, or the contract must restrict allowed characters per element. When free-form strings can contain delimiters, repeated keys avoid this entire class of ambiguity.
 
-## 3. Phân biệt vắng mặt, rỗng và danh sách rỗng
+## 3. Distinguish Absent, Empty, and Empty List
 
-Các request sau không mặc nhiên tương đương:
+The following requests are not automatically equivalent:
 
 ```text
 /orders
@@ -111,29 +111,29 @@ Các request sau không mặc nhiên tương đương:
 /orders?status=[]
 ```
 
-Một quy ước rõ ràng cho bộ lọc trạng thái có thể là:
+A clear convention for a status filter could be:
 
-| Đầu vào | Cách hiểu được chọn |
+| Input | Chosen interpretation |
 |---|---|
-| Không có `status` | Không áp dụng bộ lọc trạng thái |
-| `status=PAID` | Lọc theo trạng thái `PAID` |
-| `status=PAID&status=SHIPPED` | Nhận một trong hai trạng thái |
-| `status=` | Lỗi: phần tử rỗng |
-| `status` không có `=` | Lỗi nếu parser tiếp nhận dưới dạng giá trị rỗng |
-| `status=PAID&status=` | Lỗi toàn bộ request |
-| `status=[]` | Lỗi enum; đây là chuỗi `[]`, không phải mảng rỗng |
+| `status` absent | Do not apply a status filter |
+| `status=PAID` | Filter by status `PAID` |
+| `status=PAID&status=SHIPPED` | Match either status |
+| `status=` | Error: empty element |
+| `status` without `=` | Error if parser treats it as an empty value |
+| `status=PAID&status=` | Fail the entire request |
+| `status=[]` | Enum error; this is the literal string `[]`, not an empty array |
 
-Dạng `key` không có `=` có thể được các thư viện xử lý khác nhau. Vì vậy, cần kiểm tra hành vi thực tế của stack triển khai và công bố rằng tham số bộ lọc phải có giá trị hợp lệ.
+A bare `key` without `=` can be parsed differently across libraries. Test your deployment stack's actual behavior and state clearly that filter parameters require valid values.
 
-Đối với endpoint trên, danh sách không có phần tử được biểu diễn bằng cách **bỏ hẳn key**. Không có một cú pháp danh sách rỗng chung cho mọi loại query.
+For the endpoint above, an empty filter list is expressed by **omitting the key altogether**. There is no universal empty-list syntax across all query styles.
 
-Có nghiệp vụ mà danh sách rỗng phải có nghĩa “không kết quả”, khác với “không lọc”. Khi đó, cần một thiết kế biểu đạt được sự khác biệt này, chẳng hạn một cấu trúc tìm kiếm trong request body có hợp đồng riêng. Không nên tự gán nghĩa đặc biệt cho chuỗi `[]` nếu client chưa được thông báo.
+Some domains distinguish an empty list meaning "zero results" from "no filter." In that case, design an interface that expresses that distinction—such as a search structure in a request body with its own contract. Never assign special meaning to the string `[]` without documenting it to clients.
 
-## 4. Phần tử trùng, thứ tự và phép kết hợp bộ lọc
+## 4. Duplicates, Ordering, and Filter Combination
 
-### 4.1. Danh sách dùng như tập hợp
+### 4.1. Lists Used as Sets
 
-Với bộ lọc trạng thái:
+For a status filter:
 
 ```text
 status=PAID&status=SHIPPED
@@ -141,60 +141,60 @@ status=SHIPPED&status=PAID
 status=PAID&status=PAID&status=SHIPPED
 ```
 
-Hợp đồng có thể quy định cả ba cho cùng điều kiện nghiệp vụ:
+The contract can define all three as expressing the same business condition:
 
 ```text
-order.status thuộc tập {PAID, SHIPPED}
+order.status in {PAID, SHIPPED}
 ```
 
-Ở đây, thứ tự không ảnh hưởng kết quả và phần tử trùng được loại bỏ sau khi kiểm tra tính hợp lệ. Nếu chọn từ chối phần tử trùng thay vì loại bỏ, cũng phải ghi rõ và phản ánh vào kiểm thử.
+Here, order does not affect results, and duplicates are removed after validation. If you choose to reject duplicates instead of deduplicating, document that explicitly and reflect it in tests.
 
-Trong bài này, bộ lọc `status` chấp nhận giá trị trùng và loại bỏ chúng. Giới hạn số phần tử vẫn áp dụng trên **đầu vào trước khi loại trùng**, để request rất dài không trở thành hợp lệ chỉ vì cuối cùng còn một giá trị.
+In this lesson, the `status` filter accepts duplicates and deduplicates them. Element-count limits still apply to the **input before deduplication**, so an overly long request cannot become valid merely because it collapses to one value.
 
-### 4.2. Danh sách có thứ tự
+### 4.2. Ordered Lists
 
-Với sắp xếp:
+For sorting:
 
 ```text
 sort=-createdAt&sort=id
 ```
 
-nghĩa là sắp xếp theo `createdAt` giảm dần, rồi theo `id` tăng dần khi giá trị `createdAt` bằng nhau.
+means sort by `createdAt` descending, then by `id` ascending when `createdAt` values tie.
 
-Đổi thứ tự:
+Reversing the order:
 
 ```text
 sort=id&sort=-createdAt
 ```
 
-là đổi độ ưu tiên sắp xếp. Không được sắp xếp lại các giá trị `sort` chỉ để tạo URL trông gọn hoặc để chuẩn hóa cache.
+changes sort priority. Never reorder `sort` values just to make URLs look tidy or to normalize cache keys.
 
-Hợp đồng phải yêu cầu client, proxy và server giữ thứ tự các giá trị của danh sách này. Nếu hạ tầng không bảo đảm điều đó, cần chọn một cách biểu diễn thứ tự khác và kiểm thử toàn bộ đường đi của request.
+The contract must require clients, proxies, and servers to preserve the value order of this list. If infrastructure does not guarantee that, choose another ordering representation and test the full request path.
 
-Thêm một khóa phân xử như `id` giúp kết quả có thứ tự xác định khi các giá trị khác bằng nhau. Việc này không loại bỏ hiện tượng dữ liệu dịch chuyển giữa các trang nếu dùng phân trang offset trong lúc dữ liệu thay đổi.
+Adding a tie-breaker key like `id` makes results deterministic when other values match. This does not eliminate page drift across pages if using offset pagination while data mutates.
 
-### 4.3. Danh sách không tự quyết định AND hay OR
+### 4.3. Lists Do Not Inherently Mean AND or OR
 
-Hai URI có hình thức tương tự nhưng có thể có ngữ nghĩa khác:
+Two similar-looking URIs can have different semantics:
 
 ```text
 /orders?status=PAID&status=SHIPPED
 /articles?tag=java&tag=spring
 ```
 
-Một API có thể định nghĩa:
+An API can define:
 
-- `status`: đơn hàng có một trong các trạng thái, tức OR trong cùng danh sách.
-- `tag`: bài viết phải có đủ các tag, tức AND trong cùng danh sách.
-- Giữa các nhóm bộ lọc khác nhau: kết hợp bằng AND.
+- `status`: order has one of the statuses (OR within the list).
+- `tag`: article must have all listed tags (AND within the list).
+- Across different filter groups: combined with AND.
 
-Cách tuần tự hóa chỉ mô tả cách truyền giá trị. Phép logic là một phần khác của hợp đồng. Không được suy ra AND hay OR chỉ từ việc key lặp.
+Serialization describes only how values are transmitted. Logical combination is a separate part of the contract. Never infer AND or OR merely from a key repeating.
 
-## 5. Percent-encoding và thứ tự phân tích query
+## 5. Percent-Encoding and Query Parsing Order
 
-Các ký tự có vai trò phân cách phải được mã hóa khi chúng thuộc về dữ liệu:
+Characters with delimiter roles must be encoded when they belong to data:
 
-| Giá trị logic của một phần tử | Dạng trong query |
+| Logical value of an element | Form in query |
 |---|---|
 | `C++` | `C%2B%2B` |
 | `a&b` | `a%26b` |
@@ -204,42 +204,42 @@ Các ký tự có vai trò phân cách phải được mã hóa khi chúng thu�
 | `50%` | `50%25` |
 | `part#2` | `part%232` |
 
-Một dấu `&` chưa được mã hóa có thể bắt đầu cặp query mới. Một dấu `#` chưa được mã hóa bắt đầu fragment; fragment không được gửi đến server như một phần của HTTP request target.
+An unencoded `&` can start a new query pair. An unencoded `#` starts a fragment; fragments are not sent to the server as part of the HTTP request target.
 
-### 5.1. Dấu cộng cần được chú ý
+### 5.1. Watch Out for Plus Signs
 
-Một số bộ mã hóa và giải mã theo quy ước `application/x-www-form-urlencoded` dùng `+` để biểu diễn dấu cách. Trong cú pháp URI tổng quát, dấu `+` không tự mang nghĩa dấu cách.
+Some encoders and decoders following `application/x-www-form-urlencoded` use `+` to represent a space. In general URI syntax, `+` does not automatically mean a space.
 
-Để truyền chuỗi `C++` một cách rõ ràng qua các stack thường dùng quy ước form, client nên tạo:
+To transmit `C++` unambiguously across stacks that commonly apply form rules, clients should emit:
 
 ```text
 /articles?tag=C%2B%2B
 ```
 
-Nếu client gửi thẳng `tag=C++`, một parser theo quy ước form có thể trả về `C` kèm hai dấu cách. Không nên sửa lỗi này bằng cách trim tại server: dữ liệu gốc đã bị thay đổi.
+If a client sends raw `tag=C++`, a form-style parser may return `C` followed by two spaces. Do not "fix" this bug by trimming on the server: the original data has already been corrupted.
 
-### 5.2. Phân tích ranh giới trước khi giải mã dữ liệu
+### 5.2. Parse Boundaries Before Decoding Data
 
-Theo quy ước cặp query đang dùng, trình tự khái niệm là:
+Under the query-pair convention used here, the conceptual pipeline is:
 
 ```text
-Query thô
-    -> tách các cặp tại dấu & thô
-    -> tách tên và giá trị tại dấu = thô đầu tiên
-    -> giải mã từng thành phần theo đúng quy ước và UTF-8
-    -> gom các giá trị theo key, giữ thứ tự cần thiết
-    -> kiểm tra kiểu dữ liệu và quy tắc nghiệp vụ
+Raw query
+    -> split pairs at raw &
+    -> split name and value at the first raw =
+    -> decode each component per convention and UTF-8
+    -> group values by key, preserving order where needed
+    -> validate data types and business rules
 ```
 
-Không giải mã toàn bộ query rồi mới tách tại `&`, vì `%26` trong dữ liệu sẽ bị biến nhầm thành dấu phân cách. Cũng không gọi giải mã lần hai trên giá trị mà framework đã giải mã.
+Never decode the entire query first and then split at `&`, because `%26` inside data will be mistaken for a delimiter. Nor should you decode a second time on values already decoded by the framework.
 
-Ví dụ, `%2526` qua một lần giải mã trở thành chuỗi `%26`. Nếu ứng dụng tự giải mã thêm, nó trở thành `&` và thay đổi nội dung đầu vào ngoài hợp đồng.
+For example, `%2526` decoded once becomes the string `%26`. If the application decodes it again, it becomes `&` and alters the input outside the contract.
 
-Trong Java/Spring, thông thường nên dùng parser của framework và nhận dữ liệu đã được giải mã. Không viết lại parser query bằng `split("&")` hoặc gọi `URLDecoder` trên mọi giá trị nhận được từ `@RequestParam`.
+In Java/Spring, normally rely on the framework parser and accept already-decoded data. Do not rewrite query parsing with `split("&")` or call `URLDecoder` on values obtained from `@RequestParam`.
 
-## 6. Một hợp đồng cụ thể cho `GET /orders`
+## 6. A Concrete Contract for `GET /orders`
 
-Ví dụ xuyên suốt:
+Running example:
 
 ```http
 GET /orders?status=PAID&status=SHIPPED&sort=-createdAt&sort=id&page=0&size=20 HTTP/1.1
@@ -247,63 +247,63 @@ Host: api.example.com
 Accept: application/json
 ```
 
-Quy ước của endpoint:
+Endpoint conventions:
 
-| Tham số | Quy tắc |
+| Parameter | Rule |
 |---|---|
-| `status` | Query lặp; tối đa 8 phần tử đầu vào; giá trị thuộc `NEW`, `PAID`, `SHIPPED`, `CANCELLED` |
-| Ngữ nghĩa `status` | OR giữa các giá trị; bỏ key nghĩa là không lọc; loại phần tử trùng |
-| `sort` | Query lặp; tối đa 3 tiêu chí do client gửi; giữ nguyên thứ tự |
-| Cú pháp `sort` | Tên trường để tăng dần, tiền tố `-` để giảm dần; cho phép `createdAt`, `totalAmount`, `id` |
-| Trường lặp trong `sort` | Từ chối, kể cả `id` và `-id` cùng xuất hiện |
-| Mặc định `sort` | `-createdAt`, rồi `id` |
-| Khóa phân xử | Nếu client gửi `sort` mà chưa có trường `id`, server nối thêm `id` tăng dần |
-| `page` | Tham số đơn; số nguyên thập phân từ 0 đến 1.000.000; mặc định 0 |
-| `size` | Tham số đơn; số nguyên thập phân từ 1 đến 100; mặc định 20 |
-| Key không được khai báo | Trả `400 Bad Request` theo chính sách của endpoint này |
-| Giá trị rỗng hoặc chỉ có khoảng trắng | Không hợp lệ |
-| Hoa/thường và khoảng trắng | Giá trị enum và tên trường phân biệt hoa/thường; không tự trim |
+| `status` | Repeated query; max 8 input items; values in `NEW`, `PAID`, `SHIPPED`, `CANCELLED` |
+| `status` semantics | OR across values; omitting key means no filter; deduplicated |
+| `sort` | Repeated query; max 3 client-supplied criteria; order preserved |
+| `sort` syntax | Field name for ascending, `-` prefix for descending; allows `createdAt`, `totalAmount`, `id` |
+| Repeated fields in `sort` | Rejected, even if `id` and `-id` appear together |
+| Default `sort` | `-createdAt`, then `id` |
+| Tie-breaker key | If client sends `sort` without `id`, server appends ascending `id` |
+| `page` | Single parameter; decimal integer from 0 to 1,000,000; default 0 |
+| `size` | Single parameter; decimal integer from 1 to 100; default 20 |
+| Undeclared keys | Return `400 Bad Request` per this endpoint's policy |
+| Empty or whitespace-only values | Invalid |
+| Casing and whitespace | Enum values and field names are case-sensitive; no automatic trimming |
 
-Giới hạn trang ở đây là một quyết định của ví dụ, không phải giới hạn của HTTP. Hệ thống thật cần chọn giới hạn dựa trên nghiệp vụ và khả năng truy vấn.
+The page limit here is an example decision, not an HTTP limit. Production systems must select limits based on domain needs and query capacity.
 
-Các giá trị của `page` và `size` chỉ gồm chữ số ASCII. Hợp đồng này không nhận dấu `+`, dấu `-`, khoảng trắng hay phần thập phân. Có thể chấp nhận số có số 0 ở đầu và chuẩn hóa về giá trị số; nếu muốn cấm, phải bổ sung quy tắc và kiểm thử tương ứng.
+`page` and `size` values accept only ASCII digits. This contract rejects `+`, `-`, whitespace, or decimals. Leading zeros may be accepted and normalized to integers; if you want to forbid them, add a matching rule and test.
 
-Ví dụ:
+Examples:
 
 ```text
-/orders?page=0&page=1       -> 400: page phải xuất hiện đúng một lần
-/orders?page=0&page=0       -> 400: vẫn là tham số đơn bị lặp
-/orders?status=paid         -> 400: enum không hợp lệ
-/orders?status=PAID,SHIPPED -> 400: không dùng định dạng dấu phẩy
-/orders?sort=-createdAt     -> hợp lệ; nối thêm id tăng dần
-/orders?sort=id&sort=-id    -> 400: trùng trường sắp xếp
-/orders?stats=PAID          -> 400: key không được hỗ trợ
+/orders?page=0&page=1       -> 400: page must appear at most once
+/orders?page=0&page=0       -> 400: still a repeated single-value parameter
+/orders?status=paid         -> 400: invalid enum
+/orders?status=PAID,SHIPPED -> 400: comma-delimited format not used
+/orders?sort=-createdAt     -> valid; appends ascending id
+/orders?sort=id&sort=-id    -> 400: duplicate sort field
+/orders?stats=PAID          -> 400: unsupported key
 ```
 
-Không nên làm cho tham số lọc cũng đồng thời trở thành cơ chế phân quyền. Ví dụ, nhận một `tenantId` từ query không đủ để cho phép truy cập tenant đó; server vẫn phải xác thực và kiểm tra quyền theo danh tính người gọi.
+Never let a filter parameter double as an authorization mechanism. For example, accepting `tenantId` in a query does not authorize access to that tenant; the server must still authenticate and check permissions against the caller's identity.
 
-## 7. Mô tả bằng OpenAPI
+## 7. Documenting with OpenAPI
 
-Với query parameter dạng mảng trong OpenAPI 3, cặp cấu hình cần chú ý là `style` và `explode`:
+For array query parameters in OpenAPI 3, pay attention to `style` and `explode`:
 
-| Cấu hình | Dạng query điển hình |
+| Configuration | Typical query format |
 |---|---|
 | `style: form`, `explode: true` | `status=PAID&status=SHIPPED` |
 | `style: form`, `explode: false` | `status=PAID,SHIPPED` |
 | `style: spaceDelimited`, `explode: false` | `status=PAID%20SHIPPED` |
 | `style: pipeDelimited`, `explode: false` | `status=PAID%7CSHIPPED` |
 
-Với query parameter, `form` là style mặc định; khi dùng `form`, `explode` mặc định là `true`. Dù vậy, ghi tường minh giúp người đọc và người sinh SDK nhận ra ngay lựa chọn của API.
+For query parameters, `form` is the default style; with `form`, `explode` defaults to `true`. Even so, stating them explicitly helps readers and SDK generators see the API's choice immediately.
 
-`deepObject` dùng cho trường hợp biểu diễn đối tượng trong query theo quy ước tương ứng. Nó không phải công tắc tổng quát để mọi cấu trúc mảng lồng nhau tự có cách tuần tự hóa thống nhất.
+`deepObject` is used when representing objects in queries under the corresponding convention. It is not a magic switch guaranteeing uniform serialization across all nested array structures.
 
-Phần khai báo dưới đây mô tả các tham số của ví dụ. Nó là một đoạn trích cần đặt trong tài liệu OpenAPI đầy đủ:
+The declaration below documents the example's parameters. It is an excerpt meant to live inside a full OpenAPI document:
 
 ```yaml
 paths:
   /orders:
     get:
-      summary: Liệt kê đơn hàng
+      summary: List orders
       parameters:
         - name: status
           in: query
@@ -311,9 +311,9 @@ paths:
           style: form
           explode: true
           description: >-
-            OR giữa các trạng thái. Bỏ tham số nghĩa là không lọc.
-            Không nhận phần tử rỗng. Nhận tối đa 8 giá trị đầu vào;
-            phần tử trùng được loại bỏ trước khi truy vấn.
+            OR across statuses. Omitting the parameter means no filter.
+            Empty items are rejected. Accepts up to 8 input values;
+            duplicates are removed before querying.
           schema:
             type: array
             minItems: 1
@@ -328,9 +328,9 @@ paths:
           style: form
           explode: true
           description: >-
-            Giữ thứ tự tiêu chí. Dấu - biểu thị giảm dần.
-            Không nhận cùng một trường nhiều lần, dù khác chiều.
-            Nếu chưa có trường id, server nối thêm id tăng dần.
+            Preserves criterion order. A - prefix indicates descending.
+            Cannot repeat the same field, even with opposite directions.
+            If id is omitted, the server appends ascending id.
           schema:
             type: array
             minItems: 1
@@ -344,8 +344,8 @@ paths:
           in: query
           required: false
           description: >-
-            Một giá trị duy nhất, chỉ gồm chữ số ASCII;
-            không nhận key lặp, kể cả khi các giá trị giống nhau.
+            Single value, ASCII digits only;
+            repeated keys are rejected even when values match.
           schema:
             type: integer
             minimum: 0
@@ -355,8 +355,8 @@ paths:
           in: query
           required: false
           description: >-
-            Một giá trị duy nhất, chỉ gồm chữ số ASCII;
-            không nhận key lặp, kể cả khi các giá trị giống nhau.
+            Single value, ASCII digits only;
+            repeated keys are rejected even when values match.
           schema:
             type: integer
             minimum: 1
@@ -364,22 +364,22 @@ paths:
             default: 20
       responses:
         '200':
-          description: Trang kết quả phù hợp với bộ lọc
+          description: Page of results matching the filters
         '400':
-          description: Query không đúng hợp đồng
+          description: Query violates the contract
 ```
 
-Không khai báo `uniqueItems: true` cho `status` nếu server cho phép gửi phần tử trùng rồi loại bỏ như ví dụ. Ngược lại, nếu hợp đồng từ chối phần tử trùng, ràng buộc này có thể diễn đạt một phần yêu cầu đó.
+Do not declare `uniqueItems: true` on `status` if the server permits sending duplicates and deduplicates them as in the example. Conversely, if the contract rejects duplicates, that constraint helps express part of that requirement.
 
-Schema và mô tả không tự bảo đảm tất cả hành vi runtime. Quy tắc “không lặp trường sắp xếp dù khác chiều”, “không nhận scalar bị lặp” và chính sách key lạ vẫn cần được thực thi trong ứng dụng hoặc lớp xác thực request phù hợp. Cần kiểm tra URL thực tế do SDK sinh ra, vì công cụ có thể có mức hỗ trợ khác nhau cho các kiểu tuần tự hóa.
+Schemas and descriptions do not automatically enforce all runtime behaviors. Rules such as "no repeated sort field even with opposite directions," "no repeated scalars," and unknown-key policies must still be implemented in the application or an appropriate request-validation layer. Verify actual URLs generated by SDKs, as tooling support varies across serialization styles.
 
-## 8. Tiếp nhận và kiểm tra với Java/Spring
+## 8. Receiving and Validating in Java/Spring
 
-### 8.1. Giữ toàn bộ giá trị trước khi chuyển kiểu
+### 8.1. Capture All Values Before Type Conversion
 
-Ví dụ sau dùng Java 17+ và kiểu `MultiValueMap` của Spring. Parser nhận các chuỗi đã được framework giải mã, rồi thực thi hợp đồng ở phần trước.
+The following example uses Java 17+ and Spring's `MultiValueMap`. The parser receives strings already decoded by the framework, then enforces the contract from the previous section.
 
-Việc đọc `page` và `size` dưới dạng danh sách chuỗi trước giúp phát hiện key lặp. Nếu bind ngay vào một kiểu số đơn, hành vi xử lý nhiều giá trị có thể phụ thuộc converter và cấu hình; không nên dùng hành vi ngầm đó làm hợp đồng API.
+Reading `page` and `size` as lists of strings first allows detecting repeated keys. Binding directly to a single numeric type can leave multi-value handling dependent on converters and configuration; never rely on implicit behavior as your API contract.
 
 ```java
 import java.util.ArrayList;
@@ -410,7 +410,7 @@ public final class OrderQueryParser {
     public static Criteria parse(MultiValueMap<String, String> query) {
         for (String key : query.keySet()) {
             if (!KEYS.contains(key)) {
-                throw bad("query", "Có tham số không được hỗ trợ");
+                throw bad("query", "Unsupported parameter present");
             }
         }
 
@@ -420,7 +420,7 @@ public final class OrderQueryParser {
             try {
                 statuses.add(Status.valueOf(value));
             } catch (IllegalArgumentException ex) {
-                throw bad("status", "Trạng thái không hợp lệ");
+                throw bad("status", "Invalid status");
             }
         }
 
@@ -435,10 +435,10 @@ public final class OrderQueryParser {
             boolean descending = value.startsWith("-");
             String field = descending ? value.substring(1) : value;
             if (!SORT_FIELDS.contains(field)) {
-                throw bad("sort", "Trường sắp xếp không hợp lệ");
+                throw bad("sort", "Invalid sort field");
             }
             if (!seenFields.add(field)) {
-                throw bad("sort", "Không được lặp trường sắp xếp");
+                throw bad("sort", "Sort field must not repeat");
             }
             sort.add(new SortTerm(field, descending));
         }
@@ -459,11 +459,11 @@ public final class OrderQueryParser {
         }
         List<String> values = query.get(key);
         if (values == null || values.isEmpty() || values.size() > maximum) {
-            throw bad(key, "Số lượng giá trị không hợp lệ");
+            throw bad(key, "Invalid number of values");
         }
         for (String value : values) {
             if (value == null || value.isBlank()) {
-                throw bad(key, "Không được để giá trị rỗng");
+                throw bad(key, "Empty values are not allowed");
             }
         }
         return values;
@@ -478,16 +478,16 @@ public final class OrderQueryParser {
         List<String> values = many(query, key, 1);
         String raw = values.get(0);
         if (!raw.matches("[0-9]+")) {
-            throw bad(key, "Phải là số nguyên chỉ gồm chữ số ASCII");
+            throw bad(key, "Must be an integer consisting only of ASCII digits");
         }
         final int value;
         try {
             value = Integer.parseInt(raw);
         } catch (NumberFormatException ex) {
-            throw bad(key, "Số nguyên vượt giới hạn biểu diễn");
+            throw bad(key, "Integer exceeds representable range");
         }
         if (value < minimum || value > maximum) {
-            throw bad(key, "Giá trị ngoài khoảng cho phép");
+            throw bad(key, "Value outside allowed range");
         }
         return value;
     }
@@ -499,9 +499,9 @@ public final class OrderQueryParser {
 }
 ```
 
-Parser không trim giá trị. Chuỗi ` PAID ` bị từ chối khi chuyển enum; ` createdAt` bị từ chối vì không thuộc danh sách trường cho phép. Cả dấu phẩy lẫn cú pháp `status[]` cũng không được chuyển đổi ngầm.
+The parser does not trim values. `" PAID "` is rejected during enum parsing; `" createdAt"` is rejected because it is not in the allowed field set. Neither comma-delimited lists nor `status[]` syntax are implicitly converted.
 
-Một controller có thể tiếp nhận query rồi chuyển tiêu chí đã kiểm tra xuống tầng nghiệp vụ:
+A controller can accept the query and pass validated criteria to the business layer:
 
 ```java
 @GetMapping("/orders")
@@ -511,15 +511,15 @@ public OrderPage listOrders(@RequestParam MultiValueMap<String, String> query) {
 }
 ```
 
-Đây là đoạn tích hợp minh họa: `OrderPage` và `orderService` là kiểu dữ liệu và dịch vụ của ứng dụng, không phải thành phần do Spring cung cấp. Các annotation cần import từ `org.springframework.web.bind.annotation`.
+This is an illustrative integration snippet: `OrderPage` and `orderService` are application types and services, not Spring components. Annotations must be imported from `org.springframework.web.bind.annotation`.
 
-Tầng truy vấn cần ánh xạ các trường được cho phép sang biểu thức ORM hoặc tên cột cố định. Không nối trực tiếp chuỗi `sort` từ request vào SQL, dù bước phân tích query đã tồn tại.
+The query layer must map allowed fields to ORM expressions or fixed column names. Never concatenate `sort` strings from the request directly into SQL, even with query parsing in place.
 
-### 8.2. Lỗi cần có cấu trúc nhất quán
+### 8.2. Errors Need a Consistent Structure
 
-`ResponseStatusException` ở trên minh họa việc trả trạng thái 400. Hình dạng response thực tế còn phụ thuộc cấu hình xử lý lỗi của ứng dụng. Nếu API công bố một cấu trúc lỗi cụ thể, phải có exception handler hoặc cơ chế tương đương để tạo đúng cấu trúc đó.
+`ResponseStatusException` above illustrates returning status 400. The actual response shape depends on the application's error-handling configuration. If the API publishes a specific error structure, an exception handler or equivalent mechanism must produce that exact structure.
 
-Ví dụ hợp đồng lỗi theo kiểu Problem Details cho request có hai giá trị `page`:
+Example Problem Details error contract for a request with two `page` values:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -531,7 +531,7 @@ Content-Type: application/problem+json
   "type": "about:blank",
   "title": "Bad Request",
   "status": 400,
-  "detail": "Tham số page phải có đúng một giá trị.",
+  "detail": "Parameter page must have exactly one value.",
   "invalidParams": [
     {
       "name": "page",
@@ -541,13 +541,13 @@ Content-Type: application/problem+json
 }
 ```
 
-`invalidParams` là phần mở rộng do API lựa chọn; client cần được biết schema và mã lỗi ổn định. Không giả định mọi framework tự tạo sẵn trường này.
+`invalidParams` is an API-chosen extension; clients need a documented schema and stable error codes. Never assume every framework populates this field automatically.
 
-Nếu query không đúng định dạng đầu vào, không nên trả `200` với danh sách rỗng để che lỗi. Danh sách rỗng có nghĩa request hợp lệ nhưng không tìm thấy dữ liệu. Đây là tình huống khác với request không thể được hiểu theo hợp đồng.
+If a query is malformed, never return `200` with an empty list to hide the error. An empty list means the request was valid and matched no data. That is a different situation from a request that cannot be understood under the contract.
 
-## 9. Tạo URI ở phía client
+## 9. Building URIs on the Client Side
 
-Client nên tạo query bằng thư viện URI thay vì nối chuỗi thủ công:
+Clients should build queries using a URI library instead of manual string concatenation:
 
 ```java
 import java.net.URI;
@@ -565,109 +565,109 @@ URI uri = UriComponentsBuilder
 // https://api.example.com/articles?tag=C%2B%2B&tag=a%26b
 ```
 
-Ở đây, dùng biến URI và gọi `encode()` trước khi mở rộng biến giúp mã hóa các ký tự dành riêng nằm trong giá trị. `articles` là ví dụ riêng cho danh sách tag dạng chuỗi tự do; nó không thêm `tag` vào hợp đồng `/orders`.
+Here, using URI variables and calling `encode()` before expansion encodes reserved characters inside values. `articles` is a separate example for a free-form string tag list; it does not add `tag` to the `/orders` contract.
 
-Với một danh sách, client thêm một query parameter cho mỗi phần tử và giữ thứ tự khi tham số đó có thứ tự. Khi danh sách rỗng được quy ước là “không lọc”, client bỏ key thay vì gửi `key=[]` hoặc `key=`.
+For a list, the client adds one query parameter per item and preserves order when the parameter is ordered. When an omitted list means "no filter," the client omits the key instead of sending `key=[]` or `key=`.
 
-Không mã hóa giá trị trước rồi lại đưa vào builder ở chế độ tiếp tục mã hóa. Ví dụ, truyền chuỗi đã mã hóa `C%2B%2B` như dữ liệu thô có thể khiến `%` thành `%25`, tạo ra `C%252B%252B`.
+Do not pre-encode values and then feed them into a builder that also encodes. For example, passing pre-encoded `C%2B%2B` as raw data turns `%` into `%25`, producing `C%252B%252B`.
 
-## 10. Cache và chuẩn hóa query
+## 10. Caching and Query Canonicalization
 
-Hai URI có cùng kết quả nghiệp vụ không nhất thiết dùng chung cache entry:
+Two URIs with identical business results do not necessarily share a cache entry:
 
 ```text
 /orders?status=PAID&status=SHIPPED
 /orders?status=SHIPPED&status=PAID
 ```
 
-Cache có thể coi chúng là hai khóa khác nhau nếu chưa có quy tắc chuẩn hóa tương ứng. Một CDN cũng có thể được cấu hình chỉ dùng một số tham số cho cache key; cấu hình bỏ sót bộ lọc có thể trả nhầm dữ liệu cho request khác.
+Caches may treat them as two separate keys unless an appropriate normalization rule is configured. A CDN may also be configured to include only certain parameters in the cache key; omitting a filter parameter can serve the wrong data to another request.
 
-Với ví dụ này, nếu muốn chuẩn hóa, cần thiết kế chính sách nhất quán:
+For this example, if normalization is desired, design a consistent policy:
 
-1. Phân tích và kiểm tra toàn bộ query trước, bao gồm việc từ chối scalar bị lặp.
-2. Chuẩn hóa `status` theo tính chất tập hợp: loại trùng và sắp xếp theo một thứ tự đã chọn.
-3. Giữ thứ tự các tiêu chí `sort` và áp dụng cùng quy tắc khóa phân xử.
-4. Quyết định rõ có gộp giá trị mặc định với trường hợp bỏ tham số hay không.
-5. Mã hóa lại bằng cùng một quy ước, đồng thời giữ chính sách cache và phân quyền phù hợp.
+1. Parse and validate the entire query first, including rejecting repeated scalars.
+2. Normalize `status` according to set semantics: deduplicate and sort in a chosen order.
+3. Preserve the order of `sort` criteria and apply the same tie-breaker rule.
+4. Decide explicitly whether defaults collapse with omitted parameters.
+5. Re-encode using one convention while preserving appropriate cache policies and authorization.
 
-Không dùng một hàm “sort mọi cặp query theo key và value” cho tất cả endpoint. Nó có thể làm thay đổi ý nghĩa danh sách `sort`.
+Never apply a blanket "sort all query pairs by key and value" function across all endpoints. It can alter the meaning of ordered lists like `sort`.
 
-Header `Vary` mô tả sự phụ thuộc của response vào các request header. Nó không thay thế cấu hình sử dụng query parameter trong cache key. Với dữ liệu cá nhân hoặc dữ liệu cần xác thực, việc chuẩn hóa URI cũng không thay thế các chỉ thị cache và ranh giới truy cập thích hợp.
+The `Vary` header describes a response's dependency on request headers. It does not replace configuring query parameters into the cache key. For personal or authenticated data, URI normalization also does not replace proper cache directives and access boundaries.
 
-Nếu hệ thống ký request, client và server phải thống nhất dùng chuỗi thô hay một biểu diễn chuẩn hóa cụ thể, bao gồm key lặp, thứ tự, dấu cách và percent-encoding. Không tự chuẩn hóa thêm sau khi đã tính chữ ký theo một quy tắc khác.
+If the system signs requests, client and server must agree on whether signatures use the raw string or a specific canonical representation, including repeated keys, ordering, spaces, and percent-encoding. Never re-normalize after computing a signature under a different rule.
 
-## 11. Ngăn sự khác biệt giữa gateway và ứng dụng
+## 11. Preventing Discrepancies Between Gateway and Application
 
-Request sau có thể gây rắc rối nếu các lớp xử lý không thống nhất:
+The following request can cause trouble if processing layers disagree:
 
 ```text
 /orders?size=20&size=100000
 ```
 
-Ví dụ, gateway kiểm tra giá trị đầu tiên nhưng ứng dụng lại sử dụng giá trị cuối cùng. Kiểm tra giới hạn của gateway khi đó không mô tả đúng giá trị thực sự được xử lý. Đây là một dạng rủi ro do nhiều cách hiểu tham số HTTP, thường được gọi là HTTP parameter pollution.
+For example, the gateway checks the first value while the application uses the last value. The gateway's limit check then fails to reflect the value actually processed. This is a form of risk caused by divergent HTTP parameter interpretation, commonly known as HTTP parameter pollution.
 
-Cách thiết kế phù hợp là:
+A sound design approach:
 
-- Khai báo key nào được phép lặp và key nào chỉ được có một giá trị.
-- Bảo đảm các lớp có thể nhìn thấy đủ giá trị trước khi đưa ra quyết định.
-- Từ chối scalar bị lặp thay vì chọn ngầm giá trị đầu hoặc cuối.
-- Dùng cùng quy ước tuần tự hóa giữa tài liệu, gateway, server và SDK.
-- Giới hạn số tham số, số phần tử, độ dài mỗi giá trị và tổng độ dài request target.
+- Declare which keys may repeat and which are strictly single-valued.
+- Ensure every layer sees all values before making decisions.
+- Reject repeated scalars rather than silently picking the first or last value.
+- Share one serialization convention across documentation, gateway, server, and SDKs.
+- Bound the parameter count, element count, per-value length, and total request-target length.
 
-Parser minh họa giới hạn số phần tử và giá trị số. Giới hạn tổng request target và độ dài chuỗi vẫn cần cấu hình hoặc kiểm tra bổ sung ở HTTP server/gateway và ứng dụng phù hợp với triển khai.
+The example parser bounds element counts and numeric values. Total request-target and string length limits still require configuration or additional checks at the HTTP server/gateway and application appropriate to the deployment.
 
-Không có một giới hạn độ dài URL duy nhất áp dụng cho mọi browser, proxy và server. Một request có thể bị từ chối trước khi đi tới controller, chẳng hạn với `414 URI Too Long`, tùy giới hạn và lớp phát hiện lỗi.
+There is no single URL length limit across all browsers, proxies, and servers. A request may be rejected before reaching the controller—for example with `414 URI Too Long`—depending on limits and the detecting layer.
 
-Nếu nhu cầu tìm kiếm có hàng nghìn ID hoặc cấu trúc lồng phức tạp, nên thiết kế một thao tác tìm kiếm dùng request body với hợp đồng và chính sách cache riêng. Không mặc nhiên đưa body vào `GET` rồi kỳ vọng tất cả client và trung gian sẽ xử lý thống nhất.
+If search needs involve thousands of IDs or complex nested criteria, design a search operation using a request body with its own contract and cache policy. Never assume putting a body on `GET` will be handled uniformly by all clients and intermediaries.
 
-## 12. Ma trận kiểm thử hợp đồng
+## 12. Contract Test Matrix
 
-Kiểm thử nên dùng request thực tế đi qua HTTP parser. Chỉ kiểm thử một hàm nhận `List<String>` đã được tạo sẵn sẽ bỏ sót lỗi giải mã, key lặp và cách framework gom tham số.
+Tests should send real requests through the HTTP parser. Testing only a function that receives a pre-built `List<String>` misses decoding bugs, repeated keys, and how the framework collects parameters.
 
-| Request hoặc tình huống | Kỳ vọng theo hợp đồng của bài |
+| Request or scenario | Expected per the lesson's contract |
 |---|---|
-| `/orders` | Không lọc trạng thái; sort mặc định; page 0, size 20 |
-| `status=PAID&status=SHIPPED` | Hai giá trị được giữ đủ; điều kiện OR |
-| `status=PAID&status=PAID` | Một giá trị nghiệp vụ sau khi loại trùng |
-| Chín lần xuất hiện của `status=PAID` | 400 vì vượt giới hạn trước khi loại trùng |
-| `status=PAID,SHIPPED` | 400, không tự tách dấu phẩy |
-| `status=` hoặc `status` | 400 nếu parser đưa về giá trị rỗng |
-| `status=PAID&status=` | 400 cho cả request |
-| `status=%20PAID%20` | 400, không tự trim |
-| `status%5B%5D=PAID` | 400 vì key `status[]` không được hỗ trợ |
-| `page=0&page=0` | 400 dù hai giá trị giống nhau |
-| `page=0&page=1` | 400, không chọn đầu hoặc cuối |
-| `page=abc`, `page=-1`, `size=0` | 400 |
-| `page=999999999999999999999` | 400, không tràn số thành giá trị khác |
-| `sort=-createdAt&sort=id` | Giữ ưu tiên createdAt rồi id |
-| `sort=id&sort=-createdAt` | Giữ ưu tiên id rồi createdAt |
-| `sort=totalAmount` | Nối thêm id tăng dần |
-| `sort=id&sort=-id` | 400 vì lặp cùng trường |
-| `sort=password` | 400 vì trường không được cho phép |
-| `stats=PAID` | 400 theo chính sách key lạ |
+| `/orders` | No status filter; default sort; page 0, size 20 |
+| `status=PAID&status=SHIPPED` | Both values preserved; OR condition |
+| `status=PAID&status=PAID` | One business value after deduplication |
+| Nine occurrences of `status=PAID` | `400` because it exceeds limit before deduplication |
+| `status=PAID,SHIPPED` | `400`, no automatic comma splitting |
+| `status=` or `status` | `400` if parser maps bare key to empty value |
+| `status=PAID&status=` | `400` for the whole request |
+| `status=%20PAID%20` | `400`, no automatic trimming |
+| `status%5B%5D=PAID` | `400` because key `status[]` is unsupported |
+| `page=0&page=0` | `400` even though both values match |
+| `page=0&page=1` | `400`, does not pick first or last |
+| `page=abc`, `page=-1`, `size=0` | `400` |
+| `page=999999999999999999999` | `400`, does not overflow into another value |
+| `sort=-createdAt&sort=id` | Preserves priority: `createdAt` then `id` |
+| `sort=id&sort=-createdAt` | Preserves priority: `id` then `createdAt` |
+| `sort=totalAmount` | Appends ascending `id` |
+| `sort=id&sort=-id` | `400` because the same field repeats |
+| `sort=password` | `400` because field is not allowed |
+| `stats=PAID` | `400` per unknown-key policy |
 
-Đối với endpoint tag minh họa, bổ sung các ca sau:
+For the illustrative tag endpoint, add these cases:
 
-| Query | Giá trị kỳ vọng sau một lần giải mã |
+| Query | Expected value after one decode |
 |---|---|
-| `tag=C%2B%2B` | Một phần tử `C++` |
-| `tag=a%26b&tag=java` | Hai phần tử `a&b` và `java` |
-| `tag=research%2Cdesign` | Một phần tử chứa dấu phẩy |
-| `tag=%2526` | Một phần tử `%26`; không giải mã tiếp thành `&` |
+| `tag=C%2B%2B` | One item `C++` |
+| `tag=a%26b&tag=java` | Two items `a&b` and `java` |
+| `tag=research%2Cdesign` | One item containing a comma |
+| `tag=%2526` | One item `%26`; not decoded further into `&` |
 
-Nếu có gateway, CDN hoặc SDK sinh tự động, cần ca kiểm thử đi xuyên qua chúng. Với danh sách có thứ tự, kiểm tra thứ tự giá trị tại ứng dụng; với cache, kiểm tra các request khác bộ lọc không bị dùng chung kết quả ngoài chủ đích.
+If gateways, CDNs, or generated SDKs are in the path, include tests running through them. For ordered lists, verify value ordering inside the application; for caches, verify requests with different filters never accidentally share cached results.
 
-## 13. Quy trình thiết kế cho một tham số danh sách mới
+## 13. Design Process for a New List Parameter
 
-Khi bổ sung một bộ lọc như `category`, hãy trả lời tuần tự:
+When adding a filter such as `category`, answer in order:
 
-1. **Kiểu dữ liệu là gì?** Một chuỗi, một tập hợp, một dãy có thứ tự hay một đối tượng?
-2. **Biểu diễn trên đường truyền ra sao?** Query lặp, dấu phân cách hay một định dạng khác?
-3. **Vắng mặt và rỗng khác nhau thế nào?** Không lọc, không kết quả hay lỗi?
-4. **Phần tử trùng có được chấp nhận không?** Loại trùng hay từ chối; giới hạn được kiểm tra ở thời điểm nào?
-5. **Thứ tự có ý nghĩa không?** Nếu có, mọi lớp phải bảo toàn nó.
-6. **Điều kiện trong danh sách là AND hay OR?** Các nhóm bộ lọc được kết hợp thế nào?
-7. **Nhận và kiểm tra ở server bằng cấu trúc nào?** Có nhìn thấy scalar bị lặp trước khi chuyển kiểu không?
-8. **OpenAPI, SDK và gateway có cùng cách hiểu không?** Xác nhận bằng URL thực tế và kiểm thử tích hợp.
+1. **What is the data type?** A single string, a set, an ordered sequence, or an object?
+2. **How is it represented on the wire?** Repeated query keys, delimiter, or another format?
+3. **How do absent and empty differ?** No filter, zero results, or error?
+4. **Are duplicates allowed?** Deduplicate or reject; at what stage is the count limit enforced?
+5. **Does order matter?** If so, every layer must preserve it.
+6. **Is the list combined with AND or OR?** How do separate filter groups combine?
+7. **Which server structure receives and validates it?** Can it see repeated scalars before type conversion?
+8. **Do OpenAPI, SDKs, and the gateway agree?** Verify with real URLs and integration tests.
 
-Với lựa chọn query lặp, một hợp đồng tốt không dừng ở câu “tham số này là mảng”. Nó phải mô tả cả cách truyền, cách giải mã, ý nghĩa của từng giá trị và cách xử lý đầu vào không hợp lệ. Khi những quyết định này được thể hiện nhất quán trong URI, OpenAPI và mã Java/Spring, client có thể gửi đúng dữ liệu và server có thể xử lý request một cách dự đoán được.
+With repeated query keys, a solid contract does not stop at saying "this parameter is an array." It must document wire representation, decoding, element semantics, and invalid input handling. When these decisions appear consistently across URIs, OpenAPI, and Java/Spring code, clients can send accurate data and servers can process requests predictably.

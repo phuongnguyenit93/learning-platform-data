@@ -1,407 +1,407 @@
-# Rà soát báo cáo với người tham gia và các bên chịu trách nhiệm
+# Reviewing the Report with Participants and Accountable Stakeholders
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Phân tích sau sự cố
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Post-Incident Analysis
 
-Sau khi nhóm đã tái dựng diễn biến và phân tích các yếu tố góp phần, bản báo cáo sau sự cố cần được rà soát trước khi phát hành. Người tham gia trực tiếp có thể phát hiện mốc thời gian chưa chính xác, bối cảnh quyết định bị thiếu hoặc một giả thuyết bị trình bày như sự thật. Service owner, đội nền tảng, bộ phận hỗ trợ, bảo mật, quản lý vận hành và các bên chịu trách nhiệm khác có thể bổ sung góc nhìn về tác động, nghĩa vụ, hành động cải tiến và cách theo dõi.
+Once the team has reconstructed events and analyzed contributing factors, the post-incident report must be reviewed before publication. Direct participants can spot inaccurate timestamps, missing decision context, or hypotheses presented as facts. Service owners, platform teams, support, security, operations management, and other accountable stakeholders can contribute perspectives on impact, obligations, improvement actions, and follow-up tracking.
 
-Rà soát không phải là vòng xin phép để một cá nhân hoặc nhóm xóa bỏ kết luận bất lợi. Mục tiêu là bảo đảm báo cáo **chính xác, công bằng, có bằng chứng, bảo vệ thông tin phù hợp và chuyển được bài học thành hành động có chủ sở hữu**. Ý kiến khác nhau cần được ghi nhận và giải quyết bằng nguồn dữ liệu, phạm vi kết luận và quy trình quyết định rõ ràng.
+Reviewing is not an approval loop allowing an individual or team to erase unfavorable conclusions. The goal is ensuring the report is **accurate, fair, evidence-backed, appropriately protects sensitive information, and translates lessons into owned actions**. Differing viewpoints must be documented and resolved using data sources, conclusion boundaries, and clear decision processes.
 
-Bài học này thuộc năng lực quản lý sự cố dịch vụ: từ phát hiện, phân cấp ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Rà soát báo cáo là bước nối phân tích kỹ thuật với trách nhiệm cải tiến và học tập của tổ chức.
+This lesson sits within service incident management capabilities: from detection, impact classification, and Incident Command to investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvement, and response drills. Reviewing the report connects technical analysis to organizational improvement accountability and learning.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Lập kế hoạch rà soát phù hợp với quy mô, mức độ nghiêm trọng và độ nhạy cảm của báo cáo.
-2. Xác định đúng người tham gia rà soát và phân biệt vai trò cung cấp dữ kiện, chuyên môn, phê duyệt và sở hữu hành động.
-3. Kiểm tra độ chính xác của timeline, facts, tác động, quyết định, nguyên nhân và yếu tố góp phần.
-4. Xử lý góp ý theo loại: sửa lỗi dữ kiện, bổ sung bối cảnh, phản biện phân tích, vấn đề bảo mật hoặc đề xuất thay đổi hành động.
-5. Giải quyết bất đồng mà không biến review thành tranh luận về cá nhân hoặc thương lượng để làm nhẹ kết luận.
-6. Ghi nhận ý kiến chưa thống nhất, giới hạn bằng chứng và lý do giữ hoặc thay đổi nội dung.
-7. Xác nhận owner, thời hạn, tiêu chí hoàn tất và cách đo hiệu quả của các action.
-8. Quản lý phiên bản, phê duyệt, quyền truy cập và phát hành báo cáo theo chính sách tổ chức.
+1. Plan a review tailored to the scale, severity, and sensitivity of the report.
+2. Identify the right reviewers and distinguish roles providing facts, domain expertise, approvals, and action ownership.
+3. Verify accuracy of timelines, facts, impact, decisions, causes, and contributing factors.
+4. Triage feedback by type: factual corrections, missing context, analytical challenges, security concerns, or action adjustments.
+5. Resolve disagreements without turning the review into personal arguments or negotiations to soften conclusions.
+6. Document unresolved views, evidence limitations, and rationale for keeping or revising content.
+7. Confirm owners, deadlines, completion criteria, and effectiveness metrics for action items.
+8. Manage versioning, approvals, access permissions, and publication per organizational policy.
 
-## 2. Mục đích và ranh giới của vòng rà soát
+## 2. Purpose and Boundaries of the Review Cycle
 
-Vòng rà soát cần trả lời bốn câu hỏi:
+The review cycle must answer four questions:
 
-- **Báo cáo có đúng không?** Sự kiện, số liệu, mốc thời gian, phạm vi và trích dẫn có khớp nguồn không?
-- **Báo cáo có công bằng và đủ bối cảnh không?** Người đọc có hiểu người tham gia đã biết gì và có những lựa chọn nào tại thời điểm đó không?
-- **Báo cáo có thể hành động không?** Các bài học có dẫn tới cải tiến cụ thể, owner và tiêu chí xác minh không?
-- **Báo cáo có thể chia sẻ an toàn không?** Nội dung có tuân thủ quyền truy cập, bảo mật, riêng tư và nghĩa vụ truyền thông không?
+- **Is the report accurate?** Do events, numbers, timestamps, scope, and citations match sources?
+- **Is the report fair and contextual?** Can readers see what participants knew and which options existed at the time?
+- **Is the report actionable?** Do lessons yield concrete improvements, owners, and verification criteria?
+- **Is the report safe to share?** Does content comply with access, security, privacy, and communication duties?
 
-Rà soát có thể làm rõ hoặc sửa báo cáo; nó không nhằm đạt đồng thuận tuyệt đối về mọi cách diễn giải. Nếu bằng chứng chưa đủ để kết luận, hãy ghi rõ mức độ chắc chắn hoặc câu hỏi còn mở. Nếu có bất đồng hợp lý, lưu ý kiến và căn cứ thay vì ép người tham gia ký vào một kết luận mà họ không đồng ý.
+Reviews can clarify or revise the report; they do not require unanimous agreement on every interpretation. If evidence is insufficient to conclude, state confidence levels or open questions. If reasonable disagreement persists, preserve the viewpoints and evidence rather than pressuring participants to sign off on conclusions they dispute.
 
-### Rà soát không thay thế các quy trình khác
+### Reviews Do Not Replace Other Processes
 
-- Không thay thế điều tra bảo mật, pháp lý, nhân sự hoặc tuân thủ khi có dấu hiệu cần quy trình chuyên trách.
-- Không thay thế việc phê duyệt thay đổi production hoặc thực hiện action.
-- Không phải buổi họp đánh giá hiệu suất cá nhân.
-- Không phải hoạt động biên tập để che giấu tác động, giảm mức nghiêm trọng hoặc bảo vệ hình ảnh một nhóm.
-- Không đồng nghĩa với việc mọi người phải đồng ý về nguyên nhân gốc rễ.
+- Does not replace security, legal, HR, or compliance investigations when signs warrant specialized workflows.
+- Does not replace production change approvals or action execution.
+- Is not an individual performance evaluation meeting.
+- Is not an editorial pass to hide impact, downplay severity, or protect a team's image.
+- Does not mean everyone must agree on root causes.
 
-Một báo cáo kỹ thuật có thể cần nhiều loại phê duyệt khác nhau. Người chịu trách nhiệm nội dung cần xác định ai có quyền xác nhận dữ kiện, ai có quyền chấp thuận phát hành và ai chỉ được tham vấn.
+A technical report may require distinct types of sign-off. Content owners must clarify who verifies facts, who approves publication, and who is merely consulted.
 
-## 3. Xác định người rà soát và trách nhiệm của từng vai trò
+## 3. Identifying Reviewers and Role Responsibilities
 
-Không phải mọi người tham gia incident đều cần chỉnh sửa mọi phần của báo cáo. Chọn người rà soát dựa trên kiến thức và trách nhiệm liên quan.
+Not every incident participant needs to edit every section of the report. Select reviewers by relevant knowledge and accountability.
 
-| Vai trò | Đóng góp trong review | Điều cần xác nhận |
+| Role | Review Contribution | What to Confirm |
 |---|---|---|
-| **Incident Commander** | Bối cảnh điều phối, severity, quyết định và escalation | Timeline điều phối, lý do quyết định, thay đổi mức độ |
-| **Technical Lead / Service Owner** | Phân tích kỹ thuật, dependency, mitigation và recovery | Tính đúng của cơ chế, phạm vi kết luận và giới hạn kỹ thuật |
-| **On-call / người trực tiếp ứng phó** | Quan sát thực tế, thông tin sẵn có và thao tác đã thực hiện | Facts, bối cảnh quyết định, runbook và ràng buộc lúc đó |
-| **Scribe / Postmortem author** | Tổng hợp báo cáo, evidence, comment và phiên bản | Tính nhất quán, nguồn trích dẫn và lịch sử thay đổi |
-| **Action owner** | Khả năng thực hiện cải tiến và cách xác minh | Phạm vi action, dependency, deadline và tiêu chí hoàn tất |
-| **Communications / Support** | Tác động khách hàng, thông điệp và cam kết | Thời điểm, nội dung và phạm vi truyền thông |
-| **Security / Privacy / Legal / Compliance** | Nghĩa vụ và thông tin nhạy cảm thuộc phạm vi chuyên môn | Xử lý dữ liệu, lưu giữ bằng chứng, nghĩa vụ thông báo |
-| **Management / service accountable owner** | Ưu tiên, nguồn lực, rủi ro và trách nhiệm theo dõi | Chủ sở hữu cải tiến, nguồn lực và cơ chế giám sát |
+| **Incident Commander** | Coordination context, severity, decisions, and escalation | Coordination timeline, decision rationale, severity shifts |
+| **Technical Lead / Service Owner** | Technical analysis, dependencies, mitigations, and recovery | Mechanism accuracy, conclusion scope, technical limits |
+| **On-call / direct responders** | Direct observations, available info, and actions taken | Facts, decision context, runbooks, and constraints then |
+| **Scribe / Postmortem author** | Compiles report, evidence, comments, and versions | Consistency, citations, and change history |
+| **Action owner** | Feasibility of improvements and verification methods | Action scope, dependencies, deadlines, completion criteria |
+| **Communications / Support** | Customer impact, messaging, and commitments | Timing, content, and scope of communications |
+| **Security / Privacy / Legal / Compliance** | Domain obligations and sensitive information | Data handling, evidence retention, notification duties |
+| **Management / service accountable owner** | Priorities, resources, risks, and follow-up oversight | Improvement ownership, resourcing, tracking mechanisms |
 
-Một người có thể đảm nhiệm nhiều vai trò trong incident nhỏ, nhưng báo cáo vẫn cần xác định rõ ai là tác giả, ai xác nhận facts, ai sở hữu action và ai có thẩm quyền phát hành.
+In smaller incidents one person may wear multiple hats, yet the report must still clearly identify who authored it, who verified facts, who owns actions, and who holds release authority.
 
-### Phân biệt bốn loại trách nhiệm
+### Distinguishing Four Accountabilities
 
-1. **Author:** chịu trách nhiệm tổng hợp nội dung và xử lý comment.
-2. **Fact reviewer:** xác minh dữ kiện trong lĩnh vực mình hiểu.
-3. **Accountable owner:** chịu trách nhiệm về quyết định hoặc cải tiến thuộc phạm vi dịch vụ/quy trình.
-4. **Approver / publisher:** xác nhận điều kiện phát hành theo chính sách.
+1. **Author:** compiles content and triages review comments.
+2. **Fact reviewer:** verifies facts within their domain of knowledge.
+3. **Accountable owner:** accountable for decisions or improvements in their service/process scope.
+4. **Approver / publisher:** confirms release readiness under policy.
 
-Người có quyền phê duyệt phát hành không nên tùy tiện thay đổi dữ kiện kỹ thuật mà không có căn cứ. Người rà soát kỹ thuật cũng không mặc nhiên có quyền phê duyệt việc công bố thông tin nhạy cảm.
+Release approvers should not arbitrarily alter verified technical facts without evidence. Technical reviewers do not automatically hold authority to clear sensitive disclosures.
 
-## 4. Chuẩn bị bản báo cáo để review
+## 4. Preparing the Report Draft for Review
 
-Trước khi gửi, tác giả cần tạo một bản nháp đủ cấu trúc và đánh dấu rõ các nội dung chưa hoàn tất. Không gửi các ghi chú rời rạc như thể đó là kết luận cuối cùng.
+Before sending out, the author must assemble a structured draft and mark incomplete sections clearly. Never circulate scattered notes as if they were final conclusions.
 
-Một bản báo cáo thường có:
+A typical report includes:
 
-- Tóm tắt điều hành và tác động tới người dùng.
-- Phạm vi, thời gian và các dịch vụ liên quan.
-- Timeline có nguồn và múi giờ.
-- Facts đã xác nhận.
-- Nguyên nhân trực tiếp và các yếu tố góp phần, với mức độ chắc chắn.
-- Các quyết định quan trọng và bối cảnh tại thời điểm đó.
-- Điều đã làm tốt, điều cần cải thiện và các bài học.
-- Danh sách action, owner, deadline và cách xác minh.
-- Phụ lục evidence hoặc liên kết tới nguồn được kiểm soát quyền truy cập.
+- Executive summary and user impact.
+- Scope, timeframe, and involved services.
+- Sourced timeline with time zones.
+- Confirmed facts.
+- Direct causes and contributing factors, with confidence levels.
+- Key decisions and context at decision time.
+- What went well, what needs improvement, and lessons.
+- Action list with owners, deadlines, and verification methods.
+- Evidence appendix or access-controlled links to sources.
 
-### Gắn nhãn mức độ chắc chắn
+### Labeling Confidence Levels
 
-Dùng cách phân biệt nhất quán:
+Use consistent distinctions:
 
-| Nhãn | Ý nghĩa | Cách viết |
+| Label | Meaning | Phrasing |
 |---|---|---|
-| **Confirmed fact** | Được nguồn đáng tin cậy hỗ trợ trong phạm vi nêu rõ | “Metric tại region A ghi nhận...” |
-| **Supported finding** | Nhiều bằng chứng ủng hộ, nhưng còn giới hạn | “Các trace được lấy mẫu cho thấy...” |
-| **Hypothesis** | Giải thích cần tiếp tục kiểm tra | “Một khả năng là...” |
-| **Unknown / open question** | Chưa có đủ dữ liệu để kết luận | “Chưa xác định được...” |
-| **Decision** | Lựa chọn đã được người có trách nhiệm đưa ra | “IC quyết định...” |
-| **Action** | Việc cải tiến cần thực hiện | “Owner sẽ bổ sung...” |
+| **Confirmed fact** | Backed by reliable sources within stated scope | "Metrics in region A recorded..." |
+| **Supported finding** | Backed by multiple evidence sources, with noted limits | "Sampled traces indicate..." |
+| **Hypothesis** | Explanation requiring further checks | "One possibility is..." |
+| **Unknown / open question** | Insufficient data to conclude | "Not yet determined..." |
+| **Decision** | Choice made by authorized person | "IC decided..." |
+| **Action** | Improvement work to execute | "Owner will add..." |
 
-Không chuyển một giả thuyết thành fact chỉ vì nhiều người đồng ý. Không dùng ngôn ngữ tuyệt đối nếu evidence chỉ bao phủ một phần traffic, một region hoặc một mẫu trace.
+Never promote a hypothesis to fact just because many people agree. Never use absolute phrasing if evidence covers only part of traffic, one region, or sampled traces.
 
-### Chuẩn bị evidence index
+### Preparing the Evidence Index
 
-Mỗi kết luận quan trọng nên tham chiếu tới nguồn có thể truy xuất:
+Every major conclusion should link to retrievable sources:
 
-| Evidence ID | Nội dung | Nguồn | Phạm vi / giới hạn |
+| Evidence ID | Content | Source | Scope / Limitations |
 |---|---|---|---|
-| E-01 | Alert 5xx chuyển firing | Alert event | Production, region A |
-| E-02 | Trace timeout ở downstream | Trace store | Các trace lỗi được lấy mẫu |
-| E-03 | Thay đổi cấu hình hoàn tất | Change record | Service và thời điểm cụ thể |
-| E-04 | Synthetic checkout thất bại | Probe result | Tài khoản kiểm thử, location A |
+| E-01 | 5xx alert switched to firing | Alert event | Production, region A |
+| E-02 | Downstream trace timeouts | Trace store | Sampled failing traces |
+| E-03 | Config change completed | Change record | Specific service and timestamp |
+| E-04 | Synthetic checkout failed | Probe result | Test account, location A |
 
-Đường dẫn evidence cần có quyền truy cập phù hợp và tránh chứa token hoặc dữ liệu cá nhân. Nếu retention ngắn, ghi ID, thời điểm và nơi lưu theo quy định.
+Evidence paths need appropriate access controls and must avoid tokens or personal data. Where retention is short, record IDs, timestamps, and archival locations per policy.
 
-## 5. Thiết kế quy trình review và thời hạn
+## 5. Designing the Review Process and Deadlines
 
-Một vòng review rõ ràng cần có phạm vi, người nhận, hạn phản hồi và cách giải quyết comment. Thời hạn phụ thuộc mức độ nghiêm trọng, nghĩa vụ tổ chức và khả năng tham gia của các nhóm; không áp dụng một số ngày cố định cho mọi incident.
+A clear review loop defines scope, recipients, response deadlines, and comment resolution rules. Deadlines depend on severity, organizational obligations, and team availability; never enforce one rigid day-count across all incidents.
 
-### Quy trình đề xuất
+### Suggested Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Tác giả hoàn thiện bản nháp và evidence index"] --> B["Xác định reviewer theo lĩnh vực và trách nhiệm"]
-    B --> C["Gửi bản có version, scope và deadline"]
-    C --> D["Reviewer kiểm tra facts, bối cảnh, phân tích và actions"]
-    D --> E["Tác giả phân loại và xử lý comment"]
-    E --> F{"Còn bất đồng hoặc vấn đề nhạy cảm?"}
-    F -- "Có" --> G["Trao đổi với owner/chuyên gia có thẩm quyền; ghi rationale"]
+    A["Author completes draft and evidence index"] --> B["Identify reviewers by domain and accountability"]
+    B --> C["Send versioned draft with scope and deadline"]
+    C --> D["Reviewers check facts, context, analysis, and actions"]
+    D --> E["Author categorizes and resolves comments"]
+    E --> F{"Remaining disagreements or sensitive issues?"}
+    F -- "Yes" --> G["Consult authorized owner/specialist; record rationale"]
     G --> E
-    F -- "Không" --> H["Kiểm tra action owner, approval và quyền chia sẻ"]
-    H --> I{"Đủ điều kiện phát hành?"}
-    I -- "Chưa" --> E
-    I -- "Đủ" --> J["Phát hành version cuối và theo dõi actions"]
+    F -- "No" --> H["Verify action owners, approvals, and sharing rights"]
+    H --> I{"Ready for publication?"}
+    I -- "Not yet" --> E
+    I -- "Ready" --> J["Publish final version and track actions"]
 ~~~
 
-### Khi gửi review, nêu rõ
+### What to State When Sending for Review
 
-- Tên incident và mã báo cáo.
-- Phiên bản bản nháp và ngày cập nhật.
-- Phạm vi nội dung cần reviewer xem.
-- Loại phản hồi mong đợi: fact check, technical review, action feasibility, privacy/security hoặc approval.
-- Hạn phản hồi và cách báo không thể hoàn thành đúng hạn.
-- Nơi ghi comment và người điều phối xử lý.
-- Cách xử lý khi không có phản hồi.
+- Incident title and report ID.
+- Draft version and update date.
+- Specific sections the reviewer should check.
+- Feedback type requested: fact check, technical review, action feasibility, privacy/security, or approval.
+- Response deadline and how to flag inability to review on time.
+- Where to leave comments and who coordinates resolution.
+- How non-responses are handled.
 
-Không coi im lặng là xác nhận dữ kiện hoặc đồng ý với nội dung trừ khi chính sách tổ chức quy định rõ cho một loại phê duyệt cụ thể. Nếu reviewer không phản hồi, ghi trạng thái chưa nhận được phản hồi và escalates tới accountable owner khi cần.
+Never treat silence as factual confirmation or agreement unless organizational policy explicitly defines it for a specific approval type. If a reviewer does not respond, record pending status and escalate to accountable owners where needed.
 
-## 6. Rà soát theo từng lớp nội dung
+## 6. Layer-by-Layer Content Review
 
-Một checklist theo lớp giúp reviewer không chỉ đọc văn phong mà bỏ sót sai lệch quan trọng.
+A layered checklist prevents reviewers from editing prose while overlooking critical inaccuracies.
 
-### 6.1. Tác động và phạm vi
+### 6.1. Impact and Scope
 
-Kiểm tra:
+Check:
 
-- Dịch vụ, hành trình, region, tenant và nhóm khách hàng có được mô tả đúng không?
-- Số liệu lỗi, latency, thời lượng và số lượng giao dịch có nguồn không?
-- Tác động đã được xác nhận có tách khỏi ước tính không?
-- Có nhóm người dùng hoặc hệ thống nào chưa được đo không?
-- Tuyên bố khôi phục có dựa trên tiêu chí đã thống nhất không?
+- Are affected services, journeys, regions, tenants, and customer cohorts accurate?
+- Are error counts, latencies, durations, and transaction numbers sourced?
+- Is confirmed impact separated from estimates?
+- Are unmeasured user groups or systems noted?
+- Are recovery claims backed by agreed criteria?
 
-Nếu số liệu thay đổi sau khi tổng hợp, ghi lại cửa sổ thời gian và lý do điều chỉnh. Không làm tròn theo cách khiến mức tác động bị hiểu sai.
+If figures change after aggregation, document the time window and reason for adjustment. Never round numbers in ways that misrepresent impact severity.
 
-### 6.2. Timeline và quyết định
+### 6.2. Timeline and Decisions
 
-Kiểm tra:
+Check:
 
-- Timestamp có múi giờ và loại thời gian rõ ràng không?
-- Event time có bị nhầm với thời điểm alert được gửi hoặc người trực nhìn thấy không?
-- Quyết định có người ra quyết định, lý do và thông tin sẵn có tại thời điểm đó không?
-- Các hành động mitigation có phạm vi, kết quả và rủi ro được ghi không?
-- Timeline có phản ánh thông tin đến muộn hoặc điều chỉnh sau đó không?
+- Do timestamps clearly state time zones and timestamp types?
+- Was event time confused with alert send time or human recognition time?
+- Do decisions state decision-maker, rationale, and info available then?
+- Do mitigations document scope, results, and risks?
+- Does the timeline reflect late-arriving data or subsequent corrections?
 
-### 6.3. Phân tích kỹ thuật và yếu tố góp phần
+### 6.3. Technical Analysis and Contributing Factors
 
-Kiểm tra:
+Check:
 
-- Kết luận có liên kết evidence và giải thích cơ chế không?
-- Root cause có được phân biệt với trigger, symptom và contributing factors không?
-- Các giả thuyết chưa xác minh có được đánh dấu không?
-- Bằng chứng trái chiều và giới hạn telemetry có được đề cập không?
-- Các dependency hoặc điều kiện hệ thống quan trọng có bị bỏ qua không?
+- Do conclusions link to evidence and explain mechanisms?
+- Are root causes distinguished from triggers, symptoms, and contributing factors?
+- Are unverified hypotheses flagged?
+- Are counter-evidence and telemetry limits noted?
+- Were critical dependencies or system conditions overlooked?
 
-Không chấp nhận một kết luận chỉ vì nó hợp với trực giác của reviewer. Yêu cầu nguồn hoặc sửa mức độ chắc chắn.
+Never accept a conclusion simply because it matches a reviewer's intuition. Require sources or downgrade confidence.
 
-### 6.4. Cách mô tả con người và quyết định
+### 6.4. Describing People and Decisions
 
-Kiểm tra:
+Check:
 
-- Báo cáo mô tả hành động và bối cảnh thay vì gắn nhãn tính cách?
-- Có sử dụng hindsight bias để phán xét lựa chọn không?
-- Có ghi thông tin, công cụ, quyền hạn và ràng buộc người thực hiện có lúc đó không?
-- Có câu chữ hàm ý quy lỗi mà không có bằng chứng không?
-- Có bỏ qua đóng góp tích cực của người tham gia không?
+- Does the report describe actions and context rather than labeling character?
+- Does hindsight bias judge earlier choices?
+- Does it capture info, tools, authority, and constraints operators had then?
+- Does any phrasing imply blame without evidence?
+- Were positive contributions by participants omitted?
 
-Nếu câu văn có thể khiến người đọc hiểu là một cá nhân là nguyên nhân duy nhất, hãy xem lại cơ chế và điều kiện hệ thống.
+If any sentence implies one individual was the sole cause, re-examine mechanisms and system conditions.
 
-### 6.5. Action và ownership
+### 6.5. Actions and Ownership
 
-Kiểm tra:
+Check:
 
-- Mỗi action có kết quả mong muốn, owner và mốc thời gian không?
-- Owner có xác nhận khả năng và quyền thực hiện không?
-- Có dependency hoặc nguồn lực cần được accountable owner giải quyết không?
-- Tiêu chí hoàn tất và cách kiểm chứng hiệu quả có rõ không?
-- Action có giải quyết điều kiện góp phần hay chỉ yêu cầu cá nhân “cẩn thận hơn”?
+- Does every action state desired outcome, owner, and timeframe?
+- Did the owner confirm feasibility and authority to execute?
+- Are there dependencies or resourcing needing accountable-owner resolution?
+- Are completion criteria and effectiveness verification clear?
+- Do actions address contributing conditions rather than telling individuals to "be more careful"?
 
-### 6.6. Bảo mật, riêng tư và khả năng chia sẻ
+### 6.6. Security, Privacy, and Shareability
 
-Kiểm tra:
+Check:
 
-- Có credential, token, thông tin cá nhân, payload hoặc dữ liệu khách hàng không cần thiết không?
-- Có chi tiết lỗ hổng hoặc cấu hình nhạy cảm cần giới hạn quyền truy cập không?
-- Có nghĩa vụ thông báo hoặc lưu giữ bằng chứng cần tham vấn chuyên gia không?
-- Phiên bản chia sẻ rộng có cần loại bỏ chi tiết nhạy cảm nhưng vẫn giữ nguyên kết luận kỹ thuật không?
-- Nơi lưu và quyền truy cập có phù hợp với chính sách không?
+- Are unnecessary credentials, tokens, PII, payloads, or customer data absent?
+- Are sensitive vulnerability details or configs restricted?
+- Do notification or evidence-retention duties require specialist input?
+- Should a wide-distribution copy strip sensitive details while preserving technical conclusions?
+- Do storage locations and access controls match policy?
 
-Nếu cần biên tập nội dung nhạy cảm, giữ bản gốc trong vùng truy cập hạn chế theo policy và ghi rõ phiên bản đã được xử lý. Không xóa bằng chứng gốc hoặc thay đổi kết luận để che giấu vấn đề.
+When redacting sensitive content, preserve the original in an access-restricted store per policy and note the redacted edition. Never delete source evidence or alter conclusions to conceal issues.
 
-## 7. Phân loại và xử lý comment
+## 7. Classifying and Resolving Comments
 
-Tác giả nên phân loại comment trước khi chỉnh sửa. Mỗi comment cần có người phản hồi và trạng thái.
+Authors should classify comments before editing. Every comment needs a responder and status.
 
-| Loại comment | Ví dụ | Cách xử lý |
+| Comment Type | Example | Handling |
 |---|---|---|
-| **Factual correction** | Timestamp sai, số liệu sai, nhầm service | Kiểm tra nguồn, sửa và ghi evidence |
-| **Missing context** | Chưa nêu thông tin người trực có lúc quyết định | Bổ sung bối cảnh nếu xác minh được |
-| **Technical challenge** | Cơ chế root cause chưa được chứng minh | Yêu cầu evidence, thử giả thuyết và điều chỉnh mức chắc chắn |
-| **Interpretation disagreement** | Hai nhóm diễn giải cùng dữ kiện khác nhau | Ghi cả hai cách nhìn, căn cứ và phần chưa giải quyết |
-| **Action feasibility** | Owner không có quyền hoặc thời hạn không thực tế | Điều chỉnh owner, dependency, nguồn lực hoặc deadline |
-| **Privacy/security concern** | Có token hoặc dữ liệu nhạy cảm | Chuyển reviewer chuyên môn và xử lý theo policy |
-| **Style / clarity** | Câu dài, thuật ngữ chưa rõ | Biên tập mà không đổi ý nghĩa |
-| **Approval request** | Cần xác nhận phát hành hoặc nguồn lực | Chuyển đúng accountable approver |
+| **Factual correction** | Wrong timestamp, wrong metric, wrong service | Check source, fix, and cite evidence |
+| **Missing context** | Omitted info on-call had at decision time | Add context if verifiable |
+| **Technical challenge** | Root-cause mechanism unproven | Require evidence, test hypotheses, adjust confidence |
+| **Interpretation disagreement** | Two teams read the same facts differently | Record both views, rationales, and open gaps |
+| **Action feasibility** | Owner lacks authority or timeline is unrealistic | Adjust owner, dependencies, resourcing, or deadline |
+| **Privacy/security concern** | Token or sensitive data present | Route to specialist reviewer and handle per policy |
+| **Style / clarity** | Long sentence, unclear terms | Edit without changing meaning |
+| **Approval request** | Needs sign-off to publish or fund | Route to accountable approver |
 
-### Comment phải có trạng thái
+### Every Comment Needs a Status
 
-Một quy ước đơn giản:
+Simple status scheme:
 
-- **Open:** chưa được xem xét.
-- **Under review:** đang xác minh hoặc trao đổi.
-- **Accepted:** đồng ý sửa.
-- **Declined with rationale:** không sửa, có giải thích và căn cứ.
-- **Resolved:** thay đổi đã được áp dụng và kiểm tra.
-- **Deferred:** chuyển sang việc tiếp theo hoặc phiên bản khác, có owner và lý do.
+- **Open:** not yet reviewed.
+- **Under review:** being verified or discussed.
+- **Accepted:** agreed to edit.
+- **Declined with rationale:** unchanged, with explanation and sources.
+- **Resolved:** edit applied and verified.
+- **Deferred:** moved to follow-up or future version, with owner and reason.
 
-Không đóng comment chỉ bằng câu “đã xem”. Cần chỉ ra thay đổi ở đâu hoặc vì sao không thay đổi.
+Never close comments with just "noted." Point to where the edit landed or why no edit was made.
 
-### Ví dụ comment log
+### Sample Comment Log
 
-| ID | Comment | Reviewer | Quyết định | Trạng thái |
+| ID | Comment | Reviewer | Decision | Status |
 |---|---|---|---|---|
-| C-01 | Mốc deploy đang dùng UTC nhưng caption ghi ICT | Release reviewer | Sửa nhãn múi giờ, đối chiếu deployment event | Resolved |
-| C-02 | Kết luận provider là nguyên nhân chưa có bằng chứng độc lập | Payment reviewer | Hạ thành hypothesis, bổ sung unknown | Resolved |
-| C-03 | Action yêu cầu team platform nhưng chưa có owner cụ thể | Accountable owner | Chỉ định service owner và deadline | Resolved |
-| C-04 | Bản chia sẻ có trace chứa dữ liệu khách hàng | Privacy reviewer | Thay bằng trace reference được kiểm soát | Resolved |
+| C-01 | Deploy timestamp uses UTC while caption says ICT | Release reviewer | Fix time zone label, verify against deployment event | Resolved |
+| C-02 | Conclusion blaming provider lacks independent evidence | Payment reviewer | Downgrade to hypothesis, add unknown | Resolved |
+| C-03 | Action assigns Platform team without named owner | Accountable owner | Assign service owner and deadline | Resolved |
+| C-04 | Shared draft includes trace with customer data | Privacy reviewer | Replace with controlled trace reference | Resolved |
 
-## 8. Giải quyết bất đồng và ý kiến chưa thống nhất
+## 8. Resolving Disagreements and Dissenting Views
 
-Bất đồng không phải lúc nào cũng là lỗi của báo cáo. Có thể các nhóm có dữ liệu khác nhau, thuật ngữ khác nhau hoặc phạm vi trách nhiệm khác nhau. Cách xử lý cần dựa trên bản chất bất đồng.
+Disagreements do not always mean the report is flawed. Teams may hold different datasets, terminology, or scopes of responsibility. Match resolution to the nature of the disagreement.
 
-### Bất đồng về facts
+### Disagreements Over Facts
 
-Quay lại nguồn, query, timestamp, đơn vị, sampling và phạm vi. Nếu hai nguồn đo những điều khác nhau, ghi cả hai thay vì chọn một nguồn tùy ý.
+Return to sources, queries, timestamps, units, sampling, and scope. If two sources measure different things, report both rather than arbitrarily picking one.
 
-### Bất đồng về diễn giải kỹ thuật
+### Disagreements Over Technical Interpretation
 
-Yêu cầu mỗi cách giải thích nêu facts hỗ trợ, bằng chứng trái chiều và phép kiểm chứng có thể phân biệt. Nếu chưa thể kết luận, báo cáo ghi rõ giới hạn và giữ nhiều giả thuyết.
+Ask each view to state supporting facts, counter-evidence, and a test that could differentiate them. If unresolved, state limitations clearly and preserve multiple hypotheses.
 
-### Bất đồng về bối cảnh quyết định
+### Disagreements Over Decision Context
 
-Cho người ra quyết định trình bày thông tin họ có tại thời điểm đó. Reviewer bổ sung dữ liệu mà họ biết nhưng người thực hiện có thể chưa biết. Phân biệt đánh giá hồi cứu với đánh giá hợp lý tại thời điểm hành động.
+Let decision-makers describe what they knew then. Reviewers can add facts they themselves knew that operators may have lacked. Separate retrospective evaluation from local rationality at action time.
 
-### Bất đồng về action hoặc nguồn lực
+### Disagreements Over Actions or Resources
 
-Accountable owner quyết định ưu tiên trong phạm vi quyền hạn và phải ghi rationale. Nếu action vượt quyền hoặc cần ngân sách, escalates tới người có thẩm quyền. Không biến bất đồng về nguồn lực thành tranh cãi xem ai có lỗi.
+Accountable owners prioritize within their authority and document rationale. If actions exceed authority or require budget, escalate to an authorized decision-maker. Never turn resource disagreements into arguments over who is at fault.
 
-### Khi không đạt đồng thuận
+### When Consensus Is Not Reached
 
-Báo cáo có thể ghi:
+The report can state:
 
-- Nội dung đã được xác minh và các bên cùng thống nhất.
-- Cách diễn giải của từng bên và evidence hỗ trợ.
-- Điều chưa thể kết luận.
-- Người có thẩm quyền đưa ra quyết định vận hành hoặc phát hành.
-- Lý do lựa chọn và điều kiện xem xét lại.
+- Verified points all parties agree on.
+- Each party's interpretation and supporting evidence.
+- What remains undetermined.
+- Who holds authority for operational or release decisions.
+- Decision rationale and conditions to revisit.
 
-Không yêu cầu người tham gia xác nhận rằng họ đồng ý với mọi câu trong báo cáo. Xác nhận đã đọc, xác nhận dữ kiện thuộc phạm vi chuyên môn và đồng ý với kết luận là ba việc khác nhau.
+Never demand participants sign off that they agree with every sentence. Confirming they read it, verifying domain facts, and agreeing with every interpretation are three separate things.
 
-## 9. Bảo đảm review không trở thành quyền phủ quyết
+## 9. Ensuring Review Never Becomes Veto Power
 
-Một người hoặc nhóm có thể chịu trách nhiệm về hệ thống được phân tích, nhưng điều đó không có nghĩa họ có quyền ngăn báo cáo ghi nhận dữ kiện bất lợi. Review cần cơ chế cân bằng:
+A person or team may own the analyzed system, yet that does not grant authority to delete inconvenient facts. Reviews need balanced governance:
 
-- Reviewer có quyền yêu cầu bằng chứng và chỉ ra sai lệch.
-- Tác giả có trách nhiệm xử lý góp ý và ghi lý do khi không chấp nhận.
-- Accountable owner có trách nhiệm quyết định hành động và nguồn lực.
-- Approver có quyền xác nhận phát hành theo chính sách, không tự ý xóa facts đã xác minh.
-- Ý kiến bất đồng có thể được đính kèm hoặc ghi trong phần giới hạn nếu không giải quyết được.
-- Nếu có xung đột lợi ích, chuyển review hoặc approval tới người độc lập hơn.
+- Reviewers may demand evidence and flag inaccuracies.
+- Authors must address feedback and document reasons when declining edits.
+- Accountable owners decide actions and resourcing.
+- Approvers confirm publication compliance with policy, without arbitrarily deleting verified facts.
+- Dissenting views can be attached or noted in limitations if unresolved.
+- If conflicts of interest arise, route reviews or approvals to a more independent party.
 
-Nếu một reviewer yêu cầu xóa kết luận đã được evidence hỗ trợ mà không đưa ra căn cứ, tác giả cần ghi nhận yêu cầu, nêu nguồn và escalates tới accountable owner hoặc cơ chế governance. Không tự sửa báo cáo để làm vừa lòng người có chức vụ cao.
+If a reviewer demands removing an evidence-backed conclusion without grounds, the author records the request, cites sources, and escalates to the accountable owner or governance body. Never edit reports just to appease senior titles.
 
-## 10. Xác nhận action với các bên chịu trách nhiệm
+## 10. Confirming Actions with Accountable Stakeholders
 
-Báo cáo chỉ có giá trị cải tiến khi action có thể thực hiện và được theo dõi. Trước khi phát hành, tác giả cần xác nhận:
+A report drives improvement only when actions are executable and tracked. Before publishing, authors confirm:
 
-1. Action mô tả vấn đề hệ thống cần giải quyết, không chỉ mô tả mong muốn chung.
-2. Owner là một vai trò hoặc người cụ thể đã chấp nhận trách nhiệm.
-3. Owner có quyền, kỹ năng và nguồn lực hoặc biết cần escalates ở đâu.
-4. Deadline hoặc mốc xem xét có cơ sở.
-5. Dependency với nhóm khác được ghi rõ.
-6. Tiêu chí hoàn tất có thể kiểm tra.
-7. Hiệu quả sau khi hoàn tất có cách đo hoặc diễn tập xác minh.
+1. Actions define systemic issues to solve, not vague wishes.
+2. Owners are specific roles or individuals who accepted accountability.
+3. Owners hold authority, skills, and resources—or know where to escalate.
+4. Deadlines or review milestones have grounded rationale.
+5. Cross-team dependencies are explicitly recorded.
+6. Completion criteria are testable.
+7. Post-completion effectiveness has metrics or drill verification.
 
-### Action tốt và action yếu
+### Strong vs. Weak Actions
 
-| Action yếu | Action có thể kiểm chứng |
+| Weak Action | Verifiable Action |
 |---|---|
-| “Cải thiện monitoring” | “Observability owner bổ sung alert cho timeout checkout theo region; xác minh bằng test alert và diễn tập routing tới on-call” |
-| “Đào tạo on-call” | “Service owner tổ chức diễn tập rollback với migration đang chạy; đánh giá bằng checklist và thời gian hoàn thành” |
-| “Tăng cường phối hợp” | “Incident management owner cập nhật roster và escalation path; xác minh bằng tabletop exercise có đủ vai trò” |
-| “Theo dõi provider tốt hơn” | “Payment owner thêm dashboard outbound latency và error classification; kiểm tra bằng dữ liệu production và synthetic test” |
+| "Improve monitoring" | "Observability owner adds regional checkout timeout alerts; verified via test alert and on-call routing drill" |
+| "Train on-call" | "Service owner runs rollback drill with active migration; evaluated via checklist and completion time" |
+| "Strengthen coordination" | "Incident management owner updates rosters and escalation paths; verified via full-role tabletop exercise" |
+| "Monitor provider better" | "Payment owner adds outbound latency and error-classification dashboard; verified with production data and synthetic tests" |
 
-Nếu action owner không đồng ý hoặc không thể nhận việc, không tự gán trách nhiệm rồi coi như hoàn tất. Ghi rõ blocker, người cần quyết định nguồn lực và ngày escalates.
+If an action owner declines or cannot take the work, do not assign them anyway and mark it settled. Document the blocker, who decides resourcing, and the escalation date.
 
-## 11. Phiên bản, lịch sử thay đổi và phê duyệt
+## 11. Versioning, Change History, and Approvals
 
-Dùng một nguồn tài liệu chuẩn để tránh nhiều bản khác nhau được chỉnh sửa song song. Mỗi vòng review nên có version hoặc revision ID, ngày cập nhật và người chỉnh sửa.
+Maintain one canonical source document so parallel copies are not edited independently. Each review round should record version/revision ID, update date, and editor.
 
-### Quy tắc quản lý phiên bản
+### Version Control Rules
 
-- Bản đầu tiên gửi review được đánh dấu Draft.
-- Sau khi xử lý comment, tăng revision và ghi tóm tắt thay đổi.
-- Không ghi đè lịch sử comment hoặc evidence.
-- Mọi thay đổi về facts, kết luận, severity hoặc action cần chỉ rõ lý do và nguồn.
-- Nếu bản phát hành được cập nhật sau đó, phát hành revision mới và nêu phần thay đổi.
-- Giữ quyền truy cập theo mức nhạy cảm của nội dung.
+- Initial review draft marked Draft.
+- After resolving comments, increment revision and summarize changes.
+- Never overwrite comment histories or evidence.
+- Every change to facts, conclusions, severity, or actions must cite rationale and sources.
+- If updated post-release, publish a new revision noting what changed.
+- Maintain access permissions matching content sensitivity.
 
-### Phân biệt các loại xác nhận
+### Separating Confirmation Types
 
-| Xác nhận | Có nghĩa là | Không có nghĩa là |
+| Sign-Off | Means | Does Not Mean |
 |---|---|---|
-| **Fact checked** | Reviewer xác nhận dữ kiện thuộc phạm vi của họ | Đồng ý với toàn bộ phân tích |
-| **Technical reviewed** | Phân tích kỹ thuật đã được xem xét | Root cause chắc chắn tuyệt đối |
-| **Action accepted** | Owner nhận action và hiểu tiêu chí hoàn tất | Action đã hoàn thành |
-| **Privacy/security cleared** | Nội dung chia sẻ đáp ứng review chuyên môn trong phạm vi | Có thể chia sẻ ra ngoài mọi đối tượng |
-| **Approved for release** | Người có thẩm quyền cho phép phát hành theo policy | Mọi người đồng ý với mọi cách diễn giải |
+| **Fact checked** | Reviewer confirms facts within their scope | Agreement with entire analysis |
+| **Technical reviewed** | Technical analysis has been examined | Absolute certainty in root cause |
+| **Action accepted** | Owner accepted action and completion criteria | Action is finished |
+| **Privacy/security cleared** | Content meets domain review within scope | Safe to share externally with anyone |
+| **Approved for release** | Authorized lead cleared publication per policy | Everyone agrees with every interpretation |
 
-Nếu quy trình không yêu cầu chữ ký chính thức, vẫn nên lưu người xác nhận, phạm vi xác nhận và thời điểm. Không dùng một dấu “Approved” chung chung cho mọi loại review.
+Even if processes do not require formal signatures, record who confirmed, confirmation scope, and timestamp. Never use a single generic "Approved" stamp for every review type.
 
-## 12. Phát hành báo cáo và truyền thông kết quả
+## 12. Publishing the Report and Communicating Results
 
-Trước khi phát hành, kiểm tra:
+Before publishing, verify:
 
-- Tên incident, version, ngày, trạng thái và người chịu trách nhiệm.
-- Tóm tắt tác động phù hợp với facts đã xác minh.
-- Kết luận và giới hạn bằng chứng được trình bày rõ.
-- Action có owner, thời hạn và tiêu chí xác minh.
-- Comment quan trọng đã được xử lý hoặc ghi lại.
-- Nội dung nhạy cảm được xử lý theo policy.
-- Đối tượng nhận và kênh phát hành đã được phê duyệt.
+- Incident title, version, date, status, and accountable owner.
+- Impact summary aligns with verified facts.
+- Conclusions and evidence limitations are clearly stated.
+- Actions have owners, deadlines, and verification criteria.
+- Major comments are resolved or documented.
+- Sensitive content handled per policy.
+- Target audience and release channels approved.
 
-### Các phiên bản theo đối tượng
+### Audience-Specific Editions
 
-Một tổ chức có thể cần nhiều cách trình bày từ cùng một nguồn sự thật:
+Organizations may need multiple presentations from one source of truth:
 
-- **Bản kỹ thuật nội bộ:** chi tiết evidence, dependency, timeline và action.
-- **Bản cho lãnh đạo:** tác động, rủi ro, bài học, ưu tiên và nguồn lực.
-- **Bản cho support/customer success:** ảnh hưởng người dùng, cách trả lời và trạng thái action có thể chia sẻ.
-- **Bản công khai/khách hàng:** chỉ những thông tin được phép công bố, không lộ dữ liệu cá nhân, credential hoặc chi tiết bảo mật.
+- **Internal technical edition:** full evidence, dependencies, timeline, and actions.
+- **Executive edition:** impact, risks, lessons, priorities, and resourcing.
+- **Support/customer success edition:** user impact, customer talking points, and shareable action statuses.
+- **Public/customer edition:** cleared information only, excluding PII, credentials, or sensitive security details.
 
-Các phiên bản phải nhất quán về facts và kết luận. Có thể lược bỏ chi tiết nhạy cảm hoặc không cần thiết cho người nhận, nhưng không được thay đổi bản chất sự kiện hoặc mô tả sai mức độ ảnh hưởng. Nếu có thông tin chưa thể công bố, ghi rõ phạm vi hạn chế và người phê duyệt.
+Editions must stay consistent on facts and conclusions. Sensitive or unneeded details can be omitted for an audience, yet never alter event nature or misstate impact severity. If info cannot yet be disclosed, note restricted scope and approvers.
 
-## 13. Ví dụ thực hành: rà soát báo cáo checkout
+## 13. Practical Example: Reviewing a Checkout Report
 
-### Bản nháp ban đầu
+### Initial Draft
 
-Bản nháp ghi: “Deploy checkout-api gây outage toàn hệ thống. On-call rollback chậm. Payment provider là nguyên nhân. Cần đào tạo lại đội trực.”
+Draft states: "checkout-api deploy caused system-wide outage. On-call was slow to roll back. Payment provider was the cause. Need to retrain on-call team."
 
-Trong vòng review, các bên đưa ra góp ý:
+During review, stakeholders submit comments:
 
-- Release reviewer xác nhận deploy xảy ra trước khi lỗi tăng, nhưng chưa có bằng chứng deploy trực tiếp gây lỗi.
-- On-call cho biết dashboard lúc đó chỉ hiển thị số liệu tổng, chưa có phân đoạn region.
-- Payment reviewer chỉ ra trace timeout tại adapter, nhưng provider status chưa được xác minh độc lập.
-- Support cho biết một số khách hàng vẫn tạo được đơn, nên cụm “toàn hệ thống” không chính xác.
-- Action owner không chấp nhận action “đào tạo lại” vì không có mục tiêu và tiêu chí đo.
+- Release reviewer confirms deploy preceded rising errors, yet lacks evidence the deploy directly caused them.
+- On-call notes dashboards showed only aggregate totals then, without regional segmentation.
+- Payment reviewer points to adapter trace timeouts, yet provider status wasn't independently verified.
+- Support notes some customers still completed orders, making "system-wide" inaccurate.
+- Action owner rejects "retrain team" for lacking goals and measurable criteria.
 
-### Cách xử lý
+### Resolution
 
-| Nội dung | Kết quả review |
+| Content | Review Outcome |
 |---|---|
-| “Deploy gây outage” | Sửa thành “Lỗi tăng sau deploy; quan hệ nhân quả đang được kiểm tra” |
-| “On-call rollback chậm” | Bổ sung thông tin dashboard, phạm vi và lựa chọn có tại thời điểm quyết định |
-| “Provider là nguyên nhân” | Hạ thành hypothesis; yêu cầu bằng chứng outbound và nguồn provider |
-| “Toàn hệ thống” | Sửa phạm vi theo region, tenant và số liệu đã xác minh |
-| “Đào tạo lại đội trực” | Thay bằng action bổ sung phân đoạn dashboard, runbook rollback và diễn tập |
+| "Deploy caused outage" | Revised to "Errors rose post-deploy; causal link under investigation" |
+| "On-call slow to roll back" | Added dashboard view, scope, and options available at decision time |
+| "Provider was the cause" | Downgraded to hypothesis; requested outbound evidence and provider source |
+| "System-wide" | Scoped by region, tenant, and verified metrics |
+| "Retrain on-call team" | Replaced with actions for dashboard segmentation, rollback runbook, and drills |
 
-### Kết quả
+### Outcome
 
-Báo cáo cuối mô tả đúng phạm vi checkout bị suy giảm, phân biệt facts với hypotheses, ghi bối cảnh quyết định của on-call và có action cụ thể. Những điều chưa xác minh vẫn được giữ trong phần open questions thay vì bị xóa để tạo cảm giác đã có kết luận hoàn chỉnh.
+The final report accurately scopes checkout degradation, separates facts from hypotheses, captures on-call decision context, and defines concrete actions. Unverified points stay in open questions rather than being scrubbed to fake completeness.
 
-## 14. Mẫu review record và comment log
+## 14. Sample Review Record and Comment Log
 
-Mẫu dưới đây minh họa cách lưu trạng thái review. Thay giá trị ví dụ bằng dữ liệu thực tế và dùng nơi lưu được tổ chức phê duyệt.
+The template below illustrates tracking review state. Replace sample values with real data and store in an approved repository.
 
 ~~~yaml
 report_id: PIR-EXAMPLE-001
@@ -411,7 +411,7 @@ status: in_review
 author: "Postmortem author"
 review_window:
   opened_at: "2026-12-02T09:00:00Z"
-  due_at: "Theo lịch review được thống nhất"
+  due_at: "Per agreed review schedule"
 reviewers:
   - role: "Incident Commander"
     scope: "Timeline, severity, decisions"
@@ -427,12 +427,12 @@ comments:
     category: factual_correction
     reviewer: "Release reviewer"
     status: resolved
-    resolution: "Sửa timestamp theo deployment event"
+    resolution: "Fixed timestamp against deployment event"
   - id: C-02
     category: technical_challenge
     reviewer: "Payment owner"
     status: resolved
-    resolution: "Hạ kết luận provider thành hypothesis"
+    resolution: "Downgraded provider conclusion to hypothesis"
   - id: C-03
     category: action_feasibility
     reviewer: "Platform owner"
@@ -442,74 +442,74 @@ actions:
   - id: PIR-A01
     owner: "Observability owner"
     accepted: true
-    due: "Theo kế hoạch cải tiến"
-    verification: "Test alert theo region"
+    due: "Per improvement plan"
+    verification: "Test alert by region"
 approvals:
   fact_review: completed
   technical_review: completed
   privacy_security_review: pending
   release_approval: pending
 unresolved_disagreements:
-  - "Chưa đủ evidence để xác định provider hay adapter là điểm bắt đầu timeout"
+  - "Insufficient evidence to determine whether provider or adapter initiated timeouts"
 release:
   version: null
   published_at: null
 ~~~
 
-Comment log nên giữ nội dung góp ý, người gửi, ngày, quyết định và rationale. Không lưu thông tin nhạy cảm trong trường comment nếu có thể dùng evidence reference được kiểm soát.
+Comment logs should retain feedback, sender, date, decision, and rationale. Avoid storing sensitive data inside comment fields when controlled evidence references work.
 
-## 15. Những lỗi thường gặp khi review
+## 15. Common Review Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gửi bản nháp không có version hoặc deadline | Reviewer không biết đang xem bản nào và khi nào phản hồi | Gắn revision, scope và hạn phản hồi |
-| Chỉ mời quản lý, không mời người trực tiếp tham gia | Thiếu bối cảnh vận hành | Mời on-call và người thực hiện theo phạm vi |
-| Reviewer sửa trực tiếp nhưng không ghi lý do | Mất lịch sử và không truy nguyên được | Dùng comment log và change summary |
-| Coi im lặng là đồng ý | Facts hoặc action chưa được xác nhận | Ghi trạng thái chưa phản hồi và escalates |
-| Để một nhóm có quyền xóa kết luận bất lợi | Báo cáo mất tính toàn vẹn | Dùng evidence, rationale và governance độc lập |
-| Ép mọi người đồng thuận | Ý kiến khác biệt bị che giấu | Ghi unresolved disagreement và giới hạn kết luận |
-| Chỉ rà soát văn phong | Sai số liệu hoặc suy luận vẫn tồn tại | Review theo từng lớp nội dung |
-| Action không có owner hoặc tiêu chí đo | Bài học không được thực hiện | Xác nhận owner, deadline và verification |
-| Chia sẻ bản kỹ thuật rộng rãi | Rò rỉ dữ liệu hoặc chi tiết bảo mật | Tạo bản phù hợp đối tượng và kiểm soát quyền |
-| Phát hành rồi không theo dõi action | Báo cáo chỉ mang tính hình thức | Gắn action vào hệ thống theo dõi công việc |
+| Sending drafts without version or deadline | Reviewers don't know which version or when to reply | Add revision, scope, and response deadline |
+| Inviting only managers, skipping frontline responders | Misses operational context | Invite on-call and direct actors within scope |
+| Reviewers edit directly without rationale | History lost and untraceable | Use comment logs and change summaries |
+| Treating silence as agreement | Facts or actions remain unconfirmed | Log pending status and escalate |
+| Letting one group erase unfavorable findings | Report loses integrity | Rely on evidence, rationale, and independent governance |
+| Forcing unanimous consensus | Suppresses valid dissent | Record unresolved disagreements and conclusion limits |
+| Proofreading style only | Numerical or logical errors survive | Review layer by layer |
+| Actions without owners or verification criteria | Lessons never happen | Confirm owners, deadlines, and verification |
+| Broadly sharing raw technical reports | Leaks data or security details | Build audience-appropriate editions and control access |
+| Publishing without tracking actions | Report becomes mere paperwork | Link actions to work tracking systems |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Service owner yêu cầu xóa một fact về thời gian gián đoạn vì cho rằng nó làm nhóm bị đánh giá xấu, nhưng metric và incident log đều hỗ trợ con số đó. Tác giả nên làm gì?
+**Question 1.** A service owner asks to delete a fact about outage duration because it makes the team look bad, yet metrics and incident logs support the figure. What should the author do?
 
-**Gợi ý:** Yêu cầu căn cứ nếu số liệu bị cho là sai; kiểm tra lại cửa sổ và nguồn. Nếu fact chính xác, giữ lại với phạm vi và ngữ cảnh phù hợp. Ghi yêu cầu không được chấp nhận cùng rationale và escalates theo governance nếu có áp lực sửa sai lệch.
+**Guidance:** Ask for evidence if the number is claimed inaccurate; re-verify windows and sources. If accurate, keep it with appropriate scope and context. Log the declined edit with rationale and escalate through governance if pressured to distort facts.
 
-**Câu 2.** Một reviewer không đồng ý rằng provider là nguyên nhân. Báo cáo nên xử lý thế nào?
+**Question 2.** A reviewer disagrees that the provider caused the outage. How should the report handle it?
 
-**Gợi ý:** Kiểm tra evidence outbound, trace, provider status và các giả thuyết cạnh tranh. Nếu chưa đủ, hạ kết luận thành hypothesis hoặc ghi open question; không cần ép đồng thuận.
+**Guidance:** Inspect outbound evidence, traces, provider status, and competing hypotheses. If insufficient, downgrade to hypothesis or open question; do not force consensus.
 
-**Câu 3.** Action owner nói deadline không khả thi vì phụ thuộc đội khác. Có thể bỏ action không?
+**Question 3.** An action owner says the deadline is unfeasible due to another team's dependency. Should the action be dropped?
 
-**Gợi ý:** Không tự bỏ. Ghi dependency, yêu cầu owner phối hợp hoặc accountable manager quyết định ưu tiên và nguồn lực. Điều chỉnh deadline có rationale và mốc xem xét.
+**Guidance:** Never drop unilaterally. Record the dependency, ask the owner to coordinate or escalate to an accountable manager for priority/resourcing. Adjust the deadline with rationale and a checkpoint.
 
-**Câu 4.** Privacy reviewer yêu cầu loại bỏ payload khách hàng khỏi bản chia sẻ. Việc này có làm mất tính toàn vẹn báo cáo không?
+**Question 4.** The privacy reviewer asks to strip customer payloads from the shared edition. Does this compromise report integrity?
 
-**Gợi ý:** Không, nếu bản gốc/evidence được lưu đúng policy và bản chia sẻ chỉ loại bỏ dữ liệu không cần thiết, vẫn giữ nguyên facts, phạm vi và kết luận. Ghi rõ xử lý phiên bản và quyền truy cập.
+**Guidance:** No, provided originals/evidence stay stored per policy and the shared copy removes only unnecessary data while keeping facts, scope, and conclusions intact. Document versioning and access controls.
 
-**Câu 5.** Reviewer đã xác nhận facts nhưng không đồng ý với phần diễn giải. Có thể ghi họ đã approve toàn bộ báo cáo không?
+**Question 5.** A reviewer confirmed facts yet disagrees with the interpretation section. Can they be recorded as approving the whole report?
 
-**Gợi ý:** Không. Ghi đúng phạm vi: fact checked, technical review hoặc approval. Nếu còn bất đồng, lưu rationale và người có thẩm quyền quyết định phát hành.
+**Guidance:** No. Record exact scope: fact checked, technical review, or approval. Where disagreements remain, log rationales and who holds release authority.
 
-## 17. Checklist hoàn tất review và phát hành
+## 17. Review Completion and Publication Checklist
 
-- [ ] Bản nháp có revision, tác giả, phạm vi và ngày cập nhật.
-- [ ] Đã xác định reviewer theo chuyên môn và trách nhiệm.
-- [ ] Người trực tiếp tham gia có cơ hội kiểm tra bối cảnh và quyết định.
-- [ ] Facts, timeline, impact và evidence links đã được xác minh.
-- [ ] Root cause, trigger, contributing factors và hypotheses được phân biệt.
-- [ ] Ngôn ngữ không quy kết cá nhân và không dùng hindsight bias.
-- [ ] Comment được phân loại, có trạng thái và rationale.
-- [ ] Bất đồng chưa giải quyết được ghi rõ, không ép đồng thuận.
-- [ ] Action có owner xác nhận, deadline, dependency và tiêu chí hoàn tất.
-- [ ] Review bảo mật/riêng tư/pháp lý được thực hiện khi cần.
-- [ ] Approvals được ghi đúng phạm vi và người có thẩm quyền.
-- [ ] Phiên bản phát hành nhất quán với facts và kết luận.
-- [ ] Quyền truy cập và đối tượng nhận phù hợp.
-- [ ] Có nơi theo dõi action và lịch xem lại hiệu quả sau phát hành.
+- [ ] Draft includes revision, author, scope, and update date.
+- [ ] Reviewers assigned by expertise and accountability.
+- [ ] Direct participants had a chance to verify context and decisions.
+- [ ] Facts, timeline, impact, and evidence links verified.
+- [ ] Root causes, triggers, contributing factors, and hypotheses separated.
+- [ ] Language is blameless and avoids hindsight bias.
+- [ ] Comments categorized with status and rationale.
+- [ ] Unresolved disagreements documented without forced consensus.
+- [ ] Actions have confirmed owners, deadlines, dependencies, and completion criteria.
+- [ ] Privacy/security/legal reviews completed where required.
+- [ ] Approvals recorded with exact scope and authorized leads.
+- [ ] Published edition stays consistent with facts and conclusions.
+- [ ] Access permissions and distribution targets match policy.
+- [ ] Actions tracked in a system with post-release effectiveness reviews scheduled.
 
-**Đầu ra của vòng rà soát** là một báo cáo đáng tin cậy, có lịch sử chỉnh sửa và xác nhận đúng phạm vi; những bất đồng còn lại được thể hiện trung thực; các hành động cải tiến có người chịu trách nhiệm và cách kiểm chứng. Nhờ vậy, báo cáo sau sự cố trở thành tài liệu học tập và cải thiện độ tin cậy của dịch vụ, thay vì chỉ là thủ tục kết thúc một incident.
+**The output of the review cycle** is a credible report with clear edit history and scoped sign-offs; remaining disagreements are represented honestly; improvement actions have accountable owners and verification methods. This turns the post-incident report into an organizational learning and reliability-improvement asset rather than a formality to close a ticket.

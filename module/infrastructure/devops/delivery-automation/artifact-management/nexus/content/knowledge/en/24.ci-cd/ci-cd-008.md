@@ -1,35 +1,35 @@
-# Dựng một lần và dùng cùng artifact qua các môi trường
+# Building Once and Promoting the Same Artifact Across Environments
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một pipeline thiếu kiểm soát thường build riêng cho development, UAT và production. Mỗi lần build có thể dùng dependency, timestamp, compiler hoặc source revision khác nhau. Dù version hiển thị giống nhau, byte triển khai có thể khác nhau. Khi xảy ra sự cố, đội vận hành khó chứng minh binary nào đã được kiểm thử và binary nào đang chạy production.
+An uncontrolled pipeline often builds separately for development, UAT, and production. Each build may use different dependencies, timestamps, compilers, or source revisions. Even when the displayed version matches, deployed bytes can differ. During an incident, operations teams struggle to prove which binary was tested and which binary is running in production.
 
-Nguyên tắc **Build Once, Promote Many** giải quyết vấn đề này: pipeline tạo một artifact từ source revision đã xác định, kiểm thử và đóng dấu digest; sau đó đưa chính artifact đó qua các cổng kiểm soát của development, UAT/staging và production. Mỗi môi trường tải cùng artifact đã được xác minh. Thông tin môi trường như database URL, endpoint, feature flag và secret được cấp lúc deploy/runtime qua cấu hình riêng, không nhúng vào binary bằng cách build lại.
+The **Build Once, Promote Many** principle solves this problem: the pipeline creates an artifact from a defined source revision, tests it, and stamps its digest; it then moves that exact artifact through the control gates of development, UAT/staging, and production. Every environment downloads the exact same verified artifact. Environment-specific information such as database URLs, endpoints, feature flags, and secrets is supplied at deploy/runtime via separate configuration rather than baked into the binary by rebuilding.
 
-Nexus Repository đóng vai trò lưu trữ, phân phối và kiểm soát vòng đời artifact. Hosted repository có thể đại diện cho từng giai đoạn; group repository cung cấp endpoint đọc theo môi trường; tag và staging REST API kết nối một build với chuỗi promotion. Tính năng Staging/Build Promotion đầy đủ là quyền lợi Nexus Repository Pro theo entitlement; xác minh edition/license thực tế trước khi phụ thuộc vào nó. (Sonatype: https://help.sonatype.com/en/staging.html)
+Nexus Repository handles artifact storage, distribution, and lifecycle control. Hosted repositories can represent each stage; group repositories provide per-environment read endpoints; tags and staging REST APIs connect a build to a promotion chain. Full Staging/Build Promotion capabilities are a Nexus Repository Pro entitlement; verify actual edition/licensing before depending on them. (Sonatype: https://help.sonatype.com/en/staging.html)
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Build Once, Promote Many và lý do không build lại ở mỗi môi trường.
-- Thiết kế hosted/group repository theo lifecycle development → UAT → production.
-- Tách build artifact, environment configuration, secret và deployment package.
-- Tạo build ID/tag và manifest gắn artifact với commit, pipeline, digest, SBOM và provenance.
-- Tổ chức test gate, security gate, approval và promotion policy.
-- Dùng Nexus Staging/Build Promotion REST workflow khi entitlement hỗ trợ.
-- Dùng Nexus Repository Maven Plugin cho Maven staging nếu phù hợp.
-- Xây fallback promotion qua upload/copy có xác minh khi không dùng Staging.
-- Pin Docker image theo digest và hiểu giới hạn Docker staging move.
-- Đảm bảo artifact production có cùng digest với bản đã qua UAT.
-- Xử lý rollback, failed promotion, cleanup, audit và credential CI.
+- Explain Build Once, Promote Many and why you should not rebuild per environment.
+- Design hosted/group repositories following the development → UAT → production lifecycle.
+- Separate build artifacts, environment configuration, secrets, and deployment packages.
+- Create build IDs/tags and manifests linking artifacts to commits, pipelines, digests, SBOMs, and provenance.
+- Organize test gates, security gates, approvals, and promotion policies.
+- Use Nexus Staging/Build Promotion REST workflows when supported by entitlement.
+- Use the Nexus Repository Maven Plugin for Maven staging when appropriate.
+- Build verified upload/copy fallback promotion when Staging is unavailable.
+- Pin Docker images by digest and understand Docker staging move limitations.
+- Ensure production artifacts have the exact same digest as UAT-approved builds.
+- Handle rollbacks, failed promotions, cleanup, audits, and CI credentials.
 
-> **Phạm vi:** Nexus Repository 3.x, CI/CD và artifact Maven, npm, Docker, PyPI/Raw cùng các package format được hỗ trợ. Nexus Staging/Build Promotion là tính năng theo entitlement Nexus Repository Pro; endpoint/permission và plugin version phụ thuộc instance. Ví dụ repo, URL, version và token là giả định. Cấu hình môi trường và secret được quản lý riêng.
+> **Scope:** Nexus Repository 3.x, CI/CD, and Maven, npm, Docker, PyPI/Raw, and supported package formats. Nexus Staging/Build Promotion is a Nexus Repository Pro entitlement feature; endpoints/permissions and plugin versions depend on the instance. Example repos, URLs, versions, and tokens are illustrative. Environment configs and secrets are managed separately.
 
-## 1. Build Once, Promote Many là gì?
+## 1. What Is Build Once, Promote Many?
 
-Quy trình gồm hai phần tách biệt:
+The workflow consists of two distinct parts:
 
-1. **Build:** từ một source commit và bộ dependency đã khóa, tạo artifact một lần. Gắn version/build ID, tính digest, tạo SBOM/provenance, chạy kiểm thử và upload vào repository đầu vào.
-2. **Promote:** khi release candidate vượt qua từng quality gate, chuyển chính artifact đã tạo sang repository/stage kế tiếp. Không biên dịch hoặc đóng gói lại theo môi trường.
+1. **Build:** from a single source commit and locked dependency set, build the artifact once. Attach a version/build ID, compute the digest, generate SBOM/provenance, run tests, and upload to an incoming repository.
+2. **Promote:** as the release candidate passes each quality gate, move that exact created artifact to the next repository/stage. Do not recompile or repackage per environment.
 
 ~~~mermaid
 flowchart LR
@@ -44,49 +44,49 @@ flowchart LR
     Prod --> Deploy["Deploy same artifact"]
 ~~~
 
-Ví dụ:
+Example:
 
-- Commit 8d2b7e1a tạo billing-service 2.7.1, build ID release-4821.
-- Artifact ZIP hoặc container image được tạo một lần.
-- CI tính SHA-256/OCI digest và lưu manifest.
-- Developer test artifact từ maven-dev hoặc raw-dev.
-- UAT dùng cùng digest qua maven-uat hoặc raw-uat.
-- Sau approval, production tải artifact cùng digest từ maven-prod hoặc docker-prod.
-- Deployment inject cấu hình production qua secret/config service.
+- Commit `8d2b7e1a` produces `billing-service` `2.7.1`, build ID `release-4821`.
+- The ZIP artifact or container image is created once.
+- CI computes the SHA-256/OCI digest and saves a manifest.
+- Developers test the artifact from `maven-dev` or `raw-dev`.
+- UAT uses the same digest via `maven-uat` or `raw-uat`.
+- After approval, production downloads the artifact with the same digest from `maven-prod` or `docker-prod`.
+- Deployment injects production config via secret/config services.
 
-Version không đủ chứng minh byte giống nhau. Hai build cùng 2.7.1 vẫn có thể cho output khác; digest là bằng chứng so sánh nội dung.
+Version alone is not enough to prove identical bytes. Two builds of `2.7.1` can still yield different outputs; the digest is the evidence for comparing content.
 
-### 1.1. Những gì được phép thay đổi giữa môi trường?
+### 1.1. What Is Allowed to Change Across Environments?
 
-| Thành phần | Có thay đổi theo môi trường? | Cách quản lý |
+| Component | Changes by Environment? | How Managed |
 |---|---|---|
-| Binary/JAR/ZIP/package | Không | Một artifact và digest xuyên suốt |
-| Container image | Không | Pin image digest |
-| Source revision | Không | Commit/tag đã review |
-| Dependency graph | Không | Lockfile/verification metadata |
-| SBOM/provenance của build | Không | Gắn với artifact đã tạo |
-| Database URL/credentials | Có | Runtime secret/config injection |
-| Endpoint bên ngoài | Có | Environment config |
-| Feature flags | Có | Config service/flag platform |
-| Replica count/resource limits | Có | Deployment manifest/Helm values theo môi trường |
-| Approval/change ticket | Có | Release governance evidence |
+| Binary/JAR/ZIP/package | No | Single artifact and digest throughout |
+| Container image | No | Pin image digest |
+| Source revision | No | Reviewed commit/tag |
+| Dependency graph | No | Lockfile/verification metadata |
+| Build SBOM/provenance | No | Attached to the produced artifact |
+| Database URLs/credentials | Yes | Runtime secret/config injection |
+| External endpoints | Yes | Environment config |
+| Feature flags | Yes | Config service/flag platform |
+| Replica counts/resource limits | Yes | Per-environment deployment manifests/Helm values |
+| Approval/change tickets | Yes | Release governance evidence |
 
-Nếu app build nhúng API_URL=dev hoặc compile một file config production riêng, bạn đã tạo các binary khác nhau. Ưu tiên đọc cấu hình lúc runtime, mount config file hoặc inject biến môi trường từ deployment platform.
+If an app build embeds `API_URL=dev` or compiles a separate production config file, you have created different binaries. Prefer reading config at runtime, mounting config files, or injecting environment variables from the deployment platform.
 
-### 1.2. Build Once không có nghĩa mọi deployment input đều giống nhau
+### 1.2. Build Once Does Not Mean Every Deployment Input Is Identical
 
-Artifact giữ nguyên; deployment descriptor có thể khác. Ví dụ một Docker image được deploy ba lần với ConfigMap/secret khác nhau, nhưng image digest không đổi. Ghi nhận cả artifact digest và deployment config revision để tái dựng trạng thái runtime.
+The artifact stays the same; deployment descriptors can differ. For example, a Docker image deployed three times with different ConfigMaps/secrets keeps the exact same image digest. Record both the artifact digest and deployment config revision to reconstruct runtime state.
 
-## 2. Thiết kế repository theo lifecycle
+## 2. Designing Repositories by Lifecycle
 
-Nexus nên cung cấp endpoint riêng cho producer và consumer từng giai đoạn. Mô hình Maven:
+Nexus should provide separate endpoints for producers and consumers at each stage. Maven model:
 
-| Giai đoạn | Hosted repository | Group endpoint | Ai được publish? | Ai được read? |
+| Stage | Hosted Repository | Group Endpoint | Who Can Publish? | Who Can Read? |
 |---|---|---|---|---|
-| Build/incoming | maven-incoming | maven-dev | Build CI | Developer/test CI |
-| UAT | maven-uat-hosted | maven-uat | Promotion identity | QA/UAT |
-| Production | maven-prod-hosted | maven-prod | Release promotion | Deploy/production CI |
-| Upstream | maven-central-proxy | Có thể thêm vào dev group | Nexus fetch qua proxy | Consumer theo policy |
+| Build/incoming | `maven-incoming` | `maven-dev` | Build CI | Developers/test CI |
+| UAT | `maven-uat-hosted` | `maven-uat` | Promotion identity | QA/UAT |
+| Production | `maven-prod-hosted` | `maven-prod` | Release promotion | Deploy/production CI |
+| Upstream | `maven-central-proxy` | Can be added to dev group | Nexus fetches via proxy | Consumers per policy |
 
 ~~~mermaid
 flowchart TD
@@ -103,21 +103,21 @@ flowchart TD
     ProdGroup --> Deploy["Production deploy"]
 ~~~
 
-Group repository là endpoint đọc tiện lợi; hosted repository là nơi chứa artifact được publish/promote. Không cho developer publish thẳng vào production hosted. Cấp quyền riêng cho build CI, promotion service và consumer.
+Group repositories are convenient read endpoints; hosted repositories store published/promoted artifacts. Never let developers publish directly into production hosted. Grant separate permissions to build CI, promotion services, and consumers.
 
-### 2.1. Tách repository theo lifecycle
+### 2.1. Separating Repositories by Lifecycle
 
-Tách hosted repo theo giai đoạn cho phép:
+Separating hosted repos by stage enables:
 
-- Chỉ mở artifact đã kiểm tra cho UAT.
-- Dùng role/privilege riêng cho QA và production deploy.
-- Áp cleanup ngắn cho build candidate và dài hơn cho release.
-- Tránh consumer vô tình tải snapshot/dev artifact trong production.
-- Đổi thành phần group mà không phải đổi endpoint client.
+- Exposing only verified artifacts to UAT.
+- Using separate roles/privileges for QA and production deploys.
+- Applying short cleanup retention for build candidates and longer retention for releases.
+- Preventing consumers from accidentally downloading snapshot/dev artifacts in production.
+- Adjusting group members without changing client endpoints.
 
-Sonatype khuyến nghị dùng group repository tương ứng lifecycle stage, kể cả khi group ban đầu chỉ có một member; sau này có thể điều chỉnh tập member trong khi giữ endpoint ổn định. (https://help.sonatype.com/en/staging-concepts.html)
+Sonatype recommends using group repositories corresponding to lifecycle stages, even when a group initially has only one member; the member set can be adjusted later while keeping the endpoint stable. (https://help.sonatype.com/en/staging-concepts.html)
 
-### 2.2. Repository naming
+### 2.2. Repository Naming
 
 ~~~text
 maven-payments-incoming
@@ -140,36 +140,36 @@ docker-app-uat
 docker-app-prod
 ~~~
 
-Không nhất thiết mỗi ứng dụng cần một repository riêng; lựa chọn theo quyền, cleanup, format và khả năng vận hành. Điều quan trọng là không trộn artifact chưa duyệt với endpoint production.
+Each application does not necessarily need its own repository; decide based on permissions, cleanup, format, and operability. What matters is not mixing unapproved artifacts with production endpoints.
 
-### 2.3. Nhất quán version policy
+### 2.3. Version Policy Consistency
 
-Staging move chỉ chuyển giữa hosted repository có cùng version policy; không thể chuyển từ snapshot repository sang release repository. Vì vậy thiết kế source/destination cần thống nhất release/snapshot policy ngay từ đầu. (Sonatype: https://help.sonatype.com/en/staging.html)
+Staging moves only transfer between hosted repositories with the same version policy; you cannot move from a snapshot repository to a release repository. Therefore, design source/destination release/snapshot policies consistently from the start. (Sonatype: https://help.sonatype.com/en/staging.html)
 
-Với release candidate dùng version bất biến, ưu tiên release coordinates/version đã chốt. Không dùng 1.0-SNAPSHOT làm artifact release cuối cùng.
+For release candidates using immutable versions, prefer finalized release coordinates/versions. Do not use `1.0-SNAPSHOT` as the final release artifact.
 
-## 3. Build artifact đúng một lần
+## 3. Building the Artifact Exactly Once
 
-### 3.1. Chốt source và dependency
+### 3.1. Lock Source and Dependencies
 
-Trước build:
+Before building:
 
-- Checkout một commit SHA đầy đủ, không chỉ branch mutable.
-- Pin toolchain/compiler/container build image.
-- Dùng lockfile hoặc dependency verification.
-- Resolve dependency qua Nexus group đã định.
-- Ghi lại build parameters cần thiết.
-- Không lấy secret production vào build process.
+- Check out a full commit SHA, not just a mutable branch.
+- Pin toolchains/compilers/container build images.
+- Use lockfiles or dependency verification.
+- Resolve dependencies through the designated Nexus group.
+- Record necessary build parameters.
+- Do not pull production secrets into the build process.
 
-Một build có thể có nhiều job song song (unit tests, package, SBOM) nhưng package release được tạo ở bước xác định, sau khi dependencies và source revision đã khóa. Nếu cần rebuild do lỗi compile, đó là build mới với build ID mới và phải đi lại release gates.
+A build can have parallel jobs (unit tests, packaging, SBOM), but the release package is produced in a deterministic step after dependencies and source revision are locked. If a rebuild is needed due to a compile failure, that is a new build with a new build ID and must pass through all release gates again.
 
-### 3.2. Version và build ID
+### 3.2. Version and Build ID
 
-Phân biệt release version (ví dụ 2.7.1), build ID (ví dụ billing-service-4821), source commit và artifact digest (SHA-256/OCI digest). Một build có thể chứa nhiều artifact (JAR, POM, SBOM, ZIP, signatures). Dùng cùng build tag để nhận diện batch và gắn file bằng manifest.
+Distinguish release version (e.g., `2.7.1`), build ID (e.g., `billing-service-4821`), source commit, and artifact digest (SHA-256/OCI digest). A single build may contain multiple artifacts (JAR, POM, SBOM, ZIP, signatures). Use the same build tag to identify the batch and bind files via a manifest.
 
-### 3.3. Maven ví dụ
+### 3.3. Maven Example
 
-Build một lần:
+Build once:
 
 ~~~bash
 mvn --batch-mode --no-transfer-progress \
@@ -177,11 +177,11 @@ mvn --batch-mode --no-transfer-progress \
   clean verify
 ~~~
 
-Sau bước verify, publish output đã tạo vào incoming/staging repository. Pipeline không chạy lại mvn package ở UAT hay production chỉ để có bản “đúng môi trường”. Nếu Maven build dùng profile làm thay đổi byte theo môi trường, chuyển các giá trị đó sang runtime config hoặc định nghĩa lại release artifact.
+After verification, publish the generated output to the incoming/staging repository. The pipeline does not re-run `mvn package` in UAT or production just to get an "environment-specific" build. If the Maven build uses profiles that change output bytes per environment, move those values to runtime config or redefine the release artifact.
 
-### 3.4. npm ví dụ
+### 3.4. npm Example
 
-Trong CI release:
+In release CI:
 
 ~~~bash
 npm ci --registry=https://nexus.example.org/repository/npm-public/
@@ -190,11 +190,11 @@ npm run build
 npm pack
 ~~~
 
-Tạo tarball một lần rồi lưu đúng tarball đó. UAT và production install package/tarball đã publish theo version và integrity; không chạy lại bundler với biến môi trường khác cho từng environment. Với frontend cần endpoint runtime, có thể tải config JSON riêng lúc khởi động hoặc deploy.
+Create the tarball once and store that exact tarball. UAT and production install the published package/tarball by version and integrity; do not re-run the bundler with different environment variables per environment. For frontends needing runtime endpoints, load a separate config JSON at startup or deploy time.
 
-### 3.5. Docker ví dụ
+### 3.5. Docker Example
 
-Build và push một lần:
+Build and push once:
 
 ~~~bash
 docker build --pull -t nexus.example.org/docker-incoming/billing-service:2.7.1 .
@@ -203,21 +203,21 @@ docker inspect --format='{{index .RepoDigests 0}}' \
   nexus.example.org/docker-incoming/billing-service:2.7.1
 ~~~
 
-Ghi digest sha256 trả về từ registry. Môi trường sau deploy bằng digest thay vì chỉ tag mutable. Tránh build lại image trên mỗi stage; chỉ thay deployment values/config.
+Record the `sha256` digest returned by the registry. Subsequent environments deploy by digest rather than mutable tags alone. Avoid rebuilding images at every stage; only change deployment values/configs.
 
-## 4. Gắn build metadata và kiểm chứng artifact
+## 4. Attaching Build Metadata and Verifying Artifacts
 
-### 4.1. Tag cả build như một đơn vị
+### 4.1. Tag the Entire Build as One Unit
 
-Nexus hỗ trợ tagging để gắn metadata cho component/assets và nhóm chúng thành một logical build. Ví dụ tag:
+Nexus supports tagging to attach metadata to components/assets and group them into one logical build. Example tag:
 
 ~~~text
 billing-service-build-4821
 ~~~
 
-Tag nên ngắn, duy nhất và theo quy ước; có thể encode project/job/build ID. Không dùng một tag chung latest cho nhiều build. Sonatype mô tả Staging sử dụng component tags để tìm đúng batch rồi move hoặc delete cùng nhau. (https://help.sonatype.com/en/staging.html)
+Tags should be short, unique, and follow a convention; they can encode project/job/build IDs. Do not reuse a generic `latest` tag across multiple builds. Sonatype documents that Staging uses component tags to locate the right batch and move or delete them together. (https://help.sonatype.com/en/staging.html)
 
-### 4.2. Release manifest
+### 4.2. Release Manifest
 
 ~~~json
 {
@@ -248,66 +248,66 @@ Tag nên ngắn, duy nhất và theo quy ước; có thể encode project/job/bu
 }
 ~~~
 
-Manifest cần được sinh tự động, validate schema và ký hoặc đưa vào attestation. Không điền placeholder vào release thật. Ghi artifact path/digest rõ ràng để promotion job biết cần chuyển đúng batch.
+Manifests should be generated automatically, schema-validated, and signed or included in attestations. Never leave placeholders in real releases. Record explicit artifact paths/digests so promotion jobs know which batch to move.
 
-### 4.3. Digest trước khi publish
+### 4.3. Digest Before Publishing
 
-Với file:
+For files:
 
 ~~~bash
 sha256sum target/billing-service-2.7.1.jar
 sha256sum dist/billing-service-2.7.1.zip
 ~~~
 
-Với Docker, lưu OCI digest của image manifest. Sau publish vào Nexus incoming, tải lại hoặc query registry theo phương pháp phù hợp để xác minh digest. Không dùng tag làm bằng chứng duy nhất vì tag có thể bị di chuyển nếu write policy cho phép.
+For Docker, store the OCI digest of the image manifest. After publishing to Nexus incoming, re-download or query the registry via an appropriate method to verify the digest. Do not use tags as sole proof because tags can be moved if write policies allow.
 
-### 4.4. Provenance, SBOM và chữ ký
+### 4.4. Provenance, SBOM, and Signatures
 
-Đính kèm SBOM, provenance và signature/bundle với cùng build ID. Khi promote, các bằng chứng này phải đi cùng release hoặc được tham chiếu bằng digest/URL bất biến. Consumer xác minh digest/signature/provenance trước deployment; promotion thành công trong Nexus không tự chứng minh artifact đạt security policy.
+Attach SBOMs, provenance, and signatures/bundles with the same build ID. During promotion, this evidence must accompany the release or be referenced via immutable digests/URLs. Consumers verify digests/signatures/provenance before deployment; a successful promotion in Nexus does not by itself prove an artifact meets security policies.
 
-## 5. Cổng kiểm soát trước promotion
+## 5. Control Gates Before Promotion
 
-Không promotion chỉ vì build thành công. Thiết lập gate theo rủi ro:
+Do not promote simply because a build succeeded. Establish risk-based gates:
 
-| Gate | Kiểm tra | Kết quả cần lưu |
+| Gate | Check | Evidence to Retain |
 |---|---|---|
-| Unit/integration tests | Test pass, coverage theo policy | Test report, pipeline run |
+| Unit/integration tests | Tests pass, coverage per policy | Test report, pipeline run |
 | Package validation | Coordinates, version, archive layout | Package metadata |
-| Integrity | Digest khớp manifest | SHA-256/OCI digest |
-| Security | Vulnerability, malware, secret scan | Scan report, policy result |
-| License/SBOM | Thành phần và license theo policy | SBOM, license report |
-| Provenance/signature | Signer/builder/source hợp lệ | Attestation, verification |
+| Integrity | Digest matches manifest | SHA-256/OCI digest |
+| Security | Vulnerability, malware, secret scans | Scan report, policy result |
+| License/SBOM | Components and licenses per policy | SBOM, license report |
+| Provenance/signature | Valid signer/builder/source | Attestation, verification |
 | Compatibility | Runtime/platform compatibility | Test matrix |
-| Approval | Owner/change manager chấp thuận | Ticket, approver, timestamp |
+| Approval | Owner/change manager sign-off | Ticket, approver, timestamp |
 
-Candidate fail gate phải bị giữ lại hoặc drop khỏi staging; không đưa vào group production. Exception cần scope, lý do, owner, approver và expiry.
+Candidates failing a gate must be held or dropped from staging; never admit them to the production group. Exceptions require scope, justification, owner, approver, and expiry.
 
-### 5.1. Tách build gate khỏi environment gate
+### 5.1. Separating Build Gates from Environment Gates
 
-Build gate chạy một lần để xác nhận artifact nói chung. UAT gate kiểm tra artifact với môi trường tích hợp UAT (schema/API, migration, data contract, performance). Production gate có thể yêu cầu change window, approval và readiness. Những gate sau không thay đổi binary; nếu phải sửa code, tạo build candidate mới từ commit mới và chạy lại từ đầu.
+Build gates run once to validate the artifact generically. UAT gates validate the artifact against the UAT integration environment (schema/API, migrations, data contracts, performance). Production gates may require change windows, approvals, and readiness checks. These later gates do not alter the binary; if code changes are needed, create a new build candidate from a new commit and run from the beginning.
 
-### 5.2. Database migration
+### 5.2. Database Migrations
 
-Migration script có thể được đóng gói trong cùng release artifact. Pipeline UAT thử trên database UAT; production thực thi cùng migration artifact với backup, lock và approval phù hợp. Không generate migration script khác theo môi trường trừ khi version hóa chúng như deployment config/input riêng.
+Migration scripts can be packaged inside the same release artifact. UAT pipelines test against the UAT database; production executes the same migration artifact with proper backups, locks, and approvals. Do not generate different migration scripts per environment unless they are versioned as separate deployment configs/inputs.
 
-## 6. Nexus Staging và Build Promotion
+## 6. Nexus Staging and Build Promotion
 
-### 6.1. Entitlement và kiến trúc
+### 6.1. Entitlement and Architecture
 
-Sonatype mô tả Staging là tính năng Nexus Repository Pro, Pro+ và một số entitlement tương ứng. Staging cung cấp workflow chuyển component giữa hosted repositories, tagging và REST endpoints; kiểm tra license/feature status của instance trước khi thiết kế pipeline phụ thuộc tính năng này. (https://help.sonatype.com/en/staging.html; https://help.sonatype.com/en/nexus-repository-pro-features.html)
+Sonatype documents Staging as a feature of Nexus Repository Pro, Pro+, and corresponding entitlements. Staging provides workflows to move components between hosted repositories, tagging, and REST endpoints; verify instance license/feature status before designing pipelines around it. (https://help.sonatype.com/en/staging.html; https://help.sonatype.com/en/nexus-repository-pro-features.html)
 
-Building blocks chính:
+Core building blocks:
 
-- **Hosted repositories:** nơi nhận artifact và đích promotion.
-- **Component tags:** gom component/assets thành build logic.
-- **REST endpoints:** move hoặc delete component giữa hosted repositories.
-- **CI/CD coordinator:** quyết định thời điểm promotion theo quality gate.
+- **Hosted repositories:** artifact ingestion and promotion targets.
+- **Component tags:** group components/assets into a logical build.
+- **REST endpoints:** move or delete components between hosted repositories.
+- **CI/CD coordinator:** decides when to promote based on quality gates.
 
-Staging trong Nexus 3 khác workflow staging cũ của Nexus Repository 2. Không dùng tài liệu Nexus 2 staging API như thể endpoint/semantics tương thích với Nexus 3. (https://help.sonatype.com/en/upgrading-staging.html)
+Staging in Nexus 3 differs from legacy Nexus Repository 2 staging workflows. Do not use Nexus 2 staging API docs as if endpoints/semantics were compatible with Nexus 3. (https://help.sonatype.com/en/upgrading-staging.html)
 
-### 6.2. Move artifact qua các hosted stages
+### 6.2. Moving Artifacts Across Hosted Stages
 
-Với workflow thông thường, Nexus quản lý artifact trong blob store và repository path bằng metadata. Staging move chuyển artifact giữa repository mà không copy hoặc nhân đôi binary như một lần upload/download thông thường. Docker là ngoại lệ được nêu riêng ở phần giới hạn. (https://help.sonatype.com/en/staging-concepts.html)
+In standard workflows, Nexus manages artifacts in blob stores and repository paths via metadata. Staging moves transfer artifacts between repositories without copying or duplicating binaries as an ordinary upload/download would. Docker is an exception detailed in the limitations section. (https://help.sonatype.com/en/staging-concepts.html)
 
 ~~~text
 maven-incoming
@@ -321,20 +321,20 @@ maven-uat-hosted
 maven-prod-hosted
 ~~~
 
-### 6.3. REST workflow khái niệm
+### 6.3. Conceptual REST Workflow
 
-Tên path/payload chính xác cần lấy từ Swagger của Nexus instance và entitlement đang bật. Workflow:
+Exact paths/payloads must be taken from your Nexus instance's Swagger and enabled entitlement. Workflow:
 
-1. Upload components/assets vào hosted incoming.
-2. Gắn tag billing-service-build-4821 cho toàn bộ component của build.
-3. Chạy build validations và kiểm tra digest/manifest.
-4. Gửi staging move request với source, destination và tag/build selector.
-5. Kiểm tra kết quả move và destination repository.
-6. Chạy consumer smoke test qua group UAT.
-7. Sau approval, move cùng tag sang production hosted.
-8. Đọc artifact ở production và so digest với manifest gốc.
+1. Upload components/assets to hosted incoming.
+2. Apply tag `billing-service-build-4821` to all components of the build.
+3. Run build validations and verify digests/manifests.
+4. Send a staging move request with source, destination, and tag/build selector.
+5. Check the move result and destination repository.
+6. Run consumer smoke tests via the UAT group.
+7. After approval, move the same tag to production hosted.
+8. Read the artifact in production and compare its digest against the original manifest.
 
-Ví dụ API request theo cấu trúc minh họa, không phải contract dùng chung mọi version:
+Illustrative API request structure, not a universal contract across all versions:
 
 ~~~http
 POST /service/rest/v1/staging/move/{sourceRepositoryName}
@@ -347,19 +347,19 @@ Authorization: <service credential>
 }
 ~~~
 
-**Không copy nguyên endpoint/payload minh họa vào production.** Staging API có thể thay đổi theo version; dùng API tab/Swagger của đúng server để tìm endpoint move và request model. Staging REST API cần privilege move/add tương ứng với repository và action. Đọc response, lưu operation evidence rồi GET/search destination để xác minh hậu điều kiện.
+**Do not copy illustrative endpoints/payloads verbatim into production.** Staging APIs can change across versions; use the API tab/Swagger on the exact server to find move endpoints and request models. Staging REST APIs require corresponding move/add privileges for the repositories and actions. Read the response, save operation evidence, and GET/search the destination to verify postconditions.
 
-### 6.4. Delete candidate bị từ chối
+### 6.4. Deleting Rejected Candidates
 
-Nếu candidate không đạt kiểm thử, có thể dùng staging delete operation để xóa components mang tag của build khỏi staging. Trước delete, xác minh tag chỉ thuộc build cần loại bỏ và source repository đúng. Không dùng tag chung hoặc wildcard quá rộng.
+If a candidate fails validation, the staging delete operation can remove components carrying that build's tag from staging. Before deleting, verify the tag belongs strictly to the build being removed and the source repository is correct. Never use generic tags or overly broad wildcards.
 
-## 7. Maven: deploy một lần, move qua stages
+## 7. Maven: Deploy Once, Move Across Stages
 
-Sonatype Nexus Repository Maven Plugin cho phép deploy, move và delete package như một phần staging functionality của Nexus Repository 3. Plugin thay thế Maven Deploy Plugin trong cấu hình staging workflow; plugin yêu cầu Java 17 trở lên từ version 1.0.11. Kiểm tra compatibility plugin/Java/Maven trước tích hợp. (https://help.sonatype.com/en/nexus-repository-maven-plugin.html)
+The Sonatype Nexus Repository Maven Plugin allows deploying, moving, and deleting packages as part of Nexus Repository 3 staging functionality. The plugin replaces the Maven Deploy Plugin in staging workflow configurations; it requires Java 17 or higher starting from version 1.0.11. Verify plugin/Java/Maven compatibility before integrating. (https://help.sonatype.com/en/nexus-repository-maven-plugin.html)
 
-### 7.1. Cấu hình plugin
+### 7.1. Plugin Configuration
 
-Ví dụ cấu hình pom.xml:
+Example `pom.xml` configuration:
 
 ~~~xml
 <build>
@@ -378,18 +378,18 @@ Ví dụ cấu hình pom.xml:
 </build>
 ~~~
 
-Đây là cấu hình định hướng; credentials đặt trong settings.xml với serverId tương ứng, không ghi password trong pom.xml. Xem tài liệu plugin cho parameter bắt buộc theo workflow/profile.
+This is directional configuration; credentials belong in `settings.xml` under the matching `serverId`—never put passwords in `pom.xml`. Consult plugin docs for required parameters per workflow/profile.
 
-### 7.2. Staging deploy
+### 7.2. Staging Deploy
 
 ~~~bash
 mvn --batch-mode nxrm3:staging-deploy \
   -Dtag=billing-service-build-4821
 ~~~
 
-Plugin có thể tạo tag tự động nếu không chỉ định; release pipeline nên dùng tag rõ ràng, duy nhất và lưu trong manifest/build metadata. Plugin tạo staging.properties trong target/nexus-staging/staging để theo dõi tag và thông tin staging. Giữ file này làm bằng chứng nếu workflow cần rollback hoặc move bằng Maven Plugin.
+The plugin can auto-generate a tag if omitted; release pipelines should specify an explicit, unique tag and record it in manifests/build metadata. The plugin writes `staging.properties` under `target/nexus-staging/staging` to track tags and staging info. Retain this file as evidence if workflows need rollback or moves via the Maven Plugin.
 
-### 7.3. Staging move
+### 7.3. Staging Move
 
 ~~~bash
 mvn --batch-mode nxrm3:staging-move \
@@ -398,15 +398,15 @@ mvn --batch-mode nxrm3:staging-move \
   -DdestinationRepository=maven-prod-hosted
 ~~~
 
-Tham số tag, sourceRepository và destinationRepository phải khớp cấu hình thực tế. Xác minh component/digest tại destination sau move; không chạy mvn deploy hoặc build lại để “tạo lại” artifact production. (https://help.sonatype.com/en/nexus-repository-maven-plugin.html)
+The `tag`, `sourceRepository`, and `destinationRepository` parameters must match the actual configuration. Verify components/digests at the destination after moving; never run `mvn deploy` or rebuild to "recreate" production artifacts. (https://help.sonatype.com/en/nexus-repository-maven-plugin.html)
 
-## 8. Khi không dùng Staging entitlement: promotion trong pipeline
+## 8. Without Staging Entitlement: Pipeline-Driven Promotion
 
-Nếu edition/license không cung cấp Staging/Build Promotion, vẫn có thể áp dụng Build Once. Pipeline coordinator download artifact từ incoming, xác minh digest, upload **đúng byte đã build** sang hosted UAT rồi tiếp tục sang production sau approval.
+If your edition/license does not provide Staging/Build Promotion, you can still apply Build Once. The pipeline coordinator downloads the artifact from incoming, verifies its digest, uploads **those exact built bytes** to UAT hosted, and then proceeds to production after approval.
 
-Đây là copy qua pipeline, không phải Nexus staging move. Cần kiểm soát để không vô tình build hoặc đóng gói lại.
+This is a pipeline-mediated copy, not a Nexus staging move. Controls are needed so nothing accidentally rebuilds or repackages.
 
-### 8.1. Flow fallback
+### 8.1. Fallback Flow
 
 ~~~mermaid
 flowchart TD
@@ -424,7 +424,7 @@ flowchart TD
     HashProd --> Release["Publish production release"]
 ~~~
 
-### 8.2. Script chuyển một file Raw minh họa
+### 8.2. Illustrative Single-File Raw Transfer Script
 
 ~~~bash
 set -euo pipefail
@@ -447,48 +447,48 @@ curl --fail --silent --show-error \
   "$NEXUS/repository/raw-uat-hosted/billing-service/2.7.1/$ARTIFACT"
 ~~~
 
-Đây là ví dụ một file và cần mở rộng để kiểm tra signature/manifest, upload mọi file của release, xác minh từng digest sau upload, test path và log audit. Với Raw, PUT path tạo asset theo repository path; với Maven/npm/PyPI/Docker dùng client/upload flow của format tương ứng. Không dùng Raw PUT để thay protocol chuẩn cho package format.
+This is a single-file example and must be expanded to check signatures/manifests, upload all release files, verify every digest post-upload, test paths, and log audits. For Raw, PUT path creates assets by repository path; for Maven/npm/PyPI/Docker, use the format's client/upload flow. Do not use Raw PUT as a substitute for standard package-format protocols.
 
-### 8.3. Idempotency khi fallback
+### 8.3. Idempotency During Fallback
 
-Trước khi upload lại cùng version/path:
+Before re-uploading the same version/path:
 
-- GET destination để biết artifact đã tồn tại chưa.
-- Nếu tồn tại, download và so SHA-256 với manifest.
-- Nếu digest giống, ghi nhận bước promotion trước đã thành công.
-- Nếu digest khác, fail và điều tra; không bật redeploy để ghi đè release.
-- Nếu chưa tồn tại, upload và read-back.
-- Ghi source repo, destination repo, build ID, digest và CI run.
+- GET destination to see if the artifact already exists.
+- If present, download and compare SHA-256 against the manifest.
+- If digests match, record that the prior promotion step already succeeded.
+- If digests differ, fail and investigate; never enable redeploy to overwrite releases.
+- If absent, upload and read back.
+- Record source repo, destination repo, build ID, digest, and CI run.
 
-Hosted release repository nên Disable redeploy/Read-only theo mô hình quyền và policy. Với fallback copy, destination phải cho phép identity promotion upload lúc promote; sau release có thể khóa repository hoặc giới hạn redeploy.
+Release hosted repositories should use `Disable redeploy`/`Read-only` per permission model and policy. With fallback copy, the destination must allow the promotion identity to upload during promotion; after release, the repository can be locked or redeploys restricted.
 
-## 9. Docker: deploy cùng digest, lưu ý staging move
+## 9. Docker: Deploy by Digest, Staging Move Caveats
 
-### 9.1. Tag không đảm bảo cùng image
+### 9.1. Tags Do Not Guarantee the Same Image
 
-Tag như billing-service:2.7.1 có thể được cập nhật nếu repository/policy cho phép. Để chứng minh cùng image xuyên môi trường, lưu digest sha256 và deploy bằng image reference:
+Tags like `billing-service:2.7.1` can be updated if repository/policy allows. To prove the exact same image across environments, record the `sha256` digest and deploy via image reference:
 
 ~~~text
 nexus.example.org/docker-prod/billing-service@sha256:<IMAGE_DIGEST>
 ~~~
 
-CI build/push image một lần vào incoming repository/group, lưu manifest digest. UAT và production pull đúng digest hoặc sử dụng promotion được hỗ trợ; không rebuild image cho mỗi environment.
+CI builds/pushes the image once to an incoming repository/group and saves the manifest digest. UAT and production pull that exact digest or use supported promotion; do not rebuild images per environment.
 
-### 9.2. Giới hạn Docker staging
+### 9.2. Docker Staging Limitations
 
-Sonatype nêu rõ staging moves cho Docker có hành vi đặc biệt: image layers được copy sang destination nhưng không xóa ở source vì layer có thể được chia sẻ giữa nhiều image. Do đó move không làm giảm disk usage source. Ngoài ra, staging move không hỗ trợ source/destination hosted Docker repository được cấu hình làm writable member của Docker group; push image qua group writable có thể làm manifest/layer phân tán giữa group members, khiến move thất bại. (https://help.sonatype.com/en/staging.html)
+Sonatype explicitly notes special behavior for Docker staging moves: image layers are copied to the destination without being deleted from the source because layers may be shared across multiple images. Consequently, moves do not reduce source disk usage. Additionally, staging moves do not support source/destination Docker hosted repositories configured as writable members of a Docker group; pushing images through a writable group can scatter manifests/layers across group members, causing moves to fail. (https://help.sonatype.com/en/staging.html)
 
-Đối với Docker:
+For Docker:
 
-- Build/push vào Docker hosted incoming chuyên dụng, không push qua group writable nếu sẽ dùng staging move.
-- Kiểm tra image manifest và digest ở destination.
-- Không kỳ vọng move giảm dung lượng source.
-- Nếu cấu hình không hỗ trợ staging move, dùng workflow push/copy theo digest và verify destination.
-- Giữ image reference bằng digest trong deployment descriptors.
+- Build/push to a dedicated Docker hosted incoming repository; do not push through a writable group if staging moves will be used.
+- Check the image manifest and digest at the destination.
+- Do not expect moves to reclaim source disk space.
+- If your configuration does not support staging moves, use a digest-based push/copy and destination verification workflow.
+- Keep image references by digest in deployment descriptors.
 
-### 9.3. Kubernetes deployment
+### 9.3. Kubernetes Deployment
 
-Manifest có thể khác theo môi trường ở replica count, resource, ConfigMap/Secret và ingress, nhưng image nên giữ nguyên digest:
+Manifests can differ per environment in replica counts, resources, ConfigMaps/Secrets, and ingresses, while the image retains the exact digest:
 
 ~~~yaml
 containers:
@@ -496,28 +496,28 @@ containers:
     image: nexus.example.org/docker-prod/billing-service@sha256:<IMAGE_DIGEST>
 ~~~
 
-Đừng thay bằng tag mutable trong production nếu yêu cầu reproducibility. Ghi digest trong deployment record cùng cluster/namespace, release version và config revision.
+Do not switch to mutable tags in production if reproducibility is required. Record the digest in deployment records alongside cluster/namespace, release version, and config revision.
 
-## 10. npm, PyPI, NuGet và Raw
+## 10. npm, PyPI, NuGet, and Raw
 
-Không phải mọi format sử dụng cùng một lệnh promotion:
+Not all formats use the same promotion commands:
 
-| Format | Build/publish một lần | Xác minh trước/sau promote |
+| Format | Build/Publish Once | Verify Before/After Promote |
 |---|---|---|
-| npm | npm pack, publish tarball/version | package-lock integrity, tarball digest |
-| PyPI | Build wheel/sdist, upload qua Twine | Hash wheel/sdist, metadata |
-| NuGet | dotnet pack, push nupkg | SHA-256 package, package ID/version |
-| Raw | Tạo ZIP/docs/installer, PUT asset path | SHA-256 manifest, signature |
-| Helm | Package chart và push | Chart version/digest |
-| Apt/Yum | Publish package/repository metadata | Package checksum, signed metadata theo ecosystem |
+| npm | `npm pack`, publish tarball/version | `package-lock` integrity, tarball digest |
+| PyPI | Build wheel/sdist, upload via Twine | Wheel/sdist hashes, metadata |
+| NuGet | `dotnet pack`, push `.nupkg` | Package SHA-256, package ID/version |
+| Raw | Create ZIP/docs/installer, PUT asset path | SHA-256 manifest, signature |
+| Helm | Package chart and push | Chart version/digest |
+| Apt/Yum | Publish package/repository metadata | Package checksums, signed metadata per ecosystem |
 
-Staging trong Nexus Repository hiện hỗ trợ hosted Apt, Docker, Helm, Maven, npm, NuGet, PyPI, Raw và Yum; xác minh entitlement/version và giới hạn format cụ thể. (https://help.sonatype.com/en/staging.html)
+Staging in Nexus Repository currently supports hosted Apt, Docker, Helm, Maven, npm, NuGet, PyPI, Raw, and Yum; verify your specific entitlement/version and format limits. (https://help.sonatype.com/en/staging.html)
 
-Nếu không dùng staging promotion, pipeline copy/publish cùng package bytes theo format chuẩn. Ví dụ npm, tải đúng tarball từ incoming, so integrity, upload package cùng version ở destination theo policy. Đừng chạy npm pack lại từ source tại UAT hay production.
+When not using staging promotion, pipelines copy/publish the exact package bytes per standard format protocols. For example with npm, download the exact tarball from incoming, verify integrity, and upload the package at the same version to destination per policy. Never re-run `npm pack` from source in UAT or production.
 
-## 11. Environment configuration tách khỏi artifact
+## 11. Separating Environment Configuration from Artifacts
 
-### 11.1. Cấu hình runtime
+### 11.1. Runtime Configuration
 
 ~~~text
 IMAGE:
@@ -539,185 +539,185 @@ PROD:
   SECRET_REF=secret/billing/prod
 ~~~
 
-Deployment controller inject cấu hình tương ứng. Không ghi password/database URL vào image layer, Docker build ARG, public frontend bundle hoặc manifest artifact.
+The deployment controller injects the appropriate configuration. Never embed passwords/database URLs into image layers, Docker build ARGs, public frontend bundles, or artifact manifests.
 
-### 11.2. Database migration và backward compatibility
+### 11.2. Database Migrations and Backward Compatibility
 
-Migration script có thể được đóng gói trong cùng release artifact. Pipeline UAT thử trên database UAT; production thực thi cùng migration artifact với backup, lock và approval phù hợp. Dùng expand/contract:
+Migration scripts can be packaged inside the same release artifact. UAT pipelines test against the UAT database; production runs the same migration artifact with appropriate backups, locks, and approvals. Use expand/contract:
 
-1. Thêm schema tương thích ngược.
-2. Deploy cùng application artifact đã kiểm thử.
-3. Chuyển traffic/feature flag có kiểm soát.
-4. Xác minh.
-5. Chỉ xóa schema cũ ở release sau khi không còn consumer.
+1. Add backward-compatible schema changes.
+2. Deploy the exact tested application artifact.
+3. Shift traffic/feature flags in a controlled manner.
+4. Verify.
+5. Remove old schema only in a later release once no consumers remain.
 
-Nếu build chứa migration script, promotion cùng script; chỉ parameter/connection target thay đổi theo môi trường.
+If the build contains migration scripts, promote the exact same scripts; only parameters/connection targets change per environment.
 
-### 11.3. Không tạo image riêng theo env
+### 11.3. Do Not Create Per-Env Images
 
-Tránh Dockerfile:
+Avoid Dockerfiles like:
 
 ~~~dockerfile
 ARG ENVIRONMENT
 COPY config.$ENVIRONMENT.json /app/config.json
 ~~~
 
-Cách này tạo image khác nhau. Đưa config ra runtime volume, secret store hoặc config endpoint. Nếu bắt buộc tạo artifact khác theo environment, phải coi chúng là artifact khác và tạo provenance/test riêng; không tuyên bố Build Once.
+This produces different images. Externalize configuration to runtime volumes, secret stores, or config endpoints. If creating different artifacts per environment is unavoidable, treat them as distinct artifacts with separate provenance and testing; do not claim Build Once.
 
-## 12. Rollback và phục hồi release
+## 12. Rollback and Release Recovery
 
-Rollback phải xác định artifact version/digest đã được chấp thuận:
+Rollbacks must identify an approved artifact version/digest:
 
-- Giữ production version trước trong release repository.
-- Ghi deployment history: digest, build ID, config revision, time, approver.
-- Nếu release mới lỗi, redeploy artifact trước theo digest đã ghi.
-- Kiểm tra migration có tương thích rollback không.
-- Không rebuild source tag cũ vì kết quả build hôm nay có thể khác toolchain/dependency.
-- Nếu artifact bị compromise, không rollback về bản có lỗ hổng đã biết; dùng incident policy để chọn bản an toàn.
+- Retain previous production versions in the release repository.
+- Record deployment history: digest, build ID, config revision, time, approver.
+- If a new release fails, redeploy the prior artifact using its recorded digest.
+- Verify whether database migrations are rollback-compatible.
+- Do not rebuild old source tags because today's build output may differ due to toolchains/dependencies.
+- If an artifact was compromised, do not roll back to a version with known vulnerabilities; follow incident policy to select a safe version.
 
-Với Nexus staging, promotion tiếp theo có thể chuyển release candidate mới. Việc chuyển ngược artifact giữa repository phụ thuộc API/permission/policy; thường chỉ cần deployment tham chiếu bản production trước đã được giữ lại.
+With Nexus staging, subsequent promotions can move a new release candidate forward. Moving artifacts backward across repositories depends on API/permissions/policy; usually deployments simply reference the prior production version already retained.
 
-## 13. Cleanup và retention theo lifecycle
+## 13. Lifecycle-Based Cleanup and Retention
 
-Nexus có thể dùng cleanup policy theo repository để xóa component không còn cần. Staging giúp phân loại candidate, UAT và production:
+Nexus can apply cleanup policies per repository to remove unneeded components. Staging helps classify candidates, UAT, and production:
 
-| Stage | Retention gợi ý | Kiểu cleanup |
+| Stage | Suggested Retention | Cleanup Style |
 |---|---|---|
-| Incoming/PR builds | Ngắn; giới hạn số build | Xóa candidate cũ/failed |
-| Development | Theo thời hạn hỗ trợ dev | Loại snapshot/preview hết hạn |
-| UAT | Giữ candidate đang test và lịch sử cần thiết | Xóa sau test/expiry |
-| Production releases | Theo support/audit policy | Giữ lâu; tránh cleanup quá rộng |
-| SBOM/provenance/evidence | Theo yêu cầu audit | Đồng bộ vòng đời release |
+| Incoming/PR builds | Short; capped build count | Delete old/failed candidates |
+| Development | Per dev support window | Remove expired snapshots/previews |
+| UAT | Keep active test candidates and needed history | Delete after test/expiry |
+| Production releases | Per support/audit policy | Retain long-term; avoid overly broad cleanup |
+| SBOM/provenance/evidence | Per audit requirements | Synchronized with release lifecycle |
 
-Không gắn cleanup policy xóa component production đang dùng hoặc release cần rollback. Khi build tag chứa nhiều artifact, xác nhận cleanup không xóa member còn tham chiếu. Review policy và thử trên staging trước.
+Never attach cleanup policies that delete active production components or releases needed for rollback. When a build tag groups multiple artifacts, verify cleanup does not delete referenced members. Review policies and test on staging first.
 
-Sonatype khuyến nghị quản lý cleanup theo lifecycle, đồng thời dùng tagging có quy ước để tránh collision và dọn tag không còn dùng. (https://help.sonatype.com/en/staging-concepts.html; https://help.sonatype.com/en/component-lifecycle-best-practices.html)
+Sonatype recommends managing cleanup by lifecycle while using structured tagging conventions to avoid collisions and clean up unused tags. (https://help.sonatype.com/en/staging-concepts.html; https://help.sonatype.com/en/component-lifecycle-best-practices.html)
 
-## 14. Bảo mật credential và phân quyền CI/CD
+## 14. Credential Security and CI/CD Access Control
 
-| Identity | Quyền cần thiết |
+| Identity | Required Permissions |
 |---|---|
-| Build publisher | Add/upload vào incoming hosted |
-| Promotion service | Đọc source, move/promote tới UAT/prod theo policy |
+| Build publisher | Add/upload to incoming hosted |
+| Promotion service | Read source, move/promote to UAT/prod per policy |
 | UAT consumer | Read UAT group |
 | Production deployer | Read production group/hosted |
-| Cleanup service | Delete candidate theo scope đã duyệt |
-| Repository admin | Quản lý repository/security theo change |
+| Cleanup service | Delete candidates within approved scope |
+| Repository admin | Manage repositories/security per change control |
 
-Nguyên tắc:
+Principles:
 
-- Không cấp nx-all cho mọi pipeline.
-- PR từ fork không nhận token publish/promote.
-- Token production chỉ có trong protected release job sau approval.
-- Không dùng cùng credential cho build, promotion và cleanup nếu có thể tách.
-- Secret lưu trong CI vault/secret store, mask log và rotate.
-- Audit promotion: source, destination, tag, actor, ticket và digest.
-- Không cho developer upload thẳng vào production hosted nếu quy trình yêu cầu promotion.
+- Do not grant `nx-all` to pipelines.
+- Fork PRs receive no publish/promote tokens.
+- Production tokens exist only in protected release jobs after approval.
+- Avoid sharing the same credential for build, promotion, and cleanup whenever separable.
+- Store secrets in CI vaults/secret stores, mask logs, and rotate.
+- Audit promotions: source, destination, tag, actor, ticket, and digest.
+- Do not allow developers to upload directly to production hosted if process requires promotion.
 
-Staging REST endpoint và Maven plugin cần privilege riêng như add/move/delete trên repositories liên quan; kiểm tra role và entitlement của instance. Promotion pipeline không cần quyền quản trị Nexus.
+Staging REST endpoints and the Maven plugin require specific privileges such as add/move/delete on involved repositories; check instance roles and entitlements. Promotion pipelines do not need Nexus administrative permissions.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| UAT digest khác incoming | Rebuild, upload nhầm hoặc promotion/copy sai | Block; so manifest, source path và read-back hash |
-| Production đúng version nhưng binary khác | Cùng version bị redeploy hoặc tag di chuyển | Pin digest, disable redeploy, kiểm history |
-| Staging move không thấy artifact | Tag sai hoặc component chưa được tag | Tìm components/tag trước move |
-| Move trả 403 | Promotion identity thiếu privilege | Kiểm add/move/delete privilege và scope |
-| Move thất bại giữa hai repo | Version policy không tương thích | Kiểm tra snapshot/release policy |
-| Docker staging move fail | Hosted là writable Docker group member hoặc layer ở member khác | Push vào hosted riêng, xử lý Docker limitation |
-| Docker disk không giảm sau move | Layer được copy và giữ source để chia sẻ | Dùng cleanup policy/task sau khi kiểm references |
-| Group consumer thấy artifact cũ | Member order, cache hoặc member chưa remove | Kiểm member list/metadata và client cache |
-| UAT pass nhưng deploy prod fail | Runtime config/secret/network/schema khác | Giữ artifact; debug environment input |
-| Rollback tạo output khác | Rebuild source cũ thay vì deploy artifact cũ | Lấy digest đã lưu trong release repo |
-| Cleanup xóa candidate cần thiết | Retention/tag rule quá rộng | Dừng cleanup, điều tra policy và restore |
-| Plugin Maven lỗi Java | Plugin 1.0.11+ yêu cầu Java 17+ | Kiểm compatibility Java/Maven/plugin |
+| UAT digest differs from incoming | Rebuild, wrong upload, or flawed promotion/copy | Block; compare manifest, source path, and read-back hash |
+| Production has same version but different binary | Version redeployed or tag moved | Pin digest, disable redeploy, check history |
+| Staging move finds no artifacts | Wrong tag or components not tagged | Search components/tags before moving |
+| Move returns 403 | Promotion identity lacks privileges | Check add/move/delete privileges and scope |
+| Move fails between two repos | Incompatible version policies | Check snapshot/release policies |
+| Docker staging move fails | Hosted is a writable Docker group member or layers in another member | Push to dedicated hosted repo, address Docker limitations |
+| Docker disk usage unchanged after move | Layers copied and retained at source for sharing | Run cleanup policy/task after checking references |
+| Group consumer sees stale artifact | Member order, cache, or member not removed | Check member list/metadata and client caches |
+| UAT passes but prod deploy fails | Runtime config/secret/network/schema differs | Keep artifact; debug environment inputs |
+| Rollback produces different output | Rebuilt old source instead of deploying old artifact | Pull saved digest from release repo |
+| Cleanup deletes needed candidate | Overly broad retention/tag rule | Halt cleanup, investigate policy, and restore |
+| Maven plugin Java error | Plugin 1.0.11+ requires Java 17+ | Check Java/Maven/plugin compatibility |
 
-### 15.1. Điều tra digest mismatch
+### 15.1. Investigating Digest Mismatches
 
-1. Giữ artifact incoming, UAT, production và manifest.
-2. Hash lại từng bản bằng SHA-256.
-3. Xác minh release manifest/signature/provenance.
-4. Đọc CI job ID, promotion operation và Nexus audit/log.
-5. Xác định bước nào đã thay nội dung.
-6. Chặn deploy tiếp và đánh giá consumer đã nhận bản sai chưa.
-7. Publish release candidate mới với version/build ID mới nếu cần; không overwrite path immutable.
+1. Preserve incoming, UAT, and production artifacts along with the manifest.
+2. Re-hash each copy with SHA-256.
+3. Verify the release manifest/signature/provenance.
+4. Inspect CI job IDs, promotion operations, and Nexus audits/logs.
+5. Determine which step altered the content.
+6. Block further deployments and assess whether any consumers pulled the wrong copy.
+7. Publish a new release candidate with a new version/build ID if needed; never overwrite immutable paths.
 
-### 15.2. Staging move Docker đặc biệt
+### 15.2. Special Case: Docker Staging Moves
 
-Nếu Docker move fail, kiểm tra source/destination có được cấu hình là writable member trong Docker group không. Docker client có thể upload manifest/layer vào các member khác nhau khi dùng writable group; staging không thể đảm bảo tất cả dữ liệu image của tag nằm ở repository nguồn. Push tới hosted target/group endpoint theo hướng dẫn Docker của Nexus và verify digest. Không dùng staging move làm disk cleanup Docker layers.
+If a Docker move fails, check whether the source/destination is configured as a writable member in a Docker group. Docker clients can upload manifests/layers to different members when using a writable group; staging cannot guarantee all image data for a tag resides in the source repository. Push to the target hosted/group endpoint per Nexus Docker documentation and verify the digest. Do not use staging moves as Docker layer disk cleanup.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-### Bài 1 — Build một lần, deploy ba môi trường
+### Exercise 1 — Build Once, Deploy to Three Environments
 
-1. Checkout một commit SHA.
-2. Build JAR/ZIP hoặc container image một lần.
-3. Tạo build ID, manifest và SHA-256/OCI digest.
-4. Upload vào Nexus incoming.
-5. Deploy/test qua dev group, UAT group rồi production group.
-6. Ghi digest tại mỗi stage và chứng minh chúng trùng.
+1. Check out a commit SHA.
+2. Build a JAR/ZIP or container image once.
+3. Generate a build ID, manifest, and SHA-256/OCI digest.
+4. Upload to Nexus incoming.
+5. Deploy/test through the dev group, UAT group, and then production group.
+6. Record the digest at each stage and prove they match.
 
-**Kết quả:** ba môi trường chạy cùng artifact digest; chỉ environment config khác nhau.
+**Outcome:** all three environments run the same artifact digest; only environment config differs.
 
-### Bài 2 — Nexus staging move
+### Exercise 2 — Nexus Staging Move
 
-Nếu instance có entitlement Staging:
+If your instance has Staging entitlement:
 
-1. Tạo incoming/UAT/prod hosted và group tương ứng.
-2. Tag components với demo-build-001.
-3. Move tag từ incoming sang UAT.
-4. Test UAT và duyệt.
-5. Move cùng tag sang production.
-6. GET/resolve artifact tại production và so digest.
+1. Create incoming/UAT/prod hosted repositories and matching groups.
+2. Tag components with `demo-build-001`.
+3. Move the tag from incoming to UAT.
+4. Test UAT and approve.
+5. Move the same tag to production.
+6. GET/resolve the artifact in production and compare digests.
 
-Nếu không có entitlement, mô phỏng fallback bằng download/verify/upload/read-back cùng bytes.
+If entitlement is absent, simulate the fallback via download/verify/upload/read-back of identical bytes.
 
-### Bài 3 — Chặn rebuild ngoài ý muốn
+### Exercise 3 — Prevent Unintended Rebuilds
 
-Tạo hai lần build từ cùng source nhưng thay timestamp/environment input để digest khác. Giải thích vì sao cùng version không có nghĩa cùng artifact. Thiết kế pipeline chỉ tạo release output một lần và runtime config theo environment.
+Create two builds from the same source while varying timestamps/environment inputs so digests differ. Explain why identical versions do not guarantee identical artifacts. Design a pipeline that creates the release output once and supplies runtime config per environment.
 
-### Bài 4 — Docker digest promotion
+### Exercise 4 — Docker Digest Promotion
 
-Push image vào Docker incoming, lấy RepoDigest, deploy UAT và production bằng digest. Thử di chuyển tag sang image khác trong staging test; chứng minh deployment pin digest vẫn trỏ đúng image. Kiểm tra giới hạn writable group member.
+Push an image to Docker incoming, capture `RepoDigest`, and deploy to UAT and production by digest. Try moving the tag to a different image in a staging test; prove that digest-pinned deployments still reference the exact image. Test writable group member limitations.
 
-### Bài 5 — UAT thất bại và drop candidate
+### Exercise 5 — UAT Failure and Candidate Drop
 
-Tag một build batch, làm một test gate fail, dừng promotion và drop/delete candidate đúng tag. Chứng minh không ảnh hưởng build tag khác hoặc production release trước đó.
+Tag a build batch, force a test gate failure, halt promotion, and drop/delete the candidate for that exact tag. Prove no other build tags or previous production releases are affected.
 
-### Bài 6 — Rollback
+### Exercise 6 — Rollback
 
-Phát hành bản 2.7.1, sau đó 2.7.2 có lỗi. Dùng digest/manifest của 2.7.1 đã lưu để rollback mà không rebuild source. Ghi deployment ID, config revision và approval.
+Release version `2.7.1`, followed by a faulty `2.7.2`. Use the saved digest/manifest of `2.7.1` to roll back without rebuilding source. Record deployment ID, config revision, and approval.
 
-## 17. Checklist nghiệm thu
+## 17. Acceptance Checklist
 
-- [ ] Build từ một commit SHA và dependency graph đã khóa.
-- [ ] Artifact được tạo một lần; không build/đóng gói lại ở UAT/prod.
-- [ ] Version, build ID, source commit và digest được ghi trong manifest.
-- [ ] SBOM, provenance và signature gắn với đúng artifact.
-- [ ] Hosted repositories tách theo lifecycle; group endpoints dành cho consumer.
-- [ ] Production group không expose candidate chưa qua gate.
-- [ ] Quyền build publisher, promotion, UAT consumer và production deploy tách biệt.
-- [ ] Staging entitlement/version được xác minh; dùng endpoint theo Swagger instance.
-- [ ] Staging source/destination có cùng version policy.
-- [ ] Tag duy nhất nhận diện toàn bộ build batch.
-- [ ] Promotion chỉ sau test/security/approval gates.
-- [ ] Artifact sau mỗi promotion được đọc lại và digest khớp incoming.
-- [ ] Docker được deploy theo digest; đã xem xét Docker staging limitations.
-- [ ] Config/secret/environment inputs được inject runtime, không bake vào artifact.
-- [ ] Fallback copy có read-back hash và idempotent retry.
-- [ ] Failed candidate bị quarantine/drop đúng build tag.
-- [ ] Cleanup không xóa release đang phục vụ hoặc cần rollback.
-- [ ] Production deployment record có digest, build ID, config revision và approver.
-- [ ] Rollback dùng artifact đã lưu, không rebuild source cũ.
-- [ ] Có test chứng minh digest dev/UAT/prod giống nhau.
+- [ ] Built from a pinned commit SHA and locked dependency graph.
+- [ ] Artifact created once; not rebuilt/repackaged in UAT/prod.
+- [ ] Version, build ID, source commit, and digest recorded in manifest.
+- [ ] SBOM, provenance, and signatures attached to the exact artifact.
+- [ ] Hosted repositories separated by lifecycle; group endpoints reserved for consumers.
+- [ ] Production group does not expose candidates that have not passed gates.
+- [ ] Permissions for build publisher, promotion, UAT consumer, and production deploy are separated.
+- [ ] Staging entitlement/version verified; endpoints follow instance Swagger.
+- [ ] Staging source/destination share the same version policy.
+- [ ] Unique tag identifies the entire build batch.
+- [ ] Promotion happens only after test/security/approval gates.
+- [ ] Artifacts are read back after every promotion and digests match incoming.
+- [ ] Docker deployed by digest; Docker staging limitations accounted for.
+- [ ] Configs/secrets/environment inputs injected at runtime, not baked into artifacts.
+- [ ] Fallback copy includes read-back hashes and idempotent retries.
+- [ ] Failed candidates quarantined/dropped by exact build tag.
+- [ ] Cleanup does not delete active releases or rollback candidates.
+- [ ] Production deployment records include digest, build ID, config revision, and approver.
+- [ ] Rollback uses saved artifacts without rebuilding old source.
+- [ ] Tests prove dev/UAT/prod digests are identical.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Sonatype — Staging](https://help.sonatype.com/en/staging.html): hosted repositories, component tags, REST move/delete workflow, supported formats và giới hạn Docker/version policy.
-2. [Sonatype — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html): promotion lifecycle, group endpoints, metadata tagging, CI-driven stage transition và cleanup.
-3. [Sonatype — Nexus Repository Pro Features](https://help.sonatype.com/en/nexus-repository-pro-features.html): entitlement Staging/Build Promotion.
-4. [Sonatype — Nexus Repository Maven Plugin](https://help.sonatype.com/en/nexus-repository-maven-plugin.html): staging deploy/move/delete Maven goals và Java compatibility.
-5. [Sonatype — Upgrading Staging](https://help.sonatype.com/en/upgrading-staging.html): khác biệt Nexus 2 và Nexus 3 staging.
-6. [Sonatype — Component Lifecycle Best Practices](https://help.sonatype.com/en/component-lifecycle-best-practices.html): lifecycle, tagging, cleanup và retention.
-7. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): deployment policy hosted repository.
+1. [Sonatype — Staging](https://help.sonatype.com/en/staging.html): hosted repositories, component tags, REST move/delete workflows, supported formats, and Docker/version policy limitations.
+2. [Sonatype — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html): promotion lifecycle, group endpoints, metadata tagging, CI-driven stage transitions, and cleanup.
+3. [Sonatype — Nexus Repository Pro Features](https://help.sonatype.com/en/nexus-repository-pro-features.html): Staging/Build Promotion entitlement.
+4. [Sonatype — Nexus Repository Maven Plugin](https://help.sonatype.com/en/nexus-repository-maven-plugin.html): staging deploy/move/delete Maven goals and Java compatibility.
+5. [Sonatype — Upgrading Staging](https://help.sonatype.com/en/upgrading-staging.html): differences between Nexus 2 and Nexus 3 staging.
+6. [Sonatype — Component Lifecycle Best Practices](https://help.sonatype.com/en/component-lifecycle-best-practices.html): lifecycle, tagging, cleanup, and retention.
+7. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): hosted repository deployment policies.

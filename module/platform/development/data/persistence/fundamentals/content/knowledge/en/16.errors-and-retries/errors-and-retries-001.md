@@ -1,153 +1,153 @@
-# Phân loại lỗi kết nối, xác thực, truy vấn và dữ liệu
+# Classifying Connection, Authentication, Query, and Data Errors
 
-## 1. Một lỗi database có thể xuất phát từ đâu?
+## 1. Where Can a Database Error Come From?
 
-Ứng dụng Java gọi database để đăng nhập, xem đơn hàng hoặc trừ tồn kho. Khi một thao tác thất bại, thông báo chung “Database error” không đủ để quyết định phải xử lý thế nào. Lỗi có thể đến từ **đường kết nối**, **danh tính và quyền truy cập**, **câu truy vấn**, hoặc **giá trị/ràng buộc dữ liệu**. Những nguyên nhân đó dẫn đến hành động khắc phục rất khác nhau.
+A Java application calls a database to log in, view orders, or deduct inventory. When an operation fails, a generic "Database error" message is not enough to decide how to handle it. The error may originate from the **connection path**, **identity and access permissions**, the **query**, or **data values/constraints**. Those causes lead to very different corrective actions.
 
-Ví dụ:
+For example:
 
-- Không kết nối được tới máy chủ database vì mất mạng: cần kiểm tra mạng, endpoint, timeout và tính sẵn sàng của dịch vụ.
-- Sai mật khẩu tài khoản dịch vụ: retry với cùng mật khẩu thường chỉ tạo thêm lưu lượng lỗi.
-- Truy vấn dùng tên cột không tồn tại sau khi triển khai schema mới: phải sửa SQL hoặc phối hợp phiên bản ứng dụng và migration.
-- Người dùng nhập số lượng âm hoặc hai request cố ghi cùng mã đơn: cần kiểm tra dữ liệu đầu vào, constraint và quy tắc xử lý cạnh tranh.
+- Unable to connect to the database server due to network loss: check the network, endpoint, timeouts, and service availability.
+- Wrong service account password: retrying with the same password usually just generates more error traffic.
+- A query references a non-existent column after a new schema deployment: fix the SQL or coordinate application versions and migrations.
+- A user enters a negative quantity or two requests try to write the same order code: check input data, constraints, and concurrency handling rules.
 
-Bài học thuộc chương **Lỗi và thử lại** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Nó kết nối việc thiết kế persistence boundary trong Java với cơ chế truy vấn, giao dịch, kiểm soát đồng thời, bảo mật, quản lý kết nối và vận hành hệ thống lưu trữ bền vững.
+This lesson belongs to the **Errors and Retries** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. It connects designing persistence boundaries in Java with query mechanisms, transactions, concurrency control, security, connection management, and durable storage operations.
 
-Mục tiêu là **chẩn đoán đúng lớp lỗi, xác định kết quả transaction, rồi mới quyết định có retry hay không**. Một số lỗi có thể hết khi thử lại; các lỗi khác sẽ lặp vô hạn nếu không thay đổi dữ liệu, cấu hình hoặc mã chương trình.
+The goal is to **diagnose the right error class, determine the transaction outcome, and only then decide whether to retry**. Some errors may resolve on retry; others will repeat infinitely unless data, configuration, or program code is changed.
 
-## 2. Bốn nhóm lỗi chính
+## 2. Four Main Error Categories
 
-| Nhóm | Dấu hiệu thường thấy | Ví dụ | Hướng xử lý đầu tiên |
+| Category | Common Symptoms | Examples | First Handling Step |
 | --- | --- | --- | --- |
-| **Kết nối** (*connection*) | Không tạo được hoặc mất connection, timeout kết nối | DNS sai, máy chủ không sẵn sàng, kết nối TCP bị ngắt, TLS thất bại | Xác định lỗi xảy ra khi lấy kết nối, gửi SQL hay nhận kết quả; kiểm tra hạ tầng và sức khỏe connection |
-| **Xác thực và phân quyền** (*authentication/authorization*) | Không xác minh được danh tính DB hoặc không được phép truy cập đối tượng | Sai tài khoản/mật khẩu, tài khoản hết quyền, thiếu `SELECT` trên bảng | Xác minh cấu hình secret, vai trò DB và quyền tối thiểu; không retry mù |
-| **Truy vấn** (*query*) | SQL sai hoặc tham chiếu đối tượng không hợp lệ; truy vấn bị hủy/vượt giới hạn thời gian | Sai cú pháp, tên cột không tồn tại, schema drift, query timeout | Kiểm tra câu lệnh, phiên bản schema, tham số và execution plan; phân biệt lỗi SQL với timeout |
-| **Dữ liệu** (*data*) | Giá trị sai kiểu/độ dài/phạm vi hoặc vi phạm constraint | Chuỗi quá dài, số vượt phạm vi, khóa ngoại sai, trùng `UNIQUE` | Kiểm tra input, bất biến nghiệp vụ, constraint và cạnh tranh ghi |
+| **Connection** | Cannot establish or loses a connection, connection timeout | Wrong DNS, server unavailable, TCP connection dropped, TLS failure | Determine whether the error occurred while acquiring a connection, sending SQL, or receiving results; check infrastructure and connection health |
+| **Authentication and Authorization** | Cannot verify DB identity or not permitted to access an object | Wrong username/password, revoked privileges, missing `SELECT` on table | Verify secret configuration, DB roles, and least-privilege grants; do not retry blindly |
+| **Query** | Invalid SQL or invalid object reference; query canceled/exceeded time limit | Syntax error, non-existent column, schema drift, query timeout | Inspect the statement, schema version, parameters, and execution plan; distinguish SQL errors from timeouts |
+| **Data** | Value has wrong type/length/range or violates a constraint | String too long, numeric overflow, invalid foreign key, duplicate `UNIQUE` | Check input, business invariants, constraints, and write contention |
 
-Đây là **bốn nhóm phục vụ chẩn đoán**, không có nghĩa mọi lỗi JDBC nằm gọn trong bốn ngăn độc lập. Chẳng hạn, `serialization_failure` do cạnh tranh transaction, `deadlock`, quá tải connection pool hoặc thiếu tài nguyên DB đều cần **nhánh xử lý riêng**. Một lỗi cũng có thể biểu hiện ở tầng khác với nguyên nhân gốc: migration chưa chạy tạo lỗi truy vấn; một gateway timeout có thể che giấu việc SQL đã chạy và commit thành công.
+These are **four diagnostic categories**; it does not mean every JDBC error fits neatly into four independent boxes. For example, `serialization_failure` due to transaction contention, `deadlock`, connection pool overload, or DB resource exhaustion all require **separate handling branches**. An error can also surface at a different layer from its root cause: an unapplied migration causes a query error; a gateway timeout may mask the fact that SQL already ran and committed successfully.
 
-### Xác định thao tác đã đi tới đâu
+### Determining How Far the Operation Got
 
 ```mermaid
 flowchart TD
-    A["Java gửi yêu cầu tới persistence layer"] --> B{"Lấy được Connection?"}
-    B -->|Không| C["Lỗi kết nối / pool / credentials / TLS"]
-    B -->|Có| D{"Chuẩn bị và thực thi SQL?"}
-    D -->|Lỗi| E["Cú pháp, quyền, dữ liệu, constraint, timeout"]
-    D -->|Xong| F{"COMMIT trả kết quả?"}
-    F -->|Thành công| G["Kết quả commit theo bảo đảm DB"]
-    F -->|Bị DB từ chối rõ ràng| H["Rollback / xử lý lỗi transaction"]
-    F -->|Mất phản hồi / mất kết nối| I["Có thể chưa biết commit đã xảy ra"]
-    I --> J["Tra cứu bằng operation ID, xử lý idempotent"]
+    A["Java sends request to persistence layer"] --> B{"Acquired Connection?"}
+    B -->|No| C["Connection / pool / credentials / TLS error"]
+    B -->|Yes| D{"Prepared and executed SQL?"}
+    D -->|Error| E["Syntax, permissions, data, constraint, timeout"]
+    D -->|Done| F{"Did COMMIT return a result?"}
+    F -->|Succeeded| G["Committed outcome per DB guarantees"]
+    F -->|Explicitly rejected by DB| H["Rollback / handle transaction error"]
+    F -->|Lost response / lost connection| I["Commit may have occurred without client knowing"]
+    I --> J["Look up by operation ID, handle idempotently"]
 ```
 
-Không được coi lỗi kết nối trong lúc **mở connection** giống lỗi kết nối **sau khi đã gửi COMMIT**. Trường hợp thứ hai có thể để lại kết quả **không xác định từ góc nhìn ứng dụng**.
+Do not treat a connection error while **opening a connection** the same as a connection error **after sending COMMIT**. The latter can leave an **unknown outcome from the application's perspective**.
 
-## 3. Lỗi kết nối: từ network tới connection pool
+## 3. Connection Errors: From the Network to the Connection Pool
 
-Một lỗi kết nối có thể xuất hiện khi ứng dụng gọi `DataSource.getConnection()`, đang gửi câu lệnh, đang chờ kết quả hoặc lúc `commit()`.
+A connection error can appear when the application calls `DataSource.getConnection()`, while sending a statement, while waiting for results, or during `commit()`.
 
-### Các nguyên nhân điển hình
+### Typical Causes
 
-1. **Endpoint và mạng:** địa chỉ host/port sai, DNS lỗi, firewall chặn, NAT hoặc proxy ngắt kết nối, kết nối TCP bị reset.
-2. **Máy chủ database:** DB đang khởi động, failover, bảo trì, đóng cổng, vượt giới hạn kết nối hoặc từ chối kết nối mới.
-3. **TLS:** chứng chỉ không hợp lệ/hết hạn, cấu hình trust store hoặc TLS không tương thích. Tùy driver, lỗi có thể xuất hiện dưới dạng `SQLException` với cause là lỗi SSL.
-4. **Pool phía ứng dụng:** hết connection rảnh, transaction giữ connection quá lâu, connection leak, pool acquisition timeout hoặc connection đã bị phía server đóng.
-5. **Mất kết nối khi đang thực thi:** DB có thể đã chạy một phần hoặc toàn bộ thao tác trước khi Java nhận lỗi. Đặc biệt nguy hiểm khi client không nhận phản hồi commit.
+1. **Endpoint and network:** wrong host/port, DNS failure, firewall block, NAT or proxy dropping connections, TCP connection reset.
+2. **Database server:** DB is starting up, failing over, under maintenance, closing ports, exceeding connection limits, or rejecting new connections.
+3. **TLS:** invalid/expired certificate, incompatible trust store or TLS configuration. Depending on the driver, the error may surface as a `SQLException` whose cause is an SSL error.
+4. **Application-side pool:** no idle connections left, transactions holding connections too long, connection leaks, pool acquisition timeout, or a connection already closed by the server.
+5. **Connection loss during execution:** the DB may have executed part or all of the operation before Java received the error. Especially dangerous when the client does not receive the commit response.
 
-**Pool timeout chưa chắc là database mất mạng.** Khi pool có tối đa 20 connection nhưng 20 request đang giữ connection, request thứ 21 có thể timeout ngay tại ứng dụng dù DB vẫn hoạt động. Cách khắc phục là kiểm tra thời gian giữ connection, transaction bị treo, concurrency, giới hạn pool và năng lực DB; chỉ tăng pool size có thể chuyển nút nghẽn sang database.
+**A pool timeout does not necessarily mean the database lost network connectivity.** When a pool has a maximum of 20 connections and 20 requests are holding connections, the 21st request can time out right inside the application even though the DB is healthy. The fix is to inspect connection hold times, hung transactions, concurrency, pool limits, and DB capacity; merely increasing pool size can shift the bottleneck onto the database.
 
-### Cần kiểm tra và ghi lại những gì?
+### What Should Be Checked and Logged?
 
-| Kiểm tra | Mục đích |
+| Check | Purpose |
 | --- | --- |
-| Lỗi xảy ra ở `getConnection`, `execute` hay `commit` | Ước lượng thao tác nào đã được gửi tới DB |
-| SQLSTATE, vendor error code, cause của exception | Phân biệt kết nối, từ chối đăng nhập, quá tải và timeout |
-| Pool active/idle/pending, thời gian chờ connection | Phát hiện pool exhaustion hoặc giữ connection quá lâu |
-| Trạng thái DB, restart/failover và network path | Tìm nguyên nhân hạ tầng |
-| Connect timeout, socket/read timeout, statement timeout | Biết tầng nào quyết định ngắt chờ |
-| Operation ID và outcome đã được lưu bền vững | Phục hồi khi phản hồi bị mất |
+| Did the error occur at `getConnection`, `execute`, or `commit` | Estimate which operations were already sent to the DB |
+| SQLSTATE, vendor error code, exception cause | Distinguish connection loss, login rejection, overload, and timeout |
+| Pool active/idle/pending, connection wait time | Detect pool exhaustion or connections held too long |
+| DB status, restart/failover, and network path | Find infrastructure root causes |
+| Connect timeout, socket/read timeout, statement timeout | Know which layer decided to abort waiting |
+| Operation ID and durably stored outcome | Recover when a response is lost |
 
-Đặt timeout có chủ đích: timeout lấy connection từ pool, timeout bắt tay/kết nối, timeout đọc socket và timeout của từng statement là **các cơ chế khác nhau**. Lỗi timeout không tự khẳng định DB đã hủy công việc hoặc rollback. Khi kết nối có trạng thái không rõ, không đưa nó vào đường xử lý tiếp tục transaction như thể vẫn khỏe mạnh; để driver/pool loại bỏ hoặc xác minh và khôi phục theo hợp đồng.
+Set timeouts intentionally: pool acquisition timeout, handshake/connect timeout, socket read timeout, and per-statement timeout are **different mechanisms**. A timeout error does not by itself prove the DB canceled the work or rolled back. When a connection is in an unknown state, do not put it back into the flow to continue a transaction as if it were still healthy; let the driver/pool discard it or verify and recover according to contract.
 
-## 4. Lỗi xác thực và lỗi phân quyền là hai vấn đề khác nhau
+## 4. Authentication and Authorization Errors Are Two Different Problems
 
-**Authentication** là xác minh *ai* đang kết nối. **Authorization** là xác định danh tính đã được xác thực *được phép làm gì*.
+**Authentication** verifies *who* is connecting. **Authorization** determines *what* an authenticated identity is allowed to do.
 
-### 4.1. Xác thực thất bại
+### 4.1. Authentication Failures
 
-Ví dụ tài khoản ứng dụng dùng secret sai, mật khẩu đã được xoay nhưng ứng dụng chưa cập nhật, hoặc chính sách xác thực của server không chấp nhận phương thức client sử dụng.
+For example, the application account uses the wrong secret, the password was rotated without updating the application, or the server's authentication policy rejects the method the client uses.
 
-Trong PostgreSQL, những lỗi như `28P01` (*invalid_password*) thuộc lớp SQLSTATE `28`. Thay đổi giá trị timeout hay retry liên tục với cùng thông tin xác thực thường không giúp ích. Cần kiểm tra phiên bản secret được triển khai, principal, phương thức xác thực và đúng endpoint đang kết nối.
+In PostgreSQL, errors such as `28P01` (*invalid_password*) belong to SQLSTATE class `28`. Changing timeout values or retrying repeatedly with the same credentials usually does not help. You must verify the deployed secret version, principal, authentication method, and that the correct endpoint is being reached.
 
-Không ghi password, token, JDBC URL có chứa credential hoặc dữ liệu secret vào log. Thông báo cho người dùng cuối nên mô tả lỗi dịch vụ ở mức phù hợp; chi tiết xác thực DB dành cho log vận hành được bảo vệ.
+Do not log passwords, tokens, JDBC URLs containing credentials, or secret data. End-user messages should describe the service error at an appropriate level; DB authentication details belong in protected operational logs.
 
-### 4.2. Phân quyền bị từ chối
+### 4.2. Authorization Denied
 
-Một connection có thể đăng nhập thành công nhưng truy vấn:
+A connection may log in successfully, yet the query:
 
 ```sql
 SELECT salary FROM employee_payroll;
 ```
 
-bị từ chối vì role ứng dụng không có quyền `SELECT` trên bảng hoặc cột tương ứng. Trong PostgreSQL, `42501` (*insufficient_privilege*) thuộc lớp SQLSTATE **42** (*syntax error or access rule violation*), dù nguyên nhân thực chất là **quyền**, không phải cú pháp.
+is rejected because the application role lacks `SELECT` privilege on the corresponding table or column. In PostgreSQL, `42501` (*insufficient_privilege*) belongs to SQLSTATE class **42** (*syntax error or access rule violation*), even though the actual cause is **permissions**, not syntax.
 
-Phân quyền có thể phụ thuộc:
+Authorization can depend on:
 
-- Quyền kết nối database, quyền sử dụng schema, quyền trên bảng, sequence, function hoặc view.
-- Vai trò hiện tại, role inheritance, `SET ROLE` và chính sách kiểm soát ở tầng dữ liệu.
-- Row-level security (RLS) hoặc các quy tắc tenant scope; kết quả thiếu dòng đôi khi là hành vi phân quyền có chủ đích, không nhất thiết là lỗi SQL.
-- Quy trình migration: object mới chưa được cấp quyền cho account của ứng dụng.
+- Database connect privilege, schema usage privilege, and privileges on tables, sequences, functions, or views.
+- Current role, role inheritance, `SET ROLE`, and data-layer control policies.
+- Row-level security (RLS) or tenant scope rules; missing rows in results are sometimes intentional authorization behavior, not necessarily a SQL error.
+- Migration workflow: new objects have not yet been granted to the application account.
 
-**Đừng khắc phục bằng quyền superuser.** Hãy xác định quyền thiếu và cấp đúng phạm vi cần thiết, qua quy trình quản lý schema/role của hệ thống.
+**Do not fix this with superuser privileges.** Identify the missing privilege and grant the exact scope required through the system's schema/role management workflow.
 
-### 4.3. Phân biệt quyền DB và xác thực người dùng ứng dụng
+### 4.3. Distinguishing DB Privileges from Application User Authentication
 
-HTTP 401/403 cho người dùng ứng dụng **không tương đương** SQLSTATE `28` hoặc `42501`. Phần lớn ứng dụng dùng một service account để kết nối database; người dùng được xác thực ở API trước, còn quyền xem/sửa từng bản ghi được thực thi qua logic nghiệp vụ, query scope và chính sách DB nếu áp dụng.
+HTTP 401/403 for an application user is **not equivalent** to SQLSTATE `28` or `42501`. Most applications use a service account to connect to the database; users are authenticated at the API layer first, and permissions to view/edit individual records are enforced via business logic, query scoping, and DB policies if applicable.
 
-Không trả nguyên lỗi truy cập DB cho khách hàng như một lời giải thích rằng “người dùng không có quyền” khi thực tế service account hoặc migration cấu hình sai.
+Do not pass raw DB access errors back to the customer as an explanation that "the user lacks permission" when in reality the service account or migration is misconfigured.
 
-## 5. Lỗi truy vấn: sai câu SQL, sai schema hay chạy quá lâu?
+## 5. Query Errors: Wrong SQL, Wrong Schema, or Running Too Long?
 
-Một truy vấn có thể thất bại dù connection khỏe và đã xác thực.
+A query can fail even when the connection is healthy and authenticated.
 
-| Ví dụ PostgreSQL | SQLSTATE | Giải thích | Khắc phục điển hình |
+| PostgreSQL Example | SQLSTATE | Explanation | Typical Fix |
 | --- | --- | --- | --- |
-| `SELEC * FROM orders` | `42601` | Sai cú pháp SQL (*syntax_error*) | Sửa câu SQL/cơ chế sinh query |
-| `SELECT * FROM orderz` | `42P01` | Bảng hoặc relation không tồn tại (*undefined_table*) | Kiểm tra migration, schema, `search_path` và tên đối tượng |
-| `SELECT bad_column FROM orders` | `42703` | Cột không tồn tại (*undefined_column*) | Đồng bộ mã ứng dụng với schema |
-| `SELECT ...` thiếu quyền | `42501` | Phân quyền; không đơn thuần là lỗi cú pháp | Cấp quyền phù hợp, kiểm tra role |
-| Statement bị giới hạn thời gian/hủy | `57014` | Query canceled; có thể do timeout hoặc yêu cầu hủy | Phân biệt nguyên nhân, xem plan và timeout |
+| `SELEC * FROM orders` | `42601` | SQL syntax error (*syntax_error*) | Fix the SQL statement/query generator |
+| `SELECT * FROM orderz` | `42P01` | Table or relation does not exist (*undefined_table*) | Check migrations, schema, `search_path`, and object names |
+| `SELECT bad_column FROM orders` | `42703` | Column does not exist (*undefined_column*) | Sync application code with schema |
+| `SELECT ...` missing privilege | `42501` | Authorization; not merely a syntax error | Grant appropriate privilege, check role |
+| Statement timed out/canceled | `57014` | Query canceled; may be due to timeout or cancel request | Identify the cause, inspect the plan and timeout |
 
-### Lỗi cấu trúc query và schema
+### Query Structure and Schema Errors
 
-Các lỗi cú pháp, bảng/cột không tồn tại hoặc kiểu tham số SQL sai thường là **lỗi xác định của mã ứng dụng hoặc schema**. Retry cùng câu SQL trên cùng schema không sửa được chúng. Cần kiểm tra trình tự migration, tương thích phiên bản, schema mặc định và kiểm thử integration.
+Syntax errors, non-existent tables/columns, or mismatched SQL parameter types are usually **deterministic bugs in application code or schema**. Retrying the same SQL against the same schema will not fix them. Check migration ordering, version compatibility, default schemas, and integration tests.
 
-Khi database thay đổi schema theo nhiều phiên bản ứng dụng, cần tiến hóa schema có tương thích, ví dụ **expand–migrate–contract**: thêm cấu trúc mới trước, triển khai ứng dụng dùng cấu trúc đó, chuyển dữ liệu, rồi chỉ xóa cấu trúc cũ sau khi các phiên bản phụ thuộc đã ngừng hoạt động.
+When a database changes its schema across multiple application versions, evolve the schema compatibly—for example **expand–migrate–contract**: add new structures first, deploy application versions using them, backfill/migrate data, and drop old structures only after dependent versions have stopped running.
 
-### Query timeout không nhất thiết là câu SQL sai
+### A Query Timeout Does Not Necessarily Mean Wrong SQL
 
-Một câu `SELECT` hoàn toàn hợp lệ có thể vượt `statement_timeout` vì lock wait, quét quá nhiều dữ liệu, thiếu chỉ mục hoặc tải I/O cao. Trước khi retry cần xem execution plan, độ lớn dữ liệu, thời gian lock, CPU, I/O và ngân sách request. Nếu tiếp tục retry dồn dập lên một DB đang quá tải, ứng dụng có thể gây **retry storm**.
+A completely valid `SELECT` can exceed `statement_timeout` due to lock waits, scanning too much data, missing indexes, or high I/O load. Before retrying, examine the execution plan, data volume, lock duration, CPU, I/O, and request budget. Continuing to hammer an overloaded DB with rapid retries can trigger a **retry storm**.
 
-Chú ý khác biệt:
+Note the differences:
 
-- **Syntax/semantic error:** lặp lại cùng câu SQL thường thất bại như cũ.
-- **Timeout hoặc hủy statement:** cần xác định DB còn xử lý không, transaction có bị đánh dấu lỗi không và có tác động nào đã commit chưa.
-- **Query trả 0 dòng:** thường là một kết quả hợp lệ, không phải `SQLException`. Ứng dụng quyết định đó là “không tìm thấy”, “không đủ tồn kho” hay trạng thái nghiệp vụ khác.
+- **Syntax/semantic error:** repeating the same SQL will usually fail the same way.
+- **Timeout or statement cancellation:** determine whether the DB is still processing, whether the transaction has been marked aborted, and whether any effects have already committed.
+- **Query returning 0 rows:** usually a valid result, not a `SQLException`. The application decides whether that means "not found", "insufficient stock", or another business state.
 
-## 6. Lỗi dữ liệu: chuyển kiểu và ràng buộc toàn vẹn
+## 6. Data Errors: Type Conversion and Integrity Constraints
 
-Lỗi dữ liệu thường xuất hiện khi giá trị gửi tới database **không nằm trong miền cho phép** hoặc **làm vi phạm quy tắc dữ liệu đã khai báo**.
+Data errors usually occur when values sent to the database **are outside the allowed domain** or **violate declared data rules**.
 
-### 6.1. Lỗi giá trị/kiểu dữ liệu — lớp SQLSTATE 22
+### 6.1. Value/Data Type Errors — SQLSTATE Class 22
 
-Ví dụ:
+Examples:
 
-- Chuỗi vượt kích thước cột: PostgreSQL `22001` (*string_data_right_truncation*).
-- Giá trị số vượt phạm vi kiểu dữ liệu: `22003` (*numeric_value_out_of_range*).
-- Chuỗi không thể chuyển sang kiểu đích, chẳng hạn một UUID hoặc số không hợp lệ: trong một số phép chuyển đổi PostgreSQL trả `22P02` (*invalid_text_representation*).
+- String exceeds column size: PostgreSQL `22001` (*string_data_right_truncation*).
+- Numeric value out of range for the data type: `22003` (*numeric_value_out_of_range*).
+- String cannot be converted to the target type, such as an invalid UUID or number: in some conversions PostgreSQL returns `22P02` (*invalid_text_representation*).
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 CREATE TABLE demo_customers (
@@ -155,14 +155,14 @@ CREATE TABLE demo_customers (
     nickname VARCHAR(5) NOT NULL
 );
 
--- Có thể thất bại vì nickname vượt giới hạn 5 ký tự.
+-- May fail because nickname exceeds the 5-character limit.
 INSERT INTO demo_customers(customer_id, nickname)
 VALUES (1, 'longer-name');
 ```
 
-Phản hồi đúng là sửa input hoặc giới hạn/thiết kế schema theo yêu cầu nghiệp vụ. Retry với **cùng dữ liệu** sẽ không làm chuỗi ngắn đi hoặc số nằm lại trong giới hạn.
+The right response is to fix the input or adjust limits/schema design per business requirements. Retrying with **the same data** will not shorten the string or bring the number back within bounds.
 
-### 6.2. Lỗi ràng buộc toàn vẹn — lớp SQLSTATE 23
+### 6.2. Integrity Constraint Errors — SQLSTATE Class 23
 
 ```sql
 CREATE TABLE demo_inventory (
@@ -177,26 +177,26 @@ CREATE TABLE demo_orders (
 );
 ```
 
-| SQLSTATE PostgreSQL | Ý nghĩa | Ví dụ |
+| PostgreSQL SQLSTATE | Meaning | Example |
 | --- | --- | --- |
-| `23505` | `unique_violation` | Hai request cố tạo cùng `order_id` |
-| `23503` | `foreign_key_violation` | Đơn tham chiếu `sku` chưa tồn tại |
-| `23502` | `not_null_violation` | Thiếu giá trị cột bắt buộc |
-| `23514` | `check_violation` | `quantity <= 0` hoặc `available < 0` |
+| `23505` | `unique_violation` | Two requests attempt to create the same `order_id` |
+| `23503` | `foreign_key_violation` | Order references a `sku` that does not exist |
+| `23502` | `not_null_violation` | Missing value for a required column |
+| `23514` | `check_violation` | `quantity <= 0` or `available < 0` |
 
-Trong bảng này, việc có `UNIQUE` không chỉ giúp “bắt lỗi dữ liệu”. Nó còn **điều phối cạnh tranh**: hai transaction cùng chèn một khóa có thể cùng thấy “chưa tồn tại” trước khi ghi, nhưng unique constraint buộc database phân xử và ngăn cả hai commit với cùng giá trị.
+In this schema, `UNIQUE` does more than just "catch data errors." It also **coordinates concurrency**: two transactions inserting the same key concurrently may both see "does not exist yet" before writing, but the unique constraint forces the database to arbitrate and prevents both from committing with the same value.
 
-**Không xử lý mọi `23505` như yêu cầu đã thực hiện thành công.** Phải biết **tên constraint bị vi phạm**, khóa nghiệp vụ nào đang trùng, và nội dung request có tương thích với lần xử lý trước không. Nếu là retry cùng `operation_id`, ứng dụng có thể tra cứu kết quả cũ và trả lại; nếu hai yêu cầu khác nhau đòi cùng một business key, cần trả conflict phù hợp. Không bỏ qua lỗi unique rồi giả vờ đơn hàng đã được tạo.
+**Do not treat every `23505` as if the request succeeded.** You must know **which constraint was violated**, which business key collided, and whether the request payload is compatible with the prior execution. If it is a retry with the same `operation_id`, the application can look up the previous result and return it; if two different requests claim the same business key, return an appropriate conflict. Never ignore a unique violation and pretend the order was created.
 
-### 6.3. Kiểm tra ở Java và constraint trong DB bổ sung cho nhau
+### 6.3. Validation in Java and Constraints in the DB Complement Each Other
 
-Java nên validate input để phản hồi rõ ràng, nhưng vẫn cần constraint ở database vì:
+Java should validate inputs to give clear feedback, yet database constraints are still required because:
 
-- Có nhiều đường ghi, batch job hoặc service khác nhau.
-- Hai transaction có thể cạnh tranh sau bước validate.
-- Lỗi ứng dụng hoặc migration có thể đưa dữ liệu không hợp lệ vào đường ghi.
+- Multiple write paths, batch jobs, or different services may exist.
+- Two transactions can race after the validation step.
+- Application bugs or migrations may introduce invalid data into a write path.
 
-Ví dụ câu lệnh **nguyên tử** bảo vệ tồn kho:
+Example of an **atomic** statement protecting inventory:
 
 ```sql
 UPDATE demo_inventory
@@ -205,46 +205,46 @@ WHERE sku = :sku
   AND available >= :quantity;
 ```
 
-Nếu số dòng được cập nhật bằng 0, đó là một **kết quả nghiệp vụ cần giải thích**, không nhất thiết là exception. Đừng tự động retry vô hạn vì “chưa trừ được hàng”: dữ liệu có thể thật sự không đủ.
+If the updated row count is 0, that is a **business outcome that needs explanation**, not necessarily an exception. Do not automatically retry forever because "stock wasn't deducted": inventory may genuinely be insufficient.
 
-## 7. SQLSTATE: một lớp phân loại có cấu trúc
+## 7. SQLSTATE: A Structured Classification Layer
 
-JDBC `SQLException.getSQLState()` trả về mã trạng thái SQL, thường là chuỗi **5 ký tự**. Hai ký tự đầu biểu thị **lớp lỗi**; các ký tự còn lại phân loại cụ thể hơn. Đây là công cụ hữu ích hơn việc dò chuỗi thông báo tự nhiên, nhưng phải hiểu **DBMS và driver cụ thể**.
+JDBC `SQLException.getSQLState()` returns a SQL status code, typically a **5-character** string. The first two characters indicate the **error class**; the remaining characters classify more specifically. This is more useful than scanning natural-language message strings, but you must understand the **specific DBMS and driver**.
 
-| Lớp / mã PostgreSQL | Nhóm chẩn đoán | Cách hiểu khi xử lý |
+| PostgreSQL Class / Code | Diagnostic Category | How to Interpret During Handling |
 | --- | --- | --- |
-| `08***`, ví dụ `08006` | Kết nối | Connection failure; kiểm tra nguồn, thời điểm lỗi và khả năng commit chưa rõ |
-| `28***`, ví dụ `28P01` | Xác thực | Đăng nhập/authorization specification không hợp lệ; sửa cấu hình và secret |
-| `42501` | Phân quyền | Không đủ quyền truy cập object; thuộc lớp `42` |
-| `42***`, ví dụ `42601`, `42P01`, `42703` | Truy vấn / schema | Sai cú pháp, bảng/cột chưa có; sửa mã hoặc migration |
-| `22***`, ví dụ `22001`, `22P02` | Giá trị/kiểu dữ liệu | Dữ liệu vượt giới hạn hoặc không thể chuyển đổi |
-| `23***`, ví dụ `23505`, `23503` | Constraint | Ràng buộc dữ liệu bị vi phạm; cần biết constraint cụ thể |
-| `40001` | Cạnh tranh transaction | Serialization failure; thường cần rollback và retry **toàn transaction** |
-| `40P01` | Cạnh tranh transaction | Deadlock detected; DB đã chọn transaction nạn nhân |
-| `55P03` | Lock | Không lấy được lock theo chính sách; xem lock wait và timeout |
-| `53300` | Tài nguyên | Quá nhiều connection phía DB |
-| `57014` | Statement bị hủy | Có thể do timeout hoặc cancel; cần biết tầng khởi phát |
-| `25P02` | Transaction hiện tại đã lỗi | Trong PostgreSQL, phải rollback; cần tìm exception đầu tiên đã làm transaction thất bại |
+| `08***`, e.g., `08006` | Connection | Connection failure; check source, timing of failure, and possibility of unknown commit |
+| `28***`, e.g., `28P01` | Authentication | Invalid login/authorization specification; fix configuration and secrets |
+| `42501` | Authorization | Insufficient privilege on object; belongs to class `42` |
+| `42***`, e.g., `42601`, `42P01`, `42703` | Query / schema | Syntax error, missing table/column; fix code or migration |
+| `22***`, e.g., `22001`, `22P02` | Value/data type | Data out of bounds or cannot be converted |
+| `23***`, e.g., `23505`, `23503` | Constraint | Data constraint violated; identify the specific constraint |
+| `40001` | Transaction contention | Serialization failure; usually requires rollback and retrying the **entire transaction** |
+| `40P01` | Transaction contention | Deadlock detected; DB chose a victim transaction |
+| `55P03` | Lock | Could not acquire lock per policy; check lock wait and timeout |
+| `53300` | Resource | Too many connections on the DB side |
+| `57014` | Statement canceled | May be timeout or cancel; identify which layer initiated it |
+| `25P02` | Current transaction failed | In PostgreSQL, must roll back; find the first exception that broke the transaction |
 
-Các mã ví dụ chi tiết ở bảng này là của **PostgreSQL**. Chẳng hạn MySQL thường dùng `23000` cho một số vi phạm constraint và có thêm vendor error code; không thể lấy `23505` làm dấu hiệu trùng khóa phổ quát cho mọi DBMS.
+The specific example codes in this table are for **PostgreSQL**. For instance, MySQL often uses `23000` for several constraint violations and adds vendor error codes; `23505` cannot be treated as a universal duplicate-key marker across all DBMSs.
 
-**SQLSTATE cũng có thể rỗng hoặc không đầy đủ** tùy driver và đường lỗi. Với những trường hợp đó, hãy kết hợp loại `SQLException`, vendor code, nguyên nhân lồng nhau, thời điểm thất bại và log DB. Không phân loại bằng cách tìm từ “duplicate” hay “connection” trong `getMessage()`: chuỗi thông báo có thể thay đổi theo driver, phiên bản và ngôn ngữ.
+**SQLSTATE can also be null or incomplete** depending on the driver and failure path. In those cases, combine `SQLException` type, vendor code, nested causes, timing of failure, and DB logs. Do not classify by searching for words like "duplicate" or "connection" in `getMessage()`: message strings can change across drivers, versions, and locales.
 
-## 8. JDBC: đọc đúng chuỗi SQLException
+## 8. JDBC: Reading the SQLException Chain Properly
 
-`SQLException` cung cấp một số thông tin quan trọng:
+`SQLException` exposes several important pieces of information:
 
-- `getSQLState()`: mã SQLSTATE nếu driver trả về.
-- `getErrorCode()`: mã vendor, có ý nghĩa trong ngữ cảnh DBMS.
-- `getNextException()`: chuỗi các lỗi SQL liên quan, nhất là khi nhiều câu lệnh hoặc batch operation thất bại.
-- `getCause()`: ngoại lệ gốc ở tầng thấp, có thể cho thấy socket, SSL hoặc I/O.
-- Kiểu exception: `SQLTransientException`, `SQLNonTransientException`, `SQLRecoverableException` và các lớp con cụ thể.
+- `getSQLState()`: the SQLSTATE code if provided by the driver.
+- `getErrorCode()`: the vendor code, meaningful in the context of the DBMS.
+- `getNextException()`: the chain of related SQL errors, especially when multiple statements or batch operations fail.
+- `getCause()`: the underlying low-level exception, which may reveal socket, SSL, or I/O issues.
+- Exception types: `SQLTransientException`, `SQLNonTransientException`, `SQLRecoverableException`, and specific subclasses.
 
-Ví dụ, `SQLIntegrityConstraintViolationException` thường chỉ lỗi constraint, `SQLInvalidAuthorizationSpecException` thể hiện vấn đề thông tin xác thực/ủy quyền, `SQLSyntaxErrorException` cho lỗi SQL, `SQLTransientConnectionException` cho lỗi kết nối có tính tạm thời. Tuy nhiên **driver không bị buộc phải chọn đúng subtype mà ứng dụng kỳ vọng cho mọi mã lỗi**. Không nên dựa duy nhất vào `instanceof`.
+For example, `SQLIntegrityConstraintViolationException` typically indicates a constraint violation, `SQLInvalidAuthorizationSpecException` indicates credential/authorization specification issues, `SQLSyntaxErrorException` indicates a SQL error, and `SQLTransientConnectionException` indicates a transient connection issue. However, **drivers are not guaranteed to pick the exact subtype the application expects for every error code**. Do not rely solely on `instanceof`.
 
-### Một hàm phân loại để chọn bước chẩn đoán
+### A Classifier Function to Select the Diagnostic Step
 
-Đoạn mã Java 17 sau minh họa một chính sách phân loại dựa trên **SQLSTATE PostgreSQL**. Đây là lớp chẩn đoán, **không phải engine tự retry**:
+The following Java 17 snippet illustrates a classification policy based on **PostgreSQL SQLSTATE**. This is a diagnostic layer, **not an automatic retry engine**:
 
 ```java
 import java.sql.SQLException;
@@ -268,7 +268,7 @@ public final class DatabaseFailureClassifier {
     private DatabaseFailureClassifier() {}
 
     public static Kind classify(SQLException error) {
-        // Ưu tiên mã trạng thái có cấu trúc hơn thông báo exception.
+        // Prefer structured status codes over exception messages.
         for (SQLException current = error; current != null;
                 current = current.getNextException()) {
             String state = current.getSQLState();
@@ -315,67 +315,67 @@ public final class DatabaseFailureClassifier {
 }
 ```
 
-Ví dụ trên ưu tiên mã được phân loại đầu tiên trong chuỗi exception. Một hệ thống sản xuất nên **ghi nhận toàn bộ chuỗi**, bảo vệ dữ liệu nhạy cảm và quyết định chính sách theo ngữ cảnh. `25P02` thường chỉ là **hậu quả** của lỗi đầu tiên trong transaction; nếu chỉ log mã cuối cùng, ta dễ mất nguyên nhân gốc.
+The example above prioritizes the first classified code in the exception chain. A production system should **capture the entire chain**, protect sensitive data, and choose policy based on context. `25P02` is usually just a **consequence** of the first error inside the transaction; logging only the last code makes it easy to lose the root cause.
 
-Đặc biệt, hàm phân loại **không thể kết luận retry an toàn chỉ dựa vào `Kind.CONNECTION`**. Cần biết lỗi xảy ra khi nào và thao tác có tính idempotent hay không.
+In particular, the classifier **cannot conclude a retry is safe solely from `Kind.CONNECTION`**. You need to know when the failure occurred and whether the operation is idempotent.
 
-## 9. Phân biệt lỗi có thể thử lại với lỗi phải sửa
+## 9. Distinguishing Retryable Errors from Errors That Must Be Fixed
 
-“Transient” nghĩa là nguyên nhân *có khả năng* biến mất sau một thời gian; “retry-safe” nghĩa là **lặp lại đúng thao tác không gây tác động nghiệp vụ ngoài mong muốn**. Hai khái niệm này không đồng nghĩa.
+"Transient" means the cause *might* disappear after some time; "retry-safe" means **repeating the exact operation causes no unintended business side effects**. These two concepts are not synonymous.
 
-| Loại lỗi | Có tự động retry không? | Lý do |
+| Error Type | Auto-Retry? | Reason |
 | --- | --- | --- |
-| Sai mật khẩu `28P01` | **Không** | Lặp lại cùng credential không sửa được nguyên nhân |
-| Thiếu quyền `42501` | **Không** | Cần sửa quyền/role |
-| Sai cú pháp `42601` hoặc thiếu bảng `42P01` | **Không** | Cần sửa SQL hoặc schema/migration |
-| Chuỗi quá dài `22001` / vi phạm `CHECK` | **Không** với cùng input | Dữ liệu chưa thỏa ràng buộc |
-| Trùng `UNIQUE` `23505` | **Theo hợp đồng nghiệp vụ** | Có thể là retry cùng operation ID hoặc xung đột giữa hai ý định khác nhau |
-| `40001` / `40P01` | **Có thể**, retry cả transaction | Phải đọc và quyết định lại, giới hạn số lần, backoff |
-| Lock timeout `55P03` hoặc DB quá tải | **Có điều kiện** | Retry có thể tăng tải; cần giới hạn, jitter và quan sát áp lực |
-| Mất kết nối trước khi gửi SQL | **Có điều kiện** | Nếu chắc chắn chưa gửi tác động, có thể lấy connection mới |
-| Mất kết nối sau khi gửi `COMMIT` | **Không retry mù** | Outcome có thể đã commit; tra cứu/idempotency |
-| Statement/query timeout `57014` | **Có điều kiện** | Cần xác định câu SQL, cancel/transaction state và tác động đã ghi |
+| Wrong password `28P01` | **No** | Repeating the same credentials will not fix the cause |
+| Missing privilege `42501` | **No** | Must fix permissions/roles |
+| Syntax error `42601` or missing table `42P01` | **No** | Must fix SQL or schema/migration |
+| String too long `22001` / `CHECK` violation | **No** with same input | Data does not satisfy constraints |
+| `UNIQUE` violation `23505` | **Per business contract** | Could be a retry with the same operation ID or a conflict between two different intents |
+| `40001` / `40P01` | **Possibly**, retry whole transaction | Must re-read and re-evaluate decisions, limit attempts, use backoff |
+| Lock timeout `55P03` or DB overload | **Conditionally** | Retries can increase load; need limits, jitter, and pressure visibility |
+| Connection loss before sending SQL | **Conditionally** | If certain no effect was sent, a new connection can be acquired |
+| Connection loss after sending `COMMIT` | **Do not retry blindly** | Outcome may have committed; reconcile/use idempotency |
+| Statement/query timeout `57014` | **Conditionally** | Must identify the SQL, cancel/transaction state, and any committed effects |
 
-Một kế hoạch retry hợp lý gồm **giới hạn lần thử**, **ngân sách thời gian tổng**, **backoff có jitter**, dấu hiệu overload và khả năng **dừng sớm** khi DB không sẵn sàng. Cần tránh để hàng nghìn request đang lỗi cùng retry ngay khi server vừa khởi động lại.
+A sound retry plan includes **attempt limits**, a **total time budget**, **backoff with jitter**, overload signals, and the ability to **stop early** when the DB is unavailable. Avoid having thousands of failing requests all retry at once the instant the server restarts.
 
-Với transaction, nếu gặp serialization failure, cần **bắt đầu transaction mới**, đọc lại các điều kiện nghiệp vụ và chạy lại toàn bộ phần thay đổi. Chỉ gọi lại câu `UPDATE` cuối cùng trên một quyết định được tính từ snapshot cũ có thể làm hỏng bất biến.
+For transactions, on a serialization failure, **start a new transaction**, re-read business conditions, and re-execute the entire mutation logic. Re-running only the final `UPDATE` based on a decision computed from an old snapshot can break invariants.
 
-## 10. Lỗi kết nối quanh COMMIT: kết quả có thể chưa xác định
+## 10. Connection Errors Around COMMIT: The Outcome May Be Unknown
 
-Đây là trường hợp nguy hiểm nhất nếu ứng dụng phản ứng bằng cách “thử lại một lệnh tạo đơn mới”.
+This is the most dangerous case if the application reacts by "retrying with a new order creation command."
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as Java API
     participant D as Database
-    C->>A: Tạo đơn, operationId=K
+    C->>A: Create order, operationId=K
     A->>D: BEGIN, INSERT order(K)
     A->>D: COMMIT
-    D->>D: Transaction có thể đã commit
-    D--xA: Mạng đứt trước phản hồi
-    A-->>C: Timeout / kết quả chưa rõ
-    C->>A: Retry với cùng operationId=K
-    A->>D: Tra cứu hoặc ghi idempotent theo K
-    D-->>A: Trả đơn cũ nếu đã commit
-    A-->>C: Kết quả của cùng một thao tác
+    D->>D: Transaction may have committed
+    D--xA: Network drops before response
+    A-->>C: Timeout / unknown outcome
+    C->>A: Retry with same operationId=K
+    A->>D: Look up or write idempotently by K
+    D-->>A: Return existing order if already committed
+    A-->>C: Result of the single operation
 ```
 
-Nếu JDBC ném `SQLException` lúc `commit()`, ứng dụng biết **không nhận được xác nhận hoàn chỉnh**, nhưng không phải lúc nào cũng biết database đã commit hay chưa. Gọi `rollback()` trong `catch` là thao tác dọn dẹp hợp lý khi có thể; nó **không thể hoàn tác một commit đã hoàn tất trên server**.
+If JDBC throws a `SQLException` during `commit()`, the application knows **it did not receive a complete confirmation**, but it does not always know whether the database committed or not. Calling `rollback()` in `catch` is reasonable cleanup when possible; it **cannot undo a commit that already completed on the server**.
 
-Để xử lý được kết quả chưa rõ:
+To handle unknown outcomes:
 
-1. Client hoặc API tạo **operation ID ổn định** cho một ý định nghiệp vụ.
-2. Database dùng `UNIQUE` trên operation ID (theo tenant/phạm vi phù hợp); ghi dấu kết quả trong cùng transaction với tác động.
-3. Khi mất phản hồi, tra cứu từ **nguồn dữ liệu có thẩm quyền**, hoặc retry idempotent với **cùng operation ID và cùng payload**.
-4. Nếu cùng ID nhưng payload khác, báo xung đột; không gộp hai yêu cầu độc lập.
-5. Với các tác động nằm ngoài DB (thanh toán, email, webhook), dùng cơ chế idempotency và đối soát riêng theo ranh giới từng hệ thống.
+1. Client or API generates a **stable operation ID** for a business intent.
+2. Database enforces `UNIQUE` on the operation ID (scoped by tenant/domain as appropriate) and records the outcome marker in the same transaction as the business effect.
+3. On lost response, look up from an **authoritative data source**, or perform an idempotent retry with the **same operation ID and same payload**.
+4. If the same ID arrives with a different payload, report a conflict; do not merge two independent requests.
+5. For effects outside the DB (payments, emails, webhooks), use separate idempotency and reconciliation mechanisms at each system boundary.
 
-Đọc từ replica bị chậm mà không thấy `K` **không chứng minh** primary chưa commit. Nếu chính sách durability/failover cho phép mất một commit đã xác nhận, ID giúp nhận diện và điều phối lại ý định, nhưng **không tự khôi phục dữ liệu đã mất**.
+Reading from a lagging replica and not seeing `K` **does not prove** the primary has not committed. If durability/failover policies allow losing an acknowledged commit, the ID helps identify and re-coordinate the intent, but **cannot automatically recover lost data**.
 
-## 11. Ranh giới transaction Java/JDBC: giữ thông tin gốc khi lỗi
+## 11. Java/JDBC Transaction Boundaries: Preserving Root Information on Failure
 
-Ví dụ dưới đây minh họa một thao tác cập nhật trong transaction. Nó dùng `PreparedStatement` để truyền tham số, rollback khi thất bại và giữ cả lỗi rollback để chẩn đoán.
+The example below illustrates an update operation inside a transaction. It uses `PreparedStatement` to bind parameters, rolls back on failure, and preserves rollback errors as well for diagnostics.
 
 ```java
 import java.sql.Connection;
@@ -406,7 +406,7 @@ public final class AccountRepository {
                 statement.setObject(2, accountId);
                 int updated = statement.executeUpdate();
                 if (updated != 1) {
-                    // Không có account (0) là kết quả nghiệp vụ, không phải lỗi kết nối.
+                    // Account not found (0) is a business outcome, not a connection error.
                     throw new IllegalArgumentException("Account not found");
                 }
                 connection.commit();
@@ -423,109 +423,109 @@ public final class AccountRepository {
 }
 ```
 
-Các giới hạn của ví dụ cần nêu rõ:
+Limitations of this example that must be noted clearly:
 
-- `setAutoCommit(false)` tạo ranh giới transaction; ứng dụng quản lý connection riêng, không tự trộn với transaction được một framework khác quản lý.
-- `PreparedStatement` giúp truyền tham số có kiểu và tránh ghép trực tiếp chuỗi SQL từ input. Nó **không** làm mọi dữ liệu tự hợp lệ: độ dài cột, `CHECK`, `UNIQUE` và khóa ngoại vẫn có thể từ chối.
-- `updated == 0` cần được ánh xạ thành “không tìm thấy” hoặc xung đột theo hợp đồng của repository; không nhất thiết phải retry.
-- `rollback()` có thể thất bại nếu connection đã mất. Phải giữ exception ban đầu và thông tin phụ để chẩn đoán.
-- Nếu lỗi xảy ra ở `commit()`, vẫn cần xác định **commit outcome unknown** trước khi retry một thao tác có tác dụng ghi.
-- Nếu connection đến từ pool, phải đảm bảo pool và transaction manager khôi phục trạng thái connection khi trả lại; không giả định mọi cấu hình pool có hành vi giống nhau.
+- `setAutoCommit(false)` establishes a transaction boundary; the application manages its own connection and does not mix it with a transaction managed by another framework.
+- `PreparedStatement` provides typed parameter binding and avoids concatenating user input directly into SQL strings. It **does not** automatically make all data valid: column length, `CHECK`, `UNIQUE`, and foreign keys can still reject values.
+- `updated == 0` should be mapped to "not found" or a conflict per the repository contract; it does not necessarily require retry.
+- `rollback()` can fail if the connection is already lost. The original exception and suppressed details must be preserved for diagnostics.
+- If the error occurs at `commit()`, you still need to handle **commit outcome unknown** before retrying a mutating operation.
+- If connections come from a pool, ensure the pool and transaction manager restore connection state upon return; do not assume all pool configurations behave identically.
 
-### Spring Framework: phân loại đúng bên dưới lớp exception được dịch
+### Spring Framework: Classifying Properly Beneath the Translated Exception Layer
 
-Ứng dụng Spring Data/JPA thường thấy `DataAccessException` hoặc các lớp con thay vì `SQLException` trực tiếp. Ví dụ `DuplicateKeyException` có thể biểu diễn vi phạm khóa duy nhất, trong khi `CannotGetJdbcConnectionException` phản ánh việc không lấy được connection.
+Spring Data/JPA applications typically see `DataAccessException` or its subclasses rather than `SQLException` directly. For example, `DuplicateKeyException` can represent a unique key violation, while `CannotGetJdbcConnectionException` reflects failure to acquire a connection.
 
-Tuy nhiên, ánh xạ phụ thuộc driver, provider, transaction manager và cơ chế exception translation. Khi cần chẩn đoán sâu, hãy lấy **SQLSTATE và vendor code của nguyên nhân SQL gốc**, đồng thời quan sát ranh giới `@Transactional`. Đừng tự động retry dựa vào tên một exception wrapper nếu không xác định transaction đã kết thúc ra sao.
+However, the mapping depends on the driver, provider, transaction manager, and exception translation mechanism. When deep diagnostics are needed, extract the **SQLSTATE and vendor code from the underlying SQL cause**, and observe the `@Transactional` boundary. Do not auto-retry based solely on a wrapper exception's name without determining how the transaction ended.
 
-Một số lỗi được ném ở **thời điểm flush hoặc commit**, không phải ngay lúc gọi phương thức repository. Việc bắt lỗi chỉ quanh câu `save(...)` có thể bỏ sót giai đoạn DB thật sự kiểm tra constraint.
+Some errors are thrown at **flush or commit time**, not immediately when the repository method is called. Catching errors only around `save(...)` can miss the phase where the DB actually checks constraints.
 
-## 12. Ánh xạ lỗi sang API và log vận hành
+## 12. Mapping Errors to APIs and Operational Logs
 
-Không nên trả nguyên SQL lỗi cho người dùng cuối vì có thể lộ schema, tham số và thông tin hệ thống. API nên ánh xạ thành **mã lỗi có tính nghiệp vụ**, trong khi log giữ chẩn đoán kỹ thuật ở mức đã làm sạch.
+Never return raw SQL errors to end users because that can leak schema details, parameters, and system information. APIs should map them to **business-meaningful error codes**, while logs retain sanitized technical diagnostics.
 
-| Kết quả ở DB | Phản hồi API có thể phù hợp | Điều kiện |
+| DB Outcome | Appropriate API Response | Condition |
 | --- | --- | --- |
-| Dữ liệu người dùng không hợp lệ | HTTP 400 hoặc 422 | Có thể giải thích input nào sai theo hợp đồng |
-| Không tìm thấy record | HTTP 404 | Bản ghi không tồn tại hoặc không được lộ theo chính sách API |
-| Trùng business key | HTTP 409 | Đã xác định rõ constraint và đây là xung đột nghiệp vụ |
-| Retry cùng idempotency key đã hoàn tất | Trả lại kết quả trước đó | Đã xác minh cùng ý định/payload |
-| Lỗi schema, thiếu quyền service account | 500 và cảnh báo vận hành | Lỗi triển khai/cấu hình phía server |
-| DB tạm thời không sẵn sàng | 503 hoặc mã phù hợp hợp đồng API | Không báo thao tác ghi chắc chắn thất bại nếu kết quả chưa rõ |
-| Timeout, lock hoặc serialization conflict | Mã phù hợp ngữ nghĩa và khả năng retry | Thông báo hướng xử lý an toàn, retry có giới hạn |
+| Invalid user data | HTTP 400 or 422 | Can explain which input is invalid per contract |
+| Record not found | HTTP 404 | Record does not exist or must not be disclosed per API policy |
+| Duplicate business key | HTTP 409 | Identified the specific constraint and confirmed it is a business conflict |
+| Retry with completed idempotency key | Return previous result | Verified matching intent/payload |
+| Schema error, missing service account privilege | 500 and operational alert | Server-side deployment/configuration error |
+| DB temporarily unavailable | 503 or contract-appropriate code | Do not claim a write definitely failed if outcome is unknown |
+| Timeout, lock, or serialization conflict | Code matching semantics and retryability | Communicate safe handling guidance, bounded retries |
 
-Các HTTP status là **gợi ý thiết kế**, không phải phép ánh xạ máy móc từ SQLSTATE. Ví dụ `23505` có thể tương ứng 409, hoặc là tín hiệu trả lại kết quả idempotent thành công; `57014` có thể là timeout nội bộ nhưng không phải lỗi client.
+These HTTP statuses are **design suggestions**, not a mechanical mapping from SQLSTATE. For example, `23505` might map to 409 or signal returning a successful idempotent result; `57014` might be an internal timeout rather than a client error.
 
-### Dữ liệu log nên có
+### Log Data Worth Recording
 
-Ghi nhận có cấu trúc: `operation_id`, correlation ID, tên thao tác repository, giai đoạn `CONNECT/EXECUTE/COMMIT`, SQLSTATE, vendor error code, tên constraint **nếu an toàn**, số lần retry, DB role/endpoint logic, thời gian chờ connection, statement duration và outcome transaction. Với dữ liệu nhạy cảm, ghi đủ để chẩn đoán nhưng **không** log mật khẩu, token, toàn bộ payload cá nhân hoặc SQL có giá trị bí mật.
+Record structured fields: `operation_id`, correlation ID, repository operation name, phase `CONNECT/EXECUTE/COMMIT`, SQLSTATE, vendor error code, constraint name **if safe**, retry count, logical DB role/endpoint, connection wait time, statement duration, and transaction outcome. For sensitive data, log enough to diagnose but **never** log passwords, tokens, full personal payloads, or SQL containing secret values.
 
-Theo dõi tỷ lệ lỗi theo **nhóm nguyên nhân** và **giai đoạn** giúp phân biệt sự cố hạ tầng, lỗi triển khai và lỗi đầu vào. Một đợt tăng `42P01` sau deploy cần được xử lý khác đợt tăng `08006` khi failover.
+Tracking error rates by **cause category** and **phase** helps distinguish infrastructure incidents, deployment bugs, and bad input. A spike in `42P01` after a deploy needs a different response from a spike in `08006` during a failover.
 
-## 13. Kiểm thử các nhóm lỗi ở đúng ranh giới
+## 13. Testing Error Categories at the Right Boundaries
 
-Một bộ kiểm thử có ích cần xác nhận **lỗi được phân loại chính xác, transaction được dọn dẹp, và API không gây tác động lặp**.
+A useful test suite should verify that **errors are classified accurately, transactions are cleaned up, and the API causes no duplicate side effects**.
 
-### Kiểm thử kết nối
+### Testing Connection Errors
 
-Trong môi trường thử nghiệm, cấu hình endpoint không phục vụ hoặc giả lập DB ngắt kết nối khi lấy connection. Kiểm tra timeout và log. Với lỗi trong lúc commit, giả lập **mất phản hồi sau khi server có thể đã commit**; kiểm tra việc retry dùng cùng operation ID.
+In a test environment, configure an unreachable endpoint or simulate the DB dropping connections while acquiring one. Verify timeouts and logs. For errors during commit, simulate **losing the response after the server may have committed**; verify retries use the same operation ID.
 
-### Kiểm thử xác thực và phân quyền
+### Testing Authentication and Authorization
 
-Sử dụng tài khoản thử nghiệm có credential sai để quan sát lỗi đăng nhập. Dùng role hợp lệ nhưng thiếu `SELECT` trên bảng thử nghiệm để quan sát lỗi phân quyền. Xác nhận hệ thống không retry liên tục, không lộ secret và có thông báo vận hành phù hợp.
+Use a test account with invalid credentials to observe login failures. Use a valid role lacking `SELECT` on a test table to observe authorization failures. Confirm the system does not retry continuously, does not leak secrets, and emits appropriate operational alerts.
 
-### Kiểm thử truy vấn
+### Testing Queries
 
-Chạy một câu truy vấn sai cú pháp hoặc gọi cột không tồn tại trong database thử nghiệm. Thử query timeout và lock wait riêng để phân biệt sai SQL với chậm thực thi. Kiểm tra rằng ứng dụng báo lỗi cấu hình/triển khai hợp lý, không tự retry vô hạn.
+Run a query with invalid syntax or a non-existent column against a test database. Test query timeouts and lock waits separately to distinguish bad SQL from slow execution. Verify the application reports an appropriate configuration/deployment error and does not auto-retry indefinitely.
 
-### Kiểm thử dữ liệu và cạnh tranh
+### Testing Data and Contention
 
-Thử chuỗi quá dài, `NOT NULL`, `CHECK`, khóa ngoại và trùng `UNIQUE`. Với kiểm tra trùng key, gửi **hai request đồng thời** từ hai connection để phát hiện lỗ hổng `SELECT` rồi `INSERT`. Kiểm tra sau commit rằng chỉ một thực thể được tạo và transaction bị từ chối không để lại thay đổi dở dang.
+Test overly long strings, `NOT NULL`, `CHECK`, foreign keys, and `UNIQUE` collisions. For duplicate-key tests, send **two concurrent requests** from two connections to catch `SELECT`-then-`INSERT` races. Verify after commit that only one entity was created and the rejected transaction left no partial changes.
 
-### Kiểm thử transaction lỗi
+### Testing Failed Transactions
 
-Trong PostgreSQL, sau một statement thất bại trong transaction, một truy vấn tiếp theo có thể trả `25P02` cho tới khi rollback. Kiểm tra mã ứng dụng rollback đúng cách và không che mất exception đầu tiên. Tạo lỗi `40001` hoặc deadlock có kiểm soát, xác minh ứng dụng retry **toàn transaction** trong giới hạn cho phép, không chỉ retry statement cuối.
+In PostgreSQL, after one statement fails inside a transaction, subsequent queries return `25P02` until rollback. Verify application code rolls back properly and does not mask the first exception. Create controlled `40001` or deadlock errors and verify the application retries the **entire transaction** within allowed limits, rather than retrying only the last statement.
 
-## 14. Quy trình chẩn đoán một lỗi production
+## 14. Procedure for Diagnosing a Production Error
 
-1. **Xác định thao tác:** service nào, operation ID nào, đường đọc/ghi nào, DB primary hay replica.
-2. **Xác định giai đoạn:** lỗi khi tạo connection, thực thi query, flush ORM hay commit.
-3. **Thu thập bằng chứng:** SQLSTATE, vendor code, exception chain, logs DB/pool, trạng thái transaction và lịch retry.
-4. **Phân loại:** kết nối, xác thực/phân quyền, truy vấn, dữ liệu/constraint, cạnh tranh hoặc tài nguyên.
-5. **Xác minh kết quả nghiệp vụ:** có record đã commit không? Có nguy cơ commit outcome unknown không? Có thể tra cứu bằng khóa thao tác không?
-6. **Chọn hướng xử lý:** sửa cấu hình/migration/input hoặc retry có giới hạn và idempotency nếu thật sự an toàn.
-7. **Kiểm chứng sau sửa:** dựng lại lỗi bằng integration test, kiểm tra bất biến dữ liệu và cảnh báo có phân nhóm để phát hiện tái diễn.
+1. **Identify the operation:** which service, which operation ID, which read/write path, primary or replica DB.
+2. **Identify the phase:** failed during connection acquisition, query execution, ORM flush, or commit.
+3. **Gather evidence:** SQLSTATE, vendor code, exception chain, DB/pool logs, transaction state, and retry history.
+4. **Classify:** connection, authentication/authorization, query, data/constraint, contention, or resource issue.
+5. **Verify the business outcome:** did a record commit? Is there a risk of unknown commit outcome? Can it be looked up by operation key?
+6. **Choose a remedy:** fix configuration/migration/input, or apply bounded retries with idempotency if genuinely safe.
+7. **Verify after fixing:** reproduce the error in an integration test, check data invariants, and ensure categorized alerts detect recurrence.
 
-Một lỗi duy nhất có thể xuất hiện dưới nhiều lớp bọc. Ví dụ `CannotGetJdbcConnectionException` có thể bắt nguồn từ pool timeout, DNS, TLS hoặc DB không nhận connection; không nên coi tất cả là cùng một nguyên nhân chỉ vì lớp exception ở tầng Spring giống nhau.
+A single failure can appear under multiple wrapper layers. For instance, `CannotGetJdbcConnectionException` could stem from pool timeout, DNS, TLS, or the DB refusing connections; do not treat them all as the same root cause just because the Spring-layer exception class is identical.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Tình huống 1.** API Java nhận `SQLSTATE 28P01` khi mới tạo connection. Nên retry liên tục với cùng credential hay kiểm tra thành phần nào?
+**Scenario 1.** A Java API receives `SQLSTATE 28P01` when opening a connection. Should it retry continuously with the same credentials, or which components should be checked?
 
-**Tình huống 2.** Sau khi deploy, query báo `42P01`. DB vẫn hoạt động và các truy vấn khác bình thường. Đây là lỗi kết nối hay truy vấn/schema? Cần kiểm tra điều gì?
+**Scenario 2.** After a deploy, a query reports `42P01`. The DB is still up and other queries work normally. Is this a connection error or a query/schema error? What needs checking?
 
-**Tình huống 3.** Hai request cùng tạo đơn với cùng `client_order_ref`. Database trả `23505` cho một request. Có nên biến mọi lỗi `23505` thành “đã tạo đơn thành công” không?
+**Scenario 3.** Two requests concurrently create an order with the same `client_order_ref`. The database returns `23505` to one request. Should every `23505` error be turned into "order created successfully"?
 
-**Tình huống 4.** Client gọi tạo đơn, server chạy `COMMIT` nhưng JDBC timeout trước khi nhận phản hồi. Client muốn tạo operation ID mới để gửi lại. Điều gì nguy hiểm?
+**Scenario 4.** A client calls create-order, the server runs `COMMIT`, but JDBC times out before receiving the response. The client wants to generate a new operation ID and resend. What is dangerous about this?
 
-**Tình huống 5.** PostgreSQL trả `40001` khi hai transaction cạnh tranh cập nhật hạn mức. Ứng dụng chỉ retry câu `UPDATE` cuối nhưng giữ dữ liệu kiểm tra hạn mức ở lần đọc cũ. Sai ở đâu?
+**Scenario 5.** PostgreSQL returns `40001` when two transactions contend updating a quota. The application only retries the final `UPDATE` while keeping the quota check data from the old read. What is wrong?
 
-**Tình huống 6.** Tất cả request đang chờ connection từ pool rồi timeout, nhưng DB không ghi nhận lỗi mạng. Có thể là vấn đề gì và cần đo chỉ số nào?
+**Scenario 6.** All requests are waiting for a connection from the pool and timing out, yet the DB logs no network errors. What might the problem be, and which metrics should be measured?
 
-**Tình huống 7.** Một câu `INSERT` bị `23514`, rồi tất cả truy vấn tiếp theo trong cùng transaction bị `25P02`. Nên xử lý lỗi nào trước và cần thao tác gì với transaction?
+**Scenario 7.** An `INSERT` gets `23514`, and then all subsequent queries in the same transaction get `25P02`. Which error should be handled first and what action is needed on the transaction?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. `28P01` là lỗi xác thực ở PostgreSQL: kiểm tra principal, secret, xoay khóa và phương thức xác thực. Retry cùng credential không giải quyết.
-2. Đây là lỗi truy vấn/schema: kiểm tra migration, đối tượng/bảng tồn tại, `search_path` và tương thích phiên bản code.
-3. Không. Phải xác định constraint, business key và xem có phải retry cùng một ý định hay xung đột thật sự.
-4. Commit có thể đã thành công; key mới có thể tạo thao tác lặp. Cần giữ operation ID, tra cứu kết quả hoặc retry idempotent.
-5. Retry serialization failure phải mở transaction mới và đọc lại điều kiện nghiệp vụ; dùng snapshot cũ có thể vi phạm bất biến.
-6. Có thể pool đã cạn, connection bị giữ quá lâu hoặc bị leak. Đo active/idle/pending, thời gian chờ và thời gian giữ connection.
-7. `23514` là nguyên nhân ban đầu (vi phạm `CHECK`); `25P02` là hậu quả transaction đã ở trạng thái lỗi. Phải rollback rồi mới thực hiện transaction mới.
+1. `28P01` is an authentication error in PostgreSQL: check the principal, secret, key rotation, and authentication method. Retrying with the same credentials will not resolve it.
+2. This is a query/schema error: check migrations, object/table existence, `search_path`, and code version compatibility.
+3. No. Identify the constraint, business key, and whether it is a retry of the same intent or a genuine conflict.
+4. The commit may have succeeded; a new key can create duplicate operations. Keep the operation ID, look up the result, or perform an idempotent retry.
+5. Retrying a serialization failure must open a new transaction and re-read business conditions; using an old snapshot can violate invariants.
+6. The pool may be exhausted, connections held too long, or connections leaked. Measure active/idle/pending counts, wait times, and connection hold durations.
+7. `23514` is the initial cause (`CHECK` violation); `25P02` is the consequence of the transaction already being in an aborted state. Roll back first before starting a new transaction.
 
-## Kết luận
+## Conclusion
 
-**Lỗi kết nối** cần chẩn đoán đường truyền, pool và trạng thái transaction; **lỗi xác thực/phân quyền** cần sửa danh tính hoặc quyền; **lỗi truy vấn** cần kiểm tra SQL, schema và timeout; **lỗi dữ liệu** cần kiểm tra input, kiểu và constraint. Các lỗi cạnh tranh như serialization failure hoặc deadlock tạo thêm nhu cầu retry, nhưng retry chỉ an toàn khi ranh giới nghiệp vụ và thao tác ghi đã được thiết kế đúng.
+**Connection errors** require diagnosing the network path, pool, and transaction state; **authentication/authorization errors** require fixing identity or permissions; **query errors** require checking SQL, schema, and timeouts; **data errors** require checking inputs, types, and constraints. Contention errors like serialization failures or deadlocks create an additional need for retries, but retries are only safe when business boundaries and write operations are designed properly.
 
-Trong **DATA_PERSISTENCE_FUNDAMENTALS**, xử lý lỗi tốt bắt đầu từ việc **xác định giai đoạn, đọc mã SQLSTATE và đối chiếu kết quả đã commit**. Với Java/JDBC, hãy giữ exception gốc, rollback khi cần, phân biệt lỗi vĩnh viễn với lỗi tạm thời và không coi mất phản hồi `COMMIT` là bằng chứng thao tác chưa xảy ra. Bằng cách đó, ứng dụng vừa dễ vận hành vừa bảo vệ được tính toàn vẹn của dữ liệu khi có sự cố và thử lại.
+In **DATA_PERSISTENCE_FUNDAMENTALS**, good error handling starts with **identifying the phase, reading SQLSTATE codes, and reconciling committed outcomes**. With Java/JDBC, preserve original exceptions, roll back when needed, separate permanent from transient errors, and never treat a lost `COMMIT` response as proof the operation did not happen. Doing so keeps the application both operable and protective of data integrity under failures and retries.

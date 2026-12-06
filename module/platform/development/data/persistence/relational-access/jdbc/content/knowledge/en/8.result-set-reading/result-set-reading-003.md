@@ -1,15 +1,15 @@
-# Đọc cột theo chỉ số và theo nhãn
+# Reading Columns by Index and by Label
 
-Khi ứng dụng Java thực thi câu lệnh `SELECT` bằng **JDBC (Java Database Connectivity)**, JDBC driver trả kết quả dưới dạng `java.sql.ResultSet`. Mỗi hàng có các cột theo **thứ tự mà câu truy vấn trả về**. Để đọc giá trị, lập trình viên thường sử dụng một trong hai dạng phương thức:
+When a Java application executes a `SELECT` statement using **JDBC (Java Database Connectivity)**, the JDBC driver returns the results as a `java.sql.ResultSet`. Each row contains columns in the **order returned by the query**. To read values, developers typically use one of two method forms:
 
-- **Theo chỉ số:** `resultSet.getLong(1)`, `resultSet.getString(2)`, `resultSet.getBigDecimal(3)`.
-- **Theo nhãn:** `resultSet.getLong("order_id")`, `resultSet.getString("customer_name")`, `resultSet.getBigDecimal("total_amount")`.
+- **By index:** `resultSet.getLong(1)`, `resultSet.getString(2)`, `resultSet.getBigDecimal(3)`.
+- **By label:** `resultSet.getLong("order_id")`, `resultSet.getString("customer_name")`, `resultSet.getBigDecimal("total_amount")`.
 
-Cả hai cách đều gọi những phương thức `getXxx(...)` trên cùng một `ResultSet`. Khác biệt nằm ở **cách xác định cột cần đọc**, không nằm ở việc hai cách thực thi hai truy vấn riêng. Chọn đúng cách giúp mã rõ nghĩa, giảm lỗi khi chỉnh sửa `SELECT` và ánh xạ dữ liệu SQL sang đối tượng Java chính xác.
+Both approaches call `getXxx(...)` methods on the same `ResultSet`. The difference lies in **how the target column is identified**, not in executing two separate queries. Choosing the right approach makes code clearer, reduces bugs when editing `SELECT` statements, and maps SQL data accurately to Java objects.
 
-## 1. Phải di chuyển con trỏ trước khi đọc cột
+## 1. The Cursor Must Move Before Reading Columns
 
-Ngay sau `executeQuery()`, con trỏ của `ResultSet` thông thường ở vị trí **trước hàng đầu tiên**. Cần gọi `next()` để chuyển đến hàng hợp lệ; `next()` trả `true` khi có hàng mới và `false` khi không còn hàng.
+Right after `executeQuery()`, the `ResultSet` cursor is normally positioned **before the first row**. You must call `next()` to move to a valid row; `next()` returns `true` when a new row is available and `false` when no rows remain.
 
 ```java
 String sql = "SELECT id, full_name FROM customers ORDER BY id";
@@ -26,28 +26,28 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đoạn mã giả định `dataSource` đã được cấu hình và bảng `customers` tồn tại. Nếu không có hàng nào, vòng lặp không thực hiện lần nào. Không gọi `getString(...)` trước `next()` đầu tiên hoặc sau khi `next()` trả `false`; hành vi đọc cột khi con trỏ ở vị trí không hợp lệ có thể gây `SQLException`.
+The snippet assumes `dataSource` is configured and the `customers` table exists. If there are no rows, the loop body does not execute at all. Do not call `getString(...)` before the first `next()` or after `next()` returns `false`; attempting to read columns while the cursor is at an invalid position can throw `SQLException`.
 
-Sơ đồ vị trí con trỏ:
+Cursor position diagram:
 
 ```text
-Vừa tạo ResultSet        next() = true         next() = true        next() = false
-   trước hàng 1      -->     hàng 1       -->      hàng 2      -->   sau hàng cuối
-   chưa đọc được             đọc cột được        đọc cột được         chưa đọc được
+ResultSet created        next() = true         next() = true        next() = false
+   before row 1      -->     row 1        -->      row 2      -->   after last row
+   not readable              readable              readable         not readable
 ```
 
-Khi truy vấn có thể trả đúng một hàng, dùng `if (rows.next())`. Khi cần đọc tất cả các hàng, dùng `while (rows.next())`. Việc chọn **chỉ số hay nhãn** chỉ có ý nghĩa khi con trỏ đang đứng trên một hàng có thể đọc.
+When a query may return a single row, use `if (rows.next())`. When you need to read all rows, use `while (rows.next())`. Choosing **index or label** only matters once the cursor is positioned on a readable row.
 
-## 2. Đọc theo chỉ số: `getXxx(int columnIndex)`
+## 2. Reading by Index: `getXxx(int columnIndex)`
 
-Trong JDBC, **chỉ số cột bắt đầu từ 1**, không bắt đầu từ 0 như phần lớn mảng Java:
+In JDBC, **column indices start at 1**, not at 0 like most Java arrays:
 
 ```sql
 SELECT id, full_name, loyalty_points
 FROM customers;
 ```
 
-| Cột trong kết quả | Chỉ số JDBC | Phương thức đọc ví dụ |
+| Column in result | JDBC index | Example read method |
 |---|---:|---|
 | `id` | 1 | `rows.getLong(1)` |
 | `full_name` | 2 | `rows.getString(2)` |
@@ -61,27 +61,27 @@ if (rows.next()) {
 }
 ```
 
-**Chỉ số tương ứng với vị trí trong danh sách cột được `SELECT` trả về**, không phải thứ tự cột được khai báo trong bảng. Ví dụ:
+**The index corresponds to the position in the column list returned by `SELECT`**, not the column order declared in the table. For example:
 
 ```sql
 SELECT full_name, id, loyalty_points
 FROM customers;
 ```
 
-Trong truy vấn mới, `getString(1)` đọc `full_name`, còn `getLong(2)` đọc `id`. Nếu vẫn dùng `getLong(1)`, driver có thể báo lỗi chuyển đổi kiểu hoặc cố chuyển chuỗi thành số theo quy tắc riêng; kết quả không còn đúng với ý định ban đầu.
+In the updated query, `getString(1)` reads `full_name`, while `getLong(2)` reads `id`. If you still use `getLong(1)`, the driver may report a type conversion error or attempt to parse the string into a number according to its own rules; the result no longer matches the original intent.
 
-### Biểu thức và cột tính toán cũng chiếm vị trí
+### Expressions and Computed Columns Also Occupy Positions
 
 ```sql
 SELECT id, quantity * unit_price AS line_total, unit_price
 FROM order_items;
 ```
 
-Ở đây, `getBigDecimal(2)` đọc **kết quả biểu thức** `quantity * unit_price`. Cột thứ hai của bảng gốc không liên quan đến vị trí đó. Tương tự, `COUNT(*)`, `CASE ... END` hoặc hàm SQL cũng chiếm một vị trí khi có mặt trong danh sách `SELECT`.
+Here, `getBigDecimal(2)` reads the **expression result** `quantity * unit_price`. The second column of the underlying table is unrelated to that position. Likewise, `COUNT(*)`, `CASE ... END`, or SQL functions also occupy a position when present in the `SELECT` list.
 
-### Khi nào đọc theo chỉ số phù hợp?
+### When Is Reading by Index Appropriate?
 
-Đọc theo chỉ số thuận tiện với truy vấn rất ngắn, cấu trúc kết quả cố định hoặc các hàm tiện ích xử lý cột theo vị trí. Với một truy vấn chỉ trả một cột, ví dụ `SELECT COUNT(*) ...`, `getLong(1)` thường rõ ràng và đơn giản:
+Reading by index is convenient for very short queries, fixed result structures, or utility functions that process columns positionally. For a query returning a single column, such as `SELECT COUNT(*) ...`, `getLong(1)` is often clear and simple:
 
 ```java
 try (PreparedStatement statement =
@@ -94,18 +94,18 @@ try (PreparedStatement statement =
 }
 ```
 
-Nhược điểm chính là **phụ thuộc vào thứ tự cột**. Nếu thêm, bớt hoặc đảo vị trí cột trong SQL nhưng không sửa mã ánh xạ, ứng dụng có thể đọc nhầm dữ liệu. Chỉ số `0` hoặc lớn hơn số cột của kết quả không hợp lệ và có thể gây `SQLException`.
+The main drawback is **dependency on column order**. If you add, remove, or reorder columns in SQL without updating the mapping code, the application may read the wrong data. An index of `0` or greater than the result's column count is invalid and may throw `SQLException`.
 
-## 3. Đọc theo nhãn: `getXxx(String columnLabel)`
+## 3. Reading by Label: `getXxx(String columnLabel)`
 
-Tham số `String` trong các phương thức đọc cột JDBC là **nhãn cột của tập kết quả** (`columnLabel`). Nhãn có thể là tên cột được truy vấn trả về hoặc bí danh đặt bằng `AS`.
+The `String` parameter in JDBC column getters is the **column label of the result set** (`columnLabel`). A label can be the column name returned by the query or an alias set with `AS`.
 
 ```sql
 SELECT id AS customer_id, full_name AS customer_name, loyalty_points
 FROM customers;
 ```
 
-Các lời gọi tương ứng là:
+The corresponding calls are:
 
 ```java
 long id = rows.getLong("customer_id");
@@ -113,16 +113,16 @@ String name = rows.getString("customer_name");
 int points = rows.getInt("loyalty_points");
 ```
 
-Sử dụng nhãn giúp người đọc thấy rõ ý nghĩa từng giá trị mà không phải đếm vị trí. Khi cùng truy vấn ấy thay đổi thứ tự cột:
+Using labels lets readers immediately see the meaning of each value without counting positions. When that same query changes column order:
 
 ```sql
 SELECT loyalty_points, full_name AS customer_name, id AS customer_id
 FROM customers;
 ```
 
-thì các lời gọi `getLong("customer_id")`, `getString("customer_name")` và `getInt("loyalty_points")` **vẫn trỏ đến đúng nhãn**. Tuy nhiên, việc **đổi tên bí danh** hoặc bỏ hẳn một cột khỏi `SELECT` sẽ ảnh hưởng trực tiếp đến mã đọc theo nhãn.
+the calls `getLong("customer_id")`, `getString("customer_name")`, and `getInt("loyalty_points")` **still point to the right labels**. However, **renaming an alias** or removing a column from `SELECT` directly affects label-based reading code.
 
-### Cột được đặt `AS` phải đọc bằng nhãn kết quả
+### Columns Aliased with `AS` Must Be Read by the Result Label
 
 ```sql
 SELECT total_amount AS invoice_total
@@ -130,12 +130,12 @@ FROM invoices;
 ```
 
 ```java
-BigDecimal total = rows.getBigDecimal("invoice_total"); // Rõ ràng, đúng nhãn.
+BigDecimal total = rows.getBigDecimal("invoice_total"); // Clear, correct label.
 ```
 
-Không nên dựa vào `getBigDecimal("total_amount")` trong trường hợp này: hợp đồng API JDBC tra cứu **column label**, và nhãn của cột đã được đặt thành `invoice_total`. Một số driver có thể có hành vi tìm kiếm mở rộng theo tên cột gốc, nhưng ứng dụng cần viết theo nhãn mà truy vấn công bố để dễ chuyển DBMS.
+Do not rely on `getBigDecimal("total_amount")` in this case: the JDBC API contract looks up the **column label**, and the column's label has been set to `invoice_total`. Some drivers may have extended lookup behavior using the original column name, but applications should write against the label declared by the query for portability across DBMSs.
 
-Nếu không có `AS`, nhãn thường chính là tên cột. Với biểu thức `COUNT(*)`, `SUM(...)` hoặc phép nối chuỗi, nên đặt bí danh tường minh thay vì dựa vào tên biểu thức do DBMS tạo:
+Without `AS`, the label is usually the column name itself. For expressions like `COUNT(*)`, `SUM(...)`, or string concatenation, assign an explicit alias instead of relying on DBMS-generated expression names:
 
 ```sql
 SELECT COUNT(*) AS customer_count
@@ -146,9 +146,9 @@ FROM customers;
 long totalCustomers = rows.getLong("customer_count");
 ```
 
-### Nhãn không phải đường dẫn `table.column`
+### Labels Are Not `table.column` Paths
 
-Ở câu truy vấn nhiều bảng, `o.id` trong SQL mô tả cột `id` thuộc bảng/alias `o`. Nhưng chuỗi truyền vào `getLong(String)` thường phải là **nhãn của kết quả**, không phải tên cột được viết kèm alias bảng. Để tránh nhầm lẫn, hãy chủ động đặt:
+In a multi-table query, `o.id` in SQL specifies the `id` column belonging to table/alias `o`. However, the string passed to `getLong(String)` must generally be the **result label**, not the column name qualified with a table alias. To avoid confusion, proactively specify:
 
 ```sql
 SELECT o.id AS order_id, c.id AS customer_id
@@ -161,11 +161,11 @@ long orderId = rows.getLong("order_id");
 long customerId = rows.getLong("customer_id");
 ```
 
-Không mặc định rằng `getLong("o.id")` hoặc `getLong("c.id")` có ý nghĩa tương tự cú pháp tham chiếu cột trong SQL.
+Do not assume `getLong("o.id")` or `getLong("c.id")` works the same way as SQL column-qualification syntax.
 
-## 4. Một ví dụ đầy đủ: cùng kết quả, hai cách ánh xạ
+## 4. A Complete Example: Same Result, Two Mapping Approaches
 
-Giả sử bảng `orders` chứa `id`, `customer_id`, `total_amount`, `status` và bảng `customers` chứa `id`, `full_name`. Ứng dụng cần đọc đơn hàng đã thanh toán, kèm tên khách hàng.
+Suppose the `orders` table contains `id`, `customer_id`, `total_amount`, `status`, and the `customers` table contains `id`, `full_name`. The application needs to read paid orders along with customer names.
 
 ```sql
 SELECT
@@ -178,15 +178,15 @@ WHERE o.status = ?
 ORDER BY o.id;
 ```
 
-Với danh sách cột này, hai nhóm lời gọi là tương đương về **cột được chọn**:
+With this column list, the two groups of calls are equivalent with respect to the **selected columns**:
 
-| Vị trí kết quả | Nhãn | Theo chỉ số | Theo nhãn |
+| Result position | Label | By index | By label |
 |---:|---|---|---|
 | 1 | `order_id` | `rows.getLong(1)` | `rows.getLong("order_id")` |
 | 2 | `customer_name` | `rows.getString(2)` | `rows.getString("customer_name")` |
 | 3 | `total_amount` | `rows.getBigDecimal(3)` | `rows.getBigDecimal("total_amount")` |
 
-Ví dụ Java 17+ dưới đây sử dụng record để chứa dữ liệu và đọc **theo nhãn**:
+The Java 17+ example below uses a record to hold the data and reads **by label**:
 
 ```java
 import java.math.BigDecimal;
@@ -238,7 +238,7 @@ public final class OrderReader {
 }
 ```
 
-Trong cùng phương thức ấy, ba phép đọc có thể thay bằng:
+In the same method, the three reads can be replaced with:
 
 ```java
 long orderId = rows.getLong(1);
@@ -246,11 +246,11 @@ String customerName = rows.getString(2);
 BigDecimal total = rows.getBigDecimal(3);
 ```
 
-và vẫn cho kết quả tương đương **miễn thứ tự `SELECT` không đổi**. Ví dụ này minh họa khác biệt ở cách nhận diện cột; việc chọn `BigDecimal` cho tiền và `long` cho ID vẫn cần phù hợp với kiểu SQL, miền giá trị và khả năng `NULL` của cột.
+and still produce the same result **as long as the `SELECT` order does not change**. This example illustrates the difference in column identification; choosing `BigDecimal` for money and `long` for ID still needs to match the SQL type, value range, and nullability of the column.
 
-## 5. Trùng nhãn khi `JOIN`: nguồn lỗi khó thấy
+## 5. Duplicate Labels in `JOIN`s: A Subtle Source of Bugs
 
-Khi ghép bảng, nhiều bảng có cột `id`, `name`, `created_at`. Xét truy vấn:
+When joining tables, multiple tables often have `id`, `name`, or `created_at` columns. Consider the query:
 
 ```sql
 SELECT o.id, c.id, o.created_at, c.created_at
@@ -258,9 +258,9 @@ FROM orders o
 JOIN customers c ON c.id = o.customer_id;
 ```
 
-Nếu driver trả nhãn ngắn là `id` cho cả hai cột đầu, lời gọi `rows.getLong("id")` là **mơ hồ về mặt ý định nghiệp vụ**. Theo hợp đồng JDBC, nếu nhiều cột cùng có nhãn khớp, thao tác tra cứu theo nhãn chọn **cột khớp đầu tiên**; ứng dụng có thể âm thầm đọc ID của đơn hàng trong khi muốn ID khách hàng.
+If the driver returns the short label `id` for both of the first two columns, calling `rows.getLong("id")` is **ambiguous in business intent**. According to the JDBC contract, if multiple columns share a matching label, label-based lookup selects **the first matching column**; the application may silently read the order ID when it wanted the customer ID.
 
-Giải pháp là đặt **nhãn duy nhất, có ý nghĩa**:
+The solution is to assign **unique, meaningful labels**:
 
 ```sql
 SELECT
@@ -277,13 +277,13 @@ long orderId = rows.getLong("order_id");
 long customerId = rows.getLong("customer_id");
 ```
 
-**Đừng dùng `SELECT *` trong mã ánh xạ đòi hỏi hợp đồng cột ổn định** nếu có thể liệt kê cột cần dùng. Việc thêm một cột hoặc thay đổi thứ tự bảng trong `JOIN` có thể làm lệch chỉ số, tạo thêm nhãn trùng hoặc làm ứng dụng tải các cột lớn không cần thiết.
+**Do not use `SELECT *` in mapping code that requires a stable column contract** if you can list the needed columns. Adding a column or changing the table order in a `JOIN` can shift indices, create duplicate labels, or cause the application to load unnecessary large columns.
 
-Đặt alias rõ ràng cũng hữu ích khi **dùng ORM nhẹ, row mapper, thư viện chuyển `ResultSet` thành JSON** hoặc bất kỳ logic nào xây tên trường từ nhãn cột.
+Setting clear aliases is also helpful when **using lightweight ORMs, row mappers, libraries that convert `ResultSet` to JSON**, or any logic that constructs field names from column labels.
 
-## 6. Xem chỉ số, nhãn và tên cột bằng `ResultSetMetaData`
+## 6. Inspecting Indices, Labels, and Column Names with `ResultSetMetaData`
 
-Không cần đoán cấu trúc một `ResultSet`. JDBC cung cấp `ResultSetMetaData` để đọc số cột và thông tin của từng cột:
+There is no need to guess the structure of a `ResultSet`. JDBC provides `ResultSetMetaData` to inspect the column count and details of each column:
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(
@@ -304,101 +304,101 @@ try (PreparedStatement statement = connection.prepareStatement(
 }
 ```
 
-Đoạn mã cần `import java.sql.ResultSetMetaData;`. Tùy DBMS/driver, kết quả có thể tương tự:
+This snippet requires `import java.sql.ResultSetMetaData;`. Depending on the DBMS/driver, output may look similar to:
 
 ```text
 index=1, label=customer_id, name=id, type=-5
 index=2, label=customer_name, name=full_name, type=12
 ```
 
-Trong ví dụ minh họa, `-5` là `java.sql.Types.BIGINT`, `12` là `java.sql.Types.VARCHAR`; mã kiểu mà driver thực tế báo có thể khác tùy schema và driver.
+In this illustrative example, `-5` is `java.sql.Types.BIGINT` and `12` is `java.sql.Types.VARCHAR`; the type codes reported by an actual driver may vary depending on schema and driver.
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `getColumnCount()` | Tổng số cột trong tập kết quả |
-| `getColumnLabel(i)` | Nhãn dùng để hiển thị và tra cứu bằng `getXxx(String)`; thường là alias `AS` nếu có |
-| `getColumnName(i)` | Tên cột theo thông tin mà driver cung cấp; có thể khác nhãn, nhất là khi dùng alias hoặc biểu thức |
-| `getColumnType(i)` | Mã kiểu JDBC theo `java.sql.Types` |
-| `getColumnTypeName(i)` | Tên kiểu SQL do driver báo |
+| `getColumnCount()` | Total number of columns in the result set |
+| `getColumnLabel(i)` | Label used for display and lookup via `getXxx(String)`; typically the `AS` alias if present |
+| `getColumnName(i)` | Column name as reported by the driver; may differ from the label, especially with aliases or expressions |
+| `getColumnType(i)` | JDBC type code from `java.sql.Types` |
+| `getColumnTypeName(i)` | SQL type name reported by the driver |
 
-Với truy vấn chứa biểu thức tính toán hoặc hàm tổng hợp, `getColumnName(i)` có thể phụ thuộc DBMS. **Dùng `getColumnLabel(i)` để kiểm tra nhãn mà API đọc cột mong đợi**, và không viết logic portable phụ thuộc việc driver luôn báo được tên cột gốc của một biểu thức.
+For queries containing computed expressions or aggregate functions, `getColumnName(i)` may be DBMS-dependent. **Use `getColumnLabel(i)` to check the label expected by the column-reading API**, and do not write portable logic that relies on the driver always reporting the original column name of an expression.
 
-### `findColumn(String)`: chuyển nhãn thành chỉ số
+### `findColumn(String)`: Converting a Label to an Index
 
-`ResultSet#findColumn("customer_name")` tìm vị trí cột theo nhãn và trả về **chỉ số 1-based**:
+`ResultSet#findColumn("customer_name")` looks up a column position by label and returns its **1-based index**:
 
 ```java
 int nameIndex = rows.findColumn("customer_name");
 String name = rows.getString(nameIndex);
 ```
 
-Phương thức này hữu ích cho mapper hoặc cấu trúc kết quả động. Tuy nhiên, không cần gọi `findColumn()` trước mọi `getString("customer_name")`: nhiều driver đã có cơ chế tra cứu nhãn, và muốn chọn tối ưu nào nên dựa vào phép đo với driver thực tế.
+This method is useful for mappers or dynamic result structures. However, you do not need to call `findColumn()` before every `getString("customer_name")`: many drivers already implement label lookup caching, and choosing which optimization to use should be based on measurements with the actual driver.
 
-## 7. Đọc theo nhãn không thay thế lựa chọn kiểu Java
+## 7. Reading by Label Does Not Replace Choosing the Java Type
 
-Tham số chỉ số/nhãn xác định **cột nào** được đọc; phần `getXxx` xác định **cách chuyển giá trị SQL sang Java**:
+The index/label parameter specifies **which column** is read; the `getXxx` part specifies **how the SQL value is converted to Java**:
 
-| Giá trị cần đọc | Ví dụ theo chỉ số | Ví dụ theo nhãn | Ghi chú |
+| Value to read | By index example | By label example | Notes |
 |---|---|---|---|
-| Số nguyên lớn | `getLong(1)` | `getLong("order_id")` | Kiểu `long` nguyên thủy không lưu được Java `null` |
-| Chuỗi | `getString(2)` | `getString("customer_name")` | SQL `NULL` thường trở thành Java `null` |
-| Số tiền chính xác | `getBigDecimal(3)` | `getBigDecimal("total_amount")` | Nên giữ `BigDecimal` trong tính toán tiền |
-| Ngày SQL | `getDate(4)` | `getDate("issued_on")` | `java.sql.Date`; có thể chuyển sang `LocalDate` |
-| Giá trị theo kiểu đích | `getObject(4, LocalDate.class)` | `getObject("issued_on", LocalDate.class)` | Yêu cầu driver hỗ trợ ánh xạ kiểu đích tương ứng |
+| Large integer | `getLong(1)` | `getLong("order_id")` | Primitive `long` cannot store Java `null` |
+| String | `getString(2)` | `getString("customer_name")` | SQL `NULL` normally becomes Java `null` |
+| Exact monetary amount | `getBigDecimal(3)` | `getBigDecimal("total_amount")` | Keep `BigDecimal` in monetary calculations |
+| SQL date | `getDate(4)` | `getDate("issued_on")` | `java.sql.Date`; can be converted to `LocalDate` |
+| Value with target type | `getObject(4, LocalDate.class)` | `getObject("issued_on", LocalDate.class)` | Requires driver support for the target type mapping |
 
-Ví dụ, nếu cột `total_amount` dùng `DECIMAL(15,2)`, việc gọi `getDouble("total_amount")` có thể tạo ra sai số biểu diễn số thực nhị phân, dù cột được xác định đúng. Dùng `getBigDecimal("total_amount")` khi giá trị phải giữ độ chính xác thập phân.
+For example, if `total_amount` uses `DECIMAL(15,2)`, calling `getDouble("total_amount")` can introduce binary floating-point representation errors even though the column is identified correctly. Use `getBigDecimal("total_amount")` when decimal precision must be preserved.
 
-Khi DBMS hoặc driver không hỗ trợ chuyển đổi đã yêu cầu, `getXxx(...)` có thể ném `SQLException`. Không nên đổi sang một kiểu Java không phù hợp chỉ để tránh phải sửa tên cột hoặc thứ tự `SELECT`.
+When the DBMS or driver does not support the requested conversion, `getXxx(...)` may throw `SQLException`. Do not switch to an inappropriate Java type just to avoid updating column names or `SELECT` order.
 
-## 8. Cẩn thận với SQL `NULL` và các getter kiểu nguyên thủy
+## 8. Be Careful with SQL `NULL` and Primitive Getters
 
-Một cột `loyalty_points` kiểu `INTEGER` có thể nhận `NULL`. Khi dùng:
+An `INTEGER` column `loyalty_points` may accept `NULL`. When using:
 
 ```java
 int points = rows.getInt("loyalty_points");
 ```
 
-JDBC trả `0` khi giá trị SQL là `NULL`. Như vậy, chỉ nhìn `points` không thể phân biệt **chưa có điểm** và **điểm bằng 0**. Cần gọi `wasNull()` **ngay sau getter cần kiểm tra**:
+JDBC returns `0` when the SQL value is `NULL`. Thus, looking at `points` alone cannot distinguish **no points yet** from **zero points**. You must call `wasNull()` **immediately after the getter being checked**:
 
 ```java
 int rawPoints = rows.getInt("loyalty_points");
 Integer points = rows.wasNull() ? null : rawPoints;
 ```
 
-Quy tắc này áp dụng cả khi đọc theo chỉ số:
+This rule also applies when reading by index:
 
 ```java
 int rawPoints = rows.getInt(3);
 Integer points = rows.wasNull() ? null : rawPoints;
 ```
 
-`wasNull()` cho biết **giá trị của cột vừa được đọc** có phải SQL `NULL` hay không. Nếu gọi thêm `rows.getString("customer_name")` rồi mới gọi `wasNull()`, kết quả kiểm tra liên quan đến lần đọc `customer_name`, không còn là `loyalty_points`.
+`wasNull()` tells whether **the value of the column just read** was SQL `NULL`. If you call `rows.getString("customer_name")` and then call `wasNull()`, the check pertains to the `customer_name` read, no longer `loyalty_points`.
 
-Khi driver hỗ trợ kiểu đích, có thể cân nhắc:
+When the driver supports the target type, you can consider:
 
 ```java
 Integer points = rows.getObject("loyalty_points", Integer.class);
 ```
 
-Đối với `String`, `BigDecimal` và nhiều kiểu tham chiếu khác, getter thông dụng trả Java `null` khi giá trị SQL là `NULL`. Việc lựa chọn index/label **không làm thay đổi các quy tắc NULL này**.
+For `String`, `BigDecimal`, and many other reference types, standard getters return Java `null` when the SQL value is `NULL`. Choosing index or label **does not change these NULL rules**.
 
-## 9. Chọn chỉ số hay nhãn trong thiết kế repository?
+## 9. Choosing Index or Label in Repository Design
 
-| Tiêu chí | Đọc theo chỉ số | Đọc theo nhãn |
+| Criterion | Reading by index | Reading by label |
 |---|---|---|
-| Khả năng đọc hiểu | Phải đối chiếu với danh sách `SELECT` | Mục đích của cột thường rõ ngay trong code |
-| Đổi thứ tự cột | Cần cập nhật ánh xạ index | Thường không ảnh hưởng nếu giữ nguyên nhãn |
-| Đổi alias/tên cột trả về | Thường không ảnh hưởng nếu vị trí và kiểu giữ nguyên | Cần cập nhật chuỗi nhãn tương ứng |
-| Truy vấn `COUNT(*)` chỉ một cột | `getLong(1)` gọn và rõ | Cần alias, ví dụ `COUNT(*) AS total` |
-| Truy vấn `JOIN` nhiều bảng | Phải theo dõi chính xác từng vị trí | Nên dùng alias duy nhất để tránh nhãn trùng |
-| Mapper xử lý schema động | Có thể lặp qua các vị trí metadata | Có thể tra cứu theo nhãn hoặc dùng `findColumn` |
-| Hiệu năng | Có thể giảm chi phí tìm nhãn ở một số driver | Driver có thể cache ánh xạ; khác biệt cần đo |
+| Readability | Must cross-reference against the `SELECT` list | Column purpose is usually clear directly in code |
+| Reordering columns | Must update index mappings | Usually unaffected if labels remain unchanged |
+| Renaming alias / returned column name | Usually unaffected if position and type stay the same | Must update the corresponding label string |
+| Single-column `COUNT(*)` query | `getLong(1)` is concise and clear | Needs an alias, e.g., `COUNT(*) AS total` |
+| Multi-table `JOIN` query | Must track every position accurately | Should use unique aliases to avoid duplicate labels |
+| Mapper handling dynamic schemas | Can iterate over metadata positions | Can look up by label or use `findColumn` |
+| Performance | May reduce label-lookup overhead in some drivers | Drivers may cache mappings; differences require measurement |
 
-**Khuyến nghị thực hành:** với repository viết SQL rõ ràng và ánh xạ nhiều trường nghiệp vụ, thường nên **dùng nhãn kết hợp alias tường minh, duy nhất**. Với truy vấn đơn giản, projection cố định hoặc thuật toán xử lý dữ liệu theo vị trí, **dùng chỉ số** là lựa chọn hợp lý.
+**Practical recommendation:** for repositories writing explicit SQL and mapping many business fields, it is usually best to **use labels combined with explicit, unique aliases**. For simple queries, fixed projections, or positional data-processing algorithms, **using indices** is a reasonable choice.
 
-Không nên đưa ra kết luận rằng đọc theo chỉ số **luôn** nhanh hơn đáng kể. Chi phí mạng, DBMS, truy vấn, đọc dữ liệu lớn và ánh xạ đối tượng thường có thể lớn hơn chi phí tìm nhãn. Nếu hiệu năng thực sự là nút thắt, hãy đo trên JDBC driver và workload cụ thể.
+Do not assume that reading by index is **always** significantly faster. Network, DBMS, query execution, reading large data, and object mapping costs are often larger than label-lookup cost. If performance is truly a bottleneck, measure on the specific JDBC driver and workload.
 
-### Lưu tên nhãn vào hằng số khi nhiều nơi dùng chung
+### Storing Label Names in Constants When Shared Across Places
 
 ```java
 private static final String COL_ORDER_ID = "order_id";
@@ -408,38 +408,38 @@ long id = rows.getLong(COL_ORDER_ID);
 BigDecimal total = rows.getBigDecimal(COL_TOTAL);
 ```
 
-Hằng số có thể giảm lỗi gõ nhãn và giúp cập nhật mapping tập trung. Tuy nhiên, một alias vẫn là **hợp đồng giữa câu SQL và mã đọc kết quả**; hằng số Java không tự kiểm tra được sự khớp nhau khi SQL thay đổi.
+Constants can reduce label typos and centralize mapping updates. However, an alias remains **a contract between the SQL query and the result-reading code**; Java constants cannot automatically verify alignment when SQL changes.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Resolve Them
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `getString(0)` gây `SQLException` | Nhầm chỉ số cột JDBC là 0-based | Bắt đầu từ 1; kiểm tra `getColumnCount()` |
-| `getLong(2)` đọc nhầm ID | Đã đổi thứ tự cột trong `SELECT` | Sửa mapping index hoặc dùng alias/label |
-| `getString("display_name")` báo không tìm thấy cột | Câu SQL chưa trả nhãn `display_name` | Thêm `AS display_name` và kiểm tra `getColumnLabel()` |
-| `getLong("id")` trả ID của bảng sai trong `JOIN` | Có nhiều cột cùng mang nhãn `id` | Đặt nhãn `order_id` và `customer_id` duy nhất |
-| `getLong("o.id")` không tìm được cột | Nhầm tham chiếu SQL `table.column` với nhãn kết quả | Đọc theo `AS order_id` hoặc chỉ số tương ứng |
-| Getter cho cột số trả `0` dù dữ liệu thiếu | SQL `NULL` bị chuyển thành giá trị mặc định của kiểu nguyên thủy | Gọi `wasNull()` ngay sau getter |
-| Đọc `ResultSet` sau khi đóng `PreparedStatement` | `ResultSet` phụ thuộc statement/connection đang sống | Tiêu thụ kết quả trong `try-with-resources` |
-| Chỉ số không đổi nhưng kết quả ánh xạ sai sau `SELECT *` | Projection thay đổi theo schema hoặc JOIN | Liệt kê cột cần thiết và dùng nhãn ổn định |
-| `getObject("date_col", LocalDate.class)` bị từ chối | Driver không hỗ trợ hoặc cột không tương thích kiểu đích | Kiểm tra loại cột, driver, phiên bản và mapping thích hợp |
+| `getString(0)` throws `SQLException` | Mistaking JDBC column indices as 0-based | Start from 1; check `getColumnCount()` |
+| `getLong(2)` reads the wrong ID | Column order in `SELECT` changed | Fix index mapping or use alias/label |
+| `getString("display_name")` reports column not found | SQL does not return label `display_name` | Add `AS display_name` and check `getColumnLabel()` |
+| `getLong("id")` returns wrong table's ID in a `JOIN` | Multiple columns share label `id` | Assign unique labels `order_id` and `customer_id` |
+| `getLong("o.id")` cannot find column | Confusing SQL `table.column` reference with result label | Read by `AS order_id` or the corresponding index |
+| Numeric getter returns `0` even though data is missing | SQL `NULL` is converted to primitive default value | Call `wasNull()` immediately after the getter |
+| Reading `ResultSet` after closing `PreparedStatement` | `ResultSet` depends on live statement/connection | Consume results inside `try-with-resources` |
+| Indices unchanged but mapped results wrong after `SELECT *` | Projection changed due to schema or JOIN | List required columns explicitly and use stable labels |
+| `getObject("date_col", LocalDate.class)` rejected | Driver unsupported or column incompatible with target type | Check column type, driver, version, and appropriate mapping |
 
-Khi không chắc một câu SQL thực sự trả về những cột gì, hãy in tạm **`getColumnCount()` và từng `getColumnLabel(i)`** trong môi trường phát triển; không nên phỏng đoán cấu trúc result set từ tên bảng hoặc code cũ.
+When unsure what columns an SQL statement actually returns, temporarily print **`getColumnCount()` and each `getColumnLabel(i)`** in development; do not guess the result set structure from table names or old code.
 
-## 11. Tình huống vận dụng
+## 11. Applied Scenarios
 
-**Tình huống 1 — Thay đổi projection:** Ban đầu câu SQL là `SELECT id, name, price FROM products`, mapper đọc `getLong(1)`, `getString(2)`, `getBigDecimal(3)`. Sau này SQL đổi thành `SELECT name, id, price`. Điều gì cần sửa? → Các chỉ số của `id` và `name` phải đảo lại. Nếu mapper đọc theo nhãn `id` và `name`, đổi thứ tự không ảnh hưởng khi nhãn vẫn giữ nguyên.
+**Scenario 1 — Projection change:** Originally the SQL is `SELECT id, name, price FROM products`, and the mapper reads `getLong(1)`, `getString(2)`, `getBigDecimal(3)`. Later the SQL changes to `SELECT name, id, price`. What needs to be updated? → The indices of `id` and `name` must be swapped. If the mapper reads by labels `id` and `name`, changing the order has no effect as long as the labels stay the same.
 
-**Tình huống 2 — Hai bảng đều có `id`:** `SELECT o.id, c.id FROM orders o JOIN customers c ...`. `getLong("id")` có chắc đọc ID khách hàng? → Không. Theo quy tắc tìm nhãn trùng, nó chọn cột khớp đầu tiên. Hãy dùng `AS order_id`, `AS customer_id` và đọc đúng nhãn.
+**Scenario 2 — Both tables have `id`:** `SELECT o.id, c.id FROM orders o JOIN customers c ...`. Is `getLong("id")` guaranteed to read the customer ID? → No. By the duplicate-label lookup rule, it selects the first matching column. Use `AS order_id`, `AS customer_id` and read the exact label.
 
-**Tình huống 3 — Hàm tổng hợp:** `SELECT COUNT(*) FROM orders`. Muốn đọc nhanh kết quả cần cách nào? → `getLong(1)` gọn vì chỉ một cột. Nếu muốn đọc theo nhãn, thêm `AS order_count` rồi gọi `getLong("order_count")`.
+**Scenario 3 — Aggregate function:** `SELECT COUNT(*) FROM orders`. What is the cleanest way to read the result? → `getLong(1)` is concise since there is only one column. If you prefer reading by label, add `AS order_count` and call `getLong("order_count")`.
 
-**Tình huống 4 — SQL NULL:** `getInt("discount_percent")` trả `0`. Có thể khẳng định giá trị trong DB là số 0? → Không. Phải gọi `wasNull()` ngay sau `getInt(...)` hoặc dùng `getObject(..., Integer.class)` nếu driver hỗ trợ.
+**Scenario 4 — SQL NULL:** `getInt("discount_percent")` returns `0`. Can you be sure the database value is 0? → No. Call `wasNull()` immediately after `getInt(...)` or use `getObject(..., Integer.class)` if supported by the driver.
 
-**Tình huống 5 — Metadata:** Truy vấn `SELECT total * quantity AS line_total FROM order_items`. Muốn biết chuỗi nào dùng cho `getBigDecimal(String)` thì xem API nào? → `ResultSetMetaData#getColumnLabel(i)` cho nhãn `line_total`; `getColumnName(i)` không bảo đảm cung cấp tên cột gốc rõ ràng cho biểu thức.
+**Scenario 5 — Metadata:** Query `SELECT total * quantity AS line_total FROM order_items`. Which API tells you the string to pass to `getBigDecimal(String)`? → `ResultSetMetaData#getColumnLabel(i)` gives the label `line_total`; `getColumnName(i)` is not guaranteed to provide a clear original column name for an expression.
 
-**Tình huống 6 — Tối ưu ánh xạ:** Một vòng lặp đọc 100.000 hàng có nhiều lần `getString("customer_name")`. Có bắt buộc đổi hết sang `getString(2)`? → Không. Trước hết xác định bottleneck và đo trên driver thực tế; mã đọc theo nhãn có ưu điểm giữ được ý nghĩa nghiệp vụ, còn nhiều driver tối ưu việc tra cứu nhãn.
+**Scenario 6 — Mapping optimization:** A loop reading 100,000 rows calls `getString("customer_name")` many times. Must every call be switched to `getString(2)`? → No. Identify the bottleneck first and measure on the actual driver; label-based code preserves business clarity, and many drivers optimize label lookup.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong JDBC, **đọc theo chỉ số `getXxx(int)` xác định cột theo vị trí 1-based của tập kết quả**, còn **đọc theo nhãn `getXxx(String)` xác định cột theo nhãn mà SQL trả về, thường là bí danh `AS`**. Cả hai cần con trỏ `ResultSet` đứng trên một hàng hợp lệ, kiểu getter phù hợp và cách xử lý SQL `NULL` đúng. Với truy vấn có nhiều cột hoặc `JOIN`, hãy đặt alias duy nhất, rõ nghĩa và kiểm tra `ResultSetMetaData` khi cần; với truy vấn đơn giản, chỉ số có thể đủ gọn. Quan trọng nhất là giữ **hợp đồng nhất quán giữa danh sách cột SQL và mã Java ánh xạ kết quả**.
+In JDBC, **reading by index `getXxx(int)` identifies a column by its 1-based position in the result set**, while **reading by label `getXxx(String)` identifies a column by the label returned by SQL, typically an `AS` alias**. Both require the `ResultSet` cursor to be positioned on a valid row, an appropriate getter type, and proper handling of SQL `NULL`. For queries with many columns or `JOIN`s, assign unique, meaningful aliases and inspect `ResultSetMetaData` when needed; for simple queries, indices may be concise enough. Most importantly, maintain **a consistent contract between the SQL column list and the Java result-mapping code**.

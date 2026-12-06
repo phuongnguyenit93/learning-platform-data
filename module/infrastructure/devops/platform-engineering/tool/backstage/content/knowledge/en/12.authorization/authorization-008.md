@@ -1,114 +1,114 @@
-# Kiểm soát quyền chạy template, action và truy cập task
+# Controlling Permissions to Run Templates, Actions, and Access Tasks
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Software Templates của Backstage giúp lập trình viên tạo service, repository và cấu hình ban đầu theo quy trình tự phục vụ. Một lần chạy template có thể tạo repository, ghi metadata vào Software Catalog, gọi API của Git provider, tạo tài nguyên cloud hoặc khởi chạy bước triển khai. Task còn lưu trạng thái, sự kiện và log của quá trình thực thi. Vì vậy, portal cần kiểm soát rõ **ai được chạy template, action nào được phép thực thi và ai được xem hoặc hủy task**.
+Backstage Software Templates help developers create services, repositories, and initial configurations via a self-service workflow. A single template run can create a repository, write metadata into the Software Catalog, call Git provider APIs, provision cloud resources, or trigger a deployment step. Tasks also store execution status, events, and logs. Therefore, the portal must clearly control **who can run templates, which actions are permitted to execute, and who can view or cancel tasks**.
 
-Backstage cung cấp Permission Framework để các plugin khai báo quyền, backend gửi yêu cầu phân quyền và permission policy quyết định cho phép hay từ chối. Scaffolder tích hợp framework này với các permission dành riêng cho task, action, parameter và step.
+Backstage provides the Permission Framework so plugins can declare permissions, backends send authorization requests, and permission policies decide whether to allow or deny. Scaffolder integrates this framework with dedicated permissions for tasks, actions, parameters, and steps.
 
-Bài học thuộc chương **Phân quyền** của module **DEVOPS_BACKSTAGE**. Sau bài này, bạn có thể:
+This lesson belongs to the **Authorization** chapter of the **DEVOPS_BACKSTAGE** module. After this lesson, you will be able to:
 
-- Phân biệt authentication, authorization, permission, policy và enforcement.
-- Bật Permission Framework và đăng ký permission policy.
-- Kiểm soát quyền tạo task, đọc task/log và hủy task.
-- Hạn chế action cụ thể hoặc input của action trong Software Template.
-- Gắn permission tags cho parameter và step.
-- Dùng conditional decision để giới hạn task theo người tạo hoặc thuộc tính resource.
-- Kiểm tra quyền ở frontend và backend, đồng thời thiết kế kiểm thử cho các tình huống được phép/từ chối.
+- Distinguish authentication, authorization, permission, policy, and enforcement.
+- Enable the Permission Framework and register a permission policy.
+- Control permissions to create tasks, read tasks/logs, and cancel tasks.
+- Restrict specific actions or action inputs in a Software Template.
+- Attach permission tags to parameters and steps.
+- Use conditional decisions to restrict tasks by creator or resource attributes.
+- Check permissions on both frontend and backend, and design tests for allowed/denied scenarios.
 
-## 2. Vì sao phải kiểm soát template, action và task?
+## 2. Why Control Templates, Actions, and Tasks?
 
-### 2.1. Một lần chạy template có thể tạo ra thay đổi thật
+### 2.1. A Template Run Can Make Real Changes
 
-Một template có thể thực hiện nhiều bước:
+A template can perform multiple steps:
 
-- Lấy skeleton source code và render file.
-- Tạo repository trên GitHub/GitLab.
-- Ghi file cấu hình và catalog-info.yaml.
-- Đăng ký Component vào Software Catalog.
-- Tạo secret, cloud resource hoặc pipeline.
-- Gọi action nội bộ để triển khai môi trường.
+- Fetch skeleton source code and render files.
+- Create a repository on GitHub/GitLab.
+- Write configuration files and `catalog-info.yaml`.
+- Register a Component in the Software Catalog.
+- Create secrets, cloud resources, or pipelines.
+- Invoke an internal action to provision an environment.
 
-Nếu mọi người đều có thể chạy mọi template và mọi action, người dùng có thể tạo tài nguyên ngoài quy trình, ghi vào repository không thuộc phạm vi hoặc kích hoạt bước triển khai nhạy cảm.
+If everyone can run every template and every action, users can create out-of-process resources, write to out-of-scope repositories, or trigger sensitive deployment steps.
 
-### 2.2. Task có thể chứa thông tin cần giới hạn
+### 2.2. Tasks May Contain Information That Needs Restriction
 
-Scaffolder tạo một task cho mỗi lần thực thi template. Task lưu trạng thái, kết quả từng step, sự kiện và log. Một số log có thể chứa đường dẫn repository, tên môi trường, thông tin lỗi hoặc dữ liệu đầu vào. Do đó, quyền chạy template và quyền đọc task cần được thiết kế riêng.
+Scaffolder creates a task for each template execution. The task stores status, step results, events, and logs. Some logs may contain repository paths, environment names, error details, or input data. Consequently, template execution permissions and task reading permissions should be designed separately.
 
-Ví dụ:
+For example:
 
-| Nhu cầu | Permission cần kiểm soát |
+| Need | Permission to control |
 | --- | --- |
-| Ai được khởi chạy template | `scaffolder.task.create` |
-| Ai được xem task và log | `scaffolder.task.read` |
-| Ai được hủy task đang chạy | `scaffolder.task.cancel` |
-| Ai được chạy một action cụ thể | `scaffolder.action.execute` |
-| Ai được xem parameter/step được gắn nhãn | `scaffolder.template.parameter.read`, `scaffolder.template.step.read` |
-| Ai được gửi inline template dry run | Permission `templateDryRunPermission` tương ứng |
+| Who can launch a template | `scaffolder.task.create` |
+| Who can view tasks and logs | `scaffolder.task.read` |
+| Who can cancel a running task | `scaffolder.task.cancel` |
+| Who can run a specific action | `scaffolder.action.execute` |
+| Who can view tagged parameters/steps | `scaffolder.template.parameter.read`, `scaffolder.template.step.read` |
+| Who can submit an inline template dry run | Corresponding `templateDryRunPermission` |
 
-Tên permission và export cụ thể phụ thuộc phiên bản package. Các ví dụ ở bài sử dụng permission exports hiện hành từ Scaffolder common, trong đó một số API nằm dưới `/alpha`.
+Exact permission names and exports depend on the package version. Examples in this lesson use current permission exports from Scaffolder common, where some APIs reside under `/alpha`.
 
-### 2.3. Mô hình quyết định và thực thi
+### 2.3. Decision and Enforcement Model
 
 ```mermaid
 flowchart TD
-    U["Người dùng đăng nhập"]
+    U["Signed-in user"]
     UI["Scaffolder UI / API request"]
     P["Permission Framework"]
     POL["Permission Policy"]
     D{"Decision"}
     PL["Scaffolder backend<br/>enforce permission"]
-    AL["Thực hiện task/action"]
-    DN["Từ chối request"]
+    AL["Execute task/action"]
+    DN["Reject request"]
 
     U --> UI --> P --> POL --> D
-    D -->|"ALLOW / CONDITIONAL đạt"| PL
-    D -->|"DENY / điều kiện không đạt"| DN
+    D -->|"ALLOW / CONDITIONAL met"| PL
+    D -->|"DENY / condition not met"| DN
     PL --> AL
 ```
 
-Policy đưa ra quyết định; plugin/backend chịu trách nhiệm áp dụng quyết định đó. Giao diện có thể ẩn hoặc vô hiệu hóa nút khi người dùng không có quyền, nhưng request trực tiếp tới backend vẫn phải được kiểm tra. Ẩn nút trên frontend không thay thế enforcement.
+The policy makes the decision; the plugin/backend is responsible for applying that decision. The UI can hide or disable buttons when a user lacks permission, yet direct requests to the backend must still be checked. Hiding buttons on the frontend does not replace enforcement.
 
-## 3. Các thành phần của Permission Framework
+## 3. Components of the Permission Framework
 
 ### 3.1. Permission
 
-Permission đại diện cho một hành động hoặc quyền truy cập mà plugin muốn bảo vệ. Ví dụ, Scaffolder định nghĩa quyền tạo task, đọc task, hủy task và thực thi action. Plugin khác cũng có thể khai báo quyền riêng cho dữ liệu hoặc thao tác của mình.
+A permission represents an action or access right that a plugin wants to protect. For example, Scaffolder defines permissions to create tasks, read tasks, cancel tasks, and execute actions. Other plugins can also declare their own permissions for their data or operations.
 
-Permission thường có tên duy nhất và có thể mang thuộc tính mô tả resource/action. Plugin cần yêu cầu permission ở backend và thực thi kết quả trả về.
+A permission typically has a unique name and may carry attributes describing the resource/action. The plugin must query the permission on the backend and enforce the returned result.
 
-### 3.2. Permission policy
+### 3.2. Permission Policy
 
-Permission policy là hàm trung tâm nhận request cùng thông tin người dùng, sau đó trả về một trong các quyết định:
+The permission policy is a central function receiving a request along with user information, then returning one of these decisions:
 
-| Decision | Ý nghĩa |
+| Decision | Meaning |
 | --- | --- |
-| `ALLOW` | Cho phép request |
-| `DENY` | Từ chối request |
-| `CONDITIONAL` | Cho phép nếu resource thỏa các điều kiện được mô tả |
+| `ALLOW` | Allow the request |
+| `DENY` | Deny the request |
+| `CONDITIONAL` | Allow if the resource satisfies the described conditions |
 
-Policy có thể triển khai RBAC (dựa trên vai trò/nhóm), ABAC (dựa trên thuộc tính), quy tắc tùy chỉnh hoặc tích hợp với hệ thống authorization bên ngoài. Backstage không buộc tổ chức phải dùng một mô hình phân quyền duy nhất.
+Policies can implement RBAC (role/group-based), ABAC (attribute-based), custom rules, or integrate with an external authorization system. Backstage does not force an organization to use a single authorization model.
 
-### 3.3. Resource, rule và conditional decision
+### 3.3. Resource, Rule, and Conditional Decision
 
-Một số permission áp dụng cho một resource cụ thể. Ví dụ, người dùng có thể đọc task của chính mình nhưng không được đọc task của người khác. Policy chưa biết dữ liệu task cụ thể khi nhận request, vì vậy nó trả về conditional decision chứa rule như `isTaskOwner`.
+Some permissions apply to a specific resource. For example, a user may read their own tasks but not someone else's tasks. The policy does not know the specific task data yet when receiving the request, so it returns a conditional decision containing a rule such as `isTaskOwner`.
 
-Plugin sở hữu resource sẽ đánh giá điều kiện trên từng task. Cách này cho phép backend lọc task list hoặc kiểm tra một task cụ thể mà không cần policy tự tải toàn bộ dữ liệu về để lọc.
+The plugin owning the resource evaluates the condition on each task. This allows the backend to filter task lists or check a single task without the policy having to load all data itself to filter.
 
-### 3.4. Authentication và identity resolver là tiền đề
+### 3.4. Authentication and Identity Resolver Are Prerequisites
 
-Permission policy cần biết người dùng là ai và, khi cần, họ thuộc Group nào. Vì vậy, Backstage phải có authentication và identity resolver phù hợp để cung cấp `userEntityRef` cùng thông tin membership/ownership. Nếu resolver không đưa group membership vào identity claims, policy dựa trên Group có thể không hoạt động như dự kiến.
+A permission policy needs to know who the user is and, when needed, which Groups they belong to. Therefore, Backstage must have authentication and an appropriate identity resolver to provide `userEntityRef` along with membership/ownership information. If the resolver does not include group membership in identity claims, Group-based policies may not work as expected.
 
-### 3.5. Bật Permission Framework
+### 3.5. Enabling the Permission Framework
 
-Cấu hình bật framework trong app-config.yaml:
+Configuration enabling the framework in `app-config.yaml`:
 
 ```yaml
 permission:
   enabled: true
 ```
 
-Backend cần đăng ký permission backend và policy module. Với backend system hiện hành, cấu trúc khái quát có thể giống:
+The backend needs to register the permission backend and a policy module. With the current backend system, the general structure may look like:
 
 ```ts
 backend.add(import('@backstage/plugin-permission-backend'));
@@ -117,31 +117,31 @@ backend.add(
 );
 ```
 
-Tên package nội bộ và cách scaffold module phụ thuộc cấu trúc workspace. Có thể tạo policy module bằng lệnh scaffold mà tài liệu Backstage hướng dẫn, sau đó đăng ký module vào backend.
+Internal package names and module scaffolding depend on workspace structure. You can generate a policy module using the scaffold command documented in Backstage docs, then register the module in the backend.
 
-Một số bản cài đặt mới có module allow-all policy để khởi đầu. Khi triển khai policy thực tế, phải bảo đảm policy allow-all mặc định không còn đứng trước hoặc thay thế policy kiểm soát. Nếu policy trả ALLOW cho mọi request, bật Permission Framework nhưng không có quy tắc giới hạn vẫn không bảo vệ được thao tác.
+Some fresh installations include an allow-all policy module to get started. When deploying a real policy, ensure the default allow-all policy no longer precedes or replaces the controlling policy. If the policy returns `ALLOW` for every request, enabling the Permission Framework without restrictive rules still provides no operation protection.
 
-## 4. Kiểm soát tạo, đọc và hủy task
+## 4. Controlling Task Creation, Reading, and Cancellation
 
-### 4.1. Ba quyền độc lập
+### 4.1. Three Independent Permissions
 
-Scaffolder cung cấp các permission quan trọng:
+Scaffolder provides key permissions:
 
-- `taskCreatePermission`: cho phép tạo task mới, thường là kết quả của việc chạy Software Template.
-- `taskReadPermission`: cho phép xem task, sự kiện và log liên quan.
-- `taskCancelPermission`: cho phép hủy task đang chạy.
+- `taskCreatePermission`: allows creating a new task, typically resulting from running a Software Template.
+- `taskReadPermission`: allows viewing tasks, events, and related logs.
+- `taskCancelPermission`: allows canceling a running task.
 
-Không nên gộp ba quyền này thành một quyền “dùng Scaffolder”. Ví dụ, người dùng có thể được tạo và đọc task của mình nhưng không được hủy task production; một nhóm platform có thể được xem mọi task để hỗ trợ vận hành.
+Do not merge these three permissions into a single “use Scaffolder” permission. For instance, a user might be allowed to create and read their own tasks but not cancel production tasks; a platform team might be allowed to view all tasks to support operations.
 
-### 4.2. Ví dụ chính sách theo người tạo task
+### 4.2. Sample Policy by Task Creator
 
-Giả sử tổ chức có hai người dùng:
+Suppose an organization has two users:
 
-- `alice` là platform administrator: được tạo task, đọc mọi task và hủy mọi task.
-- `bob` là developer: được tạo task, chỉ đọc task do mình tạo và chỉ hủy task do mình tạo.
-- Người dùng khác không được tạo hoặc hủy task; chính sách mẫu này cũng giới hạn việc đọc theo người tạo.
+- `alice` is a platform administrator: can create tasks, read all tasks, and cancel all tasks.
+- `bob` is a developer: can create tasks, read only tasks he created, and cancel only tasks he created.
+- Other users cannot create or cancel tasks; this sample policy also restricts reads by creator.
 
-Ví dụ policy rút gọn:
+Condensed policy example:
 
 ```ts
 import {
@@ -215,35 +215,35 @@ export class ScaffolderPolicy implements PermissionPolicy {
       return { result: AuthorizeResult.DENY };
     }
 
-    // Tích hợp các permission khác của portal tại đây.
+    // Integrate other portal permissions here.
     return { result: AuthorizeResult.DENY };
   }
 }
 ```
 
-Đây là ví dụ tập trung vào Scaffolder. Nếu dùng policy này làm policy duy nhất cho portal, nhánh cuối sẽ từ chối các permission của Catalog và plugin khác; hãy bổ sung quy tắc cho các plugin cần thiết hoặc kết hợp policy theo kiến trúc của tổ chức.
+This example focuses on Scaffolder. If used as the portal's sole policy, the final branch will deny Catalog and other plugin permissions; add rules for required plugins or combine policies per your organization's architecture.
 
-### 4.3. `isTaskOwner` kiểm tra điều gì?
+### 4.3. What Does `isTaskOwner` Check?
 
-Rule `isTaskOwner` so sánh danh tính người dùng với thông tin người tạo task (`createdBy`). Nó không có nghĩa người đó là owner của Template, Component hay Group sở hữu service. Đây là quyền theo **người khởi chạy task**.
+The `isTaskOwner` rule compares the user's identity with the task creator (`createdBy`). It does not mean the person is the owner of the Template, Component, or Group owning the service. This is access based on **who launched the task**.
 
-Ví dụ:
+For example:
 
-- `bob` tạo task T1 → `bob` được đọc T1 và có thể hủy T1 theo policy mẫu.
-- `alice` là administrator → có thể đọc/hủy T1.
-- `carol` là owner của Component được template tạo ra nhưng không khởi chạy T1 → không tự động được quyền đọc T1 theo rule này.
+- `bob` creates task T1 → `bob` can read T1 and can cancel T1 under the sample policy.
+- `alice` is an administrator → can read/cancel T1.
+- `carol` is the owner of the Component generated by the template but did not launch T1 → does not automatically get permission to read T1 under this rule.
 
-Nếu nghiệp vụ cần cho phép owner của Component hoặc thành viên Group xem task, cần định nghĩa điều kiện phù hợp với metadata đó và kiểm tra identity claims. Không thay `createdBy` bằng `spec.owner` nếu hai loại trách nhiệm không tương đương.
+If business logic needs to let a Component's owner or Group members view a task, define conditions matching that metadata and inspect identity claims. Do not conflate `createdBy` with `spec.owner` when those two responsibilities are not equivalent.
 
-### 4.4. Retry task
+### 4.4. Task Retry
 
-Retry là thao tác có thể khởi tạo lại công việc và tạo tác động bên ngoài. Theo thay đổi ở Backstage v1.41.0, retry task yêu cầu cả quyền đọc task và tạo task; quyền hủy task không còn được dùng thay cho quyền tạo. Kiểm tra changelog và package version của dự án trước khi áp dụng policy vì các permission task đang được chuyển sang resource permission trong API `/alpha`.
+Retrying is an operation that can re-trigger work and cause external side effects. Following changes in Backstage v1.41.0, retrying a task requires both task read permission and task create permission; task cancel permission is no longer used in place of create permission. Check your project's changelog and package versions before applying policies because task permissions are transitioning to resource permissions in the `/alpha` API.
 
-## 5. Giới hạn parameter và step trong template
+## 5. Restricting Parameters and Steps in Templates
 
-### 5.1. Gắn tag vào phần cần bảo vệ
+### 5.1. Tagging Sections Needing Protection
 
-Template có thể đánh dấu parameter group hoặc step bằng thuộc tính `backstage:permissions`:
+A template can mark a parameter group or step with the `backstage:permissions` property:
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -253,16 +253,16 @@ metadata:
 spec:
   type: service
   parameters:
-    - title: Thông tin cơ bản
+    - title: Basic information
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
 
-    - title: Cấu hình production
+    - title: Production configuration
       properties:
         deploymentTarget:
-          title: Môi trường đích
+          title: Target environment
           type: string
       backstage:permissions:
         tags:
@@ -270,13 +270,13 @@ spec:
 
   steps:
     - id: create-repository
-      name: Tạo repository
+      name: Create repository
       action: publish:github
       input:
         repoUrl: github.com?owner=acme&repo=demo
 
     - id: deploy-production
-      name: Triển khai production
+      name: Deploy to production
       action: deploy:production
       input:
         service: demo
@@ -285,13 +285,13 @@ spec:
           - production
 ```
 
-Trong ví dụ, parameter group cấu hình production và step triển khai production được gắn tag `production`. Policy có thể dùng `templateParameterReadPermission` và `templateStepReadPermission` để giới hạn ai được đọc phần được gắn tag.
+In this example, the production configuration parameter group and the production deployment step are tagged with `production`. Policies can use `templateParameterReadPermission` and `templateStepReadPermission` to restrict who can read the tagged sections.
 
-Tag chỉ là nhãn để policy đánh giá; nó không tự tạo ra quy tắc cho phép/từ chối. Policy phải trả conditional decision sử dụng rule tương ứng.
+Tags are only labels for the policy to evaluate; they do not automatically generate allow/deny rules. The policy must return a conditional decision using the corresponding rules.
 
-### 5.2. Policy cho parameter và step có tag
+### 5.2. Policy for Tagged Parameters and Steps
 
-Ví dụ dưới đây không cho `bob` đọc parameter/step mang tag `secret`:
+The example below prevents `bob` from reading parameters/steps carrying the `secret` tag:
 
 ```ts
 import {
@@ -319,28 +319,28 @@ if (
 }
 ```
 
-Trong điều kiện này, `bob` được đọc parameter/step không có tag `secret`; phần có tag đó bị giới hạn. Các user khác sẽ tuân theo nhánh policy còn lại. Hãy thiết kế nhánh mặc định có chủ đích thay vì vô tình mở toàn bộ nội dung nhạy cảm.
+Under this condition, `bob` can read parameters/steps without the `secret` tag; sections with that tag are restricted. Other users follow the remaining policy branches. Design default branches intentionally rather than accidentally exposing sensitive content.
 
-### 5.3. Đọc parameter/step khác với thực thi action
+### 5.3. Reading Parameters/Steps Differs from Executing Actions
 
-Quyền đọc parameter/step kiểm soát việc hiển thị hoặc truy cập nội dung template tương ứng. Nó không thay thế `actionExecutePermission`. Nếu step có action tạo repository hoặc triển khai production, hãy bảo vệ cả action execution. Đồng thời, không đưa mật khẩu, token hoặc secret thật vào parameter/step input hay log chỉ vì đã gắn permission tag.
+Permission to read parameters/steps controls viewing or accessing the corresponding template content. It does not replace `actionExecutePermission`. If a step contains an action creating repositories or deploying to production, protect action execution as well. Also, never put real passwords, tokens, or secrets into parameter/step inputs or logs just because a permission tag was attached.
 
-## 6. Kiểm soát action được phép thực thi
+## 6. Controlling Permitted Actions
 
 ### 6.1. `actionExecutePermission`
 
-Scaffolder có permission `actionExecutePermission` để policy giới hạn action cụ thể. Điều này hữu ích khi template chứa các action có tác động khác nhau, ví dụ:
+Scaffolder provides `actionExecutePermission` so policies can restrict specific actions. This is useful when templates contain actions with varying impacts, such as:
 
-- `debug:log`: ghi log phục vụ kiểm tra.
-- `publish:github`: tạo hoặc cập nhật repository trên GitHub.
-- Action nội bộ triển khai service hoặc tạo cloud resource.
-- Action quản lý DNS, secret, cluster hoặc môi trường production.
+- `debug:log`: writes logs for inspection.
+- `publish:github`: creates or updates a GitHub repository.
+- Internal actions deploying services or provisioning cloud resources.
+- Actions managing DNS, secrets, clusters, or production environments.
 
-Không nên cấp quyền thực thi mọi action chỉ vì người dùng được phép chạy template. Mỗi action cần được xem xét theo tác động và dữ liệu đầu vào.
+Do not grant permission to execute every action merely because a user is allowed to run templates. Each action should be evaluated based on its impact and input data.
 
-### 6.2. Giới hạn theo action ID
+### 6.2. Restricting by Action ID
 
-Ví dụ minh họa: không cho `bob` thực thi action `publish:github`:
+Illustrative example: disallow `bob` from executing the `publish:github` action:
 
 ```ts
 import { actionExecutePermission } from '@backstage/plugin-scaffolder-common/alpha';
@@ -364,11 +364,11 @@ if (isPermission(request.permission, actionExecutePermission)) {
 }
 ```
 
-Policy trên minh họa cách chặn một action ID cho một user. Hãy thay `publish:github` bằng ID action thực tế trong Backstage instance và viết nhánh mặc định theo chính sách của tổ chức.
+The policy above illustrates blocking an action ID for a user. Replace `publish:github` with the actual action ID in your Backstage instance and write default branches according to your organization's policy.
 
-### 6.3. Giới hạn input của action
+### 6.3. Restricting Action Inputs
 
-Có thể kết hợp nhiều rule để giới hạn cả action ID và thuộc tính input. Ví dụ, policy có thể từ chối action `debug:log` khi input `message` có một giá trị nhất định:
+Multiple rules can be combined to restrict both action ID and input attributes. For example, a policy can deny the `debug:log` action when the `message` input has a specific value:
 
 ```ts
 if (isPermission(request.permission, actionExecutePermission)) {
@@ -393,76 +393,76 @@ if (isPermission(request.permission, actionExecutePermission)) {
 }
 ```
 
-Điều kiện có thể kết hợp `allOf`, `anyOf`, `not`, action ID và input property theo rule mà Scaffolder cung cấp. Với action tùy chỉnh, xác minh input schema và các trường nhạy cảm; không dùng rule đơn giản để thay thế kiểm tra dữ liệu đầu vào trong chính action.
+Conditions can combine `allOf`, `anyOf`, `not`, action IDs, and input properties using rules provided by Scaffolder. For custom actions, validate input schemas and sensitive fields; do not use simple rules as a substitute for input validation inside the action itself.
 
-### 6.4. Kiểm soát inline dry run
+### 6.4. Controlling Inline Dry Runs
 
-Permission `templateDryRunPermission` kiểm soát ai được gửi inline Software Template dry run. Nó áp dụng cho endpoint `/v2/dry-run` và backend action `scaffolder:dry-run-template`. Request trực tiếp tới endpoint còn cần `taskCreatePermission`, và từng action được thực thi trong dry run vẫn cần được xét qua `actionExecutePermission`.
+Permission `templateDryRunPermission` controls who can submit inline Software Template dry runs. It applies to the `/v2/dry-run` endpoint and the `scaffolder:dry-run-template` backend action. Direct requests to the endpoint also require `taskCreatePermission`, and each action executed during the dry run still needs to be evaluated via `actionExecutePermission`.
 
-Dry run không phải lý do để bỏ qua kiểm tra action. Template preview có thể thực hiện một số thao tác mô phỏng hoặc gọi action theo cách được provider hỗ trợ; hãy giữ policy action nhất quán giữa dry run và task thực tế.
+A dry run is no reason to skip action checks. Template previews may perform simulated operations or invoke actions as supported by the provider; keep action policies consistent between dry runs and real tasks.
 
-## 7. Kết hợp quyền theo một quy trình template
+## 7. Combining Permissions Across a Template Workflow
 
-Một lần chạy template có thể yêu cầu nhiều permission khác nhau:
+A single template run can require multiple different permissions:
 
 ```mermaid
 flowchart TD
-    A["Người dùng mở template"]
-    B["Đọc parameter và step"]
-    C["Gửi yêu cầu chạy template"]
+    A["User opens template"]
+    B["Read parameters and steps"]
+    C["Submit request to run template"]
     D["taskCreatePermission"]
-    E["Kiểm tra action từng step"]
+    E["Check action per step"]
     F["actionExecutePermission"]
-    G["Tạo task và chạy"]
-    H["Đọc task / logs"]
+    G["Create task and execute"]
+    H["Read task / logs"]
     I["taskReadPermission"]
-    J["Hủy task nếu cần"]
+    J["Cancel task if needed"]
     K["taskCancelPermission"]
 
     A --> B --> C --> D --> E --> F --> G --> H --> I
     G --> J --> K
 ```
 
-Ví dụ luồng của developer:
+Example developer flow:
 
-1. Mở template được phép sử dụng.
-2. Đọc các parameter/step không bị policy giới hạn.
-3. Gửi request tạo task.
-4. Policy kiểm tra `taskCreatePermission`.
-5. Backend kiểm tra `actionExecutePermission` cho từng action.
-6. Task được tạo và thực thi.
-7. Developer xem task/log nếu `taskReadPermission` cho phép.
-8. Developer hủy task nếu `taskCancelPermission` cho phép.
+1. Open an authorized template.
+2. Read parameters/steps not restricted by policy.
+3. Submit a request to create a task.
+4. Policy checks `taskCreatePermission`.
+5. Backend checks `actionExecutePermission` for each action.
+6. Task is created and executed.
+7. Developer views task/logs if `taskReadPermission` allows.
+8. Developer cancels task if `taskCancelPermission` allows.
 
-Có quyền tạo task không có nghĩa được đọc mọi task. Có quyền đọc task không có nghĩa được hủy task. Có quyền chạy template không có nghĩa được chạy mọi action mà template có thể gọi.
+Having permission to create tasks does not mean reading every task is allowed. Having permission to read tasks does not mean canceling tasks is allowed. Having permission to run templates does not mean running every action a template might invoke.
 
-## 8. Giới hạn nguồn template và bảo vệ dữ liệu
+## 8. Restricting Template Sources and Protecting Data
 
-### 8.1. Chỉ ingest template từ nguồn tin cậy
+### 8.1. Ingest Templates Only from Trusted Sources
 
-Permission cho action và step nên kết hợp với quản lý nguồn template. Chỉ đưa template từ repository/đường dẫn đã được review vào Catalog; giới hạn quyền sửa template và quy trình phê duyệt thay đổi. Nếu người dùng có thể tự đăng ký template không kiểm soát, họ có thể đưa một định nghĩa template chứa action ngoài quy trình đã phê duyệt.
+Permissions for actions and steps should be paired with template source governance. Ingest templates into the Catalog only from reviewed repositories/paths; restrict who can edit templates and require change approval workflows. If users can register templates without control, they could introduce a template definition containing out-of-process actions.
 
-### 8.2. Không dùng permission tag thay cho secret management
+### 8.2. Do Not Use Permission Tags as a Substitute for Secret Management
 
-Tag `secret` có thể giới hạn việc đọc parameter/step, nhưng không biến giá trị bí mật thành dữ liệu an toàn. Hãy:
+The `secret` tag can restrict reading parameters/steps, but it does not turn secret values into safe data. Make sure to:
 
-- Lấy secret từ secret manager hoặc credential backend theo cơ chế được hỗ trợ.
-- Truyền credential qua context an toàn của action.
-- Không in secret ra task log hoặc error message.
-- Không lưu token thật trong template YAML hoặc repository.
-- Giới hạn quyền xem task/log vì log có thể chứa dữ liệu đầu vào và lỗi.
+- Retrieve secrets from a secret manager or backend credentials via supported mechanisms.
+- Pass credentials through the action's secure context.
+- Never print secrets to task logs or error messages.
+- Never store real tokens in template YAML or repositories.
+- Restrict permission to view tasks/logs because logs can contain inputs and error details.
 
-### 8.3. Bảo vệ action tùy chỉnh
+### 8.3. Protecting Custom Actions
 
-Action có side effect cần tự xác thực input và xử lý quyền đúng cách. Ví dụ action triển khai production nên kiểm tra target, project, namespace và environment theo allowlist. Không chỉ dựa vào việc template UI ẩn step hoặc action không xuất hiện trong danh sách.
+Actions with side effects must validate inputs and handle permissions properly on their own. For example, a production deployment action should validate target, project, namespace, and environment against an allowlist. Do not rely solely on the template UI hiding steps or actions not appearing in the list.
 
-Nếu action gọi hệ thống ngoài, quyền thực tế còn phụ thuộc credential mà backend sử dụng và policy ở hệ thống đích. Permission Backstage kiểm soát request trong portal; nó không tự thay thế IAM/RBAC của Git provider, cloud, Kubernetes hay CI/CD.
+When an action calls external systems, actual privileges also depend on the credentials used by the backend and policies on the target system. Backstage permissions govern requests inside the portal; they do not replace IAM/RBAC in Git providers, cloud platforms, Kubernetes, or CI/CD.
 
-## 9. Frontend và backend enforcement
+## 9. Frontend and Backend Enforcement
 
-### 9.1. Frontend hiển thị trải nghiệm theo permission
+### 9.1. Frontend Adapts Experience Based on Permissions
 
-Frontend có thể hỏi permission trước khi hiển thị route hoặc thao tác. Ví dụ dùng `RequirePermission` để giới hạn route:
+The frontend can check permissions before displaying routes or operations. Example using `RequirePermission` to restrict a route:
 
 ```tsx
 import { RequirePermission } from '@backstage/plugin-permission-react';
@@ -478,129 +478,129 @@ import { catalogEntityCreatePermission } from '@backstage/plugin-catalog-common/
 />
 ```
 
-Ví dụ dùng Catalog permission để minh họa cơ chế frontend. Với Scaffolder, plugin cũng có thể dùng permission tương ứng để ẩn hoặc disable chức năng. Tuy nhiên, backend vẫn phải kiểm tra mọi request có tác động.
+This example uses a Catalog permission to illustrate the frontend mechanism. For Scaffolder, the plugin can likewise use corresponding permissions to hide or disable features. However, the backend must still check every request that has an effect.
 
-### 9.2. Backend mới là nơi thực thi quyết định
+### 9.2. The Backend Is Where Decisions Are Enforced
 
-Backend plugin yêu cầu permission từ permission backend và thực thi kết quả. Nếu policy từ chối, backend không được tiếp tục xử lý request. Với resource permission, plugin phải áp dụng condition trên từng resource hoặc dùng điều kiện để lọc danh sách.
+Backend plugins request permissions from the permission backend and enforce the results. If the policy denies access, the backend must not proceed with the request. For resource permissions, the plugin must apply conditions to each resource or use conditions to filter lists.
 
-Không chỉ kiểm tra permission trong React component. Người dùng có thể gọi endpoint trực tiếp bằng HTTP client; nếu backend không enforce thì UI ẩn nút vẫn không ngăn được hành động.
+Do not check permissions only inside React components. Users can call endpoints directly with an HTTP client; if the backend does not enforce, hiding UI buttons will not prevent the action.
 
-### 9.3. Plugin cần tích hợp Permission Framework
+### 9.3. Plugins Must Integrate the Permission Framework
 
-Không phải mọi plugin/action tùy chỉnh đều tự động được bảo vệ chỉ vì Permission Framework đã bật. Plugin phải khai báo permission và backend phải yêu cầu/enforce permission đó. Với plugin tự phát triển, hãy định nghĩa permission, kiểm tra tại backend route/action và cung cấp frontend feedback tương ứng.
+Not every custom plugin/action is automatically protected simply because the Permission Framework is enabled. Plugins must declare permissions and backends must request/enforce them. For custom-developed plugins, define permissions, check them in backend routes/actions, and provide matching frontend feedback.
 
-## 10. Kiểm thử policy và troubleshooting
+## 10. Testing Policies and Troubleshooting
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-Dùng ít nhất ba persona: platform administrator, developer và user không có quyền.
+Use at least three personas: platform administrator, developer, and unauthorized user.
 
-| Thao tác | Platform admin | Developer | User khác |
+| Operation | Platform admin | Developer | Other user |
 | --- | --- | --- | --- |
-| Tạo task | Allow | Allow theo policy | Deny |
-| Đọc task do chính mình tạo | Allow | Allow | Theo policy |
-| Đọc task của người khác | Allow | Deny | Deny |
-| Hủy task của mình | Allow | Allow | Deny |
-| Hủy task của người khác | Allow | Deny | Deny |
-| Thực thi action production | Allow nếu policy cho phép | Theo action policy | Deny nếu không có quyền |
-| Đọc parameter/step gắn tag secret | Theo policy | Deny nếu không được cấp | Theo policy |
+| Create task | Allow | Allow per policy | Deny |
+| Read own created task | Allow | Allow | Per policy |
+| Read someone else's task | Allow | Deny | Deny |
+| Cancel own task | Allow | Allow | Deny |
+| Cancel someone else's task | Allow | Deny | Deny |
+| Execute production action | Allow if policy permits | Per action policy | Deny if lacking permission |
+| Read parameters/steps tagged `secret` | Per policy | Deny if not granted | Per policy |
 
-Ma trận là ví dụ để kiểm thử, không phải quyền mặc định của Backstage.
+This matrix is an example for testing, not Backstage's default permissions.
 
-### 10.2. Kiểm tra theo từng lớp
+### 10.2. Layer-by-Layer Verification
 
-1. Xác nhận `permission.enabled: true`.
-2. Xác nhận permission backend và custom policy module đã được đăng ký.
-3. Kiểm tra allow-all policy mặc định có còn được bật hay không.
-4. Kiểm tra authentication và identity resolver trả đúng `userEntityRef`/Group membership.
-5. Kiểm tra permission name có đúng với package version không.
-6. Kiểm tra policy có nhánh cho permission cần bảo vệ không.
-7. Kiểm tra conditional decision dùng đúng resource rule.
-8. Kiểm tra backend plugin thực sự yêu cầu và enforce permission.
-9. Kiểm tra frontend phản ánh quyết định để người dùng hiểu vì sao thao tác bị ẩn hoặc từ chối.
+1. Confirm `permission.enabled: true`.
+2. Confirm permission backend and custom policy module are registered.
+3. Check whether the default allow-all policy is still enabled.
+4. Check that authentication and identity resolver return accurate `userEntityRef`/Group memberships.
+5. Verify permission names match the package version.
+6. Verify the policy has branches for the permissions needing protection.
+7. Verify conditional decisions use the right resource rules.
+8. Verify backend plugins actually request and enforce permissions.
+9. Verify the frontend reflects decisions so users understand why actions are hidden or denied.
 
-### 10.3. Lỗi thường gặp
+### 10.3. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Ai cũng chạy được template | Policy allow-all còn hoạt động hoặc `taskCreatePermission` chưa được enforce | Kiểm tra permission backend và policy module |
-| Người dùng không đọc được task của mình | `userEntityRef` khác `createdBy` hoặc resolver không nhất quán | Kiểm tra identity và task metadata |
-| Developer xem được task nhưng không hủy được | `taskReadPermission` được cho phép, `taskCancelPermission` bị từ chối | Thiết kế hai permission riêng theo yêu cầu |
-| Action nhạy cảm vẫn chạy | `actionExecutePermission` chưa được kiểm tra hoặc action plugin không tích hợp | Kiểm tra action permission và backend enforcement |
-| Tag secret không có tác dụng | Policy chưa xử lý template parameter/step read permission | Kiểm tra tag, permission name và condition |
-| Policy trả conditional nhưng danh sách task vẫn lộ | Plugin chưa lọc resource theo condition hoặc version không tương thích | Kiểm tra plugin version và rule registration |
-| Permission TypeScript không compile | API export `/alpha` thay đổi theo phiên bản | Đối chiếu package version và changelog |
-| Retry task bị từ chối | Thiếu `taskCreatePermission` hoặc `taskReadPermission` | Kiểm tra quyền retry theo phiên bản hiện hành |
-| UI ẩn nút nhưng API vẫn cho phép | Chỉ kiểm tra frontend, backend không enforce | Thêm permission check ở backend |
+| Everyone can run templates | Allow-all policy is still active or `taskCreatePermission` is not enforced | Check permission backend and policy module |
+| Users cannot read their own tasks | `userEntityRef` differs from `createdBy` or resolver is inconsistent | Check identity and task metadata |
+| Developers can view tasks but cannot cancel them | `taskReadPermission` is allowed, `taskCancelPermission` is denied | Design the two permissions separately per requirements |
+| Sensitive actions still run | `actionExecutePermission` is not checked or action plugin is unintegrated | Check action permissions and backend enforcement |
+| `secret` tag has no effect | Policy does not handle template parameter/step read permissions | Check tag, permission names, and conditions |
+| Policy returns conditional but task list still leaks | Plugin does not filter resources by conditions or version mismatch | Check plugin version and rule registration |
+| Permission TypeScript fails to compile | `/alpha` API exports changed across versions | Check package versions and changelog |
+| Task retry is denied | Missing `taskCreatePermission` or `taskReadPermission` | Check retry permissions per current version |
+| UI hides button yet API allows | Frontend-only check; backend does not enforce | Add backend permission checks |
 
-### 10.4. Lưu ý phiên bản
+### 10.4. Version Note
 
-Một số permission của Scaffolder và các factory tạo conditional decision được export từ đường dẫn `/alpha`. Đây là API có thể thay đổi. Trong Backstage v1.41.0, `scaffolder.task.read` và `scaffolder.task.cancel` được chuyển thành resource permissions trong API `/alpha`; retry task cũng thay đổi yêu cầu permission. Luôn đối chiếu changelog và package versions của workspace trước khi sao chép code vào production.
+Some Scaffolder permissions and conditional decision factories are exported from `/alpha` paths. These APIs are subject to change. In Backstage v1.41.0, `scaffolder.task.read` and `scaffolder.task.cancel` transitioned to resource permissions in the `/alpha` API; task retry permission requirements also changed. Always verify your workspace's changelog and package versions before copying code into production.
 
-## 11. Bài thực hành: bảo vệ template triển khai production
+## 11. Hands-On Exercise: Protecting a Production Deployment Template
 
-### Bối cảnh
+### Context
 
-Nhóm platform cung cấp template tạo service và template triển khai production. Developer được tạo task và đọc task của mình. Chỉ platform administrator được đọc/hủy mọi task và chạy action triển khai production.
+The platform team provides a service-creation template and a production-deployment template. Developers can create tasks and read their own tasks. Only platform administrators can read/cancel all tasks and execute the production deployment action.
 
-### Các bước thực hiện
+### Implementation Steps
 
-1. Bật `permission.enabled: true`.
-2. Đăng ký permission backend và custom permission policy module.
-3. Xác nhận identity resolver cung cấp User entity reference và Group membership.
-4. Khai báo policy cho `taskCreatePermission`, `taskReadPermission` và `taskCancelPermission`.
-5. Dùng `isTaskOwner` để giới hạn đọc/hủy task theo người tạo.
-6. Gắn tag `production` vào parameter group và step triển khai production.
-7. Cấu hình `templateParameterReadPermission` và `templateStepReadPermission` để chỉ platform administrator đọc nội dung gắn tag.
-8. Cấu hình `actionExecutePermission` để chỉ platform administrator thực thi action triển khai production.
-9. Giới hạn nguồn template vào repository được review và kiểm tra các action có side effect.
-10. Thử chạy template bằng admin, developer và user không có quyền.
-11. Kiểm tra task list, task detail, log và thao tác cancel bằng từng persona.
-12. Gọi backend API trực tiếp trong môi trường kiểm thử để xác nhận enforcement không phụ thuộc vào việc ẩn nút UI.
-13. Kiểm tra log không chứa secret và ghi lại các kết quả allow/deny.
+1. Enable `permission.enabled: true`.
+2. Register the permission backend and custom permission policy module.
+3. Confirm the identity resolver provides User entity references and Group memberships.
+4. Declare policies for `taskCreatePermission`, `taskReadPermission`, and `taskCancelPermission`.
+5. Use `isTaskOwner` to restrict reading/canceling tasks by creator.
+6. Attach the `production` tag to the production configuration parameter group and production deployment step.
+7. Configure `templateParameterReadPermission` and `templateStepReadPermission` so only platform administrators can read tagged content.
+8. Configure `actionExecutePermission` so only platform administrators can execute the production deployment action.
+9. Restrict template sources to reviewed repositories and inspect actions with side effects.
+10. Test running the template as admin, developer, and unauthorized user.
+11. Check task list, task detail, logs, and cancel operations with each persona.
+12. Call backend APIs directly in the test environment to confirm enforcement does not depend on hiding UI buttons.
+13. Verify logs contain no secrets and record allow/deny results.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Permission Framework được bật và custom policy được đăng ký.
-- Developer chỉ tạo task theo phạm vi được cho phép.
-- Developer chỉ đọc/hủy task do mình tạo.
-- Platform administrator có quyền hỗ trợ task theo chính sách.
-- Action triển khai production bị giới hạn bởi action permission.
-- Parameter/step nhạy cảm được gắn tag và bảo vệ bằng policy.
-- Backend từ chối request trái phép kể cả khi gọi trực tiếp.
-- Không có secret thật trong template, input hoặc log.
-- Các permission được kiểm thử riêng, không gộp tạo/đọc/hủy thành một quyền.
+- Permission Framework is enabled and the custom policy is registered.
+- Developers can create tasks only within allowed scope.
+- Developers can read/cancel only tasks they created.
+- Platform administrators have task support permissions per policy.
+- Production deployment actions are restricted by action permissions.
+- Sensitive parameters/steps are tagged and protected by policy.
+- Backend rejects unauthorized requests even when called directly.
+- No real secrets exist in templates, inputs, or logs.
+- Permissions are tested separately without merging create/read/cancel into one right.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Permission policy và backend enforcement khác nhau như thế nào?
-2. Vì sao `taskCreatePermission`, `taskReadPermission` và `taskCancelPermission` cần được xử lý riêng?
-3. `isTaskOwner` dựa vào thông tin nào để xác định quyền đọc task?
-4. `actionExecutePermission` kiểm soát bước nào trong template?
-5. `backstage:permissions` tags có tác dụng gì đối với parameter và step?
-6. Vì sao gắn tag `secret` không thay thế secret manager?
-7. Vì sao ẩn nút trên frontend không đủ để bảo vệ action?
-8. Vì sao cần kiểm tra phiên bản khi dùng permission exports từ `/alpha`?
+1. How do permission policy and backend enforcement differ?
+2. Why should `taskCreatePermission`, `taskReadPermission`, and `taskCancelPermission` be handled separately?
+3. What information does `isTaskOwner` rely on to determine task read access?
+4. Which step in a template does `actionExecutePermission` control?
+5. What effect do `backstage:permissions` tags have on parameters and steps?
+6. Why does attaching a `secret` tag not replace a secret manager?
+7. Why is hiding buttons on the frontend insufficient to protect actions?
+8. Why check versions when using permission exports from `/alpha`?
 
-## 12. Nguyên tắc kiểm soát template, action và task
+## 12. Principles for Controlling Templates, Actions, and Tasks
 
-- Bật Permission Framework và thay policy allow-all bằng policy có quy tắc rõ ràng.
-- Phân biệt quyền tạo task, đọc task/log và hủy task.
-- Dùng resource conditions để giới hạn task theo người tạo hoặc thuộc tính resource.
-- Dùng `actionExecutePermission` để kiểm soát từng action và input có tác động.
-- Dùng permission tags cho parameter/step cần giới hạn đọc.
-- Hạn chế nguồn template và review template/action trước khi đưa vào Catalog.
-- Enforce permission ở backend; dùng frontend để cải thiện trải nghiệm.
-- Không lưu secret trong template hoặc task log.
-- Kiểm thử allow/deny bằng nhiều persona và gọi backend trực tiếp.
-- Kiểm tra changelog khi sử dụng API permission `/alpha`.
+- Enable the Permission Framework and replace the allow-all policy with a policy having explicit rules.
+- Separate permissions to create tasks, read tasks/logs, and cancel tasks.
+- Use resource conditions to restrict tasks by creator or resource attributes.
+- Use `actionExecutePermission` to control individual actions and impactful inputs.
+- Use permission tags for parameters/steps needing read restrictions.
+- Restrict template sources and review templates/actions before ingesting into the Catalog.
+- Enforce permissions on the backend; use the frontend to improve UX.
+- Never store secrets in templates or task logs.
+- Test allow/deny across multiple personas and by calling the backend directly.
+- Check changelogs when using `/alpha` permission APIs.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Permission Framework Overview](https://backstage.io/docs/permissions/overview/): kiến trúc permission, policy và enforcement.
-- [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/): permission, resource, rule và conditional decision.
-- [Backstage — Getting Started with Permissions](https://backstage.io/docs/permissions/getting-started/): bật framework và đăng ký policy.
-- [Backstage — Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/): policy, ownership claims và conditional decision.
-- [Backstage — Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): kiểm soát template, action và task.
-- [Backstage — v1.41.0 Changelog](https://backstage.io/docs/releases/v1.41.0-changelog/): thay đổi task read/cancel permissions và retry.
+- [Backstage — Permission Framework Overview](https://backstage.io/docs/permissions/overview/): permission, policy, and enforcement architecture.
+- [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/): permissions, resources, rules, and conditional decisions.
+- [Backstage — Getting Started with Permissions](https://backstage.io/docs/permissions/getting-started/): enabling the framework and registering policies.
+- [Backstage — Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/): policies, ownership claims, and conditional decisions.
+- [Backstage — Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): controlling templates, actions, and tasks.
+- [Backstage — v1.41.0 Changelog](https://backstage.io/docs/releases/v1.41.0-changelog/): changes to task read/cancel permissions and retry.

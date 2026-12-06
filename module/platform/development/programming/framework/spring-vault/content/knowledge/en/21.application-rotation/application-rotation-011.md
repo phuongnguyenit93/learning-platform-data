@@ -1,122 +1,122 @@
-# Phạm vi lưu đệm và thời hạn sử dụng dữ liệu đã nhận trong Spring Vault
+# Cache Scope and Usability Lifetime of Retrieved Data in Spring Vault
 
-## 1. Vì sao dữ liệu đã đọc thành công vẫn có thể trở thành vấn đề?
+## 1. Why Successfully Read Data Can Still Become a Problem
 
-Ứng dụng Java sử dụng **Spring Vault** thường lấy dữ liệu từ HashiCorp Vault bằng `VaultTemplate`: giá trị cấu hình trong KV secrets, username/password động từ Database Secrets Engine, khóa và thao tác Transit, hoặc chứng thư PKI. Để giảm số request đến Vault, lập trình viên có thể giữ dữ liệu nhận được trong bean singleton, object cache, biến cấu hình hoặc connection pool. Nhưng **giữ được dữ liệu trong bộ nhớ không có nghĩa dữ liệu ấy còn hợp lệ hoặc còn đủ mới để sử dụng**.
+Java applications using **Spring Vault** frequently fetch data from HashiCorp Vault via `VaultTemplate`: configuration values in KV secrets, dynamic usernames/passwords from the Database Secrets Engine, Transit keys and operations, or PKI certificates. To cut down requests to Vault, developers often retain retrieved data inside singleton beans, object caches, config variables, or connection pools. However, **holding data in memory does not mean that data remains valid or fresh enough to use**.
 
-Ví dụ, `orders-service` đọc một mật khẩu database từ Vault lúc 09:00. Lúc 09:30, Vault đã rotate credential, nhưng `HikariDataSource` của ứng dụng vẫn đang cố tạo connection mới bằng mật khẩu cũ. Một biến thể khác: token của ứng dụng vẫn còn hiệu lực nhưng key `secret/data/orders` trong KV v2 đã được operator cập nhật. Nếu ứng dụng tiếp tục đọc bản sao cache từ lúc khởi động, nó không nhận giá trị mới dù mọi request Vault đều có quyền hợp lệ.
+For example, `orders-service` reads a database password from Vault at 09:00. By 09:30, Vault has rotated the credential, yet the application's `HikariDataSource` is still trying to open new connections with the old password. Another variant: the application's token is still valid, yet key `secret/data/orders` in KV v2 was updated by an operator. If the app keeps reading the cached copy from startup, it never gets the new value even though every Vault request has valid permissions.
 
-Trong chương **Xoay vòng trong ứng dụng** của module **SPRING_VAULT**, bài học tập trung vào hai quyết định mà mỗi ứng dụng phải nêu rõ:
+In the **Application Rotation** chapter of the **SPRING_VAULT** module, this lesson focuses on two decisions every application must make explicit:
 
-1. **Phạm vi lưu đệm (cache scope):** bản sao được giữ trong một lần gọi, một bean, một JVM/pod, một connection pool hay chia sẻ cho cả cụm?
-2. **Thời hạn sử dụng (use-by/freshness window):** ứng dụng cho phép bản sao đó tiếp tục được dùng đến khi nào, và điều gì xảy ra khi phải thay mới hoặc vô hiệu hóa?
+1. **Cache scope:** is the copy retained for a single call, a bean, one JVM/pod, a connection pool, or shared across the cluster?
+2. **Usability lifetime (use-by/freshness window):** how long does the application permit that copy to keep being used, and what happens when it must be replaced or invalidated?
 
-Mục tiêu là thiết kế được đường đi **Vault → dữ liệu nhận được → cache → thành phần tiêu thụ**, kết hợp đúng TTL, lease, sự kiện rotation, policy, lỗi, giám sát và kiểm thử tích hợp.
+The goal is to design the path **Vault → retrieved data → cache → consumer**, properly combining TTLs, leases, rotation events, policies, error handling, monitoring, and integration testing.
 
-> **Nguyên tắc nền tảng:** TTL do Vault trả, giới hạn độ mới mà nghiệp vụ cho phép và tuổi thọ của connection/certificate đang sử dụng là những đại lượng khác nhau. Cần thiết kế cho từng loại secret; không lấy một bộ đếm thời gian áp dụng máy móc cho tất cả.
+> **Foundational principle:** the TTL returned by Vault, the freshness limit permitted by business rules, and the lifetime of active connections/certificates are different quantities. Design for each secret type individually; never apply one timer mechanically across everything.
 
-## 2. Bốn bản sao và bốn loại thời gian
+## 2. Four Copies and Four Clocks
 
-Một yêu cầu có thể đi qua những bản sao dữ liệu khác nhau:
+A request can pass through multiple copies of data:
 
 ```mermaid
 flowchart TD
-    V[(HashiCorp Vault)] -->|Read KV hoặc issue dynamic secret| C[Spring Vault client / VaultTemplate]
+    V[(HashiCorp Vault)] -->|Read KV or issue dynamic secret| C[Spring Vault client / VaultTemplate]
     C -->|Response| M[Application cache / property source]
-    M -->|Bind / construct| B[Bean hoặc runtime consumer]
-    B -->|Open connection / TLS handshake| R[(Database hoặc hệ thống đích)]
+    M -->|Bind / construct| B[Bean or runtime consumer]
+    B -->|Open connection / TLS handshake| R[(Database or target system)]
     V -.->|Renew, revoke, rotate| L[Lease / certificate lifecycle]
-    L -.->|Sự kiện / refresh policy| M
+    L -.->|Event / refresh policy| M
     M -.->|Reload / reconfigure| B
 ```
 
-| Lớp | Nội dung lưu giữ | Đồng hồ hoặc điều kiện kết thúc |
+| Layer | What Is Stored | Clock or Termination Condition |
 | --- | --- | --- |
-| Vault secrets engine | KV version, dynamic credential lease, certificate hoặc key metadata | Tùy backend: KV versioning, TTL lease, certificate `notAfter`, revoke |
-| `VaultTemplate` response | Giá trị trả về từ một request Vault | Bản thân response thường là snapshot; không tự thay đổi khi Vault đổi dữ liệu |
-| Cache/property source của ứng dụng | Snapshot được dùng lại ở những request tiếp theo | TTL do ứng dụng đặt, tín hiệu invalidate, secret lifecycle event, refresh |
-| Consumer (DB pool, HTTP/TLS client, bean) | Mật khẩu/key/certificate đã được chép vào cấu hình hoặc kết nối | Tuổi thọ bean/connection, khả năng reload, policy vận hành, downstream rejection |
+| Vault secrets engine | KV version, dynamic credential lease, certificate, or key metadata | Backend-dependent: KV versioning, lease TTL, certificate `notAfter`, revocation |
+| `VaultTemplate` response | Value returned from a single Vault request | The response itself is a snapshot; it does not auto-update when Vault data changes |
+| Application cache / property source | Snapshot reused across subsequent requests | App-defined TTL, invalidation signals, secret lifecycle events, refresh |
+| Consumer (DB pool, HTTP/TLS client, bean) | Password/key/certificate copied into config or connections | Bean/connection lifetime, reloadability, operational policy, downstream rejection |
 
-Một secret có thể được **cập nhật trong cache** nhưng **consumer vẫn dùng bản cũ**. Ví dụ cập nhật property trong `Environment` không bảo đảm một bean đã khởi tạo với `@Value` hoặc một connection pool đã mở tự nhận giá trị mới.
+A secret can be **updated in the cache** while **the consumer still uses the old copy**. For example, updating a property in `Environment` does not guarantee that a bean initialized with `@Value` or an open connection pool picks up the new value.
 
-### 2.1. Ba khái niệm không thể hoán đổi
+### 2.1. Three Non-Interchangeable Concepts
 
-- **Validity (hiệu lực):** nguồn và hệ thống đích còn chấp nhận credential/chứng thư không? Dynamic credential có thể hết lease hoặc bị revoke; certificate có thể hết hạn; token có thể bị vô hiệu hóa.
-- **Freshness (độ mới):** dữ liệu ứng dụng đang dùng có phản ánh phiên bản hiện tại ở Vault không? Một giá trị KV đã cũ có thể vẫn có định dạng hợp lệ nhưng khác dữ liệu vừa được cập nhật.
-- **Availability (khả dụng):** nếu Vault/network tạm mất, ứng dụng có tiếp tục xử lý được không? Chính sách dùng bản cache còn hiệu lực phải phân biệt rõ với việc dùng credential đã bị revoke.
+- **Validity:** do the source and target system still accept the credential/certificate? Dynamic credentials can expire or be revoked; certificates can expire; tokens can be invalidated.
+- **Freshness:** does the data used by the app reflect the current version in Vault? An older KV value might still have valid syntax yet differ from recently updated data.
+- **Availability:** if Vault/network goes down temporarily, can the app keep processing requests? Policy allowing valid cached copies must be clearly separated from using revoked credentials.
 
-Đối với hệ thống nhạy cảm, **cache hit** không bao giờ tự chứng minh cả ba điều kiện này đều đúng.
+For sensitive systems, a **cache hit** never proves all three conditions hold.
 
-## 3. Chọn phạm vi lưu đệm theo danh tính và nhu cầu
+## 3. Choosing Cache Scope by Identity and Need
 
-| Phạm vi | Ví dụ | Ưu điểm | Rủi ro cần quản lý |
+| Scope | Example | Pros | Risks to Manage |
 | --- | --- | --- | --- |
-| Một lần gọi | Đọc secret rồi dùng cho một thao tác | Ít trạng thái tồn đọng | Mỗi call có thể làm thêm request Vault, tăng độ trễ |
-| Một HTTP request / một job | Snapshot được giữ xuyên suốt một giao dịch | Không đổi credential giữa chừng trong cùng công việc | Request dài có thể vượt TTL; cần deadline |
-| Bean ứng dụng | Singleton chứa snapshot KV | Dùng lại nhanh trong cùng JVM | Bean khởi tạo sớm có thể giữ giá trị cũ lâu dài |
-| `SessionManager` | Cache **Vault token** theo danh tính workload | Giảm login thừa, quản lý token lifecycle | Token cache không phải cache KV hay dynamic credentials |
-| `SecretLeaseContainer` | Theo dõi leases dynamic secrets theo từng instance | Renew/rotate theo lifecycle Vault | Consumer phải áp dụng credential mới; cần scheduler và event handling |
-| Connection pool / TLS context | DB account hoặc certificate trong client | Tái sử dụng kết nối hiệu quả | Có thể còn connection/key material cũ sau rotation |
-| Một JVM/pod | Một snapshot chia sẻ giữa các thread của service | Giới hạn phạm vi phơi lộ, dễ cô lập lỗi | Mỗi pod có thời điểm refresh khác nhau |
-| Distributed cache / cache toàn cụm | Lưu chung raw credential giữa nhiều pod | Giảm một số request đọc | Mở rộng đối tượng có thể truy cập secret, đồng bộ revoke khó, phá cô lập workload |
+| Single call | Read secret then use for one operation | Minimal lingering state | Every call may add a Vault request, increasing latency |
+| One HTTP request / one job | Snapshot retained across a single transaction | Credentials never change mid-work | Long requests can exceed TTL; need deadlines |
+| Application bean | Singleton holding a KV snapshot | Fast reuse within the same JVM | Early-initialized beans can retain stale values long-term |
+| `SessionManager` | Caches **Vault token** per workload identity | Cuts redundant logins, manages token lifecycle | Token cache is not a KV or dynamic-credential cache |
+| `SecretLeaseContainer` | Tracks dynamic secret leases per instance | Renews/rotates per Vault lifecycle | Consumers must apply new credentials; requires scheduler and event handling |
+| Connection pool / TLS context | DB account or certificate inside client | Efficient connection reuse | Old connections/key material may linger after rotation |
+| Single JVM/pod | Snapshot shared across a service's threads | Bounds exposure, isolates failures | Each pod refreshes at different times |
+| Distributed / cluster-wide cache | Shares raw credentials across multiple pods | Cuts some read requests | Widens secret access surface, hard to sync revokes, breaks workload isolation |
 
-**Khuyến nghị mặc định:** giới hạn cache secret ở **phạm vi ứng dụng/workload instance**, với quyền truy cập tối thiểu. Mỗi pod tự dùng danh tính workload để lấy Vault token và secret mình cần. Chỉ dùng cache chia sẻ cho dữ liệu nhạy cảm khi có phân tích trust boundary, mã hóa/ACL/audit, quy tắc invalidation và lý do kiến trúc rõ ràng.
+**Default recommendation:** confine secret caches to the **application/workload instance scope**, with least-privilege access. Each pod uses its own workload identity to fetch its Vault token and secrets. Only use a shared cache for sensitive data after explicit trust-boundary analysis, encryption/ACL/auditing, invalidation rules, and clear architectural justification.
 
-Trong cùng một JVM, nhiều thread có thể đọc một **snapshot bất biến** qua reference thread-safe. Điều này khác việc chia sẻ một `Map` mutable chứa username/password đang được cập nhật từng field; cách sau có thể đưa cho thread A username mới nhưng password cũ.
+Within a single JVM, multiple threads can read an **immutable snapshot** via a thread-safe reference. This differs from sharing a mutable `Map` holding username/password updated field by field; the latter can hand thread A the new username with the old password.
 
-## 4. Đừng suy luận TTL giống nhau cho KV, dynamic credentials và token
+## 4. Do Not Apply Identical TTL Reasoning to KV, Dynamic Credentials, and Tokens
 
-| Loại dữ liệu | Nguồn giới hạn hiệu lực | Cache ứng dụng nên dựa vào | Sau rotation cần làm gì? |
+| Data Type | Validity Boundary Source | What App Cache Should Rely On | What to Do After Rotation? |
 | --- | --- | --- | --- |
-| **KV v1/v2** | KV lưu dữ liệu/phiên bản; không tự phát hành **dynamic lease** | SLA về độ mới do nghiệp vụ quy định, version metadata, chủ động refresh | Đọc lại bản mới và áp dụng cho consumer |
-| **Database/AWS dynamic credentials** | Vault lease ID, `lease_duration`, `renewable`, max TTL và revoke | Renew/rotate theo `SecretLeaseContainer`; giới hạn dùng cục bộ sớm hơn expiry | Cập nhật credential và kết nối/SDK liên quan, xử lý lease cũ |
-| **Vault login token** | Token TTL, `renewable`, max TTL, revoke | `SessionManager`/`LifecycleAwareSessionManager` | Renew hoặc re-login; không dùng TTL này làm cache TTL của KV |
-| **PKI certificate** | X.509 `notBefore/notAfter`, issuer, thu hồi chứng thư | Certificate lifecycle, rotate trước `notAfter`, khả năng reload TLS context | Cấp lại certificate/bundle và reload nơi dùng |
-| **Transit response** | Policy/key version; ciphertext và encryption context | Yêu cầu nghiệp vụ riêng; không có dynamic secret lease cho ciphertext | Key rotation/re-wrap theo chính sách, không tự dùng lease timer |
-| **ConfigData/property source** | Thời điểm được nạp/refresh và hợp đồng backend | Khả năng refresh/rebind bean, mức độ stale có thể chấp nhận | Refresh property source và xác minh consumer thực sự dùng giá trị mới |
+| **KV v1/v2** | KV stores data/versions; does not issue **dynamic leases** | Business freshness SLA, version metadata, proactive refresh | Re-read new version and apply to consumer |
+| **Database/AWS dynamic credentials** | Vault lease ID, `lease_duration`, `renewable`, max TTL, and revocation | Renew/rotate via `SecretLeaseContainer`; local cap earlier than expiry | Update credentials and affected connections/SDKs; handle old lease |
+| **Vault login token** | Token TTL, `renewable`, max TTL, revocation | `SessionManager`/`LifecycleAwareSessionManager` | Renew or re-login; never use this TTL as a KV cache TTL |
+| **PKI certificate** | X.509 `notBefore/notAfter`, issuer, cert revocation | Certificate lifecycle, rotate before `notAfter`, TLS context reloadability | Re-issue certificate/bundle and reload consumers |
+| **Transit response** | Policy/key version; ciphertext and encryption context | Domain-specific needs; no dynamic secret lease on ciphertexts | Key rotation/re-wrap per policy; do not attach a lease timer |
+| **ConfigData/property source** | Load/refresh timestamp and backend contract | Bean refresh/rebind support, acceptable staleness | Refresh property source and verify consumer uses new value |
 
-HashiCorp Vault ghi rõ **KV secrets engine không cấp lease theo nghĩa dynamic secret lease**. Một số API KV có thể trả duration mang tính **gợi ý thời điểm kiểm tra lại**, không phải bằng chứng dữ liệu sẽ bị Vault xóa hoặc không còn hợp lệ sau thời gian đó. Với KV v2, **version** giúp xác định thay đổi; không suy ra freshness chỉ từ thời điểm ứng dụng khởi động.
+HashiCorp Vault explicitly notes that the **KV secrets engine does not issue dynamic-secret leases**. Some KV APIs may return a duration meant as a **hint for when to re-check**, not proof that data will be deleted or invalidated by Vault afterward. With KV v2, **versions** identify changes; never infer freshness solely from application startup time.
 
-Ngược lại, dynamic secrets có lease thật và có thể bị Vault revoke **trước deadline cục bộ**. TTL chỉ là thời hạn tối đa được cấp tại một thời điểm, không phải lời hứa rằng credential chắc chắn còn hợp lệ tới mili-giây cuối cùng.
+Conversely, dynamic secrets have real leases and can be revoked by Vault **before your local deadline**. TTL is only the maximum lifetime granted at a point in time, never a promise that the credential stays valid until the final millisecond.
 
-## 5. Mô hình hóa thời hạn sử dụng tại ứng dụng
+## 5. Modeling Usability Lifetime in the Application
 
-Giả sử nhận credential động tại thời điểm `receivedAt`, Vault trả `lease_duration = 1.800s` (30 phút). Ứng dụng đặt biên an toàn `safetyMargin = 120s` và muốn dùng snapshot tối đa `businessMaxAge = 10m`.
+Suppose dynamic credentials arrive at `receivedAt` with Vault returning `lease_duration = 1,800s` (30 minutes). The app sets `safetyMargin = 120s` and wants a snapshot used for at most `businessMaxAge = 10m`.
 
-Mốc dùng cục bộ có thể đặt là:
+The local usability deadline can be set as:
 
 \[
 \text{usableUntil}=\min(\text{receivedAt}+\text{TTL}_{\text{Vault}}-\text{safetyMargin},\ \text{receivedAt}+\text{businessMaxAge})
 \]
 
-Với ví dụ trên, `usableUntil` là **10 phút sau khi nhận** vì giới hạn độ mới của nghiệp vụ chặt hơn giới hạn lease còn lại (28 phút).
+In this example, `usableUntil` is **10 minutes after receipt** because the business freshness limit is tighter than the remaining lease limit (28 minutes).
 
-**Giả định và giới hạn của công thức:**
+**Assumptions and limits of this formula:**
 
-1. `receivedAt` phải được ghi khi **đã nhận được dữ liệu**, không phải lúc bắt đầu gửi request. TTL Vault có thể đang giảm trong mạng; biên an toàn phải xét độ trễ, clock skew và scheduler.
-2. Đây là **giới hạn sử dụng cục bộ**, không chứng minh Vault chưa revoke credential; khi nhận tín hiệu revoke/expired hoặc downstream báo không còn hợp lệ, cache phải invalidate sớm.
-3. Khi `SecretLeaseContainer` renew **cùng lease** thành công, deadline lease có thể thay đổi mà username/password không thay; logic consumer phải cập nhật metadata mà không bắt buộc tạo credential mới.
-4. Khi rotate sang lease **mới**, phải áp dụng atomically cả username, password và metadata mới; không cập nhật từng trường tự do.
-5. `businessMaxAge` là quy tắc riêng của ứng dụng, **không** đương nhiên bằng `token_ttl`, `certificate.notAfter` hoặc thời gian sống của một connection.
+1. `receivedAt` must be recorded when **data arrives**, not when the request was sent. Vault's TTL ticks during network transit; the safety margin must account for latency, clock skew, and scheduler jitter.
+2. This is a **local usability cap**, not proof Vault has not revoked the credential; when a revoke/expired signal arrives or downstream rejects it, invalidate the cache early.
+3. When `SecretLeaseContainer` successfully renews the **same lease**, the lease deadline extends while username/password stay unchanged; consumer logic should update metadata without needlessly rebuilding credentials.
+4. When rotating to a **new** lease, atomically apply username, password, and new metadata together; never update fields piecemeal.
+5. `businessMaxAge` is an application-specific rule, **not** automatically equal to `token_ttl`, `certificate.notAfter`, or connection lifetime.
 
-### 5.1. Ví dụ bảng thời gian
+### 5.1. Example Timeline Table
 
-| Mốc giả định | Trạng thái Vault | Cache ứng dụng | Quyết định |
+| Hypothetical Time | Vault State | App Cache | Decision |
 | --- | --- | --- | --- |
-| 10:00 | Cấp lease L1, TTL 30 phút | Nhận snapshot S1 | Cho phép dùng S1 |
-| 10:08 | Lease L1 còn hiệu lực | S1 vẫn trong freshness window 10 phút | Có thể tiếp tục dùng |
-| 10:10 | Lease L1 có thể vẫn hợp lệ | S1 chạm businessMaxAge | Chủ động refresh/kiểm tra lại |
-| 10:18 | Renew L1 thành công | Credential không đổi, metadata TTL cập nhật | Không cần thay username/password nếu renew đúng |
-| 10:20 | Operator revoke L1 bất ngờ | S1 chưa hết deadline tự tính nếu được kéo dài | **Vô hiệu S1 ngay khi phát hiện**, không chờ timer |
-| 10:21 | Vault cấp L2 | Cache và pool cũ chưa đổi | Chỉ chuyển sang L2 khi consumer áp dụng thành công |
+| 10:00 | Issues lease L1, 30-min TTL | Receives snapshot S1 | Allow using S1 |
+| 10:08 | Lease L1 still valid | S1 still within 10-min freshness window | Safe to keep using |
+| 10:10 | Lease L1 likely still valid | S1 hits `businessMaxAge` | Proactively refresh/re-verify |
+| 10:18 | L1 renewal succeeds | Credentials unchanged, TTL metadata updated | No need to change username/password if renewal worked |
+| 10:20 | Operator unexpectedly revokes L1 | S1 has not reached local computed deadline if extended | **Invalidate S1 immediately upon detection**, do not wait for timer |
+| 10:21 | Vault issues L2 | Old cache and pool unchanged | Switch to L2 only once consumer applies it cleanly |
 
-Thời điểm đều là ví dụ. Một số backend có cơ chế delay/revoke khác nhau, và application có thể chưa nhận tín hiệu revoke ngay; phải có kiểm soát lỗi khi request thực tế bị từ chối.
+Times are illustrative. Backends have differing delay/revocation semantics, and apps might not receive immediate revoke signals; enforce error handling when live requests get rejected.
 
-## 6. Ví dụ Java: lưu snapshot bất biến theo generation
+## 6. Java Example: Storing Immutable Snapshots by Generation
 
-Đoạn mã dưới đây minh họa **phạm vi cache trong một JVM**, cách kiểm tra deadline và cập nhật atomically. Nó là **lớp bảo vệ dữ liệu đã nhận**, không phải thư viện thay thế `SecretLeaseContainer`, không tự login/renew/revoke Vault và không quản lý connection pool.
+The code below illustrates **cache scope inside one JVM**, deadline checking, and atomic updates. It is a **guard layer over retrieved data**, not a replacement for `SecretLeaseContainer`; it does not login/renew/revoke in Vault or manage connection pools.
 
-### 6.1. Snapshot và container truy cập đồng thời
+### 6.1. Snapshot and Concurrent Access Container
 
 ```java
 import java.time.Clock;
@@ -146,8 +146,8 @@ record CredentialSnapshot(
 
 final class CredentialView {
 
-    // Giữ generation ngay cả khi đã invalidate để không nhận
-    // sự kiện cũ đến trễ và làm dữ liệu lỗi thời sống lại.
+    // Preserve generation even after invalidation so late events
+    // from older generations cannot resurrect stale data.
     private record Slot(long generation, CredentialSnapshot value) {}
 
     private final AtomicReference<Slot> current =
@@ -185,13 +185,13 @@ final class CredentialView {
 }
 ```
 
-**Cách dùng đúng:** code quản lý vòng đời secret bên ngoài nhận một bộ credential hợp lệ rồi gọi `publish(newSnapshot)`. Mọi thread đọc **một object đầy đủ** qua `requireUsable()`, nên không gặp username và password từ hai đợt rotation khác nhau. Khi biết generation hiện tại đã hết hiệu lực, gọi `invalidateIfCurrent(generation)`. Event đến trễ của generation cũ không thể xóa snapshot mới.
+**Proper usage:** external secret-lifecycle management code receives a valid credential set and calls `publish(newSnapshot)`. Every thread reads **one complete object** via `requireUsable()`, preventing mixed usernames and passwords from different rotations. When the current generation loses validity, call `invalidateIfCurrent(generation)`. Late events for older generations cannot wipe a newer snapshot.
 
-**Những điều ví dụ không tự giải quyết:** cách lấy `generation` từ nguồn đáng tin cậy, Vault lease renew/revoke, việc tạo hoặc hủy connection, rò rỉ secret trong Java heap, tính hợp lệ thực tế của credential phía DB, và sự phối hợp nhiều pod. `String` chứa password không thể bảo đảm xóa sạch khỏi heap; muốn giảm thời gian tồn tại và phạm vi truy cập phải thiết kế ownership dữ liệu toàn diện.
+**What this example does not solve automatically:** obtaining `generation` from an authoritative source, Vault lease renew/revoke, opening/closing connections, Java heap secret exposure, real DB-side credential validity, and multi-pod coordination. `String` passwords cannot be reliably wiped from the heap; minimizing lifetime and access requires holistic data ownership design.
 
-Trong triển khai, generation nên được tăng bởi **một điểm điều phối phiên bản trong JVM**; không suy ra từ thứ tự chuỗi lease ID và không đồng nhất với KV version giữa các engine. Nếu restart process, lưu lại state chỉ khi có yêu cầu; bản thân snapshot raw secret không nên ghi ra disk.
+In real deployments, `generation` should be incremented by **one version coordinator inside the JVM**; do not derive it from lease ID string ordering or equate it with KV versions across engines. Across process restarts, persist state only if explicitly required; raw secret snapshots themselves should never be written to disk.
 
-### 6.2. Unit test fake clock, không dùng sleep
+### 6.2. Unit Testing with a Fake Clock, No Sleep
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -222,7 +222,7 @@ class CredentialViewTest {
             2L, "orders-v2", "test-only-v2",
             Instant.parse("2030-01-01T10:15:00Z")));
 
-        view.invalidateIfCurrent(1L); // Event cũ đến trễ.
+        view.invalidateIfCurrent(1L); // Late event from old generation.
         assertEquals("orders-v2", view.requireUsable().username());
 
         view.invalidateIfCurrent(2L);
@@ -245,41 +245,41 @@ class CredentialViewTest {
 }
 ```
 
-Bài test xác minh hai thuộc tính có giá trị: **snapshot cũ không được dùng sau deadline** và **invalidation đến muộn không được xoá nhầm thế hệ mới**. Nó **không** chứng minh DB đã thu hồi credential; cần integration test với Vault và database thực để xác minh phần đó.
+This test proves two valuable invariants: **old snapshots are rejected past the deadline** and **late invalidations cannot delete newer generations**. It **does not** prove the DB revoked the credential; you need integration tests with Vault and a real database to prove that.
 
-### 6.3. Có nên refresh ngay tại `requireUsable()`?
+### 6.3. Should `requireUsable()` Trigger Refresh Immediately?
 
-Không nhất thiết. Nếu mọi request hết hạn cache đều tự gọi Vault, bạn có thể tạo **refresh storm** khi 100 thread đồng thời thấy một snapshot đã cũ. Một thiết kế thường tốt hơn là có **một tác vụ refresh/rotation được quản lý** và các request hoặc:
+Not necessarily. If every request hitting cache expiry calls Vault directly, you risk a **refresh storm** when 100 threads simultaneously observe a stale snapshot. A better design usually uses **one managed refresh/rotation task**, where requests either:
 
-- Dùng snapshot còn hợp lệ.
-- Chờ lần refresh đang diễn ra với timeout/budget rõ ràng.
-- Thất bại có kiểm soát khi không thể chứng minh credential còn sử dụng được.
+- Use a still-valid snapshot.
+- Wait on the in-flight refresh with an explicit timeout/budget.
+- Fail cleanly when credentials cannot be proven usable.
 
-Nếu muốn cấp lại secret khi cache miss, dùng đồng bộ/single-flight và retry có giới hạn. Không đặt vòng retry vô hạn hoặc tạo `VaultTemplate`/`SessionManager` mới trong từng request.
+If re-fetching on cache miss is desired, use single-flight synchronization and bounded retries. Never place unbounded retry loops or build new `VaultTemplate`/`SessionManager` instances per request.
 
-## 7. Dynamic credentials: vòng đời lease và phạm vi cache
+## 7. Dynamic Credentials: Lease Lifecycle and Cache Scope
 
-### 7.1. Vai trò của `SecretLeaseContainer`
+### 7.1. Role of `SecretLeaseContainer`
 
-Đối với database credentials động ở path `database/creds/readonly`, Spring Vault cung cấp `SecretLeaseContainer`. Thành phần này quản lý `RequestedSecret`, lấy secret, renew lease và **rotate** khi cần nếu secret được đăng ký ở rotating mode. Nó hoạt động cùng `TaskScheduler` và phát sự kiện như:
+For dynamic database credentials at `database/creds/readonly`, Spring Vault provides `SecretLeaseContainer`. It manages `RequestedSecret`, fetches secrets, renews leases, and **rotates** when needed if registered in rotating mode. It runs with a `TaskScheduler` and emits events such as:
 
-| Sự kiện | Điều ứng dụng biết | Điều còn phải làm |
+| Event | What the App Knows | What Remains to Be Done |
 | --- | --- | --- |
-| `SecretLeaseCreatedEvent` | Đã nhận secret/lease ban đầu | Cài snapshot đầu tiên và đưa credential tới consumer |
-| `AfterSecretLeaseRenewedEvent` | Renew lease đã được Vault chấp nhận | Cập nhật thời hạn sử dụng; credential có thể không đổi |
-| `SecretLeaseRotatedEvent` | Đã lấy secret mới thay cho thế hệ trước | Áp dụng atomically credential mới, chuyển pool/consumer |
-| `SecretLeaseExpiredEvent` | Container đã quan sát lease hết hạn | Ngừng tin tưởng snapshot cũ; kiểm tra rotation/fallback |
-| `BeforeSecretLeaseRevocationEvent` | Sắp revoke một lease trong container | Chuẩn bị dừng dùng credential tương ứng |
-| `AfterSecretLeaseRevocationEvent` | Revoke hoàn tất ở mức Vault API | Kiểm tra backend và dọn consumer cần thiết |
-| `SecretLeaseErrorEvent` | Lỗi đọc/renew/rotate/revoke | Phân loại, cảnh báo, hạn chế stale data |
+| `SecretLeaseCreatedEvent` | Initial secret/lease received | Install initial snapshot and deliver credentials to consumer |
+| `AfterSecretLeaseRenewedEvent` | Lease renewal accepted by Vault | Update usability deadline; credentials usually unchanged |
+| `SecretLeaseRotatedEvent` | New secret fetched replacing previous generation | Atomically apply new credentials, switch pool/consumer |
+| `SecretLeaseExpiredEvent` | Container observed lease expiration | Stop trusting old snapshot; check rotation/fallback |
+| `BeforeSecretLeaseRevocationEvent` | About to revoke a lease in the container | Prepare to stop using corresponding credentials |
+| `AfterSecretLeaseRevocationEvent` | Revocation completed at Vault API level | Verify backend and clean up consumers as needed |
+| `SecretLeaseErrorEvent` | Read/renew/rotate/revoke error | Classify, alert, limit stale data |
 
-`SecretLeaseRotatedEvent` là một dạng chuyên biệt của `SecretLeaseCreatedEvent`. Nếu listener xử lý cả hai, nên kiểm tra rotated trước rồi mới xử lý created để tránh **áp dụng cùng một secret hai lần**.
+`SecretLeaseRotatedEvent` is a specialized subtype of `SecretLeaseCreatedEvent`. If a listener handles both, check rotated before created to avoid **applying the same secret twice**.
 
-Vault không gửi push event trực tiếp cho Java khi lease đến hạn. `SecretLeaseContainer` phát hiện và xử lý qua lịch làm việc của client, vì vậy sự kiện có thể đến **sau** thời điểm Vault đã thực sự revoke lease.
+Vault does not push events directly to Java when a lease reaches expiration. `SecretLeaseContainer` detects and processes this via client-side scheduling, so events can arrive **after** Vault actually revoked the lease.
 
-### 7.2. Đăng ký rotating secret và listener đúng thứ tự
+### 7.2. Registering Rotating Secrets and Listeners in the Right Order
 
-Ví dụ mẫu theo API Spring Vault core:
+Sample using the Spring Vault Core API:
 
 ```java
 import org.springframework.scheduling.TaskScheduler;
@@ -311,15 +311,15 @@ class RotationWiringExample {
                 }
 
                 if (event instanceof SecretLeaseRotatedEvent) {
-                    // Gửi dữ liệu thế hệ mới đến lớp quản lý consumer.
-                    // Không log event body vì có thể chứa username/password.
+                    // Forward new-generation data to consumer management layer.
+                    // Never log event body as it may contain username/password.
                 } else if (event instanceof SecretLeaseCreatedEvent) {
-                    // Nạp credential đầu tiên.
+                    // Load initial credentials.
                 }
             }
         });
 
-        // Chỉ khi tự quản lý container thủ công.
+        // Only when managing container lifecycle manually.
         container.afterPropertiesSet();
         container.start();
         return container;
@@ -327,21 +327,21 @@ class RotationWiringExample {
 }
 ```
 
-Đây là **minh họa nối sự kiện**, chưa phải trình xử lý rotation hoàn chỉnh: phần callback cần trích xuất dữ liệu theo API version, xác thực metadata, gắn generation, chuyển đổi consumer và xử lý lỗi. Trong ứng dụng Spring, ưu tiên để container quản lý bean lifecycle (`start`/`stop`/`destroy`) thay vì tự tạo nhiều container trùng một secret.
+This is an **event-wiring illustration**, not a complete rotation handler: the callback must extract version-appropriate data, validate metadata, attach generations, switch consumers, and handle errors. In Spring apps, let bean lifecycle manage the container (`start`/`stop`/`destroy`) instead of creating duplicate containers for the same secret.
 
-Spring Vault còn có `ManagedSecret` / `SecretRegistrar` để giảm mã listener thủ công; API này nối sự kiện lease với logic ánh xạ secret cho consumer. Kiểm tra phiên bản Spring Vault để chọn điểm tích hợp thích hợp. **Đăng ký listener trước khi container bắt đầu lấy secret**, vì listener gắn muộn có thể bỏ lỡ event lần đầu.
+Spring Vault also offers `ManagedSecret` / `SecretRegistrar` to reduce manual listener boilerplate; this API binds lease events to consumer secret-mapping logic. Check your Spring Vault version to pick the right integration point. **Register listeners before the container starts fetching secrets**, since late listeners can miss the first event.
 
-### 7.3. Renewal giữ lease, rotation thay thế credential
+### 7.3. Renewal Keeps the Lease; Rotation Replaces Credentials
 
-- **Renew:** Vault kéo dài lease hiện có khi còn `renewable` và chưa chạm giới hạn. Username/password thường **không đổi**. Đừng khởi tạo database pool mới trong mỗi `AfterSecretLeaseRenewedEvent` nếu không có lý do.
-- **Rotate:** khi lease không còn dùng được hoặc backend cần credential mới, container yêu cầu secret mới. Có thể tạo **lease ID và username/password mới**, cần đưa tới consumer.
-- **Revoke/expire:** credential cũ có thể bị backend vô hiệu hóa. Việc cache chứa password cũ **không làm nó tiếp tục hợp lệ**.
+- **Renew:** Vault extends the existing lease while `renewable` and under limits. Username/password normally **stay the same**. Do not rebuild a database pool on every `AfterSecretLeaseRenewedEvent` unnecessarily.
+- **Rotate:** when a lease is no longer usable or the backend needs new credentials, the container requests a new secret. This can produce a **new lease ID and username/password**, which must reach the consumer.
+- **Revoke/expire:** old credentials may be disabled by the backend. Keeping the old password in a cache **does not keep it valid**.
 
-Tách hai dòng cập nhật: **gia hạn metadata thời hạn** và **thay thế vật liệu credential**. Điều này giảm thao tác pool không cần thiết mà vẫn giữ thông tin hiệu lực chính xác.
+Separate two update streams: **extending deadline metadata** and **replacing credential material**. This avoids needless pool churn while keeping validity tracking accurate.
 
-## 8. Connection pool: cache ẩn thường gây lỗi lớn nhất
+## 8. Connection Pools: The Hidden Cache Causing the Biggest Outages
 
-Trong Java, `HikariDataSource` hoặc pool của driver giữ **kết nối đã xác thực**, không chỉ giữ username/password ban đầu. Ngay cả khi ứng dụng nhận secret mới từ Vault và cập nhật một biến, pool có thể vẫn tạo connection bằng mật khẩu cũ hoặc còn kết nối đã mở trước rotation.
+In Java, `HikariDataSource` or driver pools cache **authenticated connections**, not merely the initial username/password. Even when the app fetches a new secret from Vault and updates a variable, the pool may still create connections with the old password or hold connections opened pre-rotation.
 
 ```mermaid
 sequenceDiagram
@@ -353,60 +353,60 @@ sequenceDiagram
 
     Vault-->>Lease: L1: user1/pass1
     Lease->>Cache: Publish S1
-    Cache->>Pool: Cấu hình credential S1
-    Pool->>DB: Mở connection với user1/pass1
+    Cache->>Pool: Configure credential S1
+    Pool->>DB: Open connection with user1/pass1
     Vault-->>Lease: L2: user2/pass2 (rotation)
     Lease->>Cache: Publish S2
-    Note over Pool: Pool có thể vẫn giữ credential/kết nối cũ
-    Cache->>Pool: Reconfigure/recreate pool theo kế hoạch
-    Pool->>DB: Kết nối mới với user2/pass2
-    DB-->>Pool: Thành công
-    Note over Pool,DB: Ngừng sử dụng connection thế hệ cũ theo policy
+    Note over Pool: Pool may still hold old credentials/connections
+    Cache->>Pool: Reconfigure/recreate pool per plan
+    Pool->>DB: New connection with user2/pass2
+    DB-->>Pool: Success
+    Note over Pool,DB: Retire old-generation connections per policy
 ```
 
-### 8.1. Cập nhật field không luôn đủ
+### 8.1. Updating Fields Is Not Always Enough
 
-Với HikariCP, `HikariConfigMXBean#setUsername` và `setPassword` có thể cập nhật credential dùng cho **kết nối mới** trong cấu hình và phiên bản phù hợp; điều đó **không** làm các connection cũ đang mở xác thực lại. Tính năng này cũng có hạn chế phụ thuộc cách pool dùng `DataSource` thay vì driver/JDBC URL. Vì vậy, hãy kiểm chứng trên driver/pool thực đang triển khai, không chỉ kiểm tra setter gọi thành công.
+With HikariCP, `HikariConfigMXBean#setUsername` and `setPassword` can update credentials used for **new connections** in compatible setups and versions; this **does not** re-authenticate already-open connections. This capability also depends on using a `DataSource` rather than a raw driver/JDBC URL. Verify on your actual deployed driver and pool rather than just checking that setters did not throw.
 
-Một chiến lược rotation có thể là:
+A rotation strategy could be:
 
-1. Nhận L2 và xác định credential đã đủ điều kiện.
-2. Chuẩn bị một **pool mới** dùng L2 hoặc cập nhật runtime config theo API pool được hỗ trợ.
-3. Thử kết nối mới thật, xác nhận truy vấn read-only được phép.
-4. Chuyển traffic sang pool mới atomically.
-5. Cho các giao dịch đang chạy kết thúc theo timeout rồi đóng/evict connection cũ.
-6. Revoke L1 hoặc để Vault xử lý đúng lease policy sau khi chuyển đổi an toàn.
+1. Receive L2 and confirm credentials meet requirements.
+2. Prepare a **new pool** using L2, or update runtime config via supported pool APIs.
+3. Open a real test connection and verify read-only queries work.
+4. Atomically route traffic to the new pool.
+5. Allow in-flight transactions to finish within a timeout, then close/evict old connections.
+6. Revoke L1 or let Vault enforce lease policy after safe cutover.
 
-Với pool không hỗ trợ thay đổi credentials an toàn, **tạo pool mới và đổi reference** thường dễ kiểm chứng hơn sửa cấu hình pool đang dùng. Ngược lại, nếu back-end revoke account L1 **ngay trước** khi pool mới sẵn sàng, ứng dụng sẽ gặp khoảng thời gian không có kết nối hợp lệ.
+For pools lacking safe runtime credential mutation, **building a new pool and swapping references** is usually easier to verify than mutating the running pool. Conversely, if the backend revokes account L1 **right before** the new pool is ready, the application will face a gap with no valid connections.
 
-### 8.2. Hai kiểu rotation và trade-off
+### 8.2. Two Rotation Approaches and Trade-Offs
 
-| Cách | Ưu điểm | Đánh đổi |
+| Approach | Pros | Trade-Offs |
 | --- | --- | --- |
-| Thay credentials trong pool đang chạy | Ít tài nguyên tạm thời | Cần hiểu cơ chế pool/driver; existing connections có thể giữ thế hệ cũ |
-| Tạo pool mới rồi chuyển reference | Có thể kiểm tra L2 trước khi chuyển traffic, rollback có kiểm soát | Tạm thời có hai pool, chiếm nhiều connections, phải dọn pool cũ |
-| Rolling restart pod | Đơn giản hóa reload bean và state | Cần đủ replica, phối hợp readiness và grace period |
-| Sidecar/agent cập nhật secret vào file | Giảm logic gọi Vault trong app | App vẫn cần watch/reload/restart đúng cách; file mới không tự cập nhật object đã được tạo |
+| Swap credentials on running pool | Fewer temporary resources | Requires understanding pool/driver internals; existing connections keep old generation |
+| Create new pool then swap reference | Can verify L2 before shifting traffic; controlled rollback | Temporarily runs two pools, uses extra connections, must clean up old pool |
+| Rolling pod restart | Simplifies bean and state reload | Requires sufficient replicas, readiness coordination, and grace periods |
+| Sidecar/agent writing secrets to files | Reduces Vault-calling logic in app | App still must watch/reload/restart properly; new file does not auto-update existing objects |
 
-**Đừng để callback lease event giữ một lock toàn cục và vừa chờ mạng/database vừa chặn mọi request nghiệp vụ**. Dùng cơ chế chuyển trạng thái phù hợp và giới hạn concurrency; đảm bảo một rotation đến muộn không thể ghi đè credential mới hơn.
+**Never hold a global lock inside a lease event callback while waiting on network/database I/O and blocking all business requests.** Use clean state transitions and bounded concurrency; ensure a delayed rotation never overwrites a newer credential.
 
-## 9. Caching KV: bản sao có thể hợp lệ nhưng đã cũ
+## 9. Caching KV: Copies May Be Syntactically Valid Yet Stale
 
-KV khác database dynamic credentials. Giả sử key `secret/orders` trong mount `secret` (KV v2) có `data.api-key`. Operator cập nhật từ phiên bản 7 sang 8 lúc 14:00. Vault không thông báo tức thì cho mọi `@Value`/`ConfigurationProperties` bean đã khởi tạo lúc 13:50.
+KV differs from dynamic database credentials. Suppose key `secret/orders` in mount `secret` (KV v2) holds `data.api-key`. An operator updates it from version 7 to 8 at 14:00. Vault does not instantaneously notify every `@Value`/`ConfigurationProperties` bean created at 13:50.
 
-### 9.1. Chọn chính sách freshness cho KV
+### 9.1. Choosing a Freshness Policy for KV
 
-Ba chiến lược phổ biến:
+Three common strategies:
 
-- **Load at startup:** đọc một lần khi bootstrap, giữ đến lần restart/refresh đã định nghĩa. Chỉ phù hợp khi thay đổi được triển khai cùng rolling restart hoặc ứng dụng chấp nhận stale đến chu kỳ restart.
-- **TTL-based refresh:** đọc lại sau mỗi `maxAge` hoặc trong background; cho phép thay đổi mà không restart, nhưng bản sao có thể stale trong suốt khoảng TTL và khi Vault không khả dụng.
-- **Version/invalidation-based refresh:** theo dõi KV v2 version (qua metadata hoặc đường cập nhật nội bộ được kiểm soát) và chủ động reload khi version đổi. Cần cơ chế tín hiệu tin cậy; Vault KV không tự phát push event đến mọi JVM theo mặc định.
+- **Load at startup:** read once at bootstrap and retain until a defined restart/refresh. Fits only when changes ship via rolling restarts or staleness until restart is acceptable.
+- **TTL-based refresh:** re-read every `maxAge` or in the background; allows updates without restarts, though copies can stay stale across the TTL window or while Vault is down.
+- **Version/invalidation-based refresh:** track KV v2 versions (via metadata or controlled internal change signals) and proactively reload when versions change. Requires a reliable signal source; Vault KV does not push events to every JVM by default.
 
-**Lưu ý quan trọng:** bản thân việc gọi `VaultTemplate.read(...)` thường lấy một **snapshot tại thời điểm request**; nó không đồng nghĩa client duy trì một cache KV chung có TTL tự động. Nếu lập trình viên hoặc một property source giữ snapshot, chính lớp đó phải có chính sách làm mới rõ.
+**Important note:** calling `VaultTemplate.read(...)` itself simply fetches a **point-in-time snapshot**; it does not mean the client maintains a shared KV cache with automatic TTLs. If developers or a property source retain a snapshot, that layer must define an explicit refresh policy.
 
-### 9.2. API KV v2 và version
+### 9.2. KV v2 API and Versions
 
-Ví dụ đọc bằng Spring Vault core:
+Example reading via Spring Vault Core:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -418,7 +418,7 @@ import org.springframework.vault.support.VaultResponseSupport;
 @Service
 public class OrdersConfigurationReader {
 
-    // Giả sử Vault KV v2 lưu đúng hai field: endpoint và apiKey.
+    // Assumes Vault KV v2 stores exactly two fields: endpoint and apiKey.
     public record OrdersSettings(String endpoint, String apiKey) {}
 
     private final VaultKeyValueOperations kv;
@@ -439,109 +439,109 @@ public class OrdersConfigurationReader {
 }
 ```
 
-Ví dụ sử dụng API đọc KV v2 và DTO dạng record bất biến (Java 17+), giả định JSON có hai trường `endpoint` và `apiKey`. Đối chiếu mapping JSON thực tế và API Spring Vault version đang dùng trước khi triển khai. Record chỉ bất biến về **tham chiếu và field**, không tự bảo đảm xóa dữ liệu nhạy cảm khỏi heap; không trả `apiKey` ra HTTP hoặc log.
+Example using the KV v2 read API and an immutable record DTO (Java 17+), assuming JSON fields `endpoint` and `apiKey`. Verify actual JSON mappings and your Spring Vault version API before deploying. A `record` is immutable only in **references and fields**, not guaranteed to wipe sensitive data from the heap; never expose `apiKey` in HTTP responses or logs.
 
-Không đặt key dữ liệu nhạy cảm vào log để đối chiếu version. Nếu cần kiểm tra version của KV v2, sử dụng metadata API với policy tối thiểu phù hợp và chỉ giữ version/timestamp, không xuất nội dung secret.
+Never put sensitive data keys into logs to compare versions. If you need to check KV v2 versions, use the metadata API with least-privilege policies and retain only version/timestamp without printing secret contents.
 
-### 9.3. Giới hạn của ConfigData và `@Value`
+### 9.3. Limits of ConfigData and `@Value`
 
-Spring Cloud Vault có thể nạp secret vào `Environment`/ConfigData ngay lúc khởi động. Điều đó thường tạo **snapshot cấu hình ban đầu**; sự kiện refresh property source hoặc thay file **không tự bảo đảm** các bean và client đã tạo (JDBC pool, SSL context, third-party SDK) được nạp lại.
+Spring Cloud Vault can load secrets into `Environment`/ConfigData at startup. This usually creates an **initial configuration snapshot**; property-source refresh events or file updates **do not automatically guarantee** already-created beans and clients (JDBC pools, SSL contexts, third-party SDKs) reload.
 
-Các câu cần kiểm tra:
+Questions to verify:
 
-1. Property source có được làm mới/rotate thật không?
-2. Bean đang dùng đọc property **mỗi lần** hay đã bind một lần vào field?
-3. Nếu bean có `@Value`, `@ConfigurationProperties` hoặc được tạo trong `@PostConstruct`, cơ chế rebind/recreate nào được bật và kiểm thử?
-4. Connection pool/TLS context có cần rebuild không?
-5. Nếu dữ liệu chưa được nạp lần đầu, readiness có vô tình báo **ready** quá sớm không?
+1. Did the property source genuinely refresh/rotate?
+2. Does the consuming bean read properties **each time** or bind them once into fields?
+3. If beans use `@Value`, `@ConfigurationProperties`, or `@PostConstruct`, which rebind/recreate mechanism is enabled and tested?
+4. Does the connection pool/TLS context need rebuilding?
+5. Before initial data loads, does readiness accidentally report **ready** too early?
 
-Tùy phiên bản Spring Cloud Vault, có thể có hỗ trợ cho lease-aware property sources, nhưng **đừng suy diễn** rằng mọi loại KV và mọi bean đều tự động nhận giá trị mới ngay sau Vault update.
+Depending on Spring Cloud Vault version, lease-aware property sources may be supported, yet **never assume** all KV entries and beans automatically adopt new values right after a Vault update.
 
-## 10. Cache theo phiên bản: thay đổi đồng thời và event đến muộn
+## 10. Versioned Caches: Concurrent Changes and Late Events
 
-Trong môi trường nhiều thread, có thể xảy ra:
+In multi-threaded environments, the following can happen:
 
 ```text
-14:00:00  Refresh A bắt đầu đọc KV version 7.
-14:00:01  Operator ghi version 8.
-14:00:02  Refresh B đọc version 8, kết thúc trước và publish S8.
-14:00:03  Refresh A mới kết thúc, vô tình publish S7.
+14:00:00  Refresh A starts reading KV version 7.
+14:00:01  Operator writes version 8.
+14:00:02  Refresh B reads version 8, finishes first, and publishes S8.
+14:00:03  Refresh A finishes late and accidentally publishes S7.
 ```
 
-Nếu chỉ dùng `AtomicReference.set(snapshot)`, request A đến muộn có thể **đè ngược** dữ liệu từ mới thành cũ. Vì vậy, với KV v2, nên giữ **version canonical** trong snapshot và áp dụng so sánh version trước khi publish. Không dựa vào thời gian kết thúc HTTP request để quyết định phiên bản nào mới hơn.
+If you only use `AtomicReference.set(snapshot)`, late request A can **overwrite backward** from newer to older data. Therefore, for KV v2, store the **canonical version** in the snapshot and compare versions before publishing. Never rely on HTTP response completion time to decide which version is newer.
 
-Với dynamic secret, lease IDs thường **không có thứ tự toàn cục**, nên không so sánh chuỗi lease ID để suy ra generation. Dùng một state machine/sequence thuộc đúng producer mà ứng dụng kiểm soát và gắn trách nhiệm chỉ có **một producer** áp dụng rotation cho cùng logical secret trong một instance.
+For dynamic secrets, lease IDs generally **lack a global ordering**, so do not compare lease ID strings to infer generation. Use an app-controlled state machine/sequence and assign **one single producer** to apply rotations for a given logical secret within an instance.
 
-### 10.1. Quan hệ giữa "mới hơn" và "dùng được"
+### 10.1. Relationship Between "Newer" and "Usable"
 
-Ngay cả snapshot S8 mới hơn S7 cũng có thể **không được dùng** nếu:
+Even snapshot S8 being newer than S7 may still be **unusable** if:
 
-- Credential S8 đã bị revoke đột ngột.
-- Áp dụng vào pool thất bại, phải giữ trạng thái **not ready**.
-- Key/certificate mới chưa được consumer chấp nhận vì lệch trust chain hoặc cấu hình.
-- Token của workload thiếu quyền đọc version mới.
-- Snapshot có metadata thiếu hoặc không khớp nguồn.
+- Credential S8 was unexpectedly revoked.
+- Applying it to the pool failed, requiring **not ready** status.
+- The new key/certificate was rejected by consumers due to trust chain or config mismatch.
+- The workload token lacks permission to read the new version.
+- The snapshot lacks metadata or mismatches its source.
 
-Do đó, **bước publish** nên đến sau bước kiểm chứng tối thiểu và phải gắn với trạng thái ứng dụng (ready/degraded/unavailable). Không đánh dấu "rotation success" chỉ vì đã đổi một reference.
+Thus, the **publish step** should follow minimal validation and tie into application state (ready/degraded/unavailable). Never mark "rotation success" solely because a reference changed.
 
-## 11. Vòng đời certificate và Transit không phải cache lease thông thường
+## 11. Certificate Lifecycles and Transit Are Not Ordinary Lease Caches
 
-### 11.1. PKI certificate
+### 11.1. PKI Certificates
 
-Chứng thư X.509 có hạn hiệu lực `notAfter`, identity, issuer và private key. Một số luồng PKI không tạo lease động; Spring Vault hiện có `CertificateContainer` và `ManagedCertificate` để quản lý việc lấy/rotate chứng thư.
+X.509 certificates carry `notAfter` validity, identity, issuer, and a private key. Some PKI workflows do not create dynamic leases; Spring Vault now provides `CertificateContainer` and `ManagedCertificate` to manage fetching/rotating certificates.
 
-Đối với HTTPS client/server hoặc mTLS:
+For HTTPS clients/servers or mTLS:
 
-- Cần có certificate/key bundle hợp lệ **trước khi** TLS client/server sẵn sàng.
-- Phải rotate **trước** `notAfter` với khoảng đệm, xét thời gian truyền tải và khả năng các instance nhận khác thời điểm.
-- Cập nhật file PEM/keystore **không tự đảm bảo** một `SSLContext` hoặc `KeyManager` đã tạo lại nạp nội dung mới.
-- Kết nối TLS đã mở trước rotation có thể tiếp tục theo semantics connection; kết nối mới phải dùng certificate/trust chain phù hợp.
-- Khi thay CA/trust anchor, nên có giai đoạn chấp nhận CA cũ và mới nếu thiết kế trust yêu cầu, rồi thu hồi CA cũ đúng kế hoạch.
+- A valid certificate/key bundle is required **before** the TLS client/server reports ready.
+- Rotate **ahead of** `notAfter` with buffer for propagation and instances receiving updates at different times.
+- Updating PEM/keystore files **does not guarantee** an already-created `SSLContext` or `KeyManager` reloads new contents.
+- TLS connections opened before rotation may continue per connection semantics; new connections must use the matching certificate/trust chain.
+- When changing CAs/trust anchors, allow an overlap window accepting both old and new CAs if trust design requires, then retire the old CA cleanly.
 
-Không gán `lease_duration` của dynamic database secret cho thời hạn chứng thư. Hãy đọc `notBefore/notAfter` và trạng thái revocation/X.509 tại đúng lớp TLS.
+Never treat a dynamic database secret's `lease_duration` as a certificate lifetime. Read `notBefore/notAfter` and revocation/X.509 status at the proper TLS layer.
 
-### 11.2. Transit encryption
+### 11.2. Transit Encryption
 
-Transit engine thực hiện mã hóa/giải mã qua API như `transit/encrypt/orders`, quản lý key versions ở phía Vault. Một ciphertext có thể mang metadata key version; key rotation không tự làm mọi ciphertext cũ "hết hạn" theo một cache TTL giống database account.
+The Transit engine performs encryption/decryption via APIs like `transit/encrypt/orders`, managing key versions inside Vault. A ciphertext carries key-version metadata; key rotation does not automatically "expire" all old ciphertexts on a cache TTL like a database account.
 
-Khi cache kết quả Transit, phải phân biệt:
+When caching Transit results, distinguish:
 
-- Ciphertext có được lưu lại theo quy tắc dữ liệu nghiệp vụ hay không.
-- Context/nonce có ràng buộc với request không.
-- Plaintext trong bộ nhớ có được giữ lâu hơn cần thiết không.
-- Khi key rotation xảy ra có cần **rewrap** dữ liệu đã lưu theo chính sách không.
+- Whether ciphertexts may be persisted under business data rules.
+- Whether context/nonces bind tightly to specific requests.
+- Whether in-memory plaintext is held longer than necessary.
+- Whether key rotation requires **rewrapping** stored data per policy.
 
-Không cố sử dụng `SecretLeaseContainer` để renew một ciphertext. Nó không phải dynamic credential lease.
+Never try using `SecretLeaseContainer` to renew a ciphertext. It is not a dynamic credential lease.
 
-## 12. Chính sách khi Vault không truy cập được
+## 12. Policy When Vault Is Unreachable
 
-Một chiến lược cache phải xác định hành vi khi refresh/renew/rotate thất bại, trước khi sự cố xảy ra.
+Every caching strategy must define failure behavior for refresh/renew/rotate before an outage occurs.
 
-| Trạng thái | Hành vi thường hợp lý | Điều phải tránh |
+| State | Usually Reasonable Behavior | What to Avoid |
 | --- | --- | --- |
-| KV snapshot còn trong `maxAge`, Vault timeout ngắn | Có thể tiếp tục dùng trong khoảng đã được nghiệp vụ phê duyệt | Gia hạn cache vô hạn chỉ vì Vault lỗi |
-| KV snapshot vượt freshness deadline | Fail hoặc degrade theo policy, thử refresh có backoff | Mặc định dùng mãi mà không có alert |
-| Dynamic credential còn TTL và chưa bị phát hiện revoke | Có thể dùng theo lease/lifecycle policy với biên an toàn | Coi local TTL là bảo đảm chưa bị revoke |
-| Dynamic credential đã hết lease/bị revoke | Ngừng cấp credential đó cho kết nối mới, chuyển/rotate hoặc fail | "Grace period" tùy ý vượt hiệu lực Vault |
-| Certificate hết `notAfter` | Không tạo kết nối mới bằng chứng thư hết hạn; phát lại/rotate đúng cách | Tắt hostname/chain/expiry verification để hệ thống chạy tiếp |
-| Vault token không hợp lệ | `SessionManager` re-login nếu credential gốc hợp lệ | Lặp lại KV request bằng token stale vô hạn |
-| Rotation mới tới nhưng consumer apply thất bại | Giữ trạng thái phản ánh lỗi, quyết định rollback khi credential cũ còn thực sự hợp lệ | Báo rotation success trước khi kiểm tra consumer |
+| KV snapshot still within `maxAge`, brief Vault timeout | Can continue using within business-approved window | Extending cache indefinitely just because Vault errored |
+| KV snapshot past freshness deadline | Fail or degrade per policy; retry with backoff | Quietly using forever without alerting |
+| Dynamic credential still within TTL and no revocation detected | Can use per lease/lifecycle policy with safety margin | Treating local TTL as proof it was not revoked |
+| Dynamic credential lease expired/revoked | Stop handing it to new connections; rotate or fail | Arbitrary "grace period" past Vault validity |
+| Certificate past `notAfter` | Stop opening new connections with expired cert; re-issue/rotate properly | Disabling hostname/chain/expiry checks to stay up |
+| Invalid Vault token | `SessionManager` re-logins if underlying auth credential is valid | Infinitely repeating KV requests with a stale token |
+| New rotation arrives, consumer apply fails | Keep state reflecting failure; roll back only if old credential is genuinely still valid | Reporting rotation success before verifying consumer |
 
-**Fail-open hay fail-closed** là quyết định nghiệp vụ và an toàn. Với dữ liệu KV không nhạy cảm tới từng phút, việc dùng bản cache còn trong giới hạn freshness đã định có thể hợp lý. Với credential đã bị revoke hoặc certificate hết hạn, không thể "kéo dài hiệu lực" bằng cách cho phép cache dùng thêm vài phút.
+**Fail-open vs. fail-closed** is a business and safety decision. For KV data insensitive to minute-level staleness, serving a cached copy within its approved freshness bound may make sense. For revoked credentials or expired certificates, you cannot "extend validity" by letting a cache linger a few extra minutes.
 
-### 12.1. Giữ cache khi lỗi có nghĩa là gì?
+### 12.1. What Does Retaining Cache on Error Mean?
 
-Giữ snapshot cũ **trong giới hạn đã phê duyệt** khác với tự làm mới deadline mỗi lần Vault timeout. Không đặt `usableUntil = now + 10m` sau mỗi lỗi, vì như vậy một cache có thể tồn tại vô hạn khi Vault bị gián đoạn. Deadline phải dựa trên **lần nhận dữ liệu hợp lệ** hoặc bằng chứng gia hạn hợp lệ, không dựa trên lần retry thất bại.
+Keeping an old snapshot **within an approved bound** differs from resetting the deadline every time Vault times out. Never set `usableUntil = now + 10m` after each error, or a cache could survive indefinitely during a Vault outage. Deadlines must anchor to the **last valid data receipt** or valid renewal confirmation, never to failed retries.
 
-### 12.2. Retry và thundering herd
+### 12.2. Retries and Thundering Herds
 
-Khi snapshot hết thời hạn và nhiều request cùng cần refresh, tránh để mỗi thread tự gọi `vault.read(...)`. Dùng một nguồn làm mới có điều phối, bounded retries, backoff có jitter, timeout và circuit breaker phù hợp. **Không đồng bộ toàn bộ request nghiệp vụ** dưới một mutex chỉ để chặn nhiều lần refresh.
+When a snapshot expires and many requests need a refresh simultaneously, prevent every thread from calling `vault.read(...)`. Use a single coordinated refresher with bounded retries, jittered backoff, timeouts, and circuit breaking. **Never serialize all business requests** behind one mutex just to block concurrent refreshes.
 
-Một request PKI issue/rotation không nhất thiết idempotent: nếu retry mù quáng sau timeout, có thể cấp hai chứng thư. Ghi lại dấu vết an toàn để phân biệt kết quả đã tạo và tình huống thực sự thất bại.
+A PKI issue/rotation request is not inherently idempotent: blind retries after a timeout can issue duplicate certificates. Record safe markers distinguishing already-created outputs from genuine failures.
 
-## 13. Nhiều pod: dữ liệu có thể khác nhau tại cùng một thời điểm
+## 13. Multiple Pods: Data Can Differ Across Instances at the Same Time
 
-Trong một deployment 8 pod, có thể tồn tại 8 snapshot KV khác phiên bản hoặc 8 bộ dynamic credentials riêng. Đó không tự động là lỗi; cần xác định giới hạn sai lệch chấp nhận được và cơ chế rollout/refresh.
+In an 8-pod deployment, 8 KV snapshots at different versions or 8 independent dynamic credential sets can coexist. That is not automatically a bug; define acceptable skew limits and rollout/refresh mechanisms.
 
 ```mermaid
 flowchart LR
@@ -554,80 +554,80 @@ flowchart LR
     C --> CP[Consumer C]
 ```
 
-Đối với key cấu hình cần **thay đồng bộ toàn hệ thống**, một TTL đơn giản có thể không đáp ứng được yêu cầu nhất quán. Cân nhắc quy trình đổi version hai pha hoặc hợp đồng backward compatibility:
+For config keys requiring **system-wide synchronized cutover**, a simple TTL may fail consistency requirements. Consider a two-phase version transition or backward-compatibility contract:
 
-1. Phát hành cấu hình/credential mới nhưng vẫn cho phép bản cũ trong khoảng rollout khi an toàn.
-2. Phân phối thông báo version mới hoặc điều phối rolling restart.
-3. Mỗi pod tải và áp dụng S8; hệ thống xác minh readiness/metrics.
-4. Chỉ sau đó thu hồi bản cũ theo kế hoạch, nếu có quyền kiểm soát vòng đời.
-5. Khi rollout thất bại, rollback có hạn và bằng chứng còn hiệu lực của credential cũ.
+1. Publish new config/credentials while keeping the old version permitted across the rollout window when safe.
+2. Distribute new-version notifications or orchestrate a rolling restart.
+3. Each pod loads and applies S8; verify readiness/metrics.
+4. Only afterward retire the old version as planned, if lifecycle control permits.
+5. On rollout failure, perform bounded rollback backed by proof old credentials remain valid.
 
-Với **dynamic secrets gắn token của từng pod**, không cố ép tất cả pod dùng chung một `lease_id` hoặc raw secret; việc đó có thể phá cô lập danh tính và tạo điểm lỗi chung.
+For **dynamic secrets bound to each pod's token**, never force all pods to share a single `lease_id` or raw secret; that breaks identity isolation and creates a shared blast radius.
 
-## 14. Security: dữ liệu đã nhận cũng là secret cần bảo vệ
+## 14. Security: Retrieved Data Remains a Secret Requiring Protection
 
-Một cache làm tăng số bản sao credential tồn tại trong hệ thống. Dù Vault đảm bảo encryption at rest ở backend, **bản sao trong Java process vẫn là dữ liệu nhạy cảm**.
+Caching increases how many credential copies exist in the system. Even though Vault enforces encryption at rest in the backend, **copies inside the Java process remain sensitive data**.
 
-- Giới hạn đối tượng có quyền đọc snapshot; không đưa cache vào HTTP response, debug endpoint, exception message hay serialization.
-- Tránh ghi raw credentials, Vault token, JWT, private key, secret JSON và lease ID chưa được phân loại vào log/traces/metrics labels.
-- Hạn chế heap dump và crash dump ở môi trường production; chúng có thể chứa `String`/byte array của secret.
-- Không đưa secret vào `@Cacheable` hoặc distributed cache mặc định khi chưa biết serializer, TTL, encryption, access controls và leak path.
-- Khi cần gỡ secret khỏi bộ nhớ, hiểu giới hạn của JVM: không thể bảo đảm mọi bản sao `String` được xóa ngay; thiết kế giảm thời gian sống và không tạo bản sao mới không cần thiết.
-- Dùng TLS, policy tối thiểu cho đường dẫn KV/Database/Transit/PKI, và phân tách token scope theo workload.
-- Không dùng cache lâu hạn để che việc token/role sai policy hoặc Vault tạm unreachable.
+- Restrict who can read snapshots; never expose caches in HTTP responses, debug endpoints, exception messages, or serialization.
+- Avoid writing raw credentials, Vault tokens, JWTs, private keys, secret JSON, or unclassified lease IDs to logs, traces, or metric labels.
+- Restrict heap dumps and crash dumps in production; they can contain secret `String`/byte arrays.
+- Do not place secrets into `@Cacheable` or default distributed caches without vetting serializers, TTLs, encryption, access controls, and leak paths.
+- When clearing secrets from memory, respect JVM limits: `String` copies cannot be guaranteed wiped immediately; design to minimize lifetimes and avoid unnecessary copies.
+- Enforce TLS, least-privilege policies on KV/Database/Transit/PKI paths, and workload-scoped tokens.
+- Never use long-lived caches to mask misconfigured token/role policies or unreachable Vault setups.
 
-Một **cache TTL** chỉ là quy tắc sử dụng tại Java; nó **không thu hồi** credential tại Vault hoặc hệ thống đích. Muốn vô hiệu một secret đã lộ cần revoke/rotate từ nguồn và kiểm tra downstream.
+A **cache TTL** is strictly a Java-side usage rule; it **does not revoke** credentials at Vault or target systems. To invalidate an exposed secret, revoke/rotate at the source and check downstream.
 
-## 15. Giám sát, SLO và dấu hiệu dữ liệu bị stale
+## 15. Monitoring, SLOs, and Stale-Data Indicators
 
-Để vận hành rotation, cần biết **dữ liệu đang có**, **dữ liệu đang được dùng** và **mức độ lệch nhau**.
+Operating rotation requires knowing **what data is held**, **what data is actively used**, and **how far they diverge**.
 
-| Metric hoặc tín hiệu tự thiết kế | Ý nghĩa |
+| Custom Metric or Signal | Meaning |
 | --- | --- |
-| `secret_snapshot_age_seconds` | Tuổi bản sao tính từ lần lấy/refresh hợp lệ |
-| `secret_snapshot_remaining_use_seconds` | Thời gian còn lại đến deadline sử dụng cục bộ |
-| `secret_refresh_success_total` / `failure_total` | Lượt refresh thành công/thất bại theo path class |
-| `lease_renew_success_total` / `failure_total` | Đếm lượt renew dynamic lease |
-| `secret_rotation_success_total` | Chỉ tăng khi đã áp dụng vào consumer theo hợp đồng |
-| `secret_consumer_apply_failures_total` | Phát hiện event nhận được nhưng client/pool không áp dụng |
-| `db_new_connection_failures_total` | Dấu hiệu credential đã hết hiệu lực hoặc pool chưa chuyển |
-| `kv_version_lag` | Độ lệch phiên bản giữa cache và nguồn biết được (nếu có quyền/khả năng đo) |
-| `certificate_days_until_expiry` | Cảnh báo trước khi mTLS certificate hết hạn |
-| Vault audit records | Xác minh request đọc/renew/revoke/issue theo đường dẫn, không log raw secret |
+| `secret_snapshot_age_seconds` | Snapshot age since last valid fetch/refresh |
+| `secret_snapshot_remaining_use_seconds` | Time remaining until local usability deadline |
+| `secret_refresh_success_total` / `failure_total` | Successful/failed refreshes by path class |
+| `lease_renew_success_total` / `failure_total` | Dynamic lease renewal count |
+| `secret_rotation_success_total` | Increments only once applied to consumer per contract |
+| `secret_consumer_apply_failures_total` | Detects events received yet not applied by client/pool |
+| `db_new_connection_failures_total` | Indicator of expired credentials or unswitched pool |
+| `kv_version_lag` | Version lag between cache and known source (if authorized/measurable) |
+| `certificate_days_until_expiry` | Pre-expiry warning for mTLS certificates |
+| Vault audit records | Verifies read/renew/revoke/issue requests by path without logging raw secrets |
 
-Các metric trên là **gợi ý thiết kế**, không phải tên metric tự động do Spring Vault xuất. Tránh đưa `lease_id`, username, token, resource path chứa định danh nhạy cảm vào label. Dùng nhãn cardinality thấp như engine kind, workload, outcome, error category.
+These metrics are **design suggestions**, not automatic Spring Vault metric names. Avoid putting `lease_id`, usernames, tokens, or sensitive resource paths into labels. Use low-cardinality labels like engine kind, workload, outcome, and error category.
 
-Một SLO phù hợp cho KV có thể là "**99,9% request dùng snapshot được xác nhận không quá 5 phút tuổi**"; dynamic credentials nên thêm "**không tạo kết nối mới bằng credential đã biết bị revoke**" và thời gian phát hiện/apply rotation. SLO cần đo ở **consumer**, không chỉ ở thời điểm Vault trả response.
+A sensible KV SLO could be **"99.9% of requests use a snapshot verified no older than 5 minutes"**; dynamic credentials should add **"zero new connections opened with credentials known to be revoked"** and rotation detection/apply latency. Measure SLOs at the **consumer**, not only when Vault returns a response.
 
-## 16. Kiểm thử theo ba ranh giới
+## 16. Testing Across Three Boundaries
 
-### 16.1. Unit test: deadline và thứ tự cập nhật
+### 16.1. Unit Tests: Deadlines and Update Ordering
 
-Dùng `Clock.fixed` / `Clock.offset` để xác minh:
+Use `Clock.fixed` / `Clock.offset` to verify:
 
-1. Snapshot được nhận trước deadline, thread có thể đọc.
-2. Tại đúng `usableUntil`, snapshot bị từ chối (quy tắc `isBefore`).
-3. Generation cũ đến muộn không ghi đè generation mới.
-4. Invalidate generation cũ không xóa generation mới.
-5. Một đợt refresh thất bại không tự gia hạn deadline.
-6. Một snapshot là unit dữ liệu bất biến: username/password đi cùng nhau.
+1. Snapshots are readable by threads before the deadline.
+2. Right at `usableUntil`, the snapshot is rejected (`isBefore` semantics).
+3. Late older generations never overwrite newer generations.
+4. Invalidating an older generation never deletes a newer generation.
+5. Failed refreshes never extend the deadline.
+6. A snapshot is an atomic data unit: username and password move together.
 
-Những test này không cần Vault thật, chạy nhanh và có kết quả xác định.
+These tests need no real Vault, run quickly, and produce deterministic results.
 
-### 16.2. Component test: event và consumer
+### 16.2. Component Tests: Events and Consumers
 
-Dùng mock Vault/HTTP transport cùng event test fixture:
+Use mocked Vault/HTTP transport alongside event test fixtures:
 
-- `SecretLeaseCreatedEvent` → lần đầu nạp credential vào lớp consumer.
-- `AfterSecretLeaseRenewedEvent` → cập nhật metadata TTL nhưng không tạo pool mới thừa.
-- `SecretLeaseRotatedEvent` → áp dụng generation mới đúng một lần.
-- `SecretLeaseExpiredEvent` → không cấp snapshot cũ cho connection mới.
-- `SecretLeaseErrorEvent` → báo lỗi, giữ deadline cũ, retry giới hạn.
-- Thử apply thất bại một nửa: consumer phải giữ trạng thái đúng, không đánh dấu rotation success.
-- Thử event đến không theo thứ tự để xác minh generation guard.
-- Đảm bảo listener thread-safe, shutdown dọn scheduler/task đúng cách.
+- `SecretLeaseCreatedEvent` → loads initial credentials into the consumer layer.
+- `AfterSecretLeaseRenewedEvent` → updates TTL metadata without needlessly creating a new pool.
+- `SecretLeaseRotatedEvent` → applies the new generation exactly once.
+- `SecretLeaseExpiredEvent` → stops supplying the old snapshot to new connections.
+- `SecretLeaseErrorEvent` → reports error, preserves old deadline, bounds retries.
+- Simulate half-failed apply: consumer must hold consistent state and never record rotation success.
+- Send out-of-order events to verify generation guards.
+- Verify thread-safe listeners and clean scheduler/task teardown on shutdown.
 
-### 16.3. Integration test: Vault + PostgreSQL hoặc backend thật
+### 16.3. Integration Tests: Vault + PostgreSQL or Real Backend
 
 ```mermaid
 sequenceDiagram
@@ -636,92 +636,92 @@ sequenceDiagram
     participant Vault as Vault test
     participant DB as PostgreSQL test
 
-    Test->>App: Khởi tạo workload, request DB
+    Test->>App: Start workload, make DB request
     App->>Vault: database/creds/readonly
-    Vault-->>App: L1 (TTL ngắn)
-    App->>DB: Tạo connection mới từ L1
+    Vault-->>App: L1 (short TTL)
+    App->>DB: Open new connection from L1
     DB-->>App: OK
-    Test->>Vault: Điều kiện renew/rotate/revoke L1 (test only)
-    Vault-->>App: Sự kiện qua SecretLeaseContainer
-    App->>Vault: Yêu cầu/nhận L2 khi cần
+    Test->>Vault: Trigger L1 renew/rotate/revoke (test only)
+    Vault-->>App: Events via SecretLeaseContainer
+    App->>Vault: Request/receive L2 when needed
     Vault-->>App: L2
-    App->>DB: Tạo connection mới bằng L2
+    App->>DB: Open new connection using L2
     DB-->>App: OK
-    Test->>App: Xác minh pool đã chuyển và L1 không còn được cấp
+    Test->>App: Verify pool switched and L1 is no longer issued
 ```
 
-Các assertion quan trọng:
+Key assertions:
 
-1. Container lấy được secret và ghi nhận một lease gắn với workload test.
-2. Khi renew thành công, lease còn hợp lệ theo Vault; không giả định credential mới đã được phát hành.
-3. Khi rotation xảy ra, credential mới thực sự được consumer đưa vào connection mới.
-4. Revoke L1 làm credential L1 không còn hợp lệ theo backend sau khi revoke được xử lý; **kết nối đã mở** có thể có semantics riêng của DB.
-5. Nếu Vault token cha bị revoke, lease con có thể bị ảnh hưởng; không đánh đồng token TTL với secret lease TTL.
-6. Cleanup luôn thực hiện trong `finally`: stop/destroy container, thu hồi lease test còn sống, dọn database/test containers và tránh revoke theo prefix rộng trên Vault chia sẻ.
+1. Container acquires secret and records a lease tied to the test workload.
+2. When renewal succeeds, the lease stays valid per Vault; do not assume new credentials were issued.
+3. When rotation occurs, the consumer genuinely passes new credentials into new connections.
+4. Revoking L1 invalidates L1 credentials on the backend once processed; **already-open connections** follow DB-specific semantics.
+5. If the parent Vault token is revoked, child leases can be affected; never equate token TTL with secret lease TTL.
+6. Always run cleanup in `finally`: stop/destroy the container, revoke leftover test leases, clean up test databases/containers, and avoid broad prefix revocations on shared Vaults.
 
-Dùng **TTL ngắn với deadline hữu hạn** cho một số integration tests; unit test logic thời gian nên dùng clock giả để không làm CI chậm. Đối với Kubernetes, AWS hoặc Azure identity thực, cần test theo môi trường riêng: Testcontainers Vault không tự xác minh được tất cả workload-identity protocols.
+Use **short TTLs with bounded deadlines** for selected integration tests; unit tests for timing logic should use fake clocks so CI stays fast. For real Kubernetes, AWS, or Azure identities, test in matching environments: Testcontainers Vault cannot validate all workload-identity protocols on its own.
 
-## 17. Những lỗi phổ biến và cách suy ra nguyên nhân
+## 17. Common Symptoms and Root Cause Mapping
 
-| Biểu hiện | Nguyên nhân có thể | Kiểm tra trước |
+| Symptom | Possible Cause | Check First |
 | --- | --- | --- |
-| Vault đã có KV version mới, app vẫn dùng cũ | Snapshot/cache hoặc bean bind tại startup | TTL refresh, version, ConfigData, bean lifecycle |
-| `SecretLeaseRotatedEvent` có nhưng DB vẫn 403/invalid password | Consumer/pool chưa dùng credential mới | Pool config, open connections, apply failures |
-| Dữ liệu vừa renew nhưng cache báo hết hạn | Không cập nhật expiry metadata sau renew | State model, scheduling, clock |
-| Cache còn hạn nhưng Vault báo lease invalid | Lease bị revoke sớm/token cha bị thu hồi | Lease lookup, auth logs, error event |
-| Sau startup 10 pod thấy dữ liệu không đồng nhất | Mỗi pod refresh ở mốc khác nhau | Deployment/refresh propagation, KV version lag |
-| Cache bị đảo từ version 8 xuống 7 | Refresh response cũ đến muộn và overwrite | Version guard, concurrent producer |
-| 100 request đồng thời khiến Vault tăng tải | Cache miss tạo refresh per request | Single-flight, bounded concurrency |
-| Certificate file mới nhưng TLS vẫn dùng cert cũ | `SSLContext`/pool chưa reload | Key manager, trust manager, connection lifetime |
-| Chỉ cập nhật password nhưng DB vẫn lỗi | Username/password bị cập nhật lệch thế hệ | Atomic snapshot và pool cutover |
-| Vault tạm down làm cache sống vô hạn | Mỗi retry tự gia hạn local TTL | Deadline dựa trên lần nhận/renew hợp lệ |
+| Vault has new KV version, app still uses old | Startup snapshot/cache or bound bean | TTL refresh, version, ConfigData, bean lifecycle |
+| `SecretLeaseRotatedEvent` fired, yet DB returns 403/invalid password | Consumer/pool not using new credentials yet | Pool config, open connections, apply failures |
+| Data just renewed, yet cache reports expired | Expiry metadata not updated after renewal | State model, scheduling, clock |
+| Cache still within deadline, yet Vault says lease invalid | Lease revoked early / parent token revoked | Lease lookup, auth logs, error events |
+| After startup, 10 pods see inconsistent data | Pods refresh on staggered schedules | Deployment/refresh propagation, KV version lag |
+| Cache reverted from version 8 back to 7 | Late old refresh response overwrote newer one | Version guard, concurrent producers |
+| 100 concurrent requests spike Vault load | Cache miss triggers per-request refresh | Single-flight, bounded concurrency |
+| Certificate file updated, yet TLS still uses old cert | `SSLContext`/pool not reloaded | Key manager, trust manager, connection lifetime |
+| Updated only password, yet DB still fails | Username/password updated across mismatched generations | Atomic snapshot and pool cutover |
+| Temporary Vault outage keeps cache alive forever | Each retry resets local TTL | Anchor deadline to valid receipt/renewal |
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. Tại sao việc một `VaultTemplate.read(...)` thành công không chứng minh bean đang dùng sẽ tự thay đổi khi Vault cập nhật KV?
-2. Phạm vi `SessionManager` khác gì với phạm vi cache credential động và phạm vi JDBC connection pool?
-3. `lease_duration` của dynamic database secret khác gì với TTL gợi ý hoặc version của KV?
-4. Vì sao cache deadline không bảo đảm credential sẽ còn dùng được nếu bị Vault revoke sớm?
-5. Renew lease và rotate credential khác nhau thế nào? Có cần tạo pool mới sau mọi lần renew không?
-6. Nếu hai refresh KV trả version 7 và 8 theo thứ tự hoàn tất ngược nhau, làm sao tránh đè snapshot mới?
-7. Vì sao `@Value` của một bean và một file secret volume đã đổi có thể chưa đồng bộ?
-8. Khi nào nên tạo pool mới rồi chuyển traffic thay vì chỉ sửa username/password trong pool cũ?
-9. Vì sao một `SecretLeaseRotatedEvent` không đủ để xác nhận hệ thống có thể tạo connection DB mới?
-10. Nếu Vault mất mạng khi KV cache còn 3 phút trước deadline, chính sách stale-while-error cần ràng buộc gì?
-11. Tại sao một cache phân tán chứa raw credential có thể làm phạm vi bảo mật rộng hơn?
-12. Khi nào ứng dụng cần để ý `CertificateContainer`, và tại sao không dùng `SecretLeaseContainer` cho mọi chứng thư?
-13. Key rotation trong Transit có làm ciphertext cũ hết hạn theo một lease hay không?
-14. Những metric nào cho biết rotation thành công **ở consumer**, ngoài việc Vault báo thành công?
+1. Why does a successful `VaultTemplate.read(...)` not prove running beans will auto-update when Vault updates KV?
+2. How does `SessionManager` scope differ from dynamic-credential cache scope and JDBC connection pool scope?
+3. How does a dynamic database secret's `lease_duration` differ from a KV hint TTL or version?
+4. Why can a local cache deadline not guarantee credentials stay usable if Vault revokes early?
+5. How do lease renewal and credential rotation differ? Should you rebuild pools after every renewal?
+6. If two KV refreshes return versions 7 and 8 in reverse completion order, how do you prevent overwriting the newer snapshot?
+7. Why can a bean's `@Value` field and an updated secret-volume file become out of sync?
+8. When should you build a new pool and shift traffic instead of mutating username/password on the existing pool?
+9. Why is `SecretLeaseRotatedEvent` insufficient to verify the system can open new DB connections?
+10. If Vault goes unreachable while a KV cache has 3 minutes left before deadline, what bounds must a stale-while-error policy enforce?
+11. Why can a distributed cache holding raw credentials widen the security blast radius?
+12. When should an application care about `CertificateContainer`, and why not use `SecretLeaseContainer` for every certificate?
+13. Does key rotation in Transit expire old ciphertexts on a lease timer?
+14. Which metrics demonstrate rotation succeeded **at the consumer**, beyond Vault reporting success?
 
-## 19. Checklist thiết kế cache và rotation
+## 19. Cache and Rotation Design Checklist
 
-- [ ] Mỗi secret được phân loại: KV, dynamic lease, Vault token, PKI certificate hoặc Transit operation.
-- [ ] Có cache scope rõ theo workload/identity và consumer; không dùng global cache raw secret theo mặc định.
-- [ ] Ghi rõ freshness SLA, usableUntil, safety margin, hành vi refresh/renew/revoke/rotate.
-- [ ] Không lấy token TTL làm KV cache TTL hoặc certificate expiry.
-- [ ] Snapshot credentials được publish atomically; có generation/version guard và chống event đến muộn.
-- [ ] Refresh có single-flight, timeout, retry bounded, backoff có jitter và cleanup.
-- [ ] `SecretLeaseContainer` / `ManagedSecret` hoặc lớp tương ứng được quản lý lifecycle đúng cách.
-- [ ] Khi rotate, downstream pool/client/SSL context thực sự nạp dữ liệu mới; có kiểm tra healthy connection.
-- [ ] Khi consumer apply thất bại, trạng thái readiness phản ánh thực tế, không báo thành công giả.
-- [ ] KV v2 có chiến lược cập nhật version/refresh rõ; bean bootstrap không giữ giá trị cũ vô hạn.
-- [ ] Có xử lý Vault outage theo policy nhưng không tự kéo dài hiệu lực credential đã revoke.
-- [ ] Có test fake clock, event/concurrency và integration test Vault + backend có thể revoke.
-- [ ] Mọi log/metric/trace, heap dump và debug endpoint được kiểm soát để không lộ secret.
+- [ ] Every secret is classified: KV, dynamic lease, Vault token, PKI certificate, or Transit operation.
+- [ ] Cache scope is explicit per workload/identity and consumer; no global raw-secret cache by default.
+- [ ] Freshness SLA, `usableUntil`, safety margin, and refresh/renew/revoke/rotate behaviors are documented.
+- [ ] Token TTL is never used as KV cache TTL or certificate expiry.
+- [ ] Credential snapshots are published atomically with generation/version guards against late events.
+- [ ] Refresh uses single-flight, timeouts, bounded retries, jittered backoff, and proper cleanup.
+- [ ] `SecretLeaseContainer` / `ManagedSecret` or equivalent components follow proper lifecycle management.
+- [ ] On rotation, downstream pools/clients/SSL contexts genuinely load new data and probe healthy connections.
+- [ ] When consumer apply fails, readiness reflects reality rather than reporting false success.
+- [ ] KV v2 has an explicit version/refresh strategy; bootstrap beans do not retain stale values forever.
+- [ ] Vault outage handling follows policy without extending revoked credentials.
+- [ ] Fake-clock, event/concurrency, and integration tests cover Vault + revocable backends.
+- [ ] All logs/metrics/traces, heap dumps, and debug endpoints are locked down against secret leaks.
 
-## 20. Ghi nhớ và tài liệu tham khảo
+## 20. Summary and References
 
-**Phạm vi lưu đệm** trả lời câu hỏi **ai đang giữ và chia sẻ bản sao secret**. **Thời hạn sử dụng** trả lời câu hỏi **bản sao ấy được dùng tới khi nào và ai sẽ thay thế nó**. Với Spring Vault, trách nhiệm nhận token thuộc `SessionManager`; vòng đời leased secret thuộc `SecretLeaseContainer`/`ManagedSecret`; property source/KV và consumer có cơ chế refresh riêng; TLS certificate còn có chu kỳ phát hành/đổi certificate. Các lớp này phải liên kết qua một hợp đồng trạng thái rõ ràng.
+**Cache scope** answers **who holds and shares a copy of the secret**. **Usability lifetime** answers **how long that copy may be used and who replaces it**. In Spring Vault, acquiring tokens belongs to `SessionManager`; leased secret lifecycles belong to `SecretLeaseContainer`/`ManagedSecret`; property sources/KV and consumers have dedicated refresh mechanisms; TLS certificates also follow issuance/swap cycles. These layers must connect through an explicit state contract.
 
-Tài liệu tham khảo chính thức:
+Official documentation:
 
 - [Spring Vault — Credentials Rotation: SecretLeaseContainer, ManagedSecret, CertificateContainer](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
-- [Spring Vault — Property Sources và refresh/rotation](https://docs.spring.io/spring-vault/reference/vault/propertysource.html)
+- [Spring Vault — Property Sources and refresh/rotation](https://docs.spring.io/spring-vault/reference/vault/propertysource.html)
 - [Spring Vault API — SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html)
 - [Spring Vault API — Lease Events](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/event/package-summary.html)
 - [Spring Cloud Vault — ConfigData](https://docs.spring.io/spring-cloud-vault/docs/current/reference/html/config-data.html)
-- [HashiCorp Vault — Lease, Renew và Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease)
+- [HashiCorp Vault — Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease)
 - [HashiCorp Vault — KV secrets engine](https://developer.hashicorp.com/vault/docs/secrets/kv)
 - [HashiCorp Vault — Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases)
 - [HashiCorp Vault — PKI secrets engine](https://developer.hashicorp.com/vault/docs/secrets/pki)
-- [HikariCP — Runtime ConfigMXBean và PoolMXBean](https://github.com/brettwooldridge/HikariCP/wiki/FAQ)
+- [HikariCP — Runtime ConfigMXBean and PoolMXBean](https://github.com/brettwooldridge/HikariCP/wiki/FAQ)

@@ -1,35 +1,35 @@
-# Tổng hợp biến kết nối từ dữ liệu máy được phát hiện trong Ansible
+# Synthesizing Connection Variables from Discovered Host Data in Ansible
 
-## 1. Từ danh sách máy được phát hiện đến inventory dùng được
+## 1. From a Discovered Machine List to a Usable Inventory
 
-Khi hạ tầng thay đổi liên tục, việc tự ghi từng địa chỉ IP vào inventory tĩnh nhanh chóng trở nên thiếu chính xác: máy ảo được tạo hoặc xóa, IP thay đổi, các máy được chuyển môi trường và nhóm vận hành mở rộng. **Dynamic inventory (inventory động)** cho phép Ansible lấy danh sách host từ một nguồn như API cloud, hệ thống quản lý máy chủ, CMDB hoặc hệ thống triển khai.
+When infrastructure changes continuously, writing individual IP addresses into a static inventory quickly becomes inaccurate: virtual machines are created or deleted, IPs change, hosts move between environments, and operational groups scale out. **Dynamic inventory** lets Ansible pull the host list from a source such as a cloud API, server management platform, CMDB, or deployment system.
 
-Tuy nhiên, chỉ biết “có máy nào” chưa đủ để Ansible kết nối đúng. Mỗi host được phát hiện còn cần được **tổng hợp thông tin kết nối** thành các biến inventory phù hợp. Ví dụ, một API trả về mã máy, IP nội bộ, hệ điều hành, trạng thái, nhãn môi trường và chính sách truy cập; Ansible cần một tên host ổn định, địa chỉ có thể truy cập và phương thức đăng nhập tương ứng.
+However, merely knowing "which machines exist" is not enough for Ansible to connect properly. Each discovered host also needs its **connection information synthesized** into appropriate inventory variables. For example, an API returns a machine ID, internal IP, operating system, state, environment label, and access policy; Ansible needs a stable host name, a reachable address, and the corresponding login method.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ~~~mermaid
 flowchart TD
-    DISCOVERY["API / Cloud / CMDB<br/>Thông tin máy được phát hiện"]
-    FILTER["Lọc: scope, trạng thái, nhãn quản lý"]
-    ID["Xác định tên host duy nhất<br/>inventory_hostname"]
-    MAP["Chuẩn hóa thông tin kết nối<br/>ansible_host, ansible_user, ansible_port..."]
-    GROUP["Tạo nhóm từ thuộc tính<br/>env_prod, env_stage, os_linux..."]
-    INVENTORY["Inventory đã tổng hợp<br/>groups + hostvars"]
-    EXEC["Playbook chọn host<br/>và kết nối tới managed nodes"]
+    DISCOVERY["API / Cloud / CMDB<br/>Discovered host information"]
+    FILTER["Filter: scope, state, management label"]
+    ID["Determine unique host name<br/>inventory_hostname"]
+    MAP["Normalize connection info<br/>ansible_host, ansible_user, ansible_port..."]
+    GROUP["Build groups from attributes<br/>env_prod, env_stage, os_linux..."]
+    INVENTORY["Synthesized inventory<br/>groups + hostvars"]
+    EXEC["Playbook selects hosts<br/>and connects to managed nodes"]
     DISCOVERY --> FILTER --> ID --> MAP --> GROUP --> INVENTORY --> EXEC
 ~~~
 
-Hai cách phổ biến để tạo inventory động là:
+Two common ways to generate dynamic inventory are:
 
-- **Inventory plugin**: Ansible nạp plugin của nhà cung cấp hoặc collection, plugin truy vấn nguồn dữ liệu và tạo host, group cùng biến. Đây thường là lựa chọn ưu tiên khi đã có plugin phù hợp.
-- **Inventory script**: Một chương trình xuất JSON theo định dạng Ansible yêu cầu; phù hợp khi nguồn dữ liệu đặc thù hoặc cần logic tổng hợp riêng.
+- **Inventory plugin**: Ansible loads a provider or collection plugin that queries the data source and creates hosts, groups, and variables. This is usually the preferred choice when a suitable plugin exists.
+- **Inventory script**: A program outputting JSON in Ansible's required format; suitable when the data source is specialized or needs custom synthesis logic.
 
-Bài này tập trung vào việc **biến dữ liệu máy được phát hiện thành biến kết nối và nhóm host chính xác**, đồng thời giải thích cách kiểm chứng kết quả trước khi áp dụng playbook, role hoặc template Jinja2 lên nhiều máy.
+This lesson focuses on **turning discovered machine data into accurate connection variables and host groups**, and explains how to verify results before applying playbooks, roles, or Jinja2 templates across many machines.
 
-## 2. Phân biệt dữ liệu nguồn, tên host và biến kết nối
+## 2. Distinguishing Source Data, Host Names, and Connection Variables
 
-Giả sử hệ thống quản lý VM trả về một bản ghi:
+Suppose a VM management system returns a record:
 
 ~~~json
 {
@@ -44,23 +44,23 @@ Giả sử hệ thống quản lý VM trả về một bản ghi:
 }
 ~~~
 
-Đây là **metadata của nguồn phát hiện**, chưa phải các biến Ansible. Ta cần quyết định cách ánh xạ:
+This is **metadata from the discovery source**, not yet Ansible variables. We must decide how to map it:
 
-| Trường nguồn | Ý nghĩa | Cách dùng trong inventory |
+| Source field | Meaning | How to use in inventory |
 |---|---|---|
-| `id` | Định danh duy nhất của VM trong phạm vi phát hiện | Có thể dùng làm `inventory_hostname` |
-| `state` | Tình trạng máy | Chỉ chọn máy phù hợp, thường là `running` |
-| `managed` | Máy có thuộc phạm vi được Ansible quản lý? | Lọc trước khi tạo host |
-| `os_family` | Loại hệ điều hành | Chọn loại kết nối, nhóm và profile |
-| `environment` | Môi trường quản lý | Tạo nhóm như `env_prod`, `env_stage` |
-| `private_ip` | IP nội bộ | Ứng viên cho `ansible_host` nếu control node truy cập được |
-| `public_ip` | IP công khai | Không tự dùng làm đích kết nối chỉ vì trường này tồn tại |
-| `connection_profile` | Tên chính sách kết nối đã thống nhất | Tra bảng profile để chọn user, port và connection |
+| `id` | Unique identifier of the VM within discovery scope | Can be used as `inventory_hostname` |
+| `state` | Machine state | Select only eligible machines, usually `running` |
+| `managed` | Is the machine within Ansible's managed scope? | Filter before creating the host |
+| `os_family` | Operating system family | Select connection type, groups, and profile |
+| `environment` | Managed environment | Build groups like `env_prod`, `env_stage` |
+| `private_ip` | Internal IP | Candidate for `ansible_host` if reachable from control node |
+| `public_ip` | Public IP | Do not automatically use as connection target just because it exists |
+| `connection_profile` | Agreed connection policy name | Look up profile table to select user, port, and connection |
 
-Kết quả có thể là:
+The result might look like:
 
 ~~~yaml
-# Minh họa hostvars của vm-prod-21
+# Illustrative hostvars for vm-prod-21
 ansible_host: 10.20.1.21
 ansible_connection: ssh
 ansible_user: automation
@@ -69,75 +69,75 @@ deployment_env: prod
 discovered_id: vm-prod-21
 ~~~
 
-Tên host logic `vm-prod-21` là **inventory hostname**. `ansible_host` là địa chỉ được connection plugin sử dụng để kết nối; hai giá trị không cần trùng nhau. Một số biến có tiền tố `ansible_` ảnh hưởng trực tiếp đến cách Ansible thực thi, còn `deployment_env` và `discovered_id` là biến dữ liệu do hệ thống đặt tên.
+The logical host name `vm-prod-21` is the **inventory hostname**. `ansible_host` is the address used by the connection plugin to connect; the two values do not need to match. Variables prefixed with `ansible_` directly affect how Ansible executes, whereas `deployment_env` and `discovered_id` are custom data variables.
 
-> Các địa chỉ IP và tên VM trong bài là dữ liệu minh họa. `198.51.100.0/24` là dải dành cho tài liệu; các địa chỉ riêng `10.x.x.x` chỉ có thể truy cập nếu môi trường mạng thực tế cho phép.
+> IP addresses and VM names in this lesson are illustrative data. `198.51.100.0/24` is reserved for documentation; `10.x.x.x` private addresses are reachable only if the actual network environment permits.
 
-## 3. Những biến kết nối cần biết
+## 3. Essential Connection Variables to Know
 
-| Biến Ansible | Chức năng | Lưu ý khi tổng hợp |
+| Ansible variable | Function | Notes when synthesizing |
 |---|---|---|
-| `ansible_host` | Địa chỉ hoặc DNS đích | Phải có tuyến mạng phù hợp từ control node hoặc từ điểm thực hiện kết nối |
-| `ansible_connection` | Connection plugin, ví dụ `ssh` hoặc `winrm` | Chọn theo hệ thống đích và cách quản trị |
-| `ansible_user` | Tài khoản kết nối | Lấy từ chính sách quản trị đáng tin cậy; tránh nhận tùy ý từ tag không kiểm soát |
-| `ansible_port` | Cổng kết nối | Có thể giữ giá trị mặc định của plugin nếu không cần ghi đè |
-| `ansible_ssh_private_key_file` | Đường dẫn tệp khóa SSH phía control node | Chỉ sử dụng đường dẫn tồn tại trong môi trường thực thi, bảo vệ quyền truy cập |
-| `ansible_ssh_common_args` | Tùy chọn bổ sung cho kết nối SSH, như cấu hình ProxyJump | Phải quản lý cẩn thận cú pháp và nguồn dữ liệu |
-| `ansible_become`, `ansible_become_user` | Quy định nâng quyền sau khi kết nối | Là quyết định quyền thực thi, không đồng nghĩa với tài khoản SSH |
-| `ansible_python_interpreter` | Python interpreter dùng cho module Python trên host đích | Chỉ đặt khi có thông tin đáng tin cậy; có thể để Ansible tự phát hiện |
+| `ansible_host` | Target IP address or DNS name | Must have a valid network route from the control node or execution point |
+| `ansible_connection` | Connection plugin, e.g., `ssh` or `winrm` | Choose based on target system and administration model |
+| `ansible_user` | Connection user account | Source from a trusted management policy; avoid arbitrary unverified tags |
+| `ansible_port` | Connection port | Can keep the plugin default if no override is needed |
+| `ansible_ssh_private_key_file` | Path to SSH key file on the control node | Only use paths existing in the runtime environment; protect file permissions |
+| `ansible_ssh_common_args` | Extra SSH connection options, such as ProxyJump settings | Manage syntax and data sources carefully |
+| `ansible_become`, `ansible_become_user` | Privilege escalation rules after connecting | An execution privilege decision, distinct from the SSH login account |
+| `ansible_python_interpreter` | Python interpreter used for Python modules on target host | Set only with reliable info; otherwise let Ansible auto-detect |
 
-Với Windows, connection plugin có thể là `winrm` hoặc `psrp` cùng cổng, phương thức xác thực và thiết lập TLS tương ứng. Với thiết bị mạng, có thể cần plugin như `ansible.netcommon.network_cli` hoặc `ansible.netcommon.httpapi` và biến `ansible_network_os`. Không nên gán `ssh` hoặc `ansible_python_interpreter` cho mọi host bất kể loại hệ thống.
+For Windows, the connection plugin may be `winrm` or `psrp` with the matching port, authentication method, and TLS settings. For network devices, plugins like `ansible.netcommon.network_cli` or `ansible.netcommon.httpapi` and `ansible_network_os` may be needed. Do not blindly assign `ssh` or `ansible_python_interpreter` to all hosts regardless of platform.
 
-### Khi nào cần đặt `ansible_host`?
+### When Do You Need to Set `ansible_host`?
 
-Giả sử inventory hostname là `vm-prod-21` nhưng DNS không phân giải tên này. Nếu ta đặt:
+Suppose the inventory hostname is `vm-prod-21`, but DNS does not resolve that name. If you set:
 
 ~~~yaml
 ansible_host: 10.20.1.21
 ~~~
 
-Ansible sẽ dùng `10.20.1.21` làm đích kết nối khi dùng connection plugin tương ứng. Tên `vm-prod-21` vẫn được dùng trong `hosts`, `--limit` và `inventory_hostname`.
+Ansible will use `10.20.1.21` as the connection target when using the corresponding connection plugin. `vm-prod-21` continues to be used in `hosts`, `--limit`, and `inventory_hostname`.
 
-Nếu tên host đã là DNS truy cập được và phù hợp với chính sách kết nối, có thể không cần đặt `ansible_host`. Việc thêm quá nhiều biến kết nối không cần thiết làm tăng số nơi có thể gây xung đột.
+If the host name is already a reachable DNS name matching the connection policy, setting `ansible_host` may be unnecessary. Adding too many unnecessary connection variables increases the places where conflicts can occur.
 
-### Chọn IP nào khi một máy có nhiều giao diện?
+### Which IP Should You Choose When a Machine Has Multiple Interfaces?
 
-Một VM có thể có IP quản trị, IP ứng dụng, IP public và nhiều network interface. Không có quy tắc “lấy IP đầu tiên” nào đúng cho mọi hệ thống. Cần xác định **đường đi mạng từ control node**:
+A VM may have a management IP, an application IP, a public IP, and multiple network interfaces. There is no universal "pick the first IP" rule. You must determine the **network path from the control node**:
 
-1. Nếu control node chạy trong cùng mạng riêng hoặc qua VPN, thường chọn IP quản trị/private IP phù hợp.
-2. Nếu chỉ truy cập qua bastion, thiết kế SSH ProxyJump/connection plugin theo chính sách thay vì tự đổi sang IP public.
-3. Nếu bắt buộc dùng public IP, phải có chấp thuận và chính sách truy cập mạng tương ứng; không chọn public IP làm phương án dự phòng vô điều kiện.
-4. Nếu không tìm được địa chỉ có thể sử dụng, đánh dấu host không hợp lệ hoặc loại host theo chính sách rõ ràng, đồng thời ghi nhận lý do.
+1. If the control node runs inside the same private network or over a VPN, typically pick the appropriate management/private IP.
+2. If access goes only through a bastion, configure SSH ProxyJump/connection plugins per policy rather than switching to a public IP.
+3. If a public IP must be used, ensure explicit approval and matching network access policies; never treat a public IP as an unconditional fallback.
+4. If no usable address can be found, mark the host invalid or exclude it per an explicit policy and log the reason.
 
-Việc một API trả về `private_ip` **không chứng minh** IP đó đang có thể truy cập. Khả năng kết nối còn phụ thuộc route, firewall, security group, DNS, VPN và thông tin xác thực.
+Having an API return a `private_ip` **does not prove** that IP is reachable. Reachability also depends on routing, firewalls, security groups, DNS, VPNs, and credentials.
 
-## 4. Thiết kế quy tắc tổng hợp trước khi viết code
+## 4. Designing Synthesis Rules Before Writing Code
 
-Một chính sách tổng hợp tốt phải tách rõ dữ liệu quan sát được khỏi những quyết định vận hành.
+A good synthesis policy cleanly separates observed data from operational decisions.
 
-| Bước | Câu hỏi | Quyết định minh họa |
+| Step | Question | Illustrative decision |
 |---|---|---|
-| Phạm vi | Host nào được quyền xuất hiện trong inventory này? | Chỉ máy `managed=true` và `state=running` |
-| Định danh | Host sẽ có tên duy nhất, ổn định ra sao? | Dùng `id` của VM, hoặc kết hợp vùng/tài khoản nếu ID không duy nhất toàn cục |
-| Hệ điều hành | Có thể áp dụng profile nào? | `os_family=linux` dùng profile SSH đã được phê duyệt |
-| Đích kết nối | Địa chỉ nào đi được từ control node? | Chọn `private_ip` từ mạng quản trị đã biết |
-| Tài khoản/cổng | Nguồn đáng tin nào cung cấp chúng? | Tra bảng `connection_profile` được kiểm soát |
-| Nhóm | Dùng thuộc tính nào để chọn play/role? | `env_prod`, `env_stage`, `os_linux` |
-| Kiểm tra | Nếu dữ liệu thiếu, trùng hoặc bất hợp lý thì sao? | Báo lỗi có định danh nguồn; không âm thầm kết nối địa chỉ khác |
+| Scope | Which hosts are allowed to appear in this inventory? | Only machines with `managed=true` and `state=running` |
+| Identity | How will hosts get unique, stable names? | Use VM `id`, or combine region/account if ID is not globally unique |
+| OS | Which profile can be applied? | `os_family=linux` uses an approved SSH profile |
+| Connection target | Which address is reachable from the control node? | Pick `private_ip` from the known management network |
+| User/port | Which trusted source supplies them? | Look up a controlled `connection_profile` table |
+| Groups | Which attributes select plays/roles? | `env_prod`, `env_stage`, `os_linux` |
+| Validation | What if data is missing, duplicate, or inconsistent? | Fail with source identifier; never silently connect to another address |
 
-Một số nguyên tắc:
+Key principles:
 
-- **Chuẩn hóa tên trước khi tạo nhóm**: giá trị tag có thể có dấu cách, ký tự không phù hợp hoặc khác chữ hoa/chữ thường. Tạo nhóm theo một quy tắc có kiểm soát.
-- **Giữ định danh host ổn định**: nếu chỉ dùng IP làm tên host, mỗi lần đổi IP có thể khiến Ansible xem đó là host mới. Nếu mã VM có thể trùng giữa tài khoản/vùng, kết hợp thêm định danh phạm vi.
-- **Không coi metadata là bí mật đáng tin**: tag do nhiều người có thể sửa không nên tự động trở thành tài khoản đặc quyền hoặc chuỗi tùy chọn SSH.
-- **Không trộn chính sách truy cập với thuộc tính kinh doanh**: tag `Environment=prod` có thể quyết định nhóm; nó không tự cấp quyền đăng nhập production.
-- **Không bỏ qua host trùng tên**: hai bản ghi có cùng inventory hostname cần được xử lý rõ ràng, tránh mất một máy hoặc gộp nhầm biến.
+- **Normalize names before creating groups**: tag values may have spaces, invalid characters, or inconsistent casing. Build groups using a controlled rule.
+- **Keep host identifiers stable**: using only an IP as the host name causes Ansible to treat every IP change as a brand-new host. If VM IDs can collide across accounts/regions, prepend a scope identifier.
+- **Do not treat metadata as trusted secrets**: tags editable by many users should not automatically become privileged accounts or raw SSH option strings.
+- **Do not mix access policy with business attributes**: `Environment=prod` tag can decide grouping; it does not grant production login permissions.
+- **Never ignore duplicate host names**: two records sharing an inventory hostname must be handled explicitly to avoid dropping a host or merging variables mistakenly.
 
-## 5. Ví dụ hoàn chỉnh: từ dữ liệu khám phá đến JSON inventory
+## 5. Complete Example: From Discovery Data to Inventory JSON
 
-Để thấy rõ việc tổng hợp, ta xây dựng một **inventory script minh họa** đọc bản chụp dữ liệu JSON. Cách này phù hợp cho bài học mà không cần tài khoản cloud, API hay máy SSH thật. Trong hệ thống thực tế, nguồn đầu vào sẽ đến từ API/CMDB hoặc được thay bằng inventory plugin có sẵn.
+To see the synthesis clearly, we will build an **illustrative inventory script** reading a JSON snapshot. This approach works for the lesson without requiring cloud accounts, APIs, or real SSH machines. In production systems, inputs come from an API/CMDB or are replaced by a built-in inventory plugin.
 
-### 5.1. Dữ liệu phát hiện `discovered.json`
+### 5.1. Discovery Data `discovered.json`
 
 ~~~json
 {
@@ -171,20 +171,20 @@ Một số nguyên tắc:
 }
 ~~~
 
-Hai máy đang chạy được quản lý; máy `vm-old-09` bị loại vì đã dừng. Giả sử hai VM Linux thuộc mạng private có thể truy cập từ control node, còn hai profile kết nối được đội hạ tầng quản lý:
+Two running machines are managed; `vm-old-09` is excluded because it is stopped. Assume both Linux VMs sit on private networks reachable from the control node, and the infrastructure team manages two connection profiles:
 
 | Profile | Connection | User | Port |
 |---|---|---|---|
 | `linux_standard` | `ssh` | `automation` | 22 |
 | `linux_custom_ssh` | `ssh` | `ops` | 2222 |
 
-Chính sách này là ví dụ để làm rõ việc tổng hợp; trên môi trường thật, cổng SSH phải đúng với dịch vụ đang chạy và các quy tắc firewall.
+This policy is an example to clarify synthesis; in real environments, the SSH port must match the running service and firewall rules.
 
-### 5.2. Inventory script `inventory_dynamic.py`
+### 5.2. Inventory Script `inventory_dynamic.py`
 
 ~~~python
 #!/usr/bin/env python3
-"""Ví dụ dạy học: tạo dynamic inventory từ discovered.json."""
+"""Teaching example: generate dynamic inventory from discovered.json."""
 
 import json
 import sys
@@ -220,24 +220,24 @@ def build_inventory(instances):
 
         host_name = vm.get("id")
         if not host_name or not isinstance(host_name, str):
-            raise ValueError("Host đang chạy thiếu id hợp lệ")
+            raise ValueError("Running host missing valid id")
         if host_name in hostvars:
-            raise ValueError(f"Trùng inventory hostname: {host_name}")
+            raise ValueError(f"Duplicate inventory hostname: {host_name}")
 
         if vm.get("os_family") != "linux":
-            raise ValueError(f"{host_name}: chưa có profile cho hệ điều hành")
+            raise ValueError(f"{host_name}: no profile for operating system")
 
         environment = vm.get("environment")
         if environment not in ALLOWED_ENVIRONMENTS:
-            raise ValueError(f"{host_name}: môi trường không hợp lệ")
+            raise ValueError(f"{host_name}: invalid environment")
 
         private_ip = vm.get("private_ip")
         if not private_ip:
-            raise ValueError(f"{host_name}: không có IP quản trị")
+            raise ValueError(f"{host_name}: missing management IP")
 
         profile_name = vm.get("connection_profile")
         if profile_name not in PROFILES:
-            raise ValueError(f"{host_name}: profile kết nối không được phép")
+            raise ValueError(f"{host_name}: disallowed connection profile")
 
         hostvars[host_name] = {
             **PROFILES[profile_name],
@@ -268,27 +268,27 @@ def main():
     elif len(arguments) == 2 and arguments[0] == "--host":
         print(json.dumps(inventory["_meta"]["hostvars"].get(arguments[1], {})))
     else:
-        raise SystemExit("Dùng --list hoặc --host HOST_NAME")
+        raise SystemExit("Use --list or --host HOST_NAME")
 
 
 if __name__ == "__main__":
     main()
 ~~~
 
-Script làm những việc quan trọng:
+The script performs key steps:
 
-1. Lọc máy dừng hoặc chưa được đánh dấu quản lý.
-2. Xác minh các trường tối thiểu của từng máy được nhận.
-3. Dùng `id` làm inventory hostname và kiểm tra trùng tên.
-4. Dùng private IP làm `ansible_host` theo giả định về mạng quản trị.
-5. Tra bảng profile tin cậy để tạo `ansible_connection`, `ansible_user`, `ansible_port`.
-6. Tạo các nhóm `os_linux`, `env_prod`, `env_stage`, trả hostvars trong `_meta.hostvars`.
+1. Filters out stopped or unmanaged machines.
+2. Validates minimum required fields on each accepted host.
+3. Uses `id` as the inventory hostname and checks for duplicate names.
+4. Uses private IP as `ansible_host` under the management network assumption.
+5. Looks up a trusted profile table to produce `ansible_connection`, `ansible_user`, and `ansible_port`.
+6. Builds `os_linux`, `env_prod`, and `env_stage` groups and returns hostvars inside `_meta.hostvars`.
 
-Script dùng `--list` để xuất toàn bộ inventory. Khi có `_meta.hostvars`, Ansible có thể lấy biến các host mà không cần gọi lại script cho từng host. Nhánh `--host` được hỗ trợ để minh họa giao diện script inventory.
+The script uses `--list` to output the entire inventory. When `_meta.hostvars` is present, Ansible obtains per-host variables without calling the script again for each host. The `--host` branch is supported to illustrate the inventory script interface.
 
-### 5.3. Hình dạng JSON đầu ra
+### 5.3. Output JSON Shape
 
-Khi gọi `--list`, inventory thu được tương đương:
+When invoked with `--list`, the resulting inventory looks like:
 
 ~~~json
 {
@@ -319,37 +319,37 @@ Khi gọi `--list`, inventory thu được tương đương:
 }
 ~~~
 
-JSON này tách hai phần:
+This JSON separates two parts:
 
-- **Cấu trúc group**: Ansible biết mỗi host thuộc nhóm nào và play có thể dùng `hosts: env_prod`, `hosts: os_linux`.
-- **Hostvars**: Ansible biết các thông số kết nối và thuộc tính riêng của từng host. `ansible_host` và `ansible_user` là biến có ý nghĩa đặc biệt, còn `deployment_env` có thể được dùng trong điều kiện hoặc template.
+- **Group structure**: Ansible knows which groups each host belongs to, and plays can use `hosts: env_prod` or `hosts: os_linux`.
+- **Hostvars**: Ansible knows each host's connection parameters and attributes. `ansible_host` and `ansible_user` have special meaning, while `deployment_env` can be used in conditionals or templates.
 
-Máy `vm-old-09` không xuất hiện vì đã bị lọc. Trong thực tế, nếu một máy biến mất khỏi nguồn hoặc không còn thỏa điều kiện, nó cũng có thể không xuất hiện trong inventory ở lần nạp tiếp theo.
+`vm-old-09` does not appear because it was filtered out. In practice, if a machine disappears from the source or stops matching conditions, it may likewise disappear on the next inventory load.
 
-### 5.4. Thử trên máy học mà không kết nối host thật
+### 5.4. Testing Locally Without Connecting to Real Hosts
 
-Tạo hai tệp `discovered.json` và `inventory_dynamic.py` trong cùng thư mục rồi chạy từ môi trường Linux/WSL có Python 3 và Ansible:
+Create both `discovered.json` and `inventory_dynamic.py` in the same directory, then run in a Linux/WSL environment with Python 3 and Ansible:
 
 ~~~bash
-# Ansible nhận diện script inventory thực thi được
+# Ansible recognizes an executable inventory script
 chmod +x inventory_dynamic.py
 
-# Xem inventory đã được biến đổi
+# Inspect the transformed inventory
 ansible-inventory -i ./inventory_dynamic.py --graph
 ansible-inventory -i ./inventory_dynamic.py --list
 ansible-inventory -i ./inventory_dynamic.py --host vm-prod-21
 
-# Chỉ liệt kê host thuộc production, không kết nối SSH
+# List only production hosts without SSHing
 ansible -i ./inventory_dynamic.py env_prod --list-hosts
 ~~~
 
-Bạn sẽ thấy hai host đang chạy: `vm-prod-21` trong `env_prod` và `vm-stage-07` trong `env_stage`; cả hai thuộc `os_linux`. Các lệnh ở trên đọc và liệt kê inventory, không yêu cầu các IP minh họa phải truy cập được. Nếu muốn dùng inventory với playbook thực, cần thay dữ liệu minh họa bằng máy thật và cấu hình kết nối phù hợp.
+You will see two running hosts: `vm-prod-21` in `env_prod` and `vm-stage-07` in `env_stage`; both belong to `os_linux`. These commands read and list inventory without requiring the illustrative IPs to be reachable. To use the inventory with a real playbook, replace the illustrative data with real machines and proper connection settings.
 
-> Ví dụ đọc một bản chụp JSON nhằm diễn giải phép biến đổi. Trong hệ thống production, dữ liệu cần được lấy từ nguồn phát hiện hiện hành, có xử lý lỗi API, giới hạn truy cập, vòng đời cache, ghi log và kiểm thử phù hợp. Nếu nguồn đã có inventory plugin ổn định, thường nên dùng plugin thay vì tự duy trì script.
+> The example reads a JSON snapshot to demonstrate the transformation. In production systems, data must come from the live discovery source with API error handling, access controls, cache lifecycle, logging, and appropriate testing. If a stable inventory plugin already exists for the source, usually prefer the plugin over maintaining a custom script.
 
-## 6. Tổng hợp bằng inventory plugin thay cho script riêng
+## 6. Synthesizing with an Inventory Plugin Instead of a Custom Script
 
-Nhiều collection cung cấp inventory plugin để lấy dữ liệu cloud và chuyển trực tiếp thành hostvars/group. Ví dụ minh họa với plugin `amazon.aws.aws_ec2` (cần collection `amazon.aws`, thư viện và quyền AWS thích hợp):
+Many collections provide inventory plugins to retrieve cloud data and convert it directly into hostvars/groups. Illustrative example with the `amazon.aws.aws_ec2` plugin (requiring the `amazon.aws` collection, libraries, and appropriate AWS permissions):
 
 ~~~yaml
 # inventories/cloud.aws_ec2.yml
@@ -369,53 +369,53 @@ keyed_groups:
     prefix: env
 ~~~
 
-Ý nghĩa các phần:
+Meaning of each section:
 
-- `plugin` chọn nguồn inventory; tên tệp phải phù hợp yêu cầu nhận diện của plugin.
-- `regions` và `filters` giới hạn tập instance được phát hiện, ở đây chỉ các instance đang chạy và có tag quản lý/hệ điều hành phù hợp.
-- `hostnames` chọn định danh instance làm inventory hostname.
-- `compose` tạo `ansible_host` từ địa chỉ private IP do plugin cung cấp.
-- `keyed_groups` tạo nhóm từ tag `Environment`, ví dụ `env_prod` nếu giá trị tag là `prod` và tên được chuẩn hóa theo quy tắc plugin.
+- `plugin` selects the inventory source; the filename must meet the plugin's recognition rules.
+- `regions` and `filters` restrict discovered instances, here only running instances carrying the right management and OS tags.
+- `hostnames` chooses the instance ID as the inventory hostname.
+- `compose` sets `ansible_host` from the private IP address supplied by the plugin.
+- `keyed_groups` creates groups from the `Environment` tag, e.g., `env_prod` if the tag value is `prod` and normalized per plugin rules.
 
-Cấu hình này minh họa cách **ánh xạ metadata thành biến**, không tự bảo đảm rằng private IP đi được từ control node hoặc tài khoản đăng nhập đã đúng. Với hai máy cùng họ Linux, có thể dùng `group_vars` hoặc profile đã kiểm soát để đặt thêm thông tin SSH:
+This configuration illustrates **mapping metadata into variables**; it does not guarantee that the private IP is reachable from the control node or that the login user is right. For two machines in the same Linux family, you can use `group_vars` or a controlled profile to set additional SSH details:
 
 ~~~yaml
-# group_vars/all.yml (chỉ phù hợp nếu mọi host của inventory này đều dùng SSH)
+# group_vars/all.yml (only suitable if every host in this inventory uses SSH)
 ansible_connection: ssh
 ansible_user: automation
 ~~~
 
-Nếu nhóm máy có user, cổng SSH hoặc hệ điều hành khác nhau, hãy tạo nhóm riêng và thiết lập biến phù hợp từng nhóm, hoặc dùng `compose` khi có dữ liệu nguồn đáng tin và plugin hỗ trợ biểu thức tương ứng. Không áp dụng chung cấu hình Linux cho một inventory chứa cả Windows hoặc thiết bị mạng.
+If host groups have different users, SSH ports, or operating systems, create separate groups and set appropriate per-group variables, or use `compose` when reliable source data exists and the plugin supports the corresponding expressions. Never apply a blanket Linux configuration to an inventory that also contains Windows hosts or network devices.
 
 ~~~bash
-# Kiểm tra inventory plugin với quyền cloud đã cấu hình
+# Inspect inventory plugin with configured cloud permissions
 ansible-inventory -i inventories/cloud.aws_ec2.yml --graph
 ansible-inventory -i inventories/cloud.aws_ec2.yml --list
 ~~~
 
-Kết quả cụ thể còn phụ thuộc phiên bản plugin, dữ liệu API, quyền đọc instance và tag. Giá trị `ansible_host`, thành viên nhóm và hostnames cần được kiểm tra trực tiếp trên inventory đã tạo. Không lưu access key cloud trực tiếp vào tệp inventory; dùng cơ chế cung cấp danh tính phù hợp cho môi trường thực thi.
+Exact output depends on plugin version, API data, instance read permissions, and tags. `ansible_host` values, group members, and hostnames must be verified directly in the generated inventory. Do not store cloud access keys directly in the inventory file; use an appropriate identity mechanism for the execution environment.
 
-## 7. Kết hợp hostvars động với group_vars, playbook và role
+## 7. Combining Dynamic Hostvars with `group_vars`, Playbooks, and Roles
 
-Inventory động không buộc mọi biến phải được tổng hợp thành hostvar. Một cách phân chia dễ quản lý:
+Dynamic inventory does not force every variable to be synthesized as a hostvar. A manageable division is:
 
-| Loại dữ liệu | Nguồn đề xuất | Ví dụ |
+| Data type | Recommended source | Example |
 |---|---|---|
-| Định danh và đích kết nối thay đổi theo VM | Nguồn phát hiện → hostvars | `ansible_host`, `discovered_id` |
-| Thuộc tính gắn với máy hoặc nhóm | Metadata nguồn → hostvars/groups | `deployment_env`, `env_prod` |
-| Chính sách đồng nhất theo nhóm | `group_vars` | `ansible_user`, `ansible_connection` |
-| Thông số chức năng của ứng dụng | Role defaults/vars và play vars | `nginx_listen_port` |
-| Bí mật | Vault hoặc nguồn bí mật được kiểm soát | Mật khẩu, token, khóa |
+| Per-VM changing identity and connection target | Discovery source → hostvars | `ansible_host`, `discovered_id` |
+| Attributes tied to machine or group | Source metadata → hostvars/groups | `deployment_env`, `env_prod` |
+| Uniform policy per group | `group_vars` | `ansible_user`, `ansible_connection` |
+| Application functional settings | Role defaults/vars and play vars | `nginx_listen_port` |
+| Secrets | Vault or controlled secret store | Passwords, tokens, keys |
 
-Một playbook sử dụng nhóm được tạo:
+A playbook using the generated groups:
 
 ~~~yaml
 # site.yml
-- name: Cấu hình máy Linux production được phát hiện
+- name: Configure discovered production Linux hosts
   hosts: "env_prod:&os_linux"
   become: true
   tasks:
-    - name: Hiển thị tên logic và địa chỉ kết nối
+    - name: Display logical name and connection address
       ansible.builtin.debug:
         msg:
           inventory_name: "{{ inventory_hostname }}"
@@ -423,63 +423,63 @@ Một playbook sử dụng nhóm được tạo:
           environment: "{{ deployment_env }}"
 ~~~
 
-Pattern `env_prod:&os_linux` là **giao** của hai nhóm: chỉ những host đồng thời thuộc production và Linux mới được chọn. Biến `inventory_hostname` giữ tên logic của host, còn `ansible_host` lấy từ hostvars được tổng hợp.
+The pattern `env_prod:&os_linux` is the **intersection** of both groups: only hosts belonging simultaneously to production and Linux are selected. `inventory_hostname` holds the logical host name, while `ansible_host` comes from the synthesized hostvars.
 
-Nếu playbook cần triển khai ứng dụng, thay task debug bằng role và module tương ứng sau khi xác minh host và quyền kết nối. Dùng thêm `--limit` để thử trên một host hoặc một nhóm nhỏ khi triển khai thực tế.
+If the playbook needs to deploy an application, replace the debug task with appropriate roles and modules after verifying hosts and connection permissions. Also use `--limit` to test on a single host or small group during real rollouts.
 
-### Độ ưu tiên biến khi có nhiều nguồn
+### Variable Precedence Across Multiple Sources
 
-Biến kết nối được tạo trong **hostvars** có thể có độ ưu tiên cao hơn tùy chọn dòng lệnh thông thường. Ví dụ:
+Connection variables generated in **hostvars** can take higher precedence than standard CLI options. For example:
 
 ~~~bash
 ansible-playbook -i ./inventory_dynamic.py site.yml -u temporary_user
 ~~~
 
-Trong ví dụ script, hostvar `ansible_user: automation` của `vm-prod-21` có thể ghi đè lựa chọn `-u temporary_user`. Đây là điểm thường gây nhầm khi người vận hành tưởng tùy chọn `-u` chắc chắn thắng.
+In the script example, `vm-prod-21`'s hostvar `ansible_user: automation` can override `-u temporary_user`. This is a common pitfall when operators assume `-u` always wins.
 
-Nếu một biến được đặt cả ở `group_vars` và hostvars cùng tên, giá trị host thường ưu tiên hơn biến của nhóm trong cùng ngữ cảnh inventory. Play/task vars, role vars và đặc biệt `--extra-vars` có thể thay đổi kết quả theo hệ thống ưu tiên biến của Ansible. Vì vậy, nên xác định trước **mỗi loại giá trị được sở hữu bởi nguồn nào** để tránh xung đột.
+If a variable of the same name is defined in both `group_vars` and hostvars, the host-level value normally takes precedence over group variables within the same inventory context. Play/task vars, role vars, and especially `--extra-vars` can change the outcome according to Ansible's variable precedence rules. Therefore, decide in advance **which source owns each category of values** to prevent conflicts.
 
-Không dùng `-e ansible_password=...` với mật khẩu rõ trên dòng lệnh: lịch sử shell hoặc công cụ quan sát tiến trình có thể làm lộ bí mật.
+Never pass plaintext passwords on the command line with `-e ansible_password=...`: shell history or process inspection tools can expose secrets.
 
-## 8. Kiểm chứng dữ liệu, kết nối và phạm vi chạy
+## 8. Verifying Data, Connectivity, and Execution Scope
 
-### 8.1. Kiểm tra inventory trước khi kết nối
+### 8.1. Checking Inventory Before Connecting
 
 ~~~bash
 ansible-inventory -i ./inventory_dynamic.py --graph
 ansible-inventory -i ./inventory_dynamic.py --host vm-prod-21
 ansible-inventory -i ./inventory_dynamic.py --list
 
-# Kiểm tra host pattern sẽ chọn những ai
+# Check which hosts a host pattern will select
 ansible -i ./inventory_dynamic.py 'env_prod:&os_linux' --list-hosts
 
-# Kiểm tra play nào chọn những host nào
+# Check which hosts each play selects
 ansible-playbook -i ./inventory_dynamic.py site.yml --list-hosts
 ~~~
 
-Trong kết quả cần xác nhận:
+In the output, confirm:
 
-1. Tên host có duy nhất và ổn định không?
-2. Mọi host có thuộc phạm vi quản lý mong muốn không? Có máy đã dừng bị đưa vào không?
-3. `ansible_host` có đúng mạng quản trị, đúng giao diện cần kết nối không?
-4. `ansible_connection`, `ansible_user`, `ansible_port` có hợp với máy đích không?
-5. Có host nào bị gán sai nhóm môi trường hoặc hệ điều hành không?
+1. Are host names unique and stable?
+2. Are all hosts within the intended management scope? Were any stopped machines included?
+3. Is `ansible_host` on the right management network and expected interface?
+4. Do `ansible_connection`, `ansible_user`, and `ansible_port` match the target machine?
+5. Was any host assigned to the wrong environment or OS group?
 
-Lệnh `ansible-inventory` giúp thấy kết quả inventory; nó không chứng minh kết nối SSH hay WinRM thành công. Dữ liệu hiển thị có thể chứa biến nhạy cảm nếu nguồn inventory có bí mật, nên không xuất nguyên đầu ra lên hệ thống log công khai.
+`ansible-inventory` reveals the resolved inventory; it does not prove SSH or WinRM connectivity works. Output may expose sensitive variables if the source contains secrets, so do not dump raw output to public logging systems.
 
-### 8.2. Kiểm tra kết nối khi có máy thật
+### 8.2. Testing Connectivity When Real Machines Exist
 
-Sau khi thay IP và user minh họa bằng thông tin hợp lệ, có thể thử trên một host:
+After replacing illustrative IPs and users with valid details, test on one host:
 
 ~~~bash
-# Dùng trên một host Linux thật có SSH và Python phù hợp
+# Run on a real Linux host with SSH and compatible Python
 ansible -i ./inventory_dynamic.py vm-prod-21 \
   -m ansible.builtin.ping
 ~~~
 
-`ansible.builtin.ping` kiểm tra Ansible có thể kết nối và thực thi module Python trên host đích, không phải lệnh ICMP ping. Nếu báo `UNREACHABLE`, xem lại route, firewall, cổng, tài khoản/khóa và plugin kết nối trước khi sửa task/role.
+`ansible.builtin.ping` tests whether Ansible can connect and run a Python module on the target host, not ICMP ping. If it reports `UNREACHABLE`, check routing, firewalls, ports, user/keys, and the connection plugin before modifying tasks/roles.
 
-Khi kiểm tra triển khai:
+When validating a deployment:
 
 ~~~bash
 ansible-playbook -i ./inventory_dynamic.py site.yml \
@@ -489,39 +489,39 @@ ansible-playbook -i ./inventory_dynamic.py site.yml \
   --limit vm-prod-21 --check --diff
 ~~~
 
-`--check` và `--diff` chỉ dự đoán thay đổi khi module và action hỗ trợ. Chúng không bảo đảm phát hiện lỗi mạng, lỗi xác thực hoặc mọi tác dụng phụ của task tùy ý.
+`--check` and `--diff` only predict changes when modules and actions support them. They do not guarantee catching network errors, authentication issues, or arbitrary task side effects.
 
-### 8.3. Log và tính mới của inventory
+### 8.3. Logging and Inventory Freshness
 
-Dynamic inventory phụ thuộc độ mới và tính đầy đủ của dữ liệu nguồn. Nếu plugin hoặc hệ thống trung gian có cache, kết quả vừa đọc có thể chưa phản ánh một VM mới tạo hoặc mới xóa. Cần biết thời hạn cache, thời điểm cập nhật nguồn và cách làm mới của **plugin cụ thể** đang dùng.
+Dynamic inventory depends on the freshness and completeness of source data. If a plugin or intermediary system caches data, newly read output may not yet reflect a newly created or deleted VM. Know the cache TTL, source update timing, and refresh mechanism of the **specific plugin** in use.
 
-Khi vận hành production, nên ghi nhận tối thiểu số host phát hiện, số host được chọn, số host bị loại theo lý do và lỗi API. Không đưa mật khẩu, khóa hoặc toàn bộ metadata nhạy cảm vào log. Một thay đổi bất thường về số lượng host có thể là tín hiệu cần dừng triển khai để xác minh phạm vi.
+In production operations, log at least the discovered host count, selected host count, excluded host count by reason, and API errors. Do not log passwords, keys, or full sensitive metadata. A sudden shift in host count can be a signal to halt deployment and verify scope.
 
-## 9. Những sai lầm phổ biến khi tổng hợp biến kết nối
+## 9. Common Mistakes When Synthesizing Connection Variables
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Play không chọn VM vừa phát hiện | Tên host/group khác với pattern, cache cũ hoặc VM bị lọc | Xem `--graph`, `--host`, điều kiện lọc và độ mới của nguồn |
-| Host được chọn nhưng `UNREACHABLE` | IP không đi được từ control node, sai port/user, firewall hoặc khóa | Kiểm tra tuyến mạng, `ansible_host` và profile kết nối |
-| Kết nối tới IP public dù có mạng private | Dùng `public_ip` làm fallback tự động | Xây dựng quy tắc chọn đích được kiểm soát; không fallback tùy tiện |
-| Hai VM bị gộp thành một host | Alias trùng giữa vùng/tài khoản hoặc tên không ổn định | Dùng định danh duy nhất theo phạm vi và báo lỗi khi trùng |
-| Cùng một máy bị áp dụng task hai lần | Hai alias khác nhau trỏ tới cùng đích | Chuẩn hóa định danh và kiểm tra ánh xạ trùng |
-| Lệnh `-u` dường như không có hiệu lực | Inventory có `ansible_user` ưu tiên cao hơn | Kiểm tra hostvars và quyết định nguồn sở hữu biến |
-| VM Windows bị thử bằng SSH/Linux module | Phân loại hệ điều hành sai hoặc ép một profile cho tất cả | Dùng loại connection/profile phù hợp, tách nhóm rõ ràng |
-| Inventory script tạo JSON nhưng Ansible không nạp | Script thiếu quyền thực thi, lỗi JSON, lỗi khi đọc API hoặc đường dẫn | Kiểm tra khả năng thực thi và đầu ra `--list` |
-| Có máy đã dừng trong danh sách chạy | Thiếu bộ lọc trạng thái hoặc dữ liệu nguồn cũ | Lọc trạng thái, kiểm soát cache và xác minh số lượng |
-| Tài khoản cloud/token bị lộ | Ghi credential trực tiếp trong file hoặc log | Chuyển sang cơ chế quản lý danh tính/bí mật phù hợp |
+| Play misses a newly discovered VM | Host/group name differs from pattern, stale cache, or VM filtered out | Inspect `--graph`, `--host`, filter conditions, and source freshness |
+| Host selected but `UNREACHABLE` | IP unreachable from control node, wrong port/user, firewall, or keys | Check network routing, `ansible_host`, and connection profile |
+| Connects to public IP despite private network existing | Used `public_ip` as an automatic fallback | Establish a controlled target selection rule; do not fall back arbitrarily |
+| Two VMs merged into one host | Duplicate alias across regions/accounts or unstable naming | Use scope-unique identifiers and raise an error on duplicates |
+| Same machine has tasks applied twice | Two different aliases point to the same target | Standardize identity and check for duplicate mappings |
+| `-u` option appears to have no effect | Inventory defines `ansible_user` with higher precedence | Inspect hostvars and decide which source owns the variable |
+| Windows VM attempted with SSH/Linux modules | Wrong OS classification or single profile forced on everything | Use matching connection types/profiles and separate groups clearly |
+| Inventory script produces JSON but Ansible fails to load | Script lacks executable permission, invalid JSON, API read error, or wrong path | Check execution permissions and `--list` output |
+| Stopped machines appear in run list | Missing state filter or stale source data | Filter by state, control caching, and verify counts |
+| Cloud account/token leaked | Credentials stored directly in files or logs | Move to an appropriate identity/secret management mechanism |
 
-## 10. Thực hành có kiểm soát
+## 10. Controlled Practice
 
-Có thể hoàn thành các bước dưới đây bằng dữ liệu JSON giả lập và lệnh đọc inventory, chưa cần đăng nhập vào máy đích:
+You can complete the steps below using the mock JSON data and inventory inspection commands, without logging into target machines:
 
-1. Tạo `discovered.json` và `inventory_dynamic.py` theo mục 5; chạy `ansible-inventory -i ./inventory_dynamic.py --graph`.
-2. Kiểm tra rằng `vm-prod-21` thuộc `env_prod` và `os_linux`, còn `vm-stage-07` thuộc `env_stage` và `os_linux`.
-3. Chạy `ansible-inventory -i ./inventory_dynamic.py --host vm-stage-07` và xác minh `ansible_host=10.30.2.7`, `ansible_user=ops`, `ansible_port=2222`.
-4. Đổi `state` của `vm-stage-07` thành `stopped`, nạp lại inventory và quan sát host biến mất khỏi nhóm; trả lại `running` để tiếp tục.
-5. Đổi `private_ip` của `vm-prod-21` nhưng giữ nguyên `id`, rồi xác nhận alias không đổi còn `ansible_host` đã được cập nhật.
-6. Thử bỏ `private_ip` hoặc tạo hai VM cùng `id` và quan sát script báo lỗi thay vì âm thầm chọn địa chỉ khác hoặc làm mất một bản ghi.
-7. Với một môi trường thật đã được phê duyệt, thay nguồn snapshot bằng nguồn khám phá thích hợp, đối chiếu số host và thử kết nối trên một host trước khi chạy playbook với nhóm lớn.
+1. Create `discovered.json` and `inventory_dynamic.py` per section 5; run `ansible-inventory -i ./inventory_dynamic.py --graph`.
+2. Verify that `vm-prod-21` belongs to `env_prod` and `os_linux`, and `vm-stage-07` belongs to `env_stage` and `os_linux`.
+3. Run `ansible-inventory -i ./inventory_dynamic.py --host vm-stage-07` and confirm `ansible_host=10.30.2.7`, `ansible_user=ops`, `ansible_port=2222`.
+4. Change `vm-stage-07`'s `state` to `stopped`, reload inventory, and observe the host disappear from groups; restore `running` to continue.
+5. Change `vm-prod-21`'s `private_ip` while keeping `id` unchanged, then confirm the alias stays the same while `ansible_host` updates.
+6. Try removing `private_ip` or creating two VMs with the same `id` and observe the script raising an error instead of silently picking another address or dropping a record.
+7. In an approved real environment, replace the snapshot source with an appropriate discovery source, reconcile host counts, and test connectivity on one host before running a playbook against a larger group.
 
-Khi xây dựng dynamic inventory, hãy lần theo phép biến đổi **metadata phát hiện → host logic → địa chỉ/phương thức kết nối → hostvars và groups → host pattern của playbook**. Từng bước đều cần quy tắc rõ ràng và khả năng kiểm chứng. Nhờ đó, các role và playbook có thể tái sử dụng khi VM thay đổi liên tục mà vẫn kết nối đúng máy, đúng môi trường và đúng phạm vi được quản lý.
+When building dynamic inventory, trace the transformation **discovery metadata → logical host → connection address/method → hostvars and groups → playbook host pattern**. Each step needs explicit rules and verifiability. That way, roles and playbooks stay reusable as VMs churn while connecting to the right hosts, environments, and managed scope.

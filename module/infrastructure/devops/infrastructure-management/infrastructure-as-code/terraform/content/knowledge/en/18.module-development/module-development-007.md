@@ -1,20 +1,20 @@
-# Viết README, examples và hướng dẫn vòng đời sử dụng
+# Writing README, Examples, and Lifecycle Usage Guides
 
-## 1. Tài liệu là một phần của module Terraform
+## 1. Documentation Is Part of a Terraform Module
 
-Một Terraform module có thể đóng gói nhiều resource thành một giao diện tái sử dụng. Tuy nhiên, người dùng chỉ có thể sử dụng module an toàn khi hiểu rõ module tạo ra gì, cần những đầu vào nào, cung cấp đầu ra nào, yêu cầu phiên bản Terraform/provider ra sao và thay đổi module sẽ ảnh hưởng đến state như thế nào.
+A Terraform module can encapsulate multiple resources into a reusable interface. However, users can only use a module safely when they clearly understand what it creates, which inputs it requires, which outputs it provides, what Terraform/provider versions it expects, and how module changes affect state.
 
-Ba thành phần tài liệu quan trọng là:
+Three essential documentation components are:
 
-- **README** giải thích mục đích, yêu cầu, giao diện input/output, cách gọi module và các giới hạn cần biết.
-- **Examples** cung cấp các root module độc lập minh họa những cách sử dụng có thể chạy và kiểm tra được.
-- **Hướng dẫn vòng đời** mô tả cách khởi tạo, triển khai, nâng cấp, di chuyển state, ngừng sử dụng và xóa module một cách có kiểm soát.
+- **README** explaining purpose, requirements, input/output interface, how to call the module, and important limitations.
+- **Examples** providing standalone root modules demonstrating runnable, testable use cases.
+- **Lifecycle guide** describing how to initialize, deploy, upgrade, migrate state, deprecate, and remove the module in a controlled manner.
 
-Tài liệu tốt giúp người dùng trả lời nhanh: module giải quyết việc gì, cần chuẩn bị gì, dùng như thế nào, có thể thay đổi gì và cần kiểm tra gì trước khi apply. Đây cũng là hợp đồng giữa người phát triển module và các nhóm tiêu thụ module.
+Good documentation helps users quickly answer: what problem the module solves, what prerequisites are needed, how to use it, what can change, and what to verify before applying. It also serves as the contract between module authors and consuming teams.
 
-## 2. Tổ chức cấu trúc thư mục module
+## 2. Organizing the Module Directory Structure
 
-Một cấu trúc phổ biến cho module có thể như sau:
+A common layout for a module looks like this:
 
 ```text
 modules/
@@ -42,43 +42,43 @@ modules/
         outputs.tf
 ```
 
-Các tệp `.tf` trong cùng một thư mục tạo thành một module; tên tệp chỉ giúp tổ chức nội dung. Có thể tách `main.tf`, `variables.tf`, `outputs.tf` và `versions.tf` theo trách nhiệm để người đọc dễ tìm.
+`.tf` files within the same directory form a single module; file names only organize content. You can split `main.tf`, `variables.tf`, `outputs.tf`, and `versions.tf` by responsibility so readers can navigate easily.
 
-Thư mục `examples/` chứa các root module minh họa. Mỗi thư mục ví dụ nên có đủ cấu hình để người dùng hiểu cách gọi module từ một cấu hình bên ngoài. Không nên đặt ví dụ phụ thuộc ngầm vào state hoặc tệp biến riêng trên máy tác giả.
+The `examples/` directory contains illustrative root modules. Each example directory should have enough configuration for users to understand how to call the module from an external configuration. Do not make examples implicitly depend on local state or private variable files on the author's machine.
 
-Không cần tạo mọi thư mục con nếu module nhỏ. Cấu trúc nên phản ánh quy mô và các trường hợp sử dụng thực tế; điều quan trọng là README dẫn đúng đến các ví dụ và tệp liên quan.
+You do not need every subdirectory if the module is small. The structure should reflect real scale and use cases; what matters is that the README links accurately to the relevant examples and files.
 
-## 3. README cần trả lời những câu hỏi nào?
+## 3. What Questions Should the README Answer?
 
-README nên được viết cho người lần đầu sử dụng module và không biết các quyết định nội bộ của người phát triển. Một bố cục hữu ích gồm:
+A README should be written for someone using the module for the first time without knowing the authors' internal design decisions. A useful outline includes:
 
-1. Tên module và mô tả ngắn.
-2. Mục đích, trường hợp sử dụng và phạm vi không hỗ trợ.
-3. Yêu cầu Terraform và provider.
-4. Nguồn module và cách pin phiên bản.
-5. Cách sử dụng nhanh với ví dụ HCL hoàn chỉnh.
-6. Bảng input variables và validation quan trọng.
-7. Bảng outputs và ý nghĩa của từng giá trị.
-8. Provider/module/resource mà module sử dụng.
-9. Liên kết tới các ví dụ và cách chạy chúng.
-10. Hướng dẫn nâng cấp, thay đổi có thể gây replacement và ngừng sử dụng.
-11. Hỗ trợ, đóng góp, giấy phép và lịch sử phiên bản nếu phù hợp.
+1. Module name and brief summary.
+2. Purpose, use cases, and unsupported scope.
+3. Terraform and provider requirements.
+4. Module source and how to pin versions.
+5. Quick start with a complete HCL usage example.
+6. Input variables table and key validations.
+7. Outputs table and the meaning of each value.
+8. Providers/modules/resources used by the module.
+9. Links to examples and how to run them.
+10. Upgrade notes, replacement-inducing changes, and deprecation guidance.
+11. Support, contributions, license, and changelog if applicable.
 
-Phần đầu README nên nêu rõ module tạo và quản lý những tài nguyên nào. Tránh mô tả chung chung như “module hạ tầng linh hoạt”; hãy nói rõ module tạo VPC, subnet, route table hoặc security group nào và người dùng chịu trách nhiệm cung cấp gì.
+The opening section of the README should clearly state which resources the module creates and manages. Avoid vague statements like "flexible infrastructure module"; explicitly state which VPCs, subnets, route tables, or security groups the module creates and what the user is responsible for supplying.
 
-## 4. Mẫu README thực tế
+## 4. Practical README Template
 
-Ví dụ README rút gọn cho module mạng:
+Condensed README example for a network module:
 
 ````markdown
 # Terraform AWS Network Module
 
-Tạo VPC, subnet và route table cho một môi trường ứng dụng trên AWS.
+Creates a VPC, subnets, and route tables for an application environment on AWS.
 
 ## Scope
-- Tạo một VPC và các subnet được khai báo.
-- Hỗ trợ public/private subnet theo cấu hình đầu vào.
-- Không tạo NAT Gateway hoặc VPN Gateway.
+- Creates one VPC and declared subnets.
+- Supports public/private subnets based on input configuration.
+- Does not create NAT Gateways or VPN Gateways.
 
 ## Requirements
 - Terraform >= 1.5.0
@@ -98,30 +98,30 @@ module "network" {
 ## Inputs
 | Name | Description | Type | Default | Required |
 | --- | --- | --- | --- | --- |
-| name | Tên môi trường | string | n/a | yes |
-| cidr_block | CIDR của VPC | string | n/a | yes |
+| name | Environment name | string | n/a | yes |
+| cidr_block | VPC CIDR block | string | n/a | yes |
 
 ## Outputs
 | Name | Description |
 | --- | --- |
-| vpc_id | ID của VPC |
-| subnet_ids | Danh sách ID subnet |
+| vpc_id | ID of the VPC |
+| subnet_ids | List of subnet IDs |
 
 ## Examples
 - [Basic](examples/basic)
 - [Existing VPC](examples/with-existing-vpc)
 
 ## Upgrade notes
-Xem CHANGELOG.md và hướng dẫn migration trước khi nâng major version.
+Review CHANGELOG.md and the migration guide before upgrading major versions.
 ````
 
-Đây là nội dung mẫu. Khi dùng Markdown thực tế, cần bảo đảm hàng rào code block được đóng đúng và các liên kết trỏ đến đường dẫn tồn tại trong repository.
+This is a sample layout. When writing real Markdown, ensure code fences are properly closed and links point to paths that exist in the repository.
 
-README nên cập nhật cùng PR thay đổi giao diện module. Nếu thêm input, đổi default, đổi output hoặc tăng ràng buộc provider, phần tài liệu tương ứng cũng cần được cập nhật trong cùng thay đổi.
+The README should be updated in the same PR that changes the module interface. If you add an input, change a default, modify an output, or tighten provider constraints, update the corresponding documentation in the same change.
 
-## 5. Viết rõ Requirements và Providers
+## 5. Clearly Documenting Requirements and Providers
 
-Người dùng cần biết phiên bản Terraform và provider nào được module hỗ trợ. Khai báo trong module có thể như sau:
+Users need to know which Terraform and provider versions the module supports. Module declarations may look like:
 
 ```hcl
 terraform {
@@ -136,90 +136,90 @@ terraform {
 }
 ```
 
-README cần phân biệt provider requirement với provider configuration. Module con khai báo provider source và version constraint mà nó cần; root module của người dùng thường cấu hình region, account và thông tin xác thực rồi truyền provider configuration xuống module.
+The README should distinguish provider requirements from provider configuration. Child modules declare the provider source and version constraints they require; the user's root module typically configures region, account, and credentials and passes the provider configuration down to the module.
 
-Không nên ghi credential trong ví dụ README. Hãy dùng cơ chế xác thực của môi trường, profile CLI, biến môi trường hoặc workload identity theo nền tảng. Nếu module cần nhiều provider configuration hoặc alias, tài liệu phải chỉ rõ alias nào được yêu cầu và cách ánh xạ qua `providers` ở module call.
+Do not place credentials inside README examples. Use the execution environment's authentication mechanism, CLI profiles, environment variables, or workload identity per the platform. If the module requires multiple provider configurations or aliases, documentation must explicitly specify which aliases are expected and how to map them via `providers` in the module call.
 
-Version constraint của module và provider có mục đích khác nhau. Với module Registry, `version` trong module block chọn phiên bản module. Provider version được ràng buộc trong `required_providers` và được khóa tại root module tiêu thụ qua `.terraform.lock.hcl`.
+Module version constraints and provider version constraints serve different purposes. For Registry modules, `version` in the `module` block selects the module version. Provider versions are constrained in `required_providers` and locked in the consuming root module via `.terraform.lock.hcl`.
 
-## 6. Tài liệu hóa input variables
+## 6. Documenting Input Variables
 
-Mỗi input nên có `description`, `type`, default hợp lý nếu là tùy chọn và validation khi có quy tắc miền giá trị. Ví dụ:
+Each input should include a `description`, `type`, sensible default if optional, and validation when domain rules apply. Example:
 
 ```hcl
 variable "name" {
-  description = "Tên định danh cho mạng và các tài nguyên liên quan"
+  description = "Identifier name for the network and related resources"
   type        = string
 
   validation {
     condition     = length(trimspace(var.name)) > 0
-    error_message = "name phải là chuỗi không rỗng."
+    error_message = "name must be a non-empty string."
   }
 }
 
 variable "cidr_block" {
-  description = "Dải CIDR IPv4 dùng cho VPC"
+  description = "IPv4 CIDR block used for the VPC"
   type        = string
 }
 
 variable "tags" {
-  description = "Các tag bổ sung áp dụng cho tài nguyên được hỗ trợ"
+  description = "Additional tags applied to supported resources"
   type        = map(string)
   default     = {}
 }
 ```
 
-README nên có bảng input với các cột:
+The README should contain an inputs table with these columns:
 
-| Cột | Nội dung |
+| Column | Contents |
 | --- | --- |
-| Name | Tên biến đúng với HCL |
-| Description | Ý nghĩa và cách dùng |
-| Type | Kiểu Terraform, ví dụ `string`, `list(string)`, `map(object(...))` |
-| Default | Giá trị mặc định hoặc `n/a` nếu bắt buộc |
-| Required | Biến có bắt buộc người dùng truyền hay không |
+| Name | Variable name matching HCL exactly |
+| Description | Purpose and usage |
+| Type | Terraform type, e.g., `string`, `list(string)`, `map(object(...))` |
+| Default | Default value or `n/a` if required |
+| Required | Whether callers must pass the variable |
 
-Với kiểu phức hợp, nên cung cấp một ví dụ giá trị. Nếu một biến điều khiển danh sách subnet, giải thích rõ ý nghĩa từng thuộc tính, quy tắc CIDR, khả năng trùng tên và cách module xử lý phần tử bị bỏ qua.
+For complex types, provide a sample value. If a variable controls a list of subnets, explain the meaning of each attribute, CIDR rules, duplicate name handling, and how omitted elements are processed.
 
-Đừng chỉ ghi “configuration object” hoặc “map of values” mà không mô tả schema. Người dùng cần biết khóa nào được chấp nhận, trường nào bắt buộc và trường nào có default.
+Do not write just "configuration object" or "map of values" without documenting the schema. Users need to know which keys are accepted, which fields are required, and which fields have defaults.
 
-## 7. Tài liệu hóa outputs và resource được tạo
+## 7. Documenting Outputs and Created Resources
 
-Mỗi output công khai nên có `description`:
+Each public output should have a `description`:
 
 ```hcl
 output "vpc_id" {
-  description = "ID của VPC do module tạo"
+  description = "ID of the VPC created by the module"
   value       = aws_vpc.main.id
 }
 
 output "private_subnet_ids" {
-  description = "Map ID subnet private theo khóa cấu hình"
+  description = "Map of private subnet IDs keyed by configuration key"
   value = {
     for key, subnet in aws_subnet.private : key => subnet.id
   }
 }
 ```
 
-README cần giải thích output trả về kiểu gì, khóa có ý nghĩa ra sao và hệ thống gọi module có thể dùng nó cho mục đích nào. Nếu output nhạy cảm, đánh dấu `sensitive = true` trong HCL và cảnh báo người dùng rằng state vẫn cần được bảo vệ.
+The README should explain what type each output returns, what keys represent, and how calling systems can use it. If an output is sensitive, mark `sensitive = true` in HCL and warn users that state still needs protection.
 
-Nên có bảng resource/module/provider chính mà module tạo hoặc gọi. Không cần liệt kê mọi chi tiết nội bộ nếu nó khiến README khó đọc; tập trung vào những thành phần ảnh hưởng đến chi phí, quyền, kết nối và vòng đời của người dùng.
+Include a table of primary resources/modules/providers created or called by the module. You do not need to list every internal detail if doing so makes the README unreadable; focus on components that affect cost, permissions, connectivity, and user lifecycles.
 
-Ví dụ bảng tài nguyên:
+Example resource table:
 
-| Thành phần | Vai trò | Ghi chú vòng đời |
+| Component | Role | Lifecycle Notes |
 | --- | --- | --- |
-| `aws_vpc.main` | VPC chính | CIDR thay đổi có thể bị giới hạn bởi provider/API |
-| `aws_subnet.private` | Các subnet private | Khóa `for_each` ảnh hưởng địa chỉ state |
-| `aws_route_table.private` | Route table private | Route có thể ảnh hưởng kết nối workload |
+| `aws_vpc.main` | Primary VPC | CIDR changes may be restricted by provider/API |
+| `aws_subnet.private` | Private subnets | `for_each` keys affect state addresses |
+| `aws_route_table.private` | Private route table | Routes can affect workload connectivity |
 
-Tên và hành vi cụ thể cần khớp với cấu hình thực tế của module. Nếu module tạo NAT Gateway, database hoặc tài nguyên tính phí đáng kể, README nên nêu rõ để người dùng ước tính chi phí.
+Exact names and behaviors must match the module's actual configuration. If the module creates NAT Gateways, databases, or other billable resources, the README should highlight them so users can estimate costs.
 
-## 8. Examples phải là các root module độc lập
+## 8. Examples Must Be Standalone Root Modules
 
-Một ví dụ tốt có thể được người dùng sao chép vào thư mục thử nghiệm, khởi tạo và lập plan mà không cần biết cấu trúc nội bộ của module. Mỗi ví dụ nên thể hiện một trường hợp sử dụng cụ thể, không chỉ lặp lại cùng một đoạn gọi module với tên khác.
+A good example can be copied by users into a test directory, initialized, and planned without needing to understand the module's internal structure. Each example should illustrate a specific use case rather than repeating the same module call with different names.
 
-Ví dụ `examples/basic`:
+Example `examples/basic`:
 
 ```hcl
 # examples/basic/main.tf
@@ -274,51 +274,51 @@ variable "tags" {
 # examples/basic/outputs.tf
 output "vpc_id" {
   value       = module.network.vpc_id
-  description = "ID của VPC được tạo bởi ví dụ"
+  description = "ID of the VPC created by the example"
 }
 ```
 
-Ví dụ này dùng local module source `../../`, tính từ thư mục `examples/basic` về thư mục module gốc. Nếu chuyển ví dụ sang một repository riêng, cần thay bằng source Registry hoặc Git phù hợp.
+This example uses the local module source `../../`, relative from `examples/basic` back to the root of the module. If examples are moved to a separate repository, replace this with an appropriate Registry or Git source.
 
-README của ví dụ nên ghi rõ prerequisite, cách cung cấp credential, lệnh khởi tạo, cách xem plan, cách apply nếu được phép và cách destroy tài nguyên sau khi thử nghiệm. Không để ví dụ phụ thuộc vào credential hoặc tệp `*.tfvars` riêng của tác giả.
+An example's README should state prerequisites, how to provide credentials, init commands, how to inspect the plan, how to apply if authorized, and how to destroy test resources afterward. Do not let examples depend on the author's private credentials or `*.tfvars` files.
 
-## 9. Thiết kế examples theo trường hợp sử dụng
+## 9. Designing Examples Around Use Cases
 
-Nên chọn một số ví dụ thể hiện các nhu cầu khác nhau, chẳng hạn:
+Select a set of examples demonstrating distinct needs, such as:
 
-| Ví dụ | Nội dung minh họa | Người dùng học được |
+| Example | Demonstrated Content | What Users Learn |
 | --- | --- | --- |
-| `basic` | Gọi module với input bắt buộc và output chính | Cách bắt đầu nhanh |
-| `with-existing-vpc` | Truyền ID mạng có sẵn thay vì tạo mới | Cách tích hợp với hạ tầng hiện hữu |
-| `custom-tags` | Truyền map tag và quy tắc merge | Cách chuẩn hóa metadata |
-| `multi-environment` | Gọi module cho nhiều môi trường hoặc instance | Cách tổ chức cấu hình theo môi trường |
+| `basic` | Calling module with required inputs and primary outputs | How to get started quickly |
+| `with-existing-vpc` | Passing an existing network ID instead of creating a new one | How to integrate with existing infrastructure |
+| `custom-tags` | Passing tag maps and merge rules | How to standardize metadata |
+| `multi-environment` | Calling the module for multiple environments or instances | How to organize configurations per environment |
 
-Chỉ thêm ví dụ khi nó giải thích một trường hợp sử dụng có giá trị. Mỗi ví dụ cần được giữ đồng bộ với giao diện module và phiên bản provider được khai báo.
+Add an example only when it explains a valuable use case. Keep each example synchronized with the module's interface and declared provider versions.
 
-Không đặt backend production hoặc thông tin tài khoản thật trong ví dụ công khai. Nếu cần minh họa remote backend, dùng cấu hình placeholder và giải thích rằng người dùng phải tự cấu hình backend trong root module của họ.
+Never place production backends or real account details in public examples. If you need to illustrate a remote backend, use placeholder configuration and explain that users must configure their own backend in their root module.
 
-## 10. Viết hướng dẫn sử dụng theo vòng đời
+## 10. Writing Lifecycle Usage Guides
 
-Tài liệu không nên dừng ở bước gọi module lần đầu. Người dùng cần biết module được lấy về, lập kế hoạch, áp dụng, nâng cấp và loại bỏ như thế nào.
+Documentation should not stop at the first module call. Users need to know how the module is fetched, planned, applied, upgraded, and decommissioned.
 
-Một vòng đời tiêu chuẩn gồm:
+A standard lifecycle includes:
 
-1. Chọn nguồn module và phiên bản phù hợp.
-2. Khai báo module block và các input cần thiết.
-3. Cấu hình provider/backend ở root module.
-4. Chạy `terraform init` để tải module và provider.
-5. Chạy `terraform validate` và `terraform plan`.
-6. Review thay đổi, đặc biệt là replacement/destroy.
-7. Apply theo quy trình phê duyệt của môi trường.
-8. Đọc outputs và kiểm tra dịch vụ sau triển khai.
-9. Nâng cấp phiên bản module theo changelog và migration guide.
-10. Ngừng sử dụng hoặc xóa module sau khi đánh giá tác động state.
+1. Selecting the right module source and version.
+2. Declaring the `module` block and required inputs.
+3. Configuring the provider/backend in the root module.
+4. Running `terraform init` to download modules and providers.
+5. Running `terraform validate` and `terraform plan`.
+6. Reviewing changes, especially replacements/destroys.
+7. Applying according to the environment's approval workflow.
+8. Reading outputs and verifying services post-deployment.
+9. Upgrading module versions following the changelog and migration guide.
+10. Deprecating or removing the module after assessing state impact.
 
-README nên có một đoạn quick start, sau đó liên kết đến ví dụ đầy đủ và hướng dẫn nâng cấp. Với module được dùng ở nhiều môi trường, cần nói rõ quy trình triển khai riêng cho từng workspace/backend.
+The README should include a quick-start snippet and link to complete examples and upgrade guides. For modules used across multiple environments, specify separate deployment workflows per workspace/backend.
 
-## 11. Chọn source và pin phiên bản module
+## 11. Choosing Module Sources and Version Pinning
 
-Module có thể được gọi từ thư mục local, Terraform Registry hoặc Git repository. Ví dụ Registry:
+Modules can be called from a local directory, Terraform Registry, or Git repository. Registry example:
 
 ```hcl
 module "network" {
@@ -327,7 +327,7 @@ module "network" {
 }
 ```
 
-Ví dụ Git với tag phát hành:
+Git example with a release tag:
 
 ```hcl
 module "network" {
@@ -335,46 +335,46 @@ module "network" {
 }
 ```
 
-`version` được dùng cho module Registry. Với Git source, chọn ref như tag hoặc commit theo chính sách của nhóm. Local path không có thuộc tính `version`; nội dung được lấy từ thư mục tại chỗ.
+`version` is used for Registry modules. For Git sources, pick a ref such as a tag or commit per team policy. Local paths do not accept `version`; content is read from the local directory.
 
-Pin phiên bản giúp plan có thể tái lập và tránh tự động nhận thay đổi mới ngoài ý muốn. Dải `~> 2.3` chấp nhận các phiên bản phù hợp trong nhánh tương thích theo quy tắc pessimistic constraint; tag `v2.3.1` chỉ rõ một bản phát hành Git.
+Version pinning makes plans reproducible and prevents unexpectedly pulling in new changes. A range like `~> 2.3` accepts compatible versions on the branch under pessimistic constraint rules; tag `v2.3.1` pinpoints a specific Git release.
 
-Khi nâng cấp module, người dùng có thể chạy `terraform init -upgrade` để Terraform xem xét phiên bản mới trong các ràng buộc. Không nên nâng cấp trực tiếp production mà chưa xem changelog, migration guide và plan.
+When upgrading a module, users can run `terraform init -upgrade` so Terraform considers newer versions within constraints. Do not upgrade production directly without reviewing the changelog, migration guide, and plan.
 
-## 12. SemVer và cam kết tương thích
+## 12. SemVer and Compatibility Commitments
 
-Nếu module phát hành phiên bản theo Semantic Versioning, nên định nghĩa rõ ý nghĩa của major, minor và patch:
+If a module is released under Semantic Versioning, clearly define what major, minor, and patch mean:
 
-- **Patch**: sửa lỗi hoặc cập nhật không làm thay đổi hợp đồng công khai theo cách phá vỡ tương thích.
-- **Minor**: thêm tính năng tương thích ngược, chẳng hạn thêm input tùy chọn hoặc output mới.
-- **Major**: thay đổi phá vỡ tương thích, ví dụ đổi tên input bắt buộc, xóa output, đổi kiểu dữ liệu hoặc thay đổi hành vi mặc định có ảnh hưởng lớn.
+- **Patch**: bug fixes or updates that do not alter the public contract in a breaking way.
+- **Minor**: backward-compatible additions, such as adding an optional input or a new output.
+- **Major**: breaking changes, such as renaming a required input, removing an output, changing a data type, or making impactful default behavior changes.
 
-Không phải mọi thay đổi Terraform đều được đánh giá chỉ bằng HCL diff. Thay đổi có thể giữ nguyên tên input nhưng làm resource bị replacement hoặc đổi địa chỉ state. Nếu tác động đến tài nguyên hiện hữu, changelog và migration guide phải giải thích rõ.
+Not every Terraform change can be judged by HCL diff alone. A change may preserve input names while causing resource replacements or shifting state addresses. If existing resources are impacted, the changelog and migration guide must explain this clearly.
 
-Mỗi bản phát hành nên có tag bất biến, changelog và thông tin tương thích Terraform/provider. Tránh di chuyển tag cũ sang nội dung mới vì người dùng có thể không biết mình đang chạy mã nào.
+Each release should have an immutable tag, changelog, and Terraform/provider compatibility notes. Avoid moving existing tags to new commits because users will not know which code they are running.
 
-## 13. Hướng dẫn nâng cấp module an toàn
+## 13. Safe Module Upgrade Guide
 
-Khi nâng module từ một phiên bản sang phiên bản khác:
+When upgrading a module from one version to another:
 
-1. Đọc changelog và migration guide giữa phiên bản hiện tại và phiên bản đích.
-2. Xác nhận Terraform CLI và provider đáp ứng yêu cầu mới.
-3. Thay version constraint hoặc source ref trong root module.
-4. Chạy `terraform init -upgrade` trong nhánh thay đổi được kiểm soát.
-5. Review `.terraform.lock.hcl` nếu provider được nâng cấp cùng lúc.
-6. Chạy `terraform validate` và tạo plan mới.
-7. Kiểm tra resource address, replacement, destroy, output và phụ thuộc.
-8. Thử nghiệm ở môi trường thấp trước khi nâng cấp production.
-9. Lưu lại phiên bản cũ, plan và phương án phục hồi.
-10. Chỉ apply sau khi reviewer/approver chấp thuận đúng plan.
+1. Read the changelog and migration guide between the current version and target version.
+2. Confirm Terraform CLI and providers meet the new requirements.
+3. Update the version constraint or source ref in the root module.
+4. Run `terraform init -upgrade` on a controlled change branch.
+5. Review `.terraform.lock.hcl` if providers are upgraded simultaneously.
+6. Run `terraform validate` and generate a new plan.
+7. Inspect resource addresses, replacements, destroys, outputs, and dependencies.
+8. Test in lower environments before upgrading production.
+9. Record the previous version, plan, and rollback strategy.
+10. Apply only after reviewers/approvers sign off on the exact plan.
 
-Module Registry và Git module source không được khóa giống provider trong `.terraform.lock.hcl`. Vì vậy, cần pin module source/version rõ ràng và quản lý thay đổi nguồn module qua review mã nguồn.
+Registry and Git module sources are not locked like providers in `.terraform.lock.hcl`. Therefore, explicitly pin module sources/versions and manage source changes through code review.
 
-## 14. Migration khi thay đổi cấu trúc resource bên trong module
+## 14. Migration When Internal Module Resource Structure Changes
 
-Thay đổi địa chỉ resource trong module có thể khiến Terraform nghĩ tài nguyên cũ đã bị xóa và tài nguyên mới cần tạo. Ví dụ đổi tên resource từ `aws_subnet.private` sang `aws_subnet.application` làm thay đổi địa chỉ state.
+Changing resource addresses inside a module can make Terraform think the old resource was removed and a new one must be created. For example, renaming `aws_subnet.private` to `aws_subnet.application` changes the state address.
 
-Module có thể dùng `moved` block để chỉ rõ địa chỉ cũ chuyển sang địa chỉ mới:
+Modules can use `moved` blocks to tell Terraform the old address moved to the new address:
 
 ```hcl
 moved {
@@ -383,51 +383,51 @@ moved {
 }
 ```
 
-Với module được phát hành cho nhiều người dùng, `moved` block cần được giữ trong phiên bản mới để state cũ có thể nâng cấp. README/changelog nên ghi rõ thay đổi địa chỉ và điều kiện migration.
+For modules published to multiple consumers, keep `moved` blocks in the new version so older states can upgrade smoothly. The README/changelog should document address changes and migration conditions.
 
-Nếu chuyển resource từ root module vào module con hoặc đổi cấu trúc module, địa chỉ cũ/mới có thể bao gồm module path. Cần cung cấp ví dụ migration chính xác và yêu cầu người dùng kiểm tra plan trước khi apply.
+If moving resources from the root module into a child module or restructuring modules, old/new addresses may include module paths. Provide accurate migration examples and require users to inspect the plan before applying.
 
-Không xóa moved block ngay sau khi tác giả đã nâng cấp state của mình. Người dùng khác có thể vẫn đang ở địa chỉ cũ và cần chỉ dẫn đó trong quá trình nâng cấp.
+Do not delete `moved` blocks immediately after the author upgrades their own state. Other consumers may still be on old addresses and need those instructions during their upgrade.
 
-## 15. Hướng dẫn vòng đời resource bên trong module
+## 15. Resource Lifecycle Guidance Inside Modules
 
-Module thường tạo nhiều resource có phụ thuộc. Người dùng cần biết thay đổi input nào có thể dẫn đến cập nhật tại chỗ, thay thế hoặc xóa. Ví dụ:
+Modules often create multiple interdependent resources. Users need to know which input changes trigger in-place updates, replacements, or deletions. Example:
 
-| Thay đổi đầu vào | Tác động có thể xảy ra | Điều cần nêu trong tài liệu |
+| Input Change | Possible Impact | What to Document |
 | --- | --- | --- |
-| Đổi tag | Cập nhật tại chỗ nếu provider hỗ trợ | Không dự kiến downtime nếu API cập nhật trực tiếp |
-| Đổi CIDR hoặc thuộc tính bất biến | Có thể buộc thay thế resource | Phạm vi phụ thuộc và khả năng gián đoạn |
-| Xóa khóa khỏi map `for_each` | Instance tương ứng bị loại khỏi cấu hình | Resource có thể bị destroy; cần xác nhận dữ liệu |
-| Đổi khóa `for_each` | Địa chỉ state thay đổi | Có thể cần `moved` block hoặc migration |
-| Bỏ một module block | Các resource do module quản lý có thể bị destroy | Phải review plan và dữ liệu trước khi xóa |
+| Changing tags | In-place update if supported by provider | No downtime expected if API updates directly |
+| Changing CIDR or immutable attributes | May force resource replacement | Affected dependency scope and potential disruption |
+| Removing a key from a `for_each` map | Corresponding instance removed from configuration | Resource may be destroyed; verify data |
+| Changing a `for_each` key | State address changes | May require a `moved` block or migration |
+| Removing a `module` block | Resources managed by the module may be destroyed | Must review plan and data before deletion |
 
-Resource lifecycle meta-arguments như `create_before_destroy`, `prevent_destroy`, `ignore_changes` và `replace_triggered_by` được khai báo trong khối `lifecycle` của resource tương ứng bên trong module.
+Resource lifecycle meta-arguments such as `create_before_destroy`, `prevent_destroy`, `ignore_changes`, and `replace_triggered_by` are declared inside the `lifecycle` block of each resource within the module.
 
-Một module block ở root module không hỗ trợ khối `lifecycle`. Module call có các meta-argument riêng như `count`, `for_each`, `providers` và `depends_on`; không được viết `lifecycle {}` trực tiếp bên trong module block. Nếu cần bảo vệ resource, module author phải thiết kế lifecycle rule tại resource và tài liệu hóa tác động cho người dùng.
+A `module` block in the root module does not support a `lifecycle` block. Module calls have their own meta-arguments such as `count`, `for_each`, `providers`, and `depends_on`; you cannot write `lifecycle {}` directly inside a `module` block. If resources need protection, the module author must design lifecycle rules on the resources and document the impact for users.
 
-`prevent_destroy` có giới hạn: nó ngăn destroy khi resource block còn trong cấu hình, nhưng không phải cơ chế lưu giữ độc lập nếu người dùng xóa cả resource/module khỏi cấu hình. Vì vậy, không dùng nó thay cho backup, retention policy hoặc kiểm soát phê duyệt.
+`prevent_destroy` has limitations: it prevents destruction while the resource block remains in the configuration, but it is not an independent retention mechanism if a user removes the entire resource/module from configuration. Do not use it as a substitute for backups, retention policies, or approval controls.
 
-## 16. Hướng dẫn ngừng sử dụng và xóa module
+## 16. Deprecating and Removing Modules
 
-Ngừng sử dụng module là một thay đổi vòng đời, không chỉ là xóa thư mục hoặc bỏ module block. Khi module block bị xóa khỏi cấu hình, Terraform thường lên kế hoạch destroy các resource instance thuộc module đó nếu chúng vẫn nằm trong state và không được di chuyển sang địa chỉ khác.
+Decommissioning a module is a lifecycle change, not just deleting a directory or removing a `module` block. When a `module` block is removed from configuration, Terraform typically plans to destroy the resource instances belonging to that module if they remain in state and have not been moved to another address.
 
-Trước khi xóa:
+Before removing:
 
-- Xác định tất cả resource address do module quản lý.
-- Xác định tài nguyên có dữ liệu lâu dài hoặc được hệ thống khác phụ thuộc.
-- Đánh giá backup, retention, downtime và chi phí.
-- Kiểm tra có cần chuyển resource sang module khác hoặc root module khác không.
-- Dùng `moved` block hoặc quy trình state migration nếu mục tiêu là chuyển quyền quản lý mà không tạo/xóa vật lý.
-- Chạy plan và review toàn bộ thao tác destroy.
-- Chỉ apply sau khi có phê duyệt phù hợp.
+- Identify all resource addresses managed by the module.
+- Identify resources holding persistent data or depended on by other systems.
+- Assess backups, retention, downtime, and cost.
+- Check whether resources need to be moved to another module or root module.
+- Use `moved` blocks or an appropriate state migration workflow if the goal is transferring management without physical recreation/deletion.
+- Run a plan and review every destroy operation.
+- Apply only after obtaining appropriate approvals.
 
-Nếu chỉ muốn ngừng dùng một module nhưng giữ tài nguyên hiện hữu, cần lập kế hoạch chuyển địa chỉ state và cấu hình trước khi bỏ module cũ. Không xóa module block rồi hy vọng Terraform tự giữ tài nguyên.
+If you want to stop using a module while keeping existing resources, plan the state address and configuration transfer before removing the old module. Never delete a `module` block and hope Terraform preserves the resources on its own.
 
-Module author nên công bố chính sách deprecation: phiên bản nào còn được hỗ trợ, thời điểm ngừng phát hành, phiên bản thay thế và hướng dẫn di chuyển. Người dùng cần thời gian nâng cấp và không nên bị bất ngờ bởi một major release loại bỏ giao diện đang sử dụng.
+Module authors should publish a deprecation policy: which versions remain supported, end-of-life dates, replacement versions, and migration guides. Users need time to upgrade and should not be surprised by a major release removing an interface they rely on.
 
-## 17. Kiểm thử examples và tài liệu
+## 17. Testing Examples and Documentation
 
-Examples là cấu hình thực tế nên cần được kiểm tra cùng module. Một quy trình kiểm tra có thể gồm:
+Examples are real configurations and should be tested alongside the module. A verification workflow may include:
 
 ```bash
 terraform fmt -check -recursive
@@ -436,55 +436,55 @@ terraform validate
 terraform plan
 ```
 
-Các lệnh này minh họa kiểm tra định dạng, khởi tạo dependency, xác thực cấu hình và lập kế hoạch. Chạy chúng trong từng thư mục example phù hợp với cách tổ chức repository.
+These commands demonstrate format checking, dependency initialization, configuration validation, and planning. Run them inside each example directory matching your repository layout.
 
-Với Terraform hỗ trợ `terraform test`, module author có thể viết test file để kiểm tra contract, output hoặc hành vi của module. Các test có thể dùng mock provider hoặc triển khai vào môi trường kiểm thử tùy khả năng và thiết kế của dự án. Không nên giả định mọi test đều miễn phí hoặc không tạo tài nguyên; đọc rõ cấu hình test trước khi chạy.
+On Terraform versions supporting `terraform test`, module authors can write test files to validate module contracts, outputs, or behavior. Tests can use mock providers or deploy to a test environment depending on project capabilities and design. Never assume every test is free or creates no resources; read test configurations carefully before running them.
 
-README và examples cần được review khi:
+Review the README and examples whenever:
 
-- Thêm, xóa hoặc đổi input/output.
-- Thay đổi version constraint hoặc provider alias.
-- Thay đổi resource address hoặc lifecycle behavior.
-- Thay đổi default có ảnh hưởng đến tài nguyên.
-- Thay đổi source path hoặc cấu trúc thư mục.
-- Phát hành phiên bản mới hoặc đánh dấu deprecation.
+- Inputs/outputs are added, removed, or changed.
+- Version constraints or provider aliases change.
+- Resource addresses or lifecycle behaviors change.
+- Defaults that affect resources change.
+- Source paths or directory layouts change.
+- A new version is released or deprecation is announced.
 
-Có thể dùng công cụ sinh bảng tài liệu từ `variables.tf` và `outputs.tf`, nhưng kết quả sinh tự động vẫn cần người kiểm tra mô tả, ví dụ, liên kết và các ghi chú vận hành. README không nên chỉ là danh sách tên biến thiếu ngữ cảnh.
+You can use documentation generators to build tables from `variables.tf` and `outputs.tf`, but generated output still requires human review of descriptions, examples, links, and operational notes. A README should never be just a list of variable names lacking context.
 
-## 18. Những lỗi thường gặp khi tài liệu hóa module
+## 18. Common Mistakes When Documenting Modules
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| README chỉ mô tả mục đích chung | Người dùng không biết module tạo gì và không tạo gì | Nêu rõ scope, resource chính và giới hạn |
-| Thiếu type/default/required trong bảng input | Người dùng truyền sai kiểu hoặc bỏ sót biến | Đồng bộ bảng input với `variables.tf` |
-| Không mô tả output | Người dùng không biết lấy ID/endpoint nào để nối module khác | Mô tả type, ý nghĩa và ví dụ tham chiếu output |
-| Examples phụ thuộc file local của tác giả | Người dùng không thể tái lập ví dụ | Tạo root module độc lập, khai báo đủ biến và prerequisite |
-| Ví dụ hardcode credential | Rò rỉ thông tin xác thực | Dùng workload identity, profile hoặc secret manager |
-| Không pin phiên bản module | Thay đổi nguồn ngoài ý muốn làm plan khác nhau | Pin Registry version hoặc Git tag/commit |
-| Không có changelog/migration guide | Người dùng không biết thay đổi có phá vỡ tương thích không | Công bố thay đổi theo phiên bản và hướng dẫn migration |
-| Đổi resource address mà không có moved block | Terraform có thể đề xuất destroy/create | Cung cấp moved block hoặc quy trình migration rõ ràng |
-| Nghĩ module block hỗ trợ lifecycle | Cấu hình HCL không hợp lệ | Đặt lifecycle rule bên trong resource của module |
-| Xóa module mà không đọc plan | Có thể destroy tài nguyên và mất dữ liệu | Review state, phụ thuộc, backup và plan trước khi apply |
+| README only gives a generic description | Users do not know what the module creates or omits | Clearly state scope, primary resources, and limitations |
+| Missing type/default/required in inputs table | Users pass wrong types or omit variables | Keep the inputs table synchronized with `variables.tf` |
+| Undocumented outputs | Users do not know which ID/endpoint to wire into other modules | Document types, meanings, and output reference examples |
+| Examples depend on author's local files | Users cannot reproduce the examples | Make standalone root modules declaring all variables and prerequisites |
+| Examples hardcode credentials | Credential leakage | Use workload identity, profiles, or a secret manager |
+| Unpinned module versions | Unexpected source changes cause plans to diverge | Pin a Registry version or Git tag/commit |
+| Missing changelog/migration guide | Users do not know whether changes break compatibility | Publish versioned changes and migration instructions |
+| Changing resource addresses without `moved` blocks | Terraform may propose destroy/create | Provide `moved` blocks or clear migration steps |
+| Assuming `module` blocks support `lifecycle` | Invalid HCL configuration | Place lifecycle rules inside the module's resources |
+| Removing a module without reading the plan | May destroy resources and lose data | Review state, dependencies, backups, and plan before applying |
 
-## 19. Checklist phát hành module
+## 19. Module Release Checklist
 
-- [ ] README nêu rõ mục đích, phạm vi và trường hợp không hỗ trợ.
-- [ ] Terraform version và provider requirements được ghi chính xác.
-- [ ] Cách chọn source và pin phiên bản có ví dụ.
-- [ ] Bảng input phản ánh đúng tên, type, default và required.
-- [ ] Bảng output giải thích rõ giá trị và mục đích sử dụng.
-- [ ] Resource/provider/module chính được mô tả đủ để đánh giá tác động.
-- [ ] Examples là root module độc lập và có README riêng.
-- [ ] Examples không chứa credential hoặc phụ thuộc vào file riêng của tác giả.
-- [ ] Changelog và SemVer phản ánh đúng mức độ tương thích.
-- [ ] Migration guide mô tả thay đổi resource address và input/output.
-- [ ] Hướng dẫn upgrade, deprecation và destroy có cảnh báo cần thiết.
-- [ ] Lifecycle behavior và các thuộc tính có thể gây replacement được giải thích.
-- [ ] Plan của từng ví dụ đã được review theo môi trường phù hợp.
-- [ ] Các liên kết trong README trỏ tới đúng tệp và phiên bản.
+- [ ] README clearly states purpose, scope, and unsupported cases.
+- [ ] Terraform version and provider requirements are accurately documented.
+- [ ] Module source selection and version pinning have examples.
+- [ ] Inputs table accurately reflects names, types, defaults, and required status.
+- [ ] Outputs table clearly explains values and intended usage.
+- [ ] Primary resources/providers/modules are described well enough to assess impact.
+- [ ] Examples are standalone root modules with their own READMEs.
+- [ ] Examples contain no credentials and do not depend on the author's private files.
+- [ ] Changelog and SemVer accurately reflect compatibility level.
+- [ ] Migration guide documents resource address and input/output changes.
+- [ ] Upgrade, deprecation, and destroy instructions include necessary warnings.
+- [ ] Lifecycle behavior and replacement-triggering attributes are explained.
+- [ ] Plans for every example have been reviewed in an appropriate environment.
+- [ ] Links in the README point to the right files and versions.
 
-## 20. Kết luận
+## 20. Conclusion
 
-README, examples và hướng dẫn vòng đời là hợp đồng sử dụng của một Terraform module. README cần mô tả rõ scope, yêu cầu, input/output, provider và cách pin phiên bản. Examples nên là các root module độc lập minh họa trường hợp sử dụng thực tế. Hướng dẫn vòng đời phải giải thích cách khởi tạo, plan, apply, nâng cấp, migration, deprecation và xóa module.
+README, examples, and lifecycle guides form the usage contract of a Terraform module. The README must clearly describe scope, requirements, inputs/outputs, providers, and version pinning. Examples should be standalone root modules demonstrating real use cases. Lifecycle guides must explain initialization, planning, applying, upgrading, migration, deprecation, and module removal.
 
-Khi phát hành module, hãy đồng bộ tài liệu với giao diện HCL, áp dụng SemVer, cung cấp changelog và giữ các chỉ dẫn `moved` cần thiết để người dùng nâng cấp state an toàn. Nêu rõ lifecycle rule nằm trong resource của module, còn module call không có khối `lifecycle`. Người dùng cần đọc plan trước khi apply hoặc xóa module, bởi thay đổi phiên bản và địa chỉ state có thể dẫn đến replacement hoặc destroy tài nguyên. Tài liệu đầy đủ giúp module dễ tái sử dụng, dễ review và có vòng đời vận hành dự đoán được.
+When releasing a module, keep documentation aligned with HCL interfaces, apply SemVer, provide a changelog, and keep necessary `moved` instructions so users can upgrade state safely. Clarify that lifecycle rules live inside module resources, whereas module calls do not have a `lifecycle` block. Users must inspect the plan before applying or removing a module, as version and state address changes can trigger resource replacements or deletions. Thorough documentation makes modules easier to reuse, easier to review, and predictable throughout their operational lifecycle.

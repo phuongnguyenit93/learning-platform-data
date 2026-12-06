@@ -1,22 +1,22 @@
-# Thu thập stdout hoặc stderr bằng docker logs
+# Collecting stdout or stderr with docker logs
 
-Container thường chạy một tiến trình chính. Khi tiến trình ghi thông tin ra standard output (stdout) hoặc standard error (stderr), Docker có thể thu thập các dòng này thông qua logging driver để người vận hành xem lại bằng `docker logs`. Cách làm này giúp ứng dụng gửi log ra luồng chuẩn thay vì tự quản lý file log bên trong filesystem của container.
+A container typically runs one main process. When that process writes information to standard output (stdout) or standard error (stderr), Docker can capture these lines through a logging driver so operators can view them with `docker logs`. This approach lets applications send logs to standard streams instead of managing log files inside the container's filesystem.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu vòng đời container, runtime, image và cách quan sát ứng dụng đang chạy. Bài học này tập trung vào đường đi của stdout/stderr, cách sử dụng `docker logs`, vai trò của logging driver, giới hạn lưu trữ và cách xử lý khi log không xuất hiện như mong đợi.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study container lifecycle, runtime, images, and how to observe running applications. This lesson focuses on the path of stdout/stderr, how to use `docker logs`, the role of logging drivers, storage limits, and how to troubleshoot when logs do not appear as expected.
 
-## 1. stdout và stderr là gì?
+## 1. What Are stdout and stderr?
 
-Một tiến trình trên Unix/Linux thường có ba file descriptor chuẩn:
+A process on Unix/Linux typically has three standard file descriptors:
 
-| File descriptor | Tên | Mục đích |
+| File Descriptor | Name | Purpose |
 |---|---|---|
-| 0 | stdin | Dữ liệu đầu vào |
-| 1 | stdout | Kết quả hoặc thông tin đầu ra thông thường |
-| 2 | stderr | Thông báo lỗi, cảnh báo và chẩn đoán |
+| 0 | stdin | Input data |
+| 1 | stdout | Normal output or informational messages |
+| 2 | stderr | Error messages, warnings, and diagnostics |
 
-Ứng dụng có thể ghi log thông tin vận hành vào stdout và ghi lỗi vào stderr. Docker Engine thu thập hai luồng này từ tiến trình trong container rồi chuyển bản ghi cho logging driver được cấu hình.
+Applications can write operational logs to stdout and errors to stderr. The Docker Engine captures both streams from the process inside the container and passes the log records to the configured logging driver.
 
-Ví dụ ứng dụng:
+Application example:
 
 ~~~python
 import sys
@@ -25,119 +25,119 @@ print("server started", flush=True)
 print("database connection failed", file=sys.stderr, flush=True)
 ~~~
 
-Khi chạy trong container, hai dòng có thể được xem bằng:
+When running in a container, both lines can be viewed with:
 
 ~~~bash
 docker logs api
 ~~~
 
-Lệnh `docker logs` hiển thị nội dung stdout và stderr mà logging driver cung cấp. CLI thường trình bày chúng trong cùng một output theo thứ tự nhận được; lệnh không có tùy chọn phổ biến để chỉ lọc riêng stdout hoặc riêng stderr.
+The `docker logs` command displays the stdout and stderr contents provided by the logging driver. The CLI usually presents them together in the same output in the order received; there is no universal flag to filter exclusively for stdout or exclusively for stderr.
 
-Việc phân luồng vẫn hữu ích: logging driver lưu metadata stream, và hệ thống thu thập log có thể dùng trường stream để phân loại nếu backend giữ lại metadata đó. Nếu cần phân biệt mức log như INFO, WARN, ERROR, ứng dụng nên phát ra log có cấu trúc và trường level rõ ràng thay vì chỉ dựa vào stdout/stderr.
+Separating the streams is still useful: logging drivers store stream metadata, and log collection systems can use the `stream` field for classification if the backend preserves that metadata. If you need to distinguish log levels such as INFO, WARN, and ERROR, the application should emit structured logs with an explicit `level` field rather than relying solely on stdout/stderr.
 
-## 2. Đường đi của log trong container
+## 2. Log Path in a Container
 
-Mô hình tổng quát:
+General model:
 
 ~~~mermaid
 flowchart LR
-    A[Ứng dụng trong container] --> B[stdout / stderr]
+    A[Application in container] --> B[stdout / stderr]
     B --> C[Docker Engine]
     C --> D[Logging driver]
-    D --> E[Log storage hoặc backend]
-    E --> F[docker logs hoặc hệ thống quan sát]
+    D --> E[Log storage or backend]
+    E --> F[docker logs or observability system]
 ~~~
 
-Các bước:
+Steps:
 
-1. Ứng dụng ghi bytes ra stdout hoặc stderr.
-2. Runtime/container plumbing chuyển dữ liệu của tiến trình tới Docker Engine.
-3. Engine gắn metadata như thời gian và stream rồi gửi bản ghi cho logging driver.
-4. Driver lưu cục bộ hoặc chuyển tiếp tới backend như journald, syslog, Fluentd hay dịch vụ log bên ngoài.
-5. `docker logs` đọc lại log nếu driver và cấu hình hỗ trợ truy xuất.
+1. The application writes bytes to stdout or stderr.
+2. Runtime/container plumbing forwards the process streams to the Docker Engine.
+3. The Engine attaches metadata such as timestamp and stream, then sends records to the logging driver.
+4. The driver stores logs locally or forwards them to a backend such as journald, syslog, Fluentd, or an external logging service.
+5. `docker logs` reads the logs back if the driver and configuration support readback.
 
-Docker không tự hiểu nội dung ứng dụng ghi ra. Nếu ứng dụng ghi chuỗi không có timestamp, level hoặc request ID, người vận hành sẽ có ít ngữ cảnh hơn khi điều tra.
+Docker does not interpret the content written by the application. If the application emits plain strings without timestamps, levels, or request IDs, operators have less context during investigations.
 
-## 3. Vì sao ứng dụng container nên ghi log ra stdout/stderr?
+## 3. Why Containerized Applications Should Log to stdout/stderr
 
-Mô hình container thường xem container là đơn vị chạy một tiến trình hoặc một workload có vòng đời rõ ràng. Đưa log ra stdout/stderr có một số lợi ích:
+The container model generally treats a container as a unit running a single process or workload with a clear lifecycle. Sending logs to stdout/stderr offers several benefits:
 
-- Log gắn với vòng đời container, không phụ thuộc việc quản lý file trong writable layer.
-- Có thể xem log bằng Docker CLI mà không cần mở shell vào container.
-- Logging driver có thể chuyển log đến backend tập trung.
-- Ứng dụng không cần tự xoay vòng file log nếu nền tảng đã đảm nhận việc đó.
-- Container mới có thể thay container cũ mà quy trình thu thập log vẫn nhất quán.
-- CI, staging và production có thể dùng chung cách thu thập log.
+- Logs follow the container lifecycle without depending on managing files in the writable layer.
+- Logs can be viewed using the Docker CLI without opening a shell inside the container.
+- The logging driver can forward logs to a centralized backend.
+- The application does not need to rotate log files itself when the platform handles it.
+- New containers can replace old ones while keeping the log collection workflow consistent.
+- CI, staging, and production can share the same log collection mechanism.
 
-Ứng dụng nên ghi log ra stdout/stderr trực tiếp hoặc dùng logging framework được cấu hình để ghi tới các stream này. Tránh ghi log chỉ vào file trong container rồi kỳ vọng `docker logs` tự đọc file đó.
+Applications should log directly to stdout/stderr or configure their logging framework to write to those streams. Avoid writing logs solely to a file inside the container and expecting `docker logs` to read that file automatically.
 
-## 4. Chạy container và xem log cơ bản
+## 4. Running a Container and Viewing Basic Logs
 
-Tạo container ví dụ:
+Create an example container:
 
 ~~~bash
 docker run -d --name log-demo alpine:3.20 \
   sh -c 'i=0; while [ "$i" -lt 5 ]; do echo "info event=$i"; echo "warning event=$i" >&2; i=$((i+1)); sleep 2; done'
 ~~~
 
-Xem log:
+View logs:
 
 ~~~bash
 docker logs log-demo
 ~~~
 
-Container có thể đã kết thúc khi vòng lặp hoàn tất. Docker vẫn cho phép đọc log của container đã dừng miễn là container object và log còn tồn tại.
+The container may have already exited once the loop finishes. Docker still allows reading logs from a stopped container as long as the container object and its logs still exist.
 
-Xem trạng thái:
+Check status:
 
 ~~~bash
 docker ps -a --filter name=log-demo
 ~~~
 
-Xóa container sau khi thực hành:
+Remove the container after practicing:
 
 ~~~bash
 docker rm log-demo
 ~~~
 
-Sau khi container bị xóa, `docker logs` không còn đọc được log qua container đó. Nếu cần lưu lâu dài, phải chuyển log sang backend có retention phù hợp trước khi xóa container.
+Once the container is removed, `docker logs` can no longer read logs via that container. If long-term storage is needed, logs must be forwarded to a backend with appropriate retention before removing the container.
 
-## 5. Các tùy chọn thường dùng của docker logs
+## 5. Common `docker logs` Options
 
-| Tùy chọn | Chức năng |
+| Option | Function |
 |---|---|
-| `-f`, `--follow` | Tiếp tục theo dõi log mới |
-| `--tail N` | Chỉ hiển thị N dòng cuối |
-| `--since` | Chỉ lấy log từ một thời điểm hoặc khoảng thời gian trở lại |
-| `--until` | Giới hạn đến một thời điểm |
-| `-t`, `--timestamps` | Thêm timestamp do Docker cung cấp |
-| `--details` | Hiển thị metadata bổ sung nếu logging driver cung cấp |
+| `-f`, `--follow` | Continue streaming new logs |
+| `--tail N` | Show only the last N lines |
+| `--since` | Fetch logs from a specific timestamp or relative duration |
+| `--until` | Limit logs up to a specific timestamp |
+| `-t`, `--timestamps` | Add timestamps provided by Docker |
+| `--details` | Display extra metadata if provided by the logging driver |
 
-Xem 100 dòng cuối:
+View the last 100 lines:
 
 ~~~bash
 docker logs --tail 100 api
 ~~~
 
-Theo dõi log mới:
+Follow new logs:
 
 ~~~bash
 docker logs --follow api
 ~~~
 
-Theo dõi và chỉ tải trước 50 dòng gần nhất:
+Follow logs while preloading only the last 50 lines:
 
 ~~~bash
 docker logs --follow --tail 50 api
 ~~~
 
-Xem log trong 15 phút gần đây, có timestamp:
+View logs from the last 15 minutes with timestamps:
 
 ~~~bash
 docker logs --since 15m --timestamps api
 ~~~
 
-Giới hạn một khoảng thời gian cụ thể:
+Restrict to a specific time window:
 
 ~~~bash
 docker logs \
@@ -146,91 +146,91 @@ docker logs \
   --timestamps api
 ~~~
 
-`--since` và `--until` chấp nhận thời gian tương đối hoặc định dạng thời gian được Docker hỗ trợ, chẳng hạn RFC3339. Khi đối chiếu log giữa nhiều host, cần chú ý múi giờ và đồng bộ đồng hồ.
+`--since` and `--until` accept relative durations or Docker-supported timestamp formats such as RFC3339. When correlating logs across multiple hosts, pay attention to time zones and clock synchronization.
 
-## 6. Xem log theo container, service và project
+## 6. Viewing Logs by Container, Service, and Project
 
-`docker logs` nhận container name hoặc container ID:
+`docker logs` accepts a container name or container ID:
 
 ~~~bash
 docker logs payments-api-1
 ~~~
 
-Với Docker Compose, có thể xem log theo service:
+With Docker Compose, you can view logs by service:
 
 ~~~bash
 docker compose logs api
 docker compose logs --follow --tail 100 api
 ~~~
 
-Nếu service có nhiều replica, `docker compose logs api` có thể gộp log từ các container thuộc service. Khi cần cô lập một replica, liệt kê container:
+If a service has multiple replicas, `docker compose logs api` may interleave logs from all containers belonging to that service. When you need to isolate a single replica, list the containers:
 
 ~~~bash
 docker compose ps api
 ~~~
 
-Sau đó dùng `docker logs` với container ID hoặc tên cụ thể. Điều này hữu ích khi chỉ một replica lỗi hoặc có một instance restart liên tục.
+Then run `docker logs` against the specific container ID or name. This is useful when only one replica is failing or a single instance is restarting repeatedly.
 
-Trong môi trường Swarm hoặc Kubernetes, cách truy xuất log có thể khác tùy runtime, node và hệ thống điều phối. Không giả định lệnh Compose hoặc Docker CLI trên một host tự truy vấn log của mọi node trong cluster.
+In Swarm or Kubernetes environments, log retrieval depends on the runtime, node, and orchestrator. Do not assume Compose or Docker CLI commands on one host automatically query logs across every node in a cluster.
 
-## 7. Timestamp và metadata
+## 7. Timestamps and Metadata
 
-Thêm timestamp:
+Add timestamps:
 
 ~~~bash
 docker logs --timestamps api
 ~~~
 
-Timestamp do Docker cung cấp giúp xác định thời điểm log được nhận ở lớp container logging. Ứng dụng cũng có thể ghi timestamp riêng trong nội dung log. Hai thời điểm có thể khác nhau do buffering, timezone, clock skew hoặc xử lý bất đồng bộ.
+Timestamps provided by Docker show when the log line was received at the container logging layer. The application may also emit its own timestamp inside the log payload. The two timestamps can differ due to buffering, time zones, clock skew, or asynchronous processing.
 
-Nếu logging driver được cấu hình để gắn metadata như label hoặc environment attribute, `--details` có thể hiển thị metadata đó:
+If the logging driver is configured to attach metadata such as labels or environment attributes, `--details` can display that metadata:
 
 ~~~bash
 docker logs --details api
 ~~~
 
-Chỉ bật metadata thật sự cần thiết. Không đưa secret, token hoặc dữ liệu nhạy cảm vào label/environment chỉ để tiện truy vấn log.
+Enable only truly necessary metadata. Do not place secrets, tokens, or sensitive data into labels or environment variables merely for convenient log filtering.
 
-## 8. Phân biệt stdout/stderr khi xem log
+## 8. Distinguishing stdout/stderr When Viewing Logs
 
-Docker nhận diện stream nguồn của từng bản ghi. Tuy nhiên, lệnh `docker logs` thường in cả hai stream ra cùng terminal và không có tùy chọn CLI chung để chỉ lấy stdout hoặc stderr.
+Docker identifies the source stream of each record. However, `docker logs` typically prints both streams to the same terminal and lacks a universal CLI option to fetch only stdout or only stderr.
 
-Khi cần phân loại rõ hơn:
+When clearer categorization is needed:
 
-- Ghi log có cấu trúc JSON với trường `level`, `message`, `timestamp`, `service` và `request_id`.
-- Giữ metadata stream nếu logging driver/backend hỗ trợ.
-- Dùng log collector có khả năng tách stdout và stderr.
-- Tránh dùng TTY nếu cần giữ riêng metadata stream.
+- Write structured JSON logs with `level`, `message`, `timestamp`, `service`, and `request_id` fields.
+- Preserve stream metadata if supported by the logging driver and backend.
+- Use a log collector capable of separating stdout and stderr.
+- Avoid enabling a TTY if you need to keep stream metadata separate.
 
-Khi chạy container với TTY, ví dụ `docker run -t` hoặc Compose `tty: true`, stdout và stderr có thể được hợp nhất thành một luồng terminal. Khi đó, ranh giới stream có thể không còn được giữ để phân loại như khi chạy không TTY.
+When running a container with a TTY—for example, `docker run -t` or Compose `tty: true`—stdout and stderr can be merged into a single terminal stream. As a result, stream boundaries may no longer be preserved for classification the way they are without a TTY.
 
-Trong môi trường server thông thường, không cần bật `-t` hoặc `tty: true` chỉ để log hiển thị. Chỉ cấp TTY cho workload thực sự cần terminal tương tác.
+In normal server environments, do not enable `-t` or `tty: true` just for log formatting. Only allocate a TTY for workloads that genuinely require an interactive terminal.
 
-## 9. Ứng dụng ghi log vào file thì sao?
+## 9. What If the Application Writes Logs to a File?
 
-Giả sử ứng dụng ghi log vào:
+Suppose an application writes logs to:
 
 ~~~text
 /var/log/app/application.log
 ~~~
 
-Lệnh sau không tự đọc file đó:
+The following command will not automatically read that file:
 
 ~~~bash
 docker logs api
 ~~~
 
-Docker logs lấy stream stdout/stderr được logging driver thu thập, không quét filesystem của container để tìm mọi file có đuôi `.log`.
+`docker logs` pulls from the stdout/stderr streams collected by the logging driver; it does not scan the container filesystem for `.log` files.
 
-Các lựa chọn xử lý:
+Options for handling this:
 
-1. Cấu hình ứng dụng ghi log ra stdout/stderr.
-2. Dùng agent/collector đọc file log và chuyển tới backend.
-3. Dùng tiến trình phụ phù hợp để forward file log sang stdout/stderr nếu kiến trúc yêu cầu.
+1. Configure the application to log to stdout/stderr.
+2. Use an agent or collector to read the log file and ship it to a backend.
+3. Use an appropriate helper process to forward the log file to stdout/stderr if the architecture requires it.
 
-Không nên chạy `tail -f` như tiến trình chính chỉ để giữ container sống nếu ứng dụng thực tế đã thoát. Nếu buộc phải forward file, cần xử lý rotation, file rename, quyền truy cập và tín hiệu dừng đúng cách.
+Do not run `tail -f` as the main process merely to keep a container alive if the actual application has exited. If forwarding a file is unavoidable, properly handle log rotation, file renames, permissions, and shutdown signals.
 
-Ví dụ shell entrypoint chuyển output của ứng dụng:
+Example shell entrypoint forwarding application output:
 
 ~~~sh
 #!/bin/sh
@@ -238,55 +238,55 @@ set -eu
 exec /app/server
 ~~~
 
-Lệnh `exec` thay shell bằng tiến trình ứng dụng, giúp tiến trình trở thành PID 1 của container và stdout/stderr được kết nối trực tiếp với runtime. Nếu redirect output sang file, ví dụ `/app/server > /var/log/app.log 2>&1`, log sẽ không xuất hiện qua `docker logs` trừ khi có thành phần khác forward chúng.
+`exec` replaces the shell with the application process, making it PID 1 in the container and connecting stdout/stderr directly to the runtime. If output is redirected to a file—such as `/app/server > /var/log/app.log 2>&1`—logs will not appear in `docker logs` unless another component forwards them.
 
-## 10. Logging driver là gì?
+## 10. What Is a Logging Driver?
 
-Logging driver quyết định Docker xử lý log container như thế nào. Driver có thể ghi log cục bộ hoặc chuyển log tới hệ thống khác.
+A logging driver determines how Docker handles container logs. A driver can store logs locally or ship them to another system.
 
-Một số driver thường gặp:
+Common drivers:
 
-| Driver | Đặc điểm |
+| Driver | Characteristics |
 |---|---|
-| `json-file` | Lưu log cục bộ dưới dạng JSON; là default phổ biến trên Docker Engine nếu không đổi cấu hình |
-| `local` | Lưu log cục bộ theo định dạng tối ưu cho Docker, có rotation mặc định để hạn chế dung lượng |
-| `journald` | Gửi log tới systemd journal |
-| `syslog` | Gửi log tới syslog daemon/server |
-| `fluentd` | Chuyển log tới Fluentd |
-| `gelf` | Gửi log theo GELF tới hệ thống hỗ trợ |
-| `awslogs` | Gửi log tới Amazon CloudWatch Logs |
-| `splunk` | Gửi log tới Splunk HTTP Event Collector |
-| `none` | Không lưu log bằng logging driver của Docker |
+| `json-file` | Stores logs locally as JSON; common default on Docker Engine unless changed |
+| `local` | Stores logs locally in a Docker-optimized format with default rotation to limit disk usage |
+| `journald` | Sends logs to the systemd journal |
+| `syslog` | Sends logs to a syslog daemon or server |
+| `fluentd` | Forwards logs to Fluentd |
+| `gelf` | Sends logs in GELF format to a supported receiver |
+| `awslogs` | Sends logs to Amazon CloudWatch Logs |
+| `splunk` | Sends logs to the Splunk HTTP Event Collector |
+| `none` | Does not store logs via a Docker logging driver |
 
-Danh sách driver và khả năng hỗ trợ phụ thuộc phiên bản Docker Engine và nền tảng. Driver được cấu hình ở cấp daemon hoặc ghi đè cho từng container.
+Available drivers and features depend on the Docker Engine version and platform. Drivers are configured at the daemon level or overridden per container.
 
-## 11. Kiểm tra logging driver đang dùng
+## 11. Checking the Active Logging Driver
 
-Xem driver mặc định của Docker daemon:
+Check the Docker daemon's default driver:
 
 ~~~bash
 docker info --format '{{.LoggingDriver}}'
 ~~~
 
-Xem driver của một container cụ thể:
+Check the driver for a specific container:
 
 ~~~bash
 docker inspect --format '{{.HostConfig.LogConfig.Type}}' api
 ~~~
 
-Xem cả driver và options:
+View both the driver and options:
 
 ~~~bash
 docker inspect --format '{{json .HostConfig.LogConfig}}' api
 ~~~
 
-Container có thể dùng driver khác với mặc định daemon nếu lúc tạo đã chỉ định `--log-driver` hoặc cấu hình `logging:` trong Compose. Đổi default daemon không tự đổi logging driver của container đã tồn tại.
+A container may use a different driver than the daemon default if `--log-driver` or Compose `logging:` was specified at creation time. Changing the daemon default does not automatically change the logging driver of existing containers.
 
-## 12. Cấu hình json-file và giới hạn dung lượng
+## 12. Configuring `json-file` and Limiting Size
 
-Driver `json-file` lưu bản ghi log cục bộ dưới dạng JSON. Nếu không cấu hình rotation, log có thể tăng dung lượng theo thời gian và làm đầy disk.
+The `json-file` driver stores log records locally in JSON format. Without rotation configured, logs can grow indefinitely over time and fill the disk.
 
-Ví dụ tạo container với giới hạn file log:
+Example of creating a container with log file limits:
 
 ~~~bash
 docker run -d --name api \
@@ -296,14 +296,14 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `max-size=10m`: giới hạn kích thước mỗi file log theo tùy chọn driver.
-- `max-file=3`: giữ tối đa ba file theo cơ chế rotation.
+- `max-size=10m`: limits the size of each log file according to the driver option.
+- `max-file=3`: retains at most three files via rotation.
 
-Các giá trị `log-opt` thường được truyền dưới dạng chuỗi. Hành vi rotation và compression phụ thuộc driver/version; kiểm tra tài liệu Docker tương ứng.
+`log-opt` values are typically passed as strings. Exact rotation and compression behavior depends on the driver and Engine version; check the corresponding Docker documentation.
 
-Có thể đặt mặc định cho daemon trong `/etc/docker/daemon.json` trên Linux Engine:
+You can set daemon defaults in `/etc/docker/daemon.json` on Linux Engine:
 
 ~~~json
 {
@@ -315,13 +315,13 @@ Có thể đặt mặc định cho daemon trong `/etc/docker/daemon.json` trên 
 }
 ~~~
 
-Sau khi thay cấu hình daemon, cần áp dụng theo quy trình quản trị host. Mặc định logging driver mới chỉ áp dụng cho container được tạo sau khi cấu hình có hiệu lực; container hiện có cần được recreate để dùng driver/options mới.
+After modifying daemon configuration, apply it according to your host management workflow. New default logging settings apply only to containers created after the configuration takes effect; existing containers must be recreated to use the new driver or options.
 
-Không chỉnh sửa trực tiếp file JSON log trong thư mục nội bộ Docker khi daemon đang quản lý chúng. Dùng Docker CLI và cấu hình driver để quản lý log.
+Do not edit JSON log files directly inside Docker's internal directory while the daemon manages them. Use the Docker CLI and driver configuration to manage logs.
 
-## 13. Driver local và rotation
+## 13. The `local` Driver and Rotation
 
-Driver `local` được thiết kế để lưu log cục bộ hiệu quả và tự xoay vòng theo mặc định. Có thể cấu hình dung lượng và số file:
+The `local` driver is designed to store logs locally with high efficiency and rotates by default. You can configure the size and file count:
 
 ~~~bash
 docker run -d --name api \
@@ -331,13 +331,13 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Driver local thường là lựa chọn phù hợp khi cần log cục bộ và muốn có rotation mà không phải tự thiết lập nhiều tùy chọn. Tuy nhiên, vẫn cần đặt retention phù hợp với dung lượng host và yêu cầu điều tra.
+The `local` driver is generally a solid choice when local logs are needed and you want built-in rotation without configuring many options. Still, set retention appropriate to host disk capacity and investigation needs.
 
-Không nên coi log local là kho lưu trữ dài hạn. Khi container bị xóa, log cục bộ liên quan có thể bị xóa cùng tài nguyên container. Với yêu cầu audit hoặc retention dài, chuyển log sang backend tập trung.
+Do not treat local logs as long-term storage. When a container is deleted, associated local logs may be removed with the container's resources. For audit or long-term retention requirements, ship logs to a centralized backend.
 
-## 14. Journald và remote logging drivers
+## 14. Journald and Remote Logging Drivers
 
-Nếu dùng journald:
+If using journald:
 
 ~~~bash
 docker run -d --name api \
@@ -345,29 +345,29 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Có thể truy vấn log bằng công cụ của systemd, ví dụ:
+Logs can be queried with systemd tools, for example:
 
 ~~~bash
 sudo journalctl CONTAINER_NAME=api
 ~~~
 
-Tên trường journal phụ thuộc phiên bản và cấu hình driver; có thể cần lọc theo container ID hoặc metadata thực tế. Kiểm tra `journalctl` trên host thay vì giả định mọi nhãn đều giống nhau.
+Journal field names depend on the driver version and configuration; you may need to filter by container ID or actual metadata. Verify using `journalctl` on the host instead of assuming all labels are identical.
 
-Với driver remote như Fluentd, Syslog hoặc CloudWatch, Docker chuyển log tới backend tương ứng. Cần kiểm tra:
+With remote drivers such as Fluentd, Syslog, or CloudWatch, Docker ships logs to the target backend. Verify:
 
-- Backend có sẵn sàng khi container khởi động không.
-- Kết nối mạng, TLS, xác thực và quyền gửi log.
-- Buffer và retry khi backend gián đoạn.
-- Chính sách retention, index, partition và chi phí lưu trữ.
-- Metadata container/service được gắn vào bản ghi.
+- Whether the backend is available when the container starts.
+- Network connectivity, TLS, authentication, and log-sending permissions.
+- Buffering and retry behavior when the backend is interrupted.
+- Retention policies, indexes, partitions, and storage costs.
+- Container/service metadata attached to records.
 
-Một số remote logging driver có thể dùng dual logging cache để giữ bản sao cục bộ cho `docker logs`. Nếu cache bị tắt, driver không hỗ trợ đọc lại hoặc cache đã hết retention, `docker logs` có thể không trả được log mong muốn. Khi đó, truy vấn backend logging là nguồn chính.
+Some remote logging drivers can use a dual logging cache to keep a local copy for `docker logs`. If the cache is disabled, the driver does not support readback, or the cache has expired, `docker logs` may not return the expected logs. In that case, querying the logging backend is the primary source.
 
-## 15. Blocking và non-blocking delivery
+## 15. Blocking and Non-blocking Delivery
 
-Khi logging driver gửi log tới backend từ xa, tốc độ ghi log của ứng dụng có thể nhanh hơn tốc độ backend nhận dữ liệu. Chế độ blocking có thể khiến ứng dụng chờ khi đường gửi log bị nghẽn.
+When a logging driver ships logs to a remote backend, the application may produce logs faster than the backend can receive them. Blocking mode can stall the application when the logging pipeline backs up.
 
-Docker hỗ trợ chế độ non-blocking với buffer giới hạn:
+Docker supports non-blocking mode with a bounded buffer:
 
 ~~~bash
 docker run -d --name api \
@@ -377,18 +377,18 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Trong non-blocking mode, ứng dụng ít bị chặn bởi việc gửi log, nhưng khi buffer đầy, một số log mới có thể bị loại bỏ. Đây là trade-off giữa độ sẵn sàng của ứng dụng và độ đầy đủ của log.
+In non-blocking mode, the application is less likely to be blocked by log delivery, but when the buffer fills up, new logs may be dropped. This is a trade-off between application availability and log completeness.
 
-Chọn mode theo yêu cầu:
+Choose the mode based on requirements:
 
-- Blocking phù hợp khi ưu tiên không mất log do buffer overflow và chấp nhận ứng dụng có thể bị ảnh hưởng bởi backend chậm.
-- Non-blocking phù hợp khi ưu tiên ứng dụng tiếp tục chạy trong điều kiện backend tạm nghẽn, nhưng phải chấp nhận nguy cơ mất log khi buffer đầy.
+- Blocking fits when preventing log loss from buffer overflow is prioritized and some application slowdown from a slow backend is acceptable.
+- Non-blocking fits when keeping the application responsive during temporary backend congestion is prioritized, while accepting the risk of dropped logs if the buffer fills.
 
-Không cấu hình non-blocking rồi mặc định rằng log luôn được bảo toàn. Theo dõi trạng thái backend, buffer/drop metrics nếu driver cung cấp và có cảnh báo khi pipeline log bị gián đoạn.
+Do not configure non-blocking and assume logs are always preserved. Monitor backend health, buffer/drop metrics if exposed by the driver, and alert when the logging pipeline is disrupted.
 
-## 16. Cấu hình logging trong Docker Compose
+## 16. Configuring Logging in Docker Compose
 
-Compose khai báo driver và options ở từng service:
+Compose declares the driver and options per service:
 
 ~~~yaml
 services:
@@ -409,32 +409,32 @@ services:
         max-file: "5"
 ~~~
 
-Các giá trị options thường được khai báo dạng chuỗi. Kiểm tra cấu hình sau interpolation:
+Option values are typically declared as strings. Inspect the configuration after variable interpolation:
 
 ~~~bash
 docker compose config
 ~~~
 
-Áp dụng logging config mới bằng cách tạo lại container service:
+Apply a new logging configuration by recreating the service container:
 
 ~~~bash
 docker compose up -d --force-recreate api
 ~~~
 
-Restart container hiện tại không nhất thiết thay đổi logging driver hoặc options đã gắn lúc tạo. Hãy kiểm tra lại:
+Simply restarting an existing container does not necessarily change the logging driver or options attached at creation time. Verify afterward:
 
 ~~~bash
 docker compose ps
 docker inspect --format '{{json .HostConfig.LogConfig}}' "$(docker compose ps -q api)"
 ~~~
 
-Nếu service có nhiều replica, cần xác minh từng container instance sau rollout.
+If a service has multiple replicas, verify each container instance after rollout.
 
-## 17. Structured logging và correlation ID
+## 17. Structured Logging and Correlation IDs
 
-Log dạng văn bản tự do dễ đọc khi debug đơn giản, nhưng khó truy vấn khi có nhiều service. Structured logging ghi mỗi sự kiện dưới dạng JSON với trường nhất quán.
+Free-form plain-text logs are easy to read during simple debugging, but hard to query across many services. Structured logging records each event as JSON with consistent fields.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -447,71 +447,71 @@ Ví dụ:
 }
 ~~~
 
-Ứng dụng ghi JSON này ra stdout. Logging driver thu thập bản ghi; hệ thống log tập trung có thể parse JSON để lọc theo service, level, request ID hoặc error code.
+The application writes this JSON to stdout. The logging driver collects the record; a centralized log system can parse the JSON to filter by service, level, request ID, or error code.
 
-Một số trường hữu ích:
+Useful fields:
 
-- `timestamp`: thời điểm ứng dụng phát sinh sự kiện.
-- `level`: DEBUG, INFO, WARN, ERROR hoặc mức tương đương.
-- `service`: tên thành phần.
+- `timestamp`: when the application generated the event.
+- `level`: DEBUG, INFO, WARN, ERROR, or equivalent.
+- `service`: component name.
 - `environment`: dev, staging, production.
-- `request_id` hoặc `trace_id`: liên kết log giữa nhiều service.
-- `message`: mô tả ngắn gọn.
-- `error_code`: mã lỗi ổn định để phân loại.
+- `request_id` or `trace_id`: correlates logs across multiple services.
+- `message`: concise description.
+- `error_code`: stable error code for classification.
 
-Không ghi password, access token, private key, session cookie hoặc dữ liệu cá nhân không cần thiết. Nếu cần điều tra một request, dùng correlation ID thay vì đưa toàn bộ payload nhạy cảm vào log.
+Do not log passwords, access tokens, private keys, session cookies, or unnecessary personal data. When investigating a request, use a correlation ID rather than dumping sensitive payloads into logs.
 
-## 18. Log nhiều dòng và stack trace
+## 18. Multiline Logs and Stack Traces
 
-Stack trace thường có nhiều dòng. Tùy driver và collector, mỗi dòng newline có thể được ghi thành một record riêng. Điều này có thể khiến stack trace bị tách khi tìm kiếm hoặc hiển thị.
+Stack traces often span multiple lines. Depending on the driver and collector, each newline may be recorded as a separate log entry. This can split stack traces during searching or display.
 
-Để giữ sự kiện nhất quán:
+To keep events intact:
 
-- Dùng structured logging với stack trace trong một trường JSON đã escape newline.
-- Dùng multiline parser của collector nếu backend hỗ trợ.
-- Gắn request ID hoặc event ID để ghép các dòng liên quan.
-- Không dựa vào việc terminal hiển thị liên tiếp để kết luận chúng là một event.
+- Use structured logging with the stack trace inside a single JSON field with escaped newlines.
+- Use the collector's multiline parser if supported by the backend.
+- Attach a request ID or event ID to reassemble related lines.
+- Do not rely on consecutive terminal display lines to assume records belong to one event.
 
-Nếu ứng dụng ghi log JSON mỗi event trên một dòng (JSON Lines), collector thường dễ parse hơn so với JSON pretty-printed nhiều dòng.
+If the application emits one JSON event per line (JSON Lines), collectors usually parse it more reliably than multiline pretty-printed JSON.
 
-## 19. Bảo mật và quyền riêng tư của log
+## 19. Log Security and Privacy
 
-Log thường chứa thông tin vận hành nhưng có thể vô tình mang dữ liệu nhạy cảm:
+Logs contain operational information but can inadvertently carry sensitive data:
 
-- Authorization header, API key hoặc token.
-- Password trong connection string.
-- Email, số điện thoại hoặc dữ liệu khách hàng.
-- SQL query có dữ liệu đầu vào.
-- Đường dẫn nội bộ và metadata hạ tầng.
+- Authorization headers, API keys, or tokens.
+- Passwords inside connection strings.
+- Email addresses, phone numbers, or customer data.
+- SQL queries containing input parameters.
+- Internal paths and infrastructure metadata.
 
-Áp dụng các nguyên tắc:
+Apply these principles:
 
-1. Redact secret trước khi ghi log.
-2. Chỉ ghi dữ liệu cần cho vận hành và điều tra.
-3. Giới hạn quyền đọc log ở host và backend.
-4. Mã hóa đường truyền tới hệ thống log từ xa.
-5. Đặt retention theo yêu cầu pháp lý và vận hành.
-6. Ghi nhận truy cập và thay đổi cấu hình logging.
-7. Không đưa secret vào label hoặc environment metadata chỉ để tìm kiếm.
+1. Redact secrets before writing logs.
+2. Log only data needed for operations and investigation.
+3. Restrict log read permissions on hosts and backends.
+4. Encrypt transport to remote logging systems.
+5. Set retention according to legal and operational requirements.
+6. Audit access and changes to logging configurations.
+7. Do not place secrets into labels or environment metadata just for search convenience.
 
-Log là dữ liệu có thể bị sửa, mất hoặc bị cắt theo retention. Nếu cần audit trail chống sửa đổi, dùng hệ thống audit chuyên dụng với kiểm soát truy cập, integrity và retention phù hợp.
+Logs are data that can be modified, lost, or truncated by retention policies. If you need a tamper-evident audit trail, use a dedicated audit system with appropriate access controls, integrity protections, and retention.
 
-## 20. Troubleshooting khi docker logs không hiển thị
+## 20. Troubleshooting When `docker logs` Shows Nothing
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không có output | Ứng dụng chưa ghi stdout/stderr | Kiểm tra logger và command của tiến trình |
-| Log nằm trong file | Ứng dụng redirect hoặc cấu hình file appender | Kiểm tra cấu hình logging và mount |
-| Chỉ thấy một phần log | `--tail`, thời gian lọc hoặc rotation | Bỏ bộ lọc, kiểm tra driver và retention |
-| Log dừng giữa chừng | Container đã dừng, ứng dụng không phát log hoặc backend nghẽn | `docker inspect`, events và backend |
-| Driver remote nhưng docker logs trống | Không có dual logging cache hoặc cache đã hết | Truy vấn backend logging |
-| Output không tách stdout/stderr | TTY hợp nhất stream hoặc CLI hiển thị chung | Kiểm tra TTY và metadata backend |
-| Log bị mất khi tải cao | Non-blocking buffer đầy hoặc collector drop | Kiểm tra buffer/drop metrics và backend |
-| Disk host đầy | Không có rotation hoặc retention không phù hợp | Kiểm tra log driver, disk và policy rotation |
-| Log bị tách stack trace | Mỗi newline thành một record | Dùng JSON Lines hoặc multiline parser |
-| Không còn log sau khi xóa container | Log local bị xóa theo container | Dùng remote backend và retention độc lập |
+| No output | Application is not writing to stdout/stderr | Check the logger and process command |
+| Logs are in a file | Application redirects output or uses a file appender | Check logging config and mounts |
+| Only partial logs appear | `--tail`, time filter, or rotation | Remove filters; check driver and retention |
+| Logs stop mid-stream | Container stopped, app stopped logging, or backend stalled | Check `docker inspect`, events, and backend |
+| Remote driver active but `docker logs` is empty | No dual logging cache or cache expired | Query the logging backend |
+| Output does not separate stdout/stderr | TTY merged streams or CLI displays both together | Check TTY setting and backend metadata |
+| Logs dropped under high load | Non-blocking buffer full or collector dropped records | Check buffer/drop metrics and backend |
+| Host disk full | Missing rotation or unsuitable retention | Check log driver, disk usage, and rotation policy |
+| Stack traces split across records | Each newline recorded separately | Use JSON Lines or a multiline parser |
+| No logs remain after removing container | Local logs deleted with container | Use a remote backend with independent retention |
 
-Các lệnh chẩn đoán:
+Diagnostic commands:
 
 ~~~bash
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' api
@@ -521,83 +521,83 @@ docker events --since 10m --filter container=api
 docker info --format '{{.LoggingDriver}}'
 ~~~
 
-Nếu container đã bị xóa, Docker CLI không thể truy xuất log local qua container ID cũ. Kiểm tra backend log tập trung hoặc bản lưu đã export.
+Once a container has been deleted, the Docker CLI cannot retrieve local logs via the old container ID. Check the centralized log backend or previously exported archives.
 
-## 21. Thực hành: thu thập stdout và stderr
+## 21. Practice: Collecting stdout and stderr
 
-Chạy một container tạo hai stream:
+Run a container generating both streams:
 
 ~~~bash
 docker run -d --name stream-lab alpine:3.20 \
   sh -c 'while true; do echo "INFO heartbeat"; echo "ERROR simulated failure" >&2; sleep 5; done'
 ~~~
 
-Xem log:
+View logs:
 
 ~~~bash
 docker logs --tail 10 --timestamps stream-lab
 ~~~
 
-Theo dõi liên tục:
+Follow continuously:
 
 ~~~bash
 docker logs -f stream-lab
 ~~~
 
-Giới hạn thời gian:
+Restrict by time window:
 
 ~~~bash
 docker logs --since 2m --until 30s stream-lab
 ~~~
 
-Kiểm tra logging driver:
+Inspect the logging driver:
 
 ~~~bash
 docker inspect --format '{{json .HostConfig.LogConfig}}' stream-lab
 ~~~
 
-Thử chạy với TTY để quan sát sự khác biệt trong cách hai stream được truyền:
+Try running with a TTY to observe the difference in how the two streams are handled:
 
 ~~~bash
 docker run --rm -t alpine:3.20 sh -c 'echo stdout-message; echo stderr-message >&2'
 ~~~
 
-So sánh với lần chạy không có `-t`. Kết quả hiển thị cụ thể phụ thuộc terminal và runtime; mục tiêu là nhận biết TTY có thể hợp nhất stream, không dùng nó khi cần giữ metadata stdout/stderr riêng.
+Compare this with running without `-t`. Exact display results depend on the terminal and runtime; the goal is to recognize that a TTY can merge streams, so avoid using it when separate stdout/stderr metadata must be preserved.
 
-Dọn container:
+Clean up the container:
 
 ~~~bash
 docker rm -f stream-lab
 ~~~
 
-## 22. Checklist vận hành logging
+## 22. Logging Operations Checklist
 
-- [ ] Ứng dụng ghi log vận hành ra stdout/stderr.
-- [ ] Không redirect log duy nhất vào file trong writable layer.
-- [ ] Xác định logging driver của daemon và từng container.
-- [ ] Cấu hình rotation/retention để tránh đầy disk.
-- [ ] Kiểm tra remote backend, TLS, xác thực và retry.
-- [ ] Chọn blocking/non-blocking theo trade-off đã đánh giá.
-- [ ] Dùng timestamp, service name và correlation ID.
-- [ ] Giữ stdout/stderr riêng nếu cần phân tích stream; tránh TTY không cần thiết.
-- [ ] Redact secret và dữ liệu cá nhân trước khi ghi log.
-- [ ] Kiểm tra log sau khi recreate container và sau khi thay logging config.
-- [ ] Lưu log dài hạn ở backend độc lập với vòng đời container.
-- [ ] Theo dõi dung lượng, drop, delivery failure và retention.
+- [ ] Application writes operational logs to stdout/stderr.
+- [ ] Logs are not redirected exclusively to files inside the writable layer.
+- [ ] Daemon default logging driver and per-container drivers are identified.
+- [ ] Rotation and retention are configured to prevent filling disks.
+- [ ] Remote backend connectivity, TLS, authentication, and retries are verified.
+- [ ] Blocking/non-blocking mode is chosen based on evaluated trade-offs.
+- [ ] Timestamps, service names, and correlation IDs are included.
+- [ ] stdout/stderr remain separate if stream analysis is needed; avoid unnecessary TTYs.
+- [ ] Secrets and personal data are redacted before logging.
+- [ ] Logs are verified after container recreation and logging config updates.
+- [ ] Long-term logs are stored in a backend independent of container lifecycle.
+- [ ] Disk usage, drops, delivery failures, and retention are monitored.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- stdout là file descriptor 1; stderr là file descriptor 2.
-- Docker thu thập hai stream từ tiến trình container và chuyển cho logging driver.
-- `docker logs` hiển thị log của container; Compose có thể xem log theo service/project.
-- Các tùy chọn `--follow`, `--tail`, `--since`, `--until`, `--timestamps` giúp lọc và theo dõi log.
-- `docker logs` không tự đọc file log bên trong filesystem container.
-- TTY có thể hợp nhất stdout/stderr; không bật TTY nếu không cần terminal tương tác.
-- Logging driver quyết định log được lưu cục bộ hay chuyển tới backend.
-- json-file cần rotation phù hợp; local driver có rotation mặc định; remote driver cần kiểm tra cache và khả năng đọc lại.
-- Non-blocking giảm nguy cơ ứng dụng bị chặn bởi backend nhưng có thể làm mất log khi buffer đầy.
-- Structured logging, request ID và trace ID giúp truy vấn log giữa nhiều service.
-- Không ghi secret hoặc dữ liệu nhạy cảm; log cần retention và quyền truy cập phù hợp.
-- Gắn log với image/container identity và backend tập trung nếu cần điều tra sau khi container bị xóa.
+- stdout is file descriptor 1; stderr is file descriptor 2.
+- Docker captures both streams from container processes and forwards them to the logging driver.
+- `docker logs` displays container logs; Compose can view logs by service/project.
+- `--follow`, `--tail`, `--since`, `--until`, and `--timestamps` help filter and monitor logs.
+- `docker logs` does not automatically read log files inside the container filesystem.
+- A TTY can merge stdout/stderr; do not enable a TTY unless an interactive terminal is needed.
+- The logging driver determines whether logs are stored locally or shipped to a backend.
+- `json-file` needs proper rotation; the `local` driver rotates by default; remote drivers require checking cache and readback support.
+- Non-blocking mode reduces the risk of the application stalling due to the backend, but can drop logs when the buffer is full.
+- Structured logging, request IDs, and trace IDs enable querying logs across multiple services.
+- Never log secrets or sensitive data; logs require appropriate retention and access controls.
+- Link logs to image/container identity and a centralized backend if investigation is needed after container removal.
 
-Thu thập stdout và stderr là nền tảng quan sát container. Khi ứng dụng phát log ra stream chuẩn, logging driver được cấu hình có rotation và backend phù hợp, người vận hành có thể điều tra sự cố mà không phụ thuộc vào filesystem tạm của container và vẫn giữ được log cần thiết qua vòng đời triển khai.
+Collecting stdout and stderr is the foundation of container observability. When applications emit logs to standard streams and the logging driver is configured with appropriate rotation and backends, operators can investigate incidents without relying on ephemeral container filesystems while preserving needed logs across deployment lifecycles.

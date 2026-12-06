@@ -1,100 +1,100 @@
-# Kiểm thử qua trung gian thay vì chỉ gọi trực tiếp máy chủ
+# Testing Through Intermediaries Instead of Calling Origin Directly
 
-Một HTTP request hiếm khi đi thẳng từ ứng dụng người dùng đến chương trình xử lý cuối cùng. Trên đường đi có thể có **forward proxy, CDN, WAF, load balancer, reverse proxy, API gateway** hoặc proxy trong mạng dịch vụ. Vì vậy, kiểm thử thành công khi gọi trực tiếp máy chủ gốc (*origin*) **chưa chứng minh** rằng client ngoài thực tế sẽ nhận đúng kết quả.
+An HTTP request rarely travels directly from the user's application to the final processing program. Along the path there may be a **forward proxy, CDN, WAF, load balancer, reverse proxy, API gateway**, or service-mesh proxy. Therefore, passing tests when calling the origin server directly **does not prove** that real-world clients will receive the right result.
 
-Ví dụ: gọi `http://origin.internal:8080/v1/products/7` được `200 OK`, nhưng gọi `https://api.example.test/api/products/7` lại nhận `504 Gateway Timeout`. Hai phép thử sử dụng đường đi, tên miền, TLS, cách định tuyến, giới hạn thời gian và chính sách cache khác nhau. Muốn kiểm chứng giao tiếp HTTP request-response, cần quan sát cả **đầu vào bên ngoài**, **các chặng trung gian** và **đầu ra thật sự đến client**.
+For example: calling `http://origin.internal:8080/v1/products/7` returns `200 OK`, yet calling `https://api.example.test/api/products/7` returns `504 Gateway Timeout`. The two checks use different paths, domain names, TLS, routing, timeouts, and caching policies. To verify HTTP request–response communication, you must observe **external inputs**, **intermediate hops**, and **actual outputs reaching the client**.
 
-Bài học này thuộc chủ đề **Kiểm thử giao tiếp** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**: hiểu hành trình HTTP request-response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; từ đó kiểm thử đúng ngữ nghĩa của cache, redirect, content negotiation và lỗi truyền tải.
+This lesson belongs to the **Communication Testing** topic of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module: understanding the HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections; and from there testing the accurate semantics of caching, redirects, content negotiation, and transport failures.
 
-## 1. Vì sao các tầng trung gian làm thay đổi kết quả?
+## 1. Why Do Intermediary Layers Change Outcomes?
 
-Sơ đồ minh họa một hành trình phổ biến:
+Diagram illustrating a common journey:
 
 ```mermaid
 flowchart LR
-    C["Client / trình duyệt"] --> E["CDN / WAF"]
+    C["Client / browser"] --> E["CDN / WAF"]
     E --> G["Reverse proxy / API gateway"]
-    G --> L["Load balancer / proxy nội bộ"]
-    L --> O["Origin / ứng dụng"]
+    G --> L["Load balancer / internal proxy"]
+    L --> O["Origin / application"]
     O --> L
     L --> G
     G --> E
     E --> C
 ```
 
-Mỗi điểm trung gian có thể:
+Each intermediary point can:
 
-- **Chọn đích đến:** dựa vào `Host`, đường dẫn, method, cookie, header hoặc phiên bản API.
-- **Sửa request:** thêm/xóa header, đổi tiền tố URL, giải nén hoặc đệm body theo cấu hình.
-- **Tự trả response:** phục vụ từ cache, chặn request, chuyển hướng, giới hạn tốc độ hoặc phát sinh trang lỗi; request không nhất thiết đến origin.
-- **Sửa response:** đổi header, nén, cache, viết lại `Location`, thêm cookie, hoặc thay đổi cách truyền body.
-- **Tạo thêm điểm lỗi:** DNS, TLS, hết thời gian chờ upstream, giới hạn kích thước, mất kết nối, pool kết nối cạn.
+- **Select the destination:** based on `Host`, path, method, cookies, headers, or API version.
+- **Modify the request:** add/strip headers, rewrite URL prefixes, decompress or buffer bodies per configuration.
+- **Return a response itself:** serve from cache, block requests, redirect, rate-limit, or generate error pages; requests do not necessarily reach the origin.
+- **Modify the response:** alter headers, compress, cache, rewrite `Location`, add cookies, or change how the body is transmitted.
+- **Introduce additional failure points:** DNS, TLS, upstream timeouts, size limits, dropped connections, exhausted connection pools.
 
-### Phân biệt một số vai trò
+### Distinguishing Common Roles
 
-| Thành phần | Thường nằm ở đâu? | Điều cần kiểm thử |
+| Component | Where does it typically sit? | What to test |
 |---|---|---|
-| **Forward proxy** | Phía client, do tổ chức hoặc người dùng cấu hình | Client thực sự đi qua proxy, quyền truy cập, `CONNECT` khi dùng HTTPS, timeout và lỗi proxy |
-| **Reverse proxy** | Trước origin, nhận request bằng tên miền công khai | Host, định tuyến path, TLS termination, header chuyển tiếp, giới hạn body |
-| **API gateway** | Cửa vào tập hợp API | Authentication, phân quyền, quota, biến đổi request, mapping status và timeout |
-| **CDN / HTTP cache** | Gần client, thường trước gateway | Cache hit/miss, TTL, `Vary`, tái xác thực và không lộ dữ liệu cá nhân |
-| **WAF** | Tại edge hoặc gateway | Quy tắc chặn, phản hồi lỗi, request hợp lệ bị chặn nhầm |
-| **Load balancer / service proxy** | Trước hoặc giữa các dịch vụ | Chọn backend, health check, retry, keep-alive và hành vi khi một node hỏng |
+| **Forward proxy** | Client-side, configured by an organization or user | Client actually routes through proxy, access permissions, `CONNECT` for HTTPS, proxy timeouts and errors |
+| **Reverse proxy** | In front of origin, receiving requests on public domains | Host, path routing, TLS termination, forwarded headers, body limits |
+| **API gateway** | Entry point for a suite of APIs | Authentication, authorization, quotas, request transforms, status mapping, and timeouts |
+| **CDN / HTTP cache** | Near clients, typically ahead of gateway | Cache hit/miss, TTL, `Vary`, revalidation, and never leaking private data |
+| **WAF** | At edge or gateway | Blocking rules, error responses, valid requests falsely blocked |
+| **Load balancer / service proxy** | Ahead of or between services | Backend selection, health checks, retries, keep-alive, and behavior when one node fails |
 
-Các vai trò có thể cùng tồn tại trong một sản phẩm; tên gọi thiết bị không cho biết chính xác nó đã làm gì với HTTP. Kiểm thử phải dựa trên **cấu hình và đường đi đang chạy**.
+Multiple roles may coexist in one product; a device's product name does not tell you exactly what it did to HTTP. Testing must be based on the **running configuration and path**.
 
-### Hai mức ngữ nghĩa cần tách bạch
+### Two Semantic Levels to Separate
 
-**Đầu-cuối (end-to-end)** là điều client được hứa hẹn: URL công khai nhận method và dữ liệu nào, trả status, header và nội dung gì, mất bao lâu, có thể redirect hay cache không.
+**End-to-end** is what the client is promised: which public URL accepts which methods and data, what status, headers, and content it returns, how long it takes, and whether it can redirect or cache.
 
-**Từng chặng (hop-by-hop)** là giao tiếp giữa hai nút kề nhau: kết nối TCP/QUIC, phiên TLS, phiên bản HTTP, timeout, cách chia khung body và các header chỉ áp dụng cho một kết nối. Client có thể dùng HTTP/3 đến CDN trong khi CDN dùng HTTP/2 đến gateway và gateway dùng HTTP/1.1 đến origin. Không được suy phiên bản HTTP tại origin từ phiên bản client nhìn thấy.
+**Hop-by-hop** is the communication between two adjacent nodes: TCP/QUIC connections, TLS sessions, HTTP versions, timeouts, body framing, and headers applying only to one connection. A client may speak HTTP/3 to a CDN while the CDN speaks HTTP/2 to a gateway and the gateway speaks HTTP/1.1 to the origin. Never infer the origin's HTTP version from what the client sees.
 
-Các header như `Connection` và các header được liệt kê trong nó chỉ có nghĩa ở một chặng, phải được xử lý ở ranh giới proxy. HTTP/2 và HTTP/3 không cho phép phần lớn header đặc thù kết nối của HTTP/1.1. Ngược lại, `Content-Type`, `Cache-Control`, `ETag` và phần lớn biểu diễn tài nguyên mang ý nghĩa ở tầng ứng dụng, nhưng vẫn có thể bị trung gian thay đổi hợp lệ theo chính sách.
+Headers like `Connection` and the headers it nominates apply only to a single hop and must be handled at proxy boundaries. HTTP/2 and HTTP/3 forbid most HTTP/1.1 connection-specific headers. Conversely, `Content-Type`, `Cache-Control`, `ETag`, and most resource representations carry application-level meaning, though intermediaries may still validly transform them per policy.
 
-## 2. Xác định “điểm đo” trước khi thử
+## 2. Defining "Measurement Points" Before Testing
 
-Giả sử hệ thống mẫu có quy ước:
+Suppose the sample system uses these conventions:
 
-- **URL công khai:** `https://api.example.test/api/products/7?lang=vi`.
-- **Gateway:** chuyển `/api/products/7` thành `/v1/products/7`.
-- **Origin chỉ truy cập trong môi trường kiểm thử:** `http://origin.internal:8080/v1/products/7?lang=vi`.
-- **Hợp đồng API:** trả sản phẩm số 7 bằng JSON, status `200`, nội dung tiếng Việt khi `lang=vi`.
+- **Public URL:** `https://api.example.test/api/products/7?lang=vi`.
+- **Gateway:** rewrites `/api/products/7` to `/v1/products/7`.
+- **Origin reachable only in test environments:** `http://origin.internal:8080/v1/products/7?lang=vi`.
+- **API contract:** returns product 7 in JSON, status `200`, Vietnamese content when `lang=vi`.
 
-Ba điểm quan sát có mục tiêu khác nhau:
+Three observation points serve different goals:
 
-| Điểm kiểm thử | Câu hỏi cần trả lời | Giới hạn |
+| Test point | Question to answer | Limitation |
 |---|---|---|
-| **Gọi thẳng origin** | Handler có xử lý request và trả đúng dữ liệu không? | Bỏ qua CDN, TLS công khai, gateway và các luật ở edge |
-| **Gọi qua một proxy/gateway xác định** | Proxy có định tuyến, chuyển header/body, xử lý lỗi đúng không? | Chưa thể hiện toàn bộ tuyến thực của client |
-| **Gọi URL công khai từ client thật** | Người dùng nhận kết quả gì qua đầy đủ chuỗi? | Cần log/trace từng chặng để khoanh vùng nguyên nhân |
+| **Direct to origin** | Does the handler process the request and return accurate data? | Bypasses CDN, public TLS, gateway, and edge rules |
+| **Through a specific proxy/gateway** | Does the proxy route, forward headers/body, and handle errors properly? | May not reflect the client's full real route |
+| **Public URL from a real client** | What result does the user receive across the full chain? | Requires per-hop logs/traces to isolate root causes |
 
-Nên giữ **cả kiểm thử origin và kiểm thử qua trung gian**: kiểm thử origin giúp định vị lỗi ứng dụng; kiểm thử qua trung gian chứng minh hợp đồng đối với client. Một bộ kiểm thử chỉ chạy trên `localhost` có thể bỏ sót lỗi tên miền, cookie, CORS, TLS, cache và routing.
+Maintain **both origin tests and intermediary tests**: origin tests pinpoint application bugs; intermediary tests prove the client-facing contract. A suite running exclusively on `localhost` can miss domain, cookie, CORS, TLS, caching, and routing bugs.
 
-Trước khi chạy, xác nhận môi trường staging có cấu hình gần với thực tế; có quyền truy cập origin nếu cần; biết route, chứng chỉ, chính sách cache và timeout; có log tại edge/gateway/origin; dùng dữ liệu và token kiểm thử. Dùng cùng request logic để so sánh, nhưng ghi nhận những khác biệt được cấu hình chủ ý như tiền tố path.
+Before running, confirm staging matches production closely; verify origin access if needed; know routes, certificates, caching policies, and timeouts; ensure edge/gateway/origin logs exist; and use test data/tokens. Use the same logical request for comparisons while accounting for intentional configured differences like path prefixes.
 
-## 3. Những gì phải quan sát trên mỗi request-response
+## 3. What Must Be Observed on Every Request–Response
 
-Ghi lại các thông tin sau tại **cửa vào công khai** và, nếu có thể, tại từng hop:
+Record the following at the **public entry point** and, where possible, at each hop:
 
-| Nhóm | Dữ liệu cần ghi/đối chiếu | Lỗi điển hình |
+| Category | Data to record / compare | Typical bug |
 |---|---|---|
-| URL và routing | Scheme, host, port, path, query string, upstream được chọn | Sai backend, rơi mất query, thêm hoặc bỏ sai prefix |
-| Method | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` | Proxy chỉ cho phép `GET`, rewrite hoặc chặn method ngoài dự kiến |
-| Status code | Status cuối cùng và nơi phát sinh status | Origin trả `200` nhưng gateway trả `502`/`504`; edge tự trả `403` |
-| Request header | `Host` / `:authority`, `Accept`, `Content-Type`, `Authorization`, correlation ID | Mất auth, sai virtual host, mất thông tin thương lượng nội dung |
-| Request body | Dữ liệu, kiểu nội dung, kích thước và khả năng streaming | Truncation, `413`, chờ body đến timeout |
-| Response header | `Content-Type`, `Location`, `Set-Cookie`, `Cache-Control`, `Vary`, `ETag` | Redirect sai host, cookie không được trình duyệt gửi lại, cache nhầm biến thể |
-| Response body | Nội dung và mã hóa truyền tải | JSON bị thay bằng HTML của gateway, body bị cắt, nén sai |
-| Kết nối | DNS, TLS, ALPN, phiên bản HTTP, keep-alive, timeout | Lỗi chứng chỉ, giao thức không tương thích, kết nối bị cắt |
-| Thời gian | Tổng thời gian, connect/TLS, time to first byte, upstream duration | Chậm tại edge khác với chậm tại origin |
+| URL and routing | Scheme, host, port, path, query string, selected upstream | Wrong backend, dropped query, misapplied prefix |
+| Method | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` | Proxy allows only `GET`, rewrites or blocks methods unexpectedly |
+| Status code | Final status and where the status originated | Origin returns `200` yet gateway returns `502`/`504`; edge emits `403` |
+| Request headers | `Host` / `:authority`, `Accept`, `Content-Type`, `Authorization`, correlation ID | Lost auth, wrong virtual host, lost negotiation info |
+| Request body | Data, content type, size, and streaming behavior | Truncation, `413`, waiting on body until timeout |
+| Response headers | `Content-Type`, `Location`, `Set-Cookie`, `Cache-Control`, `Vary`, `ETag` | Redirect to wrong host, browser fails to resend cookie, cache serves wrong variant |
+| Response body | Content and transfer encoding | JSON replaced by gateway HTML, truncated body, broken compression |
+| Connection | DNS, TLS, ALPN, HTTP version, keep-alive, timeout | Certificate error, incompatible protocol, dropped connection |
+| Timing | Total time, connect/TLS, time to first byte, upstream duration | Latency at edge vs latency at origin |
 
-Một response lỗi có thể **không do origin tạo ra**. Ví dụ, `502 Bad Gateway` thường cho thấy gateway nhận phản hồi upstream không hợp lệ hoặc không kết nối được theo cách nó kỳ vọng; `504 Gateway Timeout` cho thấy gateway không nhận phản hồi upstream kịp thời. `503 Service Unavailable` có thể do origin hoặc một thành phần trung gian tạo ra. Chỉ nhìn status không đủ để kết luận thành phần nào hỏng.
+An error response may **not originate from the origin**. For example, `502 Bad Gateway` usually indicates the gateway received an invalid upstream response or could not connect as expected; `504 Gateway Timeout` indicates the gateway did not receive an upstream response in time. `503 Service Unavailable` can come from either the origin or an intermediary. Looking at status alone cannot identify which component failed.
 
-## 4. Thực hành với `curl`: cùng API, khác đường đi
+## 4. Practicing with `curl`: Same API, Different Paths
 
-Các tên miền `example.test` và `origin.internal` dưới đây là **giả định**, cần thay bằng địa chỉ staging có quyền kiểm thử. Lệnh dùng cú pháp shell phổ biến; điều chỉnh dấu nháy và đường dẫn file nếu chạy trong PowerShell. Không đưa token, cookie thật hoặc dữ liệu nhạy cảm vào trace công khai.
+The domain names `example.test` and `origin.internal` below are **hypothetical**; replace them with authorized staging addresses. Commands use common shell syntax; adjust quoting and file paths if running in PowerShell. Never place live tokens, cookies, or sensitive data into public traces.
 
-### 4.1. Thiết lập đường cơ sở từ origin
+### 4.1. Establishing an Origin Baseline
 
 ```bash
 curl --verbose --include \
@@ -102,9 +102,9 @@ curl --verbose --include \
   'http://origin.internal:8080/v1/products/7?lang=vi'
 ```
 
-Kiểm tra response status, `Content-Type`, nội dung JSON và thời gian. Đây là **đường cơ sở ứng dụng**, không phải bằng chứng tuyến công khai đúng.
+Verify response status, `Content-Type`, JSON content, and timing. This is the **application baseline**, not proof that the public path works.
 
-### 4.2. Gửi cùng yêu cầu qua tên miền công khai
+### 4.2. Sending the Same Request via the Public Domain
 
 ```bash
 curl --verbose --include \
@@ -112,9 +112,9 @@ curl --verbose --include \
   'https://api.example.test/api/products/7?lang=vi'
 ```
 
-Đối chiếu status, dữ liệu có nghĩa, `Content-Type` và các header hợp đồng. Không nhất thiết đòi byte-for-byte giống nhau: edge có thể nén body, thêm `Age`, đổi cách framing hoặc đưa ra representation khác theo `Accept-Encoding`. Đối chiếu **ngữ nghĩa mà client quan sát**, không lấy header kết nối của origin làm chuẩn tuyệt đối.
+Compare status, meaningful data, `Content-Type`, and contracted headers. Byte-for-byte equality is not strictly required: the edge may compress the body, add `Age`, change framing, or serve another representation per `Accept-Encoding`. Compare **client-observed semantics**, rather than treating the origin's connection headers as an absolute baseline.
 
-Nếu muốn kiểm thử một reverse proxy nằm ở IP staging cụ thể nhưng vẫn giữ tên miền công khai, SNI và kiểm tra chứng chỉ, dùng `--resolve`:
+To test a reverse proxy at a specific staging IP while preserving the public domain, SNI, and certificate validation, use `--resolve`:
 
 ```bash
 curl --verbose --include \
@@ -122,9 +122,9 @@ curl --verbose --include \
   'https://api.example.test/api/products/7?lang=vi'
 ```
 
-`192.0.2.10` là IP tài liệu mẫu; thay bằng IP của edge staging. Chỉ đổi `Host` bằng `-H 'Host: ...'` khi gọi HTTPS **không đủ** để mô phỏng đúng SNI và xác thực certificate. Không tắt xác thực TLS chỉ để làm cho bài test “xanh”.
+`192.0.2.10` is an example documentation IP; replace it with your staging edge IP. Overriding `Host` alone via `-H 'Host: ...'` on HTTPS is **insufficient** to properly test SNI and certificate verification. Never disable TLS validation just to make a test pass.
 
-### 4.3. Kiểm thử forward proxy đúng cách
+### 4.3. Testing a Forward Proxy Properly
 
 ```bash
 curl --verbose --include \
@@ -133,9 +133,9 @@ curl --verbose --include \
   'https://api.example.test/api/products/7?lang=vi'
 ```
 
-Với HTTPS qua HTTP forward proxy thông thường, client yêu cầu `CONNECT api.example.test:443` rồi thiết lập TLS qua tunnel. Dòng `200 Connection established` (nếu xuất hiện) là **phản hồi của proxy cho CONNECT**, không phải status của API. Khi proxy chỉ tạo tunnel, nó không đọc được nội dung HTTPS bên trong; nếu doanh nghiệp dùng TLS inspection, hành vi sẽ khác và phải có chuỗi tin cậy chứng chỉ phù hợp.
+For HTTPS over an ordinary HTTP forward proxy, the client issues `CONNECT api.example.test:443` and then negotiates TLS through the tunnel. The `200 Connection established` line (if shown) is the **proxy's response to CONNECT**, not the API's status. When a proxy merely tunnels, it cannot inspect inner HTTPS traffic; if an enterprise uses TLS inspection, behavior differs and an appropriate certificate trust chain is required.
 
-### 4.4. Quan sát redirect từng bước
+### 4.4. Observing Redirects Step by Step
 
 ```bash
 curl --include --verbose \
@@ -145,11 +145,11 @@ curl --include --location --max-redirs 5 \
   'http://api.example.test/api/products/7?lang=vi'
 ```
 
-Lệnh đầu xem response redirect đầu tiên và `Location`; lệnh thứ hai theo tối đa năm bước để xem đích cuối. Kiểm tra redirect giữ đúng scheme, hostname, path và query cần thiết; có bị vòng lặp hay vô tình lộ địa chỉ `origin.internal` không.
+The first command inspects the initial redirect response and `Location`; the second follows up to five hops to see the final target. Verify the redirect preserves the proper scheme, hostname, path, and query, has no loops, and does not accidentally leak `origin.internal`.
 
-Với method có body, cần phân biệt ngữ nghĩa: `303` hướng client thực hiện request truy xuất (thường `GET`); `307` và `308` yêu cầu giữ method/body khi redirect. Các client có thể chuyển `POST` thành `GET` sau `301`/`302` vì hành vi lịch sử. Vì vậy, cần kiểm tra client cụ thể thay vì giả định mọi redirect đều giữ method.
+For methods with bodies, distinguish semantics: `303` directs the client to perform a retrieval request (typically `GET`); `307` and `308` require keeping method/body on redirect. Clients may switch `POST` to `GET` after `301`/`302` due to historical behavior. Therefore, test your specific client rather than assuming every redirect preserves the method.
 
-### 4.5. Kiểm thử thương lượng nội dung và cache
+### 4.5. Testing Content Negotiation and Caching
 
 ```bash
 curl --include \
@@ -166,11 +166,11 @@ curl --include --compressed \
   'https://api.example.test/api/products/7'
 ```
 
-Nếu response thật sự phụ thuộc `Accept-Language`, shared cache cần phân biệt các biến thể, ví dụ bằng `Vary: Accept-Language`. Nếu response phụ thuộc `Accept` hoặc `Accept-Encoding`, cần xét cả các trường đó. Tùy hệ thống, dùng query `lang=` cũng có thể quyết định ngôn ngữ; khi ấy test chính xác khóa biến thể mà API dùng.
+If the response genuinely depends on `Accept-Language`, shared caches must distinguish variants, for example using `Vary: Accept-Language`. If the response depends on `Accept` or `Accept-Encoding`, check those fields as well. Depending on the system, a `lang=` query may also determine language; in that case, test the exact variant key the API uses.
 
-`--compressed` gửi khả năng nhận nội dung nén và để `curl` giải nén khi hiển thị; đừng lấy kích thước body đã giải nén để kết luận `Content-Length` trên đường truyền sai. `Age` hoặc `X-Cache` có thể hỗ trợ nhận biết cache nhưng là tín hiệu phụ thuộc sản phẩm; không phải cache nào cũng phát ra chúng.
+`--compressed` advertises support for compressed content and lets `curl` decompress on display; never use the decompressed body size to claim the wire `Content-Length` is wrong. `Age` or `X-Cache` can help identify caching, though they are product-dependent signals and not every cache emits them.
 
-### 4.6. Kiểm thử request mang body và header
+### 4.6. Testing Requests Carrying Bodies and Headers
 
 ```bash
 curl --include --verbose \
@@ -180,9 +180,9 @@ curl --include --verbose \
   'https://api.example.test/api/cart/items'
 ```
 
-Do `--data`, `curl` gửi `POST`. Xác minh gateway cho phép method, giữ JSON body và header cần thiết, không ghi trùng giao dịch, trả đúng status và lỗi validation. Với body lớn hơn giới hạn cấu hình, cần xác định **tầng nào** trả `413 Content Too Large`, response có hợp đồng lỗi phù hợp không và origin có nhận request hay chưa.
+Because of `--data`, `curl` sends `POST`. Verify the gateway permits the method, preserves the JSON body and required headers, avoids duplicate transaction writes, and returns the right status and validation errors. For bodies exceeding configured limits, identify **which layer** returns `413 Content Too Large`, whether the error response matches the contract, and whether the origin ever received the request.
 
-### 4.7. Đo thời gian và ghi dấu chẩn đoán
+### 4.7. Measuring Timings and Recording Diagnostic Traces
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -190,106 +190,106 @@ curl --silent --show-error --output /dev/null \
   'https://api.example.test/api/products/7'
 ```
 
-Các chỉ số của `curl` là thời gian quan sát từ client. `time_starttransfer` chứa cả thời gian mạng và xử lý phía server/edge nên **không bằng** thời gian thực thi handler. Đối chiếu với số đo tại proxy và origin để tìm chặng gây chậm. Trên Windows, thay `/dev/null` bằng đích bỏ dữ liệu phù hợp shell nếu cần.
+`curl`'s metrics reflect client-observed timings. `time_starttransfer` includes network transit plus edge/server processing, so it **does not equal** handler execution time. Compare with proxy and origin measurements to pinpoint the slow hop. On Windows, replace `/dev/null` with an appropriate shell null destination if needed.
 
-Có thể thêm `X-Request-ID` riêng cho môi trường test nếu hệ thống hỗ trợ, hoặc dùng `traceparent` theo quy ước distributed tracing. Ghi ID này ở các access log để nối một request qua nhiều hop. Không mặc nhiên cho rằng CDN luôn chuyển tiếp mọi header tùy ý; cấu hình phải được kiểm tra.
+You can attach a test-environment `X-Request-ID` if supported, or use `traceparent` per distributed tracing conventions. Log this ID in access logs to correlate a request across hops. Never assume CDNs forward arbitrary custom headers automatically; verify the configuration.
 
-## 5. Ma trận kiểm thử bắt buộc qua tuyến thật
+## 5. Mandatory Testing Matrix Through the Real Path
 
-Mỗi hàng dưới đây nên có ít nhất một phép thử vào **URL công khai**; thêm phép thử trực tiếp origin khi cần cô lập lỗi.
+Each row below should have at least one test targeting the **public URL**; add direct-origin tests when isolating bugs.
 
-| ID | Tình huống | Kết quả mong đợi / điều phải chứng minh |
+| ID | Scenario | Expected outcome / what to prove |
 |---|---|---|
-| **CT-01** | `GET`, `HEAD`, query và route có prefix | Đúng backend; giữ phần query theo hợp đồng; `HEAD` trả metadata phù hợp mà không có response body |
-| **CT-02** | `POST`/`PUT`/`PATCH` gửi JSON, upload lớn | Method và body không bị đổi ngoài thiết kế; giới hạn kích thước và lỗi nhất quán |
-| **CT-03** | `404`, `405`, `400` từ ứng dụng | Client nhận status có nghĩa; proxy không tùy tiện biến lỗi ứng dụng thành `200` hoặc HTML không đúng contract |
-| **CT-04** | `Authorization`, cookie, thông tin client IP | Header cần thiết đến đúng nơi; quyền truy cập được kiểm tra; dữ liệu nhạy cảm không bị cache dùng chung |
-| **CT-05** | `Accept`, `Accept-Language`, `Accept-Encoding` | Đúng representation hoặc `406` khi thiết kế yêu cầu; `Content-Type`, `Content-Encoding` và `Vary` nhất quán |
-| **CT-06** | Cache miss, hit, hết hạn, `If-None-Match` | Response đúng với TTL; `ETag` và `304 Not Modified` được xử lý đúng; không dùng biến thể cache sai |
-| **CT-07** | HTTP → HTTPS, redirect đường dẫn | `Location` trỏ tên miền/scheme công khai, không lặp; method sau redirect theo mã status |
-| **CT-08** | TLS/certificate, HTTP/1.1 và HTTP/2 hoặc HTTP/3 nếu hỗ trợ | SNI/certificate hợp lệ; client kết nối được; khác biệt giao thức giữa các hop không phá hỏng nội dung |
-| **CT-09** | Origin chậm, chết hoặc đóng kết nối giữa chừng | Gateway trả lỗi/timeout có dự kiến; phân biệt `502`/`503`/`504` theo nguồn tạo lỗi; không treo vô hạn |
-| **CT-10** | Retry, rate limit và request có tác dụng phụ | `429`/`503` và `Retry-After` khi được dùng có ý nghĩa; không thực thi trùng tác vụ không an toàn |
-| **CT-11** | Streaming, SSE, download hoặc WebSocket nếu hệ thống dùng | Proxy không buffer vô hạn; client nhận dữ liệu dần và nhận biết kết thúc/ngắt kết nối |
-| **CT-12** | Browser gửi request cross-origin | `OPTIONS` preflight và header CORS đúng với origin, method, headers thực tế; kiểm thử bằng browser chứ không chỉ `curl` |
+| **CT-01** | `GET`, `HEAD`, queries, and prefixed routes | Right backend; query preserved per contract; `HEAD` returns metadata with no response body |
+| **CT-02** | `POST`/`PUT`/`PATCH` sending JSON, large uploads | Method and body unaltered unexpectedly; consistent size limits and errors |
+| **CT-03** | `404`, `405`, `400` from application | Client receives meaningful status; proxy does not turn app errors into `200` or non-contract HTML |
+| **CT-04** | `Authorization`, cookies, client IP info | Required headers reach the right place; access checked; sensitive data never cached in shared caches |
+| **CT-05** | `Accept`, `Accept-Language`, `Accept-Encoding` | Right representation or `406` when required by design; `Content-Type`, `Content-Encoding`, and `Vary` consistent |
+| **CT-06** | Cache miss, hit, expiration, `If-None-Match` | Response matches TTL; `ETag` and `304 Not Modified` handled properly; no wrong cached variant served |
+| **CT-07** | HTTP → HTTPS, path redirects | `Location` points to public domain/scheme, no loops; post-redirect method follows status code |
+| **CT-08** | TLS/certificates, HTTP/1.1 and HTTP/2 or HTTP/3 if supported | Valid SNI/certificate; client connects; protocol differences across hops do not corrupt content |
+| **CT-09** | Slow, dead, or mid-drop origin | Gateway returns expected error/timeout; `502`/`503`/`504` distinguished by origin source; no infinite hangs |
+| **CT-10** | Retries, rate limits, and side-effecting requests | `429`/`503` and `Retry-After` meaningful when used; unsafe actions never executed twice |
+| **CT-11** | Streaming, SSE, downloads, or WebSockets if used | Proxy does not buffer indefinitely; client receives incremental data and detects completion/disconnect |
+| **CT-12** | Browser sending cross-origin requests | `OPTIONS` preflight and CORS headers match actual origin, method, headers; tested in browser, not just `curl` |
 
-Không phải mọi hệ thống đều cần toàn bộ CT-11 hoặc HTTP/3. Tập case cụ thể phải phản ánh giao thức và tính năng sản phẩm đang công bố; các case còn lại là khung kiểm tra rủi ro.
+Not every system needs all of CT-11 or HTTP/3. Your exact test set must reflect the protocols and features advertised by the product; remaining cases serve as a risk-check framework.
 
-## 6. Các bẫy HTTP cần nhận ra khi kiểm thử proxy
+## 6. HTTP Pitfalls to Spot When Testing Proxies
 
-### 6.1. Cache làm thay đổi nơi trả response
+### 6.1. Caching Changes Where Responses Come From
 
-`GET /api/products/7` có thể được CDN trả từ cache mà **không gửi request mới đến origin**. Do đó, số request ở origin ít hơn số request của client chưa chắc là lỗi. Cần xác định đúng cache key (scheme, hostname, path, query và thành phần `Vary`), TTL, `Cache-Control`, `ETag` và hành vi tái xác thực.
+`GET /api/products/7` may be served from a CDN cache **without sending a new request to the origin**. Thus, fewer origin requests than client requests is not necessarily a bug. Determine the exact cache key (scheme, hostname, path, query, and `Vary` components), TTL, `Cache-Control`, `ETag`, and revalidation behavior.
 
-Khi có `If-None-Match`, CDN có thể tự trả `304 Not Modified` hoặc hỏi lại origin. Nếu response cá nhân hóa theo cookie/tài khoản, phải kiểm tra chính sách cache chia sẻ đặc biệt cẩn thận; ví dụ dữ liệu giỏ hàng thường cần `Cache-Control: private` hoặc `no-store` theo yêu cầu bảo mật. Dùng `Cache-Control: no-transform` nếu hợp đồng yêu cầu intermediary không biến đổi representation.
+With `If-None-Match`, a CDN may return `304 Not Modified` itself or query the origin. If responses are personalized by cookie/account, verify shared cache policies carefully; for instance, shopping cart data usually needs `Cache-Control: private` or `no-store` per security rules. Use `Cache-Control: no-transform` if the contract forbids intermediaries from transforming the representation.
 
-**Tình huống lỗi:** Client A gọi với `Accept-Language: vi`, edge lưu response tiếng Việt nhưng cache key bỏ qua ngôn ngữ; client B yêu cầu tiếng Anh lại nhận tiếng Việt. Origin có thể luôn trả đúng khi gọi riêng. Bài test phải gửi hai biến thể qua **cùng edge** và so sánh nội dung cùng `Vary`, không chỉ kiểm tra từng request độc lập tại origin.
+**Failure scenario:** Client A requests `Accept-Language: vi`, the edge stores the Vietnamese response, yet the cache key ignores language; Client B requests English and receives Vietnamese. The origin may respond accurately every time when called directly. Tests must send both variants through the **same edge** and compare content alongside `Vary`, rather than testing isolated origin calls.
 
-### 6.2. Scheme, host, client IP và ranh giới tin cậy
+### 6.2. Scheme, Host, Client IP, and Trust Boundaries
 
-Proxy có thể chấm dứt TLS ở edge rồi gửi HTTP nội bộ đến origin. Nếu ứng dụng suy link tuyệt đối từ scheme của kết nối nội bộ, nó có thể tạo:
+A proxy may terminate TLS at the edge and send plain HTTP internally to the origin. If the application builds absolute links from the internal connection's scheme, it may emit:
 
 ```http
 HTTP/1.1 302 Found
 Location: http://origin.internal:8080/login
 ```
 
-Trong khi client mong đợi URL HTTPS công khai. Hệ thống thường dùng `Forwarded` (chuẩn) hoặc `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-For` (phổ biến nhưng không phải một chuẩn thống nhất) để truyền thông tin tuyến ngoài.
+while the client expects a public HTTPS URL. Systems commonly use `Forwarded` (standard) or `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-For` (widespread though non-standardized) to convey external route info.
 
-**Chỉ tin các giá trị do proxy thuộc vùng tin cậy xác lập**. Client Internet có thể tự gửi header tên `X-Forwarded-For` hoặc `Forwarded`. Gateway phải áp chính sách ghi đè/thêm theo chuỗi proxy tin cậy trước khi ứng dụng dùng chúng cho audit, URL, auth hoặc rate limit. Tương tự, kiểm tra `Host`/`:authority` công khai khớp route và không bị chuyển thành host nội bộ trong redirect/cookie.
+**Trust only values set by proxies inside the trust boundary.** Internet clients can send spoofed `X-Forwarded-For` or `Forwarded` headers themselves. Gateways must overwrite/append according to trusted proxy chains before applications rely on them for auditing, URLs, auth, or rate limiting. Likewise, verify public `Host`/`:authority` matches routing and never leaks internal hosts in redirects or cookies.
 
-### 6.3. HTTP version và cách truyền body không giữ nguyên từng byte
+### 6.3. HTTP Version and Body Framing Need Not Be Byte-Identical
 
-Ở HTTP/1.1, body có thể dùng `Content-Length` hoặc `Transfer-Encoding: chunked`. Ở HTTP/2/3, framing khác; proxy có thể đổi lại cách chia khối và quản lý kết nối. Việc mất header `Transfer-Encoding` ở phía client HTTP/2 **không tự nó là lỗi**. Hãy xác nhận **toàn bộ nội dung và ngữ nghĩa** được chuyển đúng, response không bị cắt hoặc chờ vô hạn.
+In HTTP/1.1, bodies may use `Content-Length` or `Transfer-Encoding: chunked`. In HTTP/2/3, framing differs; proxies can reframe chunks and manage connections independently. Losing `Transfer-Encoding` on an HTTP/2 client **is not by itself an error**. Verify that the **full content and semantics** arrive intact, without truncation or infinite hangs.
 
-Nếu dùng `Expect: 100-continue`, client có thể chờ phản hồi tạm thời trước khi gửi body lớn; proxy có thể xử lý interim response tại hop của nó. Kiểm thử upload lớn và trường hợp server từ chối sớm để phát hiện treo kết nối, nhân đôi body hoặc sai timeout.
+When `Expect: 100-continue` is used, a client may wait for a provisional response before sending a large body; proxies may handle interim responses on their own hop. Test large uploads and early server rejections to catch hung connections, duplicated bodies, or broken timeouts.
 
-### 6.4. Retry không được tạo thao tác lặp ngoài ý muốn
+### 6.4. Retries Must Not Create Unintended Duplicate Operations
 
-Proxy có thể thử lại khi upstream lỗi, nhưng với request có tác dụng phụ như tạo đơn hàng, lặp `POST` có thể tạo hai đơn nếu upstream đã xử lý xong nhưng response bị mất. Chỉ bật retry phù hợp với ngữ nghĩa method và bảo đảm idempotency của thao tác; nếu API hỗ trợ, dùng `Idempotency-Key` và kiểm tra cùng key không tạo kết quả trùng. `GET` theo ngữ nghĩa phải an toàn; `PUT` và `DELETE` có tính idempotent theo định nghĩa HTTP, nhưng vẫn cần kiểm thử hệ thống triển khai thực tế.
+Proxies may retry upstream failures, yet for side-effecting requests like order creation, retrying `POST` can create two orders if the upstream committed yet the response was lost. Enable retries only when matching method semantics and ensuring operation idempotency; if supported by the API, use `Idempotency-Key` and verify the same key creates no duplicate outcomes. `GET` must be semantically safe; `PUT` and `DELETE` are idempotent by HTTP definition, though real implementations still need testing.
 
-Giới hạn retry, thời gian tổng và tác động tải lên upstream. Với `429 Too Many Requests` hoặc `503 Service Unavailable`, nếu server dùng `Retry-After`, test client diễn giải đúng thời điểm hoặc số giây chờ.
+Bound retry counts, total duration, and upstream load impact. For `429 Too Many Requests` or `503 Service Unavailable`, if the server provides `Retry-After`, test that clients interpret the timestamp or delay seconds properly.
 
-### 6.5. Streaming và lỗi ngắt kết nối
+### 6.5. Streaming and Disconnect Errors
 
-SSE hoặc download dài có thể hoạt động khi gọi thẳng origin nhưng bị proxy **buffer** đến hết response, hết idle timeout hoặc đóng stream giữa chừng. Cần kiểm tra **thời điểm chunk đầu tiên đến client**, nhịp dữ liệu tiếp theo và trạng thái sau khi client hủy kết nối. Với WebSocket trên HTTP/1.1, kiểm tra handshake nâng cấp giao thức (thường `101 Switching Protocols`) và thời gian sống kết nối; HTTP/2/3 có cơ chế khác nên không áp cứng kỳ vọng `101` cho mọi phiên bản.
+SSE or long downloads may succeed directly against the origin yet fail behind a proxy that **buffers** until completion, hits idle timeouts, or cuts streams mid-flight. Verify **when the first chunk arrives at the client**, subsequent data cadence, and state after client cancellation. For WebSockets over HTTP/1.1, test the protocol upgrade handshake (typically `101 Switching Protocols`) and connection lifetime; HTTP/2/3 use different mechanisms, so do not force `101` expectations across all versions.
 
-Log của một số reverse proxy (ví dụ Nginx) có mã nội bộ `499` khi client đóng kết nối trước. Đây **không phải status chuẩn mà HTTP client nhất thiết nhận được**. Cần phân biệt giá trị log và response thực trên dây.
+Logs in some reverse proxies (such as Nginx) contain internal code `499` when clients close connections early. This is **not a standard HTTP status code that clients receive**. Distinguish internal log codes from wire responses.
 
-### 6.6. Browser có quy tắc riêng
+### 6.6. Browsers Enforce Extra Rules
 
-`curl` gửi request cross-origin vẫn đọc được response; trình duyệt có thể chặn JavaScript truy cập nếu thiếu header CORS hợp lệ. Với request cần preflight, kiểm tra `OPTIONS` qua edge, `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, và `Access-Control-Allow-Credentials` khi dùng credential. Cần thử từ origin thật của ứng dụng. Cookie còn phụ thuộc `Secure`, `SameSite`, `Domain` và `Path`; một bài test bằng `curl` không thay thế hành vi browser.
+`curl` sending cross-origin requests still reads responses; browsers can block JavaScript access if valid CORS headers are missing. For requests requiring preflight, test `OPTIONS` through the edge, `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and `Access-Control-Allow-Credentials` when credentials are used. Test from the application's real origin. Cookies also depend on `Secure`, `SameSite`, `Domain`, and `Path`; a `curl` test cannot substitute for browser behavior.
 
-## 7. Cách khoanh vùng khi hai đường đi cho kết quả khác nhau
+## 7. How to Isolate When Two Paths Produce Different Results
 
-Giả sử origin trả `200` trong 80 ms nhưng người dùng nhận `504` sau 30 giây:
+Suppose the origin returns `200` in 80 ms, yet users receive `504` after 30 seconds:
 
-1. **Chụp request công khai:** URL, method, các header liên quan, body dạng kiểm thử, timestamp, request/trace ID và response status. Tránh ghi token/mật khẩu vào log.
-2. **Xác nhận client chạm đúng edge:** DNS có trỏ đúng, SNI/TLS hoàn tất, route công khai có khớp `Host` và path? Nếu sai từ bước này, chưa cần đọc log ứng dụng.
-3. **Tìm dấu request tại từng chặng:** xem access log của CDN, gateway, load balancer, origin cùng request ID. Nếu origin không nhận request, tìm cache/chặn/routing/kết nối giữa các hop. Nếu origin nhận và đã trả, xem timeout hoặc lỗi đường trả response.
-4. **So khớp request thực tế được gửi upstream:** method, path, query, `Content-Type`, auth, body length và forwarding headers. Request ở origin có thể khác bản gửi từ client vì rewrite.
-5. **So khớp thời gian và nguồn status:** phân biệt thời gian tại client, gateway upstream response time và thời gian handler. Nếu gateway hết hạn trước khi origin xử lý xong, chỉ tăng timeout có thể che giấu vấn đề năng lực hệ thống; đánh giá cả deadline tổng.
-6. **Lặp lại có kiểm soát:** dùng cùng payload qua origin và qua edge, tạm khoanh vùng một tầng trong staging nếu được phép, và kiểm tra lại sau khi điều chỉnh cấu hình.
+1. **Capture the public request:** URL, method, relevant headers, test body, timestamp, request/trace ID, and response status. Avoid logging tokens/passwords.
+2. **Confirm the client reached the right edge:** does DNS resolve accurately, did SNI/TLS succeed, and does the public route match `Host` and path? If this step fails, application logs are not yet needed.
+3. **Trace the request at each hop:** check access logs in CDN, gateway, load balancer, and origin for the request ID. If the origin never saw the request, check caching/blocking/routing/connectivity between hops. If the origin received and responded, check timeouts or response-return paths.
+4. **Compare the actual request sent upstream:** method, path, query, `Content-Type`, auth, body length, and forwarding headers. Requests arriving at the origin may differ from client requests due to rewrites.
+5. **Compare timings and status sources:** separate client duration, gateway upstream response time, and handler duration. If the gateway times out before the origin finishes, simply raising timeouts may mask capacity issues; evaluate the overall deadline too.
+6. **Reproduce under control:** send the same payload to the origin and through the edge, isolating one layer in staging if permitted, and retest after configuration fixes.
 
-Một flow chẩn đoán nhanh:
+A quick diagnostic flow:
 
 ```mermaid
 flowchart TD
-    A["Client gặp lỗi qua URL công khai"] --> B{"Origin có thấy request?"}
-    B -- "Không" --> C["Kiểm tra DNS/TLS, edge, cache, WAF, route và kết nối upstream"]
-    B -- "Có" --> D{"Origin xử lý và trả đúng?"}
-    D -- "Không" --> E["Xem auth/header/body đã được chuyển thế nào, log ứng dụng"]
-    D -- "Có" --> F["Kiểm tra đường trả response, timeout, buffering, biến đổi và kết nối"]
-    C --> G["Chạy lại qua URL công khai"]
+    A["Client hits error via public URL"] --> B{"Did origin see request?"}
+    B -- "No" --> C["Check DNS/TLS, edge, cache, WAF, routing, and upstream connectivity"]
+    B -- "Yes" --> D{"Did origin process and respond properly?"}
+    D -- "No" --> E["Inspect how auth/headers/body were forwarded, plus app logs"]
+    D -- "Yes" --> F["Check response path, timeouts, buffering, transforms, and connections"]
+    C --> G["Rerun via public URL"]
     E --> G
     F --> G
 ```
 
-Ví dụ, nếu client nhận `403` nhưng origin không có log, đó có thể là WAF/gateway từ chối; nếu client nhận HTML `502` thay cho JSON error đã được API công bố, cần sửa cách gateway tạo hoặc ánh xạ lỗi. Luôn tìm **nơi phát sinh phản hồi**, không quy toàn bộ mã lỗi cho origin.
+For example, if the client receives `403` yet origin logs show nothing, a WAF/gateway may have rejected it; if the client receives an HTML `502` instead of the API's published JSON error, fix how the gateway generates or maps errors. Always find the **source of the response**, rather than blaming every status code on the origin.
 
-## 8. Tự động hóa kiểm thử end-to-end bằng Java
+## 8. Automating End-to-End Tests in Java
 
-Ví dụ JUnit 5 dưới đây kiểm tra **URL qua gateway công khai** (staging được cấu hình DNS/TLS hợp lệ), status và kiểu nội dung. Tắt theo redirect tự động để nếu gateway trả `302` ngoài dự kiến, test phát hiện ngay.
+The JUnit 5 example below tests the **URL through a public gateway** (staging configured with valid DNS/TLS), verifying status and content type. Auto-redirects are disabled so unexpected `302`s from the gateway are caught immediately.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -325,39 +325,39 @@ class HttpViaGatewayTest {
 }
 ```
 
-Mã trên dùng cú pháp `try`-with-resources cho `HttpClient` ở **Java 21+**; ở Java cũ hơn, tạo client ngoài `try`. Assertion kiểm tra body chỉ là minh họa: test thực tế cần parse JSON và so khớp đúng schema, giá trị định danh, kiểu dữ liệu và quy tắc nghiệp vụ. Với endpoint có auth, dùng token kiểm thử và không in token vào báo cáo thất bại.
+This snippet uses `try`-with-resources for `HttpClient` on **Java 21+**; on older Java versions, create the client outside `try`. The body assertion is illustrative only: real tests must parse JSON and verify schema, ID values, data types, and business rules. For authenticated endpoints, use test tokens and never print them in failure reports.
 
-Nên kết hợp ba mức kiểm thử trong pipeline:
+Combine three testing tiers in your pipeline:
 
-- **Unit/API tại origin:** handler, validation, mapping request-response.
-- **Integration qua gateway hoặc edge staging:** path rewrite, header, body, auth, cache, timeout, error mapping.
-- **Smoke qua tuyến gần với người dùng:** DNS, certificate, hostname, redirect, browser/CORS nếu áp dụng.
+- **Unit/API at origin:** handlers, validation, request–response mapping.
+- **Integration via staging gateway/edge:** path rewrites, headers, bodies, auth, caching, timeouts, error mapping.
+- **Smoke via user-facing path:** DNS, certificates, hostnames, redirects, browser/CORS where applicable.
 
-Không “mock” gateway trong phép thử dùng để chứng minh chính cấu hình gateway hoạt động. Mock phù hợp để tách lỗi đơn vị; bài test tuyến thật cần đi qua thành phần thật hoặc môi trường staging đại diện.
+Do not "mock" the gateway in tests intended to prove the gateway configuration itself works. Mocks belong in unit isolation; real-path tests must traverse real components or a representative staging environment.
 
-## 9. Bài tập vận dụng
+## 9. Practice Exercises
 
-**Tình huống A — nhận sai ngôn ngữ.** Origin trả tiếng Việt khi có `Accept-Language: vi`, tiếng Anh khi có `en`. Qua CDN, request thứ hai vẫn nhận tiếng Việt. Hãy nêu khả năng lỗi và phép thử xác nhận.
+**Scenario A — Wrong Language Received.** Origin returns Vietnamese for `Accept-Language: vi` and English for `en`. Through the CDN, the second request still receives Vietnamese. Identify possible causes and a confirming test.
 
-*Gợi ý:* Kiểm tra CDN cache key và `Vary`; lần lượt gọi qua CDN bằng hai header, quan sát cache hit/miss, body và log origin. Đừng kết luận logic i18n của ứng dụng sai khi phép thử trực tiếp origin đều đúng.
+*Hint:* Inspect the CDN cache key and `Vary`; call sequentially through the CDN with both headers, observing cache hit/miss, bodies, and origin logs. Do not blame application i18n logic when direct origin calls succeed.
 
-**Tình huống B — redirect về HTTP nội bộ.** Request HTTPS qua gateway nhận `Location: http://origin.internal:8080/login`. Hãy tìm điểm cần sửa.
+**Scenario B — Redirect to Internal HTTP.** An HTTPS request through the gateway receives `Location: http://origin.internal:8080/login`. Find what needs fixing.
 
-*Gợi ý:* Xem cấu hình TLS termination, hostname công khai, `Forwarded`/`X-Forwarded-Proto` tin cậy và cách ứng dụng tạo URL tuyệt đối. Dùng `curl -i` qua public endpoint để xác nhận `Location` sau khi sửa.
+*Hint:* Check TLS termination, public hostname, trusted `Forwarded`/`X-Forwarded-Proto`, and how the app constructs absolute URLs. Use `curl -i` on the public endpoint to verify `Location` after fixing.
 
-**Tình huống C — tạo trùng đơn hàng.** Một `POST /orders` trả timeout, nhưng database có hai đơn với cùng payload. Hãy nêu các chặng cần kiểm tra.
+**Scenario C — Duplicate Order Created.** A `POST /orders` times out, yet the database has two orders with the same payload. List the hops to inspect.
 
-*Gợi ý:* Xem retry tại gateway, client, hàng đợi và ứng dụng; dùng request ID và idempotency key để đối chiếu hai lần thực thi. Đánh giá đường mất response sau khi giao dịch đã commit và xác nhận retry an toàn.
+*Hint:* Check retries in the gateway, client, queue, and application; correlate both executions with request IDs and idempotency keys. Evaluate the post-commit lost-response path and enforce safe retries.
 
-## 10. Tiêu chí hoàn thành một bộ kiểm thử giao tiếp
+## 10. Completion Criteria for a Communication Test Suite
 
-Một bộ test qua trung gian có ý nghĩa khi trả lời được: **client thật đã gửi gì, thành phần nào nhận và có thể thay đổi gì, client cuối cùng thấy gì, và lỗi bắt đầu ở chặng nào**. Trước khi coi là hoàn tất, đối chiếu các tiêu chí sau:
+An intermediary test suite is meaningful when it answers: **what did the real client send, which components received and possibly altered it, what did the client ultimately see, and at which hop did any failure begin**. Before considering it complete, verify:
 
-- Đã kiểm thử **đường đi công khai** cùng với đường cơ sở tại origin, bao gồm đúng host, scheme, path, query và method.
-- Đã kiểm tra **status, header, body** cùng redirect, thương lượng nội dung, cache và giới hạn request theo hợp đồng API.
-- Đã phân biệt phản hồi do **origin** tạo với phản hồi do **proxy/CDN/gateway** tạo; có request ID/log/trace đủ để xác định nguồn lỗi.
-- Đã xác minh TLS, phiên bản HTTP, timeout, retry và giới hạn kết nối của **từng chặng liên quan**, không đồng nhất chúng với nhau.
-- Đã kiểm thử bằng **browser hoặc client thực tế** đối với các hành vi mà `curl` không cưỡng chế, đặc biệt là CORS, cookie và redirect.
-- Các case thành công và thất bại có **kỳ vọng rõ ràng và chạy lại được** trong môi trường đại diện.
+- Tested the **public path** alongside the origin baseline, including exact host, scheme, path, query, and method.
+- Verified **status, headers, and body** alongside redirects, content negotiation, caching, and request limits per API contract.
+- Distinguished **origin-generated** responses from **proxy/CDN/gateway-generated** responses, with request IDs/logs/traces sufficient to locate the failure source.
+- Verified TLS, HTTP versions, timeouts, retries, and connection limits of **each relevant hop**, without conflating them.
+- Tested with **real browsers or clients** for behaviors `curl` does not enforce, especially CORS, cookies, and redirects.
+- Both success and failure cases have **clear expectations and repeatability** in a representative environment.
 
-Điểm mấu chốt của kiểm thử HTTP request-response là **hợp đồng được bảo đảm ở điểm client sử dụng**, đồng thời mỗi chặng trung gian phải được quan sát đủ để chẩn đoán khi hợp đồng bị phá vỡ.
+The key principle of HTTP request–response testing is that **the contract is upheld where the client consumes it**, while every intermediary hop remains observable enough to diagnose breakages when the contract fails.

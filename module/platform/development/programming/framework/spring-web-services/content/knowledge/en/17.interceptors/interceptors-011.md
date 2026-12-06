@@ -1,32 +1,32 @@
-# Ảnh hưởng của interceptor đến streaming, chữ ký và dữ liệu nhạy cảm
+# Impact of Interceptors on Streaming, Signatures, and Sensitive Data
 
-> **Chương:** Interceptor  
-> **Phạm vi:** SPRING_WEB_SERVICES — phát triển dịch vụ SOAP contract-first bằng Spring Web Services (Spring-WS), từ XSD/WSDL, JAXB/OXM, endpoint và SOAP client đến SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tích hợp doanh nghiệp.
+> **Chapter:** Interceptors  
+> **Scope:** SPRING_WEB_SERVICES — contract-first SOAP service development with Spring Web Services (Spring-WS), spanning XSD/WSDL, JAXB/OXM, endpoints and SOAP clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise integration testing.
 
-## 1. Mục tiêu: interceptor quan sát thông điệp mà không phá hợp đồng
+## 1. Objective: Observing Messages Without Breaking the Contract
 
-Một SOAP interceptor có thể kiểm tra, ghi nhận hoặc biến đổi message ở đường vào/ra endpoint. Đây là công cụ hữu ích để triển khai validation, security, tracing và một số chính sách xuyên suốt. Tuy nhiên, những hành động tưởng như vô hại — “đọc SOAP Body để log”, “lấy chuỗi XML để đo kích thước”, “chỉnh header cho dễ debug” — có thể làm thay đổi **khả năng streaming**, phá **chữ ký XML**, hoặc để lộ **dữ liệu nhạy cảm**.
+A SOAP interceptor can inspect, record, or transform messages on endpoint ingress/egress. This makes it valuable for validation, security, tracing, and cross-cutting policies. However, seemingly harmless actions—"reading the SOAP Body to log it," "grabbing the XML string to measure size," "tweaking a header for easier debugging"—can break **streaming**, invalidate **XML signatures**, or expose **sensitive data**.
 
-Trong Spring-WS, phải phân biệt ít nhất ba vấn đề:
+In Spring-WS, distinguish at least three concerns:
 
-1. **Streaming:** message đã nằm hết trong bộ nhớ, hay một phần vẫn được đọc/ghi qua stream? Interceptor có buộc dữ liệu được materialize thành DOM/byte array hay không?
-2. **Tính toàn vẹn và an toàn:** message có được ký, mã hóa và xác thực theo WS-Security? Một thay đổi ở Body/Header có khiến bên nhận không xác minh được chữ ký?
-3. **Quyền riêng tư và an ninh vận hành:** logger, tracer, metrics hoặc exception handler có vô tình ghi token, thông tin khách hàng, dữ liệu cá nhân, tài liệu đính kèm, private key hay không?
+1. **Streaming:** is the message already buffered in memory, or are parts still read/written via streams? Does the interceptor force materialization into a DOM or byte array?
+2. **Integrity and security:** is the message signed, encrypted, and verified per WS-Security? Does an alteration to Body/Header prevent the recipient from verifying signatures?
+3. **Privacy and operational security:** do loggers, tracers, metrics, or exception handlers accidentally capture tokens, customer records, personal data, attachments, or private keys?
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Hiểu vị trí `EndpointInterceptor` và `ClientInterceptor` trong pipeline.
-- Phân biệt “đọc được `Source`” với “đọc được nhiều lần không làm mất streaming”.
-- Biết vì sao SOAP Signature/XML Encryption phải được xử lý theo thứ tự và policy được chốt.
-- Viết interceptor thu thập **metadata an toàn**, không log SOAP Body.
-- Thiết kế logging/redaction, giới hạn tài nguyên, kiểm thử với MTOM/XOP và WS-Security.
-- Kiểm chứng bằng test rằng một interceptor không làm hỏng SOAP response, chữ ký và client tương thích.
+- Understand where `EndpointInterceptor` and `ClientInterceptor` sit in the pipeline.
+- Distinguish "can read `Source`" from "can read multiple times without breaking streaming."
+- Understand why SOAP Signatures/XML Encryption must follow strict ordering and agreed policies.
+- Write an interceptor that collects **safe metadata** without logging the SOAP Body.
+- Design logging/redaction, resource limits, and tests covering MTOM/XOP and WS-Security.
+- Prove via tests that an interceptor never corrupts SOAP responses, signatures, or client interoperability.
 
-**Nguyên tắc tổng quát:** interceptor càng gần nội dung SOAP thì càng cần hợp đồng rõ về **thời điểm chạy, trạng thái đã xác thực, chi phí bộ nhớ và dữ liệu được phép giữ lại**.
+**General principle:** the closer an interceptor gets to SOAP contents, the stricter the contract it needs regarding **execution timing, authentication state, memory cost, and permitted retention**.
 
-## 2. Vị trí của interceptor trong Spring-WS
+## 2. Position of Interceptors in Spring-WS
 
-Spring-WS nhận SOAP qua transport, thường là `MessageDispatcherServlet` trên HTTP, rồi dùng `MessageDispatcher` để tìm endpoint và xử lý. `EndpointInterceptor` được áp dụng quanh việc gọi endpoint theo cấu hình mapping/interceptor chain tương ứng.
+Spring-WS receives SOAP over transport, typically `MessageDispatcherServlet` over HTTP, then uses `MessageDispatcher` to locate an endpoint and process it. `EndpointInterceptor` applies around endpoint invocation according to the mapping/interceptor chain configuration.
 
 ~~~mermaid
 flowchart TD
@@ -40,94 +40,94 @@ flowchart TD
     Business["Business service"]
     Client --> Http --> Factory --> Mapping --> Chain --> Adapter --> Endpoint --> Business
     Business --> Endpoint --> Adapter --> Chain --> Factory --> Http --> Client
-    Factory -. "Có lỗi trước mapping" .-> Fault["Protocol/transport Fault hoặc lỗi HTTP"]
+    Factory -. "Error before mapping" .-> Fault["Protocol/transport Fault or HTTP error"]
     Chain -. "Validation / security Fault" .-> Fault
 ~~~
 
-Sơ đồ mô tả trách nhiệm, không phải cam kết thứ tự nội bộ cho mọi phiên bản Spring-WS/message factory. Đặc biệt, một request XML không well-formed hoặc SOAP version không được hỗ trợ có thể bị từ chối **trước khi endpoint interceptor chạy**.
+This diagram illustrates responsibilities, not a guaranteed internal order across all Spring-WS/message factory versions. In particular, non-well-formed XML or unsupported SOAP versions may be rejected **before endpoint interceptors run**.
 
-### 2.1. Các callback quan trọng
+### 2.1. Key Callbacks
 
-Với `org.springframework.ws.server.EndpointInterceptor`, các bước phổ biến gồm:
+With `org.springframework.ws.server.EndpointInterceptor`, standard steps include:
 
-| Callback | Ý nghĩa ở mức hợp đồng | Điều cần lưu ý |
+| Callback | Contract-Level Meaning | Things to Keep in Mind |
 |---|---|---|
-| `handleRequest(MessageContext, Object endpoint)` | Trước khi gọi endpoint đã được ánh xạ | Có thể trả `false` để không tiếp tục chuỗi/gọi endpoint |
-| `handleResponse(MessageContext, Object endpoint)` | Xử lý khi có SOAP response bình thường | Không mặc định có ở mọi đường lỗi/không có response |
-| `handleFault(MessageContext, Object endpoint)` | Xử lý khi response là SOAP Fault | Không phải mọi lỗi parser/transport đều tới đây |
-| `afterCompletion(MessageContext, Object endpoint, Exception ex)` | Dọn dẹp/ghi nhận sau khi xử lý endpoint theo contract framework | Không xem là cơ chế thay thế cho đóng stream/tài nguyên ở mọi tầng |
+| `handleRequest(MessageContext, Object endpoint)` | Before invoking the mapped endpoint | Returning `false` stops continuing the chain/invoking endpoint |
+| `handleResponse(MessageContext, Object endpoint)` | Runs when a normal SOAP response exists | Not guaranteed on error/no-response paths |
+| `handleFault(MessageContext, Object endpoint)` | Runs when the response is a SOAP Fault | Not all parser/transport errors reach here |
+| `afterCompletion(MessageContext, Object endpoint, Exception ex)` | Cleanup/logging after endpoint processing per framework contract | Do not treat as a substitute for closing streams/resources at every layer |
 
-Trong một số phiên bản có adapter hỗ trợ phương thức mặc định hoặc class convenience, nhưng với code triển khai nên kiểm tra JavaDoc **đúng version** của `EndpointInterceptor`. Các method có thể ném `Exception` và không nên ép swallow mọi lỗi.
+Some versions offer adapters with default methods or convenience classes, so check the Javadoc for **your exact version** of `EndpointInterceptor`. Methods can throw `Exception` and should not blindly swallow errors.
 
-Phía client Spring-WS có `ClientInterceptor` trong `WebServiceTemplate`, nhưng **lifecycle và tham số callback không đồng nhất hoàn toàn** với interceptor server. Không sao chép nguyên xi class server sang client.
+On the client side, Spring-WS provides `ClientInterceptor` in `WebServiceTemplate`, though its **lifecycle and callback parameters are not identical** to server interceptors. Never copy a server class verbatim to the client.
 
-### 2.2. Interceptor không giống servlet filter
+### 2.2. Interceptors Differ from Servlet Filters
 
-| Cơ chế | Lớp xử lý | Thường thấy dữ liệu nào? |
+| Mechanism | Processing Layer | What Data Does It Usually See? |
 |---|---|---|
-| Servlet filter | HTTP transport | URL, headers, content length, raw body nếu chủ động đọc |
-| SOAP message factory | SOAP message construction | SOAP Envelope và MIME/MTOM theo implementation |
-| Endpoint mapping | Spring-WS dispatch | Payload root QName, SOAPAction hoặc WS-Addressing Action |
-| Endpoint interceptor | Bao quanh handler sau mapping | `MessageContext` và `WebServiceMessage` |
-| JAXB/OXM adapter | Chuyển payload XML ↔ Java | Object model từ XSD |
-| Business service | Nghiệp vụ | DTO/domain model đã được kiểm soát |
-| Client interceptor | Phía `WebServiceTemplate` | Request/response SOAP khi marshal/gửi/nhận |
+| Servlet filter | HTTP transport | URL, headers, content length, raw body if explicitly read |
+| SOAP message factory | SOAP message construction | SOAP Envelope and MIME/MTOM per implementation |
+| Endpoint mapping | Spring-WS dispatch | Payload root QName, SOAPAction, or WS-Addressing Action |
+| Endpoint interceptor | Wraps handler after mapping | `MessageContext` and `WebServiceMessage` |
+| JAXB/OXM adapter | Converts XML payload ↔ Java | Object model derived from XSD |
+| Business service | Business logic | Controlled DTOs/domain models |
+| Client interceptor | `WebServiceTemplate` side | Outbound/inbound SOAP messages during marshalling/send/receive |
 
-Một filter đọc raw request body để log có thể tiêu thụ `ServletInputStream` trước khi Spring-WS parser nhận nó. Một `EndpointInterceptor` đọc `SoapMessage` đã parse vẫn có thể gây buffering, serialization hoặc đọc attachments. **Không có tầng nào mặc nhiên an toàn để log toàn bộ payload.**
+A filter reading the raw request body to log it can consume `ServletInputStream` before the Spring-WS parser receives it. An `EndpointInterceptor` reading a parsed `SoapMessage` can still trigger buffering, serialization, or attachment reads. **No layer is automatically safe for logging full payloads.**
 
-## 3. Streaming: không phải mọi message đều được đọc nhiều lần
+## 3. Streaming: Not Every Message Can Be Read Multiple Times
 
-### 3.1. Khái niệm streaming
+### 3.1. Concept of Streaming
 
-**Streaming** nghĩa là có thể xử lý dữ liệu tuần tự mà không bắt buộc giữ nguyên toàn bộ nội dung trong bộ nhớ tại cùng thời điểm. Với SOAP, cần phân biệt:
+**Streaming** means processing data sequentially without forcing the entire content into memory simultaneously. In SOAP, distinguish:
 
-- HTTP request/response stream từ transport.
-- XML parser/serializer (SAX, StAX, DOM hoặc cấu trúc trung gian).
-- SOAP message implementation, có thể xây mô hình đầy đủ hoặc xử lý theo nhu cầu.
-- MIME attachments/MTOM, có thể đi theo stream, spool ra file hoặc được giữ trong RAM.
-- Các interceptor/adapter yêu cầu biến toàn bộ message thành XML string, DOM hay byte array.
+- HTTP request/response streams from transport.
+- XML parsers/serializers (SAX, StAX, DOM, or intermediate trees).
+- SOAP message implementations, which may build a full model or stream on demand.
+- MIME attachments/MTOM, which may stream, spool to disk, or sit in RAM.
+- Interceptors/adapters requiring conversion of the entire message into an XML string, DOM, or byte array.
 
-Không nên khẳng định “dùng `Source` = có streaming” hoặc “bật MTOM = zero-copy”. `Source` chỉ là một abstraction JAXP; `DOMSource` đã có cây DOM, còn `StreamSource` có thể dựa trên một stream chỉ đọc được một lượt. Kết quả còn phụ thuộc SOAP message factory và đường xử lý cụ thể.
+Never claim "using `Source` = streaming" or "enabling MTOM = zero-copy." `Source` is only a JAXP abstraction; `DOMSource` already holds a DOM tree, while `StreamSource` may wrap a single-read stream. Actual behavior depends on the SOAP message factory and execution path.
 
-### 3.2. Anti-pattern: serialize toàn bộ message chỉ để debug
+### 3.2. Anti-Pattern: Serializing the Entire Message Just for Debugging
 
-Đây là ví dụ **không nên triển khai** trên production:
+The following example **must not be deployed** in production:
 
 ~~~java
-// Ví dụ nguy hiểm: chỉ để cho thấy điều không nên làm.
+// Dangerous example: shown solely to illustrate what NOT to do.
 ByteArrayOutputStream buffer = new ByteArrayOutputStream();
 messageContext.getRequest().writeTo(buffer);
 String xml = buffer.toString(StandardCharsets.UTF_8);
 logger.info("SOAP request: {}", xml);
 ~~~
 
-Rủi ro:
+Risks:
 
-1. `writeTo(...)` có thể buộc message được serialize hoặc materialize toàn bộ.
-2. `ByteArrayOutputStream` giữ thêm bản sao byte trong heap; chuyển sang `String` tạo một bản khác, đôi khi lớn hơn nhiều.
-3. Với SOAP có attachment, thao tác serialize có thể làm thay đổi hành vi đọc/tạo MIME part hoặc tốn I/O; khả năng gọi lại phụ thuộc implementation.
-4. Toàn bộ token, chữ ký, dữ liệu cá nhân và XML nhạy cảm bị đưa vào log.
-5. Nếu request rất lớn, nguy cơ memory pressure, garbage collection và hết heap tăng mạnh.
+1. `writeTo(...)` can force the entire message to be serialized or materialized.
+2. `ByteArrayOutputStream` holds an extra byte copy on the heap; converting to `String` creates another copy, often larger.
+3. With SOAP attachments, serializing can alter MIME part reading/writing behavior or add heavy I/O; re-readability depends on the implementation.
+4. Tokens, signatures, personal data, and sensitive XML all end up in logs.
+5. Under large requests, memory pressure, GC pauses, and OOM risks spike sharply.
 
-Ngay cả khi message factory có thể serialize lặp lại, **chi phí vẫn tồn tại**. Nếu stream/attachment chỉ đọc một lần, thao tác debug có thể làm endpoint hoặc client nhận message không còn đầy đủ.
+Even when a message factory allows repeated serialization, **the cost remains**. If streams/attachments are single-read, debug reads can leave the endpoint or client with an incomplete message.
 
-### 3.3. Một bảng quyết định
+### 3.3. Decision Table
 
-| Hành vi interceptor | Có khả năng phá streaming? | Có thể làm lộ thông tin? |
+| Interceptor Action | Likely to Break Streaming? | Can Expose Sensitive Data? |
 |---|---|---|
-| Ghi một tên operation cố định, outcome và thời gian xử lý | Thấp, nếu không đọc payload | Thấp hơn, vẫn phải giới hạn metadata |
-| Đọc payload như DOM toàn bộ | Có thể materialize toàn bộ XML | Có nếu log/giữ cây lâu |
-| Gọi `writeTo(ByteArrayOutputStream)` | Có thể tăng memory/serialization I/O đáng kể | Rất cao nếu ghi buffer |
-| Tính hash qua raw SOAP payload | Có thể cần đọc mọi byte hoặc buffer | Có thể lộ fingerprint/correlation, tùy mục đích |
-| Thử đọc MIME attachment để xác định loại file | Có thể tiêu thụ stream, spool thêm file | Có nếu log tên file, MIME parts |
-| Thêm header mới không liên quan chữ ký | Có thể yêu cầu mutate SOAP model | Có rủi ro integrity/policy nếu không thỏa thuận |
-| Đọc HTTP content length (nếu có) qua transport đáng tin cậy | Thường không đọc body | Có thể ghi nhận metadata, nhưng length không phải kích thước decoded |
+| Log fixed operation name, outcome, and duration | Low, if payload is untouched | Lower; still bound metadata |
+| Read payload as full DOM | Can materialize entire XML | Yes if logged or retained long |
+| Call `writeTo(ByteArrayOutputStream)` | Can spike memory/serialization I/O | Very high if buffer is logged |
+| Hash raw SOAP payload | May require reading or buffering every byte | May expose fingerprints/correlation depending on goal |
+| Read MIME attachment to detect file type | May consume stream or spool extra files | Yes if filenames or MIME parts are logged |
+| Add new header unrelated to signatures | May require mutating SOAP model | Integrity/policy risk if unagreed |
+| Read HTTP content length (if present) via trusted transport | Usually skips reading body | Metadata only; length is not decoded size |
 
-**Bài học:** chỉ thu thập metadata thực sự cần thiết. Khi phải đọc payload để validation/security, hãy dùng thành phần chuyên dụng và kiểm tra chính xác cơ chế parsing/streaming.
+**Takeaway:** collect only essential metadata. When payloads must be read for validation/security, use dedicated components and verify exact parsing/streaming behavior.
 
-## 4. Interceptor và bộ nhớ: vì sao đọc một lần có thể trở thành copy nhiều lần?
+## 4. Interceptors and Memory: Why One Read Can Become Many Copies
 
-Giả sử một SOAP request có 20 MiB XML đã mã hóa Base64. Trên wire, Base64 có overhead xấp xỉ 33% so với byte gốc, chưa tính cấu trúc XML. Khi log raw payload:
+Suppose a SOAP request contains 20 MiB of Base64-encoded XML. On the wire, Base64 adds roughly 33% overhead over raw bytes before counting XML tags. When logging raw payloads:
 
 ~~~text
 HTTP/MIME bytes
@@ -143,28 +143,28 @@ async logging queue / log encoder
 log storage / indexing
 ~~~
 
-Có thể tồn tại nhiều bản dữ liệu đồng thời. Với Java `String`, kích thước thực phụ thuộc ký tự/JVM; không nên dùng một hệ số cứng để tuyên bố memory. Nhưng về nguyên lý, **bản sao dữ liệu lớn được tạo ở nhiều tầng** và số lượng request đồng thời làm tác động tăng lên.
+Multiple copies can coexist in memory simultaneously. In Java `String`s, actual footprint depends on characters/JVM; avoid citing one fixed multiplier. In principle, however, **large copies accumulate across layers**, and concurrency multiplies the impact.
 
-### 4.1. Bài toán người vận hành hay bỏ sót
+### 4.1. A Problem Operators Often Overlook
 
-Ví dụ một server nhận 100 request đồng thời, mỗi request mang tài liệu nhị phân lớn. Nếu interceptor lưu cả body để so sánh request/response hoặc để log lỗi, tải memory có thể tăng đột biến ngay cả khi business service chỉ cần đọc một trường.
+Suppose a server receives 100 concurrent requests, each carrying a large binary document. If an interceptor buffers the entire body to compare request/response or log on errors, memory spikes dramatically even if the business service reads only one field.
 
-Cần xác minh:
+Verify:
 
-- Tỷ lệ peak concurrent requests và kích thước p95/p99 payload.
-- Heap/direct memory/spool files và giới hạn disk.
-- Multipart limits, số MIME parts, kích thước decoded Base64.
-- Số lần XML bị parse/serialize/canonicalize khi WS-Security và validation chạy.
-- Logging queue/backpressure; một logger async không xóa chi phí tạo string ban đầu.
-- GC pauses, memory allocation rate, request latency và thời gian giữ stream.
+- Peak concurrent request rate and p95/p99 payload sizes.
+- Heap/direct memory/spool files and disk limits.
+- Multipart limits, MIME part counts, and decoded Base64 sizes.
+- How many times XML is parsed/serialized/canonicalized when WS-Security and validation run.
+- Logging queues/backpressure; async loggers do not eliminate initial string allocation cost.
+- GC pauses, allocation rate, latency, and stream hold times.
 
-Các giá trị định lượng phụ thuộc implementation và workload; hãy benchmark **đường xử lý thật** thay vì gắn nhãn “streaming” dựa trên một class name.
+Quantitative behavior depends on implementation and workload; benchmark the **real execution path** instead of assuming "streaming" from a class name.
 
-## 5. MTOM/XOP: attachment có thể mất lợi ích streaming do interceptor
+## 5. MTOM/XOP: Attachments Can Lose Streaming Benefits Because of Interceptors
 
-### 5.1. Base64 inline và MTOM khác nhau trên wire
+### 5.1. Inline Base64 vs. MTOM on the Wire
 
-Trong XSD contract-first, một phần tử nhị phân thường được khai báo:
+In contract-first XSDs, binary elements are often declared as:
 
 ~~~xml
 <xs:element name="signedDocument"
@@ -173,7 +173,7 @@ Trong XSD contract-first, một phần tử nhị phân thường được khai 
             xmlns:xs="http://www.w3.org/2001/XMLSchema"/>
 ~~~
 
-Nếu gửi inline, XML Body có thể mang Base64 text. Nếu hai phía hỗ trợ **MTOM/XOP**, dữ liệu nhị phân có thể được đóng gói trong các MIME parts và SOAP XML tham chiếu bằng `xop:Include`:
+Sent inline, the XML Body carries Base64 text. When both sides support **MTOM/XOP**, binary bytes are packaged as MIME parts while SOAP XML references them with `xop:Include`:
 
 ~~~xml
 <d:signedDocument
@@ -183,35 +183,35 @@ Nếu gửi inline, XML Body có thể mang Base64 text. Nếu hai phía hỗ tr
 </d:signedDocument>
 ~~~
 
-Đây là **mảnh XML của một SOAP package tối ưu hóa MTOM**, không phải SOAP request hoàn chỉnh để gửi độc lập với `Content-Type: text/xml`. Transport thực có MIME boundary, root part và binary parts tương ứng.
+This is an **XML fragment of an MTOM-optimized SOAP package**, not a standalone SOAP request sendable with `Content-Type: text/xml`. Real wire transport includes MIME boundaries, root parts, and binary parts.
 
-Một interceptor làm những điều sau có thể ảnh hưởng MTOM:
+An interceptor can disrupt MTOM by:
 
-- Gọi phương thức ghi/serialize toàn bộ message thành byte array để quan sát.
-- Thao tác XML như chuỗi, thay thế `xop:Include` mà không hiểu MIME package.
-- Đọc `DataHandler` hoặc attachment `InputStream` nhằm tính hash rồi **không thể đọc lại**.
-- Sao chép SOAP message nhưng quên MIME attachments hoặc Content-ID.
-- Đụng `Content-Type`/boundary theo cách không phù hợp với message factory.
+- Calling methods that write/serialize the entire message to a byte array for observation.
+- Manipulating XML as strings or replacing `xop:Include` without understanding MIME packaging.
+- Reading a `DataHandler` or attachment `InputStream` to hash it when **it cannot be re-read**.
+- Copying the SOAP message while dropping MIME attachments or Content-IDs.
+- Touching `Content-Type`/boundaries inconsistently with the message factory.
 
-`DataHandler` hoặc `byte[]` ở JAXB model cũng chưa bảo đảm streaming end-to-end. Runtime có thể materialize nội dung trong quá trình marshalling, signing, encrypting, validating hoặc logging.
+Even `DataHandler` or `byte[]` in a JAXB model does not guarantee end-to-end streaming. Runtimes can materialize bytes during marshalling, signing, encryption, validation, or logging.
 
-### 5.2. Checklist cho interceptor gặp binary
+### 5.2. Checklist for Interceptors Encountering Binaries
 
-| Hạng mục | Câu hỏi kiểm chứng |
+| Item | Verification Question |
 |---|---|
-| Byte gốc | Byte sau nhận có đúng byte trước gửi? So checksum trong test |
-| MIME | Các part, Content-ID, Content-Type và boundary còn hợp lệ? |
-| MTOM optimization | Binary vẫn đi attachment hay bị inline toàn bộ? Việc đó có được contract/policy cho phép? |
-| Streaming | Peak memory không tăng tuyến tính theo kích thước attachments chỉ vì interceptor? |
-| Cleanup | Temporary files/streams được đóng, xóa và xử lý lỗi đúng? |
-| Security | Chữ ký, mã hóa và profile bảo vệ attachments có còn đúng? |
-| Giới hạn | Server có ngăn requests vượt quota khi raw XML nhỏ nhưng attachment lớn? |
+| Original bytes | Do received bytes match sent bytes? Verify checksums in tests |
+| MIME | Are parts, Content-IDs, Content-Types, and boundaries still valid? |
+| MTOM optimization | Do binaries still travel as attachments or get inlined? Is that permitted by contract/policy? |
+| Streaming | Does peak memory avoid scaling linearly with attachment sizes due to interceptors? |
+| Cleanup | Are temp files/streams closed, deleted, and cleaned up on errors? |
+| Security | Do signatures, encryption, and attachment protection profiles stay intact? |
+| Limits | Does the server reject oversized attachments even when raw XML is tiny? |
 
-Không nên log tên file do caller cung cấp mà không lọc: tên file có thể chứa dữ liệu cá nhân, chuỗi điều khiển, newline hoặc thông tin nhạy cảm. Nếu cần observability, lưu **kích thước theo nhóm**, số part và kết quả kiểm tra an toàn, không lưu nội dung.
+Never log caller-supplied filenames unvalidated: filenames can carry personal data, control characters, newlines, or sensitive info. For observability, record **bucketed size**, part count, and safety check outcomes—never raw contents.
 
-### 5.3. Ví dụ tích hợp hợp đồng SOAP
+### 5.3. SOAP Contract Integration Example
 
-Giả sử endpoint nhận:
+Suppose an endpoint accepts:
 
 ~~~xml
 <d:UploadDocumentRequest xmlns:d="urn:example:documents:v1">
@@ -220,20 +220,20 @@ Giả sử endpoint nhận:
 </d:UploadDocumentRequest>
 ~~~
 
-Trên wire, phần `content` có thể được biểu diễn inline Base64 hoặc tối ưu thành MTOM package nếu binding và stack hỗ trợ. Interceptor muốn kiểm tra `documentId` không nhất thiết cần đọc `content`. Nếu `content` lớn, cách ít tác động hơn là:
+On the wire, `content` can be inline Base64 or MTOM-optimized if binding and stack support it. An interceptor checking `documentId` does not necessarily need to read `content`. When `content` is large, a lower-impact approach is:
 
-1. Cấu hình XSD validation, authentication, authorization và limits theo policy.
-2. Chỉ lấy metadata đã được hệ thống **cho phép** đo/truy vết.
-3. Giao việc kiểm tra bytes/file type/hash cho một thành phần được thiết kế để xử lý stream, có giới hạn và cleanup.
-4. Thử trực tiếp với request MTOM thật, không dùng test XML string nhỏ làm bằng chứng.
+1. Configure XSD validation, authentication, authorization, and size limits per policy.
+2. Capture only system-**permitted** metadata for metrics/tracing.
+3. Delegate byte/file-type/hash checks to a stream-aware component with strict limits and cleanup.
+4. Test directly against real MTOM requests rather than treating small XML string tests as proof.
 
-## 6. XML Signature: tính toàn vẹn phụ thuộc nội dung được ký
+## 6. XML Signatures: Integrity Depends on Signed Content
 
-### 6.1. Chữ ký XML không phải chỉ là một header trang trí
+### 6.1. An XML Signature Is Not Decorative Metadata
 
-WS-Security có thể dùng **XML Signature** để ký SOAP Body, một số SOAP Header và các reference theo security policy. Chữ ký chứa thông tin như `SignedInfo`, `Reference URI`, digest, transform/canonicalization, algorithm và `SignatureValue`.
+WS-Security uses **XML Signatures** to sign the SOAP Body, selected SOAP Headers, and references per security policy. Signatures hold `SignedInfo`, `Reference URI`, digests, transforms/canonicalization, algorithms, and `SignatureValue`.
 
-Mảnh SOAP Header minh họa — **không phải chữ ký hợp lệ để sử dụng**:
+Illustrative SOAP Header fragment—**not a valid usable signature**:
 
 ~~~xml
 <wsse:Security
@@ -241,95 +241,95 @@ Mảnh SOAP Header minh họa — **không phải chữ ký hợp lệ để s�
     xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
   <ds:Signature>
     <ds:SignedInfo>
-      <!-- Canonicalization, SignatureMethod và các Reference -->
+      <!-- Canonicalization, SignatureMethod, and References -->
     </ds:SignedInfo>
-    <!-- SignatureValue và KeyInfo -->
+    <!-- SignatureValue and KeyInfo -->
   </ds:Signature>
 </wsse:Security>
 ~~~
 
-Đây chỉ là khung cấu trúc: chữ ký thực phải có đầy đủ `SignedInfo`, `SignatureValue` và tham chiếu phù hợp, được tạo/xác minh bởi **thư viện WS-Security/XML Signature** đã được cấu hình, không phải XML thủ công.
+This is only a structural outline: real signatures need valid `SignedInfo`, `SignatureValue`, and references generated/verified by a configured **WS-Security/XML Signature library**, never hand-crafted XML.
 
-### 6.2. Interceptor có thể phá chữ ký bằng cách nào?
+### 6.2. How Can an Interceptor Break a Signature?
 
-Một SOAP interceptor có thể:
+A SOAP interceptor can:
 
-- Thêm/bớt element hoặc attribute bên trong **phần dữ liệu được ký**.
-- Đổi namespace declarations, prefix hoặc whitespace có ý nghĩa với canonicalization/transform cụ thể.
-- Tái serialize message theo cách làm biến đổi biểu diễn mà reference digest đang bảo vệ.
-- Đổi `wsu:Id`, `Id` hoặc các reference identifiers được dùng để xác định phần tử đã ký.
-- Xóa `wsse:Security`, `ds:Signature` hoặc SOAP Header được ký.
-- Chạm attachment được ký, làm thay byte hoặc cách reference tới MIME part.
-- Di chuyển phần tử giữa các vị trí mà việc xác minh reference/ID không còn nhận đúng.
+- Add/remove elements or attributes inside **signed sections**.
+- Alter namespace declarations, prefixes, or whitespace significant to the canonicalization/transform.
+- Re-serialize the message in a way that alters the representation covered by reference digests.
+- Change `wsu:Id`, `Id`, or reference identifiers locating signed elements.
+- Strip `wsse:Security`, `ds:Signature`, or signed SOAP Headers.
+- Touch signed attachments, changing bytes or MIME part references.
+- Relocate elements so reference/ID verification no longer resolves the right node.
 
-Hậu quả thường là **digest mismatch** hoặc không xác minh được Signature, nhưng không phải **mọi** khác biệt text/XML đều chắc chắn phá chữ ký. XML Signature dùng canonicalization và transforms để chuẩn hóa theo quy tắc cụ thể; những thay đổi ngoài phạm vi reference hoặc bị transform loại trừ có thể không ảnh hưởng digest. **Cần kiểm tra policy, reference list và canonicalization thực tế**.
+The typical result is a **digest mismatch** or failed Signature verification—though not **every** textual XML difference breaks a signature. XML Signatures apply canonicalization and transforms; edits outside referenced subtrees or excluded by transforms might not alter digests. **Inspect your actual policy, reference list, and canonicalization rules.**
 
-### 6.3. “Log rồi serialize lại nguyên XML” không bảo đảm vô hại
+### 6.3. "Log Then Re-Serialize Plain XML" Is Not Guaranteed Harmless
 
-Giả sử interceptor nhận XML đã ký, đọc thành DOM, normalize whitespace rồi serialize lại. Ngay cả khi người phát triển “không sửa giá trị nghiệp vụ”, một số node/namespace/whitespace được ký có thể thay đổi.
+Suppose an interceptor receives signed XML, parses a DOM, normalizes whitespace, and re-serializes. Even though the developer "did not change business values," signed nodes, namespaces, or whitespace may change.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~xml
 <ord:amount xmlns:ord="urn:example:orders:v1">100.00</ord:amount>
 ~~~
 
-Không thể tùy ý biến thành:
+You cannot arbitrarily turn it into:
 
 ~~~xml
 <ord:amount xmlns:ord="urn:example:orders:v1">100</ord:amount>
 ~~~
 
-rồi lập luận đây là “cùng giá trị decimal”. Về mặt XSD, chúng có thể biểu diễn cùng số học; về mặt XML Signature, thay text node có thể làm sai digest. Tương tự, đổi `dateTime` từ `+07:00` sang `Z` có thể giữ instant nhưng **đổi byte ký**.
+claiming it is "the same decimal value." Under XSD, both represent the same number; under XML Signature, changing text nodes changes the digest. Likewise, rewriting `dateTime` from `+07:00` to `Z` preserves the instant yet **changes signed bytes**.
 
-**Đây là khác biệt giữa semantic equality của business data và integrity của XML đã ký.** Một adapter JAXB, normalization interceptor hay “XML sanitizer” phải được đặt vào đúng giai đoạn và không được tùy ý rewrite message sau khi ký.
+**This is the distinction between semantic equality of business data and integrity of signed XML.** JAXB adapters, normalization interceptors, or "XML sanitizers" must sit at the right stage and never arbitrarily rewrite messages after signing.
 
-### 6.4. Canonicalization không cho phép chỉnh XML tùy tiện
+### 6.4. Canonicalization Does Not Permit Arbitrary XML Edits
 
-Canonical XML chuẩn hóa những khía cạnh được specification định nghĩa; nó **không** “miễn nhiễm mọi thay đổi DOM”. Ví dụ:
+Canonical XML normalizes only aspects specified by the standard; it does **not** make signatures "immune to arbitrary DOM edits." For example:
 
-- Sửa text trong node được reference thường đổi digest.
-- Thêm child element vào Body được ký có thể đổi digest.
-- Thay namespace context có thể có ảnh hưởng khác nhau tùy inclusive/exclusive canonicalization và nội dung reference.
-- Thay đổi thứ tự siblings thường thay thứ tự canonical representation.
-- Thêm một header **ngoài** tập được ký có thể không đổi digest Body, nhưng vẫn có thể vi phạm WS-SecurityPolicy hoặc làm hỏng xử lý nghiệp vụ.
+- Editing text in a referenced node changes its digest.
+- Adding child elements to a signed Body changes its digest.
+- Changing namespace contexts affects inclusive vs. exclusive canonicalization differently depending on references.
+- Reordering siblings alters the canonical representation.
+- Adding a header **outside** signed references may leave the Body digest intact, yet violate WS-SecurityPolicy or break business handling.
 
-Không viết một “interceptor sửa XML sau verify” như biện pháp xử lý chung. Nếu có nhu cầu biến đổi message, hãy xác định **message state** (chưa ký, đã ký, đã mã hóa, đã verify, đã decrypt) và policy trước khi cho phép biến đổi.
+Never write a general "post-verify XML fixer interceptor." Whenever messages must be transformed, determine exact **message state** (unsigned, signed, encrypted, verified, decrypted) and policy first.
 
-## 7. WS-Security: thứ tự security, validation và logging quan trọng
+## 7. WS-Security: Ordering of Security, Validation, and Logging Matters
 
-### 7.1. Xác minh chữ ký khác việc đọc một header
+### 7.1. Verifying a Signature Differs from Reading a Header
 
-Một SOAP Header có `wsse:Security` không chứng minh message an toàn. Trường `UsernameToken`, certificate reference và `SignatureValue` do bên gửi cung cấp phải được **xác minh** bằng WSS4J/WS-Security stack theo key/trust policy trước khi được coi là đáng tin.
+A SOAP Header containing `wsse:Security` does not prove the message is secure. Sender-supplied `UsernameToken`, certificate references, and `SignatureValue` must be **verified** by WSS4J/the WS-Security stack against key/trust policies before being trusted.
 
-Trong Spring-WS, thư viện WSS4J và các security interceptors có thể xử lý:
+In Spring-WS, WSS4J and security interceptors handle:
 
-- Chữ ký: xác minh integrity của các parts được tham chiếu, thuật toán, key material.
-- Encryption: giải mã phần tử/attachment theo profile.
-- Timestamp: kiểm tra hạn dùng và tolerance, có thể cần chống replay.
-- Token: kiểm tra danh tính/chứng chỉ/trust policy.
-- Chữ ký trên một số Header/Body và cách security elements được canonicalize.
+- Signatures: verifying integrity of referenced parts, algorithms, and key material.
+- Encryption: decrypting elements/attachments per profile.
+- Timestamps: enforcing expiration and skew tolerances, plus replay protection if needed.
+- Tokens: verifying identity, certificates, and trust policies.
+- Signatures over selected Headers/Body and security element canonicalization.
 
-Tuy nhiên, **không có một thứ tự “verify → decrypt → validate” đúng cho mọi WS-SecurityPolicy**. Tùy ký trước mã hóa hay mã hóa trước ký, message parts và policy, các bước có thể khác. Hãy để security stack thực hiện theo **policy chính xác**, không tự giải mã rồi xác minh bằng XPath hoặc tự tái cấu trúc SOAP.
+However, **there is no single "verify → decrypt → validate" order valid for every WS-SecurityPolicy**. Depending on sign-before-encrypt vs. encrypt-before-sign, message parts, and policy, steps vary. Let the security stack follow the **exact policy** instead of hand-decrypting or checking signatures via XPath.
 
-### 7.2. Câu hỏi cần trả lời khi đặt interceptor
+### 7.2. Questions to Answer When Placing Interceptors
 
-| Interceptor/chức năng | Cần xác định rõ |
+| Interceptor / Function | Clarify Explicitly |
 |---|---|
-| Authentication/WS-Security | Lúc nào message được coi là đã xác minh? Phần nào được ký/mã hóa? |
-| Schema validation | Đang validate XML đã decrypt chưa? Schema có biết kiểu payload không? |
-| Logging/tracing | Có đang đọc **plaintext** trước khi auth? Có lọc PII và token? |
-| XML transformation | Có sửa node nằm trong signed references? Biến đổi trước hay sau sign? |
-| Business authorization | Caller đã được xác thực và có quyền truy cập resource cụ thể chưa? |
-| Error handling | Lỗi signature/certificate có bị ghi raw payload hoặc tạo Fault lộ bí mật không? |
+| Authentication / WS-Security | When is the message considered verified? Which parts are signed/encrypted? |
+| Schema validation | Does it validate decrypted XML? Does the schema cover the payload type? |
+| Logging / tracing | Does it read **plaintext** prior to auth? Does it filter PII and tokens? |
+| XML transformation | Does it alter nodes inside signed references? Does it run before or after signing? |
+| Business authorization | Is the caller authenticated and authorized for the target resource? |
+| Error handling | Do signature/cert errors log raw payloads or return secret-leaking Faults? |
 
-Một cấu hình dễ sai là gắn interceptor log toàn bộ SOAP request **trước security validation**. Nó không chỉ làm lộ payload nhạy cảm; nó còn có thể tạo một **log injection** từ dữ liệu chưa xác thực.
+A classic mistake is placing a full SOAP request logger **before security validation**. Not only does it leak sensitive payloads, it also opens **log injection** via unauthenticated input.
 
-### 7.3. Không biến thứ tự danh sách thành giả định an ninh
+### 7.3. Never Turn List Order into an Unverified Security Assumption
 
-`WsConfigurer#addInterceptors(...)` đăng ký nhiều interceptor. Thứ tự request/response/fault callbacks có thể ảnh hưởng thực thi, nhưng **thứ tự gọi thực tế phải được kiểm thử theo phiên bản/config đang dùng**, bao gồm các đường exception.
+`WsConfigurer#addInterceptors(...)` registers multiple interceptors. Request/response/fault callback order affects execution, yet **actual execution order must be tested on your active version and configuration**, including exception branches.
 
-Ví dụ cấu hình thuần ý tưởng:
+Conceptual configuration example:
 
 ~~~java
 @Override
@@ -341,30 +341,30 @@ public void addInterceptors(
 }
 ~~~
 
-`securityInterceptor`, `schemaValidator` và `metadataAuditInterceptor` ở đây là các bean giả định. Đoạn code **không xác nhận** đây là thứ tự tối ưu cho mọi WS-SecurityPolicy, bởi một số interceptor có thể cần thông tin trước/sau giải mã hoặc chỉ được áp dụng trên endpoint mapping cụ thể. Đặc biệt, response security (ký/mã hóa) và response validation có thể cần thứ tự khác đường request.
+`securityInterceptor`, `schemaValidator`, and `metadataAuditInterceptor` are hypothetical beans here. This snippet **does not claim** this is the optimal order for every WS-SecurityPolicy, since some interceptors may require pre/post-decryption data or apply only to specific endpoint mappings. In particular, response security (signing/encryption) and response validation may require a different ordering from inbound requests.
 
-**Quy tắc vận hành:** với một bộ request chuẩn và lỗi (đúng/sai signature, thiếu token, sai XSD, endpoint khác), đo callback nào chạy và dữ liệu nào có thể bị đọc trong mỗi trạng thái.
+**Operational rule:** test a suite of valid and negative requests (valid/invalid signatures, missing tokens, invalid XSD, other endpoints) to verify which callbacks execute and what data is accessible at each stage.
 
-## 8. Dữ liệu nhạy cảm có thể rò rỉ tại nhiều vị trí
+## 8. Sensitive Data Can Leak in Many Places
 
-Thông điệp SOAP doanh nghiệp thường chứa dữ liệu thuộc phạm vi bảo vệ:
+Enterprise SOAP messages frequently carry protected data:
 
-- `UsernameToken`, password digest, token xác thực và session identifiers.
-- Thông tin khách hàng, số tài khoản, chứng từ, mã số thuế, địa chỉ, số điện thoại.
-- Nội dung tài liệu nhị phân, chữ ký số và certificate identifiers.
-- Metadata nghiệp vụ được phép chia sẻ với đối tác nhưng **không** được ghi vào log tập trung.
-- Một số giá trị request ID hoặc correlation ID cũng có thể định danh người dùng hoặc tiết lộ quan hệ giao dịch.
+- `UsernameToken`, password digests, auth tokens, and session identifiers.
+- Customer records, account numbers, documents, tax IDs, addresses, and phone numbers.
+- Binary document contents, digital signatures, and certificate identifiers.
+- Business metadata sharable with a partner yet **prohibited** in centralized logs.
+- Even certain request IDs or correlation IDs that identify users or reveal transaction links.
 
-Đường rò rỉ không chỉ là `logger.info(...)`. Dữ liệu có thể đi vào:
+Leak paths extend beyond `logger.info(...)`. Data can enter:
 
 ~~~mermaid
 flowchart TB
   SOAP["SOAP Body + Header + attachments"]
-  SOAP --> A["Interceptor log hoặc trace"]
-  SOAP --> B["Exception message / stack trace"]
-  SOAP --> C["Metrics label / tracing attributes"]
+  SOAP --> A["Interceptor logs or traces"]
+  SOAP --> B["Exception messages / stack traces"]
+  SOAP --> C["Metric labels / tracing attributes"]
   SOAP --> D["APM auto-instrumentation"]
-  SOAP --> E["Async log queue"]
+  SOAP --> E["Async log queues"]
   SOAP --> F["Support dumps / debug artifacts"]
   A --> G["Log aggregation / SIEM"]
   B --> G
@@ -374,47 +374,47 @@ flowchart TB
   F --> G
 ~~~
 
-Các hệ thống lưu log/trace có thể có thời gian lưu lâu hơn dữ liệu giao dịch gốc và nhiều người truy cập hơn. Vì vậy phải áp dụng chính sách **data minimization** tại nguồn, thay vì hy vọng redaction ở downstream luôn chính xác.
+Log/trace stores often retain records longer than transactional databases and grant broader read access. Enforce **data minimization** at the source rather than hoping downstream redaction catches everything.
 
-### 8.1. Bảng quyết định ghi log
+### 8.1. Logging Decision Table
 
-| Dữ liệu | Khuyến nghị |
+| Data | Recommendation |
 |---|---|
-| Tên operation đã được định nghĩa/allowlist, trạng thái thành công/Fault | Có thể ghi sau khi cân nhắc mức nhạy cảm |
-| Thời gian xử lý, payload size range, số attachment | Có thể ghi nếu giới hạn cardinality và không lộ nghiệp vụ |
-| Correlation ID do gateway đáng tin tạo | Có thể ghi nếu không chứa PII/token; vẫn cần giới hạn và sanitize |
-| Raw SOAP Header | Không log mặc định; có thể chứa WS-Security |
-| Raw SOAP Body | Không log mặc định; dữ liệu nghiệp vụ và PII |
-| Base64/MTOM binary bytes | Không ghi log |
-| Full certificate, private key, shared secret | Không ghi; chỉ metadata đã được policy cho phép |
-| Exception message từ XML parser/client input | Không đưa nguyên xi vào log/metrics không kiểm soát |
-| Hash của payload hoặc tên file | Chỉ sau đánh giá privacy/threat model; hash vẫn có thể là fingerprint nhạy cảm |
+| Allowlisted operation name, success/Fault status | Safe to log after sensitivity review |
+| Latency, payload size bucket, attachment count | Safe if cardinality is bounded and business secrets stay hidden |
+| Correlation ID generated by trusted gateway | Safe if free of PII/tokens; still bound and sanitize |
+| Raw SOAP Header | Do not log by default; may contain WS-Security |
+| Raw SOAP Body | Do not log by default; contains business data and PII |
+| Base64/MTOM binary bytes | Never log |
+| Full certificates, private keys, shared secrets | Never log; log only policy-permitted metadata |
+| Exception messages from XML parsers/client inputs | Never forward verbatim into uncontrolled logs/metrics |
+| Payload hashes or filenames | Only after privacy/threat review; hashes can still act as sensitive fingerprints |
 
-### 8.2. “Chỉ che thẻ password” chưa đủ
+### 8.2. "Only Masking the Password Tag" Is Insufficient
 
-Một bộ lọc dựa trên chuỗi:
+A string filter like:
 
 ~~~text
 replace("<Password>...</Password>", "<Password>***</Password>")
 ~~~
 
-dễ bị bỏ qua bởi XML prefix, namespace, chữ hoa/thường, thay đổi thứ tự attributes, line breaks, CDATA, SOAP faults hoặc binary parts. Thậm chí một field `notes` cũng có thể chứa token/mật khẩu không theo cấu trúc dự kiến.
+is easily bypassed by XML prefixes, namespaces, casing, attribute order changes, line breaks, CDATA, SOAP faults, or binary parts. Even a `notes` field can contain unexpected tokens or passwords.
 
-Các lựa chọn tốt hơn:
+Better alternatives:
 
-1. **Không ghi payload ngay từ đầu** đối với log vận hành mặc định.
-2. Khi cần audit giá trị nghiệp vụ, trích **những field nằm trong allowlist** sau validation và authorization rồi áp dụng masking/hashing theo chính sách.
-3. Audit event nên có schema riêng, ví dụ `operationCode`, `resultCode`, `durationMs`, `trustedTraceId`, **không** nhận một SOAP XML string.
-4. Nếu cần packet capture phục vụ sự cố, sử dụng quy trình kiểm soát riêng: xác nhận mục đích, giới hạn thời gian, mã hóa lưu trữ, kiểm soát quyền, TTL/xóa và phê duyệt phù hợp.
-5. Test redaction với prefix khác, default namespace, nested elements, XML comments, SOAP faults và attachments.
+1. **Do not log payloads at all** in default operational logs.
+2. When business values must be audited, extract **allowlisted fields** after validation and authorization, then mask/hash per policy.
+3. Audit events should use their own structured schema—e.g., `operationCode`, `resultCode`, `durationMs`, `trustedTraceId`—and **never** take a SOAP XML string.
+4. When packet capture is needed for an incident, follow a controlled workflow: approved purpose, time limits, encrypted storage, RBAC, TTL/deletion, and formal approval.
+5. Test redaction against varying prefixes, default namespaces, nested elements, XML comments, SOAP faults, and attachments.
 
-Không gắn raw request/response làm exception detail chỉ để dễ debug; SOAP Fault cũng là một kênh đưa dữ liệu nội bộ ra bên ngoài.
+Never attach raw requests/responses as exception details just for easier debugging; SOAP Faults are also an external data channel.
 
-## 9. Ví dụ Spring-WS: interceptor audit chỉ ghi metadata
+## 9. Spring-WS Example: A Metadata-Only Audit Interceptor
 
-Một thiết kế tốt cho bài toán tracing là **không truy cập SOAP Body/attachments nếu không cần**. Ví dụ dưới đây ghi kết quả và thời gian xử lý của endpoint, không gọi `writeTo(...)`, không chuyển `Source` thành chuỗi và không đụng `wsse:Security`.
+A sound tracing design **avoids touching the SOAP Body or attachments unnecessarily**. The example below logs endpoint outcome and latency without calling `writeTo(...)`, converting `Source` to strings, or touching `wsse:Security`.
 
-### 9.1. Implement EndpointInterceptor
+### 9.1. Implementing EndpointInterceptor
 
 ~~~java
 package com.example.orders.audit;
@@ -476,27 +476,27 @@ public final class SafeSoapAuditInterceptor
             status = "exception";
         }
 
-        // "orders" là mã operation nhóm do server định nghĩa sẵn.
-        // Không đặt payload, token, certificate hay user input vào log.
+        // "orders" is a server-predefined operation group code.
+        // Never place payloads, tokens, certificates, or user input in logs.
         LOG.info("soap_audit group={} outcome={} duration_ms={}",
                 "orders", status, durationMs);
     }
 }
 ~~~
 
-**Những tính chất được thiết kế:**
+**Designed properties:**
 
-- `MessageContext` giữ metadata của **một lượt xử lý**; không lưu request-specific state trong instance field của interceptor singleton.
-- `System.nanoTime()` là đồng hồ đơn điệu hữu ích đo elapsed time trong cùng JVM, không dùng làm timestamp nghiệp vụ.
-- `group` là **giá trị cố định từ server**, không phải `invoiceId`, SOAPAction hay URI bất kỳ do client gửi.
-- `handleResponse` và `handleFault` ghi outcome khác nhau; `afterCompletion` là nơi xuất audit event một lần trong đường callback được framework hoàn tất.
-- Mọi đường lỗi **trước interceptor** (parser, transport, authentication ở tầng khác) cần observability ở lớp phù hợp; không tuyên bố event này bao phủ 100% requests.
-- Chưa xác nhận authentication ở đây; log không có trường `authenticated=true` chỉ vì request đã tới method.
-- Không nên dùng duration label có cardinality lớn trong metrics; histogram bucket và operation enum là lựa chọn kiểm soát tốt hơn.
+- `MessageContext` stores metadata for a **single exchange**; never store request-specific state in singleton interceptor fields.
+- `System.nanoTime()` is a monotonic clock useful for elapsed duration within one JVM, not a business timestamp.
+- `group` is a **server-defined constant**, never an arbitrary `invoiceId`, SOAPAction, or client-sent URI.
+- `handleResponse` and `handleFault` record distinct outcomes; `afterCompletion` emits the audit event once when the framework completes the callback path.
+- Any failure **prior to the interceptor** (parser, transport, external authentication layer) needs observability at its own layer; never claim this event covers 100% of requests.
+- Authentication is not verified here; logs do not assert `authenticated=true` merely because the request reached this method.
+- Never put high-cardinality duration labels in metrics; use histogram buckets and operation enums.
 
-`afterCompletion` được gọi theo lifecycle của interceptor đã tham gia xử lý; với một interceptor trước đó chặn request, hoặc lỗi ở tầng chưa vào chain, audit này có thể không chạy. Cần kiểm tra chính xác behavior qua integration tests, không xem đoạn code là “audit toàn hệ thống” không thể bỏ sót.
+`afterCompletion` runs per the lifecycle of participating interceptors; if an earlier interceptor blocks the request or an error happens prior to the chain, this audit will not run. Verify exact behavior with integration tests rather than treating this code as an unmissable "system-wide audit."
 
-### 9.2. Đăng ký qua WsConfigurer
+### 9.2. Registering via WsConfigurer
 
 ~~~java
 package com.example.orders.audit;
@@ -526,128 +526,128 @@ public class SoapInterceptorsConfig implements WsConfigurer {
 }
 ~~~
 
-Ví dụ là **một phương án cấu hình** trong application context. Nếu dự án đã có `@EnableWs`, hãy tích hợp `WsConfigurer` vào cấu hình chủ quản, tránh đăng ký trùng infrastructure. Nếu có WS-Security hoặc schema validator, phải kiểm chứng **order và scope** của chúng với audit interceptor, không tự mặc định đoạn code này đang nằm sau bước xác thực.
+This illustrates **one configuration approach** in the application context. If the project already has `@EnableWs`, integrate `WsConfigurer` into the primary config without duplicating infrastructure. When WS-Security or schema validators exist, verify their **order and scope** relative to the audit interceptor rather than assuming this runs after authentication.
 
-### 9.3. Khi cần nhiều operation codes
+### 9.3. When Multiple Operation Codes Are Needed
 
-Không gắn trực tiếp giá trị XML tự do vào log label. Một số cách:
+Never pass free-form XML values straight into log labels. Approaches:
 
-- Map endpoint method/class đã được server đăng ký sang **operation code allowlist** như `GET_ORDER`, `CANCEL_ORDER`.
-- Gắn operation code vào context qua infrastructure đáng tin cậy và không lấy từ SOAP payload chưa xác thực.
-- Dùng nhãn `UNKNOWN` khi chưa xác định được endpoint, tránh log raw action URI.
-- Giữ cardinality thấp: service, operation, outcome, bounded duration bucket.
-- Nếu audit bắt buộc một request ID, chỉ dùng ID **đã được chuẩn hóa/xác thực theo trust boundary**, đặt giới hạn ký tự/độ dài, bảo vệ nó như dữ liệu có thể liên kết giao dịch.
+- Map server-registered endpoint methods/classes to an **operation code allowlist** such as `GET_ORDER`, `CANCEL_ORDER`.
+- Attach the operation code to the context via trusted infrastructure rather than extracting it from unverified SOAP payloads.
+- Use `UNKNOWN` when no endpoint was resolved rather than logging raw action URIs.
+- Keep cardinality low: service, operation, outcome, bounded duration bucket.
+- If auditing requires a request ID, accept only IDs **sanitized/verified at a trust boundary**, enforce character/length limits, and protect them as transaction-linking data.
 
-## 10. Anti-pattern và mẫu thay thế
+## 10. Anti-Patterns and Safer Alternatives
 
-| Anti-pattern | Vì sao nguy hiểm | Phương án thay thế |
+| Anti-Pattern | Why It Is Dangerous | Better Alternative |
 |---|---|---|
-| Ghi `message.writeTo(buffer)` trong `handleRequest` | Buffer toàn bộ request, lộ SOAP Body/Header/attachments | Log event đã được định nghĩa, không serialize payload |
-| Lấy `payloadSource` → chuỗi rồi parse lại | Tăng I/O/memory, có thể tiêu thụ stream hoặc khác canonicalization | Đọc tối thiểu qua API phù hợp, không tạo XML copy khi không cần |
-| Sửa `wsu:Id` hoặc namespace của SOAP Body sau khi ký | Có thể phá digest/reference resolution | Không mutate signed parts; dùng security stack theo policy |
-| Thêm SOAP Header tùy ý sau bước ký | Có thể vi phạm policy, làm hỏng signature nếu header được ký | Thêm header ở vị trí đã thiết kế trước signing |
-| Redact bằng regex trên raw SOAP string | Dễ lọt PII qua prefix, CDATA, nested XML và MIME | Không log payload; allowlist structured audit |
-| Log mọi `SoapFault` detail | Detail có thể chứa giá trị user gửi hoặc hệ thống nội bộ | Log fault category/code đã kiểm soát |
-| Lấy toàn bộ attachment vào `byte[]` để “quét nhanh” | Tăng heap và mất streaming, nguy cơ OOM | Stream scanning có limits/quarantine, kiểm thử I/O |
-| Thêm WS-Security interceptor nhưng không kiểm chứng thứ tự | Message có thể được dùng trước verify hoặc response chưa ký đúng | Test negative signatures, token expiry, policy thực |
-| Tắt XSD validation để giảm overhead | Có thể đẩy XML sai vào business service | Đo hiệu năng, cache compiled schema, tối ưu contract có giới hạn |
-| Đặt logger DEBUG bật dài ngày ở production | Rò rỉ/retention payload, chi phí vận hành | Sampling an toàn, mức metadata, thời gian bật có kiểm soát |
+| Calling `message.writeTo(buffer)` in `handleRequest` | Buffers whole request, leaks SOAP Body/Header/attachments | Log predefined events without serializing payloads |
+| Reading `payloadSource` → string then re-parsing | Raises I/O/memory, may consume streams or shift canonicalization | Read minimally via proper APIs; avoid unnecessary XML copies |
+| Editing `wsu:Id` or SOAP Body namespaces after signing | Breaks digests/reference resolution | Never mutate signed parts; let security stack enforce policy |
+| Adding arbitrary SOAP Headers after signing | Can violate policy or break signatures if headers are signed | Add headers in a planned pre-signing stage |
+| Redacting with regex on raw SOAP strings | Leaks PII via prefixes, CDATA, nested XML, and MIME | Stop logging payloads; use allowlisted structured audits |
+| Logging every `SoapFault` detail | Details may contain user inputs or internal info | Log controlled fault categories/codes |
+| Loading entire attachments into `byte[]` to "quick scan" | Inflates heap, breaks streaming, risks OOM | Stream scanning with limits/quarantine and I/O testing |
+| Adding WS-Security interceptor without verifying order | Messages may be consumed before verification or replies left unsigned | Test negative signatures, expired tokens, and real policies |
+| Disabling XSD validation to cut overhead | Lets invalid XML reach business services | Measure first, cache compiled schemas, bound contracts |
+| Leaving DEBUG logging on long-term in production | Payload leakage/retention and operational cost | Safe sampling, metadata level, strictly bounded windows |
 
-### 10.1. XML transformation: trước hay sau khi ký?
+### 10.1. XML Transformation: Before or After Signing?
 
-Nếu có nghiệp vụ cần chuẩn hóa SOAP request — chẳng hạn chuyển một trường legacy sang dạng mới — cách làm an toàn **không phải** chỉnh sửa message ở vị trí bất kỳ.
+When business needs require normalizing a SOAP request—such as converting a legacy field to a newer format—the safe pattern is **not** mutating the message at an arbitrary spot.
 
-Một phương án kiến trúc rõ ràng hơn:
+A cleaner architectural approach:
 
-1. Giữ nguyên SOAP message theo hợp đồng đã ký và xác minh nó theo policy tương ứng.
-2. Sau khi xác minh, chuyển **dữ liệu đã tin cậy** sang domain DTO/command ở lớp nghiệp vụ mà không tự thay signed XML trên wire.
-3. Nếu phía server phải tạo response theo format mới, build JAXB/DOM response theo XSD, áp dụng security signing/encryption tại chặng phù hợp theo policy.
-4. Nếu thật sự phải thay đổi SOAP Body trước/sau security, mô tả rõ trust boundary, signatures, reference scope và kiểm thử đầu cuối với đối tác.
+1. Preserve the signed SOAP message per contract and verify it according to policy.
+2. After verification, map **trusted data** into domain DTOs/commands in the business layer without rewriting signed wire XML.
+3. If the server must respond in a new format, build the JAXB/DOM response per XSD and apply security signing/encryption at the right stage per policy.
+4. If SOAP Body transformation before/after security is truly unavoidable, explicitly document trust boundaries, signatures, reference scopes, and run end-to-end partner tests.
 
-Chuyển đổi ở **domain layer** thường ít rủi ro hơn interceptor thao tác trực tiếp với XML đã được ký. Trong một số tích hợp gateway có chức năng transform-and-resign, đó phải là một dịch vụ tin cậy có key/trust policy và audit độc lập; không coi nó là một interceptor log đơn giản.
+Transforming at the **domain layer** carries far less risk than an interceptor directly mutating signed XML. In gateway integrations performing transform-and-resign, that must be a trusted service with independent key/trust policies and audits—never treat it as a simple logging interceptor.
 
-## 11. Kết hợp validation, marshalling và data classification
+## 11. Combining Validation, Marshalling, and Data Classification
 
-### 11.1. Schema validation có thể tăng chi phí xử lý
+### 11.1. Schema Validation Adds Processing Cost
 
-`PayloadValidatingInterceptor` kiểm tra payload theo XSD, ví dụ constraint `xs:pattern`, `xs:sequence`, kiểu ngày giờ, decimal và các namespace nhập qua `xs:import`. Đây là kiểm tra hữu ích nhưng cần biết:
+`PayloadValidatingInterceptor` validates payloads against XSD, checking `xs:pattern`, `xs:sequence`, dates, decimals, and imported namespaces via `xs:import`. Keep in mind:
 
-- XML phải được đọc/kiểm tra bởi validator; chi phí phụ thuộc kích thước và độ phức tạp schema.
-- Nếu phía sau JAXB unmarshalling hoặc business layer lại parse toàn bộ XML, có thể có overhead lặp lại.
-- Một số kiểu schema/regex và payload có thể tạo chi phí cao; cần giới hạn resource và kiểm thử biên.
-- XSD validation **không** chứng minh chữ ký hợp lệ, không phát hiện mã độc trong binary, không xác nhận quyền truy cập.
-- Nếu schema nhập từ URL ngoài, policy resolution phải tránh XXE/SSRF và dependency network không tin cậy.
+- XML must be read/checked by the validator; cost scales with payload size and schema complexity.
+- If JAXB unmarshalling or business logic re-parses XML afterward, redundant overhead can occur.
+- Complex schemas/regexes and large payloads can incur high cost; enforce resource caps and boundary tests.
+- XSD validation **does not** prove valid signatures, detect malware in binaries, or authorize access.
+- If schemas import external URLs, resolution policies must block XXE/SSRF and untrusted network dependencies.
 
-Đừng bỏ validation chỉ vì lo performance mà chưa đo; hãy compile schema đúng, cấu hình một lần theo lifecycle thích hợp và chọn message factory/adapter phù hợp sau benchmark.
+Never skip validation out of unmeasured performance fear; compile schemas properly, configure them once per lifecycle, and select an optimal message factory/adapter after benchmarking.
 
-### 11.2. JAXB/OXM và chữ ký
+### 11.2. JAXB/OXM and Signatures
 
-Khi `@RequestPayload` được JAXB unmarshal thành object:
+When `@RequestPayload` is unmarshalled by JAXB into Java objects:
 
-- Java object có thể mất cách biểu diễn lexical ban đầu của XML (ví dụ `125.00` so với `125`; timezone representation).
-- Marshal lại object ra XML có thể tạo prefix, whitespace hoặc thứ tự namespace declarations khác.
-- Không nên coi “round trip JAXB tạo object tương đương” là bằng chứng rằng XML Signature trên original SOAP Body còn hợp lệ sau reserialization.
-- Đặc biệt với `xs:base64Binary`, inline Base64 và MTOM/XOP representation cần được xử lý bởi security stack đúng profile.
+- Java objects can lose original lexical XML formatting (e.g., `125.00` vs. `125`, or timezone offsets).
+- Re-marshalling the object to XML can produce different prefixes, whitespace, or namespace declaration order.
+- Never treat "JAXB round-tripped an equivalent object" as proof that an XML Signature on the original SOAP Body still validates after re-serialization.
+- Especially for `xs:base64Binary`, inline Base64 and MTOM/XOP representations must be handled by the security stack per profile.
 
-**Đúng XSD ≠ cùng bytes/chữ ký.** Validation, marshalling và signature verification là các kiểm tra khác nhau với những khái niệm tính đúng khác nhau.
+**XSD-valid != identical bytes/signature.** Validation, marshalling, and signature verification check distinct notions of correctness.
 
-### 11.3. Gắn nhãn dữ liệu trước khi quyết định log
+### 11.3. Classify Data Before Deciding What to Log
 
-Một bảng phân loại đơn giản trong thiết kế SOAP:
+A simple classification table for SOAP design:
 
-| Loại dữ liệu | Ví dụ | Chính sách mặc định |
+| Data Category | Examples | Default Policy |
 |---|---|---|
-| Public contract metadata | Tên operation allowlist, SOAP version | Có thể ghi ở mức tối thiểu |
-| Internal operational metadata | Latency, outcome, server-generated trace ID | Có thể ghi với retention và quyền truy cập giới hạn |
-| Business-sensitive | Order ID, invoice ID, giá, trạng thái thanh toán | Không log theo mặc định; chỉ theo audit policy |
-| Personal/sensitive | Họ tên, số định danh, thông tin sức khỏe, nội dung chứng từ | Không log |
-| Secret/security material | Token, password, private key, session cookie, raw signature input | Không log |
-| Binary content | PDF, XML attachment, Base64 body | Không log; xử lý qua dịch vụ chuyên trách |
+| Public contract metadata | Allowlisted operation names, SOAP version | Permitted at minimal level |
+| Internal operational metadata | Latency, outcome, server-generated trace ID | Permitted with bounded retention and access control |
+| Business-sensitive | Order ID, invoice ID, price, payment status | Do not log by default; audit policy only |
+| Personal/sensitive | Full name, national ID, health info, document contents | Never log |
+| Secret/security material | Tokens, passwords, private keys, session cookies, raw signature inputs | Never log |
+| Binary content | PDFs, XML attachments, Base64 bodies | Never log; process via dedicated services |
 
-Một mã `orderId` có thể là thông tin nghiệp vụ nhạy cảm; đừng coi nó “vô hại” chỉ vì không chứa tên người. Ngay cả `traceId` do caller cung cấp cũng có thể bị lợi dụng để chèn ký tự xuống dòng hoặc khiến metrics có cardinality không kiểm soát.
+Even an `orderId` can be sensitive business data; never deem it "harmless" just because it lacks a person's name. Even a caller-supplied `traceId` can be abused for newline log injection or unbounded-cardinality metrics.
 
-## 12. SOAP Fault và response logging không được tiết lộ chi tiết
+## 12. SOAP Fault and Response Logging Must Not Leak Details
 
-Không phải mọi exception đều nên biến thành SOAP Fault giống nhau.
+Not every exception should become the same SOAP Fault.
 
-| Lỗi | Nơi có thể phát sinh | Cần bảo đảm |
+| Error | Likely Origin | What to Ensure |
 |---|---|---|
-| XML không well-formed | Parser/message factory | Không echo raw XML, giới hạn resource |
-| Request không khớp `@PayloadRoot` | Dispatcher/mapping | Fault hoặc HTTP error phù hợp, không lộ endpoint nội bộ |
-| Vi phạm XSD | Validation interceptor | SOAP fault code/detail theo contract, không dump toàn bộ input |
-| Sai chữ ký hoặc cert | Security interceptor | Không tiết lộ private key/truststore nội bộ hay raw token |
-| Authorization thất bại | Business security | Không tiết lộ nội dung tài nguyên bị từ chối |
-| Không marshal được response | Adapter/serializer | Không gửi exception/stack trace Java thô |
-| Kết nối client bị gián đoạn | Transport | Không coi là SOAP Fault từ endpoint nếu chưa tạo được response |
+| Non-well-formed XML | Parser/message factory | Never echo raw XML; enforce resource limits |
+| Request misses `@PayloadRoot` | Dispatcher/mapping | Appropriate Fault or HTTP error without leaking internal endpoints |
+| XSD violation | Validation interceptor | Contract-compliant fault code/detail; never dump full input |
+| Invalid signature or cert | Security interceptor | Never expose internal private keys/truststores or raw tokens |
+| Authorization failure | Business security | Never disclose details of denied resources |
+| Response marshalling failure | Adapter/serializer | Never send raw Java exceptions/stack traces |
+| Client connection dropped | Transport | Do not treat as an endpoint SOAP Fault if no response was built |
 
-Spring-WS có các `EndpointExceptionResolver` và SOAP Fault mapping facilities; một số lỗi xảy ra trước khi chúng được gọi. Với logging interceptor, **`handleFault` chỉ chạy cho những đường có SOAP Fault mà chain xử lý nhìn thấy**; nó không đủ để ghi nhận mọi lỗi handshake TLS hoặc request bị chặn tại proxy.
+Spring-WS provides `EndpointExceptionResolver`s and SOAP Fault mapping facilities; some errors occur before they are invoked. For logging interceptors, **`handleFault` only runs on paths where a SOAP Fault is visible to the chain**; it cannot capture TLS handshake failures or proxy-blocked requests.
 
-Một SOAP Fault có thể chứa `faultstring`/`Reason`/`Detail`; những trường này không được tự động copy nguyên vào log hay metrics label. Nên chuẩn hóa thành **fault category/operation code** được định nghĩa trước và giữ nội dung chi tiết ở tầng xử lý có quyền.
+A SOAP Fault carries `faultstring`/`Reason`/`Detail`; never copy those verbatim into logs or metric labels. Normalize them to predefined **fault categories/operation codes** and keep detailed diagnostics restricted to authorized layers.
 
-## 13. ClientInterceptor: cùng rủi ro ở phía gửi và nhận SOAP
+## 13. `ClientInterceptor`: Same Risks on Outbound and Inbound SOAP
 
-`WebServiceTemplate` có `ClientInterceptor`; nó có thể bổ sung tracing/security nhưng cũng có thể làm hỏng thông điệp:
+`WebServiceTemplate` uses `ClientInterceptor`; it can add tracing/security, yet can also break messages:
 
-- **Request:** sau khi JAXB marshal, interceptor có thể được gọi trước HTTP transport; đọc/serialize toàn bộ request có thể buffer Body và attachments.
-- **Signature outbound:** nếu message đã được ký, một interceptor phía sau sửa phần đã ký có thể làm signature không còn hợp lệ.
-- **Response inbound:** nếu một interceptor ghi raw response trước khi validation/security, nó có thể để lộ thông tin đối tác gửi và dữ liệu chưa đáng tin cậy.
-- **Fault:** fault detail có thể chứa chuỗi do đối tác hoặc attacker kiểm soát; không tự copy vào log.
-- **Retry:** mỗi attempt có thể tạo thêm bản log chứa cùng dữ liệu và tăng nguy cơ rò rỉ; SOAP operation có side effects cần xử lý idempotency.
+- **Request:** after JAXB marshalling, interceptors run before HTTP transport; reading/serializing the full request can buffer Body and attachments.
+- **Outbound signature:** if a message is already signed, a later interceptor editing signed parts invalidates the signature.
+- **Inbound response:** an interceptor logging raw responses before validation/security exposes partner data and untrusted inputs.
+- **Fault:** fault details can carry partner- or attacker-controlled strings; never copy them blindly into logs.
+- **Retry:** each attempt can write duplicate logs carrying identical data, multiplying leak risk; side-effecting SOAP operations need idempotency.
 
-| Khía cạnh | Server EndpointInterceptor | ClientInterceptor |
+| Aspect | Server `EndpointInterceptor` | Client `ClientInterceptor` |
 |---|---|---|
-| Điểm tích hợp | `MessageDispatcher` quanh endpoint | `WebServiceTemplate` |
-| Request | Từ caller gửi vào | Từ hệ thống của mình gửi đi |
-| Response/Fault | Từ server trả đi | Từ đối tác trả về |
-| Rủi ro khi log XML | Lộ dữ liệu caller, buffering | Lộ dữ liệu cả hai phía, buffering |
-| Rủi ro ký số | Sửa signed Body/Header inbound/outbound | Sửa request sau sign hoặc response trước/ sau verify |
-| Lỗi nằm ngoài callback | Proxy, TLS, parser sớm | DNS, TCP/TLS handshake, timeout |
+| Integration point | `MessageDispatcher` around endpoint | `WebServiceTemplate` |
+| Request | Inbound from caller | Outbound from our system |
+| Response/Fault | Outbound from server | Inbound from partner |
+| XML logging risk | Exposes caller data, buffering | Exposes both sides' data, buffering |
+| Signing risk | Modifies signed Body/Header inbound/outbound | Modifies request post-sign or response pre/post-verify |
+| Errors outside callbacks | Proxy, TLS, early parser | DNS, TCP/TLS handshake, timeout |
 
-**Không sao chép một interceptor server sang client chỉ vì tên callback giống nhau.** Các interface có tham số khác nhau, và thứ tự/security profile phải được thử với `WebServiceTemplate` thực tế.
+**Never copy a server interceptor straight to the client just because callback names look alike.** Signatures take different arguments, and ordering/security profiles must be tested with a real `WebServiceTemplate`.
 
-### 13.1. Định nghĩa rõ per-attempt observability
+### 13.1. Defining Per-Attempt Observability Clearly
 
-Một attempt log có thể chứa:
+An attempt log might contain:
 
 ~~~text
 service=orders
@@ -657,13 +657,13 @@ outcome=timeout
 duration_ms=1200
 ~~~
 
-Đây là các **label giới hạn**. Nếu có trace ID, nên do hạ tầng tin cậy tạo, kiểm tra đầu vào và áp dụng retention policy. Không đặt `orderId`, `invoiceId`, SOAPAction tùy ý hoặc exception message làm metric labels.
+These are **bounded labels**. Trace IDs should be generated by trusted infrastructure, input-validated, and governed by retention policies. Never use `orderId`, `invoiceId`, arbitrary SOAPActions, or exception messages as metric labels.
 
-## 14. Kiểm thử interceptor không truy cập SOAP payload
+## 14. Testing Interceptors Without Accessing SOAP Payloads
 
-### 14.1. Unit test ví dụ với Mockito
+### 14.1. Example Unit Test with Mockito
 
-Với `SafeSoapAuditInterceptor` ở mục 9, có thể kiểm tra rằng interceptor chỉ gọi `MessageContext` để lưu metadata, không lấy `WebServiceMessage`:
+For `SafeSoapAuditInterceptor` in section 9, verify that the interceptor only accesses `MessageContext` properties and never fetches `WebServiceMessage`:
 
 ~~~java
 import static org.mockito.Mockito.*;
@@ -702,13 +702,13 @@ class SafeSoapAuditInterceptorTest {
 }
 ~~~
 
-Cần dependency JUnit/Mockito và Spring-WS ở test classpath. `mock(MessageContext.class)` trong test trên **không lưu thật properties** giữa `setProperty` và `getProperty`, nên ví dụ này chỉ chứng minh “không truy cập SOAP message”, không kiểm tra duration/outcome được ghi đúng. Muốn kiểm tra log values, dùng context test có lưu thuộc tính và một log appender kiểm soát.
+This requires JUnit/Mockito and Spring-WS on the test classpath. `mock(MessageContext.class)` here **does not persist properties** between `setProperty` and `getProperty`, so this test only proves "never touches the SOAP message," not that duration/outcome values logged accurately. To assert logged values, use a property-retaining test context and a controlled log appender.
 
-Đồng thời, interceptor này không đọc Body **không có nghĩa cả stack** đang streaming: parser, validator, JAXB, WSS4J hoặc message factory vẫn có thể materialize payload.
+Also, this interceptor skipping the Body **does not mean the whole stack** is streaming: parsers, validators, JAXB, WSS4J, or message factories may still materialize payloads.
 
-### 14.2. Test không lộ dữ liệu vào log/trace
+### 14.2. Testing That Sensitive Data Never Leaks to Logs/Traces
 
-Dùng các chuỗi giả trong fixtures:
+Use synthetic canary strings in fixtures:
 
 ~~~text
 SYNTHETIC_SECRET_DO_NOT_LOG_987
@@ -716,58 +716,58 @@ SYNTHETIC_CUSTOMER_00000000
 SYNTHETIC_ATTACHMENT_CONTENT
 ~~~
 
-Khi chạy test, capture những nơi được cấu hình thu thập logs/traces/metrics trong môi trường test, và kiểm tra:
+During tests, capture all configured log/trace/metric sinks in the test environment and assert:
 
-1. Không xuất hiện ba chuỗi trên ở success, SOAP Fault hoặc exception.
-2. Không xuất hiện raw `wsse:Security`, tokens hay Base64 attachments.
-3. Không có full request/response XML string trong log.
-4. Chỉ có field allowlist như operation code, result code, duration.
-5. Test payload prefix khác, CDATA, XML whitespace, lỗi parsing và lỗi signature.
-6. Test các nhánh lỗi trước/ngoài endpoint interceptor để bảo đảm logging ở tầng transport cũng không làm lộ dữ liệu.
+1. None of the three strings appear on success, SOAP Fault, or exception paths.
+2. No raw `wsse:Security`, tokens, or Base64 attachments appear.
+3. No full request/response XML strings appear in logs.
+4. Only allowlisted fields like operation code, result code, and duration appear.
+5. Test alternative prefixes, CDATA, XML whitespace, parse failures, and signature failures.
+6. Test failure branches prior to/outside endpoint interceptors so transport-layer logging does not leak data either.
 
-Một logger **không đọc payload** giúp thiết kế dễ chứng minh an toàn hơn bộ regex mask XML không thể bao phủ mọi biến thể. Ngoài interceptor tự viết, phải kiểm tra APM auto-capture, proxy access logs và hệ thống exception logging.
+A logger that **never reads payloads** is far easier to prove safe than regex XML maskers that miss edge cases. Beyond custom interceptors, inspect APM auto-capture, proxy access logs, and exception loggers.
 
-### 14.3. Concurrent requests và state
+### 14.3. Concurrent Requests and State
 
-Với interceptor singleton, không đặt `currentRequest`, `lastToken`, `ByteArrayOutputStream` hoặc mutable DOM vào instance fields. `MessageContext` là nơi thích hợp hơn cho state của một request **trong phạm vi interceptor lifecycle**, nhưng vẫn cần test:
+In singleton interceptors, never store `currentRequest`, `lastToken`, `ByteArrayOutputStream`, or mutable DOMs in instance fields. `MessageContext` is the right place for per-request state **within the interceptor lifecycle**, yet still test:
 
-- Kết quả response/Fault không bị gán nhầm request khác.
-- Duration không lẫn giữa các lời gọi đồng thời.
-- Khi xử lý lỗi sớm, có tuyến observability phù hợp dù callback không chạy.
-- Log queue có backpressure, không giữ dữ liệu lớn lâu.
-- Metadata label bounded cardinality và không mang giá trị do caller tùy ý đặt.
+- Responses/Faults are never misattributed to another request.
+- Durations never bleed across concurrent calls.
+- Early-failure paths still produce observability even when callbacks do not run.
+- Log queues enforce backpressure without retaining large payloads.
+- Metadata labels have bounded cardinality and never carry arbitrary caller-supplied strings.
 
-## 15. Ma trận kiểm thử chữ ký, MTOM và streaming
+## 15. Test Matrix for Signatures, MTOM, and Streaming
 
-Không thể xác nhận security bằng cách tự đặt một thẻ `<ds:Signature>` giả vào SOAP. Phải tạo/xác minh chữ ký bằng stack thực, certificate/key **test** và profile được chốt.
+You cannot validate security by inserting a fake `<ds:Signature>` tag into SOAP. Generate and verify signatures using the real security stack, **test** keys/certificates, and the agreed profile.
 
-| Kịch bản | Kết quả cần có |
+| Scenario | Required Outcome |
 |---|---|
-| SOAP XML nhỏ, không ký | Audit chỉ ghi metadata; endpoint/response hoạt động |
-| Request có signature hợp lệ | Security verify pass, vào endpoint sau khi policy đã được đáp ứng |
-| Request bị đổi text node đã ký | Verify signature fail, business service không chạy |
-| Request token sai/hết hạn | Bị từ chối, không log token |
-| Request XSD sai nhưng signature đúng | Validation reject đúng profile, không echo XML nhạy cảm |
-| Response cần chữ ký | Client xác minh response signature thành công |
-| Response bị sửa sau ký | Client verify fail |
-| MTOM attachment 10 KiB | MIME package hợp lệ, bytes không đổi |
-| MTOM attachment lớn | Không OOM, không log binary, cleanup đúng |
-| MTOM attachment bị thay bytes và có signature bảo vệ | Verify thất bại theo security profile |
-| Multipart Content-ID hỏng | Bị từ chối có kiểm soát |
-| Request vượt quota | Chặn ở transport/parser trước business layer |
-| SOAP Fault có detail nhạy cảm | Không sao chép raw detail vào logs hoặc metrics |
-| Chạy qua reverse proxy TLS | Security và endpoint URL hoạt động theo hợp đồng |
+| Small unsigned SOAP XML | Audit logs metadata only; endpoint/response succeed |
+| Request with valid signature | Security verification passes; endpoint runs after policy checks |
+| Request with modified signed text node | Signature verification fails; business service does not run |
+| Request with invalid/expired token | Rejected; token is never logged |
+| Request invalid per XSD yet validly signed | Validation rejects per profile without echoing sensitive XML |
+| Response requiring signature | Client verifies response signature successfully |
+| Response tampered after signing | Client verification fails |
+| 10 KiB MTOM attachment | Valid MIME package; unchanged bytes |
+| Large MTOM attachment | Zero OOM, zero binary logging, proper cleanup |
+| Tampered MTOM attachment protected by signature | Verification fails per security profile |
+| Corrupt multipart Content-ID | Rejected cleanly |
+| Request exceeds quota | Blocked at transport/parser before business layer |
+| SOAP Fault with sensitive detail | Raw detail never copied to logs or metrics |
+| Traffic via TLS reverse proxy | Security and endpoint URLs work per contract |
 
-### 15.1. Kiểm tra attachment integrity
+### 15.1. Verifying Attachment Integrity
 
-Test có thể so SHA-256 trên **byte gốc** và **byte được giải mã sau nhận**, thay vì so XML string hoặc MIME boundary.
+Tests can compare SHA-256 digests of **original bytes** vs. **decoded received bytes** instead of comparing XML strings or MIME boundaries:
 
 ~~~java
 import java.security.MessageDigest;
 import java.util.Arrays;
 
-byte[] before = readFixtureBytes(); // Helper của test.
-byte[] after = readReceivedBytes(); // Helper của test.
+byte[] before = readFixtureBytes(); // Test helper.
+byte[] after = readReceivedBytes(); // Test helper.
 
 byte[] expected =
         MessageDigest.getInstance("SHA-256").digest(before);
@@ -779,196 +779,196 @@ if (!Arrays.equals(expected, actual)) {
 }
 ~~~
 
-Đây là đoạn minh họa, không phải chương trình Java độc lập; hai helper cần được dự án định nghĩa. Với file lớn, nên tính digest **theo stream** trong test để không nạp toàn bộ file. SHA-256 ở đây dùng để đối chiếu dữ liệu, **không** thay thế chữ ký WS-Security hay xác thực người gửi.
+This is an illustrative snippet, not a standalone Java program; both helpers must be provided by your test suite. For large files, compute digests **via streaming** in tests rather than loading entire files into memory. SHA-256 here checks data equality—it does **not** replace WS-Security signatures or sender authentication.
 
-### 15.2. Đo memory, disk và throughput
+### 15.2. Measuring Memory, Disk, and Throughput
 
-Một benchmark hữu ích so sánh:
+A meaningful benchmark compares:
 
-- Không có audit interceptor.
-- Chỉ có metadata audit interceptor.
-- Cấu hình thật: audit + schema validation + WS-Security.
-- Cấu hình thật với MTOM attachments ở kích thước biên.
-- Phương án unsafe logging **chỉ trên fixtures giả trong môi trường cô lập**, để đo overhead nếu cần chứng minh tác hại.
+- No audit interceptor.
+- Metadata-only audit interceptor alone.
+- Real configuration: audit + schema validation + WS-Security.
+- Real configuration with boundary-sized MTOM attachments.
+- Unsafe logging **strictly on synthetic fixtures in an isolated environment**, if needed to quantify overhead.
 
-Đo peak heap, allocation rate, garbage collection, temporary disk, p95/p99 latency, throughput và lỗi. Thử nhiều kích thước payload và số lượng concurrent requests. Không khẳng định “streaming hiệu quả” bằng một lần gửi XML 2 KB.
+Measure peak heap, allocation rate, GC pauses, temporary disk, p95/p99 latency, throughput, and errors across multiple payload sizes and concurrency levels. Never claim "streaming works efficiently" from a single 2 KB XML test.
 
-## 16. Tình huống thực tế: interceptor “debug” làm hỏng SOAP upload đã ký
+## 16. Real-World Scenario: "Debug" Interceptor Breaks Signed SOAP Uploads
 
-### 16.1. Bối cảnh
+### 16.1. Background
 
-Một hệ thống trao đổi hóa đơn điện tử giữa bên bán và hệ thống lưu trữ đối tác:
+An e-invoicing exchange between a seller and a partner archive system:
 
-- WSDL 1.1 document/literal, input `{urn:example:invoice:v1}SubmitInvoiceRequest`.
-- XSD có `invoiceId`, `issuedAt`, `amount` và `document` kiểu `xs:base64Binary`.
-- Client Java dùng JAXB/OXM và MTOM khi tài liệu lớn.
-- WS-Security yêu cầu ký SOAP Body và Timestamp bằng certificate của bên gửi.
-- Spring-WS server có WSS4J security interceptor, schema validation interceptor và endpoint lưu tài liệu.
+- Document/literal WSDL 1.1, input `{urn:example:invoice:v1}SubmitInvoiceRequest`.
+- XSD defines `invoiceId`, `issuedAt`, `amount`, and `document` (`xs:base64Binary`).
+- Java client uses JAXB/OXM and MTOM for large documents.
+- WS-Security requires signing the SOAP Body and Timestamp with the sender's certificate.
+- Spring-WS server runs a WSS4J security interceptor, schema validation interceptor, and document storage endpoint.
 
-Một developer thêm interceptor “debug”:
+A developer adds a "debug" interceptor:
 
 ~~~java
-// Chỉ dùng để nhận diện anti-pattern, KHÔNG dùng ở production.
+// Shown solely to identify the anti-pattern; NEVER use in production.
 ByteArrayOutputStream copy = new ByteArrayOutputStream();
 messageContext.getRequest().writeTo(copy);
 log.debug("incoming soap={}", copy.toString("UTF-8"));
 ~~~
 
-Ngay sau thay đổi, có ba nhóm triệu chứng:
+Immediately afterward, three symptom groups appear:
 
-1. Khi bật DEBUG, memory tăng mạnh và request upload 50 MiB đôi khi timeout/OutOfMemoryError.
-2. Một số request MTOM không còn đi qua trơn tru; transport/attachment handler gặp lỗi hoặc phải đọc lại stream.
-3. Hệ thống phát hiện token và tài liệu khách hàng bị ghi vào log tập trung. Một số đối tác đồng thời thấy lỗi signature verification sau những thay đổi khác trong pipeline.
+1. With DEBUG enabled, memory spikes sharply and 50 MiB uploads occasionally time out or throw `OutOfMemoryError`.
+2. Some MTOM requests fail to pass smoothly; transport/attachment handlers error or have to re-read streams.
+3. Tokens and customer documents appear in centralized logs. Some partners simultaneously report signature verification errors after other pipeline edits.
 
-Không nên khẳng định **chỉ một dòng `writeTo(...)` chắc chắn làm hỏng mọi chữ ký**. Có thể nguyên nhân signature nằm ở interceptor khác đã sửa Body hoặc cách serializer/message factory hoạt động. Phải phân tích từng trục: buffering, replayability, canonicalization, signed references và cấu hình security.
+Never claim **a single `writeTo(...)` line definitely breaks every signature**. Signature failures may stem from another interceptor mutating the Body or how the serializer/message factory behaves. Analyze each axis: buffering, replayability, canonicalization, signed references, and security configuration.
 
-### 16.2. Chẩn đoán theo lớp
+### 16.2. Layered Diagnosis
 
-| Bước | Bằng chứng cần lấy | Điều muốn xác định |
+| Step | Evidence to Gather | What to Determine |
 |---|---|---|
-| 1. Tắt raw body logging trong môi trường test | So latency/memory và request success rate | Có overhead do log/copy toàn bộ payload? |
-| 2. Thử payload nhỏ và lớn | Heap, GC, temp disk, network | Ngưỡng mất streaming/spooling |
-| 3. Gửi MTOM thật | MIME parts và checksum bytes | Có mất Content-ID, thay đổi attachment hoặc đọc stream hai lần? |
-| 4. Thử request ký hợp lệ | WS-Security validation result | Signature verify pass/fail ở cấu hình baseline |
-| 5. Thử signature tampering có kiểm soát | Request lỗi phải bị từ chối | Security interceptor có hoạt động đúng hay bị bỏ qua? |
-| 6. Quan sát callback order | Trạng thái trước/sau security và validation | Interceptor nào đọc/mutate khi message chưa được xác minh? |
-| 7. Kiểm tra log output | Synthetic tokens/PII không xuất hiện | Loại bỏ đường rò rỉ |
-| 8. Chạy regression từ client độc lập | WSDL/XSD/Fault/WS-Security interoperability | Không chỉ làm hết lỗi ở một client Java |
+| 1. Turn off raw body logging in test environment | Compare latency/memory and success rate | Is overhead caused by full payload logging/copying? |
+| 2. Test small and large payloads | Heap, GC, temp disk, network | Threshold where streaming/spooling breaks down |
+| 3. Send real MTOM | MIME parts and byte checksums | Are Content-IDs lost, attachments altered, or streams read twice? |
+| 4. Send validly signed request | WS-Security validation result | Does baseline config pass signature verification? |
+| 5. Send controlled tampered signature | Invalid request must be rejected | Is the security interceptor active or bypassed? |
+| 6. Observe callback order | State pre/post security and validation | Which interceptor reads/mutates unverified messages? |
+| 7. Inspect log output | Zero synthetic tokens/PII appear | Eliminate leak channels |
+| 8. Run regression with independent client | WSDL/XSD/Fault/WS-Security interoperability | Ensure fixes hold beyond a single Java client |
 
-### 16.3. Thiết kế lại
+### 16.3. Redesign
 
-Một phương án:
+A sound plan:
 
-1. **Gỡ bỏ raw payload log** khỏi interceptor thông thường. Thay bằng event kiểu `operationCode`, `outcome`, `durationMs` và mã sự cố nội bộ đã kiểm soát.
-2. **Không tự parse/serialize lại SOAP** trong interceptor chỉ để logging. Với nội dung nghiệp vụ cần validate, dùng XSD/JAXB/DOM được cấu hình đúng mức và tránh copy dữ liệu không cần thiết.
-3. **Giao WS-Security cho security stack**, không tự cắt/ghép `wsse:Security` hoặc đổi signed XML.
-4. **Xử lý binary ở lớp phù hợp**, có streaming policy, giới hạn MIME part và kiểm tra file theo nghiệp vụ, không nạp toàn bộ vào log.
-5. **Thiết kế đường sự cố có phê duyệt** nếu thật sự cần packet capture: chỉ test/sandbox hoặc quy trình production khẩn cấp với kiểm soát truy cập, mã hóa, TTL và redaction.
-6. **Kiểm thử lại chữ ký request và response**, đảm bảo không có custom interceptor thay đổi signed parts ở thời điểm không hợp lệ.
-7. **Đặt resource limits** tại gateway/container/message parser để chống request khổng lồ trước khi vào endpoint.
+1. **Remove raw payload logging** from regular interceptors; replace with structured events (`operationCode`, `outcome`, `durationMs`, controlled internal error code).
+2. **Never re-parse/re-serialize SOAP** inside interceptors solely for logging. Use properly configured XSD/JAXB/DOM for business validation without redundant data copies.
+3. **Delegate WS-Security to the security stack**, never slicing `wsse:Security` manually or altering signed XML.
+4. **Handle binaries at the right layer** with streaming policies, MIME part limits, and business file checks—never dump binaries into logs.
+5. **Design an approval-gated incident capture path** if packet capture is genuinely required: sandbox/test only or emergency production workflow with RBAC, encryption, TTL, and redaction.
+6. **Re-test request and response signatures**, verifying no custom interceptor alters signed parts at invalid stages.
+7. **Enforce resource limits** at gateway/container/message parser to stop giant requests before endpoints.
 
-### 16.4. Phân biệt ba kết luận
+### 16.4. Separating Three Conclusions
 
-- “Không còn OOM sau khi bỏ debug log” là bằng chứng về **memory pressure do logging**, không tự chứng minh MTOM đã đạt streaming tối ưu.
-- “SOAP request thành công” không tự chứng minh **chữ ký được xác minh** nếu chưa thử request tampered/unsigned.
-- “Không thấy token trong application log” chưa đủ nếu gateway, APM, reverse proxy hoặc trace exporter đang tự thu raw messages.
+- "No more OOMs after removing debug logging" proves **logging caused memory pressure**, not that MTOM achieves optimal streaming.
+- "SOAP request succeeded" does not prove **signatures were verified** unless tampered/unsigned requests were tested.
+- "No tokens appear in application logs" is insufficient if gateways, APM agents, reverse proxies, or trace exporters still capture raw messages.
 
-Phải có **evidence riêng** cho performance, integrity/security và privacy.
+Collect **separate evidence** for performance, integrity/security, and privacy.
 
-## 17. Bài tập tự luyện kèm đáp án
+## 17. Self-Study Exercises with Answers
 
-### Bài 1 — Read-only interceptor có luôn an toàn?
+### Exercise 1 — Is a Read-Only Interceptor Always Safe?
 
-Một interceptor chỉ gọi `message.writeTo(ByteArrayOutputStream)`, không sửa object nào. Có thể khẳng định không ảnh hưởng streaming không?
+An interceptor only calls `message.writeTo(ByteArrayOutputStream)` without mutating any objects. Can you claim it has zero impact on streaming?
 
-**Đáp án:** Không. “Read-only” về mặt logic không đồng nghĩa không gây materialization, copy, I/O hoặc đọc stream một lần. Nó cũng có thể làm rò rỉ dữ liệu nếu buffer được log. Phải kiểm tra message factory, attachment semantics và memory.
+**Answer:** No. Logically "read-only" does not mean zero materialization, copying, I/O, or single-use stream consumption. It can also leak sensitive data if the buffer is logged. Inspect the message factory, attachment semantics, and memory usage.
 
-### Bài 2 — Cùng giá trị decimal, chữ ký có còn đúng?
+### Exercise 2 — Same Decimal Value, Still Valid Signature?
 
-Client ký XML:
+A client signs XML:
 
 ~~~xml
 <o:amount xmlns:o="urn:example:orders:v1">100.00</o:amount>
 ~~~
 
-Một interceptor đổi text node thành `100` sau bước ký, rồi server xác minh chữ ký. Có thể nói đây là thay đổi vô hại vì hai số bằng nhau?
+An interceptor changes the text node to `100` after signing, and the server verifies the signature. Can this be dismissed as harmless since both numbers are equal?
 
-**Đáp án:** Không. XSD `xs:decimal` có thể coi cùng giá trị, nhưng XML Signature xác minh dữ liệu theo transforms/canonicalization được ký. Thay text node của phần tử đã được reference thường dẫn tới digest mismatch.
+**Answer:** No. XSD `xs:decimal` treats both as equal, whereas XML Signature verifies digests over signed transforms/canonicalization. Changing the text node of a referenced element typically causes a digest mismatch.
 
-### Bài 3 — Thêm SOAP Header sau bước signing
+### Exercise 3 — Adding a SOAP Header After Signing
 
-Một interceptor thêm `<m:traceId>...` vào Header sau signing. Chữ ký chắc chắn fail trong mọi trường hợp?
+An interceptor inserts `<m:traceId>...` into the Header after signing. Will the signature definitely fail in every case?
 
-**Đáp án:** Không thể khẳng định “mọi trường hợp” nếu không biết các references và policy. Header mới ngoài phạm vi signed references có thể không làm đổi digest hiện có, **nhưng** có thể vi phạm WS-SecurityPolicy, làm thay namespace context/serialization hoặc gây lỗi interop. Cách đúng là đặt tracing header ở giai đoạn đã thiết kế và test signature/policy.
+**Answer:** You cannot say "every case" without knowing the references and policy. A new header outside signed references might not change existing digests, **yet** it can still violate WS-SecurityPolicy, alter namespace contexts/serialization, or break interop. Place tracing headers at a designed pre-signing stage and test signatures/policies.
 
-### Bài 4 — Log trước verify có vấn đề gì?
+### Exercise 4 — What Is Wrong with Logging Before Verification?
 
-Một request có `wsse:Security` và `CustomerAccount` trong Body. Logging interceptor chạy trước WS-Security validation rồi ghi toàn bộ XML. Vì sao đây là rủi ro kép?
+A request carries `wsse:Security` and `CustomerAccount` in the Body. A logging interceptor runs before WS-Security validation and logs the full XML. Why is this a double risk?
 
-**Đáp án:** Body/Token chưa được xác minh vẫn bị đưa vào log, tạo đường rò rỉ dữ liệu và log injection từ input chưa đáng tin. Interceptor còn có thể buffer message trước khi verify. Nên log metadata tối thiểu, áp dụng security theo policy và cấm raw payload logs.
+**Answer:** Unverified Body/Tokens enter logs—creating both data leakage and log injection from untrusted input. The interceptor may also buffer the message before verification. Log minimal metadata, enforce security per policy, and prohibit raw payload logs.
 
-### Bài 5 — MTOM có luôn stream không?
+### Exercise 5 — Does MTOM Always Stream?
 
-Client bật MTOM và server nhận `DataHandler`. Có thể kết luận file 100 MiB không nằm trong heap?
+A client enables MTOM and the server receives a `DataHandler`. Can you conclude a 100 MiB file never enters the heap?
 
-**Đáp án:** Không. Runtime có thể buffer/spool, JAXB/validation/security có thể materialize dữ liệu. Phải đo memory/temp files và kiểm tra attachment bytes thực tế.
+**Answer:** No. The runtime may buffer/spool, and JAXB/validation/security may materialize bytes. Measure actual heap/temp files and test real attachment bytes.
 
-### Bài 6 — Các đường lỗi nào không đi qua handleFault?
+### Exercise 6 — Which Failure Paths Bypass `handleFault`?
 
-Một request bị lỗi TLS handshake hoặc SOAP Envelope không well-formed ngay lúc parsing. Có thể tin `EndpointInterceptor#handleFault` luôn ghi audit lỗi đó?
+A request fails TLS handshake or sends non-well-formed SOAP Envelope XML during parsing. Can you rely on `EndpointInterceptor#handleFault` to always audit those errors?
 
-**Đáp án:** Không. Các lỗi xảy ra trước endpoint mapping/interceptor chain có thể không bao giờ gọi `handleFault`. Cần quan sát ở đúng transport/parser/security layers mà không log dữ liệu nhạy cảm.
+**Answer:** No. Failures occurring prior to endpoint mapping/interceptor chains may never invoke `handleFault`. Observe at the transport/parser/security layers without logging sensitive data.
 
-### Bài 7 — Redaction bằng regex
+### Exercise 7 — Regex Redaction
 
-Một SOAP logger thay chuỗi `<Password>abc</Password>` nhưng client gửi:
+A SOAP logger replaces `<Password>abc</Password>`, while a client sends:
 
 ~~~xml
 <wsse:Password
     xmlns:wsse="urn:demo:security">abc</wsse:Password>
 ~~~
 
-Có thể coi logger đã che mật khẩu?
+Can the logger be trusted to mask passwords?
 
-**Đáp án:** Không. Regex phụ thuộc tên tag cố định có thể bỏ sót prefix/namespace, whitespace và các dạng XML khác. Ưu tiên không log Body/Header; khi bắt buộc audit, dùng allowlist dữ liệu có cấu trúc và policy che dữ liệu đã được kiểm thử.
+**Answer:** No. Regexes tied to fixed tag names miss prefixes/namespaces, whitespace, and other XML variants. Prefer never logging Body/Header; when auditing is mandatory, extract allowlisted structured fields and apply tested redaction policies.
 
-### Bài 8 — Retry và dữ liệu nhạy cảm
+### Exercise 8 — Retries and Sensitive Data
 
-SOAP client gửi thanh toán, request timeout, tự retry ba lần; interceptor log mỗi lần cả SOAP Body. Có những vấn đề nào?
+A SOAP client sends a payment, hits a timeout, and automatically retries three times; an interceptor logs the entire SOAP Body each time. What problems arise?
 
-**Gợi ý:** Nhiều bản ghi PII, memory/log cost tăng, nguy cơ chạy payment trùng nếu không có idempotency, thiếu chứng cứ endpoint đã xử lý lần đầu. Cần retry policy, correlation, request ID phù hợp và metadata-only audit.
+**Answer:** Multiple PII copies in logs, higher memory/log cost, risk of duplicate payments without idempotency, and lack of proof whether the first attempt succeeded on the server. Enforce retry policies, correlation, request IDs, and metadata-only auditing.
 
-### Bài 9 — Thứ tự ký/mã hóa
+### Exercise 9 — Signing/Encryption Order
 
-Có thể hardcode quy tắc “luôn verify trước decrypt” cho mọi WS-SecurityPolicy?
+Can you hardcode a rule "always verify before decrypting" for every WS-SecurityPolicy?
 
-**Đáp án:** Không. Signing/encryption order, references và profile của hai phía quyết định cách xử lý. Dùng security stack tương thích, cấu hình policy và test tích hợp với message thật.
+**Answer:** No. Signing/encryption order, references, and both parties' security profiles dictate processing order. Use a compatible security stack, configure the exact policy, and run integration tests with real messages.
 
-### Bài 10 — Test gì để chứng minh an toàn?
+### Exercise 10 — Which Tests Prove Safety?
 
-Một PR sửa interceptor từ raw-body log sang metadata-only. Những nhóm test nào phải cập nhật?
+A PR converts an interceptor from raw-body logging to metadata-only logging. Which test suites must be updated?
 
-**Đáp án:** Unit test không truy cập message; tests không rò rỉ synthetic secret trong logs/traces; signed/tampered message tests; MTOM checksum/memory benchmark; SOAP Fault và negative security tests; regression với client độc lập cùng policy.
+**Answer:** Unit tests proving zero message access; canary tests confirming zero synthetic secrets in logs/traces; signed/tampered message tests; MTOM checksum/memory benchmarks; SOAP Fault and negative security tests; and regression tests with an independent client matching policy.
 
-## 18. Checklist trước khi triển khai interceptor
+## 18. Pre-Deployment Checklist for Interceptors
 
-### Thiết kế và luồng xử lý
+### Design and Execution Flow
 
-- [ ] Đã phân biệt `EndpointInterceptor` với `ClientInterceptor` và servlet filter.
-- [ ] Biết chính xác interceptor nào chạy ở request, response, fault, completion.
-- [ ] Không coi các lỗi trước mapping/transport như luôn đi qua endpoint callbacks.
-- [ ] Đã xác định rõ trust boundary: dữ liệu ở thời điểm này đã được xác thực/giải mã hay chưa?
-- [ ] Không đặt state riêng của request trong singleton interceptor field.
-- [ ] Đã kiểm tra thứ tự các interceptors theo behavior thực tế, không chỉ theo danh sách Java.
+- [ ] Distinguished `EndpointInterceptor` from `ClientInterceptor` and servlet filters.
+- [ ] Know exactly which interceptors run on request, response, fault, and completion.
+- [ ] Do not assume pre-mapping/transport errors always pass through endpoint callbacks.
+- [ ] Clearly defined trust boundaries: is data authenticated/decrypted at this stage yet?
+- [ ] No per-request state stored in singleton interceptor fields.
+- [ ] Interceptor order verified by observed runtime behavior, not just Java list order.
 
-### Streaming và MTOM
+### Streaming and MTOM
 
-- [ ] Không serialize toàn bộ SOAP request/response chỉ để logging/tracing.
-- [ ] Không tự đọc một attachment stream rồi giả định có thể đọc lại.
-- [ ] Đã test Base64 inline, MTOM/XOP package, MIME Content-ID và checksum bytes.
-- [ ] Có HTTP/MIME/body size limits, giới hạn decoded bytes, thời gian và temp disk.
-- [ ] Đã đo peak memory/GC/disk và p95/p99 latency khi bật security + validation.
-- [ ] Nếu cần xử lý file lớn, dùng thành phần streaming/spooling có cleanup và backpressure rõ.
+- [ ] Never serialize entire SOAP requests/responses solely for logging/tracing.
+- [ ] Never read an attachment stream assuming it can be re-read.
+- [ ] Tested inline Base64, MTOM/XOP packages, MIME Content-IDs, and byte checksums.
+- [ ] Enforced HTTP/MIME/body size limits, decoded byte caps, timeouts, and temp disk quotas.
+- [ ] Measured peak memory/GC/disk and p95/p99 latency with security + validation enabled.
+- [ ] Large-file processing uses streaming/spooling components with clear cleanup and backpressure.
 
-### Chữ ký và WS-Security
+### Signatures and WS-Security
 
-- [ ] Không sửa nội dung đã ký mà không hiểu references/transforms/canonicalization.
-- [ ] Không tự thay `wsu:Id`/SOAP Header/Body sau signing.
-- [ ] Signing, encryption, verification, decryption theo đúng policy; không hardcode một thứ tự cho mọi đối tác.
-- [ ] Có test request signature hợp lệ và request bị tamper/thiếu chữ ký.
-- [ ] Có test outbound SOAP response đã ký và client xác minh được.
-- [ ] Có test security trên attachments nếu WS-SecurityPolicy yêu cầu.
-- [ ] TLS, keystore/truststore, certificates và quyền nghiệp vụ được xác minh riêng.
+- [ ] Never edit signed content without understanding references/transforms/canonicalization.
+- [ ] Never alter `wsu:Id`/SOAP Headers/Body after signing.
+- [ ] Signing, encryption, verification, and decryption follow agreed policies rather than hardcoding one order for all partners.
+- [ ] Tested validly signed requests and tampered/unsigned requests.
+- [ ] Tested signed outbound SOAP responses verified by clients.
+- [ ] Tested attachment security if required by WS-SecurityPolicy.
+- [ ] TLS, keystores/truststores, certificates, and business authorization verified independently.
 
-### Dữ liệu nhạy cảm và vận hành
+### Sensitive Data and Operations
 
-- [ ] Logging/metrics chỉ dùng fields trong allowlist, không chứa SOAP Body/Header raw.
-- [ ] Không log password, token, private key, signed XML raw, PII hoặc MIME attachments.
-- [ ] Tracing ID/operation labels được chuẩn hóa và giới hạn cardinality.
-- [ ] Log retention, quyền truy cập, encryption at rest và quy trình incident được quy định.
-- [ ] SOAP Fault không echo exception stack trace, raw XML hoặc security material.
-- [ ] Unit/integration tests quét synthetic secrets trên logs, traces, metrics và fault responses.
-- [ ] Có test ở các lớp ngoài endpoint: HTTP filters, proxy/APM và transport errors.
-- [ ] Có bộ test hồi quy với client Spring-WS và ít nhất một client độc lập theo WSDL/XSD đã phát hành.
+- [ ] Logging/metrics use only allowlisted fields, never raw SOAP Bodies/Headers.
+- [ ] Never log passwords, tokens, private keys, raw signed XML, PII, or MIME attachments.
+- [ ] Tracing IDs/operation labels are normalized with bounded cardinality.
+- [ ] Log retention, access control, encryption at rest, and incident workflows are defined.
+- [ ] SOAP Faults never echo exception stack traces, raw XML, or security material.
+- [ ] Unit/integration tests scan for synthetic secrets across logs, traces, metrics, and fault responses.
+- [ ] Tested layers outside endpoints: HTTP filters, proxies/APM, and transport errors.
+- [ ] Maintained regression tests with a Spring-WS client and at least one independent client against published WSDL/XSD.
 
-**Ghi nhớ:** Interceptor trong Spring Web Services là điểm mở rộng mạnh nhưng **không trung tính** với chi phí xử lý, tính toàn vẹn XML hay an toàn dữ liệu. Đọc hoặc serialize payload có thể phá streaming; sửa XML sau ký có thể phá SOAP Signature; log Body/Header có thể để lộ PII, token và attachments. Hãy ưu tiên **metadata-only observability**, giao WS-Security cho stack chuyên dụng, giữ contract XSD/WSDL ổn định và kiểm chứng bằng các bài test hiệu năng, chữ ký, MTOM và không rò rỉ dữ liệu.
+**Key Takeaway:** Interceptors in Spring Web Services are powerful extension points, yet **they are not neutral** with respect to processing cost, XML integrity, or data safety. Reading or serializing payloads can break streaming; editing XML after signing can break SOAP Signatures; logging Bodies/Headers can leak PII, tokens, and attachments. Prefer **metadata-only observability**, delegate WS-Security to dedicated stacks, keep XSD/WSDL contracts stable, and verify with performance, signature, MTOM, and zero-leakage tests.

@@ -1,10 +1,10 @@
-# Vary khi một URI có nhiều biểu diễn
+# Vary When One URI Has Multiple Representations
 
-## 1. Vì sao cùng một URI vẫn có thể trả nhầm dữ liệu?
+## 1. Why can the same URI still return the wrong data?
 
-Trong REST API, URI xác định resource, còn representation là cách biểu diễn trạng thái của resource trong một lần trao đổi HTTP. Resource sản phẩm tại `/products/42` có thể được biểu diễn bằng JSON hoặc XML, bằng tiếng Việt hoặc tiếng Anh, với dữ liệu được nén hoặc không nén. Các lựa chọn đó không nhất thiết tạo ra resource mới.
+In a REST API, the URI identifies a resource, while a representation expresses the resource's state in a given HTTP exchange. A product resource at `/products/42` can be represented in JSON or XML, in Vietnamese or English, compressed or uncompressed. Those choices do not necessarily create new resources.
 
-Xét API danh mục sản phẩm công khai của một ứng dụng Java/Spring. Server đọc `Accept-Language` để chọn tên sản phẩm:
+Consider a public product catalog API in a Java/Spring application. The server reads `Accept-Language` to choose the product name:
 
 ```http
 GET /products/42 HTTP/1.1
@@ -22,142 +22,142 @@ Vary: Accept-Language
 {"id":42,"name":"Bàn phím"}
 ```
 
-Một client khác yêu cầu cùng URI với `Accept-Language: en` và cần nhận `{"id":42,"name":"Keyboard"}`. Nếu cache chỉ phân biệt bằng URI, nó có thể trả lại response tiếng Việt đã lưu, dù response đó vẫn còn mới trong 60 giây.
+Another client requests the same URI with `Accept-Language: en` and expects `{"id":42,"name":"Keyboard"}`. If a cache keys strictly by URI, it could return the stored Vietnamese response, even while that entry remains fresh for 60 seconds.
 
-`Vary: Accept-Language` cung cấp thông tin còn thiếu: khi xem xét tái sử dụng response này, cache phải xét cả header yêu cầu `Accept-Language`. Việc tìm đúng biến thể và việc kiểm tra thời hạn của bản lưu là hai điều kiện riêng.
+`Vary: Accept-Language` supplies the missing instruction: when deciding whether to reuse this response, caches must also inspect the request header `Accept-Language`. Finding the matching variant and checking the stored entry's freshness are two separate conditions.
 
-Sau bài học, người học có thể xác định đúng những header ảnh hưởng đến biểu diễn, thiết kế response có `Vary` phù hợp, phối hợp với chính sách cache và validator, đồng thời kiểm tra hành vi qua cache khi triển khai REST API.
+After this lesson, learners can identify headers that affect representations, design responses with appropriate `Vary`, coordinate with cache policies and validators, and test caching behavior when building REST APIs.
 
-## 2. Đọc đúng hợp đồng giữa request và response
+## 2. Reading the contract between request and response accurately
 
-`Vary` là header của **response**, nhưng giá trị của nó là tên những header của **request** đã ảnh hưởng đến quá trình chọn biểu diễn. Nó giúp cache và client biết response phụ thuộc vào những chiều lựa chọn nào ngoài method và URI. Cú pháp và vai trò được định nghĩa trong [RFC 9110, mục 12.5.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.5).
+`Vary` is a **response** header, yet its value names the **request** headers that influenced representation selection. It tells caches and clients which dimensions beyond method and URI a response depends on. Syntax and semantics are defined in [RFC 9110, Section 12.5.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.5).
 
-Các cặp header thường gặp:
+Common header pairs:
 
-| Client gửi trong request | Server mô tả kết quả bằng | Nếu lựa chọn phụ thuộc vào header này |
+| Client sends in request | Server describes result with | When selection depends on this header |
 | --- | --- | --- |
 | `Accept: application/json` | `Content-Type: application/json` | `Vary: Accept` |
 | `Accept-Language: vi` | `Content-Language: vi` | `Vary: Accept-Language` |
-| `Accept-Encoding: gzip` | `Content-Encoding: gzip` khi thực sự nén | `Vary: Accept-Encoding` |
-| `Origin: https://shop.example.test` | `Access-Control-Allow-Origin` tùy origin | Thường cần `Vary: Origin` nếu response thay đổi theo origin |
+| `Accept-Encoding: gzip` | `Content-Encoding: gzip` when actually compressed | `Vary: Accept-Encoding` |
+| `Origin: https://shop.example.test` | `Access-Control-Allow-Origin` per origin | Usually needs `Vary: Origin` if response varies by origin |
 
-Ba việc cần tách bạch:
+Keep three steps distinct:
 
-1. **Chọn biểu diễn:** server đọc yêu cầu và quyết định định dạng, ngôn ngữ hoặc cách mã hóa.
-2. **Mô tả biểu diễn đã chọn:** các header như `Content-Type`, `Content-Language`, `Content-Encoding` nói client đang nhận gì.
-3. **Mô tả điều kiện tái sử dụng:** `Vary` cho biết cache cần phân biệt request theo những header nào.
+1. **Select representation:** the server reads the request and decides format, language, or encoding.
+2. **Describe selected representation:** headers like `Content-Type`, `Content-Language`, and `Content-Encoding` tell the client what it received.
+3. **Describe reuse conditions:** `Vary` tells caches which request headers distinguish requests.
 
-Chỉ thêm `Vary` không khiến server tự chuyển JSON thành XML, tự dịch nội dung hoặc tự nén dữ liệu. Phải có bộ chọn và bộ tạo representation thực hiện các công việc tương ứng.
+Adding `Vary` alone does not make the server convert JSON to XML, translate content, or compress data. Selectors and representation builders must perform those tasks.
 
-Không thêm một header vào `Vary` chỉ vì response có header cùng tên. Với API chọn định dạng dựa vào `Accept`, khai báo thường là `Vary: Accept`; `Vary: Content-Type` sẽ khiến cache xem **Content-Type của request**, không phải Content-Type của response.
+Do not add a header to `Vary` simply because the response contains a header of that name. For APIs selecting formats by `Accept`, declare `Vary: Accept`; `Vary: Content-Type` tells caches to inspect the **request's Content-Type**, not the response's Content-Type.
 
-## 3. Cú pháp, nhiều chiều lựa chọn và nhánh mặc định
+## 3. Syntax, multiple dimensions, and default branches
 
-Một chiều lựa chọn:
+Single selection dimension:
 
 ```http
 Vary: Accept
 ```
 
-Nhiều chiều lựa chọn:
+Multiple selection dimensions:
 
 ```http
 Vary: Accept, Accept-Language, Accept-Encoding
 ```
 
-Response trên nói rằng các header request được liệt kê cùng tham gia vào điều kiện chọn bản lưu. Đây không phải danh sách các định dạng đang được hỗ trợ. Khai báo sau sai ý nghĩa:
+This response states that all listed request headers jointly participate in matching cached entries. It is not a list of supported formats. The following declaration is semantically wrong:
 
 ```http
 Vary: application/json, vi, gzip
 ```
 
-Tên header không phân biệt chữ hoa và chữ thường. `Accept-Language` và `accept-language` chỉ cùng một tên trường. Giá trị bên trong từng request header vẫn cần được hiểu theo quy tắc riêng của header đó; không thể tự chuyển mọi giá trị thành chữ thường rồi giả định tương đương.
+Header names are case-insensitive. `Accept-Language` and `accept-language` denote the same field name. Values inside each request header still follow that header's own rules; you cannot blindly lowercase every value and assume equivalence.
 
-`Vary` là trường dạng danh sách. Các thành phần hệ thống có thể tạo nhiều dòng hợp lệ, chẳng hạn:
+`Vary` is a list-based field. System components may emit multiple valid lines, such as:
 
 ```http
 Vary: Accept-Language
 Vary: Accept-Encoding
 ```
 
-Khi kết hợp, ý nghĩa tương ứng là:
+Combined, their meaning corresponds to:
 
 ```http
 Vary: Accept-Language, Accept-Encoding
 ```
 
-Ứng dụng, middleware CORS, reverse proxy và bộ nén phải giữ được hợp của các chiều lựa chọn. Ví dụ controller đã thêm `Accept-Language`, bộ nén thêm `Accept-Encoding`, middleware CORS thêm `Origin`; response cuối cùng cần giữ cả ba nếu cả ba vẫn ảnh hưởng đến response được chuyển cho client. Gán đè toàn bộ `Vary` ở một lớp có thể làm mất thông tin do lớp trước tạo ra.
+The application, CORS middleware, reverse proxy, and compression layer must preserve the union of selection dimensions. For instance, if the controller adds `Accept-Language`, compression adds `Accept-Encoding`, and CORS middleware adds `Origin`, the final response must keep all three if all three still affect the delivered response. Overwriting `Vary` in one layer erases dimensions added by earlier layers.
 
-### Không bỏ quên response mặc định
+### Do not forget the default response
 
-Giả sử thiếu `Accept-Language` thì server mặc định chọn tiếng Việt. Response mặc định vẫn cần:
+Suppose omitting `Accept-Language` defaults to Vietnamese. The default response still needs:
 
 ```http
 Content-Language: vi
 Vary: Accept-Language
 ```
 
-Việc request đầu tiên không gửi header không làm chiều lựa chọn biến mất. Nếu nhánh mặc định thiếu `Vary`, bản lưu đó có thể bị xem như áp dụng rộng hơn dự định và che mất các biến thể khác.
+The first request omitting a header does not eliminate the selection dimension. If the default branch omits `Vary`, that cached entry may be treated as universally applicable and shadow other variants.
 
-Nên duy trì tập header lựa chọn nhất quán giữa các response tương ứng của cùng endpoint. Điều này đặc biệt quan trọng khi xử lý nhánh mặc định, response do middleware tạo ra và response tái xác nhận.
+Keep the selection header set consistent across corresponding responses of the same endpoint—especially default branches, middleware-generated responses, and revalidation responses.
 
-## 4. Cache dùng Vary như thế nào?
+## 4. How do caches use Vary?
 
-Với một GET đã có thể được cache, có thể hình dung khóa tra cứu được mở rộng như sau:
+For a cacheable GET, think of the lookup key as expanded like this:
 
 ```text
-Khóa cơ sở: method + target URI
-Điều kiện biến thể: các giá trị request header được nêu trong Vary
+Base key: method + target URI
+Variant conditions: request header values named in Vary
 
 GET https://api.example.test/products/42
   Accept-Language = vi
   Accept-Encoding = gzip
 ```
 
-Đây là mô hình giải thích, không phải định dạng khóa bắt buộc của mọi sản phẩm cache. URI bao gồm query string; các điều kiện lưu và tái sử dụng HTTP khác vẫn phải được thỏa mãn.
+This is a conceptual model, not a mandatory internal key format for every cache product. The URI includes the query string; all other HTTP storage and reuse conditions must also hold.
 
-Một luồng xử lý đơn giản:
+A simple processing flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận GET cho một URI] --> B[Tìm các response đã lưu cho URI và method]
-    B --> C{Có bản lưu khớp các header trong Vary?}
-    C -- Không --> D[Hỏi origin để lấy biến thể phù hợp]
-    C -- Có --> E{Chính sách cache cho phép tái sử dụng ngay?}
-    E -- Có --> F[Trả biến thể đã lưu]
-    E -- Không --> G[Tái xác nhận hoặc lấy response mới theo chính sách]
-    D --> H[Lưu nếu được phép kèm Vary và thông tin request]
+    A[Receive GET for a URI] --> B[Look up stored responses for URI and method]
+    B --> C{Any entry matches headers listed in Vary?}
+    C -- No --> D[Forward to origin for matching variant]
+    C -- Yes --> E{Does cache policy allow immediate reuse?}
+    E -- Yes --> F[Return stored variant]
+    E -- No --> G[Revalidate or fetch new response per policy]
+    D --> H[Store if permitted with Vary and request header info]
     G --> H
 ```
 
-RFC 9111 quy định việc so khớp `Vary` và những chuẩn hóa được phép. Header bị thiếu chỉ khớp với một request cũng thiếu header đó; không tự xem thiếu header là bằng một giá trị mặc định. `Vary` chứa `*` luôn không khớp trong phép so khớp này. Tham khảo [RFC 9111, mục 4.1](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.1).
+RFC 9111 defines `Vary` matching and permitted normalizations. An absent header matches only a subsequent request also missing that header; missing headers are not automatically equated to a default value. A `Vary` containing `*` never matches in this check. See [RFC 9111, Section 4.1](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.1).
 
-Ví dụ cache đã lưu response cho request có `Accept-Language: vi`:
+Suppose a cache stored a response for a request with `Accept-Language: vi`:
 
-| Request tiếp theo | Có thể coi là cùng biến thể chỉ từ header này? | Giải thích |
+| Next request | Same variant based on this header alone? | Explanation |
 | --- | --- | --- |
-| `Accept-Language: vi` | Có | Giá trị khớp; vẫn phải xét chính sách cache |
-| `Accept-Language: en` | Không | Yêu cầu ngôn ngữ khác |
-| Không có `Accept-Language` | Không | Thiếu header khác với gửi rõ `vi` |
-| `Accept-Language: vi, en;q=0.8` | Không mặc nhiên | Có danh sách ưu tiên khác; không được coi tương đương chỉ vì server có thể vẫn chọn `vi` |
+| `Accept-Language: vi` | Yes | Value matches; cache policy still applies |
+| `Accept-Language: en` | No | Requests a different language |
+| Missing `Accept-Language` | No | Absent header differs from explicitly sending `vi` |
+| `Accept-Language: vi, en;q=0.8` | Not automatically | Different preference list; not equivalent merely because origin might still pick `vi` |
 
-Một server có thể tạo cùng body cho nhiều chuỗi `Accept-Language` khác nhau. Điều đó không có nghĩa mọi cache tự biết chúng thuộc cùng một nhóm. Việc chuẩn hóa thành nhóm `vi` hoặc `en` tại gateway là một thiết kế bổ sung: phải bảo đảm nhóm đó thực sự quyết định cùng một response và không làm mất ngữ nghĩa của yêu cầu.
+A server may produce the same body for several different `Accept-Language` strings. That does not mean caches automatically know they belong to the same equivalence class. Normalizing into `vi` or `en` buckets at a gateway is an additional design step: ensure those buckets determine the exact same response and preserve request semantics.
 
-### Ý nghĩa của Vary: *
+### Meaning of `Vary: *`
 
 ```http
 Vary: *
 ```
 
-Dấu `*` cho biết việc chọn response có thể phụ thuộc vào những yếu tố không thể mô tả đầy đủ bằng danh sách header dùng cho so khớp. Không được hiểu nó là “cache theo tất cả header rồi dùng lại bình thường”.
+`*` indicates that response selection may depend on factors that cannot be captured by a list of matching headers. It must not be misread as "cache by all headers and reuse normally."
 
-Khi cần cấm lưu response, hãy thiết kế với `Cache-Control: no-store`. Không dùng `Vary: *` như tên gọi khác của `no-store`: chúng biểu đạt hai quy tắc khác nhau.
+When storing responses must be prohibited, design with `Cache-Control: no-store`. Never use `Vary: *` as a synonym for `no-store`: they express two different rules.
 
-## 5. Những tình huống REST API thường gặp
+## 5. Common REST API scenarios
 
-### 5.1. JSON và XML cho cùng resource
+### 5.1. JSON and XML for the same resource
 
-Giả sử `/products/42` hỗ trợ cả JSON và XML, chọn theo `Accept`:
+Suppose `/products/42` supports both JSON and XML, selected by `Accept`:
 
 ```http
 GET /products/42 HTTP/1.1
@@ -189,13 +189,13 @@ Vary: Accept
 <product><id>42</id><name>Keyboard</name></product>
 ```
 
-Cache phải tránh đưa body JSON cho client đang yêu cầu XML. Ngay cả khi cả hai body mô tả cùng sản phẩm, chúng là các representation có định dạng khác nhau.
+Caches must avoid serving a JSON body to a client requesting XML. Even though both bodies describe the same product, they are representations in different formats.
 
-Nếu server áp dụng chính sách từ chối media type không được hỗ trợ, nó có thể trả `406 Not Acceptable`. Việc chọn hoặc từ chối representation thuộc hợp đồng content negotiation; khai báo `Vary` chỉ phản ánh những chiều lựa chọn của hợp đồng đó.
+If the server enforces a policy rejecting unsupported media types, it may return `406 Not Acceptable`. Choosing or rejecting representations belongs to the content negotiation contract; `Vary` simply reflects that contract's selection dimensions.
 
-### 5.2. Dữ liệu nén và không nén
+### 5.2. Compressed and uncompressed data
 
-Nếu response được nén dựa vào `Accept-Encoding`:
+If responses are compressed based on `Accept-Encoding`:
 
 ```http
 HTTP/1.1 200 OK
@@ -205,90 +205,90 @@ Cache-Control: public, max-age=60
 Vary: Accept-Encoding
 ```
 
-Body của response này phải thực sự là dữ liệu gzip. Chỉ thêm `Content-Encoding: gzip` vào JSON chưa nén sẽ khiến client giải mã sai.
+The response body must genuinely be gzip data. Adding `Content-Encoding: gzip` to uncompressed JSON causes clients to fail decoding.
 
-Biến thể không nén không gửi `Content-Encoding: gzip`, nhưng vẫn giữ `Vary: Accept-Encoding` khi endpoint có cơ chế chọn cách nén theo header này. Nếu server đồng thời chọn ngôn ngữ, cần giữ cả `Accept-Language`.
+Uncompressed variants omit `Content-Encoding: gzip`, yet retain `Vary: Accept-Encoding` whenever the endpoint chooses compression from that header. If the server also negotiates language, keep `Accept-Language` too.
 
-Bộ nén có thể nằm tại application server, reverse proxy hoặc CDN. Hãy xác định lớp nào thực hiện biến đổi và quan sát response tại điểm client nhận được; controller đúng chưa đủ để kết luận response sau proxy đúng.
+Compression can live in the application server, reverse proxy, or CDN. Identify which layer performs the transformation and inspect responses where clients receive them; a correct controller alone is not enough to prove responses after a proxy are right.
 
-### 5.3. CORS và response header phụ thuộc Origin
+### 5.3. CORS and Origin-dependent response headers
 
-Một API chỉ cho phép một số website gọi từ trình duyệt. Khi request đến từ website đã được cho phép, server phản hồi:
+An API permits only specific websites to call from browsers. When a request arrives from an allowed site, the server replies:
 
 ```http
 Access-Control-Allow-Origin: https://shop.example.test
 Vary: Origin
 ```
 
-Nếu server tạo `Access-Control-Allow-Origin` khác nhau theo `Origin`, cache cần phân biệt response tương ứng. Điều này vẫn có ý nghĩa khi body JSON của hai response giống hệt nhau: những header quan trọng của response cũng có thể thay đổi.
+If the server emits different `Access-Control-Allow-Origin` values per `Origin`, caches must distinguish responses accordingly. This matters even when the JSON bodies of two responses are byte-identical: critical response headers also vary.
 
-`Vary: Origin` không tự cho phép truy cập CORS. Server vẫn phải kiểm tra origin theo chính sách đã thiết kế. Nếu server luôn gửi `Access-Control-Allow-Origin: *` và không thay đổi response theo origin, không thêm chiều `Origin` chỉ vì endpoint có CORS.
+`Vary: Origin` does not grant CORS access on its own. The server must still validate origins per its designed policy. If the server always sends `Access-Control-Allow-Origin: *` and never alters responses by origin, do not add `Origin` just because CORS is enabled.
 
-Ví dụ này nói về HTTP cache của response thông thường. Cache dành cho CORS preflight có cơ chế và cấu hình riêng; không suy rằng thêm `Vary` là đã cấu hình xong thời gian lưu preflight.
+This example addresses HTTP caching of regular responses. Caching for CORS preflight has its own mechanisms and settings; adding `Vary` does not configure preflight cache lifetimes.
 
-## 6. Phối hợp Vary với Cache-Control và dữ liệu người dùng
+## 6. Coordinating Vary with Cache-Control and user data
 
-Để quyết định đúng về cache, cần trả lời các câu hỏi riêng:
+To make sound caching decisions, answer separate questions:
 
-| Câu hỏi thiết kế | Thành phần thường dùng |
+| Design question | Typical mechanism |
 | --- | --- |
-| Response có được lưu không? | `Cache-Control`, cùng điều kiện lưu của HTTP |
-| Shared cache có được lưu cho nhiều người không? | Các chỉ thị như `private`, `public` và quy tắc liên quan đến xác thực |
-| Response còn mới bao lâu? | `max-age`, `s-maxage`, `Age` và thời điểm response |
-| Request nào có thể dùng biến thể đã lưu? | URI, method và `Vary` |
-| Biểu diễn đã thay đổi chưa? | Validator như `ETag` và conditional request |
+| May the response be stored? | `Cache-Control`, plus HTTP storage conditions |
+| May shared caches store it for multiple users? | Directives such as `private`, `public`, and authentication rules |
+| How long does the response stay fresh? | `max-age`, `s-maxage`, `Age`, and response timestamp |
+| Which requests may reuse a stored variant? | URI, method, and `Vary` |
+| Has the representation changed? | Validators such as `ETag` and conditional requests |
 
-Với danh mục sản phẩm thực sự công khai và không chứa dữ liệu theo người dùng:
+For a truly public catalog containing no per-user data:
 
 ```http
 Cache-Control: public, max-age=60
 Vary: Accept, Accept-Language
 ```
 
-Với response cá nhân được phép lưu trong cache riêng của client:
+For personalized responses permitted in private client caches:
 
 ```http
 Cache-Control: private, max-age=60
 Vary: Accept-Language
 ```
 
-Với nội dung yêu cầu không được lưu:
+For content that must not be stored:
 
 ```http
 Cache-Control: no-store
 ```
 
-`private` cấm shared cache lưu response nhưng không có nghĩa mọi cache đều bị cấm lưu. `no-cache` cho phép lưu nhưng yêu cầu tái xác nhận trước khi dùng lại; nó cũng không đồng nghĩa với `no-store`. Các chỉ thị này được mô tả trong [RFC 9111, mục 5.2.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2).
+`private` forbids shared caches from storing responses, not all caches. `no-cache` allows storage yet requires revalidation before reuse; it is not synonymous with `no-store`. These directives are defined in [RFC 9111, Section 5.2.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2).
 
-### Không dùng Vary để thay cho xác thực và phân quyền
+### Never use Vary as a substitute for authentication and authorization
 
-Giả sử `/me` trả hồ sơ theo access token. Chỉ thêm:
+Suppose `/me` returns a profile based on an access token. Adding only:
 
 ```http
 Vary: Authorization
 ```
 
-không phải một thiết kế bảo mật đầy đủ. Endpoint vẫn phải xác thực token, kiểm tra quyền và đặt chính sách cache phù hợp. Shared cache có những hạn chế riêng đối với request mang `Authorization`; không suy rằng liệt kê header này tự tạo quyền cache cho response.
+is not a complete security design. The endpoint must still validate tokens, enforce permissions, and set appropriate cache policies. Shared caches have specific restrictions on requests carrying `Authorization`; never assume listing this header grants safe cacheability.
 
-Tương tự, `Vary: Cookie` có thể tạo rất nhiều biến thể và không tự bảo đảm dữ liệu cá nhân được cách ly an toàn. Không sử dụng `Cache-Control: public` cho response cá nhân chỉ vì đã thêm `Vary`.
+Similarly, `Vary: Cookie` creates excessive cache fragmentation and does not guarantee safe isolation of personal data. Never put `Cache-Control: public` on personalized responses merely because `Vary` was added.
 
-Trong ví dụ danh mục của bài này, dữ liệu sản phẩm được giả định là công khai và giống nhau cho mọi người dùng khi đã cố định các chiều lựa chọn. Nếu giá bán, trường dữ liệu hoặc quyền xem thay đổi theo tài khoản hay tenant, phải thiết kế lại chính sách cache trước khi áp dụng ví dụ.
+In this lesson's catalog example, product data is assumed public and identical for all users once selection dimensions are fixed. If pricing, fields, or visibility vary by account or tenant, redesign the cache policy before applying the example.
 
-## 7. Phối hợp với ETag và 304 Not Modified
+## 7. Coordinating with ETag and 304 Not Modified
 
-`Vary` phân biệt biến thể; `ETag` xác định phiên bản của biểu diễn đã chọn. Hai cơ chế phối hợp để cache không xác nhận nhầm dữ liệu.
+`Vary` distinguishes variants; `ETag` identifies the version of the selected representation. Both work together so caches never validate the wrong data.
 
-Giả sử các response cho cùng URI có validator:
+Suppose responses for the same URI have validators:
 
-| Biểu diễn | ETag minh họa |
+| Representation | Illustrative ETag |
 | --- | --- |
-| JSON tiếng Việt, không nén | `"product-42-vi-json-r8"` |
-| JSON tiếng Anh, không nén | `"product-42-en-json-r8"` |
-| JSON tiếng Việt, gzip | `"product-42-vi-json-gzip-r8"` |
+| Vietnamese JSON, uncompressed | `"product-42-vi-json-r8"` |
+| English JSON, uncompressed | `"product-42-en-json-r8"` |
+| Vietnamese JSON, gzip | `"product-42-vi-json-gzip-r8"` |
 
-Các nhãn trên chỉ minh họa. Khi dùng strong ETag, ứng dụng phải bảo đảm validator thay đổi khi dữ liệu biểu diễn thay đổi, kể cả khác biệt mã hóa nội dung. Ghép một version của bản ghi database sẽ chưa đủ nếu kết quả serialize còn phụ thuộc vào bản dịch, định dạng hoặc phép biến đổi khác. Ví dụ chính thức về ETag cho các content coding khác nhau nằm tại [RFC 9110, mục 8.8.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.3.3).
+These labels are illustrative. With strong ETags, applications must ensure validators change whenever representation bytes change, including differences in content coding. Concatenating a database record version alone is insufficient if serialized output also depends on translations, formats, or encodings. Official examples of ETags across content codings appear in [RFC 9110, Section 8.8.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.3.3).
 
-Client đã có JSON tiếng Việt gửi:
+A client holding Vietnamese JSON sends:
 
 ```http
 GET /products/42 HTTP/1.1
@@ -299,7 +299,7 @@ Accept-Encoding: identity
 If-None-Match: "product-42-vi-json-r8"
 ```
 
-Nếu biểu diễn tiếng Việt tương ứng chưa đổi, server có thể trả:
+If the Vietnamese representation has not changed, the server may reply:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -308,25 +308,25 @@ Cache-Control: public, max-age=60
 Vary: Accept, Accept-Language, Accept-Encoding
 ```
 
-Ví dụ lược bỏ một số header vận chuyển, như `Date`; response `304` không có body. Khi response `200` tương ứng sẽ có `Vary`, response `304` cũng phải gửi trường đó, theo [RFC 9110, mục 15.4.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4.5).
+Transport headers such as `Date` are omitted; `304` has no body. Whenever the corresponding `200` response includes `Vary`, the `304` response must send it as well, per [RFC 9110, Section 15.4.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4.5).
 
-Nếu request chuyển sang `Accept-Language: en` nhưng vẫn mang ETag của tiếng Việt, server phải xét validator của **biểu diễn tiếng Anh đã chọn**. Với hai biểu diễn khác nhau như ví dụ, không được trả `304` chỉ vì version bản ghi sản phẩm vẫn là `r8`.
+If the request switches to `Accept-Language: en` while carrying the Vietnamese ETag, the server must evaluate the validator of the **selected English representation**. For two distinct representations like these, never return `304` simply because the product record version is still `r8`.
 
-Thứ tự suy nghĩ đúng là: chọn resource và representation theo request, xác định validator của representation đó, rồi đánh giá điều kiện HTTP theo quy tắc applicable. Không so sánh một ETag chung của database trước rồi bỏ qua lựa chọn ngôn ngữ hoặc định dạng.
+The proper mental order is: select resource and representation for the request, determine that representation's validator, and then evaluate applicable HTTP preconditions. Never compare a single database-level ETag upfront while ignoring language or format selection.
 
-## 8. Ví dụ Java/Spring: danh mục theo ngôn ngữ
+## 8. Java/Spring example: language-aware catalog
 
-Ví dụ dưới đây dùng Java 17 trở lên và một ứng dụng Spring MVC đã có bộ chuyển đổi JSON. Controller cung cấp đúng một resource công khai, chỉ xuất JSON, và hỗ trợ hai ngôn ngữ `vi`, `en`.
+The example below uses Java 17+ and a Spring MVC application with a JSON converter configured. The controller exposes one public resource, outputs JSON only, and supports two languages: `vi` and `en`.
 
-Hợp đồng lựa chọn:
+Selection contract:
 
-- Không gửi `Accept-Language`: mặc định `vi`.
-- Có header: phân tích danh sách ưu tiên bằng API locale của Java, rồi lọc hai locale được hỗ trợ.
-- Không có locale phù hợp: trả `406` theo chính sách của ví dụ.
-- Cú pháp không phân tích được: trả `400`.
-- Các response lỗi do controller này tạo ra dùng `no-store`.
+- `Accept-Language` omitted: default to `vi`.
+- Header present: parse preference list with Java's locale API and filter against the two supported locales.
+- No matching locale: return `406` per the example's policy.
+- Unparseable syntax: return `400`.
+- Error responses from this controller use `no-store`.
 
-`Locale.filter` phục vụ việc chọn locale; các trường hợp vùng miền cần được xác định rõ trong hợp đồng. Ví dụ không hứa tự chuyển mọi yêu cầu vùng miền như `en-US` thành `en`. Tham khảo [Java Locale API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html#filter(java.util.List,java.util.Collection)).
+`Locale.filter` performs locale selection; regional subtag cases must be defined explicitly in the contract. The example does not promise mapping every regional request like `en-US` to `en`. See [Java Locale API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html#filter(java.util.List,java.util.Collection)).
 
 ```java
 package example.api;
@@ -402,17 +402,17 @@ public class ProductController {
 }
 ```
 
-`varyBy(...)` thêm các tên request header vào `Vary` của response được xây dựng, theo [Spring ResponseEntity.HeadersBuilder API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.HeadersBuilder.html#varyBy(java.lang.String...)).
+`varyBy(...)` adds request header names to `Vary` on the built response, per [Spring ResponseEntity.HeadersBuilder API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.HeadersBuilder.html#varyBy(java.lang.String...)).
 
-Trong ví dụ, `Accept-Language` điều khiển ngôn ngữ. `Accept` được khai báo cùng vì mapping tham gia chọn media type thông qua `produces`. Không thêm `Accept-Encoding` trong controller khi lớp này chưa thực hiện nén; nếu lớp nén hoặc proxy quyết định encoding theo request, lớp đó phải giữ hoặc bổ sung thông tin biến thể tương ứng.
+In this example, `Accept-Language` drives language. `Accept` is declared alongside it because the mapping participates in media type selection via `produces`. Do not add `Accept-Encoding` inside the controller when this layer performs no compression; if a compression filter or proxy selects encoding from the request, that layer must preserve or append its variant dimension.
 
-Các lỗi do Spring hoặc middleware tạo ra trước khi controller chạy, như không có media type phù hợp, cần có chính sách response và cache nhất quán ở lớp xử lý lỗi chung. Không suy rằng các nhánh lỗi trong phương thức trên đã bao phủ mọi response của toàn bộ ứng dụng.
+Errors produced by Spring or middleware before the controller runs—such as no matching media type—need a consistent response and cache policy in the global error handler. Do not assume error branches inside this method cover every response across the entire application.
 
-Controller này chưa cài ETag, XML, CORS hoặc cache trung gian. Các mục trước giải thích cách phối hợp khi bổ sung những khả năng đó; chỉ thêm header không tạo ra các chức năng ấy.
+This controller does not yet implement ETag, XML, CORS, or intermediary caching. Earlier sections explain how to coordinate when adding those features; setting headers alone does not implement them.
 
-## 9. Mô tả hợp đồng trong OpenAPI
+## 9. Describing the contract in OpenAPI
 
-OpenAPI nên thể hiện định dạng response, header yêu cầu có ảnh hưởng và các header response quan trọng. Ví dụ rút gọn cho controller trên:
+OpenAPI should document response formats, influencing request headers, and key response headers. Abbreviated example for the controller above:
 
 ```yaml
 openapi: 3.0.3
@@ -422,35 +422,35 @@ info:
 paths:
   /products/42:
     get:
-      summary: Lấy sản phẩm theo ngôn ngữ được hỗ trợ
+      summary: Get product in a supported language
       parameters:
         - in: header
           name: Accept-Language
           required: false
           description: >-
-            Danh sách ưu tiên ngôn ngữ HTTP. Hỗ trợ vi và en;
-            thiếu header thì chọn vi. Không tìm được locale phù hợp trả 406.
+            HTTP language preference list. Supports vi and en;
+            omitting header defaults to vi. Returns 406 if no locale matches.
           schema:
             type: string
           example: 'en, vi;q=0.8'
       responses:
         '200':
-          description: Biểu diễn JSON của sản phẩm công khai
+          description: JSON representation of public product
           headers:
             Content-Language:
-              description: Ngôn ngữ thực tế của biểu diễn
+              description: Actual language of the representation
               schema:
                 type: string
                 enum: [vi, en]
             Vary:
               description: >-
-                Bao gồm Accept và Accept-Language; hạ tầng có thể thêm
-                chiều biến thể nếu thực hiện lựa chọn response bổ sung.
+                Includes Accept and Accept-Language; infrastructure may add
+                variant dimensions if performing additional response selection.
               schema:
                 type: string
               example: 'Accept, Accept-Language'
             Cache-Control:
-              description: Chính sách cache cho dữ liệu công khai
+              description: Cache policy for public data
               schema:
                 type: string
               example: 'public, max-age=60'
@@ -469,16 +469,16 @@ paths:
                 id: 42
                 name: Bàn phím
         '400':
-          description: Accept-Language không phân tích được; response không lưu cache
+          description: Unparseable Accept-Language; response not cached
         '406':
-          description: Không có media type hoặc ngôn ngữ phù hợp
+          description: No matching media type or language
 ```
 
-Liệt kê header trong tài liệu giúp người dùng API dự đoán hành vi. Tài liệu không tự cấu hình cache của CDN, không thay đổi filter của Spring và không chứng minh rằng header đã được giữ nguyên sau reverse proxy.
+Documenting headers helps API consumers predict behavior. Documentation does not configure CDN caches, alter Spring filters, or prove that headers survive reverse proxies intact.
 
-## 10. Quan sát và kiểm thử hành vi
+## 10. Observing and testing behavior
 
-Các lệnh sau dành cho người học chạy với ứng dụng ví dụ tại `localhost:8080`. Trên PowerShell, dùng `curl.exe` để gọi đúng chương trình cURL:
+The commands below are for learners running the sample app at `localhost:8080`. On PowerShell, use `curl.exe` to invoke the real cURL binary:
 
 ```powershell
 curl.exe -i "http://localhost:8080/products/42" -H "Accept: application/json" -H "Accept-Language: vi"
@@ -489,76 +489,76 @@ curl.exe -i "http://localhost:8080/products/42" -H "Accept: application/json" -H
 curl.exe -i "http://localhost:8080/products/42" -H "Accept: application/json" -H "Accept-Language: vi;q=0, en;q=1"
 ```
 
-Kết quả mong đợi theo hợp đồng của controller:
+Expected results under the controller's contract:
 
-| Tình huống | Kết quả chính |
+| Scenario | Primary result |
 | --- | --- |
-| `vi` | `200`, `Content-Language: vi`, tên `Bàn phím` |
-| `en` | `200`, `Content-Language: en`, tên `Keyboard` |
-| Không gửi header ngôn ngữ | `200`, tiếng Việt và vẫn có `Vary` |
-| `en, vi;q=0.8` | `200`, tiếng Anh |
-| Chỉ yêu cầu `fr` | `406`, `Cache-Control: no-store` |
-| `vi;q=0, en;q=1` | `200`, tiếng Anh; không chọn ngôn ngữ bị đặt `q=0` |
+| `vi` | `200`, `Content-Language: vi`, name `Bàn phím` |
+| `en` | `200`, `Content-Language: en`, name `Keyboard` |
+| No language header | `200`, Vietnamese and still includes `Vary` |
+| `en, vi;q=0.8` | `200`, English |
+| Requesting only `fr` | `406`, `Cache-Control: no-store` |
+| `vi;q=0, en;q=1` | `200`, English; never selects the `q=0` language |
 
-Với response thành công, kiểm tra `Vary` chứa các tên cần thiết bằng cách phân tích danh sách, không so sánh một chuỗi cố định theo thứ tự. Proxy có thể thêm header hoặc tách nhiều dòng mà vẫn giữ đúng ý nghĩa.
+On success responses, verify `Vary` contains the required names by parsing the header list rather than comparing against a fixed ordered string. Proxies may append headers or split across multiple lines while keeping the same meaning.
 
-### Tại sao gọi trực tiếp controller chưa đủ?
+### Why calling the controller directly is not enough
 
-cURL mặc định không tạo một HTTP cache chia sẻ cho những lần gọi độc lập. Hai lệnh trả đúng ngôn ngữ khi gọi origin chỉ chứng minh logic tạo response đang hoạt động trong đường đi đó.
+By default, cURL does not create a shared HTTP cache across independent invocations. Two calls returning the right languages from the origin prove only that response generation works along that path.
 
-Để kiểm tra khả năng cách ly biến thể, chạy cùng chuỗi yêu cầu qua reverse proxy hoặc cache được cấu hình cho môi trường thực hành:
+To test variant isolation, run the same request sequence through a reverse proxy or cache configured in your lab environment:
 
-1. Làm rỗng cache của endpoint trong môi trường thử nghiệm.
-2. Gọi bản tiếng Việt để làm nóng cache.
-3. Gọi bản tiếng Anh và kiểm tra cả body, `Content-Language`, `Content-Type`.
-4. Gọi lại bản tiếng Việt để kiểm tra hành vi tái sử dụng.
-5. Lặp lại với thứ tự tiếng Anh trước, tiếng Việt sau.
-6. Thử request không gửi header ngôn ngữ và request gửi rõ `vi`.
+1. Purge the endpoint's cache in the test environment.
+2. Request the Vietnamese version to warm the cache.
+3. Request the English version and inspect body, `Content-Language`, and `Content-Type`.
+4. Request the Vietnamese version again to verify reuse behavior.
+5. Repeat in reverse order: English first, Vietnamese second.
+6. Test requests omitting the language header and requests explicitly sending `vi`.
 
-Quan sát `Age`, header chẩn đoán cache của hạ tầng và log origin nếu có. Không dựa riêng vào `Age` để suy ra mọi lần hit hoặc miss: nguồn response và chính sách hạ tầng cần được quan sát cùng nhau.
+Inspect `Age`, infrastructure cache diagnostic headers, and origin logs if available. Do not rely on `Age` alone to infer every hit or miss: observe both response source and infrastructure policy together.
 
-Nếu hệ thống bổ sung XML hoặc gzip, mở rộng các tình huống thử theo từng chiều lựa chọn. Với gzip, phải kiểm tra khả năng giải mã và nội dung thực tế; một response có header đúng nhưng body sai encoding vẫn là lỗi.
+If the system adds XML or gzip, expand tests along each selection dimension. With gzip, verify decompression and actual decoded content; a response with the right header and wrong body encoding is still a bug.
 
-Nếu hệ thống bổ sung ETag, kiểm tra request có validator cùng biến thể và khác biến thể. Trường hợp validator tiếng Việt đi cùng yêu cầu tiếng Anh phải được đánh giá theo biểu diễn tiếng Anh.
+If the system adds ETags, test conditional requests with matching-variant and mismatched-variant validators. A Vietnamese validator sent alongside an English request must be evaluated against the English representation.
 
-## 11. Tránh làm số lượng biến thể tăng ngoài kiểm soát
+## 11. Preventing unbounded variant explosion
 
-Mỗi chiều lựa chọn có thể làm số nhóm response cần lưu tăng lên. Nếu hệ thống có 2 media type, 2 ngôn ngữ và 2 cách encoding thực sự được phân biệt, số tổ hợp lý tưởng đã là:
+Each selection dimension multiplies the response groups that may need storage. With 2 media types, 2 languages, and 2 encodings genuinely distinguished, the ideal combinations already total:
 
 ```text
-2 × 2 × 2 = 8 biến thể cho một resource
+2 × 2 × 2 = 8 variants for one resource
 ```
 
-Số bản lưu thực tế có thể lớn hơn: client gửi nhiều chuỗi `Accept` hoặc `Accept-Language` khác nhau, trong khi cache không nhất thiết gom chúng thành đúng các nhóm theo kết quả mà ứng dụng đã chọn.
+Actual stored entries can be much higher: clients send many distinct `Accept` or `Accept-Language` strings, while caches do not automatically bucket them by the application's chosen output.
 
-Các header cần cân nhắc kỹ:
+Headers requiring extra caution:
 
-| Header | Vì sao dễ làm giảm hiệu quả cache? |
+| Header | Why it easily degrades cache efficiency |
 | --- | --- |
-| `User-Agent` | Nhiều giá trị theo trình duyệt, thiết bị và phiên bản |
-| `Cookie` | Có thể khác theo phiên, người dùng và dữ liệu theo dõi |
-| `Authorization` | Token có độ phân biệt cao và liên quan dữ liệu xác thực |
-| `X-Request-Id` | Thường khác trong mỗi request, dù biểu diễn không đổi |
+| `User-Agent` | High cardinality across browsers, devices, and versions |
+| `Cookie` | Varies per session, user, and tracking data |
+| `Authorization` | High-cardinality tokens tied to authentication data |
+| `X-Request-Id` | Typically unique per request, even when representation is unchanged |
 
-Chỉ đưa vào `Vary` những header thực sự ảnh hưởng đến lựa chọn response cần được phân biệt. `X-Request-Id` dùng để truy vết không trở thành chiều representation chỉ vì server đọc nó để ghi log.
+Include in `Vary` only headers that genuinely influence distinguishable response selection. An `X-Request-Id` used for tracing does not become a representation dimension merely because the server logs it.
 
-Nếu hợp đồng API dùng URI riêng, chẳng hạn `/products/42?lang=vi` và `/products/42?lang=en`, URI đã phân biệt hai request. Không có cú pháp `Vary: lang` dành cho query parameter. Chỉ cần `Vary: Accept-Language` nếu response tại một URI đó còn phụ thuộc vào header ngôn ngữ.
+If the API contract uses distinct URIs, such as `/products/42?lang=vi` and `/products/42?lang=en`, the URI already separates the two requests. There is no `Vary: lang` syntax for query parameters. Only include `Vary: Accept-Language` if responses at a given URI also depend on the language header.
 
-Khi cân nhắc chuẩn hóa header hoặc dùng khóa cache riêng tại CDN, phải kiểm tra tính tương đương của response sau chuẩn hóa. Một cấu hình chỉ giữ hai ký tự đầu của `Accept-Language` có thể làm sai danh sách ưu tiên, quy tắc `q=0` và những language tag phức tạp.
+When considering header normalization or custom cache keys at a CDN, verify response equivalence after normalization. A rule keeping only the first two characters of `Accept-Language` can break preference lists, `q=0` exclusions, and complex language tags.
 
-## 12. Chẩn đoán lỗi theo dấu hiệu
+## 12. Diagnosing issues by symptom
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Fix |
 | --- | --- | --- |
-| Request tiếng Anh nhận body tiếng Việt sau khi cache nóng | Thiếu `Accept-Language` trong `Vary`, hoặc cache không phân biệt chiều đó | Kiểm tra response sau proxy và cấu hình khóa cache |
-| Client yêu cầu XML nhận JSON | Thiếu `Vary: Accept` hoặc bộ chọn định dạng sai | Kiểm tra cả negotiation tại origin và lưu/tái sử dụng tại cache |
-| Client không giải mã được body | Header `Content-Encoding` lệch với dữ liệu thực tế, hoặc nhầm biến thể nén | Xác minh lớp nén và `Vary: Accept-Encoding` |
-| CORS chỉ lỗi với một số website sau khi có cache | Response header phụ thuộc origin nhưng bị dùng chéo | Kiểm tra `Vary: Origin` và chính sách cho phép origin |
-| Response mặc định làm các biến thể khác không xuất hiện | Nhánh thiếu header request đã bỏ `Vary` | Giữ các chiều lựa chọn trên cả response mặc định |
-| Có `Vary` nhưng cache gần như không hit | Header có quá nhiều giá trị hoặc chính sách không cho dùng lại ngay | Đánh giá số biến thể, chuẩn hóa hợp lệ và chính sách cache |
-| Thêm bộ nén làm mất phân biệt ngôn ngữ | Một lớp đã ghi đè `Vary` của lớp trước | Gộp các tên header và quan sát response cuối cùng |
-| `304` khiến client tiếp tục dùng sai biểu diễn | Validator không gắn với biểu diễn đã chọn hoặc metadata tái xác nhận sai | Kiểm tra ETag của từng biến thể và `Vary` trên `304` |
+| English request receives Vietnamese body after cache warms | Missing `Accept-Language` in `Vary`, or cache ignores that dimension | Inspect response after proxy and cache key config |
+| Client requesting XML receives JSON | Missing `Vary: Accept` or buggy format selector | Check origin negotiation and cache store/reuse |
+| Client fails to decode body | `Content-Encoding` mismatches actual bytes, or mixed compressed variants | Verify compression layer and `Vary: Accept-Encoding` |
+| CORS fails only for certain sites once cached | Origin-dependent response headers served cross-origin | Check `Vary: Origin` and origin allowlist policy |
+| Default response prevents other variants from appearing | Branch missing request header omitted `Vary` | Include selection dimensions on default responses too |
+| `Vary` present yet cache hit rate is near zero | Header has high cardinality or policy forbids immediate reuse | Evaluate variant count, valid normalization, and cache directives |
+| Adding compression erases language distinction | One layer overwrote `Vary` from an earlier layer | Merge header names and inspect final response |
+| `304` causes client to keep wrong representation | Validator not bound to selected variant or wrong revalidation metadata | Check per-variant ETags and `Vary` on `304` |
 
-Khi sửa cấu hình `Vary`, các bản lưu cũ có thể vẫn tồn tại. Quy trình triển khai cần xử lý bản lưu bị ảnh hưởng, chẳng hạn purge các biến thể của endpoint hoặc chờ hết hiệu lực theo chính sách đã xác định. Việc origin vừa phát ra header đúng không tự sửa ngay mọi response đã nằm trong cache trước đó.
+When fixing `Vary` configuration, stale entries may already exist in caches. Deployment plans must handle affected entries, such as purging the endpoint's variants or waiting for expiration per policy. Fixing the origin alone does not immediately repair responses already sitting in caches.
 
-Đối với một endpoint cụ thể, hãy ghi rõ resource được định danh bằng URI nào, server đọc những header nào để chọn response, lớp nào nén hoặc thay đổi header, và cache nào nằm trên đường đi. Từ những thông tin đó, người triển khai mới xác định được tập `Vary` cần thiết và kiểm chứng rằng mỗi client nhận đúng biểu diễn trong hợp đồng API.
+For any specific endpoint, document which URI identifies the resource, which headers the server reads to select responses, which layer compresses or alters headers, and which caches sit along the path. With those facts clear, implementers can determine the exact `Vary` set and verify every client receives the right representation under the API contract.

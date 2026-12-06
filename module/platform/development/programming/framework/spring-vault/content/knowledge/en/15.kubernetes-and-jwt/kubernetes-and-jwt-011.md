@@ -1,32 +1,32 @@
-# Xử lý token hết hạn, Pod khởi động lại và đăng nhập lại với Spring Vault
+# Handling Token Expiration, Pod Restarts, and Re-Login with Spring Vault
 
-## 1. Vì sao bài toán này quan trọng?
+## 1. Why Does This Problem Matter?
 
-Trong chương **Kubernetes và JWT** của module **SPRING_VAULT**, một ứng dụng Java thường chạy trong Pod, dùng JWT của Kubernetes ServiceAccount để xác thực với HashiCorp Vault và nhận **Vault client token**. Ứng dụng sau đó dùng `VaultTemplate` đọc KV secrets, yêu cầu Transit encryption hoặc lấy những thông tin bí mật khác theo policy đã cấp.
+In the **Kubernetes and JWT** chapter of the **SPRING_VAULT** module, a Java application typically runs inside a Pod, uses a Kubernetes ServiceAccount JWT to authenticate to HashiCorp Vault, and receives a **Vault client token**. The application then uses `VaultTemplate` to read KV secrets, request Transit encryption, or obtain other sensitive data per granted policies.
 
-Vòng đời của Pod và token không đồng bộ: Pod có thể chạy lâu hơn JWT, Vault token có thể hết hạn khi Pod vẫn hoạt động, kết nối Vault có thể gián đoạn, hoặc Pod bị thay thế trong một đợt rollout. Nếu ứng dụng đọc JWT một lần ở lúc khởi động hay cố giữ Vault token cũ mãi, lần đăng nhập lại sẽ thất bại hoặc request đọc secret sẽ nhận lỗi xác thực.
+Pod and token lifecycles are not synchronized: a Pod can outlive a JWT, a Vault token can expire while the Pod keeps running, Vault connectivity can drop briefly, or a Pod can be replaced during a rollout. If the app reads the JWT once at startup or tries to hold onto an old Vault token forever, re-login will fail or secret-read requests will hit authentication errors.
 
-Bài học giải thích cách duy trì xác thực an toàn trong những tình huống này. Sau khi học, bạn có thể:
+This lesson explains how to maintain authentication safely in those situations. After studying it, you will be able to:
 
-- Phân biệt hạn sử dụng của Kubernetes ServiceAccount JWT, Vault client token và lease của dynamic secret.
-- Cấu hình projected ServiceAccount token để kubelet tự xoay vòng, đồng thời để Spring Vault đọc **JWT hiện hành** mỗi lần cần đăng nhập.
-- Dùng Spring Cloud Vault hoặc `LifecycleAwareSessionManager` để duy trì Vault session, gia hạn token và tái đăng nhập khi cần.
-- Xử lý Pod restart/rollout, lỗi `401`/`403`, TokenReview thất bại và Vault tạm không sẵn sàng.
-- Thiết kế kiểm thử, log, metric và readiness cho ứng dụng dùng Vault trong Kubernetes.
+- Distinguish the lifetimes of a Kubernetes ServiceAccount JWT, a Vault client token, and a dynamic secret lease.
+- Configure a projected ServiceAccount token so the kubelet rotates it automatically, while having Spring Vault read the **current JWT** on each login.
+- Use Spring Cloud Vault or `LifecycleAwareSessionManager` to maintain the Vault session, renew tokens, and re-authenticate when needed.
+- Handle Pod restarts/rollouts, `401`/`403` errors, TokenReview failures, and temporary Vault unavailability.
+- Design tests, logs, metrics, and readiness checks for applications using Vault in Kubernetes.
 
-> **Giả định xuyên suốt:** Vault đã bật **Kubernetes auth method** tại mount `auth/kubernetes`, ứng dụng dùng `ServiceAccount` tên `payments-app` trong namespace `payments`, và Vault role tên `payments-read`. Tên môi trường, mount và secret trong ví dụ đều là giá trị minh họa.
+> **Consistent assumption:** Vault has the **Kubernetes auth method** enabled at mount `auth/kubernetes`, the app uses `ServiceAccount` `payments-app` in namespace `payments`, and the Vault role is `payments-read`. Environment, mount, and secret names in examples are illustrative values.
 
-## 2. Ba vòng đời cần phân biệt
+## 2. Three Lifecycles to Distinguish
 
-| Thành phần | Ai cấp? | Dùng để làm gì? | Khi hết hạn hoặc mất hiệu lực |
+| Component | Who issues it? | What is it used for? | When it expires or becomes invalid |
 |---|---|---|---|
-| **Kubernetes ServiceAccount JWT** | Kubernetes TokenRequest API; kubelet có thể yêu cầu và mount token | Là bằng chứng nhận dạng của Pod gửi tới `auth/kubernetes/login` | Kubelet xoay vòng projected token; lần Vault login tiếp theo phải đọc JWT mới. JWT cũ có thể bị từ chối khi hết hạn hoặc Pod/ServiceAccount ràng buộc bị xóa. |
-| **Vault client token (`LoginToken`)** | Vault trả về sau khi xác thực thành công bằng Kubernetes JWT | Gửi trong các request `VaultTemplate` tới KV, Transit, PKI... theo Vault policy | Nếu renewable, session manager cố gắng renew. Khi không renew được hoặc token bị thu hồi/hết hạn, cần login lại bằng JWT hợp lệ. |
-| **Lease của dynamic secret** | Secrets engine của Vault, ví dụ database/PKI | Xác định hạn dùng và khả năng renew/revoke **của secret được cấp** | Secret phải được renew hoặc cấp lại theo contract của engine; gia hạn Vault client token không tự kéo dài mọi dynamic secret lease. |
+| **Kubernetes ServiceAccount JWT** | Kubernetes TokenRequest API; kubelet can request and mount the token | Proof of Pod identity sent to `auth/kubernetes/login` | Kubelet rotates the projected token; the next Vault login must read the new JWT. Old JWTs can be rejected upon expiration or when the bound Pod/ServiceAccount is deleted. |
+| **Vault client token (`LoginToken`)** | Returned by Vault after successful authentication with a Kubernetes JWT | Sent in `VaultTemplate` requests to KV, Transit, PKI, etc. per Vault policy | If renewable, the session manager attempts to renew it. When non-renewable, revoked, or expired, re-login is needed using a valid JWT. |
+| **Dynamic secret lease** | Vault secrets engine, e.g., database/PKI | Defines lifetime and renew/revoke capability **of the issued secret** | Secrets must be renewed or re-issued per the engine's contract; renewing the Vault client token does not automatically extend all dynamic secret leases. |
 
-Ngoài ba loại trên, **reviewer JWT** có thể được Vault dùng để gọi Kubernetes `TokenReview` API. Nếu reviewer JWT hết hạn, **mọi lần Kubernetes login mới** có thể thất bại, dù JWT của Pod ứng dụng vẫn còn hợp lệ. Đây là lỗi cấu hình giữa Vault và Kubernetes, không phải lỗi token của riêng ứng dụng.
+Beyond those three, a **reviewer JWT** may be used by Vault to call the Kubernetes `TokenReview` API. If the reviewer JWT expires, **all new Kubernetes logins** can fail even when application Pod JWTs remain valid. That is a configuration failure between Vault and Kubernetes, not an application-specific token bug.
 
-### Một chu trình đăng nhập bình thường
+### A Normal Login Cycle
 
 ```mermaid
 sequenceDiagram
@@ -35,39 +35,39 @@ sequenceDiagram
     participant V as Vault Kubernetes auth
     participant R as Kubernetes TokenReview API
 
-    K->>A: Mount ServiceAccount JWT ở file trong Pod
-    A->>A: Đọc JWT hiện tại từ file
+    K->>A: Mount ServiceAccount JWT as a file in Pod
+    A->>A: Read current JWT from file
     A->>V: POST /v1/auth/kubernetes/login (role, jwt)
-    V->>R: TokenReview JWT theo cấu hình reviewer
-    R-->>V: JWT hợp lệ, ServiceAccount/namespace/audience hợp lệ
+    V->>R: TokenReview JWT per reviewer config
+    R-->>V: Valid JWT, valid ServiceAccount/namespace/audience
     V-->>A: Vault client token + TTL + renewable + policies
-    A->>V: VaultTemplate gọi secrets engine với Vault token
-    V-->>A: Dữ liệu theo ACL
-    Note over A,V: SessionManager theo dõi TTL, renew hoặc login lại
-    K->>A: Xoay vòng file JWT trước khi hết hạn
-    Note over A: Lần login tiếp theo đọc nội dung file mới
+    A->>V: VaultTemplate calls secrets engine with Vault token
+    V-->>A: Data per ACL
+    Note over A,V: SessionManager tracks TTL, renews or re-logs in
+    K->>A: Rotate JWT file before expiration
+    Note over A: Next login reads updated file contents
 ```
 
-**Điểm mấu chốt:** Kubernetes JWT **không** phải Vault client token. Việc kubelet thay file JWT không tự hủy Vault token đang dùng; tương tự, `renew` Vault token không gia hạn thời hạn của JWT Kubernetes. Mỗi thành phần có cơ chế cấp, kiểm tra và làm mới riêng.
+**Core point:** a Kubernetes JWT is **not** a Vault client token. The kubelet replacing the JWT file does not automatically cancel an active Vault token; likewise, `renew`-ing a Vault token does not extend the Kubernetes JWT's lifetime. Each component has its own issuance, verification, and refresh mechanisms.
 
-## 3. Cơ chế hết hạn và xoay vòng Kubernetes ServiceAccount JWT
+## 3. Expiration and Rotation Mechanics of Kubernetes ServiceAccount JWTs
 
-Kubernetes hiện đại hỗ trợ **projected ServiceAccount token** có các claim như `sub`, `iss`, `aud`, `exp` và thông tin ràng buộc Pod/ServiceAccount. Kubelet lấy token thông qua TokenRequest API, ghi vào projected volume và tự làm mới khi token gần hết hạn. Theo tài liệu Kubernetes, kubelet bắt đầu thử xoay vòng khi token đã qua khoảng **80% TTL hoặc quá 24 giờ**. Đây là hành vi của kubelet, không phải cam kết rằng ứng dụng chắc chắn sẽ nhận token mới nếu API server đang lỗi.
+Modern Kubernetes supports **projected ServiceAccount tokens** with claims such as `sub`, `iss`, `aud`, `exp`, and Pod/ServiceAccount binding info. The kubelet fetches the token via the TokenRequest API, writes it to a projected volume, and refreshes it as it approaches expiration. According to Kubernetes documentation, the kubelet begins trying to rotate a token when it has passed roughly **80% of its TTL or is older than 24 hours**. This is kubelet behavior, not a guarantee that the app will definitely receive a fresh token if the API server is failing.
 
-Một projected token có thể được tạo với audience `vault` và TTL yêu cầu 3.600 giây. Kubernetes có thể quyết định thời hạn thực tế theo cấu hình cluster; ứng dụng không nên mã hóa cứng thời điểm hết hạn từ giá trị yêu cầu.
+A projected token can be created with audience `vault` and a requested TTL of 3,600 seconds. Kubernetes can determine the actual lifetime based on cluster configuration; applications should not hard-code expiration times from the requested value.
 
-Về mặt filesystem, Kubernetes cập nhật projected volume theo cơ chế thay đổi mục tiêu symlink để ứng dụng thấy file token hiện hành. Vì vậy:
+At the filesystem level, Kubernetes updates projected volumes by switching a symlink target so the application sees the active token file. Therefore:
 
-- Mỗi **lần đăng nhập lại**, ứng dụng phải **mở và đọc lại đường dẫn file JWT** thay vì giữ chuỗi JWT hoặc file descriptor đã đọc từ lúc start.
-- Đừng copy JWT vào environment variable, ConfigMap, file cố định khác hoặc một biến Java `static final String` rồi dùng lâu dài.
-- Đừng log JWT, Vault client token hay giá trị secret. Chỉ log thông tin không nhạy cảm như phase, loại lỗi, request ID và thời điểm.
-- Token có audience dành cho Vault nên được dùng đúng mục đích. Audience của JWT phải phù hợp với yêu cầu của Vault role và cơ chế xác minh của cluster.
+- On each **re-login**, the application must **open and re-read the JWT file path** rather than holding onto a JWT string or file descriptor read at startup.
+- Never copy the JWT into an environment variable, ConfigMap, another static file, or a Java `static final String` field for long-term use.
+- Never log JWTs, Vault client tokens, or secret values. Log only non-sensitive details like phase, error type, request ID, and timestamp.
+- A token with a Vault audience should be used strictly for its intended purpose. The JWT's audience must match the Vault role requirements and cluster verification setup.
 
-Nếu dùng **Vault JWT/OIDC auth method** thay cho **Vault Kubernetes auth method**, quy tắc xác minh khác đi: JWT/OIDC auth xác minh chữ ký/claim qua OIDC/JWKS và thông thường **không gọi Kubernetes TokenReview API tại mỗi lần login**. Điều đó ảnh hưởng đến khả năng nhận biết Pod đã bị xóa trước khi JWT hết hạn. Những cấu hình dưới đây dành cho **Kubernetes auth method**.
+If using the **Vault JWT/OIDC auth method** instead of the **Vault Kubernetes auth method**, verification rules differ: JWT/OIDC auth checks signatures/claims via OIDC/JWKS and normally **does not call the Kubernetes TokenReview API on each login**. That affects detection of Pods deleted before JWT expiration. The configurations below target the **Kubernetes auth method**.
 
-## 4. Cấu hình Kubernetes projected token cho Pod
+## 4. Configuring a Kubernetes Projected Token for the Pod
 
-Đoạn YAML dưới đây tạo ServiceAccount và một Deployment tối giản. Pod chỉ mount JWT phục vụ Vault ở `/var/run/secrets/vault/token` và không cần mount JWT ServiceAccount mặc định cho mục đích này.
+The YAML below creates a ServiceAccount and a minimal Deployment. The Pod mounts only the Vault-dedicated JWT at `/var/run/secrets/vault/token` and does not need the default ServiceAccount JWT mounted for this purpose.
 
 ```yaml
 apiVersion: v1
@@ -110,16 +110,16 @@ spec:
                   expirationSeconds: 3600
 ```
 
-Ở đây `automountServiceAccountToken: false` tắt mount mặc định, còn projected volume `vault-auth-token` vẫn được khai báo tường minh. Quyền truy cập file phải phù hợp với user mà container chạy; nên dùng service account riêng và policy Vault giới hạn đúng secret path cần thiết. Tên image chỉ là placeholder, không phải image để triển khai trực tiếp.
+Here `automountServiceAccountToken: false` disables the default mount, while the `vault-auth-token` projected volume is declared explicitly. File permissions must match the user running the container; use a dedicated service account and a Vault policy restricted to the exact secret paths needed. The image name is a placeholder only, not a directly deployable image.
 
-Các điều kiện cần xác minh trước khi triển khai:
+Conditions to verify before deployment:
 
-1. Kubernetes cluster hỗ trợ projected ServiceAccount token, Pod thực sự nhìn thấy file tại đường dẫn đã cấu hình.
-2. Audience `vault` trong projected JWT khớp với audience Vault role yêu cầu; nếu dùng audience khác, phải cấu hình đồng nhất hai phía.
-3. Vault có thể truy cập Kubernetes API để thực hiện TokenReview và có danh tính reviewer với quyền cần thiết.
-4. Role Vault gắn đúng `payments-app` / `payments`, không dùng wildcard rộng cho mọi service account hay namespace.
+1. The Kubernetes cluster supports projected ServiceAccount tokens, and the Pod actually sees the file at the configured path.
+2. Audience `vault` in the projected JWT matches the audience required by the Vault role; if using another audience, configure both sides consistently.
+3. Vault can reach the Kubernetes API to call TokenReview and has a reviewer identity with the necessary permissions.
+4. The Vault role binds specifically to `payments-app` / `payments`, avoiding broad wildcards across all service accounts or namespaces.
 
-Ví dụ tạo role ở **Vault** (giả định Kubernetes auth config đã được thiết lập và policy `payments-kv-read` đã tồn tại):
+Example creating the role in **Vault** (assuming Kubernetes auth config is already set up and policy `payments-kv-read` exists):
 
 ```bash
 vault write auth/kubernetes/role/payments-read \
@@ -131,11 +131,11 @@ vault write auth/kubernetes/role/payments-read \
   token_max_ttl=1h
 ```
 
-Policy cấp cho Vault client token nên chỉ chứa quyền cần thiết, ví dụ `read` trên `kv-app/data/payments/config`. **Kubernetes RBAC** kiểm soát truy cập Kubernetes API, trong khi **Vault policy** kiểm soát secrets engine; hai lớp phân quyền này độc lập. Reviewer Kubernetes phải có quyền gọi `TokenReview` (thông thường qua `system:auth-delegator`) theo kiến trúc của hệ thống.
+The policy granted to the Vault client token should include only necessary permissions, e.g., `read` on `kv-app/data/payments/config`. **Kubernetes RBAC** governs Kubernetes API access, whereas **Vault policies** govern secrets engines; these two authorization layers are independent. The Kubernetes reviewer must have permission to call `TokenReview` (usually via `system:auth-delegator`) per your system architecture.
 
-## 5. Spring Cloud Vault: cấu hình cho vòng đời token
+## 5. Spring Cloud Vault: Configuration for Token Lifecycle
 
-Nếu ứng dụng dùng Spring Cloud Vault với `VaultTemplate` được Spring quản lý, cấu hình chính nằm trong `application.yml`:
+If the application uses Spring Cloud Vault with a Spring-managed `VaultTemplate`, the main configuration lives in `application.yml`:
 
 ```yaml
 spring:
@@ -154,27 +154,27 @@ spring:
           expiry-threshold: 20s
 ```
 
-Giải thích:
+Explanation:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.cloud.vault.authentication=KUBERNETES` | Sử dụng ServiceAccount JWT của Pod để đăng nhập Vault theo role. |
-| `kubernetes.kubernetes-path` | Mount của Kubernetes auth method; `kubernetes` là ví dụ mặc định. |
-| `kubernetes.role` | Tên Vault role sẽ dùng tại `/auth/kubernetes/login`. |
-| `kubernetes.service-account-token-file` | Đường dẫn JWT **được kubelet duy trì**; phải trùng với `volumeMount` ở Pod. |
-| `session.lifecycle.enabled` | Bật quản lý vòng đời Vault login token, mặc định đã bật trong Spring Cloud Vault. |
-| `refresh-before-expiry` | Khoảng thời gian cố gắng làm mới Vault token trước khi hết hạn. |
-| `expiry-threshold` | Ngưỡng dưới đó session token được xem là không còn đủ TTL để dùng; nên lớn hơn `refresh-before-expiry`. |
+| `spring.cloud.vault.authentication=KUBERNETES` | Uses the Pod's ServiceAccount JWT to log in to Vault under the role. |
+| `kubernetes.kubernetes-path` | Mount of the Kubernetes auth method; `kubernetes` is the default example. |
+| `kubernetes.role` | Vault role name used at `/auth/kubernetes/login`. |
+| `kubernetes.service-account-token-file` | JWT path **maintained by the kubelet**; must match the Pod's `volumeMount`. |
+| `session.lifecycle.enabled` | Enables Vault login token lifecycle management; enabled by default in Spring Cloud Vault. |
+| `refresh-before-expiry` | Lead time before expiration when renewal is attempted on the Vault token. |
+| `expiry-threshold` | Threshold below which a session token is considered to have insufficient remaining TTL; should be greater than `refresh-before-expiry`. |
 
-`refresh-before-expiry: 10s` và `expiry-threshold: 20s` là tham số minh họa. Cần điều chỉnh theo TTL do Vault role thực tế cấp, độ trễ mạng và hành vi lỗi. Không dùng khoảng refresh lớn hơn gần toàn bộ TTL của token quá ngắn.
+`refresh-before-expiry: 10s` and `expiry-threshold: 20s` are illustrative parameters. Tune them based on the actual TTL issued by your Vault role, network latency, and error behavior. Do not set a refresh window almost as large as a very short token's entire TTL.
 
-Spring Cloud Vault thông thường sử dụng `LifecycleAwareSessionManager` để quản lý đăng nhập, renew và re-login. Khi Vault client token còn khả năng gia hạn, session manager cố gia hạn theo lịch; nếu token hết hiệu lực hoặc không thể renew và state bị loại bỏ, lần lấy session token tiếp theo sẽ dẫn đến một lần đăng nhập mới. Việc login mới đòi hỏi **Kubernetes JWT đang còn hiệu lực**. Một lỗi mạng kéo dài vẫn có thể làm lần login thất bại; cấu hình lifecycle không bảo đảm mọi request sẽ luôn thành công. Tham khảo hành vi theo phiên bản Spring Vault/Spring Cloud Vault đang sử dụng.
+Spring Cloud Vault typically uses `LifecycleAwareSessionManager` to manage login, renewal, and re-login. While the Vault client token remains renewable, the session manager attempts scheduled renewal; if the token expires or cannot be renewed and state is cleared, the next retrieval of a session token triggers a fresh login. A fresh login requires a **currently valid Kubernetes JWT**. A prolonged network outage can still cause login to fail; lifecycle configuration does not guarantee every request will always succeed. Consult behavior for your exact Spring Vault/Spring Cloud Vault version.
 
-> Nếu ứng dụng chỉ dùng thư viện **Spring Vault Core**, không dùng auto-configuration của Spring Cloud Vault, bạn cần tự cấu hình `ClientAuthentication` và một `SessionManager` phù hợp. Đừng thay vòng đời này bằng một Vault token cố định cấu hình trong code hoặc biến môi trường.
+> If the application uses only **Spring Vault Core** without Spring Cloud Vault auto-configuration, you must configure `ClientAuthentication` and an appropriate `SessionManager` yourself. Do not replace this lifecycle with a static Vault token hard-coded or placed in an environment variable.
 
-## 6. Spring Vault Core: luôn đọc JWT hiện hành khi đăng nhập
+## 6. Spring Vault Core: Always Read the Current JWT at Login
 
-Spring Vault có `KubernetesAuthenticationOptions` và `KubernetesServiceAccountTokenFile` để đọc JWT từ file trong Pod. Khi tạo `ClientAuthentication` theo cách thủ công, một phương thức trong cấu hình kế thừa `AbstractVaultConfiguration` có thể sử dụng:
+Spring Vault provides `KubernetesAuthenticationOptions` and `KubernetesServiceAccountTokenFile` to read the JWT from a file inside the Pod. When wiring `ClientAuthentication` manually, a method in a configuration extending `AbstractVaultConfiguration` can use:
 
 ```java
 import org.springframework.vault.authentication.ClientAuthentication;
@@ -192,76 +192,76 @@ public ClientAuthentication clientAuthentication() {
                             "/var/run/secrets/vault/token"))
                     .build();
 
-    // vaultClient() là client do AbstractVaultConfiguration cung cấp
-    // ở các phiên bản Spring Vault mới.
+    // vaultClient() is provided by AbstractVaultConfiguration
+    // in newer Spring Vault versions.
     return new KubernetesAuthentication(options, vaultClient());
 }
 ```
 
-Đây là **đoạn trích phương thức** của một lớp cấu hình Spring Vault, không phải một Java file độc lập. Kiểu `vaultClient()` và constructor của `KubernetesAuthentication` có thể khác giữa các dòng Spring Vault; ví dụ theo API mới, còn các phiên bản cũ dùng `RestOperations`. Với Spring Cloud Vault, ưu tiên cấu hình tự động ở mục trước để tránh khai báo hai bean authentication/session cạnh tranh nhau.
+This is a **method excerpt** from a Spring Vault configuration class, not a standalone Java file. `vaultClient()` and `KubernetesAuthentication` constructors can vary across Spring Vault lines; this example follows modern APIs, while older versions use `RestOperations`. With Spring Cloud Vault, prefer the auto-configuration in the previous section to avoid declaring two competing authentication/session beans.
 
-`KubernetesServiceAccountTokenFile` thực hiện vai trò `Supplier<String>` đọc credential qua resource. Điều cần giữ là **supplier dựa trên file token đang được xoay vòng**, thay vì gọi `Files.readString(...)` một lần lúc tạo bean rồi đưa kết quả tĩnh vào mọi lần đăng nhập. Sau khi session cũ hết hạn, `KubernetesAuthentication` phải nhận token JWT đang có tại đường dẫn file hiện hành.
+`KubernetesServiceAccountTokenFile` acts as a `Supplier<String>` reading the credential from the resource. The key invariant is a **supplier backed by the rotating token file**, rather than calling `Files.readString(...)` once when creating the bean and feeding a static string into every login. After an old session expires, `KubernetesAuthentication` must receive the JWT currently present at the active file path.
 
-### Luồng trạng thái của ứng dụng
+### Application State Flow
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Booting: Pod được tạo
-    Booting --> LoggedIn: JWT hợp lệ, Vault login thành công
-    Booting --> AuthUnavailable: JWT thiếu hoặc Vault login lỗi
-    LoggedIn --> LoggedIn: Vault token còn hạn hoặc renew thành công
-    LoggedIn --> ReauthRequired: Vault token hết hạn / bị revoke / renew thất bại
-    ReauthRequired --> LoggedIn: Đọc JWT mới, login thành công
-    ReauthRequired --> AuthUnavailable: JWT hết hạn, policy sai, TokenReview/Vault lỗi
-    AuthUnavailable --> LoggedIn: Retry có giới hạn, khôi phục xác thực
-    LoggedIn --> [*]: Pod dừng / ứng dụng shutdown
-    AuthUnavailable --> [*]: Pod dừng
+    [*] --> Booting: Pod created
+    Booting --> LoggedIn: Valid JWT, Vault login succeeds
+    Booting --> AuthUnavailable: Missing JWT or Vault login error
+    LoggedIn --> LoggedIn: Vault token valid or renewed
+    LoggedIn --> ReauthRequired: Vault token expired / revoked / renew failed
+    ReauthRequired --> LoggedIn: Read fresh JWT, login succeeds
+    ReauthRequired --> AuthUnavailable: Expired JWT, wrong policy, TokenReview/Vault error
+    AuthUnavailable --> LoggedIn: Bounded retry, auth recovered
+    LoggedIn --> [*]: Pod stopped / app shutdown
+    AuthUnavailable --> [*]: Pod stopped
 ```
 
-Trên ứng dụng production, `AuthUnavailable` nên được phản ánh qua trạng thái phục vụ request và thông báo lỗi thích hợp. Không ép mọi thất bại Vault thành trạng thái buộc Kubernetes khởi động lại Pod ngay lập tức; đó có thể là sự cố chung của Vault, TokenReview hoặc mạng.
+In production apps, `AuthUnavailable` should be reflected through serving readiness/status and appropriate error responses. Do not force every Vault outage to trigger immediate Kubernetes Pod restarts; the fault could be a shared Vault, TokenReview, or network incident.
 
-## 7. Kịch bản 1: Vault client token hết hạn trong khi Pod vẫn chạy
+## 7. Scenario 1: Vault Client Token Expires While the Pod Keeps Running
 
-Giả sử Vault role cấp Vault token với TTL 20 phút. Trong khi đó projected Kubernetes JWT có TTL yêu cầu 60 phút. Ứng dụng đọc KV secret ở phút thứ 2; đến gần phút 20, có ba khả năng:
+Suppose the Vault role issues a Vault token with a 20-minute TTL, while the projected Kubernetes JWT has a requested 60-minute TTL. The application reads a KV secret at minute 2; approaching minute 20, there are three possibilities:
 
-1. **Vault token renewable và renew được:** session manager gửi yêu cầu gia hạn, nhận TTL mới rồi tiếp tục dùng session. Không cần lấy Kubernetes JWT mới chỉ để renew Vault token.
-2. **Vault token không thể renew hoặc đã hết hạn:** session manager bỏ session cũ và thực hiện Kubernetes login mới khi cần. Mỗi lần login phải lấy lại JWT từ projected file, vì JWT ban đầu có thể đã được thay bởi kubelet.
-3. **Vault hoặc Kubernetes TokenReview đang lỗi:** cả renew hoặc login mới có thể thất bại. Request sử dụng secret có thể lỗi cho đến khi hạ tầng phục hồi; cần quan sát, retry theo giới hạn và khôi phục theo quy trình vận hành.
+1. **Vault token is renewable and renews successfully:** the session manager sends a renewal request, receives an updated TTL, and continues using the session. No new Kubernetes JWT is needed solely to renew a Vault token.
+2. **Vault token cannot be renewed or has expired:** the session manager discards the old session and performs a fresh Kubernetes login when needed. Each login must re-read the JWT from the projected file, as the original JWT may have been replaced by the kubelet.
+3. **Vault or Kubernetes TokenReview is failing:** both renewal and new login may fail. Requests needing secrets may fail until infrastructure recovers; observability, bounded retries, and operational recovery procedures are required.
 
-Một thời điểm minh họa:
+Illustrative timeline:
 
-| Thời điểm | Sự kiện | Cách ứng dụng xử lý |
+| Time | Event | How the app handles it |
 |---|---|---|
-| T+0 | Pod nhận JWT A, Vault login cấp token V1 | Session manager giữ V1. |
-| T+19 phút | V1 gần hết TTL | Cố renew nếu có quyền và còn trong giới hạn TTL. |
-| T+48 phút | Kubelet có thể đã thay JWT A bằng JWT B | Đường dẫn file vẫn giữ nguyên; nội dung đã đổi. |
-| T+65 phút | Session manager cần login mới | Đọc JWT **B hoặc JWT hiện hành khác** và nhận Vault token V2. |
+| T+0 | Pod receives JWT A; Vault login issues token V1 | Session manager holds V1. |
+| T+19 min | V1 nears TTL expiration | Attempts renewal if permitted and within TTL caps. |
+| T+48 min | Kubelet may have replaced JWT A with JWT B | File path stays the same; contents have changed. |
+| T+65 min | Session manager needs a new login | Reads JWT **B or another current JWT** and receives Vault token V2. |
 
-Các mốc chỉ dùng để minh họa. TTL thực tế và thời điểm rotate/renew phụ thuộc Kubernetes, Vault role, auth method và độ trễ hệ thống. `token_max_ttl`, `token_explicit_max_ttl` hoặc policy của Vault có thể chặn gia hạn vượt giới hạn; khi đó đăng nhập mới là điều bình thường.
+Timestamps are illustrative only. Actual TTLs and rotation/renewal timing depend on Kubernetes, the Vault role, auth method, and system latency. `token_max_ttl`, `token_explicit_max_ttl`, or Vault policies can block renewal past limits; a fresh login at that point is normal.
 
-**Không tạo retry vô hạn ngay trong luồng request** với `while(true)` hay gọi `/auth/kubernetes/login` trên mọi lần đọc KV. Session manager đã hỗ trợ chia sẻ Vault token giữa các request và đồng bộ việc lấy token. Nếu dịch vụ có nhiều replica, nên giới hạn tốc độ retry, áp dụng exponential backoff với jitter cho các lỗi tạm thời, tránh tạo đợt login đồng thời khi Vault mới phục hồi.
+**Do not build unbounded retries directly in the request path** with `while(true)` or call `/auth/kubernetes/login` on every KV read. The session manager already shares Vault tokens across requests and synchronizes token acquisition. For services with multiple replicas, rate-limit retries and apply exponential backoff with jitter on transient errors to avoid a simultaneous login storm when Vault recovers.
 
-## 8. Kịch bản 2: Pod khởi động lại, rollout hoặc bị thay thế
+## 8. Scenario 2: Pod Restart, Rollout, or Replacement
 
-Khi Pod bị xóa và Pod mới được tạo bởi Deployment, nó có **vòng đời và token ServiceAccount riêng**. Dù ServiceAccount name/namespace vẫn như cũ, token mới có thể ràng buộc với Pod mới. Vault client token của tiến trình cũ **không cần và không nên** được chia sẻ cho Pod mới.
+When a Pod is deleted and a new Pod is created by a Deployment, it has its **own lifecycle and ServiceAccount token**. Even though the ServiceAccount name/namespace stay the same, the new token may be bound to the new Pod. The old process's Vault client token **does not need to be—and should not be—shared** with the new Pod.
 
-Trình tự kỳ vọng:
+Expected sequence:
 
-1. Scheduler tạo Pod mới và kubelet mount projected ServiceAccount JWT vào đường dẫn được cấu hình.
-2. Ứng dụng Spring bắt đầu; Vault session chưa có hoặc bắt đầu một vòng xác thực mới.
-3. `KubernetesAuthentication` đọc JWT đang mount, gửi `role` + `jwt` tới Vault `auth/kubernetes/login`.
-4. Vault xác minh JWT qua Kubernetes TokenReview, đối chiếu ServiceAccount, namespace và audience với role, rồi cấp Vault client token mới.
-5. Ứng dụng đọc được những secrets bắt buộc trước khi sẵn sàng phục vụ request; readiness chuyển sang trạng thái phù hợp.
+1. The scheduler creates the new Pod and the kubelet mounts the projected ServiceAccount JWT at the configured path.
+2. The Spring application starts; no Vault session exists yet, starting a fresh authentication cycle.
+3. `KubernetesAuthentication` reads the mounted JWT and sends `role` + `jwt` to Vault's `auth/kubernetes/login`.
+4. Vault verifies the JWT via Kubernetes TokenReview, checks ServiceAccount, namespace, and audience against the role, and issues a new Vault client token.
+5. The application reads required secrets before becoming ready to serve traffic; readiness transitions accordingly.
 
-Nếu shutdown êm, session manager có thể revoke Vault **service token** của phiên cũ khi kết thúc. Nếu Pod bị kill hoặc node mất điện, không thể giả định Vault token cũ đã được revoke tức thì: token có thể còn hiệu lực đến khi hết TTL hoặc bị thu hồi từ phía Vault. Chính sách TTL và nguyên tắc ít quyền nhất là biện pháp giảm thiểu rủi ro cho các trường hợp đó.
+During a graceful shutdown, the session manager may revoke the old session's Vault **service token** on exit. If a Pod is killed or a node loses power, do not assume the old Vault token was revoked instantaneously: it may remain valid until its TTL expires or Vault revokes it. Tight TTLs and least-privilege policies mitigate those cases.
 
-### Readiness và liveness
+### Readiness and Liveness
 
-- **Readiness** phản ánh Pod có đáp ứng các tác vụ yêu cầu Vault/secret hay chưa. Khi chưa lấy được credential bắt buộc, Pod có thể ở `NotReady` thay vì nhận lưu lượng rồi trả lỗi hàng loạt.
-- **Liveness** nên kiểm tra tiến trình còn hoạt động, tránh phụ thuộc trực tiếp vào việc Vault có đang phục vụ hay không. Nếu Vault tạm bị gián đoạn, liveness gắn chặt với Vault sẽ tạo vòng lặp restart trên tất cả replica.
-- **Startup probe** có thể hữu ích nếu khởi động phải tải cấu hình/secret qua Vault và cần thêm thời gian. Nếu Spring Config Data import bắt buộc lấy dữ liệu Vault trước khi tạo web server, lỗi Vault lúc bootstrap có thể làm app startup thất bại; cân nhắc chính sách retry/restart và startup timeout theo yêu cầu sản phẩm.
+- **Readiness** reflects whether the Pod can handle requests requiring Vault/secrets. Before required credentials are obtained, the Pod can stay `NotReady` rather than taking traffic and failing in bulk.
+- **Liveness** should check whether the process itself is alive, avoiding direct dependence on Vault availability. If Vault suffers a brief outage, coupling liveness tightly to Vault triggers restart loops across all replicas.
+- **Startup probes** can help if startup must load config/secrets via Vault and needs extra time. If Spring Config Data import requires fetching Vault data before starting the web server, a Vault error at bootstrap can fail app startup; size retry/restart policies and startup timeouts for production needs.
 
-Để quan sát rollout (không in token):
+To observe a rollout (without printing tokens):
 
 ```bash
 kubectl -n payments rollout restart deployment/payments-api
@@ -270,86 +270,86 @@ kubectl -n payments get pods -l app=payments-api
 kubectl -n payments logs deployment/payments-api --since=10m
 ```
 
-Trong production, chỉ chạy `rollout restart` khi có chủ đích vận hành; để kiểm thử restart, dùng một namespace cô lập. Log phải đủ cho thấy tiến trình login/renew thất bại hay thành công **mà không lộ JWT, `X-Vault-Token`, dữ liệu KV hoặc lease credential**.
+In production, run `rollout restart` only with operational intent; to test restarts, use an isolated namespace. Logs should show login/renewal progress, successes, or failures **without exposing JWTs, `X-Vault-Token`, KV data, or lease credentials**.
 
-## 9. Kịch bản 3: JWT hết hạn hoặc TokenReview không còn hoạt động
+## 9. Scenario 3: Expired JWT or Broken TokenReview
 
-Đây là tình huống dễ bị nhầm với việc Vault client token hết hạn. Khi `auth/kubernetes/login` không thành công, xem xét **hai danh tính** có thể hết hạn:
+This scenario is easily mistaken for an expired Vault client token. When `auth/kubernetes/login` fails, examine **two identities** that could have expired:
 
-| Căn nguyên | Triệu chứng | Kiểm tra và khắc phục |
+| Root cause | Symptoms | Check and resolution |
 |---|---|---|
-| App dùng **JWT cũ** đã bị xoay vòng | Đăng nhập đầu tiên thành công, vài giờ sau re-login thất bại dù file trên disk đã thay đổi | Kiểm tra supplier có đọc lại file mỗi lần login; bỏ cơ chế cache JWT tĩnh. |
-| Kubelet không xoay vòng được JWT | File token quá hạn, Pod không thể login khi Vault token hết TTL | Kiểm tra token volume và sự cố Kubernetes API/kubelet; khôi phục việc xoay vòng. |
-| JWT `aud` không khớp Vault role | `login` bị từ chối ngay từ đầu hoặc sau khi đổi cấu hình | So sánh `audience` trong projected volume và Vault Kubernetes auth role; kiểm tra TokenReview audience. |
-| ServiceAccount/namespace không khớp role | Vault từ chối JWT dù token đúng chữ ký | Đối chiếu tên SA, namespace và các ràng buộc Vault role. |
-| **Reviewer JWT** của Vault hết hạn | Nhiều Pod đồng loạt không thể đăng nhập mới; những Pod có Vault token còn hiệu lực có thể vẫn hoạt động | Kiểm tra cấu hình `auth/kubernetes/config`, TokenReview quyền `system:auth-delegator`, thời hạn reviewer JWT và kết nối tới Kubernetes API. |
-| Pod cũ bị xóa nhưng JWT vẫn được tái sử dụng | Đăng nhập bằng JWT bị ràng buộc Pod cũ thất bại | Pod mới phải dùng token mới của chính nó; không cache/copy JWT của Pod cũ. |
+| App uses an **old JWT** that was rotated away | First login succeeds; re-login fails hours later even though the file on disk changed | Verify the supplier re-reads the file on every login; remove static JWT caching. |
+| Kubelet fails to rotate the JWT | Token file expired; Pod cannot log in once Vault token TTL expires | Check token volume and Kubernetes API/kubelet health; restore rotation. |
+| JWT `aud` mismatches Vault role | `login` rejected immediately or after config change | Compare `audience` in the projected volume and Vault Kubernetes auth role; check TokenReview audience. |
+| ServiceAccount/namespace mismatches role | Vault rejects JWT despite valid signature | Compare SA name, namespace, and Vault role constraints. |
+| Vault's **reviewer JWT** expired | Multiple Pods fail new logins simultaneously; Pods holding valid Vault tokens may keep working | Check `auth/kubernetes/config`, TokenReview `system:auth-delegator` permissions, reviewer JWT lifetime, and Kubernetes API connectivity. |
+| Old Pod deleted while its JWT is reused | Login with a JWT bound to the deleted Pod fails | New Pods must use their own fresh tokens; never cache/copy an old Pod's JWT. |
 
-Với Vault chạy **bên trong Kubernetes**, tài liệu HashiCorp hướng dẫn cho Vault phiên bản hỗ trợ có thể sử dụng service account token cục bộ làm reviewer và đọc lại file theo chu kỳ; tránh lưu một reviewer JWT ngắn hạn cố định trong cấu hình. Với Vault chạy bên ngoài cluster, phải thiết kế riêng cách cung cấp và làm mới reviewer credential, hoặc cấu hình mô hình TokenReview phù hợp với yêu cầu RBAC. Đừng phát tán đặc quyền `system:auth-delegator` cho tất cả workload nếu kiến trúc chỉ cần một reviewer riêng.
+When Vault runs **inside Kubernetes**, HashiCorp's docs explain that supported Vault versions can use the local service account token as reviewer and re-read the file periodically; avoid storing a static short-lived reviewer JWT in config. When Vault runs outside the cluster, design a dedicated way to supply and refresh reviewer credentials, or configure a TokenReview model matching your RBAC requirements. Do not grant `system:auth-delegator` broadly to all workloads when the architecture only needs one dedicated reviewer.
 
-Một cách kiểm tra **sự hiện diện** của file JWT trong container mà không in nội dung:
+One way to verify the **presence** of the JWT file inside a container without printing its contents:
 
 ```bash
 kubectl -n payments exec deployment/payments-api -- \
   sh -c 'test -s /var/run/secrets/vault/token && echo token-file-present'
 ```
 
-Lệnh chỉ hữu ích nếu image có `sh` và quyền đọc file theo user hiện hành. Không dùng `cat` file token hoặc đẩy JWT lên hệ thống giám sát để chẩn đoán. Nếu cần đối chiếu claim `aud`/`exp`, thực hiện trong môi trường kiểm soát với công cụ không log token và chỉ hiển thị những trường cần thiết.
+This command only works if the image includes `sh` and the active user has read permission. Never `cat` the token file or ship the JWT to monitoring systems for debugging. If you must inspect `aud`/`exp` claims, do so in a controlled environment with tooling that does not log tokens and displays only the needed fields.
 
-## 10. Xử lý lỗi ở ranh giới VaultTemplate và dịch vụ ứng dụng
+## 10. Error Handling at the Boundary of VaultTemplate and Application Services
 
-Ứng dụng có thể gặp `VaultException` và những ngoại lệ liên quan đến HTTP status, network hoặc authentication từ Spring Vault. `401` và `403` thường cần được điều tra cùng **request nào thất bại**: `auth/kubernetes/login`, `auth/token/renew-self` hay một request KV/Transit/PKI sau login. Chỉ nhìn status code là chưa đủ để kết luận JWT hết hạn.
+The application may encounter `VaultException` and exceptions related to HTTP status, network, or authentication from Spring Vault. `401` and `403` should usually be investigated alongside **which request failed**: `auth/kubernetes/login`, `auth/token/renew-self`, or a post-login KV/Transit/PKI request. Status code alone is not enough to conclude the JWT expired.
 
-| Vị trí xảy ra lỗi | Nguyên nhân thường gặp | Hành động phù hợp |
+| Failure location | Common cause | Appropriate action |
 |---|---|---|
-| `auth/kubernetes/login` | JWT hết hạn, audience/role không khớp, reviewer lỗi, Vault không truy cập Kubernetes API | Phân loại lỗi tạm thời và lỗi cấu hình; kiểm tra JWT file, role, TokenReview, Vault audit. |
-| `auth/token/renew-self` | Vault token không renewable, vượt max TTL, token bị revoke, Vault tạm gián đoạn | Để session manager quản lý invalidation/re-login; không tạo vòng renew vô hạn. |
-| `kv-app/data/...` sau khi login | Vault token hết hạn hoặc policy không có `read` | Xác minh lifecycle session và Vault ACL. `403` sau login có thể là thiếu quyền, **không tự động coi là JWT hết hạn**. |
-| Các request đồng loạt timeout | Vault, DNS, TLS hoặc mạng cluster gặp sự cố | Timeout hợp lý, retry có backoff và metric; giữ readiness phù hợp. |
-| Kết nối được nhưng `404` secret | Secret path/mount không tồn tại hoặc secret đã bị xóa | Xử lý như lỗi dữ liệu/cấu hình; đăng nhập lại thường không giải quyết được. |
+| `auth/kubernetes/login` | Expired JWT, audience/role mismatch, reviewer error, Vault cannot reach Kubernetes API | Separate transient vs. config errors; check JWT file, role, TokenReview, Vault audit. |
+| `auth/token/renew-self` | Non-renewable Vault token, exceeded max TTL, revoked token, brief Vault outage | Let session manager handle invalidation/re-login; do not create an infinite renew loop. |
+| `kv-app/data/...` after login | Expired Vault token or policy lacks `read` | Verify session lifecycle and Vault ACLs. A post-login `403` may be missing permissions, **do not assume JWT expiration automatically**. |
+| Requests time out in bulk | Vault, DNS, TLS, or cluster network outage | Reasonable timeouts, backoff retries, and metrics; maintain accurate readiness. |
+| Connects fine, `404` on secret | Secret path/mount does not exist or secret was deleted | Handle as a data/config error; re-logging in normally will not fix it. |
 
-Hướng dẫn xử lý trong Java:
+Java handling guidelines:
 
-1. **Để Spring Vault quản lý token:** không tự bắt mọi `VaultException` rồi gửi `auth/kubernetes/login` bằng một JWT đã cache.
-2. **Phân loại lỗi:** authentication/authorization khác với timeout hoặc secret missing; ghi mã lỗi và request path được chuẩn hóa, tránh log giá trị nhạy cảm.
-3. **Retry có giới hạn:** áp dụng tại ranh giới nghiệp vụ cho request đọc an toàn khi lỗi tạm thời, với exponential backoff, jitter và deadline tổng. Đánh giá riêng tính idempotent của các thao tác ghi/Transit/PKI.
-4. **Fail theo chính sách:** nếu secret bắt buộc không khả dụng, không tự chuyển sang hard-code secret hoặc bỏ qua quyền truy cập. Có thể từ chối tác vụ nhạy cảm cho đến khi phục hồi.
+1. **Let Spring Vault manage tokens:** do not catch every `VaultException` yourself and send `auth/kubernetes/login` with a cached JWT.
+2. **Classify errors:** authentication/authorization differs from timeouts or missing secrets; log error codes and normalized request paths while avoiding sensitive values.
+3. **Bounded retries:** apply at the business boundary for safe read requests during transient errors, with exponential backoff, jitter, and an overall deadline. Evaluate idempotency separately for write/Transit/PKI operations.
+4. **Fail by policy:** if a required secret is unavailable, never fall back to a hard-coded secret or bypass access controls. Refuse sensitive operations until recovery.
 
-Việc bật lifecycle token không tự cập nhật giá trị đã inject vào `@Value` hoặc bản sao secret lưu trong bộ nhớ ứng dụng. **Vault client token**, **KV secret rotation** và **dynamic secret lease renewal** là ba luồng khác nhau. Đối với dynamic leases, xem xét `SecretLeaseContainer` hay cơ chế refresh riêng, và với cấu hình KV đã nạp vào Spring Environment cần chiến lược reload theo đúng thời điểm yêu cầu.
+Enabling token lifecycle does not automatically update values already injected into `@Value` or secret copies cached in application memory. **Vault client token**, **KV secret rotation**, and **dynamic secret lease renewal** are three distinct flows. For dynamic leases, look at `SecretLeaseContainer` or dedicated refresh mechanisms, and for KV configuration loaded into the Spring Environment, design a reload strategy aligned with your requirements.
 
-## 11. Giám sát, cảnh báo và an toàn vận hành
+## 11. Monitoring, Alerting, and Operational Safety
 
-Theo dõi đủ dữ liệu để trả lời: "lỗi là do Vault token, Kubernetes JWT, TokenReview hay mạng?"
+Track enough signal to answer: "is the failure caused by the Vault token, Kubernetes JWT, TokenReview, or the network?"
 
-| Tín hiệu | Cách sử dụng |
+| Signal | How to use it |
 |---|---|
-| Tỷ lệ login thành công/thất bại của `auth/kubernetes/login` | Phát hiện lỗi ràng buộc SA/role/audience, reviewer JWT hoặc Vault connectivity. |
-| Tỷ lệ renew thành công/thất bại và số lần re-login | Phân biệt renew thường lệ với re-auth tăng đột biến. |
-| TTL còn lại của Vault token ở mức tổng hợp | Phát hiện token gần hết hạn bất thường; không xuất token value/accessor như nhãn metric. |
-| Readiness và số lần restart theo Deployment/namespace | Xác định lỗi tập trung sau rollout hoặc Vault outage. |
-| Vault audit log và request ID | Tra cứu actor, auth path, error code theo quyền truy cập audit; tránh dùng audit raw payload trong dashboard rộng. |
-| TokenReview failure trên Vault/Kubernetes API | Xác nhận reviewer token, RBAC hay endpoint Kubernetes gặp lỗi. |
+| Success/failure rate of `auth/kubernetes/login` | Detects SA/role/audience binding errors, reviewer JWT failures, or Vault connectivity issues. |
+| Renewal success/failure rate and re-login counts | Separates routine renewals from spikes in re-authentication. |
+| Aggregate remaining Vault token TTL | Detects tokens nearing expiration abnormally; never export token values/accessors as metric labels. |
+| Readiness and restart counts by Deployment/namespace | Pinpoints concentrated failures after rollouts or Vault outages. |
+| Vault audit logs and request IDs | Trace actor, auth path, and error code per audit access rules; avoid exposing raw audit payloads in broad dashboards. |
+| TokenReview failures on Vault/Kubernetes API | Confirms failures in the reviewer token, RBAC, or Kubernetes endpoint. |
 
-Metric nên dùng nhãn có độ phân biệt vừa phải như `operation=login|renew|read`, `result=success|failure`, `namespace`, `service`, `reason_category`. Không dùng JWT, Vault token, toàn bộ secret path chứa dữ liệu cá nhân hoặc request ID làm nhãn metric vì có thể gây rò rỉ và độ phân biệt quá cao.
+Metrics should use low-cardinality labels such as `operation=login|renew|read`, `result=success|failure`, `namespace`, `service`, and `reason_category`. Never use JWTs, Vault tokens, full secret paths containing personal data, or request IDs as metric labels, as doing so risks leaks and excessive cardinality.
 
-Đặt cảnh báo khi số login thất bại tăng liên tục, đặc biệt khi xảy ra **đồng thời trên nhiều replica/namespace**; đó là tín hiệu lỗi ở Vault Kubernetes auth, reviewer hoặc Kubernetes API. Một replica lỗi riêng lẻ sau restart lại gợi ý cấu hình Pod, ServiceAccount, volume mount hoặc mạng của nó.
+Alert when login failures rise continuously, especially when occurring **simultaneously across multiple replicas/namespaces**; that signals a Vault Kubernetes auth, reviewer, or Kubernetes API issue. A single replica failing after restart points instead to that Pod's configuration, ServiceAccount, volume mount, or networking.
 
-## 12. Thực hành và kiểm thử tích hợp
+## 12. Practice and Integration Testing
 
-Trong namespace thử nghiệm có Vault và Kubernetes auth được cấu hình, hãy xác minh tối thiểu các tình huống sau. Dùng secret mẫu, role và policy tách biệt với môi trường production.
+In a test namespace with Vault and Kubernetes auth configured, verify at least the following scenarios. Use sample secrets, roles, and policies isolated from production.
 
-| Ca kiểm thử | Cách tạo tình huống | Kết quả mong đợi |
+| Test case | How to reproduce | Expected result |
 |---|---|---|
-| Đăng nhập lần đầu | Tạo Deployment sử dụng projected JWT và role đúng | `VaultTemplate` đọc thành công secret được policy cho phép; Pod trở thành Ready sau khi đã có dữ liệu cần thiết. |
-| Vault token gần hết hạn | Role có TTL ngắn trong test và cho phép renew | Session manager renew trước expiry; ứng dụng tiếp tục phục vụ read. |
-| Re-login sau khi token không renew được | Role dùng TTL/max TTL ngắn, hoặc thu hồi token test có kiểm soát | Session manager tạo phiên mới bằng JWT **còn hợp lệ**; ứng dụng đọc secret trở lại. |
-| JWT được kubelet rotate | Giảm `expirationSeconds` ở namespace test theo giới hạn cluster, quan sát qua nhiều chu kỳ | Sau JWT rotation, lần re-login tiếp theo vẫn thành công vì supplier đọc file hiện hành. |
-| Pod restart/rollout | `kubectl rollout restart` trên Deployment test | Pod mới có JWT và Vault token mới, không cần copy token của Pod cũ. |
-| Vault tạm không sẵn sàng | Chặn kết nối Vault trong môi trường test có kiểm soát | Log/metric thể hiện lỗi, không lộ token; retry có giới hạn, readiness phản ánh khả năng phục vụ. |
-| Role sai hoặc thiếu Vault policy | Đổi sang role không bound đúng SA/namespace hoặc thiếu quyền `read` trong test | Login hoặc đọc secret bị từ chối đúng vị trí, không cấp thêm đặc quyền ngoài phạm vi. |
-| Reviewer token/RBAC lỗi | Tắt quyền TokenReview trên một cấu hình Vault test riêng | Nhiều login mới thất bại; hệ thống phân biệt được sự cố reviewer với file JWT của một Pod. |
+| Initial login | Create Deployment using projected JWT and right role | `VaultTemplate` reads the policy-permitted secret; Pod becomes Ready after fetching required data. |
+| Vault token nearing expiration | Role has short TTL in test and allows renewal | Session manager renews before expiry; app continues serving reads. |
+| Re-login when token cannot renew | Role uses short TTL/max TTL, or test token revoked in a controlled way | Session manager creates a new session using a **still-valid** JWT; app resumes reading secrets. |
+| Kubelet rotates JWT | Lower `expirationSeconds` in test namespace per cluster limits, observe across cycles | After JWT rotation, subsequent re-login succeeds because the supplier reads the current file. |
+| Pod restart/rollout | `kubectl rollout restart` on test Deployment | New Pod gets a new JWT and Vault token without copying the old Pod's token. |
+| Temporary Vault outage | Block Vault connectivity in a controlled test environment | Logs/metrics reflect errors without leaking tokens; retries are bounded and readiness reflects serviceability. |
+| Wrong role or missing Vault policy | Switch to a role not bound to the SA/namespace or remove `read` permission in test | Login or secret read is denied at the exact right layer without granting extra privileges. |
+| Broken reviewer token/RBAC | Disable TokenReview permission on a dedicated test Vault config | Multiple new logins fail; system distinguishes reviewer outage from a single Pod's JWT file. |
 
-Ví dụ kiểm tra đơn giản bằng Spring Boot Test **chỉ dành cho lần đọc thành công**. Test phải chạy trong môi trường có thể kết nối Vault, với `VaultTemplate` đã cấu hình Kubernetes auth và mount KV v2 `kv-app` có khóa giả `payments/config`:
+Simple Spring Boot Test example **for a successful read only**. The test must run in an environment able to reach Vault, with `VaultTemplate` configured for Kubernetes auth and a KV v2 mount `kv-app` containing dummy key `payments/config`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -371,29 +371,29 @@ class KubernetesVaultAuthenticationIT {
 
         var response = kv.get("payments/config");
 
-        assertNotNull(response, "Secret mẫu cần tồn tại và được phép đọc");
+        assertNotNull(response, "Sample secret must exist and be readable");
     }
 }
 ```
 
-Test trên **không tự chứng minh** JWT rotation, renew, re-login hay Pod restart. Muốn kiểm tra các vòng đời đó, phải chạy test dài hạn hoặc orchestration trên cluster test, theo dõi sự kiện xác thực và kiểm chứng request đọc secret vẫn hoạt động sau mỗi tình huống. Không tạo test bằng cách sửa JWT thật của workload production, vô hiệu hóa policy hoặc in token để kiểm tra.
+The test above **does not by itself prove** JWT rotation, renewal, re-login, or Pod restarts. To verify those lifecycles, run long-lived tests or orchestration on a test cluster, observe authentication events, and verify secret reads still succeed after each scenario. Never build tests by modifying real production workload JWTs, disabling policies, or printing tokens to inspect them.
 
-### Checklist nghiệm thu cho môi trường triển khai
+### Deployment Acceptance Checklist
 
-- [ ] Pod dùng đúng ServiceAccount/namespace; projected token có audience phù hợp với Vault role.
-- [ ] JVM có thể đọc file token hiện hành; không cache JWT cố định lúc startup.
-- [ ] Spring Vault/Cloud Vault có quản lý token lifecycle; renew và re-login được thử bằng TTL ngắn trong môi trường test.
-- [ ] Pod mới login độc lập sau rollout; không chia sẻ Vault token giữa Pod cũ và mới.
-- [ ] Lỗi `403` do policy được phân biệt với lỗi login do JWT/audience/TokenReview.
-- [ ] Readiness, timeout, retry và cảnh báo hoạt động trong sự cố Vault/Kubernetes API.
-- [ ] Không log hoặc xuất metrics chứa JWT, Vault token, secret values; các role/policy tuân thủ quyền tối thiểu.
-- [ ] Secret/lease có chiến lược refresh riêng, không dựa vào việc renew Vault client token để kéo dài mọi tài nguyên.
+- [ ] Pod uses the right ServiceAccount/namespace; projected token has an audience matching the Vault role.
+- [ ] JVM can read the active token file; no static JWT caching at startup.
+- [ ] Spring Vault/Cloud Vault has token lifecycle management enabled; renewal and re-login are tested with short TTLs in a test environment.
+- [ ] New Pods log in independently after rollouts; no Vault token sharing between old and new Pods.
+- [ ] Policy `403` errors are distinguished from login errors caused by JWT/audience/TokenReview.
+- [ ] Readiness, timeouts, retries, and alerts function properly during Vault/Kubernetes API outages.
+- [ ] No logs or metrics contain JWTs, Vault tokens, or secret values; roles/policies follow least privilege.
+- [ ] Secrets/leases have their own refresh strategies instead of relying on Vault client token renewal to extend every resource.
 
-## 13. Tổng kết kiến thức
+## 13. Knowledge Summary
 
-Trong SPRING_VAULT, để ứng dụng Java tiếp tục truy cập HashiCorp Vault qua `VaultTemplate` khi token hết hạn hoặc Pod bị thay thế, cần bảo đảm **ba việc liên tiếp**: kubelet duy trì ServiceAccount JWT, `KubernetesAuthentication` đọc JWT **hiện hành** khi đăng nhập, và `SessionManager` gia hạn hoặc cấp lại Vault client token theo lifecycle. Khi Pod restart, ứng dụng thực hiện xác thực mới bằng JWT của Pod mới; khi JWT rotate, phải dùng file token mới trong lần login sau. Policy ít quyền nhất, kiểm tra TokenReview, giám sát lỗi và kiểm thử trên cluster cô lập giúp vận hành tin cậy trong thực tế.
+In SPRING_VAULT, for a Java application to keep accessing HashiCorp Vault via `VaultTemplate` when tokens expire or Pods are replaced, **three consecutive links** must hold: the kubelet maintains the ServiceAccount JWT, `KubernetesAuthentication` reads the **current** JWT at login time, and `SessionManager` renews or re-issues the Vault client token along its lifecycle. When a Pod restarts, the app performs a fresh authentication with the new Pod's JWT; when the JWT rotates, the next login must read the new token file. Least-privilege policies, TokenReview checks, error monitoring, and testing on isolated clusters enable reliable production operations.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Cloud Vault — [Kubernetes authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html).
 - Spring Cloud Vault — [Session token lifecycle management](https://docs.spring.io/spring-cloud-vault/docs/current/reference/html/#vault.authentication.session-lifecycle).
@@ -402,4 +402,4 @@ Trong SPRING_VAULT, để ứng dụng Java tiếp tục truy cập HashiCorp Va
 - Spring Vault API — [`KubernetesServiceAccountTokenFile`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/KubernetesServiceAccountTokenFile.html).
 - HashiCorp Vault — [Kubernetes auth method](https://developer.hashicorp.com/vault/docs/auth/kubernetes).
 - HashiCorp Vault — [Kubernetes auth HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/kubernetes).
-- Kubernetes — [ServiceAccount tokens](https://kubernetes.io/docs/concepts/security/service-accounts/) và [projected service account token](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/#ServiceAccountTokenProjection).
+- Kubernetes — [ServiceAccount tokens](https://kubernetes.io/docs/concepts/security/service-accounts/) and [projected service account token](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/#ServiceAccountTokenProjection).

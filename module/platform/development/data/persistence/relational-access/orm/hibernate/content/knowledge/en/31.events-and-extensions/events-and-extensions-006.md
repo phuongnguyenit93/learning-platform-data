@@ -1,51 +1,51 @@
-# Bộ sinh giá trị hoặc định danh tùy chỉnh theo SPI được hỗ trợ trong Hibernate
+# Custom Value or Identifier Generators via Supported SPI in Hibernate
 
-Trong ứng dụng Java dùng Hibernate, không phải mọi giá trị được lưu xuống cơ sở dữ liệu đều do người dùng hoặc business service điền trực tiếp. Một số thuộc tính cần được **sinh tự động** tại thời điểm Hibernate thực hiện lệnh `INSERT` hoặc `UPDATE`: khóa chính, mã tham chiếu, correlation code, timestamp, mã nghiệp vụ hoặc giá trị do database trigger/default tạo ra.
+In a Java application using Hibernate, not every value stored in the database is supplied directly by a user or business service. Some attributes must be **generated automatically** when Hibernate executes an `INSERT` or `UPDATE` statement: primary keys, reference codes, correlation codes, timestamps, business codes, or values created by database triggers/defaults.
 
-Ví dụ:
+Examples:
 
-- Một bản ghi `Invoice` cần ID duy nhất trước khi gửi SQL `INSERT`.
-- Một `AuditEvent` cần correlation code sinh đúng một lần khi thêm mới.
-- Một thuộc tính `lastChangedAt` cần được cập nhật khi Hibernate thực hiện UPDATE.
-- Database có cột `created_at DEFAULT CURRENT_TIMESTAMP`, và sau khi INSERT ứng dụng cần đọc lại thời điểm do DB quyết định.
-- Một hệ thống cũ có generator ID riêng, nay muốn chuyển sang extension point hiện đại của Hibernate.
+- An `Invoice` record needs a unique ID before sending the SQL `INSERT`.
+- An `AuditEvent` needs a correlation code generated exactly once when inserted.
+- A `lastChangedAt` attribute needs to be updated when Hibernate executes an UPDATE.
+- The database has a `created_at DEFAULT CURRENT_TIMESTAMP` column, and after INSERT the application needs to read back the timestamp decided by the DB.
+- A legacy system has a custom ID generator and now wants to migrate to Hibernate's modern extension point.
 
-Hibernate cung cấp **Generator SPI** để mở rộng cơ chế sinh giá trị một cách có chủ đích. Trong Hibernate ORM hiện đại, hai nhánh chính là:
+Hibernate provides the **Generator SPI** to extend value generation purposefully. In modern Hibernate ORM, the two main branches are:
 
-- `BeforeExecutionGenerator`: Java tạo giá trị **trước** khi SQL tương ứng được thực thi; giá trị có thể được bind qua JDBC như một thuộc tính bình thường.
-- `OnExecutionGenerator`: database tạo giá trị **trong khi** INSERT/UPDATE được thực thi, chẳng hạn bằng default, trigger, identity hoặc SQL expression; Hibernate phối hợp lấy giá trị vừa sinh.
+- `BeforeExecutionGenerator`: Java generates the value **before** the corresponding SQL is executed; the value can be bound via JDBC like a normal attribute.
+- `OnExecutionGenerator`: the database generates the value **during** `INSERT`/`UPDATE` execution, such as via default, trigger, identity, or SQL expression; Hibernate coordinates retrieving the newly generated value.
 
-Các annotation `@IdGeneratorType` và `@ValueGenerationType` kết nối một custom generator với thuộc tính entity. Đây là các extension points được Hibernate công khai hỗ trợ, tốt hơn việc can thiệp vào chi tiết triển khai nội bộ hoặc tự sửa SQL bằng event listener chỉ để tạo ID.
+The `@IdGeneratorType` and `@ValueGenerationType` annotations connect a custom generator to an entity attribute. These are publicly supported Hibernate extension points, preferable to hooking into internal implementation details or rewriting SQL with an event listener just to create IDs.
 
-**Nguyên tắc quan trọng nhất:** sử dụng generator có sẵn của JPA/Hibernate khi nó đáp ứng yêu cầu. Chỉ viết custom generator nếu business contract thực sự không thể biểu đạt đầy đủ bằng `@GeneratedValue`, `@SequenceGenerator`, `@UuidGenerator`, `@CreationTimestamp`, `@UpdateTimestamp` hoặc `@Generated`.
+**Most important rule:** use built-in JPA/Hibernate generators whenever they meet the requirement. Only write a custom generator if the business contract genuinely cannot be expressed fully using `@GeneratedValue`, `@SequenceGenerator`, `@UuidGenerator`, `@CreationTimestamp`, `@UpdateTimestamp`, or `@Generated`.
 
-> **Phạm vi phiên bản:** các ví dụ dùng `jakarta.persistence` và hướng SPI của Hibernate ORM 6.2–6.6/7.x. `@IdGeneratorType` được giới thiệu ở Hibernate 6.0; giao diện Generator SPI chung với `BeforeExecutionGenerator` và `OnExecutionGenerator` được mô tả từ Hibernate 6.2. Hibernate 5.x có API cũ như `IdentifierGenerator` và `@GenericGenerator`. Hãy đối chiếu Javadocs đúng `hibernate-core` đang chạy trước khi dùng import hoặc chữ ký phương thức.
+> **Version scope:** examples use `jakarta.persistence` and the SPI style of Hibernate ORM 6.2–6.6/7.x. `@IdGeneratorType` was introduced in Hibernate 6.0; the unified Generator SPI with `BeforeExecutionGenerator` and `OnExecutionGenerator` is documented from Hibernate 6.2. Hibernate 5.x had older APIs like `IdentifierGenerator` and `@GenericGenerator`. Check the Javadocs for your exact running `hibernate-core` before using imports or method signatures.
 
 ---
 
-## 1. Phân biệt “giá trị được sinh” với “định danh được sinh”
+## 1. Distinguishing "Generated Value" from "Generated Identifier"
 
-Không phải mọi trường tự sinh đều có cùng yêu cầu.
+Not every auto-generated field shares the same requirements.
 
-| Trường | Ví dụ | Mục đích | Thời điểm sinh thường gặp |
+| Field | Example | Purpose | Typical Generation Timing |
 | --- | --- | --- | --- |
-| Identifier | `id` | Định danh entity ổn định | INSERT, không được thay sau khi tạo |
-| Correlation code | `eventCode` | Theo dõi sự kiện qua dịch vụ | INSERT |
-| Creation timestamp | `createdAt` | Ghi thời điểm tạo | INSERT |
-| Update timestamp | `updatedAt` | Ghi thời điểm cập nhật | INSERT và UPDATE |
-| Version | `@Version` | Optimistic locking | INSERT và UPDATE, theo quy tắc ORM |
-| Database calculated column | `lineTotal` | Giá trị tính từ các cột khác | INSERT/UPDATE ở DB |
-| Business number | `invoiceNumber` | Số hóa đơn theo quy tắc pháp lý/nghiệp vụ | Phụ thuộc state machine, có thể cần service/DB riêng |
+| Identifier | `id` | Stable entity identity | INSERT, must not change after creation |
+| Correlation code | `eventCode` | Trace events across services | INSERT |
+| Creation timestamp | `createdAt` | Record creation time | INSERT |
+| Update timestamp | `updatedAt` | Record modification time | INSERT and UPDATE |
+| Version | `@Version` | Optimistic locking | INSERT and UPDATE, per ORM rules |
+| Database calculated column | `lineTotal` | Value computed from other columns | INSERT/UPDATE in DB |
+| Business number | `invoiceNumber` | Invoice number per legal/business rules | Depends on state machine, may need dedicated service/DB |
 
-**Khóa chính** phải đủ duy nhất và bất biến trong phạm vi được quy định. **Business number** đôi khi có quy tắc định dạng, cấp số theo năm, chi nhánh hoặc chỉ được phát hành khi chứng từ chuyển trạng thái. Không nên tự đồng nhất hai khái niệm ấy.
+**Primary keys** must be sufficiently unique and immutable within their defined scope. **Business numbers** sometimes follow formatting rules, per-year or per-branch numbering, or are only issued when a document transitions state. Do not automatically conflate the two concepts.
 
-Ví dụ: một hóa đơn mới có thể nhận `id=UUID` ngay khi persist, còn số hóa đơn chính thức chỉ được cấp khi nghiệp vụ xác nhận và được bảo vệ bởi transaction/unique constraint. Viết một generator ID tự tăng “không có khoảng trống” không phải lời giải cho số chứng từ pháp lý.
+For example, a new invoice can receive `id=UUID` upon persist, while the official invoice number is assigned only when confirmed by business logic and protected by transactions/unique constraints. Writing an auto-incrementing "gapless" ID generator is not the solution for legal document numbering.
 
-## 2. Những lựa chọn có sẵn trước khi viết SPI
+## 2. Built-In Options Before Writing SPI
 
-JPA và Hibernate có nhiều chiến lược sinh giá trị tiêu chuẩn.
+JPA and Hibernate include several standard value generation strategies.
 
-### 2.1. Database identity
+### 2.1. Database Identity
 
 ```java
 @Entity
@@ -57,11 +57,11 @@ public class PurchaseOrder {
 }
 ```
 
-Database tạo ID khi INSERT. Hibernate dùng cơ chế lấy generated key tương thích driver/dialect.
+The database creates the ID on INSERT. Hibernate uses driver/dialect-compatible generated key retrieval.
 
-Phù hợp khi database dùng identity/auto-increment. Nhược điểm có thể là giới hạn khả năng gom batch INSERT và thời điểm phải thực hiện INSERT để biết ID, tùy Hibernate/DBMS.
+Suitable when the database uses identity/auto-increment. Potential downsides include limiting INSERT batching and forcing INSERT execution timing to obtain the ID, depending on Hibernate/DBMS.
 
-### 2.2. Database sequence
+### 2.2. Database Sequence
 
 ```java
 @Entity
@@ -81,7 +81,7 @@ public class PurchaseOrder {
 }
 ```
 
-Thích hợp khi DBMS hỗ trợ sequence. Hibernate có các optimizer giúp giảm số round trips, nhưng cấu hình sequence và allocation size phải phù hợp với DDL và những writers cùng sử dụng sequence.
+Suitable when the DBMS supports sequences. Hibernate provides optimizers to reduce round trips, though sequence configuration and allocation size must align with DDL and any other writers sharing the sequence.
 
 ### 2.3. UUID
 
@@ -95,9 +95,9 @@ public class Payment {
 }
 ```
 
-`GenerationType.UUID` thuộc Jakarta Persistence 3.1, chỉ áp dụng nếu stack JPA/Hibernate hỗ trợ.
+`GenerationType.UUID` belongs to Jakarta Persistence 3.1 and applies only if your JPA/Hibernate stack supports it.
 
-Hibernate cũng có:
+Hibernate also provides:
 
 ```java
 @Entity
@@ -109,9 +109,9 @@ public class Payment {
 }
 ```
 
-`@UuidGenerator` của Hibernate cho phép lựa chọn strategy/algorithm theo phiên bản. Với UUID thông thường, **không cần tự viết `BeforeExecutionGenerator` chỉ để gọi `UUID.randomUUID()`**.
+Hibernate's `@UuidGenerator` lets you choose strategy/algorithm per version. For ordinary UUIDs, **there is no need to write a custom `BeforeExecutionGenerator` just to call `UUID.randomUUID()`**.
 
-### 2.4. Timestamp và giá trị do DB tạo
+### 2.4. Timestamps and DB-Created Values
 
 ```java
 @CreationTimestamp
@@ -121,34 +121,34 @@ private Instant createdAt;
 private Instant updatedAt;
 ```
 
-Hoặc để database tạo:
+Or let the database generate it:
 
 ```java
 @CurrentTimestamp(source = SourceType.DB)
 private Instant modifiedAt;
 ```
 
-Tùy Hibernate version, mapping và mong muốn sử dụng thời gian JVM hay DB, lựa chọn annotation phù hợp. Một timestamp dùng cho audit không nhất thiết được sinh bằng custom SPI.
+Depending on Hibernate version, mapping, and preference for JVM vs. DB time, pick the appropriate annotation. An audit timestamp does not necessarily need to be generated via custom SPI.
 
-### 2.5. Bảng lựa chọn nhanh
+### 2.5. Quick Selection Table
 
-| Nhu cầu | Lựa chọn nên xem trước | Khi nào custom SPI có ích? |
+| Need | Option to Consider First | When Custom SPI Is Useful |
 | --- | --- | --- |
-| ID tự tăng ở DB | `IDENTITY` | Hiếm khi; ưu tiên DB/provider |
-| ID bằng sequence | `SEQUENCE` + `@SequenceGenerator` | Cần chiến lược đặc thù không biểu đạt được bằng chuẩn |
-| ID dạng UUID | `GenerationType.UUID` / `@UuidGenerator` | Cần cấu trúc/thuật toán ID độc quyền có contract rõ |
-| Created/updated timestamp | `@CreationTimestamp` / `@UpdateTimestamp` | Cần timestamp theo logic khác có kiểm thử |
-| DB default/trigger | `@Generated` / `@GeneratedColumn` | Chỉ custom OnExecution khi mapping có sẵn không đáp ứng |
-| Correlation code tự động | Service/domain method hoặc custom value generator | Khi gắn chặt vào lifecycle INSERT và nhiều entity dùng lại |
-| Số chứng từ không trùng | DB allocator/sequence + unique constraint | Custom SPI chỉ là một phần; business transaction vẫn cần |
+| DB auto-increment ID | `IDENTITY` | Rarely; prefer DB/provider |
+| Sequence ID | `SEQUENCE` + `@SequenceGenerator` | Specialized strategy inexpressible with standard options |
+| UUID ID | `GenerationType.UUID` / `@UuidGenerator` | Proprietary ID structure/algorithm with explicit contract |
+| Created/updated timestamp | `@CreationTimestamp` / `@UpdateTimestamp` | Custom tested timestamp logic |
+| DB default/trigger | `@Generated` / `@GeneratedColumn` | Custom `OnExecution` only when built-in mappings fall short |
+| Automatic correlation code | Service/domain method or custom value generator | Tightly bound to INSERT lifecycle and reused across entities |
+| Unique document number | DB allocator/sequence + unique constraint | Custom SPI is only part of it; business transaction still needed |
 
-**Không viết generator chỉ vì có thể viết.** Mỗi custom SPI là một phần code gắn với vòng đời ORM, phải duy trì qua các lần nâng Hibernate.
+**Do not write a generator just because you can.** Every custom SPI is code coupled to the ORM lifecycle that must be maintained across Hibernate upgrades.
 
-## 3. “SPI được hỗ trợ” có nghĩa gì?
+## 3. What Does "Supported SPI" Mean?
 
-SPI (*Service Provider Interface*) là giao diện mở rộng mà framework công khai để ứng dụng hoặc thư viện triển khai. Với generator, Hibernate công bố các kiểu trong `org.hibernate.generator` và meta-annotations trong `org.hibernate.annotations`.
+An SPI (*Service Provider Interface*) is an extension interface exposed publicly by a framework for applications or libraries to implement. For generators, Hibernate exposes types in `org.hibernate.generator` and meta-annotations in `org.hibernate.annotations`.
 
-Một cách tiếp cận có chủ đích:
+A purposeful approach:
 
 ```text
 Entity field
@@ -166,73 +166,73 @@ Generator implementation
 BeforeExecutionGenerator  OnExecutionGenerator
    |                      |
    v                      v
-Java tạo giá trị          Database tạo giá trị
+Java creates value        Database creates value
    |                      |
    v                      v
-Bind vào INSERT/UPDATE     SQL/trigger/default/identity
+Bind to INSERT/UPDATE     SQL/trigger/default/identity
                           |
                           v
-                    Hibernate lấy giá trị về
+                    Hibernate retrieves value
 ```
 
-Mục tiêu là dùng API có contract công khai:
+The goal is using APIs with a public contract:
 
-- Không sửa subclass/hàm nội bộ của Hibernate khi không được thiết kế làm extension point.
-- Không phụ thuộc thứ tự callback nội bộ không được bảo đảm.
-- Không tự gọi JDBC `commit`/`close` trong generator.
-- Không sửa metadata mapping đã khởi tạo bằng reflection runtime.
-- Không dùng `@PrePersist` như cách thay thế mù quáng cho chiến lược sinh identifier chuẩn.
+- Do not subclass/modify Hibernate internals not designed as extension points.
+- Do not rely on undocumented internal callback ordering.
+- Do not manually call JDBC `commit`/`close` inside a generator.
+- Do not mutate initialized mapping metadata via runtime reflection.
+- Do not use `@PrePersist` as a blind replacement for standard identifier generation strategies.
 
-API SPI vẫn có thể thay đổi giữa major/minor versions theo chính sách của Hibernate. Vì vậy luôn ghim dependency và kiểm tra migration guide/Javadocs khi nâng phiên bản.
+SPI APIs can still change across major/minor versions per Hibernate's policy. Always pin dependencies and check migration guides/Javadocs when upgrading.
 
-## 4. Hợp đồng `Generator`
+## 4. The `Generator` Contract
 
-Trong Hibernate 6.x, giao diện gốc của hệ thống sinh giá trị là:
+In Hibernate 6.x, the root interface of the value generation system is:
 
 ```java
 org.hibernate.generator.Generator
 ```
 
-Hai nhánh mở rộng quan trọng:
+Two primary extension branches:
 
 ```java
 org.hibernate.generator.BeforeExecutionGenerator
 org.hibernate.generator.OnExecutionGenerator
 ```
 
-Một generator thường cung cấp:
+A generator typically provides:
 
-- `getEventTypes()`: những sự kiện nào làm nó sinh lại giá trị.
-- `generatedOnExecution()`: giá trị sinh trong DB khi SQL chạy hay sinh trước ở Java.
-- Với `BeforeExecutionGenerator`: `generate(...)`.
-- Với `OnExecutionGenerator`: cách biểu diễn cột/SQL expression và cơ chế lấy generated values do Hibernate phối hợp.
+- `getEventTypes()`: which events cause it to regenerate a value.
+- `generatedOnExecution()`: whether the value is generated in the DB when SQL runs or beforehand in Java.
+- For `BeforeExecutionGenerator`: `generate(...)`.
+- For `OnExecutionGenerator`: how to represent the column/SQL expression and the mechanism for Hibernate to retrieve generated values.
 
-### Các sự kiện sinh giá trị
+### Generation Events
 
 ```java
 org.hibernate.generator.EventType
 org.hibernate.generator.EventTypeSets
 ```
 
-Những tập được cung cấp:
+Provided sets:
 
-| Event set | Ý nghĩa |
+| Event Set | Meaning |
 | --- | --- |
-| `EventTypeSets.INSERT_ONLY` | Sinh khi Hibernate INSERT |
-| `EventTypeSets.UPDATE_ONLY` | Sinh khi Hibernate UPDATE |
-| `EventTypeSets.INSERT_AND_UPDATE` | Sinh ở cả hai |
-| `EventTypeSets.NONE` | Không tham gia generation event |
-| `EventTypeSets.ALL` | Tập sự kiện được SPI hỗ trợ |
+| `EventTypeSets.INSERT_ONLY` | Generate on Hibernate INSERT |
+| `EventTypeSets.UPDATE_ONLY` | Generate on Hibernate UPDATE |
+| `EventTypeSets.INSERT_AND_UPDATE` | Generate on both |
+| `EventTypeSets.NONE` | Does not participate in generation events |
+| `EventTypeSets.ALL` | Set of events supported by the SPI |
 
-**Identifier generator phải dùng INSERT-only** vì ID của một entity không được tùy tiện đổi qua UPDATE.
+**Identifier generators must be INSERT-only** because an entity's ID must not arbitrarily change on UPDATE.
 
-### Không nhầm generation event với event listener
+### Do Not Confuse Generation Events with Event Listeners
 
-`EventType.INSERT` của Generator SPI mô tả thời điểm sinh giá trị theo SQL lifecycle. Nó không phải `PostInsertEventListener` hoặc cơ chế publish domain event, và cũng không nghĩa “ngay lúc gọi constructor entity”.
+Generator SPI's `EventType.INSERT` describes value generation timing in the SQL lifecycle. It is not `PostInsertEventListener` or a domain event publishing mechanism, nor does it mean "right when the entity constructor runs."
 
-## 5. `BeforeExecutionGenerator` hoạt động thế nào?
+## 5. How Does `BeforeExecutionGenerator` Work?
 
-Giao diện có phương thức cốt lõi:
+The interface has the core method:
 
 ```java
 Object generate(
@@ -243,30 +243,30 @@ Object generate(
 );
 ```
 
-Ý nghĩa tham số:
+Parameter meanings:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| `session` | Session Hibernate đang điều phối thao tác |
-| `owner` | Entity sở hữu field được sinh |
-| `currentValue` | Giá trị đang gán cho field, có thể null |
-| `eventType` | INSERT hoặc UPDATE dẫn đến generation |
+| `session` | Hibernate Session coordinating the operation |
+| `owner` | Entity owning the generated field |
+| `currentValue` | Value currently assigned to the field, may be null |
+| `eventType` | INSERT or UPDATE triggering generation |
 
-Generator trả về một giá trị Java tương thích kiểu thuộc tính được mapping. Hibernate xử lý việc đưa giá trị ấy vào SQL tương ứng.
+The generator returns a Java value compatible with the mapped attribute's type. Hibernate handles inserting that value into the corresponding SQL.
 
-Ví dụ ở mức ngữ nghĩa:
+Semantically:
 
 ```text
 Entity.persist / flush
       |
       v
-Hibernate xác định INSERT cần chạy
+Hibernate determines INSERT must run
       |
       v
 BeforeExecutionGenerator.generate(...)
       |
       v
-id = "SO_..." hoặc eventCode = "EVT_..."
+id = "SO_..." or eventCode = "EVT_..."
       |
       v
 INSERT ... VALUES (?, ?, ...)
@@ -275,28 +275,28 @@ INSERT ... VALUES (?, ?, ...)
 Database
 ```
 
-**Sinh trước execution không có nghĩa callback chạy chính xác lúc gọi `persist()` ở mọi chiến lược.** Thời điểm Hibernate phải có giá trị và thời điểm phát SQL phụ thuộc generator/mapping/flush. Không thiết kế logic nghiệp vụ dựa vào một thứ tự “thấy trong log” của một version.
+**Before-execution generation does not mean the callback runs right when `persist()` is called in every strategy.** When Hibernate needs the value and when SQL is issued depend on the generator/mapping/flush. Do not build business logic assuming a specific order "seen in logs" for a single version.
 
-## 6. Custom ID generator dùng annotation type-safe
+## 6. Custom ID Generator Using a Type-Safe Annotation
 
-Ví dụ yêu cầu nghiệp vụ: ID của `SalesDocument` được lưu dạng chuỗi có prefix `SO_` và thành phần ngẫu nhiên đủ dài, ví dụ:
+Example business requirement: `SalesDocument`'s ID is stored as a string prefixed with `SO_` plus a sufficiently long random component, e.g.:
 
 ```text
 SO_37e51c8e1e954365af6707b306cd4e7d
 ```
 
-Đây là **surrogate ID** có prefix để phân biệt loại đối tượng trong logs. Không dùng nó như một số thứ tự kinh doanh có tính liên tục hoặc làm khóa sắp xếp theo thời gian.
+This is a **surrogate ID** with a prefix to distinguish object types in logs. Do not treat it as a contiguous business sequence number or a time-ordered sort key.
 
-Ta triển khai bằng:
+We implement it with:
 
 1. Meta-annotation `@IdGeneratorType`.
 2. Custom annotation `@SalesId`.
 3. Class `SalesIdGenerator implements BeforeExecutionGenerator`.
 4. Entity field `@Id @SalesId(...)`.
 
-Ví dụ dành cho Hibernate 6.2+.
+Example targets Hibernate 6.2+.
 
-### 6.1. Khai báo annotation `@SalesId`
+### 6.1. Declaring Annotation `@SalesId`
 
 ```java
 package com.example.sales.id;
@@ -316,16 +316,16 @@ public @interface SalesId {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@IdGeneratorType(SalesIdGenerator.class)` liên kết annotation với Generator SPI.
-- `@Target` cho phép đặt trên field hoặc getter theo access type của entity.
-- `@Retention(RUNTIME)` bắt buộc để Hibernate đọc annotation khi bootstrap.
-- Member `prefix` là cấu hình tường minh và có kiểu.
+- `@IdGeneratorType(SalesIdGenerator.class)` links the annotation to the Generator SPI.
+- `@Target` permits placement on a field or getter matching the entity's access type.
+- `@Retention(RUNTIME)` is mandatory so Hibernate can read the annotation at bootstrap.
+- Member `prefix` is explicit, typed configuration.
 
-`@SalesId` **không cần** `@GeneratedValue(generator = "...")`, vì bản thân custom annotation đã khai báo ID generator.
+`@SalesId` **does not need** `@GeneratedValue(generator = "...")`, because the custom annotation itself declares the ID generator.
 
-### 6.2. Triển khai `SalesIdGenerator`
+### 6.2. Implementing `SalesIdGenerator`
 
 ```java
 package com.example.sales.id;
@@ -353,7 +353,7 @@ public class SalesIdGenerator implements BeforeExecutionGenerator {
 
         if (!configuredPrefix.matches("[A-Z]{2,8}_")) {
             throw new IllegalArgumentException(
-                "SalesId prefix phải như SO_ hoặc ORDER_"
+                "SalesId prefix must look like SO_ or ORDER_"
             );
         }
 
@@ -381,17 +381,17 @@ public class SalesIdGenerator implements BeforeExecutionGenerator {
 }
 ```
 
-Đây là generator Java-side:
+This is a Java-side generator:
 
-- Hibernate tạo/khởi tạo generator từ metadata annotation.
-- Constructor nhận annotation configuration, annotated member và creation context.
-- `getEventTypes()` trả INSERT-only.
-- `generate(...)` trả String ID trước SQL INSERT.
-- Không tự lấy connection, mở transaction hoặc gọi `session.persist()` từ trong generator.
+- Hibernate instantiates/initializes the generator from annotation metadata.
+- Constructor receives the annotation configuration, annotated member, and creation context.
+- `getEventTypes()` returns INSERT-only.
+- `generate(...)` returns the String ID before SQL INSERT.
+- Does not acquire connections, open transactions, or call `session.persist()` inside the generator.
 
-`Member` và `GeneratorCreationContext` được truyền cho trường hợp cần validate mapping/metadata. Ví dụ không dùng chúng vì chỉ cần prefix. Nếu build bằng một phiên bản Hibernate khác, kiểm tra chữ ký constructor được hỗ trợ của version đó.
+`Member` and `GeneratorCreationContext` are passed in case mapping/metadata validation is needed. The example omits using them since only `prefix` is needed. If building on a different Hibernate version, verify supported constructor signatures for that version.
 
-### 6.3. Áp dụng vào entity
+### 6.3. Applying to the Entity
 
 ```java
 package com.example.sales.model;
@@ -430,9 +430,9 @@ public class SalesDocument {
 }
 ```
 
-Ví dụ này trả chuỗi có 3 ký tự prefix và 32 ký tự hex, tổng 35 ký tự; cột dài 48 đủ cho `SO_`. Nếu annotation cho phép prefix dài hơn, schema phải có giới hạn tương ứng. Không thay đổi prefix không kiểm soát khi đã có dữ liệu production.
+This example returns a 3-character prefix plus 32 hex characters, totaling 35 characters; column length 48 suffices for `SO_`. If the annotation allows longer prefixes, the schema must have matching limits. Never change prefixes arbitrarily once production data exists.
 
-### 6.4. Sử dụng
+### 6.4. Usage
 
 ```java
 @Transactional
@@ -446,23 +446,23 @@ public String createDocument(String title) {
 }
 ```
 
-`flush()` được đưa vào ví dụ để buộc Hibernate thực hiện các thao tác pending và surface lỗi constraint sớm trong transaction. Nó **không phải commit**; outer `@Transactional` mới điều phối commit. Với generator before-execution, ID có thể sẵn sàng trước thời điểm flush, nhưng đừng dùng điều đó làm giả định về tất cả generator.
+`flush()` is included in the example to force Hibernate to execute pending operations and surface constraint errors early in the transaction. It is **not commit**; the outer `@Transactional` coordinates commit. With a before-execution generator, the ID may be ready before flush, but do not generalize that assumption across all generators.
 
-### 6.5. Đây chỉ là ví dụ học SPI
+### 6.5. This Is Only an SPI Learning Example
 
-Nếu yêu cầu duy nhất là “ID duy nhất toàn cục”, `UUID` gốc + `@UuidGenerator` thường tốt hơn custom String ID. Prefix string:
+If the sole requirement is a "globally unique ID," a native `UUID` + `@UuidGenerator` is usually better than a custom String ID. Prefixed strings:
 
-- Dài hơn và chiếm nhiều bytes ở PK/FK/index.
-- Làm locality của index kém nếu phần sau là random UUID.
-- Không phù hợp cho sorted-by-creation semantics.
-- Cần unique constraint ở database để bảo vệ collision.
-- Có thể khiến khách hàng phụ thuộc format ID không phải business contract.
+- Are longer and occupy more bytes in PK/FK/indexes.
+- Have poorer index locality when the suffix is a random UUID.
+- Do not support sorted-by-creation semantics.
+- Require a database unique constraint to guard against collisions.
+- Can cause clients to rely on ID formatting that is not a business contract.
 
-**Chỉ chọn ID format có prefix khi lợi ích vượt chi phí và đã chấp nhận migration/operational constraints.**
+**Only choose a prefixed ID format when benefits outweigh costs and migration/operational constraints are accepted.**
 
-## 7. Tại sao phải có unique constraint ở database?
+## 7. Why Must There Be a Unique Constraint in the Database?
 
-Một generator có thể làm xác suất collision cực thấp, nhưng code Java không thể thay thế ràng buộc duy nhất của database.
+A generator can make collision probability extremely low, yet Java code cannot replace a database uniqueness constraint.
 
 ```sql
 CREATE TABLE sales_documents (
@@ -471,9 +471,9 @@ CREATE TABLE sales_documents (
 );
 ```
 
-Primary key constraint chặn hai transaction chèn cùng ID.
+The primary key constraint blocks two transactions from inserting the same ID.
 
-Không được viết:
+Never write:
 
 ```java
 String id = generator.generate(...);
@@ -483,29 +483,29 @@ if (!repository.existsById(id)) {
 }
 ```
 
-rồi coi đây là bảo đảm concurrency. Giữa `existsById` và INSERT, một transaction khác có thể sử dụng ID đó (**check-then-act race**).
+and treat that as concurrency safety. Between `existsById` and INSERT, another transaction can claim that ID (**check-then-act race**).
 
-Với collision thực sự xảy ra, hãy để unique violation được phát hiện; rollback transaction hỏng và chỉ retry toàn unit of work trong transaction mới nếu policy cho phép, đảm bảo idempotency của các side effects liên quan.
+When a real collision occurs, let the unique violation be raised; roll back the failed transaction and only retry the entire unit of work in a new transaction if policy permits, ensuring idempotency of related side effects.
 
-## 8. Giới hạn của UUID random và các format ID đặc thù
+## 8. Limits of Random UUIDs and Custom ID Formats
 
-Random UUID có xác suất trùng cực nhỏ trong mô hình phù hợp, nhưng:
+Random UUIDs have tiny collision probability under proper models, yet:
 
-- Không tạo thứ tự kinh doanh liên tục.
-- Không mã hóa tenant hoặc quyền truy cập.
-- Không chứng minh một entity tồn tại.
-- Không thay thế idempotency key.
-- Không dùng làm secret.
-- Không bảo đảm dữ liệu được sắp theo thời gian tạo.
-- Việc lộ dạng ID khác nhau có thể làm lộ loại đối tượng nếu prefix mang nghĩa nội bộ.
+- Do not produce contiguous business sequences.
+- Do not encode tenant or access permissions.
+- Do not prove an entity exists.
+- Do not replace idempotency keys.
+- Must not be used as secrets.
+- Do not guarantee data is sorted by creation time.
+- Exposing different ID shapes can reveal internal object types if prefixes carry internal meaning.
 
-Nếu cần ID có tính sắp xếp theo thời gian, hãy đánh giá UUID version/time-sortable algorithm được hỗ trợ bởi thư viện có kiểm chứng và database indexes thực tế. Không tự ghép `System.currentTimeMillis()` với vài chữ số ngẫu nhiên rồi tuyên bố nó “unique trong cluster”.
+If time-sortable IDs are required, evaluate UUID versions/time-sortable algorithms backed by vetted libraries and real database indexes. Do not concatenate `System.currentTimeMillis()` with a few random digits and claim it is "cluster-unique."
 
-## 9. Cách khác: implement `AnnotationBasedGenerator<A>`
+## 9. Alternative: Implementing `AnnotationBasedGenerator<A>`
 
-Thay vì constructor ba tham số, Hibernate công bố `AnnotationBasedGenerator<A>` để generator nhận cấu hình một cách có kiểu.
+Instead of a three-argument constructor, Hibernate exposes `AnnotationBasedGenerator<A>` so generators receive configuration in a typed manner.
 
-Ví dụ khái niệm dùng lại `@SalesId`:
+Conceptual example reusing `@SalesId`:
 
 ```java
 public final class ConfigurableSalesIdGenerator
@@ -527,7 +527,7 @@ public final class ConfigurableSalesIdGenerator
 
         if (!candidate.matches("[A-Z]{2,8}_")) {
             throw new IllegalArgumentException(
-                "Prefix không hợp lệ"
+                "Invalid prefix"
             );
         }
 
@@ -552,7 +552,7 @@ public final class ConfigurableSalesIdGenerator
 }
 ```
 
-Để dùng biến thể này, đổi meta-annotation:
+To use this variant, change the meta-annotation:
 
 ```java
 @IdGeneratorType(ConfigurableSalesIdGenerator.class)
@@ -561,22 +561,22 @@ public @interface SalesId {
 }
 ```
 
-Trong code thực, bổ sung imports như ở ví dụ trước.
+In real code, add imports as in the previous example.
 
-### Constructor hay `initialize`?
+### Constructor or `initialize`?
 
-| Cách | Đặc điểm |
+| Approach | Characteristics |
 | --- | --- |
-| Constructor `(Annotation, Member, GeneratorCreationContext)` | Nhận config lúc tạo; có thể lưu field `final` |
-| `AnnotationBasedGenerator<A>.initialize(...)` | Kiểu A được compiler kiểm tra; thuận tiện cho cấu hình/initialization |
-| Constructor chỉ nhận annotation | Một số Hibernate version hỗ trợ, kiểm tra Javadocs |
-| Constructor mặc định | Phù hợp nếu generator không có config cần truyền |
+| Constructor `(Annotation, Member, GeneratorCreationContext)` | Receives config at creation; can store `final` fields |
+| `AnnotationBasedGenerator<A>.initialize(...)` | Type `A` is compiler-checked; convenient for config/initialization |
+| Constructor taking only annotation | Supported by some Hibernate versions, check Javadocs |
+| Default constructor | Suitable if generator takes no config |
 
-Không tự sáng tạo một cơ chế khởi tạo bằng reflection được Hibernate không công bố. Mỗi custom generator nên chọn **một** cách nhận cấu hình rõ ràng.
+Do not invent a reflection-based initialization scheme undocumented by Hibernate. Each custom generator should pick **one** clear configuration mechanism.
 
-## 10. Generator không nên giữ state tăng dần trong instance
+## 10. Generators Must Not Hold Incrementing State in Instances
 
-Một ví dụ sai:
+An incorrect example:
 
 ```java
 public class UnsafeSequentialGenerator
@@ -597,94 +597,94 @@ public class UnsafeSequentialGenerator
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Hai process/JVM đều có `next=1`.
-- Sau restart bộ đếm khởi động lại.
-- Nếu instance dùng chung qua threads, `next++` không atomic.
-- Failover và scale-out có thể gây trùng.
-- Cách reset dữ liệu giữa test/prod không rõ.
+- Two processes/JVMs both start with `next=1`.
+- Restarts reset the counter.
+- If the instance is shared across threads, `next++` is non-atomic.
+- Failover and scale-out cause duplicates.
+- Data resets between test/prod are undefined.
 
-`AtomicLong` chỉ sửa race **trong một JVM**, không giải quyết uniqueness xuyên nhiều instance hay restart.
+`AtomicLong` only fixes races **within one JVM**, not uniqueness across multiple instances or restarts.
 
-**Muốn ID numeric nhiều node, dùng database sequence/identity hoặc ID service có giao thức phân bổ độc quyền rõ ràng, không dùng biến local trong generator.**
+**For multi-node numeric IDs, use a database sequence/identity or an ID service with a clear exclusive allocation protocol, never a local variable in a generator.**
 
-## 11. Custom generator sử dụng sequence: nên ưu tiên SPI sẵn có
+## 11. Custom Generators Using Sequences: Prefer Built-In SPI
 
-Một yêu cầu như “ID của SalesDocument lấy từ sequence `sales_doc_seq` và cộng prefix” thường hấp dẫn để viết JDBC trong `generate`.
+A requirement like "SalesDocument's ID comes from sequence `sales_doc_seq` with a prefix" often tempts developers to write JDBC inside `generate`.
 
-Tuy nhiên, Hibernate đã có sequence generation/optimizers được kiểm chứng. Nếu muốn numeric ID, dùng `@SequenceGenerator` trước. Nếu muốn chuỗi hiển thị có prefix, có thể:
+However, Hibernate already has battle-tested sequence generation/optimizers. If you want numeric IDs, use `@SequenceGenerator` first. If you want a prefixed display string, you can:
 
-- Giữ PK numeric sequence.
-- Tạo business/display code riêng, dựa trên ID trong bước nghiệp vụ thích hợp.
-- Dùng một unique index cho display code.
-- Không biến code hiển thị thành PK nếu không có lợi ích rõ.
+- Keep a numeric sequence PK.
+- Create a separate business/display code derived from the ID in an appropriate business step.
+- Put a unique index on the display code.
+- Avoid making the display code the PK unless there is a clear benefit.
 
-### Vì sao không tự chạy `SELECT MAX(id)+1`?
+### Why Not Run `SELECT MAX(id)+1` Yourself?
 
 ```sql
 SELECT MAX(id) + 1
 FROM sales_documents;
 ```
 
-Hai transaction đồng thời có thể cùng thấy một max. Ngay cả khi đặt trong `generate`, câu SQL đó không trở thành allocator an toàn.
+Two concurrent transactions can see the same max. Even inside `generate`, that SQL does not become a safe allocator.
 
-Có thể dùng lock hoặc bảng cấp số riêng, nhưng phải thiết kế isolation, deadlock retry, throughput, migration và multi-node semantics. Đó là một hệ thống cấp số, không chỉ một vài dòng generator.
+You can use locks or a dedicated numbering table, but then you must design isolation, deadlock retries, throughput, migrations, and multi-node semantics. That is a numbering subsystem, not a few generator lines.
 
-### Sequence có thể có khoảng trống
+### Sequences Can Have Gaps
 
-Database sequences thường không rollback giá trị đã cấp, và Hibernate sequence optimizer có thể preallocate blocks. Khi một transaction thất bại hoặc process crash, số có thể bị bỏ qua.
+Database sequences typically do not roll back allocated values, and Hibernate sequence optimizers can preallocate blocks. When a transaction fails or a process crashes, numbers can be skipped.
 
-Không viết nghiệp vụ yêu cầu “ID không có lỗ hổng” bằng cách cấm rollback hoặc giảm allocationSize về 1 mà chưa hiểu throughput và các tình huống thất bại. Nếu pháp lý yêu cầu số chứng từ liên tục, cần một quy trình cấp số chuyên biệt, có chính sách hủy/void.
+Do not fulfill a "gapless ID" requirement by forbidding rollbacks or dropping `allocationSize` to 1 without understanding throughput and failure modes. If regulations demand contiguous document numbers, build a dedicated numbering workflow with void/cancellation policies.
 
-## 12. Hỗ trợ multi-tenancy và namespace ID
+## 12. Supporting Multi-Tenancy and ID Namespaces
 
-Một hệ thống có thể dùng:
+A system may use:
 
-- Database riêng cho từng tenant.
-- Schema riêng cho từng tenant.
-- Shared schema có cột `tenant_id`.
-- Hybrid routing hoặc sharding.
+- Separate database per tenant.
+- Separate schema per tenant.
+- Shared schema with a `tenant_id` column.
+- Hybrid routing or sharding.
 
-Generator phải hiểu **phạm vi duy nhất** của ID.
+The generator must understand the **uniqueness scope** of the ID.
 
-| Mô hình | Phạm vi PK | Điều cần chú ý |
+| Model | PK Scope | Watch Out For |
 | --- | --- | --- |
-| Một database chung | Thường global trong bảng | DB PK bảo vệ uniqueness |
-| Schema per tenant | PK có thể trùng giữa schemas | Khi gộp dữ liệu phải thêm tenant context |
-| Shared schema | PK toàn cục hoặc composite `(tenant_id, id)` | Mapping và FK phải đồng nhất |
-| Nhiều shard | Mỗi shard có allocator riêng | Tránh collision khi merge hoặc di chuyển |
-| Offline client ID | Client có thể phát sinh ID | Validation và conflict handling ở server |
+| Single shared database | Typically global within table | DB PK protects uniqueness |
+| Schema per tenant | PKs can collide across schemas | Must include tenant context when merging data |
+| Shared schema | Global PK or composite `(tenant_id, id)` | Mappings and FKs must be consistent |
+| Multiple shards | Each shard has its own allocator | Avoid collisions when merging or migrating |
+| Offline client IDs | Clients may generate IDs | Server-side validation and conflict handling |
 
-Nếu muốn prefix tenant vào ID, không lấy tenant từ field user-controlled thiếu kiểm tra. Sử dụng tenant context do authentication/routing tin cậy cung cấp theo API của phiên bản tương ứng, và không thiết kế logic phụ thuộc thread-local tùy tiện nếu chạy async.
+If prefixing tenant into the ID, never take the tenant from an unvalidated user-controlled field. Use tenant context supplied by trusted authentication/routing per your version's API, and avoid fragile `ThreadLocal` dependencies in async flows.
 
-### ID không phải authorization
+### IDs Are Not Authorization
 
-Biết một ID của tenant A không cho phép đọc/sửa record của A từ tenant B. Repository/query vẫn phải enforce tenant và permission.
+Knowing an ID from tenant A must not allow tenant B to read/edit A's record. Repositories/queries must still enforce tenant and permission checks.
 
-### Tránh gọi HTTP để cấp ID trong generator
+### Avoid HTTP Calls to Allocate IDs Inside Generators
 
-Gọi service phát ID qua mạng ngay trong `generate` có thể:
+Calling an ID-issuing service over the network inside `generate` can:
 
-- Chặn thread flush/persist.
-- Kéo dài transaction.
-- Thêm failure mode/timeout.
-- Dễ phát ID trùng khi retry không idempotent.
-- Tạo coupling giữa ORM và external service.
+- Block the flush/persist thread.
+- Prolong transactions.
+- Add timeout/failure modes.
+- Easily issue duplicate IDs on non-idempotent retries.
+- Couple the ORM tightly to an external service.
 
-Nếu business bắt buộc dùng remote allocator, cân nhắc cấp ID ở application boundary trước khi persist, dùng idempotent API và quản lý retries rõ. Không đưa toàn bộ quy trình phân tán vào một SPI callback khó quan sát.
+If business rules mandate a remote allocator, consider allocating the ID at the application boundary before persist, using an idempotent API and explicit retry handling. Do not bury distributed coordination inside a hard-to-observe SPI callback.
 
-## 13. `@ValueGenerationType` cho thuộc tính không phải ID
+## 13. `@ValueGenerationType` for Non-ID Attributes
 
-Một non-ID field có thể được sinh tự động khi ORM INSERT hoặc UPDATE. Hibernate dùng:
+A non-ID field can be auto-generated on ORM INSERT or UPDATE. Hibernate uses:
 
 ```java
 @ValueGenerationType(generatedBy = SomeGenerator.class)
 ```
 
-để khai báo meta-annotation cho các value generators.
+to declare the meta-annotation for value generators.
 
-Ví dụ: `AuditEvent` cần mã correlation có dạng `EVT_` + UUID hex, sinh một lần khi INSERT.
+Example: `AuditEvent` needs a correlation code formatted as `EVT_` + hex UUID, generated once on INSERT.
 
 ### 13.1. Annotation
 
@@ -760,7 +760,7 @@ public final class CorrelationCodeGenerator
 }
 ```
 
-### 13.3. Entity mapping
+### 13.3. Entity Mapping
 
 ```java
 @Entity
@@ -801,22 +801,22 @@ public class AuditEvent {
 }
 ```
 
-Các imports của `jakarta.persistence.*` cần thêm ở file entity tương ứng.
+`jakarta.persistence.*` imports must be added in the corresponding entity file.
 
-Ở đây có **hai** generator độc lập:
+Here there are **two** independent generators:
 
-- ID numeric do database identity tạo theo `@GeneratedValue`.
-- `correlationCode` string do custom value generator Java sinh trước INSERT.
+- Numeric ID created by database identity via `@GeneratedValue`.
+- `correlationCode` string generated by Java's custom value generator before INSERT.
 
-Hai generator không cần dùng cùng chiến lược và không có lý do biến correlation code thành PK.
+The two generators need not use the same strategy, and there is no reason to make the correlation code the PK.
 
-### 13.4. Contract của generated property
+### 13.4. Contract of a Generated Property
 
-`correlationCode` là value do framework sinh ở INSERT, không được application tự set tùy tiện nếu mapping không hỗ trợ assigned value. Nếu nghiệp vụ cần import một mã đã có, phải thiết kế riêng import path và API/SPI hỗ trợ assigned value đúng nghĩa; không dựa vào việc gán field trước persist rồi hy vọng generator “thấy có thì bỏ qua” trong mọi case.
+`correlationCode` is a framework-generated value on INSERT, not to be arbitrarily set by the application unless the mapping explicitly supports assigned values. If business logic needs to import an existing code, design a dedicated import path and API/SPI supporting assigned values properly; do not rely on setting the field before persist and hoping the generator "skips if present" in all cases.
 
-## 14. Sinh giá trị cho UPDATE
+## 14. Generating Values on UPDATE
 
-Nếu field cần tái sinh khi entity được UPDATE, generator khai báo:
+If a field must be regenerated when the entity is UPDATEd, the generator declares:
 
 ```java
 @Override
@@ -825,7 +825,7 @@ public EnumSet<EventType> getEventTypes() {
 }
 ```
 
-Ví dụ minh họa generator tạo dấu thời gian tại JVM:
+Illustrative generator producing a JVM timestamp:
 
 ```java
 public final class VmTouchGenerator
@@ -848,7 +848,7 @@ public final class VmTouchGenerator
 }
 ```
 
-Để gắn generator, khai báo custom annotation:
+To attach the generator, declare a custom annotation:
 
 ```java
 @ValueGenerationType(generatedBy = VmTouchGenerator.class)
@@ -858,7 +858,7 @@ public @interface GeneratedTouchTime {
 }
 ```
 
-Áp dụng:
+Apply it:
 
 ```java
 @GeneratedTouchTime
@@ -866,62 +866,62 @@ public @interface GeneratedTouchTime {
 private Instant touchedAt;
 ```
 
-Imports cần thiết gồm `java.time.Instant`, `java.util.EnumSet`, annotations Java và các kiểu SPI ở ví dụ trước. `VmTouchGenerator` có no-arg constructor mặc định vì annotation không truyền configuration.
+Required imports include `java.time.Instant`, `java.util.EnumSet`, Java annotations, and the SPI types from earlier examples. `VmTouchGenerator` uses the default no-arg constructor because the annotation passes no configuration.
 
-**Ví dụ chỉ minh họa SPI:** với thời điểm tạo/cập nhật thông thường, Hibernate `@CreationTimestamp` và `@UpdateTimestamp` phù hợp hơn.
+**Example is solely for illustrating the SPI:** for ordinary creation/update timestamps, Hibernate `@CreationTimestamp` and `@UpdateTimestamp` are more suitable.
 
-### UPDATE event chỉ xuất hiện khi có UPDATE
+### UPDATE Event Only Fires When an UPDATE Occurs
 
-Một entity không dirty không nhất thiết khiến Hibernate phát SQL UPDATE chỉ vì đã đọc hoặc gọi `flush()`. Generator UPDATE không phải đồng hồ tự chạy mỗi request.
+A non-dirty entity does not necessarily make Hibernate emit a SQL UPDATE just because it was read or `flush()` was called. An UPDATE generator is not a clock ticking on every request.
 
-Bulk HQL/JPQL/native SQL cũng có thể không đi qua entity lifecycle generator của từng entity. Nếu yêu cầu mọi database UPDATE bất kể nguồn đều đổi timestamp, database trigger hoặc generated column có thể phù hợp hơn.
+Bulk HQL/JPQL/native SQL may also bypass per-entity lifecycle generators. If every database UPDATE regardless of source must update the timestamp, a database trigger or generated column may fit better.
 
-## 15. Value generator không thay thế domain invariants
+## 15. Value Generators Do Not Replace Domain Invariants
 
-Không phải bất kỳ thuộc tính nào cũng nên sinh tại flush time.
+Not every attribute should be generated at flush time.
 
-Ví dụ một mã giảm giá phải:
+For instance, a discount code must:
 
-- Được kiểm tra với hạn mức.
-- Có thể do người dùng nhập.
-- Được reserve trước khi thanh toán.
-- Phải giữ nguyên qua retry.
-- Chỉ phát hành sau khi đáp ứng một điều kiện nghiệp vụ.
+- Be checked against quotas.
+- Potentially be entered by a user.
+- Be reserved before payment.
+- Remain unchanged across retries.
+- Only be issued after meeting a business condition.
 
-Đây có thể là trách nhiệm của **application/domain service** chứ không phải generic persistence generator.
+That belongs to an **application/domain service**, not a generic persistence generator.
 
-Các dấu hiệu nên đưa logic ra ngoài SPI:
+Signs logic should move outside the SPI:
 
-- Cần gọi network API.
-- Cần phối hợp nhiều aggregates.
-- Cần kiểm soát thứ tự nghiệp vụ rõ.
-- Cần user identity, authorization hoặc request payload.
-- Cần idempotency key từ bên ngoài.
-- Cần nâng/hủy một trạng thái theo workflow.
-- Giá trị cần biết trước thời điểm thực hiện persistence.
+- Needs network API calls.
+- Coordinates multiple aggregates.
+- Needs explicit business ordering.
+- Needs user identity, authorization, or request payload.
+- Needs an external idempotency key.
+- Advances/cancels workflow state.
+- Value must be known before persistence occurs.
 
-Generator phù hợp hơn cho **giá trị được xác định bởi chính thao tác persistence**, ít phụ thuộc hệ thống bên ngoài và có thể kiểm thử độc lập.
+Generators fit **values determined by the persistence operation itself**, with minimal external dependencies and testable in isolation.
 
-## 16. Sinh trước SQL khác sinh trong database
+## 16. Generating Before SQL vs. Generating in the Database
 
-Đây là khác biệt quan trọng nhất giữa hai nhánh Generator SPI.
+This is the most important distinction between the two Generator SPI branches.
 
-| Thuộc tính | `BeforeExecutionGenerator` | `OnExecutionGenerator` |
+| Aspect | `BeforeExecutionGenerator` | `OnExecutionGenerator` |
 | --- | --- | --- |
-| Nơi sinh | Trong Java trước SQL (có thể hỏi DB) | Trong database khi SQL chạy |
-| Cách truyền giá trị | Hibernate có thể bind qua JDBC parameter | Cột được omit/default hoặc SQL expression/trigger |
-| Cần lấy giá trị DB sau SQL? | Thường không cho chính giá trị đã trả | Thường cần hoặc dùng generated keys/RETURNING |
-| Ví dụ | UUID, code, JVM timestamp, sequence ID đã xin trước | Identity, DB default, trigger, generated column |
-| Điều quan trọng | Uniqueness, thread safety, event timing | SQL generation, dialect, retrieval strategy |
-| Custom implementation | Thường tương đối đơn giản | Phức tạp hơn, phụ thuộc database/provider |
+| Where generated | In Java before SQL (may query DB) | In the database when SQL runs |
+| How value is passed | Hibernate can bind via JDBC parameter | Column omitted/default or SQL expression/trigger |
+| Need DB value after SQL? | Normally not for the returned value itself | Usually yes, or via generated keys/RETURNING |
+| Examples | UUID, code, JVM timestamp, pre-fetched sequence ID | Identity, DB default, trigger, generated column |
+| Key concerns | Uniqueness, thread safety, event timing | SQL generation, dialect, retrieval strategy |
+| Custom implementation | Typically simpler | More complex, database/provider-dependent |
 
-`BeforeExecutionGenerator` không đồng nghĩa “không chạm database”. Nó có thể dùng DB sequence để lấy ID trước INSERT. Nhưng không vì vậy mà application được tự commit/close connection hoặc tạo transaction độc lập.
+`BeforeExecutionGenerator` does not mean "never touches the database." It may use a DB sequence to fetch an ID before INSERT. Still, the application must never manually commit/close connections or start independent transactions there.
 
-`OnExecutionGenerator` không đồng nghĩa “sinh sau commit”. Giá trị được tạo như một phần SQL INSERT/UPDATE; nó có thể tồn tại trong transaction chưa commit và bị rollback nếu transaction thất bại.
+`OnExecutionGenerator` does not mean "generated after commit." The value is generated as part of the SQL INSERT/UPDATE; it can exist inside an uncommitted transaction and roll back if the transaction fails.
 
-## 17. Dùng `@Generated` khi database tạo giá trị
+## 17. Using `@Generated` When the Database Creates the Value
 
-Giả sử cột `created_at` có DDL default:
+Suppose column `created_at` has a DDL default:
 
 ```sql
 CREATE TABLE external_receipts (
@@ -931,7 +931,7 @@ CREATE TABLE external_receipts (
 );
 ```
 
-Có thể mapping:
+Mapping:
 
 ```java
 @Entity
@@ -955,11 +955,11 @@ public class ExternalReceipt {
 }
 ```
 
-Hibernate biết `createdAt` được DB tạo khi INSERT và có thể đọc giá trị về theo khả năng dialect/driver. Chi tiết việc dùng SELECT bổ sung, RETURNING hoặc các chiến lược retrieval khác phụ thuộc version và DBMS.
+Hibernate knows `createdAt` is DB-generated on INSERT and can read the value back per dialect/driver capabilities. Whether it uses an extra SELECT, `RETURNING`, or another retrieval strategy depends on version and DBMS.
 
-**Không viết một custom OnExecutionGenerator chỉ để mô tả một cột default đơn giản** khi `@Generated` đã đủ.
+**Do not write a custom `OnExecutionGenerator` just to describe a simple default column** when `@Generated` suffices.
 
-### Nếu DB trigger tạo lại giá trị khi UPDATE
+### If a DB Trigger Regenerates the Value on UPDATE
 
 ```java
 @Generated(
@@ -972,15 +972,15 @@ Hibernate biết `createdAt` được DB tạo khi INSERT và có thể đọc g
 private Instant modifiedAt;
 ```
 
-Đây là cách khai báo thời điểm giá trị được database sinh, **không tự tạo trigger**. Phải có DDL/trigger thực tế và kiểm tra transaction/precision/timezone.
+This declares when the value is generated by the database; **it does not create the trigger itself**. Actual DDL/triggers must exist and transaction/precision/timezone behavior must be verified.
 
-### Cột computed/generated
+### Computed/Generated Columns
 
-Nếu DB hỗ trợ `GENERATED ALWAYS AS`, Hibernate có `@GeneratedColumn` trong phiên bản phù hợp để mô tả generated column. Ưu tiên API sẵn có trước khi viết SQL expression generator riêng.
+If the DB supports `GENERATED ALWAYS AS`, Hibernate offers `@GeneratedColumn` in compatible versions to describe generated columns. Prefer built-in APIs before writing custom SQL expression generators.
 
-## 18. `OnExecutionGenerator` phải phối hợp với SQL writer
+## 18. `OnExecutionGenerator` Must Coordinate with the SQL Writer
 
-Một custom implementation của `OnExecutionGenerator` có thể cần khai báo:
+A custom `OnExecutionGenerator` implementation may need to declare:
 
 ```java
 boolean referenceColumnsInSql(Dialect dialect);
@@ -990,56 +990,56 @@ boolean writePropertyValue();
 String[] getReferencedColumnValues(Dialect dialect);
 ```
 
-Đây là **các phương thức SPI tiêu biểu** của Hibernate 6.2–6.6. Chúng nói cho Hibernate biết:
+These are **representative SPI methods** of Hibernate 6.2–6.6. They tell Hibernate:
 
-- Có đưa cột được sinh vào `INSERT/UPDATE` hay không.
-- Có bind giá trị hiện tại bằng dấu `?` hay không.
-- Nếu đưa cột vào SQL, expression nào được dùng, ví dụ `current_timestamp` hay marker `default`.
+- Whether to include the generated column in `INSERT/UPDATE`.
+- Whether to bind the current value using a `?` placeholder.
+- If included in SQL, which expression to emit, e.g., `current_timestamp` or a `default` marker.
 
-Ví dụ ngữ nghĩa:
+Semantic examples:
 
 ```text
 DB default:
   INSERT INTO table(other_field) VALUES (?)
-  -> Không cần đưa generated column vào SQL.
+  -> Generated column omitted from SQL.
 
 DB expression:
   INSERT INTO table(created_at, other_field)
   VALUES (current_timestamp, ?)
-  -> Cột có mặt trong SQL, nhưng expression do DB tính.
+  -> Column present in SQL, expression computed by DB.
 
 Writable generated:
-  SQL có thể chứa '?' cho giá trị Java
-  -> DB trigger/column transformer biến đổi rồi trả giá trị thật.
+  SQL may contain '?' for Java value
+  -> DB trigger/column transformer modifies and returns actual value.
 ```
 
-**Không đưa raw user input vào SQL expression của generator.** SQL fragment phải do code/config tin cậy chọn, có xử lý dialect phù hợp.
+**Never place raw user input into a generator's SQL expression.** SQL fragments must come from trusted code/config with proper dialect handling.
 
-### Vì sao không tự trình bày một OnExecutionGenerator “chỉ 5 dòng”?
+### Why Not Present a "5-Line" Custom `OnExecutionGenerator`?
 
-Một custom OnExecutionGenerator muốn hoạt động đúng còn phụ thuộc:
+A working custom `OnExecutionGenerator` also depends on:
 
-- Mapping của generated column.
-- Identifier vs non-ID.
+- Generated column mapping.
+- Identifier vs. non-ID.
 - SQL dialect.
-- Cách provider lấy generated values (`RETURNING`, `getGeneratedKeys`, SELECT bổ sung).
+- Provider retrieval strategy (`RETURNING`, `getGeneratedKeys`, follow-up SELECT).
 - INSERT/UPDATE event.
 - Trigger/default behavior.
 - Multi-table entity mappings.
 
-Nếu use case chỉ cần default/trigger, `@Generated` là điểm bắt đầu an toàn và dễ kiểm thử hơn.
+If the use case only needs a default/trigger, `@Generated` is a safer and easier-to-test starting point.
 
-## 19. Mối quan hệ với `IdentifierGenerator` truyền thống
+## 19. Relationship to Traditional `IdentifierGenerator`
 
-Hibernate có extension point lâu đời:
+Hibernate has a long-standing extension point:
 
 ```java
 org.hibernate.id.IdentifierGenerator
 ```
 
-Trong Hibernate 6.x, `IdentifierGenerator` mở rộng/đi cùng mô hình `BeforeExecutionGenerator` và tiếp tục được hỗ trợ cho code cũ. Các generator nội bộ như sequence/table cũng có lịch sử dựa trên interface này.
+In Hibernate 6.x, `IdentifierGenerator` extends/aligns with the `BeforeExecutionGenerator` model and continues to be supported for legacy code. Built-in generators like sequence/table also historically trace back to this interface.
 
-Một ví dụ kiểu truyền thống:
+A traditional-style example:
 
 ```java
 public final class LegacyStringIdGenerator
@@ -1056,11 +1056,11 @@ public final class LegacyStringIdGenerator
 }
 ```
 
-Trong code thật cần import interface và session type từ đúng Hibernate version, cùng lifecycle/configuration nếu generator cần tham số.
+Real code needs interface and session imports from the exact Hibernate version, plus lifecycle/configuration if the generator takes parameters.
 
-### Cách gắn bằng `@GenericGenerator`
+### Attaching via `@GenericGenerator`
 
-Ở những dự án legacy có thể gặp:
+In legacy projects you may see:
 
 ```java
 @GenericGenerator(
@@ -1072,47 +1072,47 @@ Trong code thật cần import interface và session type từ đúng Hibernate 
 private String id;
 ```
 
-Đây là **cú pháp dành cho migration/đọc hiểu code cũ**. Tham số `strategy` dạng String đã bị deprecated ở Hibernate 6.2; `@GenericGenerator` bị deprecated từ Hibernate 6.5, với khuyến nghị dùng `@IdGeneratorType`.
+This is **syntax for migrating/reading legacy code**. String `strategy` parameters were deprecated in Hibernate 6.2; `@GenericGenerator` was deprecated as of Hibernate 6.5 in favor of `@IdGeneratorType`.
 
-Nếu dự án còn Hibernate 5.x, code cũ có thể là contract đúng của version đó. Không xóa nó chỉ vì bài viết dùng SPI mới; lập kế hoạch nâng version và integration test trước.
+If a project is still on Hibernate 5.x, the legacy code may be the right contract for that version. Do not delete it solely because an article uses the newer SPI; plan version upgrades and integration tests first.
 
-## 20. So sánh các thế hệ API
+## 20. Comparing API Generations
 
-| Phiên bản/nhóm | Extension point thường thấy | Cách cấu hình | Ghi chú |
+| Version/Group | Common Extension Point | How Configured | Notes |
 | --- | --- | --- | --- |
-| Hibernate 5.x | `IdentifierGenerator`, `@GenericGenerator` | Tên/strategy/parameters | Phù hợp code legacy |
-| Hibernate 6.0–6.1 | `@IdGeneratorType` đã xuất hiện; các kiểu SPI còn phát triển | Custom annotation | Kiểm tra chính xác Javadocs phiên bản |
-| Hibernate 6.2–6.4 | `Generator`, `BeforeExecutionGenerator`, `OnExecutionGenerator` | `@IdGeneratorType`, `@ValueGenerationType` | Hướng mở rộng hiện đại |
-| Hibernate 6.5–6.6 | SPI hiện đại; `@GenericGenerator` deprecated | Custom annotation type-safe | Đường ưu tiên cho dự án mới |
-| Hibernate 7.x | Generator SPI tiếp tục được tài liệu hóa | Theo Javadocs 7.x | Kiểm tra thay đổi minor/patch |
+| Hibernate 5.x | `IdentifierGenerator`, `@GenericGenerator` | Name/strategy/parameters | Fits legacy codebases |
+| Hibernate 6.0–6.1 | `@IdGeneratorType` introduced; SPI types evolving | Custom annotation | Check exact version Javadocs |
+| Hibernate 6.2–6.4 | `Generator`, `BeforeExecutionGenerator`, `OnExecutionGenerator` | `@IdGeneratorType`, `@ValueGenerationType` | Modern extension direction |
+| Hibernate 6.5–6.6 | Modern SPI; `@GenericGenerator` deprecated | Type-safe custom annotation | Preferred path for new projects |
+| Hibernate 7.x | Generator SPI continues to be documented | Per 7.x Javadocs | Check minor/patch changes |
 
-Không viết một class vừa trộn API `org.hibernate.tuple.ValueGenerator` cũ, `GenerationTime` cũ và `Generator` mới rồi kỳ vọng compiler/ORM tự hiểu thời điểm sinh.
+Do not write a class mixing old `org.hibernate.tuple.ValueGenerator`, old `GenerationTime`, and new `Generator` and expect the compiler/ORM to figure out generation timing.
 
-Các API đời cũ có thể tồn tại để tương thích, nhưng code mới nên chọn một contract thích hợp với version mục tiêu.
+Older APIs may persist for compatibility, yet new code should pick one contract matching the target version.
 
-## 21. Không nên nhầm `@GeneratorType` cũ với `@ValueGenerationType`
+## 21. Do Not Confuse Legacy `@GeneratorType` with `@ValueGenerationType`
 
-Trong một số ví dụ trên mạng, bạn có thể thấy:
+In some online examples, you may see:
 
 ```java
 @GeneratorType(...)
 ```
 
-được dùng cho thuộc tính non-ID.
+used for non-ID attributes.
 
-Cơ chế này đã bị deprecated trong các phiên bản Hibernate mới. Hướng hiện đại là:
+This mechanism is deprecated in newer Hibernate versions. The modern direction is:
 
 ```java
 @ValueGenerationType(generatedBy = MyGenerator.class)
 ```
 
-với một implementation `BeforeExecutionGenerator` hoặc `OnExecutionGenerator`.
+with a `BeforeExecutionGenerator` or `OnExecutionGenerator` implementation.
 
-Đừng dựa vào đoạn blog cũ mà không đọc release/Javadocs của Hibernate version đang dùng.
+Do not rely on old blog snippets without checking release notes/Javadocs for your Hibernate version.
 
-## 22. Vì sao không dùng `@PrePersist` để thay thế mọi generator?
+## 22. Why Not Use `@PrePersist` to Replace Every Generator?
 
-Một entity có thể khai báo:
+An entity might declare:
 
 ```java
 @PrePersist
@@ -1123,93 +1123,93 @@ void beforeInsert() {
 }
 ```
 
-JPA lifecycle callbacks hữu ích cho một số giá trị nội bộ, nhưng **không tương đương với Identifier Generator SPI**.
+JPA lifecycle callbacks are useful for certain internal values, yet **are not equivalent to the Identifier Generator SPI**.
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 | --- | --- |
-| `@PrePersist` / `@PreUpdate` | Callback vòng đời entity |
-| `BeforeExecutionGenerator` | Tạo field value tương ứng SQL INSERT/UPDATE |
-| `@IdGeneratorType` | Gắn contract custom identifier generator |
-| `@ValueGenerationType` | Gắn contract custom property generator |
-| Hibernate event listener | Hook những sự kiện ORM rộng hơn |
-| Domain service | Điều phối rule nghiệp vụ và transactions |
+| `@PrePersist` / `@PreUpdate` | Entity lifecycle callbacks |
+| `BeforeExecutionGenerator` | Creates field value tied to SQL INSERT/UPDATE |
+| `@IdGeneratorType` | Attaches custom identifier generator contract |
+| `@ValueGenerationType` | Attaches custom property generator contract |
+| Hibernate event listener | Hooks broader ORM events |
+| Domain service | Coordinates business rules and transactions |
 
-Một identifier được Hibernate quản lý có thể cần có giá trị trong những giai đoạn riêng của persistence lifecycle. Việc cố tạo ID trong callback/constructor có thể tương tác khác với unsaved-value detection, cascade, merge hoặc flush.
+A Hibernate-managed identifier may need its value at specific stages of the persistence lifecycle. Trying to create IDs in callbacks/constructors can interact unexpectedly with unsaved-value detection, cascading, merging, or flushing.
 
-Nếu mục đích là custom generated primary key, **sử dụng `@IdGeneratorType` hoặc chiến lược ID có sẵn**.
+If the goal is a custom generated primary key, **use `@IdGeneratorType` or a built-in ID strategy**.
 
-Nếu mục đích chỉ là field đơn giản trong một entity mà không cần tái sử dụng/integration đặc biệt, domain method/`@PrePersist` có thể đủ; không ép mọi logic vào Generator SPI.
+If the goal is simply an ordinary field in one entity without special reuse/integration needs, a domain method/`@PrePersist` can suffice; do not force every piece of logic into Generator SPI.
 
-## 23. Khi nào dùng Hibernate event listener thay vì generator?
+## 23. When to Use a Hibernate Event Listener Instead of a Generator?
 
-Ở chương *Sự kiện và mở rộng*, hai loại SPI thường bị đánh đồng.
+In the *Events and Extensions* chapter, these two SPIs are often conflated.
 
-- Generator: sinh một giá trị của một mapped attribute.
-- Listener/Interceptor: quan sát hoặc can thiệp một lifecycle event rộng hơn, có thể liên quan nhiều properties/entities.
+- Generator: produces one value for one mapped attribute.
+- Listener/Interceptor: observes or intervenes in a broader lifecycle event, potentially spanning multiple properties/entities.
 
-Ví dụ:
+Examples:
 
-- Muốn một ID string mới → generator.
-- Muốn `createdAt` → built-in timestamp.
-- Muốn xác thực một rule nghiệp vụ phức tạp trước chuyển trạng thái → domain/application layer.
-- Muốn ghi audit toàn hệ thống → audit framework/Envers/event architecture phù hợp.
-- Muốn tạo nhiều rows nghiệp vụ khác sau update → service transaction hoặc outbox, không nhồi vào generator.
+- Want a new string ID → generator.
+- Want `createdAt` → built-in timestamp.
+- Want to validate a complex business rule before state transition → domain/application layer.
+- Want system-wide auditing → audit framework/Envers/appropriate event architecture.
+- Want to create multiple business rows after an update → service transaction or outbox, do not cram into a generator.
 
-**Một generator không phải transaction orchestrator.** Đừng gọi một loạt `persist()` khác, gửi email hoặc publish Kafka từ `generate(...)`; nó có thể được gọi trước SQL/commit, bị retry hoặc không đồng bộ với business boundary.
+**A generator is not a transaction orchestrator.** Never call a chain of `persist()` calls, send emails, or publish to Kafka from `generate(...)`; it may run before SQL/commit, be retried, or be out of sync with business boundaries.
 
-## 24. Không tự commit, rollback hoặc close JDBC Connection trong generator
+## 24. Never Commit, Roll Back, or Close a JDBC Connection Inside a Generator
 
-`BeforeExecutionGenerator.generate(...)` nhận Hibernate Session/SharedSessionContract. Dù SPI cho phép thực hiện Java code phức tạp và có thể truy cập database trong những trường hợp được hỗ trợ, generator **không có quyền sở hữu transaction/connection lifecycle**.
+`BeforeExecutionGenerator.generate(...)` receives a Hibernate `Session`/`SharedSessionContract`. Even though the SPI allows executing Java code and accessing the database in supported scenarios, a generator **does not own transaction/connection lifecycles**.
 
-Sai:
+Wrong:
 
 ```java
 Connection connection = ...;
-connection.commit(); // Không được chiếm transaction của Hibernate.
-connection.close();  // Không được tự đóng managed connection.
+connection.commit(); // Must not hijack Hibernate's transaction.
+connection.close();  // Must not close a managed connection.
 ```
 
-Điều đúng:
+Right:
 
-- Dùng API Hibernate/sequence generator có sẵn nếu cần sequence.
-- Để transaction manager xử lý commit/rollback.
-- Nếu phải dùng JDBC qua một API được hỗ trợ, chỉ đóng Statement/ResultSet do mình tạo.
-- Không tạo một transaction độc lập để cấp ID khi thao tác entity dự kiến atomic với transaction hiện tại, trừ khi kiến trúc allocator được thiết kế riêng với semantics rõ.
-- Không giữ Connection/Session trong field của generator.
+- Use built-in Hibernate/sequence generator APIs if sequences are needed.
+- Let the transaction manager handle commit/rollback.
+- If JDBC must be used through a supported API, close only Statements/ResultSets you opened yourself.
+- Do not spin up an independent transaction to allocate an ID when the entity operation is expected to be atomic with the current transaction, unless a dedicated allocator architecture with explicit semantics is designed.
+- Do not retain `Connection`/`Session` in generator fields.
 
-### Đừng dựa vào transaction luôn tồn tại
+### Do Not Assume a Transaction Always Exists
 
-Cơ chế ID generation có thể được Hibernate kích hoạt ở thời điểm khác nhau tùy strategy; nếu code generator chạy query DB, phải hiểu transaction coordinator và dialect. Không tự mở/commit một transaction để “bảo đảm có ID” khi chưa xét Hibernate lifecycle.
+ID generation can be triggered by Hibernate at different times depending on strategy; if generator code runs DB queries, understand the transaction coordinator and dialect. Never start/commit a transaction just to "ensure an ID" without considering Hibernate's lifecycle.
 
-## 25. Generator không được gây N+1 tùy tiện
+## 25. Generators Must Not Cause Arbitrary N+1 Queries
 
-Giả sử một batch insert 10.000 entities. Nếu mỗi lần `generate(...)` gọi:
+Suppose a batch inserts 10,000 entities. If every `generate(...)` executes:
 
 ```sql
 SELECT next_value FROM custom_counter WHERE name = ?;
 UPDATE custom_counter SET next_value = ...;
 ```
 
-bằng hai round trips riêng, throughput có thể giảm mạnh, lock contention tăng và deadlock xuất hiện.
+as two separate round trips, throughput can plummet, lock contention spikes, and deadlocks appear.
 
-Database sequence với allocation optimizer thường hiệu quả hơn tự viết khóa bảng cấp số.
+A database sequence with an allocation optimizer is usually far more efficient than hand-rolling a locked counter table.
 
-Nếu custom generator cần DB access, hãy đo:
+If a custom generator requires DB access, measure:
 
-- Số round trips mỗi generated value.
-- Lock waiting.
+- Round trips per generated value.
+- Lock wait time.
 - Sequence cache/allocation size.
-- Tác động JDBC batch.
-- Throughput nhiều threads/nodes.
+- Impact on JDBC batching.
+- Throughput across multiple threads/nodes.
 - Rollback/retry cost.
-- Timeouts và deadlocks.
-- Recovery sau crash.
+- Timeouts and deadlocks.
+- Recovery after crashes.
 
-Một generator chạy đúng với 100 records trong local test chưa chắc phù hợp production throughput.
+A generator that works fine for 100 records in local tests is not necessarily fit for production throughput.
 
-## 26. `allocationSize`, sequence optimizer và tính duy nhất
+## 26. `allocationSize`, Sequence Optimizers, and Uniqueness
 
-Hibernate có thể dùng pooled sequence optimizer để cấp trước một dải identifiers.
+Hibernate can use pooled sequence optimizers to preallocate a range of identifiers.
 
 ```java
 @SequenceGenerator(
@@ -1224,44 +1224,44 @@ Hibernate có thể dùng pooled sequence optimizer để cấp trước một d
 private Long id;
 ```
 
-Các điểm cần hiểu:
+Points to understand:
 
-- Sequence thực tế phải được cấu hình phù hợp optimizer/increment semantics.
-- Nếu nhiều writers ngoài Hibernate cùng dùng sequence, phải tuân theo cùng contract.
-- Allocation có thể tạo gaps khi rollback/crash.
-- Điều chỉnh `allocationSize` không phải chỉ là một thay đổi Java vô hại nếu DB sequence increment khác.
-- Trên nhiều instance, sequence provider phối hợp cấp giá trị duy nhất; biến local counter thì không.
+- The actual sequence must be configured consistently with optimizer/increment semantics.
+- If other writers outside Hibernate share the sequence, they must honor the same contract.
+- Allocation can leave gaps on rollbacks/crashes.
+- Changing `allocationSize` is not a harmless Java tweak if the DB sequence increment differs.
+- Across multiple instances, the sequence provider coordinates unique values; local counter variables do not.
 
-Nếu nghiệp vụ cần dạng ID custom nhưng nguồn vẫn là sequence, nên tái sử dụng generator/optimizer Hibernate thay vì tự triển khai vòng lặp nextval.
+If business rules need a custom ID format still backed by a sequence, reuse Hibernate's generator/optimizer instead of reimplementing a `nextval` loop.
 
-## 27. Database-generated ID vs before-generated ID
+## 27. Database-Generated ID vs. Before-Generated ID
 
-### Before-generated ID
+### Before-Generated ID
 
-Ví dụ custom SalesId Generator:
-
-```text
-Hibernate biết ID trước INSERT
-    -> bind ID vào INSERT
-    -> database ràng buộc PRIMARY KEY
-```
-
-Lợi điểm: ID có thể sẵn sàng để quản lý associations trước SQL insert theo chiến lược cụ thể.
-
-### Identity-generated ID
+Example: custom `SalesId` Generator:
 
 ```text
-Hibernate thực hiện INSERT
-    -> database cấp ID
-    -> Hibernate đọc generated key
-    -> cập nhật entity identifier
+Hibernate knows ID before INSERT
+    -> binds ID into INSERT
+    -> database enforces PRIMARY KEY
 ```
 
-Không thể giả định mọi generator có ID trước INSERT. Nếu code cần ID để build một message, hãy hoàn thành thao tác persistence và thiết kế after-commit/outbox phù hợp, không dựa vào gọi `persist()` luôn trả ID ngay trong mọi strategy.
+Advantage: the ID may be ready for managing associations prior to SQL insert under the specific strategy.
 
-## 28. ID của entity phải ổn định qua UPDATE
+### Identity-Generated ID
 
-Một identifier generator bắt buộc đáp ứng INSERT-only trong Generator SPI:
+```text
+Hibernate executes INSERT
+    -> database assigns ID
+    -> Hibernate reads generated key
+    -> updates entity identifier
+```
+
+You cannot assume every generator has an ID before INSERT. If code needs the ID to build a message, finish the persistence operation and design an appropriate after-commit/outbox mechanism, rather than assuming `persist()` always yields an ID immediately across every strategy.
+
+## 28. Entity IDs Must Be Stable Across UPDATEs
+
+An identifier generator must enforce INSERT-only in the Generator SPI:
 
 ```java
 @Override
@@ -1270,27 +1270,27 @@ public EnumSet<EventType> getEventTypes() {
 }
 ```
 
-Không viết generator ID dùng `INSERT_AND_UPDATE` để “làm mới ID khi entity thay đổi”.
+Never write an ID generator using `INSERT_AND_UPDATE` to "refresh the ID when the entity changes."
 
-Hậu quả đổi ID:
+Consequences of changing an ID:
 
-- Foreign keys trỏ sang ID cũ.
-- Identity map trong Persistence Context không còn đúng.
-- L2 cache và associations theo ID bị phá.
-- Equality/hashCode dựa vào ID mất ổn định.
-- Business events/references dùng ID cũ không còn tìm được entity.
+- Foreign keys point to the old ID.
+- Identity map in the Persistence Context becomes invalid.
+- L2 cache and ID-based associations break.
+- ID-based `equals`/`hashCode` becomes unstable.
+- Business events/references using the old ID can no longer find the entity.
 
-Nếu một mã hiển thị cần thay đổi, hãy mô hình hóa thành **một property khác với unique constraint phù hợp**. Không đổi primary key sau khi entity đã persistent.
+If a display code needs to change, model it as **a separate property with an appropriate unique constraint**. Never change the primary key once an entity is persistent.
 
-## 29. Gán ID bằng application và custom generated ID không giống nhau
+## 29. Application-Assigned IDs vs. Custom Generated IDs
 
-Có các kiểu:
+There are distinct models:
 
-- Assigned ID: application đưa giá trị trước khi gọi persist.
-- Before-execution generated ID: Hibernate generator tạo giá trị.
-- On-execution ID: DB tạo giá trị khi INSERT.
+- Assigned ID: application supplies the value before calling `persist`.
+- Before-execution generated ID: Hibernate generator produces the value.
+- On-execution ID: DB produces the value on INSERT.
 
-Ví dụ assigned UUID:
+Example assigned UUID:
 
 ```java
 @Entity
@@ -1307,15 +1307,15 @@ public class ExternalImport {
 }
 ```
 
-Ở đây application/import process chịu trách nhiệm cấp ID. Không nên đồng thời gắn `@GeneratedValue` hoặc `@SalesId` lên cùng field nếu policy là caller-assigned.
+Here the application/import process owns ID assignment. Do not put `@GeneratedValue` or `@SalesId` on the same field if the policy is caller-assigned.
 
-Hibernate Generator SPI có những khả năng hỗ trợ nhận assigned ID trong một số trường hợp/version, nhưng phải hiểu `allowAssignedIdentifiers()`, unsaved-value, detached/merge semantics và unit tests tương ứng. Không tự tạo hybrid “có ID thì giữ, null thì sinh” mà không chọn rõ contract.
+Hibernate's Generator SPI has capabilities supporting assigned IDs in certain cases/versions, yet you must understand `allowAssignedIdentifiers()`, unsaved-value, detached/merge semantics, and write corresponding unit tests. Do not build an ad-hoc hybrid "keep if present, generate if null" without choosing a clear contract.
 
-## 30. Custom generator và `currentValue`
+## 30. Custom Generators and `currentValue`
 
-`BeforeExecutionGenerator.generate(...)` nhận `currentValue`. Nó có thể là null hoặc giá trị hiện tại của property, tùy event/mapping.
+`BeforeExecutionGenerator.generate(...)` receives `currentValue`. It may be null or the property's current value, depending on event/mapping.
 
-Đừng mặc định:
+Do not assume:
 
 ```java
 if (currentValue != null) {
@@ -1323,116 +1323,116 @@ if (currentValue != null) {
 }
 ```
 
-luôn là chính sách đúng.
+is always the right policy.
 
-Các trường hợp khác nhau:
+Different cases:
 
-- ID luôn do generator quản lý: assigned value có thể cần bị từ chối.
-- Correlation code sinh một lần: trước INSERT nếu field có giá trị do caller điền, policy phải rõ.
-- Update timestamp: phải **thay** giá trị cũ khi có UPDATE.
-- Immutable external reference: có thể cần giữ giá trị ban đầu.
-- Import legacy: có thể cần một đường riêng để giữ ID lịch sử.
+- ID always generator-managed: caller-assigned values may need rejection.
+- One-time correlation code: if caller populates the field before INSERT, policy must be explicit.
+- Update timestamp: must **replace** the old value on UPDATE.
+- Immutable external reference: may need to preserve the initial value.
+- Legacy import: may need a separate path to retain historical IDs.
 
-Phân biệt policy của domain với mặc định của generator; test các trường hợp field null/nonnull được truyền vào persist/merge.
+Separate domain policy from generator defaults; test cases where null vs. non-null fields are passed into `persist`/`merge`.
 
-## 31. `@Version` là một trường hợp đặc biệt
+## 31. `@Version` Is a Special Case
 
-Hibernate quản lý optimistic locking bằng `@Version`.
+Hibernate manages optimistic locking with `@Version`.
 
 ```java
 @Version
 private long version;
 ```
 
-Không nên dùng custom value generator để ghi ngẫu nhiên một giá trị version mỗi lần entity update khi chưa hiểu Hibernate version protocol.
+Do not use a custom value generator to write random version values on every entity update without understanding Hibernate's version protocol.
 
-Version phải phục vụ phát hiện thay đổi đồng thời. Một custom version generator nếu được cấu hình phải sinh đúng theo INSERT và UPDATE, tuân theo contract của Hibernate và DB, đồng thời không làm mất optimistic locking.
+Version exists to detect concurrent changes. A custom version generator, if configured, must generate properly on INSERT and UPDATE, obey Hibernate and DB contracts, and never break optimistic locking.
 
-Nếu chỉ cần numeric increment thông thường, **dùng @Version sẵn có**. Nếu cần timestamp versioning hoặc DB trigger, kiểm tra các APIs đã được Hibernate hỗ trợ và integration test concurrent updates.
+If only normal numeric increments are needed, **use built-in `@Version`**. If timestamp versioning or DB triggers are needed, check Hibernate-supported APIs and integration-test concurrent updates.
 
-### Version khác ID và business version
+### Version Differs from ID and Business Version
 
-- `@Id`: identity bất biến.
+- `@Id`: immutable identity.
 - `@Version`: optimistic lock state.
-- `schemaVersion` hoặc `payloadVersion`: định dạng dữ liệu/payload.
+- `schemaVersion` or `payloadVersion`: data/payload format.
 
-Không đưa một generator vào cả ba mục đích chỉ vì các trường đều có tên “version”.
+Do not apply one generator to all three purposes just because the fields contain the word "version."
 
-## 32. Generated value và SQL triggers
+## 32. Generated Values and SQL Triggers
 
-Một DB trigger có thể cập nhật `updated_at` hoặc tạo `receipt_code`.
+A DB trigger may update `updated_at` or create `receipt_code`.
 
-Nếu mapping Hibernate không được khai báo rằng cột do DB sinh, object trong Session có thể giữ giá trị cũ/null sau INSERT/UPDATE.
+If the Hibernate mapping does not declare that the column is DB-generated, the object in the Session can retain an old/null value after INSERT/UPDATE.
 
-`@Generated` giúp thông báo cho Hibernate về giá trị do DB tạo, theo những events được chỉ định.
+`@Generated` informs Hibernate about DB-generated values for the specified events.
 
-Nhưng:
+However:
 
-- Trigger phải thật sự tồn tại trong schema.
-- Trigger phải phát sinh đúng ở INSERT/UPDATE dự kiến.
-- Hibernate phải có cách retrieve giá trị do DB tạo.
-- Nếu trigger đổi ID, điều đó có những yêu cầu đặc thù về generated key handling.
-- Nếu external SQL updates trigger, entity đang managed trong một Session khác vẫn có thể stale.
-- Query cache/L2 cache có thể cần invalidation phù hợp.
+- The trigger must actually exist in the schema.
+- The trigger must fire on the expected INSERT/UPDATE.
+- Hibernate must have a way to retrieve the DB-generated value.
+- If a trigger modifies the ID, special generated-key handling requirements apply.
+- If external SQL triggers an update, entities managed in another Session can still be stale.
+- Query cache/L2 cache may need appropriate invalidation.
 
-**Custom OnExecutionGenerator không tự tạo trigger hoặc bảo đảm database đã được migrate đúng.**
+**A custom `OnExecutionGenerator` does not create triggers itself or guarantee the database was migrated properly.**
 
-## 33. Dùng `@CurrentTimestamp` khi cần nguồn thời gian rõ
+## 33. Using `@CurrentTimestamp` When an Explicit Time Source Is Needed
 
-Hibernate 6 có annotation:
+Hibernate 6 has the annotation:
 
 ```java
 @CurrentTimestamp(source = SourceType.VM)
 private Instant touchedAt;
 ```
 
-hoặc:
+or:
 
 ```java
 @CurrentTimestamp(source = SourceType.DB)
 private Instant touchedAt;
 ```
 
-Nguồn VM và DB có đánh đổi:
+VM and DB sources have trade-offs:
 
-| Nguồn | Ưu điểm | Điểm cần lưu ý |
+| Source | Advantages | Considerations |
 | --- | --- | --- |
-| JVM clock | Có thể tránh DB round trip và đơn giản khi generate | Lệch giờ giữa nodes; không là nguồn timestamp tuyệt đối |
-| Database clock | Đồng nhất theo DB primary trong nhiều trường hợp | Chi phí đọc lại, DB-specific precision/timezone |
-| Trường truyền từ domain | Dễ test bằng `Clock`, mang semantics nghiệp vụ | Không phải timestamp của SQL execution |
-| External time source | Có thể đáp ứng một số compliance requirement | Network failure, latency, protocol |
+| JVM clock | Avoids DB round trip and simple to generate | Skew between nodes; not an absolute time source |
+| Database clock | Consistent across writers via DB primary in many cases | Retrieval cost, DB-specific precision/timezone |
+| Domain-passed value | Easy to test via `Clock`, carries business semantics | Not the SQL execution timestamp |
+| External time source | May satisfy specific compliance requirements | Network failures, latency, protocol |
 
-Nếu mục đích là **thời điểm nghiệp vụ phát sinh**, có thể nên ghi ở application boundary qua `Clock` được inject thay vì chỉ đánh dấu thời điểm INSERT/UPDATE của ORM.
+If the goal is **when the business event occurred**, recording it at the application boundary via an injected `Clock` may be preferable to marking only ORM INSERT/UPDATE time.
 
-## 34. Tránh dùng custom ID như business sequence liên tục
+## 34. Avoid Using Custom IDs as Contiguous Business Sequences
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> Mỗi hóa đơn có số “INV-2026-000001”, không trùng, được cấp theo từng chi nhánh, có thể rollback và không có lỗ hổng.
+> Every invoice has a number `"INV-2026-000001"`, unique, issued per branch, rollback-safe, and gapless.
 
-Đó không chỉ là format ID. Phải trả lời:
+That is not merely an ID format. You must answer:
 
-- Số cấp khi tạo draft hay khi phát hành?
-- Khi rollback có thu hồi số không?
-- Khi hủy hóa đơn có giữ “voided number” không?
-- Có hai máy phát hành cùng chi nhánh không?
-- Số theo năm trên timezone nào?
-- Có nhân rộng/sharding không?
-- Yêu cầu audit và pháp lý địa phương là gì?
+- Is the number issued when creating a draft or when finalizing/issuing?
+- On rollback, is the number reclaimed?
+- When canceling an invoice, is the "voided number" retained?
+- Are there two terminals issuing for the same branch?
+- Which timezone defines the year boundary?
+- Is there replication/sharding?
+- What are local audit and legal regulations?
 
-Cách thực tế thường là:
+Practical approach usually involves:
 
-- PK surrogate ổn định, ví dụ UUID/sequence.
-- Một bảng allocator/sequence hoặc service phát hành số riêng theo tenant/chi nhánh/kỳ.
-- Unique constraint đúng phạm vi.
-- Transaction và idempotency.
-- Audit trail của số đã cấp/hủy.
+- A stable surrogate PK, e.g., UUID/sequence.
+- A dedicated allocator/sequence table or numbering service scoped by tenant/branch/period.
+- A unique constraint at the right scope.
+- Transactions and idempotency.
+- An audit trail of issued/voided numbers.
 
-Không cố giải tất cả bằng `generate(...)` chạy trong một callback mà không có business context.
+Do not try to solve all of that inside `generate(...)` running in a callback without business context.
 
-## 35. Transaction, rollback và generator side effects
+## 35. Transactions, Rollbacks, and Generator Side Effects
 
-Một transaction:
+A transaction:
 
 ```java
 @Transactional
@@ -1442,57 +1442,57 @@ public void createSale() {
 
     chargeInventory(doc);
 
-    // Transaction có thể rollback nếu chargeInventory thất bại.
+    // Transaction may roll back if chargeInventory fails.
 }
 ```
 
-ID có thể đã được generator tạo ngay cả khi transaction cuối cùng rollback.
+The ID may already have been created by the generator even if the transaction eventually rolls back.
 
-Điều này có nghĩa:
+This means:
 
-- **ID được sinh** không chứng minh entity đã được commit.
-- Sequence value có thể đã tiêu thụ mà rollback không hoàn lại.
-- Một log/message chứa ID chưa chắc trỏ tới row tồn tại.
-- Không publish event ra Kafka hoặc gửi email trong generator.
-- Nếu need publish after commit, dùng transaction event/outbox.
-- Retry một transaction có thể sinh ID mới; liên kết request idempotency là một vấn đề riêng.
+- **A generated ID** does not prove the entity committed.
+- A sequence value may have been consumed and not reclaimed by rollback.
+- A log/message containing the ID does not guarantee the row exists.
+- Never publish to Kafka or send emails inside a generator.
+- If post-commit publishing is needed, use transaction events/outbox.
+- Retrying a transaction can generate a new ID; correlating request idempotency is a separate concern.
 
-### Khi cần ID ổn định qua retry
+### When an ID Must Be Stable Across Retries
 
-Nếu HTTP client retry cùng yêu cầu tạo đơn, nên dùng idempotency key do caller/application sinh và enforce uniqueness, có thể lưu cùng request fingerprint. Không dựa chỉ vào việc custom generator cấp ID nhanh.
+If an HTTP client retries the same create-order request, use a caller/application-supplied idempotency key and enforce uniqueness, optionally storing the request fingerprint. Do not rely merely on the custom generator issuing IDs fast.
 
-## 36. Side effects trong generator có thể chạy nhiều lần?
+## 36. Can Generator Side Effects Run Multiple Times?
 
-Không nên xây nghiệp vụ dựa trên “generate chắc chắn chỉ gọi đúng một lần trên mọi code path”.
+Do not build business logic assuming "`generate` is guaranteed to run exactly once on every code path."
 
-Các lý do cần thận trọng:
+Reasons for caution:
 
-- Persistence operations có thể bị retry ở application level.
-- Transaction có thể rollback sau khi ID đã được tạo.
-- Một import tool hoặc batch process có thể gọi mã mapping theo cách khác.
-- Reattachment/merge có lifecycle riêng.
-- Flush có thể chạy trước thời điểm caller dự đoán.
-- Cấu hình/version generator có thể có tối ưu hóa khác nhau.
+- Persistence operations can be retried at the application level.
+- Transactions can roll back after ID generation.
+- An import tool or batch process can invoke mapping code differently.
+- Reattachment/merge has its own lifecycle.
+- Flush can occur earlier than the caller expects.
+- Generator configs/versions can apply different optimizations.
 
-Vì vậy generator nên **không có side effects ngoài việc tạo giá trị** hoặc chỉ có side effects được thiết kế, transactionally safe/idempotent theo contract rõ.
+Therefore, generators should have **no side effects beyond creating the value**, or only carefully designed, transactionally safe/idempotent ones under an explicit contract.
 
-Không gửi HTTP request, ghi audit ngoại vi, cập nhật counters trong memory làm source of truth hoặc phát domain event trong `generate`.
+Never send HTTP requests, write external audits, update in-memory counters as a source of truth, or emit domain events inside `generate`.
 
-## 37. Thread safety và lifecycle của generator
+## 37. Thread Safety and Generator Lifecycle
 
-Hibernate có thể tạo generator khi xây metadata/SessionFactory và sử dụng qua nhiều persistence operations. Đừng giả định có **một generator instance mới cho từng entity**.
+Hibernate may instantiate a generator when building metadata/`SessionFactory` and reuse it across many persistence operations. Do not assume **a fresh generator instance per entity**.
 
-Thiết kế tốt:
+Good design:
 
-- Trường cấu hình bất biến, ví dụ `private final String prefix`.
-- Các đối tượng helper thread-safe.
-- Không lưu `currentEntity`, `currentSession` hoặc transaction state trong fields.
-- Không dùng shared mutable counter.
-- Không ghi state thay đổi theo từng invocation vào generator instance.
-- Không cache JDBC Connection trong generator.
-- Không tạo static cache map không giới hạn theo tenant.
+- Immutable configuration fields, e.g., `private final String prefix`.
+- Thread-safe helper objects.
+- Never store `currentEntity`, `currentSession`, or transaction state in fields.
+- Avoid shared mutable counters.
+- Never write per-invocation mutable state onto the generator instance.
+- Never cache JDBC Connections in the generator.
+- Never create unbounded static per-tenant cache maps.
 
-Ví dụ:
+Example:
 
 ```java
 private final String prefix;
@@ -1503,40 +1503,40 @@ public Object generate(...) {
 }
 ```
 
-an toàn hơn một generator có `StringBuilder` instance chung bị nhiều threads append.
+is safer than a generator sharing one `StringBuilder` appended across threads.
 
-Nếu generator dùng một random algorithm hoặc allocator cần thread safety, chọn thư viện đã công bố guarantees và test concurrency.
+If a generator uses a random algorithm or allocator needing thread safety, pick a library with documented guarantees and test concurrency.
 
-## 38. Validate configuration từ lúc bootstrap
+## 38. Validate Configuration at Bootstrap
 
-Custom annotation có thể có các thông số:
+Custom annotations can carry parameters:
 
 ```java
 @SalesId(prefix = "SO_")
 private String id;
 ```
 
-Generator constructor nên kiểm tra những bất biến của cấu hình, ví dụ:
+The generator constructor should verify configuration invariants, such as:
 
-- Prefix có hợp lệ không?
-- Result type có tương thích field không?
-- Max length có phù hợp với DB column không?
-- Strategy có hỗ trợ DB dialect không?
-- Sequence/table name có hợp lệ không?
-- Tham số allocation có dương không?
-- EventType có đúng cho ID/value không?
+- Is the prefix valid?
+- Is the result type compatible with the field?
+- Does max length fit the DB column?
+- Does the DB dialect support the strategy?
+- Is the sequence/table name valid?
+- Is the allocation parameter positive?
+- Is the `EventType` valid for ID/value?
 
-Không đợi tới khi request thứ 1 triệu chạy vào một nhánh hiếm gặp mới ném lỗi “invalid prefix”.
+Do not wait until the millionth request hits a rare branch to throw an "invalid prefix" error.
 
-### Giữ cấu hình an toàn
+### Keep Configuration Safe
 
-Không nhận raw table/sequence name từ input của mỗi request rồi nối vào SQL. Các identifier SQL không bind được như JDBC values; nếu phải cấu hình động, chỉ chấp nhận whitelist trusted schema identifiers hoặc sử dụng APIs Dialect/metadata phù hợp.
+Never accept raw table/sequence names from per-request input and concatenate them into SQL. SQL identifiers cannot be bound like JDBC values; if dynamic configuration is required, allow only whitelisted trusted schema identifiers or use proper Dialect/metadata APIs.
 
-## 39. Chiến lược lỗi: nên fail fast
+## 39. Error Strategy: Fail Fast
 
-Nếu generator không thể tạo ID, Hibernate không thể persist entity đúng yêu cầu.
+If a generator cannot produce an ID, Hibernate cannot persist the entity properly.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 try {
@@ -1546,48 +1546,48 @@ try {
 }
 ```
 
-Một fallback ID cố định sẽ tạo duplicate và có thể gây lỗi sâu hơn.
+A fixed fallback ID causes duplicates and deeper failures.
 
-Đúng hơn:
+Better:
 
-- Ném exception có thông tin kỹ thuật phù hợp.
-- Để transaction rollback theo policy.
-- Không nuốt lỗi chỉ để INSERT một giá trị giả.
-- Nếu cần retry, retry unit of work ở boundary ngoài.
-- Phân biệt lỗi tạm thời (timeout/sequence unavailable) với lỗi cấu hình (invalid mapping).
+- Throw an exception with appropriate technical details.
+- Let the transaction roll back per policy.
+- Do not swallow errors just to INSERT a dummy value.
+- If retries are needed, retry the unit of work at an outer boundary.
+- Distinguish transient errors (timeout/sequence unavailable) from configuration errors (invalid mapping).
 
-Không log secret/user data trong exception message.
+Do not log secrets/user data in exception messages.
 
-## 40. Định dạng ID và schema migration
+## 40. ID Formats and Schema Migrations
 
-Khi thay từ `BIGINT IDENTITY` sang String custom IDs:
+When switching from `BIGINT IDENTITY` to custom String IDs:
 
-- Foreign key tables có thể đang dùng BIGINT.
-- API clients có thể giả định ID là số.
-- Cache keys và message payloads có thể phụ thuộc ID cũ.
-- Existing entities đã có ID không được đổi tùy tiện.
-- ORM associations và indexes cần migration.
-- Dữ liệu replication/backup có thể chứa format cũ.
+- Foreign key tables may currently use `BIGINT`.
+- API clients may assume IDs are numeric.
+- Cache keys and message payloads may depend on the old ID type.
+- Existing entities already have IDs that must not change arbitrarily.
+- ORM associations and indexes need migration.
+- Replication/backup data may contain the old format.
 
-Không chỉ sửa:
+Do not simply change:
 
 ```java
 private Long id;
 ```
 
-thành:
+to:
 
 ```java
 private String id;
 ```
 
-và thêm custom generator trong một release rolling mà không có migration plan.
+and add a custom generator in a rolling release without a migration plan.
 
-Một hướng ít rủi ro hơn có thể là giữ PK hiện tại, thêm một publicReferenceCode (unique) được sinh mới. Nếu cần đổi PK thực, đó là migration lược đồ/dữ liệu lớn, không chỉ bài toán SPI.
+A lower-risk path can be keeping the current PK and adding a newly generated `publicReferenceCode` (unique). If the real PK must change, that is a major schema/data migration, not merely an SPI exercise.
 
-## 41. Mapping access type và vị trí annotation
+## 41. Mapping Access Type and Annotation Placement
 
-Nếu `@Id` được đặt trên field, JPA thường dùng field access cho entity:
+If `@Id` is placed on the field, JPA typically uses field access for the entity:
 
 ```java
 @Id
@@ -1595,7 +1595,7 @@ Nếu `@Id` được đặt trên field, JPA thường dùng field access cho en
 private String id;
 ```
 
-Nếu `@Id` đặt trên getter, access type có thể là property access:
+If `@Id` is placed on the getter, access type may be property access:
 
 ```java
 @Id
@@ -1605,11 +1605,11 @@ public String getId() {
 }
 ```
 
-Đừng đặt `@Id` ở getter còn `@SalesId` ở field rồi giả định Hibernate tự kết hợp cả hai trong mọi mapping. Hãy đặt generator annotation nhất quán với access type và kiểm tra metadata bootstrap.
+Do not place `@Id` on the getter and `@SalesId` on the field expecting Hibernate to automatically merge both in every mapping. Place generator annotations consistently with the access type and verify bootstrap metadata.
 
-## 42. Không gắn nhiều generator annotations trên cùng thuộc tính
+## 42. Do Not Attach Multiple Generator Annotations to the Same Attribute
 
-Ví dụ không nên:
+Avoid:
 
 ```java
 @Id
@@ -1618,39 +1618,39 @@ Ví dụ không nên:
 private String id;
 ```
 
-Vì cả hai đang cố kiểm soát một ID.
+because both try to control one ID.
 
-Tương tự, không gắn hai `@ValueGenerationType`-based annotations trên một thuộc tính rồi kỳ vọng chúng tạo thành pipeline hai bước. Hibernate công bố constraint không nhiều hơn một generator annotation trên một property.
+Similarly, do not place two `@ValueGenerationType`-based annotations on one attribute expecting a two-step pipeline. Hibernate enforces a constraint of at most one generator annotation per property.
 
-Chọn **một owner** cho generation semantics; nếu cần combine logic, đóng gói trong một generator được thiết kế rõ.
+Choose **one owner** for generation semantics; if combining logic is needed, encapsulate it in one clearly designed generator.
 
-## 43. Đồng bộ giá trị được sinh với entity state
+## 43. Synchronizing Generated Values with Entity State
 
-Với before-execution generator, giá trị Java được trả về để Hibernate đưa vào persistence state.
+With a before-execution generator, the Java value is returned for Hibernate to place into persistence state.
 
-Với on-execution generator, DB sinh giá trị rồi Hibernate có thể phải đọc lại từ DB để state của entity phản ánh nó.
+With an on-execution generator, the DB creates the value and Hibernate may need to read it back from the DB so entity state reflects it.
 
-Trong cả hai trường hợp:
+In both cases:
 
-- Giá trị trước commit chưa đồng nghĩa dữ liệu đã bền vững.
-- Một bulk/native SQL update ngoài ORM có thể không gọi generator.
-- Một entity đã detached không tự cập nhật khi DB trigger chạy ở transaction khác.
-- Cần refresh/new Session khi muốn đọc thay đổi ngoại vi.
-- L2/query cache có thể cần invalidation nếu external writer thay dữ liệu.
+- A pre-commit value does not mean the data is durable.
+- Bulk/native SQL updates outside ORM may not invoke the generator.
+- A detached entity does not automatically update when a DB trigger runs in another transaction.
+- `refresh`/a new Session is needed to read external changes.
+- L2/query caches may need invalidation if an external writer modifies data.
 
-### Không sửa generated fields thủ công trong business code
+### Do Not Manually Modify Generated Fields in Business Code
 
 ```java
 entity.setCreatedAt(Instant.now());
 ```
 
-có thể xung đột generator/database default nếu field đã được cấu hình là generated. Đặt một contract rõ: ai là nguồn có thẩm quyền cho field này?
+can conflict with a generator/database default if the field is configured as generated. Define a clear contract: who is the authoritative source for this field?
 
-Nếu business cần cho phép override generated value, phải thiết kế API và mapping cho use case đó thay vì ngẫu nhiên thêm setter.
+If business logic must allow overriding a generated value, design the API and mapping for that use case instead of casually adding a setter.
 
-## 44. DTO không cần chứa toàn bộ chi tiết sinh ID
+## 44. DTOs Do Not Need All ID Generation Details
 
-Trong API, có thể trả:
+In an API, you can return:
 
 ```java
 public record SalesDocumentResponse(
@@ -1659,15 +1659,15 @@ public record SalesDocumentResponse(
 ) {}
 ```
 
-Không cần expose tên generator class, sequence allocation, trạng thái L2 hoặc các chi tiết hạ tầng.
+There is no need to expose generator class names, sequence allocation, L2 status, or infrastructure details.
 
-Tuy nhiên, nếu API đã công bố ID là Long, chuyển sang String có thể là breaking change. Định dạng ID là một phần hợp đồng bên ngoài nếu client dùng nó.
+However, if the API previously published IDs as `Long`, switching to `String` can be a breaking change. The ID format is part of the external contract if clients rely on it.
 
-Nếu muốn giữ khả năng đổi strategy nội bộ về sau, hạn chế encode business meaning vào primary key, và định nghĩa public reference riêng nếu cần.
+To retain flexibility to change internal strategies later, avoid encoding business meaning into primary keys, and define a separate public reference if needed.
 
-## 45. Monitoring generator trong production
+## 45. Monitoring Generators in Production
 
-Một số metric hữu ích:
+Useful metrics:
 
 ```text
 id_generation_failures_total{generator="sales-id"}
@@ -1677,26 +1677,26 @@ db_sequence_allocations_total{sequence="sales_doc_seq"}
 persist_failures_total{entity="SalesDocument",reason="constraint"}
 ```
 
-Chỉ dùng labels cardinality thấp, không dùng actual ID hoặc tenant/customer ID tùy ý làm metric label.
+Use only low-cardinality labels; never use actual IDs or arbitrary tenant/customer IDs as metric labels.
 
-Với built-in sequence/identity, sử dụng JDBC/DB metrics phù hợp. Với generator thuần UUID rất nhanh, instrumentation quá nặng có thể tự làm giảm throughput; không cần đo mỗi invocation bằng network request.
+For built-in sequences/identities, use appropriate JDBC/DB metrics. For very fast pure-UUID generators, heavy instrumentation can itself degrade throughput; do not measure every invocation with a network call.
 
-### Những dấu hiệu cần điều tra
+### Signs Requiring Investigation
 
-- Unique constraint violations tăng bất thường.
-- P95 transaction latency tăng sau đổi generator.
-- Hệ thống chạy nhiều node bắt đầu sinh ID trùng.
-- Tốc độ cấp số giảm vì lock contention.
-- INSERT batch bị phân tán.
-- ID generation phụ thuộc external service bị timeout.
-- Mismatch sequence increment/allocationSize sau migration.
-- Thay đổi data type ID làm tăng chi phí index.
+- Unusual spike in unique constraint violations.
+- P95 transaction latency increases after changing generators.
+- Multi-node deployment starts producing duplicate IDs.
+- Numbering speed drops due to lock contention.
+- INSERT batching fragments.
+- ID generation depending on an external service times out.
+- Sequence increment/`allocationSize` mismatch after migration.
+- Changing ID data type increases index overhead.
 
-## 46. Test đơn vị cho generator logic
+## 46. Unit Testing Generator Logic
 
-Đối với một custom Generator dùng UUID random, unit test có thể kiểm tra format, event set và tính bất biến của config.
+For a custom Generator using random UUIDs, unit tests can check format, event set, and config immutability.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 @Test
@@ -1714,11 +1714,11 @@ void generatorUsesOnlyInsertEvent() {
 }
 ```
 
-Các hàm `salesIdAnnotation`, `idMember`, `creationContext` là fixtures của test project; đây là ví dụ về assertion, không phải full JUnit class chạy độc lập.
+`salesIdAnnotation`, `idMember`, and `creationContext` are test project fixtures; this is an assertion illustration, not a standalone runnable JUnit class.
 
-Nếu muốn test đơn vị gọn hơn, tách logic sinh phần String/validate prefix vào helper thuần Java để test mà không cần mock GeneratorCreationContext.
+For cleaner unit tests, extract string generation/prefix validation into a pure Java helper so you can test without mocking `GeneratorCreationContext`.
 
-### Kiểm tra format
+### Format Check
 
 ```java
 String id = generateBusinessId("SO_");
@@ -1726,11 +1726,11 @@ String id = generateBusinessId("SO_");
 assertTrue(id.matches("SO_[0-9a-f]{32}"));
 ```
 
-Kiểm tra format chỉ chứng minh representation, **không chứng minh uniqueness toàn hệ thống**.
+Checking format proves only representation, **not system-wide uniqueness**.
 
-## 47. Integration test với Hibernate thật
+## 47. Integration Testing with Real Hibernate
 
-Một test quan trọng hơn là khởi động EntityManagerFactory/SessionFactory và persist thật trên database.
+A more important test bootstraps `EntityManagerFactory`/`SessionFactory` and persists against a real database.
 
 ```java
 @DataJpaTest
@@ -1762,89 +1762,89 @@ class SalesIdGenerationTest {
 }
 ```
 
-Ví dụ Spring Boot test cần đúng test dependencies và entity scanning. `TestEntityManager` của Spring Boot được hỗ trợ trong các stack tương ứng; không phải phần của JPA/Hibernate core.
+The Spring Boot test example requires matching test dependencies and entity scanning. Spring Boot's `TestEntityManager` is supported in the corresponding stack; it is not part of core JPA/Hibernate.
 
-Điểm quan trọng của test:
+Key test goals:
 
-1. Generator annotation được Hibernate bootstrap nhận diện.
-2. INSERT thành công với ID sinh.
-3. ID tồn tại trong DB.
-4. Entity có thể tải lại theo ID.
-5. SQL/column type và length thực tế khớp mapping.
+1. Generator annotation is recognized during Hibernate bootstrap.
+2. INSERT succeeds with the generated ID.
+3. The ID exists in the DB.
+4. The entity can be reloaded by ID.
+5. Actual SQL/column type and length match mapping.
 
-**Không chạy test trên bài viết STEP 4**; đây là nội dung hướng dẫn cho người học triển khai.
+**Do not run tests on STEP 4 article**; this is instructional content for learners to implement.
 
-## 48. Test sự kiện INSERT và UPDATE
+## 48. Testing INSERT and UPDATE Events
 
-Với `GeneratedCorrelationCode`:
+For `GeneratedCorrelationCode`:
 
 ```text
-T1: INSERT AuditEvent -> correlationCode được sinh.
-T2: Load lại entity.
+T1: INSERT AuditEvent -> correlationCode is generated.
+T2: Reload entity.
 T3: UPDATE action.
-T4: correlationCode phải giữ nguyên vì INSERT_ONLY.
+T4: correlationCode must remain unchanged due to INSERT_ONLY.
 ```
 
-Với `GeneratedTouchTime`:
+For `GeneratedTouchTime`:
 
 ```text
-T1: INSERT entity -> touchedAt có giá trị.
-T2: Load lại entity trong Session mới.
-T3: Thay đổi field business, flush UPDATE.
-T4: touchedAt được sinh lại.
+T1: INSERT entity -> touchedAt has a value.
+T2: Reload entity in a new Session.
+T3: Modify business field, flush UPDATE.
+T4: touchedAt is regenerated.
 ```
 
-Không nên assert timestamp mới **luôn lớn hơn** cũ nếu hai updates diễn ra sát nhau với clock precision hạn chế; có thể dùng Clock có kiểm soát hoặc chờ có chủ đích trong test integration. Với DB-generated timestamp, kiểm tra độ chính xác/precision thực tế của cột và dialect.
+Do not assert that the new timestamp is **always strictly greater** than the old one if two updates happen close together under limited clock precision; use a controlled `Clock` or an intentional pause in integration tests. For DB-generated timestamps, verify actual column/dialect precision.
 
-## 49. Test uniqueness ở nhiều threads và nhiều nodes
+## 49. Testing Uniqueness Across Threads and Nodes
 
-Chạy một test local 1000 IDs khác nhau có ích nhưng không chứng minh toàn bộ correctness của allocator.
+Generating 1,000 distinct IDs locally is helpful yet does not prove full allocator correctness.
 
-Các lớp test cần phân biệt:
+Test layers to distinguish:
 
 - **Unit/property tests:** format, type, null handling.
-- **Concurrency tests trong JVM:** nhiều threads gọi generator.
-- **Integration tests với database:** PK/unique constraints và transaction rollback.
-- **Multi-instance tests:** hai ứng dụng dùng chung DB/allocator.
-- **Crash/restart tests:** generator sau restart không lặp dải ID.
-- **Rollout tests:** binary cũ/mới cùng ghi nếu cần compatibility.
+- **In-JVM concurrency tests:** multiple threads invoking the generator.
+- **Database integration tests:** PK/unique constraints and transaction rollbacks.
+- **Multi-instance tests:** two applications sharing the DB/allocator.
+- **Crash/restart tests:** generator does not repeat ID ranges after restart.
+- **Rollout tests:** old/new binaries writing concurrently if compatibility is needed.
 
-Đối với UUID random, xác suất collision cực thấp nhưng vẫn cần DB constraint. Đối với numeric allocator tự thiết kế, multi-node và restart tests là bắt buộc.
+For random UUIDs, collision probability is tiny yet DB constraints remain mandatory. For self-designed numeric allocators, multi-node and restart tests are mandatory.
 
-## 50. Test sequence và transaction rollback
+## 50. Testing Sequences and Transaction Rollbacks
 
-Một kịch bản với sequence:
+A sequence scenario:
 
 ```text
-T1: bắt đầu transaction, persist Order#1, lấy sequence value.
-T2: rollback transaction.
-T3: transaction mới persist Order#2.
-T4: xác nhận ID không trùng và INSERT thành công.
+T1: begin transaction, persist Order#1, obtain sequence value.
+T2: roll back transaction.
+T3: new transaction persists Order#2.
+T4: verify IDs do not collide and INSERT succeeds.
 ```
 
-Không assert `id2 == id1` hoặc `id2 == id1 + 1`. Sequence/optimizer có thể tiêu thụ số không rollback và tạo gaps. Test đúng là **uniqueness + transactional correctness**, không phải liên tục tuyệt đối.
+Do not assert `id2 == id1` or `id2 == id1 + 1`. Sequences/optimizers may consume numbers without rolling back and create gaps. The right test is **uniqueness + transactional correctness**, not strict continuity.
 
-### Rollback của generated property
+### Rollback of a Generated Property
 
-Nếu transaction chứa AuditEvent correlation code rollback, Java object có thể vẫn giữ generated code. Nhưng DB row không tồn tại. Không coi chuỗi đã sinh trong RAM là biên lai commit thành công.
+If a transaction containing an `AuditEvent` correlation code rolls back, the Java object may still hold the generated code. Yet the DB row does not exist. Never treat a generated string in RAM as a receipt of a successful commit.
 
-## 51. Test database-generated value
+## 51. Testing Database-Generated Values
 
-Giả sử DB có DEFAULT hoặc trigger cho `createdAt`:
+Suppose the DB has a `DEFAULT` or trigger for `createdAt`:
 
-1. Tạo schema migration đúng.
-2. Persist entity mà không set `createdAt`.
+1. Create the proper schema migration.
+2. Persist the entity without setting `createdAt`.
 3. Flush INSERT.
-4. Xác nhận Hibernate nhận generated value, hoặc reload trong Session mới.
-5. So sánh kết quả với dữ liệu database.
-6. Test UPDATE trigger nếu mapping ghi `EventType.UPDATE`.
-7. Chạy trên DB engine/version mục tiêu; H2 không đại diện cho mọi cơ chế RETURNING/trigger.
+4. Verify Hibernate received the generated value, or reload in a new Session.
+5. Compare results with database data.
+6. Test UPDATE trigger if mapping specifies `EventType.UPDATE`.
+7. Run against the target DB engine/version; H2 does not represent all `RETURNING`/trigger mechanisms.
 
-Nếu test thấy field null sau INSERT, kiểm tra annotation, dialect, DDL trigger/default, insertable/updatable flags và transaction/flush timing.
+If tests show the field is null after INSERT, check annotations, dialect, DDL triggers/defaults, `insertable`/`updatable` flags, and transaction/flush timing.
 
-## 52. Hibernate 5 → Hibernate 6/7: chiến lược chuyển đổi
+## 52. Hibernate 5 → Hibernate 6/7: Migration Strategy
 
-Một codebase lâu năm có thể có:
+An older codebase may contain:
 
 ```java
 @GenericGenerator(
@@ -1854,287 +1854,287 @@ Một codebase lâu năm có thể có:
 @GeneratedValue(generator = "old-code")
 ```
 
-Cách di chuyển có kiểm soát:
+Controlled migration path:
 
-1. Xác định chính xác Hibernate 5/6/7 runtime version.
-2. Đọc implementation `IdentifierGenerator` hiện có: kết quả, uniqueness, sequence allocation, parameter names.
-3. Chốt contract format ID và các ràng buộc DB.
-4. Viết custom annotation `@IdGeneratorType` và Generator SPI cho Hibernate version mới.
-5. Giữ ID **cũ** đọc được, không đổi PK data type chỉ vì đổi API.
-6. Test create/load/update/delete và associations.
-7. Test concurrency/multi-instance và rollback.
-8. So sánh INSERT batching/SQL/latency.
-9. Deploy cùng migration/rollout plan; tránh hai strategies sinh ID trùng trong thời gian mixed-version writers.
-10. Chỉ loại API deprecated khi test hoàn tất.
+1. Identify exact Hibernate 5/6/7 runtime version.
+2. Read the existing `IdentifierGenerator` implementation: output, uniqueness, sequence allocation, parameter names.
+3. Lock down ID format contracts and DB constraints.
+4. Write a custom `@IdGeneratorType` annotation and Generator SPI for the new Hibernate version.
+5. Keep **old** IDs readable; do not alter PK data types just because the API changed.
+6. Test create/load/update/delete and associations.
+7. Test concurrency/multi-instance and rollbacks.
+8. Compare INSERT batching/SQL/latency.
+9. Deploy with a migration/rollout plan; prevent two strategies from producing colliding IDs during mixed-version writes.
+10. Remove deprecated APIs only once testing is complete.
 
-Nếu generator cũ vẫn hoạt động và không cần sửa, có thể để nguyên trong giai đoạn nâng ORM rồi tách việc migrate generator sang một release khác. Không buộc đồng thời nâng Hibernate, đổi DB schema và đổi ID format.
+If the old generator still works and needs no changes, you can leave it as-is during the ORM upgrade and separate generator migration into a subsequent release. Never force an ORM upgrade, DB schema change, and ID format change all at once.
 
-## 53. Một số giới hạn cần biết về API version
+## 53. Known API Version Caveats
 
-| Chi tiết | Cần xác minh |
+| Detail | What to Verify |
 | --- | --- |
-| `@IdGeneratorType` | Có từ Hibernate 6.0, hướng custom annotation |
-| `BeforeExecutionGenerator` | Documented Generator SPI từ Hibernate 6.2 |
-| `OnExecutionGenerator` | Documented Generator SPI từ Hibernate 6.2 |
-| `AnnotationBasedGenerator` | API type-safe cho annotation config |
-| `@ValueGenerationType` | Hibernate custom value generation; loại implementation khác theo đời |
-| `@GenericGenerator` | Legacy; deprecated từ Hibernate 6.5 |
-| `GeneratorType` legacy | Deprecated; tránh cho code mới |
-| `@Generated(event=...)` | Dùng `EventType` hiện đại, tránh enum cũ `GenerationTime` |
+| `@IdGeneratorType` | Available from Hibernate 6.0, custom annotation approach |
+| `BeforeExecutionGenerator` | Documented Generator SPI from Hibernate 6.2 |
+| `OnExecutionGenerator` | Documented Generator SPI from Hibernate 6.2 |
+| `AnnotationBasedGenerator` | Type-safe API for annotation config |
+| `@ValueGenerationType` | Hibernate custom value generation; implementation types vary by generation |
+| `@GenericGenerator` | Legacy; deprecated since Hibernate 6.5 |
+| Legacy `GeneratorType` | Deprecated; avoid in new code |
+| `@Generated(event=...)` | Use modern `EventType`, avoid old `GenerationTime` enum |
 | `@UuidGenerator` | Hibernate 6+ built-in UUID |
-| `GenerationType.UUID` | Cần Jakarta Persistence 3.1/provider phù hợp |
-| `OnExecutionGenerator` method signatures | Kiểm tra đúng Javadocs 6.x/7.x, nhất là ID retrieval |
-| `GeneratorCreationContext` | Bootstrap context, không phải runtime Session |
+| `GenerationType.UUID` | Requires Jakarta Persistence 3.1/compatible provider |
+| `OnExecutionGenerator` method signatures | Check exact 6.x/7.x Javadocs, especially ID retrieval |
+| `GeneratorCreationContext` | Bootstrap context, not runtime `Session` |
 
-Không đưa code ví dụ của Hibernate 7.x vào dự án Hibernate 5 rồi chỉ sửa package import. Những phiên bản có khác biệt API thực sự.
+Do not drop Hibernate 7.x sample code into a Hibernate 5 project and merely change package imports. Real API differences exist across versions.
 
-## 54. Những lỗi phổ biến
+## 54. Common Errors
 
-### Lỗi 1: tự viết custom UUID generator dù built-in đã đủ
+### Error 1: Writing a custom UUID generator when built-in suffices
 
-Tăng maintenance, testing và coupling mà không thêm giá trị nghiệp vụ.
+Increases maintenance, testing, and coupling with no business value.
 
-**Cách sửa:** dùng `@UuidGenerator` hoặc JPA `GenerationType.UUID`.
+**Fix:** use `@UuidGenerator` or JPA `GenerationType.UUID`.
 
-### Lỗi 2: đặt `@IdGeneratorType` trên field trực tiếp
+### Error 2: Putting `@IdGeneratorType` directly on the field
 
-`@IdGeneratorType` là **meta-annotation** dành cho một annotation mới, không phải annotation đặt trực tiếp lên entity field.
+`@IdGeneratorType` is a **meta-annotation** for a new annotation, not placed directly on an entity field.
 
-**Cách sửa:** tạo `@SalesId` có `@IdGeneratorType(SalesIdGenerator.class)`, rồi đặt `@SalesId` trên `@Id`.
+**Fix:** create `@SalesId` annotated with `@IdGeneratorType(SalesIdGenerator.class)`, then put `@SalesId` on `@Id`.
 
-### Lỗi 3: thiếu `@Retention(RUNTIME)`
+### Error 3: Missing `@Retention(RUNTIME)`
 
-Hibernate không nhận được custom annotation theo metadata runtime như mong đợi.
+Hibernate cannot see the custom annotation via runtime metadata as expected.
 
-**Cách sửa:** khai báo retention runtime.
+**Fix:** declare runtime retention.
 
-### Lỗi 4: dùng `@ValueGenerationType` cho ID như property thường
+### Error 4: Using `@ValueGenerationType` on an ID like a normal property
 
-Không làm rõ identifier semantics.
+Fails to establish proper identifier semantics.
 
-**Cách sửa:** dùng `@IdGeneratorType` cho ID, `@ValueGenerationType` cho non-ID field.
+**Fix:** use `@IdGeneratorType` for IDs, `@ValueGenerationType` for non-ID fields.
 
-### Lỗi 5: dùng UPDATE event cho ID
+### Error 5: Using UPDATE events for an ID
 
-Có thể phá identity map/foreign keys.
+Can corrupt identity maps/foreign keys.
 
-**Cách sửa:** `EventTypeSets.INSERT_ONLY`.
+**Fix:** `EventTypeSets.INSERT_ONLY`.
 
-### Lỗi 6: gán hai generators lên một field
+### Error 6: Attaching two generators to one field
 
-Hibernate không có contract “chain hai generator annotations trên một property”.
+Hibernate has no contract for "chaining two generator annotations on one property."
 
-**Cách sửa:** một generator owner duy nhất.
+**Fix:** a single generator owner.
 
-### Lỗi 7: generator giữ `long counter++` trong instance
+### Error 7: Generator holding `long counter++` in an instance
 
-Không an toàn với concurrency, restart hoặc nhiều JVM.
+Unsafe for concurrency, restarts, or multiple JVMs.
 
-**Cách sửa:** DB sequence hoặc allocator/UUID được kiểm chứng.
+**Fix:** DB sequence or vetted allocator/UUID.
 
-### Lỗi 8: dùng `MAX(id)+1`
+### Error 8: Using `MAX(id)+1`
 
-Race condition giữa transactions.
+Race condition across transactions.
 
-**Cách sửa:** dùng allocator có atomicity và unique constraint.
+**Fix:** use an atomic allocator and unique constraints.
 
-### Lỗi 9: bỏ primary key constraint vì generator “không bao giờ trùng”
+### Error 9: Skipping primary key constraints because generator "never collides"
 
-Code không thể thay DB integrity constraint.
+Code cannot replace DB integrity constraints.
 
-**Cách sửa:** PK/unique constraint ở database.
+**Fix:** PK/unique constraints in the database.
 
-### Lỗi 10: sinh ID bằng đồng hồ cộng random quá ngắn
+### Error 10: Generating IDs from clock plus short random suffix
 
-Dễ collision khi multi-node, clock rollback hoặc burst traffic.
+Prone to collisions across multiple nodes, clock rollbacks, or traffic bursts.
 
-**Cách sửa:** thuật toán đã kiểm chứng, test multi-node, tránh tự invent.
+**Fix:** vetted algorithm, multi-node tests, avoid rolling your own.
 
-### Lỗi 11: tự commit/close Connection trong generator
+### Error 11: Committing/closing Connections inside a generator
 
-Phá transaction của Hibernate.
+Breaks Hibernate's transaction.
 
-**Cách sửa:** tôn trọng transaction manager và lifecycle JDBC managed.
+**Fix:** respect the transaction manager and managed JDBC lifecycle.
 
-### Lỗi 12: gọi HTTP/Kafka trong `generate`
+### Error 12: Calling HTTP/Kafka inside `generate`
 
-Side effects ngoài transaction, timeout và idempotency phức tạp.
+Out-of-transaction side effects, timeouts, and complex idempotency.
 
-**Cách sửa:** domain service/outbox, hoặc cấp trước khi persist qua boundary được quản lý.
+**Fix:** domain service/outbox, or pre-allocate before persist through a managed boundary.
 
-### Lỗi 13: dùng `@PrePersist` như ID SPI chính thức
+### Error 13: Using `@PrePersist` as an official ID SPI
 
-Không bảo đảm mọi nhu cầu identity management của Hibernate.
+Does not satisfy all of Hibernate's identity management requirements.
 
-**Cách sửa:** dùng built-in ID strategy hoặc `@IdGeneratorType`.
+**Fix:** use a built-in ID strategy or `@IdGeneratorType`.
 
-### Lỗi 14: viết OnExecutionGenerator chỉ để lấy DB default
+### Error 14: Writing an `OnExecutionGenerator` just to get a DB default
 
-Tăng coupling với dialect/SQL retrieval.
+Increases coupling to dialects/SQL retrieval.
 
-**Cách sửa:** `@Generated`, `@GeneratedColumn`, `@ColumnDefault` theo trường hợp.
+**Fix:** `@Generated`, `@GeneratedColumn`, `@ColumnDefault` as applicable.
 
-### Lỗi 15: nghĩ `@Generated` tự tạo trigger
+### Error 15: Assuming `@Generated` creates triggers automatically
 
-Annotation thông báo Hibernate về DB-generated value; trigger/DDL phải tồn tại riêng.
+The annotation tells Hibernate about a DB-generated value; triggers/DDL must exist separately.
 
-**Cách sửa:** migration schema và integration test.
+**Fix:** schema migrations and integration tests.
 
-### Lỗi 16: nghĩ `BeforeExecutionGenerator` luôn chạy đúng tại `persist()`
+### Error 16: Thinking `BeforeExecutionGenerator` always runs right at `persist()`
 
-Thời điểm sinh phụ thuộc persistence lifecycle/strategy.
+Generation timing depends on persistence lifecycle/strategy.
 
-**Cách sửa:** dựa trên hợp đồng INSERT/UPDATE, không dựa vào thời điểm log ngẫu nhiên.
+**Fix:** rely on the INSERT/UPDATE contract, not incidental log timing.
 
-### Lỗi 17: nghĩ ID đã sinh nghĩa là transaction đã commit
+### Error 17: Thinking a generated ID means the transaction committed
 
-ID có thể tồn tại trong RAM rồi transaction rollback.
+The ID can exist in RAM and then the transaction rolls back.
 
-**Cách sửa:** phát sự kiện thành công sau commit hoặc outbox.
+**Fix:** emit success events after commit or via outbox.
 
-### Lỗi 18: không phân biệt assigned ID với generated ID
+### Error 18: Not distinguishing assigned IDs from generated IDs
 
-Caller tự gán ID trong khi generator cũng muốn sinh mới.
+Caller assigns an ID while the generator also wants to generate a new one.
 
-**Cách sửa:** một chính sách ID rõ.
+**Fix:** one explicit ID policy.
 
-### Lỗi 19: format ID không khớp column length
+### Error 19: ID format does not match column length
 
-INSERT bị truncate/lỗi constraint.
+INSERT gets truncated or fails constraint checks.
 
-**Cách sửa:** validate prefix/result length và DDL.
+**Fix:** validate prefix/result lengths and DDL.
 
-### Lỗi 20: sequence allocation mismatch
+### Error 20: Sequence allocation mismatch
 
-Có thể tạo ID không như kỳ vọng hoặc làm bootstrap/insert lỗi.
+Can produce unexpected IDs or fail bootstrap/inserts.
 
-**Cách sửa:** kiểm tra increment/optimizer/DDL.
+**Fix:** verify increment/optimizer/DDL alignment.
 
-### Lỗi 21: coi `@Version` như một field custom timestamp bình thường
+### Error 21: Treating `@Version` like a regular custom timestamp field
 
-Có thể phá optimistic locking.
+Can break optimistic locking.
 
-**Cách sửa:** dùng version management có sẵn hoặc SPI có contract đúng.
+**Fix:** use built-in version management or an SPI with the right contract.
 
-### Lỗi 22: quên rằng bulk SQL bỏ qua entity generator
+### Error 22: Forgetting that bulk SQL bypasses entity generators
 
-Native UPDATE không gọi callback generation của từng entity.
+Native UPDATEs do not run per-entity generation callbacks.
 
-**Cách sửa:** nếu mọi writer phải cập nhật field, dùng DB trigger/constraint hoặc rewrite thích hợp.
+**Fix:** if every writer must update the field, use DB triggers/constraints or appropriate rewrites.
 
-### Lỗi 23: generator dựa vào mutable static field
+### Error 23: Generator relying on mutable static fields
 
-Race, memory leak hoặc state giữa tenants.
+Races, memory leaks, or cross-tenant state leaks.
 
-**Cách sửa:** immutable configuration và nguồn uniqueness tin cậy.
+**Fix:** immutable configuration and reliable uniqueness sources.
 
-### Lỗi 24: test một Session rồi kết luận generator đúng
+### Error 24: Testing one Session and concluding the generator works
 
-Chưa kiểm chứng restart, multi-thread, DB constraints và transaction.
+Fails to verify restarts, multi-threading, DB constraints, and transactions.
 
-**Cách sửa:** test integration, concurrency và multi-instance.
+**Fix:** integration, concurrency, and multi-instance tests.
 
-### Lỗi 25: nâng Hibernate cùng lúc đổi ID format
+### Error 25: Upgrading Hibernate and changing ID format simultaneously
 
-Thay đổi quá nhiều contract và rủi ro migration.
+Too many contract changes and migration risks.
 
-**Cách sửa:** tách bước nâng ORM và bước đổi data representation.
+**Fix:** separate ORM upgrades from data representation changes.
 
-### Lỗi 26: dùng ID để suy ra quyền truy cập
+### Error 26: Using IDs to infer access permissions
 
-ID không phải security capability mặc định.
+IDs are not security capabilities by default.
 
-**Cách sửa:** enforce tenant/authorization trong query/service.
+**Fix:** enforce tenant/authorization checks in queries/services.
 
-### Lỗi 27: generator luôn trả một giá trị mặc định khi lỗi
+### Error 27: Generator always returning a fallback default on error
 
-Có thể phát duplicate hoặc ghi dữ liệu sai.
+Can emit duplicates or corrupt data.
 
-**Cách sửa:** fail fast và rollback, retry tại boundary hợp lệ.
+**Fix:** fail fast and roll back; retry at an appropriate boundary.
 
-### Lỗi 28: không đo tác động đến INSERT batching
+### Error 28: Not measuring impact on INSERT batching
 
-Generator cần DB round trip từng entity có thể giảm throughput.
+Generators requiring a DB round trip per entity can degrade throughput.
 
-**Cách sửa:** đo performance và cân nhắc sequence optimizer.
+**Fix:** benchmark performance and consider sequence optimizers.
 
-## 55. Bài thực hành 1 — Chọn built-in hay custom
+## 55. Practice Exercise 1 — Choosing Built-In vs. Custom
 
-Cho các yêu cầu:
+Given requirements:
 
-1. ID BIGINT tự tăng.
+1. Auto-incrementing `BIGINT` ID.
 2. UUID ID.
-3. CreatedAt.
-4. LastModifiedAt.
-5. Prefix reference code.
-6. Số hóa đơn pháp lý theo chi nhánh.
+3. `CreatedAt`.
+4. `LastModifiedAt`.
+5. Prefixed reference code.
+6. Legal invoice number per branch.
 
-Hãy chọn lựa:
+Choose among:
 
-- IDENTITY / SEQUENCE / UUID.
-- Creation/UpdateTimestamp.
-- Custom generator non-ID.
+- `IDENTITY` / `SEQUENCE` / `UUID`.
+- `Creation`/`UpdateTimestamp`.
+- Custom non-ID generator.
 - Business numbering service.
 
-Giải thích vì sao **không phải mọi yêu cầu đều cần SPI**.
+Explain why **not every requirement needs SPI**.
 
-## 56. Bài thực hành 2 — Viết `@SalesId`
+## 56. Practice Exercise 2 — Writing `@SalesId`
 
-Tạo custom annotation với prefix, liên kết `@IdGeneratorType` và `SalesIdGenerator`.
+Create a custom annotation with a prefix, linking `@IdGeneratorType` and `SalesIdGenerator`.
 
-Yêu cầu:
+Requirements:
 
 - `RetentionPolicy.RUNTIME`.
 - Field/getter target.
 - `EventTypeSets.INSERT_ONLY`.
-- Result type là String.
-- Không dùng mutable counter.
+- Result type is `String`.
+- No mutable counter.
 - Database PK constraint.
 
-Kiểm tra annotation hiện trên metadata Hibernate bằng integration test.
+Verify the annotation appears on Hibernate metadata via an integration test.
 
-## 57. Bài thực hành 3 — So sánh constructor và `AnnotationBasedGenerator`
+## 57. Practice Exercise 3 — Comparing Constructor vs. `AnnotationBasedGenerator`
 
-Viết hai biến thể của generator nhận cùng `prefix`:
+Write two variants of a generator taking the same `prefix`:
 
 - Constructor `(SalesId, Member, GeneratorCreationContext)`.
-- `implements AnnotationBasedGenerator<SalesId>` với `initialize(...)`.
+- `implements AnnotationBasedGenerator<SalesId>` with `initialize(...)`.
 
-So sánh khả năng validate config, cách nhận annotation và nơi giữ immutable state.
+Compare config validation, how the annotation is received, and where immutable state is held.
 
-## 58. Bài thực hành 4 — Sinh mã correlation khi INSERT
+## 58. Practice Exercise 4 — Generating Correlation Codes on INSERT
 
-Dùng `@ValueGenerationType` để tạo `GeneratedCorrelationCode` cho field `AuditEvent.correlationCode`, không phải ID.
+Use `@ValueGenerationType` to create `GeneratedCorrelationCode` for `AuditEvent.correlationCode`, not an ID.
 
-Thực hiện INSERT, UPDATE và xác nhận:
+Execute INSERT and UPDATE and verify:
 
-- Code được sinh khi INSERT.
-- Code không đổi khi UPDATE.
-- ID database identity vẫn đúng.
-- Unique constraint bảo vệ collision.
+- Code is generated on INSERT.
+- Code remains unchanged on UPDATE.
+- Database identity ID still works properly.
+- Unique constraint guards against collisions.
 
-## 59. Bài thực hành 5 — UPDATE timestamp generator
+## 59. Practice Exercise 5 — UPDATE Timestamp Generator
 
-Tạo `@GeneratedTouchTime` dùng `INSERT_AND_UPDATE`, đặt trên field `Instant touchedAt`.
+Create `@GeneratedTouchTime` using `INSERT_AND_UPDATE`, placed on field `Instant touchedAt`.
 
-Thử cập nhật business field rồi flush. So sánh với `@UpdateTimestamp` và `@CurrentTimestamp` để quyết định có cần custom code thật không.
+Update a business field and flush. Compare with `@UpdateTimestamp` and `@CurrentTimestamp` to decide if custom code is genuinely needed.
 
-## 60. Bài thực hành 6 — Database default
+## 60. Practice Exercise 6 — Database Default
 
-Tạo cột `created_at DEFAULT CURRENT_TIMESTAMP` bằng schema migration. Dùng `@Generated(event=INSERT)` để đọc giá trị sau INSERT.
+Create a `created_at DEFAULT CURRENT_TIMESTAMP` column via schema migration. Use `@Generated(event=INSERT)` to read the value after INSERT.
 
-So sánh:
+Compare:
 
 - DB default.
 - JVM timestamp.
-- Custom BeforeExecutionGenerator.
-- Custom OnExecutionGenerator.
+- Custom `BeforeExecutionGenerator`.
+- Custom `OnExecutionGenerator`.
 
-Đánh giá chi phí và độ chính xác.
+Evaluate cost and accuracy.
 
-## 61. Bài thực hành 7 — Race condition của counter
+## 61. Practice Exercise 7 — Counter Race Condition
 
-Viết một generator sai dùng:
+Write a broken generator using:
 
 ```java
 private long nextId = 0;
@@ -2144,280 +2144,280 @@ long next() {
 }
 ```
 
-Chạy nhiều threads, nhiều process/restart và chứng minh vì sao nguồn này không thể đảm bảo uniqueness toàn hệ thống.
+Run across multiple threads and multiple processes/restarts and demonstrate why this source cannot guarantee system-wide uniqueness.
 
-Sửa bằng database sequence hoặc ID algorithm phân tán được kiểm chứng.
+Fix it with a database sequence or vetted distributed ID algorithm.
 
-## 62. Bài thực hành 8 — Sequence rollback
+## 62. Practice Exercise 8 — Sequence Rollback
 
-Tạo hai transactions: transaction đầu lấy ID rồi rollback; transaction sau persist thành công.
+Create two transactions: the first obtains an ID and rolls back; the second persists successfully.
 
-Không yêu cầu hai ID liên tục. Xác minh uniqueness, commit/rollback và primary key constraint.
+Do not require contiguous IDs. Verify uniqueness, commit/rollback, and primary key constraints.
 
-## 63. Bài thực hành 9 — Multi-tenancy
+## 63. Practice Exercise 9 — Multi-Tenancy
 
-Giả sử hai tenants dùng schema riêng đều có numeric ID=1.
+Suppose two tenants using separate schemas both have numeric `ID=1`.
 
-Chọn một trong hai:
+Pick between:
 
-- PK unique trong từng schema + tenant context ở giao tiếp ngoài.
+- Schema-unique PK + tenant context in external interfaces.
 - Global ID strategy.
-- Composite identifier được mapping rõ.
+- Explicitly mapped composite identifier.
 
-Giải thích vì sao tenant ID từ client không đáng tin để sinh ID.
+Explain why client-supplied tenant IDs cannot be trusted for ID generation.
 
-## 64. Bài thực hành 10 — Legacy generator migration
+## 64. Practice Exercise 10 — Legacy Generator Migration
 
-Cho code `@GenericGenerator` Hibernate 5:
+Given Hibernate 5 `@GenericGenerator` code:
 
-1. Xác định semantics thực tế.
-2. Viết phiên bản `@IdGeneratorType` cho Hibernate 6.6.
-3. Không đổi ID column type.
-4. Kiểm tra dữ liệu cũ vẫn load được.
-5. Test rolling deploy nếu writers cũ/mới cùng tồn tại.
+1. Identify actual semantics.
+2. Write the `@IdGeneratorType` version for Hibernate 6.6.
+3. Keep the ID column type unchanged.
+4. Verify legacy data still loads.
+5. Test rolling deployments when old/new writers coexist.
 
-## 65. Bài thực hành 11 — Side effect và idempotency
+## 65. Practice Exercise 11 — Side Effects and Idempotency
 
-Mô tả một callback `generate(...)` gọi remote allocator rồi publish Kafka.
+Describe a `generate(...)` callback calling a remote allocator and then publishing to Kafka.
 
-Chỉ ra failure modes nếu transaction rollback sau khi publish. Thiết kế lại bằng application boundary và transactional outbox.
+Point out failure modes if the transaction rolls back after publishing. Redesign using an application boundary and transactional outbox.
 
-## 66. Bài thực hành 12 — Verify field length
+## 66. Practice Exercise 12 — Verifying Field Length
 
-Annotation cho phép prefix từ 2 đến 8 chữ cái và dấu gạch dưới; random part gồm 32 hex digits.
+An annotation allows prefixes of 2 to 8 letters plus underscore; the random part is 32 hex digits.
 
-Tính max length của ID, đối chiếu database column, unique index, FK columns và API validation.
+Calculate max ID length, and check it against the database column, unique index, FK columns, and API validation.
 
-## 67. Bài thực hành 13 — Event types
+## 67. Practice Exercise 13 — Event Types
 
-Cho ba fields:
+Given three fields:
 
 - `id`.
 - `createdAt`.
 - `updatedAt`.
 
-Chọn event set:
+Choose the event set:
 
 - `INSERT_ONLY`.
 - `INSERT_AND_UPDATE`.
 
-Giải thích tại sao `@Id` không bao giờ dùng UPDATE event.
+Explain why `@Id` never uses an UPDATE event.
 
-## 68. Bài thực hành 14 — Bulk update ngoài ORM
+## 68. Practice Exercise 14 — Bulk Update Outside ORM
 
-Chạy native SQL thay đổi một entity và kiểm tra `touchedAt` có tự đổi theo Java generator hay không.
+Run native SQL modifying an entity and check whether `touchedAt` updates via the Java generator.
 
-Nếu yêu cầu mọi UPDATE đều đổi `touchedAt`, thiết kế database trigger/default và mapping `@Generated` phù hợp.
+If every UPDATE must update `touchedAt`, design an appropriate database trigger/default and `@Generated` mapping.
 
-## 69. Bài thực hành 15 — Monitoring và performance
+## 69. Practice Exercise 15 — Monitoring and Performance
 
-Trên 100.000 inserts:
+Across 100,000 inserts:
 
-- Đo identity vs sequence with allocation vs custom UUID.
-- Ghi JDBC round trips, SQL batch size, transaction latency.
-- Quan sát DB locks, memory và index locality.
-- Đánh giá uniqueness dưới concurrency và restart.
+- Measure identity vs. sequence with allocation vs. custom UUID.
+- Record JDBC round trips, SQL batch size, transaction latency.
+- Observe DB locks, memory, and index locality.
+- Evaluate uniqueness under concurrency and restarts.
 
-Không suy từ benchmark local một thread sang toàn bộ production; thay đổi cần có workload tương đương.
+Do not extrapolate from a single-threaded local benchmark to all of production; changes require representative workloads.
 
-## 70. Câu hỏi tự kiểm tra
+## 70. Self-Check Questions
 
-**1. Generator SPI dùng để làm gì?**
+**1. What is the Generator SPI used for?**
 
-Để Hibernate tích hợp một chiến lược sinh giá trị cho mapped attribute vào lifecycle INSERT/UPDATE theo contract được công bố.
+To let Hibernate integrate a value generation strategy for a mapped attribute into the INSERT/UPDATE lifecycle under a published contract.
 
-**2. Custom ID generator và custom value generator khác nhau?**
+**2. How do custom ID generators differ from custom value generators?**
 
-ID generator tạo primary key, phải có semantics INSERT-only và uniqueness. Value generator tạo property khác có thể sinh khi INSERT, UPDATE hoặc cả hai.
+ID generators create primary keys and must have INSERT-only semantics and uniqueness. Value generators populate other properties on INSERT, UPDATE, or both.
 
-**3. Hai nhánh Generator SPI quan trọng là gì?**
+**3. What are the two major Generator SPI branches?**
 
-`BeforeExecutionGenerator` và `OnExecutionGenerator`.
+`BeforeExecutionGenerator` and `OnExecutionGenerator`.
 
-**4. `BeforeExecutionGenerator` sinh ở đâu?**
+**4. Where does `BeforeExecutionGenerator` generate values?**
 
-Trong Java trước khi Hibernate thực thi SQL tương ứng, và giá trị được đưa vào SQL theo mapping.
+In Java before Hibernate executes the corresponding SQL, with the value included in SQL per mapping.
 
-**5. `OnExecutionGenerator` sinh ở đâu?**
+**5. Where does `OnExecutionGenerator` generate values?**
 
-Giá trị được database tạo như một phần INSERT/UPDATE, Hibernate phối hợp lấy state về.
+The value is created by the database as part of INSERT/UPDATE, and Hibernate coordinates retrieving the state back.
 
-**6. `@IdGeneratorType` đặt ở đâu?**
+**6. Where is `@IdGeneratorType` placed?**
 
-Trên định nghĩa custom annotation, rồi annotation ấy đặt trên `@Id` field/getter.
+On the custom annotation definition, and that annotation is then placed on the `@Id` field/getter.
 
-**7. `@ValueGenerationType` dùng cho trường hợp nào?**
+**7. When is `@ValueGenerationType` used?**
 
-Để gắn generator với non-ID attribute (hoặc những value-generation use cases được SPI hỗ trợ).
+To attach a generator to a non-ID attribute (or value-generation use cases supported by the SPI).
 
-**8. Custom annotation cần retention gì?**
+**8. What retention does a custom annotation need?**
 
 `RetentionPolicy.RUNTIME`.
 
-**9. `getEventTypes()` của ID generator thường trả gì?**
+**9. What does `getEventTypes()` of an ID generator normally return?**
 
 `EventTypeSets.INSERT_ONLY`.
 
-**10. `EventTypeSets.INSERT_AND_UPDATE` thường dùng cho gì?**
+**10. What is `EventTypeSets.INSERT_AND_UPDATE` normally used for?**
 
-Những field cần sinh lại lúc Hibernate phát SQL UPDATE, ví dụ update timestamp.
+Fields that must regenerate when Hibernate issues SQL UPDATE, such as update timestamps.
 
-**11. Vì sao không dùng counter instance cho ID?**
+**11. Why not use an instance counter for IDs?**
 
-Không thread-safe/multi-process/restart safe và dễ trùng.
+Not thread-safe, multi-process-safe, or restart-safe, and prone to duplicates.
 
-**12. `AtomicLong` sửa được uniqueness đa node không?**
+**12. Does `AtomicLong` fix multi-node uniqueness?**
 
-Không. Nó chỉ đồng bộ trong một JVM.
+No. It only synchronizes within a single JVM.
 
-**13. Vì sao cần PK/unique constraint dù UUID collision rất hiếm?**
+**13. Why are PK/unique constraints needed even if UUID collisions are extremely rare?**
 
-Database là lớp cuối cùng bảo vệ tính duy nhất và toàn vẹn.
+The database is the final layer protecting uniqueness and integrity.
 
-**14. Khi nào nên dùng `@SequenceGenerator`?**
+**14. When should `@SequenceGenerator` be used?**
 
-Khi cần numeric IDs và DB hỗ trợ sequence; thường tốt hơn tự viết JDBC allocator.
+When numeric IDs are needed and the DB supports sequences; usually better than writing a custom JDBC allocator.
 
-**15. Sequence có đảm bảo số liên tục sau rollback không?**
+**15. Do sequences guarantee contiguous numbers after rollbacks?**
 
-Không. Gaps có thể xảy ra.
+No. Gaps can occur.
 
-**16. `@UuidGenerator` khác custom generator gọi UUID thế nào?**
+**16. How does `@UuidGenerator` differ from a custom generator calling UUID?**
 
-`@UuidGenerator` là API Hibernate có sẵn, giảm code cần tự duy trì/kiểm thử.
+`@UuidGenerator` is a built-in Hibernate API, reducing code you must maintain and test yourself.
 
-**17. `@Generated` có tự tạo trigger không?**
+**17. Does `@Generated` create triggers automatically?**
 
-Không. Nó khai báo rằng database sinh giá trị và giúp Hibernate đồng bộ state; DDL/trigger phải có riêng.
+No. It declares that the database generates the value and helps Hibernate sync state; DDL/triggers must exist separately.
 
-**18. Vì sao tự viết OnExecutionGenerator khó hơn?**
+**18. Why is writing a custom `OnExecutionGenerator` harder?**
 
-Phải phối hợp SQL expression/column inclusion và retrieval theo dialect/driver/identifier semantics.
+It must coordinate SQL expressions/column inclusion and retrieval across dialects, drivers, and identifier semantics.
 
-**19. `@GenericGenerator` có còn dùng được không?**
+**19. Is `@GenericGenerator` still usable?**
 
-Có trong nhiều dự án/versions, nhưng là API legacy; deprecated từ Hibernate 6.5 và không ưu tiên cho code mới.
+Yes in many projects/versions, yet it is a legacy API; deprecated since Hibernate 6.5 and not preferred for new code.
 
-**20. Hibernate 5 có cùng Generator SPI 6.2 không?**
+**20. Does Hibernate 5 share the 6.2 Generator SPI?**
 
-Không. Code legacy dùng những extension points/chữ ký khác; cần migration có kiểm chứng.
+No. Legacy code used different extension points and signatures; verified migration is needed.
 
-**21. `@PrePersist` có thay thế IdentifierGenerator SPI không?**
+**21. Does `@PrePersist` replace `IdentifierGenerator` SPI?**
 
-Không. Nó là entity lifecycle callback, không có cùng hợp đồng identity generation.
+No. It is an entity lifecycle callback without the same identity generation contract.
 
-**22. Generator có được gọi `commit` không?**
+**22. May a generator call `commit`?**
 
-Không được chiếm quyền transaction của Hibernate/transaction manager.
+Never hijack transactions from Hibernate or the transaction manager.
 
-**23. Có nên gọi remote HTTP trong `generate` không?**
+**23. Should remote HTTP calls happen inside `generate`?**
 
-Thường không; làm tăng latency, failure mode và side effects ngoài transaction.
+Usually no; it increases latency, failure modes, and out-of-transaction side effects.
 
-**24. ID đã sinh có chứng minh row commit không?**
+**24. Does a generated ID prove the row committed?**
 
-Không. Transaction có thể rollback.
+No. The transaction can roll back.
 
-**25. Khi nào cần value generator thay vì domain method?**
+**25. When should a value generator be used instead of a domain method?**
 
-Khi generation thật sự gắn với INSERT/UPDATE của ORM, có tính cơ học và tái sử dụng tốt.
+When generation is genuinely tied to ORM INSERT/UPDATE, mechanical, and widely reusable.
 
-**26. Generator nên giữ state mutable theo mỗi entity không?**
+**26. Should a generator hold mutable per-entity state?**
 
-Không. Nên giữ cấu hình bất biến và tránh mutable state dùng chung.
+No. Keep configuration immutable and avoid shared mutable state.
 
-**27. `@Version` có giống custom code field không?**
+**27. Is `@Version` just like a custom code field?**
 
-Không. Version có protocol optimistic locking; không nên sửa tùy tiện.
+No. Version follows the optimistic locking protocol and should not be modified arbitrarily.
 
-**28. Bulk JPQL/native UPDATE có gọi value generator cho từng entity không?**
+**28. Do bulk JPQL/native UPDATEs invoke value generators per entity?**
 
-Không nên giả định. Bulk DML có thể bỏ qua entity lifecycle.
+Do not assume so. Bulk DML can bypass the entity lifecycle.
 
-**29. Vì sao cần kiểm tra generated column trong DB thực?**
+**29. Why test generated columns against a real DB?**
 
-Vì trigger/default/RETURNING/JDBC generated keys khác nhau giữa dialects.
+Because triggers/defaults/`RETURNING`/JDBC generated keys differ across dialects.
 
-**30. Một custom generator tốt phải được kiểm thử ở những tầng nào?**
+**30. At which layers must a good custom generator be tested?**
 
-Unit format/config, ORM integration, transaction rollback, concurrency/multi-instance, DB constraints và performance.
+Unit format/config, ORM integration, transaction rollback, concurrency/multi-instance, DB constraints, and performance.
 
-**31. Vì sao `@SalesId` chỉ nên gắn trên field/getter theo JPA access type?**
+**31. Why should `@SalesId` only be placed on the field/getter matching JPA access type?**
 
-Để Hibernate metadata nhận đúng generator cho mapped attribute.
+So Hibernate metadata recognizes the right generator for the mapped attribute.
 
-**32. Có thể gắn `@UuidGenerator` và `@SalesId` cùng một ID không?**
+**32. Can `@UuidGenerator` and `@SalesId` both be put on the same ID?**
 
-Không nên; đó là hai chiến lược cạnh tranh trên một property.
+No; those are two competing strategies on a single property.
 
-**33. Nếu muốn mã hóa đơn liên tục theo năm/chi nhánh, nên làm gì?**
+**33. What should be done if contiguous invoice numbers per year/branch are required?**
 
-Thiết kế business number allocator và transaction/audit riêng, không chỉ custom PK generator.
+Design a dedicated business number allocator and transaction/audit flow, not just a custom PK generator.
 
-**34. Vì sao phải tách phiên bản Hibernate khi tham khảo ví dụ?**
+**34. Why distinguish Hibernate versions when reading examples?**
 
-Tên interface, annotation, phương thức và deprecation có thay đổi từ 5.x sang 6.x/7.x.
+Interface names, annotations, methods, and deprecations changed from 5.x to 6.x/7.x.
 
-**35. Quy tắc cốt lõi để quyết định custom SPI là gì?**
+**35. What is the core rule for deciding on custom SPI?**
 
-Nếu built-in đã đáp ứng, dùng built-in. Nếu business thật sự cần mở rộng, chọn SPI được công bố, giữ generator nhỏ, xác định contract và kiểm thử toàn bộ persistence lifecycle.
+If built-ins suffice, use built-ins. If business genuinely requires extension, pick the published SPI, keep the generator small, define its contract, and test the entire persistence lifecycle.
 
-## 71. Checklist triển khai thực tế
+## 71. Practical Implementation Checklist
 
-Trước khi merge một custom generator:
+Before merging a custom generator:
 
-1. [ ] Đã xác định Hibernate core version thực thi và đọc Javadocs tương ứng.
-2. [ ] Đã đánh giá `@GeneratedValue`, sequence, identity, UUID và timestamp built-ins.
-3. [ ] Đã xác định field là ID hay non-ID.
-4. [ ] Đã xác định event set INSERT/UPDATE.
-5. [ ] Đã dùng custom annotation type-safe nếu code mới dùng SPI 6.2+.
-6. [ ] Annotation có runtime retention và target hợp access type.
-7. [ ] Generator nhận config bằng constructor/`AnnotationBasedGenerator` được hỗ trợ.
-8. [ ] Không giữ Session, Connection, entity hoặc mutable counter trong fields.
-9. [ ] Không tự commit/rollback/close managed Connection.
-10. [ ] Giá trị trả về phù hợp Java type, JDBC mapping và column length.
-11. [ ] DB có PK/unique constraints đúng phạm vi.
-12. [ ] Đã kiểm tra restart/multi-node/tenant boundaries.
-13. [ ] Không gọi network/publish side effects trong callback generation.
-14. [ ] Có policy exception/rollback/retry tại transaction boundary.
-15. [ ] Không trùng với một generator annotation khác.
-16. [ ] Không làm thay đổi ID sau khi persistent.
-17. [ ] Có test INSERT và UPDATE theo đúng event set.
-18. [ ] Có test DB-generated default/trigger nếu dùng OnExecution.
-19. [ ] Có test rollback/sequence gaps/concurrent persistence.
-20. [ ] Có migration plan nếu đổi ID strategy/schema type.
-21. [ ] Có benchmark SQL batching/latency khi generator chạy trong workload lớn.
-22. [ ] Tài liệu hóa contract ID/code và kế hoạch nâng Hibernate về sau.
+1. [ ] Identified the exact runtime Hibernate core version and read its Javadocs.
+2. [ ] Evaluated `@GeneratedValue`, sequence, identity, UUID, and timestamp built-ins.
+3. [ ] Determined whether the field is ID or non-ID.
+4. [ ] Determined the INSERT/UPDATE event set.
+5. [ ] Used a type-safe custom annotation if new code targets SPI 6.2+.
+6. [ ] Annotation has runtime retention and target matching access type.
+7. [ ] Generator receives config via supported constructor/`AnnotationBasedGenerator`.
+8. [ ] Holds no `Session`, `Connection`, entity, or mutable counters in fields.
+9. [ ] Never commits/rolls back/closes managed `Connection`s.
+10. [ ] Return value matches Java type, JDBC mapping, and column length.
+11. [ ] DB has PK/unique constraints at the right scope.
+12. [ ] Checked restart/multi-node/tenant boundaries.
+13. [ ] No network calls/published side effects inside generation callbacks.
+14. [ ] Exception/rollback/retry policy defined at transaction boundary.
+15. [ ] Does not overlap another generator annotation.
+16. [ ] Does not alter ID after persistence.
+17. [ ] Tested INSERT and UPDATE matching the event set.
+18. [ ] Tested DB-generated defaults/triggers if using `OnExecution`.
+19. [ ] Tested rollbacks/sequence gaps/concurrent persistence.
+20. [ ] Migration plan exists if changing ID strategy/schema type.
+21. [ ] Benchmarked SQL batching/latency if generator runs in heavy workloads.
+22. [ ] Documented ID/code contract and future Hibernate upgrade plan.
 
-## 72. Tổng kết
+## 72. Summary
 
-- Hibernate hỗ trợ **custom value/identifier generation** qua Generator SPI, không cần dùng reflection hoặc hooks nội bộ thiếu contract.
-- **`BeforeExecutionGenerator`** tạo giá trị trước SQL; **`OnExecutionGenerator`** biểu diễn giá trị do database sinh khi SQL chạy.
-- **`@IdGeneratorType`** dùng custom ID annotation; **`@ValueGenerationType`** dùng custom value annotation.
-- **`EventTypeSets.INSERT_ONLY`** là sự kiện phù hợp cho identifier; field update timestamp có thể dùng `INSERT_AND_UPDATE`.
-- **Hãy dùng built-ins trước:** `@GeneratedValue`, `@SequenceGenerator`, `@UuidGenerator`, `@CreationTimestamp`, `@UpdateTimestamp`, `@Generated`, `@GeneratedColumn`.
-- **`@GenericGenerator`** và `IdentifierGenerator` cũ vẫn hiện diện để tương thích, nhưng code mới ở Hibernate 6.5+ nên ưu tiên type-safe annotation-based generation.
-- **Không dùng local counter hoặc SELECT MAX(id)+1** để cấp ID nhiều transaction/nodes.
-- **Không tạo transaction, commit, rollback, đóng Connection hoặc phát side effect từ generator.**
-- **ID generated không có nghĩa transaction committed.** Phải tách outbox/idempotency và business numbering khỏi ID allocation.
-- **Database constraints bảo vệ uniqueness**, còn test concurrency, crash/restart và multi-tenant bảo vệ kiến trúc.
-- **Nếu database sinh giá trị qua default/trigger**, ưu tiên annotation mapping sẵn có trước khi tự implement OnExecutionGenerator.
-- **Nâng cấp Hibernate phải đối chiếu SPI theo version** và kiểm tra schema/IDs cũ, tránh thay đổi đồng thời format PK và ORM.
+- Hibernate supports **custom value/identifier generation** via the Generator SPI, avoiding reflection or undocumented internal hooks.
+- **`BeforeExecutionGenerator`** creates values before SQL; **`OnExecutionGenerator`** represents database-generated values created when SQL runs.
+- **`@IdGeneratorType`** defines custom ID annotations; **`@ValueGenerationType`** defines custom value annotations.
+- **`EventTypeSets.INSERT_ONLY`** is the right event set for identifiers; update timestamps can use `INSERT_AND_UPDATE`.
+- **Use built-ins first:** `@GeneratedValue`, `@SequenceGenerator`, `@UuidGenerator`, `@CreationTimestamp`, `@UpdateTimestamp`, `@Generated`, `@GeneratedColumn`.
+- **`@GenericGenerator`** and legacy `IdentifierGenerator` remain for compatibility, yet new code on Hibernate 6.5+ should prefer type-safe annotation-based generation.
+- **Never use local counters or `SELECT MAX(id)+1`** to allocate IDs across multiple transactions/nodes.
+- **Never create transactions, commit, roll back, close Connections, or emit side effects from a generator.**
+- **A generated ID does not mean the transaction committed.** Separate outbox/idempotency and business numbering from ID allocation.
+- **Database constraints protect uniqueness**, while concurrency, crash/restart, and multi-tenant tests protect the architecture.
+- **If the database generates values via defaults/triggers**, prefer built-in mapping annotations before implementing a custom `OnExecutionGenerator`.
+- **Upgrading Hibernate requires checking SPI per version** and verifying legacy schemas/IDs without changing PK format and ORM simultaneously.
 
-Một custom generator tốt là **phần mở rộng nhỏ, rõ event và rõ quyền sở hữu**: nhận cấu hình có kiểu, tạo đúng giá trị cần thiết, trả lại cho Hibernate, không chiếm transaction và không thực hiện nghiệp vụ ngoài phạm vi generation. Khi giữ được ranh giới ấy, ứng dụng có thể mở rộng cách sinh ID hoặc giá trị mà vẫn tận dụng sự nhất quán và cơ chế persistence do Hibernate quản lý.
+A good custom generator is a **small, event-explicit, clearly owned extension**: it receives typed configuration, creates the required value, hands it back to Hibernate, never hijacks transactions, and performs no business work outside generation. Keeping that boundary lets an application extend ID or value generation while leveraging Hibernate-managed consistency and persistence.
 
 ---
 
-## Tài liệu chính thức để tra cứu theo version
+## Official References by Version
 
-1. [Hibernate ORM 6.6 — Generator SPI](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/generator/Generator.html): giao diện nền, event sets, before/on-execution generation.
-2. [Hibernate ORM 6.6 — BeforeExecutionGenerator](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/generator/BeforeExecutionGenerator.html): phương thức `generate(...)` và generation trước SQL.
-3. [Hibernate ORM 6.6 — OnExecutionGenerator](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/generator/OnExecutionGenerator.html): xử lý column expression và DB-generated values.
-4. [Hibernate ORM 6.6 — @IdGeneratorType](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/IdGeneratorType.html): meta-annotation cho ID generator.
-5. [Hibernate ORM 6.6 — @ValueGenerationType](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/ValueGenerationType.html): meta-annotation cho custom value generator.
-6. [Hibernate ORM 6.6 — AnnotationBasedGenerator](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/generator/AnnotationBasedGenerator.html): initialization từ custom annotation.
-7. [Hibernate ORM 6.6 — @Generated](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/Generated.html): giá trị do DB sinh và được Hibernate truy hồi.
-8. [Hibernate ORM 6.6 — @GenericGenerator](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/GenericGenerator.html): API legacy và deprecation.
-9. [Hibernate ORM 7.x — Generator package](https://docs.hibernate.org/stable/core/javadocs/org/hibernate/generator/package-summary.html): kiểm tra đường phát triển của SPI ở dòng mới.
+1. [Hibernate ORM 6.6 — Generator SPI](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/generator/Generator.html): base interface, event sets, before/on-execution generation.
+2. [Hibernate ORM 6.6 — BeforeExecutionGenerator](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/generator/BeforeExecutionGenerator.html): `generate(...)` method and pre-SQL generation.
+3. [Hibernate ORM 6.6 — OnExecutionGenerator](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/generator/OnExecutionGenerator.html): column expression handling and DB-generated values.
+4. [Hibernate ORM 6.6 — @IdGeneratorType](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/IdGeneratorType.html): meta-annotation for ID generators.
+5. [Hibernate ORM 6.6 — @ValueGenerationType](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/ValueGenerationType.html): meta-annotation for custom value generators.
+6. [Hibernate ORM 6.6 — AnnotationBasedGenerator](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/generator/AnnotationBasedGenerator.html): initialization from custom annotations.
+7. [Hibernate ORM 6.6 — @Generated](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/Generated.html): DB-generated values retrieved by Hibernate.
+8. [Hibernate ORM 6.6 — @GenericGenerator](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/GenericGenerator.html): legacy API and deprecation.
+9. [Hibernate ORM 7.x — Generator package](https://docs.hibernate.org/stable/core/javadocs/org/hibernate/generator/package-summary.html): tracking SPI evolution in newer releases.
 
-Khi dùng một tài liệu ví dụ, hãy đối chiếu cả **minor version** của Hibernate và phiên bản Jakarta Persistence trong project; thay đổi version có thể ảnh hưởng chữ ký constructor, annotation, bootstrap và cách Hibernate sinh hoặc lấy lại giá trị.
+When using any example documentation, verify both the **minor version** of Hibernate and the Jakarta Persistence version in your project; version differences can affect constructor signatures, annotations, bootstrapping, and how Hibernate generates or retrieves values.

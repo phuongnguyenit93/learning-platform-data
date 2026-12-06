@@ -1,31 +1,31 @@
-# Phân biệt tập hợp entity và tập hợp giá trị trong JPA
+# Distinguishing Entity Collections from Value Collections in JPA
 
-Trong mô hình hướng đối tượng, một entity thường chứa các tập hợp như `List`, `Set` hoặc `Map`. Nhìn ở phía Java, hai khai báo sau đều là tập hợp:
+In an object-oriented model, an entity often contains collections such as `List`, `Set`, or `Map`. On the Java side, both of the following declarations are collections:
 
 ```java
 private List<Task> tasks;
 private Set<String> tags;
 ```
 
-Nhưng khi lưu vào cơ sở dữ liệu bằng **Jakarta Persistence (JPA)**, chúng có thể biểu diễn **hai mô hình hoàn toàn khác nhau**:
+However, when persisted to a database using **Jakarta Persistence (JPA)**, they can represent **two completely different models**:
 
-- **Tập hợp entity (*entity collection*)** chứa các đối tượng là `@Entity`. Mỗi phần tử có **định danh entity** riêng, được JPA quản lý qua persistence context. Các ánh xạ thường gặp là `@OneToMany` và `@ManyToMany`.
-- **Tập hợp giá trị (*value collection*)** chứa các giá trị cơ bản như `String`, `Integer`, `Enum` hoặc đối tượng thuộc kiểu `@Embeddable`. Các phần tử **không có định danh entity độc lập**; chúng là một phần trạng thái của entity sở hữu. Annotation tiêu biểu là **`@ElementCollection`**.
+- **An entity collection** contains objects that are `@Entity`. Each element has its own **entity identity**, managed by JPA through the persistence context. Common mappings are `@OneToMany` and `@ManyToMany`.
+- **A value collection** contains basic values such as `String`, `Integer`, `Enum`, or objects of an `@Embeddable` type. The elements **do not have an independent entity identity**; they are part of the owning entity's state. The representative annotation is **`@ElementCollection`**.
 
-Sự khác biệt không nằm ở việc Java dùng `List` hay `Set`, mà nằm ở **bản chất của phần tử và mô hình persistence**. Một `List<Task>` có thể là tập hợp entity, trong khi `List<Milestone>` có thể là tập hợp giá trị nếu `Milestone` là `@Embeddable`. Cùng một Java collection interface không quyết định annotation JPA.
+The difference does not lie in whether Java uses `List` or `Set`, but in **the nature of the element and the persistence model**. A `List<Task>` can be an entity collection, whereas a `List<Milestone>` can be a value collection if `Milestone` is an `@Embeddable`. The same Java collection interface does not determine the JPA annotation.
 
-Bài học này giải thích cách ánh xạ, định danh, vòng đời, cập nhật, xóa, truy vấn, fetching, ordering và ánh xạ `Map` của hai loại tập hợp, cùng cách chọn mô hình thích hợp.
+This lesson explains the mapping, identity, lifecycle, updating, deletion, querying, fetching, ordering, and `Map` mapping of the two collection types, along with how to choose the appropriate model.
 
-## 1. Entity và giá trị khác nhau về danh tính
+## 1. How Entities and Values Differ in Identity
 
-Hãy xem một ứng dụng quản lý dự án. Một `Project` chứa những nhiệm vụ có ID riêng, các nhãn (*tag*) và các mốc thời gian:
+Consider a project management application. A `Project` contains tasks with their own IDs, tags, and milestones:
 
 ```text
-Project#10 "Website mới"
+Project#10 "New Website"
     |
     +-- tasks: List<Task>
-    |      +-- Task#501 "Thiết kế giao diện"
-    |      +-- Task#502 "Tích hợp thanh toán"
+    |      +-- Task#501 "Design UI"
+    |      +-- Task#502 "Integrate Payment"
     |
     +-- tags: Set<String>
     |      +-- "java"
@@ -36,33 +36,33 @@ Project#10 "Website mới"
            +-- ("Release", 2027-02-20)
 ```
 
-Ở đây:
+Here:
 
-- `Task#501` có một **khóa chính** và có thể được truy vấn độc lập theo ID; khi title đổi, đó vẫn có thể là cùng một `Task#501`.
-- Chuỗi `"java"` trong `tags` không phải một entity. Nó là một **giá trị thuộc tập hợp** của `Project#10`.
-- `Milestone("MVP", date)` là một nhóm thuộc tính; nếu dùng `@Embeddable`, nó không có khóa chính riêng. Hai mốc có cùng các trường có thể được coi là cùng giá trị theo thiết kế lớp, nhưng JPA không cấp cho từng mốc một định danh entity.
+- `Task#501` has a **primary key** and can be queried independently by ID; when its title changes, it can still be the same `Task#501`.
+- The string `"java"` in `tags` is not an entity. It is a **value belonging to a collection** of `Project#10`.
+- `Milestone("MVP", date)` is a group of attributes; if mapped with `@Embeddable`, it does not have its own primary key. Two milestones with the same fields can be considered equal in value depending on class design, but JPA does not assign each milestone an entity identity.
 
-So sánh khái niệm:
+Conceptual comparison:
 
-| Đặc điểm | Phần tử của tập hợp entity | Phần tử của tập hợp giá trị |
+| Characteristic | Element of an entity collection | Element of a value collection |
 | --- | --- | --- |
-| Kiểu của phần tử | `@Entity` | Kiểu cơ bản hoặc `@Embeddable` |
-| Có `@Id` riêng | Có, trên entity đích | Không, với phần tử giá trị |
-| Có vòng đời entity độc lập | Có thể có; phụ thuộc quy tắc domain/cascade | Không; gắn với entity sở hữu |
-| `EntityManager.find(ElementType.class, id)` | Có thể dùng với entity đích | Không thể dùng để tìm một phần tử value như entity |
-| Được JPA quản lý độc lập trong persistence context | Có | Không; các giá trị thuộc trạng thái persistent của owner |
-| Tên ánh xạ thường gặp | `@OneToMany`, `@ManyToMany` | `@ElementCollection` |
-| Cần cascade để `persist` entity con mới cùng cha | Thường cần `CascadeType.PERSIST` hoặc gọi `persist` riêng | Không khai báo cascade JPA cho các phần tử value |
-| Gỡ phần tử khỏi tập hợp | Tùy quan hệ: có thể chỉ gỡ liên kết hoặc xóa entity nhờ `orphanRemoval` | Thay đổi tập hợp giá trị được đồng bộ vào lưu trữ của owner |
-| Có thể được nhiều owner cùng tham chiếu | Có thể, tùy quan hệ và domain | Mỗi phần tử value thuộc trạng thái owner; không có entity identity để chia sẻ |
+| Element type | `@Entity` | Basic type or `@Embeddable` |
+| Has its own `@Id` | Yes, on the target entity | No, for value elements |
+| Has an independent entity lifecycle | Possible; depends on domain/cascade rules | No; tied to the owning entity |
+| `EntityManager.find(ElementType.class, id)` | Can be used with the target entity | Cannot be used to find a value element as an entity |
+| Managed independently by JPA in the persistence context | Yes | No; values belong to the owner's persistent state |
+| Common mapping annotations | `@OneToMany`, `@ManyToMany` | `@ElementCollection` |
+| Needs cascade to `persist` new child entities with the parent | Usually needs `CascadeType.PERSIST` or separate `persist` calls | Does not declare JPA cascade for value elements |
+| Removing an element from the collection | Depends on relationship: may just unlink or delete entity via `orphanRemoval` | Value collection changes are synchronized to the owner's storage |
+| Can be referenced by multiple owners | Possible, depending on relationship and domain | Each value element belongs to its owner's state; has no entity identity to share |
 
-Cần tránh một nhầm lẫn: **Entity có định danh riêng không có nghĩa nó phải sống độc lập về nghiệp vụ**. Một `Task` vẫn có thể là entity có `@Id` nhưng bị xóa cùng `Project` nếu domain xem task thuộc vòng đời của project. Ngược lại, giá trị `String` giống nhau có thể xuất hiện trong nhiều tập hợp, nhưng đó là các giá trị bằng nhau chứ không phải cùng một entity được tham chiếu.
+Avoid a common misconception: **An entity having its own identity does not mean it must live independently in business terms**. A `Task` can still be an entity with an `@Id` yet be deleted together with `Project` if the domain treats the task as belonging to the project's lifecycle. Conversely, the same `String` value can appear in multiple collections, but those are equal values rather than the same referenced entity.
 
-## 2. Tập hợp entity: @OneToMany và @ManyToMany
+## 2. Entity Collections: @OneToMany and @ManyToMany
 
-Một tập hợp entity biểu diễn **association giữa entity này với các entity khác**. Phần tử phải được ánh xạ bằng `@Entity` và có primary key phù hợp.
+An entity collection represents **an association between this entity and other entities**. Elements must be mapped with `@Entity` and have an appropriate primary key.
 
-Ví dụ `Project` có nhiều `Task`, mỗi task thuộc một project:
+For example, a `Project` has many `Task`s, and each task belongs to one project:
 
 ```text
 Project (1) ----------------- (*) Task
@@ -71,7 +71,7 @@ Project (1) ----------------- (*) Task
     tasks                          project_id
 ```
 
-SQL có thể biểu diễn bằng khóa ngoại trong bảng `tasks`:
+SQL can represent this using a foreign key in the `tasks` table:
 
 ```sql
 CREATE TABLE projects (
@@ -86,9 +86,9 @@ CREATE TABLE tasks (
 );
 ```
 
-Mỗi dòng của `tasks` là một **entity có ID riêng**. Cột `project_id` biểu diễn mối liên hệ đến project.
+Each row in `tasks` is an **entity with its own ID**. The `project_id` column represents the link to the project.
 
-### 2.1. Entity Task
+### 2.1. The Task Entity
 
 ```java
 package com.example.project;
@@ -146,9 +146,9 @@ public class Task {
 }
 ```
 
-`Task` có `@Id`. Sau khi lưu, một task được nhận diện bằng ID ngay cả khi `title` thay đổi. Quan hệ `Task.project` là phía sở hữu khóa ngoại `project_id` trong mapping hai chiều đang dùng.
+`Task` has an `@Id`. Once persisted, a task is identified by ID even when `title` changes. The `Task.project` relationship is the owning side of the `project_id` foreign key in the bidirectional mapping being used.
 
-### 2.2. Tập hợp Task trong Project
+### 2.2. The Task Collection in Project
 
 ```java
 import java.util.ArrayList;
@@ -203,15 +203,15 @@ public class Project {
 }
 ```
 
-Đoạn này là **phiên bản đơn giản chỉ chứa quan hệ entity**; các mục sau sẽ bổ sung những tập hợp giá trị vào cùng ý tưởng Project.
+This snippet is a **simplified version containing only the entity association**; subsequent sections will add value collections to the same `Project` concept.
 
-`mappedBy = "project"` chỉ ra `Project.tasks` là phía không sở hữu, còn `Task.project` điều khiển khóa ngoại. Hai phương thức helper cập nhật cả hai phía association. Lưu ý `removeTask()` phù hợp với **mô hình task thuộc vòng đời project và `orphanRemoval = true`**; nếu muốn chuyển task giữa hai project mà giữ ID, cần thiết kế chính sách orphan removal khác.
+`mappedBy = "project"` indicates that `Project.tasks` is the non-owning side, while `Task.project` controls the foreign key. The two helper methods update both sides of the association. Note that `removeTask()` fits a **model where tasks belong to the project lifecycle with `orphanRemoval = true`**; if you want to move a task between two projects while preserving its ID, you need a different orphan removal policy.
 
-`CascadeType.ALL` lan truyền các thao tác JPA (`PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, `DETACH`) từ Project sang Task. Điều đó có thể thích hợp nếu toàn bộ vòng đời Task phụ thuộc Project. **Cascade không có nghĩa Task mất ID hoặc trở thành giá trị nhúng**: nó vẫn là entity riêng, có thể có relation, version và được truy vấn theo ID.
+`CascadeType.ALL` propagates JPA operations (`PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, `DETACH`) from `Project` to `Task`. This can be appropriate if the entire `Task` lifecycle depends on `Project`. **Cascade does not mean `Task` loses its ID or becomes an embedded value**: it remains a separate entity that can have relationships, a version, and be queried by ID.
 
-### 2.3. @ManyToMany cũng là tập hợp entity
+### 2.3. @ManyToMany Is Also an Entity Collection
 
-Giả sử một `Student` học nhiều `Course`, và một `Course` có nhiều sinh viên. Cả hai phía đều là entity độc lập, nên có thể ánh xạ:
+Suppose a `Student` takes multiple `Course`s, and a `Course` has multiple students. Both sides are independent entities, so you can map it as:
 
 ```java
 @ManyToMany
@@ -223,7 +223,7 @@ Giả sử một `Student` học nhiều `Course`, và một `Course` có nhiề
 private Set<Course> courses = new HashSet<>();
 ```
 
-Đây là đoạn khai báo bên trong entity `Student`, giả định `Course` cũng là `@Entity`. Database thường có bảng liên kết:
+This declaration goes inside the `Student` entity, assuming `Course` is also an `@Entity`. The database typically has a join table:
 
 ```text
 students(id, ...)
@@ -231,33 +231,33 @@ courses(id, ...)
 student_courses(student_id, course_id)
 ```
 
-Thêm hoặc gỡ một course khỏi `student.courses` thường tương ứng **thêm/xóa một dòng liên kết**. Nó không có nghĩa course được tạo mới hoặc bị xóa khỏi bảng `courses`. Không nên bật `CascadeType.REMOVE` hoặc `CascadeType.ALL` trên quan hệ nhiều-nhiều chỉ vì muốn xóa liên kết: course có thể được nhiều student khác tham chiếu.
+Adding or removing a course from `student.courses` usually corresponds to **inserting/deleting a join row**. It does not mean a course is newly created or deleted from the `courses` table. You should not enable `CascadeType.REMOVE` or `CascadeType.ALL` on a many-to-many relationship just to delete links: the course may be referenced by many other students.
 
-**Kết luận ở phần này:** Một tập hợp entity có thể được lưu qua **khóa ngoại trong bảng con** (`@OneToMany`) hoặc **bảng liên kết** (`@ManyToMany` hoặc một số `@OneToMany`), nhưng phần tử luôn là entity có định danh JPA riêng.
+**Conclusion for this section:** An entity collection can be stored via **a foreign key in the child table** (`@OneToMany`) or **a join table** (`@ManyToMany` or some `@OneToMany` mappings), but the elements are always entities with their own JPA identity.
 
-## 3. Tập hợp giá trị: @ElementCollection
+## 3. Value Collections: @ElementCollection
 
-`@ElementCollection` dùng để ánh xạ tập hợp của **các giá trị cơ bản** hoặc **embeddable**:
+`@ElementCollection` is used to map a collection of **basic values** or **embeddables**:
 
 ```java
 @ElementCollection
 private Set<String> tags = new HashSet<>();
 ```
 
-hoặc:
+or:
 
 ```java
 @ElementCollection
 private List<Milestone> milestones = new ArrayList<>();
 ```
 
-Trong cả hai trường hợp, JPA xem các phần tử là **một phần trạng thái của entity sở hữu**, không phải những entity riêng.
+In both cases, JPA treats the elements as **part of the owning entity's state**, not as separate entities.
 
-Một `String` không có `@Id`. Một lớp `Milestone` dùng `@Embeddable` cũng không có `@Id` độc lập. Vì thế JPA không quản lý `"java"` hoặc `Milestone("MVP", ...)` như một entity độc lập có thể `find`/`remove` theo primary key.
+A `String` has no `@Id`. A `Milestone` class annotated with `@Embeddable` also has no independent `@Id`. Therefore, JPA does not manage `"java"` or `Milestone("MVP", ...)` as an independent entity that can be found or removed via `find`/`remove` by primary key.
 
-### 3.1. Tập hợp giá trị cơ bản: Set<String>
+### 3.1. Basic Value Collection: Set<String>
 
-Ví dụ khai báo trong `Project`:
+Example declaration in `Project`:
 
 ```java
 import java.util.HashSet;
@@ -277,7 +277,7 @@ import jakarta.persistence.JoinColumn;
 private Set<String> tags = new HashSet<>();
 ```
 
-`@CollectionTable` xác định bảng lưu các giá trị cùng khóa ngoại đến `Project`. Với mapping trên, bảng có thể được thiết kế như sau:
+`@CollectionTable` specifies the table storing the values along with the foreign key to `Project`. With the mapping above, the table can be designed as follows:
 
 ```sql
 CREATE TABLE project_tags (
@@ -287,37 +287,37 @@ CREATE TABLE project_tags (
 );
 ```
 
-Khóa chính `(project_id, tag)` là **ràng buộc schema do ví dụ chủ động chọn** để giữ một tag duy nhất trong mỗi project; không được suy luận rằng JPA luôn tự tạo đúng constraint ấy chỉ vì field dùng `Set<String>`.
+The primary key `(project_id, tag)` is **a schema constraint deliberately chosen by the example** to keep each tag unique per project; do not infer that JPA always generates that exact constraint merely because the field uses `Set<String>`.
 
-Khi project 10 có tags `"java"` và `"backend"`:
+When project 10 has tags `"java"` and `"backend"`:
 
 | project_id | tag |
 | ---: | --- |
 | 10 | java |
 | 10 | backend |
 
-Không có bảng `tags` với ID riêng, cũng không có một entity `Tag#...`. Mỗi hàng trong `project_tags` chỉ lưu **giá trị gắn với project**.
+There is no `tags` table with its own ID, nor is there a `Tag#...` entity. Each row in `project_tags` only stores **a value belonging to the project**.
 
-Thêm phần tử:
+Adding an element:
 
 ```java
 Project project = entityManager.find(Project.class, 10L);
 project.getTags().add("jpa");
 ```
 
-Bên trong một transaction và persistence context phù hợp, JPA theo dõi thay đổi collection và đồng bộ vào bảng `project_tags` khi cần. Ứng dụng **không gọi `entityManager.persist("jpa")`** vì `"jpa"` không phải entity.
+Within an appropriate transaction and persistence context, JPA tracks collection changes and synchronizes them to the `project_tags` table when needed. The application **does not call `entityManager.persist("jpa")`** because `"jpa"` is not an entity.
 
-Gỡ phần tử:
+Removing an element:
 
 ```java
 project.getTags().remove("backend");
 ```
 
-Giá trị bị gỡ khỏi collection của project; provider thực hiện thao tác lưu trữ thích hợp trên collection table. Cách sinh SQL cụ thể có thể là cập nhật theo hàng hoặc sắp xếp lại collection theo chiến lược provider.
+The value is removed from the project's collection; the provider performs the appropriate storage operation on the collection table. The exact SQL generated may be a row-level update or a collection reorganization depending on the provider's strategy.
 
-### 3.2. Tập hợp giá trị phức hợp: @Embeddable
+### 3.2. Composite Value Collection: @Embeddable
 
-Một value object có thể gồm nhiều thuộc tính:
+A value object can consist of multiple attributes:
 
 ```java
 package com.example.project;
@@ -352,9 +352,9 @@ public class Milestone {
 }
 ```
 
-Khác với `Task`, `Milestone` **không phải entity**: nó không có `@Id`, không có EntityManager riêng và không thể được tìm bằng `EntityManager.find(Milestone.class, ...)`.
+Unlike `Task`, `Milestone` **is not an entity**: it has no `@Id`, no dedicated `EntityManager` lifecycle, and cannot be retrieved with `EntityManager.find(Milestone.class, ...)`.
 
-Bên trong `Project`:
+Inside `Project`:
 
 ```java
 import java.util.ArrayList;
@@ -373,7 +373,7 @@ import jakarta.persistence.OrderColumn;
 private List<Milestone> milestones = new ArrayList<>();
 ```
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE project_milestones (
@@ -386,20 +386,20 @@ CREATE TABLE project_milestones (
 );
 ```
 
-Ở đây `milestone_position` lưu **vị trí trong List**, không phải một `@Id` của lớp `Milestone`. Nếu phần tử được chuyển vị trí, chỉ số có thể thay đổi. Vì thế không nên coi nó như định danh nghiệp vụ bền vững của mốc.
+Here `milestone_position` stores **the position in the `List`**, not an `@Id` of the `Milestone` class. If an element is moved, its index can change. Therefore, it should not be treated as a stable business identifier for the milestone.
 
-Dữ liệu ví dụ:
+Example data:
 
 | project_id | milestone_position | title | target_date |
 | ---: | ---: | --- | --- |
 | 10 | 0 | MVP | 2027-01-10 |
 | 10 | 1 | Release | 2027-02-20 |
 
-Nếu cần một mốc có **ID bền vững để bình luận, phân quyền, tham chiếu từ entity khác hoặc theo dõi lịch sử độc lập**, nên cân nhắc chuyển `Milestone` thành `@Entity` thay vì chỉ dùng `@Embeddable`.
+If a milestone needs **a durable ID for commenting, permissions, references from other entities, or independent history tracking**, consider turning `Milestone` into an `@Entity` instead of using only `@Embeddable`.
 
-## 4. Đặt hai loại tập hợp trong cùng một Project
+## 4. Putting Both Collection Types in the Same Project
 
-Có thể tổng hợp mapping dưới dạng một entity `Project` vừa chứa entity collection, vừa chứa value collections:
+We can combine the mappings into a `Project` entity that holds both an entity collection and value collections:
 
 ```java
 package com.example.project;
@@ -432,7 +432,7 @@ public class Project {
     @Column(nullable = false, length = 150)
     private String name;
 
-    // Tập hợp entity: từng Task có ID riêng.
+    // Entity collection: each Task has its own ID.
     @OneToMany(
         mappedBy = "project",
         cascade = CascadeType.ALL,
@@ -441,7 +441,7 @@ public class Project {
     )
     private List<Task> tasks = new ArrayList<>();
 
-    // Tập hợp giá trị cơ bản: các String.
+    // Basic value collection: Strings.
     @ElementCollection(fetch = FetchType.LAZY)
     @CollectionTable(
         name = "project_tags",
@@ -450,7 +450,7 @@ public class Project {
     @Column(name = "tag", nullable = false, length = 40)
     private Set<String> tags = new HashSet<>();
 
-    // Tập hợp giá trị nhúng: các Milestone.
+    // Embedded value collection: Milestones.
     @ElementCollection(fetch = FetchType.LAZY)
     @CollectionTable(
         name = "project_milestones",
@@ -497,9 +497,9 @@ public class Project {
 }
 ```
 
-Đây là **phiên bản hoàn chỉnh thay thế** cho `Project` tối giản ở mục 2.2, không cần tạo hai lớp `Project` khác nhau trong cùng một ứng dụng.
+This is a **complete replacement version** for the minimal `Project` in section 2.2; you do not need to create two separate `Project` classes in the same application.
 
-Cấu trúc bảng tương ứng có thể hình dung:
+The corresponding table structure can be visualized as:
 
 ```text
 projects
@@ -507,48 +507,48 @@ projects
   name
 
 tasks
-  id (PK)                  <-- mỗi Task có identity riêng
+  id (PK)                  <-- each Task has its own identity
   project_id (FK)
   title
 
 project_tags
-  project_id (FK)          <-- tập hợp value thuộc Project
+  project_id (FK)          <-- value collection belonging to Project
   tag
 
 project_milestones
-  project_id (FK)          <-- tập hợp value thuộc Project
+  project_id (FK)          <-- value collection belonging to Project
   milestone_position
   title
   target_date
 ```
 
-Nhìn từ SQL, `tasks` và `project_milestones` đều có các hàng liên kết tới `projects`. Nhưng ý nghĩa JPA khác nhau: hàng `tasks` là một **entity** có primary key `id`; hàng `project_milestones` là một **phần lưu trữ của value collection**, không tạo ra entity `Milestone` độc lập.
+From a SQL perspective, both `tasks` and `project_milestones` have rows linked to `projects`. However, their JPA meanings differ: a `tasks` row is an **entity** with primary key `id`, whereas a `project_milestones` row is **storage for a value collection**, creating no independent `Milestone` entity.
 
-## 5. Vòng đời: persist, merge và remove khác nhau thế nào?
+## 5. Lifecycle: How Do persist, merge, and remove Differ?
 
-Một điểm quyết định là **JPA thao tác trên entity hay trên trạng thái giá trị thuộc owner**.
+A decisive question is **whether JPA operates on an entity or on value state owned by an entity**.
 
-### 5.1. Persist Project có Task mới
+### 5.1. Persisting a Project with a New Task
 
 ```java
-Project project = new Project("Website mới");
-project.addTask(new Task("Tạo trang đăng nhập"));
+Project project = new Project("New Website");
+project.addTask(new Task("Create login page"));
 
 entityManager.persist(project);
 ```
 
-Vì mapping `Project.tasks` sử dụng `cascade = CascadeType.ALL`, trong đó có `PERSIST`, JPA lan truyền persist tới `Task` mới. Nếu không cấu hình cascade PERSIST, cần persist task riêng hoặc có một quy trình quản lý liên kết phù hợp.
+Because the `Project.tasks` mapping uses `cascade = CascadeType.ALL`, which includes `PERSIST`, JPA propagates the persist operation to the new `Task`. If cascade `PERSIST` is not configured, you must persist the task separately or have an appropriate association management workflow.
 
-`Task` vẫn có `id` riêng, được provider/database cấp khi lưu. Về sau nó có thể được tìm trực tiếp:
+`Task` still has its own `id`, assigned by the provider/database when saved. Later it can be looked up directly:
 
 ```java
 Task task = entityManager.find(Task.class, taskId);
 ```
 
-### 5.2. Persist Project có tags và milestones mới
+### 5.2. Persisting a Project with New Tags and Milestones
 
 ```java
-Project project = new Project("Website mới");
+Project project = new Project("New Website");
 
 project.addTag("java");
 project.addTag("jpa");
@@ -559,115 +559,115 @@ project.addMilestone(
 entityManager.persist(project);
 ```
 
-Giá trị `String` và `Milestone` được lưu như một phần trạng thái của `Project`. **Không cần, và cũng không có ý nghĩa, gọi `persist` riêng trên từng phần tử của `@ElementCollection`**.
+The `String` and `Milestone` values are saved as part of `Project`'s state. **It is neither necessary nor meaningful to call `persist` separately on individual `@ElementCollection` elements**.
 
-`@ElementCollection` **không có thuộc tính `cascade`**, vì các phần tử không phải entity riêng để nhận `CascadeType.PERSIST` hay `CascadeType.REMOVE`. Provider đồng bộ collection cùng trạng thái persistent của owner.
+`@ElementCollection` **does not have a `cascade` attribute**, because elements are not separate entities that can receive `CascadeType.PERSIST` or `CascadeType.REMOVE`. The provider synchronizes the collection along with the owner's persistent state.
 
-### 5.3. Khi xóa Project
+### 5.3. When Deleting a Project
 
-Trong cấu hình ví dụ:
+In the example configuration:
 
 ```java
 Project project = entityManager.find(Project.class, projectId);
 entityManager.remove(project);
 ```
 
-Kết quả nghiệp vụ mong đợi:
+Expected business outcome:
 
-- Các **giá trị** thuộc `tags` và `milestones` không còn owner; những hàng collection table liên quan phải được xử lý/xóa theo mapping và ràng buộc lưu trữ.
-- Các **Task entity** được lan truyền thao tác REMOVE vì `cascade = ALL` và `orphanRemoval = true` trong mapping ví dụ.
-- Nếu bỏ cascade REMOVE và orphan removal của `tasks` trong khi database có FK `tasks.project_id NOT NULL`, việc xóa Project có thể vi phạm ràng buộc nếu các Task vẫn còn tham chiếu tới nó.
+- The **values** in `tags` and `milestones` no longer have an owner; the associated collection table rows must be handled/deleted according to the mapping and storage constraints.
+- The **`Task` entities** receive the propagated `REMOVE` operation because of `cascade = ALL` and `orphanRemoval = true` in the example mapping.
+- If cascade `REMOVE` and orphan removal on `tasks` are removed while the database enforces a `NOT NULL` FK `tasks.project_id`, deleting `Project` can violate the constraint if `Task`s still reference it.
 
-Không nên cho rằng tất cả entity collection đều tự động xóa phần tử khi owner bị xóa. **Đối với entity, lựa chọn cascade và vòng đời quan hệ rất quan trọng. Đối với value collection, các phần tử là một phần trạng thái của owner và không tồn tại như entity độc lập.**
+Do not assume every entity collection automatically deletes its elements when the owner is removed. **For entities, choosing cascade and relationship lifecycle rules is critical. For value collections, the elements are part of the owner's state and do not exist as independent entities.**
 
-### 5.4. Gỡ một phần tử khi Project vẫn tồn tại
+### 5.4. Removing an Element While Project Still Exists
 
-| Hành động | Với tập hợp entity | Với tập hợp giá trị |
+| Action | With an entity collection | With a value collection |
 | --- | --- | --- |
-| `collection.add(x)` | Có thể tạo association; entity mới cần được persist hoặc cascade thích hợp. | Thêm một giá trị vào trạng thái collection của owner. |
-| `collection.remove(x)` | Có thể chỉ gỡ association; nếu `orphanRemoval = true` thì entity con có thể bị xóa. | Bỏ giá trị khỏi collection được lưu; không có entity để gọi remove riêng. |
-| Sửa field của `x` | Nếu `x` là entity managed, dirty checking có thể cập nhật hàng của entity ấy. | Nếu `x` là embeddable thuộc collection, thay đổi thuộc trạng thái value collection; provider quyết định cách đồng bộ. |
-| `EntityManager.find(X.class, id)` | Dùng được nếu X là entity có định danh. | Không áp dụng cho giá trị cơ bản/embeddable. |
-| Đổi owner của `x` | Có thể là thay foreign key/association, nếu domain và orphan removal cho phép. | Không có identity riêng để “chuyển cùng một entity”; giá trị có thể được loại khỏi owner cũ rồi thêm vào owner mới. |
+| `collection.add(x)` | May create an association; a new entity must be persisted or appropriately cascaded. | Adds a value to the owner's collection state. |
+| `collection.remove(x)` | May only remove the association; if `orphanRemoval = true`, the child entity may be deleted. | Removes the value from the stored collection; there is no entity on which to call remove separately. |
+| Modifying a field of `x` | If `x` is a managed entity, dirty checking can update that entity's row. | If `x` is an embeddable in a collection, the change belongs to the value collection state; the provider decides how to synchronize it. |
+| `EntityManager.find(X.class, id)` | Works if `X` is an entity with an identity. | Does not apply to basic/embeddable values. |
+| Changing the owner of `x` | Can mean changing the foreign key/association, if the domain and orphan removal allow it. | Has no separate identity to "move the same entity"; the value can be removed from the old owner and added to the new owner. |
 
-Không nên hiểu “thêm cùng một `Milestone` object Java vào hai list” là hai owner cùng chia sẻ **một entity**. Các giá trị đó thuộc hai tập hợp và được lưu dưới hai khóa ngoại khác nhau; để tránh lỗi mutable shared object, thường nên xem `Milestone` như một value object và **sao chép giá trị** khi dùng ở owner khác nếu có thể bị sửa.
+Do not interpret "adding the same Java `Milestone` object to two lists" as two owners sharing **one entity**. Those values belong to two collections and are stored under two different foreign keys; to avoid mutable shared-object bugs, you should generally treat `Milestone` as a value object and **copy the value** when using it in another owner if it could be modified.
 
-## 6. @ElementCollection không phải @OneToMany viết ngắn
+## 6. @ElementCollection Is Not a Shorthand for @OneToMany
 
-Hai annotation nhìn giống nhau vì đều chứa nhiều phần tử, nhưng không thể thay thế trực tiếp cho nhau:
+The two annotations look similar because both hold multiple elements, but they cannot be substituted directly for each other:
 
 ```java
-// Đúng khi TagValue là @Embeddable hoặc kiểu basic.
+// Correct when TagValue is @Embeddable or a basic type.
 @ElementCollection
 private Set<TagValue> tags;
 ```
 
 ```java
-// Đúng khi Tag là @Entity.
+// Correct when Tag is @Entity.
 @OneToMany
 private Set<Tag> tags;
 ```
 
-Nếu `Tag` đã được khai báo `@Entity`, không nên sử dụng nó như phần tử `@ElementCollection` rồi kỳ vọng provider quản lý `@Id` của từng Tag. Ngược lại, một `String` không phải entity để trở thành target của `@OneToMany`.
+If `Tag` is already declared as `@Entity`, you should not use it as an `@ElementCollection` element and expect the provider to manage each `Tag`'s `@Id`. Conversely, a `String` is not an entity that can be the target of `@OneToMany`.
 
-### 6.1. Cùng là nhãn nhưng có hai mô hình nghiệp vụ
+### 6.1. Same Concept "Tag", Two Business Models
 
-**Mô hình A — Tag chỉ là một chuỗi trong mỗi Project**
+**Model A — A tag is just a string within each Project**
 
 ```text
 Project#10.tags = {"java", "jpa"}
 Project#20.tags = {"java", "testing"}
 ```
 
-Có thể dùng `@ElementCollection Set<String>`. Giá trị `"java"` xuất hiện ở nhiều project vì các project có các **giá trị bằng nhau**, không phải vì mọi project trỏ đến một entity Tag#7.
+You can use `@ElementCollection Set<String>`. The value `"java"` appears in multiple projects because the projects have **equal values**, not because every project points to a `Tag#7` entity.
 
-**Mô hình B — Tag là đối tượng dùng chung có dữ liệu riêng**
+**Model B — A tag is a shared object with its own data**
 
 ```text
-Tag#7  {name="java", description="Ngôn ngữ Java"}
+Tag#7  {name="java", description="Java language"}
 Tag#9  {name="jpa", description="Jakarta Persistence"}
 
 Project#10 -> Tag#7, Tag#9
 Project#20 -> Tag#7
 ```
 
-Nếu Tag có mô tả được quản lý tập trung, quyền chỉnh sửa, lịch sử, thống kê hoặc được nhiều project tham chiếu, có thể dùng entity `Tag` với quan hệ `@ManyToMany` và join table `project_tags` (một schema khác với collection table của `Set<String>`).
+If a `Tag` has a centrally managed description, edit permissions, history, statistics, or is referenced by multiple projects, you can use a `Tag` entity with a `@ManyToMany` relationship and a `project_tags` join table (a different schema from the collection table of `Set<String>`).
 
-Trong mô hình B, đổi tên Tag#7 có thể ảnh hưởng đến tất cả project đang tham chiếu nó vì chúng cùng trỏ đến một entity. Trong mô hình A, mỗi project chỉ lưu chuỗi của riêng mình; đổi `"java"` sang `"java-language"` ở Project#10 không làm thay đổi tags của Project#20.
+In Model B, renaming `Tag#7` can affect all projects referencing it because they all point to the same entity. In Model A, each project only stores its own string; changing `"java"` to `"java-language"` in `Project#10` does not change `Project#20`'s tags.
 
-### 6.2. Không dựa vào số bảng để quyết định
+### 6.2. Do Not Decide Based on Table Count Alone
 
-`@ElementCollection` thường có một **collection table** riêng. `@OneToMany` cũng có thể dùng một bảng liên kết hoặc bảng con. Do đó, **có bảng riêng không đủ chứng minh phần tử là entity**. Phân biệt bằng **identity và lifecycle** của phần tử, không chỉ nhìn sơ đồ SQL.
+`@ElementCollection` usually has its own **collection table**. `@OneToMany` can also use a join table or child table. Therefore, **having a separate table is not enough to prove an element is an entity**. Distinguish them by the element's **identity and lifecycle**, not merely by looking at the SQL diagram.
 
-## 7. Cascade và orphanRemoval chỉ áp dụng theo quan hệ entity
+## 7. Cascade and orphanRemoval Only Apply to Entity Relationships
 
-Với tập hợp entity, cascade quyết định thao tác JPA nào lan truyền từ owner đến phần tử:
+For entity collections, cascade determines which JPA operations propagate from owner to elements:
 
-| CascadeType | Khi áp dụng vào tập hợp entity |
+| CascadeType | When applied to an entity collection |
 | --- | --- |
-| `PERSIST` | Persist entity nguồn có thể persist những entity đích mới. |
-| `MERGE` | Merge trạng thái của entity nguồn có thể lan truyền tới entity đích. |
-| `REMOVE` | Remove nguồn có thể lan truyền remove tới entity đích. |
-| `REFRESH` | Refresh nguồn có thể lan truyền tới entity đích. |
-| `DETACH` | Detach nguồn có thể lan truyền tới entity đích. |
-| `ALL` | Bao gồm mọi loại cascade tiêu chuẩn ở trên. |
+| `PERSIST` | Persisting the source entity can persist new target entities. |
+| `MERGE` | Merging the source entity's state can propagate to target entities. |
+| `REMOVE` | Removing the source can propagate removal to target entities. |
+| `REFRESH` | Refreshing the source can propagate to target entities. |
+| `DETACH` | Detaching the source can propagate to target entities. |
+| `ALL` | Includes all standard cascade types above. |
 
-`orphanRemoval = true` trên `@OneToMany` hoặc `@OneToOne` có ý nghĩa khi một entity con bị tách khỏi association sở hữu vòng đời chặt. Đừng lạm dụng nó nếu cùng một entity con có thể chuyển giữa các owner mà vẫn giữ ID: việc tách ra có thể khiến JPA lên lịch xóa con, và tái gán orphan không được bảo đảm portable.
+`orphanRemoval = true` on `@OneToMany` or `@OneToOne` makes sense when a child entity is detached from a tightly coupled lifecycle-owning association. Do not overuse it if the same child entity can move between owners while keeping its ID: detaching it can cause JPA to schedule the child for deletion, and reassigning an orphan is not guaranteed to be portable.
 
-Đối với `@ElementCollection`:
+For `@ElementCollection`:
 
 ```java
 @ElementCollection
 private Set<String> tags;
 ```
 
-không có `cascade = ...` và cũng không có `orphanRemoval = ...`. Những phần tử không phải entity con. Xóa một phần tử khỏi collection chỉ là thay đổi trạng thái collection giá trị, được provider phản ánh vào collection table.
+there is no `cascade = ...` and no `orphanRemoval = ...`. The elements are not child entities. Removing an element from the collection is simply modifying the value collection's state, which the provider reflects into the collection table.
 
-**Không nhầm với `ON DELETE CASCADE` ở database**: đó là ràng buộc khóa ngoại ở tầng SQL, không phải `CascadeType.REMOVE` của JPA. Hai cơ chế có thể cùng xuất hiện nhưng không thay thế cách hiểu lifecycle của entity và value.
+**Do not confuse this with database `ON DELETE CASCADE`**: that is a foreign key constraint at the SQL layer, not JPA's `CascadeType.REMOVE`. The two mechanisms can coexist, but they do not replace understanding entity vs. value lifecycles.
 
-## 8. Thay đổi một phần tử giá trị khác với cập nhật một entity
+## 8. Modifying a Value Element vs. Updating an Entity
 
-Giả sử cần đổi ngày của mốc `"MVP"`:
+Suppose you need to change the date of the `"MVP"` milestone:
 
 ```java
 Project project = entityManager.find(Project.class, projectId);
@@ -683,30 +683,30 @@ Milestone newValue = new Milestone(
 milestones.set(0, newValue);
 ```
 
-Vì `Milestone` là value object, cách **thay thế giá trị** như trên thể hiện rõ rằng phần tử ở vị trí 0 có giá trị mới. Provider sẽ đồng bộ collection theo mapping. Với những embeddable mutable, provider có thể phát hiện thay đổi field trong các tình huống được hỗ trợ, nhưng việc thay thế phần tử thường làm ý định cập nhật rõ ràng hơn, nhất là khi ứng dụng muốn coi value object là bất biến về mặt domain.
+Because `Milestone` is a value object, **replacing the value** as above clearly expresses that the element at index 0 has a new value. The provider synchronizes the collection according to the mapping. With mutable embeddables, the provider may detect field changes in supported scenarios, but replacing the element usually makes the update intent clearer, especially when the application wants to treat value objects as domain-immutable.
 
-So sánh với Task:
+Compare with `Task`:
 
 ```java
 Task task = entityManager.find(Task.class, taskId);
-task.rename("Hoàn thành giao diện mới");
+task.rename("Complete new UI");
 ```
 
-`Task` vẫn là cùng entity `taskId`. JPA có thể cập nhật cột `tasks.title` khi flush, mà không cần xóa Task cũ rồi tạo một Task mới.
+`Task` remains the same entity `taskId`. JPA can update the `tasks.title` column on flush without deleting the old `Task` and creating a new one.
 
-Với `@ElementCollection`, SQL đồng bộ có thể thay đổi tùy cấu trúc collection và provider:
+With `@ElementCollection`, the synchronization SQL can vary depending on the collection structure and provider:
 
-- Đối với một collection có khóa nhận diện hàng rõ, provider có thể cập nhật hoặc xóa/chèn phần tử liên quan.
-- Với một số bag/list thiếu khóa hàng thuận tiện, provider có thể xóa nhiều hàng thuộc owner rồi chèn lại các giá trị hiện tại.
-- Khi list có `@OrderColumn`, thêm/gỡ hoặc di chuyển phần tử có thể khiến nhiều chỉ số vị trí phải cập nhật.
+- For a collection with a clear row-identifying key, the provider may update or delete/insert the relevant element.
+- For some bags/lists lacking a convenient row key, the provider may delete many rows belonging to the owner and reinsert the current values.
+- When a list has `@OrderColumn`, adding, removing, or moving an element can cause multiple position indices to be updated.
 
-Vì vậy, một **value collection rất lớn và thay đổi thường xuyên từng phần tử** có thể kém thuận lợi hơn một tập hợp entity có primary key riêng, tùy mapping/provider và nhu cầu truy cập. Không nên giả định rằng `collection.set(i, value)` luôn tạo đúng **một câu `UPDATE`**.
+Therefore, a **very large value collection whose elements change frequently** can be less favorable than an entity collection with its own primary key, depending on mapping/provider and access patterns. Do not assume that `collection.set(i, value)` always generates exactly **one `UPDATE` statement**.
 
-## 9. List, Set, Collection và vấn đề bằng nhau
+## 9. List, Set, Collection, and the Equality Question
 
-JPA ánh xạ tập hợp dựa trên các Java collection interface, nhưng **lựa chọn `List` hay `Set` không tự xác định phần tử là entity hay value**.
+JPA maps collections based on Java collection interfaces, but **choosing `List` or `Set` does not itself determine whether elements are entities or values**.
 
-### 9.1. Set<String>: so sánh theo giá trị
+### 9.1. Set<String>: Value-Based Comparison
 
 ```java
 Set<String> tags = new HashSet<>();
@@ -716,20 +716,20 @@ tags.add("jpa");
 System.out.println(tags.size()); // 1
 ```
 
-`String` có `equals()`/`hashCode()` theo nội dung, nên `Set<String>` ngăn trùng giá trị trong bộ nhớ. Nhưng để chặn dữ liệu trùng trong database khi có nhiều writer, nên tạo **unique constraint** phù hợp, như `UNIQUE(project_id, tag)`.
+`String` implements content-based `equals()`/`hashCode()`, so `Set<String>` prevents duplicate values in memory. However, to prevent duplicate data in the database with concurrent writers, create an appropriate **unique constraint**, such as `UNIQUE(project_id, tag)`.
 
-### 9.2. Set<Embeddable>: nên xác định value equality
+### 9.2. Set<Embeddable>: Define Value Equality
 
-Nếu dùng:
+If you use:
 
 ```java
 @ElementCollection
 private Set<Milestone> milestones = new HashSet<>();
 ```
 
-thì tính duy nhất trong `HashSet` phụ thuộc `Milestone.equals()` và `hashCode()`. Đối với value object, các phương thức này thường so sánh những thuộc tính mang ý nghĩa định danh giá trị.
+then uniqueness in `HashSet` depends on `Milestone.equals()` and `hashCode()`. For value objects, these methods typically compare the attributes that define value identity.
 
-Ví dụ lớp giá trị đơn giản:
+Simple value class example:
 
 ```java
 import java.io.Serializable;
@@ -765,19 +765,19 @@ public class Milestone implements Serializable {
 }
 ```
 
-Đây là **phiên bản minh họa riêng của lớp `Milestone`** dành cho `Set`; không đưa trùng class này và lớp `Milestone` ở mục 3 vào cùng một package. Với một `Set`, tránh thay đổi thuộc tính được dùng trong `hashCode()` khi object đang nằm trong tập hợp, vì `HashSet` có thể không tìm lại được phần tử bằng cách tra cứu thông thường. Khi thay đổi giá trị, nên remove giá trị cũ rồi add một instance mới.
+This is a **separate illustrative version of the `Milestone` class** for `Set`; do not put both this class and the `Milestone` class from section 3 into the same package. With a `Set`, avoid mutating attributes used in `hashCode()` while the object is inside the set, because `HashSet` may fail to find the element via normal lookups. To change a value, remove the old value and add a new instance.
 
-### 9.3. Set<Entity>: không sao chép máy móc equals của Embeddable
+### 9.3. Set<Entity>: Do Not Mechanically Copy Embeddable Equality
 
-Với `Set<Task>`, phần tử có **entity identity**. Cách viết `equals()`/`hashCode()` cần xét khóa chính sinh tự động, proxy và trạng thái new/managed/detached; chỉ so sánh mọi field nghiệp vụ có thể khiến một entity bị xem là “khác object” sau khi cập nhật tiêu đề.
+With `Set<Task>`, elements have **entity identity**. Writing `equals()`/`hashCode()` must account for auto-generated primary keys, proxies, and new/managed/detached states; comparing all business fields could cause an entity to be treated as a "different object" after its title is updated.
 
-Không nên kết luận rằng mọi `@Entity` phải có `equals()`/`hashCode()` so sánh toàn bộ field như value object. Trong thực tế cần quy ước nhất quán cho entity equality, nhất là khi dùng `Set` và các khóa do database sinh.
+Do not conclude that every `@Entity` must have `equals()`/`hashCode()` comparing all fields like a value object. In practice, you need a consistent convention for entity equality, especially when using `Set` and database-generated keys.
 
-### 9.4. List có cho phép trùng phần tử không?
+### 9.4. Does List Allow Duplicate Elements?
 
-`List` có thể giữ hai phần tử bằng nhau, trong khi `Set` dùng equality để ngăn trùng. Nhưng trong JPA, cách lưu hai giá trị trùng nhau còn phụ thuộc cấu trúc collection table và khóa của hàng. Nếu nghiệp vụ cần giữ **hai lần xuất hiện giống hệt nhau và thứ tự ổn định**, có thể sử dụng `List` với `@OrderColumn` và schema hỗ trợ vị trí.
+`List` can hold two equal elements, while `Set` uses equality to prevent duplicates. However, in JPA, how two duplicate values are stored also depends on the collection table structure and row key. If the business requires preserving **two identical occurrences and a stable order**, you can use `List` with `@OrderColumn` and a position-supporting schema.
 
-Ví dụ:
+Example:
 
 ```java
 @ElementCollection
@@ -790,16 +790,16 @@ Ví dụ:
 private List<String> tagsInOrder = new ArrayList<>();
 ```
 
-Hai giá trị `"jpa"` tại vị trí 0 và 1 có thể được lưu bằng hai hàng riêng có chỉ số khác nhau. Cách này khác với `Set<String>` chỉ biểu diễn một giá trị `"jpa"` trong tập hợp.
+Two `"jpa"` values at positions 0 and 1 can be stored as two separate rows with different indices. This differs from `Set<String>`, which represents only a single `"jpa"` value in the set.
 
-## 10. @OrderColumn và @OrderBy không biến giá trị thành entity
+## 10. @OrderColumn and @OrderBy Do Not Turn Values into Entities
 
-Cấu trúc `List` thường cần thứ tự. Trong JPA có hai cơ chế dễ nhầm:
+A `List` structure often requires ordering. In JPA there are two easily confused mechanisms:
 
-- **`@OrderColumn`**: dùng một cột thứ tự để JPA lưu vị trí phần tử trong `List`. Khi thêm, xóa hoặc sắp xếp lại list, provider quản lý những chỉ số tương ứng.
-- **`@OrderBy`**: xác định thứ tự đọc dựa trên thuộc tính/cột được sắp xếp; nó không mặc nhiên tạo một cột vị trí do JPA duy trì.
+- **`@OrderColumn`**: uses an order column for JPA to store element positions in the `List`. When adding, removing, or reordering the list, the provider manages the corresponding indices.
+- **`@OrderBy`**: specifies the retrieval order based on sorted attributes/columns; it does not implicitly create a JPA-maintained position column.
 
-Ví dụ value collection:
+Value collection example:
 
 ```java
 @ElementCollection
@@ -807,9 +807,9 @@ Ví dụ value collection:
 private List<Milestone> milestones = new ArrayList<>();
 ```
 
-Với `@OrderColumn`, phần tử tại index 0 và 1 có một thứ tự được lưu. Nhưng `milestone_position` **không phải entity ID**; xóa phần tử đầu có thể khiến vị trí của phần tử sau được đánh lại.
+With `@OrderColumn`, elements at indices 0 and 1 have a persisted order. However, `milestone_position` **is not an entity ID**; deleting the first element can cause subsequent elements' positions to be renumbered.
 
-Ví dụ tập hợp entity có thứ tự đọc theo title:
+Entity collection example ordered by title when read:
 
 ```java
 @OneToMany(mappedBy = "project")
@@ -817,17 +817,17 @@ Ví dụ tập hợp entity có thứ tự đọc theo title:
 private List<Task> tasks = new ArrayList<>();
 ```
 
-Mục đích là đọc Task theo `title`. Một Task vẫn có ID riêng dù thứ tự hiển thị của nó thay đổi khi đổi title.
+The goal is to read `Task`s ordered by `title`. A `Task` still keeps its own ID even if its display order changes when its title is renamed.
 
-**Không nên cho rằng một `List` không khai báo ordering sẽ luôn được tải theo thứ tự đã add trong bộ nhớ.** Cần cấu hình ordering rõ ràng nếu thứ tự là một phần hợp đồng nghiệp vụ.
+**Do not assume a `List` without an ordering declaration will always be loaded in the order elements were added in memory.** Explicitly configure ordering if order is part of the business contract.
 
-## 11. Map cũng có thể chứa entity hoặc giá trị
+## 11. Map Can Also Hold Entities or Values
 
-Chương **Tập hợp và Map** còn có một trường hợp quan trọng: bản thân `Map<K, V>` không cho biết value là entity hay kiểu giá trị. Cần xem kiểu `V` và annotation ánh xạ.
+The **Collections and Maps** chapter also covers an important case: `Map<K, V>` itself does not indicate whether the value is an entity or a value type. You must inspect the type `V` and the mapping annotations.
 
-### 11.1. Map<String, String> với @ElementCollection
+### 11.1. Map<String, String> with @ElementCollection
 
-Giả sử mỗi Project có những thuộc tính mở rộng dạng key-value:
+Suppose each `Project` has extended attributes in key-value form:
 
 ```text
 project.attributes
@@ -835,7 +835,7 @@ project.attributes
   "priority" -> "high"
 ```
 
-Có thể ánh xạ:
+This can be mapped as:
 
 ```java
 import java.util.HashMap;
@@ -856,7 +856,7 @@ import jakarta.persistence.MapKeyColumn;
 private Map<String, String> attributes = new HashMap<>();
 ```
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE project_attributes (
@@ -867,27 +867,27 @@ CREATE TABLE project_attributes (
 );
 ```
 
-Mỗi entry có **key** là tên thuộc tính và **value** là chuỗi. Cả key và value đều không phải entity riêng; đây là **Map của các giá trị cơ bản**. Thao tác:
+Each entry has a **key** that is the attribute name and a **value** that is a string. Neither the key nor the value is a separate entity; this is a **Map of basic values**. The operation:
 
 ```java
 project.getAttributes().put("theme", "dark");
 ```
 
-là thay đổi trạng thái collection của Project, không tạo một entity `Attribute` được quản lý riêng.
+modifies `Project`'s collection state rather than creating a separately managed `Attribute` entity.
 
-`@MapKeyColumn` biểu diễn cột khóa của map trong collection table. `@Column` ở ví dụ này biểu diễn cột lưu giá trị `String`.
+`@MapKeyColumn` represents the map key column in the collection table. `@Column` in this example represents the column storing the `String` value.
 
-### 11.2. Map<String, Task> với @OneToMany và @MapKey
+### 11.2. Map<String, Task> with @OneToMany and @MapKey
 
-Nếu mỗi Task có mã `code`, Project có thể tra Task theo mã:
+If each `Task` has a `code`, `Project` can look up tasks by code:
 
 ```java
-// Trong entity Task:
+// Inside the Task entity:
 @Column(name = "code", nullable = false, length = 40)
 private String code;
 ```
 
-Và trong Project, thay cho `List<Task>` ở các ví dụ trên, dùng mapping **thay thế**:
+And in `Project`, instead of `List<Task>` in the earlier examples, use an **alternative** mapping:
 
 ```java
 @OneToMany(mappedBy = "project", fetch = FetchType.LAZY)
@@ -895,22 +895,22 @@ Và trong Project, thay cho `List<Task>` ở các ví dụ trên, dùng mapping 
 private Map<String, Task> tasksByCode = new HashMap<>();
 ```
 
-`@MapKey(name = "code")` yêu cầu JPA dùng **thuộc tính `Task.code`** làm map key khi hình thành Map. Value vẫn là **entity `Task` có `@Id` riêng**, và khóa ngoại `project_id` vẫn do phía `Task.project` điều khiển.
+`@MapKey(name = "code")` tells JPA to use **the `Task.code` attribute** as the map key when building the `Map`. The value is still the **`Task` entity with its own `@Id`**, and the `project_id` foreign key is still controlled by `Task.project`.
 
-Hai annotation có ý nghĩa khác:
+The two annotations have different meanings:
 
-| Annotation | Dùng trong ví dụ | Map key đến từ đâu? |
+| Annotation | Used in example | Where does the map key come from? |
 | --- | --- | --- |
-| `@MapKeyColumn(name = "attribute_name")` | `@ElementCollection Map<String,String>` | Cột khóa map được lưu trực tiếp trong collection table. |
-| `@MapKey(name = "code")` | `@OneToMany Map<String,Task>` | Giá trị thuộc tính persistent `Task.code` của entity đích. |
+| `@MapKeyColumn(name = "attribute_name")` | `@ElementCollection Map<String,String>` | Map key column stored directly in the collection table. |
+| `@MapKey(name = "code")` | `@OneToMany Map<String,Task>` | Value of the persistent attribute `Task.code` on the target entity. |
 
-Nếu `Task.code` thay đổi sau khi `tasksByCode` đã được tải, key trong `Map` đang ở bộ nhớ **không nhất thiết tự được re-index** theo mã mới ngay lập tức. Nên dùng mã ổn định hoặc viết logic đồng bộ Map rõ ràng, và đặt ràng buộc `UNIQUE(project_id, code)` nếu mã phải duy nhất trong project.
+If `Task.code` changes after `tasksByCode` has already been loaded, the keys in the in-memory `Map` **are not necessarily re-indexed automatically** to the new code right away. Prefer stable codes or write explicit map-synchronization logic, and add a `UNIQUE(project_id, code)` constraint if codes must be unique within a project.
 
-`@MapKeyColumn` và `@MapKey` không phải hai cách viết tương đương trong mọi mapping. Chúng thể hiện nguồn của map key khác nhau; cách dùng phụ thuộc quan hệ và schema.
+`@MapKeyColumn` and `@MapKey` are not interchangeable across mappings. They represent different sources for the map key; which one to use depends on the relationship and schema.
 
-### 11.3. Map<K, Embeddable> vẫn là value collection
+### 11.3. Map<K, Embeddable> Is Still a Value Collection
 
-Nếu cần một Map có value là kiểu phức hợp:
+If you need a `Map` whose values are a composite type:
 
 ```java
 @ElementCollection
@@ -922,15 +922,15 @@ Nếu cần một Map có value là kiểu phức hợp:
 private Map<String, ContactInfo> contacts = new HashMap<>();
 ```
 
-trong đó `ContactInfo` được khai báo `@Embeddable`, thì value vẫn **không có entity ID**. Các thuộc tính của `ContactInfo` được lưu thành những cột trong collection table, còn `contact_role` là map key.
+where `ContactInfo` is annotated with `@Embeddable`, the values still **do not have an entity ID**. `ContactInfo`'s attributes are stored as columns in the collection table, while `contact_role` is the map key.
 
-Sử dụng `@OneToMany` nếu `ContactInfo` trở thành một `@Entity` có identity và vòng đời riêng. Việc có key của Map không đồng nghĩa value tự trở thành entity.
+Use `@OneToMany` if `ContactInfo` becomes an `@Entity` with its own identity and lifecycle. Having a map key does not automatically turn the value into an entity.
 
-## 12. Fetching: cả hai loại tập hợp đều có thể LAZY
+## 12. Fetching: Both Collection Types Can Be LAZY
 
-Theo JPA, các collection association phổ biến như `@OneToMany` và `@ManyToMany` mặc định sử dụng `LAZY`. `@ElementCollection` cũng có mặc định `FetchType.LAZY`.
+In JPA, common collection associations such as `@OneToMany` and `@ManyToMany` default to `LAZY`. `@ElementCollection` also defaults to `FetchType.LAZY`.
 
-Do đó, cả hai khai báo sau đều có thể được provider tải trì hoãn:
+Thus, both declarations below can be lazily loaded by the provider:
 
 ```java
 @OneToMany(mappedBy = "project", fetch = FetchType.LAZY)
@@ -942,39 +942,39 @@ private List<Task> tasks;
 private Set<String> tags;
 ```
 
-Tuy nhiên, **LAZY là một hint về chiến lược tải**, không phải bảo đảm số câu SQL cụ thể. Provider có thể xử lý khác nhau tùy mapping, cache, batch fetching và phiên bản.
+However, **LAZY is a hint about the loading strategy**, not a guarantee of a specific number of SQL statements. Providers can behave differently depending on mapping, caching, batch fetching, and version.
 
-Ví dụ:
+Example:
 
 ```java
 Project project = entityManager.find(Project.class, projectId);
 
 String projectName = project.getName();
 
-// Có thể kích hoạt tải các tag nếu collection chưa được khởi tạo:
+// May trigger loading of tags if the collection is not yet initialized:
 int numberOfTags = project.getTags().size();
 
-// Có thể kích hoạt tải tập entity Task nếu collection chưa tải:
+// May trigger loading of Task entities if the collection is not yet loaded:
 int numberOfTasks = project.getTasks().size();
 ```
 
-Hai collection có thể tạo ra những truy vấn khác nhau:
+The two collections can generate different queries:
 
 ```sql
--- Ví dụ minh họa tải tập hợp giá trị:
+-- Illustrative query loading a value collection:
 SELECT tag
 FROM project_tags
 WHERE project_id = ?;
 
--- Ví dụ minh họa tải các entity liên quan:
+-- Illustrative query loading associated entities:
 SELECT id, project_id, title
 FROM tasks
 WHERE project_id = ?;
 ```
 
-Cả hai loại collection đều có thể dẫn đến **N+1 query problem** nếu ứng dụng tải hàng loạt Project rồi truy cập từng collection ở mỗi Project.
+Both collection types can cause the **N+1 query problem** if the application loads a batch of `Project`s and then accesses each project's collection.
 
-### 12.1. N+1 với value collection cũng xảy ra
+### 12.1. N+1 Also Happens with Value Collections
 
 ```java
 List<Project> projects = entityManager.createQuery(
@@ -987,23 +987,23 @@ for (Project project : projects) {
 }
 ```
 
-Nếu có 100 Project và chưa có collection nào trong cache, provider có thể thực hiện một truy vấn lấy Project và nhiều truy vấn lấy từng bộ tags. N+1 **không chỉ liên quan đến `@OneToMany` entity**.
+If there are 100 `Project`s and none of their collections are cached, the provider may execute one query to fetch the projects and many queries to fetch each set of tags. N+1 **is not limited to `@OneToMany` entity associations**.
 
-Tùy mục đích, có thể:
+Depending on the goal, you can:
 
-- Dùng fetch join hoặc entity graph cho một collection cần thiết.
-- Sử dụng batch fetching của provider để giảm số lượt SQL.
-- Viết truy vấn aggregate/DTO nếu chỉ cần đếm hoặc kiểm tra tồn tại.
-- Tránh fetch join nhiều collection lớn cùng lúc do nguy cơ nhân số dòng kết quả.
-- Cẩn thận với phân trang khi fetch join collection: giới hạn hàng SQL không nhất thiết bằng số entity cha mong muốn.
+- Use a fetch join or entity graph for a single needed collection.
+- Use provider batch fetching to reduce SQL round-trips.
+- Write an aggregate/DTO query if you only need counts or existence checks.
+- Avoid fetch-joining multiple large collections at once due to the risk of result-row multiplication.
+- Be careful with pagination when fetch-joining a collection: the SQL row limit does not necessarily equal the desired number of parent entities.
 
-### 12.2. Fetch plan không thay thế cascade
+### 12.2. Fetch Plans Do Not Replace Cascade
 
-`JOIN FETCH`, `@EntityGraph` hoặc `fetch = EAGER` điều chỉnh **cách dữ liệu được tải**. Chúng không thay đổi việc entity Task có được persist/xóa cùng Project hay không. Với `@ElementCollection` cũng không xuất hiện `cascade` chỉ vì eager loading được bật.
+`JOIN FETCH`, `@EntityGraph`, or `fetch = EAGER` control **how data is loaded**. They do not change whether `Task` entities are persisted/removed together with `Project`. Nor does `@ElementCollection` gain `cascade` semantics just because eager loading is enabled.
 
-### 12.3. Lazy loading sau khi đóng EntityManager
+### 12.3. Lazy Loading After Closing EntityManager
 
-Nếu collection chưa được tải và context đã đóng, việc truy cập có thể thất bại với lỗi lazy initialization tùy provider, ví dụ `LazyInitializationException` của Hibernate:
+If a collection has not been loaded and the context is closed, accessing it can fail with a provider-specific lazy initialization error, such as Hibernate's `LazyInitializationException`:
 
 ```java
 Project detached;
@@ -1015,23 +1015,23 @@ try {
     em.close();
 }
 
-// getTags() hoặc getTasks() có thể yêu cầu tải lazy;
-// không thể dựa vào context đã đóng để tiếp tục truy vấn.
+// getTags() or getTasks() may require lazy loading;
+// you cannot rely on a closed context to continue querying.
 ```
 
-Để phục vụ API, thường nên tải dữ liệu cần thiết trong service transaction rồi trả DTO. Không nên bật EAGER cho mọi collection chỉ để tránh lỗi khi serialization JSON ở tầng web.
+For APIs, you should usually load the required data inside the service transaction and return a DTO. Do not turn every collection `EAGER` just to avoid errors during JSON serialization in the web layer.
 
-## 13. Truy vấn entity collection và value collection
+## 13. Querying Entity Collections and Value Collections
 
-### 13.1. Có thể truy vấn Task độc lập
+### 13.1. Tasks Can Be Queried Independently
 
-Vì Task là entity:
+Because `Task` is an entity:
 
 ```java
 Task task = entityManager.find(Task.class, taskId);
 ```
 
-Hoặc truy vấn tất cả Task thuộc một Project:
+Or query all `Task`s belonging to a `Project`:
 
 ```java
 List<Task> tasks = entityManager.createQuery(
@@ -1043,21 +1043,21 @@ List<Task> tasks = entityManager.createQuery(
     .getResultList();
 ```
 
-`Task` có thể là root entity trong JPQL vì nó là `@Entity`.
+`Task` can be a root entity in JPQL because it is an `@Entity`.
 
-### 13.2. Value collection phải được truy cập thông qua owner hoặc collection path
+### 13.2. Value Collections Must Be Accessed Through the Owner or a Collection Path
 
-Không thể gọi:
+You cannot call:
 
 ```java
-// Sai: String không phải entity.
+// Wrong: String is not an entity.
 entityManager.find(String.class, "jpa");
 
-// Sai: Milestone là @Embeddable, không phải entity root.
+// Wrong: Milestone is @Embeddable, not a root entity.
 entityManager.find(Milestone.class, milestoneId);
 ```
 
-Thay vào đó, có thể join vào value collection từ `Project`:
+Instead, you can join the value collection from `Project`:
 
 ```java
 List<Project> projects = entityManager.createQuery(
@@ -1070,9 +1070,9 @@ List<Project> projects = entityManager.createQuery(
     .getResultList();
 ```
 
-Truy vấn này tìm Project có giá trị `"jpa"` trong tags, chứ không tìm entity `Tag`.
+This query finds `Project`s that contain the value `"jpa"` in `tags`, not a `Tag` entity.
 
-Với embeddable collection, có thể đi qua đường dẫn thuộc tính của value, chẳng hạn:
+With an embeddable collection, you can navigate through the value's attribute path, for example:
 
 ```java
 List<Project> projects = entityManager.createQuery(
@@ -1085,56 +1085,56 @@ List<Project> projects = entityManager.createQuery(
     .getResultList();
 ```
 
-Chi tiết khả năng dùng nhiều phần tử collection và hình dạng SQL phụ thuộc provider, nhưng về mô hình, đường đi vẫn bắt đầu từ **entity owner**.
+Details of using multiple collection elements and SQL shape depend on the provider, but conceptually the path still starts from **the owning entity**.
 
-### 13.3. Khác nhau về việc sửa một phần tử
+### 13.3. Differences in Updating a Single Element
 
-Với entity Task, mã có thể tải task riêng theo ID để đổi tiêu đề trong transaction. Với value Milestone, không có một ID entity chuẩn để gửi vào endpoint như `/milestones/{id}`. Nếu ứng dụng cần endpoint cập nhật từng mốc riêng, có các lựa chọn:
+With the `Task` entity, code can load an individual task by ID to rename it inside a transaction. With a `Milestone` value, there is no standard entity ID to pass to an endpoint like `/milestones/{id}`. If the application needs an endpoint to update individual milestones, options include:
 
-- Cập nhật thông qua Project và một key nghiệp vụ/position trong collection, với cơ chế concurrency phù hợp.
-- Thiết kế Milestone thành entity có ID riêng nếu cần truy cập/khóa/phân quyền và vòng đời độc lập.
-- Xem Milestone chỉ là value object, thay toàn bộ giá trị khi chỉnh sửa.
+- Updating through `Project` using a business key/position in the collection, with appropriate concurrency control.
+- Designing `Milestone` as an entity with its own ID if independent access, locking, permissions, and lifecycle are needed.
+- Treating `Milestone` purely as a value object and replacing the whole value when editing.
 
-Không nên dùng một **vị trí trong List** như định danh bền vững khi list có thể bị sắp xếp lại.
+Do not use a **`List` position** as a durable identifier when the list can be reordered.
 
-## 14. Tính chia sẻ và quan hệ nhiều owner
+## 14. Sharing and Multi-Owner Relationships
 
-Một value collection thích hợp khi phần tử **phụ thuộc về ý nghĩa vào owner**. Ví dụ, `"backend"` là một nhãn được lưu trong danh sách tags của từng Project. Hai Project cùng có chuỗi `"backend"` nhưng không có một thực thể `Tag` chung bắt buộc được quản lý tập trung.
+A value collection is appropriate when the element **depends semantically on its owner**. For instance, `"backend"` is a label stored in each `Project`'s tag list. Two `Project`s both having the string `"backend"` do not require a single centrally managed `Tag` entity.
 
-Nếu yêu cầu nghiệp vụ là:
+If business requirements state:
 
-- Một tag có tên, mô tả, người tạo và trạng thái riêng.
-- Quản trị viên đổi tên tag và mọi Project phải thấy tên mới.
-- Một tag được sử dụng bởi nhiều Project.
-- Có quyền truy cập, thống kê hoặc khóa riêng cho tag.
+- A tag has its own name, description, creator, and status.
+- An administrator renames a tag and all `Project`s must see the new name.
+- A tag is used by multiple `Project`s.
+- There are separate permissions, statistics, or locks per tag.
 
-thì Tag nên được cân nhắc như **entity độc lập**, có thể qua `@ManyToMany` hoặc một entity liên kết nếu quan hệ có thuộc tính.
+then `Tag` should be considered as an **independent entity**, possibly via `@ManyToMany` or a join entity if the relationship itself has attributes.
 
-Ngược lại, nếu một `ContactInfo` chỉ là bộ `(name, email, phone)` được lưu cho từng Project, không có ID và không được truy cập độc lập, `@ElementCollection` là lựa chọn tự nhiên.
+Conversely, if `ContactInfo` is just a `(name, email, phone)` tuple stored per `Project`, with no ID and no independent access, `@ElementCollection` is a natural fit.
 
-Một `Task` có thể là entity nhưng chỉ được gắn với **một Project**. Khác biệt cốt lõi không phải **số owner**, mà là **Task có identity riêng và JPA quản lý nó như entity**.
+A `Task` can be an entity yet belong to **only one `Project`**. The core distinction is not **the number of owners**, but **that `Task` has its own identity and JPA manages it as an entity**.
 
-## 15. Cân nhắc khóa, uniqueness và constraints ở database
+## 15. Keys, Uniqueness, and Database Constraints
 
-Tập hợp giá trị không có ID entity, nhưng **collection table vẫn cần thiết kế ràng buộc dữ liệu**. Một số lựa chọn:
+Value collections do not have an entity ID, yet **collection tables still require constraint design**. Some options:
 
-| Tập hợp | Ràng buộc SQL thường cân nhắc | Mục tiêu |
+| Collection | Common SQL constraints to consider | Goal |
 | --- | --- | --- |
-| `Set<String> tags` | `UNIQUE(project_id, tag)` hoặc PK ghép phù hợp | Không lặp tag trong cùng Project ở database. |
-| `List<Milestone>` có `@OrderColumn` | `UNIQUE(project_id, milestone_position)` | Mỗi vị trí trong list có một hàng. |
-| `Map<String, String> attributes` | `UNIQUE(project_id, attribute_name)` | Không có hai value cho cùng map key trong một Project. |
-| `List<Task>` có FK | `PRIMARY KEY(tasks.id)` và FK `project_id` | Mỗi Task có identity riêng và tham chiếu Project hợp lệ. |
-| `Set<Course>` many-to-many | `UNIQUE(student_id, course_id)` | Không có liên kết lặp giữa hai entity. |
+| `Set<String> tags` | `UNIQUE(project_id, tag)` or appropriate composite PK | No duplicate tags within the same `Project` in the database. |
+| `List<Milestone>` with `@OrderColumn` | `UNIQUE(project_id, milestone_position)` | One row per list position. |
+| `Map<String, String> attributes` | `UNIQUE(project_id, attribute_name)` | No two values for the same map key within a `Project`. |
+| `List<Task>` with FK | `PRIMARY KEY(tasks.id)` and FK `project_id` | Each `Task` has its own identity and references a valid `Project`. |
+| `Set<Course>` many-to-many | `UNIQUE(student_id, course_id)` | No duplicate links between the two entities. |
 
-Các constraint là **quyết định schema có chủ đích**. Việc dùng `Set` ở Java chỉ ngăn thêm phần tử trùng trong một collection đang ở bộ nhớ theo `equals()`/`hashCode()`, không tự bảo vệ dữ liệu mà script hoặc hệ thống khác ghi thẳng vào database.
+Constraints are **deliberate schema decisions**. Using `Set` in Java only prevents adding duplicate elements to an in-memory collection according to `equals()`/`hashCode()`; it does not protect data written directly to the database by scripts or other systems.
 
-Với embeddable collection có phần tử chứa nhiều trường nullable, cần xem xét cách database phân biệt các giá trị và cách provider nhận diện hàng khi cập nhật. Nếu một phần tử cần có danh tính riêng để tham chiếu hoặc concurrency control, kiểu entity có khóa chính rõ ràng thường phù hợp hơn.
+For embeddable collections whose elements contain multiple nullable fields, consider how the database distinguishes values and how the provider identifies rows during updates. If an element needs its own identity for referencing or concurrency control, an entity type with an explicit primary key is usually more suitable.
 
-## 16. Transaction, dirty checking và concurrency
+## 16. Transactions, Dirty Checking, and Concurrency
 
-Cả hai loại collection đều là **trạng thái persistent** của owner, nên thao tác ghi phải diễn ra trong transaction phù hợp.
+Both collection types are part of the owner's **persistent state**, so write operations must occur within an appropriate transaction.
 
-Ví dụ Java SE với `RESOURCE_LOCAL`:
+Java SE example with `RESOURCE_LOCAL`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1178,175 +1178,175 @@ public final class ProjectService {
 }
 ```
 
-Ở ví dụ, `Project` đã là managed entity, nên việc thêm tag vào `@ElementCollection` được JPA theo dõi theo quy tắc provider khi flush/commit; không cần `em.merge(project)` chỉ để lưu một managed entity.
+In this example, `Project` is already a managed entity, so adding a tag to the `@ElementCollection` is tracked by JPA according to provider rules on flush/commit; there is no need to call `em.merge(project)` just to save a managed entity.
 
-Trong Spring, service thường dùng `@Transactional` thay cho `EntityTransaction` thủ công, nhưng ranh giới giao dịch vẫn cần xác định. Nếu sửa một collection trên **detached entity** ngoài persistence context, JPA không tự ghi thay đổi vào database.
+In Spring, services typically use `@Transactional` instead of manual `EntityTransaction`, but transaction boundaries still need to be well-defined. If you modify a collection on a **detached entity** outside a persistence context, JPA does not automatically write those changes to the database.
 
-### 16.1. Entity con có thể có @Version riêng
+### 16.1. A Child Entity Can Have Its Own @Version
 
-Một `Task` entity có thể khai báo:
+A `Task` entity can declare:
 
 ```java
 @Version
 private Long version;
 ```
 
-Khi hai transaction cùng sửa Task, optimistic locking có thể phát hiện cập nhật dựa trên version cũ. Đây là một lợi ích khi phần tử cần **theo dõi đồng thời độc lập**.
+When two transactions concurrently edit a `Task`, optimistic locking can detect updates based on a stale version. This is a benefit when elements need **independent concurrency tracking**.
 
-Một `Milestone` embeddable trong `@ElementCollection` không có `@Version` riêng như một entity. Có thể dùng `@Version` trên Project hoặc cơ chế transaction/locking thích hợp để bảo vệ tập giá trị, nhưng hành vi tăng version khi thay đổi collection và cách khóa cần được xác nhận với mapping/provider thực tế.
+An embeddable `Milestone` inside an `@ElementCollection` does not have its own `@Version` like an entity. You can use `@Version` on `Project` or an appropriate transaction/locking mechanism to protect the value set, though version-increment behavior on collection changes and locking behavior should be verified with the actual mapping/provider.
 
-### 16.2. Một giá trị không có identity riêng vẫn có thể cần bảo vệ cập nhật
+### 16.2. A Value Without Its Own Identity May Still Need Update Protection
 
-Hai request cùng sửa `project.attributes` có thể ghi đè nhau nếu xử lý thiếu kiểm soát. Việc không có entity `Attribute` không có nghĩa không cần concurrency control.
+Two requests editing `project.attributes` concurrently can overwrite each other if handled without control. Having no `Attribute` entity does not mean concurrency control is unnecessary.
 
-Ví dụ, hai giao dịch cùng đọc map rồi một bên cập nhật `"theme"`, bên kia cập nhật `"priority"`. Tùy cách provider đồng bộ bảng giá trị, thao tác đồng thời có thể gây xung đột hoặc mất cập nhật. Thiết kế transaction và version ở owner khi phù hợp là trách nhiệm của ứng dụng.
+For example, two transactions both read the map, then one updates `"theme"` while the other updates `"priority"`. Depending on how the provider synchronizes the value table, concurrent operations can cause conflicts or lost updates. Designing transactions and owner versioning where appropriate is the application's responsibility.
 
-## 17. Hiệu năng: khi value collection trở nên lớn
+## 17. Performance: When a Value Collection Grows Large
 
-`@ElementCollection` thích hợp khi tập giá trị **nhỏ hoặc có quy mô quản lý được**, thuộc vòng đời owner và thường được làm việc cùng owner. Tuy nhiên, nếu chứa hàng chục nghìn giá trị được cập nhật lẻ tẻ thường xuyên, một số vấn đề có thể xuất hiện:
+`@ElementCollection` fits best when the value set is **small or of manageable size**, belongs to the owner's lifecycle, and is usually accessed together with the owner. However, if it holds tens of thousands of values that are frequently updated piecemeal, several issues can arise:
 
-1. **Chi phí tải collection:** truy cập một phần tử có thể dẫn tới tải nhiều phần tử nếu dùng collection LAZY thông thường.
-2. **Chi phí đồng bộ:** provider có thể cần xóa/chèn lại nhiều hàng khi không có định danh hàng thuận lợi.
-3. **Không có ID riêng:** khó cập nhật một phần tử cụ thể qua API/JPQL như một entity bình thường.
-4. **Không có version riêng:** kiểm soát concurrency ở mức từng phần tử không tự có.
-5. **Không có vòng đời độc lập:** không thể tìm hoặc phân quyền riêng một phần tử như entity.
+1. **Collection loading cost:** accessing one element may load many elements when using a standard LAZY collection.
+2. **Synchronization cost:** the provider may need to delete and reinsert many rows if there is no convenient row identifier.
+3. **No separate ID:** it is difficult to update a specific element via APIs/JPQL like a regular entity.
+4. **No separate version:** per-element concurrency control is not available out of the box.
+5. **No independent lifecycle:** you cannot look up or authorize a single element independently as an entity.
 
-Trong những tình huống đó, biến phần tử thành entity có `@Id` có thể giúp xây dựng truy vấn, cập nhật và locking theo từng phần tử. Nhưng **không phải cứ có nhiều phần tử là bắt buộc dùng entity**: quyết định còn phụ thuộc loại dữ liệu, mô hình đọc/ghi, provider, ràng buộc nghiệp vụ và nhu cầu vận hành.
+In such scenarios, turning the element into an entity with an `@Id` can make per-element queries, updates, and locking easier to build. However, **having many elements does not automatically require an entity**: the decision also depends on data type, read/write patterns, provider, business constraints, and operational needs.
 
-Một cách đánh giá thiết thực là hỏi: “Ứng dụng cần sửa/xem/lưu lịch sử/khóa **phần tử này như một đối tượng độc lập** hay chỉ coi nó là một thuộc tính nhiều giá trị của owner?”
+A practical test is to ask: "Does the application need to edit, view, track history, or lock **this element as an independent object**, or is it simply a multi-valued property of the owner?"
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-### Lỗi 1 — Dùng @ElementCollection cho một lớp @Entity
+### Mistake 1 — Using @ElementCollection for an @Entity Class
 
 ```java
-// Task là @Entity, mapping dưới đây không đúng ý nghĩa:
+// Task is an @Entity; this mapping does not match its semantics:
 @ElementCollection
 private List<Task> tasks;
 ```
 
-Nếu `Task` có primary key và vòng đời entity, dùng `@OneToMany` hoặc quan hệ thích hợp. `@ElementCollection` dành cho kiểu basic/embeddable.
+If `Task` has a primary key and entity lifecycle, use `@OneToMany` or an appropriate relationship. `@ElementCollection` is for basic/embeddable types.
 
-### Lỗi 2 — Dùng @OneToMany cho List<String>
+### Mistake 2 — Using @OneToMany for List<String>
 
 ```java
-// String không phải @Entity:
+// String is not an @Entity:
 @OneToMany
 private List<String> tags;
 ```
 
-Muốn lưu một tập hợp chuỗi, dùng `@ElementCollection`. Nếu mỗi tag cần ID và metadata riêng, định nghĩa entity `Tag` trước khi ánh xạ quan hệ.
+To store a collection of strings, use `@ElementCollection`. If each tag needs its own ID and metadata, define a `Tag` entity before mapping the relationship.
 
-### Lỗi 3 — Nghĩ @ElementCollection cần CascadeType.ALL
+### Mistake 3 — Thinking @ElementCollection Needs CascadeType.ALL
 
 ```java
 @ElementCollection
 private List<Milestone> milestones;
 ```
 
-Không có tham số `cascade` trên `@ElementCollection`. Giá trị thuộc trạng thái owner, nên được persist và đồng bộ theo vòng đời owner.
+There is no `cascade` parameter on `@ElementCollection`. Values belong to the owner's state, so they are persisted and synchronized with the owner's lifecycle.
 
-### Lỗi 4 — Nghĩ @OneToMany mặc định persist mọi entity con
+### Mistake 4 — Thinking @OneToMany Cascades Persist to All Child Entities by Default
 
-Không. `@OneToMany` không khai báo cascade có mặc định không cascade. Nếu tạo Task mới trong collection, cần `CascadeType.PERSIST` hoặc gọi `persist` rõ ràng trên Task theo mapping và transaction.
+No. `@OneToMany` without an explicit `cascade` attribute does not cascade by default. When creating new `Task`s in the collection, you need `CascadeType.PERSIST` or explicit `persist` calls on `Task` according to your mapping and transaction.
 
-### Lỗi 5 — Dùng CascadeType.REMOVE cho entity được chia sẻ
+### Mistake 5 — Using CascadeType.REMOVE for Shared Entities
 
-Với `@ManyToMany` giữa Student và Course, xóa Student không nên xóa các Course khác đang sử dụng. Xóa liên kết khác với xóa entity đích.
+With `@ManyToMany` between `Student` and `Course`, deleting a `Student` should not delete `Course`s used by other students. Removing a link is different from deleting the target entity.
 
-### Lỗi 6 — Nhầm @OrderColumn là khóa chính của element
+### Mistake 6 — Mistaking @OrderColumn for an Element's Primary Key
 
-`milestone_position` là vị trí trong `List` và có thể thay đổi khi list được sắp xếp lại. Nó không cho `Milestone` một JPA `@Id` bền vững.
+`milestone_position` is a position in a `List` and can change when the list is reordered. It does not give `Milestone` a stable JPA `@Id`.
 
-### Lỗi 7 — Tin rằng Set tự tạo UNIQUE constraint
+### Mistake 7 — Believing Set Automatically Creates a UNIQUE Constraint
 
-`Set` dùng equality trong Java. Dữ liệu database vẫn cần constraint riêng nếu quy tắc tính duy nhất phải được bảo vệ trước nhiều nguồn ghi.
+`Set` enforces equality in Java. The database still needs an explicit constraint if uniqueness must be protected across multiple write sources.
 
-### Lỗi 8 — Nghĩ dữ liệu @ElementCollection luôn nằm trong bảng owner
+### Mistake 8 — Thinking @ElementCollection Data Always Lives in the Owner's Table
 
-Tập hợp giá trị thường được lưu vào **collection table**, nối bằng khóa ngoại đến owner. Nó không nhất thiết là một cột JSON hoặc một chuỗi đã nối trong bảng `projects`. Lưu JSON/ARRAY là chiến lược khác cần mapping và hỗ trợ provider/database phù hợp.
+Value collections are typically stored in a **collection table**, linked by a foreign key to the owner. They are not automatically stored as a JSON column or a concatenated string in the `projects` table. Storing JSON/ARRAY is a different strategy requiring appropriate mapping and provider/database support.
 
-### Lỗi 9 — Nhầm LAZY với cascade
+### Mistake 9 — Confusing LAZY with Cascade
 
-`fetch = LAZY` là yêu cầu trì hoãn tải; nó không cấm persist/remove lan truyền trên entity collection. Ngược lại, `CascadeType.ALL` không tự biến association thành EAGER.
+`fetch = LAZY` requests deferred loading; it does not prevent `persist`/`remove` propagation on entity collections. Conversely, `CascadeType.ALL` does not make an association `EAGER`.
 
-### Lỗi 10 — Sửa Map key rồi nghĩ Map tự cập nhật index
+### Mistake 10 — Modifying a Map Key and Expecting the Map to Re-Index Automatically
 
-Với `@MapKey(name = "code")`, Map key đến từ thuộc tính của entity đích. Thay đổi `Task.code` không nhất thiết khiến một Map đã tải trong bộ nhớ tự chuyển entry sang key mới. Cần thiết kế key ổn định hoặc đồng bộ lại Map.
+With `@MapKey(name = "code")`, the map key comes from an attribute of the target entity. Changing `Task.code` does not necessarily cause an in-memory loaded `Map` to move the entry to the new key. Design stable keys or re-synchronize the `Map`.
 
-### Lỗi 11 — Cho rằng embeddable không thể có nhiều field
+### Mistake 11 — Assuming Embeddables Cannot Have Multiple Fields
 
-`@ElementCollection` có thể chứa `@Embeddable` nhiều thuộc tính, các cột của embeddable được lưu trong collection table. Không cần biến value object thành entity chỉ vì nó chứa nhiều field.
+`@ElementCollection` can hold `@Embeddable` objects with multiple attributes, whose columns are stored in the collection table. There is no need to turn a value object into an entity just because it has multiple fields.
 
-### Lỗi 12 — Không xét concurrency khi hai request sửa collection
+### Mistake 12 — Ignoring Concurrency When Two Requests Modify a Collection
 
-Một value collection không có version riêng; đồng thời hai transaction vẫn có thể xảy ra lost update hoặc xung đột ràng buộc. Cần thiết kế locking và transaction ở owner hoặc chuyển phần tử thành entity nếu domain cần.
+A value collection has no separate version; two concurrent transactions can still cause lost updates or constraint conflicts. Design locking and transactions on the owner, or promote the element to an entity if the domain requires it.
 
-## 19. Hướng lựa chọn theo yêu cầu nghiệp vụ
+## 19. Choosing Based on Business Requirements
 
-| Tình huống | Lựa chọn thường phù hợp | Vì sao? |
+| Scenario | Usually appropriate choice | Why? |
 | --- | --- | --- |
-| Project có vài chuỗi tag, không có metadata riêng. | `@ElementCollection Set<String>` | Mỗi tag chỉ là giá trị của Project. |
-| Project có danh sách mốc (title, date) nhỏ, không cần ID từng mốc. | `@ElementCollection List<Milestone>` với `@Embeddable` | Mốc là giá trị gồm nhiều thuộc tính. |
-| Task có ID, trạng thái, người phụ trách, version và được truy vấn riêng. | `@OneToMany List<Task>` | Mỗi Task là entity có identity. |
-| Course được nhiều Student chia sẻ. | `@ManyToMany Set<Course>`, hoặc entity liên kết khi cần thuộc tính quan hệ | Course độc lập, không phải một value nằm riêng trong mỗi Student. |
-| Map tùy chọn giao diện như `theme → dark`. | `@ElementCollection Map<String,String>` | Key/value là các giá trị basic. |
-| Tra Task theo mã ổn định trong từng Project. | `@OneToMany Map<String,Task>` với `@MapKey(name="code")` | Map value vẫn là entity Task. |
-| Một phần tử cần được tham chiếu bằng khóa ngoại từ entity khác. | Entity riêng | Phần tử cần identity có thể tham chiếu. |
-| Một phần tử cần optimistic locking, audit và cập nhật độc lập. | Entity riêng với `@Id` và có thể `@Version` | Cần vòng đời và concurrency ở mức phần tử. |
-| Danh sách giá trị có thứ tự ổn định nhưng không cần ID từng phần tử. | `@ElementCollection List<...>` với `@OrderColumn` | Lưu vị trí, không tạo entity identity. |
-| Tập hợp giá trị rất lớn và thường xuyên chỉnh sửa từng hàng. | Cân nhắc entity collection | Có thể thuận lợi cho truy vấn, cập nhật và kiểm soát từng phần tử. |
+| A `Project` has a few string tags with no separate metadata. | `@ElementCollection Set<String>` | Each tag is just a value of the `Project`. |
+| A `Project` has a small list of milestones (title, date) without needing per-milestone IDs. | `@ElementCollection List<Milestone>` with `@Embeddable` | A milestone is a multi-attribute value. |
+| `Task` has an ID, status, assignee, version, and is queried individually. | `@OneToMany List<Task>` | Each `Task` is an entity with identity. |
+| `Course` is shared by multiple `Student`s. | `@ManyToMany Set<Course>`, or a join entity when relationship attributes are needed | `Course` is independent, not a private value inside each `Student`. |
+| A map of UI preferences like `theme -> dark`. | `@ElementCollection Map<String,String>` | Both keys and values are basic values. |
+| Looking up `Task`s by a stable code within each `Project`. | `@OneToMany Map<String,Task>` with `@MapKey(name="code")` | The map value is still a `Task` entity. |
+| An element must be referenced by a foreign key from other entities. | Separate entity | The element needs an identity that can be referenced. |
+| An element needs optimistic locking, auditing, and independent updates. | Separate entity with `@Id` and optionally `@Version` | Requires per-element lifecycle and concurrency control. |
+| An ordered list of values that does not need per-element IDs. | `@ElementCollection List<...>` with `@OrderColumn` | Stores positions without creating entity identity. |
+| A very large value collection with frequent row-by-row edits. | Consider an entity collection | Can be better for querying, updating, and per-element control. |
 
-**Quy tắc quyết định ngắn:** Nếu phần tử chỉ có ý nghĩa như **một giá trị trong trạng thái của owner**, ưu tiên `@ElementCollection` cho kiểu được hỗ trợ. Nếu phần tử có **danh tính, tham chiếu, vòng đời hoặc thao tác độc lập**, mô hình `@Entity` và association tương ứng thường phù hợp hơn.
+**Short rule of thumb:** If an element is meaningful only as **a value within the owner's state**, prefer `@ElementCollection` for supported types. If the element has **its own identity, references, lifecycle, or independent operations**, an `@Entity` model and corresponding association are usually more appropriate.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**1. Tại sao `List<Task>` và `List<Milestone>` có thể cần hai annotation khác nhau dù cùng dùng List?**
+**1. Why might `List<Task>` and `List<Milestone>` require two different annotations even though both use `List`?**
 
-Vì `Task` là `@Entity` có primary key, còn `Milestone` là `@Embeddable` không có identity riêng. Interface `List` không quyết định bản chất phần tử.
+Because `Task` is an `@Entity` with a primary key, while `Milestone` is an `@Embeddable` without its own identity. The `List` interface does not determine the nature of the elements.
 
-**2. Gỡ một `Task` khỏi `Project.tasks` có luôn xóa hàng tasks không?**
+**2. Does removing a `Task` from `Project.tasks` always delete the `tasks` row?**
 
-Không. Với `@OneToMany`, điều đó phụ thuộc ownership và `orphanRemoval`. Nếu không bật orphan removal, gỡ khỏi inverse collection không mặc nhiên gọi `EntityManager.remove(task)`.
+No. With `@OneToMany`, that depends on ownership and `orphanRemoval`. Without orphan removal enabled, removing from the inverse collection does not automatically call `EntityManager.remove(task)`.
 
-**3. Gỡ chuỗi `"jpa"` khỏi `Project.tags` là xóa entity nào?**
+**3. When removing the string `"jpa"` from `Project.tags`, which entity is deleted?**
 
-Không xóa entity `Tag` nào, vì đây là `@ElementCollection Set<String>`. JPA đồng bộ thay đổi value collection của Project vào collection table.
+No `Tag` entity is deleted, because this is `@ElementCollection Set<String>`. JPA synchronizes the change in `Project`'s value collection to the collection table.
 
-**4. Có cần CascadeType.PERSIST cho `@ElementCollection` không?**
+**4. Is `CascadeType.PERSIST` needed for `@ElementCollection`?**
 
-Không. Các phần tử basic/embeddable là trạng thái persistent của owner, không phải entity để cascade.
+No. Basic/embeddable elements are persistent state of the owner, not entities to cascade to.
 
-**5. Một `@ManyToMany Set<Course>` có nghĩa Course là value collection không?**
+**5. Does `@ManyToMany Set<Course>` mean `Course` is a value collection?**
 
-Không. `Course` vẫn là entity độc lập, còn join table lưu quan hệ. Cùng một Course có thể được nhiều Student tham chiếu.
+No. `Course` remains an independent entity, and the join table stores the association. The same `Course` can be referenced by multiple `Student`s.
 
-**6. `@OrderColumn` có giúp từng `Milestone` có ID bền vững không?**
+**6. Does `@OrderColumn` give each `Milestone` a stable ID?**
 
-Không. Nó lưu vị trí trong list. Vị trí có thể đổi khi thêm, xóa hoặc sắp xếp lại.
+No. It stores the position in the list. That position can change when elements are added, removed, or reordered.
 
-**7. Với `Map<String,String>` dùng `@ElementCollection`, key của map nằm ở đâu trong database?**
+**7. With `Map<String,String>` using `@ElementCollection`, where is the map key stored in the database?**
 
-Thường ở cột được xác định bởi `@MapKeyColumn` trong collection table, còn value nằm ở cột của value.
+Typically in the column specified by `@MapKeyColumn` in the collection table, while the value is stored in the value column.
 
-**8. Với `Map<String,Task>` dùng `@MapKey(name="code")`, value có còn là entity không?**
+**8. With `Map<String,Task>` using `@MapKey(name="code")`, is the value still an entity?**
 
-Có. `Task` là entity được tham chiếu qua `@OneToMany`; `MapKey` chỉ quy định cách lấy key của Map.
+Yes. `Task` is an entity referenced via `@OneToMany`; `MapKey` only specifies how to derive the `Map`'s key.
 
-**9. Tại sao `Set<String>` có thể cần `UNIQUE(project_id, tag)` trong database?**
+**9. Why might `Set<String>` still need `UNIQUE(project_id, tag)` in the database?**
 
-Vì Java Set không ngăn được dữ liệu trùng do các transaction, script hoặc service khác ghi trực tiếp vào bảng. Database constraint bảo vệ tính duy nhất ở tầng lưu trữ.
+Because a Java `Set` cannot prevent duplicate data written directly to the table by other transactions, scripts, or services. A database constraint enforces uniqueness at the storage layer.
 
-**10. Nếu cần sửa một phần tử bằng ID, có lịch sử và `@Version` riêng, nên chọn mô hình nào?**
+**10. If you need to edit an element by ID with its own history and `@Version`, which model should you choose?**
 
-Thường nên dùng entity có `@Id` độc lập và association thích hợp, thay vì một value object chỉ nằm trong `@ElementCollection`.
+Usually an independent entity with `@Id` and an appropriate association, rather than a value object inside an `@ElementCollection`.
 
-## 21. Ghi nhớ cốt lõi
+## 21. Key Takeaways
 
-**Tập hợp entity** (`@OneToMany`, `@ManyToMany`) chứa các phần tử là `@Entity`, có ID và được JPA quản lý như những entity riêng. Quan hệ đến chúng được lưu qua khóa ngoại hoặc bảng liên kết; khi tạo, merge, xóa hoặc gỡ phần tử cần hiểu rõ **owning side, cascade và orphanRemoval**.
+**Entity collections** (`@OneToMany`, `@ManyToMany`) hold `@Entity` elements that have IDs and are managed by JPA as separate entities. Relationships to them are stored via foreign keys or join tables; when creating, merging, deleting, or removing elements, you must understand **owning side, cascade, and orphanRemoval**.
 
-**Tập hợp giá trị** (`@ElementCollection`) chứa những giá trị basic hoặc `@Embeddable`. Các phần tử là **một phần trạng thái của entity sở hữu**, không có entity ID, không được `EntityManager.find()` độc lập và không cần cấu hình cascade như entity. Chúng thường được lưu trong **collection table** có khóa ngoại đến owner.
+**Value collections** (`@ElementCollection`) hold basic values or `@Embeddable` objects. The elements are **part of the owning entity's state**, have no entity ID, cannot be fetched independently via `EntityManager.find()`, and do not require entity-style cascade configuration. They are typically stored in a **collection table** with a foreign key to the owner.
 
-`List`, `Set` và `Map` chỉ quyết định cấu trúc collection ở Java; **chúng không tự xác định entity hay value**. Thứ tự `@OrderColumn`, key của Map, tính bằng nhau của Set, hiệu năng LAZY và ràng buộc database đều cần được thiết kế theo đúng mô hình phần tử.
+`List`, `Set`, and `Map` only determine the Java collection structure; **they do not determine whether elements are entities or values**. `@OrderColumn` ordering, `Map` keys, `Set` equality, `LAZY` performance, and database constraints must all be designed around the right element model.
 
-Hãy bắt đầu từ câu hỏi nghiệp vụ: **Phần tử này là một đối tượng có danh tính riêng, hay chỉ là một giá trị thuộc trạng thái của owner?** Trả lời được câu hỏi đó sẽ giúp chọn đúng mapping JPA, bảo toàn vòng đời dữ liệu và tránh những thao tác ghi/xóa ngoài dự kiến.
+Start with the business question: **Is this element an object with its own identity, or merely a value belonging to the owner's state?** Answering that question lets you pick the right JPA mapping, preserve the data lifecycle, and avoid unexpected writes or deletions.

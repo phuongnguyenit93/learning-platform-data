@@ -1,66 +1,66 @@
-# Quản lý cấu hình, phiên bản và khả năng khôi phục của các add-on
+# Managing Add-on Configuration, Versions, and Recoverability
 
-Kubernetes cung cấp API server, scheduler, controller manager và cơ chế khai báo trạng thái mong muốn. Để một cluster thực sự chạy ứng dụng, thường cần thêm **add-on** như DNS, mạng Pod, proxy/dataplane, storage CSI, hệ thống metric, Ingress/Gateway, cấp chứng chỉ và những controller mở rộng. Một add-on cấu hình sai có thể ảnh hưởng hàng trăm workload dù bản thân API server vẫn `Ready`; một nâng cấp không tương thích có thể khiến Pod mất mạng, PVC không mount được, HPA không nhận metric hoặc thao tác tạo tài nguyên bị admission webhook chặn.
+Kubernetes provides the API server, scheduler, controller manager, and the declarative desired-state engine. To actually run applications on a cluster, **add-ons** are usually required—such as DNS, Pod networking, proxy/dataplane, CSI storage, metrics systems, Ingress/Gateway, certificate issuance, and extension controllers. A misconfigured add-on can disrupt hundreds of workloads even while the API server remains `Ready`; an incompatible upgrade can break Pod networking, prevent PVC mounting, starve HPA of metrics, or cause admission webhooks to block resource creation.
 
-Bài học thuộc chương **Vận hành control plane** của module Kubernetes, tập trung vào câu hỏi: **Làm thế nào quản lý cấu hình, phiên bản và phục hồi add-on một cách có thể kiểm chứng, có chủ sở hữu và có đường quay lui?** Người học sẽ biết lập inventory, xác định nguồn cấu hình có thẩm quyền, đánh giá tương thích, chuẩn bị backup, thay đổi theo thứ tự phụ thuộc, theo dõi tác động và xử lý sự cố. Phạm vi bao gồm cụm tự quản lý và managed Kubernetes; thao tác thực tế phải theo quyền được cấp và cơ chế quản lý chính thức của từng nền tảng.
+This lesson belongs to the **Control Plane Operations** chapter of the Kubernetes module and focuses on the question: **How do we manage add-on configuration, versions, and recovery in a verifiable, accountable, and reversible way?** Learners will build inventories, identify authoritative configuration sources, evaluate compatibility, prepare backups, sequence changes by dependencies, monitor impact, and handle incidents. Scope covers both self-managed and managed Kubernetes; actual operations must follow granted permissions and each platform's official management mechanisms.
 
-> **Nguyên tắc:** add-on là một phần của năng lực vận hành cluster, không phải một Deployment ứng dụng thông thường. Đừng thay đổi hoặc rollback add-on chỉ dựa vào việc Pod của nó `Running`. Cần chứng minh năng lực mà nó cung cấp vẫn hoạt động, chẳng hạn DNS resolve, Pod giao tiếp, PV attach/mount, API admission và custom controller reconcile.
+> **Principle:** add-ons are part of cluster operational capability, not ordinary application Deployments. Never change or roll back an add-on solely because its Pods are `Running`. Verify that the capability it provides still works—such as DNS resolution, Pod communication, PV attach/mount, API admission, and custom controller reconciliation.
 
-## 1. Phân biệt control plane, add-on và thành phần bên ngoài cluster
+## 1. Distinguishing core control plane, add-ons, and external components
 
-### 1.1. Mô hình phụ thuộc
+### 1.1. Dependency model
 
 ```mermaid
 flowchart TD
-    CP["Control plane cốt lõi: API server, scheduler, controller manager, etcd"] --> API["Kubernetes API: object, trạng thái mong muốn, watch"]
+    CP["Core control plane: API server, scheduler, controller manager, etcd"] --> API["Kubernetes API: objects, desired state, watch"]
     API --> OP["Add-on controllers / operators"]
     API --> NET["CNI, DNS, service dataplane"]
     API --> ST["CSI, storage controllers"]
     API --> OBS["Metrics, logging, monitoring"]
-    API --> EDGE["Ingress / Gateway / chứng chỉ"]
-    NET --> POD["Pod và Service của ứng dụng"]
+    API --> EDGE["Ingress / Gateway / certificates"]
+    NET --> POD["Application Pods and Services"]
     ST --> POD
     EDGE --> POD
     OP --> POD
-    OBS -.-> HPA["HPA và quan sát"]
+    OBS -.-> HPA["HPA and observability"]
     HPA -.-> POD
-    EXT["IAM, cloud API, LB, registry, volume backend, DNS ngoài"] -.-> NET
+    EXT["IAM, cloud API, LB, registry, volume backend, external DNS"] -.-> NET
     EXT -.-> ST
     EXT -.-> EDGE
 ```
 
-Mỗi mũi tên biểu diễn một quan hệ chức năng thường gặp, không khẳng định mọi cụm dùng cùng cách triển khai. Ví dụ một CNI có thể **thay kube-proxy bằng eBPF dataplane**, một cluster dùng node-local DNS cache, và cụm managed có thể ẩn một số thành phần control plane.
+Each arrow illustrates a common functional relationship, not a claim that every cluster uses the same implementation. For instance, a CNI may **replace kube-proxy with an eBPF dataplane**, a cluster may run node-local DNS caching, and a managed cluster may hide certain control plane components.
 
-| Nhóm | Ví dụ thường gặp | Nếu không khỏe, hậu quả có thể là |
+| Category | Common examples | Potential consequences if unhealthy |
 | --- | --- | --- |
-| **DNS nội bộ** | CoreDNS, NodeLocal DNSCache nếu có | Pod không phân giải được tên Service/hostname; ứng dụng báo timeout tới dependency |
-| **Mạng và Service dataplane** | CNI plugin, kube-proxy hoặc cơ chế thay thế | Pod mới không tạo sandbox, Pod không liên lạc, Service không route đúng |
-| **Storage** | CSI controller/node plugin, snapshot controller khi triển khai | PVC Pending, `FailedAttachVolume`, `FailedMount`, snapshot/restore lỗi |
-| **Metrics và autoscaling** | Metrics Server, custom/external metrics adapter | `kubectl top` hoặc HPA dựa vào metric không hoạt động đúng |
-| **Ingress/Gateway** | Ingress controller, Gateway controller, LB integrations | Lưu lượng từ bên ngoài không vào ứng dụng, TLS/route sai |
-| **Chứng chỉ và policy** | cert-manager, admission webhook, policy engine | Certificate không được cấp/renew; tạo/sửa object bị từ chối hoặc chậm |
-| **Controller mở rộng** | Operator quản lý CRD/CR, cloud controller integration | Custom resource không reconcile, external resource bị lệch trạng thái |
+| **Internal DNS** | CoreDNS, NodeLocal DNSCache if used | Pods cannot resolve Service/host names; apps report timeouts to dependencies |
+| **Networking & Service dataplane** | CNI plugin, kube-proxy or replacement | New Pods fail sandbox creation, Pods lose connectivity, Services misroute |
+| **Storage** | CSI controller/node plugins, snapshot controller if deployed | PVCs stuck Pending, `FailedAttachVolume`, `FailedMount`, snapshot/restore failures |
+| **Metrics & autoscaling** | Metrics Server, custom/external metrics adapters | `kubectl top` or metric-driven HPA stops working properly |
+| **Ingress/Gateway** | Ingress controller, Gateway controller, LB integrations | External traffic cannot reach apps, broken TLS/routing |
+| **Certificates & policy** | cert-manager, admission webhooks, policy engines | Certificates fail to issue/renew; object creates/updates are rejected or slowed |
+| **Extension controllers** | Operators managing CRDs/CRs, cloud controller integrations | Custom resources stop reconciling, external resources drift out of sync |
 
-**Add-on và CRD có vòng đời khác nhau.** Deployment của một operator có thể được rollout nhanh, nhưng CRD/schema, custom resource (CR) và trạng thái hệ thống bên ngoài do operator quản lý có thể cần trình tự migrate riêng. Backup Helm release không phải backup mọi CR, Secret, PV hoặc cơ sở dữ liệu của add-on.
+**Add-ons and CRDs have distinct lifecycles.** An operator Deployment can roll out quickly, whereas CRD schemas, custom resources (CRs), and external system state managed by the operator may require dedicated migration steps. Backing up a Helm release does not automatically back up every CR, Secret, PV, or add-on database.
 
-### 1.2. Thành phần nào được quyền quản lý?
+### 1.2. Who is authorized to manage which components?
 
-Trước khi làm bất cứ thay đổi nào, phải xác định add-on thuộc:
+Before making any change, identify whether the add-on is managed by:
 
-- **Control plane/node add-on do nhà cung cấp managed service quản lý:** có thể được cài/chọn phiên bản qua API node pool/add-on của nhà cung cấp, có quy tắc nâng cấp và khả năng tùy chỉnh riêng. Không sửa resource nội bộ nếu nền tảng sẽ tự reconcile đè lên.
-- **Kubeadm hoặc manifest hệ thống tự quản lý:** có thể do bootstrap automation, addon manager, script/IaC của đội platform hoặc static manifest quản lý. Đọc quy trình đã dùng để dựng cluster.
-- **Helm release:** chart version, app version, values và release history là những lớp cần đối chiếu.
-- **GitOps:** trạng thái mong muốn nằm trong Git/OCI artifact và được Argo CD, Flux hoặc controller khác reconcile; thao tác `kubectl edit` có thể bị đảo lại.
-- **Operator:** CRD/CR là API cấu hình; controller triển khai tài nguyên con. Sửa Deployment do operator sở hữu có thể bị reconcile đè.
-- **Quản lý ngoài cluster:** một phần cấu hình gắn với cloud network, firewall, IAM, external LB, storage backend hoặc DNS provider.
+- **Managed service provider control-plane/node add-ons:** installed/versioned through the provider's node pool/add-on APIs with dedicated upgrade rules and customization limits. Never edit internal resources if the platform will reconcile and overwrite them.
+- **Kubeadm or self-managed system manifests:** managed via bootstrap automation, addon managers, platform team scripts/IaC, or static manifests. Review the process used to build the cluster.
+- **Helm releases:** chart version, app version, values, and release history must all be cross-checked.
+- **GitOps:** desired state lives in Git/OCI artifacts and is reconciled by Argo CD, Flux, or another controller; `kubectl edit` changes may be reverted.
+- **Operators:** CRDs/CRs serve as the configuration API; the controller deploys child resources. Editing an operator-owned Deployment may be overwritten during reconciliation.
+- **Out-of-cluster management:** part of the setup ties into cloud networks, firewalls, IAM, external LBs, storage backends, or DNS providers.
 
-Một add-on có thể chịu quản lý của **nhiều lớp**, ví dụ GitOps triển khai Helm chart, Helm cài CRD, rồi operator tạo Deployment/Secret. Phải ghi rõ **ai sở hữu lớp nào** để không có hai bộ điều khiển cùng thay một field.
+A single add-on can span **multiple management layers**—for example, GitOps deploys a Helm chart, Helm installs CRDs, and the operator creates Deployments/Secrets. Document **who owns each layer** so two controllers never fight over the same field.
 
-## 2. Lập inventory trước khi thay đổi
+## 2. Building an inventory before changing anything
 
-### 2.1. Lấy dấu vết trên cluster
+### 2.1. Gathering cluster footprint
 
-Ví dụ các lệnh đọc:
+Example read-only commands:
 
 ```bash
 kubectl config current-context
@@ -68,8 +68,8 @@ kubectl cluster-info
 kubectl version
 kubectl get nodes -o wide
 
-# Các workload và thành phần hệ thống thường nằm ở kube-system,
-# nhưng add-on có thể ở namespace riêng hoặc do provider quản lý.
+# System workloads and components often live in kube-system,
+# though add-ons may reside in dedicated namespaces or be provider-managed.
 kubectl -n kube-system get deployments,daemonsets,statefulsets
 kubectl -n kube-system get pods -o wide
 kubectl get namespaces
@@ -79,9 +79,9 @@ kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 ```
 
-Các lệnh cluster-scoped có thể bị RBAC từ chối; giới hạn quyền cần được ghi nhận, không suy đoán rằng add-on không tồn tại. Với số lượng CRD lớn, có thể cần lọc theo tên/nhóm API và lưu kết quả theo phạm vi được duyệt.
+Cluster-scoped commands may be denied by RBAC; record permission boundaries rather than assuming an add-on does not exist. When many CRDs exist, filter by name/API group and save output within approved scope.
 
-Nếu có Helm CLI và quyền đọc release:
+If Helm CLI and release read access are available:
 
 ```bash
 helm list -A
@@ -90,28 +90,28 @@ helm status coredns -n kube-system
 helm get values coredns -n kube-system --all
 ```
 
-`coredns` chỉ là **tên release minh họa**, không được giả định là tên thực trên mọi cluster. `helm get values --all` cho thấy các giá trị đã được tính cả mặc định của chart ở release; cần đối chiếu chart version và source IaC/GitOps, không dùng một bản xuất values làm nguồn cấu hình duy nhất.
+`coredns` is merely an **illustrative release name**, not a guaranteed name on every cluster. `helm get values --all` reveals effective values including chart defaults for that release; cross-check the chart version and IaC/GitOps sources rather than treating one values dump as the sole config source.
 
-### 2.2. Dữ liệu inventory nên lưu
+### 2.2. Inventory fields to maintain
 
-| Thuộc tính | Ý nghĩa / nguồn kiểm chứng |
+| Attribute | Meaning / verification source |
 | --- | --- |
-| Tên và chức năng | Add-on cung cấp DNS, CNI, CSI, metric, admission, routing hay operator nào |
-| Nguồn cài đặt | Managed add-on API, Helm, GitOps, operator, manifest/kubeadm |
-| Owner và phạm vi | Nhóm platform/security/network/storage; cluster, namespace và tài nguyên cấp cụm |
-| Phiên bản | Chart version, ứng dụng/driver version, image digest, CRD/API version và Kubernetes minor version tương ứng |
-| Cấu hình mong muốn | Git commit, chart version/OCI digest, values overlay, CR spec, provider add-on config |
-| Nguồn Secret | Secret/ExternalSecret hoặc provider store, chủ sở hữu khóa và quyền truy cập |
-| Phụ thuộc | API server, webhook, CNI, DNS, CSI, IAM, cloud API, registry, StorageClass, LB |
-| Data cần bảo vệ | CR/CRD, config, keys/certificates, external resources, PV, database, leader state |
-| Health và SLO | Pod readiness, APIService available, DNS success, network packet loss, mount latency, reconciliation backlog |
-| Phương án phục hồi | Cách rollback, giới hạn downgrade, backup/restore, người có quyền và RTO/RPO |
+| Name & function | Whether the add-on provides DNS, CNI, CSI, metrics, admission, routing, or an operator |
+| Installation source | Managed add-on API, Helm, GitOps, operator, manifests/kubeadm |
+| Owner & scope | Platform/security/network/storage team; cluster, namespace, and cluster-wide resources |
+| Versions | Chart version, app/driver version, image digest, CRD/API version, and corresponding Kubernetes minor version |
+| Desired configuration | Git commit, chart version/OCI digest, values overlays, CR specs, provider add-on config |
+| Secret sources | Secret/ExternalSecret or provider store, key owner, and access scope |
+| Dependencies | API server, webhooks, CNI, DNS, CSI, IAM, cloud APIs, registries, StorageClasses, LBs |
+| Data to protect | CRs/CRDs, configs, keys/certificates, external resources, PVs, databases, leader state |
+| Health & SLOs | Pod readiness, APIService availability, DNS success, network packet loss, mount latency, reconciliation backlog |
+| Recovery plan | Rollback method, downgrade limits, backup/restore, authorized operators, and RTO/RPO |
 
-Không ghi mật khẩu, token bootstrap hoặc private key thô vào bảng inventory. Với Secret, ghi **tên tham chiếu, nơi lưu, phạm vi quyền và cách phục hồi được phê duyệt**.
+Never write raw passwords, bootstrap tokens, or private keys into inventory tables. For Secrets, record **reference names, storage locations, permission scope, and approved recovery steps**.
 
-### 2.3. Chứng minh phiên bản thực sự đang chạy
+### 2.3. Proving which version is actually running
 
-Không tin hoàn toàn vào image tag `latest` hoặc chart version:
+Do not rely blindly on the `latest` image tag or chart version alone:
 
 ```bash
 kubectl -n kube-system get deployment coredns -o yaml
@@ -119,28 +119,28 @@ kubectl -n kube-system get daemonset kube-proxy -o yaml
 kubectl -n kube-system get pods -o wide
 ```
 
-Chỉ chạy khi object đó thực sự tồn tại; nhiều cụm có tên hoặc kiến trúc khác. Từ Pod/Deployment, đối chiếu `spec.template.spec.containers[].image`, `status.containerStatuses[].imageID`, rollout history và nhãn quản lý. `imageID` thường giúp kiểm tra image digest runtime đang dùng, trong khi tag có thể được cập nhật và không cố định nội dung.
+Run these only if those objects exist; many clusters use different names or architectures. From Pods/Deployments, compare `spec.template.spec.containers[].image`, `status.containerStatuses[].imageID`, rollout history, and management labels. `imageID` helps confirm the actual image digest running in the runtime, whereas tags can be mutated without fixed content.
 
-Phiên bản **chart**, **image của controller**, **image sidecar**, **CRD schema** và **phiên bản backend** không đồng nhất. Một release CSI có thể gồm nhiều image sidecar (provisioner, attacher, resizer, snapshotter); nâng duy nhất controller chính trong khi sidecar không tương thích có thể khiến chức năng đứt đoạn.
+**Chart**, **controller image**, **sidecar images**, **CRD schemas**, and **backend versions** do not always match. A CSI release may include multiple sidecars (provisioner, attacher, resizer, snapshotter); upgrading only the main controller while sidecars remain incompatible can break storage workflows.
 
-## 3. Quản lý cấu hình theo nguồn sự thật và khả năng tái tạo
+## 3. Source-of-truth configuration management and reproducibility
 
-### 3.1. Cấu hình desired state có phiên bản
+### 3.1. Versioned desired-state configuration
 
-Mỗi add-on nên có bộ cấu hình có thể tái tạo:
+Every add-on should have a reproducible configuration package:
 
-- Phiên bản chart hoặc manifest được **ghim** theo tag/commit hoặc digest thích hợp, bao gồm nguồn phát hành đáng tin cậy.
-- Values/config đã được review, tách defaults và các giá trị của từng môi trường.
-- Namespace, RBAC, service account, CRD/CR và policy cần thiết.
-- Tham chiếu Secret (không commit credential rõ chữ).
-- Các đối tượng/hạ tầng bên ngoài cần thiết: IAM role, LB, DNS zone, object storage, volume backend.
-- Quy trình cài đặt/khôi phục theo đúng thứ tự dependency và kiểm tra sau triển khai.
+- Chart version or manifests **pinned** by appropriate tag/commit or digest from a trusted source.
+- Reviewed values/configs separating defaults from environment-specific overrides.
+- Required namespaces, RBAC, service accounts, CRDs/CRs, and policies.
+- Secret references (never committing plaintext credentials).
+- Required external objects/infrastructure: IAM roles, LBs, DNS zones, object storage, volume backends.
+- Installation/recovery sequence ordered by dependencies plus post-deploy checks.
 
-Ví dụ cấu hình **minh họa** của một release DNS trong repository GitOps:
+**Illustrative** desired-state config for a DNS release in a GitOps repository:
 
 ```yaml
-# Đây là ví dụ cấu hình mong muốn, không phải schema áp dụng trực tiếp
-# cho mọi chart CoreDNS.
+# Example desired-state metadata only, not a schema applicable directly
+# to every CoreDNS chart.
 addon:
   name: cluster-dns
   owner: platform
@@ -155,77 +155,77 @@ addon:
     - dns-external-resolution
 ```
 
-Trường `addon` do nhóm vận hành tự quy ước; không phải Kubernetes API resource. Phiên bản chỉ để minh họa cấu trúc inventory, **không phải đề xuất cài một bản CoreDNS/charts cụ thể**. Trong thực tế, chart và phiên bản phải lấy từ nguồn release được kiểm chứng của add-on hoặc nhà cung cấp.
+The `addon` field is an operator convention, not a Kubernetes API resource. Version numbers only illustrate inventory structure, **not a recommendation to install any specific CoreDNS/chart release**. In practice, pull charts and versions from verified add-on or vendor release channels.
 
-### 3.2. Tránh drift và sửa trực tiếp ngoài ý muốn
+### 3.2. Preventing drift and unintended live edits
 
-Nếu Deployment add-on được quản lý bởi Helm/GitOps, `kubectl edit deployment ...` là thay đổi **trực tiếp trên live state**. Controller reconcile có thể ghi đè; lần nâng cấp kế tiếp có thể xóa sửa đổi mà không ai nhớ. Quy trình bình thường:
+If an add-on Deployment is managed by Helm/GitOps, `kubectl edit deployment ...` alters **live state directly**. Reconciling controllers may overwrite it, or the next upgrade may wipe out forgotten edits. Normal workflow:
 
 ```mermaid
 flowchart LR
-    PR["PR cấu hình/chart version"] --> REV["Review: compatibility, security, rollback"]
-    REV --> CI["Validate schema + render/diff"]
-    CI --> CD["GitOps/Helm/provider apply theo change"]
-    CD --> CL["Cluster thực tế"]
-    CL --> MON["Health, metric và smoke test"]
-    MON -.->|Drift / lỗi| PR
+    PR["Config/chart version PR"] --> REV["Review: compatibility, security, rollback"]
+    REV --> CI["Schema validation + render/diff"]
+    CI --> CD["GitOps/Helm/provider apply per change"]
+    CD --> CL["Live cluster"]
+    CL --> MON["Health, metrics, and smoke tests"]
+    MON -.->|Drift / failure| PR
 ```
 
-Nếu phải sửa khẩn cấp trực tiếp để khôi phục dịch vụ, cần ghi lại mốc thời gian, tài nguyên/field đã đổi, lý do và cập nhật **nguồn cấu hình chính thức** để tránh drift hoặc bị controller đảo ngược. Có những managed add-on **không cho phép** sửa trực tiếp hoặc chỉ cho phép chỉnh qua trường được hỗ trợ.
+If an emergency live edit is required to restore service, record the timestamp, modified resources/fields, and reason, then backport the change to the **authoritative config source** to prevent drift or reversion. Some managed add-ons **disallow** direct edits or permit tuning only through supported fields.
 
-### 3.3. ConfigMap, Secret và cấu hình runtime
+### 3.3. ConfigMaps, Secrets, and runtime settings
 
-- **ConfigMap:** không phù hợp để chứa credential; thay đổi ConfigMap không đồng nghĩa mọi process đã nạp cấu hình mới. Giá trị đưa qua environment variable thường chỉ đọc khi container khởi động; volume projection có thể cập nhật bất đồng bộ, nhưng ứng dụng phải hỗ trợ reload.
-- **Secret:** phải được bảo vệ bằng RBAC, mã hóa và giới hạn người có quyền; khi backup phải bảo vệ khóa và quy trình rotation.
-- **Helm values/CR spec:** chart upgrade hoặc operator reconcile có thể thay nhiều object. Kiểm tra diff và field ownership.
-- **Admission webhook:** certificate, `caBundle`, Service endpoint và `failurePolicy` quyết định liệu request vào API có bị chặn khi webhook không sẵn sàng.
-- **Node add-on:** thay DaemonSet CNI/CSI có thể ảnh hưởng mọi Node, đặc biệt khi rollout nhiều Pod đồng thời; giới hạn tốc độ rollout và bảo đảm phiên bản hỗ trợ Node OS/kernel.
+- **ConfigMaps:** unsuitable for credentials; updating a ConfigMap does not mean running processes reloaded the config. Environment variables are usually read only at container startup; projected volumes update asynchronously, yet the app must support reloading.
+- **Secrets:** protect with RBAC, encryption, and least-privilege access; protect keys and rotation paths in backups.
+- **Helm values/CR specs:** chart upgrades or operator reconciles can touch many objects. Inspect diffs and field ownership.
+- **Admission webhooks:** certificates, `caBundle`, Service endpoints, and `failurePolicy` govern whether API requests get blocked when a webhook is unavailable.
+- **Node add-ons:** updating CNI/CSI DaemonSets can affect every Node, especially when rolling multiple Pods concurrently; throttle rollout speed and verify Node OS/kernel compatibility.
 
-Một cấu hình được API server chấp nhận **chưa chứng minh** add-on đã nạp và vận hành với cấu hình đó. Cần đọc trạng thái rollout và thực hiện thử nghiệm theo chức năng.
+An API server accepting a configuration **does not prove** the add-on loaded and operates with it. Check rollout status and execute functional tests.
 
-## 4. Quản lý phiên bản và ma trận tương thích
+## 4. Version management and compatibility matrices
 
-### 4.1. Đừng nâng cấp chỉ vì có image mới
+### 4.1. Never upgrade just because a new image exists
 
-Trước khi đổi phiên bản add-on, kiểm tra:
+Before changing an add-on version, verify:
 
-| Cặp tương thích | Điều cần xác minh |
+| Compatibility pair | What to verify |
 | --- | --- |
-| Kubernetes API ↔ add-on | Add-on có hỗ trợ Kubernetes minor version hiện tại và mục tiêu không? |
-| Chart ↔ image/controller | Chart mặc định triển khai app/sidecar/CRD nào, có thay đổi cấu trúc values không? |
-| CRD schema ↔ custom resources | Có thêm/bỏ field, chuyển served/storage version, conversion webhook hay migration dữ liệu không? |
-| CSI ↔ kubelet/Node/backend | CSI node plugin, external sidecar, OS/kernel, filesystem và driver cloud/backend có tương thích không? |
-| CNI ↔ kernel/kube-proxy/dataplane | eBPF/kernel features, IPAM, routing, NetworkPolicy và chế độ thay kube-proxy |
-| DNS ↔ Service/network | DNS Service IP, tên miền cluster, upstream resolver, cache và chính sách network |
-| Metrics API ↔ HPA | `metrics.k8s.io`/adapter có sẵn, metric đúng và scaling behavior có tiếp tục hoạt động? |
-| Webhook/API aggregation ↔ TLS | CA trust, certificate, DNS Service, APIService availability và timeout |
-| Add-on ↔ IaC/provider | Cơ chế managed add-on có hỗ trợ override và đường nâng cấp cụ thể không? |
+| Kubernetes API ↔ add-on | Does the add-on support both current and target Kubernetes minor versions? |
+| Chart ↔ image/controller | Which app/sidecar/CRD versions does the chart deploy, and did values structure change? |
+| CRD schema ↔ custom resources | Were fields added/removed, served/storage versions shifted, conversion webhooks or data migrations required? |
+| CSI ↔ kubelet/Node/backend | Are CSI node plugins, external sidecars, OS/kernel, filesystems, and cloud/storage drivers compatible? |
+| CNI ↔ kernel/kube-proxy/dataplane | eBPF/kernel features, IPAM, routing, NetworkPolicy, and kube-proxy replacement mode |
+| DNS ↔ Services/networking | DNS Service IP, cluster domain, upstream resolvers, caching, and network policies |
+| Metrics API ↔ HPA | Is `metrics.k8s.io`/adapter available, are metrics accurate, and does scaling continue working? |
+| Webhook/API aggregation ↔ TLS | CA trust, certificates, Service DNS, APIService availability, and timeouts |
+| Add-on ↔ IaC/provider | Does the managed add-on mechanism support overrides and a specific upgrade path? |
 
-Kubernetes có chính sách **version skew** cho các thành phần lõi, nhưng không suy ra mọi add-on phải trùng minor version với kube-apiserver. Mỗi nhà phát hành add-on có **compatibility matrix** riêng. Một chart version cũng không nhất thiết bằng ứng dụng version.
+Kubernetes defines a **version skew** policy for core components, but do not assume every add-on must match `kube-apiserver`'s minor version. Each add-on vendor maintains its own **compatibility matrix**. A chart version also rarely equals the underlying application version.
 
-### 4.2. Thứ tự thay đổi cần dựa trên dependency
+### 4.2. Sequence changes by dependency order
 
-Không có một thứ tự tuyệt đối cho tất cả cụm, nhưng các quy tắc thực tế gồm:
+While no universal order fits every cluster, practical rules apply:
 
-1. Kiểm tra add-on hiện tại hỗ trợ **control plane version mục tiêu** trước khi nâng control plane; nếu nhà cung cấp yêu cầu add-on chuẩn bị trước, làm theo ma trận đó.
-2. Sau nâng control plane, cập nhật các add-on còn cần nâng **theo thứ tự được nhà cung cấp và phụ thuộc xác nhận**; giữ khả năng hoạt động cho kubelet/Node ở các phiên bản đang tồn tại trong quá trình rolling upgrade.
-3. Với CNI và CSI, xem phiên bản cả controller và node plugin, thứ tự rollout, số Node có thể cập nhật đồng thời và tác động đến Pod đang chạy.
-4. Với CRD/operator, phải xác minh **served versions**, **storage version**, conversion webhook và công cụ migration trước khi loại bỏ API cũ.
-5. Với admission webhook hoặc APIService, bảo đảm endpoint/certificate sẵn sàng trong lúc đổi, vì có thể ảnh hưởng cả thao tác sửa resource cần thiết để khắc phục.
-6. Test các hành vi quan trọng sau từng lớp thay đổi, không gộp nhiều add-on phụ thuộc nhau vào một thay đổi lớn nếu chưa có kế hoạch rollback tương ứng.
+1. Verify current add-ons support the **target control plane version** before upgrading the control plane; if the vendor requires add-ons to be prepared first, follow that matrix.
+2. After upgrading the control plane, update remaining add-ons **in vendor- and dependency-validated order**, preserving compatibility for kubelets/Nodes still at mixed versions during rolling upgrades.
+3. For CNI and CSI, check versions of both controllers and node plugins, rollout order, concurrent Node count, and impact on running Pods.
+4. For CRDs/operators, verify **served versions**, **storage version**, conversion webhooks, and migration tools before removing older APIs.
+5. For admission webhooks or APIServices, keep endpoints/certificates ready during updates because failures can block the very resource edits needed to recover.
+6. Test critical behaviors after each layer; avoid bundling multiple interdependent add-on upgrades into one big change without matching rollback plans.
 
-### 4.3. Trường hợp CRD và conversion webhook
+### 4.3. CRDs and conversion webhooks
 
-Khi đổi một CRD, cần phân biệt:
+When modifying a CRD, distinguish:
 
-- `spec.versions[].served`: phiên bản API còn được cho client sử dụng.
-- `spec.versions[].storage`: phiên bản mới dùng để lưu object.
-- `status.storedVersions`: danh sách phiên bản dữ liệu từng được lưu; việc bỏ phiên bản cũ có thể đòi **storage migration** được kiểm chứng.
-- `spec.conversion` và webhook tương ứng: nếu webhook không khả dụng hoặc chứng chỉ sai, đọc/ghi CR có thể thất bại.
+- `spec.versions[].served`: API versions still enabled for client use.
+- `spec.versions[].storage`: the version used to persist new objects.
+- `status.storedVersions`: versions historically persisted in storage; dropping an older version may require a verified **storage migration**.
+- `spec.conversion` and its webhook: if the webhook is unavailable or has invalid certs, reading/writing CRs can fail.
 
-**Không xóa phiên bản CRD cũ hoặc CRD cả cụm chỉ vì chart mới không còn khai báo nó.** Xóa CRD có thể xóa custom resources tương ứng, gây mất cấu hình/trạng thái điều khiển và khó phục hồi. Helm rollback cũng **không tự động hoàn tác** migration CRD hoặc khôi phục CR đã mất.
+**Never delete old CRD versions or an entire CRD just because a new chart stopped declaring it.** Deleting a CRD can cascade-delete all corresponding custom resources, wiping configuration/control state irreversibly. `helm rollback` also **does not automatically revert** CRD migrations or restore deleted CRs.
 
-Ví dụ lệnh đọc:
+Example read commands:
 
 ```bash
 kubectl get crds
@@ -234,43 +234,43 @@ kubectl get apiservices
 kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations
 ```
 
-`<crd-name>` phải thay bằng CRD thực tế. Sau khi xác định group/resource của CRD, mới lập danh sách custom resource theo đúng scope namespace/cluster và chính sách lưu giữ dữ liệu.
+Replace `<crd-name>` with a real CRD. Only after identifying the CRD's group/resource can you inventory custom resources by namespace/cluster scope and retention rules.
 
-### 4.4. Tính toàn vẹn của artifact và supply chain
+### 4.4. Artifact integrity and supply chain
 
-Đối với add-on có quyền rộng (CNI, CSI, admission, certificate controller), cần:
+For high-privilege add-ons (CNI, CSI, admission, certificate controllers):
 
-- Dùng nguồn chart/image được phê duyệt, kiểm tra checksum/signature/SBOM nếu quy trình yêu cầu.
-- Ghim artifact version/digest để có thể triển khai lại cùng nội dung.
-- Kiểm tra `securityContext`, capabilities, host mounts, RBAC và cloud identity thay đổi giữa các bản.
-- Tránh cài chart từ repo tùy ý trong khi incident.
-- Ghi rõ thay đổi RBAC, CRD cluster-scoped và cloud IAM vào change review.
+- Use approved chart/image sources and verify checksums/signatures/SBOMs if required by policy.
+- Pin artifact versions/digests so identical contents can be redeployed.
+- Review changes to `securityContext`, capabilities, host mounts, RBAC, and cloud identities between versions.
+- Avoid installing charts from arbitrary repos during incidents.
+- Explicitly include RBAC, cluster-scoped CRD, and cloud IAM changes in change reviews.
 
-Mức độ ưu tiên của yêu cầu bảo mật phụ thuộc chính sách tổ chức, nhưng ít nhất cần biết **version nào đang chạy, từ đâu và bằng cấu hình gì**.
+The strictness of security checks depends on organizational policy, yet at minimum you must know **which version is running, where it came from, and with what configuration**.
 
-## 5. Quy trình thay đổi add-on có kiểm soát
+## 5. Controlled add-on change workflow
 
-### 5.1. Trước thay đổi: phải có đường phục hồi
+### 5.1. Before changing: establish a recovery path
 
-Một kế hoạch thay đổi cần mô tả:
+A change plan should specify:
 
-1. **Phạm vi:** add-on, cluster/namespace, nhóm workload có thể bị ảnh hưởng; có canary/staging phù hợp không?
-2. **Version hiện tại/mục tiêu:** chart/app/sidecar/CRD API version, nguồn phát hành và ma trận hỗ trợ.
-3. **Delta cấu hình:** values, CRD/schema, RBAC, ServiceAccount, DaemonSet strategy, NetworkPolicy, Secret/certificate.
-4. **Điểm khôi phục:** Git revision, release history, backup CR/Secret cần thiết, snapshot dữ liệu bền vững và cấu hình hạ tầng.
-5. **Tác động & cửa sổ:** có đủ Pod/Node capacity, PDB, deadline và điều kiện ngừng tiến độ.
-6. **Kiểm thử:** lệnh quan sát, smoke test chức năng, error budget và mục tiêu thời gian phát hiện.
-7. **Rollback/roll-forward:** điều kiện dùng mỗi phương án; đặc biệt với CRD/data migration.
-8. **Người chịu trách nhiệm:** platform, network, security, storage, on-call dịch vụ và quyền thực hiện.
+1. **Scope:** add-on, cluster/namespaces, potentially affected workloads; is suitable canary/staging available?
+2. **Current/target versions:** chart/app/sidecar/CRD API versions, release source, and support matrix.
+3. **Config delta:** values, CRD/schemas, RBAC, ServiceAccounts, DaemonSet strategy, NetworkPolicies, Secrets/certs.
+4. **Recovery points:** Git revision, release history, backups of required CRs/Secrets, persistent data snapshots, and infra configs.
+5. **Impact & window:** Pod/Node headroom, PDBs, deadlines, and abort criteria.
+6. **Verification:** observation commands, functional smoke tests, error budgets, and detection time goals.
+7. **Rollback/roll-forward:** criteria for each option, especially around CRD/data migrations.
+8. **Accountable owners:** platform, network, security, storage, service on-call, and execution authority.
 
-Nếu một nâng cấp không hỗ trợ downgrade schema, “rollback” có thể yêu cầu **khôi phục dữ liệu từ backup hoặc roll-forward sửa lỗi**. Không hứa có thể quay về phiên bản cũ chỉ vì lệnh `helm rollback` tồn tại.
+If an upgrade does not support schema downgrades, "rollback" may require **restoring data from backup or rolling forward with a fix**. Never promise an instant downgrade merely because `helm rollback` exists.
 
-### 5.2. Render và review thay đổi trước khi triển khai
+### 5.2. Render and review changes before deployment
 
-Trong môi trường dùng Helm, ví dụ **minh họa**:
+In Helm environments, **illustrative** example:
 
 ```bash
-# Chỉ đọc hoặc render output: thay tên release/chart/version bằng giá trị thật.
+# Read-only or client-side render: substitute real release/chart/version values.
 helm list -A
 helm history <release-name> -n <namespace>
 helm get values <release-name> -n <namespace> --all
@@ -281,76 +281,76 @@ helm template <release-name> <chart-ref> \
   -f <reviewed-values.yaml>
 ```
 
-`helm template` render manifest trên máy client; kết quả này **chưa bảo đảm** API admission, CRD hoặc backend sẽ chấp nhận khi triển khai. Phải kết hợp schema validation, diff (nếu có công cụ), kiểm tra RBAC/cluster-scoped resources, dry-run được hỗ trợ và thử nghiệm trong môi trường phù hợp.
+`helm template` renders manifests locally; that output **does not guarantee** API admission, CRDs, or backends will accept them upon deploy. Combine schema validation, diff tools, RBAC/cluster-scoped checks, supported dry-runs, and environment testing.
 
-Đừng chạy `helm upgrade` trên release do GitOps/provider quản lý nếu nguồn điều khiển thực sự thuộc nơi khác. Với managed add-on, dùng CLI/API/console được hỗ trợ của nhà cung cấp và theo dõi trạng thái qua cả provider lẫn Kubernetes.
+Never run `helm upgrade` directly on a release managed by GitOps/provider when control belongs elsewhere. For managed add-ons, use provider-supported CLI/API/console workflows and track status in both the provider and Kubernetes.
 
-### 5.3. Triển khai theo bước nhỏ và kiểm tra chức năng
+### 5.3. Roll out in small steps and verify functionality
 
-Một quy trình điển hình:
+A typical workflow:
 
 ```mermaid
 flowchart TD
-    A["Inventory + compatibility + owner"] --> B["Backup/restore point xác minh được"]
-    B --> C["Review config và render/diff"]
-    C --> D["Test trên staging hoặc canary được hỗ trợ"]
-    D --> E{"Đạt test và phê duyệt?"}
-    E -->|Không| F["Điều chỉnh kế hoạch; giữ phiên bản hiện tại"]
-    E -->|Có| G["Apply bằng nguồn quản lý chính thức"]
-    G --> H["Theo dõi rollout + API + chức năng"]
-    H --> I{"SLO/health đạt?"}
-    I -->|Có| J["Ghi version/config thực tế và hoàn tất change"]
-    I -->|Không| K["Dừng thay đổi; rollback hoặc roll-forward theo ma trận"]
-    K --> L["Kiểm tra lại dữ liệu, CRD, workload và dependency"]
+    A["Inventory + compatibility + owner"] --> B["Verifiable backup/restore point"]
+    B --> C["Review config and render/diff"]
+    C --> D["Test in staging or supported canary"]
+    D --> E{"Tests and approvals pass?"}
+    E -->|No| F["Revise plan; keep current version"]
+    E -->|Yes| G["Apply via authoritative management source"]
+    G --> H["Monitor rollout + API + functionality"]
+    H --> I{"SLOs/health pass?"}
+    I -->|Yes| J["Record actual version/config and close change"]
+    I -->|No| K["Halt change; roll back or roll forward per matrix"]
+    K --> L["Re-verify data, CRDs, workloads, and dependencies"]
 ```
 
-Nếu add-on có DaemonSet (CNI, CSI), chú ý `updateStrategy`, `maxUnavailable`, PodDisruptionBudget nếu liên quan và tác động đến Node. Với DNS, có thể có nhiều replica và PodDisruptionBudget, nhưng phải kiểm tra placement trên nhiều Node. Với admission webhook, lỗi có thể ảnh hưởng request API ngay cả khi Deployment trông khỏe.
+For DaemonSet add-ons (CNI, CSI), pay close attention to `updateStrategy`, `maxUnavailable`, relevant PodDisruptionBudgets, and Node impact. For DNS, multiple replicas and PodDisruptionBudgets help, yet check multi-Node placement. For admission webhooks, errors can disrupt API requests even when the Deployment appears healthy.
 
-**Không dùng một tín hiệu `kubectl rollout status` làm tiêu chí hoàn thành duy nhất**. Rollout Deployment hoàn tất không xác nhận DNS resolve, HPA metric, volume attach/mount hoặc custom controller reconciliation.
+**Never treat `kubectl rollout status` as the sole completion check.** A finished Deployment rollout does not confirm DNS resolution, HPA metrics, volume attach/mount, or custom controller reconciliation.
 
-## 6. Backup và phục hồi: phải xác định rõ “khôi phục cái gì”
+## 6. Backup and recovery: define "what must be restored"
 
-### 6.1. Bốn lớp dữ liệu cần bảo vệ
+### 6.1. Four layers of data to protect
 
-| Lớp | Chứa gì? | Phương án phục hồi |
+| Layer | What does it hold? | Recovery mechanism |
 | --- | --- | --- |
-| **Nguồn cấu hình** | GitOps manifests, Helm chart/values, provider add-on settings, CR spec, IAM/IaC | Pin revision/artifact và apply lại bằng nguồn có thẩm quyền |
-| **Trạng thái Kubernetes API** | Deployment, CRD/CR, ConfigMap, Secret, Role/Binding, webhook configuration, APIService, release metadata | Backup/snapshot được hỗ trợ; xuất và khôi phục theo thứ tự/owner phù hợp |
-| **Dữ liệu và khóa bền vững** | PVC/PV, snapshot, database, TLS private keys, CA, external secret store | Backup độc lập có mã hóa, quản lý khóa, restore test, ràng buộc filesystem/driver |
-| **Trạng thái ngoài cluster** | Cloud IAM, LB, DNS, network/security group, volume backend, registry, cloud add-on config | IaC/provider backup và quy trình khôi phục của nền tảng |
+| **Configuration source** | GitOps manifests, Helm charts/values, provider add-on settings, CR specs, IAM/IaC | Pin revisions/artifacts and re-apply from authoritative sources |
+| **Kubernetes API state** | Deployments, CRDs/CRs, ConfigMaps, Secrets, Roles/Bindings, webhook configs, APIServices, release metadata | Supported backups/snapshots; export and restore in proper order/ownership |
+| **Persistent data & keys** | PVCs/PVs, snapshots, databases, TLS private keys, CAs, external secret stores | Independent encrypted backups, key management, restore tests, filesystem/driver constraints |
+| **Out-of-cluster state** | Cloud IAM, LBs, DNS, networks/security groups, volume backends, registries, cloud add-on config | IaC/provider backups and platform recovery procedures |
 
-**Backup etcd không thay thế mọi lớp trên.** Snapshot etcd có thể bảo vệ phần lớn trạng thái Kubernetes API ở cụm tự quản lý khi được tạo đúng phương pháp và bảo vệ khóa; nó không tự chứa volume backend, database của ứng dụng, artifact registry hoặc tài nguyên cloud nằm ngoài API.
+**Etcd backups do not replace all layers above.** An etcd snapshot protects most Kubernetes API state in self-managed clusters when captured properly with key protection; it does not contain volume backends, application databases, artifact registries, or out-of-cluster cloud resources.
 
-Trên cluster managed, người vận hành thường **không có quyền truy cập etcd hoặc snapshot trực tiếp**, và phải dùng giải pháp backup Kubernetes được hỗ trợ, GitOps/IaC, cơ chế snapshot dữ liệu và cam kết phục hồi của nhà cung cấp. Không tự dùng quy trình restore etcd của kubeadm trên control plane do provider quản lý.
+On managed clusters, operators typically **lack direct access to etcd or etcd snapshots**, so they must rely on supported Kubernetes backup tools, GitOps/IaC, data volume snapshots, and provider recovery SLAs. Never attempt kubeadm etcd restore procedures on a provider-managed control plane.
 
-### 6.2. Khôi phục add-on khác với cài lại chart
+### 6.2. Restoring an add-on differs from reinstalling a chart
 
-Ví dụ cài lại operator nhưng quên CRD/CR:
+Consider reinstalling an operator while forgetting its CRDs/CRs:
 
-- Operator Deployment có thể `Available=True`.
-- Nhưng custom resource khai báo workload bị mất, controller không có đối tượng để reconcile.
-- Hoặc CR vẫn còn nhưng schema/storage version cũ không tương thích với controller mới.
-- Hoặc Secret chứa khóa CA bị thay, khiến webhook hoặc certificate chain không còn tin cậy.
-- Hoặc PV/backend không có dữ liệu cần thiết mặc dù PVC `Bound`.
+- The operator Deployment may show `Available=True`.
+- Yet custom resources declaring workloads are gone, leaving the controller nothing to reconcile.
+- Or CRs exist, yet an old schema/storage version is incompatible with the new controller.
+- Or Secrets holding CA keys changed, breaking webhook or certificate chain trust.
+- Or PV/backend lacks required data even though the PVC is `Bound`.
 
-Vì vậy, **recovery point** phải gồm các object và khóa phù hợp cùng **phiên bản có thể đọc được chúng**. Cần biết controller nào có thể tái tạo resource con từ CR/desired state và resource nào là dữ liệu không thể tái tạo.
+Therefore, a **recovery point** must include matching objects, keys, and **a version capable of reading them**. Know which controllers regenerate child resources from CRs/desired state and which resources hold irreplaceable data.
 
-### 6.3. Thực hành backup an toàn
+### 6.3. Safe backup practices
 
-Khi thiết kế backup, ghi rõ:
+When designing backups, specify:
 
-- **RPO** (Recovery Point Objective): tối đa bao nhiêu dữ liệu/cấu hình được phép mất.
-- **RTO** (Recovery Time Objective): thời gian tối đa cần phục hồi năng lực add-on.
-- Phạm vi cluster, namespace, resource loại nào, label/owner và CRD/CR liên quan.
-- Lịch và vị trí backup, retention, mã hóa, quyền đọc, khả năng khôi phục nếu cluster nguồn chết.
-- Sự nhất quán giữa snapshot volume và database; backup ứng dụng có thể cần quiesce/transaction-aware snapshot.
-- Khóa mã hóa và certificate phải có phương án phục hồi độc lập, không lưu cùng nơi với bản backup không được bảo vệ.
-- Kiểm chứng backup **restore được** trên môi trường cô lập. File backup tồn tại chưa phải bằng chứng khôi phục thành công.
+- **RPO** (Recovery Point Objective): maximum acceptable data/config loss.
+- **RTO** (Recovery Time Objective): maximum acceptable time to restore add-on capability.
+- Scope: clusters, namespaces, resource kinds, labels/owners, and related CRDs/CRs.
+- Schedule, storage location, retention, encryption, read controls, and survivability if the source cluster dies.
+- Consistency between volume snapshots and databases; application backups may require quiesced/transaction-aware snapshots.
+- Encryption keys and certificates must have independent recovery paths, never stored unprotected alongside backups.
+- Verify backups **actually restore** in an isolated environment. A backup file existing on disk does not prove successful restoration.
 
-Một inventory cho cơ chế backup có thể như sau:
+A backup inventory plan might look like:
 
 ```yaml
-# Ví dụ metadata vận hành, không phải Kubernetes resource
+# Example operational metadata only, not a Kubernetes resource
 recoveryPlan:
   addon: certificate-controller
   owners:
@@ -372,69 +372,69 @@ recoveryPlan:
   rto: defined-by-service-owner
 ```
 
-Đây là sơ đồ quản trị ví dụ; RPO/RTO thực tế phải là giá trị đo được và được chủ sở hữu dịch vụ chấp nhận, không chỉ một chuỗi mô tả.
+This is an illustrative governance schema; real RPO/RTO values must be measurable figures accepted by service owners, not placeholder strings.
 
-### 6.4. Khi restore etcd hoặc backup Kubernetes
+### 6.4. Restoring etcd or Kubernetes backups
 
-Với cụm tự quản lý, etcd snapshot/restore là thao tác **control plane cấp cao**. Phải có runbook tương ứng phiên bản, hiểu topology nhiều thành viên, chứng chỉ, endpoint, dữ liệu cluster và kế hoạch cô lập/khởi động lại. Không chạy lệnh restore vào cluster đang hoạt động chỉ để sửa một add-on thông thường.
+In self-managed clusters, etcd snapshot/restore is a **high-privilege control plane operation**. It requires a version-specific runbook, understanding of multi-member topology, certificates, endpoints, cluster data, and isolation/restart plans. Never run an etcd restore on a live cluster just to repair an ordinary add-on.
 
-Với công cụ backup Kubernetes như Velero hoặc giải pháp tương đương, cần đánh giá:
+With Kubernetes backup tools such as Velero or equivalents, evaluate:
 
-- Công cụ có hỗ trợ loại resource, CRD, cluster-scoped object, volume snapshot/file backup cần thiết không?
-- CRD và controller phải được restore theo thứ tự nào để tránh validation/conversion webhook lỗi?
-- Những resource do provider quản lý có được phép restore thủ công không?
-- Secret, ServiceAccount token, cloud identities và LB có cần cấp lại trên cluster đích không?
-- Những object có định danh/UID/`resourceVersion`/`status` đặc thù có nên phục hồi y nguyên hay để controller tái tạo?
-- StorageClass/CSI driver và volume snapshot có tương thích vùng/cluster đích không?
+- Does the tool support all needed resource kinds, CRDs, cluster-scoped objects, and volume snapshots/file backups?
+- In what order must CRDs and controllers be restored to avoid validation/conversion webhook errors?
+- Are provider-managed resources allowed to be manually restored?
+- Must Secrets, ServiceAccount tokens, cloud identities, and LBs be reprovisioned on the target cluster?
+- Should objects with specific UIDs/`resourceVersion`/`status` be restored verbatim or recreated by controllers?
+- Are StorageClasses/CSI drivers and volume snapshots compatible with the target zone/cluster?
 
-Một bản sao YAML `kubectl get -o yaml` để đọc **không mặc nhiên** là manifest có thể `apply` trở lại: metadata do server quản lý, status và tham chiếu hạ tầng có thể cần được loại bỏ hoặc chuyển đổi theo công cụ backup/restore. Không mặc định áp lại toàn bộ object nội bộ control plane khi đã khôi phục cluster mới.
+A `kubectl get -o yaml` export captured for reading **is not automatically** an apply-ready manifest: server-managed metadata, `status`, and infrastructure references may need stripping or conversion by backup/restore tooling. Never blindly re-apply all internal control plane objects when recovering a new cluster.
 
-## 7. Thiết kế rollback và roll-forward có thực chất
+## 7. Designing realistic rollback and roll-forward plans
 
-### 7.1. Cái gì rollback được, cái gì không?
+### 7.1. What can roll back, and what cannot?
 
-| Thay đổi | Khả năng quay về | Giới hạn |
+| Change | Reversibility | Limitations |
 | --- | --- | --- |
-| Image/ConfigMap của Deployment được quản lý bằng manifest | Thường có thể khôi phục Git revision và rollout lại | Phải bảo đảm image cũ đọc được dữ liệu/config mới |
-| Helm chart/release | Có thể có lịch sử Helm để `helm rollback` | CRD migration, side effects, dữ liệu ngoài cluster và cloud config không tự đảo ngược |
-| CSI/CNI phiên bản mới | Chỉ khi nhà cung cấp cho phép downgrade | Runtime/kernel/driver state trên Node và dữ liệu attach có thể không tương thích |
-| CRD schema/storage version | Có thể cần migration/restore riêng | Hạ API version có thể làm mất dữ liệu hoặc khiến CR không đọc được |
-| CA/certificate và Secret | Cần backup hoặc rotation plan | Đổi khóa gốc có thể phá trust của webhook/client |
-| Resource ngoài cluster (LB, volume, IAM) | Theo IaC/provider recovery procedure | Một số xóa/di chuyển dữ liệu không thể hoàn nguyên trực tiếp |
+| Deployment image/ConfigMap managed via manifests | Usually reversible by restoring Git revision and rolling out | Old image must still read new data/config formats |
+| Helm chart/release | May have Helm history for `helm rollback` | CRD migrations, side effects, off-cluster data, and cloud configs do not auto-revert |
+| New CSI/CNI version | Only if vendor supports downgrade | Node runtime/kernel/driver state and attached volume data may be incompatible |
+| CRD schema/storage version | May require separate migration/restore | Downgrading API versions can lose data or make CRs unreadable |
+| CAs/certificates and Secrets | Requires backup or rotation plan | Replacing root keys can break webhook/client trust |
+| Out-of-cluster resources (LBs, volumes, IAM) | Per IaC/provider recovery procedure | Certain deletions/data moves cannot be directly undone |
 
-**Helm rollback chỉ là một bước** trong chiến lược phục hồi. Nó không thay thế database backup, snapshot PV, trạng thái CR hoặc xử lý khóa. Nếu chart dùng CRD đặt trong thư mục `crds/`, hành vi lifecycle của CRD cũng khác các template thông thường; cần đọc chính xác cách chart quản lý chúng.
+**`helm rollback` is only one step** in a recovery strategy. It does not replace database backups, PV snapshots, CR states, or key handling. If a chart places CRDs inside `crds/`, CRD lifecycle handling also differs from regular templates; verify how the chart manages them.
 
-### 7.2. Hình dạng một rollback Helm (chỉ để nhận biết)
+### 7.2. Shape of a Helm rollback (for recognition only)
 
 ```bash
-# Quan sát release history:
+# Inspect release history:
 helm history <release-name> -n <namespace>
 
-# Thao tác thay đổi, chỉ dùng khi plan cho phép downgrade
-# và đã đối chiếu migration CRD/dữ liệu:
+# State-changing operation; run only when plan allows downgrade
+# and CRD/data migrations have been cross-checked:
 helm rollback <release-name> <known-good-revision> \
   -n <namespace> \
   --wait \
   --timeout 10m
 ```
 
-Không thực hiện rollback nếu release đang chịu quản lý bởi GitOps mà chưa cập nhật desired state tương ứng: controller có thể đẩy lại version lỗi. Với managed add-on, dùng cơ chế rollback/rollback version được nhà cung cấp hỗ trợ; có thể không có đường downgrade.
+Never run `helm rollback` if the release is reconciled by GitOps without also updating desired state there: the controller may push the broken version back. For managed add-ons, use provider-supported rollback/version pinning; downgrades might not be supported.
 
-### 7.3. Khi không thể downgrade
+### 7.3. When downgrade is impossible
 
-Chọn **roll-forward fix** khi schema/dữ liệu đã migrate theo hướng không hỗ trợ quay lại, hoặc provider chỉ hỗ trợ tiến lên. Trong khi sửa:
+Choose a **roll-forward fix** when schemas/data migrated incompatibly or the provider only supports moving forward. While fixing:
 
-1. Giảm phạm vi tác động nếu có cách cô lập an toàn (chẳng hạn tạm dừng rollout các Node còn lại).
-2. Khôi phục chức năng quan trọng bằng phiên bản đã sửa tương thích với trạng thái dữ liệu hiện có.
-3. Giữ backup và audit trail của các thay đổi CRD/Secret/IAM.
-4. Kiểm tra những tài nguyên được tạo trong khoảng add-on lỗi có cần reconcile hay không.
-5. Xác nhận metric chức năng, không chỉ Deployment mới `Ready`.
+1. Limit blast radius if safe isolation exists (for example, pausing rollout to remaining Nodes).
+2. Restore critical functionality with a patched version compatible with current data state.
+3. Keep backups and an audit trail of CRD/Secret/IAM edits.
+4. Check whether resources created while the add-on was broken need reconciliation.
+5. Verify functional metrics, not just the new Deployment becoming `Ready`.
 
-Đôi khi giải pháp an toàn là **phục hồi cả môi trường từ backup có tính nhất quán** hoặc dựng cluster mới theo runbook DR. Quyết định phải có người sở hữu dữ liệu/control plane tham gia.
+Sometimes the safest option is **restoring the entire environment from a consistent backup** or standing up a fresh cluster per DR runbooks. Data and control plane owners must participate in that decision.
 
-## 8. Quan sát và chẩn đoán add-on khi có sự cố
+## 8. Observing and diagnosing add-on incidents
 
-### 8.1. Quy trình đọc cơ bản
+### 8.1. Basic read workflow
 
 ```bash
 kubectl config current-context
@@ -443,30 +443,30 @@ kubectl -n kube-system get deployments,daemonsets,statefulsets
 kubectl -n kube-system get pods -o wide
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 
-# Khi biết đúng tên và namespace add-on:
+# Once exact add-on name and namespace are confirmed:
 kubectl -n kube-system describe deployment coredns
 kubectl -n kube-system rollout status deployment/coredns --timeout=90s
 kubectl -n kube-system logs deployment/coredns --all-containers --tail=200 --timestamps
 ```
 
-Những lệnh `coredns` chỉ áp dụng nếu cluster có Deployment tên đó ở `kube-system`. Đối với DaemonSet CNI/CSI hoặc namespace khác, thay bằng object và namespace thực; để đọc log chính xác của một container, nên chỉ định Pod và `-c`. Một Deployment có nhiều replica có thể cần xem log của **từng Pod**, không thể dựa vào một kết quả tổng hợp.
+The `coredns` commands apply only if the cluster has a Deployment by that name in `kube-system`. For CNI/CSI DaemonSets or other namespaces, substitute real objects and namespaces; to inspect logs accurately, specify the Pod and `-c`. Multi-replica Deployments often require checking logs of **individual Pods** rather than relying on one aggregated output.
 
-Sự hiện diện của Pod add-on không xác nhận năng lực nó cung cấp. Cần kiểm tra các lớp sau:
+Add-on Pods being present does not confirm the capability works. Inspect all layers:
 
-| Lớp | Tín hiệu đáng tin |
+| Layer | Reliable signals |
 | --- | --- |
-| Kubernetes object | `metadata.generation`, `status.observedGeneration`, rollout status, desired/available replica, conditions |
-| API registration | CRD `Established`, APIService `Available`, webhook Service/EndpointSlice/certificate |
-| Pod và Node | `Ready`, restart count, Event, CPU/memory, liveness/startup, topology/taints |
-| Thành phần phụ thuộc | Cloud API/IAM, backend storage, registry, external DNS/LB, webhook CA |
-| Chức năng thực | Resolve DNS, tạo Pod sandbox, attach/mount PVC, đọc metrics, reconcile CR, cấp chứng chỉ |
-| Ảnh hưởng workload | Pod Pending/ContainerCreating, 5xx, timeout, HPA không scale, queue backlog, incidents |
+| Kubernetes object | `metadata.generation`, `status.observedGeneration`, rollout status, desired/available replicas, conditions |
+| API registration | CRD `Established`, APIService `Available`, webhook Service/EndpointSlice/certificates |
+| Pod & Node | `Ready`, restart counts, Events, CPU/memory, liveness/startup, topology/taints |
+| Dependencies | Cloud APIs/IAM, storage backends, registries, external DNS/LB, webhook CA |
+| Actual function | DNS resolution, Pod sandbox creation, PVC attach/mount, metrics reads, CR reconciliation, cert issuance |
+| Workload impact | Pending/ContainerCreating Pods, 5xx, timeouts, HPA not scaling, queue backlogs, incidents |
 
-### 8.2. CoreDNS: DNS của Pod không phân giải
+### 8.2. CoreDNS: Pod DNS stops resolving
 
-**Dấu hiệu:** ứng dụng nhận `no such host` hoặc timeout khi truy tên Service; Pod CoreDNS có thể vẫn Running.
+**Symptoms:** apps receive `no such host` or timeouts calling Service names; CoreDNS Pods may still show `Running`.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 kubectl -n kube-system get service
@@ -475,23 +475,23 @@ kubectl -n kube-system get deployment coredns -o wide
 kubectl -n kube-system logs deployment/coredns --tail=100
 ```
 
-Những lệnh này cần lọc đúng Service DNS và Pod thực tế. Trên cluster thử nghiệm, dùng một **Pod kiểm tra đã được cấp quyền** để thử phân giải tên Service và hostname ngoài cluster bằng công cụ DNS phù hợp. Kết hợp NetworkPolicy, CNI, upstream resolver, `Corefile`, cấu hình cluster domain, cache và endpoint của CoreDNS.
+Filter to the real DNS Service and Pods. In a test cluster, use an **authorized test Pod** with appropriate DNS tools to test resolving cluster Service names and external hostnames. Correlate NetworkPolicies, CNI, upstream resolvers, `Corefile`, cluster domain config, caching, and CoreDNS endpoints.
 
-Nếu CoreDNS mất khả dụng, không có nghĩa API server chết; một số command dùng API IP trực tiếp vẫn chạy trong khi ứng dụng không giải được DNS. Đừng sửa Corefile hoặc xóa Pod DNS trước khi lưu bản cấu hình và xác định người sở hữu add-on.
+CoreDNS unavailability does not mean the API server is dead; commands talking directly to the API IP still run while apps fail DNS lookups. Never edit `Corefile` or delete DNS Pods before saving current config and identifying the add-on owner.
 
-### 8.3. CNI: Pod không tạo được sandbox hoặc mất kết nối
+### 8.3. CNI: Pods fail sandbox creation or lose connectivity
 
-**Dấu hiệu:** `FailedCreatePodSandBox`, CNI plugin timeout, IPAM hết địa chỉ, network route/NetworkPolicy sai; một số Node bị ảnh hưởng nhiều hơn các Node khác.
+**Symptoms:** `FailedCreatePodSandBox`, CNI plugin timeouts, IPAM IP exhaustion, broken routes/NetworkPolicies; some Nodes may be hit harder than others.
 
-Kiểm tra `kubectl describe pod` ở Pod lỗi, Node nó đang/định được gán, DaemonSet CNI, logs đúng container/node, kernel/network compatibility và cluster IP capacity. CNI có quyền thao tác mạng Node; **rollout hàng loạt CNI** có thể làm mất connectivity của cả cluster, kể cả khả năng dùng công cụ để rollback. Cần staging/canary, giới hạn batch và phương án truy cập hạ tầng ngoài API server khi mạng cluster lỗi.
+Inspect `kubectl describe pod` on failing Pods, their assigned/target Nodes, the CNI DaemonSet, logs from the right container/node, kernel/network compatibility, and cluster IP capacity. CNI manipulates Node networking; **mass CNI rollouts** can sever connectivity across the entire cluster, including the path needed to roll back. Use staging/canary, batch limits, and out-of-band infrastructure access if cluster networking breaks.
 
-Không đồng nhất mất kết nối Service với CNI lỗi: kube-proxy/dataplane, NetworkPolicy, DNS và Ingress cũng có thể là nguyên nhân.
+Do not automatically equate Service connectivity loss with CNI failure: `kube-proxy`/dataplane, NetworkPolicies, DNS, and Ingress can also cause it.
 
-### 8.4. CSI: PVC/Pod không cấp phát, attach hoặc mount được
+### 8.4. CSI: PVCs/Pods fail provisioning, attach, or mount
 
-**Dấu hiệu:** PVC `Pending` với `ProvisioningFailed`, Pod `ContainerCreating` với `FailedAttachVolume`/`FailedMount`, multi-attach khi Pod StatefulSet chuyển Node.
+**Symptoms:** PVC `Pending` with `ProvisioningFailed`, Pod `ContainerCreating` with `FailedAttachVolume`/`FailedMount`, multi-attach when a StatefulSet Pod moves Nodes.
 
-Đọc PVC/PV/StorageClass, Pod Event, CSI controller/node DaemonSet và VolumeAttachment **nếu driver yêu cầu attach**:
+Read PVCs/PVs/StorageClasses, Pod Events, CSI controller/node DaemonSets, and VolumeAttachments **if the driver uses attach**:
 
 ```bash
 kubectl -n app get pvc
@@ -503,11 +503,11 @@ kubectl get csinodes
 kubectl get volumeattachments.storage.k8s.io
 ```
 
-Không phải mọi CSI driver dùng VolumeAttachment. Các trường hợp lỗi có thể do quota backend, IAM, topology, driver mismatch, filesystem, `mountOptions`, node plugin hoặc writer cũ chưa dừng. **Không xóa PVC/PV/VolumeAttachment và không force detach** chỉ để sửa đèn đỏ; cần xác minh dữ liệu và fencing.
+Not every CSI driver uses `VolumeAttachment`. Failures may stem from backend quotas, IAM, topology, driver mismatch, filesystems, `mountOptions`, node plugins, or a lingering previous writer. **Never delete PVCs/PVs/VolumeAttachments or force-detach** merely to clear red alerts; verify data safety and fencing first.
 
-### 8.5. Metrics Server và HPA
+### 8.5. Metrics Server and HPA
 
-`kubectl top` lỗi hoặc HPA báo không lấy được CPU/memory metric là tín hiệu cần xem metrics pipeline:
+`kubectl top` failing or HPA reporting missing CPU/memory metrics points to the metrics pipeline:
 
 ```bash
 kubectl top nodes
@@ -516,11 +516,11 @@ kubectl get apiservice v1beta1.metrics.k8s.io -o yaml
 kubectl -n app describe hpa <hpa-name>
 ```
 
-APIService tên trên là tên thường gặp cho Metrics API, nhưng phải xác minh thành phần và phiên bản trong cluster. Đối chiếu logs metrics server, certificate/kubelet scrape, network và trạng thái `Available` của APIService. HPA có thể giữ mức replica hoặc không tính toán được theo điều kiện lỗi metric và thuật toán cụ thể; đừng khẳng định mọi HPA lập tức scale về một mức cố định khi metrics mất.
+That APIService name is common for the Metrics API, though actual components and versions must be verified in the cluster. Check Metrics Server logs, kubelet scraping TLS/certificates, networking, and APIService `Available` status. HPA may retain current replicas or skip calculation depending on metric failure mode and scaling logic; do not assume every HPA immediately scales to a fixed count when metrics drop.
 
-### 8.6. Admission webhook hoặc API aggregation gây lỗi thao tác
+### 8.6. Admission webhooks or API aggregation blocking operations
 
-**Dấu hiệu:** tạo/sửa Deployment, Pod hoặc CR thất bại với thông báo `failed calling webhook`, x509, timeout hoặc `no endpoints available`; có thể ảnh hưởng cả khả năng khắc phục.
+**Symptoms:** creating/updating Deployments, Pods, or CRs fails with `failed calling webhook`, x509 errors, timeouts, or `no endpoints available`; this can block remediation actions too.
 
 ```bash
 kubectl get validatingwebhookconfigurations
@@ -529,63 +529,63 @@ kubectl get apiservices
 kubectl get endpointslices -A
 ```
 
-Đọc `clientConfig`, `caBundle`, `timeoutSeconds`, `failurePolicy`, selector và Service của webhook; kiểm tra controller Pod/Service/EndpointSlice, certificate expiry và mạng. **Không đổi `failurePolicy: Ignore` hoặc xóa webhook trên production chỉ để “mở khóa” API** nếu chưa đánh giá tác động policy/security và có người chịu trách nhiệm phê duyệt. Với CRD conversion webhook, lỗi có thể làm không đọc được CR; workaround có thể rủi ro hơn lỗi ban đầu.
+Inspect `clientConfig`, `caBundle`, `timeoutSeconds`, `failurePolicy`, selectors, and webhook Services; check controller Pods/Services/EndpointSlices, certificate expiry, and networking. **Never flip `failurePolicy: Ignore` or delete webhooks in production just to "unblock" the API** without assessing policy/security risk and getting owner approval. For CRD conversion webhooks, failures can render CRs unreadable; careless workarounds can be riskier than the initial failure.
 
-## 9. Các kịch bản vận hành điển hình
+## 9. Typical operational scenarios
 
-### Kịch bản A: nâng DNS chart xong, Pod mới không phân giải Service
+### Scenario A: after DNS chart upgrade, new Pods fail Service resolution
 
-**Bằng chứng:** rollout DNS hoàn tất, nhưng smoke test từ Pod trả NXDOMAIN/timeout, các ứng dụng tăng DNS errors. Manifest chart thay Corefile/upstream hoặc Service targetPort.
+**Evidence:** DNS rollout finished, yet smoke tests from Pods return NXDOMAIN/timeouts and apps show rising DNS errors. The chart change altered Corefile/upstream settings or Service `targetPort`.
 
-**Nhận định:** Pod `Ready` không phản ánh chức năng DNS theo mọi đường truy cập; cần xác định thay đổi thực tế so với baseline, log CoreDNS, CNI/NetworkPolicy và Service endpoints.
+**Assessment:** Pod `Ready` does not reflect DNS functionality across all paths; compare actual diffs against baseline, CoreDNS logs, CNI/NetworkPolicies, and Service endpoints.
 
-**Hành động:** dừng thay đổi kế tiếp, phục hồi cấu hình hoặc release tương thích qua công cụ sở hữu, xác minh DNS ở nhiều Node/namespace và kiểm tra traffic sau phục hồi. Nếu có thay đổi CRD/data, không tự xem rollback Helm là đủ.
+**Action:** halt further changes, restore compatible config or release via the owning tool, verify DNS across multiple Nodes and namespaces, and monitor traffic post-recovery. If CRD/data changes occurred, do not assume `helm rollback` suffices.
 
-### Kịch bản B: nâng CSI driver, Pod có PVC báo FailedMount
+### Scenario B: after CSI driver upgrade, Pods with PVCs hit FailedMount
 
-**Bằng chứng:** CSI controller mới chạy ổn, nhưng một số CSI node DaemonSet chưa cập nhật trên Node khác hoặc backend credential không hợp lệ; Pod `ContainerCreating` và Event báo mount timeout.
+**Evidence:** the new CSI controller runs cleanly, yet CSI node DaemonSets on other Nodes haven't updated or backend credentials are invalid; Pods stay `ContainerCreating` with mount timeout Events.
 
-**Nhận định:** phải kiểm tra đủ controller/sidecar/node plugin/version backend, topology Node và VolumeAttachment nếu áp dụng; một Deployment controller Ready không chứng minh Node plugin hoạt động.
+**Assessment:** inspect controller, sidecars, node plugins, backend versions, Node topology, and VolumeAttachments if applicable; a Ready controller Deployment does not prove Node plugins work.
 
-**Hành động:** dừng rollout trên Node còn lại, giữ volume an toàn, đối chiếu supported version matrix và log; khôi phục phiên bản hỗ trợ theo runbook, xác minh ứng dụng đọc/ghi đúng và không có double writer.
+**Action:** pause rollout on remaining Nodes, protect volumes, check the supported version matrix and logs, restore a supported version per runbook, and verify apps read/write safely with no double writers.
 
-### Kịch bản C: HPA không scale sau khi nâng Metrics Server
+### Scenario C: HPA stops scaling after Metrics Server upgrade
 
-**Bằng chứng:** Metrics Server Pod Running nhưng `kubectl top` báo lỗi, APIService `Available=False` hoặc HPA `FailedGetResourceMetric`.
+**Evidence:** Metrics Server Pods are Running, yet `kubectl top` errors, APIService shows `Available=False`, or HPA reports `FailedGetResourceMetric`.
 
-**Nhận định:** metrics pipeline có thể lỗi discovery/TLS/communication với kubelet. Mất metric làm autoscaling không vận hành như dự kiến dù ứng dụng hiện vẫn phục vụ.
+**Assessment:** the metrics pipeline may have discovery, TLS, or kubelet communication failures. Missing metrics break autoscaling even while existing app replicas keep serving.
 
-**Hành động:** kiểm tra APIService, Metrics Server logs, TLS/Node connectivity, khôi phục phiên bản/cấu hình và theo dõi HPA quyết định scale lại. Có thể cần phương án giữ capacity tạm thời được phê duyệt.
+**Action:** check APIService, Metrics Server logs, and TLS/Node connectivity; restore compatible version/config and confirm HPA resumes scaling decisions. Temporary approved capacity buffers may be needed.
 
-### Kịch bản D: webhook hết hạn certificate, API request thất bại
+### Scenario D: webhook certificate expires, breaking API requests
 
-**Bằng chứng:** Deployment/cert controller của webhook Running, nhưng `kubectl apply` trả lỗi x509 hoặc `failed calling webhook`, Service endpoint không hợp lệ.
+**Evidence:** the webhook Deployment/cert controller is Running, yet `kubectl apply` returns x509 errors or `failed calling webhook` due to invalid Service endpoints/trust.
 
-**Nhận định:** certificate trust và khả năng tới webhook là thành phần của chức năng API. Không phải lỗi scheduler/Pod image của ứng dụng.
+**Assessment:** certificate trust and webhook reachability are part of API functionality—not an app scheduler or image bug.
 
-**Hành động:** khôi phục/renew certificate theo cơ chế add-on, bảo đảm CA bundle đồng bộ và kiểm tra request test. Nếu fail-closed là chủ đích của policy, không tự chuyển fail-open chỉ để thao tác tiếp.
+**Action:** renew/restore the certificate via the add-on's mechanism, ensure `caBundle` stays synchronized, and verify test requests. If fail-closed is an intentional policy requirement, never switch to fail-open casually just to push changes through.
 
-### Kịch bản E: nâng operator làm CRD conversion thất bại
+### Scenario E: operator upgrade breaks CRD conversion
 
-**Bằng chứng:** operator mới Ready nhưng `kubectl get <custom-resource>` lỗi conversion webhook hoặc version không còn được served; CR hiện hữu vẫn chứa dữ liệu cần được migrate.
+**Evidence:** the new operator is Ready, yet `kubectl get <custom-resource>` fails on conversion webhook or unserved version errors; existing CRs hold data needing migration.
 
-**Nhận định:** vấn đề compatibility CRD/storage version/conversion; rollback image không chắc đọc lại được CR đã chuyển đổi.
+**Assessment:** CRD/storage-version/conversion compatibility issue; rolling back the image might not even read already-converted CRs.
 
-**Hành động:** dừng tự động reconcile/migration theo runbook, lấy backup phù hợp và dùng lộ trình migration được nhà phát hành hỗ trợ; xác minh CR/CRD/schema, trạng thái đối tượng và tài nguyên phụ thuộc sau khắc phục.
+**Action:** pause automated reconciliation/migrations per runbook, take appropriate backups, follow the vendor-supported migration path, and verify CRs/CRDs/schemas, object states, and dependent resources after recovery.
 
-### Kịch bản F: sửa ConfigMap trực tiếp nhưng GitOps đưa lỗi trở lại
+### Scenario F: direct ConfigMap edit gets reverted by GitOps
 
-**Bằng chứng:** operator được sửa bằng `kubectl edit` để tạm phục hồi, vài phút sau ConfigMap/Deployment lại đổi về phiên bản trước.
+**Evidence:** an operator was patched via `kubectl edit` for temporary relief, and minutes later the ConfigMap/Deployment reverted to the prior broken version.
 
-**Nhận định:** tồn tại nguồn cấu hình mong muốn khác đang reconcile. Cần xác định release/ứng dụng GitOps/owner và commit chịu trách nhiệm.
+**Assessment:** another authoritative desired-state controller is reconciling. Locate the owning GitOps release/application and commit.
 
-**Hành động:** cập nhật cấu hình ở nguồn chính thức, review/deploy phiên bản đã kiểm tra rồi xác minh drift không trở lại. Tránh tắt controller GitOps chỉ để giữ một live edit không được kiểm soát.
+**Action:** update configuration in the authoritative source, review/deploy the tested version, and confirm drift stops returning. Avoid disabling the GitOps controller just to preserve an unreviewed live edit.
 
-## 10. Thực hành trong môi trường thử nghiệm
+## 10. Practicing in a test environment
 
-### 10.1. Bài lab quan sát và lập inventory
+### 10.1. Observation and inventory lab
 
-Trên cluster lab hoặc môi trường đã được cấp quyền, chọn **một add-on có mức tác động thấp và có khả năng khôi phục**. Không chọn CNI, CSI của production hay admission webhook đang kiểm soát chính sách bảo mật cho thử nghiệm đầu tiên.
+On a lab cluster or authorized environment, pick **one low-impact, recoverable add-on**. Do not choose CNI, production CSI, or security-enforcing admission webhooks for your first experiment.
 
 ```bash
 kubectl config current-context
@@ -597,30 +597,30 @@ kubectl get crds
 helm list -A
 ```
 
-Từ kết quả, viết bảng inventory cho một add-on: owner, version hiện tại, image, chart/CRD, Git revision, ServiceAccount/RBAC, dependency, smoke test và restore inputs. Lệnh `helm list` chỉ có ích khi Helm cài đặt và release được ghi nhận qua Helm.
+From the output, draft an inventory entry for one add-on: owner, current version, images, chart/CRDs, Git revision, ServiceAccount/RBAC, dependencies, smoke tests, and restore inputs. `helm list` is helpful only when Helm installed and tracks the release.
 
-### 10.2. Chuẩn bị thay đổi có thể phục hồi
+### 10.2. Preparing a reversible change
 
-Trong lab, dùng một release **không thiết yếu** của chính bạn, ví dụ `demo-addon` ở namespace `lab-addons`. Chuẩn bị chart/values đã biết, bản backup manifest/CR/Secret liên quan và cách đưa lại vào trạng thái trước thử nghiệm. Mọi lệnh có placeholder dưới đây cần thay bằng giá trị thật.
+In the lab, use a **non-essential** release you own, e.g., `demo-addon` in namespace `lab-addons`. Prepare known chart/values, backups of relevant manifests/CRs/Secrets, and steps to return to pre-test state. Replace every placeholder below with real values.
 
 ```bash
-# Đọc, không thay đổi:
+# Read-only or client render:
 helm status demo-addon -n lab-addons
 helm history demo-addon -n lab-addons
 helm get values demo-addon -n lab-addons --all
 
-# Render để review:
+# Render for review:
 helm template demo-addon <chart-ref> \
   -n lab-addons \
   --version <target-chart-version> \
   -f <reviewed-values.yaml>
 ```
 
-Không lưu raw Secret trong repo lab hoặc đầu ra chia sẻ công khai. Helm release history hỗ trợ xem revision, nhưng vẫn phải có backup riêng cho resource ngoài phạm vi Helm.
+Never store raw Secrets in lab repos or public outputs. Helm release history tracks revisions, yet separate backups remain necessary for resources outside Helm's scope.
 
-### 10.3. Nâng cấp thử và quan sát
+### 10.3. Test upgrade and observe
 
-Lệnh sau **thay đổi cluster**, chỉ chạy trong lab và khi đã xác minh chart, namespace, quyền cùng điều kiện rollback:
+The command below **modifies the cluster**; run it only in a lab after verifying chart, namespace, permissions, and rollback readiness:
 
 ```bash
 helm upgrade demo-addon <chart-ref> \
@@ -631,9 +631,9 @@ helm upgrade demo-addon <chart-ref> \
   --timeout 10m
 ```
 
-`--wait` giúp Helm chờ một số điều kiện readiness theo cơ chế của Helm; nó **không** thay smoke test chức năng hay kiểm tra API/CRD. Nếu upgrade thất bại, đừng mặc định chạy rollback trên mọi bản: trước hết xác minh có migration schema/data hoặc external side effect không.
+`--wait` waits for Helm's readiness checks; it **does not** replace functional smoke tests or API/CRD checks. If an upgrade fails, do not blindly run rollback on every release: first check whether schema/data migrations or external side effects occurred.
 
-Sau đó:
+Then inspect:
 
 ```bash
 helm status demo-addon -n lab-addons
@@ -642,63 +642,63 @@ kubectl -n lab-addons get deployments,daemonsets,statefulsets,pods
 kubectl -n lab-addons get events --sort-by=.metadata.creationTimestamp
 ```
 
-Chạy smoke test theo chức năng của release lab và theo dõi metric/error rate. Ghi kết quả cùng version trước/sau và khác biệt cấu hình. Nếu có bài thực hành phục hồi, thao tác quay lại phải dựa trên revision được xác minh tương thích và backup của chính lab.
+Run the lab release's functional smoke test and monitor metrics/error rates. Record before/after versions and config diffs. If practicing recovery, revert strictly to a verified compatible revision and lab backups.
 
-### 10.4. Diễn tập mất add-on và kiểm chứng restore
+### 10.4. Add-on outage and restore verification drill
 
-Trong **môi trường cô lập được phép**, có thể tạo tình huống add-on không phục vụ chức năng (ví dụ cấu hình endpoint test sai) rồi phục hồi về Git/Helm revision trước đó. Không xóa CRD/PVC của hệ thống đang có dữ liệu để giả lập thảm họa.
+In an **isolated authorized environment**, simulate a non-functional add-on (for instance misconfiguring a test endpoint) and restore via the prior Git/Helm revision. Never delete CRDs or PVCs holding real data just to simulate disaster.
 
-Một lần diễn tập đạt khi:
+A drill succeeds when:
 
-1. Biết chính xác config và version trước khi hỏng.
-2. Phát hiện lỗi bằng **smoke test chức năng**, không chỉ Pod Ready.
-3. Khôi phục theo source-of-truth và có thể xác minh resource/Secret/CR còn nhất quán.
-4. Không phát sinh drift; controller không tự đẩy cấu hình lỗi trở lại.
-5. RTO/RPO của bài tập được đo thực tế; bài học được đưa vào runbook.
+1. Exact pre-failure config and version are known.
+2. Failure is detected by a **functional smoke test**, not merely Pod Ready status.
+3. Recovery runs through the source of truth and resources/Secrets/CRs remain consistent.
+4. No drift recurs; controllers do not push the broken config back.
+5. Real RTO/RPO are measured and lessons added to runbooks.
 
-## 11. Checklist phát hành, phục hồi và các bẫy thường gặp
+## 11. Release, recovery checklists, and common traps
 
-### 11.1. Checklist trước khi cập nhật add-on
+### 11.1. Pre-update checklist for add-ons
 
-- **Ownership:** ai quản lý release và ai có quyền thay? Managed service, Helm, GitOps hay operator?
-- **Compatibility:** Kubernetes API, kubelet/Node, CRD/API version, sidecar, kernel, CSI/CNI/backend đã được đối chiếu?
-- **Nguồn cấu hình:** version/chart/image digest, values, CR specs, external IAM và Secret references được lưu, review và có lịch sử?
-- **Phụ thuộc:** ảnh hưởng DNS, Pod network, Service, storage, admission và HPA nào trong quá trình thay?
-- **Blast radius:** có thể kiểm thử staging/canary hay rollout giới hạn không? Có khả năng vẫn truy cập cluster khi mạng/add-on lỗi?
-- **Data safety:** backup CRD/CR, Secret/key, PV/database và tài nguyên ngoài cluster có đầy đủ, mã hóa và đã thử restore?
-- **Rollback:** chart/app có thể downgrade không? CRD/data migration có đường quay về nào? Khi nào phải roll-forward?
-- **Khả dụng:** PDB, replica, zone placement, capacity và thời gian bảo trì có đáp ứng?
-- **Kiểm chứng:** smoke test chức năng, APIService/webhook, metric, error rate và ngưỡng dừng thay đổi đã rõ?
-- **Audit:** người phụ trách, change ID, thời điểm, manifest diff và version cuối được lưu?
+- **Ownership:** who manages the release and has change authority? Managed service, Helm, GitOps, or operator?
+- **Compatibility:** verified against Kubernetes API, kubelet/Nodes, CRD/API versions, sidecars, kernel, and CSI/CNI/backends?
+- **Config source:** pinned versions/charts/image digests, values, CR specs, external IAM, and Secret references stored, reviewed, and versioned?
+- **Dependencies:** what impact on DNS, Pod networking, Services, storage, admission, and HPA during change?
+- **Blast radius:** can it be tested in staging/canary or rolled out incrementally? Can you still reach the cluster if networking/add-on breaks?
+- **Data safety:** are CRDs/CRs, Secrets/keys, PVs/databases, and off-cluster resources backed up, encrypted, and restore-tested?
+- **Rollback:** can chart/app downgrade? What is the rollback path for CRD/data migrations? When must you roll forward?
+- **Availability:** do PDBs, replicas, zone placement, capacity, and maintenance windows suffice?
+- **Verification:** are functional smoke tests, APIService/webhook checks, metrics, error rates, and abort thresholds clear?
+- **Audit:** are owner, change ID, timestamp, manifest diff, and final version recorded?
 
-### 11.2. Những hiểu nhầm nguy hiểm
+### 11.2. Dangerous misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Add-on là Pod nên rollout Ready là thành công.” | Cần smoke test DNS, network, CSI, API, metric hay reconcile theo chức năng |
-| “Chart version chính là Kubernetes version.” | Chart, ứng dụng, sidecar, CRD và Kubernetes có lịch tương thích riêng |
-| “Helm rollback sẽ hoàn tác cả CRD và database.” | Helm không tự undo mọi CRD migration, external side effect và dữ liệu bền vững |
-| “Backup etcd có cả PV và cloud load balancer.” | Snapshot API state không thay thế backup backend storage và tài nguyên ngoài cluster |
-| “Managed cluster cho phép sửa mọi add-on bằng kubectl.” | Provider có thể hạn chế hoặc tự reconcile; phải dùng API/cơ chế được hỗ trợ |
-| “Sửa ConfigMap trực tiếp là source of truth.” | GitOps/Helm/operator có thể ghi đè; thay đổi phải quay về nguồn cấu hình chính thức |
-| “Metrics Server lỗi thì ứng dụng chắc chắn đã chết.” | Ứng dụng có thể đang phục vụ; autoscaling/observability mới bị ảnh hưởng |
-| “Không có VolumeAttachment nghĩa là CSI hỏng.” | Một số CSI driver không cần bước controller attach |
-| “Webhook fail nên chuyển failurePolicy Ignore luôn.” | Có thể làm mất chính sách admission/security, cần đánh giá và phê duyệt rõ |
-| “Xóa CRD rồi cài lại để làm sạch lỗi operator.” | Xóa CRD có thể xóa toàn bộ CR/dữ liệu điều khiển tương ứng |
-| “CNI lỗi có thể tự rollback bằng kubectl bất cứ lúc nào.” | Khi mất dataplane hoặc quyền API truy cập Node, cần đường phục hồi ngoài cluster |
-| “Có file backup là đủ.” | Phải có khả năng restore được kiểm chứng với đúng version, khóa và dependency |
+| "An add-on is just Pods, so Ready rollout equals success." | Run functional smoke tests for DNS, networking, CSI, APIs, metrics, or reconciliation |
+| "Chart version equals Kubernetes version." | Charts, apps, sidecars, CRDs, and Kubernetes each have separate compatibility timelines |
+| "`helm rollback` undoes CRDs and databases too." | Helm does not automatically revert CRD migrations, external side effects, or persistent data |
+| "Etcd backups include PVs and cloud load balancers." | API state snapshots do not replace storage backend and external resource backups |
+| "Managed clusters let you edit any add-on with kubectl." | Providers may restrict or overwrite edits; use supported APIs/mechanisms |
+| "Live ConfigMap edits are the source of truth." | GitOps/Helm/operators may overwrite them; changes belong in authoritative config sources |
+| "Metrics Server failing means the app is definitely down." | Apps may still serve; autoscaling/observability are what degrade |
+| "No `VolumeAttachment` means CSI is broken." | Some CSI drivers do not require a controller attach step |
+| "If a webhook fails, just set `failurePolicy: Ignore`." | Can disable admission/security enforcement; requires explicit risk review and approval |
+| "Delete the CRD and reinstall to clear an operator bug." | Deleting a CRD can wipe out all corresponding CRs and control data |
+| "A broken CNI can always be rolled back with kubectl." | Losing the dataplane or Node API access requires out-of-cluster recovery paths |
+| "Having a backup file is enough." | Restore capability must be verified with matching versions, keys, and dependencies |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Phân biệt một **control-plane component cốt lõi** với **add-on**. Hãy nêu ba add-on và chức năng mà người dùng sẽ mất khi chúng lỗi.
-2. Vì sao trước khi đổi phiên bản CoreDNS/CSI cần biết add-on đang được Helm, GitOps hay managed provider quản lý?
-3. Một chart Helm đã nâng cấp thành công nhưng custom resources không đọc được do conversion webhook lỗi. Rollback chart liệu có đủ? Vì sao?
-4. Những thành phần dữ liệu nào **không** được backup chỉ bằng một bản snapshot etcd?
-5. Pod Metrics Server Running nhưng HPA không lấy được metrics. Những nguồn tín hiệu API/ứng dụng nào cần đọc?
-6. Khi triển khai DaemonSet CNI, vì sao cần kiểm tra Node/kernel, giới hạn rollout và khả năng truy cập hạ tầng ngoài Kubernetes?
-7. Khi webhook certificate hết hạn khiến create Pod bị từ chối, vì sao thay `failurePolicy: Ignore` có thể là hành động rủi ro?
-8. Một đội sửa trực tiếp Deployment add-on rồi bị Argo CD đảo lại. Quy trình nào giải quyết gốc vấn đề?
-9. Phân biệt rollback một Deployment không lưu dữ liệu với phục hồi operator có CRD/CR, Secret và tài nguyên cloud.
-10. Bạn sẽ chứng minh RTO/RPO và “đã phục hồi” của một add-on DNS hoặc storage bằng phép đo nào, ngoài `kubectl get pods`?
+1. Distinguish a **core control plane component** from an **add-on**. Name three add-ons and what capabilities users lose when they fail.
+2. Why must you know whether CoreDNS/CSI is managed by Helm, GitOps, or a managed provider before changing versions?
+3. A Helm chart upgrade succeeded, yet custom resources cannot be read due to a conversion webhook error. Is rolling back the chart enough? Why or why not?
+4. Which data categories are **not** protected by an etcd snapshot alone?
+5. Metrics Server Pods are Running, yet HPA cannot fetch metrics. Which API/application signals should you inspect?
+6. When rolling out a CNI DaemonSet, why verify Node/kernel compatibility, rollout limits, and out-of-band infrastructure access?
+7. When an expired webhook certificate blocks Pod creation, why can switching `failurePolicy: Ignore` be risky?
+8. A team live-patched an add-on Deployment, and Argo CD reverted it. What workflow fixes the root issue?
+9. Compare rolling back a stateless Deployment against recovering an operator with CRDs/CRs, Secrets, and cloud resources.
+10. Beyond `kubectl get pods`, which measurements prove RTO/RPO and true recovery for a DNS or storage add-on?
 
-**Kết quả cần đạt:** người học quản lý add-on như một phần của vận hành control plane: xác định đúng ownership và nguồn cấu hình, giữ inventory/version tương thích, thay đổi theo dependency và blast radius, backup đủ các lớp dữ liệu, thiết kế rollback/roll-forward thực tế, và xác nhận sức khỏe qua chức năng mà add-on cung cấp. Kubernetes liên tục reconcile trạng thái mong muốn, nhưng **khả năng phục hồi chỉ có thể tin cậy khi cấu hình, phần mềm, dữ liệu và hạ tầng ngoài cluster đều có phương án tái tạo đã được kiểm chứng**.
+**Expected outcome:** learners manage add-ons as part of control plane operations—establishing clear ownership and config sources, keeping inventories and compatibility matrices current, sequencing updates by dependencies and blast radius, backing up all data layers, designing realistic rollback/roll-forward plans, and verifying health through the actual capabilities each add-on delivers. Kubernetes continuously reconciles desired state, yet **recoverability is trustworthy only when configuration, software, data, and external infrastructure all have verified reproduction paths**.

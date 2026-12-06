@@ -1,21 +1,21 @@
-# Đăng nhập registry mà không đưa thông tin xác thực vào Compose YAML
+# Authenticating to a Registry Without Putting Credentials in Compose YAML
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Docker Compose có thể tải hoặc đẩy image private mà file `compose.yaml` không phải chứa username, password hoặc token.
-- Đăng nhập registry bằng Docker CLI theo cách tương tác hoặc qua `docker login --password-stdin`.
-- Hiểu nơi Docker CLI lưu credential, vai trò của credential store và các rủi ro liên quan đến file `config.json`.
-- Thiết kế bước đăng nhập cho máy phát triển, CI runner và môi trường nhiều Docker context.
-- Phân biệt credential **để pull/push image** với **runtime secrets** cho ứng dụng và **build secrets** cho BuildKit.
-- Xác minh quyền pull/push, xử lý các lỗi xác thực, phân quyền, DNS/TLS và cấu hình Docker CLI.
+- Explain why Docker Compose can pull or push private images without storing usernames, passwords, or tokens inside `compose.yaml`.
+- Log in to a registry using the Docker CLI interactively or via `docker login --password-stdin`.
+- Understand where the Docker CLI stores credentials, the role of credential stores, and risks associated with `config.json`.
+- Design login steps for developer machines, CI runners, and multi-context Docker environments.
+- Distinguish credentials **for pulling/pushing images** from **runtime secrets** for applications and **build secrets** for BuildKit.
+- Verify pull/push permissions and troubleshoot authentication, authorization, DNS/TLS, and Docker CLI configuration errors.
 
-Bài thuộc chương **Image và registry** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng dẫn khai báo, vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck; dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo và xử lý phụ thuộc, secrets, dữ liệu bền vững cùng các sự cố. Với image private, bước đăng nhập registry thuộc **môi trường vận hành Docker CLI**, trước khi image được tải và container được tạo.
+This lesson belongs to the **Images and Registries** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module teaches how to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; build reproducible development or integration testing stacks; and handle dependencies, secrets, persistent data, and failures. For private images, registry login belongs to the **Docker CLI operational environment**, prior to pulling images and creating containers.
 
-## 1. Image reference không phải thông tin đăng nhập
+## 1. An Image Reference Is Not a Login Credential
 
-Giả sử một dự án dùng API do tổ chức phát hành:
+Suppose a project uses an API published by the organization:
 
 ```yaml
 services:
@@ -25,27 +25,27 @@ services:
       - "127.0.0.1:8080:8080"
 ```
 
-| Phần image reference | Vai trò |
+| Image reference part | Role |
 | --- | --- |
-| `registry.example.com` | Địa chỉ registry host. |
-| `team/api` | Namespace/repository chứa image. |
-| `1.2.3` | Tag của image, có thể dịch chuyển nếu registry cho phép cập nhật cùng tag. |
+| `registry.example.com` | Registry host address. |
+| `team/api` | Namespace/repository containing the image. |
+| `1.2.3` | Image tag, which can move if the registry allows overwriting the same tag. |
 
-Compose biết **image nào cần dùng**. Khi image chưa có ở local, Docker cần kết nối registry để tải manifest và các layer. Với repository private, registry thường cần hai điều kiện:
+Compose knows **which image is needed**. When the image is not available locally, Docker must contact the registry to download manifests and layers. For private repositories, the registry typically requires two conditions:
 
-1. **Authentication:** biết danh tính người hoặc service account đang truy cập.
-2. **Authorization:** tài khoản đó có quyền `pull` hoặc `push` đối với repository cụ thể.
+1. **Authentication:** knowing the identity of the user or service account making the request.
+2. **Authorization:** that account has `pull` or `push` permissions on the specific repository.
 
-Đăng nhập thành công không bảo đảm có quyền truy cập mọi repository. Token chỉ có quyền đọc thường pull được image nhưng không được push; một tag có thể không tồn tại dù token hợp lệ.
+Successful login does not guarantee access to every repository. A read-only token can pull images but cannot push; a tag may also not exist even when the token is valid.
 
-File Compose nên mô tả *thành phần ứng dụng và tham chiếu image*, còn việc cấp credential cho Docker CLI nên được thực hiện **bên ngoài file YAML**, qua login, credential helper hoặc identity của hệ thống CI.
+The Compose file should describe *application components and image references*, while supplying credentials to the Docker CLI should happen **outside the YAML file**, via login, a credential helper, or a CI system identity.
 
-## 2. Vì sao không đặt registry token trong Compose YAML?
+## 2. Why Not Put Registry Tokens in Compose YAML?
 
-Ví dụ sau là **cách làm sai**, chỉ để phân tích:
+The following example is an **anti-pattern**, shown for analysis only:
 
 ```yaml
-# KHÔNG DÙNG cho môi trường thật.
+# DO NOT USE in real environments.
 services:
   api:
     image: registry.example.com/team/api:1.2.3
@@ -54,58 +54,58 @@ services:
       REGISTRY_PASSWORD: hardcoded-password
 ```
 
-`environment` là tập biến dành cho tiến trình **bên trong container**. Trước khi container được tạo, Docker đã phải xác thực để pull image private; vì thế hai biến trên **không phải** cơ chế đăng nhập registry của Docker CLI. Chúng còn làm lộ credential cho ứng dụng không cần dùng và có thể bị đọc từ file, log hoặc công cụ debug.
+`environment` defines variables for the process **inside the container**. Before the container is even created, Docker must authenticate to pull the private image; therefore, those two variables are **not** the Docker CLI's registry login mechanism. They also expose credentials to an application that does not need them and can be read from files, logs, or debugging tools.
 
-Tránh đặt registry password/token vào:
+Avoid placing registry passwords/tokens into:
 
-- `environment` hoặc `env_file` của service chỉ để phục vụ `pull`.
-- File `.env` được commit hoặc in ra log, kể cả khi YAML nội suy biến từ đó.
-- Top-level `secrets` của Compose **nếu mục đích duy nhất là pull image**: secrets được cấp cho container sau khi image đã tải.
-- Dockerfile `ARG`, `ENV`, `RUN echo ...` hoặc `COPY` file chứa token.
-- Đối số `docker login -p <token>` trên command line, có thể xuất hiện trong history/process/log.
-- Đường dẫn image có nhúng `username:password@`, hoặc file Docker CLI `config.json` trong Git/artifacts.
+- Service `environment` or `env_file` solely for `pull`.
+- Committed `.env` files or ones printed to logs, even if YAML interpolates variables from them.
+- Top-level Compose `secrets` **if the sole purpose is pulling images**: secrets are delivered to containers after the image has already been pulled.
+- Dockerfile `ARG`, `ENV`, `RUN echo ...`, or `COPY` of files containing tokens.
+- `docker login -p <token>` arguments on the command line, which can appear in shell history, process lists, or logs.
+- Image paths embedding `username:password@`, or Docker CLI `config.json` files committed to Git/artifacts.
 
-**Nguyên tắc:** file `compose.yaml` vẫn có thể được version control mà không có credential. Thành viên có quyền dùng môi trường/credential riêng để truy cập đúng registry.
+**Principle:** `compose.yaml` can remain under version control without credentials. Authorized team members use their own environment/credentials to access the appropriate registry.
 
-## 3. Đăng nhập với `docker login`
+## 3. Logging In with `docker login`
 
-### 3.1. Đăng nhập tương tác khi làm việc trên máy cá nhân
+### 3.1. Interactive Login on a Personal Machine
 
-Với registry tự quản lý hoặc của tổ chức:
+For a self-hosted or organizational registry:
 
 ```bash
 docker login registry.example.com
 ```
 
-Docker CLI yêu cầu thông tin phù hợp với registry, thường là username/password hoặc username/access token. Với Docker Hub:
+The Docker CLI prompts for information suited to the registry, usually username/password or username/access token. For Docker Hub:
 
 ```bash
 docker login
 ```
 
-Docker CLI hiện đại có thể mở luồng **device-code/browser sign-in** cho Docker Hub; nếu cần nhập username/token qua terminal, dùng `docker login -u <username>` theo chính sách của Docker Hub. Hãy xác nhận trang đăng nhập là của nhà cung cấp trước khi nhập thông tin nhạy cảm.
+Modern Docker CLI versions may initiate a **device-code/browser sign-in** flow for Docker Hub; if you need to enter a username/token in the terminal, use `docker login -u <username>` per Docker Hub policy. Verify the login page belongs to the provider before entering sensitive information.
 
-Lệnh login hoạt động với **Docker CLI của tài khoản đang chạy lệnh**, không tự sửa Compose YAML, không tạo container và không cần thay code.
+Login acts on the **Docker CLI of the account running the command**; it does not edit Compose YAML, create containers, or require code changes.
 
-### 3.2. Chỉ dùng hostname và port khi chỉ định registry
+### 3.2. Specify Only Hostname and Port for the Registry
 
 ```bash
 docker login registry.example.com
 docker login registry.example.com:5000
 ```
 
-Không thêm đường dẫn repository vào đối số đăng nhập:
+Do not include the repository path in the login argument:
 
 ```text
-Sai:  docker login registry.example.com/team/api
-Đúng: docker login registry.example.com
+Wrong:   docker login registry.example.com/team/api
+Correct: docker login registry.example.com
 ```
 
-Nếu image dùng `registry.example.com:5000/team/api:1.2.3`, phải đăng nhập đúng host **kèm cổng 5000**. Đừng nhầm hostname trong image với tên namespace `team` hoặc `api`. Docker Hub có một số quy ước địa chỉ lịch sử riêng, nhưng với registry private nên dùng hostname[:port] theo hướng dẫn chính thức của provider.
+If the image uses `registry.example.com:5000/team/api:1.2.3`, you must log in to the exact host **including port 5000**. Do not confuse the registry hostname with the `team` namespace or `api`. Docker Hub has some historical address conventions, while for private registries you should use `hostname[:port]` per the provider's official documentation.
 
-### 3.3. Dùng `--password-stdin` trong script và CI
+### 3.3. Use `--password-stdin` in Scripts and CI
 
-Khi token đã được secret manager/CI cấp cho biến môi trường, sử dụng:
+When a token is provided to environment variables by a secret manager/CI, use:
 
 ```bash
 printf '%s' "$REGISTRY_TOKEN" |
@@ -114,45 +114,45 @@ printf '%s' "$REGISTRY_TOKEN" |
     --password-stdin
 ```
 
-Giải thích:
+Explanation:
 
-- `REGISTRY_USER` và `REGISTRY_TOKEN` là **tên biến**, không phải credential được ghi trong script.
-- `printf '%s'` gửi token vào **pipe**, không in trực tiếp lên terminal khi pipe được nối tới Docker.
-- `--password-stdin` giúp tránh đặt token trong đối số CLI hoặc shell history.
-- Token trong environment vẫn là dữ liệu nhạy cảm, nên không bật `set -x` hoặc in `env`, `printenv`, `config.json` vào log CI.
-- Chỉ dùng token có phạm vi và thời hạn cần thiết; job chỉ pull image không cần token push.
+- `REGISTRY_USER` and `REGISTRY_TOKEN` are **variable names**, not credentials written into the script.
+- `printf '%s'` sends the token over a **pipe**, without printing it to the terminal when piped to Docker.
+- `--password-stdin` avoids placing tokens in CLI arguments or shell history.
+- Tokens in environment variables remain sensitive data, so do not enable `set -x` or print `env`, `printenv`, or `config.json` into CI logs.
+- Use tokens with only the necessary scope and lifetime; a pull-only job does not need push permissions.
 
-Trong PowerShell, khi biến môi trường đã được cung cấp an toàn:
+In PowerShell, once environment variables are securely populated:
 
 ```powershell
 $env:REGISTRY_TOKEN | docker login registry.example.com --username $env:REGISTRY_USER --password-stdin
 ```
 
-Không gõ trực tiếp giá trị token thật vào một lệnh `$env:REGISTRY_TOKEN = "..."` để lưu trong script hoặc shell history. Nếu có thể, sử dụng phương thức đăng nhập được tích hợp với hệ thống identity/credential helper của tổ chức.
+Do not type real token values directly in a `$env:REGISTRY_TOKEN = "..."` command saved in scripts or shell history. Where possible, use login methods integrated with your organization's identity system or credential helper.
 
-**Không làm:**
+**Do not do this:**
 
 ```bash
-# Tránh: giá trị bí mật xuất hiện trong lệnh.
+# Avoid: secret value appears directly in the command.
 docker login registry.example.com -u somebody -p my-secret-token
 ```
 
-Nguồn: [Docker Docs — docker login](https://docs.docker.com/reference/cli/docker/login/).
+Source: [Docker Docs — docker login](https://docs.docker.com/reference/cli/docker/login/).
 
-## 4. Credential sau login được lưu ở đâu?
+## 4. Where Are Credentials Stored After Login?
 
-Sau khi login, Docker CLI cần cách lấy lại credential cho những lần pull/push tiếp theo. Cách lưu phụ thuộc cấu hình máy.
+After logging in, the Docker CLI needs a way to retrieve credentials for subsequent pulls/pushes. Storage depends on the machine's configuration.
 
-| Cơ chế | Cách lưu/truy xuất | Nhận xét |
+| Mechanism | Storage/retrieval method | Notes |
 | --- | --- | --- |
-| **Docker Desktop** | Thường tích hợp kho credential/keychain của hệ điều hành. | Phù hợp máy phát triển Windows/macOS có Desktop. |
-| **`credsStore`** | Dùng credential helper mặc định cho registry. | Helper tương ứng phải được cài và chạy được. |
-| **`credHelpers`** | Chọn helper theo từng registry hostname. | Hữu ích nếu có nhiều registry/nhà cung cấp identity. |
-| **`auths` trong `config.json`** | Nếu không có helper, thông tin có thể được lưu theo định dạng Base64. | Base64 **không phải mã hóa**; cần bảo vệ file chặt chẽ. |
+| **Docker Desktop** | Typically integrates with the OS credential store/keychain. | Suitable for Windows/macOS dev machines with Desktop. |
+| **`credsStore`** | Uses a default credential helper for registries. | The corresponding helper must be installed and runnable. |
+| **`credHelpers`** | Selects a helper per registry hostname. | Useful when working with multiple registries/identity providers. |
+| **`auths` in `config.json`** | Without a helper, credentials may be stored in Base64 format. | Base64 **is not encryption**; protect the file strictly. |
 
-Docker CLI config thường đặt tại `~/.docker/config.json` trên Linux/macOS hoặc `%USERPROFILE%\.docker\config.json` trên Windows. Biến `DOCKER_CONFIG` hoặc cờ `--config` có thể thay đổi thư mục cấu hình mà CLI dùng.
+Docker CLI configuration typically resides at `~/.docker/config.json` on Linux/macOS or `%USERPROFILE%\.docker\config.json` on Windows. The `DOCKER_CONFIG` variable or `--config` flag changes the configuration directory used by the CLI.
 
-Ví dụ minh họa **cấu trúc** (không chứa mật khẩu):
+Illustrative **structure** example (contains no passwords):
 
 ```json
 {
@@ -163,23 +163,23 @@ Ví dụ minh họa **cấu trúc** (không chứa mật khẩu):
 }
 ```
 
-Đây là ví dụ định dạng, **không phải cấu hình mặc định nên sao chép**. Helper phải có binary tương ứng như `docker-credential-<name>` trong `PATH`, nếu không login hoặc pull có thể báo lỗi “executable file not found”. Trên Linux không dùng Docker Desktop, các helper như `pass` hoặc `secretservice` cần được cấu hình phù hợp; không mặc định rằng chúng đã có.
+This is a format example, **not a default configuration to copy**. A helper requires a corresponding `docker-credential-<name>` binary in `PATH`, otherwise login or pull can fail with "executable file not found." On Linux without Docker Desktop, helpers such as `pass` or `secretservice` must be configured appropriately; do not assume they are already present.
 
-**Không đăng hoặc commit `config.json`.** File có thể chứa credential registry và thông tin xác thực proxy. Đừng “kiểm tra login” bằng cách mở rồi chụp ảnh toàn bộ file đó.
+**Do not publish or commit `config.json`.** The file can contain registry credentials and proxy authentication info. Do not "verify login" by opening and screenshotting the entire file.
 
-### 4.1. `docker logout` và vòng đời token
+### 4.1. `docker logout` and Token Lifecycle
 
 ```bash
 docker logout registry.example.com
 ```
 
-Lệnh logout gỡ credential registry đã lưu trong cấu hình/helper mà Docker CLI đang dùng. Nó **không nhất thiết thu hồi access token ở phía registry**. Nếu token bị lộ, cần revoke/rotate tại nhà cung cấp. Trên máy dùng chung, logout cũng có thể ảnh hưởng các lệnh khác dùng cùng `DOCKER_CONFIG`.
+`logout` removes stored registry credentials from the configuration/helper used by the Docker CLI. It **does not necessarily revoke the access token on the registry side**. If a token is leaked, revoke/rotate it at the provider. On shared hosts, logging out may also affect other commands sharing the same `DOCKER_CONFIG`.
 
-Nguồn: [Docker Docs — Docker CLI configuration](https://docs.docker.com/reference/cli/docker/).
+Source: [Docker Docs — Docker CLI configuration](https://docs.docker.com/reference/cli/docker/).
 
-## 5. Compose pull image private mà không có password trong YAML
+## 5. Compose Pulling Private Images Without Passwords in YAML
 
-Ví dụ một stack gồm API private và PostgreSQL public:
+Example stack combining a private API and public PostgreSQL:
 
 ```yaml
 name: registry-example
@@ -220,40 +220,40 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Ví dụ có bốn ý cần chú ý:
+Four key points in this example:
 
-1. `image` của `api` chỉ nêu registry/repository/tag; **không chứa token**. Registry host là placeholder; trước khi pull thật phải thay bằng địa chỉ/repository được cấp quyền.
-2. API và database là hai service; `depends_on.condition: service_healthy` dùng để chờ DB sẵn sàng ban đầu, không liên quan tới login.
-3. `db_password` là **runtime secret cho PostgreSQL**, được mount thành file khi container chạy. Nó không làm Docker CLI có quyền pull API.
-4. Named volume `db_data` giữ dữ liệu DB qua việc tái tạo container, độc lập với nơi Docker lưu registry credential.
+1. `api`'s `image` specifies only the registry/repository/tag; it **contains no token**. The registry host is a placeholder; before an actual pull, replace it with an authorized address/repository.
+2. API and database are separate services; `depends_on.condition: service_healthy` waits for the DB to become ready initially and is unrelated to login.
+3. `db_password` is a **runtime secret for PostgreSQL**, mounted as a file when the container runs. It does not grant the Docker CLI permission to pull the API image.
+4. Named volume `db_data` persists DB data across container recreations, independent of where Docker stores registry credentials.
 
-Quy trình dùng khi có registry và image hợp lệ:
+Workflow when you have a valid registry and image:
 
 ```bash
-# Đăng nhập bằng cơ chế mà tổ chức cấp quyền.
+# Authenticate using the mechanism authorized by your organization.
 docker login registry.example.com
 
-# Xác minh tệp Compose hợp lệ, không cần pull.
+# Validate the Compose file without pulling.
 docker compose config --quiet
 docker compose config --images
 
-# Pull riêng image API private.
+# Pull only the private API image.
 docker compose pull api
 
-# Khi Docker Engine, secret và ứng dụng đã sẵn sàng:
+# Once Docker Engine, secrets, and app are ready:
 docker compose up -d
 docker compose ps
 ```
 
-`docker compose pull api` chứng minh Docker có quyền lấy image được chỉ định, **không tạo container**. `docker compose up -d` mới tạo/start hoặc recreate container theo trạng thái hiện tại; nếu image thiếu, lệnh có thể cần pull theo chính sách image.
+`docker compose pull api` verifies Docker has permission to retrieve the specified image; it **does not create containers**. `docker compose up -d` creates/starts or recreates containers based on current state; if an image is missing, it may pull according to image policy.
 
-Nếu registry cập nhật nội dung của cùng tag, việc chạy `up` đơn thuần không bảo đảm đã kéo bản mới nhất. Có thể chủ động `docker compose pull api` rồi `docker compose up -d api`, hoặc cân nhắc `docker compose up -d --pull always api` nếu version CLI hỗ trợ.
+If the registry updates the contents of the same tag, simply running `up` does not guarantee pulling the latest version. You can explicitly run `docker compose pull api` then `docker compose up -d api`, or consider `docker compose up -d --pull always api` if supported by your CLI version.
 
-**Lưu ý giới hạn:** `docker compose config --quiet` chỉ xác minh cú pháp/mô hình, **không xác minh quyền registry hoặc sự tồn tại của image**. `Login Succeeded` cũng không chứng minh token có quyền đọc mọi repository.
+**Limitation note:** `docker compose config --quiet` only validates syntax/model; it **does not verify registry permissions or image existence**. `Login Succeeded` also does not prove the token has read access to every repository.
 
-## 6. Build và push image bằng Compose với credential ngoài YAML
+## 6. Building and Pushing Images via Compose with Credentials Outside YAML
 
-Với một service được build từ source:
+For a service built from source:
 
 ```yaml
 services:
@@ -264,33 +264,33 @@ services:
       dockerfile: Dockerfile
 ```
 
-Đây là cấu hình hợp lệ về cấu trúc khi thư mục `./api` có Dockerfile. Để phát hành:
+This is structurally valid when `./api` contains a Dockerfile. To publish:
 
 ```bash
-# Dùng token có quyền push vào team/api.
+# Use a token with push permission to team/api.
 docker login registry.example.com
 
-# Build image từ source, gắn tên/tag trong trường image.
+# Build the image from source, tagging it with the image field.
 docker compose build api
 
-# Đẩy image đã build lên registry.
+# Push the built image to the registry.
 docker compose push api
 ```
 
-Image reference chỉ định nơi push. Quyền push được quyết định bởi credential registry của người/CI chạy Docker CLI, không phải bởi biến nào đó trong `compose.yaml`.
+The image reference specifies where to push. Push permission is determined by the registry credentials of the user/CI running the Docker CLI, not by any variable inside `compose.yaml`.
 
-| Trường hợp | Quyền cần cấp |
+| Use case | Required permissions |
 | --- | --- |
-| Máy dev tải image để chạy | Đọc/pull repository cần dùng. |
-| CI chạy integration test | Đọc/pull image test, có thể cần quyền riêng với base image của quá trình build. |
-| CI phát hành image | Ghi/push vào đúng repository/tag, không nhất thiết là quyền admin toàn registry. |
-| Quản trị registry | Quyền quản trị policy/người dùng/token riêng; không dùng làm token mặc định của job. |
+| Developer machine pulling image to run | Read/pull on needed repositories. |
+| CI running integration tests | Read/pull test images; may need separate permissions for build base images. |
+| CI publishing images | Write/push to the target repository/tag, not necessarily full registry admin. |
+| Registry administration | Separate policy/user/token admin rights; do not use as the default job token. |
 
-Tên scope cụ thể phụ thuộc provider như Docker Hub, GHCR, Harbor, Artifactory, ECR, ACR hoặc Artifact Registry. **Đăng nhập thành công + pull thành công** không tự chứng minh có quyền push.
+Exact scope names depend on the provider such as Docker Hub, GHCR, Harbor, Artifactory, ECR, ACR, or Artifact Registry. **Successful login + successful pull** does not automatically prove push permission.
 
-### 6.1. Tag và khả năng tái tạo
+### 6.1. Tags and Reproducibility
 
-Tag `latest` hoặc `stable` có thể bị gắn lại sang một image khác. Dùng tag phát hành bất biến hoặc pin image theo digest khi môi trường yêu cầu tính tái tạo cao:
+Tags like `latest` or `stable` can be reassigned to another image. Use immutable release tags or pin images by digest when high reproducibility is required:
 
 ```yaml
 services:
@@ -298,83 +298,83 @@ services:
     image: registry.example.com/team/api@sha256:<valid-digest>
 ```
 
-`<valid-digest>` là ký hiệu minh họa, phải thay bằng digest thật. Dù dùng digest, private registry vẫn yêu cầu quyền đọc.
+`<valid-digest>` is illustrative notation and must be replaced with an actual digest. Even when using a digest, a private registry still requires read permission.
 
-## 7. CI/CD: cấp token qua secret store
+## 7. CI/CD: Supplying Tokens via Secret Store
 
-CI thường không có terminal tương tác; không thể giả định token đăng nhập trên laptop đã có trong runner. Workflow phổ biến:
+CI typically lacks an interactive terminal; you cannot assume the login token on your laptop exists on the runner. Common workflow:
 
-1. Provider CI cấp một token giới hạn quyền và thời gian sống qua secret store, service account hoặc cơ chế identity của registry.
-2. Job đưa token vào stdin của `docker login`, **không viết vào YAML hoặc command argument**.
-3. Docker CLI dùng credential của runner để `pull`, `build` hoặc `push`.
-4. Runner dọn thông tin xác thực theo chính sách sau job; nếu token bị lộ thì thu hồi ở provider.
+1. The CI provider issues a scoped, time-limited token via a secret store, service account, or registry identity federation mechanism.
+2. The job pipes the token into `docker login` via stdin, **never writing it to YAML or command arguments**.
+3. The Docker CLI uses the runner's credentials to `pull`, `build`, or `push`.
+4. The runner cleans up credentials per policy after the job; if a token is exposed, revoke it at the provider.
 
-Khung Bash minh họa, giả định `REGISTRY_USER` và `REGISTRY_TOKEN` đã được CI secret store cung cấp:
+Illustrative Bash outline, assuming `REGISTRY_USER` and `REGISTRY_TOKEN` are supplied by the CI secret store:
 
 ```bash
 set -e
 
-# Không bật set -x hoặc in biến môi trường xung quanh bước login.
+# Do not enable set -x or print environment variables around login.
 printf '%s' "$REGISTRY_TOKEN" |
   docker login registry.example.com \
     --username "$REGISTRY_USER" \
     --password-stdin
 
-# Thay compose.ci.yaml bằng override thực sự tồn tại.
+# Replace compose.ci.yaml with an override that actually exists.
 docker compose -f compose.yaml -f compose.ci.yaml -p api_ci config --quiet
 
-# Pull image private trước khi chạy kiểm thử tích hợp.
+# Pull private images before running integration tests.
 docker compose -f compose.yaml -f compose.ci.yaml -p api_ci pull
 docker compose -f compose.yaml -f compose.ci.yaml -p api_ci up -d
 docker compose -f compose.yaml -f compose.ci.yaml -p api_ci ps
 
-# Khi test/kiểm tra hoàn tất, dọn đúng project và context.
+# When tests/checks complete, clean up the exact project and context.
 docker compose -f compose.yaml -f compose.ci.yaml -p api_ci down
 ```
 
-Khung trên tập trung vào việc đặt **đúng bước xác thực**; pipeline thật cần thêm bước chạy test, đánh giá kết quả và cleanup ngay cả khi một bước lỗi. Không thêm `down -v` khi mục tiêu giữ dữ liệu bền vững, và tách project name/host port cho các CI job chạy song song.
+This outline focuses on placing the **authentication step properly**; a real pipeline needs test execution, result evaluation, and cleanup even if a step fails. Do not add `down -v` when persistent data should be kept, and isolate project names/host ports for concurrent CI jobs.
 
-### 7.1. Docker config tạm cho mỗi CI job
+### 7.1. Temporary Docker Config per CI Job
 
-Khi CI dùng runner chia sẻ, nên chọn một thư mục Docker CLI config **riêng, tạm thời, phân quyền chặt chẽ** qua `DOCKER_CONFIG`:
+When CI uses shared runners, pick a **dedicated, temporary, tightly permissioned** Docker CLI config directory via `DOCKER_CONFIG`:
 
 ```bash
-# Được CI cung cấp một thư mục có thật, chỉ job này sử dụng.
+# Provided by CI as a real directory used exclusively by this job.
 export DOCKER_CONFIG="$CI_TEMP_DOCKER_CONFIG_DIR"
 
 printf '%s' "$REGISTRY_TOKEN" |
   docker login registry.example.com -u "$REGISTRY_USER" --password-stdin
 ```
 
-`CI_TEMP_DOCKER_CONFIG_DIR` là tên biến minh họa; hệ CI phải cấp thư mục hợp lệ hoặc tạo nó an toàn trước khi đăng nhập. Trong trường hợp không có credential helper, token có thể được lưu trong `config.json` bên trong thư mục này. Không cache, upload hay tái sử dụng thư mục giữa các job không tin cậy.
+`CI_TEMP_DOCKER_CONFIG_DIR` is an illustrative variable name; the CI system must supply a valid directory or create it securely before login. Without a credential helper, the token may be written to `config.json` inside that directory. Do not cache, upload, or reuse that directory across untrusted jobs.
 
-Đừng quên ba nguyên tắc:
+Remember three principles:
 
-- **Quyền tối thiểu:** job chỉ pull dùng read-only; job publish dùng token push đúng repository.
-- **Không ghi log bí mật:** tránh `set -x`, `echo "$REGISTRY_TOKEN"`, `env`, `printenv` và việc đính kèm `config.json` vào artifact.
-- **Vòng đời ngắn:** ưu tiên token/identity ngắn hạn, dọn environment/config sau job theo cơ chế CI, thu hồi token ở provider khi bị lộ.
+- **Least privilege:** pull-only jobs use read-only tokens; publish jobs use push tokens scoped to the right repository.
+- **Never log secrets:** avoid `set -x`, `echo "$REGISTRY_TOKEN"`, `env`, `printenv`, and attaching `config.json` to artifacts.
+- **Short lifespan:** prefer short-lived tokens/identities, clean up env/config after the job per CI mechanisms, and revoke tokens at the provider if compromised.
 
-### 7.2. Remote Docker context, user root và WSL
+### 7.2. Remote Docker Contexts, Root User, and WSL
 
-Các môi trường có thể nhìn thấy credential **khác nhau**:
+Different environments can see **different** credentials:
 
-- `docker context show` cho biết CLI đang kết nối daemon local hay remote; context không phải registry login. Daemon/builder phải truy cập được registry qua mạng và TLS.
-- Trên Linux, `docker login` của user thường rồi `sudo docker compose pull` có thể lỗi vì root đọc `DOCKER_CONFIG`/home khác. Sử dụng cùng người dùng và cơ chế quản lý quyền được phê duyệt; không sao chép token bừa bãi sang root.
-- PowerShell Windows và Bash trong WSL 2 có thể dùng cùng Docker Desktop daemon nhưng **khác Docker CLI config/helper**. Hãy login trong terminal/job thực sự chạy `docker compose pull`.
+- `docker context show` indicates whether the CLI connects to a local or remote daemon; a context is not a registry login. The daemon/builder must also be able to reach the registry over the network and TLS.
+- On Linux, running `docker login` as a regular user followed by `sudo docker compose pull` can fail because root reads a different `DOCKER_CONFIG`/home directory. Use the same user and approved privilege-management mechanisms; do not carelessly copy tokens to root.
+- Windows PowerShell and Bash in WSL 2 may share the same Docker Desktop daemon yet have **different Docker CLI configs/helpers**. Log in inside the terminal/job that actually runs `docker compose pull`.
 
-Trước khi kết luận lỗi registry, xác định **user/DOCKER_CONFIG**, **Docker context** và **hostname/repository của image**.
+Before concluding a registry error, check **user/DOCKER_CONFIG**, **Docker context**, and the **image hostname/repository**.
 
-## 8. Registry credential khác BuildKit secret và Compose secret
+## 8. Registry Credentials Differ from BuildKit Secrets and Compose Secrets
 
-Một stack có thể có tới ba loại bí mật, phục vụ ba giai đoạn khác nhau:
+A stack can involve up to three types of secrets serving three distinct stages:
 
-| Giai đoạn | Bí mật dùng cho việc gì? | Cơ chế phù hợp |
+| Stage | What is the secret used for? | Appropriate mechanism |
 | --- | --- | --- |
-| **Pull/push image** | Docker/Buildx nói chuyện với registry private | `docker login`, credential helper hoặc cơ chế identity của provider. |
-| **Build image** | Dockerfile tải dependency từ package repository private | BuildKit build secret/secret mount; không đưa token vào `ARG`/`ENV` hoặc `COPY`. |
-| **Runtime** | API hoặc DB cần mật khẩu/token khi container chạy | Compose `secrets` hoặc secret store của nền tảng runtime. |
+| **Pull/push image** | Docker/Buildx communicating with a private registry | `docker login`, credential helper, or provider identity mechanism. |
+| **Build image** | Dockerfile downloading dependencies from a private package repository | BuildKit build secret / secret mount; do not put tokens in `ARG`/`ENV` or `COPY`. |
+| **Runtime** | API or DB needing passwords/tokens when the container runs | Compose `secrets` or the runtime platform's secret store. |
 
-Một ví dụ runtime secret:
+Example of a runtime secret:
 
 ```yaml
 services:
@@ -390,17 +390,17 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Việc định nghĩa `db_password` **không thay thế** đăng nhập registry trước bước pull. Ngược lại, `docker login` không tự cấp mật khẩu database cho container.
+Defining `db_password` **does not replace** registry login prior to pulling. Conversely, `docker login` does not automatically supply database passwords to containers.
 
-Với build có dependency riêng cần token, xem [Docker Build secrets](https://docs.docker.com/build/building/secrets/) để truyền token bằng secret mount đúng phạm vi bước build. Buildx cũng sử dụng cấu hình credential của Docker khi lấy/push image từ registry. Không nhầm hai cơ chế này.
+For builds with private dependencies needing tokens, see [Docker Build secrets](https://docs.docker.com/build/building/secrets/) to pass tokens via secret mounts scoped strictly to the build step. Buildx also uses Docker's credential configuration when pulling/pushing registry images. Do not confuse these mechanisms.
 
-## 9. Thực hành: chứng minh YAML không chứa credential
+## 9. Practice: Proving YAML Contains No Credentials
 
-Bài thực hành gồm bước tĩnh không cần registry private và bước pull thật dành cho người có tài khoản được cấp quyền.
+This exercise includes static steps requiring no private registry and live pull steps for anyone with an authorized account.
 
-### 9.1. Chuẩn bị file
+### 9.1. Prepare the File
 
-Tạo thư mục `compose-registry-lab` với `compose.yaml`:
+Create directory `compose-registry-lab` with `compose.yaml`:
 
 ```yaml
 name: registry-lab
@@ -417,9 +417,9 @@ networks:
   app_net:
 ```
 
-`registry.example.com/training/api:1.0.0` là **placeholder**, không phải image học viên chắc chắn có thể pull. Chỉ dùng để luyện đọc cấu hình; muốn thử live phải thay bằng registry/repository/tag thật đã được cấp.
+`registry.example.com/training/api:1.0.0` is a **placeholder**, not an image learners are guaranteed to be able to pull. Use it only to practice reading config; to test live, replace it with a real registry/repository/tag you have been granted access to.
 
-### 9.2. Kiểm tra tĩnh, chưa cần đăng nhập
+### 9.2. Static Check Without Logging In
 
 ```bash
 docker compose version
@@ -427,27 +427,27 @@ docker compose config --quiet
 docker compose config --images
 ```
 
-Kỳ vọng `config --quiet` thành công và `config --images` liệt kê image private đã khai báo. **Không có username/token trong YAML hoặc output cần nộp.** Các lệnh tĩnh này không chứng minh image tồn tại hoặc quyền pull đã đủ.
+Expected: `config --quiet` succeeds and `config --images` lists the declared private image. **No username or token appears in the YAML or the output to submit.** These static checks do not prove the image exists or that pull permissions are sufficient.
 
-### 9.3. Thực hành login và pull khi có quyền
+### 9.3. Practice Login and Pull When Authorized
 
-Với token thử nghiệm read-only từ secret store, trong Bash:
+With a read-only test token from a secret store, in Bash:
 
 ```bash
 printf '%s' "$REGISTRY_TOKEN" |
   docker login registry.example.com -u "$REGISTRY_USER" --password-stdin
 ```
 
-Sau khi thay image reference bằng giá trị thật:
+After replacing the image reference with a real value:
 
 ```bash
 docker compose pull api
 docker image ls
 ```
 
-Kỳ vọng `docker compose pull api` thành công với repository được phép đọc. Lệnh `docker image ls` cho thấy image local, nhưng không chứng minh quyền với repository khác.
+Expected: `docker compose pull api` succeeds for a repository you have read access to. `docker image ls` shows local images, but does not prove access to other repositories.
 
-Nếu image có thể chạy độc lập và Docker Engine đã sẵn sàng:
+If the image can run standalone and Docker Engine is ready:
 
 ```bash
 docker compose up -d api
@@ -455,42 +455,42 @@ docker compose ps
 docker compose down
 ```
 
-Một image pull được nhưng container có thể không chạy vì thiếu config, secret, network, port hoặc kiến trúc CPU tương thích. Đó là lỗi **runtime**, cần xử lý riêng.
+An image may pull cleanly yet fail to start because of missing config, secrets, networks, ports, or CPU architecture compatibility. That is a **runtime** error and must be addressed separately.
 
-### 9.4. Nộp bằng chứng mà không lộ bí mật
+### 9.4. Submitting Evidence Without Leaking Secrets
 
-Ghi lại loại registry, image reference (ẩn namespace nếu thuộc nội bộ nhạy cảm), kết quả `config --quiet` và `pull`, cùng thông báo lỗi đã được làm sạch nếu có. Không nộp token, password, `config.json` hay ảnh terminal hiển thị secret.
+Record the registry type, image reference (masking internal sensitive namespaces if applicable), `config --quiet` and `pull` results, and sanitized error messages if any. Never submit tokens, passwords, `config.json`, or terminal screenshots exposing secrets.
 
-Khi xong, nếu cần đăng xuất khỏi tài khoản thử:
+When done, if you need to log out of the test account:
 
 ```bash
 docker logout registry.example.com
 ```
 
-Logout xóa credential local phù hợp, không đảm bảo thu hồi token phía registry.
+Logout deletes the matching local credential without necessarily revoking the token at the registry.
 
-## 10. Lỗi thường gặp và xử lý
+## 10. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `unauthorized`, HTTP 401 | Chưa login, token sai/hết hạn, CLI dùng config khác. | Login đúng hostname, kiểm tra token hợp lệ và user/`DOCKER_CONFIG`. |
-| `denied` hoặc HTTP 403 | Danh tính hợp lệ nhưng thiếu quyền pull/push repository. | Kiểm tra policy, namespace và scope của token. |
-| `manifest unknown`, `not found` | Sai image/repository/tag hoặc registry che resource thiếu quyền. | Đối chiếu image reference và quyền thực tế với provider. |
-| `no basic auth credentials` | Docker/Buildx không tìm thấy credential phù hợp. | Kiểm tra login, helper, CI config và registry host. |
-| `error getting credentials`, `docker-credential-... not found` | Helper được cấu hình nhưng thiếu binary/không truy cập keychain được. | Kiểm tra `credsStore`/`credHelpers`, `PATH` và helper hiện có. |
-| `x509: certificate signed by unknown authority` | Registry dùng CA chưa được tin cậy. | Cài CA/chuỗi chứng chỉ hợp lệ theo hướng dẫn Docker/provider; không bỏ kiểm tra TLS để chữa tạm. |
-| `connection refused`, `timeout`, lỗi DNS | Sai host/port, proxy, firewall, mạng hoặc registry không hoạt động. | Kiểm tra kết nối mạng từ Docker daemon/builder và CLI, DNS/TLS. |
-| HTTP 429/`toomanyrequests` | Registry giới hạn pull. | Xem quota, giảm pull lặp, dùng mirror/cache được cho phép. |
-| Login thành công nhưng Compose pull lỗi | Sai hostname, thiếu quyền repository, tag không tồn tại, khác user. | Kiểm tra image reference, token scope, `DOCKER_CONFIG` và terminal chạy lệnh. |
-| PowerShell login được, WSL không | Cấu hình Docker CLI/credential helper khác nhau. | Login/thiết lập helper trong môi trường thực sự chạy Compose. |
-| Pull được nhưng `up` lỗi | Lỗi daemon, image architecture, file secret, mount, port hoặc ứng dụng. | Kiểm tra `docker compose ps`/`logs` và cấu hình runtime. |
-| Pull được nhưng push bị từ chối | Token chỉ có quyền read hoặc repository policy chặn push. | Dùng đúng credential publish với scope write giới hạn. |
+| `unauthorized`, HTTP 401 | Not logged in, wrong/expired token, CLI using a different config. | Log in to the right hostname, check token validity and user/`DOCKER_CONFIG`. |
+| `denied` or HTTP 403 | Valid identity, but missing repository pull/push permissions. | Check policy, namespace, and token scope. |
+| `manifest unknown`, `not found` | Wrong image/repository/tag, or registry hides unauthorized resources. | Verify image reference and actual permissions with the provider. |
+| `no basic auth credentials` | Docker/Buildx found no matching credentials. | Check login, helper, CI config, and registry host. |
+| `error getting credentials`, `docker-credential-... not found` | Helper configured, but binary missing or keychain inaccessible. | Check `credsStore`/`credHelpers`, `PATH`, and available helpers. |
+| `x509: certificate signed by unknown authority` | Registry uses an untrusted CA. | Install valid CA/certificate chain per Docker/provider docs; do not disable TLS verification as a workaround. |
+| `connection refused`, `timeout`, DNS error | Wrong host/port, proxy, firewall, network, or registry down. | Check network connectivity from Docker daemon/builder and CLI, DNS/TLS. |
+| HTTP 429/`toomanyrequests` | Registry pull rate limit exceeded. | Check quota, reduce repeated pulls, use an approved mirror/cache. |
+| Login succeeds, but Compose pull fails | Wrong hostname, missing repo permissions, non-existent tag, different user. | Check image reference, token scope, `DOCKER_CONFIG`, and active terminal. |
+| PowerShell login works, WSL does not | Different Docker CLI / credential helper configurations. | Log in / configure helper in the environment actually running Compose. |
+| Pull succeeds, `up` fails | Daemon issue, image architecture, secret file, mount, port, or application bug. | Check `docker compose ps`/`logs` and runtime configuration. |
+| Pull succeeds, push rejected | Token has read-only scope or repository policy blocks pushes. | Use an appropriate publish credential with limited write scope. |
 
-**Phân biệt lỗi xác thực với lỗi hạ tầng:** không sửa Compose YAML để “chữa” HTTP 401; không đăng nhập lại để sửa file mount bị thiếu; không tắt TLS để che lỗi chứng chỉ.
+**Separate authentication errors from infrastructure errors:** do not edit Compose YAML to "fix" HTTP 401; do not re-login to fix a missing mount file; do not disable TLS to mask certificate errors.
 
-## 11. Tình huống tự đánh giá
+## 11. Self-Assessment Scenarios
 
-### Tình huống 1 — Có secret nhưng không pull được image
+### Scenario 1 — Has `secrets` but Cannot Pull Image
 
 ```yaml
 services:
@@ -504,50 +504,50 @@ secrets:
     file: ./secrets/registry-token.txt
 ```
 
-**Hỏi:** Vì sao `docker compose pull api` vẫn có thể báo `unauthorized`?
+**Question:** Why can `docker compose pull api` still report `unauthorized`?
 
-**Đáp án:** `secrets` ở đây được cấp cho container sau khi image đã pull, không cấp cho Docker CLI để xác thực với registry. Cần login/credential helper đúng host và repository.
+**Answer:** `secrets` here is mounted into the container after the image is pulled, not supplied to the Docker CLI to authenticate with the registry. You need login / a credential helper configured for the right host and repository.
 
-### Tình huống 2 — Login thành công nhưng bị từ chối push
+### Scenario 2 — Login Succeeds, Push Denied
 
-`docker login registry.example.com` báo thành công, `docker compose pull api` thành công, nhưng `docker compose push api` trả `denied`.
+`docker login registry.example.com` succeeds and `docker compose pull api` succeeds, yet `docker compose push api` returns `denied`.
 
-**Đáp án:** Token có thể chỉ có quyền đọc. Kiểm tra scope write/push của repository và policy registry. Không tăng quyền bằng cách đặt token admin vào YAML.
+**Answer:** The token may only have read permissions. Check repository write/push scopes and registry policies. Do not escalate permissions by placing an admin token in YAML.
 
-### Tình huống 3 — CI runner không thấy login của laptop
+### Scenario 3 — CI Runner Cannot See Laptop Login
 
-Người phát triển đã login trên Docker Desktop, còn CI runner Linux báo `no basic auth credentials`.
+A developer is logged in on Docker Desktop, while a Linux CI runner reports `no basic auth credentials`.
 
-**Đáp án:** Docker CLI trên runner có user/config riêng; phải cấp credential CI thông qua secret store, OIDC hoặc robot token, rồi login ở runner bằng stdin hoặc helper. Không sao chép `~/.docker/config.json` của người phát triển sang CI.
+**Answer:** The Docker CLI on the runner has its own user/config; supply CI credentials via a secret store, OIDC, or robot token, then log in on the runner via stdin or a helper. Do not copy a developer's `~/.docker/config.json` into CI.
 
-### Tình huống 4 — Stack cần ba loại bí mật
+### Scenario 4 — Stack Needs Three Types of Secrets
 
-Ứng dụng cần pull API image private, tải npm dependency từ repository private lúc build và kết nối PostgreSQL lúc chạy.
+An app needs to pull a private API image, download npm dependencies from a private registry at build time, and connect to PostgreSQL at runtime.
 
-**Đáp án:** Registry credential qua Docker CLI/helper; npm token qua BuildKit build secret; password DB qua Compose runtime secret hoặc secret manager. Không gộp ba nhu cầu vào một biến môi trường trong Compose YAML.
+**Answer:** Registry credentials via Docker CLI/helper; npm token via BuildKit build secret; DB password via Compose runtime secret or secret manager. Do not combine all three needs into one environment variable in Compose YAML.
 
-### Tình huống 5 — Chẩn đoán đúng lớp lỗi
+### Scenario 5 — Diagnosing the Right Error Layer
 
-`docker compose pull api` thành công nhưng `docker compose up -d` thất bại vì volume không mount được.
+`docker compose pull api` succeeds, yet `docker compose up -d` fails because a volume cannot be mounted.
 
-**Đáp án:** Quyền truy cập registry cho image đã được xác minh. Lỗi mới thuộc host/runtime, kiểm tra đường dẫn, quyền mount và Docker context. Không cần thay credential registry để giải quyết.
+**Answer:** Registry access for the image is already verified. The new error is at the host/runtime layer—check paths, mount permissions, and Docker context. Changing registry credentials is not needed to resolve this.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- Tôi đăng nhập và pull được image private **không ghi username/password/token vào Compose YAML**.
-- Tôi biết hostname[:port] của registry khác với namespace/repository trong image reference.
-- Tôi dùng `--password-stdin` hoặc credential helper thay vì truyền token trực tiếp trên command line.
-- Tôi kiểm soát `DOCKER_CONFIG`, CI secret store, quyền token và dọn thông tin xác thực khi kết thúc job.
-- Tôi phân biệt registry credential, runtime secret và BuildKit secret.
-- Tôi phân biệt lỗi 401/403, tag không tồn tại, lỗi helper/TLS/mạng và lỗi runtime.
-- Tôi biết `docker logout` không nhất thiết thu hồi token tại registry provider.
+- I can log in and pull private images **without writing usernames/passwords/tokens into Compose YAML**.
+- I know how registry `hostname[:port]` differs from namespace/repository in an image reference.
+- I use `--password-stdin` or a credential helper instead of passing tokens directly on the command line.
+- I manage `DOCKER_CONFIG`, CI secret stores, token scopes, and clean up credentials at job end.
+- I distinguish registry credentials, runtime secrets, and BuildKit secrets.
+- I distinguish 401/403 errors, missing tags, helper/TLS/network issues, and runtime errors.
+- I know `docker logout` does not necessarily revoke tokens at the registry provider.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — docker login](https://docs.docker.com/reference/cli/docker/login/) — đăng nhập registry, `--password-stdin`, credential store và hostname.
-- [Docker Docs — Docker CLI configuration](https://docs.docker.com/reference/cli/docker/) — `config.json`, `credsStore`, `credHelpers` và `DOCKER_CONFIG`.
-- [Docker Docs — docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/) — image từ private registry.
-- [Docker Docs — docker compose pull](https://docs.docker.com/reference/cli/docker/compose/pull/), [up](https://docs.docker.com/reference/cli/docker/compose/up/) và [push](https://docs.docker.com/reference/cli/docker/compose/push/) — pull, chạy và đẩy image.
-- [Docker Docs — Registry authentication for builds](https://docs.docker.com/build/building/registry-auth/) — credential của Docker/Buildx khi pull/push image.
-- [Docker Docs — Manage secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/) — secret cho runtime và build.
-- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/) — cung cấp dữ liệu bí mật cho bước build mà không để lại trong image.
+- [Docker Docs — docker login](https://docs.docker.com/reference/cli/docker/login/) — registry login, `--password-stdin`, credential stores, and hostnames.
+- [Docker Docs — Docker CLI configuration](https://docs.docker.com/reference/cli/docker/) — `config.json`, `credsStore`, `credHelpers`, and `DOCKER_CONFIG`.
+- [Docker Docs — docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/) — images from private registries.
+- [Docker Docs — docker compose pull](https://docs.docker.com/reference/cli/docker/compose/pull/), [up](https://docs.docker.com/reference/cli/docker/compose/up/), and [push](https://docs.docker.com/reference/cli/docker/compose/push/) — pulling, running, and pushing images.
+- [Docker Docs — Registry authentication for builds](https://docs.docker.com/build/building/registry-auth/) — Docker/Buildx credentials when pulling/pushing images.
+- [Docker Docs — Manage secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/) — runtime and build secrets.
+- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/) — supplying secrets to the build step without leaving them in the image.

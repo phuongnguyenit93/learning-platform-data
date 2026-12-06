@@ -1,152 +1,152 @@
-# So sánh container, máy ảo và tiến trình chạy trực tiếp trên máy chủ
+# Comparing Containers, Virtual Machines, and Processes Running Directly on a Host
 
-Trong chương **Nền tảng container hóa và lựa chọn mô hình triển khai**, bài học này giúp xác định nên chạy ứng dụng dưới dạng tiến trình trên máy chủ, đóng gói thành container hay triển khai trong máy ảo. Đây là quyết định nền tảng vì nó ảnh hưởng đến cách đóng gói phần mềm, mức độ cô lập, khả năng sử dụng tài nguyên, bảo mật và quy trình vận hành.
+In the **Containerization Fundamentals and Choosing Deployment Models** chapter, this lesson helps determine whether an application should run as a direct process on a host, be packaged as a container, or be deployed inside a virtual machine. This is a foundational decision because it affects software packaging, isolation level, resource utilization, security, and operational workflows.
 
-Phạm vi của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** là hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học sẽ thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Vì vậy, khi so sánh ba mô hình, cần xem xét cả cách ứng dụng được khởi chạy lẫn những gì được đóng gói và cô lập xung quanh nó.
+The scope of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module is to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, as well as to distinguish containers from virtual machines. Learners will practice building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. Therefore, when comparing the three models, it is necessary to consider both how the application is launched and what is packaged and isolated around it.
 
-## 1. Ba mô hình triển khai
+## 1. The three deployment models
 
-### 1.1. Chạy tiến trình trực tiếp trên máy chủ
+### 1.1. Running a process directly on the host
 
-Ở mô hình này, ứng dụng được khởi chạy như một hoặc nhiều tiến trình thông thường trên hệ điều hành của máy chủ. Máy chủ cung cấp kernel, thư viện hệ thống, runtime và các dịch vụ mà ứng dụng cần. Ví dụ, một ứng dụng Java có thể được chạy bằng lệnh `java -jar app.jar` sau khi Java Runtime Environment và cấu hình cần thiết đã được cài đặt trên máy.
+In this model, the application is launched as one or more regular processes on the host's operating system. The host provides the kernel, system libraries, runtime, and services the application needs. For example, a Java application can be run with `java -jar app.jar` once the Java Runtime Environment and required configuration are installed on the machine.
 
-Tiến trình vẫn được hệ điều hành quản lý và có các ranh giới quyền hạn thông thường như user, group, quyền truy cập file và cơ chế quản lý tiến trình. Tuy nhiên, các tiến trình trên cùng máy chủ thường dùng chung môi trường hệ điều hành và có thể cùng nhìn thấy nhiều tài nguyên của máy chủ, tùy theo quyền được cấp.
+Processes are still managed by the operating system and have standard permission boundaries such as users, groups, file access permissions, and process management mechanisms. However, processes on the same host typically share the OS environment and may see many of the host's resources depending on granted permissions.
 
-Ưu điểm của cách chạy trực tiếp là đơn giản, ít lớp trung gian và có chi phí vận hành thấp khi số lượng ứng dụng ít. Nhược điểm là môi trường chạy phụ thuộc vào trạng thái máy chủ. Hai máy có thể khác phiên bản runtime, thư viện hoặc biến môi trường; nhiều ứng dụng cũng có thể yêu cầu các phiên bản dependency xung đột. Việc dựng lại chính xác môi trường ở máy khác vì thế khó hơn nếu không có quy trình cấu hình và quản lý máy chủ chặt chẽ.
+The advantage of running directly is simplicity, fewer intermediate layers, and low operational overhead when the number of applications is small. The disadvantage is that the runtime environment depends on the host's state. Two machines may have different runtime versions, libraries, or environment variables; multiple applications may also require conflicting dependency versions. Recreating the exact environment on another machine is therefore harder without strict server configuration and management processes.
 
-### 1.2. Chạy ứng dụng trong máy ảo
+### 1.2. Running an application in a virtual machine
 
-Máy ảo (Virtual Machine, VM) mô phỏng một máy tính có phần cứng ảo. Hypervisor phân bổ CPU, bộ nhớ, thiết bị lưu trữ và thiết bị mạng cho từng VM. Bên trong VM có hệ điều hành khách (guest OS), kernel riêng và các ứng dụng chạy trên hệ điều hành đó.
+A Virtual Machine (VM) emulates a computer with virtual hardware. A hypervisor allocates CPU, memory, storage devices, and network devices to each VM. Inside the VM is a guest operating system (guest OS), its own kernel, and applications running on that OS.
 
-Vì mỗi VM có hệ điều hành khách riêng, VM có thể chạy một hệ điều hành hoặc phiên bản kernel khác với máy chủ vật lý, miễn là hypervisor và phần cứng hỗ trợ. VM cũng tạo ra ranh giới cô lập ở cấp máy tính ảo. Đây là lựa chọn phù hợp khi cần môi trường hệ điều hành riêng, cần chạy phần mềm cũ phụ thuộc sâu vào OS, hoặc cần phân tách workload ở cấp hạ tầng.
+Because each VM has its own guest OS, a VM can run an operating system or kernel version different from the physical host, provided the hypervisor and hardware support it. VMs also establish isolation boundaries at the virtual computer level. This is a suitable choice when a dedicated OS environment is needed, when running legacy software deeply tied to an OS, or when separating workloads at the infrastructure level.
 
-Đổi lại, mỗi VM phải mang theo và vận hành một hệ điều hành khách. Điều đó tiêu thụ thêm bộ nhớ, dung lượng lưu trữ và CPU; quá trình khởi động cũng thường lâu hơn việc khởi chạy một container. Quản trị VM còn bao gồm cập nhật hệ điều hành, vá lỗi, cấu hình mạng và quản lý đĩa ảo.
+In return, each VM must carry and operate a guest OS. This consumes additional memory, storage, and CPU; startup is also typically slower than starting a container. VM administration also involves OS updates, patching, network configuration, and virtual disk management.
 
-### 1.3. Chạy ứng dụng trong container
+### 1.3. Running an application in a container
 
-Container đóng gói ứng dụng cùng những dependency cần thiết vào một image. Khi khởi chạy, container runtime tạo môi trường thực thi cho tiến trình trong container, cấu hình filesystem, mạng và các giới hạn tài nguyên. Trên Linux, cơ chế cô lập chủ yếu dựa vào namespaces và cgroups.
+A container packages the application along with its required dependencies into an image. At startup, the container runtime creates an execution environment for the process inside the container, configuring the filesystem, networking, and resource limits. On Linux, isolation mechanisms rely primarily on namespaces and cgroups.
 
-Điểm khác biệt cốt lõi so với VM là container thường **chia sẻ kernel của hệ điều hành máy chủ**. Image không mang theo một kernel khách đầy đủ. Container vì thế có thể khởi chạy nhanh và dùng tài nguyên hiệu quả hơn VM trong nhiều workload, đồng thời giúp môi trường ứng dụng nhất quán giữa máy phát triển, kiểm thử và triển khai nếu các điều kiện runtime tương thích.
+The core difference compared to a VM is that containers typically **share the host operating system's kernel**. The image does not carry a full guest kernel. Containers can therefore start quickly and use resources more efficiently than VMs for many workloads, while helping keep the application environment consistent across development, testing, and deployment if runtime conditions are compatible.
 
-Container không phải là một máy ảo thu nhỏ. Nó là một cách đóng gói và chạy tiến trình với filesystem, namespace và giới hạn tài nguyên được cấu hình. Mức cô lập của container phụ thuộc vào kernel, runtime, cấu hình quyền và nền tảng thực thi.
+A container is not a miniature virtual machine. It is a way of packaging and running processes with a configured filesystem, namespaces, and resource limits. A container's isolation level depends on the kernel, runtime, privilege configuration, and execution platform.
 
-## 2. Cấu trúc của ba mô hình
+## 2. Architecture of the three models
 
-Sơ đồ sau minh họa các lớp chính. Trong mô hình chạy trực tiếp, ứng dụng dùng môi trường của hệ điều hành máy chủ. Với container, nhiều môi trường ứng dụng được tạo trên cùng kernel máy chủ. Với VM, hypervisor cung cấp phần cứng ảo và mỗi máy ảo vận hành một hệ điều hành khách.
+The diagram below illustrates the primary layers. In the direct execution model, the application uses the host OS environment. With containers, multiple application environments are created on the same host kernel. With VMs, a hypervisor provides virtual hardware and each virtual machine operates a guest OS.
 
 ```mermaid
 flowchart TB
-    H[Phần cứng máy chủ]
-    H --> HOST[Hệ điều hành máy chủ]
-    HOST --> P1[Tiến trình ứng dụng trực tiếp]
+    H[Host hardware]
+    H --> HOST[Host operating system]
+    HOST --> P1[Direct application process]
     HOST --> CR[Container runtime]
-    CR --> C1[Container A<br/>Ứng dụng và dependency]
-    CR --> C2[Container B<br/>Ứng dụng và dependency]
+    CR --> C1[Container A<br/>Application and dependencies]
+    CR --> C2[Container B<br/>Application and dependencies]
 
     H --> HV[Hypervisor]
-    HV --> VM1[Máy ảo A]
-    HV --> VM2[Máy ảo B]
-    VM1 --> G1[Guest OS và ứng dụng]
-    VM2 --> G2[Guest OS và ứng dụng]
+    HV --> VM1[Virtual Machine A]
+    HV --> VM2[Virtual Machine B]
+    VM1 --> G1[Guest OS and application]
+    VM2 --> G2[Guest OS and application]
 ```
 
-Trong sơ đồ, container runtime không tạo ra một kernel độc lập cho từng container. Nó phối hợp với kernel máy chủ để thiết lập các ranh giới và tài nguyên cần thiết. Ngược lại, mỗi VM có guest OS và kernel riêng. Cách bố trí thực tế có thể kết hợp các mô hình: một máy chủ vật lý chạy hypervisor, bên trong VM cài hệ điều hành máy chủ và chạy container runtime.
+In the diagram, the container runtime does not create an independent kernel for each container. It coordinates with the host kernel to establish the required boundaries and resources. Conversely, each VM has its own guest OS and kernel. Real-world deployments can combine the models: a physical server runs a hypervisor, and inside a VM runs a host OS hosting a container runtime.
 
-### 2.1. Image, layer và container
+### 2.1. Image, layers, and container
 
-Image là mẫu filesystem bất biến dùng để tạo container. Image thường được cấu thành từ nhiều layer. Mỗi layer ghi nhận một phần thay đổi của filesystem, chẳng hạn hệ điều hành nền tối giản, runtime hoặc các file ứng dụng. Các layer có thể được dùng chung giữa nhiều image, giúp tiết kiệm dung lượng và tận dụng cache khi build.
+An image is an immutable filesystem template used to create containers. An image is usually composed of multiple layers. Each layer records a portion of filesystem changes, such as a minimal base OS, runtime, or application files. Layers can be shared across multiple images, saving disk space and leveraging build cache.
 
-Khi tạo container, runtime kết hợp các layer của image với một lớp ghi riêng cho container. Những thay đổi trong lớp ghi này thuộc về vòng đời của container; xóa container có thể làm mất các thay đổi đó. Dữ liệu cần tồn tại độc lập với vòng đời container nên được đặt trong volume hoặc hệ thống lưu trữ bên ngoài.
+When creating a container, the runtime combines the image layers with a dedicated writable layer for the container. Changes in this writable layer belong to the container's lifecycle; removing the container can lose those changes. Data that must exist independently of the container lifecycle should be placed in a volume or external storage system.
 
-Image và container là hai khái niệm khác nhau:
+Image and container are two distinct concepts:
 
-- **Image** là mẫu đóng gói để phân phối và tạo môi trường chạy.
-- **Container** là một instance đang hoặc đã được khởi chạy từ image, với cấu hình và trạng thái runtime riêng.
-- **Container runtime** chịu trách nhiệm chuẩn bị môi trường và khởi chạy tiến trình container. Tùy nền tảng, các thành phần như Docker Engine, containerd và runc có thể tham gia ở những tầng khác nhau.
+- **Image** is the packaging template for distributing and creating execution environments.
+- **Container** is an instance currently running or previously launched from an image, with its own runtime configuration and state.
+- **Container runtime** is responsible for preparing the environment and launching the container process. Depending on the platform, components such as Docker Engine, containerd, and runc may participate at different layers.
 
-### 2.2. Namespaces và cgroups
+### 2.2. Namespaces and cgroups
 
-Trên Linux, namespaces tạo ra các góc nhìn tài nguyên riêng cho tiến trình. Ví dụ:
+On Linux, namespaces create isolated resource views for processes. For example:
 
-| Namespace | Phạm vi được cô lập |
+| Namespace | Isolated scope |
 |---|---|
-| PID | Cây tiến trình và định danh tiến trình nhìn thấy từ bên trong namespace |
-| Network | Giao diện mạng, địa chỉ, bảng định tuyến và một số cấu hình mạng |
-| Mount | Các điểm mount và góc nhìn filesystem |
-| UTS | Tên host và domain name được nhìn thấy trong namespace |
-| IPC | Một số cơ chế giao tiếp liên tiến trình |
-| User | Ánh xạ user và group ID giữa namespace và hệ thống |
+| PID | Process tree and process identifiers visible from inside the namespace |
+| Network | Network interfaces, addresses, routing tables, and certain network settings |
+| Mount | Mount points and filesystem view |
+| UTS | Hostname and domain name visible inside the namespace |
+| IPC | Certain inter-process communication mechanisms |
+| User | User and group ID mapping between the namespace and the system |
 
-Namespaces giới hạn những gì tiến trình nhìn thấy; chúng không tự đặt hạn mức CPU hoặc bộ nhớ. cgroups (control groups) được dùng để theo dõi và giới hạn mức tiêu thụ tài nguyên của nhóm tiến trình. Tùy phiên bản kernel và cấu hình, cgroups có thể kiểm soát CPU, bộ nhớ, số tiến trình và I/O.
+Namespaces restrict what processes see; they do not by themselves set CPU or memory limits. cgroups (control groups) are used to track and limit the resource consumption of a group of processes. Depending on kernel version and configuration, cgroups can control CPU, memory, process counts, and I/O.
 
-Hai cơ chế này giải quyết các vấn đề khác nhau và thường phối hợp với nhau: namespaces tạo ranh giới về góc nhìn, còn cgroups quản lý mức sử dụng tài nguyên. Chúng không thay thế toàn bộ các lớp bảo mật khác như quyền Linux, capabilities, seccomp hay các cơ chế kiểm soát truy cập của hệ điều hành.
+These two mechanisms solve different problems and usually work together: namespaces create visibility boundaries, while cgroups manage resource usage. They do not replace all other security layers such as Linux permissions, capabilities, seccomp, or OS access control mechanisms.
 
-## 3. So sánh trực tiếp
+## 3. Direct comparison
 
-| Tiêu chí | Tiến trình trực tiếp trên máy chủ | Container | Máy ảo |
+| Criterion | Direct process on host | Container | Virtual machine |
 |---|---|---|---|
-| Đơn vị triển khai | File ứng dụng, runtime và cấu hình trên máy chủ | Image và cấu hình khởi chạy container | VM image hoặc đĩa máy ảo cùng cấu hình VM |
-| Kernel | Dùng kernel máy chủ | Thường dùng chung kernel máy chủ | Mỗi VM có kernel của guest OS |
-| Môi trường phụ thuộc | Phụ thuộc nhiều vào trạng thái máy chủ | Dependency ứng dụng được đóng gói trong image; vẫn phụ thuộc kernel và runtime tương thích | Môi trường OS khách được quản lý riêng |
-| Cô lập | Chủ yếu dựa vào cơ chế tiến trình và quyền của OS | Namespaces, cgroups và các cơ chế bảo mật của runtime/kernel | Hypervisor và ranh giới máy ảo |
-| Khởi động | Thường nhanh khi runtime đã sẵn sàng | Thường nhanh vì không phải khởi động guest OS | Thường lâu hơn vì phải khởi động guest OS |
-| Chi phí tài nguyên | Ít lớp trung gian, nhưng các ứng dụng có thể xung đột dependency | Thường có mật độ workload cao; vẫn có overhead và giới hạn tài nguyên | Thường cao hơn do mỗi VM vận hành một guest OS |
-| Khả năng chạy OS khác kernel máy chủ | Không | Thông thường không; container cần kernel tương thích với nền tảng host | Có, trong giới hạn hypervisor hỗ trợ |
-| Tính nhất quán môi trường | Cần quản lý cấu hình máy chủ cẩn thận | Cao hơn khi image, cấu hình và runtime được kiểm soát | Cao trong phạm vi một VM image và cấu hình được quản lý |
-| Trường hợp phù hợp | Ứng dụng đơn giản, workload gắn với máy chủ đã quản lý tốt | Ứng dụng cần đóng gói, triển khai lặp lại và mở rộng linh hoạt | Workload cần OS riêng, kernel riêng hoặc ranh giới VM |
+| Deployment unit | Application files, runtime, and config on host | Image and container launch configuration | VM image or virtual disk with VM configuration |
+| Kernel | Uses host kernel | Typically shares host kernel | Each VM has its guest OS kernel |
+| Environment dependencies | Heavily dependent on host state | Application dependencies packaged in image; still depends on compatible kernel and runtime | Guest OS environment managed separately |
+| Isolation | Primarily relies on OS process mechanisms and permissions | Namespaces, cgroups, and runtime/kernel security mechanisms | Hypervisor and virtual machine boundary |
+| Startup | Typically fast once runtime is ready | Typically fast because no guest OS boot is required | Typically slower because guest OS must boot |
+| Resource overhead | Few intermediate layers, though applications can have conflicting dependencies | Typically high workload density; still has overhead and resource limits | Typically higher as each VM runs a guest OS |
+| Ability to run an OS with a different kernel | No | Normally no; containers need a kernel compatible with the host platform | Yes, within what the hypervisor supports |
+| Environment consistency | Requires careful host configuration management | Higher when images, config, and runtime are controlled | High within the scope of a managed VM image and configuration |
+| Suitable use cases | Simple apps, workloads tied to well-managed hosts | Apps needing packaging, repeatable deployment, and flexible scaling | Workloads needing a dedicated OS, dedicated kernel, or VM boundary |
 
-Không có mô hình nào tốt nhất trong mọi trường hợp. Container thường giảm chi phí đóng gói và khởi chạy so với VM, nhưng không có nghĩa container luôn nhẹ hơn mọi tiến trình trực tiếp hoặc luôn tạo ranh giới bảo mật tương đương VM. VM có overhead lớn hơn nhưng cung cấp môi trường kernel riêng. Chạy trực tiếp có ít lớp hạ tầng hơn nhưng yêu cầu kỷ luật cấu hình máy chủ.
+No single model is best in every situation. Containers typically reduce packaging and startup overhead compared to VMs, but that does not mean containers are always lighter than every direct process or always provide security boundaries equivalent to VMs. VMs have higher overhead but provide a dedicated kernel environment. Running directly has fewer infrastructure layers but demands host configuration discipline.
 
-## 4. Chọn mô hình theo yêu cầu
+## 4. Choosing a model by requirements
 
-### Chọn tiến trình trực tiếp khi
+### Choose a direct process when
 
-- Ứng dụng nhỏ, số lượng ít và máy chủ được quản lý tập trung.
-- Ứng dụng cần truy cập trực tiếp vào môi trường máy chủ hoặc phần cứng đặc thù.
-- Nhóm vận hành đã có quy trình đáng tin cậy để cài runtime, quản lý dependency, cấu hình và rollback.
-- Chi phí thiết lập container platform lớn hơn lợi ích mà workload hiện tại mang lại.
+- The application is small, few in number, and hosts are centrally managed.
+- The application requires direct access to the host environment or specialized hardware.
+- The operations team already has reliable procedures for installing runtimes, managing dependencies, configuring, and rolling back.
+- The cost of setting up a container platform outweighs the benefits for the current workload.
 
-Khi chọn cách này, nên chuẩn hóa phiên bản runtime, quản lý cấu hình bằng công cụ tự động, chạy ứng dụng với user ít quyền và giám sát tiến trình. Nếu nhiều ứng dụng cùng máy chủ, cần kiểm soát xung đột cổng, thư viện, tài nguyên và quyền truy cập.
+When choosing this approach, standardize runtime versions, manage configuration with automated tools, run the application under a low-privilege user, and monitor processes. If multiple applications share a host, control conflicts over ports, libraries, resources, and access permissions.
 
-### Chọn container khi
+### Choose containers when
 
-- Cần đóng gói ứng dụng và dependency thành một đơn vị có thể build, lưu trữ, phân phối và chạy lặp lại.
-- Muốn giảm khác biệt môi trường giữa máy phát triển, CI, kiểm thử và production.
-- Ứng dụng gồm nhiều dịch vụ có vòng đời triển khai độc lập.
-- Cần tận dụng mật độ triển khai cao và quy trình tự động hóa image.
+- You need to package the application and dependencies into a unit that can be built, stored, distributed, and run repeatably.
+- You want to reduce environment differences between dev machines, CI, testing, and production.
+- The application consists of multiple services with independent deployment lifecycles.
+- You need to take advantage of high deployment density and image automation workflows.
 
-Khi dùng container, cần quản lý tag và phiên bản image, giới hạn CPU/bộ nhớ, cấu hình network, lưu dữ liệu bền vững bên ngoài lớp ghi tạm, bảo vệ secret và áp dụng quyền tối thiểu. Image có thể chạy trên nhiều host tương thích, nhưng tính di động không tuyệt đối: kiến trúc CPU, kernel, runtime, driver và cấu hình nền tảng vẫn có thể tạo khác biệt.
+When using containers, manage image tags and versions, set CPU/memory limits, configure networking, store persistent data outside the ephemeral writable layer, protect secrets, and apply least privilege. Images can run across many compatible hosts, yet portability is not absolute: CPU architecture, kernel, runtime, drivers, and platform configuration can still create differences.
 
-### Chọn máy ảo khi
+### Choose virtual machines when
 
-- Ứng dụng cần một hệ điều hành hoặc kernel riêng.
-- Workload phụ thuộc vào cấu hình OS, driver hoặc phần mềm cũ khó đóng gói thành container.
-- Cần phân tách môi trường ở cấp VM theo yêu cầu hạ tầng hoặc mô hình vận hành.
-- Tổ chức đã có nền tảng ảo hóa và quy trình quản lý VM phù hợp.
+- The application needs a dedicated operating system or kernel.
+- The workload depends on OS configuration, drivers, or legacy software difficult to package into containers.
+- Environment separation at the VM level is required by infrastructure requirements or operational models.
+- The organization already has a virtualization platform and mature VM management workflows.
 
-VM vẫn cần được cập nhật, vá lỗi, giám sát và cấu hình bảo mật. Việc có guest OS riêng không tự động loại bỏ rủi ro từ cấu hình yếu, lỗ hổng hypervisor hoặc quyền truy cập sai.
+VMs still require updates, patching, monitoring, and security configuration. Having a dedicated guest OS does not automatically eliminate risks from weak configurations, hypervisor vulnerabilities, or improper access permissions.
 
-### Kết hợp VM và container
+### Combining VMs and containers
 
-Hai mô hình thường được sử dụng cùng nhau. Ví dụ, mỗi nhóm workload có thể chạy trong một VM riêng; bên trong VM, container runtime chạy các container của ứng dụng. VM tạo ranh giới ở cấp máy ảo, còn container giúp đóng gói và quản lý từng dịch vụ. Cách kết hợp này hữu ích khi hạ tầng cần ranh giới VM nhưng nhóm phát triển vẫn muốn quy trình build và triển khai dựa trên image.
+The two models are frequently used together. For example, each workload group can run in a separate VM; inside the VM, a container runtime runs the application containers. The VM provides a virtual-machine-level boundary, while containers help package and manage individual services. This combination is useful when infrastructure requires VM boundaries yet development teams still want an image-based build and deployment workflow.
 
-## 5. Ví dụ: triển khai cùng một ứng dụng API
+## 5. Example: deploying the same API application
 
-Giả sử nhóm phát triển có một ứng dụng API Java được đóng gói thành `app.jar`, lắng nghe trên cổng `8080`. Có thể triển khai ứng dụng đó theo cả ba mô hình.
+Suppose a development team has a Java API application packaged as `app.jar`, listening on port `8080`. It can be deployed using all three models.
 
-### 5.1. Chạy trực tiếp trên máy chủ
+### 5.1. Running directly on the host
 
-Quản trị viên cài Java runtime phù hợp, đưa `app.jar` lên máy chủ, cấp cấu hình và khởi chạy:
+An administrator installs the appropriate Java runtime, places `app.jar` on the server, supplies configuration, and starts it:
 
 ```bash
 java -jar app.jar --server.port=8080
 ```
 
-Máy chủ cần có đúng phiên bản Java và các cấu hình phụ thuộc. Khi triển khai sang máy khác, nhóm phải lặp lại các bước cài đặt và bảo đảm môi trường tương thích. Trong production, lệnh chạy thường được quản lý bởi service manager, chẳng hạn systemd, để tự khởi động lại và quản lý log.
+The server must have the right Java version and dependent configurations. When deploying to another machine, the team must repeat the installation steps and ensure environment compatibility. In production, the run command is typically managed by a service manager such as systemd for automatic restarts and log management.
 
-### 5.2. Đóng gói và chạy bằng container
+### 5.2. Packaging and running with a container
 
-Một Dockerfile tối giản có thể mô tả runtime và file ứng dụng:
+A minimal Dockerfile can describe the runtime and application file:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -157,7 +157,7 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Build image và khởi chạy container:
+Build the image and launch the container:
 
 ```bash
 docker build -t sample-api:1.0 .
@@ -167,69 +167,69 @@ docker run --rm --name sample-api \
   sample-api:1.0
 ```
 
-Image chứa Java runtime và file JAR nên host không cần cài Java riêng cho ứng dụng này; host vẫn cần một nền tảng container tương thích. Tùy môi trường, các tùy chọn giới hạn tài nguyên được thực thi thông qua cơ chế quản lý tài nguyên của host. Cổng `8080` trong container được ánh xạ ra cổng `8080` của host.
+The image contains the Java runtime and JAR file, so the host does not need a separate Java installation for this application; the host still needs a compatible container platform. Depending on the environment, resource limit options are enforced through the host's resource management mechanisms. Port `8080` inside the container is mapped to port `8080` on the host.
 
-Ví dụ này chỉ minh họa cách đóng gói và khởi chạy. Khi triển khai thực tế, cần chọn image nền phù hợp, cố định phiên bản hoặc digest, kiểm tra lỗ hổng, dùng user không đặc quyền, truyền cấu hình và secret từ hệ thống bên ngoài, đồng thời lưu dữ liệu bền vững trong volume hoặc dịch vụ lưu trữ riêng. Không nên đưa mật khẩu hay token vào Dockerfile hoặc image layer.
+This example only illustrates packaging and launching. In real deployments, choose an appropriate base image, pin versions or digests, scan for vulnerabilities, use an unprivileged user, pass configuration and secrets from external systems, and store persistent data in volumes or separate storage services. Passwords or tokens should not be placed in the Dockerfile or image layers.
 
-### 5.3. Triển khai trong máy ảo
+### 5.3. Deploying in a virtual machine
 
-Nhóm tạo một VM, cấp CPU, bộ nhớ và đĩa, cài guest OS cùng Java runtime, sau đó đưa `app.jar` vào VM và khởi chạy ứng dụng. Quy trình triển khai có thể gần giống cách chạy trực tiếp, nhưng môi trường OS nằm trong VM và được quản lý như một máy riêng.
+The team creates a VM, allocates CPU, memory, and disk, installs the guest OS along with the Java runtime, then places `app.jar` inside the VM and launches the application. The deployment steps may resemble running directly, except the OS environment lives inside the VM and is managed as a separate machine.
 
-VM có thể được tạo từ một template chuẩn để giảm khác biệt giữa các môi trường. Tuy vậy, mỗi VM vẫn cần cập nhật guest OS, quản lý tài khoản, firewall, dung lượng đĩa và giám sát. Nếu nhóm cài container runtime bên trong VM, ứng dụng có thể chạy trong container mà vẫn được đặt trong ranh giới của VM.
+VMs can be provisioned from a standard template to reduce differences across environments. Nevertheless, each VM still requires guest OS updates, account management, firewalling, disk capacity management, and monitoring. If the team installs a container runtime inside the VM, the application can run in a container while still remaining within the VM's boundary.
 
-## 6. Tác động đến vận hành
+## 6. Operational impact
 
-### Mạng
+### Networking
 
-Với tiến trình trực tiếp, ứng dụng thường dùng network stack của host và bind vào địa chỉ/cổng mà hệ điều hành cho phép. Với container, runtime có thể tạo network namespace, giao diện mạng ảo và quy tắc ánh xạ cổng; các container có thể giao tiếp qua network được cấu hình. Với VM, mỗi guest OS có cấu hình card mạng ảo, địa chỉ IP, route và firewall riêng.
+With direct processes, the application usually uses the host's network stack and binds to addresses/ports permitted by the OS. With containers, the runtime can create network namespaces, virtual network interfaces, and port-mapping rules; containers can communicate over configured networks. With VMs, each guest OS has its own virtual network interface card configuration, IP addresses, routes, and firewall.
 
-Khi thiết kế mạng, cần xác định rõ dịch vụ nào được phép truy cập, cổng nào được công bố ra ngoài và cách phân giải tên dịch vụ. Không nên mặc định rằng một tiến trình trong container chỉ vì được cô lập thì sẽ tự động không thể truy cập mạng ngoài hoặc các dịch vụ nội bộ.
+When designing networking, clearly determine which services are allowed to communicate, which ports are exposed externally, and how service names are resolved. Do not assume that simply because a process is in a container it is automatically unable to reach external networks or internal services.
 
-### Lưu trữ và dữ liệu
+### Storage and data
 
-Tiến trình trực tiếp thường ghi vào filesystem của host. VM có filesystem trên đĩa ảo hoặc thiết bị lưu trữ được gắn vào guest OS. Container có lớp ghi gắn với vòng đời container; vì vậy dữ liệu quan trọng cần được đặt trong volume, bind mount có kiểm soát hoặc dịch vụ lưu trữ bên ngoài. Image nên được xem là artifact bất biến, còn dữ liệu ứng dụng cần có chiến lược backup, phục hồi và quản lý vòng đời riêng.
+Direct processes normally write to the host's filesystem. VMs have filesystems on virtual disks or storage devices attached to the guest OS. Containers have a writable layer tied to the container lifecycle; therefore, important data must be placed in volumes, controlled bind mounts, or external storage services. Images should be treated as immutable artifacts, while application data needs its own backup, recovery, and lifecycle management strategy.
 
-### Tài nguyên và khả năng mở rộng
+### Resources and scalability
 
-Ở cả ba mô hình, CPU, bộ nhớ, I/O và dung lượng đĩa đều là tài nguyên hữu hạn. Chạy trực tiếp cần theo dõi từng tiến trình và cấu hình giới hạn ở cấp OS hoặc service manager. Container thường dùng cgroups để đặt giới hạn và theo dõi nhóm tiến trình. VM được cấp tài nguyên ảo qua hypervisor; bên trong VM, guest OS tiếp tục phân phối tài nguyên cho ứng dụng.
+Across all three models, CPU, memory, I/O, and disk space are finite resources. Direct execution requires monitoring individual processes and setting limits at the OS or service-manager level. Containers typically use cgroups to set limits and track process groups. VMs receive virtual resources via the hypervisor; inside the VM, the guest OS further distributes resources to applications.
 
-Giới hạn tài nguyên giúp ngăn một workload chiếm toàn bộ máy, nhưng đặt giới hạn quá thấp có thể gây throttling, lỗi thiếu bộ nhớ hoặc giảm thông lượng. Cần đo tải thực tế, đặt giới hạn phù hợp và giám sát cả host lẫn workload.
+Resource limits help prevent one workload from monopolizing the entire machine, yet setting limits too low can cause throttling, out-of-memory errors, or reduced throughput. Measure actual load, set appropriate limits, and monitor both hosts and workloads.
 
-### Bảo mật
+### Security
 
-Mỗi mô hình có bề mặt tấn công và trách nhiệm bảo mật riêng. Với tiến trình trực tiếp, cần hạn chế quyền user, bảo vệ file cấu hình và cập nhật host. Với container, cần kiểm soát nguồn image, quét lỗ hổng, chạy non-root, giảm Linux capabilities, giới hạn syscall khi phù hợp, đặt filesystem read-only nếu ứng dụng cho phép và tránh mount socket hoặc thư mục nhạy cảm của host một cách tùy tiện. Với VM, cần vá guest OS, kiểm soát quyền quản trị hypervisor, bảo vệ image/template và phân đoạn mạng.
+Each model carries its own attack surface and security responsibilities. For direct processes, restrict user privileges, protect configuration files, and patch the host. For containers, control image provenance, scan for vulnerabilities, run non-root, drop Linux capabilities, restrict syscalls when appropriate, set filesystems read-only if the application permits, and avoid mounting sensitive host sockets or directories arbitrarily. For VMs, patch the guest OS, control hypervisor admin privileges, protect images/templates, and segment networks.
 
-Container chia sẻ kernel host nên lỗ hổng kernel có thể ảnh hưởng đến nhiều container trên cùng host. VM tạo ranh giới kernel riêng nhưng vẫn phụ thuộc vào hypervisor và cấu hình hạ tầng. Vì thế, mức cô lập cần được đánh giá theo mô hình đe dọa, yêu cầu tuân thủ và cấu hình thực tế, thay vì chỉ dựa vào tên công nghệ.
+Containers share the host kernel, so a kernel vulnerability can affect multiple containers on the same host. VMs create a dedicated kernel boundary but still depend on the hypervisor and infrastructure configuration. Thus, isolation levels must be evaluated against the threat model, compliance requirements, and actual configuration rather than relying solely on the technology's name.
 
-### Vòng đời triển khai
+### Deployment lifecycle
 
-Với tiến trình trực tiếp, vòng đời thường gồm cài đặt runtime, đưa artifact lên máy chủ, cấu hình service, khởi động, giám sát và rollback. Với VM, vòng đời còn bao gồm tạo/cập nhật template, cấp phát VM, quản lý guest OS và đĩa. Với container, vòng đời tập trung vào build image, gắn tag, lưu image trong registry, triển khai container, theo dõi health và thay thế instance khi phát hành phiên bản mới.
+For direct processes, the lifecycle typically includes installing the runtime, deploying artifacts to the server, configuring the service, starting, monitoring, and rolling back. For VMs, the lifecycle also includes creating/updating templates, provisioning VMs, and managing the guest OS and disks. For containers, the lifecycle focuses on building images, tagging, storing images in a registry, deploying containers, monitoring health, and replacing instances when releasing new versions.
 
-Trong cả ba mô hình, cần có quy trình phát hành có thể lặp lại, quản lý cấu hình tách khỏi artifact, theo dõi log/metric/trace, kiểm tra sức khỏe ứng dụng và chuẩn bị phương án rollback. Container giúp chuẩn hóa artifact nhưng không tự giải quyết việc điều phối nhiều instance, quản lý secret, backup dữ liệu hoặc giám sát production.
+In all three models, you need repeatable release procedures, configuration managed separately from artifacts, log/metric/trace monitoring, application health checks, and prepared rollback plans. Containers standardize the artifact, but do not by themselves solve multi-instance orchestration, secret management, data backups, or production monitoring.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common confusions
 
-1. **“Container là VM nhỏ.”** Container thường chia sẻ kernel host và cô lập tiến trình bằng các cơ chế của hệ điều hành; VM có guest OS và kernel riêng.
-2. **“Có image là ứng dụng đang chạy.”** Image là mẫu bất biến; container là instance được tạo và khởi chạy từ image.
-3. **“Container luôn an toàn hơn chạy trực tiếp.”** Mức bảo mật phụ thuộc vào quyền, cấu hình runtime, kernel, image và cách cấp tài nguyên.
-4. **“Container luôn chạy được ở mọi máy.”** Image cần tương thích với kiến trúc, kernel, runtime và nền tảng của nơi triển khai.
-5. **“Xóa container không ảnh hưởng dữ liệu.”** Dữ liệu nằm trong lớp ghi của container có thể mất khi container bị xóa; dữ liệu cần giữ phải được lưu ở nơi có vòng đời độc lập.
-6. **“Dùng VM thì không cần quản lý OS.”** Guest OS vẫn cần vá lỗi, cập nhật, quản lý tài khoản, mạng và dung lượng.
+1. **"A container is a small VM."** Containers normally share the host kernel and isolate processes using OS mechanisms; VMs have their own guest OS and kernel.
+2. **"Having an image means the application is running."** An image is an immutable template; a container is an instance created and started from the image.
+3. **"Containers are always more secure than running directly."** Security depends on privileges, runtime configuration, kernel, image, and resource allocation.
+4. **"Containers always run on every machine."** Images must be compatible with the target deployment's architecture, kernel, runtime, and platform.
+5. **"Deleting a container does not affect data."** Data inside a container's writable layer can be lost when the container is removed; data to preserve must be stored somewhere with an independent lifecycle.
+6. **"Using VMs means no OS management is needed."** Guest OSes still require patching, updates, account management, networking, and capacity management.
 
-## 8. Quy trình ra quyết định
+## 8. Decision workflow
 
-Trước khi chọn mô hình, hãy trả lời lần lượt các câu hỏi sau:
+Before choosing a model, answer the following questions in order:
 
-1. Ứng dụng có cần kernel hoặc hệ điều hành riêng không? Nếu có, VM thường là lựa chọn phù hợp hơn.
-2. Có cần đóng gói runtime và dependency để triển khai nhất quán qua nhiều môi trường không? Nếu có, container thường mang lại lợi ích rõ rệt.
-3. Workload có đơn giản, ít phụ thuộc và được quản lý tốt trên một máy chủ không? Chạy trực tiếp có thể đáp ứng đủ.
-4. Yêu cầu cô lập và mô hình đe dọa là gì? Xác định ranh giới cần thiết ở cấp tiến trình, container hay VM.
-5. Đội ngũ có thể vận hành mô hình đã chọn không? Tính cả registry, network, storage, giám sát, cập nhật, backup và xử lý sự cố.
+1. Does the application require a dedicated kernel or operating system? If yes, a VM is usually the better choice.
+2. Do you need to package the runtime and dependencies for consistent deployment across multiple environments? If yes, containers typically bring clear benefits.
+3. Is the workload simple, with few dependencies, and well managed on a single host? Running directly may be sufficient.
+4. What are the isolation requirements and threat model? Determine the necessary boundary at the process, container, or VM level.
+5. Can the team operate the chosen model? Include registry, networking, storage, monitoring, updates, backups, and incident response.
 
-Một lựa chọn tốt là lựa chọn đáp ứng yêu cầu kỹ thuật và vận hành với chi phí tổng thể phù hợp. Có thể bắt đầu bằng một mô hình đơn giản, đo lường kết quả rồi mở rộng khi nhu cầu về tính nhất quán, mật độ triển khai, cô lập hoặc tự động hóa tăng lên.
+A good choice is one that meets technical and operational requirements at an appropriate total cost. You can start with a simple model, measure results, and expand as needs for consistency, deployment density, isolation, or automation grow.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Tiến trình chạy trực tiếp tận dụng môi trường của máy chủ và có ít lớp trung gian. Container đóng gói ứng dụng cùng dependency thành image, sau đó dùng runtime, namespaces và cgroups để tạo môi trường chạy được cô lập và quản lý tài nguyên trên kernel host. Máy ảo cung cấp phần cứng ảo và guest OS với kernel riêng, đổi lại cần thêm tài nguyên và công sức vận hành hệ điều hành.
+Direct processes leverage the host environment and have few intermediate layers. Containers package applications with dependencies into images, then use a runtime, namespaces, and cgroups to create an isolated, resource-managed execution environment on the host kernel. Virtual machines provide virtual hardware and a guest OS with a dedicated kernel, trading additional resource consumption and OS operational effort in return.
 
-Hiểu rõ sự khác nhau giữa ba mô hình là cơ sở để thiết kế cách build, phân phối và chạy ứng dụng; cấu hình mạng và lưu trữ; đặt giới hạn tài nguyên; xây dựng lớp bảo mật; và quản lý vòng đời triển khai phù hợp với workload.
+Understanding the differences among the three models is the foundation for designing how applications are built, distributed, and run; configuring networking and storage; setting resource limits; building security layers; and managing deployment lifecycles suited to the workload.

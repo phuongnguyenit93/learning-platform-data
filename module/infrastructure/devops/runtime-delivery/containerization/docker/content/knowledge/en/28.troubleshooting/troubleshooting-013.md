@@ -1,113 +1,113 @@
-# Ứng dụng chậm do CPU, I/O, mạng hoặc môi trường máy ảo
+# Slow Applications Due to CPU, I/O, Network, or Virtual Machine Environments
 
-Một API Java chạy bình thường trên máy phát triển nhưng khi đặt vào Docker Compose lại có độ trễ p95 tăng từ vài chục lên vài trăm mili giây. Nhóm nghi Docker bridge network nên đổi sang `network_mode: host`; kết quả gần như không đổi. Sau đó họ tăng memory limit, nhưng triệu chứng vẫn còn. Cuối cùng, việc đo đạc cho thấy CPU của container bị **throttling** do giới hạn 0,5 CPU trong khi Java có nhiều worker threads và thời gian chờ hàng đợi tăng mạnh. Ở một dự án khác, CPU gần như rảnh nhưng mỗi lần chạy tests có hàng nghìn file nhỏ trên bind mount giữa Windows/macOS và Linux VM thì thời gian tăng nhiều lần.
+A Java API runs smoothly on a developer workstation, yet when placed in Docker Compose its p95 latency jumps from tens of milliseconds to hundreds of milliseconds. Suspecting the Docker bridge network, the team switches to `network_mode: host`; results barely change. Next they raise the memory limit, but the symptom persists. Finally, measurements reveal the container's CPU is being **throttled** by a 0.5 CPU limit while Java spawns many worker threads and queue wait times surge. In another project, CPU stays nearly idle, yet running tests touching thousands of small files over a bind mount between Windows/macOS and the Linux VM takes several times longer.
 
-“Chạy trong container chậm hơn” không phải là **một** nguyên nhân kỹ thuật. Thời gian đáp ứng có thể bị chi phối bởi **CPU scheduling**, **bộ nhớ/swap**, **I/O của filesystem**, **DNS/TCP/TLS**, **database phụ thuộc**, **limits của cgroup**, hoặc **tầng ảo hóa** nơi Docker Engine thật sự chạy. Các tác động còn có thể kết hợp với nhau: CPU throttle làm ứng dụng xử lý request chậm, kéo dài thời gian giữ connection; hàng đợi tăng khiến database/ingress timeout và người dùng chỉ nhìn thấy HTTP 503.
+"Running slower inside a container" is not **one** single technical cause. Response times can be governed by **CPU scheduling**, **memory/swap**, **filesystem I/O**, **DNS/TCP/TLS**, **backend database dependencies**, **cgroup limits**, or the **virtualization layer** where Docker Engine actually runs. Effects also compound: CPU throttling slows request processing, holding connections open longer; growing queues cause database/ingress timeouts, leaving users seeing HTTP 503.
 
-Bài học thuộc chương **Sự cố và chẩn đoán** trong module Docker, tập trung vào cách **đo trước khi sửa**, phân biệt triệu chứng trên container với nguyên nhân ở host/VM, đối chiếu logs–metrics–runtime config theo cùng khoảng thời gian, và thử các thay đổi nhỏ có thể đảo ngược thay vì mở rộng quyền hoặc tăng tài nguyên vô hạn.
+This lesson belongs to the **Troubleshooting and Diagnostics** chapter in the Docker module, focusing on **measuring before changing**, distinguishing container symptoms from host/VM causes, correlating logs–metrics–runtime config over the same time window, and testing small reversible changes instead of widening privileges or raising resource limits blindly.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **latency**, **throughput**, **concurrency**, **CPU utilization**, **saturation**, **I/O wait**, **network RTT** và **error rate**.
-2. Xác định đúng Docker daemon host, Compose project, service/container ID, VM/backend và failure domain trước khi đo.
-3. Đọc `docker stats`, `docker inspect`, cgroup CPU/memory indicators, `docker events`, app logs và host metrics, biết giới hạn của từng số đo.
-4. Chẩn đoán CPU quá tải, CPU **quota throttling**, CPU contention, CPU steal trong VM và cấu hình nhiều worker threads không tương xứng.
-5. Phân biệt memory pressure, OOM, swap, page cache, filesystem I/O, overlay writable layer, named volume và bind mount.
-6. Tách vấn đề **DNS lookup**, **TCP connect**, **TLS handshake**, **server processing** và **download/transfer** trên đường đi client → container → dependency.
-7. Hiểu tác động của Docker Desktop, WSL 2, Linux VM, shared file mounts, disk-image size, VPN/proxy và remote Docker context.
-8. Thực hành các phép đo CPU, I/O và Docker DNS/HTTP với container Python ngắn hạn, giới hạn tài nguyên và không mở cổng ra host.
-9. Xây bảng giả thuyết/đối chứng, ưu tiên thay đổi an toàn và xác minh kết quả qua p95/p99 cùng throughput/error rate.
+1. Distinguish **latency**, **throughput**, **concurrency**, **CPU utilization**, **saturation**, **I/O wait**, **network RTT**, and **error rate**.
+2. Identify the exact Docker daemon host, Compose project, service/container ID, VM/backend, and failure domain before measuring.
+3. Read `docker stats`, `docker inspect`, cgroup CPU/memory indicators, `docker events`, application logs, and host metrics, while recognizing each measurement's limitations.
+4. Diagnose CPU overload, CPU **quota throttling**, CPU contention, VM CPU steal, and mismatched oversized worker thread pools.
+5. Distinguish memory pressure, OOM, swap, page cache, filesystem I/O, overlay writable layers, named volumes, and bind mounts.
+6. Separate **DNS lookup**, **TCP connect**, **TLS handshake**, **server processing**, and **download/transfer** along the client → container → dependency path.
+7. Understand the impact of Docker Desktop, WSL 2, Linux VMs, shared file mounts, disk-image size, VPNs/proxies, and remote Docker contexts.
+8. Practice CPU, I/O, and Docker DNS/HTTP measurements with short-lived, resource-constrained Python containers without exposing host ports.
+9. Build a hypothesis/control matrix, prioritize low-risk changes, and verify improvements via p95/p99 alongside throughput and error rate.
 
-## 1. Chậm là chỉ số nào đang xấu đi?
+## 1. What Does "Slow" Mean—Which Metric Is Degrading?
 
-Trước khi chạy `docker stats`, cần xác định “chậm” theo **đường đi nghiệp vụ**:
+Before running `docker stats`, define "slow" along the **business request path**:
 
-- **Latency**: thời gian một request/job hoàn tất, đo từ phía client hay server; p50 khác p95/p99.
-- **Throughput**: số request/giây, messages/giây hoặc MB/giây hoàn tất.
-- **Concurrency**: số request/worker đang xử lý cùng lúc.
-- **Saturation**: hàng đợi, số threads chờ CPU/lock, I/O outstanding, connection pool chờ.
-- **Error rate**: timeouts, 429, 500, 502/503, OOM, connection resets.
-- **Resource utilization**: CPU/memory/disk/network đang sử dụng bao nhiêu trong giới hạn nào.
+- **Latency**: how long a request/job takes to complete, measured from client or server; p50 differs from p95/p99.
+- **Throughput**: requests/sec, messages/sec, or MB/sec completed.
+- **Concurrency**: requests/workers executing simultaneously.
+- **Saturation**: queues, threads waiting on CPU/locks, outstanding I/O, or waiting connection pool slots.
+- **Error rate**: timeouts, 429, 500, 502/503, OOMs, connection resets.
+- **Resource utilization**: how much CPU/memory/disk/network is consumed relative to which limits.
 
-Một endpoint trả `200` trong 20 ms khi không có tải, nhưng p99 vượt 5 giây ở 500 RPS có thể là **bottleneck chỉ xuất hiện dưới cạnh tranh tài nguyên**, không phải đường mạng cố định bị chậm.
+An endpoint returning `200` in 20 ms at idle yet exceeding 5 seconds at p99 under 500 RPS may indicate a **bottleneck appearing only under resource contention**, not an inherently slow network path.
 
-### RED và USE: hai góc nhìn bổ sung
+### RED and USE: Two Complementary Perspectives
 
-| Khung | Những gì nên đo | Giúp trả lời |
+| Framework | What to Measure | Helps Answer |
 | --- | --- | --- |
-| **RED** (Rate, Errors, Duration) | Request rate, error rate, latency distribution | Người dùng bị ảnh hưởng như thế nào? |
-| **USE** (Utilization, Saturation, Errors) | CPU usage/throttle, queue length, disk wait, network drops | Tài nguyên nào đang quá tải hoặc lỗi? |
-| **Dependency tracing** | Thời gian gọi DB, cache, queue, HTTP downstream | Chậm là xử lý local hay chờ dịch vụ khác? |
-| **Release/config timeline** | Image ID, Compose config, resource limits, deploy timestamp | Có thay đổi trùng mốc thời gian không? |
+| **RED** (Rate, Errors, Duration) | Request rate, error rate, latency distribution | How are users impacted? |
+| **USE** (Utilization, Saturation, Errors) | CPU usage/throttling, queue length, disk wait, network drops | Which resource is saturated or failing? |
+| **Dependency tracing** | Time calling DB, cache, queue, downstream HTTP | Is slowness local execution or waiting on dependencies? |
+| **Release/config timeline** | Image ID, Compose config, resource limits, deploy timestamps | Did a change coincide with the degradation? |
 
-**Không tối ưu theo một số đo đơn lẻ.** Tăng CPU percentage chưa chắc xấu: khi throughput tăng mà latency giữ ổn, CPU dùng nhiều hơn có thể là bình thường. Ngược lại, CPU thấp không chứng minh app khỏe nếu mọi worker đang chờ network hoặc disk.
+**Never optimize a single isolated metric.** Rising CPU percentage is not automatically bad: if throughput rises while latency stays flat, higher CPU usage can be normal. Conversely, low CPU does not prove app health if workers are blocked waiting on network or disk.
 
-### Thời gian phản hồi có nhiều thành phần
+### Response Time Has Multiple Components
 
 ```mermaid
 flowchart LR
     C["Client"] --> DNS["DNS lookup"]
     DNS --> TCP["TCP connect / TLS"]
-    TCP --> Q["Gateway và request queue"]
+    TCP --> Q["Gateway and request queue"]
     Q --> CPU["App CPU/locks"]
     CPU --> DEP["DB/cache/network dependency"]
     DEP --> IO["Disk/storage I/O"]
     IO --> RESP["Serialize + response transfer"]
 ```
 
-Đây là mô hình phân tích, không có nghĩa mọi request đều lần lượt đi qua tất cả bước. Một lần truy vấn có thể mất 2 ms CPU nhưng chờ 400 ms DB lock. Nếu tăng CPU quota khi nút cổ chai là DB lock, latency không nhất thiết giảm.
+This is an analytical model; not every request hits every step strictly sequentially. A query might consume 2 ms of CPU while waiting 400 ms on a DB lock. Raising CPU quota when the bottleneck is a DB lock will not necessarily lower latency.
 
-## 2. Phải có đường chuẩn và thử nghiệm so sánh công bằng
+## 2. Establish a Baseline and Fair Controlled Comparison
 
-Kết luận “Docker chậm hơn native” chỉ có ý nghĩa khi điều kiện kiểm tra tương đương:
+Concluding "Docker is slower than native" is only meaningful under equivalent test conditions:
 
-| Biến cần cố định hoặc ghi rõ | Ví dụ |
+| Variable to Fix or Record | Examples |
 | --- | --- |
-| Code/artifact | Cùng commit, image ID/digest, JDK/Node/Python runtime |
-| Data/schema | Cùng dữ liệu, kích thước, phân bố và trạng thái warm/cold cache |
-| Load | Cùng RPS, concurrency, request mix và test duration |
-| Host hardware | CPU generation, số logical CPUs, RAM, storage backend |
+| Code/artifact | Same commit, image ID/digest, JDK/Node/Python runtime |
+| Data/schema | Same dataset, size, distribution, and warm/cold cache state |
+| Load | Same RPS, concurrency, request mix, and test duration |
+| Host hardware | CPU generation, logical CPU count, RAM, storage backend |
 | Cgroup/VM budgets | CPU/memory limits, cpuset, Docker Desktop VM budget |
-| Network | Same network path, DNS, VPN/proxy, TLS, location of DB |
-| Volumes | Named volume trên Linux VM hay bind mount host shared filesystem |
+| Network | Same network path, DNS, VPN/proxy, TLS, DB placement |
+| Volumes | Named volume inside Linux VM vs. host shared-filesystem bind mount |
 | Dependency state | DB pool size, indexes, queue depth, rate limiting |
-| Telemetry | Cùng cửa sổ đo, thời gian đồng bộ, p95/p99, lỗi |
+| Telemetry | Same measurement window, synchronized clocks, p95/p99, error rate |
 
-Một test “native trên SSD Linux” so với “Docker Desktop đọc 100 nghìn file qua Windows bind mount” **không cô lập ảnh hưởng của container**: storage topology khác nhau.
+Comparing "native on Linux SSD" against "Docker Desktop reading 100k files across a Windows bind mount" **does not isolate container overhead**: the storage topologies differ fundamentally.
 
-### Tách cold start và steady state
+### Separate Cold Start from Steady State
 
-- Lần đầu pull/build image: chứa chi phí registry, build, cache; không nên tính chung với latency HTTP steady state.
-- Container startup: tạo process, load runtime, migration/warmup/JIT.
-- Request steady state: sau warmup, có cùng input và concurrency.
-- Cold filesystem cache vs warm page cache: lần đầu scan file có thể khác nhiều.
-- DNS cache, TLS connection reuse và HTTP keep-alive làm khác kết quả đo.
+- Initial image pull/build includes registry, build, and cache costs; do not mix these with steady-state HTTP latency.
+- Container startup includes process spawn, runtime init, migrations, warmup, and JIT.
+- Steady-state requests reflect post-warmup traffic with matching inputs and concurrency.
+- Cold filesystem cache vs. warm page cache can make initial file scans differ substantially.
+- DNS caching, TLS connection reuse, and HTTP keep-alive alter measured timings.
 
-**Đừng xóa Docker cache/volume ở host production chỉ để tạo “cold test”.** Dùng môi trường staging/cô lập và kiểm soát dữ liệu.
+**Never wipe Docker caches or volumes on a production host just to create a "cold test".** Use isolated staging environments with controlled data.
 
-## 3. Quy trình an toàn: thu trạng thái trước khi tối ưu
+## 3. Safe Workflow: Capture State Before Optimizing
 
-Trước bất kỳ thay đổi nào như tăng `cpus`, mount lại dữ liệu, sửa `network_mode` hoặc restart daemon:
+Before making any change—such as raising `cpus`, remounting storage, switching `network_mode`, or restarting the daemon:
 
-1. Ghi incident ID, giờ bắt đầu, request/client bị ảnh hưởng, p95/p99/throughput/error.
-2. Xác định **Docker context/daemon** và các service containers liên quan.
-3. Ghi resource limits, image ID, ports, networks, mounts, health, exit/OOM.
-4. Thu logs/events/host metrics **cùng một khoảng thời gian**.
-5. Chọn một giả thuyết có dự đoán quan sát rõ ràng.
-6. Thử thay đổi nhỏ nhất trong staging hoặc canary có kiểm soát.
-7. Đo lại cùng tải và cùng thước đo; giữ/rollback theo bằng chứng.
+1. Record incident ID, start time, affected requests/clients, p95/p99/throughput/errors.
+2. Identify the exact **Docker context/daemon** and involved service containers.
+3. Capture resource limits, image IDs, ports, networks, mounts, health, and exit/OOM state.
+4. Collect logs/events/host metrics **from the same time window**.
+5. Pick one hypothesis with a clear observable prediction.
+6. Apply the smallest change in staging or a controlled canary.
+7. Re-measure under the same load and metrics; keep or roll back based on evidence.
 
-Các lệnh `docker system prune`, `down -v`, `chmod -R 777`, `--privileged`, tắt seccomp hoặc restart Docker daemon **không phải bước chẩn đoán performance mặc định**.
+`docker system prune`, `down -v`, `chmod -R 777`, `--privileged`, disabling seccomp, or restarting the Docker daemon are **not standard performance diagnostic steps**.
 
-### Trường hợp phải ưu tiên giảm tác động
+### When Impact Containment Takes Priority
 
-Nếu database sắp hết dung lượng, service gây bão request hoặc có nguy cơ hỏng dữ liệu, cần containment theo runbook ngay, đồng thời bảo toàn tối thiểu logs/metrics. “Đo trước” không có nghĩa để hệ thống tiếp tục gây hại chỉ để lấy một benchmark đẹp.
+If a database is running out of disk, a service causes a request storm, or data corruption threatens, follow containment runbooks immediately while preserving minimal logs/metrics. "Measure first" never means letting an outage continue just to get a clean benchmark.
 
-## 4. Xác định Docker context, host và tầng máy ảo
+## 4. Identify Docker Context, Host, and Virtualization Layer
 
-Trên máy CLI:
+On the CLI machine:
 
 ```bash
 docker context show
@@ -117,32 +117,32 @@ docker info --format 'daemon={{.Name}} os={{.OperatingSystem}} cpus={{.NCPU}} me
 docker compose version
 ```
 
-Đọc kết quả:
+Interpreting output:
 
-- `Client` và `Server` trong `docker version` có thể thuộc **hai máy khác nhau**.
-- `docker info .NCPU` thể hiện CPU daemon/VM nhìn thấy, **không nhất thiết** là số lõi vật lý của laptop.
-- `docker context show` chỉ ra context đang chọn; environment `DOCKER_HOST`/`DOCKER_CONTEXT` hoặc flag có thể ảnh hưởng endpoint thực tế.
-- `df -h`, `uname -r` và `top` chạy trên laptop **không phải metrics của remote daemon host**.
-- Với Docker Desktop, Linux containers hoạt động trong backend Linux/VM; host filesystem có thể được chia sẻ qua một lớp dịch file.
+- `Client` and `Server` in `docker version` may be **two different machines**.
+- `docker info .NCPU` shows CPUs visible to the daemon/VM, **not necessarily** the laptop's physical cores.
+- `docker context show` shows the selected context; `DOCKER_HOST`/`DOCKER_CONTEXT` environment variables or flags can change the effective endpoint.
+- `df -h`, `uname -r`, and `top` run locally on a laptop **are not metrics from a remote daemon host**.
+- With Docker Desktop, Linux containers run inside a Linux backend/VM; host filesystems may pass through a file-sharing layer.
 
-### Vẽ vị trí thực sự của workload
+### Mapping Where the Workload Actually Runs
 
 ```mermaid
 flowchart TB
-    CLI["CLI trên laptop"] -->|"context/Engine API"| D["Docker daemon"]
+    CLI["CLI on laptop"] -->|"context/Engine API"| D["Docker daemon"]
     D --> C["Container/cgroup"]
     D --> V["Named volumes/image store"]
-    H["Máy host Linux hoặc VM/backend Docker Desktop"] --> D
+    H["Linux host or Docker Desktop VM/backend"] --> D
     H --> K["Kernel, disk, RAM, NIC"]
-    L["Windows/macOS host filesystem"] -. "File sharing/bind mount khi dùng Desktop" .-> C
-    N["DB/remote API"] <-->|"TCP, DNS, VPN/overlay nếu có"| C
+    L["Windows/macOS host filesystem"] -. "File sharing/bind mount in Desktop" .-> C
+    N["DB/remote API"] <-->|"TCP, DNS, VPN/overlay if present"| C
 ```
 
-**Một bottleneck có thể nằm ngoài container**: VM bị giới hạn memory/CPU, disk image gần đầy, VPN thêm latency, host storage queue dài hoặc database bị khóa. Vì vậy `docker stats` là điểm bắt đầu, không phải toàn bộ câu trả lời.
+**A bottleneck can live outside the container:** a VM constrained on RAM/CPU, a nearly full disk image, VPN latency, a deep host storage queue, or a locked database. Thus `docker stats` is a starting point, never the whole story.
 
-## 5. Bộ lệnh snapshot ban đầu: ít rủi ro, có thời điểm
+## 5. Initial Low-Risk Point-in-Time Snapshot Commands
 
-Với project Compose đúng thư mục/context:
+For a Compose project in the right directory/context:
 
 ```bash
 docker compose ls
@@ -154,7 +154,7 @@ docker stats --no-stream
 docker system df -v
 ```
 
-Với **container ID cụ thể** từ kết quả `ps`:
+For a **specific container ID** from `ps`:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -167,71 +167,71 @@ docker inspect CONTAINER_ID \
   --format 'mounts={{json .Mounts}} networks={{json .NetworkSettings.Networks}}'
 ```
 
-Đồng thời xem:
+At the same time, inspect:
 
 ```bash
 docker compose logs --timestamps --since '30m' --tail 150 api
 docker events --since '30m' --until '1s' --filter 'container=CONTAINER_ID'
 ```
 
-**Lưu ý shell:** dấu `\` nối dòng theo Bash/Linux/WSL/macOS, không phải PowerShell. Trên PowerShell chạy một dòng hoặc dùng cú pháp nối dòng PowerShell. `docker stats` cần Engine hoạt động; phần host metrics phải được thu **trên daemon host hoặc qua nền tảng monitoring**.
+**Shell note:** line continuation `\` follows Bash/Linux/WSL/macOS syntax, not PowerShell. On PowerShell, run on one line or use PowerShell line continuation. `docker stats` requires a responsive Engine; host metrics must be gathered **on the daemon host or via an approved monitoring platform**.
 
-### Không thu tràn secrets
+### Avoid Leaking Secrets
 
-`docker compose config`, `docker inspect` đầy đủ, `env` hoặc log ứng dụng có thể tiết lộ password/token/hostname nội bộ. Khi ghi incident ticket, chọn trường cần thiết, che dữ liệu nhạy cảm và lưu bản gốc ở nơi kiểm soát quyền.
+`docker compose config`, full `docker inspect`, `env`, or app logs can expose passwords/tokens/internal hostnames. When logging incident records, extract only needed fields, redact sensitive values, and store originals under access control.
 
-## 6. CPU: thời gian xử lý, saturation và scheduler contention
+## 6. CPU: Execution Time, Saturation, and Scheduler Contention
 
-CPU bottleneck thường bộc lộ khi latency tăng theo concurrency và CPU utilization gần giới hạn **trong đúng cgroup container hoặc host**. Tuy nhiên, cần phân biệt:
+CPU bottlenecks typically emerge when latency climbs with concurrency and CPU utilization nears limits **in the specific container cgroup or host**. Still, distinguish:
 
-- **CPU-bound:** thực thi bytecode, nén, mã hóa, JSON serialization, GC, thuật toán, xử lý ảnh.
-- **CPU throttled:** workload muốn dùng thêm CPU nhưng bị giới hạn bởi quota, nên phải chờ kỳ CFS tiếp theo.
-- **CPU contended:** nhiều process/VM/cgroup tranh cùng CPU host, scheduler phải chia thời gian.
-- **Không CPU-bound:** nhiều threads ngủ chờ DB/network/lock/disk dù response chậm.
-- **CPU single-thread bottleneck:** một worker đã dùng trọn một logical CPU, nhưng tổng CPU trên host nhiều lõi trông còn thấp.
-- **VM CPU steal/ready:** hypervisor không cấp đủ thời gian chạy CPU cho VM dù workload sẵn sàng.
+- **CPU-bound:** bytecode execution, compression, encryption, JSON serialization, GC, algorithms, image processing.
+- **CPU throttled:** workload wants more CPU time yet hits quota limits and waits for the next CFS period.
+- **CPU contended:** multiple processes/VMs/cgroups compete for host CPUs, forcing the scheduler to time-slice.
+- **Not CPU-bound:** threads sleep waiting on DB/network/locks/disk despite slow responses.
+- **Single-thread CPU bottleneck:** one worker saturates a single logical CPU while aggregate host CPU across many cores looks low.
+- **VM CPU steal/ready:** the hypervisor withholds CPU scheduling time from the guest VM even though tasks are runnable.
 
-### Đọc `docker stats` đúng cách
+### Reading `docker stats` Properly
 
 ```bash
 docker stats --no-stream CONTAINER_ID
 ```
 
-Các cột thường gồm `CPU %`, `MEM USAGE / LIMIT`, `MEM %`, `NET I/O`, `BLOCK I/O`, `PIDS`. Chúng là **snapshot hoặc giá trị tích lũy tùy cột**, không phải cùng một đơn vị tốc độ.
+Typical columns include `CPU %`, `MEM USAGE / LIMIT`, `MEM %`, `NET I/O`, `BLOCK I/O`, and `PIDS`. Depending on the column, these are **point-in-time snapshots or cumulative counters**, not uniform rate metrics.
 
-**CPU% có thể vượt 100%** trên container dùng nhiều logical CPUs; trong cách hiển thị Docker điển hình, khoảng 100% tương ứng với một logical CPU được sử dụng đầy đủ. Đừng hiểu 150% là Docker tính sai hoặc CPU host sử dụng 150% tổng năng lực.
+**CPU% can exceed 100%** on containers spanning multiple logical CPUs; in typical Docker reporting, roughly 100% represents full utilization of one logical CPU. Never mistake 150% for a Docker math bug or 150% of total host capacity.
 
-Mặt khác, một container giới hạn 0,5 CPU có thể thấy CPU% quanh 50% khi chạy hết quota và **đang bị throttle nghiêm trọng**. Nó không “còn 50% CPU chưa dùng” theo nghĩa có thể tăng tải.
+Conversely, a container capped at 0.5 CPU may show ~50% CPU while exhausting its quota and **throttling heavily**. It does not have "50% idle CPU headroom" available for additional load.
 
-### Phân biệt demand và throughput
+### Distinguishing Demand from Throughput
 
 ```text
-CPU demand tăng
+CPU demand rises
     |
-    +--> Quota/CPU capacity còn đủ --> throughput tăng, latency có thể ổn
+    +--> Quota/CPU capacity sufficient --> throughput rises, latency may stay steady
     |
-    +--> Quota chạm giới hạn -------> throttle/queue tăng
-                                      |
-                                      +--> p95/p99 latency tăng
-                                      +--> timeout/error nếu hàng đợi dài
+    +--> Quota limit hit -----------------> throttling/queue grows
+                                              |
+                                              +--> p95/p99 latency climbs
+                                              +--> timeouts/errors if queue backs up
 ```
 
-Chỉ tăng `cpus` khi đã chứng minh CPU quota/capacity là nút nghẽn và host/VM còn headroom phù hợp; nếu bottleneck ở DB, tăng CPU không giải quyết.
+Only raise `cpus` once evidence confirms CPU quota/capacity is the bottleneck and the host/VM has headroom; if the DB is the bottleneck, extra CPU will not fix it.
 
-## 7. CPU limits: quota, weight, cpuset không giống nhau
+## 7. CPU Limits: Quota, Weight, and Cpuset Are Not the Same
 
-Docker Engine có các cơ chế CPU runtime với ý nghĩa khác nhau:
+Docker Engine exposes CPU controls with distinct semantics:
 
-| Cơ chế | Ví dụ | Vai trò | Bẫy |
+| Mechanism | Example | Role | Pitfall |
 | --- | --- | --- | --- |
-| CPU quota qua `--cpus` | `--cpus=0.5` | Giới hạn mức CPU time gần bằng nửa logical CPU trung bình | Có thể gây periodic throttling và tăng tail latency |
-| `--cpu-period` + `--cpu-quota` | Quota/period theo microseconds | Cấu hình quota chính xác hơn | Cần hiểu tính tương đương quota, version/cgroup |
-| CPU weight/shares | `--cpu-shares` | **Tỷ trọng tương đối khi cạnh tranh**, không nhất thiết là hard cap | Host rảnh có thể dùng nhiều hơn “share” |
-| CPU affinity/cpuset | `--cpuset-cpus="0,1"` | Giới hạn CPU IDs được phép chạy | Ít CPU được phép + busy host gây contention |
-| Host/VM CPU count | Docker Desktop CPU budget | Giới hạn tổng CPU mà daemon/VM nhìn thấy | Container limit lớn không vượt trần VM |
-| Application workers | Worker count/thread pool/JIT | Số tasks đang sử dụng/quanh CPU | Quá nhiều worker tăng context switching và queue |
+| CPU quota via `--cpus` | `--cpus=0.5` | Caps average CPU time near half a logical CPU | Can cause periodic throttling and tail-latency spikes |
+| `--cpu-period` + `--cpu-quota` | Quota/period in microseconds | Finer-grained quota tuning | Must understand quota ratios and cgroup version |
+| CPU weight/shares | `--cpu-shares` | **Relative weight under contention**, not usually a hard cap | Can exceed "share" when the host is idle |
+| CPU affinity/cpuset | `--cpuset-cpus="0,1"` | Restricts allowed CPU IDs | Too few CPUs + busy host creates contention |
+| Host/VM CPU count | Docker Desktop CPU budget | Caps total CPUs visible to daemon/VM | Container limits larger than VM ceiling still cap at VM |
+| Application workers | Worker count/thread pool/JIT | Tasks competing for/consuming CPU | Excess workers add context-switching and queueing |
 
-Ví dụ giới hạn CPU/memory theo Docker CLI:
+Example Docker CLI CPU/memory limits:
 
 ```bash
 docker run --rm --cpus=0.5 --memory=256m \
@@ -239,9 +239,9 @@ docker run --rm --cpus=0.5 --memory=256m \
   python -c 'print("hello")'
 ```
 
-Đây là ví dụ tạo **container thử nghiệm**; không chạy trên host dùng chung chưa có quyền. Các flags giới hạn áp dụng lên container này, không thay các containers đang chạy.
+This creates a **test container**; do not run on shared hosts without permission. Flags constrain only this container and do not alter running services.
 
-### Với Compose local
+### Local Compose Syntax
 
 ```yaml
 services:
@@ -252,13 +252,13 @@ services:
     pids_limit: 128
 ```
 
-Mẫu chỉ minh họa cú pháp; image `example/api:1.0` là placeholder. Kiểm tra phiên bản Compose/Engine và backend, sau khi triển khai phải **inspect actual container limits**, không mặc định mọi platform thực thi mọi trường `deploy.resources` giống nhau.
+This illustrates syntax; `example/api:1.0` is a placeholder. Verify Compose/Engine versions and backend support, and always **inspect actual container limits** after deployment rather than assuming every platform honors `deploy.resources` identically.
 
-Nếu thay `cpus`/`mem_limit` trong Compose, một `docker compose restart` **không bảo đảm áp dụng config mới**; cần triển khai/recreate thích hợp bằng `up` sau khi đánh giá tác động.
+After changing `cpus`/`mem_limit` in Compose, `docker compose restart` **does not guarantee the new config takes effect**; recreate appropriately with `up` after evaluating impact.
 
-## 8. CPU throttling trên cgroup: bằng chứng mạnh hơn CPU%
+## 8. Cgroup CPU Throttling: Stronger Evidence Than CPU%
 
-Trong cgroup v2 của Linux, tệp `cpu.stat` thường có các counters như:
+In Linux cgroup v2, `cpu.stat` typically exposes counters such as:
 
 ```text
 usage_usec ...
@@ -269,37 +269,37 @@ nr_throttled ...
 throttled_usec ...
 ```
 
-Các trường phụ thuộc kernel, controller, môi trường và thời điểm đọc. `nr_throttled` đếm số scheduling periods bị throttle, `throttled_usec` phản ánh thời gian throttled tính bằng microseconds theo cơ chế kernel. Đừng so giá trị tích lũy từ hai containers uptime khác nhau mà không chuyển thành **delta cùng một cửa sổ**.
+Exact fields vary by kernel, controller, environment, and read timing. `nr_throttled` counts throttled scheduling periods, while `throttled_usec` reflects cumulative throttled microseconds under kernel accounting. Never compare raw cumulative counters across two containers with different uptimes without computing **deltas over the same window**.
 
-### Quan sát trong container khi được cho phép
+### Inspecting Inside a Container When Permitted
 
 ```bash
 docker exec CONTAINER_ID cat /sys/fs/cgroup/cpu.stat
 docker exec CONTAINER_ID cat /sys/fs/cgroup/cpu.max
 ```
 
-Trên cgroup v2, `cpu.max` thường có dạng:
+In cgroup v2, `cpu.max` typically looks like:
 
 ```text
 50000 100000
 ```
 
-tương ứng quota 50.000 microseconds trong period 100.000 microseconds, tức xấp xỉ **0,5 CPU**. Giá trị `max 100000` thường biểu thị không giới hạn quota qua controller ở cấp đó; vẫn có thể bị giới hạn bởi cgroup cha hoặc host/VM.
+meaning a 50,000-microsecond quota per 100,000-microsecond period—roughly **0.5 CPU**. `max 100000` indicates no quota cap at that controller level; parent cgroups or the host/VM may still constrain it.
 
-**Điều kiện:** image có `cat`, container đang chạy, cgroup filesystem được mount/cho phép đọc và Docker/kernel dùng cgroup v2. Cgroup v1 có hierarchy và tệp `cpu.stat`/`cpu.cfs_quota_us` khác. `docker exec` tạo process trong container; không phải thao tác hoàn toàn vô tác động. Với môi trường bị hạn chế, dùng host/container monitoring exporter đã cấp quyền.
+**Prerequisites:** image provides `cat`, container is running, cgroupfs is mounted/readable, and Docker/kernel runs cgroup v2. Cgroup v1 uses different paths and filenames (`cpu.stat`/`cpu.cfs_quota_us`). `docker exec` spawns a process inside the container and is not zero-impact. In locked-down environments, rely on authorized host/container monitoring exporters.
 
-### Cách diễn giải đúng
+### Interpreting Correctly
 
-- CPU% tiến gần quota **cộng** `nr_throttled`/`throttled_usec` tăng nhanh và p99 xấu đi → giả thuyết throttling có cơ sở.
-- CPU% thấp nhưng p99 xấu, counters throttle không tăng → tìm I/O, locks, dependencies hoặc single-thread bottleneck.
-- Host CPU bận và CPU container chưa đạt quota → có thể có contention hoặc limits của parent/VM.
-- CPU cao nhưng throughput không tăng → profile code, GC/serialization, synchronization và excessive retries.
+- CPU% approaches quota **and** `nr_throttled`/`throttled_usec` climb rapidly while p99 worsens → throttling hypothesis supported.
+- CPU% stays low while p99 degrades and throttle counters stay flat → inspect I/O, locks, dependencies, or single-thread bottlenecks.
+- Host CPU is busy while container stays below quota → suspect contention or parent/VM limits.
+- CPU high while throughput stagnates → profile code, GC/serialization, synchronization, and excessive retries.
 
-**Không coi mọi delta throttling > 0 là sự cố.** Cần xem tần suất, duration, latency và SLO khi tải thực tế tương ứng.
+**Do not treat every non-zero throttling delta as an incident.** Evaluate frequency, duration, latency, and SLOs under corresponding real traffic.
 
-## 9. CPU phía host/VM: load average, run queue và steal time
+## 9. Host/VM CPU: Load Average, Run Queue, and Steal Time
 
-`docker stats` không thay thế metrics của **host scheduler**. Trên Linux daemon host được cấp quyền, một số lệnh quan sát thường có sẵn:
+`docker stats` does not replace **host scheduler** metrics. On an authorized Linux daemon host, common read-only checks include:
 
 ```bash
 uptime
@@ -308,35 +308,35 @@ cat /proc/loadavg
 cat /proc/pressure/cpu
 ```
 
-`/proc/pressure/cpu` (PSI) cần kernel có hỗ trợ; không phải mọi hệ thống đều có. Những công cụ như `mpstat`/`pidstat` cần package `sysstat` và có thể không được cài mặc định.
+`/proc/pressure/cpu` (PSI) requires kernel support and is not present everywhere. Tools like `mpstat`/`pidstat` belong to the `sysstat` package and may not be preinstalled.
 
-### Đọc `load average` đúng hơn
+### Reading `load average` More Accurately
 
-Load average Linux thường tính số tasks runnable hoặc uninterruptible I/O wait theo thuật toán kernel; nó **không phải phần trăm CPU**. Giá trị 4 không có cùng ý nghĩa trên host 2 CPUs và host 64 CPUs. Trong VM, chỉ số còn phải so với số logical CPUs được cấp cho VM.
+Linux load average tracks runnable or uninterruptible I/O-wait tasks per kernel accounting; it is **not CPU percentage**. A load average of 4 means completely different things on a 2-CPU host versus a 64-CPU host. Inside a VM, compare load against the vCPUs allocated to that VM.
 
-### Khi host là máy ảo
+### When the Host Is a Virtual Machine
 
-- **CPU steal time** (một số nền tảng Linux thể hiện ở `top`/`mpstat`) có thể cho thấy hypervisor giữ thời gian CPU mà guest VM muốn chạy.
-- VM có 2 vCPUs dù máy vật lý có 16 cores không cho container tự sử dụng 16 cores.
-- Các VMs khác trên cùng hypervisor có thể tạo contention mà `docker stats` bên trong VM không thể thấy đầy đủ.
-- Một ứng dụng single-thread có thể bị giới hạn tốc độ một vCPU, dù nhiều vCPU còn rảnh.
-- CPU frequency scaling/thermal throttling trên laptop làm kết quả benchmark biến động.
+- **CPU steal time** (shown by `top`/`mpstat` on some Linux platforms) can reveal the hypervisor withholding CPU cycles the guest VM wants.
+- A VM with 2 vCPUs on a 16-core physical server does not let containers use 16 cores.
+- Sibling VMs sharing a hypervisor can cause contention invisible to `docker stats` inside one VM.
+- A single-threaded app caps out at one vCPU's speed even with multiple idle vCPUs.
+- Laptop CPU frequency scaling and thermal throttling introduce benchmark variance.
 
-**Không suy rằng Docker Engine hoặc network bridge có overhead lớn chỉ vì `docker stats` báo CPU thấp.** Cần metrics host/VM (steal/ready/pressure), profile ứng dụng và các thí nghiệm đối chứng.
+**Never blame Docker Engine or bridge networking overhead merely because `docker stats` reports low CPU.** Gather host/VM metrics (steal/ready/pressure), profile the app, and run controlled comparisons.
 
-## 10. Bộ nhớ: chậm trước khi OOM
+## 10. Memory: Slowing Down Before OOM
 
-Memory pressure không phải lúc nào cũng kết thúc bằng `OOMKilled=true`. Một ứng dụng có thể chậm do:
+Memory pressure does not always end in `OOMKilled=true`. An app can slow down due to:
 
-- Garbage collection liên tục khi heap gần đầy.
-- OS reclaim page cache mạnh, khiến file I/O phải đọc lại từ disk.
-- Swap/thrashing (nếu cấu hình cho phép) làm nhiều lần truy cập memory trở thành disk I/O.
-- Major page faults hoặc memory cgroup pressure.
-- Application alloc/free nhiều, memory fragmentation, thread stack hoặc native allocations.
-- Host/VM memory pressure từ workloads khác.
-- OOM/restart loop gây cold starts và cache warmup liên tục.
+- Constant garbage collection as the heap approaches capacity.
+- Aggressive OS page-cache reclamation forcing file reads back to disk.
+- Swap/thrashing (when enabled) turning memory accesses into disk I/O.
+- Major page faults or memory cgroup pressure.
+- Heavy alloc/free churn, fragmentation, thread stacks, or native allocations.
+- Host/VM memory pressure caused by sibling workloads.
+- OOM/restart loops causing continuous cold starts and cache re-warming.
 
-### Quan sát memory theo lớp
+### Layered Memory Observation
 
 ```bash
 docker stats --no-stream CONTAINER_ID
@@ -345,7 +345,7 @@ docker inspect CONTAINER_ID \
   --format 'memory_bytes={{.HostConfig.Memory}} swap_bytes={{.HostConfig.MemorySwap}} oom={{.State.OOMKilled}}'
 ```
 
-Trong cgroup v2, nếu được phép:
+Under cgroup v2, when permitted:
 
 ```bash
 docker exec CONTAINER_ID cat /sys/fs/cgroup/memory.current
@@ -353,99 +353,99 @@ docker exec CONTAINER_ID cat /sys/fs/cgroup/memory.max
 docker exec CONTAINER_ID cat /sys/fs/cgroup/memory.events
 ```
 
-`memory.events` có thể có các counters `low`, `high`, `max`, `oom`, `oom_kill` tùy kernel. Số đếm `oom_kill` tăng là evidence hữu ích, nhưng cần so delta và context. `memory.max` có giá trị `max` khi không có limit ở tầng đó.
+`memory.events` can list `low`, `high`, `max`, `oom`, and `oom_kill` counters depending on kernel version. Incrementing `oom_kill` is strong evidence, though deltas and context still matter. `memory.max` shows `max` when unlimited at that level.
 
-### Đừng coi `MEM USAGE` là toàn bộ bộ nhớ ứng dụng
+### Do Not Treat `MEM USAGE` as Pure App Heap
 
-Docker CLI có thể trừ một phần cache khi trình bày memory usage, trong khi kernel/cgroup `memory.current` bao gồm những thành phần theo accounting khác. Runtime heap metrics, RSS và page cache không hoàn toàn giống nhau. Với Java, Node hay Go, nên đo **heap, native memory, GC pauses và memory cgroup** cùng lúc.
+Docker CLI may subtract certain cache categories in its `MEM USAGE` calculation, whereas kernel/cgroup `memory.current` follows kernel accounting. Runtime heap metrics, RSS, and page cache are distinct concepts. For Java, Node, or Go, inspect **heap, native memory, GC pauses, and cgroup memory together**.
 
-### Điều chỉnh memory không chỉ tăng limit
+### Tuning Memory Means More Than Raising Limits
 
-- Nếu memory limit quá thấp so với working set, cần chọn mức hợp lý theo load và host headroom.
-- Nếu leak, tăng limit chỉ trì hoãn lỗi.
-- Nếu app quá nhiều concurrent requests, giảm concurrency hoặc nâng tối ưu memory allocations.
-- Nếu host Desktop VM nhỏ, tăng container memory limit lớn hơn VM budget **không tạo thêm RAM**.
-- Nếu cache nằm trên volume/FS chậm, “OOM” và “I/O” có thể là hai triệu chứng của một áp lực tài nguyên chung.
+- If the limit is simply below the working set, choose a realistic budget matching load and host headroom.
+- If there is a memory leak, raising limits only postpones the crash.
+- If concurrency is excessive, bound concurrency or optimize allocations.
+- If a Desktop VM is small, setting a container limit above the VM budget **does not create extra RAM**.
+- If caches spill onto slow volumes/filesystems, "OOM" and "I/O" symptoms can stem from one shared memory pressure issue.
 
-## 11. I/O: một request có thể dành hầu hết thời gian chờ disk
+## 11. I/O: A Request Can Spend Most of Its Time Waiting on Disk
 
-Khi CPU thấp mà latency cao, một giả thuyết quan trọng là **storage I/O hoặc filesystem metadata**. Có nhiều kiểu tải khác nhau:
+When CPU is low yet latency is high, **storage I/O or filesystem metadata** is a prime suspect. Workloads vary widely:
 
-- **Sequential throughput:** đọc/ghi file lớn liên tục, tính MB/s.
-- **Random IOPS:** nhiều lần truy cập nhỏ, ví dụ database B-tree.
-- **Latency của `fsync`:** thời gian đồng bộ dữ liệu/metadata theo ngữ nghĩa backend.
-- **Metadata operations:** `stat/open/rename/unlink/readdir` hàng chục nghìn file nhỏ.
-- **Concurrent I/O queue:** nhiều writer/readers tạo hàng đợi đĩa.
-- **Remote storage:** network filesystem, object storage hoặc remote volume plugin.
-- **Database transaction locking:** đợi lock/commit không đơn thuần là disk throughput.
+- **Sequential throughput:** streaming large reads/writes measured in MB/s.
+- **Random IOPS:** many small random operations, such as database B-trees.
+- **`fsync` latency:** durable sync latency for data/metadata per backend semantics.
+- **Metadata operations:** `stat/open/rename/unlink/readdir` across tens of thousands of tiny files.
+- **Concurrent I/O queues:** competing readers/writers building disk queue depth.
+- **Remote storage:** network filesystems, object storage, or remote volume plugins.
+- **Database transaction locking:** waiting on locks/commits rather than raw disk throughput.
 
-Một đĩa đạt throughput MB/s cao vẫn có thể khiến ứng dụng chậm nếu p99 write latency quá lớn. Ngược lại `docker stats BLOCK I/O` tăng không nhất thiết đồng nghĩa mọi request chậm vì metric này thường là **bytes I/O tích lũy** theo cách Engine thống kê, không phải trực tiếp latency hay disk utilization.
+A disk boasting high MB/s throughput can still cripple an app if p99 write latency spikes. Conversely, rising `docker stats BLOCK I/O` does not inherently prove requests are slow—it typically reflects **cumulative I/O bytes** as counted by the Engine, not latency or disk saturation.
 
-### Đừng chỉ nhìn dung lượng
+### Do Not Look Only at Disk Capacity
 
-`df -h` và `docker system df -v` hữu ích để phát hiện gần đầy, nhưng không nói rõ IOPS/await latency. `df -i` giúp phát hiện hết inode khi thao tác tạo file mới báo `No space left on device`.
+`df -h` and `docker system df -v` reveal when storage nears full capacity, not IOPS or `await` latency. `df -i` helps catch inode exhaustion when file creation fails with `No space left on device`.
 
-## 12. Overlay writable layer, volume, bind mount và tmpfs
+## 12. Overlay Writable Layer, Volumes, Bind Mounts, and tmpfs
 
-Các loại storage mount khác nhau có đặc tính và failure modes khác nhau.
+Different mount types exhibit distinct performance traits and failure modes.
 
-| Nơi ghi | Điển hình | Performance pitfall | Data lifecycle |
+| Write Target | Typical Use | Performance Pitfall | Data Lifecycle |
 | --- | --- | --- | --- |
-| **Image read-only layers** | Code/binaries/dependencies | Copy-up khi sửa file từ image layer qua writable layer | Bất biến theo image |
-| **Container writable layer** | Tệp tạm/artefact không được mount | Overlay copy-up, metadata, dung lượng, khó backup | Mất khi container bị xóa/recreate |
-| **Named volume** | Database, uploads, caches được quản lý | Backend disk/driver, permissions và filesystem latency | Thường sống qua recreate/down không `-v` |
-| **Bind mount Linux native** | Source code/dev data, cấu hình cụ thể | Host FS permissions, workload nhiều metadata I/O | Dữ liệu nằm ở daemon host |
-| **Docker Desktop shared bind mount** | Source từ Windows/macOS sang Linux VM | Host/VM boundary, file metadata operations, antivirus/file watcher | Trên host filesystem được chia sẻ |
-| **Tmpfs** | Tệp tạm nhỏ/ephemeral | Tốn RAM, chịu giới hạn memory, mất khi stop/removal | Không bền vững |
-| **Remote/network volume** | NFS/SMB/CSI/managed storage | RTT, consistency, locking, mount recovery, throughput limits | Phụ thuộc backend/cluster |
+| **Image read-only layers** | Code/binaries/dependencies | Copy-up overhead when modifying image-layer files into writable layer | Immutable with image |
+| **Container writable layer** | Unmounted temp files/artifacts | Overlay copy-up, metadata, growth, hard to back up | Lost on container removal/recreate |
+| **Named volume** | Databases, uploads, managed caches | Backend disk/driver, permissions, filesystem latency | Usually survives recreate/`down` without `-v` |
+| **Linux native bind mount** | Source code/dev data, host configs | Host FS permissions, metadata-heavy workloads | Data resides on daemon host |
+| **Docker Desktop shared bind mount** | Source shared from Windows/macOS into Linux VM | Host/VM boundary, metadata ops, antivirus/file watchers | Lives on shared host filesystem |
+| **Tmpfs** | Small temporary/ephemeral files | Consumes RAM, counts toward memory limit, lost on stop/removal | Non-persistent |
+| **Remote/network volume** | NFS/SMB/CSI/managed storage | RTT, consistency, locking, mount recovery, throughput caps | Managed by backend/cluster |
 
-### Overlay copy-up và tác động của thay đổi file
+### Overlay Copy-Up and File Modification Impact
 
-Nếu một file nằm trong image layer và process cần sửa file đó, storage driver như OverlayFS có thể thực hiện **copy-up** vào writable layer. Điều này có thể tốn I/O, nhất là file lớn hoặc nhiều tệp thay đổi. Cần xem workload thật: không phải mọi read của image layer đều chậm, và named volume cũng không tự nhanh hơn trong mọi trường hợp.
+When a process modifies a file residing in a lower image layer, storage drivers like OverlayFS perform a **copy-up** into the writable layer. This adds I/O, particularly for large files or frequent edits. Evaluate real workloads: not all reads from image layers are slow, and named volumes are not automatically faster in every scenario.
 
-**Cách thiết kế:** giữ image/code bất biến; ghi persistent data vào volume/backing store phù hợp; cache/temp có path rõ ràng; tránh tự cập nhật packages hoặc ghi database vào image filesystem runtime.
+**Design guidance:** keep images/code immutable; place persistent data on appropriate volumes/backing stores; isolate caches/temp paths clearly; avoid self-updating packages or storing databases inside the runtime container layer.
 
-### Bind mounts trên Docker Desktop là ca đặc biệt
+### Bind Mounts on Docker Desktop Are a Special Case
 
-Một source tree có nhiều file nhỏ, hot reload, `node_modules` hoặc `vendor` đặt trên shared host path có thể tạo khối lượng metadata/syscall lớn qua lớp chia sẻ filesystem. Phương án thường có hiệu quả:
+A source tree containing many tiny files, hot reloaders, `node_modules`, or `vendor` on a shared host path can flood the host–VM file-sharing boundary with metadata syscalls. Practical mitigations include:
 
-- Đặt các thư mục phụ thuộc/cache tạo trong Linux filesystem/volume khi workflow cho phép.
-- Dùng named volume cho dữ liệu phát sinh nhiều I/O trong container, còn bind mount chỉ phần source cần chỉnh từ IDE.
-- Kiểm tra công nghệ synchronized file shares và backend của phiên bản Desktop đang dùng nếu được hỗ trợ.
-- Tránh mount cả repo chứa dữ liệu không cần thiết; dùng `.dockerignore` cho build, **nhưng nhớ nó không thay đổi runtime bind mount**.
-- Với WSL 2, ưu tiên thử source trong Linux filesystem của distro khi các công cụ chạy trong Linux thay vì thao tác qua `/mnt/c`, sau đó đo trước/sau.
+- Placing generated dependency/cache folders inside a Linux filesystem/volume where workflow permits.
+- Using named volumes for heavy I/O inside containers while bind-mounting only source folders edited in the IDE.
+- Reviewing synchronized file share technologies supported by your Docker Desktop version.
+- Avoiding mounting an entire repository full of unrelated data; use `.dockerignore` for builds, **remembering it does not filter runtime bind mounts**.
+- With WSL 2, testing source inside the Linux distro's filesystem when tools run in Linux rather than over `/mnt/c`, then measuring before/after.
 
-**Không sao chép/move dữ liệu có giá trị một cách mù quáng** chỉ để benchmark; kiểm tra quyền, symlinks, file watcher, line endings và backup trước khi di chuyển.
+**Never move or delete valuable data blindly** solely for benchmarking; verify permissions, symlinks, file watchers, line endings, and backups first.
 
-## 13. Đo I/O ở đúng host và đúng backend
+## 13. Measuring I/O on the Right Host and Backend
 
-`docker stats` cung cấp cái nhìn ban đầu, nhưng để xác định queue/latency trên storage cần quan sát **host hoặc VM chạy daemon**, không chỉ file bên trong container.
+`docker stats` gives an initial clue, yet locating storage queues/latency requires inspecting the **daemon host or VM**, not only files inside the container.
 
-Trên Linux daemon host có `sysstat`:
+On a Linux daemon host with `sysstat`:
 
 ```bash
-# Công cụ iostat có thể chưa được cài; lệnh chỉ quan sát:
+# iostat may not be installed by default; read-only inspection:
 iostat -xz 1 3
 ```
 
-Một số trường cần hiểu (tên/định nghĩa thay đổi theo phiên bản `sysstat`):
+Key fields to understand (exact names/definitions vary by `sysstat` version):
 
-- `r/s`, `w/s`: số read/write requests mỗi giây.
-- `rkB/s`, `wkB/s` hoặc tương đương: throughput.
-- `r_await`, `w_await` hoặc `await`: thời gian trung bình của I/O theo accounting của công cụ, thường gồm queueing và service time.
-- `aqu-sz`: độ sâu hàng đợi trung bình theo công cụ.
-- `%util`: độ bận của thiết bị theo thống kê; **không phải thước đo bão hòa tuyệt đối** trên mọi SSD/NVMe/RAID hoặc thiết bị song song.
+- `r/s`, `w/s`: read/write requests per second.
+- `rkB/s`, `wkB/s` (or equivalents): throughput.
+- `r_await`, `w_await`, or `await`: average I/O time per tool accounting, usually including queueing and service time.
+- `aqu-sz`: average queue depth reported by the tool.
+- `%util`: statistical device busyness; **not an absolute saturation measure** on all SSDs/NVMe drives, RAID arrays, or parallel devices.
 
-Với kernel có PSI:
+On kernels with PSI:
 
 ```bash
 cat /proc/pressure/io
 cat /proc/pressure/memory
 ```
 
-`some`/`full` và các rolling averages/counters của PSI giúp nhận biết workload bị **stall** vì tài nguyên, nhưng vẫn cần so theo thời gian và workload. Không phải mọi host/kernel cung cấp PSI.
+PSI `some`/`full` rolling averages and counters highlight resource **stalls**, yet still require correlation over time and workload. Not every host/kernel enables PSI.
 
-### Bước kiểm tra cùng Docker metadata
+### Cross-Check with Docker Metadata
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -455,40 +455,40 @@ docker info --format 'storage_driver={{.Driver}} root={{.DockerRootDir}}'
 docker system df -v
 ```
 
-Tiếp đó xác định storage **thực**: volume driver local/NFS/SMB, Docker Desktop disk image, Linux host SSD/HDD, cloud block storage hoặc database service từ xa.
+Then trace the **underlying storage**: local/NFS/SMB volume driver, Docker Desktop disk image, Linux host SSD/HDD, cloud block storage, or a remote database service.
 
-### Những phép benchmark dễ gây hiểu lầm
+### Misleading Benchmarks to Avoid
 
-| Phép thử | Bẫy | Cách cải thiện |
+| Test | Pitfall | How to Improve |
 | --- | --- | --- |
-| `dd` ghi file nhỏ | Buffer/page cache khiến con số cao nhưng chưa đo durable write | Đo workload tương ứng, tách buffered write và `fsync` |
-| `dd` với block lớn | Không đại diện hàng nghìn `stat/open` file nhỏ | Benchmark metadata ops hoặc test thực |
-| Đọc lại cùng file ngay | Dữ liệu có thể nằm trong page cache | Ghi rõ warm/cold và không flush host cache production |
-| So named volume với bind mount khác ổ | Đang so phần cứng khác, không chỉ Docker | Dùng cùng backend hoặc ghi khác biệt |
-| Chạy `fio` ngoài giờ nhưng trên shared production disk | Có thể làm latency DB tăng mạnh | Chỉ benchmark ở staging/host cô lập, đặt IOPS/bandwidth limits |
-| `BLOCK I/O` trong `docker stats` thấp | Có thể không bao gồm mọi đường I/O/external DB | Đo trực tiếp backend, ứng dụng và host |
+| `dd` writing a small file | Page cache makes numbers look huge without durable writes | Match workload pattern; separate buffered writes from `fsync` |
+| Large-block `dd` | Fails to represent thousands of tiny-file `stat/open` calls | Benchmark metadata ops or realistic workload |
+| Immediately re-reading the same file | Served from page cache | Label warm/cold explicitly; never drop production caches |
+| Comparing named volume vs. bind mount across different disks | Comparing different hardware, not just Docker | Use the same backing device or document differences |
+| Running `fio` off-hours on a shared production disk | Can spike DB latency | Benchmark only in isolated staging with IOPS/bandwidth caps |
+| Low `BLOCK I/O` in `docker stats` | May omit external DBs or certain I/O paths | Measure backend, application, and host directly |
 
-**Không chạy stress I/O, `drop_caches` hay `fsck` trên máy đang phục vụ** chỉ để xác minh một giả thuyết. Đây không phải thao tác quan sát read-only.
+**Never run storage stress tests, `drop_caches`, or `fsck` on live production hosts** simply to test a hypothesis. Those are not read-only observations.
 
-## 14. Network latency: bóc tách DNS, connect, TLS, server và transfer
+## 14. Network Latency: Separating DNS, Connect, TLS, Server, and Transfer
 
-Với request HTTP(S), latency có thể phân thành:
+For HTTP(S) requests, latency roughly breaks down into:
 
 ```text
 request_total
   ≈ DNS lookup
   + TCP connect
-  + TLS handshake (nếu dùng HTTPS)
-  + gửi request / queue / server processing
-  + nhận byte đầu tiên (TTFB)
+  + TLS handshake (if HTTPS)
+  + request send / queue / server processing
+  + time to first byte (TTFB)
   + response transfer
 ```
 
-Đây là mô hình trực giác; các giai đoạn có thể **chồng lấp** nhờ connection reuse, DNS cache, HTTP/2 multiplexing, retries hoặc proxy. Không cộng các **timestamp cộng dồn** từ `curl -w` như thể chúng là những duration riêng lẻ.
+This is an intuitive model; phases can **overlap** or shortcut via connection reuse, DNS caching, HTTP/2 multiplexing, retries, or proxies. Never sum **cumulative timestamps** from `curl -w` as if they were independent durations.
 
-### Ví dụ đo từ một client được phép
+### Example Timing Check from an Authorized Client
 
-Với một endpoint GET **đã xác nhận không ghi dữ liệu**, ví dụ readiness ở môi trường staging:
+Against a **confirmed read-only** GET endpoint, such as a staging readiness probe:
 
 ```bash
 curl -sS -o /dev/null \
@@ -496,24 +496,24 @@ curl -sS -o /dev/null \
   http://127.0.0.1:18080/ready
 ```
 
-Ở ví dụ HTTP không TLS, `time_appconnect` thường bằng 0. Các mốc được `curl` báo là thời gian **cộng dồn từ đầu transfer**; để suy latency từng giai đoạn, cần lấy chênh lệch giữa những mốc thích hợp theo protocol và tránh giả định không có proxy/connection reuse.
+For plain HTTP without TLS, `time_appconnect` is typically 0. Timings reported by `curl` are **cumulative from transfer start**; compute phase durations via appropriate differences while accounting for proxies and connection reuse.
 
-### Đo ở nhiều điểm, không chỉ một client
+### Measure at Multiple Hops, Not Just One Client
 
-| Điểm đo | Nếu chậm | Điều suy ra được |
+| Measurement Point | Slow? | What It Suggests |
 | --- | --- | --- |
-| Client ngoài → public gateway | Có | Vấn đề có thể từ DNS/CDN/TLS/VPN/ingress/app |
-| Trên host Docker → published port | Có | Thu hẹp tới host network, container/app/dependency |
-| Trong container → `127.0.0.1:APP_PORT` | Có | Phần app nội bộ hoặc dependency đang chậm |
-| Trong container A → service B qua Docker DNS | Có | DNS/network B/CPU B hoặc backend B |
-| Ứng dụng → external DB | Có | Pool, route, TLS, DB locks/I/O hoặc upstream |
-| Host ↔ VM/storage backend | Có | Hypervisor, file sharing hoặc storage path |
+| External client → public gateway | Yes | Issue could be DNS/CDN/TLS/VPN/ingress/app |
+| Docker host → published port | Yes | Narrows to host network, container/app/dependencies |
+| Inside container → `127.0.0.1:APP_PORT` | Yes | Internal app processing or downstream dependencies |
+| Container A → service B via Docker DNS | Yes | DNS, B's network, B's CPU, or B's backend |
+| App → external DB | Yes | Pool, routing, TLS, DB locks/I/O, or upstream |
+| Host ↔ VM/storage backend | Yes | Hypervisor, file sharing, or storage path |
 
-Một phép đo nội bộ nhanh nhưng external client chậm **không tự chứng minh lỗi Docker bridge**; còn các lớp gateway, TLS, proxy, firewall, ISP, DNS và routing.
+Fast internal calls paired with slow external calls **do not automatically implicate Docker bridge**; gateways, TLS, proxies, firewalls, ISPs, DNS, and routing all sit outside.
 
-## 15. Docker networking: phân biệt service DNS và host published port
+## 15. Docker Networking: Service DNS vs. Host Published Ports
 
-Trong user-defined bridge network, container thường có Docker embedded DNS và có thể tìm service/container được đặt tên/alias trong cùng network.
+On a user-defined bridge network, containers get Docker embedded DNS and resolve service/container names/aliases on the same network.
 
 ```bash
 docker network ls
@@ -526,38 +526,38 @@ docker inspect CONTAINER_ID \
 docker port CONTAINER_ID
 ```
 
-### Những nhầm lẫn phổ biến
+### Common Misconceptions
 
-- `localhost` hoặc `127.0.0.1` **bên trong container** là network namespace của container, không tự trỏ tới laptop hoặc host Docker.
-- Trong Compose, service `db` thường có thể được phân giải bằng tên `db` **trên network chung**; không đảm bảo nếu hai services ở các networks tách biệt.
-- `EXPOSE 8080`/Compose `expose` không tự publish cổng ra host.
-- `ports: ["127.0.0.1:18080:8080"]` giới hạn host binding so với `0.0.0.0:18080:8080`, và ảnh hưởng đường thử từ client bên ngoài.
-- `host.docker.internal` có cơ chế hỗ trợ đặc biệt trong Docker Desktop; trên Docker Engine Linux standalone có thể cần `--add-host host.docker.internal:host-gateway` theo version/config. Không mặc định tất cả môi trường giống nhau.
-- Container có DNS đúng nhưng TCP timeout vẫn có thể do service chưa listen, firewall/LSM, backend overload hoặc ứng dụng chặn.
+- `localhost` or `127.0.0.1` **inside a container** refers to that container's network namespace, not your laptop or the Docker host.
+- In Compose, service `db` normally resolves by name `db` **across a shared network**; it is not guaranteed across separate networks.
+- `EXPOSE 8080` / Compose `expose` does not publish a port to the host.
+- `ports: ["127.0.0.1:18080:8080"]` restricts host binding compared to `0.0.0.0:18080:8080`, affecting external client reachability.
+- `host.docker.internal` has special support in Docker Desktop; standalone Linux Docker Engine may need `--add-host host.docker.internal:host-gateway` depending on version/config. Never assume identical behavior across platforms.
+- Even when DNS resolves cleanly, TCP timeouts can stem from the service not listening, firewall/LSM rules, backend overload, or app hangs.
 
-### DNS chậm khác TCP chậm
+### Slow DNS vs. Slow TCP
 
-Nếu `time_namelookup` cao:
+If `time_namelookup` is high:
 
-- Kiểm tra tên hostname, DNS server/upstream resolver, proxy/VPN, search domains, IPv4/IPv6 và cache.
-- Đối chiếu daemon DNS config và Compose network.
-- Không sửa bừa `/etc/resolv.conf` hoặc hardcode IP production để “tối ưu” nếu không biết failover/DNS contract.
+- Check hostnames, DNS servers/upstream resolvers, proxies/VPNs, search domains, IPv4/IPv6 fallback, and caching.
+- Review daemon DNS settings and Compose networks.
+- Do not hastily edit `/etc/resolv.conf` or hardcode production IPs to "optimize" without knowing failover/DNS contracts.
 
-Nếu DNS nhanh nhưng connect cao:
+If DNS is fast yet `connect` is slow:
 
-- Kiểm tra route, security policy, host/overlay network, dropped packets, SYN retransmits và server accept queue.
-- Kiểm tra endpoint thực sự có đang listening không; connect timeout không đồng nghĩa network throughput thấp.
+- Check routes, security policies, host/overlay networks, packet drops, SYN retransmits, and server accept queues.
+- Verify the target port is actually listening; connect timeouts do not equal low network bandwidth.
 
-Nếu connect nhanh nhưng TTFB cao:
+If `connect` is fast yet TTFB is high:
 
-- Đo app CPU, database, lock, thread pool và downstream HTTP.
-- Phân tích server-side traces để tách queue time khỏi execution time.
+- Measure app CPU, database, locks, thread pools, and downstream HTTP calls.
+- Analyze server-side traces to separate queue time from execution time.
 
-## 16. NAT, proxy, VPN, MTU và retransmits: những biến số mạng thường bỏ sót
+## 16. NAT, Proxy, VPN, MTU, and Retransmits: Often-Overlooked Network Variables
 
-Docker bridge/NAT, published ports hoặc overlay có overhead nhất định; **không nên mặc định đó là nguyên nhân chính** khi chưa đo đối chứng.
+Docker bridge/NAT, published ports, and overlays add some overhead; **never assume they are the dominant bottleneck** without controlled measurement.
 
-Một luồng kết nối có thể qua:
+A request path might traverse:
 
 ```mermaid
 flowchart LR
@@ -569,18 +569,18 @@ flowchart LR
     A --> D["DNS / DB / external API"]
 ```
 
-Những yếu tố cần cân nhắc:
+Factors to consider:
 
-- **VPN/proxy** thêm hops, policy, DNS server và TLS interception trong một số tổ chức.
-- **MTU không tương thích** giữa bridge/overlay/VPN có thể gây fragmentation, blackhole hoặc retransmits.
-- **Conntrack/NAT pressure** và ephemeral port exhaustion có thể gây lỗi kết nối khi concurrency cao.
-- **TLS handshake**, DNS cache miss hoặc retry policy có thể làm p99 xấu mà bandwidth không đầy.
-- **NIC drops** hoặc CPU network softirq saturation có thể tạo latency dưới tải cao.
-- Một client dùng **HTTP keep-alive** khác đáng kể client mở TCP/TLS mới cho mọi request.
+- **VPNs/proxies** add hops, security policies, alternate DNS resolvers, and sometimes TLS interception.
+- **MTU mismatches** across bridge/overlay/VPN links can cause fragmentation, blackholing, or retransmissions.
+- **Conntrack/NAT pressure** and ephemeral port exhaustion can trigger connection failures at high concurrency.
+- **TLS handshakes**, DNS cache misses, or retry storms can degrade p99 even when bandwidth utilization is low.
+- **NIC drops** or network softirq CPU saturation can add tail latency under load.
+- Clients using **HTTP keep-alive** behave very differently from clients opening fresh TCP/TLS connections per request.
 
-### Các phép đo chủ động/phụ trợ
+### Supporting / Active Host Checks
 
-Trên Linux daemon host, nếu công cụ có sẵn và bạn được phép:
+On a Linux daemon host, when tools are present and authorized:
 
 ```bash
 ip -s link
@@ -588,25 +588,25 @@ ss -s
 ss -ti
 ```
 
-`ss` cần `iproute2` và quyền phù hợp để xem một số thông tin; không phải mọi image tối giản có các lệnh ấy. `ping`/`traceroute`/`tcpdump` có thể hữu ích nhưng có hạn chế theo ICMP/firewall/privileges; packet capture có thể chứa dữ liệu nhạy cảm và làm tăng tải. Chỉ dùng theo policy, có time/size limit và vị trí đo phù hợp.
+`ss` requires `iproute2` and appropriate privileges for certain socket details; minimal images typically omit these tools. `ping`/`traceroute`/`tcpdump` help yet face ICMP/firewall/privilege constraints; packet captures can leak sensitive data and add overhead. Use them only per policy with tight time/size limits at the right hop.
 
-**Không chuyển bừa sang `--network host` hoặc `--privileged`** chỉ để xem lỗi có hết. Host networking có hành vi khác giữa Linux Engine/Desktop và có tác động cách ly bảo mật.
+**Never switch blindly to `--network host` or `--privileged`** just to test whether slowness vanishes. Host networking behaves differently between Linux Engine and Desktop and alters security isolation.
 
-## 17. Dịch vụ phụ thuộc: vấn đề “mạng” đôi khi là DB pool hoặc queue
+## 17. Dependent Services: "Network" Slowness Is Sometimes a DB Pool or Queue
 
-Một API có thể dùng CPU rất thấp nhưng request mất 2 giây, vì mọi worker đang chờ connection từ một pool 10 connections trong khi có 200 requests đồng thời.
+An API may show tiny CPU usage yet take 2 seconds per request because every worker is queued waiting for a slot in a 10-connection pool across 200 concurrent requests.
 
-Các nguồn chậm tương tự:
+Similar latency sources:
 
-- Database lock, slow query, missing index, replication lag.
-- Connection pool saturation hoặc timeout/retry storm.
-- Redis/cache misses khiến DB bị đẩy tải.
-- Queue backlog/consumer concurrency thấp.
-- Downstream HTTP rate limiting hoặc TLS/auth negotiation.
-- DNS stale/short TTL caching không tương thích với service failover.
-- File storage từ xa phải chờ network + durable write.
+- Database locks, slow queries, missing indexes, replication lag.
+- Connection pool saturation or timeout/retry storms.
+- Redis/cache misses pushing load onto the DB.
+- Queue backlogs or under-provisioned consumers.
+- Downstream HTTP rate limiting or TLS/auth negotiation.
+- Stale DNS or short-TTL caching clashing with service failovers.
+- Remote file storage waiting on network round-trips plus durable writes.
 
-### Một breakdown có bằng chứng
+### An Evidence-Backed Breakdown
 
 ```text
 p95 request: 800 ms
@@ -617,27 +617,27 @@ p95 request: 800 ms
   - network/other:    40 ms
 ```
 
-Các số trên chỉ minh họa. Nếu breakdown thực tương tự, thay đổi CPU quota hay Docker overlay driver khó giúp nhiều. Cần tối ưu pool sizing, queries, DB capacity hoặc request concurrency **theo cùng phép đo**.
+These numbers are illustrative. With a breakdown like this, altering CPU quotas or Docker network drivers will help very little. Tune pool sizes, queries, DB capacity, or request concurrency **against the same measurements**.
 
-### Đừng tăng mọi timeout vô hạn
+### Never Raise Every Timeout Indefinitely
 
-Tăng timeout có thể giảm một số lỗi tức thời nhưng kéo dài queue, giữ thêm connections và khiến p99 xấu hơn. Trước khi thay retry/timeout, xem **per-hop latency budgets**, idempotency, maximum concurrency và failure modes.
+Lengthening timeouts can hide immediate errors while backing up queues, holding more connections open, and worsening p99. Before changing retries/timeouts, review **per-hop latency budgets**, idempotency, max concurrency, and failure modes.
 
-## 18. Docker Desktop/WSL 2/macOS: hai hệ điều hành và đường dữ liệu khác nhau
+## 18. Docker Desktop / WSL 2 / macOS: Two Operating Systems and Distinct Data Paths
 
-Docker Desktop chạy Linux containers trên Linux backend/VM. Vì vậy một bài toán performance có thể xuất hiện ở:
+Docker Desktop runs Linux containers inside a Linux backend/VM. Performance issues can therefore originate in:
 
-1. **Ứng dụng trong container** (CPU/heap/locks).
-2. **Cgroup limits** của container.
-3. **Linux VM/backend** (CPU, RAM, page cache, vdisk, networking).
-4. **Windows/macOS host** (CPU contention, memory pressure, power management).
-5. **File sharing** giữa host và VM.
-6. **VPN/proxy/DNS** ngoài VM.
-7. **Storage backend** của image/volume và free disk space.
+1. **The application inside the container** (CPU/heap/locks).
+2. **Container cgroup limits**.
+3. **The Linux VM/backend** (CPU, RAM, page cache, vdisk, networking).
+4. **The Windows/macOS host** (CPU contention, memory pressure, power management).
+5. **File sharing** between host and VM.
+6. **VPN/proxy/DNS** outside the VM.
+7. **Storage backend** of images/volumes and free host disk space.
 
-### Windows với WSL 2 backend
+### Windows with WSL 2 Backend
 
-Một số kiểm tra host Windows **chỉ đọc** trong PowerShell:
+Useful **read-only** Windows host checks in PowerShell:
 
 ```powershell
 wsl --status
@@ -646,33 +646,33 @@ docker context show
 docker info
 ```
 
-`wsl --version` có thể không có trên mọi phiên bản WSL/Windows. WSL distro chạy Docker Engine trực tiếp, WSL integration và Docker Desktop WSL 2 backend là những cách bố trí khác nhau; phải xác định cấu hình thực tế.
+`wsl --version` may not exist on older WSL/Windows builds. Running Docker Engine directly inside a WSL distro, WSL integration, and the Docker Desktop WSL 2 backend are distinct topologies; confirm which setup is active.
 
-Những yếu tố thường quan trọng:
+Key factors often involved:
 
-- CPU/memory budget của WSL 2/VM có thể chịu ảnh hưởng cấu hình Windows/WSL/phiên bản Desktop.
-- File trong Windows path như `/mnt/c/...` khi truy cập từ Linux có đặc tính I/O khác so với file trong Linux filesystem của distro.
-- Antivirus/file indexer, file watcher và source tree nhiều file nhỏ có thể làm tăng metadata latency.
-- Windows host memory pressure và WSL memory reclamation có thể thay đổi page cache/GC behavior.
-- Docker Desktop VM disk image hoặc filesystem backend có thể nằm trên ổ đĩa gần đầy/chậm.
+- WSL 2/VM CPU and memory budgets set by Windows/WSL/Desktop versions.
+- Accessing Windows paths like `/mnt/c/...` from Linux has very different I/O behavior compared to files inside the Linux distro's own filesystem.
+- Antivirus/file indexers, file watchers, and large trees of small files inflate metadata latency.
+- Windows host memory pressure and WSL memory reclamation alter page cache and GC behavior.
+- The Docker Desktop VM disk image or storage backend may sit on a nearly full or slow drive.
 
-### Cấu hình `.wslconfig` không phải nút “tăng tốc mọi thứ”
+### `.wslconfig` Is Not a Magic "Speed Up Everything" Switch
 
-Trong WSL 2, các tùy chọn toàn cục VM có thể được quản lý qua tệp người dùng `%UserProfile%\.wslconfig` tùy phiên bản/kiểu cài đặt. Tuy nhiên, không tự sửa `memory`/`processors` hoặc chạy `wsl --shutdown` trên máy dùng chung chỉ để thử: thao tác ấy có thể gián đoạn các WSL distros, Docker Desktop workloads và công việc đang chạy.
+In WSL 2, global VM settings can be managed via `%UserProfile%\.wslconfig` depending on version and setup. However, do not arbitrarily edit `memory`/`processors` or run `wsl --shutdown` on a shared machine just to experiment: doing so disrupts running WSL distros, Docker Desktop workloads, and active tasks.
 
-Thay vào đó:
+Instead:
 
-1. Đo resource usage thật ở Windows/VM và Docker Engine.
-2. Xác nhận backend/phiên bản Docker Desktop.
-3. So benchmark cùng code/data khi source đặt trong Linux filesystem và shared Windows path **trên môi trường test**.
-4. Chỉ đổi VM budget sau khi xác định nút cổ chai và có khả năng rollback.
-5. Sau thay đổi, kiểm tra lại memory, CPU, build, file watchers, network và storage.
+1. Measure real resource consumption on Windows/VM and Docker Engine.
+2. Confirm the active backend and Docker Desktop version.
+3. Benchmark identical code/data placed in the Linux filesystem versus a shared Windows path **in a test environment**.
+4. Adjust VM budgets only after confirming the bottleneck and preparing a rollback.
+5. Re-validate memory, CPU, builds, file watchers, networking, and storage afterward.
 
 ### macOS Docker Desktop
 
-macOS cũng dùng Linux VM/backend cho Linux containers. Docker Desktop có các cơ chế file-sharing khác nhau theo version và cấu hình; ứng dụng I/O nhiều file nhỏ, hot reload hoặc DB đặt trên host bind mount có thể chậm khác với named volume nằm trong Linux filesystem.
+macOS likewise runs Linux containers inside a Linux VM/backend. Docker Desktop exposes different file-sharing mechanisms by version and setting; small-file-heavy workloads, hot reloaders, or DBs on host bind mounts can behave far worse than named volumes inside the Linux filesystem.
 
-Không đồng nhất performance giữa Apple Silicon `arm64` và image chạy qua emulation/x86 `amd64`. Nếu image không có native arm64 variant, chi phí kiến trúc/emulation có thể ảnh hưởng build và runtime rất lớn, cần kiểm tra:
+Do not conflate Apple Silicon `arm64` native speed with emulated `amd64` execution. If an image lacks a native arm64 variant, architecture translation/emulation costs can heavily degrade both build and runtime performance; verify:
 
 ```bash
 docker image inspect IMAGE_REFERENCE \
@@ -681,11 +681,11 @@ docker image inspect IMAGE_REFERENCE \
 docker info --format 'os={{.OSType}} arch={{.Architecture}} cpus={{.NCPU}}'
 ```
 
-Image target architecture, host CPU architecture và cơ chế emulation/translation phải được ghi nhận. **Đừng kết luận “Docker Desktop chậm” khi thực ra đang chạy binary sai kiến trúc.**
+Always record image target architecture, host CPU architecture, and emulation/translation status. **Never conclude "Docker Desktop is slow" when you are actually running the wrong-architecture binary.**
 
-## 19. VM và host resource ceiling: một quota có thể nằm bên ngoài Docker container
+## 19. VM and Host Resource Ceilings: A Quota Can Live Outside the Container
 
-Giả sử một host có 16 logical CPUs, nhưng Docker Desktop/backend VM được cấp 4 vCPUs. Container không thể vượt năng lực CPU VM ngay cả khi Compose cấu hình:
+Suppose a physical host has 16 logical CPUs, yet the Docker Desktop/backend VM is allocated 4 vCPUs. A container cannot exceed VM CPU capacity even if Compose specifies:
 
 ```yaml
 services:
@@ -694,9 +694,9 @@ services:
     cpus: "8"
 ```
 
-Ví dụ này chỉ để minh họa mâu thuẫn kỳ vọng, không khuyến nghị cấu hình 8 CPU cho VM 4 vCPU. Cấu hình vượt trần có thể bị từ chối, giới hạn bởi parent cgroup hoặc bị scheduler/VM khống chế theo backend; behavior cụ thể cần kiểm tra runtime.
+This example merely illustrates conflicting expectations—never configure 8 CPUs on a 4-vCPU VM. Over-budget settings may be rejected, capped by parent cgroups, or constrained by the VM scheduler depending on backend; check runtime behavior.
 
-### Hai tầng memory ceiling
+### Two Tiers of Memory Ceiling
 
 ```text
 Host RAM / VM memory budget
@@ -708,33 +708,33 @@ Host RAM / VM memory budget
                  +--> App heap + native + cache + stacks
 ```
 
-Nếu VM chỉ có 4 GiB RAM, cho một container `mem_limit: 8g` **không tạo thêm RAM**. Nhiều containers tổng limits có thể lớn hơn capacity, gây contention/pressure và OOM khi hoạt động đồng thời.
+If the VM only holds 4 GiB RAM, giving a container `mem_limit: 8g` **creates no extra RAM**. Multiple containers whose combined limits exceed physical/VM capacity contend and trigger OOMs under concurrent load.
 
-### Tối ưu theo đường tải chứ không chỉ cấu hình
+### Optimize Along the Dominant Load Path Rather Than Guessing
 
-- Với workload CPU-bound, kiểm tra vCPU budget và host contention.
-- Với workload I/O-heavy, kiểm tra VM disk image, storage driver và file sharing.
-- Với network-heavy, kiểm tra VPN/NAT/proxy, DNS và host networking.
-- Với memory-heavy, kiểm tra GC, page cache, swap và host/VM pressure.
-- Với build-heavy, kiểm tra BuildKit builder, cache strategy, context, target platform và toolchain.
+- CPU-bound workloads: check vCPU budgets and host contention.
+- I/O-heavy workloads: check VM disk images, storage drivers, and file sharing.
+- Network-heavy workloads: check VPN/NAT/proxies, DNS, and host networking.
+- Memory-heavy workloads: check GC, page cache, swap, and host/VM pressure.
+- Build-heavy workloads: check BuildKit builders, caching, context size, target platforms, and toolchains.
 
-## 20. Logs, metrics và traces: ba loại bằng chứng cần ghép
+## 20. Logs, Metrics, and Traces: Correlating Three Types of Evidence
 
-`docker stats` trả runtime metrics, `docker logs` trả stdout/stderr ứng dụng, còn distributed tracing/APM cho biết thời gian của từng span nếu hệ thống có instrumentation.
+`docker stats` provides runtime resource metrics, `docker logs` yields app stdout/stderr, and distributed tracing/APM breaks down span durations where instrumented.
 
-| Nguồn | Cung cấp | Hạn chế |
+| Source | Provides | Limitations |
 | --- | --- | --- |
-| `docker stats` | CPU%, memory, NET/BLOCK I/O, PIDs | Snapshot/counters; không có p99 app latency |
-| `docker inspect` | CPU/mem limits, mounts, networks, image ID, OOM/health | Metadata/config, không phải profiler |
-| `docker logs --timestamps` | Stack trace, timeout messages, GC log nếu app in ra | Không phản ánh tất cả bottlenecks của host |
-| `docker events` | Create/start/die/oom/health transitions | Không lưu toàn bộ lịch sử vô hạn |
-| Linux `journalctl` | Daemon, containerd, kernel OOM/disk/network | Đúng host/platform, retention có thể giới hạn |
-| cgroup `cpu.stat`/`memory.events` | Throttle, memory pressure/OOM counters | Cần delta, hiểu version và parent limits |
-| Host `iostat`/PSI/`ss` | Disk queue/wait, resource stalls, TCP state | Không gắn trực tiếp một request với một syscall |
-| APM/tracing | Breakdown request/dependencies, errors | Instrumentation có overhead/thiếu spans |
-| DB/cloud metrics | Query locks, IOPS/latency, replication, storage | Backend có thể ở region/failure domain khác |
+| `docker stats` | CPU%, memory, NET/BLOCK I/O, PIDs | Snapshots/counters; lacks app p99 latency |
+| `docker inspect` | CPU/mem limits, mounts, networks, image ID, OOM/health | Config/state metadata, not a profiler |
+| `docker logs --timestamps` | Stack traces, timeout messages, GC logs if printed | Omits host-level bottlenecks |
+| `docker events` | Create/start/die/oom/health transitions | Does not retain full history indefinitely |
+| Linux `journalctl` | Daemon, containerd, kernel OOM/disk/network logs | Host/platform-specific; retention may be capped |
+| cgroup `cpu.stat`/`memory.events` | Throttling, memory pressure/OOM counters | Needs deltas, version awareness, parent limits |
+| Host `iostat`/PSI/`ss` | Disk queues/wait, stalls, TCP states | Does not map a single request to one syscall |
+| APM/tracing | Request/dependency span breakdown, errors | Instrumentation overhead or missing spans |
+| DB/cloud metrics | Query locks, IOPS/latency, replication, storage | Backends may sit in different regions/domains |
 
-### Tạo incident timeline
+### Building an Incident Timeline
 
 ```text
 14:10:00Z  release version / image ID changed
@@ -746,78 +746,78 @@ Nếu VM chỉ có 4 GiB RAM, cho một container `mem_limit: 8g` **không tạo
 14:15:00Z  p99 returned near baseline at same load
 ```
 
-Timeline là giả lập. Nó minh họa bằng chứng ủng hộ CPU quota là bottleneck. Nếu DB latency và pool wait cũng tăng trước CPU throttle, phải xem quan hệ nhân quả khác.
+This timeline is synthetic. It illustrates evidence supporting CPU quota as the bottleneck. Had DB latency and pool waits climbed before CPU throttling appeared, a different causal chain would apply.
 
-**Luôn ghi timezone/source và container ID**: một lần recreate làm ID, health history và image metadata thay, nên so metric không gắn ID có thể gây nhầm.
+**Always record timezones, sources, and container IDs:** recreating a container changes its ID, health history, and image metadata, making unattributed metric comparisons misleading.
 
-## 21. Ma trận chẩn đoán nhanh theo triệu chứng
+## 21. Symptom-Based Quick Diagnostic Matrix
 
-| Triệu chứng | Giả thuyết đầu tiên | Bằng chứng phân biệt |
+| Symptom | First Hypothesis | Differentiating Evidence |
 | --- | --- | --- |
-| p99 tăng khi CPU container gần `--cpus` | CPU throttling | `cpu.stat` delta, CFS quota, host headroom |
-| Một core đầy, tổng CPU thấp | Single-thread hot path | Per-thread CPU/profile, worker queue |
-| CPU container thấp, GC pauses tăng | Heap/memory pressure | Runtime GC metrics, cgroup memory events, host PSI |
-| CPU thấp, DB request lâu | Query/lock/pool wait | SQL slow logs, lock stats, traces |
-| CPU thấp, nhiều `D` state/I/O stalls | Disk/FS latency | Host `iostat`/PSI, filesystem/storage backend |
-| Docker Desktop chậm khi chạy tests nhiều file nhỏ | Cross-OS bind mount metadata I/O | So source trong Linux filesystem/named volume trên test |
-| HTTP TTFB cao, DNS/connect bình thường | Server queue/app/dependency | Request traces, CPU/I/O/DB |
-| DNS lookup lâu | Resolver/VPN/search domain | `time_namelookup`, DNS logs/route |
-| TCP connect lâu nhưng DNS nhanh | Network/firewall/server accept queue | SYN retransmits, `ss`, route, LB logs |
-| TLS handshake chậm | TLS/proxy/CA/network RTT | `time_appconnect` vs `time_connect` |
-| NET I/O lớn và packet drops | NIC/bridge/overlay/queue | `ip -s link`, bandwidth/network metrics |
-| Cùng image nhanh Linux, chậm Apple Silicon | Architecture/emulation hoặc VM config | Image architecture, native variant, CPU vCPU |
-| Mới scale replicas mà p99 xấu hơn | Shared DB/host pressure/port/pool contention | Per-replica metrics, DB pools, host limits |
-| Disk gần đầy, writes chậm/lỗi | Storage pressure, inode, journald | `df -h`/`df -i`, disk wait/driver errors |
-| Container OOM và restart lặp | Memory limit, leak hoặc host pressure | OOMKilled, memory.events, runtime heap |
-| Build chậm nhưng app steady state nhanh | Build context/cache/platform/registry | BuildKit logs, builder driver, cache/input hashes |
-| App chậm chỉ qua gateway | LB/TLS/client path | Internal vs host vs external request timings |
-| App chậm chỉ ở remote daemon | Docker context/host khác, network/dependency placement | Host/VM inventory, resolved config |
+| p99 rises as container CPU nears `--cpus` | CPU throttling | `cpu.stat` delta, CFS quota, host headroom |
+| One core pegged while total CPU looks low | Single-thread hot path | Per-thread CPU/profiling, worker queues |
+| Container CPU low, GC pauses growing | Heap/memory pressure | Runtime GC metrics, cgroup memory events, host PSI |
+| CPU low, DB requests slow | Query/lock/pool wait | SQL slow logs, lock stats, traces |
+| CPU low, many `D`-state tasks / I/O stalls | Disk/FS latency | Host `iostat`/PSI, filesystem/storage backend |
+| Docker Desktop slow on tiny-file test suites | Cross-OS bind-mount metadata I/O | Controlled test comparing Linux FS / named volume |
+| High HTTP TTFB, DNS/connect normal | Server queue/app/dependencies | Request traces, CPU/I/O/DB |
+| Slow DNS lookup | Resolver/VPN/search domains | `time_namelookup`, DNS logs/routing |
+| Slow TCP connect despite fast DNS | Network/firewall/accept queue | SYN retransmits, `ss`, routes, LB logs |
+| Slow TLS handshake | TLS/proxy/CA/network RTT | `time_appconnect` vs. `time_connect` |
+| High NET I/O with packet drops | NIC/bridge/overlay/queue drops | `ip -s link`, bandwidth/network metrics |
+| Fast on Linux, slow on Apple Silicon | Emulation/arch mismatch or VM budget | Image arch, native variant, vCPU allocation |
+| Scaling replicas worsens p99 | Shared DB/host pressure/port/pool contention | Per-replica metrics, DB pools, host limits |
+| Disk near full, writes slow or failing | Storage pressure, inodes, journald | `df -h`/`df -i`, disk wait/driver errors |
+| Container OOM and restart loops | Memory limit, leak, or host pressure | `OOMKilled`, `memory.events`, runtime heap |
+| Builds slow while runtime steady state fast | Build context/cache/platform/registry | BuildKit logs, builder driver, cache/input hashes |
+| Slow only through gateway | LB/TLS/client path | Internal vs. host vs. external request timings |
+| Slow only on a remote daemon | Different Docker context/host, network/DB placement | Host/VM inventory, resolved config |
 
-### Tránh đổi nhiều thứ cùng lúc
+### Avoid Changing Multiple Variables Simultaneously
 
-Nếu bạn cùng lúc tăng CPU, tăng memory, đổi network mode, chuyển volume và đổi image, dù p99 tốt hơn cũng **khó biết thay đổi nào tạo hiệu quả**, đồng thời có thể mở rủi ro bảo mật/dữ liệu.
+If you raise CPU, raise memory, switch network mode, relocate volumes, and update the image all at once, even if p99 improves you **cannot tell which change helped**—and you may introduce security or data risks.
 
-Lý tưởng: một canary, một biến điều chỉnh, lưu baseline/measurement cùng tải, tiêu chí rollback định lượng.
+Ideally: one canary, one adjusted variable, matching load baselines, and quantitative rollback criteria.
 
-## 22. Sơ đồ quyết định từ latency tới tầng tài nguyên
+## 22. Decision Tree from Latency to Resource Layer
 
 ```mermaid
 flowchart TD
-    A["Người dùng báo ứng dụng chậm"] --> B["Đo p95/p99, RPS, lỗi và timeline"]
-    B --> C{"Chậm ở nội bộ container hay chỉ phía client?"}
-    C -->|"Chỉ phía client"| D["DNS / TLS / ingress / route / VPN"]
-    C -->|"Nội bộ cũng chậm"| E{"CPU gần quota hoặc throttling?"}
-    E -->|"Có"| F["CPU profile, quota/VM CPU contention"]
-    E -->|"Không"| G{"GC/memory pressure/OOM?"}
-    G -->|"Có"| H["Heap, memory cgroup, page cache/swap"]
-    G -->|"Không"| I{"I/O wait hoặc storage latency?"}
-    I -->|"Có"| J["Overlay/volume/bind mount/VM disk"]
-    I -->|"Không"| K["DB/queue/locks/downstream network"]
-    D --> L["Kiểm tra route/host/VM và security policy"]
-    F --> M["Thay đổi nhỏ có kiểm soát"]
+    A["Users report slow application"] --> B["Measure p95/p99, RPS, errors, and timeline"]
+    B --> C{"Slow inside container or only from client?"}
+    C -->|"Client-side only"| D["DNS / TLS / ingress / route / VPN"]
+    C -->|"Slow internally too"| E{"CPU near quota or throttling?"}
+    E -->|"Yes"| F["CPU profile, quota/VM CPU contention"]
+    E -->|"No"| G{"GC/memory pressure/OOM?"}
+    G -->|"Yes"| H["Heap, memory cgroup, page cache/swap"]
+    G -->|"No"| I{"I/O wait or storage latency?"}
+    I -->|"Yes"| J["Overlay/volume/bind mount/VM disk"]
+    I -->|"No"| K["DB/queue/locks/downstream network"]
+    D --> L["Inspect routing/host/VM and security policy"]
+    F --> M["Small controlled change"]
     H --> M
     J --> M
     K --> M
     L --> M
-    M --> N["Đo lại p95/p99, throughput, lỗi, data correctness"]
+    M --> N["Re-measure p95/p99, throughput, errors, data correctness"]
 ```
 
-Cây quyết định chỉ là cách **ưu tiên quan sát**, không ép một lỗi vào đúng một nhánh. Trong thực tế CPU, I/O, memory và network có thể gây vòng phản hồi, cần dùng timeline và trace để tìm nút nghẽn chính.
+Decision trees merely **order your checks**; they do not force a problem into one branch. In production, CPU, I/O, memory, and networking form feedback loops, requiring timelines and traces to isolate the primary bottleneck.
 
-## 23. Lab cô lập: nhìn CPU, I/O và Docker network như ba nút khác nhau
+## 23. Isolated Lab: Observing CPU, I/O, and Docker Network Independently
 
-Bài lab dùng `python:3.12-alpine` và Python standard library, không yêu cầu source code repository, Dockerfile hoặc cài thêm profiler. Thí nghiệm **không dùng dữ liệu nghiệp vụ**, không mở cổng ra host, không mount Docker socket và không thay đổi daemon.
+This lab uses `python:3.12-alpine` and Python's standard library, requiring no source repository, Dockerfile, or extra profilers. Experiments **use zero business data**, expose no host ports, never mount the Docker socket, and leave daemon config untouched.
 
-### Điều kiện bắt buộc
+### Mandatory Prerequisites
 
-- Docker Engine hoặc Docker Desktop hỗ trợ Linux containers và Docker CLI có quyền tạo resources.
-- Có thể pull image `python:3.12-alpine` nếu chưa được cache; lúc pull, daemon cần truy cập registry.
-- Có đủ RAM và dung lượng trống cho một vài containers ngắn hạn, một volume thử và một bridge network thử.
-- Không có objects đã tồn tại mang tên `perf-diag-cpu-half`, `perf-diag-cpu-one`, `perf-diag-io`, `perf-diag-web`, `perf-diag-lab-data` và `perf-diag-lab-net`. Nếu trùng, **chọn bộ tên khác**, thay nhất quán mọi lệnh; không xóa object cũ.
-- Đã xác định daemon/context đúng và chỉ chạy trên môi trường được phép thử tải nhỏ.
-- Lệnh mẫu sử dụng cú pháp **Bash/WSL**; với PowerShell, cú pháp nối dòng và quote cần điều chỉnh.
+- Docker Engine or Docker Desktop supporting Linux containers, with CLI permissions to create resources.
+- Ability to pull `python:3.12-alpine` if not cached (requires registry access on pull).
+- Sufficient RAM and free disk for a few short-lived containers, one test volume, and one test bridge network.
+- Ensure no existing objects use names `perf-diag-cpu-half`, `perf-diag-cpu-one`, `perf-diag-io`, `perf-diag-web`, `perf-diag-lab-data`, or `perf-diag-lab-net`. If collisions exist, **pick new names** consistently across all commands; never delete pre-existing objects.
+- Confirm the right daemon/context and run only where light test loads are allowed.
+- Examples use **Bash/WSL** line syntax; adapt line continuations and quoting for PowerShell.
 
-### Preflight: chỉ quan sát, chưa tạo resources
+### Preflight: Read-Only Observation Before Creating Resources
 
 ```bash
 docker context show
@@ -829,13 +829,13 @@ docker volume ls --filter 'name=perf-diag-lab-data'
 docker network ls --filter 'name=perf-diag-lab-net'
 ```
 
-Các lệnh filter tên có thể trả **matches gần đúng**. Nếu bất cứ tài nguyên nào có vẻ liên quan đã tồn tại, kiểm tra owner/label/ID trước khi chọn tên mới. Không dùng `docker system prune` để dọn “trước lab”.
+Name filters can return **substring matches**. If anything potentially related already exists, verify owners/labels/IDs before choosing distinct names. Never run `docker system prune` as "pre-lab cleanup".
 
-## 24. Lab CPU: so quota 0,5 CPU với 1 CPU
+## 24. CPU Lab: Comparing 0.5 CPU vs. 1 CPU Quotas
 
-Chúng ta chạy **cùng một phép tính cố định** trong container, chỉ thay `--cpus`. Mục tiêu không phải tìm điểm benchmark tối đa của host; mục tiêu là quan sát rằng CPU quota có thể ảnh hưởng **wall-clock time** của một workload CPU-bound.
+We run **the exact same fixed computation** inside containers, varying only `--cpus`. The goal is not finding maximum host throughput; it is observing how a CPU quota affects the **wall-clock time** of a CPU-bound workload.
 
-### Thử với quota 0,5 CPU
+### Test with 0.5 CPU Quota
 
 ```bash
 docker run \
@@ -850,7 +850,7 @@ docker run \
   python -c 'import time; t=time.perf_counter(); n=sum(i*i for i in range(20000000)); print("elapsed_s=%.3f checksum=%d"%(time.perf_counter()-t,n%997))'
 ```
 
-### Thử với quota 1 CPU
+### Test with 1 CPU Quota
 
 ```bash
 docker run \
@@ -865,14 +865,14 @@ docker run \
   python -c 'import time; t=time.perf_counter(); n=sum(i*i for i in range(20000000)); print("elapsed_s=%.3f checksum=%d"%(time.perf_counter()-t,n%997))'
 ```
 
-Ở hai lần chạy:
+Across both runs:
 
-- `checksum` phải giống nhau vì thuật toán/input giống nhau.
-- `elapsed_s` có thể khác; khi host còn CPU capacity và quota được áp dụng, 0,5 CPU thường làm workload CPU-bound tốn wall time hơn 1 CPU.
-- Tỉ lệ **không bảo đảm đúng 2 lần** vì container startup, host load, CPU scheduling, frequency và VM budget thay đổi.
-- `--network none`, `--read-only` và giới hạn memory/PIDs giảm phạm vi ảnh hưởng; không có host ports hoặc volumes.
+- `checksum` must match because the computation/input is identical.
+- `elapsed_s` will normally differ; when the host has spare capacity and quotas are enforced, 0.5 CPU typically takes longer wall time than 1 CPU for a CPU-bound task.
+- The ratio is **not guaranteed to be exactly 2x** due to startup overhead, host load, scheduling, frequency scaling, and VM budgets.
+- `--network none`, `--read-only`, and memory/PID limits tighten isolation; no host ports or volumes are used.
 
-### Thu evidence sau khi process kết thúc
+### Collect Evidence After Process Exit
 
 ```bash
 docker ps -a --filter 'name=perf-diag-cpu'
@@ -887,26 +887,26 @@ docker logs --tail 10 perf-diag-cpu-half
 docker logs --tail 10 perf-diag-cpu-one
 ```
 
-Cả hai được **giữ container object sau khi exit** (không dùng `--rm`) để inspect cấu hình rồi mới dọn. Lệnh `docker stats --no-stream` có ích **trong khi process còn chạy**; vì demo có thể kết thúc nhanh, không yêu cầu phải bắt được một snapshot đẹp.
+Both containers are **retained after exit** (without `--rm`) so you can inspect settings before cleanup. `docker stats --no-stream` only helps **while a process is actively running**; since these short runs finish quickly, catching a live stats snapshot is not required.
 
-### Giới hạn của thí nghiệm
+### Experiment Limitations
 
-Thí nghiệm này đo wall time của **một workload một process**. Nó không trực tiếp đo p99 HTTP, GC, DB wait hoặc scheduler jitter của production. Muốn chứng minh CPU throttle là nguyên nhân sự cố thật, cần so `cpu.stat` delta, RPS, per-request latency, host CPU pressure và performance profile trên **tải đại diện**.
+This experiment measures wall time of **a single-process computation**. It does not directly measure HTTP p99, GC pauses, DB wait, or production scheduler jitter. Proving CPU throttling in a real outage requires correlating `cpu.stat` deltas, RPS, per-request latency, host CPU pressure, and profiling under **representative load**.
 
-## 25. Lab I/O: ghi 8 MiB có `fsync` vào một named volume thử
+## 25. I/O Lab: Writing 8 MiB with `fsync` to a Test Named Volume
 
-Đây là phép thử nhỏ giúp bạn thực hành khái niệm **ghi buffered** khác **durable sync**. Nó **không phải** benchmark thay thế cho database workload thực và không sử dụng file/volume sản xuất.
+This tiny exercise demonstrates **buffered writes** versus **durable syncs**. It is **not** a substitute for real database I/O benchmarks and touches no production volumes or files.
 
-### Tạo volume chỉ dành cho lab
+### Create a Lab-Only Volume
 
 ```bash
 docker volume create perf-diag-lab-data
 docker volume inspect perf-diag-lab-data
 ```
 
-Chỉ thực hiện khi preflight xác nhận không có volume cùng tên đã thuộc công việc khác.
+Run only once preflight confirms no unrelated volume shares this name.
 
-### Ghi, sync, đọc và tự xóa đúng file probe
+### Write, Sync, Read, and Self-Delete the Probe File
 
 ```bash
 docker run \
@@ -944,15 +944,15 @@ print("write_fsync_s=%.4f read_s=%.4f bytes=%d" %
 '
 ```
 
-Ý nghĩa:
+Notes:
 
-- 128 × 65.536 byte = **8 MiB** được ghi vào `/scratch`.
-- `os.fsync` yêu cầu đồng bộ file theo ngữ nghĩa của filesystem/storage backend; thời gian trả về không tự bảo đảm data center chống mất điện hoặc hardware cache thực sự durable.
-- Lần đọc ngay sau khi ghi **có thể được phục vụ từ page cache**, nên `read_s` không đại diện cold disk read.
-- File `io-probe.dat` được xóa **bên trong volume thử** sau khi kiểm tra độ dài; nếu chương trình lỗi giữa chừng, file có thể còn lại trong volume lab.
-- Named volume dùng backend theo daemon/context; ở Docker Desktop, thường là storage trong Linux VM, không đồng nhất với bind mount Windows/macOS host.
+- 128 × 65,536 bytes = **8 MiB** written to `/scratch`.
+- `os.fsync` requests flushing per filesystem/storage backend semantics; fast completion does not prove power-loss durability if hardware write caches lie.
+- The immediate subsequent read **may be served from page cache**, so `read_s` does not measure cold disk reads.
+- `io-probe.dat` is removed **inside the test volume** after length verification; if an error aborts the script mid-run, the file may remain inside the lab volume.
+- Named volumes use the daemon/context backend; on Docker Desktop, this typically lives inside the Linux VM rather than across Windows/macOS host file sharing.
 
-Đọc cấu hình và kết quả:
+Inspect configuration and output:
 
 ```bash
 docker inspect perf-diag-io \
@@ -961,17 +961,17 @@ docker inspect perf-diag-io \
 docker logs --tail 20 perf-diag-io
 ```
 
-Nếu `exit` khác 0, kiểm tra log và dung lượng/permissions của volume lab; **không chạy cùng benchmark vào database volume thật** để “so tốc độ”.
+If `exit` is non-zero, check logs and space/permissions of the lab volume; **never run this probe inside a live database volume** "just to compare speeds".
 
-### Tại sao `fsync` vẫn chưa chứng minh nguyên nhân performance?
+### Why `fsync` Alone Does Not Prove Performance Root Cause
 
-Lệnh thực hiện một lần 8 MiB, trong khi ứng dụng thực có thể ghi các transactions 4 KiB, flush WAL, metadata renames, nhiều writers và remote replicas. Cần profiler/traces và backend latency của **workload tương ứng** trước khi quyết định chuyển storage driver hoặc volume plugin.
+The probe performs a single 8 MiB batch, whereas real apps may issue 4 KiB transactions, WAL flushes, metadata renames, concurrent writers, and remote replication. Profile and measure backend latency of the **actual workload** before changing storage drivers or volume plugins.
 
-## 26. Lab network: kiểm tra Docker DNS và HTTP nội bộ mà không mở host port
+## 26. Network Lab: Testing Docker DNS and Internal HTTP Without Exposing Host Ports
 
-Ta tạo **một user-defined bridge network riêng** và một HTTP server Python chỉ phục vụ trong network đó.
+We create an **isolated user-defined bridge network** and a Python HTTP server reachable only inside that network.
 
-### Tạo network và server
+### Create Network and Server
 
 ```bash
 docker network create perf-diag-lab-net
@@ -986,9 +986,9 @@ docker run -d \
   python -m http.server 8080 --bind 0.0.0.0 --directory /tmp
 ```
 
-Container không có `-p`, nghĩa là **không publish HTTP server ra host port**. Docker DNS cho các containers trên cùng user-defined network có thể phân giải tên `perf-diag-web`.
+Omitting `-p` ensures the HTTP server is **never published on any host port**. Docker embedded DNS resolves `perf-diag-web` for containers sharing this user-defined network.
 
-### Đo lookup và request HTTP từ container probe one-off
+### Measure Lookup and HTTP Request from a One-Off Probe Container
 
 ```bash
 docker run --rm \
@@ -1018,15 +1018,15 @@ print("dns_ms=%.2f http_ms=%.2f status=%d endpoints=%d" %
 '
 ```
 
-Kỳ vọng:
+Expected format:
 
 ```text
-dns_ms=<giá trị thay đổi> http_ms=<giá trị thay đổi> status=200 endpoints=<số endpoint>
+dns_ms=<variable value> http_ms=<variable value> status=200 endpoints=<endpoint count>
 ```
 
-Lưu ý `http_ms` đo cả request TCP, HTTP và server processing của **lần gọi thứ hai**; nó không phải RTT TCP thuần. Kết quả DNS và HTTP còn phụ thuộc warmup, Python process startup, DNS cache và VM scheduling. Không lấy số demo làm baseline production.
+Notice `http_ms` measures TCP connect, HTTP request/response, and server handling in the **second block**; it is not pure TCP RTT. Results also vary with warmup, Python startup, DNS caching, and VM scheduling. Never treat a single demo run as a production baseline.
 
-### Quan sát phía server
+### Inspect Server Side
 
 ```bash
 docker logs --tail 20 perf-diag-web
@@ -1035,20 +1035,20 @@ docker inspect perf-diag-web \
   --format 'network={{json .NetworkSettings.Networks}} ports={{json .NetworkSettings.Ports}}'
 ```
 
-Bạn có thể thấy Python HTTP server log GET request trên stdout/stderr. Nếu probe trả `Connection refused` ngay lúc startup, xem logs và thử lại sau khi server đã ready; đó là **startup readiness race**, không tự chứng minh network bridge chậm.
+You should see the Python HTTP server logging the GET request. If an immediate probe hits `Connection refused` right at startup, inspect logs and retry once the server is ready; that is a **startup readiness race**, not evidence of a slow Docker bridge.
 
-### Thí nghiệm này không kiểm tra điều gì?
+### What Does This Experiment Not Test?
 
-- Không kiểm tra published host ports, NAT từ Internet, TLS, VPN, DNS bên ngoài hoặc ingress load balancing.
-- Không kiểm tra performance của Docker overlay network đa host.
-- Không kiểm tra database network latency hoặc throughput lớn.
-- Không bảo đảm network luôn khỏe dưới concurrency production.
+- Does not test published host ports, Internet NAT, TLS, VPNs, external DNS, or ingress load balancing.
+- Does not test multi-host Docker overlay network performance.
+- Does not test database network latency or high throughput.
+- Does not guarantee network stability under production concurrency.
 
-Mục tiêu là biết phân biệt **DNS resolution** với **HTTP response** trong cùng Docker network, không suy ra nguyên nhân từ một phép đo duy nhất.
+The goal is practicing separation of **DNS resolution** from **HTTP response** within the same Docker network, rather than drawing sweeping conclusions from one test.
 
-## 27. Lab cleanup: chỉ xóa tài nguyên tự tạo, sau khi xác minh
+## 27. Lab Cleanup: Delete Only Verified Self-Created Resources
 
-Trước khi dọn, xác minh **labels** trên mỗi container:
+Before deleting, verify **labels** on every container:
 
 ```bash
 docker inspect perf-diag-cpu-half \
@@ -1064,69 +1064,69 @@ docker inspect perf-diag-web \
   --format '{{index .Config.Labels "training.scope"}}'
 ```
 
-Mọi giá trị phải là `perf-diag-lab`. Nếu container không tồn tại do bước trước lỗi, lệnh inspect sẽ thất bại; chỉ dọn những objects đã tạo thành công và đã xác nhận ownership.
+Every output must read `perf-diag-lab`. If a container failed to create earlier, `inspect` will error; only delete objects that exist and have confirmed ownership.
 
-Khi đã xác minh đúng resources lab:
+Once verified:
 
 ```bash
-# CPU/IO probes đã exited bình thường.
+# CPU/IO probes already exited normally.
 docker rm perf-diag-cpu-half perf-diag-cpu-one perf-diag-io
 
-# Chỉ dừng/xóa HTTP server của lab đã kiểm tra label.
+# Stop/remove only the label-verified lab HTTP server.
 docker rm -f perf-diag-web
 
-# Sau khi không còn container gắn network và volume này:
+# Once no containers remain attached to the network and volume:
 docker network rm perf-diag-lab-net
 
-# XÓA volume test; chỉ khi xác minh nó không có dữ liệu cần giữ:
+# DELETE test volume only after confirming it holds no needed data:
 docker volume rm perf-diag-lab-data
 ```
 
-**Không dùng `docker system prune`, `docker volume prune` hoặc xóa Python image**: các thao tác này có thể tác động project khác. Volume có dữ liệu lab nhưng không phải storage production; không xóa nếu bạn vô tình chọn tên đã được dùng trước đó.
+**Do not use `docker system prune`, `docker volume prune`, or remove the Python image**: those actions can impact other projects. The volume contains lab data rather than production storage, yet still skip deleting it if you accidentally reused an existing name.
 
-### Tổng kết lab
+### Lab Summary
 
-| Phép thử | Thứ được thay đổi | Bằng chứng | Điều không được suy diễn |
+| Test | Variable Changed | Evidence | What Not to Infer |
 | --- | --- | --- | --- |
-| CPU quota | `--cpus=0.5` vs `1.0` | Wall time, config `NanoCpus` | Không kết luận mọi p99 do CPU |
-| Volume I/O | File 8 MiB + `fsync` | Thời gian ghi/sync, mount type | Không đồng nhất với DB transaction I/O |
-| Docker DNS + HTTP | User-defined bridge, server nội bộ | DNS lookup, HTTP 200, logs | Không kết luận ingress/Internet nhanh |
-| Cleanup | Chỉ objects tên/label lab | Objects được xác minh trước khi xóa | Không xóa image/volume/project khác |
+| CPU quota | `--cpus=0.5` vs. `1.0` | Wall time, `NanoCpus` config | Do not blame CPU for every p99 spike |
+| Volume I/O | 8 MiB file + `fsync` | Write/sync timing, mount type | Not equivalent to DB transaction I/O |
+| Docker DNS + HTTP | User-defined bridge, internal server | DNS lookup, HTTP 200, logs | Does not prove ingress/Internet speed |
+| Cleanup | Only lab-named/labeled objects | Verified ownership before removal | Leave unrelated images/volumes/projects intact |
 
-## 28. Tình huống thực tế A: CPU% chỉ 50 nhưng ứng dụng đã chạm giới hạn
+## 28. Real-World Scenario A: CPU% Shows Only 50 Yet the App Hits Its Ceiling
 
-Một API có cấu hình `cpus: "0.5"`, host còn nhiều logical CPUs. Dưới load cao, `docker stats` báo CPU quanh 50%, p99 cao và requests bắt đầu timeout.
+An API configured with `cpus: "0.5"` runs on a host with many logical CPUs. Under heavy load, `docker stats` displays ~50% CPU while p99 climbs and requests start timing out.
 
-**Đường điều tra:**
+**Investigation path:**
 
-1. Kiểm tra `docker inspect` actual `NanoCpus`, quota/period và VM CPU ceiling.
-2. Xem `cpu.stat` delta `nr_throttled`/`throttled_usec` trong cửa sổ tải.
-3. So p99 với RPS/concurrency, per-request CPU time và GC metrics.
-4. So host CPU pressure và các containers khác để loại contention upstream.
-5. Thử tăng CPU quota **trên canary/staging**, giữ cùng tải và giới hạn tổng host capacity.
-6. Nếu p99 cải thiện đồng thời throttling giảm, tăng cơ sở kết luận CPU quota là bottleneck.
+1. Inspect actual `NanoCpus`, quota/period, and VM CPU ceiling via `docker inspect`.
+2. Measure `cpu.stat` `nr_throttled`/`throttled_usec` deltas during the load window.
+3. Correlate p99 against RPS/concurrency, per-request CPU time, and GC metrics.
+4. Check host CPU pressure and neighboring containers to rule out upstream contention.
+5. Test raising the CPU quota **on a canary/staging setup** under identical load and within host capacity.
+6. If p99 drops alongside throttling deltas, evidence supports CPU quota as the bottleneck.
 
-Không tăng `cpus` vô hạn: nếu host/VM đã quá tải, một service được thêm quota có thể lấy tài nguyên của service khác.
+Never raise `cpus` arbitrarily: on an already saturated host/VM, giving one service more quota can starve another.
 
-## 29. Tình huống thực tế B: Docker Desktop chạy tests rất chậm với bind mount
+## 29. Real-World Scenario B: Docker Desktop Runs Bind-Mounted Test Suites Very Slowly
 
-Ứng dụng Node/Python chạy unit tests với 200.000 file nhỏ. Trên Linux native chỉ vài chục giây, nhưng trên Docker Desktop với repository bind mount từ Windows/macOS, mất vài phút, dù CPU trung bình thấp.
+A Node/Python app runs unit tests touching 200,000 tiny files. Native Linux finishes in tens of seconds, whereas Docker Desktop with a Windows/macOS repository bind mount takes several minutes despite low average CPU.
 
-**Giả thuyết:** metadata-heavy filesystem operations băng qua host ↔ Linux VM file-sharing layer.
+**Hypothesis:** metadata-heavy filesystem operations crossing the host ↔ Linux VM file-sharing layer.
 
-**Kiểm chứng có kiểm soát:**
+**Controlled verification:**
 
-1. Đo số file, file size, `stat/open` rates, I/O wait và thời gian từng phase của test.
-2. So cùng source/lockfile khi thư mục nằm trong Linux filesystem của WSL hoặc named volume thử **trên staging**, không sửa dữ liệu production.
-3. Giữ image, worker count, test inputs, CPU/memory budget và số lần warmup tương đương.
-4. Nếu thời gian cải thiện rõ với Linux-backed storage nhưng không khác nhiều khi tăng `cpus`, nguyên nhân có khả năng ở đường file sharing/I/O.
-5. Thiết kế dev workflow: source mount phần cần sửa, dependency/cache ở Linux volume, hot reload theo cơ chế được hỗ trợ.
+1. Measure file counts, file sizes, `stat/open` rates, I/O wait, and phase durations.
+2. Test the exact same commit/lockfile inside the WSL Linux filesystem or a test named volume **in staging**, leaving production data untouched.
+3. Hold image, worker count, test inputs, CPU/memory limits, and warmup runs constant.
+4. If timings drop sharply on Linux-backed storage while raising `cpus` barely helps, file sharing/I/O is likely responsible.
+5. Refine dev workflows: bind-mount editable source while keeping dependency/cache folders in Linux volumes, using supported file-sync features.
 
-Không tắt antivirus/VPN hay mở quyền toàn host như “giải pháp tối ưu” khi chưa có đánh giá security policy.
+Never disable antivirus or VPNs or open host-wide permissions as an "optimization" without security policy approval.
 
-## 30. Tình huống thực tế C: DNS nhanh nhưng TTFB cao
+## 30. Real-World Scenario C: Fast DNS Yet High TTFB
 
-Một request gọi `https://api.example.test/ready` có:
+A request to `https://api.example.test/ready` reports:
 
 ```text
 time_namelookup  0.003 s
@@ -1136,223 +1136,223 @@ time_starttransfer 1.200 s
 time_total       1.210 s
 ```
 
-Đây là số minh họa **cộng dồn** từ một phép đo `curl`. Sau khi TCP/TLS hoàn tất, khoảng thời gian đến byte đầu còn lớn. Vậy không hợp lý nếu lập tức kết luận DNS hoặc veth bridge là bottleneck.
+These numbers are illustrative **cumulative timings** from `curl`. After TCP/TLS completes, the gap until the first response byte is large. Blaming DNS or the veth bridge immediately makes little sense.
 
-Cần xem:
+Check instead:
 
-- Ingress queue, connection pool, server accept backlog.
-- App traces: CPU, lock, GC, downstream HTTP/DB/cache.
-- DB slow query/connection wait hoặc storage fsync.
-- Host/VM CPU throttling và memory pressure.
-- Proxy retries hoặc authentication middleware.
+- Ingress queues, connection pools, server accept backlogs.
+- Application traces: CPU, locks, GC, downstream HTTP/DB/cache calls.
+- DB slow queries/connection waits or storage `fsync`.
+- Host/VM CPU throttling and memory pressure.
+- Proxy retries or authentication middleware.
 
-Có thể client ↔ ingress ở bên ngoài chậm do network congestion, nhưng số liệu hiện tại chỉ đưa ra **đường ưu tiên điều tra**, không loại mọi khả năng khác.
+External client ↔ ingress congestion remains possible, yet these numbers prioritize **where to look first** rather than ruling everything else out permanently.
 
-## 31. Tình huống thực tế D: container nhanh, người dùng ngoài chậm
+## 31. Real-World Scenario D: Fast Inside Container, Slow for External Users
 
-Bên trong container, request tới `127.0.0.1:8080` mất 20 ms. Từ host tới published port mất 30 ms. Từ mạng Internet của người dùng mất 900 ms.
+Inside the container, requests to `127.0.0.1:8080` take 20 ms. From the host to the published port, 30 ms. From users on the Internet, 900 ms.
 
-Những điểm cần xác minh:
+Points to check:
 
-1. DNS/TLS handshake và connection reuse ở client.
-2. LB/CDN/proxy caching/routing, địa lý và đường VPN.
-3. Host port bind/interface; security group/firewall.
-4. Packet loss/retransmits/MTU trên đường client ↔ host.
-5. Gateway request queue hoặc WAF inspection.
-6. Client network bandwidth và response payload size.
+1. Client-side DNS/TLS handshakes and connection reuse.
+2. LB/CDN/proxy caching/routing, geography, and VPN hops.
+3. Host port bindings/interfaces; security groups/firewalls.
+4. Packet loss/retransmits/MTU along client ↔ host.
+5. Gateway request queues or WAF inspection.
+6. Client bandwidth and response payload sizes.
 
-Chuyển container sang `--network host` sẽ không tự chữa mọi chậm ở Internet hoặc proxy. Trước khi thay network mode, cần **so đường đo và rủi ro an ninh**.
+Switching the container to `--network host` will not cure Internet or proxy delays. Always **compare hop measurements and security trade-offs** before changing network modes.
 
-## 32. Tình huống thực tế E: tăng memory container nhưng app vẫn chậm
+## 32. Real-World Scenario E: Raising Container Memory Yet App Stays Slow
 
-Container được tăng `mem_limit` từ 512 MiB lên 2 GiB nhưng p99 không cải thiện. Host chạy Docker Desktop Linux VM chỉ còn rất ít RAM thực do nhiều ứng dụng khác và desktop backend sử dụng swap.
+Container `mem_limit` rises from 512 MiB to 2 GiB, yet p99 does not budge. The host runs Docker Desktop's Linux VM with very little actual RAM left due to desktop apps, forcing the backend to swap.
 
-**Đường điều tra:**
+**Investigation path:**
 
-- Kiểm tra cgroup memory events và thực tế app heap/GC.
-- So Docker VM memory budget/host pressure, swap/page faults.
-- Quan sát backend disk pressure nếu swap đang I/O mạnh.
-- Xem CPU contention do nhiều threads GC hoặc memory reclaim.
-- Tách test trên host/VM có đủ headroom, cùng tải.
-- Nếu ứng dụng không sử dụng hết 512 MiB nhưng DB call đang chậm, tăng memory limit là sai nút cổ chai.
+- Inspect cgroup memory events and actual app heap/GC behavior.
+- Check Docker VM memory budgets, host pressure, swap usage, and page faults.
+- Watch backend disk pressure if swapping generates heavy I/O.
+- Check CPU contention from GC threads or memory reclaim.
+- Re-test on a host/VM with genuine RAM headroom at the same load.
+- If the app uses under 512 MiB while DB calls stall, raising memory limits targets the wrong bottleneck.
 
-Không gắn nhãn Docker Engine bị leak chỉ vì OS host báo RAM trống giảm; page cache và VM memory reclamation cần được hiểu theo từng backend.
+Never label Docker Engine as "leaking memory" just because host OS free RAM shrinks; page cache and VM memory reclamation vary by backend.
 
-## 33. Tình huống thực tế F: nhiều replicas nhưng tổng throughput không tăng
+## 33. Real-World Scenario F: Scaling Replicas Fails to Increase Throughput
 
-Bạn scale API từ 1 lên 4 containers trên một Docker host, nhưng throughput giữ nguyên trong khi p99 tăng.
+Scaling an API from 1 to 4 containers on one Docker host keeps total throughput flat while p99 rises.
 
-Khả năng:
+Possible causes:
 
-- Bốn replicas tranh **cùng host CPU/VM CPU budget**.
-- Database/queue là bottleneck, tổng connection pool tăng quá mức.
-- Storage shared volume chịu thêm concurrent writes/locking.
-- Gateway chưa route traffic đều hoặc readiness sai.
-- Một service có fixed host port gây scale failure hoặc chỉ một replica thực sự serving.
-- Các replicas dùng cùng non-thread-safe external resource.
+- All four replicas compete for the **same host/VM CPU budget**.
+- The database/queue is the bottleneck, and aggregate connection pools saturate it further.
+- A shared storage volume experiences heavier write/lock contention.
+- The gateway fails to balance load evenly or readiness checks misbehave.
+- Fixed host port conflicts prevent replicas from starting or leave only one serving.
+- Replicas contend on an external non-thread-safe resource.
 
-Để kiểm chứng, so CPU/GC per replica, host PSI, DB pool/slow queries, request distribution và total system throughput. **Scale chỉ hữu ích khi tài nguyên chia sẻ bên dưới còn đủ năng lực**.
+Verify by comparing per-replica CPU/GC, host PSI, DB pools/slow queries, request distribution, and total throughput. **Horizontal scaling helps only when shared underlying resources have remaining capacity.**
 
-## 34. Checklist tối ưu hiệu năng có bằng chứng
+## 34. Evidence-Based Performance Tuning Checklist
 
-### Trước khi thay đổi
+### Before Making Changes
 
-- [ ] Có SLO/SLI rõ: p95/p99, throughput, error rate và client path.
-- [ ] Có workload đại diện, warmup và phương pháp lặp lại nhất quán.
-- [ ] Đã xác minh Docker context/daemon/VM backend/target architecture.
-- [ ] Ghi image ID/digest, Compose config và runtime resource limits.
-- [ ] Có container CPU throttling/memory events và host CPU/PSI evidence.
-- [ ] Đã xác định storage type/backing device và mức I/O latency.
-- [ ] Đã đo DNS/TCP/TLS/TTFB hoặc service dependency spans.
-- [ ] Đã xem Docker Desktop/WSL/VM budget/file sharing nếu liên quan.
-- [ ] Không có nguy cơ mất dữ liệu khi thử nghiệm hoặc restart/recreate.
-- [ ] Có owner, change scope, rollback và time-window.
+- [ ] Clear SLOs/SLIs defined: p95/p99, throughput, error rate, and client path.
+- [ ] Representative workload, warmup, and repeatable methodology prepared.
+- [ ] Docker context, daemon, VM backend, and target architecture verified.
+- [ ] Image ID/digest, Compose config, and runtime resource limits recorded.
+- [ ] Container CPU throttling/memory events and host CPU/PSI evidence collected.
+- [ ] Storage type, backing device, and I/O latency identified.
+- [ ] DNS/TCP/TLS/TTFB or service dependency spans measured.
+- [ ] Docker Desktop/WSL/VM budgets and file-sharing paths checked if relevant.
+- [ ] Zero risk of data loss during tests or restarts/recreates.
+- [ ] Owner, change scope, rollback plan, and time window defined.
 
-### Trong thử nghiệm
+### During Testing
 
-- [ ] Chỉ thay **một biến quan trọng** nếu có thể.
-- [ ] Test chạy trên staging/canary hoặc host được phê duyệt.
-- [ ] CPU/memory/storage/network limits bảo vệ workload khác.
-- [ ] Không chạy benchmark phá dữ liệu, flush cache hoặc stress production.
-- [ ] Ghi timestamps, RPS/concurrency, số lần lặp, điều kiện warm/cold.
-- [ ] Thu both app metrics và host/VM/backend metrics cùng lúc.
-- [ ] Không mở socket/privileges hoặc tắt security controls như đường tắt.
-- [ ] Có ngưỡng dừng test nếu latency/error rate xấu đi.
+- [ ] Change **only one major variable** at a time where possible.
+- [ ] Execute tests on staging/canary or approved hosts.
+- [ ] Enforce CPU/memory/storage/network limits to protect neighboring workloads.
+- [ ] Never run destructive benchmarks, flush caches, or stress production.
+- [ ] Record timestamps, RPS/concurrency, iteration counts, and warm/cold conditions.
+- [ ] Capture both app metrics and host/VM/backend metrics simultaneously.
+- [ ] Never expose sockets/privileges or disable security controls as shortcuts.
+- [ ] Define abort thresholds if latency or error rates worsen.
 
-### Sau thay đổi
+### After Changes
 
-- [ ] So p95/p99 ở **cùng throughput và error rate**, không cherry-pick kết quả.
-- [ ] Kiểm tra data correctness, không chỉ latency.
-- [ ] Ghi limits/backends/image ID thật đang chạy sau recreate.
-- [ ] Quan sát một khoảng đủ dài để thấy cold/warm và peak load.
-- [ ] Đưa thay đổi vào Compose/IaC/release config, tránh drift thủ công.
-- [ ] Cập nhật runbook/alerts và giới hạn quan sát phù hợp.
-- [ ] Rollback nếu không đạt lợi ích hoặc xuất hiện ảnh hưởng phụ.
+- [ ] Compare p95/p99 at **matching throughput and error rates**, without cherry-picking.
+- [ ] Verify data correctness, not solely speed.
+- [ ] Record live limits, backends, and image IDs after container recreation.
+- [ ] Observe long enough to cover cold/warm transitions and peak load.
+- [ ] Commit validated changes into Compose/IaC/release configs to avoid manual drift.
+- [ ] Update runbooks, alerts, and monitoring bounds.
+- [ ] Roll back if gains do not materialize or side effects appear.
 
-## 35. Những hiểu nhầm thường gặp
+## 35. Common Misconceptions
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| “CPU 50% nghĩa còn nửa CPU chưa dùng.” | **Sai trong nhiều tình huống** | Container quota 0,5 CPU có thể đang bị throttle khi hiển thị ~50% |
-| “CPU% hơn 100 là Docker sai.” | **Sai** | Container có thể dùng nhiều logical CPUs |
-| “CPU thấp nghĩa không có bottleneck.” | **Sai** | Có thể chờ DB/network/lock/disk hoặc một thread chạm 1 core |
-| “Load average là phần trăm CPU.” | **Sai** | Là chỉ số scheduling/load, không trực tiếp là utilization % |
-| “Tăng `--cpu-shares` luôn tăng hard CPU limit.” | **Sai** | Shares/weight là tương đối khi cạnh tranh |
-| “CPU quota và CPU affinity là một.” | **Sai** | Quota giới hạn thời gian, affinity giới hạn CPU IDs |
-| “`nr_throttled` > 0 nghĩa ngay lập tức có sự cố.” | **Sai** | Cần delta, thời lượng và tương quan p99/SLO |
-| “Container có `mem_limit: 8g` thì Docker Desktop VM tự có 8 GiB.” | **Sai** | VM/host là ceiling riêng |
-| “Không thấy OOMKilled nghĩa memory không thể làm chậm.” | **Sai** | GC, swap, reclaim, memory pressure có thể chậm trước OOM |
-| “`docker stats MEM USAGE` bằng chính xác app heap.” | **Sai** | Accounting gồm cache/native và cách CLI tính khác |
-| “`docker stats BLOCK I/O` là IOPS/latency của SSD.” | **Sai** | Chủ yếu là lượng I/O được thống kê; cần backend metrics |
-| “`docker ps --size` bao gồm mọi named volume.” | **Sai** | Writable layer khác dữ liệu volume |
-| “Named volume luôn nhanh hơn bind mount.” | **Sai** | Phụ thuộc backend; đặc biệt Desktop host sharing là một trường hợp |
-| “`.dockerignore` loại runtime bind mount chậm.” | **Sai** | Chỉ ảnh hưởng build context |
-| “`fsync` trả nhanh chứng minh dữ liệu an toàn khi cả datacenter mất điện.” | **Sai** | Durability còn tùy backend/hardware/replication |
-| “Docker bridge mặc nhiên tạo network latency rất lớn.” | **Không có cơ sở** | Phải đo phần bridge/NAT so với những lớp khác |
-| “`localhost` trong container là laptop của tôi.” | **Sai** | Là container namespace; có ngoại lệ theo network mode |
-| “`EXPOSE` tương đương publish host port.” | **Sai** | Metadata cổng khác `-p`/Compose `ports` |
-| “DNS nhanh nghĩa TCP/TLS/server cũng nhanh.” | **Sai** | Các giai đoạn độc lập và có thể chồng lấp |
-| “`curl time_starttransfer` chỉ đo CPU của ứng dụng.” | **Sai** | Còn queue, downstream, transfer request và protocol |
-| “`time_total` luôn bằng tổng các time_* của curl.” | **Sai** | Nhiều time_* là mốc cộng dồn |
-| “`docker stats NET I/O` là băng thông mạng tức thời.” | **Sai** | Thường là bytes tích lũy theo các interfaces được thống kê |
-| “Docker context ở laptop mô tả storage host laptop.” | **Sai** | Daemon có thể chạy ở VM/remote host |
-| “Docker Desktop cập nhật thì image đã build trở thành native arm64.” | **Sai** | Image platform riêng, có thể emulation |
-| “Tăng replicas là latency sẽ luôn giảm.” | **Sai** | Shared DB/host CPU/network/volume có thể bị bão hòa hơn |
-| “`--network host` là bước đầu hợp lý để tối ưu.” | **Sai** | Thay đổi bảo mật/port semantics, chưa chứng minh bottleneck |
-| “Tắt antivirus hoặc security controls là phép thử an toàn.” | **Không mặc định** | Phải đánh giá rủi ro và policy, dùng môi trường test |
-| “Một benchmark đơn lẻ đủ kết luận p99 production.” | **Sai** | Cần lặp lại, workload đại diện, baseline và confidence |
-| “Restart daemon là cách nhanh nhất để sửa mọi performance issue.” | **Sai** | Có thể gây downtime, mất transient evidence và không xử lý gốc |
-| “`down -v` chỉ xóa container để chạy nhanh hơn.” | **Sai nguy hiểm** | Có thể xóa named/anonymous volumes và dữ liệu |
-| “I/O chậm nghĩa phải tăng disk throughput.” | **Không chắc** | Nút nghẽn có thể là p99 fsync, metadata, lock hoặc RTT |
-| “Ứng dụng chậm trong Docker chắc do Docker Engine.” | **Sai** | Chưa tách code/dependencies/host/VM/network/storage |
+| "50% CPU means half a CPU is still unused." | **False in many cases** | A 0.5-CPU-capped container may be heavily throttled at ~50% |
+| "CPU% over 100 means Docker is broken." | **False** | Containers can span multiple logical CPUs |
+| "Low CPU means there is no bottleneck." | **False** | App may wait on DB/network/locks/disk or saturate a single thread |
+| "Load average equals CPU percentage." | **False** | Measures runnable/wait tasks, not direct % utilization |
+| "Raising `--cpu-shares` always raises the hard CPU cap." | **False** | Shares/weights govern contention ratios, not hard caps |
+| "CPU quota and CPU affinity are identical." | **False** | Quotas limit CPU time; affinity pins allowed CPU IDs |
+| "`nr_throttled` > 0 automatically signals an outage." | **False** | Requires delta, duration, and p99/SLO correlation |
+| "Setting `mem_limit: 8g` automatically gives a Desktop VM 8 GiB." | **False** | VM/host capacity imposes an independent ceiling |
+| "No `OOMKilled` means memory cannot cause slowness." | **False** | GC, swap, reclaim, and pressure slow apps well before OOM |
+| "`docker stats MEM USAGE` equals exact app heap." | **False** | Accounting includes cache/native pages and CLI subtractions |
+| "`docker stats BLOCK I/O` measures SSD IOPS/latency." | **False** | Shows cumulative bytes accounted; use backend metrics for latency |
+| "`docker ps --size` includes all named volumes." | **False** | Writable layers are separate from volume storage |
+| "Named volumes are always faster than bind mounts." | **False** | Depends on backing storage; Desktop file sharing is a special case |
+| "`.dockerignore` speeds up slow runtime bind mounts." | **False** | Only filters the build context |
+| "Fast `fsync` proves durability across datacenter power loss." | **False** | Durability depends on backend, hardware caches, and replication |
+| "Docker bridge inherently adds massive network latency." | **Unsubstantiated** | Measure bridge/NAT overhead against other hops |
+| "`localhost` inside a container means my laptop." | **False** | Refers to container namespace unless overridden by network mode |
+| "`EXPOSE` publishes a host port." | **False** | Port metadata differs from `-p`/Compose `ports` |
+| "Fast DNS guarantees fast TCP/TLS/server phases." | **False** | Stages are independent and can overlap |
+| "`curl time_starttransfer` measures only app CPU." | **False** | Includes queues, downstream calls, request send, and protocol overhead |
+| "`time_total` always equals the sum of all curl `time_*` fields." | **False** | Most `time_*` metrics are cumulative timestamps |
+| "`docker stats NET I/O` shows instantaneous bandwidth." | **False** | Cumulative bytes counted across interfaces |
+| "Local laptop Docker context inspects laptop storage." | **False** | Daemon may live inside a VM or remote host |
+| "Updating Docker Desktop turns amd64 images into native arm64." | **False** | Image platform is fixed; emulation may run instead |
+| "Adding replicas always lowers latency." | **False** | Shared DB, host CPU, network, or volumes can saturate faster |
+| "`--network host` is a sound first optimization step." | **False** | Alters security/port semantics before proving a bottleneck |
+| "Disabling antivirus or security controls is a safe test." | **Not by default** | Must assess risk/policy and stick to isolated test environments |
+| "One benchmark run suffices for production p99 claims." | **False** | Needs repeatability, realistic mix, baseline, and confidence |
+| "Restarting the daemon is the fastest fix for slow performance." | **False** | Causes downtime, discards transient clues, misses root cause |
+| "`down -v` just cleans containers for faster runs." | **Dangerously false** | Deletes named/anonymous volumes and business data |
+| "Slow I/O always requires higher sequential throughput." | **Not necessarily** | Bottleneck may be p99 `fsync`, metadata ops, locks, or RTT |
+| "Slowness in Docker must be Docker Engine's fault." | **False** | Must isolate code, dependencies, host, VM, network, and storage |
 
-## 36. Câu hỏi và bài tập tự kiểm tra
+## 36. Self-Check Questions and Exercises
 
-**Bài 1 – CPU 50%.** Một API có `--cpus=0.5`, `docker stats` cho CPU khoảng 50%, p99 tăng khi RPS tăng. Có thể kết luận còn nhiều CPU rảnh trong quota không? Bằng chứng nào cần thu thêm?
+**Exercise 1 – 50% CPU.** An API has `--cpus=0.5`, `docker stats` reads ~50%, and p99 spikes with RPS. Can you conclude half the quota remains free? What extra evidence is needed?
 
-**Bài 2 – CPU hơn 100%.** Một container hiển thị CPU 240%. Tại sao con số này có thể hợp lý? Cần so với điều gì để biết host/VM đã bão hòa?
+**Exercise 2 – Over 100% CPU.** A container reports 240% CPU. Why can this be valid? What must you compare against to check if the host/VM is saturated?
 
-**Bài 3 – Quota vs shares.** Giải thích khác nhau giữa `--cpus=0.5` và `--cpu-shares=512` trong trường hợp host đang rảnh và khi nhiều workloads cạnh tranh.
+**Exercise 3 – Quota vs. Shares.** Contrast `--cpus=0.5` and `--cpu-shares=512` both when the host is idle and when multiple workloads contend.
 
-**Bài 4 – Một thread quá tải.** Host có 16 logical CPUs, tổng CPU không cao nhưng API p99 xấu. Một thread hot loop có thể là nguyên nhân không? Làm thế nào kiểm tra mà không tăng memory vô hạn?
+**Exercise 4 – Overloaded Single Thread.** A host has 16 logical CPUs, aggregate CPU is low, yet API p99 is poor. Could a hot-looping thread cause this? How do you check without blindly adding memory?
 
-**Bài 5 – Throttling.** `cpu.stat` có `nr_throttled=10000`. Đó là bằng chứng CPU đang bị throttle liên tục **ở thời điểm hiện tại** chưa? Cần đo gì?
+**Exercise 5 – Throttling.** `cpu.stat` shows `nr_throttled=10000`. Does that prove CPU throttling is actively happening **right now**? What should you measure?
 
-**Bài 6 – GC và memory.** Container không `OOMKilled` nhưng thời gian GC tăng cùng lúc p99 xấu. Nêu ít nhất bốn nguồn dữ liệu nên kiểm tra.
+**Exercise 6 – GC and Memory.** A container is not `OOMKilled`, yet GC pause time climbs alongside p99 latency. Name at least four data sources to check.
 
-**Bài 7 – VM giới hạn tài nguyên.** Máy Windows có 32 GiB RAM, container `mem_limit=12g` nhưng Linux VM/WSL backend còn thiếu bộ nhớ. Tại sao việc tăng container limit có thể không giúp?
+**Exercise 7 – VM Resource Ceiling.** A Windows host has 32 GiB RAM, a container has `mem_limit=12g`, yet the Linux VM/WSL backend is short on memory. Why might raising the container limit fail to help?
 
-**Bài 8 – Volume vs writable layer.** Hai ứng dụng ghi cùng lượng file: một ghi vào writable layer, một ghi vào named volume. Có thể khẳng định phép thử named volume luôn nhanh hơn không? Vì sao?
+**Exercise 8 – Volume vs. Writable Layer.** Two apps write identical data: one into the writable layer, one into a named volume. Can you guarantee the named-volume test is always faster? Why or why not?
 
-**Bài 9 – `fsync`.** Lab ghi 8 MiB, `fsync` mất 20 ms và read lại mất 2 ms. Có thể kết luận disk đọc 4 GiB/s ổn định dưới mọi tải không? Nêu yếu tố page cache và workload.
+**Exercise 9 – `fsync`.** A lab writes 8 MiB, `fsync` takes 20 ms, and re-reading takes 2 ms. Can you conclude the disk sustains 4 GiB/s reads under all loads? Discuss page cache and workload patterns.
 
-**Bài 10 – Docker Desktop bind mount.** Tests chạy chậm khi mount thư mục Windows vào Linux container. Bạn sẽ thiết kế benchmark đối chứng nào để phân biệt file-sharing overhead với CPU bottleneck?
+**Exercise 10 – Docker Desktop Bind Mount.** Tests run slowly when mounting a Windows folder into a Linux container. Design a controlled comparison distinguishing file-sharing overhead from CPU bottlenecks.
 
-**Bài 11 – Curl timings.** Kết quả `time_namelookup=0.005`, `time_connect=0.012`, `time_starttransfer=1.5`. Bước điều tra nào nên ưu tiên?
+**Exercise 11 – Curl Timings.** Output shows `time_namelookup=0.005`, `time_connect=0.012`, `time_starttransfer=1.5`. Which investigative path comes first?
 
-**Bài 12 – DNS vs TCP.** DNS lookup 500 ms nhưng TCP connect sau đó 10 ms. Những nguyên nhân khả dĩ và cách thu bằng chứng DNS là gì?
+**Exercise 12 – DNS vs. TCP.** DNS lookup takes 500 ms while TCP connect takes 10 ms. What are possible causes and how do you gather DNS evidence?
 
-**Bài 13 – `localhost`.** API container gọi `localhost:5432` để truy cập database container khác trong Compose và thất bại. Lỗi mô hình là gì? Cách định danh service nào phù hợp?
+**Exercise 13 – `localhost`.** An API container connects to `localhost:5432` expecting another Compose database container and fails. What is the modeling error and what identifier should be used?
 
-**Bài 14 – Port publishing.** API trên cổng container 8080, Compose publish `127.0.0.1:18080:8080`. Tại sao client từ mạng Internet không truy cập trực tiếp được dù local host test thành công?
+**Exercise 14 – Port Publishing.** An API listens on container port 8080 and Compose maps `127.0.0.1:18080:8080`. Why do external Internet clients fail despite local host tests passing?
 
-**Bài 15 – Scale.** Tăng API từ 2 lên 8 replicas nhưng p99 tăng. Nêu các bottlenecks có thể xuất hiện ở host CPU, DB, gateway và shared volume.
+**Exercise 15 – Scaling.** Scaling an API from 2 to 8 replicas increases p99. List potential bottlenecks across host CPU, DB, gateway, and shared volumes.
 
-**Bài 16 – cgroup v2.** `cpu.max` là `50000 100000`. Diễn giải giới hạn và cho biết parent cgroup/VM vẫn có thể áp đặt trần khác thế nào.
+**Exercise 16 – cgroup v2.** `cpu.max` reads `50000 100000`. Interpret this limit and explain how parent cgroups or VMs can impose tighter ceilings.
 
-**Bài 17 – Disk full.** `docker system df` không lớn nhưng `df -h` gần đầy. Những thành phần nào cần kiểm tra, ngoài Docker image layers?
+**Exercise 17 – Disk Full.** `docker system df` is small while `df -h` is nearly 100%. What components beyond Docker image layers should you check?
 
-**Bài 18 – Lab CPU.** Hai lần chạy cùng phép tính với quota 0,5 và 1 CPU cho thời gian khác nhau. Kết luận tối đa có thể đưa ra là gì? Những yếu tố nào ngăn việc coi đó là p99 HTTP production?
+**Exercise 18 – CPU Lab.** Two runs of the same math loop at 0.5 vs. 1 CPU show different elapsed times. What is the strongest valid conclusion, and why doesn't this equal production HTTP p99?
 
-**Bài 19 – Lab network.** `getaddrinfo("perf-diag-web")` thành công, HTTP 200 trong Docker bridge network. Điều này chưa chứng minh được loại đường đi network nào?
+**Exercise 19 – Network Lab.** `getaddrinfo("perf-diag-web")` succeeds and returns HTTP 200 inside a Docker bridge network. Which network paths remain untested?
 
-**Bài 20 – Incident.** Bạn nhận yêu cầu “Docker chậm, tăng mọi resource limits và restart toàn host”. Hãy đề xuất quy trình 6 bước có bằng chứng và khả năng rollback.
+**Exercise 20 – Incident.** Someone asks to "make Docker faster by maxing all resource limits and rebooting the host". Propose a 6-step evidence-driven workflow with rollback.
 
-### Đáp án định hướng
+### Suggested Answers
 
-1. Không; 50% có thể đã chạm quota nửa CPU. Kiểm tra actual `NanoCpus`, `cpu.stat` deltas, p99/RPS và VM/host headroom.
-2. Docker có thể tính khoảng 100%/logical CPU, container đang dùng hơn hai CPUs. Xem `NCPU` daemon/VM, cpu quota/cpuset và host pressure.
-3. `--cpus` là hard quota trung bình theo chu kỳ; shares là tỷ trọng tương đối khi cạnh tranh, không phải hard cap như vậy.
-4. Có. Xem per-thread CPU/profile, queue/concurrency và hot code paths; tăng tổng CPUs chưa chắc giúp một thread.
-5. Chưa. Counter tích lũy từ thời điểm trước; cần delta `nr_throttled`/`throttled_usec` trong đúng cửa sổ và so latency.
-6. Runtime heap/GC pauses, cgroup memory.current/events, host/VM PSI/swap, page faults và memory limit.
-7. Host/VM memory ceiling không tăng theo container limit; cần xem memory budget, cache/swap/reclaim và app working set.
-8. Không. Storage driver/backing filesystem, cache, file sizes, IO pattern và host/VM topology quyết định.
-9. Không. Read gần nhất có thể hoàn toàn trong page cache; 8 MiB không đại diện steady-state random I/O, disk queue và p99 latency.
-10. So cùng commit/lockfile/image, load và VM budget với source trên host-shared path và Linux filesystem/named volume trên môi trường test; đo metadata I/O và CPU.
-11. TTFB cao sau connect nhanh, ưu tiên gateway queue, app CPU/lock, DB/downstream trace; `curl` times là mốc cộng dồn.
-12. Resolver/upstream, VPN/proxy, search domain hoặc IPv6 fallback; xem DNS timings, resolver config, logs và thử từ đúng network namespace.
-13. `localhost` là chính API container. Dùng Compose service name `db` khi cùng Docker network và đúng port/service readiness.
-14. Host port chỉ bind loopback daemon host, không công bố ra interface public; cần ingress/port strategy được bảo vệ.
-15. Host CPU contention, DB pool/query locks, gateway route imbalance, storage contention và giới hạn shared dependencies.
-16. Quota 50.000/100.000 microseconds tương đương ~0,5 CPU; cgroup cha/VM vẫn có thể hạn chế khả năng thực thi.
-17. Journald, bind mounts, host files, build caches, logging backends và inode usage; so cả `df -h` và `df -i`.
-18. CPU quota ảnh hưởng phép tính CPU-bound trong điều kiện lab, không trực tiếp chứng minh latency ứng dụng thực; host frequency, load, JIT, network/DB khác.
-19. Chưa chứng minh host port NAT, Internet, overlay multi-host, VPN/TLS hoặc gateway failover hiệu quả.
-20. Xác định SLO/scope, thu state/config/metrics, đo bottleneck theo tầng, đặt giả thuyết có kiểm chứng, thử một thay đổi canary và đo lại/rollback theo tiêu chí.
+1. No; 50% may already saturate a 0.5-CPU quota. Inspect actual `NanoCpus`, `cpu.stat` deltas, p99/RPS, and host/VM headroom.
+2. Docker reports ~100% per logical CPU, so the container uses over two CPUs. Check daemon/VM `NCPU`, cpu quota/cpuset, and host pressure.
+3. `--cpus` imposes a periodic hard average quota; shares set relative weights only under contention, not a hard cap when idle.
+4. Yes. Inspect per-thread CPU/profiling, queues/concurrency, and hot code paths; adding more CPUs may not speed up one thread.
+5. Not necessarily. It is a cumulative counter; measure `nr_throttled`/`throttled_usec` deltas over the exact window and correlate with latency.
+6. Runtime heap/GC pauses, cgroup `memory.current`/`events`, host/VM PSI/swap, page faults, and memory limits.
+7. The host/VM memory ceiling does not expand with container limits; check VM budget, cache/swap/reclaim, and working set.
+8. No. Performance depends on storage driver/backing filesystem, caching, file sizes, I/O patterns, and host/VM topology.
+9. No. The immediate read likely hit page cache; a sequential 8 MiB run does not represent steady-state random I/O, queues, or p99 latency.
+10. Hold commit/lockfile/image, load, and VM budget constant while comparing host-shared path vs. Linux filesystem/named volume in test; measure metadata I/O and CPU.
+11. High TTFB after fast connect points first to gateway queues, app CPU/locks, or DB/downstream traces; `curl` values are cumulative.
+12. Upstream resolver, VPN/proxy, search domains, or IPv6 fallback; gather DNS timings, resolver config, logs, and test from the exact network namespace.
+13. `localhost` is the API container itself. Use the Compose service name `db` on a shared Docker network with the right port and readiness checks.
+14. The host port binds only daemon loopback rather than a public interface; use a properly secured ingress/port architecture.
+15. Host CPU contention, DB pool/query locks, uneven gateway routing, storage contention, and saturated shared dependencies.
+16. 50,000/100,000 microseconds equals ~0.5 CPU; parent cgroups/VMs can still cap execution below that.
+17. Journald, bind mounts, host files, build caches, logging backends, and inode usage; check both `df -h` and `df -i`.
+18. CPU quota affects a CPU-bound loop under lab conditions, not real app latency directly; host frequency, load, JIT, and network/DB differ.
+19. Host port NAT, Internet paths, multi-host overlays, VPN/TLS, and gateway failover remain unverified.
+20. Define SLO/scope, capture state/config/metrics, isolate the bottleneck by layer, form a testable hypothesis, apply one canary change, and re-measure/roll back by criteria.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): CPU, memory và các cách giới hạn tài nguyên.
-- [Docker CLI – docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/): CPU, memory, network và block I/O metrics.
-- [Docker CLI – docker inspect](https://docs.docker.com/reference/cli/docker/inspect/): runtime configuration, state và mounts.
-- [Docker Compose Specification – Services](https://docs.docker.com/reference/compose-file/services/): `cpus`, `mem_limit`, `pids_limit` và các cấu hình khác.
-- [Docker Docs – Storage drivers](https://docs.docker.com/engine/storage/drivers/): writable layers, copy-on-write và filesystem behavior.
-- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): quản lý dữ liệu và volume drivers.
-- [Docker Docs – Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host paths, file sharing và mounts.
-- [Docker Docs – Networking](https://docs.docker.com/engine/network/): bridge, DNS và kết nối container.
-- [Docker Docs – Docker Desktop with WSL 2](https://docs.docker.com/desktop/features/wsl/): kiến trúc backend, tích hợp WSL và hướng dẫn về filesystem.
-- [Docker Docs – Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): daemon endpoint và remote context.
-- [Docker Docs – Docker events](https://docs.docker.com/reference/cli/docker/system/events/): sự kiện container, OOM và health.
-- [Linux kernel documentation – cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): CPU quota/stat, memory controllers và pressure.
-- [Linux kernel documentation – PSI](https://docs.kernel.org/accounting/psi.html): số đo stall do CPU/memory/I/O.
-- [Microsoft Learn – Advanced settings for WSL](https://learn.microsoft.com/en-us/windows/wsl/wsl-config): các cấu hình VM toàn cục, khác biệt giữa `wsl.conf` và `.wslconfig`.
-- [curl – Write-out variables](https://curl.se/docs/manpage.html#-w): `time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer` và `time_total`.
+- [Docker Docs – Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): CPU, memory, and resource limit mechanisms.
+- [Docker CLI – docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/): CPU, memory, network, and block I/O metrics.
+- [Docker CLI – docker inspect](https://docs.docker.com/reference/cli/docker/inspect/): runtime configuration, state, and mounts.
+- [Docker Compose Specification – Services](https://docs.docker.com/reference/compose-file/services/): `cpus`, `mem_limit`, `pids_limit`, and related options.
+- [Docker Docs – Storage drivers](https://docs.docker.com/engine/storage/drivers/): writable layers, copy-on-write, and filesystem behavior.
+- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): data management and volume drivers.
+- [Docker Docs – Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host paths, file sharing, and mounts.
+- [Docker Docs – Networking](https://docs.docker.com/engine/network/): bridges, DNS, and container connectivity.
+- [Docker Docs – Docker Desktop with WSL 2](https://docs.docker.com/desktop/features/wsl/): backend architecture, WSL integration, and filesystem guidance.
+- [Docker Docs – Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): daemon endpoints and remote contexts.
+- [Docker Docs – Docker events](https://docs.docker.com/reference/cli/docker/system/events/): container lifecycle, OOM, and health events.
+- [Linux kernel documentation – cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): CPU quota/stat, memory controllers, and pressure.
+- [Linux kernel documentation – PSI](https://docs.kernel.org/accounting/psi.html): CPU/memory/I/O stall metrics.
+- [Microsoft Learn – Advanced settings for WSL](https://learn.microsoft.com/en-us/windows/wsl/wsl-config): global VM settings, `wsl.conf` vs. `.wslconfig`.
+- [curl – Write-out variables](https://curl.se/docs/manpage.html#-w): `time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer`, and `time_total`.
 
-## Kết luận
+## Conclusion
 
-**Ứng dụng chậm trong Docker là vấn đề đo lường nhiều tầng, không phải bằng chứng Docker Engine chậm.** CPU có thể bị throttling dù `CPU %` trông thấp, memory pressure làm GC/swap tăng trước khi OOM, disk I/O có thể chậm ở `fsync` hoặc metadata dù throughput cao, network có thể chậm ở DNS/TCP/TLS/ingress hoặc thực ra đang chờ database. Với Docker Desktop, lớp Linux VM/WSL, file sharing và image architecture còn làm điều kiện benchmark khác Linux native.
+**Application slowness in Docker is a multi-layer measurement problem, not proof that Docker Engine itself is slow.** CPU can throttle even when `CPU %` looks moderate, memory pressure increases GC/swapping well before OOM, storage can stall on `fsync` or metadata despite high sequential throughput, and "network" slowness can reside in DNS/TCP/TLS/ingress or database pool waits. On Docker Desktop, the Linux VM/WSL layer, file sharing, and image architecture further differentiate benchmarks from native Linux.
 
-Để xử lý có cơ sở, hãy thu **p95/p99, throughput, error**, xác nhận daemon/context và VM resource ceilings, đối chiếu `docker stats` với cgroup counters, host PSI/I/O metrics và traces. Dùng các phép thử tách biệt để phân biệt CPU quota, storage backend và network path; kiểm soát data, tải, cache, container ID và timestamp. Không vội thay network mode, tăng resource limits hàng loạt, bật đặc quyền hoặc reset Docker daemon.
+To troubleshoot rigorously, gather **p95/p99, throughput, and errors**, confirm the daemon/context and VM resource ceilings, and correlate `docker stats` with cgroup counters, host PSI/I/O metrics, and request traces. Use targeted tests to separate CPU quotas, storage backends, and network paths while holding data, load, caching, container IDs, and timestamps steady. Avoid reflexively switching network modes, raising limits across the board, enabling extra privileges, or resetting the Docker daemon.
 
-Khi đã xác định bottleneck, thử **một thay đổi có kiểm soát**, giữ đường rollback, đo lại cùng điều kiện và xác minh cả tính đúng đắn của dữ liệu. Một quy trình chẩn đoán tốt không chỉ cải thiện tốc độ ở một lần thử, mà còn tạo được bằng chứng vì sao thay đổi đó làm ứng dụng nhanh hơn và sẽ tiếp tục hoạt động ổn định khi triển khai thực tế.
+Once the bottleneck is isolated, apply **one controlled change**, preserve a rollback path, re-measure under matching conditions, and verify data correctness alongside latency. A strong diagnostic process not only speeds up one test run—it builds hard evidence explaining why the change works and ensures stability in production.

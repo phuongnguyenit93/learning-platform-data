@@ -1,26 +1,26 @@
-# JMSContext, JMSProducer, JMSConsumer và cách kiểm tra hỗ trợ của provider
+# JMSContext, JMSProducer, JMSConsumer, and Checking Provider Support
 
-> **Chương:** Lập trình JMS  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue, topic, routing và JMS; producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành tin cậy.  
-> **Trọng tâm:** Bộ API đơn giản hóa được giới thiệu từ **JMS 2.0** (`JMSContext`, `JMSProducer`, `JMSConsumer`), vòng đời và semantics thực tế của nó, cùng cách kiểm tra **provider/client phiên bản cụ thể** có thật sự hỗ trợ từng tính năng hay không. Bài dùng **Artemis 2.57.0 + Jakarta Messaging 3.x** làm ví dụ chạy chính, và đối chiếu có kiểm soát với ActiveMQ Classic 5.x/6.x.
+> **Chapter:** JMS Programming  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis for asynchronous communication with queues, topics, routing, and JMS; Java producers/consumers, acknowledgment, transactions, redelivery, DLQ, security, and reliable operations.  
+> **Focus:** The simplified API introduced in **JMS 2.0** (`JMSContext`, `JMSProducer`, `JMSConsumer`), its actual lifecycle and semantics, and how to verify whether a **specific provider/client version** genuinely supports each feature. Uses **Artemis 2.57.0 + Jakarta Messaging 3.x** as the primary runnable example, with controlled comparisons against ActiveMQ Classic 5.x/6.x.
 
-## 1. Mục tiêu học tập và câu hỏi nền tảng
+## 1. Learning objectives and foundational questions
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chuyển cách viết `Connection + Session + MessageProducer + MessageConsumer` sang `JMSContext + JMSProducer + JMSConsumer` mà vẫn hiểu connection, session và acknowledgment.
-2. Chọn đúng session mode, đóng tài nguyên, xử lý `JMSRuntimeException` và tránh việc `AUTO_ACKNOWLEDGE` xác nhận message quá sớm.
-3. Viết producer/consumer dùng message property, selector, correlation ID, TTL, persistent delivery, `CLIENT_ACKNOWLEDGE` và `SESSION_TRANSACTED`.
-4. Giải thích được khác nhau giữa `receive()`, `receiveBody()` và `MessageListener`, cùng những hạn chế thread-safety khi sử dụng `JMSContext`.
-5. Phân biệt **API có trên classpath**, **phương thức được provider hiện thực**, và **hành vi đã được thử nghiệm end-to-end**.
-6. Đọc metadata của provider, thử một tính năng trên destination cô lập, phân loại lỗi `UnsupportedOperationException` khác với timeout, lỗi kết nối và lỗi quyền.
-7. Chọn đúng Maven dependency/namespace cho Artemis, Classic; biết một số tính năng JMS 2.0/Jakarta Messaging vẫn **chưa hoàn chỉnh** ở một số bản ActiveMQ Classic.
+1. Convert `Connection + Session + MessageProducer + MessageConsumer` code into `JMSContext + JMSProducer + JMSConsumer` while retaining full understanding of connections, sessions, and acknowledgments.
+2. Pick the right session mode, close resources, handle `JMSRuntimeException`, and prevent `AUTO_ACKNOWLEDGE` from confirming messages too early.
+3. Write producers/consumers using message properties, selectors, correlation IDs, TTL, persistent delivery, `CLIENT_ACKNOWLEDGE`, and `SESSION_TRANSACTED`.
+4. Explain differences among `receive()`, `receiveBody()`, and `MessageListener`, plus thread-safety limits when using `JMSContext`.
+5. Distinguish **API present on classpath**, **method implemented by provider**, and **end-to-end verified behavior**.
+6. Read provider metadata, probe a feature on an isolated destination, and distinguish `UnsupportedOperationException` from timeouts, connection errors, and permission errors.
+7. Choose matching Maven dependencies/namespaces for Artemis and Classic; recognize that several JMS 2.0/Jakarta Messaging features remain **incomplete** in certain ActiveMQ Classic releases.
 
-**Bài toán:** Một ứng dụng Java cần gửi `CreateInvoice` vào queue và một worker nhận, lưu kết quả rồi ack. Bạn muốn rút gọn code JMS và chuẩn bị chuyển từ ActiveMQ Classic sang Artemis. `JMSContext` giúp code ngắn hơn, nhưng **không tự sửa vấn đề giao dịch, gửi trùng, thiếu ACL hay khác biệt provider**.
+**Problem statement:** A Java app needs to send `CreateInvoice` to a queue while a worker receives it, saves results, and ACKs. You want to streamline JMS code and prepare to move from ActiveMQ Classic to Artemis. `JMSContext` shortens the code, yet **does not automatically fix transaction boundaries, duplicate sends, missing ACLs, or provider differences**.
 
-## 2. API đơn giản hóa thay thế những gì?
+## 2. What does the simplified API replace?
 
-JMS 1.1 thường sử dụng:
+JMS 1.1 typically uses:
 
 ```java
 Connection connection = factory.createConnection();
@@ -30,10 +30,10 @@ Queue queue = session.createQueue("orders.incoming");
 MessageProducer producer = session.createProducer(queue);
 connection.start();
 producer.send(session.createTextMessage("hello"));
-// Sau đó phải close producer, session, connection đúng thứ tự.
+// Afterward must close producer, session, connection in order.
 ```
 
-JMS 2.0 đưa vào API đơn giản hóa:
+JMS 2.0 introduces the simplified API:
 
 ```java
 try (JMSContext context =
@@ -43,45 +43,45 @@ try (JMSContext context =
 }
 ```
 
-| API JMS truyền thống | API đơn giản hóa | Điểm không được quên |
+| Traditional JMS API | Simplified API | What must not be forgotten |
 |---|---|---|
-| `Connection` + `Session` | `JMSContext` | Connection và session **vẫn tồn tại về ngữ nghĩa** |
-| `session.createProducer(destination)` | `context.createProducer()` | `JMSProducer.send(destination, body/message)` nhận destination ngay khi gửi |
-| `MessageProducer` | `JMSProducer` | Fluent setters cho delivery mode, priority, TTL, property, header |
-| `MessageConsumer` | `JMSConsumer` | Vẫn phụ thuộc session mode, selector và kiểu destination |
-| `connection.start()` | Consumer được **auto-start** theo mặc định khi tạo từ context | Có thể dùng `setAutoStart(false)` trước lúc tạo consumer |
-| `JMSException` checked cho phần lớn lời gọi | `JMSRuntimeException` unchecked cho simplified API | Không vì unchecked mà bỏ xử lý lỗi |
-| Đóng từng connection/session/consumer | `JMSContext.close()`, `JMSConsumer.close()` | `JMSContext` implements `AutoCloseable`; `JMSProducer` **không có `close()`** |
+| `Connection` + `Session` | `JMSContext` | Connection and session **still exist semantically** |
+| `session.createProducer(destination)` | `context.createProducer()` | `JMSProducer.send(destination, body/message)` accepts the destination on each send |
+| `MessageProducer` | `JMSProducer` | Fluent setters for delivery mode, priority, TTL, properties, headers |
+| `MessageConsumer` | `JMSConsumer` | Still governed by session mode, selectors, and destination type |
+| `connection.start()` | Consumer is **auto-started** by default when created from context | Can call `setAutoStart(false)` before creating consumer |
+| Checked `JMSException` on most calls | Unchecked `JMSRuntimeException` in simplified API | Never skip error handling just because exceptions are unchecked |
+| Closing connection/session/consumer separately | `JMSContext.close()`, `JMSConsumer.close()` | `JMSContext` implements `AutoCloseable`; `JMSProducer` has **no `close()`** |
 
-Sơ đồ vòng đời:
+Lifecycle diagram:
 
 ```mermaid
 flowchart TD
-    CF["ConnectionFactory<br/>cấu hình endpoint + credentials"]
+    CF["ConnectionFactory<br/>endpoint config + credentials"]
     CF -->|createContext(sessionMode)| CTX["JMSContext<br/>connection + session"]
-    CTX -->|createProducer| P["JMSProducer<br/>định dạng send options"]
+    CTX -->|createProducer| P["JMSProducer<br/>configures send options"]
     CTX -->|createQueue / createTopic| D["Destination"]
     CTX -->|createConsumer / createDurableConsumer| C["JMSConsumer"]
     P -->|send destination| D
     D -->|broker dispatch| C
-    C -->|receive hoặc listener| APP["Xử lý nghiệp vụ"]
+    C -->|receive or listener| APP["Business processing"]
     APP -->|acknowledge / commit / rollback| CTX
-    CTX -->|close| END["Giải phóng resources"]
+    CTX -->|close| END["Release resources"]
 ```
 
-**Quan trọng:** `JMSContext` đại diện đồng thời cho connection/session, nhưng **không có nghĩa một instance được dùng tự do từ nhiều thread**. Session JMS là vùng điều khiển tuần tự; dùng **một context riêng cho từng worker/thread** nếu cần xử lý song song, hoặc nhờ framework quản lý concurrency.
+**Important:** `JMSContext` combines connection and session, yet **does not mean one instance can be used freely from multiple threads**. A JMS session is a sequential control zone; use **a dedicated context per worker/thread** for parallel processing, or let a framework manage concurrency.
 
-### 2.1. Khi nào tạo `JMSContext`?
+### 2.1. When to create `JMSContext`?
 
-Trong Java SE/CLI:
+In Java SE/CLI:
 
 ```java
-// Chế độ mặc định: AUTO_ACKNOWLEDGE.
+// Default mode: AUTO_ACKNOWLEDGE.
 try (JMSContext context = factory.createContext()) {
     // send/receive...
 }
 
-// Chỉ định rõ chế độ giao dịch JMS cục bộ.
+// Explicitly specify local JMS transaction mode.
 try (JMSContext context =
          factory.createContext(JMSContext.SESSION_TRANSACTED)) {
     // send/receive...
@@ -89,23 +89,23 @@ try (JMSContext context =
 }
 ```
 
-`ConnectionFactory` có các overload `createContext()`, `createContext(int)`, `createContext(user, password)` và `createContext(user, password, int)`. Trong ứng dụng quản lý bởi Jakarta EE, một `JMSContext` có thể được container inject/đóng; quy tắc local transaction và gọi `close()` có khác biệt. Ví dụ trong bài này là **application-managed JMSContext trong Java SE**.
+`ConnectionFactory` provides overloads `createContext()`, `createContext(int)`, `createContext(user, password)`, and `createContext(user, password, int)`. In Jakarta EE-managed applications, a `JMSContext` can be container-injected and closed; rules for local transactions and calling `close()` differ. Examples in this lesson use **application-managed `JMSContext` in Java SE**.
 
-Khi producer chỉ gửi, không cần tạo `JMSConsumer` hay gọi `start()`. Khi tạo consumer, context mặc định auto-start underlying connection để nhận message; nếu cần cấu hình client ID hoặc chuẩn bị nhiều consumer trước lúc chạy, có thể đặt `context.setAutoStart(false)` **trước khi tạo consumer**, rồi `context.start()` khi sẵn sàng.
+When a producer only sends, there is no need to create `JMSConsumer` or call `start()`. When creating a consumer, the context defaults to auto-starting the underlying connection to receive messages; if you need to set a client ID or prepare multiple consumers before starting, call `context.setAutoStart(false)` **before creating the consumer**, then call `context.start()` when ready.
 
-## 3. Chọn Maven dependency và namespace đúng với provider
+## 3. Selecting Maven dependencies and namespaces matching the provider
 
-**JMS 2.0** là thế hệ API giới thiệu simplified API. **Jakarta Messaging 3.x** tiếp tục ý tưởng ấy và đổi package từ `javax.jms` sang `jakarta.jms`. Đổi package không phải đổi wire protocol một cách tự động.
+**JMS 2.0** is the API generation that introduced the simplified API. **Jakarta Messaging 3.x** carries that forward while renaming the package from `javax.jms` to `jakarta.jms`. Changing the package does not automatically change the wire protocol.
 
-| Provider/client | Dependency tiêu biểu | Namespace của source | Điều cần nhớ |
+| Provider/client | Typical dependency | Source namespace | Key takeaway |
 |---|---|---|---|
-| **Artemis 2.57.0, JMS 2.0** | `org.apache.artemis:artemis-jms-client:2.57.0` | `javax.jms` | Dành cho ứng dụng còn dùng javax JMS |
-| **Artemis 2.57.0, Jakarta Messaging 3.x** | `org.apache.artemis:artemis-jakarta-client:2.57.0` | `jakarta.jms` | **Dùng cho lab chính** |
-| **ActiveMQ Classic 5.18+**, client Classic | `org.apache.activemq:activemq-client:5.19.x` | `javax.jms` | Simplified API **có**, một số tính năng JMS 2.0 vẫn chưa hỗ trợ |
-| **ActiveMQ Classic 6.4.x**, client Classic | `org.apache.activemq:activemq-client:6.4.0` | `jakarta.jms` | Jakarta Messaging 3.1 **một phần**, cần test feature |
-| Classic 5.18.x giai đoạn chuyển tiếp | `activemq-client-jakarta` ở bản tương ứng | `jakarta.jms` | Dùng cho trường hợp migration đặc thù, có giới hạn embedded/VM |
+| **Artemis 2.57.0, JMS 2.0** | `org.apache.artemis:artemis-jms-client:2.57.0` | `javax.jms` | For apps still using javax JMS |
+| **Artemis 2.57.0, Jakarta Messaging 3.x** | `org.apache.artemis:artemis-jakarta-client:2.57.0` | `jakarta.jms` | **Used for main lab** |
+| **ActiveMQ Classic 5.18+**, Classic client | `org.apache.activemq:activemq-client:5.19.x` | `javax.jms` | Simplified API **present**, several JMS 2.0 features still unsupported |
+| **ActiveMQ Classic 6.4.x**, Classic client | `org.apache.activemq:activemq-client:6.4.0` | `jakarta.jms` | **Partial** Jakarta Messaging 3.1; must test features |
+| Classic 5.18.x transitional | matching `activemq-client-jakarta` | `jakarta.jms` | For specific migrations; has embedded/VM limits |
 
-**Không trộn** `javax.jms.JMSContext` với `jakarta.jms.ConnectionFactory` hoặc ngược lại: dù tên interface giống nhau, chúng là **hai kiểu Java khác nhau**. Với Artemis, `ActiveMQConnectionFactory` của client native có thể trông giống class Classic nhưng ở package khác:
+**Never mix** `javax.jms.JMSContext` with `jakarta.jms.ConnectionFactory` or vice versa: despite identical interface names, they are **two distinct Java types**. With Artemis, the native client's `ActiveMQConnectionFactory` looks similar to Classic's class name yet lives in a different package:
 
 ```java
 // Artemis native:
@@ -115,13 +115,13 @@ org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory
 org.apache.activemq.ActiveMQConnectionFactory
 ```
 
-Tài liệu Artemis 2.57.0 ghi rõ cả hai tọa độ client Maven `artemis-jms-client` và `artemis-jakarta-client`. Trang hỗ trợ JMS 2.0 của Classic cho biết `JMSContext`/`JMSProducer`/`JMSConsumer` có từ dòng 5.18, nhưng **partial support** không phải lời hứa “mọi phương thức đã đủ”. Tham khảo tài liệu chính thức ở cuối bài.
+Artemis 2.57.0 documentation explicitly lists both Maven coordinates `artemis-jms-client` and `artemis-jakarta-client`. Classic's JMS 2.0 support page notes `JMSContext`/`JMSProducer`/`JMSConsumer` exist starting in 5.18, yet **partial support** is not a promise that "every method works completely." See official links at the end.
 
-### 3.1. Maven project tối thiểu cho lab Artemis/Jakarta
+### 3.1. Minimal Maven project for the Artemis/Jakarta lab
 
-Dùng Java 17, Maven 3.9+, một broker **Artemis 2.57.0** sẵn sàng kết nối `tcp://127.0.0.1:61616`. Tài khoản broker được cấp qua các biến môi trường `BROKER_USER`/`BROKER_PASSWORD`. Cần cho phép producer gửi và consumer nhận ở queue `lab.jms2.orders`; queue anycast có thể được pre-create hoặc auto-create tùy broker configuration.
+Use Java 17, Maven 3.9+, and an **Artemis 2.57.0** broker ready at `tcp://127.0.0.1:61616`. Broker credentials are passed via `BROKER_USER`/`BROKER_PASSWORD` environment variables. Permit the producer to send and consumer to receive on queue `lab.jms2.orders`; the anycast queue can be pre-created or auto-created per broker configuration.
 
-Đặt trong project Maven thử nghiệm:
+Place in your test Maven project:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -163,13 +163,13 @@ Dùng Java 17, Maven 3.9+, một broker **Artemis 2.57.0** sẵn sàng kết n�
 </project>
 ```
 
-Đây là một dependency runtime client, **không** phải broker nhúng. Muốn test trên Classic và giữ cùng simplified API, hãy tạo **project/JAR riêng** với dependency Classic và sửa namespace/connection factory đúng như bảng trên; không nhét cả hai client JAR và các API cùng tên vào một classpath mà chưa có chiến lược rõ ràng.
+This is a client runtime dependency, **not** an embedded broker. To test Classic while keeping the simplified API, create a **separate project/JAR** with the Classic dependency and adjust namespaces and connection factory per the table above; never dump both client JARs and identically named APIs onto one classpath without an explicit isolation strategy.
 
-## 4. Java lab: producer, browser, consumer và session mode
+## 4. Java lab: producer, browser, consumer, and session modes
 
-Thực hành dùng **một chương trình có nhiều chế độ CLI**. Các lần gửi dùng `orderId` riêng để truy dấu, còn `QueueBrowser` dùng để kiểm tra message **không tiêu thụ/ack**.
+The exercise uses **one program with multiple CLI modes**. Sends attach a distinct `orderId` for tracing, and `QueueBrowser` inspects messages **without consuming/acking**.
 
-Tạo `src/main/java/demo/JmsApiLab.java`:
+Create `src/main/java/demo/JmsApiLab.java`:
 
 ```java
 package demo;
@@ -254,7 +254,7 @@ public final class JmsApiLab {
 
     private static void send(ConnectionFactory factory, String orderId)
             throws Exception {
-        // Một JMS transaction chỉ quản lý thao tác trong JMS session.
+        // A JMS transaction manages operations solely within the JMS session.
         try (JMSContext context =
                      factory.createContext(JMSContext.SESSION_TRANSACTED)) {
             Queue destination = queue(context);
@@ -270,7 +270,7 @@ public final class JmsApiLab {
                     .setProperty("kind", "invoice")
                     .setJMSCorrelationID("invoice-" + orderId);
 
-            // Nếu lỗi trước commit, đóng context sẽ rollback.
+            // If an error happens before commit, closing context rolls back.
             producer.send(destination, message);
             context.commit();
 
@@ -336,11 +336,11 @@ public final class JmsApiLab {
                 }
 
                 try {
-                    // Demo: chỉ in log. Production phải ghi DB
-                    // và áp dụng idempotency trước khi ack/commit.
+                    // Demo: log only. Production must write DB
+                    // and enforce idempotency before ack/commit.
                     System.out.println("PROCESSED");
                     if (mode.equals("client-ack")) {
-                        context.acknowledge(); // Ack tất cả đã tiêu thụ
+                        context.acknowledge(); // Acks all consumed in session
                         System.out.println("ACKNOWLEDGED");
                     } else {
                         context.commit();
@@ -368,8 +368,8 @@ public final class JmsApiLab {
             System.out.println(message == null
                     ? "NO_MESSAGE"
                     : "AUTO_ACK_RECEIVED " + message.getJMSMessageID());
-            // Trong AUTO_ACKNOWLEDGE, receive() trả thành công
-            // đồng nghĩa provider đã ack ở mức session.
+            // In AUTO_ACKNOWLEDGE, receive() returning successfully
+            // means the provider acked at the session level.
         }
     }
 
@@ -379,7 +379,7 @@ public final class JmsApiLab {
                      context.createConsumer(queue(context))) {
             String body = consumer.receiveBody(String.class, 5000L);
             System.out.println(body == null ? "NO_MESSAGE" : body);
-            // receiveBody không cung cấp headers/properties.
+            // receiveBody does not expose headers/properties.
         }
     }
 
@@ -391,21 +391,21 @@ public final class JmsApiLab {
 }
 ```
 
-**Những quyết định có chủ đích trong code:**
+**Intentional design choices in the code:**
 
-- `JMSProducer` được tạo từ context rồi fluent chain setter; không `close()` vì producer đơn giản hóa là lightweight object do context quản lý.
-- `producer.send(destination, message)` gửi tới destination truyền vào mỗi lần gọi, trong khi `MessageProducer` cũ thường gắn destination khi khởi tạo.
-- `context.commit()` sau send là mốc kết thúc **JMS local transaction**; chưa phải kết quả nghiệp vụ “đã xuất hóa đơn”.
-- `browse` quan sát mà không ack; dùng trước/sau mỗi bước để hiểu chuyện gì xảy ra.
-- `receive` dùng selector JMS `kind = 'invoice'`; nếu queue có message khác không khớp, chúng **không được consumer này lấy** và có thể tiếp tục chờ trên queue.
-- `client-ack` và `tx-commit` chỉ đọc một message rồi ack/commit; dễ quan sát hơn khi kiểm thử.
-- `tx-rollback` nhận một message rồi rollback để nó được phân phối lại theo chính sách provider/broker.
-- `auto` và `body` cố ý tách thành ví dụ đối chiếu; **không dùng** hai chế độ đó cho handler có tác dụng phụ chưa chống lặp.
-- JSON được tạo bằng nối chuỗi cho lab dùng `orderId` giản lược; production phải dùng serializer chuẩn và validate payload, không ghép JSON từ input không tin cậy.
+- `JMSProducer` is created from context and fluently chained; there is no `close()` because the simplified producer is a lightweight object managed by the context.
+- `producer.send(destination, message)` sends to the destination passed on each call, whereas older `MessageProducer` typically binds a destination on creation.
+- `context.commit()` after send marks the end of the **JMS local transaction**; it is not the business outcome "invoice issued."
+- `browse` inspects without acking; run it before/after each step to see what happens.
+- `receive` uses JMS selector `kind = 'invoice'`; if other non-matching messages sit in the queue, they are **not taken by this consumer** and stay waiting in the queue.
+- `client-ack` and `tx-commit` read one message and ack/commit; easier to observe during testing.
+- `tx-rollback` receives a message and rolls back so it can be redelivered per provider/broker policy.
+- `auto` and `body` are intentionally isolated as comparison examples; **never use** those two modes for handlers with un-deduplicated side effects.
+- JSON is built via string concatenation in the lab for simplified `orderId`s; production must use a proper serializer and validate payloads rather than concatenating untrusted inputs into JSON.
 
-### 4.1. Chạy từng bước
+### 4.1. Step-by-step execution
 
-Đặt các biến môi trường trong shell lab. Với Bash:
+Set environment variables in the lab shell. With Bash:
 
 ```bash
 export BROKER_URL='tcp://127.0.0.1:61616'
@@ -413,7 +413,7 @@ export BROKER_USER='labuser'
 export BROKER_PASSWORD='lab-only-password'
 ```
 
-Với PowerShell:
+With PowerShell:
 
 ```powershell
 $env:BROKER_URL = 'tcp://127.0.0.1:61616'
@@ -421,7 +421,7 @@ $env:BROKER_USER = 'labuser'
 $env:BROKER_PASSWORD = 'lab-only-password'
 ```
 
-Dùng tài khoản/thông tin kết nối thực tế của broker lab. Cấp quyền gửi/nhận queue tương ứng; nếu address/queue auto-create bị vô hiệu, hãy cấu hình sẵn **anycast address + queue** cho `lab.jms2.orders`.
+Use your lab broker's actual account/connection details. Grant send/receive permissions on the queue; if address/queue auto-create is disabled, preconfigure an **anycast address + queue** for `lab.jms2.orders`.
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.JmsApiLab' '-Dexec.args=meta'
@@ -439,34 +439,34 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.JmsApiLab' '-Dexec.args=client-a
 mvn -q compile exec:java '-Dexec.mainClass=demo.JmsApiLab' '-Dexec.args=browse'
 ```
 
-Khi broker mới, queue ban đầu rỗng, không có worker khác và không có delay dài:
+With a fresh broker, initially empty queue, no other workers, and no long redelivery delay:
 
-| Mốc | Kỳ vọng |
+| Checkpoint | Expected |
 |---|---|
-| `meta` | Có tên provider, phiên bản JMS do provider báo, session mode |
-| `send ord-101` | `SENT` và `JMSMessageID` |
-| `browse` | Thấy `idempotencyKey=ord-101` |
-| `tx-rollback` | Nhận, in `ROLLED_BACK`; message có thể trở lại trạng thái available sau delay |
-| `browse` sau rollback | Message chưa bị commit xóa; có thể đang scheduled/redelivery tùy broker |
-| `client-ack` | Nhận, in `ACKNOWLEDGED` nếu message sẵn sàng |
-| `browse` cuối | Không thấy `ord-101` sau ack thành công |
+| `meta` | Shows provider name, provider-reported JMS version, session mode |
+| `send ord-101` | `SENT` and `JMSMessageID` |
+| `browse` | Shows `idempotencyKey=ord-101` |
+| `tx-rollback` | Receives, prints `ROLLED_BACK`; message returns to available state after any delay |
+| `browse` after rollback | Message was not committed away; may be scheduled/redelivering depending on broker |
+| `client-ack` | Receives, prints `ACKNOWLEDGED` once message is ready |
+| Final `browse` | `ord-101` is gone after successful ack |
 
-Nếu `client-ack` trả `NO_MESSAGE` ngay sau rollback, **đừng tự kết luận message bị mất**: có thể đang trong khoảng redelivery delay, bị chuyển DLQ theo chính sách thử lại hoặc bị một consumer khác nhận. Kiểm tra queue depth/delivering/scheduled, DLQ và log broker rồi thử khi message sẵn sàng.
+If `client-ack` returns `NO_MESSAGE` right after rollback, **do not conclude the message vanished**: it might be in a redelivery delay window, moved to DLQ per retry policy, or consumed by another worker. Check queue depth/delivering/scheduled, DLQ, and broker logs, then try again when ready.
 
-### 4.2. Thí nghiệm chỉ ra vì sao AUTO_ACKNOWLEDGE dễ sai
+### 4.2. Experiment showing why AUTO_ACKNOWLEDGE easily goes wrong
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.JmsApiLab' '-Dexec.args=send ord-auto-1'
 mvn -q compile exec:java '-Dexec.mainClass=demo.JmsApiLab' '-Dexec.args=auto'
 ```
 
-Nếu `receive()` trả thành công ở chế độ `AUTO_ACKNOWLEDGE` thì ack đã xảy ra khi lời gọi trả về. Giả sử ứng dụng nhận xong rồi gọi REST API xuất hóa đơn; nếu API lỗi/crash **sau** `receive()`, broker có thể không còn message để redeliver. **`AUTO_ACKNOWLEDGE` không phù hợp cho luồng cần hoàn tất side effect bên ngoài trước khi ack**, trừ khi đã có cơ chế khôi phục độc lập.
+When `receive()` returns successfully in `AUTO_ACKNOWLEDGE` mode, ack has already happened on return. Suppose the app receives and then calls a REST API to issue an invoice; if the API fails or crashes **after** `receive()`, the broker may no longer hold the message for redelivery. **`AUTO_ACKNOWLEDGE` is unsuitable for flows requiring external side effects to finish before ack**, unless an independent recovery mechanism exists.
 
-Giải pháp thường dùng: `CLIENT_ACKNOWLEDGE` cho handler có một quá trình xử lý rõ ràng; hoặc `SESSION_TRANSACTED` nếu cần commit/rollback gửi/nhận JMS. Khi ghi SQL, cần thêm idempotency/inbox/outbox vì JMS local transaction và SQL không tự động là một transaction nguyên tử.
+Common solutions: `CLIENT_ACKNOWLEDGE` for handlers with a clear single-message processing step, or `SESSION_TRANSACTED` when committing/rolling back JMS sends and receives. When writing SQL, add idempotency/inbox/outbox because local JMS transactions and SQL do not automatically form one atomic transaction.
 
-## 5. JMSProducer: các lựa chọn có tác dụng gì?
+## 5. JMSProducer: what do the options actually do?
 
-`JMSProducer` là builder-like API; mỗi setter thường trả lại chính producer để gọi chuỗi:
+`JMSProducer` is a builder-like API; each setter generally returns the producer itself for chaining:
 
 ```java
 JMSProducer producer = context.createProducer()
@@ -480,40 +480,40 @@ JMSProducer producer = context.createProducer()
 producer.send(queue, "payload");
 ```
 
-| API | Ý nghĩa | Điều cần cẩn thận |
+| API | Meaning | Caution |
 |---|---|---|
-| `send(queue, "text")` | Provider tạo `TextMessage` từ `String` | Cần encoding/contract, tránh ghép JSON thủ công |
-| `send(queue, message)` | Gửi `Message` đã tạo, giữ header/properties khi phù hợp | Không chia sẻ cùng message object cho nhiều thread khi send async |
-| `setDeliveryMode(PERSISTENT)` | Yêu cầu lưu bền vững khi broker nhận | Không ngăn gửi trùng hoặc tác dụng phụ bị lặp |
-| `setTimeToLive(ms)` | Message có thể expire sau TTL; `0` thường là không expire do producer | TTL khác delivery delay; expiry policy do broker điều khiển |
-| `setDeliveryDelay(ms)` | Chỉ được deliver sớm nhất sau delay | **Phải kiểm tra hỗ trợ provider**, Classic có bản chưa hỗ trợ |
-| `setPriority(0..9)` | Mức ưu tiên JMS | Broker có thể áp dụng dispatch policy riêng; không bảo đảm thứ tự toàn cục |
-| `setProperty(name, value)` | Message property để selector/route/tracing | Dùng kiểu hợp lệ, trùng tên property trong message có thể bị override |
-| `setJMSCorrelationID(id)` | Header liên kết request/reply/tracing | Không phải khóa idempotency nghiệp vụ |
-| `setJMSReplyTo(destination)` | Chỉ định destination trả lời | Cần ACL và xử lý timeout/late replies |
-| `setAsync(listener)` | Asynchronous send với callback | **Không mặc định mọi provider thực hiện**; callback chỉ cho kết quả gửi của JMS provider |
+| `send(queue, "text")` | Provider builds `TextMessage` from `String` | Watch encoding/contract; avoid manual JSON concatenation |
+| `send(queue, message)` | Sends prebuilt `Message`, preserving headers/properties as applicable | Never share the same message object across threads during async sends |
+| `setDeliveryMode(PERSISTENT)` | Requests durable storage upon broker acceptance | Does not prevent duplicate sends or duplicate side effects |
+| `setTimeToLive(ms)` | Message can expire after TTL; `0` usually means no producer-imposed expiry | TTL differs from delivery delay; expiry policy is broker-controlled |
+| `setDeliveryDelay(ms)` | Deliverable no earlier than after delay | **Must verify provider support**; some Classic releases lack support |
+| `setPriority(0..9)` | JMS priority level | Brokers may apply custom dispatch policies; does not guarantee global order |
+| `setProperty(name, value)` | Message property for selectors/routing/tracing | Use valid types; reusing names across messages can override values |
+| `setJMSCorrelationID(id)` | Header linking request/reply/tracing | Not a business idempotency key |
+| `setJMSReplyTo(destination)` | Specifies reply destination | Requires ACLs and handling of timeouts/late replies |
+| `setAsync(listener)` | Asynchronous send with callback | **Do not assume every provider implements it**; callback reflects only the JMS provider send outcome |
 
-**Một JMSProducer có thể tái sử dụng và giữ các setting giữa các lần gửi**. Nếu một lần gửi đặt `eventType=A` và lần sau quên thay, message B có thể mang property sai. Tạo producer ngắn sống cho từng loại gửi hoặc cấu hình rõ mỗi lần để tránh rò state.
+**A `JMSProducer` can be reused and retains settings across sends.** If one send sets `eventType=A` and the next send forgets to change it, message B can carry the wrong property. Create short-lived producers per send type or explicitly configure each time to avoid state leakage.
 
-### 5.1. Delivery delay và TTL không giống nhau
+### 5.1. Delivery delay and TTL are not the same
 
-Giả sử gửi lúc 10:00:00:
+Suppose you send at 10:00:00:
 
-- `setDeliveryDelay(5000)`: message **không được giao trước** 10:00:05.
-- `setTimeToLive(3000)`: message có thể **hết hạn** khoảng 10:00:03.
-- Nếu dùng cả hai như trên, message có thể expire **trước khi đủ điều kiện deliver**.
+- `setDeliveryDelay(5000)`: message **cannot be delivered before** 10:00:05.
+- `setTimeToLive(3000)`: message can **expire** around 10:00:03.
+- Using both as above causes the message to expire **before it ever becomes eligible for delivery**.
 
-Vì thế cấu hình delay lớn hơn TTL chỉ hợp lý khi bạn thực sự muốn message không bao giờ tới consumer (hiếm khi là ý định). Với provider chưa hỗ trợ `setDeliveryDelay`, không được giả định delay có tác dụng chỉ vì code compile.
+Setting a delay greater than TTL makes sense only if you actually want the message never to reach consumers (rarely intended). On providers not supporting `setDeliveryDelay`, never assume delay works simply because the code compiles.
 
-### 5.2. Gửi bất đồng bộ không đồng nghĩa “business đã xử lý”
+### 5.2. Asynchronous send does not mean "business finished processing"
 
-JMS 2.0 quy định `setAsync(CompletionListener)` để provider báo kết quả của thao tác **gửi**:
+JMS 2.0 defines `setAsync(CompletionListener)` so the provider reports the outcome of the **send** operation:
 
 ```java
 import jakarta.jms.CompletionListener;
 import jakarta.jms.Message;
 
-// Fragment minh họa trong chương trình Jakarta JMS.
+// Illustrative fragment inside a Jakarta JMS program.
 context.createProducer()
     .setAsync(new CompletionListener() {
         @Override
@@ -529,11 +529,11 @@ context.createProducer()
     .send(queue, "sample");
 ```
 
-Callback này **không có nghĩa consumer đã xử lý xong**. Đồng thời, callback không được dùng lại cùng `JMSContext` để làm việc gây xung đột thread/commit/close. Một số provider có thể không hỗ trợ `setAsync` dù có interface `JMSProducer`: phải thực thi một phép thử tính năng riêng trên destination an toàn.
+This callback **does not mean the consumer has finished processing**. Likewise, the callback must not reuse the same `JMSContext` in ways causing thread/commit/close conflicts. Some providers may not support `setAsync` despite having the `JMSProducer` interface: run a dedicated feature probe on a safe destination.
 
-## 6. JMSConsumer: receive(), receiveBody() và MessageListener
+## 6. JMSConsumer: receive(), receiveBody(), and MessageListener
 
-### 6.1. `receive(timeout)`: dùng khi cần metadata và kiểm soát ack
+### 6.1. `receive(timeout)`: use when metadata and ack control are needed
 
 ```java
 try (JMSConsumer consumer =
@@ -548,9 +548,9 @@ try (JMSConsumer consumer =
 }
 ```
 
-`receive(5000)` trả về `null` khi không nhận được message trong timeout, **không phải provider unsupported** và cũng không có nghĩa queue không tồn tại. Nếu dùng nhận vô hạn `receive()`, thread có thể block lâu; cần cơ chế shutdown hợp lý.
+`receive(5000)` returning `null` means no message arrived within the timeout—**not that the provider is unsupported**, nor that the queue does not exist. Using unbounded `receive()` can block the thread indefinitely; ensure a proper shutdown mechanism.
 
-### 6.2. `receiveBody(String.class, timeout)`: gọn nhưng mất header
+### 6.2. `receiveBody(String.class, timeout)`: concise yet drops headers
 
 ```java
 try (JMSConsumer consumer = context.createConsumer(queue)) {
@@ -563,92 +563,92 @@ try (JMSConsumer consumer = context.createConsumer(queue)) {
 }
 ```
 
-Chỉ dùng khi không cần `JMSMessageID`, `JMSRedelivered`, `JMSCorrelationID`, properties, delivery count và không cần điều tra lỗi nghiệp vụ theo message header. Một body không tương thích `String.class` có thể phát sinh `MessageFormatRuntimeException`. Ở chế độ `AUTO_ACKNOWLEDGE`, provider có quy tắc ack riêng khi lời gọi `receiveBody` thành công/không thể convert; không viết logic “nhận sai type thì trả về queue” dựa trên giả định ngầm. Với Classic phiên bản có `receiveBody` chưa hỗ trợ, có thể gặp `UnsupportedOperationException` dù source compile.
+Use only when you do not need `JMSMessageID`, `JMSRedelivered`, `JMSCorrelationID`, properties, delivery count, or header-based business troubleshooting. A body incompatible with `String.class` can raise `MessageFormatRuntimeException`. Under `AUTO_ACKNOWLEDGE`, providers follow specific ack rules when `receiveBody` succeeds or fails conversion; never write "wrong type, so return it to queue" logic based on hidden assumptions. On Classic versions lacking `receiveBody` support, `UnsupportedOperationException` may be thrown even though the source compiles.
 
-### 6.3. `setMessageListener`: xử lý push, không đồng thời tự gọi receive
+### 6.3. `setMessageListener`: push handling without concurrent receive calls
 
 ```java
 JMSConsumer consumer = context.createConsumer(queue);
 consumer.setMessageListener(message -> {
     try {
         System.out.println(message.getJMSMessageID());
-        // Xử lý gọn, không dùng chung context ở thread khác.
+        // Process concisely; do not share context across threads.
     } catch (Exception error) {
         throw new RuntimeException(error);
     }
 });
 ```
 
-Sau khi đăng ký listener, ứng dụng phải **giữ context/consumer còn sống**. Không tạo context trong một try-with-resources rồi thoát ngay và kỳ vọng listener chạy nền mãi. Không gọi `receive()` đồng thời trên consumer đã đặt listener. Tránh `close()` hoặc `commit()` trên **chính context của listener** từ một callback khi vi phạm quy tắc concurrency/lifecycle của provider; đặc biệt khi dùng async sends.
+After registering a listener, the application must **keep the context/consumer alive**. Never wrap context creation in try-with-resources that exits immediately and expect the listener to run in the background forever. Never call `receive()` concurrently on a consumer with a listener attached. Avoid calling `close()` or `commit()` on **the listener's own context** from inside callbacks in ways violating provider concurrency/lifecycle rules, especially with async sends.
 
-**Ngoại lệ trong callback không thay cho chiến lược rollback.** Trong transacted context, việc rollback/commit cần được thiết kế tường minh qua tầng quản lý luồng thích hợp. Framework message listener container thường giúp tạo và ràng buộc context/session per worker cùng transaction/ack strategy.
+**Exceptions in callbacks do not substitute for a rollback strategy.** In a transacted context, rollback/commit must be explicitly designed through the appropriate flow-management layer. Framework message listener containers typically create and bind context/session per worker with transaction/ack policies.
 
-### 6.4. Shared/durable consumers cần kiểm thử riêng
+### 6.4. Shared/durable consumers require dedicated testing
 
-`JMSContext` có các overload như `createDurableConsumer(topic, name)`, `createSharedConsumer(topic, name)`, `createSharedDurableConsumer(topic, name)`. Đây là tính năng **đặc thù topic subscription lifecycle**:
+`JMSContext` offers overloads such as `createDurableConsumer(topic, name)`, `createSharedConsumer(topic, name)`, and `createSharedDurableConsumer(topic, name)`. These are **topic-subscription-lifecycle-specific features**:
 
-- Durable subscription phải được tạo **trước thời điểm muốn lưu message offline**.
-- Shared consumer cho nhiều consumer chia nhau một subscription; việc triển khai tùy provider.
-- Client ID, tên subscription, selector, quyền tạo queue/subscription và chính sách lưu message phải được kiểm tra.
-- ActiveMQ Classic tài liệu JMS 2.0 cho biết **shared topic consumers** là tính năng chưa hỗ trợ hoàn chỉnh trong các bản đã phát hành tương ứng; không gộp nó vào “đã hỗ trợ `JMSConsumer`”.
+- Durable subscriptions must be created **before the moment offline retention is expected**.
+- Shared consumers allow multiple consumers to share one subscription; implementation depends on the provider.
+- Client IDs, subscription names, selectors, queue/subscription creation permissions, and retention policies must be verified.
+- ActiveMQ Classic JMS 2.0 docs state **shared topic consumers** are not fully supported in corresponding releases; do not conflate them with "supports `JMSConsumer`."
 
-Với Artemis, thực hiện test riêng cho durable/shared subscription với topic multicast và subscription identity ổn định. Đừng dùng queue test để suy ra shared topic support.
+With Artemis, run dedicated tests for durable/shared subscriptions using multicast topics and stable subscription identities. Never infer shared topic support from queue tests.
 
-## 7. Acknowledgment và transaction: API đơn giản vẫn có ranh giới cũ
+## 7. Acknowledgment and transactions: simplified API still keeps the old boundaries
 
-| Session mode (Java SE) | Khi nào message được coi đã ack? | Khuyến nghị |
+| Session mode (Java SE) | When is a message considered acked? | Recommendation |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | Với `receive()` đồng bộ: khi lời gọi trả thành công; với listener: sau khi listener trả thành công | Nhận và đọc đơn giản, không có side effect cần đảm bảo |
-| `CLIENT_ACKNOWLEDGE` | `context.acknowledge()`; ack **mọi message đã nhận trong session** | Xử lý xong rồi xác nhận, hiểu rõ phạm vi session |
-| `DUPS_OK_ACKNOWLEDGE` | Lazy acknowledgment | Chỉ khi chịu được redelivery/trùng lặp |
-| `SESSION_TRANSACTED` | `context.commit()`; `rollback()` để redeliver theo policy | Tác vụ JMS cần commit/rollback rõ |
+| `AUTO_ACKNOWLEDGE` | Synchronous `receive()`: when call returns normally; listener: after listener returns normally | Simple receive-and-read with no critical side effects |
+| `CLIENT_ACKNOWLEDGE` | `context.acknowledge()`; acks **all messages received in the session** | Process first then confirm, clearly respecting session scope |
+| `DUPS_OK_ACKNOWLEDGE` | Lazy acknowledgment | Only when redelivery/duplicates are tolerable |
+| `SESSION_TRANSACTED` | `context.commit()`; `rollback()` redelivers per policy | JMS work needing explicit commit/rollback |
 
-Một ví dụ dễ mắc lỗi:
+An easy mistake to make:
 
 ```java
 Message first = consumer.receive(1000);
 Message second = consumer.receive(1000);
-// Trong CLIENT_ACKNOWLEDGE:
+// In CLIENT_ACKNOWLEDGE:
 context.acknowledge();
 ```
 
-Lệnh cuối **không chỉ ack `second`** mà ack tất cả message đã được tiêu thụ trong session, bao gồm `first`. Nếu `first` chưa hoàn tất nghiệp vụ, thiết kế sai. Cách đơn giản nhất là **một lần nhận → xử lý → ack** trên session độc lập, hoặc quản lý batch như một đơn vị xử lý có chủ đích.
+The final statement **does not ack only `second`**; it acks every message consumed in the session, including `first`. If `first`'s business work is incomplete, the design is broken. The simplest approach is **one receive → process → ack** on an independent session, or managing a batch intentionally as a single unit of work.
 
-### 7.1. Context transaction không gộp tự động với SQL transaction
+### 7.1. Context transactions do not automatically merge with SQL transactions
 
-Giả sử consumer nhận `CreateInvoice`, ghi `invoice` vào PostgreSQL rồi gọi `context.commit()`. Nếu DB commit thành công nhưng process crash trước JMS commit, broker có thể giao lại message. Với cùng `orderId`, nếu DB không có unique constraint/idempotency, có thể tạo hóa đơn thứ hai.
+Suppose a consumer receives `CreateInvoice`, writes `invoice` to PostgreSQL, and then calls `context.commit()`. If the DB commit succeeds yet the process crashes before JMS commit, the broker can redeliver the message. For the same `orderId`, without a DB unique constraint/idempotency, a second invoice could be inserted.
 
-Mẫu đúng về nguyên tắc:
+Sound pattern in principle:
 
 ```text
 Receive CreateInvoice(orderId=ord-101)
   ├─ DB transaction: INSERT/UPSERT invoice, UNIQUE(orderId)
   ├─ Mark inbox processed by business key in same DB transaction
   ├─ Commit DB
-  └─ JMS context.commit() (hoặc acknowledge)
-       ▲ nếu crash trước đây → JMS redelivery
-         DB uniqueness/inbox ngăn tác dụng phụ trùng
+  └─ JMS context.commit() (or acknowledge)
+       ▲ if crash before here → JMS redelivery
+         DB uniqueness/inbox blocks duplicate side effect
 ```
 
-Nếu cần phát `InvoiceCreated` sang một broker khác sau DB commit, cân nhắc transactional outbox. `JMSContext` đơn giản hóa API, **không** cung cấp exactly-once giữa database và broker.
+If `InvoiceCreated` must also be emitted to another broker after the DB commit, consider a transactional outbox. `JMSContext` simplifies the API; it does **not** supply exactly-once across database and broker.
 
-### 7.2. `close()` và lỗi đang xử lý
+### 7.2. `close()` and in-progress errors
 
-`JMSContext` là `AutoCloseable`; dùng try-with-resources đảm bảo close khi rời scope. Với context transacted **chưa commit**, đóng connection/session làm rollback. Với `CLIENT_ACKNOWLEDGE`, đóng context **không tự ack** message còn chưa xác nhận. Tuy nhiên nếu message đã ack trước khi exception xảy ra, close không “hoàn tác” acknowledgment đó.
+`JMSContext` is `AutoCloseable`; use try-with-resources to ensure closure on scope exit. With an **uncommitted** transacted context, closing the connection/session rolls back. With `CLIENT_ACKNOWLEDGE`, closing the context **does not auto-ack** unconfirmed messages. However, if a message was already acked before an exception occurred, closing does not "undo" that acknowledgment.
 
-Khi dùng pooled `ConnectionFactory`, hãy kiểm tra provider/pool có hỗ trợ `createContext()` và close trả session vào pool theo semantics cần thiết hay không. Không suy rằng một pool cũ hỗ trợ JMS 1.1 cũng hỗ trợ simplified API; ActiveMQ Classic triển khai JMSContext trên `activemq-jms-pool` theo lộ trình/version riêng.
+When using a pooled `ConnectionFactory`, verify whether the provider/pool supports `createContext()` and returns sessions on close per required semantics. Never assume an older JMS 1.1 pool supports the simplified API; ActiveMQ Classic implements `JMSContext` in `activemq-jms-pool` on its own roadmap/versions.
 
-## 8. Cách kiểm tra provider hỗ trợ tính năng: ba lớp bằng chứng
+## 8. How to verify provider feature support: three layers of evidence
 
-Một phép kiểm tra đúng phải phân biệt:
+A proper check distinguishes:
 
-1. **Compile-time:** Trong dependency có interface và method không? `javac` có compile được không? Chỉ chứng minh **API tồn tại**.
-2. **Runtime provider:** `ConnectionFactory.createContext()` có chạy? `receiveBody`, `setAsync`, `setDeliveryDelay` có thật sự được hiện thực hay ném `UnsupportedOperationException`?
-3. **End-to-end behavior:** Một message thật có đến đúng lúc/đúng nơi? Có callback đúng? Có timeout và retry đúng? Đây mới là bằng chứng vận hành.
+1. **Compile-time:** Do the interfaces and methods exist in the dependencies? Does `javac` compile? This proves only that **the API exists**.
+2. **Runtime provider:** Does `ConnectionFactory.createContext()` run? Are `receiveBody`, `setAsync`, and `setDeliveryDelay` actually implemented, or do they throw `UnsupportedOperationException`?
+3. **End-to-end behavior:** Does a real message arrive at the right time/place? Do callbacks fire properly? Do timeouts and retries work as expected? This is the actual operational proof.
 
-Có thể đặt phép thử trong CI/staging để bắt regression khi nâng version client hoặc broker.
+You can run these probes in CI/staging to catch regressions when upgrading client or broker versions.
 
-### 8.1. Bắt đầu bằng metadata, nhưng metadata chưa đủ
+### 8.1. Start with metadata, though metadata is not enough
 
 ```java
 try (JMSContext context = factory.createContext()) {
@@ -659,11 +659,11 @@ try (JMSContext context = factory.createContext()) {
 }
 ```
 
-Các giá trị metadata có thể mô tả **provider connection/runtime** và JMS specification version, nhưng **không có bitmask chuẩn** nói “async send supported”, “delivery delay supported” cho mọi phương thức. Phải kết hợp với matrix tài liệu nhà cung cấp và một **behavior probe**.
+Metadata values describe the **provider connection/runtime** and JMS specification version, yet there is **no standard bitmask** declaring "async send supported" or "delivery delay supported" for every method. Combine metadata with the vendor's support matrix and a **behavior probe**.
 
-### 8.2. Thử `receiveBody` và `setDeliveryDelay` trên temporary queue
+### 8.2. Probing `receiveBody` and `setDeliveryDelay` on a temporary queue
 
-Ví dụ dùng lại `jakarta.jms` và factory của Artemis từ lab trên, nhưng phép thử mô tả cách đánh giá **provider thực tế**, kể cả khi chuyển sang một implementation khác cùng Jakarta API. Đặt vào `src/main/java/demo/ProviderFeatureProbe.java` trong **project lab**, không trong tài liệu repo:
+This example reuses `jakarta.jms` and the Artemis factory from the earlier lab, yet the probe demonstrates how to evaluate an **actual provider**, including when switching to another implementation on the same Jakarta API. Place it in `src/main/java/demo/ProviderFeatureProbe.java` inside the **lab project**, not in repo documentation:
 
 ```java
 package demo;
@@ -695,7 +695,7 @@ public final class ProviderFeatureProbe {
                     metadata.getProviderVersion(),
                     metadata.getJMSVersion());
 
-            // Cô lập tác động; queue tạm gắn với connection.
+            // Isolate impact; temporary queue is scoped to connection.
             TemporaryQueue probeQueue = context.createTemporaryQueue();
 
             System.out.println("PROBE receiveBody");
@@ -750,20 +750,20 @@ public final class ProviderFeatureProbe {
 }
 ```
 
-**Cách đọc kết quả quan trọng:**
+**Crucial guidance on reading results:**
 
-- `UnsupportedOperationException`: provider **tuyên bố chưa hiện thực** phương thức/tính năng tại runtime.
-- `JMSRuntimeException`: có thể là lỗi auth, connection, destination, quyền tạo temporary queue, resource limit, server error... **không được gộp vào “provider không hỗ trợ”**.
-- `receiveBody` trả `null`: chờ hết timeout/không nhận message phù hợp; có thể do routing, connection, producer/consumer lifecycle. **Không tương đương unsupported**.
-- `setDeliveryDelay`/`getDeliveryDelay` đều không lỗi chỉ chứng minh **API setter/getter**; muốn chứng minh delay thực sự hoạt động, hãy **gửi message bằng producer đã set delay**, nhận với timeout ngắn hơn delay, rồi nhận lại sau thời gian phù hợp; đo timestamp và kiểm tra latency, cho phép sai số lịch trình.
-- Temporary queue phải được broker cho phép tạo; nếu thiếu ACL, phép thử có thể thất bại trước khi tới feature cần đánh giá.
-- Chạy probe trên **môi trường cô lập**, không gửi test message vào queue nghiệp vụ. Nếu provider ném exception sau khi bắt đầu receive, tình trạng message đã consume/ack có thể khác giữa implementation; không dùng probe để xử lý dữ liệu quan trọng.
+- `UnsupportedOperationException`: the provider **explicitly indicates the method/feature is unimplemented** at runtime.
+- `JMSRuntimeException`: can be auth, connection, destination, temporary queue permission, resource limit, or server error—**never lump this into "provider unsupported."**
+- `receiveBody` returning `null`: timed out/no matching message arrived; could stem from routing, connection, or producer/consumer lifecycle. **Not equivalent to unsupported.**
+- `setDeliveryDelay`/`getDeliveryDelay` succeeding proves only the **setter/getter API**; to prove actual delay works, **send a message with the delay-configured producer**, receive with a timeout shorter than the delay, then receive again after the appropriate delay, measuring timestamps and latency while allowing for scheduling jitter.
+- The broker must permit creating temporary queues; without ACLs, the probe can fail before reaching the target feature.
+- Run probes in an **isolated environment**, never sending test messages into business queues. If the provider throws an exception after receive starts, consumed/acked state can vary by implementation; never run probes against important data.
 
-**Không cần probe bằng reflection** chỉ để biết method tồn tại: Java compiler và dependency đã làm được việc đó. Điều cần kiểm tra là **method có chạy và semantics có đúng không**.
+**No need to probe via reflection** just to see if a method exists: the Java compiler and dependencies already verify that. What must be verified is **whether the method runs and its semantics hold**.
 
-### 8.3. Kiểm tra asynchronous send có callback
+### 8.3. Testing asynchronous send with callback
 
-Phép thử riêng này dùng một queue tạm hoặc queue lab. Nên thử trong unit/integration harness **có timeout**, không phụ thuộc vào `Thread.sleep()` để “đoán callback xong”.
+This separate probe uses a temporary or lab queue. Run it in a unit/integration harness **with a timeout**, rather than using `Thread.sleep()` to "guess the callback finished."
 
 ```java
 import jakarta.jms.CompletionListener;
@@ -774,7 +774,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-// Fragment giả định context đang mở, không chia sẻ qua thread khác.
+// Fragment assumes context is open and not shared across threads.
 TemporaryQueue destination = context.createTemporaryQueue();
 CountDownLatch done = new CountDownLatch(1);
 AtomicReference<Exception> failure = new AtomicReference<>();
@@ -809,93 +809,93 @@ try {
 }
 ```
 
-Đây là **fragment trong một method `throws InterruptedException`**, không phải file Java đầy đủ. Không gọi `context.commit()` hoặc `context.close()` **bên trong** callback; việc dùng context ở callback khi application thread cũng dùng nó có thể vi phạm ràng buộc JMS. Callback success phản ánh **kết quả gửi phía provider**, không chứng minh business consumer đã xử lý message.
+This is a **fragment inside a method declaring `throws InterruptedException`**, not a complete Java file. Never call `context.commit()` or `context.close()` **inside** the callback; using the context in the callback while the application thread also uses it can violate JMS constraints. Callback success reflects **provider-side send completion**, not that a business consumer processed the message.
 
-### 8.4. Ma trận kiểm thử nên ghi trong dự án
+### 8.4. Test matrix to maintain in the project
 
-| Tính năng | Phép thử tối thiểu | PASS thực sự cần có |
+| Feature | Minimum probe | True PASS criterion |
 |---|---|---|
-| `createContext` | Tạo và đóng context, metadata | Không exception, tài nguyên giải phóng |
-| `JMSProducer.send` | Gửi text, browse/receive | Đúng message body/property, được deliver |
-| `JMSConsumer.receive` | Gửi rồi receive(timeout) | Đúng message, không hiểu nhầm `null` |
-| `receiveBody` | Gửi `TextMessage`, nhận `String.class` | Body đúng, không unsupported |
-| `CLIENT_ACKNOWLEDGE` | Nhận, ack, browse | Message biến mất sau ack và không redeliver vô cớ |
-| `SESSION_TRANSACTED` | Send/receive commit, rollback | Commit giữ/giao; rollback cho nhận lại theo policy |
-| `setDeliveryDelay` | Gửi có delay, kiểm tra trước/sau | Không deliver trước thời hạn; không chỉ setter PASS |
-| `setAsync` | Callback onCompletion/onException + timeout | Callback nhận đúng kết quả và một lần cho mỗi send |
-| Shared topic consumer | Hai consumer chung tên subscription, publish | Phân phối đúng vào một subscription, không throw unsupported |
-| Durable subscription | Subscriber offline sau khi tạo, publish, reconnect | Nhận backlog theo contract |
-| Selector | Publish nhiều property, nhận có filter | Chỉ nhận message khớp selector |
-| Failover/reconnect | Cắt kết nối theo lab topology | Khôi phục đúng trạng thái, không làm trùng business side effect |
+| `createContext` | Create and close context, read metadata | No exceptions, resources released |
+| `JMSProducer.send` | Send text, browse/receive | Accurate body/properties, delivered |
+| `JMSConsumer.receive` | Send then `receive(timeout)` | Right message, no misinterpretation of `null` |
+| `receiveBody` | Send `TextMessage`, receive `String.class` | Body accurate, not unsupported |
+| `CLIENT_ACKNOWLEDGE` | Receive, ack, browse | Message disappears after ack and does not redeliver spuriously |
+| `SESSION_TRANSACTED` | Send/receive commit, rollback | Commit keeps/delivers; rollback redelivers per policy |
+| `setDeliveryDelay` | Send with delay, check before/after | Not delivered early; not just setter PASS |
+| `setAsync` | `onCompletion`/`onException` callback + timeout | Callback receives accurate result once per send |
+| Shared topic consumer | Two consumers sharing subscription name, publish | Dispatched once per subscription, no unsupported error |
+| Durable subscription | Subscriber offline after creation, publish, reconnect | Receives backlog per contract |
+| Selector | Publish varied properties, receive with filter | Receives only selector-matching messages |
+| Failover/reconnect | Drop connection per lab topology | Recovers state cleanly without duplicate business side effects |
 
-### 8.5. Provider support matrix: đừng nhầm “có API” với “đầy đủ”
+### 8.5. Provider support matrix: do not confuse "API exists" with "complete"
 
-Theo tài liệu hỗ trợ JMS 2.0/3.1 hiện được Apache ActiveMQ Classic công bố:
+Per current published JMS 2.0/3.1 support documentation for Apache ActiveMQ Classic:
 
 | Feature | Classic 5.18+/5.19.x (`javax.jms`) | Classic 6.4.0 (`jakarta.jms`) | Artemis 2.57.0 |
 |---|---|---|---|
-| `JMSContext`, `JMSProducer`, `JMSConsumer` cơ bản | Có hỗ trợ simplified API từ 5.18 | Có | Có qua client JMS/Jakarta tương ứng |
-| `CLIENT_ACKNOWLEDGE` với simplified API | Có từ 5.18 | Có | Có theo JMS/Jakarta semantics |
-| `JMSConsumer.receiveBody(Class<T>)` | **Chưa đủ** theo lịch sử tính năng Classic | Có từ 6.4.0 | Theo client/spec; vẫn kiểm thử |
-| `JMSProducer.setAsync(CompletionListener)` | Chưa hỗ trợ trong dòng 5.19 | Được Apache liệt kê đang hướng tới bản 6.5.0 | Theo client/spec; vẫn kiểm thử |
-| `JMSProducer.setDeliveryDelay` | Chưa hỗ trợ trong dòng 5.19 | Được Apache liệt kê hướng tới 7.0.0 | Theo client/spec; vẫn kiểm thử |
-| Shared topic consumers | Chưa hỗ trợ đầy đủ | Được Apache liệt kê hướng tới 7.0.0 | Theo client/spec; vẫn kiểm thử |
-| Pool hỗ trợ `JMSContext` | Cần xét artifact/version riêng | `activemq-jms-pool` bổ sung hỗ trợ ở 6.4.0 | Phụ thuộc pool/framework được sử dụng |
+| Basic `JMSContext`, `JMSProducer`, `JMSConsumer` | Simplified API supported from 5.18 | Yes | Yes via matching JMS/Jakarta client |
+| `CLIENT_ACKNOWLEDGE` with simplified API | Supported from 5.18 | Yes | Yes per JMS/Jakarta semantics |
+| `JMSConsumer.receiveBody(Class<T>)` | **Incomplete** historically in Classic | Supported from 6.4.0 | Per client/spec; still test |
+| `JMSProducer.setAsync(CompletionListener)` | Unsupported in 5.19 line | Listed by Apache as targeted toward 6.5.0 | Per client/spec; still test |
+| `JMSProducer.setDeliveryDelay` | Unsupported in 5.19 line | Listed by Apache as targeted toward 7.0.0 | Per client/spec; still test |
+| Shared topic consumers | Not fully supported | Listed by Apache as targeted toward 7.0.0 | Per client/spec; still test |
+| Pool supporting `JMSContext` | Check specific artifact/version | `activemq-jms-pool` adds support in 6.4.0 | Depends on pool/framework used |
 
-**Đây là snapshot dựa trên tài liệu hỗ trợ có công bố target và completed version**. Trạng thái ở các bản ra sau 6.4.0 cần kiểm tra lại khi triển khai. Các dòng “theo spec” của Artemis không thay thế việc chạy capability tests với broker/client security config và transport cụ thể.
+**This is a snapshot based on published support docs showing targeted and completed versions.** Status in releases after 6.4.0 should be re-checked on deployment. "Per spec" rows for Artemis do not replace running capability tests with your exact broker/client security settings and transport.
 
-**Mẹo chọn phương án:** Nếu dịch vụ Classic 5.19.x chỉ cần queue producer/consumer, message properties, `CLIENT_ACKNOWLEDGE` hoặc local JMS transaction, simplified API có thể phù hợp. Nếu business cần **delayed delivery, async send hoặc shared topic consumer**, đừng chỉ nhìn `JMSProducer`/`JMSConsumer`; hoặc dùng Artemis đã kiểm thử, hoặc thiết kế phương án khác có hành vi được chứng minh trên provider/phiên bản đang vận hành.
+**Selection tip:** If a Classic 5.19.x service needs only queue producers/consumers, message properties, `CLIENT_ACKNOWLEDGE`, or local JMS transactions, the simplified API can fit. If the business requires **delayed delivery, async send, or shared topic consumers**, do not look only at `JMSProducer`/`JMSConsumer` interfaces; either use tested Artemis or design an alternative whose behavior is proven on your running provider/version.
 
-## 9. Những lỗi triển khai điển hình và cách khắc phục
+## 9. Typical implementation errors and fixes
 
-| Dấu hiệu | Nguyên nhân có thể | Hành động đúng |
+| Symptom | Possible cause | Right action |
 |---|---|---|
-| `Cannot find symbol JMSContext` | JMS API quá cũ hoặc namespace/dependency sai | Chọn JMS 2.0 `javax.jms` hoặc Jakarta `jakarta.jms` đúng |
-| `ClassCastException` giữa `javax.jms` và `jakarta.jms` | Trộn hai API khác package | Tách module/đổi toàn bộ client đúng namespace |
-| `UnsupportedOperationException` tại `receiveBody` | Provider Classic phiên bản partial | Kiểm tra version; dùng `receive()` + `Message.getBody` khi hỗ trợ hoặc đọc `TextMessage.getText()` |
-| `UnsupportedOperationException` tại `setAsync` | Async producer chưa được provider implement | Thử trên phiên bản hỗ trợ/giữ synchronous send hoặc thiết kế send queue riêng |
-| `setDeliveryDelay` không có tác dụng | Provider chưa hỗ trợ hoặc setter/getter không phản ánh real send | Gửi message thử, đo thời điểm delivery và xem broker scheduled policy |
-| `receive(5000)` trả `null` | Timeout, selector, queue rỗng, connection chưa start | Kiểm tra routing/selector, `setAutoStart(false)`, broker metrics |
-| Receive thành công nhưng DB chưa commit, message đã mất | Dùng `AUTO_ACKNOWLEDGE` cho side effect | Đổi `CLIENT_ACKNOWLEDGE`/`SESSION_TRANSACTED` và idempotency |
-| Ack một message làm nhiều message biến mất | `CLIENT_ACKNOWLEDGE` xác nhận toàn session | Xử lý một message/ack hoặc chia session rõ |
-| Context dùng trong nhiều thread gặp lỗi khó tái hiện | Session là context tuần tự | Context riêng per thread/worker |
-| Đóng context nhưng listener không còn chạy | Try-with-resources kết thúc ngay | Quản lý lifecycle worker và shutdown rõ |
-| Provider metadata báo JMS 2.0 nhưng tính năng lỗi | API version không đồng nghĩa capability | Behavior probe theo từng method |
-| Transaction JMS commit nhưng SQL transaction rollback | Hai transaction độc lập | Inbox/idempotency/outbox hoặc kiến trúc transaction được quản lý |
-| Test chạy khi queue vẫn có message cũ | Không cô lập dữ liệu thử | Dùng isolated queue/temporary destination, test ID và môi trường riêng |
-| Producer gửi thành công nhưng chỉ nhận trùng sau failover | In-flight send/ack không rõ kết quả | Business idempotency key, replay/duplicate handling và logs |
+| `Cannot find symbol JMSContext` | JMS API too old or wrong namespace/dependency | Choose proper JMS 2.0 `javax.jms` or Jakarta `jakarta.jms` |
+| `ClassCastException` between `javax.jms` and `jakarta.jms` | Mixed two differently packaged APIs | Separate modules/switch all clients to matching namespace |
+| `UnsupportedOperationException` on `receiveBody` | Partial Classic provider version | Check version; use `receive()` + `Message.getBody` when supported or `TextMessage.getText()` |
+| `UnsupportedOperationException` on `setAsync` | Async producer unimplemented by provider | Use supported version, keep synchronous send, or design dedicated send queue |
+| `setDeliveryDelay` has no effect | Provider unsupported or setter/getter does not reflect real send | Send test message, measure delivery time, inspect broker scheduled policy |
+| `receive(5000)` returns `null` | Timeout, selector, empty queue, connection not started | Check routing/selector, `setAutoStart(false)`, broker metrics |
+| Receive succeeds yet DB uncommitted and message gone | Using `AUTO_ACKNOWLEDGE` with side effects | Switch to `CLIENT_ACKNOWLEDGE`/`SESSION_TRANSACTED` plus idempotency |
+| Acking one message clears multiple messages | `CLIENT_ACKNOWLEDGE` confirms whole session | Process one message/ack or split sessions explicitly |
+| Context shared across threads causes elusive bugs | Session is a sequential context | Dedicated context per thread/worker |
+| Context closes and listener stops running | Try-with-resources exited immediately | Manage worker lifecycle and shutdown explicitly |
+| Provider metadata claims JMS 2.0 yet feature fails | API version does not equal capability | Run per-method behavior probe |
+| JMS transaction commits while SQL transaction rolls back | Two independent transactions | Inbox/idempotency/outbox or managed transaction architecture |
+| Test runs while queue holds old messages | Unisolated test data | Use isolated queues/temporary destinations, test IDs, and dedicated environment |
+| Producer sends cleanly yet duplicates appear after failover | Uncertain in-flight send/ack outcome | Business idempotency key, replay/duplicate handling, and logs |
 
-## 10. Thực hành có yêu cầu quan sát
+## 10. Observational exercises
 
-**Bài 1 — So sánh số dòng code và lifecycle.** Viết lại producer `Connection/Session/MessageProducer` thành `JMSContext/JMSProducer`, dùng try-with-resources. Giải thích vì sao vẫn phải xem session mode dù code không còn tạo `Session` tường minh.
+**Exercise 1 — Comparing line count and lifecycle.** Rewrite a `Connection/Session/MessageProducer` producer into `JMSContext/JMSProducer` using try-with-resources. Explain why you still must specify session mode even though the code no longer creates `Session` explicitly.
 
-**Bài 2 — Phát hiện ack quá sớm.** Gửi một message tới queue lab. Dùng `auto` để receive, sau đó cố ý ném exception trong business handler. Quan sát queue. Thay bằng `tx-rollback` và chứng minh message có thể redeliver theo policy. Nêu cách tránh duplicate DB insert.
+**Exercise 2 — Detecting premature ack.** Send a message to the lab queue. Use `auto` to receive, then intentionally throw an exception in the business handler. Inspect the queue. Switch to `tx-rollback` and prove the message can redeliver per policy. Describe how to prevent duplicate DB inserts.
 
-**Bài 3 — Kiểm tra provider partial support.** Chạy `ProviderFeatureProbe` trên Artemis và một client/provider Classic đã pin version phù hợp (đổi imports/dependencies theo đúng namespace). Ghi metadata, trạng thái `receiveBody`, `setDeliveryDelay` và lỗi nếu có. Giải thích vì sao `getJMSVersion()` **không đủ** làm feature detector.
+**Exercise 3 — Checking partial provider support.** Run `ProviderFeatureProbe` on Artemis and a pinned Classic client/provider version (adjusting imports/dependencies to match the namespace). Record metadata, status of `receiveBody`, `setDeliveryDelay`, and any errors. Explain why `getJMSVersion()` is **insufficient** as a feature detector.
 
-**Bài 4 — Thử delivery delay end-to-end.** Trong queue tạm, gửi message với delay 2 giây, `receive(500)` ngay sau đó rồi nhận lại với timeout đủ dài. Kết quả đầu phải là `null` nếu provider thật sự áp dụng delay và kết nối/consumer đã sẵn sàng; trường hợp bất thường phải kiểm tra thời gian, TTL và broker policy.
+**Exercise 4 — Testing delivery delay end-to-end.** On a temporary queue, send a message with a 2-second delay, immediately call `receive(500)`, and then receive again with a sufficiently long timeout. The first result should be `null` if the provider genuinely applies delay and connection/consumer are ready; if unexpected, check clocks, TTL, and broker policy.
 
-**Bài 5 — Chuyển Classic sang Artemis.** Chọn một lối đi: giữ code `javax.jms` và chuyển sang `artemis-jms-client` hoặc dùng `jakarta.jms` và `artemis-jakarta-client`. Chỉ ra các class import và Maven dependency cần đổi. Viết checklist regression cho queue, ack, transaction, selector, receiveBody và hỗ trợ shared subscription.
+**Exercise 5 — Migrating Classic to Artemis.** Choose one path: keep `javax.jms` code and switch to `artemis-jms-client`, or use `jakarta.jms` and `artemis-jakarta-client`. Identify every class import and Maven dependency to change. Write a regression checklist covering queues, ack, transactions, selectors, `receiveBody`, and shared subscription support.
 
-**Bài 6 — Quản lý concurrency.** Có 8 worker cùng đọc một queue. Vì sao dùng **một `JMSContext` chia sẻ** cho cả 8 thread là thiết kế đáng ngại? Đề xuất mô hình tạo context/consumer riêng cho từng worker (hoặc listener container có quản lý connection/session).
+**Exercise 6 — Concurrency management.** Eight workers read the same queue concurrently. Why is sharing **one `JMSContext`** across all 8 threads an unsafe design? Propose a model giving each worker its own context/consumer (or a listener container managing connections/sessions).
 
-**Tiêu chí đạt:** Người học chạy được đường `send → browse → tx-rollback → client-ack`, tự thu được metadata và ít nhất một kết quả capability probe, phân biệt lỗi unsupported với timeout/ACL, giải thích được giới hạn JMS transaction và không coi simplified API là bảo đảm exactly-once.
+**Pass criteria:** The learner executes `send → browse → tx-rollback → client-ack`, captures metadata and at least one capability probe outcome, distinguishes unsupported errors from timeouts/ACLs, explains JMS transaction boundaries, and does not mistake the simplified API for an exactly-once guarantee.
 
-## 11. Quy tắc ghi nhớ khi dùng simplified JMS API
+## 11. Rules to remember when using the simplified JMS API
 
-1. **`JMSContext` gộp Connection và Session về API; không xóa ranh giới transaction, acknowledgement và thread-safety.**
-2. **`JMSProducer` là đối tượng gửi nhẹ**, hỗ trợ fluent configuration; `JMSConsumer` nhận dữ liệu đồng bộ hoặc qua listener. Đóng consumer/context đúng vòng đời.
-3. **Chọn ack mode trước khi viết handler:** `AUTO_ACKNOWLEDGE` có thể ack trước khi business work hoàn tất; `CLIENT_ACKNOWLEDGE` ack theo session; `SESSION_TRANSACTED` commit/rollback theo JMS.
-4. **Kiểm tra provider theo ba tầng:** compile API → runtime method → end-to-end observable behavior. `UnsupportedOperationException` khác timeout và khác lỗi kết nối/quyền.
-5. **Kiểm tra namespace và artifact:** Artemis có cả `javax.jms`/`jakarta.jms` client, Classic 5.x và 6.x có các mức hỗ trợ API khác nhau.
-6. **Idempotency, outbox/inbox, DLQ và quan sát vẫn cần thiết:** simplified API giúp code rõ hơn, không thay đổi bản chất giao nhận có thể trùng hoặc thất bại một phần.
+1. **`JMSContext` merges Connection and Session in API syntax; it does not remove transaction, acknowledgment, or thread-safety boundaries.**
+2. **`JMSProducer` is a lightweight sender** supporting fluent configuration; `JMSConsumer` receives synchronously or via listener. Close consumers/contexts per lifecycle.
+3. **Choose ack mode before writing the handler:** `AUTO_ACKNOWLEDGE` can ack before business work finishes; `CLIENT_ACKNOWLEDGE` acks per session; `SESSION_TRANSACTED` commits/rolls back per JMS.
+4. **Verify providers across three layers:** compile-time API → runtime method → end-to-end observable behavior. `UnsupportedOperationException` differs from timeouts and connection/permission errors.
+5. **Verify namespaces and artifacts:** Artemis provides both `javax.jms`/`jakarta.jms` clients, and Classic 5.x vs. 6.x have different API support levels.
+6. **Idempotency, outbox/inbox, DLQ, and observability remain essential:** the simplified API makes code cleaner without changing the reality of possible duplicate deliveries or partial failures.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official references
 
-- [Apache ActiveMQ Classic — JMS 2.0 và Jakarta Messaging support matrix](https://activemq.apache.org/components/classic/documentation/jms2) — trạng thái từng tính năng và phiên bản.
-- [Apache Artemis 2.57.0 — The Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html) — Maven tọa độ client `javax.jms` và `jakarta.jms`.
-- [Jakarta Messaging 3.1 — JMSContext API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmscontext) — mode, lifecycle, auto-start, ack/commit/rollback.
+- [Apache ActiveMQ Classic — JMS 2.0 and Jakarta Messaging support matrix](https://activemq.apache.org/components/classic/documentation/jms2) — feature-by-feature and per-version status.
+- [Apache Artemis 2.57.0 — The Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html) — Maven coordinates for `javax.jms` and `jakarta.jms` clients.
+- [Jakarta Messaging 3.1 — JMSContext API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmscontext) — modes, lifecycle, auto-start, ack/commit/rollback.
 - [Jakarta Messaging 3.1 — JMSProducer API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmsproducer) — send options, properties, async, delivery delay.
-- [Jakarta Messaging 3.1 — JMSConsumer API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmsconsumer) — receive, receiveBody, listener, selectors.
-- [Jakarta Messaging Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html) — semantics chi tiết của ack, local transactions, auto-start, receiveBody và callback.
-- [Jakarta EE Tutorial — Jakarta Messaging Concepts](https://jakarta.ee/learn/docs/jakartaee-tutorial/current/messaging/jms-concepts/jms-concepts.html) — cách sử dụng simplified API trong ứng dụng.
+- [Jakarta Messaging 3.1 — JMSConsumer API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmsconsumer) — receive, receiveBody, listeners, selectors.
+- [Jakarta Messaging Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html) — detailed semantics of ack, local transactions, auto-start, receiveBody, and callbacks.
+- [Jakarta EE Tutorial — Jakarta Messaging Concepts](https://jakarta.ee/learn/docs/jakartaee-tutorial/current/messaging/jms-concepts/jms-concepts.html) — applying the simplified API in applications.

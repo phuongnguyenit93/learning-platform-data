@@ -1,60 +1,60 @@
-# Exclusive consumer, consumer priority và giới hạn theo broker
+# Exclusive Consumer, Consumer Priority, and Broker-Level Limits
 
-> **Chương:** Consumer  
-> **Phạm vi:** Phân phối message trên **một queue** khi có nhiều consumer, tập trung vào **exclusive consumer**, **consumer priority**, failover và giới hạn của **Apache ActiveMQ Classic** so với **ActiveMQ Artemis**. Ví dụ Java dùng **ActiveMQ Classic 5.x / `javax.jms` / OpenWire**; cấu hình Artemis được tách riêng để tránh nhầm hai implementation.
+> **Chapter:** Consumer  
+> **Scope:** Message distribution on **one queue** with multiple consumers, focusing on **exclusive consumer**, **consumer priority**, failover, and limitations of **Apache ActiveMQ Classic** vs. **ActiveMQ Artemis**. Java examples use **ActiveMQ Classic 5.x / `javax.jms` / OpenWire**; Artemis configuration is kept separate to avoid mixing the two implementations.
 
-## 1. Tình huống: cần một worker chính và một worker dự phòng
+## 1. Scenario: Needing a Primary Worker and a Standby Worker
 
-Giả sử dịch vụ xuất hóa đơn có ba phiên bản worker chạy sẵn. Đội vận hành muốn **worker A nhận công việc**, worker B chỉ tiếp quản khi A dừng. Với kiểu *competing consumers* thông thường, broker có thể chia các message cho nhiều worker. Có hai cách điều khiển phân phối thường gặp trong hệ sinh thái ActiveMQ:
+Suppose an invoicing service has three worker instances running. Operations wants **worker A to take the work**, with worker B taking over only when A stops. With standard *competing consumers*, the broker can split messages across multiple workers. Two common dispatch-control mechanisms in the ActiveMQ ecosystem are:
 
-- **Exclusive consumer:** tại một thời điểm, broker chọn một consumer đang hoạt động để **dispatch** message của queue theo quy tắc exclusive; các consumer khác đóng vai trò chờ tiếp quản.
-- **Consumer priority:** broker **ưu tiên** consumer có mức ưu tiên cao khi dispatch; consumer mức thấp vẫn có thể nhận message trong một số điều kiện, nhất là khi consumer mức cao không có khả năng nhận thêm hoặc có message đã cấp phát sẵn.
+- **Exclusive consumer:** at any given time, the broker selects one active consumer to **dispatch** queue messages under exclusive rules; other consumers act as standbys ready to take over.
+- **Consumer priority:** the broker **prefers** higher-priority consumers when dispatching; lower-priority consumers can still receive messages under certain conditions, especially when higher-priority consumers cannot accept more or messages were already pre-allocated.
 
-Hai cách này phục vụ mục tiêu vận hành khác nhau. **Exclusive** phù hợp khi muốn một active consumer tại một thời điểm; **priority** phù hợp khi muốn ưu tiên nhóm worker chính, có khả năng sử dụng worker dự phòng khi nhóm chính không đáp ứng đủ.
+These two mechanisms serve different operational goals. **Exclusive** fits when you want a single active consumer at a time; **priority** fits when you want to favor a primary worker group while allowing fallback workers when the primary group lacks capacity.
 
 ```mermaid
 flowchart LR
     P["Producer"] --> Q[("Queue: billing.jobs")]
-    Q -->|"Exclusive: owner hiện tại"| A["Consumer A — active"]
-    Q -.->|"Standby, chờ takeover"| B["Consumer B"]
+    Q -->|"Exclusive: current owner"| A["Consumer A — active"]
+    Q -.->|"Standby, waiting for takeover"| B["Consumer B"]
     Q -.->|"Standby"| C["Consumer C"]
-    A -.->|"Mất kết nối"| F["Broker bầu lại consumer"]
+    A -.->|"Disconnects"| F["Broker elects new consumer"]
     F --> B
 ```
 
-**Giới hạn quan trọng:** một consumer là *active owner của dispatch* **không đồng nghĩa** nó giữ được một distributed lock an toàn trên database hoặc tài nguyên ngoài broker. Khi mạng lỗi, worker cũ có thể tiếp tục chạy tác vụ mà nó đã nhận, trong khi worker mới bắt đầu nhận những message được broker giao lại. Vì vậy vẫn cần idempotency, ràng buộc dữ liệu hoặc **fencing token** nếu thao tác bắt buộc chỉ có một chủ thể được phép ghi ở một thời điểm.
+**Critical limitation:** being the *active dispatch owner* **does not mean** the consumer holds a safe distributed lock on a database or external resource. On network glitches, the old worker can keep executing tasks it already received while the new worker begins receiving redelivered messages from the broker. Therefore, you still need idempotency, data constraints, or **fencing tokens** if an operation strictly requires only one writer at a time.
 
-### Mục tiêu sau bài
+### Objectives After This Article
 
-1. Phân biệt **exclusive consumer** với **consumer priority**, **JMS message priority** và **message group**.
-2. Dùng destination options của **ActiveMQ Classic** để tạo hai worker exclusive hoặc hai worker có priority khác nhau.
-3. Giải thích vì sao prefetch, message in-flight, ACK/commit, lỗi mạng và failover làm kết quả quan sát khác kỳ vọng đơn giản.
-4. Đọc cấu hình **exclusive queue của Artemis** mà không áp dụng nhầm cú pháp Classic.
-5. Thiết kế phép thử takeover, đo độ trễ khôi phục, tránh xử lý trùng và nhận biết giới hạn của từng broker.
+1. Distinguish **exclusive consumer** from **consumer priority**, **JMS message priority**, and **message groups**.
+2. Use **ActiveMQ Classic** destination options to create two exclusive workers or two workers with different priorities.
+3. Explain why prefetch, in-flight messages, ACK/commit, network faults, and failover make observed behavior differ from naive expectations.
+4. Read **Artemis exclusive queue** configurations without mistakenly applying Classic syntax.
+5. Design takeover tests, measure recovery latency, avoid duplicate processing, and recognize each broker's limits.
 
-## 2. Bốn khái niệm dễ bị nhầm
+## 2. Four Easily Confused Concepts
 
-| Cơ chế | Đối tượng được điều khiển | Tác dụng chủ yếu | Điều **không** được bảo đảm |
+| Mechanism | Target being controlled | Primary effect | What is **not** guaranteed |
 |---|---|---|---|
-| **Exclusive consumer** | Consumer nào được nhận message từ **cùng một queue** | Tập trung dispatch vào một consumer chủ động; có standby | Không bảo đảm chỉ một tiến trình trong cả hệ thống được thực thi nghiệp vụ; không loại duplicate |
-| **Consumer priority** | Thứ tự ưu tiên **giữa các consumer** | Dispatch ưu tiên consumer có priority cao | Không phải load balancer với tỉ lệ cố định; không phải active/standby tuyệt đối |
-| **JMS message priority** | Độ ưu tiên **giữa các message** (JMS từ 0 đến 9) | Broker có thể chọn message ưu tiên cao trước | Không quyết định consumer nào được ưu tiên; không bảo đảm hoàn tất theo thứ tự |
-| **Message group (`JMSXGroupID`)** | Tính gắn kết **các message cùng group** | Giữ affinity của một group với consumer, hỗ trợ xử lý theo khóa | Không biến cả queue thành exclusive; không tạo lock hoặc transaction giữa nhiều message |
+| **Exclusive consumer** | Which consumer receives messages from **the same queue** | Concentrates dispatch on one active consumer; provides standby | Does not ensure only one process system-wide executes business logic; does not eliminate duplicates |
+| **Consumer priority** | Priority order **among consumers** | Dispatch favors higher-priority consumers | Not a fixed-ratio load balancer; not strict active/standby |
+| **JMS message priority** | Priority **among messages** (JMS 0 to 9) | Broker may select higher-priority messages first | Does not decide which consumer is favored; does not guarantee completion order |
+| **Message group (`JMSXGroupID`)** | Affinity of **messages in the same group** | Keeps a group pinned to a consumer, aiding keyed processing | Does not make the whole queue exclusive; creates no lock or multi-message transaction |
 
-Ví dụ có thể đặt:
+For example, you might configure:
 
 ```java
-// Priority của MESSAGE: quy định trên producer, API JMS chuẩn.
+// MESSAGE priority: set on producer, standard JMS API.
 producer.setPriority(8);
 
-// Consumer priority của Classic: option RIÊNG của ActiveMQ Classic.
+// Classic consumer priority: ActiveMQ Classic-SPECIFIC option.
 Queue preferredQueue = session.createQueue(
         "billing.jobs?consumer.priority=10");
 ```
 
-Hai giá trị `8` và `10` không có cùng ý nghĩa. **JMS message priority** dùng miền 0–9, còn **Classic consumer priority** là thuộc tính bên phía consumer với phạm vi/cách xử lý do implementation quy định. Không ghép công thức “message priority + consumer priority” rồi cho rằng broker sẽ dispatch theo tổng đó.
+The values `8` and `10` do not mean the same thing. **JMS message priority** spans 0–9, whereas **Classic consumer priority** is a consumer-side property with an implementation-defined range and handling. Do not add "message priority + consumer priority" assuming the broker dispatches by that sum.
 
-### 2.1 “Một consumer” nói đến việc dispatch, không phải nghiệp vụ hoàn tất
+### 2.1 "One Consumer" Refers to Dispatch, Not Business Completion
 
 ```mermaid
 sequenceDiagram
@@ -62,23 +62,23 @@ sequenceDiagram
     participant A as Consumer A
     participant C as Consumer B
     participant DB as Database
-    B->>A: Dispatch job-42 (A là exclusive owner)
-    A->>DB: Ghi nghiệp vụ job-42
-    DB-->>A: Commit thành công
-    Note over A,B: Kết nối đứt trước JMS ACK/commit
-    B->>C: Redelivery job-42 sau khi failover
-    C->>DB: Thử xử lý lại job-42
-    Note over DB,C: Unique eventId / idempotency ngăn ghi trùng
+    B->>A: Dispatch job-42 (A is exclusive owner)
+    A->>DB: Write business state for job-42
+    DB-->>A: Commit succeeds
+    Note over A,B: Connection drops before JMS ACK/commit
+    B->>C: Redeliver job-42 after failover
+    C->>DB: Attempt to reprocess job-42
+    Note over DB,C: Unique eventId / idempotency blocks duplicate write
     C->>B: ACK/commit
 ```
 
-Broker có thể chỉ dispatch một message cho **một consumer tại một thời điểm** nhưng nghiệp vụ vẫn bị chạy lại khi tình trạng ACK không chắc chắn. Nếu producer cũng retry, có thể xuất hiện thêm **hai bản message mang cùng eventId** nhưng khác JMSMessageID. Vì thế cần bảo vệ ở **business key**, không dựa vào exclusive như một cơ chế exactly-once.
+The broker may dispatch a message to **one consumer at a time**, yet business logic can still re-run when ACK status is uncertain. If the producer also retries, **two message copies with the same eventId** but different `JMSMessageID`s can appear. Thus, protect at the **business key**, not by treating exclusive as an exactly-once mechanism.
 
-## 3. ActiveMQ Classic: exclusive consumer được chọn thế nào?
+## 3. ActiveMQ Classic: How Is an Exclusive Consumer Selected?
 
-### 3.1 Bật exclusive ở phía consumer
+### 3.1 Enabling Exclusive on the Consumer Side
 
-ActiveMQ Classic hỗ trợ **destination option** trên queue dùng bởi consumer:
+ActiveMQ Classic supports **destination options** on the queue used by the consumer:
 
 ```java
 import javax.jms.MessageConsumer;
@@ -86,76 +86,76 @@ import javax.jms.Queue;
 import javax.jms.Session;
 import org.apache.activemq.command.ActiveMQQueue;
 
-// Chỉ dùng option trên destination của consumer.
+// Apply the option only on the consumer's destination.
 Queue queue = new ActiveMQQueue(
         "lab.exclusive.jobs?consumer.exclusive=true");
 MessageConsumer consumer = session.createConsumer(queue);
 ```
 
-Producer gửi đến **tên queue vật lý**, không gắn consumer option:
+Producers send to the **physical queue name**, without attaching consumer options:
 
 ```java
 Queue sendQueue = session.createQueue("lab.exclusive.jobs");
 producer.send(sendQueue, message);
 ```
 
-Khi nhiều consumer exclusive cùng đăng ký queue trên **cùng một broker Classic**, broker chọn consumer được ưu tiên ở vai trò active theo logic dispatch của nó; các exclusive consumer khác ở trạng thái dự phòng. Khi owner hiện tại ngừng kết nối hoặc được broker loại bỏ, broker có thể chọn consumer còn lại để tiếp tục nhận.
+When multiple exclusive consumers register on the queue on **the same Classic broker**, the broker elects one preferred consumer as active according to its dispatch logic; the other exclusive consumers stay in standby. When the current owner disconnects or is removed by the broker, the broker can elect a remaining consumer to continue receiving.
 
-**Không nên suy ra** broker sẽ chuyển ngay mọi message hoặc chỉ cần thao tác stop là người dự phòng chắc chắn nhận tức thì. Việc phát hiện đứt kết nối, redelivery các message chưa ACK, prefetch và độ trễ vận chuyển đều ảnh hưởng đến quá trình takeover. Với message đã được xử lý ở DB nhưng ACK bị mất, consumer mới phải chịu được xử lý trùng.
+**Do not assume** the broker immediately transfers every message or that calling stop guarantees instant standby takeover. Disconnect detection, redelivery of unACKed messages, prefetch, and transport latency all affect takeover. For messages already processed in the DB whose ACK was lost, the new consumer must tolerate duplicate delivery.
 
-### 3.2 Exclusive được thiết lập ở queue hay ở consumer?
+### 3.2 Is Exclusive Configured on the Queue or on the Consumer?
 
-Ở Classic, cơ chế **consumer-level option** cho phép chỉ những client được cấu hình mới yêu cầu hành vi exclusive. Trạng thái liên quan đến việc **ai đăng ký và ai được broker dispatch**, không phải một ràng buộc duy nhất tồn tại độc lập như khóa dữ liệu trên database.
+In Classic, this is a **consumer-level option**, allowing only configured clients to request exclusive behavior. The state tracks **who is registered and whom the broker dispatches to**, not an independent singleton lock like a database lock record.
 
-Trong một queue đang được sử dụng, tránh cấu hình lẫn consumer exclusive và consumer thường tùy tiện: behavior cần được kiểm tra theo version và thời điểm kết nối/dispatch, đặc biệt khi đã có message **in-flight** trước lúc exclusive consumer xuất hiện. Để thiết kế active/standby có thể kiểm chứng, dùng một queue dành riêng, cho toàn bộ nhóm worker tuân **cùng chính sách exclusive** và triển khai thử nghiệm ngắt kết nối.
+On a live queue, avoid arbitrarily mixing exclusive and normal consumers: behavior must be checked per version and connection/dispatch timing, especially if messages are already **in-flight** before the exclusive consumer arrives. For verifiable active/standby design, use a dedicated queue, have the entire worker group follow the **same exclusive policy**, and run disconnect tests.
 
-**Điều kiện phạm vi:** cơ chế này điều phối các consumer nhìn thấy **cùng một thực thể queue trên cùng broker**. Nếu triển khai network of brokers hoặc nhiều queue độc lập mang tên giống nhau, không được mặc định một consumer là owner toàn cục trên cả cluster. Phải phân tích topology, forwarding, HA và cách message đi qua mỗi broker.
+**Scope condition:** this mechanism coordinates consumers seeing **the same queue entity on the same broker**. In a network of brokers or multiple independent queues sharing a name, never assume one consumer is the global owner across the cluster. You must analyze topology, forwarding, HA, and how messages traverse each broker.
 
-### 3.3 Khi nào exclusive hữu ích?
+### 3.3 When Is Exclusive Useful?
 
-- Xử lý một luồng tác vụ tuần tự không cần song song ở tầng consumer, nhưng cần **worker dự phòng** được kết nối sẵn.
-- Hệ thống legacy khó xử lý concurrency đồng thời, muốn giảm khả năng tranh chấp khi vận hành.
-- Giai đoạn di trú khi muốn thay đổi active worker mà không ngắt toàn bộ dịch vụ quá lâu.
+- Processing a sequential stream of tasks needing no consumer-level parallelism, while keeping a **standby worker** pre-connected.
+- Legacy systems struggling with concurrent execution that want to reduce operational contention.
+- Migration phases when swapping an active worker without prolonged service interruption.
 
-**Không phải lựa chọn mặc định** cho workload lớn: exclusive làm giới hạn thông lượng bởi năng lực của một active consumer. Nếu cần throughput cao nhưng chỉ bắt buộc tuần tự **theo từng order/account**, hãy đánh giá **message grouping**, nhiều queue/partition hoặc version control thay vì buộc toàn bộ công việc đi qua một consumer.
+**Not the default choice** for high-volume workloads: exclusive caps throughput at the capacity of one active consumer. If you need high throughput and only require ordering **per order/account**, evaluate **message grouping**, multiple queues/partitions, or version checks instead of funneling all work through a single consumer.
 
-## 4. ActiveMQ Classic: consumer priority là ưu tiên dispatch
+## 4. ActiveMQ Classic: Consumer Priority Is Dispatch Preference
 
-### 4.1 Cấu hình priority
+### 4.1 Configuring Priority
 
-ActiveMQ Classic cho phép đặt priority trên destination của consumer:
+ActiveMQ Classic lets you set priority on the consumer destination:
 
 ```java
-// Consumer chính có mức ưu tiên cao.
+// Primary consumer with high priority.
 Queue high = new ActiveMQQueue(
         "lab.priority.jobs?consumer.priority=10");
 MessageConsumer mainWorker = session.createConsumer(high);
 
-// Consumer dự phòng có mức ưu tiên thấp.
+// Backup consumer with low priority.
 Queue low = new ActiveMQQueue(
         "lab.priority.jobs?consumer.priority=-10");
 MessageConsumer fallbackWorker = backupSession.createConsumer(low);
 ```
 
-Hai đoạn `session` và `backupSession` là **hai JMS session độc lập**; trong ứng dụng thật, ưu tiên chạy mỗi worker trong process riêng để tránh rủi ro một process chết khiến cả main và backup cùng mất. Priority mặc định của một consumer Classic thường là **0** khi không chỉ định option. Dùng các giá trị thử nghiệm nhỏ như `10` và `-10`, không suy rằng số càng lớn sẽ tạo throughput càng cao hoặc cho phép không giới hạn.
+Here `session` and `backupSession` are **two independent JMS sessions**; in real apps, prefer running each worker in its own process so a single process crash doesn't take down both primary and backup. Default Classic consumer priority is typically **0** when unspecified. Use small test values like `10` and `-10`; do not assume larger numbers yield higher throughput or unbounded priority.
 
-**Hành vi mong muốn:** broker ưu tiên consumer có consumer priority cao; consumer thấp có thể nhận khi consumer cao không sẵn sàng/không thể nhận thêm. Tuy nhiên đây là **ưu tiên tương đối trong dispatch**, không phải bảo đảm một consumer thấp **không bao giờ** nhận message khi consumer cao còn kết nối.
+**Expected behavior:** the broker favors higher-priority consumers in dispatch; lower-priority consumers can receive when higher-priority ones are unavailable or unable to accept more. However, this is **relative dispatch preference**, not a guarantee that low-priority consumers **never** receive messages while high-priority ones remain connected.
 
-### 4.2 Vì sao lower-priority vẫn có thể nhận?
+### 4.2 Why Can Lower-Priority Consumers Still Receive?
 
-Một số nguyên nhân điển hình:
+Typical causes:
 
-1. **Thứ tự xuất hiện:** worker ưu tiên thấp đăng ký trước khi worker cao, nên đã nhận/prefetch message.
-2. **Năng lực nhận của worker cao:** khi high-priority consumer bận, không đủ credit hoặc bộ đệm đã đầy, broker có thể cấp việc cho consumer khác tùy logic dispatch.
-3. **Prefetch/in-flight:** message đã dispatch cho low-priority không tự “di chuyển” về high-priority chỉ vì high-priority vừa kết nối.
-4. **ACK/transaction:** message đang chờ commit có thể được giao lại sau rollback/disconnect; giao lại và thứ tự hoàn tất không nhất thiết theo thứ tự ưu tiên ban đầu.
-5. **Nhiều queue/broker:** “priority cao” chỉ có ý nghĩa trong phạm vi mà bộ dispatch đang so sánh các consumer thực sự cạnh tranh cùng queue.
+1. **Arrival order:** the lower-priority worker registered before the higher-priority one, so it already received/prefetched messages.
+2. **Capacity of high-priority worker:** when the high-priority consumer is busy, out of credits, or its buffer is full, the broker may assign work to another consumer per dispatch logic.
+3. **Prefetch/in-flight:** messages already dispatched to low-priority do not automatically "migrate" to high-priority just because high-priority connected.
+4. **ACK/transaction:** messages awaiting commit may be redelivered after rollback/disconnect; redelivery and completion order do not necessarily follow initial priority order.
+5. **Multiple queues/brokers:** "high priority" only applies within the scope where the dispatcher compares consumers actively competing on the same queue.
 
-**Starvation:** nếu high-priority luôn có khả năng nhận đủ workload, low-priority có thể chờ rất lâu không nhận message. Đây có thể là thiết kế active/backup có chủ đích, nhưng không phù hợp khi mục tiêu là phân phối công bằng cho hai nhóm worker.
+**Starvation:** if high-priority can always absorb the full workload, low-priority may wait indefinitely without receiving messages. That may be intentional for active/backup setups, but unsuitable when aiming to share load across two worker pools.
 
-### 4.3 Prefetch làm thay đổi quan sát
+### 4.3 Prefetch Changes Observations
 
-Trong Classic, **queue prefetch** quyết định số message broker có thể dispatch trước để client giữ trong buffer. Với prefetch cao, một worker chậm có thể giữ nhiều message chưa xử lý trong khi worker khác đang rảnh. Khi kiểm chứng priority hoặc exclusive, có thể đặt prefetch nhỏ để dễ phân tích:
+In Classic, **queue prefetch** sets how many messages the broker can push ahead for the client to buffer. With high prefetch, a slow worker can hold many unprocessed messages while others sit idle. When verifying priority or exclusive behavior, set a small prefetch to simplify analysis:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -167,13 +167,13 @@ prefetch.setQueuePrefetch(1);
 factory.setPrefetchPolicy(prefetch);
 ```
 
-**Giảm prefetch về 1** thường làm hiện tượng giữ sẵn nhiều message dễ quan sát hơn; đây là cấu hình **của client factory Classic**, không phải giới hạn kích thước message hay cấu hình chung cho Artemis. Đánh đổi có thể là giảm throughput khi độ trễ mạng cao. Prefetch=1 **không** tạo đảm bảo round-robin, fairness hoặc exclusivity toàn cục.
+**Lowering prefetch to 1** makes pre-buffering effects easier to observe; this is a **Classic client factory** setting, not a message size limit or a generic Artemis setting. The trade-off can be reduced throughput under high network latency. `prefetch=1` **does not** guarantee round-robin, fairness, or global exclusivity.
 
-## 5. Lab Java JMS trên Classic: đối chiếu exclusive và priority
+## 5. Java JMS Lab on Classic: Comparing Exclusive and Priority
 
-Mục tiêu: chạy **hai process consumer** cùng một queue và quan sát khác biệt giữa hai chế độ. Dùng ActiveMQ Classic 5.x, JDK 17, Gradle 8.x, kết nối OpenWire ở `tcp://127.0.0.1:61616`. Tài khoản broker lấy từ biến môi trường nếu có. Thực hành dùng namespace **`javax.jms`** của Classic client 5.x; không áp dụng nguyên văn cho Artemis Jakarta client.
+Goal: run **two consumer processes** on the same queue and observe differences between the two modes. Uses ActiveMQ Classic 5.x, JDK 17, Gradle 8.x, OpenWire at `tcp://127.0.0.1:61616`. Broker credentials come from environment variables if set. This hands-on uses the **`javax.jms`** namespace of the Classic 5.x client; do not apply verbatim to the Artemis Jakarta client.
 
-### 5.1 Tạo dự án Gradle
+### 5.1 Create the Gradle Project
 
 ```text
 classic-consumer-routing/
@@ -216,11 +216,11 @@ application {
 }
 ```
 
-**Lưu ý:** các version trong lab là mốc minh họa API, không khẳng định bản mới nhất hoặc đã phù hợp production. Để sử dụng thực tế phải rà soát tương thích và bản vá bảo mật của ActiveMQ Classic, Java, thư viện client và logging.
+**Note:** versions in this lab are illustrative API milestones, not assertions of the latest or production-ready releases. For real usage, review compatibility and security patches for ActiveMQ Classic, Java, client libraries, and logging.
 
-### 5.2 Mã Java đầy đủ
+### 5.2 Complete Java Code
 
-Tạo `src/main/java/lab/ConsumerRoutingLab.java`:
+Create `src/main/java/lab/ConsumerRoutingLab.java`:
 
 ```java
 package lab;
@@ -267,7 +267,7 @@ public final class ConsumerRoutingLab {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
 
-        // Prefetch thấp cho dễ nhìn khi thử hai consumer.
+        // Low prefetch for clear observation when testing two consumers.
         ActiveMQPrefetchPolicy policy = new ActiveMQPrefetchPolicy();
         policy.setQueuePrefetch(1);
         factory.setPrefetchPolicy(policy);
@@ -367,7 +367,7 @@ public final class ConsumerRoutingLab {
                 try {
                     System.out.println(workerId + " PROCESSING " + jobId
                             + " redelivered=" + msg.getJMSRedelivered());
-                    // Thay bằng nghiệp vụ có idempotency trong ứng dụng thật.
+                    // Replace with idempotent business logic in real apps.
                     Thread.sleep(processingMs);
                     session.commit();
                     System.out.println(workerId + " COMMITTED " + jobId);
@@ -401,20 +401,20 @@ public final class ConsumerRoutingLab {
 }
 ```
 
-Mỗi lệnh `work` chạy một JVM riêng, giữ một `Session` và một consumer. `SESSION_TRANSACTED` yêu cầu commit **sau xử lý** để message được xác nhận. Trong ví dụ, việc xử lý chỉ là `Thread.sleep`: log `COMMITTED` chứng minh JMS transaction đã commit theo API, **không chứng minh** hóa đơn đã được ghi an toàn vào database. Producer tạo queue **không có consumer option**, còn hai chiến lược dùng **hai queue riêng** để tránh thử nghiệm trước làm nhiễu dữ liệu.
+Each `work` command runs in a separate JVM, holding its own `Session` and consumer. `SESSION_TRANSACTED` requires committing **after processing** to acknowledge the message. In this example, processing is just `Thread.sleep`: a `COMMITTED` log proves the JMS transaction committed per API, **not** that an invoice was safely written to a database. The producer creates the queue **without consumer options**, and the two strategies use **two separate queues** to keep prior runs from polluting data.
 
-### 5.3 Biên dịch và khởi chạy
+### 5.3 Build and Launch
 
-Đứng ở thư mục dự án rồi tạo Gradle Wrapper khi cần:
+From the project directory, generate the Gradle Wrapper if needed:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2
 gradle installDist
 ```
 
-Trên Windows PowerShell có thể dùng `.\gradlew.bat installDist`, Linux/macOS dùng `./gradlew installDist` sau khi wrapper đã tạo. `installDist` sinh script chạy ứng dụng cùng dependency, giúp chạy hai JVM độc lập mà không phải khởi tạo nhiều Gradle daemon trong lúc thử.
+On Windows PowerShell use `.\gradlew.bat installDist`, and on Linux/macOS use `./gradlew installDist` once the wrapper exists. `installDist` generates an application launcher with dependencies, letting you run two independent JVMs without spinning up multiple Gradle daemons during testing.
 
-**Linux/macOS — thí nghiệm exclusive (ba terminal):**
+**Linux/macOS — exclusive experiment (three terminals):**
 
 ```bash
 # Terminal A: consumer A
@@ -423,11 +423,11 @@ Trên Windows PowerShell có thể dùng `.\gradlew.bat installDist`, Linux/macO
 # Terminal B: consumer B
 ./build/install/classic-consumer-routing/bin/classic-consumer-routing work exclusive B
 
-# Terminal C: producer (sau khi hai worker kết nối)
+# Terminal C: producer (after both workers connect)
 ./build/install/classic-consumer-routing/bin/classic-consumer-routing send exclusive 12
 ```
 
-**Windows PowerShell — các lệnh tương ứng:**
+**Windows PowerShell — corresponding commands:**
 
 ```powershell
 # Terminal A
@@ -438,26 +438,26 @@ Trên Windows PowerShell có thể dùng `.\gradlew.bat installDist`, Linux/macO
 .\build\install\classic-consumer-routing\bin\classic-consumer-routing.bat send exclusive 12
 ```
 
-Một kết quả **có thể** quan sát:
+A **possible** observed result:
 
 ```text
 Terminal A: A PROCESSING job-001 ...; A COMMITTED job-001; ...
 Terminal B: B listening on lab.exclusive.jobs?consumer.exclusive=true
 ```
 
-Trong điều kiện hai consumer đều exclusive trên **một broker**, chỉ một consumer thường được chọn nhận các message mới; consumer còn lại có thể chờ. A/B nào trở thành active phụ thuộc lịch kết nối/dispatch và cơ chế broker, không phải vì chuỗi workerId có thứ tự alphabet. Dùng queue thử nghiệm trống hoặc tên mới để tránh message in-flight từ lần chạy trước.
+When both consumers are exclusive on **one broker**, only one consumer normally receives new messages; the other waits. Whether A or B becomes active depends on connection/dispatch timing and broker mechanics, not alphabetical order of `workerId`. Use an empty test queue or fresh name to avoid in-flight messages from prior runs.
 
-**Thí nghiệm takeover:** khi consumer active in `PROCESSING` và chưa commit, dừng đúng process đó để mô phỏng mất kết nối; quan sát worker standby nhận tiếp các message mới và khả năng redelivery của message còn in-flight. Đợi broker phát hiện mất kết nối, không suy ra failover tức thời. Không thực hiện thao tác này trên queue production.
+**Takeover experiment:** while the active consumer is in `PROCESSING` before committing, kill that exact process to simulate connection loss; observe the standby worker picking up new messages and potential redelivery of the in-flight message. Wait for the broker to detect the dropped connection—do not assume instant failover. Never run this test on a production queue.
 
-### 5.4 Thí nghiệm consumer priority
+### 5.4 Consumer Priority Experiment
 
 **Linux/macOS:**
 
 ```bash
-# Terminal A: worker ưu tiên cao
+# Terminal A: high-priority worker
 ./build/install/classic-consumer-routing/bin/classic-consumer-routing work priority PRIMARY 10
 
-# Terminal B: worker ưu tiên thấp
+# Terminal B: low-priority worker
 ./build/install/classic-consumer-routing/bin/classic-consumer-routing work priority BACKUP -10
 
 # Terminal C
@@ -472,12 +472,12 @@ Trong điều kiện hai consumer đều exclusive trên **một broker**, chỉ
 .\build\install\classic-consumer-routing\bin\classic-consumer-routing.bat send priority 30
 ```
 
-Kỳ vọng: consumer `PRIMARY` được ưu tiên trong dispatch, nhưng không được lập quy tắc “30/30 job phải thuộc PRIMARY”. Thử thêm bằng cách tăng `LAB_PROCESS_MS` cho PRIMARY từ 1.000 lên 5.000 và giữ BACKUP nhanh, sau đó gửi một lô mới trên queue trống: mức độ nhận message của BACKUP có thể thay đổi tùy khả năng nhận của PRIMARY, prefetch và cách broker xử lý ưu tiên.
+Expectation: `PRIMARY` is favored in dispatch, though you must not assume a strict rule that "30/30 jobs must belong to PRIMARY". Experiment further by increasing `LAB_PROCESS_MS` for PRIMARY from 1,000 to 5,000 while keeping BACKUP fast, then send a new batch on an empty queue: how much BACKUP receives can shift depending on PRIMARY's capacity, prefetch, and broker priority handling.
 
-Để đặt biến môi trường **cho riêng terminal**:
+To set environment variables **per terminal**:
 
 ```powershell
-# PowerShell, đặt trước khi chạy một worker
+# PowerShell, set before running one worker
 $env:LAB_PROCESS_MS = "5000"
 ```
 
@@ -486,16 +486,16 @@ $env:LAB_PROCESS_MS = "5000"
 export LAB_PROCESS_MS=5000
 ```
 
-**Lưu ý phép thử:** khi gửi một lô lớn, queue có backlog đủ để quan sát; nếu gửi từng message cách nhau lâu, output có thể khác. Cần xem **broker statistics** (queue size, consumer count, dispatched/in-flight, dequeue count) kết hợp log `PROCESSING`/`COMMITTED`, thay vì kết luận chỉ từ một log.
+**Test note:** sending a batch creates enough queue backlog to observe; sending messages one by one far apart can yield different output. Inspect **broker statistics** (queue size, consumer count, dispatched/in-flight, dequeue count) alongside `PROCESSING`/`COMMITTED` logs rather than drawing conclusions from one log alone.
 
-## 6. Artemis: exclusive queue là thuộc tính của queue
+## 6. Artemis: Exclusive Queue Is a Queue Attribute
 
-**Artemis không dùng cùng một cơ chế cấu hình như Classic.** Trong Artemis, một queue có thể được khai báo **exclusive**. Với một queue exclusive, broker chọn một consumer để dispatch từ queue đó; những consumer khác chờ thay thế khi consumer đang sở hữu bị ngắt/không còn được chọn. Đây là cách diễn đạt **queue-level** đặc trưng của Artemis.
+**Artemis does not use the same configuration mechanism as Classic.** In Artemis, a queue itself can be declared **exclusive**. On an exclusive queue, the broker picks one consumer to dispatch from that queue; other consumers wait to take over if the owning consumer disconnects or is no longer selected. This is Artemis's characteristic **queue-level** expression.
 
-Ví dụ đoạn cấu hình **`broker.xml`**:
+Example **`broker.xml`** fragment:
 
 ```xml
-<!-- Bổ sung vào <addresses> đang có, không tạo trùng address/queue. -->
+<!-- Add to existing <addresses>, do not create duplicate address/queue. -->
 <address name="lab.artemis.exclusive">
     <anycast>
         <queue name="lab.artemis.exclusive"
@@ -505,168 +505,168 @@ Ví dụ đoạn cấu hình **`broker.xml`**:
 </address>
 ```
 
-Với Artemis, đừng hiểu đây là “bật exclusive cho toàn bộ address”: một address có thể có nhiều queue gắn vào, và exclusive là **thuộc tính của queue cụ thể**. Một topic/subscription có nhiều subscription queues sẽ không bị biến thành “chỉ một subscriber toàn bộ topic” chỉ vì một queue ở dưới được đặt exclusive.
+In Artemis, do not misread this as "enabling exclusive for the whole address": an address can hold multiple queues, and exclusive is a **property of the specific queue**. A topic/subscription with multiple subscription queues will not turn into "one subscriber for the entire topic" just because one underlying queue is marked exclusive.
 
-Một phần cấu hình **address settings** ở các phiên bản Artemis hỗ trợ default queue attributes có thể đặt mặc định cho queue mới; tuy nhiên, cách thiết lập chính xác (XML schema, auto-create và management API) phải xác nhận với phiên bản đang dùng. **Không áp** option `consumer.exclusive=true` của Classic vào Artemis JMS rồi giả định tương đương. Đối với broker đã chạy, kiểm tra queue bằng management console/API để xác nhận cờ exclusive **thực sự đã được áp dụng**; chỉ thay XML nhưng không reload/restart chưa chắc có hiệu lực.
+Some **address settings** in Artemis versions support default queue attributes for newly created queues; however, exact syntax (XML schema, auto-create, and management APIs) must be verified against your version. **Do not** pass Classic's `consumer.exclusive=true` option to Artemis JMS expecting equivalent behavior. On a running broker, inspect the queue via the management console/API to verify the exclusive flag **actually took effect**; editing XML without reloading/restarting may not apply it.
 
-### 6.1 Consumer priority trên Artemis: cùng ý tưởng, cấu hình khác
+### 6.1 Consumer Priority in Artemis: Same Idea, Different Config
 
-Artemis cũng có khái niệm **consumer priority** để ưu tiên việc dispatch đến consumer phù hợp. Nhưng **cách khai báo thuộc tính** khác theo protocol và client (Core/JMS/AMQP...), cùng phiên bản client/broker. Classic destination option `consumer.priority=10` là cơ chế **ActiveMQ Classic**, **không phải tùy chọn JMS chuẩn và không được coi là cấu hình portable** cho Artemis.
+Artemis also has a **consumer priority** concept to prefer dispatching to certain consumers. However, **how the property is declared** varies by protocol and client (Core/JMS/AMQP...), as well as client/broker version. Classic's `consumer.priority=10` destination option is an **ActiveMQ Classic** mechanism—**not a standard JMS option and not portable** to Artemis.
 
-Trước khi đưa consumer priority vào Artemis production, cần kiểm chứng trên đúng protocol:
+Before deploying consumer priority to Artemis production, verify on your exact protocol:
 
-1. Client tạo consumer với thuộc tính priority được **Artemis client/protocol version** hỗ trợ; xác nhận broker thực sự nhận được giá trị.
-2. Xem thông tin consumer/queue tại management API/console, tránh suy từ việc client chạy không báo lỗi.
-3. Tạo consumer priority cao và thấp trên **cùng một physical queue**; gửi message sau khi cả hai đã đăng ký.
-4. Thử khi consumer cao xử lý nhanh/chậm, disconnect, và queue có backlog; ghi lại dispatch/in-flight và ACK.
-5. Kiểm tra tương tác với **exclusive queue**, consumer window/credits và HA trước khi dùng phối hợp.
+1. Client creates the consumer with the priority attribute supported by your **Artemis client/protocol version**; confirm the broker actually receives the value.
+2. Inspect consumer/queue details in the management API/console rather than assuming success just because the client didn't throw.
+3. Create high- and low-priority consumers on the **same physical queue**; send messages after both have registered.
+4. Test with the high-priority consumer fast/slow, disconnecting, and under backlog; record dispatch/in-flight and ACK counts.
+5. Verify interactions with **exclusive queues**, consumer window/credits, and HA before combining them.
 
-**Không thể suy ra** rằng một consumer Artemis sẽ hỗ trợ đúng cùng option string `consumer.priority` hoặc priority range của Classic; nếu công nghệ yêu cầu chuyển broker, hãy **viết integration test đối với broker đích** và thay đổi cấu hình theo tài liệu phiên bản đang vận hành.
+**Never assume** an Artemis consumer supports Classic's exact `consumer.priority` option string or priority range; if switching brokers, **write integration tests against the target broker** and configure according to your running version's documentation.
 
-### 6.2 Bảng so sánh phạm vi cấu hình
+### 6.2 Configuration Scope Comparison Table
 
-| Khía cạnh | ActiveMQ Classic | ActiveMQ Artemis |
+| Aspect | ActiveMQ Classic | ActiveMQ Artemis |
 |---|---|---|
-| Exclusive | Thường bật qua option `consumer.exclusive=true` trên destination consumer Classic | **Exclusive queue**, ví dụ `<queue exclusive="true">` trong `broker.xml` |
-| Priority | Option consumer `consumer.priority=10` của Classic | Cơ chế consumer priority có API/protocol-specific configuration; kiểm chứng với client/version |
-| Dispatch buffer | **Prefetch** của ActiveMQ Classic client | **Consumer window/credits** và cơ chế flow control của Artemis |
+| Exclusive | Typically enabled via `consumer.exclusive=true` option on Classic consumer destination | **Exclusive queue**, e.g., `<queue exclusive="true">` in `broker.xml` |
+| Priority | Classic consumer option `consumer.priority=10` | Consumer priority mechanism with API/protocol-specific configuration; verify per client/version |
+| Dispatch buffer | ActiveMQ Classic client **Prefetch** | Artemis **Consumer window/credits** and flow control |
 | Queue model | Classic JMS Queue destination | Artemis **address + ANYCAST queue** |
-| Failover | Phụ thuộc client transport, broker topology, destination state | Phụ thuộc HA topology, session reconnect và queue state |
-| Portability | Client options không nằm trong JMS standard | Exclusive queue/priority không thể tự suy từ cấu hình Classic |
+| Failover | Depends on client transport, broker topology, destination state | Depends on HA topology, session reconnect, and queue state |
+| Portability | Client options are outside JMS standard | Exclusive queue/priority cannot be inferred directly from Classic config |
 
-## 7. Failover, thứ tự và ranh giới bảo đảm
+## 7. Failover, Ordering, and Guarantee Boundaries
 
-### 7.1 Failover có thể giữ nguyên message nhưng không giữ nguyên owner
+### 7.1 Failover Preserves Messages, Not Owners
 
-Một phiên làm việc cụ thể:
+A concrete timeline:
 
 ```text
-t0: A là active consumer; B đang standby.
-t1: Broker giao job-007 cho A.
-t2: A cập nhật database rồi mất kết nối trước ACK.
-t3: Broker xác định A không còn khả dụng, chọn B.
-t4: Broker giao lại job-007 cho B.
-t5: B tra processed_jobs theo job-007 và bỏ qua side effect đã commit.
-t6: B ACK/commit JMS để hoàn tất xử lý.
+t0: A is active consumer; B is standby.
+t1: Broker delivers job-007 to A.
+t2: A updates the database, then loses connection before ACK.
+t3: Broker detects A is unavailable, elects B.
+t4: Broker redelivers job-007 to B.
+t5: B checks processed_jobs for job-007 and skips the already-committed side effect.
+t6: B ACKs/commits JMS to complete processing.
 ```
 
-Các mốc `t2..t4` có thể không tức thời, nhất là khi TCP half-open, broker failover hoặc network partition. **Exclusive consumer không fencing tiến trình A ở database**: A có thể tiếp tục chạy dù broker đã chuyển quyền nhận message sang B. Nếu cần bảo đảm chỉ owner hiện tại được ghi, hãy dùng **lease + fencing token được database/storage kiểm tra**, hoặc giao dịch/unique constraint tương ứng yêu cầu nghiệp vụ.
+Steps `t2..t4` may not be instantaneous, especially during TCP half-open states, broker failover, or network partitions. **An exclusive consumer does not fence process A at the database**: A can keep executing even after the broker transfers delivery ownership to B. If you must guarantee only the current owner can write, use **leases + fencing tokens validated by the database/storage**, or transactions/unique constraints matching business requirements.
 
-### 7.2 Không hứa FIFO toàn cục chỉ bằng exclusive
+### 7.2 Never Promise Global FIFO Based on Exclusive Alone
 
-Exclusive giúp hạn chế số consumer nhận message mới từ cùng queue, có thể **giảm** việc xử lý không đúng thứ tự so với nhiều competing consumers. Nhưng:
+Exclusive restricts how many consumers receive new messages from the same queue, which can **reduce** out-of-order processing compared to multiple competing consumers. However:
 
-- Một producer khác có thể gửi message chen vào; broker không tạo tổng thứ tự nghiệp vụ xuyên mọi producer một cách tự động.
-- Message priority, scheduled delivery, expiration, selector, rollback/redelivery và prefetch có thể ảnh hưởng thứ tự nhìn thấy.
-- Khi active consumer chết, redelivered message có thể trở lại trong khi các message khác đã được xử lý hoặc dispatch.
-- Nếu worker tự đưa việc nhận được vào thread pool xử lý song song, **thứ tự hoàn tất** vẫn có thể đảo.
+- Different producers can interleave messages; the broker does not automatically establish total business order across all producers.
+- Message priority, scheduled delivery, expiration, selectors, rollback/redelivery, and prefetch can alter observed ordering.
+- When an active consumer dies, redelivered messages can reappear after other messages were already processed or dispatched.
+- If a worker offloads received items into a parallel thread pool, **completion order** can still invert.
 
-Nếu yêu cầu là **tuần tự theo customer/order** nhưng có nhiều khách hàng độc lập, hãy cân nhắc `JMSXGroupID` hoặc phân vùng queue theo khóa, kết hợp kiểm tra sequence/version ở storage. Một exclusive consumer cho toàn queue có thể là nút cổ chai không cần thiết.
+If ordering is required **per customer/order** across many independent customers, consider `JMSXGroupID` or key-partitioned queues combined with storage sequence/version checks. A single exclusive consumer for an entire queue can become an unnecessary bottleneck.
 
-### 7.3 ACK và transaction quyết định nơi có thể duplicate
+### 7.3 ACK and Transactions Decide Where Duplicates Can Occur
 
-| Chế độ | Điều ứng dụng kiểm soát | Hạn chế liên quan failover |
+| Mode | What the application controls | Failover limitation |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | JMS provider ACK theo ngữ nghĩa receive/listener. | Receive thành công chưa đồng nghĩa DB commit; lỗi sau đó có thể gây mất tác vụ nghiệp vụ. |
-| `CLIENT_ACKNOWLEDGE` | Ứng dụng gọi `message.acknowledge()`. | ACK có thể bao gồm nhiều message đã nhận trên cùng session; cần cân nhắc khi xử lý độc lập. |
-| `SESSION_TRANSACTED` | `session.commit()`/`rollback()` xác nhận hay cho phép giao lại các message trong transaction JMS. | Không tự bao gồm transaction DB; thất bại giữa hai commit vẫn có thể tạo duplicate. |
+| `AUTO_ACKNOWLEDGE` | JMS provider ACKs per receive/listener semantics. | Successful receive does not mean DB committed; subsequent failure can drop business work. |
+| `CLIENT_ACKNOWLEDGE` | Application calls `message.acknowledge()`. | ACK can cover multiple messages received on the same session; watch out when handling independently. |
+| `SESSION_TRANSACTED` | `session.commit()`/`rollback()` confirms or releases messages in the JMS transaction for redelivery. | Does not automatically include the DB transaction; failure between the two commits can still cause duplicates. |
 
-Đối với quy trình có side effect, thiết kế thực dụng thường là **at-least-once + idempotency**: lưu `jobId/eventId` vào bảng unique key trong cùng transaction với thay đổi nghiệp vụ, rồi ACK/commit JMS sau khi dữ liệu đã an toàn. Nếu JMS commit thất bại, lần giao lại chỉ cần nhận diện message đã xử lý và xác nhận lại.
+For workflows with side effects, the pragmatic design is usually **at-least-once + idempotency**: store `jobId/eventId` in a unique-key table within the same DB transaction as the business mutation, then ACK/commit JMS once data is safe. If JMS commit fails, redelivery simply detects the already-processed message and re-acknowledges.
 
-## 8. Giới hạn khi có nhiều broker, network và client protocol
+## 8. Limits Across Multiple Brokers, Networks, and Client Protocols
 
-### 8.1 Classic network of brokers không tự tạo global exclusive owner
+### 8.1 Classic Network of Brokers Does Not Create a Global Exclusive Owner
 
-Giả sử có hai broker A và B nối bằng **network connector**, cùng có destination queue tên `billing.jobs`. Một consumer exclusive nối broker A, consumer khác nối broker B. **Không thể dựa trên tên queue giống nhau để khẳng định chỉ một active consumer toàn hệ thống.** Broker, network subscriptions, forwarding, demand routing và failover có thể khiến message/consumer được nhìn thấy ở các phạm vi khác nhau.
+Suppose two brokers A and B are linked by a **network connector**, both having destination queue `billing.jobs`. One exclusive consumer connects to broker A, another to broker B. **You cannot rely on identical queue names to claim only one consumer is active system-wide.** Brokers, network subscriptions, forwarding, demand routing, and failover can make messages/consumers visible in different scopes.
 
-Đây là giới hạn kiến trúc cần kiểm chứng theo topology:
+Architectural limits requiring topology verification:
 
-| Mục tiêu | Điều phải kiểm chứng |
+| Goal | What must be verified |
 |---|---|
-| Chỉ một consumer active trên một queue | Các consumer thực sự đăng ký **cùng queue vật lý** của cùng broker đang điều phối |
-| Có active/backup khi broker chết | Broker HA/failover transport có chuyển lại subscription/state không; duplicate/in-flight được xử lý thế nào |
-| Không xử lý trùng trên hai site | Storage-level idempotency/fencing, không chỉ consumer option |
-| Duy trì thứ tự theo entity | Grouping/version tại application; network dispatch có thể thay đổi thứ tự |
+| Only one active consumer on a queue | Consumers actually register on **the exact same physical queue** of the coordinating broker |
+| Active/backup when a broker dies | Whether broker HA/failover transport migrates subscriptions/state; how duplicates/in-flight are handled |
+| No duplicate processing across two sites | Storage-level idempotency/fencing, not just consumer options |
+| Order preserved per entity | Application-level grouping/versioning; network dispatch can reorder |
 
-**Artemis HA cluster** cũng cần phân tích phạm vi queue, replication/shared store, message redistribution và chính sách exclusive theo queue. Hai queue khác nhau trên hai node **không tự hợp thành một global exclusive queue** chỉ vì cùng tên logic.
+An **Artemis HA cluster** also requires analyzing queue scope, replication/shared store, message redistribution, and per-queue exclusive policies. Two distinct queues on two nodes **do not merge into one global exclusive queue** merely by sharing a logical name.
 
-### 8.2 JMS API không tiêu chuẩn hóa exclusive/consumer priority
+### 8.2 The JMS API Does Not Standardize Exclusive or Consumer Priority
 
-Trong `javax.jms` hoặc `jakarta.jms`, `MessageConsumer` không có method chuẩn `setExclusive(true)` hay `setPriority(...)` để yêu cầu broker lựa chọn owner. Các option trình bày trong bài thuộc ActiveMQ implementation; client dùng AMQP, STOMP, MQTT hoặc bridge có thể không hỗ trợ, có cú pháp khác hoặc có semantics khác.
+In `javax.jms` or `jakarta.jms`, `MessageConsumer` has no standard `setExclusive(true)` or `setPriority(...)` method to instruct the broker on owner election. The options shown here belong to ActiveMQ implementations; clients using AMQP, STOMP, MQTT, or bridges may lack support, use different syntax, or have different semantics.
 
-Trước khi chuyển consumer từ Classic sang Artemis hoặc từ JMS sang giao thức khác, kiểm tra:
+Before migrating consumers from Classic to Artemis or from JMS to another protocol, verify:
 
-1. Cách thiết lập **queue/address routing**.
-2. Cách khai báo **exclusive** và **priority** qua protocol/client đó.
-3. Prefetch/credit/window, reconnect, redelivery và ACK.
-4. Broker xử lý khi hai consumer cùng đăng ký, khi consumer active crash và khi broker restart.
-5. Tên metric/log/management API để chứng minh ai đang active và số message in-flight.
+1. How **queue/address routing** is configured.
+2. How **exclusive** and **priority** are declared for that protocol/client.
+3. Prefetch/credits/window, reconnect, redelivery, and ACK behavior.
+4. Broker behavior when two consumers register, when the active consumer crashes, and when the broker restarts.
+5. Exact metric/log/management APIs proving who is active and how many messages are in-flight.
 
-### 8.3 Exclusive không phải một công cụ phân quyền
+### 8.3 Exclusive Is Not an Authorization Control
 
-Kể cả khi một worker đang exclusive, broker vẫn cần:
+Even with an exclusive worker, the broker still needs:
 
-- **Authentication/authorization:** worker chỉ có quyền consume đúng queue và producer chỉ được send nơi cho phép.
-- **TLS/secret management:** tránh chia sẻ credential giữa tất cả worker hoặc đặt mật khẩu trong URI/log.
-- **Rate/size/backlog limits:** exclusive có thể tạo backlog lớn nếu active worker chậm.
-- **Alert và DLQ:** poison message làm exclusive worker rollback liên tục có thể chặn cả luồng.
+- **Authentication/authorization:** workers may only consume from their designated queues, and producers may only send where permitted.
+- **TLS/secret management:** avoid sharing credentials across all workers or exposing passwords in URIs/logs.
+- **Rate/size/backlog limits:** exclusive can accumulate a large backlog if the active worker slows down.
+- **Alerts and DLQ:** a poison message causing an exclusive worker to roll back repeatedly can block the entire stream.
 
-Quyền truy cập destination và quyền ghi database là **hai cơ chế bảo mật khác nhau**. Consumer priority cũng không cấp thêm quyền read/consume; một client priority thấp nhưng được cấp quyền vẫn phải được kiểm soát theo ACL.
+Destination access control and database write permissions are **two separate security boundaries**. Consumer priority also grants no extra read/consume rights; a low-priority authorized client remains governed by ACLs.
 
-## 9. Quan sát và kiểm thử có thể lặp lại
+## 9. Observability and Repeatable Testing
 
-### 9.1 Chỉ số nên thu thập
+### 9.1 Metrics to Collect
 
-| Chỉ số | Ý nghĩa trong bài |
+| Metric | Meaning in this context |
 |---|---|
-| `consumerCount` | Có bao nhiêu consumer đăng ký trên queue; **không có nghĩa tất cả đang được dispatch** |
-| `enqueueCount` / `dequeueCount` | Lượng message vào và được hoàn tất theo ngữ nghĩa broker |
-| `queueSize` | Backlog chờ; tăng liên tục báo active consumer thiếu năng lực hoặc kẹt |
-| `dispatch/inflight` | Số message đã được giao nhưng chưa ACK, đặc biệt khi takeover |
-| `redeliveryCount` / DLQ | Phát hiện message giao lại, lỗi nghiệp vụ hoặc cấu hình retry không phù hợp |
-| Thời gian **detect failure → takeover → first ACK** | Đo độ trễ khôi phục thực, không chỉ thời gian log worker dự phòng bắt đầu |
-| Mức phân phối theo worker | Kiểm chứng exclusive (một active) và priority (ưu tiên nhưng không tuyệt đối) |
+| `consumerCount` | How many consumers are registered on the queue; **does not mean all are receiving dispatches** |
+| `enqueueCount` / `dequeueCount` | Message volume entering and completing per broker semantics |
+| `queueSize` | Pending backlog; steady growth warns active consumer lacks capacity or is stuck |
+| `dispatch/inflight` | Messages delivered but not yet ACKed, critical during takeover |
+| `redeliveryCount` / DLQ | Surfaces redelivered messages, business errors, or misconfigured retry policies |
+| Time from **failure detection → takeover → first ACK** | Measures real recovery latency, not just standby log startup |
+| Per-worker distribution | Verifies exclusive (one active) and priority (preference, not absolute) |
 
-Tên metric có thể khác giữa Classic, Artemis, JMX, web console và exporter. Nên gắn `jobId`, worker ID, timestamp, `JMSRedelivered` vào log, đồng thời giới hạn log payload chứa PII.
+Metric names vary across Classic, Artemis, JMX, web consoles, and exporters. Include `jobId`, worker ID, timestamp, and `JMSRedelivered` in logs while restricting logging of PII-bearing payloads.
 
-### 9.2 Ma trận thử nghiệm
+### 9.2 Test Matrix
 
-| Test | Thiết lập | Kỳ vọng/điều cần quan sát |
+| Test | Setup | Expected / what to observe |
 |---|---|---|
-| E1 | 2 consumer Classic đều `exclusive=true`, cả hai online rồi mới gửi | Phần lớn/tất cả message mới được một active consumer nhận trong điều kiện bình thường |
-| E2 | Dừng consumer exclusive active **trước commit** | Standby nhận việc sau khi broker phát hiện lỗi; message in-flight có thể redeliver |
-| E3 | Active xử lý chậm nhưng vẫn online | Standby thường không tự chia việc chỉ vì active xử lý chậm; backlog có thể tăng |
-| P1 | Consumer priority `10` và `-10`, cùng queue | High được ưu tiên dispatch, kết quả không nhất thiết 100% high |
-| P2 | Low đã nhận sẵn message rồi high mới kết nối | Message in-flight của low không tự bị chuyển hết về high |
-| P3 | High bận/chậm, low sẵn sàng | Quan sát khi nào low nhận việc và tác động của prefetch/ACK |
-| F1 | Consumer active ghi DB xong nhưng chưa ACK, rồi crash | Redelivery và idempotency bảo vệ side effect |
-| F2 | Restart broker hoặc failover client | Kiểm tra owner mới, message còn lại, thời gian hồi phục, duplicate |
-| A1 | Artemis queue có `exclusive="true"`, hai consumer trên cùng queue | Một consumer nhận việc, consumer khác standby; kiểm chứng management state |
-| N1 | Hai broker có network/cluster, consumer ở hai node | Không kết luận global exclusivity khi chưa chứng minh topology |
+| E1 | 2 Classic consumers both `exclusive=true`, both online before sending | Most/all new messages go to one active consumer under normal conditions |
+| E2 | Kill the active exclusive consumer **before commit** | Standby takes over after broker detects loss; in-flight messages may redeliver |
+| E3 | Active processes slowly while remaining online | Standby normally does not share work just because active is slow; backlog may grow |
+| P1 | Consumer priorities `10` and `-10` on the same queue | High is favored in dispatch; result need not be 100% high |
+| P2 | Low already received messages before high connects | Low's in-flight messages do not automatically move back to high |
+| P3 | High is busy/slow, low is ready | Observe when low receives work and effects of prefetch/ACK |
+| F1 | Active consumer writes DB without ACKing, then crashes | Redelivery and idempotency protect side effects |
+| F2 | Broker restart or client failover | Check new owner, remaining messages, recovery duration, duplicates |
+| A1 | Artemis queue with `exclusive="true"`, two consumers on same queue | One consumer works, other stands by; verify management state |
+| N1 | Two networked/clustered brokers, consumers on different nodes | Do not assume global exclusivity without proving topology |
 
-**Kiểm thử cần chuẩn bị:** dùng **queue lab trống riêng** và idempotent test fixture, ghi rõ phiên bản broker/client, policy, prefetch/window, số message, worker join order, tình trạng ACK và cách thực hiện failover. Không thay đổi production queue để thử takeover.
+**Test preparation:** use a **dedicated empty lab queue** and idempotent test fixtures; document broker/client versions, policies, prefetch/window, message counts, worker join order, ACK state, and failover method. Never alter a production queue to test takeover.
 
-## 10. Cách chọn cơ chế theo nhu cầu
+## 10. Choosing a Mechanism by Requirement
 
-| Nhu cầu | Cách chọn | Ghi chú vận hành |
+| Requirement | Choice | Operational note |
 |---|---|---|
-| Một worker chính, một worker dự phòng; muốn luôn chỉ một nơi nhận từ một queue Classic | **Exclusive consumer Classic** | Đo thời gian failover; duplicate vẫn có thể xảy ra |
-| Worker chính ưu tiên, có thể cho dự phòng nhận khi chính thiếu năng lực | **Consumer priority Classic** | Có thể xảy ra starvation/fairness không đều |
-| Một physical queue Artemis chỉ cho một consumer dispatch | **Exclusive queue Artemis** | Xác nhận `exclusive=true` trên queue đã tạo |
-| Cần tuần tự **theo orderId**, nhiều order xử lý đồng thời | **Message group + versioning** | Tránh exclusive toàn queue làm nút cổ chai |
-| Cần 10 worker chia đều và tăng throughput | Competing consumers thông thường | Exclusive/priority cao quá có thể phá mục tiêu chia tải |
-| Không được đồng thời có hai writer vào một tài nguyên ngoài broker | **DB lock/fencing/unique constraint** theo yêu cầu | Exclusive không phải distributed lock |
-| Hai broker hai site đều có consumer, cần phối hợp active/standby | **Thiết kế HA/topology cụ thể + ứng dụng chống trùng** | Không suy exclusivity xuyên broker |
+| One primary worker, one standby; want only one receiver on a Classic queue at a time | **Classic exclusive consumer** | Measure failover latency; duplicates can still happen |
+| Primary worker favored, fallback allowed when primary lacks capacity | **Classic consumer priority** | Can cause starvation or uneven fairness |
+| One physical Artemis queue dispatching to one consumer at a time | **Artemis exclusive queue** | Confirm `exclusive=true` on the created queue |
+| Need ordering **per `orderId`**, many orders processed concurrently | **Message groups + versioning** | Avoid queue-wide exclusive bottlenecks |
+| Need 10 workers sharing load evenly and scaling throughput | Standard competing consumers | High exclusive/priority settings can defeat load sharing |
+| Never allow two concurrent writers to an external resource | **DB lock/fencing/unique constraint** as needed | Exclusive is not a distributed lock |
+| Two brokers across two sites with consumers needing active/standby | **Specific HA/topology design + app deduplication** | Never assume exclusivity across brokers |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `consumer.exclusive=true` không tự bảo đảm “chỉ một lần xuất hóa đơn”, nhất là nếu worker chết sau DB commit và trước JMS ACK?
-2. Trong Classic, khác nhau giữa `producer.setPriority(8)` và `consumer.priority=10` là gì?
-3. Hai worker priority `10` và `-10` đã kết nối, nhưng worker mức thấp vẫn xử lý một số job. Nêu ít nhất ba lý do hợp lý.
-4. Một queue chỉ có một exclusive active consumer chậm, backlog tăng. Tại sao thêm năm standby exclusive consumer có thể không làm backlog giảm?
-5. Một Artemis address có hai queues; mỗi queue đều exclusive. Có thể có hai consumer active cùng lúc không? Vì sao?
-6. Có hai queue cùng tên logic ở hai broker nối network. Điều gì phải kiểm chứng trước khi tuyên bố chỉ có một active owner toàn hệ thống?
-7. Khi chuyển từ Classic JMS sang Artemis JMS, những assumption nào về destination option, prefetch, consumer priority và management state cần thay đổi?
-8. Muốn giữ thứ tự theo mỗi `orderId` và vẫn chạy nhiều worker song song, bạn sẽ phối hợp message group với kiểm tra version/idempotency ra sao?
+1. Why doesn't `consumer.exclusive=true` automatically guarantee "issue invoice only once", especially if a worker crashes after DB commit and before JMS ACK?
+2. In Classic, what is the difference between `producer.setPriority(8)` and `consumer.priority=10`?
+3. Two workers with priorities `10` and `-10` are connected, yet the low-priority worker still processes some jobs. Give at least three valid reasons.
+4. A queue has one slow exclusive active consumer and backlog grows. Why might adding five standby exclusive consumers fail to shrink the backlog?
+5. An Artemis address has two queues; both queues are exclusive. Can two consumers be active simultaneously? Why?
+6. Two queues share a logical name on two networked brokers. What must you verify before claiming only one active owner exists system-wide?
+7. When migrating from Classic JMS to Artemis JMS, which assumptions about destination options, prefetch, consumer priority, and management state must change?
+8. To preserve ordering per `orderId` while still running multiple workers in parallel, how would you combine message groups with version/idempotency checks?
 
-**Kết luận:** **Exclusive consumer** và **consumer priority** đều điều khiển **quyết định dispatch của broker**, nhưng có mục đích khác nhau: exclusive tạo một owner active cho queue tại một thời điểm, priority ưu tiên consumer nhất định mà không bảo đảm chia tải hay dự phòng tuyệt đối. ActiveMQ Classic cấu hình bằng destination options như `consumer.exclusive=true` và `consumer.priority=10`; Artemis có cơ chế **exclusive queue** và consumer priority với cách khai báo phụ thuộc API/protocol. Việc chọn owner không tự giải quyết **ACK, duplicate, thứ tự nghiệp vụ, lock ngoài broker hoặc HA toàn cluster**. Thiết kế đáng tin cậy phải đo takeover, quản lý message in-flight và ràng buộc idempotency/fencing ngay tại dữ liệu nghiệp vụ.
+**Conclusion:** Both **exclusive consumer** and **consumer priority** control **broker dispatch decisions**, for different purposes: exclusive establishes one active queue owner at a time, while priority favors certain consumers without guaranteeing strict load balancing or absolute failover. ActiveMQ Classic configures them via destination options like `consumer.exclusive=true` and `consumer.priority=10`; Artemis provides **exclusive queues** and consumer priority with API/protocol-dependent declarations. Picking an owner does not automatically solve **ACKs, duplicates, business ordering, external locks, or cluster-wide HA**. Reliable designs measure takeover, manage in-flight messages, and enforce idempotency/fencing directly at business data storage.

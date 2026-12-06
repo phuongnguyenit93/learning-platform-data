@@ -1,31 +1,31 @@
-# Sử dụng nhóm all, ungrouped và bí danh host trong Ansible inventory
+# Using `all`, `ungrouped`, and Host Aliases in Ansible Inventory
 
-## 1. Vì sao cần hiểu ba khái niệm này?
+## 1. Why Understand These Three Concepts?
 
-Trong Ansible, **inventory** là nguồn dữ liệu xác định các máy được quản lý (*managed nodes*), nhóm máy và những biến liên quan. Khi chạy một playbook, Ansible dùng inventory để chọn host theo `hosts`, lấy thông tin kết nối và cung cấp biến cho các task, role và template Jinja2.
+In Ansible, an **inventory** is the data source defining managed machines (*managed nodes*), machine groups, and associated variables. When running a playbook, Ansible uses the inventory to select hosts via `hosts`, retrieve connection information, and supply variables to tasks, roles, and Jinja2 templates.
 
-Ba khái niệm rất dễ nhầm khi bắt đầu quản lý nhiều máy:
+Three concepts are very easy to confuse when starting to manage multiple machines:
 
-- **`all`** là nhóm đặc biệt chứa **mọi host có trong inventory**.
-- **`ungrouped`** là nhóm đặc biệt chứa các host **không thuộc nhóm nào khác ngoài `all`**.
-- **Bí danh host (host alias)** là tên định danh logic của host trong inventory; địa chỉ dùng để kết nối có thể được đặt riêng qua biến `ansible_host`.
+- **`all`** is the special group containing **every host in the inventory**.
+- **`ungrouped`** is the special group containing hosts **not belonging to any group other than `all`**.
+- **Host alias** is the logical identifier name of a host in the inventory; the address used to connect can be set separately via the `ansible_host` variable.
 
-Hiểu đúng các khái niệm này giúp bạn kiểm soát phạm vi playbook, phát hiện máy chưa được phân nhóm, tổ chức biến theo nhóm và tránh chạy nhầm tác vụ lên cùng một máy nhiều lần.
+Understanding these concepts properly helps you control playbook scope, spot uncategorized machines, organize variables by group, and avoid accidentally running tasks on the same machine multiple times.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| `all` | Inventory hiện có những host nào? | `web01`, `web02`, `db01`, `jump01` |
-| `ungrouped` | Host nào chưa được gán vào nhóm chức năng nào? | `jump01` chưa thuộc `web` hoặc `db` |
-| Host alias | Ansible gọi máy này bằng tên logic nào? | `web01` |
-| `ansible_host` | Ansible dùng địa chỉ nào để kết nối tới host? | `192.0.2.11` |
+| `all` | Which hosts currently exist in the inventory? | `web01`, `web02`, `db01`, `jump01` |
+| `ungrouped` | Which hosts have not been assigned to any functional group? | `jump01` does not yet belong to `web` or `db` |
+| Host alias | What logical name does Ansible call this machine? | `web01` |
+| `ansible_host` | Which address does Ansible use to connect to the host? | `192.0.2.11` |
 
-**Lưu ý:** `all` và `ungrouped` là các nhóm mặc định do Ansible quản lý. Chúng là thành phần của mô hình inventory, không phải tên do người vận hành tự nghĩ ra để đặt cho một ứng dụng cụ thể.
+**Note:** `all` and `ungrouped` are default groups managed by Ansible. They are part of the inventory model, not names invented by operators for a specific application.
 
-## 2. Nhóm `all`: tập hợp mọi host
+## 2. The `all` Group: Collection of All Hosts
 
-Mỗi host khai báo trong inventory đều là thành viên của nhóm `all`. Điều này đúng cả khi host được khai báo trực tiếp dưới `all.hosts` hoặc nằm trong nhóm con như `web`, `database`, `monitoring`.
+Every host declared in the inventory is a member of the `all` group. This holds true whether the host is declared directly under `all.hosts` or inside child groups such as `web`, `database`, or `monitoring`.
 
-Ví dụ inventory YAML:
+Example YAML inventory:
 
 ~~~yaml
 # inventory.yml
@@ -48,18 +48,18 @@ all:
           ansible_host: 192.0.2.21
 ~~~
 
-Inventory này có bốn host:
+This inventory has four hosts:
 
-| Host trong inventory | Nhóm chức năng | Thuộc `all`? | Thuộc `ungrouped`? |
+| Inventory host | Functional group | In `all`? | In `ungrouped`? |
 |---|---|---|---|
-| `web01` | `web` | Có | Không |
-| `web02` | `web` | Có | Không |
-| `db01` | `database` | Có | Không |
-| `jump01` | Chưa có nhóm chức năng | Có | Có |
+| `web01` | `web` | Yes | No |
+| `web02` | `web` | Yes | No |
+| `db01` | `database` | Yes | No |
+| `jump01` | No functional group yet | Yes | Yes |
 
-Việc đặt `jump01` dưới `all.hosts` **không có nghĩa các host nằm dưới `all.children` sẽ bị loại khỏi `all`**. Tất cả bốn host đều thuộc nhóm này.
+Placing `jump01` under `all.hosts` **does not exclude hosts under `all.children` from `all`**. All four hosts belong to this group.
 
-Sơ đồ quan hệ logic:
+Logical relationship diagram:
 
 ~~~mermaid
 flowchart TD
@@ -73,101 +73,101 @@ flowchart TD
     UNG --> J1["jump01"]
 ~~~
 
-Các nhóm trong sơ đồ biểu diễn **quan hệ thành viên**. `ungrouped` được tính từ việc một host có thuộc nhóm nào khác hay không, chứ không cần khai báo thủ công từng host trong nhóm đó.
+The groups in the diagram represent **membership relationships**. `ungrouped` is computed based on whether a host belongs to any other group, rather than requiring manual declaration of each host inside it.
 
-### Dùng `all` để chọn máy
+### Using `all` to Select Machines
 
-Lệnh:
+The command:
 
 ~~~bash
-# Liệt kê các host thuộc toàn bộ inventory
+# List hosts belonging to the entire inventory
 ansible -i inventory.yml all --list-hosts
 ~~~
 
-sẽ liệt kê `web01`, `web02`, `db01` và `jump01`. Một playbook:
+lists `web01`, `web02`, `db01`, and `jump01`. A playbook:
 
 ~~~yaml
-- name: Kiểm tra thông tin cơ bản trên toàn bộ inventory
+- name: Check basic info across the entire inventory
   hosts: all
   gather_facts: false
   tasks:
-    - name: Hiển thị tên host trong inventory
+    - name: Display inventory host name
       ansible.builtin.debug:
         msg: "Inventory host: {{ inventory_hostname }}"
 ~~~
 
-áp dụng task debug cho mọi host được chọn. Ví dụ sử dụng module `debug` và tắt thu thập facts để tập trung minh họa cách chọn host; những play khác có thể cần kết nối thực tế và quyền phù hợp.
+applies the debug task to every selected host. The example uses the `debug` module and disables fact gathering to focus on illustrating host selection; other plays may require real connections and appropriate privileges.
 
-**Cẩn trọng với `hosts: all`:** đây là phạm vi rất rộng. Nếu inventory chứa cả máy production, staging, database và bastion, play có thể chọn toàn bộ chúng. Chỉ dùng `all` khi tác vụ thực sự phù hợp với mọi máy, hoặc giới hạn phạm vi cụ thể khi chạy.
+**Be cautious with `hosts: all`:** this is a very broad scope. If the inventory contains production, staging, database, and bastion machines, the play can select all of them. Only use `all` when the task genuinely applies to every machine, or restrict the scope explicitly at runtime.
 
-## 3. Nhóm `ungrouped`: nhận diện host chưa được phân loại
+## 3. The `ungrouped` Group: Identifying Uncategorized Hosts
 
-**`ungrouped` chứa host không thuộc bất kỳ nhóm nào ngoài `all`.** Nhóm này hữu ích khi kiểm tra chất lượng inventory hoặc xử lý máy mới chưa được đưa vào nhóm chức năng.
+**`ungrouped` contains hosts that do not belong to any group other than `all`.** This group is useful when auditing inventory quality or handling new machines not yet placed into functional groups.
 
-Trong ví dụ trên:
+In the example above:
 
-- `jump01` nằm ở `all.hosts` và không nằm trong `web` hay `database`, nên thuộc `ungrouped`.
-- `web01` nằm trong `web` nên không thuộc `ungrouped`, dù `web01` vẫn thuộc `all`.
-- `db01` nằm trong `database` nên cũng không thuộc `ungrouped`.
+- `jump01` is under `all.hosts` and not in `web` or `database`, so it belongs to `ungrouped`.
+- `web01` is in `web`, so it does not belong to `ungrouped`, even though `web01` still belongs to `all`.
+- `db01` is in `database`, so it does not belong to `ungrouped` either.
 
-Để bổ sung `jump01` vào nhóm mới, có thể thêm phần sau bên dưới `all.children` đang có:
+To add `jump01` to a new group, you can add the following beneath the existing `all.children`:
 
 ~~~yaml
-# Bổ sung dưới all.children (giữ nguyên các nhóm web và database)
+# Add under all.children (keeping existing web and database groups)
 bastion:
   hosts:
     jump01:
       ansible_host: 192.0.2.30
 ~~~
 
-Khi đó, `jump01` không còn thuộc `ungrouped`. Phần thêm này không thay thế hai nhóm `web` và `database` hoặc những host đã khai báo.
+Then `jump01` no longer belongs to `ungrouped`. This addition does not replace the `web` and `database` groups or the already declared hosts.
 
-Điều kiện quyết định không phải vị trí dòng YAML, mà là **host có thuộc một nhóm nào khác `all` hay không**. Một host có thể thuộc nhiều nhóm; chỉ cần thuộc ít nhất một nhóm bổ sung thì nó không còn là `ungrouped`.
+The determining condition is not YAML line position, but **whether the host belongs to any group other than `all`**. A host can belong to multiple groups; belonging to at least one additional group removes it from `ungrouped`.
 
-### Kiểm tra host chưa được phân nhóm
+### Checking Uncategorized Hosts
 
 ~~~bash
-# Xem nhóm và các host thuộc từng nhóm
+# View groups and hosts belonging to each group
 ansible-inventory -i inventory.yml --graph
 
-# Chỉ liệt kê host không thuộc nhóm chức năng nào khác
+# List only hosts not belonging to any other functional group
 ansible -i inventory.yml ungrouped --list-hosts
 ~~~
 
-Với inventory ví dụ, lệnh thứ hai sẽ liệt kê `jump01`. Nếu bạn đã phân nhóm hết các host, `ungrouped` có thể rỗng; điều đó không có nghĩa `all` rỗng.
+With the example inventory, the second command lists `jump01`. If you have grouped all hosts, `ungrouped` may be empty; that does not mean `all` is empty.
 
-Một play chỉ chọn host chưa phân nhóm:
+A play selecting only ungrouped hosts:
 
 ~~~yaml
-- name: Phát hiện host chưa được phân nhóm
+- name: Detect ungrouped hosts
   hosts: ungrouped
   gather_facts: false
   tasks:
-    - name: Thông báo host cần được phân loại
+    - name: Notify about hosts needing categorization
       ansible.builtin.debug:
-        msg: "{{ inventory_hostname }} đang thuộc nhóm ungrouped"
+        msg: "{{ inventory_hostname }} is currently in the ungrouped group"
 ~~~
 
-Play này phục vụ kiểm tra inventory. Không nên mặc định `ungrouped` là một nhóm ứng dụng ổn định như `web` hay `database`; thành viên của nó thay đổi khi cách phân nhóm inventory thay đổi.
+This play is meant for inventory auditing. Do not assume `ungrouped` is a stable application group like `web` or `database`; its membership changes as inventory grouping changes.
 
-### Sai lầm: dùng `ungrouped` để diễn đạt “không phải web”
+### Mistake: Using `ungrouped` to Mean “Not Web”
 
-`ungrouped` **không tương đương** với tập hợp “tất cả host không thuộc nhóm `web`”. Ví dụ `db01` không thuộc `web` nhưng thuộc `database`, nên cũng **không** thuộc `ungrouped`.
+`ungrouped` **is not equivalent** to the set of “all hosts not in the `web` group”. For example, `db01` is not in `web`, but it is in `database`, so it is **not** in `ungrouped`.
 
-Khi mục đích thật sự là chọn những host không thuộc `web`, có thể dùng host pattern phủ định:
+When the true goal is to select hosts not in `web`, use a negated host pattern:
 
 ~~~bash
-# Liệt kê host có trong all nhưng không thuộc web
+# List hosts in all that do not belong to web
 ansible -i inventory.yml 'all:!web' --list-hosts
 ~~~
 
-Với inventory mẫu, kết quả gồm `db01` và `jump01`. Đặt pattern trong dấu nháy đơn giúp shell Bash xử lý các ký tự đặc biệt theo đúng ý định; cú pháp trích dẫn có thể thay đổi theo shell.
+With the sample inventory, the result includes `db01` and `jump01`. Putting the pattern in single quotes helps Bash pass special characters as intended; quoting syntax may vary by shell.
 
-## 4. Bí danh host: tách định danh Ansible khỏi địa chỉ kết nối
+## 4. Host Aliases: Separating Ansible Identifiers from Connection Addresses
 
-Trong inventory, khóa dưới `hosts` là **tên host mà Ansible dùng để định danh**. Tên này thường được gọi là inventory hostname hoặc host alias. Không bắt buộc nó phải trùng hostname của hệ điều hành, địa chỉ IP hoặc tên DNS có thể truy cập.
+In an inventory, a key under `hosts` is the **host name Ansible uses as an identifier**. This name is often called the inventory hostname or host alias. It does not have to match the OS hostname, IP address, or reachable DNS name.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 all:
@@ -183,37 +183,37 @@ all:
           ansible_user: deploy
 ~~~
 
-Ở đây:
+Here:
 
-- `frontend_blue`, `frontend_green` là **bí danh được dùng trong Ansible**.
-- `ansible_host` là **địa chỉ/IP hoặc DNS Ansible sử dụng khi kết nối**.
-- `ansible_user` chỉ định tài khoản kết nối.
-- `ansible_port` chỉ định cổng kết nối, khi cần khác mặc định.
+- `frontend_blue` and `frontend_green` are **aliases used in Ansible**.
+- `ansible_host` is the **address/IP or DNS Ansible uses when connecting**.
+- `ansible_user` specifies the connection account.
+- `ansible_port` specifies the connection port when it differs from the default.
 
-Cách tách này giúp inventory rõ mục đích: tên logic có thể phản ánh vai trò hoặc vị trí triển khai, trong khi địa chỉ kết nối có thể thay đổi theo môi trường.
+This separation makes the inventory's intent clear: logical names can reflect deployment roles or slots, while connection addresses can vary by environment.
 
-**Địa chỉ `192.0.2.x` và tên miền `example.test` trong bài là dữ liệu dành cho tài liệu**, không phải máy chủ thật. Muốn thử kết nối cần thay chúng bằng địa chỉ và thông tin xác thực phù hợp.
+**The `192.0.2.x` addresses and `example.test` domain in this lesson are documentation data**, not real servers. To test connectivity, replace them with valid addresses and authentication credentials.
 
-### Những tên thường bị nhầm
+### Commonly Confused Names
 
-| Tên/biến | Ý nghĩa | Ví dụ |
+| Name/variable | Meaning | Example |
 |---|---|---|
-| `inventory_hostname` | Tên host như khai báo trong inventory | `frontend_blue` |
-| `ansible_host` | Đích kết nối tới host, nếu khai báo | `192.0.2.11` |
-| `inventory_hostname_short` | Phần ngắn của inventory hostname | `node01` từ `node01.example.test` |
-| `ansible_facts['hostname']` | Hostname của máy theo facts thu thập được | `web-vm-7` |
-| `ansible_user` | Tài khoản kết nối đến máy | `deploy` |
+| `inventory_hostname` | Host name as declared in the inventory | `frontend_blue` |
+| `ansible_host` | Connection target for the host, if declared | `192.0.2.11` |
+| `inventory_hostname_short` | Short part of the inventory hostname | `node01` from `node01.example.test` |
+| `ansible_facts['hostname']` | Machine hostname from gathered facts | `web-vm-7` |
+| `ansible_user` | Account used to connect to the machine | `deploy` |
 
-`inventory_hostname` có thể được dùng ngay cả khi chưa thu thập facts. Trái lại, `ansible_facts['hostname']` cần có dữ liệu facts phù hợp (thường từ `gather_facts: true` hoặc tác vụ thu thập facts). Hai giá trị này có thể khác nhau hoàn toàn.
+`inventory_hostname` can be used even without gathering facts. In contrast, `ansible_facts['hostname']` requires gathered fact data (usually from `gather_facts: true` or a fact-gathering task). These two values can be completely different.
 
-Ví dụ playbook hiển thị sự khác biệt:
+Example playbook displaying the difference:
 
 ~~~yaml
-- name: So sánh định danh inventory và hostname hệ điều hành
+- name: Compare inventory identifier and OS hostname
   hosts: web
   gather_facts: true
   tasks:
-    - name: Hiển thị các tên liên quan
+    - name: Display related names
       ansible.builtin.debug:
         msg:
           inventory_name: "{{ inventory_hostname }}"
@@ -221,27 +221,27 @@ Ví dụ playbook hiển thị sự khác biệt:
           system_hostname: "{{ ansible_facts['hostname'] }}"
 ~~~
 
-Trong ví dụ trên, `default(inventory_hostname)` cung cấp giá trị dự phòng khi inventory không khai báo `ansible_host`; nó không thay đổi cấu hình kết nối. Việc bật `gather_facts` cần kết nối được với host để có `ansible_facts['hostname']`.
+In the example above, `default(inventory_hostname)` provides a fallback value when the inventory does not declare `ansible_host`; it does not alter connection settings. Enabling `gather_facts` requires connecting to the host to obtain `ansible_facts['hostname']`.
 
-### Cách alias tác động đến host pattern
+### How Aliases Affect Host Patterns
 
-Khi khai báo `frontend_blue`, Ansible chọn host bằng **bí danh trong inventory**:
+When `frontend_blue` is declared, Ansible selects the host by its **inventory alias**:
 
 ~~~bash
-# Đúng: dùng inventory hostname
+# Correct: use inventory hostname
 ansible -i inventory.yml frontend_blue --list-hosts
 
-# Kiểm tra hostvars theo bí danh
+# Inspect hostvars by alias
 ansible-inventory -i inventory.yml --host frontend_blue
 ~~~
 
-Trong đa số trường hợp, pattern `192.0.2.11` **không tự khớp** với `frontend_blue` chỉ vì `ansible_host` của alias có IP đó. Khi dùng `hosts:` hoặc `--limit`, hãy ưu tiên tên và nhóm được khai báo trong inventory.
+In most cases, the pattern `192.0.2.11` **does not automatically match** `frontend_blue` just because that alias has that IP in `ansible_host`. When using `hosts:` or `--limit`, prefer the names and groups declared in the inventory.
 
-Đừng tạo hai alias cho cùng một địa chỉ rồi đưa cả hai vào `hosts: all` nếu chỉ muốn quản lý máy đó một lần. Ansible xem chúng là **hai host logic riêng** và có thể áp dụng task hai lần đến cùng đích kết nối. Đây là lỗi dễ gây tác dụng phụ đối với task không idempotent.
+Do not create two aliases for the same address and include both in `hosts: all` if you only want to manage that machine once. Ansible treats them as **two separate logical hosts** and can apply tasks twice to the same connection target. This mistake easily causes side effects for non-idempotent tasks.
 
-## 5. Ví dụ INI tương đương: phân biệt tên và nhóm
+## 5. Equivalent INI Example: Distinguishing Names and Groups
 
-Ansible cũng hỗ trợ inventory dạng INI:
+Ansible also supports INI-format inventories:
 
 ~~~ini
 # inventory.ini
@@ -258,16 +258,16 @@ db01 ansible_host=192.0.2.21
 ansible_user=deploy
 ~~~
 
-Trong mẫu này:
+In this sample:
 
-- `jump01` khai báo ngoài các nhóm tự đặt, nên thuộc `ungrouped`.
-- `web01` và `web02` thuộc `web`; `db01` thuộc `database`.
-- Cả bốn host luôn thuộc `all`.
-- `[all:vars]` cung cấp biến `ansible_user` mặc định cho toàn bộ host.
+- `jump01` is declared outside custom groups, so it belongs to `ungrouped`.
+- `web01` and `web02` belong to `web`; `db01` belongs to `database`.
+- All four hosts always belong to `all`.
+- `[all:vars]` provides the default `ansible_user` variable for all hosts.
 
-Không cần thêm thủ công `[all]` hoặc `[ungrouped]` chỉ để Ansible nhận ra hai nhóm mặc định. Cách khai báo nhóm và biến trong YAML và INI khác cú pháp nhưng cùng phục vụ mô hình host/group.
+You do not need to manually add `[all]` or `[ungrouped]` just for Ansible to recognize the two default groups. Group and variable declarations in YAML and INI differ in syntax but serve the same host/group model.
 
-### Hai cách biểu diễn cho cùng một host
+### Two Ways to Represent the Same Host
 
 ~~~ini
 [web]
@@ -284,11 +284,11 @@ all:
           ansible_user: deploy
 ~~~
 
-Hai đoạn mô tả cùng một host logic `web01` trong nhóm `web`; cách viết khác nhau. Nếu kết hợp nhiều nguồn inventory trong cùng phiên chạy, cần kiểm tra tên host có bị định nghĩa lại hoặc kết hợp biến ngoài ý muốn hay không.
+Both snippets describe the same logical host `web01` in the `web` group; only the syntax differs. When combining multiple inventory sources in the same run, check whether host names are redefined or variables are merged unintentionally.
 
-## 6. Biến gắn với `all`, `ungrouped` và các alias
+## 6. Variables Attached to `all`, `ungrouped`, and Aliases
 
-Đặt biến đúng cấp giúp nhiều host dùng chung cấu hình mà vẫn cho phép tùy chỉnh khi cần:
+Placing variables at the right level lets many hosts share configuration while allowing customization when needed:
 
 ~~~text
 ansible-demo/
@@ -301,7 +301,7 @@ ansible-demo/
     └── web01.yml
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~yaml
 # group_vars/all.yml
@@ -324,113 +324,113 @@ service_tier: frontend
 service_instance: blue
 ~~~
 
-Với inventory ở mục 2, nếu đã dùng cấu trúc `group_vars/all.yml` thì có thể bỏ `ansible_user` trong `all.vars` để tránh cấu hình trùng lặp. Khi không có nguồn biến ưu tiên cao hơn:
+With the inventory from section 2, if `group_vars/all.yml` is already used, you can omit `ansible_user` from `all.vars` to avoid duplicate configuration. When no higher-precedence variable source is present:
 
-| Host | Biến áp dụng tiêu biểu | Lý do |
+| Host | Typical applied variables | Reason |
 |---|---|---|
-| `jump01` | `ansible_user: bootstrap` | Có biến từ nhóm `ungrouped` ghi đè giá trị ở `all` |
-| `web01` | `ansible_user: deploy`, `service_tier: frontend`, `service_instance: blue` | Kế thừa `all`, thuộc `web` và có host var riêng |
-| `web02` | `ansible_user: deploy`, `service_tier: frontend` | Kế thừa `all` và thuộc `web` |
-| `db01` | `ansible_user: deploy` | Kế thừa `all`, không thuộc `ungrouped` |
+| `jump01` | `ansible_user: bootstrap` | Variable from `ungrouped` overrides the value in `all` |
+| `web01` | `ansible_user: deploy`, `service_tier: frontend`, `service_instance: blue` | Inherits `all`, belongs to `web`, and has its own host var |
+| `web02` | `ansible_user: deploy`, `service_tier: frontend` | Inherits `all` and belongs to `web` |
+| `db01` | `ansible_user: deploy` | Inherits `all`, does not belong to `ungrouped` |
 
-Lưu ý rằng biến không có một thứ tự ưu tiên phẳng đơn giản cho mọi trường hợp. Ví dụ `host_vars` thường ghi đè `group_vars` của các nhóm liên quan, nhưng biến ở play, task, role và `--extra-vars` có những mức ưu tiên khác. Giá trị có hiệu lực cần xét **nguồn**, **phạm vi** và **ngữ cảnh thực thi**.
+Note that variables do not follow one flat precedence order in every case. For instance, `host_vars` usually overrides `group_vars` of related groups, while variables in plays, tasks, roles, and `--extra-vars` have different precedence levels. The effective value depends on **source**, **scope**, and **execution context**.
 
-### Tên file `host_vars` phải gắn với alias
+### `host_vars` File Names Must Match the Alias
 
-Nếu inventory dùng:
+If the inventory uses:
 
 ~~~yaml
 web01:
   ansible_host: 192.0.2.11
 ~~~
 
-thì tệp biến host theo quy ước là `host_vars/web01.yml`, theo **tên host trong inventory**, không phải `host_vars/192.0.2.11.yml`. Điều này giúp thay IP đích mà không phải đổi mọi nơi tham chiếu host logic.
+then by convention the host variable file is `host_vars/web01.yml`, matching the **inventory host name**, not `host_vars/192.0.2.11.yml`. This lets you change the target IP without renaming references to the logical host everywhere.
 
-### Không để lộ thông tin bí mật trong inventory
+### Do Not Expose Secrets in Inventory
 
-Các ví dụ trên cố ý chỉ dùng tên tài khoản và dữ liệu minh họa. Không nên lưu mật khẩu SSH, token hoặc khóa bí mật dưới dạng văn bản thuần trong file inventory hay `group_vars`. Với dữ liệu nhạy cảm, dùng Ansible Vault và quy trình quản lý bí mật thích hợp; giữ quyền truy cập tệp và log ở mức cần thiết.
+The examples above intentionally use only usernames and illustrative data. Do not store plaintext SSH passwords, tokens, or secret keys in inventory files or `group_vars`. For sensitive data, use Ansible Vault and appropriate secret management practices; restrict file access and log exposure as needed.
 
-## 7. Dùng các nhóm và alias trong playbook
+## 7. Using Groups and Aliases in Playbooks
 
-Ví dụ hệ thống muốn cài đặt máy web theo role `nginx`, đồng thời phát hiện máy mới chưa được phân loại:
+Suppose a system needs to configure web servers using the `nginx` role while also detecting uncategorized new machines:
 
 ~~~yaml
 # site.yml
-- name: Cấu hình các máy chủ web
+- name: Configure web servers
   hosts: web
   become: true
   roles:
     - nginx
 
-- name: Phát hiện host chưa được phân nhóm
+- name: Detect ungrouped hosts
   hosts: ungrouped
   gather_facts: false
   tasks:
-    - name: Thông báo host cần phân loại
+    - name: Notify about hosts needing categorization
       ansible.builtin.debug:
-        msg: "Cần xem lại nhóm cho {{ inventory_hostname }}"
+        msg: "Review group assignment for {{ inventory_hostname }}"
 ~~~
 
-Play thứ nhất chỉ chọn `web01` và `web02`. Play thứ hai chỉ chọn `jump01`. Một host thuộc `all` không có nghĩa nó tự động được chọn bởi mọi play: Ansible dùng **host pattern trong `hosts` của từng play** để xác định phạm vi.
+The first play selects only `web01` and `web02`. The second play selects only `jump01`. A host belonging to `all` does not mean it is automatically selected by every play: Ansible uses the **host pattern in each play's `hosts`** to determine scope.
 
-Playbook trên giả định role `nginx` đã có trong dự án hoặc đã được cài theo cấu trúc Ansible hỗ trợ. Nếu chỉ cần thực hành inventory và `--list-hosts`, bạn chưa phải cấu hình máy web thật.
+The playbook above assumes the `nginx` role already exists in the project or is installed according to supported Ansible structure. If you only need to practice inventory and `--list-hosts`, you do not have to configure real web servers yet.
 
-Nếu một host nằm trong nhiều nhóm (ví dụ `web` và `monitoring`), nó vẫn là một host logic trong inventory và thuộc `all` một lần. Tuy nhiên, khi hai play khác nhau cùng chọn host đó thì host có thể nhận task từ cả hai play, đúng theo cách playbook được viết.
+If a host belongs to multiple groups (for example, `web` and `monitoring`), it remains one logical host in the inventory and belongs to `all` once. However, when two different plays both select that host, the host can receive tasks from both plays, exactly as the playbook is written.
 
-### Giới hạn phạm vi bằng `--limit`
+### Narrowing Scope with `--limit`
 
 ~~~bash
-# Chỉ chọn host web01 trong các play mà host này vốn khớp
+# Select only host web01 in plays where this host already matches
 ansible-playbook -i inventory.yml site.yml --limit web01
 
-# Chỉ chọn nhóm web
+# Select only the web group
 ansible-playbook -i inventory.yml site.yml --limit web
 
-# Chỉ chọn các host chưa phân nhóm
+# Select only ungrouped hosts
 ansible-playbook -i inventory.yml site.yml --limit ungrouped
 ~~~
 
-`--limit` tạo giao của tập host được giới hạn với tập host của mỗi play; nó không tự thêm máy vào play không khớp. Ví dụ `--limit web01` sẽ chọn `web01` trong play `hosts: web` và không đưa nó vào play `hosts: ungrouped`.
+`--limit` computes the intersection of the limited host set with each play's host set; it never adds a machine to a play it does not match. For example, `--limit web01` selects `web01` in the `hosts: web` play and does not include it in the `hosts: ungrouped` play.
 
-## 8. Kiểm tra inventory và tên host trước khi chạy task
+## 8. Verifying Inventory and Host Names Before Running Tasks
 
-Với một inventory vừa nhận hoặc vừa cập nhật, hãy kiểm chứng bằng lệnh **chỉ đọc** trước:
+With a newly received or updated inventory, verify using **read-only** commands first:
 
 ~~~bash
-# 1. Xem cấu trúc nhóm và các alias
+# 1. View group structure and aliases
 ansible-inventory -i inventory.yml --graph
 
-# 2. Xem nội dung inventory ở dạng JSON đã được Ansible xử lý
+# 2. View inventory content as JSON processed by Ansible
 ansible-inventory -i inventory.yml --list
 
-# 3. Xem biến của một host logic cụ thể
+# 3. View variables of a specific logical host
 ansible-inventory -i inventory.yml --host web01
 
-# 4. So sánh các tập host
+# 4. Compare host sets
 ansible -i inventory.yml all --list-hosts
 ansible -i inventory.yml ungrouped --list-hosts
 ansible -i inventory.yml web --list-hosts
 
-# 5. Xem một playbook sẽ chọn host nào
+# 5. Preview which hosts a playbook will select
 ansible-playbook -i inventory.yml site.yml --list-hosts
 ~~~
 
-Lệnh `ansible-inventory --list` và `--host` có thể hiển thị giá trị của các biến inventory, bao gồm dữ liệu nhạy cảm nếu bạn đã khai báo chúng. Chỉ xem và lưu kết quả ở môi trường phù hợp.
+`ansible-inventory --list` and `--host` can display inventory variable values, including sensitive data if you declared any. Only view and store results in an appropriate environment.
 
-Để minh họa cách sử dụng các biến đặc biệt ngay trong play, có thể dùng một play ngắn:
+To illustrate using these special variables directly inside a play, you can use a short play:
 
 ~~~yaml
-- name: Xem các nhóm liên quan
+- name: Inspect related groups
   hosts: all
   gather_facts: false
   tasks:
-    - name: Hiển thị tên và nhóm của host hiện tại
+    - name: Display current host name and groups
       ansible.builtin.debug:
         msg:
           host: "{{ inventory_hostname }}"
           member_of: "{{ group_names }}"
 
-    - name: Đếm host trong hai nhóm mặc định
+    - name: Count hosts in the two default groups
       ansible.builtin.debug:
         msg:
           total_hosts: "{{ groups['all'] | length }}"
@@ -438,42 +438,42 @@ Lệnh `ansible-inventory --list` và `--host` có thể hiển thị giá trị
       run_once: true
 ~~~
 
-`groups` là bảng tra cứu các nhóm và thành viên của inventory. `group_names` là danh sách nhóm của **host đang được xử lý**, không bao gồm nhóm `all`. Với ví dụ này, `groups['all']` có bốn phần tử và `groups['ungrouped']` có một phần tử. `run_once` giúp thông tin tổng hợp được in trong một lần chạy task, trong trường hợp cơ bản.
+`groups` is a lookup table of inventory groups and their members. `group_names` is the list of groups for the **currently processed host**, excluding `all`. With this example, `groups['all']` has four elements and `groups['ungrouped']` has one element. `run_once` prints the summary information in a single task run in basic cases.
 
-Khi cần áp dụng cấu hình thật, hãy kiểm tra cú pháp và thử trên tập host nhỏ trước:
+When ready to apply real configuration, check syntax and test on a small host set first:
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml --syntax-check
 ansible-playbook -i inventory.yml site.yml --limit web01 --check --diff
 ~~~
 
-`--check` và `--diff` giúp dự đoán thay đổi khi module hỗ trợ; chúng không thay thế kiểm thử đầy đủ trên máy thật hoặc môi trường thử nghiệm.
+`--check` and `--diff` help predict changes when modules support them; they do not replace full testing on real machines or a staging environment.
 
-## 9. Các tình huống dễ sai và cách nhận diện
+## 9. Common Pitfalls and How to Identify Them
 
-| Tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Situation | Common cause | Resolution |
 |---|---|---|
-| `hosts: all` chọn cả bastion và database | `all` chứa mọi host inventory | Chọn nhóm chức năng cụ thể hoặc dùng `--limit` |
-| `ungrouped` rỗng dù inventory có nhiều host | Tất cả host đã thuộc ít nhất một nhóm khác | Kiểm tra `--graph`; đây thường là trạng thái bình thường |
-| `ungrouped` vẫn chứa một host “đã có trong all” | `all` không được tính là nhóm chức năng khác | Thêm host vào nhóm phù hợp, như `bastion` |
-| `ungrouped` không chứa `db01` dù host không thuộc `web` | `db01` đã thuộc nhóm `database` | Dùng pattern `all:!web` nếu muốn tập “không thuộc web” |
-| `--limit 192.0.2.11` không chọn `web01` | Pattern thường so với inventory hostname/nhóm | Dùng `--limit web01` |
-| Đổi IP nhưng host vars vẫn có hiệu lực | Host vars gắn với alias `web01` | Đây là hành vi mong đợi khi tên logic không đổi |
-| Hai alias có cùng `ansible_host` khiến máy nhận task hai lần | Ansible xem hai alias là hai host logic | Chuẩn hóa tên host, loại alias trùng không cần thiết |
-| `inventory_hostname` khác hostname trên máy | Alias được đặt độc lập với hostname hệ điều hành | Dùng facts nếu thật sự cần hostname hệ điều hành |
-| `group_vars/ungrouped.yml` không tác động lên `web01` | `web01` đã thuộc nhóm `web` | Đặt biến ở nhóm `web`, `all` hoặc host tùy mục đích |
-| Không thấy `web01` trong `ansible --list-hosts` | Dùng sai nguồn inventory hoặc sai host pattern | Kiểm tra `-i`, `--graph` và tên alias |
+| `hosts: all` selects bastion and database too | `all` contains every inventory host | Select a specific functional group or use `--limit` |
+| `ungrouped` is empty even with many hosts | All hosts belong to at least one other group | Check `--graph`; this is usually normal |
+| `ungrouped` still contains a host "already in all" | `all` does not count as another functional group | Add the host to a proper group, such as `bastion` |
+| `ungrouped` does not contain `db01` though it's not in `web` | `db01` already belongs to `database` | Use pattern `all:!web` if you want the "not in web" set |
+| `--limit 192.0.2.11` does not select `web01` | Patterns normally match inventory hostnames/groups | Use `--limit web01` |
+| IP changes but host vars still take effect | Host vars are tied to alias `web01` | Expected behavior when the logical name stays the same |
+| Two aliases share `ansible_host`, causing machine to run tasks twice | Ansible treats two aliases as two logical hosts | Standardize host names, remove unnecessary duplicate aliases |
+| `inventory_hostname` differs from machine hostname | Alias was chosen independently of OS hostname | Use facts if you actually need the OS hostname |
+| `group_vars/ungrouped.yml` has no effect on `web01` | `web01` already belongs to `web` | Place variable in `web`, `all`, or host vars as needed |
+| `web01` missing from `ansible --list-hosts` | Wrong inventory source or wrong host pattern | Check `-i`, `--graph`, and alias name |
 
-## 10. Bài thực hành nhỏ: kiểm tra tác động của phân nhóm
+## 10. Mini Lab: Testing the Effect of Grouping
 
-Bạn có thể luyện tập với dữ liệu minh họa ở mục 2 mà **không cần kết nối SSH**:
+You can practice with the illustrative data in section 2 **without needing SSH connectivity**:
 
-1. Tạo `inventory.yml` chứa `web01`, `web02`, `db01` và `jump01` như ví dụ.
-2. Chạy `ansible-inventory -i inventory.yml --graph` để xác nhận `ungrouped` chứa `jump01`.
-3. Chạy `ansible -i inventory.yml all --list-hosts` và `ansible -i inventory.yml ungrouped --list-hosts` để so sánh hai tập host.
-4. Thêm nhóm `bastion` với host `jump01`. Có thể giữ nguyên `ansible_host: 192.0.2.30`; điểm thay đổi chính là **thành viên nhóm**.
-5. Chạy lại hai lệnh liệt kê. `all` vẫn gồm bốn host; `ungrouped` lúc này không còn `jump01`.
-6. Dùng `ansible-inventory -i inventory.yml --host web01` để xác nhận alias `web01` ánh xạ tới `192.0.2.11`.
-7. Thử `ansible -i inventory.yml web01 --list-hosts` và so sánh với pattern theo IP để kiểm chứng sự khác nhau giữa **định danh** và **địa chỉ kết nối**.
+1. Create `inventory.yml` containing `web01`, `web02`, `db01`, and `jump01` as in the example.
+2. Run `ansible-inventory -i inventory.yml --graph` to confirm `ungrouped` contains `jump01`.
+3. Run `ansible -i inventory.yml all --list-hosts` and `ansible -i inventory.yml ungrouped --list-hosts` to compare the two host sets.
+4. Add a `bastion` group with host `jump01`. You can keep `ansible_host: 192.0.2.30`; the main change is **group membership**.
+5. Run the two listing commands again. `all` still includes four hosts; `ungrouped` now no longer contains `jump01`.
+6. Use `ansible-inventory -i inventory.yml --host web01` to confirm alias `web01` maps to `192.0.2.11`.
+7. Try `ansible -i inventory.yml web01 --list-hosts` and compare with a pattern using the IP to verify the difference between **identifier** and **connection address**.
 
-Qua bài tập này, bạn có thể tự giải thích: **`all` trả lời “toàn bộ inventory có gì?”, `ungrouped` trả lời “host nào chưa nằm trong nhóm khác?”, còn host alias trả lời “Ansible gọi host là gì?”**. Khi ba khái niệm được dùng đúng, các playbook, role và biến theo môi trường sẽ chọn đúng máy và giữ nguyên ý nghĩa dù địa chỉ kết nối thay đổi.
+Through this exercise, you can explain in your own words: **`all` answers “what is in the entire inventory?”, `ungrouped` answers “which hosts are not in any other group?”, and host alias answers “what does Ansible call the host?”**. When these three concepts are used properly, playbooks, roles, and environment variables select the right machines and preserve their meaning even when connection addresses change.

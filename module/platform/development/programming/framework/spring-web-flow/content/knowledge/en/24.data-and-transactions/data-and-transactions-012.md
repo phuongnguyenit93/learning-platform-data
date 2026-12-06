@@ -1,43 +1,43 @@
-# Khóa lạc quan và xung đột chỉnh sửa giữa nhiều người dùng
+# Optimistic Locking and Concurrent Edit Conflicts Across Users
 
-Trong chương **Dữ liệu và giao dịch**, khóa lạc quan (optimistic locking) giúp phát hiện trường hợp nhiều người cùng chỉnh sửa một bản ghi trong khoảng thời gian chồng lấn. Thay vì giữ khóa cơ sở dữ liệu trong suốt lúc người dùng mở form và suy nghĩ, ứng dụng ghi nhận phiên bản dữ liệu khi bắt đầu chỉnh sửa rồi kiểm tra lại phiên bản đó khi lưu. Nếu một người khác đã cập nhật bản ghi trước, thao tác lưu dựa trên phiên bản cũ bị từ chối và ứng dụng có thể yêu cầu người dùng tải lại hoặc hợp nhất thay đổi.
+In the **Data and Transactions** chapter, optimistic locking helps detect when multiple users edit the same record over overlapping periods. Instead of holding a database lock while users open a form and think, the application records the data version when editing starts and re-checks that version when saving. If someone else updated the record first, a save based on the stale version is rejected and the application can ask the user to reload or merge changes.
 
-Module `SPRING_WEB_FLOW` dùng state, event, transition và subflow để mô hình hóa hành trình web nhiều bước; đồng thời thực hành form binding, validation, quản lý scope và phiên, tích hợp Spring MVC, kiểm thử và phục hồi luồng khi có lỗi. Với hành trình có thể kéo dài qua nhiều request, khóa lạc quan đặc biệt hữu ích: flow giữ bản nháp và phiên bản đã đọc, còn service kiểm tra xung đột trong transaction khi ghi dữ liệu.
+The `SPRING_WEB_FLOW` module uses states, events, transitions, and subflows to model multi-step web journeys, alongside form binding, validation, scope and session management, Spring MVC integration, testing, and error recovery. For journeys spanning multiple requests, optimistic locking is especially useful: the flow holds the draft and the read version, while the service verifies conflicts inside a transaction when persisting data.
 
-## 1. Vì sao cần phát hiện chỉnh sửa đồng thời?
+## 1. Why detect concurrent edits?
 
-Giả sử hai nhân viên cùng mở hồ sơ khách hàng có địa chỉ `12 Nguyễn Huệ`.
+Suppose two staff members both open a customer profile whose address is `12 Nguyễn Huệ`.
 
-1. Nhân viên A mở hồ sơ và nhận dữ liệu hiện tại.
-2. Nhân viên B cũng mở hồ sơ đó trước khi A lưu.
-3. B sửa địa chỉ thành `15 Nguyễn Huệ` và lưu thành công.
-4. A vẫn đang nhìn dữ liệu cũ, sửa số điện thoại rồi gửi toàn bộ form.
+1. Staff A opens the profile and receives the current data.
+2. Staff B also opens that profile before A saves.
+3. B edits the address to `15 Nguyễn Huệ` and saves successfully.
+4. A, still looking at stale data, edits the phone number and submits the entire form.
 
-Nếu ứng dụng chỉ cập nhật theo ID mà không kiểm tra phiên bản, thao tác của A có thể ghi đè địa chỉ mới của B bằng địa chỉ cũ. Đây là lost update: một cập nhật hợp lệ đã bị mất do một người dùng lưu dữ liệu được đọc từ trước.
+If the application updates solely by ID without checking the version, A's save can overwrite B's new address with the old address. This is a lost update: a valid update is lost because another user saved data read earlier.
 
-Khóa lạc quan phát hiện tình huống này tại thời điểm ghi. Ứng dụng có thể từ chối cập nhật của A, giữ lại nội dung A vừa nhập và cho A xem dữ liệu mới nhất trước khi quyết định hợp nhất. Cơ chế này không ngăn người dùng cùng mở một bản ghi; nó bảo vệ tính nhất quán khi họ lưu.
+Optimistic locking detects this situation at write time. The application can reject A's update, retain what A entered, and show A the latest data before deciding how to merge. This mechanism does not prevent users from opening the same record simultaneously; it protects consistency when they save.
 
-## 2. Cơ chế hoạt động của khóa lạc quan
+## 2. How optimistic locking works
 
-Mỗi bản ghi có một trường phiên bản. Khi đọc dữ liệu, ứng dụng nhận cả nội dung và phiên bản hiện tại. Khi cập nhật, câu lệnh ghi chỉ thành công nếu phiên bản trong cơ sở dữ liệu vẫn bằng phiên bản mà thao tác đã đọc. Nếu một transaction khác đã cập nhật bản ghi, phiên bản không còn khớp và thao tác hiện tại bị phát hiện là xung đột.
+Each record carries a version field. When reading data, the application receives both the content and the current version. When updating, the write succeeds only if the database version still equals the version the operation read. If another transaction modified the record, the version no longer matches and the current operation is detected as a conflict.
 
-Ví dụ theo trình tự:
+Sequence example:
 
 ```mermaid
 sequenceDiagram
-    participant A as Người dùng A
-    participant B as Người dùng B
+    participant A as User A
+    participant B as User B
     participant DB as Database
-    A->>DB: Đọc hồ sơ, version 7
-    B->>DB: Đọc hồ sơ, version 7
-    B->>DB: Cập nhật với version 7
-    DB-->>B: Thành công, version thành 8
-    A->>DB: Cập nhật với version 7
-    DB-->>A: Không khớp version, báo xung đột
-    Note over A,DB: A tải dữ liệu mới hoặc hợp nhất thay đổi rồi lưu lại
+    A->>DB: Read profile, version 7
+    B->>DB: Read profile, version 7
+    B->>DB: Update with version 7
+    DB-->>B: Success, version becomes 8
+    A->>DB: Update with version 7
+    DB-->>A: Version mismatch, report conflict
+    Note over A,DB: A loads fresh data or merges changes, then saves again
 ```
 
-Về khái niệm, câu lệnh cập nhật tương đương:
+Conceptually, the update statement corresponds to:
 
 ```sql
 UPDATE customer
@@ -46,13 +46,13 @@ UPDATE customer
    AND version = ?;
 ```
 
-Đây là SQL minh họa, không phải cam kết về câu lệnh chính xác mà mọi JPA provider sinh ra. Nếu số dòng được cập nhật bằng 0, bản ghi có thể đã bị xóa hoặc phiên bản đã thay đổi; provider nhận diện điều kiện optimistic lock không còn thỏa mãn và báo lỗi. Câu lệnh thực tế có thể có thêm cột, tham số hoặc cách tăng phiên bản khác.
+This is illustrative SQL, not a guarantee of the exact statement generated by every JPA provider. If the affected row count is 0, the record may have been deleted or its version changed; the provider recognizes that the optimistic lock condition is no longer met and raises an error. Real statements may include additional columns, parameters, or different version increments.
 
-Khóa được kiểm tra trong transaction cập nhật, không giữ một khóa cơ sở dữ liệu suốt thời gian người dùng đi qua nhiều màn hình. Vì vậy, hai người có thể cùng đọc dữ liệu; chỉ một cập nhật dựa trên cùng phiên bản có thể thắng.
+The lock is checked inside the update transaction rather than holding a database lock across multiple screens. Thus, two users can read data concurrently; only one update against the same version can win.
 
-## 3. Dùng `@Version` với JPA
+## 3. Using `@Version` with JPA
 
-JPA hỗ trợ optimistic locking qua thuộc tính được đánh dấu `@Version`. Provider quản lý giá trị phiên bản và dùng nó để phát hiện cập nhật đồng thời.
+JPA supports optimistic locking through a property annotated with `@Version`. The provider manages the version value and uses it to detect concurrent updates.
 
 ```java
 import jakarta.persistence.Entity;
@@ -76,23 +76,23 @@ public class Customer {
 }
 ```
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Mỗi entity cần một thuộc tính phiên bản được provider quản lý.
-- Với ứng dụng thông thường, `Long` hoặc `Integer` là kiểu phiên bản dễ theo dõi.
-- Không tự tăng hoặc ghi đè trường `version` trong logic form hay service; provider chịu trách nhiệm cập nhật nó.
-- Không bind trường phiên bản từ form như một thuộc tính người dùng được quyền chỉnh sửa.
-- Giá trị version là dấu mốc đồng bộ dữ liệu, không phải cơ chế xác thực hoặc phân quyền.
+- Each entity needs a provider-managed version property.
+- For typical applications, `Long` or `Integer` is easy to track.
+- Never manually increment or overwrite the `version` field in form or service logic; the provider is responsible for updating it.
+- Never bind the version field from a form as a user-editable property.
+- The version value is a data-synchronization marker, not an authentication or authorization mechanism.
 
-Khi transaction cập nhật entity, JPA provider kiểm tra phiên bản đọc được. Nếu phiên bản hiện tại ở database không còn khớp, provider ném `OptimisticLockException` hoặc một ngoại lệ liên quan theo provider và thời điểm phát hiện. Khi dùng Spring ORM/Spring Data, lỗi có thể được chuyển thành `ObjectOptimisticLockingFailureException` hoặc một kiểu `OptimisticLockingFailureException` phù hợp.
+When a transaction updates the entity, the JPA provider checks the read version. If the current database version no longer matches, the provider throws `OptimisticLockException` or a related exception depending on the provider and detection point. With Spring ORM/Spring Data, the error may be translated into `ObjectOptimisticLockingFailureException` or an appropriate `OptimisticLockingFailureException` subtype.
 
-`@Version` bảo vệ các thao tác cập nhật entity được thực hiện qua cơ chế persistence có tham gia optimistic locking. Các câu lệnh bulk JPQL, native SQL hoặc cập nhật trực tiếp ngoài JPA có thể bỏ qua cơ chế này nếu không tự kiểm tra và cập nhật version. Hãy rà soát mọi đường ghi vào cùng bảng để không tạo ra một lối cập nhật không có kiểm soát phiên bản.
+`@Version` protects entity updates executed through persistence operations that participate in optimistic locking. Bulk JPQL statements, native SQL, or direct updates outside JPA can bypass this mechanism unless they check and update the version themselves. Audit all write paths touching the same table so no unversioned update path sneaks in.
 
-## 4. Đặt transaction tại service layer
+## 4. Placing transactions at the service layer
 
-Một lần lưu nên được thực hiện trong transaction ngắn, bao gồm tải entity hiện tại, kiểm tra quyền, kiểm tra phiên bản, áp dụng thay đổi và flush/commit. Không mở transaction rồi giữ nó trong suốt thời gian người dùng nhập form; thời gian chờ của con người có thể kéo dài và sẽ giữ tài nguyên database không cần thiết.
+A save should run inside a short transaction encompassing loading the current entity, checking permissions, verifying version, applying changes, and flushing/committing. Do not open a transaction and hold it across form-entry time; human wait times can stretch long and tie up database resources needlessly.
 
-Ví dụ service:
+Service example:
 
 ```java
 @Service
@@ -111,7 +111,7 @@ public class CustomerService {
         Customer customer = repository.findById(customerId)
                 .orElseThrow(() -> new CustomerNotFoundException(customerId));
 
-        // Authorization phải được kiểm tra bằng người dùng hiện tại.
+        // Authorization must be checked against the current user.
         authorizeEdit(customer);
 
         if (!Objects.equals(expectedVersion, customer.getVersion())) {
@@ -121,31 +121,31 @@ public class CustomerService {
         customer.setAddress(draft.getAddress());
         customer.setPhone(draft.getPhone());
 
-        // Flush sớm để phát hiện optimistic-lock conflict trong lời gọi này.
+        // Flush early to detect optimistic-lock conflicts within this call.
         repository.flush();
     }
 }
 ```
 
-Đoạn mã giả định repository hỗ trợ `flush()` như Spring Data JPA `JpaRepository`. Nếu dùng JPA thuần, có thể gọi `EntityManager.flush()`. Việc so sánh `expectedVersion` phát hiện bản ghi đã thay đổi trước khi service tải entity hiện tại. `@Version` vẫn cần thiết vì một transaction khác có thể cập nhật sau lần đọc và trước lần flush của transaction này.
+This snippet assumes the repository supports `flush()` like Spring Data JPA's `JpaRepository`. With plain JPA, you can call `EntityManager.flush()`. Comparing `expectedVersion` detects changes made before the service loaded the current entity. `@Version` is still essential because another transaction could commit between this transaction's read and its flush.
 
-`flush()` đồng bộ thay đổi đang chờ xuống database trong transaction; nó không thay thế commit. Transaction interceptor có thể phát hiện thêm lỗi khi commit. Vì vậy, nơi gọi service qua Spring proxy cần xử lý ngoại lệ phát sinh từ toàn bộ lời gọi transactional, bao gồm cả lỗi xảy ra khi transaction hoàn tất.
+`flush()` synchronizes pending changes to the database within the transaction; it does not replace commit. The transaction interceptor may still surface errors on commit. Therefore, callers invoking the service through a Spring proxy must handle exceptions thrown by the entire transactional invocation, including commit-time failures.
 
-Không nhận `customerId`, version hoặc dữ liệu form rồi cập nhật thẳng mà bỏ qua kiểm tra quyền. Người dùng có thể sửa ID trong request; service phải tải tài nguyên đáng tin cậy và xác minh người dùng hiện tại có quyền thay đổi tài nguyên đó.
+Never accept `customerId`, version, or form data and update directly without checking permissions. A user can tamper with the ID in the request; the service must load the authoritative resource and verify the current user is authorized to modify it.
 
-## 5. Không giữ JPA entity được quản lý qua nhiều bước flow
+## 5. Do not retain managed JPA entities across flow steps
 
-Spring Web Flow có thể giữ dữ liệu trong `flowScope` qua nhiều request. Tuy nhiên, một JPA entity được quản lý bởi persistence context có vòng đời gắn với transaction/session của ORM. Giữ entity đó trong flow scope qua nhiều request có thể tạo ra đối tượng detached, dữ liệu cũ, lazy-loading lỗi hoặc hành vi khó dự đoán khi merge.
+Spring Web Flow can keep data in `flowScope` across requests. However, a JPA entity managed by a persistence context has a lifecycle tied to an ORM transaction/session. Holding that entity in flow scope across requests can lead to detached objects, stale data, lazy-loading failures, or unpredictable merge behavior.
 
-Một thiết kế phù hợp hơn:
+A better design:
 
-1. Khi bắt đầu chỉnh sửa, service đọc entity trong transaction và chuyển thành DTO/bản nháp.
-2. Flow giữ bản nháp cùng `expectedVersion` trong `flowScope`.
-3. Người dùng sửa dữ liệu qua một hoặc nhiều view state.
-4. Khi người dùng lưu, flow gửi ID, version đã đọc và bản nháp tới service.
-5. Service tải lại entity trong transaction mới, kiểm tra quyền và version, áp dụng các trường được phép rồi lưu.
+1. When editing starts, the service reads the entity inside a transaction and converts it into a DTO/draft.
+2. The flow stores the draft together with `expectedVersion` in `flowScope`.
+3. The user edits data across one or more view states.
+4. When the user saves, the flow passes the ID, read version, and draft to the service.
+5. The service reloads the entity in a fresh transaction, verifies permissions and version, applies allowed fields, and persists.
 
-Ví dụ form object:
+Form object example:
 
 ```java
 public class CustomerEditDraft {
@@ -157,21 +157,21 @@ public class CustomerEditDraft {
 }
 ```
 
-Flow có thể giữ:
+The flow can keep:
 
 ```text
 flowScope.editDraft       -> CustomerEditDraft
-flowScope.expectedVersion -> version đọc khi bắt đầu chỉnh sửa
-flowScope.originalSnapshot -> dữ liệu gốc dùng để so sánh khi hợp nhất
+flowScope.expectedVersion -> version read when editing started
+flowScope.originalSnapshot -> original data for comparison during merge
 ```
 
-Không đưa `expectedVersion` vào danh sách property được bind từ trình duyệt. Giữ nó ở flow scope do máy chủ quản lý hoặc trong một token có tính toàn vẹn được xác minh. Nếu version được gửi từ client, nó chỉ là dữ liệu đầu vào cần kiểm tra; không được coi là bằng chứng người dùng có quyền sửa bản ghi.
+Do not put `expectedVersion` on the browser-bindable property allowlist. Keep it in server-managed flow scope or in an integrity-verified token. If a version comes from the client, treat it strictly as input to verify—never as proof that the user has permission to edit the record.
 
-## 6. Xử lý optimistic-lock conflict trong Spring Web Flow
+## 6. Handling optimistic-lock conflicts in Spring Web Flow
 
-Khi lưu, service có thể phát hiện version đã thay đổi và báo một kết quả xung đột. Flow nên chuyển tới state giải thích tình huống, giữ lại bản nháp người dùng vừa nhập và cho phép họ quyết định cách tiếp tục.
+On save, the service may detect that the version changed and report a conflict outcome. The flow should transition to a state explaining the situation, preserve the user's draft edits, and let them choose how to proceed.
 
-Ví dụ flow:
+Flow example:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -199,9 +199,9 @@ Ví dụ flow:
 </flow>
 ```
 
-Các state `reloadLatest` và `prepareMerge` đại diện cho các bước xử lý tiếp theo cần được định nghĩa trong flow thực tế. Điều quan trọng ở đây là event `conflict` có một nhánh riêng; flow không báo thành công khi service từ chối cập nhật do version cũ.
+The `reloadLatest` and `prepareMerge` states represent follow-up processing steps to define in a real flow. The key point here is that the `conflict` event has its own dedicated branch; the flow never reports success when the service rejects an update due to a stale version.
 
-Action có thể bắt lỗi từ lời gọi service transactional và chuyển nó thành event:
+An action can catch failures from the transactional service call and translate them into an event:
 
 ```java
 public Event save(RequestContext context) {
@@ -223,130 +223,130 @@ public Event save(RequestContext context) {
 }
 ```
 
-Đây là ví dụ về adapter action; import, cách tạo `Event` và API `RequestContext` phải khớp phiên bản Spring Web Flow. Điểm quan trọng về transaction là action gọi service qua Spring proxy. Lỗi khi transaction kết thúc có thể được ném ra ở ranh giới lời gọi đó, vì vậy bắt exception bên ngoài lời gọi service giúp flow nhận được cả lỗi flush/commit. Không bắt rồi nuốt lỗi bên trong một method transactional trước khi transaction interceptor hoàn tất.
+This is an action adapter example; imports, `Event` construction, and `RequestContext` APIs must match your Spring Web Flow version. The crucial transaction detail is that the action calls the service through a Spring proxy. Errors when the transaction closes can be thrown at that call boundary, so catching exceptions outside the service call lets the flow catch flush/commit failures too. Never catch and swallow errors inside a transactional method before the transaction interceptor completes.
 
-Trong ứng dụng thực tế, nên chuẩn hóa ngoại lệ persistence thành một kết quả xung đột có ý nghĩa ở application boundary. Chỉ chuyển những lỗi optimistic lock đã nhận diện được sang event `conflict`; các lỗi database không liên quan hoặc lỗi lập trình cần đi theo cơ chế exception handling phù hợp.
+In real applications, normalize persistence exceptions into meaningful conflict outcomes at the application boundary. Map only recognized optimistic lock errors to the `conflict` event; unrelated database failures or programming bugs should follow proper exception handling.
 
-## 7. Chọn cách giải quyết xung đột
+## 7. Choosing a conflict-resolution strategy
 
-Khi flow phát hiện xung đột, không nên tự động ghi lại toàn bộ bản nháp cũ lên dữ liệu mới nhất. Cần cho người dùng biết dữ liệu đã thay đổi và đưa ra lựa chọn phù hợp với mức độ quan trọng của nghiệp vụ.
+When a flow detects a conflict, do not automatically overwrite the latest data with the entire stale draft. Inform the user that the data changed and present choices fitting the business criticality.
 
-| Cách xử lý | Hành vi | Phù hợp khi |
+| Strategy | Behavior | When suitable |
 |---|---|---|
-| Tải lại dữ liệu mới nhất | Bỏ bản nháp cũ sau khi thông báo và tải phiên bản hiện tại | Người dùng có thể nhập lại hoặc thay đổi cũ không quan trọng |
-| Xem khác biệt | Hiển thị giá trị lúc mở, giá trị người dùng vừa nhập và giá trị mới nhất | Cần hiểu thay đổi nào đã xảy ra trước khi quyết định |
-| Hợp nhất có chọn lọc | Áp dụng các trường người dùng thay đổi lên bản ghi mới nhất sau khi kiểm tra xung đột từng trường | Các thay đổi độc lập có thể kết hợp an toàn |
-| Hủy thao tác | Giữ dữ liệu hiện tại trong hệ thống và kết thúc flow chỉnh sửa | Không thể hợp nhất an toàn hoặc người dùng không muốn tiếp tục |
-| Yêu cầu hỗ trợ/phê duyệt | Chuyển tới quy trình xử lý thủ công | Dữ liệu có rủi ro cao hoặc cần quyết định nghiệp vụ |
+| Reload latest data | Discard stale draft after notifying and load current version | User can re-enter or old edits are minor |
+| Show diff | Display initial value, user's entered value, and latest value | User needs to understand what changed before deciding |
+| Selective merge | Apply user-changed fields onto the latest record after per-field conflict checks | Independent edits can be combined safely |
+| Cancel operation | Keep current system data and exit the edit flow | Safe merge is impossible or user opts out |
+| Request support/approval | Route to a manual resolution workflow | High-risk data or requires business judgment |
 
-Một cách hợp nhất thường dùng là so sánh ba phiên bản:
+A common merge technique compares three versions:
 
-- **Bản gốc:** dữ liệu người dùng đã đọc khi bắt đầu chỉnh sửa.
-- **Bản người dùng:** các giá trị họ vừa nhập.
-- **Bản mới nhất:** dữ liệu hiện tại trong database.
+- **Base version:** data the user read when starting to edit.
+- **User version:** values the user just entered.
+- **Latest version:** current data in the database.
 
-Nếu A đổi số điện thoại còn B đổi địa chỉ, ứng dụng có thể áp dụng cả hai thay đổi lên bản mới nhất. Nếu A và B cùng đổi địa chỉ, cần cho người dùng chọn giá trị hoặc áp dụng quy tắc nghiệp vụ đã định nghĩa. Không nên tự động chọn bản người dùng cuối cùng mà không thông báo.
+If A changed the phone number while B changed the address, the application can safely apply both edits to the latest record. If both A and B changed the address, let the user choose a value or apply an explicit business rule. Never silently pick the last user's copy without notice.
 
-Sau khi hợp nhất, service vẫn phải tải entity mới nhất, xác minh quyền, áp dụng các trường được phép, kiểm tra invariant và ghi trong transaction với `@Version`. Một cập nhật khác có thể xảy ra trong lúc người dùng xem màn hình xung đột, nên lần lưu sau vẫn có thể phát sinh conflict mới.
+After merging, the service must still load the latest entity, check permissions, apply allowed fields, verify invariants, and persist inside a transaction with `@Version`. Another update could arrive while the user views the conflict screen, so the subsequent save can still trigger a fresh conflict.
 
-## 8. Không retry mù quáng
+## 8. Do not retry blindly
 
-Retry tự động chỉ phù hợp nếu thao tác có thể chạy lại an toàn và dữ liệu có thể được tính lại mà không ghi đè thay đổi của người khác. Với form chỉnh sửa, việc tự động tải lại entity rồi áp toàn bộ bản nháp cũ lên có thể tái tạo lost update mà khóa lạc quan vừa ngăn chặn.
+Automatic retries are safe only if the operation is idempotent and data can be recomputed without overwriting someone else's edits. For edit forms, automatically reloading the entity and blindly re-applying the entire stale draft recreates the exact lost update optimistic locking exists to prevent.
 
-Nếu ứng dụng muốn retry sau khi conflict:
+If an application wants to retry after a conflict:
 
-1. Tải lại dữ liệu mới nhất trong transaction mới.
-2. So sánh bản gốc, bản người dùng và bản mới nhất.
-3. Xác định trường nào chỉ một bên thay đổi và trường nào xung đột.
-4. Áp dụng quy tắc hợp nhất hoặc yêu cầu người dùng quyết định.
-5. Chạy lại validation và kiểm tra nghiệp vụ.
-6. Ghi với version mới; nếu có cập nhật đồng thời khác, xử lý conflict lần nữa.
+1. Reload the latest data in a fresh transaction.
+2. Compare base, user, and latest versions.
+3. Determine which fields changed on only one side and which conflict.
+4. Apply merge rules or ask the user to decide.
+5. Re-run validation and business checks.
+6. Persist with the new version; if another concurrent update occurred, handle conflict again.
 
-Với thao tác có side effect như gửi thanh toán, tạo đơn hoặc phát thông báo, cần idempotency key và ranh giới transaction phù hợp. Chỉ phát sự kiện sau khi cập nhật dữ liệu đã commit; transactional outbox là một lựa chọn khi cần bảo đảm sự kiện được phát nhất quán với thay đổi database.
+For operations with side effects such as submitting payments, creating orders, or sending notifications, enforce idempotency keys and clean transaction boundaries. Emit events only after the data update commits; a transactional outbox is one option when event publishing must stay consistent with database writes.
 
-## 9. Khóa lạc quan và khóa bi quan
+## 9. Optimistic locking vs. pessimistic locking
 
-Khóa lạc quan phù hợp khi xung đột không thường xuyên và nhiều người chủ yếu đọc dữ liệu. Nó cho phép các request cùng làm việc, chỉ phát hiện xung đột khi ghi. Khóa bi quan (pessimistic locking) yêu cầu database khóa bản ghi trong transaction để hạn chế transaction khác cập nhật đồng thời.
+Optimistic locking fits when conflicts are infrequent and workloads are mostly reads. It lets requests work concurrently, detecting conflicts only at write time. Pessimistic locking asks the database to lock rows inside a transaction to restrict concurrent updates by other transactions.
 
-| Tiêu chí | Khóa lạc quan | Khóa bi quan |
+| Criterion | Optimistic locking | Pessimistic locking |
 |---|---|---|
-| Thời điểm phát hiện/chặn | Phát hiện khi cập nhật hoặc flush/commit | Khóa trong transaction khi đọc/ghi theo chế độ lock |
-| Giữ khóa trong lúc người dùng nhập form | Không | Không nên giữ transaction/lock qua thời gian người dùng suy nghĩ |
-| Hành vi khi xung đột | Một cập nhật thất bại, cần tải lại hoặc hợp nhất | Transaction khác có thể phải chờ hoặc bị timeout/deadlock tùy DB và cấu hình |
-| Phù hợp | Đọc nhiều, xung đột ít, có thể xử lý conflict | Xung đột thường xuyên hoặc cần tuần tự hóa thao tác ngắn trong transaction |
-| Chi phí | Cần thiết kế đường xử lý conflict | Tăng cạnh tranh khóa và nguy cơ chờ/deadlock |
+| When detected/blocked | Detected at update or flush/commit | Locked inside transaction during read/write per lock mode |
+| Lock held during user form entry | No | Never hold transactions/locks across user think time |
+| Behavior on conflict | One update fails, requires reload or merge | Other transactions may wait or time out/deadlock depending on DB/config |
+| Best suited for | Read-heavy, low conflict, conflict resolution supported | Frequent conflicts or short critical sections inside a transaction |
+| Cost | Must design conflict-resolution paths | Increases lock contention and wait/deadlock risk |
 
-Không dùng pessimistic lock để giữ hồ sơ trong suốt một flow nhiều bước. Nếu cần khóa bi quan, hãy giới hạn trong một transaction ngắn quanh thao tác nghiệp vụ cần bảo vệ. Với phần lớn form web, optimistic locking thường phù hợp hơn vì không giữ khóa trong lúc người dùng đi qua nhiều màn hình.
+Do not use a pessimistic lock to hold a record across a multi-step flow. When pessimistic locking is needed, confine it to a short transaction wrapping the protected business operation. For most web forms, optimistic locking is more suitable because it holds no locks while users move across screens.
 
-## 10. Kiểm thử xung đột giữa nhiều flow execution
+## 10. Testing conflicts across multiple flow executions
 
-Kiểm thử cần mô phỏng hai execution độc lập cùng đọc một phiên bản rồi lần lượt lưu. Một test đơn lẻ chỉ gọi service hai lần tuần tự với dữ liệu mới có thể không tái hiện tình huống stale version.
+Tests must simulate two independent executions reading the same version and saving sequentially. A single test calling the service twice in a row with fresh data may fail to reproduce stale-version behavior.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Tạo entity mới | Version được khởi tạo theo provider; ứng dụng không tự gán version |
-| Một người cập nhật | Dữ liệu lưu thành công và version được tăng tự động |
-| Hai người cùng đọc version N | Cả hai nhận cùng version ban đầu |
-| Người A lưu trước | A thành công; database chuyển sang version N+1 |
-| Người B lưu bằng version N | B nhận conflict; dữ liệu của A không bị ghi đè |
-| Flow B chuyển tới conflict state | Bản nháp B vẫn được giữ để người dùng xem xét |
-| Người dùng chọn reload | Flow tải dữ liệu mới nhất và bỏ/đặt lại bản nháp theo xác nhận |
-| Người dùng hợp nhất | Chỉ trường được chọn được áp dụng; invariant được kiểm tra lại |
-| Xung đột xảy ra tại flush/commit | Exception được chuyển thành event conflict, không báo success |
-| Có side effect sau lưu | Không phát side effect khi transaction cập nhật thất bại; retry không tạo bản ghi trùng |
+| Create new entity | Version initialized by provider; app does not assign version manually |
+| Single-user update | Data saves cleanly and version increments automatically |
+| Two users read version N | Both receive the same initial version |
+| User A saves first | A succeeds; database moves to version N+1 |
+| User B saves with version N | B gets conflict; A's data is not overwritten |
+| Flow B moves to conflict state | B's draft is preserved for user review |
+| User chooses reload | Flow loads latest data and discards/resets draft per confirmation |
+| User merges | Only selected fields apply; invariants are re-verified |
+| Conflict at flush/commit | Exception maps to `conflict` event, never reports success |
+| Post-save side effects | No side effects emitted when update transaction fails; retry creates no duplicates |
 
-Có thể dùng hai transaction/persistence context độc lập trong integration test: cả hai đọc cùng version, transaction thứ nhất commit, transaction thứ hai cố cập nhật entity cũ rồi xác minh optimistic-lock exception. Không dùng chung một persistence context cho cả hai nhánh vì cache cấp một có thể che khuất hành vi đọc đồng thời.
+In integration tests, use two independent transactions/persistence contexts: both read the same version, the first transaction commits, the second tries to update the stale entity, and the test asserts an optimistic-lock exception. Never share one persistence context across both branches, as the first-level cache can mask concurrent read behavior.
 
-Với Spring Web Flow, kiểm thử hai flow execution riêng biệt trong cùng hoặc khác HTTP session tùy kịch bản. Xác minh mỗi execution giữ `expectedVersion` và bản nháp riêng; sau khi một execution lưu thành công, execution còn lại chuyển tới state xung đột khi gửi event lưu.
+With Spring Web Flow, test two distinct flow executions in the same or separate HTTP sessions depending on the scenario. Verify each execution holds its own `expectedVersion` and draft; once one execution saves successfully, the other transitions to the conflict state upon submitting its save event.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-### Bỏ quên `@Version`
+### Forgetting `@Version`
 
-Entity không có thuộc tính version thì JPA không thể dùng cơ chế optimistic locking chuẩn cho entity đó. Thêm `@Version` và kiểm thử câu chuyện hai transaction cùng cập nhật.
+Without a version property on the entity, JPA cannot apply standard optimistic locking to that entity. Add `@Version` and test concurrent updates from two transactions.
 
-### Tự sửa giá trị version
+### Manually modifying the version value
 
-Form hoặc service tự tăng version có thể làm sai cơ chế của provider. Để JPA quản lý trường này và không đưa nó vào whitelist binding.
+Manually incrementing version in forms or services can break the provider's tracking. Let JPA manage this field and exclude it from the binding allowlist.
 
-### Giữ entity detached trong flow scope
+### Holding detached entities in flow scope
 
-Entity được giữ qua nhiều request có thể cũ và không còn gắn với persistence context. Giữ DTO/bản nháp cùng version, tải entity mới trong transaction khi lưu.
+An entity kept across requests can grow stale and lose its persistence context. Keep a DTO/draft alongside the version, and reload the fresh entity inside a transaction when saving.
 
-### Chỉ so sánh version ở giao diện
+### Comparing versions only in the UI
 
-Client có thể gửi request cũ hoặc bỏ qua giao diện. Kiểm tra version phải diễn ra trong service transaction ngay trước khi cập nhật; `@Version` vẫn cần bảo vệ race condition sau lần đọc.
+Clients can submit stale requests or bypass the UI. Version verification must execute inside the service transaction right before updating; `@Version` is still required to guard against races after the read.
 
-### Ghi đè toàn bộ bản ghi sau khi conflict
+### Overwriting the entire record after a conflict
 
-Tải bản mới nhất rồi chép toàn bộ bản nháp cũ lên có thể xóa thay đổi của người khác. Dùng so sánh ba chiều và hợp nhất có chọn lọc.
+Loading the latest record and copying the entire old draft over it can erase another user's edits. Use three-way comparison and selective merging.
 
-### Bắt exception quá sớm hoặc quá muộn
+### Catching exceptions too early or too late
 
-Nếu chỉ bắt trong method transactional, lỗi có thể phát sinh khi proxy commit sau khi method đã trả về. Nếu bắt quá cao và không giữ context, flow có thể mất bản nháp. Bắt tại action boundary quanh lời gọi service transactional, chuẩn hóa loại lỗi và giữ bản nháp an toàn.
+If caught strictly inside a transactional method, errors can still arise when the proxy commits after the method returns. If caught too high without preserving context, the flow may lose the draft. Catch at the action boundary wrapping the transactional service call, normalize the exception type, and keep the draft safe.
 
-### Coi mọi lỗi lưu là optimistic conflict
+### Treating every save failure as an optimistic conflict
 
-Lỗi kết nối, constraint violation, authorization hoặc bug không phải đều là stale version. Chỉ chuyển lỗi optimistic lock đã nhận diện sang nhánh conflict; lỗi khác phải theo chính sách riêng.
+Connection errors, constraint violations, authorization failures, or bugs are not stale-version conflicts. Route only recognized optimistic lock failures to the conflict branch; handle other errors under their own policies.
 
-## 12. Checklist trước khi triển khai
+## 12. Pre-implementation checklist
 
-Trước khi đưa optimistic locking vào flow chỉnh sửa, hãy xác nhận:
+Before introducing optimistic locking into an edit flow, confirm:
 
-1. Entity có trường `@Version` do JPA provider quản lý.
-2. Mọi đường cập nhật dữ liệu đều tuân thủ version; bulk/native update được xử lý riêng.
-3. Khi bắt đầu flow, service trả DTO/bản nháp và version cùng một snapshot nhất quán.
-4. Flow giữ bản nháp và expected version trong scope riêng của execution.
-5. Form không được phép bind trực tiếp trường version hoặc trường do máy chủ quản lý.
-6. Service tải entity mới trong transaction, kiểm tra quyền và expected version trước khi áp dụng thay đổi.
-7. Lần flush/commit được bảo vệ bởi `@Version` để bắt race condition còn lại.
-8. Action chuyển lỗi optimistic lock thành event conflict và giữ lại dữ liệu người dùng.
-9. Màn hình conflict hỗ trợ reload, xem khác biệt, merge hoặc hủy theo quy tắc nghiệp vụ.
-10. Retry có giới hạn, có idempotency khi cần và không ghi đè mù dữ liệu mới nhất.
-11. Integration test mô phỏng hai transaction hoặc hai flow execution cùng sửa một bản ghi.
+1. The entity has a provider-managed `@Version` field.
+2. Every write path respects versioning; bulk/native updates are handled explicitly.
+3. On flow launch, the service returns the DTO/draft and version from one consistent snapshot.
+4. The flow stores the draft and expected version in the execution's own scope.
+5. Forms cannot bind the version field or server-managed fields directly.
+6. The service reloads the current entity in a transaction and checks permissions and expected version before applying changes.
+7. Flush/commit is protected by `@Version` to catch any remaining race window.
+8. The action translates optimistic lock errors into a `conflict` event while preserving user input.
+9. The conflict screen supports reloading, diff viewing, merging, or cancelling per business rules.
+10. Retries are bounded, idempotent where needed, and never blindly overwrite newer data.
+11. Integration tests simulate two transactions or two flow executions editing the same record.
 
-## Kết luận
+## Conclusion
 
-Khóa lạc quan phát hiện cập nhật đồng thời bằng cách so sánh version tại thời điểm ghi. Với JPA, `@Version` cho phép provider quản lý dấu mốc này và báo lỗi khi một transaction cố ghi trên dữ liệu đã bị thay đổi. Cách làm phù hợp với form web nhiều bước vì không cần giữ khóa database trong lúc người dùng suy nghĩ.
+Optimistic locking detects concurrent updates by comparing versions at write time. With JPA, `@Version` lets the provider manage this marker and fail when a transaction tries to write over modified data. This fits multi-step web forms because no database locks are held while the user thinks.
 
-Trong Spring Web Flow, hãy giữ DTO/bản nháp và expected version trong flow scope, tải entity mới trong transaction ngắn khi lưu, rồi chuyển optimistic-lock failure thành nhánh xử lý conflict. Cho người dùng tải lại hoặc hợp nhất thay đổi có kiểm soát; không retry mù quáng hay ghi đè toàn bộ dữ liệu cũ. Kiểm thử hai execution cùng cập nhật sẽ xác nhận hệ thống phát hiện xung đột và bảo toàn thay đổi đã lưu.
+In Spring Web Flow, keep the DTO/draft and expected version in flow scope, reload the fresh entity inside a short transaction on save, and route optimistic-lock failures to a conflict-handling branch. Let users reload or merge changes in a controlled way; never retry blindly or overwrite everything with stale data. Testing two concurrent executions confirms the system detects conflicts and protects persisted edits.

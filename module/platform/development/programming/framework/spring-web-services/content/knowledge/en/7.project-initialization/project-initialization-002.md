@@ -1,32 +1,32 @@
-# Thành phần phụ thuộc cho máy chủ, máy khách, OXM, bảo mật và kiểm thử
+# Dependencies for Server, Client, OXM, Security, and Testing
 
-Khi khởi tạo dự án **Spring Web Services (Spring-WS)**, một lỗi phổ biến là thêm đủ thư viện để chương trình biên dịch nhưng thiếu thành phần cần thiết khi chạy SOAP thật: SOAP message factory, JAXB runtime, WSDL generation, WS-Security hoặc công cụ kiểm thử. Ngược lại, việc thêm mọi starter cùng lúc khiến dependency tree phức tạp, phát sinh xung đột phiên bản và khó xác định thành phần nào đang chịu trách nhiệm cho hành vi của hệ thống.
+When initializing a **Spring Web Services (Spring-WS)** project, a common mistake is adding just enough libraries for the program to compile while missing components required at actual SOAP runtime: the SOAP message factory, JAXB runtime, WSDL generation, WS-Security, or testing tools. Conversely, adding every starter at once complicates the dependency tree, introduces version conflicts, and makes it hard to tell which component is responsible for system behavior.
 
-Trong module **SPRING_WEB_SERVICES**, mục tiêu là xây dựng dịch vụ SOAP theo hướng **contract-first**: thiết kế XSD/WSDL, ánh xạ JAXB, viết endpoint và SOAP client, xử lý Fault, interceptor, XML security, WS-Security và chứng chỉ, rồi kiểm tra tương thích giữa các hệ thống doanh nghiệp. Vì vậy, chọn dependency phải bắt đầu từ **vai trò triển khai** và **hợp đồng tích hợp**, không chỉ từ một danh sách thư viện.
+In the **SPRING_WEB_SERVICES** module, the goal is to build **contract-first** SOAP services: designing XSD/WSDL, JAXB mapping, writing endpoints and SOAP clients, handling Faults, interceptors, XML security, WS-Security, and certificates, and verifying cross-system enterprise compatibility. Therefore, choosing dependencies must start from **deployment roles** and the **integration contract**, not merely from a library list.
 
-Bài này hướng dẫn lựa chọn các phụ thuộc cho **máy chủ**, **máy khách**, **OXM/JAXB**, **bảo mật** và **kiểm thử**, kèm cấu hình Maven/Gradle, ví dụ khởi tạo, các lỗi phụ thuộc thường gặp và cách kiểm chứng từng lớp. Những đoạn cấu hình tập trung vào hệ sinh thái **Spring Boot 3.x / Spring Framework 6 / Spring-WS 4.x / Java 17 trở lên** để minh họa quy tắc Jakarta. Khi làm trên nhánh phiên bản khác, phải xác nhận ma trận tương thích và API của phiên bản thực tế trước khi sao chép.
+This lesson guides you through choosing dependencies for the **server**, **client**, **OXM/JAXB**, **security**, and **testing**, along with Maven/Gradle configurations, initialization examples, common dependency pitfalls, and how to verify each layer. The configuration snippets focus on the **Spring Boot 3.x / Spring Framework 6 / Spring-WS 4.x / Java 17+** ecosystem to illustrate Jakarta rules. When working on a different version branch, confirm the compatibility matrix and APIs of your actual versions before copying.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt các thư viện phục vụ Spring-WS server, SOAP client, OXM, JAXB và các phương tiện truyền tải.
-- Biết lúc nào dùng `spring-boot-starter-web-services` và lúc nào dùng các module Spring-WS trực tiếp.
-- Giải thích mối quan hệ giữa Spring-WS, Spring XML, Spring OXM, JAXB API/runtime, SAAJ và WSDL4J.
-- Chọn đúng thư viện cho HTTP security, WS-Security, TLS/chứng chỉ và XML parsing an toàn.
-- Thiết lập phụ thuộc test cho `MockWebServiceClient`, `MockWebServiceServer` và kiểm thử Spring Boot/JUnit.
-- Dùng BOM/dependency management để tránh trộn sai phiên bản của Spring, Jakarta và Apache WSS4J.
-- Kiểm chứng được luồng khởi động, WSDL/XSD được công bố, SOAP payload được marshal/unmarshal và lỗi được báo đúng hợp đồng.
+- Distinguish libraries serving Spring-WS servers, SOAP clients, OXM, JAXB, and transports.
+- Know when to use `spring-boot-starter-web-services` and when to use Spring-WS modules directly.
+- Explain the relationship between Spring-WS, Spring XML, Spring OXM, JAXB API/runtime, SAAJ, and WSDL4J.
+- Select the right libraries for HTTP security, WS-Security, TLS/certificates, and secure XML parsing.
+- Configure test dependencies for `MockWebServiceClient`, `MockWebServiceServer`, and Spring Boot/JUnit testing.
+- Use BOM/dependency management to avoid mixing incompatible versions of Spring, Jakarta, and Apache WSS4J.
+- Verify startup flow, exposed WSDL/XSD, SOAP payload marshalling/unmarshalling, and contract-compliant error reporting.
 
-## 2. Nhìn dependency theo các lớp trách nhiệm
+## 2. Viewing Dependencies by Responsibility Layer
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng SOAP"] --> S["Spring-WS server / endpoint"]
+    A["SOAP Application"] --> S["Spring-WS server / endpoint"]
     A --> C["Spring-WS client / WebServiceTemplate"]
     S --> O["Spring OXM / JAXB"]
     C --> O
-    S --> X["XSD / WSDL và SOAP message"]
+    S --> X["XSD / WSDL and SOAP message"]
     C --> X
     S --> P["Security / Interceptor"]
     C --> P
@@ -36,46 +36,46 @@ flowchart TD
     C --> U["MockWebServiceServer"]
 ```
 
-Ở đây, hình là sơ đồ **trách nhiệm** chứ không phải biểu đồ truyền phụ thuộc Maven chính xác. Một starter thường kéo theo nhiều module; các thành phần có thể dùng chung Spring XML, message factory và những thư viện XML của Java.
+Here, the diagram shows **responsibilities**, not an exact Maven transitive dependency graph. One starter often pulls in multiple modules; components may share Spring XML, message factories, and Java XML libraries.
 
-| Nhóm | Thành phần thường dùng | Trách nhiệm chính |
+| Group | Commonly Used Component | Primary Responsibility |
 |---|---|---|
-| Máy chủ SOAP | `spring-boot-starter-web-services` hoặc `spring-ws-core` cùng cấu hình web cần thiết | Nhận SOAP request, định tuyến endpoint, xây dựng response/Fault. |
-| Máy khách SOAP | `spring-ws-core`, `WebServiceTemplate` | Tạo/gửi SOAP request, nhận response, ánh xạ Fault. |
-| OXM | `org.springframework:spring-oxm` | Cầu nối marshal/unmarshal object ↔ XML. |
-| JAXB API/runtime | Jakarta XML Binding API, `org.glassfish.jaxb:jaxb-runtime` | Thực thi JAXB mapping, tạo/đọc XML từ lớp đã sinh từ XSD. |
-| WSDL động | `wsdl4j:wsdl4j` khi dùng cơ chế cần WSDL4J | Hỗ trợ các tính năng tạo/xử lý WSDL 1.1. |
-| WS-Security | `org.springframework.ws:spring-ws-security`, các module WSS4J tương thích | Chữ ký, mã hóa, UsernameToken, timestamp và chính sách SOAP-level. |
-| HTTP access control | `spring-boot-starter-security` nếu cần Spring Security | Authentication, authorization, filter chain ở tầng HTTP. |
-| Kiểm thử Spring-WS | `org.springframework.ws:spring-ws-test` | Mock SOAP client/server và matcher XML/Fault. |
-| Kiểm thử Boot | `spring-boot-starter-test` | JUnit Jupiter, Spring Test, assertion, mock hỗ trợ. |
-| Kiểm thử HTTP security | `org.springframework.security:spring-security-test` khi cần | Mô phỏng người dùng, kiểm thử SecurityFilterChain. |
+| SOAP Server | `spring-boot-starter-web-services` or `spring-ws-core` with required web config | Receive SOAP requests, route endpoints, build responses/Faults. |
+| SOAP Client | `spring-ws-core`, `WebServiceTemplate` | Build/send SOAP requests, receive responses, map Faults. |
+| OXM | `org.springframework:spring-oxm` | Bridge marshalling/unmarshalling object ↔ XML. |
+| JAXB API/runtime | Jakarta XML Binding API, `org.glassfish.jaxb:jaxb-runtime` | Execute JAXB mapping, read/write XML from XSD-generated classes. |
+| Dynamic WSDL | `wsdl4j:wsdl4j` when using mechanisms requiring WSDL4J | Support WSDL 1.1 generation/processing features. |
+| WS-Security | `org.springframework.ws:spring-ws-security`, compatible WSS4J modules | Signatures, encryption, UsernameToken, timestamps, and SOAP-level policies. |
+| HTTP access control | `spring-boot-starter-security` if Spring Security is needed | Authentication, authorization, and HTTP-layer filter chains. |
+| Spring-WS Testing | `org.springframework.ws:spring-ws-test` | Mock SOAP client/server and XML/Fault matchers. |
+| Boot Testing | `spring-boot-starter-test` | JUnit Jupiter, Spring Test, assertions, and mocking support. |
+| HTTP security testing | `org.springframework.security:spring-security-test` when needed | Simulate users, test `SecurityFilterChain`. |
 
-Không nhất thiết thêm toàn bộ các dòng này vào mọi ứng dụng. Hãy xét từng nhóm theo **vai trò thực tế của module**. Ví dụ một chương trình chỉ đóng vai trò SOAP client không cần mở servlet HTTP; một dịch vụ chỉ dùng TLS không cần WS-Security; một module chỉ xác thực XSD độc lập có thể dùng JAXP của JDK mà không cần khởi động Spring-WS.
+You do not need to add every row above to every application. Evaluate each group according to the **module's actual role**. For example, a program acting purely as a SOAP client does not need to expose an HTTP servlet; a service using only TLS does not need WS-Security; a module doing standalone XSD validation can use JDK JAXP without starting Spring-WS.
 
-## 3. Chọn nền phiên bản: Java, Spring Boot, Spring-WS và Jakarta
+## 3. Choosing the Version Baseline: Java, Spring Boot, Spring-WS, and Jakarta
 
-Trước khi thêm dependency, phải chọn một **bộ phiên bản tương thích**. Với ví dụ sử dụng Spring Boot 3.x:
+Before adding dependencies, pick a **compatible version set**. For examples using Spring Boot 3.x:
 
-- Spring Boot 3.x đặt nền trên Spring Framework 6 và Java 17 trở lên.
-- Với dòng Spring-WS 4.x tương thích Boot 3.x, các API Jakarta được sử dụng thay cho API Java EE cũ.
-- JAXB annotation/runtime sử dụng namespace Java package `jakarta.xml.bind.*`; SOAP API tương ứng thuộc `jakarta.xml.soap.*`.
-- Các lớp XML chuẩn thuộc JDK như `javax.xml.namespace.QName`, `javax.xml.parsers.DocumentBuilderFactory` và `javax.xml.validation.SchemaFactory` **vẫn giữ package `javax.xml`**; không đổi nhầm chúng thành `jakarta.xml`.
-- Bắt đầu từ Java 11, JAXB không còn được đóng gói sẵn như một thành phần của JDK. Nếu ứng dụng cần JAXB, phải có API và một runtime thích hợp trong dependency graph.
+- Spring Boot 3.x builds on Spring Framework 6 and Java 17 or higher.
+- With the Spring-WS 4.x line compatible with Boot 3.x, Jakarta APIs replace legacy Java EE APIs.
+- JAXB annotations/runtime use the Java package namespace `jakarta.xml.bind.*`; the corresponding SOAP API belongs to `jakarta.xml.soap.*`.
+- Standard JDK XML classes such as `javax.xml.namespace.QName`, `javax.xml.parsers.DocumentBuilderFactory`, and `javax.xml.validation.SchemaFactory` **keep the `javax.xml` package**; do not mistakenly change them to `jakarta.xml`.
+- Starting with Java 11, JAXB is no longer bundled as part of the JDK. If the application needs JAXB, both the API and a suitable runtime must be in the dependency graph.
 
-Khi dùng phiên bản mới hơn hoặc cũ hơn, không trộn tuỳ tiện dòng `javax.xml.bind` của thời Java EE với dòng `jakarta.xml.bind` của Spring/Jakarta mới. Kiểu dữ liệu sinh từ XSD, marshaller, thư viện SOAP và annotation phải thuộc cùng hệ tương thích.
+When using newer or older versions, never arbitrarily mix Java EE-era `javax.xml.bind` with modern Spring/Jakarta `jakarta.xml.bind`. XSD-generated types, marshallers, SOAP libraries, and annotations must belong to the same compatible generation.
 
-### Vì sao ưu tiên BOM/dependency management?
+### Why Prefer BOM/Dependency Management?
 
-**Bill of Materials (BOM)** quản lý một tập phiên bản thư viện được kiểm thử chung. Trong Spring Boot, BOM `spring-boot-dependencies` thường đã quản lý nhiều phiên bản Spring, Spring-WS, Spring Security, JAXB và các phụ thuộc liên quan. Với Maven có thể dùng `spring-boot-starter-parent` hoặc import BOM; với Gradle có thể dùng cơ chế dependency management/BOM phù hợp.
+A **Bill of Materials (BOM)** manages a set of library versions tested together. In Spring Boot, the `spring-boot-dependencies` BOM already manages many Spring, Spring-WS, Spring Security, JAXB, and related versions. With Maven you can use `spring-boot-starter-parent` or import the BOM; with Gradle you can use the appropriate dependency management/BOM mechanism.
 
-Nếu dự án đã dùng BOM, không cần gắn `<version>` riêng cho mỗi dependency được BOM quản lý. Chỉ khai báo phiên bản khi BOM không quản lý artifact đó hoặc yêu cầu nâng cấp đã được kiểm chứng.
+If your project uses a BOM, you do not need to attach a separate `<version>` to each BOM-managed dependency. Only declare a version when the BOM does not manage that artifact or an upgrade requirement has been verified.
 
-**Nguyên tắc:** kiểm tra phiên bản Spring-WS thực tế sau khi resolve dependencies. Đừng ép Spring-WS, JAXB, SAAJ hay WSS4J lên một phiên bản bất kỳ chỉ vì bản đó mới hơn; các API, transitives và cách khởi tạo message factory có thể khác giữa các thế hệ.
+**Rule:** inspect the actual Spring-WS version after resolving dependencies. Do not force Spring-WS, JAXB, SAAJ, or WSS4J onto an arbitrary version just because it is newer; APIs, transitives, and message factory initialization can differ across generations.
 
-## 4. Máy chủ SOAP: Spring-WS starter và các thành phần runtime
+## 4. SOAP Server: Spring-WS Starter and Runtime Components
 
-Trong ứng dụng Spring Boot cung cấp SOAP endpoint qua HTTP, điểm bắt đầu thông thường là:
+In a Spring Boot application serving SOAP endpoints over HTTP, the usual starting point is:
 
 ```xml
 <dependency>
@@ -84,26 +84,26 @@ Trong ứng dụng Spring Boot cung cấp SOAP endpoint qua HTTP, điểm bắt 
 </dependency>
 ```
 
-Starter gom các thành phần Spring-WS và hỗ trợ tích hợp web phù hợp với Spring Boot. Nó giúp giảm cấu hình thủ công, nhưng **không tự định nghĩa nghiệp vụ hoặc XSD/WSDL**. Dịch vụ vẫn cần endpoint, schema và quyết định cách công bố hợp đồng.
+The starter bundles Spring-WS components and web integration aligned with Spring Boot. It reduces manual configuration, but **does not automatically define business logic or XSD/WSDL**. The service still needs endpoints, schemas, and a strategy for exposing the contract.
 
-Các lớp thường gặp khi xây dựng server:
+Common classes encountered when building a server:
 
-| Lớp / thành phần | Vai trò |
+| Class / Component | Role |
 |---|---|
-| `MessageDispatcherServlet` | Điểm nhận request SOAP qua servlet HTTP. |
-| `@Endpoint` | Đánh dấu lớp xử lý các SOAP payload. |
-| `@PayloadRoot` | Ánh xạ phương thức theo namespace URI và local name của phần tử đầu tiên trong SOAP Body. |
-| `@RequestPayload` / `@ResponsePayload` | Nhận payload request và đưa payload response vào SOAP message. |
-| `EndpointInterceptor` | Can thiệp vào luồng request/response/Fault theo cấu hình. |
-| `PayloadValidatingInterceptor` | Kiểm tra payload dựa trên XSD. |
-| `DefaultWsdl11Definition` | Có thể sinh WSDL 1.1 từ XSD và quy ước tên operation. |
-| `SimpleWsdl11Definition` | Công bố một WSDL tĩnh do dự án quản lý. |
+| `MessageDispatcherServlet` | Entry point receiving SOAP requests via an HTTP servlet. |
+| `@Endpoint` | Marks a class handling SOAP payloads. |
+| `@PayloadRoot` | Maps a method by namespace URI and local name of the first element in the SOAP Body. |
+| `@RequestPayload` / `@ResponsePayload` | Binds the request payload and writes the response payload to the SOAP message. |
+| `EndpointInterceptor` | Intercepts request/response/Fault flows as configured. |
+| `PayloadValidatingInterceptor` | Validates payloads against an XSD. |
+| `DefaultWsdl11Definition` | Can generate WSDL 1.1 from an XSD and operation naming conventions. |
+| `SimpleWsdl11Definition` | Exposes a static WSDL maintained by the project. |
 
-Có thể sử dụng `org.springframework.ws:spring-ws-core` trực tiếp khi ứng dụng không muốn dùng starter, chẳng hạn ứng dụng Spring truyền thống hoặc một thư viện chung. Khi đó phải tự thiết lập các phần web, transport/message factory và những phụ thuộc runtime cần thiết theo môi trường. Đối với một server Spring Boot thông thường, starter là lựa chọn gọn hơn.
+You can use `org.springframework.ws:spring-ws-core` directly when an application avoids starters, such as a traditional Spring app or a shared library. In that case, you must manually set up web wiring, transport/message factories, and environment-specific runtime dependencies. For a standard Spring Boot server, the starter is cleaner.
 
-### WSDL động và WSDL tĩnh cần phụ thuộc khác nhau
+### Dynamic WSDL and Static WSDL Require Different Dependencies
 
-Nếu dùng `DefaultWsdl11Definition` để tạo WSDL 1.1 từ schema, hãy kiểm tra rằng **WSDL4J** có mặt theo yêu cầu của phiên bản đang chạy; artifact thường dùng là:
+If using `DefaultWsdl11Definition` to generate WSDL 1.1 from schemas, verify that **WSDL4J** is present as required by your running version; the typical artifact is:
 
 ```xml
 <dependency>
@@ -112,13 +112,13 @@ Nếu dùng `DefaultWsdl11Definition` để tạo WSDL 1.1 từ schema, hãy ki�
 </dependency>
 ```
 
-Trong một số bộ starter/BOM, thư viện có thể đã được kéo vào hoặc được quản lý phiên bản. Nên nhìn vào dependency tree trước khi thêm bản trực tiếp trùng lặp. Với `SimpleWsdl11Definition` và tệp WSDL tĩnh, nhu cầu thư viện để phân tích/sinh WSDL có thể khác. Không đưa WSDL4J vào chỉ vì thấy từ “WSDL” trong mô tả dự án.
+In some starter/BOM setups, this library may already be pulled in or version-managed. Inspect the dependency tree before adding a duplicate direct declaration. With `SimpleWsdl11Definition` and static WSDL files, library needs for parsing/generating WSDLs can differ. Do not add WSDL4J merely because the project description mentions "WSDL".
 
-Đối với contract phức tạp có nhiều `wsdl:fault`, tên binding/operation đặc thù, một WSDL tĩnh thường giúp nhóm kiểm soát chính xác giao diện đã ký với đối tác. Với hợp đồng nhỏ sinh từ quy ước `Request`/`Response`, WSDL động có thể tiết kiệm công soạn.
+For complex contracts with multiple `wsdl:fault` elements or custom binding/operation names, a static WSDL usually gives the team exact control over the partner-signed interface. For small contracts following `Request`/`Response` naming conventions, dynamic WSDL can save authoring effort.
 
-## 5. Máy khách SOAP: WebServiceTemplate và transport
+## 5. SOAP Client: WebServiceTemplate and Transport
 
-Một ứng dụng **chỉ gửi SOAP request đến hệ thống khác** có thể dùng phần lõi Spring-WS:
+An application that **only sends SOAP requests to another system** can use core Spring-WS:
 
 ```xml
 <dependency>
@@ -127,7 +127,7 @@ Một ứng dụng **chỉ gửi SOAP request đến hệ thống khác** có th
 </dependency>
 ```
 
-API trung tâm là `WebServiceTemplate`. Nó phối hợp tạo SOAP message, gọi transport, xử lý response/Fault và có thể dùng Spring OXM để đổi Java object sang payload XML.
+The central API is `WebServiceTemplate`. It coordinates building SOAP messages, invoking transport, handling responses/Faults, and optionally using Spring OXM to convert Java objects to XML payloads.
 
 ```java
 import org.springframework.ws.client.core.WebServiceTemplate;
@@ -145,26 +145,26 @@ public class OrderGateway {
 }
 ```
 
-Đoạn mã chỉ minh họa cách dùng template: `marshalSendAndReceive` cần `Marshaller` và `Unmarshaller` được cấu hình, request phải là kiểu JAXB có thể marshal, cùng với URI đích (mặc định hoặc truyền vào mỗi lời gọi). Kiểu `Object` ở ví dụ cần thay bằng lớp contract cụ thể và xử lý kết quả theo đúng QName response thực tế.
+This snippet only illustrates template usage: `marshalSendAndReceive` requires configured `Marshaller` and `Unmarshaller`, the request must be a JAXB-marshallable type, and a target URI is needed (default or passed per call). Replace `Object` in the example with concrete contract types and handle results according to the actual response QName.
 
-Khi client dùng SOAP qua HTTP, cần xác định:
+When a client uses SOAP over HTTP, determine:
 
-- **Endpoint URI**: địa chỉ đích thật; không nhầm với namespace URI của XSD.
-- **SOAP version**: SOAP 1.1 hay SOAP 1.2 phải khớp binding; nó ảnh hưởng Envelope và content type.
-- **Timeout**: thời gian chờ kết nối/đọc response của message sender phù hợp với SLA; không phụ thuộc duy nhất vào WSDL.
-- **TLS**: truststore/keystore khi cần xác thực server hoặc mutual TLS.
-- **SOAPAction/WS-Addressing**: chỉ gắn khi contract/binding yêu cầu, không suy từ tên Java method.
-- **Fault resolver**: cách biến SOAP Fault thành lỗi phía client; không nhầm timeout/HTTP error với business result.
+- **Endpoint URI**: the actual target URL; do not confuse it with the XSD namespace URI.
+- **SOAP version**: SOAP 1.1 vs. SOAP 1.2 must match the binding; it affects Envelope and content type.
+- **Timeout**: connection/read timeouts on the message sender aligned with SLAs; do not rely solely on WSDL.
+- **TLS**: truststore/keystore when server verification or mutual TLS is needed.
+- **SOAPAction/WS-Addressing**: attach only when required by the contract/binding, never infer from Java method names.
+- **Fault resolver**: how SOAP Faults become client-side errors; do not confuse timeouts/HTTP errors with business outcomes.
 
-Nếu sử dụng bộ gửi HTTP riêng như Apache HttpComponents hoặc một transport JMS, phải bổ sung **module hỗ trợ transport** cùng thư viện transport tương thích với thế hệ Spring-WS; không đưa hai phiên bản HttpClient xung đột vào classpath. Với SOAP/HTTP đơn giản, bộ message sender mặc định phù hợp thường đã đủ cho bài khởi tạo.
+If using a custom HTTP sender such as Apache HttpComponents or a JMS transport, add the **transport support module** along with transport libraries compatible with your Spring-WS generation; do not place two conflicting HttpClient versions on the classpath. For simple SOAP/HTTP, a suitable default message sender is usually enough for initialization.
 
-Một **client-only module** không cần `MessageDispatcherServlet`, `@Endpoint`, embedded web server hay WSDL bean. Thêm các thành phần server vào một thư viện client chỉ làm tăng diện tích cấu hình và tác động bảo mật mà không cải thiện việc gửi SOAP.
+A **client-only module** does not need `MessageDispatcherServlet`, `@Endpoint`, an embedded web server, or WSDL beans. Adding server components to a client library only increases configuration surface and security exposure without improving SOAP dispatch.
 
-## 6. OXM và JAXB: ánh xạ Java object ↔ XML theo XSD
+## 6. OXM and JAXB: Mapping Java Objects ↔ XML per XSD
 
-**OXM (Object/XML Mapping)** là khái niệm ánh xạ dữ liệu giữa object và XML. Spring OXM cung cấp các interface như `Marshaller`, `Unmarshaller` cùng implementation `Jaxb2Marshaller`.
+**OXM (Object/XML Mapping)** is the concept of mapping data between objects and XML. Spring OXM provides interfaces such as `Marshaller` and `Unmarshaller` along with the `Jaxb2Marshaller` implementation.
 
-Một dự án dùng JAXB thường cần:
+A project using JAXB typically needs:
 
 ```xml
 <dependency>
@@ -178,14 +178,14 @@ Một dự án dùng JAXB thường cần:
 </dependency>
 ```
 
-Nếu starter/stack đã mang các thư viện này vào dependency graph, khai báo trực tiếp có thể được bỏ bớt. Trong ví dụ Maven phía sau, chúng được nêu rõ để người học thấy ranh giới chức năng.
+If the starter/stack already brings these libraries into the dependency graph, direct declarations can be omitted. In the Maven examples below, they are listed explicitly so learners can see functional boundaries.
 
-- **Spring OXM** cung cấp API tích hợp vào Spring; tự nó không phải toàn bộ JAXB implementation.
-- **JAXB API** cung cấp annotation và interface, ví dụ `jakarta.xml.bind.annotation.XmlRootElement`.
-- **JAXB runtime** thực hiện marshal/unmarshal; thiếu runtime có thể gây lỗi khởi tạo `JAXBContext` hoặc thiếu provider.
-- **SAAJ** (SOAP with Attachments API for Java) phục vụ mô hình SOAP message/Envelope; đó là lớp khác với JAXB. Với Java hiện đại, nếu tách khỏi starter, phải xác nhận cả API/implementation SAAJ cần thiết có sẵn khi chạy.
+- **Spring OXM** provides Spring integration APIs; by itself, it is not a full JAXB implementation.
+- **JAXB API** provides annotations and interfaces, such as `jakarta.xml.bind.annotation.XmlRootElement`.
+- **JAXB runtime** performs marshalling/unmarshalling; omitting the runtime can fail `JAXBContext` creation or report a missing provider.
+- **SAAJ** (SOAP with Attachments API for Java) handles SOAP message/Envelope models; it is a separate layer from JAXB. On modern Java, if not using the starter, verify that the required SAAJ API/implementation is present at runtime.
 
-Ví dụ cấu hình `Jaxb2Marshaller`:
+Example `Jaxb2Marshaller` configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -204,11 +204,11 @@ public class OrderXmlConfiguration {
 }
 ```
 
-Cách `setContextPath` cần package JAXB chứa thông tin JAXB context phù hợp, chẳng hạn `ObjectFactory` hoặc `jaxb.index`. Nếu mã contract không có cấu trúc đó, có thể dùng `setClassesToBeBound(...)` với các lớp JAXB được ánh xạ.
+Using `setContextPath` requires the JAXB package to contain appropriate JAXB context metadata, such as `ObjectFactory` or `jaxb.index`. If the contract code lacks that structure, use `setClassesToBeBound(...)` with the mapped JAXB classes.
 
-### Mã JAXB được sinh từ đâu?
+### Where Does JAXB Code Come From?
 
-Trong contract-first, **XSD là nguồn xác định cấu trúc XML**. Công cụ XJC hoặc plugin build tương thích với Jakarta sinh lớp Java, annotation JAXB và có thể sinh `ObjectFactory`/`JAXBElement<T>`.
+In contract-first development, **XSD is the source defining XML structure**. The XJC tool or a Jakarta-compatible build plugin generates Java classes, JAXB annotations, and optionally `ObjectFactory`/`JAXBElement<T>`.
 
 ```text
 src/main/resources/xsd/orders.xsd
@@ -217,7 +217,7 @@ src/main/resources/xsd/orders.xsd
      XJC / JAXB build plugin
               |
               v
-target/generated-sources/... hoặc build/generated/...
+target/generated-sources/... or build/generated/...
               |
               v
   JAXB classes + ObjectFactory
@@ -229,13 +229,13 @@ target/generated-sources/... hoặc build/generated/...
     SOAP request / response
 ```
 
-**XJC là công cụ phục vụ build**, khác với JAXB runtime dùng lúc ứng dụng chạy. Kể từ Java 11, không nên giả định có lệnh `xjc` sẵn trong JDK. Plugin sinh mã cần được chọn theo dòng JAXB/Jakarta, gắn vào giai đoạn generate-sources hoặc task tương ứng và đưa generated sources vào compile path.
+**XJC is a build-time tool**, distinct from the JAXB runtime used when the application runs. Since Java 11, do not assume the `xjc` command is present in the JDK. Select a code generation plugin matching your JAXB/Jakarta line, bind it to `generate-sources` or the equivalent task, and add generated sources to the compile path.
 
-Không chỉnh tay QName hoặc thứ tự phần tử trong lớp JAXB đã sinh rồi cho rằng contract sẽ tự cập nhật. Nếu XSD đổi namespace, `minOccurs`, thứ tự `xs:sequence` hoặc type, hãy sinh lại mã, kiểm tra thay đổi API và chạy contract tests.
+Do not hand-edit QNames or element ordering in generated JAXB classes assuming the contract will stay in sync. If the XSD changes namespaces, `minOccurs`, `xs:sequence` order, or types, regenerate the code, review API diffs, and run contract tests.
 
-### Phân biệt namespace JAXB với namespace SOAP
+### Distinguishing JAXB Namespace from SOAP Namespace
 
-Payload XML dùng namespace do XSD định nghĩa, chẳng hạn:
+The XML payload uses the namespace defined by the XSD, for example:
 
 ```xml
 <ord:GetOrderRequest
@@ -244,21 +244,21 @@ Payload XML dùng namespace do XSD định nghĩa, chẳng hạn:
 </ord:GetOrderRequest>
 ```
 
-SOAP Envelope có namespace riêng, ví dụ SOAP 1.1 là `http://schemas.xmlsoap.org/soap/envelope/`. JAXB mapping của payload phải khớp QName `{https://example.org/contracts/order/v1}GetOrderRequest`, không lấy namespace Envelope hay endpoint URL làm namespace nghiệp vụ.
+The SOAP Envelope has its own namespace, e.g., `http://schemas.xmlsoap.org/soap/envelope/` for SOAP 1.1. The payload's JAXB mapping must match QName `{https://example.org/contracts/order/v1}GetOrderRequest`—do not use the Envelope namespace or endpoint URL as the business namespace.
 
-## 7. Bảo mật: tách HTTP security, TLS và WS-Security
+## 7. Security: Separating HTTP Security, TLS, and WS-Security
 
-Có ba tầng liên quan nhưng giải quyết các vấn đề khác nhau:
+Three related layers address different concerns:
 
-| Tầng | Cơ chế | Thành phần / phụ thuộc |
+| Layer | Mechanism | Components / Dependencies |
 |---|---|---|
-| Kết nối | HTTPS, TLS, xác thực certificate server hoặc mTLS | Java TLS stack, cấu hình web server/client, truststore/keystore. |
-| HTTP | Basic Authentication, OAuth2/resource server, phân quyền đường dẫn | Spring Security; có thể thêm starter/module OAuth2 tùy mô hình. |
-| SOAP message | UsernameToken, Timestamp, XML Signature, XML Encryption | Spring-WS Security + WSS4J, SOAP interceptors và crypto configuration. |
+| Connection | HTTPS, TLS, server certificate verification or mTLS | Java TLS stack, web server/client config, truststore/keystore. |
+| HTTP | Basic Authentication, OAuth2/resource server, path authorization | Spring Security; optionally OAuth2 starters/modules depending on model. |
+| SOAP message | UsernameToken, Timestamp, XML Signature, XML Encryption | Spring-WS Security + WSS4J, SOAP interceptors, and crypto configuration. |
 
-### 7.1. Spring Security ở tầng HTTP
+### 7.1. Spring Security at the HTTP Layer
 
-Với ứng dụng Spring Boot dùng HTTP authentication/authorization, một dependency thường dùng là:
+For Spring Boot apps using HTTP authentication/authorization, a common dependency is:
 
 ```xml
 <dependency>
@@ -267,11 +267,11 @@ Với ứng dụng Spring Boot dùng HTTP authentication/authorization, một de
 </dependency>
 ```
 
-Nó bổ sung các cơ chế bảo vệ HTTP endpoint, nhưng **không tự bật WS-Security trên SOAP Header**. Khi thêm Spring Security, cấu hình mặc định có thể thay đổi khả năng truy cập `/ws/*` hoặc đường dẫn công bố WSDL/XSD. Cần định nghĩa `SecurityFilterChain` và kiểm tra quyền truy cập của SOAP client thực tế; không mở toàn bộ WSDL hoặc endpoint công khai chỉ để test vượt qua lỗi 401/403.
+It adds HTTP endpoint protection mechanisms, yet **does not automatically enable WS-Security on SOAP Headers**. Adding Spring Security can change default access to `/ws/*` or WSDL/XSD publication paths. Define a `SecurityFilterChain` and test real SOAP client access; never leave all WSDLs or endpoints wide open just to make tests bypass 401/403 errors.
 
-### 7.2. WS-Security trên SOAP Header
+### 7.2. WS-Security on SOAP Headers
 
-Để kiểm tra và tạo token, chữ ký, timestamp hoặc mã hóa ở mức SOAP, module Spring-WS thường dùng:
+To validate and generate tokens, signatures, timestamps, or encryption at the SOAP level, Spring-WS commonly uses:
 
 ```xml
 <dependency>
@@ -280,36 +280,36 @@ Nó bổ sung các cơ chế bảo vệ HTTP endpoint, nhưng **không tự bậ
 </dependency>
 ```
 
-Spring-WS Security tích hợp với **Apache WSS4J** cho nhiều cơ chế WS-Security. Tùy phiên bản và chính sách, dự án cần các module WSS4J/crypto tương thích; trước khi tự thêm chúng, kiểm tra phụ thuộc bắc cầu và danh sách được bộ BOM quản lý.
+Spring-WS Security integrates with **Apache WSS4J** for many WS-Security mechanisms. Depending on version and policy, the project needs compatible WSS4J/crypto modules; before adding them manually, check transitive dependencies and the BOM-managed list.
 
-Một kiến trúc sử dụng `Wss4jSecurityInterceptor` có thể cần:
+An architecture using `Wss4jSecurityInterceptor` may require:
 
-- Quy tắc **validation actions**, chẳng hạn kiểm Timestamp, Signature hoặc UsernameToken.
-- Quy tắc **securement actions** ở phía gửi, chẳng hạn ký hoặc mã hóa nội dung.
-- Crypto/keystore/truststore để xác minh và tạo chữ ký; mật khẩu khóa phải lấy từ secret manager hoặc cấu hình bảo mật thích hợp.
-- Callback handler khi cơ chế yêu cầu truy xuất mật khẩu hoặc đối chiếu danh tính.
-- Chính sách clock skew, timestamp expiry, replay protection và algorithm tương thích với đối tác.
+- **Validation actions**, such as checking Timestamp, Signature, or UsernameToken.
+- **Securement actions** on the sender side, such as signing or encrypting content.
+- Crypto/keystore/truststore to verify and create signatures; key passwords must come from a secret manager or secure config.
+- Callback handlers when the mechanism needs password lookup or identity matching.
+- Clock skew, timestamp expiry, replay protection, and algorithm policies compatible with the partner.
 
-Chỉ thêm dependency không tự xác thực chữ ký hay tạo một `wsse:Security` hợp lệ. Bên gửi và bên nhận phải thống nhất **WS-SecurityPolicy nếu sử dụng**, thuật toán, chứng chỉ, tên alias, xử lý token và thứ tự interceptor. Một SOAP message hợp lệ theo XSD vẫn có thể bị từ chối vì chữ ký sai hoặc chứng chỉ không đáng tin.
+Merely adding the dependency does not validate signatures or produce a valid `wsse:Security` header. Sender and receiver must agree on **WS-SecurityPolicy (if used)**, algorithms, certificates, alias names, token handling, and interceptor ordering. An XSD-valid SOAP message can still be rejected due to an invalid signature or untrusted certificate.
 
-### 7.3. TLS và chứng chỉ
+### 7.3. TLS and Certificates
 
-Đối với HTTPS, certificate/trust thường được xử lý bởi **JSSE của JDK và HTTP transport**, không yêu cầu thêm một “SOAP TLS library” riêng. Một số trường hợp cần thư viện HTTP client chuyên biệt để điều khiển SSL context, pooling và timeout; khi đó chọn thư viện theo chính Spring-WS message sender được dùng.
+For HTTPS, certificates/trust are usually handled by the **JDK's JSSE and HTTP transport**, requiring no extra "SOAP TLS library". In some cases, a specialized HTTP client library is needed to control SSL contexts, pooling, and timeouts; pick one matching your chosen Spring-WS message sender.
 
-Phân biệt:
+Distinguish:
 
-- **Truststore**: các CA/chứng chỉ mà ứng dụng tin cậy khi xác minh đối tác.
-- **Keystore**: nơi lưu private key và certificate của ứng dụng khi cần trình danh tính hoặc ký số.
-- **mTLS**: hai phía xác thực chứng chỉ tại tầng TLS.
-- **XML Signature/WS-Security**: ký ở tầng thông điệp SOAP, có thể tồn tại đồng thời với TLS.
+- **Truststore**: CAs/certificates the application trusts when verifying peers.
+- **Keystore**: stores the application's private key and certificate when presenting identity or signing.
+- **mTLS**: mutual certificate authentication at the TLS layer.
+- **XML Signature/WS-Security**: signing at the SOAP message layer, which can coexist with TLS.
 
-Một certificate dùng cho TLS và một certificate dùng ký SOAP có thể được tách riêng theo chính sách vận hành. Không hard-code password keystore hoặc đưa private key vào mã nguồn và test fixture công khai.
+A TLS certificate and a SOAP signing certificate can be kept separate per operational policy. Never hard-code keystore passwords or commit private keys to source code or public test fixtures.
 
-### 7.4. XML parser security
+### 7.4. XML Parser Security
 
-XML có thể chứa cấu trúc gây tiêu hao tài nguyên hoặc cố gắng truy cập tài nguyên ngoài, chẳng hạn DTD/external entities. XSD validation đơn thuần không thay thế cấu hình parser an toàn.
+XML can contain constructs that exhaust resources or attempt external resource access, such as DTDs/external entities. Plain XSD validation does not replace secure parser configuration.
 
-Đặt giới hạn kích thước request, kiểm soát DTD/entity expansion, chặn truy cập schema/DTD ngoài nếu không có lý do cần thiết và dùng parser/schema do server kiểm soát. Ví dụ với JAXP:
+Enforce request size limits, restrict DTD/entity expansion, block external schema/DTD access unless strictly required, and use server-controlled parsers/schemas. Example with JAXP:
 
 ```java
 import javax.xml.XMLConstants;
@@ -324,13 +324,13 @@ factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 ```
 
-Các thuộc tính có thể cần cấu hình thêm trên `Validator` hoặc các parser khác tùy code path. Nếu schema có `xs:import`, cần tài nguyên local/trusted resolver phù hợp; chặn toàn bộ external access mà không chuẩn bị import có thể làm schema không tải được. Việc áp dụng đầy đủ còn phụ thuộc implementation JAXP và cấu hình message factory.
+Additional properties may need configuration on `Validator` or other parsers depending on the code path. If schemas use `xs:import`, provide local/trusted resolvers; blocking all external access without provisioning imports can break schema loading. Complete enforcement also depends on the JAXP implementation and message factory setup.
 
-## 8. Kiểm thử: chọn dependency theo đối tượng cần giả lập
+## 8. Testing: Choosing Dependencies Based on What You Mock
 
-### 8.1. Spring-WS test
+### 8.1. Spring-WS Test
 
-Dependency chuyên dụng:
+Dedicated dependency:
 
 ```xml
 <dependency>
@@ -340,16 +340,16 @@ Dependency chuyên dụng:
 </dependency>
 ```
 
-Nó cung cấp hai công cụ quan trọng:
+It provides two essential tools:
 
-| Công cụ | Thành phần dưới kiểm thử | Phía được mô phỏng |
+| Tool | Component Under Test | Simulated Side |
 |---|---|---|
-| `MockWebServiceClient` | Endpoint Spring-WS trong ứng dụng | SOAP client gửi request vào endpoint. |
-| `MockWebServiceServer` | `WebServiceTemplate` / SOAP client của ứng dụng | SOAP server bên ngoài. |
+| `MockWebServiceClient` | Spring-WS endpoints inside your app | External SOAP client sending requests to the endpoint. |
+| `MockWebServiceServer` | Your app's `WebServiceTemplate` / SOAP client | External SOAP server. |
 
-Dễ nhầm tên vì cả hai đều chứa “Client/Server”. Hãy nhớ: **MockWebServiceClient kiểm thử server của mình; MockWebServiceServer kiểm thử client của mình**.
+The names are easy to mix up because both contain "Client/Server". Remember: **`MockWebServiceClient` tests your server; `MockWebServiceServer` tests your client**.
 
-Ví dụ ý tưởng kiểm thử endpoint:
+Conceptual endpoint test example:
 
 ```java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -359,7 +359,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.xml.transform.StringSource;
 import org.springframework.ws.test.server.MockWebServiceClient;
 
-// Trong một @SpringBootTest đã cấu hình endpoint và schema:
+// Inside a @SpringBootTest with configured endpoint and schema:
 MockWebServiceClient client =
     MockWebServiceClient.createClient(applicationContext);
 
@@ -374,11 +374,11 @@ client.sendRequest(withPayload(payload))
       .andExpect(noFault());
 ```
 
-Biến `applicationContext` phải được inject từ Spring Test. Ví dụ giả định đã có endpoint phù hợp; matcher `noFault()` chưa đủ để khẳng định response đúng dữ liệu, nên test thực tế cần assert payload/XPath và tính tuân thủ XSD.
+`applicationContext` must be injected by Spring Test. The example assumes a matching endpoint exists; `noFault()` alone is insufficient to confirm response data accuracy, so real tests should assert payload/XPath content and XSD conformance.
 
-### 8.2. Spring Boot test
+### 8.2. Spring Boot Test
 
-`spring-boot-starter-test` thường cung cấp nền tảng JUnit Jupiter, Spring Test và các thư viện assertion/mocking trong ứng dụng Boot:
+`spring-boot-starter-test` typically supplies JUnit Jupiter, Spring Test, and assertion/mocking libraries in Boot applications:
 
 ```xml
 <dependency>
@@ -388,25 +388,25 @@ Biến `applicationContext` phải được inject từ Spring Test. Ví dụ gi
 </dependency>
 ```
 
-Các test phù hợp:
+Appropriate test layers:
 
-- **Unit test nghiệp vụ**: xác minh xử lý đơn hàng độc lập SOAP, không cần context nếu không sử dụng Spring integration.
-- **Endpoint test**: dùng `MockWebServiceClient` gửi payload hợp lệ, không hợp lệ, sai namespace, thử SOAP Fault.
-- **Client test**: dùng `MockWebServiceServer` assert XML request, giả lập SOAP response hoặc SOAP Fault.
-- **Integration test**: khởi động servlet HTTP thật, kiểm chứng WSDL/XSD, endpoint URI, phiên bản SOAP, timeout, TLS.
-- **Compatibility test**: sử dụng các “golden XML messages” và WSDL/XSD công bố để đảm bảo client đối tác vẫn đọc/ghi được.
+- **Business unit tests**: verify order processing independent of SOAP, without starting a Spring context if not needed.
+- **Endpoint tests**: use `MockWebServiceClient` to send valid payloads, invalid payloads, wrong namespaces, and test SOAP Faults.
+- **Client tests**: use `MockWebServiceServer` to assert XML requests and simulate SOAP responses or SOAP Faults.
+- **Integration tests**: start a real HTTP servlet, verifying exposed WSDL/XSD, endpoint URI, SOAP version, timeouts, and TLS.
+- **Compatibility tests**: use "golden XML messages" and exposed WSDL/XSD to verify partner clients can still read/write messages.
 
-Nếu dùng Spring Security ở tầng HTTP, thêm `org.springframework.security:spring-security-test` khi cần xác minh authentication/authorization. Test WS-Security hoặc mTLS thường phải kiểm tra SOAP Header, crypto config và chứng chỉ test; một test chỉ mock lớp nghiệp vụ không đủ để chứng minh chữ ký/timestamp đã được xác minh.
+If using Spring Security at the HTTP layer, add `org.springframework.security:spring-security-test` when verifying authentication/authorization. WS-Security or mTLS tests typically verify SOAP Headers, crypto configs, and test certificates; a test mocking only business services cannot prove signatures/timestamps are verified.
 
-### 8.3. Phạm vi test và thư viện khác
+### 8.3. Test Scope and Other Libraries
 
-JAXP trong JDK có thể kiểm tra XSD độc lập với Spring. XMLUnit có thể hỗ trợ so sánh XML có ý thức về namespace, còn Mockito hỗ trợ xác minh dependency nghiệp vụ không được gọi khi payload sai. Những thư viện này chỉ cần thêm khi nhóm test thực sự sử dụng; không cần thêm riêng một “SOAP test engine” để so chuỗi XML.
+JDK JAXP can validate XSDs independently of Spring. XMLUnit helps with namespace-aware XML comparisons, while Mockito helps verify business dependencies are not invoked on invalid payloads. Add these libraries only if your test suite actually uses them; there is no need to add a separate "SOAP test engine" just to compare XML strings.
 
-Hạn chế assert XML nguyên văn theo prefix hoặc thứ tự attribute nếu mục đích là đối chiếu **ngữ nghĩa namespace/QName**. Hai thông điệp dùng prefix khác nhưng cùng URI có thể tương đương theo hợp đồng.
+Avoid asserting literal XML strings by prefix or attribute order when the goal is verifying **namespace/QName semantics**. Two messages using different prefixes for the same URI can be contractually equivalent.
 
-## 9. Maven: dependency mẫu cho ứng dụng SOAP server kiêm client
+## 9. Maven: Sample Dependencies for a Combined SOAP Server and Client App
 
-Một dự án Spring Boot **đã cấu hình parent hoặc import BOM phù hợp** có thể khai báo bộ dependency tổng hợp sau. Các nhóm WS-Security, HTTP Security, WSDL4J được đánh dấu tùy chọn để không tạo ấn tượng rằng mọi module đều phải có chúng.
+A Spring Boot project **with an appropriate parent or imported BOM** can declare the following combined dependencies. WS-Security, HTTP Security, and WSDL4J are marked optional so you do not assume every module requires them.
 
 ```xml
 <dependencies>
@@ -416,7 +416,7 @@ Một dự án Spring Boot **đã cấu hình parent hoặc import BOM phù hợ
         <artifactId>spring-boot-starter-web-services</artifactId>
     </dependency>
 
-    <!-- OXM / JAXB cho contract-first -->
+    <!-- OXM / JAXB for contract-first -->
     <dependency>
         <groupId>org.springframework</groupId>
         <artifactId>spring-oxm</artifactId>
@@ -426,25 +426,25 @@ Một dự án Spring Boot **đã cấu hình parent hoặc import BOM phù hợ
         <artifactId>jaxb-runtime</artifactId>
     </dependency>
 
-    <!-- Tùy chọn: sinh WSDL từ XSD -->
+    <!-- Optional: generate WSDL from XSD -->
     <dependency>
         <groupId>wsdl4j</groupId>
         <artifactId>wsdl4j</artifactId>
     </dependency>
 
-    <!-- Tùy chọn: WS-Security -->
+    <!-- Optional: WS-Security -->
     <dependency>
         <groupId>org.springframework.ws</groupId>
         <artifactId>spring-ws-security</artifactId>
     </dependency>
 
-    <!-- Tùy chọn: bảo vệ HTTP endpoint -->
+    <!-- Optional: protect HTTP endpoints -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-security</artifactId>
     </dependency>
 
-    <!-- Kiểm thử -->
+    <!-- Testing -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-test</artifactId>
@@ -458,15 +458,15 @@ Một dự án Spring Boot **đã cấu hình parent hoặc import BOM phù hợ
 </dependencies>
 ```
 
-Đoạn này là **khối dependencies**, không phải `pom.xml` hoàn chỉnh. Nó giả định ứng dụng đã thiết lập plugin build và BOM Spring Boot phù hợp. Nếu BOM không quản lý phiên bản của một thư viện tùy chọn, Maven sẽ yêu cầu khai báo version; hãy chọn phiên bản tương thích và kiểm tra dependency tree. Không chọn bừa một phiên bản chỉ để Maven ngừng báo lỗi.
+This snippet is a **`dependencies` block**, not a full `pom.xml`. It assumes the application already configured build plugins and a suitable Spring Boot BOM. If the BOM does not manage an optional library's version, Maven will require a `<version>`; choose a compatible version and inspect the dependency tree. Never pick a random version just to silence Maven errors.
 
-### Tại sao không thêm `spring-ws-core` trực tiếp trong mẫu này?
+### Why Not Add `spring-ws-core` Directly in This Sample?
 
-`spring-boot-starter-web-services` thường đã đưa các module Spring-WS cần thiết vào classpath. Khai báo `spring-ws-core` trực tiếp có thể hữu ích khi xây dựng thư viện độc lập hoặc cần thể hiện phụ thuộc trực tiếp theo chính sách tổ chức; nhưng với Boot starter, thường không cần khai báo trùng và càng không nên override version khác BOM.
+`spring-boot-starter-web-services` already brings required Spring-WS modules onto the classpath. Declaring `spring-ws-core` directly can be useful when building a standalone library or when organizational policy mandates explicit direct dependencies; however, with the Boot starter, duplicate declarations are usually unnecessary and overriding the BOM version should be avoided.
 
-### Nếu chỉ cần SOAP client
+### If You Only Need a SOAP Client
 
-Có thể bắt đầu bằng bộ tối giản cho module có Spring dependency management:
+Start with a minimal set for a module with Spring dependency management:
 
 ```xml
 <dependencies>
@@ -490,25 +490,25 @@ Có thể bắt đầu bằng bộ tối giản cho module có Spring dependency
 </dependencies>
 ```
 
-Tùy message factory và transport được chọn, một ứng dụng client độc lập có thể cần thêm Jakarta SOAP API/SAAJ implementation và HTTP transport dependencies. Kiểm tra cây dependency và thử tạo một SOAP message thực tế; không suy luận “có JAXB là đã có SAAJ”.
+Depending on the selected message factory and transport, a standalone client application may also need a Jakarta SOAP API/SAAJ implementation and HTTP transport dependencies. Inspect the dependency tree and test constructing a real SOAP message; do not assume "having JAXB means having SAAJ".
 
-## 10. Gradle Kotlin DSL: biểu diễn dependency tương đương
+## 10. Gradle Kotlin DSL: Equivalent Dependency Declarations
 
-Nếu dự án đã áp dụng plugin Spring Boot và cấu hình BOM/dependency management tương thích, phần `dependencies` trong `build.gradle.kts` có thể là:
+If the project already applies the Spring Boot plugin and compatible BOM/dependency management, the `dependencies` block in `build.gradle.kts` can look like:
 
 ```kotlin
 dependencies {
-    // Server SOAP
+    // SOAP Server
     implementation("org.springframework.boot:spring-boot-starter-web-services")
 
     // JAXB / OXM
     implementation("org.springframework:spring-oxm")
     runtimeOnly("org.glassfish.jaxb:jaxb-runtime")
 
-    // Optional: WSDL động từ XSD
+    // Optional: dynamic WSDL from XSD
     implementation("wsdl4j:wsdl4j")
 
-    // Optional: WS-Security và HTTP Security
+    // Optional: WS-Security and HTTP Security
     implementation("org.springframework.ws:spring-ws-security")
     implementation("org.springframework.boot:spring-boot-starter-security")
 
@@ -518,15 +518,15 @@ dependencies {
 }
 ```
 
-Không copy cả Maven và Gradle vào cùng một dự án. Giữ đúng một build tool theo repository. Một phiên bản Gradle plugin/Spring Boot không tương thích với Java toolchain có thể gây lỗi ngay cả khi toàn bộ artifact có vẻ đúng.
+Do not copy both Maven and Gradle into the same project. Keep one build tool per repository. A Gradle plugin/Spring Boot version incompatible with the Java toolchain can cause failures even when all artifacts appear correct.
 
-Nếu xây dựng module client-only, có thể dùng `implementation("org.springframework.ws:spring-ws-core")` thay cho starter server và chỉ thêm module test/security thực sự cần. Với Gradle, `runtimeOnly` cho JAXB runtime phù hợp khi compile dùng API/mapping đã có; nếu module trực tiếp gọi các lớp implementation của JAXB thì phạm vi dependency có thể khác.
+When building a client-only module, use `implementation("org.springframework.ws:spring-ws-core")` instead of the server starter and add only the test/security modules actually required. In Gradle, `runtimeOnly` fits the JAXB runtime when compilation uses existing APIs/mappings; if the module directly references JAXB implementation classes, the dependency scope may differ.
 
-## 11. Một ví dụ khởi tạo Spring-WS server từ XSD
+## 11. Example: Initializing a Spring-WS Server from XSD
 
-Giả sử có ứng dụng Boot và tệp `src/main/resources/xsd/orders.xsd` đã định nghĩa hai **global elements** `GetOrderRequest` và `GetOrderResponse`, đều thuộc namespace `https://example.org/contracts/order/v1`. Với `DefaultWsdl11Definition` và quy ước hậu tố `Request`/`Response`, WSDL có thể sinh operation `GetOrder`.
+Suppose a Boot app has `src/main/resources/xsd/orders.xsd` defining two **global elements** `GetOrderRequest` and `GetOrderResponse`, both in namespace `https://example.org/contracts/order/v1`. With `DefaultWsdl11Definition` and the `Request`/`Response` suffix convention, WSDL generation creates the `GetOrder` operation.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```java
 import org.springframework.context.ApplicationContext;
@@ -576,16 +576,16 @@ public class SoapServerConfiguration {
 }
 ```
 
-Các điểm cần kiểm tra:
+Points to verify:
 
-1. Bean `orders` thường được servlet công bố theo đường dẫn `/ws/orders.wsdl` trong cấu hình servlet này.
-2. `setLocationUri("/ws")` mô tả SOAP service address; nó không phải URL tải WSDL.
-3. Tệp XSD phải nằm trên classpath lúc ứng dụng chạy; sai vị trí sẽ khiến bean schema khởi tạo lỗi.
-4. Nếu dùng WSDL generation, phải có các dependency cần thiết, trong đó có WSDL4J khi phiên bản Spring-WS yêu cầu.
-5. Khi có reverse proxy, host, scheme và context path của `soap:address` có thể cần cấu hình/proxy header đúng. Phải truy cập WSDL từ URL công khai thật để xác nhận.
-6. Khai báo bean WSDL không tự tạo `@Endpoint` hoặc business logic; nếu chưa có endpoint thì WSDL có thể hiển thị nhưng lời gọi SOAP vẫn không thực thi được.
+1. The `orders` bean is typically exposed by the servlet at `/ws/orders.wsdl` under this servlet mapping.
+2. `setLocationUri("/ws")` specifies the SOAP service address; it is not the WSDL download URL.
+3. The XSD file must reside on the classpath at runtime; a wrong path causes schema bean initialization to fail.
+4. When using WSDL generation, ensure required dependencies are present, including WSDL4J if demanded by your Spring-WS version.
+5. Behind a reverse proxy, the host, scheme, and context path of `soap:address` may require proper proxy header/configuration. Fetch the WSDL from the real public URL to confirm.
+6. Declaring the WSDL bean does not automatically create an `@Endpoint` or business logic; without an endpoint, the WSDL may load while SOAP calls still fail to execute.
 
-Một ví dụ XSD đủ để hiểu quy ước sinh tên:
+A minimal XSD example illustrating naming conventions:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -612,11 +612,11 @@ Một ví dụ XSD đủ để hiểu quy ước sinh tên:
 </xs:schema>
 ```
 
-Trong triển khai thực, nên định nghĩa kiểu dữ liệu chặt hơn, error contract, quy tắc versioning và kiểm thử trước khi công bố cho đối tác. Ví dụ XSD ở đây chỉ minh họa **mối liên hệ giữa phụ thuộc runtime và publication**.
+In real implementations, define stricter data types, error contracts, versioning rules, and tests before publishing to partners. The XSD here only illustrates the **link between runtime dependencies and publication**.
 
-## 12. Cấu hình SOAP client cùng JAXB marshaller
+## 12. Configuring a SOAP Client with a JAXB Marshaller
 
-Giả sử XSD đã được dùng để sinh các lớp Java JAXB trong package `org.example.orders.contract`. Một client với `WebServiceTemplate` có thể cấu hình như sau:
+Assume the XSD generated JAXB Java classes in package `org.example.orders.contract`. A client using `WebServiceTemplate` can be configured as follows:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -652,118 +652,118 @@ public class SoapClientConfiguration {
 }
 ```
 
-Trong code dùng thật, hãy đưa URI và timeout ra cấu hình môi trường, thêm SOAPAction hoặc interceptor nếu contract yêu cầu, và quản lý TLS truststore/keystore ở tầng HTTP transport. Nếu generated code không có `@XmlRootElement` trên lớp root mà dùng `JAXBElement<T>`, client phải gửi kiểu JAXB mà marshaller hiểu; không ép cast tùy tiện kết quả.
+In production code, externalize URIs and timeouts into environment configuration, add SOAPAction or interceptors if required by the contract, and manage TLS truststores/keystores at the HTTP transport layer. If generated code lacks `@XmlRootElement` on the root class and uses `JAXBElement<T>`, the client must pass a JAXB type understood by the marshaller; never cast results blindly.
 
-Một kiểm tra khởi tạo có ích là **marshal một request JAXB sang XML và xác minh QName root**. Nếu lớp sinh mã dùng namespace sai, phải sửa contract/sinh lại JAXB trước khi gọi endpoint. Đây là lỗi xảy ra trước cả WS-Security hoặc kết nối mạng.
+A useful initialization check is to **marshal a JAXB request to XML and verify the root QName**. If generated classes emit the wrong namespace, fix the contract/regenerate JAXB before calling endpoints. This is an error that happens before WS-Security or network connections even occur.
 
-## 13. Chọn dependency bằng ma trận vai trò
+## 13. Selecting Dependencies via a Role Matrix
 
-Thay vì sao chép cả danh sách thư viện, hãy dùng bảng quyết định:
+Instead of copying an entire library list, use a decision matrix:
 
-| Trường hợp | Tối thiểu thường cần | Chỉ thêm khi có yêu cầu |
+| Scenario | Minimum Typically Required | Add Only When Required |
 |---|---|---|
-| SOAP server Boot, nhận XML payload thô | `spring-boot-starter-web-services` | XSD/WSDL generation, OXM/JAXB, security. |
-| SOAP server contract-first + JAXB | Starter, OXM, JAXB runtime | WSDL4J nếu sinh WSDL, WS-Security nếu ký/xác thực SOAP. |
-| SOAP client độc lập dùng JAXB | Spring-WS core, OXM, JAXB runtime, SOAP/transport runtime | WSS4J, HTTP client chuyên biệt, mTLS theo binding. |
-| Proxy/chuyển tiếp SOAP giữa hai hệ thống | Server + client, message/transport phù hợp | Transform XML, signature handling, auditing. |
-| SOAP service chỉ bảo vệ qua HTTPS/mTLS | Server/client và TLS configuration | Spring Security nếu có HTTP auth; chưa cần WSS4J nếu policy không dùng WS-Security. |
-| SOAP service có UsernameToken/Signature | Spring-WS Security/WSS4J và cấu hình crypto | Security test, replay protection, certificate validation. |
-| Test endpoint Spring-WS | `spring-ws-test`, Spring Test/Boot test | HTTP integration, XMLUnit, test keystore khi cần. |
-| Test client `WebServiceTemplate` | `spring-ws-test`, JUnit | Transport/TLS integration tests. |
+| Boot SOAP server, receiving raw XML payloads | `spring-boot-starter-web-services` | XSD/WSDL generation, OXM/JAXB, security. |
+| Contract-first SOAP server + JAXB | Starter, OXM, JAXB runtime | WSDL4J if generating WSDL, WS-Security if signing/authenticating SOAP. |
+| Standalone SOAP client using JAXB | Spring-WS core, OXM, JAXB runtime, SOAP/transport runtime | WSS4J, specialized HTTP client, mTLS per binding. |
+| SOAP proxy/forwarder between two systems | Server + client, appropriate message/transport | XML transformation, signature handling, auditing. |
+| SOAP service secured only via HTTPS/mTLS | Server/client and TLS configuration | Spring Security if HTTP auth exists; no WSS4J needed if policy omits WS-Security. |
+| SOAP service with UsernameToken/Signature | Spring-WS Security/WSS4J and crypto config | Security tests, replay protection, certificate validation. |
+| Testing Spring-WS endpoints | `spring-ws-test`, Spring Test/Boot test | HTTP integration, XMLUnit, test keystores when needed. |
+| Testing `WebServiceTemplate` client | `spring-ws-test`, JUnit | Transport/TLS integration tests. |
 
-**Trường hợp đa module:** thư viện `contract` có thể chứa XSD/WSDL hoặc generated JAXB classes; module `server` phụ thuộc contract và server stack; module `client` phụ thuộc contract và client stack; module `integration-test` phụ thuộc test libraries. Cách tổ chức này giúp các hệ thống chia sẻ contract mà không buộc thư viện contract kéo theo embedded servlet hay security filter chain.
+**Multi-module setup:** a `contract` library can hold XSD/WSDL or generated JAXB classes; the `server` module depends on contract and the server stack; the `client` module depends on contract and the client stack; an `integration-test` module depends on test libraries. This structure lets systems share contracts without forcing the contract library to drag in embedded servlets or security filter chains.
 
-Tuy nhiên, không dùng generated JAXB model làm **nguồn sự thật duy nhất**. Khi phát sinh bất đồng giữa XSD, WSDL và Java class, hợp đồng XML được phê duyệt vẫn phải là điểm chuẩn.
+However, do not treat generated JAXB models as the **single source of truth**. Whenever discrepancies arise between XSD, WSDL, and Java classes, the approved XML contract remains authoritative.
 
-## 14. Kiểm tra dependency thực tế sau khi khởi tạo
+## 14. Verifying Actual Dependencies After Initialization
 
-Việc khai báo dependency thành công chưa chứng minh chương trình chạy đúng. Nên kiểm tra theo chuỗi từ build tới tích hợp:
+Declaring dependencies cleanly does not prove the program works properly. Verify sequentially from build to integration:
 
-### Kiểm tra build
+### Build Verification
 
-1. **Dependency resolution:** Maven/Gradle không có xung đột phiên bản Spring Framework, Spring-WS, JAXB, Jakarta SOAP, WSS4J và XML parser.
-2. **Mã JAXB sinh:** lớp được sinh từ XSD đúng package và annotation `jakarta.xml.bind.*` cho stack Jakarta; generated-sources đã được thêm vào compilation.
-3. **Test runtime:** JUnit Jupiter được chạy; `spring-ws-test` nằm trong test classpath.
-4. **Scope:** thư viện build-time như XJC không bị ép vào runtime nếu không cần; test library không vô tình được đóng gói vào ứng dụng production.
+1. **Dependency resolution:** Maven/Gradle shows no version conflicts across Spring Framework, Spring-WS, JAXB, Jakarta SOAP, WSS4J, and XML parsers.
+2. **Generated JAXB code:** classes are generated from XSD in the right package with `jakarta.xml.bind.*` annotations for the Jakarta stack; generated-sources are included in compilation.
+3. **Test runtime:** JUnit Jupiter runs; `spring-ws-test` is on the test classpath.
+4. **Scope:** build-time tools like XJC are not forced into runtime unnecessarily; test libraries are not accidentally packaged into production artifacts.
 
-Lệnh tham khảo trong thư mục dự án (không áp dụng khi build tool khác):
+Reference commands in the project directory (not applicable when using the other build tool):
 
 ```bash
 mvn dependency:tree
 mvn test
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew test
 ```
 
-Các lệnh chỉ là ví dụ thao tác mà người học có thể chạy trong môi trường của họ; phải chọn Maven **hoặc** Gradle phù hợp với dự án.
+Commands are illustrative actions learners can run in their environment; pick Maven **or** Gradle according to your project.
 
-### Kiểm tra runtime
+### Runtime Verification
 
-1. **Khởi động Boot server:** không gặp lỗi thiếu SOAP/JAXB provider hoặc WSDL4J.
-2. **Công bố WSDL:** truy cập `/ws/orders.wsdl` (hoặc URL đã cấu hình), xác nhận HTTP success, `soap:address` và các XSD import khả dụng.
-3. **SOAP request thành công:** gửi Envelope đúng SOAP version, namespace, QName; server phản hồi payload khớp XSD.
-4. **Request không hợp lệ:** XSD validation hoặc endpoint policy từ chối đúng, không tạo tác động nghiệp vụ ngoài ý muốn.
-5. **SOAP client:** marshal/unmarshal đúng và xử lý SOAP Fault theo contract.
-6. **Security:** xác thực HTTP, TLS/mTLS, chữ ký SOAP, timestamp nếu được yêu cầu; kiểm tra trường hợp từ chối.
-7. **Khả năng vận hành:** timeout, retry/idempotency, correlation ID và log được thiết lập đúng.
+1. **Start Boot server:** no missing SOAP/JAXB provider or WSDL4J errors.
+2. **WSDL publication:** access `/ws/orders.wsdl` (or configured URL), confirm HTTP success, `soap:address`, and reachable XSD imports.
+3. **Successful SOAP request:** send an Envelope with the expected SOAP version, namespace, and QName; server returns an XSD-compliant payload.
+4. **Invalid request:** XSD validation or endpoint policy rejects properly without unintended business side effects.
+5. **SOAP client:** marshals/unmarshals accurately and handles SOAP Faults per contract.
+6. **Security:** verifies HTTP auth, TLS/mTLS, SOAP signatures, and timestamps if required; test rejection cases.
+7. **Operability:** timeouts, retry/idempotency, correlation IDs, and logging are properly configured.
 
-## 15. Các lỗi phụ thuộc điển hình và cách chẩn đoán
+## 15. Typical Dependency Errors and How to Diagnose Them
 
-| Dấu hiệu | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| `ClassNotFoundException` / `NoClassDefFoundError` với JAXB | Thiếu API/runtime hoặc runtime khác hệ `javax`/`jakarta`. | Dependency tree, phiên bản Boot/Spring-WS, generated JAXB imports. |
-| Không tạo được `JAXBContext` | JAXB provider/runtime thiếu hoặc context path không chứa metadata cần thiết. | JAXB runtime, `ObjectFactory`/`jaxb.index` hoặc `classesToBeBound`. |
-| Lỗi SOAP message factory/provider | Thiếu SAAJ implementation hoặc API/provider không tương thích. | Stack SOAP/Jakarta và dependency của message factory. |
-| Khởi tạo WSDL động thất bại | WSDL4J hoặc XSD/classpath không hợp lệ. | `DefaultWsdl11Definition`, WSDL4J, schema resource. |
-| `/ws/orders.wsdl` trả 404 | Servlet mapping/bean name sai hoặc auto config bị vô hiệu. | `MessageDispatcherServlet`, URL, bean WSDL. |
-| WSDL tải được nhưng client không sinh mã | XSD import không truy cập được, tên QName không khớp. | `schemaLocation`, `targetNamespace`, global elements. |
-| SOAP được gửi nhưng không map endpoint | QName payload không khớp `@PayloadRoot`. | XML Body root, namespace URI, local part. |
-| WS-Security không thực thi | Chưa thêm/cấu hình `Wss4jSecurityInterceptor` hoặc thiếu crypto/config. | Interceptor chain, policy, WS-Security dependencies. |
-| HTTP 401/403 ngay cả khi SOAP body đúng | Spring Security filter chain chặn trước SOAP endpoint. | SecurityFilterChain, Basic/OAuth2/mTLS policy. |
-| Lỗi PKIX / handshake TLS | Chưa tin CA/certificate hoặc cấu hình mTLS sai. | Truststore, keystore, thời hạn certificate, hostname. |
-| SOAP 1.1/1.2 không tương thích | Message factory/binding/client chọn sai phiên bản. | Envelope namespace, HTTP content type, WSDL binding. |
-| Test SOAP matcher không tìm thấy class | Thiếu `spring-ws-test` trong test scope. | `testImplementation` hoặc `<scope>test</scope>`. |
-| Unit test chạy nhưng tích hợp hỏng | Chưa test servlet, transport, security hoặc XSD/WSDL công bố. | Tăng độ phủ integration test, đối chiếu SOAP wire. |
-| Bản sửa dependency gây xung đột sau nâng cấp | Version override không tương thích BOM. | Xóa override không cần, kiểm tra dependency constraints và regression tests. |
+| `ClassNotFoundException` / `NoClassDefFoundError` for JAXB | Missing API/runtime or runtime from mismatched `javax`/`jakarta` generation. | Dependency tree, Boot/Spring-WS version, generated JAXB imports. |
+| Unable to create `JAXBContext` | Missing JAXB provider/runtime or context path lacks required metadata. | JAXB runtime, `ObjectFactory`/`jaxb.index`, or `classesToBeBound`. |
+| SOAP message factory/provider error | Missing SAAJ implementation or incompatible API/provider. | SOAP/Jakarta stack and message factory dependencies. |
+| Dynamic WSDL initialization fails | Missing WSDL4J or invalid XSD/classpath. | `DefaultWsdl11Definition`, WSDL4J, schema resource. |
+| `/ws/orders.wsdl` returns 404 | Wrong servlet mapping/bean name or auto-configuration disabled. | `MessageDispatcherServlet`, URL, WSDL bean. |
+| WSDL downloads but client codegen fails | Unreachable XSD imports or QName mismatch. | `schemaLocation`, `targetNamespace`, global elements. |
+| SOAP sent but no endpoint mapped | Payload QName does not match `@PayloadRoot`. | XML Body root, namespace URI, local part. |
+| WS-Security not executing | Missing/unconfigured `Wss4jSecurityInterceptor` or missing crypto/config. | Interceptor chain, policy, WS-Security dependencies. |
+| HTTP 401/403 even with valid SOAP body | Spring Security filter chain blocks before the SOAP endpoint. | `SecurityFilterChain`, Basic/OAuth2/mTLS policy. |
+| PKIX / TLS handshake error | Untrusted CA/certificate or misconfigured mTLS. | Truststore, keystore, certificate expiration, hostname. |
+| SOAP 1.1/1.2 mismatch | Message factory/binding/client picked wrong version. | Envelope namespace, HTTP content type, WSDL binding. |
+| SOAP test matcher class not found | Missing `spring-ws-test` in test scope. | `testImplementation` or `<scope>test</scope>`. |
+| Unit tests pass but integration fails | Unverified servlet, transport, security, or exposed XSD/WSDL. | Expand integration test coverage, inspect SOAP wire traffic. |
+| Dependency fix causes conflict after upgrade | Version override incompatible with BOM. | Remove unnecessary overrides, inspect dependency constraints and regression tests. |
 
-Khi chẩn đoán lỗi, ghi rõ **artifact thiếu**, **phiên bản được resolve**, **lớp phát sinh exception** và **điểm thất bại** (build, khởi động hay runtime). Một thông báo kiểu “SOAP không hoạt động” không giúp tìm nguyên nhân nếu chưa biết lỗi xuất hiện trước hay sau khi tạo SOAP Envelope.
+When diagnosing errors, record the **missing artifact**, **resolved version**, **exception-throwing class**, and **failure stage** (build, startup, or runtime). A message like "SOAP doesn't work" reveals nothing until you know whether failure occurred before or after constructing the SOAP Envelope.
 
-## 16. Bài thực hành: dựng cấu hình đúng với từng yêu cầu
+## 16. Practice Exercise: Building the Right Configuration per Requirement
 
-Cho ba tình huống sau.
+Consider the following three scenarios.
 
-**Tình huống A — dịch vụ SOAP nội bộ:** Một Spring Boot service nhận `GetOrderRequest` và trả `GetOrderResponse` từ XSD đã phê duyệt. WSDL được sinh theo quy ước; không có yêu cầu WS-Security, endpoint chỉ nằm trong mạng riêng và giao tiếp qua HTTPS.
+**Scenario A — internal SOAP service:** A Spring Boot service receives `GetOrderRequest` and returns `GetOrderResponse` from an approved XSD. WSDL is generated by convention; there is no WS-Security requirement, and the endpoint resides on a private network communicating over HTTPS.
 
-Một bộ lựa chọn hợp lý gồm `spring-boot-starter-web-services`, thư viện OXM/JAXB nếu endpoint nhận/trả Java object, WSDL4J nếu cần cho generation, Boot test và Spring-WS test. HTTPS dùng cấu hình TLS tương ứng. Không cần thêm `spring-ws-security` khi hợp đồng không có WS-Security.
+A suitable selection includes `spring-boot-starter-web-services`, OXM/JAXB libraries if endpoints accept/return Java objects, WSDL4J if needed for generation, Boot test, and Spring-WS test. HTTPS uses appropriate TLS configuration. There is no need to add `spring-ws-security` when the contract has no WS-Security.
 
-**Tình huống B — SOAP client tích hợp đối tác:** Một module Java gọi WSDL có sẵn, dùng JAXB, client certificate mTLS và phải ký SOAP Body theo WS-Security.
+**Scenario B — partner-integrating SOAP client:** A Java module calls an existing WSDL, uses JAXB, mTLS client certificates, and must sign the SOAP Body using WS-Security.
 
-Cần Spring-WS client, OXM/JAXB runtime, SOAP/HTTP transport, Spring-WS Security/WSS4J, cấu hình private key và truststore phù hợp. mTLS và SOAP signature là hai lớp phải cấu hình riêng; cần test cả lỗi certificate và lỗi chữ ký.
+Requires Spring-WS client, OXM/JAXB runtime, SOAP/HTTP transport, Spring-WS Security/WSS4J, and appropriate private key and truststore configurations. mTLS and SOAP signatures are two layers configured separately; test both certificate errors and signature errors.
 
-**Tình huống C — thư viện contract chia sẻ:** Nhóm muốn publish một artifact chứa XSD, WSDL và generated JAXB classes để các module sử dụng. Thư viện này không nhận request HTTP và không tự gửi SOAP.
+**Scenario C — shared contract library:** A team wants to publish an artifact containing XSD, WSDL, and generated JAXB classes for multiple modules to consume. This library neither receives HTTP requests nor sends SOAP messages directly.
 
-Thư viện contract cần công cụ generate JAXB lúc build và các API mà generated classes tham chiếu. Không nhất thiết cần Spring-WS starter, embedded servlet, `MessageDispatcherServlet` hay HTTP Security trong artifact. Server và client phụ thuộc vào contract và tự thêm runtime dependencies theo vai trò của mình.
+The contract library needs the JAXB generation tool at build time and the APIs referenced by generated classes. It does not need Spring-WS starter, embedded servlet, `MessageDispatcherServlet`, or HTTP Security inside the artifact. Server and client modules depend on the contract and add runtime dependencies per their own roles.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao chỉ thêm `spring-oxm` có thể chưa đủ để marshal JAXB trên Java 17?
-2. `spring-boot-starter-security` và `spring-ws-security` bảo vệ hai lớp nào khác nhau?
-3. Khi một ứng dụng chỉ là SOAP client, vì sao không cần `MessageDispatcherServlet`?
-4. Trong Gradle/Maven, tại sao cần kiểm tra BOM trước khi tự gắn version cho WSS4J hoặc JAXB?
-5. `MockWebServiceClient` kiểm thử phía nào và `MockWebServiceServer` kiểm thử phía nào?
-6. Tại sao một dịch vụ có thể công bố WSDL thành công nhưng vẫn thất bại khi client sinh mã?
-7. Đổi Java từ 8 sang 17 và Spring sang thế hệ Jakarta có thể làm lộ những lỗi dependency nào?
-8. Khi dùng TLS và WS-Security cùng lúc, truststore và private key phục vụ những bước xác thực nào?
+1. Why might adding `spring-oxm` alone be insufficient for JAXB marshalling on Java 17?
+2. Which two different layers do `spring-boot-starter-security` and `spring-ws-security` protect?
+3. When an application is strictly a SOAP client, why is `MessageDispatcherServlet` unnecessary?
+4. In Gradle/Maven, why should you check the BOM before manually assigning versions to WSS4J or JAXB?
+5. Which side does `MockWebServiceClient` test, and which side does `MockWebServiceServer` test?
+6. Why can a service expose its WSDL successfully yet still fail during client code generation?
+7. Moving from Java 8 to 17 and Spring to the Jakarta generation can expose which dependency errors?
+8. When using TLS and WS-Security simultaneously, which verification steps do the truststore and private key serve?
 
-**Gợi ý trả lời:** (1) Cần JAXB runtime/provider và mapping thích hợp; (2) HTTP filter và SOAP Header/message; (3) không phục vụ endpoint inbound; (4) bảo toàn tập phiên bản tương thích; (5) server của mình và client của mình; (6) XSD imports hoặc QName sai; (7) thiếu JAXB/SAAJ provider hoặc trộn `javax.xml.bind` với `jakarta.xml.bind`; (8) xác thực đường truyền và/hoặc tạo/xác minh chữ ký thông điệp theo policy.
+**Suggested answers:** (1) JAXB runtime/provider and proper mapping are needed; (2) HTTP filters vs. SOAP Header/message level; (3) it does not serve inbound endpoints; (4) preserves a tested compatible version set; (5) your own server and your own client; (6) unreachable XSD imports or mismatched QNames; (7) missing JAXB/SAAJ provider or mixing `javax.xml.bind` with `jakarta.xml.bind`; (8) authenticating transport peers and/or creating/verifying message signatures per policy.
 
-## 17. Tổng kết
+## 17. Summary
 
-Khởi tạo Spring Web Services hiệu quả bắt đầu từ **vai trò của ứng dụng**. Server cần Spring-WS endpoint/transport; client cần `WebServiceTemplate` và message sender; ánh xạ Java/XML cần OXM cùng JAXB API/runtime; WSDL generation có thể cần WSDL4J; WS-Security cần Spring-WS Security/WSS4J; kiểm thử endpoint/client cần `spring-ws-test` cùng công cụ test của Spring Boot. HTTP Security, TLS và WS-Security bảo vệ các tầng khác nhau và phải được cấu hình theo hợp đồng.
+Effective Spring Web Services initialization starts from the **application's role**. Servers need Spring-WS endpoints/transport; clients need `WebServiceTemplate` and message senders; Java/XML mapping needs OXM with JAXB API/runtime; WSDL generation may need WSDL4J; WS-Security needs Spring-WS Security/WSS4J; endpoint/client testing needs `spring-ws-test` alongside Spring Boot testing tools. HTTP Security, TLS, and WS-Security protect distinct layers and must be configured per the contract.
 
-Trong quy trình **contract-first**, hãy để XSD/WSDL quyết định QName, input/output, SOAP Fault và nghĩa nghiệp vụ trước khi chọn cách marshal, interceptor, bảo mật hoặc phương thức client. Sau khi khai báo dependency, cần kiểm tra phiên bản đã resolve, chạy được khởi tạo WSDL/XSD, gửi được SOAP message và xác minh security/compatibility ở cả hai phía. Một dependency list “đủ class” là khởi đầu; **một hệ thống SOAP tích hợp ổn định** còn cần đúng contract, cấu hình runtime và kiểm thử phản hồi lỗi.
+In a **contract-first** workflow, let XSD/WSDL dictate QNames, inputs/outputs, SOAP Faults, and business semantics before choosing marshalling, interceptors, security, or client mechanisms. After declaring dependencies, verify resolved versions, test WSDL/XSD publication, send real SOAP messages, and verify security/compatibility on both sides. A dependency list with "enough classes" is only the starting line; **a stable integrated SOAP system** also requires contract fidelity, proper runtime configuration, and error-path testing.

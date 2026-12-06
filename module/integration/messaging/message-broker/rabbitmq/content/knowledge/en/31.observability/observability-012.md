@@ -1,63 +1,63 @@
-# Thiết kế cảnh báo có ngưỡng, thời gian duy trì và hướng xử lý
+# Designing Alerts with Thresholds, Sustained Duration, and Remediation Guidance
 
-> **Chương:** Quan sát hệ thống  
-> **Phạm vi:** RabbitMQ trên một hoặc nhiều node, classic/quorum queues, Java/Spring AMQP, Prometheus/Grafana/Alertmanager, RabbitMQ Management và metrics ứng dụng. Trọng tâm là thiết kế **cảnh báo có thể hành động**: tín hiệu đúng, ngưỡng có căn cứ, thời gian duy trì, mức độ, người chịu trách nhiệm, runbook và kiểm thử. Ví dụ dùng các giá trị minh họa; không có ngưỡng chung đúng cho mọi hệ thống.
+> **Chapter:** Observability  
+> **Scope:** Single- and multi-node RabbitMQ, classic/quorum queues, Java/Spring AMQP, Prometheus/Grafana/Alertmanager, RabbitMQ Management, and application metrics. Focuses on designing **actionable alerts**: the right signals, justified thresholds, sustained durations, severity levels, ownership, runbooks, and testing. Examples use illustrative values; no single threshold fits every system.
 
-## 1. Tình huống: dashboard đỏ cả đêm nhưng đơn hàng vẫn bình thường
+## 1. Scenario: Dashboard Red All Night While Orders Process Normally
 
-Một hệ thống tiếp nhận đơn hàng dùng Spring Boot publisher → RabbitMQ quorum queue → Spring AMQP consumer. Đội vận hành đặt ba cảnh báo:
+An order-intake pipeline runs Spring Boot publisher → RabbitMQ quorum queue → Spring AMQP consumer. Operations sets three alerts:
 
-- `messages_ready > 100`: gửi trang on-call ngay.
-- `consumer_capacity < 100%`: gửi email mỗi phút.
-- `node_is_quorum_critical = true`: khởi động lại node.
+- `messages_ready > 100`: page on-call immediately.
+- `consumer_capacity < 100%`: send an email every minute.
+- `node_is_quorum_critical = true`: restart the node.
 
-Khi có khuyến mãi, messages vào nhanh hơn trong vài giây rồi consumer xử lý kịp. Queue depth vượt 100, pager reo liên tục dù SLA vẫn đạt. Consumer capacity giảm vì worker đang bận, không nhất thiết là sự cố. Nguy hiểm nhất, check **quorum-critical** có nghĩa *không nên tắt node này vì có thể làm mất quorum*, nhưng automation lại restart đúng node quan trọng.
+During a promotion, messages arrive faster for a few seconds before consumers catch up. Queue depth passes 100 and the pager rings nonstop even though SLAs are met. Consumer capacity dips because workers are busy—not necessarily broken. Worst of all, **quorum-critical** means *do not shut down this node because doing so risks breaking quorum*, yet automation restarted the exact critical node.
 
-Một hệ thống giám sát **có nhiều alerts không đồng nghĩa được vận hành tốt**. Alert tốt giúp người trực biết **tác động, nguyên nhân có khả năng, mức ưu tiên, bước xác minh và hành động an toàn tiếp theo**.
+Having **many alerts does not mean a system is well-operated**. A good alert tells the responder **the impact, likely cause, priority, verification steps, and safe next action**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt metric, dashboard, event, SLI/SLO, alert condition, incident và runbook.
-2. Chọn ngưỡng và `for` theo traffic, độ trễ, retention, recovery time và business SLO.
-3. Kết hợp node/cluster/quorum/queue metrics với publisher confirm, consumer ACK và business commit.
-4. Viết quy tắc Prometheus có label scope và Alertmanager routing/inhibition phù hợp.
-5. Phân biệt **hệ thống không có dữ liệu đo** với **hệ thống có lỗi thật**.
-6. Phân loại warning/page, gắn owner, runbook và điều kiện đóng cảnh báo.
-7. Tránh false positive do traffic burst, thay leader, missing series, counter reset và metrics trùng node.
-8. Kiểm thử alerts trong môi trường lab, định nghĩa phương án xử lý không gây mất quorum hoặc mất message.
+1. Distinguish metrics, dashboards, events, SLI/SLOs, alert conditions, incidents, and runbooks.
+2. Select thresholds and `for` durations from traffic, latency, retention, recovery time, and business SLOs.
+3. Combine node/cluster/quorum/queue metrics with publisher confirms, consumer ACKs, and business commits.
+4. Write scoped Prometheus rules and configure Alertmanager routing/inhibition cleanly.
+5. Separate **missing telemetry** from **genuine system failures**.
+6. Classify warning vs. paging alerts, attach owners, runbooks, and clear resolution criteria.
+7. Prevent false positives from traffic bursts, leader changes, missing series, counter resets, and duplicated per-node metrics.
+8. Test alerts in a lab environment and define remediation plans that never sacrifice quorum or messages.
 
-## 2. Cảnh báo có thể hành động là gì?
+## 2. What Makes an Alert Actionable?
 
-Một cảnh báo được coi là có thể hành động khi trả lời được các câu hỏi:
+An alert is actionable when it answers:
 
-- **Cái gì bị ảnh hưởng?** Cluster, virtual host, queue, service hoặc workflow nào?
-- **Người dùng bị ảnh hưởng chưa?** Ví dụ đơn hàng quá 5 phút chưa hoàn tất.
-- **Khi nào cần phản ứng?** Giờ làm việc, on-call tức thì hay có thể chờ batch?
-- **Bằng chứng nào dẫn đến trạng thái firing?** Metric, cửa sổ quan sát, ngưỡng, thời gian duy trì.
-- **Ai chịu trách nhiệm?** Team ứng dụng, team nền tảng RabbitMQ hay hạ tầng?
-- **Bắt đầu kiểm tra từ đâu?** Link dashboard/runbook, câu lệnh read-only, logs và event ledger.
-- **Hành động nào an toàn?** Giảm tải, khôi phục consumer, sửa binding; **không restart node chỉ vì một gauge đỏ**.
-- **Khi nào kết thúc?** SLO phục hồi, backlog giảm, xác nhận event IDs và không còn alarm.
+- **What is affected?** Which cluster, virtual host, queue, service, or workflow?
+- **Are users impacted yet?** For example, orders delayed over 5 minutes without completing.
+- **When must someone respond?** Business hours, immediate page, or wait for batch window?
+- **What evidence triggered firing?** Metric, evaluation window, threshold, sustained duration.
+- **Who owns it?** Application team, RabbitMQ platform team, or infrastructure?
+- **Where do you start checking?** Links to dashboards/runbooks, read-only CLI commands, logs, and event ledgers.
+- **What actions are safe?** Shed load, restore consumers, fix bindings; **never restart a node solely because one gauge turned red**.
+- **When is it resolved?** SLO recovered, backlog draining, event IDs reconciled, alarms cleared.
 
-Một alert ghi “RabbitMQ is bad” không đáp ứng được các yêu cầu này.
+An alert saying "RabbitMQ is bad" satisfies none of these.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Metric** | Dữ liệu đo | `messages_ready=18000` |
-| **SLI** | Chỉ số chất lượng phục vụ | 99,5% event đơn hàng hoàn tất trong 5 phút |
-| **SLO** | Mục tiêu phục vụ | ≥99,5%/30 ngày |
-| **Alert rule** | Điều kiện cần chú ý | Tuổi job cũ nhất >300 s liên tục 10 phút |
-| **Severity** | Thứ tự phản ứng | `warning` hoặc `critical` |
-| **Label** | Phân loại, routing, grouping | `cluster`, `vhost`, `queue`, `team` |
-| **Annotation** | Nội dung cho con người | Tình trạng, runbook, dashboard |
-| **Runbook** | Bước xác minh và khôi phục | Kiểm tra consumer, DB pool, retry/DLQ |
-| **Silence/inhibition** | Kiểm soát noise | Không gửi hàng loạt alerts queue khi cluster mất telemetry |
+| **Metric** | Measured data | `messages_ready=18000` |
+| **SLI** | Service quality indicator | 99.5% of order events complete within 5 minutes |
+| **SLO** | Service objective | ≥99.5% over 30 days |
+| **Alert rule** | Condition warranting attention | Oldest pending job age >300 s sustained for 10 min |
+| **Severity** | Response urgency | `warning` or `critical` |
+| **Label** | Categorization, routing, grouping | `cluster`, `vhost`, `queue`, `team` |
+| **Annotation** | Human context | Summary, runbook link, dashboard link |
+| **Runbook** | Verification and recovery steps | Check consumers, DB pool, retry/DLQ |
+| **Silence/inhibition** | Noise suppression | Suppress queue alerts when cluster telemetry goes down |
 
-**Thiết kế cảnh báo bắt đầu từ câu hỏi vận hành, không bắt đầu từ danh sách metric.**
+**Alert design starts from operational questions, not from a list of available metrics.**
 
-## 3. Phân tầng tín hiệu: từ node đến kết quả kinh doanh
+## 3. Layering Signals: From Node Health to Business Outcomes
 
 ```mermaid
 flowchart TD
@@ -76,21 +76,21 @@ flowchart TD
     BIZ --> MON
 ```
 
-| Tầng | Dấu hiệu | Khi nào đáng báo? |
+| Layer | Signals | When Worth Alerting? |
 | --- | --- | --- |
-| **Collector** | Prometheus `up`, scrape error, series stale | Mất khả năng quan sát, phải kiểm tra riêng |
-| **Node** | Memory/disk alarm, connection churn, file descriptor pressure | Kéo dài hoặc đe dọa khả năng nhận publish |
-| **Cluster** | Node mất liên lạc, network partition, leader changes | Ảnh hưởng quorum/mức dự phòng hoặc SLO |
-| **Queue** | Ready/unacked, consumers, consumer capacity, ACK rate | Backlog tăng, xử lý chậm, không có consumer |
-| **Publisher** | Confirms/NACKs, mandatory returns, timeout/in-doubt | Producer không thể giao event đáng tin cậy |
-| **Consumer** | Business failures, retries/redelivery, DLQ, process latency | Message không được xử lý đúng hoặc không đúng hạn |
-| **Business** | Tuổi event chưa hoàn tất, tỷ lệ hoàn thành đúng SLA | Tác động trực tiếp tới người dùng |
+| **Collector** | Prometheus `up`, scrape errors, stale series | Lost visibility; monitor separately |
+| **Node** | Memory/disk alarms, connection churn, FD pressure | Sustained or threatening publish acceptance |
+| **Cluster** | Unreachable nodes, network partitions, leader churn | Threatens quorum, redundancy, or SLO |
+| **Queue** | Ready/unacked, consumers, consumer capacity, ACK rate | Growing backlog, slow processing, zero consumers |
+| **Publisher** | Confirms/NACKs, mandatory returns, timeouts/in-doubt | Producer cannot reliably deliver events |
+| **Consumer** | Business failures, retries/redeliveries, DLQ, processing latency | Messages failing or missing deadlines |
+| **Business** | Oldest incomplete event age, on-time completion ratio | Direct user impact |
 
-**Không nên dùng một cảnh báo “RabbitMQ down” cho mọi tầng.** Một queue không có consumer là sự cố ứng dụng, không nhất thiết node broker bị lỗi. Một monitoring exporter không phản hồi chưa chứng minh producer/consumer ngừng trao đổi.
+**Never use a single "RabbitMQ down" alert for every layer.** A queue with zero consumers is an application failure, not necessarily a broker outage. An unreachable exporter does not prove producers and consumers stopped exchanging messages.
 
-## 4. Bốn phần của điều kiện cảnh báo
+## 4. Four Parts of an Alert Condition
 
-Một rule Prometheus thường có dạng:
+A Prometheus alert rule typically looks like:
 
 ```yaml
 - alert: RabbitMQOrdersBacklogHigh
@@ -105,32 +105,32 @@ Một rule Prometheus thường có dạng:
     runbook_url: "https://runbooks.example.net/rabbitmq/orders-backlog"
 ```
 
-**Bốn yếu tố cần phân tích riêng:**
+**Four elements to evaluate individually:**
 
-1. **`expr`:** sự kiện số học/logic, ví dụ tuổi công việc >5 phút.
-2. **Ngưỡng:** 300 giây phải dựa vào SLO/retention, không phải chọn ngẫu nhiên.
-3. **`for`:** biểu thức phải giữ trạng thái đúng trong **10 phút liên tục** trước khi firing.
-4. **Severity + runbook:** ngưỡng phản ứng, owner và hành động phù hợp.
+1. **`expr`:** numeric/boolean expression—e.g., pending job age > 5 minutes.
+2. **Threshold:** 300 seconds must derive from SLO/retention, not guesswork.
+3. **`for`:** expression must stay true continuously for **10 minutes** before firing.
+4. **Severity + runbook:** response tier, owner, and remediation steps.
 
-`app_orders_oldest_pending_age_seconds` là **metric minh họa do ứng dụng tự instrument** từ ledger, không phải RabbitMQ metric mặc định. URL `runbooks.example.net` là placeholder; khi đưa vào hệ thống thật cần thay bằng liên kết runbook có thật.
+`app_orders_oldest_pending_age_seconds` is an **illustrative app-instrumented metric** backed by a ledger, not a default RabbitMQ metric. `runbooks.example.net` is a placeholder URL; replace it with real runbook links before deploying.
 
-### Hai loại cửa sổ thời gian hay bị nhầm
+### Two Time Windows Frequently Confused
 
 ```promql
 rate(app_rabbitmq_publisher_attempts_total[5m]) > 10
 ```
 
-ở đây `[5m]` là **cửa sổ tính tốc độ của metric counter**. Nếu thêm:
+Here `[5m]` is the **evaluation window for computing the counter rate**. Adding:
 
 ```yaml
 for: 10m
 ```
 
-thì Prometheus yêu cầu biểu thức đã tính từ cửa sổ 5 phút **liên tục vượt ngưỡng trong 10 phút** mới chuyển từ pending sang firing.
+means the 5-minute windowed rate must **remain continuously above the threshold for 10 minutes** before transitioning from pending to firing.
 
-**`rate[5m]` không giống `for:5m`.** Cả hai có thể kết hợp; không được thay một cái cho cái kia một cách máy móc.
+**`rate[5m]` is not `for: 5m`.** They work together; never blindly swap one for the other.
 
-## 5. Trạng thái alert: inactive → pending → firing → resolved
+## 5. Alert States: Inactive → Pending → Firing → Resolved
 
 ```mermaid
 stateDiagram-v2
@@ -142,117 +142,117 @@ stateDiagram-v2
     Inactive --> [*]
 ```
 
-Ví dụ `for: 10m` với scrape mỗi 30 giây:
+Example `for: 10m` with 30-second evaluations:
 
-| Thời điểm | Ngưỡng đúng? | State |
+| Time | Threshold True? | State |
 | --- | --- | --- |
-| 12:00 | Vừa vượt | Pending |
-| 12:05 | Vẫn vượt | Pending |
-| 12:07 | Hết vượt | Inactive; reset thời gian chờ |
-| 12:10 | Vượt lại | Pending mới |
-| 12:20 | Vẫn vượt liên tục từ 12:10 | Firing |
+| 12:00 | First crossed | Pending |
+| 12:05 | Still crossed | Pending |
+| 12:07 | Dropped below | Inactive; timer resets |
+| 12:10 | Crossed again | Fresh Pending |
+| 12:20 | Continuous since 12:10 | Firing |
 
-Thời điểm firing thực tế có thể lệch ít nhất một chu kỳ evaluation. **`for` không làm metric chính xác hơn**, nó chỉ lọc các sự kiện ngắn. Nếu sự cố nghiêm trọng đến mức chỉ cần vài giây cũng làm mất nhiều giao dịch, `for:10m` có thể báo quá chậm.
+Actual firing time can lag by at least one evaluation cycle. **`for` does not make metrics more accurate**—it merely filters short blips. For critical issues where even seconds drop transactions, `for: 10m` alerts too late.
 
-### Khi một time series biến mất
+### When a Time Series Vanishes
 
-Nếu mất scrape, alert dùng biểu thức so sánh trực tiếp có thể **không có series**, khiến alert pending bị reset hoặc trông như đã hết lỗi. Vì vậy cần:
+If scraping stops, a direct threshold rule yields **no series**, resetting pending timers or making an active alert look resolved. Always maintain:
 
-- Alert riêng cho `up == 0`.
-- Kiểm tra thiếu series bằng `absent`/`absent_over_time` trong phạm vi biết chắc metric phải tồn tại.
-- Gắn `cluster`, `job`, `instance` và labels chính xác.
-- Không coi “metric vắng” là `0` hoặc “khỏe” trừ khi contract nói như vậy.
+- A dedicated alert on `up == 0`.
+- Scoped `absent`/`absent_over_time` checks wherever a metric is guaranteed to exist.
+- Consistent `cluster`, `job`, `instance`, and scope labels.
+- Never treat "missing metric" as `0` or "healthy" unless explicitly contracted.
 
-Một vhost/queue bị xóa có thể làm metric của nó biến mất; so `consumer_count==0` không tự phát hiện queue đã bị xóa. Cần rule **missing resource** hoặc kiểm tra topology như code.
+A deleted vhost or queue makes its metrics vanish; checking `consumer_count==0` will not catch a deleted queue. Add **missing resource** rules or topology-as-code checks.
 
-## 6. Đặt ngưỡng dựa trên SLO, không dựa vào một giá trị đẹp
+## 6. Setting Thresholds from SLOs, Not Pretty Numbers
 
-### Ngưỡng tuyệt đối
+### Absolute Thresholds
 
-Thích hợp khi tồn tại giới hạn cứng: disk free dưới dung lượng cần thiết, job age vượt SLA, số worker bằng 0 khi có backlog, queue length vượt retention/capacity budget.
+Appropriate for hard boundaries: free disk below reserve, job age exceeding SLA, 0 workers while backlog exists, or queue depth nearing retention/capacity limits.
 
 ```text
-Ví dụ nghiệp vụ:
-  SLA: 99.5% order events hoàn tất trong 5 phút.
-  Warning: oldest pending event age > 180 s kéo dài 5 phút.
-  Critical: oldest pending event age > 300 s kéo dài 2 phút.
+Business example:
+  SLA: 99.5% of order events complete within 5 minutes.
+  Warning: oldest pending event age > 180 s sustained for 5 minutes.
+  Critical: oldest pending event age > 300 s sustained for 2 minutes.
 
-Các số chỉ là lựa chọn minh họa phải kiểm thử theo workload.
+Numbers are illustrative choices that must be validated against workload.
 ```
 
-### Ngưỡng theo rate/trend
+### Rate/Trend Thresholds
 
-Một queue có 10.000 messages chưa chắc quá tải; nếu hệ thống xử lý 50.000/s, backlog được dọn rất nhanh. Ngược lại, queue chỉ 1.000 messages với throughput 5/s có thể là rủi ro SLA.
+A queue holding 10,000 messages is not automatically overloaded; at 50,000/s processing speed, it drains in fractions of a second. Conversely, 1,000 messages at 5/s processing speed threatens SLA.
 
 ```text
 arrival_rate = logical events enqueued per second
 useful_completion_rate = unique business commits per second
 net_backlog_growth ≈ arrival_rate - useful_completion_rate
 
-Nếu growth > 0 trong nhiều phút:
-  backlog tăng và latency kỳ vọng cũng tăng.
+If growth > 0 for several minutes:
+  backlog grows and expected latency climbs.
 ```
 
-### Ngưỡng theo baseline/seasonality
+### Baseline/Seasonality Thresholds
 
-Các hệ thống batch ban đêm có thể thường xuyên tăng backlog từ 00:00 đến 01:00. Nếu business SLO cho phép 2 giờ, không nhất thiết cần pager mỗi đêm. Có thể dùng thresholds riêng theo service/tier hoặc dự báo demand và **alert theo risk vi phạm SLA**.
+Nightly batch jobs routinely build backlogs from 00:00 to 01:00. If the business SLO allows 2 hours, paging every night is wasteful. Tailor thresholds by service/tier or demand forecast, and **alert on SLA breach risk**.
 
-### Ngưỡng kết hợp
+### Compound Thresholds
 
-Đây thường là lựa chọn tốt cho RabbitMQ:
+Usually the best fit for RabbitMQ:
 
 ```text
-Alert "insufficient consumers" khi:
-  critical queue có backlog > 0
+Alert "insufficient consumers" when:
+  critical queue has backlog > 0
   AND registered consumers = 0
-  AND kéo dài 5 phút
-  AND không đang maintenance có phê duyệt.
+  AND sustained for 5 minutes
+  AND not inside approved maintenance.
 ```
 
-Nếu việc xử lý message là gần realtime với deadline 30 giây, `for:5m` có thể quá muộn. Phải điều chỉnh theo error budget.
+If processing is near real-time with a 30-second deadline, `for: 5m` is too slow. Size `for` against your error budget.
 
-## 7. Ngưỡng, thời gian duy trì và độ nghiêm trọng phải phối hợp
+## 7. Aligning Thresholds, Sustained Duration, and Severity
 
-| Alert mẫu | Điều kiện gợi ý | `for` minh họa | Mức | Hành động |
+| Example Alert | Suggested Condition | Illustrative `for` | Tier | Action |
 | --- | --- | --- | --- | --- |
-| Critical queue thiếu quorum | Không đạt majority cho queue trọng yếu | 1–2 phút, tùy SLO | Critical | Bảo vệ remaining replicas, khôi phục network/member |
-| Không có consumer khi có backlog | `consumers=0` và `ready>0` | 3–5 phút | Warning/Critical | Kiểm tra app deployment, quyền và listener |
-| Oldest pending quá hạn | `age>business SLA` | 1–5 phút | Critical | Tìm bottleneck, ưu tiên xử lý backlog |
-| Backlog tăng bất thường | Growth liên tục và dự báo vi phạm SLA | 10–15 phút | Warning | Đo consumer capacity và throughput |
-| Publisher confirm timeout | Tỷ lệ `IN_DOUBT` tăng | 2–5 phút | Critical nếu ảnh hưởng user | Kiểm tra quorum, disk alarm, connections |
-| Mandatory returns | Message không route vào queue | 1–5 phút | Critical nếu event quan trọng | Xác minh exchange/binding/routing |
-| DLQ tăng | Số failed IDs hoặc DLQ depth tăng | 5–10 phút | Warning/Critical | Phân loại poison/transient, dừng retry loop |
-| Memory/disk alarm | Alarm xuất hiện và kéo dài | 1–3 phút | Critical tùy mức | Điều tra capacity/flow control; không restart mù |
-| Prometheus target down | `up=0` | 2 phút | Warning | Phân biệt exporter, mạng và node |
-| Một node mất khỏi cluster | Expected vs observed membership mismatch | 2–5 phút | Warning/Critical | Kiểm tra partition, quorum và queue placement |
+| Critical queue lost quorum | Lacks majority on critical queue | 1–2 min per SLO | Critical | Protect remaining replicas, restore network/member |
+| No consumers with backlog | `consumers=0` and `ready>0` | 3–5 min | Warning/Critical | Check app deployment, permissions, listener |
+| Oldest pending overdue | `age > business SLA` | 1–5 min | Critical | Find bottleneck, prioritize draining backlog |
+| Abnormal backlog growth | Sustained growth threatening SLA | 10–15 min | Warning | Measure consumer capacity and throughput |
+| Publisher confirm timeouts | Elevated `IN_DOUBT` ratio | 2–5 min | Critical if user-impacting | Inspect quorum, disk alarms, connections |
+| Mandatory returns | Unroutable messages on critical exchange | 1–5 min | Critical for vital events | Verify exchange/binding/routing |
+| DLQ growing | Rising failed IDs or DLQ depth | 5–10 min | Warning/Critical | Classify poison vs. transient, stop retry loop |
+| Memory/disk alarm | Sustained broker alarm | 1–3 min | Critical depending on severity | Check capacity/flow control; no blind restarts |
+| Prometheus target down | `up=0` | 2 min | Warning | Separate exporter, network, and node issues |
+| Node missing from cluster | Expected vs. observed membership mismatch | 2–5 min | Warning/Critical | Inspect partitions, quorum, and queue placement |
 
-Các giá trị là **khởi điểm để hiệu chỉnh**, không phải RabbitMQ defaults hoặc chuẩn bắt buộc. Với dữ liệu thanh toán, deadline của critical alert có thể ngắn hơn rất nhiều so với email marketing.
+These values are **starting baselines for calibration**, not RabbitMQ defaults or mandatory standards. Payment queues require far tighter critical windows than marketing emails.
 
-## 8. Đặt cảnh báo từ error budget và burn rate
+## 8. Alerting from Error Budgets and Burn Rate
 
-Khi SLO là **tỷ lệ event hoàn tất đúng deadline**, có thể đo “bad events” thay vì dựa vào raw queue size.
+When the SLO targets **percentage of events finishing on time**, measure "bad events" rather than raw queue depth.
 
-Giả sử SLO 99,9% events hoàn tất dưới 5 phút trong 30 ngày:
+Suppose the SLO is 99.9% of events completing under 5 minutes over 30 days:
 
 ```text
 SLO target = 99.9%
 Error budget fraction = 1 - 0.999 = 0.001 = 0.1%
 
-Bad event: logical event chưa hoàn tất dưới 5 phút,
-           hoặc hoàn tất thất bại theo contract.
+Bad event: logical event incomplete past 5 minutes,
+           or failed terminally per contract.
 
 Burn rate =
   observed_bad_event_ratio / allowed_bad_event_ratio
 
-Nếu bad_ratio = 1%:
+If bad_ratio = 1%:
   burn rate = 0.01 / 0.001 = 10x.
 ```
 
-**Lưu ý định nghĩa SLI:** không thể chỉ lấy `rabbitmq_messages_unacknowledged` chia `rabbitmq_messages_ready` để tính bad event ratio. Cần event ledger hoặc metrics ứng dụng cho biết **mỗi logical event** hoàn thành đúng hạn hay không.
+**SLI definition note:** you cannot divide `rabbitmq_messages_unacknowledged` by `rabbitmq_messages_ready` to get bad-event ratio. You need an event ledger or app metrics tracking whether **each logical event** completed on time.
 
-### Multi-window alert
+### Multi-Window Alert
 
-Cảnh báo theo burn rate thường kết hợp một **cửa sổ ngắn** phát hiện sự cố mới và **cửa sổ dài** xác nhận vấn đề đủ nghiêm trọng; ví dụ 5 phút + 1 giờ. Chúng có thể đi kèm một rule dài hạn ít khẩn hơn.
+Burn-rate alerts commonly pair a **short window** to catch fresh incidents with a **longer window** to confirm sustained impact—e.g., 5 minutes + 1 hour—often alongside a slower long-horizon rule.
 
 ```promql
 (
@@ -264,32 +264,32 @@ and on (service, cluster)
 )
 ```
 
-Đây là **biểu thức minh họa** cho SLO có error-budget fraction 0,001 và ngưỡng burn rate 14,4 lần (`14.4 × 0.001 = 0.0144`). `app_orders:bad_event_ratio_5m` và `app_orders:bad_event_ratio_1h` là **recording rules tự thiết kế** từ business event counters, không phải metrics RabbitMQ tự có. Cần định nghĩa mẫu số, xử lý traffic thấp và bảo đảm labels tương thích trước khi sử dụng.
+This is an **illustrative expression** for an SLO with 0.001 error budget and 14.4x burn rate (`14.4 × 0.001 = 0.0144`). `app_orders:bad_event_ratio_5m` and `app_orders:bad_event_ratio_1h` are **custom recording rules** over business event counters, not built-in RabbitMQ metrics. Define denominators carefully, guard against low-traffic noise, and align labels before deploying.
 
-**Burn rate** thích hợp cho các dịch vụ có SLO rõ; đối với một queue batch không có deadline tính theo phút, cảnh báo đơn giản về backlog age/capacity có thể dễ quản lý hơn.
+**Burn rate** fits services with crisp latency SLOs; for batch queues lacking minute-level deadlines, simpler backlog age and capacity alerts are easier to operate.
 
-## 9. Cấu hình thu thập metrics trước khi viết alert
+## 9. Configuring Metric Collection Before Writing Alerts
 
-RabbitMQ có plugin `rabbitmq_prometheus`, thường xuất metrics ở cổng `15692`. Để giảm chi phí quan sát khi có nhiều queues, có thể sử dụng:
+RabbitMQ provides `rabbitmq_prometheus`, typically on port `15692`. To control monitoring overhead with many queues, use:
 
-| Endpoint | Tính chất | Hướng dùng |
+| Endpoint | Behavior | Recommended Use |
 | --- | --- | --- |
-| `/metrics` | Metrics mặc định dạng tổng hợp | Baseline node/cluster |
-| `/metrics/per-object` | Nhiều metrics theo từng object | Cẩn trọng cardinality và overhead |
-| `/metrics/detailed` | Chọn metric families, lọc vhost/queue | Cảnh báo cho queues trọng yếu |
+| `/metrics` | Default aggregated metrics | Node/cluster baseline |
+| `/metrics/per-object` | Extensive per-object metrics | Careful with cardinality and overhead |
+| `/metrics/detailed` | Selected metric families, vhost/queue filters | Alerting on critical queues |
 
 ```bash
-# Chỉ thao tác trên RabbitMQ lab hoặc node được quản trị.
+# Run only on a lab or managed RabbitMQ node.
 rabbitmq-plugins enable rabbitmq_prometheus
 
-# Mẫu kiểm tra endpoint (được giới hạn trong mạng nội bộ):
+# Endpoint check (restricted inside internal network):
 curl --fail --silent --show-error \
   http://rmq1.internal:15692/metrics
 ```
 
-Khi có nhiều node, scrape từng node hoặc theo cấu hình Kubernetes ServiceMonitor/PodMonitor thích hợp. Không giả định metrics ở node đầu tiên bao phủ **toàn bộ** queue-level data của cluster.
+With multiple nodes, scrape each node individually or via Kubernetes ServiceMonitor/PodMonitor. Never assume metrics from the first node cover **all** cluster queue-level data.
 
-Ví dụ Prometheus:
+Example Prometheus config:
 
 ```yaml
 scrape_configs:
@@ -319,41 +319,41 @@ scrape_configs:
           cluster: orders-prod
 ```
 
-Trong môi trường thật cần bảo vệ metrics bằng network ACL/TLS/proxy theo chính sách. **Không expose `15692` và Management API ra Internet công khai.** Chỉ bật metric families cần thiết; `queue_metrics` và per-object metrics có thể tốn tài nguyên ở hệ thống lớn.
+In production, protect metrics via network ACLs/TLS/proxies per policy. **Never expose `15692` or the Management API to the public Internet.** Request only needed families; `queue_metrics` and per-object metrics add substantial load at scale.
 
-### Kiểm tra labels trước khi viết query
+### Inspect Labels Before Writing Queries
 
-Một số metric dùng các labels `vhost`, `queue`, `instance`. Cùng tên queue có thể xuất hiện ở nhiều cluster; vì vậy mọi query nên có `cluster` và môi trường/region nếu cần. Nếu scrape từ nhiều node và có metric cùng queue trên nhiều target, phải xác định **nơi metric được xuất/owner của queue**. Không `sum` bừa gauges từ các node, vì có thể bị đếm trùng.
+Metrics carry labels like `vhost`, `queue`, and `instance`. Identical queue names can exist across clusters, so include `cluster` and environment/region labels in queries. When scraping multiple nodes where a queue appears on multiple targets, determine **metric ownership/source node**. Never blindly `sum` per-node gauges and double-count.
 
-## 10. Các metric RabbitMQ và ứng dụng nên dùng
+## 10. RabbitMQ and Application Metrics to Use
 
-| Dữ liệu | Nguồn | Diễn giải |
+| Metric | Source | Interpretation |
 | --- | --- | --- |
-| `up{job="rabbitmq-node"}` | Prometheus | Scrape thành công, **không phải broker data plane chắc chắn khỏe** |
-| `rabbitmq_detailed_queue_messages_ready` | RabbitMQ detailed metrics | Message chờ delivery |
-| `rabbitmq_detailed_queue_messages_unacked` | RabbitMQ detailed metrics | Message đang chờ ACK |
-| `rabbitmq_detailed_queue_consumers` | RabbitMQ detailed metrics | Số consumer registrations |
-| `rabbitmq_detailed_queue_consumer_capacity` | RabbitMQ detailed metrics khi được hỗ trợ | Queue có khả năng giao message ngay theo thời gian, không phải CPU |
-| `rabbitmq_detailed_queue_messages_acked_total` | RabbitMQ detailed metrics | ACK deliveries, không phải business commits |
-| `app_rabbitmq_publisher_attempts_total` | **Metric tự tạo** | Publish outcomes `confirmed`/`returned`/`nacked`/`in_doubt` |
-| `app_orders_oldest_pending_age_seconds` | **Metric tự tạo** | Tuổi logical event chưa hoàn tất lâu nhất |
-| `app_orders_committed_total` | **Metric tự tạo** | Logical business events commit thành công |
-| `app_orders_dlq_pending` | **Metric tự tạo** hoặc đo queue DLQ | Events cần xử lý lỗi |
-| `app_rabbitmq_quorum_missing_majority` | **Metric tự tạo** từ quorum checker | Queue trọng yếu thiếu majority |
-| `app_orders_synthetic_probe_success` | **Metric tự tạo** | Kết quả end-to-end synthetic test |
+| `up{job="rabbitmq-node"}` | Prometheus | Scrape succeeded—**not proof the broker data plane is healthy** |
+| `rabbitmq_detailed_queue_messages_ready` | RabbitMQ detailed metrics | Messages awaiting delivery |
+| `rabbitmq_detailed_queue_messages_unacked` | RabbitMQ detailed metrics | Deliveries awaiting ACK |
+| `rabbitmq_detailed_queue_consumers` | RabbitMQ detailed metrics | Registered consumer count |
+| `rabbitmq_detailed_queue_consumer_capacity` | RabbitMQ detailed metrics where supported | Fraction of time queue can deliver immediately, not CPU |
+| `rabbitmq_detailed_queue_messages_acked_total` | RabbitMQ detailed metrics | ACKed deliveries, not business commits |
+| `app_rabbitmq_publisher_attempts_total` | **Custom app metric** | Publish outcomes `confirmed`/`returned`/`nacked`/`in_doubt` |
+| `app_orders_oldest_pending_age_seconds` | **Custom app metric** | Age of oldest incomplete logical event |
+| `app_orders_committed_total` | **Custom app metric** | Successfully committed logical business events |
+| `app_orders_dlq_pending` | **Custom app metric** or DLQ gauge | Events awaiting error handling |
+| `app_rabbitmq_quorum_missing_majority` | **Custom metric** from quorum checker | Critical queue lacking majority |
+| `app_orders_synthetic_probe_success` | **Custom metric** | End-to-end synthetic probe result |
 
-Tên các `rabbitmq_detailed_*` phụ thuộc RabbitMQ version/metric family và khả năng hỗ trợ của queue type; hãy kiểm tra trực tiếp endpoint trước khi áp dụng rule. Các tên bắt đầu `app_*` ở bảng **chỉ là hợp đồng instrumentation minh họa**, không phải metric chính thức có sẵn.
+Exact `rabbitmq_detailed_*` names depend on RabbitMQ version, metric family, and queue-type support; verify directly on the live endpoint before deploying rules. `app_*` names above are **illustrative instrumentation contracts**, not built-in metrics.
 
-### Dữ liệu gì tuyệt đối không suy diễn chỉ từ broker?
+### What Can Never Be Inferred from Broker Metrics Alone?
 
-- **Exactly-once business effect:** ACK và publisher confirm không thay idempotent transaction.
-- **Event đã mất:** timeout confirm có trạng thái **IN_DOUBT**, không tự chứng minh broker chưa nhận.
-- **Consumer thành công:** ACK có thể xảy ra sai thời điểm nếu listener nuốt exception hoặc return khi async work chưa hoàn thành.
-- **Mọi message ở một vhost đã xử lý hết:** `ready=0` không bao gồm unacked, retry/DLQ và trạng thái nghiệp vụ.
+- **Exactly-once business effect:** ACKs and publisher confirms do not replace idempotent transactions.
+- **Lost events:** confirm timeouts are **`IN_DOUBT`**, never proof the broker missed the message.
+- **Consumer success:** ACKs can fire wrongly if a listener swallows exceptions or returns while async work is unfinished.
+- **All messages in a vhost finished:** `ready=0` omits unacked deliveries, retry/DLQ items, and business commit state.
 
-## 11. Rule 1 — Queue có backlog nhưng không có consumer
+## 11. Rule 1 — Queue Has Backlog But No Consumers
 
-Điều kiện có chủ đích: **`messages_ready > 0`** và **`consumers = 0`**, kéo dài 5 phút.
+Intentional condition: **`messages_ready > 0`** AND **`consumers = 0`**, sustained for 5 minutes.
 
 ```yaml
 groups:
@@ -392,19 +392,19 @@ groups:
           runbook_url: "https://runbooks.example.net/rabbitmq/no-consumers"
 ```
 
-**Vì sao thêm `ready>0`?** Một queue chủ đích chỉ hoạt động lúc batch có thể không cần consumer khi không có message. Điều kiện backlog giảm false alarms. Nếu SLA yêu cầu consumer luôn sẵn, có thể thêm rule riêng `consumer_count=0` ngay cả khi queue rỗng.
+**Why require `ready>0`?** A scheduled batch queue legitimately has zero consumers between runs when empty. Requiring backlog cuts false alarms. If an SLA demands consumers always stay warm, add a separate `consumer_count=0` rule even when empty.
 
-**Vì sao không tính `unacked>0` trong điều kiện này?** Khi không còn consumer đăng ký, unacked thường sẽ được requeue sau connection cleanup, nhưng những ảnh chụp tức thời có thể có trạng thái chuyển tiếp. Với sự cố listener ngắt đột ngột, hãy quan sát cả ready/unacked và lỗi connection recovery.
+**Why omit `unacked>0` here?** Once all consumers disappear, unacked deliveries normally requeue after connection cleanup, though brief snapshots show transitional states. For sudden listener crashes, inspect both ready/unacked and connection recovery errors.
 
-**Lưu ý:** Nếu metric queue bị mất hoàn toàn vì queue đã bị xóa hoặc scrape thất bại, rule này có thể im lặng. Phải có rule `up==0`, topology missing và missing-series tách biệt.
+**Note:** if the queue metric disappears completely because the queue was deleted or scraping failed, this rule stays silent. Maintain separate `up==0`, missing-topology, and missing-series rules.
 
-## 12. Rule 2 — Backlog tăng bền vững, không chỉ một burst
+## 12. Rule 2 — Sustained Backlog Growth, Not Just a Burst
 
-Ngưỡng minh họa:
+Illustrative thresholds:
 
-- Ready lớn hơn 2.000.
-- Ready tăng trong cửa sổ 10 phút.
-- Cả điều kiện giữ đúng thêm 10 phút.
+- Ready above 2,000.
+- Ready increasing over a 10-minute window.
+- Both conditions stay true for another 10 minutes.
 
 ```yaml
 - alert: RabbitMQOrdersBacklogGrowing
@@ -434,28 +434,28 @@ Ngưỡng minh họa:
     runbook_url: "https://runbooks.example.net/rabbitmq/backlog"
 ```
 
-Đây là **mảnh một alert rule** nằm bên trong `groups[].rules`, không phải một YAML file rule độc lập. `delta` ước lượng độ thay đổi của **gauge**, không phải số message đã publish. Khi leader chuyển node và metrics đổi ownership, series có thể bị reset/missing; detector production cần normalize target/ownership và freshness trước.
+This is a **single alert rule fragment** inside `groups[].rules`, not a standalone rule file. `delta` estimates **gauge** change, not total publishes. When a queue leader moves and metric ownership shifts, series resets/gaps can occur; production detectors must normalize target ownership and freshness.
 
-Với workload có burst hợp lệ, tăng `for` hoặc dùng backlog age/SLO thay vì chỉ ready. Không dùng ngưỡng 2.000 từ ví dụ cho queue có traffic 100.000 msg/s mà không đo thực.
+For workloads with legitimate bursts, lengthen `for` or switch to backlog age/SLO instead of ready counts alone. Never apply the example 2,000 threshold blindly to a 100,000 msg/s queue without measuring.
 
-### Dự báo thời gian vượt SLO
+### Forecasting Time to SLO Breach
 
-Giả sử:
+Suppose:
 
 ```text
 Incoming events = 300/s
 Useful business completions = 240/s
 Net backlog growth = 60/s
 
-Sau 10 phút:
-  backlog tăng xấp xỉ 36.000 logical events
+After 10 minutes:
+  backlog grows by roughly 36,000 logical events
 ```
 
-Nếu retention là 1 giờ nhưng SLA xử lý chỉ 5 phút, có thể cần alert trước khi message chạm TTL. Một rule theo business age thường gần mục tiêu hơn rule theo queue depth.
+If retention is 1 hour while the processing SLA is 5 minutes, alerts must fire long before TTL expires. A rule based on business age tracks the real objective better than queue depth.
 
-## 13. Rule 3 — Consumer capacity thấp **và** đang có backlog
+## 13. Rule 3 — Low Consumer Capacity **and** Active Backlog
 
-Consumer capacity mô tả tỷ lệ thời gian queue có thể **giao ngay message cho consumer**, không phải CPU utilisation. Khi queue không có message nhưng đã có consumer, capacity có thể 100%; khi prefetch đầy/consumer quá chậm, nó có thể thấp.
+Consumer capacity measures the fraction of time a queue can **immediately deliver messages to consumers**, not CPU utilisation. On an empty queue with consumers, capacity can be 100%; when prefetch fills or consumers lag, it drops.
 
 ```promql
 (
@@ -475,21 +475,21 @@ and on (cluster, vhost, queue)
 )
 ```
 
-Ví dụ kết hợp `for:10m`. Để ít nhiễu hơn, có thể thêm điều kiện backlog growth, oldest pending age hoặc **business completion rate thấp hơn arrival rate**.
+For example, add `for: 10m`. To cut noise further, combine with backlog growth, oldest pending age, or **business completion rate trailing arrival rate**.
 
-**Không tự động scale consumer mỗi khi capacity <65%**. Phải kiểm tra:
+**Never autoscale consumers solely because `capacity < 65%`.** Check:
 
-- Số registered/active consumers và Single Active Consumer (SAC).
-- `messages_unacknowledged` có gần tổng `consumers × prefetch` không?
-- Database connection pool/HTTP downstream có bão hòa không?
-- Có queue leader hoặc resource alarm gây nghẽn delivery không?
-- Retry/redelivery có đang làm tăng tải vô ích không?
+- Registered/active consumer counts and Single Active Consumer (SAC).
+- Whether `messages_unacknowledged` sits near `consumers × prefetch`.
+- Whether database connection pools or downstream HTTP APIs are saturated.
+- Whether a queue leader or resource alarm is throttling delivery.
+- Whether retries/redeliveries are burning wasted load.
 
-Nếu bottleneck là DB, tăng số consumer có thể làm tình trạng xấu hơn.
+If the DB is the bottleneck, adding consumers makes things worse.
 
-## 14. Rule 4 — Unacked cao nhưng ACK rate thấp
+## 14. Rule 4 — High Unacked Alongside Low ACK Rate
 
-Một tình huống thường gặp: consumer nhận nhiều message vào buffer nhưng bị kẹt khi gọi database.
+A classic failure mode: consumers buffer deliveries up to prefetch while stalling on database calls.
 
 ```text
 registered_consumers = 12
@@ -499,7 +499,7 @@ ACK rate ≈ 0..5/s
 processing p99 = 15 s (baseline 0.2 s)
 ```
 
-Điều kiện định tính tốt:
+Strong qualitative condition:
 
 ```text
 UNACKED_HIGH
@@ -508,7 +508,7 @@ AND DURATION > 5m
 AND business pending age is rising
 ```
 
-PromQL phác thảo:
+Draft PromQL:
 
 ```promql
 (
@@ -528,22 +528,22 @@ and on (cluster,vhost,queue)
 )
 ```
 
-**Điều kiện quan trọng:** `sum` của ACK counter chỉ đúng khi metric được xuất **một lần cho mỗi queue ở thời điểm đó**. Nếu scrape từ nhiều nodes và cùng counter được báo lặp, phải có rule deduplicate/owner-aware trước khi cộng. Khi đổi leader, counter reset và series churn có thể làm `rate` nhiễu. Các ngưỡng 200 và 5/s chỉ để luyện tập.
+**Important condition:** `sum` over the ACK counter is accurate only when the metric is emitted **once per queue at any instant**. If multiple nodes duplicate the counter, add owner-aware deduplication before summing. Leader moves cause counter resets and series churn that add noise to `rate`. Thresholds 200 and 5/s are for practice only.
 
-**Không dùng lệnh purge hoặc restart broker khi thấy unacked cao.** Trước tiên xem thread dump, database pool, lock wait, listener exception, prefetch và ACK timing. Với Spring `AUTO`, ACK xảy ra sau khi listener đồng bộ hoàn tất; nếu listener gọi async executor rồi return sớm, ACK có thể tới trước business commit.
+**Never purge queues or restart the broker when Unacked is high.** First inspect thread dumps, database pools, lock waits, listener exceptions, prefetch, and ACK timing. With Spring `AUTO`, ACK waits until synchronous listener return; offloading to an async executor and returning early causes premature ACKs before business commit.
 
-## 15. Rule 5 — Cảnh báo publisher confirms, returns và IN_DOUBT
+## 15. Rule 5 — Alerting on Publisher Confirms, Returns, and `IN_DOUBT`
 
-Một producer Spring AMQP cần quan sát nhiều outcome:
+A Spring AMQP producer should observe all outcomes:
 
-| Outcome | Ý nghĩa | Alert liên quan |
+| Outcome | Meaning | Related Alert |
 | --- | --- | --- |
-| `CONFIRMED_ROUTED` | Broker đã ACK và không có mandatory return | Tỷ lệ success |
-| `NACKED` | Broker gửi publisher NACK | Cảnh báo nếu khác baseline |
-| `RETURNED` | Message mandatory không route được | Cảnh báo ngay với event trọng yếu |
-| `IN_DOUBT` | Timeout/connection error, chưa biết broker đã nhận hay chưa | Ghi ledger, retry cùng business ID |
+| `CONFIRMED_ROUTED` | Broker ACKed with no mandatory return | Success rate |
+| `NACKED` | Broker sent publisher NACK | Alert if exceeding baseline |
+| `RETURNED` | Mandatory message unroutable | Alert promptly for critical events |
+| `IN_DOUBT` | Timeout/connection drop; unclear if broker received it | Log in ledger; retry with same business ID |
 
-Để quan sát, ứng dụng instrument counter ví dụ:
+Instrument an application counter such as:
 
 ```text
 app_rabbitmq_publisher_attempts_total{
@@ -553,7 +553,7 @@ app_rabbitmq_publisher_attempts_total{
 }
 ```
 
-PromQL cảnh báo tỷ lệ attempts in-doubt trong 5 phút:
+PromQL alerting on 5-minute `in_doubt` attempt ratio:
 
 ```promql
 (
@@ -573,23 +573,23 @@ PromQL cảnh báo tỷ lệ attempts in-doubt trong 5 phút:
 ) > 0.02
 ```
 
-**Metric này do ứng dụng tự tạo**, không phải RabbitMQ có sẵn. Nếu traffic gần 0, tỷ lệ có thể nhiễu; thêm **minimum request volume** hoặc so cả số lượng tuyệt đối. `for:2m` có thể giúp lọc spikes, nhưng với luồng tiền tệ critical cần rút ngắn thời gian và kết hợp business failures.
+**This is a custom app metric**, not built into RabbitMQ. Near-zero traffic makes ratios noisy; add a **minimum request volume** or also check absolute counts. `for: 2m` filters brief blips, though critical monetary flows require faster detection paired with business failure signals.
 
-### Why `IN_DOUBT` không phải “lost”
+### Why `IN_DOUBT` Does Not Mean "Lost"
 
-Publisher có thể gửi message và broker đã commit, nhưng confirm ACK bị mất khi network đứt. Nếu producer retry với **event ID mới**, consumer có thể tạo double business effect. Vì vậy runbook không phải “gửi lại mọi timeout bằng UUID khác”, mà là **kiểm tra outbox/ledger, retry cùng logical ID và consumer idempotent**.
+The publisher may have sent the message and the broker committed it while the confirm ACK vanished on a network drop. Retrying with a **brand-new event ID** risks double-applying business side effects. The runbook must never be "resend every timeout with a new UUID," but rather **check the outbox/ledger, retry with the same logical ID, and enforce consumer idempotency**.
 
-## 16. Rule 6 — Retry/DLQ tăng và message poison
+## 16. Rule 6 — Rising Retry/DLQ and Poison Messages
 
-Queue chính có thể có ready gần 0 nhưng một DLQ đang tăng nhanh. Có thể cảnh báo theo:
+A main queue may sit near Ready=0 while a DLQ climbs rapidly. Alert on:
 
-- `DLQ depth > 0` kéo dài trong một khoảng thích hợp nếu event quan trọng.
-- **Tốc độ tăng** DLQ và tuổi event lỗi cũ nhất.
-- Number of newly failed logical IDs trong 5–10 phút.
-- Số attempts/requeue/redelivery bất thường.
-- Tỷ lệ xử lý thành công sau retry.
+- `DLQ depth > 0` sustained over an appropriate window for critical events.
+- DLQ **growth rate** and age of oldest failed event.
+- Newly failed logical IDs over 5–10 minutes.
+- Abnormal attempt/requeue/redelivery counts.
+- Post-retry success rate.
 
-Ví dụ riêng cho DLQ `orders.created.dlq`:
+Example specific to DLQ `orders.created.dlq`:
 
 ```promql
 max by (cluster,vhost,queue) (
@@ -601,34 +601,34 @@ max by (cluster,vhost,queue) (
 ) > 100
 ```
 
-Đây là **số message chờ trong DLQ**, không nhất thiết là số logical events lỗi duy nhất. Nếu policy dùng TTL hoặc DLQ auto-drain, hãy đo **DLQ arrival/failure rate** từ app hoặc ledger. Alert có thể chuyển từ warning sang critical khi số failed IDs tăng nhanh hoặc quá hạn xử lý.
+This counts **messages waiting in the DLQ**, not necessarily unique failed logical events. If policies apply TTL or auto-drain DLQs, track **DLQ arrival/failure rate** from the app or ledger. Escalate from warning to critical when failed IDs climb rapidly or miss triage deadlines.
 
-### Không tạo retry storm khi xử lý cảnh báo
+### Avoid Triggering a Retry Storm While Handling Alerts
 
-Khi DLQ tăng do lỗi schema không tương thích, tự động requeue vô hạn có thể làm:
+When a DLQ grows from schema incompatibility, infinite auto-requeueing causes:
 
-- CPU/GC và traffic RabbitMQ tăng.
-- Consumer capacity giảm, legitimate messages bị chậm.
-- Logs/metrics bùng nổ, làm mờ incident gốc.
-- Poison message liên tục chiếm prefetch slots.
+- Spiking CPU/GC and RabbitMQ traffic.
+- Falling consumer capacity, delaying valid messages.
+- Log/metric floods burying the root incident.
+- Poison messages hogging prefetch slots.
 
-Runbook cần bước **phân loại lỗi, khoanh vùng, sửa code/schema, bounded replay theo batch và dùng idempotency**. Không purge DLQ để làm dashboard xanh.
+Runbooks must enforce **error classification, isolation, code/schema fix, rate-limited batch replay, and idempotency**—never purge the DLQ to turn dashboards green.
 
-## 17. Node resource alarm: cảnh báo khác chỉ số backlog
+## 17. Node Resource Alarms: Alerts Different from Backlog Counts
 
-RabbitMQ có cơ chế memory/disk resource alarms và flow control. Khi alarm kích hoạt, broker có thể block hoặc làm chậm publishing theo chính sách, dù TCP port vẫn mở.
+RabbitMQ uses memory/disk resource alarms and flow control. Once triggered, the broker blocks or throttles publishing per policy even while TCP ports stay open.
 
-Điều cần theo dõi:
+Track:
 
-1. Memory alarm on/off và thời gian kéo dài.
-2. Disk free so với watermark, tốc độ tiêu thụ.
-3. Connections blocked, channel churn.
-4. Publisher confirm latency và in-doubt attempts.
-5. Số online queue members/quorum availability.
-6. Container memory limit, CPU, volume capacity và I/O latency.
-7. DLQ/backlog growth do consumer hoặc retention policies.
+1. Memory alarm on/off state and duration.
+2. Free disk vs. watermark and consumption rate.
+3. Blocked connections and channel churn.
+4. Publisher confirm latency and in-doubt attempts.
+5. Online queue members and quorum availability.
+6. Container memory limits, CPU, volume capacity, and I/O latency.
+7. DLQ/backlog growth driven by consumer or retention policies.
 
-CLI chẩn đoán:
+Diagnostic CLI:
 
 ```bash
 rabbitmq-diagnostics -q check_local_alarms
@@ -637,21 +637,21 @@ rabbitmq-diagnostics -q status
 rabbitmqctl cluster_status
 ```
 
-Trường metrics resource alarms tùy RabbitMQ version và exporter endpoint; **xác minh tên metric, labels, 0/1 semantics trên `/metrics` trước khi viết rule production**. Không lấy tên metric không tồn tại từ bài học rồi deploy. Có thể dùng check-script có authentication tối thiểu để xuất một custom gauge `app_rabbitmq_resource_alarm_active{node,kind}`, nhưng phải mô tả rõ đó là **metric do hệ thống monitoring tự tạo**.
+Resource alarm metric names vary across RabbitMQ versions and exporter endpoints; **verify exact metric names, labels, and 0/1 semantics on `/metrics` before deploying production rules**. Never blindly copy a nonexistent metric name from notes. If needed, a least-privilege check script can export a custom gauge `app_rabbitmq_resource_alarm_active{node,kind}`, clearly documented as a **custom monitoring metric**.
 
-### Hành động sai thường gặp
+### Common Wrong Actions
 
-- Restart nhiều broker nodes đồng thời vì disk alarm.
-- Xóa queue có backlog quan trọng để lấy disk.
-- Tắt confirms hoặc chuyển delivery sang auto-ack để “giảm chậm”.
-- Tăng memory watermark vượt resource limits mà chưa capacity planning.
-- Xóa PVC/quorum member để làm alarm hết.
+- Restarting multiple broker nodes simultaneously because of a disk alarm.
+- Deleting queues holding critical backlogs to free disk.
+- Disabling confirms or switching consumers to auto-ack to "go faster."
+- Raising memory watermarks above resource limits without capacity planning.
+- Deleting PVCs/quorum members to clear alarms.
 
-Các hành động trên có thể gây mất message hoặc mất majority. Đầu tiên phải đánh giá **data safety, capacity, retention và quorum**.
+Those actions risk message loss or lost quorum majority. Always check **data safety, capacity, retention, and quorum** first.
 
-## 18. Cluster/quorum alert cần queue-specific evidence
+## 18. Cluster/Quorum Alerts Need Queue-Specific Evidence
 
-Giả sử RabbitMQ có ba nodes và một quorum queue có ba replicas. Khi mất một replica, queue có thể còn majority 2/3; khi mất thêm một replica, chỉ còn 1/3 và queue không thể commit bình thường.
+Suppose RabbitMQ runs three nodes and a quorum queue has three replicas. Losing one replica leaves a 2/3 majority; losing a second leaves 1/3 and the queue cannot commit normal writes.
 
 ```mermaid
 flowchart TD
@@ -663,7 +663,7 @@ flowchart TD
     DOWN --> CRIT[Critical: restore majority]
 ```
 
-**Không suy ra số queue replicas từ số cluster nodes.** Một cluster năm node không có nghĩa mọi quorum queue có năm members. Phải xác minh queue type, membership/leader và online members của **đúng queue**:
+**Never infer queue replica counts from cluster node counts.** A five-node cluster does not mean every quorum queue has five members. Always check queue type, membership/leader, and online members for the **exact queue**:
 
 ```bash
 rabbitmqctl cluster_status
@@ -671,11 +671,11 @@ rabbitmq-queues quorum_status -p orders orders.created.q
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-`check_if_node_is_quorum_critical` là công cụ hỗ trợ **quyết định bảo trì**, có thể báo node không an toàn để tắt dù node đang hoạt động bình thường. Không dùng kết quả “quorum critical” như Kubernetes liveness rồi restart node.
+`check_if_node_is_quorum_critical` is a **maintenance safety** tool—it warns when shutting down an otherwise healthy node would break quorum. Never wire "quorum critical" into Kubernetes liveness to restart a node.
 
-### Đo quorum cho hệ thống alert
+### Measuring Quorum for Alerting
 
-Nếu chưa có metric native ổn định theo phiên bản/queue type, hệ thống quan sát có thể chạy collector **read-only** ở tần suất thích hợp, xuất metrics riêng:
+If a stable native metric is unavailable for your version/queue type, run a **read-only** collector at an appropriate interval exporting custom metrics:
 
 ```text
 app_rabbitmq_quorum_members{cluster="orders-prod",queue="orders.created.q"} 3
@@ -683,28 +683,28 @@ app_rabbitmq_quorum_online_members{cluster="orders-prod",queue="orders.created.q
 app_rabbitmq_quorum_missing_majority{cluster="orders-prod",queue="orders.created.q"} 0
 ```
 
-Đây là **metrics do collector của tổ chức tự định nghĩa**, không phải RabbitMQ exporter mặc định. Quy tắc thiếu majority dùng actual queue membership theo công thức `floor(N/2)+1`; không tự đặt `N=3` cho mọi queue.
+These are **organization-defined collector metrics**, not default RabbitMQ exporter metrics. Missing-majority checks must follow actual queue membership via `floor(N/2)+1` rather than hardcoding `N=3`.
 
-### Ngưỡng đề xuất
+### Suggested Thresholds
 
-- **Reduced redundancy:** còn majority nhưng ít online members hơn desired; warning để hoãn maintenance và phục hồi node.
-- **Missing majority:** queue critical không thể commit; critical/page theo SLO.
-- **Leader flapping:** leader changes lặp nhiều lần; warning về instability, không nhất thiết data loss.
-- **Node missing:** cần xem cluster và queue impact; một node mất chưa chắc mọi queue down.
+- **Reduced redundancy:** majority intact yet fewer online members than desired; warning to pause maintenance and restore the node.
+- **Missing majority:** critical queue cannot commit; critical/page per SLO.
+- **Leader flapping:** repeated leader elections; warning for instability, not necessarily data loss.
+- **Node missing:** assess cluster and queue impact; losing one node may not down all queues.
 
-**Không khởi động lại node còn giữ majority** chỉ vì exporter/liveness trả lỗi.
+**Never restart a node still holding majority** solely because an exporter or liveness probe failed.
 
-## 19. Missing metrics: quan sát mất không đồng nghĩa broker mất
+## 19. Missing Metrics: Lost Visibility Does Not Equal a Dead Broker
 
-Có ba trường hợp khác nhau:
+Three distinct situations:
 
-| Hiện tượng | Diễn giải | Phản ứng |
+| Symptom | Interpretation | Response |
 | --- | --- | --- |
-| `up{job="rabbitmq-node"}=0` | Prometheus không scrape được exporter target | Kiểm tra endpoint/plugin/TLS/network/node |
-| Queue metrics không còn series | Queue có thể bị xóa, đổi leader, đổi scope filter hoặc không scrape | Kiểm tra topology và metric ownership |
-| Client publish/consume thất bại | Data plane có lỗi từ góc nhìn ứng dụng | Điều tra auth/routing/quorum/downstream |
+| `up{job="rabbitmq-node"}=0` | Prometheus failed to scrape the exporter target | Check endpoint/plugin/TLS/network/node |
+| Queue metrics lose series | Queue deleted, leader moved, filter changed, or unscraped | Check topology and metric ownership |
+| Client publish/consume failing | Data plane failing from app's viewpoint | Check auth/routing/quorum/downstream |
 
-Rule telemetry đơn giản:
+Simple telemetry rule:
 
 ```yaml
 - alert: RabbitMQMetricsTargetDown
@@ -719,11 +719,11 @@ Rule telemetry đơn giản:
     runbook_url: "https://runbooks.example.net/rabbitmq/metrics-target-down"
 ```
 
-Lưu ý `up` chỉ xuất hiện khi Prometheus vẫn có **target được cấu hình**. Nếu service discovery xóa target khỏi danh sách, series biến mất; cần giám sát **số expected targets** hoặc dùng một heartbeat/config inventory metric.
+Note that `up` exists only while Prometheus still has the **configured target**. If service discovery drops a target, its series vanishes; monitor **expected target count** or an inventory heartbeat metric.
 
-### Missing series cho queue bắt buộc
+### Missing Series for Mandatory Queues
 
-Nếu queue critical phải tồn tại và detailed metric luôn được scrape, có thể dùng:
+When a critical queue must exist and detailed metrics are always scraped:
 
 ```promql
 absent_over_time(
@@ -735,11 +735,11 @@ absent_over_time(
 )
 ```
 
-Điều này báo **không có sample trong 10 phút**, nhưng chưa phân biệt queue bị xóa, exporter bị lỗi hoặc filter sai. Vì vậy severity ban đầu nên phản ánh *khả năng quan sát/topology unknown*, kết hợp thông tin mục tiêu scrape trước khi nâng lên incident RabbitMQ.
+This flags **zero samples for 10 minutes**, without distinguishing a deleted queue, broken exporter, or wrong filter. Set initial severity to reflect *unknown visibility/topology* and check scrape targets before escalating to a RabbitMQ outage.
 
-## 20. Alertmanager: routing, grouping, inhibition và silence
+## 20. Alertmanager: Routing, Grouping, Inhibition, and Silences
 
-Prometheus quyết định **khi nào một điều kiện firing**; Alertmanager quyết định **gửi cho ai, gộp alerts thế nào và hạn chế báo lặp**.
+Prometheus decides **when a condition fires**; Alertmanager decides **who gets notified, how alerts group, and how repeat noise is suppressed**.
 
 ```mermaid
 flowchart LR
@@ -751,7 +751,7 @@ flowchart LR
     INHIB --> NOTIF[Meaningful notifications]
 ```
 
-Ví dụ Alertmanager config **minh họa**:
+**Illustrative** Alertmanager config:
 
 ```yaml
 route:
@@ -783,36 +783,36 @@ receivers:
   - name: orders-notifications
 ```
 
-Các receivers trong mẫu **chưa có email/webhook/PagerDuty configuration**, vì địa chỉ/secret phải do môi trường cấp. `RabbitMQClusterUnavailable` cũng là **alert name minh họa cần có rule tương ứng**; không giả định RabbitMQ tự sinh nó.
+Receivers above **omit email/webhook/PagerDuty secrets**, which come from each environment. `RabbitMQClusterUnavailable` is also an **illustrative alert name requiring a matching Prometheus rule**—RabbitMQ does not emit it automatically.
 
-### `for` khác `group_wait`
+### `for` vs. `group_wait`
 
-- `for:10m` trong **Prometheus**: alert phải liên tục đúng 10 phút trước khi firing.
-- `group_wait:30s` trong **Alertmanager**: chờ gom các alerts firing thành notification nhóm.
-- `group_interval:5m`: khoảng chờ trước khi gửi thông báo về nhóm đã có thay đổi.
-- `repeat_interval:4h`: nhắc lại tình trạng firing chưa được giải quyết theo routing policy.
+- `for: 10m` in **Prometheus**: condition must stay true for 10 minutes before firing.
+- `group_wait: 30s` in **Alertmanager**: waits briefly to batch firing alerts into one notification.
+- `group_interval: 5m`: wait before sending updates on an already-notified group.
+- `repeat_interval: 4h`: reminder cadence while still firing.
 
-Không đặt `for:30m` để “bớt SMS” nếu SLO yêu cầu phát hiện trong 2 phút; có thể xử lý nhịp notification ở Alertmanager.
+Never set `for: 30m` just to "cut SMS noise" when the SLO requires 2-minute detection; tune notification cadence in Alertmanager instead.
 
-### Silence và inhibition khác nhau
+### Silence vs. Inhibition
 
-- **Silence:** chủ động tạm ngăn thông báo match labels trong maintenance window, có owner và expiry.
-- **Inhibition:** một alert gốc đang firing tạm ẩn alerts thứ cấp có cùng scope.
-- **Grouping:** gộp nhiều alerts tương tự thành một notification.
+- **Silence:** deliberate temporary mute matching labels during maintenance, with owner and expiry.
+- **Inhibition:** a primary firing root alert suppresses secondary alerts in the same scope.
+- **Grouping:** merges multiple related alerts into one notification.
 
-Không dùng silence dài ngày để làm dashboard sạch. Sau maintenance, cần xác minh alerts khôi phục và có audit người tạo silence.
+Never leave indefinite silences active just to keep dashboards clean. Verify alerts recover after maintenance and audit silence creation.
 
-## 21. Xử lý nhiều alerts cùng một nguyên nhân gốc
+## 21. Handling Multiple Alerts from One Root Cause
 
-Ví dụ một quorum queue thiếu majority làm:
+For example, a quorum queue losing majority causes:
 
-- Publisher confirm timeout tăng.
-- Ready/backlog tăng.
-- Consumer ACK rate giảm.
-- Queue SLO bị vi phạm.
-- Cluster node-missing alert xuất hiện.
+- Publisher confirm timeouts to spike.
+- Ready/backlog to climb.
+- Consumer ACK rate to drop.
+- Queue SLO to breach.
+- Cluster node-missing alert to fire.
 
-Nếu gửi năm pages riêng cho các team, quá trình xử lý dễ bị phân tán. Cần **root-cause-oriented grouping**:
+Sending five separate pages across teams fragments response. Use **root-cause-oriented grouping**:
 
 ```text
 Primary:
@@ -825,52 +825,52 @@ Secondary context:
   SLO impacted
 
 Page owner:
-  platform on-call + orders on-call theo escalation policy
+  platform on-call + orders on-call per escalation policy
 ```
 
-Tuy nhiên **không inhibit toàn bộ alert business SLO** một cách mù quáng. Business SLO cảnh báo tác động thực và có thể cần đội ứng dụng xử lý idempotency/replay sau khi broker phục hồi. Inhibition nên giảm thông báo trùng, không xóa khả năng thấy tác động.
+However, **never blindly inhibit all business SLO alerts**. Business SLO alerts surface user impact and remind app teams to handle idempotency/replays once the broker recovers. Inhibition should cut duplicate pages, not blind teams to customer impact.
 
-### Chọn nhãn grouping
+### Choosing Grouping Labels
 
-Chỉ group những alerts thực sự thuộc cùng scope:
+Group only alerts sharing the same blast radius:
 
 - `cluster`.
-- `service` hoặc `team`.
+- `service` or `team`.
 - `alertname`.
 - `severity`.
 
-Không mặc định group theo mọi `queue` khi cluster có hàng nghìn queues sẽ tạo notification storm. Ngược lại, group tất cả clusters vào một alert cũng làm mất ngữ cảnh ưu tiên.
+Avoid grouping by every `queue` on clusters with thousands of queues (creates notification storms), or grouping all clusters together (loses priority context).
 
-## 22. Runbook bắt buộc có những mục nào?
+## 22. Required Sections in Every Runbook
 
-Một runbook hữu ích nên là văn bản **thực thi được**, không chỉ “check logs”.
+A useful runbook is **executable**, not just "check logs."
 
-| Mục | Nội dung tối thiểu |
+| Section | Minimum Content |
 | --- | --- |
-| **Tên cảnh báo** | Alert name, label scope, severity |
-| **Tác động** | Loại message/workflow nào chậm hoặc có rủi ro mất |
-| **Detection** | Metric, expr, ngưỡng, `for`, expected signal |
-| **Dashboard/logs** | Link thực tới queue, cluster, app traces |
-| **Xác minh** | Lệnh read-only và điều kiện trước khi hành động |
-| **Chẩn đoán** | Các giả thuyết theo tín hiệu quan sát |
-| **Khắc phục an toàn** | Các bước có thể đảo ngược, rõ quyền sở hữu |
-| **Hành động phải tránh** | Purge queue, reset node, restart đồng thời, requeue vô hạn |
-| **Escalation** | Khi nào gọi platform, DBA, security hoặc product owner |
-| **Recovery criteria** | SLO, quorum, ACK/confirm, backlog age, đối soát dữ liệu |
-| **Post-incident** | Timeline, evidence, vấn đề gốc, follow-up |
+| **Alert name** | Alert name, label scope, severity |
+| **Impact** | Which message types/workflows are delayed or at risk |
+| **Detection** | Metric, expr, threshold, `for`, expected signals |
+| **Dashboards/logs** | Live links to queue, cluster, and app traces |
+| **Verification** | Read-only commands and preconditions before acting |
+| **Diagnosis** | Hypotheses mapped to observed signals |
+| **Safe remediation** | Reversible steps with clear ownership |
+| **Actions to avoid** | Purge queues, reset nodes, simultaneous restarts, infinite requeues |
+| **Escalation** | When to page platform, DBA, security, or product owner |
+| **Recovery criteria** | SLO, quorum, ACK/confirm, backlog age, data reconciliation |
+| **Post-incident** | Timeline, evidence, root cause, follow-ups |
 
-Dưới đây là mẫu runbook cho queue đơn hàng.
+Below are sample runbooks for an order queue.
 
-## 23. Runbook A — No consumers with backlog
+## 23. Runbook A — No Consumers with Backlog
 
 **Alert:** `RabbitMQOrdersNoConsumersWithBacklog`.
 
-**Ý nghĩa:** Queue `orders.created.q` đang có message chờ nhưng không có registered consumers trong nhiều phút. Nếu có SLA gần realtime, khách hàng có thể chờ lâu.
+**Meaning:** Queue `orders.created.q` holds pending messages with zero registered consumers for several minutes. Under near-real-time SLAs, customers experience delays.
 
-### Bước 1: Xác minh số liệu
+### Step 1: Verify Numbers
 
 ```bash
-# Chỉ dùng trên vhost, node và account được phép.
+# Run only on authorized vhost, node, and account.
 rabbitmqctl list_queues -p orders \
   name consumers messages_ready messages_unacknowledged messages
 
@@ -878,126 +878,126 @@ rabbitmqctl list_consumers -p orders \
   queue_name consumer_tag ack_required prefetch_count active
 ```
 
-So với dashboard và timestamp mới nhất. Nếu Management exporter down, cần xác minh qua API/CLI; **không coi stale metric là số liệu hiện tại**.
+Compare against dashboard timestamps. If the exporter is down, verify via API/CLI; **never treat stale metrics as current state**.
 
-### Bước 2: Kiểm tra ứng dụng
+### Step 2: Inspect the Application
 
 - Kubernetes `replicas/ready pods`, deployments, crash loops.
-- Spring `@RabbitListener` bean có tạo không, listener container đã start chưa?
-- Vhost/queue name, TLS certificate, credential, `ACCESS_REFUSED`.
-- Channel `PRECONDITION_FAILED` do queue declaration arguments khác broker.
-- Consumer cancellation hoặc reconnect loop.
-- Database/downstream làm app không qua startup/readiness.
+- Was the Spring `@RabbitListener` bean created and its container started?
+- Vhost/queue name, TLS certificates, credentials, `ACCESS_REFUSED`.
+- Channel `PRECONDITION_FAILED` from mismatched queue declaration arguments.
+- Consumer cancellations or reconnect loops.
+- Database/downstream outages blocking app startup/readiness.
 
-### Bước 3: Phục hồi an toàn
+### Step 3: Safe Recovery
 
-Nếu lỗi thuộc application, khôi phục deployment/listener hoặc permissions đúng scope. Không restart RabbitMQ chỉ vì **không có consumer**. Không auto-create queue khác type để listener “chạy được”.
+If the bug sits in the application, restore deployment/listeners or scoped permissions. Never restart RabbitMQ just because **consumers are missing**. Never auto-create a different queue type just to let the listener start.
 
-### Bước 4: Đóng cảnh báo
+### Step 4: Closing the Alert
 
-`consumers>0` chưa đủ. Kiểm tra ACK rate, business commit rate và oldest pending event age; xác minh backlog đang giảm theo dự báo, không chỉ chuyển từ ready sang unacked.
+`consumers>0` is not enough. Verify ACK rate, business commit rate, and oldest pending event age; confirm backlog is draining rather than merely shifting from ready to unacked.
 
-## 24. Runbook B — Queue backlog và processing SLO bị vi phạm
+## 24. Runbook B — Queue Backlog and Processing SLO Breached
 
-**Alert:** `OrdersOldestPendingAgeExceeded` hoặc `RabbitMQOrdersBacklogGrowing`.
+**Alert:** `OrdersOldestPendingAgeExceeded` or `RabbitMQOrdersBacklogGrowing`.
 
-### Bước 1: Khoanh vùng
+### Step 1: Isolate Scope
 
-- `ready` tăng hay `unacked` tăng?
-- Consumer count và active count có thay đổi?
-- Consumer capacity thấp hay vẫn cao?
-- Arrival rate so với **unique business commit rate** thế nào?
-- DLQ/retry tăng, có poison event không?
-- Quorum queue có leader/majority và broker có alarms không?
+- Is `ready` rising or `unacked` rising?
+- Did consumer count or active count change?
+- Is consumer capacity low or still high?
+- How does arrival rate compare to **unique business commit rate**?
+- Are DLQ/retries rising; is there a poison event?
+- Does the quorum queue have leader/majority, and does the broker have alarms?
 
-### Bước 2: Chẩn đoán root cause
+### Step 2: Diagnose Root Cause
 
-| Dấu hiệu | Giả thuyết ưu tiên |
+| Signals | Primary Hypothesis |
 | --- | --- |
-| Consumers=0, ready cao | Listener không đăng ký, app down, quyền sai |
-| Consumers>0, unacked gần prefetch, ACK thấp | Processing/DB/API chậm, thread pool nghẽn |
-| Consumer capacity thấp, DB pool 100% | Downstream bottleneck, tăng consumer có thể làm tệ |
-| Publisher confirms chậm, broker alarm | Resource pressure/quorum/network |
-| Redelivery cao, business success thấp | Retry loop, poison message |
-| Queue ready=0, business age cao | Sai routing, message ở unacked/DLQ, publisher không gửi |
-| SAC bật, nhiều consumers chờ | Chỉ một consumer active; tăng pods chưa cải thiện throughput |
+| Consumers=0, high ready | Listener unregistered, app down, wrong permissions |
+| Consumers>0, unacked near prefetch, low ACK | Slow processing/DB/API, congested thread pool |
+| Low consumer capacity, DB pool 100% | Downstream bottleneck; adding consumers may worsen load |
+| Slow publisher confirms, broker alarms | Resource pressure / quorum / network |
+| High redeliveries, low business success | Retry loop, poison message |
+| Queue ready=0, high business age | Bad routing, messages stuck in unacked/DLQ, publisher stopped |
+| SAC enabled, many waiting consumers | Only one active consumer; adding pods will not add parallel throughput |
 
-### Bước 3: Can thiệp có kiểm soát
+### Step 3: Controlled Intervention
 
-1. Khôi phục consumer nếu không có registered consumers.
-2. Tối ưu database/API khi downstream là giới hạn.
-3. Tăng concurrency/pods **theo từng nấc** nếu còn headroom.
-4. Điều chỉnh prefetch theo measured ACK latency, tránh unlimited buffer.
-5. Dùng bounded retry/DLQ, không tạo vòng lặp requeue.
-6. Nếu single queue leader là bottleneck, xem xét sharding/multi-queue architecture.
-7. Quan sát 15–30 phút hoặc theo SLO, rollback nếu latency/DB locks tăng.
+1. Restore consumers if registered count is zero.
+2. Optimize DB/APIs if downstream is the limit.
+3. Step up concurrency/pods **gradually** if headroom exists.
+4. Tune prefetch to measured ACK latency without creating unbounded buffers.
+5. Enforce bounded retry/DLQ with zero requeue loops.
+6. If a single queue leader bottlenecks, evaluate sharding/multi-queue design.
+7. Observe for 15–30 minutes (or per SLO) and roll back if latency/DB locks worsen.
 
-### Bước 4: Đóng incident
+### Step 4: Closing the Incident
 
-Báo cáo tốc độ drain, dự báo thời gian hết backlog, business p95/p99 và event IDs đã xử lý. Không đóng chỉ vì queue depth tạm giảm do consumer đã nhận rất nhiều messages nhưng chưa ACK.
+Report drain rate, estimated time to clear, business p95/p99, and reconciled event IDs. Never close merely because queue depth dropped when consumers pulled messages without ACKing.
 
-## 25. Runbook C — Quorum unavailable hoặc node maintenance nguy hiểm
+## 25. Runbook C — Quorum Unavailable or Dangerous Node Maintenance
 
-**Tình huống:** ba replica quorum queue, còn 1/3 online hoặc có network partition.
+**Scenario:** three-replica quorum queue with 1/3 online or a network partition.
 
-### Bước 1: Xác minh topology
+### Step 1: Verify Topology
 
 ```bash
 rabbitmqctl cluster_status
 rabbitmq-queues quorum_status -p orders orders.created.q
 rabbitmq-diagnostics -q alarms
 
-# Đánh giá an toàn trước maintenance, KHÔNG coi là liveness:
+# Safety check before maintenance—NEVER treat as liveness:
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Lấy góc nhìn từ các nodes còn sống, quan sát leader/member và network partitions. Cluster có ba nodes **không mặc định** mọi queue có ba replicas.
+Inspect from all reachable surviving nodes, checking leader/members and partitions. A three-node cluster **does not guarantee** every queue has three replicas.
 
-### Bước 2: Hành động ưu tiên
+### Step 2: Priority Actions
 
-- Ngừng rolling restarts/evictions có thể làm giảm online members.
-- Phục hồi network và node/volume cũ trước, giữ nguyên data.
-- Nếu thiếu disk/memory, điều tra capacity mà không purge/xóa dữ liệu tùy tiện.
-- Tham khảo runbook recovery đúng RabbitMQ version và queue type.
-- Theo dõi publisher confirms và các attempts `IN_DOUBT` để đối soát.
+- Halt rolling restarts/evictions that could drop remaining online members.
+- Restore network links and original nodes/volumes intact first, preserving data.
+- For disk/memory shortages, address capacity without arbitrary purges/deletions.
+- Follow the recovery runbook matching your RabbitMQ version and queue type.
+- Track publisher confirms and `IN_DOUBT` attempts for reconciliation.
 
-### Bước 3: Tuyệt đối tránh
+### Step 3: Strictly Avoid
 
-**Không** dùng `rabbitmqctl reset`, `forget_cluster_node`, xóa PVC hoặc force recovery chỉ vì cần trả dashboard về xanh. Đây là thay đổi membership/storage có rủi ro dữ liệu, đòi hỏi quy trình DR được review.
+**Never** run `rabbitmqctl reset`, `forget_cluster_node`, PVC deletion, or forced recovery just to turn the dashboard green. Those change membership/storage with data-loss risk and require reviewed DR procedures.
 
-### Bước 4: Recovery criteria
+### Step 4: Recovery Criteria
 
-Queue có leader và majority online; publisher confirms hoạt động; consumers ACK/business commit; backlog bắt đầu giảm; ledger được đối soát. Quorum recovery không đồng nghĩa mọi in-doubt attempts là “chưa gửi”.
+Queue has a leader and online majority; publisher confirms succeed; consumers ACK/commit business work; backlog drains; ledger reconciles. Quorum recovery does not mean in-doubt attempts were never sent.
 
-## 26. Runbook D — Publisher failures và DLQ growth
+## 26. Runbook D — Publisher Failures and DLQ Growth
 
-### Publisher confirm/return tăng
+### Rising Publisher Confirms/Returns
 
-1. Xem lỗi kết nối, TLS, vhost permissions và AMQP channel close.
-2. Kiểm tra quorum queue destination, cluster alarms và disk pressure.
-3. Xác minh exchange, binding, routing key và mandatory returns.
-4. Phân loại `RETURNED` vs `NACKED` vs `IN_DOUBT`.
-5. Nếu cần replay, dùng outbox và **giữ nguyên logical event ID**; consumer phải idempotent.
-6. Kiểm tra event nào đã được broker confirm nhưng business chưa commit.
+1. Check connection errors, TLS, vhost permissions, and AMQP channel closures.
+2. Inspect target quorum queues, cluster alarms, and disk pressure.
+3. Verify exchanges, bindings, routing keys, and mandatory returns.
+4. Separate `RETURNED` vs. `NACKED` vs. `IN_DOUBT`.
+5. When replaying from outbox, **preserve logical event IDs** with idempotent consumers.
+6. Identify broker-confirmed events not yet business-committed.
 
-### DLQ tăng
+### Growing DLQ
 
-1. Kiểm tra message schema/content type và lỗi consumer; không log secrets/PII.
-2. Phân biệt transient downstream outage với validation/permanent errors.
-3. Xác minh retry count, delivery limit, dead-letter policy và DLX binding.
-4. Dừng replay tự động nếu đang tạo poison loop.
-5. Sửa nguyên nhân, replay theo batch với rate limit và dedup.
-6. Đối soát mỗi logical event với business ledger sau replay.
+1. Inspect message schema/content type and consumer errors; never log secrets/PII.
+2. Separate transient downstream outages from validation/permanent errors.
+3. Verify retry counts, delivery limits, dead-letter policies, and DLX bindings.
+4. Halt automated replays if creating a poison loop.
+5. Fix root cause, then replay in rate-limited batches with deduplication.
+6. Reconcile every logical event against the business ledger post-replay.
 
-**Không dùng queue purge để “resolve alert” khi chưa đánh giá dữ liệu**. Thay đổi TTL/overflow/DLX trong incident cũng cần change record vì có thể làm message bị loại ngoài ý muốn.
+**Never purge queues to "resolve alerts" without evaluating data impact.** Changing TTL/overflow/DLX mid-incident also requires a change record because messages may be discarded unexpectedly.
 
-## 27. Kubernetes liveness/readiness không phải Alertmanager rule
+## 27. Kubernetes Liveness/Readiness Is Not an Alertmanager Rule
 
-Kubernetes probes quyết định việc điều phối process/traffic; Prometheus alerts quyết định người trực cần can thiệp. **Không biến cảnh báo queue thiếu quorum thành liveness restart node**.
+Kubernetes probes manage process scheduling/traffic; Prometheus alerts summon operators. **Never turn a queue quorum-loss alert into a liveness probe that restarts the node.**
 
-RabbitMQ Cluster Operator có thể dùng TCP readiness probe trên cổng AMQP và không cấu hình liveness probe, nhằm tránh restart storm và startup deadlock. Điều này **không chứng minh cluster khỏe**, vì cluster/queue health phải được đo riêng.
+The RabbitMQ Cluster Operator commonly uses a TCP readiness probe on the AMQP port and omits a liveness probe to prevent restart storms and startup deadlocks. That **does not prove cluster health**—measure cluster/queue health separately.
 
-Ví dụ readiness nhẹ:
+Lightweight readiness example:
 
 ```yaml
 readinessProbe:
@@ -1008,19 +1008,19 @@ readinessProbe:
   failureThreshold: 3
 ```
 
-Đây là fragment của container, không phải StatefulSet/Operator manifest hoàn chỉnh. Nếu dùng operator, ưu tiên cấu hình probe mặc định/phù hợp phiên bản; không tự thay đổi chỉ vì muốn “health sâu hơn”.
+This is a container fragment, not a complete StatefulSet/Operator manifest. When using an operator, stick to release-appropriate defaults instead of customizing probes just for "deeper health."
 
-### Vì sao không đưa resource alarm vào liveness?
+### Why Exclude Resource Alarms from Liveness?
 
-Memory/disk alarm có thể do spike tải hoặc một failure domain khác. Nếu liveness fail và Kubernetes restart hàng loạt RabbitMQ pods, bạn có thể làm mất quorum rồi kéo dài sự cố. Thay vì restart, cần **alert + runbook capacity/quorum**.
+Memory/disk alarms often stem from traffic spikes or external failure domains. If liveness fails and Kubernetes repeatedly restarts RabbitMQ pods, you can break quorum and prolong the outage. Instead of restarting, use **alerts + capacity/quorum runbooks**.
 
-Một ứng dụng Spring Boot cũng không nên đưa RabbitMQ dependency vào **liveness** một cách mù quáng: một broker outage có thể khiến toàn bộ application pods restart liên tục, không giúp khôi phục broker.
+Likewise, Spring Boot apps should not blindly tie **liveness** to RabbitMQ reachability: a broker outage would trigger mass pod restarts across every application without helping the broker recover.
 
-## 28. Spring AMQP: instrument outcome có ý nghĩa cho alerts
+## 28. Spring AMQP: Instrumenting Alert-Worthy Outcomes
 
-Các broker metrics chỉ cho biết trạng thái RabbitMQ. Ứng dụng Java/Spring AMQP cần instrument kết quả logic.
+Broker metrics show RabbitMQ state; Java/Spring AMQP apps must instrument logical outcomes.
 
-Ví dụ publisher với correlated confirms:
+Publisher example with correlated confirms:
 
 ```yaml
 spring:
@@ -1038,9 +1038,9 @@ spring:
       mandatory: true
 ```
 
-Đây là **configuration minh họa**. Cần kết nối TLS/trust CA đúng, secrets injection, topology, ledger/outbox và proper Spring AMQP version.
+This is an **illustrative configuration**. Production needs valid TLS/trust CAs, secret injection, topology, ledger/outbox, and compatible Spring AMQP versions.
 
-### Publisher classification sample
+### Publisher Classification Sample
 
 ```java
 package com.example.orders.messaging;
@@ -1097,7 +1097,7 @@ public class InstrumentedOrderPublisher {
         } catch (TimeoutException
                  | java.util.concurrent.ExecutionException
                  | org.springframework.amqp.AmqpException failure) {
-            // Broker có thể đã commit nhưng confirm chưa đến.
+            // Broker may have committed while confirm did not arrive.
             outcome = Outcome.IN_DOUBT;
         }
 
@@ -1112,11 +1112,11 @@ public class InstrumentedOrderPublisher {
 }
 ```
 
-**Giới hạn:** Ví dụ chờ confirm đồng bộ để người học thấy mốc; production tải cao nên dùng async confirms, giới hạn in-flight và outbox. Nếu `InterruptedException` xảy ra, caller cần giữ trạng thái **IN_DOUBT** trong ledger, khôi phục interrupt hoặc xử lý đúng lifecycle. Code không log secret, và không sử dụng `eventId` làm label metric.
+**Limitations:** this waits synchronously for confirms to highlight milestones; high-throughput production prefers async confirms, bounded inflight, and an outbox. On `InterruptedException`, callers must preserve **`IN_DOUBT`** in the ledger, restore interrupt status, or clean up properly. The code logs zero secrets and keeps `eventId` out of metric tags.
 
-Khi vào Prometheus, Micrometer có thể chuyển tên metric dạng dấu chấm thành tên phù hợp, nhưng **phải kiểm tra tên thực sự sau export**, không suy ra chắc chắn từ Java builder.
+In Prometheus, Micrometer converts dot-separated names to target conventions—**verify exact exported names** rather than guessing from the Java builder.
 
-### Consumer business outcomes
+### Consumer Business Outcomes
 
 ```java
 package com.example.orders.messaging;
@@ -1144,7 +1144,7 @@ public class InstrumentedOrderListener {
         String outcome = "failure";
 
         try {
-            // processOnce phải commit/idempotent trước khi method returns.
+            // processOnce must commit/idempotently finish before returning.
             service.processOnce(event);
             outcome = "success";
         } finally {
@@ -1154,14 +1154,14 @@ public class InstrumentedOrderListener {
             meters.counter("app.orders.processing.attempts",
                     "outcome", outcome).increment();
         }
-        // Spring AUTO ACK khi listener synchronous return thành công.
+        // Spring AUTO ACKs when synchronous listener returns cleanly.
     }
 }
 ```
 
-`OrderCreatedEvent`, `OrderService` và transaction là thành phần ứng dụng định nghĩa; snippet **không phải project compile độc lập**. Nếu `processOnce` xác định duplicate ID và bỏ qua side effect, nên instrument `outcome=duplicate` riêng, tránh đếm như một business success mới. Listener không được nuốt exception rồi return khi transaction chưa thành công.
+`OrderCreatedEvent`, `OrderService`, and transaction handling are app-defined; this snippet is **not a standalone compilable project**. If `processOnce` skips a duplicate ID, record `outcome=duplicate` separately instead of counting it as a new business success. Listeners must never swallow exceptions and return normally when transactions fail.
 
-### Luồng metric
+### Metric Flow
 
 ```mermaid
 sequenceDiagram
@@ -1181,53 +1181,53 @@ sequenceDiagram
     R->>M: queue ready/unacked/consumer metrics
 ```
 
-## 29. Thiết kế alert chống cardinality explosion và rò rỉ dữ liệu
+## 29. Designing Alerts Against Cardinality Explosions and Data Leaks
 
-Trong Prometheus, labels tạo các time series mới. **Không** gắn:
+In Prometheus, labels multiply time series. **Never** attach:
 
 - `messageId`, order ID, customer ID.
-- JWT access token, password hoặc private endpoint credentials.
-- Dynamic error message/stack trace.
-- Từng routing key động với số lượng rất lớn.
-- Correlation ID hoặc trace ID lên mọi counter.
+- JWT access tokens, passwords, or private endpoint credentials.
+- Dynamic error messages/stack traces.
+- Huge numbers of dynamic routing keys.
+- Correlation IDs or trace IDs onto every counter.
 
-Thay bằng labels có số giá trị có thể kiểm soát: `cluster`, `vhost`, `queue` thuộc danh mục đã duyệt, `service`, `team`, `outcome`, `severity`.
+Instead, use bounded labels: `cluster`, `vhost`, approved `queue` names, `service`, `team`, `outcome`, `severity`.
 
-Với RabbitMQ cluster rất nhiều temporary queues, filter queues trong `/metrics/detailed` để chỉ lấy critical resources, hoặc theo dõi aggregated metrics ở tần suất phù hợp. Không scrape `/metrics/per-object` mỗi giây trên hàng chục nghìn queues chỉ để hiển thị mọi object.
+On clusters with many temporary queues, filter `/metrics/detailed` down to critical resources or monitor aggregated metrics at sensible intervals. Never scrape `/metrics/per-object` every second across tens of thousands of queues just to render every object.
 
-### Label hygiene
+### Label Hygiene
 
-| Label | Nên dùng? | Lý do |
+| Label | Use? | Reason |
 | --- | --- | --- |
-| `cluster` | Có | Tách các RabbitMQ clusters |
-| `vhost` | Có, nếu scope phù hợp | Tách tenant/ứng dụng |
-| `queue` | Có với critical queues | Hành động trực tiếp |
-| `service` | Có | Ownership |
-| `team` | Có | Alert routing |
-| `outcome` | Có với tập giá trị nhỏ | Phân loại confirmed/returned/nacked |
-| `eventId` | **Không** | Cardinality và privacy |
-| `user_email` | **Không** | PII |
-| `error_message` | **Không** | High cardinality; có thể lộ secrets |
+| `cluster` | Yes | Separates RabbitMQ clusters |
+| `vhost` | Yes, if scoped | Separates tenants/apps |
+| `queue` | Yes for critical queues | Direct actionability |
+| `service` | Yes | Ownership |
+| `team` | Yes | Alert routing |
+| `outcome` | Yes with small enum | Separates confirmed/returned/nacked |
+| `eventId` | **No** | Cardinality and privacy |
+| `user_email` | **No** | PII |
+| `error_message` | **No** | High cardinality; can leak secrets |
 
-## 30. Kiểm thử alert có hệ thống trước khi trực production
+## 30. Systematic Alert Testing Before Production On-Call
 
-Một alert **chưa được test** có thể im lặng đúng lúc sự cố hoặc báo quá nhiều lần trong traffic bình thường.
+An **untested** alert either stays silent during real outages or pages endlessly under normal traffic.
 
-### Kiểm thử cú pháp
+### Syntax Checks
 
 ```bash
-# Ví dụ trên máy CI có cài promtool, không phải lệnh phải chạy trong bài.
+# Example on CI with promtool installed; not a command to execute in this lesson.
 promtool check rules rabbitmq-alerts.yml
 
-# Kiểm tra cấu hình Alertmanager nếu có amtool:
+# Verify Alertmanager config if amtool is available:
 amtool check-config alertmanager.yml
 ```
 
-Đây là lệnh tham khảo cho pipeline. Worker STEP 4 chỉ viết Markdown, không chạy shell/CI trong nhiệm vụ này.
+These are reference pipeline commands. The STEP 4 worker only writes Markdown and does not run shell/CI commands in this task.
 
-### Kiểm thử biểu thức
+### Testing Expressions
 
-Prometheus hỗ trợ `promtool test rules` với unit test file. Một ví dụ giản lược để kiểm tra alert telemetry:
+Prometheus supports `promtool test rules` with unit-test files. Simplified example testing the telemetry alert:
 
 ```yaml
 rule_files:
@@ -1259,42 +1259,42 @@ tests:
               runbook_url: "https://runbooks.example.net/rabbitmq/metrics-target-down"
 ```
 
-Đây là **test mẫu gắn với alert `RabbitMQMetricsTargetDown` ở mục 19**. Khi dùng thật, cần đồng bộ đầy đủ labels/annotations, version promtool và thời điểm evaluation; có thể thêm nhiều tests cho mốc đúng trước/sau `for`.
+This **sample test pairs with `RabbitMQMetricsTargetDown` from Section 19**. In real use, match full labels/annotations, `promtool` version, and evaluation timestamps; add tests right before and after `for`.
 
-### Kiểm thử tình huống thực tế trong lab
+### Testing Real Failure Scenarios in a Lab
 
-| Fault injection | Alert mong đợi | Alert không nên xảy ra |
+| Fault Injection | Expected Alert | Alert That Must NOT Fire |
 | --- | --- | --- |
-| Dừng consumer, có backlog | NoConsumersWithBacklog sau `for` | Broker quorum unavailable nếu queue vẫn khỏe |
-| Burst 30 giây rồi hết | Dashboard thể hiện spike | Critical page khi rule yêu cầu duy trì 10 phút |
-| DB pool bị nghẽn | Unacked/age tăng, consumer slowdown | Auto-restart RabbitMQ node |
-| Xóa binding của test | Publisher mandatory returns | “No consumers” nếu consumers vẫn đăng ký |
-| Dừng một quorum follower | Reduced redundancy | “All queues lost” nếu majority còn |
-| Dừng thêm member làm mất quorum | Critical quorum unavailable | Auto-purge/force-recovery |
-| Mất Prometheus scrape | MetricsTargetDown | ConsumerCapacity=0 nếu không có sample thật |
-| Requeue poison message | Redelivery/processing failure/DLQ tăng | Business success rate ảo |
-| Test DLQ đúng contract | DLQ growth warning | Tự replay vô hạn |
-| Consumer crash sau DB commit | Duplicate delivery nhưng idempotent | Double business effect |
-| Silence có hạn trong maintenance | Không gửi notification đã duyệt | Không tắt luôn rule/data collection |
+| Stop consumers with backlog | `NoConsumersWithBacklog` after `for` | Broker quorum unavailable if queue is healthy |
+| 30-second burst then clear | Dashboard shows spike | Critical page when rule requires 10 min |
+| DB pool congested | Unacked/age rises, consumer slowdown | Auto-restart RabbitMQ node |
+| Delete test binding | Publisher mandatory returns | "No consumers" while consumers remain subscribed |
+| Stop one quorum follower | Reduced redundancy | "All queues lost" while majority holds |
+| Stop second member breaking quorum | Critical quorum unavailable | Auto-purge / force-recovery |
+| Lose Prometheus scrape | `MetricsTargetDown` | `ConsumerCapacity=0` without real samples |
+| Requeue poison message | Redeliveries/failures/DLQ rise | Fake business success rate |
+| Valid DLQ flow test | DLQ growth warning | Infinite auto-replay |
+| Consumer crash after DB commit | Duplicate delivery handled idempotently | Double business effect |
+| Bounded maintenance silence | Approved notifications muted | Permanently disabling rule or collection |
 
-Không inject fault trên production hoặc cluster dùng chung khi chưa được phê duyệt. Lab nên có queue/vhost/credentials riêng và kế hoạch cleanup/recovery.
+Never inject faults into production or shared clusters without approval. Labs must use isolated queues, vhosts, credentials, and recovery plans.
 
-## 31. Quy trình đánh giá chất lượng alert
+## 31. Alert Quality Review Process
 
-Một đợt review alert hàng tháng có thể dùng các chỉ số:
+A monthly alert review can track:
 
-- Bao nhiêu alerts firing? Bao nhiêu lần đánh thức on-call?
-- Tỷ lệ **actionable** so với noise (không có hành động cần thiết)?
-- Mean time to detect (MTTD) và mean time to mitigate (MTTM).
-- Bao nhiêu incidents bị bỏ lỡ do metric missing, threshold sai hoặc `for` quá dài?
-- Sau rollout mới, alerts nào lặp lại do cùng root cause?
-- Tỷ lệ alerts có owner, runbook URL thực và dashboard link còn hoạt động?
-- Runbook nào chứa lệnh rủi ro như purge/reset không có điều kiện bảo vệ?
-- Có periodic test và unit tests cho các rule quan trọng không?
-- Có SLO/error budget giúp điều chỉnh severity không?
-- Có correlation giữa alerts RabbitMQ và business outcomes không?
+- How many alerts fired? How many paged on-call?
+- **Actionable** ratio vs. noise (no action needed)?
+- Mean time to detect (MTTD) and mean time to mitigate (MTTM).
+- How many incidents were missed due to missing metrics, bad thresholds, or overly long `for`?
+- Post-rollout, which alerts repeated for the same root cause?
+- Percentage of alerts with valid owners, live runbook URLs, and working dashboard links?
+- Which runbooks still contain unguarded risky commands like purge/reset?
+- Are periodic drills and unit tests covering critical rules?
+- Do SLO/error budgets guide severity tiers?
+- Are RabbitMQ alerts correlated with business outcomes?
 
-### Cải tiến theo vòng lặp
+### Iterative Improvement Loop
 
 ```mermaid
 flowchart LR
@@ -1306,139 +1306,139 @@ flowchart LR
     O --> I
 ```
 
-Không chỉnh alert chỉ theo mục tiêu “giảm số trang” mà bỏ qua missed incidents. Mục tiêu là **phát hiện vấn đề kịp thời với ít cảnh báo gây nhiễu**, bảo đảm người trực biết cách giải quyết.
+Never tune alerts solely to "reduce page counts" at the cost of missed incidents. The goal is **timely detection with low noise**, equipping responders to resolve issues safely.
 
-## 32. Bài thực hành tổng hợp: cảnh báo cho hệ thống đơn hàng
+## 32. Capstone Exercise: Alerting for an Order System
 
-**Bối cảnh:** Hệ thống có cluster RabbitMQ ba nodes; queue `orders.created.q` là quorum, có Spring Boot consumers. SLO: 99,5% logical order events hoàn tất trong 5 phút; mất một node được phép gây gián đoạn ngắn nhưng không được mất confirmed events trong fault model đã định.
+**Context:** Three-node RabbitMQ cluster; quorum queue `orders.created.q` with Spring Boot consumers. SLO: 99.5% of logical order events complete within 5 minutes; losing one node may cause brief disruption without losing confirmed events under the defined fault model.
 
-### Phần A — Xây dựng tiêu chí vận hành
+### Part A — Define Operational Criteria
 
-1. Liệt kê critical queues, vhosts, consumers, publisher và owners.
-2. Phân biệt **node readiness**, **quorum health**, **business processing SLO**.
-3. Chọn 5–7 alerts có giá trị thay vì bật mọi ngưỡng mặc định.
-4. Viết bảng điều kiện cho từng alert: source, expr, threshold, `for`, severity, owner, runbook.
-5. Ghi rõ metric nào do RabbitMQ exporter cung cấp và metric nào app phải instrument.
+1. Inventory critical queues, vhosts, consumers, publishers, and owners.
+2. Distinguish **node readiness**, **quorum health**, and **business processing SLO**.
+3. Pick 5–7 high-value alerts instead of enabling every default threshold.
+4. Table each alert: source, expr, threshold, `for`, severity, owner, runbook.
+5. Specify which metrics come from the RabbitMQ exporter and which must be instrumented by the app.
 
-### Phần B — Triển khai telemetry
+### Part B — Implement Telemetry
 
-1. Bật RabbitMQ Prometheus plugin trong cluster lab.
-2. Scrape mọi node; dùng detailed endpoint có lọc critical queue.
-3. Kiểm tra labels `cluster/vhost/queue` và metric family đã được export.
-4. Spring Boot đo publisher outcomes, consumer processing duration, business commits, oldest pending age.
-5. Tạo dashboard ready/unacked, consumers, consumer capacity, confirm/ACK, retry/DLQ và SLO.
+1. Enable the RabbitMQ Prometheus plugin in the lab cluster.
+2. Scrape every node; use the detailed endpoint filtered to the critical queue.
+3. Verify `cluster/vhost/queue` labels and exported metric families.
+4. Instrument Spring Boot for publisher outcomes, consumer processing duration, business commits, and oldest pending age.
+5. Build a dashboard showing ready/unacked, consumers, consumer capacity, confirms/ACKs, retries/DLQ, and SLO.
 
-### Phần C — Viết rules và Alertmanager
+### Part C — Write Rules and Alertmanager Config
 
-1. Viết `NoConsumersWithBacklog` có `ready>0` và `consumers=0`, `for:5m`.
-2. Viết alert backlog growth có điều kiện age hoặc trend.
-3. Viết alert publisher in-doubt/returns có minimum traffic.
-4. Viết warning reduced redundancy và critical missing quorum cho critical queue.
-5. Viết telemetry target down tách riêng.
-6. Cấu hình Alertmanager route theo team, grouping và inhibition có scope; không suppress business SLO.
-7. Thêm runbook URLs thực trong môi trường bài thực hành.
+1. Write `NoConsumersWithBacklog` requiring `ready>0` and `consumers=0`, `for: 5m`.
+2. Write backlog growth alert conditioned on age or trend.
+3. Write publisher in-doubt/returns alert with a minimum-traffic guard.
+4. Write reduced-redundancy warning and missing-quorum critical alert for the critical queue.
+5. Write a separate telemetry target-down alert.
+6. Configure Alertmanager team routing, grouping, and scoped inhibition without suppressing business SLO alerts.
+7. Attach real runbook URLs in your exercise environment.
 
-### Phần D — Kiểm thử
+### Part D — Test
 
-1. Dùng `promtool check rules` và unit test qua `promtool test rules`.
-2. Dừng consumer trong lab: rule no consumer phải pending trước khi firing đúng `for`.
-3. Tạo spike ngắn: critical alert không firing.
-4. Tạo DB slowdown: unacked/backlog age tăng, runbook chỉ đúng downstream bottleneck.
-5. Giả lập queue mất majority: alert critical nhưng không restart node còn giữ quorum.
-6. Làm mất scrape: alert telemetry target down, không kết luận broker data plane chắc chắn down.
-7. Khôi phục: alerts tự resolve, đo backlog drain, business SLO và data reconciliation.
+1. Run `promtool check rules` and `promtool test rules` unit tests.
+2. Stop consumers in the lab: no-consumer rule enters pending before firing after `for`.
+3. Inject a brief spike: critical alert must not fire.
+4. Inject DB slowdown: unacked/backlog age rise, and runbook points cleanly to the downstream bottleneck.
+5. Simulate losing queue majority: critical alert fires without restarting quorum-holding nodes.
+6. Break scrape: telemetry target-down alert fires without claiming the broker data plane is dead.
+7. Recover: alerts auto-resolve; measure backlog drain, business SLO, and data reconciliation.
 
-### Phần E — Báo cáo
+### Part E — Report
 
-Báo cáo cần:
+Include:
 
-| Trường | Yêu cầu |
+| Field | Requirement |
 | --- | --- |
-| SLO | Chỉ tiêu và định nghĩa good/bad events |
-| Alert rule | Expr, ngưỡng, `for`, label scope, severity |
+| SLO | Target and good/bad event definitions |
+| Alert rules | Expr, threshold, `for`, label scope, severity |
 | Verification | PromQL/CLI, timestamps, target freshness |
-| Runbook | Link thực, owner, safe actions |
-| Positive test | Fault thật khiến rule firing đúng |
-| Negative test | Spike/idle không gây false page |
-| Recovery | Khi nào state resolved, backlog/SLO phục hồi |
+| Runbooks | Live links, owners, safe actions |
+| Positive tests | Real faults triggering expected alerts |
+| Negative tests | Spikes/idle producing zero false pages |
+| Recovery | When alerts resolved, backlog/SLO recovery |
 | Data correctness | Confirmed logical IDs, retries, DLQ, idempotency |
-| Improvement | Tuning cần làm, trade-off và kế hoạch review |
+| Improvements | Needed tuning, trade-offs, review cadence |
 
-### Tiêu chí đạt
+### Passing Criteria
 
-Bài thực hành hoàn thành khi mỗi alert có **ý nghĩa rõ, dữ liệu nguồn đúng, ngưỡng có lý do, thời gian duy trì phù hợp với SLO, người chịu trách nhiệm và runbook an toàn**, đồng thời đã kiểm thử rằng hệ thống **không báo quá mức** khi queue idle, traffic burst ngắn hoặc metrics tạm thiếu.
+The exercise passes when every alert has **clear meaning, accurate source data, SLO-backed thresholds, appropriate `for` duration, an owner, and a safe runbook**, and testing proves the system **does not over-alert** on idle queues, short traffic bursts, or transient metric gaps.
 
-## 33. Những sai lầm phổ biến
+## 33. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Alert `ready>0` ngay lập tức | Pager mỗi burst hợp lệ | Kết hợp tuổi backlog, trend và `for` |
-| Consumer capacity thấp = CPU cao | Chẩn đoán sai | Xem delivery slots, prefetch, downstream |
-| `consumers=0` luôn là sự cố | Queue batch idle cũng alert | Kết hợp backlog/SLO hoặc contract cần luôn sẵn |
-| Dùng `up==0` để tuyên bố mọi queue mất | Exporter có thể lỗi riêng | Alert telemetry tách data plane |
-| Metric missing bị coi là giá trị 0 | Mất cảnh báo thật | `absent_over_time` và expected inventory |
-| Dùng `for:30m` cho sự cố cần phản ứng trong 2 phút | Báo quá trễ | Đặt deadline theo SLO và impact |
-| Nhầm `rate[5m]` với `for:5m` | Rule sai semantics | Phân biệt measurement window và persistence |
-| Dùng raw counter như rate | Threshold thay đổi theo uptime | `rate`/`increase` có cửa sổ |
-| Cộng queue gauge từ nhiều nodes | Đếm đôi | Xác định owner và dedup |
-| Không tính leader change/counter reset | Fake spikes/zero | Freshness, ownership-aware recording rules |
-| Không scrape mọi nodes | Mất alarm/resource metrics | Scrape từng node |
-| Scrape `per-object` mọi giây ở cluster lớn | Overhead/cardinality | Detailed filtered metrics |
-| Alertmanager group quá rộng | Một queue critical bị chìm trong nhiều alerts | Group labels theo scope và impact |
-| Inhibit business SLO khi cluster alert firing | Giấu tác động tới người dùng | Giữ SLO visible, chỉ giảm duplicate pages |
-| Silence vô thời hạn | Bỏ lỡ sự cố mới | Owner, expiry và audit |
-| Chỉ gắn text “check logs” | Không hành động được | Runbook có quy trình xác minh/khôi phục |
-| Auto-restart node quorum-critical | Có thể làm mất majority | Dùng quorum-critical check cho maintenance |
-| Purge queue/DLQ để làm dashboard xanh | Mất dữ liệu/đối soát | Replay có kiểm soát, idempotency |
-| Retry message in-doubt bằng ID mới | Double business effect | Outbox, event ID ổn định |
-| Coi publisher confirm là consumer đã xử lý | Sai SLO | Đo commit và ACK độc lập |
-| Coi ACK cao là business success cao | Consumer có thể ACK sớm/duplicate | Unique committed IDs |
-| Dùng eventId làm metric label | Bùng nổ series và rò rỉ dữ liệu | Low-cardinality tags |
-| Deploy rules không unit test | False positives/missing incidents | `promtool test rules` + fault drill |
-| Một threshold cho mọi queue | Noise và bỏ sót SLA | SLO/traffic/priority theo service |
+| Alerting on `ready>0` immediately | Pager rings on every normal burst | Combine backlog age, trend, and `for` |
+| Treating low consumer capacity as high CPU | Misdiagnosis | Inspect delivery slots, prefetch, downstream |
+| Assuming `consumers=0` is always an incident | Idle batch queues trigger false pages | Combine with backlog/SLO or always-on contract |
+| Using `up==0` to declare all queues lost | Exporter can fail independently | Alert telemetry separately from data plane |
+| Treating missing metric as 0 | Real outages go silent | `absent_over_time` and expected inventory |
+| Setting `for: 30m` on a 2-minute SLO | Alerts arrive too late | Align deadlines to SLO and impact |
+| Confusing `rate[5m]` with `for: 5m` | Broken rule semantics | Separate rate window from persistence window |
+| Thresholding raw counters as rates | Threshold shifts with uptime | Use windowed `rate`/`increase` |
+| Summing queue gauges across nodes | Double-counting | Identify owner and deduplicate |
+| Ignoring leader moves / counter resets | Fake spikes or zeros | Track freshness and ownership-aware rules |
+| Not scraping every node | Missing alarms/resource metrics | Scrape each node individually |
+| Scraping `per-object` every second at scale | Overhead and cardinality spikes | Use filtered detailed metrics |
+| Overly broad Alertmanager grouping | Critical queue buried in noise | Group by scope and blast radius |
+| Inhibiting business SLO on cluster alerts | Hides customer impact | Keep SLO visible; deduplicate pages only |
+| Indefinite silences | Misses new incidents | Require owner, expiry, and audit |
+| Runbook saying only "check logs" | Unactionable | Provide concrete verification/recovery steps |
+| Auto-restarting quorum-critical nodes | Risks breaking majority | Use quorum-critical solely for maintenance |
+| Purging queues/DLQs to turn graphs green | Loses data/auditability | Controlled replay and idempotency |
+| Retrying in-doubt messages with new IDs | Double business effects | Outbox and stable event IDs |
+| Equating publisher confirm with consumer completion | Wrong SLO | Track commits and ACKs independently |
+| Equating high ACKs with high business success | Premature ACKs/duplicates mask bugs | Count unique committed IDs |
+| Putting `eventId` in metric labels | Series explosion and data leak | Keep low-cardinality tags |
+| Deploying rules without unit tests | False positives/missed incidents | `promtool test rules` + fault drills |
+| One threshold for every queue | Noise plus missed SLAs | Tune by service SLO/traffic/priority |
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Một alert “actionable” cần những trường gì ngoài metric và threshold?
-2. Sự khác nhau giữa `rate(metric[5m])` và `for:5m` là gì?
-3. `for` có thể làm mất cảnh báo sự cố ngắn nhưng nghiêm trọng không?
-4. Tại sao `messages_ready>100` không đủ để kết luận hệ thống thiếu năng lực xử lý?
-5. Phân biệt warning và critical dựa trên những yếu tố nào?
-6. Consumer capacity 100% khi queue rỗng có chứng minh xử lý đúng SLO không?
-7. Vì sao alert “no consumers” nên kết hợp backlog hoặc yêu cầu dịch vụ luôn sẵn?
-8. Vì sao queue có `ready=0` vẫn có thể chưa xử lý xong nghiệp vụ?
-9. Counter cần dùng `rate` khi cảnh báo tốc độ vì sao?
-10. Mất scrape Prometheus có chứng minh RabbitMQ data plane hỏng không?
-11. Nếu queue bị xóa và metric biến mất, quy tắc `consumers==0` có thể bỏ sót không?
-12. Tại sao không cộng mọi queue gauges được scrape từ nhiều nodes?
-13. Quorum-critical là lỗi node hay cảnh báo không nên shutdown node?
-14. Mất 2/3 quorum queue replicas có thể gây điều gì?
-15. Publisher confirm timeout có nghĩa chắc chắn message đã mất không?
-16. Vì sao `RETURNED` cần alert riêng?
-17. Làm thế nào để không nhầm DLQ depth với số logical failed events?
-18. Cảnh báo consumer xử lý chậm cần kết hợp những metric nào?
-19. Khi database pool bão hòa, tăng consumers có thể gây hậu quả gì?
-20. `group_wait` khác `for` ở đâu?
-21. Inhibition và silence khác nhau thế nào?
-22. Vì sao không inhibit toàn bộ business SLO alerts khi cluster gặp lỗi?
-23. Một runbook phải ghi rõ những hành động rủi ro nào cần tránh?
-24. Khi nào cần đo burn rate thay vì static backlog threshold?
-25. Vì sao error budget cần business ledger chứ không chỉ `ready/unacked`?
-26. Nếu `app_orders_oldest_pending_age_seconds` không tồn tại, nên hành động ra sao?
-27. Các metric labels nào có nguy cơ tăng cardinality hoặc lộ PII?
-28. Tại sao test alert phải có cả positive và negative cases?
-29. Một cảnh báo có thể được xem là đã phục hồi chỉ vì `TCP:5672` mở không?
-30. Trước khi đóng incident, phải kiểm tra những bằng chứng dữ liệu/nghiệp vụ nào?
+1. Which fields does an "actionable" alert require beyond metric and threshold?
+2. What is the difference between `rate(metric[5m])` and `for: 5m`?
+3. Can `for` suppress detection of a short yet severe incident?
+4. Why is `messages_ready>100` insufficient to conclude under-capacity?
+5. Which factors distinguish warning from critical alerts?
+6. Does 100% consumer capacity on an empty queue prove SLO compliance?
+7. Why should a "no consumers" alert check backlog or an always-on service contract?
+8. Why can a queue with `ready=0` still leave business work incomplete?
+9. Why must rate alerts wrap counters in `rate`?
+10. Does losing Prometheus scrape prove the RabbitMQ data plane is down?
+11. If a queue is deleted and its series vanishes, will a `consumers==0` rule catch it?
+12. Why must you never blindly sum queue gauges scraped across multiple nodes?
+13. Is `quorum-critical` a node error or a warning not to shut down the node?
+14. What happens when 2 of 3 quorum queue replicas go offline?
+15. Does a publisher confirm timeout prove the message was lost?
+16. Why do `RETURNED` outcomes need a dedicated alert?
+17. How do you avoid confusing DLQ depth with unique failed logical events?
+18. Which metrics should combine to detect slow consumer processing?
+19. When the database pool is saturated, what happens if you scale up consumers?
+20. How does `group_wait` differ from `for`?
+21. How do inhibition and silence differ?
+22. Why shouldn't you inhibit all business SLO alerts during cluster faults?
+23. Which risky actions must a runbook explicitly forbid?
+24. When should you measure burn rate instead of static backlog thresholds?
+25. Why do error budgets need a business ledger rather than `ready/unacked` alone?
+26. If `app_orders_oldest_pending_age_seconds` does not exist yet, what should you do?
+27. Which metric labels risk cardinality explosions or PII leaks?
+28. Why must alert testing include both positive and negative cases?
+29. Can an alert be marked resolved simply because `TCP:5672` is open?
+30. Before closing an incident, which data and business checks must pass?
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-**Cảnh báo RabbitMQ có giá trị khi dẫn tới hành động đúng.** Mỗi alert cần một câu hỏi vận hành cụ thể, nguồn metric đáng tin, threshold có lý do từ SLO/capacity, `for` đủ để lọc dao động nhưng không làm báo trễ, severity rõ, owner và runbook có bước xác minh/khôi phục. **`for` là thời gian điều kiện duy trì; `rate[5m]` là cửa sổ đo; `group_wait` là thời gian gom notification.**
+**RabbitMQ alerts create value when they drive the right action.** Every alert needs a concrete operational question, reliable source metrics, thresholds grounded in SLO/capacity, `for` windows filtering blips without delaying real incidents, clear severity, an owner, and an executable runbook. **`for` is condition persistence; `rate[5m]` is the measurement window; `group_wait` is notification batching.**
 
-RabbitMQ cần được quan sát theo nhiều tầng: **node/cluster/quorum, queue ready/unacked/consumers/ACK, publisher confirms/returns/in-doubt, consumer processing và business SLO**. Một port TCP mở, một exporter `up`, một queue rỗng hoặc consumer capacity 100% không chứng minh workflow đã hoàn tất. Mất metric không đồng nghĩa metric bằng 0; không dùng liveness restart node để “chữa” quorum-critical hay resource alarm.
+Observe RabbitMQ across layers: **node/cluster/quorum, queue ready/unacked/consumers/ACK, publisher confirms/returns/in-doubt, consumer processing, and business SLOs**. An open TCP port, an `up` exporter, an empty queue, or 100% consumer capacity does not prove workflows completed. Missing metrics do not equal zero; never wire liveness restarts to "cure" quorum-critical states or resource alarms.
 
-Với Java/Spring AMQP, đo outcomes bằng Micrometer, giữ event ID ổn định, dùng publisher confirms và consumer ACK sau business COMMIT, retry/DLQ và idempotency. Định kỳ kiểm thử alerts bằng rule tests/fault drills, review noise và missed incidents, liên kết với runbook, và **đối soát kết quả nghiệp vụ** trước khi khẳng định hệ thống đã phục hồi.
+With Java/Spring AMQP, measure outcomes via Micrometer, preserve stable event IDs, apply publisher confirms and consumer ACKs after business COMMIT, enforce retries/DLQ and idempotency, test alerts continuously with rule unit tests and fault drills, and **reconcile business outcomes** before declaring recovery.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring)
 - [RabbitMQ — Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus)

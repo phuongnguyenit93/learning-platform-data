@@ -1,18 +1,18 @@
-# Ranh giới giữa giao dịch phân tán, bù trừ và quy trình nghiệp vụ
+# Boundaries Between Distributed Transactions, Compensation, and Business Workflows
 
-Trong chương **Nền tảng phân tán** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, một hệ thống Java thường không chỉ ghi vào một cơ sở dữ liệu. Đặt hàng có thể cần giữ tồn kho, thu tiền, tạo vận đơn và phát sự kiện; mỗi bước do một dịch vụ và một kho dữ liệu riêng quản lý. Khi các bước trải qua nhiều ranh giới mạng, lời hứa “hoặc tất cả thành công, hoặc không có gì xảy ra” của một transaction cục bộ **không tự động mở rộng** ra toàn bộ quy trình.
+In the **Distributed Foundations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, a Java system rarely writes to only one database. Placing an order may require reserving inventory, charging payment, creating a shipment, and emitting events—each owned by a separate service and data store. When steps cross network boundaries, a local transaction's "all succeed or nothing happens" promise **does not automatically extend** across the entire workflow.
 
-Ba khái niệm phải được phân biệt:
+Three concepts must be kept distinct:
 
-- **Giao dịch phân tán:** cơ chế phối hợp nhiều tài nguyên để đạt một cam kết nguyên tử theo giao thức cụ thể, chẳng hạn two-phase commit (2PC/XA).
-- **Bù trừ (compensation):** một **hành động nghiệp vụ mới** được thực hiện để khắc phục tác dụng của một bước đã commit; không phải nút “undo” của database.
-- **Quy trình nghiệp vụ phân tán:** chuỗi trạng thái, quyết định, timeout, retry, thông điệp và quy tắc xử lý lỗi để đạt kết quả cuối; thường triển khai bằng saga, workflow/orchestrator hoặc choreography.
+- **Distributed transaction:** a mechanism coordinating multiple resources to achieve one atomic commit under a specific protocol, such as two-phase commit (2PC/XA).
+- **Compensation:** a **new business action** executed to offset the effect of an already-committed step; not a database "undo" button.
+- **Distributed business workflow:** a sequence of states, decisions, timeouts, retries, messages, and error-handling rules reaching a final outcome; typically implemented via sagas, workflow orchestrators, or choreography.
 
-Mục tiêu là nhận ra **ranh giới bảo đảm của từng lựa chọn**, thiết kế các bước có thể khôi phục sau sự cố và dùng SQL/Java để bảo vệ tính đúng đắn mà không giả định mạng, broker hay đối tác luôn phản hồi.
+The goal is to recognize the **guarantee boundaries of each option**, design steps that recover cleanly from failures, and use SQL/Java to protect correctness without assuming networks, brokers, or partners always respond.
 
-## 1. Một đơn hàng không nằm trong một transaction duy nhất
+## 1. An Order Does Not Live Inside One Single Transaction
 
-Giả sử khách đặt một sản phẩm và chọn giao hàng:
+Suppose a customer orders a product and selects delivery:
 
 ```text
 Client
@@ -29,22 +29,22 @@ Order Service ----(1)----> Order DB
   +----(5)-------------> Notification Service
 ```
 
-Nếu Order Service thực hiện `COMMIT` ở Order DB, giao dịch đó chỉ bao trùm các thay đổi do **Order DB transaction manager** kiểm soát. Nó không tự commit hoặc rollback một khoản đã thu ở cổng thanh toán, một tồn kho ở dịch vụ khác hay một lô hàng đã được bàn giao.
+When Order Service runs `COMMIT` on Order DB, that transaction covers only changes controlled by the **Order DB transaction manager**. It does not automatically commit or roll back a payment captured at a payment gateway, stock in another service, or a parcel handed to a carrier.
 
-Ví dụ:
+Example:
 
-1. Order DB lưu đơn hàng ở trạng thái `PENDING` và commit.
-2. Inventory Service giữ hàng thành công rồi commit Inventory DB.
-3. Payment Service thu tiền thành công.
-4. Shipping Service từ chối vận chuyển vì địa chỉ không được hỗ trợ.
+1. Order DB saves the order in state `PENDING` and commits.
+2. Inventory Service reserves stock and commits Inventory DB.
+3. Payment Service charges the payment successfully.
+4. Shipping Service rejects the shipment because the address is unsupported.
 
-Lúc này **đã có các thay đổi thật và đã commit**. Không thể gọi `rollback()` trên JDBC connection của Order Service để hoàn tác chúng. Hệ thống phải chọn hành động nghiệp vụ: điều chỉnh địa chỉ, tìm hãng vận chuyển khác, hủy đơn, hoàn tiền, giải phóng tồn kho hoặc chuyển sang xử lý thủ công.
+At this point, **real changes have already occurred and committed**. Calling `rollback()` on Order Service's JDBC connection cannot undo them. The system must pick a business action: adjust the address, select another carrier, cancel the order, refund payment, release stock, or escalate to manual review.
 
-**Một thao tác HTTP thành công không phải một global commit**, và một timeout HTTP cũng không phải bằng chứng rằng hệ thống nhận yêu cầu đã rollback. Cần phân biệt *thực tế đã xảy ra* với *phản hồi mà caller nhìn thấy*.
+**A successful HTTP call is not a global commit**, and an HTTP timeout is not proof the receiving system rolled back. Distinguish *what actually happened* from *the response the caller observed*.
 
-## 2. Ranh giới của ACID cục bộ và nhất quán liên dịch vụ
+## 2. Boundaries of Local ACID vs. Cross-Service Consistency
 
-Một giao dịch ACID trên cùng database có thể bảo vệ nhiều bảng bằng một commit:
+An ACID transaction on one database can protect multiple tables in one commit:
 
 ```sql
 BEGIN;
@@ -53,7 +53,7 @@ UPDATE inventory
 SET available = available - 1
 WHERE sku = 'BOOK-1'
   AND available >= 1;
--- Ứng dụng bắt buộc kiểm tra đúng 1 hàng được cập nhật.
+-- Application must verify exactly 1 row was updated.
 
 INSERT INTO reservations(request_id, sku, quantity)
 VALUES ('3d5da63b-9a45-4ee9-b640-873d489ba128', 'BOOK-1', 1);
@@ -61,23 +61,23 @@ VALUES ('3d5da63b-9a45-4ee9-b640-873d489ba128', 'BOOK-1', 1);
 COMMIT;
 ```
 
-Nếu transaction rollback, cả cập nhật tồn kho và reservation đều không được commit. Database chịu trách nhiệm khóa, kiểm tra điều kiện, WAL/recovery và chính sách độ bền trong phạm vi của nó.
+If the transaction rolls back, neither inventory nor the reservation commits. The database handles locks, condition checks, WAL/recovery, and durability within its boundary.
 
-Nhưng khi bước tiếp theo gọi một Payment Service có cơ sở dữ liệu khác, phần transaction này đã **kết thúc**. Giữ một connection và transaction mở ở Order DB trong lúc chờ Payment Service **không làm Payment DB trở thành cùng transaction**, mà còn gây giữ khóa, cạn connection pool và tăng rủi ro timeout.
+Once the next step calls a Payment Service with a different database, that transaction has **ended**. Holding an Order DB connection and transaction open while waiting on Payment Service **does not put Payment DB inside the same transaction**—it only holds locks, drains connection pools, and invites timeouts.
 
-| Ranh giới | Có thể hứa điều gì khi triển khai đúng? | Không mặc nhiên hứa điều gì? |
+| Boundary | What can be promised when properly implemented? | What is NOT implicitly promised? |
 | --- | --- | --- |
-| Một SQL statement có điều kiện | Cập nhật hàng phù hợp một cách nguyên tử theo DBMS. | Các API bên ngoài cũng được cập nhật. |
-| Một DB transaction | Các bảng/thay đổi trong cùng transaction commit hoặc rollback theo cấu hình. | Commit ở những DB khác thành một thao tác nguyên tử. |
-| Message broker ACK | Broker xác nhận theo hợp đồng gửi/nhận đã cấu hình. | Consumer đã hoàn tất nghiệp vụ và DB của nó đã commit. |
-| HTTP 2xx từ service ngoài | Đối tác xác nhận theo hợp đồng API. | Database của caller cũng commit, hoặc không thể có duplicate. |
-| Saga hoàn tất | Các bước nghiệp vụ đã đạt một trạng thái cuối theo workflow. | Các bước từng diễn ra như một transaction ACID duy nhất. |
+| One conditional SQL statement | Updates matching rows atomically per DBMS | External APIs are also updated |
+| One DB transaction | Tables/changes within the transaction commit or roll back per config | Commits on other DBs form one atomic action |
+| Message broker ACK | Broker confirms per configured send/receive contract | Consumers finished business logic and committed their DBs |
+| HTTP 2xx from external service | Partner confirms per API contract | Caller's DB also committed, or duplicates are impossible |
+| Completed Saga | Business steps reached a terminal state per workflow | Steps ran as a single ACID transaction |
 
-Khi yêu cầu nói “đặt hàng phải nhất quán”, hãy làm rõ **bất biến nào cần luôn đúng**, bất biến nào có thể tạm chưa đúng trong thời gian xử lý, và những trạng thái trung gian nào được phép hiển thị.
+When requirements say "ordering must be consistent," clarify **which invariants must always hold**, which may temporarily diverge mid-processing, and which intermediate states may be exposed.
 
-## 3. Giao dịch phân tán nguyên tử: 2PC/XA làm gì?
+## 3. Atomic Distributed Transactions: What Does 2PC/XA Do?
 
-**Two-phase commit (2PC)** là giao thức để một coordinator phối hợp những tài nguyên có khả năng tham gia giao dịch phân tán. Một hình dung:
+**Two-phase commit (2PC)** lets a coordinator align resources capable of participating in distributed transactions. Conceptual view:
 
 ```text
                   Transaction Coordinator
@@ -86,100 +86,100 @@ Khi yêu cầu nói “đặt hàng phải nhất quán”, hãy làm rõ **bấ
                Database A        Database B
 
 Phase 1 - PREPARE:
-  Coordinator hỏi từng participant có thể commit không.
-  Participant ghi trạng thái chuẩn bị và trả YES/NO.
+  Coordinator asks each participant if it can commit.
+  Participant persists prepared state and replies YES/NO.
 
 Phase 2 - DECIDE:
-  Tất cả YES  -> coordinator ghi quyết định COMMIT,
-                 yêu cầu mọi participant commit.
-  Có NO/lỗi   -> quyết định ROLLBACK theo giao thức.
+  All YES     -> coordinator logs COMMIT decision,
+                 instructs every participant to commit.
+  Any NO/err  -> decides ROLLBACK per protocol.
 ```
 
-Trong Java, XA có thể được sử dụng thông qua transaction manager hỗ trợ JTA/XA và các `XAResource` tương thích. Tuy nhiên, **không phải mọi database, message broker, driver hoặc API HTTP đều là participant XA**. Một cổng thanh toán bên ngoài không thể tự biến thành tài nguyên XA chỉ vì ứng dụng gắn `@Transactional`.
+In Java, XA can be used via a JTA/XA-capable transaction manager and compatible `XAResource`s. However, **not every database, message broker, driver, or HTTP API is an XA participant**. An external payment gateway does not become an XA resource just because the app adds `@Transactional`.
 
-### 2PC có giá trị khi nào?
+### When Is 2PC Valuable?
 
-Với tập tài nguyên **đều hỗ trợ giao thức** và yêu cầu atomic commit mạnh, 2PC là một lựa chọn đáng xem xét. Nhưng cần tính tới:
+For resources that **all support the protocol** when strong atomic commit is needed, 2PC is worth evaluating. Yet account for:
 
-- **Thời gian khóa và trạng thái prepared:** participant có thể phải giữ tài nguyên trong khi coordinator quyết định.
-- **Khả năng blocking:** với 2PC cổ điển, khi coordinator không sẵn sàng sau prepare, các participant có thể ở trạng thái *in-doubt* và phải chờ phục hồi/quyết định hợp lệ.
-- **Chi phí round-trip và log bền vững:** độ trễ và throughput chịu tác động từ nhiều nút tham gia.
-- **Vận hành recovery:** phải theo dõi, xử lý những giao dịch prepared lâu, hiểu cơ chế coordinator khôi phục.
-- **Phạm vi:** atomic commit không giải quyết việc gửi email, giao hàng vật lý, khôi phục lỗi logic hoặc chọn chính sách nghiệp vụ khi đối tác từ chối.
+- **Lock duration and prepared state:** participants may hold locks/resources while waiting on coordinator decisions.
+- **Blocking potential:** in classic 2PC, if the coordinator becomes unavailable post-prepare, participants enter an *in-doubt* state waiting for recovery/decision rather than guessing.
+- **Round-trip and durable logging cost:** latency and throughput reflect multi-node coordination.
+- **Recovery operations:** monitor and resolve stale prepared transactions; understand coordinator recovery mechanics.
+- **Scope:** atomic commit does not cover sending emails, physical shipping, fixing logic bugs, or handling partner business rejections.
 
-**2PC không đồng nghĩa với “mọi service cùng thấy dữ liệu tại cùng một thời điểm”.** Atomic commit và các bảo đảm đọc/serializability là những thuộc tính cần xem xét riêng theo giao thức và cấu hình.
+**2PC does not mean "every service observes data at the exact same instant."** Atomic commit and read/serializability guarantees must be evaluated separately per protocol and configuration.
 
-### 2PC có thay thế saga không?
+### Does 2PC Replace Sagas?
 
-Không nên xem 2PC và saga là hai nút bấm tùy chọn trên cùng một bài toán. 2PC tìm cách phối hợp **commit của những tài nguyên có hỗ trợ**. Saga chia quy trình dài thành **các local transaction đã commit** và các bước bù trừ có ý nghĩa nghiệp vụ. Nhiều thao tác như phát hành vận đơn, thu tiền qua một nhà cung cấp bên ngoài hoặc gửi thông báo không có khả năng tham gia vào 2PC.
+Do not treat 2PC and sagas as two interchangeable switches for the same problem. 2PC coordinates **commits across supporting technical resources**. Sagas split long processes into **committed local transactions** and business-meaningful compensations. Many actions—dispatching parcels, charging via external providers, or sending notifications—cannot join 2PC at all.
 
-## 4. Saga: chuỗi giao dịch cục bộ có thể bù trừ
+## 4. Saga: A Sequence of Compensatable Local Transactions
 
-**Saga** chia một quy trình thành các bước `T1, T2, T3...`. Mỗi bước có local transaction và có thể có hành động bù trừ `C1, C2, C3...` khi quy trình không thể tiếp tục.
+A **Saga** breaks a workflow into steps `T1, T2, T3...`. Each step runs a local transaction and may pair with a compensating action `C1, C2, C3...` if the workflow cannot continue.
 
 ```text
-Luồng thuận:
-  T1: Tạo đơn PENDING
+Forward flow:
+  T1: Create order PENDING
       |
-  T2: Giữ tồn kho
+  T2: Reserve inventory
       |
-  T3: Thu tiền
+  T3: Charge payment
       |
-  T4: Tạo vận đơn
+  T4: Create shipment
       |
       v
   COMPLETED
 
-Nếu T4 không thực hiện được:
-  C3: Hoàn tiền theo quy tắc thanh toán
+If T4 fails:
+  C3: Refund payment per payment rules
       |
-  C2: Giải phóng phần tồn kho còn giữ
+  C2: Release held inventory
       |
-  C1: Đánh dấu đơn CANCELLED/COMPENSATED
+  C1: Mark order CANCELLED/COMPENSATED
 ```
 
-Sơ đồ thể hiện một **chính sách bù trừ ví dụ**, không có nghĩa mọi nghiệp vụ luôn bù theo thứ tự đảo ngược. Thứ tự thực tế phải được thiết kế theo tác dụng phụ, tính không thể đảo ngược và khả năng lặp lại của từng bước.
+The diagram shows an **example compensation policy**, not a rule that all domains always compensate in reverse order. Actual ordering depends on side effects, irreversibility, and step repeatability.
 
-Trong saga, giữa T2 và T3 có thể tồn tại trạng thái **tồn kho đã giữ nhưng thanh toán chưa thành công**. Đây là **trạng thái trung gian hợp lệ có chủ đích**, không phải database đang vi phạm một transaction ACID. Người thiết kế phải trả lời: giữ hàng được bao lâu, có thể hủy giữ không, chuyện gì xảy ra nếu thanh toán phản hồi sau khi giữ hàng hết hạn?
+In a saga, between T2 and T3 there exists a state where **stock is reserved while payment has not yet succeeded**. This is an **intentional valid intermediate state**, not an ACID violation. Designers must answer: how long are holds kept, can holds be canceled, and what happens if payment succeeds after a hold expires?
 
-### Saga bảo đảm gì và không bảo đảm gì?
+### What Does a Saga Guarantee and Not Guarantee?
 
-Một saga được thiết kế đúng có thể:
+A properly designed saga can:
 
-1. Tiến hành qua nhiều hệ thống mà không cần một global database lock kéo dài.
-2. Lưu tiến độ bền vững để phục hồi sau crash.
-3. Nhận diện retry/duplicate bằng định danh bước và idempotency key.
-4. Áp dụng chính sách bù trừ có giới hạn hoặc chuyển sang xử lý thủ công.
+1. Span multiple systems without holding global database locks open.
+2. Durably save progress to recover from crashes.
+3. Detect retries/duplicates via step IDs and idempotency keys.
+4. Apply bounded compensations or escalate to manual intervention.
 
-Saga **không tự bảo đảm** atomic visibility, isolation tương đương một DB transaction, hoặc luôn khôi phục được đúng trạng thái ban đầu. Đường bù trừ cũng có thể thất bại hoặc mất ACK. Hệ thống cần thiết kế cả **lỗi của chính hành động bù trừ**.
+A saga **does not automatically guarantee** atomic visibility, isolation equivalent to one DB transaction, or restoration of the exact original state. Compensation paths can also fail or lose ACKs. Systems must handle **failures of the compensating action itself**.
 
-## 5. Bù trừ không phải rollback kỹ thuật
+## 5. Compensation Is Not Technical Rollback
 
-Một transaction chưa commit có thể được rollback trong database. Ngược lại, một local transaction **đã commit** không thể bị kéo ngược lại chỉ bằng cách gọi `rollback()` từ service khác.
+An uncommitted transaction can be rolled back in the database. By contrast, an **already-committed** local transaction cannot be rewound merely by calling `rollback()` from another service.
 
-Ví dụ: Payment Service đã ghi nhận khoản thu 500.000 đồng. “Bù trừ” bằng **refund** thường tạo một giao dịch tài chính mới, có mã riêng, có thể mất phí, chậm, hoặc cần phê duyệt. Nó **không xóa** sự kiện thu tiền ban đầu khỏi lịch sử kế toán.
+For example, Payment Service recorded a 500,000 VND charge. "Compensating" via **refund** usually creates a new financial transaction with its own ID, potentially incurring fees, delays, or approvals. It **does not erase** the original charge from accounting history.
 
-| Bước đã thành công | Bù trừ có thể dùng | Vì sao không phải phép đảo hoàn hảo? |
+| Completed step | Usable compensation | Why it is not a perfect reversal |
 | --- | --- | --- |
-| Giữ tồn kho có thời hạn | Hủy giữ hàng/release reservation. | Hàng có thể đã được phân bổ hoặc reservation đã hết hạn. |
-| Trừ số dư/thu tiền | Refund/reversal theo hợp đồng bên thanh toán. | Có phí, chênh lệch tỷ giá, thời gian xử lý, giới hạn pháp lý. |
-| Tạo vận đơn chưa bàn giao | Hủy vận đơn. | Đối tác có thể đã tiếp nhận và phát sinh phí. |
-| Hàng đã giao cho đơn vị vận chuyển | Yêu cầu hoàn trả/thu hồi. | Không thể đảm bảo xóa dấu vết vận chuyển vật lý. |
-| Gửi email/SMS | Gửi thông báo điều chỉnh. | Không thể “thu hồi” việc người nhận đã đọc thông điệp. |
-| Cấp quyền truy cập | Thu hồi quyền. | Dữ liệu đã được tải xuống không nhất thiết thu hồi được. |
+| Time-limited inventory hold | Cancel/release reservation | Stock may already be allocated or the hold may have expired |
+| Balance debit / payment charge | Refund/reversal per provider contract | Fees, FX differences, settlement delays, legal limits |
+| Shipment created before handoff | Cancel shipment | Carrier may have ingested it and billed fees |
+| Parcel handed to carrier | Request return/recall | Cannot guarantee erasing physical transit traces |
+| Send email/SMS | Send follow-up correction | Cannot "un-read" a message already seen by the user |
+| Grant access rights | Revoke access | Data already downloaded cannot necessarily be clawed back |
 
-Vì vậy:
+Therefore:
 
-- **Bù trừ là hành động nghiệp vụ** có thể cần xác thực, chính sách phí, lịch sử và kiểm toán.
-- **Bù trừ có thể chỉ đạt kết quả tương đương về nghiệp vụ**, không khôi phục chính xác trạng thái bit-by-bit.
-- **Không phải bước nào cũng bù được**. Với hành động không thể đảo, có thể cần trì hoãn bước đó, cho phép trạng thái cần can thiệp hoặc thay đổi thứ tự workflow.
-- **Không được âm thầm xóa lịch sử** của bước đã xảy ra để mô phỏng rằng nó chưa từng diễn ra.
+- **Compensation is a business action** that may require validation, fee rules, history, and auditing.
+- **Compensation may achieve business equivalence**, not bit-for-bit state restoration.
+- **Not every step is compensatable.** For irreversible actions, delay those steps, allow manual-intervention states, or reorder the workflow.
+- **Never silently delete history** of completed steps to pretend they never happened.
 
-Điều này làm rõ ranh giới trách nhiệm: domain/application quyết định **hành động nào được xem là bù trừ hợp lệ**, còn persistence adapter chỉ lưu thao tác theo transaction local tương ứng.
+This clarifies responsibility boundaries: domain/application layers decide **what counts as valid compensation**, while persistence adapters save changes via local transactions.
 
-## 6. Thiết kế trạng thái workflow để người dùng và hệ thống hiểu cùng một kết quả
+## 6. Designing Workflow States So Users and Systems Agree on Outcomes
 
-Một workflow cần có **mô hình trạng thái rõ** chứ không chỉ chuỗi lời gọi API. Ví dụ:
+Workflows need an **explicit state model**, not just chained API calls. For example:
 
 ```text
           [RESERVE_PENDING]
@@ -196,44 +196,44 @@ Một workflow cần có **mô hình trạng thái rõ** chứ không chỉ chu�
                 v
            [COMPLETED]
 
-Nhánh không thể tiếp tục:
+Failure branches:
   RESERVE_PENDING --rejected--> [REJECTED]
   PAYMENT_PENDING --rejected--> [RELEASE_PENDING]
   SHIPMENT_PENDING --failed--> [REFUND_PENDING]
   REFUND_PENDING --refunded--> [RELEASE_PENDING]
   RELEASE_PENDING --released--> [COMPENSATED]
 
-Nếu bù trừ không thể xác nhận:
-  [..._PENDING] --> [NEEDS_REVIEW] hoặc tiếp tục chờ/đối soát
+If compensation cannot be confirmed:
+  [..._PENDING] --> [NEEDS_REVIEW] or continue waiting/reconciling
 ```
 
-Trạng thái `COMPLETED` hay `COMPENSATED` là **trạng thái kết thúc của quy trình**, khác với `COMMIT` của từng database. Một đơn hàng có thể đi qua nhiều lần commit cục bộ trước khi đạt một trong các trạng thái này.
+`COMPLETED` or `COMPENSATED` are **workflow terminal states**, distinct from individual database `COMMIT`s. One order may pass through many local commits before reaching either terminal state.
 
-Lập một **bảng chuyển trạng thái hợp lệ**:
+Build a **valid state-transition table**:
 
-| Trạng thái hiện tại | Sự kiện/kết quả có thẩm quyền | Trạng thái tiếp theo | Hành động tiếp theo |
+| Current state | Authoritative event/outcome | Next state | Next action |
 | --- | --- | --- | --- |
-| `RESERVE_PENDING` | Inventory xác nhận reserved | `PAYMENT_PENDING` | Phát lệnh charge với ID ổn định. |
-| `RESERVE_PENDING` | Inventory từ chối | `REJECTED` | Đóng workflow, thông báo người dùng. |
-| `PAYMENT_PENDING` | Payment xác nhận charged | `SHIPMENT_PENDING` | Phát lệnh tạo vận đơn. |
-| `PAYMENT_PENDING` | Payment từ chối xác định | `RELEASE_PENDING` | Phát lệnh release inventory. |
-| `SHIPMENT_PENDING` | Shipping xác nhận accepted | `COMPLETED` | Hoàn tất đơn và phát kết quả. |
-| `SHIPMENT_PENDING` | Shipping từ chối xác định | `REFUND_PENDING` | Bắt đầu hoàn tiền. |
-| `REFUND_PENDING` | Refund đã hoàn tất | `RELEASE_PENDING` | Giải phóng tồn kho. |
-| `RELEASE_PENDING` | Inventory đã release | `COMPENSATED` | Đóng workflow có ghi nhận lịch sử. |
-| Bất kỳ bước pending phù hợp | Kết quả chưa xác định | Giữ pending hoặc `NEEDS_REVIEW` | Đối soát; không đoán thất bại. |
+| `RESERVE_PENDING` | Inventory confirms reserved | `PAYMENT_PENDING` | Emit charge command with stable ID |
+| `RESERVE_PENDING` | Inventory rejects | `REJECTED` | Close workflow, notify user |
+| `PAYMENT_PENDING` | Payment confirms charged | `SHIPMENT_PENDING` | Emit create-shipment command |
+| `PAYMENT_PENDING` | Payment definitively declines | `RELEASE_PENDING` | Emit release-inventory command |
+| `SHIPMENT_PENDING` | Shipping confirms accepted | `COMPLETED` | Finalize order and emit result |
+| `SHIPMENT_PENDING` | Shipping definitively rejects | `REFUND_PENDING` | Initiate refund |
+| `REFUND_PENDING` | Refund completed | `RELEASE_PENDING` | Release inventory |
+| `RELEASE_PENDING` | Inventory released | `COMPENSATED` | Close workflow with audit record |
+| Any applicable pending step | Indeterminate outcome | Stay pending or `NEEDS_REVIEW` | Reconcile; do not assume failure |
 
-Đối với trạng thái trung gian, có thể trả HTTP `202 Accepted` kèm `operationId` và endpoint truy vấn; không nên báo “thành công cuối” chỉ vì Order DB đã ghi được trạng thái `PAYMENT_PENDING`.
+For intermediate states, return HTTP `202 Accepted` with an `operationId` and status-query endpoint; never claim "final success" just because Order DB wrote `PAYMENT_PENDING`.
 
-### Đừng nhầm trạng thái workflow với trạng thái giao dịch local
+### Do Not Confuse Workflow State with Local Transaction State
 
-Một trạng thái được commit trong Order DB phản ánh **điều mà Order Service đã biết và lưu**, không phải luôn là sự thật mới nhất ở tất cả các hệ thống. Ví dụ `PAYMENT_PENDING` có thể vẫn tồn tại sau khi provider đã thu tiền nhưng phản hồi bị mất. Vì vậy, một trạng thái pending cần có **quy trình đối soát**, không chỉ bộ đếm thời gian rồi mặc định thất bại.
+A state committed in Order DB reflects **what Order Service knows and recorded**, not always the freshest truth across all systems. For instance, `PAYMENT_PENDING` can persist after the provider charged the card if the reply dropped. Pending states therefore need **reconciliation**, not just a timer that assumes failure.
 
-## 7. Orchestration và choreography là hai cách điều phối saga
+## 7. Orchestration and Choreography Are Two Saga Coordination Styles
 
-### 7.1. Orchestration: một coordinator điều khiển tiến trình
+### 7.1. Orchestration: One Coordinator Drives Progress
 
-Với orchestration, một thành phần giữ trạng thái và phát lệnh:
+With orchestration, one component tracks state and issues commands:
 
 ```text
                Order Saga Orchestrator
@@ -251,23 +251,23 @@ Với orchestration, một thành phần giữ trạng thái và phát lệnh:
               Shipping Service
 ```
 
-Ưu điểm:
+Advantages:
 
-- Có một nơi nhìn thấy **trạng thái tổng thể**, timeout, thứ tự và chính sách bù trừ.
-- Dễ giải thích “đơn hiện đang ở bước nào” và xây endpoint theo dõi.
-- Có thể dễ thay đổi workflow theo phiên bản và chạy kiểm thử theo state machine.
+- Single place showing **overall state**, timeouts, sequencing, and compensation policy.
+- Easy to answer "which step is this order on?" and expose tracking endpoints.
+- Simpler to version workflows and test as a state machine.
 
-Rủi ro:
+Risks:
 
-- Coordinator có thể trở thành nút nghẽn nếu thiết kế thiếu phân vùng/khả năng mở rộng.
-- Cần **lưu trạng thái bền vững**, phát lệnh không mất sau commit và tránh nhiều worker cùng điều khiển một saga.
-- Coordinator không được nghĩ rằng nó có thể rollback các participant bằng JDBC của chính mình.
+- The coordinator can become a bottleneck if lacking partitioning/scalability.
+- Needs **durable state storage**, post-commit command emission without drops, and safeguards against two workers driving one saga concurrently.
+- The coordinator must never believe it can roll back participants via its own JDBC calls.
 
-Orchestrator có thể là code Java và bảng trạng thái trong database, hoặc một workflow engine phù hợp. Chọn công cụ dựa trên yêu cầu retry, timer, observability, tải, khả năng vận hành và mức trừu tượng nhóm hiểu được.
+An orchestrator can be Java code with state tables in a database, or a dedicated workflow engine. Pick tools based on retry, timer, observability, load, operability, and abstraction fit for the team.
 
-### 7.2. Choreography: các dịch vụ phản ứng với sự kiện
+### 7.2. Choreography: Services React to Events
 
-Với choreography, không nhất thiết có một coordinator duy nhất:
+With choreography, no single central coordinator is required:
 
 ```text
 OrderCreated
@@ -282,27 +282,27 @@ Inventory Service --> InventoryReserved
                                         Shipping Service
 ```
 
-Ưu điểm là các dịch vụ có thể phản ứng với sự kiện theo ranh giới riêng và giảm điều phối trực tiếp. Nhưng khi chuỗi gồm nhiều nhánh lỗi và bù trừ, logic workflow có thể **bị rải khắp consumer**, khó trả lời ai chịu trách nhiệm cho một đơn hàng bị kẹt.
+The advantage is services reacting within their own boundaries with less direct coupling. However, as flows gain error and compensation branches, workflow logic can **scatter across consumers**, making it hard to tell who owns a stuck order.
 
-Hãy so sánh:
+Comparison:
 
-| Tiêu chí | Orchestration | Choreography |
+| Criterion | Orchestration | Choreography |
 | --- | --- | --- |
-| Nơi định nghĩa quy trình tổng thể | Thường tập trung ở coordinator/workflow. | Phân tán qua các handler sự kiện. |
-| Thêm nhánh bù trừ phức tạp | Thường dễ quan sát và điều phối. | Dễ tạo phụ thuộc sự kiện ngầm và vòng lặp. |
-| Quyền tự chủ của service | Service thực thi lệnh và phát kết quả. | Service chủ động phản ứng theo hợp đồng event. |
-| Giám sát một workflow | Có thể theo trạng thái điều phối. | Cần correlation ID, trace và projection tổng hợp. |
-| Độ tin cậy khi crash | Vẫn cần outbox/inbox và durable state. | Cũng cần outbox/inbox và chống trùng. |
+| Where overall flow is defined | Usually centralized in coordinator/workflow | Distributed across event handlers |
+| Adding complex compensation branches | Usually easier to observe and steer | Risks implicit event dependencies and cycles |
+| Service autonomy | Services execute commands and publish outcomes | Services proactively react per event contracts |
+| Monitoring a workflow | Follow coordinator state directly | Requires correlation IDs, traces, and aggregated projections |
+| Crash reliability | Still needs outbox/inbox and durable state | Also needs outbox/inbox and deduplication |
 
-Không có kiểu nào loại bỏ transaction local, idempotency, retry và đối soát. Một tổ chức có thể phối hợp cả hai: workflow quan trọng được orchestration, các thông báo ít quan trọng được truyền bằng sự kiện.
+Neither style removes local transactions, idempotency, retries, or reconciliation. Organizations often blend both: orchestrate core workflows while emitting secondary notifications via events.
 
-## 8. TCC: Try–Confirm–Cancel khi nghiệp vụ hỗ trợ giữ tài nguyên
+## 8. TCC: Try–Confirm–Cancel When Resources Support Reservations
 
-**Try–Confirm–Cancel (TCC)** là một phương pháp phối hợp khác, thường phù hợp khi nghiệp vụ có thao tác **giữ tài nguyên tạm thời**:
+**Try–Confirm–Cancel (TCC)** is another coordination pattern, often suited to domains with **temporary resource holds**:
 
-1. **Try:** xác nhận khả năng và giữ phần tài nguyên cần thiết, ví dụ giữ 2 ghế trong 10 phút.
-2. **Confirm:** xác nhận sử dụng phần đã giữ khi các bước khác đáp ứng.
-3. **Cancel:** giải phóng phần đã giữ khi workflow không tiếp tục.
+1. **Try:** verify eligibility and reserve required capacity, e.g., hold 2 seats for 10 minutes.
+2. **Confirm:** confirm consumption of reserved capacity once other steps pass.
+3. **Cancel:** release reserved capacity if the workflow aborts.
 
 ```text
 Seat Service: Try(orderId, seatIds) ---> HELD, expiresAt
@@ -310,30 +310,30 @@ Payment:      Authorize(orderId)    ---> AUTHORIZED
 Seat Service: Confirm(orderId)      ---> CONFIRMED
 Payment:      Capture(orderId)      ---> CAPTURED
 
-Nếu không thể confirm:
-  Cancel hold / void authorization theo trạng thái thực tế
+If unable to confirm:
+  Cancel hold / void authorization per actual state
 ```
 
-Các bước trên **vẫn là những thao tác riêng**; thiết kế phải xử lý trường hợp giữ ghế hết hạn trước khi confirm, capture thành công nhưng ACK bị mất, hoặc cancel đến trước try do retry/out-of-order. Không được xem TCC là cơ chế tạo global ACID miễn phí.
+These steps **remain separate operations**; designs must handle holds expiring before confirm, capture succeeding with a lost ACK, or cancel arriving before try due to retries/reordering. Never treat TCC as free global ACID.
 
-TCC phù hợp khi participant **có API Try/Confirm/Cancel đáng tin cậy**, sử dụng operation ID ổn định và đủ khả năng xử lý nhiều lần gọi. Nếu một bên chỉ có API “giao hàng ngay” và không thể giữ/hủy, mô hình TCC không tự tạo khả năng bù trừ.
+TCC works when participants **offer reliable Try/Confirm/Cancel APIs** with stable operation IDs and idempotent handling across repeated calls. If a partner only offers "ship immediately" without hold/cancel, TCC cannot invent compensability.
 
-## 9. Gửi lệnh/sự kiện cùng transaction local: transactional outbox
+## 9. Emitting Commands/Events with Local Transactions: Transactional Outbox
 
-Một lỗ hổng phổ biến:
+A common bug:
 
 ```text
 BEGIN
 UPDATE orders SET state = 'PAYMENT_PENDING'
 COMMIT
 
-Ứng dụng sập trước broker.publish(ChargePayment)
-→ Đã lưu trạng thái nhưng không có lệnh thanh toán.
+App crashes before broker.publish(ChargePayment)
+→ State saved, yet no payment command sent.
 ```
 
-Đảo thứ tự cũng không an toàn: nếu phát lệnh thanh toán **trước** khi Order DB commit, database có thể rollback sau khi Payment Service đã thu tiền.
+Reversing the order is unsafe too: emitting the payment command **before** Order DB commits lets the DB roll back after Payment Service already charged.
 
-**Transactional outbox** đặt **bản ghi tiến trình và thông điệp cần gửi** trong **cùng một transaction của một database**:
+**Transactional outbox** persists **workflow progress and outgoing messages** inside **the same single-database transaction**:
 
 ```text
 Local transaction:
@@ -341,35 +341,35 @@ Local transaction:
   INSERT outbox_events(event_id, command_id, payload)
   COMMIT
 
-Outbox relay sau commit:
-  đọc pending event
-  gửi broker
-  đánh dấu published / thử lại nếu cần
+Post-commit outbox relay:
+  read pending events
+  send to broker
+  mark published / retry if needed
 ```
 
-Nếu ứng dụng sập trước commit, **cả tiến trình và outbox cùng rollback**. Nếu commit thành công nhưng relay sập, event vẫn còn để gửi lại.
+If the app crashes before commit, **both workflow progress and outbox roll back**. If commit succeeds and the relay crashes, the event remains ready to resend.
 
-### Outbox không bảo đảm broker nhận đúng một lần
+### Outbox Does Not Guarantee Exactly-Once Delivery to Brokers
 
-Nếu relay gửi tới broker thành công nhưng sập trước khi đánh dấu `published_at`, nó có thể gửi lại cùng event. Do đó:
+If the relay sends to the broker and crashes before setting `published_at`, it can resend the same event. Therefore:
 
-- Event có **event ID ổn định**, không tạo ID mới mỗi lần gửi lại.
-- Consumer cần xử lý **idempotent** và có thể dùng **inbox/deduplication table**.
-- Consumer phải cập nhật business state và đánh dấu đã nhận event **trong cùng transaction** nếu dùng một DB local.
-- Phải có quan sát backlog, số lần gửi, DLQ và chính sách xử lý event lỗi kéo dài.
+- Events carry a **stable event ID**, never regenerating IDs per resend.
+- Consumers process **idempotently** and can use an **inbox/deduplication table**.
+- Consumers persist business state and event-processed markers **in the same transaction** when using a local DB.
+- Monitor backlogs, send attempts, DLQs, and long-failing event policies.
 
-Một transaction của Order DB + outbox **không phải một distributed transaction giữa Order DB và broker**. Nó là một giao thức phân phối có thể phục hồi, thường cho kết quả **at-least-once**, nên mọi participant phải chịu được sự kiện lặp.
+An Order DB + outbox transaction **is not a distributed transaction between Order DB and the broker**. It is a recoverable delivery protocol usually yielding **at-least-once** semantics, so every participant must tolerate duplicate events.
 
-## 10. Inbox và idempotency: retry an toàn tại từng bước
+## 10. Inbox and Idempotency: Safe Retries at Every Step
 
-Giả sử event `InventoryReserved` được giao hai lần. Nếu handler chỉ gọi Payment Service hai lần mà không kiểm tra, khách hàng có thể bị thu tiền hai lần. Cần nhận diện:
+Suppose `InventoryReserved` is delivered twice. If the handler blindly calls Payment Service twice, the customer may be double-charged. Distinguish:
 
-- **Correlation ID:** `orderId` hoặc `sagaId` để ghép các bước thuộc cùng workflow.
-- **Event ID:** xác định một message cụ thể để consumer phát hiện giao lặp.
-- **Command/operation ID:** xác định **một ý định nghiệp vụ** như `charge-payment-for-order-123`; các lần retry gửi **cùng ID**.
-- **Attempt ID:** có thể thay đổi mỗi lần thử và phục vụ log/metrics, không thay thế operation ID.
+- **Correlation ID:** `orderId` or `sagaId` tying steps of one workflow together.
+- **Event ID:** identifies a specific message so consumers catch duplicate deliveries.
+- **Command/operation ID:** identifies **one business intent** like `charge-payment-for-order-123`; retries reuse **the same ID**.
+- **Attempt ID:** can change per attempt for logs/metrics, never replacing the operation ID.
 
-Một inbox lưu event ID đã xử lý thành công:
+An inbox records successfully processed event IDs:
 
 ```sql
 CREATE TABLE inbox_events (
@@ -380,27 +380,27 @@ CREATE TABLE inbox_events (
 );
 ```
 
-Quy trình xử lý sự kiện có thể là:
+Event-handling flow:
 
 ```text
-BEGIN transaction ở DB của consumer
+BEGIN transaction in consumer DB
   INSERT inbox(consumer, event_id) ON CONFLICT DO NOTHING
-  nếu đã có: không xử lý lại
-  nếu là event mới:
-      kiểm tra trạng thái/phiên bản hiện tại
-      chuyển trạng thái có điều kiện
-      INSERT outbox cho bước kế tiếp nếu cần
+  if already exists: skip reprocessing
+  if new event:
+      check current state/version
+      conditionally transition state
+      INSERT outbox for next step if needed
 COMMIT
-ACK broker chỉ sau khi local commit
+ACK broker only after local commit
 ```
 
-Nếu xử lý thất bại trước commit, inbox phải rollback cùng trạng thái; event được giao lại vẫn còn cơ hội chạy. Nếu inbox được commit **trước** khi thay đổi nghiệp vụ, retry có thể bỏ qua một công việc chưa hoàn thành. Cũng phải tránh việc đánh dấu event là “đã xử lý” khi thực chất nó chỉ là **event đến sai thứ tự cần xử lý sau**.
+If processing fails before commit, the inbox must roll back with state so redelivery gets another chance. Committing the inbox **before** business changes causes retries to skip unfinished work. Also avoid marking an event "processed" when it merely **arrived out of order and needs deferred processing**.
 
-**Inbox theo event ID không đủ nếu upstream tạo hai event ID khác nhau cho cùng một thao tác.** Bảo đảm chống tác dụng phụ lặp cần khóa nghiệp vụ ổn định như `UNIQUE(payment_operation_id)` ở Payment DB hoặc idempotency key ở nhà cung cấp thanh toán.
+**An event-ID inbox is insufficient if upstream mints two distinct event IDs for the same operation.** Guarding against duplicate side effects requires stable business keys like `UNIQUE(payment_operation_id)` in Payment DB or idempotency keys at the payment provider.
 
-## 11. Thiết kế bảng workflow và outbox trên PostgreSQL
+## 11. Designing Workflow and Outbox Tables on PostgreSQL
 
-Một ví dụ tối giản, phục vụ minh họa cho orchestrator:
+Minimal illustrative orchestrator schema:
 
 ```sql
 CREATE TABLE order_workflows (
@@ -436,9 +436,9 @@ CREATE INDEX outbox_unpublished_idx
     WHERE published_at IS NULL;
 ```
 
-Các bảng này lưu **trạng thái điều phối và lệnh chưa gửi**, không thay thế bảng nghiệp vụ order, payment ledger hay reservation thực tế của từng service. Hệ thống production cần chính sách retention/partition, audit, tenant và quyền truy cập, cùng thông tin lỗi/retry phù hợp.
+These tables store **orchestration state and unsent commands**, not the actual business tables for orders, payment ledgers, or reservations in each service. Production systems need retention/partitioning policies, auditing, tenant/access controls, and error/retry metadata.
 
-### Khởi tạo workflow và command đầu tiên nguyên tử
+### Atomically Initializing Workflow and First Command
 
 ```sql
 BEGIN;
@@ -448,7 +448,7 @@ VALUES (:order_id, :request_id, 'RESERVE_PENDING')
 ON CONFLICT (request_id) DO NOTHING
 RETURNING order_id;
 
--- Chỉ khi INSERT trả 1 hàng, mới INSERT outbox ReserveInventory.
+-- INSERT outbox ReserveInventory ONLY if the workflow INSERT returned 1 row.
 INSERT INTO outbox_events(
     event_id, order_id, command_id, event_type, payload
 )
@@ -460,13 +460,13 @@ VALUES (
 COMMIT;
 ```
 
-**Chú ý:** đoạn trên biểu diễn hai bước với nhánh điều kiện do ứng dụng thực thi; **không chạy vô điều kiện INSERT outbox nếu INSERT workflow trả 0 hàng**. Khi request ID đã tồn tại, cần đọc lại kết quả, so payload nghiệp vụ và trả/xử lý theo giao thức idempotency. Nếu mất ACK commit, đối soát tại primary trước khi quyết định thử lại.
+**Note:** the snippet above shows two steps with an application-enforced conditional branch; **never unconditionally run the outbox INSERT if the workflow INSERT returned 0 rows**. When `request_id` already exists, read back the outcome, compare business payloads, and respond/handle per idempotency protocol. On lost commit ACKs, reconcile at the primary before retrying.
 
-Các placeholder `:name` là cú pháp minh họa cho công cụ bind tham số; JDBC thuần dùng `?`. Không ghép chuỗi trực tiếp từ dữ liệu người dùng vào SQL.
+`:name` placeholders illustrate parameter binding; plain JDBC uses `?`. Never concatenate user input directly into SQL.
 
-### Chuyển trạng thái có điều kiện
+### Conditional State Transitions
 
-Khi nhận sự kiện inventory đã giữ hàng thành công:
+Upon receiving confirmation that inventory reserved stock:
 
 ```sql
 BEGIN;
@@ -477,7 +477,7 @@ SET state = 'PAYMENT_PENDING',
     updated_at = CURRENT_TIMESTAMP
 WHERE order_id = :order_id
   AND state = 'RESERVE_PENDING';
--- Bắt buộc kiểm tra đúng 1 hàng được cập nhật.
+-- Must verify exactly 1 row was updated.
 
 INSERT INTO outbox_events (
     event_id, order_id, command_id, event_type, payload
@@ -490,13 +490,13 @@ VALUES (
 COMMIT;
 ```
 
-Cũng như phần khởi tạo, `INSERT outbox` chỉ được chạy khi phép chuyển trạng thái thành công. Nếu `UPDATE` trả 0 hàng, **không tự động suy ra inventory thất bại**: có thể event trùng, đến trễ, workflow đã bù trừ hoặc đã được xử lý theo đường khác. Cần kiểm tra trạng thái hiện tại và quyết định bỏ qua, trì hoãn, xử lý xung đột hay chuyển tới DLQ.
+As with initialization, execute `INSERT outbox` only when the state transition succeeds. If `UPDATE` returns 0 rows, **do not assume inventory failed**: it could be a duplicate event, a late arrival, an already-compensated workflow, or progression via another path. Inspect current state and decide whether to ignore, defer, handle conflicts, or send to DLQ.
 
-Điều kiện trong câu `UPDATE` là **hàng rào trạng thái** (*state guard*). Cột `version` hỗ trợ thêm optimistic concurrency và audit. Không được cho một worker cũ chuyển `COMPENSATED` trở lại `PAYMENT_PENDING` chỉ vì nó nhận một event trễ.
+The predicate in `UPDATE` acts as a **state guard**. `version` adds optimistic concurrency and audit support. Never allow a stale worker to push `COMPENSATED` back to `PAYMENT_PENDING` upon receiving a delayed event.
 
-## 12. Java/Spring: ghi inbox, state và outbox trong cùng transaction
+## 12. Java/Spring: Persisting Inbox, State, and Outbox in One Transaction
 
-Ví dụ sau minh họa một handler sự kiện trên **cùng PostgreSQL datasource và Spring transaction manager**, sử dụng `JdbcTemplate`. Mã đòi có các bảng như phần trên, thêm bảng `inbox_events`, và chạy qua Spring-managed proxy. Java 17+ hỗ trợ text block và `UUID.nameUUIDFromBytes(...)`.
+The example below illustrates an event handler on **the same PostgreSQL datasource and Spring transaction manager** using `JdbcTemplate`. It assumes the tables above plus `inbox_events`, invoked through a Spring-managed proxy. Java 17+ supports text blocks and `UUID.nameUUIDFromBytes(...)`.
 
 ```java
 import java.math.BigDecimal;
@@ -525,7 +525,7 @@ public final class OrderSagaEventHandler {
             """, eventId);
 
         if (claimed == 0) {
-            return; // Sự kiện đã được xử lý trong lần commit trước.
+            return; // Event already processed in a prior commit.
         }
 
         int changed = jdbc.update("""
@@ -538,14 +538,14 @@ public final class OrderSagaEventHandler {
             """, orderId);
 
         if (changed != 1) {
-            // Rollback cả inbox: event chưa được xác nhận đã xử lý.
-            // Tầng consumer sẽ phân loại: đến sai thứ tự,
-            // stale event hay workflow đã ở trạng thái cuối.
+            // Rolls back inbox too: event not yet confirmed processed.
+            // Consumer layer classifies: out-of-order,
+            // stale event, or workflow already in terminal state.
             throw new IllegalStateException(
                     "Unexpected saga state for order " + orderId);
         }
 
-        // Ví dụ này giả định mỗi order chỉ có một ý định charge.
+        // Assumes each order has at most one charge intent.
         UUID commandId = UUID.nameUUIDFromBytes(
                 ("charge:" + orderId).getBytes(StandardCharsets.UTF_8));
 
@@ -567,226 +567,226 @@ public final class OrderSagaEventHandler {
 }
 ```
 
-Trong ví dụ, **inbox + chuyển state + outbox cùng commit hoặc cùng rollback**. Khi broker giao lặp lại **cùng event ID** sau commit, handler thấy inbox có rồi bỏ qua. Nếu process sập trước commit, inbox cũng rollback để giao lại không bị bỏ qua.
+Here, **inbox + state transition + outbox commit or roll back together**. When the broker redelivers **the same event ID** post-commit, the handler sees the inbox entry and skips. If the process crashes pre-commit, the inbox rolls back too so redelivery is not skipped.
 
-Các giới hạn cần giải quyết ở production:
+Production limits to address:
 
-1. **Sự kiện sai thứ tự/đã lỗi thời:** ví dụ handler ném lỗi và rollback inbox; consumer cần phân loại sau đó, có thể đánh dấu event là không còn phù hợp hoặc đưa vào nơi chờ xử lý. Không retry vô hạn một trạng thái terminal hợp lệ.
-2. **Nguồn sự kiện có đáng tin không?** Phải xác thực nguồn, payload, `orderId`, số tiền, tenant và quyền trước khi chuyển trạng thái; không tin event gửi tới là đúng chỉ vì nó có UUID.
-3. **Operation ID ổn định:** cách tạo `commandId` từ `orderId` chỉ phù hợp giả định mỗi order có **một lần charge**. Nếu nghiệp vụ có nhiều lần thu tiền hợp lệ, key phải bao gồm định danh của **mỗi ý định thu tiền**, không dùng chung để chặn nhầm.
-4. **Không gọi Payment Service bên trong local transaction:** handler chỉ ghi outbox; relay phát command sau commit.
-5. **Xử lý race giữa nhiều worker:** unique inbox, điều kiện state và transaction giúp chặn một số race, nhưng cần chuẩn hóa quy tắc xử lý event trễ và các nhánh bù trừ.
-6. **Quy trình relay:** outbox phải được gửi tới broker theo cách có thể retry mà không tạo command ID mới; cần chính sách claim/lock và bảo vệ khi nhiều relay cùng chạy.
+1. **Out-of-order/stale events:** the handler throws and rolls back the inbox; the consumer layer must classify afterward, marking irrelevant events or parking deferred ones. Never retry indefinitely against a valid terminal state.
+2. **Event source trust:** authenticate source, validate payload, `orderId`, amount, tenant, and permissions before transitioning state; never trust an incoming event solely because it carries a UUID.
+3. **Stable operation IDs:** deriving `commandId` from `orderId` works only when each order has **one charge attempt**. If multiple charges are valid, include an identifier for **each charge intent** so they do not falsely block one another.
+4. **Never call Payment Service inside the local transaction:** the handler only writes the outbox; relays dispatch commands post-commit.
+5. **Multi-worker races:** unique inbox, state guards, and transactions block certain races, yet you still need explicit rules for late events and compensation branches.
+6. **Relay reliability:** outbox events must send to the broker with retries that preserve the command ID; enforce claim/lock policies and protect against concurrent relays.
 
-Ví dụ làm rõ **ranh giới transaction cục bộ và thông điệp bền vững**. Nó không triển khai toàn bộ saga end-to-end và không chứng minh hệ thống đã đạt exactly-once ở mọi service.
+This snippet clarifies **local transaction boundaries and durable messaging**. It does not implement an end-to-end saga or prove exactly-once across all services.
 
-## 13. Không biết đã commit/chuyển tiền hay chưa: đừng đoán trạng thái
+## 13. Uncertain Whether Commit/Charge Succeeded: Never Guess State
 
-Một lớp lỗi khó nhất là **kết quả không rõ ràng** (*indeterminate outcome*). Ví dụ:
+One of the hardest failure classes is an **indeterminate outcome**. Example:
 
 ```text
-Order Saga gửi ChargePayment(command_id = P)
+Order Saga sends ChargePayment(command_id = P)
              |
              v
-Payment Service nhận P
-  - ghi payment
-  - COMMIT local database
+Payment Service receives P
+  - records payment
+  - COMMITs local database
              |
-       Mất mạng trước ACK
+       Network drops before ACK
              X
-Order Saga timeout, chưa biết payment đã commit hay chưa
+Order Saga times out, unsure if payment committed
 ```
 
-**Sai:** coi mọi timeout như “chưa thu tiền” rồi gửi một `command_id` mới. Payment Service có thể thu tiền lần nữa.
+**Wrong:** treat every timeout as "not charged" and send a new `command_id`. Payment Service may double-charge.
 
-**Đúng:** giữ nguyên `command_id = P`; Payment Service lưu kết quả bằng một ràng buộc duy nhất, ví dụ `UNIQUE(payment_operation_id)`, rồi cho phép truy vấn kết quả theo P. Khi timeout, orchestrator **đối soát trạng thái ở nguồn có thẩm quyền** hoặc gửi lại **cùng P** qua giao thức idempotent.
+**Right:** keep `command_id = P`; Payment Service enforces uniqueness via e.g. `UNIQUE(payment_operation_id)` and exposes status lookup by `P`. On timeout, the orchestrator **reconciles against the authoritative source** or retries **with the same `P`** via an idempotent protocol.
 
-Nếu provider thanh toán bên ngoài có idempotency key, cần xem **thời hạn và phạm vi bảo đảm của provider**; không tự giả định key có hiệu lực vô hạn. Nếu provider không hỗ trợ tra cứu đáng tin, workflow có thể phải chuyển `NEEDS_REVIEW` để con người đối chiếu trước khi gọi thêm một tác vụ có thể thu tiền.
+If an external payment provider supports idempotency keys, check **their retention window and guarantee scope**; never assume keys live forever. When a provider lacks reliable lookup, move the workflow to `NEEDS_REVIEW` for human reconciliation before issuing another potentially chargeable call.
 
-Một lần `rollback()` trên JDBC connection của Order Service **không thể xác định và cũng không thể hoàn tác** Payment Service đã commit hay chưa.
+Calling `rollback()` on Order Service's JDBC connection **cannot determine and cannot undo** whether Payment Service committed.
 
-### Retry và compensation phải cùng an toàn với duplicate
+### Retries and Compensations Must Both Be Duplicate-Safe
 
-Không chỉ bước thuận cần chống trùng. Nếu refund bị timeout sau khi tiền đã hoàn:
+Duplicate protection is not just for forward steps. If a refund times out after funds were refunded:
 
-- Giữ cùng `refund_operation_id` khi tra cứu hoặc thử lại.
-- Không phát khoản refund thứ hai có mã mới vì chưa nhận ACK.
-- Ghi nhận kết quả cuối từ provider/Payment DB.
-- Phân biệt đã *khởi tạo refund* với đã *hoàn tất refund*: provider có thể xử lý bất đồng bộ.
+- Keep the same `refund_operation_id` when querying or retrying.
+- Never issue a second refund with a new ID just because the ACK dropped.
+- Record the final outcome from the provider/Payment DB.
+- Distinguish *refund initiated* from *refund settled*: providers may process asynchronously.
 
-Với release inventory, có thể cập nhật theo điều kiện `reservation_id` và trạng thái, sao cho gọi release nhiều lần **không cộng tồn kho thêm nhiều lần**. Đừng xây compensation bằng một câu lệnh `UPDATE available = available + quantity` vô điều kiện cho mỗi retry.
+For releasing inventory, update conditionally by `reservation_id` and status so repeated releases **never add stock multiple times**. Never write compensations as an unconditional `UPDATE available = available + quantity` on every retry.
 
-## 14. Timeout, lease và các bước chạy lâu
+## 14. Timeouts, Leases, and Long-Running Steps
 
-Một saga có thể tồn tại nhiều phút hoặc nhiều ngày. Vì thế cần hiểu các loại thời hạn:
+A saga can last minutes or days. Understand the different kinds of timeouts:
 
-| Thời hạn | Ý nghĩa | Sai lầm cần tránh |
+| Timeout | Meaning | Mistake to avoid |
 | --- | --- | --- |
-| HTTP timeout | Client ngừng chờ phản hồi. | Coi đối tác chắc chắn không thực hiện hành động. |
-| Broker redelivery timeout | Consumer chưa ACK theo thời hạn; có thể giao lại. | Nghĩ rằng tác vụ trước đã bị hủy hoặc rollback. |
-| DB lock/statement timeout | Giới hạn thời gian chờ khóa/truy vấn ở DB. | Gộp với thời hạn nghiệp vụ không liên quan. |
-| Reservation expiry | Giữ tài nguyên có hiệu lực đến một mốc. | Confirm sau khi đã hết hạn mà không kiểm tra lại. |
-| Worker lease | Quyền xử lý tạm thời để tránh nhiều worker cùng chủ động. | Coi lease hết hạn là bằng chứng worker cũ không còn thao tác ngoài. |
-| Business deadline | Thời điểm phải chuyển hướng workflow hoặc báo cho người dùng. | Tự động bù trừ khi chưa biết tác dụng phụ có xảy ra. |
+| HTTP timeout | Client stopped waiting for response | Assuming partner definitely did not act |
+| Broker redelivery timeout | Consumer failed to ACK in time; may redeliver | Thinking prior work was canceled or rolled back |
+| DB lock/statement timeout | Limit waiting on locks/queries in DB | Confusing with unrelated business deadlines |
+| Reservation expiry | Resource hold valid until a timestamp | Confirming post-expiry without re-checking |
+| Worker lease | Temporary processing ownership preventing concurrent drivers | Treating expired lease as proof the old worker stopped external calls |
+| Business deadline | Moment to pivot workflow or notify users | Auto-compensating before knowing if side effects happened |
 
-Một worker chậm có thể mất lease rồi **tiếp tục chạy** sau khi worker khác đã tiếp quản. Muốn ngăn stale worker làm hỏng state, cần dùng **version check/compare-and-set hoặc fencing token** tại điểm nhận ghi. Nếu đã gửi lệnh cho hệ thống ngoài không kiểm fencing, phải dùng operation ID và giao thức đối soát để xử lý trùng.
+A slow worker can lose its lease and **keep running** after another worker took over. To stop stale workers from corrupting state, enforce **version checks/compare-and-set or fencing tokens** at write targets. If external calls occurred without fencing, rely on operation IDs and reconciliation to resolve duplicates.
 
-Lưu ý chuyện thời gian: các service có thể lệch clock. Với hạn giữ tài nguyên, nên có một hệ thống **chịu trách nhiệm quyết định hiệu lực của hold**; không để client tự suy đoán chỉ từ đồng hồ của mình.
+Watch out for clocks: services can experience clock skew. For resource holds, designate one system **authoritative for hold expiration**, never letting clients infer expiration purely from their own local clocks.
 
-## 15. Consistency: bất biến nào được bảo vệ tức thì, bất biến nào chỉ đạt sau workflow?
+## 15. Consistency: Which Invariants Hold Immediately vs. After the Workflow?
 
-Một saga có nhiều trạng thái đã commit nhưng chưa hoàn tất. Vì vậy, thiết kế phải chỉ rõ hai loại bất biến:
+Sagas expose committed intermediate states prior to completion. Designs must distinguish two invariant classes:
 
-### Bất biến phải đúng tức thì trong mỗi local database
+### Invariants That Must Hold Immediately in Each Local Database
 
-Ví dụ Inventory DB phải ngăn:
+For instance, Inventory DB must prevent:
 
-- Tồn kho âm.
-- Một reservation ID được giữ hai lần.
-- Release cùng reservation hai lần khiến tồn kho tăng sai.
-- Confirm một reservation đã hết hạn/hủy, nếu quy tắc không cho phép.
+- Negative stock.
+- Holding the same reservation ID twice.
+- Releasing the same reservation twice and inflating stock.
+- Confirming an expired/canceled reservation, if rules forbid it.
 
-Có thể dùng transaction, `CHECK`, `UNIQUE`, `UPDATE ... WHERE ...`, version và locking phù hợp ở Inventory DB. Các biện pháp này không phụ thuộc vào việc Order Service chọn choreography hay orchestration.
+Use local transactions, `CHECK`, `UNIQUE`, `UPDATE ... WHERE ...`, versioning, and locking in Inventory DB. These protections do not depend on whether Order Service uses choreography or orchestration.
 
-### Bất biến cần đạt sau khi workflow kết thúc
+### Invariants Required Only Once the Workflow Finishes
 
-Ví dụ: “Đơn hàng `COMPLETED` phải có thanh toán cuối cùng đã được xác nhận và đã tạo vận đơn theo chính sách”. Trong lúc `PAYMENT_PENDING`, việc chưa có vận đơn có thể là trạng thái hợp lệ.
+Example: "A `COMPLETED` order must have confirmed final payment and created a shipment per policy." While `PAYMENT_PENDING`, lacking a shipment is valid.
 
-**Điều kiện để chuyển sang COMPLETED** phải được bảo vệ: chỉ chuyển khi nhận các sự kiện có thẩm quyền, khớp order/operation ID và state/version. Không cho notification handler tự ý đổi `COMPLETED` chỉ vì có thông điệp “PaymentCharged” mà chưa biết Shipping đã hoàn thành.
+**Transitions into `COMPLETED`** must be guarded: transition only upon authoritative events matching order/operation IDs and state/version. Never let a notification handler mark `COMPLETED` upon seeing `PaymentCharged` without verifying shipping finished.
 
-### Đọc dữ liệu trong trạng thái trung gian
+### Reading Data During Intermediate States
 
-Một dashboard hoặc API có thể đọc projection từ event, replica hoặc cache và **chậm hơn** dữ liệu local đã commit. Khi ra quyết định quan trọng, cần chọn nguồn đọc có bảo đảm độ mới/nhất quán phù hợp; không dùng việc “replica chưa thấy bản ghi” để kết luận bước trước không xảy ra.
+Dashboards or APIs reading projections from events, replicas, or caches may **lag** behind committed local data. For critical decisions, pick read sources with matching freshness/consistency; never conclude an earlier step never happened simply because "a replica hasn't seen the row yet."
 
-**Eventual consistency** phải có giới hạn thực tế: những trạng thái trung gian nào được phép, ai chịu trách nhiệm tiến độ, deadline, retry, backlog và trường hợp nào buộc escalation. Nó không có nghĩa hệ thống có quyền kẹt vĩnh viễn mà không bị phát hiện.
+**Eventual consistency** requires practical bounds: which intermediate states are permitted, who drives progress, deadlines, retries, backlogs, and escalation paths. It never means workflows may hang indefinitely undetected.
 
-## 16. Khi nào nên chọn 2PC, saga, TCC hoặc chỉ một database?
+## 16. When to Choose 2PC, Saga, TCC, or One Database?
 
-| Bối cảnh | Hướng thường đáng cân nhắc | Câu hỏi quyết định |
+| Context | Direction worth considering | Key decision questions |
 | --- | --- | --- |
-| Các bảng cùng database, transaction ngắn | **Một ACID transaction**. | Có thật cần tách tài nguyên ra nhiều service? |
-| Nhiều tài nguyên hỗ trợ XA, cần atomic commit, chấp nhận chi phí vận hành | **2PC/XA** có transaction coordinator. | Mọi participant đều hỗ trợ? Recovery prepared transaction vận hành được? |
-| Nhiều service có local DB riêng, bước có bù trừ nghiệp vụ | **Saga** orchestration hoặc choreography. | Có thể chịu trạng thái trung gian và bù trừ không? |
-| Tài nguyên hỗ trợ hold/confirm/cancel có thời hạn | **TCC** hoặc quy trình reservation tương đương. | Hết hạn, duplicate và confirm/cancel cạnh tranh được giải quyết thế nào? |
-| Chỉ cần phát sự kiện đáng tin sau một local commit | **Transactional outbox + idempotent consumer**. | Có broker relay, retry và quan sát backlog không? |
-| Tác dụng phụ không thể đảo (gửi hàng, thông báo đã đọc) | **Workflow với điểm không thể bù trừ và can thiệp thủ công**. | Có thể trì hoãn hành động đó hoặc thiết kế recovery khác không? |
+| Tables in one DB, short transactions | **One ACID transaction** | Do resources truly need splitting across services? |
+| XA-supporting resources, atomic commit needed, ops cost accepted | **2PC/XA** with transaction coordinator | Do all participants support it? Can ops recover prepared transactions? |
+| Services with separate local DBs, business-compensatable steps | **Saga** (orchestration or choreography) | Are intermediate states and compensations acceptable? |
+| Resources supporting timed hold/confirm/cancel | **TCC** or matching reservation flow | How are expiration, duplicates, and confirm/cancel races handled? |
+| Just need reliable event emission post-local-commit | **Transactional outbox + idempotent consumer** | Are broker relays, retries, and backlog monitoring in place? |
+| Irreversible side effects (shipped goods, read messages) | **Workflow with non-compensatable points and manual review** | Can the action be deferred or an alternate recovery designed? |
 
-**Đừng vội tách microservice nếu các bất biến cần một transaction mạnh trên nhiều bảng.** Đôi khi một database và một application boundary rõ ràng là thiết kế đúng hơn một saga phức tạp. Ngược lại, nếu các đơn vị nghiệp vụ sở hữu dữ liệu riêng và giao thức bù trừ khả thi, cố ép mọi thứ vào XA có thể tăng phụ thuộc và độ khó vận hành.
+**Do not rush into microservices when invariants need strong multi-table transactions.** Sometimes one database with clear application boundaries is cleaner than a complex saga. Conversely, when business units own separate data and compensations work, forcing everything into XA increases coupling and operational drag.
 
-### Chọn orchestration hay choreography?
+### Choosing Orchestration vs. Choreography?
 
-Một saga nhiều bước, có timeout dài và bù trừ phức tạp thường thuận lợi khi có **orchestrator giữ durable state**. Với vài sự kiện ít phụ thuộc và không có nhánh bù trừ phức tạp, **choreography** có thể đủ. Dù chọn cách nào, cần có **hợp đồng sự kiện, correlation ID, idempotency và quy trình recovery**.
+Multi-step sagas with long timeouts and complex compensations usually benefit from an **orchestrator persisting durable state**. With a few loosely coupled events and simple error paths, **choreography** can suffice. Either way, establish **event contracts, correlation IDs, idempotency, and recovery procedures**.
 
-## 17. Quan sát vận hành: biết saga đang kẹt ở đâu
+## 17. Operational Observability: Knowing Where Sagas Get Stuck
 
-Một hệ thống phân tán không chỉ cần dashboard HTTP 500; nó cần quan sát **tiến độ nghiệp vụ**:
+Distributed systems need more than HTTP 500 dashboards—they need **business-progress visibility**:
 
-| Chỉ số / dữ kiện | Giúp trả lời |
+| Metric / signal | Helps answer |
 | --- | --- |
-| Số saga theo trạng thái và tuổi | Có bao nhiêu đơn đang `PAYMENT_PENDING` quá lâu? |
-| Số workflow `NEEDS_REVIEW` | Có bao nhiêu tác vụ không thể tự kết luận an toàn? |
-| Số compensation đang chạy/thất bại | Có bù trừ nào kẹt và cần xử lý thủ công? |
-| Outbox backlog và tuổi event cũ nhất | Có command đã commit nhưng chưa gửi? |
-| Inbox duplicate/unique conflict | Broker có giao lại nhiều? Command ID có bị tái sử dụng sai? |
-| Độ trễ từ event đến trạng thái local | Workflow mất bao lâu để đạt từng bước? |
-| Tỷ lệ timeout, retry, DLQ | Có vấn đề ở dependency nào và backoff có gây thác lũ? |
-| Replication lag/failover events | Nguồn đọc có đủ mới để đối soát không? |
-| Trạng thái payment/refund theo operation ID | Có kết quả đã thực hiện nhưng caller chưa được cập nhật? |
+| Saga count by state and age | How many orders have stayed `PAYMENT_PENDING` too long? |
+| `NEEDS_REVIEW` workflow count | How many tasks could not safely conclude automatically? |
+| Active/failed compensations | Are compensations stuck needing manual intervention? |
+| Outbox backlog and oldest event age | Are committed commands sitting unsent? |
+| Inbox duplicate / unique conflicts | Is the broker redelivering heavily? Are command IDs misused? |
+| Event-to-local-state latency | How long does each workflow step take? |
+| Timeout, retry, and DLQ rates | Which dependency is failing, and is backoff preventing storms? |
+| Replication lag / failover events | Are read sources fresh enough for reconciliation? |
+| Payment/refund status by operation ID | Did actions succeed without the caller receiving updates? |
 
-Log/trace nên mang `orderId`, `sagaId`, `commandId`, `eventId`, tên bước và trạng thái chuyển tiếp. Không ghi dữ liệu thẻ hoặc bí mật thanh toán vào log. Với mỗi command, lưu đủ bằng chứng để phân biệt **đã phát lệnh**, **đã nhận ACK**, **đã xác nhận kết quả nghiệp vụ** và **đã cập nhật workflow**.
+Logs/traces should include `orderId`, `sagaId`, `commandId`, `eventId`, step name, and state transition. Never log card numbers or payment secrets. For each command, retain enough evidence to distinguish **command emitted**, **ACK received**, **business outcome confirmed**, and **workflow updated**.
 
-Hệ thống cần chính sách:
+Establish clear policies:
 
-1. Tự retry trong khoảng thời gian có giới hạn với backoff + jitter và cùng operation ID.
-2. Đối soát từ nguồn có thẩm quyền khi kết quả không rõ.
-3. Giới hạn số worker/connection để không làm nghẽn participant đang lỗi.
-4. Đưa event/tác vụ có dữ liệu sai hoặc lỗi kéo dài sang DLQ/parking queue.
-5. Có runbook để đội vận hành can thiệp trên trạng thái thực tế, không thực hiện “refund thêm lần nữa cho chắc”.
+1. Retry within a bounded window with backoff + jitter and the same operation ID.
+2. Reconcile from authoritative sources on unknown outcomes.
+3. Cap workers/connections so struggling participants are not flooded.
+4. Route malformed or chronically failing tasks to DLQ/parking queues.
+5. Maintain runbooks so operators act on real state rather than "refunding again just to be sure."
 
-## 18. Kiểm thử lỗi ở mọi điểm chuyển ranh giới
+## 18. Testing Failures at Every Boundary Transition
 
-Một saga không được đánh giá chỉ bằng happy path. Test cần giả lập cả **crash sau commit**, **ACK bị mất**, **giao lặp** và **cạnh tranh giữa các worker**.
+Never judge a saga by happy paths alone. Tests must simulate **post-commit crashes**, **lost ACKs**, **duplicate deliveries**, and **concurrent worker races**.
 
-| Kịch bản | Kết quả cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Order DB commit cùng outbox, worker sập trước publish | Event vẫn trong outbox và sẽ được gửi lại. |
-| Broker nhận event, relay sập trước đánh dấu sent | Có thể publish lặp nhưng consumer không áp dụng nghiệp vụ hai lần. |
-| Consumer ghi inbox rồi lỗi trước cập nhật state | Cả transaction rollback; event có thể retry. |
-| Hai consumer cùng nhận một event ID | Chỉ một xử lý nghiệp vụ được commit; handler kia nhận ra duplicate. |
-| Hai event khác ID nhưng cùng operation ID | Participant vẫn chống trùng tác dụng phụ bằng operation ID. |
-| Payment commit nhưng ACK bị mất | Orchestrator đối soát đúng mã, không tạo charge mới. |
-| Refund commit nhưng ACK bị mất | Không hoàn tiền hai lần; tiếp tục đối soát trạng thái refund. |
-| Inventory reservation hết hạn khi Payment đang chạy | Workflow xác định lại trạng thái hold trước khi confirm, có bước bù hợp lệ. |
-| Sự kiện `PaymentCharged` đến sau `COMPENSATED` | Event trễ không đẩy workflow trở lại trạng thái thanh toán; điều tra kết quả ngoài DB. |
-| Worker cũ tiếp tục sau khi lease hết hạn | Version/fencing ngăn stale worker ghi đè state mới. |
-| Failover sang replica chậm | Không kết luận không có payment chỉ từ việc đọc replica; phát hiện gap bảo đảm. |
-| Một bước không thể bù trừ | Có trạng thái `NEEDS_REVIEW` và quy trình can thiệp thực tế. |
+| Order DB commits with outbox, worker dies pre-publish | Event stays in outbox and publishes on recovery |
+| Broker gets event, relay dies before marking sent | Duplicate publish may occur, yet consumer applies effect only once |
+| Consumer inserts inbox, fails before updating state | Whole transaction rolls back; event can be retried |
+| Two consumers receive the same event ID | Only one business update commits; the other detects duplicate |
+| Two distinct event IDs carry same operation ID | Participant blocks duplicate side effect via operation ID |
+| Payment commits, ACK drops | Orchestrator reconciles by ID without creating a new charge |
+| Refund commits, ACK drops | Never refunds twice; keeps reconciling refund status |
+| Inventory hold expires while Payment runs | Workflow re-checks hold state before confirming, with valid compensation |
+| `PaymentCharged` arrives after `COMPENSATED` | Late event never reverts workflow back to charging; triggers external audit |
+| Old worker resumes after lease expiry | Version/fencing prevents stale worker from overwriting newer state |
+| Failover to lagging replica | Never concludes no payment solely from replica reads; flags guarantee gaps |
+| Non-compensatable step fails | Enters `NEEDS_REVIEW` with actionable intervention path |
 
-### Bài tập kiểm thử cụ thể
+### Concrete Testing Exercise
 
-Giả sử có một đơn hàng `orderId=O`, Payment Service lưu duy nhất `payment_operation_id=P`. Gửi `ChargePayment(P)` **hai lần đồng thời**, rồi cho một client mất ACK. Kết quả mong muốn:
+Suppose `orderId=O` and Payment Service enforces unique `payment_operation_id=P`. Send `ChargePayment(P)` **twice concurrently**, dropping one client's ACK. Expected results:
 
-1. Payment DB ghi nhận **tối đa một tác dụng thu tiền** cho P trong phạm vi bảo đảm đã thiết kế.
-2. Các lần retry vẫn dùng P và đọc lại cùng kết quả đã commit.
-3. Order Saga chuyển khỏi `PAYMENT_PENDING` **chỉ khi có bằng chứng hợp lệ**.
-4. Nếu Shipping từ chối, refund sử dụng **refund operation ID riêng ổn định**, không tái dùng P cho một ý định khác.
-5. Nếu refund chưa rõ kết quả, workflow không tuyên bố `COMPENSATED` khi chưa có bằng chứng hoàn tất.
-6. Mọi trạng thái cuối có audit trail và không được worker cũ ghi đè.
+1. Payment DB records **at most one charge effect** for P within designed guarantees.
+2. Retries reuse P and read back the same committed outcome.
+3. Order Saga leaves `PAYMENT_PENDING` **only with valid evidence**.
+4. If Shipping rejects, refunds use a **separate stable refund operation ID**, never reusing P for a different intent.
+5. If refund outcome is unknown, the workflow does not declare `COMPENSATED` without completion proof.
+6. Every terminal state carries an audit trail immune to overwrites from stale workers.
 
-Kiểm thử nên thực hiện với **database và broker phù hợp trong môi trường kiểm thử có thể kiểm soát**, có cơ chế chủ động ngắt kết nối, dừng worker và sắp lịch sự kiện. Mock unit test giúp kiểm tra nhánh điều phối, nhưng không chứng minh unique constraint, transaction isolation, outbox recovery hay lịch giao event ngoài thực tế.
+Run tests against **real databases and brokers in controlled test environments** with active disconnects, worker kills, and event scheduling. Mocked unit tests validate orchestration branches, yet never verify unique constraints, transaction isolation, outbox recovery, or real delivery schedules.
 
-## 19. Những ngộ nhận cần tránh
+## 19. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Gắn `@Transactional` ở Order Service là rollback được Payment Service.” | Chỉ những resource cùng transaction manager/giao thức mới nằm trong ranh giới commit đó. |
-| “Saga giống một global transaction có bước undo.” | Các bước saga đã commit riêng; compensation là tác vụ nghiệp vụ mới và có thể thất bại. |
-| “2PC luôn là giải pháp tốt nhất để dữ liệu nhất quán.” | Cần participant hỗ trợ, xử lý blocking/recovery và chi phí điều phối; không bao gồm mọi tác dụng vật lý. |
-| “HTTP timeout nghĩa là đối tác chưa xử lý.” | Đối tác có thể đã commit trước khi ACK bị mất. |
-| “Có outbox tức broker giao event đúng một lần.” | Relay có thể gửi lặp; cần inbox/idempotency và stable ID. |
-| “Một event ID duy nhất đã đủ chống thu tiền trùng.” | Hai event khác ID có thể cùng đại diện một payment operation; cần khóa nghiệp vụ. |
-| “Hết timeout của lease nghĩa là worker cũ đã dừng.” | Worker cũ có thể tiếp tục; cần fencing/version hoặc idempotency. |
-| “Có saga thì không cần ACID bên trong service.” | Mỗi bước vẫn phải bảo vệ bất biến local bằng transaction/constraint. |
-| “Compensation thất bại thì cứ báo workflow đã rollback.” | Phải giữ trạng thái trung gian/NEEDS_REVIEW và tiếp tục phục hồi. |
-| “Eventual consistency là cuối cùng tự đúng, không cần theo dõi.” | Cần deadline, retry, đối soát, metrics, DLQ và trách nhiệm vận hành. |
-| “PaymentCharged event là đủ để đánh dấu đơn COMPLETED.” | Phải xác nhận toàn bộ điều kiện workflow, ví dụ shipping đã đạt trạng thái cần thiết. |
+| "Putting `@Transactional` on Order Service rolls back Payment Service." | Only resources sharing that transaction manager/protocol sit inside its commit boundary. |
+| "A saga is like a global transaction with undo steps." | Saga steps committed separately; compensation is a new business action that can fail. |
+| "2PC is always the best way to keep data consistent." | Needs supporting participants, blocking/recovery handling, and coordination cost; excludes physical actions. |
+| "HTTP timeout means the partner never processed it." | The partner may have committed before the ACK dropped. |
+| "Having an outbox means the broker delivers events exactly once." | Relays can resend; consumers need inboxes/idempotency and stable IDs. |
+| "A single unique `event_id` prevents double charges." | Two events with different IDs can represent one payment intent; enforce business keys too. |
+| "Lease expiration means the old worker stopped." | The old worker may keep running; enforce fencing/versions or idempotency. |
+| "Using sagas removes the need for ACID inside services." | Each step must still guard local invariants with transactions and constraints. |
+| "If compensation fails, just report the workflow rolled back." | Keep intermediate/`NEEDS_REVIEW` state and continue recovering. |
+| "Eventual consistency means things fix themselves without monitoring." | Requires deadlines, retries, reconciliation, metrics, DLQs, and operational ownership. |
+| "A `PaymentCharged` event suffices to mark an order `COMPLETED`." | Verify all workflow requirements, such as shipping reaching its required state. |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Order DB commit xong rồi Payment Service timeout. Gọi `rollback()` trên connection của Order Service có hoàn tác khoản thu không?
+**Question 1.** Order DB commits, then Payment Service times out. Does calling `rollback()` on Order Service's connection undo the charge?
 
-**Không.** Payment là tài nguyên khác và có thể đã commit. Cần đối soát bằng payment operation ID, rồi tiếp tục hoặc bù trừ theo trạng thái thật.
+**No.** Payment is a separate resource and may have committed. Reconcile by payment operation ID, then proceed or compensate based on real state.
 
-**Câu 2.** Vì sao không nên gửi message ra broker rồi mới commit Order DB?
+**Question 2.** Why should you not publish to the broker before committing Order DB?
 
-Vì consumer có thể xử lý command trong lúc transaction ở Order DB rollback, dẫn tới tác dụng phụ bên ngoài không có trạng thái/order đã commit tương ứng. Outbox trong cùng local transaction giúp thu hẹp khoảng trống này.
+Because consumers can process the command while Order DB rolls back, leaving external side effects with no matching committed order/state. Putting an outbox in the local transaction closes this gap.
 
-**Câu 3.** Outbox relay có thể gửi một message hai lần không?
+**Question 3.** Can an outbox relay send a message twice?
 
-**Có.** Nếu broker đã nhận nhưng relay sập trước khi đánh dấu published, nó sẽ gửi lại. Consumer phải có dedup/idempotency và chỉ ACK sau khi local transaction hoàn tất phù hợp.
+**Yes.** If the broker received it yet the relay crashed before marking published, it will resend. Consumers must deduplicate/be idempotent and ACK only after their local transaction completes properly.
 
-**Câu 4.** Hoàn tiền sau khi thu tiền có phải rollback ACID không?
+**Question 4.** Is refunding a captured charge an ACID rollback?
 
-**Không.** Refund là một giao dịch nghiệp vụ mới, có thể phát sinh phí hoặc chờ xử lý. Lịch sử thu tiền vẫn phải được giữ cho mục đích audit.
+**No.** A refund is a new business transaction that can incur fees or asynchronous settlement. The original charge history must remain for auditing.
 
-**Câu 5.** Chỉ cần `UNIQUE(event_id)` trong inbox đã chắc không thu tiền trùng chưa?
+**Question 5.** Does `UNIQUE(event_id)` in an inbox guarantee against double-charging?
 
-**Chưa.** Một thao tác thu tiền có thể được gửi bằng hai message khác ID. Payment Service còn cần `UNIQUE(payment_operation_id)` hoặc idempotency key theo ý định nghiệp vụ.
+**Not by itself.** One charge intent might arrive in two messages with different event IDs. Payment Service also needs `UNIQUE(payment_operation_id)` or a business-intent idempotency key.
 
-**Câu 6.** Vì sao một saga vẫn cần transaction isolation và conditional update trong Inventory DB?
+**Question 6.** Why does a saga still need transaction isolation and conditional updates inside Inventory DB?
 
-Vì hai saga có thể đồng thời giữ cùng hàng. Phải cưỡng chế điều kiện tồn kho tại thời điểm ghi bằng transaction, khóa hoặc `UPDATE ... WHERE ...`; workflow không làm cuộc đua đó tự biến mất.
+Because two sagas can concurrently claim the same stock. Inventory bounds must be enforced at write time via transactions, locks, or `UPDATE ... WHERE ...`; workflows do not make races disappear.
 
-**Câu 7.** Với quy trình có thể mất nhiều ngày và gồm bước không thể đảo, lựa chọn 2PC hay saga chỉ dựa trên độ ngắn của mã điều phối có đúng không?
+**Question 7.** For multi-day processes with irreversible steps, should choosing 2PC vs. saga be based on orchestration code length?
 
-**Không.** Cần xét hợp đồng participant, thời hạn, khả năng bù trừ, trạng thái trung gian, độ sẵn sàng và phục hồi. Một quy trình dài có bước vật lý thường cần workflow và chính sách can thiệp, không thể ép thành một database transaction kéo dài.
+**No.** Evaluate participant contracts, timeouts, compensability, intermediate states, availability, and recovery. Long processes with physical steps require workflows and escalation policies rather than stretching one database transaction.
 
-**Câu 8.** Khi PaymentCharged đến muộn sau khi order đã bị `COMPENSATED`, orchestrator nên tự đổi về `PAYMENT_PENDING`?
+**Question 8.** When `PaymentCharged` arrives late after an order is `COMPENSATED`, should the orchestrator automatically reset it to `PAYMENT_PENDING`?
 
-**Không.** Cần kiểm tra nguyên nhân, operation ID và dữ liệu thật ở Payment Service; có thể phải refund/đối soát thêm. State guard ngăn worker hoặc event cũ đảo ngược trạng thái cuối một cách vô điều kiện.
+**No.** Investigate the cause, operation ID, and actual state in Payment Service; an additional refund or reconciliation may be needed. State guards block stale workers or late events from blindly reversing terminal states.
 
-## Kết luận
+## Conclusion
 
-**Giao dịch phân tán, bù trừ và quy trình nghiệp vụ giải quyết những vấn đề khác nhau.** 2PC/XA phối hợp commit giữa những tài nguyên hỗ trợ giao thức; saga điều phối các local transaction có thể cần bù trừ; TCC sử dụng ý tưởng giữ–xác nhận–hủy khi nghiệp vụ cho phép. Không mô hình nào xóa được sự tồn tại của timeout, kết quả chưa rõ, sự kiện lặp hay tác dụng phụ không thể đảo.
+**Distributed transactions, compensation, and business workflows solve different problems.** 2PC/XA coordinates commits across protocol-supporting resources; sagas orchestrate local transactions that may need business compensation; TCC uses timed hold–confirm–cancel when domains permit. None eliminates timeouts, ambiguous outcomes, duplicate events, or irreversible side effects.
 
-Khi xây dựng nền tảng persistence cho Java, hãy bắt đầu từ **bất biến nghiệp vụ và ranh giới dữ liệu có thẩm quyền**, chọn transaction local mạnh ở mỗi service, lưu workflow state bền vững, phát lệnh qua outbox, nhận lệnh qua inbox/idempotency và thiết kế đường đối soát cả cho bước thuận lẫn bước bù trừ. Một workflow được xem là đáng tin khi có thể **giải thích, khôi phục và kiểm thử kết quả sau sự cố**, chứ không chỉ chạy trơn tru trên happy path.
+When building Java persistence foundations, start from **business invariants and authoritative data boundaries**, enforce strong local transactions inside each service, persist durable workflow state, emit commands via outboxes, receive via inboxes/idempotency, and build reconciliation for both forward and compensating paths. A workflow is trustworthy when it can **explain, recover, and test outcomes after failures**—not just run smoothly on the happy path.

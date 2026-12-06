@@ -1,56 +1,56 @@
-# Validation, parameterized query và phòng chống injection
+# Validation, Parameterized Queries, and Preventing Injection
 
-## 1. Bài toán: đầu vào hợp lệ chưa chắc là truy vấn an toàn
+## 1. Problem: Valid Input Does Not Guarantee a Safe Query
 
-API **GET /api/orders?status=CREATED&q=...&sort=createdAt** ghép trực tiếp **q** vào WHERE và **sort** vào ORDER BY. Nếu dữ liệu người dùng được diễn giải thành **cú pháp SQL**, có thể dẫn tới truy vấn vượt phạm vi, thay đổi câu lệnh hoặc hỏng dữ liệu.
+An API `GET /api/orders?status=CREATED&q=...&sort=createdAt` concatenates **q** directly into WHERE and **sort** into ORDER BY. If user data is interpreted as **SQL syntax**, it can lead to out-of-scope queries, altered statements, or data corruption.
 
-Chặn dấu nháy không đủ và có thể chặn tên hợp lệ. **PreparedStatement** bind giá trị nhưng **không bind được tên cột hoặc hướng ORDER BY**. Cần **validation, binding và allowlist cú pháp động**.
+Blocking quotes is insufficient and can reject legitimate names. **PreparedStatement** binds values, **not column names or ORDER BY directions**. You need **validation, binding, and allowlisting for dynamic syntax**.
 
-Bài thuộc chương **Phân quyền và an toàn**, module **INTEGRATION_API_REST**, liên hệ resource/URI, HTTP methods/status, dữ liệu, pagination, cache, idempotency, OpenAPI, security, lỗi và Java/Spring. Trọng tâm là **từ HTTP input tới DB an toàn**.
+This lesson belongs to the **Authorization and Security** chapter of the **INTEGRATION_API_REST** module, connecting resources/URIs, HTTP methods/status codes, data, pagination, caching, idempotency, OpenAPI, security, errors, and Java/Spring. The focus is **from HTTP input safely to the DB**.
 
-**Mục tiêu:**
+**Objectives:**
 
-- Phân biệt **kiểm tra dữ liệu**, **tham số hóa truy vấn**, **allowlist cú pháp động** và **encoding tại nơi xuất dữ liệu**.
-- Thiết kế validation cho path/query/body, business rules và ràng buộc DB với lỗi HTTP nhất quán.
-- Viết truy vấn Java/Spring bằng **PreparedStatement, NamedParameterJdbcTemplate, JPA parameters** mà không nối dữ liệu người dùng vào SQL.
-- Xử lý an toàn **LIKE**, **ORDER BY**, danh sách **IN**, tenant scope và lỗi DB.
-- Kiểm thử injection, quyền truy cập và giới hạn tài nguyên trên stack thật.
+- Distinguish **input validation**, **query parameterization**, **dynamic syntax allowlisting**, and **output-context encoding**.
+- Design validation for path/query/body, business rules, and DB constraints with consistent HTTP errors.
+- Write Java/Spring queries using **PreparedStatement, NamedParameterJdbcTemplate, and JPA parameters** without concatenating user input into SQL.
+- Safely handle **LIKE**, **ORDER BY**, **IN** lists, tenant scope, and DB errors.
+- Test injection, access control, and resource limits against a real stack.
 
-## 2. Threat model và ba ranh giới tin cậy
+## 2. Threat Model and Three Trust Boundaries
 
 ~~~mermaid
 flowchart LR
     C["Client: path/query/header/JSON"] --> H["HTTP parser + DTO validation"]
     H --> S["Service: business rules + authorization"]
-    S --> R["Repository: SQL cấu trúc cố định + bound values"]
+    S --> R["Repository: fixed SQL structure + bound values"]
     R --> D[("Database: least-privilege account")]
     H --> E["Problem Details"]
     S --> E
     R --> E
 ~~~
 
-**Dữ liệu ngoài trust boundary đều chưa đáng tin**: URL, JSON, header, webhook, CSV hay cả dữ liệu lưu từ trước. Authentication **không** biến input thành cú pháp SQL đáng tin.
+**All data outside a trust boundary is untrusted**: URLs, JSON, headers, webhooks, CSVs, and even previously stored data. Authentication **does not** turn input into trusted SQL syntax.
 
-| Lớp | Điều cần kiểm soát | Nếu bỏ qua |
+| Layer | What to control | If skipped |
 | --- | --- | --- |
-| **HTTP parsing / DTO** | Kiểu, độ dài, miền giá trị, format, kích thước request. | Input bất thường gây lỗi, tốn tài nguyên hoặc vượt contract. |
-| **Service / domain** | Quan hệ giữa các field, trạng thái, actor, tenant, quota, ownership. | BOLA, mass assignment, tạo dữ liệu trái quy tắc dù SQL an toàn. |
-| **Repository / DB** | Bind values, allowlist identifiers, transaction, DB privileges, constraints. | SQL injection, query sai tenant, race/vi phạm invariant. |
+| **HTTP parsing / DTO** | Type, length, range, format, request size. | Malformed input causes errors, wastes resources, or breaks contract. |
+| **Service / domain** | Cross-field rules, state, actor, tenant, quotas, ownership. | BOLA, mass assignment, rule violations despite safe SQL. |
+| **Repository / DB** | Bound values, allowlisted identifiers, transactions, DB privileges, constraints. | SQL injection, cross-tenant queries, races/invariant violations. |
 
-**Validation không thay binding**, kể cả dữ liệu đã validate. **Binding không thay authorization**: thiếu tenant condition vẫn lộ dữ liệu. **HTML escaping không thay SQL binding**.
+**Validation does not replace binding**, even for already-validated data. **Binding does not replace authorization**: omitting a tenant filter still leaks data. **HTML escaping does not replace SQL binding**.
 
-### 2.1. Injection là lỗi lẫn lộn dữ liệu và cú pháp
+### 2.1. Injection Is Mixing Data and Syntax
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 String sql = "SELECT id FROM orders WHERE note = '"
         + requestNote + "'";
 ~~~
 
-Với **x' OR '1'='1**, dữ liệu đã bị chèn thành cú pháp truy vấn.
+With **x' OR '1'='1**, data is injected as query syntax.
 
-Thay bằng dấu giữ chỗ và binding:
+Replace with placeholders and binding:
 
 ~~~java
 String sql = "SELECT id FROM orders WHERE note = ?";
@@ -58,27 +58,27 @@ PreparedStatement statement = connection.prepareStatement(sql);
 statement.setString(1, requestNote);
 ~~~
 
-Driver bind requestNote thành **value**, kể cả dấu nháy/Unicode; không tự escape SQL bằng cách sửa chuỗi.
+The driver binds requestNote as a **value**, including quotes/Unicode; never hand-escape SQL via string manipulation.
 
-## 3. Input validation theo hợp đồng REST
+## 3. Input Validation per the REST Contract
 
-### 3.1. Kiểm tra đúng thứ cần kiểm tra
+### 3.1. Check the Right Thing
 
-| Input | Ví dụ ràng buộc | Tầng |
+| Input | Example constraint | Layer |
 | --- | --- | --- |
-| **Path ID** | UUID hợp lệ, resource tồn tại/được phép truy cập. | MVC binder + service. |
-| **status** | Chỉ CREATED, PAID, CANCELLED. | Enum/allowlist DTO. |
-| **q** | Không null nếu bắt buộc; dài tối đa 80 ký tự; cho phép ký tự tên/ghi chú hợp lệ. | DTO validation; SQL LIKE binding riêng. |
-| **limit** | Số nguyên 1–100. | DTO/Bean Validation + query LIMIT bound. |
-| **sort/direction** | Cột công khai và ASC/DESC do server định nghĩa. | Enum allowlist trước khi tạo ORDER BY. |
-| **totalMinorUnit** | >= 0, thuộc miền số và luật nghiệp vụ. | Bean Validation + service + DB CHECK. |
-| **tenant/order owner** | Khớp danh tính và quyền thực tế. | Security + service/repository. |
+| **Path ID** | Valid UUID, resource exists/accessible. | MVC binder + service. |
+| **status** | Only CREATED, PAID, CANCELLED. | Enum/DTO allowlist. |
+| **q** | Non-null if required; max 80 chars; valid name/note characters allowed. | DTO validation; separate SQL LIKE binding. |
+| **limit** | Integer 1–100. | DTO/Bean Validation + bound LIMIT query. |
+| **sort/direction** | Public column and ASC/DESC defined by server. | Enum allowlist before building ORDER BY. |
+| **totalMinorUnit** | >= 0, within numeric range and business rules. | Bean Validation + service + DB CHECK. |
+| **tenant/order owner** | Matches verified identity and real permissions. | Security + service/repository. |
 
-**Ba tầng:** syntactic (JSON, UUID, enum, độ dài), semantic (trạng thái, currency, ownership) và invariant/concurrency (unique, CHECK, transaction, optimistic locking).
+**Three layers:** syntactic (JSON, UUID, enum, length), semantic (state, currency, ownership), and invariants/concurrency (unique, CHECK, transactions, optimistic locking).
 
-Không áp regex chỉ cho chữ/số lên mọi field; Unicode, dấu nháy và gạch có thể hợp lệ. **Validate theo nghiệp vụ, không blacklist ký tự**.
+Do not apply alphanumeric-only regexes to every field; Unicode, apostrophes, and hyphens can be valid. **Validate by business rules, not character blacklists**.
 
-### 3.2. Bean Validation cho JSON body
+### 3.2. Bean Validation for JSON Bodies
 
 ~~~java
 import java.util.UUID;
@@ -92,9 +92,9 @@ record CreateOrderRequest(
 record OrderDto(UUID id, String status, long totalMinorUnit) {}
 ~~~
 
-**Long** cho phép phân biệt missing field với 0; @NotNull, @PositiveOrZero, @Size kiểm hình dạng nhưng **không kiểm quyền với customerId**.
+**Long** distinguishes a missing field from 0; @NotNull, @PositiveOrZero, and @Size validate shape but **do not check permissions for customerId**.
 
-### 3.3. Spring MVC controller xử lý query + body
+### 3.3. Spring MVC Controller Handling Query + Body
 
 ~~~java
 import java.net.URI;
@@ -146,30 +146,30 @@ class OrdersController {
 }
 ~~~
 
-**Mẫu Spring Boot 3/Spring MVC** cần starter-validation, service/repository, advice và Security. @ModelAttribute bind enum để loại sort sai; @Valid kiểm command object.
+**Spring Boot 3/Spring MVC pattern** requiring starter-validation, service/repository, advice, and Security. @ModelAttribute binds enums to reject invalid sorts; @Valid validates command objects.
 
-**@Valid không phải authorization**: service phải lấy actor/tenant từ authentication và kiểm quyền với customerId/resource.
+**@Valid is not authorization**: the service must take actor/tenant from authentication and verify permissions on customerId/resource.
 
-### 3.4. Validation kết thúc ở đâu?
+### 3.4. Where Does Validation End?
 
-Giới hạn thêm **body size, multipart parts, JSON depth, timeout và media type**; ở DB dùng **NOT NULL, CHECK, UNIQUE, foreign key** để bảo vệ invariant.
+Also cap **body size, multipart parts, JSON depth, timeouts, and media types**; at the DB use **NOT NULL, CHECK, UNIQUE, and foreign keys** to enforce invariants.
 
-## 4. Phản hồi HTTP khi input và quyền không hợp lệ
+## 4. HTTP Responses When Input or Permissions Are Invalid
 
-| Trường hợp | Status thường dùng | Trách nhiệm |
+| Case | Common status | Responsibility |
 | --- | --- | --- |
-| Path UUID sai, query enum sai, JSON không parse được | **400 Bad Request** | MVC binding/message converter. |
-| JSON media type không hỗ trợ | **415 Unsupported Media Type** | HTTP content negotiation. |
-| Body vượt giới hạn | **413 Content Too Large** | Server/gateway upload limits. |
-| DTO hợp cú pháp nhưng luật nhập sai | **400 hoặc 422** theo API contract | Domain validation. |
-| Chưa có credential hợp lệ | **401 Unauthorized** | Spring Security authentication. |
-| Có danh tính nhưng không được phép | **403 Forbidden**; có thể 404 để che tồn tại | Security/domain authorization. |
-| Vi phạm unique state/version hoặc conflict | **409 Conflict / 412 Precondition Failed** tùy contract | Transaction/optimistic concurrency. |
-| SQL syntax/DB hỏng do bug | **5xx** phù hợp, log an toàn | Server, không đổ thành 400 bừa bãi. |
+| Invalid path UUID, invalid query enum, unparseable JSON | **400 Bad Request** | MVC binding/message converter. |
+| Unsupported JSON media type | **415 Unsupported Media Type** | HTTP content negotiation. |
+| Body exceeds limit | **413 Content Too Large** | Server/gateway upload limits. |
+| Syntactically valid DTO violating input rules | **400 or 422** per API contract | Domain validation. |
+| Missing valid credentials | **401 Unauthorized** | Spring Security authentication. |
+| Authenticated but unauthorized | **403 Forbidden**; optionally 404 to hide existence | Security/domain authorization. |
+| Unique/state/version violation or conflict | **409 Conflict / 412 Precondition Failed** per contract | Transaction/optimistic concurrency. |
+| SQL syntax/DB failure due to bug | Appropriate **5xx**, safe logging | Server, do not blindly map to 400. |
 
-Lỗi validation nên có field/code an toàn, **không lộ SQL, stack trace, token hay dữ liệu tenant**; thống nhất 400/422 trong OpenAPI.
+Validation errors should expose safe fields/codes, **never leaking SQL, stack traces, tokens, or tenant data**; standardize 400/422 in OpenAPI.
 
-Ví dụ **Problem Details (RFC 9457)**:
+**Problem Details (RFC 9457)** example:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -186,14 +186,14 @@ Cache-Control: no-store
   "type":"https://api.example.com/problems/validation-failed",
   "title":"Validation failed",
   "status":400,
-  "detail":"Có dữ liệu đầu vào không hợp lệ.",
+  "detail":"Request contains invalid input.",
   "errors":[{"field":"totalMinorUnit","code":"PositiveOrZero"}]
 }
 ~~~
 
-**errors là extension ứng dụng**, không phải field bắt buộc RFC 9457; 422 cần được quy định rõ trong contract.
+**errors is an application extension**, not a mandatory RFC 9457 field; 422 must be explicitly defined in the contract.
 
-### 4.1. Spring @RestControllerAdvice cho lỗi DTO
+### 4.1. Spring @RestControllerAdvice for DTO Errors
 
 ~~~java
 import java.net.URI;
@@ -207,7 +207,7 @@ class InputProblemAdvice {
     ResponseEntity<ProblemDetail> invalidBody(
             MethodArgumentNotValidException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-                HttpStatus.BAD_REQUEST, "Có dữ liệu không hợp lệ.");
+                HttpStatus.BAD_REQUEST, "Request contains invalid input.");
         problem.setTitle("Validation failed");
         problem.setType(URI.create(
                 "https://api.example.com/problems/validation-failed"));
@@ -218,13 +218,13 @@ class InputProblemAdvice {
 }
 ~~~
 
-Mẫu chỉ bắt lỗi **@RequestBody @Valid**; query/type mismatch và domain errors cần handler khác/ResponseEntityExceptionHandler. **Không echo rejectedValue nhạy cảm**.
+This snippet catches only **@RequestBody @Valid** errors; query/type mismatches and domain errors require separate handlers/ResponseEntityExceptionHandler. **Never echo sensitive rejectedValue values**.
 
-## 5. Parameterized query: dữ liệu không được biến thành SQL
+## 5. Parameterized Queries: Data Must Never Become SQL
 
-### 5.1. Truy vấn không an toàn và truy vấn an toàn
+### 5.1. Unsafe vs. Safe Queries
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 String sql = "SELECT id FROM orders WHERE tenant_id = '"
@@ -233,7 +233,7 @@ Statement statement = connection.createStatement();
 ResultSet rows = statement.executeQuery(sql);
 ~~~
 
-**Đúng:**
+**Right:**
 
 ~~~java
 String sql = """
@@ -246,31 +246,31 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setString(2, requestedStatus);
     try (ResultSet rs = statement.executeQuery()) {
         while (rs.next()) {
-            // Ánh xạ cột thành DTO; không log giá trị nhạy cảm.
+            // Map columns to DTO; do not log sensitive values.
         }
     }
 }
 ~~~
 
-Bind cả trustedTenantId đã phân quyền và requestedStatus đã validate. **Dấu ? là value, không phải tên cột/bảng hoặc WHERE**.
+Bind both the authorized trustedTenantId and validated requestedStatus. **? represents a value, not a column/table name or WHERE clause**.
 
-Không dùng helper tự thay placeholder bằng nối chuỗi; giữ cấu trúc SQL cố định, tránh tự escape theo dialect.
+Avoid custom helpers that substitute placeholders via string concatenation; keep SQL structure fixed and avoid hand-escaping per dialect.
 
-### 5.2. Một PreparedStatement không cứu được phần SQL nối trước đó
+### 5.2. A PreparedStatement Cannot Rescue Earlier SQL Concatenation
 
 ~~~java
-// Nguy hiểm: orderBy đến từ query parameter rồi nối trực tiếp.
+// Dangerous: orderBy comes from a query parameter and is concatenated directly.
 String sql = "SELECT id FROM orders WHERE tenant_id = ? ORDER BY "
         + orderBy;
 PreparedStatement ps = connection.prepareStatement(sql);
 ps.setObject(1, trustedTenantId);
 ~~~
 
-**Bind tenant chưa cứu ORDER BY**. Dấu ? là value, không phải identifier; dùng **server-side allowlist** (phần 6).
+**Binding tenant does not save ORDER BY**. ? represents a value, not an identifier; use a **server-side allowlist** (Section 6).
 
-### 5.3. JPA/Hibernate không tự làm native SQL ghép chuỗi an toàn
+### 5.3. JPA/Hibernate Does Not Automatically Make Concatenated Native SQL Safe
 
-**Đúng với bind parameter:**
+**Correct with bound parameters:**
 
 ~~~java
 TypedQuery<OrderEntity> query = entityManager.createQuery(
@@ -281,7 +281,7 @@ query.setParameter("tenant", trustedTenantId);
 query.setParameter("status", status);
 ~~~
 
-**Sai nếu ghép raw JPQL/native query:**
+**Wrong when concatenating raw JPQL/native queries:**
 
 ~~~java
 String jpql = "select o from OrderEntity o where o.note = '"
@@ -289,20 +289,20 @@ String jpql = "select o from OrderEntity o where o.note = '"
 entityManager.createQuery(jpql, OrderEntity.class);
 ~~~
 
-**ORM không loại injection** khi nối raw JPQL/native SQL/ORDER BY. Dùng named parameters, Criteria/Querydsl với binding và allowlist sort; **@Query** cũng phải bind values.
+**ORMs do not eliminate injection** when concatenating raw JPQL/native SQL/ORDER BY. Use named parameters, Criteria/Querydsl with binding, and allowlisted sorting; **@Query** must also bind values.
 
-## 6. Truy vấn động an toàn với Spring NamedParameterJdbcTemplate
+## 6. Safe Dynamic Queries with Spring NamedParameterJdbcTemplate
 
-Ví dụ tìm order theo tenant, status, ghi chú; sắp xếp **createdAt/totalMinorUnit**, asc/desc, giới hạn 100. **ORDER BY là cú pháp động**, không bind như value.
+Example: search orders by tenant, status, and note; sort by **createdAt/totalMinorUnit**, asc/desc, limit 100. **ORDER BY is dynamic syntax**, not bindable as a value.
 
-Chiến lược đúng:
+Proper strategy:
 
-1. **Value** như tenantId, status, pattern, limit được **bind**.
-2. **Identifier / SQL keyword** như tên cột và ASC/DESC được chọn từ **allowlist hằng**.
-3. **Cấu trúc điều kiện** được bật/tắt bằng nhánh code do server kiểm soát; không chèn nguyên đoạn WHERE do caller gửi.
-4. Kết quả phải có **sort tie-breaker duy nhất** như id để thứ tự ổn định khi nhiều bản ghi trùng created_at.
+1. **Values** such as tenantId, status, pattern, and limit are **bound**.
+2. **Identifiers / SQL keywords** such as column names and ASC/DESC are chosen from a **constant allowlist**.
+3. **Conditional clauses** are toggled by server-controlled code branches; never insert caller-supplied WHERE fragments directly.
+4. Results must include a **unique sort tie-breaker** such as id so ordering stays deterministic when multiple records share created_at.
 
-### 6.1. Repository hoàn chỉnh ở mức minh họa
+### 6.1. Complete Illustrative Repository
 
 ~~~java
 import java.util.List;
@@ -320,7 +320,7 @@ class OrderSearchRepository {
     }
 
     List<OrderDto> findForTenant(UUID tenantId, OrderSearch filter) {
-        // Đây là các chuỗi do server định nghĩa, không phải raw input.
+        // These are server-defined strings, never raw input.
         String sortColumn = switch (filter.sort()) {
             case createdAt -> "created_at";
             case totalMinorUnit -> "total_minor_unit";
@@ -370,29 +370,29 @@ class OrderSearchRepository {
 }
 ~~~
 
-**Giả định:** PostgreSQL với id/tenant_id UUID, status, note, total_minor_unit, created_at. **LIMIT :limit**, **ESCAPE '!'** phụ thuộc dialect. Cần DTO phần 3, datasource/transaction; production bổ sung pagination và EXPLAIN.
+**Assumptions:** PostgreSQL with UUID id/tenant_id, status, note, total_minor_unit, created_at. **LIMIT :limit** and **ESCAPE '!'** depend on the dialect. Requires Section 3 DTOs, datasource/transactions; production adds pagination and EXPLAIN.
 
-**Đặc điểm:** ORDER BY chỉ nối literals từ switch, mọi request values được bind. LIKE **escapeLike** biến %, _, ! thành literal; binding riêng chống SQL injection. **LOWER(note)** và pattern bắt đầu % có thể tốn query cost, cần index/trigram/full-text phù hợp và giới hạn thời gian/kích thước.
+**Characteristics:** ORDER BY concatenates only switch literals, while all request values are bound. LIKE **escapeLike** turns %, _, and ! into literals; separate binding prevents SQL injection. **LOWER(note)** and leading-% patterns can incur high query cost, requiring suitable indexes/trigrams/full-text search plus time/size caps.
 
-### 6.2. Tại sao không dùng regex để “lọc SQL”?
+### 6.2. Why Not Use Regex to "Filter SQL"?
 
-**O'Connor** hay **' OR 1=1 --** vẫn là dữ liệu của pattern. Không cần cấm dấu nháy, miễn SQL **không diễn giải data thành code**.
+**O'Connor** or **' OR 1=1 --** can still be valid pattern data. There is no need to forbid quotes as long as SQL **never interprets data as code**.
 
-### 6.3. ORDER BY, bảng, cột và hướng truy vấn không bind được
+### 6.3. ORDER BY, Tables, Columns, and Directions Cannot Be Bound
 
 ~~~java
-// Không an toàn:
+// Unsafe:
 String sql = "SELECT * FROM orders ORDER BY " + sortFromRequest;
 
-// Cũng không đúng mong đợi: dấu ? là value, không phải tên cột.
+// Also does not work as expected: ? is a value, not a column name.
 String sql2 = "SELECT * FROM orders ORDER BY ?";
 ~~~
 
-Tên bảng, cột, operator, JSON path hay sort direction dùng **enum/allowlist**; đầu vào ngoài danh sách trả **400**. Giới hạn sort keys và thêm tie-breaker duy nhất.
+Table names, columns, operators, JSON paths, or sort directions use **enums/allowlists**; out-of-list inputs return **400**. Limit sort keys and add a unique tie-breaker.
 
-### 6.4. Danh sách IN, truy vấn tùy chọn và batch
+### 6.4. IN Lists, Optional Queries, and Batches
 
-Danh sách **status IN (...)** cần một placeholder cho mỗi value theo thư viện hoặc dùng tính năng binding collection. Với Spring **NamedParameterJdbcTemplate**:
+**status IN (...)** lists require one placeholder per value depending on the library, or collection binding support. With Spring **NamedParameterJdbcTemplate**:
 
 ~~~java
 String sql = "SELECT id FROM orders "
@@ -403,76 +403,76 @@ var params = new MapSqlParameterSource()
 var ids = jdbc.queryForList(sql, params, UUID.class);
 ~~~
 
-NamedParameterJdbcTemplate **mở rộng list thành placeholders** và bind từng value. Kiểm tra list rỗng/giới hạn tham số; không nối từng phần tử vào SQL.
+NamedParameterJdbcTemplate **expands the list into placeholders** and binds each value. Check for empty lists/parameter limits; never concatenate elements into SQL.
 
-## 7. Validation không thay quyền theo tài nguyên/tenant
+## 7. Validation Does Not Replace Resource/Tenant Authorization
 
-Ví dụ query của repository luôn có điều kiện **tenant_id = :tenantId**, nhưng nếu giá trị tenantId lại được lấy trực tiếp từ query của caller thì vấn đề BOLA vẫn tồn tại:
+Even if the repository query always includes **tenant_id = :tenantId**, if tenantId comes directly from the caller's query, BOLA remains:
 
 ~~~java
-// Sai: caller tự chọn tenant mà server không kiểm quyền.
+// Wrong: caller chooses tenant without server authorization check.
 UUID tenantId = UUID.fromString(request.getParameter("tenantId"));
 return repository.findForTenant(tenantId, filter);
 ~~~
 
-**Đúng:** service lấy identity từ **Spring Security**, ánh xạ và xác minh membership tenant trước khi gọi repository. Có thể thêm Postgres RLS phòng vệ nhiều lớp, không thay quyền ở application.
+**Right:** the service obtains identity from **Spring Security**, maps it, and verifies tenant membership before calling the repository. Postgres RLS can add defense-in-depth, without replacing application-level authorization.
 
-### 7.1. Truy vấn đúng cú pháp vẫn có thể lộ dữ liệu
+### 7.1. Syntactically Valid Queries Can Still Leak Data
 
-PreparedStatement **không chặn** thiếu tenant filter, DTO lộ field, mass assignment, race hay DB account có quyền quá rộng.
+PreparedStatement **does not stop** missing tenant filters, DTO field leaks, mass assignment, race conditions, or overly privileged DB accounts.
 
-Áp **DB least privilege**, DTO tách biệt, transaction/constraints và authorization; truy cập ngoài quyền trả **403/404**, không phải 200.
+Apply **DB least privilege**, separate DTOs, transactions/constraints, and authorization; unauthorized access returns **403/404**, not 200.
 
-## 8. Injection ngoài SQL: cùng nguyên lý, khác cơ chế
+## 8. Injection Beyond SQL: Same Principle, Different Mechanisms
 
-**Parameterization phải phù hợp ngữ cảnh đích.** Một PreparedStatement chỉ bảo vệ SQL query, không bảo vệ HTML, shell, log hay template expression.
+**Parameterization must match the target context.** A PreparedStatement protects only SQL queries, not HTML, shells, logs, or template expressions.
 
-| Kiểu rủi ro | Mẫu nguy hiểm | Cách phòng ngừa |
+| Risk type | Dangerous pattern | Prevention |
 | --- | --- | --- |
-| **SQL/JPQL injection** | Nối q vào WHERE, sort vào ORDER BY. | Bind values + allowlist identifiers. |
-| **NoSQL injection** | Nhận raw Mongo query JSON từ client rồi thực thi. | Xây DSL/schema typed, cố định operator, bind dữ liệu; giới hạn filter. |
-| **OS command injection** | Ghép tên file/input vào lệnh qua shell. | Tránh shell; dùng API thư viện và ProcessBuilder với argv riêng, allowlist chương trình/options. |
-| **Template/expression injection** | Đánh giá biểu thức Thymeleaf/SpEL do client cung cấp. | Không evaluate template/expression từ input; dùng template tin cậy, dữ liệu chỉ là biến. |
-| **Cross-site scripting (XSS)** | Render ghi chú order thành HTML không escape. | Output encoding **đúng HTML/JS/URL context**, sanitizer nếu chủ đích cho rich HTML, CSP bổ trợ. |
-| **CRLF/log/header injection** | Ghi raw newline/token vào log hoặc HTTP header. | Validate cấu trúc header, giới hạn, structured logging/redaction, thư viện HTTP an toàn. |
-| **Path traversal** | Ghép tên file client vào đường dẫn lưu. | Storage key do server cấp, canonical path confinement, allowlist file types. |
-| **SSRF** | API nhận URL rồi server gọi HTTP trực tiếp. | Allowlist origins, chặn private/link-local targets, kiểm redirect và DNS rebinding theo threat model. |
+| **SQL/JPQL injection** | Concatenating q into WHERE, sort into ORDER BY. | Bind values + allowlist identifiers. |
+| **NoSQL injection** | Accepting raw Mongo query JSON from clients and executing it. | Build typed DSL/schema, fix operators, bind data; restrict filters. |
+| **OS command injection** | Concatenating filenames/input into a shell command. | Avoid shells; use library APIs and ProcessBuilder with separate argv, allowlist executables/options. |
+| **Template/expression injection** | Evaluating client-supplied Thymeleaf/SpEL expressions. | Never evaluate templates/expressions from input; use trusted templates, pass data only as variables. |
+| **Cross-site scripting (XSS)** | Rendering order notes into HTML unescaped. | Output encoding **matching HTML/JS/URL context**, sanitizer if rich HTML is intentional, CSP as defense-in-depth. |
+| **CRLF/log/header injection** | Writing raw newlines/tokens into logs or HTTP headers. | Validate header structure, enforce limits, structured logging/redaction, safe HTTP libraries. |
+| **Path traversal** | Concatenating client filenames into storage paths. | Server-generated storage keys, canonical path confinement, allowlisted file types. |
+| **SSRF** | API accepts URLs and server makes direct HTTP requests. | Allowlist origins, block private/link-local targets, guard redirects and DNS rebinding per threat model. |
 
-**Phòng chống injection không phải một hàm sanitize dùng chung.** Ví dụ HTML escaping dấu nháy trước khi lưu xuống DB có thể làm sai dữ liệu; SQL binding mới là việc phải làm khi truy vấn. Dữ liệu được giữ **nguyên ngữ nghĩa hợp lệ ở storage** và được encode **khi đặt vào từng output context**. Nếu người dùng được nhập HTML rich-text, sanitizer theo HTML policy là vấn đề riêng.
+**Injection prevention is not a single shared sanitize function.** For instance, HTML-escaping quotes before storing in the DB corrupts data; SQL binding is what belongs at query time. Data is stored with **intact valid semantics** and encoded **when placed into each output context**. If users can submit rich-text HTML, policy-based HTML sanitization is a separate concern.
 
-### 8.1. Canonicalization và nhiều tầng decode
+### 8.1. Canonicalization and Multi-Layer Decoding
 
-Gateway có thể URL-decode, framework lại xử lý path/query; nếu code chủ động decode thêm lần nữa, một ký tự đã percent-encoded có thể đổi nghĩa sau khi validation. **Chọn một canonical representation**, chỉ decode tại lớp được xác định và validation trên giá trị thực được sử dụng. Tránh blacklist biểu thức URL trước khi decode rồi cho một lớp sau decode lần nữa.
+Gateways may URL-decode, and frameworks process paths/queries again; if code explicitly decodes once more, a percent-encoded character can change meaning after validation. **Choose one canonical representation**, decode only at a defined layer, and validate the exact value actually used. Avoid blacklisting URL patterns before decoding and then decoding again downstream.
 
-Unicode normalization và so khớp case cũng phải theo chính sách từng field; đừng tự chuyển toàn bộ input thành ASCII hay bỏ dấu tiếng Việt. Với filename, path và URL, canonicalization còn có các ranh giới filesystem/network riêng, không chỉ kiểm độ dài.
+Unicode normalization and case matching must follow per-field policies; never blindly strip inputs to ASCII or remove Vietnamese diacritics. For filenames, paths, and URLs, canonicalization also involves filesystem/network boundaries beyond length checks.
 
-### 8.2. Định dạng output và security headers
+### 8.2. Output Formatting and Security Headers
 
-JSON API cần trả đúng **Content-Type: application/json** hoặc **application/problem+json** và không render dữ liệu thành HTML tùy ý. Nếu frontend nhúng note vào DOM, vẫn cần output encoding theo context hoặc HTML sanitizer phù hợp. **CORS, Content-Security-Policy và X-Content-Type-Options** chỉ bổ trợ, không thay parameterized query hay authorization.
+JSON APIs must return proper **Content-Type: application/json** or **application/problem+json** and never render arbitrary data as HTML. If the frontend embeds notes into the DOM, context-appropriate output encoding or HTML sanitization is still needed. **CORS, Content-Security-Policy, and X-Content-Type-Options** are supporting layers, not replacements for parameterized queries or authorization.
 
-## 9. Kiểm thử ở cả HTTP, repository và DB thật
+## 9. Testing Across HTTP, Repository, and Real DB
 
-### 9.1. Ma trận kiểm thử
+### 9.1. Test Matrix
 
-| ID | Dữ liệu/kịch bản | Kết quả cần chứng minh |
+| ID | Input/scenario | Outcome to prove |
 | --- | --- | --- |
-| V01 | POST thiếu totalMinorUnit hoặc customerId | **400**, không tạo order. |
-| V02 | POST totalMinorUnit âm/giá trị quá lớn | **400/422** theo contract, không tràn kiểu số/ghi dữ liệu. |
-| V03 | GET status không thuộc enum hoặc sort không có trong allowlist | **400**, không xây SQL từ raw input. |
-| V04 | GET limit=0/101 hoặc không phải số | **400**, không quét toàn DB. |
-| V05 | q chứa dấu nháy và chuỗi **' OR 1=1 --** | Giá trị chỉ là literal tìm kiếm; không mở rộng WHERE. |
-| V06 | q chứa **%**, **_**, **!** | Tìm đúng ký tự literal theo contract, không biến thành wildcard. |
-| V07 | Cùng actor, hai tenant khác nhau có dữ liệu trùng | API chỉ trả order của tenant được phép. |
-| V08 | Actor đổi tenantId ở query/header | Không vượt phân quyền dù truy vấn bind an toàn. |
-| V09 | Dữ liệu note từng chứa dấu nháy được lưu rồi dùng lại trong dynamic query | Không phát sinh **second-order SQL injection**. |
-| V10 | SQL syntax lỗi hoặc DB mất kết nối | Trả lỗi server an toàn; không trả SQL, stack trace, token. |
-| V11 | 100 request cùng tạo dữ liệu trùng unique key | DB constraints/transaction giải quyết race. |
-| V12 | Input rất dài, body lớn, LIKE pattern tìm rộng | Giới hạn kích thước, thời gian, query cost và quota. |
-| V13 | Path traversal/CRLF/URL ngoài allowlist ở tính năng khác | Từ chối tại trust boundary riêng, không dùng SQL sanitizer chung. |
+| V01 | POST missing totalMinorUnit or customerId | **400**, no order created. |
+| V02 | POST negative/oversized totalMinorUnit | **400/422** per contract, no numeric overflow/write. |
+| V03 | GET status outside enum or sort outside allowlist | **400**, no SQL built from raw input. |
+| V04 | GET limit=0/101 or non-numeric | **400**, no full-DB scan. |
+| V05 | q contains quotes and **' OR 1=1 --** | Treated strictly as search literal; does not expand WHERE. |
+| V06 | q contains **%**, **_**, **!** | Matches literal characters per contract, not wildcards. |
+| V07 | Same actor, two different tenants with matching data | API returns only orders of the authorized tenant. |
+| V08 | Actor alters tenantId in query/header | Cannot bypass authorization even with safe query binding. |
+| V09 | Note containing quotes saved and later reused in dynamic query | No **second-order SQL injection**. |
+| V10 | SQL syntax error or DB connection loss | Safe server error; never leaks SQL, stack trace, or tokens. |
+| V11 | 100 requests concurrently creating duplicate unique keys | DB constraints/transactions resolve races. |
+| V12 | Very long input, large body, broad LIKE pattern | Size, time, query cost, and quota limits hold. |
+| V13 | Path traversal/CRLF/non-allowlisted URL in other features | Rejected at each trust boundary, no generic SQL sanitizer used. |
 
-### 9.2. MockMvc: validation và sort không hợp lệ
+### 9.2. MockMvc: Validation and Invalid Sort
 
-Ví dụ test với **Spring Boot + Spring Security Test**:
+Example test with **Spring Boot + Spring Security Test**:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -517,11 +517,11 @@ class OrdersInputIT {
 }
 ~~~
 
-**Điều kiện chạy:** cần ứng dụng có cấu hình SecurityFilterChain, service/repository, datasource fixture, **spring-security-test** và validation provider. **jwt() tạo Authentication giả**, không kiểm JWT signature/issuer/audience; các kiểm tra đó cần security integration tests riêng. Nếu API không dùng JWT hoặc không có scope orders.read, điều chỉnh fixture theo contract thật. Test validation **chưa chứng minh SQL parameterization**, vì một endpoint trả 400 cho sort xấu vẫn có thể nối chuỗi q vào SQL ở nhánh khác.
+**Prerequisites:** requires an application configured with SecurityFilterChain, service/repository, datasource fixtures, **spring-security-test**, and a validation provider. **jwt() creates a mock Authentication** and does not verify JWT signatures/issuer/audience; those checks need separate security integration tests. If the API does not use JWT or lacks the orders.read scope, adjust fixtures to match the real contract. Validation tests **do not prove SQL parameterization**, since an endpoint returning 400 for bad sort could still concatenate q into SQL on another branch.
 
-### 9.3. Test repository chống SQL injection và lọt tenant
+### 9.3. Repository Tests for SQL Injection and Tenant Leaks
 
-Một integration test dùng **PostgreSQL thật hoặc Testcontainers PostgreSQL** nên chuẩn bị:
+An integration test using **real PostgreSQL or Testcontainers PostgreSQL** should prepare:
 
 ~~~text
 tenant A:
@@ -531,24 +531,24 @@ tenant B:
   id=B1, status=CREATED, note="tenant-secret"
 ~~~
 
-Sau đó chạy repository/API với tenant A:
+Then execute repository/API calls for tenant A:
 
-1. **q = "O'Connor"** → tìm được A1, không lỗi SQL.
-2. **q = "' OR 1=1 --"** → không trả B1 hoặc tất cả orders; nếu fixture không có note literal này thì kết quả rỗng.
-3. **q = "%"** → tìm A2 theo ký tự phần trăm literal, không tự trả A1.
-4. **q = "_"** → chỉ match ghi chú chứa dấu gạch dưới literal, không biến thành wildcard một ký tự.
-5. **sort=totalMinorUnit, direction=asc** → đúng thứ tự, tie-break bằng id; query vẫn giới hạn tenant và limit.
-6. **Sai tenant** hoặc actor không có quyền → 403/404 trước truy vấn hoặc repository chỉ thấy dữ liệu tenant được phép; không dựa vào q/SQL binding làm authorization.
+1. **q = "O'Connor"** → finds A1, no SQL error.
+2. **q = "' OR 1=1 --"** → does not return B1 or all orders; if fixtures have no such literal note, result is empty.
+3. **q = "%"** → finds A2 matching literal percent character, does not match A1.
+4. **q = "_"** → matches only notes containing a literal underscore, not acting as a single-character wildcard.
+5. **sort=totalMinorUnit, direction=asc** → proper ordering, tie-broken by id; query remains scoped by tenant and limit.
+6. **Wrong tenant** or unauthorized actor → 403/404 before query or repository sees only permitted tenant data; never rely on q/SQL binding as authorization.
 
-Đừng chỉ kiểm HTTP status 200: phải xác minh **ID và tenant các hàng trả về**, số hàng và nội dung DB không bị thay đổi. Bài này không yêu cầu chạy Gradle/Testcontainers trong STEP 4; danh sách là kịch bản cần hiện thực khi bước kiểm thử dự án được cho phép.
+Do not check only HTTP status 200: verify **the IDs and tenants of returned rows**, row counts, and unchanged DB contents. This lesson does not require running Gradle/Testcontainers in STEP 4; this list describes scenarios to implement when project testing is permitted.
 
-### 9.4. Kiểm thử hiệu năng và giới hạn chi phí
+### 9.4. Performance and Cost-Limit Testing
 
-Parameterized query vẫn có thể bị lạm dụng: pattern tìm kiếm rộng với leading wildcard, limit lớn, nested JSON, nhiều request đồng thời hoặc query chậm. Dùng **query timeout, connection pool limits, rate limiting, index phù hợp, phân trang và EXPLAIN** trên tập dữ liệu đại diện. Đừng đưa input, token hoặc raw SQL chứa dữ liệu nhạy cảm vào log/metric; log **query template**, route template, duration, status/error code và request ID.
+Parameterized queries can still be abused: broad search patterns with leading wildcards, large limits, deeply nested JSON, high concurrency, or slow queries. Use **query timeouts, connection pool limits, rate limiting, proper indexes, pagination, and EXPLAIN** on representative datasets. Never put sensitive input, tokens, or raw SQL containing sensitive data into logs/metrics; log **query templates**, route templates, duration, status/error codes, and request IDs.
 
-## 10. Bài tập: API tìm kiếm đơn hàng đa tenant
+## 10. Exercise: Multi-Tenant Order Search API
 
-**Tình huống:** endpoint GET /api/orders nhận q, sort, direction và limit; trước đây đội ngũ viết:
+**Scenario:** endpoint GET /api/orders accepts q, sort, direction, and limit; previously the team wrote:
 
 ~~~java
 String sql = "SELECT id FROM orders WHERE tenant_id = '"
@@ -557,23 +557,23 @@ String sql = "SELECT id FROM orders WHERE tenant_id = '"
     + "%' ORDER BY " + request.getParameter("sort");
 ~~~
 
-Một reviewer đề nghị xóa mọi dấu nháy trong q và kiểm q không chứa chữ **DROP**. Người khác cho rằng chỉ thay tenantId và q bằng dấu ? là đủ, dù **sort** vẫn nối chuỗi. Cả hai đề xuất đều chưa hoàn chỉnh.
+One reviewer suggested stripping all quotes from q and checking that q does not contain **DROP**. Another claimed replacing tenantId and q with ? is sufficient, even though **sort** remains concatenated. Both proposals are incomplete.
 
-**Yêu cầu:** (1) Nêu các lỗ hổng riêng biệt trong đoạn code. (2) Đề xuất DTO validation cho q/sort/limit. (3) Thiết kế SQL dùng value binding và allowlist ORDER BY. (4) Xử lý LIKE để % và _ là ký tự literal khi yêu cầu tìm chính xác. (5) Nêu cách lấy tenantId tin cậy. (6) Viết bốn test chứng minh không mở rộng WHERE, không lọt tenant, không gây lỗi khi có dấu nháy và giới hạn limit.
+**Requirements:** (1) Identify the distinct vulnerabilities in the snippet. (2) Propose DTO validation for q/sort/limit. (3) Design SQL using value binding and allowlisted ORDER BY. (4) Handle LIKE so % and _ act as literals when exact matching is required. (5) Explain how to obtain a trusted tenantId. (6) Write four tests proving WHERE cannot be expanded, tenants cannot leak, quotes cause no error, and limit is bounded.
 
-**Hướng giải:** tenantId không lấy trực tiếp từ query; lấy từ principal và authorization policy. q được giới hạn độ dài, **không cấm dấu nháy nếu nghiệp vụ cho phép**; bind trong LIKE với escaping %, _, ký tự escape. sort/direction dùng enum map sang SQL literal hằng. limit là số nguyên 1–100 và được bind. Test fixture có ít nhất hai tenant, ghi chú chứa dấu nháy/wildcard, một payload giống SQL và input sort không thuộc allowlist. Bổ sung DB least privilege và runtime timeout để giảm tác động nếu vẫn có một đường lỗi.
+**Solution guide:** tenantId is never taken directly from the query; obtain it from principal and authorization policy. q is length-bounded, **without forbidding quotes if business rules allow them**; bind inside LIKE while escaping %, _, and the escape character. sort/direction use enums mapped to constant SQL literals. limit is an integer 1–100 and bound. Test fixtures have at least two tenants, notes containing quotes/wildcards, a SQL-like payload, and a non-allowlisted sort input. Add DB least privilege and runtime timeouts to limit impact if any bug remains.
 
-## 11. Checklist trước khi phát hành
+## 11. Pre-Release Checklist
 
-- [ ] Mọi path/query/body/header có **hợp đồng kiểu, miền, độ dài và giới hạn tài nguyên** phù hợp.
-- [ ] Bean Validation chỉ lo hình dạng/constraint đơn giản; service kiểm **business rules, ownership, tenant**.
-- [ ] Các giá trị trong SQL/JPQL/native query **được bind**, không nối chuỗi dù đã validate.
-- [ ] ORDER BY, tên cột, bảng, operator và query structure động lấy từ **allowlist server-side**.
-- [ ] LIKE search phân biệt bind tham số với **escape ký tự wildcard** theo DB dialect.
-- [ ] IN/list filters có số phần tử tối đa; transaction/DB constraints bảo vệ concurrent writes.
-- [ ] Tài khoản DB **least privilege**; query tenant scope và field exposure được kiểm tra.
-- [ ] Không log token, raw sensitive values, SQL errors hay stack traces cho client.
-- [ ] 400/415/422, 401/403/404 và 409/412 được map đúng contract/Problem Details.
-- [ ] Test HTTP + repository trên DB thật, bao gồm payload giống injection, dữ liệu lưu trước, tenant khác và hiệu năng.
+- [ ] Every path/query/body/header has an appropriate **type, range, length, and resource-limit contract**.
+- [ ] Bean Validation handles only shape/simple constraints; services enforce **business rules, ownership, and tenant**.
+- [ ] Values in SQL/JPQL/native queries **are bound**, never concatenated even after validation.
+- [ ] Dynamic ORDER BY, column names, tables, operators, and query structures come from a **server-side allowlist**.
+- [ ] LIKE searches combine parameter binding with **wildcard character escaping** per DB dialect.
+- [ ] IN/list filters cap element counts; transactions/DB constraints protect concurrent writes.
+- [ ] DB account has **least privilege**; tenant query scoping and field exposure are verified.
+- [ ] No tokens, raw sensitive values, SQL errors, or stack traces logged or returned to clients.
+- [ ] 400/415/422, 401/403/404, and 409/412 map cleanly to the contract/Problem Details.
+- [ ] HTTP + repository tests against a real DB cover injection-like payloads, stored data, other tenants, and performance.
 
-**Kết luận:** an toàn trước injection đến từ **tách cú pháp khỏi dữ liệu tại điểm thực thi**, không phải cấm một vài ký tự. **Validation** giúp xác định input hợp đồng, **parameterized query** giữ values là values, **allowlist** bảo vệ những vị trí SQL không bind được, và **domain authorization + least privilege + kiểm thử DB** ngăn việc một truy vấn đúng cú pháp vẫn làm lộ hoặc sửa tài nguyên ngoài quyền.
+**Conclusion:** protection against injection comes from **separating syntax from data at execution time**, not banning a handful of characters. **Validation** enforces contract inputs, **parameterized queries** keep values as values, **allowlists** protect unbindable SQL positions, and **domain authorization + least privilege + DB testing** prevent a syntactically valid query from exposing or modifying unauthorized resources.

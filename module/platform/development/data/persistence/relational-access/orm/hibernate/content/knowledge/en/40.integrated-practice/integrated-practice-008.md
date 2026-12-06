@@ -1,32 +1,32 @@
-# Nhập dữ liệu theo lô với batching, flush, clear và khả năng chạy lại
+# Importing Batch Data with Batching, Flush, Clear, and Restartability
 
-Một job import có thể phải ghi hàng trăm nghìn hoặc hàng triệu bản ghi vào database. Nếu mỗi entity được persist rồi commit riêng, ứng dụng tạo rất nhiều round-trips, transaction overhead và áp lực lên connection pool. Nếu giữ tất cả entities trong một persistence context tới cuối job, heap có thể tăng liên tục và Hibernate phải quản lý lượng lớn managed state.
+An import job may have to write hundreds of thousands or millions of records into a database. If each entity is persisted and committed individually, the application generates excessive round-trips, transaction overhead, and pressure on the connection pool. If all entities are held in one persistence context until the end of the job, heap usage can climb continuously and Hibernate must track huge amounts of managed state.
 
-Để xử lý workload này, cần kết hợp đúng bốn cơ chế:
+To handle this workload, four mechanisms must work together properly:
 
-- **JDBC batching** gom nhiều câu INSERT/UPDATE/DELETE tương thích vào một batch để giảm số lần gửi statement tới database.
-- **Chunking** chia input thành các nhóm hữu hạn, ví dụ 500 hoặc 1.000 records mỗi chunk.
-- **flush()** yêu cầu Hibernate đồng bộ các thay đổi đang chờ trong persistence context xuống JDBC.
-- **clear()** detach các entities khỏi persistence context để giảm memory và dirty-checking overhead.
+- **JDBC batching** groups compatible INSERT/UPDATE/DELETE statements into a batch to reduce statement round-trips to the database.
+- **Chunking** splits the input into finite groups, such as 500 or 1,000 records per chunk.
+- **`flush()`** tells Hibernate to synchronize pending changes in the persistence context to JDBC.
+- **`clear()`** detaches entities from the persistence context to reduce memory and dirty-checking overhead.
 
-Một job chạy bền vững còn cần **transaction boundary, checkpoint, idempotency và retry policy**. Batching làm thao tác ghi nhanh hơn; nó không tự bảo đảm job có thể chạy lại an toàn khi process chết giữa chừng.
+A resilient job also needs **transaction boundaries, checkpoints, idempotency, and a retry policy**. Batching speeds up writes; it does not by itself guarantee the job can safely restart when a process dies mid-run.
 
-Bài thuộc chương **Thực hành tổng hợp** của Data Persistence Relational Access ORM Hibernate. Ta sẽ thiết kế một pipeline import có thể vận hành được: đọc dữ liệu, validate, ghi theo chunk, flush/clear, commit, lưu tiến độ, xử lý lỗi và tiếp tục từ checkpoint.
+This lesson belongs to the **Integrated Practice** chapter of Data Persistence Relational Access ORM Hibernate. We will design an operational import pipeline: reading data, validating, writing in chunks, flushing/clearing, committing, saving progress, handling errors, and resuming from a checkpoint.
 
 ---
 
-## 1. Bốn khái niệm cần tách biệt
+## 1. Four concepts to keep distinct
 
-| Cơ chế | Giải quyết vấn đề | Không tự giải quyết |
+| Mechanism | Solves | Does not automatically solve |
 | --- | --- | --- |
-| JDBC batching | Giảm round-trips khi nhiều statements có thể được gom | Không giảm số entity cần hydrate; không chia transaction |
-| Chunking | Giới hạn số records xử lý trong một đơn vị công việc | Không tự bật JDBC batching |
-| flush() | Gửi pending ORM changes xuống JDBC/database trong transaction hiện tại | Không commit transaction, không giải phóng persistence context |
-| clear() | Detach toàn bộ managed entities khỏi persistence context | Không commit, không xóa dữ liệu DB, không đóng transaction |
-| Checkpoint | Ghi nhận tiến độ đã hoàn thành để restart | Không tự làm một chunk idempotent |
-| Idempotency | Cho phép xử lý lại cùng input mà không tạo sai dữ liệu | Không tự xác định điểm restart |
+| JDBC batching | Reduces round-trips when statements can be grouped | Does not reduce entities to hydrate; does not split transactions |
+| Chunking | Bounds the number of records processed per unit of work | Does not automatically enable JDBC batching |
+| `flush()` | Sends pending ORM changes down to JDBC/database in the current transaction | Does not commit the transaction; does not free the persistence context |
+| `clear()` | Detaches all managed entities from the persistence context | Does not commit, delete DB data, or close the transaction |
+| Checkpoint | Records completed progress for restart | Does not automatically make a chunk idempotent |
+| Idempotency | Allows reprocessing the same input without corrupting data | Does not determine the restart point by itself |
 
-Ví dụ:
+Example:
 
 ~~~java
 for (int i = 0; i < records.size(); i++) {
@@ -39,55 +39,55 @@ for (int i = 0; i < records.size(); i++) {
 }
 ~~~
 
-Đoạn code trên giới hạn số managed entities được giữ trong persistence context. Tuy nhiên, nếu không cấu hình Hibernate/JDBC batching, 500 lần persist vẫn có thể tạo 500 INSERT executions riêng. Nếu method chỉ commit ở cuối, toàn bộ records vẫn nằm trong một transaction dài.
+The snippet above bounds the number of managed entities kept in the persistence context. However, without Hibernate/JDBC batching configured, 500 `persist` calls can still emit 500 individual INSERT executions. If the method only commits at the end, all records still sit inside one long transaction.
 
-Một pipeline hoàn chỉnh cần quyết định riêng:
+A complete pipeline must decide separately:
 
-1. Batch size cho JDBC.
-2. Chunk size cho bộ nhớ và transaction.
-3. Thời điểm flush/clear.
-4. Transaction commit boundary.
-5. Checkpoint được cập nhật ở đâu.
-6. Khi lỗi, chunk được rollback hay ghi một phần.
-7. Khi restart, records đã xử lý được nhận diện thế nào.
+1. JDBC batch size.
+2. Chunk size for memory and transactions.
+3. When to flush/clear.
+4. Transaction commit boundaries.
+5. Where checkpoints are updated.
+6. On error, whether a chunk rolls back or writes partially.
+7. On restart, how already-processed records are identified.
 
-## 2. Phân biệt JDBC batch size và chunk size
+## 2. Distinguishing JDBC batch size and chunk size
 
-Hai con số thường giống nhau trong ví dụ đơn giản nhưng mang ý nghĩa khác nhau.
+These two numbers are often set identically in simple examples, yet they carry different meanings.
 
 ### 2.1. JDBC batch size
 
-JDBC batch size là số parameter sets/statements được gom trước khi driver gửi batch execution. Ví dụ Hibernate batch size 50 nghĩa là Hibernate có thể gom tối đa khoảng 50 statements tương thích trước khi execute batch; chi tiết phụ thuộc SQL shape, driver và thao tác flush.
+JDBC batch size is the number of parameter sets/statements grouped before the driver sends a batch execution. For example, Hibernate batch size 50 means Hibernate can group up to roughly 50 compatible statements before executing the batch; exact behavior depends on SQL shape, driver, and flush operations.
 
 ### 2.2. Chunk size
 
-Chunk size là số input records được xử lý trong một transaction/chunk. Ví dụ chunk size 1.000 nghĩa là job đọc, validate, ghi và commit tối đa 1.000 records trong một đơn vị công việc.
+Chunk size is the number of input records processed within a single transaction/chunk. For example, chunk size 1,000 means the job reads, validates, writes, and commits up to 1,000 records per unit of work.
 
-Một chunk 1.000 records có thể được gửi qua 20 JDBC batches nếu batch size là 50.
+One chunk of 1,000 records can be sent across 20 JDBC batches if the batch size is 50.
 
 \[
 \text{Batches per chunk} \approx
 \left\lceil\frac{\text{Chunk size}}{\text{JDBC batch size}}\right\rceil
 \]
 
-Công thức chỉ là ước lượng. Nếu các entity tạo SQL khác nhau, Hibernate có thể chia thành nhiều nhóm batch; inserts bị xen kẽ theo entity type cũng ảnh hưởng số batch thực tế.
+This formula is an approximation. If entities produce different SQL shapes, Hibernate may split them into multiple batch groups; interleaving inserts across entity types also affects the actual batch count.
 
-### 2.3. Ví dụ
+### 2.3. Example
 
-| Tham số | Giá trị |
+| Parameter | Value |
 | --- | ---: |
-| Tổng input | 100.000 records |
-| Chunk size | 1.000 records |
+| Total input | 100,000 records |
+| Chunk size | 1,000 records |
 | JDBC batch size | 50 statements |
-| Số chunks dự kiến | 100 |
-| Batches gần đúng mỗi chunk cho một SQL shape | 20 |
-| Tổng JDBC batch executions gần đúng | 2.000 |
+| Expected chunks | 100 |
+| Approximate batches per chunk for one SQL shape | 20 |
+| Approximate total JDBC batch executions | 2,000 |
 
-Không có một cặp số tối ưu cho mọi hệ thống. Batch size lớn có thể giảm round-trips nhưng tăng driver memory, thời gian giữ locks và giới hạn parameter. Chunk size lớn giảm số commits nhưng tăng transaction duration, rollback cost và memory.
+There is no single optimal pair of numbers for every system. Large batch sizes can cut round-trips while increasing driver memory, lock hold time, and hitting parameter limits. Large chunk sizes reduce commit count while increasing transaction duration, rollback cost, and memory.
 
-## 3. Kiến trúc một pipeline import có thể restart
+## 3. Architecture of a restartable import pipeline
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -106,18 +106,18 @@ flowchart TD
     R --> B
 ~~~
 
-Các bước cần có semantics rõ ràng:
+Each step needs clear semantics:
 
-- Input phải có thứ tự ổn định hoặc key nhận diện record.
-- Một chunk phải có transaction boundary được xác định.
-- Checkpoint chỉ phản ánh công việc đã commit.
-- Retry phải xử lý được trường hợp commit thành công nhưng worker chưa kịp ghi checkpoint.
-- Invalid records cần policy: fail cả chunk, reject từng record hay chuyển sang quarantine.
-- Job cần phân biệt RUNNING, COMPLETED, FAILED và RESTARTABLE states.
+- Input must have a stable order or record-identifying key.
+- A chunk must have a well-defined transaction boundary.
+- Checkpoints must reflect only committed work.
+- Retries must handle the case where commit succeeded but the worker died before saving the checkpoint.
+- Invalid records need a policy: fail the whole chunk, reject individual records, or quarantine.
+- Jobs need distinct `RUNNING`, `COMPLETED`, `FAILED`, and `RESTARTABLE` states.
 
-## 4. Cấu hình Hibernate JDBC batching
+## 4. Configuring Hibernate JDBC batching
 
-Với Hibernate, cấu hình phổ biến:
+With Hibernate, a common configuration is:
 
 ~~~properties
 hibernate.jdbc.batch_size=50
@@ -126,7 +126,7 @@ hibernate.order_updates=true
 hibernate.jdbc.batch_versioned_data=true
 ~~~
 
-Trong Spring Boot, cấu hình thường đặt dưới prefix Hibernate:
+In Spring Boot, settings are usually placed under the Hibernate prefix:
 
 ~~~properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
@@ -135,36 +135,36 @@ spring.jpa.properties.hibernate.order_updates=true
 spring.jpa.properties.hibernate.jdbc.batch_versioned_data=true
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Property | Tác dụng |
+| Property | Effect |
 | --- | --- |
-| jdbc.batch_size | Batch size mục tiêu cho JDBC statements |
-| order_inserts | Sắp xếp INSERT theo entity type/SQL shape để tăng khả năng gom batch |
-| order_updates | Sắp xếp UPDATE để gom batch và có thể giảm deadlock trong một số workload |
-| jdbc.batch_versioned_data | Cho phép batch các versioned statements khi driver row-count semantics phù hợp |
+| `jdbc.batch_size` | Target batch size for JDBC statements |
+| `order_inserts` | Sorts INSERTs by entity type/SQL shape to improve batch grouping |
+| `order_updates` | Sorts UPDATEs for batching and can reduce deadlocks in some workloads |
+| `jdbc.batch_versioned_data` | Allows batching versioned statements when driver row-count semantics are compatible |
 
-Tên property và behavior cần kiểm tra theo Hibernate version đang dùng. Spring Boot BOM quản lý Hibernate version; không copy cấu hình từ blog cũ mà chưa xác nhận provider hiện tại.
+Property names and behavior must be verified against the Hibernate version in use. The Spring Boot BOM manages the Hibernate version; do not copy settings from old blog posts without checking your current provider.
 
-### 4.1. Bắt đầu bằng batch size vừa phải
+### 4.1. Start with a moderate batch size
 
-Các giá trị 25, 50 hoặc 100 thường được dùng làm điểm benchmark ban đầu, không phải default tối ưu. Thử trên database, driver và network thực tế.
+Values such as 25, 50, or 100 are common starting benchmark points, not universal optimal defaults. Test on your real database, driver, and network.
 
-Batch size quá lớn có thể tăng memory trong driver, kéo dài statement execution, tăng lock duration, vượt parameter/packet limits, làm batch failure khó xác định record gây lỗi và không cải thiện throughput nếu DB đã bão hòa.
+Too large a batch size can increase driver memory, prolong statement execution, extend lock duration, exceed parameter/packet limits, make batch failures harder to pinpoint to a specific record, and fail to improve throughput if the DB is already saturated.
 
-### 4.2. Ordering có trade-off
+### 4.2. Ordering has trade-offs
 
-`hibernate.order_inserts=true` và `hibernate.order_updates=true` có thể tăng số statement cùng loại được gom vào batch. Hibernate có thể phải sắp xếp action queue trước khi thực thi, làm tăng CPU/memory nhỏ và thay đổi thứ tự SQL.
+`hibernate.order_inserts=true` and `hibernate.order_updates=true` increase the chance statements of the same type get grouped into batches. Hibernate has to sort action queues before execution, adding slight CPU/memory overhead and altering SQL order.
 
-Không dựa vào thứ tự INSERT/UPDATE ngẫu nhiên để bảo đảm business ordering hoặc trigger behavior. Nếu thứ tự có ý nghĩa, biểu diễn nó bằng dữ liệu, constraint hoặc transaction semantics.
+Do not rely on accidental INSERT/UPDATE order to enforce business ordering or trigger behavior. If order has meaning, express it via data, constraints, or transaction semantics.
 
-### 4.3. Batch versioned data
+### 4.3. Batching versioned data
 
-Entity có `@Version` thường cần kiểm tra affected row count để xác định optimistic locking conflict. Một số JDBC drivers có thể trả row counts không tương thích với batch optimistic locking expectations. `hibernate.jdbc.batch_versioned_data` phải được bật dựa trên driver behavior/version và integration tests, không phải bật mù quáng.
+Entities with `@Version` usually require checking affected row counts to detect optimistic locking conflicts. Some JDBC drivers can return row counts incompatible with batched optimistic locking expectations. Enable `hibernate.jdbc.batch_versioned_data` based on driver behavior/version and integration tests, not blindly.
 
-## 5. Identifier generation có thể làm batching mất hiệu lực
+## 5. Identifier generation can disable batching
 
-Một trong những nguyên nhân phổ biến khiến INSERT batching không hoạt động là strategy sinh ID.
+One of the most common reasons INSERT batching fails to engage is the ID generation strategy.
 
 ### 5.1. IDENTITY
 
@@ -174,9 +174,9 @@ Một trong những nguyên nhân phổ biến khiến INSERT batching không ho
 private Long id;
 ~~~
 
-Với IDENTITY, database sinh ID khi INSERT. Hibernate thường cần thực thi INSERT để lấy generated key ngay, vì vậy batching INSERT theo kiểu thông thường có thể bị vô hiệu hóa hoặc bị hạn chế tùy provider/version/driver.
+With IDENTITY, the database generates the ID at INSERT time. Hibernate typically has to execute the INSERT immediately to retrieve the generated key, so standard INSERT batching may be disabled or restricted depending on provider/version/driver.
 
-Nếu bulk import cần throughput cao, hãy đánh giá sequence-based identifiers khi database hỗ trợ.
+If bulk imports require high throughput, evaluate sequence-based identifiers when the database supports them.
 
 ### 5.2. SEQUENCE
 
@@ -194,31 +194,31 @@ Nếu bulk import cần throughput cao, hãy đánh giá sequence-based identifi
 private Long id;
 ~~~
 
-Sequence cho phép lấy identifier trước khi INSERT. Hibernate có thể gom các INSERT sau đó vào JDBC batch.
+Sequences allow retrieving identifiers before INSERT. Hibernate can then group subsequent INSERTs into JDBC batches.
 
-Cần căn chỉnh sequence tồn tại và quyền truy cập, allocation size của mapping và database sequence, schema migration, dialect support và hiệu ứng gaps trong ID khi rollback/restart.
+Ensure the sequence exists with proper permissions, the mapping's allocation size matches the database sequence, schema migrations align, dialect support is verified, and ID gaps on rollback/restart are acceptable.
 
-ID có gaps là bình thường với sequence allocation; không dùng ID liên tục như business sequence nếu domain yêu cầu số không bị thiếu.
+ID gaps are normal with sequence allocation; do not treat sequential IDs as a gapless business sequence if the domain forbids gaps.
 
 ### 5.3. UUID
 
-UUID có thể tạo ở application side trước INSERT, do đó không cần round-trip lấy generated ID. Nhưng UUID random có thể làm index locality kém hơn một số key strategies; UUID storage type/ordering phụ thuộc database. Benchmark cả insert throughput và index size.
+UUIDs can be generated application-side before INSERT, avoiding round-trips to fetch generated IDs. However, random UUIDs can yield worse index locality than sequential key strategies; UUID storage type/ordering depends on the database. Benchmark both insert throughput and index size.
 
-### 5.4. Bảng quyết định
+### 5.4. Decision table
 
-| ID strategy | Có thể batch INSERT? | Điểm cần chú ý |
+| ID strategy | Can batch INSERTs? | Notes |
 | --- | --- | --- |
-| IDENTITY | Thường bị hạn chế/vô hiệu hóa với Hibernate insert batching | Cần lấy generated key ngay |
-| SEQUENCE | Thường phù hợp | Sequence allocation và preallocation |
-| Application-assigned ID | Phù hợp | Đảm bảo unique và retry stable |
-| UUID generated in application | Phù hợp | Index/storage trade-off |
-| TABLE generator | Có thể có overhead cạnh tranh khóa | Generator table có thể trở thành bottleneck |
+| IDENTITY | Often restricted/disabled for Hibernate insert batching | Needs generated key immediately |
+| SEQUENCE | Usually suitable | Sequence allocation and preallocation |
+| Application-assigned ID | Suitable | Ensure uniqueness and retry stability |
+| UUID generated in application | Suitable | Index/storage trade-off |
+| TABLE generator | Can incur lock contention overhead | Generator table can become a bottleneck |
 
-Nếu batching không có hiệu quả dù đã cấu hình, kiểm tra identifier strategy trước khi tăng batch size.
+If batching is ineffective despite configuration, check the identifier strategy before increasing batch size.
 
-## 6. Mapping entity cho import
+## 6. Entity mapping for import
 
-Ví dụ dữ liệu sản phẩm nhập từ file đối tác:
+Example product data imported from a partner file:
 
 ~~~java
 @Entity
@@ -273,21 +273,21 @@ public class CatalogItem {
 }
 ~~~
 
-Unique key theo nguồn là nền tảng cho idempotency: cùng một record đối tác không được tạo thành nhiều catalog items khi job chạy lại.
+A source-scoped unique key is the foundation for idempotency: the same partner record must not create multiple catalog items when the job reruns.
 
-### 6.1. Tạo business key ổn định
+### 6.1. Creating stable business keys
 
-Không dùng line number trong file làm unique key nếu file có thể được sắp xếp lại. Tốt hơn là dùng source system, external record ID, version hoặc event ID nếu nguồn gửi các thay đổi, và import batch ID khi nghiệp vụ cần lưu từng lần import.
+Do not use line numbers in a file as unique keys if files can be reordered. Prefer source system, external record ID, version or event ID when the source sends updates, and an import batch ID when business rules require tracking each import run.
 
-Business key phải có semantics ổn định qua restart và re-delivery.
+Business keys must maintain stable semantics across restarts and redeliveries.
 
-### 6.2. Validate trước khi persist
+### 6.2. Validate before persisting
 
-Không đợi database báo lỗi cho mọi dữ liệu sai. Kiểm tra format, required fields, độ dài, decimal scale, enum values và business rules trước khi tạo entity. Database constraints vẫn cần để bảo vệ integrity trước concurrent writers.
+Do not wait for the database to throw errors on every bad input. Validate formats, required fields, lengths, decimal scale, enum values, and business rules before constructing entities. Database constraints are still required to protect integrity against concurrent writers.
 
-## 7. Flush và clear theo batch
+## 7. Flushing and clearing in batches
 
-Ví dụ cơ bản:
+Basic example:
 
 ~~~java
 @Transactional
@@ -308,87 +308,87 @@ public void persistChunk(List<CatalogRow> rows) {
 }
 ~~~
 
-Ở đây method nhận một chunk và flush/clear mỗi 50 entities. Nếu chunk có 1.000 records, persistence context không giữ toàn bộ 1.000 managed entities cùng lúc.
+Here the method receives a chunk and flushes/clears every 50 entities. If the chunk has 1,000 records, the persistence context never holds all 1,000 managed entities simultaneously.
 
-### 7.1. flush() làm gì?
+### 7.1. What does flush() do?
 
-`entityManager.flush()` yêu cầu persistence provider đồng bộ pending changes của persistence context với database thông qua JDBC. Với batching, các statement tương thích có thể được gom và execute theo batch.
+`entityManager.flush()` tells the persistence provider to synchronize pending changes in the persistence context to the database via JDBC. With batching, compatible statements can be grouped and executed as batches.
 
-Flush có thể phát INSERT cho entities mới, UPDATE cho managed entities dirty, DELETE cho entities bị remove, collection table/join table updates và SQL phụ thuộc cascade/mapping.
+Flush can emit INSERTs for new entities, UPDATEs for dirty managed entities, DELETEs for removed entities, collection/join table updates, and SQL driven by cascades/mappings.
 
-Flush không phải commit. SQL có thể đã chạy nhưng transaction vẫn rollback được.
+Flush is not commit. SQL may have run, yet the transaction can still roll back.
 
-### 7.2. clear() làm gì?
+### 7.2. What does clear() do?
 
-`entityManager.clear()` detach toàn bộ managed entities trong persistence context. Hibernate không còn giữ chúng như managed state của context hiện tại.
+`entityManager.clear()` detaches all managed entities in the persistence context. Hibernate no longer tracks them as managed state for the current context.
 
-Sau clear:
+After clear:
 
-- Entity Java references vẫn tồn tại nếu code còn giữ.
-- Các entity đó trở thành detached.
-- Lazy associations chưa load có thể không truy cập được ngoài Session.
-- Thay đổi tiếp theo trên detached object không tự được dirty-check.
-- Muốn tiếp tục quản lý cần load lại hoặc merge theo use case.
+- Java entity references still exist if code holds them.
+- Those entities become detached.
+- Unloaded lazy associations may become inaccessible outside a Session.
+- Subsequent mutations on detached objects are not automatically dirty-checked.
+- To continue managing them, reload or merge per the use case.
 
-### 7.3. Luôn flush trước clear
+### 7.3. Always flush before clear
 
-Nếu clear trước flush, pending changes có thể bị detach khỏi persistence context và không được đồng bộ. Thứ tự an toàn:
+If you clear before flushing, pending changes can be detached from the persistence context and never synchronized. Safe order:
 
 ~~~java
 entityManager.flush();
 entityManager.clear();
 ~~~
 
-### 7.4. Không clear khi còn cần managed references
+### 7.4. Do not clear while managed references are still needed
 
 ~~~java
 CatalogItem item = entityManager.find(CatalogItem.class, id);
 entityManager.clear();
 
 item.rename("New name");
-// item detached; mutation không tự được persist.
+// item is detached; mutation is not automatically persisted.
 ~~~
 
-Sau clear, cần dùng transaction/persistence context mới hoặc merge có chủ đích. Trong bulk import, tốt nhất xử lý xong một nhóm entity, flush, clear và không giữ reference cũ để sửa tiếp.
+After clear, you need a fresh transaction/persistence context or an intentional merge. In bulk imports, it is best to finish processing a batch of entities, flush, clear, and avoid holding old references for further edits.
 
-### 7.5. flush/clear không thay transaction boundary
+### 7.5. flush/clear does not change transaction boundaries
 
-Có thể flush/clear nhiều lần trong một transaction dài. Điều đó giảm persistence-context memory nhưng không giải phóng database locks hoặc kết thúc transaction. Nếu transaction kéo dài một giờ, lock/snapshot/connection có thể vẫn được giữ một giờ.
+You can flush/clear many times inside one long transaction. That lowers persistence-context memory, yet does not release database locks or end the transaction. If the transaction lasts an hour, locks/snapshots/connections can still be held for an hour.
 
-## 8. Một chunk nên là một transaction như thế nào?
+## 8. How should a chunk map to a transaction?
 
-Có hai mô hình thường gặp.
+Two common models exist.
 
-### Mô hình A: một transaction cho toàn bộ job
+### Model A: one transaction for the entire job
 
 ~~~java
 @Transactional
 public void importEverything(List<CatalogRow> rows) {
     for (CatalogRow row : rows) {
         entityManager.persist(toEntity(row));
-        // Có thể flush/clear theo interval.
+        // May flush/clear periodically.
     }
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Atomicity toàn job: hoặc tất cả commit, hoặc tất cả rollback.
-- Đơn giản về checkpoint.
-- Không có trạng thái import một phần nếu rollback thực sự bao phủ mọi writes.
+- Whole-job atomicity: either everything commits or everything rolls back.
+- Simple checkpointing.
+- No partial-import state if rollback covers all writes.
 
-Nhược điểm:
+Disadvantages:
 
-- Transaction rất dài.
-- Giữ connection lâu.
-- Locks và MVCC snapshots kéo dài.
-- Rollback sau nhiều giờ có thể tốn kém.
-- Không thể restart từ chunk đã xử lý vì chưa commit.
-- Nếu process chết, toàn bộ job có thể phải chạy lại.
+- Very long transaction.
+- Holds connections for a long time.
+- Long-lived locks and MVCC snapshots.
+- Rollback after hours can be expensive.
+- Cannot restart from processed chunks because nothing committed.
+- If the process dies, the whole job may have to rerun.
 
-Flush/clear không làm transaction này ngắn hơn.
+Flush/clear does not make this transaction shorter.
 
-### Mô hình B: transaction riêng cho mỗi chunk
+### Model B: separate transaction per chunk
 
 ~~~text
 Chunk 1: BEGIN -> write -> flush -> COMMIT
@@ -397,17 +397,17 @@ Chunk 3: BEGIN -> write -> flush -> COMMIT
 ...
 ~~~
 
-Ưu điểm: transaction ngắn và bounded; mỗi chunk commit độc lập; có thể checkpoint sau từng commit; retry chỉ cần chunk chưa commit; lock duration và rollback cost nhỏ hơn.
+Advantages: short, bounded transactions; each chunk commits independently; can checkpoint after each commit; retries need only uncommitted chunks; smaller lock durations and rollback costs.
 
-Nhược điểm: job có thể hoàn thành một phần; cần restart/checkpoint/idempotency; các chunk không còn atomic với nhau; business rules cần dữ liệu toàn job phải được thiết kế lại hoặc xử lý ở bước finalize.
+Disadvantages: job can finish partially; requires restart/checkpoint/idempotency; chunks are no longer mutually atomic; business rules spanning the whole job must be redesigned or handled in a finalize step.
 
-Với import lớn, transaction per chunk thường thực tế hơn nếu domain cho phép partial progress.
+For large imports, transaction-per-chunk is usually more practical if the domain allows partial progress.
 
-### 8.1. Spring proxy và transaction boundary
+### 8.1. Spring proxies and transaction boundaries
 
-Không nên gọi method có `@Transactional` qua self-invocation rồi nghĩ mỗi lần gọi tạo transaction mới. Spring proxy-based transaction thường không intercept lời gọi nội bộ cùng instance.
+Do not call a `@Transactional` method via self-invocation expecting each call to start a new transaction. Spring proxy-based transactions normally do not intercept internal calls on the same instance.
 
-Một thiết kế rõ ràng là đặt chunk writer ở bean riêng:
+A clean design places the chunk writer in a separate bean:
 
 ~~~java
 @Service
@@ -420,15 +420,15 @@ public class CatalogChunkWriter {
 }
 ~~~
 
-Job coordinator gọi bean này một lần cho mỗi chunk. Mỗi lời gọi qua Spring proxy có thể tạo/commit transaction theo propagation phù hợp.
+The job coordinator calls this bean once per chunk. Each call passes through the Spring proxy and creates/commits a transaction according to propagation settings.
 
-### 8.2. Không dùng REQUIRES_NEW như mẹo mà không hiểu outer transaction
+### 8.2. Do not abuse REQUIRES_NEW without understanding outer transactions
 
-`Propagation.REQUIRES_NEW` tạo transaction độc lập, tạm suspend transaction ngoài. Nếu outer transaction vẫn giữ connection/locks trong khi inner transaction lấy connection khác, pool nhỏ có thể cạn connection hoặc deadlock ở tầng application. Ưu tiên thiết kế coordinator không mở transaction bao trùm toàn job.
+`Propagation.REQUIRES_NEW` creates an independent transaction and suspends the outer transaction. If the outer transaction still holds a connection/locks while the inner transaction requests another connection, a small pool can exhaust or deadlock at the application layer. Prefer designing the coordinator without an outer transaction spanning the entire job.
 
-## 9. Thiết kế chunk writer bằng Spring
+## 9. Designing a chunk writer with Spring
 
-Ví dụ writer:
+Example writer:
 
 ~~~java
 @Service
@@ -493,24 +493,24 @@ public class CatalogImportJob {
             }
 
             writer.writeChunk(chunk);
-            // Cần ghi checkpoint atomic với chunk data;
-            // phần sau trình bày cách làm.
+            // Checkpoint must be written atomically with chunk data;
+            // the next section shows how.
         }
     }
 }
 ~~~
 
-Đây là skeleton để giải thích boundary. Trong production, checkpoint không nên được ghi bởi source theo kiểu không có atomicity với DB commit; cần một transaction/resource design như phần sau.
+This is a skeleton illustrating boundaries. In production, checkpoints should not be updated by `source` without atomicity against the DB commit; use a transactional/resource design as shown next.
 
-## 10. Checkpoint phải gắn với chunk đã commit
+## 10. Checkpoints must align with committed chunks
 
-Giả sử job có 100 chunks. Chunk 1–40 đã commit. Khi chunk 41 commit thành công, process chết trước khi checkpoint ghi nhận 41. Khi restart, coordinator vẫn nghĩ đã hoàn thành tới 40 và chạy lại chunk 41.
+Suppose a job has 100 chunks. Chunks 1–40 committed. When chunk 41 commits, the process crashes before the checkpoint records 41. On restart, the coordinator still thinks it finished up to 40 and reruns chunk 41.
 
-Đây là **at-least-once processing**: một chunk có thể được gửi lại. Muốn chạy lại an toàn, writes phải idempotent.
+This is **at-least-once processing**: a chunk may be redelivered. To rerun safely, writes must be idempotent.
 
-### 10.1. Checkpoint theo source offset
+### 10.1. Checkpointing by source offset
 
-Một checkpoint có thể lưu:
+A checkpoint table can store:
 
 ~~~sql
 CREATE TABLE import_job (
@@ -524,11 +524,11 @@ CREATE TABLE import_job (
 );
 ~~~
 
-`last_committed_key` cần phản ánh vị trí input ổn định: event sequence, source ID hoặc composite key. File offset chỉ ổn định khi file immutable và encoding/record framing được xác định.
+`last_committed_key` should reflect a stable input position: event sequence, source ID, or composite key. File byte offsets are only stable when files are immutable and encoding/record framing are well defined.
 
-### 10.2. Ghi checkpoint cùng transaction với dữ liệu
+### 10.2. Writing checkpoints in the same transaction as data
 
-Nếu bảng target và checkpoint cùng database, tốt nhất ghi cả target rows và checkpoint trong **cùng một transaction**:
+If the target table and checkpoint live in the same database, it is best to write both target rows and checkpoint in **the same transaction**:
 
 ~~~text
 BEGIN
@@ -537,13 +537,13 @@ BEGIN
 COMMIT
 ~~~
 
-Khi transaction commit, cả dữ liệu và checkpoint cùng có hiệu lực. Khi rollback, cả hai cùng rollback.
+When the transaction commits, both data and checkpoint take effect together. When it rolls back, both roll back together.
 
-Nếu checkpoint được ghi vào file/object storage hoặc database khác, không có atomicity tự nhiên. Khi đó phải chấp nhận at-least-once và thiết kế idempotency/deduplication; hoặc dùng transactional outbox/coordinator phù hợp.
+If checkpoints are stored in files/object storage or another database, there is no native atomicity. In that case, accept at-least-once semantics and design idempotency/deduplication; or use a transactional outbox/appropriate coordinator.
 
-### 10.3. Không ghi checkpoint trước khi dữ liệu commit
+### 10.3. Never write the checkpoint before data commits
 
-Sai thứ tự:
+Wrong order:
 
 ~~~text
 save checkpoint = chunk 41
@@ -551,23 +551,23 @@ write target rows
 process crashes
 ~~~
 
-Restart sẽ bỏ qua chunk 41 dù target data chưa commit. Checkpoint phải được commit cùng dữ liệu hoặc sau khi xác nhận commit, với idempotency xử lý crash window.
+Restarting will skip chunk 41 even though target data never committed. Checkpoints must commit alongside data or after commit confirmation, with idempotency covering the crash window.
 
-### 10.4. Job lock và ownership
+### 10.4. Job locking and ownership
 
-Hai worker không nên cùng chạy một jobId nếu không có cơ chế partition/lease. Có thể lưu status, owner/worker ID, lease expiry, heartbeat, attempt number và last committed source key.
+Two workers should not run the same `jobId` concurrently without partitioning/leasing. Store status, owner/worker ID, lease expiry, heartbeat, attempt number, and last committed source key.
 
-Dùng optimistic locking/atomic claim để tránh hai coordinator cùng nhận một chunk.
+Use optimistic locking/atomic claiming to prevent two coordinators from taking the same chunk.
 
-## 11. Idempotency: nền tảng của restart an toàn
+## 11. Idempotency: foundation of safe restarts
 
-Một import có thể chạy lại cùng record vì process chết sau commit trước checkpoint, message queue redelivery, scheduler chạy trùng, operator bấm restart, network timeout khiến client không biết commit đã thành công hoặc chunk retry sau deadlock/serialization failure.
+An import may reprocess the same record due to process crash after commit before checkpointing, queue redelivery, duplicate scheduler triggers, operator manual restart, network timeout hiding commit success, or chunk retry after a deadlock/serialization failure.
 
-Nếu mỗi lần chạy đều INSERT mới, duplicate rows sẽ xuất hiện.
+If every run simply INSERTs anew, duplicate rows will appear.
 
-### 11.1. Unique business key
+### 11.1. Unique business keys
 
-Ví dụ:
+Example:
 
 ~~~sql
 ALTER TABLE catalog_items
@@ -575,23 +575,23 @@ ADD CONSTRAINT uk_catalog_source_key
 UNIQUE (source_system, source_key);
 ~~~
 
-Cùng source key không thể tạo hai rows. Nhưng unique constraint chỉ ngăn duplicate; nó không tự quyết định update existing row hay bỏ qua record.
+The same source key cannot create two rows. However, a unique constraint only prevents duplicates; it does not decide whether to update the existing row or ignore the record.
 
-### 11.2. Chọn semantics khi record đã tồn tại
+### 11.2. Choosing semantics when a record already exists
 
-| Policy | Hành vi | Phù hợp |
+| Policy | Behavior | Fit |
 | --- | --- | --- |
-| Insert-only | Duplicate key là lỗi | Input phải unique; duplicate là data corruption |
-| Ignore duplicate | Giữ row đã có | Event immutable, replay chỉ cần dedupe |
-| Upsert | Update theo business key | Source gửi snapshot hiện tại |
-| Version-aware upsert | Chỉ nhận source version mới hơn | Event có ordering/version |
-| Append-only | Mỗi event có event ID riêng | Event history/audit |
+| Insert-only | Duplicate key is an error | Input must be unique; duplicates indicate data corruption |
+| Ignore duplicate | Keep existing row | Immutable events; replay only needs deduplication |
+| Upsert | Update by business key | Source sends current snapshot |
+| Version-aware upsert | Accept only newer source versions | Events carry ordering/versions |
+| Append-only | Each event has its own event ID | Event history/audit |
 
-Policy phải do domain quyết định. Không dùng generic save/merge rồi hy vọng provider tự hiểu business upsert.
+The domain must define this policy. Do not call generic save/merge expecting the provider to guess business upsert rules.
 
-### 11.3. Upsert ở database
+### 11.3. Database-level upsert
 
-PostgreSQL ví dụ:
+PostgreSQL example:
 
 ~~~sql
 INSERT INTO catalog_items (
@@ -607,11 +607,11 @@ DO UPDATE SET
 WHERE catalog_items.source_version < :source_version;
 ~~~
 
-Cú pháp và semantics upsert khác nhau theo database. Native upsert có thể hiệu quả hơn SELECT-then-INSERT nhưng bypass một số Hibernate lifecycle callbacks, cascades, automatic version handling và persistence-context synchronization. Sau native DML, cần clear/refresh entities bị ảnh hưởng hoặc dùng persistence context mới.
+Upsert syntax and semantics vary across databases. Native upserts can outperform SELECT-then-INSERT, yet bypass some Hibernate lifecycle callbacks, cascades, automatic version handling, and persistence-context synchronization. After native DML, clear/refresh affected entities or use a fresh persistence context.
 
 ### 11.4. Version-aware processing
 
-Nếu source gửi version/sequence:
+If the source sends versions/sequences:
 
 ~~~text
 source_key = ITEM-42
@@ -619,11 +619,11 @@ source_version = 18
 payload = ...
 ~~~
 
-Chỉ apply nếu version mới hơn version đang lưu. Điều này ngăn message cũ được redeliver sau message mới và ghi đè dữ liệu mới hơn.
+Apply only if the incoming version is newer than the stored version. This prevents an older redelivered message from overwriting newer data.
 
-## 12. Upsert qua JPA/Hibernate: SELECT rồi persist/merge
+## 12. Upsert via JPA/Hibernate: SELECT then persist/merge
 
-Một cách đơn giản:
+A straightforward approach:
 
 ~~~java
 CatalogItem existing = repository
@@ -640,49 +640,49 @@ if (existing == null) {
 }
 ~~~
 
-Cách này dễ tích hợp domain methods nhưng có thể tạo một SELECT cho mỗi record và gặp race condition:
+This integrates easily with domain methods, though it can issue one SELECT per record and has a race condition:
 
-1. Worker A SELECT thấy chưa có.
-2. Worker B SELECT cũng thấy chưa có.
-3. Cả hai INSERT.
-4. Một worker vi phạm unique constraint.
+1. Worker A SELECTs and sees nothing.
+2. Worker B SELECTs and also sees nothing.
+3. Both INSERT.
+4. One worker violates the unique constraint.
 
-Cần unique constraint ở database và chiến lược xử lý conflict. Nếu dữ liệu lớn, có thể preload existing keys theo chunk hoặc dùng database upsert.
+You still need a database unique constraint and conflict handling. For large datasets, preload existing keys per chunk or use database upserts.
 
-### 12.1. persist() và merge() không giống upsert
+### 12.1. persist() and merge() are not upserts
 
-- `persist()` đăng ký transient entity mới để insert.
-- `merge()` copy state từ detached object vào managed instance và trả về managed instance.
-- `merge()` không phải native atomic upsert theo unique business key.
-- `save()` của Spring Data JPA chọn persist/merge dựa trên entity new-state detection; nó không tự đảm bảo idempotency theo external key.
+- `persist()` registers a new transient entity for insertion.
+- `merge()` copies state from a detached object into a managed instance and returns the managed instance.
+- `merge()` is not a native atomic upsert by unique business key.
+- Spring Data JPA's `save()` chooses persist or merge based on entity new-state detection; it does not automatically guarantee idempotency by external key.
 
-Đừng dùng merge cho hàng triệu detached entities mà không đo SELECT/merge cost và persistence-context behavior.
+Do not run `merge` on millions of detached entities without measuring SELECT/merge cost and persistence-context behavior.
 
-## 13. Xử lý lỗi trong một chunk
+## 13. Handling errors inside a chunk
 
-Giả sử chunk 1.000 records có một record vi phạm unique constraint.
+Suppose a 1,000-record chunk contains one record violating a unique constraint.
 
-Nếu tất cả ghi trong một transaction và constraint được kiểm tra ngay khi INSERT/flush, transaction có thể bị đánh dấu rollback-only hoặc trở thành failed. Tiếp tục ghi trong cùng transaction thường không an toàn.
+If all writes share one transaction and the constraint is checked at INSERT/flush, the transaction may be marked rollback-only or aborted. Continuing writes in the same transaction is usually unsafe.
 
-### 13.1. Fail-fast cả chunk
+### 13.1. Fail-fast the whole chunk
 
-- Rollback chunk.
-- Ghi lỗi và chunk key/attempt.
-- Sửa input hoặc xử lý theo retry policy.
-- Restart chunk từ đầu.
-- Idempotency giúp tránh duplicate nếu commit outcome không chắc.
+- Roll back the chunk.
+- Log the error, chunk key, and attempt.
+- Fix the input or handle per retry policy.
+- Restart the chunk from the beginning.
+- Idempotency prevents duplicates if commit outcome was uncertain.
 
-Đây là lựa chọn phù hợp khi chunk phải atomic.
+This fits when chunks must be atomic.
 
-### 13.2. Reject record riêng
+### 13.2. Rejecting individual records
 
-Nếu yêu cầu giữ records hợp lệ và cách ly records lỗi, không nên chỉ catch exception quanh từng persist rồi tiếp tục cùng transaction. Database transaction có thể đã aborted.
+If valid records must be kept while bad records are isolated, do not simply catch exceptions around each `persist` and continue in the same transaction. The database transaction may already be aborted.
 
-Có thể validate trước khi ghi, ghi reject records vào bảng quarantine riêng, tách record lỗi ra rồi retry chunk hợp lệ trong transaction mới, dùng savepoint/JDBC strategy khi DB/driver và transaction manager hỗ trợ, hoặc dùng Spring Batch skip/retry policies với transaction semantics đã hiểu.
+You can validate before writing, write rejected records to a separate quarantine table, isolate bad records and retry the valid subset in a new transaction, use savepoints/JDBC strategies when supported by DB/driver/transaction manager, or use Spring Batch skip/retry policies with well-understood transaction semantics.
 
-### 13.3. Không swallow exception rồi commit
+### 13.3. Never swallow exceptions and commit
 
-Sai:
+Wrong:
 
 ~~~java
 try {
@@ -690,26 +690,26 @@ try {
 } catch (Exception ex) {
     log.warn("Import failed", ex);
 }
-// Tiếp tục và trả success.
+// Continue and return success.
 ~~~
 
-Flush failure có thể khiến transaction không còn usable. Không báo job success khi transaction rollback hoặc trạng thái commit chưa xác định.
+A flush failure can render the transaction unusable. Never report job success when the transaction rolled back or commit state is uncertain.
 
-## 14. Retry chỉ với lỗi phù hợp
+## 14. Retry only appropriate failures
 
-| Nhóm lỗi | Ví dụ | Chính sách |
+| Error group | Examples | Policy |
 | --- | --- | --- |
-| Transient database | Deadlock, serialization failure, temporary connection issue | Rollback và retry chunk có giới hạn |
-| Constraint/data error | Not-null, FK, unique violation do input | Không retry nguyên trạng; reject/fix/dedupe |
-| Mapping/programming | Invalid enum conversion, wrong column mapping | Fail job và sửa code |
-| Optimistic conflict | Version mismatch | Re-read/reconcile theo domain |
-| Unknown commit outcome | Connection lost trong/near commit | Replay idempotently và xác minh DB state |
-| Source failure | File unavailable, API timeout | Retry read theo source policy |
-| Resource exhaustion | DB pool exhausted, heap pressure | Backoff, giảm concurrency/chunk hoặc stop |
+| Transient database | Deadlock, serialization failure, temporary connection issue | Roll back and retry chunk with cap |
+| Constraint/data error | Not-null, FK, unique violation from bad input | Do not retry as-is; reject/fix/dedupe |
+| Mapping/programming | Invalid enum conversion, wrong column mapping | Fail job and fix code |
+| Optimistic conflict | Version mismatch | Reread/reconcile per domain |
+| Unknown commit outcome | Connection lost during/near commit | Replay idempotently and verify DB state |
+| Source failure | File unavailable, API timeout | Retry read per source policy |
+| Resource exhaustion | DB pool exhausted, heap pressure | Backoff, reduce concurrency/chunk size, or stop |
 
-### 14.1. Exponential backoff và jitter
+### 14.1. Exponential backoff and jitter
 
-Ví dụ thời gian chờ tăng dần:
+Example increasing wait times:
 
 ~~~text
 attempt 1: 200 ms
@@ -718,19 +718,19 @@ attempt 3: 800 ms
 attempt 4: 1600 ms
 ~~~
 
-Thêm jitter để nhiều workers không retry cùng lúc. Giới hạn số attempts và tổng retry duration.
+Add jitter so multiple workers do not retry in lockstep. Cap both the number of attempts and total retry duration.
 
-### 14.2. Retry transaction mới
+### 14.2. Retry in a new transaction
 
-Sau deadlock/serialization failure, rollback transaction lỗi và mở transaction mới. Không cố tiếp tục dùng EntityManager/Session trong transaction đã failed.
+After a deadlock/serialization failure, roll back the failed transaction and open a new transaction. Do not attempt to keep using an `EntityManager`/`Session` from a failed transaction.
 
-### 14.3. Không retry lỗi vĩnh viễn
+### 14.3. Do not retry permanent failures
 
-Nếu record có giá trị bắt buộc null, retry 10 lần không sửa được dữ liệu. Phân loại exception theo SQLState/vendor code và domain validation.
+If a record has a null required field, retrying 10 times will not fix the data. Classify exceptions using SQLState/vendor codes and domain validation.
 
-## 15. Restart bằng checkpoint keyset
+## 15. Restarting with a keyset checkpoint
 
-Với input database/source có monotonic key, có thể đọc:
+For database/source inputs with a monotonic key, you can read:
 
 ~~~sql
 SELECT source_id, source_key, name, price, source_version
@@ -740,9 +740,9 @@ ORDER BY source_id
 LIMIT :chunk_size;
 ~~~
 
-Checkpoint lưu last_source_id.
+The checkpoint stores `last_source_id`.
 
-### 15.1. Keyset tốt hơn offset cho job dài
+### 15.1. Keyset is better than offset for long jobs
 
 Offset pagination:
 
@@ -753,17 +753,17 @@ ORDER BY source_id
 LIMIT 1000 OFFSET 900000;
 ~~~
 
-có thể phải scan/skip nhiều rows khi offset lớn và dễ lệch khi source thay đổi. Keyset dùng điều kiện source_id > last_id, thường phù hợp hơn với thứ tự ổn định và index.
+may have to scan/skip many rows at high offsets and easily shifts when the source changes. Keyset uses `source_id > last_id`, fitting stable ordering and index usage.
 
-### 15.2. Source phải ổn định
+### 15.2. The source must be stable
 
-Nếu records mới được thêm trong lúc import, cần xác định job có lấy cả records mới không. Có thể chốt high-water mark khi bắt đầu:
+If new records arrive while the import runs, decide whether the job should include them. You can fix a high-water mark at startup:
 
 ~~~sql
 SELECT MAX(source_id) FROM incoming_catalog;
 ~~~
 
-Sau đó mỗi chunk đọc trong khoảng:
+Then each chunk reads within:
 
 ~~~sql
 WHERE source_id > :last_id
@@ -772,11 +772,11 @@ ORDER BY source_id
 LIMIT :chunk_size;
 ~~~
 
-Nếu source records có thể bị update/delete trong khi job chạy, cần snapshot, immutable staging table hoặc version/change tracking.
+If source records can be updated/deleted while the job runs, use snapshots, immutable staging tables, or version/change tracking.
 
-### 15.3. Checkpoint composite key
+### 15.3. Composite key checkpoints
 
-Nếu ordering theo (created_at, source_id):
+If ordering by `(created_at, source_id)`:
 
 ~~~sql
 WHERE created_at > :last_created_at
@@ -788,11 +788,11 @@ ORDER BY created_at, source_id
 LIMIT :chunk_size;
 ~~~
 
-Checkpoint phải lưu cả hai phần của sort key.
+The checkpoint must store both components of the sort key.
 
-## 16. Transactional checkpoint trong cùng database
+## 16. Transactional checkpoints in the same database
 
-Có thể lưu checkpoint theo job:
+Checkpoints can be stored per job:
 
 ~~~sql
 CREATE TABLE import_job (
@@ -808,7 +808,7 @@ CREATE TABLE import_job (
 );
 ~~~
 
-Chunk writer cập nhật dữ liệu và checkpoint cùng transaction:
+The chunk writer updates both data and checkpoint in the same transaction:
 
 ~~~java
 @Transactional
@@ -829,21 +829,21 @@ public void writeChunkAndCheckpoint(
 }
 ~~~
 
-Ví dụ trên cần lưu ý: sau clear(), mọi entity đã load trước đó đều detached. Ở đây job được load sau clear để cập nhật checkpoint. Trước khi transaction commit, Hibernate flush checkpoint update tự động hoặc explicit flush.
+Note on the example above: after `clear()`, any previously loaded entities are detached. Here `job` is loaded *after* `clear` to update the checkpoint. Before the transaction commits, Hibernate flushes the checkpoint update automatically or via an explicit flush.
 
-### 16.1. Checkpoint phải tăng theo thứ tự đã xử lý
+### 16.1. Checkpoints must advance in processed order
 
-Nếu chunk có source IDs 101–200, checkpoint có thể tăng tới 200 chỉ khi mọi records trong range đã được xử lý theo policy. Nếu bỏ qua invalid records, checkpoint vẫn có thể đi qua chúng nếu reject record đã được ghi bền vững trong cùng transaction.
+If a chunk covers source IDs 101–200, the checkpoint can advance to 200 only once all records in that range are handled per policy. If invalid records are skipped, the checkpoint may still advance past them provided the reject record was durably persisted in the same transaction.
 
-### 16.2. Không lưu checkpoint chỉ theo số lượng
+### 16.2. Do not checkpoint only by count
 
-processed_count=5000 không xác định record nào đã xử lý nếu input thay đổi hoặc có gaps. Lưu source key/offset có nghĩa, kèm count để quan sát.
+`processed_count=5000` does not identify which records were processed if input changes or has gaps. Store a meaningful source key/offset alongside counts for observability.
 
-### 16.3. Optimistic locking cho checkpoint
+### 16.3. Optimistic locking for checkpoints
 
-Nếu nhiều workers có thể cập nhật cùng job, dùng version/conditional update hoặc row lock. Không để hai worker ghi đè checkpoint lùi về giá trị cũ.
+If multiple workers might update the same job, use versioning/conditional updates or row locks. Never allow two workers to overwrite a checkpoint backward to an older value.
 
-## 17. Bản ghi reject/quarantine
+## 17. Reject/quarantine records
 
 ~~~sql
 CREATE TABLE import_reject (
@@ -857,25 +857,25 @@ CREATE TABLE import_reject (
 );
 ~~~
 
-Có thể lưu raw payload trong storage riêng và chỉ lưu reference/hash trong database để tránh bảng reject quá lớn hoặc lưu PII không cần thiết.
+Raw payloads can be stored in separate storage with only a reference/hash in the database to prevent the reject table from bloating or storing unnecessary PII.
 
-### 17.1. Reject phải idempotent
+### 17.1. Rejects must be idempotent
 
-Nếu cùng một invalid source record được đọc lại, không nên tạo hàng reject vô hạn. Dùng unique key (job_id, source_key) hoặc event ID.
+If the same invalid source record is read again, it should not create infinite reject rows. Use a unique key `(job_id, source_key)` or event ID.
 
-### 17.2. Phân biệt rejected và skipped
+### 17.2. Distinguishing rejected and skipped
 
-- REJECTED: record không hợp lệ và đã được ghi nhận.
-- SKIPPED_DUPLICATE: record đã được xử lý trước theo policy.
-- PROCESSED: record được ghi thành công.
-- RETRY_PENDING: chưa hoàn thành, có thể retry.
-- FAILED_PERMANENT: lỗi không thể tự phục hồi.
+- `REJECTED`: record is invalid and recorded.
+- `SKIPPED_DUPLICATE`: record was already processed previously per policy.
+- `PROCESSED`: record written successfully.
+- `RETRY_PENDING`: incomplete, eligible for retry.
+- `FAILED_PERMANENT`: unrecoverable error.
 
-Status rõ ràng giúp operator biết có thể restart toàn job hay cần sửa dữ liệu trước.
+Clear statuses help operators decide whether the job can be restarted or data must be fixed first.
 
-## 18. Spring Batch và chunk-oriented processing
+## 18. Spring Batch and chunk-oriented processing
 
-Với import lớn, Spring Batch cung cấp mô hình chunk-oriented processing:
+For large imports, Spring Batch provides a chunk-oriented processing model:
 
 ~~~text
 ItemReader -> ItemProcessor -> ItemWriter
@@ -885,7 +885,7 @@ ItemReader -> ItemProcessor -> ItemWriter
              transaction commit
 ~~~
 
-Một step có thể cấu hình chunk size và transaction manager:
+A step can configure chunk size and transaction manager:
 
 ~~~java
 @Bean
@@ -905,34 +905,34 @@ Step importCatalogStep(
 }
 ~~~
 
-Đây là skeleton theo Spring Batch generation hiện đại; constructor/configuration cụ thể tùy version. Spring Batch quản lý chunk transactions, job/step execution metadata và restart mechanisms theo cấu hình.
+This is a skeleton following modern Spring Batch generations; exact constructors/configuration depend on version. Spring Batch manages chunk transactions, job/step execution metadata, and restart mechanisms per configuration.
 
-### 18.1. Spring Batch không tự biến JPA writer thành JDBC batch tối ưu
+### 18.1. Spring Batch does not turn a JPA writer into optimal JDBC batching by itself
 
-Nếu writer gọi repository.save() từng entity, cần hiểu Hibernate JDBC batching có được bật và SQL shape có gom được không. JPA writer cần quản lý flush/clear để persistence context không tăng vô hạn trong chunk lớn.
+If a writer calls `repository.save()` entity by entity, verify whether Hibernate JDBC batching is enabled and whether SQL shapes can be grouped. JPA writers need flush/clear management so the persistence context does not grow unbounded during large chunks.
 
-### 18.2. Chunk size của Spring Batch khác Hibernate batch size
+### 18.2. Spring Batch chunk size differs from Hibernate batch size
 
 ~~~text
 Spring Batch chunk size = 1,000
 Hibernate JDBC batch size = 50
 ~~~
 
-Một chunk transaction xử lý 1.000 items; Hibernate có thể gửi nhiều JDBC batches bên trong transaction.
+One chunk transaction processes 1,000 items; Hibernate may send multiple JDBC batches inside that transaction.
 
-### 18.3. Retry/skip policy
+### 18.3. Retry/skip policies
 
-Spring Batch hỗ trợ retry và skip theo exception classification. Cần phân loại exception rõ ràng, giới hạn attempts và bảo đảm writer idempotent khi chunk được replay.
+Spring Batch supports retry and skip by exception classification. Classify exceptions explicitly, cap attempts, and ensure writers are idempotent when chunks replay.
 
-### 18.4. Restart metadata và external side effects
+### 18.4. Restart metadata and external side effects
 
-Spring Batch lưu job/step execution state trong JobRepository. Nếu writer còn gửi email, gọi API hoặc publish message, các side effects đó không tự atomic với database chunk transaction. Dùng outbox/idempotency keys hoặc thiết kế delivery riêng.
+Spring Batch stores job/step execution state in `JobRepository`. If a writer also sends emails, calls APIs, or publishes messages, those side effects are not automatically atomic with the database chunk transaction. Use outbox/idempotency keys or dedicated delivery designs.
 
-## 19. JPA batching và JDBC batching trực tiếp
+## 19. JPA batching vs direct JDBC batching
 
-Hibernate JDBC batching phù hợp khi cần ORM lifecycle, mapping, cascades và managed entities.
+Hibernate JDBC batching fits when you need ORM lifecycle, mappings, cascades, and managed entities.
 
-Nếu import cực lớn, schema đơn giản và không cần entity lifecycle, JDBC batch trực tiếp có thể giảm ORM overhead:
+If an import is huge, the schema is simple, and entity lifecycle is unnecessary, direct JDBC batching can cut ORM overhead:
 
 ~~~java
 jdbcTemplate.batchUpdate(
@@ -952,31 +952,31 @@ jdbcTemplate.batchUpdate(
 );
 ~~~
 
-### 19.1. JDBC batch vẫn cần transaction
+### 19.1. JDBC batching still requires transactions
 
-Gọi batchUpdate không tự quyết định transaction boundary. Bọc chunk trong transaction manager phù hợp nếu cần atomicity của chunk.
+Calling `batchUpdate` does not define the transaction boundary by itself. Wrap the chunk in an appropriate transaction manager if chunk atomicity is required.
 
-### 19.2. JDBC bypass persistence context
+### 19.2. JDBC bypasses the persistence context
 
-Sau JDBC/native DML, các entities đã managed trong cùng persistence context có thể stale. Nếu dùng chung context, clear/refresh các affected entities trước khi đọc lại.
+After JDBC/native DML, already-managed entities in the same persistence context can be stale. If sharing a context, clear/refresh affected entities before rereading them.
 
-### 19.3. Không dùng JPA và JDBC cùng lúc mà bỏ qua ordering
+### 19.3. Do not mix JPA and JDBC while ignoring ordering
 
-Nếu cùng transaction vừa persist entity bằng JPA vừa batch insert/update cùng bảng bằng JDBC, flush order và persistence-context state cần được kiểm soát. Flush ORM trước khi JDBC cần thấy các pending changes; clear/refresh sau JDBC nếu managed entities có thể bị ảnh hưởng.
+If the same transaction persists entities with JPA and batch-inserts/updates the same table with JDBC, flush ordering and persistence-context state must be controlled. Flush ORM changes before JDBC needs to see pending writes; clear/refresh after JDBC if managed entities could be affected.
 
-### 19.4. Chọn công cụ theo semantics
+### 19.4. Choosing tools by semantics
 
-| Yêu cầu | Cách tiếp cận |
+| Requirement | Approach |
 | --- | --- |
 | Domain callbacks, cascades, entity validation | Hibernate/JPA batching |
-| Bảng đơn giản, import rất lớn, SQL kiểm soát rõ | JDBC batch |
+| Simple table, huge import, explicit SQL control | JDBC batch |
 | Database-specific upsert/bulk merge | Native SQL/JDBC |
-| Job restart/skip/retry/chunk metadata | Spring Batch hoặc coordinator tương đương |
-| Không cần persistence context/ORM lifecycle | JDBC hoặc Hibernate StatelessSession |
+| Job restart/skip/retry/chunk metadata | Spring Batch or equivalent coordinator |
+| No persistence context/ORM lifecycle needed | JDBC or Hibernate `StatelessSession` |
 
-## 20. StatelessSession cho bulk workloads
+## 20. StatelessSession for bulk workloads
 
-Hibernate StatelessSession không duy trì persistence context/automatic dirty checking như Session thông thường:
+Hibernate `StatelessSession` does not maintain a persistence context/automatic dirty checking like a regular `Session`:
 
 ~~~java
 try (StatelessSession session =
@@ -996,17 +996,17 @@ try (StatelessSession session =
 }
 ~~~
 
-StatelessSession có thể giảm persistence-context memory nhưng bỏ nhiều semantics như identity map, cascades và collection management theo cách Session thông thường. Cần kiểm tra API batch behavior và transaction integration theo Hibernate version.
+`StatelessSession` can lower persistence-context memory, yet omits semantics such as identity maps, cascades, and collection management present in normal `Session`. Verify API batch behavior and transaction integration for your Hibernate version.
 
-Không chọn StatelessSession chỉ vì tên có chữ stateless. Nếu workload cần aggregate invariants, lifecycle callbacks, Envers hoặc cascade behavior, kiểm tra xem những cơ chế đó có còn hoạt động như mong muốn hay không.
+Do not pick `StatelessSession` solely because of the word "stateless". If the workload relies on aggregate invariants, lifecycle callbacks, Envers, or cascades, verify whether those mechanisms still operate as expected.
 
-## 21. Xử lý duplicate và concurrency giữa nhiều job
+## 21. Handling duplicates and concurrency across multiple jobs
 
-Unique constraint là lớp bảo vệ cuối cùng khi hai worker cùng import một business key.
+Unique constraints are the final guard when two workers import the same business key concurrently.
 
-### 21.1. Claim job atomically
+### 21.1. Claiming jobs atomically
 
-Ví dụ cập nhật status chỉ khi chưa có worker claim:
+For example, update status only if no worker has claimed it yet:
 
 ~~~sql
 UPDATE import_job
@@ -1018,34 +1018,34 @@ WHERE job_id = :job_id
   AND status IN ('READY', 'RESTARTABLE');
 ~~~
 
-Kiểm tra affected rows. Nếu bằng 0, worker không sở hữu job và không được tiếp tục.
+Check affected rows. If 0, the worker does not own the job and must not proceed.
 
 ### 21.2. Lease expiry
 
-Nếu worker chết, lease hết hạn để worker khác có thể claim. Lease cần heartbeat và thời gian đủ dài cho chunk. Tránh hai worker cùng nghĩ mình sở hữu job sau pause/GC/network partition; fencing token/version giúp từ chối worker cũ.
+If a worker dies, the lease expires so another worker can claim it. Leases need heartbeats and durations long enough for chunks. Prevent two workers from simultaneously thinking they own a job after GC pauses or network partitions; fencing tokens/versions reject stale workers.
 
-### 21.3. Concurrent imports cùng source key
+### 21.3. Concurrent imports with the same source key
 
-Có thể serialize theo source system/job, partition input theo business key, dùng unique constraints + upsert, dùng optimistic version hoặc database lock/claim rows.
+You can serialize per source system/job, partition inputs by business key, use unique constraints + upserts, use optimistic versioning, or use database locks/claim rows.
 
-Không chỉ dựa vào SELECT-then-INSERT vì race condition.
+Never rely solely on SELECT-then-INSERT due to race conditions.
 
-## 22. Memory, transaction duration và chunk size
+## 22. Memory, transaction duration, and chunk size
 
-Chunk size cần cân bằng nhiều chi phí:
+Chunk size balances multiple costs:
 
-| Chunk nhỏ | Chunk lớn |
+| Smaller chunks | Larger chunks |
 | --- | --- |
-| Transaction ngắn | Ít commit hơn |
-| Rollback ít records | Rollback tốn hơn |
-| Checkpoint thường xuyên | Ít checkpoint hơn |
-| Overhead commit tăng | Lock duration tăng |
-| Ít memory mỗi chunk | Có thể tăng memory/driver buffers |
-| Restart ít phải replay | Replay chunk lớn hơn |
+| Shorter transactions | Fewer commits |
+| Smaller rollbacks | Costlier rollbacks |
+| Frequent checkpoints | Fewer checkpoints |
+| Higher commit overhead | Longer lock durations |
+| Less memory per chunk | Can increase memory/driver buffers |
+| Less work replayed on restart | Larger chunk replayed |
 
-### 22.1. Flush/clear interval có thể nhỏ hơn chunk size
+### 22.1. Flush/clear interval can be smaller than chunk size
 
-Ví dụ:
+Example:
 
 ~~~text
 Chunk size: 2,000
@@ -1054,39 +1054,39 @@ flush/clear interval: 200
 Transaction: 2,000 records
 ~~~
 
-Trong một transaction, có thể flush/clear mỗi 200 entities, rồi commit sau 2.000. Điều này giới hạn persistence context nhưng không giới hạn transaction size.
+Within one transaction, you can flush/clear every 200 entities and commit after 2,000. This bounds persistence context size without shrinking transaction size.
 
-### 22.2. Đừng clear quá thường xuyên một cách máy móc
+### 22.2. Do not clear too often mechanically
 
-Mỗi clear detach toàn bộ entities. Nếu cần relationship references hoặc managed parent trong cùng chunk, clear giữa chừng có thể làm code khó hơn và khiến associations detached.
+Every `clear` detaches all entities. If relationship references or a managed parent are needed within the same chunk, clearing midway complicates code and leaves associations detached.
 
-Thiết kế chunk để mỗi record có thể được xử lý độc lập hoặc chỉ giữ IDs/DTOs giữa các intervals.
+Design chunks so each record can be processed independently or hold only IDs/DTOs across intervals.
 
-### 22.3. Theo dõi heap và GC
+### 22.3. Monitoring heap and GC
 
-Metrics nên có heap used/committed, allocation rate, GC pause/time, managed entity count/first-level context growth nếu đo được, JDBC batch execution count, chunk processing duration, transaction duration, connection pool active/pending và rows/second/records/second.
+Metrics should include heap used/committed, allocation rate, GC pauses/time, managed entity count/first-level context growth if measurable, JDBC batch execution count, chunk processing duration, transaction duration, connection pool active/pending, and rows/sec or records/sec.
 
-Không chọn chunk size chỉ dựa trên số rows. Entity graph nặng và payload JSON lớn có memory profile khác entity nhỏ.
+Do not pick chunk size solely by row count. Heavy entity graphs and large JSON payloads have different memory profiles from small entities.
 
-## 23. Validation và database constraints
+## 23. Validation and database constraints
 
-Validation nên chia hai lớp.
+Validation should be split into two layers.
 
 ### 23.1. Application validation
 
-Trước persist, kiểm tra required fields, length/format, decimal precision/scale, enum mapping, referential business rules, source version monotonicity, duplicate source key trong chunk và normalization/canonicalization.
+Before persisting, check required fields, length/format, decimal precision/scale, enum mappings, referential business rules, source version monotonicity, duplicate source keys inside the chunk, and normalization/canonicalization.
 
 ### 23.2. Database constraints
 
-Database vẫn cần NOT NULL, UNIQUE, FOREIGN KEY, CHECK và indexes. Application validation cải thiện error reporting; DB constraints bảo vệ dữ liệu trước race conditions và các writer khác.
+The database still needs `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, `CHECK`, and indexes. Application validation improves error reporting; DB constraints protect data against race conditions and other writers.
 
-### 23.3. Không SELECT từng reference cho từng record
+### 23.3. Do not SELECT each reference per record
 
-Nếu mỗi row cần kiểm tra một category/customer, SELECT mỗi record sẽ tạo N+1 ở phía import. Có thể preload reference IDs theo chunk, dùng cache bounded hoặc join staging data trong SQL. Tránh preload toàn bộ bảng lớn vào heap.
+If each row validates a category/customer, running a SELECT per record creates import-side N+1. Preload reference IDs per chunk, use a bounded cache, or join staging data in SQL. Avoid preloading huge tables entirely into heap.
 
-## 24. Import qua staging table
+## 24. Importing via a staging table
 
-Với dataset rất lớn hoặc cần reconciliation, staging table có thể đơn giản hóa pipeline.
+For very large datasets or when reconciliation is needed, a staging table can simplify the pipeline.
 
 ~~~text
 Raw file/API
@@ -1107,15 +1107,15 @@ Target tables
 Checkpoint + reject report
 ~~~
 
-Ưu điểm: có thể load raw rows bằng bulk loader/CSV COPY; validation/reconciliation thực hiện bằng SQL set-based; dễ tìm duplicate/missing references; tách raw source khỏi target domain schema; có thể restart từng phase.
+Advantages: raw rows can be loaded via bulk loaders/CSV COPY; validation/reconciliation runs as set-based SQL; easy to find duplicates/missing references; decouples raw source from target domain schema; each phase can restart independently.
 
-Nhược điểm: cần cleanup/retention policy; staging data có thể chứa PII/sensitive fields; native merge/upsert phụ thuộc database; cần unique keys và job isolation.
+Disadvantages: requires cleanup/retention policies; staging data may hold PII/sensitive fields; native merge/upsert is database-dependent; needs unique keys and job isolation.
 
-Với hàng triệu rows, database-native bulk loading (ví dụ PostgreSQL COPY hoặc công cụ tương ứng) có thể nhanh hơn ORM batching nhiều lần. Hibernate không phải công cụ tối ưu cho mọi ETL workload.
+With millions of rows, database-native bulk loading (such as PostgreSQL `COPY` or equivalent) can be orders of magnitude faster than ORM batching. Hibernate is not the right tool for every ETL workload.
 
-## 25. Ghi tiến độ và observability
+## 25. Progress logging and observability
 
-Một job import nên log theo job/chunk, không log từng row ở INFO.
+An import job should log per job/chunk, not per row at INFO level.
 
 ~~~text
 job=CATALOG-2026-11
@@ -1134,34 +1134,34 @@ status=COMMITTED
 
 ### 25.1. Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| import_records_read_total | Input records đã đọc |
-| import_records_processed_total | Records thành công |
-| import_records_rejected_total | Records bị reject |
-| import_chunks_committed_total | Chunks commit thành công |
-| import_chunk_duration_seconds | Thời gian mỗi chunk |
-| import_records_per_second | Throughput |
-| import_retry_total | Số lần retry |
-| import_batch_failure_total | Batch failures |
-| import_checkpoint_lag | Khoảng cách tới high-water mark |
-| jdbc_batch_execute_total | JDBC batches thực thi |
-| db_connection_wait_seconds | Chờ connection |
-| heap_used_bytes | Memory pressure |
+| `import_records_read_total` | Input records read |
+| `import_records_processed_total` | Successful records |
+| `import_records_rejected_total` | Rejected records |
+| `import_chunks_committed_total` | Chunks committed successfully |
+| `import_chunk_duration_seconds` | Duration per chunk |
+| `import_records_per_second` | Throughput |
+| `import_retry_total` | Retry count |
+| `import_batch_failure_total` | Batch failures |
+| `import_checkpoint_lag` | Distance to high-water mark |
+| `jdbc_batch_execute_total` | JDBC batches executed |
+| `db_connection_wait_seconds` | Connection wait time |
+| `heap_used_bytes` | Memory pressure |
 
-Tránh labels có cardinality cao như raw source key, order ID hoặc payload. Dùng job ID trong logs/traces; metrics labels nên là source type/status/operation có tập giá trị hữu hạn.
+Avoid high-cardinality labels like raw source keys, order IDs, or payloads. Put job IDs in logs/traces; metric labels should remain bounded sets like source type, status, and operation.
 
-### 25.2. Phân biệt commit time và processing time
+### 25.2. Distinguishing commit time from processing time
 
-Chunk có thể mất 1 giây để parse/map và 4 giây để flush/commit. Đo từng phase giúp xác định bottleneck là source, validation, Hibernate, JDBC, database lock hay commit.
+A chunk might spend 1 second parsing/mapping and 4 seconds flushing/committing. Measuring phases separately reveals whether the bottleneck is source reading, validation, Hibernate, JDBC, database locks, or commit.
 
 ### 25.3. Checkpoint lag
 
-Nếu source phát 10.000 events/phút nhưng import chỉ commit 6.000 records/phút, lag tăng. Theo dõi lag theo source offset/time để cảnh báo trước khi backlog quá lớn.
+If the source produces 10,000 events/minute while the importer commits 6,000 records/minute, lag grows. Track lag by source offset/time to alert before backlogs grow too large.
 
-## 26. Một coordinator có checkpoint rõ ràng
+## 26. A coordinator with explicit checkpoints
 
-Mô hình code khái quát với checkpoint cùng database:
+Conceptual code model with same-database checkpointing:
 
 ~~~java
 @Service
@@ -1196,181 +1196,181 @@ public class CatalogImportCoordinator {
 }
 ~~~
 
-Coordinator không mở transaction bao trùm toàn job. Reader lấy checkpoint đã commit, chunk writer ghi target rows và checkpoint trong cùng transaction.
+The coordinator does not open a transaction spanning the entire job. The reader uses the committed checkpoint, and the chunk writer writes target rows and the checkpoint in the same transaction.
 
-### 26.1. Race condition giữa read và claim
+### 26.1. Race condition between read and claim
 
-Nếu chỉ có một worker/job, ví dụ trên có thể đủ. Nếu nhiều worker, việc đọc checkpoint rồi write cần claim/lease hoặc atomic partition assignment. Nếu không, hai workers có thể đọc cùng chunk.
+If only one worker runs per job, the example above may suffice. With multiple workers, reading the checkpoint and writing requires claiming/leasing or atomic partition assignment; otherwise two workers could read the same chunk.
 
 ### 26.2. Reader consistency
 
-Nếu source và target cùng database nhưng query reader nằm ngoài transaction của writer, input có thể thay đổi giữa read và write. Dùng immutable input, high-water mark hoặc staging snapshot để xác định tập dữ liệu của job.
+If source and target share a database yet the reader query runs outside the writer's transaction, input can change between read and write. Use immutable inputs, high-water marks, or staging snapshots to fix the job's dataset.
 
-### 26.3. Mark completed
+### 26.3. Marking completed
 
-Chỉ mark COMPLETED khi checkpoint đạt high-water mark và mọi rejected records đã được xử lý theo policy. Có thể có trạng thái COMPLETED_WITH_REJECTS để operator phân biệt.
+Only mark `COMPLETED` once the checkpoint reaches the high-water mark and all rejected records are handled per policy. A `COMPLETED_WITH_REJECTS` state can help operators distinguish partial rejects.
 
-## 27. Checklist thiết kế import job
+## 27. Import job design checklist
 
-- [ ] Input có stable key/order hoặc immutable snapshot.
-- [ ] Chunk size được xác định bằng benchmark.
-- [ ] Hibernate JDBC batch size được cấu hình và đo.
-- [ ] Identifier strategy cho phép insert batching.
-- [ ] Envers/cascade/lifecycle requirements đã được tính đến.
-- [ ] flush() trước clear().
-- [ ] Persistence context được giới hạn theo interval.
-- [ ] Transaction boundary rõ: per chunk hay whole job.
-- [ ] Không dựa vào self-invocation để tạo transaction mới.
-- [ ] Checkpoint chỉ tiến sau khi target data commit.
-- [ ] Target data và checkpoint cùng transaction nếu cùng DB.
-- [ ] Unique business key/idempotency policy được định nghĩa.
-- [ ] Retry chỉ transient failures, có backoff/jitter/max attempts.
-- [ ] Failed transaction không được tiếp tục sử dụng.
-- [ ] Reject/quarantine có schema và idempotency.
-- [ ] Job ownership/lease xử lý duplicate workers.
-- [ ] Restart kiểm thử sau process crash và unknown commit outcome.
-- [ ] JDBC/DB metrics, heap, GC và chunk latency được theo dõi.
-- [ ] Có cleanup/retention cho staging/reject/checkpoint data.
-- [ ] Có runbook cho pause, retry, restart và manual reconciliation.
+- [ ] Input has a stable key/order or immutable snapshot.
+- [ ] Chunk size is determined by benchmarking.
+- [ ] Hibernate JDBC batch size is configured and measured.
+- [ ] Identifier strategy permits insert batching.
+- [ ] Envers/cascade/lifecycle requirements are accounted for.
+- [ ] `flush()` precedes `clear()`.
+- [ ] Persistence context size is bounded by intervals.
+- [ ] Transaction boundaries are explicit: per chunk or whole job.
+- [ ] Self-invocation is not relied upon to start new transactions.
+- [ ] Checkpoints advance only after target data commits.
+- [ ] Target data and checkpoints share a transaction if in the same DB.
+- [ ] Unique business keys/idempotency policies are defined.
+- [ ] Retries apply only to transient failures, with backoff/jitter/max attempts.
+- [ ] Failed transactions are never reused.
+- [ ] Rejects/quarantine have schema and idempotency.
+- [ ] Job ownership/leasing handles duplicate workers.
+- [ ] Restarts are tested after process crashes and uncertain commit outcomes.
+- [ ] JDBC/DB metrics, heap, GC, and chunk latency are monitored.
+- [ ] Cleanup/retention exists for staging/reject/checkpoint data.
+- [ ] Runbooks exist for pausing, retrying, restarting, and manual reconciliation.
 
-## 28. Bài tập thực hành
+## 28. Practice exercises
 
-### Bài 1 — Phân biệt batch và chunk
+### Exercise 1 — Distinguishing batch and chunk
 
-Một job xử lý 120.000 records, chunk size 1.200, Hibernate JDBC batch size 60. Ước lượng số chunks và số JDBC batches cho một SQL shape đồng nhất.
+A job processes 120,000 records with chunk size 1,200 and Hibernate JDBC batch size 60. Estimate the number of chunks and JDBC batches for a uniform SQL shape.
 
-### Bài 2 — flush và clear
+### Exercise 2 — flush and clear
 
-Vì sao gọi flush() mỗi 100 records nhưng không clear() vẫn có thể làm persistence context tăng memory tới cuối chunk/job?
+Why can calling `flush()` every 100 records without `clear()` still cause the persistence context's memory to grow until the end of the chunk/job?
 
-### Bài 3 — clear trước flush
+### Exercise 3 — clear before flush
 
-Điều gì có thể xảy ra nếu gọi entityManager.clear() trước khi flush các pending inserts?
+What can happen if you call `entityManager.clear()` before flushing pending inserts?
 
-### Bài 4 — Flush không phải commit
+### Exercise 4 — Flush is not commit
 
-Một chunk đã flush thành công rồi process ném exception trước commit. Database state sẽ thế nào nếu transaction rollback đúng?
+A chunk flushes successfully, then the process throws an exception before commit. What will the database state be if the transaction rolls back properly?
 
-### Bài 5 — Transaction boundary
+### Exercise 5 — Transaction boundaries
 
-So sánh một transaction cho toàn job với transaction per chunk về locks, rollback cost, checkpoint và restart.
+Compare one whole-job transaction against per-chunk transactions regarding locks, rollback cost, checkpointing, and restartability.
 
-### Bài 6 — IDENTITY
+### Exercise 6 — IDENTITY
 
-Vì sao IDENTITY có thể làm Hibernate INSERT batching bị vô hiệu hóa hoặc hạn chế? Strategy nào nên benchmark thay thế?
+Why can IDENTITY disable or restrict Hibernate INSERT batching? Which alternative strategies should be benchmarked?
 
-### Bài 7 — SEQUENCE allocation
+### Exercise 7 — SEQUENCE allocation
 
-Mapping sequence có allocationSize 50. Điều gì cần căn chỉnh với database sequence? Vì sao ID có gaps sau rollback không phải lỗi?
+A sequence mapping has `allocationSize` 50. What must align with the database sequence? Why are ID gaps after rollbacks not a bug?
 
-### Bài 8 — order_inserts
+### Exercise 8 — order_inserts
 
-`hibernate.order_inserts=true` giúp gì? Vì sao không được dựa vào SQL order tình cờ để đảm bảo business order?
+What does `hibernate.order_inserts=true` help with? Why should you not rely on incidental SQL order to guarantee business order?
 
-### Bài 9 — Batch versioned data
+### Exercise 9 — Batch versioned data
 
-Vì sao batch updates có @Version cần kiểm tra JDBC driver row-count semantics?
+Why do batched updates with `@Version` require verifying JDBC driver row-count semantics?
 
-### Bài 10 — Spring self-invocation
+### Exercise 10 — Spring self-invocation
 
-Một method @Transactional gọi method @Transactional khác trong cùng class. Vì sao transaction per chunk có thể không được tạo như kỳ vọng?
+A `@Transactional` method calls another `@Transactional` method in the same class. Why might per-chunk transactions fail to start as expected?
 
-### Bài 11 — Checkpoint crash window
+### Exercise 11 — Checkpoint crash window
 
-Chunk đã commit nhưng process chết trước khi checkpoint được lưu ở external file. Restart nên xử lý thế nào?
+A chunk commits, then the process dies before the checkpoint is saved to an external file. How should restart handle this?
 
-### Bài 12 — Checkpoint ordering
+### Exercise 12 — Checkpoint ordering
 
-Vì sao không được cập nhật last_source_id trước khi target rows commit?
+Why must `last_source_id` never be updated before target rows commit?
 
-### Bài 13 — Idempotency
+### Exercise 13 — Idempotency
 
-Thiết kế unique business key cho import catalog từ hai source systems có thể trùng external ID.
+Design a unique business key for importing catalogs from two source systems that can have colliding external IDs.
 
-### Bài 14 — Upsert
+### Exercise 14 — Upsert
 
-So sánh SELECT-then-INSERT với database upsert về race condition, round-trips và Hibernate lifecycle.
+Compare SELECT-then-INSERT against database upserts regarding race conditions, round-trips, and Hibernate lifecycle.
 
-### Bài 15 — merge()
+### Exercise 15 — merge()
 
-Vì sao Spring Data save()/EntityManager.merge() không phải native upsert theo external business key?
+Why are Spring Data `save()`/`EntityManager.merge()` not native upserts by an external business key?
 
-### Bài 16 — Retry
+### Exercise 16 — Retry
 
-Một chunk gặp deadlock. Mô tả retry đúng transaction lifecycle và backoff. Vì sao không retry validation error?
+A chunk hits a deadlock. Describe the proper retry transaction lifecycle and backoff. Why shouldn't validation errors be retried?
 
-### Bài 17 — Reject records
+### Exercise 17 — Rejecting records
 
-Một record vi phạm unique constraint trong batch. Vì sao catch exception rồi tiếp tục cùng transaction có thể thất bại? Nêu chiến lược quarantine.
+One record violates a unique constraint inside a batch. Why can catching the exception and continuing in the same transaction fail? Outline a quarantine strategy.
 
-### Bài 18 — Keyset restart
+### Exercise 18 — Keyset restart
 
-Thiết kế checkpoint cho input được sort theo (created_at, source_id). Vì sao chỉ lưu created_at không đủ?
+Design a checkpoint for inputs sorted by `(created_at, source_id)`. Why is storing only `created_at` insufficient?
 
-### Bài 19 — High-water mark
+### Exercise 19 — High-water mark
 
-Một import cần xử lý snapshot input hiện tại nhưng source vẫn nhận records mới. Dùng high-water mark thế nào?
+An import needs to process a snapshot of current input while the source keeps receiving new records. How do you use a high-water mark?
 
-### Bài 20 — Spring Batch
+### Exercise 20 — Spring Batch
 
-Chunk size Spring Batch là 1.000, Hibernate batch size là 50. Hai cấu hình tác động ở những layer nào?
+Spring Batch chunk size is 1,000, and Hibernate batch size is 50. Which layers do these two settings govern?
 
-### Bài 21 — JDBC batch
+### Exercise 21 — JDBC batch
 
-Khi nào JDBC batch trực tiếp phù hợp hơn Hibernate? Sau native/JDBC writes, persistence context cần xử lý thế nào?
+When is direct JDBC batching more appropriate than Hibernate? After native/JDBC writes, how must the persistence context be handled?
 
-### Bài 22 — Staging table
+### Exercise 22 — Staging tables
 
-Với 10 triệu rows và validation nhiều điều kiện, khi nào staging + set-based SQL đáng cân nhắc hơn ORM batching?
+With 10 million rows and multi-condition validation, when is staging + set-based SQL worth considering over ORM batching?
 
-### Bài 23 — Concurrency
+### Exercise 23 — Concurrency
 
-Hai workers cùng claim một job và xử lý cùng source range. Thiết kế lease/version/fencing để tránh duplicate processing.
+Two workers claim the same job and process the same source range. Design leasing/versioning/fencing to prevent duplicate processing.
 
-### Bài 24 — Benchmark
+### Exercise 24 — Benchmark
 
-Thiết kế benchmark thay đổi JDBC batch size 25/50/100 và chunk size 500/1.000/2.000. Nêu metrics và điều kiện giữ ổn định.
+Design a benchmark varying JDBC batch size 25/50/100 and chunk size 500/1,000/2,000. List metrics and constants to keep stable.
 
-### Gợi ý đáp án
+### Suggested answers
 
-- **Bài 1:** 100 chunks; khoảng 20 JDBC batches/chunk, tổng khoảng 2.000 executions nếu một SQL shape và batch được lấp đầy.
-- **Bài 2:** Flush đồng bộ SQL nhưng managed entities vẫn nằm trong first-level persistence context; clear mới detach và giải phóng references do context giữ.
-- **Bài 3:** Pending changes có thể bị detach trước khi synchronize và không được ghi.
-- **Bài 4:** Flush đã gửi SQL nhưng transaction rollback sẽ hoàn tác các writes transactional.
-- **Bài 5:** Whole-job atomic nhưng transaction dài, rollback lớn, restart khó; per-chunk có partial progress nhưng checkpoint/retry cần idempotency.
-- **Bài 6:** DB phải sinh ID và provider cần generated key ngay; benchmark SEQUENCE/application UUID.
-- **Bài 7:** Sequence allocation và mapping phải tương thích; sequence preallocation/rollback tạo gaps là bình thường.
-- **Bài 8:** Gom inserts cùng SQL shape để tăng batch; business ordering phải được biểu diễn bằng domain/schema.
-- **Bài 9:** Hibernate cần affected-row count để phát hiện stale version; driver phải trả semantics batch count phù hợp.
-- **Bài 10:** Self-invocation bypass Spring proxy; đặt chunk writer ở bean khác hoặc dùng transaction template.
-- **Bài 11:** Replay chunk theo at-least-once; unique key/idempotent upsert ngăn duplicate.
-- **Bài 12:** Có thể checkpoint bỏ qua rows chưa commit; checkpoint phải atomic với target data hoặc chỉ sau commit và idempotent.
-- **Bài 13:** Unique(source_system, source_key), không chỉ external ID.
-- **Bài 14:** SELECT-then-INSERT có race và query thêm; DB upsert atomic theo constraint nhưng có thể bypass ORM lifecycle.
-- **Bài 15:** merge theo entity identity/ID, không tự tìm và atomic upsert theo arbitrary business key.
-- **Bài 16:** Rollback transaction lỗi, mở transaction mới, backoff/jitter và giới hạn attempts; validation error cần sửa/quarantine.
-- **Bài 17:** DB có thể đánh dấu transaction aborted; rollback chunk rồi tách record lỗi hoặc dùng skip/quarantine policy có transaction rõ.
-- **Bài 18:** Lưu cả created_at và source_id làm tie-breaker trong checkpoint.
-- **Bài 19:** Chốt MAX(source_id) lúc bắt đầu và đọc tới high-water mark theo keyset.
-- **Bài 20:** Spring Batch size điều khiển số items trong chunk transaction; Hibernate size điều khiển số statements mỗi JDBC batch.
-- **Bài 21:** SQL đơn giản/bulk cần throughput cao, không cần cascades/lifecycle; flush ORM trước JDBC khi cần ordering, clear/refresh sau JDBC DML.
-- **Bài 22:** Khi set-based validation/merge và bulk loader giảm ORM object overhead; staging cần retention/security/transaction design.
-- **Bài 23:** Atomic claim, lease expiry, heartbeat và fencing token/version để worker cũ không ghi sau khi lease mất.
-- **Bài 24:** Đo records/sec, chunk latency, commit/flush time, batch count, DB CPU/locks, pool waits, heap/GC, retries và correctness; giữ dataset, DB, indexes, driver, JVM và concurrency ổn định.
+- **Exercise 1:** 100 chunks; roughly 20 JDBC batches/chunk, totaling roughly 2,000 executions for one uniform SQL shape with full batches.
+- **Exercise 2:** Flush synchronizes SQL, yet managed entities remain in the first-level persistence context; `clear` is what detaches them and releases context-held references.
+- **Exercise 3:** Pending changes may be detached before synchronization and never written.
+- **Exercise 4:** Flush already sent SQL, yet transaction rollback undoes transactional writes.
+- **Exercise 5:** Whole-job is atomic, yet causes long transactions, large rollbacks, and hard restarts; per-chunk permits partial progress, requiring idempotent checkpoints/retries.
+- **Exercise 6:** DB must assign the ID and the provider needs the generated key immediately; benchmark SEQUENCE/application UUIDs.
+- **Exercise 7:** Sequence allocation and mapping must align; gaps from preallocation/rollbacks are normal.
+- **Exercise 8:** Groups inserts sharing SQL shapes to improve batching; business ordering must be expressed in the domain/schema.
+- **Exercise 9:** Hibernate needs affected-row counts to detect stale versions; the driver must return compatible batch count semantics.
+- **Exercise 10:** Self-invocation bypasses Spring proxies; move the chunk writer to another bean or use a transaction template.
+- **Exercise 11:** Replay the chunk under at-least-once semantics; unique keys/idempotent upserts prevent duplicates.
+- **Exercise 12:** Could checkpoint past uncommitted rows; checkpoints must be atomic with target data or written post-commit with idempotency.
+- **Exercise 13:** `Unique(source_system, source_key)`, not external ID alone.
+- **Exercise 14:** SELECT-then-INSERT has races and extra queries; DB upserts are atomic by constraint yet can bypass ORM lifecycles.
+- **Exercise 15:** `merge` operates by entity identity/ID, not arbitrary business key lookup and atomic upsert.
+- **Exercise 16:** Roll back failed transaction, open new transaction, use backoff/jitter and capped attempts; validation errors require fixing/quarantining.
+- **Exercise 17:** DB may mark the transaction aborted; roll back the chunk and isolate bad records, or use a skip/quarantine policy with explicit transactions.
+- **Exercise 18:** Store both `created_at` and `source_id` as a tie-breaker in the checkpoint.
+- **Exercise 19:** Capture `MAX(source_id)` at startup and read up to the high-water mark via keyset.
+- **Exercise 20:** Spring Batch size governs items per chunk transaction; Hibernate size governs statements per JDBC batch.
+- **Exercise 21:** Simple/bulk SQL needing high throughput without cascades/lifecycles; flush ORM before JDBC when ordering matters, clear/refresh after JDBC DML.
+- **Exercise 22:** When set-based validation/merges and bulk loaders eliminate ORM object overhead; staging needs retention/security/transaction design.
+- **Exercise 23:** Atomic claiming, lease expiry, heartbeats, and fencing tokens/versions so stale workers cannot write after losing the lease.
+- **Exercise 24:** Measure records/sec, chunk latency, commit/flush time, batch count, DB CPU/locks, pool waits, heap/GC, retries, and correctness; hold dataset, DB, indexes, driver, JVM, and concurrency constant.
 
 ---
 
-## Tổng kết
+## Summary
 
-**Import bền vững cần batching, chunking, transaction boundaries và restart semantics phối hợp với nhau.**
+**Resilient imports require batching, chunking, transaction boundaries, and restart semantics working together.**
 
-1. JDBC batch size giảm round-trips; chunk size giới hạn phạm vi công việc/transaction. Hai giá trị không đồng nghĩa.
-2. Hibernate batching cần SQL shape tương thích và identifier strategy phù hợp. IDENTITY thường hạn chế INSERT batching; sequence/application-assigned IDs đáng benchmark.
-3. Gọi flush() để gửi pending changes, sau đó clear() để detach managed entities và kiểm soát persistence-context memory. Flush không commit; clear không rollback.
-4. Transaction per chunk cho phép commit/checkpoint từng phần nhưng tạo yêu cầu idempotency và restart. Transaction toàn job atomic hơn nhưng có thể rất dài và tốn rollback.
-5. Checkpoint nên commit cùng target data nếu cùng database. Khi crash window không thể loại bỏ, replay at-least-once phải an toàn nhờ unique business keys, upsert hoặc deduplication.
-6. Retry chỉ transient failures trong transaction mới; data errors cần reject/quarantine và reconciliation.
-7. Đo records/sec, JDBC batches, rows, chunk/commit duration, database locks, pool wait, heap và GC. Chọn batch/chunk size bằng benchmark trên database/driver thật.
-8. Với import rất lớn, staging table, database-native bulk loader hoặc JDBC batch có thể phù hợp hơn việc hydrate hàng triệu Hibernate entities.
+1. JDBC batch size cuts round-trips; chunk size bounds work/transaction scope. These two values are not identical.
+2. Hibernate batching needs compatible SQL shapes and an appropriate identifier strategy. IDENTITY often limits INSERT batching; sequence/application-assigned IDs are worth benchmarking.
+3. Call `flush()` to send pending changes, then `clear()` to detach managed entities and control persistence-context memory. Flush does not commit; clear does not roll back.
+4. Per-chunk transactions allow incremental commits/checkpoints while introducing idempotency and restart requirements. Whole-job transactions are more atomic, yet can be very long and costly to roll back.
+5. Checkpoints should commit alongside target data when sharing a database. When crash windows cannot be eliminated, at-least-once replay must be safe via unique business keys, upserts, or deduplication.
+6. Retry only transient failures inside fresh transactions; data errors belong in reject/quarantine and reconciliation flows.
+7. Measure records/sec, JDBC batches, rows, chunk/commit durations, database locks, pool waits, heap, and GC. Pick batch/chunk sizes by benchmarking on real databases/drivers.
+8. For massive imports, staging tables, database-native bulk loaders, or direct JDBC batches may fit better than hydrating millions of Hibernate entities.
 
-**Một job import chỉ thật sự có thể chạy lại khi nó biết chính xác chunk nào đã commit, nhận diện được record đã xử lý, và có thể replay phần chưa chắc chắn mà không tạo dữ liệu trùng hoặc ghi đè dữ liệu mới hơn.**
+**An import job is only truly restartable when it knows exactly which chunks have committed, recognizes already-processed records, and can replay uncertain parts without creating duplicates or overwriting newer data.**

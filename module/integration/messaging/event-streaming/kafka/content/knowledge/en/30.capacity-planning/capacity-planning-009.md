@@ -1,32 +1,32 @@
-# Quản lý tenant, quota và phân bổ tài nguyên
+# Managing Tenants, Quotas, and Resource Allocation
 
-Một Kafka cluster có thể phục vụ nhiều ứng dụng hoặc nhiều nhóm nghiệp vụ. Nếu mọi workload dùng chung broker mà không có quy tắc phân bổ, một tenant gửi dữ liệu đột biến hoặc consumer đọc quá nhanh có thể chiếm network, request handler, disk I/O và làm các tenant khác tăng latency. Đây là hiện tượng noisy neighbor.
+A Kafka cluster can serve multiple applications or business units. If all workloads share brokers without allocation rules, one tenant bursting data or a consumer reading too fast can saturate network, request handlers, and disk I/O, driving up latency for other tenants. This is the noisy neighbor problem.
 
-Kafka cung cấp client quotas để giới hạn tốc độ produce, consume và tỷ lệ thời gian xử lý request. Tuy nhiên quota không tự tạo tenant, không thay thế ACL và cũng không đặt trước một phần CPU, RAM hay disk cho từng ứng dụng. Muốn chia sẻ cluster an toàn cần kết hợp identity, ACL, quota, naming policy, partition placement, capacity budget và monitoring.
+Kafka provides client quotas to throttle produce rates, consume rates, and request handler processing time. However, quotas do not automatically create tenants, replace ACLs, or reserve dedicated CPU, RAM, or disk for individual applications. Safely sharing a cluster requires combining identity, ACLs, quotas, naming policies, partition placement, capacity budgets, and monitoring.
 
-## 1. Tenant trong Kafka là gì?
+## 1. What Is a Tenant in Kafka?
 
-Apache Kafka không có một resource tenant độc lập tương tự database schema hoặc cloud account. Tenant thường là một ranh giới logic do platform team xây dựng quanh một workload, ứng dụng hoặc nhóm nghiệp vụ.
+Apache Kafka has no standalone tenant resource analogous to a database schema or cloud account. A tenant is typically a logical boundary built by the platform team around a workload, application, or business group.
 
-Một tenant nên có các thành phần nhận diện nhất quán:
+A tenant should have consistent identifying components:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Tenant ID | commerce-a | Định danh nhóm sử dụng cluster |
-| Principal | User:commerce-a-orders | Identity được xác thực |
-| Client ID | commerce-a-orders-producer | Nhận diện producer/consumer instance |
-| Topic namespace | commerce-a.orders.events | Phân vùng tên topic |
-| Consumer group | commerce-a.payments | Phân biệt tiến độ đọc |
-| Quota profile | bronze, silver, gold | Chọn giới hạn throughput/request |
-| Owner | Commerce platform | Chịu trách nhiệm workload và incident |
+| Tenant ID | `commerce-a` | Identifies the group using the cluster |
+| Principal | `User:commerce-a-orders` | Authenticated identity |
+| Client ID | `commerce-a-orders-producer` | Identifies producer/consumer instances |
+| Topic namespace | `commerce-a.orders.events` | Partitions topic naming |
+| Consumer group | `commerce-a.payments` | Isolates read progress |
+| Quota profile | bronze, silver, gold | Selects throughput/request limits |
+| Owner | Commerce platform | Accountable for workload and incidents |
 
-Ví dụ một tenant có thể sở hữu các topic commerce-a.orders.events, commerce-a.payments.events và group commerce-a.analytics. Việc đặt prefix chỉ giúp quản lý tên; nó không tự ngăn tenant khác truy cập. Phải dùng ACL và provisioning policy để thực thi ranh giới.
+For instance, a tenant might own topics `commerce-a.orders.events`, `commerce-a.payments.events`, and group `commerce-a.analytics`. Prefixing only aids naming management; it does not prevent other tenants from accessing resources. You must enforce boundaries using ACLs and provisioning policies.
 
-### Tenant không đồng nghĩa với một client ID
+### A Tenant Is Not a Single Client ID
 
-Một tenant thường có nhiều service account, producer và consumer. Nếu dùng một client ID chung cho tất cả workload, khó phân tích quota và không thể phân biệt producer bị nghẽn với consumer gây tải.
+A tenant typically has multiple service accounts, producers, and consumers. Using one shared client ID for all workloads makes quota analysis difficult and prevents distinguishing a bottlenecked producer from a heavy consumer.
 
-Nên đặt client ID theo workload/instance, ví dụ:
+Name client IDs by workload/instance, for example:
 
 ~~~text
 commerce-a-orders-producer
@@ -34,11 +34,11 @@ commerce-a-payment-consumer-01
 commerce-a-analytics-consumer-02
 ~~~
 
-Principal phản ánh danh tính được xác thực; client ID giúp phân loại ứng dụng và quan sát. Client ID do client khai báo nên không nên xem nó là bằng chứng bảo mật hoặc ranh giới tenant duy nhất.
+Principal reflects authenticated identity; client ID helps classify applications and telemetry. Because `client.id` is self-declared by the client, do not treat it as a security credential or sole tenant boundary.
 
-## 2. Các lớp kiểm soát tenant
+## 2. Tenant Control Layers
 
-Quản lý tenant cần nhiều lớp vì mỗi lớp giải quyết một vấn đề khác nhau:
+Tenant management requires multiple layers because each layer solves a distinct concern:
 
 ~~~mermaid
 flowchart TD
@@ -50,72 +50,72 @@ flowchart TD
     F --> G[Metrics, alerts and chargeback]
 ~~~
 
-| Lớp | Câu hỏi | Cơ chế |
+| Layer | Question | Mechanism |
 |---|---|---|
-| Authentication | Workload là ai? | SASL/SCRAM, mTLS, OAuth, Kerberos |
-| Authorization | Được truy cập resource nào? | ACL trên topic, group, cluster và resource khác |
-| Quota | Được dùng throughput/request ở mức nào? | Producer byte rate, consumer byte rate, request percentage |
-| Placement | Partition và leader nằm ở đâu? | Partition assignment, rack awareness, reassignment |
-| Capacity | Cluster có đủ CPU, disk, network không? | Sizing, headroom, benchmark và scaling |
-| Observability | Ai đang dùng tài nguyên và gây tải? | Client/broker metrics, trace, logs, dashboards |
-| Governance | Ai sở hữu và được thay đổi gì? | Catalog, naming policy, approval và audit |
+| Authentication | Who is the workload? | SASL/SCRAM, mTLS, OAuth, Kerberos |
+| Authorization | Which resources can it access? | ACLs on topics, groups, cluster, and other resources |
+| Quota | How much throughput/request capacity can it use? | Producer byte rate, consumer byte rate, request percentage |
+| Placement | Where do partitions and leaders reside? | Partition assignment, rack awareness, reassignment |
+| Capacity | Does the cluster have enough CPU, disk, and network? | Sizing, headroom, benchmarks, and scaling |
+| Observability | Who is consuming resources and generating load? | Client/broker metrics, traces, logs, dashboards |
+| Governance | Who owns and can mutate what? | Catalog, naming policies, approvals, and audits |
 
-Quota không thay thế ACL. ACL không giới hạn throughput. Naming convention không tự tạo isolation. Cần thiết kế cả ba.
+Quotas do not replace ACLs. ACLs do not limit throughput. Naming conventions do not create isolation. All three must be designed together.
 
-## 3. Kafka client quotas giới hạn những gì?
+## 3. What Do Kafka Client Quotas Limit?
 
-Kafka có các loại client quota phổ biến:
+Kafka provides common client quota types:
 
-| Quota | Ý nghĩa | Đơn vị |
+| Quota | Meaning | Unit |
 |---|---|---|
-| producer_byte_rate | Giới hạn tốc độ dữ liệu client produce | bytes/second |
-| consumer_byte_rate | Giới hạn tốc độ dữ liệu client fetch/consume | bytes/second |
-| request_percentage | Giới hạn tỷ lệ thời gian request handler mà client được sử dụng | Phần trăm |
+| `producer_byte_rate` | Caps client produce data rate | bytes/second |
+| `consumer_byte_rate` | Caps client fetch/consume data rate | bytes/second |
+| `request_percentage` | Caps fraction of request handler time a client may consume | Percentage |
 
-Producer quota bảo vệ broker khỏi một producer gửi dữ liệu quá nhanh. Consumer quota kiểm soát tốc độ dữ liệu fetch từ broker. Request percentage giúp hạn chế phần thời gian xử lý request mà một client được tiêu thụ.
+Producer quotas protect brokers from a producer sending too fast. Consumer quotas control fetch rates from brokers. Request percentage limits the share of request-processing time one client can consume.
 
-Các quota này được thực thi bằng throttling. Client có thể nhận response chậm hơn và thấy throttle time tăng. Đây là cơ chế điều tiết lưu lượng, không phải một bộ lập lịch bảo đảm mỗi tenant luôn nhận được một mức throughput tối thiểu.
+These quotas are enforced via throttling. Clients receive delayed responses and observe rising throttle times. This is a rate-limiting mechanism, not a scheduler guaranteeing every tenant a minimum throughput floor.
 
-### Quota không phải hard resource reservation
+### Quotas Are Not Hard Resource Reservations
 
-Quota không đảm bảo:
+Quotas do not guarantee:
 
-- Một số core CPU cố định cho tenant.
-- Một lượng RAM/heap hoặc page cache cố định.
-- Một dung lượng disk riêng.
-- Một số partition hoặc leader cố định.
-- Một mức latency tuyệt đối trong mọi tình huống.
-- Một băng thông tối thiểu khi cluster đã bão hòa vì workload khác hoặc lỗi hạ tầng.
+- A fixed number of CPU cores per tenant.
+- A fixed amount of RAM/heap or page cache.
+- Dedicated disk capacity.
+- Fixed partition or leader counts.
+- Absolute latency guarantees under all conditions.
+- Minimum bandwidth when the cluster is already saturated by other workloads or infrastructure faults.
 
-Nếu cần isolation cứng về CPU, memory, disk, network hoặc compliance boundary, cân nhắc broker pool/cluster riêng, node pool riêng hoặc hạ tầng tách biệt. Shared cluster với ACL và quota phù hợp cho nhiều workload có mức tin cậy và yêu cầu isolation tương thích.
+If hard isolation for CPU, memory, disk, network, or compliance boundaries is required, consider separate broker pools/clusters, dedicated node pools, or isolated infrastructure. A shared cluster with ACLs and quotas suits workloads with compatible trust levels and isolation needs.
 
-## 4. Quota được áp dụng theo user và client ID
+## 4. Quotas Applied by User and Client ID
 
-Kafka cho phép cấu hình quota theo user, theo client ID hoặc theo cặp user/client ID. Cách chọn ảnh hưởng trực tiếp tới khả năng cô lập tenant.
+Kafka supports configuring quotas by user, by client ID, or by `(user, client ID)` pair. Your choice directly impacts tenant isolation.
 
-| Scope | Ví dụ | Nhận xét |
+| Scope | Example | Notes |
 |---|---|---|
-| User | User:commerce-a-orders | Gắn với principal sau authentication |
-| Client ID | commerce-a-orders-producer | Phân loại workload nhưng client có thể tự khai báo |
-| User + client ID | User:commerce-a-orders và client ID orders-writer | Có thể áp dụng quota cụ thể cho workload của principal |
-| Default user/client | Mọi identity chưa có quota cụ thể | Tạo baseline để tránh client không giới hạn |
+| User | `User:commerce-a-orders` | Bound to authenticated principal |
+| Client ID | `commerce-a-orders-producer` | Classifies workloads, though self-declared by clients |
+| User + client ID | `User:commerce-a-orders` and client ID `orders-writer` | Applies specific quotas to a principal's workload |
+| Default user/client | Any identity without explicit quota | Establishes a baseline to avoid unlimited clients |
 
-Với ranh giới tenant bảo mật, quota theo user thường đáng tin cậy hơn quota chỉ theo client ID vì principal được tạo từ authentication. Client ID vẫn hữu ích để tách producer và consumer hoặc các workload khác nhau của cùng một service account.
+For security-enforced tenant boundaries, user-based quotas are more reliable than client-ID-only quotas because principals come from authentication. Client IDs remain valuable for separating producers, consumers, or distinct workloads under one service account.
 
-Kafka áp dụng quota theo scope cụ thể nhất phù hợp với client. Một cấu hình cụ thể cho cặp user/client có thể ghi đè quota rộng hơn. Không giả định các quota ở nhiều scope luôn cộng dồn; kiểm tra cấu hình hiệu lực theo phiên bản và entity đang dùng.
+Kafka applies the most specific matching quota scope for a client. A specific `(user, client)` quota overrides broader defaults. Do not assume quotas across multiple scopes always stack additively; check effective configuration resolution for your Kafka version and entities.
 
-### Client ID không phải danh tính bảo mật
+### Client ID Is Not a Security Identity
 
-Client có thể đặt client.id trong cấu hình. Một ứng dụng có thể khai báo client ID giống tenant khác nếu không có governance ở lớp provisioning. Vì vậy:
+Clients set `client.id` in configuration. Without provisioning governance, one application could declare another tenant's client ID. Therefore:
 
-- Dùng principal riêng cho từng tenant/workload.
-- Dùng ACL để giới hạn topic/group theo principal.
-- Dùng client ID để phân tích quota và metric.
-- Không dựa vào client ID đơn lẻ để quyết định quyền truy cập.
+- Assign dedicated principals per tenant/workload.
+- Use ACLs to restrict topics/groups by principal.
+- Use client IDs for quota granularity and metrics.
+- Never rely on client ID alone for access decisions.
 
-## 5. Thiết kế namespace cho tenant
+## 5. Designing Tenant Namespaces
 
-Tên topic, group và principal nên có quy tắc dễ nhận diện và dễ áp dụng ACL:
+Topic, group, and principal names should follow clear conventions for easy ACL rules:
 
 ~~~text
 Principal:
@@ -136,33 +136,33 @@ Client IDs:
   commerce-a-payments-consumer
 ~~~
 
-Naming policy cần xác định:
+Naming policies should define:
 
-- Prefix/suffix của tenant.
-- Environment như dev, staging, prod.
-- Owner và contact.
+- Tenant prefix/suffix.
+- Environment such as `dev`, `staging`, `prod`.
+- Owner and contact.
 - Data classification.
-- Retention và cleanup policy.
-- Replication factor và min ISR.
+- Retention and cleanup policy.
+- Replication factor and min ISR.
 - Schema compatibility policy.
-- Consumer group và transactional ID namespace.
-- Quota profile và giới hạn partition/topic.
+- Consumer group and transactional ID namespaces.
+- Quota profile and partition/topic limits.
 
-Tên có prefix không tự tạo security boundary. ACL phải khớp principal và resource pattern; cần kiểm thử tenant A không thể đọc/ghi topic tenant B.
+Prefixed names do not enforce security boundaries on their own. ACLs must match principals and resource patterns; test that tenant A cannot read or write tenant B's topics.
 
-## 6. ACL và quota có trách nhiệm khác nhau
+## 6. ACLs and Quotas Have Distinct Responsibilities
 
-ACL trả lời principal được thực hiện operation nào trên resource. Quota điều tiết tốc độ sử dụng của client. Một tenant có thể có quyền WRITE vào topic nhưng vẫn bị throttle khi vượt quota.
+ACLs answer which operations a principal may perform on a resource. Quotas regulate how fast a client may use resources. A tenant can hold `WRITE` permission on a topic yet still be throttled when exceeding its quota.
 
-| Tình huống | ACL | Quota |
+| Scenario | ACL | Quota |
 |---|---|---|
-| Tenant không được đọc topic | Deny READ | Không liên quan |
-| Tenant được ghi nhưng gửi quá nhanh | Allow WRITE | Throttle producer |
-| Consumer được đọc nhưng fetch quá nhiều | Allow READ | Throttle consumer |
-| Client ID giả mạo tên tenant khác | ACL vẫn dựa trên principal/resource | Quota client ID có thể bị áp dụng theo tên client ID khai báo |
-| Tenant tạo topic ngoài namespace | ACL/policy provisioning từ chối | Quota không thay thế kiểm soát tạo topic |
+| Tenant cannot read topic | Deny READ | Unrelated |
+| Tenant permitted to write, sends too fast | Allow WRITE | Throttles producer |
+| Consumer permitted to read, fetches too heavily | Allow READ | Throttles consumer |
+| Client ID spoofs another tenant's name | ACL still checks authenticated principal/resource | Client-ID quota may apply to declared client ID |
+| Tenant creates topic outside namespace | ACL/provisioning policy denies | Quotas do not replace topic creation controls |
 
-Ví dụ cấp quyền producer chỉ ghi topic của tenant:
+Example granting a producer write access only to its tenant topic:
 
 ~~~bash
 kafka-acls.sh \
@@ -174,7 +174,7 @@ kafka-acls.sh \
   --topic commerce-a.orders.events
 ~~~
 
-Ví dụ cấp quyền consumer đọc topic và dùng group trong namespace tenant:
+Example granting a consumer read access to a topic and group within the tenant namespace:
 
 ~~~bash
 kafka-acls.sh \
@@ -194,13 +194,13 @@ kafka-acls.sh \
   --group commerce-a.payments
 ~~~
 
-Principal trong ACL phải là principal cuối cùng sau authentication/principal mapping. Không đưa prefix tenant vào ACL theo suy đoán nếu principal thực tế khác tên.
+The principal in ACLs must match the final principal produced after authentication/principal mapping. Do not guess tenant prefixes in ACLs if the actual authenticated principal differs.
 
-Không cấp quyền ALL để giải quyết quota throttle. Không giảm quota để sửa authorization error. Xác định đúng lớp trước khi thay đổi.
+Never grant `ALL` permissions to fix a quota throttle. Never lower quotas to fix an authorization error. Diagnose the right layer before changing settings.
 
-## 7. Cấu hình producer byte-rate quota
+## 7. Configuring Producer Byte-Rate Quotas
 
-Ví dụ đặt giới hạn produce cho user tenant:
+Example setting a produce rate cap for a tenant user:
 
 ~~~bash
 kafka-configs.sh \
@@ -212,9 +212,9 @@ kafka-configs.sh \
   --add-config 'producer_byte_rate=1048576'
 ~~~
 
-Giá trị 1.048.576 bytes/second tương đương khoảng 1 MiB/s theo cách tính nhị phân. Đây là quota minh họa, không phải sizing khuyến nghị cho mọi tenant.
+The value `1,048,576` bytes/second corresponds to roughly 1 MiB/s in binary units. This is an illustrative quota, not a universal recommendation for every tenant.
 
-Nếu muốn giới hạn theo client ID:
+To limit by client ID instead:
 
 ~~~bash
 kafka-configs.sh \
@@ -226,11 +226,11 @@ kafka-configs.sh \
   --add-config 'producer_byte_rate=1048576'
 ~~~
 
-Producer quota có thể điều tiết tốc độ produce tại broker. Nó không giới hạn số record chính xác nếu record size khác nhau; cùng một record rate nhưng payload lớn hơn sẽ tiêu thụ byte quota nhanh hơn.
+Producer quotas throttle produce throughput at the broker. They do not cap an exact record count when record sizes vary; at the same record rate, larger payloads consume byte quota faster.
 
-## 8. Cấu hình consumer byte-rate quota
+## 8. Configuring Consumer Byte-Rate Quotas
 
-Ví dụ giới hạn consumer fetch cho một user:
+Example limiting consumer fetch rate for a user:
 
 ~~~bash
 kafka-configs.sh \
@@ -242,17 +242,17 @@ kafka-configs.sh \
   --add-config 'consumer_byte_rate=2097152'
 ~~~
 
-Giới hạn trên tương đương khoảng 2 MiB/s. Consumer có thể fetch chậm hơn khi vượt quota; lag có thể tăng nếu producer ingest cao hơn tốc độ consumer được phép đọc.
+The cap above corresponds to roughly 2 MiB/s. Consumers may fetch slower when throttled; lag can grow if producer ingest exceeds the consumer's permitted fetch rate.
 
-Nếu nhiều consumer cùng dùng một principal, quota user có thể áp dụng chung cho lưu lượng của principal đó theo cơ chế quota của broker. Nếu cần phân biệt workload, dùng service principal/client ID riêng và kiểm tra cách quota scope được resolve.
+If multiple consumers share one principal, user quotas can apply across that principal's traffic according to broker quota rules. To separate workloads, assign distinct service principals or client IDs and verify how quota scopes resolve.
 
-Consumer quota không phải quota theo consumer group. Kafka client quota thường dựa trên user/client ID; group ID không phải khóa quota mặc định. Nếu cần policy theo group, cần governance ở provisioning/application layer hoặc thiết kế identity riêng cho workload.
+Consumer quotas are not per-consumer-group quotas. Kafka client quotas operate on user/client ID; group ID is not a default quota key. If per-group policy is needed, enforce it via provisioning/application governance or dedicated workload identities.
 
-## 9. Cấu hình request percentage quota
+## 9. Configuring Request Percentage Quotas
 
-Request percentage giới hạn tỷ lệ thời gian request handler mà client có thể sử dụng. Nó hữu ích khi một workload tạo nhiều request nhỏ hoặc tốn CPU dù byte rate không cao.
+Request percentage caps the proportion of request handler time a client may consume. It helps when a workload sends many tiny requests or CPU-heavy requests despite low byte rates.
 
-Ví dụ:
+Example:
 
 ~~~bash
 kafka-configs.sh \
@@ -264,13 +264,13 @@ kafka-configs.sh \
   --add-config 'request_percentage=25'
 ~~~
 
-Giá trị 25 là ví dụ quota request percentage. Nó không có nghĩa tenant được bảo đảm 25% CPU của toàn cluster. Đây là giới hạn theo cơ chế request quota trên broker; tài nguyên CPU thực tế còn phụ thuộc request mix, partition placement, broker load và workload khác.
+`25` is an illustrative request percentage quota. It does not guarantee the tenant 25% of cluster-wide CPU. It is a broker-side request quota limit; actual CPU consumption depends on request mix, partition placement, broker load, and competing workloads.
 
-Request percentage có thể hữu ích với workload có nhiều metadata/admin request hoặc request processing nặng. Cần đo request handler utilization và throttle time trước khi điều chỉnh.
+Request percentage is useful for workloads sending frequent metadata/admin calls or expensive requests. Measure request handler utilization and throttle times before adjusting.
 
-## 10. Quota mặc định và quota riêng
+## 10. Default Quotas and Explicit Quotas
 
-Default quota tạo baseline cho client chưa có cấu hình riêng. Ví dụ đặt producer quota mặc định cho user:
+Default quotas provide a safety baseline for clients without explicit overrides. Example setting a default producer quota for users:
 
 ~~~bash
 kafka-configs.sh \
@@ -282,7 +282,7 @@ kafka-configs.sh \
   --add-config 'producer_byte_rate=524288'
 ~~~
 
-Có thể đặt default quota cho client ID:
+You can set a default quota for client IDs:
 
 ~~~bash
 kafka-configs.sh \
@@ -294,18 +294,18 @@ kafka-configs.sh \
   --add-config 'consumer_byte_rate=1048576'
 ~~~
 
-Giá trị default phải phù hợp với loại workload chung. Nếu quá thấp, service mới có thể bị throttle ngay khi onboarding. Nếu quá cao, default không còn bảo vệ cluster khỏi noisy neighbor.
+Default values must match typical workloads. If too low, newly onboarded services get throttled immediately. If too high, defaults fail to protect the cluster from noisy neighbors.
 
-Nên có:
+Maintain:
 
-- Default quota bảo vệ cluster.
-- Quota riêng theo tenant tier.
-- Quota cụ thể cho workload có đặc tính khác nhau.
-- Quy trình exception có owner, expiry và review.
+- Default quotas protecting the cluster.
+- Explicit quotas aligned with tenant tiers.
+- Targeted quotas for workloads with distinct profiles.
+- An exception process with owner, expiry, and review.
 
-## 11. Xem quota đang áp dụng
+## 11. Inspecting Active Quotas
 
-Kiểm tra quota của user:
+Check a user's quotas:
 
 ~~~bash
 kafka-configs.sh \
@@ -316,7 +316,7 @@ kafka-configs.sh \
   --entity-name commerce-a-orders
 ~~~
 
-Kiểm tra quota theo client ID:
+Check quotas by client ID:
 
 ~~~bash
 kafka-configs.sh \
@@ -327,7 +327,7 @@ kafka-configs.sh \
   --entity-name commerce-a-orders-producer
 ~~~
 
-Kiểm tra default quota:
+Check default quotas:
 
 ~~~bash
 kafka-configs.sh \
@@ -338,11 +338,11 @@ kafka-configs.sh \
   --entity-default
 ~~~
 
-Lưu output cùng tenant ID, principal, client ID, quota profile, người thay đổi và timestamp. Khi điều tra throttle, cần biết quota nào đang có hiệu lực chứ không chỉ đọc một file cấu hình cũ.
+Record output alongside tenant ID, principal, client ID, quota profile, operator, and timestamp. When investigating throttling, verify live effective quotas rather than relying on stale config files.
 
-## 12. Thay đổi và gỡ quota
+## 12. Updating and Removing Quotas
 
-Quota động thường có thể được cập nhật mà không cần restart broker. Ví dụ đổi producer rate:
+Dynamic quotas can typically be updated without restarting brokers. Example updating a producer rate:
 
 ~~~bash
 kafka-configs.sh \
@@ -354,7 +354,7 @@ kafka-configs.sh \
   --add-config 'producer_byte_rate=2097152'
 ~~~
 
-Gỡ một quota riêng:
+Delete an explicit quota:
 
 ~~~bash
 kafka-configs.sh \
@@ -366,56 +366,56 @@ kafka-configs.sh \
   --delete-config producer_byte_rate
 ~~~
 
-Gỡ override có nghĩa client quay về quota ở scope rộng hơn nếu có, không nhất thiết trở thành không giới hạn. Luôn describe lại sau thay đổi để xác minh cấu hình hiệu lực.
+Removing an override reverts the client to any broader matching quota, not necessarily unlimited traffic. Always run `--describe` afterward to confirm effective configuration.
 
-Không xóa quota mặc định trong giờ cao điểm nếu chưa đánh giá tác động. Thay đổi từ quota riêng về default có thể làm workload bị throttle mạnh hơn hoặc nới lỏng hơn tùy cấu hình.
+Do not delete default quotas during peak hours without assessing impact. Switching from an explicit quota back to a default can either tighten or loosen throttling depending on values.
 
-## 13. Quota được thực thi theo broker
+## 13. Quotas Are Enforced Per Broker
 
-Kafka quota được broker thực thi. Vì vậy, quota cấu hình không nên được hiểu như một bộ giới hạn cluster-wide duy nhất có một counter toàn cục. Lưu lượng của client có thể đi qua nhiều broker; tổng throughput quan sát được còn phụ thuộc số broker tham gia, partition leader placement và cách traffic phân bố.
+Kafka quotas are enforced per broker. Therefore, a configured quota should not be interpreted as a single cluster-wide limit backed by one global counter. A client's traffic may hit multiple brokers; aggregate observed throughput depends on how many brokers are involved, partition leader placement, and traffic distribution.
 
-Ví dụ một producer ghi vào nhiều partition có leader trên nhiều broker. Mỗi broker áp dụng quota theo cơ chế của mình. Nếu leader của một tenant tập trung trên một broker, broker đó có thể throttle workload sớm hơn các broker khác dù tổng cluster còn capacity.
+For instance, a producer writes to partitions whose leaders span multiple brokers. Each broker enforces quotas locally. If one tenant's partition leaders concentrate on a single broker, that broker can throttle the workload earlier than others even while total cluster capacity remains available.
 
-Hệ quả:
+Implications:
 
-- Không suy ra cluster-wide cap bằng cách chỉ đọc một broker.
-- Quan sát throttle và traffic trên từng broker.
-- Cân bằng leader/partition placement.
-- Benchmark với topology tương tự production.
-- Khi đặt quota, tính đến số broker mà client thực sự tương tác.
+- Do not infer a cluster-wide cap by reading one broker alone.
+- Monitor throttling and traffic per broker.
+- Balance leader and partition placement.
+- Benchmark with production-like topologies.
+- Account for how many brokers a client actually interacts with when sizing quotas.
 
-Đây cũng là lý do quota không thay thế capacity planning và load balancing.
+This is another reason quotas do not replace capacity planning and load balancing.
 
-## 14. Quota profile theo tier
+## 14. Tiered Quota Profiles
 
-Platform team có thể định nghĩa các tier để onboarding nhất quán. Các giá trị dưới đây chỉ là ví dụ chính sách; cần benchmark và đo capacity trước khi áp dụng.
+Platform teams can define tiers for consistent onboarding. Values below are policy examples; benchmark and measure cluster capacity before adopting them.
 
-| Tier | Producer quota | Consumer quota | Request quota | Mục đích |
+| Tier | Producer quota | Consumer quota | Request quota | Purpose |
 |---|---:|---:|---:|---|
-| Bronze | 512 KiB/s | 1 MiB/s | 10% | Workload nhỏ, không critical |
-| Silver | 2 MiB/s | 4 MiB/s | 20% | Workload production thông thường |
-| Gold | 8 MiB/s | 16 MiB/s | 40% | Workload có throughput lớn |
-| Exception | Theo capacity review | Theo capacity review | Theo capacity review | Workload đặc biệt có owner và expiry |
+| Bronze | 512 KiB/s | 1 MiB/s | 10% | Small, non-critical workloads |
+| Silver | 2 MiB/s | 4 MiB/s | 20% | Standard production workloads |
+| Gold | 8 MiB/s | 16 MiB/s | 40% | High-throughput workloads |
+| Exception | Per capacity review | Per capacity review | Per capacity review | Special workloads with owner and expiry |
 
-Tier không phải cam kết SLA nếu cluster chưa có capacity headroom. Tổng quota được cấp có thể lớn hơn capacity thực tế nếu mọi tenant cùng đạt peak; cần oversubscription policy có kiểm soát và admission planning.
+Tiers are not SLA guarantees if the cluster lacks capacity headroom. Total allocated quotas can exceed physical cluster capacity if all tenants peak simultaneously; use controlled oversubscription policies and admission planning.
 
-Một tenant có producer lớn và consumer analytics riêng có thể cần quota profile khác với service chỉ consume. Không áp dụng cùng quota một cách máy móc cho mọi client ID.
+A tenant with a heavy producer and a separate analytics consumer may need a different quota profile from a read-only service. Do not apply identical quotas blindly across every client ID.
 
-## 15. Tính capacity budget theo tenant
+## 15. Calculating Per-Tenant Capacity Budgets
 
-Capacity planning bắt đầu từ workload profile:
+Capacity planning starts from the workload profile:
 
-- Producer ingress bytes/s theo tenant.
-- Consumer egress bytes/s và số consumer group đọc toàn bộ stream.
+- Producer ingress bytes/s per tenant.
+- Consumer egress bytes/s and number of consumer groups reading full streams.
 - Record size distribution.
-- Compression ratio thực tế.
-- Replication factor và partition/leader placement.
-- Retention duration và cleanup policy.
-- Peak multiplier, retry/replay burst và recovery traffic.
+- Actual compression ratio.
+- Replication factor and partition/leader placement.
+- Retention duration and cleanup policy.
+- Peak multipliers, retry/replay bursts, and recovery traffic.
 
-### Ước tính storage
+### Estimating Storage
 
-Một ước tính sơ bộ:
+A preliminary estimate:
 
 ~~~text
 Raw retained bytes
@@ -428,7 +428,7 @@ Approximate replicated storage
     × replication factor
 ~~~
 
-Ví dụ tenant produce trung bình 1 MiB/s, retention 7 ngày, compression ratio đo được 0,5 và RF=3:
+For example, a tenant produces 1 MiB/s on average, 7-day retention, measured compression ratio 0.5, and RF=3:
 
 ~~~text
 Retention seconds = 7 × 24 × 60 × 60 = 604800
@@ -437,238 +437,238 @@ Compressed bytes per replica ≈ 295.3 GiB
 Three replicas ≈ 885.9 GiB
 ~~~
 
-Con số này chưa gồm index/segment overhead, compaction, tombstone, temporary reassignment copies, burst traffic và free-space headroom. Hãy cộng reserve phù hợp theo storage platform và recovery objective; không dùng phép tính này làm sizing cuối cùng.
+This excludes index/segment overhead, compaction, tombstones, temporary reassignment copies, burst traffic, and free-space headroom. Add reserves matched to your storage platform and recovery objectives; do not use this baseline calculation as final sizing.
 
-### Ước tính network
+### Estimating Network
 
-Network budget cần tính:
+Network budgets must include:
 
-- Producer gửi dữ liệu tới partition leader.
-- Leader gửi replication data tới follower.
-- Consumer group fetch dữ liệu từ broker.
-- Nhiều consumer group có thể đọc lại cùng stream.
-- Reassignment, recovery và cross-rack/cross-zone traffic.
+- Producers sending data to partition leaders.
+- Leaders sending replication data to followers.
+- Consumer groups fetching data from brokers.
+- Multiple consumer groups re-reading the same stream.
+- Reassignment, recovery, and cross-rack/cross-zone traffic.
 
-Một luồng có ba consumer group đọc toàn bộ topic có thể tạo egress xấp xỉ ba lần lượng dữ liệu mỗi group đọc, chưa tính protocol overhead và compression khác nhau. Replication factor cũng làm tăng inter-broker traffic.
+A stream read in full by three consumer groups can create roughly three times the egress read by one group, excluding protocol overhead and differing compression. Replication factor also raises inter-broker traffic.
 
-### Ước tính partition và CPU
+### Estimating Partitions and CPU
 
-Partition count cần dựa trên throughput benchmark, parallelism yêu cầu, record key distribution và giới hạn vận hành. Kafka không cung cấp quota partition/topic per tenant như một client byte quota phổ biến; platform provisioning service cần áp dụng policy cho số topic, partition, RF và retention.
+Partition counts should be grounded in throughput benchmarks, required parallelism, key distribution, and operational limits. Kafka does not provide a built-in per-tenant partition/topic quota equivalent to client byte quotas; platform provisioning services must enforce policies for topic counts, partitions, RF, and retention.
 
-CPU budget phải xét request mix, compression, TLS/SASL, serialization, transaction, compaction và replication. Request percentage quota có thể giúp điều tiết request processing nhưng không phải reservation core.
+CPU budgets must reflect request mix, compression, TLS/SASL, serialization, transactions, compaction, and replication. Request percentage quotas can throttle request processing, but do not reserve CPU cores.
 
-## 16. Quota không giới hạn disk hoặc số partition
+## 16. Quotas Do Not Limit Disk or Partition Counts
 
-Client byte quota kiểm soát tốc độ produce/fetch, nhưng không trực tiếp giới hạn:
+Client byte quotas regulate produce/fetch rates, but do not directly cap:
 
-- Tổng dung lượng topic của tenant.
-- Số topic tenant tạo.
-- Số partition tenant sử dụng.
-- Replication factor tenant yêu cầu.
+- Total topic storage used by a tenant.
+- Number of topics a tenant creates.
+- Number of partitions a tenant uses.
+- Replication factor requested by a tenant.
 - Retention duration.
-- Kích thước message tối đa.
-- Số consumer group hoặc transactional ID.
+- Maximum message size.
+- Number of consumer groups or transactional IDs.
 
-Những giới hạn này nên được quản lý qua provisioning workflow, policy-as-code, ACL và kiểm tra trước khi tạo topic.
+Govern these limits through provisioning workflows, policy-as-code, ACLs, and pre-creation checks.
 
-Ví dụ một topic request nên được kiểm tra:
+Example topic request validation checklist:
 
-| Thuộc tính | Policy cần xét |
+| Attribute | Policy to verify |
 |---|---|
-| Topic name | Đúng namespace tenant |
-| Owner | Có service/team chịu trách nhiệm |
-| Partition count | Phù hợp throughput và parallelism |
-| Replication factor | Đáp ứng durability và rack placement |
-| min.insync.replicas | Phù hợp acks và durability requirement |
-| Retention | Có budget disk và data lifecycle |
-| cleanup.policy | Delete/compact theo semantics |
-| max.message.bytes | Phù hợp contract và broker capacity |
-| ACL | Principal chỉ truy cập resource cần thiết |
-| Quota profile | Được gán theo workload và tier |
+| Topic name | Matches tenant namespace |
+| Owner | Accountable service/team listed |
+| Partition count | Matches throughput and parallelism needs |
+| Replication factor | Meets durability and rack placement |
+| `min.insync.replicas` | Matches `acks` and durability requirements |
+| Retention | Fits disk budget and data lifecycle |
+| `cleanup.policy` | Delete or compact matching semantics |
+| `max.message.bytes` | Fits contract and broker capacity |
+| ACL | Principal restricted to necessary resources |
+| Quota profile | Assigned per workload and tier |
 
-## 17. Phân bổ tài nguyên và lựa chọn shared/dedicated cluster
+## 17. Resource Allocation and Choosing Shared vs. Dedicated Clusters
 
-Có ba mô hình thường gặp:
+Three common models:
 
-| Mô hình | Cách làm | Ưu điểm | Hạn chế |
+| Model | Approach | Pros | Cons |
 |---|---|---|---|
-| Shared cluster | Nhiều tenant dùng chung broker, ACL và quotas | Hiệu quả tài nguyên, vận hành tập trung | Noisy neighbor và blast radius lớn hơn |
-| Broker pool/node pool tách workload | Phân workload theo cluster hoặc pool riêng | Giảm tranh chấp và dễ capacity planning | Tốn tài nguyên và vận hành phức tạp hơn |
-| Dedicated cluster per tenant | Tenant có cluster riêng | Isolation mạnh, dễ đặt SLO riêng | Chi phí cao và nhiều cluster cần quản lý |
+| Shared cluster | Multiple tenants share brokers via ACLs and quotas | Resource efficiency, centralized operations | Noisy neighbors and larger blast radius |
+| Dedicated broker/node pools | Separate workloads onto dedicated pools or clusters | Reduces contention and simplifies capacity planning | Higher resource cost and operational complexity |
+| Dedicated cluster per tenant | Each tenant gets an isolated cluster | Strong isolation, independent SLOs | High cost and many clusters to manage |
 
-Chọn shared cluster khi tenant có trust level và workload phù hợp, có thể điều tiết bằng quota, ACL và governance. Chọn dedicated cluster khi cần isolation cứng, compliance boundary, workload rất lớn/khó dự đoán hoặc blast radius không thể chia sẻ.
+Choose a shared cluster when tenants share compatible trust levels and workloads that can be governed via quotas, ACLs, and policies. Choose dedicated clusters when strict physical isolation, compliance boundaries, huge/unpredictable workloads, or non-shareable blast radii are required.
 
-Không dùng quota để thay thế isolation vật lý khi yêu cầu là tenant này không được ảnh hưởng tenant khác trong mọi tình huống.
+Never rely on quotas as a substitute for physical isolation when a requirement states that one tenant must never impact another under any circumstances.
 
-## 18. Partition placement và leader balance
+## 18. Partition Placement and Leader Balance
 
-Quota được thực thi trên broker, nên placement ảnh hưởng cách quota và capacity biểu hiện. Nếu tất cả partition nóng của tenant cùng có leader trên một broker, broker đó có thể trở thành bottleneck.
+Quotas are enforced per broker, so placement affects how quotas and capacity behave. If all hot partitions for a tenant have leaders on one broker, that broker becomes a bottleneck.
 
-Theo dõi:
+Monitor:
 
-- LeaderCount và partition count theo broker.
-- BytesIn/BytesOut theo broker và topic.
-- Request latency và throttle time.
-- Disk utilization/latency theo log directory.
-- Replica placement theo rack/failure domain.
-- Consumer lag theo partition.
+- `LeaderCount` and partition count per broker.
+- `BytesIn`/`BytesOut` per broker and topic.
+- Request latency and throttle times.
+- Disk utilization/latency per log directory.
+- Replica placement across racks/failure domains.
+- Consumer lag per partition.
 
-Reassignment có thể cân bằng leader/replica placement nhưng tạo network và disk traffic. Thực hiện trong change window, có throttle và theo dõi URP/ISR. Không reassignment đồng loạt chỉ để làm số partition trên broker bằng nhau nếu workload partition không đồng đều.
+Reassignment can balance leader/replica placement, though it generates network and disk traffic. Run reassignments inside change windows with throttling while watching URP/ISR. Do not reassign broadly solely to equalize partition counts per broker if partition workloads are uneven.
 
-## 19. Quota throttling và metric cần quan sát
+## 19. Quota Throttling and Metrics to Observe
 
-Khi quota bị vượt, broker có thể trì hoãn request và gửi throttle time trong response. Cần quan sát cả client và broker:
+When quotas are exceeded, brokers delay requests and return throttle times in responses. Monitor both clients and brokers:
 
-| Metric/dấu hiệu | Thành phần | Ý nghĩa |
+| Metric/signal | Component | Meaning |
 |---|---|---|
-| produce-throttle-time-avg/max | Producer client | Thời gian producer bị throttle |
-| fetch-throttle-time-avg/max | Consumer client | Thời gian fetch bị throttle |
-| Produce request throttle time | Broker | Throttle đối với produce request |
-| Fetch request throttle time | Broker | Throttle đối với fetch request |
-| BytesInPerSec / BytesOutPerSec | Broker | Throughput thực tế |
-| RequestHandlerAvgIdlePercent | Broker | Mức rảnh của request handler |
-| RequestQueueTimeMs | Broker | Request queue pressure |
-| Consumer lag | Consumer group | Backlog có thể tăng khi consumer bị giới hạn |
-| Producer bufferpool wait | Producer | Backpressure ở client |
+| `produce-throttle-time-avg/max` | Producer client | Duration producer is throttled |
+| `fetch-throttle-time-avg/max` | Consumer client | Duration fetch is throttled |
+| Produce request throttle time | Broker | Throttling applied to produce requests |
+| Fetch request throttle time | Broker | Throttling applied to fetch requests |
+| `BytesInPerSec` / `BytesOutPerSec` | Broker | Actual throughput |
+| `RequestHandlerAvgIdlePercent` | Broker | Request handler idle capacity |
+| `RequestQueueTimeMs` | Broker | Request queue pressure |
+| Consumer lag | Consumer group | Backlog may grow when consumer is throttled |
+| Producer bufferpool wait | Producer | Client-side backpressure |
 
-Tên JMX metric cụ thể và exporter naming phụ thuộc Kafka/client version. Kiểm tra MBean thực tế và metric catalog trước khi viết alert.
+Exact JMX metric names and exporter conventions depend on Kafka/client versions. Inspect live MBeans and metric catalogs before configuring alerts.
 
-### Phân biệt throttle do quota với broker saturation
+### Distinguishing Quota Throttling from Broker Saturation
 
-| Quan sát | Khả năng |
+| Observation | Likely cause |
 |---|---|
-| Throttle time tăng, broker còn idle, client throughput chạm quota | Quota đang hoạt động như thiết kế |
-| Throttle time thấp nhưng request latency và queue time cao | Broker saturation hoặc dependency chậm |
-| Consumer lag tăng, fetch throttle tăng | Consumer quota có thể giới hạn tốc độ đọc |
-| Producer retry/error tăng nhưng throttle không tăng | Có thể là network, timeout, ISR hoặc broker error |
-| Chỉ một broker throttle mạnh | Partition leader placement hoặc traffic skew |
+| Throttle time rises, broker has idle capacity, client throughput hits quota | Quotas working as designed |
+| Throttle time is low, yet request latency and queue time are high | Broker saturation or slow dependency |
+| Consumer lag grows, fetch throttle time rises | Consumer quota may be capping read rate |
+| Producer retries/errors rise while throttle time stays flat | Likely network, timeout, ISR, or broker error |
+| Only one broker throttles heavily | Partition leader placement or traffic skew |
 
-Không tăng quota chỉ vì thấy throttle time. Trước tiên xác minh tenant có đang vượt allocation đã thống nhất hay quota được đặt quá thấp so với workload đã duyệt.
+Do not raise a quota solely because throttle time appears. First verify whether the tenant is exceeding its agreed allocation or whether the quota was set too low for an approved workload.
 
-## 20. Onboarding tenant
+## 20. Tenant Onboarding
 
-Một quy trình onboarding nên tự động hóa các bước lặp lại:
+An onboarding workflow should automate repeatable steps:
 
-1. Nhận tenant ID, owner, environment và use case.
-2. Xác định principal/service account và authentication mechanism.
-3. Cấp ACL giới hạn đúng topic/group namespace.
-4. Tạo topic qua provisioning workflow, không cho client tự tạo ngoài policy.
-5. Xác định partition, RF, min ISR, retention và cleanup policy.
-6. Chọn quota profile theo producer/consumer workload.
-7. Gán client ID convention.
-8. Thiết lập dashboard/alerts và ownership labels.
-9. Chạy smoke test: allowed access thành công, out-of-scope access bị từ chối.
-10. Đo baseline và xác nhận capacity headroom trước khi tăng tải.
+1. Collect tenant ID, owner, environment, and use case.
+2. Define principals/service accounts and authentication mechanisms.
+3. Provision ACLs scoped to the tenant's topic/group namespace.
+4. Provision topics via workflow rather than letting clients auto-create topics outside policy.
+5. Set partition counts, RF, min ISR, retention, and cleanup policies.
+6. Assign quota profiles for producer and consumer workloads.
+7. Apply client ID conventions.
+8. Set up dashboards, alerts, and ownership labels.
+9. Run smoke tests: verify permitted access succeeds and out-of-scope access fails.
+10. Measure baselines and verify capacity headroom before ramping traffic.
 
-Provisioning record nên lưu tenant, principal, topic list, group list, quota scope/value, owner, ticket và thời điểm hết hạn của exception.
+Provisioning records should capture tenant, principal, topic list, group list, quota scope/values, owner, approval ticket, and exception expiry timestamps.
 
-## 21. Điều chỉnh quota khi workload thay đổi
+## 21. Adjusting Quotas as Workloads Change
 
-Quota cần được review khi:
+Review quotas when:
 
-- Tenant tăng throughput hoặc thêm consumer group.
-- Thay đổi record size/compression.
-- Tăng retention hoặc replication factor.
-- Chuyển partition leader sang broker khác.
-- Thêm batch replay/backfill.
-- Chạy migration hoặc incident recovery.
-- Thay đổi tier/SLO.
+- A tenant increases throughput or adds consumer groups.
+- Record sizes or compression ratios shift.
+- Retention or replication factor increases.
+- Partition leaders shift to different brokers.
+- Batch replays/backfills are added.
+- Migrations or incident recoveries run.
+- Tiers or SLOs change.
 
-Quy trình thay đổi:
+Change workflow:
 
-1. Đo baseline và workload forecast.
-2. Kiểm tra headroom trên từng broker, không chỉ tổng cluster.
-3. Tính ảnh hưởng tới disk/network/replication và các tenant khác.
-4. Đề xuất quota mới và thời gian áp dụng.
-5. Cập nhật bằng Admin API/CLI qua change control.
-6. Đọc lại quota hiệu lực.
-7. Theo dõi throttle, p99, lag, ISR và broker resources.
-8. Rollback nếu guardrail bị vi phạm.
+1. Measure baseline and workload forecast.
+2. Check headroom per broker, not just cluster totals.
+3. Assess impact on disk, network, replication, and neighboring tenants.
+4. Propose new quotas and effective schedule.
+5. Update via Admin API/CLI through change control.
+6. Read back effective quotas.
+7. Monitor throttle times, p99 latency, lag, ISR, and broker resources.
+8. Roll back if guardrails are breached.
 
-Quota exception nên có expiry. Nếu exception không có ngày review, các giới hạn tạm thời có thể trở thành cấu hình vĩnh viễn mà không được capacity planning.
+Quota exceptions should carry expiration dates. Without scheduled reviews, temporary overrides silently become permanent unbudgeted load.
 
-## 22. Công bằng và noisy neighbor
+## 22. Fairness and Noisy Neighbors
 
-Quota giúp hạn chế một tenant chiếm quá nhiều throughput, nhưng công bằng không tự động xảy ra. Nếu một tenant có nhiều principal/client ID và được cấp quota riêng cho từng identity, tổng allocation của tenant có thể lớn hơn dự kiến.
+Quotas restrict a single identity from monopolizing throughput, yet fairness is not automatic. If one tenant uses many principals or client IDs with separate quotas each, the tenant's aggregate usage can exceed its budget.
 
-Các nguyên tắc:
+Guidelines:
 
-- Gắn quota với principal tenant đáng tin cậy.
-- Quản lý tổng quota của tenant qua inventory.
-- Hạn chế số service account và client identity không cần thiết.
-- Đặt default quota để workload mới không unlimited.
-- Theo dõi tổng traffic theo tenant, không chỉ từng client.
-- Phân bổ leader/partition để tránh broker nóng.
-- Dự trữ capacity cho replication, recovery và control-plane.
+- Bind quotas to trustworthy tenant principals.
+- Track aggregate tenant quotas in an inventory.
+- Limit unnecessary service accounts and client identities.
+- Enforce default quotas so new workloads are never unlimited.
+- Track total traffic per tenant, not just per individual client.
+- Balance leaders/partitions to avoid hot brokers.
+- Reserve capacity for replication, recovery, and the control plane.
 
-Không cộng quota danh nghĩa thành capacity cluster mà không tính concurrency và per-broker enforcement. Nếu tổng quota được cấp vượt capacity bền vững, nhiều tenant có thể cùng bị throttle khi peak đồng thời.
+Do not sum nominal quotas into cluster capacity without accounting for concurrency and per-broker enforcement. If total allocated quotas exceed sustainable capacity, multiple tenants will throttle simultaneously during concurrent peaks.
 
-## 23. Gỡ tenant và thu hồi tài nguyên
+## 23. Offboarding Tenants and Reclaiming Resources
 
-Khi tenant ngừng sử dụng:
+When a tenant retires:
 
-1. Xác nhận owner và thời điểm ngừng.
-2. Dừng producer/consumer/connector/Streams workload.
-3. Export offsets, config hoặc dữ liệu cần giữ.
-4. Xác minh retention/legal hold và backup.
-5. Thu hồi ACL và credential theo quy trình.
-6. Gỡ quota riêng, xác minh tenant quay về default hoặc không còn client.
-7. Xóa topic chỉ khi có approval và recovery decision riêng.
-8. Dọn dashboard, alert, catalog và ownership metadata.
+1. Confirm with the owner and agree on retirement timing.
+2. Stop producer, consumer, Connect, and Streams workloads.
+3. Export offsets, configurations, or data that must be archived.
+4. Verify retention, legal holds, and backups.
+5. Revoke ACLs and credentials per security procedure.
+6. Remove explicit quotas and verify the tenant reverts to defaults or has zero active clients.
+7. Delete topics only after separate approval and recovery sign-off.
+8. Clean up dashboards, alerts, catalogs, and ownership metadata.
 
-Không xóa topic chỉ vì quota tenant đã được gỡ. Không xóa quota trước khi hiểu client còn hoạt động hay không; client có thể quay về default quota và gây tải ngoài dự kiến.
+Do not delete topics just because a tenant's quota was removed. Do not delete quotas before verifying clients are stopped; active clients could fall back to default quotas and cause unexpected load.
 
-## 24. Bài thực hành: tạo hai tenant dùng chung cluster
+## 24. Practice Lab: Setting Up Two Tenants Sharing a Cluster
 
-Tạo lab có hai tenant commerce-a và commerce-b, mỗi tenant có principal, producer, consumer và topic namespace riêng.
+Build a lab with two tenants, `commerce-a` and `commerce-b`, each with its own principal, producer, consumer, and topic namespace.
 
-1. Tạo principal/service account riêng cho mỗi tenant.
-2. Tạo topic commerce-a.orders và commerce-b.orders.
-3. Cấp ACL để tenant A chỉ ghi/đọc topic A, tenant B chỉ ghi/đọc topic B.
-4. Cấu hình producer byte quota khác nhau cho hai user.
-5. Cấu hình consumer byte quota và request percentage.
-6. Đặt default quota cho user/client chưa có profile.
-7. Tạo producer với client ID rõ ràng và gửi dữ liệu đồng thời.
-8. Quan sát producer throttle time và broker BytesInPerSec.
-9. Tạo consumer đọc liên tục, quan sát fetch throttle và consumer lag.
-10. Thay quota trong lab và xác minh hiệu lực bằng describe.
-11. Thử tenant A truy cập topic B; xác minh ACL từ chối dù quota còn dư.
-12. Xóa quota override và xác minh cấu hình default được áp dụng.
-13. So sánh traffic khi partition leader phân bố đều và khi một broker bị nóng.
+1. Create distinct principals/service accounts for each tenant.
+2. Create topics `commerce-a.orders` and `commerce-b.orders`.
+3. Grant ACLs so tenant A can only write/read topic A and tenant B only topic B.
+4. Configure different producer byte quotas for the two users.
+5. Configure consumer byte quotas and request percentage quotas.
+6. Set default quotas for users/clients without explicit profiles.
+7. Launch producers with explicit client IDs and produce concurrently.
+8. Observe producer throttle times and broker `BytesInPerSec`.
+9. Launch continuous consumers and observe fetch throttle times and consumer lag.
+10. Update quotas in the lab and verify effective values with `--describe`.
+11. Test tenant A attempting to access topic B; verify ACLs deny access despite remaining quota.
+12. Delete quota overrides and verify defaults take effect.
+13. Compare traffic when partition leaders are evenly spread versus concentrated on one broker.
 
-Chỉ chạy load test, quota stress và thay đổi ACL trên cluster lab. Không dùng credential tenant thử nghiệm trên cluster production.
+Run load tests, quota stress tests, and ACL experiments only in lab clusters. Never test experimental tenant credentials on production clusters.
 
-## 25. Checklist production
+## 25. Production Checklist
 
-- Mỗi tenant có owner, principal và namespace rõ ràng.
-- Authentication tạo principal ổn định; client ID chỉ dùng phân loại workload.
-- ACL giới hạn topic/group/resource theo tenant.
-- Quota được đặt theo user/client scope phù hợp.
-- Có default quota cho workload chưa có profile riêng.
-- Đã hiểu quota resolution và per-broker enforcement của Kafka version.
-- Tổng quota allocation nằm trong capacity budget có headroom.
-- Producer, consumer và request percentage được cân nhắc riêng.
-- Có policy cho topic count, partition count, RF, retention và message size.
-- Leader/replica placement không tạo broker hotspot.
-- Theo dõi throttle time, bytes in/out, request queue, lag và ISR.
-- Quota exception có owner, ticket và expiry.
-- Thay đổi quota có readback, monitoring và rollback.
-- Dùng dedicated cluster khi yêu cầu isolation vượt khả năng quota/ACL.
-- Có quy trình onboarding, review và offboarding tenant.
+- Every tenant has an owner, principal, and clear namespace.
+- Authentication issues stable principals; client IDs only classify workloads.
+- ACLs restrict topics, groups, and resources per tenant.
+- Quotas are configured at appropriate user/client scopes.
+- Default quotas protect against unprofiled workloads.
+- Quota resolution and per-broker enforcement semantics for your Kafka version are understood.
+- Total quota allocations fit within a capacity budget with headroom.
+- Producer, consumer, and request percentage quotas are evaluated separately.
+- Policies govern topic count, partition count, RF, retention, and message sizes.
+- Leader/replica placement avoids creating broker hotspots.
+- Throttle times, bytes in/out, request queues, lag, and ISR are monitored.
+- Quota exceptions carry owners, tickets, and expirations.
+- Quota changes include readback verification, monitoring, and rollback plans.
+- Dedicated clusters are used when isolation needs exceed quotas/ACLs.
+- Tenant onboarding, review, and offboarding processes are documented.
 
-## 26. Những nhầm lẫn thường gặp
+## 26. Common Misconceptions
 
-- **Kafka có tenant object native:** tenant thường là mô hình logic do platform xây dựng từ principal, ACL, namespace và quota.
-- **Quota thay thế ACL:** quota giới hạn tốc độ; ACL quyết định quyền truy cập resource.
-- **Client ID là identity bảo mật:** client tự khai báo client ID; principal mới gắn với authentication.
-- **Quota là giới hạn cluster-wide duy nhất:** quota được broker thực thi; tổng throughput còn phụ thuộc broker và partition placement.
-- **Quota bảo đảm CPU tối thiểu:** request percentage là giới hạn sử dụng request handler, không phải CPU reservation.
-- **Consumer quota được gắn trực tiếp với group ID:** client quota phổ biến dựa trên user/client ID; group ID không phải scope mặc định.
-- **Quota giới hạn số topic/partition:** cần provisioning policy để kiểm soát các tài nguyên đó.
-- **Throttle luôn là lỗi:** throttle có thể là hành vi bảo vệ cluster đúng theo allocation.
-- **Tăng quota luôn giải quyết lag:** broker, partition skew, downstream và consumer processing có thể mới là bottleneck.
-- **Gỡ quota nghĩa là client bị chặn:** client có thể quay về quota default hoặc scope rộng hơn.
-- **Replication factor chỉ ảnh hưởng disk:** RF còn làm tăng replication network và follower I/O.
-- **Shared cluster với quota tạo isolation cứng:** quota không tách CPU, RAM, disk và failure domain hoàn toàn.
+- **Kafka has a native tenant object:** tenants are logical constructs built by platforms using principals, ACLs, namespaces, and quotas.
+- **Quotas replace ACLs:** quotas regulate rates; ACLs control resource access.
+- **Client ID is a security identity:** clients declare their own `client.id`; authenticated principals establish identity.
+- **Quotas are a single cluster-wide limit:** quotas are enforced per broker; total throughput depends on brokers and partition placement.
+- **Quotas guarantee minimum CPU:** request percentage caps request handler time, not CPU core reservations.
+- **Consumer quotas bind directly to group ID:** standard client quotas key on user/client ID; group ID is not a default scope.
+- **Quotas cap topic/partition counts:** provisioning policies are required to govern those resources.
+- **Throttling is always an error:** throttling can be normal cluster protection operating within allocation rules.
+- **Raising quotas always fixes lag:** brokers, partition skew, downstream systems, or consumer processing may be the real bottleneck.
+- **Deleting a quota blocks the client:** the client falls back to default or broader-scope quotas.
+- **Replication factor only affects disk:** RF also increases replication network traffic and follower I/O.
+- **Shared clusters with quotas provide hard isolation:** quotas do not completely isolate CPU, RAM, disk, or failure domains.
 
-Quản lý tenant trên Kafka là sự kết hợp giữa danh tính, quyền truy cập, quota và capacity governance. Principal xác định workload; ACL giới hạn resource; quota điều tiết throughput/request; provisioning policy quản lý topic, partition, retention và replication. Để tránh noisy neighbor, phải đo tải theo tenant và broker, giữ headroom cho peak/recovery, kiểm soát exception và chọn dedicated cluster khi cần isolation cứng.
+Tenant management in Kafka combines identity, access control, quotas, and capacity governance. Principals identify workloads; ACLs restrict resources; quotas regulate throughput and requests; provisioning policies govern topics, partitions, retention, and replication. Preventing noisy neighbors requires measuring load per tenant and per broker, preserving headroom for peaks and recovery, controlling exceptions, and choosing dedicated clusters when hard isolation is necessary.

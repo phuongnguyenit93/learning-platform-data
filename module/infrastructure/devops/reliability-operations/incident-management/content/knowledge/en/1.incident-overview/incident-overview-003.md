@@ -1,329 +1,329 @@
-# Phân biệt quản lý sự cố với xử lý lỗi thông thường và hỗ trợ người dùng
+# Distinguishing Incident Management from Routine Bug Fixing and User Support
 
-Khi người dùng báo “không thanh toán được”, kỹ sư có thể nghĩ ngay đến việc tìm lỗi và sửa mã nguồn. Nhân viên hỗ trợ có thể yêu cầu khách hàng gửi ảnh chụp màn hình. Người trực vận hành có thể mở dashboard kiểm tra tỷ lệ giao dịch thành công. Cả ba hành động đều hữu ích, nhưng **mỗi hoạt động giải quyết một câu hỏi khác nhau**:
+When a user reports "I cannot pay," an engineer may immediately think about finding and fixing the code bug. A support agent may ask the customer for a screenshot. An operations responder may open a dashboard to check transaction success rates. All three actions are helpful, yet **each activity answers a different question**:
 
-- **Quản lý sự cố (incident management):** Làm thế nào để giảm ảnh hưởng và khôi phục chất lượng dịch vụ nhanh, an toàn, có phối hợp và truyền thông rõ ràng?
-- **Xử lý lỗi thông thường (routine bug fixing):** Lỗi cụ thể nằm ở đâu, sửa thế nào để hành vi phần mềm đúng với yêu cầu và ngăn lỗi tái diễn?
-- **Hỗ trợ người dùng (user/customer support):** Người dùng đang gặp trở ngại gì, cần hướng dẫn hoặc giải pháp nào, và làm sao phản hồi đúng nhu cầu của họ?
+- **Incident management:** How do we reduce impact and restore service quality quickly and safely, with clear coordination and communication?
+- **Routine bug fixing:** Where is the specific defect, and how do we fix it so software behavior matches requirements and prevents recurrence?
+- **User/customer support:** What obstacle is this user facing, what guidance or resolution do they need, and how do we respond appropriately to their needs?
 
-Điểm khác biệt không nằm ở việc ai dùng công cụ gì. Một ticket hỗ trợ có thể phát hiện sự cố diện rộng; một lỗi mã nguồn có thể gây incident; một incident có thể kết thúc bằng rollback mà bản sửa mã nguồn vẫn chưa hoàn thành. Phân biệt đúng giúp đội ngũ hành động theo **mức ảnh hưởng, mức khẩn cấp và trách nhiệm phù hợp**, thay vì buộc mọi tình huống đi qua cùng một quy trình.
+The difference does not lie in who uses which tool. A support ticket can uncover a widespread incident; a code bug can trigger an incident; an incident can end with a rollback while the code fix is still unfinished. Distinguishing them properly lets teams act according to **impact, urgency, and appropriate ownership**, rather than forcing every situation through the same workflow.
 
-Bài học thuộc chương **Tổng quan** của module **DEVOPS_INCIDENT_MANAGEMENT**. Trọng tâm là ranh giới và cách phối hợp giữa ba hoạt động trên; các kỹ năng phát hiện, phân cấp mức độ ảnh hưởng, Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông, postmortem không đổ lỗi, runbook và diễn tập ứng phó được đặt vào đúng thời điểm của quy trình.
+This lesson belongs to the **Overview** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. Its focus is the boundaries and coordination across these three activities; skills in detection, impact classification, Incident Command, investigation, mitigation, recovery validation, communication, blameless postmortems, runbooks, and drills are placed at their proper points in the flow.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả mục tiêu, phạm vi, tiêu chí khởi động và tiêu chí hoàn thành của incident management, bug fixing và user support.
-2. Phân biệt **incident severity** với **bug priority** và **support ticket priority**.
-3. Quyết định khi nào một yêu cầu hỗ trợ hoặc một bug cần được nâng thành incident, kể cả khi chưa biết nguyên nhân.
-4. Phân vai và chuyển giao đúng giữa Incident Commander, nhóm kỹ thuật, người phụ trách truyền thông và nhân viên hỗ trợ.
-5. Tổ chức một luồng xử lý đi từ phản ánh của người dùng đến khôi phục, sửa lỗi lâu dài và cải tiến sau sự cố.
-6. Nhận diện các sai lầm như đợi bản vá hoàn chỉnh mới thông báo, đóng incident khi alert biến mất, hoặc để nhiều nhóm trả lời khách hàng mâu thuẫn.
+1. Describe the goals, scope, triggers, and completion criteria of incident management, bug fixing, and user support.
+2. Distinguish **incident severity** from **bug priority** and **support ticket priority**.
+3. Decide when a support request or a bug needs escalation to an incident, even when the root cause is unknown.
+4. Assign roles and hand off cleanly among the Incident Commander, engineering team, communications owner, and support staff.
+5. Structure a workflow running from user reports through recovery, long-term fixes, and post-incident improvements.
+6. Recognize pitfalls such as waiting for a complete patch before communicating, closing an incident when an alert clears, or letting multiple teams give customers conflicting answers.
 
-## 2. Bức tranh tổng thể: ba mục tiêu, ba nhịp làm việc
+## 2. The Big Picture: Three Goals, Three Cadences
 
-| Tiêu chí | Quản lý sự cố | Xử lý lỗi thông thường | Hỗ trợ người dùng |
+| Criterion | Incident Management | Routine Bug Fixing | User Support |
 |---|---|---|---|
-| **Vấn đề cần giải quyết** | Dịch vụ đang suy giảm/gián đoạn hoặc có nguy cơ đáng kể cần ứng phó | Hành vi phần mềm sai, thiếu hoặc không nhất quán với yêu cầu | Một người/nhóm người cần được giải đáp, hướng dẫn hoặc tháo gỡ vướng mắc |
-| **Mục tiêu trước mắt** | Hạn chế tác động và khôi phục dịch vụ chấp nhận được | Tái hiện, xác định nguyên nhân, xây dựng và kiểm chứng bản sửa | Hiểu nhu cầu, phản hồi và giúp người dùng tiếp tục công việc |
-| **Tiêu chí kích hoạt** | Tác động hoặc rủi ro vận hành đáng kể, cần phối hợp gấp | Phát hiện defect đủ rõ để ghi nhận và ưu tiên trong backlog | Người dùng gửi yêu cầu hoặc hệ thống tiếp nhận một nhu cầu hỗ trợ |
-| **Ưu tiên quyết định bởi** | Mức độ ảnh hưởng, phạm vi, tính cấp bách, dữ liệu, khả năng lan rộng | Mức ảnh hưởng của bug, chi phí/độ khó sửa, lộ trình sản phẩm, rủi ro | Tình huống của khách hàng, mức cam kết hỗ trợ, mức cấp thiết và thẩm quyền |
-| **Người điều phối** | On-call/Incident Commander (IC), kỹ thuật, truyền thông và chuyên gia | Engineering owner/tech lead, người quản lý backlog và reviewer | Support agent/team lead, các tuyến hỗ trợ |
-| **Nhịp hoạt động** | Thường theo phút hoặc giờ với cập nhật định kỳ trong tình huống nghiêm trọng | Theo chu kỳ ưu tiên, thiết kế, review, test và phát hành | Theo hàng đợi/tuyến hỗ trợ và cam kết phản hồi |
-| **Đối tượng ghi nhận chính** | Hồ sơ incident: SEV, tác động, timeline, quyết định, tình trạng khôi phục | Bug/issue: bước tái hiện, expected/actual, phạm vi, giả thuyết, bản sửa, regression test | Ticket: người liên hệ, triệu chứng, mức ưu tiên, trao đổi, giải pháp |
-| **Điều kiện hoàn thành** | Tác động được giảm/khôi phục và **xác minh** theo tiêu chí; truyền thông, hậu quả còn lại có chủ sở hữu | Bản sửa được kiểm thử, phát hành/áp dụng và xác nhận xử lý defect theo phạm vi | Người dùng nhận lời giải đáp hoặc hướng giải quyết theo chính sách; nếu chuyển tuyến phải tiếp tục được theo dõi |
-| **Đầu ra học hỏi** | Postmortem, runbook, bổ sung giám sát, diễn tập và action items | Kiểm thử hồi quy, thay đổi thiết kế/mã, cải tiến quy trình phát hành | Cơ sở tri thức, FAQ, hướng dẫn, mẫu phản hồi, tín hiệu sản phẩm |
+| **Problem to solve** | Service is degraded/disrupted or faces significant risk requiring response | Software behavior is wrong, missing, or inconsistent with requirements | An individual/group needs answers, guidance, or help unblocking a task |
+| **Immediate goal** | Limit impact and restore acceptable service | Reproduce, diagnose cause, build and verify a fix | Understand need, respond, and help the user continue their work |
+| **Trigger condition** | Significant operational impact or risk requiring urgent coordination | Clear enough defect discovered to log and prioritize in backlog | User submits a request or system receives a support inquiry |
+| **Priority decided by** | Impact severity, scope, urgency, data risk, spread potential | Bug impact, fix cost/difficulty, product roadmap, risk | Customer situation, support commitments, urgency, and authority |
+| **Coordinator** | On-call/Incident Commander (IC), engineering, comms, and SMEs | Engineering owner/tech lead, backlog manager, and reviewers | Support agent/team lead, support tiers |
+| **Working cadence** | Typically minutes or hours with periodic updates in severe cases | Prioritization, design, review, test, and release cycles | Support queue/tier workflows and response commitments |
+| **Primary record** | Incident record: SEV, impact, timeline, decisions, recovery status | Bug/issue: repro steps, expected/actual, scope, hypotheses, fix, regression tests | Ticket: contact, symptoms, priority, exchanges, resolution |
+| **Completion criteria** | Impact mitigated/restored and **verified** against criteria; comms sent, remaining consequences owned | Fix tested, released/applied, and defect confirmed resolved within scope | User received answers or resolution per policy; if escalated, tracked through resolution |
+| **Learning outputs** | Postmortem, runbook, added monitoring, drills, and action items | Regression tests, design/code changes, release process improvements | Knowledge base, FAQs, guides, response macros, product signals |
 
-**Không có ranh giới cố định theo chức danh.** Một lập trình viên có thể giữ vai trò on-call trong incident. Một nhân viên hỗ trợ có thể phát hiện sự cố đầu tiên. Cùng một người có thể xử lý nhiều loại công việc nhưng phải xác định **mục tiêu và trách nhiệm ở từng thời điểm**.
+**There are no rigid boundaries by job title.** A developer can serve on-call during an incident. A support agent can be the first to spot an outage. The same person may handle multiple types of work, provided **the goal and responsibility at each moment** are clear.
 
-### 2.1. Ba câu hỏi để tránh phân loại nhầm
+### 2.1. Three Questions to Avoid Misclassification
 
-1. **Có ai đang chịu ảnh hưởng không mong muốn ở mức cần phản ứng ngay không?** Nếu có, xem xét incident trước; không đợi kiểm chứng hết mọi giả thuyết.
-2. **Có một hành vi sai cần sửa về lâu dài không?** Nếu có, ghi bug/problem có liên kết, dù dịch vụ đã được khôi phục tạm.
-3. **Người dùng có cần nhận trợ giúp hay thông tin riêng cho tình huống của họ không?** Nếu có, giữ ticket hỗ trợ, ngay cả khi có incident chung.
+1. **Is anyone experiencing unwanted impact requiring an immediate response?** If yes, evaluate an incident first; do not wait to verify every hypothesis.
+2. **Is there incorrect behavior needing a long-term fix?** If yes, log a linked bug/problem, even if service was temporarily restored.
+3. **Does a user need individual help or updates for their specific case?** If yes, keep the support ticket open, even when a shared incident exists.
 
-Ba câu trả lời đều có thể là “có”. **Không chọn một để thay thế hai loại còn lại** khi cả ba có công việc thật sự cần theo dõi.
+All three answers can be "yes." **Do not pick one to replace the other two** when all three have real work that needs tracking.
 
-## 3. Quản lý sự cố: ưu tiên khả năng phục vụ trong tình huống cấp bách
+## 3. Incident Management: Prioritizing Service Availability Under Urgency
 
-Một **incident** thường là gián đoạn hoặc suy giảm chất lượng dịch vụ ngoài dự kiến, hoặc rủi ro đủ nghiêm trọng cần huy động phản ứng vận hành. Incident management giữ tập thể tập trung vào **ảnh hưởng hiện tại**: bao nhiêu người bị tác động, chức năng nào không dùng được, sự cố đang lan rộng không, can thiệp nào an toàn để giảm thiểu, khi nào có thể xác nhận đã phục hồi.
+An **incident** is typically an unexpected service disruption or quality degradation, or a risk serious enough to mobilize an operational response. Incident management keeps the team focused on **current impact**: how many people are affected, which features are unusable, whether it is spreading, what safe intervention reduces harm, and when recovery can be verified.
 
-Ví dụ:
+Examples:
 
-- 35% yêu cầu thanh toán thất bại trong khi người dùng đang đặt hàng.
-- Người dùng tại một khu vực không thể đăng nhập vào ứng dụng.
-- Dữ liệu mới không xuất hiện ở hệ thống báo cáo trong thời gian vượt ngưỡng cho phép và ảnh hưởng quyết định nghiệp vụ.
-- Mất khả năng ghi ở cụm dữ liệu chính, tạo nguy cơ gián đoạn hoặc mất toàn vẹn dữ liệu.
-- Một phụ thuộc trọng yếu ngừng đáp ứng khiến nhiều dịch vụ cùng bị ảnh hưởng.
+- 35% of payment requests fail while users are placing orders.
+- Users in one region cannot log into the application.
+- Fresh data fails to appear in reporting beyond acceptable thresholds, affecting business decisions.
+- Write capability is lost on the primary data cluster, risking outage or data integrity loss.
+- A critical dependency stops responding, impacting multiple services simultaneously.
 
-**Incident không đòi hỏi tìm thấy dòng mã sai trước khi khai báo.** Người điều phối chỉ cần có cơ sở hợp lý về tác động/nguy cơ và yêu cầu ứng phó. Nếu sau khi kiểm tra xác định đó là cảnh báo sai hoặc không còn nguy cơ đáng kể, có thể điều chỉnh cấp hoặc kết thúc theo chính sách, ghi lại lý do.
+**An incident does not require finding the faulty line of code before declaration.** The coordinator only needs a reasonable basis of impact/risk and a need for response. If subsequent checks determine it was a false alarm or no significant risk remains, severity can be adjusted or closed per policy with the reason documented.
 
-### 3.1. Một incident bao trùm các công việc gì?
+### 3.1. What Does an Incident Encompass?
 
-Thông thường:
+Typically:
 
-1. Phát hiện từ alert, SLI/SLO, kiểm tra nghiệp vụ, hệ thống hỗ trợ hoặc phản hồi trực tiếp.
-2. **Triage**: xác nhận tín hiệu, phạm vi người dùng, thời điểm bắt đầu, mức độ gián đoạn, nguy cơ với dữ liệu.
-3. **Declare và phân cấp**: mở incident, gán mã, SEV, người điều phối và kênh làm việc.
-4. **Incident Command**: giao người điều tra, người vận hành, người ghi timeline và người truyền thông.
-5. **Giảm thiểu và điều tra song song**: rollback, failover có kiểm soát, feature flag, giới hạn tải hoặc giải pháp tạm khác.
-6. **Xác nhận khôi phục**: kiểm tra chỉ số gắn với người dùng, luồng nghiệp vụ, backlog, dữ liệu và khoảng ổn định cần thiết.
-7. **Truyền thông và đóng**: thông báo tình trạng, ghi nhận hậu quả còn lại, phân công theo dõi.
-8. **Học hỏi**: postmortem không đổ lỗi, cập nhật runbook, cải tiến phòng ngừa và diễn tập.
+1. Detection from alerts, SLIs/SLOs, business checks, support systems, or direct reports.
+2. **Triage**: verify signal, user scope, start time, disruption level, data risk.
+3. **Declare and classify**: open incident, assign ID, SEV, coordinator, and workspace.
+4. **Incident Command**: assign investigators, operators, timeline keeper (scribe), and communicator.
+5. **Parallel mitigation and investigation**: rollback, controlled failover, feature flags, rate limiting, or other temporary measures.
+6. **Recovery validation**: check user-facing metrics, business flows, backlog, data, and required stability window.
+7. **Communication and closure**: announce status, record lingering consequences, assign follow-ups.
+8. **Learning**: blameless postmortem, runbook updates, preventive improvements, and drills.
 
-Không phải incident nào cũng cần một cuộc họp lớn. Với tác động nhỏ, quy trình rút gọn có thể phù hợp; với mức nghiêm trọng cao, cần IC và cơ chế phối hợp rõ. Điều quyết định là **tác động và nhu cầu phối hợp**, không phải số lượng dòng log hay cấp độ “critical” của một alert riêng lẻ.
+Not every incident needs a large war room. For minor impact, a lightweight flow works; for high severity, an IC and clear coordination structure are required. What decides is **impact and coordination need**, not log volume or a single alert's "critical" label.
 
-### 3.2. Tại sao phải phân vai?
+### 3.2. Why Assign Roles?
 
-Trong sự cố lớn, nếu mọi kỹ sư tự thử cách sửa của mình, nhiều thay đổi có thể tác động lẫn nhau. Chưa kể người dùng và nhóm hỗ trợ có thể nhận những thông báo trái ngược. Một mô hình phân vai tham khảo:
+In a major incident, if every engineer tries their own fix, changes can collide. Moreover, users and support teams may receive contradictory messages. A reference role model:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Điều phối bức tranh chung, ưu tiên mục tiêu khôi phục, quyết định leo thang và nhịp cập nhật |
-| **Technical/Operations Lead** | Chỉ đạo việc quan sát, thử giả thuyết, lựa chọn và kiểm chứng biện pháp kỹ thuật |
-| **Communications Lead** | Cung cấp thông tin nội bộ/ngoài hệ thống nhất quán, có dấu thời gian và mức độ chắc chắn |
-| **Scribe/Timeline Keeper** | Lưu lại dữ kiện, quyết định, thay đổi, ai thực hiện và kết quả |
-| **SME/on-call chuyên môn** | Thực hiện phần việc cụ thể, nêu rủi ro và báo lại kết quả cho nhóm điều phối |
+| **Incident Commander (IC)** | Coordinate overall picture, prioritize recovery goals, decide escalations and update cadence |
+| **Technical/Operations Lead** | Direct observability checks, hypothesis testing, selection and verification of technical measures |
+| **Communications Lead** | Deliver consistent internal/external information with timestamps and confidence levels |
+| **Scribe/Timeline Keeper** | Record facts, decisions, changes, who executed them, and outcomes |
+| **SME/domain on-call** | Execute specific tasks, call out risks, and report results back to coordination |
 
-Ở đội nhỏ có thể kiêm vai, nhưng phải nêu rõ **ai đang chịu trách nhiệm về việc nào**. IC thường không nên bị cuốn vào một nhánh debug đến mức bỏ lỡ tình hình tổng thể và nhu cầu phối hợp.
+Small teams can combine roles, provided **who owns what** is explicitly stated. The IC should generally avoid getting pulled so deeply into a debugging branch that they lose sight of overall status and coordination needs.
 
-## 4. Xử lý lỗi thông thường: ưu tiên hành vi đúng và chất lượng bản sửa
+## 4. Routine Bug Fixing: Prioritizing Correct Behavior and Fix Quality
 
-**Bug fixing** giải quyết một lỗi có thể xác định trong phần mềm hoặc cấu hình: hành vi thực tế khác yêu cầu, đặc tả hoặc kỳ vọng hợp lệ. Công việc thường gồm:
+**Bug fixing** resolves an identifiable defect in software or configuration: actual behavior differs from requirements, specs, or valid expectations. Typical work includes:
 
-- Thu thập bước tái hiện, môi trường, phiên bản, đầu vào và kết quả thực tế.
-- So sánh **expected behavior** với **actual behavior**, xác nhận mức ảnh hưởng.
-- Tìm điều kiện gây lỗi, viết hoặc bổ sung kiểm thử phù hợp.
-- Thiết kế bản sửa, review, kiểm tra tác động tới thành phần liên quan.
-- Triển khai theo quy trình thay đổi và xác minh bug đã hết trong điều kiện cần thiết.
+- Gathering reproduction steps, environment, version, inputs, and actual outputs.
+- Comparing **expected behavior** with **actual behavior**, confirming impact level.
+- Finding the defect trigger, writing or adding appropriate tests.
+- Designing the fix, reviewing code, checking impacts on related components.
+- Deploying through the change process and verifying the bug is resolved under relevant conditions.
 
-Ví dụ một bug phù hợp với luồng phát triển thông thường: trang danh sách báo cáo hiển thị sai thứ tự sắp xếp cho một tùy chọn ít dùng, có đường vòng rõ ràng và không gây rủi ro dữ liệu hay gián đoạn chức năng cốt lõi. Bug vẫn cần được sửa và ưu tiên hợp lý, nhưng **chưa mặc nhiên đòi hỏi mở incident hoặc huy động Incident Command**.
+Example of a bug suited for normal development flow: a report listing page sorts incorrectly for a rarely used option, has a clear workaround, and poses no data risk or core feature disruption. The bug still needs fixing and proper prioritization, but **does not automatically warrant opening an incident or mobilizing Incident Command**.
 
-### 4.1. Vì sao “sửa xong bug” và “khôi phục incident” là hai mốc khác nhau?
+### 4.1. Why "Bug Fixed" and "Incident Restored" Are Two Different Milestones
 
-Giả sử phát hành phiên bản mới gây lỗi thanh toán hàng loạt. Có thể mất vài ngày để:
+Suppose a new release causes widespread payment failures. It might take several days to:
 
-1. Chẩn đoán chính xác cơ chế lỗi.
-2. Tạo bản vá mã nguồn và kiểm thử hồi quy.
-3. Review, phê duyệt và triển khai bản vá an toàn.
+1. Diagnose the exact defect mechanism.
+2. Author a code patch and regression tests.
+3. Review, approve, and safely deploy the patch.
 
-Trong lúc đó, **rollback về phiên bản ổn định** có thể khôi phục dịch vụ sau vài phút. Nếu nhóm chỉ chăm chăm viết bản vá hoàn chỉnh, người dùng tiếp tục bị ảnh hưởng không cần thiết. Ngược lại, rollback chỉ khôi phục trạng thái trước đó, **không chứng minh rằng bug đã được sửa triệt để**. Incident có thể đóng sau xác minh khôi phục, còn bug vẫn mở cho đến khi bản sửa được triển khai và kiểm chứng.
+Meanwhile, **rolling back to the stable version** can restore service within minutes. If the team obsesses over writing the complete patch, users suffer needlessly. Conversely, rollback only restores the prior state—**it does not prove the bug is permanently fixed**. The incident can close after recovery verification, while the bug stays open until the fix is deployed and verified.
 
-Trong một số incident, sửa nóng (*hotfix*) thật sự là cách giảm ảnh hưởng an toàn nhất. Khi đó vẫn phải quản lý rủi ro triển khai, khả năng hoàn tác và tín hiệu xác minh. **Không có quy tắc tuyệt đối phải rollback thay vì hotfix**; lựa chọn phụ thuộc đặc tính hệ thống và phương án phục hồi ít rủi ro nhất.
+In some incidents, a *hotfix* genuinely is the safest mitigation. Even then, deployment risk, reversibility, and verification signals must be managed. **There is no absolute rule to always roll back instead of hotfixing**; the choice depends on system characteristics and the lowest-risk recovery option.
 
-### 4.2. Một bug nghiêm trọng có luôn là incident?
+### 4.2. Is a Severe Bug Always an Incident?
 
-Không nhất thiết. Các trường hợp cần tách bạch:
+Not necessarily. Keep these cases separate:
 
-| Tình huống | Cách xử lý hợp lý |
+| Situation | Reasonable Handling |
 |---|---|
-| Bug được tìm thấy trong môi trường kiểm thử, chưa ảnh hưởng production | Ghi bug và sửa trước phát hành; không tự động mở incident production |
-| Bug đã có trên production nhưng gây sai lệch nhỏ, phạm vi hẹp, không cấp bách | Ưu tiên bug và hỗ trợ nếu có người dùng liên hệ; đánh giá thêm theo chính sách |
-| Bug làm một luồng nghiệp vụ trọng yếu ngừng hoạt động | Mở incident dựa trên tác động; liên kết bug để khắc phục lâu dài |
-| Bug tạo nguy cơ cao làm sai/mất dữ liệu dù chưa có phản ánh | Xem xét incident do rủi ro nghiêm trọng; huy động đúng người để bảo vệ dữ liệu |
-| Lỗi lặp lại theo chu kỳ, workaround tạm đã biết | Mỗi lần ảnh hưởng cần được đánh giá incident; quản lý problem/bug để ngăn tái diễn |
+| Bug found in staging/test environment, no production impact | Log bug and fix before release; do not automatically open a production incident |
+| Bug exists in production causing minor discrepancy, narrow scope, non-urgent | Prioritize bug and support contacting users; evaluate further per policy |
+| Bug breaks a critical business flow | Open incident based on impact; link bug for long-term fix |
+| Bug creates high risk of data loss/corruption even without reports yet | Evaluate incident for severe risk; mobilize right people to protect data |
+| Periodically recurring defect with known workaround | Each impact occurrence needs incident evaluation; manage problem/bug to stop recurrence |
 
-Điểm cần ghi nhớ: **độ nghiêm trọng của incident và độ ưu tiên sửa bug phục vụ hai quyết định khác nhau**. Một bug khó sửa, có giá trị dài hạn cao có thể là ưu tiên kỹ thuật lớn nhưng không tạo incident lúc đó; một lỗi dễ sửa vẫn có thể gây SEV1 nếu khiến hệ thống cốt lõi dừng trên diện rộng.
+Key takeaway: **incident severity and bug fix priority serve two different decisions**. A hard-to-fix bug with high long-term value may be a top engineering priority without causing an incident right now; a trivial-to-fix bug can still cause a SEV1 if it halts a core system broadly.
 
-## 5. Hỗ trợ người dùng: ưu tiên trải nghiệm và nhu cầu cụ thể
+## 5. User Support: Prioritizing User Experience and Specific Needs
 
-**User support** là hoạt động tiếp nhận, phân tích, hướng dẫn và theo dõi các yêu cầu từ người dùng/khách hàng. Nội dung ticket có thể là:
+**User support** intakes, analyzes, guides, and tracks user/customer requests. Ticket topics can include:
 
-- Hỏi cách sử dụng một chức năng hoặc cần tài liệu hướng dẫn.
-- Không đăng nhập được do quên mật khẩu hoặc cần cấp quyền hợp lệ.
-- Yêu cầu giải thích hóa đơn, trạng thái đơn hàng hoặc hành vi sản phẩm.
-- Báo lỗi hiển thị, tính toán hoặc gián đoạn trong hành trình làm việc.
-- Phản ánh sự cố mà hệ thống monitoring chưa phát hiện.
+- Asking how to use a feature or requesting documentation.
+- Cannot log in due to forgotten password or needing valid permissions.
+- Asking for invoice explanations, order statuses, or product behavior.
+- Reporting display glitches, calculation issues, or workflow disruptions.
+- Reporting an outage monitoring has not yet detected.
 
-Không phải mọi ticket đều là bug. Người dùng có thể hiểu nhầm cách vận hành, thiếu quyền hoặc đang dùng một quy trình khác dự kiến. Không phải mọi ticket đều là incident; một yêu cầu đổi email liên hệ không đại diện cho sự gián đoạn dịch vụ. Nhưng **support có thể là nguồn phát hiện incident sớm và đáng tin cậy**, đặc biệt với các lỗi nghiệp vụ mà dashboard hạ tầng vẫn “xanh”.
+Not every ticket is a bug. Users may misunderstand behavior, lack permissions, or use an unintended workflow. Not every ticket is an incident; a contact-email change request does not represent a service disruption. However, **support can be an early and reliable source of incident detection**, especially for business logic bugs where infrastructure dashboards stay "green."
 
-### 5.1. Hỗ trợ cần làm gì khi nghi ngờ có incident?
+### 5.1. What Should Support Do When Suspecting an Incident?
 
-Nhân viên hỗ trợ nên:
+Support agents should:
 
-1. Ghi nhận thời điểm, triệu chứng, hành trình bị ảnh hưởng, môi trường và mức khẩn cấp của khách hàng.
-2. Kiểm tra thông báo sự cố hiện có; nếu có, **liên kết ticket** với incident thay vì mở bản ghi incident trùng.
-3. Nếu chưa có, kiểm tra những phản ánh tương tự và chuyển ngay cho on-call theo tiêu chí leo thang.
-4. Tiếp tục giữ trách nhiệm trả lời khách hàng: xác nhận đã nhận, mô tả điều đã biết, hướng dẫn tạm được phê duyệt và hẹn mốc cập nhật tiếp theo.
-5. Khi incident khôi phục, xác minh người dùng đã làm việc được chưa; tiếp tục xử lý riêng nếu vẫn có trường hợp tồn đọng.
+1. Record timestamps, symptoms, affected journeys, environment, and customer urgency.
+2. Check existing incident notices; if one exists, **link the ticket** to the incident instead of opening a duplicate incident record.
+3. If none exists, check for similar reports and escalate immediately to on-call per escalation criteria.
+4. Retain ownership of customer replies: acknowledge receipt, describe known facts, share approved temporary guidance, and commit to the next update time.
+5. Once the incident recovers, verify whether the user can work again; continue individual follow-up if edge cases remain.
 
-Support không cần tự kết luận nguyên nhân hệ thống, tự gán thời điểm hoàn thành bản sửa hoặc cam kết một ETA chưa có căn cứ. Họ có thể cung cấp thông tin quan trọng cho IC như nhóm khách hàng bị ảnh hưởng, mẫu lỗi thường gặp, thời điểm phản ánh đầu tiên và những trường hợp cần phục hồi dữ liệu.
+Support does not need to guess system root causes, set fix completion times, or promise an ungrounded ETA. They can supply vital context to the IC, such as affected customer segments, common error patterns, earliest report times, and cases needing data recovery.
 
-### 5.2. Vì sao không đóng hàng loạt ticket ngay khi incident resolved?
+### 5.2. Why Not Bulk-Close Tickets Immediately When an Incident Resolves?
 
-Trạng thái incident đã phục hồi chỉ nói rằng **tác động chính của dịch vụ đã được xác minh là chấm dứt**. Một số khách hàng có thể vẫn phải đối soát đơn hàng, chạy lại tác vụ hoặc nhận hướng dẫn riêng. Các ticket này cần tiếp tục được theo dõi và giải quyết theo cam kết hỗ trợ. Incident đã khôi phục và ticket hỗ trợ chưa giải quyết xong **không mâu thuẫn nhau**.
+An incident marked recovered only states that **primary service disruption has been verified as ended**. Some customers may still need order reconciliation, job reruns, or individual guidance. These tickets must continue to be tracked and resolved under support commitments. A recovered incident and open support tickets **do not contradict each other**.
 
-## 6. Severity, priority, SLA và SLO: đừng dùng thay thế cho nhau
+## 6. Severity, Priority, SLA, and SLO: Do Not Use Interchangeably
 
-Các con số và nhãn trong các hệ thống ticket thường giống nhau (P1, P2, Critical, High) nhưng phục vụ mục đích khác nhau.
+Numbers and labels in ticketing tools often look identical (P1, P2, Critical, High) yet serve different purposes.
 
-| Thuật ngữ | Gắn với | Ý nghĩa đúng |
+| Term | Tied To | Proper Meaning |
 |---|---|---|
-| **Incident severity (SEV)** | Incident | Mức tác động thực tế/tiềm tàng đối với dịch vụ, người dùng, dữ liệu, nghiệp vụ; quyết định nhịp ứng phó và huy động |
-| **Bug priority** | Backlog lỗi | Thứ tự nên giải quyết lỗi so với công việc phát triển khác, dựa trên tác động, rủi ro và kế hoạch |
-| **Support priority** | Ticket hỗ trợ | Mức độ cần ưu tiên trả lời/xử lý cho tình huống khách hàng theo quy định |
-| **SLA** | Cam kết dịch vụ/hỗ trợ | Các nghĩa vụ thỏa thuận, như thời gian phản hồi yêu cầu hoặc khả năng cung cấp dịch vụ |
-| **SLI** | Đo lường dịch vụ | Chỉ số phản ánh chất lượng thực tế: tỷ lệ giao dịch thành công, độ trễ, độ tươi dữ liệu... |
-| **SLO** | Mục tiêu chất lượng | Mức mục tiêu của SLI trong một cửa sổ thời gian xác định |
+| **Incident severity (SEV)** | Incident | Actual/potential impact on service, users, data, business; drives response cadence and mobilization |
+| **Bug priority** | Defect backlog | Order to fix a defect relative to other engineering work, based on impact, risk, and roadmap |
+| **Support priority** | Support ticket | Priority for replying/handling a customer's situation per policy |
+| **SLA** | Service/support agreement | Contractual obligations, such as ticket response times or service availability |
+| **SLI** | Service measurement | Metric reflecting actual quality: transaction success rate, latency, data freshness, etc. |
+| **SLO** | Quality target | Target level for an SLI within a defined time window |
 
-Ví dụ, một khách hàng có gói hỗ trợ yêu cầu **phản hồi ticket trong 15 phút** (SLA hỗ trợ), nhưng chính điều khoản đó **không đủ** để kết luận hệ thống phải khai báo SEV1. Ngược lại, khi SLI thanh toán thất bại trên diện rộng, tổ chức có thể phải mở SEV1 ngay cả khi **chưa có một ticket hỗ trợ nào**.
+For example, a customer support tier requiring **ticket response within 15 minutes** (support SLA) is **insufficient** on its own to declare a SEV1 system incident. Conversely, when payment SLIs fail broadly, an organization may need to declare SEV1 even before **a single support ticket arrives**.
 
-### 6.1. Khi nào nâng tình huống lên incident?
+### 6.1. When to Escalate a Situation to an Incident?
 
-Mỗi tổ chức phải có tiêu chí riêng; bảng dưới là những dấu hiệu cần đánh giá:
+Each organization must set its own criteria; below are signals to evaluate:
 
-- Một chức năng cốt lõi như đăng nhập, giao dịch, xử lý đơn hàng bị gián đoạn trên diện rộng.
-- Một nhóm người dùng hoặc khu vực cụ thể bị mất khả năng sử dụng dịch vụ.
-- Tác động đang lan nhanh hoặc phụ thuộc chung đang gặp trục trặc.
-- Có nguy cơ đáng kể về mất dữ liệu, tính toàn vẹn, an toàn vận hành hoặc hệ quả kinh doanh.
-- SLI/SLO cho thấy dịch vụ suy giảm nghiêm trọng hoặc đốt error budget nhanh.
-- Nhiều ticket độc lập báo cùng triệu chứng trong thời gian gần nhau, và có bằng chứng cho thấy một vấn đề chung.
+- A core function like login, transactions, or order processing is broadly disrupted.
+- A specific user group or region loses the ability to use the service.
+- Impact is spreading rapidly or a shared dependency is failing.
+- Significant risk of data loss, integrity issues, operational safety, or business consequences exists.
+- SLIs/SLOs show severe degradation or rapid error budget burn.
+- Multiple independent tickets report the same symptom closely in time, with evidence of a common issue.
 
-Các dấu hiệu này cần xác minh và đánh giá trong bối cảnh. **Không đặt quy tắc “phải có ít nhất N khách hàng phàn nàn mới được mở incident”**: một khách hàng lớn hoặc một hành trình có giá trị cao có thể chịu ảnh hưởng rất nghiêm trọng. Cũng không đồng nhất số lượng ticket với quy mô tác động: có người dùng bị lỗi nhưng chưa liên hệ hỗ trợ.
+These signals must be verified and evaluated in context. **Do not set a rule like "require at least N complaining customers before opening an incident"**: one large customer or one high-value workflow can suffer severe impact. Nor should ticket count be equated with impact scale: affected users may not contact support.
 
-## 7. Luồng quyết định: từ một phản ánh đến đúng quy trình
+## 7. Decision Flow: From Report to the Right Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận phản ánh / alert / phát hiện bug"] --> B["Ghi triệu chứng, thời gian, phạm vi và dữ kiện"]
-    B --> C{"Dịch vụ đang bị ảnh hưởng hoặc có rủi ro cấp bách?"}
-    C -- "Có hoặc nghi ngờ hợp lý" --> D["Kiểm tra incident hiện có"]
-    D --> E{"Đã có incident liên quan?"}
-    E -- "Có" --> F["Liên kết ticket và chuyển bằng chứng cho IC"]
-    E -- "Chưa" --> G["Khai báo incident, phân cấp SEV, phân vai"]
-    F --> H["Giảm thiểu, điều tra, truyền thông và xác minh khôi phục"]
+    A["Receive report / alert / bug discovery"] --> B["Record symptoms, time, scope, and facts"]
+    B --> C{"Is service impacted or facing urgent risk?"}
+    C -- "Yes or reasonable suspicion" --> D["Check existing incidents"]
+    D --> E{"Related incident exists?"}
+    E -- "Yes" --> F["Link ticket and pass evidence to IC"]
+    E -- "No" --> G["Declare incident, assign SEV, assign roles"]
+    F --> H["Mitigate, investigate, communicate, and verify recovery"]
     G --> H
-    H --> I["Theo dõi hậu quả, bug/problem, change request và postmortem"]
-    C -- "Chưa" --> J{"Là lỗi kỹ thuật cần sửa?"}
-    J -- "Có" --> K["Ghi bug, tái hiện, ưu tiên, kiểm thử và phát hành"]
-    J -- "Không / chưa rõ" --> L["Xử lý theo tuyến hỗ trợ, hướng dẫn hoặc thu thập thêm"]
-    K --> M["Theo dõi ticket người dùng nếu có"]
-    L --> N{"Có bằng chứng mới về ảnh hưởng?"}
-    N -- "Có" --> C
-    N -- "Không" --> M
+    H --> I["Track consequences, bug/problem, change request, and postmortem"]
+    C -- "No" --> J{"Technical bug needing a fix?"}
+    J -- "Yes" --> K["Log bug, repro, prioritize, test, and release"]
+    J -- "No / unclear" --> L["Handle via support tier, guide, or gather more info"]
+    K --> M["Follow up user ticket if applicable"]
+    L --> N{"New evidence of impact?"}
+    N -- "Yes" --> C
+    N -- "No" --> M
 ~~~
 
-Đây là **cây quyết định định hướng**, không ép một ticket phải thuộc duy nhất một nhánh. Khi incident được khai báo, ticket hỗ trợ vẫn tồn tại để cập nhật khách hàng; bug có thể được tạo đồng thời để giữ công việc khắc phục lâu dài.
+This is a **guiding decision tree**, not forcing a ticket into one exclusive branch. When an incident is declared, support tickets remain open to update customers; a bug can be created simultaneously to track long-term remediation.
 
-### 7.1. Bộ câu hỏi triage nhanh
+### 7.1. Quick Triage Questions
 
-Trong những phút đầu, hãy hỏi:
+In the first few minutes, ask:
 
-1. **Ai bị ảnh hưởng?** Một tài khoản, một tổ chức, một vùng, hay phần lớn dịch vụ?
-2. **Họ không làm được việc gì?** Chức năng cốt lõi hay tiện ích phụ? Có workaround an toàn?
-3. **Từ lúc nào, xu hướng ra sao?** Đang tăng, giảm hay chưa đủ dữ kiện?
-4. **Tín hiệu xác minh ở đâu?** Giao dịch mẫu, SLI, log, trace, ticket độc lập, kiểm tra từ nhiều vùng?
-5. **Có nguy cơ dữ liệu hoặc tác động dây chuyền không?**
-6. **Có incident hiện hữu chưa?** Nếu có, ai là IC và đâu là kênh cập nhật?
-7. **Cần làm gì ngay để giảm ảnh hưởng?** Không đợi nguyên nhân gốc nếu có biện pháp tạm an toàn.
+1. **Who is affected?** One account, one organization, one region, or most of the service?
+2. **What can they not do?** Core feature or minor utility? Is there a safe workaround?
+3. **Since when, and what is the trend?** Rising, falling, or insufficient data?
+4. **Where are verification signals?** Test transactions, SLIs, logs, traces, independent tickets, multi-region checks?
+5. **Is there data risk or cascading impact?**
+6. **Is there an existing incident?** If so, who is IC and where is the update channel?
+7. **What can reduce impact right now?** Do not wait for root cause if a safe temporary measure exists.
 
-Nếu chưa thể kết luận, ghi rõ “đang điều tra”, bằng chứng còn thiếu và thời điểm đánh giá lại. Với nguy cơ nghiêm trọng, **khai báo sớm rồi điều chỉnh SEV** có thể an toàn hơn việc trì hoãn trong khi tác động lan rộng.
+If inconclusive, record "investigating," missing evidence, and re-evaluation time. For serious risks, **declaring early and adjusting SEV later** can be safer than delaying while impact spreads.
 
-## 8. Cách các luồng công việc phối hợp khi xảy ra incident
+## 8. How Workflows Coordinate During an Incident
 
-Một tình huống điển hình:
+A typical scenario:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant S as Support
     participant IC as Incident Commander
-    participant T as Kỹ thuật / On-call
-    participant B as Backlog bug & change
-    U->>S: Báo không hoàn tất được giao dịch
-    S->>S: Ghi triệu chứng, thời điểm, phạm vi
-    S->>IC: Leo thang tín hiệu ảnh hưởng / liên kết incident
-    IC->>T: Phân công kiểm tra và phương án giảm thiểu
-    T-->>IC: Báo bằng chứng, rủi ro, kết quả rollback
-    IC-->>S: Thông tin đã xác nhận và mốc cập nhật tiếp
-    S-->>U: Cập nhật theo thông điệp nhất quán
-    T-->>IC: Xác minh giao dịch, SLI, backlog ổn định
-    IC-->>S: Xác nhận khôi phục và phạm vi còn lại
-    S-->>U: Hướng dẫn kiểm tra và theo dõi trường hợp riêng
-    IC->>B: Tạo / liên kết bug, problem, action items, RFC
+    participant T as Engineering / On-call
+    participant B as Bug & Change Backlog
+    U->>S: Reports inability to complete transaction
+    S->>S: Logs symptoms, time, scope
+    S->>IC: Escalates impact signal / links incident
+    IC->>T: Assigns checks and mitigation plan
+    T-->>IC: Reports evidence, risks, rollback outcome
+    IC-->>S: Confirmed facts and next update time
+    S-->>U: Updates with consistent message
+    T-->>IC: Verifies transactions, SLIs, stable backlog
+    IC-->>S: Confirms recovery and remaining scope
+    S-->>U: Guides checks and tracks individual cases
+    IC->>B: Creates / links bug, problem, action items, RFC
 ~~~
 
-Trong thực tế, kỹ thuật và truyền thông có thể hoạt động **song song**. IC không phải điểm nghẽn yêu cầu mọi câu lệnh kỹ thuật phải đi qua một người, nhưng cần biết các thay đổi có rủi ro, quyết định quan trọng và tác động đến kế hoạch chung.
+In practice, engineering and communications work **in parallel**. The IC is not a bottleneck requiring every technical command to pass through one person, but must know about risky changes, key decisions, and impacts on the overall plan.
 
-### 8.1. Ranh giới trách nhiệm ở những điểm giao
+### 8.1. Responsibility Boundaries at Handoff Points
 
-| Tình huống | Incident team chịu trách nhiệm | Bug-fixing team chịu trách nhiệm | Support chịu trách nhiệm |
+| Phase | Incident Team Owns | Bug-Fixing Team Owns | Support Owns |
 |---|---|---|---|
-| Nhận phản ánh đầu tiên | Đánh giá có cần khai báo, xác định mức ảnh hưởng | Cung cấp bối cảnh thay đổi và nghi vấn kỹ thuật | Ghi dữ kiện, nhận diện báo cáo trùng, kích hoạt escalation |
-| Đang khẩn cấp | Quyết định ưu tiên giảm thiểu, huy động, thông tin | Điều tra và thực hiện tác vụ theo phân công; nêu rủi ro | Trả lời khách hàng dựa trên tình trạng thống nhất, thu thập mẫu |
-| Dịch vụ phục hồi | Xác nhận SLI và luồng nghiệp vụ, hậu quả còn lại | Ghi bug/problem, làm bản sửa triệt để | Xác nhận riêng những khách hàng còn bị ảnh hưởng |
-| Sau incident | Postmortem, cập nhật runbook, điều phối action items | Thực hiện fix, kiểm thử, rollout/guardrail | Cập nhật bài hướng dẫn, phản hồi khách hàng và bài học từ ticket |
+| First report received | Assess declaration need, determine impact level | Provide change context and technical suspects | Record facts, spot duplicates, trigger escalation |
+| During emergency | Decide mitigation priorities, mobilize, communicate | Investigate and execute assigned tasks; flag risks | Reply to customers using unified status, collect examples |
+| Service restored | Validate SLIs and business flows, remaining consequences | Log bug/problem, build permanent fix | Verify individually with affected customers |
+| Post-incident | Postmortem, runbook updates, coordinate action items | Implement fix, tests, rollout/guardrails | Update help articles, close customer loop, ticket learnings |
 
-Tùy quy mô tổ chức, có thể không tách thành ba nhóm nhân sự. **Quyền sở hữu đầu việc và nguồn thông tin chung** mới là yếu tố cần rõ ràng.
+Depending on organization size, these may not be three separate departments. **Task ownership and a shared source of truth** are what must stay clear.
 
-### 8.2. Nguồn thông tin chung (single source of truth)
+### 8.2. Single Source of Truth
 
-Incident record hoặc kênh điều phối chính nên duy trì:
+The incident record or main coordination channel should maintain:
 
-- Mã incident, mức SEV, thời điểm phát hiện/khai báo, trạng thái, chức năng bị ảnh hưởng.
-- Tóm tắt tác động **đã xác minh**, điều chưa biết và phạm vi ước tính nếu có.
-- IC, technical lead, communications lead, đường liên hệ và escalation.
-- Timeline quyết định, thao tác kỹ thuật, quan sát trước/sau.
-- Biện pháp giảm ảnh hưởng, tiêu chí xác nhận khôi phục, người kiểm tra.
-- Mốc cập nhật tiếp theo, thông điệp chuẩn cho support/status page.
-- Liên kết alert, ticket khách hàng, bug, problem, RFC và postmortem.
+- Incident ID, SEV level, detection/declaration times, status, affected features.
+- **Verified** impact summary, unknowns, and estimated scope if any.
+- IC, technical lead, communications lead, contacts, and escalation paths.
+- Timeline of decisions, technical actions, before/after observations.
+- Mitigation measures, recovery verification criteria, verifier.
+- Next update time, standard messaging for support/status page.
+- Links to alerts, customer tickets, bugs, problems, RFCs, and postmortem.
 
-Không sao chép các phỏng đoán thành kết luận chắc chắn. Nếu chưa biết nguyên nhân gốc, hãy nói rõ “chưa xác định”. Đây là cách giữ thông tin đáng tin cậy cho cả bộ phận vận hành và người dùng.
+Do not copy guesses as established facts. If root cause is unknown, state "under investigation." This keeps information trustworthy for both operations and users.
 
-## 9. Case study: từ ticket hỗ trợ đến incident và bản sửa lâu dài
+## 9. Case Study: From Support Ticket to Incident and Long-Term Fix
 
-**Bối cảnh giả định:** Nền tảng thương mại điện tử có chức năng thanh toán qua dịch vụ checkout. Sau một deployment, tỷ lệ thanh toán thất bại ở một số khách hàng tăng mạnh. Giám sát đang tổng hợp theo toàn hệ thống nên chưa phát cảnh báo tương xứng; support là bên phát hiện đầu tiên.
+**Hypothetical context:** An e-commerce platform handles payments via a checkout service. After a deployment, payment failure rates spike for some customers. Aggregate global monitoring has not fired an alert yet; support spots it first.
 
-| Thời điểm (UTC+7) | Sự kiện | Cách phối hợp |
+| Time (UTC+7) | Event | Coordination |
 |---|---|---|
-| **14:00** | Triển khai cấu hình timeout mới | Kỹ thuật ghi nhận deployment và mã change |
-| **14:04** | Một nhóm khách hàng gặp lỗi thanh toán | Tác động bắt đầu, chưa được phát hiện bởi on-call |
-| **14:07** | Ticket đầu tiên: “thanh toán không thành công” | Support tiếp nhận và kiểm tra thông tin cơ bản |
-| **14:09** | Thêm nhiều ticket cùng triệu chứng, khác tài khoản | Support phát hiện mẫu chung, gửi escalation đến on-call |
-| **14:11** | On-call kiểm tra giao dịch mẫu và log, xác nhận lỗi checkout | Khai báo incident, ước lượng phạm vi, đề xuất SEV theo chính sách |
-| **14:13** | IC phân vai kỹ thuật, truyền thông và ghi timeline | Support liên kết ticket với mã incident |
-| **14:17** | Cập nhật đầu tiên cho người dùng | Thông báo biểu hiện, phạm vi đã biết, đang xử lý và thời điểm cập nhật tiếp |
-| **14:22** | Technical lead đề xuất rollback cấu hình timeout | IC nắm rủi ro, người thực hiện và tín hiệu đánh giá kết quả |
-| **14:26** | Rollback hoàn tất; tỷ lệ thất bại giảm | Incident **chưa đóng ngay**; tiếp tục kiểm tra giao dịch |
-| **14:34** | Kiểm tra đầu cuối, queue và đối soát ban đầu ổn định | IC xác nhận phạm vi ảnh hưởng chính đã khôi phục |
-| **14:40** | Trạng thái đã khôi phục được công bố | Support theo dõi các giao dịch riêng cần xử lý tiếp |
-| **Sau đó** | Điều tra phát hiện thiếu kiểm thử timeout ở tải thực tế | Bug/problem được theo dõi, tạo change request cho canary và kiểm thử tải |
+| **14:00** | Deploy new timeout configuration | Engineering logs deployment and change ID |
+| **14:04** | A group of customers hits payment errors | Impact starts, undetected by on-call |
+| **14:07** | First ticket: "payment failed" | Support intakes and checks basic info |
+| **14:09** | More tickets with same symptom, different accounts | Support spots common pattern, escalates to on-call |
+| **14:11** | On-call checks test transactions and logs, confirms checkout failure | Declares incident, estimates scope, proposes SEV per policy |
+| **14:13** | IC assigns technical, comms, and scribe roles | Support links tickets to incident ID |
+| **14:17** | First external user update | Communicates symptoms, known scope, active handling, and next update time |
+| **14:22** | Technical lead proposes timeout config rollback | IC notes risks, executor, and validation signals |
+| **14:26** | Rollback completes; failure rate drops | Incident **not closed immediately**; transaction checks continue |
+| **14:34** | End-to-end checks, queues, and initial reconciliation stabilize | IC confirms primary impact scope recovered |
+| **14:40** | Recovered status published | Support follows up individual transactions needing attention |
+| **Afterward** | Investigation finds missing timeout tests under production load | Bug/problem tracked, change request created for canary and load tests |
 
-### 9.1. Nếu chỉ dùng luồng bug thông thường
+### 9.1. If Only the Routine Bug Workflow Were Used
 
-Nhóm kỹ thuật có thể tiếp tục tái hiện trên môi trường phát triển, sửa code, chờ review và chờ cửa sổ release. Trong thời gian đó, người dùng vẫn không thanh toán được; support thiếu thông tin chung, nhiều người tự trả lời khác nhau. Quy trình sửa bug vẫn cần thiết, **nhưng nhịp xử lý của nó không đủ cho tác động vận hành đang diễn ra**.
+Engineering might reproduce in dev, write a code fix, wait for review, and wait for a release window. Meanwhile, users still cannot pay; support lacks shared context and different agents give conflicting answers. Bug fixing remains necessary, **but its cadence is too slow for ongoing operational impact**.
 
-### 9.2. Nếu chỉ dùng luồng support thông thường
+### 9.2. If Only the Routine Support Workflow Were Used
 
-Từng ticket có thể nhận lời khuyên “thử lại”, “xóa cache”, “chuyển trình duyệt” dù nguyên nhân nằm ở backend dùng chung. Người dùng lặp lại thao tác vô ích; support không có cơ chế huy động on-call theo mức nghiêm trọng; tổng mức ảnh hưởng không được đo. Một incident chung giúp đưa phản ánh riêng lẻ thành **phản ứng có điều phối**.
+Individual tickets might receive advice like "try again," "clear cache," or "switch browsers" even though the fault sits in a shared backend. Users repeat futile steps; support lacks a mechanism to page on-call by severity; total impact goes unmeasured. A shared incident turns isolated reports into a **coordinated response**.
 
-### 9.3. Nếu chỉ có incident mà không theo dõi bug và ticket
+### 9.3. If Only the Incident Were Handled Without Tracking Bugs and Tickets
 
-Dịch vụ có thể hoạt động lại nhờ rollback, nhưng cấu hình gây lỗi chưa được sửa, thử nghiệm còn thiếu và khách hàng có giao dịch treo chưa được hỗ trợ. Đây là lý do cần **liên kết** cả incident, bug/problem, change request và các ticket liên quan, với trạng thái và tiêu chí đóng riêng.
+Service might resume via rollback, yet the faulty config remains unfixed, tests remain missing, and customers with stuck transactions go unsupported. That is why you must **link** incidents, bugs/problems, change requests, and related tickets—each with its own status and closure criteria.
 
-## 10. Bốn tình huống tương phản để tự quyết định
+## 10. Four Contrasting Scenarios to Decide Yourself
 
-| Tình huống | Quy trình chính lúc đầu | Khi nào mở thêm incident? |
+| Scenario | Initial Primary Workflow | When to Also Open an Incident? |
 |---|---|---|
-| Một người dùng quên mật khẩu, chức năng đăng nhập chung bình thường | Hỗ trợ người dùng: xác minh, hướng dẫn khôi phục quyền truy cập | Khi điều tra phát hiện lỗi hệ thống đăng nhập hoặc rủi ro rộng hơn |
-| Một báo cáo hiển thị sai thứ tự sắp xếp trong trường hợp hiếm, có workaround | Bug fixing; support hướng dẫn workaround nếu cần | Khi dữ kiện mới cho thấy ảnh hưởng nghiêm trọng, dữ liệu không đáng tin hoặc chức năng chính bị gián đoạn |
-| Nhiều khách hàng tại một vùng không truy cập được nhưng hệ thống giám sát chưa cảnh báo | Incident ngay khi có bằng chứng hợp lý; support ghi và liên kết các ticket | Đã là incident; sau phục hồi bổ sung bug/problem cho lỗ hổng giám sát |
-| Đội kiểm thử tìm thấy lỗi gây mất dữ liệu tiềm tàng trước khi phát hành | Chặn release, sửa bug và đánh giá mức rủi ro | Nếu nguy cơ tương tự tồn tại trong production ở mức cần phản ứng khẩn, mở incident theo chính sách |
+| A user forgot their password; overall login works normally | User support: verify, guide access recovery | If investigation uncovers a login system flaw or wider risk |
+| A report displays wrong sort order in a rare case, with workaround | Bug fixing; support shares workaround if needed | If new evidence shows severe impact, untrustworthy data, or core feature outage |
+| Multiple customers in one region cannot access the app while monitoring has not alerted | Incident as soon as reasonable evidence exists; support logs and links tickets | Already an incident; post-recovery add bug/problem for monitoring gap |
+| QA finds a potential data-loss bug before release | Block release, fix bug, assess risk level | If the same risk exists in production at urgent response levels, open incident per policy |
 
-Chú ý tình huống “một người dùng” không phải lúc nào cũng nhỏ: nếu đó là tài khoản có tác vụ kinh doanh đặc biệt quan trọng hoặc có dấu hiệu hư hỏng dữ liệu chung, ảnh hưởng có thể đủ lớn để kích hoạt ứng phó.
+Note that a "single user" situation is not always minor: if it involves a critical business account or signs of shared data corruption, impact may justify triggering incident response.
 
-### 10.1. Một lỗi ảnh hưởng một khách hàng lớn
+### 10.1. A Bug Affecting One Major Customer
 
-Ví dụ một khách hàng doanh nghiệp không đồng bộ được dữ liệu và sắp vượt hạn xử lý theo hợp đồng, trong khi người dùng khác không thấy lỗi. Đánh giá incident phải xét **tính thiết yếu, mức suy giảm, cam kết, nguy cơ dữ liệu và thời gian cần khắc phục**, không chỉ tỷ lệ người dùng toàn hệ thống.
+For example, an enterprise customer cannot sync data and is about to breach a contractual deadline, while other users see no errors. Incident assessment must weigh **criticality, degradation level, commitments, data risk, and remediation window**, not just global user percentage.
 
-### 10.2. Alert nghiêm trọng nhưng chưa có sự cố
+### 10.2. Critical Alert Without an Incident Yet
 
-CPU một node cao nhưng autoscaling và dự phòng vẫn đảm bảo SLI, không có dấu hiệu suy giảm. Đây là tín hiệu phải xác minh và có thể tạo bug/problem/change nếu tồn tại rủi ro; **không tự động là incident chỉ vì nhãn alert là “critical”**. Nếu năng lực dự phòng sắp cạn và nguy cơ ngừng dịch vụ hiện hữu, tình huống có thể được nâng thành incident theo đánh giá rủi ro.
+One node's CPU is high, but autoscaling and redundancy preserve SLIs with no degradation. This signal requires verification and may produce a bug/problem/change if risk exists; **it is not automatically an incident just because the alert label says "critical."** If redundancy is nearly exhausted and outage risk is imminent, it can be escalated to an incident based on risk assessment.
 
-## 11. Ví dụ về ba hồ sơ liên kết nhưng khác mục đích
+## 11. Example of Three Linked Records with Different Purposes
 
-Giả sử sự cố checkout có mã **INC-742**, hai ticket hỗ trợ **SUP-118, SUP-119** và lỗi kỹ thuật **BUG-356**. Thông tin minh họa có thể tổ chức như sau:
+Suppose a checkout incident has ID **INC-742**, two support tickets **SUP-118, SUP-119**, and engineering defect **BUG-356**. Illustrative structure:
 
 ~~~yaml
 incident:
@@ -358,144 +358,144 @@ support_ticket:
   status: awaiting_confirmation
 ~~~
 
-Đây là **schema minh họa**, không phải mẫu bắt buộc của hệ thống ticket nào. Trên thực tế phải tuân thủ quyền truy cập và hạn chế ghi thông tin cá nhân, bí mật xác thực hoặc chi tiết giao dịch nhạy cảm vào ticket/kênh công khai.
+This is an **illustrative schema**, not a required template for any ticketing tool. In practice, follow access controls and avoid placing personal data, auth secrets, or sensitive transaction details into public tickets/channels.
 
-Điểm cần chú ý: **INC-742 có thể ở trạng thái recovered**, **BUG-356 vẫn in_progress**, còn **SUP-118 đang chờ xác nhận từ khách hàng**. Mỗi trạng thái đều hợp lý vì ba đối tượng có điều kiện kết thúc khác nhau.
+Notice: **INC-742 can be recovered**, **BUG-356 remains in_progress**, and **SUP-118 is awaiting customer confirmation**. Every state is valid because the three entities have different completion conditions.
 
-## 12. Truyền thông: support và Incident Command phải dùng cùng dữ kiện
+## 12. Communication: Support and Incident Command Must Use the Same Facts
 
-Ở quy trình thông thường, support thường trao đổi trực tiếp với từng khách hàng. Trong incident, một **Communications Lead** hoặc đầu mối được chỉ định cần bảo đảm bản cập nhật rộng rãi đúng, nhất quán và không gây hứa hẹn sai.
+In normal workflows, support communicates directly with individual customers. During an incident, a **Communications Lead** or designated focal point ensures broad updates are accurate, consistent, and avoid false promises.
 
-### 12.1. Thông điệp cho khách hàng trong lúc xử lý
+### 12.1. Customer Message During Active Response
 
-Thông điệp mẫu:
+Sample message:
 
-> Chúng tôi đã xác nhận một số người dùng gặp khó khăn khi hoàn tất thanh toán từ khoảng 14:04 (UTC+7). Đội kỹ thuật đang xử lý với mức ưu tiên cao. Chúng tôi sẽ cập nhật tình trạng tiếp theo vào 14:32 (UTC+7), hoặc sớm hơn nếu có thay đổi quan trọng. Hiện chưa có kết luận đầy đủ về nguyên nhân.
+> We have confirmed that some users are experiencing difficulty completing checkout payments since approximately 14:04 (UTC+7). Our engineering team is actively working on this at high priority. We will provide our next status update at 14:32 (UTC+7), or sooner if significant changes occur. Root cause has not yet been fully determined.
 
-Thông điệp này nêu **điều đã xác nhận, phạm vi chưa chắc chắn, hành động đang diễn ra và mốc cập nhật tiếp theo**. Nếu chưa có cơ sở, tránh nói “sẽ xong trong năm phút”, “không ai bị ảnh hưởng khác” hoặc “do nhà cung cấp X” như thể đã được xác minh.
+This message states **confirmed facts, uncertain scope, ongoing action, and next update time**. Without solid grounds, avoid saying "fixed in five minutes," "no one else is affected," or "caused by provider X" as if verified.
 
-### 12.2. Thông điệp support sau khi dịch vụ khôi phục
+### 12.2. Support Message After Service Recovery
 
-> Luồng thanh toán đã hoạt động trở lại và được kiểm tra từ 14:34 (UTC+7). Chúng tôi đang tiếp tục rà soát các giao dịch phát sinh trong khoảng ảnh hưởng. Anh/chị có thể kiểm tra lại trạng thái đơn hàng; nếu vẫn gặp lỗi, vui lòng phản hồi mã yêu cầu hỗ trợ này để chúng tôi theo dõi riêng.
+> The payment flow has resumed normal operation and has been verified as of 14:34 (UTC+7). We are continuing to review transactions created during the impact window. You may recheck your order status; if issues persist, please reply with this ticket ID so we can follow up individually.
 
-Thông điệp này cho phép incident đã khôi phục nhưng **không bỏ sót yêu cầu riêng còn dang dở**. Nếu có workaround, phải đảm bảo workaround được kỹ thuật đánh giá an toàn trước khi support hướng dẫn diện rộng.
+This message reflects incident recovery without **dropping unresolved individual requests**. Any workaround shared broadly by support must first be vetted by engineering as safe.
 
-### 12.3. Quy tắc trao đổi nội bộ
+### 12.3. Internal Communication Rules
 
-- Cập nhật trạng thái, thời gian, phạm vi và nhịp tiếp theo tại một nơi đã thống nhất.
-- Phân biệt **dữ kiện xác minh** với **giả thuyết điều tra**.
-- Support gửi số lượng/đặc điểm phản ánh nhưng tránh suy ra quy mô người dùng từ số ticket đơn thuần.
-- Technical lead báo rõ rủi ro của rollback/hotfix; communications lead không tự diễn giải thành cam kết.
-- Khi có thay đổi đáng kể, thông báo cho support trước hoặc cùng lúc cập nhật công khai để họ không bị bất ngờ khi trả lời khách hàng.
+- Post status updates, timestamps, scope, and next cadence in one agreed location.
+- Separate **verified facts** from **investigative hypotheses**.
+- Support shares report counts/patterns without extrapolating total affected users from ticket count alone.
+- Technical lead clearly communicates rollback/hotfix risks; communications lead does not reinterpret estimates into commitments.
+- Notify support before or simultaneously with public updates during major changes so agents are never blindsided when answering customers.
 
-## 13. Khi nào kết thúc từng luồng?
+## 13. When Does Each Workflow End?
 
-### 13.1. Đóng incident khi đã xác minh khôi phục
+### 13.1. Closing an Incident After Verified Recovery
 
-Các bằng chứng phù hợp có thể gồm:
+Appropriate evidence may include:
 
-- Tỷ lệ giao dịch thành công, độ trễ và các SLI liên quan trở lại mức chấp nhận được trong khoảng quan sát thích hợp.
-- Các luồng nghiệp vụ cốt lõi chạy được bằng kiểm tra đầu cuối an toàn.
-- Backlog, dữ liệu cần đối soát hoặc tác vụ tồn đọng đã được xử lý hoặc có kế hoạch với chủ sở hữu rõ ràng.
-- Không có dấu hiệu lỗi tiếp tục lan rộng hay phát sinh hậu quả chưa được đánh giá.
-- IC xác nhận trạng thái, thông báo bên liên quan và bàn giao công việc còn lại.
+- Transaction success rates, latency, and relevant SLIs return to acceptable levels over a suitable observation window.
+- Core business flows pass safe end-to-end checks.
+- Backlogs, data reconciliation, or pending jobs are cleared or have a plan with clear owners.
+- No signs of spreading errors or unassessed consequences remain.
+- IC confirms status, notifies stakeholders, and hands off remaining work.
 
-Trạng thái cảnh báo đã *resolved* **không đủ** để chứng minh toàn bộ dịch vụ đã phục hồi; kiểm tra trải nghiệm và tính toàn vẹn dữ liệu có thể vẫn cần tiếp tục.
+A *resolved* alert status is **insufficient** to prove full service recovery; user journey and data integrity checks may still need to continue.
 
-### 13.2. Đóng bug khi bản sửa được kiểm chứng
+### 13.2. Closing a Bug When the Fix Is Verified
 
-Bug cần có tiêu chí phù hợp như kiểm thử tái hiện đã pass, kiểm thử hồi quy đủ phạm vi, bản sửa đã được áp dụng ở môi trường đích và không tạo hồi quy đã biết. Với một số bug rủi ro cao, cần quan sát sau phát hành hoặc canary. Bản sửa chưa triển khai thì chưa thể kết luận người dùng production đã nhận lợi ích.
+Bugs need criteria such as reproduction test passing, sufficient regression test coverage, fix deployed to target environment, and no known regressions introduced. High-risk bugs may require post-release monitoring or canary validation. An undeployed fix does not yet benefit production users.
 
-### 13.3. Đóng ticket hỗ trợ khi nhu cầu được xử lý
+### 13.3. Closing a Support Ticket When the Need Is Addressed
 
-Ticket có thể được đóng theo chính sách khi người dùng đã được hướng dẫn, lỗi riêng đã được giải quyết, hoặc đã thông báo/điều phối đầy đủ theo quy trình. Với giao dịch hoặc dữ liệu còn cần đối soát, không coi việc incident resolved là đủ để tự động đóng. Trường hợp cần chờ người dùng phản hồi phải có trạng thái, thời hạn và chủ sở hữu theo dõi.
+Tickets can close per policy once the user is guided, their specific issue is resolved, or they are properly notified/coordinated per process. For orders or data still awaiting reconciliation, do not treat incident recovery as sufficient to auto-close tickets. Cases awaiting user reply must carry clear status, deadline, and follow-up owner.
 
-## 14. Postmortem, runbook và diễn tập: phần giao nhau tạo giá trị lâu dài
+## 14. Postmortem, Runbooks, and Drills: Where Overlapping Work Creates Long-Term Value
 
-Sau sự cố, đội ngũ cần học từ cả **vận hành kỹ thuật** lẫn **trải nghiệm hỗ trợ người dùng**:
+After an incident, teams must learn from both **technical operations** and **user support experience**:
 
-| Nguồn dữ kiện | Câu hỏi cần trả lời | Cải tiến có thể phát sinh |
+| Evidence Source | Questions to Answer | Possible Improvements |
 |---|---|---|
-| Kênh incident và timeline | Vì sao phải mất một khoảng thời gian mới khai báo? Ai điều phối? Quyết định giảm thiểu có rõ? | Quy tắc escalation, phân vai, dashboard, runbook |
-| Bug tracker và commit/triển khai | Vì sao lỗi thoát qua kiểm thử? Có canary, rollback hoặc guardrail phù hợp? | Regression test, kiểm thử tải, đánh giá rủi ro change |
-| Ticket support và hội thoại khách hàng | Khách hàng báo trước alert bao lâu? Thông tin hỗ trợ có mâu thuẫn không? | Mẫu nhận biết tín hiệu, macro trả lời, đường liên hệ on-call |
-| Dữ liệu SLI/SLO và giao dịch | Mất bao lâu để phát hiện, giảm thiểu, xác minh? Còn backlog hay dữ liệu sai? | SLI theo hành trình, cảnh báo theo vùng/nhóm, kiểm tra đối soát |
+| Incident channel and timeline | Why did declaration take time? Who coordinated? Were mitigation decisions clear? | Escalation rules, role assignment, dashboards, runbooks |
+| Bug tracker and commits/deploys | Why did the defect slip past testing? Were canary, rollback, or guardrails sufficient? | Regression tests, load tests, change risk review |
+| Support tickets and customer threads | How early did customers report before alerts? Was support messaging inconsistent? | Pattern recognition cues, reply macros, on-call contact paths |
+| SLI/SLO and transaction data | How long to detect, mitigate, verify? Any lingering backlog or bad data? | Journey-based SLIs, regional/segment alerting, reconciliation checks |
 
-**Blameless postmortem** nhằm phân tích điều kiện cho phép lỗi xảy ra, phát triển và chậm được xử lý, không chỉ định một cá nhân “gây lỗi” rồi kết thúc. Ví dụ: “Quy trình rollout chưa kiểm tra cấu hình timeout với tải đại diện; alert tỷ lệ lỗi tổng hợp không phát hiện vùng nhỏ; hỗ trợ không có đường escalation trực tiếp đến on-call” cung cấp cơ sở hành động hơn câu “người triển khai bất cẩn”.
+**Blameless postmortems** analyze the conditions allowing a defect to occur, propagate, and take long to resolve—not naming an individual who "caused the error" and stopping there. For example: "Rollout checks lacked timeout validation under representative load; aggregate error-rate alerting missed small regions; support lacked a direct escalation path to on-call" provides actionable ground compared to "deployer was careless."
 
-Một action item tốt có **người sở hữu, hạn xử lý, tác động mong đợi và bằng chứng kiểm chứng**. Có thể cần:
+A good action item has an **owner, due date, expected impact, and verification evidence**. Examples might include:
 
-1. Bổ sung runbook cho incident “checkout payment failures”, gồm cách xác minh, rollback và kiểm tra giao dịch sau khôi phục.
-2. Huấn luyện support nhận diện mẫu nhiều ticket cùng triệu chứng và cách chuyển nhanh đến on-call.
-3. Thử diễn tập tình huống “khách hàng phát hiện trước hệ thống giám sát”, yêu cầu chỉ định IC, phát thông báo, khôi phục và bàn giao ticket.
-4. Thiết kế kiểm thử tải/canary và một change request kiểm soát việc áp dụng biện pháp phòng ngừa.
+1. Add a runbook for "checkout payment failures," covering verification, rollback, and post-recovery transaction checks.
+2. Train support to spot patterns across multiple tickets with shared symptoms and escalate quickly to on-call.
+3. Drill the scenario "customers detect before monitoring," requiring IC assignment, comms issuance, recovery, and ticket handoff.
+4. Design load/canary tests and a change request governing deployment of preventive controls.
 
-Diễn tập tốt đánh giá **toàn bộ đường đi giữa các nhóm**: tín hiệu có tới đúng người, việc khai báo có kịp, khách hàng có nhận đúng thông điệp và các hồ sơ tiếp nối có chủ sở hữu không. Số lần diễn tập nhiều mà không khắc phục các điểm nghẽn thì chưa chứng minh năng lực ứng phó được cải thiện.
+Good drills evaluate **end-to-end pathways across teams**: do signals reach the right people, is declaration timely, do customers get accurate messages, and do follow-up records have owners? Running many drills without fixing discovered bottlenecks does not prove response capability improved.
 
-## 15. Những sai lầm thường gặp và cách thay thế
+## 15. Common Pitfalls and Better Alternatives
 
-| Sai lầm | Hệ quả | Cách xử lý tốt hơn |
+| Pitfall | Consequence | Better Handling |
 |---|---|---|
-| “Đã có bug ticket nên không cần incident” | Không có điều phối và truyền thông trong lúc dịch vụ đang hỏng | Đánh giá incident dựa trên ảnh hưởng; liên kết bug để sửa lâu dài |
-| “Đã có support ticket nên support sẽ xử lý hết” | Các phản ánh chung không được gom thành phản ứng vận hành | Thiết lập tiêu chí escalation từ support sang on-call/IC |
-| Chờ root cause mới khai báo | Người dùng tiếp tục bị ảnh hưởng, huy động chậm | Khai báo theo dữ kiện tác động/nguy cơ; điều tra nguyên nhân song song với giảm thiểu |
-| Coi nhãn Critical của alert là SEV1 | Tốn nguồn lực và làm sai phân loại | Đánh giá người dùng, nghiệp vụ, dữ liệu, phạm vi và xu hướng |
-| Viết hotfix ngay khi rollback có thể giảm thiểu nhanh | Kéo dài thời gian ảnh hưởng, tăng rủi ro phát hành gấp | So sánh các biện pháp theo tốc độ, độ an toàn, khả năng đảo ngược |
-| Mỗi kỹ sư và nhân viên support đưa một ETA khác nhau | Người dùng mất niềm tin, đội ngũ mất đồng bộ | Một nguồn trạng thái chung, cam kết **giờ cập nhật**, chỉ đưa ETA khi có căn cứ |
-| Đóng incident khi dashboard xanh lại | Bỏ sót giao dịch treo, backlog, lỗi dữ liệu | Xác minh SLI, luồng đầu cuối, hậu quả và khoảng ổn định |
-| Đóng mọi ticket khách hàng khi incident resolved | Người dùng có trường hợp riêng bị bỏ quên | Giữ ticket có chủ sở hữu đến khi nhu cầu cụ thể được xử lý |
-| Chỉ viết “kỹ sư đã gây bug” trong postmortem | Không sửa điều kiện hệ thống khiến lỗi tái diễn | Phân tích kiểm thử, rollout, phát hiện, escalation và các điều kiện góp phần |
+| "We have a bug ticket so no incident is needed" | No coordination or comms while service is broken | Evaluate incident by impact; link bug for long-term fix |
+| "We have support tickets so support will handle it" | Shared reports aren't consolidated into operational response | Set escalation criteria from support to on-call/IC |
+| Waiting for root cause before declaring | Users suffer longer, slow mobilization | Declare on impact/risk facts; investigate in parallel with mitigation |
+| Treating Critical alert label as SEV1 | Wastes resources and skews triage | Assess users, business, data, scope, and trend |
+| Writing a hotfix when rollback mitigates quickly | Extends impact duration, adds rushed-release risk | Compare options by speed, safety, and reversibility |
+| Engineers and support giving different ETAs | Erodes user trust, teams out of sync | Single status source, commit to **update times**, give ETAs only with evidence |
+| Closing incident when dashboard turns green | Misses stuck transactions, backlog, data errors | Verify SLIs, end-to-end flows, consequences, and stability window |
+| Closing all customer tickets when incident resolves | Users with individual issues get forgotten | Keep ticket ownership until specific need is resolved |
+| Writing only "engineer caused bug" in postmortem | Fails to fix systemic conditions enabling recurrence | Analyze testing, rollout, detection, escalation, and contributing conditions |
 
-## 16. Bài tập tình huống
+## 16. Scenario Exercises
 
-### Tình huống A — Giao diện sai trên một thiết bị
+### Scenario A — UI Glitch on One Device
 
-Một khách hàng báo nút “Tải báo cáo” lệch vị trí trên trình duyệt cũ. Người dùng vẫn tải được qua một nút khác; chưa có phản ánh nào tương tự.
+A customer reports the "Download Report" button is misaligned on an older browser. The user can still download via another button; no similar reports exist.
 
-**Gợi ý:** Support ghi thông tin thiết bị, trình duyệt và workaround; engineering mở bug để tái hiện và sửa theo ưu tiên. Chưa có đủ bằng chứng để mở incident. Tiếp tục đánh giá nếu phát hiện thực tế nhiều người không tải được báo cáo hoặc một luồng quan trọng bị gián đoạn.
+**Suggested answer:** Support logs device, browser, and workaround; engineering files a bug to reproduce and fix per priority. Insufficient evidence for an incident. Re-evaluate if many users actually fail to download reports or a critical flow breaks.
 
-### Tình huống B — Hàng loạt giao dịch thất bại
+### Scenario B — Widespread Transaction Failures
 
-Trong năm phút, support nhận tám ticket ở nhiều tài khoản, đều báo checkout treo. Synthetic check tái hiện và tỷ lệ giao dịch thất bại ở vùng A tăng từ 1% lên 27%.
+Within five minutes, support receives eight tickets across multiple accounts reporting checkout hangs. Synthetic checks reproduce it and region A failure rate jumps from 1% to 27%.
 
-**Gợi ý:** Mở hoặc liên kết incident ngay, đánh giá SEV theo tác động, chỉ định IC/technical/communications, thu thập bằng chứng và giảm thiểu. Support cập nhật khách hàng theo nguồn trạng thái chung. Một bug/problem có thể được ghi song song hoặc sau khôi phục; không chờ bản sửa hoàn chỉnh.
+**Suggested answer:** Open or link an incident immediately, assign SEV by impact, designate IC/technical/communications roles, gather evidence, and mitigate. Support updates customers from the single status source. A bug/problem can be logged in parallel or post-recovery; do not wait for a complete code fix.
 
-### Tình huống C — Lỗi nghiêm trọng được tìm trước phát hành
+### Scenario C — Critical Bug Found Pre-Release
 
-QA phát hiện một luồng import trên phiên bản chưa triển khai có thể ghi trùng dữ liệu. Phiên bản production hiện tại không chịu ảnh hưởng.
+QA discovers an import flow on an unreleased build that can write duplicate data. Current production is unaffected.
 
-**Gợi ý:** Chặn phát hành, ghi bug ưu tiên cao, kiểm thử tính toàn vẹn dữ liệu và sửa trước khi rollout. Không tự động tạo incident production nếu đã xác minh rủi ro không hiện diện ở môi trường đang phục vụ; nếu phát hiện production cũng có cơ chế tương tự, đánh giá mở incident theo mức nguy cơ.
+**Suggested answer:** Block release, file high-priority bug, add data integrity tests, and fix before rollout. Do not auto-create a production incident once verified the risk does not exist in production; if production shares a similar mechanism, evaluate opening an incident per risk level.
 
-### Tình huống D — Dịch vụ đã hồi phục nhưng khách hàng còn dữ liệu treo
+### Scenario D — Service Recovered but Customers Have Stuck Data
 
-IC thông báo khôi phục API tạo đơn từ 11:20. Tuy nhiên, 120 đơn hàng phát sinh khi hệ thống lỗi chưa được đối soát; vài khách hàng vẫn hỏi về trạng thái đơn.
+The IC announces order API recovery as of 11:20. However, 120 orders created during the outage remain unreconciled; several customers still ask about order statuses.
 
-**Gợi ý:** Có thể đóng giai đoạn ảnh hưởng chính khi tiêu chí khôi phục được xác minh, nhưng phải theo dõi backlog/đối soát với người sở hữu và chỉ số tiến độ, hoặc tiếp tục incident nếu hậu quả còn tạo suy giảm đáng kể theo tiêu chí. Support giữ các ticket cần trả lời riêng. Không khẳng định “mọi giao dịch đều hoàn tất” nếu chưa có bằng chứng.
+**Suggested answer:** The main impact phase can close once recovery criteria are verified, but backlog/reconciliation must be tracked with clear owners and progress metrics—or keep the incident open if remaining impact still constitutes significant degradation per policy. Support retains tickets needing individual replies. Never claim "all transactions succeeded" without evidence.
 
-### Tình huống E — Người dùng đầu tiên là nguồn phát hiện chính xác nhất
+### Scenario E — First User Is the Most Accurate Detector
 
-Một khách hàng không thể xuất dữ liệu tuân thủ trong khung thời gian bắt buộc. Alert toàn hệ thống không báo lỗi vì chỉ một nhóm quyền bị ảnh hưởng. Kỹ sư tái hiện được lỗi.
+One customer cannot export compliance data within a mandatory window. Global alerts do not fire because only one permission group is affected. Engineering reproduces the bug.
 
-**Gợi ý:** Không đánh giá thấp vì chỉ có một ticket. Phải cân nhắc tác động nghiệp vụ, thời hạn, phạm vi quyền và nguy cơ dữ liệu; có thể cần khai báo incident với cấp phù hợp. Support duy trì trao đổi với khách hàng, kỹ thuật khắc phục và đưa thiếu sót quan sát vào công việc sau sự cố.
+**Suggested answer:** Do not underestimate because there is only one ticket. Weigh business impact, deadline, permission scope, and data risk; declaring an incident at an appropriate severity may be required. Support maintains customer communication, engineering remediates, and observability gaps enter post-incident follow-ups.
 
-## 17. Checklist cuối bài cho đội DevOps
+## 17. End-of-Lesson Checklist for DevOps Teams
 
-Khi thấy một báo cáo lỗi hoặc nhận ticket, hãy tự kiểm tra:
+When encountering a bug report or support ticket, verify:
 
-- [ ] Đã xác định rõ **ảnh hưởng đến người dùng/dịch vụ**, thay vì chỉ dựa vào log hoặc tên bug?
-- [ ] Đã xem xét có incident liên quan đang mở để **liên kết**, tránh ứng phó trùng?
-- [ ] Nếu có gián đoạn/rủi ro đáng kể, đã khai báo, phân SEV và có người điều phối?
-- [ ] Đã phân biệt việc **giảm thiểu ngay** với việc **sửa nguyên nhân lâu dài**?
-- [ ] Đã chỉ định ai gửi thông tin chung và ai cập nhật từng khách hàng?
-- [ ] Biện pháp kỹ thuật có người thực hiện, mục tiêu, rủi ro, khả năng hoàn tác và tín hiệu xác minh?
-- [ ] Khôi phục đã được **xác minh bằng SLI, hành trình người dùng và hậu quả dữ liệu**?
-- [ ] Bug/problem, change request và ticket hỗ trợ còn mở có chủ sở hữu, hành động và điều kiện đóng rõ ràng?
-- [ ] Bằng chứng sau sự cố đã chuyển thành postmortem không đổ lỗi, cải tiến runbook và kịch bản diễn tập?
+- [ ] Have we clearly identified **impact on users/services**, rather than judging solely by logs or bug titles?
+- [ ] Have we checked for an existing open incident to **link**, avoiding duplicate responses?
+- [ ] If significant disruption/risk exists, have we declared, assigned SEV, and designated a coordinator?
+- [ ] Have we separated **immediate mitigation** from **long-term root-cause remediation**?
+- [ ] Have we assigned who sends broad status updates and who updates individual customers?
+- [ ] Do technical measures have an executor, goal, risks, reversibility, and verification signals?
+- [ ] Has recovery been **verified via SLIs, user journeys, and data consequences**?
+- [ ] Do open bugs/problems, change requests, and support tickets have clear owners, actions, and closure criteria?
+- [ ] Has post-incident evidence turned into a blameless postmortem, runbook updates, and drill scenarios?
 
-Để ghi nhớ, hãy dùng ba câu hỏi theo thứ tự ưu tiên trong tình huống có ảnh hưởng:
+To remember, ask these three questions in priority order during an impactful situation:
 
-> **Incident management:** Làm sao giảm tác động và phục hồi dịch vụ an toàn ngay bây giờ?  
-> **Bug fixing:** Cần sửa điều gì để hành vi đúng và tránh lỗi tái diễn?  
-> **User support:** Người dùng cụ thể cần biết hoặc cần được giúp gì trong suốt quá trình?
+> **Incident management:** How do we reduce impact and restore service safely right now?  
+> **Bug fixing:** What needs fixing for correct behavior and to prevent recurrence?  
+> **User support:** What does each affected user need to know or get help with throughout the process?
 
-Ba hoạt động cùng phục vụ một kết quả cuối cùng là dịch vụ đáng tin cậy và người dùng được hỗ trợ đúng cách. Khi phân biệt được **mục tiêu, nhịp xử lý, trách nhiệm và điều kiện hoàn thành**, tổ chức có thể phản ứng nhanh trong khẩn cấp, sửa lỗi có chất lượng và không bỏ quên trải nghiệm của từng khách hàng.
+All three activities serve one ultimate outcome: reliable services and properly supported users. By distinguishing **goals, cadences, responsibilities, and completion criteria**, organizations respond rapidly in emergencies, fix bugs with quality, and never overlook individual customer experiences.

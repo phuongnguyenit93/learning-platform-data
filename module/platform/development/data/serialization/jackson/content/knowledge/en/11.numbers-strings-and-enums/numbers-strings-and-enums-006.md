@@ -1,14 +1,14 @@
-# Bảo toàn Unicode và ký tự cần thoát trong chuỗi
+# Preserving Unicode and Characters Requiring Escaping in Strings
 
-JSON là định dạng văn bản dùng Unicode. Khi Jackson đọc hoặc ghi chuỗi, dữ liệu có thể chứa tiếng Việt có dấu, chữ viết của nhiều ngôn ngữ, emoji, dấu ngoặc kép, dấu gạch chéo ngược, ký tự xuống dòng và các ký tự điều khiển. Để dữ liệu không bị hỏng, cần phân biệt nội dung thực của chuỗi, cách biểu diễn chuỗi trong cú pháp JSON và cách mã hóa văn bản thành byte khi truyền hoặc lưu trữ.
+JSON is a text format using Unicode. When Jackson reads or writes strings, data may contain accented Vietnamese text, scripts from many languages, emojis, double quotes, backslashes, newlines, and control characters. To prevent data corruption, you must distinguish the actual string content, how the string is represented in JSON syntax, and how text is encoded into bytes during transmission or storage.
 
-Jackson xử lý phần lớn việc escape JSON tự động. Khi ghi một giá trị String, serializer sẽ đặt chuỗi trong dấu ngoặc kép và escape những ký tự bắt buộc theo cú pháp JSON. Khi đọc, parser diễn giải các escape sequence và trả về nội dung chuỗi trong Java. Ứng dụng nên để Jackson xử lý việc này thay vì tự ghép JSON bằng nối chuỗi.
+Jackson handles most JSON escaping automatically. When writing a `String` value, the serializer encloses the string in double quotes and escapes characters required by JSON syntax. When reading, the parser interprets escape sequences and returns the string content in Java. Applications should let Jackson handle this instead of manually assembling JSON via string concatenation.
 
-## 1. Unicode trong JSON và Java
+## 1. Unicode in JSON and Java
 
-Unicode gán mã cho các ký tự của nhiều hệ chữ viết. Ví dụ, chữ tiếng Việt như ă, â, ê, ô, ơ, ư và các chữ có dấu là những ký tự Unicode bình thường. JSON có thể biểu diễn chúng trực tiếp trong văn bản UTF-8 hoặc dùng escape Unicode dạng \uXXXX.
+Unicode assigns code points to characters across many writing systems. For example, Vietnamese characters such as ă, â, ê, ô, ơ, ư and accented letters are ordinary Unicode characters. JSON can represent them directly in UTF-8 text or use Unicode escapes of the form `\uXXXX`.
 
-Hai JSON sau biểu diễn cùng nội dung:
+The following two JSON snippets represent the same content:
 
 ~~~json
 {
@@ -22,11 +22,11 @@ Hai JSON sau biểu diễn cùng nội dung:
 }
 ~~~
 
-Parser JSON giải mã các escape sequence để tạo cùng giá trị chuỗi. Dạng hiển thị khác nhau không có nghĩa nội dung chuỗi khác nhau.
+The JSON parser decodes escape sequences to produce the same string value. A different display form does not mean the string content is different.
 
-Java String lưu văn bản theo UTF-16. Nhiều ký tự phổ biến nằm trong một code unit UTF-16; các ký tự ngoài Basic Multilingual Plane, ví dụ nhiều emoji, được biểu diễn bằng một cặp surrogate. Khi Jackson đọc JSON, parser chuyển chuỗi JSON thành Java String; khi ghi, generator chuyển Java String thành cú pháp JSON.
+Java `String` stores text in UTF-16. Many common characters fit in a single UTF-16 code unit; characters outside the Basic Multilingual Plane, such as many emojis, are represented by a surrogate pair. When Jackson reads JSON, the parser converts the JSON string into a Java `String`; when writing, the generator converts the Java `String` into JSON syntax.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -43,22 +43,22 @@ String greeting = root.get("greeting").asText();
 String symbol = root.get("symbol").asText();
 ~~~
 
-Ứng dụng nhận được các giá trị chuỗi Java có nội dung tương ứng. Không cần tự giải mã các mã Unicode trong chuỗi JSON sau khi Jackson đã đọc thành công.
+The application receives Java string values with the corresponding content. There is no need to manually decode Unicode codes in the JSON string after Jackson has read it successfully.
 
-## 2. Unicode trực tiếp và escape Unicode
+## 2. Direct Unicode and Unicode escapes
 
-Một ký tự Unicode có thể được biểu diễn trực tiếp hoặc bằng escape:
+A Unicode character can be represented directly or via an escape:
 
-| Cách biểu diễn | Ví dụ | Ý nghĩa |
+| Representation | Example | Meaning |
 |---|---|---|
-| Ký tự trực tiếp | ế | Ký tự xuất hiện trực tiếp trong văn bản JSON |
-| Escape Unicode | \u1ebf | Mã UTF-16 của ký tự được viết bằng bốn chữ số hex |
-| Emoji trực tiếp | 😀 | Ký tự ngoài BMP xuất hiện trực tiếp trong văn bản |
-| Cặp escape surrogate | \uD83D\uDE00 | Hai code unit UTF-16 kết hợp thành emoji tương ứng |
+| Direct character | ế | The character appears directly in the JSON text |
+| Unicode escape | \u1ebf | The character's UTF-16 code unit written as four hex digits |
+| Direct emoji | 😀 | A character outside the BMP appearing directly in the text |
+| Surrogate escape pair | \uD83D\uDE00 | Two UTF-16 code units combining into the corresponding emoji |
 
-JSON escape Unicode dùng cú pháp \u theo sau bởi đúng bốn chữ số thập lục phân. Escape này biểu diễn một code unit UTF-16. Với ký tự ngoài BMP, cần hai escape surrogate liền nhau.
+JSON Unicode escaping uses the syntax `\u` followed by exactly four hexadecimal digits. This escape represents one UTF-16 code unit. For characters outside the BMP, two consecutive surrogate escapes are required.
 
-Ví dụ, mặt cười có thể được biểu diễn như sau:
+For example, a smiling face can be represented as:
 
 ~~~json
 {
@@ -66,7 +66,7 @@ Ví dụ, mặt cười có thể được biểu diễn như sau:
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~json
 {
@@ -74,11 +74,11 @@ Hoặc:
 }
 ~~~
 
-Khi parser giải mã đúng cặp surrogate, Java String chứa cùng ký tự. Không nên tự chia một ký tự ngoài BMP thành hai ký tự riêng biệt hoặc bỏ một nửa surrogate pair.
+When the parser properly decodes the surrogate pair, the Java `String` contains the exact same character. You should not split a non-BMP character into two separate characters or drop half of a surrogate pair.
 
-## 3. Jackson mặc định ghi Unicode như thế nào?
+## 3. How does Jackson write Unicode by default?
 
-Theo mặc định, Jackson thường ghi các ký tự Unicode có thể biểu diễn trực tiếp trong output thay vì escape tất cả thành ASCII. Ví dụ:
+By default, Jackson typically writes Unicode characters that can be represented directly in the output rather than escaping everything to ASCII. For example:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -93,9 +93,9 @@ String json = mapper.writeValueAsString(data);
 System.out.println(json);
 ~~~
 
-Kết quả có thể chứa trực tiếp tiếng Việt và emoji. Đây là JSON hợp lệ nếu văn bản được truyền hoặc lưu với encoding phù hợp, thường là UTF-8.
+The result can contain Vietnamese text and emojis directly. This is valid JSON as long as the text is transmitted or stored with an appropriate encoding, typically UTF-8.
 
-Escape Unicode không phải điều kiện bắt buộc để JSON hợp lệ. Hai dạng sau tương đương về giá trị:
+Unicode escaping is not a requirement for valid JSON. The following two forms are equivalent in value:
 
 ~~~json
 {"city":"Th\u00e0nh ph\u1ed1 H\u1ed3 Ch\u00ed Minh"}
@@ -105,11 +105,11 @@ Escape Unicode không phải điều kiện bắt buộc để JSON hợp lệ. 
 {"city":"Thành phố Hồ Chí Minh"}
 ~~~
 
-Khi trao đổi giữa các hệ thống, nên ưu tiên UTF-8 và để Jackson ghi Unicode trực tiếp trừ khi hệ thống đích yêu cầu ASCII-only hoặc có một quy ước escape cụ thể.
+When exchanging data between systems, prefer UTF-8 and let Jackson write Unicode directly unless the target system requires ASCII-only output or has a specific escaping convention.
 
-## 4. Bật chế độ escape ký tự ngoài ASCII
+## 4. Enabling escaping for non-ASCII characters
 
-Một số hệ thống cũ chỉ xử lý an toàn dữ liệu ASCII, hoặc yêu cầu JSON đầu ra không chứa ký tự ngoài ASCII. Jackson có thể escape các ký tự ngoài ASCII bằng JsonWriteFeature.ESCAPE_NON_ASCII.
+Some legacy systems only handle ASCII data safely, or require JSON output not to contain non-ASCII characters. Jackson can escape non-ASCII characters using `JsonWriteFeature.ESCAPE_NON_ASCII`.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -127,57 +127,57 @@ String json = mapper.writeValueAsString(
 );
 ~~~
 
-Khi bật tính năng này, các ký tự ngoài ASCII được biểu diễn bằng escape Unicode. Ví dụ chữ có dấu có thể xuất hiện dưới dạng \uXXXX, còn ký tự ngoài BMP có thể được biểu diễn bằng cặp surrogate escape.
+When this feature is enabled, non-ASCII characters are represented using Unicode escapes. For instance, accented characters may appear as `\uXXXX`, and characters outside the BMP may be represented by surrogate escape pairs.
 
-Ở một số phiên bản Jackson cũ, có thể gặp API tương đương JsonGenerator.Feature.ESCAPE_NON_ASCII. API cũ được đánh dấu deprecated trong các phiên bản mới hơn; khi dự án đã dùng JsonWriteFeature, nên cấu hình qua JsonFactory builder như ví dụ.
+In some older Jackson versions, you may encounter the equivalent API `JsonGenerator.Feature.ESCAPE_NON_ASCII`. The older API is marked deprecated in newer versions; when the project already uses `JsonWriteFeature`, configure it via the `JsonFactory` builder as shown in the example.
 
-ESCAPE_NON_ASCII chỉ thay đổi cách biểu diễn ký tự trong JSON. Nó không thay đổi giá trị chuỗi sau khi đọc lại và không phải bước mã hóa UTF-8. Dùng tính năng này khi cần tương thích với hệ thống ASCII-only, không cần bật chỉ vì JSON chứa tiếng Việt.
+`ESCAPE_NON_ASCII` only changes how characters are represented in JSON. It does not alter the string value after reading it back, and it is not a UTF-8 encoding step. Use this feature when compatibility with ASCII-only systems is needed; do not enable it merely because JSON contains Vietnamese text.
 
-## 5. Các ký tự bắt buộc phải escape trong JSON string
+## 5. Characters that must be escaped in JSON strings
 
-Trong một JSON string, dấu ngoặc kép kép dùng để mở và đóng chuỗi. Vì vậy, nếu nội dung thực có dấu ngoặc kép, parser cần phân biệt nó với dấu kết thúc chuỗi. Dấu gạch chéo ngược cũng là ký tự mở đầu escape sequence.
+In a JSON string, double quotes open and close the string. Therefore, if the actual content contains a double quote, the parser must distinguish it from the closing delimiter. The backslash is also the introducer for escape sequences.
 
-Các ký tự sau có cách biểu diễn escape quen thuộc:
+The following characters have well-known escape representations:
 
-| Nội dung ký tự | JSON escape | Ý nghĩa |
+| Character content | JSON escape | Meaning |
 |---|---|---|
-| Dấu ngoặc kép kép | \" | Dấu ngoặc kép nằm trong chuỗi |
-| Dấu gạch chéo ngược | \\ | Ký tự backslash nằm trong chuỗi |
-| Backspace | \b | Ký tự điều khiển backspace |
-| Form feed | \f | Ký tự điều khiển form feed |
-| Line feed | \n | Xuống dòng |
-| Carriage return | \r | Về đầu dòng |
-| Tab | \t | Tab ngang |
-| Ký tự điều khiển khác | \u00XX | Escape Unicode cho code unit điều khiển tương ứng |
+| Double quote | \" | Double quote inside a string |
+| Backslash | \\ | Backslash character inside a string |
+| Backspace | \b | Backspace control character |
+| Form feed | \f | Form feed control character |
+| Line feed | \n | Newline |
+| Carriage return | \r | Carriage return |
+| Tab | \t | Horizontal tab |
+| Other control characters | \u00XX | Unicode escape for the corresponding control code unit |
 
-Các ký tự điều khiển U+0000 đến U+001F không được xuất hiện trực tiếp trong JSON string. Chúng phải được escape. Jackson tự xử lý các trường hợp này khi ghi chuỗi.
+Control characters `U+0000` through `U+001F` must not appear unescaped directly inside a JSON string. They must be escaped. Jackson handles these cases automatically when writing strings.
 
-Ví dụ nội dung Java:
+Example Java content:
 
 ~~~java
 String text = "Anh ấy nói: \"Xin chào\".\nDòng thứ hai.\tKết thúc.";
 String json = mapper.writeValueAsString(text);
 ~~~
 
-JSON được tạo có thể có dạng:
+The generated JSON may look like:
 
 ~~~json
 "Anh ấy nói: \"Xin chào\".\nDòng thứ hai.\tKết thúc."
 ~~~
 
-Khi đọc lại:
+When read back:
 
 ~~~java
 String restored = mapper.readValue(json, String.class);
 ~~~
 
-Giá trị restored giữ lại dấu ngoặc kép, ký tự xuống dòng và tab như nội dung ban đầu. Escape sequence chỉ là cách biểu diễn trong JSON; parser giải mã chúng khi đọc.
+The `restored` value retains the double quotes, newline, and tab as in the original content. Escape sequences are purely a representation in JSON; the parser decodes them when reading.
 
-## 6. Vì sao không nên tự escape chuỗi trước khi gọi Jackson?
+## 6. Why shouldn't you escape strings yourself before calling Jackson?
 
-Jackson tự escape nội dung chuỗi theo cú pháp JSON. Nếu ứng dụng tự thay dấu ngoặc kép thành backslash-quote rồi truyền chuỗi đã escape vào writeValueAsString, Jackson sẽ escape cả dấu gạch chéo ngược mà ứng dụng vừa thêm. Kết quả là dữ liệu có thể bị double-escape.
+Jackson escapes string content automatically according to JSON syntax. If an application replaces double quotes with backslash-quote itself and passes the pre-escaped string into `writeValueAsString`, Jackson will also escape the backslash the application just added. As a result, the data can become double-escaped.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ~~~java
 String original = "He said \"Hello\"";
@@ -186,27 +186,27 @@ String preEscaped = original.replace("\"", "\\\"");
 String json = mapper.writeValueAsString(preEscaped);
 ~~~
 
-Ở đây preEscaped không còn chứa nội dung gốc mà chứa thêm các ký tự backslash do ứng dụng tự chèn. Jackson tiếp tục escape những backslash đó như dữ liệu thật.
+Here `preEscaped` no longer holds the original content, but contains extra backslash characters manually inserted by the application. Jackson proceeds to escape those backslashes as literal data.
 
-Cách đúng:
+Correct approach:
 
 ~~~java
 String original = "He said \"Hello\"";
 String json = mapper.writeValueAsString(original);
 ~~~
 
-Không cần gọi replace để escape dấu ngoặc kép, dấu gạch chéo ngược, newline hoặc tab trước khi tuần tự hóa. Hãy đưa giá trị Java nguyên bản cho Jackson.
+There is no need to call `replace` to escape double quotes, backslashes, newlines, or tabs before serialization. Pass the raw Java value to Jackson.
 
-Tương tự, khi đọc JSON bằng readValue, không gọi một hàm unescape thủ công trước khi parser xử lý. Parser đã có trách nhiệm giải mã escape sequence.
+Similarly, when reading JSON with `readValue`, do not invoke a manual unescape function before the parser processes it. The parser is already responsible for decoding escape sequences.
 
-## 7. Escape không giống với mã hóa ký tự (character encoding)
+## 7. Escaping is not the same as character encoding
 
-Đây là hai lớp xử lý khác nhau:
+These are two separate processing layers:
 
-- **JSON escaping** chuyển một ký tự trong nội dung thành cú pháp escape, ví dụ newline thành hai ký tự backslash và n.
-- **Character encoding** chuyển văn bản thành byte, ví dụ UTF-8 chuyển ký tự Unicode thành một hoặc nhiều byte.
+- **JSON escaping** converts a character in the content into escape syntax, such as newline into the two characters backslash and `n`.
+- **Character encoding** converts text into bytes, such as UTF-8 encoding Unicode characters into one or more bytes.
 
-Ví dụ chuỗi Java có nội dung tiếng Việt:
+Example of a Java string with Vietnamese content:
 
 ~~~java
 String text = "Xin chào Việt Nam";
@@ -214,22 +214,22 @@ String json = mapper.writeValueAsString(text);
 byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Ở đây Jackson tạo văn bản JSON trong String. Lệnh getBytes(UTF_8) sau đó mã hóa văn bản JSON thành byte UTF-8. Nếu gửi dữ liệu qua HTTP, header Content-Type nên khai báo application/json và charset UTF-8 theo hợp đồng của hệ thống.
+Here Jackson generates JSON text in a `String`. Calling `getBytes(UTF_8)` then encodes that JSON text into UTF-8 bytes. When sending data over HTTP, the `Content-Type` header should declare `application/json` and charset UTF-8 according to the system contract.
 
-Không nên dùng charset mặc định của máy:
+Do not rely on the machine's default charset:
 
 ~~~java
-// Không nên phụ thuộc platform default:
+// Do not depend on the platform default:
 byte[] bytes = json.getBytes();
 ~~~
 
-Máy phát và máy nhận có thể dùng charset mặc định khác nhau, khiến tiếng Việt bị lỗi dù JSON string ban đầu đã đúng.
+The sender and receiver may have different default charsets, causing Vietnamese characters to be corrupted even though the original JSON string was valid.
 
-## 8. Ghi JSON ra OutputStream, Writer và file
+## 8. Writing JSON to OutputStream, Writer, and files
 
-Jackson hỗ trợ ghi trực tiếp ra stream hoặc writer. Khi ghi ra OutputStream, JsonFactory thường dùng UTF-8 cho JSON byte output. Khi ghi ra Writer, encoding đã được quyết định bởi Writer mà ứng dụng cung cấp.
+Jackson supports writing directly to a stream or writer. When writing to an `OutputStream`, `JsonFactory` typically uses UTF-8 for JSON byte output. When writing to a `Writer`, the encoding is already determined by the `Writer` supplied by the application.
 
-### Ghi ra OutputStream
+### Writing to OutputStream
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -237,9 +237,9 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ~~~
 
-Đây là lựa chọn phù hợp khi muốn Jackson quản lý quá trình tạo JSON byte output. Với JSON byte output, dùng UTF-8 là lựa chọn tiêu chuẩn cho trao đổi dữ liệu hiện đại.
+This is an appropriate choice when you want Jackson to manage generating JSON byte output. For JSON byte output, using UTF-8 is the standard choice for modern data exchange.
 
-### Ghi qua Writer với UTF-8
+### Writing via Writer with UTF-8
 
 ~~~java
 try (Writer writer = Files.newBufferedWriter(
@@ -249,9 +249,9 @@ try (Writer writer = Files.newBufferedWriter(
 }
 ~~~
 
-Writer đã được tạo với UTF-8, vì vậy các ký tự Unicode được mã hóa theo encoding đó khi ghi file.
+The `Writer` was created with UTF-8, so Unicode characters are encoded using that encoding when writing the file.
 
-### Đọc file UTF-8
+### Reading a UTF-8 file
 
 ~~~java
 try (Reader reader = Files.newBufferedReader(
@@ -261,36 +261,36 @@ try (Reader reader = Files.newBufferedReader(
 }
 ~~~
 
-Khi dùng Reader, ứng dụng chịu trách nhiệm chọn encoding lúc tạo Reader. Nếu file được đọc thành String trước, String đã là dữ liệu Unicode trong Java; encoding chỉ được xử lý ở bước đọc byte thành String.
+When using a `Reader`, the application is responsible for choosing the encoding when creating the `Reader`. If a file is read into a `String` first, the `String` is already Unicode data in Java; encoding is only handled at the step of reading bytes into a `String`.
 
-Không nên tạo String từ byte bằng constructor không chỉ định charset:
+Do not construct a `String` from bytes using a constructor that omits the charset:
 
 ~~~java
 String json = new String(bytes, StandardCharsets.UTF_8);
 Data data = mapper.readValue(json, Data.class);
 ~~~
 
-Chỉ định UTF-8 làm cho việc giải mã byte nhất quán giữa các môi trường.
+Specifying UTF-8 keeps byte decoding consistent across environments.
 
-## 9. Escape dấu gạch chéo và các ký tự HTML
+## 9. Escaping slashes and HTML characters
 
-JSON bắt buộc escape dấu ngoặc kép, dấu gạch chéo ngược và các ký tự điều khiển. Dấu gạch chéo xuôi / không bắt buộc phải escape theo JSON. Vì vậy, Jackson thường có thể ghi dấu / trực tiếp.
+JSON requires escaping double quotes, backslashes, and control characters. A forward slash `/` is not required to be escaped by JSON. Therefore, Jackson can normally write `/` directly.
 
-Một số ứng dụng muốn escape thêm các ký tự như:
+Some applications want to escape additional characters such as:
 
-- < và > để tránh tạo chuỗi trông giống thẻ HTML khi JSON được nhúng vào tài liệu HTML.
-- & để tránh một số cách diễn giải trong ngữ cảnh HTML.
-- dấu nháy đơn để phù hợp với một số quy ước nhúng dữ liệu.
+- `<` and `>` to avoid producing strings that look like HTML tags when JSON is embedded in an HTML document.
+- `&` to prevent certain interpretations in HTML contexts.
+- single quotes to match certain data-embedding conventions.
 
-Đây là chính sách escape bổ sung của ứng dụng, không phải yêu cầu chung của cú pháp JSON.
+These are additional application escaping policies, not general requirements of JSON syntax.
 
-Quan trọng: JSON escaping không đồng nghĩa với HTML escaping hoặc JavaScript escaping. Nếu đưa dữ liệu JSON vào HTML, thuộc tính HTML, nội dung script hoặc URL, phải tuân theo quy tắc bảo vệ của đúng ngữ cảnh đó. Chỉ bật escape Unicode không tự động làm mọi cách nhúng JSON an toàn trước XSS.
+Important: JSON escaping is not equivalent to HTML escaping or JavaScript escaping. If placing JSON data into HTML, HTML attributes, script content, or URLs, you must follow the protection rules for that specific context. Enabling Unicode escaping alone does not automatically make every way of embedding JSON safe against XSS.
 
-## 10. Tùy chỉnh ký tự cần escape bằng CharacterEscapes
+## 10. Customizing characters to escape with CharacterEscapes
 
-Khi cần escape thêm một số ký tự ASCII, Jackson cung cấp CharacterEscapes. Lớp tùy chỉnh kế thừa CharacterEscapes, khai báo bảng escape cho ASCII và trả về chuỗi escape cho các ký tự được chọn.
+When additional ASCII characters need to be escaped, Jackson provides `CharacterEscapes`. A custom class extends `CharacterEscapes`, declares an escape table for ASCII, and returns escape sequences for selected characters.
 
-Ví dụ escape các ký tự thường nhạy cảm khi JSON được nhúng trong một số ngữ cảnh HTML:
+Example of escaping characters often sensitive when JSON is embedded in certain HTML contexts:
 
 ~~~java
 import com.fasterxml.jackson.core.SerializableString;
@@ -327,7 +327,7 @@ public final class HtmlSafeEscapes extends CharacterEscapes {
 }
 ~~~
 
-Đăng ký với JsonFactory:
+Register with `JsonFactory`:
 
 ~~~java
 JsonFactory factory = new JsonFactory();
@@ -336,15 +336,15 @@ factory.setCharacterEscapes(new HtmlSafeEscapes());
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Khi ghi, các ký tự đã chọn sẽ được biểu diễn bằng escape Unicode. Ví dụ, dấu nhỏ hơn có thể xuất hiện là \u003C thay vì ký tự nhỏ hơn.
+When writing, the selected characters are represented by Unicode escapes. For example, a less-than sign may appear as `\u003C` instead of the less-than character.
 
-CharacterEscapes tác động đến quá trình ghi JSON qua factory/generator đó. Cần cấu hình trước khi mapper được chia sẻ và sử dụng. Hãy kiểm tra API của phiên bản Jackson đang dùng vì một số API factory/builder có thể khác giữa các phiên bản.
+`CharacterEscapes` affects JSON writing through that factory/generator. It must be configured before the mapper is shared and used. Check the API of the Jackson version in use because some factory/builder APIs may differ between versions.
 
-Custom escaping chỉ giải quyết cách biểu diễn đầu ra. Nó không thay thế việc encode HTML đúng ngữ cảnh, kiểm soát dữ liệu đầu vào hoặc xây dựng chính sách bảo mật cho ứng dụng.
+Custom escaping only addresses output representation. It does not replace context-appropriate HTML encoding, input validation, or building an application security policy.
 
-## 11. Dùng JsonGenerator để ghi chuỗi thủ công an toàn
+## 11. Using JsonGenerator to write strings manually and safely
 
-Khi cần kiểm soát luồng ghi hoặc ghi JSON theo từng phần, có thể dùng JsonGenerator. Các phương thức ghi string của generator tự xử lý dấu ngoặc kép và escape:
+When you need to control the write stream or write JSON incrementally, you can use `JsonGenerator`. The generator's string-writing methods handle double quotes and escaping automatically:
 
 ~~~java
 StringWriter output = new StringWriter();
@@ -360,34 +360,34 @@ try (JsonGenerator generator = mapper.getFactory()
 String json = output.toString();
 ~~~
 
-Trong ví dụ, writeStringField nhận nội dung Java nguyên bản. Generator sẽ escape dấu ngoặc kép bên trong message và dấu gạch chéo ngược trong đường dẫn Windows.
+In the example, `writeStringField` receives raw Java content. The generator escapes the double quotes inside `message` and the backslashes in the Windows path.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 |---|---|
-| writeString(value) | Ghi một JSON string |
-| writeStringField(name, value) | Ghi tên field và giá trị string trong object |
-| writeStartObject() / writeEndObject() | Bắt đầu/kết thúc JSON object |
-| writeStartArray() / writeEndArray() | Bắt đầu/kết thúc JSON array |
-| writeRaw(value) | Ghi raw JSON text mà không tự thêm cấu trúc string |
-| writeRawValue(value) | Ghi một giá trị JSON raw |
+| writeString(value) | Writes a JSON string |
+| writeStringField(name, value) | Writes a field name and string value in an object |
+| writeStartObject() / writeEndObject() | Starts/ends a JSON object |
+| writeStartArray() / writeEndArray() | Starts/ends a JSON array |
+| writeRaw(value) | Writes raw JSON text without adding string structure |
+| writeRawValue(value) | Writes a raw JSON value |
 
-Với dữ liệu chuỗi thông thường, dùng writeString hoặc writeStringField. Không dùng writeRaw để ghi nội dung do người dùng cung cấp.
+For regular string data, use `writeString` or `writeStringField`. Do not use `writeRaw` to write user-supplied content.
 
-## 12. Rủi ro khi dùng writeRaw, writeRawValue và @JsonRawValue
+## 12. Risks of using writeRaw, writeRawValue, and @JsonRawValue
 
-writeRaw và writeRawValue bỏ qua một phần cơ chế tạo cấu trúc JSON an toàn của generator. Chúng phù hợp khi ứng dụng đã có một đoạn JSON hợp lệ, đáng tin cậy và cần chèn nguyên văn vào output.
+`writeRaw` and `writeRawValue` bypass part of the generator's safe JSON structure construction. They are suitable when the application already has a valid, trusted JSON fragment and needs to insert it verbatim into the output.
 
-Ví dụ:
+Example:
 
 ~~~java
 generator.writeRawValue("{\\"approved\\":true}");
 ~~~
 
-Đoạn JSON được ghi trực tiếp. Nếu dữ liệu đầu vào chứa dấu ngoặc kép, dấu phẩy hoặc nội dung không hợp lệ, output có thể bị hỏng hoặc thay đổi cấu trúc JSON.
+The JSON fragment is written directly. If the input contains unescaped quotes, commas, or invalid content, the output can be corrupted or have its JSON structure altered.
 
-Annotation @JsonRawValue cũng yêu cầu Jackson ghi nội dung của thuộc tính như JSON raw thay vì như một chuỗi JSON thông thường:
+The `@JsonRawValue` annotation also tells Jackson to write the property's content as raw JSON rather than as a regular JSON string:
 
 ~~~java
 public class RawPayload {
@@ -400,21 +400,21 @@ public class RawPayload {
 }
 ~~~
 
-Nếu json là {"ok":true}, Jackson chèn object đó vào output. Nếu json là văn bản không phải JSON hợp lệ, output có thể không còn là JSON hợp lệ.
+If `json` is `{"ok":true}`, Jackson inserts that object into the output. If `json` is text that is not valid JSON, the output may no longer be valid JSON.
 
-So sánh:
+Comparison:
 
-| API | Cách xử lý |
+| API | How it handles input |
 |---|---|
-| writeString / writeStringField | Escape nội dung chuỗi theo JSON |
-| writeRaw / writeRawValue | Ghi văn bản raw theo yêu cầu của caller |
-| @JsonRawValue | Tuần tự hóa thuộc tính như JSON raw |
+| writeString / writeStringField | Escapes string content according to JSON |
+| writeRaw / writeRawValue | Writes raw text as requested by the caller |
+| @JsonRawValue | Serializes the property as raw JSON |
 
-Chỉ dùng raw output cho dữ liệu JSON đã được tạo hoặc xác thực bởi một nguồn đáng tin cậy. Nếu muốn ghi một chuỗi có nội dung trông giống JSON nhưng thực chất là văn bản, hãy dùng writeString.
+Only use raw output for JSON data created or validated by a trusted source. If you want to write a string whose content looks like JSON but is actually text, use `writeString`.
 
-## 13. Bảo toàn ký tự xuống dòng, tab và ký tự điều khiển
+## 13. Preserving newlines, tabs, and control characters
 
-Java String có thể chứa ký tự newline hoặc tab. Khi Jackson ghi JSON, các ký tự này được escape để không phá vỡ cú pháp string.
+A Java `String` can contain newline or tab characters. When Jackson writes JSON, these characters are escaped so they do not break string syntax.
 
 ~~~java
 String message = "Dòng một\\nDòng hai\\tCó tab";
@@ -423,44 +423,44 @@ String json = mapper.writeValueAsString(message);
 String restored = mapper.readValue(json, String.class);
 ~~~
 
-Giá trị restored chứa newline và tab thật. Khi in ra terminal, chúng có thể làm văn bản xuống dòng hoặc tạo khoảng cách tab. Đừng nhầm cách terminal hiển thị với nội dung JSON được lưu.
+The `restored` value contains actual newlines and tabs. When printed to a terminal, they can break lines or create tab spacing. Do not confuse how a terminal displays text with the stored JSON content.
 
-Các ký tự điều khiển khác không có escape ngắn tương ứng có thể được ghi bằng escape Unicode. Ví dụ, một ký tự điều khiển có mã U+0001 có thể được biểu diễn trong JSON là \u0001.
+Other control characters without short escape equivalents can be written using Unicode escapes. For example, a control character with code `U+0001` can be represented in JSON as `\u0001`.
 
-Không nên xóa tất cả ký tự điều khiển một cách máy móc. Một số dữ liệu văn bản hợp lệ có thể cần tab hoặc newline. Nếu ứng dụng muốn cấm các ký tự đó vì quy tắc nghiệp vụ, hãy validate riêng thay vì dựa vào thao tác escape.
+Do not strip all control characters mechanically. Some valid text data may require tabs or newlines. If the application wants to disallow them due to business rules, validate separately rather than relying on escaping operations.
 
-## 14. Surrogate pair và ký tự ngoài Basic Multilingual Plane
+## 14. Surrogate pairs and characters outside the Basic Multilingual Plane
 
-Java String dùng UTF-16. Một code point ngoài BMP được biểu diễn bởi hai code unit: high surrogate và low surrogate. Emoji là ví dụ dễ gặp.
+Java `String` uses UTF-16. A code point outside the BMP is represented by two code units: a high surrogate and a low surrogate. Emojis are a common example.
 
 ~~~java
 String emoji = "😀";
-System.out.println(emoji.length()); // thường là 2 code unit UTF-16
+System.out.println(emoji.length()); // typically 2 UTF-16 code units
 System.out.println(emoji.codePointCount(0, emoji.length())); // 1 code point
 ~~~
 
-Sự khác nhau giữa length() và codePointCount() là quan trọng khi xử lý ký tự Unicode. length() đếm code unit UTF-16, không phải số ký tự Unicode theo code point.
+The difference between `length()` and `codePointCount()` matters when processing Unicode characters. `length()` counts UTF-16 code units, not Unicode characters by code point.
 
-Jackson có thể ghi ký tự này trực tiếp trong output Unicode hoặc escape thành cặp surrogate tùy cấu hình. Khi đọc JSON có cặp escape đúng, parser tạo lại cặp surrogate trong Java String.
+Jackson can write this character directly in Unicode output or escape it as a surrogate pair depending on configuration. When reading JSON with a valid escape pair, the parser recreates the surrogate pair in the Java `String`.
 
-Không nên cắt chuỗi Unicode bằng chỉ số char tùy tiện nếu có khả năng cắt giữa surrogate pair. Nếu cần duyệt hoặc cắt theo code point, dùng các phương thức như codePointAt, offsetByCodePoints và codePointCount.
+Do not slice Unicode strings at arbitrary `char` indices if there is a chance of cutting between a surrogate pair. If you need to iterate or slice by code point, use methods such as `codePointAt`, `offsetByCodePoints`, and `codePointCount`.
 
-### Tránh surrogate không ghép cặp
+### Avoiding unpaired surrogates
 
-Một Java String có thể bị tạo ra với high surrogate hoặc low surrogate không có cặp. Đây là chuỗi UTF-16 không hợp lệ theo nghĩa Unicode scalar sequence và có thể gây khác biệt giữa parser, encoder hoặc hệ thống nhận.
+A Java `String` can be constructed with an unpaired high surrogate or low surrogate. This is an invalid UTF-16 string in the sense of a Unicode scalar sequence and can cause discrepancies across parsers, encoders, or receiving systems.
 
-Nếu dữ liệu đến từ nguồn ngoài, có thể kiểm tra tính hợp lệ của surrogate pair trước khi lưu hoặc gửi. Với dữ liệu nghiệp vụ thông thường, hãy giữ nguyên ký tự hợp lệ và tránh cắt chuỗi ở giữa một cặp surrogate.
+If data comes from external sources, you can check surrogate pair validity before storing or sending. For typical business data, preserve valid characters intact and avoid slicing strings in the middle of a surrogate pair.
 
-## 15. Unicode normalization: ký tự nhìn giống nhau chưa chắc giống nhau
+## 15. Unicode normalization: visually identical characters may not be equal
 
-Một số chữ có dấu có thể được biểu diễn theo nhiều chuỗi code point Unicode tương đương về mặt hiển thị. Ví dụ, một ký tự có dấu có thể là:
+Some accented characters can be represented by multiple visually equivalent Unicode code point sequences. For example, an accented character can be:
 
-- Một code point đã được dựng sẵn (precomposed).
-- Một chữ cái cơ sở theo sau bởi combining mark.
+- A precomposed code point.
+- A base letter followed by a combining mark.
 
-Hai chuỗi có thể hiển thị giống nhau nhưng so sánh String.equals() vẫn cho kết quả false nếu chuỗi code point khác nhau.
+Two strings may display identically yet `String.equals()` still returns `false` if their code point sequences differ.
 
-Jackson bảo toàn nội dung chuỗi theo dữ liệu nhận được; nó không tự động chuẩn hóa Unicode về NFC hoặc NFD. Nếu hệ thống cần chuẩn hóa để so sánh, tìm kiếm hoặc tạo khóa nhất quán, hãy thực hiện rõ ràng ở tầng nghiệp vụ:
+Jackson preserves string content as received; it does not automatically normalize Unicode to NFC or NFD. If a system needs normalization for comparison, search, or consistent key generation, perform it explicitly in the business layer:
 
 ~~~java
 String normalized = Normalizer.normalize(
@@ -469,33 +469,33 @@ String normalized = Normalizer.normalize(
 );
 ~~~
 
-Chỉ chuẩn hóa khi hợp đồng dữ liệu yêu cầu. Tự ý đổi dạng Unicode có thể làm thay đổi biểu diễn gốc mà một hệ thống khác cần bảo toàn, ví dụ dữ liệu ký số, dữ liệu định danh hoặc nội dung cần so sánh byte chính xác.
+Only normalize when the data contract requires it. Arbitrarily changing the Unicode form may alter the original representation that another system needs to preserve, such as digitally signed data, identifier data, or content requiring exact byte comparison.
 
-## 16. Line separator, paragraph separator và các ký tự đặc biệt
+## 16. Line separators, paragraph separators, and special characters
 
-Unicode có những ký tự phân tách dòng như U+2028 (LINE SEPARATOR) và U+2029 (PARAGRAPH SEPARATOR). Chúng khác newline ASCII thông thường. JSON có thể biểu diễn chúng trực tiếp hoặc bằng escape Unicode tùy generator và cấu hình.
+Unicode includes line-separating characters such as `U+2028` (LINE SEPARATOR) and `U+2029` (PARAGRAPH SEPARATOR). They differ from standard ASCII newlines. JSON can represent them directly or via Unicode escapes depending on the generator and configuration.
 
-Khi JSON được nhúng trực tiếp vào một số ngữ cảnh JavaScript hoặc HTML, các ký tự phân tách này có thể cần xử lý bổ sung theo quy tắc của ngữ cảnh nhúng. Không nên giả định mọi parser JavaScript cũ hoặc mọi cách chèn JSON vào script đều xử lý giống nhau.
+When JSON is embedded directly into certain JavaScript or HTML contexts, these separator characters may require additional handling according to the embedding context's rules. Do not assume every older JavaScript parser or every method of inserting JSON into a script handles them identically.
 
-Nếu JSON chỉ được gửi như body application/json và được parse bằng thư viện JSON chuẩn, hãy dùng JSON serialization bình thường. Nếu cần nhúng vào HTML, dùng cơ chế serialize an toàn cho ngữ cảnh HTML/JavaScript của framework hoặc một chính sách escape đã được xác định rõ.
+If JSON is simply sent as an `application/json` body and parsed by a standard JSON library, use normal JSON serialization. If embedding into HTML is needed, use a serialization mechanism safe for HTML/JavaScript contexts provided by the framework or a clearly defined escaping policy.
 
-## 17. Không nhầm JSON escaping với URL encoding, HTML escaping hoặc Base64
+## 17. Do not confuse JSON escaping with URL encoding, HTML escaping, or Base64
 
-Các cơ chế này giải quyết các vấn đề khác nhau:
+These mechanisms solve different problems:
 
-| Cơ chế | Mục đích | Ví dụ |
+| Mechanism | Purpose | Example |
 |---|---|---|
-| JSON escaping | Bảo đảm chuỗi tuân theo cú pháp JSON | Dấu ngoặc kép thành backslash-quote |
-| UTF-8 encoding | Chuyển văn bản Unicode thành byte | Chuỗi tiếng Việt thành byte UTF-8 |
-| HTML escaping | Bảo vệ/biểu diễn văn bản trong ngữ cảnh HTML | Dấu nhỏ hơn thành entity HTML |
-| URL encoding | Biểu diễn dữ liệu trong thành phần URL | Dấu cách thành %20 |
-| Base64 | Biểu diễn byte dưới dạng ký tự ASCII | Byte thành chuỗi Base64 |
+| JSON escaping | Ensures strings comply with JSON syntax | Double quote becomes backslash-quote |
+| UTF-8 encoding | Converts Unicode text into bytes | Vietnamese string into UTF-8 bytes |
+| HTML escaping | Protects/represents text in HTML contexts | Less-than sign becomes an HTML entity |
+| URL encoding | Represents data inside URL components | Space becomes `%20` |
+| Base64 | Represents bytes as ASCII characters | Bytes into a Base64 string |
 
-Không nên Base64 một chuỗi chỉ để tránh escape JSON. Không URL-encode nội dung trước khi ghi JSON trừ khi giá trị của field thực sự là URL-encoded data theo hợp đồng. Cũng không nên HTML-escape toàn bộ JSON rồi gửi dưới Content-Type application/json; client sẽ nhận các entity HTML như dữ liệu văn bản thay vì ký tự gốc.
+Do not Base64-encode a string merely to avoid JSON escaping. Do not URL-encode content before writing JSON unless the field value is genuinely URL-encoded data under the contract. Also do not HTML-escape an entire JSON payload and send it under `Content-Type: application/json`; clients will receive HTML entities as literal text data instead of the original characters.
 
-## 18. Kiểm tra round-trip Unicode
+## 18. Testing Unicode round-trips
 
-Một cách đơn giản để kiểm tra việc bảo toàn nội dung là ghi đối tượng thành JSON rồi đọc lại:
+A simple way to verify content preservation is to write an object to JSON and read it back:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -510,9 +510,9 @@ if (!original.equals(restored)) {
 }
 ~~~
 
-Kiểm tra này xác nhận giá trị Java được bảo toàn qua serializer và parser. Nó không kiểm tra encoding byte của file hoặc HTTP; nếu có bước chuyển byte, cần kiểm tra thêm ở tầng đó.
+This check verifies that the Java value is preserved through the serializer and parser. It does not verify file or HTTP byte encoding; if there is a byte conversion step, test at that layer as well.
 
-Ví dụ kiểm tra byte UTF-8:
+Example testing UTF-8 bytes:
 
 ~~~java
 byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
@@ -522,7 +522,7 @@ String restoredFromBytes = mapper.readValue(decoded, String.class);
 assertEquals(original, restoredFromBytes);
 ~~~
 
-Nếu cần kiểm tra file, ghi bằng UTF-8 rồi đọc lại bằng UTF-8:
+If file testing is needed, write with UTF-8 and read back with UTF-8:
 
 ~~~java
 Path path = Path.of("unicode-data.json");
@@ -536,9 +536,9 @@ String fileValue = mapper.readValue(fileJson, String.class);
 assertEquals(original, fileValue);
 ~~~
 
-## 19. Ví dụ kiểm tra các ký tự cần escape
+## 19. Example of testing characters requiring escaping
 
-JUnit có thể xác nhận nội dung sau khi đọc lại và kiểm tra các escape bắt buộc trong JSON output:
+JUnit can verify the content after reading back and check required escapes in JSON output:
 
 ~~~java
 class JsonStringTest {
@@ -562,34 +562,34 @@ class JsonStringTest {
 }
 ~~~
 
-Các assert về escape giả định generator dùng cách escape JSON thông thường. Nếu ứng dụng bật custom CharacterEscapes hoặc ESCAPE_NON_ASCII, biểu diễn chính xác của JSON có thể khác, nhưng giá trị sau khi đọc lại vẫn cần bằng chuỗi ban đầu.
+Escape assertions assume the generator uses standard JSON escaping. If the application enables custom `CharacterEscapes` or `ESCAPE_NON_ASCII`, the exact JSON representation may differ, but the value after reading back must still equal the original string.
 
-Nên ưu tiên kiểm tra giá trị round-trip và tính hợp lệ JSON. Chỉ kiểm tra chính xác chuỗi escape khi định dạng escape là một phần của hợp đồng bên ngoài.
+Prefer testing round-trip value equality and JSON validity. Only assert exact escape sequences when the escape format is part of an external contract.
 
-## 20. Ghi chú khi tích hợp HTTP
+## 20. HTTP integration notes
 
-Khi gửi JSON qua HTTP, cần giữ đúng hai lớp:
+When sending JSON over HTTP, maintain two layers properly:
 
-1. Jackson tạo văn bản JSON hợp lệ.
-2. HTTP client hoặc server chuyển văn bản đó thành byte với encoding thống nhất.
+1. Jackson produces valid JSON text.
+2. The HTTP client or server converts that text into bytes using a consistent encoding.
 
-Nếu dùng Spring MVC hoặc Spring Boot, các HTTP message converter thường quản lý việc serialize/deserialize body JSON và encoding. Không cần tự chuyển String sang byte rồi ghép header thủ công trong controller nếu framework đã đảm nhiệm việc đó.
+If using Spring MVC or Spring Boot, HTTP message converters typically manage JSON body serialization/deserialization and encoding. You do not need to manually convert `String` to bytes and assemble headers in controllers when the framework already handles it.
 
-Nếu tự tạo HTTP request, hãy gửi body dưới dạng byte UTF-8 hoặc dùng API client có hỗ trợ JSON, đồng thời khai báo Content-Type là application/json. Tránh chuyển JSON thành một chuỗi theo charset hệ thống rồi gửi byte bằng một charset khác.
+If building HTTP requests manually, send the body as UTF-8 bytes or use a JSON-aware client API, while declaring `Content-Type` as `application/json`. Avoid converting JSON into a string with the system charset and then sending bytes with a different charset.
 
-Với response JSON, client phải parse body theo đúng encoding. Nếu byte đã bị giải mã sai trước khi Jackson nhận String, Jackson không thể khôi phục lại các ký tự đã hỏng.
+For JSON responses, the client must parse the body using the proper encoding. If bytes were decoded incorrectly before Jackson receives the `String`, Jackson cannot recover the corrupted characters.
 
-## 21. Nguyên tắc thực hành
+## 21. Practical guidelines
 
-- Lưu và truyền JSON bằng UTF-8 trong các hệ thống mới.
-- Đưa chuỗi Java nguyên bản cho ObjectMapper; không tự escape trước khi serialize.
-- Dùng readValue để parser giải mã escape sequence; không tự unescape sau khi đọc.
-- Bật ESCAPE_NON_ASCII chỉ khi hệ thống đích yêu cầu ASCII-only hoặc một quy ước cụ thể.
-- Dùng CharacterEscapes khi thật sự cần escape bổ sung, ví dụ một số ký tự nhạy cảm trong cách nhúng HTML.
-- Phân biệt JSON escaping với HTML escaping, URL encoding và Base64.
-- Tránh writeRaw, writeRawValue và @JsonRawValue với dữ liệu không tin cậy.
-- Không cắt chuỗi UTF-16 tùy tiện giữa một surrogate pair.
-- Chỉ chuẩn hóa Unicode khi hợp đồng nghiệp vụ yêu cầu.
-- Kiểm tra round-trip cả ở mức String và ở mức byte/file/HTTP khi dữ liệu đi qua các tầng encoding.
+- Store and transmit JSON in UTF-8 in new systems.
+- Pass raw Java strings to `ObjectMapper`; do not pre-escape before serialization.
+- Use `readValue` so the parser decodes escape sequences; do not manually unescape after reading.
+- Enable `ESCAPE_NON_ASCII` only when the target system requires ASCII-only output or a specific convention.
+- Use `CharacterEscapes` when additional escaping is genuinely needed, such as sensitive characters in HTML embedding.
+- Distinguish JSON escaping from HTML escaping, URL encoding, and Base64.
+- Avoid `writeRaw`, `writeRawValue`, and `@JsonRawValue` with untrusted data.
+- Do not arbitrarily slice UTF-16 strings in the middle of a surrogate pair.
+- Only normalize Unicode when the business contract requires it.
+- Test round-trips at both the `String` level and the byte/file/HTTP level when data passes through encoding layers.
 
-Jackson bảo toàn nội dung Unicode bằng cách kết hợp parser, serializer và generator theo đúng cú pháp JSON. Ứng dụng chỉ cần xác định rõ encoding ở ranh giới byte, chọn chính sách escape khi có yêu cầu tương thích và tránh can thiệp thủ công vào chuỗi trước hoặc sau quá trình databinding.
+Jackson preserves Unicode content by combining its parser, serializer, and generator in accordance with JSON syntax. The application simply needs to explicitly specify encoding at byte boundaries, choose an escaping policy when compatibility requires it, and avoid manual string manipulation before or after databinding.

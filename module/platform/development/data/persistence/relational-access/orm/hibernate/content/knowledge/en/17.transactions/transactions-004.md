@@ -1,51 +1,51 @@
-# Auto-commit JDBC và lý do phải xác định ranh giới giao dịch rõ ràng
+# JDBC Auto-Commit and Why Clear Transaction Boundaries Must Be Defined
 
-Một **giao dịch cơ sở dữ liệu (database transaction)** là một đơn vị công việc phải được **xác nhận cùng nhau** bằng `COMMIT` hoặc **hủy cùng nhau** bằng `ROLLBACK`. Trong Java, khi dùng JDBC thuần, chế độ **auto-commit** trên `java.sql.Connection` quyết định ứng dụng có tự điều khiển điểm commit hay mỗi câu SQL được tự commit sau khi hoàn thành.
+A **database transaction** is a unit of work that must be **confirmed together** with `COMMIT` or **cancelled together** with `ROLLBACK`. In Java, when using plain JDBC, the **auto-commit** mode on `java.sql.Connection` determines whether the application controls the commit point manually or whether each SQL statement commits automatically upon completion.
 
-Đây là đoạn code có thể nguy hiểm:
+Here is potentially dangerous code:
 
 ~~~java
 updateAccountBalance(sourceId, minusAmount);
 updateAccountBalance(targetId, plusAmount);
 ~~~
 
-Hai lời gọi Java nằm cạnh nhau không có nghĩa chúng thuộc cùng transaction. Nếu mỗi method mở JDBC Connection với `autoCommit = true`, thao tác trừ tiền có thể đã commit trước khi thao tác cộng tiền chạy. Nếu thao tác thứ hai thất bại, số dư bị thay đổi một phần.
+Two adjacent Java calls do not mean they belong to the same transaction. If each method opens a JDBC `Connection` with `autoCommit = true`, the debit may already have committed before the credit runs. If the second operation fails, account balances are left partially updated.
 
-**JPA/Hibernate không xóa bỏ vấn đề này.** EntityManager, Session, dirty checking và flush đều làm việc với JDBC và database transaction ở bên dưới. Dù ứng dụng không viết SQL thủ công, vẫn phải xác định rõ **giao dịch bắt đầu ở đâu, bao gồm bước nào, ai commit và khi nào rollback**.
+**JPA/Hibernate does not eliminate this problem.** `EntityManager`, `Session`, dirty checking, and flush all operate on top of JDBC and database transactions underneath. Even when the application does not write SQL manually, you must still clearly define **where a transaction starts, which steps it includes, who commits it, and when it rolls back**.
 
-Bài học thuộc chương **Giao dịch** trong module *Data Persistence Relational Access ORM Hibernate*, minh họa JDBC chuẩn, Jakarta Persistence (`jakarta.persistence.*`), Hibernate ORM và Spring Data JPA khi phù hợp. SQL sử dụng PostgreSQL để minh họa; các hệ quản trị khác có thể có quy tắc transaction/DDL/isolation khác nhau.
+This lesson belongs to the **Transactions** chapter of the *Data Persistence Relational Access ORM Hibernate* module, illustrating standard JDBC, Jakarta Persistence (`jakarta.persistence.*`), Hibernate ORM, and Spring Data JPA where relevant. PostgreSQL is used for SQL illustrations; other DBMSs may have different transaction/DDL/isolation rules.
 
-## 1. Transaction là một đơn vị nghiệp vụ, không chỉ một câu SQL
+## 1. A Transaction Is a Business Unit, Not Just One SQL Statement
 
-Một thao tác nghiệp vụ có thể gồm nhiều hành động trên database:
+A business operation may involve multiple database actions:
 
 ~~~text
-Đặt hàng:
+Place order:
   1. INSERT orders
   2. INSERT order_items
   3. UPDATE inventory
   4. INSERT order_history
 
-Thành công tất cả → COMMIT
-Một bước bắt buộc thất bại → ROLLBACK toàn bộ
+All succeed → COMMIT
+A required step fails → ROLLBACK everything
 ~~~
 
-Nếu transaction bao trùm đủ bốn bước, database có thể hủy các thay đổi chưa commit khi bước thứ ba thất bại. Nếu mỗi câu SQL tự commit, hai bước đầu có thể đã nằm vĩnh viễn trong database khi bước trừ kho báo lỗi.
+If a transaction wraps all four steps, the database can discard uncommitted changes when step three fails. If each SQL statement commits on its own, the first two steps may already be permanently stored in the database when the inventory deduction fails.
 
-Các thuộc tính **ACID** giúp hiểu lý do:
+The **ACID** properties explain why:
 
-| Thuộc tính | Ý nghĩa | Liên hệ |
+| Property | Meaning | Relevance |
 | --- | --- | --- |
-| **Atomicity** | Một nhóm thao tác được commit hoặc rollback như một đơn vị | Không có đơn hàng nửa chừng |
-| **Consistency** | Dữ liệu tuân thủ các ràng buộc và quy tắc được thực thi | FK, unique, check, quy tắc nghiệp vụ |
-| **Isolation** | Transaction đồng thời ảnh hưởng và nhìn thấy nhau theo mức cô lập | Tránh các bất thường khi nhiều người sửa tồn kho |
-| **Durability** | Thay đổi đã commit có tính bền vững theo cơ chế database | Đơn hàng đã xác nhận không tự biến mất trong phạm vi bảo đảm DB |
+| **Atomicity** | A group of operations commits or rolls back as one unit | No half-created orders |
+| **Consistency** | Data adheres to enforced constraints and rules | FK, unique, check, business rules |
+| **Isolation** | Concurrent transactions affect and see each other per isolation level | Prevents anomalies when multiple users edit inventory |
+| **Durability** | Committed changes remain durable per database guarantees | Confirmed orders do not vanish within DB guarantees |
 
-Tắt auto-commit giúp **kiểm soát atomicity qua nhiều statement**, nhưng không tự đảm bảo isolation hợp lý, logic nghiệp vụ đúng hoặc tránh mọi xung đột đồng thời.
+Disabling auto-commit helps **control atomicity across multiple statements**, yet does not automatically guarantee proper isolation, correct business logic, or immunity from concurrent conflicts.
 
-## 2. Auto-commit nằm trên JDBC Connection
+## 2. Auto-Commit Lives on the JDBC Connection
 
-JDBC định nghĩa những phương thức quan trọng:
+JDBC defines key methods:
 
 ~~~java
 boolean current = connection.getAutoCommit();
@@ -59,26 +59,26 @@ connection.rollback();
 connection.setAutoCommit(true);
 ~~~
 
-Về nguyên tắc:
+In principle:
 
-- Khi **`autoCommit = true`**, mỗi statement SQL hoàn thành được commit theo quy tắc của JDBC. Nhiều statement riêng lẻ **không được gom thành một transaction nghiệp vụ** chỉ vì chúng cùng nằm trong một method.
-- Khi **`autoCommit = false`**, các statement được thực hiện trong transaction cần application code gọi `commit()` hoặc `rollback()` để kết thúc.
-- `commit()` xác nhận những thay đổi thuộc transaction hiện tại.
-- `rollback()` hủy những thay đổi chưa commit của transaction hiện tại.
+- When **`autoCommit = true`**, each completed SQL statement commits per JDBC rules. Separate statements are **never grouped into one business transaction** just by sitting in the same method.
+- When **`autoCommit = false`**, statements run inside a transaction requiring application code to call `commit()` or `rollback()` to finish it.
+- `commit()` confirms the changes belonging to the current transaction.
+- `rollback()` cancels uncommitted changes of the current transaction.
 
-Theo JDBC, kết nối mới thường mặc định auto-commit bật. Nhưng ứng dụng server có thể dùng `DataSource`, connection pool và transaction manager, nên **trạng thái thực tế lúc code nhận connection không nhất thiết là mặc định của driver**.
+Per JDBC, new connections typically default to auto-commit enabled. However, server applications use `DataSource`, connection pools, and transaction managers, so **the actual state when code receives a connection is not necessarily the driver default**.
 
-Khi tự quản JDBC thuần, dùng `connection.getAutoCommit()` để biết connection đó đang ở mode nào. Khi dùng Spring/JPA, đừng tự thay đổi mode của connection do framework quản lý.
+When managing raw JDBC manually, call `connection.getAutoCommit()` to check the mode. When using Spring/JPA, never manually alter the auto-commit mode of a framework-managed connection.
 
-### Statement completion là gì?
+### What Is Statement Completion?
 
-Với một lệnh `executeUpdate()` bình thường, auto-commit thường xảy ra khi statement hoàn thành. Với `SELECT` trả `ResultSet` hoặc lệnh có nhiều kết quả, JDBC có khái niệm hoàn thành statement sau khi các result set/kết quả liên quan được xử lý và đóng đúng cách.
+For a normal `executeUpdate()`, auto-commit usually occurs when the statement finishes. For a `SELECT` returning a `ResultSet` or statements producing multiple results, JDBC defines statement completion after the associated result sets/results are processed and properly closed.
 
-Vì vậy không nên diễn đạt một cách tuyệt đối rằng “`executeQuery()` trả về là transaction đã commit ngay” cho mọi kiểu query hoặc cursor. Điểm mấu chốt là **statement được xem như đơn vị commit riêng**, thay vì toàn bộ nghiệp vụ nhiều statement.
+Therefore, never state unconditionally that "`executeQuery()` returning means the transaction immediately committed" for all query or cursor types. The essential point is that **each statement is treated as its own commit unit**, rather than spanning the full multi-statement business operation.
 
-## 3. Hậu quả khi chuyển tiền với auto-commit bật
+## 3. Consequences of Transferring Money with Auto-Commit Enabled
 
-Giả sử bảng tài khoản:
+Consider an accounts table:
 
 ~~~sql
 CREATE TABLE accounts (
@@ -89,14 +89,14 @@ CREATE TABLE accounts (
 
 INSERT INTO accounts(id, owner_name, balance)
 VALUES (1, 'An', 1000.00),
-       (2, 'Bình', 200.00);
+       (2, 'Binh', 200.00);
 ~~~
 
-Ứng dụng muốn chuyển 100 từ tài khoản 1 sang tài khoản 2.
+The application wants to transfer 100 from account 1 to account 2.
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
-    // Giả sử getAutoCommit() trả true.
+    // Assume getAutoCommit() returns true.
 
     try (PreparedStatement debit = connection.prepareStatement(
              "UPDATE accounts SET balance = balance - ? WHERE id = ?"
@@ -106,7 +106,7 @@ try (Connection connection = dataSource.getConnection()) {
         debit.executeUpdate();
     }
 
-    // Nếu xảy ra exception ở đây, debit có thể đã commit.
+    // If an exception occurs here, debit may already have committed.
 
     try (PreparedStatement credit = connection.prepareStatement(
              "UPDATE accounts SET balance = balance + ? WHERE id = ?"
@@ -118,36 +118,36 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-Nếu đang ở auto-commit true, chuỗi có thể là:
+With auto-commit true, the sequence can become:
 
 ~~~text
-Ban đầu:  Account 1 = 1000, Account 2 = 200
+Initial:  Account 1 = 1000, Account 2 = 200
 
-SQL debit thành công:
+Debit SQL succeeds:
   Account 1 = 900, Account 2 = 200
   COMMIT
 
-Lỗi trước SQL credit:
+Error before credit SQL:
   Account 1 = 900, Account 2 = 200
 
-Không có transaction còn mở để rollback debit.
+No open transaction remains to roll back the debit.
 ~~~
 
-Đó là **lỗi xác định ranh giới transaction**, không phải JDBC tự làm sai. Thao tác debit trên còn thiếu điều kiện kiểm tra đủ tiền và kiểm soát đồng thời; transaction là một phần thiết yếu nhưng không đủ cho nghiệp vụ tài chính production.
+That is a **transaction boundary definition bug**, not JDBC malfunctioning. The debit statement above also lacks sufficient-balance checks and concurrency control; transactions are essential yet not sufficient on their own for production financial operations.
 
-### Vì sao rollback sau cùng không cứu được?
+### Why Can't a Later Rollback Save It?
 
-Nếu SQL debit đã commit, lệnh `rollback()` của transaction về sau **không thể hủy commit trước đó**. Muốn hủy trọn vẹn hai thay đổi, phải đặt chúng trong cùng transaction **từ trước bước đầu tiên**.
+Once the debit SQL has committed, a subsequent `rollback()` **cannot undo the earlier commit**. To cancel both changes together, they must be placed inside the same transaction **before the first step executes**.
 
-## 4. Tắt auto-commit khi chính ứng dụng quản lý Connection
+## 4. Disabling Auto-Commit When the Application Directly Manages the Connection
 
-Trong JDBC thuần, nếu code trực tiếp sở hữu connection và không có transaction manager khác, ta có thể đặt:
+In plain JDBC, when application code directly owns the connection with no external transaction manager, you can set:
 
 ~~~java
 connection.setAutoCommit(false);
 ~~~
 
-rồi commit hoặc rollback theo kết quả nghiệp vụ:
+and then commit or roll back based on the business outcome:
 
 ~~~java
 connection.setAutoCommit(false);
@@ -168,23 +168,23 @@ try {
 }
 ~~~
 
-Ở đây các hàm `debitAccount`, `creditAccount` và `writeTransferHistory` được giả định dùng **cùng chính connection nhận từ bên ngoài**. Nếu một hàm bí mật mở connection khác, ta không còn được bảo đảm tất cả SQL thuộc cùng transaction.
+Here `debitAccount`, `creditAccount`, and `writeTransferHistory` are assumed to use **the exact connection passed in**. If one helper secretly opens another connection, you lose the guarantee that all SQL runs in the same transaction.
 
 ~~~mermaid
 flowchart TD
     A["connection.setAutoCommit(false)"] --> B["SQL debit"]
     B --> C["SQL credit"]
     C --> D["SQL transfer history"]
-    D --> E{"Tất cả thành công?"}
-    E -- "Có" --> F["connection.commit()"]
-    E -- "Không" --> G["connection.rollback()"]
+    D --> E{"All succeeded?"}
+    E -- "Yes" --> F["connection.commit()"]
+    E -- "No" --> G["connection.rollback()"]
 ~~~
 
-Đừng nhầm “dùng cùng transaction” với “gọi những hàm có cùng tên transaction”: chúng thực sự phải chạy qua connection hoặc transaction context được điều phối chung.
+Do not confuse "sharing the same transaction" with "calling functions that happen to have transaction in their names": they must actually execute on the same coordinated connection or transaction context.
 
-## 5. Ví dụ JDBC đầy đủ hơn: chuyển tiền có kiểm tra dữ liệu
+## 5. A More Complete JDBC Example: Money Transfer with Validation
 
-Đoạn sau minh họa cách dùng **một Connection, một transaction, prepared statements** và kiểm tra số hàng được cập nhật.
+The snippet below illustrates using **one `Connection`, one transaction, prepared statements**, and checking updated row counts.
 
 ~~~java
 import javax.sql.DataSource;
@@ -206,10 +206,10 @@ public final class TransferService {
         BigDecimal amount
     ) throws SQLException {
         if (fromId == toId) {
-            throw new IllegalArgumentException("Hai tài khoản phải khác nhau");
+            throw new IllegalArgumentException("Both accounts must differ");
         }
         if (amount == null || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Số tiền phải dương");
+            throw new IllegalArgumentException("Amount must be positive");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -230,7 +230,7 @@ public final class TransferService {
 
                     if (debit.executeUpdate() != 1) {
                         throw new IllegalStateException(
-                            "Nguồn không tồn tại hoặc không đủ số dư"
+                            "Source account missing or insufficient balance"
                         );
                     }
                 }
@@ -244,7 +244,7 @@ public final class TransferService {
 
                     if (credit.executeUpdate() != 1) {
                         throw new IllegalStateException(
-                            "Tài khoản đích không tồn tại"
+                            "Target account does not exist"
                         );
                     }
                 }
@@ -261,8 +261,8 @@ public final class TransferService {
                 }
                 throw ex;
             } finally {
-                // Chỉ khôi phục connection state khi transaction
-                // đã được kết thúc hoặc đã cố gắng rollback.
+                // Only restore connection state once the transaction
+                // has ended or rollback has been attempted.
                 if (connection.getAutoCommit() != originalAutoCommit) {
                     connection.setAutoCommit(originalAutoCommit);
                 }
@@ -272,15 +272,15 @@ public final class TransferService {
 }
 ~~~
 
-Ví dụ có chủ đích dùng `DataSource` do application sở hữu theo JDBC thuần. **Không áp dụng nguyên mẫu vào một Spring/JPA transaction đã được framework quản lý.** Đó là nơi transaction manager chịu trách nhiệm lifecycle và trạng thái JDBC Connection.
+This example intentionally uses an application-owned `DataSource` via plain JDBC. **Do not copy this pattern directly into a Spring/JPA transaction already managed by the framework.** There, the transaction manager owns the lifecycle and state of the JDBC `Connection`.
 
-Đây cũng không phải thiết kế chuyển tiền production hoàn chỉnh. Ví dụ cần bổ sung định nghĩa currency/precision, kiểm soát retry, idempotency, deadlock, audit ledger, phân quyền và chiến lược khóa phù hợp. Nếu `rollback()` thất bại, trạng thái transaction có thể không còn chắc chắn; việc khôi phục auto-commit có thể lại phát lỗi và không nên được xem là cơ chế cứu transaction.
+Nor is this a complete production transfer design. Production requires currency/precision definitions, retry handling, idempotency, deadlock handling, an audit ledger, authorization, and an appropriate locking strategy. If `rollback()` fails, transaction state may become uncertain; restoring auto-commit could throw another error and should never be relied upon to rescue a transaction.
 
-**Đặc điểm quan trọng:** Khi cập nhật tài khoản đích không thành công, exception đi tới `catch` và thực hiện rollback, nên thao tác trừ tiền chưa commit có thể bị hủy cùng lúc.
+**Key characteristic:** When updating the target account fails, the exception reaches `catch` and triggers rollback, cancelling the uncommitted debit at the same time.
 
-## 6. `PreparedStatement` không tự mở transaction chung
+## 6. `PreparedStatement` Does Not Create a Shared Transaction
 
-`PreparedStatement` giúp bind dữ liệu theo kiểu và tránh ghép chuỗi đầu vào trực tiếp vào SQL:
+`PreparedStatement` binds typed parameters and avoids concatenating user input directly into SQL:
 
 ~~~java
 PreparedStatement ps = connection.prepareStatement(
@@ -292,13 +292,13 @@ ps.setLong(2, accountId);
 ps.executeUpdate();
 ~~~
 
-Nhưng `PreparedStatement` **không quyết định auto-commit mode**. Cùng một câu lệnh, nếu connection đang auto-commit true, statement thường được commit riêng; nếu false, nó tham gia transaction đang mở theo connection.
+However, `PreparedStatement` **does not control auto-commit mode**. With the exact same statement, if the connection has `autoCommit = true`, the statement commits on its own; if false, it joins the open transaction on the connection.
 
-Tương tự, việc dùng một object `Statement` để gọi nhiều `executeUpdate()` liên tiếp không tự khiến chúng có atomicity chung. Ranh giới nằm ở **transaction của connection**, không nằm ở số object Java được tạo.
+Likewise, reusing one `Statement` object for consecutive `executeUpdate()` calls does not give them shared atomicity. The boundary belongs to the **connection's transaction**, not the number of Java objects created.
 
-## 7. Điều gì xảy ra sau `commit()` hoặc `rollback()` khi auto-commit tắt?
+## 7. What Happens After `commit()` or `rollback()` When Auto-Commit Is Off?
 
-Xem đoạn:
+Look at this snippet:
 
 ~~~java
 connection.setAutoCommit(false);
@@ -312,7 +312,7 @@ statement3.executeUpdate();
 connection.rollback();
 ~~~
 
-Trong mode manual commit, có thể hiểu:
+In manual commit mode, you can picture it as:
 
 ~~~text
 Transaction A:
@@ -325,13 +325,13 @@ Transaction B:
   ROLLBACK
 ~~~
 
-Sau khi commit/rollback, những thao tác tiếp theo trên connection vẫn đang có `autoCommit=false` và thuộc một transaction mới theo hành vi JDBC/driver. `setAutoCommit(false)` không có nghĩa “chỉ có đúng một transaction cho toàn bộ tuổi thọ của connection”.
+After commit/rollback, subsequent operations on the connection still have `autoCommit = false` and belong to a new transaction per JDBC/driver behavior. `setAutoCommit(false)` does not mean "exactly one transaction for the entire lifetime of the connection."
 
-Hãy luôn kết thúc transaction trước khi trả connection cho pool hoặc chuyển connection sang phần mã khác.
+Always end the active transaction before returning the connection to a pool or passing it to other code.
 
-## 8. `setAutoCommit(true)` có thể commit transaction hiện tại
+## 8. `setAutoCommit(true)` Can Commit the Current Transaction
 
-Một lỗi tinh vi:
+A subtle bug:
 
 ~~~java
 connection.setAutoCommit(false);
@@ -339,48 +339,48 @@ connection.setAutoCommit(false);
 doPartA(connection);
 doPartB(connection);
 
-// Muốn dọn trạng thái?
+// Trying to clean up state?
 connection.setAutoCommit(true);
 ~~~
 
-Theo hợp đồng JDBC, việc **đổi chế độ auto-commit** trong khi một transaction còn hoạt động có thể **commit transaction đó**. Vì vậy, `setAutoCommit(true)` không phải phép rollback hoặc thao tác cleanup vô hại.
+Under the JDBC contract, **changing auto-commit mode** while a transaction is active can **commit that transaction**. Thus, `setAutoCommit(true)` is neither a rollback nor a harmless cleanup step.
 
-Quy tắc an toàn khi tự điều khiển JDBC:
+Safe rules when driving JDBC manually:
 
-1. Chọn mode trước khi chạy thao tác nghiệp vụ.
-2. Commit khi toàn bộ công việc thành công.
-3. Rollback khi nghiệp vụ không thể hoàn tất.
-4. Chỉ khôi phục mode sau khi transaction đã kết thúc theo chủ đích.
-5. Không để helper bên trong transaction tự đổi mode của connection.
+1. Choose the mode before running business operations.
+2. Commit when all work succeeds.
+3. Roll back when the business operation cannot finish.
+4. Restore the mode only after the transaction has ended intentionally.
+5. Never let a helper inside a transaction alter the connection's mode.
 
-Nếu lệnh `setAutoCommit(...)` đặt lại đúng mode đang có, driver không nhất thiết coi đó là một lần thay đổi chế độ; nhưng đừng dùng nó để suy luận rằng các transaction khác nhau có thể được quản lý tùy tiện qua một setter.
+Calling `setAutoCommit(...)` with the mode already active does not necessarily count as a mode transition to the driver; still, never use it assuming transactions can be arbitrarily managed through a setter.
 
-## 9. Connection pool và transaction manager là hai tầng khác nhau
+## 9. Connection Pool and Transaction Manager Are Two Different Layers
 
-Ứng dụng server thường dùng pool như HikariCP:
+Server applications normally use a pool like HikariCP:
 
 ~~~text
-Request A → mượn Connection #7 → truy vấn → trả về pool
-Request B → mượn lại Connection #7
+Request A → borrow Connection #7 → query → return to pool
+Request B → borrow Connection #7 again
 ~~~
 
-Pool giúp **tái sử dụng connection**, quản lý số lượng kết nối và tài nguyên. Transaction manager giúp **bắt đầu, commit, rollback, đặt phạm vi transaction và phối hợp kết nối**.
+The pool handles **connection reuse**, connection counts, and resource management. The transaction manager handles **starting, committing, rolling back, scoping transactions, and coordinating connections**.
 
-Khi một connection bị đặt `autoCommit=false` rồi trả về pool với transaction chưa kết thúc, các hệ thống có thể xử lý khác nhau: pool có cơ chế reset, nhưng không nên kỳ vọng pool sẽ thay ứng dụng quyết định đúng logic rollback. Một connection hỏng hoặc chưa được cleanup đầy đủ cũng có thể gây lỗi khó truy vết.
+When a connection left in `autoCommit = false` returns to the pool with an unfinished transaction, systems behave differently: pools provide reset mechanisms, yet you should never expect the pool to decide proper rollback logic on the application's behalf. A broken or improperly cleaned-up connection can also cause hard-to-trace bugs.
 
-Một số pool cho phép cấu hình mặc định:
+Some pools allow a default setting:
 
 ~~~properties
 spring.datasource.hikari.auto-commit=true
 ~~~
 
-Đây là **ví dụ về thuộc tính cấu hình**, không phải khuyến nghị phải bật true. Trong transaction do Spring quản lý, transaction manager có thể tạm điều chỉnh auto-commit khi bắt đầu và kết thúc transaction.
+This is an **example of a configuration property**, not a blanket recommendation to set it to true. Inside a Spring-managed transaction, the transaction manager temporarily adjusts auto-commit at transaction start and end.
 
-**Không trực tiếp lấy Hibernate JDBC Connection rồi đổi auto-commit trong repository nếu Spring/Hibernate đang quản lý transaction đó.**
+**Never obtain Hibernate's underlying JDBC `Connection` directly and toggle auto-commit inside a repository when Spring/Hibernate manages that transaction.**
 
-## 10. Hibernate vẫn sử dụng JDBC transaction ở phía dưới
+## 10. Hibernate Still Uses JDBC Transactions Underneath
 
-Mô hình đơn giản:
+Simple model:
 
 ~~~text
 Business service
@@ -394,14 +394,14 @@ Persistence context
        ↓
 Flush → INSERT / UPDATE / DELETE
        ↓
-JDBC Connection và transaction coordinator
+JDBC Connection and transaction coordinator
        ↓
 Relational database
 ~~~
 
-Hibernate tự quản lý chuyện entity nào cần `INSERT`, `UPDATE` hoặc `DELETE`, nhưng SQL phải thực thi trong một **database transaction** phù hợp.
+Hibernate determines which entities need `INSERT`, `UPDATE`, or `DELETE`, yet the SQL must still run inside an appropriate **database transaction**.
 
-Ví dụ:
+Example:
 
 ~~~java
 Product product = em.find(Product.class, 10L);
@@ -409,21 +409,21 @@ product.changePrice(new BigDecimal("500000.00"));
 em.flush();
 ~~~
 
-`flush()` có thể phát SQL `UPDATE`, nhưng **chưa phải commit**. Nếu transaction sau đó rollback, database sẽ hủy thay đổi vừa flush.
+`flush()` may issue an SQL `UPDATE`, yet **it is not a commit**. If the transaction later rolls back, the database discards the flushed change.
 
-| Hoạt động | Vai trò |
+| Action | Role |
 | --- | --- |
-| `persist` | Đưa entity mới vào trạng thái managed để insert theo vòng đời |
-| Dirty checking | Phát hiện thuộc tính persistent của managed entity thay đổi |
-| `flush` | Đồng bộ những thao tác SQL pending với database |
-| `commit` | Xác nhận transaction |
-| `rollback` | Hủy thay đổi chưa commit của transaction |
+| `persist` | Places a new entity in managed state for lifecycle insertion |
+| Dirty checking | Detects changes on persistent properties of managed entities |
+| `flush` | Synchronizes pending SQL operations with the database |
+| `commit` | Confirms the transaction |
+| `rollback` | Discards uncommitted transaction changes |
 
-Đừng nhầm `save()` của repository, `flush()` và `commit()` là ba cách gọi đồng nghĩa.
+Do not treat repository `save()`, `flush()`, and `commit()` as three interchangeable terms.
 
-## 11. JPA resource-local: quản lý `EntityTransaction`
+## 11. Resource-Local JPA: Managing `EntityTransaction`
 
-Với một persistence unit `RESOURCE_LOCAL`, ứng dụng có thể viết:
+With a `RESOURCE_LOCAL` persistence unit, an application can write:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -435,7 +435,7 @@ try {
     Customer customer = em.find(Customer.class, customerId);
 
     if (customer == null) {
-        throw new IllegalArgumentException("Khách hàng không tồn tại");
+        throw new IllegalArgumentException("Customer does not exist");
     }
 
     PurchaseOrder order = new PurchaseOrder(orderCode, customer);
@@ -452,29 +452,29 @@ try {
 }
 ~~~
 
-Giả định `Customer` và `PurchaseOrder` đã ánh xạ thành entity hợp lệ và `emf` được bootstrap đúng. Với resource-local transaction, `tx.begin()/commit()/rollback()` là **ranh giới ứng dụng cần điều khiển**.
+Assuming `Customer` and `PurchaseOrder` are valid mapped entities and `emf` is properly bootstrapped, with resource-local transactions `tx.begin()/commit()/rollback()` form **the boundary the application must control**.
 
-Không cần gọi:
+There is no need to call:
 
 ~~~java
 connection.setAutoCommit(false);
 ~~~
 
-bên trong khối JPA này. Transaction coordinator/provider chịu trách nhiệm làm việc với JDBC Connection theo cấu hình.
+inside this JPA block. The transaction coordinator/provider handles the JDBC `Connection` per configuration.
 
-### Có thể dựa vào auto-commit để `persist` ngoài transaction không?
+### Can You Rely on Auto-Commit to `persist` Outside a Transaction?
 
-Không nên. Jakarta Persistence/Hibernate có hợp đồng transaction và flush riêng; thao tác ghi/flush ngoài transaction thường không được phép hoặc không có hành vi đảm bảo như ứng dụng mong muốn, có thể gây `TransactionRequiredException`.
+You should not. Jakarta Persistence/Hibernate defines its own transaction and flush contract; write/flush operations outside a transaction are typically disallowed or lack expected behavior, potentially throwing `TransactionRequiredException`.
 
-**JDBC auto-commit true không thay thế `EntityTransaction.begin()`** của ORM.
+**JDBC `autoCommit = true` does not replace ORM's `EntityTransaction.begin()`.**
 
-### JTA khác resource-local
+### JTA Differs from Resource-Local
 
-Nếu `EntityManager` do application server, JTA hoặc framework container quản lý, thông thường ứng dụng không gọi `em.getTransaction().begin()`. Khi đó ranh giới transaction được mở/đóng qua JTA hoặc framework phù hợp.
+If the `EntityManager` is managed by an application server, JTA, or framework container, applications normally do not call `em.getTransaction().begin()`. Transaction boundaries are opened and closed through JTA or the corresponding framework.
 
-## 12. Hibernate Session cũng có transaction boundary riêng
+## 12. Hibernate Session Also Has Its Own Transaction Boundary
 
-Trong Hibernate native API:
+In the Hibernate native API:
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
@@ -496,15 +496,15 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-`Session` quản lý persistence context, còn `Transaction` biểu diễn ranh giới commit/rollback. **Mở Session không tự tạo một transaction nghiệp vụ hoàn chỉnh.**
+`Session` manages the persistence context, while `Transaction` represents the commit/rollback boundary. **Opening a `Session` does not automatically create a complete business transaction.**
 
-Hibernate có thể trì hoãn việc lấy JDBC Connection cho đến khi cần SQL. Không nên suy luận từ `session.beginTransaction()` rằng provider bắt buộc phải mở connection vật lý mới hoặc phát một câu SQL `BEGIN` hiển thị trong log ngay thời điểm đó.
+Hibernate may delay acquiring a JDBC `Connection` until SQL is actually needed. Do not infer from `session.beginTransaction()` that the provider immediately opens a new physical connection or prints a `BEGIN` SQL statement in logs at that exact line.
 
-Quan trọng là các thay đổi được ghi trong một transaction và có người sở hữu việc commit/rollback rõ ràng.
+What matters is that changes are written inside a transaction with a clear owner for commit/rollback.
 
-## 13. Spring `@Transactional`: đặt boundary ở tầng service
+## 13. Spring `@Transactional`: Placing Boundaries at the Service Layer
 
-Trong Spring Data JPA, transaction thường được khai báo ở **entry point của nghiệp vụ**:
+In Spring Data JPA, transactions are typically declared at the **business entry point**:
 
 ~~~java
 @Service
@@ -538,7 +538,7 @@ public class CheckoutService {
 
             if (affected != 1) {
                 throw new IllegalStateException(
-                    "Không còn đủ tồn kho"
+                    "Insufficient stock remaining"
                 );
             }
         }
@@ -548,27 +548,27 @@ public class CheckoutService {
 }
 ~~~
 
-Các lớp `Order`, `OrderItem`, `PlaceOrderCommand` và repository trong ví dụ là thành phần giả định của một ứng dụng Spring; cần bổ sung import, entity mapping, logic validation và SQL reserve phù hợp nếu áp dụng trong dự án thực.
+Classes `Order`, `OrderItem`, `PlaceOrderCommand`, and the repositories in this example are illustrative Spring application components; add imports, entity mappings, validation logic, and appropriate reserve SQL in a real project.
 
-Với transaction manager được cấu hình đúng:
+With a properly configured transaction manager:
 
 ~~~text
 CheckoutService.placeOrder()
   ├── orders.save(...)
   ├── items.save(...)
   ├── inventory.reserve(...)
-  └── kết thúc method
-        ├── thành công → commit
-        └── lỗi cần rollback → rollback
+  └── method finishes
+        ├── success → commit
+        └── rollback-triggering error → rollback
 ~~~
 
-**Một transaction service bao trùm nhiều repository.** Nếu không có boundary này, mỗi lời gọi repository có thể tự chạy transaction riêng theo cấu hình, dẫn đến đơn hàng được commit dù thao tác kho sau đó thất bại.
+**One service transaction spans multiple repositories.** Without this boundary, each repository call may run its own transaction per configuration, causing the order to commit even when the subsequent inventory call fails.
 
-### Rollback mặc định trong Spring
+### Default Rollback in Spring
 
-Với transaction interceptor thông dụng, Spring mặc định rollback khi `RuntimeException` hoặc `Error` thoát khỏi method, còn checked exception không luôn gây rollback theo mặc định.
+With standard transaction interceptors, Spring rolls back by default when a `RuntimeException` or `Error` exits the method, whereas checked exceptions do not always trigger rollback by default.
 
-Nếu nghiệp vụ cần rollback cả checked exception:
+If the business requires rolling back on checked exceptions too:
 
 ~~~java
 @Transactional(rollbackFor = Exception.class)
@@ -577,9 +577,9 @@ public void performWork() throws Exception {
 }
 ~~~
 
-Đây là một lựa chọn có chủ đích, không nhất thiết cần trong mọi service. Cần thống nhất exception nào biểu thị lỗi nghiệp vụ phải hủy transaction.
+This is a deliberate choice, not required in every service. Establish clear agreement on which exceptions represent business failures that must abort the transaction.
 
-### Nuốt exception có thể khiến transaction commit
+### Swallowing Exceptions Can Cause the Transaction to Commit
 
 ~~~java
 @Transactional
@@ -589,55 +589,55 @@ public void placeOrder() {
     try {
         inventory.reserve(...);
     } catch (RuntimeException ex) {
-        log.warn("Dự trữ kho thất bại", ex);
-        // Method vẫn kết thúc bình thường.
+        log.warn("Inventory reservation failed", ex);
+        // Method still ends normally.
     }
 }
 ~~~
 
-Nếu không có trạng thái rollback-only hoặc lỗi khác, transaction **có thể commit** thao tác `orders.save`. Ngược lại, một số lỗi persistence đã đánh dấu transaction rollback-only thì lúc commit có thể xuất hiện `UnexpectedRollbackException`.
+If there is no rollback-only flag or other failure, the transaction **may commit** the `orders.save` change. Conversely, if a persistence failure already marked the transaction rollback-only, `UnexpectedRollbackException` can appear at commit.
 
-Vì vậy đừng catch exception rồi bỏ qua khi nghiệp vụ yêu cầu mọi bước phải thành công. Ném lại exception, xử lý rollback-only hoặc thay đổi luồng nghiệp vụ theo quy tắc rõ ràng.
+Therefore, never catch and ignore exceptions when the business demands every step succeed. Rethrow the exception, handle rollback-only, or restructure the business flow clearly.
 
-## 14. Self-invocation có thể làm `@Transactional` không hoạt động
+## 14. Self-Invocation Can Prevent `@Transactional` from Working
 
-Spring transaction management dạng proxy thường chặn những lời gọi đi **qua proxy**. Ví dụ:
+Proxy-based Spring transaction management typically intercepts calls passing **through the proxy**. Example:
 
 ~~~java
 @Service
 public class PaymentService {
     public void processPayment() {
-        writePayment(); // this.writePayment(), không qua proxy.
+        writePayment(); // this.writePayment(), bypasses proxy.
     }
 
     @Transactional
     public void writePayment() {
-        // Ghi DB.
+        // DB write.
     }
 }
 ~~~
 
-Trong cấu hình proxy-based thông dụng, lời gọi nội bộ từ `processPayment` tới `writePayment` có thể **không kích hoạt transaction interceptor** cho method bên trong.
+In standard proxy-based setups, an internal call from `processPayment` to `writePayment` can **fail to trigger the transaction interceptor** for the inner method.
 
-Giải pháp thường là:
+Common solutions:
 
-- Đặt `@Transactional` trên public service entry point được gọi qua proxy.
-- Hoặc tách method transactional sang bean khác để gọi qua Spring proxy.
-- Kiểm tra transaction management đã bật và transaction manager phù hợp được cấu hình.
+- Place `@Transactional` on the public service entry point invoked through the proxy.
+- Or extract the transactional method into another bean and invoke it through the Spring proxy.
+- Verify transaction management is enabled and the proper transaction manager is configured.
 
-Cơ chế AspectJ weaving hoặc kiểu interception khác có quy tắc riêng. Không mặc định annotation luôn tạo transaction chỉ vì nhìn thấy nó trên method Java.
+AspectJ weaving or other interception modes have their own rules. Never assume an annotation creates a transaction solely because it appears on a Java method.
 
-## 15. Transaction propagation có thể chia nghiệp vụ thành nhiều commit
+## 15. Transaction Propagation Can Split a Business Flow into Multiple Commits
 
-Spring có các propagation mode như `REQUIRED`, `REQUIRES_NEW` và `NESTED`.
+Spring offers propagation modes such as `REQUIRED`, `REQUIRES_NEW`, and `NESTED`.
 
-| Propagation | Ý nghĩa thường gặp |
+| Propagation | Common Meaning |
 | --- | --- |
-| `REQUIRED` | Tham gia transaction hiện tại; tạo transaction mới nếu chưa có |
-| `REQUIRES_NEW` | Mở transaction độc lập, tạm treo transaction cũ theo khả năng manager |
-| `NESTED` | Dùng nested boundary/savepoint khi được transaction manager và database hỗ trợ |
+| `REQUIRED` | Join existing transaction; create a new one if none exists |
+| `REQUIRES_NEW` | Open an independent transaction, suspending the old one per manager support |
+| `NESTED` | Use a nested boundary/savepoint when supported by the transaction manager and database |
 
-Giả sử:
+Suppose:
 
 ~~~java
 @Transactional
@@ -648,15 +648,15 @@ public void placeOrder() {
 }
 ~~~
 
-Nếu `recordAuditInNewTransaction` dùng `REQUIRES_NEW` và thực sự được gọi qua proxy, audit có thể **commit độc lập**. Sau đó nếu reserve lỗi khiến transaction ngoài rollback, audit record vẫn có thể tồn tại.
+If `recordAuditInNewTransaction` uses `REQUIRES_NEW` and is truly called through the proxy, the audit record can **commit independently**. Afterward, if `reserve` fails and rolls back the outer transaction, the audit record still exists.
 
-Đôi khi đó là yêu cầu nghiệp vụ đúng — ví dụ ghi lại một nỗ lực thất bại. Nhưng nếu toàn bộ workflow phải atomic, việc tách `REQUIRES_NEW` có thể phá kỳ vọng.
+Sometimes that is the exact business requirement—such as logging a failed attempt. Yet if the entire workflow must be atomic, splitting with `REQUIRES_NEW` breaks expectations.
 
-`NESTED` không đồng nghĩa một transaction độc lập; nó có thể dựa trên JDBC savepoint thuộc transaction ngoài. Khả năng hỗ trợ phụ thuộc transaction manager và database.
+`NESTED` is not synonymous with an independent transaction; it can rely on a JDBC savepoint inside the outer transaction. Support depends on the transaction manager and database.
 
-## 16. `flush` không phải `commit`
+## 16. `flush` Is Not `commit`
 
-Một ví dụ:
+An example:
 
 ~~~java
 @Transactional
@@ -664,14 +664,14 @@ public void updatePrice(long productId, BigDecimal price) {
     Product p = em.find(Product.class, productId);
 
     p.changePrice(price);
-    em.flush(); // Có thể phát UPDATE trong transaction.
+    em.flush(); // May issue UPDATE within the transaction.
 }
 ~~~
 
-Luồng thực thi:
+Execution flow:
 
 ~~~text
-Transaction bắt đầu
+Transaction begins
    ↓
 find → SELECT
    ↓
@@ -679,20 +679,20 @@ changePrice → object dirty
    ↓
 flush → UPDATE
    ↓
-method return
+method returns
    ↓
 transaction manager COMMIT
 ~~~
 
-Nếu có lỗi sau `flush` nhưng trước `commit` và transaction bị rollback, UPDATE cũng bị rollback. **Đã thấy SQL UPDATE trên log không có nghĩa dữ liệu đã commit.**
+If an error occurs after `flush` yet before `commit` and the transaction rolls back, the UPDATE also rolls back. **Seeing an SQL UPDATE in logs does not mean data has committed.**
 
-Ngược lại, nếu không gọi `flush()` thủ công, Hibernate thường flush những thay đổi managed cần đồng bộ trước khi commit. Flush mode `AUTO` cũng có thể khiến provider flush trước một số query khi cần đảm bảo kết quả nhất quán với pending changes.
+Conversely, without manual `flush()`, Hibernate usually flushes modified managed entities needing synchronization before commit. Flush mode `AUTO` can also cause the provider to flush before certain queries to keep query results consistent with pending changes.
 
-Không thêm `flush` sau mọi setter chỉ để “chắc chắn lưu”. Thao tác này có thể làm tăng round trip và giảm khả năng batching mà không giải quyết vấn đề thiếu transaction boundary.
+Do not add `flush` after every setter just to "be sure it saves." That increases round trips and reduces batching without solving a missing transaction boundary.
 
-## 17. Với một SQL đơn lẻ, auto-commit có thể phù hợp
+## 17. For a Single Standalone SQL Statement, Auto-Commit Can Fit
 
-Không phải mọi trường hợp JDBC đều cần tắt auto-commit thủ công. Ví dụ thao tác độc lập:
+Not every JDBC scenario requires manually disabling auto-commit. For example, a standalone operation:
 
 ~~~sql
 UPDATE products
@@ -700,33 +700,33 @@ SET stock_quantity = stock_quantity - 1
 WHERE id = 10 AND stock_quantity > 0;
 ~~~
 
-Nếu toàn bộ yêu cầu nghiệp vụ thực sự chỉ là **một statement độc lập**, tự commit statement có thể phù hợp. Database vẫn phải bảo đảm ràng buộc và concurrency đúng.
+If the entire business operation truly consists of **one standalone statement**, statement-level auto-commit may be appropriate. The database must still enforce proper constraints and concurrency.
 
-Nhưng nếu thao tác trừ kho đi kèm tạo order, ghi lịch sử và thanh toán trong cùng đơn vị nghiệp vụ, một statement auto-commit không cung cấp atomicity cho những bước còn lại.
+However, if deducting inventory accompanies creating an order, writing history, and processing payment in one business unit, a single auto-commit statement provides no atomicity for the remaining steps.
 
-| Nhu cầu | Đánh giá auto-commit per statement |
+| Need | Assessment of Auto-Commit per Statement |
 | --- | --- |
-| Một SELECT độc lập | Thường đủ nếu không cần snapshot qua nhiều query |
-| Một UPDATE độc lập, có constraint đầy đủ | Có thể phù hợp trong JDBC thuần |
-| Trừ tiền và cộng tiền bằng hai UPDATE | Không phù hợp |
-| Đặt hàng, thêm dòng và trừ tồn kho | Không phù hợp |
-| Nhiều SELECT cần cùng một snapshot | Có thể cần read-only transaction với isolation phù hợp |
-| Ghi DB và gửi email/message | Một DB transaction chưa đủ để rollback external side effect |
+| Single standalone SELECT | Usually sufficient if snapshot consistency across multiple queries is not needed |
+| Single standalone UPDATE with full constraints | Can be appropriate in plain JDBC |
+| Debit and credit using two UPDATEs | Inappropriate |
+| Place order, add order lines, and deduct stock | Inappropriate |
+| Multiple SELECTs needing the same snapshot | May require a read-only transaction with suitable isolation |
+| Write DB and send email/message | One DB transaction is not enough to roll back external side effects |
 
-**Đơn vị transaction cần được chọn theo tính nguyên tử của nghiệp vụ**, không phải cứ một method Java là một transaction hoặc mọi lệnh SQL là một transaction.
+**The transaction unit should match business atomicity**, not arbitrarily match one Java method or one SQL statement.
 
-## 18. Atomicity không giải quyết hết concurrent updates
+## 18. Atomicity Does Not Solve All Concurrent Updates
 
-Hai transaction có thể cùng thấy tồn kho bằng 1 và cùng chấp nhận đặt hàng nếu logic đọc-kiểm tra-ghi không có bảo vệ đồng thời.
+Two transactions can both observe stock equal to 1 and both accept an order if read-check-write logic lacks concurrency protection.
 
 ~~~text
 Transaction A           Transaction B
 SELECT stock = 1        SELECT stock = 1
-Chấp nhận đơn           Chấp nhận đơn
+Accept order            Accept order
 UPDATE stock = 0        UPDATE stock = 0
 ~~~
 
-Để tránh thao tác “đọc rồi gán” dựa trên trạng thái cũ, có thể dùng một conditional SQL:
+To avoid "read then overwrite" based on stale state, you can use conditional SQL:
 
 ~~~sql
 UPDATE products
@@ -735,21 +735,21 @@ WHERE id = :productId
   AND stock_quantity >= :quantity;
 ~~~
 
-Kiểm tra affected row count phải bằng 1 rồi mới coi reserve thành công. Nếu thao tác này thuộc một đơn hàng nhiều bước, nó vẫn cần nằm trong transaction chung.
+Verify the affected row count equals 1 before considering the reservation successful. If this operation is part of a multi-step order, it still belongs inside the shared transaction.
 
-Các công cụ phối hợp:
+Coordinating tools:
 
-- **Unique, CHECK và FOREIGN KEY** constraint tại DB.
-- **Optimistic locking** với `@Version` trong JPA/Hibernate.
-- **Pessimistic locking** khi cần giữ khóa hàng.
-- **Transaction isolation** như READ COMMITTED hoặc SERIALIZABLE theo DB.
-- **Conditional UPDATE**, kiểm tra row count và retry có kiểm soát.
+- **UNIQUE, CHECK, and FOREIGN KEY** constraints in the DB.
+- **Optimistic locking** with `@Version` in JPA/Hibernate.
+- **Pessimistic locking** when row locks need to be held.
+- **Transaction isolation** such as READ COMMITTED or SERIALIZABLE per DB.
+- **Conditional UPDATE**, checking row count and bounded retries.
 
-Tắt auto-commit là điều kiện về **atomicity**, không phải giải pháp cho mọi race condition.
+Disabling auto-commit addresses **atomicity**, not every race condition.
 
-## 19. `SELECT FOR UPDATE` phải nằm trong transaction đủ dài
+## 19. `SELECT FOR UPDATE` Must Sit Inside a Long-Enough Transaction
 
-Một lệnh SQL:
+An SQL statement:
 
 ~~~sql
 SELECT balance
@@ -758,26 +758,26 @@ WHERE id = 1
 FOR UPDATE;
 ~~~
 
-được dùng để khóa hàng theo quy tắc database. Nếu connection auto-commit true, statement hoàn thành sẽ kết thúc transaction riêng của nó; lock có thể được giải phóng trước khi ứng dụng tính toán rồi chạy UPDATE ở statement tiếp theo.
+locks the row according to database rules. If the connection has `autoCommit = true`, completing the statement ends its individual transaction; the lock may be released before the application computes and executes the next UPDATE statement.
 
 ~~~text
-Sai ý định:
-  SELECT ... FOR UPDATE → auto-commit, khóa được giải phóng
-  tính toán
-  UPDATE ...            → transaction khác
+Unintended behavior:
+  SELECT ... FOR UPDATE → auto-commit, lock released
+  compute
+  UPDATE ...            → different transaction
 ~~~
 
-Đúng hơn khi nghiệp vụ cần giữ lock xuyên qua nhiều SQL:
+Better when business logic must hold the lock across multiple SQL statements:
 
 ~~~text
 BEGIN TRANSACTION
   SELECT ... FOR UPDATE
-  tính toán
+  compute
   UPDATE ...
 COMMIT
 ~~~
 
-Trong JPA:
+In JPA:
 
 ~~~java
 Account account = em.find(
@@ -787,71 +787,71 @@ Account account = em.find(
 );
 ~~~
 
-Phải có transaction phù hợp và database hỗ trợ locking tương ứng. Reference/getter hoặc Session tự thân không phải công cụ giữ lock nếu thiếu transaction.
+There must be an active transaction and database locking support. References, getters, or a `Session` on its own will not hold locks without a transaction.
 
-## 20. Transaction quá dài cũng nguy hiểm
+## 20. Overly Long Transactions Are Also Dangerous
 
-Không nên mở transaction trong lúc chờ người dùng xác nhận hoặc chờ các tác vụ mạng dài mà không cần thiết:
+Do not hold a transaction open while waiting for user confirmation or slow network tasks unnecessarily:
 
 ~~~text
 BEGIN TRANSACTION
-  đọc vài hàng
-  gọi API ngoài mất 15 giây
-  chờ user nhập dữ liệu
-  giữ lock
-  cập nhật DB
+  read a few rows
+  call external API taking 15 seconds
+  wait for user input
+  hold locks
+  update DB
 COMMIT
 ~~~
 
-Transaction dài có thể giữ JDBC Connection, lock hoặc snapshot lâu, làm tăng contention, deadlock và giảm throughput.
+Long transactions can hold JDBC connections, locks, or snapshots too long, increasing contention, deadlocks, and reducing throughput.
 
-Thiết kế thường phù hợp:
+Usually suitable design:
 
-1. Validate đầu vào thuần Java trước nếu không cần DB.
-2. Mở transaction khi chuẩn bị thao tác dữ liệu cần nhất quán.
-3. Thực hiện các bước DB liên quan và locking cần thiết.
-4. Commit hoặc rollback dứt điểm.
-5. Kết thúc context/connection theo framework.
+1. Perform pure Java input validation upfront if DB access is unnecessary.
+2. Open the transaction right before manipulating data that requires consistency.
+3. Perform related DB steps and required locking.
+4. Commit or roll back decisively.
+5. Close context/connection per framework lifecycle.
 
-**Transaction ngắn không đồng nghĩa mỗi SQL tự commit.** Nó là một transaction không chứa các khoảng chờ không cần thiết, nhưng vẫn đủ để bao trùm đơn vị nghiệp vụ atomic.
+**A short transaction does not mean auto-committing each SQL statement.** It is a transaction free of unnecessary waits, yet wide enough to cover the atomic business unit.
 
-## 21. Side effect ngoài database không tự rollback
+## 21. External Side Effects Do Not Automatically Roll Back
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
 public void placeOrder(...) {
     orderRepository.save(...);
     emailSender.sendConfirmation(...);
-    inventoryRepository.reserve(...); // Lỗi.
+    inventoryRepository.reserve(...); // Fails.
 }
 ~~~
 
-Khi transaction DB rollback, email đã gửi **không được thu hồi**. Một HTTP request hoặc message broker ngoài cũng không mặc định tham gia cùng JDBC transaction.
+When the DB transaction rolls back, the email already sent **is not recalled**. An HTTP request or external message broker likewise does not participate in a JDBC transaction by default.
 
-Giải pháp phổ biến cho bài toán phát sự kiện sau khi ghi DB là **transactional outbox**:
+A common solution for emitting events after DB writes is the **transactional outbox**:
 
 ~~~text
-Trong một DB transaction:
+Inside one DB transaction:
   INSERT orders
   INSERT order_items
   INSERT outbox_events
 COMMIT
 
-Sau commit:
-  Worker đọc outbox_events
-  → gửi message
-  → retry khi thất bại
+After commit:
+  Worker reads outbox_events
+  → sends message
+  → retries on failure
 ~~~
 
-Như vậy thông tin cần phát message được lưu atomic cùng nghiệp vụ DB. Để tránh xử lý trùng khi retry, hệ thống cần consumer idempotent và quy tắc delivery phù hợp. Outbox không tự bảo đảm “exactly once” ở toàn bộ hệ thống.
+Thus the intent to publish a message is saved atomically alongside the DB business data. To avoid duplicate processing on retries, the system needs idempotent consumers and appropriate delivery rules. Outbox does not automatically guarantee end-to-end "exactly once."
 
-Một transaction database cục bộ cũng không tự bao trùm hai database khác nhau; các phương án distributed transaction/XA hoặc orchestration/compensation cần được đánh giá riêng.
+Nor does a single local database transaction span two distinct databases; distributed transactions/XA or orchestration/compensation must be evaluated separately.
 
-## 22. Lỗi commit/rollback và trạng thái sau exception
+## 22. Commit/Rollback Errors and State After Exceptions
 
-Với JDBC thuần:
+In plain JDBC:
 
 ~~~java
 connection.setAutoCommit(false);
@@ -870,9 +870,9 @@ try {
 }
 ~~~
 
-Không chỉ bắt `SQLException` nếu application logic cũng có thể ném runtime exception và nghiệp vụ cần rollback.
+Do not catch only `SQLException` if application logic can also throw runtime exceptions requiring rollback.
 
-Với JPA resource-local:
+In resource-local JPA:
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -889,17 +889,17 @@ try {
 }
 ~~~
 
-Một transaction thất bại cần được kết thúc rõ ràng; sau lỗi persistence nghiêm trọng nên đóng/loại bỏ persistence context đang lỗi thay vì tiếp tục dùng như chưa có chuyện gì.
+A failed transaction must be explicitly terminated; after a serious persistence error, close/discard the broken persistence context instead of reusing it as if nothing happened.
 
-**Rollback không tự hoàn tác biến Java:** nếu object `Product` được đổi giá rồi transaction rollback, object vẫn có thể giữ giá mới. Muốn làm việc tiếp với trạng thái xác thực từ database, nạp lại trong context mới.
+**Rollback does not revert Java variables:** if a `Product` object had its price changed and the transaction rolls back, the object may still hold the new price. To continue working with verified database state, reload it in a fresh context.
 
-### Commit thất bại có chắc database đã rollback không?
+### If Commit Fails, Did the Database Definitely Roll Back?
 
-Nếu kết nối mạng hỏng đúng lúc client chờ kết quả commit, có thể phát sinh trạng thái **không biết chắc transaction đã commit ở server chưa**. Không retry mù một thao tác tạo đơn/ghi tiền vì có nguy cơ tạo bản ghi trùng. Nên có idempotency key hoặc mã yêu cầu duy nhất để đối soát.
+If a network connection drops right as the client awaits the commit result, an **uncertain commit outcome** can occur—the client does not know whether the server committed. Never blindly retry creating an order or debiting money, as that risks creating duplicates. Use an idempotency key or unique request identifier for reconciliation.
 
-## 23. Savepoint không tạo transaction độc lập
+## 23. Savepoints Do Not Create Independent Transactions
 
-JDBC có cơ chế savepoint:
+JDBC offers savepoints:
 
 ~~~java
 connection.setAutoCommit(false);
@@ -916,21 +916,21 @@ performRequiredStep(connection);
 connection.commit();
 ~~~
 
-`rollback(point)` hủy các thay đổi sau điểm lưu, nhưng phần còn lại vẫn thuộc **transaction ngoài**. Nếu transaction ngoài rollback, toàn bộ thay đổi chưa commit vẫn bị hủy.
+`rollback(point)` undoes changes after the savepoint, yet the remainder still belongs to the **outer transaction**. If the outer transaction rolls back, all uncommitted changes are still cancelled.
 
-Savepoint chỉ nên dùng khi nghiệp vụ cho phép một bước tùy chọn thất bại nhưng vẫn có thể commit những bước còn lại. Khả năng hỗ trợ savepoint và cách xử lý transaction sau lỗi phụ thuộc driver/database.
+Use savepoints only when business rules allow an optional step to fail while still committing the remaining steps. Savepoint support and post-error transaction handling depend on the driver/database.
 
-Nếu code đang dùng Spring/JTA/Hibernate transaction manager, không tự thao tác savepoint trên JDBC Connection mà framework đang quản lý; sử dụng cơ chế nested/transaction API phù hợp.
+When using Spring/JTA/Hibernate transaction managers, do not manipulate savepoints directly on a framework-managed JDBC `Connection`; use the corresponding nested/transaction API.
 
-## 24. Read-only transaction khác auto-commit
+## 24. Read-Only Transactions Differ from Auto-Commit
 
-JDBC có:
+JDBC provides:
 
 ~~~java
 connection.setReadOnly(true);
 ~~~
 
-Spring có:
+Spring provides:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -939,17 +939,17 @@ public List<ProductDto> report() {
 }
 ~~~
 
-Read-only là **gợi ý/chế độ được framework và DB diễn giải theo cấu hình**, không phải thay thế commit/rollback. Một transaction chỉ đọc có thể vẫn cần thiết khi nhiều SELECT phải nhìn một snapshot nhất quán hoặc có yêu cầu locking.
+Read-only is a **hint/mode interpreted by the framework and DB per configuration**, not a replacement for commit/rollback. A read-only transaction can still be needed when multiple SELECTs must see a consistent snapshot or require locking.
 
-Một ứng dụng không nên đặt `@Transactional(readOnly=true)` trên method ghi rồi kỳ vọng mọi thay đổi entity tự commit bình thường. Trong Spring + Hibernate, read-only có thể ảnh hưởng flush mode và dirty checking tùy phiên bản/cấu hình.
+An application should never annotate a write method with `@Transactional(readOnly = true)` expecting entity modifications to commit normally. In Spring + Hibernate, read-only can affect flush mode and dirty checking depending on version/configuration.
 
-Tương tự, một connection có auto-commit true **không bảo đảm hai SELECT liên tiếp thấy cùng một snapshot dữ liệu**. Nếu report cần nhất quán qua nhiều query, cần xem transaction isolation của database.
+Likewise, a connection with `autoCommit = true` **does not guarantee two consecutive SELECTs see the same data snapshot**. If a report requires consistency across multiple queries, inspect database transaction isolation.
 
-## 25. DDL có thể commit khác với DML
+## 25. DDL May Commit Differently from DML
 
-Các database không có một hành vi thống nhất cho transactional DDL. Một số hệ quản trị implicit commit khi thực thi `CREATE TABLE` hoặc `ALTER TABLE`; PostgreSQL hỗ trợ transactional DDL cho nhiều thao tác nhưng vẫn có ngoại lệ.
+Databases do not share uniform behavior for transactional DDL. Some DBMSs issue an implicit commit when executing `CREATE TABLE` or `ALTER TABLE`; PostgreSQL supports transactional DDL for many operations, though exceptions remain.
 
-Vì vậy đừng mặc định:
+Therefore, never assume:
 
 ~~~text
 setAutoCommit(false)
@@ -958,27 +958,27 @@ INSERT ...
 rollback()
 ~~~
 
-sẽ luôn xóa cả bảng vừa tạo trên mọi database. Quản lý schema nên có migration tool/quy trình DBA và hiểu quy tắc commit của DDL trên hệ quản trị đang dùng.
+will always drop the newly created table on every database. Schema management should rely on migration tools/DBA workflows and an understanding of DDL commit rules on the target DBMS.
 
-Các ví dụ atomicity trong bài chủ yếu nói về DML nghiệp vụ như `INSERT`, `UPDATE` và `DELETE`.
+The atomicity examples in this lesson focus mainly on business DML such as `INSERT`, `UPDATE`, and `DELETE`.
 
-## 26. Cấu hình auto-commit trong Hibernate cần cực kỳ thận trọng
+## 26. Auto-Commit Configuration in Hibernate Requires Extreme Caution
 
-Hibernate có các thuộc tính connection provider liên quan auto-commit. Một tùy chọn nâng cao:
+Hibernate has connection provider properties related to auto-commit. An advanced option:
 
 ~~~properties
 hibernate.connection.provider_disables_autocommit=true
 ~~~
 
-Khi cấu hình này được bật, Hibernate **tin rằng connection provider đã cấp connection với auto-commit tắt**, nên có thể bỏ qua một số thao tác điều chỉnh mode lúc bắt đầu transaction.
+When enabled, Hibernate **trusts that the connection provider already supplies connections with auto-commit disabled**, and may skip certain mode-adjustment steps at transaction start.
 
-**Đừng bật nếu pool/provider thực tế vẫn trả connection có autoCommit=true.** Nếu cấu hình khẳng định sai trạng thái, SQL có thể bị commit từng statement dù code ORM tin rằng nó đang nằm trong transaction rộng hơn. Đây là lỗi **tính đúng đắn dữ liệu**, không đơn thuần là hiệu năng.
+**Never enable this if your pool/provider actually returns connections with `autoCommit = true`.** If configuration falsely asserts that state, SQL can auto-commit per statement even while ORM code believes it is inside a broader transaction. This is a **data correctness bug**, not merely a performance tweak.
 
-Những phiên bản Hibernate khác nhau có cách quản lý connection acquisition/auto-commit và tên setting khác nhau. Với Spring Boot/HikariCP, nên để transaction manager và Hibernate được cấu hình nhất quán; chỉ tối ưu setting này khi hiểu rõ cam kết của connection provider.
+Different Hibernate versions handle connection acquisition/auto-commit and setting names differently. With Spring Boot/HikariCP, keep the transaction manager and Hibernate consistently configured; optimize this flag only when you are certain of the connection provider's guarantee.
 
-### Tại sao không chỉnh connection trong `Session.doWork`?
+### Why Not Change Connection Settings Inside `Session.doWork`?
 
-Đoạn như:
+Code such as:
 
 ~~~java
 session.doWork(
@@ -986,43 +986,43 @@ session.doWork(
 );
 ~~~
 
-không phải cách chuẩn để định nghĩa transaction khi Hibernate Session đã có transaction coordinator. Can thiệp vào JDBC Connection bên dưới có thể làm trạng thái provider và transaction manager không còn đồng bộ. Hãy dùng `session.beginTransaction()` hoặc transaction framework đang quản lý.
+is not a valid way to define transactions when a Hibernate `Session` already has a transaction coordinator. Interfering with the underlying JDBC `Connection` can desynchronize provider state from the transaction manager. Use `session.beginTransaction()` or the framework's transaction management instead.
 
-## 27. Các lỗi phổ biến
+## 27. Common Mistakes
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Cause Worth Checking | Fix |
 | --- | --- | --- |
-| Bước đầu đã commit trước khi bước sau lỗi | Auto-commit true hoặc nhiều transaction rời rạc | Đặt boundary bao trùm nghiệp vụ |
-| `rollback()` không hoàn tác bước cũ | Bước cũ đã commit | Mở transaction trước bước đầu |
-| Gọi `commit()` khi auto-commit true bị lỗi | Trộn manual transaction API với auto-commit | Chọn mode và owner rõ ràng |
-| `@Transactional` không tạo transaction | Self-invocation/proxy/configuration | Đặt boundary ở entry point qua proxy |
-| Exception bị catch nhưng DB vẫn có dữ liệu | Nuốt lỗi, rollback rule không phù hợp | Ném lại hoặc đánh dấu rollback có chủ đích |
-| Hibernate in SQL UPDATE nhưng dữ liệu không còn | Flush đã chạy nhưng transaction rollback | Phân biệt flush với commit |
-| `SELECT FOR UPDATE` không giữ khóa đủ lâu | Statement auto-commit riêng | Dùng một transaction bao quanh read/update |
-| Connection trả về pool rồi request sau gặp vấn đề | Connection state/transaction chưa được xử lý đúng | Để pool/manager quản lý lifecycle |
-| Dùng `REQUIRES_NEW` dẫn đến audit commit độc lập | Propagation tách transaction | Chọn theo yêu cầu nghiệp vụ |
-| Bật `provider_disables_autocommit` nhưng SQL commit riêng | Provider không thật sự tắt auto-commit | Sửa cấu hình pool và flag |
-| Flush/commit báo constraint violation | Schema ngăn thay đổi không hợp lệ | Rollback và xử lý dữ liệu/logic |
-| Gửi email rồi DB rollback | Email nằm ngoài JDBC transaction | Outbox/after-commit processing |
-| Query đọc nhiều lần thấy dữ liệu khác | Isolation/snapshot không phù hợp | Xem transaction read-only và isolation |
-| Commit exception nhưng không biết trạng thái | Mất kết nối ở ranh giới commit | Idempotency và kiểm tra lại kết quả |
+| First step committed before next step failed | `autoCommit = true` or fragmented transactions | Place boundary around the business unit |
+| `rollback()` did not undo earlier step | Earlier step already committed | Open transaction before the first step |
+| Calling `commit()` when `autoCommit = true` fails | Mixing manual transaction API with auto-commit | Choose clear mode and owner |
+| `@Transactional` creates no transaction | Self-invocation / proxy / configuration | Place boundary at entry point invoked through proxy |
+| Exception caught yet DB still has data | Swallowed error, unsuitable rollback rule | Rethrow or mark rollback explicitly |
+| Hibernate logs SQL UPDATE yet data is gone | Flush ran but transaction rolled back | Distinguish flush from commit |
+| `SELECT FOR UPDATE` does not hold lock long enough | Statement auto-committed separately | Wrap read and update in one transaction |
+| Connection returns to pool and next request fails | Connection state/transaction not properly ended | Let pool/manager own lifecycle |
+| Using `REQUIRES_NEW` causes audit to commit alone | Propagation splits transaction | Choose based on business rules |
+| Enabled `provider_disables_autocommit` yet SQL commits individually | Provider does not actually disable auto-commit | Fix pool configuration and flag |
+| Flush/commit reports constraint violation | Schema rejects invalid change | Roll back and handle data/logic |
+| Email sent then DB rolls back | Email lies outside JDBC transaction | Outbox / after-commit processing |
+| Repeated read query sees different data | Unsuitable isolation/snapshot | Consider read-only transaction and isolation |
+| Commit exception with unknown outcome | Connection dropped at commit boundary | Idempotency and status reconciliation |
 
-Nhìn thấy SQL trong log **không đủ để khẳng định commit đã hoàn tất**. Cần xác định transaction manager, ranh giới và trạng thái dữ liệu cuối cùng sau commit hoặc rollback.
+Seeing SQL in logs **is not enough to confirm a commit completed**. Verify the transaction manager, boundaries, and final database state after commit or rollback.
 
-### Quan sát transaction khi phát triển
+### Observing Transactions During Development
 
-Spring có thể log thông tin transaction:
+Spring can log transaction activity:
 
 ~~~properties
 logging.level.org.springframework.transaction=DEBUG
 logging.level.org.hibernate.SQL=DEBUG
 ~~~
 
-Logger cụ thể có thể khác theo phiên bản Spring/Hibernate. Tránh bật logging bind parameter nhạy cảm trên production; log SQL và transaction nên gắn với request/correlation ID để tìm đúng một workflow.
+Exact logger names may vary by Spring/Hibernate version. Avoid enabling sensitive bind parameter logging in production; attach request/correlation IDs to SQL and transaction logs to trace a single workflow accurately.
 
-## 28. Kịch bản kiểm tra tính nguyên tử
+## 28. Scenario for Verifying Atomicity
 
-Một service tạo đơn thực hiện:
+An order creation service runs:
 
 ~~~text
 1. INSERT orders
@@ -1030,117 +1030,117 @@ Một service tạo đơn thực hiện:
 3. UPDATE inventory
 ~~~
 
-Để biết boundary có thật sự đúng, thử cho bước 3 **thất bại có chủ đích trong môi trường test**. Sau khi exception được xử lý và transaction kết thúc, đọc database bằng context/transaction mới để quan sát:
+To confirm the boundary is truly right, force step 3 to **fail deliberately in a test environment**. After the exception is handled and the transaction ends, read the database using a fresh context/transaction to check:
 
-- Có còn `orders` do bước 1 tạo không?
-- Có còn `order_items` do bước 2 tạo không?
-- Tồn kho có bị trừ một phần không?
-- Các FK/unique/check constraint có được giữ đúng không?
+- Is there any `orders` row from step 1?
+- Are there any `order_items` rows from step 2?
+- Was inventory partially deducted?
+- Were FK/unique/check constraints preserved?
 
-Nếu nghiệp vụ đòi cả ba bước thành công, tất cả những thay đổi chưa commit phải bị rollback khi bước 3 thất bại.
+If the business requires all three steps to succeed, all uncommitted changes must roll back when step 3 fails.
 
-Một **unit test với mock repository** chỉ xác minh method được gọi; nó không chứng minh JDBC connection, transaction manager và database rollback đúng. Để kiểm tra atomicity cần integration test với database và transaction infrastructure phù hợp.
+A **unit test with mocked repositories** only verifies method calls; it does not prove JDBC connections, the transaction manager, and database rollback work. Testing atomicity requires integration tests with real database and transaction infrastructure.
 
-Đoạn này mô tả phương pháp kiểm tra, không yêu cầu chạy test trong bước viết Markdown.
+This section describes verification methodology and does not require executing tests while authoring Markdown.
 
-## 29. Bài tập tình huống
+## 29. Scenario Exercises
 
-**1. Hai `executeUpdate` liên tiếp có tự nằm trong một transaction không?**
+**1. Do two consecutive `executeUpdate` calls automatically share one transaction?**
 
-Không. Chúng có cùng transaction hay không phụ thuộc connection auto-commit và transaction owner. Với autoCommit true, mỗi statement thường được commit riêng.
+No. Sharing a transaction depends on connection auto-commit and the transaction owner. With `autoCommit = true`, each statement normally commits separately.
 
-**2. Trừ tiền đã auto-commit, sau đó cộng tiền lỗi. Gọi rollback có cứu được không?**
+**2. A debit auto-committed, then the credit failed. Can calling `rollback()` save it?**
 
-Không, vì thao tác trừ tiền đã được commit. Cần một transaction bao quanh cả hai từ đầu.
+No, because the debit already committed. You need one transaction wrapping both from the start.
 
-**3. `setAutoCommit(false)` rồi đổi về true mà không commit/rollback có an toàn không?**
+**3. Is `setAutoCommit(false)` followed by switching back to `true` without commit/rollback safe?**
 
-Không. Việc đổi mode có thể commit transaction đang hoạt động. Phải kết thúc transaction đúng chủ đích trước khi phục hồi cấu hình connection.
+No. Changing modes can commit the active transaction. End the transaction intentionally before restoring connection settings.
 
-**4. Gọi `em.flush()` và không có exception nghĩa dữ liệu đã commit chưa?**
+**4. If `em.flush()` runs with no exception, has data committed?**
 
-Chưa chắc. Flush có thể gửi SQL nhưng transaction vẫn có thể rollback.
+Not necessarily. Flush may send SQL while the transaction can still roll back.
 
-**5. Một method service gọi ba repository nhưng không có `@Transactional`. Có atomicity chung không?**
+**5. A service method calls three repositories without `@Transactional`. Is there shared atomicity?**
 
-Không được bảo đảm. Cần boundary ở tầng nghiệp vụ hoặc transaction API phù hợp.
+Not guaranteed. You need a boundary at the business layer or appropriate transaction API.
 
-**6. Tại sao `@Transactional` trên method được gọi bởi `this` đôi khi không hiệu lực?**
+**6. Why does `@Transactional` on a method called via `this` sometimes fail to take effect?**
 
-Trong Spring proxy mode, lời gọi nội bộ không đi qua proxy transaction nên interceptor có thể không mở transaction như kỳ vọng.
+In Spring proxy mode, internal calls bypass the transaction proxy so the interceptor may not open the expected transaction.
 
-**7. Transaction read-only có ích cho hai SELECT không?**
+**7. Is a read-only transaction useful for two SELECTs?**
 
-Có thể. Nếu cần một snapshot nhất quán theo isolation của DB, boundary cho một nhóm query read-only vẫn quan trọng.
+Possibly. When a consistent snapshot per DB isolation is required, a boundary for a group of read-only queries still matters.
 
-**8. `SELECT ... FOR UPDATE` rồi UPDATE ở một statement khác khi autoCommit true giữ lock được không?**
+**8. Can `SELECT ... FOR UPDATE` followed by an UPDATE in a separate statement hold locks when `autoCommit = true`?**
 
-Không nên kỳ vọng. Lock của statement đầu có thể được giải phóng khi transaction auto-commit của statement đó kết thúc.
+Do not expect it to. The first statement's lock may be released as soon as its auto-commit transaction ends.
 
-**9. `@Transactional(REQUIRES_NEW)` bên trong outer transaction có luôn rollback khi outer rollback không?**
+**9. Does `@Transactional(REQUIRES_NEW)` inside an outer transaction always roll back when the outer rolls back?**
 
-Không. Transaction trong có thể commit độc lập khi propagation hoạt động như thiết kế.
+No. The inner transaction can commit independently when propagation works as designed.
 
-**10. Vì sao không gọi `setAutoCommit(false)` trực tiếp trong repository Spring JPA?**
+**10. Why shouldn't you call `setAutoCommit(false)` directly inside a Spring JPA repository?**
 
-Vì JDBC Connection đã do Hibernate/transaction manager quản lý. Boundary phải khai báo qua transaction API của framework.
+Because the JDBC `Connection` is already managed by Hibernate/the transaction manager. Declare boundaries through the framework's transaction API.
 
-**11. Tắt auto-commit có ngăn mọi lỗi concurrency không?**
+**11. Does disabling auto-commit prevent all concurrency bugs?**
 
-Không. Vẫn cần isolation, locking, unique constraint, versioning hoặc conditional updates theo nghiệp vụ.
+No. You still need isolation, locking, unique constraints, versioning, or conditional updates per business needs.
 
-**12. Database rollback có thu hồi email đã gửi không?**
+**12. Does a database rollback recall a sent email?**
 
-Không. Email không thuộc local JDBC transaction; cân nhắc outbox và retry/đối soát.
+No. Email is outside the local JDBC transaction; consider outbox and retries/reconciliation.
 
-**13. Chỉ sửa một cột bằng một SQL độc lập có bắt buộc manual transaction không?**
+**13. Does modifying a single column with one standalone SQL statement strictly require a manual transaction?**
 
-Không nhất thiết trong JDBC thuần; một statement auto-commit có thể phù hợp nếu nghiệp vụ thật sự chỉ gồm statement đó và không có yêu cầu isolation/atomicity rộng hơn.
+Not necessarily in plain JDBC; a single auto-commit statement can be fine if the entire operation is truly just that statement with no broader isolation/atomicity needs.
 
-**14. Bật `hibernate.connection.provider_disables_autocommit=true` nhưng pool trả connection autoCommit true có sao không?**
+**14. Does enabling `hibernate.connection.provider_disables_autocommit=true` when the pool returns `autoCommit = true` connections cause problems?**
 
-Có. Hibernate có thể không điều chỉnh mode và các statement tự commit trái kỳ vọng. Đây là rủi ro tính toàn vẹn dữ liệu.
+Yes. Hibernate may skip mode adjustments and statements will auto-commit unexpectedly. This is a data integrity risk.
 
-## 30. Quy trình quyết định ranh giới transaction
+## 30. Transaction Boundary Decision Process
 
 ~~~mermaid
 flowchart TD
-    A["Một workflow cần truy cập database"] --> B{"Nhiều thao tác phải cùng thành công?"}
-    B -- "Có" --> C["Chọn một transaction nghiệp vụ"]
-    B -- "Không" --> D{"Có cần snapshot hoặc lock qua nhiều SQL?"}
-    D -- "Có" --> C
-    D -- "Không" --> E["Statement riêng có thể phù hợp; giữ DB constraints"]
-    C --> F{"Ai quản lý transaction?"}
-    F -- "JDBC thuần" --> G["setAutoCommit(false), commit, rollback"]
-    F -- "JPA resource-local" --> H["EntityTransaction"]
-    F -- "Hibernate native" --> I["Session Transaction"]
+    A["Workflow needs database access"] --> B{"Must multiple operations succeed together?"}
+    B -- "Yes" --> C["Choose one business transaction"]
+    B -- "No" --> D{"Need snapshot or lock across multiple SQLs?"}
+    D -- "Yes" --> C
+    D -- "No" --> E["Standalone statement may fit; keep DB constraints"]
+    C --> F{"Who manages the transaction?"}
+    F -- "Plain JDBC" --> G["setAutoCommit(false), commit, rollback"]
+    F -- "Resource-local JPA" --> H["EntityTransaction"]
+    F -- "Native Hibernate" --> I["Session Transaction"]
     F -- "Spring / JTA" --> J["@Transactional / transaction manager"]
-    G --> K["Kiểm tra isolation, rollback và connection cleanup"]
+    G --> K["Verify isolation, rollback, and connection cleanup"]
     H --> K
     I --> K
     J --> K
-    K --> L["Giữ boundary vừa đủ, kiểm tra cả lỗi và thành công"]
+    K --> L["Keep boundary just wide enough; test both failure and success"]
 ~~~
 
-Mỗi nhánh chọn một **chủ thể quản lý transaction**. Không phối hợp bằng cách vừa gọi `@Transactional`, vừa tự `setAutoCommit(false)` trên JDBC connection của Hibernate, vừa tự `commit()` ngoài framework.
+Each branch selects one **transaction manager owner**. Never mix `@Transactional`, manual `setAutoCommit(false)` on Hibernate's JDBC connection, and manual `commit()` outside the framework.
 
-## 31. Tổng kết
+## 31. Summary
 
-**JDBC auto-commit quyết định cách những statement SQL được xác nhận trên một Connection.** Khi auto-commit bật, một statement hoàn thành thường được commit như một transaction riêng. Nhiều statement Java nối tiếp nhau **không mặc nhiên có atomicity cho toàn bộ nghiệp vụ**. Khi auto-commit tắt, ứng dụng chịu trách nhiệm commit/rollback rõ ràng.
+**JDBC auto-commit governs how SQL statements are confirmed on a `Connection`.** When auto-commit is enabled, each completed statement generally commits as its own transaction. Consecutive Java statements **do not automatically possess atomicity for the whole business operation**. When auto-commit is disabled, the application is responsible for explicit commit/rollback.
 
-Trong JPA/Hibernate, **dirty checking** quyết định managed entity nào thay đổi, **flush** gửi SQL cần thiết, và **transaction commit/rollback** quyết định thay đổi có được xác nhận hay hủy. Spring `@Transactional`, JPA `EntityTransaction` hoặc Hibernate `Transaction` phải được dùng nhất quán với cơ chế quản lý connection hiện tại.
+In JPA/Hibernate, **dirty checking** determines which managed entities changed, **flush** sends the necessary SQL, and **transaction commit/rollback** determines whether changes are confirmed or cancelled. Spring `@Transactional`, JPA `EntityTransaction`, or Hibernate `Transaction` must be used consistently with the active connection management mechanism.
 
-Các nguyên tắc cần nhớ:
+Principles to remember:
 
-1. **Chọn transaction boundary theo đơn vị nghiệp vụ**, không chỉ theo một method repository hoặc một câu SQL.
-2. **Auto-commit true có thể làm workflow nhiều bước commit một phần**.
-3. **Auto-commit false không đủ nếu rollback/exception handling sai**.
-4. **Đổi auto-commit mode giữa transaction có thể dẫn tới commit**, nên cần kết thúc transaction trước khi reset connection.
-5. **Connection pool không thay thế transaction manager**.
-6. **Flush không phải commit**, SQL đã phát vẫn có thể rollback.
-7. **Atomicity khác isolation**; concurrency cần giải pháp riêng.
-8. **Không giữ transaction quá dài**, nhưng cũng không chia quá nhỏ làm mất tính nguyên tử.
-9. **HTTP, email và message không tự rollback** cùng database.
-10. **Kiểm chứng bằng tình huống lỗi**, không chỉ bằng log SQL thành công.
+1. **Choose transaction boundaries by business unit**, not merely per repository method or SQL statement.
+2. **Auto-commit true can cause multi-step workflows to partially commit**.
+3. **Auto-commit false is insufficient if rollback/exception handling is broken**.
+4. **Switching auto-commit mode mid-transaction can trigger commit**, so finish the transaction before resetting the connection.
+5. **A connection pool does not replace a transaction manager**.
+6. **Flush is not commit**; emitted SQL can still roll back.
+7. **Atomicity differs from isolation**; concurrency requires dedicated solutions.
+8. **Avoid overly long transactions**, yet do not slice them so small that atomicity is lost.
+9. **HTTP, emails, and messages do not automatically roll back** alongside the database.
+10. **Verify with failure scenarios**, not merely successful SQL logs.
 
-Khi xác định rõ **giao dịch bắt đầu ở đâu, bước nào phải cùng commit, ai rollback và ai quản lý JDBC Connection**, ứng dụng JDBC/JPA/Hibernate mới có thể bảo vệ tính nhất quán của một nghiệp vụ hoàn chỉnh thay vì chỉ của từng câu SQL riêng lẻ.
+Only when you clearly define **where the transaction begins, which steps must commit together, who rolls back, and who manages the JDBC `Connection`**, can a JDBC/JPA/Hibernate application safeguard the consistency of an entire business operation rather than just individual SQL statements.

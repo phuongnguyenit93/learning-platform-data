@@ -1,116 +1,116 @@
-# Thiết kế phương thức nghiệp vụ dựa trên trạng thái entity thực tế trong JPA
+# Designing Business Methods Based on Actual Entity State in JPA
 
-## 1. Vấn đề: entity đang ở trạng thái nào, và nghiệp vụ được phép làm gì?
+## 1. The Problem: What State Is the Entity In, and What Does the Business Allow?
 
-Khi làm việc với **Data Persistence / Relational Access / ORM / JPA**, một entity có **hai loại trạng thái khác nhau** mà người lập trình thường nhầm lẫn:
+When working with **Data Persistence / Relational Access / ORM / JPA**, an entity has **two different kinds of state** that developers often confuse:
 
-1. **Trạng thái vòng đời JPA** (*persistence lifecycle state*): đối tượng đang là **new/transient**, **managed**, **detached** hay **removed** đối với một persistence context?
-2. **Trạng thái nghiệp vụ** (*business state*): đơn hàng đang là **DRAFT**, **PLACED**, **PAID** hay **CANCELLED**, và những hành động nào được phép?
+1. **JPA lifecycle state** (*persistence lifecycle state*): is the object **new/transient**, **managed**, **detached**, or **removed** with respect to a persistence context?
+2. **Business state**: is the order **DRAFT**, **PLACED**, **PAID**, or **CANCELLED**, and which actions are permitted?
 
-Hai loại trạng thái này độc lập về khái niệm. Một đơn hàng có `status = PLACED` có thể đang **managed** trong transaction hiện tại, **detached** sau khi entity manager đóng, hoặc vừa được truy xuất lại trong một persistence context khác. Ngược lại, một entity đang **managed** không có nghĩa nghiệp vụ cho phép người dùng sửa, xác nhận hay hủy nó.
+These two kinds of state are conceptually independent. An order with `status = PLACED` can be **managed** in the current transaction, **detached** after the entity manager closes, or freshly retrieved in another persistence context. Conversely, an entity being **managed** does not mean business rules allow the user to edit, confirm, or cancel it.
 
-Ví dụ:
+Example:
 
 ```text
-                  Trạng thái vòng đời JPA
+                   JPA Lifecycle State
         +------------+----------+----------+---------+
         | New        | Managed  | Detached | Removed |
         +------------+----------+----------+---------+
                 ^          ^          ^          ^
                 |          |          |          |
-   Trạng thái   | DRAFT    | DRAFT    | DRAFT    | DRAFT
-   nghiệp vụ    | PLACED   | PLACED   | PLACED   | PLACED
+   Business     | DRAFT    | DRAFT    | DRAFT    | DRAFT
+   state        | PLACED   | PLACED   | PLACED   | PLACED
                 | PAID     | PAID     | PAID     | PAID
                 | CANCELLED| CANCELLED| CANCELLED| CANCELLED
 ```
 
-Sơ đồ chỉ minh họa rằng **hai chiều thông tin khác nhau**, không có nghĩa mọi tổ hợp đều là một thao tác hợp lệ trong ứng dụng.
+The diagram only illustrates that these are **two different dimensions of information**, not that every combination is a valid operation in an application.
 
-Giả sử đối tượng đơn hàng có phương thức:
+Suppose an order object has a method:
 
 ```java
 order.place();
 ```
 
-Một thiết kế tốt phải trả lời đồng thời:
+A good design must answer simultaneously:
 
-- **Theo nghiệp vụ:** chỉ đơn ở `DRAFT`, đã có dòng hàng hợp lệ mới được đặt.
-- **Theo JPA:** nếu muốn trạng thái mới được lưu, object phải được persist trong một transaction phù hợp, hoặc đang là managed entity được provider dirty checking.
-- **Theo dữ liệu thực tế:** đơn có bị người khác hủy/đặt trước đó không? Có cơ chế phát hiện state cũ và xung đột cập nhật không?
-- **Theo quyền truy cập:** người yêu cầu có được phép đặt đơn hàng này không? Điều này thường do service/application layer kiểm soát trước khi gọi domain method.
+- **Per business rules:** only an order in `DRAFT` with valid order lines can be placed.
+- **Per JPA:** if the new state needs to be saved, the object must be persisted in an appropriate transaction, or be a managed entity dirty-checked by the provider.
+- **Per actual data:** did someone else cancel or place the order already? Is there a mechanism to detect stale state and update conflicts?
+- **Per permissions:** is the requester allowed to place this order? This is usually enforced by the service/application layer before calling the domain method.
 
-Mục tiêu không phải biến entity thành một tập setter tùy ý, mà là xây dựng **phương thức nghiệp vụ thể hiện hành động thật**, kiểm tra invariant và được gọi trong một vòng đời persistence được tổ chức rõ ràng.
+The goal is not to turn entities into arbitrary bags of setters, but to build **business methods expressing real actions**, enforcing invariants, and invoked within a clearly organized persistence lifecycle.
 
-## 2. Ôn lại bốn trạng thái vòng đời entity trong JPA
+## 2. Reviewing the Four Entity Lifecycle States in JPA
 
-### 2.1. New / transient
+### 2.1. New / Transient
 
-Entity **new** là object Java chưa được quản lý trong một persistence context:
+A **new** entity is a Java object not yet managed in a persistence context:
 
 ```java
 PurchaseOrder order = new PurchaseOrder(customerId);
 ```
 
-Lúc này, object có thể đã có `status = DRAFT` và danh sách dòng hàng, nhưng **JPA chưa theo dõi** các thay đổi của nó. Gọi một domain method trên new entity hoàn toàn có thể hợp lệ:
+At this point, the object may already have `status = DRAFT` and a list of order lines, yet **JPA is not tracking** its changes yet. Calling a domain method on a new entity can be completely valid:
 
 ```java
 order.addLine("BOOK-001", 2, new BigDecimal("120000.00"));
 ```
 
-Tuy nhiên, không có dữ liệu nào được tự động ghi vào database chỉ vì object Java đã thay đổi.
+However, no data is automatically written to the database just because the Java object changed.
 
 ### 2.2. Managed
 
-Sau khi persist hoặc tìm trong một persistence context thích hợp:
+After persisting or finding within an appropriate persistence context:
 
 ```java
 em.persist(order);
-// Hoặc:
+// Or:
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 ```
 
-entity có thể ở trạng thái **managed**. Provider theo dõi state để đồng bộ thay đổi với database theo cơ chế *dirty checking* khi flush/commit.
+the entity can be in the **managed** state. The provider tracks state to synchronize changes to the database via *dirty checking* at flush/commit.
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 order.place();
 
-// Không nhất thiết phải gọi em.merge(order).
-// Provider có thể tự phát hiện status thay đổi khi flush/commit.
+// Not necessarily required to call em.merge(order).
+// The provider can detect status changed at flush/commit.
 ```
 
-Điều này chỉ đúng khi operation thực hiện trong context/transaction phù hợp. Một managed entity ngoài transaction không có nghĩa bất kỳ thay đổi nào cũng đã được commit.
+This only holds when the operation executes inside an appropriate context/transaction. Being a managed entity outside a transaction does not mean any change has been committed.
 
 ### 2.3. Detached
 
-Entity **detached** có identity của một entity đã tồn tại nhưng không còn được quản lý trong context đang sử dụng. Ví dụ:
+A **detached** entity has the identity of an existing entity yet is no longer managed in the context currently in use. Example:
 
 ```java
 EntityManager em = emf.createEntityManager();
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 em.close();
 
-// order là object Java còn tồn tại,
-// nhưng không còn được entity manager vừa đóng quản lý.
-order.cancel("Khách yêu cầu hủy");
+// order is still a living Java object,
+// yet no longer managed by the closed entity manager.
+order.cancel("Customer requested cancellation");
 ```
 
-Gọi `cancel()` có thể đổi `status` trong object Java, nhưng không tự ghi vào database. Đây là tình huống dễ gây lỗi nếu ứng dụng giữ entity trong HTTP session, cache tự tạo hoặc truyền entity ra nhiều tầng rồi giả định mọi sửa đổi đều được JPA lưu.
+Calling `cancel()` can change `status` on the Java object, yet does not automatically write to the database. This easily causes bugs if an application stores entities in an HTTP session, a custom cache, or passes entities across layers assuming every edit is saved by JPA.
 
 ### 2.4. Removed
 
-Khi một managed entity được đánh dấu xóa:
+When a managed entity is marked for deletion:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 em.remove(order);
 ```
 
-Nó bước vào trạng thái **removed** theo vòng đời persistence. SQL `DELETE` thường được thực thi khi đồng bộ thay đổi, tùy transaction và provider.
+It enters the **removed** state in the persistence lifecycle. SQL `DELETE` is usually executed when synchronizing changes, depending on transaction and provider.
 
-**Removed không đồng nghĩa với `status = CANCELLED`.** Hủy đơn hàng thường là một **chuyển trạng thái nghiệp vụ**, vẫn cần giữ record để audit hoặc tra cứu. `em.remove()` là yêu cầu xóa dữ liệu thực thể khỏi persistence store; đây là quyết định khác.
+**Removed is not synonymous with `status = CANCELLED`.** Canceling an order is usually a **business state transition** where the record must still be kept for auditing or lookup. `em.remove()` requests deleting the entity data from the persistence store; that is a different decision.
 
-### 2.5. Sơ đồ vòng đời cơ bản
+### 2.5. Basic Lifecycle Diagram
 
 ```text
  new / transient
@@ -122,54 +122,54 @@ Nó bước vào trạng thái **removed** theo vòng đời persistence. SQL `D
        |                              | flush / commit -> DELETE SQL
        |
        | em.detach(entity) / em.clear()
-       | em.close() / context kết thúc
+       | em.close() / context ends
        v
     detached
        |
        | em.merge(detached)
-       |   -> trả về managed instance
-       |      (không tự đổi detached thành managed)
+       |   -> returns managed instance
+       |      (does not turn detached itself into managed)
        v
-    managed instance mới hoặc hiện có trong context
+    new or existing managed instance in context
 ```
 
-Sơ đồ là mô hình học tập đơn giản. Thời điểm SQL thực hiện, cách provider tạo identifier, xử lý rollback và lifecycle trong container còn phụ thuộc transaction/context thực tế.
+The diagram is a simplified learning model. SQL execution timing, how providers generate identifiers, rollback handling, and container lifecycles also depend on the actual transaction/context.
 
-## 3. Đừng dùng `id != null` để suy ra một entity đang managed
+## 3. Do Not Use `id != null` to Infer an Entity Is Managed
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 public void saveOrder(PurchaseOrder order) {
     if (order.getId() == null) {
         em.persist(order);
     } else {
-        // Giả định có ID nghĩa là đang managed.
+        // Assumes having an ID means it is managed.
         order.place();
     }
 }
 ```
 
-Sai ở chỗ **identity và trạng thái managed là hai khái niệm khác nhau**:
+It is wrong because **identity and managed status are two distinct concepts**:
 
-- Entity mới có thể sử dụng **ID do ứng dụng gán** nên `id != null` dù chưa được persist.
-- Entity đã persist có thể đã **detached** nên vẫn `id != null` nhưng thay đổi không được theo dõi.
-- Entity dùng khóa sinh tự động có thể chưa có ID ngay trước thời điểm provider cấp khóa.
-- Một object từ bên ngoài có `id` trùng với row tồn tại không có nghĩa nó được quản lý hoặc phản ánh dữ liệu hiện hành.
+- A new entity can use an **application-assigned ID**, so `id != null` even before being persisted.
+- A persisted entity can be **detached**, so it still has `id != null` yet changes are not tracked.
+- An entity using auto-generated keys may not have an ID right before the provider allocates the key.
+- An external object with an `id` matching an existing row does not mean it is managed or reflects current data.
 
-Khi cần kiểm tra chính xác một object có đang được **EntityManager cụ thể** quản lý hay không, JPA cung cấp:
+When you need to check accurately whether an object is managed by a **specific EntityManager**, JPA provides:
 
 ```java
 boolean managedByThisContext = em.contains(order);
 ```
 
-`em.contains(order)` kiểm tra quan hệ với **persistence context đang dùng**, không phải một phép hỏi toàn cục “đối tượng này đã từng được lưu chưa”. Nếu trả `false`, object có thể là new, detached hoặc thuộc tình huống khác; chỉ từ kết quả false không phân biệt được toàn bộ vòng đời.
+`em.contains(order)` checks the relationship with the **current persistence context**, not a global question of "has this object ever been saved?". If it returns `false`, the object may be new, detached, or in another situation; a false result alone does not distinguish the full lifecycle.
 
-Trong thiết kế nghiệp vụ, thường tốt hơn là **service bảo đảm entity được tìm và thao tác trong transaction**, thay vì cho domain method tự hỏi một `EntityManager` xem mình có managed hay không.
+In business design, it is usually better for the **service to ensure the entity is fetched and operated on inside a transaction**, rather than having domain methods ask an `EntityManager` whether they are managed.
 
-## 4. Phân biệt lifecycle state với business state
+## 4. Distinguishing Lifecycle State from Business State
 
-Lấy đơn hàng làm ví dụ:
+Take an order as an example:
 
 ```java
 public enum OrderStatus {
@@ -180,44 +180,44 @@ public enum OrderStatus {
 }
 ```
 
-Trạng thái nghiệp vụ diễn đạt các quy tắc:
+Business status expresses rules:
 
-- `DRAFT`: được thêm/sửa dòng hàng, chưa đặt chính thức.
-- `PLACED`: đã đặt, không được tự ý thêm dòng, đang chờ thanh toán.
-- `PAID`: đã thanh toán; không thể dùng thao tác hủy đơn thông thường để đảo ngược giao dịch tài chính.
-- `CANCELLED`: đã hủy; không được thanh toán hoặc thêm dòng.
+- `DRAFT`: order lines can be added/edited, not yet formally placed.
+- `PLACED`: placed, lines cannot be arbitrarily added, awaiting payment.
+- `PAID`: paid; cannot use normal order cancellation to reverse a financial transaction.
+- `CANCELLED`: canceled; cannot be paid or have lines added.
 
-Chính cùng một entity có thể trải qua các trạng thái JPA:
+The exact same entity can pass through JPA states:
 
-| Tình huống | Lifecycle JPA | Business status |
+| Scenario | JPA Lifecycle | Business Status |
 |---|---|---|
 | `new PurchaseOrder(...)` | New | DRAFT |
-| `em.persist(order)` trong transaction | Managed | DRAFT |
-| `order.place()` trên managed entity | Managed | PLACED |
-| Đóng entity manager sau commit | Detached | PLACED |
-| Entity manager mới `find(id)` | Managed trong context mới | PLACED |
-| `order.markPaid(...)` và commit | Managed khi thao tác | PAID |
-| Đóng context | Detached | PAID |
-| `em.remove(order)` | Removed | Có thể vẫn PAID trong object Java, nhưng được đánh dấu xóa |
+| `em.persist(order)` in transaction | Managed | DRAFT |
+| `order.place()` on managed entity | Managed | PLACED |
+| Closing entity manager after commit | Detached | PLACED |
+| New entity manager `find(id)` | Managed in new context | PLACED |
+| `order.markPaid(...)` and commit | Managed during operation | PAID |
+| Closing context | Detached | PAID |
+| `em.remove(order)` | Removed | May still be PAID in Java object, yet marked for deletion |
 
-Không nên thiết kế như sau:
+Do not design like this:
 
 ```java
-// Sai: xét lifecycle bằng enum nghiệp vụ.
+// Wrong: inferring lifecycle from business enum.
 if (order.getStatus() == OrderStatus.DRAFT) {
-    // Kết luận order chưa persist.
+    // Concluding order is not persisted yet.
 }
 ```
 
-Một đơn `DRAFT` hoàn toàn có thể đã lưu trong database. Tương tự, `PLACED` không tự bảo đảm entity hiện đang managed.
+A `DRAFT` order can perfectly well already be saved in the database. Similarly, `PLACED` does not guarantee the entity is currently managed.
 
-**Quy tắc thiết kế:** phương thức domain quyết định **chuyển trạng thái nghiệp vụ**; application service/repository và transaction manager quyết định **cách thao tác đúng vòng đời JPA**.
+**Design rule:** domain methods govern **business state transitions**; application services/repositories and transaction managers govern **how to operate properly within the JPA lifecycle**.
 
-## 5. Thiết kế phương thức thể hiện hành động, không phơi bày setter trạng thái
+## 5. Designing Action-Oriented Methods Rather Than Exposing Status Setters
 
-### 5.1. Setter công khai tạo đường tắt phá vỡ invariant
+### 5.1. Public Setters Create Shortcuts That Break Invariants
 
-Thiết kế yếu:
+Weak design:
 
 ```java
 @Entity
@@ -231,17 +231,17 @@ public class PurchaseOrder {
 }
 ```
 
-Bất kỳ code nào cũng có thể:
+Any code can call:
 
 ```java
 order.setStatus(OrderStatus.PAID);
 ```
 
-ngay cả khi đơn chưa được đặt, không có sản phẩm hoặc chưa thanh toán. Setter không cho biết **vì sao** trạng thái thay đổi và không bảo vệ **điều kiện chuyển trạng thái**.
+even when the order has not been placed, has no products, or has not been paid. A setter does not explain **why** status changed and does not protect **transition preconditions**.
 
-### 5.2. Phương thức nghiệp vụ có tên rõ ý định
+### 5.2. Business Methods with Intention-Revealing Names
 
-Thiết kế tốt hơn:
+Better design:
 
 ```java
 order.addLine(...);
@@ -250,33 +250,33 @@ order.markPaid(paymentReference);
 order.cancel(reason);
 ```
 
-Mỗi phương thức được kỳ vọng:
+Each method is expected to:
 
-1. Kiểm tra trạng thái hiện tại có cho phép hành động không.
-2. Kiểm tra dữ liệu đầu vào, invariant và điều kiện nghiệp vụ thuộc trách nhiệm entity.
-3. Thay đổi những thuộc tính cần thiết trong **một đơn vị nhất quán**.
-4. Không tùy tiện kết nối database hoặc gọi hệ thống ngoài từ entity.
-5. Không cho code ngoài “đi đường tắt” bằng setter tùy ý.
+1. Check whether the current state allows the action.
+2. Validate inputs, invariants, and business preconditions within the entity's responsibility.
+3. Update all necessary attributes in **one consistent unit**.
+4. Not arbitrarily connect to the database or call external systems from the entity.
+5. Prevent external code from taking "shortcuts" via arbitrary setters.
 
-Bảng chuyển trạng thái:
+State transition table:
 
-| Trạng thái hiện tại | Hành động | Trạng thái mới | Điều kiện |
+| Current Status | Action | New Status | Condition |
 |---|---|---|---|
-| DRAFT | `addLine` | DRAFT | SKU hợp lệ, số lượng dương, đơn giá hợp lệ. |
-| DRAFT | `place` | PLACED | Có ít nhất một dòng hàng. |
-| PLACED | `markPaid` | PAID | Giao dịch thanh toán đã được xác minh ở service. |
-| DRAFT | `cancel` | CANCELLED | Có lý do hủy hợp lệ. |
-| PLACED | `cancel` | CANCELLED | Nghiệp vụ cho phép hủy trước khi thanh toán. |
-| PAID | `markPaid` cùng mã giao dịch | PAID | Có thể được coi là gọi lặp idempotent. |
-| PAID | `cancel` | **Không hợp lệ** | Cần quy trình hoàn tiền riêng. |
-| CANCELLED | `markPaid` | **Không hợp lệ** | Đơn đã hủy. |
-| PLACED / PAID / CANCELLED | `addLine` | **Không hợp lệ** | Đơn không còn ở DRAFT. |
+| DRAFT | `addLine` | DRAFT | Valid SKU, positive quantity, valid unit price. |
+| DRAFT | `place` | PLACED | At least one order line. |
+| PLACED | `markPaid` | PAID | Payment transaction verified by service. |
+| DRAFT | `cancel` | CANCELLED | Valid cancellation reason. |
+| PLACED | `cancel` | CANCELLED | Business rules allow canceling before payment. |
+| PAID | `markPaid` with same transaction reference | PAID | Can be treated as an idempotent repeat call. |
+| PAID | `cancel` | **Invalid** | Requires separate refund workflow. |
+| CANCELLED | `markPaid` | **Invalid** | Order already canceled. |
+| PLACED / PAID / CANCELLED | `addLine` | **Invalid** | Order is no longer in DRAFT. |
 
-Bảng này là **quy tắc mẫu của hệ thống ví dụ**, không phải JPA tự quy định. Domain khác có thể chọn transition khác, nhưng phải thể hiện chúng nhất quán.
+This table shows **sample rules for the example system**, not rules enforced by JPA itself. Another domain may pick different transitions, yet must express them consistently.
 
-## 6. Entity minh họa: `PurchaseOrder` kiểm soát invariant
+## 6. Illustrative Entity: `PurchaseOrder` Enforcing Invariants
 
-### 6.1. Định nghĩa trạng thái
+### 6.1. Defining Status
 
 ```java
 package com.example.orders;
@@ -289,9 +289,9 @@ public enum OrderStatus {
 }
 ```
 
-Enum thể hiện trạng thái nghiệp vụ, lưu bằng tên với `@Enumerated(EnumType.STRING)` để tránh phụ thuộc thứ tự khai báo enum.
+The enum expresses business status, stored by name with `@Enumerated(EnumType.STRING)` to avoid depending on enum declaration ordinal order.
 
-### 6.2. Entity `PurchaseOrder`
+### 6.2. `PurchaseOrder` Entity
 
 ```java
 package com.example.orders;
@@ -349,7 +349,7 @@ public class PurchaseOrder {
     private List<PurchaseOrderLine> lines = new ArrayList<>();
 
     protected PurchaseOrder() {
-        // Constructor không tham số dành cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public PurchaseOrder(Long customerId) {
@@ -388,7 +388,7 @@ public class PurchaseOrder {
             int quantity,
             BigDecimal unitPrice
     ) {
-        requireStatus(OrderStatus.DRAFT, "thêm dòng hàng");
+        requireStatus(OrderStatus.DRAFT, "add order line");
         lines.add(new PurchaseOrderLine(
                 this, sku, quantity, unitPrice
         ));
@@ -401,11 +401,11 @@ public class PurchaseOrder {
     }
 
     public void place() {
-        requireStatus(OrderStatus.DRAFT, "đặt đơn");
+        requireStatus(OrderStatus.DRAFT, "place order");
 
         if (lines.isEmpty()) {
             throw new IllegalStateException(
-                "Không thể đặt đơn khi chưa có dòng hàng"
+                "Cannot place an order without order lines"
             );
         }
 
@@ -413,32 +413,32 @@ public class PurchaseOrder {
     }
 
     /**
-     * Chỉ gọi sau khi application service đã xác minh
-     * giao dịch thanh toán với nguồn đáng tin cậy.
+     * Only call after the application service has verified
+     * the payment transaction with a trusted source.
      *
-     * @return true nếu lần này chuyển trạng thái sang PAID,
-     *         false nếu cùng paymentReference đã ghi nhận.
+     * @return true if this call transitioned status to PAID,
+     *         false if the same paymentReference was already recorded.
      */
     public boolean markPaid(String reference) {
         if (reference == null || reference.isBlank()) {
             throw new IllegalArgumentException(
-                "Mã giao dịch thanh toán không hợp lệ"
+                "Invalid payment transaction reference"
             );
         }
 
         String normalized = reference.trim();
 
-        // Webhook có thể được gửi lại: không nhân đôi hiệu ứng.
+        // Webhook may be redelivered: do not duplicate effects.
         if (status == OrderStatus.PAID) {
             if (normalized.equals(paymentReference)) {
                 return false;
             }
             throw new IllegalStateException(
-                "Đơn đã được thanh toán bằng giao dịch khác"
+                "Order was already paid by another transaction"
             );
         }
 
-        requireStatus(OrderStatus.PLACED, "ghi nhận thanh toán");
+        requireStatus(OrderStatus.PLACED, "record payment");
 
         paymentReference = normalized;
         status = OrderStatus.PAID;
@@ -448,14 +448,14 @@ public class PurchaseOrder {
     public void cancel(String reason) {
         if (reason == null || reason.isBlank()) {
             throw new IllegalArgumentException(
-                "Cần cung cấp lý do hủy đơn"
+                "Cancellation reason is required"
             );
         }
 
         if (status != OrderStatus.DRAFT
                 && status != OrderStatus.PLACED) {
             throw new IllegalStateException(
-                "Không thể hủy đơn ở trạng thái " + status
+                "Cannot cancel order in status " + status
             );
         }
 
@@ -469,27 +469,27 @@ public class PurchaseOrder {
     ) {
         if (status != expected) {
             throw new IllegalStateException(
-                "Không thể " + action + " khi đơn đang ở " + status
+                "Cannot " + action + " when order is in " + status
             );
         }
     }
 }
 ```
 
-Phân tích thiết kế:
+Design analysis:
 
-- **Constructor tạo state khởi đầu hợp lệ:** `DRAFT`.
-- **Không có `setStatus(...)` công khai:** không thể đổi thành `PAID` chỉ vì một controller gán enum.
-- **`place()` kiểm tra invariant:** phải ở `DRAFT` và có dòng hàng.
-- **`markPaid(...)` tách khỏi xác minh thanh toán bên ngoài:** entity chỉ ghi nhận một giao dịch đã được service xác nhận.
-- **`cancel(...)` có điều kiện theo state:** không hủy thẳng đơn đã thanh toán.
-- **`@Version`** giúp provider phát hiện các cập nhật entity dựa trên phiên bản cũ.
-- **`@OneToMany`** biểu diễn dòng hàng có vòng đời phụ thuộc đơn trong mô hình mẫu.
-- **`getLines()`** trả một view không sửa trực tiếp; các thay đổi được buộc đi qua domain method.
+- **Constructor sets a valid initial state:** `DRAFT`.
+- **No public `setStatus(...)`:** cannot switch to `PAID` merely because a controller assigned an enum.
+- **`place()` checks invariants:** must be `DRAFT` and have lines.
+- **`markPaid(...)` separates external payment verification:** entity only records a transaction already confirmed by the service.
+- **`cancel(...)` enforces state preconditions:** cannot cancel a paid order directly.
+- **`@Version`** helps the provider detect entity updates based on stale versions.
+- **`@OneToMany`** models order lines whose lifecycle belongs to the order in the sample model.
+- **`getLines()`** returns an unmodifiable view; edits are forced through domain methods.
 
-`@Column(unique = true)` trên `payment_reference` chỉ giúp thể hiện unique constraint khi sinh schema; ở database production cần migration bảo đảm constraint thực tế và làm rõ cách UNIQUE xử lý NULL. Nó không thay cho quy tắc idempotency của cổng thanh toán nếu nhiều callback/phiên ứng dụng cùng chạy.
+`@Column(unique = true)` on `payment_reference` only expresses the unique constraint during schema generation; in a production database, migrations must enforce the actual constraint and clarify how `UNIQUE` treats `NULL`. It does not substitute for payment gateway idempotency rules if multiple callbacks/app instances run concurrently.
 
-### 6.3. Entity `PurchaseOrderLine`
+### 6.3. `PurchaseOrderLine` Entity
 
 ```java
 package com.example.orders;
@@ -534,7 +534,7 @@ public class PurchaseOrderLine {
     private BigDecimal unitPrice;
 
     protected PurchaseOrderLine() {
-        // Constructor không tham số dành cho JPA.
+        // No-arg constructor for JPA.
     }
 
     PurchaseOrderLine(
@@ -546,17 +546,17 @@ public class PurchaseOrderLine {
         this.order = Objects.requireNonNull(order, "order");
 
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         if (quantity <= 0) {
             throw new IllegalArgumentException(
-                "Số lượng phải lớn hơn 0"
+                "Quantity must be greater than 0"
             );
         }
         Objects.requireNonNull(unitPrice, "unitPrice");
         if (unitPrice.signum() < 0) {
             throw new IllegalArgumentException(
-                "Đơn giá không được âm"
+                "Unit price cannot be negative"
             );
         }
 
@@ -589,21 +589,21 @@ public class PurchaseOrderLine {
 }
 ```
 
-`PurchaseOrderLine` là một entity riêng về mặt JPA vì có `@Id`, nhưng vòng đời nghiệp vụ do `PurchaseOrder` điều phối. Mã tạo dòng là **package-private** để hạn chế code bên ngoài tự sinh dòng hàng không gắn với aggregate.
+`PurchaseOrderLine` is a separate JPA entity because it has `@Id`, yet its business lifecycle is coordinated by `PurchaseOrder`. Line creation is **package-private** to restrict external code from creating unattached lines outside the aggregate.
 
-Trong mô hình ví dụ:
+In this sample model:
 
-- `PurchaseOrder.lines` là phía inverse của `@OneToMany(mappedBy = "order")`.
-- `PurchaseOrderLine.order` là phía sở hữu FK `order_id`.
-- `addLine(...)` tạo dòng mới với `order = this`, nhờ vậy hai phía object graph nhất quán ngay khi thêm.
-- `cascade = ALL` và `orphanRemoval = true` là quyết định nghiệp vụ cho aggregate này. Không nên tự sao chép cấu hình đó sang quan hệ entity có vòng đời độc lập.
-- `lineTotal()` là phép tính từ state của dòng; không truy vấn DB hoặc gọi repository.
+- `PurchaseOrder.lines` is the inverse side of `@OneToMany(mappedBy = "order")`.
+- `PurchaseOrderLine.order` is the owning side of the `order_id` FK.
+- `addLine(...)` creates a new line with `order = this`, keeping both sides of the object graph consistent immediately upon addition.
+- `cascade = ALL` and `orphanRemoval = true` are business decisions for this aggregate. Do not blindly copy that configuration to relationships between entities with independent lifecycles.
+- `lineTotal()` is a pure calculation from the line's state; it does not query the DB or call repositories.
 
-**Chú ý:** `List` trong ví dụ không khai báo `@OrderColumn` hoặc `@OrderBy`. Nếu cần lưu **thứ tự dòng ổn định sau khi tải lại từ database**, phải thiết kế thêm số thứ tự/ordering phù hợp. Việc dùng `List` riêng không phải cam kết thứ tự SQL.
+**Note:** `List` in this example does not declare `@OrderColumn` or `@OrderBy`. If **stable line order after reloading from the database** is required, design an explicit sequence number/ordering. Using `List` alone does not guarantee SQL ordering.
 
-## 7. Phương thức nghiệp vụ có thể chạy trên new entity nhưng không tự persist
+## 7. Business Methods Can Run on New Entities Without Auto-Persisting
 
-Entity mới hoàn toàn có thể áp dụng các bước hợp lệ trước khi gọi JPA:
+A new entity can run through valid steps before ever calling JPA:
 
 ```java
 PurchaseOrder order = new PurchaseOrder(123L);
@@ -624,32 +624,32 @@ System.out.println(order.totalAmount()); // 285000.00
 order.place();
 ```
 
-Lúc này:
+At this point:
 
-- `order` vẫn có thể là **new/transient**.
+- `order` can still be **new/transient**.
 - `order.getStatus() == PLACED`.
-- Chưa có SQL được phát chỉ vì gọi `place()`.
-- Nếu không gọi `em.persist(order)`, state vẫn chỉ sống trong object Java.
+- No SQL has been emitted just because `place()` was called.
+- Without calling `em.persist(order)`, the state still lives only inside the Java object.
 
-Đây là một điểm mạnh của domain method: **nó có thể bảo vệ invariant dù object chưa gắn với persistence context**.
+This is a strength of domain methods: **they protect invariants even when the object is not attached to a persistence context**.
 
-Service sau đó có thể persist aggregate mới:
+The service can then persist the new aggregate:
 
 ```java
 em.persist(order);
 ```
 
-Nếu quan hệ `@OneToMany(cascade = ALL)` được cấu hình như ví dụ và provider xử lý đúng trong transaction, các `PurchaseOrderLine` sẽ được persist cùng owner.
+If `@OneToMany(cascade = ALL)` is configured as in the example and the provider processes properly in a transaction, `PurchaseOrderLine`s will be persisted with their owner.
 
-**Không bắt buộc mọi hành động nghiệp vụ phải chạy trên entity managed.** Phải phân biệt “method kiểm tra và thay đổi object đúng theo domain” với “state được đồng bộ bền vững xuống database”. Cả hai đều cần thiết, nhưng thuộc những trách nhiệm khác nhau.
+**Business actions do not strictly require running on a managed entity.** Distinguish "a method checks and updates an object per domain rules" from "state is durably synchronized to the database". Both are needed, yet belong to different responsibilities.
 
-## 8. Phương thức nghiệp vụ trên managed entity: dirty checking và transaction
+## 8. Business Methods on Managed Entities: Dirty Checking and Transactions
 
-Khi làm việc với entity đã lưu, use case nên nạp entity vào **persistence context của đơn vị công việc hiện tại** rồi gọi hành động domain.
+When working with an already-saved entity, the use case should load the entity into the **current unit of work's persistence context** and then call the domain action.
 
-### 8.1. Đặt đơn đã tồn tại
+### 8.1. Placing an Existing Order
 
-Ví dụ JPA Java SE với transaction cục bộ:
+Java SE JPA example with a local transaction:
 
 ```java
 public void placeOrder(
@@ -669,14 +669,14 @@ public void placeOrder(
 
         if (order == null) {
             throw new IllegalArgumentException(
-                "Không tìm thấy đơn hàng"
+                "Order not found"
             );
         }
 
         order.place();
 
-        // Với managed entity, không cần em.merge(order).
-        // Dirty checking phát hiện thay đổi status.
+        // With a managed entity, no need for em.merge(order).
+        // Dirty checking detects the status change.
         tx.commit();
     } catch (RuntimeException ex) {
         if (tx.isActive()) {
@@ -689,9 +689,9 @@ public void placeOrder(
 }
 ```
 
-Các import cần thiết gồm `jakarta.persistence.EntityManager`, `EntityManagerFactory`, `EntityTransaction`.
+Required imports include `jakarta.persistence.EntityManager`, `EntityManagerFactory`, `EntityTransaction`.
 
-Luồng:
+Flow:
 
 ```text
 Service transaction
@@ -704,22 +704,22 @@ Managed PurchaseOrder
        |
        v
 order.place()
-  - status phải là DRAFT
-  - phải có dòng hàng
+  - status must be DRAFT
+  - must have order lines
   - status -> PLACED
        |
        v
 tx.commit() / flush
-  - provider phát hiện thay đổi
-  - kiểm tra version (@Version)
-  - UPDATE và commit
+  - provider detects changes
+  - checks version (@Version)
+  - UPDATE and commit
 ```
 
-Domain method **không cần nhận `EntityManager`**. Nó diễn đạt business rule; service cung cấp lifecycle/transaction boundary.
+The domain method **does not need to take an `EntityManager`**. It expresses business rules; the service supplies lifecycle/transaction boundaries.
 
-### 8.2. Không biến service thành tập lệnh setter
+### 8.2. Do Not Turn Services into Bags of Setter Calls
 
-Một service thiếu domain encapsulation thường viết:
+A service lacking domain encapsulation often writes:
 
 ```java
 if (order.getStatus() == OrderStatus.DRAFT) {
@@ -729,22 +729,22 @@ if (order.getStatus() == OrderStatus.DRAFT) {
 }
 ```
 
-Lối viết này khiến quy tắc nằm rải rác ở service, controller, job nền, listener, dẫn đến mỗi nơi hiểu một kiểu. Nếu cần đặt đơn ở nhiều entry point, một chỗ có thể quên kiểm tra dòng hàng hoặc trạng thái.
+This style scatters rules across services, controllers, background jobs, and listeners, leading each place to interpret them differently. If orders can be placed from multiple entry points, one place might forget to check lines or status.
 
-Thay bằng:
+Replace with:
 
 ```java
 order.place();
 ```
 
-Service vẫn chịu trách nhiệm quyền truy cập, giao dịch, truy vấn và tích hợp; entity tập trung invariant áp dụng được với mọi caller.
+The service remains responsible for access control, transactions, queries, and integration; the entity centralizes invariants enforced for every caller.
 
-## 9. Tại sao không nên cho entity tự gọi `persist()` hoặc `merge()`?
+## 9. Why Should Entities Not Call `persist()` or `merge()` Themselves?
 
-Một cách thiết kế phụ thuộc persistence:
+A persistence-coupled design:
 
 ```java
-// Không nên trộn cơ sở dữ liệu vào domain entity:
+// Avoid mixing database operations into domain entities:
 public void place(EntityManager em) {
     if (status != OrderStatus.DRAFT) {
         throw new IllegalStateException();
@@ -754,27 +754,27 @@ public void place(EntityManager em) {
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Entity bị ràng buộc vào JPA API và cần `EntityManager` khi kiểm tra hành động.
-- Domain method không thể dùng tự nhiên trên new entity trong unit test thuần Java.
-- `merge()` có semantics khác với “save self”, nhất là khi `this` detached.
-- Business rule và transaction boundary bị trộn vào nhau.
-- Dễ tạo các transaction rời rạc, thiếu atomicity khi một use case thay nhiều entity.
+- The entity becomes tied to the JPA API and requires an `EntityManager` just to test actions.
+- Domain methods cannot be used naturally on new entities in plain Java unit tests.
+- `merge()` has semantics different from "save self", especially when `this` is detached.
+- Business rules and transaction boundaries become tangled together.
+- Easily produces fragmented transactions lacking atomicity when a use case modifies multiple entities.
 
-Thiết kế tách trách nhiệm:
+Separation of responsibilities:
 
 ```java
-// Trong entity:
+// Inside entity:
 public void place() {
-    requireStatus(OrderStatus.DRAFT, "đặt đơn");
+    requireStatus(OrderStatus.DRAFT, "place order");
     if (lines.isEmpty()) {
-        throw new IllegalStateException("Đơn hàng trống");
+        throw new IllegalStateException("Order is empty");
     }
     status = OrderStatus.PLACED;
 }
 
-// Trong application service:
+// Inside application service:
 public void placeOrder(Long id) {
     PurchaseOrder order = em.find(PurchaseOrder.class, id);
     // Check not found, authorization, concurrency...
@@ -782,80 +782,80 @@ public void placeOrder(Long id) {
 }
 ```
 
-Phương thức nghiệp vụ không cần biết entity có đang managed hay không để **bảo vệ business invariant**. Còn application service cần biết mình đang thao tác lên object thích hợp để **thay đổi được lưu đúng cách**.
+A business method does not need to know whether the entity is managed to **protect business invariants**. Meanwhile, the application service needs to know it is operating on the right object so **changes are saved properly**.
 
-## 10. Detached entity: đừng sửa rồi mong database tự cập nhật
+## 10. Detached Entities: Do Not Edit Expecting Auto-Update to Database
 
-Giả sử một controller giữ entity sau request trước:
+Suppose a controller holds an entity from a previous request:
 
 ```java
 PurchaseOrder orderFromOldRequest = ...;
-// EntityManager cũ đã đóng. Object đang detached.
+// Old EntityManager is closed. Object is detached.
 
 orderFromOldRequest.place();
 ```
 
-Trong Java, `status` sẽ đổi sang `PLACED` nếu điều kiện domain hợp lệ. Nhưng thay đổi này **không tự được persistence context hiện tại ghi xuống DB**.
+In Java, `status` will change to `PLACED` if domain preconditions pass. Yet this change **is not automatically written to the DB by the current persistence context**.
 
-Cách xử lý đáng tin cậy trong phần lớn hệ thống REST:
+The reliable approach in most REST systems:
 
-1. Nhận **ID, hành động và dữ liệu cần thiết** dưới dạng command/DTO.
-2. Mở transaction mới.
-3. `find` entity theo ID trong context mới.
-4. Kiểm tra quyền và phiên bản state từ client.
-5. Gọi domain method trên **managed entity hiện hành**.
-6. Commit và trả kết quả.
+1. Receive **ID, action, and required data** as a command/DTO.
+2. Open a new transaction.
+3. `find` the entity by ID in the new context.
+4. Check permissions and client-supplied state version.
+5. Call the domain method on the **active managed entity**.
+6. Commit and return the result.
 
 ```java
 public void placeFromCommand(Long orderId) {
-    // Transaction được service quản lý.
+    // Transaction is managed by the service.
     PurchaseOrder managed = em.find(
         PurchaseOrder.class,
         orderId
     );
 
     if (managed == null) {
-        throw new IllegalArgumentException("Đơn không tồn tại");
+        throw new IllegalArgumentException("Order not found");
     }
 
     managed.place();
 }
 ```
 
-### 10.1. `merge()` không phải “làm object cũ thành managed”
+### 10.1. `merge()` Is Not "Turn the Old Object into Managed"
 
-JPA cho phép:
+JPA allows:
 
 ```java
 PurchaseOrder managedCopy = em.merge(detachedOrder);
 ```
 
-`merge()` **sao chép state** của detached entity vào một managed instance phù hợp và trả về instance đó. Đối tượng `detachedOrder` truyền vào vẫn **không tự trở thành managed**.
+`merge()` **copies state** of the detached entity into an appropriate managed instance and returns that instance. The passed-in `detachedOrder` object itself **does not become managed**.
 
-Sai lầm phổ biến:
+Common mistake:
 
 ```java
 em.merge(detachedOrder);
-detachedOrder.place(); // Thao tác trên object vẫn detached.
+detachedOrder.place(); // Operating on an object that is still detached.
 ```
 
-Với code cần merge, phải sử dụng **instance được trả về**. Nhưng trong use case web, **không nên merge toàn bộ entity nhận từ client một cách mù quáng** vì snapshot cũ có thể ghi đè các field đã được người khác thay đổi hoặc field mà client không được quyền sửa.
+In code that needs merge, use **the returned instance**. Yet in web use cases, **do not blindly merge an entire entity received from a client** because a stale snapshot can overwrite fields modified by others or fields the client lacks permission to edit.
 
-### 10.2. Merge không giải quyết conflict nghiệp vụ
+### 10.2. Merge Does Not Resolve Business Conflicts
 
-Nếu detached entity có `status = DRAFT` trong khi database đã là `CANCELLED`, gọi `merge()` không tự chọn transition hợp lệ theo domain. Tùy version và provider, thao tác có thể gặp optimistic locking conflict; không thể coi merge là “hợp nhất thông minh”.
+If a detached entity has `status = DRAFT` while the database already has `CANCELLED`, calling `merge()` does not automatically pick a domain-valid transition. Depending on version and provider, the operation may hit an optimistic locking conflict; merge cannot be treated as a "smart merge".
 
-Đối với command `placeOrder`, nên đọc entity mới trong transaction và gọi `place()`; nếu database đã là `CANCELLED`, domain method sẽ từ chối ngay theo state hiện tại.
+For a `placeOrder` command, read the fresh entity inside a transaction and call `place()`; if the database already holds `CANCELLED`, the domain method rejects it immediately based on current state.
 
-## 11. Entity đang managed có thể vẫn chứa dữ liệu đã cũ
+## 11. A Managed Entity Can Still Hold Stale Data
 
-Một giả định sai khác:
+Another false assumption:
 
-> “Entity đã managed thì state chắc chắn mới nhất.”
+> "If an entity is managed, its state is definitely the latest."
 
-**Managed** chỉ nói rằng entity được context quản lý. Trong một context tồn tại lâu, object có thể đã được tải trước khi transaction khác cập nhật row.
+**Managed** only means the entity is managed by a context. In a long-lived context, the object may have been loaded before another transaction updated the row.
 
-Ví dụ:
+Example:
 
 ```text
 Context A: load order #10 -> status DRAFT, version 3
@@ -864,26 +864,26 @@ Context B: load order #10 -> status DRAFT, version 3
 Context B: cancel()
            commit -> status CANCELLED, version 4
 
-Context A: vẫn giữ status DRAFT, version 3
-           place() trên state cũ
+Context A: still holds status DRAFT, version 3
+           place() on stale state
 ```
 
-Domain method `place()` chỉ thấy state trong **object A**, nên nó có thể cho phép chuyển từ DRAFT sang PLACED theo invariant cục bộ. Nhưng ở database, phiên bản đã thay đổi thành CANCELLED.
+The `place()` domain method only sees the state in **object A**, so it may permit transitioning from DRAFT to PLACED per local invariants. Yet in the database, the version has changed to CANCELLED.
 
-Đó là lý do thiết kế cần cả hai tầng:
+That is why designs need both layers:
 
-- **Entity method** kiểm tra quy tắc chuyển trạng thái của object.
-- **Transaction + optimistic locking** kiểm tra rằng object chưa bị thay đổi bởi transaction khác trước khi ghi.
+- **Entity methods** enforce the object's state transition rules.
+- **Transactions + optimistic locking** verify the object was not changed by another transaction before writing.
 
-Nếu `PurchaseOrder` có `@Version`, khi A flush/commit dựa trên version cũ, provider có thể phát hiện xung đột và từ chối cập nhật.
+If `PurchaseOrder` has `@Version`, when A flushes/commits using the stale version, the provider can detect the conflict and reject the update.
 
-**Không thể chỉ dựa vào domain guard clause để giải quyết concurrent write.** Tại thời điểm gọi method, state trong bộ nhớ có thể đã cũ; version/lock mới là lớp kiểm soát tính cạnh tranh.
+**You cannot rely solely on domain guard clauses to solve concurrent writes.** At method invocation time, in-memory state may already be stale; versions/locks are the concurrency control layer.
 
-## 12. `@Version` và optimistic locking bảo vệ chuyển trạng thái
+## 12. `@Version` and Optimistic Locking Protect State Transitions
 
-### 12.1. Version đi cùng một bản ghi entity
+### 12.1. Version Belongs to an Entity Record
 
-Trong `PurchaseOrder`:
+In `PurchaseOrder`:
 
 ```java
 @Version
@@ -891,29 +891,29 @@ Trong `PurchaseOrder`:
 private Long version;
 ```
 
-Provider quản lý version theo cơ chế optimistic locking. Ứng dụng không tự set hoặc tăng field này để vượt qua kiểm tra.
+The provider manages the version for optimistic locking. The application does not manually set or increment this field to bypass checks.
 
-Một timeline:
+A timeline:
 
 ```text
-Ban đầu:
+Initially:
   order_id = 10
   order_status = DRAFT
   row_version = 3
 
 Transaction A                     Transaction B
 --------------------------        --------------------------
-Tải DRAFT, version=3              Tải DRAFT, version=3
-                                  cancel("Đổi ý")
+Loads DRAFT, version=3            Loads DRAFT, version=3
+                                  cancel("Changed mind")
                                   UPDATE ... version 3 -> 4
                                   COMMIT
 place()
-UPDATE dựa trên version=3
-Không còn khớp version DB
+UPDATE based on version=3
+No longer matches DB version
 => OptimisticLockException / rollback
 ```
 
-SQL provider có thể tương tự:
+Provider SQL may look like:
 
 ```sql
 UPDATE purchase_orders
@@ -922,11 +922,11 @@ SET order_status = 'PLACED',
 WHERE id = 10 AND row_version = 3;
 ```
 
-Nếu không còn row phù hợp vì version đã đổi, provider phát hiện conflict. SQL thực tế, thời điểm tăng version và cách phát hiện phụ thuộc provider; ý nghĩa chính là **tránh ghi đè im lặng**.
+If no row matches because version changed, the provider detects a conflict. Exact SQL, when version increments, and detection depend on the provider; the key meaning is **preventing silent overwrites**.
 
-### 12.2. Catch conflict ở ranh giới transaction
+### 12.2. Catch Conflicts at Transaction Boundaries
 
-`OptimisticLockException` có thể xảy ra khi flush hoặc commit, không nhất thiết đúng tại dòng `order.place()`.
+`OptimisticLockException` can occur at flush or commit, not necessarily right on the `order.place()` line.
 
 ```java
 try {
@@ -936,7 +936,7 @@ try {
             em.find(PurchaseOrder.class, orderId);
 
     order.place();
-    em.flush(); // Có thể phát hiện conflict tại đây.
+    em.flush(); // May detect conflict here.
 
     tx.commit();
 } catch (OptimisticLockException ex) {
@@ -944,36 +944,36 @@ try {
         tx.rollback();
     }
 
-    // Báo xung đột. Không retry bằng cách ghi đè im lặng.
+    // Report conflict. Do not retry by silently overwriting.
     throw new IllegalStateException(
-        "Đơn hàng đã được người khác thay đổi",
+        "Order was modified by another user",
         ex
     );
 }
 ```
 
-Trong thực tế, framework có thể bọc lỗi optimistic locking vào exception khác tại transaction boundary. Sau conflict nên kết thúc unit of work và dùng **context/transaction mới** nếu cần tải lại state, thay vì cố tiếp tục transaction đã lỗi.
+In practice, frameworks may wrap optimistic locking failures into another exception at the transaction boundary. After a conflict, end the unit of work and use a **new context/transaction** if state needs reloading, rather than continuing the failed transaction.
 
-### 12.3. `@Version` có giải quyết mọi thay đổi trên object graph?
+### 12.3. Does `@Version` Cover All Changes Across an Object Graph?
 
-Không tự động. Một điểm tinh tế là một **aggregate** có nhiều bảng/collection:
+Not automatically. A subtle point is that an **aggregate** spans multiple tables/collections:
 
 ```text
 purchase_orders             purchase_order_lines
   id, status, version  <---- order_id, sku, quantity, price
 ```
 
-Nếu chỉ một child entity `PurchaseOrderLine` bị sửa ở transaction A, không thể mặc định rằng version của **PurchaseOrder root** luôn tăng theo mọi phép thay đổi child trong mọi provider/mapping. Việc cập nhật version parent khi collection thay đổi phụ thuộc quy tắc mapping/provider và loại thay đổi.
+If only a child entity `PurchaseOrderLine` is edited in transaction A, you cannot assume the **PurchaseOrder root** version always increments for every child edit across all providers/mappings. Whether parent version updates on collection changes depends on mapping/provider rules and the type of change.
 
-Nếu nghiệp vụ cần bảo vệ invariant **toàn aggregate** — ví dụ một transaction đặt đơn trong lúc transaction khác thêm dòng hàng — cần thiết kế **ranh giới khóa** phù hợp:
+If business rules require protecting **whole-aggregate** invariants—for example, one transaction placing an order while another adds a line—design appropriate **locking boundaries**:
 
-- Thực hiện các thao tác trên aggregate trong transaction ngắn.
-- Cân nhắc lock root entity bằng `OPTIMISTIC_FORCE_INCREMENT` cho thao tác chỉ đổi child nhưng phải cạnh tranh với thay đổi trạng thái parent.
-- Dùng `PESSIMISTIC_WRITE` khi cần serialize thao tác có cạnh tranh cao trong transaction ngắn.
-- Có version riêng ở child nếu child có cập nhật độc lập.
-- Kiểm tra ràng buộc và kết quả nghiệp vụ tại thời điểm transaction có thể commit.
+- Perform aggregate operations inside short transactions.
+- Consider locking the root entity with `OPTIMISTIC_FORCE_INCREMENT` for operations that only modify children yet must contend with parent status transitions.
+- Use `PESSIMISTIC_WRITE` when high-contention operations must be serialized in short transactions.
+- Give children their own versions if children can be updated independently.
+- Verify constraints and business outcomes when the transaction can commit.
 
-Ví dụ application service có thể chủ động tăng version root khi một use case thay child nhưng cần bảo vệ transition đồng thời:
+For example, an application service can explicitly force-increment the root version when a use case edits children yet must guard concurrent transitions:
 
 ```java
 PurchaseOrder order = em.find(
@@ -990,15 +990,15 @@ order.addLine(
 );
 ```
 
-`OPTIMISTIC_FORCE_INCREMENT` cần được dùng theo quy tắc lock/version của JPA và provider trong transaction phù hợp. Không phải mọi use case cần force increment; đây là quyết định concurrency ở application layer, không phải bản thân `addLine()` phải gọi `em.lock(...)`.
+`OPTIMISTIC_FORCE_INCREMENT` must be used according to JPA and provider lock/version rules within an appropriate transaction. Not every use case needs force increment; it is a concurrency decision at the application layer, not something `addLine()` itself should call `em.lock(...)` for.
 
-## 13. Form web dài: trạng thái thực tế nằm ở database, không phải form cũ
+## 13. Long Web Forms: Actual State Lives in the Database, Not the Old Form
 
-Một form đặt đơn có thể được mở từ lúc 09:00, đến 09:15 người dùng mới nhấn “Đặt đơn”. Trong thời gian đó, một người khác đã hủy đơn hoặc thay đổi nội dung.
+An order form might be opened at 09:00, and the user clicks "Place Order" at 09:15. Meanwhile, someone else canceled the order or edited its contents.
 
-### 13.1. Đưa version ra DTO
+### 13.1. Expose Version in the DTO
 
-Khi tải màn hình, service trả:
+When loading the screen, the service returns:
 
 ```json
 {
@@ -1009,7 +1009,7 @@ Khi tải màn hình, service trả:
 }
 ```
 
-Client gửi hành động:
+The client sends the action:
 
 ```json
 {
@@ -1018,9 +1018,9 @@ Client gửi hành động:
 }
 ```
 
-`status` từ browser có thể hỗ trợ UI nhưng không được coi là nguồn thật của chuyển trạng thái. Service phải tìm entity và dựa trên state đang được quản lý trong transaction.
+`status` from the browser can assist UI display, yet must never be trusted as the source of truth for transitions. The service must look up the entity and rely on managed state inside the transaction.
 
-### 13.2. Service kiểm tra version từ client, rồi dùng domain method
+### 13.2. Service Checks Client Version, Then Calls Domain Method
 
 ```java
 public void placeOrder(
@@ -1041,7 +1041,7 @@ public void placeOrder(
 
         if (order == null) {
             throw new IllegalArgumentException(
-                "Không tìm thấy đơn hàng"
+                "Order not found"
             );
         }
 
@@ -1050,14 +1050,14 @@ public void placeOrder(
                 expectedVersion
         )) {
             throw new IllegalStateException(
-                "Đơn đã thay đổi từ khi người dùng mở form"
+                "Order changed since the user opened the form"
             );
         }
 
         order.place();
 
-        // @Version vẫn bảo vệ race condition xảy ra
-        // sau bước kiểm tra thủ công.
+        // @Version still protects against race conditions occurring
+        // after the manual check.
         em.flush();
         tx.commit();
     } catch (RuntimeException ex) {
@@ -1071,41 +1071,41 @@ public void placeOrder(
 }
 ```
 
-Imports gồm `jakarta.persistence.*` và `java.util.Objects`.
+Imports include `jakarta.persistence.*` and `java.util.Objects`.
 
-**Hai kiểm tra có vai trò khác nhau:**
+**The two checks play different roles:**
 
-1. So sánh `expectedVersion` với version vừa load giúp nhận ra **form đã cũ** trước khi sửa.
-2. `@Version` của provider kiểm tra xung đột khi ghi, kể cả có transaction khác update **sau lúc service vừa đọc**.
+1. Comparing `expectedVersion` against the freshly loaded version detects a **stale form** before editing.
+2. Provider `@Version` checks for conflicts at write time, even if another transaction updated the row **right after the service read it**.
 
-Nếu API HTTP sử dụng ETag và `If-Match`, một conflict do precondition không khớp có thể được báo bằng **412 Precondition Failed**. Với application-level conflict, **409 Conflict** là một lựa chọn thường gặp. Không tự retry vô hạn rồi ghi lại payload cũ, vì đó có thể là lost update bị che giấu.
+If an HTTP API uses ETag and `If-Match`, a precondition mismatch conflict can be reported with **412 Precondition Failed**. For application-level conflicts, **409 Conflict** is a common choice. Do not endlessly auto-retry and force an old payload, as that can mask lost updates.
 
-### 13.3. Không giữ transaction DB mở trong lúc user nhập form
+### 13.3. Do Not Hold DB Transactions Open While the User Fills Out a Form
 
-Luồng phù hợp thường là:
+A proper flow is typically:
 
 ```text
 GET /orders/10
-  -> transaction đọc ngắn
+  -> short read transaction
   -> DTO {id, status, version, lines}
-  -> kết thúc context/transaction
+  -> context/transaction ends
 
-User chỉnh sửa hoặc cân nhắc trong browser
-  -> không giữ DB transaction
+User edits or deliberates in browser
+  -> no DB transaction held open
 
 POST /orders/10/place
-  -> transaction ghi ngắn
-  -> load entity mới, kiểm tra quyền/version
+  -> short write transaction
+  -> load fresh entity, check permissions/version
   -> order.place()
   -> flush/commit
-  -> trả kết quả hoặc conflict
+  -> return result or conflict
 ```
 
-Một **extended persistence context** có thể hữu ích trong một số workflow stateful được quản lý chặt, nhưng đối với REST/stateless service, lưu DTO + version thường đơn giản và an toàn hơn.
+An **extended persistence context** can be useful in tightly controlled stateful workflows, yet for REST/stateless services, returning DTO + version is usually simpler and safer.
 
-## 14. Thiết kế theo aggregate: ai được phép thay đổi entity con?
+## 14. Aggregate Design: Who Is Allowed to Modify Child Entities?
 
-`PurchaseOrder` chứa các `PurchaseOrderLine`. Nếu service khác có repository độc lập cho line và tự ý sửa:
+`PurchaseOrder` contains `PurchaseOrderLine`s. If another service has an independent repository for lines and edits them arbitrarily:
 
 ```java
 PurchaseOrderLine line = em.find(
@@ -1113,14 +1113,14 @@ PurchaseOrderLine line = em.find(
     lineId
 );
 
-// Một code path riêng sửa quantity/price không qua PurchaseOrder.
+// A separate code path edits quantity/price bypassing PurchaseOrder.
 ```
 
-nó có thể bỏ qua quy tắc “chỉ được sửa dòng khi đơn ở DRAFT”. Nếu line có setter công khai, nhiều entry point có thể phá invariant dù `PurchaseOrder.place()` được viết rất cẩn thận.
+it can bypass the rule "lines can only be edited while the order is DRAFT". If lines expose public setters, multiple entry points can break invariants even if `PurchaseOrder.place()` is written carefully.
 
-### 14.1. Tập trung hành động ở aggregate root
+### 14.1. Centralize Actions on the Aggregate Root
 
-Một cách tổ chức là để `PurchaseOrder` cung cấp API:
+One organizational approach is having `PurchaseOrder` provide the API:
 
 ```java
 order.addLine(sku, quantity, unitPrice);
@@ -1128,97 +1128,97 @@ order.place();
 order.cancel(reason);
 ```
 
-Các thay đổi của line đi qua root hoặc một domain service có kiểm soát. Khi cần sửa số lượng, có thể thêm phương thức:
+Changes to lines go through the root or a controlled domain service. When quantity edits are needed, add a method:
 
 ```java
 public void changeLineQuantity(
         Long lineId,
         int newQuantity
 ) {
-    requireStatus(OrderStatus.DRAFT, "sửa số lượng");
+    requireStatus(OrderStatus.DRAFT, "edit quantity");
 
     PurchaseOrderLine line = lines.stream()
             .filter(it -> Objects.equals(it.getId(), lineId))
             .findFirst()
             .orElseThrow(() -> new IllegalArgumentException(
-                "Không tìm thấy dòng hàng"
+                "Order line not found"
             ));
 
     line.changeQuantity(newQuantity);
 }
 ```
 
-Để áp dụng ví dụ này, `PurchaseOrderLine` cần thêm method **package-private**:
+To apply this example, `PurchaseOrderLine` adds a **package-private** method:
 
 ```java
 void changeQuantity(int newQuantity) {
     if (newQuantity <= 0) {
         throw new IllegalArgumentException(
-            "Số lượng phải lớn hơn 0"
+            "Quantity must be greater than 0"
         );
     }
     this.quantity = newQuantity;
 }
 ```
 
-Phương thức trên nhằm minh họa nguyên tắc: **root kiểm tra trạng thái của đơn trước khi cho phép sửa child**. Nếu có nhiều lối đi khác để sửa line mà không qua root, invariant sẽ không còn được bảo đảm.
+This method illustrates the principle: **the root checks order status before allowing child edits**. If multiple alternative paths edit lines without going through the root, invariants will no longer be guaranteed.
 
-### 14.2. Ranh giới aggregate không đồng nghĩa ranh giới fetch tất cả
+### 14.2. Aggregate Boundaries Do Not Mean Always Fetching Everything
 
-Một aggregate root điều phối invariant không có nghĩa mọi truy vấn phải fetch mọi child trong mọi use case. Service có thể dùng DTO projection khi chỉ cần danh sách/summary.
+An aggregate root coordinating invariants does not mean every query must fetch all children in every use case. Services can use DTO projections when only lists/summaries are needed.
 
-Nhưng khi hành động domain cần kiểm tra tất cả dòng hàng, chẳng hạn `place()` cần bảo đảm có ít nhất một line, service phải tải hoặc bảo đảm collection cần thiết được truy cập trong persistence context còn hoạt động.
+However, when a domain action must inspect all order lines—such as `place()` ensuring at least one line exists—the service must load or ensure the needed collection is accessible within an active persistence context.
 
-**Lazy loading là vấn đề dữ liệu cần thiết cho method**, không phải lý do bỏ kiểm tra invariant.
+**Lazy loading is about supplying the data a method needs**, not a reason to skip invariant checks.
 
-## 15. Lazy loading và phương thức nghiệp vụ
+## 15. Lazy Loading and Business Methods
 
-Trong `PurchaseOrder`:
+In `PurchaseOrder`:
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
 private List<PurchaseOrderLine> lines;
 ```
 
-Nếu `place()` gọi:
+If `place()` calls:
 
 ```java
 if (lines.isEmpty()) {
-    throw new IllegalStateException("Đơn hàng trống");
+    throw new IllegalStateException("Order is empty");
 }
 ```
 
-và `lines` là một lazy collection chưa khởi tạo, provider có thể cần truy vấn database để biết collection có phần tử hay không.
+and `lines` is an uninitialized lazy collection, the provider may need to query the database to check whether the collection has elements.
 
-Trong transaction service:
+Inside a service transaction:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
-order.place(); // Có context đang hoạt động để đọc lines.
+order.place(); // Active context available to read lines.
 ```
 
-Thông thường có thể phù hợp. Nhưng nếu `order` đã detached và collection chưa tải:
+Normally this works. Yet if `order` is detached and the collection was not loaded:
 
 ```java
 em.close();
-order.place(); // Có thể lỗi khi truy cập lazy collection.
+order.place(); // May fail when accessing lazy collection.
 ```
 
-Tùy provider, lỗi như `LazyInitializationException` có thể xuất hiện. Không nên vì thế mà:
+Depending on the provider, an error such as `LazyInitializationException` can occur. Do not react by:
 
-- Tự động đổi tất cả collections sang `EAGER`.
-- Bỏ kiểm tra `lines.isEmpty()`.
-- Mở một entity manager mới bên trong domain entity.
-- Bắt exception lazy loading rồi coi đơn hàng hợp lệ.
+- Blindly changing all collections to `EAGER`.
+- Removing the `lines.isEmpty()` check.
+- Opening a new entity manager inside the domain entity.
+- Catching the lazy-loading exception and treating the order as valid.
 
-Giải pháp là **application service chuẩn bị đủ state để domain method chạy**:
+The solution is having the **application service prepare enough state for the domain method to run**:
 
-- Thực thi command trong transaction/persistence context thích hợp.
-- Dùng `JOIN FETCH` hoặc entity graph theo nhu cầu.
-- Xác định rõ phần state phải được tải cho hành động.
-- Giữ các phép kiểm tra thuần từ state của aggregate đã có.
+- Execute the command inside an appropriate transaction/persistence context.
+- Use `JOIN FETCH` or entity graphs as needed.
+- Explicitly define which state must be loaded for the action.
+- Keep checks purely operating on already-loaded aggregate state.
 
-### 15.1. Truy vấn một đơn và các dòng cần thiết
+### 15.1. Querying an Order and Needed Lines
 
 ```java
 PurchaseOrder order = em.createQuery(
@@ -1234,28 +1234,28 @@ PurchaseOrder order = em.createQuery(
 .getResultStream()
 .findFirst()
 .orElseThrow(() -> new IllegalArgumentException(
-    "Không tìm thấy đơn hàng"
+    "Order not found"
 ));
 
 order.place();
 ```
 
-Dùng `LEFT JOIN FETCH` vì order ở DRAFT có thể chưa có dòng, và domain method cần trả lỗi nghiệp vụ “đơn hàng trống”, thay vì bị loại khỏi kết quả query do `INNER JOIN`.
+Use `LEFT JOIN FETCH` because a `DRAFT` order might not have any lines yet, and the domain method needs to throw the business error "order is empty" instead of the order vanishing from query results due to an `INNER JOIN`.
 
-Nếu một aggregate có nhiều collection lớn, không nên fetch join tất cả một cách mù quáng vì có thể nhân số hàng SQL và gây tốn bộ nhớ. Hãy chọn đúng state cần thiết cho action.
+If an aggregate has multiple large collections, do not blindly fetch-join all of them as it can multiply SQL rows and consume excessive memory. Load only the exact state needed for the action.
 
-## 16. Không dùng lifecycle callback để thay thế phương thức nghiệp vụ
+## 16. Do Not Use Lifecycle Callbacks to Replace Business Methods
 
-JPA cung cấp những callback như:
+JPA provides callbacks such as:
 
 - `@PrePersist`, `@PostPersist`.
 - `@PreUpdate`, `@PostUpdate`.
 - `@PreRemove`, `@PostRemove`.
 - `@PostLoad`.
 
-Chúng hữu ích cho một số hành vi gắn với **sự kiện persistence**, nhưng **không thay thế domain action**.
+They are useful for behaviors tied to **persistence events**, yet **do not replace domain actions**.
 
-### 16.1. Anti-pattern: đặt đơn trong `@PrePersist`
+### 16.1. Anti-Pattern: Placing an Order in `@PrePersist`
 
 ```java
 @PrePersist
@@ -1264,9 +1264,9 @@ public void beforeInsert() {
 }
 ```
 
-Cách này biến mọi đối tượng mới được persist thành đơn đã đặt, kể cả use case chỉ muốn tạo bản nháp. Nó trộn thao tác nghiệp vụ “place” với sự kiện kỹ thuật “INSERT”.
+This turns every newly persisted object into a placed order, even when the use case wants to save a draft. It mixes the business action "place" with the technical event "INSERT".
 
-Một phản ví dụ khác:
+Another counterexample:
 
 ```java
 @PreUpdate
@@ -1277,11 +1277,11 @@ public void onUpdate() {
 }
 ```
 
-Bất kỳ update nào — kể cả sửa mô tả hoặc dữ liệu kỹ thuật — có thể kích hoạt chuyển trạng thái ngoài ý muốn. Ngoài ra, không nên dựa vào callback để xử lý những trường hợp bulk JPQL UPDATE hay SQL trực tiếp, vốn không áp dụng callback entity thông thường theo cách update managed entity.
+Any update—even editing a description or technical metadata—could trigger an unintended status transition. Furthermore, do not rely on callbacks for bulk JPQL UPDATEs or direct SQL, which do not invoke standard entity callbacks like managed entity updates.
 
-### 16.2. Callback hợp với việc kỹ thuật nào?
+### 16.2. Which Technical Tasks Suit Callbacks?
 
-Ví dụ điển hình là một timestamp cho audit:
+A typical example is an audit timestamp:
 
 ```java
 @PrePersist
@@ -1292,26 +1292,26 @@ void onCreate() {
 }
 ```
 
-Hoặc kiểm tra một invariant cục bộ đơn giản tại thời điểm persistence. Tuy nhiên, nếu invariant là “chỉ một đơn đã đặt mới được ghi nhận thanh toán”, nên có domain method `markPaid()` và các guard rõ ràng, thay vì che giấu transition bên trong callback.
+Or validating a simple local invariant at persistence time. However, if the invariant is "only a placed order can record payment", provide a `markPaid()` domain method with explicit guards instead of hiding transitions inside callbacks.
 
-Các callback có quy tắc riêng về thao tác được phép trên entity context. Không nên đặt trong callback một quy trình phức tạp gọi repository, gửi email, truy cập HTTP hoặc quản lý transaction.
+Callbacks have strict rules about permitted operations on the entity context. Do not put complex workflows inside callbacks that call repositories, send emails, make HTTP calls, or manage transactions.
 
-### 16.3. Có cần kiểm tra trong cả entity và database?
+### 16.3. Should Checks Exist in Both the Entity and the Database?
 
-Nên kết hợp các lớp:
+Combine layers:
 
-- **Domain method**: bảo vệ hành vi/invariant của entity trước khi thay đổi.
-- **Bean Validation** (khi có): kiểm tra input, property constraints hoặc custom validation.
-- **Database constraints**: bảo vệ `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, `CHECK` khi dữ liệu được ghi từ nhiều nguồn.
-- **Optimistic/pessimistic locking**: bảo vệ cạnh tranh cập nhật.
+- **Domain methods**: protect entity behavior/invariants before state changes.
+- **Bean Validation** (when used): validate inputs, property constraints, or custom validation.
+- **Database constraints**: enforce `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, `CHECK` when data can be written from multiple paths.
+- **Optimistic/pessimistic locking**: protect against concurrent updates.
 
-Không lớp nào hoàn toàn thay thế các lớp còn lại.
+No single layer completely replaces the others.
 
-## 17. Vì sao `@Version` quan trọng nhưng vẫn chưa đủ cho một số invariant?
+## 17. Why `@Version` Matters Yet Is Still Insufficient for Some Invariants
 
-Giả sử có hai aggregate `Account`, `PurchaseOrder`, và một yêu cầu: khách hàng không được đặt đơn vượt hạn mức tín dụng. `place()` chỉ có thể kiểm tra trạng thái và dòng hàng của bản thân order; hạn mức tín dụng thuộc account/customer và có thể bị nhiều transaction thay đổi.
+Suppose there are two aggregates, `Account` and `PurchaseOrder`, and a rule: a customer cannot place orders exceeding their credit limit. `place()` can only inspect the order's own status and lines; the credit limit belongs to account/customer and can be modified by multiple transactions.
 
-Nếu chỉ kiểm tra:
+If you merely check:
 
 ```java
 if (customer.getAvailableCredit().compareTo(order.totalAmount()) >= 0) {
@@ -1319,47 +1319,47 @@ if (customer.getAvailableCredit().compareTo(order.totalAmount()) >= 0) {
 }
 ```
 
-hai transaction có thể cùng nhìn số dư cho phép và đặt hai đơn vượt tổng hạn mức — dù mỗi order có `@Version` riêng. Đây là **invariant trải qua nhiều aggregate/row**, không giải quyết chỉ bằng version của từng order.
+two transactions can both see sufficient balance and place two orders exceeding the total credit limit—even when each order has its own `@Version`. This is a **multi-aggregate/multi-row invariant**, unsolved by per-order versioning alone.
 
-Cần thiết kế use case tại application/domain service với:
+Design the use case in an application/domain service with:
 
-- Transaction boundary bao trùm những thay đổi cần atomic.
-- Version/lock cho dữ liệu dùng quyết định hạn mức.
-- DB constraints khi biểu diễn được.
-- Cơ chế đặt chỗ hạn mức, ledger hoặc reservation phù hợp nghiệp vụ.
-- Xử lý conflict/retry có điều kiện.
+- A transaction boundary covering changes that must be atomic.
+- Versioning/locking on the data used to decide credit availability.
+- DB constraints where expressible.
+- Credit reservation, ledger, or allocation mechanisms suited to the business.
+- Conditional conflict/retry handling.
 
-**Entity method chỉ nên cam kết những điều kiện nó có đủ dữ liệu và quyền sở hữu để bảo vệ.** Một method ở `PurchaseOrder` không nên lén gọi SQL để kiểm tra hạn mức mà không kiểm soát concurrency.
+**An entity method should only promise conditions for which it holds sufficient data and ownership to enforce.** A method on `PurchaseOrder` should not sneakily run SQL to check credit limits without concurrency control.
 
-## 18. Quy trình thanh toán: state transition và side effect bên ngoài
+## 18. Payment Workflow: State Transitions and External Side Effects
 
-`markPaid(reference)` trong ví dụ chỉ là **ghi nhận thanh toán đã được xác minh**. Nó không thực hiện HTTP request đến cổng thanh toán.
+`markPaid(reference)` in the example only **records a verified payment**. It does not issue an HTTP request to a payment gateway.
 
-Một luồng đúng về mặt tổ chức:
+A properly organized flow:
 
 ```text
-Payment provider gửi webhook
+Payment provider sends webhook
        |
        v
 HTTP controller
-  - xác thực chữ ký, kiểm tra request
+  - verify signature, validate request
        |
        v
 Application service
-  - kiểm tra giao dịch/mã order, quyền, idempotency
-  - mở transaction
-  - load PurchaseOrder managed
+  - verify transaction/order ID, permissions, idempotency
+  - open transaction
+  - load managed PurchaseOrder
   - order.markPaid(reference)
-  - lưu dấu vết/outbox nếu cần
+  - save audit/outbox record if needed
   - commit
        |
        v
-Xử lý các side effect sau commit qua cơ chế đáng tin cậy
+Process post-commit side effects via reliable mechanism
 ```
 
-### 18.1. Không gửi email bên trong `markPaid()`
+### 18.1. Do Not Send Emails Inside `markPaid()`
 
-Một entity method kiểu:
+An entity method like:
 
 ```java
 public void markPaid(String reference) {
@@ -1368,13 +1368,13 @@ public void markPaid(String reference) {
 }
 ```
 
-có thể gửi email trước khi transaction commit. Nếu commit thất bại do optimistic locking hoặc DB error, khách hàng đã nhận email “Thanh toán thành công” dù trạng thái không được lưu.
+can send an email before the transaction commits. If commit fails due to optimistic locking or a DB error, the customer receives a "Payment succeeded" email even though the status was never saved.
 
-Domain method nên đổi state và kiểm tra invariant. Nếu phải phát sự kiện hay gửi email, application layer nên phối hợp với commit, ví dụ **transactional outbox** hoặc một cơ chế đáng tin cậy sau commit phù hợp. Không coi việc gọi email ngay trong transaction là atomic cùng database.
+Domain methods should change state and check invariants. If events must be published or emails sent, the application layer should coordinate with commit, such as via a **transactional outbox** or an appropriate reliable post-commit mechanism. Do not treat sending an email inside a transaction as atomic with the database.
 
-### 18.2. Idempotency không chỉ là kiểm tra `status == PAID`
+### 18.2. Idempotency Is More Than Checking `status == PAID`
 
-Webhook thường có thể được gửi lại nhiều lần. Trong ví dụ:
+Webhooks are frequently redelivered multiple times. In the example:
 
 ```java
 if (status == OrderStatus.PAID
@@ -1383,100 +1383,100 @@ if (status == OrderStatus.PAID
 }
 ```
 
-giúp một entity đã ở `PAID` phản hồi an toàn với cùng mã thanh toán. Nhưng để idempotency đầy đủ trong môi trường nhiều transaction:
+helps an entity already in `PAID` respond safely to the same payment reference. Yet for full idempotency in a multi-transaction environment:
 
-- Xác định mã giao dịch duy nhất tại cổng thanh toán.
-- Cân nhắc unique constraint cho `paymentReference` hoặc bảng giao dịch thanh toán riêng.
-- Kiểm soát cạnh tranh bằng version/lock.
-- Tách xử lý external side effects khỏi update state; dùng outbox khi cần.
-- Định nghĩa hành vi nếu cùng mã giao dịch xuất hiện ở **hai đơn khác nhau**.
+- Identify the unique transaction reference at the payment gateway.
+- Consider a unique constraint on `paymentReference` or a separate payment transactions table.
+- Control concurrency with versions/locks.
+- Separate external side effects from state updates; use an outbox when needed.
+- Define behavior if the same transaction reference appears on **two different orders**.
 
-Mục tiêu là giữ một business transition có ý nghĩa đúng **một lần**, không chỉ tránh exception trong một object Java.
+The goal is keeping a business transition effectively **once-only**, not merely avoiding exceptions in one Java object.
 
-## 19. Removed state khác với cancel/soft delete
+## 19. Removed State Differs from Cancel / Soft Delete
 
-Một đơn `CANCELLED` có thể vẫn phải tồn tại trong database để kiểm toán, đối soát, chăm sóc khách hàng và báo cáo.
+A `CANCELLED` order often still needs to remain in the database for auditing, reconciliation, customer support, and reporting.
 
 ```java
-order.cancel("Khách đổi địa chỉ");
+order.cancel("Customer changed address");
 ```
 
-đây là một **domain transition**:
+is a **domain transition**:
 
 ```text
 DRAFT/PLACED -> CANCELLED
-Database row vẫn tồn tại
+Database row still exists
 ```
 
-Trong khi:
+Whereas:
 
 ```java
 em.remove(order);
 ```
 
-là một thao tác **persistence removal**:
+is a **persistence removal** operation:
 
 ```text
 managed entity -> removed
-Khi đồng bộ transaction, provider yêu cầu DELETE row
+When synchronizing transaction, provider requests DELETE row
 ```
 
-Không dùng `em.remove` để “hủy đơn” nếu nghiệp vụ phải giữ lịch sử. Nếu domain cần **soft delete**, có thể có thuộc tính riêng như `deletedAt` hoặc trạng thái vô hiệu hóa, với quy tắc query, unique constraint và audit thích hợp.
+Do not use `em.remove` to "cancel an order" if business rules require keeping history. If the domain needs **soft delete**, define a dedicated attribute such as `deletedAt` or a disabled status, with matching query rules, unique constraints, and auditing.
 
-Một entity bị đánh dấu removed vẫn là một object Java; gọi một method làm đổi `status` trên object đó không biến nó thành một update bình thường. Application service phải quyết định rõ use case đang **chuyển trạng thái** hay **xóa entity**.
+An entity marked removed is still a Java object; calling a method that changes `status` on that object does not turn it into a normal update. The application service must explicitly decide whether a use case is **transitioning business state** or **deleting an entity**.
 
-### 19.1. Không ép một business state chỉ vì JPA lifecycle
+### 19.1. Do Not Force a Business State Solely Based on JPA Lifecycle
 
-Không nên suy luận:
+Do not deduce:
 
-- `new` → bắt buộc DRAFT trong mọi domain.
-- `managed` → bắt buộc ACTIVE.
-- `detached` → bắt buộc ARCHIVED.
-- `removed` → bắt buộc CANCELLED.
+- `new` → must be DRAFT in every domain.
+- `managed` → must be ACTIVE.
+- `detached` → must be ARCHIVED.
+- `removed` → must be CANCELLED.
 
-Đó là hai trục hoàn toàn khác nhau. Một domain có thể cần khởi tạo entity mới ngay với trạng thái `PLACED`, hoặc một entity đã lưu vẫn ở `DRAFT` trong nhiều tuần. Thiết kế phụ thuộc quy tắc nghiệp vụ, không phụ thuộc thuật ngữ lifecycle.
+Those are two completely separate axes. One domain may initialize a new entity directly in `PLACED`, or a saved entity may remain in `DRAFT` for weeks. Design follows business rules, not lifecycle terminology.
 
-## 20. State machine trong entity: guard clause, transition table và exception
+## 20. State Machines in Entities: Guard Clauses, Transition Tables, and Exceptions
 
-Với số lượng trạng thái nhỏ, guard clause trong domain method thường đủ rõ:
+With a small number of states, guard clauses in domain methods are usually clear enough:
 
 ```java
 public void place() {
     if (status != OrderStatus.DRAFT) {
         throw new IllegalStateException(
-            "Chỉ có thể đặt đơn ở trạng thái DRAFT"
+            "Can only place orders in DRAFT status"
         );
     }
     if (lines.isEmpty()) {
         throw new IllegalStateException(
-            "Đơn cần ít nhất một dòng hàng"
+            "Order needs at least one line"
         );
     }
     status = OrderStatus.PLACED;
 }
 ```
 
-Khi số lượng trạng thái tăng, có thể ghi lại transition table:
+As the number of states grows, document a transition table:
 
-| Hành động | DRAFT | PLACED | PAID | CANCELLED |
+| Action | DRAFT | PLACED | PAID | CANCELLED |
 |---|---|---|---|---|
-| Add line | Cho phép | Chặn | Chặn | Chặn |
-| Place | Sang PLACED | Chặn | Chặn | Chặn |
-| Mark paid | Chặn | Sang PAID | Idempotent nếu cùng reference | Chặn |
-| Cancel | Sang CANCELLED | Sang CANCELLED | Chặn / refund workflow | Chặn |
+| Add line | Allowed | Blocked | Blocked | Blocked |
+| Place | To PLACED | Blocked | Blocked | Blocked |
+| Mark paid | Blocked | To PAID | Idempotent if same reference | Blocked |
+| Cancel | To CANCELLED | To CANCELLED | Blocked / refund workflow | Blocked |
 
-### 20.1. Exception nói đúng loại lỗi
+### 20.1. Exceptions Should Name the Right Error Kind
 
-Cần phân biệt:
+Distinguish:
 
-- **Input invalid:** `IllegalArgumentException` hoặc một exception validation phù hợp.
-- **Transition không hợp lệ:** `IllegalStateException` hoặc domain exception có ý nghĩa.
-- **Không tìm thấy entity:** application service trả lỗi not-found phù hợp.
-- **Không đủ quyền:** policy/service báo forbidden, không nhờ domain entity tự hỏi HTTP user.
-- **Concurrency conflict:** xử lý `OptimisticLockException` / version mismatch ở boundary transaction.
-- **Database constraint:** nguyên nhân và mapping tới response phải được xử lý ở persistence/application layer.
+- **Invalid input:** `IllegalArgumentException` or an appropriate validation exception.
+- **Invalid transition:** `IllegalStateException` or a meaningful domain exception.
+- **Entity not found:** application service returns an appropriate not-found error.
+- **Insufficient permissions:** policy/service reports forbidden, rather than having the domain entity ask about the HTTP user.
+- **Concurrency conflict:** handle `OptimisticLockException` / version mismatch at the transaction boundary.
+- **Database constraint:** cause and response mapping must be handled in the persistence/application layer.
 
-Có thể tạo domain exception riêng:
+You can define a dedicated domain exception:
 
 ```java
 public class InvalidOrderTransitionException
@@ -1488,13 +1488,13 @@ public class InvalidOrderTransitionException
 }
 ```
 
-Domain exception giúp phân loại lỗi rõ hơn, nhưng không tự biến exception thành HTTP response. Controller/application layer chịu trách nhiệm chuyển sang status/code/API contract tương ứng.
+Domain exceptions classify errors more clearly, yet do not automatically turn exceptions into HTTP responses. The controller/application layer is responsible for mapping to the corresponding status/code/API contract.
 
-### 20.2. Trạng thái trong domain có thể khác state giao diện
+### 20.2. Domain States May Differ from UI Labels
 
-Giao diện có thể hiển thị nhãn `"Chờ thanh toán"` cho `PLACED`, nhưng không nên để UI tự quyết định enum mới rồi gửi `status = "PAID"` để server set thẳng.
+A UI may display `"Awaiting payment"` for `PLACED`, yet you should never let the UI pick a new enum and send `status = "PAID"` for the server to set directly.
 
-API nên diễn đạt **command**:
+APIs should express **commands**:
 
 ```text
 POST /orders/{id}/place
@@ -1502,13 +1502,13 @@ POST /orders/{id}/cancel
 POST /payment-webhooks
 ```
 
-Command dễ gắn đúng quyền, version check, audit và business transition hơn endpoint “PATCH status sang giá trị bất kỳ”.
+Commands make it much easier to attach exact permissions, version checks, auditing, and business transitions than a generic "PATCH status to arbitrary value" endpoint.
 
-## 21. Tương tác với transaction-scoped và extended persistence context
+## 21. Interacting with Transaction-Scoped and Extended Persistence Contexts
 
-### 21.1. Transaction-scoped context
+### 21.1. Transaction-Scoped Context
 
-Một use case stateless thường:
+A stateless use case typically:
 
 ```text
 begin transaction
@@ -1516,54 +1516,54 @@ begin transaction
  -> check permissions
  -> call domain method
  -> flush/commit
- -> context kết thúc; entity có thể detached
+ -> context ends; entity may detach
 ```
 
-Đây là mô hình đơn giản và phổ biến cho REST/service thông thường.
+This is the simple, standard model for ordinary REST/service APIs.
 
-### 21.2. Extended persistence context
+### 21.2. Extended Persistence Context
 
-Với một **extended persistence context**, entity có thể được giữ managed qua nhiều transaction và nhiều bước hội thoại. Điều đó hỗ trợ một số wizard phức tạp nhưng tạo nguy cơ:
+With an **extended persistence context**, entities can stay managed across multiple transactions and conversational steps. That supports certain complex wizards yet introduces risks:
 
-- Managed object đã cũ so với database.
-- Một domain method kiểm tra state trong bộ nhớ cũ.
-- Pending changes tích lũy qua nhiều bước.
-- Flush xảy ra lúc context tham gia transaction không như người dùng tưởng.
-- Giữ nhiều entity/collection gây chiếm bộ nhớ.
+- Managed objects become stale relative to the database.
+- A domain method checks stale in-memory state.
+- Pending changes accumulate across multiple steps.
+- Flush happens when the context joins a transaction at unexpected times.
+- Holding many entities/collections consumes memory.
 
-`@Version` giúp phát hiện nhiều xung đột lúc commit, nhưng không làm cho việc đọc trong context dài luôn mới. Khi phải đọc lại state từ DB, có thể cân nhắc `em.refresh(managedEntity)` nếu chấp nhận bỏ pending local changes, hoặc dùng transaction/context mới.
+`@Version` helps detect many conflicts at commit, yet does not make reads in a long-lived context automatically fresh. When fresh state must be read from the DB, consider `em.refresh(managedEntity)` if discarding pending local changes is acceptable, or use a new transaction/context.
 
-Không giữ một transaction DB xuyên suốt thời gian người dùng nhập form nhiều phút. Với stateless application, DTO + version và transaction ngắn thường đơn giản hơn.
+Never hold a DB transaction open across the minutes a user takes to fill out a form. For stateless applications, DTO + version and short transactions are usually simpler.
 
-### 21.3. `EntityManager` không thread-safe
+### 21.3. `EntityManager` Is Not Thread-Safe
 
-Không giữ một `EntityManager` trong singleton để tất cả request cùng thao tác lên managed entities. Một `EntityManagerFactory` có thể được quản lý dùng chung, còn `EntityManager` cần scope/lifecycle phù hợp.
+Do not store an `EntityManager` in a singleton so all requests operate concurrently on managed entities. An `EntityManagerFactory` can be managed as shared, whereas an `EntityManager` needs appropriate scope/lifecycle.
 
-Trạng thái một entity đang managed là thông tin **gắn với context cụ thể**, không phải “managed bởi cả ứng dụng”.
+Whether an entity is managed is information **tied to a specific context**, not "managed by the whole application".
 
-## 22. Các thao tác JPA thường bị dùng nhầm khi thiết kế domain method
+## 22. JPA Operations Commonly Misused When Designing Domain Methods
 
-| Thao tác | Ý nghĩa kỹ thuật | Không nên hiểu là |
+| Operation | Technical Meaning | Should Not Be Misinterpreted As |
 |---|---|---|
-| `persist(entity)` | Yêu cầu đưa new entity vào quản lý và lưu. | “Xác nhận đơn” theo business. |
-| `find(Class, id)` | Tìm entity theo PK trong context. | Luôn trả snapshot mới nhất bất kể cache/isolation. |
-| `merge(detached)` | Sao chép detached state vào managed instance, trả về managed instance. | Tự hợp nhất thông minh và giải quyết stale data. |
-| `remove(entity)` | Đánh dấu entity để xóa khỏi persistence store. | Chuyển trạng thái business sang CANCELLED. |
-| `flush()` | Đồng bộ pending changes xuống DB trong transaction. | Commit hoặc làm mới entity. |
-| `refresh(entity)` | Làm mới state của managed entity từ persistence store. | Bảo đảm conflict-free hoặc giữ lại mọi pending local change. |
-| `clear()` | Detach mọi managed entity trong context. | Xóa tất cả bản ghi DB. |
-| `detach(entity)` | Đưa entity ra khỏi context. | Đổi entity sang business state ARCHIVED. |
-| `contains(entity)` | Kiểm tra entity có thuộc context đó hay không. | Kiểm tra chắc chắn row có tồn tại trong DB. |
-| `lock(entity, ...)` | Áp dụng cơ chế khóa/version tùy lock mode. | Thay thế điều kiện nghiệp vụ trong method. |
-| `@Version` | Bảo vệ optimistic locking của entity. | Tự giải quyết merge hoặc kiểm tra mọi invariant đa bảng. |
+| `persist(entity)` | Requests putting a new entity under management and saving it. | "Confirming an order" in business terms. |
+| `find(Class, id)` | Looks up entity by PK in context. | Always returning the freshest snapshot regardless of cache/isolation. |
+| `merge(detached)` | Copies detached state into a managed instance, returns that managed instance. | Smart merging and automatic stale-data resolution. |
+| `remove(entity)` | Marks entity for deletion from persistence store. | Changing business status to CANCELLED. |
+| `flush()` | Synchronizes pending changes to DB inside transaction. | Committing or refreshing the entity. |
+| `refresh(entity)` | Reloads state of managed entity from persistence store. | Guaranteeing conflict-free state or keeping all pending local changes. |
+| `clear()` | Detaches all managed entities in context. | Deleting all DB records. |
+| `detach(entity)` | Removes entity from context. | Changing entity to business state ARCHIVED. |
+| `contains(entity)` | Checks whether entity belongs to that context. | Proving the row definitely exists in the DB. |
+| `lock(entity, ...)` | Applies lock/version mechanism per lock mode. | Replacing business preconditions inside methods. |
+| `@Version` | Protects optimistic locking on entity. | Automatically resolving merges or checking multi-table invariants. |
 
-Bảng này đặc biệt hữu ích khi codebase có repository tên `save()`. Từ “save” ở tầng repository có thể bao hàm logic persist hoặc merge, **không có nghĩa domain action đã hợp lệ**. Cần gọi method nghiệp vụ ở nơi đúng trước khi persistence operation được thực thi.
+This table is especially helpful when a codebase has a repository method named `save()`. "Save" at the repository layer may encapsulate persist or merge logic; it **does not mean the domain action was valid**. Call the right business method beforehand prior to executing persistence operations.
 
-## 23. Kiểm thử phương thức nghiệp vụ theo state thực tế
+## 23. Testing Business Methods Against Actual State
 
-### 23.1. Unit test thuần Java cho business transitions
+### 23.1. Pure Java Unit Tests for Business Transitions
 
-Vì entity method không phụ thuộc `EntityManager`, có thể kiểm tra transition mà không cần database:
+Because entity methods do not depend on `EntityManager`, transitions can be tested without a database:
 
 ```java
 @Test
@@ -1605,11 +1605,11 @@ void cannotAddLineAfterPlaced() {
 }
 ```
 
-Ví dụ dùng JUnit 5: `org.junit.jupiter.api.Test`, `Assertions.assertThrows`, `Assertions.assertEquals`; cùng imports `java.math.BigDecimal`.
+Example uses JUnit 5: `org.junit.jupiter.api.Test`, `Assertions.assertThrows`, `Assertions.assertEquals`; plus `java.math.BigDecimal` imports.
 
-Các kiểm thử này xác nhận **quy tắc nghiệp vụ**. Chúng không xác nhận mapping JPA hoặc SQL.
+These tests verify **business rules**. They do not verify JPA mappings or SQL.
 
-### 23.2. Test idempotency của markPaid
+### 23.2. Testing Idempotency of `markPaid`
 
 ```java
 @Test
@@ -1632,35 +1632,35 @@ void samePaymentCallbackIsIdempotent() {
 }
 ```
 
-Đây là unit test cho **một object**, chưa kiểm tra cạnh tranh giữa hai transaction hoặc độ duy nhất toàn database. Các trường hợp đó cần integration/concurrency tests.
+This is a unit test for **one object**; it does not test contention across two transactions or database-wide uniqueness. Those cases require integration/concurrency tests.
 
-### 23.3. Integration test cho managed state và dirty checking
+### 23.3. Integration Test for Managed State and Dirty Checking
 
-Một test kết hợp JPA:
+A combined JPA test:
 
-1. Tạo đơn mới với dòng hàng, persist và commit.
-2. Mở `EntityManager` mới, `find` đơn theo ID.
-3. Gọi `order.place()` trong transaction.
-4. Commit và đóng context.
-5. Mở `EntityManager` khác, đọc lại và xác nhận `status = PLACED`.
+1. Create a new order with lines, persist, and commit.
+2. Open a new `EntityManager`, `find` the order by ID.
+3. Call `order.place()` inside a transaction.
+4. Commit and close the context.
+5. Open another `EntityManager`, read back, and assert `status = PLACED`.
 
-Test này xác nhận: mapping phù hợp, lifecycle managed hoạt động, provider dirty checking lưu thay đổi.
+This test verifies: valid mapping, working managed lifecycle, and provider dirty checking saving changes.
 
-### 23.4. Integration test cho detached state
+### 23.4. Integration Test for Detached State
 
-Một test khác:
+Another test:
 
-1. Load order vào `EntityManager A`.
-2. Đóng A.
-3. Gọi `order.place()` trên detached object.
-4. Mở `EntityManager B`, đọc lại order từ DB.
-5. Xác nhận database **chưa đổi** nếu không có persistence operation thích hợp.
+1. Load order into `EntityManager A`.
+2. Close A.
+3. Call `order.place()` on the detached object.
+4. Open `EntityManager B`, read the order from the DB.
+5. Assert the database **has not changed** without an appropriate persistence operation.
 
-Test giúp ngăn giả định “mọi object có ID đều được tự lưu”.
+This test prevents assuming "every object with an ID saves automatically".
 
-### 23.5. Test xung đột optimistic locking
+### 23.5. Testing Optimistic Locking Conflicts
 
-Dùng hai entity manager độc lập:
+Use two independent entity managers:
 
 ```text
 EM A: begin, find Order (version 5)
@@ -1669,16 +1669,16 @@ EM B: begin, find Order (version 5)
 EM B: cancel() -> commit, version 6
 
 EM A: place() -> flush/commit
-      -> kỳ vọng optimistic lock conflict
+      -> expect optimistic lock conflict
 ```
 
-Cách sắp xếp transaction và isolation cần phù hợp database thử nghiệm; test nên kiểm tra **không bị lost update**, không dựa vào số lệnh SQL cụ thể.
+Transaction sequencing and isolation must suit the test database; tests should verify **no lost update occurs**, rather than depending on an exact SQL statement count.
 
-Nếu invariant trải qua child collection, thêm test hai transaction cùng sửa order lines/đặt đơn để kiểm tra strategy lock root thực tế.
+If invariants span child collections, add tests with two transactions concurrently editing order lines and placing the order to verify the actual root-locking strategy.
 
-## 24. Bản thiết kế tổng thể cho use case an toàn
+## 24. Overall Blueprint for a Safe Use Case
 
-Một service “đặt đơn” có thể thực hiện theo sơ đồ:
+A "place order" service can follow this diagram:
 
 ```text
              Request: PlaceOrder(orderId, expectedVersion)
@@ -1690,198 +1690,198 @@ Một service “đặt đơn” có thể thực hiện theo sơ đồ:
                   |                           |
                   v                           v
            Authorization                Begin transaction
-           ai được đặt đơn?                    |
-                                               v
+           who can place order?               |
+                                              v
                                    Find managed PurchaseOrder
-                                               |
-                                               v
-                                    Kiểm tra tồn tại/version
-                                               |
-                                               v
+                                              |
+                                              v
+                                    Check existence/version
+                                              |
+                                              v
                                      order.place()
                                   - DRAFT?
-                                  - Có dòng hàng?
-                                  - đổi status sang PLACED
-                                               |
-                                               v
+                                  - Has order lines?
+                                  - transition status to PLACED
+                                              |
+                                              v
                                      Flush / Commit
                                   - optimistic locking
                                   - database constraints
-                                               |
-                          +--------------------+-------------------+
-                          |                                        |
-                          v                                        v
-                       Thành công                              Conflict/lỗi
-                          |                                        |
-                          v                                        v
-                  Trả DTO trạng thái mới               Rollback và trả lỗi phù hợp
+                                              |
+                          +-------------------+-------------------+
+                          |                                       |
+                          v                                       v
+                       Success                             Conflict/error
+                          |                                       |
+                          v                                       v
+                  Return new-status DTO              Rollback and return proper error
 ```
 
-Service không thay thế domain method; entity không thay thế service. Sự phân chia này cho phép:
+The service does not replace domain methods; the entity does not replace the service. This separation enables:
 
-- Unit test domain rule không phụ thuộc DB.
-- Integration test persistence lifecycle riêng.
-- Mỗi use case kiểm soát transaction và quyền rõ ràng.
-- Thay đổi business transition ở một chỗ.
-- Xử lý stale state/optimistic locking đúng tại ranh giới commit.
-- Có một nơi xử lý retry, audit, outbox và external integration theo chính sách.
+- Unit testing domain rules without DB dependencies.
+- Integration testing persistence lifecycles separately.
+- Clear transaction and permission control per use case.
+- Changing business transitions in one central place.
+- Handling stale state/optimistic locking properly at commit boundaries.
+- Having one place to handle retries, auditing, outbox, and external integration per policy.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-| Vấn đề | Nguyên nhân | Hướng khắc phục |
+| Issue | Cause | Remedy |
 |---|---|---|
-| Có `id != null` nhưng sửa entity không lưu | Entity đã detached hoặc ID tự gán, không managed. | Service nạp managed entity trong transaction, hoặc xử lý persist/merge đúng semantics. |
-| `setStatus(PAID)` được gọi trước khi thanh toán | Setter công khai không có invariant. | Cung cấp `markPaid(reference)` và chỉ gọi sau xác minh ở service. |
-| Controller gọi `em.remove(order)` để “hủy đơn” | Nhầm persistence removed với business CANCELLED. | Gọi `order.cancel(reason)` nếu nghiệp vụ cần giữ lịch sử. |
-| Đặt đơn trống vẫn thành công | Business rule chỉ nằm trong một controller, các entry point khác bỏ qua. | Đưa kiểm tra vào `PurchaseOrder.place()`. |
-| Gọi `order.place()` trên detached object nhưng DB không đổi | Không còn context theo dõi entity. | Mở transaction, `find` managed order, áp dụng command. |
-| Dùng `merge()` rồi sửa tiếp object gốc | `merge` trả instance managed khác; object gốc vẫn detached. | Dùng kết quả `em.merge(...)` khi thực sự cần merge. |
-| Merge payload cũ làm mất cập nhật | Sao chép toàn bộ detached state không kiểm tra version/field. | Đọc entity mới, check version, áp dụng command có chủ đích. |
-| Hai transaction cùng đặt/hủy đơn gây trạng thái sai | Chỉ kiểm tra state Java, thiếu concurrency control. | Dùng `@Version` hoặc lock đúng ranh giới aggregate. |
-| Có `@Version` trên root nhưng chỉ sửa child vẫn xung đột không được phát hiện | Root version không nhất thiết tăng với mọi thay đổi child. | Thiết kế lock/version trên phạm vi invariant, cân nhắc `OPTIMISTIC_FORCE_INCREMENT`. |
-| Domain method ném lazy-loading exception sau request | Detached entity, collection chưa tải. | Thực thi method trong context còn sống và fetch state cần thiết. |
-| Callback `@PreUpdate` tự đổi status bất ngờ | Đưa business transition vào persistence callback. | Dùng domain action; callback chỉ cho logic kỹ thuật phù hợp. |
-| Entity gọi HTTP/payment gateway trong transaction | Tác dụng phụ ngoài DB không atomic cùng commit. | Service xác minh trước, cập nhật state trong transaction; outbox cho side effect. |
-| Hủy đơn PAID chỉ bằng đổi enum | Thiếu quy trình hoàn tiền/đối soát. | Tách refund workflow có invariant và external coordination. |
-| Client gửi `status = PAID` và server tin ngay | Tin state từ request không xác minh. | API nhận command, authorize, load entity và gọi domain method. |
-| `em.flush()` được coi là lưu thành công cuối cùng | Flush chưa phải commit. | Commit transaction và xử lý rollback/errors ở boundary. |
-| `em.refresh(order)` gọi bừa để “tránh stale” | Có thể mất local pending changes. | Freshness có chủ đích, version check và context mới khi cần. |
-| Domain method trực tiếp truy cập repository | Trộn persistence với invariant, khó test và khó kiểm soát transaction. | Domain giữ logic trên state của mình; service phối hợp repository. |
-| Đơn bị update bằng bulk SQL bypass invariant | Bulk update không gọi domain methods/callback như thao tác managed entity. | Hạn chế bulk state transition hoặc triển khai đúng predicate/version/constraints và audit. |
-| EntityManager dùng chung nhiều thread | Context không thread-safe và giữ state lâu. | Quản lý EM theo scope/transaction phù hợp, chia sẻ EMF thay vì EM. |
+| Has `id != null` yet edits do not save | Entity is detached or ID is app-assigned, not managed. | Service loads managed entity inside transaction, or handles persist/merge per semantics. |
+| `setStatus(PAID)` called before payment | Public setter without invariants. | Provide `markPaid(reference)` and call only after verification in service. |
+| Controller calls `em.remove(order)` to "cancel order" | Confused persistence removed with business CANCELLED. | Call `order.cancel(reason)` if business needs history retained. |
+| Placing an empty order succeeds | Business rule lived only in one controller; other entry points bypassed it. | Move check into `PurchaseOrder.place()`. |
+| Calling `order.place()` on detached object yet DB unchanged | No context tracking the entity. | Open transaction, `find` managed order, apply command. |
+| Using `merge()` and continuing to edit original object | `merge` returns another managed instance; original stays detached. | Use the result of `em.merge(...)` when merge is genuinely needed. |
+| Merging old payload loses updates | Copying entire detached state without checking version/fields. | Read fresh entity, check version, apply intentional command. |
+| Two transactions concurrently place/cancel order causing invalid state | Checked Java state only, lacked concurrency control. | Use `@Version` or locks at the proper aggregate boundary. |
+| `@Version` on root yet child-only edits conflict undetected | Root version does not necessarily increment for every child edit. | Design locks/versions across invariant scope; consider `OPTIMISTIC_FORCE_INCREMENT`. |
+| Domain method throws lazy-loading exception after request | Detached entity, unloaded collection. | Execute method in live context and fetch needed state. |
+| `@PreUpdate` callback unexpectedly flips status | Put business transition inside persistence callback. | Use domain actions; reserve callbacks for appropriate technical logic. |
+| Entity calls HTTP/payment gateway inside transaction | External side effects are not atomic with DB commit. | Service verifies first, updates state in transaction; outbox for side effects. |
+| Canceling a PAID order just by flipping enum | Missing refund/reconciliation workflow. | Separate refund workflow with invariants and external coordination. |
+| Client sends `status = PAID` and server trusts it blindly | Trusting unverified state from request. | API receives commands, authorizes, loads entity, calls domain method. |
+| Treating `em.flush()` as final successful save | Flush is not commit. | Commit transaction and handle rollback/errors at boundary. |
+| Calling `em.refresh(order)` indiscriminately to "avoid stale" | Can lose local pending changes. | Intentional freshness, version checks, and new contexts when needed. |
+| Domain method accesses repository directly | Mixes persistence with invariants, hard to test and control transactions. | Domain keeps logic on its own state; service coordinates repositories. |
+| Order updated via bulk SQL bypassing invariants | Bulk updates skip domain methods/callbacks unlike managed operations. | Limit bulk state transitions or enforce proper predicates/versions/constraints and auditing. |
+| Sharing an EntityManager across threads | Context is not thread-safe and holds long-lived state. | Scope EM per unit of work/transaction; share EMF instead of EM. |
 
-## 26. Khi nào dùng domain method, domain service hoặc application service?
+## 26. When to Use a Domain Method, Domain Service, or Application Service?
 
-Không phải mọi rule đều nên bị nhét vào một entity.
+Not every rule belongs inside a single entity.
 
-### 26.1. Domain method trên entity
+### 26.1. Domain Method on an Entity
 
-Dùng khi rule chủ yếu phụ thuộc vào **state của entity/aggregate mà entity sở hữu**:
+Use when the rule depends primarily on **state owned by that entity/aggregate**:
 
-- Đơn đang DRAFT mới được thêm dòng.
-- Không đặt đơn nếu danh sách dòng trống.
-- Đơn PAID không được hủy trực tiếp.
-- Chỉ ghi nhận một payment reference đã được xác minh.
+- Only orders in `DRAFT` can add lines.
+- Cannot place an order if the line list is empty.
+- `PAID` orders cannot be canceled directly.
+- Only record a verified payment reference.
 
-Các rule này đủ dữ liệu để đánh giá trong entity nếu service đã chuẩn bị state cần thiết.
+These rules have enough data to evaluate inside the entity once the service prepares the required state.
 
-### 26.2. Domain service
+### 26.2. Domain Service
 
-Dùng khi một quyết định có **ngữ nghĩa miền nghiệp vụ** nhưng không thuộc tự nhiên vào một entity duy nhất, ví dụ:
+Use when a decision has **domain business meaning** yet does not naturally belong to a single entity, for example:
 
-- Tính hạn mức sử dụng từ nhiều tài khoản/đơn.
-- Chính sách phân bổ tồn kho giữa nhiều kho.
-- Quy tắc đối soát nhiều sổ cái.
+- Calculating used credit across multiple accounts/orders.
+- Inventory allocation policies across multiple warehouses.
+- Multi-ledger reconciliation rules.
 
-Domain service có thể nhận các đối tượng, policy/result đã được chuẩn bị và trả quyết định; nếu cần truy cập persistence, nên xác định rõ interface/transaction boundary thay vì để entity tự gọi DB trong getter hoặc callback.
+A domain service can take prepared objects/policies/results and return a decision; if it needs persistence access, define explicit interfaces/transaction boundaries rather than letting entities query the DB inside getters or callbacks.
 
-### 26.3. Application service
+### 26.3. Application Service
 
-Dùng để điều phối use case:
+Use to orchestrate the use case:
 
-- Nhận command từ HTTP/message.
-- Xác thực và phân quyền.
-- Mở transaction.
-- Tìm managed entity và fetch dữ liệu cần thiết.
-- Kiểm tra version/concurrency.
-- Gọi domain method/domain service.
-- Ghi dữ liệu, tích hợp outbox/side effects, xử lý lỗi.
-- Trả DTO/API response.
+- Receive commands from HTTP/messages.
+- Authenticate and authorize.
+- Open transactions.
+- Find managed entities and fetch required data.
+- Check versions/concurrency.
+- Call domain methods/domain services.
+- Persist data, integrate outbox/side effects, handle errors.
+- Return DTO/API responses.
 
-Đây là ranh giới đặc biệt quan trọng với JPA vì domain method **không tự chịu trách nhiệm** về managed/detached, flush, commit và rollback.
+This boundary is especially important with JPA because domain methods **are not themselves responsible** for managed/detached status, flush, commit, and rollback.
 
-## 27. Checklist tư duy khi viết một phương thức mới
+## 27. Thinking Checklist When Writing a New Method
 
-Trước khi thêm một method như `approve()`, `activate()`, `close()` hoặc `cancel()` vào entity, hãy tự hỏi:
+Before adding a method like `approve()`, `activate()`, `close()`, or `cancel()` to an entity, ask:
 
-1. **Ý nghĩa hành động là gì?** Tên method có diễn đạt một nghiệp vụ hay chỉ là setter kỹ thuật?
-2. **Trạng thái nghiệp vụ hiện tại nào được phép?** Có bảng chuyển trạng thái rõ ràng không?
-3. **Invariant cục bộ nào phải bảo vệ?** Entity có đủ state để kiểm tra không?
-4. **Kết quả là gì?** Thay đổi state, trả kết quả idempotent, ném domain exception hay tạo một domain event?
-5. **Object có cần đang managed không?** Domain method có thể chạy thuần Java; nếu cần lưu, service phải dùng context/transaction phù hợp.
-6. **Có lazy association cần thiết không?** Use case phải fetch dữ liệu trước khi method sử dụng.
-7. **Trạng thái từ client có thể cũ không?** Có expectedVersion/ETag hoặc chính sách concurrency thích hợp không?
-8. **Nhiều entity/row cùng tham gia invariant không?** Nếu có, version/lock root hoặc transaction phối hợp ra sao?
-9. **Có tác dụng phụ ngoài database không?** Email, thanh toán, thông báo cần xử lý nhất quán với commit.
-10. **Nếu người dùng gọi lại command thì sao?** Hành động có idempotent không, hoặc phải trả lỗi rõ ràng?
-11. **Nếu transaction rollback thì sao?** Có dọn tài nguyên và giữ lại trạng thái nghiệp vụ nhất quán không?
-12. **Có cần xóa entity hay chỉ đổi trạng thái?** Phân biệt `remove` với `cancel/disable/archive`.
-13. **Có cách nào từ bên ngoài bỏ qua method?** Setter public, repository line độc lập hoặc bulk update có phá invariant không?
-14. **Có thể test rule thuần Java không?** Nếu không, entity có đang phụ thuộc quá chặt vào repository/framework không?
+1. **What is the meaning of the action?** Does the method name express a business action or just a technical setter?
+2. **Which current business states are allowed?** Is there an explicit state transition table?
+3. **Which local invariants must be protected?** Does the entity hold enough state to check them?
+4. **What is the outcome?** Mutate state, return an idempotent result, throw a domain exception, or emit a domain event?
+5. **Does the object need to be managed?** Domain methods can run in pure Java; to save, the service must use an appropriate context/transaction.
+6. **Are lazy associations required?** The use case must fetch data before the method uses it.
+7. **Could client state be stale?** Is there an `expectedVersion`/ETag or suitable concurrency policy?
+8. **Do multiple entities/rows participate in the invariant?** If so, how do root version/locks or transactions coordinate?
+9. **Are there external side effects outside the database?** Emails, payments, and notifications must coordinate consistently with commit.
+10. **What if the user submits the command twice?** Is the action idempotent, or should it return an explicit error?
+11. **What if the transaction rolls back?** Are resources cleaned up and business states kept consistent?
+12. **Do we need to delete the entity or just change state?** Distinguish `remove` from `cancel/disable/archive`.
+13. **Is there any external path bypassing the method?** Can public setters, standalone line repositories, or bulk updates break invariants?
+14. **Can the rule be unit-tested in plain Java?** If not, is the entity coupled too tightly to repositories/frameworks?
 
-Danh sách này không phải điều kiện JPA bắt buộc. Nó là công cụ thiết kế để tách rõ **domain state**, **persistence lifecycle** và **concurrency**.
+This checklist is not a mandatory JPA rule. It is a design tool to separate **domain state**, **persistence lifecycle**, and **concurrency**.
 
-## 28. Bài tập tự kiểm tra
+## 28. Self-Check Exercises
 
-**1. Một entity có `id = 100` có chắc chắn đang managed không?**
+**1. Is an entity with `id = 100` definitely managed?**
 
-Không. Nó có thể detached hoặc có ID do ứng dụng gán. `EntityManager.contains(entity)` cho biết entity có đang thuộc context cụ thể không, nhưng không phân loại mọi lifecycle state chỉ từ false.
+No. It could be detached or have an application-assigned ID. `EntityManager.contains(entity)` tells whether the entity belongs to a specific context, though it does not classify all lifecycle states from false alone.
 
-**2. Một đơn đang `DRAFT` có thể đã được lưu trong DB chưa?**
+**2. Can an order in `DRAFT` already be saved in the DB?**
 
-Có. `DRAFT` là business status, không có nghĩa entity new/transient.
+Yes. `DRAFT` is a business status; it does not mean the entity is new/transient.
 
-**3. Vì sao nên dùng `order.place()` thay cho `order.setStatus(PLACED)`?**
+**3. Why use `order.place()` instead of `order.setStatus(PLACED)`?**
 
-`place()` là hành động nghiệp vụ có thể kiểm tra state/invariant trước khi thay đổi. Setter công khai cho phép code đi vòng qua những điều kiện đó.
+`place()` is a business action that checks state/invariants before changing anything. A public setter allows code to bypass those preconditions.
 
-**4. Gọi `place()` trên detached entity có khiến JPA tự ghi database không?**
+**4. Does calling `place()` on a detached entity make JPA auto-write to the database?**
 
-Không. Detached object không được context hiện tại theo dõi; service cần nạp managed entity hoặc xử lý persistence operation phù hợp.
+No. Detached objects are not tracked by the current context; the service must load a managed entity or run an appropriate persistence operation.
 
-**5. Vì sao không nhất thiết gọi `em.merge(order)` sau `order.place()` trên managed entity?**
+**5. Why is `em.merge(order)` not strictly required after `order.place()` on a managed entity?**
 
-Vì JPA dirty checking theo dõi thay đổi của managed entity và đồng bộ khi flush/commit trong transaction thích hợp.
+Because JPA dirty checking tracks changes on managed entities and synchronizes them at flush/commit within a valid transaction.
 
-**6. `@Version` thay thế phương thức `place()` có guard clause được không?**
+**6. Can `@Version` replace a `place()` method's guard clauses?**
 
-Không. `@Version` phát hiện xung đột cập nhật; guard clause bảo vệ transition nghiệp vụ. Cần cả hai khi có cạnh tranh.
+No. `@Version` detects concurrent update conflicts; guard clauses protect business transitions. Both are needed under contention.
 
-**7. Nếu người dùng đã mở form version 5 nhưng DB đang version 6 thì sao?**
+**7. What if a user opened a form at version 5 yet the DB is already at version 6?**
 
-Nên báo conflict và cho người dùng xem lại dữ liệu, không lặng lẽ áp dụng payload cũ. Optimistic locking vẫn cần bảo vệ race khi flush/commit.
+Report a conflict and let the user review fresh data rather than silently applying the stale payload. Optimistic locking still guards races at flush/commit.
 
-**8. `em.remove(order)` có tương đương `order.cancel(reason)` không?**
+**8. Is `em.remove(order)` equivalent to `order.cancel(reason)`?**
 
-Không. `remove` yêu cầu xóa entity khỏi persistence store; `cancel` chuyển business status và thường giữ lịch sử.
+No. `remove` requests deleting the entity from the persistence store; `cancel` transitions business status and typically retains history.
 
-**9. `@PreUpdate` có thích hợp để gửi email “Đơn đã thanh toán” không?**
+**9. Is `@PreUpdate` appropriate for sending an "Order paid" email?**
 
-Không nên. Callback là sự kiện persistence, có thể xảy ra trước commit và không phải nơi an toàn để thực hiện side effects bên ngoài.
+No. Callbacks are persistence events that can fire before commit and are not safe places for external side effects.
 
-**10. Vì sao `order.place()` có thể ném lazy-loading exception nếu gọi sau khi entity manager đóng?**
+**10. Why might `order.place()` throw a lazy-loading exception if called after the entity manager closes?**
 
-Vì nó cần đọc `lines`, nhưng collection LAZY chưa được tải và entity đã detached. Service cần fetch state trong context phù hợp.
+Because it needs to read `lines`, yet the LAZY collection was not loaded and the entity is detached. The service must fetch needed state inside an active context.
 
-**11. Nếu hai transaction cùng thay đổi line và trạng thái order, `@Version` trên root luôn đủ không?**
+**11. If two transactions simultaneously change a line and order status, is `@Version` on the root always enough?**
 
-Không thể giả định. Tùy mapping/provider, cập nhật child có thể không làm tăng root version. Cần bảo vệ invariant toàn aggregate bằng chiến lược lock/version phù hợp.
+Cannot be assumed. Depending on mapping/provider, child updates may not increment root version. Protect whole-aggregate invariants with an appropriate lock/version strategy.
 
-**12. Một webhook thanh toán được gửi lại hai lần phải xử lý sao?**
+**12. How should a payment webhook delivered twice be handled?**
 
-Thiết kế idempotency theo transaction reference, đảm bảo không nhân đôi business effect và kiểm soát concurrency/unique ở persistence layer.
+Design idempotency by transaction reference, ensure business effects are not duplicated, and enforce concurrency/uniqueness at the persistence layer.
 
-**13. Có nên mở transaction SQL từ lúc user vào trang đến lúc user nhấn Save 20 phút sau không?**
+**13. Should a SQL transaction stay open from when a user opens a page until clicking Save 20 minutes later?**
 
-Không nên. Dùng transaction ngắn, trả DTO + version và kiểm tra lại state khi xử lý command Save.
+No. Use short transactions, return DTO + version, and re-verify state when processing the Save command.
 
-**14. `merge()` có làm detached object được truyền vào trở thành managed không?**
+**14. Does `merge()` turn the passed-in detached object into managed?**
 
-Không. `merge()` trả về một managed instance; đối tượng gốc vẫn detached.
+No. `merge()` returns a managed instance; the original object remains detached.
 
-**15. Nếu quy tắc liên quan đến tồn kho ở nhiều kho, có nên cho `PurchaseOrder.place()` tự query database không?**
+**15. If rules involve inventory across multiple warehouses, should `PurchaseOrder.place()` query the database directly?**
 
-Thường không. Nên để application/domain service phối hợp các nguồn dữ liệu và transaction/locking; entity method giữ những invariant mà nó sở hữu.
+Usually no. Let an application/domain service coordinate data sources and transactions/locking; entity methods hold invariants they own.
 
-## 29. Tổng kết
+## 29. Summary
 
-Thiết kế phương thức nghiệp vụ dựa trên **trạng thái entity thực tế** đòi hỏi phân biệt và phối hợp **ba tầng**:
+Designing business methods based on **actual entity state** requires distinguishing and coordinating **three layers**:
 
-1. **Trạng thái vòng đời JPA:** new, managed, detached, removed. Tầng này quyết định **đối tượng có được theo dõi và đồng bộ dữ liệu hay không**.
-2. **Trạng thái nghiệp vụ:** DRAFT, PLACED, PAID, CANCELLED... Tầng này quyết định **hành động nào hợp lệ và invariant nào cần bảo vệ**.
-3. **Trạng thái hiện hành và cạnh tranh:** database có thể bị thay đổi bởi transaction khác. Tầng này đòi hỏi **version/locking, transaction boundary và xử lý conflict**.
+1. **JPA lifecycle state:** new, managed, detached, removed. This layer decides **whether the object is tracked and data synchronized**.
+2. **Business state:** DRAFT, PLACED, PAID, CANCELLED... This layer decides **which actions are valid and which invariants must be protected**.
+3. **Current reality and concurrency:** the database can be modified by other transactions. This layer requires **versioning/locking, transaction boundaries, and conflict handling**.
 
-Phân công trách nhiệm nên rõ ràng:
+Responsibilities should be divided clearly:
 
 ```text
 Controller / Consumer
@@ -1898,7 +1898,7 @@ Entity domain method
   - place()
   - cancel()
   - markPaid()
-  - bảo vệ invariant, chuyển business state
+  - enforce invariants, transition business state
         |
         v
 JPA provider
@@ -1909,37 +1909,37 @@ JPA provider
         v
 Database
   - PK, FK, UNIQUE, CHECK
-  - Dữ liệu đã commit
+  - Committed data
 ```
 
-Mẫu gọn cần ghi nhớ:
+Concise pattern to remember:
 
 ```java
-// Entity: tự bảo vệ ý nghĩa nghiệp vụ.
+// Entity: protects business meaning itself.
 public void place() {
     if (status != OrderStatus.DRAFT || lines.isEmpty()) {
         throw new IllegalStateException(
-            "Đơn chưa đủ điều kiện để đặt"
+            "Order does not meet conditions to be placed"
         );
     }
     status = OrderStatus.PLACED;
 }
 
-// Service: quản lý persistence state và transaction.
+// Service: manages persistence state and transaction.
 PurchaseOrder managed = em.find(
     PurchaseOrder.class,
     orderId
 );
 managed.place();
-// Provider đồng bộ thay đổi khi flush/commit,
-// với optimistic locking nếu có @Version.
+// Provider synchronizes changes at flush/commit,
+// with optimistic locking if @Version is present.
 ```
 
-**Một entity ở `DRAFT` không nhất thiết là transient; một entity đang managed không nhất thiết mới nhất; một entity detached vẫn có thể thay đổi trong Java nhưng không tự được lưu.** Hiểu đúng ba điều này sẽ giúp thiết kế domain method vừa rõ nghiệp vụ, vừa an toàn khi thực thi qua JPA và nhiều transaction đồng thời.
+**An entity in `DRAFT` is not necessarily transient; a managed entity is not necessarily the latest; a detached entity can still mutate in Java yet is not saved automatically.** Understanding these three points clearly helps design domain methods that are both expressive in business logic and safe across JPA and concurrent transactions.
 
-### Tài liệu tham khảo
+### References
 
-- [Jakarta Persistence — đặc tả](https://jakarta.ee/specifications/persistence/)
+- [Jakarta Persistence — Specification](https://jakarta.ee/specifications/persistence/)
 - [Jakarta Persistence API — `EntityManager`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/entitymanager)
 - [Jakarta Persistence API — `@Version`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/version)
 - [Jakarta Persistence API — `@OneToMany`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/onetomany)

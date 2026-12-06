@@ -1,19 +1,19 @@
-# Trả về thực thể từ SQL với các cột cần thiết cho ánh xạ
+# Returning Entities from SQL with Required Mapping Columns
 
-Hibernate cho phép chạy **SQL gốc (native SQL)** khi HQL/JPQL không đủ diễn đạt nhu cầu, chẳng hạn dùng cú pháp đặc thù của hệ quản trị cơ sở dữ liệu, truy vấn legacy hoặc tận dụng một câu SQL đã được tối ưu. Nhưng có một khác biệt rất quan trọng giữa hai thao tác:
+Hibernate allows running **raw SQL (native SQL)** when HQL/JPQL cannot sufficiently express a requirement—for example, using DBMS-specific syntax, legacy queries, or leveraging an already-tuned SQL statement. However, there is a crucial difference between two operations:
 
-- Chạy SQL và nhận **các giá trị vô hướng**, các dòng `Object[]` hoặc một DTO.
-- Chạy SQL và yêu cầu Hibernate **dựng một entity được ánh xạ** từ ResultSet.
+- Running SQL and receiving **scalar values**, `Object[]` rows, or a DTO.
+- Running SQL and asking Hibernate to **construct a mapped entity** from the `ResultSet`.
 
-Trường hợp thứ hai không đơn giản là đọc vài cột rồi gọi constructor. Hibernate cần đủ dữ liệu để nhận diện entity, hydrate trạng thái được ánh xạ, xử lý khóa ngoại của association, versioning, discriminator và các quy tắc mapping khác. Nếu ResultSet thiếu một cột cần thiết, truy vấn có thể thất bại ngay khi Hibernate xử lý kết quả, dù SQL tự nó chạy thành công trong công cụ database.
+The second case is not simply reading a few columns and calling a constructor. Hibernate needs sufficient data to identify the entity, hydrate mapped state, handle association foreign keys, versioning, discriminators, and other mapping rules. If the `ResultSet` omits a required column, the query may fail as soon as Hibernate processes the results, even if the SQL itself runs cleanly in a database tool.
 
-**Nguyên tắc chính:** khi trả về entity từ native SQL, hãy cung cấp **tất cả các cột mà mapping entity cần để hydrate đúng kết quả**. Khi chỉ cần một vài cột, hãy chọn projection scalar/DTO thay vì cố dựng entity không đầy đủ.
+**Core principle:** when returning entities from native SQL, provide **all columns required by the entity mapping to hydrate the result properly**. When only a few columns are needed, choose a scalar/DTO projection rather than trying to assemble an incomplete entity.
 
-Bài này nằm trong chương **SQL gốc** của Hibernate ORM, trình bày theo Hibernate ORM 6.x và Jakarta Persistence. Cú pháp SQL trong ví dụ chủ yếu hướng tới database quan hệ thông thường; các trường hợp inheritance, secondary table, native function hoặc alias quoting có thể cần cách viết riêng tùy `Dialect` và phiên bản provider.
+This lesson belongs to the **Native SQL** chapter of Hibernate ORM and follows Hibernate ORM 6.x and Jakarta Persistence. Example SQL primarily targets standard relational databases; cases involving inheritance, secondary tables, native functions, or alias quoting may require tailored syntax depending on `Dialect` and provider version.
 
-## 1. Native SQL entity result là gì?
+## 1. What Is a Native SQL Entity Result?
 
-Với HQL:
+With HQL:
 
 ~~~java
 List<Book> books = entityManager.createQuery(
@@ -24,9 +24,9 @@ List<Book> books = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Hibernate biết `Book` là entity và tự xây SQL dựa trên metadata mapping: tên bảng, tên cột, type descriptors, association, version và các chi tiết cần để tạo entity.
+Hibernate knows `Book` is an entity and builds SQL from mapping metadata: table names, column names, type descriptors, associations, versions, and details needed to construct the entity.
 
-Với native SQL:
+With native SQL:
 
 ~~~java
 List<?> rawResults = entityManager.createNativeQuery(
@@ -35,9 +35,9 @@ List<?> rawResults = entityManager.createNativeQuery(
     .getResultList();
 ~~~
 
-Hibernate chỉ nhận SQL do developer viết. Nếu không khai báo entity mapping, kết quả thường là các scalar hoặc `Object[]` tùy số cột; nó không tự biến thành `Book` managed chỉ vì SQL đọc từ bảng `books`.
+Hibernate only receives developer-written SQL. Without declaring an entity mapping, the result is normally scalars or `Object[]` depending on column count; it does not turn into managed `Book` entities merely because the SQL reads from `books`.
 
-Muốn trả entity:
+To return entities:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -48,28 +48,28 @@ List<Book> books = entityManager.createNativeQuery(
     .getResultList();
 ~~~
 
-Đối số `Book.class` yêu cầu Hibernate áp dụng **entity result mapping**. Đó là điểm khác biệt: không chỉ chạy SQL mà còn yêu cầu Hibernate lấy những cột cần thiết để dựng trạng thái của Book.
+The `Book.class` argument instructs Hibernate to apply **entity result mapping**. That is the distinction: not just executing SQL, but instructing Hibernate to extract the columns required to construct `Book` state.
 
-### 1.1. Luồng thực thi khái quát
+### 1.1. General Execution Flow
 
 ~~~mermaid
 flowchart TD
-    A["Native SQL do ứng dụng cung cấp"] --> B["Hibernate/JDBC thực thi SQL"]
-    B --> C["ResultSet: cột + giá trị"]
-    C --> D{"Đã khai báo entity result mapping?"}
-    D -- Không --> E["Scalar / Object[] / projection"]
-    D -- Có --> F["Đối chiếu cột với entity metadata"]
-    F --> G{"Đủ cột và kiểu dữ liệu phù hợp?"}
-    G -- Không --> H["Lỗi hydration / column resolution"]
-    G -- Có --> I["Identity resolution trong Persistence Context"]
-    I --> J["Entity managed / state theo mapping"]
+    A["Native SQL supplied by application"] --> B["Hibernate/JDBC executes SQL"]
+    B --> C["ResultSet: columns + values"]
+    C --> D{"Entity result mapping declared?"}
+    D -- No --> E["Scalar / Object[] / projection"]
+    D -- Yes --> F["Match columns against entity metadata"]
+    F --> G{"Enough columns and compatible types?"}
+    G -- No --> H["Hydration / column resolution error"]
+    G -- Yes --> I["Identity resolution in Persistence Context"]
+    I --> J["Managed entity / state per mapping"]
 ~~~
 
-Sơ đồ mô tả đường đi điển hình. Hibernate có cache và những cơ chế tối ưu khác; nhưng **thiếu mapped column không được khắc phục bằng cách hy vọng Hibernate tự đoán giá trị**.
+The diagram shows the typical path. Hibernate has caches and other optimizations, but **a missing mapped column cannot be fixed by hoping Hibernate guesses the value**.
 
-## 2. Entity dùng xuyên suốt bài
+## 2. Entity Used Throughout This Lesson
 
-Giả sử hệ thống bán sách có bảng:
+Suppose a bookstore system has this table:
 
 ~~~sql
 create table books (
@@ -81,7 +81,7 @@ create table books (
 );
 ~~~
 
-Đây là SQL minh họa kiểu identity; cú pháp sinh ID có thể khác theo DBMS.
+This is illustrative identity-style SQL; ID generation syntax varies by DBMS.
 
 Entity:
 
@@ -138,21 +138,21 @@ public enum BookStatus {
 }
 ~~~
 
-Trong ví dụ này, các mapped columns cần để Hibernate hydrate đầy đủ Book gồm:
+In this example, the mapped columns required for Hibernate to fully hydrate `Book` are:
 
-| Thuộc tính Java | Cột SQL | Vì sao quan trọng? |
+| Java Property | SQL Column | Why It Matters |
 | --- | --- | --- |
-| `id` | `id` | Primary key/identity của entity |
-| `title` | `title` | Trạng thái basic đã ánh xạ |
-| `price` | `price` | Trạng thái basic kiểu `BigDecimal` |
-| `status` | `status` | Enum được chuyển đổi theo mapping |
-| `version` | `version` | Optimistic locking và state được version hóa |
+| `id` | `id` | Entity primary key/identity |
+| `title` | `title` | Mapped basic state |
+| `price` | `price` | Mapped `BigDecimal` basic state |
+| `status` | `status` | Enum converted per mapping |
+| `version` | `version` | Optimistic locking and versioned state |
 
-Một native SQL entity query phải cung cấp những cột tương ứng theo quy tắc result mapping. Ngược lại, nó **không cần chọn mọi cột vật lý trong database nếu cột đó không thuộc mapping cần hydrate**. Điểm cần xét là metadata ORM, không chỉ sơ đồ bảng.
+A native SQL entity query must supply the corresponding columns per result mapping rules. Conversely, it **does not need to select every physical column in the database if that column is not part of the mapping being hydrated**. The criterion is ORM metadata, not just the raw table diagram.
 
-## 3. Cách đơn giản nhất: SELECT đầy đủ và resultClass
+## 3. Simplest Approach: Complete SELECT and `resultClass`
 
-### 3.1. JPA EntityManager
+### 3.1. JPA `EntityManager`
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -176,15 +176,15 @@ public List<Book> findPublished(EntityManager em) {
 }
 ~~~
 
-Chú ý:
+Note:
 
-1. SQL dùng **tên bảng/cột database** (books, title), không dùng entity name như HQL.
-2. `Book.class` báo Hibernate rằng ResultSet cần được ánh xạ vào Book.
-3. `status` được bind bằng chuỗi `PUBLISHED` vì SQL gốc đang so sánh với cột varchar; kiểu parameter cần tương thích database và driver.
-4. Query trả entity Book có thể được persistence context quản lý khi thực thi trong scope phù hợp.
-5. `id` và `version` cũng được chọn, không chỉ các field được hiển thị.
+1. SQL uses **database table/column names** (`books`, `title`), not entity names like HQL.
+2. `Book.class` tells Hibernate to map the `ResultSet` into `Book`.
+3. `status` is bound as the string `PUBLISHED` because raw SQL compares against a `varchar` column; parameter types must match the database and driver.
+4. The query returns `Book` entities that can be managed by the persistence context when run in an appropriate scope.
+5. `id` and `version` are also selected, not only the fields shown in the UI.
 
-Một số cách viết dùng:
+Some codebases write:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -196,11 +196,11 @@ List<Book> books = em.createNativeQuery(
     .getResultList();
 ~~~
 
-`b.*` tiện khi entity được ánh xạ trên một bảng đơn giản và tất cả mapped columns cần thiết đều nằm ở bảng đó. Tuy nhiên, đây không phải giải pháp phổ quát cho entity có secondary tables, inheritance phức tạp, alias collision, derived/formula attributes hoặc cột phải được dựng từ expression.
+`b.*` is convenient when an entity maps to a single simple table containing all required mapped columns. However, it is not a universal solution for entities with secondary tables, complex inheritance, alias collisions, derived/formula attributes, or columns computed from expressions.
 
-### 3.2. Hibernate Session
+### 3.2. Hibernate `Session`
 
-Hibernate có API native query với kiểu kết quả:
+Hibernate provides a native query API with a typed result class:
 
 ~~~java
 import org.hibernate.Session;
@@ -220,81 +220,81 @@ public List<Book> findBooks(Session session) {
 }
 ~~~
 
-`Session.createNativeQuery(sql, Book.class)` là cách Hibernate-specific để khai báo entity result. Nó giữ kiểu kết quả rõ ràng hơn JPA `Query` không generic của nhiều dòng API.
+`Session.createNativeQuery(sql, Book.class)` is the Hibernate-specific way to declare an entity result. It preserves the result type more cleanly than JPA's untyped `Query` across many API lines.
 
-Có thể dùng `NativeQuery.addEntity(...)` trong các phiên bản Hibernate hỗ trợ để đăng ký entity return thay vì truyền result class từ đầu. Tuy nhiên overload và cú pháp fluent thay đổi theo version, nên với ví dụ chỉ một root entity, `createNativeQuery(sql, Book.class)` thường rõ ràng nhất.
+`NativeQuery.addEntity(...)` can also register entity returns in supported Hibernate versions instead of passing the result class upfront. However, overloads and fluent syntax vary across versions, so for a single root entity, `createNativeQuery(sql, Book.class)` is usually clearest.
 
-### 3.3. Truy vấn native không tự thành HQL
+### 3.3. Native Queries Do Not Automatically Become HQL
 
-Hai query sau **không giống nhau về ngôn ngữ**:
+These two queries **do not share the same language**:
 
 ~~~java
-// HQL: Book và status là entity/property names.
+// HQL: Book and status are entity/property names.
 em.createQuery(
     "select b from Book b where b.status = :status",
     Book.class
 );
 
-// SQL gốc: books và status là table/column names.
+// Native SQL: books and status are table/column names.
 em.createNativeQuery(
     "select b.* from books b where b.status = :status",
     Book.class
 );
 ~~~
 
-Native SQL có thể dùng tính năng DBMS không có trong HQL, nhưng đổi lại developer phải tự bảo đảm SQL ResultSet phù hợp với mapping ORM.
+Native SQL can leverage DBMS features unavailable in HQL, at the cost that the developer must ensure the SQL `ResultSet` satisfies the ORM mapping.
 
-## 4. Vì sao không chỉ chọn id và title?
+## 4. Why Not Select Only `id` and `title`?
 
-Đoạn sau phù hợp để lấy hai giá trị:
+The following is suitable for fetching two values:
 
 ~~~sql
 select b.id, b.title
 from books b;
 ~~~
 
-Nhưng nó **không phù hợp để yêu cầu trả Book entity đầy đủ** với mapping ở trên:
+However, it is **not suitable for requesting a full `Book` entity** with the mapping above:
 
 ~~~java
-// SAI VỀ MỤC ĐÍCH: Book còn price, status và version.
+// WRONG INTENT: Book also has price, status, and version.
 em.createNativeQuery(
     "select b.id, b.title from books b",
     Book.class
 ).getResultList();
 ~~~
 
-Hibernate cần hydrate `price`, `status` và `version` theo entity mapping. Khi chúng vắng mặt, provider thường báo lỗi không tìm thấy column/column position trong JDBC ResultSet, hoặc một lỗi mapping/hydration khác.
+Hibernate needs to hydrate `price`, `status`, and `version` per the entity mapping. When they are absent, the provider typically throws a missing column/column position error in the JDBC `ResultSet`, or another mapping/hydration error.
 
-Không có bảo đảm rằng Hibernate sẽ:
+There is no guarantee that Hibernate will:
 
-- Tự chạy SQL phụ để lấy mọi cột còn thiếu.
-- Điền giá trị mặc định Java cho cột không có trong ResultSet.
-- Xem một entity thiếu cột như entity read-only hợp lệ.
-- Biến missing fields thành lazy attributes khi mapping chưa hỗ trợ lazy.
-- Bỏ qua `@Version` chỉ vì query không muốn dùng cột version.
+- Automatically run extra SQL to fetch missing columns.
+- Fill Java default values for columns absent from the `ResultSet`.
+- Treat a partial entity as a valid read-only entity.
+- Turn missing fields into lazy attributes when the mapping does not configure lazy fields.
+- Ignore `@Version` just because the query did not want the version column.
 
-Ngay cả khi một phiên bản/cấu hình có hành vi đặc thù, **không thiết kế dựa trên partial entity hydration** trừ khi tính năng đó được provider/documentation cho phép rõ ràng.
+Even if a specific version/configuration exhibits special behavior, **never design around partial entity hydration** unless that feature is explicitly supported by the provider and documentation.
 
-### 4.1. Vì sao Hibernate cần trạng thái đầy đủ?
+### 4.1. Why Does Hibernate Need Complete State?
 
-Một managed entity không chỉ là DTO hiển thị. Hibernate còn lưu state để phục vụ:
+A managed entity is more than a display DTO. Hibernate also stores state to support:
 
-- Identity map và quản lý một Java instance cho cùng entity identity.
-- Dirty checking: so sánh current state với loaded state.
-- Optimistic locking qua `@Version`.
-- Mapping enum, converter và custom types.
-- Associations to-one thông qua foreign key.
-- Lazy state/initialization và những chiến lược fetch khác.
-- Lifecycle callback, refresh và xử lý entity update/delete.
+- Identity map and maintaining a single Java instance per entity identity.
+- Dirty checking: comparing current state against loaded state.
+- Optimistic locking via `@Version`.
+- Enum mappings, converters, and custom types.
+- To-one associations via foreign keys.
+- Lazy state/initialization and fetch strategies.
+- Lifecycle callbacks, refresh, and entity update/delete handling.
 
-Nếu giả định `price = 0` chỉ vì SQL không chọn price, Hibernate có thể hiểu sai trạng thái DB. Tương tự, nếu thiếu `version`, một update về sau có thể không còn thông tin đúng để kiểm tra optimistic locking.
+If Hibernate assumed `price = 0` just because SQL omitted `price`, it could misinterpret DB state. Likewise, without `version`, a later update would lack accurate data for optimistic locking checks.
 
-### 4.2. Không “bổ sung” cột thiếu bằng giá trị giả
+### 4.2. Do Not “Patch” Missing Columns with Fake Values
 
-Cách sau có thể tạo ResultSet đủ **tên cột** nhưng sai **giá trị**:
+The following produces a `ResultSet` with all **column names** present, but wrong **values**:
 
 ~~~sql
--- KHÔNG NÊN dùng để lừa entity mapping.
+-- DO NOT use this to trick the entity mapping.
 select
     b.id,
     b.title,
@@ -304,13 +304,13 @@ select
 from books b;
 ~~~
 
-Nếu DB thực tế có price khác 0 hoặc version khác 0, entity được hydrate sai. Khi flush, refresh, dirty checking hoặc business logic tiếp tục, lỗi có thể rất khó truy vết.
+If the database actually has a non-zero price or a non-zero version, the entity is hydrated with corrupt state. On subsequent flush, refresh, dirty checking, or business logic, bugs can become very hard to trace.
 
-Đúng là chọn dữ liệu thật từ DB hoặc đổi sang projection chỉ có các giá trị cần dùng.
+The right approach is either selecting real DB data or switching to a projection containing only the needed values.
 
-## 5. Chỉ cần vài cột: dùng scalar hoặc DTO projection
+## 5. Need Only a Few Columns: Use Scalar or DTO Projections
 
-Nếu màn hình chỉ cần ID và title, hãy nói đúng mục đích:
+If a screen only needs ID and title, state that intent directly:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -326,9 +326,9 @@ for (Object[] row : rows) {
 }
 ~~~
 
-Đây là **scalar/multicolumn native result**, không phải entity result. Kiểu ID mà JDBC driver trả về có thể là `Long`, `BigInteger` hoặc dạng `Number` khác tùy DBMS/driver và khai báo cột; không cast tùy tiện mọi kết quả sang `Long` mà chưa hiểu result mapping.
+This is a **scalar/multi-column native result**, not an entity result. The ID type returned by the JDBC driver may be `Long`, `BigInteger`, or another `Number` depending on DBMS/driver and column declaration; do not arbitrarily cast every result to `Long` without knowing the result mapping.
 
-### 5.1. DTO record cho read model
+### 5.1. DTO Record for Read Models
 
 ~~~java
 package com.example.catalog;
@@ -339,7 +339,7 @@ public record BookPreview(
 ) {}
 ~~~
 
-Có thể dựng DTO từ scalar result:
+You can construct DTOs from scalar results:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -355,50 +355,50 @@ List<BookPreview> previews = rows.stream()
         .toList();
 ~~~
 
-Ở đây ứng dụng tự chuyển `Number` về `Long`. Với số liệu nullable hoặc decimal, cần kiểu và null handling phù hợp.
+Here the application converts `Number` to `Long` manually. For nullable or decimal numbers, use appropriate types and null handling.
 
-### 5.2. Vì sao DTO tốt hơn partial entity?
+### 5.2. Why Are DTOs Better Than Partial Entities?
 
-| Nhu cầu | Entity result | DTO/scalar result |
+| Need | Entity Result | DTO/Scalar Result |
 | --- | --- | --- |
-| Đọc/chỉnh sửa trạng thái Book bằng dirty checking | Phù hợp | Không phù hợp |
-| Lấy ID và title cho dropdown | Thường tải dư dữ liệu | Phù hợp |
-| Cần Hibernate quản lý identity/lifecycle | Có | Không |
-| Chỉ cần vài cột từ SQL legacy | Có thể thiếu mapping state | Phù hợp |
-| Chọn biểu thức tính toán, aggregate hoặc window function | Không nhất thiết là entity columns | DTO/scalar phù hợp |
-| Cập nhật Book về sau | Load entity đầy đủ | Dùng ID để tải Book trong unit of work mới |
-| Yêu cầu memory thấp cho báo cáo lớn | Có overhead persistence context | Projection thường nhẹ hơn |
+| Read/modify `Book` state via dirty checking | Appropriate | Not appropriate |
+| Fetch ID and title for a dropdown | Often loads excess data | Appropriate |
+| Need Hibernate to manage identity/lifecycle | Yes | No |
+| Need only a few columns from legacy SQL | May lack mapped state | Appropriate |
+| Select computed expressions, aggregates, or window functions | Not necessarily entity columns | DTO/scalar appropriate |
+| Update `Book` later | Load full entity | Use ID to load `Book` in a new unit of work |
+| Low memory footprint for large reports | Persistence context overhead | Projections are usually lighter |
 
-**Projection trả đúng phần dữ liệu yêu cầu**; entity result phải tôn trọng hợp đồng ánh xạ entity.
+**Projections return exactly the requested data**; entity results must honor the entity mapping contract.
 
-## 6. ResultSet phải khớp tên cột hay alias nào?
+## 6. Which Column Names or Aliases Must the ResultSet Match?
 
-Với entity `Book` như ví dụ, mapping:
+With `Book` as defined above, the mapping:
 
 ~~~java
 @Column(name = "title")
 private String title;
 ~~~
 
-yêu cầu Hibernate nhận được giá trị của cột được mapping. Nếu SQL chọn:
+requires Hibernate to receive the value for the mapped column. If the SQL selects:
 
 ~~~sql
 select b.title from books b;
 ~~~
 
-JDBC ResultSet thường có column label `title`. Nhưng nếu dùng alias:
+the JDBC `ResultSet` typically has column label `title`. However, if an alias is used:
 
 ~~~sql
 select b.title as book_title from books b;
 ~~~
 
-ResultSet có label `book_title`, không còn là `title` theo cách JDBC trả column label.
+the `ResultSet` has label `book_title`, no longer `title` in terms of JDBC column labels.
 
-Khi để Hibernate tự suy luận entity result từ `Book.class`, provider cần nhận diện đúng các cột theo mapping; alias tùy ý có thể khiến Hibernate không tìm thấy column label như mong đợi.
+When letting Hibernate infer the entity result from `Book.class`, the provider must recognize columns from the mapping; arbitrary aliases can prevent Hibernate from finding the expected column label.
 
-### 6.1. Dùng alias khớp mapped column
+### 6.1. Alias to Match Mapped Column Names
 
-Nếu SQL cần expression hay join nhưng muốn mapping đơn giản, alias về tên cột được mapping:
+If SQL needs expressions or joins while keeping a simple mapping, alias back to the mapped column names:
 
 ~~~sql
 select
@@ -411,34 +411,34 @@ from books b
 where b.price > 100;
 ~~~
 
-Các alias trùng mapped column names, ít gây nhầm lẫn hơn. Tuy vậy, với multi-entity result hoặc tên cột bị trùng, nên dùng result set mapping tường minh.
+The aliases match the mapped column names, reducing confusion. Nevertheless, for multi-entity results or colliding column names, use an explicit result set mapping.
 
-### 6.2. Tên thuộc tính Java và tên cột database khác nhau
+### 6.2. Java Property Names vs. Database Column Names
 
-Giả sử entity có:
+Suppose an entity has:
 
 ~~~java
 @Column(name = "book_title")
 private String title;
 ~~~
 
-Native SQL không tự nhận rằng `title` là tên cột thật. Truy vấn phải đọc `book_title` từ database và cung cấp alias/mapping phù hợp. Một HQL query dùng `b.title`, còn SQL dùng `b.book_title`.
+Native SQL does not know that `title` is the real column name. The query must read `book_title` from the database and provide matching aliases/mappings. HQL uses `b.title`, while native SQL uses `b.book_title`.
 
-Không ghép tên entity field vào native SQL rồi nghĩ Hibernate tự dịch chúng. Việc dịch path metadata là trách nhiệm của HQL/Criteria; native SQL là SQL gốc do developer chịu trách nhiệm.
+Do not put entity field names into native SQL assuming Hibernate translates them. Translating path metadata is the job of HQL/Criteria; native SQL is raw SQL under the developer's responsibility.
 
-### 6.3. Tên cột có chữ hoa, dấu nháy và dialect
+### 6.3. Uppercase Column Names, Quoting, and Dialects
 
-Nếu schema có quoted identifiers như `"BookTitle"`, cách database và JDBC driver trả column labels có thể phụ thuộc quoting/case folding. Hibernate có quy tắc nhận diện identifier theo Dialect, nhưng native SQL result labels vẫn phải khớp result mapping.
+If a schema has quoted identifiers like `"BookTitle"`, how the database and JDBC driver return column labels can depend on quoting and case folding. Hibernate has identifier recognition rules per Dialect, yet native SQL result labels must still match the result mapping.
 
-Nên tránh alias trùng nhau, đặt tên rõ ràng, và dùng `@SqlResultSetMapping` khi alias phải khác tên cột ánh xạ.
+Avoid duplicate aliases, name columns clearly, and use `@SqlResultSetMapping` whenever aliases differ from mapped column names.
 
-## 7. @SqlResultSetMapping và @EntityResult
+## 7. `@SqlResultSetMapping` and `@EntityResult`
 
-Khi SQL có alias đặc thù, hoặc cần ghép nhiều nguồn dữ liệu, Jakarta Persistence cung cấp `@SqlResultSetMapping` để khai báo cách đọc ResultSet.
+When SQL uses custom aliases or combines multiple data sources, Jakarta Persistence provides `@SqlResultSetMapping` to declare how to read the `ResultSet`.
 
-### 7.1. Ví dụ alias khác mapped columns
+### 7.1. Example with Aliases Differing from Mapped Columns
 
-Giả sử SQL legacy hoặc báo cáo trả:
+Suppose legacy or reporting SQL returns:
 
 ~~~sql
 select
@@ -451,7 +451,7 @@ from books b
 where b.status = ?;
 ~~~
 
-Có thể đặt trên entity Book:
+On entity `Book`, you can place:
 
 ~~~java
 @Entity
@@ -470,11 +470,11 @@ Có thể đặt trên entity Book:
     )
 )
 public class Book {
-    // Giữ nguyên các thuộc tính/mapping đã trình bày ở phần 2.
+    // Keep the same properties/mappings shown in Section 2.
 }
 ~~~
 
-Đây là snippet minh họa phần annotations; không khai báo thêm một lớp Book trùng tên trong project. Annotation `@FieldResult` ánh xạ **tên thuộc tính entity** sang **column alias trong ResultSet**:
+This snippet illustrates the annotations only; do not declare a second duplicate `Book` class in your project. `@FieldResult` maps **entity property names** to **column aliases in the `ResultSet`**:
 
 | FieldResult.name | FieldResult.column |
 | --- | --- |
@@ -484,7 +484,7 @@ public class Book {
 | `status` | `result_status` |
 | `version` | `result_version` |
 
-Gọi query với tên mapping:
+Invoke the query by mapping name:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -505,32 +505,32 @@ List<Book> books = em.createNativeQuery(
     .getResultList();
 ~~~
 
-Tên mapping trong `createNativeQuery(sql, "BookFromAliasedNativeSql")` khác đối số `Book.class`: tham số thứ hai là **tên `@SqlResultSetMapping`**. Vì result mapping chỉ khai báo một `EntityResult`, mỗi row được ánh xạ thành Book; nếu mapping kết hợp nhiều entity/scalar, result shape có thể là `Object[]`.
+The mapping name in `createNativeQuery(sql, "BookFromAliasedNativeSql")` differs from passing `Book.class`: the second argument is the **`@SqlResultSetMapping` name**. Because the mapping declares only one `EntityResult`, each row maps to `Book`; if a mapping combines multiple entities/scalars, the result shape becomes `Object[]`.
 
-### 7.2. Các lưu ý khi dùng @EntityResult
+### 7.2. Notes When Using `@EntityResult`
 
-- `@FieldResult.name` là property path của entity, không phải SQL column name.
-- `@FieldResult.column` phải trỏ tới column label/alias mà ResultSet thật sự trả về.
-- Cần bao phủ những cột mapping cần để hydrate entity; không chỉ liệt kê ID và một field.
-- Nếu entity có compound ID, association FK, embedded fields hoặc inheritance, quy tắc alias có thể phức tạp hơn.
-- Không tự viết các giá trị giả để “đủ” field names.
-- Mapping phải được đăng ký trong persistence unit, thường bằng annotation trên managed class hoặc cấu hình ORM phù hợp.
+- `@FieldResult.name` is the entity's property path, not the SQL column name.
+- `@FieldResult.column` must point to the column label/alias actually returned by the `ResultSet`.
+- Cover all columns required by the mapping to hydrate the entity; do not list only ID and one field.
+- If the entity has compound IDs, association FKs, embedded fields, or inheritance, alias rules can be more involved.
+- Never supply fake values just to “satisfy” field names.
+- The mapping must be registered in the persistence unit, typically via annotations on a managed class or appropriate ORM configuration.
 
-### 7.3. Khi nào nên dùng result set mapping?
+### 7.3. When Should Result Set Mapping Be Used?
 
-Dùng `@SqlResultSetMapping` khi:
+Use `@SqlResultSetMapping` when:
 
-1. SQL trả alias khác với mapped column names.
-2. SQL có nhiều bảng và tên cột trùng nhau.
-3. Cần kết hợp một hoặc nhiều entity với scalar values.
-4. Cần DTO constructor result từ native SQL.
-5. SQL query được tái sử dụng và cần một hợp đồng rõ về hình dạng result.
+1. SQL returns aliases differing from mapped column names.
+2. SQL joins multiple tables with colliding column names.
+3. One or more entities must be combined with scalar values.
+4. A DTO constructor result is needed from native SQL.
+5. A SQL query is reused and needs an explicit result-shape contract.
 
-Với query một bảng đơn giản, `createNativeQuery(sql, Book.class)` thường đủ; không cần tạo result mapping riêng cho mọi SELECT.
+For a simple single-table query, `createNativeQuery(sql, Book.class)` is usually enough; there is no need to create a dedicated result mapping for every SELECT.
 
-## 8. @NamedNativeQuery: đặt tên SQL gốc
+## 8. `@NamedNativeQuery`: Naming Raw SQL
 
-Nếu SQL được dùng nhiều nơi, có thể khai báo named native query:
+If SQL is reused across multiple places, declare a named native query:
 
 ~~~java
 @NamedNativeQuery(
@@ -546,11 +546,11 @@ Nếu SQL được dùng nhiều nơi, có thể khai báo named native query:
 @Entity
 @Table(name = "books")
 public class Book {
-    // Các mapped fields như phần 2.
+    // Mapped fields as in Section 2.
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -562,35 +562,35 @@ List<Book> books = em.createNamedQuery(
     .getResultList();
 ~~~
 
-Ví dụ minh họa cách khai báo named query trong dự án Jakarta Persistence/Hibernate. Cú pháp/version của overload typed `createNamedQuery` phải khớp dependency JPA đang dùng.
+This example shows how to declare a named query in a Jakarta Persistence/Hibernate project. The syntax/version of the typed `createNamedQuery` overload must match your JPA dependency.
 
-Nếu query cần alias mapping, có thể dùng `resultSetMapping = "BookFromAliasedNativeSql"` thay cho khai báo `resultClass` tương ứng trong `@NamedNativeQuery`, theo hợp đồng annotation. Không cấu hình hai cách cạnh tranh cho một result shape mà không xác định rõ mục đích.
+If the query needs alias mapping, use `resultSetMapping = "BookFromAliasedNativeSql"` instead of `resultClass` in `@NamedNativeQuery`, per the annotation contract. Do not configure two competing attributes for one result shape without a clear purpose.
 
-## 9. Khóa chính bắt buộc để Hibernate nhận diện entity
+## 9. Primary Key Is Mandatory for Hibernate to Identify Entities
 
-Hibernate dựa vào `@Id`/`@EmbeddedId` để phân biệt entity instances.
+Hibernate relies on `@Id`/`@EmbeddedId` to distinguish entity instances.
 
 ~~~sql
 select b.id, b.title, b.price, b.status, b.version
 from books b;
 ~~~
 
-Nếu thiếu cột ID:
+If the ID column is missing:
 
 ~~~sql
--- SAI: không đủ để dựng Book entity.
+-- WRONG: insufficient to construct a Book entity.
 select b.title, b.price, b.status, b.version
 from books b;
 ~~~
 
-Hibernate không có định danh thực để đặt entity vào persistence context. Nó không thể chỉ dùng title hoặc row number tùy tiện, vì những giá trị này không nhất thiết duy nhất.
+Hibernate has no real identifier with which to register the entity in the persistence context. It cannot just use `title` or an arbitrary row number, because those values are not guaranteed to be unique.
 
-### 9.1. ID phải là giá trị thật
+### 9.1. IDs Must Be Real Values
 
-Không thay ID bằng:
+Do not substitute the ID with:
 
 ~~~sql
--- KHÔNG NÊN: row_number không phải khóa chính của books.
+-- DO NOT: row_number is not the primary key of books.
 select
     row_number() over (order by b.title) as id,
     b.title,
@@ -600,22 +600,22 @@ select
 from books b;
 ~~~
 
-Đây là cách tạo một định danh tạm thời **không phải entity key**. Hibernate có thể nhầm identity, cập nhật sai row hoặc tạo trạng thái quản lý không hợp lệ.
+This generates a synthetic temporary number **that is not the entity key**. Hibernate may confuse identities, update the wrong row, or create invalid managed state.
 
-Nếu cần row number cho báo cáo, dùng DTO/scalar projection; nếu cần entity Book, chọn `books.id` thật.
+If you need row numbers for a report, use a DTO/scalar projection; if you need `Book` entities, select the real `books.id`.
 
-### 9.2. Composite key
+### 9.2. Composite Keys
 
-Với `@EmbeddedId` hoặc `@IdClass`, ResultSet phải cung cấp **đủ mọi cột tham gia identifier**. Một phần của composite key không đủ để xác định entity.
+With `@EmbeddedId` or `@IdClass`, the `ResultSet` must provide **all columns participating in the identifier**. A partial composite key cannot identify an entity.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 @Embeddable
 public class StockKey implements java.io.Serializable {
     private Long warehouseId;
     private Long productId;
-    // equals/hashCode, constructor theo yêu cầu JPA.
+    // equals/hashCode and constructors per JPA requirements.
 }
 ~~~
 
@@ -629,11 +629,11 @@ public class WarehouseStock {
 }
 ~~~
 
-Native SQL phải trả cả `warehouse_id` và `product_id` cùng các cột mapped cần thiết. Khi tên cột/field nested khác nhau, cấu hình `@SqlResultSetMapping` có thể cần field path/alias chính xác theo Jakarta Persistence và Hibernate version. Không chỉ chọn một key component rồi mong Hibernate tự suy ra phần còn lại.
+Native SQL must return both `warehouse_id` and `product_id` along with all required mapped columns. When nested field/column names differ, `@SqlResultSetMapping` may require exact field paths/aliases per Jakarta Persistence and Hibernate version. Never select just one key component and expect Hibernate to infer the rest.
 
-## 10. @Version và optimistic locking
+## 10. `@Version` and Optimistic Locking
 
-Trường `version` không phải cột trang trí. Hibernate dùng nó để kiểm tra optimistic locking:
+The `version` field is not decorative. Hibernate uses it for optimistic locking checks:
 
 ~~~java
 @Version
@@ -641,7 +641,7 @@ Trường `version` không phải cột trang trí. Hibernate dùng nó để ki
 private long version;
 ~~~
 
-Một update ORM điển hình có thể dùng:
+A typical ORM update may issue:
 
 ~~~sql
 update books
@@ -649,21 +649,21 @@ set title = ?, version = ?
 where id = ? and version = ?;
 ~~~
 
-Nếu native SQL entity result không trả `version` thật từ DB, Hibernate không có loaded version chính xác để đưa vào where clause. Vì vậy **hãy chọn version column khi entity được version hóa**.
+If a native SQL entity result omits the real `version` from the DB, Hibernate lacks the loaded version needed for the `where` clause. Therefore, **always select the version column when the entity is versioned**.
 
-### 10.1. Đừng cố tạo version giả
+### 10.1. Never Fabricate a Fake Version
 
 ~~~sql
--- SAI: version 0 không đại diện dữ liệu thật.
+-- WRONG: version 0 does not represent real data.
 select b.id, b.title, b.price, b.status, 0 as version
 from books b;
 ~~~
 
-Câu SQL vẫn trả một cột mang label version, nhưng mang giá trị không đúng. Về sau entity có thể gặp optimistic locking conflict giả hoặc hành vi sai về concurrency.
+The query still returns a column labeled `version`, but with an inaccurate value. Later, the entity can suffer false optimistic locking conflicts or broken concurrency behavior.
 
-### 10.2. Bulk native SQL có thể bỏ qua versioning
+### 10.2. Bulk Native SQL Can Bypass Versioning
 
-Nếu dùng:
+If you run:
 
 ~~~java
 em.createNativeQuery(
@@ -674,11 +674,11 @@ em.createNativeQuery(
 .executeUpdate();
 ~~~
 
-đây là native DML, không phải entity dirty checking. Nó không tự tăng `@Version` hay đồng bộ managed `Book` trong persistence context. Nếu database có trigger tăng version thì semantics lại phụ thuộc DBMS/trigger. Khi dùng native DML, cần chủ động xử lý optimistic locking, refresh/clear managed state và transaction boundary.
+this is native DML, not entity dirty checking. It does not automatically increment `@Version` or synchronize a managed `Book` in the persistence context. If a database trigger increments the version, semantics depend on the DBMS/trigger. When using native DML, explicitly manage optimistic locking, refreshing/clearing managed state, and transaction boundaries.
 
-## 11. Foreign key của association to-one cũng là dữ liệu cần thiết
+## 11. Foreign Keys of To-One Associations Are Also Required Data
 
-Giả sử Book có nhà xuất bản:
+Suppose `Book` has a publisher:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -686,9 +686,9 @@ Giả sử Book có nhà xuất bản:
 private Publisher publisher;
 ~~~
 
-Dù association được khai báo LAZY, Hibernate vẫn thường cần cột `publisher_id` để biết Book tham chiếu Publisher nào, tạo proxy/reference hoặc xác định association null.
+Even though the association is declared `LAZY`, Hibernate normally still needs the `publisher_id` column to know which `Publisher` the `Book` references, create a proxy/reference, or detect a null association.
 
-Khi đó native SQL entity result phải bao gồm cột FK:
+Accordingly, native SQL entity results must include the FK column:
 
 ~~~sql
 select
@@ -702,20 +702,20 @@ from books b
 where b.id = ?;
 ~~~
 
-Không chỉ chọn `publisher.name` rồi bỏ `publisher_id`, vì entity mapping `Book.publisher` được xác định từ FK đã khai báo.
+Do not select `publisher.name` while omitting `publisher_id`, because the `Book.publisher` entity mapping is resolved from the declared FK.
 
-### 11.1. Lazy không có nghĩa được bỏ cột FK
+### 11.1. Lazy Does Not Mean You Can Drop the FK Column
 
-Hai vấn đề khác nhau:
+These are two separate concerns:
 
-- **Lazy loading**: có tải entity Publisher đầy đủ ngay không?
-- **Entity hydration**: có đủ thông tin để biểu diễn association của Book đúng không?
+- **Lazy loading**: should the full `Publisher` entity be loaded immediately?
+- **Entity hydration**: is there enough information to represent `Book`'s association accurately?
 
-Hibernate có thể chưa tải Publisher, nhưng vẫn cần biết identifier để liên kết. Vì vậy chọn Book entity chỉ với basic fields mà bỏ FK có thể làm native query thiếu cột.
+Hibernate may defer loading `Publisher`, yet still needs its identifier to link the reference. Selecting a `Book` entity with only basic fields and omitting the FK can cause a missing-column failure.
 
-### 11.2. JOIN trong SQL không tự eager-fetch association
+### 11.2. SQL JOINs Do Not Automatically Eager-Fetch Associations
 
-Giả sử:
+Suppose:
 
 ~~~sql
 select b.*
@@ -724,19 +724,19 @@ join publishers p on p.id = b.publisher_id
 where p.country_code = 'VN';
 ~~~
 
-Câu SQL join bảng publishers để **lọc** sách. Nó chỉ trả các cột Book từ `b.*`, không trả đầy đủ entity Publisher theo mapping riêng. Việc có JOIN không mặc nhiên làm `Book.publisher` initialized.
+This SQL joins `publishers` to **filter** books. It returns only `Book` columns via `b.*`, not full `Publisher` entities under a separate mapping. Having a `JOIN` does not automatically initialize `Book.publisher`.
 
-Muốn trả cả Book và Publisher như managed entity results, cần result mapping tương ứng cho hai entity và các column aliases không va chạm, hoặc chọn một fetch strategy khác. Native SQL không có từ khóa `join fetch` theo cú pháp HQL.
+To return both `Book` and `Publisher` as managed entity results, define a corresponding result mapping for both entities with non-colliding column aliases, or choose another fetch strategy. Native SQL does not have HQL's `join fetch` keyword.
 
-### 11.3. Association to-many là trường hợp khác
+### 11.3. To-Many Associations Are a Different Case
 
-Với `@OneToMany`, collection thường được tải theo truy vấn riêng hoặc fetch plan khác. Không có một cột `items` nằm trên mỗi hàng Book mà query entity root phải chọn. **Không đồng nghĩa phải JOIN toàn bộ bảng child** để dựng Book.
+With `@OneToMany`, the collection is normally loaded via a separate query or another fetch plan. There is no `items` column on every `Book` row that the root entity query must select. **You do not have to JOIN the entire child table** to construct `Book`.
 
-Nếu SELECT JOIN một bảng child rồi trả `b.*`, có thể có nhiều result rows cho cùng Book. Hibernate identity map xử lý identity của entity, nhưng SQL vẫn trả dữ liệu trùng và result list/cardinality cần được xem xét. Đừng JOIN collection lớn chỉ để “đủ cột entity”.
+If a SELECT joins a child table and returns `b.*`, multiple result rows can appear for the same `Book`. Hibernate's identity map handles entity identity, but SQL still returns duplicate rows and result list/cardinality must be considered. Never JOIN a large collection just to “have enough entity columns.”
 
-## 12. Cột được chuyển đổi: enum, converter và custom types
+## 12. Converted Columns: Enums, Converters, and Custom Types
 
-Khi SQL trả raw column values, Hibernate vẫn áp dụng mapping type để chuyển sang Java attributes trong entity result.
+When SQL returns raw column values, Hibernate still applies mapping types to convert them into Java attributes in entity results.
 
 ### 12.1. Enum
 
@@ -746,28 +746,28 @@ Khi SQL trả raw column values, Hibernate vẫn áp dụng mapping type để c
 private BookStatus status;
 ~~~
 
-Database chứa chuỗi như `PUBLISHED`. Query entity result chọn cột `status`, Hibernate dùng enum mapping để tạo `BookStatus.PUBLISHED`. Nếu native SQL trả `"Published"` hoặc một số nguyên không phù hợp mapping, quá trình hydrate có thể lỗi.
+The database holds strings like `PUBLISHED`. An entity-result query selects `status`, and Hibernate uses the enum mapping to construct `BookStatus.PUBLISHED`. If native SQL returns `"Published"` or an integer incompatible with the mapping, hydration can fail.
 
-Không thay giá trị DB bằng biểu thức có kiểu không tương thích rồi mong annotation tự xử lý:
+Do not replace the DB value with an incompatible expression type expecting the annotation to fix it:
 
 ~~~sql
--- Ví dụ không phù hợp với EnumType.STRING:
+-- Example incompatible with EnumType.STRING:
 select 2 as status, ...
 ~~~
 
-### 12.2. AttributeConverter
+### 12.2. `AttributeConverter`
 
-Một field có `@Convert` có thể được lưu dưới dạng khác trong database. Ví dụ `Money` được chuyển thành `String` hoặc `BigDecimal` qua converter. Entity result cần trả column value theo **kiểu database mà converter/mapping mong đợi** để Hibernate gọi converter phù hợp.
+A field annotated with `@Convert` may be stored differently in the database—for example, `Money` converted to `String` or `BigDecimal`. Entity results must return the column value in the **database type expected by the converter/mapping** so Hibernate can invoke the converter properly.
 
-Nếu SQL chọn expression đã biến đổi giá trị lần nữa, converter có thể nhận sai dữ liệu và throw exception. Với scalar/DTO query, developer phải tự xác định result type; đừng giả định converter của entity tự áp dụng cho mọi arbitrary scalar expression.
+If SQL selects an expression that transforms the value further, the converter can receive malformed data and throw an exception. For scalar/DTO queries, the developer must specify the result type; do not assume entity converters automatically apply to arbitrary scalar expressions.
 
-### 12.3. JSON và custom JDBC type
+### 12.3. JSON and Custom JDBC Types
 
-Với `@JdbcTypeCode(SqlTypes.JSON)` hoặc custom `JavaType`/`JdbcType`, việc trả đúng column label và JDBC/database value type càng quan trọng. JSON aggregation hoặc expression có thể trả text/JSON ở định dạng khác với cột mapping gốc. Nếu mục đích là dựng Book entity, chọn đúng mapped JSON column; nếu mục đích là một biểu thức JSON report, chọn projection riêng.
+With `@JdbcTypeCode(SqlTypes.JSON)` or custom `JavaType`/`JdbcType`, returning the exact column label and JDBC/database value type is even more important. JSON aggregations or expressions can return text/JSON formatted differently from the original mapped column. If the goal is constructing a `Book` entity, select the actual mapped JSON column; if the goal is a JSON reporting expression, use a separate projection.
 
-## 13. @Embedded và nhiều cột cho một value object
+## 13. `@Embedded` and Multiple Columns for One Value Object
 
-Một `@Embeddable` có thể tương ứng với nhiều cột trong bảng:
+An `@Embeddable` can correspond to multiple table columns:
 
 ~~~java
 @Embeddable
@@ -785,15 +785,15 @@ public class Money {
 private Money listPrice;
 ~~~
 
-Nếu entity Book dùng Money thay cho price đơn, native SQL entity result cần cả `amount` và `currency` theo mapping/overrides. Chọn một trong hai cột không bảo đảm Hibernate dựng được value object đúng.
+If `Book` uses `Money` instead of a plain `price`, a native SQL entity result needs both `amount` and `currency` per the mapping/overrides. Selecting only one of the two columns does not guarantee Hibernate can build the value object properly.
 
-Với `@AttributeOverride`, tên cột vật lý có thể khác tên field của embeddable. Khi dùng `@SqlResultSetMapping`, các field paths lồng nhau và aliases phải được khai báo theo quy tắc của provider/JPA version.
+With `@AttributeOverride`, physical column names may differ from embeddable field names. When using `@SqlResultSetMapping`, nested field paths and aliases must follow your provider/JPA version rules.
 
-## 14. Entity kế thừa: discriminator và subclass columns
+## 14. Inherited Entities: Discriminators and Subclass Columns
 
-Khi dùng inheritance mapping, tập cột cần thiết có thể phức tạp hơn entity đơn bảng.
+With inheritance mapping, the required column set can be more intricate than for a single-table entity.
 
-### 14.1. SINGLE_TABLE
+### 14.1. `SINGLE_TABLE`
 
 ~~~java
 @Entity
@@ -811,9 +811,9 @@ public class CardPayment extends Payment {
 }
 ~~~
 
-Một câu SQL trả polymorphic entity `Payment` có thể cần cột discriminator `dtype` và những columns của subtype được ánh xạ để Hibernate xác định class và hydrate state. Không thể mặc định chọn chỉ `payment.id` và một vài columns của base type rồi mong Hibernate tự biết subtype.
+A SQL query returning polymorphic `Payment` entities may need the `dtype` discriminator column as well as mapped subclass columns so Hibernate can resolve the concrete class and hydrate its state. You cannot simply select `payment.id` and a couple of base columns and expect Hibernate to deduce the subtype.
 
-JPA `@EntityResult` có thuộc tính `discriminatorColumn` để chỉ column label dùng làm discriminator trong result mapping khi cần:
+JPA's `@EntityResult` has `discriminatorColumn` to designate the discriminator column label in a result mapping when needed:
 
 ~~~java
 @EntityResult(
@@ -822,21 +822,21 @@ JPA `@EntityResult` có thuộc tính `discriminatorColumn` để chỉ column l
 )
 ~~~
 
-Đây chỉ là snippet cấu hình discriminator. Mapping đầy đủ còn phải xét ID, common attributes và subtype fields theo inheritance strategy. Không coi một discriminator alias là đủ để giải quyết mọi inheritance hydration.
+This is only a discriminator configuration snippet. Complete mapping still requires accounting for IDs, common attributes, and subclass fields according to the inheritance strategy. Do not treat a discriminator alias alone as enough to solve all inheritance hydration.
 
-### 14.2. JOINED inheritance
+### 14.2. `JOINED` Inheritance
 
-Với `JOINED`, subclass state có thể trải trên nhiều bảng. Native entity query polymorphic có thể cần join các subclass tables, chọn đúng cột và mapping aliases để Hibernate dựng đúng loại entity.
+With `JOINED`, subclass state spans multiple tables. A polymorphic native entity query may need to join subclass tables and select the right columns and aliases so Hibernate can instantiate the exact entity subtype.
 
-`SELECT p.* FROM payments p` không phải lúc nào đủ, vì `p.*` chỉ là cột base table. HQL/Criteria thường đơn giản hơn cho polymorphic entity selection. Chỉ dùng native SQL khi hiểu rõ inheritance strategy, các columns và Dialect/version đang chạy.
+`SELECT p.* FROM payments p` is not always sufficient, because `p.*` covers only base-table columns. HQL/Criteria are usually simpler for polymorphic entity queries. Use native SQL only when you understand the inheritance strategy, columns, and active `Dialect`/version thoroughly.
 
-### 14.3. TABLE_PER_CLASS
+### 14.3. `TABLE_PER_CLASS`
 
-Với `TABLE_PER_CLASS`, dữ liệu polymorphic có thể nằm ở nhiều bảng. Hibernate có thể dùng UNION để truy vấn base class. Nếu tự viết native SQL, developer chịu trách nhiệm bảo đảm các nhánh UNION có columns/aliases và type conversions phù hợp. Đây không phải trường hợp nên áp dụng máy móc mẹo `select *`.
+With `TABLE_PER_CLASS`, polymorphic data resides across multiple tables. Hibernate may use `UNION` to query the base class. When writing native SQL manually, the developer is responsible for ensuring UNION branches have matching columns/aliases and compatible type conversions. This is not a place for blindly using `select *`.
 
-## 15. Secondary tables, formulas và generated columns
+## 15. Secondary Tables, Formulas, and Generated Columns
 
-Một entity có thể ánh xạ nhiều bảng:
+An entity can map across multiple tables:
 
 ~~~java
 @Entity
@@ -856,16 +856,16 @@ public class Book {
 }
 ~~~
 
-Nếu developer viết:
+If a developer writes:
 
 ~~~sql
 select b.*
 from books b;
 ~~~
 
-nó không chứa `book_details.description`. Với native entity result hydration, Hibernate có thể cần các columns ở secondary table; tùy mapping và loading plan, phải join bảng và định nghĩa aliases/result mapping đầy đủ. Không giả định `b.*` luôn đủ cho entity nhiều bảng.
+it lacks `book_details.description`. For native entity result hydration, Hibernate may require secondary-table columns; depending on mapping and loading plan, you must join the secondary table and define complete aliases/result mappings. Never assume `b.*` suffices for multi-table entities.
 
-Ví dụ SQL có thể cần:
+The SQL might need:
 
 ~~~sql
 select
@@ -876,23 +876,23 @@ from books b
 left join book_details d on d.book_id = b.id;
 ~~~
 
-Nếu có tên cột trùng hoặc SQL function, dùng aliases và `@SqlResultSetMapping`.
+If there are duplicate column names or SQL functions, use aliases and `@SqlResultSetMapping`.
 
-### 15.1. Formula và derived attributes
+### 15.1. Formulas and Derived Attributes
 
-Hibernate-specific `@Formula` hoặc generated attributes có thể dùng SQL expressions, không chỉ columns lưu trực tiếp. Những thuộc tính này ảnh hưởng loading plan tùy cấu hình. Với native entity mapping, SQL/query mapping phải tương thích yêu cầu hydration của provider; không thể suy luận đơn giản rằng `SELECT table.*` đáp ứng mọi expression mapped.
+Hibernate-specific `@Formula` or generated attributes can rely on SQL expressions rather than directly stored columns. These attributes affect loading plans depending on configuration. With native entity mappings, the SQL/query mapping must satisfy the provider's hydration requirements; you cannot assume `SELECT table.*` covers mapped expressions.
 
-Nếu native query quá phức tạp để tái tạo entity mapping đúng, xem xét query DTO/scalar hoặc HQL/Criteria để Hibernate tự chọn expressions cần thiết.
+If native queries become too intricate to mirror the entity mapping accurately, consider DTO/scalar queries or HQL/Criteria so Hibernate automatically selects the required expressions.
 
-### 15.2. Cột read-only vẫn có thể cần được đọc
+### 15.2. Read-Only Columns May Still Need to Be Selected
 
-`@Column(insertable = false, updatable = false)` điều chỉnh hành vi **ghi**, không tự đồng nghĩa cột đó bị bỏ khỏi entity state lúc **đọc**. Nếu một thuộc tính được map để hiển thị hoặc dùng trong logic, native entity result có thể vẫn cần cột tương ứng.
+`@Column(insertable = false, updatable = false)` governs **write** behavior; it does not mean the column is omitted from entity state during **reads**. If an attribute is mapped for display or logic, native entity results may still require that column.
 
-Đừng loại column khỏi SELECT chỉ vì entity không được phép cập nhật column đó.
+Do not exclude a column from `SELECT` simply because the entity is not allowed to update it.
 
-## 16. Trả nhiều entity từ một câu SQL JOIN
+## 16. Returning Multiple Entities from a SQL JOIN
 
-Giả sử một native SQL trả cả Book và Publisher:
+Suppose a native SQL query returns both `Book` and `Publisher`:
 
 ~~~sql
 select
@@ -908,14 +908,14 @@ from books b
 join publishers p on p.id = b.publisher_id;
 ~~~
 
-Có ít nhất hai vấn đề:
+There are at least two issues:
 
-1. `b.id` và `p.id` cùng tên gốc `id`, cần alias riêng để tránh collision.
-2. Kết quả có **hai entity returns**, nên mỗi result row có thể là một cấu trúc chứa cả Book và Publisher, không phải một Book duy nhất.
+1. `b.id` and `p.id` share original name `id`, requiring separate aliases to prevent collision.
+2. The result has **two entity returns**, so each result row is a structure holding both `Book` and `Publisher`, not a single `Book`.
 
-Dùng `@SqlResultSetMapping` với nhiều `@EntityResult`, mỗi entity có danh sách `@FieldResult` phù hợp và aliases riêng. Những yêu cầu về FK, version và fields của từng entity vẫn phải được đáp ứng.
+Use `@SqlResultSetMapping` with multiple `@EntityResult` entries, each having its `@FieldResult` list and distinct aliases. All FK, version, and field requirements of each entity must still be satisfied.
 
-Ví dụ cấu trúc ý tưởng:
+Conceptual structure example:
 
 ~~~java
 @SqlResultSetMapping(
@@ -923,42 +923,42 @@ Ví dụ cấu trúc ý tưởng:
     entities = {
         @EntityResult(
             entityClass = Book.class,
-            fields = { /* FieldResult cho toàn bộ mapped Book state */ }
+            fields = { /* FieldResult for full mapped Book state */ }
         ),
         @EntityResult(
             entityClass = Publisher.class,
-            fields = { /* FieldResult cho toàn bộ mapped Publisher state */ }
+            fields = { /* FieldResult for full mapped Publisher state */ }
         )
     }
 )
 ~~~
 
-Đây là **pseudocode về cấu trúc mapping**, không phải annotation đầy đủ để copy vào project. Cần khai báo đúng toàn bộ `@FieldResult` của mapping cụ thể. Khi mapping có nhiều entity/scalar returns, ứng dụng có thể nhận `Object[]` theo thứ tự các kết quả đã định nghĩa.
+This is **mapping-structure pseudocode**, not a complete annotation to copy into a project. Declare all `@FieldResult` entries for your actual mapping. When a mapping has multiple entity/scalar returns, the application receives `Object[]` in the order results are defined.
 
-### 16.1. Tránh SELECT * khi join nhiều bảng
+### 16.1. Avoid `SELECT *` When Joining Multiple Tables
 
 ~~~sql
--- Rủi ro: nhiều bảng có cột id, name, status...
+-- Risky: multiple tables share id, name, status, etc.
 select *
 from books b
 join publishers p on p.id = b.publisher_id;
 ~~~
 
-`SELECT *` ở đây tạo column labels trùng nhau. Provider/JDBC có thể không xác định được `id` nào thuộc entity nào, dẫn đến alias collision, duplicate alias discovery hoặc hydrate sai. Chọn các cột với prefix aliases rõ ràng:
+`SELECT *` here produces duplicate column labels. The provider/JDBC may be unable to tell which `id` belongs to which entity, causing alias collisions, duplicate alias discovery errors, or mis-hydration. Select columns with clear prefixed aliases:
 
 ~~~sql
 select b.id as book_id, p.id as publisher_id, ...
 ~~~
 
-Với single-entity result, `SELECT b.* FROM ... JOIN ...` có thể tránh lấy columns của bảng khác, miễn Book mapping đơn giản và đủ columns. Nhưng nếu SQL cần trả cả hai entity, luôn thiết kế result mapping rõ ràng.
+For a single-entity result, `SELECT b.* FROM ... JOIN ...` can avoid pulling columns from other tables, provided `Book`'s mapping is simple and complete. Whenever SQL returns both entities, always design an explicit result mapping.
 
-### 16.2. Một JOIN không đương nhiên tạo association loaded
+### 16.2. A JOIN Does Not Automatically Load an Association
 
-Nếu trả Book và Publisher cùng một row, điều đó không tự bảo đảm quan hệ `book.publisher` được gắn đúng theo cách ứng dụng mong muốn trong mọi mapping. Entity returns và relationship initialization còn phụ thuộc entity metadata/result mapping/fetch handling. Đừng suy ra chỉ từ cú pháp SQL JOIN rằng một association đã được initialize; kiểm tra `Hibernate.isInitialized` hoặc fetch plan phù hợp khi cần.
+Returning `Book` and `Publisher` in the same row does not guarantee `book.publisher` is wired up the way the application expects in every mapping. Entity returns and relationship initialization depend on entity metadata, result mapping, and fetch handling. Never infer solely from SQL `JOIN` syntax that an association is initialized; verify with `Hibernate.isInitialized` or an appropriate fetch plan when needed.
 
-## 17. Kết hợp entity và scalar trong ResultSet
+## 17. Combining Entities and Scalars in a `ResultSet`
 
-Có những truy vấn trả entity cùng một giá trị tính toán, chẳng hạn Book và số bản bán:
+Some queries return an entity along with a computed value, such as `Book` and sales count:
 
 ~~~sql
 select
@@ -973,7 +973,7 @@ left join sales s on s.book_id = b.id
 group by b.id, b.title, b.price, b.status, b.version;
 ~~~
 
-Nếu query trả entity + scalar, result shape không còn là một Book đơn giản. Có thể khai báo `@SqlResultSetMapping` với `@EntityResult` cho Book và `@ColumnResult` cho `sold_count`:
+When a query returns entity + scalar, the result shape is no longer a plain `Book`. Declare `@SqlResultSetMapping` with `@EntityResult` for `Book` and `@ColumnResult` for `sold_count`:
 
 ~~~java
 @SqlResultSetMapping(
@@ -986,13 +986,13 @@ Nếu query trả entity + scalar, result shape không còn là một Book đơn
 )
 ~~~
 
-Đây là snippet khai báo gắn với entity mapping Book có columns đúng tên; nếu SQL dùng alias khác, thêm `@FieldResult` tương ứng. Kết quả thường là một `Object[]` gồm Book và scalar count. `type=Long.class` biểu diễn kiểu scalar mong đợi; các DBMS/driver có thể trả numeric types khác nếu không khai báo/conversion phù hợp.
+This snippet assumes `Book`'s entity mapping matches the column names; if the SQL uses different aliases, add corresponding `@FieldResult` entries. The result is normally `Object[]` containing `Book` and the scalar count. `type=Long.class` specifies the expected scalar type; DBMSs/drivers may return different numeric types if no explicit type or conversion is supplied.
 
-Nếu ứng dụng chỉ cần một báo cáo Book ID, title và count, DTO projection có thể dễ hiểu hơn việc hydrate cả Book entity.
+If the application only needs a report of Book ID, title, and count, a DTO projection is usually clearer than hydrating full `Book` entities.
 
-## 18. ConstructorResult cho DTO từ native SQL
+## 18. `ConstructorResult` for DTOs from Native SQL
 
-Jakarta Persistence cho phép tạo DTO qua `@ConstructorResult` trong `@SqlResultSetMapping`.
+Jakarta Persistence allows building DTOs via `@ConstructorResult` inside `@SqlResultSetMapping`.
 
 DTO:
 
@@ -1006,7 +1006,7 @@ public record BookPreview(
 ) {}
 ~~~
 
-Đăng ký mapping (trên một managed class):
+Register mapping (on a managed class):
 
 ~~~java
 @SqlResultSetMapping(
@@ -1033,7 +1033,7 @@ select
 from books b;
 ~~~
 
-Gọi:
+Invocation:
 
 ~~~java
 List<?> rows = em.createNativeQuery(
@@ -1052,23 +1052,23 @@ List<BookPreview> previews = rows.stream()
         .toList();
 ~~~
 
-`@ColumnResult.type` giúp định nghĩa kiểu mong đợi cho constructor; kiểu thực tế và conversion phải tương thích với provider/JDBC/DBMS. `BookPreview` **không phải managed entity**, không được dirty checking.
+`@ColumnResult.type` helps define expected constructor parameter types; actual types and conversions must be compatible with provider/JDBC/DBMS. `BookPreview` is **not a managed entity** and is not dirty-checked.
 
-### 18.1. EntityResult khác ConstructorResult
+### 18.1. `EntityResult` vs. `ConstructorResult`
 
-| Cơ chế | Đầu ra | Được quản lý? | Dữ liệu cần |
+| Mechanism | Output | Managed? | Required Data |
 | --- | --- | --- | --- |
-| `resultClass = Book.class` | Book entity | Thường managed trong persistence context | Đủ cột cần cho Book mapping |
-| `@EntityResult` | Entity theo mapping tường minh | Thường managed | Đủ ID, state và aliases |
-| `@ConstructorResult` | DTO Java | Không | Cột tương ứng constructor |
-| `@ColumnResult` | Scalar | Không | Cột/alias đã chọn |
-| Raw native query không mapping | Scalar / `Object[]` | Không tự thành entity | Chỉ các cột query thực sự trả |
+| `resultClass = Book.class` | `Book` entity | Usually managed in persistence context | Full columns needed by `Book` mapping |
+| `@EntityResult` | Entity per explicit mapping | Usually managed | Full ID, state, and aliases |
+| `@ConstructorResult` | Java DTO | No | Columns matching constructor |
+| `@ColumnResult` | Scalar | No | Selected columns/aliases |
+| Raw unmapped native query | Scalar / `Object[]` | Does not become entity | Only columns actually returned by query |
 
-Cách chọn rất quan trọng: **DTO được phép chọn ít cột theo hợp đồng DTO; entity không được giả làm DTO thiếu state.**
+The key distinction: **DTOs are allowed to select few columns per the DTO contract; entities must never pretend to be DTOs missing state.**
 
-## 19. Khi entity được trả về, Hibernate quản lý vòng đời thế nào?
+## 19. When Entities Are Returned, How Does Hibernate Manage Their Lifecycle?
 
-Trong một persistence context hoạt động, entity được Hibernate hydrate từ native SQL và ánh xạ thành entity result thường là **managed entity**.
+Within an active persistence context, an entity hydrated by Hibernate from native SQL and mapped as an entity result is normally a **managed entity**.
 
 ~~~java
 Book book = (Book) em.createNativeQuery(
@@ -1082,34 +1082,34 @@ Book book = (Book) em.createNativeQuery(
     .setParameter("id", 42L)
     .getSingleResult();
 
-boolean managed = em.contains(book); // Thường true trong context này.
+boolean managed = em.contains(book); // Usually true in this context.
 book.rename("Revised title");
 ~~~
 
-Nếu transaction cho phép ghi và entity vẫn managed, dirty checking có thể phát `UPDATE` khi flush. Native SQL entity result không phải DTO read-only chỉ vì nguồn là native SQL.
+If the transaction allows writes and the entity remains managed, dirty checking can issue an `UPDATE` on flush. A native SQL entity result is not a read-only DTO simply because its origin was native SQL.
 
-### 19.1. Identity map: cùng ID có thể trả cùng instance
+### 19.1. Identity Map: Same ID May Return the Same Instance
 
-Giả sử Book ID 42 đã được tải bằng `em.find(Book.class, 42L)`. Một native query sau đó trả Book với ID 42. Hibernate thường nhận diện cùng entity identity trong persistence context và dùng managed instance tương ứng.
+Suppose `Book` ID 42 was already loaded with `em.find(Book.class, 42L)`. A subsequent native query returns `Book` with ID 42. Hibernate typically recognizes the same entity identity in the persistence context and returns the corresponding managed instance.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Không có hai managed Java objects độc lập với cùng entity identity trong một persistence context.
-2. Một native query **không bảo đảm tự làm mới field của entity đã managed** chỉ vì DB trả các giá trị mới.
+1. There are not two independent managed Java objects with the same entity identity in one persistence context.
+2. A native query **does not guarantee refreshing fields of an already-managed entity** just because the DB returned new values.
 
-Nếu cần đồng bộ dữ liệu đã thay đổi bên ngoài context, hãy cân nhắc `em.refresh(book)`, `em.clear()` hoặc scope mới tùy transaction semantics, nhưng không áp dụng mù quáng vì refresh có thể ghi đè thay đổi local chưa flush.
+To synchronize changes made outside the context, consider `em.refresh(book)`, `em.clear()`, or a fresh scope depending on transaction semantics—never blindly, because `refresh` can overwrite unflushed local changes.
 
-### 19.2. Flush và thứ tự quan sát dữ liệu
+### 19.2. Flush and Data Visibility Ordering
 
-Một ứng dụng có thể đang giữ pending changes trên managed entities rồi chạy native SQL. Cách Hibernate/JPA quyết định auto-flush trước native query có thể khác theo flush mode và API sử dụng. Nếu query phải quan sát những thay đổi đang pending, thiết kế transaction boundary và gọi `flush()` có chủ đích khi phù hợp; đừng giả định mọi native query trong mọi API luôn nhìn thấy cùng state.
+An application may hold pending changes on managed entities and then run native SQL. Whether Hibernate/JPA auto-flushes before a native query depends on flush mode and the API used. If the query must observe pending changes, design transaction boundaries and call `flush()` intentionally where appropriate; never assume all native queries across all APIs see identical state.
 
-### 19.3. Không dùng Session lỗi để tiếp tục
+### 19.3. Do Not Continue Using a Failed Session
 
-Nếu native entity hydration gây lỗi thiếu column, type conversion, constraint hoặc SQL execution, transaction/persistence context có thể không còn an toàn để tiếp tục. Rollback unit of work bị ảnh hưởng và đóng/bỏ Session theo transaction owner. Đừng cố sửa câu SQL rồi chạy lại trong cùng Session đã gặp Hibernate/JDBC failure nghiêm trọng.
+If native entity hydration fails due to a missing column, type conversion, constraint, or SQL execution error, the transaction/persistence context may no longer be safe to reuse. Roll back the affected unit of work and close/discard the Session per transaction ownership. Do not patch the SQL and retry inside the same Session after a serious Hibernate/JDBC failure.
 
-## 20. Query native cùng JOIN: số dòng, DISTINCT và pagination
+## 20. Native Queries with JOINs: Row Counts, DISTINCT, and Pagination
 
-Khi JOIN các bảng có quan hệ to-many, một Book có thể xuất hiện trên nhiều SQL rows:
+When joining tables with to-many relationships, a single `Book` can appear across multiple SQL rows:
 
 ~~~sql
 select b.*
@@ -1118,9 +1118,9 @@ join book_tags t on t.book_id = b.id
 where t.tag like 'java%';
 ~~~
 
-Một Book có ba tags khớp điều kiện có thể tạo ba rows trong SQL ResultSet. Hibernate vẫn nhận diện cùng Book identity, nhưng result list/cardinality có thể bị ảnh hưởng bởi hình dạng query và behavior provider. Không nên dựa vào identity map để thay thế việc xác định root rows.
+A `Book` with three matching tags produces three rows in the SQL `ResultSet`. Hibernate still recognizes the same `Book` identity, but result list/cardinality can be affected by query shape and provider behavior. Do not rely on the identity map as a substitute for controlling root rows.
 
-Nếu nhu cầu là danh sách Book duy nhất:
+If you need a unique list of `Book`s:
 
 ~~~sql
 select distinct b.id, b.title, b.price, b.status, b.version
@@ -1130,7 +1130,7 @@ where t.tag like :pattern
 order by b.id;
 ~~~
 
-Có thể dùng `EXISTS` để tránh nhân root rows:
+`EXISTS` can avoid multiplying root rows:
 
 ~~~sql
 select b.id, b.title, b.price, b.status, b.version
@@ -1144,11 +1144,11 @@ where exists (
 order by b.id;
 ~~~
 
-Cách dùng `EXISTS` thường diễn đạt ý định “có ít nhất một tag phù hợp” rõ hơn và tránh SELECT root lặp do join, nhưng hiệu năng cần xem execution plan/index thực tế.
+`EXISTS` usually expresses “has at least one matching tag” more clearly and avoids duplicate root selection from joins, though performance should be verified via real execution plans and indexes.
 
 ### 20.1. Pagination
 
-Với native query entity result:
+For native entity-result queries:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -1167,15 +1167,15 @@ List<Book> page = em.createNativeQuery(
     .getResultList();
 ~~~
 
-Phải validate `offset` và `pageSize`, bảo đảm sort ổn định. Nếu SQL join collection làm trùng root rows, pagination có thể cắt nhầm số root entities; cân nhắc query ID trước rồi load entities theo page, hoặc dùng `EXISTS` thay join khi chỉ cần lọc.
+Validate `offset` and `pageSize`, and ensure deterministic sorting. If a SQL collection join duplicates root rows, pagination can truncate the wrong number of root entities; consider querying IDs first and loading entities for the page, or using `EXISTS` instead of joining when only filtering is needed.
 
-Native query trả entity lớn còn giữ nhiều managed instances trong context, nên batch/export quy mô lớn cần scope/pagination/clear phù hợp.
+Large native entity queries also retain many managed instances in context, so large batches/exports need proper scoping, pagination, and clearing.
 
-## 21. SQL native và bảo mật parameter binding
+## 21. Native SQL and Parameter-Binding Security
 
-Native SQL có quyền biểu đạt đầy đủ cú pháp SQL nên càng không được nối input trực tiếp.
+Native SQL has full access to SQL syntax, making it even more critical never to concatenate raw input directly.
 
-**Không an toàn:**
+**Unsafe:**
 
 ~~~java
 String sql = "select b.* from books b where b.title = '"
@@ -1184,7 +1184,7 @@ String sql = "select b.* from books b where b.title = '"
 em.createNativeQuery(sql, Book.class).getResultList();
 ~~~
 
-**An toàn với giá trị:**
+**Safe for values:**
 
 ~~~java
 em.createNativeQuery(
@@ -1199,11 +1199,11 @@ em.createNativeQuery(
     .getResultList();
 ~~~
 
-Parameter binding dành cho **giá trị dữ liệu**. Nó không thể đại diện tên bảng, tên cột hoặc hướng `ASC/DESC`. Nếu cần dynamic ORDER BY, chọn column/direction từ allowlist cố định do server quản lý; không nối raw field name từ request.
+Parameter binding is for **data values**. It cannot substitute for table names, column names, or `ASC/DESC` directions. If dynamic `ORDER BY` is needed, choose columns/directions from a server-managed fixed allowlist; never concatenate raw field names from requests.
 
-### 21.1. Query đã bind vẫn có thể sai quyền
+### 21.1. Bound Queries Can Still Violate Access Control
 
-Truy vấn:
+The query:
 
 ~~~sql
 select b.id, b.title, b.price, b.status, b.version
@@ -1211,63 +1211,63 @@ from books b
 where b.status = :status;
 ~~~
 
-có thể an toàn trước injection nhưng vẫn trả dữ liệu của tenant khác nếu thiếu predicate tenant/owner. Authorization không tự xuất hiện vì result được ánh xạ thành entity. Hãy áp dụng tenant scope từ security context đáng tin cậy và kiểm tra quyền resource. Với Hibernate filters/multitenancy, hiểu rõ native SQL và integration cụ thể có tự áp dụng hạn chế đó hay không; không giả định mọi filter ORM tự động được chèn vào raw SQL do ứng dụng viết.
+may be injection-safe yet return another tenant's data if the tenant/owner predicate is omitted. Authorization does not appear automatically simply because results map to entities. Apply tenant scope from a trusted security context and check resource permissions. With Hibernate filters/multi-tenancy, verify whether native SQL and your integration apply those restrictions automatically; never assume ORM filters are automatically injected into application-written raw SQL.
 
-## 22. Những lỗi thường gặp khi native SQL trả entity
+## 22. Common Mistakes When Returning Entities from Native SQL
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| SQL chạy trong DB client nhưng Hibernate báo không thấy column | ResultSet thiếu mapped column/alias | Chọn đủ columns, khớp labels hoặc dùng `@FieldResult` |
-| Thiếu `id` trong SELECT | Hibernate không xác định entity key | Chọn PK thật, kể cả composite ID đầy đủ |
-| Thiếu `version` | Entity versioned cần state cho optimistic locking | Chọn DB version column thật |
-| Thiếu `publisher_id` với `@ManyToOne` | FK cần cho association mapping | Chọn FK dù association LAZY |
-| `select b.*, p.*` báo duplicate alias | Hai bảng có `id`/cột trùng tên | Chỉ chọn `b.*` hoặc alias và mapping tường minh |
-| HQL dùng được, native SQL không tìm thấy property | Native SQL dùng DB column names, không phải Java paths | Dùng tên cột vật lý |
-| Enum hydrate lỗi | SQL trả giá trị không tương thích enum mapping | Chọn nguyên cột/kiểu DB đúng |
-| Converter/custom type hydrate lỗi | SQL trả expression/kiểu JDBC không đúng | Chọn mapped column hoặc projection riêng |
-| `select b.*` thiếu field | Entity có secondary table/inheritance/formula | Thiết kế SQL/result mapping theo metadata |
-| Chỉ cần ID/title nhưng query kết quả Book lỗi | Partial projection không đủ entity state | Dùng DTO/scalar |
-| Native query trả Object[] không phải Book | Không khai báo entity result mapping | Dùng result class hoặc `@EntityResult` |
-| Query trả Book nhưng association chưa initialized | JOIN để lọc không phải fetch graph | Thiết kế fetch plan, kiểm tra loaded state |
-| Cùng Book ID nhưng không thấy DB change mới | Entity đã managed trong identity map | Refresh/context mới khi hợp lý |
-| Kết quả bị lặp khi join to-many | Một Book tương ứng nhiều SQL rows | DISTINCT/EXISTS, thiết kế pagination |
-| DTO constructor thất bại | Alias, column type hoặc constructor không khớp | Kiểm tra `@ConstructorResult`/`@ColumnResult` |
-| Native UPDATE không tăng version | DML bỏ qua dirty checking ORM | Versioning thủ công/logic transaction phù hợp |
+| SQL runs in DB client, but Hibernate reports missing column | `ResultSet` lacks mapped column/alias | Select all required columns, match labels, or use `@FieldResult` |
+| Missing `id` in SELECT | Hibernate cannot identify entity key | Select real PK, including full composite ID |
+| Missing `version` | Versioned entity needs state for optimistic locking | Select real DB version column |
+| Missing `publisher_id` with `@ManyToOne` | FK needed for association mapping | Select FK even when association is LAZY |
+| `select b.*, p.*` throws duplicate alias | Two tables share `id`/column names | Select `b.*` only or use explicit aliases and mapping |
+| HQL works, native SQL cannot find property | Native SQL uses DB column names, not Java paths | Use physical column names |
+| Enum hydration fails | SQL returns value incompatible with enum mapping | Select original DB column/type |
+| Converter/custom type hydration fails | SQL returns expression/JDBC type mismatch | Select mapped column or use separate projection |
+| `select b.*` missing fields | Entity has secondary table/inheritance/formula | Design SQL/result mapping around metadata |
+| Only need ID/title, but `Book` entity query fails | Partial projection lacks full entity state | Use DTO/scalar |
+| Native query returns `Object[]` instead of `Book` | Entity result mapping not declared | Specify result class or `@EntityResult` |
+| Query returns `Book`, but association is uninitialized | JOIN for filtering is not a fetch graph | Design fetch plan, inspect loaded state |
+| Same `Book` ID misses fresh DB changes | Entity already managed in identity map | Refresh or use new context when appropriate |
+| Duplicate results when joining to-many | One `Book` matches multiple SQL rows | Use DISTINCT/EXISTS, design pagination |
+| DTO constructor fails | Alias, column type, or constructor mismatch | Check `@ConstructorResult`/`@ColumnResult` |
+| Native UPDATE does not increment version | DML bypasses ORM dirty checking | Explicit versioning/appropriate transaction logic |
 
-Khi debug, đọc nguyên nhân sâu nhất trong exception chain: `SQLException`/column label, Hibernate hydration error hoặc constructor resolution error. Đừng chỉ nhìn thông báo trên cùng của `PersistenceException`.
+When debugging, read the deepest root cause in the exception chain: `SQLException`/column label, Hibernate hydration error, or constructor resolution error. Do not stop at the top-level `PersistenceException` message.
 
-## 23. Quan sát SQL, JDBC labels và mapping
+## 23. Observing SQL, JDBC Labels, and Mappings
 
-Trong Hibernate 6, logger `org.hibernate.SQL` ở mức DEBUG giúp thấy câu SQL được phát. `org.hibernate.orm.jdbc.bind` ở mức TRACE có thể hiện tham số bind khi môi trường cho phép. Không bật bind trace tùy tiện trong production nếu chứa dữ liệu cá nhân hoặc secrets.
+In Hibernate 6, setting `org.hibernate.SQL` to `DEBUG` reveals issued SQL. `org.hibernate.orm.jdbc.bind` at `TRACE` can show bound parameters where environments permit. Never enable bind tracing carelessly in production when parameters hold personal data or secrets.
 
-Có thể bật Hibernate statistics trong môi trường thử nghiệm:
+You can enable Hibernate statistics in test environments:
 
 ~~~properties
 hibernate.generate_statistics=true
 ~~~
 
-Khi native entity query lỗi, các câu hỏi thực tế cần xác định:
+When a native entity query fails, check these practical questions:
 
-1. SQL thật trả bao nhiêu columns?
-2. JDBC ResultSet trả **column labels** nào sau alias?
-3. Những columns nào entity mapping yêu cầu để hydrate?
-4. ID, version và association FK có được trả không?
-5. Entity có inheritance, secondary table, embeddable hay custom type không?
-6. Query có trả nhiều bảng với alias collisions không?
-7. Có đang dùng resultClass hoặc resultSetMapping phù hợp không?
-8. SQL có dùng biểu thức làm thay đổi JDBC type của cột không?
-9. Entity cùng identity đã ở persistence context trước đó chưa?
-10. Có native DML hoặc writer khác thay đổi DB mà entity managed chưa refresh không?
+1. How many columns does the actual SQL return?
+2. Which **column labels** does the JDBC `ResultSet` expose after aliasing?
+3. Which columns does the entity mapping require for hydration?
+4. Are ID, version, and association FKs returned?
+5. Does the entity have inheritance, secondary tables, embeddables, or custom types?
+6. Does the query join multiple tables with alias collisions?
+7. Is the right `resultClass` or `resultSetMapping` specified?
+8. Does the SQL use expressions that alter a column's JDBC type?
+9. Is an entity with the same identity already in the persistence context?
+10. Did native DML or another writer change the DB without refreshing the managed entity?
 
-Đây là các yếu tố giải thích cơ chế. Việc kiểm thử thực thi query phải đặt trong integration test với DBMS/version tương ứng; chương trình demo chỉ giải thích cách viết chứ không bảo đảm SQL chạy giống hệt trên mọi Dialect.
+These points explain the mechanics. Real query execution must be verified in integration tests against your target DBMS/version; sample snippets illustrate syntax rather than guaranteeing identical execution across every `Dialect`.
 
-## 24. Một bài toán lựa chọn kết quả
+## 24. Result-Selection Case Study
 
-Giả sử API có ba use case dùng cùng bảng books.
+Suppose an API has three use cases using the same `books` table.
 
-### 24.1. Trang chi tiết cần sửa Book
+### 24.1. Detail Page That Modifies `Book`
 
-Chọn entity đầy đủ:
+Choose full entity:
 
 ~~~java
 Book book = (Book) em.createNativeQuery(
@@ -1284,11 +1284,11 @@ Book book = (Book) em.createNativeQuery(
 book.rename("New edition");
 ~~~
 
-Nếu Book vẫn managed trong transaction ghi, dirty checking có thể phát UPDATE. Cần quan tâm entity not found, optimistic locking và lifecycle.
+If `Book` stays managed in a writable transaction, dirty checking can issue `UPDATE`. Account for entity not found, optimistic locking, and lifecycle rules.
 
-### 24.2. Danh sách cho dropdown chỉ cần ID/title
+### 24.2. Dropdown List Needing Only ID/Title
 
-Chọn scalar/DTO:
+Choose scalar/DTO:
 
 ~~~sql
 select id, title
@@ -1297,11 +1297,11 @@ where status = 'PUBLISHED'
 order by title;
 ~~~
 
-Không ép ResultSet này thành Book entity vì mapping còn price/status/version.
+Do not coerce this `ResultSet` into a `Book` entity because the mapping also requires `price`/`status`/`version`.
 
-### 24.3. Báo cáo doanh thu theo Book
+### 24.3. Revenue Report by `Book`
 
-Chọn DTO report hoặc `@ConstructorResult` với aggregate:
+Choose a DTO report or `@ConstructorResult` with aggregates:
 
 ~~~sql
 select
@@ -1314,48 +1314,48 @@ left join sales s on s.book_id = b.id
 group by b.id, b.title;
 ~~~
 
-`sales_count` và `revenue` không nhất thiết là mapped fields của Book; đây là report row, không phải entity Book. Dùng DTO hợp với semantics và kiểu dữ liệu của aggregate.
+`sales_count` and `revenue` are not mapped fields of `Book`; this is a report row, not a `Book` entity. Use a DTO aligned with the aggregate semantics and data types.
 
-## 25. Quy trình thiết kế native entity query
+## 25. Native Entity Query Design Process
 
-1. **Xác định kết quả cần entity hay projection.** Nếu không cần dirty checking, lifecycle và full entity state, ưu tiên DTO/scalar.
-2. **Đọc mapping của entity.** Bao gồm `@Id`, `@Version`, basic properties, enum/converter, to-one FKs, embedded values, inheritance và secondary tables.
-3. **Liệt kê cột cần cho hydration.** Dựa trên metadata ORM, không chỉ các cột API hiển thị.
-4. **Viết SQL với tên bảng/cột database đúng.** Không dùng property path HQL trong native SQL.
-5. **Đảm bảo alias duy nhất và dễ nhận diện.** Một bảng đơn giản có thể dùng `b.*`; nhiều bảng/alias thì chọn cột tường minh.
-6. **Chọn API result mapping.** `createNativeQuery(sql, Entity.class)` cho case đơn giản; `@SqlResultSetMapping` khi alias hoặc result shape phức tạp.
-7. **Bind mọi giá trị từ request.** Tên bảng/cột/hướng sort động phải đến từ allowlist.
-8. **Giữ ID/version/FK thật từ DB.** Không dùng literal giả để đủ column labels.
-9. **Xác định hành vi persistence context.** Entity result có thể managed, bị ảnh hưởng bởi identity map, dirty checking và stale state.
-10. **Xem join/cardinality/pagination.** Tránh duplicate aliases và root row multiplication.
-11. **Kiểm tra đúng Dialect/version khi triển khai.** Inheritance, custom types, quoted identifiers và driver mappings có thể cần cấu hình riêng.
-12. **Xử lý transaction lỗi đúng cách.** Không tiếp tục reuse Session đã gặp lỗi JDBC/ORM nghiêm trọng.
+1. **Decide whether an entity or projection is needed.** Without dirty checking, lifecycle, and full entity state needs, prefer DTO/scalar.
+2. **Inspect the entity mapping.** Include `@Id`, `@Version`, basic properties, enums/converters, to-one FKs, embedded values, inheritance, and secondary tables.
+3. **List columns needed for hydration.** Base this on ORM metadata, not just API display fields.
+4. **Write SQL using exact database table/column names.** Never use HQL property paths in native SQL.
+5. **Ensure unique, recognizable aliases.** Single simple tables may use `b.*`; multi-table or aliased queries should list columns explicitly.
+6. **Choose the result-mapping API.** `createNativeQuery(sql, Entity.class)` for simple cases; `@SqlResultSetMapping` when aliases or result shapes are complex.
+7. **Bind all request values.** Dynamic table/column/sort names must come from an allowlist.
+8. **Return real ID/version/FKs from the DB.** Never supply fake literals just to satisfy column labels.
+9. **Account for persistence context behavior.** Entity results can be managed, subject to identity map, dirty checking, and stale state.
+10. **Review joins, cardinality, and pagination.** Avoid duplicate aliases and root row multiplication.
+11. **Verify against your target `Dialect`/version.** Inheritance, custom types, quoted identifiers, and driver mappings may need tailored configuration.
+12. **Handle failed transactions properly.** Never reuse a `Session` after a serious JDBC/ORM error.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Vì sao `createNativeQuery(sql)` không tự trả Book entity, còn `createNativeQuery(sql, Book.class)` có thể trả Book?
-2. Với Book có id, title, price, status và version, query chỉ chọn id/title có phù hợp để trả managed Book không?
-3. Tại sao Hibernate cần cột ID thật từ database?
-4. Vì sao native entity query của Book có `@Version` cần version column?
-5. Một Book có `@ManyToOne(fetch=LAZY) Publisher`. Vì sao vẫn cần foreign key `publisher_id` trong ResultSet?
-6. JOIN publishers trong SQL để lọc Book có bảo đảm `book.getPublisher()` đã initialized không?
-7. Native SQL dùng tên field Java hay tên cột vật lý của database?
-8. Khi SQL dùng alias `result_book_id` thay cho `id`, annotation nào giúp khai báo ánh xạ tường minh?
-9. Vì sao `select b.*, p.*` dễ gặp lỗi column alias collision?
-10. Khi nào nên dùng `@ConstructorResult` thay vì `@EntityResult`?
-11. Nếu entity đã managed trong persistence context, native query có chắc refresh state của nó từ DB không?
-12. Nếu Book dùng JOINED inheritance hoặc secondary table, vì sao `select b.*` có thể không đủ?
-13. `@Column(insertable=false, updatable=false)` có đồng nghĩa mapped column không cần được đọc không?
-14. Tại sao COUNT/aggregate report row không nên bị ép thành Book?
-15. Parameter binding cho `:status` có ngăn được việc client chọn tên bảng tùy ý nếu code vẫn nối raw table name không?
+1. Why does `createNativeQuery(sql)` not return `Book` entities automatically, whereas `createNativeQuery(sql, Book.class)` can return `Book`?
+2. Given `Book` with `id`, `title`, `price`, `status`, and `version`, is a query selecting only `id`/`title` suitable for returning managed `Book`?
+3. Why does Hibernate need the real ID column from the database?
+4. Why does a native entity query for `Book` with `@Version` need the version column?
+5. A `Book` has `@ManyToOne(fetch=LAZY) Publisher`. Why is foreign key `publisher_id` still required in the `ResultSet`?
+6. Does JOINing `publishers` in SQL to filter `Book` guarantee `book.getPublisher()` is initialized?
+7. Does native SQL use Java field names or physical database column names?
+8. When SQL uses alias `result_book_id` instead of `id`, which annotations declare explicit mapping?
+9. Why is `select b.*, p.*` prone to column alias collisions?
+10. When should `@ConstructorResult` be used instead of `@EntityResult`?
+11. If an entity is already managed in the persistence context, is a native query guaranteed to refresh its state from the DB?
+12. If `Book` uses `JOINED` inheritance or a secondary table, why might `select b.*` be insufficient?
+13. Does `@Column(insertable=false, updatable=false)` mean the mapped column does not need to be read?
+14. Why should a `COUNT`/aggregate report row not be forced into `Book`?
+15. Does parameter binding for `:status` prevent a client from choosing arbitrary table names if code still concatenates raw table names?
 
-**Gợi ý:** (1) result mapping; (2) không, thiếu mapped state; (3) entity identity map; (4) optimistic locking; (5) FK biểu diễn association dù target lazy; (6) không; (7) tên bảng/cột DB; (8) `@SqlResultSetMapping` + `@EntityResult`/`@FieldResult`; (9) nhiều bảng có cùng tên cột; (10) DTO/projection không managed; (11) không; (12) state trải nhiều bảng/subtype; (13) không; (14) khác kiểu dữ liệu và semantics; (15) không, identifier phải allowlist.
+**Hints:** (1) result mapping; (2) no, missing mapped state; (3) entity identity map; (4) optimistic locking; (5) FK represents the association even when target is lazy; (6) no; (7) DB table/column names; (8) `@SqlResultSetMapping` + `@EntityResult`/`@FieldResult`; (9) multiple tables share column names; (10) unmanaged DTO/projection; (11) no; (12) state spans multiple tables/subtypes; (13) no; (14) different data types and semantics; (15) no, identifiers must be allowlisted.
 
-## 27. Tài liệu tham khảo
+## 27. References
 
-- [Hibernate ORM 6.6 User Guide — Native SQL](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#sql): native queries, entity results và result set mappings.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): entity mapping, inheritance, association, versioning và persistence context.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `EntityManager.createNativeQuery`, `@SqlResultSetMapping`, `@EntityResult`, `@FieldResult`, `@ColumnResult` và `@ConstructorResult`.
-- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): đối chiếu API và migration guide theo phiên bản ORM đang sử dụng.
+- [Hibernate ORM 6.6 User Guide — Native SQL](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#sql): native queries, entity results, and result set mappings.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): entity mapping, inheritance, associations, versioning, and persistence context.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `EntityManager.createNativeQuery`, `@SqlResultSetMapping`, `@EntityResult`, `@FieldResult`, `@ColumnResult`, and `@ConstructorResult`.
+- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): cross-checking APIs and migration guides for your ORM version.
 
-**Kết luận:** native SQL cho phép kiểm soát câu lệnh database nhưng **không làm mất các yêu cầu của entity mapping**. Nếu trả entity, hãy cung cấp ID thật, version nếu có, các mapped basic columns và những cột cần thiết để Hibernate dựng association, embedded values hoặc inheritance state đúng. Khi SQL chỉ có vài cột, giá trị tổng hợp hoặc biểu thức report, hãy dùng scalar/DTO projection. Khi alias khác mapping hoặc trả nhiều thực thể, dùng `@SqlResultSetMapping` tường minh. Cuối cùng, luôn nhớ entity result có thể được quản lý trong persistence context, không phải một bản sao DTO độc lập chỉ vì nguồn dữ liệu đến từ SQL gốc.
+**Conclusion:** native SQL grants control over the database statement, yet **does not eliminate entity mapping requirements**. When returning entities, supply the real ID, version if present, mapped basic columns, and every column required for Hibernate to construct associations, embedded values, or inheritance state accurately. When SQL returns only a few columns, aggregates, or reporting expressions, use a scalar/DTO projection. When aliases differ from mappings or multiple entities are returned, declare an explicit `@SqlResultSetMapping`. Finally, always remember that entity results can become managed in the persistence context—not independent DTO copies—simply because the data came from native SQL.

@@ -1,67 +1,67 @@
-# Quản lý loại bỏ trường và thay đổi kiểu dữ liệu
+# Managing Field Removal and Data Type Changes
 
-## 1. Vì sao thay đổi schema JSON cần kế hoạch?
+## 1. Why Do JSON Schema Changes Require Planning?
 
-JSON thường được trao đổi giữa nhiều thành phần có vòng đời phát hành độc lập: ứng dụng mobile, backend, worker, dịch vụ tích hợp, file lưu trữ và message broker. Khi một phiên bản producer thay đổi tên field, bỏ field hoặc đổi kiểu dữ liệu, consumer cũ có thể không còn đọc được payload.
+JSON is commonly exchanged across components with independent release lifecycles: mobile apps, backends, workers, integration services, stored files, and message brokers. When a producer version changes a field name, removes a field, or alters a data type, older consumers may no longer be able to read the payload.
 
-Jackson ánh xạ JSON vào Java theo tên property, kiểu Java, annotation và cấu hình của ObjectMapper. Vì vậy, một thay đổi nhỏ trong JSON có thể ảnh hưởng đến:
+Jackson maps JSON into Java based on property names, Java types, annotations, and ObjectMapper configuration. Consequently, a small JSON change can affect:
 
-- Deserialization của consumer đang chạy phiên bản cũ.
-- Serialization của producer mới.
-- Dữ liệu JSON đã lưu từ nhiều tháng hoặc nhiều năm trước.
-- Gateway đọc rồi ghi lại payload.
-- Các job replay message hoặc khôi phục dữ liệu từ backup.
-- Các client không thể nâng cấp đồng thời với server.
+- Deserialization in consumers running older versions.
+- Serialization in newer producers.
+- JSON data stored months or years earlier.
+- Gateways that read and re-write payloads.
+- Jobs replaying messages or restoring data from backups.
+- Clients unable to upgrade simultaneously with the server.
 
-Quản lý schema evolution là quá trình thay đổi hợp đồng theo từng bước để producer và consumer vẫn giao tiếp được trong giai đoạn chuyển tiếp. Cần xem xét cả hai chiều:
+Managing schema evolution is the process of changing a contract step by step so producers and consumers can continue communicating during the transition. Both directions must be considered:
 
-- **Đọc:** phiên bản ứng dụng hiện tại có thể đọc JSON được tạo bởi phiên bản trước hoặc phiên bản sau không?
-- **Ghi:** JSON do phiên bản hiện tại tạo ra có còn được consumer cũ chấp nhận không?
+- **Reading:** Can the current application version read JSON created by an earlier or later version?
+- **Writing:** Is JSON produced by the current version still accepted by older consumers?
 
-Không nên xem việc đổi tên field trong một lớp Java là refactor nội bộ nếu tên field đó xuất hiện trong JSON. Khi tên hoặc kiểu JSON thay đổi, đó là thay đổi hợp đồng dữ liệu.
+Do not treat renaming a field in a Java class as an internal refactor if that field name appears in JSON. When a JSON name or type changes, it is a data contract change.
 
-## 2. Phân biệt thay đổi cộng thêm và thay đổi phá vỡ tương thích
+## 2. Distinguishing Additive Changes from Breaking Changes
 
-Một số thay đổi thường ít rủi ro hơn nếu consumer được thiết kế để chấp nhận chúng:
+Some changes carry lower risk if consumers are designed to accept them:
 
-- Thêm field tùy chọn.
-- Thêm một giá trị mặc định cho field mới khi field không xuất hiện.
-- Bổ sung alias để đọc tên cũ và tên mới.
-- Ngừng phát một field sau khi consumer đã ngừng phụ thuộc vào nó.
+- Adding an optional field.
+- Adding a default value for a new field when it is absent.
+- Adding aliases to read both old and new names.
+- Stopping emission of a field after consumers have stopped depending on it.
 
-Những thay đổi sau thường có nguy cơ phá vỡ tương thích:
+The following changes commonly risk breaking compatibility:
 
-- Xóa field mà consumer cũ yêu cầu.
-- Đổi tên field nhưng không còn chấp nhận tên cũ.
-- Đổi kiểu JSON, ví dụ number thành object hoặc string thành array.
-- Đổi đơn vị hoặc ý nghĩa nghiệp vụ trong khi giữ nguyên tên và kiểu.
-- Làm field tùy chọn trở thành bắt buộc mà không có giai đoạn chuyển tiếp.
-- Đổi cấu trúc từ object thành array hoặc ngược lại.
+- Removing a field required by older consumers.
+- Renaming a field while no longer accepting the old name.
+- Changing the JSON type—for example, number to object or string to array.
+- Changing units or business meaning while keeping the same name and type.
+- Making an optional field required without a transition period.
+- Changing structure from an object to an array or vice versa.
 
-Một thay đổi có thể tương thích với consumer mới nhưng không tương thích với consumer cũ. Vì vậy, cần đánh giá producer và consumer riêng, thay vì chỉ kiểm tra một chiều.
+A change can be compatible with new consumers yet incompatible with older consumers. Therefore, evaluate producers and consumers separately rather than testing only one direction.
 
-## 3. Ma trận tương thích giữa reader và writer
+## 3. Compatibility Matrix Between Reader and Writer
 
-Giả sử có hai phiên bản hợp đồng: V1 và V2. Writer là thành phần tạo JSON; reader là thành phần đọc JSON.
+Suppose there are two contract versions: V1 and V2. The writer creates JSON; the reader consumes JSON.
 
-| Writer | Reader | Câu hỏi cần kiểm tra |
+| Writer | Reader | Question to Verify |
 |---|---|---|
-| V1 | V1 | Hành vi hiện tại có còn đúng không? |
-| V1 | V2 | Reader mới có đọc được dữ liệu cũ và gán default phù hợp không? |
-| V2 | V1 | Reader cũ có chấp nhận field mới, tên mới hoặc kiểu mới không? |
-| V2 | V2 | Hành vi mới có đúng hợp đồng không? |
+| V1 | V1 | Does existing behavior still work? |
+| V1 | V2 | Can the new reader read old data and apply an appropriate default? |
+| V2 | V1 | Can the old reader accept new fields, new names, or new types? |
+| V2 | V2 | Does the new behavior satisfy the contract? |
 
-Một số thuật ngữ hữu ích:
+Useful terminology:
 
-- **Backward compatibility:** reader mới đọc được dữ liệu do writer cũ tạo.
-- **Forward compatibility:** reader cũ có thể đọc dữ liệu do writer mới tạo, thường cần bỏ qua hoặc giữ lại thông tin mới mà nó chưa biết.
-- **Full compatibility:** cả hai chiều đều được hỗ trợ trong phạm vi thay đổi đã định nghĩa.
+- **Backward compatibility:** a newer reader can read data created by an older writer.
+- **Forward compatibility:** an older reader can read data created by a newer writer, usually requiring it to ignore or preserve unrecognized information.
+- **Full compatibility:** both directions are supported within the scope of the defined changes.
 
-Ví dụ, thêm một field optional có thể backward-compatible nếu reader mới xử lý được trường hợp field bị thiếu. Nhưng nếu reader cũ bật strict unknown-property handling, writer mới phát field đó có thể làm reader cũ thất bại. Khi đó thay đổi chưa forward-compatible.
+For example, adding an optional field may be backward-compatible if the new reader handles its absence. However, if the old reader enables strict unknown-property handling, a new writer emitting that field can break the old reader. In that case, the change is not yet forward-compatible.
 
-## 4. Thêm field mới một cách an toàn
+## 4. Adding a New Field Safely
 
-Giả sử V1 có:
+Suppose V1 has:
 
 ~~~json
 {
@@ -70,7 +70,7 @@ Giả sử V1 có:
 }
 ~~~
 
-V2 bổ sung category:
+V2 adds category:
 
 ~~~json
 {
@@ -80,7 +80,7 @@ V2 bổ sung category:
 }
 ~~~
 
-DTO Java mới:
+New Java DTO:
 
 ~~~java
 public class Product {
@@ -92,22 +92,22 @@ public class Product {
 }
 ~~~
 
-Với bean mutable và property bị thiếu, Jackson thường không gọi setter của property đó; initializer category có thể được giữ nguyên. Vì vậy, reader V2 có thể đọc payload V1 và nhận category GENERAL.
+With a mutable bean and an omitted property, Jackson typically does not invoke the setter for that property; the category initializer can be retained. Thus, a V2 reader can read a V1 payload and get category GENERAL.
 
-Tuy nhiên, nếu dùng constructor hoặc record, cần xem xét cách Jackson tạo object khi tham số bị thiếu. Các feature như FAIL_ON_MISSING_CREATOR_PROPERTIES và quy tắc creator có thể khiến payload cũ không đọc được nếu field mới bị xem là bắt buộc.
+However, when using constructors or records, consider how Jackson instantiates the object when parameters are missing. Features like FAIL_ON_MISSING_CREATOR_PROPERTIES and creator rules can make old payloads unreadable if the new field is treated as required.
 
-Một field mới nên được thiết kế như optional trong giai đoạn chuyển tiếp:
+A new field should be designed as optional during the transition period:
 
-- Chọn default có ý nghĩa nghiệp vụ.
-- Không dùng null để thay thế default nếu null mang ý nghĩa khác.
-- Đảm bảo consumer cũ xử lý unknown field theo chính sách phù hợp.
-- Chỉ bắt buộc field sau khi producer và consumer cần thiết đã được nâng cấp.
+- Choose a default with clear business meaning.
+- Do not use null in place of a default if null carries a different meaning.
+- Ensure old consumers handle unknown fields per policy.
+- Make the field required only after necessary producers and consumers have upgraded.
 
-Không nên thêm một field bắt buộc rồi giả định mọi dữ liệu cũ sẽ tự có giá trị.
+Do not add a required field and assume all legacy data will automatically have a value.
 
-## 5. Đổi tên field bằng @JsonAlias
+## 5. Renaming Fields Using @JsonAlias
 
-Jackson cung cấp annotation @JsonAlias để chấp nhận một hoặc nhiều tên thay thế khi deserialize:
+Jackson provides the @JsonAlias annotation to accept one or more alternative names during deserialization:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -128,7 +128,7 @@ public class Customer {
 }
 ~~~
 
-Jackson có thể đọc cả ba tên:
+Jackson can read all three names:
 
 ~~~json
 {"displayName": "Lan"}
@@ -142,31 +142,31 @@ Jackson có thể đọc cả ba tên:
 {"full_name": "Lan"}
 ~~~
 
-Khi serialize, tên property chính được chọn bởi @JsonProperty là displayName. Alias chỉ phục vụ chiều đọc; nó không làm Jackson phát ra tất cả tên cũ.
+During serialization, the primary property name selected by @JsonProperty is displayName. Aliases apply only to reading; they do not cause Jackson to emit all legacy names.
 
-Đây là một cách triển khai **dual-read, single-write**:
+This implements **dual-read, single-write**:
 
-- Reader chấp nhận tên cũ và tên mới.
-- Writer chỉ phát một tên canonical mới.
+- Readers accept both old and new names.
+- Writers emit only one canonical new name.
 
-Cách này giúp dữ liệu cũ tiếp tục được đọc trong khi producer dần chuyển sang tên mới.
+This lets old data continue to be read while producers gradually transition to the new name.
 
-### Không nhầm @JsonAlias với đổi tên Java property
+### Do not confuse @JsonAlias with renaming a Java property
 
-Đổi tên field Java từ name sang displayName không tự bảo đảm JSON cũ vẫn được đọc. Nếu hợp đồng trước đó dùng name, cần alias hoặc một cơ chế migration tương đương.
+Renaming a Java field from name to displayName does not automatically ensure old JSON remains readable. If the previous contract used name, an alias or equivalent migration mechanism is required.
 
-Nếu chỉ dùng:
+If you only use:
 
 ~~~java
 @JsonProperty("displayName")
 private String displayName;
 ~~~
 
-thì tên name không tự trở thành alias. Payload cũ có thể bị xem là unknown property khi strict mode được bật, hoặc bị bỏ qua khi mapper được cấu hình tolerant.
+then name does not automatically become an alias. Old payloads may be treated as containing an unknown property when strict mode is enabled, or silently skipped when the mapper is configured to be tolerant.
 
-## 6. Xử lý khi payload gửi đồng thời tên cũ và tên mới
+## 6. Handling Payloads That Send Both Old and New Names Simultaneously
 
-Trong giai đoạn migration, có thể gặp payload chứa cả hai tên:
+During migration, payloads may contain both names:
 
 ~~~json
 {
@@ -175,17 +175,17 @@ Trong giai đoạn migration, có thể gặp payload chứa cả hai tên:
 }
 ~~~
 
-Không nên dựa vào thứ tự property trong JSON để định nghĩa giá trị thắng. Nếu cả hai tên cùng ánh xạ vào một property, kết quả có thể phụ thuộc thứ tự xuất hiện và đường binding cụ thể.
+Do not rely on JSON property ordering to decide which value wins. If both names map to the same property, the outcome can depend on order of appearance and the specific binding path.
 
-Hợp đồng nên quy định rõ một trong các lựa chọn:
+The contract should explicitly specify one of these options:
 
-- Producer chỉ được gửi một trong hai tên.
-- Nếu gửi cả hai, giá trị phải giống nhau.
-- Nếu gửi cả hai với giá trị khác nhau, từ chối payload.
+- Producers must send only one of the two names.
+- If both are sent, their values must match.
+- If both are sent with different values, reject the payload.
 
-Nếu cần từ chối trường hợp trùng tên, có thể đọc qua JsonNode trước khi bind hoặc viết custom deserializer/validation ở tầng DTO để kiểm tra presence của cả hai key.
+To reject duplicate names, inspect via JsonNode before binding or implement a custom deserializer/DTO validation that checks presence of both keys.
 
-Ví dụ kiểm tra trước:
+Example pre-check:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -199,24 +199,24 @@ if (root.has("name") && root.has("displayName")) {
 Customer customer = mapper.treeToValue(root, Customer.class);
 ~~~
 
-Đây là cách rõ ràng khi xung đột tên có ý nghĩa nghiệp vụ. Với payload lớn hoặc streaming, có thể thực hiện kiểm tra khi duyệt token thay vì dựng toàn bộ cây.
+This is straightforward when name conflicts carry business significance. For large payloads or streaming, you can perform the check while scanning tokens instead of building a full tree.
 
-## 7. Bỏ field khỏi JSON output nhưng vẫn đọc dữ liệu cũ
+## 7. Omitting a Field from JSON Output While Still Reading Legacy Data
 
-Đôi khi ứng dụng muốn ngừng phát một field nhưng vẫn cần đọc field đó từ dữ liệu cũ. Có thể dùng JsonProperty.Access hoặc JsonIgnoreProperties tùy mục tiêu.
+Sometimes an application wants to stop emitting a field while still reading it from legacy data. You can use JsonProperty.Access or JsonIgnoreProperties depending on your goal.
 
-### WRITE_ONLY và READ_ONLY
+### WRITE_ONLY and READ_ONLY
 
-JsonProperty.Access điều khiển hướng truy cập:
+JsonProperty.Access controls access direction:
 
 | Access | Serialization | Deserialization |
 |---|---|---|
-| AUTO | Theo visibility và cấu hình thông thường | Theo visibility và cấu hình thông thường |
-| READ_ONLY | Có thể serialize property | Không dùng input để ghi property |
-| WRITE_ONLY | Không serialize property | Cho phép đọc từ JSON vào property |
-| READ_WRITE | Cho phép cả hai chiều | Cho phép cả hai chiều |
+| AUTO | Per normal visibility and configuration | Per normal visibility and configuration |
+| READ_ONLY | Can serialize property | Does not use input to write property |
+| WRITE_ONLY | Does not serialize property | Allows reading from JSON into property |
+| READ_WRITE | Allowed in both directions | Allowed in both directions |
 
-Ví dụ field legacy chỉ còn được đọc:
+Example legacy field that is only read:
 
 ~~~java
 public class Customer {
@@ -227,13 +227,13 @@ public class Customer {
 }
 ~~~
 
-Tên WRITE_ONLY được hiểu theo góc nhìn property Java: property có thể được ghi vào object khi deserialize nhưng không được xuất ra khi serialize. Điều này phù hợp với field cũ cần nhận trong giai đoạn migration nhưng không muốn tiếp tục phát.
+The name WRITE_ONLY is from the Java property perspective: the property can be written onto the object during deserialization, yet is not written out during serialization. This suits a legacy field that must be accepted during migration without continuing to emit it.
 
-Ngược lại, READ_ONLY phù hợp với giá trị do server tạo và chỉ gửi ra client, chẳng hạn computed status hoặc server-generated identifier.
+Conversely, READ_ONLY fits server-generated values sent only to clients, such as computed statuses or server-generated identifiers.
 
-### JsonIgnoreProperties với allowGetters/allowSetters
+### JsonIgnoreProperties with allowGetters/allowSetters
 
-Có thể bỏ qua field theo tên:
+Fields can be ignored by name:
 
 ~~~java
 @JsonIgnoreProperties(
@@ -245,15 +245,15 @@ public class Customer {
 }
 ~~~
 
-allowSetters = true cho phép chiều setter/deserialization đối với property bị liệt kê, trong khi property vẫn bị bỏ qua khi serialize. Đây là một cách giữ khả năng đọc nhưng ngừng phát field.
+allowSetters = true allows the setter/deserialization direction for the listed property while continuing to ignore it during serialization. This is another way to preserve readability while stopping emission.
 
-allowGetters = true có ý nghĩa ngược lại: cho phép getter/serialization của property bị liệt kê, trong khi chiều setter/deserialization bị bỏ qua.
+allowGetters = true has the opposite effect: allowing getter/serialization of the listed property while ignoring the setter/deserialization direction.
 
-Hãy chọn một cơ chế nhất quán cho DTO. Tránh gắn @JsonIgnore, @JsonProperty(access=...) và @JsonIgnoreProperties chồng chéo lên cùng property mà không kiểm thử thứ tự và metadata hiệu lực.
+Choose one consistent mechanism per DTO. Avoid layering @JsonIgnore, @JsonProperty(access=...), and @JsonIgnoreProperties on the same property without testing precedence and effective metadata.
 
-## 8. Bỏ field hoàn toàn bằng @JsonIgnore
+## 8. Removing a Field Completely with @JsonIgnore
 
-Nếu một property không còn thuộc hợp đồng ở cả hai chiều, có thể dùng @JsonIgnore:
+If a property no longer belongs to the contract in either direction, use @JsonIgnore:
 
 ~~~java
 public class Customer {
@@ -264,70 +264,70 @@ public class Customer {
 }
 ~~~
 
-Property internalMemo không được serialize và không được deserialize theo cấu hình thông thường.
+The internalMemo property is neither serialized nor deserialized under normal configuration.
 
-Tuy nhiên, @JsonIgnore không phải công cụ migration nếu vẫn cần đọc dữ liệu legacy. Khi cần chấp nhận field cũ nhưng không phát field đó, hãy dùng WRITE_ONLY hoặc ignore property theo hướng phù hợp.
+However, @JsonIgnore is not a migration tool if legacy data still needs to be read. When an old field must be accepted without being emitted, use WRITE_ONLY or directional ignoring as appropriate.
 
-Ngoài ra, nếu dữ liệu cũ có field đã bị @JsonIgnore, strict unknown-property handling và metadata ignore có thể ảnh hưởng cách Jackson xử lý field đó. Hãy kiểm thử đúng payload cũ và cấu hình mapper thực tế.
+Additionally, if legacy data contains a field marked @JsonIgnore, strict unknown-property handling and ignore metadata can affect how Jackson treats that field. Test with actual legacy payloads and your real mapper configuration.
 
-## 9. Loại bỏ field theo từng giai đoạn
+## 9. Phased Field Removal
 
-Một field không nên bị xóa đột ngột nếu có nhiều producer/consumer hoặc dữ liệu lưu trữ dài hạn. Một quy trình an toàn có thể gồm:
+A field should not be removed abruptly when multiple producers/consumers or long-lived stored data exist. A safe process can include:
 
 ~~~text
-Giai đoạn 1: Công bố field mới
+Phase 1: Publish the new field
       |
       v
-Giai đoạn 2: Reader chấp nhận cả tên/field cũ và mới
+Phase 2: Readers accept both old and new names/fields
       |
       v
-Giai đoạn 3: Writer chuyển sang chỉ phát field mới
+Phase 3: Writers switch to emitting only the new field
       |
       v
-Giai đoạn 4: Theo dõi consumer và dữ liệu còn dùng field cũ
+Phase 4: Monitor consumers and data still using the old field
       |
       v
-Giai đoạn 5: Ngừng đọc field cũ sau thời hạn hỗ trợ
+Phase 5: Stop reading the old field after the support window
       |
       v
-Giai đoạn 6: Xóa mapping legacy và dọn dữ liệu đã migrate
+Phase 6: Remove legacy mapping and clean up migrated data
 ~~~
 
-Ví dụ đổi name thành displayName:
+Example renaming name to displayName:
 
-1. Thêm displayName vào hợp đồng mới.
-2. Consumer mới dùng @JsonAlias("name") để đọc cả hai.
-3. Producer bắt đầu phát displayName.
-4. Theo dõi log/metric để biết còn payload name hay không.
-5. Sau khi mọi nguồn dữ liệu đã chuyển đổi, loại bỏ alias name trong một phiên bản hợp đồng sau.
+1. Add displayName to the new contract.
+2. New consumers use @JsonAlias("name") to read both.
+3. Producers begin emitting displayName.
+4. Monitor logs/metrics to check whether name payloads still appear.
+5. Once all data sources have transitioned, remove the name alias in a subsequent contract release.
 
-Nếu producer cũ vẫn hoạt động, consumer mới nên tiếp tục đọc tên cũ trong suốt thời gian đó. Không xóa alias chỉ vì một dịch vụ đã nâng cấp.
+While older producers remain active, newer consumers should keep reading the old name. Do not remove aliases just because a single service upgraded.
 
-## 10. Thay đổi kiểu dữ liệu: đánh giá JSON token, không chỉ kiểu Java
+## 10. Data Type Changes: Evaluate JSON Tokens, Not Just Java Types
 
-Thay đổi kiểu dữ liệu có thể diễn ra ở hai lớp:
+Data type changes can happen at two levels:
 
-1. Kiểu JSON: string, number, boolean, object, array hoặc null.
-2. Kiểu Java: String, Integer, Long, BigDecimal, enum, LocalDate hoặc một POJO.
+1. JSON types: string, number, boolean, object, array, or null.
+2. Java types: String, Integer, Long, BigDecimal, enum, LocalDate, or a POJO.
 
-Jackson có thể thực hiện một số coercion giữa kiểu JSON và Java, tùy cấu hình, logical type và phiên bản. Không nên dựa vào coercion ngầm như một cam kết tương thích.
+Jackson may coerce between JSON and Java types depending on configuration, logical types, and version. Do not rely on implicit coercion as a compatibility guarantee.
 
-Ví dụ:
+Examples:
 
-| Kiểu cũ | Kiểu mới | Rủi ro |
+| Old Type | New Type | Risk |
 |---|---|---|
-| int | long | Có thể đọc số cũ, nhưng cần kiểm tra miền giá trị và writer/reader |
-| Integer | String | JSON number cũ có thể không còn được chấp nhận theo chính sách strict |
-| String | Integer | Chuỗi cũ có thể chứa ký tự không phải số hoặc format khác nhau |
-| String | enum | Giá trị cũ có thể không nằm trong tập enum mới |
-| String ngày giờ | object ngày giờ | Cấu trúc JSON thay đổi hoàn toàn |
-| object | array | Consumer cũ thường không ánh xạ được |
-| array | object | Consumer cũ thường không ánh xạ được |
-| number | object có amount/currency | Đây là thay đổi cấu trúc và semantics, cần migration rõ |
+| int | long | Can read old numbers, but check value ranges and writers/readers |
+| Integer | String | Old JSON numbers may no longer be accepted under strict policies |
+| String | Integer | Old strings may contain non-numeric characters or varying formats |
+| String | enum | Old values may fall outside the new enum set |
+| Date-time string | Date-time object | JSON structure changes completely |
+| object | array | Old consumers usually cannot map it |
+| array | object | Old consumers usually cannot map it |
+| number | object with amount/currency | Structural and semantic change requiring explicit migration |
 
-Hãy kiểm tra các giá trị biên: null, missing, số âm, số rất lớn, decimal, chuỗi rỗng, enum chưa biết và timezone.
+Test boundary cases: null, missing, negative numbers, very large numbers, decimals, empty strings, unknown enums, and timezones.
 
-## 11. Ví dụ đổi int thành long
+## 11. Example: Changing int to long
 
 V1:
 
@@ -347,39 +347,39 @@ public class InvoiceV2 {
 }
 ~~~
 
-JSON number nguyên trong phạm vi int có thể được đọc vào long mà không mất giá trị. Tuy nhiên, cần kiểm tra:
+JSON integer numbers within int range can be read into long without loss. However, check:
 
-- Consumer cũ vẫn dùng int có thể bị overflow nếu writer mới phát số lớn hơn Integer.MAX_VALUE.
-- Database column, validation và tính toán downstream có thể vẫn giới hạn int.
-- Các hệ thống khác có thể dùng number format hoặc schema khác.
-- Số nguyên JSON quá lớn có thể vượt miền long.
+- Older consumers still using int may overflow if a new writer emits numbers above Integer.MAX_VALUE.
+- Database columns, validation, and downstream calculations may still enforce int bounds.
+- Other systems may use different number formats or schemas.
+- Extremely large JSON integers may exceed long range.
 
-Một lộ trình an toàn:
+A safe rollout path:
 
-1. Nâng cấp consumer và storage để chấp nhận long trước.
-2. Đảm bảo mọi nơi tính toán, validation và serialization đã hỗ trợ miền mới.
-3. Sau đó mới cho producer phát giá trị vượt giới hạn int.
-4. Theo dõi lỗi overflow và kiểm thử các giá trị sát biên.
+1. Upgrade consumers and storage to accept long first.
+2. Ensure all calculations, validation, and serialization support the new range.
+3. Only then allow producers to emit values exceeding int bounds.
+4. Monitor overflow errors and test boundary values.
 
-Nếu cần hỗ trợ reader cũ, writer mới phải tiếp tục giới hạn giá trị trong miền int cho đến khi reader cũ được loại bỏ.
+If older readers must remain supported, new writers must keep values within int range until older readers are retired.
 
-## 12. Ví dụ đổi number thành string hoặc string thành number
+## 12. Example: Changing Number to String or String to Number
 
-Giả sử V1 phát:
+Suppose V1 emits:
 
 ~~~json
 {"accountNumber": 123456}
 ~~~
 
-V2 muốn giữ account number dưới dạng string để bảo toàn số 0 ở đầu:
+V2 wants account numbers as strings to preserve leading zeros:
 
 ~~~json
 {"accountNumber": "00123456"}
 ~~~
 
-Đây không chỉ là đổi kiểu Java. Giá trị number cũ đã mất các số 0 đầu, vì vậy không thể suy ra chính xác chuỗi ban đầu từ mọi dữ liệu V1.
+This is not merely a Java type change. The old numeric value already lost its leading zeros, so the original string cannot be reconstructed accurately from all V1 data.
 
-Một chiến lược là tạo field mới:
+One strategy is to introduce a new field:
 
 ~~~json
 {
@@ -388,14 +388,14 @@ Một chiến lược là tạo field mới:
 }
 ~~~
 
-Trong giai đoạn chuyển tiếp:
+During the transition period:
 
-- Reader mới đọc field mới nếu có, nếu không thì chuyển đổi từ field cũ theo quy tắc được công bố.
-- Writer phát cả hai field trong thời gian consumer cũ còn cần field number.
-- Sau khi consumer cũ được nâng cấp, writer ngừng phát accountNumber number.
-- Reader tiếp tục nhận field cũ trong thời gian replay dữ liệu cũ.
+- New readers read the new field if present, otherwise converting from the old field per published rules.
+- Writers emit both fields as long as older consumers require the numeric field.
+- After older consumers upgrade, writers stop emitting the numeric accountNumber.
+- Readers continue accepting the old field while replaying legacy data.
 
-Nếu dùng cùng một tên field nhưng đổi từ number sang string, custom deserializer có thể chấp nhận cả hai token trong giai đoạn chuyển tiếp:
+If keeping the same field name while transitioning from number to string, a custom deserializer can accept both token types during the transition:
 
 ~~~java
 public class AccountNumberDeserializer
@@ -428,11 +428,11 @@ public class AccountNumberDeserializer
 }
 ~~~
 
-Cách này giúp reader chấp nhận hai kiểu JSON, nhưng không khôi phục được số 0 đầu đã mất trong dữ liệu cũ. Việc chuyển đổi phải có quy tắc nghiệp vụ rõ ràng.
+This lets readers accept both JSON types, though it cannot recover leading zeros already lost in old data. Conversion must follow explicit business rules.
 
-## 13. Thay đổi enum và giá trị mới
+## 13. Enum Changes and New Values
 
-Enum thường được serialize thành tên chuỗi:
+Enums are usually serialized as string names:
 
 ~~~java
 public enum OrderStatus {
@@ -448,16 +448,16 @@ JSON:
 {"status": "PAID"}
 ~~~
 
-Nếu producer mới thêm SHIPPED, consumer cũ có thể ném InvalidFormatException khi không nhận diện giá trị enum đó. Thêm enum constant là thay đổi có thể phá forward compatibility.
+If a new producer adds SHIPPED, older consumers may throw InvalidFormatException if they do not recognize that enum value. Adding an enum constant is a change that can break forward compatibility.
 
-Có thể chọn:
+Options include:
 
-- Giữ strict và từ chối enum lạ nếu trạng thái ảnh hưởng logic quan trọng.
-- Dùng @JsonEnumDefaultValue kết hợp READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE để ánh xạ giá trị không biết về một constant fallback.
-- Dùng READ_UNKNOWN_ENUM_VALUES_AS_NULL nếu null là fallback phù hợp.
-- Dùng kiểu wrapper/domain riêng để giữ nguyên raw string cho giá trị chưa biết.
+- Keep strictness and reject unknown enums when statuses control critical logic.
+- Use @JsonEnumDefaultValue paired with READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE to map unrecognized values to a fallback constant.
+- Use READ_UNKNOWN_ENUM_VALUES_AS_NULL if null is a suitable fallback.
+- Use a wrapper/domain type that preserves raw strings for unknown values.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum OrderStatus {
@@ -470,7 +470,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -480,13 +480,13 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Fallback UNKNOWN chỉ phù hợp khi nghiệp vụ có thể xử lý an toàn một trạng thái chưa biết. Không nên ánh xạ trạng thái thanh toán lạ thành PAID hoặc CANCELLED vì có thể làm thay đổi kết quả nghiệp vụ.
+An UNKNOWN fallback is appropriate only when business logic can safely process an unknown status. Never map an unfamiliar payment status to PAID or CANCELLED, as that alters business outcomes.
 
-Nếu cần giữ chính xác giá trị chưa biết để gateway chuyển tiếp, lưu raw string hoặc JsonNode thay vì chỉ ánh xạ thành UNKNOWN.
+If you need to preserve the exact unknown value for gateway forwarding, store the raw string or JsonNode rather than collapsing it to UNKNOWN.
 
-## 14. Đổi cấu trúc object: dùng DTO trung gian
+## 14. Changing Object Structure: Using Intermediate DTOs
 
-Giả sử V1:
+Suppose V1 is:
 
 ~~~json
 {
@@ -495,7 +495,7 @@ Giả sử V1:
 }
 ~~~
 
-V2 muốn nhóm dữ liệu thành:
+V2 groups the data into:
 
 ~~~json
 {
@@ -506,9 +506,9 @@ V2 muốn nhóm dữ liệu thành:
 }
 ~~~
 
-Đây là thay đổi cấu trúc. @JsonAlias không thể tự biến object amount/currency thành object money lồng nhau. Cần một lớp DTO trung gian hoặc custom deserializer đọc cả hai hình dạng.
+This is a structural change. @JsonAlias cannot turn flat amount/currency fields into a nested money object. You need an intermediate DTO or custom deserializer that reads both shapes.
 
-Ví dụ DTO chuyển tiếp:
+Example transitional DTO:
 
 ~~~java
 public class PaymentPayload {
@@ -532,11 +532,11 @@ public class PaymentPayload {
 }
 ~~~
 
-Đây là mô hình đọc cả hai dạng, sau đó chuẩn hóa về domain model Money. Trong thời gian chuyển tiếp, writer có thể phát dạng mới hoặc cả hai dạng tùy khả năng của consumer. Tránh duy trì hai nguồn giá trị mâu thuẫn mà không có quy tắc ưu tiên.
+This model reads both shapes and normalizes to the Money domain model. During transition, writers can emit the new shape or both shapes depending on consumer capabilities. Avoid maintaining two conflicting value sources without a precedence rule.
 
-## 15. Dùng schemaVersion để chọn đường chuyển đổi
+## 15. Using schemaVersion to Select the Conversion Path
 
-Khi thay đổi lớn, một field version rõ ràng giúp reader biết payload thuộc hợp đồng nào:
+For major changes, an explicit version field tells readers which contract a payload follows:
 
 ~~~json
 {
@@ -549,7 +549,7 @@ Khi thay đổi lớn, một field version rõ ràng giúp reader biết payload
 }
 ~~~
 
-Có thể đọc root thành JsonNode rồi dispatch theo version:
+You can read the root into JsonNode and dispatch by version:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -565,24 +565,24 @@ Payment payment = switch (version) {
 };
 ~~~
 
-Ví dụ giả định version 1 là mặc định cho dữ liệu lịch sử chưa có field schemaVersion. Chỉ dùng default này nếu hệ thống thực sự biết rằng mọi payload không có version đều theo V1. Không nên đoán phiên bản từ hình dạng JSON nếu các phiên bản có cấu trúc chồng lấn hoặc mơ hồ.
+The example assumes version 1 is the default for historical data without schemaVersion. Use that default only if the system truly knows every unversioned payload conforms to V1. Do not guess versions from JSON shape if versions overlap or are ambiguous.
 
-Ưu điểm của versioned DTO:
+Advantages of versioned DTOs:
 
-- Mỗi phiên bản có quy tắc ánh xạ rõ ràng.
-- Có thể viết test fixture riêng cho từng phiên bản.
-- Logic chuyển đổi được tập trung ở adapter.
-- Domain model không cần mang theo mọi field legacy.
+- Each version has explicit mapping rules.
+- Separate test fixtures can be written per version.
+- Conversion logic is centralized in adapters.
+- The domain model does not need to carry legacy fields.
 
-Nhược điểm:
+Trade-offs:
 
-- Cần duy trì DTO và adapter cho các phiên bản còn được hỗ trợ.
-- Cần định nghĩa chính sách cho version không biết.
-- Cần quyết định khi nào có thể loại bỏ adapter cũ.
+- DTOs and adapters must be maintained for all supported versions.
+- A policy is needed for unknown versions.
+- You must decide when old adapters can be retired.
 
-## 16. Tách DTO transport khỏi domain model
+## 16. Decoupling Transport DTOs from the Domain Model
 
-Không nên để domain model phải mang mọi chi tiết tương thích JSON trong thời gian dài. Một thiết kế thường dùng là:
+Do not let the domain model carry JSON compatibility details over the long term. A common design is:
 
 ~~~text
 JSON V1 ----> DTO V1 ----\
@@ -592,9 +592,9 @@ JSON V2 ----> DTO V2 ------> Adapter / Upcaster ---> Domain model
 JSON V3 ----> DTO V3 ----/
 ~~~
 
-DTO mô tả hợp đồng của từng phiên bản. Adapter chuyển chúng về một mô hình domain hiện tại. Khi serialize, domain model có thể được chuyển sang DTO phiên bản writer cần phát.
+DTOs describe the contract for each version. Adapters convert them into a single current domain model. When serializing, the domain model can be mapped into whichever DTO version the writer needs to emit.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record CustomerV1(
@@ -638,34 +638,34 @@ Customer toDomain(CustomerV2 source) {
 }
 ~~~
 
-Ví dụ dùng default vi chỉ hợp lý nếu nghiệp vụ quy định ngôn ngữ mặc định như vậy. Adapter là nơi thực hiện quy tắc migration, không phải nơi tự đặt giá trị tùy tiện.
+Using default vi makes sense only if business rules specify that default language. Adapters are where migration rules belong, not a place to invent arbitrary values.
 
-## 17. Migration dữ liệu JSON đã lưu
+## 17. Migrating Stored JSON Data
 
-Thay đổi DTO không tự chuyển đổi các JSON document đã lưu trong database, object storage hoặc message archive. Dữ liệu lịch sử vẫn mang schema cũ cho đến khi được migrate hoặc đọc qua adapter.
+Changing DTOs does not automatically convert JSON documents stored in databases, object storage, or message archives. Historical data retains its old schema until migrated or read through an adapter.
 
-Một quy trình migration dữ liệu có thể gồm:
+A data migration process can include:
 
-1. Thống kê số lượng và phiên bản dữ liệu hiện có.
-2. Tạo reader có thể đọc schema cũ.
-3. Chuyển dữ liệu sang cấu trúc mới bằng một adapter có kiểm thử.
-4. Ghi vào vùng hoặc cột mới, không ghi đè dữ liệu gốc ngay từ đầu.
-5. Kiểm tra số lượng, khóa định danh, checksum hoặc các invariant nghiệp vụ.
-6. Chuyển reader sang dữ liệu mới.
-7. Giữ khả năng rollback trong thời hạn đã định.
-8. Chỉ xóa dữ liệu cũ sau khi đã xác nhận migration và backup.
+1. Inventory existing record counts and schema versions.
+2. Build a reader capable of reading the old schema.
+3. Transform data to the new structure using a tested adapter.
+4. Write into a new area or column instead of overwriting original data immediately.
+5. Verify counts, identifier keys, checksums, or business invariants.
+6. Switch readers to the new data.
+7. Keep rollback capability for a defined window.
+8. Delete old data only after verifying the migration and backups.
 
-### Migration lặp an toàn
+### Idempotent re-runnable migrations
 
-Một job migration có thể bị chạy lại sau timeout hoặc sự cố. Nên thiết kế idempotent:
+A migration job may be re-run after a timeout or failure. Design it to be idempotent:
 
-- Ghi theo khóa ổn định.
-- Lưu schema version đích.
-- Không chuyển đổi lại bản ghi đã ở version đích.
-- Dùng transaction hoặc staging table nếu có thể.
-- Ghi lỗi riêng để có thể retry các bản ghi thất bại.
+- Write keyed by a stable identifier.
+- Record the target schema version.
+- Do not re-transform records already at the target version.
+- Use transactions or staging tables when possible.
+- Record failures separately so failed records can be retried.
 
-Ví dụ cập nhật version:
+Example version update:
 
 ~~~json
 {
@@ -678,18 +678,18 @@ Ví dụ cập nhật version:
 }
 ~~~
 
-Nếu job đọc schemaVersion = 2, nó không nên áp dụng lại chuyển đổi V1 sang V2. Với dữ liệu không có version, chỉ gán version mặc định khi quy tắc lịch sử đã được xác nhận.
+If the job reads schemaVersion = 2, it should not re-apply the V1-to-V2 transformation. For unversioned data, assign a default version only after verifying historical conventions.
 
-## 18. Giữ unknown fields khi làm gateway hoặc proxy
+## 18. Preserving Unknown Fields in Gateways or Proxies
 
-Một gateway có thể cần đọc vài field để định tuyến nhưng vẫn phải chuyển tiếp field mà phiên bản hiện tại chưa biết. Nếu deserialize thẳng vào DTO hẹp rồi serialize lại, unknown fields có thể bị mất.
+A gateway may need to read a few fields for routing while forwarding fields unknown to the current version. Deserializing into a narrow DTO and re-serializing can lose unknown fields.
 
-Hai lựa chọn:
+Two options:
 
-- Đọc payload thành JsonNode, chỉ sửa các field cần thiết rồi ghi lại.
-- Dùng @JsonAnySetter và @JsonAnyGetter để lưu các property mở rộng trên DTO.
+- Read the payload into JsonNode, edit only the required fields, and write it back.
+- Use @JsonAnySetter and @JsonAnyGetter to store extension properties on the DTO.
 
-Ví dụ Tree Model:
+Tree Model example:
 
 ~~~java
 ObjectNode root = (ObjectNode) mapper.readTree(json);
@@ -700,22 +700,22 @@ root.put("traceId", "T-123");
 String forwarded = mapper.writeValueAsString(root);
 ~~~
 
-Các field chưa biết vẫn nằm trong cây JSON. Cách này giữ cấu trúc và giá trị JSON nhưng không giữ nguyên byte gốc, khoảng trắng hoặc cách escape ban đầu.
+Unknown fields remain in the JSON tree. This preserves JSON structure and values, though it does not preserve exact original bytes, whitespace, or escaping.
 
-Nếu gateway cần bảo toàn payload nguyên văn, hãy giữ raw payload riêng và chỉ phân tích bản sao để định tuyến. Không nên giả định JsonNode round-trip là byte-for-byte preservation.
+If a gateway must preserve the payload verbatim, keep the raw payload separately and parse only a copy for routing. Do not assume a JsonNode round-trip preserves payloads byte-for-byte.
 
-## 19. Unknown properties và chiến lược tương thích
+## 19. Unknown Properties and Compatibility Strategies
 
-Jackson thường bật FAIL_ON_UNKNOWN_PROPERTIES trong cấu hình ObjectMapper mặc định. Khi reader cũ gặp field mới mà không có cơ chế xử lý, nó có thể ném UnrecognizedPropertyException.
+Jackson typically enables FAIL_ON_UNKNOWN_PROPERTIES in default ObjectMapper configurations. When an old reader encounters a new field without handling for it, it can throw UnrecognizedPropertyException.
 
-Có thể chấp nhận field chưa biết bằng:
+Unrecognized fields can be accepted via:
 
 ~~~java
 ObjectMapper tolerantMapper = new ObjectMapper()
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ~~~
 
-Hoặc ở cấp DTO:
+Or at the DTO level:
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -725,13 +725,13 @@ public class LegacyConsumerRequest {
 }
 ~~~
 
-Cách này tăng forward tolerance nhưng bỏ field chưa biết. Nếu ứng dụng cần đọc rồi ghi lại payload mà vẫn giữ field đó, dùng JsonNode hoặc any-setter map.
+This increases forward tolerance while discarding unknown fields. If the application must read and re-emit payloads without losing those fields, use JsonNode or an any-setter map.
 
-Không nên tắt unknown-property failure trên mọi mapper mà không cân nhắc. Strict mode giúp phát hiện lỗi chính tả, field ngoài hợp đồng hoặc producer phát sai schema. Có thể dùng mapper tolerant cho một ranh giới tích hợp cụ thể và mapper strict cho request nội bộ cần validation chặt.
+Do not disable unknown-property failures across all mappers without consideration. Strict mode catches spelling mistakes, out-of-contract fields, and producers emitting wrong schemas. You can use a tolerant mapper for a specific integration boundary and a strict mapper for internal requests needing tight validation.
 
-## 20. Ngừng phát field cũ nhưng giữ khả năng đọc
+## 20. Stopping Emission of an Old Field While Keeping Read Support
 
-Một chiến lược phổ biến là dual-read, single-write:
+A common strategy is dual-read, single-write:
 
 ~~~java
 public class Product {
@@ -741,9 +741,9 @@ public class Product {
 }
 ~~~
 
-Serialization chỉ phát displayName. Deserialization nhận displayName hoặc name.
+Serialization emits only displayName. Deserialization accepts displayName or name.
 
-Nếu field cũ cần đọc nhưng tuyệt đối không được xuất lại, có thể dùng:
+If a legacy field must be read yet never emitted back out, you can use:
 
 ~~~java
 public class Product {
@@ -752,32 +752,32 @@ public class Product {
 }
 ~~~
 
-Ở đây WRITE_ONLY cho phép nhận giá trị vào object khi deserialize nhưng không phát giá trị đó khi serialize. Hãy chọn mô hình DTO sao cho field legacy không vô tình được ghi trở lại từ domain model.
+Here WRITE_ONLY allows binding the value into the object during deserialization while omitting it during serialization. Design DTO models so legacy fields are not accidentally written back out from domain models.
 
-Nếu field cũ chứa dữ liệu nhạy cảm, cần cân nhắc cả logging, debugging và việc giữ field trong object sau khi deserialize. WRITE_ONLY chỉ điều khiển serialization; nó không tự xóa giá trị khỏi bộ nhớ hoặc ngăn ứng dụng truy cập getter.
+If the legacy field holds sensitive data, also consider logging, debugging, and retaining the field in memory after deserialization. WRITE_ONLY only controls serialization; it does not scrub the value from memory or block getter access in application code.
 
-## 21. Kiểm thử hợp đồng qua các phiên bản
+## 21. Cross-Version Contract Testing
 
-Một test chỉ serialize rồi deserialize bằng cùng một phiên bản không đủ để phát hiện lỗi schema evolution. Nên lưu fixture đại diện cho từng phiên bản writer và chạy qua reader hiện tại.
+A test that only serializes and deserializes with the same version is insufficient to catch schema evolution bugs. Store fixtures representing each writer version and run them through the current reader.
 
-Ma trận test ví dụ:
+Example test matrix:
 
-| Test | Payload | Reader mong đợi |
+| Test | Payload | Expected Reader Behavior |
 |---|---|---|
-| T01 | V1 thiếu field mới | Reader V2 áp dụng default đúng |
-| T02 | V2 có field mới | Reader V1 strict/tolerant theo hợp đồng |
-| T03 | Field dùng tên cũ | Reader mới nhận qua @JsonAlias |
-| T04 | Field dùng tên mới | Reader mới nhận tên canonical |
-| T05 | Payload có cả hai alias | Quy tắc xung đột được thực hiện |
-| T06 | Field cũ không còn được phát | Serializer không xuất tên legacy |
-| T07 | Field legacy chỉ đọc | Deserializer nhận nhưng serializer không phát |
-| T08 | Kiểu number trong miền cũ | Reader mới chuyển đổi không mất dữ liệu |
-| T09 | Number vượt miền kiểu cũ | Reader cũ bị chặn hoặc giá trị bị giới hạn đúng chính sách |
-| T10 | Enum value mới | Strict/fallback policy hoạt động như thiết kế |
-| T11 | Version không hỗ trợ | Bị từ chối rõ ràng |
-| T12 | JSON lịch sử không có schemaVersion | Được xử lý theo quy tắc legacy đã công bố |
+| T01 | V1 missing new field | V2 reader applies correct default |
+| T02 | V2 with new field | V1 reader strict/tolerant per contract |
+| T03 | Field using old name | New reader accepts via @JsonAlias |
+| T04 | Field using new name | New reader accepts canonical name |
+| T05 | Payload containing both aliases | Conflict policy enforced |
+| T06 | Old field no longer emitted | Serializer does not emit legacy name |
+| T07 | Read-only-legacy field | Deserializer reads, serializer omits |
+| T08 | Number within old range | New reader converts without data loss |
+| T09 | Number exceeding old type range | Old reader blocked or value bounded per policy |
+| T10 | New enum value | Strict/fallback policy behaves as designed |
+| T11 | Unsupported version | Explicitly rejected |
+| T12 | Historical JSON without schemaVersion | Handled per published legacy rules |
 
-Ví dụ test alias:
+Example alias test:
 
 ~~~java
 class CustomerContractTest {
@@ -802,11 +802,11 @@ class CustomerContractTest {
 }
 ~~~
 
-Test này xác nhận alias chỉ áp dụng ở chiều đọc và writer dùng tên canonical.
+This test confirms that aliases apply only on read and that the writer uses the canonical name.
 
-### Fixture nên được lưu cùng mã nguồn
+### Fixtures should live alongside source code
 
-Có thể tổ chức:
+You can organize them as:
 
 ~~~text
 src/test/resources/contracts/
@@ -816,74 +816,74 @@ src/test/resources/contracts/
     payment-v2.json
 ~~~
 
-Mỗi fixture nên có test xác nhận reader hiện tại đọc được hoặc từ chối theo đúng chính sách. Khi thay đổi DTO hoặc ObjectMapper configuration, test contract giúp phát hiện sự cố trước khi phát hành.
+Each fixture should have tests confirming the current reader accepts or rejects it according to policy. When modifying DTOs or ObjectMapper configuration, contract tests catch regressions before release.
 
-## 22. Theo dõi quá trình loại bỏ field
+## 22. Monitoring Field Deprecation
 
-Không nên xóa alias hoặc code legacy chỉ dựa vào giả định rằng mọi producer đã nâng cấp. Có thể theo dõi:
+Never remove aliases or legacy code solely on the assumption that all producers have upgraded. Monitor:
 
-- Số payload còn dùng tên field cũ.
-- Số payload có schemaVersion cũ.
-- Số lần reader dùng default vì field bị thiếu.
-- Số lần gặp unknown property.
-- Số record bị từ chối do type mismatch.
-- Số message được chuyển đổi bởi adapter legacy.
+- Count of payloads still using old field names.
+- Count of payloads carrying old schemaVersion values.
+- Count of times readers fell back to defaults due to missing fields.
+- Count of unknown properties encountered.
+- Count of records rejected due to type mismatch.
+- Count of messages converted by legacy adapters.
 
-Metric nên tránh ghi raw value nhạy cảm. Thường chỉ cần tên field, schema version, producer identifier và số lần xuất hiện.
+Metrics should avoid logging sensitive raw values. Usually field name, schema version, producer identifier, and occurrence counts are sufficient.
 
-Khi không còn payload legacy trong khoảng thời gian hỗ trợ đã định, nhóm phát triển có thể loại bỏ alias và adapter cũ trong một thay đổi schema có kiểm soát.
+Once no legacy payloads appear over the agreed support window, the team can remove legacy aliases and adapters in a controlled schema change.
 
-## 23. Các lỗi thường gặp khi đổi schema
+## 23. Common Schema Evolution Mistakes
 
-### Chỉ đổi tên field Java
+### Renaming only the Java field
 
-Tên Java mới không tự bảo đảm tên JSON cũ được nhận. Dùng @JsonAlias hoặc DTO adapter để hỗ trợ payload cũ.
+A new Java name does not automatically accept the old JSON name. Use @JsonAlias or DTO adapters to support legacy payloads.
 
-### Dùng @JsonIgnore khi vẫn cần đọc dữ liệu cũ
+### Using @JsonIgnore when old data still needs to be read
 
-@JsonIgnore thường loại property khỏi cả hai chiều. Nếu cần đọc nhưng không ghi, dùng WRITE_ONLY hoặc allowSetters theo mục tiêu.
+@JsonIgnore typically excludes the property in both directions. If you need to read without writing, use WRITE_ONLY or allowSetters as appropriate.
 
-### Tắt FAIL_ON_UNKNOWN_PROPERTIES toàn cục
+### Disabling FAIL_ON_UNKNOWN_PROPERTIES globally
 
-Điều này có thể che giấu lỗi chính tả hoặc producer phát sai field. Chọn phạm vi tolerant phù hợp và theo dõi unknown fields.
+This can hide spelling mistakes or producers emitting bad fields. Choose an appropriate tolerance scope and monitor unknown fields.
 
-### Đổi int thành long nhưng quên consumer cũ
+### Changing int to long while forgetting older consumers
 
-Reader cũ có thể overflow khi writer mới phát giá trị vượt miền int. Chỉ phát giá trị lớn sau khi consumer cần thiết đã nâng cấp.
+Old readers can overflow once new writers emit values above int range. Only emit large values after required consumers have upgraded.
 
-### Đổi number thành string nhưng quên dữ liệu đã mất
+### Changing number to string while forgetting lost data
 
-Chuyển number thành string không khôi phục được số 0 đầu đã mất trong dữ liệu cũ. Cần nguồn dữ liệu hoặc quy tắc chuyển đổi được xác nhận.
+Converting number to string cannot recover leading zeros already lost in legacy data. You need an authoritative data source or a verified conversion rule.
 
-### Thêm enum constant mà không có fallback
+### Adding enum constants without a fallback
 
-Consumer cũ có thể từ chối giá trị enum mới. Chọn strict rejection hoặc fallback rõ ràng, không ánh xạ bừa sang trạng thái nghiệp vụ khác.
+Older consumers may reject new enum values. Choose strict rejection or an explicit fallback; never map arbitrarily onto a different business status.
 
-### Chỉ kiểm thử phiên bản mới với chính nó
+### Testing only the new version against itself
 
-Điều này bỏ sót lỗi khi reader mới nhận dữ liệu cũ hoặc reader cũ nhận dữ liệu mới. Dùng fixture nhiều phiên bản.
+This misses bugs when a new reader receives old data or an old reader receives new data. Use multi-version fixtures.
 
-### Migration dữ liệu trực tiếp không có rollback
+### In-place data migration without rollback
 
-Job lỗi giữa chừng có thể để dữ liệu ở trạng thái hỗn hợp. Dùng staging, version, checkpoint và idempotency.
+A job failing midway can leave data in a mixed state. Use staging, versioning, checkpoints, and idempotency.
 
-## 24. Quy trình thực hiện một thay đổi schema
+## 24. Workflow for Executing a Schema Change
 
-Trước khi sửa DTO hoặc mapper, hãy thực hiện theo trình tự:
+Before modifying DTOs or mappers, follow this sequence:
 
-1. Xác định field nào được thêm, đổi tên, bỏ hoặc đổi kiểu.
-2. Ghi lại JSON cũ và JSON mới bằng ví dụ cụ thể.
-3. Liệt kê producer, consumer, storage và job replay có liên quan.
-4. Xác định backward/forward compatibility cần giữ trong giai đoạn triển khai.
-5. Chọn cách đọc chuyển tiếp: @JsonAlias, tolerant unknown fields, custom deserializer hoặc versioned DTO.
-6. Chọn tên và kiểu canonical mà writer mới sẽ phát.
-7. Đặt default cho dữ liệu thiếu và định nghĩa rõ null.
-8. Nếu đổi kiểu, kiểm tra miền giá trị, coercion và mất mát dữ liệu.
-9. Nếu bỏ field, ngừng phát trước, theo dõi rồi mới ngừng đọc.
-10. Nếu dữ liệu đã lưu cần chuyển đổi, lập migration có checkpoint và rollback.
-11. Thêm contract tests cho mọi phiên bản còn được hỗ trợ.
-12. Theo dõi metric sau phát hành và chỉ dọn code legacy khi đã hết thời hạn tương thích.
+1. Identify which fields are added, renamed, removed, or changed in type.
+2. Document old JSON and new JSON with concrete examples.
+3. List involved producers, consumers, storage, and replay jobs.
+4. Determine backward/forward compatibility requirements during rollout.
+5. Choose the transitional reading strategy: @JsonAlias, tolerant unknown fields, custom deserializer, or versioned DTOs.
+6. Choose the canonical name and type the new writer will emit.
+7. Define defaults for missing data and specify null semantics clearly.
+8. For type changes, verify value ranges, coercion, and data loss risks.
+9. For field removal, stop emitting first, monitor, and only then stop reading.
+10. If stored data must be converted, design a migration with checkpoints and rollback.
+11. Add contract tests for every supported version.
+12. Monitor post-release metrics and clean up legacy code only after the compatibility window expires.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Quản lý loại bỏ field và thay đổi kiểu dữ liệu là công việc quản lý hợp đồng JSON qua nhiều phiên bản. Thêm field tùy chọn thường dễ tương thích hơn xóa field hoặc đổi kiểu, nhưng vẫn cần reader cũ chấp nhận unknown property và reader mới xử lý dữ liệu thiếu. @JsonAlias hỗ trợ dual-read, single-write khi đổi tên; @JsonProperty.Access và JsonIgnoreProperties cho phép kiểm soát chiều đọc/ghi của field legacy. Thay đổi kiểu cần đánh giá JSON token, miền giá trị, coercion và nguy cơ mất dữ liệu; thay đổi cấu trúc lớn nên dùng DTO theo phiên bản và adapter. Với dữ liệu lưu lâu dài, cần schemaVersion hoặc quy tắc legacy rõ ràng cùng migration có thể chạy lại và rollback. Hãy kiểm thử reader/writer chéo phiên bản bằng fixture thực tế, theo dõi việc sử dụng field cũ và chỉ loại bỏ đường tương thích sau khi các producer, consumer và dữ liệu lịch sử đã sẵn sàng.
+Managing field removal and data type changes means managing JSON contracts across multiple versions. Adding optional fields is usually easier to keep compatible than removing fields or changing types, yet still requires older readers to tolerate unknown properties and newer readers to handle missing data. @JsonAlias supports dual-read, single-write during renames; @JsonProperty.Access and JsonIgnoreProperties control read/write directions for legacy fields. Type changes require evaluating JSON tokens, value ranges, coercion, and data loss risks; major structural changes benefit from versioned DTOs and adapters. For long-lived stored data, maintain schemaVersion or clear legacy rules along with idempotent, rollback-capable migrations. Test readers and writers cross-version using realistic fixtures, monitor legacy field usage, and remove compatibility paths only after producers, consumers, and historical data are ready.

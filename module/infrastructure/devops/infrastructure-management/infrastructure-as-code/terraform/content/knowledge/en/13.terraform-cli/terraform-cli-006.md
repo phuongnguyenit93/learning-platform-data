@@ -1,16 +1,16 @@
-# Kiểm tra đầu ra, provider và workspace bằng các lệnh phù hợp
+# Inspecting Outputs, Providers, and Workspaces with the Right Commands
 
-Terraform CLI cung cấp nhiều lệnh để quan sát kết quả triển khai và trạng thái làm việc hiện tại. Khi cần kiểm tra một output, xác định resource đang nằm trong state, xem provider nào được cấu hình hoặc xác nhận workspace đang được chọn, bạn nên dùng lệnh đúng với loại thông tin cần đọc.
+The Terraform CLI provides several commands to observe deployment results and the current working state. When you need to check an output, determine which resources are in state, see which providers are configured, or confirm the active workspace, you should use the command suited to the type of information you need to read.
 
-Các lệnh này thường chỉ đọc cấu hình, state hoặc metadata cài đặt, nhưng một số lệnh có thể in dữ liệu nhạy cảm. Vì vậy, ngoài việc biết cú pháp, người vận hành cần hiểu lệnh đang đọc từ đâu, kết quả có phản ánh lần apply mới nhất hay không và đầu ra có thể được ghi vào terminal, log hoặc artifact nào.
+These commands generally only read configuration, state, or installation metadata, though some can print sensitive data. Therefore, beyond knowing the syntax, operators must understand where a command reads from, whether the result reflects the latest apply, and which terminals, logs, or artifacts might capture the output.
 
-Bài học này tập trung vào ba nhóm kiểm tra: output và state; provider, phiên bản và schema; workspace và state tương ứng. Các ví dụ giả định bạn đang chạy lệnh trong thư mục root module của dự án Terraform.
+This lesson focuses on three inspection groups: outputs and state; providers, versions, and schemas; and workspaces and their corresponding state. Examples assume you are running commands inside the root module directory of a Terraform project.
 
-## 1. Chuẩn bị trước khi chạy lệnh kiểm tra
+## 1. Preparing Before Running Inspection Commands
 
-Terraform CLI làm việc với cấu hình trong thư mục hiện tại và backend/workspace đã được khởi tạo cho root module đó. Trước khi đọc dữ liệu, hãy xác nhận mình đang đứng đúng thư mục dự án.
+The Terraform CLI operates on the configuration in the current directory and the backend/workspace initialized for that root module. Before reading data, verify that you are in the correct project directory.
 
-Một số lệnh thường dùng ở đầu quy trình:
+Commands commonly used at the start of a workflow:
 
 ~~~bash
 terraform version
@@ -18,55 +18,55 @@ terraform init
 terraform validate
 ~~~
 
-- **terraform version** hiển thị phiên bản Terraform CLI và thông tin provider đã cài đặt trong thư mục làm việc.
-- **terraform init** khởi tạo thư mục làm việc, cấu hình backend và cài provider cần thiết theo cấu hình.
-- **terraform validate** kiểm tra cú pháp và tính hợp lệ nội bộ của cấu hình.
+- **terraform version** displays the Terraform CLI version and provider information installed in the working directory.
+- **terraform init** initializes the working directory, configures the backend, and installs required providers per the configuration.
+- **terraform validate** checks the syntax and internal validity of the configuration.
 
-**terraform init** có thể truy cập backend và registry để khởi tạo hoặc cài provider. Chỉ chạy nó khi bạn đang ở đúng root module và có chủ đích làm mới trạng thái khởi tạo. Nếu mục tiêu chỉ là xem output hiện có, không nhất thiết phải chạy lại init khi thư mục đã được khởi tạo đúng.
+**terraform init** may contact the backend and registries to initialize or install providers. Only run it when you are in the correct root module and intend to refresh initialization state. If your goal is simply to inspect existing outputs, you do not necessarily need to re-run init when the directory is already properly initialized.
 
-### 1.1. Kiểm tra đúng root module
+### 1.1. Verifying the Correct Root Module
 
-Các lệnh như **terraform output**, **terraform state list** và **terraform workspace show** làm việc với state của root module hiện tại. Nếu chạy nhầm thư mục, bạn có thể đọc một state khác hoặc nhận thông báo chưa khởi tạo.
+Commands such as **terraform output**, **terraform state list**, and **terraform workspace show** operate against the current root module's state. Running them in the wrong directory may read a different state or report that the directory is uninitialized.
 
-Trước khi thao tác, hãy xác nhận:
+Before proceeding, verify:
 
-- Thư mục hiện tại chứa cấu hình Terraform của root module cần kiểm tra.
-- Backend được cấu hình đúng môi trường.
-- Workspace đang chọn đúng với mục tiêu.
-- Danh tính cloud hoặc profile đang sử dụng đúng tài khoản và quyền.
-- Tệp biến được chọn phù hợp với môi trường, nếu lệnh cần input đó.
+- The current directory contains the Terraform configuration of the root module you want to inspect.
+- The backend is configured for the target environment.
+- The active workspace matches your target.
+- The cloud identity or profile uses the right account and permissions.
+- Selected variable files match the environment, if the command requires those inputs.
 
-Workspace chỉ phân tách state trong cùng cấu hình/backend theo cơ chế backend hỗ trợ. Nó không tự thay thế việc kiểm tra tài khoản, role, region hoặc quyền truy cập.
+Workspaces only separate state within the same configuration/backend according to backend support. They do not replace verifying accounts, roles, regions, or access permissions.
 
-## 2. Kiểm tra output của root module
+## 2. Inspecting Root Module Outputs
 
-Output là giao diện để root module công bố các giá trị cần dùng sau khi triển khai, ví dụ ID resource, ARN, endpoint hoặc thông tin kết nối. Terraform lưu giá trị output của root module trong state sau khi apply.
+Outputs are the interface for a root module to publish values needed after deployment, such as resource IDs, ARNs, endpoints, or connection details. Terraform stores root module output values in state after apply.
 
-Lệnh cơ bản:
+Basic command:
 
 ~~~bash
 terraform output
 ~~~
 
-Lệnh hiển thị các output của root module hiện tại. Output được đánh dấu **sensitive** sẽ được che trong đầu ra thông thường.
+This command displays outputs of the current root module. Outputs marked **sensitive** are redacted in normal output.
 
-Để xem một output cụ thể:
+To inspect a specific output:
 
 ~~~bash
 terraform output application_endpoint
 ~~~
 
-Lệnh này hữu ích khi bạn chỉ cần một giá trị, chẳng hạn endpoint để kiểm tra ứng dụng hoặc ID để chuyển cho bước triển khai tiếp theo.
+This command is useful when you only need one value, such as an endpoint to test an application or an ID to pass to the next deployment step.
 
-### 2.1. Output chỉ phản ánh dữ liệu đang có trong state
+### 2.1. Outputs Reflect Only What Is Currently in State
 
-**terraform output** đọc output được lưu trong state của workspace hiện tại. Lệnh không chạy lại biểu thức HCL, không truy vấn lại mọi resource và không thay thế **terraform plan**.
+**terraform output** reads outputs stored in the current workspace's state. It does not re-evaluate HCL expressions, query every resource again, or replace **terraform plan**.
 
-Nếu vừa sửa output block hoặc thay đổi input nhưng chưa apply, giá trị đọc từ state có thể vẫn là giá trị của lần apply trước. Muốn biết cấu hình hiện tại dự kiến tạo ra điều gì, hãy chạy plan và review kết quả trước khi quyết định apply.
+If you just edited an output block or changed inputs without applying, values read from state may still be from the previous apply. To see what the current configuration intends to produce, run a plan and review the results before deciding to apply.
 
-Output của child module không tự xuất hiện như output cấp root. Nếu cần công bố giá trị từ child module, root module phải tham chiếu output của child module trong một output block riêng.
+Child module outputs do not automatically appear as root-level outputs. To expose a value from a child module, the root module must reference the child module's output in its own output block.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 module "network" {
@@ -74,36 +74,36 @@ module "network" {
 }
 
 output "vpc_id" {
-  description = "VPC ID được công bố cho người dùng root module"
+  description = "VPC ID published for root module consumers"
   value       = module.network.vpc_id
 }
 ~~~
 
-Sau khi apply, có thể đọc bằng:
+After apply, it can be read with:
 
 ~~~bash
 terraform output vpc_id
 ~~~
 
-### 2.2. Dùng -raw cho giá trị đơn giản
+### 2.2. Using -raw for Simple Values
 
-Tùy chọn **-raw** in giá trị đơn giản như string, number hoặc boolean mà không có cấu trúc JSON:
+The **-raw** option prints a simple value such as a string, number, or boolean without JSON framing:
 
 ~~~bash
 terraform output -raw application_endpoint
 ~~~
 
-Đầu ra phù hợp khi một lệnh khác cần nhận trực tiếp chuỗi endpoint. Tuy nhiên, **-raw** có thể in giá trị sensitive ở dạng rõ. Không dùng nó trong terminal chia sẻ, log CI công khai hoặc lệnh có stdout được lưu tự động nếu output có thể chứa bí mật.
+This output is convenient when another command needs to consume the endpoint string directly. However, **-raw** can print sensitive values in plaintext. Do not use it in shared terminals, public CI logs, or commands whose stdout is automatically archived if the output may contain secrets.
 
-### 2.3. Dùng -json để xử lý output có cấu trúc
+### 2.3. Using -json for Structured Output Processing
 
-Tùy chọn **-json** xuất tất cả root outputs thành JSON, bao gồm giá trị và metadata như kiểu dữ liệu, nhãn sensitive:
+The **-json** option exports all root outputs as JSON, including values and metadata such as type and sensitive flag:
 
 ~~~bash
 terraform output -json
 ~~~
 
-Kết quả JSON hữu ích khi một công cụ tự động cần đọc nhiều output hoặc xử lý object, list và map. Ví dụ cấu trúc đầu ra có dạng:
+JSON output is useful when an automated tool needs to read multiple outputs or process objects, lists, and maps. Example output structure:
 
 ~~~json
 {
@@ -120,45 +120,45 @@ Kết quả JSON hữu ích khi một công cụ tự động cần đọc nhi�
 }
 ~~~
 
-Ví dụ trên minh họa cấu trúc, không phải dữ liệu thật. Dù metadata có **"sensitive": true**, giá trị sensitive trong JSON vẫn có thể xuất hiện ở dạng rõ. Vì vậy, hãy coi kết quả **terraform output -json** là dữ liệu nhạy cảm nếu state có chứa secret.
+The example above illustrates structure, not real data. Even though metadata includes **"sensitive": true**, the sensitive value in JSON still appears in plaintext. Therefore, treat **terraform output -json** output as sensitive data whenever state contains secrets.
 
-Chỉ dùng JSON trong pipeline hoặc công cụ có quyền đọc dữ liệu tương ứng. Tránh lưu toàn bộ output JSON vào artifact hoặc log khi không cần thiết.
+Only use JSON in pipelines or tools authorized to read that data. Avoid saving full JSON outputs into artifacts or logs unnecessarily.
 
-### 2.4. Kiểm tra output sensitive
+### 2.4. Inspecting Sensitive Outputs
 
-Có thể đánh dấu output trong cấu hình:
+An output can be marked in configuration:
 
 ~~~hcl
 output "database_password" {
-  description = "Mật khẩu database"
+  description = "Database password"
   value       = var.database_password
   sensitive   = true
 }
 ~~~
 
-Lệnh **terraform output** thông thường sẽ che giá trị này. Nhưng các lệnh xuất dữ liệu thô hoặc JSON có thể hiển thị giá trị thật; state cũng có thể lưu giá trị đó.
+The standard **terraform output** command redacts this value. However, raw or JSON export commands can expose the real value, and state can store that value as well.
 
-| Lệnh | Cách hiển thị sensitive | Cách dùng |
+| Command | How Sensitive Is Handled | Usage |
 |---|---|---|
-| **terraform output** | Che giá trị | Kiểm tra output thông thường |
-| **terraform output NAME** | Che giá trị | Đọc một output |
-| **terraform output -raw NAME** | Có thể in rõ | Chỉ dùng khi tiến trình được phép nhận secret |
-| **terraform output -json** | Có thể chứa giá trị rõ | Xử lý có cấu trúc trong môi trường kiểm soát |
-| **terraform state pull** | Có thể chứa dữ liệu state nhạy cảm | Chỉ dùng khi cần đọc hoặc sao lưu state có kiểm soát |
+| **terraform output** | Redacts value | Normal output inspection |
+| **terraform output NAME** | Redacts value | Reading a single output |
+| **terraform output -raw NAME** | May print plaintext | Only when the consuming process is authorized to receive secrets |
+| **terraform output -json** | May contain plaintext values | Structured processing in controlled environments |
+| **terraform state pull** | May contain sensitive state data | Only when controlled state reading or backup is required |
 
-Không đưa mật khẩu, token hoặc private key vào output chỉ để tiện truyền giữa các bước. Với bí mật có vòng đời riêng, hãy ưu tiên secret manager và cấp quyền đọc trực tiếp cho runtime cần dùng.
+Do not expose passwords, tokens, or private keys as outputs merely for convenience between steps. For secrets with an independent lifecycle, prefer a secret manager and grant read access directly to the runtime that needs them.
 
-## 3. Kiểm tra resource trong state
+## 3. Inspecting Resources in State
 
-State liên kết địa chỉ Terraform với các đối tượng thực tế mà Terraform quản lý. Khi cần xác nhận resource nào đang được theo dõi, dùng các lệnh thuộc nhóm **terraform state**.
+State binds Terraform addresses to real-world objects managed by Terraform. When you need to verify which resources are tracked, use commands in the **terraform state** group.
 
-### 3.1. Liệt kê địa chỉ resource
+### 3.1. Listing Resource Addresses
 
 ~~~bash
 terraform state list
 ~~~
 
-Lệnh liệt kê các địa chỉ đang có trong state của workspace hiện tại. Ví dụ:
+This command lists addresses currently in the active workspace's state. Example:
 
 ~~~text
 aws_vpc.main
@@ -167,76 +167,76 @@ aws_subnet.private["app_b"]
 module.database.aws_db_instance.main
 ~~~
 
-Đầu ra giúp xác nhận resource có trong state và cho biết địa chỉ đầy đủ, kể cả khi resource nằm trong module hoặc được tạo bằng **count**/**for_each**.
+The output confirms whether resources exist in state and shows their full addresses, including resources inside modules or created with **count**/**for_each**.
 
-Nếu resource không xuất hiện, có thể nó chưa được tạo, chưa được import, đang thuộc workspace khác hoặc state hiện tại không phải state bạn muốn kiểm tra.
+If a resource does not appear, it may not have been created yet, not yet imported, in another workspace, or the current state is not the one you intended to inspect.
 
-### 3.2. Xem chi tiết một resource
+### 3.2. Inspecting Details of a Single Resource
 
 ~~~bash
 terraform state show aws_vpc.main
 ~~~
 
-Lệnh hiển thị các thuộc tính được lưu trong state cho địa chỉ đã chỉ định. Với resource dùng **for_each**, cần truyền địa chỉ có khóa:
+This command displays attributes stored in state for the specified address. For resources using **for_each**, pass the address with its key:
 
 ~~~bash
 terraform state show 'aws_subnet.private["app_a"]'
 ~~~
 
-Trong shell, dấu nháy giúp giữ nguyên dấu ngoặc vuông và dấu nháy kép của địa chỉ resource. Cú pháp quoting có thể khác theo shell; hãy bảo đảm Terraform nhận đúng một địa chỉ hoàn chỉnh.
+In a shell, quotes preserve the square brackets and double quotes of the resource address. Quoting syntax may vary by shell; ensure Terraform receives a single complete address.
 
-**terraform state show** đọc state và có thể hiển thị thuộc tính nhạy cảm. Không sao chép đầu ra vào ticket, chat hoặc log công khai nếu chưa loại bỏ dữ liệu cần bảo vệ.
+**terraform state show** reads state and may display sensitive attributes. Do not copy its output into tickets, chats, or public logs without scrubbing protected data.
 
-### 3.3. Phân biệt state với trạng thái thực tế
+### 3.3. Distinguishing State from Actual Status
 
-**terraform state list** và **terraform state show** cho biết state đang lưu những gì. Chúng không tự xác nhận mọi thuộc tính vẫn khớp với nền tảng tại thời điểm hiện tại.
+**terraform state list** and **terraform state show** tell you what state currently stores. They do not verify that all attributes still match the platform at the present moment.
 
-Để kiểm tra khác biệt giữa cấu hình, state và hạ tầng, dùng:
+To check differences between configuration, state, and infrastructure, run:
 
 ~~~bash
 terraform plan
 ~~~
 
-Plan sẽ làm mới thông tin theo cơ chế provider và trình bày các thay đổi dự kiến. Nếu muốn chỉ cập nhật state theo trạng thái thực tế mà không yêu cầu Terraform đưa hạ tầng về cấu hình, có thể xem:
+Plan refreshes information via provider mechanisms and displays planned changes. If you want to update state to match actual status without telling Terraform to reconcile infrastructure back to configuration, inspect:
 
 ~~~bash
 terraform plan -refresh-only
 ~~~
 
-Refresh-only hữu ích khi cần đánh giá drift. Không apply một kế hoạch chỉ vì nó được tạo ra; hãy đọc nguyên nhân, xác định nguồn thay đổi và chọn cách xử lý phù hợp.
+Refresh-only is useful for assessing drift. Do not apply a plan just because it was generated; read the cause, identify the source of change, and choose the right remediation.
 
-### 3.4. Xem state hoặc plan bằng terraform show
+### 3.4. Viewing State or Plans with terraform show
 
-Không có đối số, **terraform show** hiển thị state hiện tại theo dạng dễ đọc:
+With no arguments, **terraform show** displays the current state in human-readable form:
 
 ~~~bash
 terraform show
 ~~~
 
-Nếu đã lưu plan bằng **terraform plan -out=tfplan**, có thể xem plan file:
+If a plan was saved with **terraform plan -out=tfplan**, you can inspect the plan file:
 
 ~~~bash
 terraform show tfplan
 ~~~
 
-Để xuất dữ liệu JSON:
+To export JSON data:
 
 ~~~bash
 terraform show -json
 terraform show -json tfplan
 ~~~
 
-JSON hữu ích cho công cụ phân tích plan hoặc kiểm tra tự động. Tuy nhiên, JSON state/plan có thể chứa giá trị nhạy cảm. Bảo vệ đầu ra như bảo vệ state và plan file gốc.
+JSON is useful for plan analysis tools or automated checks. However, state/plan JSON can contain sensitive values. Protect the output just as you protect the original state and plan file.
 
-## 4. Kiểm tra phiên bản Terraform CLI
+## 4. Checking the Terraform CLI Version
 
-Lệnh **terraform version** cho biết phiên bản CLI hiện tại và thông tin nền tảng:
+The **terraform version** command shows the current CLI version and platform information:
 
 ~~~bash
 terraform version
 ~~~
 
-Đầu ra mẫu:
+Sample output:
 
 ~~~text
 Terraform v1.10.5
@@ -244,19 +244,19 @@ on windows_amd64
 + provider registry.terraform.io/hashicorp/aws v5.84.0
 ~~~
 
-Đây là ví dụ minh họa. Phiên bản thực tế phụ thuộc binary Terraform và provider đã cài trong thư mục làm việc.
+This is an illustrative example. Actual versions depend on the Terraform binary and providers installed in the working directory.
 
-Có thể xuất thông tin phiên bản dạng JSON:
+You can export version information as JSON:
 
 ~~~bash
 terraform version -json
 ~~~
 
-Dạng JSON phù hợp với hệ thống tự động cần kiểm tra phiên bản hoặc ghi nhận môi trường. Không nên suy ra phiên bản provider được dự án yêu cầu chỉ từ một dòng output; hãy kiểm tra thêm cấu hình và lock file.
+JSON format suits automated systems that check versions or log environment details. Do not infer all provider versions required by a project from a single output line; also inspect the configuration and lock file.
 
-### 4.1. Ràng buộc phiên bản Terraform trong cấu hình
+### 4.1. Terraform Version Constraints in Configuration
 
-Khối **terraform** có thể đặt phiên bản tối thiểu hoặc dải phiên bản được hỗ trợ:
+The **terraform** block can specify a minimum version or supported version range:
 
 ~~~hcl
 terraform {
@@ -264,26 +264,26 @@ terraform {
 }
 ~~~
 
-Nếu CLI đang chạy không thỏa mãn ràng buộc, Terraform sẽ báo lỗi khi thực hiện các lệnh cần đọc cấu hình. Hãy dùng đúng phiên bản đã được dự án hỗ trợ trước khi chạy plan/apply.
+If the running CLI does not satisfy the constraint, Terraform reports an error on commands that read configuration. Use the project-supported version before running plan/apply.
 
-### 4.2. Phân biệt phiên bản CLI và phiên bản provider
+### 4.2. Distinguishing CLI Version from Provider Version
 
-- **Terraform CLI version** là phiên bản chương trình Terraform Core.
-- **Provider version** là phiên bản plugin thực hiện thao tác với nền tảng như AWS, Azure hoặc Google Cloud.
-- **Provider source** xác định nơi phân phối plugin, ví dụ **hashicorp/aws**.
-- **Version constraint** trong cấu hình mô tả các phiên bản provider được phép chọn.
+- **Terraform CLI version** is the version of the Terraform Core executable.
+- **Provider version** is the version of the plugin interacting with platforms like AWS, Azure, or Google Cloud.
+- **Provider source** identifies where the plugin is distributed from, such as **hashicorp/aws**.
+- **Version constraint** in configuration describes which provider versions are allowed.
 
-Hai loại phiên bản được quản lý riêng. Nâng cấp Terraform CLI không tự động có nghĩa provider cũng được nâng cấp, và ngược lại.
+The two version types are managed independently. Upgrading the Terraform CLI does not automatically upgrade providers, and vice versa.
 
-## 5. Kiểm tra provider mà cấu hình đang yêu cầu
+## 5. Inspecting Providers Required by Configuration
 
-Lệnh:
+Command:
 
 ~~~bash
 terraform providers
 ~~~
 
-Lệnh hiển thị các provider được yêu cầu bởi cấu hình và state, đồng thời cho biết module nào khai báo yêu cầu tương ứng. Đầu ra thường có dạng:
+This command displays providers required by the configuration and state, and indicates which module declares each requirement. Output typically looks like:
 
 ~~~text
 Providers required by configuration:
@@ -294,18 +294,18 @@ Providers required by state:
     provider[registry.terraform.io/hashicorp/aws]
 ~~~
 
-Ví dụ trên cho thấy root module yêu cầu AWS provider với ràng buộc **~> 5.0** và state hiện có resource được quản lý bởi provider đó.
+The example shows that the root module requires the AWS provider with constraint **~> 5.0**, and state currently holds resources managed by that provider.
 
-Lệnh này giúp phát hiện các tình huống như:
+This command helps detect situations such as:
 
-- Module con yêu cầu provider mà root module chưa khai báo hoặc chưa truyền vào đúng cách.
-- State vẫn tham chiếu provider đã không còn được dùng trong cấu hình hiện tại.
-- Một provider source khác với source dự kiến.
-- Cấu hình có nhiều provider hoặc alias cần được rà soát.
+- A child module requires a provider that the root module has not declared or passed properly.
+- State still references a provider no longer used in the current configuration.
+- A provider source differs from the expected source.
+- The configuration has multiple providers or aliases needing review.
 
-### 5.1. Xem provider requirements trong mã nguồn
+### 5.1. Inspecting Provider Requirements in Source Code
 
-Provider source và version constraint được khai báo trong khối **required_providers**:
+Provider sources and version constraints are declared in the **required_providers** block:
 
 ~~~hcl
 terraform {
@@ -323,93 +323,93 @@ terraform {
 }
 ~~~
 
-**~> 5.0** cho phép các phiên bản tương thích trong nhánh 5.x theo quy tắc pessimistic constraint của Terraform. Ràng buộc cụ thể nên được chọn theo khả năng tương thích và chính sách nâng cấp của dự án.
+**~> 5.0** allows compatible versions in the 5.x line under Terraform's pessimistic constraint rules. Specific constraints should be chosen based on compatibility and the project's upgrade policy.
 
-Một module con có thể khai báo yêu cầu provider riêng. Root module chịu trách nhiệm cung cấp cấu hình provider cần thiết, đặc biệt khi module dùng alias hoặc nhiều tài khoản/region.
+A child module can declare its own provider requirements. The root module is responsible for supplying the required provider configurations, especially when modules use aliases or multiple accounts/regions.
 
-### 5.2. Kiểm tra provider schema
+### 5.2. Inspecting Provider Schemas
 
-Để xem schema mà provider đã cài công bố cho Terraform, dùng:
+To view the schema published by installed providers to Terraform, run:
 
 ~~~bash
 terraform providers schema -json
 ~~~
 
-Lệnh xuất schema provider ở dạng JSON, bao gồm resource types, data sources và cấu trúc thuộc tính/nested block mà provider hỗ trợ. Đầu ra có thể rất lớn; thường nên lọc theo provider hoặc resource type bằng công cụ JSON bên ngoài khi thật sự cần.
+This command outputs provider schemas in JSON, including supported resource types, data sources, and attribute/nested block structures. Output can be very large; usually filter by provider or resource type using an external JSON tool when actually needed.
 
-Schema hữu ích khi cần xác nhận:
+Schemas are helpful when verifying:
 
-- Resource type có tồn tại trong phiên bản provider đang cài không.
-- Một argument là bắt buộc, tùy chọn hay chỉ đọc.
-- Resource có nested block nào.
-- Kiểu dữ liệu của argument và output.
-- Data source có những thuộc tính truy vấn hoặc trả về nào.
+- Whether a resource type exists in the installed provider version.
+- Whether an argument is required, optional, or read-only.
+- Which nested blocks a resource has.
+- Data types of arguments and outputs.
+- Which query or returned attributes a data source supports.
 
-Đầu ra schema không phải tài liệu giải thích đầy đủ hành vi vận hành của resource. Hãy kết hợp với tài liệu provider đúng phiên bản để hiểu quy tắc thay thế, giới hạn API và các lưu ý migration.
+Schema output is not complete documentation of a resource's operational behavior. Combine it with version-matched provider documentation to understand replacement rules, API limits, and migration notes.
 
-## 6. Kiểm tra và quản lý provider lock file
+## 6. Inspecting and Managing the Provider Lock File
 
-Tệp **.terraform.lock.hcl** ghi nhận lựa chọn phiên bản provider và checksum để các lần khởi tạo có thể cài cùng một bộ plugin đã được xác minh.
+The **.terraform.lock.hcl** file records provider version selections and checksums so initializations can install the same verified set of plugins.
 
-Sau khi chạy **terraform init**, có thể kiểm tra file lock trong repository. Nên commit file này cùng cấu hình Terraform để các máy phát triển và pipeline dùng cùng lựa chọn provider.
+After running **terraform init**, check the lock file in the repository. Commit this file alongside Terraform configuration so developer machines and pipelines use identical provider selections.
 
-### 6.1. Khởi tạo theo lock file hiện có
+### 6.1. Initializing with an Existing Lock File
 
 ~~~bash
 terraform init
 ~~~
 
-Nếu lock file có lựa chọn phù hợp với ràng buộc, Terraform dùng lựa chọn đó và kiểm tra checksum. Nếu lock file không tồn tại hoặc cần cập nhật do thay đổi cấu hình, Terraform có thể đề xuất hoặc thực hiện lựa chọn mới trong quá trình init.
+If the lock file contains a selection matching constraints, Terraform uses that selection and verifies checksums. If the lock file is missing or needs updating due to configuration changes, Terraform may propose or record new selections during init.
 
-Trong CI, nếu muốn yêu cầu lock file không bị thay đổi tự động, có thể dùng:
+In CI, if you want to enforce that the lock file is not modified automatically, run:
 
 ~~~bash
 terraform init -lockfile=readonly
 ~~~
 
-Tùy chọn này yêu cầu Terraform dùng lock file hiện có và báo lỗi nếu cần thay đổi nội dung lock file. Nó hữu ích để phát hiện repository chưa cập nhật provider lock trước khi chạy pipeline.
+This option instructs Terraform to use the existing lock file and fail if any change to its contents is needed. It is useful for detecting when a repository has not updated its provider lock before running a pipeline.
 
-### 6.2. Nâng cấp provider có kiểm soát
+### 6.2. Controlled Provider Upgrades
 
-Khi chủ động muốn tìm phiên bản provider mới nhất thỏa mãn version constraint, dùng:
+When intentionally looking for the latest provider version satisfying constraints, run:
 
 ~~~bash
 terraform init -upgrade
 ~~~
 
-Lệnh này có thể cập nhật lựa chọn provider trong lock file. Sau đó cần review thay đổi của **.terraform.lock.hcl**, đọc changelog/provider documentation và chạy các kiểm tra cần thiết trước khi apply hạ tầng.
+This command may update provider selections in the lock file. Afterward, review changes to **.terraform.lock.hcl**, read changelogs/provider documentation, and run necessary checks before applying infrastructure.
 
-Không dùng **-upgrade** như bước mặc định trong mọi pipeline triển khai. Nếu mỗi lần chạy tự chọn phiên bản mới trong giới hạn, kết quả có thể thay đổi theo thời gian dù mã nguồn không đổi.
+Do not use **-upgrade** as a default step in every deployment pipeline. If every run picks up newer versions within bounds, results can change over time even when source code has not changed.
 
-### 6.3. Bổ sung checksum cho nền tảng khác
+### 6.3. Adding Checksums for Other Platforms
 
-Khi đội ngũ dùng nhiều hệ điều hành hoặc kiến trúc, có thể tạo checksum lock file cho các nền tảng cần hỗ trợ bằng:
+When a team uses multiple operating systems or architectures, you can populate lock file checksums for supported platforms with:
 
 ~~~bash
 terraform providers lock -platform=linux_amd64 -platform=windows_amd64
 ~~~
 
-Lệnh này truy vấn thông tin checksum provider cho các nền tảng chỉ định và cập nhật lock file. Chỉ thêm nền tảng thực sự cần cho máy phát triển hoặc runner của tổ chức; review diff trước khi commit.
+This command queries provider checksums for the specified platforms and updates the lock file. Only add platforms genuinely needed by developer machines or organization runners; review the diff before committing.
 
-## 7. Kiểm tra workspace hiện tại
+## 7. Inspecting the Active Workspace
 
-Workspace cho phép một cấu hình Terraform và backend quản lý nhiều state độc lập. Mỗi workspace có state riêng, dù các workspace thường dùng chung cấu trúc cấu hình trong cùng thư mục.
+Workspaces allow a single Terraform configuration and backend to manage multiple independent states. Each workspace has its own state, even though workspaces typically share the same configuration structure in the directory.
 
-Xem workspace hiện tại:
+View the active workspace:
 
 ~~~bash
 terraform workspace show
 ~~~
 
-Lệnh trả về tên workspace đang được chọn. Đây là một kiểm tra quan trọng trước khi plan/apply, nhất là khi cùng một root module dùng cho **dev**, **staging** và **prod**.
+This returns the name of the currently selected workspace. This is an essential check before plan/apply, especially when one root module serves **dev**, **staging**, and **prod**.
 
-Liệt kê các workspace:
+List available workspaces:
 
 ~~~bash
 terraform workspace list
 ~~~
 
-Đầu ra ví dụ:
+Example output:
 
 ~~~text
   default
@@ -418,27 +418,27 @@ terraform workspace list
   production
 ~~~
 
-Dấu **\*** cho biết workspace hiện tại. Hãy xác nhận workspace trước khi chạy lệnh có thể thay đổi hạ tầng.
+The **\*** marks the active workspace. Always confirm the workspace before running commands that can change infrastructure.
 
-### 7.1. Tạo workspace mới
+### 7.1. Creating a New Workspace
 
-Tạo workspace tên **staging**:
+Create a workspace named **staging**:
 
 ~~~bash
 terraform workspace new staging
 ~~~
 
-Terraform tạo state riêng cho workspace mới và chuyển sang workspace đó. Nếu workspace đã tồn tại, lệnh báo lỗi; hãy dùng **workspace list** để kiểm tra trước.
+Terraform creates a dedicated state for the new workspace and switches to it. If the workspace already exists, the command fails; use **workspace list** to check first.
 
-### 7.2. Chuyển workspace
+### 7.2. Switching Workspaces
 
 ~~~bash
 terraform workspace select production
 ~~~
 
-Lệnh chuyển sang workspace đã tồn tại. Sau khi chuyển, các lệnh đọc state và plan sẽ làm việc với state **production** trong backend hiện tại.
+This switches to an existing workspace. After switching, state-reading and planning commands operate against the **production** state in the current backend.
 
-Một quy trình an toàn có thể kiểm tra liên tiếp:
+A safe sequence of checks can be run consecutively:
 
 ~~~bash
 terraform workspace show
@@ -447,32 +447,32 @@ terraform workspace select staging
 terraform workspace show
 ~~~
 
-Lệnh cuối giúp xác nhận workspace sau khi chuyển. Trước khi plan/apply, tiếp tục xác minh tài khoản cloud, region và biến đầu vào tương ứng.
+The last command confirms the workspace after switching. Before plan/apply, continue verifying the cloud account, region, and corresponding input variables.
 
-### 7.3. Xóa workspace
+### 7.3. Deleting a Workspace
 
-Có thể xóa workspace không còn cần dùng bằng:
+Remove a workspace that is no longer needed with:
 
 ~~~bash
 terraform workspace delete staging
 ~~~
 
-Không thể xóa workspace hiện đang được chọn. Terraform cũng bảo vệ workspace còn resource trong state; trước khi xóa, cần xác nhận tài nguyên đã được xử lý và state không còn cần thiết. Không dùng tùy chọn ép xóa chỉ để bỏ qua kiểm tra này.
+You cannot delete the currently selected workspace. Terraform also protects workspaces that still contain resources in state; before deleting, verify that resources have been handled and the state is no longer needed. Do not force deletion just to bypass this protection.
 
-Xóa workspace làm mất state được lưu cho workspace đó. Nó không đồng nghĩa với việc Terraform đã destroy các đối tượng cloud; các resource có thể vẫn tồn tại bên ngoài và cần được xử lý theo quy trình quản lý phù hợp.
+Deleting a workspace deletes the state stored for that workspace. It does not mean Terraform destroyed the cloud objects; resources may still exist externally and must be handled under an appropriate lifecycle process.
 
-## 8. Workspace có phải ranh giới bảo mật không?
+## 8. Are Workspaces a Security Boundary?
 
-Workspace tách state, nhưng không tự tạo ranh giới bảo mật đầy đủ. Các workspace trong cùng một cấu hình thường dùng chung:
+Workspaces separate state, but they do not create a complete security boundary on their own. Workspaces in the same configuration typically share:
 
-- Mã nguồn và cấu trúc module.
-- Provider configuration, trừ khi cấu hình thay đổi theo workspace.
-- Người có quyền làm việc trong thư mục và backend.
-- Chính sách truy cập và danh tính cloud nếu không được phân tách riêng.
+- Source code and module structure.
+- Provider configuration, unless configuration varies by workspace.
+- Users with permission to operate in the directory and backend.
+- Cloud access policies and identities if not separated explicitly.
 
-Nếu **dev** và **production** cần quyền truy cập khác nhau, credential khác nhau, backend hoặc quy trình phê duyệt độc lập, hãy thiết kế ranh giới bằng backend, tài khoản cloud, role, repository hoặc root module riêng. Không dựa vào tên workspace để bảo vệ môi trường production.
+If **dev** and **production** require different permissions, credentials, backends, or independent approval workflows, design boundaries using separate backends, cloud accounts, roles, repositories, or root modules. Do not rely on workspace names to protect production environments.
 
-Có thể dùng **terraform.workspace** trong biểu thức để chọn một số giá trị theo workspace:
+You can use **terraform.workspace** in expressions to select certain values per workspace:
 
 ~~~hcl
 locals {
@@ -482,11 +482,11 @@ locals {
 }
 ~~~
 
-Cách này tiện khi các môi trường có cùng kiến trúc và chỉ khác một số tham số. Tuy nhiên, đừng để workspace trở thành cơ chế duy nhất kiểm soát quyền hoặc bảo vệ dữ liệu.
+This is convenient when environments share the same architecture and only differ in a few parameters. However, never let workspaces become the sole mechanism controlling permissions or protecting data.
 
-## 9. Kết hợp kiểm tra output, provider và workspace
+## 9. Combining Output, Provider, and Workspace Checks
 
-Khi tiếp nhận một root module hoặc chuẩn bị triển khai, có thể thực hiện chuỗi kiểm tra sau:
+When onboarding onto a root module or preparing a deployment, you can run a sequence of checks like:
 
 ~~~bash
 terraform version
@@ -498,20 +498,20 @@ terraform state list
 terraform plan
 ~~~
 
-Ý nghĩa từng bước:
+Purpose of each step:
 
-1. **version** xác nhận CLI đang chạy.
-2. **workspace show/list** xác nhận state context.
-3. **providers** kiểm tra provider requirements và provider liên quan state.
-4. **output** đọc kết quả root module đã lưu.
-5. **state list** xem resource address được theo dõi.
-6. **plan** so sánh cấu hình với state và trạng thái provider đọc được để xem thay đổi dự kiến.
+1. **version** confirms the running CLI.
+2. **workspace show/list** confirms the state context.
+3. **providers** checks provider requirements and state-referenced providers.
+4. **output** reads stored root module results.
+5. **state list** lists tracked resource addresses.
+6. **plan** compares configuration with state and refreshed provider data to preview changes.
 
-Đây là chuỗi kiểm tra gợi ý, không phải lệnh ghép bắt buộc cho mọi tình huống. Chỉ chạy những lệnh phù hợp với mục tiêu. Ví dụ, khi chỉ cần đọc endpoint hiện có, **terraform output application_endpoint** có thể là đủ.
+This is a suggested inspection sequence, not a mandatory command chain for every situation. Run only the commands relevant to your goal. For instance, when you just need an existing endpoint, **terraform output application_endpoint** may be enough.
 
-### 9.1. Ví dụ trước khi triển khai production
+### 9.1. Example Before a Production Deployment
 
-Giả sử đội vận hành chuẩn bị thay đổi môi trường production. Trước khi apply, cần kiểm tra workspace và provider:
+Suppose an operations team is preparing a change to production. Before applying, check the workspace and providers:
 
 ~~~bash
 terraform workspace show
@@ -520,111 +520,111 @@ terraform version
 terraform plan -out=tfplan
 ~~~
 
-Người review cần xác nhận:
+Reviewers should confirm:
 
-- Workspace là **production**.
-- Terraform CLI và provider nằm trong phiên bản được dự án hỗ trợ.
-- Provider source và lock file đúng với repository.
-- Plan chỉ chứa các thay đổi đã được yêu cầu.
-- Không có resource quan trọng bị thay thế hoặc xóa ngoài dự kiến.
-- Plan file được lưu ở nơi có quyền truy cập phù hợp.
+- The workspace is **production**.
+- Terraform CLI and provider versions are within project-supported ranges.
+- Provider sources and lock file match the repository.
+- The plan contains only requested changes.
+- No critical resources are unexpectedly replaced or deleted.
+- The plan file is stored in a location with proper access controls.
 
-Sau khi review và được phê duyệt theo quy trình tổ chức, apply plan đã lưu:
+After review and organizational approval, apply the saved plan:
 
 ~~~bash
 terraform apply tfplan
 ~~~
 
-Không tạo một plan mới giữa bước review và apply nếu mục tiêu là áp dụng đúng plan đã được phê duyệt. Nếu cấu hình, state hoặc điều kiện triển khai thay đổi, cần tạo và review plan mới.
+Do not generate a new plan between review and apply when the goal is applying the exact approved plan. If configuration, state, or deployment conditions change, create and review a new plan.
 
-Sau apply, đọc các output cần thiết:
+After apply, read needed outputs:
 
 ~~~bash
 terraform output application_endpoint
 ~~~
 
-Chỉ truyền output không nhạy cảm sang bước tiếp theo. Nếu cần kiểm tra secret, hãy dùng kênh được kiểm soát và tránh in giá trị ra log.
+Only pass non-sensitive outputs to subsequent steps. If a secret must be checked, use a controlled channel and avoid printing values to logs.
 
-## 10. Chọn lệnh theo câu hỏi cần trả lời
+## 10. Choosing the Right Command for the Question
 
-Bảng sau giúp chọn nhanh lệnh phù hợp:
+The following table helps quickly select the appropriate command:
 
-| Câu hỏi | Lệnh | Kết quả |
+| Question | Command | Result |
 |---|---|---|
-| Terraform CLI đang ở phiên bản nào? | **terraform version** | Phiên bản CLI và thông tin provider đã cài |
-| Cấu hình yêu cầu provider nào? | **terraform providers** | Provider source và requirements của cấu hình/state |
-| Provider hỗ trợ resource/data source nào? | **terraform providers schema -json** | Schema provider dạng JSON |
-| Lock file có được giữ nguyên không? | **terraform init -lockfile=readonly** | Khởi tạo mà không ghi thay đổi lock file |
-| Cần nâng cấp provider theo constraint? | **terraform init -upgrade** | Tìm lựa chọn provider mới và cập nhật lock file |
-| Output root hiện có là gì? | **terraform output** | Các root output, che sensitive |
-| Cần đọc một output? | **terraform output NAME** | Một output cụ thể |
-| Cần chuỗi thô? | **terraform output -raw NAME** | Giá trị đơn giản, có thể lộ sensitive |
-| Cần output dạng JSON? | **terraform output -json** | Giá trị và metadata output, có thể lộ sensitive |
-| Resource nào nằm trong state? | **terraform state list** | Danh sách địa chỉ resource |
-| Một resource đang có thuộc tính gì trong state? | **terraform state show ADDRESS** | Chi tiết state của resource |
-| Workspace nào đang chọn? | **terraform workspace show** | Tên workspace hiện tại |
-| Có những workspace nào? | **terraform workspace list** | Danh sách workspace và workspace hiện tại |
-| Cần chuyển workspace? | **terraform workspace select NAME** | Chọn workspace có sẵn |
-| Cần tạo workspace? | **terraform workspace new NAME** | Tạo và chuyển sang workspace mới |
-| Cần xem state hoặc plan? | **terraform show [PLANFILE]** | State hoặc plan dạng dễ đọc |
+| What version is the Terraform CLI? | **terraform version** | CLI version and installed provider info |
+| Which providers does the configuration require? | **terraform providers** | Provider sources and requirements from configuration/state |
+| Which resource/data source types does a provider support? | **terraform providers schema -json** | Provider schema in JSON |
+| Is the lock file kept unchanged? | **terraform init -lockfile=readonly** | Initializes without modifying the lock file |
+| Need to upgrade providers within constraints? | **terraform init -upgrade** | Finds newer provider selections and updates the lock file |
+| What are the current root outputs? | **terraform output** | Root outputs with sensitive values redacted |
+| Need to read a single output? | **terraform output NAME** | One specific output |
+| Need a raw string? | **terraform output -raw NAME** | Unformatted primitive value, may expose sensitive data |
+| Need outputs as JSON? | **terraform output -json** | Output values and metadata, may expose sensitive data |
+| Which resources are in state? | **terraform state list** | List of resource addresses |
+| What attributes does a resource have in state? | **terraform state show ADDRESS** | Detailed state attributes of the resource |
+| Which workspace is selected? | **terraform workspace show** | Current workspace name |
+| Which workspaces exist? | **terraform workspace list** | List of workspaces and active marker |
+| Need to switch workspaces? | **terraform workspace select NAME** | Selects an existing workspace |
+| Need to create a workspace? | **terraform workspace new NAME** | Creates and switches to a new workspace |
+| Need to view state or a plan? | **terraform show [PLANFILE]** | Human-readable state or plan |
 
-Không cần chạy toàn bộ lệnh trong bảng cho mọi lần làm việc. Hãy bắt đầu từ câu hỏi cụ thể và chọn lệnh ít quyền nhất, ít dữ liệu nhất nhưng đủ trả lời.
+You do not need to run every command in the table for every task. Start from your specific question and choose the least-privileged command returning the minimum data required to answer it.
 
-## 11. Lỗi thường gặp khi kiểm tra bằng CLI
+## 11. Common Mistakes When Inspecting with the CLI
 
-### Đọc output từ nhầm workspace
+### Reading Outputs from the Wrong Workspace
 
-**terraform output** lấy dữ liệu từ workspace hiện tại. Nếu chuyển workspace trước đó hoặc chạy nhầm thư mục, giá trị có thể thuộc môi trường khác. Kiểm tra **terraform workspace show** trước khi đọc output hoặc plan.
+**terraform output** reads from the current workspace. If you switched workspaces earlier or ran in the wrong directory, values may belong to a different environment. Check **terraform workspace show** before reading outputs or plans.
 
-### Nhầm output với giá trị cấu hình mới nhất
+### Confusing Outputs with Latest Configuration Values
 
-Output phản ánh state sau lần apply gần nhất. Sửa HCL chưa đồng nghĩa output đã cập nhật. Dùng plan để xem thay đổi dự kiến và apply theo quy trình khi cần cập nhật state.
+Outputs reflect state from the most recent apply. Editing HCL does not update outputs immediately. Use plan to see expected changes and apply through proper workflow to update state.
 
-### Cho rằng output -json tự che secret
+### Assuming output -json Automatically Redacts Secrets
 
-Metadata **sensitive** trong JSON không có nghĩa giá trị bị loại bỏ. Coi JSON output, state pull và show -json là dữ liệu có thể chứa secret.
+The **sensitive** metadata flag in JSON does not strip the value. Treat JSON output, `state pull`, and `show -json` as data that may contain secrets.
 
-### Nhầm provider source với local name
+### Confusing Provider Local Name with Source
 
-Tên provider local trong cấu hình có thể là alias; source xác định plugin thực tế. Kiểm tra **required_providers** và **terraform providers** để xác nhận source, tránh chỉ dựa vào tên viết trong resource type.
+A provider's local name in configuration may be an alias; `source` identifies the actual plugin. Inspect **required_providers** and **terraform providers** to confirm the source rather than relying solely on resource type prefixes.
 
-### Nâng cấp provider mà không review lock file
+### Upgrading Providers Without Reviewing the Lock File
 
-**terraform init -upgrade** có thể chọn phiên bản mới trong ràng buộc. Nếu không review lock file và thay đổi hành vi provider, plan sau đó có thể khác đáng kể.
+**terraform init -upgrade** can select newer versions allowed by constraints. Without reviewing the lock file and provider behavioral changes, subsequent plans may differ significantly.
 
-### Cho rằng workspace tự phân tách quyền truy cập
+### Assuming Workspaces Isolate Access Permissions
 
-Workspace chủ yếu phân tách state. Quyền cloud và quyền đọc backend cần được thiết kế riêng. Dùng tài khoản, role và backend phù hợp khi môi trường cần ranh giới bảo mật rõ ràng.
+Workspaces primarily isolate state. Cloud permissions and backend read permissions must be designed separately. Use separate accounts, roles, and backends when environments need clear security boundaries.
 
-### Xóa workspace khi state vẫn còn resource
+### Deleting a Workspace While State Still Holds Resources
 
-Xóa workspace không phải cách destroy hạ tầng. Xác minh state và tài nguyên thực tế trước khi xóa; nếu resource vẫn tồn tại, xử lý vòng đời của chúng theo quy trình đã chọn.
+Deleting a workspace is not a way to destroy infrastructure. Verify state and actual resources before deleting; if resources still exist, handle their lifecycle via the chosen process.
 
-### Chạy state show rồi chia sẻ toàn bộ đầu ra
+### Running state show and Sharing Full Output
 
-State có thể chứa password, token hoặc thuộc tính nhạy cảm. Chỉ trích xuất trường cần thiết và che dữ liệu trước khi chia sẻ.
+State may contain passwords, tokens, or sensitive attributes. Extract only needed fields and redact sensitive data before sharing.
 
-## 12. Quy trình thực hành đề xuất
+## 12. Recommended Inspection Workflow
 
-Khi cần kiểm tra một workspace Terraform, hãy thực hiện theo thứ tự phù hợp:
+When inspecting a Terraform workspace, follow an appropriate sequence:
 
-1. Xác nhận thư mục root module và backend.
-2. Chạy **terraform version** để kiểm tra CLI.
-3. Chạy **terraform workspace show** và **terraform workspace list** để xác nhận state context.
-4. Chạy **terraform providers** để kiểm tra provider requirements.
-5. Kiểm tra **.terraform.lock.hcl** nếu cần xác minh phiên bản đã khóa.
-6. Dùng **terraform output** để đọc kết quả đã lưu; chỉ dùng **-raw** hoặc **-json** khi hiểu rõ nguy cơ lộ dữ liệu.
-7. Dùng **terraform state list** hoặc **terraform state show** khi cần kiểm tra resource.
-8. Chạy **terraform plan** để xem khác biệt giữa cấu hình và trạng thái thực tế.
-9. Review thay đổi trước apply và bảo vệ plan file nếu có lưu.
-10. Sau apply, đọc lại các output không nhạy cảm cần cho bước tiếp theo.
+1. Verify the root module directory and backend.
+2. Run **terraform version** to check the CLI.
+3. Run **terraform workspace show** and **terraform workspace list** to verify state context.
+4. Run **terraform providers** to inspect provider requirements.
+5. Check **.terraform.lock.hcl** if you need to verify locked versions.
+6. Use **terraform output** to read stored results; only use **-raw** or **-json** when data exposure risks are understood.
+7. Use **terraform state list** or **terraform state show** when inspecting resources.
+8. Run **terraform plan** to see differences between configuration and actual state.
+9. Review changes before apply and protect saved plan files if created.
+10. After apply, read non-sensitive outputs needed for downstream steps.
 
-Trong CI/CD, nên dùng phiên bản Terraform được pin, lock file được commit, workspace/backend xác định rõ và quyền truy cập state/plan được giới hạn. Không để output sensitive đi vào log hoặc artifact không được bảo vệ.
+In CI/CD, use a pinned Terraform version, a committed lock file, explicitly defined workspaces/backends, and restricted access to state and plans. Never let sensitive outputs enter unprotected logs or artifacts.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Dùng **terraform output** để đọc các giá trị root module đã lưu trong state; dùng **terraform state list/show** để kiểm tra địa chỉ và thuộc tính resource trong state; dùng **terraform show** để xem state hoặc plan. Những lệnh xuất raw, JSON hoặc state có thể hiển thị dữ liệu nhạy cảm dù output được đánh dấu sensitive.
+Use **terraform output** to read root module values stored in state; use **terraform state list/show** to check resource addresses and attributes in state; use **terraform show** to inspect state or plans. Commands exporting raw, JSON, or state data can expose sensitive information even when outputs are marked sensitive.
 
-Dùng **terraform version** để xác nhận CLI, **terraform providers** để kiểm tra provider requirements và **terraform providers schema -json** để xem schema đã cài. Lock file giữ lựa chọn provider ổn định; chỉ nâng cấp bằng **terraform init -upgrade** khi có chủ đích và review thay đổi.
+Use **terraform version** to verify the CLI, **terraform providers** to inspect provider requirements, and **terraform providers schema -json** to inspect installed schemas. Lock files keep provider selections stable; upgrade with **terraform init -upgrade** only intentionally and review the changes.
 
-Dùng **terraform workspace show/list/select/new/delete** để kiểm tra và quản lý workspace hiện tại. Luôn xác nhận workspace trước khi plan/apply, đồng thời kiểm tra tài khoản cloud, region và quyền truy cập. Workspace tách state nhưng không tự tạo ranh giới bảo mật. Khi chọn đúng lệnh cho đúng câu hỏi, bạn có thể kiểm tra Terraform có hệ thống mà không để lộ dữ liệu hoặc thao tác nhầm môi trường.
+Use **terraform workspace show/list/select/new/delete** to inspect and manage the active workspace. Always verify the workspace before plan/apply, along with cloud account, region, and access permissions. Workspaces separate state but do not establish a security boundary on their own. By choosing the right command for each question, you can inspect Terraform systematically without leaking data or operating on the wrong environment.

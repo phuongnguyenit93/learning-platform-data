@@ -1,71 +1,71 @@
-# Tổ chức các Component vào System và Domain trong Backstage Software Catalog
+# Organizing Components into Systems and Domains in the Backstage Software Catalog
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage được dùng để xây dựng cổng thông tin lập trình viên, kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ. Khi Catalog đã có nhiều Component, API, Resource và Group, người dùng cần hiểu các thành phần đó thuộc năng lực nghiệp vụ nào và phối hợp với nhau ra sao. Hai loại entity **Domain** và **System** giúp tổ chức bức tranh này.
+In the **DEVOPS_BACKSTAGE** module, Backstage is used to build a developer portal combining the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service experience. Once the Catalog holds many Components, APIs, Resources, and Groups, users need to understand which business capabilities those components belong to and how they work together. The two entity kinds **Domain** and **System** organize this picture.
 
-Bài học thuộc chương **Mô hình hệ thống**, tập trung vào cách tổ chức Component vào System và Domain. Sau bài này, người học có thể:
+This lesson belongs to the **System Model** chapter, focusing on how to organize Components into Systems and Domains. After this lesson, learners will be able to:
 
-- Phân biệt Domain, System, Component, API, Resource và Group.
-- Thiết kế ranh giới Domain theo năng lực nghiệp vụ.
-- Gom các Component liên quan vào System và biểu diễn quan hệ giữa chúng.
-- Khai báo entity descriptor và entity reference phù hợp.
-- Kiểm tra quan hệ, ownership và cách Catalog hiển thị mô hình hệ thống.
+- Distinguish Domain, System, Component, API, Resource, and Group.
+- Design Domain boundaries aligned with business capabilities.
+- Group related Components into Systems and express relations between them.
+- Declare appropriate entity descriptors and entity references.
+- Verify relations, ownership, and how the Catalog displays the system model.
 
-## 2. Vì sao cần mô hình Domain và System?
+## 2. Why Do We Need the Domain and System Model?
 
-Khi một tổ chức chỉ có vài dịch vụ, danh sách Component có thể đủ để tìm kiếm. Khi có hàng trăm dịch vụ, người dùng thường cần trả lời các câu hỏi ở cấp cao hơn:
+When an organization has only a handful of services, a list of Components may suffice for searching. When there are hundreds of services, users typically need to answer higher-level questions:
 
-- Những dịch vụ nào cùng phục vụ năng lực thương mại điện tử?
-- Hệ thống nào cung cấp trải nghiệm đăng nhập và quản lý danh tính?
-- Component nào thuộc một sản phẩm hoặc nền tảng?
-- Một System phụ thuộc vào API hay Resource nào?
-- Nhóm nào chịu trách nhiệm cho từng Domain và System?
-- Khi thay đổi một API hoặc database, những hệ thống nào có thể bị ảnh hưởng?
+- Which services together support e-commerce capabilities?
+- Which system provides login and identity management experiences?
+- Which Components belong to a product or platform?
+- Which APIs or Resources does a System depend on?
+- Which team is responsible for each Domain and System?
+- When an API or database changes, which systems might be impacted?
 
-Nếu chỉ gắn tags hoặc labels như `commerce`, `identity`, `payments`, các giá trị đó giúp lọc và tìm kiếm nhưng không biểu diễn đầy đủ quan hệ giữa các entity. **Domain và System là entity có định danh và quan hệ trong Catalog**, giúp mô hình hóa cấu trúc nghiệp vụ và cấu trúc hệ thống một cách rõ ràng.
+If you only attach tags or labels like `commerce`, `identity`, `payments`, those values assist filtering and searching but do not fully express relationships between entities. **Domain and System are entities with identities and relations in the Catalog**, enabling clear modeling of business structures and system structures.
 
-## 3. Phân biệt Domain, System và các entity liên quan
+## 3. Distinguishing Domain, System, and Related Entities
 
-### Domain: phạm vi năng lực nghiệp vụ
+### Domain: Business Capability Scope
 
-**Domain** đại diện cho một lĩnh vực nghiệp vụ hoặc năng lực lớn mà tổ chức quan tâm, ví dụ Commerce, Identity, Customer Experience hoặc Developer Platform. Domain giúp các nhóm hiểu dịch vụ thuộc phạm vi nghiệp vụ nào và ai chịu trách nhiệm cho phạm vi đó.
+**Domain** represents a major business area or capability that the organization cares about, such as Commerce, Identity, Customer Experience, or Developer Platform. Domains help teams understand which business area a service serves and who is accountable for that scope.
 
-Domain thường có owner là một Group. Một Domain có thể bao gồm nhiều System. Domain không nhất thiết tương ứng một team, một repository hay một ứng dụng triển khai.
+A Domain typically has a Group as its owner. A Domain can encompass multiple Systems. A Domain does not necessarily correspond to a single team, repository, or deployed application.
 
-### System: nhóm các thành phần phối hợp
+### System: Group of Collaborating Components
 
-**System** là một tập hợp các entity phần mềm liên quan cùng phục vụ một sản phẩm hoặc năng lực. Ví dụ, Commerce Platform có thể gồm Orders API, Payments API, Invoice Worker, Orders Database và các API contract liên quan.
+**System** is a collection of related software entities working together to deliver a product or capability. For example, Commerce Platform may include Orders API, Payments API, Invoice Worker, Orders Database, and related API contracts.
 
-System thường thuộc một Domain và có owner riêng. Owner của System chịu trách nhiệm ở cấp hệ thống; owner của từng Component có thể là các team chuyên môn khác nhau.
+A System typically belongs to a Domain and has its own owner. The System owner is accountable at the system level; owners of individual Components may be different specialized teams.
 
-### Component: đơn vị phần mềm
+### Component: Software Unit
 
-**Component** mô tả một đơn vị phần mềm có thể phát triển, sở hữu và vận hành, ví dụ backend service, website, worker hoặc thư viện. Component có thể được gắn vào System bằng `spec.system`.
+**Component** describes a software unit that can be developed, owned, and operated, such as a backend service, website, worker, or library. A Component can be attached to a System via `spec.system`.
 
-### API và Resource
+### API and Resource
 
-- **API** mô tả hợp đồng giao tiếp mà một thành phần cung cấp hoặc tiêu thụ, ví dụ REST API, GraphQL API hoặc event contract.
-- **Resource** mô tả tài nguyên hạ tầng mà phần mềm sử dụng, ví dụ database, message queue, object storage hoặc cluster.
+- **API** describes a communication contract provided or consumed by a component, such as a REST API, GraphQL API, or event contract.
+- **Resource** describes infrastructure resources used by software, such as a database, message queue, object storage, or cluster.
 
-API và Resource có thể được mô hình hóa như entity riêng để người dùng thấy mối quan hệ và phụ thuộc. Cách liên kết cụ thể cần tuân theo schema của từng kind và phiên bản Catalog.
+APIs and Resources can be modeled as separate entities so users can see relationships and dependencies. Specific linking must follow the schema of each kind and Catalog version.
 
-### Group: nhóm sở hữu
+### Group: Owning Team
 
-**Group** đại diện cho nhóm người trong tổ chức, chẳng hạn Payments Team hoặc Platform Team. Group thường là đích của `spec.owner`. Group thể hiện trách nhiệm tổ chức, còn Domain và System thể hiện phạm vi nghiệp vụ/hệ thống.
+**Group** represents a group of people in the organization, such as Payments Team or Platform Team. Group is typically the target of `spec.owner`. Group expresses organizational responsibility, whereas Domain and System express business/system boundaries.
 
-| Entity | Câu hỏi chính | Ví dụ |
+| Entity | Main Question | Example |
 | --- | --- | --- |
-| Domain | Tổ chức đang phục vụ lĩnh vực nghiệp vụ nào? | `commerce` |
-| System | Những thành phần nào cùng tạo nên một năng lực/sản phẩm? | `commerce-platform` |
-| Component | Đơn vị phần mềm cụ thể nào đang được phát triển/vận hành? | `orders-api` |
-| API | Hợp đồng giao tiếp nào được cung cấp? | `orders-http-api` |
-| Resource | Tài nguyên nào được sử dụng hoặc phụ thuộc? | `orders-db` |
-| Group | Nhóm nào chịu trách nhiệm? | `orders-team` |
+| Domain | Which business area is the organization serving? | `commerce` |
+| System | Which components together form a capability/product? | `commerce-platform` |
+| Component | Which specific software unit is being developed/operated? | `orders-api` |
+| API | Which communication contract is exposed? | `orders-http-api` |
+| Resource | Which resource is used or depended upon? | `orders-db` |
+| Group | Which team is accountable? | `orders-team` |
 
-## 4. Bức tranh quan hệ tổng thể
+## 4. Overall Relationship Picture
 
-Một mô hình đơn giản có thể biểu diễn như sau:
+A simple model can be represented as follows:
 
 ~~~mermaid
 flowchart TD
@@ -79,10 +79,10 @@ flowchart TD
   G1["Group: commerce-team"]
   G2["Group: orders-team"]
   G3["Group: payments-team"]
-  D -->|"System thuộc Domain"| S
-  S -->|"bao gồm"| C1
-  S -->|"bao gồm"| C2
-  S -->|"bao gồm"| C3
+  D -->|"System belongs to Domain"| S
+  S -->|"includes"| C1
+  S -->|"includes"| C2
+  S -->|"includes"| C3
   C1 -->|"provides API"| A
   C1 -->|"depends on"| R
   D -.->|"owner"| G1
@@ -90,59 +90,59 @@ flowchart TD
   C2 -.->|"owner"| G3
 ~~~
 
-Sơ đồ cho thấy hai loại thông tin khác nhau:
+The diagram shows two distinct kinds of information:
 
-- **Cấu trúc nghiệp vụ/hệ thống:** Domain nhóm các System; System nhóm các thành phần liên quan.
-- **Trách nhiệm:** Domain, System và Component có thể có owner riêng, thường là Group.
+- **Business/system structure:** Domain groups Systems; System groups related components.
+- **Accountability:** Domain, System, and Component can each have their own owner, typically a Group.
 
-Không nên suy luận rằng mọi Component trong một System phải do cùng một Group sở hữu. System có thể có owner ở cấp điều phối, trong khi từng Component được giao cho team chuyên trách.
+Do not assume that every Component within a System must be owned by the same Group. A System can have a coordinating owner at the system level, while individual Components are assigned to specialized teams.
 
-## 5. Thiết kế ranh giới Domain
+## 5. Designing Domain Boundaries
 
-Ranh giới Domain nên phản ánh năng lực nghiệp vụ ổn định, không nên được đặt chỉ theo cấu trúc repository hoặc tên phòng ban tạm thời.
+Domain boundaries should reflect stable business capabilities rather than repository layouts or temporary department names.
 
-Ví dụ một tổ chức thương mại có thể xác định:
+For example, a commerce organization might define:
 
-| Domain | Phạm vi | System ví dụ |
+| Domain | Scope | Example Systems |
 | --- | --- | --- |
-| `commerce` | Đặt hàng, thanh toán, giỏ hàng, hóa đơn | Commerce Platform, Checkout |
-| `identity` | Đăng nhập, xác thực, phân quyền, hồ sơ danh tính | Identity Platform, Access Management |
-| `customer-experience` | Website, mobile app, thông báo và trải nghiệm khách hàng | Customer Portal, Notification Experience |
-| `developer-platform` | Công cụ và dịch vụ hỗ trợ đội ngũ phát triển | Backstage Portal, CI Platform |
+| `commerce` | Ordering, payments, shopping cart, invoicing | Commerce Platform, Checkout |
+| `identity` | Sign-in, authentication, authorization, identity profiles | Identity Platform, Access Management |
+| `customer-experience` | Website, mobile app, notifications, customer experience | Customer Portal, Notification Experience |
+| `developer-platform` | Tools and services supporting development teams | Backstage Portal, CI Platform |
 
-### Tiêu chí xác định Domain
+### Criteria for Defining a Domain
 
-1. **Có năng lực nghiệp vụ rõ:** người dùng hiểu Domain chịu trách nhiệm về điều gì.
-2. **Có ranh giới tương đối ổn định:** Domain không thay đổi chỉ vì một team được đổi tên.
-3. **Có người chịu trách nhiệm:** chỉ định Domain owner có thẩm quyền điều phối và quản trị.
-4. **Có thể chứa nhiều System:** Domain không quá nhỏ tới mức mỗi Component trở thành một Domain.
-5. **Không chồng lấn tùy tiện:** nếu một năng lực nằm giữa hai Domain, cần xác định Domain sở hữu chính và mô hình quan hệ phù hợp.
+1. **Clear business capability:** users understand what the Domain is responsible for.
+2. **Relatively stable boundaries:** the Domain does not change merely because a team is renamed.
+3. **Identified accountable owner:** designate a Domain owner with coordination and governance authority.
+4. **Can contain multiple Systems:** a Domain should not be so small that every Component becomes a Domain.
+5. **No arbitrary overlap:** if a capability sits between two Domains, determine the primary owning Domain and model appropriate relations.
 
-Domain không phải là nhãn phân loại tùy ý. Khi đã tạo Domain entity, hãy dùng các quan hệ theo mô hình Catalog để liên kết System; không tạo thêm label `domain` chứa tên Domain làm bản sao không đồng bộ.
+A Domain is not an arbitrary classification label. Once a Domain entity is created, use standard Catalog relations to link Systems; do not create an extra `domain` label containing the Domain name as an unsynchronized duplicate.
 
-## 6. Thiết kế ranh giới System
+## 6. Designing System Boundaries
 
-System nhóm các Component, API và Resource có liên quan để cung cấp một năng lực hoặc sản phẩm. Ranh giới System nên đủ rõ để người dùng hiểu hệ thống làm gì, nhưng không nên quá rộng đến mức toàn bộ tổ chức chỉ có một System.
+A System groups related Components, APIs, and Resources to deliver a capability or product. System boundaries should be clear enough for users to understand what the system does, yet not so broad that the entire organization has only one System.
 
-Ví dụ:
+Examples:
 
-- **Commerce Platform** có thể bao gồm Orders API, Payments API, Invoice Worker và tài nguyên dữ liệu liên quan.
-- **Identity Platform** có thể bao gồm Authentication Service, User Profile Service và các API xác thực.
-- **Backstage Portal** có thể bao gồm frontend portal, backend portal và các plugin nội bộ của developer portal.
+- **Commerce Platform** may include Orders API, Payments API, Invoice Worker, and related data resources.
+- **Identity Platform** may include Authentication Service, User Profile Service, and authentication APIs.
+- **Backstage Portal** may include the frontend portal, backend portal, and internal plugins of the developer portal.
 
-### Tiêu chí xác định System
+### Criteria for Defining a System
 
-- Các thành phần phối hợp để cung cấp một sản phẩm/năng lực có thể mô tả được.
-- Có một phạm vi vận hành hoặc trách nhiệm cấp hệ thống đủ rõ.
-- Có owner cấp System, ngay cả khi các Component thuộc các team khác nhau.
-- Có thể chỉ ra các API, Resource và dependency quan trọng.
-- Có ranh giới hữu ích cho việc khám phá, lập kế hoạch thay đổi và phân tích tác động.
+- Components collaborate to deliver a describable product/capability.
+- Sufficiently clear operational scope or system-level accountability.
+- A System-level owner exists, even if Components belong to different teams.
+- Important APIs, Resources, and dependencies can be identified.
+- Boundaries are useful for discovery, change planning, and impact analysis.
 
-Không đồng nhất System trong Catalog với một tiến trình, một Kubernetes cluster, một namespace triển khai hoặc một repository. Một System có thể được triển khai trên nhiều cluster, dùng nhiều repository và chứa nhiều dịch vụ độc lập.
+Do not equate a System in the Catalog with a process, Kubernetes cluster, deployment namespace, or repository. A System can be deployed across multiple clusters, span multiple repositories, and contain multiple independent services.
 
-## 7. Khai báo Domain entity
+## 7. Declaring a Domain Entity
 
-Một Domain descriptor dùng `kind: Domain`. Ví dụ:
+A Domain descriptor uses `kind: Domain`. Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -151,29 +151,29 @@ metadata:
   name: commerce
   namespace: default
   title: Commerce
-  description: Năng lực nghiệp vụ về đơn hàng, thanh toán và giao dịch thương mại
+  description: Business capabilities for orders, payments, and commerce transactions
 spec:
   owner: group:default/commerce-leadership
 ~~~
 
-Giải thích:
+Explanation:
 
-- `kind: Domain` xác định loại entity.
-- `metadata.name` là định danh của Domain trong namespace.
-- `title` và `description` giúp người dùng hiểu phạm vi.
-- `spec.owner` trỏ tới Group chịu trách nhiệm cho Domain.
+- `kind: Domain` specifies the entity kind.
+- `metadata.name` is the Domain's identifier within the namespace.
+- `title` and `description` help users understand the scope.
+- `spec.owner` points to the Group responsible for the Domain.
 
-Nếu bỏ `metadata.namespace`, Catalog sử dụng namespace mặc định `default`. Ví dụ trên khai báo tường minh để người đọc thấy entity reference đầy đủ:
+If `metadata.namespace` is omitted, the Catalog uses the default namespace `default`. The example above declares it explicitly so readers see the full entity reference:
 
 ~~~text
 domain:default/commerce
 ~~~
 
-Không đặt tên Domain theo email, tên cá nhân hoặc tên team tạm thời. Nếu người phụ trách thay đổi, chỉ cần chuyển owner theo quy trình mà không phải đổi định danh Domain.
+Do not name a Domain after an email address, individual's name, or temporary team name. If accountability changes, simply transfer the owner via workflow without changing the Domain identifier.
 
-## 8. Khai báo System và liên kết với Domain
+## 8. Declaring a System and Linking It to a Domain
 
-System descriptor dùng `kind: System`. Trường `spec.domain` liên kết System với Domain:
+A System descriptor uses `kind: System`. The `spec.domain` field links a System to a Domain:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -182,25 +182,25 @@ metadata:
   name: commerce-platform
   namespace: default
   title: Commerce Platform
-  description: Nền tảng cung cấp năng lực đặt hàng và thanh toán
+  description: Platform providing ordering and payment capabilities
 spec:
   owner: group:default/commerce-platform-team
   domain: domain:default/commerce
 ~~~
 
-Entity reference của System:
+The System's entity reference:
 
 ~~~text
 system:default/commerce-platform
 ~~~
 
-Trong ví dụ, Domain owner là `commerce-leadership`, còn System owner là `commerce-platform-team`. Hai Group có thể khác nhau vì trách nhiệm quản trị Domain và vận hành System khác nhau.
+In this example, the Domain owner is `commerce-leadership`, while the System owner is `commerce-platform-team`. The two Groups can differ because Domain governance and System operations carry different responsibilities.
 
-Một Domain có thể liên kết tới nhiều System. Mỗi System được gắn vào Domain phù hợp thông qua `spec.domain`. Nếu một System phục vụ nhiều Domain, hãy xác định Domain sở hữu chính và thể hiện các quan hệ cộng tác bằng mô hình entity phù hợp; tránh tạo nhiều bản sao System chỉ để xuất hiện trong nhiều Domain.
+One Domain can link to multiple Systems. Each System attaches to the appropriate Domain via `spec.domain`. If a System serves multiple Domains, identify the primary owning Domain and express collaborative relations through appropriate entity modeling; avoid creating duplicate System copies just to appear under multiple Domains.
 
-## 9. Gắn Component vào System
+## 9. Attaching a Component to a System
 
-Với Component, trường `spec.system` tham chiếu System mà Component thuộc về:
+For a Component, `spec.system` references the System to which the Component belongs:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -209,7 +209,7 @@ metadata:
   name: orders-api
   namespace: default
   title: Orders API
-  description: API tiếp nhận và quản lý vòng đời đơn hàng
+  description: API receiving and managing order lifecycles
 spec:
   type: service
   lifecycle: production
@@ -217,15 +217,15 @@ spec:
   system: system:default/commerce-platform
 ~~~
 
-Entity reference của Component là:
+The Component's entity reference is:
 
 ~~~text
 component:default/orders-api
 ~~~
 
-Một Component có thể có owner khác với owner của System. Đây là điều bình thường trong mô hình tổ chức có nhiều team cùng đóng góp vào một sản phẩm.
+A Component can have a different owner from the System's owner. This is normal in organizations where multiple teams contribute to one product.
 
-Ví dụ một Component khác trong cùng System:
+Example of another Component in the same System:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -240,15 +240,15 @@ spec:
   system: system:default/commerce-platform
 ~~~
 
-Hai Component cùng thuộc Commerce Platform nhưng có owner riêng. Catalog có thể trình bày chúng trong cùng phạm vi System và vẫn giữ được thông tin trách nhiệm của từng thành phần.
+Both Components belong to Commerce Platform while keeping separate owners. The Catalog can present them within the same System boundary while preserving each component's accountability information.
 
-## 10. Liên kết API, Resource và dependency
+## 10. Linking APIs, Resources, and Dependencies
 
-System model trở nên hữu ích hơn khi không chỉ gom Component mà còn biểu diễn hợp đồng và phụ thuộc.
+The system model becomes much more useful when it expresses not only Component groupings, but also contracts and dependencies.
 
-### API được Component cung cấp hoặc tiêu thụ
+### APIs Provided or Consumed by a Component
 
-Component có thể mô tả API mà nó cung cấp bằng `spec.providesApis`, hoặc API mà nó tiêu thụ bằng `spec.consumesApis`:
+A Component can describe APIs it provides via `spec.providesApis`, or APIs it consumes via `spec.consumesApis`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -264,7 +264,7 @@ spec:
     - orders-http-api
 ~~~
 
-API entity có thể được khai báo riêng:
+The API entity can be declared separately:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -273,7 +273,7 @@ metadata:
   name: orders-http-api
   namespace: default
   title: Orders HTTP API
-  description: Hợp đồng HTTP cho nghiệp vụ quản lý đơn hàng
+  description: HTTP contract for order management operations
 spec:
   type: openapi
   lifecycle: production
@@ -286,11 +286,11 @@ spec:
     paths: {}
 ~~~
 
-Phần `definition` ở ví dụ chỉ là khung minh họa. Trong dự án thật, thay bằng OpenAPI document đầy đủ và hợp lệ; không dùng `paths: {}` làm hợp đồng production.
+The `definition` section in the example is only an illustrative skeleton. In real projects, replace it with a complete, valid OpenAPI document; do not use `paths: {}` as a production contract.
 
-### Resource và dependency
+### Resources and Dependencies
 
-Một Resource có thể mô tả database mà Component phụ thuộc:
+A Resource can describe a database that a Component depends on:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -299,14 +299,14 @@ metadata:
   name: orders-db
   namespace: default
   title: Orders Database
-  description: Cơ sở dữ liệu lưu trữ đơn hàng
+  description: Database storing orders
 spec:
   type: database
   owner: group:default/data-platform-team
   system: system:default/commerce-platform
 ~~~
 
-Component tham chiếu Resource qua `spec.dependsOn`:
+The Component references the Resource via `spec.dependsOn`:
 
 ~~~yaml
 spec:
@@ -318,11 +318,11 @@ spec:
     - resource:default/orders-db
 ~~~
 
-Catalog có thể tạo quan hệ ngược tương ứng để thể hiện entity nào phụ thuộc vào Resource. Hãy kiểm tra entity reference và schema của từng kind trong phiên bản Backstage đang sử dụng.
+The Catalog can generate the corresponding inverse relation showing which entities depend on the Resource. Verify entity references and schemas for each kind in the Backstage version in use.
 
-## 11. Mô hình ví dụ cho DEVOPS_BACKSTAGE
+## 11. Example Model for DEVOPS_BACKSTAGE
 
-Developer Platform có thể là một Domain hoặc một System tùy quy mô tổ chức. Giả sử tổ chức có Domain `developer-platform`, bên trong có System `backstage-portal` và System `ci-platform`.
+Developer Platform can be a Domain or a System depending on organizational scale. Suppose the organization has Domain `developer-platform`, containing System `backstage-portal` and System `ci-platform`.
 
 ~~~mermaid
 flowchart TD
@@ -341,9 +341,9 @@ flowchart TD
   S2 --> CI
 ~~~
 
-Một System `backstage-portal` có thể chứa frontend app, backend app và các plugin nội bộ như Catalog extension, Software Templates action hoặc TechDocs integration. Tùy cách nhóm quản lý, plugin có thể được mô hình hóa thành Component riêng hoặc chỉ là package nằm trong Component lớn hơn. Hãy chọn mức chi tiết phục vụ ownership và khám phá; không nhất thiết mỗi package npm là một entity.
+System `backstage-portal` may contain a frontend app, backend app, and internal plugins such as a Catalog extension, Software Templates action, or TechDocs integration. Depending on how the team manages them, a plugin can be modeled as a separate Component or simply as a package within a larger Component. Choose a level of detail that serves ownership and discovery; not every npm package needs to be an entity.
 
-Ví dụ descriptor cho Backstage backend:
+Example descriptor for Backstage backend:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -352,7 +352,7 @@ metadata:
   name: backstage-backend
   namespace: default
   title: Backstage Backend
-  description: Backend phục vụ API và tích hợp cho developer portal
+  description: Backend serving APIs and integrations for the developer portal
 spec:
   type: service
   lifecycle: production
@@ -360,148 +360,148 @@ spec:
   system: system:default/backstage-portal
 ~~~
 
-Để mô hình nhất quán, Domain, System, Group và các Component tham chiếu cần được đăng ký vào Catalog. Các entity reference phải dùng đúng kind, namespace và name.
+To keep the model consistent, referenced Domains, Systems, Groups, and Components must be registered in the Catalog. Entity references must use the correct kind, namespace, and name.
 
-## 12. Entity reference và các lỗi thường gặp
+## 12. Entity References and Common Mistakes
 
-Entity reference đầy đủ có dạng:
+A full entity reference has the form:
 
 ~~~text
 <kind>:<namespace>/<name>
 ~~~
 
-Ví dụ:
+Examples:
 
-| Reference | Ý nghĩa |
+| Reference | Meaning |
 | --- | --- |
-| `domain:default/commerce` | Domain Commerce trong namespace default |
+| `domain:default/commerce` | Domain Commerce in namespace default |
 | `system:default/commerce-platform` | System Commerce Platform |
 | `component:default/orders-api` | Component Orders API |
 | `group:default/orders-team` | Group Orders Team |
 | `resource:default/orders-db` | Resource Orders Database |
 | `api:default/orders-http-api` | API Orders HTTP |
 
-Một số lỗi thường gặp:
+Common mistakes:
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Dùng Domain để đại diện cho team | Ranh giới nghiệp vụ bị trộn với cơ cấu tổ chức | Tạo Group cho team và dùng `spec.owner` |
-| Tạo một Domain cho mỗi Component | Taxonomy quá vụn, khó điều hướng | Nhóm theo năng lực nghiệp vụ ổn định |
-| Đưa mọi Component vào một System duy nhất | System không còn ý nghĩa khám phá | Chia theo sản phẩm/năng lực có ranh giới rõ |
-| Ghi `spec.domain` trên Component thay vì liên kết System | Quan hệ không theo mô hình chuẩn của System | Liên kết Domain với System; Component tham chiếu System |
-| Đưa tên System vào label | Quan hệ không được Catalog quản lý như entity reference | Dùng `spec.system` theo schema kind |
-| Ghi owner bằng tên tự do | Không resolve được Group/User | Dùng entity reference như `group:default/orders-team` |
-| Namespace không thống nhất | Reference trỏ sai entity hoặc không tìm thấy | Chuẩn hóa namespace và kiểm tra reference |
-| Tạo nhiều bản sao System cho nhiều nhóm | Catalog trùng lặp và ownership khó hiểu | Giữ một System, xác định owner và quan hệ cộng tác |
-| Cho rằng System là Kubernetes namespace | Nhầm mô hình nghiệp vụ với triển khai hạ tầng | Mô hình hóa cluster/namespace thành Resource hoặc metadata phù hợp |
+| Using Domain to represent a team | Business boundaries mixed with org structure | Create a Group for the team and use `spec.owner` |
+| Creating one Domain per Component | Overly fragmented taxonomy, hard to navigate | Group by stable business capabilities |
+| Putting every Component into a single System | System loses discovery value | Split by products/capabilities with clear boundaries |
+| Writing `spec.domain` on a Component instead of linking System | Relations do not follow the standard System model | Link Domain to System; Component references System |
+| Putting System name into a label | Relation not managed by Catalog as an entity reference | Use `spec.system` per kind schema |
+| Writing owner as free text | Cannot resolve Group/User | Use entity reference such as `group:default/orders-team` |
+| Inconsistent namespaces | Reference points to wrong entity or not found | Standardize namespaces and verify references |
+| Creating duplicate System copies for multiple teams | Duplicate Catalog entries and confusing ownership | Keep one System, define owner and collaborative relations |
+| Assuming System is a Kubernetes namespace | Confuses business model with infrastructure deployment | Model cluster/namespace as Resource or appropriate metadata |
 
-### Domain, System, Group và namespace không thay thế nhau
+### Domain, System, Group, and Namespace Are Not Interchangeable
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| Domain | Phân nhóm theo năng lực nghiệp vụ |
-| System | Gom entity phần mềm phối hợp trong một năng lực/sản phẩm |
-| Group | Tổ chức và trách nhiệm của con người |
-| Namespace | Phạm vi tên để định danh entity trong Catalog |
-| Kubernetes namespace | Phân vùng workload trong cluster |
+| Domain | Grouping by business capability |
+| System | Grouping collaborating software entities within a capability/product |
+| Group | Organization and accountability of people |
+| Namespace | Naming scope to identify entities in the Catalog |
+| Kubernetes namespace | Workload partitioning inside a cluster |
 
-Đặc biệt, Catalog namespace **không phải cơ chế phân quyền**. Nếu cần giới hạn ai xem hoặc sửa entity, hãy thiết kế quyền ở lớp permission phù hợp; không dựa vào Domain, System hay namespace để bảo vệ dữ liệu.
+In particular, a Catalog namespace **is not an authorization mechanism**. If you need to restrict who can view or edit entities, design permissions at the appropriate permission layer; do not rely on Domain, System, or namespace to protect data.
 
-## 13. Đăng ký entity và xác minh mô hình trong Catalog
+## 13. Registering Entities and Verifying the Model in the Catalog
 
-Tạo các file YAML mới chỉ là bước đầu. Catalog backend phải biết các location chứa descriptor và ingest được các entity.
+Creating YAML files is only the first step. The Catalog backend must know the locations containing descriptors and ingest the entities.
 
-Quy trình triển khai:
+Rollout workflow:
 
-1. Tạo descriptor cho Domain, System, Group và các Component/API/Resource liên quan.
-2. Đặt descriptor trong repository theo convention của tổ chức.
-3. Đăng ký location qua quy trình import, cấu hình location hoặc provider phù hợp.
-4. Kiểm tra Catalog backend xử lý thành công từng entity.
-5. Mở trang Domain và System để xem các entity liên quan.
-6. Kiểm tra owner, quan hệ và các reference có được resolve không.
-7. Sửa descriptor hoặc nguồn dữ liệu nếu có entity orphan, relation thiếu hoặc duplicate.
+1. Create descriptors for Domains, Systems, Groups, and related Components/APIs/Resources.
+2. Place descriptors in repositories following organizational conventions.
+3. Register locations via import workflow, location config, or appropriate providers.
+4. Verify the Catalog backend processes each entity successfully.
+5. Open Domain and System pages to inspect related entities.
+6. Check whether owners, relations, and references resolve properly.
+7. Fix descriptors or data sources if unexpected orphan entities, missing relations, or duplicates appear.
 
-Không đăng ký nhiều location độc lập cùng sở hữu một entity nếu không có chủ đích rõ ràng. Hãy xác định nguồn nào là nguồn sự thật cho từng descriptor và ai có quyền thay đổi.
+Do not register multiple independent locations owning the exact same entity without clear intent. Define which source is the source of truth for each descriptor and who is authorized to change it.
 
-### Checklist xác minh
+### Verification Checklist
 
-- Domain xuất hiện với title, description và owner đúng.
-- System hiển thị trong Domain phù hợp.
-- Component xuất hiện trong System đã khai báo.
-- Component owner resolve thành Group hoặc User hợp lệ.
-- API được liên kết với Component cung cấp/tiêu thụ.
-- Resource và dependency hiển thị đúng chiều.
-- Không có entity reference sai namespace hoặc sai kind.
-- Không có bản sao entity hoặc entity orphan ngoài dự kiến.
+- Domain appears with accurate title, description, and owner.
+- System displays under the appropriate Domain.
+- Component appears under the declared System.
+- Component owner resolves to a valid Group or User.
+- APIs are linked to providing/consuming Components.
+- Resources and dependencies display in the right direction.
+- No entity references have wrong namespaces or kinds.
+- No unexpected duplicate entities or orphan entities exist.
 
-## 14. Quản trị mô hình khi tổ chức thay đổi
+## 14. Governing the Model as the Organization Evolves
 
-Domain và System phản ánh kiến trúc nghiệp vụ nên cần được duy trì như tài sản sống.
+Domains and Systems reflect business architecture and therefore must be maintained as living assets.
 
-### Khi một Component chuyển System
+### When a Component Moves to Another System
 
-Ví dụ Orders API được tách khỏi Commerce Platform và chuyển sang Order Management System:
+For example, Orders API is split out of Commerce Platform and moved to Order Management System:
 
-1. Tạo và đăng ký System mới.
-2. Kiểm tra Domain và owner của System mới.
-3. Cập nhật `spec.system` của Component.
-4. Kiểm tra các dependency, API và Resource liên quan.
-5. Cập nhật tài liệu và thông báo cho owner của các System phụ thuộc.
-6. Chỉ ngừng System cũ khi không còn entity nào tham chiếu và owner xác nhận.
+1. Create and register the new System.
+2. Verify the Domain and owner of the new System.
+3. Update `spec.system` on the Component.
+4. Inspect related dependencies, APIs, and Resources.
+5. Update documentation and notify owners of dependent Systems.
+6. Only decommission the old System once no entities reference it and its owner confirms.
 
-### Khi hai System được hợp nhất
+### When Two Systems Merge
 
-- Chọn System đích và owner chịu trách nhiệm.
-- Chuyển Component/Resource/API theo kế hoạch.
-- Cập nhật reference và dependency.
-- Đánh dấu System cũ deprecated hoặc loại bỏ theo quy trình Catalog sau khi không còn tham chiếu.
-- Lưu lại quyết định kiến trúc trong TechDocs hoặc hồ sơ thay đổi.
+- Choose the target System and accountable owner.
+- Migrate Components/Resources/APIs according to plan.
+- Update references and dependencies.
+- Mark the old System deprecated or remove it per Catalog workflow once no references remain.
+- Record the architectural decision in TechDocs or a change log.
 
-### Khi Domain thay đổi
+### When a Domain Changes
 
-Thay đổi Domain ảnh hưởng tới nhiều System và cách tổ chức Catalog. Cần có người phê duyệt ở cấp Domain/Architecture, đánh giá tác động và cập nhật các System reference. Không đổi Domain chỉ để phản ánh thay đổi tên phòng ban nếu năng lực nghiệp vụ không thay đổi.
+Domain changes affect multiple Systems and Catalog organization. Require approval at the Domain/Architecture level, perform impact analysis, and update System references. Do not change a Domain solely to reflect a department rename if the underlying business capability has not changed.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-**Tình huống:** Công ty có ba năng lực nghiệp vụ:
+**Scenario:** A company has three business capabilities:
 
-- Commerce: đặt hàng, thanh toán, hóa đơn.
-- Identity: đăng nhập, quản lý tài khoản, phân quyền.
-- Developer Platform: Backstage, CI/CD và tài liệu kỹ thuật.
+- Commerce: ordering, payments, invoicing.
+- Identity: sign-in, account management, authorization.
+- Developer Platform: Backstage, CI/CD, and technical documentation.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo ba Domain tương ứng và chỉ định Group owner.
-2. Trong Commerce, tạo System `commerce-platform` với Orders API, Payments API và Invoice Worker.
-3. Trong Identity, tạo System `identity-platform` với Authentication Service và User Profile Service.
-4. Trong Developer Platform, tạo System `backstage-portal` và System `ci-platform`.
-5. Gắn từng Component vào System phù hợp bằng `spec.system`.
-6. Mô hình hóa ít nhất một API được cung cấp và một Resource mà Component phụ thuộc.
-7. Kiểm tra các entity reference, owner và relation sau khi Catalog ingest.
-8. Viết một tình huống chuyển Component từ System này sang System khác và mô tả các bước cập nhật.
+1. Create three corresponding Domains and assign Group owners.
+2. Under Commerce, create System `commerce-platform` with Orders API, Payments API, and Invoice Worker.
+3. Under Identity, create System `identity-platform` with Authentication Service and User Profile Service.
+4. Under Developer Platform, create System `backstage-portal` and System `ci-platform`.
+5. Attach each Component to the appropriate System using `spec.system`.
+6. Model at least one provided API and one Resource that a Component depends on.
+7. Verify entity references, owners, and relations after Catalog ingestion.
+8. Write a scenario for moving a Component from one System to another and describe the update steps.
 
-**Tiêu chí hoàn thành:** Người dùng có thể mở Domain để khám phá các System liên quan, mở System để thấy các Component, và từ Component truy ra owner, API, Resource cùng dependency. Mô hình không dùng labels thay cho quan hệ chuẩn và không nhầm Group với Domain.
+**Completion criteria:** Users can open a Domain to discover related Systems, open a System to see Components, and navigate from a Component to its owner, APIs, Resources, and dependencies. The model does not use labels instead of standard relations and does not confuse Group with Domain.
 
-## 16. Checklist thiết kế Domain và System
+## 16. Domain and System Design Checklist
 
-- [ ] Domain biểu diễn năng lực nghiệp vụ có ranh giới rõ.
-- [ ] Mỗi Domain có owner chịu trách nhiệm.
-- [ ] System gom các thành phần phối hợp cho một sản phẩm/năng lực cụ thể.
-- [ ] System được liên kết với Domain bằng `spec.domain`.
-- [ ] Component được liên kết với System bằng `spec.system`.
-- [ ] Group được dùng để biểu diễn nhóm sở hữu, không dùng Domain thay thế.
-- [ ] API và Resource được mô hình hóa khi chúng có giá trị cho khám phá/phụ thuộc.
-- [ ] Entity reference đúng kind, namespace và name.
-- [ ] Các descriptor đã được đăng ký và ingest vào Catalog.
-- [ ] Quan hệ và owner được resolve, không có duplicate/orphan ngoài dự kiến.
-- [ ] Có quy trình cập nhật khi Component chuyển System hoặc Domain thay đổi.
-- [ ] Quyền truy cập được cấu hình riêng, không dựa vào namespace.
+- [ ] Domain represents a business capability with clear boundaries.
+- [ ] Every Domain has an accountable owner.
+- [ ] System groups collaborating components for a specific product/capability.
+- [ ] System is linked to Domain via `spec.domain`.
+- [ ] Component is linked to System via `spec.system`.
+- [ ] Group is used to represent owning teams; Domain is not used as a substitute.
+- [ ] APIs and Resources are modeled when valuable for discovery/dependencies.
+- [ ] Entity references use exact kind, namespace, and name.
+- [ ] Descriptors are registered and ingested into the Catalog.
+- [ ] Relations and owners resolve without unexpected duplicates/orphans.
+- [ ] Procedures exist for updating when Components move Systems or Domains change.
+- [ ] Access permissions are configured separately, not relying on namespaces.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Domain** cho biết năng lực nghiệp vụ thuộc phạm vi nào; **System** cho biết những thành phần phần mềm nào cùng tạo nên một sản phẩm hoặc năng lực; **Component** là đơn vị phần mềm cụ thể; **API** và **Resource** mô tả hợp đồng và tài nguyên; **Group** cho biết ai chịu trách nhiệm. Trong descriptor Backstage, System liên kết với Domain bằng `spec.domain`, còn Component tham chiếu System bằng `spec.system`. Khi các entity reference và owner được duy trì nhất quán, Software Catalog trở thành bản đồ kiến trúc hữu ích cho developer portal và các quy trình DevOps.
+**Domain** indicates which business capability scope applies; **System** indicates which software components together form a product or capability; **Component** is the concrete software unit; **API** and **Resource** describe contracts and infrastructure resources; **Group** identifies who is accountable. In Backstage descriptors, System links to Domain via `spec.domain`, while Component references System via `spec.system`. When entity references and owners are maintained consistently, the Software Catalog becomes a valuable architectural map for the developer portal and DevOps workflows.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/)
 - [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)

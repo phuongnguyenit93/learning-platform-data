@@ -1,81 +1,81 @@
-# Kết hợp Terraform với image bất biến hoặc công cụ quản lý cấu hình
+# Combining Terraform with Immutable Images or Configuration Management Tools
 
-Terraform mô tả và quản lý hạ tầng: mạng, máy ảo, đĩa, quyền truy cập và các tài nguyên liên quan. Khi một máy đã được tạo, hệ điều hành và phần mềm bên trong máy vẫn cần được chuẩn bị, cập nhật và kiểm tra. Có thể giải quyết phần này bằng cách tạo **image bất biến** đã được kiểm thử trước khi triển khai, hoặc dùng **công cụ quản lý cấu hình** để đưa máy đang chạy về trạng thái mong muốn.
+Terraform describes and manages infrastructure: networks, virtual machines, disks, access permissions, and related resources. Once a machine is created, the operating system and software inside it still need to be prepared, updated, and verified. This can be addressed by building **immutable images** tested prior to deployment, or by using **configuration management tools** to bring running machines to a desired state.
 
-Hai cách tiếp cận có thể phối hợp với Terraform trong cùng một quy trình. Điều quan trọng là xác định rõ công cụ nào sở hữu từng phần trạng thái, cách phát hành phiên bản, và cách thay thế máy an toàn khi cấu hình thay đổi.
+Both approaches can work alongside Terraform in the same pipeline. What matters is defining clearly which tool owns each slice of state, how versions are released, and how machines are safely replaced when configuration changes.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt trách nhiệm của Terraform, quy trình tạo image và công cụ quản lý cấu hình.
-- Thiết kế luồng tạo image, kiểm thử, phát hành và truyền định danh image vào Terraform.
-- Kết nối hạ tầng do Terraform tạo với Ansible hoặc công cụ tương tự.
-- Chọn cách tiếp cận phù hợp, xử lý cập nhật, thay thế máy, bí mật và sai lệch cấu hình.
+- Distinguish the responsibilities of Terraform, image build workflows, and configuration management tools.
+- Design a workflow for building, testing, and publishing images and passing image identifiers into Terraform.
+- Connect Terraform-provisioned infrastructure to Ansible or equivalent tools.
+- Choose the appropriate approach and handle updates, machine replacement, secrets, and configuration drift.
 
-## 1. Phân chia trách nhiệm giữa các công cụ
+## 1. Dividing Responsibilities Between Tools
 
-Một máy chủ có ít nhất hai lớp cần quản lý:
+A server has at least two layers to manage:
 
-| Lớp | Ví dụ | Trách nhiệm phù hợp |
+| Layer | Examples | Appropriate Ownership |
 |---|---|---|
-| Hạ tầng | VPC, subnet, security group, instance, disk, load balancer, IAM role | Terraform |
-| Hệ điều hành và phần mềm | Gói hệ thống, runtime, agent, cấu hình dịch vụ, ứng dụng | Image pipeline hoặc công cụ quản lý cấu hình |
+| Infrastructure | VPC, subnets, security groups, instances, disks, load balancers, IAM roles | Terraform |
+| OS and software | System packages, runtimes, agents, service configuration, applications | Image pipeline or configuration management tool |
 
-Terraform có thể khởi tạo máy và truyền dữ liệu khởi động, nhưng không nên trở thành công cụ cài đặt và duy trì mọi gói phần mềm trên máy. Những thay đổi bên trong máy thường có vòng đời, cách kiểm thử và cơ chế phục hồi khác với tài nguyên hạ tầng.
+Terraform can initialize machines and pass startup data, yet it should not become the tool that installs and maintains every software package on a machine. Changes inside a machine typically follow different lifecycles, testing methods, and recovery mechanisms than infrastructure resources.
 
-Ví dụ, Terraform có thể tạo một nhóm máy ứng dụng trong subnet riêng, gắn security group và instance profile. Image pipeline chuẩn bị sẵn hệ điều hành, runtime và agent giám sát. Khi triển khai, Terraform tham chiếu image đã phát hành. Nếu mỗi môi trường cần một vài giá trị riêng, Ansible có thể cấu hình chúng sau khi máy khởi động và sẵn sàng kết nối.
+For instance, Terraform can create a group of application instances in a private subnet, attach security groups, and assign an instance profile. An image pipeline prepares the operating system, runtime, and monitoring agents. At deployment time, Terraform references the published image. If each environment requires a few distinct settings, Ansible can configure them once machines boot and accept connections.
 
-## 2. Dùng image bất biến
+## 2. Using Immutable Images
 
-### 2.1. Image bất biến là gì?
+### 2.1. What Is an Immutable Image?
 
-Image bất biến (*immutable image*) là bản mẫu máy đã được chuẩn bị và kiểm thử trước khi đưa vào môi trường chạy. Image thường chứa hệ điều hành đã vá, gói nền tảng, runtime, agent và các thành phần phần mềm ít thay đổi theo từng môi trường. Khi cần nâng cấp, nhóm phát triển tạo image phiên bản mới rồi triển khai máy mới từ image đó.
+An *immutable image* is a machine template prepared and tested before entering the runtime environment. Images typically contain a patched OS, foundational packages, runtimes, agents, and software components that change infrequently per environment. When upgrades are needed, the team builds a new image version and deploys new machines from that image.
 
-Image được xem là bất biến trong giai đoạn vận hành: không đăng nhập vào từng máy để sửa thủ công rồi coi máy đó là phiên bản mới. Thay đổi cần đi qua quy trình tạo image, kiểm thử, phát hành và triển khai. Cách làm này giúp các máy cùng phiên bản bắt đầu từ một nền tảng nhất quán và dễ truy vết.
+Images are treated as immutable during operations: operators do not log into individual machines to make manual edits and treat those machines as a new version. Changes go through the image build, test, publish, and deploy workflow. This ensures all machines at a given version start from a consistent, traceable foundation.
 
-Một công cụ thường dùng để xây dựng image là HashiCorp Packer. Packer tạo artifact cho nền tảng đích, chẳng hạn AMI trên AWS hoặc image trên nền tảng ảo hóa khác. Terraform sau đó sử dụng ID của artifact đã được phát hành. Hai công cụ có vai trò nối tiếp nhau: Packer tạo image; Terraform triển khai hạ tầng sử dụng image.
+A commonly used tool for building images is HashiCorp Packer. Packer produces artifacts for target platforms, such as AMIs on AWS or images on other virtualization platforms. Terraform then consumes the ID of the published artifact. Both tools play sequential roles: Packer builds the image; Terraform deploys infrastructure using that image.
 
-### 2.2. Luồng tạo và phát hành image
+### 2.2. Image Build and Release Flow
 
 ```mermaid
 flowchart LR
-    A[Source và cấu hình nền] --> B[Image pipeline]
-    B --> C[Quét và kiểm thử image]
-    C --> D[Phát hành image có phiên bản]
-    D --> E[Truyền image ID vào Terraform]
-    E --> F[Plan và triển khai máy mới]
-    F --> G[Health check và theo dõi]
-    G -->|Đạt| H[Phục vụ lưu lượng]
-    G -->|Không đạt| I[Rollback về image ổn định]
+    A[Source and base configuration] --> B[Image pipeline]
+    B --> C[Scan and test image]
+    C --> D[Publish versioned image]
+    D --> E[Pass image ID to Terraform]
+    E --> F[Plan and deploy new machines]
+    F --> G[Health check and monitoring]
+    G -->|Pass| H[Serve traffic]
+    G -->|Fail| I[Roll back to stable image]
 ```
 
-Một quy trình điển hình gồm các bước:
+A typical workflow includes these steps:
 
-1. Lưu định nghĩa image, script cài đặt và cấu hình nền trong hệ thống quản lý phiên bản.
-2. Pipeline lấy image nền đã được phê duyệt, cài các thành phần cần thiết và tạo image mới.
-3. Chạy kiểm tra: image khởi động được, dịch vụ cần thiết hoạt động, gói có lỗ hổng nghiêm trọng đã được xử lý và agent có thể gửi dữ liệu.
-4. Gắn phiên bản hoặc mã build vào image, lưu metadata và phát hành ID image.
-5. Chuyển ID đó cho pipeline Terraform dưới dạng biến đầu vào.
-6. Xem kế hoạch thay đổi, triển khai theo từng đợt, kiểm tra sức khỏe rồi mới mở rộng lưu lượng.
+1. Store image definitions, installation scripts, and base configurations in version control.
+2. The pipeline pulls an approved base image, installs required components, and creates a new image.
+3. Run tests: confirm the image boots, required services run, critical package vulnerabilities are addressed, and agents ship telemetry.
+4. Tag the image with a version or build ID, store metadata, and publish the image ID.
+5. Pass that ID to the Terraform pipeline as an input variable.
+6. Review the change plan, deploy in waves, verify health checks, and only then expand traffic.
 
-Không nên chọn image mới nhất một cách tự động trong lần triển khai production. Nếu bộ lọc image thay đổi kết quả theo thời gian, cùng một cấu hình Terraform có thể tạo ra những máy khác nhau ở hai lần chạy. Hãy ghim một ID hoặc phiên bản cụ thể, sau đó chủ động nâng cấp biến đầu vào khi image mới đã qua kiểm thử.
+Avoid selecting the latest image automatically during production deployments. If an image lookup filter returns different results over time, the same Terraform configuration can produce different machines across two runs. Pin a specific ID or version, then deliberately bump the input variable once a new image passes testing.
 
-### 2.3. Tham chiếu image trong Terraform
+### 2.3. Referencing Images in Terraform
 
-Ví dụ sau dùng AWS provider và `aws_instance`. ID image được truyền từ pipeline thay vì tìm image mới nhất trong mỗi lần áp dụng:
+The following example uses the AWS provider and `aws_instance`. The image ID is passed from the pipeline rather than looking up the latest image on every apply:
 
 ```hcl
 variable "image_id" {
-  description = "ID của image đã được kiểm thử và phê duyệt"
+  description = "ID of the tested and approved image"
   type        = string
 }
 
 variable "image_version" {
-  description = "Phiên bản image để truy vết triển khai"
+  description = "Image version for deployment traceability"
   type        = string
 }
 
 variable "instance_type" {
-  description = "Loại máy ảo cho workload"
+  description = "Virtual machine type for the workload"
   type        = string
   default     = "t3.small"
 }
@@ -99,7 +99,7 @@ output "app_instance_id" {
 }
 ```
 
-Pipeline có thể cung cấp các biến qua `-var`, file `.tfvars` được tạo trong bước triển khai, hoặc cơ chế truyền biến của hệ thống CI/CD. Ví dụ file biến cho một lần phát hành:
+Pipelines can supply variables via `-var`, a `.tfvars` file generated during deployment, or the CI/CD system's variable mechanism. Example variable file for a release:
 
 ```hcl
 image_id      = "ami-0123456789abcdef0"
@@ -107,44 +107,44 @@ image_version = "2026.11.1"
 instance_type = "t3.small"
 ```
 
-ID trong ví dụ chỉ là giá trị minh họa. Image thực tế phải tồn tại trong đúng tài khoản và region, đồng thời tương thích với loại instance, kiến trúc CPU, thiết bị lưu trữ và yêu cầu khởi động của workload.
+The ID in this example is illustrative only. The actual image must exist in the right account and region, and be compatible with the instance type, CPU architecture, storage devices, and workload boot requirements.
 
-Khi trường `ami` đổi, AWS provider thường cần thay thế instance để máy mới khởi động từ image mới. Vì vậy, cần đọc kỹ Terraform plan. Với dịch vụ cần duy trì tính sẵn sàng, hãy triển khai qua Auto Scaling Group, launch template, rolling update hoặc blue/green deployment. Không nên giả định rằng thay một instance đơn lẻ sẽ không gây gián đoạn.
+When `ami` changes, the AWS provider typically needs to replace the instance so the new machine boots from the new image. Read the Terraform plan carefully. For services requiring high availability, deploy via Auto Scaling Groups, launch templates, rolling updates, or blue/green deployments. Never assume replacing a standalone instance will occur without disruption.
 
-## 3. Dùng công cụ quản lý cấu hình
+## 3. Using Configuration Management Tools
 
-### 3.1. Vai trò và cách hoạt động
+### 3.1. Role and Operation
 
-Công cụ quản lý cấu hình đưa hệ điều hành và phần mềm về trạng thái được mô tả. Một số lựa chọn phổ biến:
+Configuration management tools bring operating systems and software to a declared state. Popular choices include:
 
-- **Ansible**: kết nối tới máy qua SSH hoặc WinRM, thực thi playbook và hỗ trợ mô tả tác vụ theo hướng idempotent.
-- **Puppet**: dùng mô hình agent hoặc agentless tùy kiến trúc, duy trì trạng thái tài nguyên qua các lần hội tụ.
-- **Chef**: mô tả cấu hình bằng recipe và cookbook, thường triển khai qua agent.
-- **Salt**: quản lý trạng thái và điều phối lệnh trên nhiều máy.
+- **Ansible**: connects to machines via SSH or WinRM, executes playbooks, and supports idempotent task definitions.
+- **Puppet**: uses agent or agentless architectures, maintaining resource state across periodic convergence runs.
+- **Chef**: describes configuration via recipes and cookbooks, typically deployed through an agent.
+- **Salt**: manages state and orchestrates commands across many machines.
 
-Tính idempotent có nghĩa là chạy cùng một cấu hình nhiều lần vẫn hướng máy về cùng trạng thái mong muốn, thay vì tạo thêm thay đổi không cần thiết ở mỗi lần chạy. Đây là đặc tính quan trọng để có thể chạy lại sau lỗi mạng hoặc khi một phần triển khai thất bại.
+Idempotency means running the same configuration repeatedly converges the machine toward the same desired state rather than introducing redundant changes on each run. This property is essential for retrying after network errors or partial deployment failures.
 
-Terraform chịu trách nhiệm tạo máy, địa chỉ mạng, quyền và các phụ thuộc hạ tầng. Công cụ quản lý cấu hình chịu trách nhiệm cài gói, tạo file cấu hình, quản lý dịch vụ và triển khai các thành phần bên trong máy. Kết quả Terraform có thể cung cấp địa chỉ hoặc ID máy cho bước quản lý cấu hình.
+Terraform is responsible for creating machines, network addresses, permissions, and infrastructure dependencies. Configuration management is responsible for installing packages, creating configuration files, managing services, and deploying in-machine components. Terraform outputs can supply machine addresses or IDs to the configuration management step.
 
-### 3.2. Kết nối Terraform với Ansible
+### 3.2. Connecting Terraform with Ansible
 
-Ví dụ Terraform xuất địa chỉ IP riêng của máy:
+Example of Terraform exporting a machine's private IP address:
 
 ```hcl
 output "app_private_ip" {
-  description = "Địa chỉ riêng để cấu hình máy ứng dụng"
+  description = "Private address for configuring the application machine"
   value       = aws_instance.app.private_ip
 }
 ```
 
-Sau khi Terraform tạo máy, pipeline lấy output và tạo inventory cho Ansible. Với một máy đơn lẻ, inventory tĩnh có thể có dạng:
+After Terraform creates the machine, the pipeline reads the output and builds an inventory for Ansible. For a single machine, a static inventory might look like:
 
 ```ini
 [app]
 10.0.2.15 ansible_user=ubuntu
 ```
 
-Trong môi trường thật, địa chỉ nên được lấy trực tiếp từ output hoặc inventory động, tránh chép tay. Một playbook đơn giản có thể cài và bật dịch vụ:
+In real environments, addresses should be pulled directly from outputs or dynamic inventory rather than copied manually. A simple playbook can install and enable a service:
 
 ```yaml
 ---
@@ -165,118 +165,118 @@ Trong môi trường thật, địa chỉ nên được lấy trực tiếp từ
         state: started
 ```
 
-Tên gói và dịch vụ chỉ mang tính minh họa, cần thay theo hệ điều hành và ứng dụng thực tế. Trước khi chạy playbook, pipeline phải chờ máy hoàn tất khởi động, có đường mạng phù hợp và cho phép kết nối quản trị. Có thể dùng cơ chế chờ kết nối của Ansible hoặc health check riêng; chỉ việc Terraform báo tạo instance thành công chưa chứng minh rằng SSH hay dịch vụ bên trong đã sẵn sàng.
+Package and service names are illustrative only and must match the actual OS and application. Before running the playbook, the pipeline must wait for the machine to finish booting, have proper network routing, and accept administrative connections. You can use Ansible's connection-wait mechanisms or a dedicated health check; Terraform reporting instance creation success alone does not prove SSH or internal services are ready.
 
-Luồng CI/CD thường có dạng:
+A typical CI/CD flow looks like:
 
 ```text
 terraform init
 terraform plan
 terraform apply
 terraform output -json
-Tạo inventory từ output
-Chờ máy sẵn sàng
+Generate inventory from output
+Wait for machine readiness
 ansible-playbook -i inventory.ini configure.yml
-Kiểm tra dịch vụ và health endpoint
+Verify services and health endpoints
 ```
 
-Trong pipeline thực tế, mỗi bước cần kiểm tra mã thoát và lưu log phù hợp. Nếu cấu hình thất bại, hệ thống phải xác định rõ có thể chạy lại playbook, cần sửa image, hay phải thay thế máy. Tránh để pipeline báo triển khai thành công chỉ vì bước `terraform apply` hoàn tất.
+In production pipelines, every step must check exit codes and retain appropriate logs. If configuration fails, the system must clearly determine whether the playbook can be re-run, the image needs fixing, or the machine must be replaced. Never let a pipeline report deployment success solely because `terraform apply` completed.
 
-### 3.3. Chọn phạm vi cho cloud-init và user data
+### 3.3. Scoping `cloud-init` and User Data
 
-Terraform thường có thể truyền `user_data` hoặc dữ liệu khởi động tương tự để cloud-init thực hiện cấu hình ban đầu. Cách này hữu ích cho các thao tác bootstrap nhỏ như tạo dấu hiệu nhận diện máy, cài chứng thư công khai, đăng ký agent hoặc khởi chạy bước cấu hình tiếp theo.
+Terraform can often pass `user_data` or similar startup data for cloud-init to perform initial configuration. This is useful for small bootstrap tasks such as setting machine identification markers, installing public certificates, registering agents, or kicking off the next configuration step.
 
-Giữ phần bootstrap ngắn, có thể kiểm tra và có cơ chế retry phù hợp. Một script dài cài toàn bộ ứng dụng trong `user_data` dễ trở thành hệ thống quản lý cấu hình khó theo dõi: lỗi xảy ra sau khi instance đã được tạo, log nằm trên máy, và thay đổi script có thể kéo theo thay thế hoặc cập nhật tài nguyên tùy provider. Với cấu hình phức tạp, hãy chuyển phần việc sang image pipeline hoặc công cụ quản lý cấu hình chuyên dụng.
+Keep bootstrap short, inspectable, and retryable. A long script installing the entire application inside `user_data` easily turns into a hard-to-track configuration management system: errors happen after the instance is created, logs live inside the machine, and script edits can trigger resource replacement or updates depending on the provider. For complex configuration, move the work to an image pipeline or a dedicated configuration management tool.
 
-## 4. Chọn image bất biến hay quản lý cấu hình?
+## 4. Choosing Immutable Images or Configuration Management?
 
-| Tiêu chí | Image bất biến | Công cụ quản lý cấu hình |
+| Criterion | Immutable Image | Configuration Management Tool |
 |---|---|---|
-| Thời điểm áp dụng | Trước khi máy được tạo | Sau khi máy đã khởi động hoặc trong quá trình vận hành |
-| Trạng thái máy | Bắt đầu từ image đã chuẩn hóa | Hội tụ dần về cấu hình mong muốn |
-| Tính nhất quán | Cao nếu cùng dùng một phiên bản image | Phụ thuộc playbook, agent, kết nối và thứ tự tác vụ |
-| Tốc độ khởi tạo | Thường nhanh hơn vì phần lớn thành phần đã có sẵn | Có thể lâu hơn do cài đặt và cấu hình khi triển khai |
-| Cập nhật | Tạo image mới rồi triển khai máy mới | Chạy cấu hình mới trên máy hiện có hoặc máy mới |
-| Phù hợp | Nền tảng ổn định, workload cần khởi động nhanh và dễ rollback | Cấu hình thay đổi thường xuyên, nhiều môi trường hoặc cần hội tụ trạng thái |
-| Chi phí vận hành | Cần pipeline build, kiểm thử và lưu giữ nhiều phiên bản image | Cần duy trì inventory, quyền truy cập, agent hoặc kết nối quản trị |
+| When applied | Before machine creation | After machine startup or during ongoing operations |
+| Machine state | Starts from a standardized image | Converges incrementally toward desired state |
+| Consistency | High when sharing the same image version | Depends on playbooks, agents, connectivity, and task ordering |
+| Startup speed | Typically faster because most components are pre-installed | Can be slower due to installation and setup at deploy time |
+| Updates | Build a new image and deploy new machines | Run updated configuration on existing or new machines |
+| Best suited for | Stable platforms, workloads needing fast boot and easy rollback | Frequently changing config, multi-environment differences, or ongoing state convergence |
+| Operational cost | Requires build, test, and storage pipelines for image versions | Requires maintaining inventories, access rights, agents, or management connections |
 
-Hãy ưu tiên image bất biến khi cần tính lặp lại cao, thời gian khởi động ngắn, kiểm soát bản vá và khả năng thay thế máy theo phiên bản. Hãy dùng công cụ quản lý cấu hình khi cấu hình thay đổi thường xuyên, cần hội tụ nhiều máy đang chạy, hoặc cần quản lý những khác biệt theo môi trường.
+Prefer immutable images when high repeatability, short boot times, patch control, and versioned machine replacement are priorities. Use configuration management when settings change often, many live machines need convergence, or environment-specific differences must be managed.
 
-Mô hình kết hợp thường thực tế: image chứa hệ điều hành đã vá, runtime và agent nền; công cụ quản lý cấu hình thiết lập giá trị riêng của môi trường, đăng ký dịch vụ và điều chỉnh cấu hình ứng dụng. Cần thống nhất quyền sở hữu từng thuộc tính. Ví dụ, nếu image pipeline và Ansible đều cài hoặc ghim phiên bản cùng một gói, hai quy trình có thể ghi đè kết quả của nhau.
+A hybrid model is often practical: the image holds the patched OS, runtime, and foundational agents; configuration management sets environment-specific values, registers services, and tunes application configs. Agree on ownership for every attribute. For example, if both the image pipeline and Ansible install or pin the same package version, the two workflows can overwrite each other's results.
 
-## 5. Tránh dùng provisioner làm công cụ quản lý cấu hình chính
+## 5. Avoid Using Provisioners as the Primary Configuration Tool
 
-Terraform có `local-exec` và `remote-exec` provisioner để chạy lệnh cục bộ hoặc trên máy từ xa. Chúng có thể hữu ích trong một số tình huống đặc biệt, nhưng không phải lựa chọn mặc định để cài đặt và duy trì phần mềm.
+Terraform provides `local-exec` and `remote-exec` provisioners to run commands locally or on remote machines. They can help in special cases, but they are not the default choice for installing and maintaining software.
 
-Provisioner thường có các giới hạn sau:
+Provisioners commonly carry these limitations:
 
-- Terraform không hiểu đầy đủ trạng thái bên trong máy do lệnh tùy ý tạo ra.
-- Lỗi kết nối hoặc lỗi script có thể khiến tài nguyên đã tạo nhưng quá trình cấu hình dở dang.
-- Việc chạy lại, retry và xử lý drift khó dự đoán hơn tài nguyên Terraform thông thường.
-- Thông tin kết nối và bí mật có thể bị lộ trong cấu hình, log hoặc state nếu truyền không cẩn thận.
+- Terraform does not fully understand internal machine state produced by arbitrary commands.
+- Connection or script errors can leave resources created with configuration half-applied.
+- Re-running, retrying, and handling drift are less predictable than with standard Terraform resources.
+- Connection details and secrets can leak in configurations, logs, or state if passed carelessly.
 
-Ưu tiên image đã chuẩn hóa, cloud-init cho bootstrap nhỏ, hoặc công cụ quản lý cấu hình cho các tác vụ cần hội tụ. Chỉ dùng provisioner khi không có cơ chế phù hợp hơn và đã xác định rõ cách xử lý lỗi, chạy lại và bảo vệ thông tin truy cập.
+Prefer standardized images, cloud-init for small bootstrapping, or configuration management tools for tasks requiring convergence. Use provisioners only when no better mechanism exists and error handling, re-runs, and credential protection are clearly designed.
 
-## 6. Quản lý bí mật, phiên bản và độ tin cậy
+## 6. Managing Secrets, Versions, and Reliability
 
-Image và cấu hình máy có thể chứa thông tin nhạy cảm nếu quy trình không được thiết kế cẩn thận. Hãy áp dụng các nguyên tắc sau:
+Images and machine configurations can expose sensitive information if workflows are carelessly designed. Apply these principles:
 
-- Không đóng gói mật khẩu, private key, token truy cập hoặc credential dài hạn vào image. Image có thể được sao chép và lưu giữ lâu sau khi bí mật đã bị thu hồi.
-- Không truyền bí mật trực tiếp qua `user_data` nếu nền tảng lưu dữ liệu này trong metadata, log hoặc Terraform state. Dùng secret manager và quyền truy cập theo vai trò để máy lấy bí mật khi cần.
-- Không coi `sensitive = true` là cơ chế mã hóa state. Thuộc tính này chủ yếu hạn chế hiển thị trong một số đầu ra; state vẫn cần backend an toàn, mã hóa, kiểm soát quyền và cơ chế khóa phù hợp.
-- Dùng instance profile hoặc danh tính workload với quyền tối thiểu thay cho credential tĩnh.
-- Gắn phiên bản image, mã commit, thời điểm build và kết quả kiểm thử vào metadata để truy nguyên máy đang chạy từ artifact nào.
-- Quét lỗ hổng, kiểm tra chữ ký hoặc nguồn gốc artifact theo khả năng của nền tảng; có lịch tạo lại image để nhận bản vá hệ điều hành và thư viện.
-- Giữ lại image ổn định trước đó trong thời gian rollback, đồng thời có chính sách loại bỏ image cũ để tránh tích lũy artifact không còn được hỗ trợ.
+- Never bake passwords, private keys, access tokens, or long-lived credentials into images. Images can be copied and retained long after secrets are revoked.
+- Never pass secrets directly via `user_data` if the platform stores this data in metadata, logs, or Terraform state. Use a secret manager and role-based access so machines fetch secrets when needed.
+- Never treat `sensitive = true` as a state encryption mechanism. That attribute mainly limits display in certain outputs; state still requires a secure backend, encryption, access control, and locking.
+- Use instance profiles or workload identities with least privilege instead of static credentials.
+- Attach image version, commit SHA, build timestamp, and test results to metadata to trace running machines back to specific artifacts.
+- Scan for vulnerabilities and verify artifact signatures or provenance per platform capabilities; schedule periodic image rebuilds to absorb OS and library patches.
+- Retain the previous stable image for the rollback window while enforcing a deprecation policy for old images to avoid accumulating unsupported artifacts.
 
-Đối với cập nhật, cần phân biệt hai việc: thay đổi hạ tầng và thay đổi phần mềm. Terraform plan cho biết tài nguyên nào sẽ tạo, sửa hoặc thay thế; kiểm thử ứng dụng và health check xác nhận máy mới có thể phục vụ. Chỉ chuyển lưu lượng sau khi máy mới vượt qua các kiểm tra cần thiết.
+For updates, distinguish two activities: infrastructure changes and software changes. A Terraform plan shows which resources will be created, modified, or replaced; application tests and health checks confirm new machines can serve traffic. Shift traffic only after new machines pass required checks.
 
-## 7. Quy trình triển khai mẫu
+## 7. Sample Deployment Workflow
 
-Một quy trình có thể được tổ chức theo thứ tự sau:
+A workflow can be organized in this order:
 
-1. **Xác định ranh giới quản lý.** Liệt kê tài nguyên do Terraform sở hữu, thành phần nằm trong image và cấu hình do Ansible hoặc công cụ tương tự quản lý.
-2. **Tạo image có thể truy vết.** Build từ định nghĩa đã quản lý phiên bản, ghim image nền và công cụ build, sau đó gắn phiên bản duy nhất.
-3. **Kiểm thử trước khi phát hành.** Khởi chạy máy thử từ image, kiểm tra dịch vụ, quyền, bản vá, agent và khả năng quan sát.
-4. **Phát hành artifact.** Đưa image vào registry hoặc catalog của nền tảng, ghi lại ID, region, kiến trúc và metadata build.
-5. **Cập nhật đầu vào Terraform.** Truyền ID image đã duyệt vào biến, chạy plan và xem kỹ các thay đổi có thể thay thế instance.
-6. **Triển khai có kiểm soát.** Dùng rolling update hoặc blue/green nếu workload cần duy trì dịch vụ; giới hạn số máy thay thế đồng thời.
-7. **Cấu hình phần còn lại.** Khi máy sẵn sàng, tạo inventory và chạy công cụ quản lý cấu hình cho các giá trị theo môi trường.
-8. **Xác nhận và lưu bằng chứng.** Kiểm tra health endpoint, log, metric và phiên bản image thực tế; chỉ hoàn tất phát hành khi tiêu chí đạt.
-9. **Rollback khi cần.** Chuyển lại image hoặc phiên bản cấu hình đã biết là tốt, sau đó phân tích nguyên nhân trước khi phát hành lại.
+1. **Define management boundaries.** List resources owned by Terraform, components baked into images, and settings managed by Ansible or an equivalent tool.
+2. **Build traceable images.** Build from version-controlled definitions, pin base images and build tools, and attach a unique version.
+3. **Test before release.** Launch a test machine from the image and verify services, permissions, patches, agents, and observability.
+4. **Publish artifacts.** Push the image to the platform registry or catalog, recording ID, region, architecture, and build metadata.
+5. **Update Terraform inputs.** Pass the approved image ID into variables, run plan, and carefully inspect changes that could replace instances.
+6. **Deploy with control.** Use rolling updates or blue/green if the workload must maintain availability; cap simultaneous machine replacements.
+7. **Configure remaining settings.** Once machines are ready, generate inventory and run configuration management for environment-specific values.
+8. **Verify and record evidence.** Check health endpoints, logs, metrics, and actual running image versions; mark the release complete only when criteria pass.
+9. **Roll back when needed.** Revert to a known-good image or configuration version, then investigate root cause before releasing again.
 
-### Ví dụ về một lần nâng cấp
+### Example of an Upgrade
 
-Giả sử ứng dụng đang chạy trên image `2026.10.3`. Nhóm vận hành cần cập nhật bản vá hệ điều hành và nâng runtime. Pipeline tạo image `2026.11.1`, chạy kiểm thử rồi phát hành AMI mới. Pipeline triển khai cập nhật `image_id` và `image_version` trong đầu vào Terraform.
+Suppose an application is running on image `2026.10.3`. The operations team needs to apply OS patches and upgrade the runtime. The pipeline builds image `2026.11.1`, runs tests, and publishes a new AMI. The deployment pipeline updates `image_id` and `image_version` in Terraform inputs.
 
-Terraform plan cho thấy các instance hiện tại cần được thay thế. Nhóm vận hành xác nhận chiến lược rolling update có đủ dung lượng dự phòng, triển khai một nhóm nhỏ trước, kiểm tra health endpoint và log. Nếu đạt, tiếp tục thay các nhóm còn lại. Nếu không đạt, dừng rollout và khôi phục launch template hoặc cấu hình triển khai trỏ về image `2026.10.3`. Không sửa trực tiếp máy mới để che lỗi của image; hãy sửa quy trình build hoặc cấu hình nguồn rồi phát hành phiên bản tiếp theo.
+The Terraform plan shows existing instances need to be replaced. The operations team confirms the rolling update strategy has enough spare capacity, deploys a small batch first, and inspects health endpoints and logs. If healthy, replacement continues for the remaining batches. If unhealthy, the rollout stops and the launch template or deployment configuration is reverted to image `2026.10.3`. Do not patch the new machine manually to mask image defects; fix the build workflow or source configuration and publish the next version.
 
-## 8. Sự cố thường gặp và cách xử lý
+## 8. Common Issues and Remediation
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | Inspection and Resolution |
 |---|---|---|
-| Máy chạy image cũ | Pipeline chưa truyền ID mới, dùng sai workspace hoặc sai region | Kiểm tra biến đầu vào, Terraform plan, tag và ID image trên máy thực tế |
-| Máy mới tạo nhưng Ansible không kết nối được | Máy chưa hoàn tất boot, route hoặc security group chưa đúng, SSH chưa sẵn sàng | Kiểm tra trạng thái instance, route, rule mạng và dùng bước chờ kết nối trước playbook |
-| Playbook chạy nhiều lần tạo thay đổi lặp | Task không idempotent hoặc script tự thêm cấu hình mỗi lần | Dùng module quản lý trạng thái, kiểm tra điều kiện trước khi sửa và chạy lại để xác nhận không có diff ngoài dự kiến |
-| Terraform plan thay thế nhiều máy ngoài dự kiến | Image ID, thuộc tính force replacement hoặc đầu vào dùng chung đã thay đổi | Đọc từng resource trong plan, xác định phạm vi rollout và chia nhỏ thay đổi |
-| Máy bị drift sau triển khai | Có thao tác thủ công hoặc nhiều công cụ cùng quản lý một thuộc tính | Xác định chủ sở hữu, đưa thay đổi vào nguồn cấu hình chuẩn và loại bỏ thao tác ghi đè |
-| Rollout gây gián đoạn | Thay instance đơn lẻ trực tiếp hoặc thiếu dung lượng dự phòng | Dùng rolling/blue-green, kiểm tra capacity, health check và điều kiện chuyển lưu lượng |
+| Machine runs an old image | Pipeline failed to pass new ID, used wrong workspace, or wrong region | Inspect input variables, Terraform plan, tags, and actual image ID on the machine |
+| Machine created but Ansible cannot connect | Machine still booting, route/security group wrong, or SSH not ready | Check instance status, routes, network rules, and add a connection-wait step before playbook |
+| Re-running playbook causes repeated changes | Tasks are not idempotent or script appends config each time | Use stateful modules, check conditions before editing, and re-run to confirm zero unexpected diff |
+| Terraform plan replaces more machines than expected | Image ID, force-replacement attribute, or shared input changed | Inspect every resource in the plan, determine rollout scope, and split changes |
+| Machines drift after deployment | Manual edits occurred or multiple tools manage the same attribute | Assign a single owner, move changes into canonical config, and eliminate overwrites |
+| Rollout causes downtime | Replacing a standalone instance directly or lacking spare capacity | Use rolling/blue-green strategies, verify capacity, health checks, and traffic shift rules |
 
-## 9. Thực hành thiết kế
+## 9. Design Practice
 
-Một nhóm cần triển khai 12 máy ứng dụng ở hai môi trường staging và production. Các máy cần cùng hệ điều hành, runtime, agent giám sát; mỗi môi trường có endpoint dịch vụ và một số tham số riêng. Nhóm muốn cập nhật bản vá theo đợt và có thể quay lại phiên bản trước nếu health check thất bại.
+A team needs to deploy 12 application machines across staging and production. All machines require the same OS, runtime, and monitoring agents; each environment has distinct service endpoints and several custom parameters. The team wants to roll out OS patches in waves and be able to revert to the previous version if health checks fail.
 
-Hãy đề xuất thiết kế theo các câu hỏi sau:
+Propose a design by answering these questions:
 
-1. Thành phần nào nên được đóng gói trong image? Thành phần nào nên cấu hình sau khi máy khởi động?
-2. Pipeline image cần lưu những metadata nào để Terraform có thể triển khai đúng artifact?
-3. Terraform nên nhận image ID và phiên bản qua cơ chế nào? Cần xem những gì trong plan trước khi áp dụng?
-4. Ansible hoặc công cụ tương đương lấy danh sách máy từ đâu và xác nhận máy sẵn sàng như thế nào?
-5. Cách rollout nào phù hợp để staging kiểm tra trước production? Điều kiện nào cho phép chuyển sang đợt tiếp theo?
-6. Nếu một đợt rollout thất bại, nhóm quay lại phiên bản nào và cần lưu lại bằng chứng gì?
+1. Which components should be packaged in the image? Which should be configured after machines boot?
+2. Which metadata should the image pipeline store so Terraform deploys the exact artifact?
+3. How should Terraform receive the image ID and version? What must be inspected in the plan before applying?
+4. Where does Ansible or an equivalent tool get the machine list, and how does it confirm machines are ready?
+5. Which rollout approach lets staging validate before production? What criteria allow proceeding to the next wave?
+6. If a wave fails, which version does the team revert to, and what evidence must be preserved?
 
-Một lời giải hợp lý sẽ dùng image chung đã được kiểm thử cho hệ điều hành, runtime và agent; Terraform tạo tài nguyên và tham chiếu ID image được ghim; công cụ quản lý cấu hình thiết lập tham số theo môi trường; pipeline triển khai theo từng đợt và chỉ tiếp tục khi health check đạt. Bí mật được lấy từ secret manager bằng danh tính workload, không lưu trong image. Nhóm giữ lại image trước đó cùng metadata để rollback và truy nguyên.
+A sound solution uses a shared, tested image for the OS, runtime, and agents; Terraform creates resources and references a pinned image ID; configuration management sets environment-specific parameters; the pipeline deploys in waves and proceeds only when health checks pass. Secrets are retrieved from a secret manager using workload identity rather than stored in the image. The team retains the previous image along with metadata for rollback and traceability.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Terraform quản lý vòng đời hạ tầng và kết nối các tài nguyên thành một hệ thống. Image bất biến chuẩn hóa trạng thái ban đầu của máy; công cụ quản lý cấu hình đưa máy về trạng thái mong muốn sau khi khởi động. Có thể kết hợp hai cách tiếp cận, miễn là mỗi thuộc tính có chủ sở hữu rõ ràng, image được ghim phiên bản, pipeline kiểm thử trước phát hành và quá trình thay thế máy có health check cùng phương án rollback.
+Terraform manages infrastructure lifecycles and connects resources into a system. Immutable images standardize initial machine state; configuration management brings machines to desired state after boot. Both approaches can be combined, provided every attribute has a clear owner, images are version-pinned, pipelines test before release, and machine replacement includes health checks and a rollback plan.

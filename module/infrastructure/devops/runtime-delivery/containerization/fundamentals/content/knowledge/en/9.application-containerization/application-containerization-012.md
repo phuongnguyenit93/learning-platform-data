@@ -1,56 +1,56 @@
-# Kiểm chứng cùng một image với nhiều bộ cấu hình môi trường
+# Verifying the Same Image with Multiple Environment Configurations
 
-Một ứng dụng thường được triển khai ở nhiều môi trường như development, staging và production. Mỗi môi trường có thể dùng endpoint API, database, mức log, feature flag và thông tin xác thực khác nhau. Để kiểm chứng rằng khác biệt đến từ cấu hình triển khai, nhóm phát triển nên build một image đã xác định rồi chạy chính image đó với từng bộ cấu hình môi trường.
+An application is typically deployed across multiple environments such as development, staging, and production. Each environment may use different API endpoints, databases, log levels, feature flags, and credentials. To verify that differences stem from deployment configuration, development teams should build one well-defined image and run that exact image with each environment's configuration set.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách image đóng gói ứng dụng và cách runtime tạo container từ image. Bài học này tập trung vào việc giữ artifact nhất quán giữa các môi trường, cung cấp cấu hình lúc chạy và thiết kế kiểm thử để phát hiện lỗi do cấu hình mà không phải build một image riêng cho từng môi trường.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how images package applications and how runtimes create containers from images. This lesson focuses on keeping artifacts consistent across environments, supplying configuration at run time, and designing verification to catch configuration-induced errors without building a separate image per environment.
 
-## 1. Nguyên tắc: một artifact, nhiều cấu hình runtime
+## 1. Principle: One Artifact, Multiple Runtime Configurations
 
-Image chứa ứng dụng, runtime và các dependency đã được đóng gói. Khi container khởi động, Docker tạo tiến trình từ image và cung cấp cấu hình runtime như biến môi trường, mount, network, user và giới hạn tài nguyên.
+An image contains the packaged application, runtime, and dependencies. When a container starts, Docker creates a process from the image and supplies runtime settings such as environment variables, mounts, networks, users, and resource limits.
 
-Vì vậy, có thể dùng cùng một image cho nhiều môi trường:
+Thus, the same image can be used across multiple environments:
 
 ```mermaid
 flowchart TD
-    A[Source code và build pipeline] --> B[Build một image]
-    B --> C[Image được định danh bằng digest]
+    A[Source code and build pipeline] --> B[Build one image]
+    B --> C[Image identified by digest]
     C --> D[Development]
     C --> E[Staging]
     C --> F[Production]
     D --> G[dev.env / dev config]
     E --> H[staging.env / staging config]
-    F --> I[production config và secrets]
+    F --> I[production config and secrets]
 ```
 
-Điều cần giữ ổn định là nội dung image được phát hành. Mỗi môi trường có thể cung cấp giá trị cấu hình khác nhau, nhưng không cần build lại image chỉ để thay URL database hoặc mức log.
+What must stay constant is the content of the released image. Each environment can provide different configuration values without rebuilding the image simply to swap a database URL or log level.
 
-Ví dụ:
+Example:
 
-| Thành phần | Development | Staging | Production |
+| Component | Development | Staging | Production |
 |---|---|---|---|
-| Image | `team/api@sha256:...` | Cùng digest | Cùng digest |
+| Image | `team/api@sha256:...` | Same digest | Same digest |
 | `APP_ENV` | `development` | `staging` | `production` |
-| API endpoint | API phát triển | API kiểm thử | API thật |
-| Database | DB dev | DB staging | DB production |
-| Log level | `debug` | `info` | `warn` hoặc `info` |
-| Secret | Credential dev | Credential staging | Secret production |
+| API endpoint | Dev API | Test API | Live API |
+| Database | Dev DB | Staging DB | Production DB |
+| Log level | `debug` | `info` | `warn` or `info` |
+| Secret | Dev credentials | Staging credentials | Production secrets |
 
-Nếu mỗi môi trường dùng một image được build từ một nhánh code hoặc Dockerfile khác nhau, kết quả kiểm thử staging không còn chứng minh trực tiếp image được triển khai production có cùng nội dung. Giữ image bất biến giúp tách câu hỏi “artifact có đúng không?” khỏi câu hỏi “cấu hình môi trường có đúng không?”.
+If each environment uses an image built from a different code branch or Dockerfile, staging test results no longer directly prove that the image deployed to production has the same contents. Keeping images immutable separates the question "is the artifact right?" from "is the environment configuration right?".
 
-## 2. Phân biệt cấu hình build-time và runtime
+## 2. Distinguishing Build-Time vs. Runtime Configuration
 
-Dockerfile có các cơ chế phục vụ build và các cơ chế xác định mặc định khi chạy. Cần phân biệt chúng để tránh đưa cấu hình của một môi trường vào artifact.
+Dockerfiles offer mechanisms for build time and mechanisms for setting runtime defaults. Distinguish them to avoid baking one environment's configuration into the artifact.
 
-| Cơ chế | Thời điểm | Ví dụ | Có nên dùng để cấu hình riêng từng môi trường? |
+| Mechanism | Timing | Example | Should It Be Used for Per-Environment Config? |
 |---|---|---|---|
-| `ARG` | Trong quá trình build | `ARG BUILD_VERSION` | Không dùng cho cấu hình runtime; giá trị có thể ảnh hưởng nội dung build |
-| `ENV` trong Dockerfile | Giá trị mặc định được lưu trong image | `ENV LOG_LEVEL=info` | Chỉ dùng cho mặc định an toàn, có thể ghi đè |
-| `docker run -e` | Khi tạo container | `-e APP_ENV=staging` | Có |
-| `docker run --env-file` | Khi tạo container | `--env-file config/staging.env` | Có |
-| Bind mount hoặc volume | Khi tạo container | Mount file cấu hình vào `/etc/app` | Có |
-| Secret mount | Khi chạy workload theo nền tảng hỗ trợ | Credential được mount thành file | Có, cho dữ liệu nhạy cảm |
+| `ARG` | During build | `ARG BUILD_VERSION` | Do not use for runtime config; values can affect build contents |
+| `ENV` in Dockerfile | Default stored in image | `ENV LOG_LEVEL=info` | Use only for safe, overridable defaults |
+| `docker run -e` | At container creation | `-e APP_ENV=staging` | Yes |
+| `docker run --env-file` | At container creation | `--env-file config/staging.env` | Yes |
+| Bind mount or volume | At container creation | Mount config file at `/etc/app` | Yes |
+| Secret mount | When running workload on supporting platforms | Credentials mounted as files | Yes, for sensitive data |
 
-Ví dụ Dockerfile đặt mặc định không nhạy cảm:
+Example Dockerfile setting non-sensitive defaults:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -60,47 +60,47 @@ ENV LOG_LEVEL=info
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Image này có mặc định `LOG_LEVEL=info`. Khi chạy ở development, có thể ghi đè thành `debug` bằng `-e LOG_LEVEL=debug`. Giá trị được cung cấp lúc chạy sẽ có hiệu lực trong container đó mà không thay đổi image.
+This image defaults to `LOG_LEVEL=info`. When running in development, it can be overridden to `debug` via `-e LOG_LEVEL=debug`. The value supplied at run time takes effect inside that container without altering the image.
 
-Không dùng `ARG` hoặc `ENV` để nhúng password, access token, private key hay credential vào image. Giá trị build có thể xuất hiện trong metadata, history hoặc các lớp image; cấu hình runtime cũng có thể lộ qua quyền truy cập Docker API hoặc thông tin inspect. Secret cần được quản lý bằng cơ chế phù hợp và chỉ cấp cho workload cần dùng.
+Never use `ARG` or `ENV` to embed passwords, access tokens, private keys, or credentials into an image. Build values can appear in metadata, history, or image layers; runtime env values can also be exposed through Docker API access or inspect output. Secrets must be managed via appropriate mechanisms and granted only to workloads that need them.
 
-## 3. Xác định hợp đồng cấu hình của ứng dụng
+## 3. Defining the Application Configuration Contract
 
-Trước khi tạo file cấu hình cho từng môi trường, hãy thống nhất những tham số ứng dụng hỗ trợ. Ví dụ một API service có thể dùng:
+Before creating configuration files for each environment, agree on the parameters the application supports. For example, an API service might use:
 
-| Key | Bắt buộc? | Ý nghĩa | Ví dụ |
+| Key | Required? | Meaning | Example |
 |---|---|---|---|
-| `APP_ENV` | Có | Tên môi trường đang chạy | `staging` |
-| `HTTP_PORT` | Có hoặc có mặc định | Cổng ứng dụng lắng nghe bên trong container | `8080` |
-| `LOG_LEVEL` | Có mặc định | Mức log | `info` |
-| `API_BASE_URL` | Tùy ứng dụng | Endpoint của dịch vụ phụ thuộc | `https://api.staging.example.test` |
-| `DB_HOST` | Nếu dùng database | Hostname database trong network của môi trường | `db-staging` |
-| `DB_NAME` | Nếu dùng database | Tên database | `payments_staging` |
-| `DB_PASSWORD_FILE` | Nếu dùng database có xác thực | Đường dẫn file chứa password | `/run/secrets/db_password` |
-| `FEATURE_NEW_CHECKOUT` | Tùy tính năng | Bật/tắt feature flag | `false` |
+| `APP_ENV` | Yes | Name of the running environment | `staging` |
+| `HTTP_PORT` | Yes or defaulted | Port the application listens on inside container | `8080` |
+| `LOG_LEVEL` | Defaulted | Logging level | `info` |
+| `API_BASE_URL` | App-dependent | Dependent service endpoint | `https://api.staging.example.test` |
+| `DB_HOST` | If using DB | Database hostname within environment network | `db-staging` |
+| `DB_NAME` | If using DB | Database name | `payments_staging` |
+| `DB_PASSWORD_FILE` | If DB uses auth | Path to file containing password | `/run/secrets/db_password` |
+| `FEATURE_NEW_CHECKOUT` | Feature-dependent | Toggle feature flag | `false` |
 
-Ứng dụng nên kiểm tra cấu hình lúc khởi động và trả lỗi rõ ràng khi thiếu giá trị bắt buộc, sai định dạng hoặc không tương thích. Ví dụ, `HTTP_PORT` phải là số trong phạm vi hợp lệ; `APP_ENV` phải thuộc tập môi trường được hỗ trợ; URL cần đúng scheme và hostname.
+The application should validate configuration at startup and fail with a clear error when required values are missing, malformed, or incompatible. For example, `HTTP_PORT` must be a valid port number; `APP_ENV` must belong to the supported environment set; URLs must have valid scheme and hostname.
 
-Không nên âm thầm dùng endpoint production làm giá trị mặc định khi thiếu `API_BASE_URL`. Với tham số bắt buộc, fail fast giúp phát hiện lỗi cấu hình ngay khi container khởi động thay vì gửi request đến nhầm dịch vụ.
+Never silently fall back to production endpoints as defaults when `API_BASE_URL` is missing. For required parameters, failing fast catches misconfigurations right at container startup instead of sending requests to the wrong service.
 
-### 3.1. Quy định thứ tự ưu tiên cấu hình
+### 3.1. Establishing Configuration Precedence
 
-Ứng dụng có thể đọc cấu hình từ nhiều nguồn: giá trị mặc định trong code, file cấu hình, environment variables, command-line arguments hoặc secret file. Hãy xác định thứ tự ưu tiên một cách rõ ràng và nhất quán.
+Applications can read configuration from multiple sources: hardcoded defaults, config files, environment variables, command-line arguments, or secret files. Define precedence clearly and consistently.
 
-Ví dụ một quy ước có thể là:
+An example convention might be:
 
-1. Giá trị mặc định an toàn của ứng dụng.
-2. File cấu hình được mount vào container.
-3. Environment variables ghi đè các giá trị trong file.
-4. Command-line arguments ghi đè cuối cùng nếu ứng dụng quy định như vậy.
+1. Safe application defaults.
+2. Config file mounted into the container.
+3. Environment variables override values in the file.
+4. Command-line arguments override last if specified by the application.
 
-Đây là quy ước ở cấp ứng dụng, không phải quy tắc tự động áp dụng cho mọi framework. Hãy ghi rõ trong tài liệu vận hành và kiểm thử các trường hợp có nhiều nguồn cùng khai báo một key.
+This is an application-level convention, not an automatic rule across all frameworks. Document it explicitly in operations docs and test cases where multiple sources declare the same key.
 
-Ở phía Docker CLI, giá trị truyền bằng `-e` có thể ghi đè giá trị cùng tên từ `--env-file`; giá trị runtime cũng ghi đè mặc định `ENV` trong image. Với Docker Compose, thứ tự ưu tiên còn phụ thuộc các trường `environment`, `env_file`, file `.env` dùng cho interpolation và các tùy chọn CLI. Không nên suy luận thứ tự Compose từ quy tắc của `docker run`.
+On the Docker CLI side, values passed via `-e` can override matching names from `--env-file`; runtime values also override image `ENV` defaults. With Docker Compose, precedence also depends on `environment`, `env_file`, the `.env` file used for interpolation, and CLI flags. Do not infer Compose precedence from `docker run` rules.
 
-## 4. Tạo bộ cấu hình riêng cho từng môi trường
+## 4. Creating Separate Configuration Sets per Environment
 
-Có thể quản lý các file cấu hình không chứa secret trong repository hoặc hệ thống cấu hình được kiểm soát:
+Non-secret configuration files can be managed in a repository or controlled configuration system:
 
 ```text
 deploy/
@@ -110,7 +110,7 @@ deploy/
     └── production.env
 ```
 
-Ví dụ `development.env`:
+Example `development.env`:
 
 ```dotenv
 APP_ENV=development
@@ -122,7 +122,7 @@ DB_NAME=payments_dev
 FEATURE_NEW_CHECKOUT=true
 ```
 
-Ví dụ `staging.env`:
+Example `staging.env`:
 
 ```dotenv
 APP_ENV=staging
@@ -134,7 +134,7 @@ DB_NAME=payments_staging
 FEATURE_NEW_CHECKOUT=true
 ```
 
-Ví dụ `production.env`:
+Example `production.env`:
 
 ```dotenv
 APP_ENV=production
@@ -146,11 +146,11 @@ DB_NAME=payments
 FEATURE_NEW_CHECKOUT=false
 ```
 
-Các giá trị hostname và domain trên chỉ là ví dụ. Hãy thay bằng endpoint thực tế của từng môi trường. Không đưa password, token hoặc private key vào những file này nếu chúng được commit vào source control.
+Hostnames and domains above are illustrative only. Replace them with each environment's actual endpoints. Never put passwords, tokens, or private keys into these files if they are committed to source control.
 
-### 4.1. Truyền file environment bằng Docker CLI
+### 4.1. Passing Environment Files via Docker CLI
 
-Giả sử image đã được build và pull về máy. Chạy cùng image với file cấu hình development:
+Suppose the image has been built and pulled locally. Run the same image with the development config file:
 
 ```bash
 IMAGE_REF='registry.example.com/team/payments-api@sha256:<digest>'
@@ -162,7 +162,7 @@ docker run -d \
   "$IMAGE_REF"
 ```
 
-Chạy image đó với cấu hình staging:
+Run the same image with the staging configuration:
 
 ```bash
 docker run -d \
@@ -172,9 +172,9 @@ docker run -d \
   "$IMAGE_REF"
 ```
 
-Hai container có tên và cổng host khác nhau, nhưng dùng cùng tham chiếu image. Cổng ứng dụng bên trong container vẫn là `8080`; Docker publish nó ra các cổng khác nhau trên host.
+The two containers have different names and host ports, yet use the exact same image reference. The application port inside the container stays `8080`; Docker publishes it to different host ports.
 
-Nếu chỉ cần ghi đè một giá trị trong file:
+If you only need to override one value from the file:
 
 ```bash
 docker run --rm \
@@ -183,11 +183,11 @@ docker run --rm \
   registry.example.com/team/payments-api@sha256:<digest>
 ```
 
-Trong ví dụ này, `LOG_LEVEL=debug` được truyền qua CLI và ghi đè giá trị `LOG_LEVEL` trong file environment. Đây là thao tác tiện cho kiểm thử; production nên quản lý cấu hình có kiểm soát thay vì thêm override thủ công không được ghi nhận.
+Here, `LOG_LEVEL=debug` is passed via CLI and overrides `LOG_LEVEL` in the environment file. This is handy for testing; production should manage configuration through controlled workflows rather than unrecorded manual overrides.
 
-### 4.2. Truyền file cấu hình qua read-only mount
+### 4.2. Passing Config Files via Read-Only Mounts
 
-Một số ứng dụng đọc cấu hình dạng YAML, JSON, TOML hoặc properties. Có thể mount file phù hợp vào container:
+Some applications read YAML, JSON, TOML, or properties configs. Mount the appropriate file into the container:
 
 ```bash
 docker run -d \
@@ -197,23 +197,23 @@ docker run -d \
   --config /etc/payments/config.yaml
 ```
 
-Bind mount `readonly` giúp tiến trình trong container đọc file mà không sửa file nguồn trên host. Đường dẫn nguồn phải tồn tại trên host và được Docker daemon truy cập. Trên Docker Desktop, đường dẫn được chia sẻ với Linux backend theo cấu hình Desktop.
+A `readonly` bind mount lets the container process read the file without modifying the source file on the host. The source path must exist on the host and be accessible to the Docker daemon. On Docker Desktop, paths are shared with the Linux backend per Desktop settings.
 
-Nếu file chứa thông tin nhạy cảm, hãy bảo vệ file nguồn, quyền truy cập và cơ chế phân phối. Read-only mount ngăn container ghi vào file qua mount đó; nó không tự mã hóa nội dung hoặc thay thế hệ thống quản lý secret.
+If the file holds sensitive info, protect the source file, access permissions, and distribution mechanism. A read-only mount stops the container from writing to the file through that mount; it does not encrypt contents or replace a secret management system.
 
-## 5. Quản lý secret tách khỏi cấu hình thông thường
+## 5. Managing Secrets Separately from Regular Config
 
-Secret như database password, signing key, API token và certificate private key cần được cấp qua cơ chế có kiểm soát. Không lưu secret trong:
+Secrets such as database passwords, signing keys, API tokens, and certificate private keys must be provisioned through controlled mechanisms. Never store secrets in:
 
-- Dockerfile `ARG` hoặc `ENV`.
-- Image layer hoặc file được copy vào image.
-- File `.env` được commit vào repository.
-- Label, command-line argument hoặc log ứng dụng.
-- Script build và output build công khai.
+- Dockerfile `ARG` or `ENV`.
+- Image layers or files copied into the image.
+- `.env` files committed to repositories.
+- Labels, command-line arguments, or application logs.
+- Build scripts or public build outputs.
 
-Ứng dụng có thể đọc secret từ file được mount. Ví dụ, quy ước `DB_PASSWORD_FILE=/run/secrets/db_password` cho phép ứng dụng đọc nội dung file tại đường dẫn đó. Cách tạo mount phụ thuộc nền tảng triển khai: Docker Compose hỗ trợ khai báo `secrets`; Docker Swarm có cơ chế secret riêng; các nền tảng điều phối khác có cơ chế tương ứng.
+Applications can read secrets from mounted files. For example, a `DB_PASSWORD_FILE=/run/secrets/db_password` convention lets the application read file contents at that path. How the mount is created depends on the deployment platform: Docker Compose supports `secrets` declarations; Docker Swarm has its own secret mechanism; other orchestration platforms have corresponding mechanisms.
 
-Ví dụ Docker Compose rút gọn:
+Abbreviated Docker Compose example:
 
 ```yaml
 services:
@@ -230,39 +230,39 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Đây là ví dụ cấu hình local. Cách lưu trữ và cấp secret trong production cần phù hợp với nền tảng, quyền truy cập, backup và quy trình xoay vòng credential. Không commit file secret thật vào repository.
+This is a local configuration example. Storing and supplying secrets in production must fit the platform, access controls, backups, and credential rotation workflows. Never commit real secret files to a repository.
 
-## 6. Xác nhận các môi trường dùng cùng một image
+## 6. Verifying Environments Use the Same Image
 
-Dùng cùng tag chưa đủ để chứng minh image giống nhau vì tag có thể được cập nhật để trỏ đến nội dung khác. Khi phát hành, nên định danh image bằng digest bất biến.
+Using the same tag is not enough to prove images are identical because tags can be updated to point to different content. Upon release, identify images using immutable digests.
 
-### 6.1. Lấy digest từ registry
+### 6.1. Retrieving the Digest from a Registry
 
-Sau khi push image:
+After pushing an image:
 
 ```bash
 docker buildx imagetools inspect registry.example.com/team/payments-api:1.8.2
 ```
 
-Ghi lại digest của đối tượng phát hành. Có thể triển khai bằng tham chiếu dạng:
+Record the digest of the released object. Deploy using a reference like:
 
 ```text
 registry.example.com/team/payments-api@sha256:<digest>
 ```
 
-Thay `<digest>` bằng digest thật được registry trả về. Khi pull theo digest, client yêu cầu đúng nội dung đã được định danh, ngay cả khi tag `1.8.2` sau đó được di chuyển sang một bản build khác.
+Replace `<digest>` with the actual digest returned by the registry. When pulling by digest, the client requests the exact identified content, even if tag `1.8.2` is later moved to another build.
 
-Với image đa nền tảng, digest có thể định danh image index chứa nhiều manifest nền tảng. Mỗi host chọn manifest phù hợp với OS/architecture của nó. Nếu cần so sánh chính xác biến thể, hãy ghi nhận cả platform và manifest digest tương ứng.
+For multi-platform images, the digest may identify an image index containing multiple platform manifests. Each host picks the manifest matching its OS/architecture. If exact variant comparison is needed, record both the platform and the corresponding manifest digest.
 
-### 6.2. Kiểm tra image đã pull
+### 6.2. Inspecting the Pulled Image
 
-Pull image theo digest:
+Pull the image by digest:
 
 ```bash
 docker pull registry.example.com/team/payments-api@sha256:<digest>
 ```
 
-Xem ID và RepoDigests của image local:
+Inspect the local image's ID and RepoDigests:
 
 ```bash
 docker image inspect \
@@ -270,18 +270,18 @@ docker image inspect \
   registry.example.com/team/payments-api@sha256:<digest>
 ```
 
-`RepoDigests` cho biết digest tham chiếu từ registry khi có. `.Id` là image ID dựa trên config digest; nó không nhất thiết giống manifest digest hoặc index digest. Hãy so sánh đúng loại định danh.
+`RepoDigests` shows registry reference digests when available. `.Id` is the image ID derived from the config digest; it is not necessarily the same as the manifest digest or index digest. Compare matching identifier types.
 
-### 6.3. Kiểm tra image ID của container đang chạy
+### 6.3. Checking Image ID of Running Containers
 
-Sau khi tạo container ở từng môi trường, lấy image ID mà container sử dụng:
+After creating containers in each environment, fetch the image ID used by each container:
 
 ```bash
 docker inspect --format '{{.Image}}' payments-dev
 docker inspect --format '{{.Image}}' payments-staging
 ```
 
-Với cùng platform và cùng image config, hai container phải tham chiếu cùng image ID. Kiểm tra thêm OS và kiến trúc của image khi môi trường có thể khác phần cứng:
+On the same platform with the same image config, both containers must reference the same image ID. Also inspect OS and architecture when environments may differ in hardware:
 
 ```bash
 DEV_IMAGE_ID=$(docker inspect --format '{{.Image}}' payments-dev)
@@ -290,34 +290,34 @@ docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}}' $DEV_IMAGE_ID
 docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}}' $STAGING_IMAGE_ID
 ```
 
-Nếu chạy trên nhiều kiến trúc, image ID hoặc manifest con có thể khác vì index chọn biến thể phù hợp. Khi đó, xác nhận cùng index digest phát hành và ghi lại platform-specific manifest digest của từng môi trường.
+If running across multiple architectures, image IDs or child manifests may differ because the index selects matching variants. In that case, confirm the same released index digest and record each environment's platform-specific manifest digest.
 
-## 7. Thiết kế kiểm thử cùng image với nhiều cấu hình
+## 7. Designing Tests for One Image Across Multiple Configs
 
-Kiểm chứng cần xác nhận cả hai điều: image không đổi và ứng dụng hoạt động đúng với từng bộ cấu hình.
+Verification must confirm two things: the image has not changed, and the application behaves properly with each configuration set.
 
-### 7.1. Kiểm tra tính nhất quán của artifact
+### 7.1. Checking Artifact Consistency
 
-Trước khi chạy test:
+Before running tests:
 
-- Pull image theo digest phát hành ở từng môi trường.
-- Xác nhận digest và platform được ghi lại trong release record.
-- Xác nhận image ID của container tương ứng nếu các môi trường dùng cùng kiến trúc.
-- Không rebuild image trong bước triển khai chỉ để chèn endpoint hoặc tên môi trường.
+- Pull the image by the released digest in each environment.
+- Confirm the digest and platform are recorded in the release record.
+- Confirm container image IDs match if environments share the same architecture.
+- Do not rebuild the image during deployment steps merely to inject endpoints or environment names.
 
-### 7.2. Kiểm tra cấu hình trước khi khởi động
+### 7.2. Validating Configuration Before Startup
 
-Kiểm tra file cấu hình và giá trị bắt buộc:
+Verify config files and mandatory values:
 
-- Tên môi trường đúng với môi trường đích.
-- Endpoint API và database trỏ đúng host.
-- Port bên trong container khớp cấu hình ứng dụng và port publishing.
-- Feature flag có giá trị được phê duyệt.
-- File config mount tồn tại và có quyền đọc.
-- Secret được cấp đúng đường dẫn, không bị in ra log.
-- Không có biến môi trường cũ hoặc override ngoài dự kiến.
+- Environment name matches the target environment.
+- API and database endpoints point to the right hosts.
+- Ports inside the container match application config and port publishing.
+- Feature flags hold approved values.
+- Mounted config files exist and have read permissions.
+- Secrets are provisioned at the right paths and never printed in logs.
+- No stale environment variables or unexpected overrides exist.
 
-Nếu ứng dụng hỗ trợ lệnh kiểm tra cấu hình, hãy chạy lệnh đó trước khi nhận traffic. Ví dụ:
+If the application supports a configuration-check command, run it before accepting traffic. Example:
 
 ```bash
 docker run --rm \
@@ -326,45 +326,45 @@ docker run --rm \
   --check-config
 ```
 
-`--check-config` là command minh họa; thay bằng tùy chọn thực tế mà ứng dụng cung cấp. Nếu không có chế độ kiểm tra riêng, có thể kiểm tra khi khởi động và từ chối chạy khi cấu hình sai.
+`--check-config` is an illustrative command; replace it with the actual flag provided by the application. If no separate check mode exists, validate on startup and refuse to run when config is invalid.
 
-### 7.3. Kiểm tra health và hành vi
+### 7.3. Checking Health and Behavior
 
-Sau khi khởi động, kiểm tra:
+After startup, verify:
 
-1. Tiến trình chính chạy thành công và không thoát ngay.
-2. Health check hoặc readiness endpoint báo sẵn sàng.
-3. Ứng dụng kết nối đúng database, queue và API phụ thuộc.
-4. Một số luồng nghiệp vụ quan trọng hoạt động với cấu hình của môi trường.
-5. Log, metric và trace gắn đúng nhãn môi trường, không chứa secret.
-6. Ứng dụng dừng có kiểm soát khi nhận tín hiệu dừng.
+1. The main process runs cleanly and does not exit immediately.
+2. Health checks or readiness endpoints report ready.
+3. The application connects to the right database, queue, and dependent APIs.
+4. Key business flows work with the environment's configuration.
+5. Logs, metrics, and traces carry accurate environment labels and contain no secrets.
+6. The application stops cleanly upon receiving stop signals.
 
-Container có trạng thái `running` không đồng nghĩa ứng dụng đã sẵn sàng phục vụ. Health check và smoke test cần xác minh chức năng mà workload thực sự cung cấp.
+A container in the `running` state does not mean the application is ready to serve. Health checks and smoke tests must verify the actual functionality the workload provides.
 
-### 7.4. Ma trận kiểm thử
+### 7.4. Test Matrix
 
-| Kiểm tra | Development | Staging | Production |
+| Check | Development | Staging | Production |
 |---|---|---|---|
-| Image digest | Đúng digest phát hành | Cùng digest | Cùng digest |
-| OS/architecture | Platform dự kiến | Platform dự kiến | Platform production |
+| Image digest | Exact release digest | Same digest | Same digest |
+| OS/architecture | Expected platform | Expected platform | Production platform |
 | Config validation | PASS | PASS | PASS |
-| Database endpoint | DB dev | DB staging | DB production |
-| Secret source | Credential dev | Credential staging | Secret manager/secret mount |
-| Health/readiness | PASS | PASS | PASS sau rollout |
-| Smoke test | Luồng phát triển | Bộ test gần production | Kiểm tra sau triển khai |
-| Log/telemetry | Đúng môi trường | Đúng môi trường | Đúng môi trường, không lộ secret |
+| Database endpoint | Dev DB | Staging DB | Production DB |
+| Secret source | Dev credentials | Staging credentials | Secret manager/secret mount |
+| Health/readiness | PASS | PASS | PASS post-rollout |
+| Smoke test | Dev flows | Production-like suite | Post-deployment checks |
+| Logs/telemetry | Right environment | Right environment | Right environment, no leaked secrets |
 
-Không phải mọi test phải chạy trực tiếp trên production. Có thể kiểm tra sâu ở staging và dùng smoke test có giới hạn sau rollout production. Mục tiêu là kiểm chứng cấu hình đúng mà không gây tác động ngoài ý muốn lên dữ liệu thật.
+Not every test must run directly on production. You can test deeply in staging and run bounded smoke tests after a production rollout. The goal is verifying configuration accuracy without causing unintended side effects on live data.
 
-## 8. Ví dụ triển khai cùng digest bằng hai cấu hình
+## 8. Example: Deploying the Same Digest with Two Configurations
 
-Giả sử pipeline đã build và push image, sau đó lưu digest vào biến `IMAGE_REF`:
+Suppose the pipeline has built and pushed the image, saving the digest into `IMAGE_REF`:
 
 ```bash
 IMAGE_REF='registry.example.com/team/payments-api@sha256:<digest>'
 ```
 
-Chạy development:
+Run development:
 
 ```bash
 docker run -d \
@@ -374,7 +374,7 @@ docker run -d \
   "$IMAGE_REF"
 ```
 
-Chạy staging:
+Run staging:
 
 ```bash
 docker run -d \
@@ -384,34 +384,34 @@ docker run -d \
   "$IMAGE_REF"
 ```
 
-Xác nhận image ID:
+Confirm image IDs:
 
 ```bash
 docker inspect --format '{{.Image}}' payments-dev
 docker inspect --format '{{.Image}}' payments-staging
 ```
 
-Xem cấu hình môi trường đã truyền vào container (chỉ dùng với các giá trị không nhạy cảm):
+Inspect environment variables passed into the containers (use only with non-sensitive values):
 
 ```bash
 docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' payments-dev
 docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' payments-staging
 ```
 
-`docker inspect` có thể hiển thị giá trị environment, vì vậy không chạy hoặc chia sẻ output này ở nơi công khai nếu container có chứa credential. Với secret, ưu tiên file mount và kiểm tra sự tồn tại/quyền truy cập thay vì in nội dung.
+`docker inspect` can display environment values, so never run or share this output publicly if the container holds credentials. For secrets, prefer file mounts and check existence/permissions rather than printing contents.
 
-Gọi endpoint kiểm tra của ứng dụng:
+Call the application's check endpoint:
 
 ```bash
 curl http://localhost:18080/health
 curl http://localhost:28080/health
 ```
 
-Đường dẫn `/health` chỉ là ví dụ. Dùng endpoint thật của ứng dụng và bổ sung test nghiệp vụ cần thiết cho từng môi trường.
+The `/health` path is illustrative only. Use your application's real endpoint and add business tests needed per environment.
 
-## 9. Dùng Docker Compose cho các bộ cấu hình khác nhau
+## 9. Using Docker Compose for Different Configuration Sets
 
-Docker Compose có thể mô tả cùng một service image và cung cấp file environment khác nhau khi chạy từng project hoặc từng lệnh. Ví dụ service cơ bản:
+Docker Compose can describe a single service image and supply different environment files when running separate projects or commands. Basic service example:
 
 ```yaml
 services:
@@ -426,111 +426,111 @@ services:
       DB_HOST: ${DB_HOST}
 ```
 
-File `development.env` hoặc `staging.env` có thể cung cấp giá trị interpolation cho Compose. Chạy với file tương ứng:
+`development.env` or `staging.env` can supply interpolation values for Compose. Run with the corresponding file:
 
 ```bash
 docker compose --env-file deploy/config/development.env -p payments-dev up -d
 docker compose --env-file deploy/config/staging.env -p payments-staging up -d
 ```
 
-Trong ví dụ, `HOST_PORT` cần được đặt thành `18080` trong `development.env` và `28080` trong `staging.env`. `--env-file` của lệnh Compose cung cấp biến cho quá trình interpolation trong file Compose. Nếu muốn service nhận environment trực tiếp từ file, có thể dùng `env_file:` trong service hoặc ánh xạ rõ các biến qua `environment:` như ví dụ. Cần phân biệt file interpolation với `env_file` của service vì chúng có phạm vi và thứ tự ưu tiên khác nhau.
+In this example, `HOST_PORT` must be set to `18080` in `development.env` and `28080` in `staging.env`. Compose's `--env-file` supplies variables for interpolation inside the Compose file. To pass environment variables directly to a service from a file, use `env_file:` under the service or map variables explicitly via `environment:` as shown. Distinguish the interpolation file from the service's `env_file`, as they have different scopes and precedence rules.
 
-Hai project có tên khác nhau giúp tránh xung đột tên container, network và volume do Compose quản lý. Trong thực tế, cần cấu hình port, domain và tài nguyên phù hợp nếu hai project cùng chạy trên một host.
+Two distinct project names prevent conflicts across container names, networks, and volumes managed by Compose. In practice, configure distinct ports, domains, and resources if both projects run on the same host.
 
-## 10. Kiểm soát khác biệt giữa môi trường
+## 10. Controlling Differences Between Environments
 
-Không phải mọi khác biệt cấu hình đều an toàn. Hãy phân loại:
+Not every configuration difference is equally safe. Classify them:
 
-| Nhóm khác biệt | Ví dụ | Cách kiểm soát |
+| Difference Category | Examples | Control Method |
 |---|---|---|
-| Endpoint và kết nối | URL API, DB host, broker | Validate hostname, TLS và network access |
-| Secret | Password, token, certificate | Secret manager, mount, quyền tối thiểu và rotation |
-| Mức vận hành | Log level, sampling, timeout | Giá trị được phê duyệt theo môi trường |
-| Feature flag | Bật tính năng mới ở staging | Ghi nhận trạng thái flag và test cả nhánh liên quan |
-| Resource limit | CPU, memory, replica count | Kiểm thử tải và cấu hình phù hợp năng lực môi trường |
-| Dữ liệu | DB schema, seed data | Migration có kiểm soát và dữ liệu test riêng |
+| Endpoints and connectivity | API URLs, DB hosts, brokers | Validate hostnames, TLS, and network access |
+| Secrets | Passwords, tokens, certificates | Secret manager, mounts, least privilege, and rotation |
+| Operational levels | Log levels, sampling, timeouts | Environment-approved values |
+| Feature flags | Enabling new features in staging | Record flag state and test relevant branches |
+| Resource limits | CPU, memory, replica counts | Load testing and sizing to environment capacity |
+| Data | DB schema, seed data | Controlled migrations and separate test data |
 
-Nếu staging dùng một feature flag khác production, test staging không chứng minh nhánh production đã được kiểm thử. Hãy ghi lại những khác biệt có ảnh hưởng đến hành vi và bổ sung test tương ứng.
+If staging uses a different feature flag than production, staging tests do not prove the production branch was tested. Record behavior-affecting differences and add tests accordingly.
 
-Database schema cũng là một phụ thuộc môi trường. Cùng image có thể cần schema version tối thiểu; triển khai phải kiểm tra migration và khả năng tương thích ngược. Không nên tự động chạy migration phá hủy dữ liệu chỉ vì container khởi động.
+Database schemas are also an environment dependency. The same image may require a minimum schema version; deployments must verify migrations and backward compatibility. Avoid running destructive migrations automatically merely because a container started.
 
-## 11. Chẩn đoán lỗi khi cùng image chạy khác nhau
+## 11. Troubleshooting When the Same Image Behaves Differently
 
-Nếu cùng image hoạt động ở staging nhưng lỗi ở production, hãy kiểm tra theo thứ tự:
+If the same image works in staging yet fails in production, check in order:
 
-1. **Artifact:** xác nhận digest, image ID và platform đúng với bản phát hành.
-2. **Configuration:** so sánh tên key và giá trị không nhạy cảm; xác nhận không có override ngoài dự kiến.
-3. **Secrets:** xác nhận secret tồn tại, đúng phiên bản, có quyền đọc và chưa hết hạn; không in nội dung secret.
-4. **External dependencies:** kiểm tra DNS, network, TLS, database, queue và quyền truy cập dịch vụ.
-5. **Data/schema:** xác nhận schema, migration, dữ liệu và feature flag tương thích.
-6. **Runtime environment:** kiểm tra CPU/memory limit, filesystem permissions, timezone và kiến trúc host.
-7. **Application behavior:** đọc log đã lọc thông tin nhạy cảm, health check, metric và trace.
+1. **Artifact:** confirm digest, image ID, and platform match the release.
+2. **Configuration:** compare non-sensitive keys and values; confirm no unexpected overrides.
+3. **Secrets:** confirm secrets exist, match expected versions, are readable, and have not expired; never print secret contents.
+4. **External dependencies:** verify DNS, networking, TLS, databases, queues, and service access permissions.
+5. **Data/schema:** confirm schemas, migrations, data, and feature flags are compatible.
+6. **Runtime environment:** check CPU/memory limits, filesystem permissions, timezone, and host architecture.
+7. **Application behavior:** read sanitized logs, health checks, metrics, and traces.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 |---|---|---|
-| Container thoát ngay khi start | Thiếu biến bắt buộc, config parse lỗi hoặc secret file không đọc được | `docker logs`, exit code, config validation |
-| Ứng dụng kết nối nhầm database | `DB_HOST` hoặc config override sai | Xác nhận hostname và nguồn cấu hình được ứng dụng ưu tiên |
-| TLS handshake thất bại ở một môi trường | CA, hostname, certificate hoặc proxy khác nhau | Kiểm tra trust store, thời hạn và DNS; không tắt xác thực TLS để né lỗi |
-| Health check fail nhưng process vẫn chạy | Dependency chưa sẵn sàng hoặc readiness logic không đúng | Kiểm tra endpoint, dependency và health check command |
-| Cùng tag nhưng image khác | Tag đã được cập nhật hoặc host dùng cache khác nhau | So sánh digest và image ID; triển khai bằng digest |
-| Chỉ lỗi trên một kiến trúc | Image index chọn manifest khác hoặc binary không tương thích | Kiểm tra OS/architecture và manifest digest |
-| Production lỗi sau rollout nhưng staging ổn | Secret, schema, feature flag hoặc network khác | So sánh cấu hình đã chuẩn hóa và kiểm tra dependency production |
+| Container exits right on start | Missing required variable, config parse error, or unreadable secret file | `docker logs`, exit code, config validation |
+| App connects to wrong database | Incorrect `DB_HOST` or config override | Verify hostname and configuration source precedence in app |
+| TLS handshake fails in one environment | Different CA, hostname, certificate, or proxy | Check trust store, expiration, and DNS; do not disable TLS verification |
+| Health check fails while process runs | Dependency not ready or flawed readiness logic | Check endpoint, dependency, and health check command |
+| Same tag yet different image | Tag updated or host uses stale cache | Compare digests and image IDs; deploy by digest |
+| Fails only on one architecture | Image index selects different manifest or incompatible binary | Inspect OS/architecture and manifest digest |
+| Production fails post-rollout while staging is fine | Different secrets, schema, feature flags, or network | Compare normalized configs and test production dependencies |
 
-Không gửi toàn bộ output `docker inspect`, environment hoặc log lên hệ thống công khai nếu có thể chứa secret. Hãy lọc đúng trường cần kiểm tra và che giá trị nhạy cảm.
+Never post full `docker inspect`, environment, or log outputs to public systems if they might contain secrets. Filter to only the needed fields and redact sensitive values.
 
-## 12. Rollback khi cấu hình mới gây lỗi
+## 12. Rollback When New Configuration Fails
 
-Khi triển khai thất bại, cần biết rollback thành phần nào. Nếu image digest vẫn giữ nguyên nhưng cấu hình mới gây lỗi, có thể khôi phục phiên bản cấu hình trước đó mà không build image khác. Nếu artifact mới có lỗi, triển khai lại digest của bản image trước cùng bộ cấu hình tương thích.
+When a deployment fails, identify which component to roll back. If the image digest remains valid while the new configuration caused the failure, restore the previous config version without building another image. If the new artifact itself is defective, redeploy the previous image digest alongside its compatible configuration set.
 
-Release record nên lưu:
+Release records should store:
 
-- Image repository và digest.
-- OS/architecture hoặc platform-specific manifest digest.
-- Phiên bản hoặc checksum của bộ cấu hình không nhạy cảm.
-- Phiên bản tham chiếu secret, không ghi nội dung secret.
+- Image repository and digest.
+- OS/architecture or platform-specific manifest digest.
+- Version or checksum of the non-secret configuration set.
+- Secret reference version, without recording secret contents.
 - Database schema/migration version.
-- Kết quả smoke test và thời điểm rollout.
+- Smoke test results and rollout timestamp.
 
-Rollback cần xét tương thích giữa image cũ và schema dữ liệu hiện tại. Một bản image cũ có thể không chạy với schema đã được migration theo hướng phá vỡ tương thích. Hãy thiết kế migration theo giai đoạn khi cần rollback an toàn.
+Rollbacks must account for compatibility between the older image and the current data schema. An older image might fail against a schema that underwent a breaking migration. Design phased migrations when safe rollback is required.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Misconceptions to Avoid
 
-**Cho rằng cùng tag luôn là cùng image.** Tag có thể thay đổi; dùng digest để khóa artifact phát hành.
+**Assuming the same tag always means the same image.** Tags are mutable; use digests to pin released artifacts.
 
-**Cho rằng đổi `APP_ENV` cần build image mới.** Nếu khác biệt chỉ là cấu hình runtime, truyền giá trị lúc tạo container hoặc qua config mount.
+**Assuming changing `APP_ENV` requires building a new image.** If the difference is purely runtime config, pass values at container creation or via config mounts.
 
-**Đưa secret vào Dockerfile hoặc image.** Secret có thể bị lưu trong layer, metadata hoặc log. Hãy dùng cơ chế secret phù hợp.
+**Putting secrets into Dockerfiles or images.** Secrets can persist in layers, metadata, or logs. Use appropriate secret mechanisms.
 
-**Cho rằng container `running` nghĩa là ứng dụng hoạt động đúng.** Cần health/readiness và smoke test.
+**Assuming a `running` container means the application works properly.** Health/readiness checks and smoke tests are required.
 
-**Cho rằng kiểm thử staging tự động bao phủ production.** Hai môi trường có thể khác secret, network, dữ liệu, schema và feature flag; phải ghi nhận và kiểm tra khác biệt quan trọng.
+**Assuming staging tests automatically cover production.** Two environments may differ in secrets, networks, data, schemas, and feature flags; document and verify critical differences.
 
-**So sánh image ID với manifest digest như cùng một loại định danh.** Image ID dựa trên config digest; registry digest có thể là manifest hoặc image index digest.
+**Comparing image IDs with manifest digests as if they were the same identifier.** Image IDs derive from config digests; registry digests may be manifest or image index digests.
 
-**In toàn bộ environment để debug production.** Output có thể chứa credential; chỉ kiểm tra trường không nhạy cảm và che dữ liệu bí mật.
+**Printing the entire environment to debug production.** Output may expose credentials; inspect only non-sensitive fields and mask secrets.
 
-## 14. Quy trình kiểm chứng có thể lặp lại
+## 14. Repeatable Verification Process
 
-1. Build image một lần từ commit đã xác định.
-2. Push image lên registry và ghi nhận digest phát hành.
-3. Pull cùng digest ở từng môi trường.
-4. Cung cấp bộ cấu hình runtime riêng, quản lý secret qua kênh phù hợp.
-5. Xác nhận image digest, image ID và platform.
-6. Validate cấu hình trước khi nhận traffic.
-7. Chạy health check, smoke test và các kiểm thử tích hợp phù hợp.
-8. Ghi lại các khác biệt cấu hình có ảnh hưởng đến hành vi.
-9. Lưu release record đủ thông tin để truy vết và rollback.
+1. Build the image once from a specific commit.
+2. Push the image to a registry and record the release digest.
+3. Pull the exact digest in each environment.
+4. Supply separate runtime configuration sets, managing secrets through proper channels.
+5. Verify image digest, image ID, and platform.
+6. Validate configuration before receiving traffic.
+7. Run health checks, smoke tests, and appropriate integration tests.
+8. Record behavior-impacting configuration differences.
+9. Save a release record containing full details for traceability and rollback.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Một image bất biến có thể chạy ở nhiều môi trường bằng cách cung cấp cấu hình runtime khác nhau.
-- Phân biệt `ARG` build-time, `ENV` mặc định trong image và environment truyền lúc tạo container.
-- Dùng `--env-file`, `-e` hoặc config mount để cung cấp cấu hình; thống nhất thứ tự ưu tiên của các nguồn.
-- Không đưa secret vào Dockerfile, image layer, file cấu hình được commit hoặc log.
-- Dùng digest thay vì chỉ dựa vào tag để xác nhận artifact giống nhau.
-- Image ID, manifest digest và index digest là các định danh khác nhau; kiểm tra cả platform khi triển khai đa kiến trúc.
-- Kiểm tra cấu hình, secret, dependency ngoài, schema, health và hành vi ứng dụng ở từng môi trường.
-- `running` không đồng nghĩa `ready`; cần health check và smoke test.
-- Lưu image digest cùng phiên bản cấu hình và schema để hỗ trợ truy vết, rollback.
+- One immutable image can run across multiple environments by supplying different runtime configurations.
+- Distinguish build-time `ARG`, image-default `ENV`, and runtime environment variables passed at container creation.
+- Use `--env-file`, `-e`, or config mounts to supply configuration; standardize source precedence.
+- Never put secrets into Dockerfiles, image layers, committed config files, or logs.
+- Use digests rather than relying solely on tags to confirm identical artifacts.
+- Image ID, manifest digest, and index digest are distinct identifiers; verify platforms as well in multi-architecture deployments.
+- Verify configuration, secrets, external dependencies, schemas, health, and application behavior in every environment.
+- `running` does not mean `ready`; health checks and smoke tests are required.
+- Store image digests alongside config and schema versions to support traceability and rollback.
 
-Khi giữ image nhất quán và kiểm tra từng bộ cấu hình runtime một cách có hệ thống, nhóm triển khai có thể xác định lỗi đến từ artifact hay môi trường, phát hành cùng một bản build qua nhiều giai đoạn và rollback có căn cứ.
+By keeping the image consistent and systematically testing each runtime configuration set, deployment teams can pinpoint whether errors stem from the artifact or the environment, promote the exact same build across stages, and roll back with confidence.

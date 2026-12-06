@@ -1,43 +1,43 @@
-# Đối soát dữ liệu khi trích xuất nhiều phần trong JDBC
+# Reconciling Data Across Multi-Part Extractions in JDBC
 
-Trong chương **Truy vấn quy mô lớn**, việc trích xuất một bảng có hàng triệu bản ghi thường không nên thực hiện bằng cách gọi `ResultSet` một lần rồi giữ tất cả trong một `List`. Ứng dụng thường chia dữ liệu thành nhiều **phần (partition/chunk/page)**, ghi ra các tệp hoặc đẩy sang hệ thống khác, sau đó ghép lại.
+In the **Large-scale Queries** chapter, extracting a table with millions of records should generally not be done by opening a `ResultSet` once and keeping everything in a `List`. Applications typically split the data into multiple **parts (partitions/chunks/pages)**, write them to files or push them to another system, and then reassemble them.
 
-Vấn đề khó là: **làm thế nào biết không mất hàng, không trùng hàng, không sai nội dung và các phần có cùng trạng thái dữ liệu?** Một chương trình chỉ chạy đủ số lần `executeQuery()` hoặc thấy mọi tệp đều tồn tại chưa thể chứng minh dữ liệu cuối cùng chính xác.
+The hard question is: **how do you know no rows were lost, no rows were duplicated, no content was corrupted, and all parts reflect the same data state?** Merely seeing every `executeQuery()` call succeed or verifying every output file exists does not prove the final dataset is accurate.
 
-Với **JDBC**, ta sử dụng `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` và transaction để truy vấn SQL tham số hóa, xử lý dữ liệu theo luồng, đặt ranh giới nhất quán và ghi nhận bằng chứng đối soát. Bài học tập trung vào **quy trình đối soát đầu–cuối**: thiết kế phân vùng, tạo mốc dữ liệu, kiểm tra số hàng và checksum, quản lý manifest, khôi phục sau lỗi và kiểm chứng lại ở đích.
+With **JDBC**, we use `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, and transactions to run parameterized SQL, stream rows, establish consistency boundaries, and record reconciliation evidence. This lesson focuses on the **end-to-end reconciliation workflow**: designing partitions, capturing data boundaries, verifying row counts and checksums, managing manifests, recovering after failures, and validating at the destination.
 
-## 1. “Đối soát” cần chứng minh những điều gì?
+## 1. What must "reconciliation" prove?
 
-Một lượt xuất dữ liệu thường phải đáp ứng nhiều thuộc tính độc lập:
+A data export run typically needs to satisfy several independent properties:
 
-| Thuộc tính | Câu hỏi cần trả lời | Cách kiểm chứng tiêu biểu |
+| Property | Question to answer | Typical verification method |
 | --- | --- | --- |
-| **Đầy đủ (completeness)** | Có xuất thiếu hàng thuộc phạm vi yêu cầu không? | Đếm hàng nguồn trong cùng snapshot, so tổng số hàng phần xuất |
-| **Không trùng (uniqueness)** | Một hàng có bị xuất hai lần không? | Khóa định danh ổn định, biên phân vùng không chồng lấn, kiểm tra khóa trùng |
-| **Nhất quán (consistency)** | Các phần có phản ánh cùng một trạng thái CSDL không? | Snapshot/transaction nhất quán hoặc cơ chế đóng băng/version dữ liệu |
-| **Toàn vẹn nội dung (integrity)** | Byte của tệp có thay đổi, cắt cụt hoặc sai encoding không? | Checksum trên byte thực tế của tệp, so sánh với manifest |
-| **Khôi phục được (recoverability)** | Chết tiến trình ở phần thứ 8 có tiếp tục an toàn không? | Tệp tạm, checkpoint bền vững, định danh run/part, kiểm tra trước retry |
-| **Truy vết được (auditability)** | Có biết đã lấy dữ liệu nào, từ đâu và theo quy tắc gì không? | Manifest chứa query/version, tham số, mốc, phạm vi, số hàng, hash |
-| **Đúng nghiệp vụ** | Giá trị xuất có đáp ứng quy tắc, schema, timezone không? | Kiểm tra tổng tiền, tổng trạng thái, ràng buộc hoặc đối soát định danh |
+| **Completeness** | Were any rows in the requested scope missed? | Count source rows in the same snapshot and compare total exported rows |
+| **Uniqueness** | Was any row exported twice? | Stable identifier keys, non-overlapping partition boundaries, duplicate-key checks |
+| **Consistency** | Do all parts reflect the same DB state? | Consistent snapshot/transaction or frozen/versioned data mechanism |
+| **Content integrity** | Were file bytes altered, truncated, or mis-encoded? | Checksums computed over actual file bytes compared against the manifest |
+| **Recoverability** | If the process dies on part 8, can it resume safely? | Temp files, durable checkpoints, run/part IDs, pre-retry verification |
+| **Auditability** | Can we trace what data came from where and under which rules? | Manifest storing query/version, parameters, watermarks, ranges, counts, hashes |
+| **Business correctness** | Do exported values satisfy rules, schema, and timezones? | Sum amounts, status totals, constraints, or identifier reconciliation |
 
-**Không có một phép kiểm tra duy nhất thay thế tất cả.** Ví dụ, tổng số hàng xuất bằng tổng số hàng nguồn nhưng vẫn có thể bị **thiếu một hàng và trùng một hàng khác**. Hash tệp đúng chứng minh byte tệp khớp manifest, nhưng nếu manifest được tạo từ dữ liệu đã thiếu thì hash vẫn đúng.
+**No single check replaces all the others.** For example, total exported row count can match source row count while **missing one row and duplicating another**. A valid file hash proves file bytes match the manifest, yet if the manifest was generated from incomplete data, the hash still passes.
 
-### Ví dụ thiếu–trùng nhưng số hàng bằng nhau
+### Example of a missing-plus-duplicate match in row count
 
 ~~~text
-Nguồn:  [10, 20, 30, 40, 50]
-Đích:   [10, 20, 20, 40, 50]
+Source: [10, 20, 30, 40, 50]
+Target: [10, 20, 20, 40, 50]
 
-COUNT nguồn = 5
-COUNT đích  = 5  ← bằng nhau
-Nhưng id=30 bị thiếu, id=20 bị lặp.
+Source COUNT = 5
+Target COUNT = 5  ← equal
+Yet id=30 is missing, and id=20 is duplicated.
 ~~~
 
-Do đó cần phối hợp **COUNT + khóa duy nhất + biên phần không chồng lấn + kiểm tra nội dung**.
+Therefore, combine **COUNT + unique keys + non-overlapping part boundaries + content checks**.
 
-## 2. Chọn khóa và ranh giới phân phần
+## 2. Choosing keys and partition boundaries
 
-Giả sử bảng nguồn (ví dụ PostgreSQL hoặc MySQL):
+Assume a source table (for example, PostgreSQL or MySQL):
 
 ~~~sql
 CREATE TABLE source_orders (
@@ -47,16 +47,16 @@ CREATE TABLE source_orders (
 );
 ~~~
 
-`id` là khóa chính **duy nhất, ổn định và có thứ tự**. Đây là ứng viên tốt cho keyset pagination.
+`id` is a **unique, immutable, ordered** primary key. That makes it a strong candidate for keyset pagination.
 
-### Hai kiểu chia phần thường dùng
+### Two common partitioning approaches
 
-**A. Chia theo khoảng khóa cố định**
+**A. Partitioning by fixed key ranges**
 
 ~~~text
-Phần 1:  1 <= id < 1001
-Phần 2:  1001 <= id < 2001
-Phần 3:  2001 <= id < 3001
+Part 1:  1 <= id < 1001
+Part 2:  1001 <= id < 2001
+Part 3:  2001 <= id < 3001
 ...
 ~~~
 
@@ -69,9 +69,9 @@ WHERE id >= ? AND id < ?
 ORDER BY id;
 ~~~
 
-Các khoảng **nửa mở** `[low, high)` giúp định nghĩa biên rõ ràng; giá trị đúng bằng `high` thuộc phần tiếp theo. Điều kiện cần: phân chia toàn bộ miền khóa cần xuất mà không chồng lấn, không bỏ khoảng nào.
+**Half-open** intervals `[low, high)` define unambiguous boundaries; a value equal to `high` belongs to the next part. Requirement: cover the entire target key domain without overlaps or gaps.
 
-**B. Keyset pagination theo khóa đã xuất cuối cùng**
+**B. Keyset pagination from the last exported key**
 
 ~~~sql
 SELECT id, status, total_cents
@@ -81,19 +81,19 @@ ORDER BY id
 LIMIT ?;
 ~~~
 
-Với ví dụ này, `LIMIT ?` là cú pháp quen thuộc của **PostgreSQL/MySQL**, không phải cú pháp portable của mọi DBMS. Ở các hệ khác có thể dùng `FETCH FIRST ... ROWS ONLY` hoặc cơ chế tương đương. Luôn tham số hóa giá trị và xác minh cú pháp driver/DBMS.
+In this example, `LIMIT ?` is familiar **PostgreSQL/MySQL** syntax, not portable across every DBMS. Other systems use `FETCH FIRST ... ROWS ONLY` or equivalent. Always parameterize values and verify driver/DBMS syntax.
 
-Các tham số là:
+The parameters are:
 
-1. `lastId` — ID cuối đã xuất ở phần trước; ban đầu là 0 khi khóa luôn dương.
-2. `upperId` — cận trên của lượt xuất, được chọn ở đầu quy trình.
-3. `pageSize` — số hàng tối đa mỗi phần.
+1. `lastId` — last ID exported in the prior part; initially 0 when keys are strictly positive.
+2. `upperId` — upper bound of the export run, chosen at start of process.
+3. `pageSize` — maximum rows per part.
 
-Sau mỗi phần, chỉ di chuyển `lastId` tới **ID lớn nhất đã xuất thành công**. Không tăng theo công thức `lastId + pageSize` vì ID có thể không liên tục.
+After each part, advance `lastId` only to the **highest ID actually exported successfully**. Never increment by `lastId + pageSize` because IDs can have gaps.
 
-### Vì sao `OFFSET` dễ gây sai khi nguồn thay đổi?
+### Why is `OFFSET` prone to skew when the source mutates?
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, status
@@ -102,16 +102,16 @@ ORDER BY id
 LIMIT 100 OFFSET 200;
 ~~~
 
-Nếu giữa hai lần lấy trang có bản ghi mới được thêm hoặc bản ghi cũ bị xóa, **vị trí hàng có thể dịch chuyển**. Điều đó có thể gây trùng hoặc bỏ sót giữa các trang. Với offset lớn, DBMS cũng có thể phải bỏ qua nhiều hàng, làm tăng chi phí.
+If new records are inserted or old ones deleted between page reads, **row positions shift**. That can cause duplicates or omissions across parts. At large offsets, the DBMS may also have to skip many rows, raising cost.
 
-Keyset theo khóa duy nhất thường ổn định và hiệu quả hơn, **nhưng không tự giải quyết mọi vấn đề nhất quán**. Nếu hàng cũ bị sửa/xóa hoặc ID mới được chèn vào khoảng đã duyệt, vẫn cần cơ chế snapshot hoặc chiến lược dữ liệu phù hợp.
+Keyset over a unique key is typically more stable and efficient, **yet does not solve all consistency issues by itself**. If older rows are updated/deleted or new IDs are inserted inside already-scanned ranges, you still need snapshots or a matching data strategy.
 
-### Nếu thứ tự theo thời gian thì sao?
+### What if ordering is time-based?
 
-`ORDER BY created_at` có thể có nhiều hàng cùng thời điểm. Một cursor chỉ lưu timestamp sẽ không đủ:
+`ORDER BY created_at` can have multiple rows with the same timestamp. A cursor storing only timestamp is insufficient:
 
 ~~~sql
--- Thứ tự ổn định khi created_at có thể trùng nhau:
+-- Stable order when created_at may contain ties:
 SELECT id, created_at, status
 FROM source_orders
 WHERE created_at > ?
@@ -120,38 +120,38 @@ ORDER BY created_at, id
 LIMIT ?;
 ~~~
 
-Lưu **cặp cursor `(created_at, id)`** và dùng khóa phụ duy nhất. Nếu `created_at` có thể cập nhật, bản ghi có thể đổi vị trí giữa các phần; muốn tránh thiếu/trùng cần snapshot hoặc chiến lược theo phiên bản.
+Store the **cursor pair `(created_at, id)`** and include the unique tie-breaker key. If `created_at` can be updated, records can change positions across parts; preventing misses/duplicates requires snapshots or versioning strategies.
 
-## 3. Mốc `MAX(id)` giúp gì và không giúp gì?
+## 3. What a `MAX(id)` watermark solves and does not solve
 
-Một cách đặt giới hạn lượt xuất là lấy ID lớn nhất ở đầu:
+One way to cap an export run is reading the maximum ID at the start:
 
 ~~~sql
 SELECT COALESCE(MAX(id), 0) AS upper_id
 FROM source_orders;
 ~~~
 
-Rồi luôn truy vấn `id <= upper_id`. Điều này chặn **phần lớn bản ghi mới có ID tăng vượt cận trên** khỏi lọt vào lượt xuất hiện tại.
+Then always query `id <= upper_id`. This keeps **most new records with growing IDs above the ceiling** out of the active run.
 
-Tuy nhiên, mốc ID **không phải snapshot**:
+However, an ID watermark **is not a snapshot**:
 
-- Một giao dịch khác có thể `UPDATE` hàng `id=100` sau khi phần đầu xuất xong; phần sau có thể thấy trạng thái mới của hàng khác.
-- Một hàng `id=200` chưa được xuất có thể bị `DELETE` trước khi lượt xuất tới nó.
-- Bản ghi mới có thể được chèn với ID **nhỏ hơn hoặc bằng `upper_id`**, ví dụ import lại hoặc ID được cấp nhưng commit muộn.
-- Một transaction chưa commit lúc lấy `MAX(id)` có thể commit sau đó, tạo biến động mà mốc ID không loại trừ.
-- Nếu khóa được tái sử dụng hoặc cập nhật, logic cursor có thể bỏ qua/trùng dữ liệu.
+- Another transaction may `UPDATE` row `id=100` after part 1 finishes; later parts may read the new state of other rows.
+- An unexported row `id=200` may be `DELETE`d before the export reaches it.
+- New records may be inserted with IDs **less than or equal to `upper_id`**, e.g., backfills or pre-allocated IDs that commit late.
+- A transaction uncommitted when `MAX(id)` ran may commit afterward, introducing changes the ID cap does not exclude.
+- If keys are reused or mutated, cursor logic can skip or duplicate data.
 
-**Kết luận:** `MAX(id)` là một *fence* theo giá trị khóa, **không phải bằng chứng tất cả các phần nhìn thấy cùng một trạng thái nguồn**.
+**Conclusion:** `MAX(id)` is a key-value *fence*, **not proof that all parts saw the exact same source state**.
 
-## 4. Giữ một snapshot nhất quán cho nhiều phần
+## 4. Holding a consistent snapshot across multiple parts
 
-Trong nhiều DBMS hỗ trợ MVCC, có thể đặt mức transaction phù hợp để nhiều câu `SELECT` trên **cùng một `Connection`, trong cùng một transaction** quan sát một snapshot nhất quán.
+In many MVCC DBMSs, setting the right transaction isolation lets multiple `SELECT` queries on **the same `Connection`, inside the same transaction** observe one consistent snapshot.
 
-Ví dụ ý tưởng với **PostgreSQL**:
+Conceptual example with **PostgreSQL**:
 
 ~~~java
 try (Connection conn = dataSource.getConnection()) {
-    // Thiết lập trước câu SQL đầu tiên của transaction.
+    // Configure before the transaction's first SQL statement.
     conn.setTransactionIsolation(
         Connection.TRANSACTION_REPEATABLE_READ
     );
@@ -164,7 +164,7 @@ try (Connection conn = dataSource.getConnection()) {
 
         exportPagesOnSameConnection(conn, upperId);
 
-        // Chỉ đọc: rollback để kết thúc transaction/snapshot.
+        // Read-only: rollback to end the transaction/snapshot.
         conn.rollback();
     } catch (SQLException | RuntimeException failure) {
         try {
@@ -177,39 +177,39 @@ try (Connection conn = dataSource.getConnection()) {
 }
 ~~~
 
-Đây là **phác thảo điều khiển transaction**. Trong mã production cần khôi phục trạng thái `autoCommit`/`readOnly`/isolation trước khi trả connection cho pool, sau khi transaction đã kết thúc an toàn, và xử lý lỗi phát sinh khi đọc/ghi tệp.
+This is a **transaction-control sketch**. Production code must restore `autoCommit`/`readOnly`/isolation before returning the connection to the pool once the transaction ends safely, and handle file read/write errors.
 
-Với PostgreSQL, `REPEATABLE READ` sử dụng snapshot nhất quán cho các câu đọc trong cùng transaction theo ngữ nghĩa MVCC của PostgreSQL. `Connection.setReadOnly(true)` thể hiện ý định chỉ đọc; không nên coi lời gọi này là thay thế kiểm soát quyền SQL.
+In PostgreSQL, `REPEATABLE READ` uses a consistent snapshot across reads inside one transaction per PostgreSQL's MVCC semantics. `Connection.setReadOnly(true)` signals read-only intent; never treat it as a substitute for SQL permissions.
 
-**Không suy rộng thành quy tắc cho mọi DBMS:** JDBC định nghĩa các mức isolation nhưng hành vi snapshot và khả năng giữ nó qua nhiều câu SQL/transaction khác nhau giữa DBMS, storage engine và driver. Nếu sự nhất quán là điều kiện bắt buộc, hãy kiểm chứng chính xác trên hệ thống nguồn.
+**Do not generalize this rule across all DBMSs:** JDBC defines isolation constants, yet snapshot behavior and holding it across statements/transactions differ by DBMS, storage engine, and driver. When consistency is mandatory, verify exact behavior on the source system.
 
-### Đánh đổi của transaction snapshot dài
+### Trade-offs of long snapshot transactions
 
-Một transaction đọc hàng triệu bản ghi trong nhiều phút hoặc nhiều giờ có thể:
+A transaction reading millions of rows for minutes or hours can:
 
-- Giữ phiên bản dữ liệu cũ hoặc cản trở việc dọn MVCC/vacuum tùy DBMS.
-- Tiêu tốn tài nguyên kết nối, cursor, bộ nhớ phía server và thời gian quản trị.
-- Gặp timeout, network failure, restart server hoặc giới hạn transaction.
-- Khó mở rộng song song vì **không thể mặc định chia sẻ một snapshot giữa nhiều connection độc lập**.
+- Retain old row versions or impede MVCC/vacuum cleanup depending on the DBMS.
+- Consume connection, cursor, server memory, and admin resources.
+- Hit timeouts, network glitches, server restarts, or transaction limits.
+- Scale poorly in parallel because **independent connections do not automatically share one snapshot**.
 
-Nếu nhiều worker/connection cần xuất song song mà vẫn cùng một snapshot, cần cơ chế **được DBMS hỗ trợ** để chia sẻ/export snapshot, hoặc làm việc trên tập dữ liệu đóng băng/đã phiên bản hóa. JDBC chuẩn **không có API phổ quát** để “ghim cùng snapshot cho mọi connection”.
+If multiple workers/connections must export in parallel from the exact same snapshot, use a **DBMS-supported mechanism** to share/export snapshots, or read from a frozen/versioned dataset. Standard JDBC **has no portable API** to "pin the same snapshot across multiple connections."
 
-### Khi không thể giữ transaction dài
+### When holding a long transaction is not viable
 
-Có thể cân nhắc:
+Consider:
 
-1. **Bảng snapshot/staging**: materialize danh sách khóa và phiên bản dữ liệu thuộc lượt xuất, sau đó chia phần từ tập đã đóng băng.
-2. **Version/snapshot ID nghiệp vụ**: truy vấn theo một phiên bản dữ liệu bất biến được thiết kế sẵn.
-3. **Bulk export/backup nhất quán** theo khả năng DBMS, rồi chia phần ở tầng lưu trữ.
-4. **Initial snapshot + CDC** (change data capture) để bắt thay đổi phát sinh và đồng bộ tới mốc log nhất định.
+1. **Snapshot/staging tables:** materialize the target key list and data version for the export run, then partition from that frozen set.
+2. **Business version/snapshot IDs:** query against a pre-designed immutable dataset version.
+3. **Consistent bulk export/backup** using DBMS tools, then split into parts at the storage layer.
+4. **Initial snapshot + CDC** (change data capture) to capture ongoing changes and align to a log offset.
 
-Một cột `updated_at <= watermark` đơn lẻ thường **không đủ** để bắt delete, cập nhật commit muộn hoặc lệch đồng hồ. Nếu cần biến tập xuất thành trạng thái chính xác ở một thời điểm, phải giải thích rõ cơ chế đối phó với các trường hợp ấy.
+A single `updated_at <= watermark` column is usually **insufficient** to capture deletes, late-committed updates, or clock skew. If an export must reflect an exact point-in-time state, document explicitly how those cases are handled.
 
-## 5. Thiết kế manifest đối soát cho mỗi lượt xuất
+## 5. Designing a reconciliation manifest for each export run
 
-**Manifest** là bản mô tả bền vững về lượt trích xuất. Mỗi phần xuất nên có đủ thông tin để kiểm tra và phục hồi độc lập.
+A **manifest** is a durable description of an extraction run. Every exported part should record enough information for independent verification and recovery.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
@@ -244,66 +244,66 @@ Ví dụ minh họa:
 }
 ~~~
 
-Các giá trị và tên tệp trên **chỉ minh họa**; mục `parts` chưa đầy đủ, nên `status` là `IN_PROGRESS`, không được xem là manifest kết thúc. Manifest cuối cùng phải ghi đầy đủ các phần và kết quả kiểm chứng trước khi công bố `COMPLETE`.
+Values and filenames above are **illustrative only**; `parts` is incomplete, so `status` is `IN_PROGRESS` and must not be treated as a finalized manifest. The final manifest must record all parts and verification results before publishing `COMPLETE`.
 
-### Các trường nên lưu
+### Fields worth storing
 
-| Nhóm | Trường quan trọng | Lý do |
+| Group | Key fields | Reason |
 | --- | --- | --- |
-| Định danh | `run_id`, `part_id`, phiên bản query/schema | Phân biệt lần xuất và định dạng |
-| Phạm vi nguồn | Bảng, tham số lọc, tenant, mốc dữ liệu, isolation/snapshot | Biết xuất chính xác đối tượng nào |
-| Phân vùng | `first_id`, `last_id`, `low/high` hoặc cursor bắt đầu/kết thúc | Phát hiện trùng/thiếu và cho phép tiếp tục |
-| Số lượng | `rows` từng phần, tổng, `source_row_count` | Đối soát độ đầy đủ |
-| Nội dung | `sha256` và kích thước byte mỗi tệp | Phát hiện tệp hỏng/cắt cụt/sai byte |
-| Vận hành | `STARTED`/`STAGED`/`VERIFIED`/`COMPLETE`, thời điểm, lỗi | Phục hồi sau tiến trình chết |
-| Định dạng | Charset UTF-8, CSV quoting, timezone, decimal format, null policy | Đọc và so sánh đúng dữ liệu |
+| Identity | `run_id`, `part_id`, query/schema version | Distinguishes runs and data formats |
+| Source scope | Table, filter params, tenant, watermark, isolation/snapshot | Records exactly what was extracted |
+| Partitioning | `first_id`, `last_id`, `low/high`, or start/end cursors | Detects overlaps/gaps and enables resuming |
+| Counts | Per-part `rows`, total, `source_row_count` | Completeness reconciliation |
+| Content | `sha256` and byte size of each file | Detects corrupt, truncated, or altered files |
+| Operations | `STARTED`/`STAGED`/`VERIFIED`/`COMPLETE`, timestamps, errors | Recovery after process crashes |
+| Formatting | UTF-8 charset, CSV quoting, timezone, decimal format, null policy | Ensures accurate parsing and comparison |
 
-Đừng ghi mật khẩu database, token hoặc dữ liệu nhạy cảm vào manifest. Nếu manifest có ID nghiệp vụ hoặc đường dẫn riêng tư, phân quyền truy cập và mã hóa theo mức độ nhạy cảm.
+Never store database passwords, tokens, or sensitive secrets inside manifests. If a manifest contains business IDs or private paths, apply access controls and encryption proportional to sensitivity.
 
-### Hai loại checksum khác nhau
+### Two distinct types of checksums
 
-- **Checksum tệp**: tính SHA-256 trên **byte thực tế đã ghi** ra phần CSV/Parquet/...; giúp phát hiện file bị sửa, hỏng hoặc truyền thiếu.
-- **Checksum logic của hàng**: chuẩn hóa từng giá trị theo schema, sắp thứ tự theo khóa rồi hash theo một quy tắc cố định; phù hợp để so nguồn và đích dù định dạng file khác nhau.
+- **File checksum:** SHA-256 computed over the **actual bytes written** to CSV/Parquet/...; detects file tampering, corruption, or truncated transfers.
+- **Logical row checksum:** normalizes each field per schema, orders rows by key, and hashes with a fixed canonical rule; compares source and target even when file formats differ.
 
-Không trộn chúng. Hai file CSV có cùng dữ liệu nhưng khác cách escape, xuống dòng hoặc thứ tự hàng có thể có SHA-256 khác nhau. Ngược lại, checksum tệp đúng **không chứng minh dữ liệu có đầy đủ các hàng của nguồn**.
+Do not confuse them. Two CSV files containing identical data with different escaping, line endings, or row order have different SHA-256 hashes. Conversely, a valid file checksum **does not prove all source rows were included**.
 
-### Chuẩn hóa hash logic phải được định nghĩa trước
+### Canonical logical hashing must be defined upfront
 
-Nếu cần hash logic từ JDBC sang một hệ đích khác, cần quy tắc chính xác:
+If you need a logical hash from JDBC into another target system, specify exact rules:
 
-- Sắp theo khóa duy nhất; cùng một tập hàng nhưng thứ tự khác có thể cho hash khác.
-- Phân biệt `NULL` với chuỗi rỗng, số 0 và chuỗi ký tự `"null"`.
-- Với từng trường, ghi **type tag + null marker + độ dài byte + byte dữ liệu**, tránh ghép chuỗi mơ hồ (ví dụ `"ab"+"c"` và `"a"+"bc"`).
-- Chốt charset như UTF-8, chuẩn hóa Unicode nếu nghiệp vụ yêu cầu.
-- Với `BigDecimal`, thống nhất precision/scale và biểu diễn, tránh sai do `1.0` khác chuỗi `1.00` dù giá trị số tương đương.
-- Với timestamp, thống nhất timezone, độ chính xác phần giây và ý nghĩa `TIMESTAMP`/`TIMESTAMP WITH TIME ZONE`.
-- Với binary/LOB, hash **byte thật** qua stream; không chuyển mù sang `String`.
-- Version hóa thuật toán hash để các lần xuất sau vẫn có thể so sánh.
+- Sort by unique key; identical row sets in different orders yield different hashes.
+- Distinguish `NULL` from empty string, zero, and the literal string `"null"`.
+- For each field, encode **type tag + null marker + byte length + payload bytes**, avoiding ambiguous concatenation (like `"ab"+"c"` vs. `"a"+"bc"`).
+- Pin charset such as UTF-8, plus Unicode normalization if business rules require it.
+- For `BigDecimal`, standardize precision/scale and representation so `1.0` does not differ from `"1.00"` when numerically equal.
+- For timestamps, standardize timezone, fractional-second precision, and `TIMESTAMP` vs. `TIMESTAMP WITH TIME ZONE` semantics.
+- For binary/LOB columns, stream and hash **raw bytes**; never blindly convert to `String`.
+- Version the hash algorithm so future runs remain comparable.
 
-## 6. Đối soát số hàng và biên phần
+## 6. Reconciling row counts and part boundaries
 
-Giả sử mỗi phần có số hàng `n_i` và phạm vi cursor theo khóa `id`. Các kiểm tra cơ bản:
+Suppose each part has row count `n_i` and cursor range over key `id`. Basic checks:
 
 \[
 N_{\text{export}} = \sum_{i=1}^{k} n_i
 \]
 
-Mục tiêu là:
+The goal is:
 
 \[
 N_{\text{export}} = N_{\text{source snapshot}}
 \]
 
-Nhưng còn cần:
+In addition, verify:
 
-1. Mỗi phần có hàng theo **ID tăng nghiêm ngặt**, không có ID trùng bên trong phần.
-2. `last_id(part_i) < first_id(part_{i+1})` khi dùng keyset có thứ tự tăng và không cho ID trùng.
-3. Không bỏ qua một **trang trả kết quả** do checkpoint sai; cursor của phần tiếp theo phải bắt đầu từ đúng last ID đã xuất bền vững.
-4. Mọi hàng đáp ứng predicate nguồn, chẳng hạn `id <= upper_id` và điều kiện tenant/status.
-5. Nếu nguồn có các ID không liên tục, **không được coi khoảng trống ID là hàng bị mất**. Đối soát thiếu thực sự phải dựa vào tập khóa/snapshot nguồn.
-6. Nếu xuất song song theo các khoảng, chứng minh các khoảng là **rời nhau và bao phủ toàn bộ miền lọc**, kể cả biên.
+1. Each part contains rows in **strictly increasing ID order**, with zero duplicate IDs inside the part.
+2. `last_id(part_i) < first_id(part_{i+1})` when using ascending keyset order with unique IDs.
+3. No **returned page** was skipped by a broken checkpoint; the next part's cursor starts strictly from the durably persisted last ID.
+4. Every row matches the source predicate, e.g., `id <= upper_id` and tenant/status filters.
+5. If the source has non-contiguous IDs, **never treat ID gaps as missing rows**. True missing-row checks must compare against the source keyset/snapshot.
+6. When exporting ranges in parallel, prove ranges are **disjoint and cover the entire filtered domain**, including boundaries.
 
-### Đối soát số hàng từ nguồn **trong cùng snapshot**
+### Reconciling source row count **within the same snapshot**
 
 ~~~sql
 SELECT COUNT(*)
@@ -311,13 +311,13 @@ FROM source_orders
 WHERE id <= ?;
 ~~~
 
-Với cùng `upper_id`, câu này phải chạy trong **cùng snapshot** với các câu lấy trang nếu muốn dùng làm chứng cứ nhất quán. Chạy `COUNT(*)` sau khi tất cả phần đã xuất, trên một transaction mới, có thể thấy dữ liệu đã đổi nên không còn so sánh cùng tập.
+Using the same `upper_id`, this query must run in **the same snapshot** as the page queries to serve as consistent evidence. Running `COUNT(*)` in a new transaction after all parts finish can observe mutated data and no longer compare the same dataset.
 
-Câu `COUNT(*)` trên bảng rất lớn có thể đắt. Khi cần tiết kiệm chi phí, có thể dùng kiểm tra bằng khóa/manifest, thống kê nguồn có kiểm chứng, hoặc count theo partition, nhưng phải nêu rõ mức bảo đảm thấp hơn nếu không có count chính xác.
+`COUNT(*)` on huge tables can be costly. To save cost, you can verify via key checks/manifests, verified source stats, or per-partition counts, while explicitly documenting the weaker guarantee if an exact count is skipped.
 
-### Kiểm tra tổng giá trị nghiệp vụ
+### Checking business value totals
 
-Ngoài đếm, với bảng `source_orders` có thể lưu:
+Beyond row counts, on `source_orders` you can record:
 
 ~~~sql
 SELECT COUNT(*) AS row_count,
@@ -326,25 +326,25 @@ FROM source_orders
 WHERE id <= ?;
 ~~~
 
-Đối soát tổng `total_cents` giúp phát hiện một số sai lệch giá trị mà count không thấy. Tuy nhiên, **COUNT + SUM vẫn không chứng minh hai tập dữ liệu giống hệt**, vì các thay đổi có thể bù trừ nhau. Nếu yêu cầu độ tin cậy cao, dùng hash logic theo hàng/partition và khóa định danh.
+Reconciling `total_cents` catches value discrepancies that counts miss. Still, **COUNT + SUM does not prove two datasets are identical**, because errors can cancel out. When high assurance is required, add per-row/partition logical hashes and key verification.
 
-Khi tính tổng trong Java, chọn kiểu tránh tràn số (ví dụ `BigInteger`/`BigDecimal` hoặc kiểm tra `Math.addExact`) phù hợp miền giá trị, không cộng `long` vô điều kiện cho lượng dữ liệu cực lớn.
+When summing in Java, choose overflow-safe types (such as `BigInteger`/`BigDecimal` or `Math.addExact`) suited to the value domain rather than blindly accumulating into `long` for massive datasets.
 
-## 7. Mẫu Java/JDBC: xuất nhiều phần theo một snapshot
+## 7. Java/JDBC pattern: exporting multiple parts from one snapshot
 
-Ví dụ dưới đây dùng **Java 17+**, `DataSource`, `PreparedStatement` và `ResultSet`. Nó:
+The example below uses **Java 17+**, `DataSource`, `PreparedStatement`, and `ResultSet`. It:
 
-- Lấy một connection từ pool.
-- Dùng mức `TRANSACTION_REPEATABLE_READ`, chế độ read-only và manual transaction.
-- Lấy cận trên `MAX(id)` và số hàng nguồn `COUNT(*)` **trong cùng snapshot**.
-- Lấy từng trang bằng keyset `id > lastId AND id <= upperId ORDER BY id LIMIT ?`.
-- Ghi từng tệp CSV UTF-8 tạm; tính SHA-256 trên **byte tệp đầu ra**.
-- Chuyển tệp tạm thành tệp phần khi đã ghi thành công.
-- Đối soát tổng số hàng; kết thúc transaction đọc và trả metadata các phần cho lớp ghi manifest.
+- Borrows one connection from the pool.
+- Configures `TRANSACTION_REPEATABLE_READ`, read-only mode, and manual transactions.
+- Reads `MAX(id)` and source row count `COUNT(*)` **within the same snapshot**.
+- Fetches pages via keyset `id > lastId AND id <= upperId ORDER BY id LIMIT ?`.
+- Writes temporary UTF-8 CSV files while computing SHA-256 over **output file bytes**.
+- Atomically moves temporary files into part files once written successfully.
+- Reconciles total row count, ends the read transaction, and returns part metadata for manifest persistence.
 
-**Phạm vi:** SQL `LIMIT ?` trong ví dụ dành cho **PostgreSQL** (và có thể áp dụng cho nhiều driver MySQL nếu xác minh). Cam kết snapshot ở đây dựa trên cách PostgreSQL triển khai `REPEATABLE READ`, **không chỉ dựa vào tên mức cô lập trong JDBC**.
+**Scope:** SQL `LIMIT ?` here targets **PostgreSQL** (and may apply to MySQL drivers if verified). Snapshot guarantees rely on PostgreSQL's `REPEATABLE READ` implementation, **not merely the JDBC isolation constant name**.
 
-### Mã triển khai minh họa
+### Illustrative implementation
 
 ~~~java
 import javax.sql.DataSource;
@@ -388,11 +388,11 @@ public final class OrderPartitionExporter {
             throws Exception {
         if (pageSize < 1 || pageSize > 10_000) {
             throw new IllegalArgumentException(
-                "pageSize phải thuộc khoảng 1..10000"
+                "pageSize must be between 1..10000"
             );
         }
-        // Yêu cầu một thư mục run riêng, chưa có file part cũ.
-        // Chỉ một tiến trình ghi vào thư mục này.
+        // Requires a dedicated run directory with no stale part files.
+        // Only one process writes to this directory.
         Files.createDirectories(directory);
 
         try (Connection conn = source.getConnection()) {
@@ -400,7 +400,7 @@ public final class OrderPartitionExporter {
             boolean oldReadOnly = conn.isReadOnly();
             int oldIsolation = conn.getTransactionIsolation();
 
-            // Thiết lập trước câu SQL đầu tiên.
+            // Configure before the first SQL statement.
             conn.setTransactionIsolation(
                 Connection.TRANSACTION_REPEATABLE_READ
             );
@@ -462,15 +462,15 @@ public final class OrderPartitionExporter {
 
                                     if (id <= newLastId || id > upperId) {
                                         throw new SQLException(
-                                            "ID không tăng hoặc vượt fence"
+                                            "Non-increasing ID or past fence"
                                         );
                                     }
                                     if (rows == 0) {
                                         firstId = id;
                                     }
 
-                                    // CSV: quote mọi giá trị văn bản;
-                                    // escape dấu nháy kép thành hai dấu.
+                                    // CSV: quote text values;
+                                    // double embedded quotes.
                                     out.write(Long.toString(id));
                                     out.write(',');
                                     out.write(quoteCsv(status));
@@ -495,8 +495,8 @@ public final class OrderPartitionExporter {
                             String.format("part-%05d.csv", partIndex);
                         Path finalPart = directory.resolve(filename);
 
-                        // Yêu cầu filesystem hỗ trợ atomic rename.
-                        // Một run có thư mục riêng tránh overwrite file cũ.
+                        // Requires filesystem ATOMIC_MOVE support.
+                        // Dedicated run directory avoids overwriting old files.
                         Files.move(temp, finalPart,
                             StandardCopyOption.ATOMIC_MOVE);
 
@@ -523,17 +523,17 @@ public final class OrderPartitionExporter {
 
                 if (total != expected) {
                     throw new IOException(
-                        "Lệch số hàng: source=" + expected
+                        "Row count mismatch: source=" + expected
                         + ", export=" + total
                     );
                 }
 
-                // Chỉ đọc dữ liệu: rollback để đóng snapshot.
+                // Read-only: rollback to close the snapshot.
                 conn.rollback();
                 transactionEnded = true;
 
-                // Chưa công bố COMPLETE ở đây: lớp gọi phải
-                // lưu/kiểm tra manifest và checksum trên disk.
+                // Do not publish COMPLETE here: caller must
+                // persist/verify manifest and checksums on disk.
                 return new Summary(
                     upperId, expected, total, List.copyOf(parts));
 
@@ -549,7 +549,7 @@ public final class OrderPartitionExporter {
 
             } finally {
                 if (transactionEnded) {
-                    // Chỉ đổi autoCommit khi transaction kết thúc.
+                    // Restore autoCommit only after transaction ended.
                     try {
                         conn.setAutoCommit(oldAutoCommit);
                         conn.setReadOnly(oldReadOnly);
@@ -571,7 +571,7 @@ public final class OrderPartitionExporter {
         try (PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) {
-                throw new SQLException("Query không trả kết quả");
+                throw new SQLException("Query returned no rows");
             }
             return rs.getLong(1);
         }
@@ -585,7 +585,7 @@ public final class OrderPartitionExporter {
             ps.setLong(1, upperId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("COUNT không trả kết quả");
+                    throw new SQLException("COUNT returned no rows");
                 }
                 return rs.getLong(1);
             }
@@ -595,125 +595,125 @@ public final class OrderPartitionExporter {
     private static String quoteCsv(String value) {
         if (value == null) {
             throw new IllegalArgumentException(
-                "status của bảng phải NOT NULL");
+                "table status must be NOT NULL");
         }
         return "\"" + value.replace("\"", "\"\"") + "\"";
     }
 }
 ~~~
 
-### Diễn giải mã
+### Code walkthrough
 
-1. `DataSource` cung cấp connection; tất cả câu `MAX(id)`, `COUNT(*)` và các trang dùng **cùng connection trong một transaction**.
-2. `ORDER BY id` cộng điều kiện `id > lastId` bảo đảm không lấy lại hàng trước trong thứ tự khóa; khóa `id` phải là khóa chính duy nhất và ổn định.
-3. `pageSize` giới hạn số hàng của mỗi phần. `setFetchSize(pageSize)` chỉ là **gợi ý cho driver**, không phải bảo đảm về bộ nhớ hoặc số lần đọc tại server.
-4. Tệp được ghi qua `DigestOutputStream`; SHA-256 được tính trên **byte đã qua UTF-8/CSV encoding**, không phải hash logic của tuple SQL.
-5. Writer đóng và flush trước khi gọi `sha256.digest()`, nên hash bao phủ các byte đã được gửi xuống output stream.
-6. Nếu ghi tệp lỗi, đoạn mã cố xóa tệp tạm và rethrow; các tệp phần đã hoàn chỉnh vẫn có thể còn tồn tại để chẩn đoán, **chưa được coi là một bản xuất hoàn tất**.
-7. Nếu filesystem **không hỗ trợ `ATOMIC_MOVE`**, thao tác sẽ thất bại; mã không tự thay thế bằng move không nguyên tử vì cần chính sách nhất quán được thiết kế riêng.
-8. Mã dùng `rollback()` để kết thúc **transaction chỉ đọc**, không phải để hủy tệp đã ghi. File I/O bên ngoài DBMS **không tham gia transaction JDBC**.
-9. `Summary` mới chứa thông tin trong RAM; phải ghi manifest bền vững và kiểm tra lại các file trước khi đánh dấu `COMPLETE`.
-10. Nếu rollback/khôi phục trạng thái connection thất bại, không tự coi connection an toàn; việc đóng/trả connection cho pool cần chính sách kiểm soát connection lỗi.
+1. `DataSource` supplies the connection; `MAX(id)`, `COUNT(*)`, and all pages use **the same connection inside one transaction**.
+2. `ORDER BY id` plus `id > lastId` guarantees no earlier row is fetched twice in key order; `id` must be a unique, immutable primary key.
+3. `pageSize` caps rows per part. `setFetchSize(pageSize)` is only a **driver hint**, not a guarantee about memory or server reads.
+4. Files are written through `DigestOutputStream`; SHA-256 is computed over **UTF-8/CSV encoded bytes**, not a logical hash of SQL tuples.
+5. The writer closes and flushes before calling `sha256.digest()`, so the hash covers all bytes written to the output stream.
+6. On write failure, the code tries to delete the temp file and rethrows; already-completed part files may remain for diagnostics, **not yet marked as a complete export**.
+7. If the filesystem **does not support `ATOMIC_MOVE`**, the move fails; the code does not silently fall back to non-atomic move because consistency requires explicit policy.
+8. `rollback()` closes the **read-only transaction**, not to undo written files. File I/O outside the DBMS **does not participate in the JDBC transaction**.
+9. `Summary` only holds in-memory metadata; persist the manifest durably and re-verify files on disk before marking `COMPLETE`.
+10. If rollback or state restoration fails, do not treat the connection as healthy; returning it to the pool requires a broken-connection eviction policy.
 
-### Những giả định và giới hạn cần nêu rõ
+### Assumptions and limitations to state explicitly
 
-- `source_orders.id` **luôn dương**, không thay đổi và là khóa chính. Vì thế `lastId = 0` hợp lệ để bắt đầu. Nếu khóa có thể âm hoặc là UUID, phải sửa quy tắc cursor.
-- Mã không tự xử lý xung đột nhiều tiến trình ghi **cùng thư mục run**. Trong sản phẩm thực tế cần thư mục/namespace duy nhất cho run và kiểm soát quyền ghi.
-- `Files.move(..., ATOMIC_MOVE)` yêu cầu hỗ trợ filesystem và cùng ngữ cảnh lưu trữ phù hợp. Atomic rename **không đồng nghĩa đã fsync bền vững xuống đĩa**; với yêu cầu durability cao cần quy trình sync và publication riêng.
-- Mã chưa ghi final manifest hoặc phục hồi sau crash; đó là bước cần thiết trước khi công bố dữ liệu cho downstream.
-- CSV có thể chứa nội dung cần **chống công thức độc hại** nếu file được mở bằng bảng tính. CSV escaping thông thường chỉ bảo vệ cú pháp phân cách, không tự chống spreadsheet formula injection. Cần chính sách dành cho người nhận tệp.
-- Nếu sản phẩm cần khẳng định text UTF-8 được giữ nguyên ngữ nghĩa Unicode, có thể cần kiểm tra encoding/normalization nghiêm ngặt và round-trip; SHA-256 trên file chỉ chứng minh byte file hiện tại khớp digest đã tạo.
-- `getLong()` phù hợp với schema `BIGINT NOT NULL`. Nếu các cột cho phép `NULL`, phải dùng `wasNull()` hoặc `getObject()` để không đánh đồng SQL NULL với số 0.
+- `source_orders.id` is **always positive**, immutable, and the primary key. Thus `lastId = 0` is a valid starting point. If keys can be negative or UUIDs, adjust cursor rules.
+- The code does not guard against concurrent processes writing to the **same run directory**. Production systems need unique run directories/namespaces and write locking.
+- `Files.move(..., ATOMIC_MOVE)` requires filesystem support within the same mount. An atomic rename **does not imply fsync durability to disk**; high-durability workflows require explicit sync and publication steps.
+- The code does not yet persist the final manifest or implement crash recovery; those steps are required before exposing data downstream.
+- CSV fields may require **formula-injection sanitization** if opened in spreadsheet applications. Standard CSV quoting protects delimiter syntax only, not spreadsheet formula injection. Apply policies tailored to consumers.
+- If the product requires guaranteeing UTF-8 text preserves Unicode semantics, enforce strict encoding/normalization and round-trip checks; SHA-256 on the file only proves current file bytes match the generated digest.
+- `getLong()` matches the `BIGINT NOT NULL` schema. If columns are nullable, check `wasNull()` or use `getObject()` so SQL NULL is not confused with 0.
 
-## 8. Làm thế nào công bố tệp và checkpoint an toàn?
+## 8. How to safely publish files and checkpoints
 
-Một lượt export thường có ít nhất hai loại trạng thái: **nội dung tệp** và **checkpoint/manifest**. Chúng không cùng transaction với database nguồn.
+An export run usually involves at least two kinds of state: **file contents** and **checkpoints/manifests**. Neither shares a transaction with the source database.
 
-### Chu kỳ sống của một phần
+### Lifecycle of a part
 
 ~~~mermaid
 flowchart TD
-    A["Chọn run_id và snapshot"] --> B["Tạo tệp part tạm"]
-    B --> C["Đọc JDBC và ghi bytes + checksum"]
-    C --> D{"Đọc và ghi hoàn tất?"}
-    D -- "Không" --> E["Giữ trạng thái FAILED; dọn tệp tạm"]
-    D -- "Có" --> F["Đóng và flush tệp"]
-    F --> G["Publish part bằng cơ chế an toàn"]
-    G --> H["Ghi metadata part + checkpoint bền vững"]
-    H --> I{"Còn phần?"}
-    I -- "Có" --> B
-    I -- "Không" --> J["Đối soát count/range/hash"]
-    J --> K{"Tất cả PASS?"}
-    K -- "Không" --> E
-    K -- "Có" --> L["Publish manifest COMPLETE"]
+    A["Choose run_id and snapshot"] --> B["Create temp part file"]
+    B --> C["Read JDBC and write bytes + checksum"]
+    C --> D{"Read and write succeeded?"}
+    D -- "No" --> E["Keep FAILED status; clean up temp file"]
+    D -- "Yes" --> F["Close and flush file"]
+    F --> G["Publish part safely"]
+    G --> H["Persist part metadata + durable checkpoint"]
+    H --> I{"More parts?"}
+    I -- "Yes" --> B
+    I -- "No" --> J["Reconcile count/range/hash"]
+    J --> K{"All PASS?"}
+    K -- "No" --> E
+    K -- "Yes" --> L["Publish COMPLETE manifest"]
 ~~~
 
-Nếu tiến trình chết:
+If the process crashes:
 
-| Thời điểm chết | Tình trạng | Hướng phục hồi |
+| Crash point | State | Recovery path |
 | --- | --- | --- |
-| Trong khi ghi `.tmp` | Tệp có thể chỉ có một phần byte | Không sử dụng tệp tạm; xóa/ghi lại |
-| Sau khi đóng tệp, trước rename | Nội dung đã ghi nhưng chưa publish | Kiểm tra rồi publish/ghi lại theo run ID |
-| Sau rename, trước cập nhật manifest | Tệp hoàn chỉnh có thể tồn tại nhưng chưa được ghi nhận | Đối soát tên/size/hash và quyết định ghi nhận hoặc tạo lại |
-| Sau checkpoint, trước phần kế tiếp | Phần trước đã có trạng thái bền vững | Resume từ đúng cursor/biên đã xác nhận |
-| Sau tất cả part, trước manifest `COMPLETE` | Có thể đủ file nhưng chưa công bố | Verify toàn bộ, sau đó mới đánh dấu complete |
-| Sau manifest `COMPLETE` | Downstream có thể bắt đầu đọc | Không sửa các part đã publish; tạo run mới nếu cần hiệu chỉnh |
+| While writing `.tmp` | File may hold only partial bytes | Never use temp file; delete and rewrite |
+| After closing file, before rename | Content written but unpublished | Verify and publish/rewrite per run ID |
+| After rename, before updating manifest | Complete file may exist unrecorded | Reconcile filename/size/hash and decide whether to record or regenerate |
+| After checkpoint, before next part | Prior part has durable state | Resume from the confirmed cursor/boundary |
+| After all parts, before `COMPLETE` manifest | All files may exist yet remain unpublished | Verify everything, then mark complete |
+| After `COMPLETE` manifest | Downstream may start reading | Never mutate published parts; start a new run if corrections are needed |
 
-Đừng coi “ghi được `lastId` vào RAM” là checkpoint. Một checkpoint phải **bền vững**, và phải mô tả rõ tệp nào đã xác minh. Nếu dùng database để lưu checkpoint, cập nhật trạng thái phần và điều kiện idempotent phải nằm trong transaction thích hợp.
+Never treat "storing `lastId` in RAM" as a checkpoint. Checkpoints must be **durable** and record exactly which files were verified. When persisting checkpoints in a database, update part state and idempotent conditions inside appropriate transactions.
 
-### Đừng resume bừa vào snapshot đã mất
+### Never blindly resume into a lost snapshot
 
-Nếu lượt xuất ban đầu dùng một transaction snapshot duy nhất mà tiến trình đã chết, **snapshot thường không thể khôi phục chỉ bằng `upperId` và `lastId`**. Resume bằng một connection/transaction mới có thể nhìn dữ liệu đã thay đổi, làm toàn bộ các phần không còn nhất quán.
+If the original export relied on a single snapshot transaction and the process crashed, **that snapshot usually cannot be recovered using `upperId` and `lastId` alone**. Resuming on a new connection/transaction can observe mutated data, breaking cross-part consistency.
 
-Có ba lựa chọn tùy mức cam kết:
+Three options depending on guarantees needed:
 
-1. **Chạy lại toàn bộ run** từ snapshot mới; đơn giản và an toàn khi chi phí chấp nhận được.
-2. **Xuất từ dữ liệu đã đóng băng/phiên bản hóa**, để mọi lần resume vẫn tham chiếu đúng nguồn bất biến.
-3. **Dùng cơ chế snapshot/CDC chuyên biệt** do DBMS hoặc nền tảng dữ liệu cung cấp, có checkpoint được thiết kế cho việc khôi phục.
+1. **Rerun the entire export** from a fresh snapshot; simple and safe when cost is acceptable.
+2. **Export from frozen/versioned data**, so every resume references the exact same immutable source.
+3. **Use a dedicated DBMS/platform snapshot or CDC mechanism** with resumable checkpoints designed for recovery.
 
-Việc chỉ dùng `id <= upperId` giúp ràng buộc miền khóa, nhưng **không giữ nguyên giá trị của các bản ghi hoặc bảo vệ khỏi delete** sau khi transaction gốc biến mất.
+Using `id <= upperId` bounds the key domain, yet **cannot preserve record values or protect against deletes** once the original transaction is gone.
 
-## 9. Đối soát khi nạp vào hệ thống đích
+## 9. Reconciling when loading into the destination system
 
-Sau khi tạo các tệp xuất, công việc chưa kết thúc nếu mục tiêu là chuyển dữ liệu sang CSDL/kho dữ liệu khác. Cần kiểm chứng **tệp được nhận, parse đúng và ghi đủ vào đích**.
+Creating export files is not the finish line when loading into another database or data warehouse. Verify that **files are received, parsed accurately, and loaded completely into the target**.
 
-Một quy trình thông dụng:
+A standard workflow:
 
-1. Kiểm tra tên tệp, kích thước byte và SHA-256 của từng phần với manifest.
-2. Đọc/parse định dạng theo **đúng phiên bản schema**: charset, phân cách CSV, escape, NULL, decimal, timezone, thứ tự cột.
-3. Kiểm tra số dòng parse của từng phần; cẩn thận vì một trường CSV có thể chứa dấu xuống dòng bên trong dấu nháy. **Không đếm newline thô thay cho số bản ghi CSV hợp lệ.**
-4. Kiểm tra khóa định danh không trùng giữa các phần; dùng `UNIQUE` ở đích nếu phù hợp.
-5. Đếm hàng đã load và so với manifest, theo phạm vi run; nếu là upsert, **số hàng bị ảnh hưởng** không nhất thiết bằng số hàng mới.
-6. Đối soát tổng hoặc hash logic theo các nhóm khóa/partition để phát hiện lệch giá trị.
-7. Chỉ công bố bảng đích cho người dùng khi tất cả kiểm tra cần thiết đã PASS; có thể nạp vào bảng staging rồi chuyển trạng thái/publish atomically khi DBMS hỗ trợ.
+1. Verify every part's filename, byte size, and SHA-256 against the manifest.
+2. Parse formats using the **exact schema version**: charset, CSV delimiter, quoting, NULLs, decimals, timezones, and column order.
+3. Verify parsed row count per part; be careful because CSV text fields may contain embedded newlines inside quotes. **Never count raw newlines (`wc -l`) instead of valid CSV records.**
+4. Verify no duplicate identifier keys across parts; enforce `UNIQUE` at the destination where appropriate.
+5. Count loaded rows per run and compare against the manifest; for upserts, **affected row count** does not necessarily equal newly inserted rows.
+6. Reconcile sums or logical hashes by key groups/partitions to detect value skew.
+7. Expose the target table to consumers only once all required checks PASS; load into a staging table and swap/publish atomically where the DBMS supports it.
 
-### Ví dụ các lớp kiểm tra
+### Example of verification layers
 
 ~~~text
-Nguồn trong snapshot:
-  source_count  = 2.400.000
-  source_sum    = 18.350.000.000 cents
+Source inside snapshot:
+  source_count  = 2,400,000
+  source_sum    = 18,350,000,000 cents
 
-Manifest cuối:
+Final manifest:
   part_count    = 120
-  sum(part.rows)= 2.400.000
-  part hashes   = SHA-256 từng tệp
+  sum(part.rows)= 2,400,000
+  part hashes   = per-file SHA-256
 
-Hệ thống đích:
+Target system:
   files_verified= 120/120
-  parsed_rows   = 2.400.000
-  distinct_ids  = 2.400.000
-  loaded_rows   = 2.400.000
-  target_sum    = 18.350.000.000 cents
+  parsed_rows   = 2,400,000
+  distinct_ids  = 2,400,000
+  loaded_rows   = 2,400,000
+  target_sum    = 18,350,000,000 cents
 ~~~
 
-Đây là số liệu minh họa. Nếu còn phát sinh phép biến đổi (lọc, làm tròn, chuẩn hóa dữ liệu), phải ghi rõ **quy tắc transform** và kiểm tra một cách có chủ đích, thay vì mong hai tổng luôn giống nhau.
+These are illustrative numbers. If transformations occur (filtering, rounding, normalization), document **transform rules** explicitly and verify intentionally rather than expecting identical sums everywhere.
 
-Ngay cả khi mọi count/sum khớp, bài toán kiểm toán độ chính xác cao có thể yêu cầu hash logic theo hàng/khóa, kiểm tra mẫu và xác nhận toàn vẹn ở tầng lưu trữ.
+Even when all counts and sums match, high-assurance auditing may still require per-row/key logical hashes, sample checks, and storage-level integrity verification.
 
-## 10. Trích xuất song song: tăng throughput nhưng khó đối soát hơn
+## 10. Parallel extraction: higher throughput, harder reconciliation
 
-Nhiều worker có thể xử lý các khoảng khóa riêng:
+Multiple workers can process disjoint key ranges:
 
 ~~~text
 Worker A: [1, 1_000_001)
@@ -721,7 +721,7 @@ Worker B: [1_000_001, 2_000_001)
 Worker C: [2_000_001, 3_000_001)
 ~~~
 
-Với SQL:
+With SQL:
 
 ~~~sql
 SELECT id, status, total_cents
@@ -730,20 +730,20 @@ WHERE id >= ? AND id < ?
 ORDER BY id;
 ~~~
 
-Phân vùng song song có thể giảm thời gian xuất, nhưng cần kiểm chứng:
+Parallel partitioning can cut export time, provided you verify:
 
-- Không có phần trùng hoặc bỏ khoảng; biên `[low, high)` rõ ràng.
-- Mỗi worker xuất toàn bộ hàng thuộc khoảng của mình, ghi count/hash.
-- **Các worker có cùng snapshot hay không?** Mỗi connection thông thường có transaction riêng và có thể thấy nguồn ở những thời điểm khác nhau.
-- Connection pool và DBMS chịu được số truy vấn đồng thời; song song quá nhiều có thể tăng lock, I/O contention và timeout.
-- Checkpoint/manifest chống hai worker cùng nhận một part gây ghi đè.
-- Khi một worker phải retry, nó có thể tái dùng **đúng snapshot/dữ liệu bất biến** hay phải chạy lại cả lượt xuất?
+- Zero overlapping or skipped ranges; `[low, high)` boundaries are exact.
+- Each worker exports every row in its range and records counts/hashes.
+- **Whether workers share the same snapshot.** Normal separate connections run separate transactions and can see the source at different instants.
+- Connection pool and DBMS handle concurrent queries; excessive parallelism raises locking, I/O contention, and timeouts.
+- Checkpoints/manifests prevent two workers from claiming and overwriting the same part.
+- When a worker retries, can it reuse the **exact snapshot/immutable data**, or must the entire run restart?
 
-Nếu đòi hỏi tất cả phần nhất quán tại một thời điểm, đừng chỉ chia khoảng rồi mở nhiều connection `REPEATABLE_READ` độc lập. Hãy dùng cơ chế snapshot chung đúng DBMS hoặc một tập nguồn đã version/frozen.
+When all parts must be consistent at one point in time, do not simply split ranges across independent `REPEATABLE_READ` connections. Use a shared DBMS snapshot mechanism or a versioned/frozen source.
 
-## 11. Truy vấn quy mô lớn: JDBC fetch, timeout và tài nguyên
+## 11. Large-scale queries: JDBC fetch, timeouts, and resources
 
-### `setFetchSize()` là gợi ý
+### `setFetchSize()` is a hint
 
 ~~~java
 try (PreparedStatement ps = conn.prepareStatement(
@@ -752,97 +752,97 @@ try (PreparedStatement ps = conn.prepareStatement(
         + "ORDER BY id LIMIT ?")) {
 
     ps.setFetchSize(1_000);
-    // Thiết lập tham số, executeQuery rồi đọc rs.next().
+    // Bind parameters, executeQuery, and read rs.next().
 }
 ~~~
 
-`Statement.setFetchSize(int)` hướng dẫn driver số hàng nên lấy theo đợt. Nó **không** đặt giới hạn số hàng trả về, không bảo đảm streaming không dùng nhiều RAM và không thay thế phân trang SQL. Ví dụ pgJDBC có yêu cầu cấu hình và transaction nhất định để dùng cursor-based fetching; driver khác có thể buffer toàn bộ kết quả.
+`Statement.setFetchSize(int)` hints how many rows the driver should retrieve per batch. It **does not** cap total returned rows, guarantee low-RAM streaming, or replace SQL pagination. For example, pgJDBC requires specific configuration and transaction state for cursor-based fetching; other drivers may buffer the entire result.
 
-### Kích thước part không chỉ là số hàng
+### Part size is not just row count
 
-Một phần 1.000 hàng có thể rất nhỏ nếu chỉ có ba cột số, nhưng cực lớn nếu có BLOB/CLOB vài MB mỗi hàng. Cần:
+A 1,000-row part is tiny with three numeric columns, yet massive if each row holds multi-megabyte BLOBs/CLOBs. You should:
 
-- Tránh `SELECT *`; chỉ lấy cột thực sự cần.
-- Xử lý LOB bằng `getBinaryStream()`/`getCharacterStream()` khi phù hợp và driver hỗ trợ.
-- Đặt giới hạn số hàng **và** số byte/tệp/tổng tài nguyên.
-- Áp dụng backpressure thay vì nạp nhiều phần vào `List` hoặc hàng đợi vô hạn.
-- Giới hạn số kết nối và số phần chạy song song.
-- Đóng `ResultSet`, `PreparedStatement` và `Connection` bằng `try-with-resources`.
+- Avoid `SELECT *`; project only needed columns.
+- Stream LOBs via `getBinaryStream()`/`getCharacterStream()` when appropriate and supported by the driver.
+- Cap both row count **and** bytes/file size/total resource budgets.
+- Apply backpressure instead of loading many parts into a `List` or unbounded queue.
+- Limit concurrent connections and parallel parts.
+- Close `ResultSet`, `PreparedStatement`, and `Connection` with `try-with-resources`.
 
-### Timeout và cancellation
+### Timeouts and cancellation
 
-`setQueryTimeout(seconds)` giúp yêu cầu giới hạn thời gian thực thi câu SQL; `Statement.cancel()` có thể gửi yêu cầu hủy đang chạy. Tuy nhiên, cancellation và timeout **không bảo đảm rollback hoặc bảo đảm SQL chưa kịp chạy**. Khi lỗi xảy ra, dừng việc công bố phần lỗi, đóng/dọn tài nguyên và xác định transaction còn khả dụng hay không.
+`setQueryTimeout(seconds)` requests a statement execution time limit; `Statement.cancel()` can request canceling an active query. However, cancellation and timeouts **do not guarantee rollback or prove SQL never executed**. On failure, halt publishing the failed part, clean up resources, and check whether the transaction remains usable.
 
-Khi các part là **đọc thuần**, retry truy vấn sau lỗi tương đối dễ hơn so với ghi, nhưng chỉ an toàn về tính nhất quán nếu nguồn/snapshot vẫn đúng. Với kết quả commit không rõ ràng ở công đoạn **ghi checkpoint/đích**, phải dùng idempotency và đối soát trước khi chạy lại.
+When parts are **read-only**, retrying a query after failure is simpler than retrying writes, yet remains consistency-safe only if the source/snapshot stays valid. When commit outcomes are indeterminate during **checkpoint/target writes**, rely on idempotency and reconciliation before retrying.
 
-## 12. Tình huống lỗi và cách phản ứng
+## 12. Failure scenarios and responses
 
-| Sự cố | Sai lầm thường gặp | Cách xử lý |
+| Incident | Common mistake | Proper handling |
 | --- | --- | --- |
-| Nguồn thêm hàng trong lúc xuất | Cứ coi `MAX(id)` là snapshot | Dùng snapshot hoặc tập nguồn bất biến |
-| Nguồn sửa/xóa hàng cũ | Chỉ so count cuối và tưởng nhất quán | Dùng cùng snapshot, hash logic/CDC phù hợp |
-| ID thưa, không liên tục | Tăng cursor đúng bằng pageSize | Lấy ID cuối **thực sự đọc** |
-| Truy vấn `ORDER BY created_at` có giá trị trùng | Cursor chỉ lưu timestamp | Dùng cursor tổng thứ tự `(created_at, id)` |
-| Dùng `LIMIT/OFFSET` với nguồn biến động | Trang bị lệch vị trí | Keyset + snapshot khi cần |
-| Tệp ghi được một nửa | Đặt tên cuối ngay từ đầu | Ghi tệp tạm, kiểm tra rồi publish |
-| Tệp hoàn tất nhưng manifest chưa ghi | Xóa hoặc ghi đè mù | Đối soát tệp orphan với run/checkpoint |
-| Snapshot chết khi xuất dở | Tiếp tục từ `lastId` trên connection mới | Chạy lại hoặc dùng snapshot/frozen data có thể resume |
-| Tổng hàng khớp nhưng có trùng ID | Chỉ kiểm COUNT | Kiểm khóa duy nhất và các biên |
-| Hash tệp đúng nhưng dữ liệu thiếu | Hash được tính từ chính dữ liệu thiếu | Đối soát với nguồn trong cùng snapshot |
-| CSV có dấu xuống dòng trong text | Dùng `wc -l` làm số hàng | Parse đúng theo quy tắc CSV |
-| Tên/giá trị Unicode khác chuẩn hóa | Hash logic không nhất quán | Chuẩn hóa charset/Unicode có version |
-| Worker song song dùng transaction riêng | Tưởng mỗi `REPEATABLE_READ` là cùng snapshot | Kiểm soát snapshot chung theo DBMS |
-| Retry load tạo bản ghi trùng | Không có khóa run/part/row | Khóa `UNIQUE`, upsert/idempotency |
-| Xuất nhiều LOB gây tràn heap | Đếm hàng mà không đếm byte | Stream, giới hạn byte và concurrency |
+| Source inserts rows during export | Treating `MAX(id)` as a snapshot | Use a snapshot or immutable source |
+| Source updates/deletes older rows | Comparing only final counts and assuming consistency | Use a shared snapshot, logical hashes/CDC as needed |
+| Sparse, non-contiguous IDs | Advancing cursor by `pageSize` | Advance by last ID **actually read** |
+| `ORDER BY created_at` with tied timestamps | Storing only timestamp in cursor | Use total-order composite cursor `(created_at, id)` |
+| Using `LIMIT/OFFSET` on a mutating source | Pages drift out of alignment | Keyset + snapshot when required |
+| File half-written | Writing directly to final filename | Write temp file, verify, then publish |
+| File complete but manifest missing | Blindly deleting or overwriting | Reconcile orphan files against run/checkpoints |
+| Snapshot dies mid-export | Resuming from `lastId` on a new connection | Rerun or use resumable snapshot/frozen data |
+| Row counts match yet IDs repeat | Checking COUNT only | Verify unique keys and boundaries |
+| File hash passes yet data is missing | Hash computed over already-incomplete data | Reconcile against source inside the same snapshot |
+| CSV text contains embedded newlines | Counting rows with `wc -l` | Parse per strict CSV quoting rules |
+| Unicode names/text normalized differently | Inconsistent logical hashes | Standardize versioned charset/Unicode normalization |
+| Parallel workers use separate transactions | Assuming independent `REPEATABLE_READ` shares one snapshot | Coordinate shared snapshot per DBMS |
+| Load retry creates duplicate rows | Missing run/part/row keys | Enforce `UNIQUE` keys, idempotent upsert |
+| Large LOBs cause heap OOM | Counting rows without counting bytes | Stream, bound byte sizes and concurrency |
 
-## 13. Bài tập tình huống
+## 13. Case-study exercises
 
-**Tình huống A.** Lần xuất gồm hai phần. Part 1 chứa ID `1..100`. Trước khi lấy part 2, một hàng mới được chèn với ID `50`. Dùng `WHERE id > 100` có lấy hàng mới đó không? Có bảo đảm đủ dữ liệu ở thời điểm cuối không?
+**Case A.** An export has two parts. Part 1 holds IDs `1..100`. Before fetching part 2, a new row is inserted with ID `50`. Does `WHERE id > 100` capture that new row? Does it guarantee completeness against the end-state?
 
-**Đáp án:** Không lấy hàng mới `id=50`. Keyset tránh lấy lại ID đã đi qua nhưng không đảm bảo tính đầy đủ theo trạng thái cuối nếu nguồn cho phép chèn ID nhỏ hơn cursor. Cần xác định snapshot/mốc nghiệp vụ.
+**Answer:** No, it misses the new row `id=50`. Keyset avoids re-reading passed IDs, yet does not guarantee end-state completeness if the source permits inserting IDs below the cursor. Define business snapshot/watermark rules.
 
-**Tình huống B.** Đếm nguồn và đích đều là 50.000, nhưng đích thiếu `id=700` và chứa hai dòng `id=701`. Tổng count có phát hiện không?
+**Case B.** Both source and target counts equal 50,000, yet the target is missing `id=700` and contains two rows for `id=701`. Will total count catch this?
 
-**Đáp án:** Không. Cần kiểm tra khóa duy nhất và đối soát tập ID, cùng các điều kiện phân vùng.
+**Answer:** No. Check unique keys, reconcile ID sets, and verify partition boundaries.
 
-**Tình huống C.** Bạn lấy `MAX(id)` ở đầu export, đặt `upperId`, rồi nguồn cập nhật `status` của hàng có ID nhỏ hơn mốc. `upperId` có ngăn thay đổi đó xuất hiện trong phần sau không?
+**Case C.** You capture `MAX(id)` at export start as `upperId`, then the source updates `status` on a row with an ID below `upperId`. Does `upperId` prevent that change from appearing in later parts?
 
-**Đáp án:** Không. `MAX(id)` chỉ ràng buộc miền ID, không đóng băng giá trị của hàng. Cần snapshot hoặc dữ liệu version/frozen.
+**Answer:** No. `MAX(id)` only fences the ID range; it does not freeze row values. Use snapshots or versioned/frozen data.
 
-**Tình huống D.** Ba worker dùng ba connection riêng, mỗi worker đặt `TRANSACTION_REPEATABLE_READ`. Có chắc cả ba nhìn cùng snapshot không?
+**Case D.** Three workers use three separate connections, each set to `TRANSACTION_REPEATABLE_READ`. Are all three guaranteed to see the exact same snapshot?
 
-**Đáp án:** Không. Mỗi transaction có thể bắt đầu snapshot ở thời điểm khác. Cần cơ chế snapshot chung của DBMS hoặc nguồn đã đóng băng.
+**Answer:** No. Each transaction may establish its snapshot at a different moment. Use a DBMS shared-snapshot mechanism or a frozen source.
 
-**Tình huống E.** Tệp phần có SHA-256 khớp manifest nhưng khi đọc sang hệ đích có ít bản ghi hơn. Những nguyên nhân nào cần kiểm tra?
+**Case E.** A part file's SHA-256 matches the manifest, yet loading into the target yields fewer records. Which causes should you check?
 
-**Đáp án:** Kiểm tra trình parse CSV/encoding, schema, lỗi nạp/upsert, bản ghi bị lọc/trùng khóa, và đối soát count nguồn cùng snapshot. Hash file không chứng minh parser/load giữ đủ hàng.
+**Answer:** Check CSV parser/encoding, schema mapping, load/upsert errors, filtered/duplicate-key drops, and source count inside the snapshot. A file hash does not prove the parser/loader kept every row.
 
-**Tình huống F.** Chương trình chết sau khi đã rename `part-00008.csv` nhưng trước khi ghi checkpoint. Có cần ghi lại ngay tệp này không?
+**Case F.** The process crashes right after renaming `part-00008.csv` and before saving the checkpoint. Should it immediately rewrite that file?
 
-**Đáp án:** Không tự động. Kiểm tra run ID, sự tồn tại, kích thước và checksum của part. Nếu nguồn snapshot cũ không còn truy cập được, phải cân nhắc chạy lại toàn run thay vì ghép với dữ liệu mới.
+**Answer:** Not automatically. Check run ID, existence, byte size, and checksum of the part. If the original source snapshot is no longer accessible, consider rerunning the whole run rather than mixing with newer data.
 
-**Tình huống G.** Trong một lần xuất, `id` là `5, 7, 11, 20`. Với pageSize=2, sau phần đầu cursor tiếp theo phải là bao nhiêu?
+**Case G.** In one export, `id` values are `5, 7, 11, 20`. With `pageSize=2`, what must the next cursor be after part 1?
 
-**Đáp án:** `lastId=7` (ID cuối thực sự xuất), không phải `0+2` hoặc `5+2` theo phép cộng pageSize. Phần hai dùng `WHERE id > 7`.
+**Answer:** `lastId=7` (the last ID actually exported), not `0+2` or `5+2` by adding pageSize. Part 2 queries `WHERE id > 7`.
 
-**Tình huống H.** Một cột có văn bản chứa ký tự xuống dòng bên trong dấu nháy CSV. Đếm ký tự newline có cho số bản ghi chính xác không?
+**Case H.** A text column contains a newline inside double-quoted CSV. Will counting newline characters give the accurate record count?
 
-**Đáp án:** Không. Phải parse CSV theo quy tắc escape/quoting. Nên lưu `rows` từ quá trình tạo phần và kiểm tra lại bằng parser ở đích.
+**Answer:** No. Parse CSV according to escaping/quoting rules. Record `rows` while generating the part and re-verify with a proper parser at the destination.
 
-**Tình huống I.** Nguồn có 10 triệu hàng, `COUNT(*)` mỗi lần chạy rất tốn tài nguyên. Có thể bỏ hoàn toàn đối soát rồi vẫn tuyên bố “exactly once” không?
+**Case I.** The source has 10 million rows, and running `COUNT(*)` every run is very expensive. Can we drop reconciliation entirely and still claim "exactly once"?
 
-**Đáp án:** Không. Có thể thay chiến lược kiểm tra bằng phân vùng bất biến, manifest, kiểm khóa, hash logic, hoặc thống kê/kiểm tra theo nguồn phù hợp, nhưng phải mô tả rõ bằng chứng và mức bảo đảm; thiếu phép chứng minh thì không nên tuyên bố tuyệt đối.
+**Answer:** No. You can substitute immutable partitions, manifests, key checks, logical hashes, or suitable source checks, while documenting exact evidence and guarantees; without verification evidence, never claim absolute guarantees.
 
-**Tình huống J.** Sau khi xuất 100 phần, cần tải lại phần 40 sang đích nhưng không muốn tạo trùng. Cần dữ liệu gì?
+**Case J.** After exporting 100 parts, you need to reload part 40 into the target without creating duplicates. What metadata is needed?
 
-**Đáp án:** Định danh `run_id + part_id`, checksum, khóa dòng duy nhất, trạng thái phần đã load và thao tác idempotent/transaction phù hợp ở đích. Chỉ retry khi biết phần nào đã hoàn tất.
+**Answer:** `run_id + part_id` identity, checksum, unique row keys, loaded-part status, and idempotent operations/transactions at the target. Only retry once you know which parts completed.
 
-## Ghi nhớ
+## Takeaways
 
-- **Đối soát trích xuất nhiều phần phải kiểm tra đầy đủ, không trùng, nhất quán và toàn vẹn nội dung**, không chỉ kiểm tra mọi file đã tồn tại.
-- **Keyset pagination + khóa duy nhất ổn định** giảm nguy cơ trùng/thiếu do vị trí, nhưng **không tự tạo snapshot**. `MAX(id)` là fence theo ID, không ngăn sửa/xóa/chèn ID cũ.
-- **Nếu cần cùng một trạng thái nguồn**, giữ nhiều câu `SELECT` trong snapshot có ngữ nghĩa đã kiểm chứng của DBMS, hoặc xuất từ nguồn bất biến/versioned; các connection độc lập không mặc định chia sẻ snapshot.
-- **Manifest là bằng chứng đối soát và khôi phục:** mỗi phần cần biên khóa, số hàng, kích thước, checksum, trạng thái và thông tin phiên bản/snapshot.
-- **So sánh số hàng, kiểm khóa không trùng và hash nội dung** bổ trợ cho nhau. Hash file chứng minh byte tệp, còn hash logic và quy tắc canonicalization mới giúp so dữ liệu xuyên định dạng.
-- **File I/O và checkpoint không tham gia transaction JDBC của nguồn**. Ghi tệp tạm, publish có kiểm soát, lưu checkpoint bền vững rồi chỉ công bố manifest `COMPLETE` sau khi verify.
-- **Đừng resume bằng connection mới như thể snapshot cũ vẫn tồn tại.** Khi lỗi giữa lượt xuất, cần chạy lại hoặc dùng dữ liệu/snapshot có thể phục hồi một cách xác minh được.
+- **Reconciling multi-part extractions must verify completeness, uniqueness, consistency, and content integrity**, not merely that all files exist.
+- **Keyset pagination + a stable unique key** lowers positional duplicate/gap risks, yet **does not create a snapshot by itself**. `MAX(id)` is an ID fence, not protection against updates, deletes, or lower-ID inserts.
+- **When a single source state is required**, keep multiple `SELECT` statements inside a snapshot with verified DBMS semantics, or extract from an immutable/versioned source; independent connections do not share snapshots by default.
+- **Manifests provide reconciliation and recovery proof:** every part needs key bounds, row count, byte size, checksum, status, and version/snapshot metadata.
+- **Row-count comparisons, uniqueness checks, and content hashes** complement one another. File hashes verify file bytes, whereas canonical logical hashes compare data across formats.
+- **File I/O and checkpoints live outside the source JDBC transaction.** Write temp files, publish safely, save durable checkpoints, and mark a manifest `COMPLETE` only after verification passes.
+- **Never resume on a new connection as though the old snapshot still exists.** On mid-export failure, rerun or recover using a verifiably consistent snapshot/dataset.

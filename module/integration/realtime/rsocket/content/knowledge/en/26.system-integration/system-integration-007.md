@@ -1,44 +1,44 @@
-# Giới thiệu inbound gateway và outbound gateway của Spring Integration
+# Introduction to Spring Integration Inbound and Outbound Gateways
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Integration dùng message channel để kết nối các thành phần trong ứng dụng. Khi một hệ thống bên ngoài cần gọi vào luồng xử lý nội bộ và nhận kết quả, ta dùng **inbound gateway**. Khi ứng dụng cần gửi request tới một hệ thống bên ngoài và chờ kết quả, ta dùng **outbound gateway**.
+Spring Integration uses message channels to connect components inside an application. When an external system needs to call into an internal processing flow and receive a result, you use an **inbound gateway**. When the application needs to send a request to an external system and wait for a result, you use an **outbound gateway**.
 
-Với RSocket, Spring Integration cung cấp `RSocketInboundGateway` và `RSocketOutboundGateway`. Hai endpoint này nối RSocket request/reply với message flow của Spring Integration.
+For RSocket, Spring Integration provides `RSocketInboundGateway` and `RSocketOutboundGateway`. These two endpoints connect RSocket request/reply interactions with Spring Integration message flows.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt inbound gateway và outbound gateway theo hướng request.
-- Phân biệt gateway với inbound/outbound channel adapter.
-- Hiểu message, channel, request channel và reply channel.
-- Cấu hình RSocket inbound gateway để nhận request từ client.
-- Cấu hình RSocket outbound gateway để gọi một RSocket service khác.
-- Chọn RSocket interaction model phù hợp với luồng xử lý.
-- Quản lý kiểu payload, metadata, timeout và lỗi trong flow.
-- Biết khi nào nên dùng gateway và khi nào chỉ cần một chiều.
+- Distinguish an inbound gateway from an outbound gateway by request direction.
+- Distinguish gateways from inbound/outbound channel adapters.
+- Understand messages, channels, request channels, and reply channels.
+- Configure an RSocket inbound gateway to receive requests from clients.
+- Configure an RSocket outbound gateway to call another RSocket service.
+- Choose the RSocket interaction model matching a processing flow.
+- Manage payload types, metadata, timeouts, and errors in a flow.
+- Know when to use a gateway and when one-way messaging suffices.
 
-## Gateway nằm ở đâu trong kiến trúc Spring Integration?
+## Where Does a Gateway Sit in Spring Integration Architecture?
 
-Spring Integration cung cấp mô hình message-driven để kết nối hệ thống. Một message thường có payload và headers. Message được gửi qua channel để chuyển từ endpoint này tới endpoint khác.
+Spring Integration provides a message-driven model for connecting systems. A message typically has a payload and headers. Messages travel through channels from one endpoint to another.
 
-Gateway là biên giao tiếp request/reply giữa một hệ thống bên ngoài và message flow của ứng dụng. Nó chuyển request thành message nội bộ, rồi chuyển reply của flow trở lại bên gọi.
+A gateway is the request/reply communication boundary between an external system and an application's message flow. It turns incoming requests into internal messages, and turns flow replies back to the caller.
 
 ~~~mermaid
 flowchart LR
-    E[Hệ thống bên ngoài] <-->|Request / Reply| G[Gateway]
+    E[External system] <-->|Request / Reply| G[Gateway]
     G <-->|Message| C[Message Channel]
     C --> H[Service Activator / Transformer]
     H --> C
 ~~~
 
-Với RSocket, message channel vẫn là cơ chế điều phối bên trong ứng dụng; RSocket là giao thức ở biên giao tiếp. Gateway kết hợp hai mô hình để hệ thống có thể xử lý request theo các bước độc lập, dễ thêm transformer, filter, router hoặc service activator.
+With RSocket, message channels remain the internal coordination mechanism inside the application; RSocket is the protocol at the communication boundary. Gateways bridge the two models so the system can process requests in independent steps, making it easy to add transformers, filters, routers, or service activators.
 
-## Inbound gateway và outbound gateway khác nhau thế nào?
+## How Do Inbound Gateways and Outbound Gateways Differ?
 
-Tên inbound/outbound được nhìn từ phía ứng dụng Spring Integration:
+The inbound/outbound names are viewed from the perspective of the Spring Integration application:
 
-- **Inbound gateway:** request bắt đầu từ hệ thống bên ngoài và đi vào ứng dụng. Ứng dụng xử lý rồi trả reply về hệ thống gọi.
-- **Outbound gateway:** request bắt đầu từ ứng dụng và được gửi tới hệ thống bên ngoài. Kết quả bên ngoài được đưa trở lại message flow.
+- **Inbound gateway:** requests originate from an external system and enter the application. The application processes them and returns replies to the calling system.
+- **Outbound gateway:** requests originate from the application and are sent to an external system. External results are brought back into the message flow.
 
 ~~~mermaid
 flowchart TB
@@ -60,61 +60,61 @@ flowchart TB
     end
 ~~~
 
-| Tiêu chí | Inbound gateway | Outbound gateway |
+| Criterion | Inbound gateway | Outbound gateway |
 |---|---|---|
-| Nơi khởi tạo request | Client/hệ thống bên ngoài | Ứng dụng Spring Integration |
-| Hướng đi | Bên ngoài → ứng dụng | Ứng dụng → bên ngoài |
-| Vai trò | Expose một flow nội bộ qua endpoint | Gọi dịch vụ ngoài từ flow nội bộ |
-| Kết quả | Reply được gửi lại requester | Reply được đưa vào channel tiếp theo |
+| Request origin | External client/system | Spring Integration application |
+| Direction | External → application | Application → external |
+| Role | Exposes an internal flow as an endpoint | Calls an external service from an internal flow |
+| Outcome | Reply is sent back to the requester | Reply is placed onto the next channel |
 | RSocket component | `RSocketInboundGateway` | `RSocketOutboundGateway` |
 
-Ví dụ:
+Examples:
 
-- Một thiết bị gửi `inventory.lookup` qua RSocket. Inbound gateway nhận request, chuyển vào flow kiểm tra tồn kho và trả kết quả.
-- Một flow xử lý đơn hàng cần hỏi service định giá từ xa. Outbound gateway gửi `pricing.quote` qua RSocket, nhận báo giá và đưa nó về flow xử lý đơn hàng.
+- A device sends `inventory.lookup` over RSocket. An inbound gateway receives the request, routes it into the inventory-checking flow, and returns the result.
+- An order-processing flow needs to query a remote pricing service. An outbound gateway sends `pricing.quote` over RSocket, receives the quote, and feeds it back into the order-processing flow.
 
-## Gateway khác channel adapter như thế nào?
+## How Does a Gateway Differ from a Channel Adapter?
 
-Gateway và channel adapter đều là integration endpoint, nhưng hợp đồng trao đổi khác nhau.
+Gateways and channel adapters are both integration endpoints, yet their exchange contracts differ.
 
-| Endpoint | Chiều giao tiếp | Có reply nghiệp vụ trong cùng tương tác? | Ví dụ |
+| Endpoint | Communication direction | Business reply in same interaction? | Example |
 |---|---|---|---|
-| Inbound channel adapter | Hệ thống ngoài → ứng dụng | Không | Nhận telemetry một chiều |
-| Outbound channel adapter | Ứng dụng → hệ thống ngoài | Không | Phát event một chiều |
-| Inbound gateway | Hệ thống ngoài → ứng dụng | Có | Client hỏi trạng thái thiết bị và nhận kết quả |
-| Outbound gateway | Ứng dụng → hệ thống ngoài | Có | Flow gọi service định giá và nhận quote |
+| Inbound channel adapter | External system → application | No | Receiving one-way telemetry |
+| Outbound channel adapter | Application → external system | No | Emitting a one-way event |
+| Inbound gateway | External system → application | Yes | Client queries device status and gets result |
+| Outbound gateway | Application → external system | Yes | Flow calls pricing service and receives quote |
 
-Nếu không cần reply, channel adapter thường diễn đạt đúng mục đích hơn. Nếu bên gọi cần kết quả hoặc cần giữ request/reply correlation, gateway là lựa chọn phù hợp.
+If no reply is needed, a channel adapter usually expresses intent better. If the caller needs a result or request/reply correlation must be preserved, a gateway is the right choice.
 
-Trong Spring Integration, `RSocketInboundGateway` có thể nhận các interaction model khác nhau. Với fire-and-forget, nó gửi message vào flow một chiều. Với interaction có response, gateway liên kết reply của flow với response RSocket.
+In Spring Integration, `RSocketInboundGateway` can accept different interaction models. For fire-and-forget, it sends the message one-way into the flow. For interactions with responses, the gateway correlates the flow's reply with the RSocket response.
 
-## Các thành phần trong một message flow
+## Components in a Message Flow
 
-Một flow đơn giản có thể gồm:
+A simple flow can consist of:
 
-- **Message:** payload cùng headers, ví dụ `InventoryRequest` và correlation ID.
-- **MessageChannel:** đường truyền message giữa các endpoint.
-- **Gateway:** điểm vào hoặc điểm gọi ra của hệ thống.
-- **Transformer:** chuyển payload từ kiểu này sang kiểu khác.
-- **Filter:** quyết định message có được đi tiếp hay không.
-- **Router:** chọn channel đích theo nội dung hoặc header.
-- **Service Activator:** gọi một method hoặc service nghiệp vụ.
-- **Reply channel:** nơi nhận kết quả của một endpoint request/reply.
+- **Message:** payload plus headers, such as `InventoryRequest` and correlation ID.
+- **MessageChannel:** path carrying messages between endpoints.
+- **Gateway:** entry or outbound call point of the system.
+- **Transformer:** converts a payload from one type to another.
+- **Filter:** decides whether a message continues forward.
+- **Router:** selects a target channel based on content or headers.
+- **Service Activator:** invokes a business method or service.
+- **Reply channel:** where the result of a request/reply endpoint arrives.
 
-Một số channel thường gặp:
+Common channels:
 
-| Channel | Đặc điểm | Khi dùng |
+| Channel | Characteristics | When to use |
 |---|---|---|
-| `DirectChannel` | Gọi subscriber trên luồng gửi; thường dùng để nối các bước trực tiếp | Flow đơn giản, xử lý đồng bộ |
-| `ExecutorChannel` | Chuyển xử lý sang executor | Tách luồng xử lý, cần cấu hình executor |
-| `QueueChannel` | Giữ message trong queue để consumer nhận sau | Buffer và tách producer/consumer |
-| `FluxMessageChannel` | Channel reactive, hỗ trợ Publisher và demand | Luồng dữ liệu reactive, RSocket stream/channel |
+| `DirectChannel` | Invokes subscriber on the sender thread; commonly links direct steps | Simple flows, synchronous handling |
+| `ExecutorChannel` | Offloads processing to an executor | Decoupling execution threads; requires configuring an executor |
+| `QueueChannel` | Holds messages in a queue for later consumption | Buffering and decoupling producers/consumers |
+| `FluxMessageChannel` | Reactive channel supporting Publisher and demand | Reactive data streams, RSocket streams/channels |
 
-Chọn channel theo yêu cầu concurrency và backpressure. Một `DirectChannel` không tự biến lời gọi blocking thành non-blocking. Nếu handler thực hiện I/O blocking, cần thiết kế scheduler hoặc executor phù hợp.
+Choose channels based on concurrency and backpressure requirements. A `DirectChannel` does not automatically turn blocking calls into non-blocking ones. If handlers perform blocking I/O, design an appropriate scheduler or executor.
 
-## Thêm Spring Integration RSocket dependency
+## Adding the Spring Integration RSocket Dependency
 
-Module RSocket của Spring Integration được cung cấp qua artifact `spring-integration-rsocket`.
+Spring Integration's RSocket module is provided via the `spring-integration-rsocket` artifact.
 
 Maven:
 
@@ -131,19 +131,19 @@ Gradle:
 implementation("org.springframework.integration:spring-integration-rsocket")
 ~~~
 
-Để không tự khóa một phiên bản có thể xung đột với Spring Boot, hãy dùng dependency management của Spring Boot hoặc import Spring Integration BOM. Nếu quản lý phiên bản độc lập, phải chọn release Spring Integration tương thích với Spring Framework, Reactor và RSocket của ứng dụng.
+To avoid locking a version that conflicts with Spring Boot, use Spring Boot dependency management or import the Spring Integration BOM. If managing versions independently, choose a Spring Integration release compatible with the application's Spring Framework, Reactor, and RSocket versions.
 
-Module này cung cấp các thành phần như:
+This module provides components such as:
 
-- `ServerRSocketConnector`: mở RSocket server listener và đăng ký inbound endpoint.
-- `ClientRSocketConnector`: quản lý kết nối/requester tới RSocket server.
-- `RSocketInboundGateway`: chuyển RSocket request thành message flow.
-- `RSocketOutboundGateway`: gửi request từ message flow tới RSocket peer.
-- `RSocketStrategies`: codec và chiến lược chuyển đổi payload/metadata.
+- `ServerRSocketConnector`: starts an RSocket server listener and registers inbound endpoints.
+- `ClientRSocketConnector`: manages connections/requesters to an RSocket server.
+- `RSocketInboundGateway`: bridges RSocket requests into message flows.
+- `RSocketOutboundGateway`: sends requests from message flows to an RSocket peer.
+- `RSocketStrategies`: codecs and payload/metadata conversion strategies.
 
-## Inbound gateway: nhận request từ RSocket client
+## Inbound Gateway: Receiving Requests from RSocket Clients
 
-Giả sử một service quản lý tồn kho cần expose route `inventory.lookup`. RSocket client gửi request tới route này. Ở phía Spring Integration, inbound gateway nhận request và chuyển payload vào flow nội bộ.
+Suppose an inventory service needs to expose route `inventory.lookup`. An RSocket client sends a request to this route. On the Spring Integration side, the inbound gateway receives the request and forwards the payload into the internal flow.
 
 ~~~mermaid
 sequenceDiagram
@@ -153,15 +153,15 @@ sequenceDiagram
     participant S as Inventory service
     C->>G: REQUEST_RESPONSE route=inventory.lookup
     G->>Q: Message<InventoryRequest>
-    Q->>S: Gọi nghiệp vụ
+    Q->>S: Invoke business logic
     S-->>Q: InventoryView
     Q-->>G: Reply message
     G-->>C: RSocket response
 ~~~
 
-### Cấu hình connector phía server
+### Configuring the Server Connector
 
-Ví dụ mở một RSocket server listener:
+Example starting an RSocket server listener:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -178,11 +178,11 @@ class RSocketServerConfiguration {
 }
 ~~~
 
-Connector quản lý RSocket server và tự phát hiện các inbound RSocket endpoint trong application context. Trong môi trường triển khai, chọn địa chỉ bind, port, TLS và security policy theo network topology. Ví dụ trên chỉ minh họa listener TCP cơ bản.
+The connector manages the RSocket server and auto-detects inbound RSocket endpoints in the application context. In deployment environments, select bind address, port, TLS, and security policies according to network topology. The example above illustrates only a basic TCP listener.
 
-### Khai báo inbound gateway bằng Java DSL
+### Declaring an Inbound Gateway with Java DSL
 
-Ví dụ flow xử lý một request-response:
+Example flow handling a request-response:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -205,19 +205,19 @@ IntegrationFlow inventoryInboundFlow(InventoryService inventoryService) {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `RSockets.inboundGateway(...)` tạo endpoint nhận request theo path.
-- `interactionModels(...)` giới hạn loại RSocket interaction được endpoint chấp nhận.
-- Gateway chuyển request vào message flow. Payload đầu vào của RSocket Integration được biểu diễn dưới dạng reactive publisher.
-- `transform(...)` lấy request đầu tiên, gọi service và tạo Mono reply.
-- Reply được gateway gửi trở lại RSocket client.
+- `RSockets.inboundGateway(...)` creates an endpoint receiving requests at the path.
+- `interactionModels(...)` restricts which RSocket interaction types the endpoint accepts.
+- The gateway forwards the request into the message flow. RSocket Integration represents inbound payloads as a reactive publisher.
+- `transform(...)` takes the first request, calls the service, and produces a Mono reply.
+- The gateway sends the reply back to the RSocket client.
 
-RSocket inbound gateway hỗ trợ nhiều interaction model. Nếu không cấu hình giới hạn, endpoint có thể hỗ trợ các model mà implementation cho phép. Hãy chỉ bật loại interaction mà flow thực sự xử lý đúng.
+RSocket inbound gateways support multiple interaction models. Without explicit restriction, an endpoint may support whichever models the implementation permits. Enable only the interaction types that the flow actually handles properly.
 
-### Cấu hình bằng bean RSocketInboundGateway
+### Configuring with an RSocketInboundGateway Bean
 
-Có thể khai báo endpoint và channel tường minh:
+You can declare the endpoint and channel explicitly:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -239,19 +239,19 @@ RSocketInboundGateway inventoryInboundGateway() {
 }
 ~~~
 
-Một transformer hoặc service activator đăng ký trên channel sẽ xử lý message. Khi cần request/reply, downstream flow phải tạo reply đúng cách để gateway gửi lại requester. Cấu hình connector có thể tự phát hiện endpoint; cũng có thể gắn connector trực tiếp vào gateway để đăng ký tường minh.
+A transformer or service activator subscribed to the channel processes the message. When request/reply is needed, the downstream flow must produce a reply properly so the gateway sends it back to the requester. Connector configuration can auto-detect endpoints, or you can bind the connector directly to the gateway for explicit registration.
 
-### Payload và kiểu dữ liệu inbound
+### Inbound Payloads and Data Types
 
-Inbound gateway nhận dữ liệu RSocket rồi dùng `RSocketStrategies` để decode payload. Có thể cấu hình request element type hoặc cung cấp strategies có decoder tương ứng.
+The inbound gateway receives RSocket data and uses `RSocketStrategies` to decode the payload. You can configure a request element type or supply strategies with the matching decoders.
 
-Nếu không cấu hình kiểu đích, việc chuyển đổi mặc định phụ thuộc content type: dữ liệu text có thể được decode thành String; các nội dung khác thường được giữ ở dạng byte array. Với DTO nghiệp vụ, hãy đăng ký codec phù hợp và bảo đảm client gửi MIME type tương ứng.
+If no target type is configured, default conversion depends on content type: text data may decode as String; other content is typically kept as a byte array. For business DTOs, register appropriate codecs and ensure clients send the matching MIME type.
 
-Với publisher đầu vào, mỗi phần tử có thể được decode riêng. Tùy yêu cầu, `decodeFluxAsUnit` có thể thay đổi cách gateway xử lý toàn bộ Flux. Đừng giả định một stream nhiều phần tử luôn được gom thành một object duy nhất.
+For inbound publishers, each element can be decoded individually. Depending on requirements, `decodeFluxAsUnit` can change how the gateway handles the entire Flux. Never assume a multi-element stream is automatically collapsed into a single object.
 
-## Outbound gateway: gọi RSocket service từ message flow
+## Outbound Gateway: Calling an RSocket Service from a Message Flow
 
-Giả sử flow đơn hàng cần hỏi service định giá ở host `pricing-service`, port 7000, route `pricing.quote`. Outbound gateway lấy message từ request channel, gửi request qua RSocket và đưa response trở lại flow.
+Suppose an order flow needs to query a pricing service at host `pricing-service`, port 7000, route `pricing.quote`. The outbound gateway takes messages from a request channel, sends requests over RSocket, and returns responses to the flow.
 
 ~~~mermaid
 sequenceDiagram
@@ -265,10 +265,10 @@ sequenceDiagram
     G->>R: REQUEST_RESPONSE route=pricing.quote
     R-->>G: QuoteResponse
     G-->>P: Reply message
-    P-->>F: Tiếp tục xử lý đơn hàng
+    P-->>F: Continue order processing
 ~~~
 
-### Cấu hình client connector
+### Configuring the Client Connector
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -285,9 +285,9 @@ class PricingRSocketClientConfiguration {
 }
 ~~~
 
-`ClientRSocketConnector` giữ requester được tạo từ RSocket connection tới service đích. Connector được tái sử dụng bởi outbound gateway thay vì tự mở một connection mới cho từng message.
+`ClientRSocketConnector` holds the requester built from the RSocket connection to the target service. The connector is reused by the outbound gateway instead of opening a new connection per message.
 
-### Khai báo outbound gateway bằng Java DSL
+### Declaring an Outbound Gateway with Java DSL
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -311,30 +311,30 @@ IntegrationFlow pricingOutboundFlow(
 }
 ~~~
 
-Các phần cấu hình:
+Configuration parts:
 
-- Route `/pricing.quote` xác định endpoint trên remote RSocket service.
-- `requestResponse` chọn interaction model một request, một response.
-- `expectedResponseType(QuoteResponse.class)` chỉ định kiểu decode response.
-- `clientRSocketConnector(...)` cung cấp kết nối tới peer.
-- Reply được gửi tới channel tiếp theo của flow.
+- Route `/pricing.quote` identifies the endpoint on the remote RSocket service.
+- `requestResponse` selects the one-request, one-response interaction model.
+- `expectedResponseType(QuoteResponse.class)` specifies the response decoding type.
+- `clientRSocketConnector(...)` provides the connection to the peer.
+- The reply is sent to the next channel in the flow.
 
-Nếu route thay đổi theo message, outbound gateway hỗ trợ route expression dựa trên payload hoặc headers. Chỉ dùng route động khi có hợp đồng rõ ràng và kiểm soát giá trị đầu vào; không để dữ liệu tùy ý của client quyết định route nội bộ mà không có authorization.
+If the route varies per message, the outbound gateway supports a route expression evaluated against payload or headers. Use dynamic routes only with a clear contract and input validation; never let untrusted client input dictate internal routes without authorization.
 
-## Chọn RSocket interaction model cho gateway
+## Choosing the RSocket Interaction Model for a Gateway
 
-Gateway là khái niệm request/reply ở mức tích hợp, nhưng RSocket có nhiều interaction model. Cần chọn kiểu phù hợp với dữ liệu đầu vào và phản hồi.
+A gateway is a request/reply concept at the integration level, while RSocket has multiple interaction models. Pick the model matching the input data and response.
 
-| RSocket model | Hành vi | Cách dùng với gateway |
+| RSocket model | Behavior | How it is used with a gateway |
 |---|---|---|
-| Request-response | Một request, tối đa một response | Phổ biến nhất cho gateway hỏi dịch vụ và nhận kết quả |
-| Fire-and-forget | Một request, không có response nghiệp vụ | Inbound flow nhận thông điệp một chiều; outbound gateway không có kết quả nghiệp vụ |
-| Request-stream | Một request mở ra nhiều response | Dùng khi flow cần nhận dữ liệu liên tục |
-| Request-channel | Luồng request và luồng response hai chiều | Dùng khi cả hai bên trao đổi nhiều payload |
+| Request-response | One request, at most one response | Most common for gateways querying a service and receiving a result |
+| Fire-and-forget | One request, no business response | Inbound flow receives one-way messages; outbound gateway has no business result |
+| Request-stream | One request opens many responses | Used when the flow needs continuous data |
+| Request-channel | Bidirectional request and response streams | Used when both sides exchange multiple payloads |
 
-Outbound gateway mặc định dùng request-response. Khi chọn interaction model khác, hãy khai báo rõ để tránh hiểu nhầm hợp đồng.
+The outbound gateway defaults to request-response. When choosing another interaction model, declare it explicitly to prevent contract misunderstandings.
 
-Ví dụ outbound request-stream:
+Outbound request-stream example:
 
 ~~~java
 .handle(RSockets.outboundGateway("/prices.watch")
@@ -343,13 +343,13 @@ Ví dụ outbound request-stream:
     .clientRSocketConnector(marketDataConnector))
 ~~~
 
-Với request-channel, payload message cần là Publisher và nên khai báo kiểu phần tử publisher để encoder chọn đúng codec. Gateway hỗ trợ `publisherElementType` hoặc expression tương ứng.
+For request-channel, the message payload must be a Publisher, and you should declare the publisher element type so the encoder picks the right codec. The gateway supports `publisherElementType` or a corresponding expression.
 
-### Lưu ý về reply Flux của outbound gateway
+### Note on Outbound Gateway Flux Replies
 
-`RSocketOutboundGateway` là asynchronous. Payload reply được bọc trong Mono để giữ request scope. Với request-stream hoặc request-channel, Flux response nằm bên trong Mono reply. Downstream cần tiêu thụ publisher đúng cách.
+`RSocketOutboundGateway` is asynchronous. Reply payloads are wrapped inside a Mono to preserve request scope. For request-stream or request-channel, the response Flux sits inside the reply Mono. Downstream must consume the publisher properly.
 
-Nếu flow cần flatten response thành từng message, có thể dùng `FluxMessageChannel` và một service activator passthrough:
+If the flow needs to flatten the response into individual messages, you can use a `FluxMessageChannel` and a passthrough service activator:
 
 ~~~java
 @ServiceActivator(
@@ -361,21 +361,21 @@ Flux<?> flattenResponse(Flux<?> payload) {
 }
 ~~~
 
-Không tự gọi `subscribe()` ở giữa flow nếu không quản lý rõ vòng đời. Hãy để channel và reactive pipeline điều phối demand, cancellation và lỗi.
+Do not call `subscribe()` manually mid-flow without explicit lifecycle management. Let channels and the reactive pipeline coordinate demand, cancellation, and errors.
 
-## Khi nào gateway chỉ là một chiều?
+## When Is a Gateway Effectively One-Way?
 
-Gateway thường được dùng cho request/reply. Tuy nhiên, RSocket inbound gateway cũng nhận fire-and-forget. Với model này, gateway gửi message vào output channel mà không chờ reply nghiệp vụ.
+Gateways are normally used for request/reply. However, an RSocket inbound gateway also accepts fire-and-forget. Under this model, the gateway sends the message to the output channel without waiting for a business reply.
 
-Outbound gateway cũng có thể cấu hình fire-and-forget. Khi đó không có response nghiệp vụ để đưa vào reply channel. Gateway vẫn trả một publisher biểu diễn hoàn tất/lỗi của thao tác gửi; nếu cần kích hoạt subscription và xử lý lỗi, cần cấu hình output channel phù hợp.
+An outbound gateway can also be configured for fire-and-forget. There is then no business response to place on a reply channel. The gateway still returns a publisher representing completion/failure of the send operation; if subscription triggering and error handling are needed, configure an appropriate output channel.
 
-Nếu use case chỉ là phát telemetry hoặc notification, hãy cân nhắc channel adapter một chiều thay vì dùng gateway chỉ để bỏ qua reply.
+If the use case is purely emitting telemetry or notifications, consider a one-way channel adapter rather than using a gateway just to ignore replies.
 
-## Metadata và headers trong gateway
+## Metadata and Headers in Gateways
 
-RSocket metadata có thể mang route, authentication, correlation ID hoặc context riêng của ứng dụng. Spring Integration outbound gateway hỗ trợ metadata expression được đánh giá từ request message. Expression phải trả về Map ánh xạ metadata value tới MIME type.
+RSocket metadata can carry routes, authentication, correlation IDs, or application-specific context. Spring Integration outbound gateways support metadata expressions evaluated from the request message. The expression must return a Map mapping metadata values to MIME types.
 
-Ví dụ về ý tưởng:
+Conceptual example:
 
 ~~~java
 import java.util.Map;
@@ -392,108 +392,107 @@ import org.springframework.util.MimeType;
     .clientRSocketConnector(orderConnector))
 ~~~
 
-Đây là phác thảo cấu hình metadata; hãy dùng MIME type và kiểu dữ liệu phù hợp với decoder của peer. Không nhầm Spring message headers với RSocket metadata tự động được truyền đi. Chỉ metadata được cấu hình/encode theo hợp đồng mới tới remote peer.
+This sketches metadata configuration; use MIME types and data types matching the peer's decoder. Do not mistake Spring message headers for automatically propagated RSocket metadata. Only metadata configured/encoded per contract reaches the remote peer.
 
-Với inbound gateway, metadata có thể được trích xuất thành message headers tùy theo `RSocketStrategies` và metadata extractor. Flow có thể dùng correlation ID để ghi log hoặc liên kết reply, nhưng không dùng header do client gửi làm bằng chứng xác thực.
+With inbound gateways, metadata can be extracted into message headers depending on `RSocketStrategies` and metadata extractors. Flows can use correlation IDs for logging or reply correlation, yet never treat client-supplied headers as proof of authentication.
 
-## Xử lý lỗi, timeout và reply
+## Error Handling, Timeouts, and Replies
 
-Gateway tạo ranh giới request/reply, do đó cần quy định rõ điều gì xảy ra khi flow hoặc remote peer không trả lời.
+A gateway forms a request/reply boundary, so you must define what happens when the flow or remote peer does not answer.
 
-Các nhóm lỗi thường gặp:
+Common error categories:
 
-- **Connection error:** không thể mở hoặc giữ RSocket connection.
-- **Setup error:** hai phía không thống nhất được session, MIME type hoặc cấu hình bảo mật.
-- **Route error:** remote peer không có route tương ứng.
-- **Decode error:** payload hoặc metadata không khớp codec.
-- **Handler error:** service nội bộ hoặc service từ xa phát lỗi.
-- **Timeout:** request không có reply trong thời gian cho phép.
-- **Cancellation:** bên gọi không còn chờ kết quả và hủy tương tác.
+- **Connection error:** unable to open or maintain an RSocket connection.
+- **Setup error:** peers disagree on session, MIME types, or security settings.
+- **Route error:** remote peer lacks the target route.
+- **Decode error:** payload or metadata mismatches the codec.
+- **Handler error:** internal or remote service throws an error.
+- **Timeout:** request receives no reply within the allowed window.
+- **Cancellation:** caller stops waiting and cancels the interaction.
 
-Hãy cấu hình timeout theo SLA nghiệp vụ. Timeout không chứng minh remote service chưa xử lý request; nếu response bị mất sau khi transaction commit, kết quả có thể không xác định. Với thao tác có tác dụng phụ, dùng command ID/idempotency key và API truy vấn trạng thái.
+Configure timeouts according to business SLAs. A timeout does not prove the remote service did not process the request; if the response is lost after a transaction commits, the outcome may be unknown. For operations with side effects, use a command ID/idempotency key and a status lookup API.
 
-Spring Integration hỗ trợ error channel để định tuyến lỗi của flow. Inbound gateway có thể cấu hình timeout/reply timeout và `errorOnTimeout` để phát `MessageTimeoutException` khi downstream không trả reply theo cấu hình. Hãy xác định lỗi nào được chuyển thành response nghiệp vụ, lỗi nào kết thúc RSocket interaction và lỗi nào cần retry.
+Spring Integration supports an error channel for routing flow errors. Inbound gateways can configure timeouts/reply timeouts and `errorOnTimeout` to emit `MessageTimeoutException` when downstream fails to reply in time. Decide which errors translate into business responses, which terminate the RSocket interaction, and which require retries.
 
-## Gateway không thay thế bảo mật
+## Gateways Do Not Replace Security
 
-RSocket gateway mở một đường vào hoặc gọi ra hệ thống khác. Nó không tự cấp authorization cho mọi route.
+An RSocket gateway opens an entry point or calls an external system. It does not automatically grant authorization across all routes.
 
-Các nguyên tắc:
+Principles:
 
-- Xác thực peer hoặc requester bằng TLS/mTLS, RSocket authentication hoặc cơ chế phù hợp.
-- Phân quyền route theo danh tính và nghiệp vụ.
-- Kiểm tra metadata trước khi đưa vào flow.
-- Không tin correlation ID, tenant ID hoặc user ID chỉ vì chúng nằm trong message header.
-- Không ghi token hoặc dữ liệu nhạy cảm vào log.
-- Giới hạn payload, concurrency và thời gian xử lý.
-- Kiểm tra route động trước khi gọi service đích.
+- Authenticate peers or requesters using TLS/mTLS, RSocket authentication, or an appropriate mechanism.
+- Authorize routes by identity and business rules.
+- Validate metadata before admitting it into the flow.
+- Never trust a correlation ID, tenant ID, or user ID just because it sits in a message header.
+- Never write tokens or sensitive data to logs.
+- Limit payload sizes, concurrency, and processing duration.
+- Validate dynamic routes before calling target services.
 
-Với outbound gateway, endpoint và route đích cũng là ranh giới tin cậy. Không cho phép message không tin cậy tự chọn host/port hoặc RSocket connector.
+For outbound gateways, target endpoints and routes are also trust boundaries. Never allow untrusted messages to pick host/port or RSocket connectors dynamically.
 
-## Kiểm thử inbound và outbound gateway
+## Testing Inbound and Outbound Gateways
 
-Kiểm thử nên bao gồm cả transport và message flow.
+Testing should cover both transport and message flows.
 
 **Inbound gateway:**
 
-1. Khởi động server connector.
-2. Kết nối một RSocket client.
-3. Gửi request tới path đã đăng ký.
-4. Xác nhận message vào đúng request channel.
-5. Xác nhận transformer/service activator xử lý payload.
-6. Xác nhận reply trở lại client.
-7. Kiểm tra route không tồn tại, handler lỗi, timeout và payload sai MIME type.
+1. Start the server connector.
+2. Connect an RSocket client.
+3. Send a request to the registered path.
+4. Verify the message enters the expected request channel.
+5. Verify transformers/service activators process the payload.
+6. Verify the reply returns to the client.
+7. Test nonexistent routes, handler errors, timeouts, and wrong payload MIME types.
 
 **Outbound gateway:**
 
-1. Khởi động một RSocket peer giả hoặc test server.
-2. Gửi message vào request channel.
-3. Xác nhận gateway gọi đúng route.
-4. Xác nhận payload và metadata được encode đúng.
-5. Xác nhận response được đưa vào reply channel.
-6. Kiểm tra connection error, route error, timeout và response decode lỗi.
-7. Kiểm tra stream/channel có demand và cancellation đúng.
+1. Start a mock RSocket peer or test server.
+2. Send a message onto the request channel.
+3. Verify the gateway invokes the right route.
+4. Verify payload and metadata are encoded properly.
+5. Verify the response arrives on the reply channel.
+6. Test connection errors, route errors, timeouts, and response decoding errors.
+7. Verify demand and cancellation behavior for streams/channels.
 
-Không chỉ kiểm tra method service bằng unit test. Integration test qua connector và RSocket transport mới xác nhận được route, codec, metadata và request/reply correlation.
+Do not unit-test service methods alone. Integration tests through connectors and the RSocket transport are what actually verify routing, codecs, metadata, and request/reply correlation.
 
-## Chọn gateway phù hợp
+## Choosing the Right Gateway
 
-| Câu hỏi | Lựa chọn |
+| Question | Choice |
 |---|---|
-| Một RSocket client gọi vào ứng dụng và cần kết quả? | RSocket inbound gateway |
-| Ứng dụng cần gọi RSocket service và nhận kết quả? | RSocket outbound gateway |
-| Chỉ nhận event RSocket một chiều, không reply? | RSocket inbound gateway với `fireAndForget` |
-| Chỉ gửi notification RSocket một chiều? | RSocket outbound gateway với `fireAndForget` |
-| Cần nhiều response từ một request? | Gateway với request-stream |
-| Cần hai luồng payload cùng tương tác? | Gateway với request-channel |
-| Cần gọi một flow nội bộ từ Java interface? | Spring Integration messaging gateway, không phải RSocket gateway |
+| An RSocket client calls into the application and expects a result? | RSocket inbound gateway |
+| The application needs to call an RSocket service and get a result? | RSocket outbound gateway |
+| Only receiving one-way RSocket events with no reply? | RSocket inbound gateway with `fireAndForget` |
+| Only sending one-way RSocket notifications? | RSocket outbound gateway with `fireAndForget` |
+| Need multiple responses from one request? | Gateway with request-stream |
+| Need two payload streams interacting together? | Gateway with request-channel |
+| Need to invoke an internal flow from a Java interface? | Spring Integration messaging gateway, not an RSocket gateway |
 
-Đừng nhầm **messaging gateway** với **RSocket inbound/outbound gateway**. Messaging gateway thường là interface Java giúp code ứng dụng gọi một message flow nội bộ. RSocket gateway là endpoint tích hợp giao thức RSocket với message flow.
+Do not confuse a **messaging gateway** with an **RSocket inbound/outbound gateway**. A messaging gateway is usually a Java interface enabling application code to call an internal message flow. An RSocket gateway is an endpoint integrating the RSocket protocol with a message flow.
 
-## Checklist triển khai
+## Implementation Checklist
 
-Trước khi đưa gateway vào ứng dụng, hãy trả lời:
+Before deploying a gateway into an application, answer:
 
-1. Request bắt đầu từ hệ thống ngoài hay từ flow nội bộ?
-2. Có cần reply nghiệp vụ hay chỉ cần gửi một chiều?
-3. Inbound path hoặc outbound route đã thống nhất giữa hai peer chưa?
-4. Connector server/client được cấu hình và quản lý vòng đời chưa?
-5. Request/reply channel có đúng tên và đúng kiểu payload không?
-6. Interaction model có khớp cardinality của Publisher và response không?
-7. Codec, MIME type và metadata extractor có tương thích không?
-8. Timeout, error channel và cancellation đã có chính sách chưa?
-9. Gateway có giới hạn concurrency và payload size không?
-10. Authentication và authorization đã được áp dụng ở route tương ứng chưa?
-11. Integration test đã kiểm tra transport, route, codec và reply chưa?
-12. Nếu response timeout sau khi remote đã commit, hệ thống có idempotency hoặc query status không?
+1. Does the request originate from an external system or from an internal flow?
+2. Is a business reply needed, or only a one-way send?
+3. Are inbound paths or outbound routes agreed upon by both peers?
+4. Are server/client connectors configured with proper lifecycle management?
+5. Do request/reply channels have matching names and payload types?
+6. Does the interaction model match the cardinality of the Publisher and response?
+7. Are codecs, MIME types, and metadata extractors compatible?
+8. Are policies in place for timeouts, error channels, and cancellation?
+9. Does the gateway cap concurrency and payload sizes?
+10. Are authentication and authorization enforced on the corresponding routes?
+11. Do integration tests verify transport, routes, codecs, and replies?
+12. If a response times out after the remote side commits, does the system support idempotency or status queries?
 
-Inbound gateway đưa request từ RSocket vào message flow và gửi reply trở lại peer. Outbound gateway nhận message nội bộ, gọi route RSocket từ xa và đưa response về flow. Khi phân biệt đúng hướng giao tiếp, chọn interaction model phù hợp và quản lý channel, codec, timeout cùng security, Spring Integration giúp kết nối các hệ thống RSocket mà vẫn giữ được cấu trúc xử lý message rõ ràng.
+An inbound gateway brings RSocket requests into a message flow and sends replies back to the peer. An outbound gateway takes internal messages, calls remote RSocket routes, and feeds responses back into the flow. By cleanly distinguishing communication direction, picking the right interaction model, and managing channels, codecs, timeouts, and security, Spring Integration connects RSocket systems while preserving clean message-processing structure.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Integration Reference: Integration Endpoints](https://docs.spring.io/spring-integration/reference/endpoint-summary.html)
 - [Spring Integration Reference: RSocket Support](https://docs.spring.io/spring-integration/reference/rsocket.html)
 - [Spring Integration API: RSockets Java DSL](https://docs.spring.io/spring-integration/api/org/springframework/integration/rsocket/dsl/RSockets.html)
 - [Spring Integration API: RSocketInboundGateway](https://docs.spring.io/spring-integration/api/org/springframework/integration/rsocket/inbound/RSocketInboundGateway.html)
 - [Spring Integration API: RSocketOutboundGateway](https://docs.spring.io/spring-integration/api/org/springframework/integration/rsocket/outbound/RSocketOutboundGateway.html)
-

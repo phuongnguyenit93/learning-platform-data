@@ -1,84 +1,84 @@
-# Ngăn lộ bí mật qua debug, register, callback hoặc log
+# Preventing Secret Leakage via Debug, Register, Callbacks, or Logs
 
-> **Chương:** Bảo mật  
-> **Phạm vi học:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — làm chủ tự động hóa cấu hình hạ tầng bằng Ansible thông qua inventory, kết nối, playbook, module, biến Jinja2, roles và collections; bảo vệ bí mật bằng Vault, kiểm tra thay đổi trước khi chạy và vận hành nhất quán trên nhiều máy.
+> **Chapter:** Security  
+> **Learning Scope:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — master infrastructure configuration automation with Ansible through inventory, connections, playbooks, modules, Jinja2 variables, roles, and collections; protect secrets with Vault, validate changes before running, and operate consistently across multiple machines.
 
-## 1. Bài toán: bí mật được mã hóa nhưng vẫn có thể xuất hiện trong log
+## 1. Problem: Secrets Are Encrypted Yet Still Appear in Logs
 
-Giả sử nhóm DevOps dùng Ansible Vault để lưu `database_password` và một token gọi API triển khai. Tệp trong Git đã được mã hóa, quyền repository được quản lý chặt chẽ. Tuy nhiên, sau khi chạy Job Template trên AWX, một người mở Job Events và thấy token nằm trong đầu ra của task `debug`. Người khác tải log CI xuống máy cá nhân để điều tra lỗi; một callback gửi kết quả lên hệ thống giám sát đã ghi cả HTTP headers chứa token.
+Suppose a DevOps team uses Ansible Vault to store `database_password` and a deployment API token. Files in Git are encrypted, and repository permissions are tightly controlled. However, after running a Job Template on AWX, someone opens Job Events and sees the token in the output of a `debug` task. Someone else downloads CI logs to their laptop to investigate a failure; a callback sending results to a monitoring system logs HTTP headers containing the token.
 
-Đây là lỗi bảo mật **trong giai đoạn thực thi**: Vault bảo vệ dữ liệu *khi lưu trữ*, nhưng Ansible cần giải mã để sử dụng. Từ thời điểm đó, bí mật có thể đi qua biến, module arguments, kết quả `register`, stdout/stderr, callback, diff, bộ nhớ cache, file tạm và hệ thống lưu trữ log.
+This is a **runtime** security failure: Vault protects data *at rest*, but Ansible must decrypt it for use. From that moment onward, the secret can pass through variables, module arguments, `register` results, stdout/stderr, callbacks, diffs, caches, temporary files, and log storage systems.
 
-Bài này tập trung vào việc **ngăn rò rỉ bí mật qua `debug`, `register`, callback hoặc log**, không chỉ bằng một thuộc tính `no_log` đơn lẻ mà bằng thiết kế luồng dữ liệu và kiểm chứng đầu ra.
+This lesson focuses on **preventing secret leakage via `debug`, `register`, callbacks, or logs**—not only with a standalone `no_log` attribute, but through data flow design and output verification.
 
-### Mục tiêu sau bài học
+### Learning objectives
 
-Người học có thể:
+Learners will be able to:
 
-1. Nhận diện các điểm bí mật đi vào và đi ra khỏi Ansible trong một lần chạy.
-2. Phân biệt `no_log` ở cấp **task** với tùy chọn `no_log` do tác giả **module** khai báo.
-3. Hiểu vì sao `register` và `set_fact` có thể tiếp tục giữ giá trị nhạy cảm sau một task đã được che output.
-4. Viết playbook xử lý token mà không dùng `debug` để in giá trị, không lộ request headers, response body hoặc exception.
-5. Rà soát `stdout_callback`, các callback bổ sung, `log_path`, AWX Job Events và pipeline CI.
-6. Phân biệt khả năng masking mới từ `ansible-core 2.22` với giới hạn của các phiên bản trước.
-7. Thiết kế kiểm thử bằng **bí mật giả**, đọc log sau chạy và quy trình phản ứng nếu phát hiện lộ.
-8. Kết hợp Vault, quyền tối thiểu, giới hạn inventory, roles/collections và `--check --diff` đúng cách để bảo vệ tự động hóa trên nhiều máy.
+1. Identify entry and exit points where secrets flow into and out of Ansible during a run.
+2. Distinguish **task-level** `no_log` from `no_log` declared by a **module** author.
+3. Understand why `register` and `set_fact` can continue holding sensitive values after a task whose output was hidden.
+4. Write playbooks that handle tokens without using `debug` to print values and without exposing request headers, response bodies, or exceptions.
+5. Audit `stdout_callback`, additional callbacks, `log_path`, AWX Job Events, and CI pipelines.
+6. Distinguish the new masking capabilities introduced in `ansible-core 2.22` from the limitations of earlier versions.
+7. Design tests using **synthetic secrets**, post-run log scanning, and response procedures if a leak is detected.
+8. Combine Vault, least privilege, inventory scoping, roles/collections, and `--check --diff` properly to protect multi-host automation.
 
-## 2. Mô hình đe dọa: dữ liệu nhạy cảm có thể thoát ra ở đâu?
+## 2. Threat Model: Where Can Sensitive Data Escape?
 
-Một lần chạy Ansible thường có các thành phần:
+An Ansible run typically involves these components:
 
 ~~~mermaid
 flowchart TD
-    A["Vault / Secret Manager / Credential Store"] -->|"Dữ liệu giải mã ở runtime"| B["Variables và task arguments"]
+    A["Vault / Secret Manager / Credential Store"] -->|"Decrypted data at runtime"| B["Variables and task arguments"]
     B --> C["Module / action / lookup"]
     C --> D["Task result: stdout, stderr, json, invocation"]
     D --> E["register / set_fact / variables"]
-    D --> F["stdout callback + callback bổ sung"]
-    E --> G["debug / assert / template / task tiếp theo"]
-    F --> H["Terminal / CI log / AWX Job Events"]
+    D --> F["stdout callback + additional callbacks"]
+    E --> G["debug / assert / template / subsequent tasks"]
+    F --> H["Terminal / CI logs / AWX Job Events"]
     G --> H
-    E --> I["Fact cache / file / external service"]
-    C --> J["Remote syslog / app log / file tạm"]
+    E --> I["Fact cache / files / external services"]
+    C --> J["Remote syslog / app logs / temp files"]
 ~~~
 
-| Đường lộ | Ví dụ dễ mắc | Ai có thể nhìn thấy? |
+| Leak Path | Common Mistake | Who Can See It? |
 |---|---|---|
-| **Task banner/name** | Tên task chứa `{{ api_token }}` | Người xem output, callback và Job Events |
-| **`debug`** | `debug: var=login_result` | Người xem terminal hoặc log |
-| **Module arguments** | Truyền token vào URL, argv hay headers | Callback/verbose output, công cụ theo dõi hoặc log khác |
-| **`register`** | Lưu response có `json.access_token` | Task sau có thể truy cập, in hoặc ghi đi nơi khác |
-| **`set_fact` / cache** | `cacheable: true` cho secret | Người có quyền đọc bộ nhớ cache facts |
-| **Callback** | Callback gửi toàn bộ task result qua HTTP | Dịch vụ giám sát, máy lưu trữ callback |
-| **`log_path`, CI, AWX** | Ghi stdout/stderr xuống nơi nhiều người được xem | Người tải log, admin, dịch vụ indexing |
-| **`--diff` và verbose/debug mode** | In nội dung file hoặc dữ liệu thô khi chẩn đoán | Log pipeline, người xem diff |
-| **Managed node** | Script tự ghi token ra syslog hoặc file | Người quản trị host, hệ thống thu thập log |
-| **Artifact ngoài Ansible** | File JSON, report, template hoặc backup chứa secret | Người đọc artifact, backup, object storage |
+| **Task banner/name** | Task name contains `{{ api_token }}` | Anyone viewing output, callbacks, and Job Events |
+| **`debug`** | `debug: var=login_result` | Terminal or log viewers |
+| **Module arguments** | Passing tokens in URLs, argv, or headers | Callbacks/verbose output, monitoring tools, or other logs |
+| **`register`** | Saving a response containing `json.access_token` | Subsequent tasks can access, print, or ship it elsewhere |
+| **`set_fact` / cache** | `cacheable: true` on a secret | Anyone with read access to the fact cache |
+| **Callbacks** | Callback sends full task results over HTTP | Monitoring services, callback collector hosts |
+| **`log_path`, CI, AWX** | Writing stdout/stderr where broad audiences can read it | Log downloaders, admins, indexing services |
+| **`--diff` and verbose/debug mode** | Printing file contents or raw data during troubleshooting | Pipeline logs, diff viewers |
+| **Managed node** | Script writes token to syslog or a file | Host admins, log collection agents |
+| **External artifacts** | JSON files, reports, templates, or backups containing secrets | Artifact readers, backups, object storage |
 
-**Định nghĩa ranh giới:** các biện pháp bảo vệ output của Ansible không có nghĩa là mọi chương trình, plugin, API và hệ điều hành đều tự tuân thủ. Phải kiểm soát cả điểm **sinh bí mật**, **truyền dữ liệu**, **lưu tạm**, **ghi log** và **quyền đọc** của từng chặng.
+**Boundary definition:** Ansible's output protections do not guarantee that every external program, plugin, API, and operating system will automatically comply. You must control **secret generation**, **data transit**, **temporary storage**, **logging**, and **read permissions** at every hop.
 
-### 2.1. Đối tượng cần bảo vệ
+### 2.1. What needs protection
 
-Trong mô hình inventory, connection và playbook Ansible, “bí mật” có thể là:
+In Ansible's inventory, connection, and playbook model, "secrets" can include:
 
-- Mật khẩu WinRM/SSH, mật khẩu `become`, private key.
-- Mật khẩu mở Vault và mật khẩu ứng dụng nằm trong tệp Vault.
-- API token dùng gọi cloud, registry hoặc secret manager.
-- Chuỗi kết nối database có chứa password, HTTP Authorization header.
-- Chứng chỉ private key, key file, thông tin xác thực trong URL.
-- Giá trị response từ bước đăng nhập hoặc bootstrap, dù ban đầu không có trong Vault.
+- WinRM/SSH passwords, `become` passwords, private keys.
+- Vault decryption passwords and application passwords inside Vault files.
+- API tokens used to call clouds, registries, or secret managers.
+- Database connection strings containing passwords, HTTP `Authorization` headers.
+- Certificate private keys, key files, credentials embedded in URLs.
+- Response values from login or bootstrap steps, even if not originally stored in Vault.
 
-Không chỉ chuỗi có tên `password` mới nhạy cảm. Một trường `stdout` chứa chuỗi JWT, `session_cookie` hoặc connection URL vẫn là secret nếu có thể sử dụng để truy cập hệ thống.
+Strings named `password` are not the only sensitive items. A `stdout` field containing a JWT, `session_cookie`, or connection URL is still a secret if it can be used to access systems.
 
-## 3. `no_log: true` bảo vệ gì, và không bảo vệ gì?
+## 3. What Does `no_log: true` Protect, and What Does It Not?
 
-Đây là cơ chế quan trọng nhất ở **cấp task** để hạn chế dữ liệu nhạy cảm xuất hiện trong output do Ansible quản lý.
+This is the primary **task-level** mechanism to limit sensitive data appearing in Ansible-managed output.
 
-### 3.1. Dùng đúng ở task có đầu vào/đầu ra nhạy cảm
+### 3.1. Use properly on tasks with sensitive inputs/outputs
 
 ~~~yaml
-# Chỉ là ví dụ; API endpoint và biến lấy từ môi trường lab/secret store.
-- name: Gọi API nội bộ bằng token được cấp an toàn
+# Example only; API endpoint and variable come from a lab/secret store.
+- name: Call internal API using securely provided token
   ansible.builtin.uri:
     url: "https://api.example.invalid/v1/deployments/status"
     method: GET
@@ -91,127 +91,127 @@ Không chỉ chuỗi có tên `password` mới nhạy cảm. Một trường `st
   no_log: true
 ~~~
 
-`no_log: true` ở **task** làm Ansible kiểm duyệt kết quả của task này khi gửi ra callback. Nó giúp tránh việc header, response, lỗi, invocation hoặc dữ liệu phát sinh bất ngờ từ task lộ trong output thông thường. Đặc biệt cần thiết khi giao tiếp API có thể trả về lỗi chứa giá trị token hoặc nội dung nhạy cảm.
+`no_log: true` on a **task** tells Ansible to censor that task's result when sending it to callbacks. It prevents headers, responses, errors, invocation details, or unexpected task output from appearing in normal output. This is especially important when API calls might return error messages echoing token values or sensitive payloads.
 
-Nếu nhiều task cùng xử lý secret, cần đánh giá **từng task**. Có thể đặt `no_log: true` trên một block hoặc play nếu phù hợp, nhưng sẽ khó chẩn đoán hơn; thường nên thu hẹp ở các task nhạy cảm và chỉ in thông tin kiểm chứng an toàn ở task khác.
+If multiple tasks handle secrets, evaluate **each task**. You can place `no_log: true` on a block or play when appropriate, though that makes troubleshooting harder; generally it is better to scope `no_log: true` to sensitive tasks and print only safe verification info in separate tasks.
 
-### 3.2. `no_log` không xóa biến và không “đánh dấu mọi byte là bí mật”
+### 3.2. `no_log` does not delete variables or "taint every byte as secret"
 
-Task đã được che output **vẫn có thể sử dụng `register`** để giữ kết quả cho task sau. `no_log` cấp task không xóa `api_response` khỏi bộ nhớ, không cấm task khác đọc `api_response.json`, và không bảo vệ dữ liệu nếu nó được viết trực tiếp đến file hoặc gửi đến hệ thống ngoài.
+A task whose output is hidden **can still use `register`** to store results for later tasks. Task-level `no_log` does not erase `api_response` from memory, does not stop other tasks from reading `api_response.json`, and does not protect data written directly to files or sent to external systems.
 
-Đây là phản ví dụ **không được dùng với bí mật thật**:
+Here is a counterexample **never to use with real secrets**:
 
 ~~~yaml
-# SAI: task đầu được che nhưng task sau lại in giá trị đã register.
-- name: Tạo kết quả có token (minh họa bằng giá trị giả)
+# INCORRECT: the first task is hidden, yet the next task prints the registered value.
+- name: Create result with token (illustrated using a fake value)
   ansible.builtin.set_fact:
     demo_token: "FAKE_ONLY_DO_NOT_USE_AS_CREDENTIAL"
   register: token_task
   no_log: true
 
-- name: SAI - debug toàn bộ register
+- name: INCORRECT - debug entire register variable
   ansible.builtin.debug:
     var: token_task
 ~~~
 
-`token_task` có thể chứa nhiều metadata, trong đó có dữ liệu không nên công bố. Với bí mật thật, chỉ nhìn thấy task trước bị “censored” chưa chứng minh các task sau an toàn.
+`token_task` can contain extensive metadata, including data that must not be published. With real secrets, seeing the earlier task marked "censored" does not prove subsequent tasks are safe.
 
-Một ví dụ rõ hơn, thường gặp sau khi gọi API:
+A clearer example commonly seen after API calls:
 
 ~~~yaml
-# KHÔNG LÀM với response thật chứa token:
-- name: SAI - in toàn bộ response có thể chứa secrets
+# DO NOT DO THIS with real responses containing tokens:
+- name: INCORRECT - print full response that may contain secrets
   ansible.builtin.debug:
     var: api_response
 
-# Cũng không nên in trường nhạy cảm:
-- name: SAI - in token từ response
+# Also avoid printing sensitive fields:
+- name: INCORRECT - print token from response
   ansible.builtin.debug:
     msg: "Token={{ api_response.json.access_token }}"
 ~~~
 
-**Hệ quả:** phải bảo vệ **toàn bộ đường đi của giá trị** sau `register`, không chỉ task sinh ra nó.
+**Consequence:** you must protect **the entire path of the value** after `register`, not only the task that produced it.
 
-### 3.3. Cách kiểm tra kết quả mà không in secret
+### 3.3. How to verify results without printing secrets
 
-Thay vì xuất toàn bộ response, kiểm tra trạng thái đơn giản:
+Instead of dumping the entire response, verify a simple status code:
 
 ~~~yaml
-- name: Xác minh yêu cầu API thành công mà không in response
+- name: Verify API request succeeded without printing response
   ansible.builtin.assert:
     that:
       - api_response.status | default(0) | int == 200
-    fail_msg: "API không trả về HTTP 200; xem mã lỗi và logs an toàn."
-    success_msg: "Yêu cầu API trả HTTP 200."
+    fail_msg: "API did not return HTTP 200; inspect error code and restricted logs."
+    success_msg: "API request returned HTTP 200."
 ~~~
 
-Lệnh `assert` này chỉ kiểm tra **một số trạng thái**. Khi muốn dùng response để cấu hình tiếp, nên trích riêng trường thật sự cần, tránh đưa cả response vào biến được in/log ở task sau.
+This `assert` checks **only a numeric status**. When subsequent configuration needs fields from a response, extract only the exact field required rather than passing the entire response into variables printed or logged later.
 
-Nếu assertion liên quan nội dung secret, thông báo lỗi có thể chứa biểu thức hoặc dữ liệu nhạy cảm. Khi đó cần dùng `no_log` trên assertion hoặc chuyển sang kiểm tra boolean được tính riêng, tránh gắn giá trị thật vào `fail_msg`/`success_msg`.
+If an assertion touches secret content, failure messages can include expressions or sensitive data. In that case, apply `no_log` to the assertion or evaluate a separately computed boolean without embedding actual values in `fail_msg`/`success_msg`.
 
-### 3.4. Hai ý nghĩa khác nhau của `no_log`
+### 3.4. Two different meanings of `no_log`
 
-| Nơi khai báo | Ai quyết định? | Hiệu quả |
+| Where Declared | Who Decides? | Effect |
 |---|---|---|
-| `no_log: true` ở **task/play/block** | Tác giả playbook | Che **toàn bộ kết quả task đó** trong output/callback thông thường |
-| `no_log=True` trong **argument spec của module** | Tác giả module | Đánh dấu **một argument** là nhạy cảm; cách xử lý đầu ra phụ thuộc phiên bản ansible-core |
+| `no_log: true` on **task/play/block** | Playbook author | Censors **the entire task result** in standard output/callbacks |
+| `no_log=True` in a **module's argument spec** | Module author | Marks **one argument** as sensitive; output handling depends on `ansible-core` version |
 
-Đừng nhầm rằng đặt `no_log` trên module được gọi sẽ tự động bảo vệ mọi trường trong một API response. Nếu task có thể chứa bí mật mà module không biết trước, **task-level `no_log: true` vẫn cần thiết**.
+Do not assume that setting `no_log` on a module parameter automatically protects every field returned in an API response. Whenever a task may involve secrets not anticipated by the module, **task-level `no_log: true` is still required**.
 
-### 3.5. Những giới hạn thực tế
+### 3.5. Practical limitations
 
-`no_log` **không**:
+`no_log` **does not**:
 
-1. Ngăn module thực hiện yêu cầu mạng chứa token; module vẫn cần secret để xác thực.
-2. Ngăn một script bên ngoài Ansible tự ghi secret ra file, syslog, HTTP proxy hoặc app log.
-3. Tự xóa registered variable hoặc file tạm, fact cache hay artifact chứa secret.
-4. Tự kiểm soát quyền xem Job Events của AWX, log CI hoặc quyền download artifacts.
-5. Bảo đảm một callback tùy biến không lấy dữ liệu từ nguồn ngoài task result rồi tự gửi đi.
-6. Thay thế việc tắt chế độ `ANSIBLE_DEBUG` hoặc log kết nối mức thấp trong production.
-7. Thay thế Ansible Vault, secret manager, HTTPS/TLS và quyền tối thiểu.
+1. Stop the module from making network calls containing the token; the module still needs the secret to authenticate.
+2. Prevent a script outside Ansible from writing the secret to files, syslog, an HTTP proxy, or application logs.
+3. Automatically purge registered variables, temporary files, fact caches, or artifacts containing secrets.
+4. Automatically enforce view permissions on AWX Job Events, CI logs, or artifact downloads.
+5. Guarantee a custom callback cannot pull data outside the task result and send it externally.
+6. Replace keeping `ANSIBLE_DEBUG` and low-level connection logging disabled in production.
+7. Replace Ansible Vault, secret managers, HTTPS/TLS, and least privilege.
 
-## 4. Ngăn rò rỉ qua `debug`, tên task và các thông báo lỗi
+## 4. Preventing Leaks via `debug`, Task Names, and Error Messages
 
-### 4.1. Debug chỉ dành cho dữ liệu được phép công bố
+### 4.1. `debug` is only for data approved for disclosure
 
-Sai:
+Incorrect:
 
 ~~~yaml
-- name: SAI - xem thông tin đăng nhập để chẩn đoán
+- name: INCORRECT - inspect login details for troubleshooting
   ansible.builtin.debug:
     msg:
       - "DB password: {{ database_password }}"
       - "API response: {{ auth_result }}"
 ~~~
 
-Đúng hơn: chỉ xuất những thông tin **không nhạy cảm**.
+Better: output only **non-sensitive** information.
 
 ~~~yaml
-- name: Thông báo kết quả kiểm chứng không chứa bí mật
+- name: Report verification status without secrets
   ansible.builtin.debug:
     msg:
-      - "Máy thực thi: {{ inventory_hostname }}"
-      - "Môi trường: {{ deployment_environment }}"
-      - "Bước kiểm tra kết nối đã hoàn thành."
+      - "Execution host: {{ inventory_hostname }}"
+      - "Environment: {{ deployment_environment }}"
+      - "Connectivity check completed."
 ~~~
 
-Ngay cả `inventory_hostname` và `deployment_environment` đôi khi là metadata nội bộ cần kiểm soát truy cập log; “không nhạy cảm” phải được xác định theo chính sách của nhóm.
+Even `inventory_hostname` and `deployment_environment` are sometimes internal metadata requiring log access controls; "non-sensitive" must be defined by your team's policy.
 
-### 4.2. Tránh nội suy secret vào `name` của task
+### 4.2. Avoid interpolating secrets into task `name`
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~yaml
-# SAI: một số callback/task banner có thể hiển thị tên task.
-- name: "Thiết lập kết nối với token {{ api_token }}"
+# INCORRECT: callbacks and task banners may display the task name.
+- name: "Establish connection with token {{ api_token }}"
   ansible.builtin.debug:
-    msg: "Chỉ là ví dụ về rủi ro trong tên task"
+    msg: "Example only illustrating task name risk"
 ~~~
 
-Dùng tên tĩnh và có ý nghĩa:
+Use static, meaningful names:
 
 ~~~yaml
-- name: Thiết lập kết nối API bằng credential được quản lý
+- name: Establish API connection using managed credential
   ansible.builtin.uri:
     url: "https://api.example.invalid/v1/health"
     headers:
@@ -221,28 +221,28 @@ Dùng tên tĩnh và có ý nghĩa:
   no_log: true
 ~~~
 
-Tên task, thông điệp lỗi thủ công, label của loop, report summary và URL đều có thể trở thành **kênh hiển thị**. Không chỉ rà soát `debug: var=...`; hãy rà cả Jinja2 interpolation trong phần được log.
+Task names, custom error messages, loop labels, report summaries, and URLs can all become **display channels**. Audit not only `debug: var=...`, but all Jinja2 interpolations appearing in logged fields.
 
-### 4.3. Lỗi, retry, loop và `assert`
+### 4.3. Failures, retries, loops, and `assert`
 
-Một API lỗi có thể trả lại request context, token hoặc body để chẩn đoán. Với task chứa secret:
+A failing API call may echo request context, tokens, or diagnostic bodies. For tasks handling secrets:
 
-- Đặt `no_log: true` trên task gọi API, kể cả khi có `register` và `until`/`retries`.
-- Tránh dùng `failed_when` hoặc `fail_msg` chèn trực tiếp nội dung response nhạy cảm.
-- Không đặt `loop_control.label` thành một giá trị secret. Label chỉ là cách hiển thị loop, **không phải cơ chế che secret**.
-- Nếu task nhận danh sách đối tượng gồm secret, `no_log: true` có thể che output của cả task; vẫn kiểm tra logging và callback của bản Ansible đang dùng.
-- Nếu dùng `ignore_errors`, đó chỉ là chính sách xử lý lỗi, không liên quan ẩn bí mật.
+- Set `no_log: true` on the API call task, even when using `register` and `until`/`retries`.
+- Avoid inserting raw sensitive response content into `failed_when` or `fail_msg`.
+- Never set `loop_control.label` to a secret value. Labels only customize loop display; they are **not a secret-hiding mechanism**.
+- If a task loops over items containing secrets, `no_log: true` can hide the whole task output; still verify logging and callback behavior on your exact Ansible version.
+- Using `ignore_errors` is purely an error-handling policy and has nothing to do with hiding secrets.
 
-Không đặt `no_log: true` lên mọi task một cách máy móc. Việc che toàn bộ output làm khó quan sát lỗi vận hành; cách tốt là **phân loại dữ liệu**, che task nhạy cảm và cung cấp kiểm tra độc lập chỉ xuất status an toàn.
+Do not blindly put `no_log: true` on every task. Hiding all output makes operational failures hard to diagnose; a better approach is to **classify data**, censor sensitive tasks, and provide independent checks that output only safe statuses.
 
-## 5. `register`, `set_fact` và bộ nhớ cache: bí mật còn ở đâu sau task?
+## 5. `register`, `set_fact`, and Caches: Where Do Secrets Live After a Task?
 
-### 5.1. `register` không phải kho bí mật chuyên dụng
+### 5.1. `register` is not a secure secret store
 
-`register` giữ task result để tác vụ sau có thể dùng, ví dụ:
+`register` retains task results for later tasks, for example:
 
 ~~~yaml
-- name: Gọi API có thể trả token hoặc metadata nhạy cảm
+- name: Call API that may return tokens or sensitive metadata
   ansible.builtin.uri:
     url: "https://auth.example.invalid/v1/session"
     method: POST
@@ -255,31 +255,31 @@ Không đặt `no_log: true` lên mọi task một cách máy móc. Việc che t
   delegate_to: localhost
 ~~~
 
-Trong ví dụ, `auth_result` có thể chứa JSON response, trạng thái HTTP, headers và metadata. Dù output của task bị che, giá trị thật trong `register` vẫn được giữ lại cho playbook sử dụng. Không làm:
+Here, `auth_result` may hold the JSON response, HTTP status, headers, and metadata. Even though the task's output is censored, the real values remain in `register` for the playbook to consume. Do not do:
 
 ~~~yaml
-# SAI: dòng này có thể đưa toàn bộ response ra log.
-- name: SAI - in raw auth result
+# INCORRECT: this can send the entire response to logs.
+- name: INCORRECT - print raw auth result
   ansible.builtin.debug:
     var: auth_result
 ~~~
 
-Không cần “debug tất cả để chắc chắn đăng nhập thành công”. Dùng `assert` trên điều kiện an toàn như HTTP status hoặc một boolean không chứa token.
+You do not need to "debug everything to confirm login succeeded." Assert on safe conditions like HTTP status or a token-free boolean.
 
-### 5.2. Chỉ giữ dữ liệu tối thiểu cần cho bước sau
+### 5.2. Retain only the minimum data needed for subsequent steps
 
-Nếu cần một token trong một luồng ngắn, nên chọn thiết kế:
+If a token is needed across a short flow, choose a design where:
 
-- Nguồn token từ credential manager/lookup an toàn, chỉ tồn tại trong job cần dùng.
-- Task tạo/nhận token dùng `no_log: true`.
-- Task sử dụng token tiếp theo cũng dùng `no_log: true`, nhất là khi truyền qua headers, body hay argv.
-- Những task xuất thông báo chỉ dùng mã trạng thái, số lượng hoặc kết quả kiểm tra đã phân loại.
-- Không đẩy token vào `set_stats`, report, HTTP callback hoặc fact cache.
+- The token comes from a secure credential manager/lookup scoped only to the job needing it.
+- The task creating/fetching the token uses `no_log: true`.
+- Subsequent tasks consuming the token also use `no_log: true`, especially when passed via headers, body, or argv.
+- Tasks reporting progress output only status codes, counts, or categorized check results.
+- Tokens are never pushed to `set_stats`, reports, HTTP callbacks, or fact caches.
 
-Ví dụ dùng lại giá trị từ `register` mà không in ra:
+Example reusing a value from `register` without printing it:
 
 ~~~yaml
-- name: Gọi endpoint cần token vừa nhận
+- name: Call endpoint requiring newly received token
   ansible.builtin.uri:
     url: "https://api.example.invalid/v1/resources"
     method: GET
@@ -291,105 +291,105 @@ Ví dụ dùng lại giá trị từ `register` mà không in ra:
   register: resources_result
   no_log: true
 
-- name: Xác minh API trả kết quả mong đợi
+- name: Verify API returned expected status
   ansible.builtin.assert:
     that:
       - resources_result.status | default(0) | int == 200
-    fail_msg: "Không thể xác minh API; xem logs hạn chế quyền."
+    fail_msg: "Unable to verify API; inspect restricted-access logs."
 ~~~
 
-Đây là **đoạn minh họa luồng**, không thể chạy nếu chưa có task tạo `auth_result` và endpoint tương ứng. Không đưa API response thật vào các ví dụ công khai.
+This is an **illustrative flow snippet** and cannot run without a task producing `auth_result` and a corresponding endpoint. Never include real API responses in public examples.
 
-### 5.3. `set_fact` và `cacheable`
+### 5.3. `set_fact` and `cacheable`
 
-`set_fact` tạo biến cho host trong phạm vi thực thi. Khi bật `cacheable: true` và hệ thống cấu hình fact cache lâu dài, giá trị có thể được lưu lại trong cache, trên disk, Redis hoặc backend khác tùy cấu hình.
+`set_fact` creates host variables within the execution scope. When `cacheable: true` is enabled and persistent fact caching is configured, values can be written to cache on disk, Redis, or another configured backend.
 
 ~~~yaml
-# SAI: đưa secret vào fact cache có thể tồn tại sau job.
-- name: SAI - cache mật khẩu cho lần chạy sau
+# INCORRECT: placing a secret in fact cache that may outlive the job.
+- name: INCORRECT - cache password for later runs
   ansible.builtin.set_fact:
     database_password: "{{ vault_database_password }}"
     cacheable: true
   no_log: true
 ~~~
 
-`no_log: true` che output của task, **không mã hóa giá trị trong fact cache**. Nếu cache được chia sẻ hoặc backup, secret có thể rời khỏi vùng kiểm soát mong muốn.
+`no_log: true` hides the task output; it **does not encrypt values in the fact cache**. If the cache is shared or backed up, the secret can leave the intended control zone.
 
-Giải pháp ưu tiên là không lưu secret lâu dài dưới dạng fact. Nếu cần giữ dữ liệu an toàn cho một job, sử dụng nguồn credential được quản lý và giữ trong phạm vi tối thiểu; khi cần cache kết quả, chỉ cache dữ liệu không nhạy cảm như trạng thái health, version hoặc ID đã được đánh giá an toàn.
+Prefer never storing secrets long-term as facts. When a job needs secure data, pull it from a managed credential source for minimal scope; when caching is needed, cache only non-sensitive items like health state, version, or approved IDs.
 
-### 5.4. `set_stats` và biến tổng hợp
+### 5.4. `set_stats` and aggregated variables
 
-Một job AWX hoặc workflow có thể lấy số liệu từ `ansible.builtin.set_stats`. Chỉ đưa **thống kê được phép công bố** vào đó:
+An AWX job or workflow can pass data via `ansible.builtin.set_stats`. Put only **approved publishable metrics** into it:
 
 ~~~yaml
-- name: Xuất thống kê an toàn cho workflow
+- name: Export safe statistics for workflow
   ansible.builtin.set_stats:
     data:
       validation_ok: true
       environment: "{{ deployment_environment }}"
 ~~~
 
-Không đưa token, password, response JSON chứa secret hoặc private key vào `set_stats`. Dữ liệu workflow artifacts và job event storage có cơ chế quyền/lưu giữ riêng.
+Never put tokens, passwords, secret-bearing JSON responses, or private keys into `set_stats`. Workflow artifacts and job event storage have their own permission and retention models.
 
-## 6. Callback plugins: stdout, callback bổ sung và tích hợp ngoài
+## 6. Callback Plugins: Stdout, Additional Callbacks, and External Integrations
 
-Ansible sử dụng **callback plugins** để trình bày kết quả và gửi thông tin cho hệ thống bên ngoài. Chúng là lớp thường bị bỏ qua trong kiểm tra bảo mật.
+Ansible uses **callback plugins** to format results and send telemetry to external systems. They are a layer frequently overlooked in security reviews.
 
-### 6.1. Hai nhóm quan trọng
+### 6.1. Two important categories
 
-- **Stdout callback**: quyết định cách `ansible-playbook` hiển thị kết quả trên terminal. Thường chỉ có một stdout callback chính hoạt động.
-- **Callback bổ sung**: có thể gửi metrics, notification, JSON events hoặc dữ liệu kết quả sang file, database, dashboard, hệ thống chat hoặc dịch vụ giám sát.
+- **Stdout callback**: controls how `ansible-playbook` displays results on the terminal. Normally only one main stdout callback is active.
+- **Additional callbacks**: can send metrics, notifications, JSON events, or result payloads to files, databases, dashboards, chat tools, or monitoring services.
 
-Cùng một playbook có thể chạy với callback mặc định trên laptop nhưng callback riêng trong CI/controller. Vì vậy không thể chỉ dựa vào log terminal của developer để kết luận production không lộ bí mật.
+The same playbook may run with the default callback on a developer laptop but with custom callbacks in CI or Controller. Therefore, terminal logs on a developer machine cannot prove production will not leak secrets.
 
-### 6.2. Kiểm tra callback đang dùng
+### 6.2. Inspecting active callbacks
 
 ~~~bash
-# Liệt kê callback plugin mà controller có thể tìm thấy
+# List callback plugins discoverable by the controller
 ansible-doc -t callback -l
 
-# Xem những cấu hình khác mặc định đang có hiệu lực
+# View effective non-default configuration settings
 ansible-config dump --only-changed
 
-# Xác định bản Ansible trước khi dựa vào cơ chế secret masking
+# Identify Ansible version before relying on secret masking
 ansible --version
 ~~~
 
-Cần kiểm tra `ansible.cfg`, biến môi trường và cấu hình execution environment/runner thực sự chạy job. Output của `ansible-config dump --only-changed` có thể chứa đường dẫn nội bộ hoặc thông số cần giữ riêng; không đưa bừa lên kênh công khai.
+Check `ansible.cfg`, environment variables, and the actual Execution Environment/runner configuration executing jobs. Output from `ansible-config dump --only-changed` may contain internal paths or private settings; do not post it indiscriminately to public channels.
 
-Một cấu hình tối giản mang tính định hướng:
+A minimal, illustrative configuration:
 
 ~~~ini
-# ansible.cfg (minh họa cho môi trường lab)
+# ansible.cfg (illustrated for a lab environment)
 [defaults]
 stdout_callback = default
 display_args_to_stdout = False
 
-# Chỉ cấu hình log_path nếu có chỗ lưu an toàn và chính sách giữ log.
+# Only configure log_path if a secure destination and retention policy exist.
 # log_path = /var/log/ansible/ansible.log
 
-# Không bật callbacks_enabled cho plugin chưa được review.
+# Do not add unreviewed plugins to callbacks_enabled.
 ~~~
 
-`display_args_to_stdout` có thể đưa tên và giá trị biến vào task output để phân biệt task tương tự; điều này hữu ích khi vận hành, nhưng **không nên bật mà chưa đánh giá nguy cơ chứa bí mật**.
+`display_args_to_stdout` can print variable names and values in task headers to distinguish similar tasks; while helpful operationally, **do not enable it without assessing secret exposure risks**.
 
-### 6.3. Quy tắc review callback bên thứ ba
+### 6.3. Checklist for reviewing third-party callbacks
 
-Với mỗi callback gửi dữ liệu đi nơi khác, hỏi:
+For every callback that ships data elsewhere, ask:
 
-1. Callback nhận trường nào: `task name`, `result`, `invocation`, `stdout`, `stderr`, host vars hay fact cache?
-2. Callback có tôn trọng kết quả được kiểm duyệt do `no_log` hay không?
-3. Nó có truy cập trực tiếp dữ liệu không thuộc task result rồi gửi ra ngoài không?
-4. Nó có ghi bằng Python `logging`, file riêng, webhook, HTTP headers hoặc message queue không?
-5. Đích nhận có TLS, xác thực, giới hạn quyền đọc, thời hạn lưu và cơ chế xóa không?
-6. Khi plugin lỗi, có in nguyên payload hoặc stack trace chứa secret không?
-7. Plugin có được kiểm tra với bản `ansible-core`/EE thực sự sử dụng hay chỉ test trên laptop?
+1. Which fields does the callback receive: `task name`, `result`, `invocation`, `stdout`, `stderr`, host vars, or fact cache?
+2. Does the callback respect censored results produced by `no_log`?
+3. Does it directly read data outside the task result and transmit it externally?
+4. Does it log via Python `logging`, separate files, webhooks, HTTP headers, or message queues?
+5. Does the destination enforce TLS, authentication, read access controls, retention limits, and deletion?
+6. When the plugin errors, does it dump the raw payload or stack trace containing secrets?
+7. Was the plugin tested against the exact `ansible-core`/EE version used in production rather than only on a laptop?
 
-**Không viết callback mới bằng cách dump `result._result` hoặc toàn bộ inventory vào log**. Nếu cần telemetry, chỉ gửi allowlist fields như trạng thái, thời gian, tên task đã phân loại và số lượng host; đừng thu thập toàn bộ result để lọc sau khi dữ liệu đã rời khỏi controller.
+**Never write a new callback that dumps `result._result` or the entire inventory into logs.** If telemetry is needed, send only an allowlisted schema—such as status, duration, sanitized task name, and host counts—rather than shipping full results hoping to filter them after they leave the controller.
 
-### 6.4. Ví dụ payload quan sát an toàn
+### 6.4. Example of a safe observability payload
 
-Một record dành cho metrics có thể chỉ cần:
+A metrics record may need only:
 
 ~~~json
 {
@@ -402,68 +402,68 @@ Một record dành cho metrics có thể chỉ cần:
 }
 ~~~
 
-Ngay cả hostname, username, tài nguyên cloud và đường dẫn nội bộ có thể được xem là dữ liệu hạn chế theo chính sách tổ chức. Không mặc định đưa tất cả metadata vào hệ thống monitoring công cộng.
+Even hostnames, usernames, cloud resources, and internal paths may be restricted data under organizational policy. Do not push all metadata to public monitoring systems by default.
 
-## 7. Log của Ansible, CI/CD và AWX/Controller
+## 7. Ansible, CI/CD, and AWX/Controller Logs
 
-### 7.1. Những nơi log có thể xuất hiện
+### 7.1. Where logs can appear
 
-| Nơi lưu | Cơ chế tạo | Biện pháp kiểm soát |
+| Storage Location | How Created | Controls |
 |---|---|---|
-| **Terminal** | Stdout callback, warnings/errors | Không in secret; hạn chế bản ghi terminal |
-| **`log_path` controller** | Ansible ghi output xuống file | Phân quyền file, retention, hạn chế plugin không tin cậy |
-| **Syslog / Windows Event Log trên managed node** | Module hoặc lệnh từ xa ghi log | Không in credential trong command, rà soát log host |
-| **CI/CD** | Runner thu stdout/stderr, artifacts | Hạn chế viewer, retention, archive và step debug |
-| **AWX/Controller Job Events** | Hệ thống lưu kết quả các task | RBAC, retention, audit và thiết lập logging |
-| **External callback/collector** | Callback gửi dữ liệu tới bên thứ ba | Review plugin, redact và kiểm soát quyền |
-| **Application/HTTP proxy logs** | Hệ thống ngoài Ansible ghi request/response | Tránh token trong URL; cấu hình log masking phía dịch vụ |
+| **Terminal** | Stdout callback, warnings/errors | Never print secrets; limit terminal recordings |
+| **Controller `log_path`** | Ansible writes output to a file | File permissions, retention, restrict untrusted plugins |
+| **Syslog / Windows Event Log on managed node** | Remote modules or commands write logs | Never pass credentials in commands; audit host logs |
+| **CI/CD** | Runner captures stdout/stderr, artifacts | Restrict viewers, retention, archives, and debug steps |
+| **AWX/Controller Job Events** | Platform stores task results | RBAC, retention, auditing, and logging settings |
+| **External callbacks/collectors** | Callback ships data to third party | Review plugins, redact, and restrict access |
+| **Application/HTTP proxy logs** | Systems outside Ansible log requests/responses | Avoid tokens in URLs; configure service-side log masking |
 
-Mã `no_log` của Ansible không thể tự kiểm soát mọi hệ thống trên.
+Ansible's `no_log` attribute cannot automatically govern all of these systems.
 
-### 7.2. `ANSIBLE_DEBUG` và verbosity cao
+### 7.2. `ANSIBLE_DEBUG` and high verbosity
 
-Trong production, tránh bật `ANSIBLE_DEBUG=1` hoặc cấu hình `debug=True` trừ khi có quy trình xử lý sự cố đặc biệt. Tài liệu Ansible cảnh báo **debug mode có thể lộ thông tin nhạy cảm ngay cả khi `no_log` được bật**.
+In production, avoid enabling `ANSIBLE_DEBUG=1` or setting `debug=True` unless under a dedicated incident response procedure. Ansible documentation warns that **debug mode can expose sensitive information even when `no_log` is enabled**.
 
-Lệnh `-vvv`/`-vvvv` làm tăng chi tiết chẩn đoán; nó không phải “cơ chế bảo mật” và có thể đưa thêm dữ liệu kỹ thuật vào output. Khi điều tra production:
+Flags like `-vvv`/`-vvvv` increase diagnostic detail; they are not a "security feature" and can surface extra technical data in output. When troubleshooting production:
 
-- Ưu tiên sao chép sự cố bằng dữ liệu giả ở môi trường lab.
-- Chỉ bật verbosity cao cho người được ủy quyền, trong thời gian giới hạn.
-- Chuyển log tới vị trí bảo mật, không đính kèm công khai vào issue/ticket.
-- Thu hồi/xóa log chẩn đoán theo retention, tránh lưu cùng artifact phát hành.
+- Prefer reproducing issues with synthetic data in a lab environment.
+- Enable high verbosity only for authorized operators and for a limited duration.
+- Store diagnostic logs in a secured location; never attach them publicly to tickets or issues.
+- Purge/delete diagnostic logs per retention policy and avoid bundling them with release artifacts.
 
-### 7.3. `persistent_log_messages` là trường hợp đặc biệt
+### 7.3. `persistent_log_messages` is a special case
 
-Một số network connection plugin có tùy chọn `persistent_log_messages`, ghi tương tác với thiết bị/connection liên tục. Điều này có thể lưu lại thông tin cấu hình, mật khẩu hoặc chuỗi nhạy cảm từ quá trình giao tiếp. Trong các phiên bản Ansible có secret masking, đường log này cũng có những giới hạn và **không được bảo đảm được che tự động**.
+Certain network connection plugins support `persistent_log_messages`, recording interactions over persistent connections. This can capture configurations, passwords, or sensitive strings exchanged during sessions. Even in Ansible versions with secret masking, this log channel has caveats and **is not guaranteed to be automatically redacted**.
 
-**Không bật `persistent_log_messages` trong job production thông thường.** Nếu cần trong một cuộc điều tra đã phê duyệt, cô lập phạm vi, bảo vệ log và xóa/rotate dữ liệu được ghi theo quy trình của nhóm.
+**Do not enable `persistent_log_messages` in routine production jobs.** If needed during an approved investigation, isolate the scope, secure the log file, and purge/rotate recorded data according to team procedures.
 
-### 7.4. Không đưa secret vào command line
+### 7.4. Never put secrets on the command line
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~bash
-# SAI: mật khẩu thực trong CLI có thể vào shell history/process/log.
+# INCORRECT: real passwords on the CLI can enter shell history, process lists, and logs.
 ansible-playbook deploy.yml -e 'db_password=REAL_PASSWORD_HERE'
 ~~~
 
-Chuỗi trên chỉ là phản ví dụ, không phải mật khẩu thật. Nên cấp secret bằng Vault, password client hoặc secret manager được CI/AWX tích hợp. Đồng thời không đưa token vào URL theo dạng query parameter nếu dịch vụ hỗ trợ header an toàn hơn, vì URL thường được log bởi proxy/access logs.
+The string above is a counterexample, not a real password. Supply secrets via Vault, a password client, or a secret manager integrated with CI/AWX. Likewise, do not put tokens in URL query parameters when the service supports safer headers, because URLs are routinely logged by proxies and access logs.
 
-## 8. Cơ chế masking bí mật trong `ansible-core 2.22` trở lên
+## 8. Secret Masking Mechanism in `ansible-core 2.22` and Newer
 
-Ngoài `no_log` ở task, Ansible có thêm **cơ chế đăng ký và che secret trong output** bắt đầu từ **`ansible-core 2.22`**. Đây là khả năng **phụ thuộc phiên bản**, không nên mặc định áp dụng cho mọi EE/CI đang sử dụng Ansible.
+In addition to task-level `no_log`, Ansible introduced **registered secret masking in output** starting in **`ansible-core 2.22`**. This is a **version-dependent** capability and should not be assumed across every EE or CI environment running Ansible.
 
-### 8.1. Cơ chế hoạt động ở mức ý tưởng
+### 8.1. Conceptual overview
 
-Khi một giá trị được **đăng ký là secret**, Ansible thay chuỗi đó bằng `$REDACTED$` tại các điểm output mà chính Ansible kiểm soát, ví dụ màn hình, `log_path`, một số callback result và module logging. **Giá trị thật vẫn nằm trong biến và được dùng bởi task**; cơ chế này không mã hóa biến trong bộ nhớ.
+When a value is **registered as a secret**, Ansible replaces that string with `$REDACTED$` at output points controlled by Ansible itself, such as terminal display, `log_path`, certain callback results, and module logging. **The real value still resides in the variable and is used by tasks**; this mechanism does not encrypt variables in memory.
 
-Ansible 2.22 có thể tự đăng ký một số giá trị như dữ liệu đã giải mã từ Vault, mật khẩu prompt và các module/plugin option được khai báo là bí mật. Nhưng **`no_log: true` ở task không tự biến tất cả trường của `register` thành secret đã đăng ký**. Một task sau vẫn có thể in giá trị đã `register` nếu giá trị đó chưa được đăng ký theo cơ chế masking.
+Ansible 2.22 can automatically register certain values such as data decrypted from Vault, prompted passwords, and module/plugin options declared as secret. However, **`no_log: true` on a task does not automatically register all fields of `register` as masked secrets**. A later task can still print a registered value if that value has not been registered with the masking mechanism.
 
-### 8.2. Chủ động đăng ký giá trị nhạy cảm
+### 8.2. Explicitly registering sensitive values
 
-Với `ansible-core 2.22+`, tài liệu chính thức mô tả filter `register_secret` và cú pháp `register` dạng projection. Ví dụ sau **chỉ minh họa API**, endpoint phải được thay bằng hệ thống thử nghiệm đã phê duyệt:
+For `ansible-core 2.22+`, official documentation describes the `register_secret` filter and projection-style `register` syntax. The following example **illustrates the API only**; endpoints must be replaced with an approved test system:
 
 ~~~yaml
-- name: Nhận token từ dịch vụ giả lập
+- name: Obtain token from mock service
   ansible.builtin.uri:
     url: https://auth.example.invalid/v1/token
     method: POST
@@ -473,37 +473,37 @@ Với `ansible-core 2.22+`, tài liệu chính thức mô tả filter `register_
     token_response: _task.result
   no_log: true
 
-- name: Kiểm tra có token mà không in giá trị
+- name: Verify token presence without printing value
   ansible.builtin.assert:
     that:
       - api_token is defined
       - api_token | length > 0
-    success_msg: "Token đã được tiếp nhận."
+    success_msg: "Token received."
 ~~~
 
-**Ý nghĩa:** `register_secret` trả lại chuỗi ban đầu để task sau vẫn dùng, nhưng yêu cầu Ansible che chuỗi đó khi xuất ra output mà cơ chế masking kiểm soát. `no_log: true` trên task lấy token vẫn được khuyến nghị để giảm rủi ro khi response chứa dữ liệu nhạy cảm khác hoặc lỗi xảy ra trước khi token được đăng ký.
+**Meaning:** `register_secret` returns the original string so later tasks can still use it, while instructing Ansible to redact that string in output channels controlled by masking. Keeping `no_log: true` on the token-fetching task remains recommended to reduce risk when responses include other sensitive fields or fail before registration occurs.
 
-Nếu dùng bản Ansible **trước 2.22**, không dùng cú pháp projection/filter này nếu chưa kiểm tra hỗ trợ; giải pháp tương thích hơn là `register` thông thường và **`no_log: true` ở mọi task xử lý giá trị nhạy cảm**.
+If running Ansible **older than 2.22**, do not use this projection/filter syntax without verifying support; a portable approach is standard `register` combined with **`no_log: true` on every task handling sensitive values**.
 
-### 8.3. Masking không bao phủ mọi bản sao
+### 8.3. Masking does not cover every copy
 
-Các trường hợp masking không bảo đảm:
+Cases where masking is not guaranteed:
 
-- Chuỗi đã bị mã hóa base64, URL-encode, hash, đổi chữ hoa hoặc cắt bớt: thường **không còn khớp nguyên văn** với secret đã đăng ký.
-- File được module ghi trực tiếp trên managed node, ứng dụng tự ghi log hoặc plugin tự in ra ngoài cơ chế display.
-- Thư viện Python ghi log qua `logging` không đi qua lớp display masking.
-- `persistent_log_messages`, bộ nhớ cache facts và inventory.
-- Callback bên thứ ba gửi dữ liệu tự thu thập ra external service.
-- Secret được đăng ký quá muộn, hoặc phát sinh trong worker/module mà chặng hiển thị dữ liệu thô chưa biết giá trị đó.
-- Một secret quá ngắn: masking có thể che nhầm nhiều đoạn văn bản chung và tiết lộ dấu vết cấu trúc.
+- Strings transformed via base64, URL encoding, hashing, case changes, or truncation: these typically **no longer match the exact registered secret**.
+- Files written directly on managed nodes by modules, logs emitted by applications, or plugins printing outside the display subsystem.
+- Python libraries logging via `logging` without passing through the display masking layer.
+- `persistent_log_messages`, fact caches, and inventories.
+- Third-party callbacks transmitting independently collected data to external services.
+- Secrets registered too late, or generated inside a worker/module before the display layer learns the value.
+- Very short secrets: masking can falsely redact common substrings and leak structural clues.
 
-Cơ chế masking là **lưới an toàn bổ sung**, không phải bằng chứng không thể rò rỉ. Tính chính xác và hành vi nội bộ cũng có thể thay đổi giữa các bản Ansible; cần kiểm tra trên đúng phiên bản trong Execution Environment.
+Masking is an **additional safety net**, not proof against leakage. Exact behavior and internal details can also vary between Ansible releases; always test on the exact version inside your Execution Environment.
 
-## 9. Thiết kế playbook an toàn: nhận token → sử dụng → kiểm chứng
+## 9. Secure Playbook Design: Fetch Token → Use → Verify
 
-Dưới đây là một mô hình kết hợp các biện pháp trên. Nó dùng host `localhost` để giao tiếp API từ controller/EE, chỉ giữ output cần thiết và không in bí mật.
+Below is a pattern combining these safeguards. It uses `localhost` to communicate with an API from the controller/EE, retains only necessary output, and never prints secrets.
 
-### 9.1. Cấu trúc dự án
+### 9.1. Project structure
 
 ~~~text
 secure-automation/
@@ -512,39 +512,39 @@ secure-automation/
 │   └── hosts.yml
 ├── group_vars/
 │   └── all/
-│       └── vault.yml          # được mã hóa bằng Ansible Vault
+│       └── vault.yml          # encrypted with Ansible Vault
 └── playbooks/
     └── check-api.yml
 ~~~
 
-Trong `vault.yml` đã mã hóa, sau khi giải mã có biến kiểu:
+Inside encrypted `vault.yml`, once decrypted, lies a variable such as:
 
 ~~~yaml
-# MẪU DỮ LIỆU GIẢ, KHÔNG COMMIT DƯỚI DẠNG PLAINTEXT
+# SYNTHETIC SAMPLE DATA ONLY, DO NOT COMMIT AS PLAINTEXT
 service_api_token: "<TOKEN_FROM_APPROVED_SOURCE>"
 ~~~
 
-Tạo file được mã hóa với công cụ phù hợp:
+Create the encrypted file with the proper tool:
 
 ~~~bash
-# Trong controller lab có editor và temp-file an toàn
+# Inside a lab controller with a secure editor and temp-file handling
 ansible-vault create group_vars/all/vault.yml
 ~~~
 
-Với hệ thống thật, có thể lấy token từ secret manager thay cho tệp Vault. Mật khẩu **mở Vault** và token **gọi API** là hai secret khác nhau, cần quyền và chu kỳ xoay riêng.
+In production systems, tokens can be fetched from a secret manager instead of a Vault file. The **Vault decryption password** and the **API token** are two separate secrets requiring distinct access rights and rotation schedules.
 
-### 9.2. Playbook mẫu
+### 9.2. Sample playbook
 
 ~~~yaml
 # playbooks/check-api.yml
 ---
-- name: Kiểm tra API bằng secret được cấp an toàn
+- name: Check API using securely supplied secret
   hosts: localhost
   connection: local
   gather_facts: false
 
-  # Nạp tệp Vault tường minh để không phụ thuộc cơ chế tìm group_vars.
-  # Đường dẫn tương đối với thư mục chứa playbook.
+  # Explicitly load Vault file rather than relying on group_vars discovery.
+  # Path is relative to the playbook directory.
   vars_files:
     - ../group_vars/all/vault.yml
 
@@ -552,7 +552,7 @@ Với hệ thống thật, có thể lấy token từ secret manager thay cho t�
     deployment_environment: lab
 
   tasks:
-    - name: Gọi endpoint cần token
+    - name: Call endpoint requiring token
       ansible.builtin.uri:
         url: "https://api.example.invalid/v1/health"
         method: GET
@@ -564,39 +564,39 @@ Với hệ thống thật, có thể lấy token từ secret manager thay cho t�
       no_log: true
       changed_when: false
 
-    - name: Xác minh trạng thái được phép hiển thị
+    - name: Verify status permitted for display
       ansible.builtin.assert:
         that:
           - api_health.status | default(0) | int == 200
-        fail_msg: "API không đạt yêu cầu; xem kết quả an toàn."
-        success_msg: "API trả HTTP 200."
+        fail_msg: "API check failed; review restricted logs."
+        success_msg: "API returned HTTP 200."
 
-    - name: In bản tóm tắt không chứa secret
+    - name: Print summary without secrets
       ansible.builtin.debug:
         msg:
-          - "Môi trường: {{ deployment_environment }}"
-          - "Kết quả: kiểm tra API thành công"
+          - "Environment: {{ deployment_environment }}"
+          - "Result: API check succeeded"
 ~~~
 
-Chú ý thiết kế:
+Design notes:
 
-1. `api_health` có thể giữ thông tin response, nhưng task lấy response được bảo vệ bằng `no_log`.
-2. Không có `debug: var=api_health`, cũng không đưa token vào tên task hoặc message.
-3. Assertion chỉ kiểm tra status số nguyên.
-4. `changed_when: false` phản ánh endpoint GET chỉ đọc theo mục đích; nếu API thực tế gây side effect thì phải thiết kế lại.
-5. Không dùng `--diff` để in bản khác biệt chứa secret.
-6. Endpoint `api.example.invalid` cố ý là địa chỉ không hoạt động. Người học phải thay bằng endpoint **lab** được phép, có TLS hợp lệ và credential thử nghiệm.
+1. `api_health` may contain response metadata, yet the task fetching it is protected by `no_log`.
+2. There is no `debug: var=api_health`, and the token is never placed in task names or messages.
+3. The assertion checks only the integer status code.
+4. `changed_when: false` reflects an intended read-only GET endpoint; if an API actually produces side effects, redesign accordingly.
+5. `--diff` is not used to print secret-bearing diffs.
+6. The `api.example.invalid` endpoint is intentionally non-functional. Replace it with an authorized **lab** endpoint using valid TLS and a test credential.
 
-Khi gọi API từ role/collection, nên giữ hợp đồng input rõ ràng: `service_api_token` là biến nhạy cảm được cấp từ bên ngoài, không khai báo mật khẩu thật trong `defaults/main.yml` hay `README`. Mọi module/handler/callback tiêu thụ biến phải được review.
+When calling APIs from roles or collections, keep the input contract clear: `service_api_token` is a sensitive external input, never given a real password in `defaults/main.yml` or `README`. Every module, handler, and callback touching the variable must be reviewed.
 
-### 9.3. Dùng `--check` và `--diff` an toàn
+### 9.3. Using `--check` and `--diff` safely
 
-`--check` mô phỏng những module hỗ trợ check mode, nhưng nó **không bảo đảm dữ liệu không bị ghi log**. Nếu task làm việc với token, vẫn phải đặt `no_log` đúng chỗ và không bật debug/verbose không cần thiết.
+`--check` simulates modules that support check mode, yet it **does not guarantee data will not be logged**. Whenever a task handles tokens, keep `no_log` properly applied and avoid unnecessary debug or verbose flags.
 
-`--diff` hữu ích khi render cấu hình từ Jinja2, nhưng có thể hiển thị mật khẩu trong file:
+`--diff` is helpful when rendering Jinja2 configs, but it can expose passwords inside files:
 
 ~~~yaml
-- name: Triển khai cấu hình có chứa token
+- name: Deploy configuration containing token
   ansible.builtin.template:
     src: app-secrets.conf.j2
     dest: /etc/myapp/app-secrets.conf
@@ -607,20 +607,20 @@ Khi gọi API từ role/collection, nên giữ hợp đồng input rõ ràng: `s
   diff: false
 ~~~
 
-Dùng cả `no_log: true` và `diff: false` cho task nhạy cảm giúp tránh vô tình in nội dung rõ qua kết quả task hoặc diff. **Hai cờ này không bảo vệ việc file được ghi trên máy đích**: owner/mode, filesystem, backup và quyền đọc file vẫn phải được quản lý.
+Using both `no_log: true` and `diff: false` on sensitive tasks prevents accidentally printing plaintext in task results or diffs. **These two flags do not protect the file once written on the target machine**: ownership, mode, filesystem permissions, backups, and read access must still be managed.
 
-## 10. Kiểm thử không rò rỉ bằng dữ liệu giả
+## 10. Testing for Non-Leakage with Synthetic Data
 
-Đừng thử độ an toàn logging bằng credential production. Hãy tạo **canary secret giả** có chuỗi dễ tìm, chạy trong môi trường cô lập và quét tất cả nơi output được phép truy cập.
+Never test logging safety using production credentials. Create a **synthetic canary secret** with an easily searchable string, run it in an isolated environment, and scan every accessible output channel.
 
-### 10.1. Kịch bản kiểm thử
+### 10.1. Test scenario
 
-Tạo một playbook lab:
+Create a lab playbook:
 
 ~~~yaml
 # playbooks/test-output-safety.yml
 ---
-- name: Kiểm thử che đầu ra bằng token giả
+- name: Test output suppression using synthetic token
   hosts: localhost
   connection: local
   gather_facts: false
@@ -629,149 +629,148 @@ Tạo một playbook lab:
     fake_token: "FAKE_TOKEN_FOR_OUTPUT_TEST_7f3d2c"
 
   tasks:
-    - name: Tạo một result chứa token giả
+    - name: Create a result containing the synthetic token
       ansible.builtin.set_fact:
         demo_sensitive_value: "{{ fake_token }}"
       register: demo_sensitive_result
       no_log: true
 
-    - name: Xác nhận giá trị vẫn dùng được nội bộ
+    - name: Confirm value remains usable internally
       ansible.builtin.assert:
         that:
           - demo_sensitive_value == fake_token
-        success_msg: "Dữ liệu vẫn khả dụng."
+        success_msg: "Value remains usable."
       no_log: true
 
-    - name: Chỉ in thông báo an toàn
+    - name: Print only safe status message
       ansible.builtin.debug:
-        msg: "Kiểm tra thành công; không hiển thị token giả."
+        msg: "Check passed; synthetic token omitted."
 ~~~
 
-**Chú ý:** marker trong ví dụ chỉ là chuỗi giả, **không dùng làm mật khẩu**. Không thay nó bằng token thật. Đừng viết task `debug` in biến nhạy cảm rồi tin rằng `no_log` ở task trước đủ bảo vệ.
+**Note:** the marker in the example is purely a dummy string—**never use it as a password**. Never replace it with a real token. Do not add a `debug` task printing sensitive variables assuming `no_log` on an earlier task protects them.
 
-Chạy với log thử nghiệm được lưu **chỉ trong lab**:
+Run with test logs saved **only in the lab**:
 
 ~~~bash
-# Tạo bản ghi output kiểm thử, KHÔNG dùng credential thật.
+# Capture test output log; DO NOT use real credentials.
 ansible-playbook -i localhost, -c local \
   playbooks/test-output-safety.yml \
   > lab-ansible-output.log 2>&1
 
-# Tìm marker giả trong output; không in lại nội dung nhạy cảm.
+# Search for synthetic marker in output without re-printing sensitive lines.
 if grep -Fq "FAKE_TOKEN_FOR_OUTPUT_TEST_7f3d2c" lab-ansible-output.log; then
-  echo "FAIL: có marker giả trong log"
+  echo "FAIL: synthetic marker found in log"
   exit 1
 else
-  echo "PASS: không thấy marker giả trong log"
+  echo "PASS: synthetic marker not found in log"
 fi
 ~~~
 
-**Điều kiện pass chỉ áp dụng cho output đã quét.** CI còn có thể có AWX Job Events, callback sink, event stream, file log khác và artifact lưu riêng. Nếu cần bao phủ chúng, phải cấu hình một môi trường lab có quyền đọc các nguồn đó và kiểm tra từng kênh; không đủ chỉ quét một file terminal.
+**Passing applies only to the scanned output.** CI may also store AWX Job Events, callback sinks, event streams, other log files, and separate artifacts. To cover those, configure a lab environment authorized to read each source and verify every channel; scanning a single terminal log is insufficient.
 
-Khi kịch bản thử chỉ chạy localhost với secret giả, tránh khiến output của `ansible-config dump` hoặc hệ thống khác chứa credential thực. Luôn kiểm soát việc giữ và dọn file log thử theo chính sách.
+While running localhost tests with synthetic secrets, avoid letting `ansible-config dump` or other outputs capture real credentials. Always govern test log retention and cleanup per policy.
 
-### 10.2. Kiểm thử âm tính có kiểm soát
+### 10.2. Controlled negative testing
 
-Để chứng minh cơ chế, có thể tạo **một bản thử riêng chỉ dùng fake token**, cố tình thêm task `debug: var=demo_sensitive_result` và quan sát marker xuất hiện trong log của phiên bản Ansible mà nhóm dùng. Sau đó xóa task không an toàn và chạy lại bài test bảo vệ.
+To demonstrate the mechanics, create **a separate test using only a fake token**, deliberately add a `debug: var=demo_sensitive_result` task, and observe the marker appearing in logs on your team's Ansible version. Afterward, remove the unsafe task and re-run the protective test.
 
-Không đặt đoạn âm tính này vào pipeline production hoặc môi trường có credential thật. Mục tiêu là hiểu **chính xác task nào làm lộ giá trị**, không phải tạo thêm log có secret.
+Never put this negative test into a production pipeline or an environment holding real credentials. The goal is to verify **which exact task leaks the value**, not to generate more secret-bearing logs.
 
-### 10.3. Những điểm cần kiểm chứng tại CI và AWX
+### 10.3. Channels to verify in CI and AWX
 
-| Nơi | Kiểm tra bằng marker giả | Giới hạn cần lưu ý |
+| Channel | Check Using Synthetic Marker | Caveats to Note |
 |---|---|---|
-| Terminal của controller | Quét stdout/stderr đã redirect | Không bao gồm file log khác |
-| `log_path` | Quét tệp log lab nếu được bật | Thư viện ngoài có thể ghi trực tiếp |
-| CI Job log | Truy cập log job thử và tìm marker | Có thể có step khác hoặc log retention khác |
-| AWX Job Events | Tìm marker trong sự kiện job thử | RBAC và event persistence phụ thuộc hệ thống |
-| Custom callback endpoint | Kiểm tra payload nhận từ job thử | Phải kiểm tra từng callback thực sự được bật |
-| Fact cache | Xác nhận không lưu secret (nếu có cấu hình) | Masking output không mã hóa cache |
-| Host logs/file artifacts | Kiểm tra script/module có ghi marker không | `no_log` không kiểm soát mọi file trên host |
+| Controller terminal | Scan redirected stdout/stderr | Excludes separate log files |
+| `log_path` | Scan lab log file if enabled | External libraries may write directly |
+| CI job log | Inspect test job logs for marker | Additional steps or different log retention may exist |
+| AWX Job Events | Search marker in test job events | RBAC and event persistence depend on platform setup |
+| Custom callback endpoint | Inspect payloads received from test job | Must check every callback actually enabled |
+| Fact cache | Confirm no secret is stored (if enabled) | Output masking does not encrypt caches |
+| Host logs/file artifacts | Check whether scripts/modules write marker | `no_log` does not govern every file on hosts |
 
-Ngoài tìm chuỗi rõ, nên cân nhắc **biến thể mã hóa và bản sao rút gọn** theo luồng dữ liệu thực tế, ví dụ một callback tự encode base64 token. Cơ chế exact-match redaction không đảm bảo che dạng đã biến đổi.
+Beyond plaintext searches, consider **encoded variants and truncated copies** matching real data flows—such as a callback base64-encoding a token. Exact-match redaction cannot guarantee hiding transformed forms.
 
-## 11. Quy trình phản ứng khi phát hiện lộ secret
+## 11. Incident Response Workflow When Secret Leakage Is Detected
 
-Nếu phát hiện bí mật thật trong log:
+If a real secret is discovered in logs:
 
-1. **Giới hạn truy cập ngay:** khoanh vùng Job/CI artifact, tạm hạn chế quyền xem và chia sẻ, ngừng đẩy log sang hệ thống công khai. Không repost nội dung chứa bí mật vào issue.
-2. **Đánh giá phạm vi:** xác định secret nào, thời gian, nơi hiển thị, callback/collector nào nhận, ai đã có quyền xem hoặc tải.
-3. **Vô hiệu hóa hoặc xoay vòng credential tại hệ thống nguồn** theo mức độ rủi ro. Không chỉ xóa log rồi cho rằng credential cũ an toàn.
-4. **Khắc phục nguyên nhân:** bỏ `debug`, sửa task name, thêm `no_log`, giới hạn callback, tắt debug/persistent logs, sửa cache và nguồn file xuất.
-5. **Xử lý bản sao:** rà soát log CI, AWX, SIEM, object storage, backups, artifact và retention/khả năng xóa theo chính sách; không tùy tiện xóa bằng chứng điều tra mà không có phối hợp an ninh.
-6. **Đánh giá hậu quả:** kiểm tra audit logs/API access của credential bị lộ, dấu hiệu sử dụng bất thường và host/tài nguyên chịu ảnh hưởng.
-7. **Kiểm thử ngăn tái diễn:** thêm test marker giả, review mã và cấu hình callback vào CI trước khi cho phép job production chạy lại.
-8. **Ghi nhận sau sự cố:** điều chỉnh phân quyền, rotation policy, logging defaults và hướng dẫn xử lý dữ liệu nhạy cảm.
+1. **Restrict access immediately:** isolate the job/CI artifact, tighten view/share permissions temporarily, and stop forwarding logs to public systems. Never repost secret-bearing snippets into issues.
+2. **Assess scope:** identify which secret, timestamp, display locations, receiving callbacks/collectors, and who had read/download access.
+3. **Revoke or rotate the credential at the source system** according to risk severity. Never merely delete logs and assume the old credential is safe.
+4. **Fix the root cause:** remove `debug`, fix task names, add `no_log`, restrict callbacks, disable debug/persistent logs, and fix caches and output files.
+5. **Handle copies:** audit CI logs, AWX, SIEM, object storage, backups, artifacts, and retention/deletion policies; never destroy forensic evidence unilaterally without security coordination.
+6. **Evaluate impact:** check audit logs/API access records for the exposed credential, signs of anomalous use, and affected hosts/resources.
+7. **Add regression tests:** add synthetic marker tests, code review checks, and callback config checks to CI before re-enabling production jobs.
+8. **Post-incident follow-up:** adjust RBAC, rotation policies, logging defaults, and sensitive-data handling guidelines.
 
-### Tại sao rekey Vault chưa đủ?
+### Why is rekeying Vault not enough?
 
-Nếu mật khẩu mở **Ansible Vault** bị lộ, rekey file Vault có thể thay khóa bảo vệ bản mã mới, nhưng các bản mã cũ trong Git/backup vẫn có thể mở bằng mật khẩu cũ. Nếu token hoặc mật khẩu của **ứng dụng** đã lộ qua Job Events, phải xử lý chính credential ở hệ thống ứng dụng/cloud/API, không chỉ đổi mật khẩu Vault. Đây là hai vòng đời bí mật khác nhau.
+If an **Ansible Vault** password is leaked, rekeying the Vault file rotates the key protecting future ciphertexts, yet old ciphertexts in Git history or backups can still be opened with the old password. If an **application** token or password leaked through Job Events, you must rotate that credential on the application/cloud/API side—not only change the Vault password. Those are two distinct secret lifecycles.
 
-## 12. Checklist bảo vệ đầu ra trước khi triển khai
+## 12. Pre-Deployment Output Protection Checklist
 
-| Điểm kiểm tra | Câu hỏi bắt buộc | Tiêu chí chấp nhận |
+| Check Point | Mandatory Question | Acceptance Criterion |
 |---|---|---|
-| **Nguồn bí mật** | Token được lấy từ đâu? | Vault/secret manager/credential store có kiểm soát |
-| **Task arguments** | Task nào truyền secret? | Có `no_log: true` trên task nhạy cảm |
-| **Result/`register`** | Task sau có thể in lại secret? | Không debug raw result, chỉ lấy trường cần |
-| **`set_fact`/cache** | Có lưu secret lâu dài? | Không dùng `cacheable: true` với secret |
-| **`debug`/task name** | Có Jinja2 nội suy secret không? | Chỉ xuất allowlist dữ liệu không nhạy cảm |
-| **Callback** | Đã review plugin ngoài chưa? | Không gửi raw result đến dịch vụ không được phép |
-| **Logs** | Log đi đến đâu, ai xem được? | RBAC, retention, TLS và vị trí lưu an toàn |
-| **Debug mode** | Có `ANSIBLE_DEBUG`/persistent logging? | Tắt ở production trừ ca xử lý sự cố kiểm soát |
-| **Diff/verbosity** | Có thể lộ nội dung config? | Dùng `diff: false` và tránh verbosity cao khi nhạy cảm |
-| **Managed node** | Script/module tự ghi secret không? | Rà soát syslog, app log, file, backup |
-| **Version Ansible** | EE đang dùng ansible-core nào? | Biết có/không có masking từ 2.22 |
-| **Kiểm thử** | Đã dùng fake canary token? | Không tìm thấy marker trong các kênh cần bảo vệ |
-| **Sự cố** | Nếu token lộ có biết cách rotate không? | Có runbook và người chịu trách nhiệm |
+| **Secret source** | Where do tokens come from? | Controlled Vault/secret manager/credential store |
+| **Task arguments** | Which tasks pass secrets? | `no_log: true` on sensitive tasks |
+| **Results/`register`** | Can later tasks reprint secrets? | No debugging raw results; extract only needed fields |
+| **`set_fact`/cache** | Are secrets persisted long-term? | Never use `cacheable: true` with secrets |
+| **`debug`/task names** | Does Jinja2 interpolate secrets? | Print only allowlisted non-sensitive data |
+| **Callbacks** | Have external plugins been reviewed? | Never ship raw results to unauthorized services |
+| **Logs** | Where do logs go and who reads them? | RBAC, retention, TLS, and secure storage |
+| **Debug mode** | Are `ANSIBLE_DEBUG`/persistent logs active? | Off in production except controlled incident cases |
+| **Diff/verbosity** | Could config contents leak? | Use `diff: false` and avoid high verbosity on sensitive runs |
+| **Managed nodes** | Do scripts/modules log secrets? | Audit syslog, app logs, files, backups |
+| **Ansible version** | Which `ansible-core` runs in EE? | Know whether 2.22+ masking is present |
+| **Testing** | Tested with a fake canary token? | Marker absent from all protected channels |
+| **Incident readiness** | Know how to rotate if leaked? | Documented runbook and assigned owner |
 
-Lưu ý: “Không tìm thấy marker” là điều kiện hữu ích nhưng **không phải bằng chứng tuyệt đối**. Thay đổi dạng chuỗi, plugin ngoài và một số kênh không được quét có thể tạo false negative.
+Note: "Marker not found" is a helpful condition, yet **not absolute proof**. String transformations, external plugins, and unscanned channels can produce false negatives.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bối cảnh:** Một role triển khai Java từ AWX cần gọi API lấy token, sử dụng token để kiểm tra artifact, render cấu hình ứng dụng và cuối cùng kiểm tra service. Nhóm đã mã hóa `service_api_token` trong Vault nhưng CI báo rằng credential xuất hiện trong một tập tin log sau đợt kiểm thử.
+**Scenario:** A Java deployment role launched from AWX calls an API to obtain a token, uses that token to verify an artifact, renders an application config, and finally checks the service. The team encrypted `service_api_token` in Vault, yet CI reports the credential appeared in a log file after testing.
 
-### Nhiệm vụ
+### Tasks
 
-1. Vẽ sơ đồ đường đi của secret từ Vault/credential manager qua biến, task, `register`, `debug`, callback, `log_path`, CI và AWX.
-2. Xác định **ít nhất bốn nguồn lộ** từ mã sau: task name có Jinja2 token, `debug: var=auth_result`, `set_fact cacheable: true` và callback gửi raw result.
-3. Viết lại task `ansible.builtin.uri` dùng token trong `Authorization` header với `no_log: true`, chỉ kiểm tra HTTP status ở bước sau.
-4. Giải thích tại sao `no_log` ở task lấy token **không tự che** việc task sau `debug` in biến `register`.
-5. Chọn những thông tin có thể đưa vào log an toàn: HTTP status, tên môi trường, tên host, số lượng máy thành công — xem xét từng trường có được chính sách nhóm cho phép công bố không.
-6. Rà soát `ansible.cfg`: tìm `log_path`, `display_args_to_stdout`, `stdout_callback` và `callbacks_enabled`. Giải thích nguy cơ của mỗi tùy chọn.
-7. Trong một lab riêng, dùng token giả `FAKE_TOKEN_FOR_OUTPUT_TEST_7f3d2c` để chạy `test-output-safety.yml`; quét terminal log và callback test nếu có.
-8. Nếu môi trường chạy `ansible-core 2.22+`, thử filter `register_secret` với dữ liệu giả. Nếu chạy bản cũ hơn, nêu biện pháp thay thế tương thích.
-9. Tạo một task `template` ghi file chứa secret với `mode: "0600"`, `no_log: true` và `diff: false`. Giải thích vì sao vẫn cần quản lý quyền trên máy đích.
-10. Mô tả lý do không đưa secret thật vào `--extra-vars` trực tiếp trên command line hoặc vào `task name`.
-11. Thiết kế policy quyền xem AWX Job Events và CI logs phù hợp với team vận hành.
-12. Giả sử secret thật đã lộ ra callback webhook: lập trình tự cô lập log, rotate credential, rà soát hệ thống đích và thêm kiểm thử phòng ngừa.
+1. Diagram the secret's path from Vault/credential manager through variables, tasks, `register`, `debug`, callbacks, `log_path`, CI, and AWX.
+2. Identify **at least four leak sources** in the following patterns: a task name containing a Jinja2 token, `debug: var=auth_result`, `set_fact cacheable: true`, and a callback shipping raw results.
+3. Rewrite the `ansible.builtin.uri` task using a token in the `Authorization` header with `no_log: true`, checking only HTTP status in the next step.
+4. Explain why `no_log` on the token-fetching task **does not automatically hide** a later `debug` task printing the `register` variable.
+5. Select information safe to log: HTTP status, environment name, hostname, successful host count—evaluating each field against team disclosure policy.
+6. Audit `ansible.cfg`: locate `log_path`, `display_args_to_stdout`, `stdout_callback`, and `callbacks_enabled`. Explain the risk of each setting.
+7. In an isolated lab, use the synthetic token `FAKE_TOKEN_FOR_OUTPUT_TEST_7f3d2c` to run `test-output-safety.yml`; scan terminal logs and any test callback.
+8. If your environment runs `ansible-core 2.22+`, test the `register_secret` filter with synthetic data. If running an older version, describe a compatible alternative.
+9. Create a `template` task writing a secret-bearing file with `mode: "0600"`, `no_log: true`, and `diff: false`. Explain why target host permissions still need management.
+10. Explain why real secrets must never be passed directly via `--extra-vars` on the command line or placed in `task name`.
+11. Design an access policy for viewing AWX Job Events and CI logs appropriate for an operations team.
+12. Suppose a real secret leaked to a callback webhook: outline the sequence to isolate logs, rotate the credential, audit target systems, and add preventive tests.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- Mục đích của `no_log: true` ở task là gì? Nó có xóa dữ liệu khỏi `register` không?
-- Vì sao phải bảo vệ cả task **sinh token** lẫn task **sử dụng token**?
-- Một callback ngoài Ansible có thể làm lộ secret bằng đường nào, ngay cả khi stdout callback không hiển thị?
-- `ANSIBLE_DEBUG` khác `ansible.builtin.debug` ra sao, và tại sao phải cẩn thận với cả hai?
-- Fact cache có được bảo vệ bởi output masking không?
-- `--check --diff` có mặc nhiên an toàn với Jinja2 template chứa mật khẩu không?
-- Vai trò của `register_secret` ở ansible-core 2.22 là gì; vì sao nó không thay thế `no_log`?
-- Vì sao scan một file output không đủ chứng minh an toàn toàn bộ CI/AWX?
-- Nếu token ứng dụng đã lộ thì chỉ rekey Vault có giải quyết hết vấn đề không?
+- What is the purpose of task-level `no_log: true`? Does it remove data from `register`?
+- Why must you protect both the task **generating a token** and tasks **consuming the token**?
+- Through what path can a third-party callback leak a secret even when the stdout callback hides it?
+- How does `ANSIBLE_DEBUG` differ from `ansible.builtin.debug`, and why must both be handled carefully?
+- Is the fact cache protected by output masking?
+- Is `--check --diff` automatically safe for Jinja2 templates containing passwords?
+- What role does `register_secret` play in `ansible-core 2.22`, and why does it not replace `no_log`?
+- Why is scanning a single output file insufficient to prove the entire CI/AWX pipeline is safe?
+- If an application token leaked, does rekeying Vault alone resolve the issue?
 
-**Tiêu chí đạt:** Người học nhận diện và khắc phục các đường lộ debug/register/callback/log; thực hiện task API có `no_log`, không in secret ở task sau; phân biệt cache với output, kiểm tra bằng token giả; có chính sách logging, quyền truy cập và runbook khi lộ dữ liệu.
+**Pass criteria:** Learners identify and remediate leak paths through debug/register/callbacks/logs; implement API tasks with `no_log` without printing secrets in later tasks; distinguish caches from output; verify with synthetic tokens; and establish logging policies, access controls, and leak response runbooks.
 
-## 14. Tổng kết và tài liệu tham khảo
+## 14. Summary and References
 
-**Bảo vệ bí mật trong Ansible là bảo vệ cả vòng đời dữ liệu, không chỉ mã hóa file.** Vault bảo vệ bí mật khi lưu trong repository; `no_log: true` giúp che output của task nhạy cảm; kỷ luật `register` và `debug` ngăn task sau tái xuất giá trị; review callback và log bảo đảm đầu ra không bị gửi tới hệ thống ngoài quyền kiểm soát. Trong phiên bản `ansible-core 2.22+`, cơ chế secret masking có thể giảm thêm rủi ro nhưng không bao phủ tất cả biến thể và kênh rò rỉ.
+**Protecting secrets in Ansible means protecting the entire data lifecycle, not just encrypting files.** Vault protects secrets at rest in repositories; `no_log: true` suppresses output from sensitive tasks; discipline around `register` and `debug` stops subsequent tasks from re-exposing values; and auditing callbacks and logs prevents output from reaching uncontrolled systems. In `ansible-core 2.22+`, secret masking further reduces risk, yet does not cover every transformation or leak channel.
 
-Với roles, collections, inventory và execution environments, hãy coi **output an toàn** là một điều kiện kiểm thử bắt buộc trước khi chạy playbook diện rộng. Dùng dữ liệu giả để kiểm chứng, phân quyền tối thiểu cho người chạy/vị trí lưu log và luôn có kế hoạch rotate credential thực sự khi phát hiện lộ.
+Across roles, collections, inventories, and Execution Environments, treat **safe output** as a mandatory test criterion before broad playbook execution. Validate with synthetic data, enforce least privilege for operators and log storage, and always maintain a procedure to rotate actual credentials upon leakage.
 
-**Tài liệu chính thức để đối chiếu phiên bản đang sử dụng:**
+**Official documentation to check against your running version:**
 
-- [Ansible — Logging Ansible output](https://docs.ansible.com/projects/ansible/latest/reference_appendices/logging.html): `log_path`, đầu ra và `no_log`.
-- [Ansible — Masking secrets in Ansible output](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_secret_masking.html): cơ chế từ `ansible-core 2.22`, `register_secret` và giới hạn masking.
-- [Ansible — Callback plugins](https://docs.ansible.com/projects/ansible/latest/plugins/callback.html): phân loại và cấu hình callback.
-- [Ansible — Configuration Settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): `ANSIBLE_DEBUG`, `stdout_callback`, `display_args_to_stdout` và cấu hình log.
-- [Ansible — Using encrypted variables and files](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault_using_encrypted_content.html): Vault và nguồn biến được mã hóa.
-- [Ansible — Error handling in playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html): `failed_when`, `changed_when` và tác động đến kết quả.
-
+- [Ansible — Logging Ansible output](https://docs.ansible.com/projects/ansible/latest/reference_appendices/logging.html): `log_path`, output, and `no_log`.
+- [Ansible — Masking secrets in Ansible output](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_secret_masking.html): `ansible-core 2.22` mechanism, `register_secret`, and masking limits.
+- [Ansible — Callback plugins](https://docs.ansible.com/projects/ansible/latest/plugins/callback.html): callback types and configuration.
+- [Ansible — Configuration Settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): `ANSIBLE_DEBUG`, `stdout_callback`, `display_args_to_stdout`, and log settings.
+- [Ansible — Using encrypted variables and files](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault_using_encrypted_content.html): Vault and encrypted variable sources.
+- [Ansible — Error handling in playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html): `failed_when`, `changed_when`, and result impact.

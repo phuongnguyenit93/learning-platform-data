@@ -1,32 +1,32 @@
-# Theo dõi thời gian nạp catalog, render trang và hoàn tất task
+# Tracking Catalog Load Time, Page Render, and Task Completion
 
-> **Chương:** Quan sát và hiệu năng  
-> **Học phần:** DEVOPS_BACKSTAGE — xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Thực hành phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn.
+> **Chapter:** Observability and Performance  
+> **Module:** DEVOPS_BACKSTAGE — building a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. Hands-on practice with plugin development, DevOps tool integration, identity management, and secure portal deployment.
 
-## Mục tiêu
+## Objectives
 
-Một Developer Portal chỉ có ích khi developer mở được trang, tìm thấy dữ liệu cần thiết và hoàn thành tác vụ tự phục vụ trong thời gian chấp nhận được. Đếm request hoặc số entity chưa cho biết người dùng có đang chờ catalog tải, trang render bị nghẽn hay Scaffolder task mắc ở một bước bên ngoài.
+A Developer Portal is only useful when developers can open pages, find the data they need, and complete self-service tasks within an acceptable time. Counting requests or entities alone does not tell you whether users are waiting on the catalog to load, experiencing page render bottlenecks, or seeing a Scaffolder task stall at an external step.
 
-Bài học này xây dựng cách quan sát ba hành trình cốt lõi của Backstage:
+This lesson establishes observability for Backstage's three core journeys:
 
-1. **Nạp Software Catalog:** thời gian truy vấn và hiển thị danh sách/entity, tình trạng freshness và xử lý entity ở backend.
-2. **Render trang:** thời gian từ navigation đến khi giao diện thực sự dùng được, bao gồm tài nguyên frontend, API và plugin.
-3. **Hoàn tất task:** thời gian từ lúc gửi yêu cầu đến khi automation và kết quả bên ngoài được xác minh.
+1. **Loading the Software Catalog:** time to query and display lists/entities, freshness status, and backend entity processing.
+2. **Rendering pages:** time from navigation until the UI is actually usable, including frontend assets, APIs, and plugins.
+3. **Completing tasks:** time from request submission until automation and external outcomes are verified.
 
-Sau khi hoàn thành, người học có thể:
-- Định nghĩa SLI/SLO cho catalog load, page render và task completion.
-- Phân biệt browser performance, backend latency, catalog processing và Scaffolder execution.
-- Thiết kế event, metric và trace có correlation xuyên suốt hành trình.
-- Đo p50/p90/p95, error rate, completion rate, freshness và queue time.
-- Xây dashboard giúp xác định bottleneck ở frontend, backend, database hay external provider.
-- Thiết lập cảnh báo dựa trên user impact và error budget.
-- Kiểm thử hiệu năng bằng synthetic monitoring, load test và production telemetry.
-- Tối ưu hiệu năng mà vẫn giữ ownership, permission, security và data quality.
-- Tránh cardinality explosion và thu thập dữ liệu cá nhân không cần thiết.
+Upon completion, learners will be able to:
+- Define SLIs/SLOs for catalog load, page render, and task completion.
+- Distinguish browser performance, backend latency, catalog processing, and Scaffolder execution.
+- Design correlated events, metrics, and traces end-to-end across journeys.
+- Measure p50/p90/p95, error rate, completion rate, freshness, and queue time.
+- Build dashboards that isolate bottlenecks across frontend, backend, database, or external providers.
+- Configure alerts based on user impact and error budgets.
+- Test performance with synthetic monitoring, load testing, and production telemetry.
+- Optimize performance while preserving ownership, permissions, security, and data quality.
+- Avoid cardinality explosions and collecting unnecessary personal data.
 
-## 1. Quan sát theo hành trình developer
+## 1. Observing by Developer Journey
 
-Một hành trình thường đi qua nhiều thành phần:
+A journey typically traverses multiple components:
 
 ```mermaid
 flowchart LR
@@ -45,221 +45,221 @@ flowchart LR
     F --> O
 ```
 
-Khi developer nói "Catalog tải chậm", nguyên nhân có thể nằm ở:
-- Browser tải JavaScript bundle lớn.
-- Frontend render quá nhiều entity cùng lúc.
-- Catalog API query chậm.
-- Database connection pool cạn.
-- Catalog refresh hoặc entity processing đang backlog.
-- Plugin phụ gọi upstream chậm.
-- Network giữa browser và portal có latency cao.
+When a developer reports "Catalog loads slowly", the root cause may lie in:
+- The browser downloading a large JavaScript bundle.
+- The frontend rendering too many entities at once.
+- Slow Catalog API queries.
+- Exhausted database connection pool.
+- Backlogged Catalog refresh or entity processing.
+- Secondary plugins calling slow upstreams.
+- High network latency between the browser and portal.
 
-Khi developer nói "Tạo service mất lâu", Scaffolder task có thể chỉ chạy vài phút nhưng phải chờ worker, Git provider, approval hoặc CI runner. Vì vậy, không thể chỉ đo thời gian xử lý một API request.
+When a developer reports "Creating a service takes too long", a Scaffolder task may run for only a few minutes while waiting on workers, Git providers, approvals, or CI runners. Therefore, you cannot measure only the processing time of a single API request.
 
-### 1.1. Ba nhóm thời gian phải đo riêng
+### 1.1. Three Timings to Measure Separately
 
-| Hành trình | Bắt đầu | Kết thúc | Chỉ số chính |
+| Journey | Start | End | Key metrics |
 |---|---|---|---|
-| Catalog load | User mở catalog/list/entity page | Dữ liệu cần thiết hiển thị và dùng được | Page-to-usable, API latency, render time |
-| Page render | Navigation bắt đầu | Trang đạt điều kiện usable | LCP, INP, CLS, route transition |
-| Task completion | User submit task | Outcome được xác minh | End-to-end duration, queue time, step duration, completion rate |
+| Catalog load | User opens catalog/list/entity page | Required data is displayed and usable | Page-to-usable, API latency, render time |
+| Page render | Navigation starts | Page reaches usable condition | LCP, INP, CLS, route transition |
+| Task completion | User submits task | Outcome is verified | End-to-end duration, queue time, step duration, completion rate |
 
-Mỗi hành trình có nhiều lớp đo. Ví dụ Catalog page có thể render nhanh nhưng dữ liệu cũ do provider refresh thất bại. Một dashboard chỉ có page latency sẽ bỏ sót vấn đề freshness.
+Each journey has multiple measurement layers. For example, a Catalog page may render quickly while displaying stale data because a provider refresh failed. A dashboard tracking only page latency will miss freshness issues.
 
-### 1.2. Tách trải nghiệm và sức khỏe hệ thống
+### 1.2. Separating User Experience from System Health
 
-- **User-facing SLI:** người dùng mất bao lâu để xem trang hoặc hoàn tất tác vụ.
+- **User-facing SLI:** how long users wait to view a page or complete a task.
 - **Service SLI:** API latency, error rate, queue depth, DB saturation.
 - **Data SLI:** catalog freshness, entity processing errors, owner resolution.
 - **Outcome SLI:** task completion, first-pass success, verified output.
 
-Các nhóm liên quan nhưng không thay thế nhau. Backend API có thể trả 200 nhanh trong khi frontend vẫn chậm do render hoặc JavaScript. Scaffolder API có thể nhận task nhanh nhưng task nằm trong queue quá lâu.
+These groups are related but not interchangeable. Backend APIs may return 200 quickly while the frontend remains slow due to rendering or JavaScript. The Scaffolder API may accept a task quickly while the task sits in the queue for too long.
 
-## 2. Định nghĩa SLI và SLO
+## 2. Defining SLIs and SLOs
 
 ### 2.1. Service Level Indicator
 
-SLI là phép đo định lượng cho một thuộc tính dịch vụ. Trước khi chọn dashboard, hãy viết rõ:
-- Đối tượng đo: page, API, catalog refresh hay task.
-- Start/end event.
+An SLI is a quantitative measure of a service attribute. Before choosing dashboards, explicitly specify:
+- Measurement subject: page, API, catalog refresh, or task.
+- Start/end events.
 - Population/denominator.
-- Loại request/task được tính.
-- Cách xử lý retry, cancel và missing event.
-- Percentile hoặc threshold.
-- Nguồn dữ liệu và độ đầy đủ.
+- Which request/task types are included.
+- How retries, cancellations, and missing events are handled.
+- Percentile or threshold.
+- Data source and completeness.
 
-Ví dụ SLI:
-- Tỷ lệ Catalog page usable trong 2 giây.
-- p95 latency của Catalog entity API.
-- Tỷ lệ entity có lần refresh thành công trong freshness window.
-- Tỷ lệ Scaffolder task hoàn tất thành công.
-- p90 thời gian từ submit đến verified outcome.
+Example SLIs:
+- Percentage of Catalog pages usable within 2 seconds.
+- p95 latency of the Catalog entity API.
+- Percentage of entities with a successful refresh within the freshness window.
+- Percentage of Scaffolder tasks completing successfully.
+- p90 duration from submit to verified outcome.
 
-### 2.2. SLO mẫu
+### 2.2. Sample SLOs
 
-Các mục tiêu sau chỉ để minh họa cho một portal staging/production cỡ vừa. Cần lấy baseline thực tế và thống nhất với người dùng nội bộ trước khi áp dụng.
+The following targets are illustrative only for a medium-sized staging/production portal. Establish an actual baseline and agree with internal users before adopting them.
 
-| SLI | SLO minh họa | Cửa sổ |
+| SLI | Illustrative SLO | Window |
 |---|---|---|
-| Catalog list usable | 95% trong 2,5 giây | 28 ngày |
-| Catalog entity API | 95% dưới 500 ms, 99% dưới 1,5 giây | 28 ngày |
-| Route/page usable | 95% trong 3 giây trên cohort thiết bị được hỗ trợ | 28 ngày |
-| Catalog freshness | 99% entity nguồn được refresh trong 30 phút | 28 ngày |
-| Scaffolder task completion | 95% task hợp lệ hoàn tất trong 10 phút, không tính approval được khai báo riêng | 28 ngày |
-| Task success | 98% task đủ điều kiện không thất bại do lỗi platform | 28 ngày |
+| Catalog list usable | 95% within 2.5 seconds | 28 days |
+| Catalog entity API | 95% under 500 ms, 99% under 1.5 seconds | 28 days |
+| Route/page usable | 95% within 3 seconds on supported device cohorts | 28 days |
+| Catalog freshness | 99% of source entities refreshed within 30 minutes | 28 days |
+| Scaffolder task completion | 95% of valid tasks completed within 10 minutes, excluding explicitly declared approvals | 28 days |
+| Task success | 98% of eligible tasks do not fail due to platform errors | 28 days |
 
-Không copy các threshold này thành cam kết production nếu chưa có baseline. Một task tạo service có CI pipeline có thể cần lâu hơn task chỉ đăng ký Component. SLO phải được định nghĩa theo task type và complexity.
+Do not copy these thresholds into production commitments without a baseline. A service-creation task with a CI pipeline naturally takes longer than a task that only registers a Component. SLOs must be defined per task type and complexity.
 
-### 2.3. Error budget
+### 2.3. Error Budgets
 
-Nếu SLO availability/performance là 99,5% trong một cửa sổ, phần không đạt còn lại là error budget. Với latency SLO, chỉ request vượt threshold mới tiêu thụ budget theo định nghĩa đã chọn.
+If an availability/performance SLO is 99.5% over a window, the remaining allowance is the error budget. For latency SLOs, only requests exceeding the threshold consume budget per your chosen definition.
 
-Dùng error budget để:
-- Xác định khi nào cần ưu tiên reliability thay vì thêm tính năng.
-- Giới hạn rollout khi performance regression.
-- Theo dõi ảnh hưởng của thay đổi plugin/template.
-- Tránh biến SLO thành dashboard chỉ để báo cáo.
+Use error budgets to:
+- Decide when to prioritize reliability over adding features.
+- Gate rollouts during performance regressions.
+- Track the impact of plugin/template changes.
+- Prevent SLOs from becoming reporting-only dashboards.
 
-Không dùng một SLO duy nhất cho tất cả luồng. Catalog browse và service creation có tác động khác nhau.
+Do not apply a single SLO across all flows. Catalog browsing and service creation have different impacts.
 
-## 3. Đo thời gian nạp Software Catalog
+## 3. Measuring Software Catalog Load Time
 
-### 3.1. Catalog load có nhiều mốc
+### 3.1. Catalog Load Has Multiple Milestones
 
-Đối với trang danh sách Catalog:
-1. Route navigation bắt đầu.
-2. Frontend bundle/component sẵn sàng.
-3. Catalog API request bắt đầu.
-4. API response hoàn tất.
-5. Frontend parse/normalize dữ liệu.
-6. Danh sách render.
-7. Filter/search/sort sẵn sàng tương tác.
+For the Catalog list page:
+1. Route navigation starts.
+2. Frontend bundle/components are ready.
+3. Catalog API request starts.
+4. API response completes.
+5. Frontend parses/normalizes data.
+6. List renders.
+7. Filters/search/sort are interactive.
 
-Đối với trang Component detail, cần đo riêng:
-- Entity core metadata.
+For the Component detail page, measure separately:
+- Core entity metadata.
 - Relations/owner lookup.
 - Dependency graph.
 - Plugin cards/tabs.
-- TechDocs link/content nếu được tải.
-- Các request bổ sung từ integrations.
+- TechDocs link/content if loaded.
+- Additional requests from integrations.
 
-Một trang có thể hiển thị phần header nhanh nhưng chờ plugin tab rất lâu. Xác định "usable" theo hành động thực tế mà người dùng cần, không chỉ theo lúc browser nhận response đầu tiên.
+A page can display its header quickly while waiting a long time on a plugin tab. Define "usable" based on the actual actions users need, not just when the browser receives the first response.
 
-### 3.2. Các SLI Catalog
+### 3.2. Catalog SLIs
 
-| Metric | Ý nghĩa | Tầng |
+| Metric | Meaning | Layer |
 |---|---|---|
-| catalog.page.usable.duration | Từ navigation đến danh sách/entity usable | Browser |
-| catalog.api.duration | Thời gian Catalog API | Backend |
-| catalog.api.error_rate | Tỷ lệ request lỗi | Backend |
-| catalog.entities.visible | Số entity render trong view | Browser/UI |
-| catalog.query.result_count | Số entity API trả về | Backend |
-| catalog.refresh.duration | Thời gian một refresh cycle | Backend/provider |
-| catalog.refresh.last_success_age | Tuổi của lần refresh thành công gần nhất | Backend |
+| catalog.page.usable.duration | From navigation to usable list/entity | Browser |
+| catalog.api.duration | Catalog API duration | Backend |
+| catalog.api.error_rate | Error request ratio | Backend |
+| catalog.entities.visible | Number of entities rendered in view | Browser/UI |
+| catalog.query.result_count | Number of entities returned by API | Backend |
+| catalog.refresh.duration | Duration of a refresh cycle | Backend/provider |
+| catalog.refresh.last_success_age | Age of last successful refresh | Backend |
 | catalog.processing.error_count | Entity processing errors | Backend |
-| catalog.owner.unresolved_ratio | Tỷ lệ owner reference không resolve | Data quality |
+| catalog.owner.unresolved_ratio | Ratio of unresolved owner references | Data quality |
 
-Các tên trên là tên metric đề xuất cho instrumentation của tổ chức, không khẳng định là tên metric built-in mặc định của mọi Backstage release. Kiểm tra plugin/version đang dùng và tự instrument khi không có metric phù hợp.
+These names are suggested metric names for organizational instrumentation, not guaranteed built-in metric names across all Backstage releases. Inspect your active plugin/version and instrument manually where needed.
 
-### 3.3. API latency và pagination
+### 3.3. API Latency and Pagination
 
-Catalog query có thể trả nhiều entity. Kiểm tra:
-- Có pagination/limit hợp lý không?
-- Frontend có yêu cầu toàn bộ catalog dù chỉ hiển thị một trang không?
-- Filter có dùng đúng query parameters được hỗ trợ?
-- Sort có làm query tốn kém?
-- Relations có được tải lặp lại cho từng entity?
-- Plugin cards có tạo N+1 API calls không?
-- Database query plan có index phù hợp?
+Catalog queries can return many entities. Check:
+- Are pagination/limits reasonable?
+- Is the frontend requesting the entire catalog even though only one page is displayed?
+- Are filters using supported query parameters properly?
+- Does sorting make the query expensive?
+- Are relations loaded repeatedly for each entity?
+- Do plugin cards trigger N+1 API calls?
+- Do database query plans have appropriate indexes?
 
-Đừng tăng page size để giảm số request nếu điều đó làm response quá lớn và browser render chậm hơn. Đo tổng page-to-usable thay vì chỉ đếm request.
+Do not increase page size just to reduce request counts if doing so bloats responses and slows browser rendering. Measure total page-to-usable rather than counting requests alone.
 
-### 3.4. Catalog freshness và processing
+### 3.4. Catalog Freshness and Processing
 
-Catalog thường ingest dữ liệu từ static locations, Git providers hoặc entity providers rồi xử lý entity và relations. Refresh cycle có thể chạy bất đồng bộ.
+The Catalog typically ingests data from static locations, Git providers, or entity providers, then processes entities and relations. Refresh cycles can run asynchronously.
 
-Theo dõi:
-- Refresh schedule và refresh completion.
-- Provider fetch duration/error.
-- Entity processing duration/error.
-- Số entity pending/failed.
-- Tuổi của lần refresh thành công gần nhất.
-- Số entity stale hoặc không còn source.
+Monitor:
+- Refresh schedules and refresh completions.
+- Provider fetch duration/errors.
+- Entity processing duration/errors.
+- Number of pending/failed entities.
+- Age of the most recent successful refresh.
+- Number of stale entities or entities with unreachable sources.
 - Owner/Group reference resolution.
-- Tỷ lệ entity hợp lệ theo schema/policy.
+- Percentage of entities valid per schema/policy.
 
-Phân biệt:
-- **Catalog page latency:** thời gian để người dùng xem dữ liệu.
-- **Catalog freshness:** dữ liệu mới đến mức nào.
-- **Catalog processing latency:** mất bao lâu từ lúc provider phát hiện source đến lúc entity usable.
+Distinguish:
+- **Catalog page latency:** how long it takes users to view data.
+- **Catalog freshness:** how recent the data is.
+- **Catalog processing latency:** how long it takes from when a provider detects a source change until the entity is usable.
 
-API có thể nhanh nhưng freshness kém. Ngược lại, dữ liệu có thể mới nhưng page render chậm. Cần dashboard riêng cho cả ba.
+APIs can be fast while freshness is poor. Conversely, data can be fresh while page rendering is slow. Build separate dashboards for all three.
 
-### 3.5. Ví dụ phân rã Catalog load
+### 3.5. Catalog Load Breakdown Example
 
-Giả sử p95 page-to-usable là 4,2 giây:
+Suppose p95 page-to-usable is 4.2 seconds:
 
-| Thành phần | p95 |
+| Component | p95 |
 |---|---:|
-| Browser navigation và tải app shell | 1,1 giây |
-| Catalog API | 0,8 giây |
-| Entity/relations processing ở client | 0,5 giây |
-| Render danh sách và filter | 1,0 giây |
-| Plugin cards và các request phụ | 0,8 giây |
-| **Tổng** | **4,2 giây** |
+| Browser navigation and app shell load | 1.1 seconds |
+| Catalog API | 0.8 seconds |
+| Client-side entity/relations processing | 0.5 seconds |
+| List and filter rendering | 1.0 seconds |
+| Plugin cards and secondary requests | 0.8 seconds |
+| **Total** | **4.2 seconds** |
 
-Trong ví dụ này, giảm API latency từ 0,8 xuống 0,6 giây chỉ cải thiện nhỏ. Cần profiling browser để tìm render bottleneck và kiểm tra plugin cards có tải tuần tự hay không.
+In this example, reducing API latency from 0.8 to 0.6 seconds yields only a minor gain. You need browser profiling to find render bottlenecks and check whether plugin cards load sequentially.
 
-## 4. Đo thời gian render trang
+## 4. Measuring Page Render Time
 
-### 4.1. Browser performance metrics
+### 4.1. Browser Performance Metrics
 
-Dùng các chỉ số web performance phổ biến:
+Use standard web performance metrics:
 
-- **LCP (Largest Contentful Paint):** thời điểm phần tử nội dung lớn nhất hiển thị.
-- **INP (Interaction to Next Paint):** độ trễ phản hồi của tương tác người dùng.
-- **CLS (Cumulative Layout Shift):** mức độ dịch chuyển layout không mong muốn.
-- **TTFB (Time to First Byte):** thời gian tới byte đầu tiên từ server.
-- **FCP (First Contentful Paint):** thời điểm nội dung đầu tiên xuất hiện.
-- **Navigation/route duration:** thời gian chuyển route trong ứng dụng SPA.
+- **LCP (Largest Contentful Paint):** when the largest content element becomes visible.
+- **INP (Interaction to Next Paint):** responsiveness latency for user interactions.
+- **CLS (Cumulative Layout Shift):** amount of unexpected layout shifting.
+- **TTFB (Time to First Byte):** time until the first byte arrives from the server.
+- **FCP (First Contentful Paint):** when the first content appears.
+- **Navigation/route duration:** duration of route transitions inside the SPA.
 
-LCP, INP và CLS mô tả các khía cạnh khác nhau của trải nghiệm. Một page có LCP tốt nhưng INP kém vẫn có thể khó dùng khi filter một danh sách lớn.
+LCP, INP, and CLS describe different facets of experience. A page with good LCP can still suffer poor INP when filtering a large list.
 
-### 4.2. Full page load và SPA route transition
+### 4.2. Full Page Load vs. SPA Route Transition
 
-Backstage là ứng dụng web có điều hướng nội bộ. Navigation từ một URL mới và chuyển route trong SPA không giống nhau:
-- Full navigation có browser navigation timing.
-- SPA route transition cần instrumentation riêng tại router/route boundary.
-- Một component có thể render trước khi API data đến.
-- Một tab plugin có thể tải lazy khi người dùng mở.
+Backstage is a web application with client-side navigation. Navigating from a fresh URL differs from switching routes inside an SPA:
+- Full navigation has browser navigation timing.
+- SPA route transitions require dedicated instrumentation at router/route boundaries.
+- A component may render before API data arrives.
+- A plugin tab may lazy-load when opened by the user.
 
-Không dùng sự kiện window.load làm proxy duy nhất cho "page usable". Sự kiện đó có thể chờ tài nguyên không quan trọng, hoặc xảy ra trước khi dữ liệu quan trọng hiển thị.
+Do not use the `window.load` event as the sole proxy for "page usable". That event may wait for non-essential assets or fire before critical data is displayed.
 
-### 4.3. Định nghĩa route usable
+### 4.3. Defining Route Usable
 
-Ví dụ với Catalog list:
-- Route đã được xác định.
-- Loading state đã kết thúc.
-- Danh sách hoặc empty state đã render.
-- Search/filter có thể tương tác.
-- Không có fatal frontend error.
+Example for Catalog list:
+- Route has resolved.
+- Loading state has completed.
+- List or empty state has rendered.
+- Search/filter is interactive.
+- No fatal frontend errors occurred.
 
-Với Component detail:
-- Entity identity và metadata chính đã hiển thị.
-- Owner link được resolve hoặc có trạng thái lỗi rõ ràng.
-- Nội dung tab mặc định dùng được.
-- Plugin không thiết yếu có thể tải sau.
+For Component detail:
+- Entity identity and core metadata are displayed.
+- Owner link is resolved or shows a clear error state.
+- Default tab content is usable.
+- Non-essential plugins can load afterward.
 
-Ghi một performance mark khi điều kiện usable được đáp ứng. Không chờ tất cả plugin phụ hoàn tất nếu người dùng đã có thể làm việc.
+Record a performance mark once the usable condition is met. Do not wait for every auxiliary plugin to finish if users can already work.
 
-### 4.4. Browser instrumentation mẫu
+### 4.4. Sample Browser Instrumentation
 
-Ví dụ pseudocode sử dụng Performance API; cần gắn vào route/component lifecycle phù hợp của phiên bản Backstage app:
+Pseudocode example using the Performance API; attach it to the appropriate route/component lifecycle of your Backstage app version:
 
 ```javascript
 const routeStartedAt = performance.now();
 
-// Gọi khi dữ liệu quan trọng đã có và nội dung chính đã render.
+// Call when critical data has arrived and primary content has rendered.
 function markCatalogUsable() {
   const duration = performance.now() - routeStartedAt;
 
@@ -276,47 +276,47 @@ function markCatalogUsable() {
 }
 ```
 
-Đây là ví dụ minh họa, không phải API Backstage built-in. Trong code thực tế, tránh gửi event nhiều lần khi component rerender; dùng lifecycle/route state để đánh dấu một lần cho mỗi navigation.
+This is an illustrative example, not a built-in Backstage API. In production code, avoid emitting duplicate events when components re-render; use lifecycle/route state to mark once per navigation.
 
-### 4.5. Resource timing và bundle analysis
+### 4.5. Resource Timing and Bundle Analysis
 
-Theo dõi:
-- JS/CSS bundle size và chunk loading.
+Monitor:
+- JS/CSS bundle sizes and chunk loading.
 - Font/image loading.
-- API request waterfall.
-- Cache hit/miss.
-- Long tasks trên main thread.
-- Memory growth khi chuyển route nhiều lần.
-- React rerender và component count trong profiling.
+- API request waterfalls.
+- Cache hit/miss rates.
+- Main-thread long tasks.
+- Memory growth across repeated route transitions.
+- React re-renders and component counts during profiling.
 - Plugin lazy-loading behavior.
 
-Các cách cải thiện:
-- Code splitting cho plugin/tab không cần ở initial route.
-- Tránh render toàn bộ entity cùng lúc.
-- Pagination/virtualization cho danh sách lớn.
-- Giảm dependency frontend không cần thiết.
-- Cache static assets với content hash.
-- Tránh gọi API lặp lại khi component rerender.
-- Hiển thị skeleton/partial content để user có thể bắt đầu sớm.
+Optimization techniques:
+- Code splitting for plugins/tabs not needed on the initial route.
+- Avoid rendering all entities simultaneously.
+- Pagination/virtualization for large lists.
+- Trim unnecessary frontend dependencies.
+- Cache static assets with content hashes.
+- Avoid duplicate API calls on component re-renders.
+- Render skeletons/partial content so users can begin earlier.
 
-Không tối ưu bằng cách bỏ owner, permission hoặc relationship data cần thiết cho người dùng.
+Never optimize by removing ownership, permissions, or relationship data required by users.
 
-## 5. Đo thời gian hoàn tất Scaffolder task
+## 5. Measuring Scaffolder Task Completion Time
 
-### 5.1. Task duration không chỉ là API duration
+### 5.1. Task Duration Is Not Just API Duration
 
-Khi developer submit Software Template, frontend có thể nhận task ID rất nhanh. Sau đó task mới được queue và thực thi các step:
+When a developer submits a Software Template, the frontend may receive a task ID very quickly. Afterward, the task is queued and executes steps:
 - Fetch skeleton.
 - Render template values.
 - Publish repository.
 - Register catalog entity.
 - Trigger CI/CD.
-- Chờ pipeline.
+- Wait for pipeline.
 - Build/publish TechDocs.
 
-API submit có thể chỉ mất 200 ms, trong khi end-to-end task mất 8 phút. Cần đo task lifecycle chứ không chỉ đo endpoint tạo task.
+The submit API may take only 200 ms while the end-to-end task takes 8 minutes. Measure the full task lifecycle rather than only the task-creation endpoint.
 
-### 5.2. Task lifecycle
+### 5.2. Task Lifecycle
 
 ```mermaid
 stateDiagram-v2
@@ -333,20 +333,20 @@ stateDiagram-v2
     Completed --> OutcomeVerified
 ```
 
-Các state cần phân biệt:
-- Submitted: user gửi yêu cầu.
-- Queued: task chờ worker hoặc concurrency slot.
-- Running: backend đang thực thi.
-- WaitingExternal: chờ Git provider, approval hoặc CI.
-- Completed: các Scaffolder steps kết thúc.
-- Failed/Cancelled: task kết thúc không thành công hoặc bị hủy.
-- OutcomeVerified: kết quả bên ngoài đạt điều kiện đã định nghĩa.
+States to distinguish:
+- Submitted: user sends the request.
+- Queued: task waits for a worker or concurrency slot.
+- Running: backend is executing.
+- WaitingExternal: waiting on Git provider, approval, or CI.
+- Completed: Scaffolder steps finish.
+- Failed/Cancelled: task ends unsuccessfully or is cancelled.
+- OutcomeVerified: external outcome meets defined criteria.
 
-Không phải mọi phiên bản hoặc task store của Backstage có sẵn state WaitingExternal hoặc OutcomeVerified. Có thể cần event riêng trong instrumentation layer. Hãy map state từ dữ liệu thật, không gán nhãn giả vào status built-in.
+Not every Backstage version or task store natively includes `WaitingExternal` or `OutcomeVerified` states. Dedicated events may be needed in your instrumentation layer. Map states from real data rather than faking labels onto built-in statuses.
 
-### 5.3. Task SLI
+### 5.3. Task SLIs
 
-Đo:
+Measure:
 - Submit API latency.
 - Submit-to-queue duration.
 - Queue wait duration.
@@ -358,7 +358,7 @@ Không phải mọi phiên bản hoặc task store của Backstage có sẵn sta
 - Retry count.
 - Outcome verification duration.
 
-Công thức:
+Formulas:
 
 \[
 T_{task} = t_{outcome\_verified} - t_{submitted}
@@ -372,103 +372,103 @@ T_{queue} = t_{started} - t_{queued}
 T_{execution} = \sum_i (t_{step\_end_i} - t_{step\_start_i})
 \]
 
-Nếu không có outcome verification event, báo cáo Scaffolder execution time riêng. Không đổi tên nó thành service-ready duration.
+If no outcome verification event exists, report Scaffolder execution time separately. Do not rename it to service-ready duration.
 
-### 5.4. Ví dụ phân rã task
+### 5.4. Task Breakdown Example
 
-Một task create-service mất 7 phút 40 giây:
+A `create-service` task taking 7 minutes 40 seconds:
 
-| Giai đoạn | Thời gian |
+| Phase | Duration |
 |---|---:|
-| Submit API | 0,2 giây |
-| Queue wait | 1 phút 30 giây |
-| Fetch/render skeleton | 20 giây |
-| Publish Git repository | 35 giây |
-| Catalog registration/processing | 45 giây |
-| CI queue + first build | 3 phút 40 giây |
-| Outcome verification | 10 giây |
-| **Tổng xấp xỉ** | **7 phút 40 giây** |
+| Submit API | 0.2 seconds |
+| Queue wait | 1 minute 30 seconds |
+| Fetch/render skeleton | 20 seconds |
+| Publish Git repository | 35 seconds |
+| Catalog registration/processing | 45 seconds |
+| CI queue + first build | 3 minutes 40 seconds |
+| Outcome verification | 10 seconds |
+| **Approximate total** | **7 minutes 40 seconds** |
 
-Bottleneck lớn nhất là CI queue + build, không phải Scaffolder API. Nếu chỉ nhìn request latency, platform team có thể kết luận task đang nhanh dù developer vẫn chờ gần 8 phút.
+The largest bottleneck is the CI queue + build, not the Scaffolder API. Looking only at request latency could lead the platform team to conclude tasks are fast while developers wait nearly 8 minutes.
 
-### 5.5. Task outcome
+### 5.5. Task Outcomes
 
-Định nghĩa theo task type. Ví dụ create-service:
-- Repository tồn tại và branch mặc định có nội dung.
-- catalog-info.yaml parse được.
-- Component được đăng ký.
-- Owner reference resolve.
-- Pipeline đầu tiên đạt điều kiện đã chọn.
-- TechDocs có thể đọc nếu thuộc contract.
+Define per task type. Example for `create-service`:
+- Repository exists and the default branch has content.
+- `catalog-info.yaml` parses cleanly.
+- Component is registered.
+- Owner reference resolves.
+- Initial pipeline meets chosen criteria.
+- TechDocs is readable if part of the contract.
 
-Task completed và task outcome verified có thể là hai mốc khác nhau. Nếu pipeline được kích hoạt bất đồng bộ sau khi Scaffolder hoàn tất, ghi nhận outcome khi CI xác nhận.
+Task completion and verified outcome can be two distinct timestamps. If a pipeline triggers asynchronously after Scaffolder finishes, record the outcome when CI confirms.
 
-## 6. Thiết kế telemetry: metrics, logs và traces
+## 6. Telemetry Design: Metrics, Logs, and Traces
 
-### 6.1. Ba tín hiệu bổ sung cho nhau
+### 6.1. Three Complementary Signals
 
-| Signal | Trả lời câu hỏi | Ví dụ |
+| Signal | Question answered | Example |
 |---|---|---|
-| Metrics | Vấn đề xảy ra bao nhiêu và kéo dài thế nào? | p95 API latency, task failure rate |
-| Logs | Điều gì đã xảy ra trong một lần cụ thể? | Provider timeout, invalid entity |
-| Traces | Thời gian nằm ở đâu trong một request/task? | Backend → database → Git provider |
+| Metrics | How often does the issue occur and how long does it last? | p95 API latency, task failure rate |
+| Logs | What happened in a specific execution? | Provider timeout, invalid entity |
+| Traces | Where was time spent across a request/task? | Backend → database → Git provider |
 
-Dùng metrics cho dashboard/alert, logs cho điều tra chi tiết và traces để phân rã latency qua nhiều service. Không cố nhét mọi thông tin vào metric labels.
+Use metrics for dashboards/alerts, logs for detailed investigation, and traces to break down latency across services. Do not try to cram every piece of information into metric labels.
 
-### 6.2. Metric naming
+### 6.2. Metric Naming
 
-Đặt tên thống nhất và ghi unit:
-- backstage_catalog_api_duration_seconds — histogram.
-- backstage_catalog_refresh_duration_seconds — histogram.
-- backstage_catalog_refresh_total — counter theo outcome.
-- backstage_catalog_entities_processed_total — counter theo result.
-- backstage_page_usable_duration_seconds — histogram từ browser telemetry.
-- backstage_frontend_web_vital — histogram hoặc metric riêng theo vital.
-- backstage_scaffolder_task_duration_seconds — histogram.
-- backstage_scaffolder_task_total — counter theo task type/outcome.
-- backstage_scaffolder_queue_wait_seconds — histogram.
-- backstage_plugin_request_duration_seconds — histogram theo plugin/upstream.
+Name consistently and include units:
+- `backstage_catalog_api_duration_seconds` — histogram.
+- `backstage_catalog_refresh_duration_seconds` — histogram.
+- `backstage_catalog_refresh_total` — counter by outcome.
+- `backstage_catalog_entities_processed_total` — counter by result.
+- `backstage_page_usable_duration_seconds` — histogram from browser telemetry.
+- `backstage_frontend_web_vital` — histogram or separate metrics per vital.
+- `backstage_scaffolder_task_duration_seconds` — histogram.
+- `backstage_scaffolder_task_total` — counter by task type/outcome.
+- `backstage_scaffolder_queue_wait_seconds` — histogram.
+- `backstage_plugin_request_duration_seconds` — histogram by plugin/upstream.
 
-Đây là convention đề xuất. Trước khi dùng, kiểm tra metric namespace hiện tại để tránh trùng tên và bảo đảm unit nhất quán.
+These follow a suggested convention. Before adopting them, inspect your current metric namespace to avoid collisions and ensure consistent units.
 
 ### 6.3. Cardinality
 
-Không dùng các giá trị có thể gần như duy nhất cho mỗi request/task làm metric label:
+Do not use values that can be nearly unique per request/task as metric labels:
 - User ID/email.
 - Task ID.
-- Repository URL đầy đủ.
-- Entity name nếu catalog có hàng chục nghìn entity.
+- Full repository URL.
+- Entity name if the catalog has tens of thousands of entities.
 - Trace ID.
 - Raw error message.
 
-Dùng label có tập giá trị giới hạn:
-- task_type: create_service, register_component, publish_docs.
-- outcome: success, failure, cancelled.
-- stage: queue, fetch, publish, register, verify.
-- environment: staging, production.
-- plugin: kubernetes, github, techdocs.
-- status_class: 2xx, 4xx, 5xx.
+Use labels with bounded value sets:
+- `task_type`: create_service, register_component, publish_docs.
+- `outcome`: success, failure, cancelled.
+- `stage`: queue, fetch, publish, register, verify.
+- `environment`: staging, production.
+- `plugin`: kubernetes, github, techdocs.
+- `status_class`: 2xx, 4xx, 5xx.
 
-ID chi tiết phù hợp với logs/traces có retention và access control, không phù hợp làm label cho mọi time series.
+Detailed IDs belong in logs/traces with appropriate retention and access control, not as labels on every time series.
 
-### 6.4. Trace context và correlation
+### 6.4. Trace Context and Correlation
 
-Một hành trình có thể tạo nhiều request và background job. Ghi correlation:
-- Browser navigation/session trace khi privacy policy cho phép.
+One journey can spawn multiple requests and background jobs. Record correlation attributes:
+- Browser navigation/session trace where privacy policy permits.
 - Backend request trace ID.
 - Catalog refresh/provider run ID.
 - Scaffolder task ID.
 - Step ID.
-- Git provider request ID nếu được trả về.
+- Git provider request ID if returned.
 - CI pipeline run ID.
 - TechDocs build ID.
 - Release ID.
 
-Không phải mọi external provider đều truyền được W3C trace context. Khi không thể propagate trace context, lưu correlation mapping trong structured logs hoặc event store.
+Not every external provider forwards W3C trace context. When trace context cannot propagate, store correlation mappings in structured logs or an event store.
 
-### 6.5. Structured logs
+### 6.5. Structured Logs
 
-Ví dụ log không chứa PII/secret:
+Example log containing no PII/secrets:
 
 ```json
 {
@@ -486,91 +486,91 @@ Ví dụ log không chứa PII/secret:
 }
 ```
 
-Task ID và trace ID ở đây là dữ liệu giả lập. Nếu ID có thể liên kết tới người dùng, áp dụng access control, retention và pseudonymization phù hợp.
+The task ID and trace ID shown here are sample data. If IDs can be linked to users, apply appropriate access control, retention, and pseudonymization.
 
-## 7. Instrumentation theo từng lớp Backstage
+## 7. Instrumentation Across Backstage Layers
 
 ### 7.1. Frontend
 
-Ghi:
+Record:
 - Route navigation start/end.
 - Page usable duration.
 - Web Vitals.
-- API request duration/error.
-- JavaScript exception.
-- Long task/interaction delay nếu thu thập.
+- API request duration/errors.
+- JavaScript exceptions.
+- Long tasks/interaction delays if collected.
 - Plugin panel load duration.
 
-Gửi event qua endpoint telemetry có authentication/rate limit. Sampling có thể áp dụng cho RUM; các error quan trọng cần được giữ với tỷ lệ cao hơn. Không gửi nội dung form, access token hoặc query string có dữ liệu nhạy cảm.
+Send events through an authenticated/rate-limited telemetry endpoint. Sampling can be applied to RUM; critical errors should be retained at a higher rate. Never send form inputs, access tokens, or query strings containing sensitive data.
 
 ### 7.2. Backend
 
-Theo dõi RED:
-- Rate: request rate theo route/API group.
-- Errors: 4xx/5xx và exception rate.
+Monitor RED:
+- Rate: request rate by route/API group.
+- Errors: 4xx/5xx and exception rates.
 - Duration: latency distribution.
 
-Theo dõi thêm:
+Also monitor:
 - CPU/memory.
 - Node.js event loop delay.
 - Heap/GC pressure.
 - Database connection pool usage.
-- Query duration và timeout.
+- Query duration and timeouts.
 - Worker/queue depth.
 - External request latency.
-- Retry/backoff.
+- Retries/backoff.
 - Process restarts.
 
-Không alert trên mọi 4xx nếu đó là validation/authorization expected. Phân biệt client error, platform error và dependency failure.
+Do not alert on all 4xx responses if they represent expected validation or authorization errors. Distinguish client errors, platform errors, and dependency failures.
 
 ### 7.3. Catalog
 
-Theo dõi:
-- Provider fetch duration và failure.
+Monitor:
+- Provider fetch duration and failures.
 - Refresh cycle duration.
 - Entity processing duration.
-- Entity count theo kind như inventory metric.
+- Entity count by kind as an inventory metric.
 - Processing error count.
 - Stale entity count.
 - Owner resolution failures.
 - Relation processing.
-- Catalog API latency/error.
+- Catalog API latency/errors.
 - Database read/write latency.
 
-Entity count là context để hiểu tải, không phải SLO chính. Nếu entity count tăng gấp đôi, cần kiểm tra query latency và frontend rendering có tăng tương ứng không.
+Entity count provides load context, not a primary SLO. If entity count doubles, check whether query latency and frontend rendering grow proportionally.
 
 ### 7.4. Scaffolder
 
-Theo dõi:
+Monitor:
 - Task submissions.
 - Queue depth/oldest queued age.
-- Task started/completed/failed/cancelled.
-- Step duration và retry.
+- Tasks started/completed/failed/cancelled.
+- Step duration and retries.
 - Action/provider latency.
 - Worker concurrency.
 - Task outcome verification.
-- Manual intervention nếu có event được định nghĩa.
+- Manual intervention if an event is defined for it.
 
-Task type/step name nên là label có allowlist. Không lấy tên do user nhập làm label.
+Task type and step name labels should come from an allowlist. Never use user-entered strings as labels.
 
-### 7.5. Plugin integrations
+### 7.5. Plugin Integrations
 
-Mỗi plugin cần:
+Each plugin needs:
 - Upstream request rate/error/duration.
-- Timeout và retry count.
-- Cache hit ratio nếu có cache.
-- Credential/auth failure.
-- Rate-limit response.
+- Timeout and retry counts.
+- Cache hit ratio if caching is used.
+- Credential/auth failures.
+- Rate-limit responses.
 - Dependency availability.
 - UI panel load time.
 
-Một plugin upstream chậm không nên làm chậm toàn bộ trang nếu không phải nội dung thiết yếu. Dùng lazy loading, timeout, circuit breaker hoặc graceful degradation phù hợp.
+A slow upstream plugin should not slow down the entire page when its content is non-essential. Use lazy loading, timeouts, circuit breakers, or graceful degradation as appropriate.
 
-## 8. Dashboard cho ba hành trình
+## 8. Dashboards for the Three Journeys
 
-### 8.1. Catalog dashboard
+### 8.1. Catalog Dashboard
 
-Panel đề xuất:
+Suggested panels:
 - Catalog list page-to-usable p50/p90/p95.
 - Catalog API p50/p95/p99.
 - API error rate.
@@ -581,138 +581,138 @@ Panel đề xuất:
 - Owner unresolved ratio.
 - Database pool/latency.
 
-### 8.2. Page performance dashboard
+### 8.2. Page Performance Dashboard
 
-- LCP/INP/CLS theo route và device cohort.
+- LCP/INP/CLS by route and device cohort.
 - SPA route transition p50/p90.
 - Page usable duration.
 - JS error rate.
 - Long task count.
 - Bundle/resource load time.
-- API waterfall/slow endpoint.
+- API waterfall/slow endpoints.
 - Plugin panel load duration.
-- Browser/device/network cohort sample count.
+- Browser/device/network cohort sample counts.
 
-### 8.3. Scaffolder dashboard
+### 8.3. Scaffolder Dashboard
 
 - Task submissions/completions/failures/cancellations.
-- End-to-end task duration theo task type.
+- End-to-end task duration by task type.
 - Queue wait p50/p90.
 - Per-step duration.
 - Oldest queued task.
 - External provider latency.
 - First-pass success.
 - Outcome verification rate.
-- Task overdue/unresolved count.
+- Overdue/unresolved task count.
 
-### 8.4. Dashboard có drill-down
+### 8.4. Drill-Down Capabilities
 
-Mọi dashboard nên cho phép drill-down theo:
+Every dashboard should support drill-down by:
 - Environment.
 - Release version.
 - Route/API group.
 - Task type/template version.
 - Plugin/upstream.
-- Region/cluster nếu liên quan.
-- Thời gian.
+- Region/cluster where relevant.
+- Time range.
 
-Chỉ hiển thị ID chi tiết khi người xem có quyền. Dùng dashboard aggregate cho nhóm rộng và logs/traces có access control cho điều tra.
+Expose detailed IDs only to authorized viewers. Use aggregate dashboards for broader audiences and access-controlled logs/traces for investigation.
 
-## 9. Alerting theo user impact
+## 9. User-Impact Alerting
 
-### 9.1. Alert cần actionable
+### 9.1. Alerts Must Be Actionable
 
-Một alert tốt trả lời:
-- Hành trình nào bị ảnh hưởng?
-- Mức độ ảnh hưởng bao nhiêu?
-- Bắt đầu từ khi nào?
-- Có release/config change gần đây không?
-- Người nhận cần làm gì?
-- Dashboard/runbook nào liên quan?
+A good alert answers:
+- Which journey is impacted?
+- How severe is the impact?
+- When did it start?
+- Were there recent release/config changes?
+- What should the responder do?
+- Which dashboard/runbook applies?
 
-Ví dụ alert:
-- Catalog list p95 vượt SLO trong 10 phút và sample đủ.
-- Catalog refresh không thành công liên tiếp, freshness vượt threshold.
-- Scaffolder queue oldest age vượt 5 phút.
-- Task failure rate tăng gấp đôi baseline và vượt mức tối thiểu về sample.
-- LCP p75 tăng sau release mới.
-- Plugin upstream timeout vượt ngưỡng nhưng portal core vẫn healthy.
+Example alerts:
+- Catalog list p95 exceeds SLO for 10 minutes with sufficient sample volume.
+- Catalog refresh fails consecutively and freshness exceeds threshold.
+- Scaffolder queue oldest age exceeds 5 minutes.
+- Task failure rate doubles over baseline and exceeds minimum sample count.
+- LCP p75 increases after a new release.
+- Plugin upstream timeouts exceed threshold while portal core remains healthy.
 
-Các ngưỡng chỉ minh họa. Alert phải tránh noisy notifications do sample nhỏ hoặc traffic thấp.
+Thresholds are illustrative. Alerts must avoid noisy notifications caused by tiny sample sizes or low traffic.
 
-### 9.2. Multi-window burn rate
+### 9.2. Multi-Window Burn Rate
 
-Với SLO có error budget, có thể dùng burn-rate alert:
-- Cửa sổ ngắn để phát hiện sự cố nghiêm trọng.
-- Cửa sổ dài để phát hiện suy giảm kéo dài.
-- Điều kiện sample/traffic tối thiểu.
-- Severity và owner rõ.
+For SLOs with error budgets, use burn-rate alerts:
+- A short window to catch severe incidents quickly.
+- A long window to catch sustained degradation.
+- Minimum sample/traffic conditions.
+- Clear severity and owner.
 
-Không dùng một threshold latency cho mọi route. Catalog list, Component detail và admin page có tải khác nhau.
+Do not apply a single latency threshold across all routes. Catalog list, Component detail, and admin pages have different load profiles.
 
-### 9.3. Phân biệt alert và dashboard
+### 9.3. Distinguishing Alerts from Dashboards
 
-Dashboard cho phân tích xu hướng. Alert cho tình huống cần hành động. Không tạo alert cho mọi metric chỉ vì có thể đo. Một cảnh báo không có owner/runbook thường chỉ tạo tiếng ồn.
+Dashboards are for trend analysis. Alerts are for conditions requiring action. Do not create an alert for every metric simply because it can be measured. An alert without an owner or runbook typically creates noise.
 
-## 10. Chẩn đoán bottleneck
+## 10. Diagnosing Bottlenecks
 
-### 10.1. Catalog page chậm
+### 10.1. Slow Catalog Page
 
-Bắt đầu từ trace hoặc waterfall:
-1. Kiểm tra browser navigation và LCP.
-2. Xem bundle download/parse và long tasks.
-3. Xác định API request chậm.
-4. Mở backend trace để xem database/provider/plugin span.
-5. Kiểm tra payload size và pagination.
-6. So sánh cùng route ở release trước.
-7. Xác định lỗi xuất hiện ở mọi user hay chỉ cohort cụ thể.
+Start from a trace or waterfall:
+1. Inspect browser navigation and LCP.
+2. Check bundle download/parse and long tasks.
+3. Identify slow API requests.
+4. Open backend traces to inspect DB/provider/plugin spans.
+5. Check payload size and pagination.
+6. Compare the same route against the previous release.
+7. Determine whether the issue affects all users or only a specific cohort.
 
-### 10.2. Catalog freshness kém nhưng page nhanh
+### 10.2. Poor Catalog Freshness Despite Fast Pages
 
-Kiểm tra:
+Check:
 - Provider schedule.
-- Git API rate limit.
+- Git API rate limits.
 - Provider fetch errors.
 - Entity processor exceptions.
 - Database write contention.
 - Refresh concurrency.
-- Source locations không truy cập được.
-- Retry/backoff và oldest pending refresh.
+- Unreachable source locations.
+- Retries/backoff and oldest pending refresh.
 
-Không tăng refresh frequency ngay nếu upstream đang rate-limited; điều đó có thể làm tình hình tệ hơn.
+Do not immediately increase refresh frequency if upstream is rate-limited; that can worsen the issue.
 
-### 10.3. Page render chậm nhưng API nhanh
+### 10.3. Slow Page Render Despite Fast APIs
 
-Kiểm tra:
+Check:
 - Bundle size.
 - Main-thread blocking.
-- React rerender.
-- Component tree quá lớn.
-- Render toàn bộ entity không pagination.
-- Nhiều plugin panels khởi chạy đồng thời.
-- Image/font/resource blocking.
-- Browser memory và device class.
+- React re-renders.
+- Oversized component trees.
+- Rendering all entities without pagination.
+- Multiple plugin panels initializing simultaneously.
+- Blocking images/fonts/resources.
+- Browser memory and device class.
 
-Dùng browser profiler và RUM để tìm bottleneck thực tế thay vì chỉ tăng backend replicas.
+Use a browser profiler and RUM to locate the actual bottleneck instead of simply scaling backend replicas.
 
-### 10.4. Scaffolder task chậm
+### 10.4. Slow Scaffolder Tasks
 
-Phân rã:
-- Queue wait cao: thiếu worker/concurrency hoặc giới hạn provider.
-- Fetch step cao: source repository/network.
-- Publish step cao: Git provider latency/rate limit.
-- Catalog register cao: entity ingestion/processing.
-- CI step cao: runner queue hoặc build.
-- TechDocs step cao: builder/publisher.
-- Retry cao: transient error hoặc idempotency issue.
+Break down:
+- High queue wait: insufficient workers/concurrency or provider limits.
+- High fetch step: source repository/network.
+- High publish step: Git provider latency/rate limits.
+- High catalog register: entity ingestion/processing.
+- High CI step: runner queue or build.
+- High TechDocs step: builder/publisher.
+- High retries: transient errors or idempotency issues.
 
-Tối ưu stage lớn nhất trước. Không tăng concurrency vô hạn nếu Git provider, CI runner hoặc database là bottleneck.
+Optimize the largest stage first. Do not raise concurrency indefinitely if the Git provider, CI runner, or database is the bottleneck.
 
-## 11. Ví dụ PromQL và truy vấn phân tích
+## 11. PromQL Examples and Analytical Queries
 
-Các metric dưới đây là tên đề xuất. Cần tạo instrumentation tương ứng hoặc ánh xạ sang metric thực tế của hệ thống.
+The metrics below use proposed names. Implement matching instrumentation or map them to your system's actual metrics.
 
-### 11.1. p95 Catalog API latency
+### 11.1. p95 Catalog API Latency
 
 ```promql
 histogram_quantile(
@@ -723,9 +723,9 @@ histogram_quantile(
 )
 ```
 
-Dùng label route có tập giá trị giới hạn như entity_list/entity_by_ref. Không gắn entity name hoặc URL đầy đủ làm label.
+Use a bounded `route` label such as `entity_list`/`entity_by_ref`. Never use entity names or full URLs as labels.
 
-### 11.2. Catalog API error ratio
+### 11.2. Catalog API Error Ratio
 
 ```promql
 sum(rate(backstage_catalog_api_requests_total{outcome="error"}[5m]))
@@ -733,9 +733,9 @@ sum(rate(backstage_catalog_api_requests_total{outcome="error"}[5m]))
 sum(rate(backstage_catalog_api_requests_total[5m]))
 ```
 
-Khi traffic bằng 0, query có thể không trả series. Dashboard cần thể hiện no data riêng, không tự diễn giải thành error rate bằng 0.
+When traffic is 0, the query may return no series. Dashboards must display "no data" distinctly rather than interpreting it as a 0 error rate.
 
-### 11.3. Scaffolder task p90
+### 11.3. Scaffolder Task p90
 
 ```promql
 histogram_quantile(
@@ -746,80 +746,80 @@ histogram_quantile(
 )
 ```
 
-Metric duration cần có định nghĩa rõ: execution duration hay submit-to-verified-outcome. Dùng tên/metric riêng cho hai loại nếu khác nhau.
+The duration metric must have a clear definition: execution duration or submit-to-verified-outcome. Use separate names/metrics if both are tracked.
 
-### 11.4. Queue depth và oldest age
+### 11.4. Queue Depth and Oldest Age
 
-Queue depth là số task đang chờ. Oldest age cho biết task cũ nhất đã chờ bao lâu. Hai metric bổ sung cho nhau:
-- Depth cao trong vài giây có thể bình thường khi burst.
-- Oldest age tăng liên tục cho thấy backlog chưa được xử lý.
+Queue depth is the number of waiting tasks. Oldest age shows how long the oldest task has been waiting. The two complement each other:
+- High depth for a few seconds can be normal during bursts.
+- Continuously rising oldest age indicates an unprocessed backlog.
 
-### 11.5. Catalog freshness
+### 11.5. Catalog Freshness
 
-Có thể xuất gauge cho timestamp lần refresh thành công cuối cùng rồi tính age:
+You can export a gauge for the timestamp of the last successful refresh and compute its age:
 
 ```promql
 time() - backstage_catalog_last_success_timestamp_seconds
 ```
 
-Metric timestamp phải được cập nhật đúng khi refresh thành công. Không cập nhật timestamp khi chỉ bắt đầu refresh hoặc khi refresh thất bại.
+The timestamp metric must only update when a refresh succeeds. Never update it when a refresh merely starts or when it fails.
 
-## 12. Performance testing
+## 12. Performance Testing
 
 ### 12.1. Baseline
 
-Trước khi tối ưu:
-- Chọn các route đại diện.
-- Chọn catalog size và entity mix.
-- Ghi browser/device/network profile.
-- Ghi backend replica/resource.
-- Ghi database size/connection pool.
-- Ghi plugin integrations đang bật.
-- Đo p50/p90/p95 và error rate.
-- Lưu release/config revision.
+Before optimizing:
+- Select representative routes.
+- Select catalog size and entity mix.
+- Record browser/device/network profiles.
+- Record backend replicas/resources.
+- Record database size/connection pool.
+- Record enabled plugin integrations.
+- Measure p50/p90/p95 and error rate.
+- Save the release/config revision.
 
-Không so sánh hai lần test nếu một lần có 1.000 entity và lần kia có 100.000 entity mà không phân tích khác biệt.
+Do not compare two test runs if one has 1,000 entities and the other has 100,000 entities without accounting for the difference.
 
-### 12.2. Synthetic checks
+### 12.2. Synthetic Checks
 
-Tạo hành trình định kỳ:
-- Mở Catalog list.
-- Tìm một Component đã biết.
-- Mở Component detail.
-- Mở TechDocs.
-- Chạy task an toàn trong sandbox nếu policy cho phép.
-- Xác minh outcome và cleanup tài nguyên test.
+Build periodic journeys:
+- Open Catalog list.
+- Search for a known Component.
+- Open Component detail.
+- Open TechDocs.
+- Run a safe sandbox task if policy allows.
+- Verify outcome and clean up test resources.
 
-Synthetic check phải dùng account test, dữ liệu giả lập và không tạo side effect production. Tách synthetic traffic khỏi user traffic trong metric.
+Synthetic checks must use test accounts, synthetic data, and create no production side effects. Separate synthetic traffic from user traffic in metrics.
 
-### 12.3. Load test
+### 12.3. Load Testing
 
-Kịch bản:
-- Concurrent users mở Catalog.
-- Search/filter nhiều entity.
-- Mở Component detail có nhiều relations/plugin panels.
-- Catalog refresh trong khi có user traffic.
-- Nhiều Scaffolder task submit cùng lúc.
+Scenarios:
+- Concurrent users browsing the Catalog.
+- Searching/filtering large entity sets.
+- Opening Component details with many relations/plugin panels.
+- Catalog refresh running concurrently with user traffic.
+- Multiple Scaffolder tasks submitted simultaneously.
 - Git provider rate limiting.
-- CI runner queue tăng.
-- Database connection pool gần giới hạn.
+- Growing CI runner queues.
+- Database connection pool near limits.
 
-Đo:
-- Latency distribution.
-- Error rate.
+Measure:
+- Latency distributions.
+- Error rates.
 - Queue depth.
 - CPU/memory/event loop.
 - DB pool and query latency.
 - External dependency latency.
 - Frontend Web Vitals.
 
-Không chỉ test happy path. Tạo controlled dependency delay để xem portal có graceful degradation hay không.
+Do not test only the happy path. Inject controlled dependency delays to verify whether the portal degrades gracefully.
 
-### 12.4. Performance budget
+### 12.4. Performance Budgets
 
-Đặt budget theo route/task:
-- Bundle size tối đa.
-- LCP/INP target.
+Set budgets by route/task:
+- Maximum bundle size.
+- LCP/INP targets.
 - Catalog API p95.
 - Page-to-usable p95.
 - Task queue wait p90.
@@ -827,274 +827,273 @@ Không chỉ test happy path. Tạo controlled dependency delay để xem portal
 - Error rate.
 - Freshness lag.
 
-Mỗi budget cần owner và quy trình xử lý khi vượt. Budget không nên ép team bỏ security/quality gate để đạt tốc độ.
+Every budget needs an owner and an escalation process when exceeded. Budgets must never pressure teams into bypassing security or quality gates for speed.
 
-## 13. Tối ưu hiệu năng theo nguyên nhân
+## 13. Performance Optimization by Root Cause
 
 ### 13.1. Frontend
 
-- Lazy load plugin panels không thiết yếu.
-- Code split theo route.
-- Pagination/virtualization cho danh sách dài.
-- Giảm rerender không cần thiết.
-- Cache static assets bằng content hash.
-- Tránh API calls trùng lặp.
-- Giữ empty/loading/error state rõ ràng.
-- Render nội dung quan trọng trước, nội dung phụ sau.
+- Lazy-load non-essential plugin panels.
+- Code-split by route.
+- Paginate/virtualize long lists.
+- Reduce unnecessary re-renders.
+- Cache static assets with content hashes.
+- Avoid duplicate API calls.
+- Keep empty/loading/error states clear.
+- Render primary content first and secondary content afterward.
 
-### 13.2. Catalog và backend
+### 13.2. Catalog and Backend
 
-- Tối ưu query/filter/pagination.
-- Kiểm tra DB query plan và index.
-- Giới hạn payload/relations không cần thiết.
-- Điều chỉnh provider refresh concurrency có kiểm soát.
-- Theo dõi processor failures và retry.
-- Cache dữ liệu đọc an toàn, có invalidation.
-- Giảm N+1 calls giữa entity và plugin data.
-- Đặt timeout cho external integrations.
+- Optimize queries/filters/pagination.
+- Inspect DB query plans and indexes.
+- Trim unnecessary payloads and relations.
+- Tune provider refresh concurrency in a controlled manner.
+- Track processor failures and retries.
+- Cache safe read data with invalidation.
+- Reduce N+1 calls between entities and plugin data.
+- Set timeouts on external integrations.
 
 ### 13.3. Scaffolder
 
-- Giảm bước tuần tự không cần thiết.
-- Cache skeleton/dependency khi an toàn.
-- Đặt worker concurrency theo năng lực provider.
-- Dùng retry có backoff và idempotency.
-- Chạy CI/TechDocs bất đồng bộ nếu task contract cho phép.
-- Hiển thị tiến độ và step đang chờ.
-- Không đánh dấu task outcome thành công trước khi điều kiện hoàn tất được xác minh.
+- Eliminate unnecessary sequential steps.
+- Cache skeletons/dependencies when safe.
+- Set worker concurrency according to provider capacity.
+- Use backoff retries and idempotency.
+- Run CI/TechDocs asynchronously when the task contract allows.
+- Display progress and currently waiting steps.
+- Never mark task outcome as successful before completion criteria are verified.
 
-### 13.4. Plugin integration
+### 13.4. Plugin Integrations
 
-- Lazy load panel.
-- Timeout riêng cho từng upstream.
-- Circuit breaker/graceful degradation.
-- Cache read-only data với TTL phù hợp.
-- Giới hạn retry để tránh retry storm.
-- Hiển thị trạng thái stale/unavailable rõ ràng.
-- Không để plugin phụ chặn Catalog core.
+- Lazy-load panels.
+- Set per-upstream timeouts.
+- Apply circuit breakers/graceful degradation.
+- Cache read-only data with appropriate TTLs.
+- Cap retries to prevent retry storms.
+- Display stale/unavailable states clearly.
+- Never allow auxiliary plugins to block Catalog core.
 
-## 14. Security, privacy và độ tin cậy của telemetry
+## 14. Security, Privacy, and Telemetry Reliability
 
-Telemetry cũng là dữ liệu cần bảo vệ:
-- Không gửi access token, cookie, Authorization header hoặc secret.
-- Tránh thu thập nội dung form và input tự do.
-- Không đưa email/user ID vào metric labels.
-- Pseudonymize actor nếu cần phân tích task.
-- Hạn chế quyền xem traces/logs có correlation ID.
-- Đặt retention theo mục đích và quy định.
-- Bảo vệ endpoint nhận RUM event khỏi abuse.
-- Giới hạn payload, rate và schema.
-- Scrub query strings hoặc URL path chứa dữ liệu nhạy cảm.
-- Ghi audit cho export dữ liệu analytics.
+Telemetry is also data that must be protected:
+- Never send access tokens, cookies, Authorization headers, or secrets.
+- Avoid capturing form contents and free-form inputs.
+- Never put emails/user IDs into metric labels.
+- Pseudonymize actors if task analytics require actor dimensions.
+- Restrict access to traces/logs containing correlation IDs.
+- Set retention according to purpose and regulations.
+- Protect RUM ingestion endpoints from abuse.
+- Enforce payload, rate, and schema limits.
+- Scrub query strings or URL paths containing sensitive data.
+- Audit analytics data exports.
 
-Không log toàn bộ request body của Scaffolder. Template input có thể chứa repository name, project information hoặc dữ liệu nội bộ.
+Never log full Scaffolder request bodies. Template inputs can contain repository names, project details, or internal data.
 
 ### 14.1. Sampling
 
-- Metrics aggregate thường thu thập liên tục.
-- Traces có thể sample theo head/tail policy.
-- Error traces và slow traces có thể cần giữ tỷ lệ cao hơn.
-- RUM có thể sampling theo cohort nhưng cần sample count hiển thị.
-- Synthetic events phải được đánh dấu riêng.
+- Aggregate metrics are generally collected continuously.
+- Traces can be sampled via head/tail policies.
+- Error traces and slow traces may need higher retention rates.
+- RUM can sample by cohort, but sample counts should be displayed.
+- Synthetic events must be tagged separately.
 
-Sampling không được làm mất hoàn toàn các failure hiếm nhưng nghiêm trọng. Xác định policy và kiểm tra bias.
+Sampling must not completely drop rare but critical failures. Define policies and verify against bias.
 
-### 14.2. Data quality
+### 14.2. Data Quality
 
-Kiểm tra:
-- Start/end event bị thiếu.
-- Duplicate event.
-- Out-of-order event.
+Check for:
+- Missing start/end events.
+- Duplicate events.
+- Out-of-order events.
 - Clock skew.
-- Histogram bucket/unit mismatch.
+- Histogram bucket/unit mismatches.
 - Missing labels.
-- Sample size thấp.
+- Low sample sizes.
 - Telemetry pipeline lag.
 - Dashboard no-data handling.
 
-Missing telemetry không đồng nghĩa page nhanh hoặc task thành công. Dashboard cần phân biệt zero, no data và query error.
+Missing telemetry does not mean pages are fast or tasks succeeded. Dashboards must distinguish zero, no data, and query errors.
 
-## 15. Runbook xử lý chậm
+## 15. Slowness Remediation Runbooks
 
-### 15.1. Catalog page latency tăng
+### 15.1. Catalog Page Latency Spike
 
-1. Xác định route, cohort, release và thời điểm bắt đầu.
-2. Kiểm tra LCP/page-to-usable.
-3. Xác định API hoặc plugin panel chậm nhất.
-4. Mở trace backend và kiểm tra DB/provider.
-5. Kiểm tra payload size và entity count.
-6. So sánh release/config trước.
-7. Nếu regression do release, pause rollout hoặc rollback theo compatibility policy.
-8. Ghi evidence và cập nhật owner.
+1. Identify affected route, cohort, release, and start time.
+2. Check LCP/page-to-usable.
+3. Identify the slowest API or plugin panel.
+4. Open backend traces and inspect DB/providers.
+5. Check payload size and entity count.
+6. Compare against the previous release/config.
+7. If caused by a release regression, pause rollout or roll back per compatibility policy.
+8. Record evidence and update owners.
 
-### 15.2. Catalog freshness vượt ngưỡng
+### 15.2. Catalog Freshness Exceeding Threshold
 
-1. Kiểm tra last successful refresh.
-2. Xem provider error/rate limit.
-3. Kiểm tra entity processing failures.
-4. Kiểm tra database saturation.
-5. Xác định source/location lỗi.
-6. Điều chỉnh concurrency/backoff nếu phù hợp.
-7. Re-run refresh có kiểm soát.
-8. Xác minh entity và owner references sau refresh.
+1. Check last successful refresh.
+2. Inspect provider errors and rate limits.
+3. Check entity processing failures.
+4. Check database saturation.
+5. Identify failing sources/locations.
+6. Adjust concurrency/backoff if appropriate.
+7. Re-run refresh in a controlled way.
+8. Verify entities and owner references after refresh.
 
-### 15.3. Scaffolder queue backlog
+### 15.3. Scaffolder Queue Backlog
 
-1. Kiểm tra queue depth và oldest queued age.
-2. Kiểm tra worker availability/concurrency.
-3. Xác định task type/step đang chiếm worker.
-4. Kiểm tra Git provider/CI rate limits.
-5. Pause template hoặc action lỗi nếu tạo retry storm.
-6. Tăng worker có kiểm soát nếu downstream đủ capacity.
-7. Theo dõi oldest age giảm và completion rate phục hồi.
-8. Xác minh task không bị chạy lặp hoặc tạo duplicate resources.
+1. Check queue depth and oldest queued age.
+2. Check worker availability/concurrency.
+3. Identify task types/steps occupying workers.
+4. Check Git provider/CI rate limits.
+5. Pause failing templates or actions if causing retry storms.
+6. Scale workers in a controlled way if downstream has capacity.
+7. Watch oldest age drop and completion rate recover.
+8. Verify tasks did not run twice or create duplicate resources.
 
-### 15.4. Plugin làm chậm portal
+### 15.4. Plugin Slowing Down the Portal
 
-1. Xác định panel/upstream cụ thể.
-2. Kiểm tra timeout, retries và cache.
-3. Tạm disable integration theo feature flag/config nếu policy cho phép.
-4. Xác minh Catalog core và login vẫn hoạt động.
-5. Điều tra upstream và quyền truy cập.
-6. Chỉ bật lại sau khi health và latency đạt ngưỡng.
+1. Identify the specific panel/upstream.
+2. Check timeouts, retries, and caching.
+3. Temporarily disable the integration via feature flag/config if policy permits.
+4. Verify Catalog core and login still work.
+5. Investigate upstream and access permissions.
+6. Re-enable only after health and latency meet thresholds.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-### Bài 1 — Đo Catalog page-to-usable
+### Exercise 1 — Measuring Catalog Page-to-Usable
 
-- Chọn một Catalog route.
-- Định nghĩa usable state.
-- Instrument navigation start và usable mark.
-- Thu thập p50/p90/p95 trong staging.
-- So sánh với Catalog API duration.
-- Xác định browser hay backend là bottleneck.
+- Choose a Catalog route.
+- Define its usable state.
+- Instrument navigation start and usable mark.
+- Collect p50/p90/p95 in staging.
+- Compare against Catalog API duration.
+- Determine whether the browser or backend is the bottleneck.
 
-**Đầu ra:** SLI definition, dashboard panel và một trace/profile minh họa.
+**Deliverable:** SLI definition, dashboard panel, and an illustrative trace/profile.
 
-### Bài 2 — Tách Catalog latency và freshness
+### Exercise 2 — Separating Catalog Latency from Freshness
 
-- Ghi Catalog API duration.
-- Ghi provider refresh duration và last success timestamp.
-- Tạo tình huống provider chậm hoặc lỗi trong staging.
-- Xác minh page vẫn có thể load nhanh nhưng freshness alert kích hoạt.
-- Khôi phục provider và kiểm tra freshness trở lại bình thường.
+- Record Catalog API duration.
+- Record provider refresh duration and last success timestamp.
+- Simulate a slow or failing provider in staging.
+- Verify the page still loads quickly while the freshness alert fires.
+- Restore the provider and confirm freshness returns to normal.
 
-**Đầu ra:** Hai SLI độc lập và runbook provider failure.
+**Deliverable:** Two independent SLIs and a provider failure runbook.
 
-### Bài 3 — Phân rã Scaffolder task
+### Exercise 3 — Breaking Down a Scaffolder Task
 
-- Chọn template create-service.
-- Ghi submit, queue, step start/end và outcome verification.
-- Tạo controlled delay ở Git provider hoặc CI sandbox.
-- Xác định stage chiếm nhiều thời gian nhất.
-- Kiểm tra task failure/retry và duplicate protection.
+- Choose the `create-service` template.
+- Record submit, queue, step start/end, and outcome verification.
+- Inject a controlled delay into the Git provider or CI sandbox.
+- Identify which stage consumes the most time.
+- Test task failure/retry and duplicate protection.
 
-**Đầu ra:** Task waterfall, p90 duration và đề xuất tối ưu.
+**Deliverable:** Task waterfall, p90 duration, and optimization recommendations.
 
-### Bài 4 — Tìm nguyên nhân page render chậm
+### Exercise 4 — Finding Causes of Slow Page Render
 
-- Dùng browser performance profiler.
-- Kiểm tra bundle/resource timing và long tasks.
-- Mở trang Component có nhiều plugin panels.
-- Lazy load một panel không thiết yếu trong branch thử nghiệm.
-- So sánh LCP/INP/page-to-usable trước và sau.
-- Kiểm tra chức năng và permission không bị thay đổi.
+- Use a browser performance profiler.
+- Inspect bundle/resource timing and long tasks.
+- Open a Component page with many plugin panels.
+- Lazy-load a non-essential panel in an experimental branch.
+- Compare LCP/INP/page-to-usable before and after.
+- Verify functionality and permissions remain unchanged.
 
-**Đầu ra:** Profile evidence, performance budget và kết quả so sánh.
+**Deliverable:** Profile evidence, performance budget, and comparison results.
 
-### Bài 5 — Alert và runbook
+### Exercise 5 — Alerts and Runbooks
 
-- Đặt SLO cho Catalog API hoặc task queue.
-- Tạo alert khi p95/oldest age vượt ngưỡng trong cửa sổ đủ sample.
-- Gắn dashboard và runbook.
-- Inject dependency delay trong staging.
-- Kiểm tra alert có đúng owner, actionable và tự clear khi phục hồi.
+- Set an SLO for the Catalog API or task queue.
+- Create an alert when p95/oldest age exceeds threshold over a window with sufficient samples.
+- Attach dashboard and runbook links.
+- Inject dependency delay in staging.
+- Verify the alert routes to the right owner, is actionable, and auto-clears on recovery.
 
-**Đầu ra:** Alert rule, test evidence và runbook.
+**Deliverable:** Alert rule, test evidence, and runbook.
 
-## 17. Tiêu chí nghiệm thu
+## 17. Acceptance Criteria
 
-Bài thực hành đạt khi:
-- Catalog page-to-usable được đo độc lập với Catalog API latency.
-- Catalog freshness và processing failures có SLI riêng.
-- Browser page render có LCP/INP/CLS hoặc metric tương đương phù hợp.
-- Scaffolder có queue wait, execution, per-step và end-to-end outcome duration.
-- Metrics có unit và label cardinality được kiểm soát.
-- Logs/traces có correlation nhưng không chứa secret/PII không cần thiết.
-- Dashboard có sample count, no-data handling và cohort.
-- Alert gắn với user impact, owner và runbook.
-- Synthetic/load test bao phủ dependency chậm và failure.
-- Tối ưu được kiểm chứng bằng before/after và quality guardrails.
-- Portal vẫn bảo vệ authentication, authorization và owner metadata khi tối ưu.
+The lab is complete when:
+- Catalog page-to-usable is measured independently of Catalog API latency.
+- Catalog freshness and processing failures have dedicated SLIs.
+- Browser page rendering includes LCP/INP/CLS or appropriate equivalent metrics.
+- Scaffolder tracks queue wait, execution, per-step, and end-to-end outcome duration.
+- Metrics have units and controlled label cardinality.
+- Logs/traces have correlation without exposing unnecessary secrets/PII.
+- Dashboards show sample counts, no-data handling, and cohorts.
+- Alerts tie to user impact, owners, and runbooks.
+- Synthetic/load tests cover slow dependencies and failures.
+- Optimizations are verified with before/after measurements and quality guardrails.
+- The portal continues protecting authentication, authorization, and owner metadata during optimization.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-1. **Chỉ đo API latency.** Browser render hoặc plugin có thể chậm; đo page-to-usable.
-2. **Dùng window.load làm page usable.** SPA có thể dùng được trước/sau sự kiện này; định nghĩa route usable.
-3. **Gộp Catalog freshness với page latency.** Dữ liệu cũ có thể tải rất nhanh; đo freshness riêng.
-4. **Coi số entity là performance metric.** Entity count chỉ là tải/context; đo latency và outcome.
-5. **Coi Scaffolder submit API nhanh là task nhanh.** Queue/steps/CI có thể chờ lâu; đo end-to-end.
-6. **Không phân rã step duration.** Không biết bottleneck ở đâu; ghi span/event theo stage.
-7. **Đo task completed thay vì outcome verified.** Repository hoặc pipeline có thể chưa dùng được; định nghĩa outcome theo task type.
-8. **Chỉ xem mean.** Tail latency bị che; dùng p50/p90/p95.
-9. **Tăng worker không kiểm tra downstream.** Git/CI/database có thể quá tải; scale theo bottleneck.
-10. **Refresh Catalog quá dày khi provider bị rate limit.** Tạo retry storm; điều chỉnh backoff/concurrency.
-11. **Render toàn bộ entity.** Browser main thread nghẽn; pagination hoặc virtualization.
-12. **Để plugin phụ chặn trang chính.** Upstream chậm làm toàn portal chậm; lazy load và graceful degradation.
-13. **Đặt task ID/user ID làm metric label.** Cardinality tăng nhanh; dùng logs/traces cho ID.
-14. **Alert trên no data như zero.** Telemetry mất bị hiểu là khỏe; phân biệt no data/query error.
-15. **Alert trên mọi 4xx.** Validation/permission expected tạo noise; phân loại lỗi.
-16. **Không kiểm thử dependency outage.** Happy path không phản ánh resilience; fault-inject trong staging.
-17. **Sampling làm mất slow/error trace.** Khó điều tra lỗi hiếm; áp policy giữ error/slow traces phù hợp.
-18. **Log request body và token.** Có thể lộ secret hoặc dữ liệu nội bộ; scrub và chỉ log metadata cần thiết.
-19. **Tối ưu tốc độ bằng cách bỏ permission/owner validation.** Gây rủi ro governance; giữ quality/security guardrails.
-20. **Không ghi release/config revision.** Không liên kết regression với thay đổi; gắn release ID vào telemetry.
+1. **Measuring only API latency.** Browser rendering or plugins may be slow; measure page-to-usable.
+2. **Using `window.load` as page usable.** SPAs may be usable before or after this event; define route usable.
+3. **Conflating Catalog freshness with page latency.** Stale data can load very quickly; measure freshness separately.
+4. **Treating entity count as a performance metric.** Entity count is load/context; measure latency and outcomes.
+5. **Assuming fast Scaffolder submit API means fast tasks.** Queues/steps/CI may wait much longer; measure end-to-end.
+6. **Not breaking down step durations.** Leaves bottlenecks hidden; emit spans/events per stage.
+7. **Measuring task completed instead of outcome verified.** Repositories or pipelines may not yet be usable; define outcomes per task type.
+8. **Looking only at the mean.** Tail latency gets hidden; use p50/p90/p95.
+9. **Adding workers without checking downstream.** Git/CI/databases can overload; scale around bottlenecks.
+10. **Refreshing Catalog too frequently during provider rate limits.** Triggers retry storms; tune backoff/concurrency.
+11. **Rendering all entities at once.** Blocks the browser main thread; paginate or virtualize.
+12. **Letting auxiliary plugins block the main page.** Slow upstreams slow down the whole portal; lazy-load and degrade gracefully.
+13. **Putting task ID/user ID in metric labels.** Cardinality spikes rapidly; keep IDs in logs/traces.
+14. **Alerting on no data as zero.** Lost telemetry looks healthy; distinguish no data from query errors.
+15. **Alerting on all 4xx responses.** Expected validation/permission denials create noise; classify errors.
+16. **Skipping dependency outage testing.** Happy paths do not prove resilience; inject faults in staging.
+17. **Letting sampling drop slow/error traces.** Makes rare bugs hard to investigate; apply policies that retain error/slow traces appropriately.
+18. **Logging request bodies and tokens.** Can leak secrets or internal data; scrub and log only needed metadata.
+19. **Optimizing speed by dropping permission/owner validation.** Introduces governance risks; keep quality/security guardrails.
+20. **Omitting release/config revisions.** Prevents linking regressions to changes; tag telemetry with release IDs.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** Vì sao cần đo Catalog page-to-usable ngoài Catalog API latency?
+**Question 1.** Why is it necessary to measure Catalog page-to-usable in addition to Catalog API latency?
 
-*Gợi ý trả lời:* API chỉ đo backend response. Browser còn tải bundle, parse, render, xử lý relations và plugin panels trước khi người dùng thao tác được.
+*Answer hint:* The API only measures the backend response. The browser still downloads bundles, parses, renders, processes relations, and loads plugin panels before the user can interact.
 
-**Câu 2.** Catalog page tải nhanh nhưng dữ liệu cũ. Metric nào phát hiện được?
+**Question 2.** A Catalog page loads quickly, but the data is stale. Which metrics detect this?
 
-*Gợi ý trả lời:* Catalog freshness, last successful refresh age, provider fetch/processing duration và stale entity ratio.
+*Answer hint:* Catalog freshness, last successful refresh age, provider fetch/processing duration, and stale entity ratio.
 
-**Câu 3.** LCP và INP phản ánh hai khía cạnh nào?
+**Question 3.** What two aspects do LCP and INP reflect?
 
-*Gợi ý trả lời:* LCP phản ánh thời điểm nội dung chính lớn xuất hiện; INP phản ánh độ trễ phản hồi tương tác trong suốt trải nghiệm.
+*Answer hint:* LCP reflects when the main large content becomes visible; INP reflects interaction responsiveness latency across the session.
 
-**Câu 4.** Vì sao Scaffolder submit latency không đại diện task completion time?
+**Question 4.** Why doesn't Scaffolder submit latency represent task completion time?
 
-*Gợi ý trả lời:* Submit chỉ tạo task. Task còn queue, thực thi steps, chờ Git/CI và cần xác minh outcome.
+*Answer hint:* Submitting only creates the task. The task still queues, executes steps, waits on Git/CI, and requires outcome verification.
 
-**Câu 5.** Khi nào nên dùng metric, log và trace?
+**Question 5.** When should you use metrics, logs, and traces?
 
-*Gợi ý trả lời:* Metric theo dõi xu hướng/alert; log giải thích sự kiện cụ thể; trace phân rã latency qua các thành phần.
+*Answer hint:* Metrics track trends and drive alerts; logs explain specific events; traces break down latency across components.
 
-**Câu 6.** Vì sao không dùng task ID làm metric label?
+**Question 6.** Why shouldn't task ID be used as a metric label?
 
-*Gợi ý trả lời:* Mỗi task ID tạo một time series mới, làm cardinality và chi phí lưu trữ tăng mạnh. Dùng ID trong log/trace.
+*Answer hint:* Each task ID creates a new time series, sharply increasing cardinality and storage costs. Keep IDs in logs/traces.
 
-**Câu 7.** Queue depth và oldest queued age khác nhau thế nào?
+**Question 7.** How do queue depth and oldest queued age differ?
 
-*Gợi ý trả lời:* Depth là số task chờ; oldest age là thời gian task chờ lâu nhất. Cần cả hai để phân biệt burst ngắn với backlog kéo dài.
+*Answer hint:* Depth is the count of waiting tasks; oldest age is how long the oldest task has waited. Both are needed to distinguish brief bursts from sustained backlogs.
 
-**Câu 8.** Vì sao phải đo outcome verified sau khi Scaffolder báo completed?
+**Question 8.** Why must outcome verified be measured after Scaffolder reports completed?
 
-*Gợi ý trả lời:* Automation có thể kết thúc trước khi repository, catalog owner, CI hoặc TechDocs đạt trạng thái sử dụng được.
+*Answer hint:* Automation may finish before the repository, catalog owner, CI, or TechDocs reaches a usable state.
 
-**Câu 9.** Khi plugin upstream chậm, nên làm gì để giữ portal usable?
+**Question 9.** When an upstream plugin is slow, what should be done to keep the portal usable?
 
-*Gợi ý trả lời:* Đo riêng plugin, đặt timeout, lazy load, cache phù hợp hoặc graceful degradation để plugin phụ không chặn Catalog core.
+*Answer hint:* Measure the plugin separately, set timeouts, lazy-load, cache appropriately, or degrade gracefully so auxiliary plugins do not block Catalog core.
 
-**Câu 10.** Điều kiện nào giúp một alert hiệu quả?
+**Question 10.** What conditions make an alert effective?
 
-*Gợi ý trả lời:* Alert phản ánh user impact, có sample phù hợp, owner, severity, dashboard và runbook hành động.
+*Answer hint:* The alert reflects user impact, has sufficient samples, and includes an owner, severity, dashboard, and actionable runbook.
 
-## Kết luận
+## Conclusion
 
-Để biết Backstage có hoạt động tốt với developer hay không, cần đo trọn hành trình: Catalog có tải và đủ mới không, trang có render tới trạng thái usable không, và task có hoàn tất với outcome được xác minh không.
+To know whether Backstage works well for developers, measure the complete journey: whether the Catalog loads quickly and stays fresh, whether pages render to a usable state, and whether tasks complete with verified outcomes.
 
-Hãy tách browser metrics khỏi backend API, Catalog freshness khỏi page latency, Scaffolder execution khỏi end-to-end completion. Kết hợp metrics, logs và traces có correlation; xây dashboard theo từng hành trình; đặt alert dựa trên user impact; kiểm thử cả dependency chậm và failure. Mọi tối ưu phải được xác minh bằng số liệu trước/sau trong khi giữ nguyên bảo mật, quyền truy cập và chất lượng metadata.
-
+Separate browser metrics from backend APIs, Catalog freshness from page latency, and Scaffolder execution from end-to-end completion. Combine correlated metrics, logs, and traces; build journey-focused dashboards; alert on user impact; and test both slow dependencies and failures. Every optimization must be validated with before/after measurements while preserving security, access control, and metadata quality.

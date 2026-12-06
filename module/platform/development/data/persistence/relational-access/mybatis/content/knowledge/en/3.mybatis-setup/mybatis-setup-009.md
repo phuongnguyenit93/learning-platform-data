@@ -1,71 +1,71 @@
-# Mở và đóng phiên bằng try-with-resources
+# Opening and Closing Sessions with try-with-resources
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong chương **Thiết lập** của module **MYBATIS**, quản lý đúng vòng đời `SqlSession` là điều kiện nền để các câu SQL chạy ổn định. Một Mapper có SQL và ánh xạ đúng vẫn có thể gây lỗi nếu phiên bị dùng sau khi đóng, kết nối bị giữ quá lâu hoặc thay đổi chưa được commit.
+In the **Setup** chapter of the **MYBATIS** module, properly managing the `SqlSession` lifecycle is a baseline condition for stable SQL execution. A Mapper with valid SQL and mappings can still fail if a session is used after closing, connections are held too long, or changes go uncommitted.
 
-MyBatis cho phép chủ động viết SQL và ánh xạ tham số, kết quả về đối tượng Java. `SqlSession` là ngữ cảnh thực hiện những thao tác đó; nó liên quan đến Executor, cache cục bộ và tài nguyên JDBC. Bài học này hướng dẫn mở phiên đúng phạm vi, đóng bằng try-with-resources và tách việc giải phóng tài nguyên khỏi quyết định giao dịch.
+MyBatis lets you actively write SQL and map parameters and results to Java objects. `SqlSession` is the execution context for those operations; it ties into the `Executor`, local cache, and JDBC resources. This lesson teaches how to open sessions in the right scope, close them with `try-with-resources`, and separate resource cleanup from transaction decisions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vòng đời của `SqlSessionFactory`, `SqlSession` và Mapper proxy.
-- Viết một thao tác đọc và một thao tác ghi có quản lý tài nguyên rõ ràng.
-- Giải thích khi nào cần commit, khi nào cần rollback.
-- Dự đoán hành vi khi thân khối try hoặc `close()` phát sinh ngoại lệ.
-- Tránh trả về tài nguyên đọc luồng hoặc Mapper gắn với một phiên đã đóng.
-- Phân biệt MyBatis thuần với phiên do MyBatis-Spring quản lý.
+- Distinguish the lifecycles of `SqlSessionFactory`, `SqlSession`, and Mapper proxies.
+- Write a read operation and a write operation with clear resource management.
+- Explain when `commit` is needed and when `rollback` is needed.
+- Predict behavior when the `try` body or `close()` throws an exception.
+- Avoid returning streaming resources or Mappers tied to an already-closed session.
+- Distinguish plain MyBatis from sessions managed by MyBatis-Spring.
 
-## 2. Những đối tượng có vòng đời khác nhau
+## 2. Objects with Different Lifecycles
 
-| Đối tượng | Vòng đời thường dùng trong MyBatis thuần | Trách nhiệm chính |
+| Object | Typical Lifecycle in Plain MyBatis | Primary Responsibility |
 | --- | --- | --- |
-| `SqlSessionFactoryBuilder` | Dùng trong bước xây dựng factory | Đọc cấu hình và tạo factory |
-| `SqlSessionFactory` | Tái sử dụng trong ứng dụng | Tạo các SqlSession |
-| `SqlSession` | Ngắn, theo một đơn vị công việc | Thực thi câu lệnh và phối hợp tài nguyên/giao dịch |
-| Mapper proxy lấy từ session | Gắn với session đã tạo ra nó | Chuyển lời gọi interface sang statement |
-| `Cursor` | Nằm trong thời gian session còn hoạt động | Đọc dần kết quả và quản lý tài nguyên đọc liên quan |
+| `SqlSessionFactoryBuilder` | Used during factory construction | Reads configuration and builds the factory |
+| `SqlSessionFactory` | Reused across the application | Creates `SqlSession` instances |
+| `SqlSession` | Short-lived, per unit of work | Executes statements and coordinates resources/transactions |
+| Mapper proxy from session | Bound to the session that created it | Translates interface calls into statements |
+| `Cursor` | Scoped while the session remains active | Reads results incrementally and manages related read resources |
 
-Một `SqlSessionFactory` có thể được chia sẻ để tạo phiên cho nhiều yêu cầu. `DefaultSqlSession` thông thường không được dùng như một đối tượng dùng chung giữa các luồng.
+A single `SqlSessionFactory` can be shared to create sessions for many requests. A standard `DefaultSqlSession` must not be shared across threads.
 
-Bạn không nên tạo lại toàn bộ factory cho từng câu SELECT. Ngược lại, cũng không nên giữ một session thuần trong biến static để mọi yêu cầu cùng dùng.
+You should not rebuild the entire factory for every `SELECT`. Conversely, you must not hold a plain session in a `static` field for all requests to share.
 
-Luồng phù hợp thường là:
+The proper flow is typically:
 
 ```text
-Khởi động ứng dụng
-    -> Tạo SqlSessionFactory một lần
+Application startup
+    -> Create SqlSessionFactory once
 
-Mỗi đơn vị công việc
-    -> Mở SqlSession
-    -> Lấy Mapper và thực hiện thao tác
-    -> Commit hoặc rollback nếu cần
-    -> Đóng SqlSession
+Each unit of work
+    -> Open SqlSession
+    -> Obtain Mapper and execute operations
+    -> Commit or rollback if needed
+    -> Close SqlSession
 ```
 
-## 3. Vì sao dùng try-with-resources?
+## 3. Why Use try-with-resources?
 
-`SqlSession` triển khai hợp đồng có thể đóng tài nguyên và có thể dùng trong try-with-resources:
+`SqlSession` implements the resource-closing contract and works with `try-with-resources`:
 
 ```java
 try (SqlSession session = factory.openSession()) {
-    // Sử dụng session trong phạm vi này.
+    // Use session within this scope.
 }
 ```
 
-Java sẽ gọi `close()` khi rời khối try, kể cả khi:
+Java invokes `close()` upon leaving the `try` block, even when:
 
-- Thân khối chạy đến cuối bình thường.
-- Có câu lệnh `return`.
-- Có ngoại lệ được ném ra.
-- Có lệnh điều khiển luồng rời khỏi khối theo cách Java hỗ trợ.
+- The body completes normally.
+- A `return` statement executes.
+- An exception is thrown.
+- Supported Java control-flow leaves the block.
 
-Cơ chế này giúp việc đóng tài nguyên xuất hiện ngay tại nơi mở, thay vì phụ thuộc vào việc lập trình viên nhớ viết một nhánh `finally` cho mọi đường đi.
+This places resource closing right alongside opening, rather than relying on developers remembering to write a `finally` branch along every path.
 
-Không nên hiểu “tự động đóng” là bảo đảm tuyệt đối trước mọi tình huống dừng tiến trình. Nếu JVM bị kết thúc cưỡng bức hoặc tiến trình gặp sự cố nghiêm trọng, luồng Java có thể không còn cơ hội chạy phần đóng tài nguyên.
+"Automatic closing" should not be mistaken for an absolute guarantee against every process termination scenario. If the JVM is forcefully killed or crashes severely, Java threads may get no chance to run cleanup code.
 
-### 3.1. So với đóng thủ công
+### 3.1. Compared with Manual Closing
 
-Cách dưới đây có thể bỏ qua `close()` nếu câu truy vấn ném ngoại lệ:
+The pattern below can skip `close()` if the query throws an exception:
 
 ```java
 SqlSession session = factory.openSession();
@@ -74,7 +74,7 @@ String name = mapper.findNameById(1L);
 session.close();
 ```
 
-try-with-resources xử lý phần cấu trúc này rõ ràng hơn:
+`try-with-resources` structures this cleanly:
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -83,11 +83,11 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-Lợi ích ở đây là quản lý tài nguyên. Quyết định commit hoặc rollback vẫn phải được thể hiện riêng theo yêu cầu thao tác.
+The benefit here is resource management. Decisions to commit or rollback must still be expressed explicitly per operation requirements.
 
-## 4. Tạo factory và đóng tài nguyên cấu hình
+## 4. Building the Factory and Closing Configuration Resources
 
-Tài nguyên dùng để đọc cấu hình cũng cần được đóng, nhưng vòng đời của nó khác vòng đời factory:
+Resources used to read configuration also need closing, though their lifecycle differs from the factory's:
 
 ```java
 import java.io.IOException;
@@ -110,17 +110,17 @@ public final class MyBatisBootstrap {
 }
 ```
 
-Ví dụ giả định `mybatis-config.xml` đã có trên classpath, chứa nguồn dữ liệu hợp lệ và đăng ký các Mapper cần dùng.
+This example assumes `mybatis-config.xml` is on the classpath, defines a valid data source, and registers required Mappers.
 
-Khi phương thức trả về, Reader được đóng. Factory đã xây dựng tiếp tục được ứng dụng sử dụng; không cần giữ Reader mở chỉ để factory còn hoạt động.
+When the method returns, the `Reader` closes. The built factory continues serving the application; keeping the `Reader` open is unnecessary for the factory to keep working.
 
-`SqlSessionFactory` không phải đối tượng được đặt vào try-with-resources như SqlSession trong ví dụ này. Nếu ứng dụng sở hữu một connection pool, vòng đời của pool phải được quản lý theo API hoặc framework tạo ra pool đó.
+`SqlSessionFactory` is not placed in `try-with-resources` like `SqlSession` in this example. If the application owns a connection pool, the pool's lifecycle must be managed via the API or framework that created it.
 
-## 5. Ví dụ đọc dữ liệu và trả về giá trị đã vật chất hóa
+## 5. Example: Reading Data and Returning Materialized Values
 
-### 5.1. Mapper tối thiểu
+### 5.1. Minimal Mapper
 
-Giả sử có bảng `app_user` gồm `id` là khóa chính và `display_name` là tên hiển thị:
+Assume an `app_user` table with primary key `id` and display name `display_name`:
 
 ```java
 package example.persistence;
@@ -138,9 +138,9 @@ public interface UserMapper {
 }
 ```
 
-Mapper này phải được đăng ký trong factory. Annotation chỉ là cách giữ ví dụ ngắn; việc đóng session không thay đổi khi chuyển SQL sang XML, resultMap hoặc SQL động.
+This Mapper must be registered with the factory. Annotations keep the example concise; session closing does not change when moving SQL to XML, `resultMap`, or dynamic SQL.
 
-### 5.2. Đọc trong phạm vi phiên
+### 5.2. Reading Within Session Scope
 
 ```java
 import org.apache.ibatis.session.SqlSession;
@@ -163,32 +163,32 @@ public final class UserQueries {
 }
 ```
 
-Trình tự khi tìm thấy tên:
+Sequence when a name is found:
 
 ```text
-Mở session
-    -> Lấy Mapper
-    -> SELECT và ánh xạ thành String
-    -> Tính giá trị cần return
-    -> Đóng session
-    -> Trả String cho bên gọi nếu không có lỗi đóng
+Open session
+    -> Obtain Mapper
+    -> SELECT and map to String
+    -> Evaluate return value
+    -> Close session
+    -> Return String to caller if no close error occurs
 ```
 
-`String` là giá trị đã được đọc hoàn chỉnh. Nó không cần một ResultSet còn mở để có thể sử dụng sau khi session đóng.
+`String` is a fully materialized value. It does not require an open `ResultSet` to be usable after the session closes.
 
-Nếu không có dòng dữ liệu, phương thức SELECT một kết quả có thể trả `null`. Nếu muốn phân biệt trường hợp đó bằng một hợp đồng khác, hãy xử lý ở API của ứng dụng; không kéo dài session chỉ để kiểm tra một giá trị null.
+If no row exists, a single-result `SELECT` method can return `null`. To distinguish that case with another contract, handle it in your application API; do not extend the session's lifetime just to inspect a null value.
 
-### 5.3. Có cần commit cho SELECT không?
+### 5.3. Does SELECT Require commit?
 
-Đối với ví dụ SELECT đơn giản, không có thao tác ghi, không cần gọi commit chỉ để nhận được chuỗi kết quả. Tuy nhiên, một giao dịch đọc vẫn có thể liên quan đến snapshot, khóa hoặc tài nguyên tùy câu SQL và hệ quản trị.
+For a simple `SELECT` with no write operations, calling `commit` is not required just to receive the result string. However, a read transaction can still involve snapshots, locks, or resources depending on the SQL and DBMS.
 
-Vì vậy, vẫn phải đóng session sớm. Không nên suy ra rằng “chỉ đọc” thì có thể giữ phiên và kết nối vô thời hạn.
+Therefore, still close the session promptly. Do not conclude that "read-only" means sessions and connections can stay open indefinitely.
 
-## 6. Ghi dữ liệu: close không thay thế commit
+## 6. Writing Data: close Does Not Replace commit
 
-`factory.openSession()` thông thường mở session với auto-commit bị tắt. Nếu muốn các thay đổi của một đơn vị công việc được lưu bền vững, cần gọi `commit()` khi toàn bộ công việc thành công.
+`factory.openSession()` normally opens a session with auto-commit disabled. For a unit of work's changes to persist durably, call `commit()` once all work succeeds.
 
-Ví dụ đổi tên người dùng:
+Example renaming a user:
 
 ```java
 import org.apache.ibatis.session.SqlSession;
@@ -204,7 +204,7 @@ public final class UserCommands {
 
     public void renameUser(Long id, String newName) {
         if (id == null || newName == null || newName.trim().isEmpty()) {
-            throw new IllegalArgumentException("Thiếu ID hoặc tên hợp lệ");
+            throw new IllegalArgumentException("Missing valid ID or name");
         }
 
         try (SqlSession session = factory.openSession()) {
@@ -212,7 +212,7 @@ public final class UserCommands {
             int affectedRows = mapper.updateName(id, newName);
 
             if (affectedRows != 1) {
-                throw new IllegalStateException("Không cập nhật đúng một người dùng");
+                throw new IllegalStateException("Did not update exactly one user");
             }
 
             session.commit();
@@ -221,42 +221,42 @@ public final class UserCommands {
 }
 ```
 
-Thành công của `updateName` trước hết cho biết lệnh ghi đã được xử lý trong ngữ cảnh hiện tại. Nó chưa có nghĩa giao dịch đã commit.
+`updateName` succeeding first indicates the write statement was processed in the current context. It does not mean the transaction has committed yet.
 
-Nếu phương thức chạy đến `commit()` thành công, thay đổi được xác nhận theo cơ chế giao dịch cấu hình. Sau đó, try-with-resources đóng session.
+If execution reaches `commit()` cleanly, changes are confirmed per the configured transaction mechanism. Afterward, `try-with-resources` closes the session.
 
-Nếu có ngoại lệ trước commit, khối try vẫn đóng session. Trong cách dùng MyBatis thuần với JDBC transaction và các thao tác ghi được MyBatis theo dõi, việc đóng một session còn thay đổi chưa commit sẽ đi qua cơ chế rollback phù hợp. Điều đó không biến `close()` thành một quyết định nghiệp vụ “thành công” hay “thất bại”; nó là lớp bảo vệ khi kết thúc tài nguyên.
+If an exception occurs before `commit`, the `try` block still closes the session. In plain MyBatis with JDBC transactions and MyBatis-tracked writes, closing a session with uncommitted changes invokes the appropriate rollback path. That does not turn `close()` into a business "success" or "failure" decision; it is a cleanup safeguard at resource end.
 
-Không mở rộng kết luận này cho một giao dịch do hệ thống khác quản lý, các lệnh JDBC trực tiếp ngoài theo dõi của session hoặc những thao tác mà cơ sở dữ liệu tự commit như một số DDL.
+Do not extend this conclusion to externally managed transactions, direct JDBC commands outside session tracking, or statements the database auto-commits such as certain DDL.
 
-### 6.1. Mẫu sai dễ bỏ sót
+### 6.1. Common Mistake Easily Overlooked
 
 ```java
 try (SqlSession session = factory.openSession()) {
     UserMapper mapper = session.getMapper(UserMapper.class);
-    mapper.updateName(1L, "Tên mới");
-    // Thiếu commit.
+    mapper.updateName(1L, "New Name");
+    // Missing commit.
 }
 ```
 
-Khối try đóng đúng tài nguyên nhưng thao tác ghi chưa được xác nhận theo mục đích ứng dụng. “Đã dùng try-with-resources” không đồng nghĩa với “đã lưu dữ liệu thành công”.
+The `try` block closes resources properly, yet the write operation was never confirmed as intended by the application. "Using `try-with-resources`" does not equate to "data saved successfully."
 
-### 6.2. Auto-commit làm thay đổi ý nghĩa giao dịch
+### 6.2. Auto-commit Changes Transaction Semantics
 
 ```java
 try (SqlSession session = factory.openSession(true)) {
     UserMapper mapper = session.getMapper(UserMapper.class);
-    mapper.updateName(1L, "Tên mới");
+    mapper.updateName(1L, "New Name");
 }
 ```
 
-Đối số `true` yêu cầu auto-commit. Trong chế độ JDBC tương ứng, các thao tác được commit tự động thay vì chờ một commit cuối đơn vị công việc.
+The `true` argument requests auto-commit. Under the matching JDBC mode, statements commit automatically rather than waiting for a final commit at the end of the unit of work.
 
-Nếu cần hai câu UPDATE phải thành công hoặc thất bại cùng nhau, auto-commit thường không thể hiện đúng ranh giới đó. Một câu đã được commit không được hoàn tác chỉ vì câu tiếp theo ném ngoại lệ hoặc session sau đó bị đóng.
+If two `UPDATE` statements must succeed or fail together, auto-commit usually fails to express that boundary. A statement already committed is not undone just because the next statement throws an exception or the session subsequently closes.
 
-## 7. Rollback tường minh khi cần xử lý lỗi trong phiên
+## 7. Explicit Rollback When Handling Errors Inside the Session
 
-Nếu muốn ghi rõ ý định rollback, có thể đặt một khối try/catch bên trong phạm vi tài nguyên. Session vẫn phải còn mở khi gọi rollback.
+To make rollback intent explicit, place a `try/catch` inside the resource scope. The session must still be open when calling `rollback`.
 
 ```java
 public void renameUserWithExplicitRollback(Long id, String newName) {
@@ -266,7 +266,7 @@ public void renameUserWithExplicitRollback(Long id, String newName) {
             int affectedRows = mapper.updateName(id, newName);
 
             if (affectedRows != 1) {
-                throw new IllegalStateException("Số dòng cập nhật không đúng");
+                throw new IllegalStateException("Unexpected updated row count");
             }
 
             session.commit();
@@ -282,68 +282,68 @@ public void renameUserWithExplicitRollback(Long id, String newName) {
 }
 ```
 
-Phương thức minh họa này đặt trong một lớp đã có trường `factory` như ví dụ trước. Nó tập trung vào đường lỗi của các thao tác MyBatis thường ném ngoại lệ không kiểm tra; ứng dụng phải điều chỉnh hợp đồng ngoại lệ theo công việc thực tế.
+This illustrative method belongs to a class holding a `factory` field as in the previous example. It focuses on failure paths of MyBatis operations that typically throw unchecked exceptions; applications must adjust exception contracts to fit actual work.
 
-Có ba điểm cần giữ:
+Three rules to preserve:
 
-1. Rollback xảy ra trước khi thoát phạm vi session.
-2. Ngoại lệ ban đầu tiếp tục được ném ra để bên gọi biết công việc thất bại.
-3. Nếu rollback cũng lỗi, lỗi đó được gắn vào ngoại lệ ban đầu thay vì làm mất nguyên nhân chính.
+1. Rollback occurs before leaving the session scope.
+2. The original exception is rethrown so the caller knows the work failed.
+3. If rollback also fails, that error is attached to the original exception rather than masking the primary cause.
 
-Không cần thêm catch chỉ để ghi log rồi bỏ qua lỗi. Nếu nuốt ngoại lệ, bên gọi có thể hiểu nhầm thao tác đã thành công.
+Do not add a `catch` just to log and swallow the error. Swallowing exceptions misleads callers into thinking the operation succeeded.
 
-### 7.1. Không rollback sau khi tài nguyên đã đóng
+### 7.1. Do Not Roll Back After the Resource Has Closed
 
-Cấu trúc không phù hợp:
+Incorrect structure:
 
 ```java
 SqlSession session = factory.openSession();
 try (SqlSession ignored = session) {
-    // Thực hiện công việc.
+    // Perform work.
 } catch (RuntimeException failure) {
-    session.rollback(); // Session đã đi qua bước close trước catch này.
+    session.rollback(); // Session already passed through close before this catch.
     throw failure;
 }
 ```
 
-Khối catch bên ngoài tài nguyên chạy sau quá trình đóng. Nếu cần thao tác trên session trong nhánh lỗi, hãy đặt nhánh xử lý đó bên trong khối try-with-resources như mẫu trước.
+A `catch` outside the resource block runs after closing. If you need to act on the session in the error branch, place that handler inside `try-with-resources` as in the earlier template.
 
-### 7.2. Commit thất bại không luôn có nghĩa chưa có thay đổi
+### 7.2. Commit Failure Does Not Always Mean No Changes Occurred
 
-Nếu kết nối mất đúng thời điểm commit, ứng dụng có thể không xác định ngay cơ sở dữ liệu đã commit hay chưa. Gọi rollback trong nhánh catch cũng không tự giải quyết mọi trạng thái bất định đó.
+If the connection drops right at commit time, the application may not immediately know whether the database committed or not. Calling `rollback` in the `catch` branch does not resolve that ambiguity either.
 
-Với nghiệp vụ cần thử lại, phải có thiết kế idempotent hoặc cách đối chiếu trạng thái. Không tự động chạy lại toàn bộ thao tác chỉ vì mọi lỗi đều đi ra từ cùng một khối try.
+Operations requiring retries need idempotent design or state reconciliation. Do not automatically retry the entire operation just because every failure exits the same `try` block.
 
-## 8. Ngoại lệ trong thân khối và ngoại lệ khi đóng
+## 8. Exceptions in the Body vs. Exceptions on Close
 
-try-with-resources có quy tắc bảo toàn ngoại lệ quan trọng:
+`try-with-resources` enforces an important exception-preservation rule:
 
-| Tình huống | Điều bên gọi quan sát |
+| Scenario | What the Caller Observes |
 | --- | --- |
-| Thân khối thành công, close thành công | Kết thúc bình thường |
-| Thân khối ném lỗi, close thành công | Lỗi từ thân khối |
-| Thân khối thành công, close ném lỗi | Lỗi khi đóng |
-| Thân khối ném lỗi và close cũng ném lỗi | Lỗi từ thân khối là chính; lỗi đóng được suppressed |
+| Body succeeds, close succeeds | Normal completion |
+| Body throws error, close succeeds | Error from the body |
+| Body succeeds, close throws error | Error from closing |
+| Body throws error and close also throws | Body error is primary; close error is suppressed |
 
-Có thể xem các lỗi suppressed từ ngoại lệ:
+You can inspect suppressed errors from the exception:
 
 ```java
 for (Throwable suppressed : failure.getSuppressed()) {
-    // Đưa vào cơ chế quan sát lỗi phù hợp của ứng dụng.
+    // Route into the application's error observability mechanism.
 }
 ```
 
-Không chỉ đọc một dòng thông báo đầu tiên nếu stack trace cho thấy có suppressed exception. Thông tin đóng hoặc rollback lỗi có thể giải thích vì sao tài nguyên không trở lại trạng thái mong muốn.
+Do not read only the first message line if the stack trace shows suppressed exceptions. Close or rollback errors can explain why a resource did not return to the expected state.
 
-Một hệ quả khác: câu `return` trong khối try không bỏ qua `close()`. Nếu giá trị đã được tính nhưng `close()` thất bại, bên gọi có thể nhận ngoại lệ thay vì giá trị trả về.
+Another consequence: a `return` inside the `try` block does not bypass `close()`. Even if the return value was computed, if `close()` fails, the caller may receive an exception instead of the return value.
 
-Nếu commit đã thành công rồi close lỗi, không được suy ra rằng thay đổi đã rollback. Phải phân biệt trạng thái nghiệp vụ trong database với lỗi giải phóng tài nguyên phía ứng dụng.
+If `commit` succeeded and then `close` failed, do not conclude the change rolled back. Distinguish business state in the database from application-side resource cleanup errors.
 
-## 9. Nhiều tài nguyên và thứ tự đóng
+## 9. Multiple Resources and Closing Order
 
-Các tài nguyên trong một try-with-resources được đóng theo thứ tự ngược với thứ tự khai báo. Điều này hữu ích khi tài nguyên sau phụ thuộc tài nguyên trước.
+Resources declared in one `try-with-resources` header close in reverse declaration order. This helps when a later resource depends on an earlier one.
 
-Ví dụ một Mapper đọc dần tên người dùng:
+Example Mapper streaming user names:
 
 ```java
 import org.apache.ibatis.annotations.Select;
@@ -355,7 +355,7 @@ public interface UserStreamMapper {
 }
 ```
 
-Sau khi đăng ký Mapper này:
+After registering this Mapper:
 
 ```java
 try (SqlSession session = factory.openSession();
@@ -367,18 +367,18 @@ try (SqlSession session = factory.openSession();
 }
 ```
 
-Ví dụ cần import `SqlSession` và có `factory` như các phần trước. Đường gọi `Cursor.close()` có thể yêu cầu bên gọi xử lý hoặc khai báo ngoại lệ kiểm tra theo hợp đồng Java của Cursor.
+This snippet requires importing `SqlSession` and having `factory` as shown earlier. Calling `Cursor.close()` may require the caller to handle or declare checked exceptions per `Cursor`'s Java contract.
 
-Thứ tự đóng là:
+Closing order is:
 
 ```text
-1. Đóng Cursor
-2. Đóng SqlSession
+1. Close Cursor
+2. Close SqlSession
 ```
 
-Nếu việc tạo Cursor thất bại sau khi session đã mở thành công, tài nguyên session đã khởi tạo vẫn được đóng.
+If creating the `Cursor` fails after the `SqlSession` has already opened, the initialized session resource is still closed.
 
-Mẫu sai là trả Cursor ra ngoài trong khi đóng session ngay lập tức:
+An erroneous pattern is returning a `Cursor` while closing the session immediately:
 
 ```java
 public Cursor<String> brokenScan() {
@@ -388,135 +388,135 @@ public Cursor<String> brokenScan() {
 }
 ```
 
-Bên gọi nhận một Cursor gắn với ngữ cảnh đọc đã bị đóng. Nếu muốn API đọc luồng, phải xác định rõ ai sở hữu và đóng cả ngữ cảnh đọc. Với ví dụ nhập môn, cách dễ kiểm soát là xử lý Cursor hoàn toàn bên trong phạm vi session.
+The caller receives a `Cursor` tied to a closed read context. If you want a streaming API, clearly define who owns and closes both read contexts. For introductory examples, the safest approach is consuming the `Cursor` completely within the session scope.
 
-Đối với `List` DTO đã được vật chất hóa, thường có thể dùng sau khi session đóng. Tuy nhiên, không nên mở rộng điều đó cho các thuộc tính lazy loading hoặc tài nguyên đọc trì hoãn mà chưa kiểm tra cấu hình và hành vi cụ thể.
+For a materialized `List` of DTOs, it can generally be used after the session closes. However, do not extend that assumption to lazy-loading properties or deferred-read resources without verifying exact configuration and behavior.
 
-## 10. Phạm vi session và đơn vị công việc
+## 10. Session Scope and Unit of Work
 
-### 10.1. Một đơn vị công việc có thể có nhiều Mapper
+### 10.1. One Unit of Work Can Involve Multiple Mappers
 
-Nếu hai thao tác phải thuộc cùng một giao dịch, chúng thường cần cùng ngữ cảnh session trong cách dùng MyBatis thuần:
+If two operations must belong to the same transaction, they generally need the same session context in plain MyBatis:
 
 ```java
 try (SqlSession session = factory.openSession()) {
     OrderMapper orders = session.getMapper(OrderMapper.class);
     InventoryMapper inventory = session.getMapper(InventoryMapper.class);
 
-    // Thực hiện các thao tác liên quan qua hai Mapper.
-    // Kiểm tra điều kiện nghiệp vụ và kết quả cập nhật.
+    // Perform related operations across both Mappers.
+    // Check business conditions and update counts.
 
     session.commit();
 }
 ```
 
-`OrderMapper` và `InventoryMapper` ở đây là các interface minh họa đã được cấu hình trong dự án. Đoạn mã nhấn mạnh phạm vi tài nguyên, không định nghĩa đầy đủ nghiệp vụ đặt hàng.
+`OrderMapper` and `InventoryMapper` here are illustrative interfaces configured in the project. The snippet highlights resource scope, not a full ordering business workflow.
 
-Nếu mỗi lời gọi tự mở một session riêng rồi tự commit, một khối try ở tầng ngoài không tự gộp chúng thành một giao dịch chung.
+If each call opens and commits its own session, an outer `try` block does not combine them into a shared transaction.
 
-### 10.2. Giữ session quá lâu có chi phí
+### 10.2. Holding a Session Too Long Has a Cost
 
-Không nên mở session rồi chờ người dùng nhập liệu, gọi API bên ngoài trong thời gian dài hoặc thực hiện một tác vụ không liên quan trước khi đóng.
+Do not open a session and then wait for user input, call slow external APIs, or perform unrelated tasks before closing it.
 
-Tùy đường thực thi, phiên có thể giữ kết nối, giao dịch, khóa, tài nguyên đọc và dữ liệu cache cục bộ. Phạm vi ngắn giúp giảm thời gian chiếm dụng tài nguyên và làm rõ trạng thái dữ liệu mà đơn vị công việc đang sử dụng.
+Depending on the execution path, a session can hold a connection, transaction, locks, read resources, and local cache data. Short scopes reduce resource hold times and clarify the data state seen by the unit of work.
 
-### 10.3. Không chia sẻ session giữa các luồng
+### 10.3. Do Not Share Sessions Across Threads
 
-Ví dụ không phù hợp:
+Improper example:
 
 ```java
-// Không giữ một SqlSession thuần dùng chung như trạng thái static.
+// Do not keep a shared plain SqlSession as static state.
 private static SqlSession sharedSession;
 ```
 
-Với xử lý đồng thời, hãy chia sẻ factory và mở session theo công việc của từng luồng. Việc nhiều tác vụ có session riêng không đồng nghĩa chúng tự động tham gia cùng một giao dịch nguyên tử.
+For concurrent processing, share the factory and open sessions per thread's unit of work. Multiple tasks having separate sessions does not mean they automatically participate in a shared atomic transaction.
 
-Không truyền Mapper gắn với session hiện tại sang một tác vụ bất đồng bộ rồi để phạm vi try kết thúc trước tác vụ. Lúc tác vụ dùng Mapper, session có thể đã đóng.
+Do not pass a Mapper bound to the current session into an asynchronous task and let the `try` block finish before that task runs. By the time the task uses the Mapper, the session may already be closed.
 
-## 11. Những tài nguyên mà close tác động
+## 11. Resources Affected by close
 
-Đóng SqlSession kết thúc ngữ cảnh thực thi của phiên, bao gồm việc phối hợp đóng Executor và tài nguyên giao dịch/kết nối mà cơ chế cấu hình quản lý.
+Closing a `SqlSession` ends the session's execution context, including coordinating closing of the `Executor` and transaction/connection resources managed by the configured mechanism.
 
-Nếu DataSource dùng pool, thao tác đóng ở phía ứng dụng thường trả kết nối về pool theo hợp đồng của pool. Nó không nhất thiết đóng kết nối vật lý tới máy chủ ngay lúc đó.
+If the `DataSource` uses a pool, application-side closing typically returns the connection to the pool per the pool's contract. It does not necessarily close the physical server connection immediately.
 
-Vì vậy:
+Therefore:
 
-- Vẫn phải đóng session dù có connection pool.
-- Không cần giữ session mở để “tận dụng” một kết nối.
-- Không đánh đồng đóng session với tắt toàn bộ DataSource.
-- Không đánh đồng đóng phiên với xóa dữ liệu cache ở mọi cấp hoặc mọi ứng dụng.
+- You must still close the session even with a connection pool.
+- Do not hold a session open to "reuse" a connection.
+- Do not equate closing a session with shutting down the entire `DataSource`.
+- Do not equate closing a session with clearing caches at every level or across the application.
 
-Cache cục bộ có phạm vi gắn với session và cấu hình tương ứng. Cache cấp hai có vòng đời và chính sách khác. TypeHandler chuyển đổi tham số và kết quả; nó không thay bạn đóng session.
+The local cache is scoped to the session and its configuration. Second-level cache has a different lifecycle and policy. `TypeHandler` converts parameters and results; it does not close sessions for you.
 
-Trong chế độ batch, cũng cần phân biệt `flushStatements()` với commit. Flush đưa lô lệnh đến giai đoạn thực thi phù hợp, còn commit xác nhận giao dịch. Không nên dựa vào việc session sắp đóng để coi các lô ghi chưa được xác nhận là đã thành công.
+In batch mode, also distinguish `flushStatements()` from `commit`. Flushing sends batched statements to the appropriate execution stage, whereas commit confirms the transaction. Do not rely on imminent session closing to treat unconfirmed batched writes as succeeded.
 
-## 12. Khi tích hợp Spring Boot và MyBatis-Spring
+## 12. When Integrating Spring Boot and MyBatis-Spring
 
-Các ví dụ `openSession()` và `commit()` trong bài dành cho việc ứng dụng trực tiếp quản lý MyBatis thuần.
+The `openSession()` and `commit()` examples in this lesson apply when application code manages plain MyBatis directly.
 
-Với tích hợp MyBatis-Spring, Mapper được inject thường làm việc qua `SqlSessionTemplate`. Thành phần này phối hợp session theo ngữ cảnh giao dịch của Spring. Lớp service thường thể hiện ranh giới giao dịch bằng cơ chế như `@Transactional` với transaction manager phù hợp.
+With MyBatis-Spring integration, injected Mappers typically operate through `SqlSessionTemplate`. This component coordinates sessions with Spring's transaction context. The service layer normally expresses transaction boundaries via mechanisms like `@Transactional` paired with an appropriate transaction manager.
 
-Trong mô hình đó, không bọc một `SqlSessionTemplate` được inject vào try-with-resources rồi tự đóng, và không tự gọi commit/rollback theo mẫu session thuần. Các thao tác quản lý vòng đời thủ công này không thuộc hợp đồng sử dụng thông thường của template.
+In that model, do not wrap an injected `SqlSessionTemplate` in `try-with-resources` to close it yourself, and do not manually call `commit`/`rollback` following the plain session pattern. Manual lifecycle calls do not belong to the template's standard contract.
 
-Cũng không tự mở một session riêng từ factory bên trong service rồi mặc định rằng session ấy tự tham gia đúng giao dịch Spring đang tồn tại. Phải dùng đúng cơ chế tích hợp và cùng các tài nguyên được cấu hình.
+Nor should you manually open a separate session from a factory inside a service assuming it automatically joins the active Spring transaction. Use the proper integration mechanism and configured resources.
 
-| Bối cảnh | Ai mở và đóng session? | Ai quyết định giao dịch? |
+| Context | Who Opens and Closes the Session? | Who Decides the Transaction? |
 | --- | --- | --- |
-| MyBatis thuần | Mã ứng dụng, thường bằng try-with-resources | Mã ứng dụng gọi commit/rollback theo cơ chế đã cấu hình |
-| Mapper qua MyBatis-Spring | Thành phần tích hợp quản lý theo ngữ cảnh | Cơ chế giao dịch Spring được cấu hình |
-| Một API nội bộ nhận session từ bên gọi | Bên sở hữu session theo hợp đồng API | Bên điều phối đơn vị công việc |
+| Plain MyBatis | Application code, typically via `try-with-resources` | Application code calling `commit`/`rollback` per configured mechanism |
+| Mapper via MyBatis-Spring | Integration component managing by context | Configured Spring transaction mechanism |
+| Internal API receiving a session from caller | Session owner per API contract | Coordinator of the unit of work |
 
-Nguyên tắc quan trọng là **bên tạo hoặc được giao quyền sở hữu tài nguyên phải biết rõ trách nhiệm đóng**. Một hàm nhận session để thực hiện một câu lệnh không nên tự đóng session của bên gọi nếu hợp đồng không giao trách nhiệm đó.
+An important rule is that **the party that creates or is assigned ownership of a resource must clearly own closing it**. A helper taking a session to run one statement should not close the caller's session unless the contract assigns that responsibility.
 
-## 13. Chẩn đoán những lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Biểu hiện | Khả năng cần xét | Điều cần kiểm tra |
+| Symptom | Possibilities to Consider | What to Check |
 | --- | --- | --- |
-| Hết kết nối khi tải tăng | Session không đóng hoặc giữ quá lâu | Đường mở phiên, nhánh lỗi và thời gian giữ tài nguyên |
-| UPDATE chạy nhưng dữ liệu không còn ở lần đọc sau | Thiếu commit hoặc rollback ngoài dự kiến | Auto-commit và vị trí commit |
-| Một phần công việc vẫn được lưu sau lỗi | Đã dùng auto-commit hoặc nhiều giao dịch riêng | Ranh giới session/giao dịch của từng thao tác |
-| Mapper lỗi sau khi phương thức khởi tạo kết thúc | Trả Mapper gắn với session đã đóng | Phạm vi sống của Mapper và session |
-| Cursor không đọc tiếp được | Session hoặc Cursor đã đóng | Đọc trong phạm vi tài nguyên còn hoạt động |
-| Cập nhật thành công nhưng phương thức vẫn ném lỗi | Lỗi sau commit, có thể từ close | Phân biệt thời điểm commit với bước giải phóng |
-| Không thấy nguyên nhân ban đầu khi rollback lỗi | Ngoại lệ rollback đã ghi đè lỗi chính | Bảo toàn ngoại lệ và xem suppressed exceptions |
-| Hành vi khó dự đoán khi chạy nhiều luồng | Chia sẻ session thuần | Chuyển sang mở phiên riêng theo đơn vị công việc |
+| Connection exhaustion under load | Sessions unclosed or held too long | Session open paths, error branches, and resource hold times |
+| `UPDATE` runs yet changes vanish on next read | Missing `commit` or unexpected `rollback` | Auto-commit setting and `commit` placement |
+| Partial work saved after error | Auto-commit enabled or multiple separate transactions | Session/transaction boundaries per operation |
+| Mapper fails after creator method finishes | Returned Mapper bound to closed session | Lifetimes of Mapper and session |
+| `Cursor` cannot continue reading | Session or `Cursor` already closed | Read within active resource scope |
+| Update succeeded yet method still throws | Error after commit, possibly in `close` | Distinguish commit timing from cleanup step |
+| Original cause hidden when rollback fails | Rollback exception overwrote primary error | Preserve primary exception and inspect suppressed exceptions |
+| Unpredictable behavior under concurrency | Shared plain session | Switch to per-unit-of-work sessions |
 
-Khi điều tra, nên ghi nhận ranh giới thao tác: session được mở ở đâu, commit đã được gọi chưa, ngoại lệ đầu tiên xuất hiện lúc nào và ai chịu trách nhiệm đóng. Không nên chỉ nhìn một câu SQL riêng lẻ.
+When investigating, trace operation boundaries: where the session opened, whether `commit` was called, when the first exception occurred, and who owns closing. Do not inspect a single SQL statement in isolation.
 
-## 14. Những tình huống nên kiểm chứng khi áp dụng
+## 14. Scenarios Worth Verifying When Applying
 
-Để kiểm chứng quản lý phiên trong dự án thực tế, hãy chọn các hành vi quan trọng:
+To verify session management in a real project, pick critical behaviors:
 
-1. SELECT thành công và trả giá trị sau khi khối try kết thúc.
-2. SELECT ném lỗi nhưng kết nối vẫn được giải phóng đúng vòng đời.
-3. UPDATE và commit thành công, dữ liệu được quan sát bằng một session mới.
-4. Có lỗi trước commit, thay đổi chưa xác nhận không còn trong lần đọc kiểm tra phù hợp.
-5. Một đơn vị công việc có hai thao tác ghi, thao tác sau lỗi và toàn bộ yêu cầu nguyên tử được bảo toàn.
-6. Cursor được dùng và đóng trước session.
-7. Lỗi khi đóng không làm mất ngoại lệ chính của thân khối.
+1. `SELECT` succeeds and returns values after the `try` block ends.
+2. `SELECT` throws an error, yet the connection is released per lifecycle.
+3. `UPDATE` and `commit` succeed, and data is observed from a fresh session.
+4. An error occurs before `commit`, and unconfirmed changes are absent in an appropriate verification read.
+5. A unit of work has two writes, the second fails, and atomicity holds overall.
+6. `Cursor` is consumed and closed before the session.
+7. An error during closing does not erase the primary body exception.
 
-Đọc lại trong chính session đang ghi có thể thấy thay đổi chưa commit. Vì vậy, khi kiểm tra dữ liệu đã được xác nhận hay chưa, cần chọn ngữ cảnh đọc kiểm tra phù hợp với mức cô lập và tránh nhầm kết quả trong cùng giao dịch với dữ liệu đã được commit.
+Reading back in the same write session can see uncommitted changes. Thus, when checking whether data is confirmed, pick a verification read context matching your isolation level and avoid mistaking in-transaction visibility for committed data.
 
-Các tình huống trên là hướng dẫn áp dụng, không phải xác nhận rằng các đoạn mã của bài đã được chạy trong môi trường hiện tại.
+The scenarios above are implementation guidelines, not claims that the lesson's code snippets were executed in the current environment.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao nên tái sử dụng `SqlSessionFactory` nhưng mở `SqlSession` theo đơn vị công việc?
-2. Câu `return` trong try-with-resources có bỏ qua `close()` không?
-3. Vì sao đóng session không thay thế việc commit một thao tác ghi?
-4. Nếu thân khối và `close()` cùng ném lỗi, lỗi nào là lỗi chính?
-5. Vì sao không nên trả Mapper hoặc Cursor gắn với một session sắp đóng?
-6. Một kết nối được trả về pool có phải đã bị đóng vật lý không?
-7. Có nên áp dụng mẫu `openSession/commit/close` vào Mapper bean do MyBatis-Spring quản lý không?
+1. Why should `SqlSessionFactory` be reused while `SqlSession` is opened per unit of work?
+2. Does a `return` inside `try-with-resources` skip `close()`?
+3. Why does closing a session not replace committing a write operation?
+4. If both the block body and `close()` throw exceptions, which is the primary exception?
+5. Why shouldn't you return a Mapper or `Cursor` bound to a session about to close?
+6. Is a connection returned to a pool physically closed?
+7. Should you apply the `openSession/commit/close` pattern to a Mapper bean managed by MyBatis-Spring?
 
-**Gợi ý trả lời:**
+**Answer Guide:**
 
-1. Factory là thành phần tạo phiên có thể tái sử dụng; session mang ngữ cảnh tài nguyên và giao dịch cần phạm vi ngắn, không dùng chung tùy tiện giữa các luồng.
-2. Không. Giá trị trả về được tính nhưng Java vẫn thực hiện bước đóng; nếu đóng lỗi, bên gọi có thể nhận ngoại lệ.
-3. Commit xác nhận thay đổi theo giao dịch; close kết thúc tài nguyên và có thể dẫn đến rollback đối với phần ghi chưa xác nhận trong cách dùng thuần tương ứng.
-4. Lỗi từ thân khối là chính; lỗi đóng được gắn dưới dạng suppressed.
-5. Chúng còn phụ thuộc ngữ cảnh thực thi hoặc tài nguyên đọc của session đó.
-6. Không nhất thiết; pool có thể giữ kết nối vật lý để tái sử dụng.
-7. Không dùng mẫu quản lý thủ công đó thay cho cơ chế tích hợp Spring; cần để thành phần tích hợp và giao dịch đã cấu hình điều phối.
+1. The factory is a reusable session creator; a session carries resource and transaction context requiring short scope and must not be shared arbitrarily across threads.
+2. No. The return value is evaluated, yet Java still runs `close()`; if closing fails, the caller may receive an exception.
+3. `commit` confirms transactional changes; `close` releases resources and can trigger rollback for unconfirmed writes in matching plain usage.
+4. The body's exception is primary; the close error is attached as suppressed.
+5. They still depend on that session's execution context or read resources.
+6. Not necessarily; the pool may keep the physical connection open for reuse.
+7. Do not substitute manual management for Spring integration; let the integration component and configured transactions coordinate.
 
-Một phạm vi phiên dễ hiểu có điểm mở, điểm kết thúc và quyết định giao dịch rõ ràng. try-with-resources bảo đảm cấu trúc đóng tài nguyên trong luồng thực thi Java bình thường; commit, rollback và phạm vi nghiệp vụ phải được thiết kế cùng với cấu trúc đó.
+An understandable session scope has clear opening, closing, and transaction decisions. `try-with-resources` enforces structured resource closing in normal Java flow; commit, rollback, and business boundaries must be designed alongside it.

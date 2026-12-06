@@ -1,52 +1,52 @@
-# At-most-once, at-least-once và exactly-once
+# At-most-once, At-least-once, and Exactly-once
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi consumer đọc một record, thực hiện xử lý rồi commit offset, lỗi có thể xảy ra ở bất kỳ thời điểm nào giữa các bước. Nếu ứng dụng commit quá sớm, record có thể bị bỏ qua; nếu commit quá muộn, record có thể được xử lý lại. Kafka cung cấp các cơ chế để lựa chọn giữa at-most-once, at-least-once và exactly-once trong những phạm vi nhất định.
+When a consumer reads a record, performs processing, and then commits the offset, failures can occur at any point between steps. If the application commits too early, records may be skipped; if it commits too late, records may be reprocessed. Kafka provides mechanisms to choose among at-most-once, at-least-once, and exactly-once within defined scopes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ba ngữ nghĩa xử lý và đánh đổi giữa mất dữ liệu với xử lý trùng.
-- Giải thích các cửa sổ lỗi giữa đọc record, thực hiện side effect và commit offset.
-- Cấu hình consumer Java để đạt at-most-once hoặc at-least-once.
-- Thiết kế consumer idempotent bằng event ID, inbox/deduplication và transaction database.
-- Giải thích producer idempotence khác Kafka transaction như thế nào.
-- Dùng Kafka transaction để ghi output và commit input offset một cách nguyên tử.
-- Hiểu giới hạn của exactly-once khi side effect nằm ngoài Kafka.
-- Chọn semantics phù hợp cho từng loại nghiệp vụ và kiểm thử khi process crash.
+- Distinguish the three processing semantics and the trade-offs between data loss and duplicate processing.
+- Explain the failure windows between reading a record, executing a side effect, and committing an offset.
+- Configure a Java consumer to achieve at-most-once or at-least-once.
+- Design an idempotent consumer using event IDs, inbox/deduplication, and database transactions.
+- Explain how producer idempotence differs from Kafka transactions.
+- Use Kafka transactions to write output and commit input offsets atomically.
+- Understand the limits of exactly-once when side effects live outside Kafka.
+- Choose suitable semantics for each business workflow and test process crashes.
 
-## 1. Processing semantics là gì?
+## 1. What are processing semantics?
 
-Processing semantics mô tả số lần một sự kiện có thể tạo ra hiệu quả xử lý được quan sát trong hệ thống khi có retry, crash, timeout hoặc restart. Ba cách diễn đạt phổ biến là:
+Processing semantics describe how many times an event can produce an observable processing effect in a system under retries, crashes, timeouts, or restarts. Three common terms are:
 
-- **At-most-once:** một record được xử lý không quá một lần; đổi lại, record có thể bị mất khỏi luồng xử lý nếu lỗi xảy ra đúng thời điểm.
-- **At-least-once:** record được xử lý một hoặc nhiều lần cho đến khi thành công; đổi lại, side effect có thể bị lặp.
-- **Exactly-once:** trong một phạm vi được xác định, kết quả xử lý được ghi nhận đúng một lần dù có retry hoặc crash.
+- **At-most-once:** a record is processed no more than once; in exchange, the record can be lost from processing if a failure occurs at the right moment.
+- **At-least-once:** a record is processed one or more times until it succeeds; in exchange, side effects may be duplicated.
+- **Exactly-once:** within a defined scope, the processing result is recorded exactly once despite retries or crashes.
 
-Không có một công tắc duy nhất khiến toàn bộ hệ thống phân tán trở thành exactly-once. Cần xác định rõ phạm vi: từ producer đến Kafka, từ Kafka qua một consumer group, giữa các topic Kafka hay từ Kafka sang database/HTTP service.
+There is no single switch that turns an entire distributed system into exactly-once. You must clearly define the scope: from producer to Kafka, from Kafka through a consumer group, between Kafka topics, or from Kafka to a database/HTTP service.
 
-### 1.1. Phân biệt delivery với processing
+### 1.1. Distinguishing delivery from processing
 
-Producer delivery semantics nói về việc record được broker nhận và xác nhận ra sao. Consumer processing semantics nói về quan hệ giữa việc xử lý record và việc lưu tiến độ đọc.
+Producer delivery semantics describe how records are received and acknowledged by brokers. Consumer processing semantics describe the relationship between processing records and persisting reading progress.
 
-Ví dụ:
+For example:
 
-- `acks=all` yêu cầu broker xác nhận ghi theo trạng thái ISR và cấu hình min ISR.
-- Producer idempotence giúp loại bỏ duplicate do retry của cùng producer sequence trong phạm vi Kafka hỗ trợ.
-- Consumer commit offset sau khi xử lý quyết định record có thể được đọc lại sau restart hay không.
-- Kafka transaction có thể kết hợp ghi output Kafka với commit input offset.
+- `acks=all` requires the broker to acknowledge writes according to the ISR state and min ISR configuration.
+- Producer idempotence eliminates duplicates caused by retries of the same producer sequence within the scope supported by Kafka.
+- Consumer offset commits after processing determine whether a record can be re-read after a restart.
+- Kafka transactions can combine writing Kafka output with committing input offsets.
 
-Một producer ghi record đáng tin cậy không tự bảo đảm consumer chỉ thực hiện side effect một lần. Ngược lại, consumer idempotent có thể làm cho việc xử lý lặp không gây tác động nghiệp vụ lặp, dù record vẫn được giao nhiều lần.
+A producer writing records reliably does not guarantee that a consumer executes side effects only once. Conversely, an idempotent consumer can ensure repeated processing does not cause repeated business impact, even if a record is delivered multiple times.
 
-### 1.2. Offset commit là mốc tiến độ, không phải xác nhận side effect
+### 1.2. Offset commit is a progress marker, not a side-effect confirmation
 
-Committed offset của một topic-partition thường là offset kế tiếp consumer cần đọc. Khi consumer commit offset 25, group sẽ tiếp tục từ 25 ở lần đọc sau nếu offset còn hợp lệ.
+The committed offset of a topic-partition is usually the next offset the consumer needs to read. When a consumer commits offset 25, the group resumes from 25 on subsequent reads if that offset is still valid.
 
-Kafka không tự biết database đã cập nhật, email đã gửi hay HTTP request đã thành công. Offset commit và side effect bên ngoài là hai thao tác riêng, trừ khi ứng dụng phối hợp chúng bằng một transaction phù hợp.
+Kafka does not automatically know whether a database was updated, an email was sent, or an HTTP request succeeded. Offset commits and external side effects are two separate operations unless the application coordinates them using an appropriate transaction.
 
-## 2. Cửa sổ lỗi giữa xử lý và commit
+## 2. Failure windows between processing and commit
 
-Một luồng consumer cơ bản gồm:
+A basic consumer flow consists of:
 
 ```text
 poll record
@@ -61,40 +61,40 @@ write side effect (database/API)
 commit consumer offset
 ```
 
-Nếu process crash giữa các bước, kết quả phụ thuộc vào thời điểm commit.
+If the process crashes between steps, the outcome depends on when the commit happens.
 
-### 2.1. Crash trước khi xử lý
+### 2.1. Crash before processing
 
-Consumer đã poll record nhưng process crash trước khi side effect hoàn tất và trước khi commit offset. Khi member khởi động lại, group tiếp tục từ committed offset cũ nên record được đọc lại.
+The consumer has polled the record, but the process crashes before the side effect completes and before the offset is committed. When the member restarts, the group resumes from the old committed offset, so the record is read again.
 
-Đọc lại là điều mong đợi với at-least-once. Ứng dụng cần chịu được trường hợp record được giao nhiều lần.
+Re-reading is expected with at-least-once. The application must tolerate cases where a record is delivered multiple times.
 
-### 2.2. Crash sau side effect nhưng trước commit
+### 2.2. Crash after side effect but before commit
 
-Consumer đã cập nhật database thành công nhưng crash trước khi commit offset. Sau restart, Kafka vẫn thấy offset cũ và giao lại record. Nếu consumer thực hiện database update lần nữa mà không deduplicate, side effect có thể bị lặp.
+The consumer successfully updated the database but crashed before committing the offset. After restarting, Kafka still sees the old offset and redelivers the record. If the consumer performs the database update again without deduplicating, the side effect may be duplicated.
 
-Đây là cửa sổ duplicate điển hình của at-least-once.
+This is the classic duplicate window of at-least-once.
 
-### 2.3. Crash sau commit nhưng trước side effect
+### 2.3. Crash after commit but before side effect
 
-Nếu consumer commit offset trước khi thực hiện side effect, rồi process crash, Kafka coi record đã được xử lý và không giao lại cho group. Side effect chưa xảy ra nên dữ liệu bị bỏ qua.
+If the consumer commits the offset before executing the side effect and then the process crashes, Kafka considers the record processed and will not redeliver it to the group. The side effect has not happened, so data is skipped.
 
-Đây là rủi ro điển hình của at-most-once.
+This is the classic risk of at-most-once.
 
-### 2.4. Bảng so sánh cửa sổ lỗi
+### 2.4. Failure window comparison table
 
-| Thứ tự thao tác | Nếu crash ở giữa | Hệ quả có thể xảy ra |
+| Operation order | If crash happens in between | Possible consequence |
 |---|---|---|
-| Commit offset rồi mới xử lý | Sau commit, trước side effect | Record bị bỏ qua; at-most-once |
-| Xử lý side effect rồi mới commit | Sau side effect, trước commit | Record được giao lại; có thể duplicate; at-least-once |
-| Ghi output Kafka và commit input offset trong cùng Kafka transaction | Transaction chưa commit | Cả output và offset transaction đều không được công bố như một transaction đã commit |
-| Cập nhật database và commit Kafka offset bằng hai thao tác độc lập | Crash giữa hai hệ thống | Có thể duplicate hoặc mất tiến độ tùy thứ tự; cần inbox/outbox hoặc transaction phối hợp |
+| Commit offset then process | After commit, before side effect | Record is skipped; at-most-once |
+| Process side effect then commit | After side effect, before commit | Record is redelivered; duplicates possible; at-least-once |
+| Write Kafka output and commit input offset in the same Kafka transaction | Transaction not committed | Neither output nor transactional offset is published as a committed transaction |
+| Update database and commit Kafka offset as two independent operations | Crash between the two systems | Can duplicate or lose progress depending on order; requires inbox/outbox or coordinated transactions |
 
 ## 3. At-most-once
 
-### 3.1. Nguyên tắc
+### 3.1. Principle
 
-At-most-once ưu tiên tránh xử lý trùng. Consumer commit offset trước khi thực hiện side effect. Nếu side effect thất bại sau commit, record sẽ không được group đọc lại theo offset đó.
+At-most-once prioritizes avoiding duplicate processing. The consumer commits the offset before executing the side effect. If the side effect fails after the commit, the record will not be re-read by the group at that offset.
 
 ```text
 poll record
@@ -106,12 +106,12 @@ commit offset
 process record
     |
     v
-side effect thành công hoặc thất bại
+side effect succeeds or fails
 ```
 
-Nếu process crash sau commit, record có thể bị mất khỏi luồng xử lý. Vì vậy at-most-once chỉ phù hợp khi mất một số event có thể chấp nhận được hoặc khi side effect không quan trọng bằng việc tránh lặp.
+If the process crashes after committing, the record can be lost from the processing stream. Therefore, at-most-once is only appropriate when losing some events is acceptable or when the side effect matters less than avoiding repetition.
 
-### 3.2. Ví dụ Java với commit trước khi xử lý
+### 3.2. Java example with commit before processing
 
 ```java
 Properties props = new Properties();
@@ -131,8 +131,8 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
         ConsumerRecords<String, String> records =
             consumer.poll(Duration.ofMillis(500));
 
-        // Commit vị trí sau batch trước khi chạy side effect.
-        // Nếu process crash sau đây, các record trong batch có thể bị bỏ qua.
+        // Commit the position after the batch before running side effects.
+        // If the process crashes after this, records in the batch may be skipped.
         consumer.commitSync();
 
         for (ConsumerRecord<String, String> record : records) {
@@ -142,23 +142,23 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
 }
 ```
 
-Ví dụ dùng manual commit để thể hiện rõ thứ tự. `commitSync()` sau `poll()` commit vị trí consumer đã tiến đến, thường bao gồm các record vừa trả về trong batch. Nếu xử lý record đầu tiên thất bại, các record còn lại trong batch cũng có thể đã bị commit và không được giao lại.
+This example uses manual commit to make the ordering explicit. `commitSync()` after `poll()` commits the position the consumer has advanced to, typically covering the records just returned in the batch. If processing the first record fails, the remaining records in the batch may also already be committed and will not be redelivered.
 
-### 3.3. Khi nào dùng at-most-once?
+### 3.3. When to use at-most-once?
 
-Có thể cân nhắc khi:
+Consider it when:
 
-- Dữ liệu là telemetry hoặc thống kê best-effort, một số mẫu bị mất không làm sai quyết định quan trọng.
-- Side effect chỉ cập nhật giao diện tạm thời và dữ liệu mới sẽ nhanh chóng thay thế dữ liệu cũ.
-- Hệ thống ưu tiên không tạo tác động lặp, đồng thời chấp nhận mất event khi lỗi.
+- Data is telemetry or best-effort statistics where losing some samples does not invalidate critical decisions.
+- The side effect only updates a temporary UI view and newer data will quickly replace older data.
+- The system prioritizes not creating repeated impacts while accepting lost events on failure.
 
-Không nên chọn at-most-once cho thanh toán, sổ cái, tồn kho, đơn hàng hoặc các luồng mà bỏ sót một event gây sai lệch nghiệp vụ.
+Do not choose at-most-once for payments, ledgers, inventory, orders, or flows where missing an event causes business discrepancies.
 
 ## 4. At-least-once
 
-### 4.1. Nguyên tắc
+### 4.1. Principle
 
-At-least-once ưu tiên không bỏ qua record. Consumer chỉ commit offset sau khi side effect đã hoàn tất thành công.
+At-least-once prioritizes not skipping records. The consumer commits the offset only after the side effect has completed successfully.
 
 ```text
 poll record
@@ -167,17 +167,17 @@ poll record
 process record
     |
     v
-side effect thành công
+side effect succeeds
     |
     v
 commit offset
 ```
 
-Nếu process crash trước khi side effect hoàn tất, offset chưa được commit nên record sẽ được giao lại. Nếu crash sau side effect nhưng trước commit, record cũng được giao lại và side effect có thể chạy lần nữa.
+If the process crashes before the side effect completes, the offset has not been committed, so the record is redelivered. If it crashes after the side effect but before committing, the record is also redelivered and the side effect may run again.
 
-Đây là cách tiếp cận phổ biến vì duplicate có thể được kiểm soát bằng idempotency, còn record bị bỏ qua thường khó phục hồi hơn.
+This is the common approach because duplicates can be controlled with idempotency, whereas skipped records are usually harder to recover.
 
-### 4.2. Ví dụ Java: xử lý thành công rồi commit
+### 4.2. Java example: process successfully then commit
 
 ```java
 Properties props = new Properties();
@@ -202,61 +202,61 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
                 updateOrderProjectionDurably(record);
             }
 
-            // Chỉ commit khi toàn bộ record trong batch đã xử lý thành công.
+            // Commit only after all records in the batch have been processed successfully.
             consumer.commitSync();
         } catch (Exception processingError) {
-            // Không commit batch này. Record có thể được giao lại.
-            // Các side effect đã thành công trước lỗi có thể bị lặp.
+            // Do not commit this batch. Records may be redelivered.
+            // Side effects that succeeded before the error may be repeated.
             handleBatchFailure(processingError);
-            // Dừng consumer để lần chạy sau đọc lại từ committed offset cũ.
+            // Stop the consumer so the next run re-reads from the old committed offset.
             throw new RuntimeException("Batch processing failed", processingError);
         }
     }
 }
 ```
 
-Đây là ví dụ minh họa cho xử lý tuần tự theo batch. `updateOrderProjectionDurably` phải hoàn tất side effect bền vững trước khi trả về. Nếu một record trong batch lỗi, không commit batch; các record đã xử lý thành công trước đó có thể được đọc lại. Đây là hành vi at-least-once và cần idempotency ở tầng nghiệp vụ.
+This example illustrates sequential batch processing. `updateOrderProjectionDurably` must complete durable side effects before returning. If one record in the batch fails, do not commit the batch; records processed earlier may be re-read. This is at-least-once behavior and requires business-layer idempotency.
 
-Với xử lý song song, không được gọi `commitSync()` chỉ vì một số worker đã hoàn tất. Chỉ commit offset kế tiếp sau chuỗi offset liên tục đã xử lý thành công của từng partition. Nếu offset 11 còn dang dở nhưng offset 12 đã hoàn tất, không commit vượt qua 11.
+With parallel processing, do not call `commitSync()` simply because some workers finished. Only commit the next offset after a contiguous sequence of successfully processed offsets per partition. If offset 11 is still in progress while offset 12 has completed, do not commit past 11.
 
-### 4.3. Vì sao tắt auto commit?
+### 4.3. Why disable auto commit?
 
-Để kiểm soát rõ thời điểm commit, thường đặt:
+To explicitly control commit timing, typically set:
 
 ```java
 props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
 ```
 
-Nếu bật auto commit, consumer có thể commit vị trí đã poll theo chu kỳ trước khi business processing hoàn tất. Khi ứng dụng xử lý chậm hoặc crash, record chưa có side effect vẫn có thể bị bỏ qua. Auto commit đơn giản cho một số workload, nhưng không thể thay thế việc thiết kế commit theo ranh giới xử lý nghiệp vụ.
+If auto commit is enabled, the consumer can periodically commit the polled position before business processing completes. When the application processes slowly or crashes, records without completed side effects can still be skipped. Auto commit is simple for some workloads, but it cannot replace designing commits around business processing boundaries.
 
-### 4.4. Khi nào dùng at-least-once?
+### 4.4. When to use at-least-once?
 
-Phù hợp khi:
+Suitable when:
 
-- Không được bỏ sót event.
-- Side effect có thể được làm idempotent hoặc deduplicate.
-- Có thể chấp nhận record được giao lại khi crash hoặc rebalance.
-- Hệ thống cần xử lý và phục hồi có thể kiểm tra được.
+- No event may be missed.
+- Side effects can be made idempotent or deduplicated.
+- Record redelivery during crashes or rebalances is acceptable.
+- The system needs auditable processing and recovery.
 
-Đây thường là điểm khởi đầu thực tế cho consumer xử lý nghiệp vụ. Cần thiết kế duplicate handling ngay từ đầu thay vì giả định mỗi record chỉ đến một lần.
+This is typically the practical starting point for business-processing consumers. Design duplicate handling from the start instead of assuming each record arrives only once.
 
-## 5. Làm cho side effect idempotent
+## 5. Making side effects idempotent
 
-### 5.1. Idempotency là gì?
+### 5.1. What is idempotency?
 
-Một thao tác idempotent có thể được thực hiện lặp lại mà trạng thái cuối cùng không thay đổi ngoài kết quả của lần thực hiện đầu tiên.
+An idempotent operation can be executed repeatedly without changing the final state beyond the result of the first execution.
 
-Ví dụ:
+For example:
 
-- `SET order_status = 'PAID'` theo trạng thái/version có thể idempotent hơn thao tác cộng trừ không điều kiện.
-- Ghi nhận event ID vào bảng có unique constraint giúp phát hiện event đã xử lý.
-- Cập nhật số dư bằng cách cộng tiền mỗi lần nhận record không idempotent nếu không có transaction/deduplication.
+- `SET order_status = 'PAID'` guarded by state/version can be more idempotent than unconditional increment/decrement operations.
+- Recording an event ID in a table with a unique constraint helps detect already-processed events.
+- Updating a balance by adding money every time a record arrives is not idempotent without transactions/deduplication.
 
-Idempotency không có nghĩa bỏ qua mọi message trùng payload. Hai event hợp lệ khác nhau có thể có cùng nội dung nhưng event ID khác nhau; ngược lại, một event được retry cần giữ cùng event ID.
+Idempotency does not mean ignoring every message with a duplicate payload. Two distinct valid events can have identical content but different event IDs; conversely, a retried event must keep the same event ID.
 
-### 5.2. Dùng event ID ổn định
+### 5.2. Using a stable event ID
 
-Mỗi event nghiệp vụ nên có một định danh ổn định được tạo tại nguồn:
+Each business event should have a stable identifier generated at the source:
 
 ```json
 {
@@ -268,13 +268,13 @@ Mỗi event nghiệp vụ nên có một định danh ổn định được tạ
 }
 ```
 
-Khi producer retry hoặc event được replay, `eventId` phải giữ nguyên. Không tạo event ID mới cho mỗi lần gửi lại cùng một sự kiện, nếu không consumer không thể nhận ra đó là cùng một event logic.
+When the producer retries or the event is replayed, `eventId` must remain unchanged. Do not generate a new event ID for each resend of the same event; otherwise, the consumer cannot recognize it as the same logical event.
 
 ### 5.3. Inbox/deduplication table
 
-Consumer có thể lưu event ID đã xử lý vào bảng inbox trong cùng transaction database với business update. Một unique constraint ngăn event được áp dụng hai lần.
+The consumer can store processed event IDs in an inbox table within the same database transaction as the business update. A unique constraint prevents an event from being applied twice.
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -283,17 +283,17 @@ CREATE TABLE processed_events (
 );
 ```
 
-Luồng xử lý trong một database transaction:
+Processing flow within a single database transaction:
 
-1. Thử insert `eventId` vào `processed_events`.
-2. Nếu insert thành công, thực hiện business update.
-3. Commit database transaction.
-4. Sau khi database commit thành công, commit Kafka offset.
-5. Nếu event ID đã tồn tại, bỏ qua business update và vẫn xác nhận record đã được xử lý trước đó.
+1. Attempt to insert `eventId` into `processed_events`.
+2. If the insert succeeds, execute the business update.
+3. Commit the database transaction.
+4. After the database commit succeeds, commit the Kafka offset.
+5. If the event ID already exists, skip the business update and still acknowledge that the record was previously processed.
 
-Nếu process crash sau database commit nhưng trước Kafka offset commit, Kafka giao lại record. Insert event ID lần nữa bị unique constraint từ chối hoặc ứng dụng nhận ra duplicate; business update không chạy lần hai. Sau đó consumer có thể commit offset.
+If the process crashes after the database commit but before the Kafka offset commit, Kafka redelivers the record. Inserting the event ID again is rejected by the unique constraint or detected as a duplicate by the application; the business update does not run a second time. Afterward, the consumer can commit the offset.
 
-### 5.4. Ví dụ pseudo-code với database transaction
+### 5.4. Pseudo-code example with a database transaction
 
 ```java
 void handle(ConsumerRecord<String, OrderEvent> record) {
@@ -307,62 +307,62 @@ void handle(ConsumerRecord<String, OrderEvent> record) {
         }
     });
 
-    // Chỉ sau khi database transaction commit thành công,
-    // consumer mới commit Kafka offset của các record đã hoàn tất.
+    // Only after the database transaction commits successfully
+    // does the consumer commit the Kafka offsets of completed records.
 }
 ```
 
-`insertProcessedEventIfAbsent` cần được triển khai bằng unique constraint hoặc câu lệnh atomic tương đương. Không dùng chuỗi thao tác “SELECT rồi INSERT” không có khóa/constraint, vì hai worker có thể cùng kiểm tra chưa tồn tại và cùng áp dụng event.
+`insertProcessedEventIfAbsent` must be implemented using a unique constraint or an equivalent atomic statement. Do not use a "SELECT then INSERT" sequence without a lock/constraint, because two workers could both check that it does not exist and both apply the event.
 
-Inbox bảo đảm hiệu quả xử lý một lần ở database nếu dedup record và business update nằm trong cùng transaction. Kafka offset vẫn là transaction riêng; crash giữa hai hệ thống có thể làm record được giao lại, nhưng lần giao lại được deduplicate.
+An inbox ensures one-time effective processing in the database if the dedup record and business update are in the same transaction. The Kafka offset remains a separate transaction; a crash between the two systems can cause redelivery, which is then deduplicated.
 
-## 6. Exactly-once trong phạm vi Kafka
+## 6. Exactly-once within Kafka's scope
 
-### 6.1. Producer idempotence chưa phải exactly-once processing
+### 6.1. Producer idempotence is not yet exactly-once processing
 
-`enable.idempotence=true` giúp broker nhận diện retry của cùng producer sequence và tránh duplicate do retry trong phạm vi producer session được Kafka hỗ trợ.
+`enable.idempotence=true` helps the broker recognize retries of the same producer sequence and avoid duplicates caused by retries within the producer session supported by Kafka.
 
-Nó không giải quyết:
+It does not solve:
 
-- Ứng dụng chủ động gọi `send()` hai lần cho cùng event logic.
-- Consumer thực hiện side effect database rồi crash trước khi commit offset.
-- Gửi email/HTTP request bị timeout nhưng service đích đã thực hiện thao tác.
-- Hai producer độc lập phát cùng một event nghiệp vụ.
+- The application explicitly calling `send()` twice for the same logical event.
+- A consumer performing a database side effect and crashing before committing the offset.
+- Sending an email/HTTP request that times out after the target service has already executed the operation.
+- Two independent producers emitting the same business event.
 
-Vì vậy, idempotent producer cải thiện độ tin cậy khi publish nhưng không tự tạo exactly-once end-to-end.
+Therefore, an idempotent producer improves publishing reliability but does not by itself create end-to-end exactly-once.
 
-### 6.2. Kafka transaction kết hợp output và input offset
+### 6.2. Kafka transactions combine output and input offsets
 
-Với luồng consume-transform-produce chỉ làm việc trong Kafka, Kafka transaction có thể kết hợp:
+For consume-transform-produce pipelines operating solely within Kafka, a Kafka transaction can combine:
 
-- Ghi một hoặc nhiều output record vào một hoặc nhiều topic.
-- Ghi committed offset của input consumer group.
-- Commit hoặc abort toàn bộ thay đổi như một đơn vị nguyên tử.
+- Writing one or more output records to one or more topics.
+- Writing committed offsets for the input consumer group.
+- Committing or aborting all changes as a single atomic unit.
 
-Khi transaction commit, output record được công bố và input offset được cập nhật cùng transaction. Nếu transaction abort, output thuộc transaction không được consumer `read_committed` nhìn thấy và input offset của transaction không được tiến lên.
+When a transaction commits, output records are published and input offsets are updated in the same transaction. If the transaction aborts, output belonging to the transaction is not visible to `read_committed` consumers and the transaction's input offsets are not advanced.
 
-Điều này giúp tránh hai trạng thái không nhất quán:
+This prevents two inconsistent states:
 
-- Output đã được ghi nhưng input offset chưa commit, khiến input được xử lý lại và tạo output trùng.
-- Input offset đã commit nhưng output chưa được ghi, khiến kết quả bị mất.
+- Output written while input offsets are uncommitted, causing input to be reprocessed and producing duplicate output.
+- Input offsets committed while output was not written, causing lost results.
 
-### 6.3. Consumer cần `read_committed`
+### 6.3. Consumers need `read_committed`
 
-Consumer downstream muốn chỉ nhìn thấy output của transaction đã commit cần cấu hình:
+Downstream consumers that want to see only the output of committed transactions need to configure:
 
 ```java
 props.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
 ```
 
-Với `read_uncommitted`, consumer có thể đọc record thuộc transaction chưa commit hoặc đã abort. Vì vậy, producer transaction chỉ đảm bảo output được lọc đúng cho consumer có isolation phù hợp.
+With `read_uncommitted`, consumers can read records belonging to uncommitted or aborted transactions. Therefore, producer transactions only guarantee filtered output for consumers with appropriate isolation.
 
-`read_committed` có thể khiến consumer phải chờ khi gặp transaction đang mở trong partition, vì ranh giới đọc ổn định (Last Stable Offset) chưa vượt qua transaction đó. Điều này là một phần của tính nhất quán transaction và có thể ảnh hưởng latency.
+`read_committed` can cause a consumer to wait when encountering an open transaction in a partition, because the stable read boundary (Last Stable Offset) has not yet passed that transaction. This is part of transactional consistency and can affect latency.
 
-## 7. Ví dụ Java: consume-transform-produce trong Kafka transaction
+## 7. Java example: consume-transform-produce in a Kafka transaction
 
-Ví dụ dưới đây đọc từ `orders`, tạo output vào `order-events` và commit input offsets trong cùng transaction.
+The example below reads from `orders`, produces output to `order-events`, and commits input offsets in the same transaction.
 
-### 7.1. Cấu hình consumer
+### 7.1. Consumer configuration
 
 ```java
 Properties consumerProps = new Properties();
@@ -376,7 +376,7 @@ consumerProps.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
 consumerProps.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
 ```
 
-### 7.2. Cấu hình transactional producer
+### 7.2. Transactional producer configuration
 
 ```java
 Properties producerProps = new Properties();
@@ -389,9 +389,9 @@ producerProps.put(ProducerConfig.TRANSACTIONAL_ID_CONFIG,
     "order-transformer-instance-0");
 ```
 
-`transactional.id` phải duy nhất giữa các producer đang hoạt động. Nếu cùng một logical producer được khởi động lại, có thể dùng lại ID đã định danh cho instance đó để producer mới fence instance cũ và xử lý transaction chưa hoàn tất theo cơ chế Kafka. Không dùng cùng ID cho nhiều instance đồng thời.
+`transactional.id` must be unique across active producers. If the same logical producer restarts, it can reuse the ID assigned to that instance so the new producer fences the old instance and resolves unfinished transactions according to Kafka's mechanism. Never use the same ID for multiple concurrent instances.
 
-### 7.3. Xử lý một batch và commit offsets trong transaction
+### 7.3. Processing a batch and committing offsets in a transaction
 
 ```java
 KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProps);
@@ -450,182 +450,182 @@ try {
 }
 ```
 
-Đây là ví dụ minh họa API transactional producer. Cần bổ sung shutdown coordination, xử lý exception fatal/fencing và chính sách retry theo ứng dụng. Với mỗi partition, vòng lặp ghi offset kế tiếp sau record cuối cùng đã xử lý; vì `records` được duyệt theo thứ tự partition/offset, giá trị cuối cùng trong map là offset lớn nhất đã xử lý cộng một. Không commit qua record chưa xử lý thành công.
+This example demonstrates the transactional producer API. You need to add shutdown coordination, fatal/fencing exception handling, and an application-specific retry policy. For each partition, the loop records the next offset after the last processed record; because `records` is iterated in partition/offset order, the final value in the map is the highest processed offset plus one. Do not commit past records that have not been successfully processed.
 
-Các điểm quan trọng:
+Key points:
 
-- `initTransactions()` khởi tạo transactional producer và xử lý transaction cũ theo `transactional.id`.
-- `beginTransaction()` mở transaction mới.
-- `send()` thêm output record vào transaction hiện tại.
-- `sendOffsetsToTransaction()` đưa input offsets và metadata group vào cùng transaction.
-- `commitTransaction()` công bố output và offset như một đơn vị.
-- `abortTransaction()` hủy transaction khi xử lý thất bại.
-- Consumer downstream nên dùng `isolation.level=read_committed` để chỉ thấy output đã commit.
+- `initTransactions()` initializes the transactional producer and handles prior transactions for the `transactional.id`.
+- `beginTransaction()` starts a new transaction.
+- `send()` adds output records to the current transaction.
+- `sendOffsetsToTransaction()` includes input offsets and group metadata in the same transaction.
+- `commitTransaction()` publishes outputs and offsets as a single unit.
+- `abortTransaction()` cancels the transaction when processing fails.
+- Downstream consumers should use `isolation.level=read_committed` to see only committed outputs.
 
-Không gọi `consumer.commitSync()` cho cùng các input offsets trong luồng này. Việc commit offset độc lập sẽ phá vỡ tính nguyên tử mà transaction đang cung cấp.
+Do not call `consumer.commitSync()` for the same input offsets in this flow. Committing offsets independently breaks the atomicity provided by the transaction.
 
-### 7.4. Yêu cầu vận hành của transactional producer
+### 7.4. Operational requirements of a transactional producer
 
-- Mỗi producer instance đang hoạt động có `transactional.id` duy nhất.
-- Producer được khởi tạo bằng `initTransactions()` trước khi gửi transaction.
-- Consumer tắt auto commit và truyền đúng `consumer.groupMetadata()`.
-- `transaction.timeout.ms` đủ cho thời gian xử lý batch nhưng không quá dài ngoài nhu cầu.
-- Broker có cấu hình transaction state log và replication phù hợp cho môi trường production.
-- Xử lý `ProducerFencedException` và lỗi transaction fatal bằng cách dừng hoặc tạo producer mới theo vòng đời hợp lệ; không retry mù quáng trên producer đã bị fence.
-- Downstream consumer dùng `read_committed` nếu cần bỏ qua output transaction bị abort.
+- Each active producer instance has a unique `transactional.id`.
+- The producer is initialized with `initTransactions()` before sending transactions.
+- The consumer disables auto commit and passes the correct `consumer.groupMetadata()`.
+- `transaction.timeout.ms` is sufficient for batch processing time without being unnecessarily long.
+- Brokers have appropriate transaction state log and replication settings for production.
+- Handle `ProducerFencedException` and fatal transaction errors by stopping or creating a new producer according to a valid lifecycle; do not blindly retry on a fenced producer.
+- Downstream consumers use `read_committed` if they must ignore aborted transaction outputs.
 
-## 8. Exactly-once với database hoặc hệ thống bên ngoài Kafka
+## 8. Exactly-once with databases or systems outside Kafka
 
-### 8.1. Kafka transaction không tự bao trùm database
+### 8.1. Kafka transactions do not automatically encompass databases
 
-Giả sử consumer đọc một event, cập nhật PostgreSQL rồi commit Kafka offset. Kafka transaction không tự động làm database transaction và offset commit thành một transaction phân tán.
+Suppose a consumer reads an event, updates PostgreSQL, and then commits the Kafka offset. A Kafka transaction does not automatically turn the database transaction and the offset commit into a single distributed transaction.
 
-Nếu database commit trước và Kafka offset commit sau, process có thể crash ở giữa. Record được giao lại; cần inbox/idempotency để không áp dụng business update lần nữa.
+If the database commits first and the Kafka offset commits later, the process can crash in between. The record is redelivered; an inbox/idempotency mechanism is needed to prevent reapplying the business update.
 
-Nếu commit Kafka offset trước rồi database mới commit, process có thể crash ở giữa và database không bao giờ nhận update. Đây là nguy cơ mất dữ liệu.
+If the Kafka offset commits first and the database commits later, the process can crash in between and the database never receives the update. This risks data loss.
 
-Vì vậy, không gọi một luồng Kafka + database là exactly-once chỉ vì producer bật idempotence hoặc consumer dùng `read_committed`.
+Therefore, do not label a Kafka + database flow as exactly-once merely because the producer enables idempotence or the consumer uses `read_committed`.
 
-### 8.2. Inbox pattern cho Kafka-to-database
+### 8.2. Inbox pattern for Kafka-to-database
 
-Inbox pattern lưu `eventId` và business update trong cùng database transaction. Khi event được giao lại, unique constraint phát hiện event đã được áp dụng và bỏ qua side effect lặp. Sau database commit, consumer commit Kafka offset.
+The Inbox pattern stores the `eventId` and the business update in the same database transaction. When an event is redelivered, a unique constraint detects that the event has already been applied and skips the duplicate side effect. After the database commits, the consumer commits the Kafka offset.
 
-Kết quả thực tế:
+Practical outcome:
 
-- Kafka có thể giao record nhiều lần.
-- Consumer có thể chạy handler nhiều lần.
-- Database chỉ áp dụng business effect một lần theo event ID.
+- Kafka may deliver the record multiple times.
+- The consumer may run the handler multiple times.
+- The database applies the business effect once per event ID.
 
-Đây thường được gọi là effectively-once processing ở ranh giới database, dựa trên idempotency và transaction của database. Cần giữ inbox record đủ lâu để bao phủ khoảng thời gian replay/duplicate có thể xảy ra.
+This is often called effectively-once processing at the database boundary, relying on idempotency and database transactions. Inbox records must be retained long enough to cover the potential replay/duplicate window.
 
-### 8.3. Outbox pattern cho database-to-Kafka
+### 8.3. Outbox pattern for database-to-Kafka
 
-Khi một service vừa cập nhật database vừa cần publish event, có thể dùng transactional outbox:
+When a service needs to both update a database and publish an event, it can use a transactional outbox:
 
-1. Trong một database transaction, cập nhật business table và insert event vào bảng outbox.
-2. Một publisher đọc outbox và gửi event đến Kafka.
-3. Sau khi Kafka xác nhận, publisher đánh dấu outbox row đã publish hoặc lưu checkpoint.
-4. Nếu publisher crash sau khi Kafka nhận event nhưng trước khi đánh dấu outbox, event có thể được gửi lại; downstream cần deduplicate bằng event ID hoặc publisher dùng cơ chế phù hợp.
+1. Within a single database transaction, update the business table and insert the event into an outbox table.
+2. A publisher reads the outbox and sends the event to Kafka.
+3. After Kafka acknowledges, the publisher marks the outbox row as published or saves a checkpoint.
+4. If the publisher crashes after Kafka receives the event but before marking the outbox, the event may be sent again; downstream consumers must deduplicate by event ID or the publisher must use an appropriate mechanism.
 
-Outbox tránh tình trạng database commit thành công nhưng ứng dụng crash trước khi publish event. Nó không làm database và Kafka cùng commit bằng một transaction nguyên tử; nó tạo một nguồn sự thật bền vững để retry.
+Outbox avoids the scenario where the database commits successfully but the application crashes before publishing the event. It does not make the database and Kafka commit in a single atomic transaction; it creates a durable source of truth for retries.
 
-### 8.4. HTTP, email và side effect không có idempotency
+### 8.4. HTTP, email, and side effects without idempotency
 
-Nếu consumer gọi dịch vụ thanh toán hoặc gửi email, timeout có thể xảy ra sau khi hệ thống đích đã thực hiện thao tác nhưng trước khi consumer nhận response. Consumer không biết chắc thao tác đã xảy ra hay chưa.
+If a consumer calls a payment service or sends an email, a timeout can occur after the target system has executed the operation but before the consumer receives the response. The consumer cannot know for sure whether the operation occurred.
 
-Giải pháp thường gồm:
+Typical solutions include:
 
-- Truyền idempotency key ổn định, thường dựa trên event ID.
-- Hệ thống đích lưu kết quả theo key và trả lại kết quả cũ khi nhận request lặp.
-- Có API tra cứu trạng thái khi kết quả timeout không rõ ràng.
-- Lưu request/outcome trong database để đối soát.
+- Passing a stable idempotency key, usually derived from the event ID.
+- Having the target system store results by key and return the previous result on duplicate requests.
+- Providing a status lookup API when timeout outcomes are ambiguous.
+- Storing requests/outcomes in a database for reconciliation.
 
-Nếu hệ thống đích không hỗ trợ idempotency hoặc tra cứu, không thể bảo đảm exactly-once side effect chỉ bằng Kafka consumer offset.
+If the target system supports neither idempotency nor status lookup, exactly-once side effects cannot be guaranteed by Kafka consumer offsets alone.
 
-## 9. Kafka Streams và exactly-once processing
+## 9. Kafka Streams and exactly-once processing
 
-Kafka Streams cung cấp cơ chế xử lý stream với khả năng tích hợp Kafka transaction. Khi bật processing guarantee phù hợp, Streams phối hợp output topic, state store changelog và input offsets để bảo đảm các kết quả xử lý trong phạm vi Kafka được commit nhất quán.
+Kafka Streams provides stream processing capabilities with integrated Kafka transactions. When the appropriate processing guarantee is enabled, Streams coordinates output topics, state store changelogs, and input offsets so processing results within Kafka are committed consistently.
 
-Với phiên bản Kafka Streams hỗ trợ EOS v2, cấu hình thường dùng:
+For Kafka Streams versions supporting EOS v2, the commonly used configuration is:
 
 ```properties
 processing.guarantee=exactly_once_v2
 ```
 
-Hãy xác nhận giá trị hỗ trợ theo phiên bản Kafka Streams. Exactly-once của Kafka Streams áp dụng cho các thao tác được framework quản lý trong Kafka và state store được tích hợp theo thiết kế. Nếu processor gọi database hoặc HTTP service ngoài Kafka, side effect đó vẫn cần idempotency hoặc transaction riêng.
+Verify the supported value for your Kafka Streams version. Kafka Streams exactly-once applies to operations managed by the framework within Kafka and state stores integrated by design. If a processor calls an external database or HTTP service outside Kafka, those side effects still require separate idempotency or transactions.
 
-## 10. So sánh ba semantics
+## 10. Comparing the three semantics
 
-| Tiêu chí | At-most-once | At-least-once | Exactly-once trong Kafka transaction |
+| Criterion | At-most-once | At-least-once | Exactly-once within Kafka transactions |
 |---|---|---|---|
-| Thời điểm commit input offset | Trước side effect | Sau side effect thành công | Cùng transaction với output Kafka |
-| Nguy cơ mất record do crash | Có | Giảm thiểu; record được giao lại | Output và input offset cùng commit/abort trong Kafka |
-| Nguy cơ xử lý trùng | Thấp hơn, đổi lại có thể mất | Có | Được kiểm soát trong phạm vi transaction Kafka |
-| Cần idempotent side effect bên ngoài Kafka | Tùy nghiệp vụ | Rất nên có | Vẫn cần nếu có side effect ngoài Kafka |
-| Độ phức tạp | Thấp | Trung bình | Cao hơn; cần transactional producer/consumer |
-| Trường hợp phù hợp | Best-effort, có thể mất event | Phần lớn consumer nghiệp vụ | Consume-transform-produce trong Kafka cần atomicity |
+| Input offset commit timing | Before side effect | After successful side effect | In the same transaction as Kafka output |
+| Risk of record loss on crash | Yes | Minimized; record is redelivered | Output and input offset commit/abort together in Kafka |
+| Risk of duplicate processing | Lower, at the cost of possible loss | Yes | Controlled within Kafka transaction scope |
+| Needs idempotent side effects outside Kafka | Depends on business logic | Strongly recommended | Still needed if external side effects exist |
+| Complexity | Low | Medium | Higher; requires transactional producer/consumer |
+| Best-fit scenarios | Best-effort, event loss tolerable | Most business consumers | Consume-transform-produce in Kafka needing atomicity |
 
-Exactly-once không có nghĩa message không bao giờ được đọc lại ở mọi tình huống. Một transaction abort có thể khiến input được đọc lại; điều được bảo đảm là output transaction bị abort không được xem như output đã commit và input offset không được tiến lên một cách độc lập.
+Exactly-once does not mean a message is never re-read under any circumstances. A transaction abort can cause inputs to be re-read; what is guaranteed is that aborted transaction outputs are not treated as committed outputs and input offsets are not advanced independently.
 
-## 11. Chọn semantics theo nghiệp vụ
+## 11. Choosing semantics by business case
 
-| Nghiệp vụ | Gợi ý | Lý do |
+| Business case | Recommendation | Reason |
 |---|---|---|
-| Telemetry best-effort, biểu đồ realtime | Có thể at-most-once | Chấp nhận mất một số mẫu để tránh backlog/duplicate |
-| Đồng bộ trạng thái đơn hàng vào database | At-least-once + inbox/idempotency | Không bỏ event; duplicate được khử ở database |
-| Tính toán output từ input Kafka rồi ghi sang topic khác | Kafka transaction hoặc Kafka Streams EOS | Output và input offset cần commit nguyên tử |
-| Cập nhật sổ cái hoặc số dư | At-least-once + unique event ID + DB transaction/inbox | Side effect phải bền vững và không được áp dụng lặp |
-| Gửi email hoặc gọi payment API | At-least-once + idempotency key ở hệ thống đích | Timeout có thể không rõ side effect đã xảy ra hay chưa |
-| Rebuild projection từ đầu | Group mới hoặc reset offset có kiểm soát + idempotent handler | Replay có chủ đích và có thể lặp event |
+| Best-effort telemetry, real-time charts | At-most-once possible | Tolerates losing some samples to avoid backlog/duplicates |
+| Syncing order state into a database | At-least-once + inbox/idempotency | No missed events; duplicates removed at the database |
+| Computing output from Kafka input and writing to another topic | Kafka transactions or Kafka Streams EOS | Output and input offsets must commit atomically |
+| Updating ledgers or balances | At-least-once + unique event ID + DB transaction/inbox | Side effects must be durable and never applied repeatedly |
+| Sending emails or calling payment APIs | At-least-once + idempotency key on target system | Timeouts leave uncertainty about whether side effects ran |
+| Rebuilding a projection from scratch | New group or controlled offset reset + idempotent handler | Intentional replay where events may repeat |
 
-Đừng chọn exactly-once chỉ vì tên gọi nghe an toàn hơn. Nếu ứng dụng không cần output transaction hoặc có side effect ngoài Kafka, at-least-once kết hợp idempotency thường đơn giản và dễ vận hành hơn.
+Do not choose exactly-once merely because the name sounds safer. If the application does not need transactional outputs or has side effects outside Kafka, at-least-once combined with idempotency is usually simpler and easier to operate.
 
-## 12. Kiểm thử failure scenario
+## 12. Testing failure scenarios
 
-Để xác minh semantics, cần chủ động kiểm thử các cửa sổ lỗi thay vì chỉ chạy happy path.
+To verify semantics, actively test failure windows instead of running only the happy path.
 
-| Điểm gây lỗi | Điều cần quan sát |
+| Failure point | What to observe |
 |---|---|
-| Kill consumer sau `poll()` trước xử lý | Record có được giao lại không? |
-| Kill consumer sau DB commit trước Kafka commit | Inbox có ngăn business update lặp không? |
-| Kill consumer sau commit trước DB update | At-most-once có làm mất side effect như dự kiến không? |
-| Ngắt mạng sau khi broker append nhưng trước khi producer nhận ACK | Producer retry có tạo duplicate không? |
-| Abort Kafka transaction sau khi gửi output | Consumer `read_committed` có bỏ qua output bị abort không? |
-| Kill process khi transaction đang mở | Transaction timeout/recovery có giữ input offset và output nhất quán không? |
-| Rebalance khi worker đang xử lý | Offset có commit vượt qua record chưa hoàn tất không? |
-| Replay cùng event ID nhiều lần | Database hoặc downstream có deduplicate đúng không? |
+| Kill consumer after `poll()` before processing | Is the record redelivered? |
+| Kill consumer after DB commit before Kafka commit | Does the inbox prevent repeated business updates? |
+| Kill consumer after commit before DB update | Does at-most-once lose the side effect as expected? |
+| Drop network after broker append before producer receives ACK | Does producer retry create duplicates? |
+| Abort Kafka transaction after sending output | Do `read_committed` consumers ignore aborted outputs? |
+| Kill process while transaction is open | Does transaction timeout/recovery keep input offsets and outputs consistent? |
+| Rebalance while worker is processing | Does the offset commit past incomplete records? |
+| Replay the same event ID multiple times | Does the database or downstream deduplicate properly? |
 
-Ghi log tối thiểu `eventId`, topic, partition, offset, group ID, transaction ID (nếu có), thời điểm bắt đầu/kết thúc xử lý và kết quả side effect. Những trường này giúp đối chiếu duplicate, replay và commit.
+Log at least `eventId`, topic, partition, offset, group ID, transaction ID (if any), processing start/end timestamps, and side-effect outcomes. These fields help correlate duplicates, replays, and commits.
 
-## 13. Các lỗi và anti-pattern thường gặp
+## 13. Common mistakes and anti-patterns
 
-| Anti-pattern | Hệ quả | Cách làm phù hợp |
+| Anti-pattern | Consequence | Proper approach |
 |---|---|---|
-| Commit offset trước side effect nhưng kỳ vọng không mất event | Crash sau commit làm mất xử lý | Commit sau side effect nếu cần at-least-once |
-| Side effect xong mới commit nhưng không deduplicate | Crash giữa hai bước tạo duplicate | Dùng event ID và inbox/unique constraint |
-| Bật auto commit rồi giả định xử lý thành công mới commit | Offset có thể được commit trước khi handler hoàn tất | Tắt auto commit và commit theo ranh giới nghiệp vụ |
-| Cho rằng producer idempotence bảo vệ database | Producer idempotence chỉ áp dụng cho publish Kafka | Dùng DB transaction và inbox/outbox |
-| Dùng Kafka transaction nhưng downstream đọc `read_uncommitted` | Có thể nhìn thấy record thuộc transaction chưa commit/đã abort | Dùng `read_committed` cho consumer cần transaction isolation |
-| Dùng chung `transactional.id` cho nhiều producer hoạt động đồng thời | Producer có thể fence lẫn nhau | Đảm bảo transactional ID duy nhất cho mỗi active instance |
-| Commit offset độc lập trong consume-transform-produce EOS | Phá vỡ atomicity giữa output và input offset | Dùng `sendOffsetsToTransaction()` |
-| Gọi email/HTTP rồi nghĩ Kafka transaction rollback được side effect | Side effect ngoài Kafka không được rollback | Dùng idempotency key, inbox/outbox hoặc transaction phía dịch vụ đích |
-| Retry vô hạn với event lỗi | Poison message làm partition kẹt hoặc retry storm | Có retry policy, DLT và quy trình xử lý lỗi rõ ràng |
+| Committing offset before side effect while expecting no lost events | Crash after commit loses processing | Commit after side effect if at-least-once is needed |
+| Committing after side effect without deduplication | Crash between the two steps creates duplicates | Use event ID and inbox/unique constraint |
+| Enabling auto commit and assuming processing succeeds before committing | Offsets may commit before handlers finish | Disable auto commit and commit on business boundaries |
+| Assuming producer idempotence protects the database | Producer idempotence applies only to Kafka publishing | Use DB transactions and inbox/outbox |
+| Using Kafka transactions while downstream reads `read_uncommitted` | May see uncommitted/aborted transaction records | Use `read_committed` for consumers needing transaction isolation |
+| Sharing `transactional.id` across concurrent active producers | Producers may fence each other | Ensure a unique transactional ID per active instance |
+| Committing offsets independently in consume-transform-produce EOS | Breaks atomicity between output and input offsets | Use `sendOffsetsToTransaction()` |
+| Calling email/HTTP expecting Kafka transactions to roll back side effects | External side effects are not rolled back | Use idempotency keys, inbox/outbox, or target-service transactions |
+| Infinite retries on failing events | Poison messages stall partitions or cause retry storms | Have clear retry policies, DLT, and error-handling workflows |
 
-## 14. Checklist thiết kế processing semantics
+## 14. Processing semantics design checklist
 
-Trước khi triển khai consumer, hãy xác nhận:
+Before deploying a consumer, verify:
 
-- Đã xác định phạm vi exactly-once cần bảo đảm: Kafka-to-Kafka hay bao gồm database/API?
-- Đã xác định chấp nhận mất event hay chấp nhận duplicate?
-- `enable.auto.commit` được cấu hình phù hợp với thứ tự xử lý/commit.
-- Nếu at-least-once, side effect có idempotent hoặc có deduplication không?
-- Event ID ổn định qua retry và replay.
-- Inbox record và business update có nằm trong cùng database transaction không?
-- Offset chỉ commit qua các record đã xử lý liên tục thành công.
-- Nếu dùng Kafka transaction, producer có `transactional.id` duy nhất và gọi `initTransactions()` không?
-- Input offset có được gửi qua `sendOffsetsToTransaction()` thay vì commit độc lập không?
-- Downstream cần transaction isolation có dùng `read_committed` không?
-- Đã xử lý fencing, abort, transaction timeout và rebalance chưa?
-- Có kiểm thử crash ở các cửa sổ lỗi quan trọng không?
-- Có metric/log để truy vết event ID, offset, group và transaction không?
+- Is the required exactly-once scope defined: Kafka-to-Kafka or including databases/APIs?
+- Is it decided whether event loss or duplicates are acceptable?
+- Is `enable.auto.commit` configured to match the processing/commit order?
+- If at-least-once, are side effects idempotent or deduplicated?
+- Are event IDs stable across retries and replays?
+- Are the inbox record and business update inside the same database transaction?
+- Do offsets commit only across contiguously completed records?
+- If using Kafka transactions, does the producer have a unique `transactional.id` and call `initTransactions()`?
+- Are input offsets sent via `sendOffsetsToTransaction()` instead of committed independently?
+- Do downstream consumers requiring transaction isolation use `read_committed`?
+- Are fencing, aborts, transaction timeouts, and rebalances handled?
+- Have crashes been tested at critical failure windows?
+- Are metrics/logs available to trace event IDs, offsets, groups, and transactions?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. At-most-once và at-least-once khác nhau ở thứ tự side effect và offset commit như thế nào?
-2. Vì sao commit offset trước xử lý có thể làm mất event?
-3. Vì sao commit sau side effect có thể làm side effect chạy hai lần?
-4. Committed offset biểu thị record cuối đã xử lý hay offset kế tiếp cần đọc?
-5. Vì sao `enable.auto.commit=true` không phải lựa chọn phù hợp khi cần kiểm soát chặt thời điểm xử lý hoàn tất?
-6. Idempotency khác exactly-once delivery như thế nào?
-7. Inbox table cần unique constraint trên trường nào và vì sao business update phải cùng transaction?
-8. Producer idempotence giải quyết duplicate trong trường hợp nào và không giải quyết trường hợp nào?
-9. Kafka transaction kết hợp những thao tác nào để tạo consume-transform-produce atomicity?
-10. Vì sao consumer downstream cần `isolation.level=read_committed`?
-11. Vì sao Kafka transaction không tự làm database update và offset commit thành một transaction?
-12. Outbox pattern giải quyết failure window nào giữa database và Kafka?
-13. `transactional.id` cần đáp ứng điều kiện gì khi chạy nhiều producer instance?
-14. Khi nào at-least-once kết hợp idempotency phù hợp hơn Kafka transaction?
+1. How do at-most-once and at-least-once differ in the order of side effects and offset commits?
+2. Why can committing an offset before processing lose events?
+3. Why can committing after a side effect cause the side effect to run twice?
+4. Does the committed offset represent the last processed record or the next offset to read?
+5. Why is `enable.auto.commit=true` unsuitable when strict control over processing completion timing is needed?
+6. How does idempotency differ from exactly-once delivery?
+7. Which field does an inbox table need a unique constraint on, and why must the business update share the same transaction?
+8. In which scenarios does producer idempotence prevent duplicates, and in which scenarios does it not?
+9. Which operations does a Kafka transaction combine to provide consume-transform-produce atomicity?
+10. Why do downstream consumers need `isolation.level=read_committed`?
+11. Why does a Kafka transaction not automatically turn a database update and offset commit into a single transaction?
+12. Which failure window between a database and Kafka does the Outbox pattern address?
+13. What condition must `transactional.id` satisfy when running multiple producer instances?
+14. When is at-least-once combined with idempotency better suited than Kafka transactions?
 
-## Kết luận
+## Conclusion
 
-At-most-once commit offset trước side effect nên tránh xử lý trùng nhưng có thể bỏ qua event. At-least-once thực hiện side effect trước khi commit nên giảm nguy cơ mất event, đổi lại consumer phải chịu được duplicate. Exactly-once trong Kafka được xây dựng bằng transaction để ghi output và input offset nguyên tử, kết hợp downstream `read_committed`. Khi side effect nằm trong database hoặc dịch vụ ngoài Kafka, cần inbox/outbox, idempotency key hoặc transaction phối hợp riêng. Lựa chọn đúng bắt đầu từ việc xác định phạm vi bảo đảm và cửa sổ lỗi mà nghiệp vụ chấp nhận.
+At-most-once commits offsets before side effects, avoiding duplicate processing at the cost of potentially skipping events. At-least-once executes side effects before committing, reducing the risk of event loss while requiring consumers to tolerate duplicates. Exactly-once in Kafka is built with transactions to atomically write outputs and input offsets, combined with `read_committed` downstream. When side effects reside in databases or external services, inbox/outbox, idempotency keys, or separate coordinated transactions are required. The right choice starts by defining the guarantee scope and the failure windows the business can tolerate.

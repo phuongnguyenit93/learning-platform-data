@@ -1,28 +1,28 @@
-# Nhóm bằng `groupingBy` và collector phía sau
+# Grouping with `groupingBy` and Downstream Collectors
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Learning Objectives
 
-Trong module **DATA_PROCESSING**, pipeline dữ liệu thường bắt đầu bằng chuẩn hóa, lọc và biến đổi, sau đó **gom nhóm** để tổng hợp kết quả. Với Java Collections và Stream API, `Collectors.groupingBy(...)` giải quyết bài toán kiểu: “Với mỗi khu vực, có bao nhiêu đơn hàng?”, “Mỗi loại sản phẩm mang lại bao nhiêu doanh thu?” hoặc “Mỗi nhóm có những mã đơn nào?”.
+In the **DATA_PROCESSING** module, data pipelines typically begin with normalization, filtering, and transformation, and then **group** records to aggregate results. Using Java Collections and the Stream API, `Collectors.groupingBy(...)` solves problems such as: "How many orders are there per region?", "How much revenue does each product category bring in?", or "Which order IDs belong to each group?"
 
-Điểm quan trọng là **`groupingBy` quyết định phần tử thuộc nhóm nào**, còn **collector phía sau** (*downstream collector*) quyết định **mỗi nhóm tích lũy và trả về kết quả gì**. Hiểu được hai vai trò này sẽ giúp thiết kế một pipeline gọn, có kiểu dữ liệu rõ ràng và tránh việc tạo nhiều danh sách trung gian.
+The key insight is that **`groupingBy` decides which group an element belongs to**, while the **downstream collector** decides **what each group accumulates and returns**. Understanding these two roles helps you design clean, strongly typed pipelines and avoid creating unnecessary intermediate lists.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của *classifier* và *downstream collector* trong `groupingBy`.
-- Phân biệt `groupingBy(classifier)` với `groupingBy(classifier, downstream)` và biến thể có `mapFactory`.
-- Kết hợp `counting`, `mapping`, `summingLong`, `summarizingLong`, `maxBy`, `filtering`, `flatMapping` và `groupingBy` lồng nhau.
-- Chọn kết quả `Map<K, D>` phù hợp về bộ nhớ, thứ tự, tính đúng đắn và khả năng kiểm chứng.
+- Explain the roles of the *classifier* and *downstream collector* in `groupingBy`.
+- Distinguish `groupingBy(classifier)` from `groupingBy(classifier, downstream)` and the `mapFactory` variant.
+- Combine `counting`, `mapping`, `summingLong`, `summarizingLong`, `maxBy`, `filtering`, `flatMapping`, and nested `groupingBy`.
+- Choose the right `Map<K, D>` result with respect to memory, ordering, correctness, and verifiability.
 
-## 2. Từ nhóm phần tử đến nhóm kết quả
+## 2. From Grouped Elements to Grouped Results
 
-Cho một luồng đơn hàng. Nếu chỉ truyền hàm phân loại, `groupingBy` mặc định gom **danh sách các phần tử** theo khóa:
+Consider a stream of orders. When passed only a classifier function, `groupingBy` defaults to gathering a **list of elements** per key:
 
 ```java
 Map<String, List<Order>> ordersByRegion = orders.stream()
         .collect(Collectors.groupingBy(order -> order.region));
 ```
 
-Nếu chỉ cần **số đơn theo khu vực**, thu thập toàn bộ `List<Order>` cho từng nhóm là không cần thiết:
+If you only need **order counts per region**, collecting a full `List<Order>` for each group is unnecessary:
 
 ```java
 Map<String, Long> countByRegion = orders.stream()
@@ -32,18 +32,18 @@ Map<String, Long> countByRegion = orders.stream()
         ));
 ```
 
-Trong ví dụ thứ hai:
+In this second example:
 
-- `order -> order.region` là **classifier**: tính khóa nhóm `String` cho mỗi đơn.
-- `Collectors.counting()` là **downstream collector**: cộng số phần tử bên trong từng nhóm.
-- Kết quả là `Map<String, Long>`, khác với `Map<String, List<Order>>` của ví dụ đầu.
+- `order -> order.region` is the **classifier**: it computes the `String` group key for each order.
+- `Collectors.counting()` is the **downstream collector**: it counts the elements inside each group.
+- The result is `Map<String, Long>`, differing from `Map<String, List<Order>>` in the first example.
 
 ```mermaid
 flowchart LR
     A["Stream<Order>"] --> B["classifier: order.region"]
-    B --> HN["Nhóm HN"]
-    B --> HCM["Nhóm HCM"]
-    B --> DN["Nhóm DN"]
+    B --> HN["Group HN"]
+    B --> HCM["Group HCM"]
+    B --> DN["Group DN"]
     HN --> C1["downstream: counting()"]
     HCM --> C2["downstream: counting()"]
     DN --> C3["downstream: counting()"]
@@ -52,21 +52,21 @@ flowchart LR
     C3 --> R
 ```
 
-### Ba overload cần nhớ
+### Three Overloads to Remember
 
-| Cách gọi | Ý nghĩa | Kiểu kết quả thường gặp |
+| Signature | Meaning | Typical Result Type |
 | --- | --- | --- |
-| `groupingBy(classifier)` | Phân nhóm; downstream mặc định tương đương `toList()` | `Map<K, List<T>>` |
-| `groupingBy(classifier, downstream)` | Phân nhóm rồi tổng hợp mỗi nhóm theo downstream | `Map<K, D>` |
-| `groupingBy(classifier, mapFactory, downstream)` | Chỉ định cách tạo `Map` chứa các nhóm | `M extends Map<K, D>` |
+| `groupingBy(classifier)` | Groups elements; default downstream is equivalent to `toList()` | `Map<K, List<T>>` |
+| `groupingBy(classifier, downstream)` | Groups elements and aggregates each group with downstream | `Map<K, D>` |
+| `groupingBy(classifier, mapFactory, downstream)` | Specifies how to construct the outer `Map` holding groups | `M extends Map<K, D>` |
 
-Trong đó `T` là kiểu phần tử đầu vào, `K` là kiểu khóa nhóm và `D` là kiểu kết quả của downstream. Chẳng hạn, với `counting()` thì `D = Long`; với `mapping(..., toSet())` thì `D = Set<U>`.
+Here `T` is the input element type, `K` is the group key type, and `D` is the downstream result type. For instance, with `counting()`, `D = Long`; with `mapping(..., toSet())`, `D = Set<U>`.
 
-**Lưu ý:** từ “collector phía sau” nói về collector **lồng bên trong `groupingBy`**, không phải một lần gọi `collect()` thứ hai sau khi Stream đã kết thúc.
+**Note:** "downstream collector" refers to a collector **nested inside `groupingBy`**, not a second `collect()` call after the Stream has finished.
 
-## 3. Dữ liệu ví dụ chạy được với Java 8
+## 3. Runnable Example Dataset Compatible with Java 8
 
-Các đoạn mã kế tiếp dùng mô hình đơn hàng sau. Toàn bộ lớp minh họa bên dưới có thể biên dịch từ **Java 8**; các API xuất hiện từ Java 9 trở đi sẽ được ghi rõ ở phần tương ứng.
+The following snippets use this order model. The entire illustration class compiles from **Java 8** onward; APIs introduced in Java 9 or later are noted explicitly where used.
 
 ```java
 import java.util.*;
@@ -107,26 +107,26 @@ public class GroupingByDemo {
                         o -> o.region,
                         Collectors.counting()
                 ));
-        System.out.println(countByRegion); // Ví dụ: {HCM=2, DN=1, HN=3}
+        System.out.println(countByRegion); // Example: {HCM=2, DN=1, HN=3}
     }
 }
 ```
 
-Những đoạn mã ngắn ở các phần dưới giả định được đặt **bên trong `main`**, sau khi đã khởi tạo biến `orders` của lớp trên. Khi thêm đoạn dùng `Stream`, `Optional` hay `LongSummaryStatistics`, hãy sử dụng import tương ứng; `java.util.*` đã bao gồm các kiểu collection và thống kê cần thiết.
+The short snippets in the sections below assume they are placed **inside `main`**, after initializing the `orders` variable above. When adding snippets using `Stream`, `Optional`, or `LongSummaryStatistics`, add the corresponding imports; `java.util.*` already covers the required collection and statistics types.
 
-Từ dữ liệu mẫu, kết quả đúng để đối chiếu là:
+From the sample data, the baseline reference results are:
 
-| Khu vực | Số đơn | Tổng giá trị tất cả đơn (VND) | Số đơn đã thanh toán | Tổng giá trị đã thanh toán (VND) |
+| Region | Orders | Total Value All Orders (VND) | Paid Orders | Total Paid Value (VND) |
 | --- | ---: | ---: | ---: | ---: |
-| `HN` | 3 | 420.000 | 2 | 370.000 |
-| `HCM` | 2 | 480.000 | 1 | 80.000 |
-| `DN` | 1 | 45.000 | 0 | 0 |
+| `HN` | 3 | 420,000 | 2 | 370,000 |
+| `HCM` | 2 | 480,000 | 1 | 80,000 |
+| `DN` | 1 | 45,000 | 0 | 0 |
 
-Thứ tự in khóa của `HashMap` mặc định **không được bảo đảm**. Khi kiểm chứng kết quả, nên so sánh theo khóa và giá trị, không dựa vào thứ tự chuỗi của `Map.toString()`.
+Key iteration order of the default `HashMap` is **not guaranteed**. When verifying results, compare by keys and values rather than relying on the string order of `Map.toString()`.
 
-## 4. Chọn collector phía sau theo mục tiêu tổng hợp
+## 4. Choosing a Downstream Collector by Aggregation Goal
 
-### 4.1. Đếm phần tử bằng `counting()`
+### 4.1. Counting Elements with `counting()`
 
 ```java
 Map<String, Long> counts = orders.stream()
@@ -140,11 +140,11 @@ System.out.println(counts.get("HCM")); // 2
 System.out.println(counts.get("DN"));  // 1
 ```
 
-`counting()` trả về `Long`, vì vậy kiểu map là `Map<String, Long>`. Nếu chỉ cần số lượng từng nhóm, cách này tiết kiệm bộ nhớ hơn `groupingBy(classifier)` rồi gọi `size()` trên từng danh sách.
+`counting()` returns `Long`, so the map type is `Map<String, Long>`. If you only need per-group counts, this uses less memory than `groupingBy(classifier)` followed by calling `size()` on each list.
 
-### 4.2. Lấy một thuộc tính của mỗi phần tử bằng `mapping()`
+### 4.2. Extracting an Element Property with `mapping()`
 
-Thay vì giữ toàn bộ đơn hàng, chỉ lấy mã đơn:
+Instead of retaining full orders, collect only order IDs:
 
 ```java
 Map<String, List<String>> idsByRegion = orders.stream()
@@ -156,7 +156,7 @@ Map<String, List<String>> idsByRegion = orders.stream()
 // HN -> [A1, A3, A5]; HCM -> [A2, A4]; DN -> [A6]
 ```
 
-Hàm `mapping(mapper, downstream)` **biến đổi phần tử trong từng nhóm rồi chuyển tiếp** cho collector phía sau. Để thu thập các loại sản phẩm theo thứ tự chữ cái, không trùng nhau:
+`mapping(mapper, downstream)` **transforms each element inside a group and forwards it** to the downstream collector. To collect unique product categories in alphabetical order:
 
 ```java
 Map<String, Set<String>> categoriesByRegion = orders.stream()
@@ -171,9 +171,9 @@ Map<String, Set<String>> categoriesByRegion = orders.stream()
 // HN -> [BOOK, TECH]; HCM -> [BOOK, TECH]; DN -> [BOOK]
 ```
 
-`toCollection(TreeSet::new)` bảo đảm **các giá trị trong từng nhóm** được sắp xếp theo thứ tự tự nhiên; còn thứ tự **khóa nhóm** vẫn phụ thuộc kiểu `Map` ở bên ngoài.
+`toCollection(TreeSet::new)` ensures **values within each group** are sorted in natural order, whereas **group key** order still depends on the outer `Map` type.
 
-### 4.3. Tính tổng và thống kê bằng `summingLong()`, `summarizingLong()`
+### 4.3. Summing and Summarizing with `summingLong()` and `summarizingLong()`
 
 ```java
 Map<String, Long> totalAmountByRegion = orders.stream()
@@ -185,7 +185,7 @@ Map<String, Long> totalAmountByRegion = orders.stream()
 System.out.println(totalAmountByRegion.get("HN")); // 420000
 ```
 
-Khi cần nhiều thống kê cùng lúc, `summarizingLong()` trả về đối tượng `LongSummaryStatistics` chứa `count`, `sum`, `min`, `max` và `average`:
+When you need several statistics at once, `summarizingLong()` returns a `LongSummaryStatistics` object containing `count`, `sum`, `min`, `max`, and `average`:
 
 ```java
 Map<String, LongSummaryStatistics> statsByRegion = orders.stream()
@@ -202,9 +202,9 @@ System.out.println(hn.getMax());     // 250000
 System.out.println(hn.getAverage()); // 140000.0
 ```
 
-Ở đây `amountVnd` là số nguyên VND để minh họa. Trong hệ thống tài chính, cần lựa chọn cách biểu diễn tiền phù hợp (ví dụ, `BigDecimal` đối với giá trị thập phân) và kiểm soát nguy cơ tràn số khi cộng `long`.
+Here `amountVnd` is an integer in VND for illustration. In financial systems, choose an appropriate monetary representation (e.g., `BigDecimal` for decimal amounts) and guard against overflow when summing `long`.
 
-### 4.4. Chọn phần tử có giá trị lớn nhất bằng `maxBy()`
+### 4.4. Selecting the Maximum Element with `maxBy()`
 
 ```java
 Map<String, Optional<Order>> highestOrderByRegion = orders.stream()
@@ -217,11 +217,11 @@ highestOrderByRegion.get("HN")
         .ifPresent(order -> System.out.println(order.id)); // A3
 ```
 
-Giá trị mỗi nhóm là `Optional<Order>` vì `maxBy` có khả năng thu thập từ tập rỗng. Với `groupingBy` thông thường, mỗi khóa được tạo ra bởi ít nhất một phần tử; tuy nhiên khi kết hợp thêm `filtering` phía sau, kết quả downstream của một nhóm có thể rỗng. Tránh gọi `get()` trên `Optional` mà chưa kiểm tra.
+Each group's value is `Optional<Order>` because `maxBy` may collect over an empty set. With plain `groupingBy`, each key is created by at least one element; however, when combined with downstream `filtering`, a group's downstream input can be empty. Avoid calling `get()` on `Optional` without checking first.
 
-## 5. Hai cấp nhóm bằng `groupingBy` lồng nhau
+## 5. Two-Level Grouping with Nested `groupingBy`
 
-Yêu cầu “Đếm số đơn theo **khu vực**, rồi theo **loại sản phẩm**” cần hai classifier:
+The requirement "Count orders by **region**, then by **product category**" needs two classifiers:
 
 ```java
 Map<String, Map<String, Long>> countByRegionAndCategory =
@@ -237,7 +237,7 @@ System.out.println(countByRegionAndCategory.get("HN").get("BOOK")); // 2
 System.out.println(countByRegionAndCategory.get("HN").get("TECH")); // 1
 ```
 
-Kết quả có cấu trúc:
+The resulting structure is:
 
 ```text
 HN
@@ -250,13 +250,13 @@ DN
   BOOK -> 1
 ```
 
-Luồng được nhóm theo `region` ở tầng ngoài; bên trong mỗi khu vực, downstream tiếp tục nhóm theo `category` và đếm. Nếu tiếp tục lồng quá nhiều cấp, `Map<K1, Map<K2, ...>>` dễ khó đọc; nên cân nhắc một khóa tổng hợp có kiểu rõ ràng hoặc một lớp DTO kết quả khi xử lý báo cáo phức tạp.
+The stream is grouped by `region` at the outer level; inside each region, the downstream groups by `category` and counts. Nesting too many levels of `Map<K1, Map<K2, ...>>` hurts readability; consider a strongly typed composite key or a result DTO class for complex reports.
 
-## 6. Lọc bên ngoài và lọc trong downstream: khác nhau về khóa
+## 6. Filtering Outside vs. Filtering Inside Downstream: Different Key Sets
 
-Giả sử chỉ muốn đếm đơn **đã thanh toán**. Có hai cách đúng, nhưng ý nghĩa của kết quả khác nhau.
+Suppose you only want to count **paid** orders. There are two valid approaches, but their result semantics differ.
 
-**Cách A — Lọc trước khi nhóm (Java 8+):**
+**Approach A — Filter before grouping (Java 8+):**
 
 ```java
 Map<String, Long> paidOnly = orders.stream()
@@ -266,12 +266,12 @@ Map<String, Long> paidOnly = orders.stream()
                 Collectors.counting()
         ));
 
-// HN=2, HCM=1; không có khóa DN
+// HN=2, HCM=1; no DN key
 ```
 
-Nhóm `DN` biến mất hoàn toàn vì không có đơn thỏa điều kiện `paid`.
+Group `DN` disappears completely because no order satisfies `paid`.
 
-**Cách B — Phân nhóm tất cả, lọc bên trong nhóm (Java 9+):**
+**Approach B — Group all orders, filter inside each group (Java 9+):**
 
 ```java
 Map<String, Long> paidCountForEveryRegion = orders.stream()
@@ -286,14 +286,14 @@ Map<String, Long> paidCountForEveryRegion = orders.stream()
 // HN=2, HCM=1, DN=0
 ```
 
-Với `Collectors.filtering(predicate, downstream)`, classifier bên ngoài nhìn thấy **mọi** đơn và tạo các nhóm; predicate chỉ quyết định phần tử nào được chuyển vào collector phía sau. Do đó `DN` vẫn tồn tại với `0L`.
+With `Collectors.filtering(predicate, downstream)`, the outer classifier sees **every** order and creates all groups; the predicate only decides which elements pass into the downstream collector. Hence `DN` still exists with `0L`.
 
-| Mục tiêu | Lựa chọn |
+| Goal | Choice |
 | --- | --- |
-| Chỉ cần khu vực có đơn đã thanh toán | `stream.filter(...).collect(groupingBy(...))` |
-| Báo cáo mọi khu vực đã xuất hiện, kể cả số đơn thanh toán bằng 0 | `groupingBy(..., filtering(...))` |
+| Only regions that have paid orders | `stream.filter(...).collect(groupingBy(...))` |
+| Report every region present in input, even with 0 paid orders | `groupingBy(..., filtering(...))` |
 
-Tương tự, nếu cần doanh thu đã thanh toán **nhưng vẫn hiển thị mọi khu vực**, kết hợp:
+Similarly, if you need paid revenue **while still showing every region**, combine:
 
 ```java
 Map<String, Long> paidAmountForEveryRegion = orders.stream()
@@ -308,9 +308,9 @@ Map<String, Long> paidAmountForEveryRegion = orders.stream()
 // HN=370000, HCM=80000, DN=0
 ```
 
-## 7. Gom các giá trị nhiều phần tử bằng `flatMapping()` (Java 9+)
+## 7. Flattening Multi-Valued Properties with `flatMapping()` (Java 9+)
 
-Một đơn hàng có danh sách thẻ `tags`. Nếu dùng `mapping(o -> o.tags, toList())`, mỗi nhóm sẽ nhận `List<List<String>>`. Nếu cần **hợp nhất toàn bộ thẻ** và loại bỏ trùng lặp, dùng `flatMapping`:
+Each order has a list of `tags`. Using `mapping(o -> o.tags, toList())` gives each group a `List<List<String>>`. To **combine all tags** and remove duplicates, use `flatMapping`:
 
 ```java
 Map<String, Set<String>> tagsByRegion = orders.stream()
@@ -327,16 +327,16 @@ Map<String, Set<String>> tagsByRegion = orders.stream()
 // DN  -> [new]
 ```
 
-`flatMapping(mapper, downstream)` nhận một mapper trả về `Stream<U>`, lấy các phần tử `U` bên trong, rồi đưa chúng vào downstream. Stream con do mapper trả về sẽ được `flatMapping` đóng sau khi xử lý. Nếu mapper cần mở nguồn I/O, vẫn phải thiết kế quyền sở hữu và xử lý lỗi đọc nguồn cho phù hợp.
+`flatMapping(mapper, downstream)` accepts a mapper returning a `Stream<U>`, extracts the `U` elements, and feeds them to the downstream collector. Substreams returned by the mapper are closed by `flatMapping` after processing. If a mapper opens I/O resources, you must still design resource ownership and read-error handling properly.
 
-Khác biệt:
+Difference:
 
-- `mapping`: mỗi `Order` thành **một giá trị** (ví dụ một mã đơn).
-- `flatMapping`: mỗi `Order` thành **nhiều giá trị** (ví dụ danh sách thẻ của đơn).
+- `mapping`: each `Order` produces **one value** (e.g., an order ID).
+- `flatMapping`: each `Order` produces **zero or more values** (e.g., the order's tag list).
 
-## 8. Tùy chỉnh map chứa nhóm bằng `mapFactory`
+## 8. Customizing the Group Map with `mapFactory`
 
-Mặc định, `groupingBy` **không bảo đảm kiểu cụ thể hoặc thứ tự duyệt khóa** của `Map` kết quả. Khi cần thứ tự có chủ đích, dùng overload ba tham số:
+By default, `groupingBy` **does not guarantee the concrete `Map` type or key iteration order**. When a deliberate order is required, use the three-argument overload:
 
 ```java
 Map<String, Long> byFirstAppearance = orders.stream()
@@ -345,7 +345,7 @@ Map<String, Long> byFirstAppearance = orders.stream()
                 LinkedHashMap::new,
                 Collectors.counting()
         ));
-// Với luồng tuần tự mẫu: khóa xuất hiện theo HN, HCM, DN
+// On the sample sequential stream: keys appear in order HN, HCM, DN
 
 Map<String, Long> byAlphabeticalRegion = orders.stream()
         .collect(Collectors.groupingBy(
@@ -353,16 +353,16 @@ Map<String, Long> byAlphabeticalRegion = orders.stream()
                 TreeMap::new,
                 Collectors.counting()
         ));
-// Khóa sắp xếp theo thứ tự tự nhiên: DN, HCM, HN
+// Keys sorted in natural order: DN, HCM, HN
 ```
 
-`mapFactory` điều khiển **cấu trúc của map ngoài**. Nếu cần sắp xếp **giá trị bên trong mỗi nhóm**, phải chọn downstream phù hợp như `toCollection(TreeSet::new)`, hoặc sắp xếp sau khi thu thập. `TreeMap` mặc định yêu cầu khóa có thể so sánh; với khóa tùy biến, có thể truyền comparator thích hợp khi tạo map.
+`mapFactory` controls the **outer map's structure**. To sort **values inside each group**, choose an appropriate downstream such as `toCollection(TreeSet::new)` or sort after collecting. `TreeMap` by default requires comparable keys; for custom keys, pass an appropriate comparator when constructing the map.
 
-## 9. Kết hợp downstream nâng cao và tạo kết quả chỉ đọc
+## 9. Advanced Downstream Combinations and Read-Only Results
 
-`Collectors.collectingAndThen(downstream, finisher)` chạy một bước hoàn thiện kết quả **sau khi** downstream của từng nhóm đã thu thập xong.
+`Collectors.collectingAndThen(downstream, finisher)` runs a finishing step **after** each group's downstream collector finishes.
 
-Ví dụ danh sách mã đơn theo khu vực mà mã gọi không thể thêm, bớt phần tử:
+For example, returning per-region order ID lists that callers cannot add to or remove from:
 
 ```java
 Map<String, List<String>> immutableIdsByRegion = orders.stream()
@@ -378,40 +378,40 @@ Map<String, List<String>> immutableIdsByRegion = orders.stream()
 // -> UnsupportedOperationException
 ```
 
-Lưu ý: `Collections.unmodifiableList(...)` tạo **góc nhìn không cho sửa** trên danh sách; ví dụ này an toàn về mặt thêm/bớt phần tử vì danh sách được tạo mới và không lộ ra nơi khác. Nếu phần tử là đối tượng thay đổi được, bản thân phần tử không tự trở thành bất biến.
+Note: `Collections.unmodifiableList(...)` creates an **unmodifiable view** over a list; this example is safe against additions/removals because the list was freshly created and never exposed elsewhere. If elements themselves are mutable objects, those elements do not automatically become immutable.
 
-Bạn cũng có thể dùng `Collectors.reducing(...)` hoặc `Collectors.teeing(...)` (Java 12+) cho phép tổng hợp nhiều kết quả trong một lần thu thập. Tuy nhiên, khi đã có `counting`, `summingLong` hoặc `summarizingLong` đáp ứng nhu cầu, chúng thường dễ hiểu hơn một downstream tùy chỉnh.
+You can also use `Collectors.reducing(...)` or `Collectors.teeing(...)` (Java 12+) to compute multiple aggregations in one collection pass. However, when `counting`, `summingLong`, or `summarizingLong` already fits the need, they are usually clearer than a custom downstream.
 
-## 10. Lựa chọn collector và độ phức tạp
+## 10. Choosing Collectors and Complexity
 
-| Bài toán | Downstream đề xuất | Giá trị `D` trong `Map<K, D>` |
+| Problem | Recommended Downstream | Value `D` in `Map<K, D>` |
 | --- | --- | --- |
-| Giữ toàn bộ phần tử nhóm | `toList()` | `List<T>` |
-| Đếm phần tử | `counting()` | `Long` |
-| Tính tổng số nguyên dài | `summingLong(mapper)` | `Long` |
-| Đếm, tổng, min, max, trung bình | `summarizingLong(mapper)` | `LongSummaryStatistics` |
-| Lấy một trường | `mapping(mapper, toList())` | `List<U>` |
-| Giá trị không trùng lặp | `mapping(mapper, toSet())` | `Set<U>` |
-| Lấy phần tử lớn nhất | `maxBy(comparator)` | `Optional<T>` |
-| Đếm sau khi lọc trong nhóm | `filtering(predicate, counting())` | `Long` |
-| Trải phẳng một danh sách của mỗi phần tử | `flatMapping(mapper, toSet())` | `Set<U>` |
-| Nhóm tiếp theo một tiêu chí khác | `groupingBy(otherClassifier, counting())` | `Map<K2, Long>` |
+| Keep all group elements | `toList()` | `List<T>` |
+| Count elements | `counting()` | `Long` |
+| Sum long integers | `summingLong(mapper)` | `Long` |
+| Count, sum, min, max, average | `summarizingLong(mapper)` | `LongSummaryStatistics` |
+| Extract one field | `mapping(mapper, toList())` | `List<U>` |
+| Deduplicate values | `mapping(mapper, toSet())` | `Set<U>` |
+| Find maximum element | `maxBy(comparator)` | `Optional<T>` |
+| Count after filtering inside group | `filtering(predicate, counting())` | `Long` |
+| Flatten a list per element | `flatMapping(mapper, toSet())` | `Set<U>` |
+| Sub-group by another criterion | `groupingBy(otherClassifier, counting())` | `Map<K2, Long>` |
 
-Với `n` phần tử và `k` khóa nhóm khác nhau, nếu classifier và phép tích lũy có chi phí hằng số, việc duyệt một pipeline tuần tự bằng cấu trúc băm thường có thời gian kỳ vọng gần `O(n)`:
+With `n` elements and `k` distinct group keys, if the classifier and accumulation step take constant time, running a sequential pipeline with hash structures typically takes expected time near `O(n)`:
 
-- `groupingBy(..., counting())` giữ thống kê khoảng `O(k)`.
-- `groupingBy(..., toList())` phải giữ tham chiếu tới toàn bộ phần tử đã gom, khoảng `O(n + k)`.
-- Nếu mỗi nhóm lưu tập hợp các giá trị khác nhau hoặc nhóm nhiều cấp, bộ nhớ còn phụ thuộc số giá trị/khóa phân biệt.
+- `groupingBy(..., counting())` retains summary state around `O(k)`.
+- `groupingBy(..., toList())` retains references to all collected elements, around `O(n + k)`.
+- If each group stores distinct value sets or multiple grouping levels, memory also depends on the number of distinct values/keys.
 
-Đây là ước lượng để chọn thiết kế, không phải cam kết tốc độ của API. Một khóa có số lượng giá trị phân biệt rất lớn (*high cardinality*) có thể khiến map tổng hợp trở nên lớn ngay cả khi chỉ dùng `counting()`.
+These are design estimates, not API speed guarantees. A key with **high cardinality** can make the aggregated map large even when using only `counting()`.
 
-Với xử lý **batch**, việc thu thập tất cả nhóm trong bộ nhớ phải phù hợp với dữ liệu đầu vào. Java Stream API không tự biến phép `groupingBy` thành phép tổng hợp có cửa sổ thời gian, quản lý trạng thái dài hạn hoặc phân tán nhiều máy. Các bài toán **streaming thời gian thực** hoặc xử lý phân tán cần thiết kế riêng về cửa sổ, trạng thái, điều tiết tải, phân vùng dữ liệu và lỗi.
+For **batch** processing, collecting all groups in memory must fit the input size. The Java Stream API does not turn `groupingBy` into time-windowed, long-lived stateful, or multi-machine distributed aggregation. **Real-time streaming** or distributed workloads require dedicated designs for windows, state, backpressure, data partitioning, and error handling.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-### 11.1. Đòi hỏi classifier trả về khóa `null`
+### 11.1. Expecting the Classifier to Return a `null` Key
 
-`Collectors.groupingBy(...)` không chấp nhận classifier tạo khóa `null`; việc này có thể ném `NullPointerException`. Hãy chuẩn hóa khóa trước khi nhóm:
+`Collectors.groupingBy(...)` rejects classifiers returning `null`, throwing `NullPointerException`. Normalize keys before grouping:
 
 ```java
 Map<String, Long> countByNormalizedRegion = orders.stream()
@@ -423,33 +423,33 @@ Map<String, Long> countByNormalizedRegion = orders.stream()
         ));
 ```
 
-Việc chuẩn hóa cũng tránh tách `"HN"`, `" hn "` và `"hn"` thành ba nhóm trong dữ liệu thực tế.
+Normalization also prevents `"HN"`, `" hn "`, and `"hn"` from splitting into three separate groups in real-world data.
 
-### 11.2. Hiểu sai ý nghĩa của giá trị `0` và khóa không có
+### 11.2. Misinterpreting `0` vs. Absent Keys
 
-Với `filter` trước khi nhóm, một nhóm không có phần tử hợp lệ sẽ **không có khóa** trong map. Với `filtering` làm downstream, khóa có thể tồn tại nhưng thống kê là `0`. Tùy yêu cầu báo cáo, hai trường hợp có thể mang ý nghĩa khác nhau. Khi lấy giá trị từ `Map`, `map.get(key)` có thể trả về `null`; `map.getOrDefault(key, 0L)` chỉ giúp sử dụng giá trị mặc định, không làm khóa đó tồn tại.
+With `filter` before grouping, a group with no valid elements has **no key** in the map. With downstream `filtering`, the key may exist with statistic `0`. Depending on reporting requirements, the two carry different meanings. When reading from a `Map`, `map.get(key)` may return `null`; `map.getOrDefault(key, 0L)` merely supplies a fallback value without adding the key to the map.
 
-### 11.3. Tưởng rằng kết quả luôn có thứ tự cố định
+### 11.3. Assuming Results Always Have a Fixed Order
 
-Không dựa vào thứ tự của `Map` mặc định, cũng không dựa vào `toSet()` để giữ thứ tự phần tử. Dùng `LinkedHashMap`, `TreeMap`, `TreeSet` hay cấu trúc khác khi yêu cầu kết quả có thứ tự cụ thể.
+Do not rely on the order of a default `Map`, nor rely on `toSet()` to preserve element order. Use `LinkedHashMap`, `TreeMap`, `TreeSet`, or an explicit sort when deterministic ordering is required.
 
-### 11.4. Đột biến trạng thái bên ngoài trong classifier hoặc mapper
+### 11.4. Mutating External State Inside a Classifier or Mapper
 
-Classifier nên là hàm **ổn định và không gây tác dụng phụ**. Ví dụ tăng biến đếm bên ngoài hoặc sửa `Order` trong `o -> o.region` khiến pipeline khó kiểm chứng và có thể sai khi chuyển sang xử lý song song. Hãy dùng downstream để tích lũy thay vì tự cập nhật một `HashMap` dùng chung trong `forEach`.
+A classifier should be **deterministic and side-effect-free**. Incrementing an external counter or mutating `Order` inside `o -> o.region` makes pipelines hard to verify and breaks under parallel execution. Use downstream collectors to accumulate rather than manually updating a shared `HashMap` inside `forEach`.
 
-### 11.5. Cho rằng `parallelStream()` luôn nhanh hơn
+### 11.5. Assuming `parallelStream()` Is Always Faster
 
-`groupingBy` có thể chạy với Stream song song nhưng quá trình kết hợp các map con có chi phí. `groupingByConcurrent` là một lựa chọn khác cho trường hợp phù hợp với tích lũy đồng thời, nhưng có **đặc tính không bảo toàn thứ tự** (*unordered*) và không nên dùng khi phải giữ thứ tự phần tử của từng nhóm. Cần đo đạc với dữ liệu thực, kiểm tra collector và kết quả trước khi tối ưu hóa song song.
+`groupingBy` can run on parallel Streams, but merging sub-maps incurs overhead. `groupingByConcurrent` is another option suited for concurrent accumulation, yet it is **unordered** and must not be used when per-group element order matters. Benchmark on real data and verify both the collector and results before optimizing with parallelism.
 
-### 11.6. Nhầm `groupingBy` với `toMap` và `partitioningBy`
+### 11.6. Confusing `groupingBy` with `toMap` and `partitioningBy`
 
-- `groupingBy`: nhiều phần tử được phép có **cùng khóa**; downstream tích lũy chúng thành một kết quả nhóm.
-- `toMap`: chuyển phần tử thành cặp khóa–giá trị; nếu trùng khóa thì overload không có hàm gộp sẽ ném ngoại lệ.
-- `partitioningBy(predicate, downstream)`: chia theo đúng **hai nhóm boolean** `true` / `false`; thường thuận tiện hơn `groupingBy(o -> o.paid)` khi chỉ xét một điều kiện đúng/sai. Map của `partitioningBy` có cả hai khóa kể cả khi một phía không có phần tử.
+- `groupingBy`: multiple elements may share **the same key**; the downstream accumulates them into one group result.
+- `toMap`: maps each element to a key–value pair; duplicate keys throw an exception in the overload without a merge function.
+- `partitioningBy(predicate, downstream)`: splits into exactly **two boolean groups**, `true` / `false`; often cleaner than `groupingBy(o -> o.paid)` for a single true/false condition. The `partitioningBy` map always contains both keys even when one side has zero elements.
 
-## 12. Quy trình áp dụng cho pipeline dữ liệu
+## 12. Workflow for Applying This in a Data Pipeline
 
-Giả sử cần tạo báo cáo cuối ngày: doanh thu đã thanh toán theo khu vực, dữ liệu có thể chứa khu vực viết hoa/thường lẫn lộn.
+Suppose you need an end-of-day report: paid revenue by region, where input regions may have mixed case/whitespace.
 
 ```java
 Map<String, Long> paidRevenueByRegion = orders.stream()
@@ -466,15 +466,15 @@ System.out.println(paidRevenueByRegion.get("HCM")); // 80000
 System.out.println(paidRevenueByRegion.containsKey("DN")); // false
 ```
 
-Pipeline này thực hiện đủ các bước: **lọc** đơn đã thanh toán → **chuẩn hóa khóa nhóm** → **gom nhóm** theo khu vực → **tổng hợp** doanh thu. Nếu báo cáo yêu cầu giữ mọi khu vực và hiển thị doanh thu `0`, hãy chuyển điều kiện thanh toán vào `Collectors.filtering(...)` như phần 6.
+This pipeline executes every step: **filter** paid orders → **normalize group key** → **group** by region → **aggregate** revenue. If the report must display all regions with `0` revenue, move the paid condition into `Collectors.filtering(...)` as shown in Section 6.
 
-Khi thiết kế một phép tổng hợp thực tế, hãy trả lời lần lượt:
+When designing a real aggregation, answer these questions in order:
 
-1. **Khóa nhóm là gì?** Xác định classifier, quy tắc chuẩn hóa và cách xử lý dữ liệu thiếu.
-2. **Mỗi nhóm cần trả về gì?** Chọn `List`, số lượng, tổng, thống kê, tập hợp, phần tử lớn nhất hay map lồng nhau.
-3. **Lọc trước hay trong nhóm?** Quyết định nhóm trống có cần xuất hiện với giá trị mặc định hay không.
-4. **Cần thứ tự nào?** Chọn `mapFactory` cho khóa và downstream thích hợp cho giá trị.
-5. **Dữ liệu có vừa bộ nhớ không?** Chọn thống kê tổng hợp thay cho lưu mọi phần tử khi có thể.
-6. **Kiểm chứng ra sao?** Đối chiếu kết quả theo từng khóa, kể cả nhóm có `0`, dữ liệu `null`, khóa trùng và tổng số lớn.
+1. **What is the group key?** Define the classifier, normalization rules, and missing-data handling.
+2. **What should each group return?** Choose `List`, count, sum, summary statistics, set, max element, or nested map.
+3. **Filter before or inside the group?** Decide whether empty groups must appear with a default value.
+4. **What ordering is needed?** Choose `mapFactory` for keys and an appropriate downstream for values.
+5. **Does data fit in memory?** Prefer aggregated statistics over retaining all elements whenever possible.
+6. **How will you verify it?** Reconcile results per key, including `0`-valued groups, `null` inputs, duplicate keys, and large totals.
 
-**Ghi nhớ:** `groupingBy` trả lời **“phần tử thuộc nhóm nào?”**; downstream collector trả lời **“mỗi nhóm tạo ra kết quả gì?”**. Kết hợp đúng hai phần giúp biểu đạt những phép tổng hợp dữ liệu phức tạp bằng Java Stream API một cách dễ đọc và kiểm chứng.
+**Key takeaway:** `groupingBy` answers **"which group does an element belong to?"**, while the downstream collector answers **"what result does each group produce?"**. Combining both properly expresses complex data aggregations clearly and verifiably using the Java Stream API.

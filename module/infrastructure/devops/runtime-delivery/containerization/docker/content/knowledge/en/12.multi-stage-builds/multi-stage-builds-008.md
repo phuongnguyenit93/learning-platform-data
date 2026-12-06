@@ -1,58 +1,58 @@
-# Kiểm tra tính tương thích thư viện hệ thống giữa image dựng và image chạy
+# Checking system library compatibility between build and runtime images
 
-Một ứng dụng có thể **biên dịch thành công ở build stage** nhưng ngay khi chạy trong image cuối lại báo `No such file or directory`, `error while loading shared libraries`, `GLIBC_2.xx not found` hoặc `exec format error`. Những lỗi này thường xuất hiện khi dùng **multi-stage build**: stage đầu có đầy đủ compiler và thư viện phát triển, còn stage cuối tối giản nên **thiếu hoặc không tương thích với các thư viện mà chương trình đã liên kết**.
+An application can **compile cleanly in the build stage** yet immediately fail when started in the final image with `No such file or directory`, `error while loading shared libraries`, `GLIBC_2.xx not found`, or `exec format error`. These failures commonly arise in **multi-stage builds**: the first stage has full compilers and development libraries, while the minimal final stage **lacks or is incompatible with the libraries the program linked against**.
 
-Bài học thuộc chương **Build đa giai đoạn** trong mô-đun Docker. Trọng tâm không chỉ là làm image nhỏ, mà là bảo đảm artifact được dựng bằng Dockerfile/BuildKit **thực sự chạy được** trong runtime image trên Docker Engine, Compose hay hệ thống điều phối. Bạn sẽ kiểm tra kiến trúc CPU, dynamic loader, các thư viện `.so`, phiên bản ABI, chuẩn `glibc`/`musl`, và xây bước xác minh vào pipeline trước khi phát hành.
+This lesson belongs to the **Multi-stage builds** chapter in the Docker module. The focus is not only shrinking image size, but ensuring artifacts built via Dockerfile/BuildKit **actually run** in the runtime image on Docker Engine, Compose, or an orchestrator. You will inspect CPU architecture, the dynamic loader, `.so` libraries, ABI versions, `glibc`/`musl` compatibility, and wire verification checks into your pipeline before release.
 
-**Kết quả mong đợi:** đọc được kết quả của `file`, `readelf`, `ldd`; giải thích vì sao một binary tồn tại nhưng kernel vẫn báo không tìm thấy; thiết kế Dockerfile có build stage/runtime stage tương thích; viết được một phép kiểm thử chạy trên **chính runtime filesystem** thay vì chỉ kiểm tra trên builder.
+**Expected outcomes:** interpret output from `file`, `readelf`, and `ldd`; explain why a binary can exist on disk while the kernel still reports not found; design Dockerfiles with compatible build and runtime stages; and write verification checks that execute against the **actual runtime filesystem** rather than only inside the builder.
 
-## 1. Vì sao multi-stage dễ tạo ra lỗi thư viện?
+## 1. Why do multi-stage builds easily introduce library errors?
 
-Trong multi-stage build, mỗi `FROM` bắt đầu một stage có **filesystem và tập package riêng**. Lệnh `COPY --from=build` chỉ chuyển những file được chọn, **không tự chuyển toàn bộ thư viện hệ thống của build stage** sang runtime stage.
+In a multi-stage build, each `FROM` begins a stage with its own **filesystem and package set**. `COPY --from=build` moves only selected files—it **does not automatically carry over all system libraries from the build stage** into the runtime stage.
 
 ```mermaid
 flowchart TB
-    SRC["Source code C/C++ / native extension"] --> BUILD["Build stage: compiler, headers, libc, libstdc++"]
+    SRC["C/C++ source code / native extension"] --> BUILD["Build stage: compiler, headers, libc, libstdc++"]
     BUILD --> BIN["Artifact: /out/app"]
     BIN --> COPY["COPY --from=build"]
     COPY --> RUN["Runtime stage: /usr/local/bin/app"]
     BASE["Runtime base image: loader + shared libraries?"] --> RUN
-    RUN --> CHECK{"Loader, ABI, các .so và CPU tương thích?"}
-    CHECK -->|Có| OK["Tiến trình khởi động"]
-    CHECK -->|Không| ERR["Lỗi loader / thiếu symbol / sai kiến trúc"]
+    RUN --> CHECK{"Loader, ABI, .so libs, and CPU compatible?"}
+    CHECK -->|Yes| OK["Process starts"]
+    CHECK -->|No| ERR["Loader error / missing symbol / wrong arch"]
 ```
 
-Ví dụ, build stage `debian:bookworm-slim` cài `g++`, rồi compile một chương trình C++ sử dụng thư viện chuẩn:
+For example, a `debian:bookworm-slim` build stage installs `g++` and compiles a C++ program using the standard library:
 
 ```text
 build stage
   /out/app
-    cần libc.so.6
-    cần libstdc++.so.6
-    có thể cần libgcc_s.so.1, libm.so.6
+    needs libc.so.6
+    needs libstdc++.so.6
+    may need libgcc_s.so.1, libm.so.6
 
 runtime stage
-  /usr/local/bin/app    <- được COPY từ stage build
-  ? dynamic loader     <- tùy base runtime
+  /usr/local/bin/app    <- COPIED from build stage
+  ? dynamic loader      <- depends on runtime base
   ? libc.so.6
   ? libstdc++.so.6
 ```
 
-Nếu runtime stage không có loader hoặc các `.so` tương ứng, chỉ sao chép `/out/app` **không đủ**. Ngược lại, nếu chương trình thực sự là binary static tương thích nền tảng thì nhu cầu thư viện động khác đi. Không thể kết luận chỉ bằng tên file hoặc ngôn ngữ lập trình.
+If the runtime stage lacks the matching loader or `.so` files, copying `/out/app` alone **is not enough**. Conversely, if the program is truly a platform-compatible static binary, its dynamic library requirements differ. You cannot draw conclusions purely from the filename or programming language.
 
-### Phân biệt ba lớp tương thích
+### Distinguishing three compatibility layers
 
-| Lớp | Câu hỏi kiểm tra | Ví dụ lỗi |
+| Layer | Verification question | Example errors |
 | --- | --- | --- |
-| **Hệ điều hành và CPU** | Binary có đúng Linux/Windows, `amd64`/`arm64`, ABI CPU không? | `exec format error` |
-| **Bộ nạp và libc/ABI** | Image runtime có đúng ELF interpreter, `glibc`/`musl`, phiên bản symbol mà binary cần không? | `No such file or directory` dù file tồn tại; `GLIBC_2.xx not found` |
-| **Thư viện ứng dụng** | Các `DT_NEEDED`, plugin tải bằng `dlopen`, CA/NSS/locale và dependency runtime có đủ không? | `libstdc++.so.6: cannot open shared object file`; lỗi SSL/DNS/locale |
+| **OS and CPU** | Does the binary match Linux/Windows, `amd64`/`arm64`, and CPU ABI? | `exec format error` |
+| **Loader and libc/ABI** | Does the runtime image have the right ELF interpreter, `glibc`/`musl`, and symbol versions required by the binary? | `No such file or directory` despite file existing; `GLIBC_2.xx not found` |
+| **Application libraries** | Are all `DT_NEEDED`, `dlopen` plugins, CA/NSS/locale, and runtime dependencies present? | `libstdc++.so.6: cannot open shared object file`; SSL/DNS/locale failures |
 
-**Dùng cùng phiên bản ngôn ngữ là chưa đủ.** Hai image có cùng Python 3.13 hay Node 24 vẫn có thể khác libc, OpenSSL, C++ runtime hoặc kiến trúc CPU.
+**Matching the language version alone is insufficient.** Two images both running Python 3.13 or Node 24 can still differ in libc, OpenSSL, C++ runtime, or CPU architecture.
 
-## 2. ELF, dynamic linker và shared library hoạt động ra sao?
+## 2. How do ELF, the dynamic linker, and shared libraries work?
 
-Trên Linux, một chương trình native thường là file định dạng **ELF**. Nó có thể được liên kết **động** hoặc **tĩnh**. Với ELF động, kernel không trực tiếp tìm mọi thư viện `.so`; nó nạp **program interpreter/dynamic loader** được khai báo trong ELF, sau đó loader xử lý các thư viện cần thiết.
+On Linux, a native program is normally in **ELF** format. It may be **dynamically** or **statically** linked. For a dynamic ELF binary, the kernel does not hunt down every `.so` library directly; instead it loads the **program interpreter/dynamic loader** declared inside the ELF, and the loader resolves required libraries.
 
 ```mermaid
 sequenceDiagram
@@ -60,65 +60,65 @@ sequenceDiagram
     participant K as Linux kernel
     participant L as Dynamic loader
     participant S as Shared libraries
-    participant A as Ứng dụng
+    participant A as Application
     D->>K: execve(/usr/local/bin/app)
-    K->>L: Nạp ELF interpreter (PT_INTERP)
-    L->>S: Tìm các DT_NEEDED và kiểm tra version
-    S-->>L: libc/libstdc++/libssl... phù hợp
-    L->>A: Chuyển điều khiển đến entry point
+    K->>L: Load ELF interpreter (PT_INTERP)
+    L->>S: Locate DT_NEEDED entries and check versions
+    S-->>L: Compatible libc/libstdc++/libssl...
+    L->>A: Transfer control to entry point
 ```
 
-**Hai trường quan trọng:**
+**Two critical fields:**
 
-- **`PT_INTERP`**: chỉ ra đường dẫn loader mà binary yêu cầu, ví dụ đường dẫn loader của `glibc` trên x86-64 Linux.
-- **`DT_NEEDED`**: liệt kê tên các thư viện động cần liên kết, thường là **SONAME** như `libc.so.6`, `libstdc++.so.6` hoặc `libssl.so.3`.
+- **`PT_INTERP`**: specifies the loader path required by the binary, such as the `glibc` loader path on x86-64 Linux.
+- **`DT_NEEDED`**: lists dynamic libraries needed for linking, typically **SONAMEs** such as `libc.so.6`, `libstdc++.so.6`, or `libssl.so.3`.
 
-Một đường dẫn loader thông dụng ở x86-64 với glibc là `/lib64/ld-linux-x86-64.so.2`; đường dẫn này **không phổ quát** cho mọi kiến trúc hoặc libc. ARM64 glibc và Alpine/musl có đường dẫn loader khác. Đừng hardcode một đường dẫn lấy từ máy phát triển khi chưa kiểm tra target image.
+A common glibc loader path on x86-64 is `/lib64/ld-linux-x86-64.so.2`; this path is **not universal** across architectures or libc implementations. ARM64 glibc and Alpine/musl use different loader paths. Never hardcode a path grabbed from a developer machine without checking the target image.
 
-### Vì sao binary có tồn tại mà lại báo “not found”?
+### Why does an existing binary report "not found"?
 
-Khi chạy một file ELF động có `PT_INTERP` trỏ đến loader **không tồn tại** trong runtime image, việc `execve` có thể thất bại với mã lỗi giống như trường hợp file thực thi không tồn tại. Một số shell hiển thị `not found` hoặc `No such file or directory`, dù `ls` cho thấy file binary có mặt.
+When executing a dynamic ELF file whose `PT_INTERP` points to a loader **absent** in the runtime image, `execve` can fail with the same error code as when the executable itself does not exist. Some shells print `not found` or `No such file or directory`, even though `ls` confirms the binary file is present.
 
-Đây là triệu chứng thường gặp khi **copy ELF được build trên Debian/glibc sang Alpine/musl**. Binary có thể cần loader glibc trong khi Alpine mặc định sử dụng loader musl. Không nên “chữa” bằng `chmod +x` nếu quyền thực thi đã đúng; phải kiểm tra **ELF interpreter** và môi trường runtime.
+This is a classic symptom of **copying a Debian/glibc-built ELF binary onto Alpine/musl**. The binary requests a glibc loader whereas Alpine ships with the musl loader by default. Do not try to "fix" it with `chmod +x` if execute permissions are already set; inspect the **ELF interpreter** and runtime environment.
 
-### Các thư viện động còn được tìm ở đâu?
+### Where else are dynamic libraries searched?
 
-Trên glibc, loader có cơ chế tìm thư viện trong một số đường dẫn hệ thống, cấu hình linker cache và những đường dẫn được nhúng vào binary như `RPATH`/`RUNPATH`, hoặc `LD_LIBRARY_PATH` theo điều kiện áp dụng.
+On glibc, the loader searches system library directories, linker cache configuration, paths embedded in the binary such as `RPATH`/`RUNPATH`, or `LD_LIBRARY_PATH` under applicable conditions.
 
-| Nguồn liên kết | Ví dụ | Điều cần chú ý |
+| Linking source | Example | Things to note |
 | --- | --- | --- |
-| SONAME trong `DT_NEEDED` | `libssl.so.3` | Cần đúng thư viện tương thích ABI, không chỉ file có tên gần giống |
-| Loader path trong `PT_INTERP` | `/lib64/ld-linux-x86-64.so.2` | Phải hiện diện đúng đường dẫn và cùng hệ ABI |
-| Thư viện hệ thống | `/lib/...`, `/usr/lib/...` | Đường dẫn cụ thể phụ thuộc distro/architecture |
-| `RPATH`/`RUNPATH` | `$ORIGIN/../lib` | Cần đánh giá tính di động và vị trí package |
-| `LD_LIBRARY_PATH` | `/opt/app/lib` | Là cấu hình ảnh hưởng tìm thư viện; lạm dụng có thể gây xung đột và rủi ro |
-| Plugin được tải khi chạy | `dlopen("plugin.so", ...)` | Có thể **không xuất hiện** trong danh sách `DT_NEEDED` ban đầu |
+| SONAME in `DT_NEEDED` | `libssl.so.3` | Needs an ABI-compatible library, not merely a similarly named file |
+| Loader path in `PT_INTERP` | `/lib64/ld-linux-x86-64.so.2` | Must exist at the exact path and match the ABI family |
+| System libraries | `/lib/...`, `/usr/lib/...` | Exact paths depend on distro and architecture |
+| `RPATH`/`RUNPATH` | `$ORIGIN/../lib` | Evaluate portability and package layout |
+| `LD_LIBRARY_PATH` | `/opt/app/lib` | Affects library lookup; overuse risks conflicts and security issues |
+| Runtime-loaded plugins | `dlopen("plugin.so", ...)` | May **not appear** in the initial `DT_NEEDED` list |
 
-Một chương trình liên kết thành công và `ldd` in mọi `DT_NEEDED` hợp lệ vẫn **có thể lỗi khi chạy tính năng cụ thể** vì plugin, dữ liệu timezone, CA certificate, cấu hình NSS, locale hoặc file runtime khác bị thiếu.
+A program that links cleanly and shows every `DT_NEEDED` resolved in `ldd` can **still fail when hitting a specific feature** if a plugin, timezone data, CA certificate, NSS config, locale, or other runtime file is missing.
 
-## 3. Những nhóm thư viện thường gây lỗi giữa build và runtime
+## 3. Library groups that commonly break between build and runtime
 
-| Nhóm | Ví dụ cần chú ý | Dấu hiệu | Cách phòng ngừa |
+| Group | Notable examples | Symptom | Prevention |
 | --- | --- | --- | --- |
-| **libc** | `glibc`, `musl` | Thiếu ELF interpreter, sai libc, `GLIBC_... not found` | Dùng base cùng họ ABI hoặc build đúng target libc |
-| **C++ runtime** | `libstdc++.so.6`, `libgcc_s.so.1` | `cannot open shared object file`, `GLIBCXX_... not found` | Cài đúng runtime package và kiểm tra symbol version |
-| **TLS/crypto** | `libssl.so.3`, `libcrypto.so.3` | Không tìm thấy `.so`, không khớp major ABI | Khớp phiên bản OpenSSL/package và test kết nối TLS |
-| **Native extension** | Python `.so`, Node `.node`, JNI `.so` | Import/load module lỗi ở runtime | Build/test extension trên cùng target libc/CPU và runtime |
-| **Thư viện ảnh/media** | `libjpeg`, `libpng`, `libvips` | Tính năng xử lý file lỗi khi chạy | Liệt kê transitive dependencies; test tính năng thật |
-| **Hệ thống DNS/locale** | NSS modules, locale, timezone | Resolve hostname lỗi, định dạng ngày/giờ sai | Cấp đủ runtime data/module tương ứng |
-| **CA certificates** | `ca-certificates` | HTTPS/TLS không xác thực được certificate | Chuẩn bị trust store thích hợp; không tắt xác thực TLS |
+| **libc** | `glibc`, `musl` | Missing ELF interpreter, wrong libc, `GLIBC_... not found` | Match base ABI family or build against target libc |
+| **C++ runtime** | `libstdc++.so.6`, `libgcc_s.so.1` | `cannot open shared object file`, `GLIBCXX_... not found` | Install matching runtime package and verify symbol versions |
+| **TLS/crypto** | `libssl.so.3`, `libcrypto.so.3` | Missing `.so`, mismatched major ABI | Match OpenSSL/package version and test TLS connections |
+| **Native extensions** | Python `.so`, Node `.node`, JNI `.so` | Runtime module import/load failure | Build/test extensions on matching target libc/CPU and runtime |
+| **Image/media libs** | `libjpeg`, `libpng`, `libvips` | File-processing features fail at runtime | Enumerate transitive dependencies; test real features |
+| **System DNS/locale** | NSS modules, locale, timezone | Hostname resolution fails, wrong date/time formatting | Supply required runtime data/modules |
+| **CA certificates** | `ca-certificates` | HTTPS/TLS fails certificate verification | Provision proper trust store; never disable TLS verification |
 
-**Package build và package runtime khác nhau.** Trong Debian, package phát triển thường có suffix `-dev` và chứa header/static/symlink phục vụ compiler; package runtime cung cấp thư viện cần khi thực thi. Ví dụ, build có thể cần `libssl-dev` còn runtime cần package chứa `libssl.so.3` phù hợp với distro. Tên package chính xác phải xác minh theo bản phân phối và phiên bản đang dùng.
+**Build packages and runtime packages differ.** In Debian, development packages typically carry a `-dev` suffix containing headers, static archives, and compiler symlinks; runtime packages provide the shared libraries needed at execution time. For instance, building may need `libssl-dev`, while runtime needs the distro package providing `libssl.so.3`. Verify exact package names for your distro and release.
 
-Đừng sao chép toàn bộ `/usr/lib` từ builder sang runtime chỉ để “cho chắc”. Việc này có thể kéo theo loader, libc, dependency và metadata không tương thích, làm image phình lớn và khiến cập nhật bảo mật khó kiểm soát.
+Never copy all of `/usr/lib` from builder to runtime "just to be safe." That can drag mismatched loaders, libc, dependencies, and metadata across, bloating the image and making security updates unmanageable.
 
-## 4. Lab 1 — Build C++ trên Debian và chạy trong runtime Debian tương thích
+## 4. Lab 1 — Building C++ on Debian and running on a compatible Debian runtime
 
-Lab dùng một chương trình C++ rất nhỏ để thấy rõ sự phụ thuộc `libstdc++` và glibc. Bạn cần Docker Engine hỗ trợ Linux container, mạng để tải image/package, và BuildKit/Buildx nếu dùng các lệnh `docker buildx`. Các file trong lab do bạn tự tạo trong một thư mục trống.
+This lab uses a tiny C++ program to make `libstdc++` and glibc dependencies clear. You need Docker Engine supporting Linux containers, network access to pull images/packages, and BuildKit/Buildx for `docker buildx` commands. Create the lab files yourself in an empty directory.
 
-### Bước 1. Tạo mã nguồn C++
+### Step 1. Create the C++ source code
 
-Thư mục:
+Directory:
 
 ```text
 abi-compat-lab/
@@ -127,7 +127,7 @@ abi-compat-lab/
 └── .dockerignore
 ```
 
-File `main.cpp`:
+`main.cpp`:
 
 ```cpp
 #include <iostream>
@@ -142,7 +142,7 @@ int main() {
 }
 ```
 
-File `.dockerignore`:
+`.dockerignore`:
 
 ```dockerignore
 .git
@@ -153,7 +153,7 @@ out/
 .env.*
 ```
 
-### Bước 2. Viết Dockerfile đa giai đoạn
+### Step 2. Write the multi-stage Dockerfile
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -186,25 +186,25 @@ COPY --from=build /out/app /usr/local/bin/app
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/app"]
 
-# Stage kiểm thử tùy chọn; không phải runtime image phát hành.
+# Optional verification stage; not the release runtime image.
 FROM runtime AS verify
 RUN /usr/local/bin/app
 ```
 
-**Vì sao chọn cùng Debian bookworm?**
+**Why pick the same Debian bookworm base?**
 
-- Stage `build` có `g++`, header, linker và công cụ kiểm tra.
-- Stage `runtime` sử dụng cùng **họ bản phát hành hệ điều hành** và chỉ cài `libstdc++6` cùng chứng chỉ CA cho ứng dụng thực tế cần HTTPS; runtime không cần compiler.
-- Dynamic loader và glibc do base runtime cung cấp thuộc hệ Debian bookworm. Điều này giảm rủi ro lệch ABI so với việc tùy tiện chuyển sang Alpine.
-- `COPY --from=build` chỉ mang executable, không mang cả toolchain.
-- `USER 65532:65532` chạy tiến trình bằng UID/GID không đặc quyền; chương trình minh họa chỉ ghi ra stdout, không cần ghi filesystem.
-- Stage `verify` **thực thi binary trên chính filesystem và package của runtime stage**. Nếu loader/thư viện thiếu, build target `verify` sẽ thất bại ngay tại lệnh `RUN`.
+- Stage `build` has `g++`, headers, linker, and inspection tools.
+- Stage `runtime` uses the same **OS release family** and installs only `libstdc++6` plus CA certificates for real apps needing HTTPS; runtime needs no compiler.
+- Dynamic loader and glibc come from the Debian bookworm base, reducing ABI drift compared to arbitrarily switching to Alpine.
+- `COPY --from=build` carries only the executable, not the toolchain.
+- `USER 65532:65532` runs the process as an unprivileged UID/GID; the demo prints to stdout without needing filesystem writes.
+- Stage `verify` **executes the binary on the exact filesystem and packages of the runtime stage**. If loader/libraries are missing, building target `verify` fails right at `RUN`.
 
-**Giới hạn:** cùng codename distro là điểm khởi đầu tốt nhưng **không phải chứng minh đủ** cho mọi native dependency. Nếu bạn cài thêm thư viện từ repository ngoài, dùng custom linker flags, plugin hoặc runtime asset riêng thì phải kiểm tra thêm.
+**Limitation:** matching the distro codename is a good start, yet **is not sufficient proof** for every native dependency. If you add libraries from external repositories, custom linker flags, plugins, or custom runtime assets, further checks are required.
 
-### Bước 3. Build runtime image và chạy thật
+### Step 3. Build the runtime image and run it
 
-Từ thư mục `abi-compat-lab`:
+From inside `abi-compat-lab`:
 
 ```bash
 docker buildx build --progress=plain --target runtime \
@@ -213,26 +213,26 @@ docker buildx build --progress=plain --target runtime \
 docker run --rm abi-lab:good
 ```
 
-Đầu ra của ứng dụng:
+Application output:
 
 ```text
 sum=6
 ```
 
-Lệnh build hiển thị kết quả `file`, `readelf` và `ldd` trong phần build stage. **Dòng chính xác phụ thuộc kiến trúc**: trên x86-64 Linux có thể có interpreter của glibc dành cho x86-64, còn ARM64 sẽ có đường dẫn khác.
+The build command prints `file`, `readelf`, and `ldd` outputs inside the build stage. **Exact lines depend on architecture**: x86-64 Linux uses the x86-64 glibc interpreter, whereas ARM64 uses a different path.
 
-### Bước 4. Thực thi stage xác minh
+### Step 4. Execute the verification stage
 
 ```bash
 docker buildx build --progress=plain --target verify \
   --load -t abi-lab:verified .
 ```
 
-Với cách viết này, `RUN /usr/local/bin/app` là phép kiểm tra **gắn vào quá trình build**. Nó phải khởi động binary trong stage bắt nguồn từ `runtime` và in `sum=6`. Một phép kiểm tra chỉ chạy executable ở build stage **không phát hiện** trường hợp final stage thiếu thư viện.
+With this setup, `RUN /usr/local/bin/app` is a **build-time check**. It must launch the binary inside a stage derived from `runtime` and print `sum=6`. A check running the executable only inside the build stage **misses** missing libraries in the final stage.
 
-**Không được bỏ kiểm tra runtime chỉ vì stage `build` chạy được `ldd /out/app`.** `ldd` trong builder kiểm tra **bộ thư viện ở builder**, chưa chứng minh runtime image có đủ chúng.
+**Never skip runtime checks just because `build` ran `ldd /out/app` successfully.** `ldd` inside the builder inspects **the builder's library set**, not proof that the runtime image has them.
 
-### Bước 5. Quan sát cấu hình image cuối
+### Step 5. Inspect final image configuration
 
 ```bash
 docker image inspect --format \
@@ -242,68 +242,68 @@ docker image inspect --format \
 docker image history abi-lab:good
 ```
 
-`docker image inspect` giúp xác định target OS/architecture và user. `docker image history` giúp kiểm tra nguồn gốc các layer của image cuối. Tuy nhiên, các lệnh này **không thay thế** việc kiểm tra ELF và chạy thử ứng dụng.
+`docker image inspect` identifies target OS/architecture and user. `docker image history` shows layer origins of the final image. Neither replaces ELF inspection and running the application.
 
-## 5. Đọc `file`, `readelf` và `ldd` chính xác
+## 5. Reading `file`, `readelf`, and `ldd` accurately
 
-### 5.1. `file`: dạng thực thi và CPU
+### 5.1. `file`: executable format and CPU
 
 ```bash
 file /out/app
 ```
 
-Output có thể mô tả:
+Output may look like:
 
 ```text
 ELF 64-bit LSB pie executable, x86-64, dynamically linked, ...
 ```
 
-Những thông tin cần đọc: `ELF`, 32/64 bit, kiến trúc, `dynamically linked`/`statically linked`. Kết quả có thể khác nếu build ARM64 hoặc compiler/linker chọn định dạng khác.
+Key fields to read: `ELF`, 32/64-bit, architecture, `dynamically linked`/`statically linked`. Output differs for ARM64 builds or other compiler/linker flags.
 
-### 5.2. `readelf -l`: đường dẫn ELF interpreter
+### 5.2. `readelf -l`: ELF interpreter path
 
 ```bash
 readelf -l /out/app | grep 'interpreter'
 ```
 
-Ví dụ một dòng có `Requesting program interpreter: /lib64/ld-linux-x86-64.so.2`. Đây là đường dẫn **kernel cần để khởi động binary động**, vì vậy phải đối chiếu với runtime image.
+For example, a line containing `Requesting program interpreter: /lib64/ld-linux-x86-64.so.2`. This is the path **the kernel needs to launch a dynamic binary**, so cross-check it against the runtime image.
 
-**Nếu không thấy `INTERP`**, binary có thể là static hoặc thuộc loại ELF khác; hãy xem toàn bộ `readelf -l` và `file` thay vì kết luận chỉ từ một lệnh `grep`.
+**If `INTERP` is absent**, the binary may be static or another ELF type; read full `readelf -l` and `file` outputs rather than concluding from a single `grep`.
 
-### 5.3. `readelf -d`: những thư viện trực tiếp cần liên kết
+### 5.3. `readelf -d`: direct shared library dependencies
 
 ```bash
 readelf -d /out/app | grep 'NEEDED'
 ```
 
-Ví dụ:
+Example:
 
 ```text
 Shared library: [libstdc++.so.6]
 Shared library: [libc.so.6]
 ```
 
-Danh sách thực tế có thể bao gồm thêm `libm.so.6`, `libgcc_s.so.1` tùy compiler, kiến trúc và linker. Đây là các **dependency trực tiếp** của binary, chưa nhất thiết liệt kê toàn bộ thư viện của dependency theo chuỗi.
+Actual output may also include `libm.so.6` or `libgcc_s.so.1` depending on compiler, architecture, and linker. These are **direct dependencies** of the binary, not necessarily the full transitive chain.
 
-### 5.4. `ldd`: cách thư viện được giải quyết trong một môi trường
+### 5.4. `ldd`: how libraries resolve in a given environment
 
 ```bash
 ldd /out/app
 ldd -v /out/app
 ```
 
-`ldd` hiển thị cách các library dependency được giải quyết trong **môi trường đang thực thi lệnh**. Nếu thấy `libexample.so.1 => not found`, môi trường đó chưa giải quyết được một dependency. `ldd -v` có thể bổ sung thông tin symbol version.
+`ldd` displays how library dependencies resolve in the **environment executing the command**. Seeing `libexample.so.1 => not found` means that environment lacks a required dependency. `ldd -v` adds symbol version details.
 
-**Lưu ý bảo mật:** chỉ sử dụng `ldd` trên binary **tin cậy** trong môi trường cô lập và được phép kiểm tra. Với binary chưa rõ nguồn gốc, ưu tiên cách phân tích tĩnh như `readelf -l`, `readelf -d`, `readelf --version-info` hoặc `objdump -p`, vì một số cơ chế hoặc triển khai của `ldd` có thể liên quan tới việc thực thi mã. Không chạy binary lạ trên host chỉ để điều tra thư viện.
+**Security note:** run `ldd` only on **trusted** binaries in an isolated, authorized environment. For binaries of unknown provenance, prefer static inspection such as `readelf -l`, `readelf -d`, `readelf --version-info`, or `objdump -p`, since some `ldd` mechanisms/implementations can involve code execution. Never execute untrusted binaries on the host just to inspect libraries.
 
-### 5.5. `objdump` và symbol versions
+### 5.5. `objdump` and symbol versions
 
 ```bash
 objdump -p /out/app | grep -E 'NEEDED|RPATH|RUNPATH'
 readelf --version-info /out/app
 ```
 
-Với một chương trình glibc hoặc C++ thường có các chuỗi version liên quan:
+A glibc or C++ program typically lists version tags such as:
 
 ```text
 GLIBC_2.xx
@@ -311,18 +311,18 @@ GLIBCXX_3.4.xx
 CXXABI_1.x
 ```
 
-Các chuỗi trên là **ví dụ định dạng**, không phải yêu cầu phiên bản cố định cho mọi build. Khi runtime báo `GLIBC_2.xx not found` hoặc `GLIBCXX_3.4.xx not found`, cần kiểm tra bản thư viện trong runtime có **xuất khẩu phiên bản symbol** mà chương trình yêu cầu hay không.
+These strings are **format placeholders**, not fixed version requirements for all builds. When runtime fails with `GLIBC_2.xx not found` or `GLIBCXX_3.4.xx not found`, check whether the runtime library **exports the symbol version** the binary demands.
 
-**Không dựa vào tên `libstdc++.so.6` để bảo đảm đủ version.** Hai bản khác nhau cùng có SONAME `libstdc++.so.6` nhưng không nhất thiết hỗ trợ cùng tập symbol `GLIBCXX_*`.
+**Do not rely on the filename `libstdc++.so.6` alone to guarantee version compatibility.** Different versions share the `libstdc++.so.6` SONAME without necessarily exporting the same `GLIBCXX_*` symbols.
 
-## 6. Lab 2 — Cố ý chuyển từ Debian/glibc sang Alpine/musl
+## 6. Lab 2 — Intentionally crossing from Debian/glibc to Alpine/musl
 
-Alpine Linux dùng **musl libc** thay cho glibc. Một binary liên kết động theo glibc, được build trong Debian, không tự chuyển thành binary dùng musl chỉ vì bạn copy sang Alpine. Đây là một ví dụ rõ ràng về **khác hệ ABI** giữa build và runtime.
+Alpine Linux uses **musl libc** rather than glibc. A glibc-dynamically-linked binary built on Debian does not become a musl binary simply by copying it to Alpine. This is a textbook example of an **ABI mismatch** between build and runtime.
 
-Trong **cùng Dockerfile Lab 1**, thêm một stage độc lập sau `verify`:
+In the **same Dockerfile from Lab 1**, append an independent stage after `verify`:
 
 ```dockerfile
-# Stage cố ý sai để học cách chẩn đoán.
+# Intentionally broken stage to practice diagnosis.
 FROM alpine:3.23 AS mismatched
 COPY --from=build /out/app /usr/local/bin/app
 ENTRYPOINT ["/usr/local/bin/app"]
@@ -337,46 +337,46 @@ docker buildx build --progress=plain --target mismatched \
 docker run --rm abi-lab:wrong-libc
 ```
 
-Build image có thể **thành công**, nhưng lệnh `docker run` được kỳ vọng **không khởi động được binary glibc** trong Alpine mặc định. Thông báo có thể giống `No such file or directory`, `not found` hoặc một lỗi loader khác, tùy platform và runtime. Đây là hành vi mong đợi của bài lab, không phải Docker đã xóa file.
+The image build **succeeds**, yet `docker run` is expected to **fail launching the glibc binary** inside default Alpine. The error resembles `No such file or directory`, `not found`, or another loader error depending on platform and runtime. This is expected lab behavior, not Docker deleting the file.
 
-Để chứng minh binary thực sự có mặt:
+Prove the binary is genuinely present:
 
 ```bash
 docker run --rm --entrypoint /bin/sh abi-lab:wrong-libc \
   -c 'ls -l /usr/local/bin/app'
 ```
 
-Lệnh trên dùng shell của Alpine để **chỉ kiểm tra sự hiện diện của file**, không cần chạy binary C++. Bạn có thể thấy file vẫn tồn tại và có quyền thực thi.
+This uses Alpine's shell **strictly to check file presence**, without running the C++ binary. You will see the file exists and has execute permissions.
 
-### Nguyên nhân gốc
+### Root cause
 
 ```text
 Build (Debian/glibc):
   /usr/local/bin/app
-    PT_INTERP -> loader glibc
+    PT_INTERP -> glibc loader
     DT_NEEDED -> libc.so.6, libstdc++.so.6, ...
 
 Runtime (Alpine/musl):
-  /usr/local/bin/app    [đã COPY thành công]
-  loader glibc          [không mặc định có]
-  các .so glibc         [không mặc định có]
+  /usr/local/bin/app    [COPIED successfully]
+  glibc loader          [absent by default]
+  glibc .so files       [absent by default]
 ```
 
-Đây là trường hợp **đóng gói artifact không khớp runtime ABI**, không phải lỗi build cache, thiếu cờ `--platform` hay lỗi permission thông thường.
+This is a case of **packaging an artifact mismatched to the runtime ABI**, not a build cache bug, missing `--platform` flag, or ordinary permission error.
 
-### Ba hướng sửa có cơ sở
+### Three principled fixes
 
-| Hướng | Khi nào phù hợp | Điều phải kiểm chứng |
+| Approach | When appropriate | What to verify |
 | --- | --- | --- |
-| **Giữ runtime Debian cùng họ với builder** | Binary đã build cho glibc, cần độ tương thích cao | Đủ package runtime, version symbol, CA/NSS và chạy thật |
-| **Build bằng Alpine toolchain cho musl** | Chủ đích dùng Alpine runtime | Tất cả native dependency tương thích musl, test runtime |
-| **Dùng artifact static phù hợp** | Ứng dụng/toolchain hỗ trợ static linking đáng tin cậy | Thực sự không phụ thuộc shared lib cần copy, đúng CPU và runtime data |
+| **Keep runtime on the same Debian family as builder** | Binary built for glibc, needing high compatibility | Sufficient runtime packages, symbol versions, CA/NSS, and real run |
+| **Build with an Alpine toolchain targeting musl** | Intentionally targeting Alpine runtime | All native dependencies compatible with musl, runtime tests |
+| **Use a properly built static artifact** | App/toolchain supports reliable static linking | Truly zero missing shared libs, matching CPU and runtime data |
 
-Không nên mặc định khắc phục bằng cách copy `libc.so.6` và loader từ Debian sang Alpine hoặc đặt symlink giả cho tên `.so`. Một sự “vá” khiến lỗi đầu tiên biến mất có thể dẫn tới xung đột symbol, NSS, DNS, TLS hoặc ABI về sau.
+Do not default to copying `libc.so.6` and the loader from Debian onto Alpine or adding fake `.so` symlinks. Patching over the first error can trigger symbol, NSS, DNS, TLS, or ABI breakages later.
 
-### Ví dụ build C++ trực tiếp trên Alpine
+### Example building C++ directly on Alpine
 
-Nếu muốn chạy trên Alpine, nên tạo **một build stage Alpine tương thích**:
+To run on Alpine, create a **compatible Alpine build stage**:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -394,112 +394,112 @@ USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/app"]
 ```
 
-Ghi mẫu vào **Dockerfile riêng** hoặc đặt trong Dockerfile của lab với tên stage không xung đột, rồi build `--target musl-runtime`. Với cấu hình này, compiler và runtime cùng sử dụng hệ libc của Alpine/musl, giảm lỗi do khác ABI.
+Put this in a **separate Dockerfile** or add it to the lab Dockerfile under non-conflicting stage names, then build `--target musl-runtime`. Here, both compiler and runtime share Alpine/musl libc, avoiding cross-ABI issues.
 
-**Chú ý:** `g++` vẫn cần libstdc++ và những dependency tương ứng; `apk add libstdc++` trong runtime xử lý một phần phổ biến của C++ dynamic linking, không bảo đảm mọi chương trình C++ tùy ý đều đủ dependency.
+**Note:** `g++` still needs libstdc++ and matching dependencies; `apk add libstdc++` in runtime covers common C++ dynamic linking, yet does not guarantee every arbitrary C++ program has all dependencies.
 
-## 7. Phiên bản glibc, GLIBCXX và CXXABI: cùng tên thư viện chưa đủ
+## 7. glibc, GLIBCXX, and CXXABI versions: matching library names is not enough
 
-Khác biệt không chỉ giữa Debian và Alpine. **Hai image đều dùng glibc** nhưng có thể chứa các phiên bản glibc và libstdc++ khác nhau.
+Differences are not only between Debian and Alpine. **Two glibc images** can still ship different versions of glibc and libstdc++.
 
-Ví dụ:
+For example:
 
-- Build stage dùng distro/compiler mới, binary phụ thuộc một symbol `GLIBC_2.xx` chỉ có ở glibc mới.
-- Runtime stage dùng distro cũ hơn, có `libc.so.6` nhưng chưa cung cấp version symbol đó.
-- Dynamic loader tìm đúng file `libc.so.6`, nhưng từ chối tải vì **không thỏa mãn yêu cầu phiên bản**.
+- Build stage uses a newer distro/compiler; binary depends on a `GLIBC_2.xx` symbol available only in newer glibc.
+- Runtime stage uses an older distro that has `libc.so.6` yet lacks that symbol version.
+- The dynamic loader locates `libc.so.6` yet refuses to load it because **version requirements fail**.
 
-Thông báo thường có dạng:
+The message typically looks like:
 
 ```text
 /usr/local/bin/app: /lib/.../libc.so.6:
 version 'GLIBC_2.xx' not found (required by /usr/local/bin/app)
 ```
 
-Tương tự, với C++:
+Similarly for C++:
 
 ```text
 version 'GLIBCXX_3.4.xx' not found
 version 'CXXABI_1.x' not found
 ```
 
-Đây là **placeholder mô tả kiểu lỗi**, không phải yêu cầu phải có chính xác những phiên bản đó trong tất cả distro.
+These are **error-format placeholders**, not specific version numbers required in every distro.
 
-### Quy trình kiểm tra phiên bản
+### Version-checking workflow
 
-Trong build stage hoặc debug image có `binutils`:
+In the build stage or a debug image with `binutils`:
 
 ```bash
 readelf --version-info /out/app
 objdump -T /out/app | grep -E 'GLIBC_|GLIBCXX_|CXXABI_'
 ```
 
-Đối chiếu runtime library **trên chính image đích** bằng các công cụ và package phù hợp:
+Compare against runtime libraries **inside the target image itself** using appropriate tools and packages:
 
 ```bash
-# Với runtime Debian có shell và các lệnh hệ thống tương ứng:
+# On a Debian runtime containing a shell and matching system tools:
 getconf GNU_LIBC_VERSION
 
-# Xem package đã cài nếu image có dpkg:
+# Inspect installed packages if the image includes dpkg:
 dpkg-query -W libc6 libstdc++6
 ```
 
-`getconf`/`dpkg-query` không nhất thiết tồn tại trong distroless, scratch hoặc image tối giản. Kiểm tra bằng **debug stage có cùng base runtime** hoặc SBOM/package metadata đáng tin cậy, rồi vẫn chạy smoke test trong image đích.
+`getconf`/`dpkg-query` may not exist in distroless, scratch, or minimal images. Check using a **debug stage sharing the exact runtime base** or trusted SBOM/package metadata, and still run smoke tests in the target image.
 
-Không nên xác minh tương thích bằng việc chỉ so sánh **số phiên bản package**. Cần xem ABI/symbol và kiểm thử những tính năng của ứng dụng thực sự sử dụng dependency.
+Do not verify compatibility solely by comparing **package version numbers**. Check ABI/symbols and test application features that actually use those dependencies.
 
-### Chiến lược builder/runtime hợp lý
+### Sensible builder/runtime pairings
 
-| Builder | Runtime | Rủi ro tổng quan | Khuyến nghị |
+| Builder | Runtime | Overall risk | Recommendation |
 | --- | --- | --- | --- |
-| Debian bookworm | Debian bookworm-slim | Thường thấp nếu cùng nguồn package/ABI | Bắt đầu từ cặp tương đồng; cài runtime deps rõ ràng |
-| Ubuntu 24.04 | Ubuntu 24.04 minimal | Thường thấp nếu package tương ứng | Kiểm tra package/runtime symbols và smoke test |
-| Debian mới hơn | Debian cũ hơn | Có thể thiếu symbol `GLIBC_*`, `GLIBCXX_*` | Tránh giả định tương thích ngược; build cho baseline runtime mong muốn |
-| Debian/glibc | Alpine/musl | Khác họ libc/loader | Build lại cho musl hoặc đổi runtime sang glibc |
-| Alpine/musl | Debian/glibc | Binary/loader musl không được cung cấp sẵn | Đừng trộn; dùng cặp cùng ABI |
-| Builder AMD64 | Runtime ARM64 | Sai architecture nếu artifact không cross-compile | Chỉ định đúng target platform, xác minh binary, chạy test nền tảng đích |
+| Debian bookworm | Debian bookworm-slim | Typically low with matching package/ABI source | Start from matched pairs; install runtime deps explicitly |
+| Ubuntu 24.04 | Ubuntu 24.04 minimal | Typically low with matching packages | Verify runtime packages/symbols and smoke test |
+| Newer Debian | Older Debian | May miss `GLIBC_*`, `GLIBCXX_*` symbols | Avoid assuming backward compatibility; build on target baseline |
+| Debian/glibc | Alpine/musl | Different libc family/loader | Rebuild for musl or switch runtime to glibc |
+| Alpine/musl | Debian/glibc | Musl binary/loader unavailable by default | Do not mix; pair matching ABIs |
+| AMD64 builder | ARM64 runtime | Wrong architecture without cross-compilation | Target exact platform, verify binary, test on target |
 
-**Không có quy tắc “builder cũ luôn chạy trên runtime mới” cho mọi package.** Dù glibc có các cam kết tương thích ABI, native dependency có thể còn phụ thuộc thư viện khác, đường dẫn loader, tính năng CPU, kernel hoặc dữ liệu môi trường.
+**There is no universal "older builder always runs on newer runtime" guarantee for every package.** While glibc maintains strong ABI compatibility guarantees, native dependencies can still rely on other libraries, loader paths, CPU instructions, kernel features, or environment data.
 
-## 8. Thư viện tải động lúc chạy: lỗ hổng của phép kiểm tra `ldd` đơn giản
+## 8. Dynamically loaded libraries at runtime: the blind spot of simple `ldd` checks
 
-Một số dependency chỉ được yêu cầu **khi ứng dụng đi vào một nhánh chức năng cụ thể**, ví dụ:
+Some dependencies are requested only **when the application enters a specific code path**, such as:
 
-- Python import một native extension `.so`.
-- Node.js nạp một addon `.node`.
-- JVM dùng JNI để gọi thư viện native.
-- Ứng dụng tải plugin bằng `dlopen` hoặc FFI.
-- Một thư viện C++ tải bộ mã hóa ảnh, codec hoặc crypto engine theo cấu hình.
+- Python importing a native `.so` extension.
+- Node.js loading a `.node` addon.
+- JVM invoking native libraries via JNI.
+- Applications loading plugins via `dlopen` or FFI.
+- A C++ library loading image encoders, codecs, or crypto engines based on config.
 
-Các module này có thể **không nằm trong `DT_NEEDED` của executable chính**. Vì vậy:
+These modules may **not appear in `DT_NEEDED` of the main executable**. Hence:
 
 ```text
-ldd /usr/local/bin/app            -> tất cả đều giải quyết được
-ứng dụng chạy endpoint /healthz   -> thành công
-ứng dụng xử lý upload ảnh         -> lỗi thiếu libvips.so / plugin
+ldd /usr/local/bin/app            -> everything resolves
+app serves /healthz endpoint      -> succeeds
+app processes image upload        -> fails missing libvips.so / plugin
 ```
 
-Điều này không mâu thuẫn: phép kiểm tra `ldd` ban đầu chỉ theo dependency từ đối tượng được kiểm tra. Khi một module được tải muộn, loader giải quyết những dependency riêng của module đó.
+There is no contradiction: the initial `ldd` check traced only dependencies of the executable inspected. When a module loads lazily, the loader resolves that module's own dependencies at that time.
 
-### Cách kiểm tra có hệ thống
+### Systematic verification
 
-1. **Liệt kê executable và native module:** `*.so`, `*.node`, `*.pyd` (cho Windows) và plugin được cấu hình.
-2. **Kiểm tra `DT_NEEDED` của từng ELF quan trọng** trong build/debug stage:
+1. **List executables and native modules:** `*.so`, `*.node`, `*.pyd` (for Windows), and configured plugins.
+2. **Check `DT_NEEDED` on every key ELF** in the build/debug stage:
 
    ```bash
    readelf -d /path/to/native/module.so | grep NEEDED
    ```
 
-3. **Chạy kiểm thử thực tế trên runtime image**, kích hoạt tính năng cần module ấy.
-4. Nếu cần chẩn đoán loader glibc, dùng `LD_DEBUG=libs,versions` trong môi trường debug **được kiểm soát** để biết loader tìm library/symbol ra sao. Đầu ra có thể dài hoặc lộ tên đường dẫn; không bật tràn lan trên production.
-5. Đối chiếu SBOM, phiên bản package và log của ứng dụng để bảo đảm dependency native không bị loại khỏi final stage.
+3. **Run real tests in the runtime image**, exercising features that trigger those modules.
+4. To diagnose the glibc loader, use `LD_DEBUG=libs,versions` in a **controlled** debug environment to observe how the loader locates libraries and symbols. Output can be verbose and reveal paths; never enable broadly in production.
+5. Cross-check SBOMs, package versions, and app logs to ensure native dependencies were not stripped from the final stage.
 
-Với native addon, **cùng thư viện nhưng khác CPU hoặc libc cũng không dùng chung artifact được**. Không copy `node_modules` hoặc Python virtualenv có extension build trên một nền tảng sang image của nền tảng khác khi chưa xác minh tính tương thích.
+For native addons, **same library yet different CPU or libc cannot share artifacts**. Never copy `node_modules` or a Python virtualenv containing extensions built on one platform into an image of another platform without verifying compatibility.
 
-## 9. Go, Rust, Node.js, Python và Java: những trường hợp hay gặp
+## 9. Go, Rust, Node.js, Python, and Java: common cases
 
-### 9.1. Go: `CGO_ENABLED=0` không phải “chạy được mọi nơi”
+### 9.1. Go: `CGO_ENABLED=0` does not mean "runs anywhere"
 
-Một chương trình Go thuần có thể build với:
+A pure-Go program can build with:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -516,51 +516,51 @@ COPY --from=build /out/app /app
 ENTRYPOINT ["/app"]
 ```
 
-Trong một số dự án Go thuần, cấu hình này tạo binary không cần dynamic C library của image đích. Nhưng **`CGO_ENABLED=0` không làm mọi chương trình tương thích với mọi OS/CPU**, không cung cấp CA certificates, dữ liệu timezone, tài nguyên web hoặc mọi file runtime mà ứng dụng cần. Cũng không nên khẳng định binary hoàn toàn static nếu chưa xem `file` và `readelf`.
+In some pure-Go projects, this produces a binary needing no C dynamic libraries in the target image. Still, **`CGO_ENABLED=0` does not make every program compatible across all OS/CPUs**, nor does it supply CA certificates, timezone data, web assets, or runtime files needed by the app. Also never declare a binary fully static without checking `file` and `readelf`.
 
-Nếu Go dùng **CGO**, build stage có thể liên kết với glibc/musl và thư viện native; lúc đó phải kiểm tra theo cùng quy trình như C/C++.
+When Go uses **CGO**, the build stage can link against glibc/musl and native libraries; verify it using the same workflow as C/C++.
 
-### 9.2. Rust: target GNU và target musl khác nhau
+### 9.2. Rust: GNU and musl targets differ
 
-Rust trên Linux có thể dùng các target như `x86_64-unknown-linux-gnu` và `x86_64-unknown-linux-musl`. Hai binary có thể cùng chạy trên x86-64 nhưng **khác libc/ABI và chiến lược liên kết**. Không chuyển một binary GNU dynamic sang Alpine mặc định rồi giả định nó sẽ chạy.
+Rust on Linux supports targets such as `x86_64-unknown-linux-gnu` and `x86_64-unknown-linux-musl`. Two binaries may both run on x86-64 yet **differ in libc/ABI and linking strategy**. Never drop a dynamic GNU binary into default Alpine expecting it to run.
 
-Khi cần runtime scratch/distroless tối giản, cần kiểm tra target, dependency native, `file`, `readelf` và khả năng chạy thật. Nếu dùng crate liên kết OpenSSL hoặc C library, bài toán ABI vẫn còn.
+When targeting minimal scratch/distroless runtimes, inspect the target triple, native dependencies, `file`, `readelf`, and real execution. If crates link OpenSSL or C libraries, ABI compatibility remains in play.
 
-### 9.3. Node.js: addon native và bản phân phối base image
+### 9.3. Node.js: native addons and base image distros
 
-Một Dockerfile có build stage `node:24-bookworm` và runtime stage `node:24-alpine` có thể khiến một số `node_modules` chứa binary native không tương thích vì **glibc/musl khác nhau**. Không dùng câu “cùng Node 24 là an toàn” để đánh giá.
+A Dockerfile pairing a `node:24-bookworm` build stage with a `node:24-alpine` runtime stage can break `node_modules` containing native binaries due to **glibc/musl differences**. Never assume "same Node 24 is safe."
 
-Mẫu phù hợp hơn là dùng **cùng họ Debian** giữa build và runtime, ví dụ `node:24-bookworm` và `node:24-bookworm-slim`, hoặc cài lại production dependency **trong một stage cùng họ ABI với runtime**. Sau đó kiểm thử những route thực sự sử dụng addon native.
+A safer pattern is matching the **same Debian family** across build and runtime—e.g., `node:24-bookworm` and `node:24-bookworm-slim`—or reinstalling production dependencies **inside a stage sharing the runtime's ABI family**. Then test routes that actually exercise native addons.
 
-### 9.4. Python: wheels và extension `.so`
+### 9.4. Python: wheels and `.so` extensions
 
-Python package có thể chứa wheel native nhắm tới **manylinux** (glibc) hoặc **musllinux** (musl), kiến trúc CPU và ABI Python tương ứng. Copy virtualenv từ Python Debian sang Alpine không bảo đảm import thành công; ngoài libc, còn có thể lệch Python ABI và đường dẫn môi trường ảo.
+Python packages can ship native wheels targeting **manylinux** (glibc) or **musllinux** (musl), specific CPU architectures, and Python ABIs. Copying a virtualenv from Debian Python onto Alpine does not guarantee clean imports; beyond libc, Python ABI and virtualenv paths can diverge.
 
-Lựa chọn thông thường: dùng builder/runtime cùng họ distro, cài package phù hợp target runtime, kiểm tra import extension và những tính năng cần dependency native bằng test trong image cuối.
+The standard choice: match builder/runtime distro families, install packages for the target runtime, and verify extension imports and native-dependent features via tests in the final image.
 
-### 9.5. Java: JAR di động không có nghĩa mọi dependency đều di động
+### 9.5. Java: portable JARs do not make all dependencies portable
 
-JAR bytecode có thể chạy trên nhiều nền tảng có JVM tương thích, nhưng nếu ứng dụng dùng JNI, driver native, font, audio/video codec hoặc SSL provider native, **thư viện hệ thống của runtime image** vẫn quan trọng. Bản `jre` tối giản có thể thiếu package mà chương trình Java thực tế cần. Với `jlink`, cần lựa chọn đúng module Java, nhưng việc đó không loại bỏ dependency native của JVM/ứng dụng.
+JAR bytecode runs across platforms with compatible JVMs, yet if the app uses JNI, native drivers, fonts, audio/video codecs, or native SSL providers, **runtime image system libraries** still matter. Minimal `jre` variants can lack packages a real Java app needs. With `jlink`, include required Java modules, bearing in mind that `jlink` does not remove native JVM/application dependencies.
 
-## 10. Image tối giản, distroless và scratch: kiểm tra mà không cài shell vào production
+## 10. Minimal images, distroless, and scratch: verifying without installing a shell in production
 
-Image tối giản giúp giảm kích thước và bề mặt phần mềm, nhưng việc thiếu shell hoặc tool không chứng minh image có lỗi. **Distroless** và `scratch` có thể **không chứa `sh`, `bash`, `ldd`, `readelf`, `curl` hay package manager**.
+Minimal images cut down size and software surface, and lacking a shell or tools does not indicate a broken image. **Distroless** and `scratch` typically **lack `sh`, `bash`, `ldd`, `readelf`, `curl`, and package managers**.
 
-| Runtime base | Ưu điểm | Rủi ro cần xử lý |
+| Runtime base | Advantages | Risks to manage |
 | --- | --- | --- |
-| Debian/Ubuntu slim | Dễ cài runtime package, tương thích với toolchain cùng họ | Vẫn cần cập nhật lỗ hổng và quản lý package |
-| Alpine | Nhỏ, dùng musl | Không tương thích mặc định với glibc-linked binary |
-| Distroless glibc-based | Giảm công cụ không cần cho runtime | Khó debug bên trong, phải chọn đúng biến thể có C/C++ runtime |
-| `scratch` | Không mang userspace mặc định | Binary động thường không chạy nếu thiếu loader/.so; thiếu CA/NSS/timezone khi cần |
+| Debian/Ubuntu slim | Easy to install runtime packages, compatible with matching toolchains | Still requires vulnerability patching and package tracking |
+| Alpine | Small, uses musl | Incompatible by default with glibc-linked binaries |
+| Distroless glibc-based | Strips unneeded runtime utilities | Harder to debug inside; must pick variant with C/C++ runtime |
+| `scratch` | No default userspace | Dynamic binaries fail without loader/.so; lacks CA/NSS/timezone unless added |
 
-**Không dùng `FROM scratch` chỉ vì đã viết `COPY --from=build /out/app /app`.** Với binary động, scratch không tự có loader, libc và các package runtime. Muốn dùng scratch, cần một binary/thư viện và tập dữ liệu runtime được thiết kế phù hợp, hoặc chuyển sang image tối giản có runtime ABI cần thiết.
+**Do not use `FROM scratch` merely because you wrote `COPY --from=build /out/app /app`.** For dynamic binaries, `scratch` provides no loader, libc, or runtime packages. Using `scratch` requires binaries/libraries and runtime data engineered for it, or picking a minimal image that includes the required runtime ABI.
 
-### Mẫu image distroless C++ khi cần
+### Distroless C++ image pattern when needed
 
-Một khả năng là dùng **base distroless dành cho C/C++** cùng thế hệ Debian với builder, chẳng hạn biến thể Debian 12 hỗ trợ C++ runtime:
+One option is a **C/C++ distroless base** from the same Debian generation as the builder, such as the Debian 12 variant supporting the C++ runtime:
 
 ```dockerfile
-# Gợi ý cấu trúc: cần xác minh tag, digest, CPU và dependency thực tế.
+# Structural suggestion: verify tags, digests, CPU, and real dependencies.
 FROM debian:bookworm-slim AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends g++ \
@@ -574,33 +574,33 @@ COPY --from=build /out-app /app
 ENTRYPOINT ["/app"]
 ```
 
-Đây là **một lựa chọn cần kiểm chứng**, không phải đảm bảo mọi binary C++ đều chạy. Cần xem distroless image có các version `libstdc++`/glibc, CA và các dependency khác ứng dụng cần. Hãy ghim digest và kiểm tra chính sách hỗ trợ phiên bản theo tổ chức.
+This is an **option to validate**, not a guarantee for every C++ binary. Check that the distroless image carries the `libstdc++`/glibc versions, CAs, and other dependencies your app requires. Pin digests and verify version support policies per organization standards.
 
-### Debug khi image không có shell
+### Debugging without a shell in the image
 
-Nếu `docker exec CONTAINER sh` báo không tìm thấy shell, **không nên sửa image production bằng cách cài shell chỉ để debug**. Các cách thay thế:
+If `docker exec CONTAINER sh` reports no shell found, **never modify the production image to install a shell solely for debugging**. Alternatives:
 
-- Build một **debug/test stage** có cùng runtime base hoặc bộ package tương thích, kèm `readelf`/`file`/`ldd` phù hợp.
-- Dùng `docker image inspect`, `docker logs`, `docker cp` khi thích hợp, để xem metadata/log và lấy file phục vụ điều tra.
-- Chạy smoke test trên final image qua chính `ENTRYPOINT`; không cần shell.
-- Dùng debugger hoặc biến thể image `debug` được nhà cung cấp hỗ trợ **trong môi trường kiểm thử**, kiểm tra tag tương ứng trước khi dùng.
-- Trên Kubernetes, có thể dùng công cụ debug được nền tảng hỗ trợ, nhưng không mặc định công cụ đó nhìn thấy toàn bộ filesystem/dependency trong container gốc.
+- Build a **debug/test stage** sharing the runtime base or matching packages, plus `readelf`/`file`/`ldd`.
+- Use `docker image inspect`, `docker logs`, and `docker cp` where appropriate to inspect metadata/logs and extract files for investigation.
+- Run smoke tests on the final image through its actual `ENTRYPOINT`; no shell needed.
+- Use debuggers or vendor-supplied `debug` image variants **in test environments**, checking exact tags first.
+- On Kubernetes, use platform-supported debug tooling, keeping in mind such tools may not automatically mirror the target container's filesystem/dependencies.
 
-**Cảnh báo:** `ldd` chạy trong một debug image khác distro có thể đang dùng loader/thư viện của debug image, không phải runtime image thật. Phân tích tĩnh binary và kiểm tra **final runtime image** vẫn là hai bước cần có.
+**Warning:** running `ldd` inside a debug image from a different distro can resolve against the debug image's loader/libraries rather than the real runtime image. Static binary analysis and testing **the final runtime image** are both necessary.
 
-## 11. Kiểm tra platform khi multi-stage build chạy trên nhiều CPU
+## 11. Checking platforms when multi-stage builds target multiple CPUs
 
-Sự tương thích thư viện còn phụ thuộc kiến trúc:
+Library compatibility also depends on CPU architecture:
 
 ```text
-linux/amd64   -> ELF x86-64, loader và .so x86-64
-linux/arm64   -> ELF AArch64, loader và .so AArch64
-linux/arm/v7  -> ELF ARM 32-bit, không phải arm64
+linux/amd64   -> x86-64 ELF, x86-64 loader and .so libs
+linux/arm64   -> AArch64 ELF, AArch64 loader and .so libs
+linux/arm/v7  -> 32-bit ARM ELF, not arm64
 ```
 
-Nếu CI trên runner AMD64 build rồi copy binary đó vào image đánh dấu `linux/arm64`, Docker có thể chọn đúng manifest ARM64 nhưng binary vẫn sai kiến trúc, gây `exec format error`.
+If CI on an AMD64 runner builds a binary and copies it into an image tagged `linux/arm64`, Docker may assemble a valid ARM64 manifest while the binary remains the wrong architecture, triggering `exec format error`.
 
-Một mẫu Dockerfile Go cross-compile có:
+A Go cross-compilation Dockerfile pattern includes:
 
 ```dockerfile
 FROM --platform=$BUILDPLATFORM golang:1.25 AS build
@@ -609,20 +609,20 @@ ARG TARGETARCH
 RUN echo "target=$TARGETOS/$TARGETARCH"
 ```
 
-`BUILDPLATFORM` xác định môi trường chạy compiler, còn `TARGETOS`/`TARGETARCH` xác định output cần tạo. Với C/C++ hoặc Rust có native dependency, cross-compile đòi hỏi toolchain/sysroot và thư viện **đúng target**, không chỉ thay biến môi trường.
+`BUILDPLATFORM` sets where the compiler runs; `TARGETOS`/`TARGETARCH` specify the requested output. For C/C++ or Rust with native dependencies, cross-compiling requires a **target-appropriate** cross-toolchain/sysroot and libraries, not just flipping environment variables.
 
-### Quy trình kiểm tra với Buildx
+### Verification workflow with Buildx
 
 ```bash
 docker buildx ls
 docker buildx inspect
 
-# Khi builder hỗ trợ platform đã chọn:
+# When the builder supports the chosen platform:
 docker buildx build --platform linux/amd64 \
   --target runtime --load -t abi-lab:amd64 .
 ```
 
-Kiểm tra trong build stage:
+Inspect in the build stage:
 
 ```bash
 file /out/app
@@ -631,22 +631,22 @@ readelf -l /out/app
 readelf -d /out/app
 ```
 
-Ở `readelf -h`, trường `Machine` giúp xác định kiến trúc ELF. Ở `file`, kiểm tra định dạng/kiến trúc/loại liên kết; ở `readelf -l/-d`, kiểm tra loader và dependency.
+In `readelf -h`, the `Machine` field identifies the ELF architecture. With `file`, check format/architecture/linking type; with `readelf -l/-d`, check loader and dependencies.
 
-Muốn chứng minh bản `linux/arm64` chạy ổn, tốt nhất **chạy test trên node ARM64 thật** hoặc môi trường emulation được cấu hình đúng; một build thành công dưới cross-compiler không đủ chứng minh hành vi runtime.
+To prove `linux/arm64` runs cleanly, ideally **run tests on a real ARM64 node** or properly configured emulation; a passing cross-compile alone does not verify runtime behavior.
 
-## 12. Đưa compatibility check vào Dockerfile và CI
+## 12. Building compatibility checks into Dockerfiles and CI
 
-### 12.1. Build target riêng để kiểm tra runtime
+### 12.1. Building a dedicated target to verify runtime
 
-Mẫu ở Lab 1 đã có stage:
+Lab 1 included this stage:
 
 ```dockerfile
 FROM runtime AS verify
 RUN /usr/local/bin/app
 ```
 
-Có thể gọi stage đó trước khi publish image:
+You can invoke it prior to publishing:
 
 ```bash
 docker buildx build --progress=plain --target verify .
@@ -655,68 +655,68 @@ docker buildx build --progress=plain --target runtime \
 docker run --rm abi-lab:good
 ```
 
-Lệnh đầu chỉ xây target `verify`; nếu binary thất bại khi khởi động trong runtime filesystem, bước build này sẽ báo lỗi. Với runtime thực tế không có shell, hãy dùng **exec form** của `RUN` (theo Dockerfile frontend hỗ trợ) hoặc tổ chức một stage test tương thích để không phụ thuộc `/bin/sh` của final image.
+The first command builds only `verify`; if the binary fails to launch inside the runtime filesystem, this step fails the build. For runtimes without a shell, use **exec form** of `RUN` (as supported by the Dockerfile frontend) or structure a compatible test stage avoiding `/bin/sh` in the final image.
 
-Trong ví dụ Lab 1, runtime là Debian slim nên chạy lệnh shell-form `RUN` vẫn dùng được. Nếu đổi sang distroless mà giữ `RUN /usr/local/bin/app`, build stage verify **có thể thất bại vì thiếu `/bin/sh`**, dù binary tự chạy được. Lúc đó dùng cú pháp:
+In Lab 1, runtime was Debian slim, so shell-form `RUN` worked. Switching to distroless while keeping `RUN /usr/local/bin/app` causes `verify` **to fail due to missing `/bin/sh`**, even if the binary runs fine. Use exec form instead:
 
 ```dockerfile
 FROM runtime AS verify
 RUN ["/usr/local/bin/app"]
 ```
 
-Lệnh `RUN` exec form gọi trực tiếp binary, không yêu cầu shell; bản thân chương trình vẫn phải có khả năng thực thi khi build stage verify chạy.
+Exec-form `RUN` invokes the binary directly without a shell; the binary itself must still be executable and runnable during the `verify` build step.
 
-### 12.2. Kiểm tra tập dependency trên builder rồi chạy thật trên runtime
+### 12.2. Inspecting dependencies on the builder plus running inside runtime
 
-Pipeline hợp lý cần **cả hai**:
+A sound pipeline needs **both**:
 
-| Loại kiểm tra | Nơi thực hiện | Bắt được lỗi nào? | Không bắt được gì nếu đứng riêng? |
+| Check type | Where executed | What it catches | What it misses alone |
 | --- | --- | --- | --- |
-| `file`, `readelf`, `objdump` | Build/debug stage | ELF, CPU, interpreter, NEEDED, version requirements | Chưa chứng minh runtime có thư viện cần thiết |
-| `ldd` trên binary tin cậy | Môi trường có loader và libs tương ứng | Cách giải quyết thư viện trong môi trường đó | Không đủ cho plugin tải muộn và runtime khác |
-| Smoke test trên runtime stage | Image cuối và đúng platform | Thiếu loader/.so, lỗi start-up | Không chứng minh mọi nhánh tính năng đều chạy được |
-| Integration test chức năng | Runtime image + dependencies thật/giả lập | Native plugin, TLS, DNS, database client | Không bao phủ hết hành vi nếu bộ test còn thiếu |
-| SBOM/vulnerability scan | Artifact đã phát hành, từng platform | Package đang có và lỗ hổng đã biết | Không bảo đảm ABI hoặc chức năng chạy đúng |
+| `file`, `readelf`, `objdump` | Build/debug stage | ELF format, CPU, interpreter, NEEDED, version requirements | Does not prove runtime has required libraries |
+| `ldd` on trusted binary | Environment with matching loader and libs | How libraries resolve in that environment | Misses lazy-loaded plugins and differing runtimes |
+| Smoke test on runtime stage | Final image on target platform | Missing loader/.so, startup crashes | Does not prove all feature branches work |
+| Functional integration tests | Runtime image + real/mocked dependencies | Native plugins, TLS, DNS, database clients | Uncovered branches if test suite is incomplete |
+| SBOM/vulnerability scan | Released artifact, per platform | Present packages and known CVEs | Does not ensure ABI compatibility or functional correctness |
 
-### 12.3. Ví dụ quy trình CI tối thiểu
+### 12.3. Minimal CI workflow example
 
 ```bash
-# 1) Build và kiểm tra chính filesystem runtime:
+# 1) Build and verify against the runtime filesystem itself:
 docker buildx build --progress=plain --target verify .
 
-# 2) Build image cần phát hành:
+# 2) Build the candidate release image:
 docker buildx build --progress=plain --target runtime \
   --load -t abi-lab:candidate .
 
-# 3) Smoke test container thực:
+# 3) Smoke test the real container:
 docker run --rm abi-lab:candidate
 
-# 4) Chỉ sau khi pass mới tag/push theo quy trình phát hành.
+# 4) Only after passing, tag/push per release policy.
 ```
 
-Trong môi trường build đa nền tảng, bước kiểm thử phải được chạy trên platform tương ứng; runner không có QEMU/native CPU thích hợp có thể không thực hiện được `RUN` của target. Khi đó cần tổ chức matrix runner hoặc phân tách build và kiểm thử trên node đích.
+In multi-platform build environments, verification steps must run on matching platforms; runners lacking QEMU/native CPU support may be unable to execute target `RUN` steps. Use matrix runners or separate build from testing on target nodes.
 
-**Không xem việc Buildx push thành công là bằng chứng ABI đã đúng.** Registry lưu artifact theo manifest và digest, còn quá trình nạp thư viện chỉ được xác minh khi binary được chạy trong runtime phù hợp.
+**Never treat a successful Buildx push as proof of ABI compatibility.** Registries store artifacts by manifest and digest, whereas library loading is only verified when the binary actually executes in a matching runtime.
 
-## 13. Tác động của thư viện hệ thống tới bảo mật chuỗi cung ứng
+## 13. Impact of system libraries on supply chain security
 
-Các runtime library không chỉ ảnh hưởng khả năng chạy, mà còn là một phần của **bề mặt tấn công** và cập nhật bảo mật:
+Runtime libraries affect not only execution, but also **attack surface** and security updates:
 
-1. **Chọn image nền có nguồn tin cậy:** dùng base image được duy trì, ghim digest khi cần tái lập, theo dõi bản vá và thời hạn hỗ trợ.
-2. **Cài đúng package runtime:** chỉ những package cần thiết, nhưng không loại thư viện chỉ để ép image nhỏ mà làm hệ thống lỗi.
-3. **Không copy bừa thư viện từ builder:** dễ mang theo version không khớp, package ngoài kiểm soát hoặc dependency không được cập nhật.
-4. **Kiểm tra từng architecture:** các biến thể image có thể khác nhau về package/native binary; kiểm thử và quét theo platform.
-5. **Quản lý CA/trust store:** nếu ứng dụng gọi HTTPS, cần CA tương ứng; không tắt xác minh chứng chỉ để “chữa lỗi” do thiếu CA.
-6. **Ưu tiên non-root và mount phù hợp:** cơ chế filesystem read-only, user không đặc quyền và giới hạn quyền vẫn cần áp dụng độc lập với ABI.
-7. **Ghi nhận chứng cứ:** lưu digest image, phiên bản package, kết quả kiểm tra ELF/smoke test trong pipeline để đối chiếu khi có lỗi sản xuất.
+1. **Choose trusted base images:** use maintained bases, pin digests for reproducibility, track patches and end-of-life dates.
+2. **Install exact runtime packages:** include only needed packages, yet never strip libraries just to shrink size at the cost of breaking execution.
+3. **Never copy libraries haphazardly from the builder:** risks mixing incompatible versions, untracked packages, or unpatched dependencies.
+4. **Verify per architecture:** image variants can differ in packages and native binaries; test and scan per platform.
+5. **Manage CA/trust stores:** apps making HTTPS calls need proper CAs; never disable certificate validation to "work around" missing CAs.
+6. **Enforce non-root and proper mounts:** read-only filesystems, unprivileged users, and least privilege remain essential alongside ABI compatibility.
+7. **Keep evidence:** store image digests, package versions, and ELF/smoke test results in the pipeline for production incident correlation.
 
-Nếu dự án yêu cầu image tối giản, hãy giảm **những thành phần không cần thiết**, không phải loại bỏ mọi runtime library. Một image nhỏ nhưng không load được chương trình là artifact không dùng được.
+When a project calls for minimal images, remove **unnecessary components**, not essential runtime libraries. A tiny image that fails to load the program is an unusable artifact.
 
-## 14. Quy trình chẩn đoán lỗi thư viện trong production
+## 14. Diagnosing library errors in production
 
-Giả sử service triển khai xong nhưng restart liên tục. Hãy đi theo thứ tự:
+Suppose a deployed service keeps restarting. Work through these steps in order:
 
-### Bước 1. Xác định đúng container, image và nền tảng
+### Step 1. Confirm exact container, image, and platform
 
 ```bash
 docker context show
@@ -727,34 +727,34 @@ docker inspect --format \
 docker image inspect --format '{{.Os}}/{{.Architecture}}' IMAGE
 ```
 
-Nếu đang dùng Compose, xác nhận tên project/service/container, tag/digest đã triển khai và có tái tạo container sau khi thay image không. Nếu service chạy trên Kubernetes, đối chiếu node OS/CPU với image manifest và container logs/events.
+If using Compose, verify the project/service/container name, deployed tag/digest, and whether containers were recreated after image updates. On Kubernetes, compare node OS/CPU against the image manifest and inspect container logs/events.
 
-### Bước 2. Đọc lỗi khởi động
+### Step 2. Read startup errors
 
 ```bash
 docker logs --tail 100 CONTAINER
 ```
 
-Nếu container không khởi động nổi do loader, log ứng dụng có thể **trống**; thông báo runtime/daemon hoặc event triển khai mới chứa nguyên nhân. Không dùng log trống để kết luận lỗi mạng hoặc ứng dụng không sinh log.
+If a container fails at the dynamic loader stage, application logs may be **empty**; runtime/daemon messages or deployment events carry the cause. Never conclude from empty logs that it is a network error or a silent app crash.
 
-### Bước 3. Phân loại lỗi trước khi sửa
+### Step 3. Classify the error before editing
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách kiểm tra |
+| Symptom | Likely cause | How to check |
 | --- | --- | --- |
-| `exec format error` | Sai CPU/OS, executable không đúng format, script thiếu shebang phù hợp | `file`, `readelf -h`, image platform, ENTRYPOINT |
-| `not found` dù `ls` thấy binary | Loader trong `PT_INTERP` không có trong runtime | `readelf -l`, kiểm tra loader path trong image |
-| `libstdc++.so.6: cannot open shared object file` | Thiếu runtime C++ library | `readelf -d`, kiểm tra package trong runtime |
-| `libssl.so.3: cannot open shared object file` | Thiếu hoặc sai phiên bản OpenSSL runtime | So sánh `DT_NEEDED` và package/runtime library |
-| `GLIBC_2.xx not found` | glibc runtime thiếu required symbol version | `readelf --version-info`, đối chiếu glibc runtime |
-| `GLIBCXX_3.4.xx not found` | `libstdc++` runtime cũ/không phù hợp | Symbol versions và runtime package |
-| `Permission denied` | File không có execute bit, filesystem mount noexec hoặc user không đủ quyền | `ls -l`, USER, mount options, security policy |
-| Import Python addon/Node native module thất bại | Thiếu `.so` của extension hoặc sai ABI/architecture | Kiểm tra extension ELF và test import ngay trong image cuối |
-| HTTPS lỗi chứng chỉ | Thiếu CA/trust store hoặc đồng hồ/cấu hình TLS sai | Kiểm tra CA package, trust store và test HTTPS |
-| App chạy ở `/healthz` nhưng chức năng khác lỗi | Plugin/codec/library tải động ở đường chạy khác | Integration tests, `LD_DEBUG` có kiểm soát |
+| `exec format error` | Wrong CPU/OS, invalid executable format, script missing proper shebang | `file`, `readelf -h`, image platform, ENTRYPOINT |
+| `not found` despite `ls` showing binary | `PT_INTERP` loader missing in runtime | `readelf -l`, check loader path in image |
+| `libstdc++.so.6: cannot open shared object file` | Missing C++ runtime library | `readelf -d`, inspect packages in runtime |
+| `libssl.so.3: cannot open shared object file` | Missing or wrong OpenSSL runtime version | Compare `DT_NEEDED` with runtime packages/libraries |
+| `GLIBC_2.xx not found` | Runtime glibc lacks required symbol version | `readelf --version-info`, compare against runtime glibc |
+| `GLIBCXX_3.4.xx not found` | Runtime `libstdc++` too old/incompatible | Symbol versions and runtime packages |
+| `Permission denied` | Missing execute bit, `noexec` mount, or insufficient user privileges | `ls -l`, USER, mount options, security policies |
+| Python addon / Node native module import fails | Missing `.so` for extension or ABI/architecture mismatch | Inspect extension ELF and test import inside final image |
+| HTTPS certificate errors | Missing CA/trust store or clock/TLS misconfiguration | Inspect CA package, trust store, and test HTTPS |
+| `/healthz` works yet other features fail | Lazy-loaded plugin/codec/library on another code path | Integration tests, controlled `LD_DEBUG` |
 
-### Bước 4. Đối chiếu artifact với runtime thật
+### Step 4. Cross-check the artifact against real runtime
 
-Trên binary tin cậy lấy từ build stage, dùng:
+On a trusted binary from the build stage, run:
 
 ```bash
 file /out/app
@@ -764,107 +764,107 @@ readelf -d /out/app
 readelf --version-info /out/app
 ```
 
-Sau đó đối chiếu **các thư viện trong final image**, không chỉ những thư viện có sẵn trên host CI. Một debug stage dùng **chính runtime base** có thể giúp xem package version. Nếu final image không có shell, hãy kiểm tra bằng debug tooling ở môi trường riêng hoặc chạy entrypoint trong container để khẳng định cuối cùng.
+Then verify **libraries inside the final image**, not only libraries on the CI host. A debug stage built on **the exact runtime base** helps inspect installed package versions. If the final image has no shell, inspect via separate debug tooling or invoke the entrypoint in a container for final confirmation.
 
-### Bước 5. Chọn cách sửa đúng nguồn gốc
+### Step 5. Fix the root cause properly
 
-- **Thiếu package runtime:** cài package runtime được hỗ trợ trong final stage, rồi rebuild/test; không nhất thiết mang toàn bộ toolchain.
-- **Khác glibc/musl:** chọn cặp build/runtime cùng ABI hoặc biên dịch lại theo libc đích.
-- **Lệch phiên bản symbol:** build theo **baseline runtime** thích hợp hoặc cập nhật runtime base và dependency có kiểm soát.
-- **Sai kiến trúc:** biên dịch lại cho `TARGETARCH`, xác minh ELF và chạy test trên platform đích.
-- **Thiếu plugin/nonnative data:** bổ sung những module, CA, timezone, locale hoặc asset thực sự cần; test nhánh chức năng.
-- **Build không tái lập:** ghim dependency, quản lý Dockerfile/lockfile và digest image, lưu chứng cứ kiểm tra trong CI.
+- **Missing runtime package:** install the supported runtime package in the final stage, rebuild, and test; avoid pulling the entire toolchain.
+- **glibc/musl mismatch:** match build/runtime ABI families or recompile for the target libc.
+- **Symbol version drift:** build against an appropriate **runtime baseline** or update runtime base and dependencies cleanly.
+- **Wrong architecture:** recompile for `TARGETARCH`, verify ELF, and test on the target platform.
+- **Missing plugins/non-native data:** add genuinely needed modules, CAs, timezones, locales, or assets; test those branches.
+- **Non-reproducible builds:** pin dependencies, track Dockerfiles/lockfiles and image digests, and archive verification evidence in CI.
 
-Không “sửa nóng” bằng cách thay thư viện bên trong container production rồi để đó. Khi container bị tạo lại, thay đổi ở writable layer có thể mất; hướng sửa phải đi vào **Dockerfile, dependency manifest và pipeline phát hành**.
+Never "hot-patch" libraries inside a running production container and leave it that way. Recreating the container wipes writable-layer changes; fixes belong in **the Dockerfile, dependency manifests, and release pipeline**.
 
-## 15. Bài tập thực hành mở rộng
+## 15. Extended hands-on exercises
 
-### Bài tập A — Thêm một dependency động
+### Exercise A — Adding a dynamic dependency
 
-Sửa chương trình Lab 1 để dùng một thư viện C/C++ có package runtime riêng, ví dụ OpenSSL hoặc thư viện xử lý ảnh. Xác định:
+Modify Lab 1 to use a C/C++ library with its own runtime package, such as OpenSSL or an image-processing library. Identify:
 
-1. Package header/development cần trong build stage.
-2. SONAME xuất hiện trong `readelf -d`.
-3. Runtime package cần trong final stage.
-4. Phép kiểm thử gọi tính năng thật, không chỉ `main()` in một chuỗi.
+1. The header/development package needed in the build stage.
+2. The SONAME listed in `readelf -d`.
+3. The runtime package needed in the final stage.
+4. A test calling real functionality, not just `main()` printing a string.
 
-Không chọn package ngẫu nhiên chỉ để làm `ldd` in dài hơn; mục đích là ánh xạ **build dependency → dynamic dependency → runtime package**.
+Do not pick a random package merely to make `ldd` longer; the goal is mapping **build dependency → dynamic dependency → runtime package**.
 
-### Bài tập B — Chuyển runtime sang image tối giản
+### Exercise B — Moving runtime to a minimal image
 
-Thử chuyển Lab 1 sang một image distroless C++ cùng họ Debian. Không cài shell vào image phát hành; kiểm tra:
+Try switching Lab 1 to a Debian-family C++ distroless image. Without installing a shell in the release image, check:
 
-- Có đúng dynamic loader và `libstdc++` không?
-- Image có CA/trust store nếu tính năng sử dụng HTTPS không?
-- Có cách nào build stage `verify` bằng exec form mà không cần shell?
-- Có thể chạy smoke test và integration test trên image cuối không?
+- Are the right dynamic loader and `libstdc++` present?
+- Does the image include a CA/trust store if features use HTTPS?
+- How can the `verify` stage run using exec form without a shell?
+- Can smoke and integration tests execute against the final image?
 
-### Bài tập C — Ma trận hai kiến trúc
+### Exercise C — Dual-architecture matrix
 
-Nếu có builder và môi trường chạy phù hợp, build/test `linux/amd64` và `linux/arm64`. Với mỗi platform, ghi:
+If a suitable builder and execution environments are available, build and test `linux/amd64` and `linux/arm64`. For each platform, record:
 
-| Nội dung cần ghi | AMD64 | ARM64 |
+| Item to record | AMD64 | ARM64 |
 | --- | --- | --- |
-| ELF Machine (`readelf -h`) | Giá trị thực đo | Giá trị thực đo |
-| Loader path (`readelf -l`) | Giá trị thực đo | Giá trị thực đo |
-| DT_NEEDED | Danh sách thực | Danh sách thực |
-| Phiên bản runtime package | Giá trị thực | Giá trị thực |
+| ELF Machine (`readelf -h`) | Measured value | Measured value |
+| Loader path (`readelf -l`) | Measured value | Measured value |
+| DT_NEEDED | Actual list | Actual list |
+| Runtime package versions | Actual value | Actual value |
 | Smoke test | PASS/FAIL | PASS/FAIL |
-| Integration test native dependency | PASS/FAIL | PASS/FAIL |
+| Native dependency integration test | PASS/FAIL | PASS/FAIL |
 
-Không điền giả kết quả của CPU chưa được kiểm thử; đây là một phần của bằng chứng bảo đảm phát hành.
+Never fabricate results for an untested CPU; this forms part of release verification evidence.
 
-## 16. Câu hỏi và đáp án tự kiểm tra
+## 16. Self-check questions and answers
 
-**Câu 1.** Tại sao `COPY --from=build /out/app /app` không bảo đảm binary có thể chạy trong final image?
+**Q1.** Why doesn't `COPY --from=build /out/app /app` guarantee a binary runs in the final image?
 
-**Câu 2.** `PT_INTERP` và `DT_NEEDED` là gì? Công cụ nào giúp quan sát từng trường?
+**Q2.** What are `PT_INTERP` and `DT_NEEDED`? Which tools inspect each field?
 
-**Câu 3.** Nếu Docker báo `No such file or directory` khi chạy `/app`, nhưng `ls -l /app` vẫn thấy file có execute bit, bạn cần kiểm tra điều gì trước?
+**Q3.** If Docker reports `No such file or directory` running `/app`, yet `ls -l /app` shows the file with execute permission, what should you check first?
 
-**Câu 4.** Vì sao binary C++ build trên Debian/glibc có thể không chạy trên Alpine/musl dù hai image đều thuộc `linux/amd64`?
+**Q4.** Why can a C++ binary built on Debian/glibc fail on Alpine/musl even though both images are `linux/amd64`?
 
-**Câu 5.** `libstdc++.so.6` có mặt nhưng ứng dụng báo `GLIBCXX_3.4.xx not found`. Có thể suy ra gì?
+**Q5.** `libstdc++.so.6` is present, yet the app reports `GLIBCXX_3.4.xx not found`. What can you infer?
 
-**Câu 6.** Khác nhau giữa kiểm tra `ldd` ở build stage và chạy binary ở runtime stage là gì?
+**Q6.** What is the difference between running `ldd` in the build stage vs. executing the binary in the runtime stage?
 
-**Câu 7.** Vì sao `ldd` trên executable chính không đủ để phát hiện tất cả native dependency của một ứng dụng?
+**Q7.** Why is `ldd` on the main executable insufficient to catch every native dependency of an application?
 
-**Câu 8.** Khi nào `CGO_ENABLED=0` có ích cho image `scratch`? Vì sao nó không tự giải quyết CA/timezone và CPU compatibility?
+**Q8.** When is `CGO_ENABLED=0` helpful for `scratch` images? Why doesn't it solve CA/timezone and CPU compatibility on its own?
 
-**Câu 9.** Một image distroless không có `sh`. Lệnh `RUN /app` trong verify stage thất bại. Bạn có thể dùng cách nào để tránh phụ thuộc shell?
+**Q9.** A distroless image has no `sh`. `RUN /app` in the verify stage fails. How can you avoid relying on a shell?
 
-**Câu 10.** Vì sao không nên copy toàn bộ `/usr/lib` từ builder sang runtime để chữa thiếu library?
+**Q10.** Why shouldn't you copy all of `/usr/lib` from builder to runtime to fix missing libraries?
 
-**Câu 11.** Một ứng dụng Java chạy được các endpoint thông thường nhưng dùng chức năng xử lý ảnh lại lỗi native library. Vì sao?
+**Q11.** A Java app handles normal endpoints fine yet fails on image processing with a native library error. Why?
 
-**Câu 12.** Hãy mô tả checklist CI để khẳng định image chạy đúng trên cả AMD64 và ARM64.
+**Q12.** Describe a CI checklist confirming an image runs properly on both AMD64 and ARM64.
 
-### Gợi ý đáp án
+### Suggested answers
 
-1. `COPY` chỉ mang file được chỉ định; loader và các `.so` mà binary cần **không tự được copy**.
-2. `PT_INTERP` chỉ đường dẫn loader (`readelf -l`); `DT_NEEDED` liệt kê shared library dependency (`readelf -d`).
-3. Kiểm tra ELF interpreter/loader trong runtime image, đồng thời xác minh CPU, permission và loại executable.
-4. Hai hệ libc có ABI và loader khác nhau; `linux/amd64` chỉ cho biết OS/kiến trúc CPU, **không chứng minh cùng libc**.
-5. Có thể phiên bản `libstdc++` trong runtime không cung cấp symbol version mà binary cần; phải đối chiếu version requirements và package tương ứng.
-6. `ldd` ở builder chỉ dùng các thư viện trong môi trường builder; chạy thật ở final image mới phát hiện thiếu loader/library ở runtime.
-7. Plugin/native extension có thể được tải **sau lúc khởi động** bằng `dlopen`/FFI/import, không hiện trong `DT_NEEDED` của main executable.
-8. Có thể bỏ dependency C động trong một số chương trình Go; nhưng runtime vẫn có thể cần dữ liệu CA/timezone, file cấu hình và binary đúng OS/CPU.
-9. Dùng `RUN ["/app"]` (exec form) trong stage verify, hoặc chạy smoke test bằng `docker run` với entrypoint thực.
-10. Dễ trộn phiên bản glibc/loader, mang package không kiểm soát, làm phình image và tăng rủi ro bảo mật.
-11. Nhánh xử lý ảnh có thể tải thư viện native/plugin chỉ khi được gọi; smoke test sơ bộ chưa đi qua nhánh đó.
-12. Build artifact đúng target, kiểm tra `file`/`readelf`, kiểm chứng runtime library cho mỗi platform, chạy smoke và integration test trên từng node, lưu digest và chứng cứ kiểm tra.
+1. `COPY` transfers only specified files; the loader and `.so` libraries required by the binary **are not automatically copied**.
+2. `PT_INTERP` specifies the loader path (`readelf -l`); `DT_NEEDED` lists shared library dependencies (`readelf -d`).
+3. Inspect the ELF interpreter/loader in the runtime image, and verify CPU architecture, permissions, and executable format.
+4. The two libc families differ in ABI and loader; `linux/amd64` specifies OS/CPU architecture and **does not guarantee the same libc**.
+5. The runtime `libstdc++` version may lack a symbol version required by the binary; cross-check version requirements and matching packages.
+6. `ldd` in the builder uses the builder's libraries; running inside the final image catches missing loaders/libraries at runtime.
+7. Plugins/native extensions can load **after startup** via `dlopen`/FFI/imports and do not appear in the main executable's `DT_NEEDED`.
+8. It removes dynamic C dependencies in some pure-Go programs; however, runtime may still need CA/timezone data, configs, and matching OS/CPU binaries.
+9. Use `RUN ["/app"]` (exec form) in the verify stage, or run smoke tests via `docker run` using the actual entrypoint.
+10. Risks mixing glibc/loader versions, pulling untracked packages, bloating images, and increasing security risks.
+11. The image-processing branch may lazily load a native library/plugin only when invoked; basic smoke tests never exercised that path.
+12. Build target artifacts, inspect `file`/`readelf`, verify runtime libraries per platform, run smoke and integration tests on each node, and record digests and test evidence.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): sử dụng các stage riêng và `COPY --from`.
-- [Docker Docs — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): builder, target OS/CPU, emulation và cross-compilation.
-- [Docker Docs — Image variants](https://docs.docker.com/docker-hub/image-library/trusted-content/): các biến thể Debian/Alpine và lưu ý musl/glibc.
-- [Docker Docs — glibc and musl compatibility](https://docs.docker.com/dhi/explore/security-concepts/glibc-musl/): so sánh runtime có glibc và musl.
-- [GNU C Library — Dynamic Linker Invocation](https://sourceware.org/glibc/manual/latest/html_node/Dynamic-Linker-Invocation.html): trình nạp động và điều kiện khởi động ELF.
-- [GNU C Library — Dynamic Linker Hardening](https://sourceware.org/glibc/manual/latest/html_node/Dynamic-Linker-Hardening.html): kiểm tra binary bằng `readelf`, dynamic symbols và `DT_NEEDED`.
-- [GNU C Library — Dynamic Linker Environment Variables](https://sourceware.org/glibc/manual/latest/html_node/Dynamic-Linker-Environment-Variables.html): `LD_DEBUG` và các biến điều khiển loader.
-- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `RUN`, `COPY --from`, `FROM`, target build.
-- [Debian — Package Search](https://packages.debian.org/): xác minh đúng package chứa thư viện runtime theo bản phát hành.
+- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): separate stages and `COPY --from`.
+- [Docker Docs — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): builders, target OS/CPU, emulation, and cross-compilation.
+- [Docker Docs — Image variants](https://docs.docker.com/docker-hub/image-library/trusted-content/): Debian/Alpine variants and musl/glibc considerations.
+- [Docker Docs — glibc and musl compatibility](https://docs.docker.com/dhi/explore/security-concepts/glibc-musl/): comparing glibc and musl runtimes.
+- [GNU C Library — Dynamic Linker Invocation](https://sourceware.org/glibc/manual/latest/html_node/Dynamic-Linker-Invocation.html): dynamic linker and ELF startup conditions.
+- [GNU C Library — Dynamic Linker Hardening](https://sourceware.org/glibc/manual/latest/html_node/Dynamic-Linker-Hardening.html): inspecting binaries with `readelf`, dynamic symbols, and `DT_NEEDED`.
+- [GNU C Library — Dynamic Linker Environment Variables](https://sourceware.org/glibc/manual/latest/html_node/Dynamic-Linker-Environment-Variables.html): `LD_DEBUG` and loader control variables.
+- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `RUN`, `COPY --from`, `FROM`, build targets.
+- [Debian — Package Search](https://packages.debian.org/): verifying exact packages containing runtime libraries per release.
 
-**Điểm cần ghi nhớ:** multi-stage build chỉ tách **artifact** khỏi toolchain; nó **không tự giải quyết ABI**. Hãy kiểm tra binary với `file`/`readelf`, hiểu loader và `DT_NEEDED`, bảo đảm runtime có các thư viện và symbol versions tương thích, rồi **thực thi smoke/integration test trên chính runtime image** ở từng platform phải hỗ trợ. Image nhỏ chỉ có giá trị khi ứng dụng thực sự chạy đúng và có thể được cập nhật an toàn.
+**Key takeaway:** multi-stage builds only separate **artifacts** from toolchains; they **do not automatically solve ABI compatibility**. Inspect binaries with `file`/`readelf`, understand loaders and `DT_NEEDED`, ensure runtime carries compatible libraries and symbol versions, and **execute smoke/integration tests on the actual runtime image** for every supported platform. A small image only has value when the application actually runs reliably and can be updated securely.

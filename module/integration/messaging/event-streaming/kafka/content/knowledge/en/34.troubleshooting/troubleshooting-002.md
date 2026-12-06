@@ -1,33 +1,33 @@
-# Lỗi TLS, SASL và phân quyền theo topic hoặc group
+# TLS, SASL, and topic or group authorization errors
 
-## Mục tiêu
+## Objectives
 
-Khi một Java/Spring Kafka application không kết nối được broker hoặc nhận lỗi khi produce/consume, nguyên nhân thường nằm ở một trong ba tầng bảo mật:
+When a Java/Spring Kafka application fails to connect to brokers or encounters errors while producing/consuming, the root cause usually lies in one of three security layers:
 
-1. **TLS** thiết lập kênh mã hóa, xác minh chứng chỉ broker và có thể xác thực client bằng certificate.
-2. **SASL** xác thực danh tính client bằng cơ chế như SCRAM, PLAIN, Kerberos hoặc OAuth.
-3. **ACL** quyết định principal đã xác thực được phép thực hiện thao tác nào trên topic, consumer group, cluster hoặc transactional ID.
+1. **TLS** establishes the encrypted channel, verifies the broker's certificate, and can optionally authenticate the client via a certificate.
+2. **SASL** authenticates client identity using mechanisms such as SCRAM, PLAIN, Kerberos, or OAuth.
+3. **ACLs** determine which operations an authenticated principal is permitted to perform on topics, consumer groups, the cluster, or transactional IDs.
 
-Ba tầng này có thể được bật độc lập hoặc kết hợp. Ví dụ SASL_SSL dùng TLS để mã hóa đường truyền và SASL để xác thực username/token. SSL client authentication có thể dùng certificate để xác thực client. ACL là bước authorization sau khi broker đã xác định principal.
+These three layers can be enabled independently or combined. For instance, `SASL_SSL` uses TLS to encrypt the transport and SASL to authenticate a username/token. SSL client authentication can use certificates to authenticate clients. ACLs represent the authorization step after the broker has established the principal.
 
-Một lỗi TLS handshake không được xử lý bằng cách thêm ACL. Một lỗi SASL authentication không được xử lý bằng cách cấp quyền WRITE trên topic. Một lỗi authorization cũng không được xử lý bằng cách thay truststore nếu certificate chain đã hợp lệ.
+A TLS handshake failure is not fixed by adding ACLs. A SASL authentication failure is not fixed by granting `WRITE` on a topic. An authorization error is also not fixed by swapping the truststore if the certificate chain is already valid.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt TLS handshake, SASL authentication và ACL authorization.
-- Đọc log và phân loại lỗi theo tầng transport, authentication hoặc authorization.
-- Chẩn đoán truststore, keystore, certificate chain, SAN, hostname verification và mutual TLS.
-- Chẩn đoán sai SASL mechanism, JAAS login module, username/password, SCRAM, Kerberos và OAuth.
-- Xác định Kafka principal thực tế mà broker nhìn thấy.
-- Kiểm tra ACL theo principal, host, operation, resource và resource pattern.
-- Cấp quyền tối thiểu cho producer, consumer, consumer group và transactional producer.
-- Cấu hình SSL/SASL trong Java Kafka client và Spring Boot.
-- Dùng Kafka CLI để kiểm tra kết nối và liệt kê ACL có hiệu lực.
-- Xây dựng quy trình xử lý sự cố có thể tái lập mà không mở quyền quá rộng.
+- Distinguish TLS handshakes, SASL authentication, and ACL authorization.
+- Read logs and classify errors by transport, authentication, or authorization layer.
+- Diagnose truststores, keystores, certificate chains, SANs, hostname verification, and mutual TLS.
+- Diagnose mismatched SASL mechanisms, JAAS login modules, username/password, SCRAM, Kerberos, and OAuth.
+- Identify the actual Kafka principal seen by the broker.
+- Inspect ACLs by principal, host, operation, resource, and resource pattern.
+- Grant least-privilege permissions for producers, consumers, consumer groups, and transactional producers.
+- Configure SSL/SASL in Java Kafka clients and Spring Boot.
+- Use Kafka CLI to test connectivity and list effective ACLs.
+- Build a reproducible troubleshooting workflow without over-permissive grants.
 
-## 1. Phân biệt ba tầng bảo mật
+## 1. Distinguishing the three security layers
 
-### 1.1. Luồng kết nối
+### 1.1. Connection flow
 
 ~~~mermaid
 sequenceDiagram
@@ -37,112 +37,112 @@ sequenceDiagram
     participant B as Kafka Broker
     participant A as Authorizer / ACL
 
-    C->>T: TCP connect và TLS ClientHello
-    T->>C: Certificate, handshake và encrypted channel
-    C->>S: SASL handshake/authenticate nếu dùng SASL
-    S->>B: Xác thực credential/token
-    B->>A: Tạo principal và kiểm tra operation/resource
-    A-->>B: Allow hoặc Deny
-    B-->>C: API response hoặc authorization error
+    C->>T: TCP connect and TLS ClientHello
+    T->>C: Certificate, handshake, and encrypted channel
+    C->>S: SASL handshake/authenticate if SASL enabled
+    S->>B: Verify credentials/token
+    B->>A: Build principal and check operation/resource
+    A-->>B: Allow or Deny
+    B-->>C: API response or authorization error
 ~~~
 
-Thứ tự thực tế phụ thuộc security protocol:
+The actual sequence depends on the security protocol:
 
-- PLAINTEXT: không có TLS và không có SASL.
-- SSL: TLS mã hóa kết nối; broker có thể yêu cầu client certificate để xác thực mTLS.
-- SASL_PLAINTEXT: SASL authentication trên kết nối không mã hóa.
-- SASL_SSL: TLS mã hóa kết nối và SASL xác thực client.
+- `PLAINTEXT`: neither TLS nor SASL.
+- `SSL`: TLS encrypts the connection; the broker may require a client certificate for mTLS authentication.
+- `SASL_PLAINTEXT`: SASL authentication over an unencrypted connection.
+- `SASL_SSL`: TLS encrypts the connection and SASL authenticates the client.
 
-Trong production, ưu tiên SSL hoặc SASL_SSL. SASL/PLAIN và SCRAM nên được dùng trên TLS để tránh lộ credential hoặc dữ liệu xác thực trên đường truyền.
+In production, prefer `SSL` or `SASL_SSL`. SASL/PLAIN and SCRAM should be used over TLS to avoid exposing credentials or authentication material on the wire.
 
-### 1.2. Bảng phân loại nhanh
+### 1.2. Quick classification table
 
-| Tầng | Câu hỏi | Dấu hiệu lỗi thường gặp |
+| Layer | Question | Common error indicators |
 |---|---|---|
-| Network/listener | Client có tới đúng broker endpoint không? | Connection refused, timeout, no route, wrong port |
-| TLS | Client có tin certificate và hostname broker không? | SSLHandshakeException, PKIX path building failed, SAN mismatch |
-| SASL | Broker có xác thực được client không? | SaslAuthenticationException, invalid credentials, unsupported mechanism |
-| ACL | Principal có quyền trên resource và operation không? | TopicAuthorizationException, GroupAuthorizationException |
-| Client config | Producer/consumer có dùng đúng security properties không? | Một client hoạt động, client khác lỗi; AdminClient lỗi riêng |
+| Network/listener | Does the client reach the right broker endpoint? | Connection refused, timeout, no route, wrong port |
+| TLS | Does the client trust the broker certificate and hostname? | `SSLHandshakeException`, PKIX path building failed, SAN mismatch |
+| SASL | Can the broker authenticate the client? | `SaslAuthenticationException`, invalid credentials, unsupported mechanism |
+| ACL | Does the principal have rights on the resource and operation? | `TopicAuthorizationException`, `GroupAuthorizationException` |
+| Client config | Do producer/consumer use the right security properties? | One client works while another fails; AdminClient fails separately |
 
-### 1.3. Nguyên tắc điều tra
+### 1.3. Investigation principles
 
-1. Ghi lại bootstrap server, listener/port, security.protocol và SASL mechanism đang dùng.
-2. Xác nhận DNS, route và TCP tới từng broker endpoint mà cluster quảng bá.
-3. Kiểm tra TLS trước khi thay đổi SASL hoặc ACL.
-4. Xác nhận principal broker đã nhận sau authentication.
-5. Liệt kê ACL theo resource pattern có thể match, không chỉ ACL literal.
-6. Cấp đúng operation trên đúng topic/group.
-7. Thử lại bằng CLI với cùng client properties, sau đó mới kiểm tra Spring application.
+1. Record the bootstrap servers, listener/port, `security.protocol`, and SASL mechanism in use.
+2. Verify DNS, routing, and TCP connectivity to every broker endpoint advertised by the cluster.
+3. Verify TLS before changing SASL or ACLs.
+4. Confirm the principal received by the broker after authentication.
+5. List ACLs matching any applicable resource pattern, not only literal ACLs.
+6. Grant the exact operations needed on the exact topics/groups.
+7. Re-test with CLI using identical client properties before checking the Spring application.
 
-Không dùng một tài khoản admin để thử toàn bộ ứng dụng. Nếu admin kết nối được nhưng service account không kết nối được, phải xác định phần khác nhau trong certificate, credential, principal hoặc ACL.
+Never use an admin account to test on behalf of all applications. If an admin connects while a service account fails, isolate the difference across certificates, credentials, principals, or ACLs.
 
-## 2. Chẩn đoán network và listener trước TLS
+## 2. Diagnosing network and listeners before TLS
 
-### 2.1. Kiểm tra bootstrap và advertised.listeners
+### 2.1. Checking bootstrap and advertised.listeners
 
-bootstrap.servers chỉ là danh sách địa chỉ ban đầu để client tìm cluster metadata. Sau đó client kết nối tới các broker endpoint được trả về từ metadata.
+`bootstrap.servers` is only the initial address list for finding cluster metadata. Afterward, the client connects to the broker endpoints returned in metadata.
 
-Vì vậy, có thể xảy ra tình huống:
+Hence, this scenario can occur:
 
-- Client kết nối được bootstrap broker.
-- Broker trả về advertised.listeners chứa hostname nội bộ hoặc IP không truy cập được từ client.
-- Client thất bại khi kết nối partition leader hoặc coordinator ở broker khác.
+- Client connects to a bootstrap broker.
+- Broker returns `advertised.listeners` containing internal hostnames or IPs unreachable from the client.
+- Client fails when connecting to partition leaders or coordinators on other brokers.
 
-Kiểm tra:
+Check:
 
-- DNS resolve hostname của tất cả broker advertised.
-- Port tương ứng với listener mà client được phép dùng.
-- Firewall/security group cho phép client tới từng broker.
-- advertised.listeners chứa FQDN/IP có trong certificate SAN.
-- Client không dùng controller listener làm bootstrap endpoint cho traffic producer/consumer thông thường.
+- DNS resolution for all advertised broker hostnames.
+- Ports matching the listener the client is permitted to use.
+- Firewalls/security groups permitting client access to every broker.
+- `advertised.listeners` containing FQDNs/IPs covered by certificate SANs.
+- Clients not pointing at the controller listener as a bootstrap endpoint for normal producer/consumer traffic.
 
-Lệnh kiểm tra TCP trên Linux:
+TCP check on Linux:
 
 ~~~bash
 nc -vz broker1.example.com 9093
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Test-NetConnection broker1.example.com -Port 9093
 ~~~
 
-Nếu TCP chưa thông, chưa cần thay truststore hoặc cấp ACL.
+If TCP is not reachable, do not swap truststores or add ACLs yet.
 
-### 2.2. Nhận biết sai listener hoặc sai port
+### 2.2. Recognizing wrong listener or wrong port
 
-Các listener có thể dùng security protocol khác nhau. Ví dụ:
+Different listeners can use different security protocols. For example:
 
 | Listener | Port | Protocol |
 |---|---:|---|
-| INTERNAL | 9092 | PLAINTEXT hoặc SASL_PLAINTEXT |
-| CLIENT | 9093 | SASL_SSL |
-| CONTROLLER | 9094 | SSL hoặc SASL_SSL tùy cấu hình cluster |
+| `INTERNAL` | 9092 | `PLAINTEXT` or `SASL_PLAINTEXT` |
+| `CLIENT` | 9093 | `SASL_SSL` |
+| `CONTROLLER` | 9094 | `SSL` or `SASL_SSL` depending on cluster config |
 
-Bảng chỉ là ví dụ. Phải đối chiếu listener.security.protocol.map và advertised.listeners của cluster thực tế.
+This table is illustrative only. Cross-check `listener.security.protocol.map` and `advertised.listeners` of the actual cluster.
 
-Nếu client gửi TLS ClientHello tới PLAINTEXT port hoặc gửi Kafka plaintext tới SSL port, log thường có lỗi handshake hoặc thông báo dữ liệu không đúng protocol. Hãy xác nhận port trước khi chỉnh certificate.
+If a client sends a TLS ClientHello to a `PLAINTEXT` port or sends plaintext Kafka bytes to an `SSL` port, logs usually show handshake errors or invalid protocol messages. Verify the port before adjusting certificates.
 
-## 3. Chẩn đoán TLS và certificate
+## 3. Diagnosing TLS and certificates
 
-### 3.1. Truststore và keystore khác nhau
+### 3.1. Truststore vs keystore
 
-| Thành phần | Chứa gì | Dùng khi nào |
+| Component | Contents | When used |
 |---|---|---|
-| Truststore | Certificate CA hoặc certificate mà client tin cậy | Client xác minh certificate của broker |
-| Keystore | Private key và certificate chain của chính client | Client chứng minh danh tính khi broker yêu cầu mTLS |
-| Broker keystore | Private key và certificate của broker | Broker cung cấp certificate trong TLS handshake |
-| Broker truststore | CA dùng để tin client certificate | Broker xác minh client khi bật mTLS |
+| Truststore | CA certificates or certificates the client trusts | Client verifies the broker's certificate |
+| Keystore | Client's own private key and certificate chain | Client proves identity when broker requires mTLS |
+| Broker keystore | Broker's private key and certificate | Broker presents certificate during TLS handshake |
+| Broker truststore | CAs used to trust client certificates | Broker verifies client when mTLS is enabled |
 
-Với TLS một chiều thông thường, client cần truststore để tin broker. Client chỉ cần keystore nếu broker yêu cầu client certificate hoặc hệ thống dùng mTLS.
+For standard one-way TLS, the client needs a truststore to trust the broker. The client only needs a keystore if the broker requires client certificates or the environment uses mTLS.
 
-Không import private key của broker vào client truststore. Truststore chỉ cần CA/certificate công khai cần tin; private key phải được bảo vệ trong keystore của chủ sở hữu.
+Never import a broker's private key into a client truststore. A truststore only needs public CA/certificates to trust; private keys must remain protected in the owner's keystore.
 
-### 3.2. Lỗi PKIX path building failed
+### 3.2. PKIX path building failed
 
-Thông báo thường thấy:
+Common error message:
 
 ~~~text
 javax.net.ssl.SSLHandshakeException
@@ -151,108 +151,108 @@ PKIX path building failed
 unable to find valid certification path to requested target
 ~~~
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Client truststore chưa có CA ký certificate broker.
-- Thiếu intermediate CA trong certificate chain mà broker gửi.
-- Client đang dùng nhầm truststore hoặc sai file path.
-- Truststore password/type không đúng nên file không được load.
-- Certificate broker được ký bởi CA mới nhưng client chưa cập nhật truststore.
-- Client truststore chứa certificate cũ đã hết hạn hoặc bị thay thế.
+- Client truststore lacks the CA that signed the broker certificate.
+- Intermediate CA is missing from the certificate chain sent by the broker.
+- Client is pointing to the wrong truststore or an invalid file path.
+- Incorrect truststore password/type prevented the file from loading.
+- Broker certificate was signed by a new CA, yet the client truststore was not updated.
+- Client truststore contains an old expired or replaced certificate.
 
-Cách kiểm tra:
+How to check:
 
-1. Xác nhận file truststore mà process thực sự đọc.
-2. Liệt kê certificate trong truststore.
-3. Kiểm tra issuer/subject của certificate broker.
-4. Xác nhận chuỗi từ broker certificate tới CA gốc được tin cậy.
-5. Cập nhật truststore bằng CA certificate hợp lệ và triển khai lại client.
+1. Confirm the exact truststore file read by the process.
+2. List certificates in the truststore.
+3. Inspect the issuer/subject of the broker certificate.
+4. Verify the chain from broker certificate to a trusted root CA.
+5. Update the truststore with valid CA certificates and redeploy the client.
 
-Liệt kê truststore PKCS12:
+List a PKCS12 truststore:
 
 ~~~bash
 keytool -list -v -keystore client.truststore.p12 -storetype PKCS12
 ~~~
 
-Kiểm tra certificate server:
+Inspect the server certificate:
 
 ~~~bash
 openssl s_client -connect broker1.example.com:9093 -servername broker1.example.com -showcerts -verify_return_error
 ~~~
 
-Không tắt certificate validation để chữa lỗi PKIX. Hãy sửa trust chain hoặc truststore.
+Never disable certificate validation to fix PKIX errors. Fix the trust chain or truststore.
 
-### 3.3. Lỗi hostname hoặc SAN mismatch
+### 3.3. Hostname or SAN mismatch
 
-Ví dụ:
+Example:
 
 ~~~text
 SSLHandshakeException:
 No subject alternative DNS name matching broker1.example.com found
 ~~~
 
-TLS hostname verification kiểm tra hostname client dùng để kết nối có khớp với Subject Alternative Name (SAN) trong certificate broker hay không.
+TLS hostname verification checks whether the hostname the client connects with matches a Subject Alternative Name (SAN) in the broker certificate.
 
-Nguyên nhân:
+Causes:
 
-- Client dùng alias DNS không có trong SAN.
-- advertised.listeners trả hostname khác hostname trong certificate.
-- Client kết nối bằng IP nhưng certificate chỉ có DNS SAN.
-- Certificate được cấp trước khi đổi tên broker.
-- Certificate signing request có SAN nhưng CA không copy SAN vào certificate cuối.
+- Client uses a DNS alias absent from the SAN.
+- `advertised.listeners` returns a hostname different from the certificate.
+- Client connects by IP while the certificate only contains DNS SANs.
+- Certificate was issued before renaming the broker.
+- Certificate signing request had SANs, but the CA omitted SANs in the issued certificate.
 
-Cách xử lý:
+Remediation:
 
-1. Ghi chính xác hostname client kết nối sau khi nhận metadata.
-2. Kiểm tra SAN trong certificate được broker gửi.
-3. Cấp lại certificate có DNS SAN/IP SAN phù hợp.
-4. Cập nhật advertised.listeners để dùng endpoint đã được certificate bao phủ.
-5. Kiểm tra lại tất cả broker, không chỉ bootstrap broker.
+1. Record the exact hostname the client connects to after metadata discovery.
+2. Inspect SANs in the certificate presented by the broker.
+3. Re-issue the certificate with the appropriate DNS SAN / IP SAN.
+4. Update `advertised.listeners` to use an endpoint covered by the certificate.
+5. Verify every broker, not just the bootstrap broker.
 
-Kiểm tra SAN và thời hạn:
+Inspect SAN and validity dates:
 
 ~~~bash
 openssl x509 -in broker.crt -noout -dates -ext subjectAltName
 ~~~
 
-Hostname verification được bật mặc định cho Kafka client từ Kafka 2.0. Không đặt ssl.endpoint.identification.algorithm thành chuỗi rỗng trong production để bỏ qua SAN mismatch. Việc này làm giảm khả năng chống man-in-the-middle.
+Hostname verification is enabled by default for Kafka clients since Kafka 2.0. Never set `ssl.endpoint.identification.algorithm` to an empty string in production to ignore SAN mismatches; doing so weakens protection against man-in-the-middle attacks.
 
-### 3.4. Certificate hết hạn hoặc chưa có hiệu lực
+### 3.4. Expired or not-yet-valid certificates
 
-Dấu hiệu:
+Symptoms:
 
 - Certificate expired.
 - Certificate not yet valid.
-- TLS handshake đột nhiên lỗi sau một đợt rotate certificate.
+- TLS handshakes suddenly fail after a certificate rotation.
 
-Kiểm tra:
+Check:
 
-- notBefore và notAfter.
-- Đồng hồ hệ thống và NTP trên broker/client.
-- Certificate chain sau rotate.
-- Tất cả broker đã nhận certificate mới chưa.
-- Client truststore có CA mới chưa.
+- `notBefore` and `notAfter`.
+- System clocks and NTP on brokers/clients.
+- Certificate chain after rotation.
+- Whether all brokers received the new certificate.
+- Whether client truststores include the new CA.
 
-Đồng hồ lệch có thể khiến certificate hợp lệ bị xem là chưa có hiệu lực hoặc đã hết hạn.
+Clock skew can cause valid certificates to appear not yet valid or already expired.
 
-### 3.5. Lỗi mTLS: broker yêu cầu client certificate
+### 3.5. mTLS errors: broker requires client certificate
 
-Dấu hiệu:
+Symptoms:
 
-- Broker log báo client certificate required.
-- TLS handshake thất bại với bad_certificate hoặc certificate_unknown.
-- Client kết nối được ở môi trường không bật mTLS nhưng lỗi ở production.
+- Broker logs report client certificate required.
+- TLS handshake fails with `bad_certificate` or `certificate_unknown`.
+- Client connects in environments without mTLS but fails in production.
 
-Kiểm tra:
+Check:
 
-- Broker có ssl.client.auth=required không.
-- Client có keystore đúng không.
-- Keystore có private key và certificate chain hay chỉ có certificate công khai.
-- Certificate client có Client Authentication Extended Key Usage nếu CA profile giới hạn usage.
-- Broker truststore có CA ký client certificate không.
-- Certificate chưa hết hạn và private key khớp certificate.
+- Does the broker have `ssl.client.auth=required`?
+- Does the client have the right keystore?
+- Does the keystore hold a private key and certificate chain rather than only a public certificate?
+- Does the client certificate have the Client Authentication Extended Key Usage if the CA profile restricts usage?
+- Does the broker truststore contain the CA that signed the client certificate?
+- Is the certificate unexpired and does the private key match the certificate?
 
-Client properties ví dụ khi broker yêu cầu mTLS:
+Example client properties when the broker requires mTLS:
 
 ~~~properties
 security.protocol=SSL
@@ -266,90 +266,90 @@ ssl.keystore.password=${KAFKA_KEYSTORE_PASSWORD}
 ssl.key.password=${KAFKA_KEY_PASSWORD}
 ~~~
 
-Nếu dùng SASL_SSL và mTLS đồng thời, vẫn cần các ssl.keystore properties cùng sasl.mechanism và sasl.jaas.config.
+If using `SASL_SSL` and mTLS together, you still need the `ssl.keystore` properties alongside `sasl.mechanism` and `sasl.jaas.config`.
 
-### 3.6. Certificate chain và Extended Key Usage
+### 3.6. Certificate chains and Extended Key Usage
 
-Trong một số môi trường enterprise, CA ký certificate nhưng bỏ intermediate certificate hoặc chỉ cấp Extended Key Usage cho serverAuth. Khi broker giao tiếp nội bộ với broker khác, mỗi broker vừa đóng vai client vừa đóng vai server; certificate profile cần cho phép đúng mục đích sử dụng.
+In some enterprise environments, CAs sign certificates omitting intermediate certificates or granting Extended Key Usage only for `serverAuth`. When brokers communicate internally with each other, each broker acts as both client and server; the certificate profile must permit both intended usages.
 
-Khi TLS handshake giữa broker thất bại nhưng client application vẫn kết nối được, kiểm tra cả inter-broker listener, truststore và certificate usage của broker.
+When inter-broker TLS handshakes fail while client applications still connect, inspect the inter-broker listener, truststore, and broker certificate usage.
 
-### 3.7. TLS protocol/cipher không tương thích
+### 3.7. Incompatible TLS protocol or cipher
 
-Dấu hiệu:
+Symptoms:
 
 - No appropriate protocol.
 - No cipher suites in common.
 - Protocol version alert.
 
-Kiểm tra:
+Check:
 
-- ssl.enabled.protocols phía broker và ssl.protocol/ssl.enabled.protocols phía client.
-- Phiên bản Java/JDK và security provider.
-- Cipher suite policy của JVM.
-- Broker/client có đang loại bỏ TLS version cũ không.
-- Proxy/load balancer có terminate TLS và dùng protocol khác không.
+- Broker `ssl.enabled.protocols` and client `ssl.protocol`/`ssl.enabled.protocols`.
+- Java/JDK version and security providers.
+- JVM cipher suite policies.
+- Whether brokers/clients are deprecating older TLS versions.
+- Whether a proxy/load balancer terminates TLS and speaks another protocol.
 
-Ưu tiên TLS version hiện đại được cả broker, client và tổ chức hỗ trợ. Không hạ xuống SSL/TLS cũ để né lỗi mà chưa đánh giá tác động bảo mật.
+Prefer modern TLS versions supported by brokers, clients, and your organization. Do not downgrade to legacy SSL/TLS versions to work around errors without evaluating security impact.
 
-## 4. Chẩn đoán SASL authentication
+## 4. Diagnosing SASL authentication
 
-### 4.1. Cấu hình client cần khớp broker
+### 4.1. Client config must match broker
 
-Kafka 4.4 hỗ trợ các SASL mechanisms:
+Kafka 4.4 supports these SASL mechanisms:
 
-| Mechanism | Danh tính dựa trên | Kiểm tra chính |
+| Mechanism | Identity based on | Key checks |
 |---|---|---|
-| PLAIN | Username/password | JAAS module, credential và TLS |
-| SCRAM-SHA-256 | Username/password với challenge-response | Mechanism, credential, user record |
-| SCRAM-SHA-512 | Username/password với challenge-response | Mechanism, credential, user record |
-| GSSAPI | Kerberos principal/ticket | KDC, keytab, SPN, service name, clock |
-| OAUTHBEARER | OAuth bearer token/JWT | Issuer, audience, scope, expiry, signature, JWKS/callback |
+| `PLAIN` | Username/password | JAAS module, credentials, and TLS |
+| `SCRAM-SHA-256` | Username/password with challenge-response | Mechanism, credentials, user record |
+| `SCRAM-SHA-512` | Username/password with challenge-response | Mechanism, credentials, user record |
+| `GSSAPI` | Kerberos principal/ticket | KDC, keytab, SPN, service name, clock |
+| `OAUTHBEARER` | OAuth bearer token/JWT | Issuer, audience, scope, expiry, signature, JWKS/callback |
 
-Client và listener phải thống nhất security.protocol và mechanism được broker bật. SASL_SSL yêu cầu cấu hình TLS đầy đủ bên cạnh SASL.
+Client and listener must agree on `security.protocol` and a mechanism enabled by the broker. `SASL_SSL` requires full TLS configuration in addition to SASL.
 
-### 4.2. Lỗi mechanism không được hỗ trợ
+### 4.2. Unsupported mechanism errors
 
-Dấu hiệu:
+Symptoms:
 
 - Unsupported SASL mechanism.
 - No enabled mechanism found.
-- SaslHandshakeException.
+- `SaslHandshakeException`.
 
-Kiểm tra:
+Check:
 
-1. Client sasl.mechanism có đúng tên và chữ hoa/thường không.
-2. Listener có bật mechanism đó trong sasl.enabled.mechanisms không.
-3. Client đang kết nối đúng listener/port không.
-4. Nếu nhiều listener, listener-specific configuration có bật mechanism không.
-5. Broker và client Kafka version có hỗ trợ mechanism đã chọn không.
+1. Is client `sasl.mechanism` spelled with the exact name and casing?
+2. Does the listener enable that mechanism in `sasl.enabled.mechanisms`?
+3. Is the client connecting to the right listener/port?
+4. With multiple listeners, does the listener-specific configuration enable the mechanism?
+5. Do both broker and client Kafka versions support the chosen mechanism?
 
-Ví dụ client:
+Client example:
 
 ~~~properties
 security.protocol=SASL_SSL
 sasl.mechanism=SCRAM-SHA-512
 ~~~
 
-Nếu broker chỉ bật SCRAM-SHA-256 mà client dùng SCRAM-SHA-512, handshake sẽ thất bại dù username/password đúng.
+If the broker only enables `SCRAM-SHA-256` while the client uses `SCRAM-SHA-512`, the handshake fails even if the username/password is valid.
 
-### 4.3. Lỗi username/password hoặc JAAS
+### 4.3. Username/password or JAAS errors
 
-Dấu hiệu:
+Symptoms:
 
-- SaslAuthenticationException: Authentication failed.
+- `SaslAuthenticationException: Authentication failed`.
 - Invalid username or password.
 - Login module initialization failed.
 - JAAS configuration entry not found.
 
-Với SCRAM:
+For SCRAM:
 
-- Dùng ScramLoginModule.
-- Username phải khớp principal credential đã tạo ở broker.
-- Password phải khớp credential đang lưu trong cluster.
-- Client mechanism phải trùng mechanism credential/listener cho phép.
+- Use `ScramLoginModule`.
+- Username must match the credential principal created on the broker.
+- Password must match the credential stored in the cluster.
+- Client mechanism must match what the credential and listener allow.
 
-Ví dụ:
+Example:
 
 ~~~properties
 security.protocol=SASL_SSL
@@ -357,7 +357,7 @@ sasl.mechanism=SCRAM-SHA-512
 sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="orders-writer" password="${KAFKA_PASSWORD}";
 ~~~
 
-Với PLAIN:
+For PLAIN:
 
 ~~~properties
 security.protocol=SASL_SSL
@@ -365,179 +365,179 @@ sasl.mechanism=PLAIN
 sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="orders-writer" password="${KAFKA_PASSWORD}";
 ~~~
 
-PLAIN truyền thông tin xác thực qua SASL exchange; luôn dùng TLS trong production. Không lưu password trực tiếp trong repository, Docker image hoặc file config có quyền đọc rộng.
+PLAIN transmits credentials during the SASL exchange; always wrap it in TLS in production. Never store passwords directly in repositories, Docker images, or world-readable config files.
 
-### 4.4. JAAS precedence và nhiều client trong một JVM
+### 4.4. JAAS precedence and multiple clients in one JVM
 
-Kafka client có thể nhận JAAS từ:
+Kafka clients can receive JAAS from:
 
-- sasl.jaas.config trên từng producer/consumer/AdminClient.
-- Static JAAS file được trỏ bởi java.security.auth.login.config.
+- `sasl.jaas.config` per producer/consumer/AdminClient.
+- A static JAAS file pointed to by `java.security.auth.login.config`.
 
-Nếu cả hai được cấu hình, sasl.jaas.config của client được ưu tiên. Cấu hình per-client cho phép các producer/consumer trong cùng JVM dùng credential khác nhau.
+If both are configured, the client's `sasl.jaas.config` takes precedence. Per-client configuration lets producers/consumers in the same JVM use different credentials.
 
-Nếu một ứng dụng Spring có producer dùng được nhưng consumer lỗi, kiểm tra xem producer và consumer có override properties riêng hay không. Đừng chỉ kiểm tra application-level properties chung.
+If a Spring application has a working producer yet a failing consumer, check whether producer and consumer override properties separately. Do not inspect only shared application-level properties.
 
-### 4.5. SCRAM credential trong KRaft
+### 4.5. SCRAM credentials in KRaft
 
-Với cơ chế SCRAM mặc định của Kafka, credential được lưu trong metadata log của KRaft. Khi xác thực lỗi:
+With Kafka's default SCRAM support, credentials are stored in the KRaft metadata log. When authentication fails:
 
-- Xác nhận user credential đã được tạo trên đúng cluster.
-- Xác nhận credential dùng đúng SHA-256 hoặc SHA-512.
-- Kiểm tra password rotation có hoàn tất trên cluster chưa.
-- Kiểm tra client có kết nối nhầm cluster hoặc môi trường staging/production không.
-- Kiểm tra metadata/controller quorum và log khi quản trị credential.
+- Verify the user credential was created on the right cluster.
+- Verify the credential uses the right SHA-256 or SHA-512 algorithm.
+- Check whether password rotation completed across the cluster.
+- Check whether the client is accidentally connecting to the wrong cluster or staging/production environment.
+- Inspect metadata/controller quorum and logs when managing credentials.
 
-Không nhầm việc tạo ACL cho User:orders-writer với việc tạo SCRAM credential. Credential tạo danh tính; ACL cấp quyền sau authentication.
+Do not confuse creating an ACL for `User:orders-writer` with creating SCRAM credentials. Credentials create identity; ACLs grant permissions post-authentication.
 
 ### 4.6. Kerberos/GSSAPI
 
-Khi dùng GSSAPI, kiểm tra:
+When using GSSAPI, check:
 
-- Kerberos realm và KDC có truy cập được không.
-- Principal trong keytab có đúng không.
-- Service principal name của Kafka broker có đúng tên service và hostname không.
-- sasl.kerberos.service.name có khớp broker service name không.
-- DNS forward/reverse có nhất quán theo chính sách Kerberos không.
-- Đồng hồ client, broker và KDC có lệch quá giới hạn không.
-- Keytab còn hiệu lực và chứa đúng principal không.
-- JAAS dùng đúng Krb5LoginModule, keyTab và principal.
+- Reachability of the Kerberos realm and KDC.
+- Correct principal inside the keytab.
+- Correct Kafka broker service principal name (SPN) matching service name and hostname.
+- `sasl.kerberos.service.name` matching the broker service name.
+- Consistent forward/reverse DNS per Kerberos policy.
+- Clock skew across client, broker, and KDC within limits.
+- Valid keytab containing the right principal.
+- JAAS using the right `Krb5LoginModule`, `keyTab`, and `principal`.
 
-Lỗi ticket expired, clock skew hoặc server not found in Kerberos database thường là vấn đề Kerberos/KDC/SPN, không phải ACL topic.
+Errors like ticket expired, clock skew, or server not found in Kerberos database are Kerberos/KDC/SPN issues, not topic ACLs.
 
 ### 4.7. OAuth/OAUTHBEARER
 
-Khi dùng OAUTHBEARER, kiểm tra:
+When using OAUTHBEARER, check:
 
-- Client lấy được token từ token endpoint hoặc assertion provider.
-- Token chưa hết hạn tại thời điểm broker xác minh.
-- Issuer và audience được broker chấp nhận.
-- Chữ ký JWT hợp lệ và signing key có trong JWKS.
-- Scope/claim cần thiết tồn tại.
-- Broker có callback handler hoặc cấu hình validation phù hợp.
-- Client có cơ chế refresh token trước khi hết hạn.
-- Đồng hồ hệ thống đồng bộ.
+- Client successfully retrieves a token from the token endpoint or assertion provider.
+- Token has not expired when the broker verifies it.
+- Issuer and audience are accepted by the broker.
+- JWT signature is valid and the signing key exists in JWKS.
+- Required scopes/claims are present.
+- Broker has the appropriate callback handler or validation config.
+- Client refreshes tokens before expiration.
+- System clocks are synchronized.
 
-Nếu token hợp lệ nhưng principal được map khác dự kiến, kiểm tra claim được dùng để tạo KafkaPrincipal. Sau authentication, ACL vẫn được kiểm tra riêng.
+If the token is valid yet the mapped principal differs from expectations, inspect which claim is used to construct `KafkaPrincipal`. After authentication, ACLs are still checked separately.
 
-## 5. Chẩn đoán ACL theo topic và consumer group
+## 5. Diagnosing topic and consumer group ACLs
 
-### 5.1. Authentication thành công chưa có nghĩa được phép truy cập
+### 5.1. Successful authentication does not imply access
 
-Kafka tạo KafkaPrincipal sau authentication. Authorizer dùng principal đó để kiểm tra operation trên resource.
+Kafka builds a `KafkaPrincipal` after authentication. The authorizer uses that principal to check operations against resources.
 
-Trong KRaft, Apache Kafka cung cấp StandardAuthorizer:
+In KRaft, Apache Kafka provides `StandardAuthorizer`:
 
 ~~~properties
 authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
 super.users=User:kafka-admin
 ~~~
 
-StandardAuthorizer cần được cấu hình nhất quán trên các node KRaft liên quan: broker, controller hoặc node combined broker/controller.
+`StandardAuthorizer` must be configured consistently across all relevant KRaft nodes: brokers, controllers, or combined broker/controller nodes.
 
-ACL được lưu trong cluster metadata log. Khi authorizer được bật và không có ACL phù hợp với resource, hành vi mặc định là deny, ngoại trừ super.users.
+ACLs are stored in the cluster metadata log. When an authorizer is enabled and no matching ACL exists for a resource, the default behavior is deny, except for `super.users`.
 
-### 5.2. Cấu trúc một ACL
+### 5.2. Anatomy of an ACL
 
-Một ACL gồm:
+An ACL consists of:
 
-- Principal: danh tính broker đã xác thực, ví dụ User:orders-writer.
-- Host: địa chỉ IP nguồn được phép hoặc bị từ chối.
-- Operation: Read, Write, Describe, Create, Delete, Alter, ClusterAction, IdempotentWrite...
-- Resource type: Topic, Group, Cluster, TransactionalId, DelegationToken hoặc User.
-- Resource pattern: LITERAL, PREFIXED hoặc wildcard.
-- Permission: ALLOW hoặc DENY.
+- Principal: the authenticated broker identity, e.g., `User:orders-writer`.
+- Host: source IP address allowed or denied.
+- Operation: `Read`, `Write`, `Describe`, `Create`, `Delete`, `Alter`, `ClusterAction`, `IdempotentWrite`, etc.
+- Resource type: `Topic`, `Group`, `Cluster`, `TransactionalId`, `DelegationToken`, or `User`.
+- Resource pattern: `LITERAL`, `PREFIXED`, or wildcard.
+- Permission: `ALLOW` or `DENY`.
 
-Ví dụ:
+Example:
 
 | Principal | Operation | Resource type | Resource name | Pattern | Permission |
 |---|---|---|---|---|---|
-| User:orders-writer | Write | Topic | orders.v1 | LITERAL | ALLOW |
-| User:orders-writer | Describe | Topic | orders.v1 | LITERAL | ALLOW |
-| User:orders-reader | Read | Topic | orders.v1 | LITERAL | ALLOW |
-| User:orders-reader | Read | Group | orders-consumer | LITERAL | ALLOW |
-| User:orders-reader | Describe | Group | orders-consumer | LITERAL | ALLOW |
+| `User:orders-writer` | `Write` | `Topic` | `orders.v1` | `LITERAL` | `ALLOW` |
+| `User:orders-writer` | `Describe` | `Topic` | `orders.v1` | `LITERAL` | `ALLOW` |
+| `User:orders-reader` | `Read` | `Topic` | `orders.v1` | `LITERAL` | `ALLOW` |
+| `User:orders-reader` | `Read` | `Group` | `orders-consumer` | `LITERAL` | `ALLOW` |
+| `User:orders-reader` | `Describe` | `Group` | `orders-consumer` | `LITERAL` | `ALLOW` |
 
-### 5.3. Producer cần quyền gì?
+### 5.3. What permissions does a producer need?
 
-Producer thông thường cần:
+A standard producer needs:
 
-- Write trên topic để gửi record.
-- Describe trên topic cho các thao tác metadata.
-- Create chỉ khi ứng dụng được phép tạo topic hoặc đang dựa vào auto topic creation.
+- `Write` on the topic to send records.
+- `Describe` on the topic for metadata operations.
+- `Create` only if the application is allowed to create topics or relies on auto topic creation.
 
-Không cấp Create mặc định cho service chỉ có nhiệm vụ publish vào topic đã được provision sẵn.
+Do not grant `Create` by default to services that only publish to pre-provisioned topics.
 
-Producer bật idempotence có thể cần IdempotentWrite trên Cluster resource theo ACL model. Transactional producer cần quyền trên TransactionalId, thường gồm Describe và Write cho transactional ID tương ứng.
+An idempotent producer may require `IdempotentWrite` on the `Cluster` resource depending on the ACL model. A transactional producer needs permissions on `TransactionalId`, typically `Describe` and `Write` for the corresponding transactional ID.
 
-### 5.4. Consumer cần quyền gì?
+### 5.4. What permissions does a consumer need?
 
-Consumer group cần quyền ở cả topic và group:
+A consumer group needs permissions on both the topic and the group:
 
-- Read trên topic để fetch record.
-- Read trên group để join, heartbeat và commit offset.
-- Describe trên topic/group cho metadata và offset fetch/describe operations theo API được dùng.
+- `Read` on the topic to fetch records.
+- `Read` on the group to join, heartbeat, and commit offsets.
+- `Describe` on the topic/group for metadata and offset fetch/describe operations depending on the APIs used.
 
-Một consumer có thể fetch record được nhưng commit/fetch offset lỗi nếu thiếu quyền trên group hoặc topic tương ứng.
+A consumer can succeed at fetching records yet fail at committing/fetching offsets if permissions on the group or topic are missing.
 
-Consumer group ID là resource riêng. Cấp Read topic mà không cấp quyền group không đủ để consumer group hoạt động bình thường.
+Consumer group IDs are separate resources. Granting `Read` on the topic without granting group permissions is insufficient for a consumer group to operate normally.
 
-### 5.5. Các authorization error thường gặp
+### 5.5. Common authorization errors
 
-| Error | Resource thường liên quan | Kiểm tra |
+| Error | Typically involved resource | Check |
 |---|---|---|
-| TOPIC_AUTHORIZATION_FAILED | Topic | Principal có Read/Write/Describe trên đúng topic không? |
-| GROUP_AUTHORIZATION_FAILED | Group | Principal có Read/Describe trên đúng group ID không? |
-| CLUSTER_AUTHORIZATION_FAILED | Cluster | Có operation yêu cầu quyền cluster như IdempotentWrite hoặc quản trị không? |
-| TRANSACTIONAL_ID_AUTHORIZATION_FAILED | TransactionalId | Producer có Describe/Write trên transactional ID không? |
+| `TOPIC_AUTHORIZATION_FAILED` | Topic | Does the principal have `Read`/`Write`/`Describe` on the right topic? |
+| `GROUP_AUTHORIZATION_FAILED` | Group | Does the principal have `Read`/`Describe` on the right group ID? |
+| `CLUSTER_AUTHORIZATION_FAILED` | Cluster | Does an operation require cluster permissions like `IdempotentWrite` or admin ops? |
+| `TRANSACTIONAL_ID_AUTHORIZATION_FAILED` | TransactionalId | Does the producer have `Describe`/`Write` on the transactional ID? |
 
-Lỗi có thể xuất hiện ở metadata request, fetch, offset commit, group coordinator hoặc transaction coordinator. Ghi lại API operation và resource bị từ chối thay vì chỉ dựa vào thông báo tổng quát ở ứng dụng.
+Errors can surface in metadata requests, fetches, offset commits, group coordinators, or transaction coordinators. Record the exact denied API operation and resource instead of relying only on generic application messages.
 
-### 5.6. Principal không giống username ứng dụng nghĩ
+### 5.6. When the principal differs from the username the app expects
 
-Với SASL/PLAIN hoặc SCRAM, principal mặc định thường dựa trên username đã xác thực.
+With SASL/PLAIN or SCRAM, the default principal is usually derived from the authenticated username.
 
-Với SSL client authentication, principal mặc định có thể chứa X.500 distinguished name của certificate, ví dụ:
+With SSL client authentication, the default principal can contain the certificate's X.500 distinguished name, for example:
 
 ~~~text
 User:CN=orders-writer,OU=ServiceUsers,O=Example
 ~~~
 
-Broker có thể thay đổi cách ánh xạ DN sang short name bằng ssl.principal.mapping.rules. Nếu ACL cấp cho User:orders-writer nhưng principal thực tế là User:CN=orders-writer,... thì ACL không match.
+The broker can transform DN mapping into short names using `ssl.principal.mapping.rules`. If an ACL is granted to `User:orders-writer` while the actual principal is `User:CN=orders-writer,...`, the ACL will not match.
 
-Kiểm tra broker log để xác định principal thực tế. Không đoán principal từ tên service hoặc file certificate.
+Inspect broker logs to determine the actual principal. Never guess the principal from a service name or certificate filename.
 
-### 5.7. Literal, prefixed và wildcard ACL
+### 5.7. Literal, prefixed, and wildcard ACLs
 
-- LITERAL: áp dụng cho resource có tên chính xác.
-- PREFIXED: áp dụng cho resource có tên bắt đầu bằng prefix đã khai báo.
-- Wildcard resource *: áp dụng rộng cho mọi resource cùng loại.
+- `LITERAL`: applies to a resource with an exact name.
+- `PREFIXED`: applies to resources whose names start with the declared prefix.
+- Wildcard resource `*`: applies broadly to all resources of that type.
 
-Ví dụ cấp quyền producer cho mọi topic bắt đầu bằng orders.:
+Example granting producer rights for all topics starting with `orders.`:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin.properties --add --allow-principal User:orders-writer --operation Write --operation Describe --topic orders. --resource-pattern-type prefixed
 ~~~
 
-Prefix ACL tiện cho nhiều topic nhưng có phạm vi rộng hơn literal. Chỉ dùng khi naming convention và boundary giữa tenant/service đã rõ.
+Prefixed ACLs are convenient for multiple topics, yet carry broader scope than literals. Use them only when naming conventions and tenant/service boundaries are clear.
 
-### 5.8. ACL DENY và quyền rộng
+### 5.8. DENY ACLs and broad permissions
 
-Một ACL DENY có thể làm principal bị từ chối dù tồn tại một ACL ALLOW khác phù hợp. Khi điều tra, phải kiểm tra cả allow và deny, host condition, resource pattern và principal mapping.
+A `DENY` ACL can cause a principal to be rejected even when another matching `ALLOW` ACL exists. During investigations, check both allow and deny rules, host conditions, resource patterns, and principal mappings.
 
-Không dùng User:* hoặc topic * để chữa nhanh production authorization failure. Không thêm mọi service vào super.users.
+Never use `User:*` or topic `*` as a quick fix for production authorization failures. Never add every service to `super.users`.
 
 ### 5.9. allow.everyone.if.no.acl.found
 
-Mặc định allow.everyone.if.no.acl.found là false: resource không có ACL match chỉ super users được truy cập.
+By default `allow.everyone.if.no.acl.found` is `false`: resources without matching ACLs can only be accessed by super users.
 
-Đặt true sẽ cho phép mọi principal truy cập resource không có ACL nào. Đây không phải cách xử lý lỗi authorization an toàn cho production. Chỉ cân nhắc trong môi trường dev/test hoặc giai đoạn rollout có kiểm soát, sau đó trở lại default deny.
+Setting it to `true` permits any principal to access resources that have no ACLs at all. This is not a safe way to fix production authorization errors. Consider it only in dev/test or controlled rollout phases, then return to default deny.
 
-## 6. Dùng kafka-acls.sh để kiểm tra và sửa quyền
+## 6. Using kafka-acls.sh to inspect and fix permissions
 
-### 6.1. Tạo admin.properties để kết nối an toàn
+### 6.1. Create admin.properties for secure connections
 
-Các lệnh ACL cần một AdminClient có quyền quản trị phù hợp. File command config nên dùng security protocol, truststore và credential riêng cho admin:
+ACL commands require an `AdminClient` with suitable admin privileges. The command config file should specify security protocol, truststore, and admin credentials:
 
 ~~~properties
 security.protocol=SASL_SSL
@@ -548,33 +548,33 @@ sasl.mechanism=SCRAM-SHA-512
 sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="kafka-admin" password="${KAFKA_ADMIN_PASSWORD}";
 ~~~
 
-Trong production, lấy secret từ secret manager hoặc cơ chế externalized config. File minh họa không chứa password thật.
+In production, fetch secrets from a secret manager or externalized config mechanism. Illustrative files must never contain real passwords.
 
-### 6.2. Liệt kê ACL cho một topic và mọi pattern match
+### 6.2. List ACLs for a topic across all matching patterns
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin.properties --list --topic orders.v1 --resource-pattern-type match
 ~~~
 
-Resource pattern type match giúp xem các ACL literal, wildcard và prefixed có ảnh hưởng tới topic này. Chỉ list literal có thể bỏ sót ACL wildcard/prefix đang áp dụng.
+`--resource-pattern-type match` reveals literal, wildcard, and prefixed ACLs affecting this topic. Listing only literal ACLs can miss active wildcard or prefixed rules.
 
-### 6.3. Liệt kê ACL cho consumer group
+### 6.3. List ACLs for a consumer group
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin.properties --list --group orders-consumer
 ~~~
 
-Kiểm tra đúng group ID runtime của consumer. Nếu ứng dụng tạo group ID theo environment, tenant hoặc suffix động, ACL literal có thể không match group thực tế.
+Check the consumer's exact runtime group ID. If the application constructs group IDs by environment, tenant, or dynamic suffix, literal ACLs may not match the actual group.
 
-### 6.4. Cấp quyền tối thiểu cho producer
+### 6.4. Grant least-privilege permissions for a producer
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin.properties --add --allow-principal User:orders-writer --operation Write --operation Describe --topic orders.v1
 ~~~
 
-Nếu service cần tự tạo topic, cấp Create có chủ đích và xem xét quyền ở Topic hoặc Cluster resource theo chính sách triển khai. Thường nên để platform/admin provision topic trước.
+If a service needs to create topics itself, grant `Create` intentionally and review `Topic` or `Cluster` resource permissions per deployment policy. Usually platform/admin teams should provision topics beforehand.
 
-### 6.5. Cấp quyền cho consumer topic và group
+### 6.5. Grant permissions for consumer topic and group
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin.properties --add --allow-principal User:orders-reader --operation Read --operation Describe --topic orders.v1
@@ -584,11 +584,11 @@ kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin
 kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin.properties --add --allow-principal User:orders-reader --operation Describe --group orders-consumer
 ~~~
 
-Lệnh cuối cấp Describe cho group để hỗ trợ các thao tác offset fetch/describe khi client cần. Kiểm tra error cụ thể và API version để chỉ cấp operation cần thiết cho workload.
+The final command grants `Describe` on the group to support offset fetch/describe operations when the client needs them. Inspect the exact error and API version so you grant only operations required by the workload.
 
-Kafka CLI có tiện ích --consumer, tạo Read/Describe trên topic và Read trên consumer group. Nếu log chỉ ra thiếu Describe trên group, cấp thêm quyền Describe như ví dụ trên.
+Kafka CLI offers the `--consumer` convenience flag, which creates `Read`/`Describe` on the topic and `Read` on the consumer group. If logs indicate missing `Describe` on the group, add the `Describe` permission as shown above.
 
-### 6.6. Producer idempotent và transactional
+### 6.6. Idempotent and transactional producers
 
 Idempotent producer:
 
@@ -602,9 +602,9 @@ Transactional producer:
 kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin.properties --add --allow-principal User:orders-transactional --operation Describe --operation Write --transactional-id orders-service-tx- --resource-pattern-type prefixed
 ~~~
 
-Nếu transactional.id có suffix động, cân nhắc prefixed resource pattern phù hợp và kiểm tra phạm vi prefix để không cấp quyền cho workload khác.
+If `transactional.id` uses a dynamic suffix, consider an appropriate prefixed resource pattern and verify prefix boundaries so you do not grant access to other workloads.
 
-### 6.7. Xác minh sau khi cấp ACL
+### 6.7. Verify after granting ACLs
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin.properties --list --topic orders.v1 --resource-pattern-type match
@@ -612,13 +612,13 @@ kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin
 kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin.properties --list --group orders-consumer
 ~~~
 
-Sau đó thử producer/consumer bằng service account thực tế. Không chỉ thử bằng admin account vì admin có thể bypass ACL thông qua super.users.
+Then test the producer/consumer with the actual service account. Do not test only with an admin account, because admins can bypass ACLs via `super.users`.
 
-## 7. Cấu hình TLS/SASL trong Java và Spring Boot
+## 7. Configuring TLS/SASL in Java and Spring Boot
 
 ### 7.1. Kafka client properties
 
-Ví dụ Java client dùng SASL_SSL và SCRAM-SHA-512:
+Java client example using `SASL_SSL` and `SCRAM-SHA-512`:
 
 ~~~properties
 bootstrap.servers=broker1.example.com:9093,broker2.example.com:9093
@@ -630,11 +630,11 @@ sasl.mechanism=SCRAM-SHA-512
 sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="orders-reader" password="${KAFKA_PASSWORD}";
 ~~~
 
-Nếu broker không yêu cầu mTLS, không cần client keystore. Nếu broker yêu cầu mTLS, thêm ssl.keystore.location, ssl.keystore.type, ssl.keystore.password và ssl.key.password.
+If the broker does not require mTLS, no client keystore is needed. If the broker requires mTLS, add `ssl.keystore.location`, `ssl.keystore.type`, `ssl.keystore.password`, and `ssl.key.password`.
 
 ### 7.2. Spring Boot application.properties
 
-Spring Boot có thể bind security protocol, SSL properties và các Kafka client properties bổ sung:
+Spring Boot can bind security protocols, SSL properties, and additional Kafka client properties:
 
 ~~~properties
 spring.kafka.bootstrap-servers=broker1.example.com:9093,broker2.example.com:9093
@@ -648,11 +648,11 @@ spring.kafka.properties[sasl.mechanism]=SCRAM-SHA-512
 spring.kafka.properties[sasl.jaas.config]=org.apache.kafka.common.security.scram.ScramLoginModule required username="${KAFKA_USERNAME}" password="${KAFKA_PASSWORD}";
 ~~~
 
-Các thuộc tính dưới spring.kafka.properties được chuyển thành Kafka client properties dùng chung. Nếu producer, consumer hoặc AdminClient cần credential khác nhau, cấu hình phần properties riêng của client tương ứng.
+Properties under `spring.kafka.properties` are forwarded as shared Kafka client properties. If producer, consumer, or `AdminClient` need separate credentials, configure the respective client's dedicated properties section.
 
-### 7.3. Cấu hình riêng producer/consumer
+### 7.3. Separate producer/consumer configurations
 
-Ví dụ khi producer và consumer dùng service account khác nhau:
+Example when producer and consumer use different service accounts:
 
 ~~~properties
 spring.kafka.producer.security.protocol=SASL_SSL
@@ -664,91 +664,91 @@ spring.kafka.consumer.properties[sasl.mechanism]=SCRAM-SHA-512
 spring.kafka.consumer.properties[sasl.jaas.config]=org.apache.kafka.common.security.scram.ScramLoginModule required username="${KAFKA_CONSUMER_USERNAME}" password="${KAFKA_CONSUMER_PASSWORD}";
 ~~~
 
-Đảm bảo SSL truststore được cấu hình cho cả producer và consumer nếu chúng dùng security profile riêng. AdminClient cũng có thể cần cấu hình riêng nếu ứng dụng tự tạo topic hoặc gọi Admin API.
+Ensure the SSL truststore is configured for both producer and consumer if they use separate security profiles. `AdminClient` may also need separate configuration if the application creates topics or invokes Admin APIs.
 
-### 7.4. Kiểm tra cấu hình Spring có thực sự được áp dụng
+### 7.4. Verifying Spring config is actually applied
 
-Khi CLI kết nối được nhưng Spring application lỗi:
+When CLI connects but the Spring application fails:
 
-- Kiểm tra profile đang active.
-- Kiểm tra biến môi trường đã được inject vào process chưa.
-- Kiểm tra property precedence giữa application.yml, profile file, environment và command line.
-- Kiểm tra producer/consumer/AdminClient có override properties riêng không.
-- Kiểm tra SSL bundle hoặc truststore path có tồn tại trong container runtime không.
-- Kiểm tra JAAS string có dấu quote/semicolon đúng không.
-- Kiểm tra clientId và principal trong broker log để xác định client đang dùng credential nào.
+- Check which profile is active.
+- Check whether environment variables are injected into the process.
+- Check property precedence across `application.yml`, profile files, environment, and command line.
+- Check whether producer/consumer/AdminClient override properties individually.
+- Verify SSL bundles or truststore paths exist inside the container runtime.
+- Verify quotes and semicolons in the JAAS string.
+- Inspect `clientId` and principal in broker logs to determine which credentials the client actually presents.
 
-Không in toàn bộ effective config nếu có sasl.jaas.config, password hoặc token. Log tên property và trạng thái đã cấu hình; mask secret.
+Never print full effective configs if they contain `sasl.jaas.config`, passwords, or tokens. Log property names and configured status; mask secrets.
 
-## 8. Bảng symptom → nguyên nhân → hướng xử lý
+## 8. Symptom → cause → resolution table
 
-| Symptom/log | Tầng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom/log | Layer | Common cause | Resolution |
 |---|---|---|---|
-| Connection refused | Network/listener | Sai host/port, listener chưa bind hoặc firewall | Kiểm tra TCP, listeners và port |
-| Timeout sau bootstrap | Network/metadata | advertised.listeners trả endpoint không tới được | Kiểm tra DNS, route và certificate của mọi broker |
-| Unsupported or unrecognized SSL message | TLS/listener | Client dùng TLS sai port hoặc broker port không bật TLS | Đối chiếu security.protocol và listener map |
-| PKIX path building failed | TLS | Thiếu CA/intermediate hoặc truststore sai | Kiểm tra chain và import CA đúng |
-| No subject alternative DNS name | TLS | Hostname client dùng không có trong SAN | Cấp lại certificate hoặc sửa advertised endpoint |
-| Certificate expired/not yet valid | TLS | Certificate hết hạn hoặc clock lệch | Kiểm tra validity và NTP, rotate certificate |
-| bad_certificate | TLS/mTLS | Client cert thiếu, không trusted hoặc sai usage | Kiểm tra client keystore và broker truststore |
-| No common protocol/cipher | TLS | Broker/JDK không có TLS/cipher chung | Đối chiếu TLS version và cipher policy |
-| Unsupported SASL mechanism | SASL | Client mechanism không được listener bật | Đồng bộ sasl.mechanism và sasl.enabled.mechanisms |
-| Authentication failed | SASL | Username/password sai hoặc credential chưa tồn tại | Kiểm tra credential trên đúng cluster |
-| JAAS configuration error | SASL | Login module, property syntax hoặc JAAS section sai | Kiểm tra sasl.jaas.config và mechanism |
-| Kerberos clock skew | SASL/GSSAPI | Client/broker/KDC lệch giờ | Đồng bộ NTP, kiểm tra ticket và keytab |
-| OAuth token invalid/expired | SASL/OAUTHBEARER | Issuer/audience/scope/expiry/JWKS không hợp lệ | Kiểm tra token claims và broker validator |
-| TOPIC_AUTHORIZATION_FAILED | ACL | Thiếu Read/Write/Describe hoặc principal mismatch | Kiểm tra topic ACL và principal |
-| GROUP_AUTHORIZATION_FAILED | ACL | Thiếu quyền trên group ID | Kiểm tra group ACL và runtime group.id |
-| CLUSTER_AUTHORIZATION_FAILED | ACL | Thiếu quyền trên Cluster resource | Xác định API yêu cầu cluster operation |
-| TRANSACTIONAL_ID_AUTHORIZATION_FAILED | ACL | Thiếu Describe/Write trên transactional ID | Cấp quyền đúng transactional ID |
-| Producer gửi được nhưng consumer không commit | ACL/group | Thiếu quyền trên group hoặc topic cho offset API | Kiểm tra Read/Describe ở cả group và topic |
-| AdminClient tạo topic lỗi | ACL | Thiếu Create/Alter/Describe phù hợp | Xác định operation của Admin API rồi cấp quyền tối thiểu |
-| CLI admin được, service account lỗi | ACL | Admin là super user hoặc có quyền rộng | Thử bằng đúng service principal và liệt kê ACL match |
+| Connection refused | Network/listener | Wrong host/port, listener unbound, or firewall | Check TCP, listeners, and ports |
+| Timeout after bootstrap | Network/metadata | `advertised.listeners` returns unreachable endpoint | Check DNS, routing, and certificates on all brokers |
+| Unsupported or unrecognized SSL message | TLS/listener | Client speaks TLS to wrong port or broker port lacks TLS | Cross-check `security.protocol` and listener map |
+| PKIX path building failed | TLS | Missing CA/intermediate or wrong truststore | Check chain and import right CA |
+| No subject alternative DNS name | TLS | Hostname used by client absent from SAN | Re-issue certificate or fix advertised endpoint |
+| Certificate expired/not yet valid | TLS | Expired cert or clock skew | Check validity and NTP, rotate certificate |
+| `bad_certificate` | TLS/mTLS | Client cert missing, untrusted, or wrong usage | Check client keystore and broker truststore |
+| No common protocol/cipher | TLS | Broker/JDK share no TLS version or cipher | Align TLS versions and cipher policy |
+| Unsupported SASL mechanism | SASL | Client mechanism not enabled on listener | Align `sasl.mechanism` and `sasl.enabled.mechanisms` |
+| Authentication failed | SASL | Wrong username/password or missing credential | Verify credential on the right cluster |
+| JAAS configuration error | SASL | Invalid login module, property syntax, or JAAS section | Check `sasl.jaas.config` and mechanism |
+| Kerberos clock skew | SASL/GSSAPI | Client/broker/KDC clocks out of sync | Sync NTP, check tickets and keytabs |
+| OAuth token invalid/expired | SASL/OAUTHBEARER | Invalid issuer/audience/scope/expiry/JWKS | Check token claims and broker validator |
+| `TOPIC_AUTHORIZATION_FAILED` | ACL | Missing `Read`/`Write`/`Describe` or principal mismatch | Check topic ACLs and principal |
+| `GROUP_AUTHORIZATION_FAILED` | ACL | Missing permissions on group ID | Check group ACLs and runtime `group.id` |
+| `CLUSTER_AUTHORIZATION_FAILED` | ACL | Missing permissions on Cluster resource | Identify API requiring cluster operation |
+| `TRANSACTIONAL_ID_AUTHORIZATION_FAILED` | ACL | Missing `Describe`/`Write` on transactional ID | Grant permissions on exact transactional ID |
+| Producer succeeds, consumer cannot commit | ACL/group | Missing permissions on group or topic for offset API | Check `Read`/`Describe` on both group and topic |
+| AdminClient fails to create topic | ACL | Missing `Create`/`Alter`/`Describe` | Identify Admin API operations and grant least privilege |
+| Admin CLI succeeds, service account fails | ACL | Admin is super user or broadly privileged | Test with exact service principal and list matching ACLs |
 
-## 9. Quy trình xử lý sự cố theo từng bước
+## 9. Step-by-step troubleshooting workflow
 
-### Bước 1 — Thu thập thông tin
+### Step 1 — Gather information
 
-- [ ] Bootstrap servers và port.
-- [ ] Listener/security protocol mà client cần dùng.
-- [ ] Kafka client version và broker version.
-- [ ] security.protocol.
-- [ ] sasl.mechanism nếu dùng SASL.
-- [ ] Hostname thực tế sau metadata discovery.
-- [ ] Principal dự kiến và principal trong broker log.
-- [ ] Topic name và group.id runtime.
-- [ ] API operation và full exception chain.
-- [ ] Thời điểm lỗi, thay đổi certificate, credential hoặc ACL gần nhất.
+- [ ] Bootstrap servers and ports.
+- [ ] Listener/security protocol the client needs to use.
+- [ ] Kafka client version and broker version.
+- [ ] `security.protocol`.
+- [ ] `sasl.mechanism` if using SASL.
+- [ ] Actual hostnames after metadata discovery.
+- [ ] Expected principal and actual principal in broker logs.
+- [ ] Topic name and runtime `group.id`.
+- [ ] API operation and full exception chain.
+- [ ] Timestamp of failure and recent certificate, credential, or ACL changes.
 
-Không gửi password, private key, token hoặc nội dung JAAS có secret trong ticket/log.
+Never paste passwords, private keys, tokens, or JAAS secrets into tickets/logs.
 
-### Bước 2 — Kiểm tra kết nối TCP
+### Step 2 — Check TCP connectivity
 
 ~~~powershell
 Test-NetConnection broker1.example.com -Port 9093
 ~~~
 
-Nếu TCP fail, kiểm tra DNS, firewall, route, broker listener và port. Không chuyển sang chỉnh ACL.
+If TCP fails, inspect DNS, firewalls, routes, broker listeners, and ports. Do not move on to editing ACLs.
 
-### Bước 3 — Kiểm tra TLS
+### Step 3 — Check TLS
 
 ~~~bash
 openssl s_client -connect broker1.example.com:9093 -servername broker1.example.com -showcerts -verify_return_error
 ~~~
 
-Xác nhận certificate chain, expiry và SAN. Nếu cần, kiểm tra truststore bằng keytool. Giữ hostname verification bật.
+Verify certificate chain, expiry, and SANs. If needed, inspect the truststore with `keytool`. Keep hostname verification enabled.
 
-### Bước 4 — Kiểm tra SASL bằng cùng client properties
+### Step 4 — Test SASL with identical client properties
 
 ~~~bash
 kafka-broker-api-versions.sh --bootstrap-server broker1.example.com:9093 --command-config client.properties
 ~~~
 
-Nếu TLS/SASL không hoàn tất, lệnh sẽ thất bại trước khi kiểm tra quyền topic/group. Xác nhận mechanism, JAAS và credential.
+If TLS/SASL does not complete, the command fails before topic/group permissions are checked. Verify mechanism, JAAS, and credentials.
 
-### Bước 5 — Kiểm tra ACL
+### Step 5 — Inspect ACLs
 
-Dùng admin client có quyền quản trị:
+Use an admin client with management privileges:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin.properties --list --topic orders.v1 --resource-pattern-type match
@@ -756,21 +756,21 @@ kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin
 kafka-acls.sh --bootstrap-server broker1.example.com:9093 --command-config admin.properties --list --group orders-consumer
 ~~~
 
-Đối chiếu principal chính xác, topic, group, operation, host và resource pattern. Nếu producer idempotent hoặc transactional, kiểm tra thêm Cluster và TransactionalId resource.
+Cross-check exact principal, topic, group, operation, host, and resource pattern. If the producer is idempotent or transactional, also check `Cluster` and `TransactionalId` resources.
 
-### Bước 6 — Thử bằng đúng service account
+### Step 6 — Test with the exact service account
 
-Dùng command config của service account để chạy một producer/consumer smoke test. Nếu service account hoạt động bằng CLI nhưng Spring lỗi, tập trung vào property binding, profile, file path, container mount và client-specific override.
+Use the service account's command config to run a producer/consumer smoke test. If the service account works via CLI while Spring fails, focus on property binding, profiles, file paths, container mounts, and client-specific overrides.
 
-### Bước 7 — Cấp quyền nhỏ nhất và kiểm tra lại
+### Step 7 — Grant least-privilege permissions and re-verify
 
-Thêm ACL cho đúng principal/resource/operation. Chạy lại smoke test. Nếu thành công, ghi nhận ACL thay đổi, owner, lý do và quy trình thu hồi khi không còn cần.
+Add ACLs for the exact principal/resource/operation. Re-run the smoke test. Once successful, document the ACL changes, owner, rationale, and revocation procedure when no longer needed.
 
-## 10. Cấu hình broker KRaft và quản trị an toàn
+## 10. KRaft broker configuration and secure administration
 
 ### 10.1. StandardAuthorizer
 
-Ví dụ phần cấu hình authorization cho KRaft:
+Example authorization configuration for KRaft:
 
 ~~~properties
 authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
@@ -778,11 +778,11 @@ super.users=User:kafka-admin
 allow.everyone.if.no.acl.found=false
 ~~~
 
-Cấu hình này phải được áp dụng nhất quán trên các node KRaft liên quan. super.users là principal bypass ACL; chỉ giữ các principal quản trị được kiểm soát chặt.
+This configuration must be applied consistently across relevant KRaft nodes. `super.users` are principals that bypass ACLs; restrict them to tightly controlled admin principals.
 
 ### 10.2. Listener security mapping
 
-Ví dụ rút gọn cho client listener dùng SASL_SSL:
+Abbreviated example for a client listener using `SASL_SSL`:
 
 ~~~properties
 listeners=CLIENT://0.0.0.0:9093
@@ -791,163 +791,163 @@ listener.security.protocol.map=CLIENT:SASL_SSL
 sasl.enabled.mechanisms=SCRAM-SHA-512
 ~~~
 
-Đây chỉ là phần minh họa client listener. Cấu hình cluster thật còn phải có controller listener, inter-broker listener, KRaft quorum và credential cho broker-to-broker communication theo topology đang triển khai. Không thay toàn bộ server.properties bằng đoạn ví dụ này.
+This illustrates only the client listener portion. A real cluster configuration also needs controller listeners, inter-broker listeners, KRaft quorum settings, and credentials for broker-to-broker communication matching the deployed topology. Do not replace an entire `server.properties` with this snippet.
 
-### 10.3. Bootstrap super user và ACL
+### 10.3. Bootstrapping super users and ACLs
 
-Khi bật StandardAuthorizer, cần bảo đảm có một đường quản trị hợp lệ:
+When enabling `StandardAuthorizer`, ensure a valid administrative path exists:
 
-- Cấu hình super.users cho admin principal được bảo vệ.
-- Xác nhận principal thực tế khớp đúng chuỗi trong super.users.
-- Dùng admin.properties với TLS/SASL phù hợp để gọi kafka-acls.sh.
-- Cấp ACL cho service account sau khi xác minh principal.
-- Không dùng service account nghiệp vụ làm super user.
+- Configure `super.users` for a protected admin principal.
+- Confirm the actual principal matches the exact string in `super.users`.
+- Use `admin.properties` with matching TLS/SASL to run `kafka-acls.sh`.
+- Grant ACLs to service accounts after verifying their principals.
+- Never use business service accounts as super users.
 
-Trong KRaft, admin request có thể được broker forward tới active controller. Với custom principal builder, principal cần hỗ trợ serialization/deserialization cho cơ chế forwarding KRaft.
+In KRaft, admin requests may be forwarded by brokers to the active controller. With custom principal builders, principals must support serialization/deserialization for KRaft request forwarding.
 
-## 11. Các tình huống ACL thực tế
+## 11. Real-world ACL scenarios
 
-### 11.1. Producer ghi được topic A nhưng không ghi được topic B
+### 11.1. Producer can write to topic A but not topic B
 
-Kiểm tra:
+Check:
 
-- Topic B có tên khác prefix/literal pattern không.
-- ACL có gắn đúng principal không.
-- Topic B có ACL DENY hoặc wildcard/prefix rule khác không.
-- Producer có dùng đúng cluster/listener không.
-- Nếu topic B chưa tồn tại, auto-create có bị cấm hoặc thiếu Create không.
+- Does topic B have a different prefix or literal pattern name?
+- Is the ACL attached to the right principal?
+- Does topic B have a `DENY` ACL or another wildcard/prefix rule?
+- Is the producer using the right cluster/listener?
+- If topic B does not exist yet, is auto-create disabled or `Create` missing?
 
-Không cấp WRITE trên toàn bộ topic chỉ vì một topic thiếu ACL.
+Do not grant `WRITE` on all topics merely because one topic lacks an ACL.
 
-### 11.2. Consumer fetch được nhưng offset commit bị từ chối
+### 11.2. Consumer can fetch, but offset commit is denied
 
-Kiểm tra:
+Check:
 
-- Read trên topic.
-- Read trên consumer group.
-- Describe trên topic và group nếu API offset fetch cần.
-- Group ID runtime có đúng group được cấp ACL không.
-- Ứng dụng có tạo group ID theo environment hoặc tenant không.
+- `Read` on the topic.
+- `Read` on the consumer group.
+- `Describe` on topic and group if required by the offset fetch API.
+- Whether runtime group ID matches the group granted the ACL.
+- Whether the application constructs group IDs per environment or tenant.
 
-Offset commit/fetch có thể kiểm tra quyền trên cả group và topic. Chỉ cấp Read topic chưa đủ.
+Offset commit/fetch can check permissions on both group and topic. Granting `Read` on the topic alone is not enough.
 
-### 11.3. Consumer subscribe được nhưng không thấy topic metadata
+### 11.3. Consumer can subscribe, but sees no topic metadata
 
-Kiểm tra:
+Check:
 
-- Describe trên topic.
-- Topic name đúng chính tả/case.
-- ACL literal/prefixed/wildcard có match không.
-- Topic có tồn tại và được quảng bá qua cluster metadata không.
-- Client có kết nối được mọi broker endpoint không.
+- `Describe` on the topic.
+- Topic name spelling/casing.
+- Whether literal/prefixed/wildcard ACLs match.
+- Whether the topic exists and is advertised in cluster metadata.
+- Whether the client can reach all broker endpoints.
 
-Nếu lỗi là metadata authorization, kiểm tra Describe. Nếu lỗi là fetch authorization, kiểm tra Read.
+If the error is metadata authorization, check `Describe`. If the error is fetch authorization, check `Read`.
 
-### 11.4. Producer idempotent hoặc transaction bị từ chối
+### 11.4. Idempotent or transactional producer denied
 
-Kiểm tra:
+Check:
 
-- IdempotentWrite trên Cluster nếu producer dùng idempotence và broker yêu cầu ACL này.
-- Describe/Write trên TransactionalId.
-- Transactional ID thực tế có prefix/suffix khác ACL đã cấp không.
-- Producer có đang dùng transactional.id khác giữa các environment không.
+- `IdempotentWrite` on `Cluster` if the producer uses idempotence and the broker requires this ACL.
+- `Describe`/`Write` on `TransactionalId`.
+- Whether the actual transactional ID has a different prefix/suffix than the granted ACL.
+- Whether the producer uses different `transactional.id` values across environments.
 
-### 11.5. SSL principal không khớp ACL
+### 11.5. SSL principal does not match ACL
 
-Kiểm tra certificate DN broker nhận và ssl.principal.mapping.rules. Nếu mapping rule thay đổi, ACL cũ có thể không còn khớp principal mới. Thử liệt kê ACL bằng principal và kiểm tra broker log sau authentication.
+Inspect the certificate DN received by the broker and `ssl.principal.mapping.rules`. If mapping rules change, old ACLs may stop matching new principals. List ACLs by principal and inspect broker logs after authentication.
 
-## 12. Hardening và vận hành
+## 12. Hardening and operations
 
-- Dùng SASL_SSL hoặc SSL cho production traffic.
-- Giữ hostname verification bật và cấp certificate có SAN chính xác.
-- Rotate certificate trước khi hết hạn; có kế hoạch phân phối CA/truststore.
-- Dùng SCRAM-SHA-256/512 hoặc cơ chế identity phù hợp với hạ tầng.
-- Chỉ dùng PLAIN khi được bọc trong TLS.
-- Quản lý password/token/private key qua secret manager hoặc externalized configuration.
-- Dùng principal riêng cho producer, consumer, Connect, Streams và admin.
-- Cấp ACL theo topic/group và operation tối thiểu.
-- Không bật allow.everyone.if.no.acl.found=true trong steady-state production.
-- Giới hạn super.users và audit mọi thay đổi ACL.
-- Kiểm tra ACL theo resource pattern match, không chỉ literal.
-- Không log JAAS string, password, token hoặc private key.
-- Theo dõi certificate expiry, authentication failure và authorization failure.
-- Kiểm tra inter-broker/controller listener và service account riêng với client application.
+- Use `SASL_SSL` or `SSL` for production traffic.
+- Keep hostname verification enabled and issue certificates with accurate SANs.
+- Rotate certificates prior to expiration; plan CA/truststore distribution.
+- Use `SCRAM-SHA-256`/`512` or an identity mechanism suited to your infrastructure.
+- Use `PLAIN` only when wrapped in TLS.
+- Manage passwords/tokens/private keys via a secret manager or externalized configuration.
+- Use separate principals for producers, consumers, Connect, Streams, and admins.
+- Grant ACLs by topic/group and least-privilege operations.
+- Do not enable `allow.everyone.if.no.acl.found=true` in steady-state production.
+- Restrict `super.users` and audit all ACL changes.
+- Inspect ACLs with `--resource-pattern-type match`, not only literal.
+- Never log JAAS strings, passwords, tokens, or private keys.
+- Monitor certificate expiry, authentication failures, and authorization failures.
+- Keep inter-broker/controller listeners and service accounts separate from client applications.
 
-## 13. Bài thực hành và tự kiểm tra
+## 13. Hands-on labs and self-check
 
-### Thực hành A — TLS truststore và hostname
+### Lab A — TLS truststore and hostname
 
-1. Dựng một broker lab có SSL listener.
-2. Tạo CA lab và certificate broker có DNS SAN.
-3. Tạo client truststore chứa CA.
-4. Kết nối bằng Kafka CLI với security.protocol=SSL.
-5. Xóa CA khỏi truststore và ghi nhận lỗi PKIX.
-6. Dùng hostname không có trong SAN và ghi nhận hostname verification error.
-7. Khôi phục truststore/certificate đúng và kết nối lại.
+1. Stand up a lab broker with an SSL listener.
+2. Create a lab CA and broker certificate with a DNS SAN.
+3. Create a client truststore containing the CA.
+4. Connect via Kafka CLI using `security.protocol=SSL`.
+5. Remove the CA from the truststore and observe the PKIX error.
+6. Connect using a hostname absent from the SAN and observe the hostname verification error.
+7. Restore the valid truststore/certificate and reconnect.
 
-### Thực hành B — SASL/SCRAM
+### Lab B — SASL/SCRAM
 
-1. Bật listener SASL_SSL và mechanism SCRAM-SHA-512.
-2. Tạo credential cho principal orders-writer và orders-reader.
-3. Kết nối bằng client properties đúng.
-4. Đổi mechanism sang SCRAM-SHA-256 khi broker chỉ bật SHA-512 và quan sát lỗi.
-5. Thử password sai.
-6. Khôi phục credential và xác nhận authentication thành công.
+1. Enable a `SASL_SSL` listener with mechanism `SCRAM-SHA-512`.
+2. Create credentials for principals `orders-writer` and `orders-reader`.
+3. Connect with valid client properties.
+4. Switch mechanism to `SCRAM-SHA-256` while the broker only enables `SHA-512` and observe the error.
+5. Test with an incorrect password.
+6. Restore valid credentials and confirm authentication succeeds.
 
-### Thực hành C — ACL theo topic và group
+### Lab C — Topic and group ACLs
 
-1. Bật StandardAuthorizer trên KRaft lab.
-2. Tạo principal orders-writer và orders-reader.
-3. Cấp Write/Describe cho producer trên orders.v1.
-4. Cấp Read/Describe cho consumer trên topic và Read/Describe trên group orders-consumer.
-5. Thử ghi vào topic payments.v1 và xác nhận bị từ chối.
-6. Thử dùng group ID khác và xác nhận group ACL không match.
-7. Dùng resource-pattern-type match để xem ACL có hiệu lực.
-8. Cấp đúng ACL thiếu và thử lại.
+1. Enable `StandardAuthorizer` on a KRaft lab.
+2. Create principals `orders-writer` and `orders-reader`.
+3. Grant `Write`/`Describe` for the producer on `orders.v1`.
+4. Grant `Read`/`Describe` for the consumer on the topic and `Read`/`Describe` on group `orders-consumer`.
+5. Attempt to write to `payments.v1` and verify denial.
+6. Attempt using a different group ID and verify the group ACL does not match.
+7. Use `--resource-pattern-type match` to inspect effective ACLs.
+8. Grant the missing ACL properly and retry.
 
-### Thực hành D — Spring Boot security configuration
+### Lab D — Spring Boot security configuration
 
-1. Cấu hình Spring Kafka dùng SASL_SSL/SCRAM.
-2. Đưa username/password vào environment hoặc secret store.
-3. Cấu hình truststore path/password/type.
-4. Chạy producer và consumer với principal riêng.
-5. Cố ý cấu hình sai truststore, mechanism và credential ở từng lượt.
-6. Đối chiếu lỗi Spring với Kafka CLI dùng cùng client properties.
-7. Kiểm tra log không lộ secret.
+1. Configure Spring Kafka to use `SASL_SSL`/SCRAM.
+2. Place usernames/passwords in environment variables or a secret store.
+3. Configure truststore path/password/type.
+4. Run producer and consumer with separate principals.
+5. Intentionally misconfigure truststore, mechanism, and credentials one by one.
+6. Compare Spring errors against Kafka CLI using identical client properties.
+7. Verify logs do not expose secrets.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. TLS, SASL và ACL giải quyết ba vấn đề nào?
-2. SASL_SSL khác SSL ở bước nào?
-3. Truststore và keystore chứa loại dữ liệu gì?
-4. Vì sao PKIX path building failed không phải lỗi ACL?
-5. SAN mismatch xảy ra khi nào?
-6. Vì sao không nên tắt hostname verification trong production?
-7. Khi nào client cần keystore cho mTLS?
-8. SASL/PLAIN nên được dùng với transport nào?
-9. Client và broker phải thống nhất những SASL properties nào?
-10. sasl.jaas.config khác static JAAS file ra sao?
-11. SCRAM credential và Kafka ACL khác nhau thế nào?
-12. Kerberos GSSAPI cần kiểm tra những thành phần nào?
-13. OAuth token cần kiểm tra issuer, audience và expiry ra sao?
-14. Principal SSL mặc định có thể khác username ứng dụng như thế nào?
-15. Producer cần quyền gì trên topic?
-16. Consumer cần quyền gì trên topic và group?
-17. Vì sao consumer có thể fetch được nhưng commit offset thất bại?
-18. Khi nào producer cần IdempotentWrite trên Cluster?
-19. Transactional producer cần quyền trên resource nào?
-20. Resource pattern PREFIXED khác LITERAL như thế nào?
-21. Vì sao chỉ list ACL literal có thể bỏ sót quyền đang áp dụng?
-22. StandardAuthorizer lưu ACL ở đâu trong KRaft?
-23. allow.everyone.if.no.acl.found=true ảnh hưởng thế nào tới resource chưa có ACL?
-24. Vì sao admin CLI thành công chưa chứng minh service account có quyền?
-25. Quy trình điều tra nào giúp phân biệt TLS, SASL và authorization nhanh nhất?
+1. Which three distinct problems do TLS, SASL, and ACLs solve?
+2. At which step does `SASL_SSL` differ from `SSL`?
+3. What types of data do truststores and keystores hold?
+4. Why is `PKIX path building failed` not an ACL error?
+5. When does a SAN mismatch occur?
+6. Why should hostname verification never be disabled in production?
+7. When does a client need a keystore for mTLS?
+8. Over what transport should `SASL/PLAIN` be used?
+9. Which SASL properties must client and broker agree on?
+10. How does `sasl.jaas.config` differ from a static JAAS file?
+11. How do SCRAM credentials differ from Kafka ACLs?
+12. What components must be checked for Kerberos GSSAPI?
+13. How should issuer, audience, and expiry be checked for OAuth tokens?
+14. How can a default SSL principal differ from an application's expected username?
+15. What permissions does a producer need on a topic?
+16. What permissions does a consumer need on a topic and a group?
+17. Why can a consumer fetch records yet fail to commit offsets?
+18. When does a producer need `IdempotentWrite` on `Cluster`?
+19. Which resource does a transactional producer need permissions on?
+20. How does a `PREFIXED` resource pattern differ from `LITERAL`?
+21. Why can listing only literal ACLs miss active permissions?
+22. Where does `StandardAuthorizer` store ACLs in KRaft?
+23. How does `allow.everyone.if.no.acl.found=true` affect resources without ACLs?
+24. Why does a successful admin CLI command not prove a service account has permissions?
+25. Which investigation sequence separates TLS, SASL, and authorization most quickly?
 
-## Kết luận
+## Conclusion
 
-Chẩn đoán bảo mật Kafka cần đi theo đúng thứ tự: network/listener, TLS, SASL rồi ACL. TLS xác minh certificate chain và hostname; SASL xác thực credential/token để tạo principal; ACL quyết định principal có quyền trên topic, group, cluster hoặc transactional ID. Khi authorization lỗi, phải kiểm tra đúng principal thực tế, operation và resource pattern. Producer thường cần Write/Describe trên topic; consumer cần Read trên topic và quyền phù hợp trên group để join, heartbeat và commit/fetch offset. KRaft dùng StandardAuthorizer và lưu ACL trong metadata log. Cấu hình đúng, cấp quyền tối thiểu và thử bằng chính service account sẽ giúp xử lý lỗi có kiểm soát mà không mở rộng quyền hoặc làm suy yếu TLS.
+Kafka security troubleshooting must proceed in strict order: network/listener, TLS, SASL, then ACLs. TLS verifies certificate chains and hostnames; SASL authenticates credentials/tokens to establish a principal; ACLs decide whether that principal has rights on topics, groups, the cluster, or transactional IDs. When authorization fails, inspect the actual principal, operations, and resource patterns. Producers generally need `Write`/`Describe` on topics; consumers need `Read` on topics and appropriate group permissions to join, heartbeat, and commit/fetch offsets. KRaft uses `StandardAuthorizer` and stores ACLs in the metadata log. Proper configuration, least-privilege grants, and testing with the actual service account resolve failures cleanly without over-granting permissions or weakening TLS.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.4 — Security Overview](https://kafka.apache.org/44/security/security-overview/)
 - [Apache Kafka 4.4 — Encryption and Authentication using SSL](https://kafka.apache.org/44/security/encryption-and-authentication-using-ssl/)

@@ -1,14 +1,14 @@
-# Gửi route và dữ liệu bằng route(...), data(...)
+# Sending Route and Data with route(...) and data(...)
 
-Trong Spring RSocket, **RSocketRequester** là API phía client để tạo và gửi các tương tác tới server. Hai lời gọi **route(...)** và **data(...)** là phần đầu của API fluent: route xác định handler đích thông qua routing metadata; data cung cấp nội dung payload mà server sẽ nhận và giải mã.
+In Spring RSocket, **RSocketRequester** is the client-side API for creating and sending interactions to a server. The two calls **route(...)** and **data(...)** form the beginning of the fluent API: route identifies the target handler through routing metadata; data supplies the payload content that the server will receive and decode.
 
-Hai phần này có vai trò riêng. Route không phải URL HTTP và không chứa mặc định toàn bộ dữ liệu nghiệp vụ. Data không tự chọn handler; nó là nội dung được gửi tới route đã chỉ định. Sau khi xây dựng request, client chọn cách kết thúc tương tác bằng **retrieveMono()**, **retrieveFlux()** hoặc **send()** tùy interaction model.
+These two parts have distinct roles. A route is not an HTTP URL and does not by default carry all business data. Data does not select the handler on its own; it is the content sent to the specified route. After constructing the request, the client chooses how to terminate the interaction using **retrieveMono()**, **retrieveFlux()**, or **send()** depending on the interaction model.
 
-## 1. RSocketRequester và RequestSpec
+## 1. RSocketRequester and RequestSpec
 
-RSocketRequester cung cấp một API thuận tiện để gửi request mà không cần tự tạo frame hoặc mã hóa routing metadata bằng tay. Lời gọi route(...) trả về một RequestSpec để tiếp tục cấu hình nội dung message.
+RSocketRequester provides a convenient API to send requests without manually constructing frames or hand-encoding routing metadata. Calling route(...) returns a RequestSpec to continue configuring the message content.
 
-Một chuỗi thao tác điển hình:
+A typical chain of operations:
 
 ~~~java
 Mono<OrderView> result = requester
@@ -17,22 +17,22 @@ Mono<OrderView> result = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Có thể hiểu từng bước:
+Each step can be understood as:
 
-1. **requester** đại diện cho một kết nối/phiên RSocket đã được thiết lập.
-2. **route("orders.find")** chọn route mà server dùng để tìm handler.
-3. **data(...)** cung cấp data payload của request.
-4. **retrieveMono(OrderView.class)** khai báo client mong đợi một response được decode thành OrderView.
+1. **requester** represents an established RSocket connection/session.
+2. **route("orders.find")** selects the route the server uses to locate a handler.
+3. **data(...)** supplies the data payload of the request.
+4. **retrieveMono(OrderView.class)** declares that the client expects a single response decoded into OrderView.
 
-RequestSpec là đối tượng mô tả request. Các lời gọi route(...) và data(...) chưa tự gửi dữ liệu ngay. Việc gửi diễn ra khi publisher cuối cùng được subscribe; trong ví dụ trên, đó là Mono được trả về bởi retrieveMono(...).
+RequestSpec is an object describing the request. Calling route(...) and data(...) does not immediately send data. Sending occurs when the final publisher is subscribed to; in the example above, that is the Mono returned by retrieveMono(...).
 
-Điều này phù hợp với mô hình reactive: tạo publisher không đồng nghĩa với thực thi ngay. Nếu publisher không được subscribe, request sẽ không được gửi.
+This aligns with the reactive model: creating a publisher does not equate to immediate execution. If the publisher is not subscribed to, the request will not be sent.
 
-## 2. route(...) xác định handler đích
+## 2. route(...) Identifies the Target Handler
 
-route(...) gắn tên route vào routing metadata của message. Server dùng giá trị này để ánh xạ tới method có @MessageMapping tương ứng.
+route(...) attaches the route name to the message's routing metadata. The server uses this value to map to the corresponding @MessageMapping method.
 
-Ví dụ server:
+Server example:
 
 ~~~java
 @Controller
@@ -46,7 +46,7 @@ public class OrderController {
 }
 ~~~
 
-Client gọi đúng route:
+Client calling the matching route:
 
 ~~~java
 Mono<OrderView> order = requester
@@ -55,13 +55,13 @@ Mono<OrderView> order = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Tên route trong client phải khớp với mapping phía server. Nếu server đăng ký orders.find nhưng client gửi order.find, Spring không tìm thấy handler tương ứng và tương tác sẽ kết thúc bằng lỗi.
+The route name on the client must match the mapping on the server. If the server registers orders.find but the client sends order.find, Spring will not find a matching handler and the interaction will terminate with an error.
 
-Route RSocket là định danh logic trong routing metadata, không phải đường dẫn HTTP. Việc gọi route orders.find không tạo endpoint REST /orders/find và không phụ thuộc vào HTTP controller.
+An RSocket route is a logical identifier in routing metadata, not an HTTP path. Calling the route orders.find does not create a REST endpoint /orders/find and does not depend on an HTTP controller.
 
-### Quy ước đặt tên route
+### Route Naming Conventions
 
-Nên đặt route theo miền nghiệp vụ và hành động:
+Routes should be named by business domain and action:
 
 - orders.find
 - orders.create
@@ -69,11 +69,11 @@ Nên đặt route theo miền nghiệp vụ và hành động:
 - telemetry.subscribe
 - devices.commands
 
-Route nên ổn định, dễ đọc và được quản lý như một phần hợp đồng API. Khi đổi tên route, cần cập nhật cả client và server hoặc duy trì route cũ trong thời gian chuyển đổi.
+Routes should be stable, readable, and managed as part of the API contract. When renaming a route, update both client and server or maintain the old route during a transition period.
 
-## 3. Route template và route variables
+## 3. Route Templates and Route Variables
 
-RSocketRequester hỗ trợ truyền route variables khi route được khai báo theo template. Ví dụ:
+RSocketRequester supports passing route variables when the route is declared as a template. Example:
 
 ~~~java
 Mono<DeviceView> device = requester
@@ -82,7 +82,7 @@ Mono<DeviceView> device = requester
     .retrieveMono(DeviceView.class);
 ~~~
 
-Server có thể nhận biến từ route bằng @DestinationVariable:
+The server can receive variables from the route using @DestinationVariable:
 
 ~~~java
 @Controller
@@ -97,17 +97,17 @@ public class DeviceController {
 }
 ~~~
 
-Route variables là thành phần của route, không phải data payload. Chúng hữu ích khi một phần định danh tài nguyên nằm trong route, còn phần thân request mang các tham số truy vấn khác.
+Route variables are part of the route, not the data payload. They are useful when part of a resource identifier belongs in the route, while the request body carries other query parameters.
 
-Ví dụ, deviceId chọn thiết bị; query có thể chọn có lấy telemetry gần nhất hay không. Không nên đưa toàn bộ object nghiệp vụ phức tạp vào route. Hãy giữ route ngắn và dễ quản lý, còn nội dung có cấu trúc nên đặt trong DTO data.
+For instance, deviceId selects the device; query can choose whether to retrieve the latest telemetry. Do not put complex business objects into the route. Keep routes short and manageable, while structured content belongs in the data DTO.
 
-Cú pháp template và quy tắc phân tách route phụ thuộc RouteMatcher được cấu hình. Client và server cần dùng cùng quy ước, đặc biệt khi giá trị route variable chứa ký tự phân tách hoặc ký tự cần encode.
+Template syntax and route delimiter rules depend on the configured RouteMatcher. Client and server must use the same convention, especially when a route variable value contains delimiter characters or characters requiring encoding.
 
-## 4. data(...) cung cấp data payload
+## 4. data(...) Supplies the Data Payload
 
-data(...) đặt nội dung data của RSocket payload. Giá trị có thể là DTO, chuỗi, byte array hoặc kiểu dữ liệu khác mà codec của RSocketStrategies hỗ trợ.
+data(...) sets the data content of the RSocket payload. The value can be a DTO, string, byte array, or another type supported by the codecs in RSocketStrategies.
 
-Ví dụ với DTO:
+Example with a DTO:
 
 ~~~java
 public record FindOrderRequest(
@@ -121,20 +121,20 @@ Mono<OrderView> response = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Spring sử dụng encoder/codec phù hợp để chuyển object thành byte. Ở phía server, message converter/decoder chuyển byte trở lại kiểu tham số của handler.
+Spring uses an appropriate encoder/codec to convert the object into bytes. On the server side, the message converter/decoder converts bytes back into the handler parameter's type.
 
-Do đó, client và server phải thống nhất:
+Therefore, client and server must agree on:
 
-- Kiểu dữ liệu và schema của DTO.
-- Data MIME type.
-- Codec có khả năng encode/decode kiểu đó.
-- Quy tắc tương thích khi schema thay đổi.
+- The data type and schema of the DTO.
+- The data MIME type.
+- Codecs capable of encoding/decoding that type.
+- Compatibility rules when the schema changes.
 
-Không nên giả định mọi Java object đều tự động serialize được. Nếu codec không hỗ trợ kiểu dữ liệu hoặc hai bên cấu hình MIME type không tương thích, request có thể lỗi khi encode hoặc decode.
+Do not assume every Java object is automatically serializable. If codecs do not support the data type or the two sides configure incompatible MIME types, the request may fail during encoding or decoding.
 
-### Gửi kiểu dữ liệu cụ thể
+### Sending Specific Data Types
 
-Với dữ liệu đơn giản, có thể gửi String hoặc byte[] nếu hợp đồng hai phía thống nhất. Với request nghiệp vụ, DTO thường dễ mở rộng và kiểm tra hơn:
+For simple data, String or byte[] can be sent if both sides' contract agrees. For business requests, DTOs are typically easier to evolve and validate:
 
 ~~~java
 public record CreateOrderRequest(
@@ -148,21 +148,21 @@ public record OrderLineRequest(
 ) {}
 ~~~
 
-DTO giúp định nghĩa rõ trường bắt buộc, kiểu dữ liệu và validation. Không nên truyền trực tiếp entity database có quan hệ nội bộ hoặc trường quản trị không dành cho client.
+DTOs clearly define required fields, data types, and validation. Do not directly pass database entities containing internal relationships or administrative fields not intended for the client.
 
-## 5. Phân biệt route, data và metadata
+## 5. Distinguishing Route, Data, and Metadata
 
-Một RSocket payload có thể chứa data và metadata. Route là một loại metadata phục vụ định tuyến; ứng dụng cũng có thể gửi metadata riêng cho tracing, tenant context hoặc thông tin phụ trợ theo hợp đồng.
+An RSocket payload can contain data and metadata. Route is one kind of metadata serving routing; applications can also send custom metadata for tracing, tenant context, or auxiliary contract information.
 
-| Thành phần | Mục đích | API phía client |
+| Component | Purpose | Client-side API |
 |---|---|---|
-| Route | Chọn handler | route(...) |
-| Data | Nội dung nghiệp vụ | data(...) |
-| Custom metadata | Thông tin phụ trợ | metadata(value, mimeType) |
-| Response | Dữ liệu trả về | retrieveMono(...) / retrieveFlux(...) |
-| Không có response payload | Gửi kiểu fire-and-forget | send() |
+| Route | Select handler | route(...) |
+| Data | Business content | data(...) |
+| Custom metadata | Auxiliary info | metadata(value, mimeType) |
+| Response | Returned data | retrieveMono(...) / retrieveFlux(...) |
+| No response payload | Fire-and-forget send | send() |
 
-Ví dụ gửi data và custom metadata:
+Example of sending data and custom metadata:
 
 ~~~java
 Mono<OrderView> response = requester
@@ -175,15 +175,15 @@ Mono<OrderView> response = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Custom metadata cần MIME type riêng và codec/metadata encoder phù hợp. Ví dụ này giả định kết nối dùng composite metadata (mặc định của Spring RSocketRequester), vì composite metadata cho phép route và nhiều mục metadata có MIME type riêng cùng tồn tại. Server phải biết cách đọc metadata tương ứng. Không thể gửi một object metadata tùy ý mà không đăng ký cơ chế encode/decode cho nó.
+Custom metadata requires its own MIME type and a matching codec/metadata encoder. This example assumes the connection uses composite metadata (the default for Spring RSocketRequester), because composite metadata allows the route and multiple metadata entries with distinct MIME types to coexist. The server must know how to read the corresponding metadata. You cannot send an arbitrary metadata object without registering an encode/decode mechanism for it.
 
-Không đưa access token, role hoặc tenant ID do client tự khai báo vào metadata rồi coi chúng là danh tính đã xác thực. Thông tin bảo mật cần được xác thực bằng cơ chế security của phiên và được kiểm tra quyền ở server.
+Do not put self-declared access tokens, roles, or tenant IDs from the client into metadata and treat them as authenticated identity. Security information must be authenticated via the session's security mechanism and authorized on the server.
 
-## 6. Cấu hình data MIME type và codec
+## 6. Configuring Data MIME Type and Codecs
 
-MIME type mô tả định dạng của data hoặc metadata. Hai peer cần tương thích về cách diễn giải byte nhận được.
+The MIME type describes the format of data or metadata. Both peers must be compatible in how they interpret received bytes.
 
-Data MIME type được chọn ở cấp kết nối. Với Spring Boot, có thể inject RSocketRequester.Builder đã được auto-configure cùng codec phù hợp. Ví dụ một service tạo requester TCP:
+The data MIME type is chosen at the connection level. With Spring Boot, you can inject an auto-configured RSocketRequester.Builder with matching codecs. Example of a service creating a TCP requester:
 
 ~~~java
 @Service
@@ -197,13 +197,13 @@ public class OrderClient {
 }
 ~~~
 
-Trong Spring Boot, builder được auto-configure với các codec ứng dụng. Builder là prototype bean vì nó có trạng thái cấu hình; mỗi nơi cần một requester với setup khác nhau nên nhận một builder riêng. Lời gọi tcp(...) tạo requester nhưng chưa mở kết nối ngay. Kết nối dùng chung được thiết lập khi request đầu tiên được gửi.
+In Spring Boot, the builder is auto-configured with application codecs. The builder is a prototype bean because it holds configuration state; each place needing a requester with a different setup should receive its own builder. Calling tcp(...) creates a requester but does not open a socket immediately. The shared connection is established when the first request is sent.
 
-RSocketStrategies quản lý encoder và decoder được dùng để chuyển đổi data/metadata. Nếu có DTO tùy chỉnh hoặc định dạng riêng, cần đăng ký codec tương ứng ở cả hai phía.
+RSocketStrategies manages the encoders and decoders used to convert data/metadata. If you have custom DTOs or proprietary formats, register the corresponding codecs on both sides.
 
-Nếu tự tạo RSocketStrategies mà không dùng cấu hình Spring Boot, lưu ý bộ codec cơ bản từ spring-core chỉ hỗ trợ String, byte[] và ByteBuffer. Muốn gửi DTO JSON cần bổ sung encoder/decoder JSON, thường có từ spring-web. Spring Boot auto-configures RSocketRequester.Builder với các codec ứng dụng đã cấu hình.
+If creating RSocketStrategies manually without Spring Boot configuration, note that the basic codecs from spring-core only support String, byte[], and ByteBuffer. To send JSON DTOs, you must add JSON encoders/decoders, typically from spring-web. Spring Boot auto-configures RSocketRequester.Builder with the configured application codecs.
 
-Nếu không dùng Spring Boot auto-configuration, hãy cung cấp RSocketStrategies có encoder/decoder phù hợp và cấu hình dataMimeType(...) trên Builder trước khi tạo requester. Ví dụ cấu hình MIME type JSON ở cấp kết nối:
+If not using Spring Boot auto-configuration, provide RSocketStrategies with appropriate encoders/decoders and configure dataMimeType(...) on the Builder before creating the requester. Example of configuring JSON MIME type at the connection level:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -212,11 +212,11 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ~~~
 
-MIME type ở cấp kết nối áp dụng cho data của các request trên kết nối đó. Việc đặt dataMimeType(...) không tự tạo codec mới; encoder/decoder tương ứng vẫn phải được đăng ký trong RSocketStrategies. Không có overload data(Object, MimeType) trong RequestSpec hiện hành để đổi MIME type riêng cho từng payload.
+The connection-level MIME type applies to the data of requests on that connection. Setting dataMimeType(...) does not automatically create new codecs; the corresponding encoder/decoder must still be registered in RSocketStrategies. There is no data(Object, MimeType) overload in the current RequestSpec to change the MIME type per individual payload.
 
-## 7. retrieveMono(...) nhận một response
+## 7. retrieveMono(...) Receives a Single Response
 
-Sau khi cấu hình route và data, dùng retrieveMono(...) khi interaction trả về tối đa một response.
+After configuring route and data, use retrieveMono(...) when the interaction returns at most one response.
 
 ~~~java
 Mono<OrderView> order = requester
@@ -225,15 +225,15 @@ Mono<OrderView> order = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Publisher trả về có thể:
+The returned publisher can:
 
-- Phát một OrderView rồi hoàn tất.
-- Hoàn tất mà không phát giá trị khi client dùng Mono<Void> và chỉ cần chờ interaction hoàn tất.
-- Phát lỗi nếu server trả ERROR hoặc xảy ra lỗi encode/decode/transport.
+- Emit one OrderView and then complete.
+- Complete without emitting a value when the client uses Mono<Void> and only needs to wait for the interaction to finish.
+- Emit an error if the server returns ERROR or an encode/decode/transport error occurs.
 
-Với kết quả nghiệp vụ cần phân biệt rõ, chẳng hạn không tìm thấy đơn hàng, nên trả lỗi đã chuẩn hóa hoặc một DTO kết quả như OrderLookupResult có trạng thái FOUND/NOT_FOUND. Tránh dùng một Mono rỗng mơ hồ nếu client cần biết kết quả tra cứu.
+For business outcomes that need clear distinction, such as an order not found, return a standardized error or a result DTO like OrderLookupResult with a FOUND/NOT_FOUND status. Avoid using an ambiguous empty Mono if the client needs to know the lookup result.
 
-Với kiểu generic phức tạp, dùng ParameterizedTypeReference để giữ thông tin kiểu ở runtime:
+For complex generic types, use ParameterizedTypeReference to preserve type information at runtime:
 
 ~~~java
 ParameterizedTypeReference<ApiResponse<OrderView>> type =
@@ -245,9 +245,9 @@ Mono<ApiResponse<OrderView>> result = requester
     .retrieveMono(type);
 ~~~
 
-Nếu dùng Class<T> cho một kiểu generic đã bị type erasure, decoder có thể không biết kiểu phần tử bên trong collection hoặc wrapper. ParameterizedTypeReference giúp truyền mô tả kiểu đầy đủ hơn.
+If using Class<T> for a generic type affected by type erasure, the decoder may not know the element type inside a collection or wrapper. ParameterizedTypeReference passes a fuller type description.
 
-Nếu route không cần data payload, có thể bỏ qua bước data(...):
+If the route does not need a data payload, you can omit the data(...) step:
 
 ~~~java
 Mono<AirportLocation> location = requester
@@ -255,9 +255,9 @@ Mono<AirportLocation> location = requester
     .retrieveMono(AirportLocation.class);
 ~~~
 
-## 8. retrieveFlux(...) nhận một response stream
+## 8. retrieveFlux(...) Receives a Response Stream
 
-Dùng retrieveFlux(...) khi server trả nhiều response payload theo thời gian:
+Use retrieveFlux(...) when the server returns multiple response payloads over time:
 
 ~~~java
 Flux<PriceTick> ticks = requester
@@ -266,7 +266,7 @@ Flux<PriceTick> ticks = requester
     .retrieveFlux(PriceTick.class);
 ~~~
 
-Mỗi payload response được decode thành một PriceTick. Client có thể áp dụng các operator Reactor để lọc, biến đổi hoặc giới hạn thời gian theo dõi.
+Each response payload is decoded into a PriceTick. The client can apply Reactor operators to filter, transform, or limit the observation window.
 
 ~~~java
 Flux<PriceTick> recentTicks = requester
@@ -277,13 +277,13 @@ Flux<PriceTick> recentTicks = requester
     .take(Duration.ofMinutes(1));
 ~~~
 
-Request-stream sử dụng flow control. Consumer yêu cầu demand; responder chỉ được phát trong lượng credit đã cấp. Các operator downstream và queue nội bộ vẫn cần được cấu hình hợp lý để tránh tích lũy backlog.
+Request-stream uses flow control. The consumer requests demand; the responder may only emit within the granted credit. Downstream operators and internal queues still need proper configuration to prevent backlog accumulation.
 
-Khi subscriber hủy Flux, cancellation được truyền tới tương tác RSocket đang hoạt động. Hãy đảm bảo phía server có thể dừng nguồn dữ liệu và giải phóng tài nguyên.
+When a subscriber cancels the Flux, cancellation is propagated to the active RSocket interaction. Ensure the server side can stop the data source and release resources.
 
-## 9. send() cho fire-and-forget
+## 9. send() for Fire-and-Forget
 
-Khi client không cần response payload, dùng send():
+When the client does not need a response payload, use send():
 
 ~~~java
 Mono<Void> sent = requester
@@ -296,9 +296,9 @@ Mono<Void> sent = requester
     .send();
 ~~~
 
-send() trả về Mono<Void> để biểu diễn việc gửi theo API requester. Nó không phải response nghiệp vụ từ server và không chứng minh rằng server đã commit dữ liệu.
+send() returns Mono<Void> to represent the send operation in the requester API. It is not a business response from the server and does not prove that the server has committed the data.
 
-Nếu cần xác nhận server đã tiếp nhận hoặc xử lý thành công, hãy thiết kế route request-response trả về acknowledgement:
+If you need confirmation that the server has received or successfully processed the request, design a request-response route that returns an acknowledgement:
 
 ~~~java
 Mono<Accepted> accepted = requester
@@ -307,11 +307,11 @@ Mono<Accepted> accepted = requester
     .retrieveMono(Accepted.class);
 ~~~
 
-Với lệnh có tác dụng phụ, cần idempotency key hoặc event ID để tránh xử lý trùng khi client retry sau timeout hoặc mất kết nối.
+For commands with side effects, use an idempotency key or event ID to prevent duplicate processing when the client retries after a timeout or disconnect.
 
-## 10. data(Publisher, elementType) cho request-channel
+## 10. data(Publisher, elementType) for Request-Channel
 
-Request-channel cho phép client gửi một stream request và nhận một stream response. Trong RSocketRequester, data(...) có overload nhận Publisher cùng kiểu phần tử để codec biết cách encode từng phần tử. API data(Object) cũng nhận Publisher; overload có element type giúp encoder được tìm một lần trước khi xử lý các phần tử thay vì kiểm tra kiểu và tìm encoder cho từng giá trị.
+Request-channel allows the client to send a stream of requests and receive a stream of responses. In RSocketRequester, data(...) has an overload taking a Publisher and the element type so the codec knows how to encode each element. The data(Object) API also accepts a Publisher; the overload with an element type allows the encoder to be looked up once up front rather than inspecting the type and finding an encoder for every single value.
 
 ~~~java
 Flux<Command> commands = commandSource();
@@ -322,17 +322,17 @@ Flux<CommandResult> results = requester
     .retrieveFlux(CommandResult.class);
 ~~~
 
-Server nhận Flux<Command> và trả Flux<CommandResult>. Hai hướng có demand độc lập: client điều tiết response mà nó nhận; server điều tiết request mà nó tiêu thụ. Spring suy ra interaction model từ cardinality đầu vào và đầu ra: một giá trị đầu vào cùng Flux response là request-stream; Publisher nhiều giá trị đầu vào cùng Flux response là request-channel.
+The server receives Flux<Command> and returns Flux<CommandResult>. The two directions have independent demand: the client throttles the responses it receives; the server throttles the requests it consumes. Spring infers the interaction model from input and output cardinality: a single input value with a Flux response is request-stream; a multi-value Publisher input with a Flux response is request-channel.
 
-Với kiểu phần tử generic, có thể dùng ParameterizedTypeReference tương ứng nếu overload của phiên bản Spring đang dùng hỗ trợ.
+For generic element types, use the corresponding ParameterizedTypeReference if supported by the overload in the Spring version in use.
 
-Không coi Publisher đầu vào là một object đơn. Khi truyền Publisher nhiều phần tử, chọn overload có kiểu phần tử để tránh encoder lookup lặp lại và giúp request-channel có hợp đồng kiểu rõ ràng.
+Do not treat the input Publisher as a single object. When passing a multi-value Publisher, choose the overload with the element type to avoid repeated encoder lookups and give the request-channel a clear type contract.
 
-## 11. Thời điểm request được gửi và subscription
+## 11. When the Request Is Sent and Subscription
 
-API RSocketRequester dựa trên Reactor. Các publisher được tạo ra một cách lazy; thao tác mạng bắt đầu khi publisher được subscribe.
+The RSocketRequester API is built on Reactor. Publishers are created lazily; network operations begin when the publisher is subscribed to.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<OrderView> request = requester
@@ -340,14 +340,14 @@ Mono<OrderView> request = requester
     .data(new FindOrderRequest("ORD-1001"))
     .retrieveMono(OrderView.class);
 
-// Chưa gửi request nếu chưa có subscription.
+// Request is not sent yet without a subscription.
 request.subscribe(
     order -> log.info("Order: {}", order),
     error -> log.error("Request failed", error)
 );
 ~~~
 
-Trong ứng dụng Spring WebFlux hoặc service reactive, thường không cần gọi subscribe() thủ công. Hãy trả publisher cho framework hoặc kết hợp nó vào pipeline hiện có:
+In a Spring WebFlux application or reactive service, calling subscribe() manually is usually unnecessary. Return the publisher to the framework or compose it into the existing pipeline:
 
 ~~~java
 public Mono<OrderView> find(String orderId) {
@@ -358,13 +358,13 @@ public Mono<OrderView> find(String orderId) {
 }
 ~~~
 
-Tự subscribe bên trong service thường tách request khỏi vòng đời của caller, khiến lỗi, cancellation và kết quả khó được quản lý. Chỉ dùng subscribe ở ranh giới ứng dụng khi thực sự cần khởi chạy một tác vụ độc lập và đã có chính sách lifecycle rõ ràng.
+Subscribing inside a service typically detaches the request from the caller's lifecycle, making errors, cancellation, and results harder to manage. Only call subscribe at an application boundary when you truly need to launch an independent background task with an explicit lifecycle policy.
 
-## 12. Validation và giới hạn payload trước khi gửi
+## 12. Validation and Payload Limits Before Sending
 
-route(...) và data(...) không tự kiểm tra tính hợp lệ nghiệp vụ của DTO. Client nên kiểm tra dữ liệu đầu vào trước khi gửi để tránh request sai định dạng hoặc quá lớn; server vẫn phải validate lại vì client không phải ranh giới tin cậy.
+route(...) and data(...) do not automatically validate the business validity of DTOs. The client should validate input data before sending to avoid malformed or oversized requests; the server must still validate again because the client is not a trust boundary.
 
-Ví dụ kiểm tra đơn giản trước khi gửi:
+Example of simple validation before sending:
 
 ~~~java
 Mono<OrderView> findOrder(String orderId) {
@@ -385,42 +385,42 @@ Mono<OrderView> findOrder(String orderId) {
 }
 ~~~
 
-Giới hạn ở client giúp phát hiện lỗi sớm. Server vẫn cần kiểm tra schema, kích thước byte, quyền truy cập và quy tắc nghiệp vụ. Đặc biệt, @Size trên String thường giới hạn ký tự theo validator chứ không phải byte UTF-8; nếu hợp đồng quy định byte, cần kiểm tra byte riêng.
+Client-side limits help detect errors early. The server still needs to validate schema, byte size, access permissions, and business rules. In particular, @Size on a String usually limits characters per the validator rather than UTF-8 bytes; if the contract specifies bytes, validate byte length separately.
 
-## 13. Xử lý lỗi khi route hoặc data không đúng
+## 13. Handling Errors When Route or Data Is Incorrect
 
-Các lỗi phổ biến có thể xảy ra ở nhiều giai đoạn:
+Common errors can occur at multiple stages:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Không tìm thấy handler | Route sai hoặc server chưa đăng ký mapping | So khớp route(...) với @MessageMapping |
-| Decode lỗi | MIME type hoặc codec không tương thích | Kiểm tra dataMimeType và RSocketStrategies |
-| Thiếu tham số handler | DTO thiếu field hoặc payload không đúng schema | Kiểm tra DTO và validation |
-| Metadata không đọc được | MIME type hoặc metadata encoder không khớp | Kiểm tra metadata(...) và decoder phía server |
-| Request không chạy | Publisher chưa được subscribe | Kiểm tra pipeline và điểm subscribe |
-| Client nghĩ FNF đã thành công | Nhầm send completion với acknowledgement nghiệp vụ | Dùng request-response nếu cần xác nhận |
-| Stream bị hủy | Timeout hoặc subscriber cancellation | Kiểm tra doOnCancel và timeout |
+| Handler not found | Wrong route or server has not registered mapping | Match route(...) against @MessageMapping |
+| Decode error | Incompatible MIME type or codec | Check dataMimeType and RSocketStrategies |
+| Missing handler argument | DTO missing field or payload violates schema | Check DTO and validation |
+| Metadata unreadable | Mismatched MIME type or metadata encoder | Check metadata(...) and server-side decoder |
+| Request does not run | Publisher not subscribed to | Check pipeline and subscription point |
+| Client thinks FNF succeeded | Confusing send completion with business acknowledgement | Use request-response if confirmation is needed |
+| Stream cancelled | Timeout or subscriber cancellation | Check doOnCancel and timeout |
 
-Xử lý lỗi nên phân biệt lỗi route, lỗi decode, lỗi nghiệp vụ và lỗi transport. Không chuyển tất cả thành một thông báo chung vì sẽ khó chẩn đoán và retry sai loại lỗi.
+Error handling should distinguish routing errors, decoding errors, business errors, and transport errors. Do not collapse everything into a single generic message because that hinders diagnosis and causes retries on the wrong error types.
 
-## 14. Kiểm thử route và data
+## 14. Testing Route and Data
 
-Có thể kiểm tra publisher được tạo bởi requester bằng StepVerifier nếu có mock/fake requester phù hợp. Tuy nhiên, để xác nhận route metadata và serialization thực sự hoạt động, nên có integration test với RSocket server/client.
+The publisher produced by a requester can be tested with StepVerifier given an appropriate mock/fake requester. However, to verify that routing metadata and serialization actually work, write integration tests with a real RSocket server/client.
 
-Các trường hợp cần kiểm tra:
+Cases to verify:
 
-1. Client gửi route đúng và server gọi đúng handler.
-2. Route sai dẫn tới lỗi không tìm thấy mapping.
-3. DTO được encode/decode đúng theo MIME type.
-4. Data có field thiếu hoặc sai kiểu bị validation từ chối.
-5. Custom metadata được encode và đọc đúng.
-6. retrieveMono nhận một response đúng kiểu.
-7. retrieveFlux nhận nhiều response và tôn trọng demand.
-8. send() không bị hiểu nhầm là acknowledgement nghiệp vụ.
-9. data(Publisher, elementType) gửi channel đúng kiểu phần tử.
-10. Cancellation hoặc timeout được truyền xuống stream.
+1. Client sends the right route and server invokes the right handler.
+2. Wrong route results in a mapping-not-found error.
+3. DTO is encoded/decoded properly according to the MIME type.
+4. Data with missing fields or wrong types is rejected by validation.
+5. Custom metadata is encoded and read properly.
+6. retrieveMono receives a single response of the expected type.
+7. retrieveFlux receives multiple responses and respects demand.
+8. send() is not mistaken for a business acknowledgement.
+9. data(Publisher, elementType) sends a channel with the proper element type.
+10. Cancellation or timeout propagates down the stream.
 
-Ví dụ kiểm thử publisher trả về:
+Example of testing the returned publisher:
 
 ~~~java
 StepVerifier.create(
@@ -432,32 +432,31 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Test này chỉ đầy đủ khi requester được kết nối tới server test hoặc được thay bằng test fixture phù hợp. Integration test qua transport thật giúp phát hiện lỗi mapping, MIME type và codec mà unit test riêng lẻ không thể bao phủ.
+This test is only complete when the requester is connected to a test server or replaced by a suitable test fixture. Integration testing over a real transport catches mapping, MIME type, and codec issues that isolated unit tests cannot cover.
 
-## 15. Checklist khi dùng route(...) và data(...)
+## 15. Checklist When Using route(...) and data(...)
 
-- Route khớp với @MessageMapping phía server.
-- Route được xem như routing metadata, không nhầm với URL HTTP.
-- Route chỉ mang thông tin định tuyến; DTO nghiệp vụ nằm trong data.
-- Data type được codec hai phía hỗ trợ.
-- Data MIME type tương thích với serializer/deserializer.
-- Custom metadata dùng metadata(...) và MIME type phù hợp.
-- Request-response dùng retrieveMono(...).
-- Request-stream dùng retrieveFlux(...).
-- Fire-and-forget dùng send() và không giả định có acknowledgement.
-- Request-channel truyền Publisher với element type rõ ràng.
-- Publisher được subscribe ở đúng ranh giới reactive.
-- Client validate sớm, server validate lại và kiểm tra quyền.
-- Có timeout, cancellation và xử lý lỗi phù hợp.
-- Integration test xác nhận route, payload và codec qua kết nối thật.
+- Route matches @MessageMapping on the server.
+- Route is treated as routing metadata, not confused with an HTTP URL.
+- Route carries only routing info; business DTOs reside in data.
+- Data type is supported by codecs on both sides.
+- Data MIME type is compatible with serializer/deserializer.
+- Custom metadata uses metadata(...) and an appropriate MIME type.
+- Request-response uses retrieveMono(...).
+- Request-stream uses retrieveFlux(...).
+- Fire-and-forget uses send() and does not assume acknowledgement.
+- Request-channel passes Publisher with an explicit element type.
+- Publisher is subscribed to at the proper reactive boundary.
+- Client validates early; server re-validates and checks permissions.
+- Proper timeout, cancellation, and error handling are in place.
+- Integration tests verify route, payload, and codecs over a real connection.
 
-## 16. Kết luận
+## 16. Conclusion
 
-route(...) xác định handler đích bằng routing metadata; data(...) cung cấp phần data payload được codec chuyển thành byte. Custom metadata được gửi riêng bằng metadata(...). Sau khi cấu hình RequestSpec, client chọn retrieveMono(...) cho một response, retrieveFlux(...) cho stream hoặc send() cho fire-and-forget.
+route(...) identifies the target handler using routing metadata; data(...) supplies the data payload converted into bytes by codecs. Custom metadata is sent separately via metadata(...). After configuring RequestSpec, the client selects retrieveMono(...) for a single response, retrieveFlux(...) for a stream, or send() for fire-and-forget.
 
-Với request-channel, data(...) nhận Publisher và kiểu phần tử để gửi nhiều payload request trong khi client nhận stream response. Vì RSocketRequester hoạt động theo mô hình reactive, request chỉ thực sự được gửi khi publisher được subscribe. Hãy giữ route, DTO, MIME type và codec như một hợp đồng thống nhất giữa hai peer, đồng thời kiểm tra validation, timeout, cancellation và lỗi để các tương tác realtime có thể vận hành ổn định.
+For request-channel, data(...) accepts a Publisher and element type to send multiple request payloads while the client receives a response stream. Because RSocketRequester operates reactively, a request is only sent when the publisher is subscribed to. Treat routes, DTOs, MIME types, and codecs as a unified contract between both peers, and verify validation, timeouts, cancellation, and errors so realtime interactions operate reliably.
 
-Tài liệu tham khảo:
+References:
 - [Spring Framework Reference – RSocketRequester](https://docs.spring.io/spring-framework/reference/rsocket.html#rsocket-requester)
 - [Spring Framework Javadoc – RSocketRequester](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.html)
-

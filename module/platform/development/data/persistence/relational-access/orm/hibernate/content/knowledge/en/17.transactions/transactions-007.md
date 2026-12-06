@@ -1,147 +1,147 @@
-# Timeout, trạng thái chỉ được rollback và lỗi xuất hiện tại commit
+# Timeout, Rollback-Only State, and Errors Surfacing at Commit
 
-## 1. Vì sao một transaction “chạy hết code” vẫn có thể thất bại?
+## 1. Why Can a Transaction That "Ran All Code" Still Fail?
 
-Giả sử ứng dụng tạo một đơn hàng:
+Suppose an application creates an order:
 
 ```java
 entityManager.persist(order);
 order.addLine(product, 2);
 
-System.out.println("Đã xử lý xong nghiệp vụ");
-// Sau đó transaction manager mới commit.
+System.out.println("Business processing finished");
+// Only afterward does the transaction manager commit.
 ```
 
-Thông báo `"Đã xử lý xong nghiệp vụ"` xuất hiện **không bảo đảm** dữ liệu đã được lưu thành công. Hibernate có thể chưa gửi hết `INSERT` và `UPDATE` xuống database; một truy vấn có thể đã vượt thời gian cho phép; hoặc transaction đã bị đánh dấu **chỉ được rollback** (*rollback-only*) do lỗi xảy ra trước đó.
+Seeing `"Business processing finished"` printed **does not guarantee** the data was saved successfully. Hibernate may not yet have sent all `INSERT` and `UPDATE` statements to the database; a query may have exceeded its allowed time; or the transaction may already have been marked **rollback-only** due to an earlier error.
 
-Ba tình huống phổ biến:
+Three common scenarios:
 
-1. **Timeout:** một giới hạn thời gian bị vượt, khiến thao tác SQL hoặc cả giao dịch không được phép tiếp tục bình thường.
-2. **Rollback-only:** transaction vẫn có thể tồn tại trong phạm vi code, nhưng đã được đánh dấu rằng kết quả cuối cùng **phải là rollback**, không được commit.
-3. **Lỗi muộn ở commit:** một thay đổi được đưa vào Persistence Context trước đó, nhưng chỉ bị database/Hibernate từ chối khi flush ở cuối transaction hoặc khi database kiểm tra constraint tại commit.
+1. **Timeout:** a time limit expires, preventing an SQL operation or the entire transaction from proceeding normally.
+2. **Rollback-only:** the transaction may still be active in code scope, yet it has been marked so its final outcome **must be rollback**, never commit.
+3. **Late error at commit:** a change placed into the Persistence Context earlier is rejected by the database/Hibernate only when flushing at transaction end or when the database checks constraints at commit.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu transaction"] --> B["persist / update / remove"]
-    B --> C["Thay đổi đang chờ trong Persistence Context"]
-    C --> D{"Lúc truy vấn, flush hoặc commit"}
-    D --> E["Hibernate gửi JDBC SQL"]
-    E --> F{"Ràng buộc, timeout, lock, version"}
-    F -->|"Hợp lệ"| G["COMMIT thành công"]
-    F -->|"Lỗi"| H["Exception / transaction không thể commit"]
-    C --> I["Transaction bị đánh dấu rollback-only"]
-    I --> J["Kết thúc transaction"]
-    J --> K["ROLLBACK / exception theo API"]
+    A["Begin transaction"] --> B["persist / update / remove"]
+    B --> C["Pending changes in Persistence Context"]
+    C --> D{"At query, flush, or commit"}
+    D --> E["Hibernate sends JDBC SQL"]
+    E --> F{"Constraints, timeout, lock, version"}
+    F -->|"Valid"| G["COMMIT succeeded"]
+    F -->|"Error"| H["Exception / transaction cannot commit"]
+    C --> I["Transaction marked rollback-only"]
+    I --> J["Transaction ends"]
+    J --> K["ROLLBACK / exception per API"]
     H --> K
 ```
 
-Bài học này tập trung vào **Hibernate ORM và quản lý transaction**. Chúng ta sẽ phân biệt timeout ở các tầng, hiểu trạng thái rollback-only, xác định lỗi xuất hiện tại `flush()`/`commit()` và thiết kế cách xử lý an toàn.
+This lesson focuses on **Hibernate ORM and transaction management**. We will distinguish timeouts across layers, understand rollback-only state, identify errors surfacing at `flush()`/`commit()`, and design safe handling strategies.
 
-## 2. Năm khái niệm cần tách biệt
+## 2. Five Concepts to Keep Separate
 
-| Khái niệm | Ý nghĩa | Có xác nhận dữ liệu? |
+| Concept | Meaning | Confirms Data Durably? |
 |---|---|---|
-| **Persistence Context** | Quản lý entity, dirty checking và những thay đổi chờ đồng bộ | Không |
-| **Flush** | Hibernate đồng bộ các thao tác INSERT/UPDATE/DELETE đang chờ sang database | Không; vẫn có thể rollback |
-| **Commit** | Yêu cầu xác nhận transaction theo cơ chế database/transaction manager | Có nếu thực sự thành công |
-| **Rollback** | Hủy những thay đổi chưa được commit thuộc transaction | Không |
-| **Rollback-only** | Đánh dấu rằng transaction **không được commit**, dù code chưa gọi rollback vật lý | Không |
+| **Persistence Context** | Manages entities, dirty checking, and pending synchronization changes | No |
+| **Flush** | Hibernate synchronizes pending INSERT/UPDATE/DELETE operations to the database | No; can still roll back |
+| **Commit** | Requests transaction confirmation per database/transaction manager mechanics | Yes, if it actually succeeds |
+| **Rollback** | Discards uncommitted changes belonging to the transaction | No |
+| **Rollback-only** | Marks that the transaction **must not commit**, even if physical rollback hasn't run yet | No |
 
-Thứ tự phổ biến:
+Common sequence:
 
 ```text
 beginTransaction()
        │
-       ├── persist(entity)     -> entity được quản lý
-       ├── sửa entity managed  -> dirty checking
-       ├── truy vấn             -> có thể auto-flush
-       ├── lỗi / timeout       -> có thể mark rollback-only
+       ├── persist(entity)     -> entity is managed
+       ├── edit managed entity -> dirty checking
+       ├── query               -> may auto-flush
+       ├── error / timeout     -> may mark rollback-only
        │
        └── commit()
-                ├── flush SQL nếu cần
-                ├── database kiểm tra constraint
-                ├── transaction manager quyết định commit/rollback
-                └── trả thành công hoặc ném lỗi
+                ├── flush SQL if needed
+                ├── database checks constraints
+                ├── transaction manager decides commit/rollback
+                └── return success or throw error
 ```
 
-**Quan trọng:** `flush()` và `commit()` không phải hai lệnh đồng nghĩa. Một transaction có thể flush nhiều lần trước commit, và mỗi lần flush đều có thể làm phát lộ lỗi SQL/constraint.
+**Important:** `flush()` and `commit()` are not synonymous commands. One transaction can flush multiple times before commit, and every flush can expose SQL/constraint errors.
 
-## 3. Timeout không chỉ có một loại
+## 3. There Is More Than One Kind of Timeout
 
-Từ “timeout” trong ứng dụng Hibernate có thể chỉ những giới hạn rất khác nhau.
+The word "timeout" in a Hibernate application can refer to very different limits.
 
-| Loại timeout | Giới hạn điều gì? | Thường đặt ở đâu? | Khi hết hạn có thể thấy gì? |
+| Timeout Type | What Does It Limit? | Where Is It Usually Set? | What Happens on Expiration? |
 |---|---|---|---|
-| **Transaction timeout** | Thời gian tối đa cho đơn vị giao dịch theo transaction manager | Spring `@Transactional(timeout=...)`, JTA `UserTransaction`, Hibernate transaction API | Transaction bị hủy hoặc rollback-only; lỗi trong SQL hoặc khi commit |
-| **Query timeout** | Thời gian cho một câu query/statement | Hibernate `Query#setTimeout`, JPA query hint, JDBC `Statement#setQueryTimeout` | Query cancellation/timeout exception |
-| **Lock timeout** | Thời gian chờ lấy lock | JPA lock hint, SQL/database settings | Lock acquisition timeout, statement bị từ chối |
-| **Database statement timeout** | Thời gian chạy statement theo server | Ví dụ PostgreSQL `statement_timeout` | Database hủy statement, có thể khiến transaction không tiếp tục được |
-| **JDBC socket/network timeout** | Thời gian chờ I/O kết nối giữa app và DB | Driver, datasource, network | JDBC connection/communication exception; có thể không biết commit đã thành công chưa |
-| **Connection acquisition timeout** | Thời gian chờ lấy connection từ pool | HikariCP hoặc pool tương ứng | Không lấy được connection; có thể chưa bắt đầu SQL |
-| **Application/request timeout** | Thời gian HTTP/gRPC client/server chờ phản hồi | Web server, gateway, client | Request hết hạn nhưng transaction phía server chưa chắc đã dừng |
+| **Transaction timeout** | Maximum duration for the transaction unit per transaction manager | Spring `@Transactional(timeout=...)`, JTA `UserTransaction`, Hibernate transaction API | Transaction cancelled or marked rollback-only; failure in SQL or at commit |
+| **Query timeout** | Duration for a single query/statement | Hibernate `Query#setTimeout`, JPA query hint, JDBC `Statement#setQueryTimeout` | Query cancellation / timeout exception |
+| **Lock timeout** | Wait time to acquire a lock | JPA lock hint, SQL/database settings | Lock acquisition timeout, statement rejected |
+| **Database statement timeout** | Server-side statement execution limit | e.g., PostgreSQL `statement_timeout` | Database aborts statement, potentially leaving transaction unusable |
+| **JDBC socket/network timeout** | Network I/O wait between app and DB | Driver, datasource, network | JDBC connection/communication exception; commit outcome may become unknown |
+| **Connection acquisition timeout** | Wait time to borrow a connection from pool | HikariCP or equivalent pool | Failed to obtain connection; SQL may not have started |
+| **Application/request timeout** | HTTP/gRPC client/server response wait | Web server, gateway, client | Request expires, yet server transaction may not have stopped |
 
-Đây là những **đồng hồ khác nhau**. Cấu hình một loại không tự động thay thế các loại còn lại.
+These are **different clocks**. Configuring one does not automatically replace the others.
 
-Ví dụ: HTTP client timeout sau 2 giây **không chứng minh** transaction của server đã rollback. Server có thể tiếp tục xử lý, gửi SQL và commit sau khi client không còn chờ.
+For example, an HTTP client timing out after 2 seconds **does not prove** the server transaction rolled back. The server may keep processing, execute SQL, and commit after the client stopped waiting.
 
-## 4. Đơn vị thời gian: giây và mili giây rất dễ nhầm
+## 4. Time Units: Seconds vs. Milliseconds Are Easily Confused
 
-Một số API minh họa:
+Illustrative APIs:
 
-| API hoặc setting | Đơn vị thường dùng |
+| API or Setting | Typical Unit |
 |---|---|
-| Spring `@Transactional(timeout = 10)` | **Giây** |
-| Hibernate `Query#setTimeout(10)` | **Giây** |
-| JDBC `Statement#setQueryTimeout(10)` | **Giây** |
-| Jakarta Persistence `jakarta.persistence.query.timeout` | **Mili giây**, ví dụ `2000` |
-| Jakarta Persistence `jakarta.persistence.lock.timeout` | **Mili giây**, ví dụ `1000` |
-| JTA `UserTransaction#setTransactionTimeout(10)` | **Giây** |
+| Spring `@Transactional(timeout = 10)` | **Seconds** |
+| Hibernate `Query#setTimeout(10)` | **Seconds** |
+| JDBC `Statement#setQueryTimeout(10)` | **Seconds** |
+| Jakarta Persistence `jakarta.persistence.query.timeout` | **Milliseconds**, e.g., `2000` |
+| Jakarta Persistence `jakarta.persistence.lock.timeout` | **Milliseconds**, e.g., `1000` |
+| JTA `UserTransaction#setTransactionTimeout(10)` | **Seconds** |
 
-Không viết:
+Do not write:
 
 ```java
 query.setHint("jakarta.persistence.query.timeout", 5);
 ```
 
-rồi kỳ vọng giới hạn là 5 giây; giá trị trên diễn đạt **5 mili giây** theo hint Jakarta Persistence.
+expecting a 5-second limit; that value specifies **5 milliseconds** under Jakarta Persistence hints.
 
-Ngay cả khi đơn vị đúng, **mức độ hỗ trợ có thể khác nhau giữa persistence provider, dialect và JDBC driver**. Query/lock timeout thường là yêu cầu provider cố gắng thực hiện, không phải cam kết tuyệt đối rằng Java thread sẽ bị ngắt đúng một mili giây nào đó.
+Even with the right unit, **support levels vary across persistence providers, dialects, and JDBC drivers**. Query/lock timeouts are best-effort hints to the provider rather than hard guarantees that a Java thread aborts on the exact millisecond.
 
-## 5. Transaction timeout khác query timeout như thế nào?
+## 5. How Does Transaction Timeout Differ from Query Timeout?
 
-Giả sử service cần thực hiện ba thao tác:
+Suppose a service executes three steps:
 
 ```text
-1. Đọc tồn kho                2 giây
-2. Ghi đơn hàng               2 giây
-3. Cập nhật số dư            3 giây
------------------------------------
-Tổng thời gian               7 giây
+1. Read inventory                2 seconds
+2. Write order                   2 seconds
+3. Update balance                3 seconds
+------------------------------------------
+Total duration                   7 seconds
 ```
 
-Nếu chỉ cấu hình **query timeout = 5 giây**, ba statement riêng lẻ đều có thể chạy xong dù cả transaction kéo dài hơn 5 giây.
+If you only configure **query timeout = 5 seconds**, all three individual statements can finish cleanly even though the whole transaction lasted over 5 seconds.
 
-Nếu transaction manager áp dụng **transaction timeout = 5 giây** cho toàn giao dịch, tổng thời gian của unit of work có thể vượt giới hạn. Transaction manager có thể đánh dấu rollback-only, phát lỗi ở thao tác JDBC tiếp theo hoặc khi kết thúc transaction.
+If the transaction manager applies **transaction timeout = 5 seconds** to the whole transaction, the total unit-of-work duration exceeds the limit. The transaction manager can mark rollback-only, raise an error on the next JDBC operation, or fail when finishing the transaction.
 
-### Không nhầm timeout với thời gian chạy Java code
+### Do Not Confuse Timeout with Pure Java Execution Time
 
 ```java
 @Transactional(timeout = 5)
 public void process() {
     performCpuIntensiveCalculation();
-    // Chạy Java thuần trong thời gian dài.
+    // Runs pure Java for a long duration.
 }
 ```
 
-Không có bảo đảm `@Transactional(timeout=5)` sẽ **interrupt** `performCpuIntensiveCalculation()` ngay ở giây thứ 5. Tùy transaction manager, timeout được kiểm tra khi lấy connection, phát statement, hoặc lúc commit; cơ chế hủy một thread Java đang chạy là chuyện khác.
+There is no guarantee `@Transactional(timeout=5)` will **interrupt** `performCpuIntensiveCalculation()` right at second 5. Depending on the transaction manager, timeout is checked when acquiring connections, issuing statements, or committing; interrupting a running Java thread is a separate matter.
 
-Muốn giới hạn một tác vụ CPU, RPC hoặc HTTP call, cần deadline/cancellation của chính tác vụ ấy. Transaction timeout bảo vệ tài nguyên giao dịch nhưng **không thay thế timeout của mọi I/O bên ngoài database**.
+To bound CPU work, RPCs, or HTTP calls, enforce deadlines/cancellation on those tasks directly. Transaction timeout protects transactional resources, **not external non-database I/O timeouts**.
 
-## 6. Thiết lập timeout với Hibernate Session
+## 6. Setting Timeout with Hibernate `Session`
 
-Với transaction resource-local được Hibernate quản lý, API `org.hibernate.Transaction` có hỗ trợ thiết lập timeout theo phiên bản sử dụng. Một cách khai báo trong Hibernate ORM 6.x:
+With resource-local transactions managed by Hibernate, `org.hibernate.Transaction` supports setting timeouts depending on version. One way in Hibernate ORM 6.x:
 
 ```java
 import org.hibernate.Session;
@@ -150,8 +150,8 @@ import org.hibernate.Transaction;
 try (Session session = sessionFactory.openSession()) {
     Transaction tx = session.getTransaction();
 
-    // Thiết lập trước khi bắt đầu transaction.
-    tx.setTimeout(10); // Giây.
+    // Set before starting the transaction.
+    tx.setTimeout(10); // Seconds.
     tx.begin();
 
     try {
@@ -166,9 +166,9 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Đây là ví dụ dùng **Hibernate native API**. Khả năng timeout thực tế còn phụ thuộc transaction coordinator, driver và database. Không suy luận rằng tất cả JTA containers sẽ xử lý `Transaction#setTimeout` giống resource-local.
+This uses the **Hibernate native API**. Actual timeout behavior still depends on the transaction coordinator, driver, and database. Do not assume every JTA container handles `Transaction#setTimeout` identically to resource-local.
 
-### Query timeout trên một câu truy vấn
+### Query Timeout on a Single Query
 
 ```java
 List<Order> orders = session.createQuery(
@@ -176,11 +176,11 @@ List<Order> orders = session.createQuery(
     Order.class
 )
 .setParameter("status", "NEW")
-.setTimeout(3) // Hibernate Query: giây.
+.setTimeout(3) // Hibernate Query: seconds.
 .getResultList();
 ```
 
-Query timeout giới hạn câu truy vấn theo mức hỗ trợ của Hibernate/JDBC/DB. Nó **không đồng nghĩa** transaction timeout; một transaction có thể thực hiện nhiều query, mỗi query có timeout riêng.
+Query timeout bounds an individual query to the extent supported by Hibernate/JDBC/DB. It is **not synonymous** with transaction timeout; one transaction may execute multiple queries, each with its own query timeout.
 
 ### Jakarta Persistence API
 
@@ -195,11 +195,11 @@ List<Order> orders = entityManager
     .getResultList();
 ```
 
-Giá trị `3000` là **3.000 mili giây**. Khi dùng Hibernate/Jakarta Persistence 2.x cũ, namespace hint có thể là `javax.persistence.query.timeout` và import sử dụng `javax.persistence.*`.
+The value `3000` is **3,000 milliseconds**. In older Hibernate/JPA 2.x codebases, the hint namespace may be `javax.persistence.query.timeout` with `javax.persistence.*` imports.
 
-## 7. Transaction timeout trong Spring
+## 7. Transaction Timeout in Spring
 
-Trong ứng dụng Spring:
+In a Spring application:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -218,40 +218,40 @@ public class CheckoutService {
     public void checkout(NewOrderCommand command) {
         Order order = Order.from(command);
         orderRepository.save(order);
-        // Những thao tác DB khác trong transaction...
+        // Other DB operations in the transaction...
     }
 }
 ```
 
-`timeout = 10` diễn đạt giới hạn **10 giây** cho transaction mà Spring tạo/quản lý theo cấu hình transaction manager.
+`timeout = 10` specifies a **10-second** limit for the transaction created/managed by Spring per the transaction manager configuration.
 
-### Những lưu ý thường bị bỏ qua
+### Commonly Overlooked Points
 
-- Timeout của `@Transactional` áp dụng chủ yếu khi lời gọi **thực sự khởi tạo transaction mới**. Một method `PROPAGATION_REQUIRED` tham gia transaction đang tồn tại thường chịu timeout của transaction bên ngoài, không tự đặt lại đồng hồ bằng annotation bên trong.
-- Spring sử dụng cơ chế proxy/AOP trong cấu hình thường gặp. **Self-invocation** (method cùng class gọi trực tiếp method khác của chính nó) có thể không đi qua transaction interceptor.
-- Timeout không nhất thiết cắt ngang Java code đang tính toán hoặc một HTTP request bên ngoài.
-- Thời điểm lỗi được báo và khả năng cancel statement tùy transaction manager, persistence provider và JDBC driver.
-- Method trả về không đồng nghĩa commit đã thành công; interceptor quản lý transaction **sau khi** method kết thúc có thể ném lỗi.
+- `@Transactional` timeout applies primarily when the call **actually initiates a new transaction**. A `PROPAGATION_REQUIRED` method joining an existing transaction normally inherits the outer transaction's timeout rather than resetting the clock via the inner annotation.
+- Spring normally uses proxy/AOP interception. **Self-invocation** (one method calling another directly on the same object) may bypass the transaction interceptor.
+- Timeout does not necessarily abort CPU-bound Java code or external HTTP requests.
+- Error reporting timing and statement cancellation depend on the transaction manager, persistence provider, and JDBC driver.
+- Method return does not equal successful commit; the interceptor handling the transaction **after** the method exits can throw an error.
 
-Nếu framework quản lý transaction, đừng trộn tùy tiện `entityManager.getTransaction().begin()` với `@Transactional`. Với container-managed/JTA EntityManager, việc gọi API resource-local transaction có thể không hợp lệ.
+When the framework manages transactions, never mix `entityManager.getTransaction().begin()` with `@Transactional`. On container-managed/JTA `EntityManager` instances, calling resource-local transaction APIs is invalid.
 
-## 8. Lock timeout: chờ khóa khác với chạy query quá lâu
+## 8. Lock Timeout: Waiting for Locks vs. Slow Query Execution
 
-Hai transaction có thể tranh chấp cùng một hàng:
+Two transactions can contend over the same row:
 
 ```text
 Transaction A:
-  SELECT ... FOR UPDATE hàng Product#101
-  Giữ lock khi xử lý.
+  SELECT ... FOR UPDATE row Product#101
+  Holds lock while processing.
 
 Transaction B:
-  Cũng muốn SELECT ... FOR UPDATE Product#101
-  Phải chờ A nhả lock.
+  Also wants SELECT ... FOR UPDATE Product#101
+  Must wait for A to release lock.
 ```
 
-Ứng dụng B có thể muốn **đợi tối đa 1 giây để lấy lock**, thay vì cho phép chờ vô hạn hoặc vài chục giây.
+Application B might want to **wait at most 1 second to acquire the lock**, rather than waiting indefinitely or for tens of seconds.
 
-Với Jakarta Persistence:
+With Jakarta Persistence:
 
 ```java
 import jakarta.persistence.LockModeType;
@@ -265,80 +265,80 @@ Product product = entityManager.find(
 );
 ```
 
-Hint `lock.timeout` dùng **mili giây** theo Jakarta Persistence. Việc provider/database hỗ trợ thời gian chờ cụ thể, chế độ no-wait hoặc bỏ qua locked rows cần được xác minh trên dialect thực tế.
+The `lock.timeout` hint uses **milliseconds** per Jakarta Persistence. Provider/database support for exact wait times, `NOWAIT`, or `SKIP LOCKED` should be verified against your target dialect.
 
-### PostgreSQL có timeout ở cấp server
+### PostgreSQL Server-Side Timeouts
 
-Trong transaction PostgreSQL, có thể sử dụng:
+Inside a PostgreSQL transaction, you can use:
 
 ```sql
 SET LOCAL lock_timeout = '1s';
 SET LOCAL statement_timeout = '5s';
 ```
 
-- `lock_timeout` tập trung vào **thời gian chờ lock**.
-- `statement_timeout` giới hạn **thời gian của statement**.
-- `SET LOCAL` có phạm vi transaction theo PostgreSQL, không phải một API Hibernate/JPA portable.
+- `lock_timeout` targets **lock wait duration**.
+- `statement_timeout` bounds **statement duration**.
+- `SET LOCAL` is PostgreSQL transaction-scoped, not a portable Hibernate/JPA API.
 
-Không giả định `lock_timeout` đảm bảo mọi operation kết thúc đúng một giây; còn những bước khác như execution, network hoặc transaction management.
+Do not assume `lock_timeout` guarantees the entire operation finishes in one second; execution, networking, and transaction management take additional time.
 
-## 9. Timeout có làm transaction thành rollback-only không?
+## 9. Does a Timeout Make the Transaction Rollback-Only?
 
-**Có thể, nhưng không nên suy luận từ mỗi chữ “timeout”.** Tùy loại timeout và môi trường:
+**Possibly, yet never infer it solely from the word "timeout."** Depending on timeout type and environment:
 
-1. Transaction manager có thể đánh dấu transaction đã hết hạn là **rollback-only**.
-2. Database có thể hủy statement, khiến transaction hiện tại không thể tiếp tục thực thi statement bình thường cho đến khi rollback; PostgreSQL thường rơi vào trạng thái *transaction aborted* sau nhiều loại SQL error.
-3. JPA/Hibernate có thể ném `QueryTimeoutException`, `LockTimeoutException`, `PersistenceException` hoặc exception khác tùy lỗi và khả năng phân loại.
-4. Một lock timeout được đặc tả là thất bại ở mức statement có thể **không bắt buộc** rollback toàn transaction trong một số môi trường, trong khi timeout/exception khác khiến toàn giao dịch thất bại.
-5. JDBC socket timeout có thể làm connection không còn sử dụng được và khiến **kết quả commit trở nên không rõ ràng** nếu lỗi xảy ra đúng lúc giao tiếp với database.
+1. The transaction manager may mark an expired transaction **rollback-only**.
+2. The database may abort the statement, rendering the current transaction unable to run normal statements until rolled back; PostgreSQL enters an *aborted transaction* state after most SQL errors.
+3. JPA/Hibernate may throw `QueryTimeoutException`, `LockTimeoutException`, `PersistenceException`, or another exception depending on classification.
+4. A lock timeout classified as statement-level failure might **not force** full-transaction rollback in certain setups, while other timeouts/exceptions fail the entire transaction.
+5. A JDBC socket timeout can leave the connection unusable and make **commit outcome ambiguous** if it happens mid-communication with the database.
 
-Vì thế, sau khi gặp timeout, cần kiểm tra **exception thực tế, transaction status và hành vi database**. Không tiếp tục truy vấn/ghi trong cùng transaction khi đã bị đánh dấu rollback-only hoặc database đang ở trạng thái lỗi.
+Therefore, after hitting a timeout, inspect **the actual exception, transaction status, and database behavior**. Never keep querying/writing in the same transaction once it is marked rollback-only or the database is in an error state.
 
-### Mọi query timeout không giống nhau
+### Not All Query Timeouts Are Identical
 
-JPA phân biệt các ngoại lệ như:
+JPA distinguishes exceptions such as:
 
-- `jakarta.persistence.QueryTimeoutException`: mô tả tình huống query timeout ở mức statement theo hợp đồng JPA.
-- `jakarta.persistence.LockTimeoutException`: mô tả lock timeout với tác động ở mức statement.
-- `jakarta.persistence.PessimisticLockException`: có thể liên quan thất bại lấy lock ảnh hưởng transaction.
-- Các `PersistenceException` khác hoặc exception tầng JDBC/transaction manager: ngữ nghĩa tùy nguyên nhân.
+- `jakarta.persistence.QueryTimeoutException`: represents statement-level query timeout per JPA contract.
+- `jakarta.persistence.LockTimeoutException`: represents statement-level lock timeout impact.
+- `jakarta.persistence.PessimisticLockException`: can reflect lock acquisition failure affecting the transaction.
+- Other `PersistenceException` or JDBC/transaction manager exceptions: semantics depend on the root cause.
 
-**Đừng bắt tất cả exception rồi quyết định transaction vẫn có thể commit**. Khi database trả lỗi khiến transaction aborted hoặc transaction manager đã đánh dấu rollback-only, chỉ còn rollback là con đường an toàn.
+**Never catch every exception and decide the transaction can still commit.** Once the database puts the transaction into aborted state or the transaction manager marks rollback-only, rolling back is the only safe path.
 
-## 10. Rollback-only nghĩa là gì?
+## 10. What Does Rollback-Only Mean?
 
-Một transaction **đang active** có thể vẫn được đánh dấu rằng nó **không được phép commit thành công**.
+An **active** transaction can be flagged so it **is no longer permitted to commit successfully**.
 
-Hình dung:
+Visualize it:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Active: begin
     Active --> Active: persist / update / query
-    Active --> MarkedRollback: setRollbackOnly hoặc lỗi
-    Active --> Committed: commit thành công
+    Active --> MarkedRollback: setRollbackOnly or error
+    Active --> Committed: commit succeeded
     Active --> RolledBack: rollback
-    MarkedRollback --> RolledBack: rollback hoặc yêu cầu commit
+    MarkedRollback --> RolledBack: rollback or commit attempt
     Committed --> [*]
     RolledBack --> [*]
 ```
 
-**Marked rollback-only** không đồng nghĩa database đã thực hiện `ROLLBACK` tại chính thời điểm đánh dấu. Nó thể hiện quyết định rằng transaction **không được kết thúc bằng commit thành công**.
+**Marked rollback-only** does not mean the database has already executed `ROLLBACK` at the moment of marking. It records the decision that the transaction **must not finish with a successful commit**.
 
-Trong JTA, một transaction có thể có trạng thái như `STATUS_ACTIVE` hoặc `STATUS_MARKED_ROLLBACK`; transaction manager quyết định các bước kết thúc. Trong JPA resource-local, ứng dụng có các phương thức `setRollbackOnly()` và `getRollbackOnly()` trên `EntityTransaction`.
+In JTA, a transaction can have statuses like `STATUS_ACTIVE` or `STATUS_MARKED_ROLLBACK`; the transaction manager handles termination steps. In resource-local JPA, `EntityTransaction` provides `setRollbackOnly()` and `getRollbackOnly()`.
 
-### Trạng thái ở các tầng không hoàn toàn đồng nhất
+### Statuses Across Layers Are Not Strictly Uniform
 
-- **JPA EntityTransaction:** có cờ rollback-only của giao dịch resource-local.
-- **JTA:** transaction manager có mô hình trạng thái `STATUS_MARKED_ROLLBACK` cùng những trạng thái chuẩn khác.
-- **Spring:** `TransactionStatus` và transaction interceptor phối hợp rollback rules, propagation và transaction manager.
-- **Database connection:** có trạng thái transaction riêng; ví dụ lỗi PostgreSQL có thể khiến transaction aborted.
+- **JPA `EntityTransaction`:** tracks the resource-local transaction's rollback-only flag.
+- **JTA:** transaction manager tracks `STATUS_MARKED_ROLLBACK` and other standard states.
+- **Spring:** `TransactionStatus` and the transaction interceptor coordinate rollback rules, propagation, and the transaction manager.
+- **Database connection:** maintains its own transaction state; e.g., PostgreSQL errors put the transaction into aborted state.
 
-Không lấy tên enum hoặc trạng thái ở một tầng để suy đoán chắc chắn tình trạng của mọi tầng còn lại.
+Never inspect an enum or status at one layer and assume every other layer shares the exact same state.
 
-## 11. Đánh dấu rollback-only trong JPA resource-local
+## 11. Marking Rollback-Only in Resource-Local JPA
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -368,28 +368,28 @@ try {
 }
 ```
 
-Ví dụ này giả định `EntityManager` **resource-local**. `getTransaction()` không phải API dành cho EntityManager do JTA/container quản lý.
+This example assumes a **resource-local** `EntityManager`. `getTransaction()` is not for container/JTA-managed `EntityManager`s.
 
-Ý nghĩa:
+Meaning:
 
-- `setRollbackOnly()` ghi nhận quyết định transaction không được commit.
-- `getRollbackOnly()` giúp kiểm tra cờ trước khi kết thúc trong hoàn cảnh thích hợp.
-- `rollback()` kết thúc transaction bằng hủy các thay đổi chưa commit.
-- Nếu code vẫn gọi `commit()` sau khi transaction bị đánh dấu rollback-only, JPA có thể ném `RollbackException` hoặc báo lỗi tương ứng theo provider.
+- `setRollbackOnly()` records the decision that the transaction must not commit.
+- `getRollbackOnly()` lets code check the flag before ending when appropriate.
+- `rollback()` ends the transaction by discarding uncommitted changes.
+- Calling `commit()` after marking rollback-only causes JPA to throw `RollbackException` or an equivalent provider error.
 
-### Rollback-only không xóa tác động ngoài database
+### Rollback-Only Does Not Undo Side Effects Outside the Database
 
-Nếu trước khi mark rollback-only, service đã gửi email, gọi REST API bên thứ ba hoặc ghi file ngoài transaction, những tác động ấy **không tự bị hoàn tác** khi database rollback. Khi nghiệp vụ cần tính nhất quán giữa DB và hệ thống ngoài, phải thiết kế outbox, idempotency hoặc quy trình bù trừ thích hợp.
+If before marking rollback-only the service sent an email, called a third-party REST API, or wrote an external file, those effects **are not automatically undone** on database rollback. When business invariants require consistency between DB and external systems, design an outbox, idempotency, or compensation workflow.
 
-## 12. Đánh dấu rollback-only trong JTA
+## 12. Marking Rollback-Only in JTA
 
-Trong ứng dụng quản lý transaction qua JTA, `UserTransaction` có thể được dùng ở những môi trường phù hợp:
+In JTA-managed applications, `UserTransaction` can be used in suitable environments:
 
 ```java
 import jakarta.transaction.UserTransaction;
 
-// userTransaction do container/cấu hình ứng dụng cung cấp.
-userTransaction.setTransactionTimeout(10); // Giây.
+// userTransaction provided by container/application configuration.
+userTransaction.setTransactionTimeout(10); // Seconds.
 userTransaction.begin();
 
 try {
@@ -410,17 +410,17 @@ try {
 }
 ```
 
-Đây là sơ đồ code minh họa JTA; môi trường EJB/container-managed transaction có thể **không cho phép ứng dụng tự điều khiển `UserTransaction`** theo cách trên. Hơn nữa, sau lời gọi `commit()` thất bại transaction có thể đã được rollback/kết thúc; không phải lúc nào một lời gọi rollback tiếp theo cũng hợp lệ. Vì vậy cần kiểm tra trạng thái và hợp đồng của transaction manager thực tế.
+This illustrates JTA usage; EJB/container-managed transaction environments may **forbid applications from controlling `UserTransaction` directly** like this. Furthermore, after a failed `commit()`, the transaction may already be rolled back/ended, so a subsequent `rollback()` call is not always valid. Check the status and contract of your actual transaction manager.
 
-`UserTransaction#setTransactionTimeout(...)` thông thường cần được thiết lập **trước khi bắt đầu transaction** mà bạn muốn áp timeout. Đặc tính phạm vi áp dụng và giá trị mặc định do transaction manager quản lý.
+`UserTransaction#setTransactionTimeout(...)` normally must be set **before beginning the transaction** you want to bound. Scope and defaults are governed by the transaction manager.
 
-Ở ứng dụng Spring dùng `@Transactional`, thường không cần quản lý `UserTransaction` thủ công trong service.
+In Spring apps using `@Transactional`, manual `UserTransaction` management in services is rarely needed.
 
-## 13. Vì sao Spring thường báo UnexpectedRollbackException ở bên ngoài?
+## 13. Why Does Spring Often Report `UnexpectedRollbackException` Outside?
 
-Một tình huống phổ biến trong Spring là method bên trong làm transaction trở thành rollback-only, nhưng method bên ngoài **bắt và nuốt exception**, rồi tưởng mọi việc đã ổn.
+A frequent Spring scenario occurs when an inner method marks the transaction rollback-only, yet an outer method **catches and swallows the exception**, thinking everything is fine.
 
-### Hai service cùng tham gia một transaction
+### Two Services Participating in One Transaction
 
 ```java
 @Service
@@ -428,13 +428,13 @@ public class PaymentService {
 
     @Transactional
     public void charge(Long orderId) {
-        // Ví dụ kiểm tra nghiệp vụ rồi phát sinh lỗi.
+        // e.g., business validation fails and throws an error.
         throw new IllegalStateException("Payment failed");
     }
 }
 ```
 
-Service bên ngoài:
+Outer service:
 
 ```java
 @Service
@@ -457,58 +457,58 @@ public class OrderService {
         try {
             paymentService.charge(order.getId());
         } catch (IllegalStateException ex) {
-            // Bắt lỗi nhưng không khôi phục được transaction.
+            // Caught error, yet cannot heal the transaction.
             logPaymentFailure(ex);
         }
 
-        // Method có thể kết thúc mà không ném exception.
+        // Method may finish without throwing an exception.
     }
 }
 ```
 
-Giả sử:
+Assume:
 
-- Cả hai method được gọi qua **Spring proxies** hợp lệ.
-- `@Transactional` dùng propagation mặc định `REQUIRED`.
-- `PaymentService.charge()` ném runtime exception đi qua transaction interceptor của service bên trong.
+- Both methods are invoked through valid **Spring proxies**.
+- `@Transactional` uses default `REQUIRED` propagation.
+- `PaymentService.charge()` throws a runtime exception across the inner service's transaction interceptor.
 
-Khi exception đi ra khỏi `charge()`, transaction interceptor có thể đánh dấu transaction chung là **rollback-only**. `placeOrder()` sau đó bắt exception, tiếp tục chạy và kết thúc bình thường. Nhưng lúc interceptor bên ngoài chuẩn bị commit, transaction manager phát hiện rollback-only và **rollback thay vì commit**.
+As the exception exits `charge()`, the transaction interceptor can mark the shared transaction **rollback-only**. `placeOrder()` then catches the exception, keeps running, and returns normally. When the outer interceptor tries to commit, the transaction manager detects rollback-only and **rolls back instead of committing**.
 
-Khi đó caller có thể nhận:
+The caller then receives something like:
 
 ```text
 org.springframework.transaction.UnexpectedRollbackException:
 Transaction rolled back because it has been marked as rollback-only
 ```
 
-Thông điệp cụ thể khác nhau giữa Spring version/transaction manager, nhưng nguyên nhân chung là **code bên ngoài kỳ vọng commit, trong khi transaction bên trong đã bị đánh dấu không được commit**.
+Exact messages vary across Spring versions and transaction managers, yet the common cause is **outer code expecting commit while an inner participant already marked the transaction uncommittable**.
 
-### Vì sao “catch lỗi” không tự xóa rollback-only?
+### Why Doesn't Catching the Error Clear Rollback-Only?
 
-Bắt Java exception chỉ thay đổi **luồng điều khiển của Java**. Nó không tua ngược trạng thái transaction mà interceptor, JPA provider hoặc database đã đặt trước đó.
+Catching a Java exception only alters **Java control flow**. It does not rewind transaction state previously set by the interceptor, JPA provider, or database.
 
-**Không nên “cố commit” một transaction rollback-only.** Quyết định đúng là xem lỗi bên trong có phải lỗi cho phép hủy toàn bộ đơn vị công việc hay không, rồi thiết kế propagation và xử lý exception theo quy tắc nghiệp vụ.
+**Never try to "force commit" a rollback-only transaction.** Decide whether the inner failure should abort the whole unit of work, and design propagation and exception handling per business rules.
 
-## 14. Cách xử lý tình huống rollback-only trong Spring
+## 14. Handling Rollback-Only Scenarios in Spring
 
-### Cách 1: Để lỗi lan ra và rollback toàn bộ
+### Approach 1: Let the Error Propagate and Roll Back Everything
 
-Nếu thanh toán thất bại thì đơn hàng cũng không được lưu:
+If payment fails, the order must not be saved either:
 
 ```java
 @Transactional
 public void placeOrder(Order order) {
     orderRepository.save(order);
     paymentService.charge(order.getId());
-    // Nếu charge thất bại, exception lan ra, transaction rollback.
+    // If charge fails, exception propagates and transaction rolls back.
 }
 ```
 
-Cách này rõ ràng khi cả hai thay đổi bắt buộc thành công cùng nhau trong một transaction.
+This is clean when both changes must succeed together in one transaction.
 
-### Cách 2: Tách transaction độc lập bằng REQUIRES_NEW khi thực sự cần
+### Approach 2: Separate into an Independent Transaction with `REQUIRES_NEW` When Truly Needed
 
-Nếu ghi audit thất bại cần tách khỏi transaction chính, có thể thiết kế service riêng:
+If recording a failure audit must be decoupled from the main transaction, extract a separate service:
 
 ```java
 @Service
@@ -523,24 +523,24 @@ public class AuditService {
 }
 ```
 
-`REQUIRES_NEW` tạo transaction vật lý riêng khi transaction manager hỗ trợ, thường tạm treo transaction bên ngoài. Nếu transaction audit commit, việc transaction ngoài rollback **không tự rollback phần audit đã commit**.
+`REQUIRES_NEW` creates a separate physical transaction when supported by the transaction manager, usually suspending the outer transaction. When the audit transaction commits, an outer rollback **does not automatically roll back the committed audit record**.
 
-Nhưng:
+However:
 
-- Dùng `REQUIRES_NEW` có thể cần **connection thứ hai** khi outer transaction vẫn đang giữ connection; pool nhỏ có thể cạn.
-- Transaction độc lập không giải quyết tự động tính nhất quán của một hoạt động nghiệp vụ vốn yêu cầu atomicity.
-- Nếu lỗi do một SQL statement đã làm transaction ngoài bị aborted, gọi service mới trên connection khác không đồng nghĩa transaction ngoài đã phục hồi.
-- Đối với hệ thống phát sự kiện, outbox hoặc kiến trúc phù hợp thường tốt hơn việc nhồi `REQUIRES_NEW` vào mọi bước.
+- `REQUIRES_NEW` can require a **second connection** while the outer transaction still holds its connection; small pools can starve.
+- An independent transaction does not automatically preserve consistency of an operation that fundamentally requires atomicity.
+- If a failure came from an SQL statement that aborted the outer transaction, calling a new service on another connection does not heal the outer transaction.
+- For publishing events, outbox or proper architecture is usually better than sprinkling `REQUIRES_NEW` everywhere.
 
-### Cách 3: NESTED/savepoint khi hạ tầng hỗ trợ
+### Approach 3: `NESTED`/Savepoints When Infrastructure Supports It
 
-Spring `Propagation.NESTED` có thể dùng savepoint bên trong cùng transaction vật lý ở những transaction manager/hạ tầng hỗ trợ. Nó **khác** `REQUIRES_NEW`. Khả năng triển khai với JPA/JTA không được bảo đảm như JDBC savepoint thuần.
+Spring's `Propagation.NESTED` can use a savepoint inside the same physical transaction on supporting transaction managers/infrastructure. It **differs** from `REQUIRES_NEW`. JPA/JTA support is not guaranteed the same way as raw JDBC savepoints.
 
-Không giả định `NESTED` có ở mọi cấu hình Hibernate và không dùng nó để khôi phục một transaction mà database đã bị lỗi ở trạng thái không thể tiếp tục nếu chưa rollback về savepoint hợp lệ.
+Do not assume `NESTED` works in every Hibernate configuration, and never use it to recover a transaction whose database state has already errored without rolling back to a valid savepoint.
 
-### Cách 4: Đánh dấu rollback-only minh bạch
+### Approach 4: Marking Rollback-Only Transparently
 
-Khi ứng dụng chủ động quyết định không thể tiếp tục:
+When the application intentionally decides it cannot proceed:
 
 ```java
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
@@ -558,16 +558,16 @@ public void processOrder(Order order) {
 }
 ```
 
-Đoạn này phụ thuộc Spring transaction context hiện hành. Nếu muốn caller **biết việc nghiệp vụ bị từ chối**, thường tốt hơn là trả một result thất bại rõ ràng hoặc ném exception nghiệp vụ phù hợp, thay vì chỉ mark rollback-only rồi trả về như thành công.
+This relies on the active Spring transaction context. If callers **need to know the operation was rejected**, returning an explicit failure result or throwing an appropriate business exception is usually clearer than marking rollback-only and returning as if successful.
 
-## 15. Spring rollback rules: runtime và checked exception
+## 15. Spring Rollback Rules: Runtime vs. Checked Exceptions
 
-Với cấu hình Spring mặc định thông dụng:
+With common Spring defaults:
 
-- `RuntimeException` và `Error` thường khiến transaction rollback khi exception đi ra khỏi method được interceptor quản lý.
-- Checked exception (`Exception` nhưng không phải `RuntimeException`) thường **không** kích hoạt rollback mặc định, trừ khi cấu hình rollback rules hoặc transaction manager/provider đã đánh dấu lỗi.
+- `RuntimeException` and `Error` normally roll back the transaction when escaping an interceptor-managed method.
+- Checked exceptions (`Exception` subclasses other than `RuntimeException`) usually **do not** trigger rollback by default unless configured via rollback rules or marked by the transaction manager/provider.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(rollbackFor = IOException.class)
@@ -577,31 +577,31 @@ public void importOrders() throws IOException {
 }
 ```
 
-Ở đây `rollbackFor = IOException.class` chủ động yêu cầu rollback nếu checked `IOException` thoát khỏi method.
+Here `rollbackFor = IOException.class` explicitly requests rollback if a checked `IOException` escapes the method.
 
-**Không suy ra rằng cứ exception bị bắt ở bất kỳ đâu thì transaction an toàn.** Spring transaction interceptor nhìn thấy exception theo ranh giới proxy method, trong khi database/Hibernate có thể đã đặt transaction vào trạng thái lỗi độc lập với rollback rules của Spring.
+**Never assume catching an exception anywhere keeps the transaction healthy.** The Spring transaction interceptor observes exceptions at proxy method boundaries, whereas the database/Hibernate may have placed the transaction in an error state independently of Spring rollback rules.
 
-## 16. Lỗi có thể xuất hiện ở persist, flush, query hoặc commit
+## 16. Errors Can Surface at Persist, Flush, Query, or Commit
 
-Hibernate thường áp dụng **write-behind**: `persist()` đăng ký entity mới, còn SQL INSERT có thể chạy khi flush hoặc sớm hơn theo identifier generator.
+Hibernate commonly uses **write-behind**: `persist()` registers a new entity, while the SQL INSERT may run at flush or earlier depending on the identifier generator.
 
-| Thời điểm | Ví dụ lỗi | Vì sao xuất hiện lúc ấy? |
+| Timing | Example Error | Why Does It Surface Then? |
 |---|---|---|
-| `persist()` | IDENTITY INSERT thất bại | Database phải tạo ID sớm, khiến SQL chạy ngay |
-| `flush()` | UNIQUE/FK/NOT NULL, optimistic locking | Hibernate vừa gửi queued SQL và database/ORM kiểm tra |
-| Trước một query | Auto-flush dẫn tới lỗi pending DML | Hibernate cần đồng bộ các bảng liên quan trước truy vấn |
-| `commit()` phía ORM | Flush cuối transaction phát hiện constraint | Đến lúc commit mới có SQL chưa được phát trước đó |
-| `commit()` phía database | Constraint deferred, serialization failure | Database kiểm tra ở thời điểm hoàn tất transaction |
-| Transaction completion | Rollback-only | Transaction manager từ chối commit hoặc rollback với exception thích hợp |
-| JDBC commit/network I/O | Connection lost | Có thể không chắc DB đã commit hay chưa |
+| `persist()` | `IDENTITY` INSERT fails | Database must generate ID immediately, running SQL right away |
+| `flush()` | `UNIQUE`/FK/`NOT NULL`, optimistic locking | Hibernate just sent queued SQL and DB/ORM validated it |
+| Before a query | Auto-flush hits pending DML error | Hibernate must sync relevant tables before querying |
+| ORM-side `commit()` | End-of-transaction flush hits constraint | Pending SQL had not been sent before commit |
+| Database-side `commit()` | Deferred constraints, serialization failure | Database validates at transaction completion |
+| Transaction completion | Rollback-only | Transaction manager rejects commit or rolls back with an exception |
+| JDBC commit / network I/O | Connection lost | May be uncertain whether DB committed or not |
 
-Một exception xảy ra ở `tx.commit()` **không cho biết ngay nguyên nhân là database COMMIT statement bị lỗi**. Lỗi có thể đến từ **flush INSERT/UPDATE/DELETE được Hibernate thực hiện ngay trước khi gọi commit ở JDBC**.
+An exception thrown at `tx.commit()` **does not immediately prove the database `COMMIT` statement itself failed**. The error may come from **flushing `INSERT`/`UPDATE`/`DELETE` executed by Hibernate right before calling JDBC commit**.
 
-Để phân biệt, cần quan sát SQL log, root cause, SQLState, transaction status và cơ chế constraint.
+To distinguish them, inspect SQL logs, root cause, `SQLState`, transaction status, and constraint definitions.
 
-## 17. Ví dụ lỗi UNIQUE chỉ lộ ra ở commit
+## 17. Example: A `UNIQUE` Error Surfacing Only at Commit
 
-Giả sử entity:
+Suppose the entity:
 
 ```java
 @Entity
@@ -622,7 +622,7 @@ public class Customer {
 }
 ```
 
-Database đã có email `lan@example.test` với UNIQUE constraint thực sự.
+The database already contains `lan@example.test` enforced by an actual `UNIQUE` constraint.
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -631,9 +631,9 @@ try (Session session = sessionFactory.openSession()) {
         Customer duplicate = new Customer("lan@example.test");
         session.persist(duplicate);
 
-        System.out.println("persist() đã trả về");
+        System.out.println("persist() returned");
 
-        tx.commit(); // INSERT có thể được flush tại đây.
+        tx.commit(); // INSERT may be flushed here.
     } catch (RuntimeException ex) {
         if (tx.isActive()) {
             tx.rollback();
@@ -643,20 +643,20 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Với `SEQUENCE`, ID có thể đã được cấp nhưng INSERT được giữ chờ. `persist()` có thể trả về bình thường; database chỉ phát hiện duplicate email khi INSERT chạy tại flush trong `commit()`.
+With `SEQUENCE`, the ID can be allocated upfront while the INSERT stays queued. `persist()` returns normally; the database detects the duplicate email only when the INSERT runs during the flush inside `commit()`.
 
-Vì thế:
+Therefore:
 
-- Log trước commit **không chứng minh bản ghi đã được lưu**.
-- ID khác null **không chứng minh INSERT thành công**.
-- Cần kiểm tra exception tại ranh giới transaction, không chỉ quanh `persist()`.
-- Sau lỗi constraint, rollback/đóng Session; không tiếp tục ghi trong cùng Persistence Context như thể chưa có gì xảy ra.
+- Logs before commit **do not prove the record was saved**.
+- A non-null ID **does not prove the INSERT succeeded**.
+- Handle exceptions around the entire transaction boundary, not just around `persist()`.
+- After a constraint error, roll back and close the Session; do not continue writing inside the same Persistence Context as if nothing happened.
 
-Nếu chủ động gọi `session.flush()` trước `commit()`, lỗi có thể xuất hiện sớm hơn. Nhưng thêm flush chỉ đổi **thời điểm lỗi được phát hiện**, không sửa giá trị email trùng hoặc quy tắc unique.
+Calling `session.flush()` proactively before `commit()` surfaces the error earlier. Yet adding `flush()` only shifts **when the error is detected**—it does not fix duplicate emails or uniqueness rules.
 
-## 18. Lỗi xuất hiện đúng ở database COMMIT: deferred constraints
+## 18. Errors Surfacing Truly at Database `COMMIT`: Deferred Constraints
 
-Một số database hỗ trợ constraint có thể trì hoãn việc kiểm tra đến cuối transaction. Ví dụ PostgreSQL:
+Some databases allow deferring constraint checks until transaction end. PostgreSQL example:
 
 ```sql
 CREATE TABLE seat_reservations (
@@ -669,7 +669,7 @@ CREATE TABLE seat_reservations (
 );
 ```
 
-Trong cùng transaction:
+Inside one transaction:
 
 ```sql
 BEGIN;
@@ -682,107 +682,107 @@ INSERT INTO seat_reservations
     (id, flight_id, seat_number)
 VALUES (2, 100, '12A');
 
--- Các INSERT có thể chưa báo lỗi UNIQUE deferred.
-COMMIT; -- Bị từ chối vì dữ liệu cuối transaction vẫn trùng.
+-- INSERTs may not raise the deferred UNIQUE error yet.
+COMMIT; -- Rejected because end-of-transaction data still duplicates.
 ```
 
-Với constraint `DEFERRABLE INITIALLY DEFERRED`, việc phát SQL thành công trước đó chưa chắc transaction có thể commit. Tại commit, database kiểm tra invariant và rollback nếu vi phạm.
+With `DEFERRABLE INITIALLY DEFERRED`, earlier SQL statements succeeding does not guarantee the transaction can commit. At commit, the database verifies invariants and rolls back on violation.
 
-**Không phải mọi constraint đều deferrable.** Trên PostgreSQL, `NOT NULL` và `CHECK` không được trì hoãn giống UNIQUE/FK deferrable. Cú pháp và khả năng của từng DB khác nhau.
+**Not all constraints are deferrable.** In PostgreSQL, `NOT NULL` and `CHECK` cannot be deferred like deferrable `UNIQUE`/`FK` constraints. Syntax and capabilities vary across DBMSs.
 
-### Tình huống dễ nhầm
+### Easily Confused Scenario
 
 ```text
-Hibernate: flush() hoàn tất mà không thấy lỗi.
-Ứng dụng: ghi log "SQL đã gửi".
-Database: đến COMMIT mới kiểm tra UNIQUE deferred.
-Database: từ chối COMMIT.
+Hibernate: flush() finishes without errors.
+Application: logs "SQL sent".
+Database: waits until COMMIT to validate deferred UNIQUE.
+Database: rejects COMMIT.
 ```
 
-Không thể sửa bằng cách gọi `flush()` thêm lần nữa nếu constraint vẫn được hoãn và trạng thái cuối vẫn sai. Phải sửa dữ liệu hoặc quy trình nghiệp vụ để transaction kết thúc hợp lệ.
+Calling `flush()` again cannot fix it if the constraint remains deferred and the final state violates it. Fix the data or business flow so the transaction ends validly.
 
-## 19. Optimistic locking cũng có thể báo lỗi muộn
+## 19. Optimistic Locking Can Also Fail Late
 
-Giả sử entity có:
+Suppose an entity has:
 
 ```java
 @Version
 private long version;
 ```
 
-Hai transaction cùng đọc `Order#101` ở version 3:
+Two transactions both read `Order#101` at version 3:
 
 ```text
 Transaction A                 Transaction B
 --------------------------    ---------------------------
-Đọc Order#101 version=3       Đọc Order#101 version=3
-                               Đổi trạng thái và commit
-                               DB version=4
-Đổi trạng thái trong Java
+Read Order#101 version=3      Read Order#101 version=3
+                              Update status and commit
+                              DB version=4
+Update status in Java
 commit()
-  flush UPDATE với version=3
-  UPDATE ảnh hưởng 0 hàng
+  flush UPDATE with version=3
+  UPDATE affects 0 rows
   -> optimistic locking error
 ```
 
-Ứng dụng A có thể không gặp lỗi ở dòng `order.setStatus(...)`. Hibernate chỉ kiểm tra hiệu lực cập nhật khi phát SQL lúc flush.
+Application A hits no error on `order.setStatus(...)`. Hibernate checks update validity only when issuing SQL at flush.
 
-Ngoại lệ có thể xuất hiện dưới dạng `OptimisticLockException`, `StaleObjectStateException` hoặc exception được framework translate, tùy API. Trong Spring, có thể gặp các exception thuộc họ `ObjectOptimisticLockingFailureException`.
+The exception may appear as `OptimisticLockException`, `StaleObjectStateException`, or a framework-translated exception depending on the API. In Spring, you may see exceptions in the `ObjectOptimisticLockingFailureException` hierarchy.
 
-### Đừng retry mù quáng
+### Do Not Retry Blindly
 
-Sau optimistic locking conflict:
+After an optimistic locking conflict:
 
-1. Rollback transaction lỗi.
-2. Tải dữ liệu mới trong context/transaction khác.
-3. Xem thay đổi nào đã được người khác commit.
-4. Quyết định báo xung đột, merge có kiểm soát hoặc retry nếu thao tác idempotent và chính sách cho phép.
+1. Roll back the failed transaction.
+2. Load fresh data in another context/transaction.
+3. Inspect what changes someone else committed.
+4. Decide whether to report conflict, merge cleanly, or retry if idempotent and permitted by policy.
 
-Không dùng `refresh()` vô điều kiện để ghi đè ý định sửa của người dùng hoặc lặp retry không giới hạn.
+Do not call `refresh()` unconditionally to overwrite user edits or retry endlessly.
 
-## 20. Một lỗi JDBC có thể khiến database transaction không thể tiếp tục
+## 20. One JDBC Error Can Make the Database Transaction Unusable
 
-Trên PostgreSQL, khi một câu SQL lỗi trong transaction (ví dụ vi phạm UNIQUE immediate), transaction thường chuyển sang trạng thái **aborted**. Các statement tiếp theo thường nhận thông báo tương đương:
+In PostgreSQL, when an SQL statement errors inside a transaction (e.g., an immediate `UNIQUE` violation), the transaction typically enters an **aborted** state. Subsequent statements receive errors such as:
 
 ```text
 ERROR: current transaction is aborted,
 commands ignored until end of transaction block
 ```
 
-Ví dụ:
+Example:
 
 ```sql
 BEGIN;
 
 INSERT INTO customers(email)
 VALUES ('lan@example.test');
--- Vi phạm UNIQUE, statement lỗi.
+-- Violates UNIQUE; statement fails.
 
 SELECT COUNT(*) FROM customers;
--- Có thể bị từ chối do transaction đang aborted.
+-- Rejected because the transaction is aborted.
 
 ROLLBACK;
 ```
 
-Trong Java, việc bắt exception rồi chạy query tiếp không khôi phục được trạng thái database:
+In Java, catching the exception and running another query does not restore database state:
 
 ```java
 try {
-    session.flush(); // SQL thất bại.
+    session.flush(); // SQL fails.
 } catch (RuntimeException ex) {
-    // Chỉ bắt exception không sửa transaction.
+    // Merely catching the exception does not heal the transaction.
 }
 
-// Tiếp tục sử dụng session/transaction này là nguy hiểm.
+// Continuing to use this session/transaction is dangerous.
 ```
 
-**Quy tắc an toàn:** khi một lỗi persistence/JDBC nghiêm trọng xảy ra trong unit of work, rollback và đóng Session/EntityManager theo vòng đời phù hợp. Nếu cần làm lại, dùng transaction và Persistence Context mới.
+**Safe rule:** when a serious persistence/JDBC error occurs inside a unit of work, roll back and close `Session`/`EntityManager` per lifecycle. To try again, start a fresh transaction and Persistence Context.
 
-Trên database có savepoint, một số lỗi có thể được xử lý bằng `ROLLBACK TO SAVEPOINT` nếu transaction và framework được thiết kế rõ ràng cho mục đích đó. Không tự giả định mọi Session có thể phục hồi bằng cách bắt exception và tiếp tục.
+On databases supporting savepoints, specific failures may be recovered with `ROLLBACK TO SAVEPOINT` if both transaction and framework are explicitly designed for it. Never assume any `Session` can recover simply by catching exceptions and continuing.
 
-## 21. Vì sao rollback-only đôi khi chỉ bị phát hiện ở commit?
+## 21. Why Is Rollback-Only Sometimes Detected Only at Commit?
 
-Một transaction manager có thể đánh dấu rollback-only **ngay khi lỗi đi qua một ranh giới nội bộ**, nhưng code gọi bên ngoài không kiểm tra trạng thái ấy.
+A transaction manager may mark rollback-only **the moment an error crosses an inner boundary**, yet outer code never checks that flag.
 
 ```text
 Begin transaction
@@ -797,45 +797,45 @@ Begin transaction
     |
     +-- Transaction interceptor attempts commit
             |
-            +-- Detect rollback-only
-            +-- Perform rollback
-            +-- Report UnexpectedRollbackException
+            +-- Detects rollback-only
+            +-- Performs rollback
+            +-- Reports UnexpectedRollbackException
 ```
 
-Điểm then chốt là **thời điểm transaction bị đánh dấu** khác **thời điểm caller được thông báo rằng commit không thể thành công**.
+The key distinction is **when the transaction gets marked** versus **when the caller is notified that commit cannot succeed**.
 
-### Vì sao Spring ném UnexpectedRollbackException?
+### Why Does Spring Throw `UnexpectedRollbackException`?
 
-Spring cố tránh làm caller tin rằng transaction đã commit khi thực tế đã rollback. Nếu outer scope không chủ động quyết định rollback nhưng inner scope đã buộc toàn bộ transaction rollback, framework có thể ném `UnexpectedRollbackException` lúc kết thúc để thông báo kết quả thực tế.
+Spring prevents callers from believing a transaction committed when it actually rolled back. If the outer scope did not trigger rollback itself yet an inner participant forced the whole transaction to roll back, the framework throws `UnexpectedRollbackException` at the end to report the true outcome.
 
-Kết quả cụ thể phụ thuộc:
+Exact behavior depends on:
 
-- Phạm vi transaction vật lý và logical transaction scopes.
+- Physical transaction scope and logical transaction scopes.
 - Propagation (`REQUIRED`, `REQUIRES_NEW`, `NESTED`).
-- Cách rollback-only được đánh dấu.
-- Transaction manager, cấu hình và nơi exception xảy ra.
+- How rollback-only was marked.
+- Transaction manager, configuration, and where the exception occurred.
 
-Không nên viết logic dựa trên việc `UnexpectedRollbackException` luôn xuất hiện ở cùng một dòng trong mọi cấu hình.
+Do not write code assuming `UnexpectedRollbackException` always appears at the exact same line in every setup.
 
-## 22. Bảng phân biệt các dấu hiệu dễ nhầm
+## 22. Table Distinguishing Easily Misread Symptoms
 
-| Quan sát | Có thể là | Điều cần kiểm tra |
+| Observation | Likely Meaning | What to Check |
 |---|---|---|
-| Method service trả bình thường rồi caller nhận lỗi | Transaction interceptor thất bại khi commit | Stack trace tại commit, rollback-only, flush |
-| `persist()` không lỗi nhưng commit lỗi duplicate key | INSERT được flush muộn | SQL log, UNIQUE constraint |
-| Query chạy quá lâu rồi transaction không thể commit | Transaction/query timeout | Timeout loại nào, DB error, rollback-only |
-| Inner method lỗi, outer đã catch nhưng vẫn rollback | Participating transaction bị marked rollback-only | Propagation, proxy boundary, rollback rules |
-| `flush()` chạy được, commit lỗi UNIQUE | Deferred constraint hoặc lỗi commit-time khác | Constraint deferrability và SQLState |
-| Hai request sửa một entity, commit cuối lỗi | Optimistic locking conflict | `@Version` và số hàng UPDATE |
-| Commit báo mất kết nối, không biết kết quả | Ambiguous commit outcome | Connection/network logs, đối soát DB bằng business key |
-| Thấy `TransactionRequiredException` | Không có transaction thích hợp | Transaction boundary / EntityManager type |
-| Cố truy vấn tiếp sau JDBC error và lại lỗi | DB transaction aborted / Persistence Context lỗi | Rollback + đóng context |
+| Service method returns normally, then caller receives error | Transaction interceptor failed on commit | Stack trace at commit, rollback-only, flush |
+| `persist()` succeeded yet commit failed with duplicate key | INSERT flushed late | SQL logs, `UNIQUE` constraint |
+| Slow query ran, then transaction failed to commit | Transaction/query timeout | Which timeout type, DB error, rollback-only |
+| Inner method failed, outer caught it yet still rolled back | Participating transaction marked rollback-only | Propagation, proxy boundary, rollback rules |
+| `flush()` succeeded yet commit failed with `UNIQUE` | Deferred constraint or other commit-time failure | Constraint deferrability and `SQLState` |
+| Two requests edited one entity, last commit failed | Optimistic locking conflict | `@Version` and UPDATE row count |
+| Commit reported dropped connection, outcome unknown | Ambiguous commit outcome | Connection/network logs, reconcile DB via business key |
+| Saw `TransactionRequiredException` | No active/valid transaction | Transaction boundary / `EntityManager` type |
+| Tried querying after JDBC error and failed again | DB transaction aborted / Persistence Context broken | Roll back and close context |
 
-Không được chẩn đoán chỉ dựa vào **tên method cuối cùng trong stack trace**. Một `commit()` bao gồm nhiều bước: flush ORM, JDBC execution, database constraints và transaction completion.
+Never diagnose solely from **the last method name in a stack trace**. One `commit()` spans multiple steps: ORM flush, JDBC execution, database constraints, and transaction completion.
 
-## 23. Xử lý exception và rollback cho Hibernate resource-local
+## 23. Exception and Rollback Handling in Resource-Local Hibernate
 
-Một mẫu đơn vị công việc:
+A unit-of-work pattern:
 
 ```java
 import org.hibernate.Session;
@@ -848,7 +848,7 @@ public Long createOrder(SessionFactory factory, NewOrderData data) {
             Order order = new Order(data);
             session.persist(order);
 
-            tx.commit(); // Có thể flush và ném lỗi tại đây.
+            tx.commit(); // May flush and throw here.
             return order.getId();
         } catch (RuntimeException ex) {
             if (tx.isActive()) {
@@ -864,43 +864,43 @@ public Long createOrder(SessionFactory factory, NewOrderData data) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- **Commit nằm bên trong `try`**, không đặt ngoài khối bắt lỗi.
-- Nếu thất bại khi flush/commit, code cố rollback khi transaction còn active.
-- Nếu rollback cũng lỗi, giữ lại exception gốc và ghi nhận lỗi rollback dưới dạng suppressed exception.
-- `try-with-resources` đóng Session khi method kết thúc.
-- Không sử dụng lại Session sau exception.
+- **Commit is inside `try`**, not outside error handling.
+- On flush/commit failure, code attempts rollback while the transaction is active.
+- If rollback also fails, the original exception is preserved with the rollback failure attached as suppressed.
+- `try-with-resources` closes `Session` when the method finishes.
+- `Session` is never reused after an exception.
 
-### Một lưu ý quan trọng
+### Important Caveat
 
-Nếu lỗi xảy ra do **mất kết nối ngay lúc COMMIT**, có thể không xác định được chắc chắn database đã commit hay chưa. Một lời gọi `rollback()` sau đó có thể thất bại hoặc không đảo ngược được một commit đã xảy ra. Vì vậy, **rollback trong catch là thực hành xử lý tài nguyên, không phải bằng chứng chắc chắn rằng mọi thao tác phía database chưa từng commit**.
+If the error stems from **a lost connection right at `COMMIT`**, you cannot be certain whether the database committed or not. A subsequent `rollback()` may fail or cannot undo an already-completed commit. Therefore, **calling rollback in `catch` is proper resource cleanup, not absolute proof nothing ever committed on the database**.
 
-## 24. Lỗi kết nối tại commit: kết quả có thể không xác định
+## 24. Connection Failure at Commit: The Outcome Can Be Indeterminate
 
-Đây là tình huống nguy hiểm hơn một constraint violation thông thường:
+This situation is riskier than an ordinary constraint violation:
 
 ```text
 Application                   Database
 -----------                   --------
-Gửi COMMIT  ----------------> Nhận COMMIT
-                                Commit thành công
-               X kết nối đứt
-Không nhận được phản hồi
-Application thấy timeout/IOException
+Sends COMMIT ---------------> Receives COMMIT
+                                Commit succeeds
+               X connection drops
+No response received
+Application sees timeout/IOException
 ```
 
-Ở phía ứng dụng, exception nói rằng **không nhận được xác nhận**. Nhưng database có thể đã commit thành công. Nếu app ngay lập tức retry toàn bộ nghiệp vụ, có thể tạo **đơn hàng trùng, thanh toán trùng hoặc phát sự kiện hai lần**.
+On the application side, the exception says **no confirmation was received**. Yet the database may already have committed. Immediately retrying the entire business operation risks creating **duplicate orders, duplicate charges, or duplicate events**.
 
-### Nguyên tắc xử lý commit outcome không rõ
+### Principles for Handling Ambiguous Commit Outcomes
 
-1. Không kết luận mọi `commit()` exception đều đồng nghĩa **chắc chắn rollback**.
-2. Thiết kế **idempotency key** hoặc **business key duy nhất** cho các thao tác có thể retry.
-3. Đối soát trạng thái bằng transaction mới và key nghiệp vụ khi connection đã khôi phục.
-4. Phân biệt lỗi duplicate key do retry với lỗi nghiệp vụ thực sự.
-5. Với thanh toán hoặc tác vụ bên ngoài, dùng API idempotent và trạng thái giao dịch có thể truy vấn lại.
+1. Never assume every `commit()` exception equals **guaranteed rollback**.
+2. Design an **idempotency key** or **unique business key** for retryable operations.
+3. Reconcile state using a new transaction and business key once connectivity returns.
+4. Distinguish retry duplicate-key collisions from real business errors.
+5. For payments or external tasks, use idempotent APIs and queryable transaction statuses.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE payments (
@@ -911,32 +911,32 @@ CREATE TABLE payments (
 );
 ```
 
-Nếu một request với `request_key = 'checkout-abc-123'` bị mất phản hồi tại commit, lần retry nên kiểm tra/áp dụng cùng key theo quy tắc idempotency được bảo đảm bằng unique constraint và transaction đúng, thay vì tự sinh một payment mới không liên hệ tới request ban đầu.
+If a request with `request_key = 'checkout-abc-123'` loses its response at commit, the retry should check/apply that exact same key via unique-constraint-backed idempotency and a proper transaction, rather than generating a new unrelated payment key.
 
-## 25. Timeout, rollback-only và hoạt động bên ngoài transaction
+## 25. Timeout, Rollback-Only, and Out-of-Transaction Operations
 
-Giả sử một service:
+Suppose a service does:
 
 ```java
 @Transactional
 public void checkout(Order order) {
     orderRepository.save(order);
-    emailClient.sendConfirmation(order); // Gửi email ngay.
+    emailClient.sendConfirmation(order); // Sends email immediately.
 }
 ```
 
-Nếu `emailClient.sendConfirmation(...)` thành công nhưng database commit sau đó thất bại, người dùng đã nhận email xác nhận cho đơn hàng **không được commit**.
+If `emailClient.sendConfirmation(...)` succeeds yet database commit later fails, the user received a confirmation email for an order that **never committed**.
 
-Ngược lại, nếu gửi email thất bại và exception bị catch, transaction có thể đã rollback-only ở một tầng, hoặc không bị rollback tùy cách code và cấu hình. Dù sao, **email/RPC không nằm trong transaction database** chỉ vì được gọi bên trong method `@Transactional`.
+Conversely, if sending the email fails and the exception is caught, the transaction may have become rollback-only at one layer or remain committable depending on code and configuration. Either way, **emails/RPCs do not participate in the database transaction** merely by being called inside `@Transactional`.
 
-### Transactional outbox
+### Transactional Outbox
 
-Khi cần phát thông báo sau khi commit dữ liệu nghiệp vụ, một phương án phổ biến:
+When notifications must go out after business data commits, a common pattern is:
 
-1. Trong cùng database transaction, lưu đơn hàng và một bản ghi **outbox event**.
-2. Commit transaction.
-3. Worker đọc outbox đã commit và gửi email/event.
-4. Đánh dấu xử lý thành công, retry có kiểm soát; consumer phải xử lý duplicate/idempotency.
+1. In the same database transaction, save the order and an **outbox event** row.
+2. Commit the transaction.
+3. A worker reads committed outbox rows and sends emails/events.
+4. Mark processed on success, with bounded retries; consumers handle duplicates/idempotency.
 
 ```mermaid
 sequenceDiagram
@@ -944,44 +944,44 @@ sequenceDiagram
     participant DB as Database
     participant Worker as Outbox worker
     participant Mail as Email provider
-    App->>DB: INSERT orders + INSERT outbox trong 1 transaction
+    App->>DB: INSERT orders + INSERT outbox in 1 transaction
     App->>DB: COMMIT
-    DB-->>App: Kết quả commit
-    Worker->>DB: Đọc outbox đã commit
-    Worker->>Mail: Gửi thông báo
+    DB-->>App: Commit result
+    Worker->>DB: Read committed outbox
+    Worker->>Mail: Send notification
     Mail-->>Worker: Acknowledgement
-    Worker->>DB: Đánh dấu delivered
+    Worker->>DB: Mark delivered
 ```
 
-Outbox giúp gắn **ý định phát sự kiện** với transaction nghiệp vụ. Nó không có nghĩa hệ thống ngoài được commit cùng một database transaction; vẫn cần retry và chống gửi trùng.
+Outbox binds **the intent to emit an event** to the business transaction. It does not make external systems commit inside the same database transaction; retries and deduplication are still necessary.
 
-## 26. Cách điều tra một lỗi xuất hiện ở commit
+## 26. How to Investigate an Error Surfacing at Commit
 
-Thứ tự điều tra có thể là:
+A useful investigation order:
 
-**Bước 1 — Xác định transaction manager.** Đang dùng Hibernate resource-local, Spring `JpaTransactionManager`, Spring `DataSourceTransactionManager` hay JTA? Các API/status khác nhau.
+**Step 1 — Identify the transaction manager.** Is it Hibernate resource-local, Spring `JpaTransactionManager`, Spring `DataSourceTransactionManager`, or JTA? APIs and statuses differ.
 
-**Bước 2 — Xác định lỗi gốc.** Xem root cause, SQLState, tên constraint, lỗi optimistic lock, timeout, connection hoặc transaction rollback-only; không dừng ở một exception wrapper.
+**Step 2 — Find the root error.** Inspect the root cause, `SQLState`, constraint name, optimistic lock error, timeout, connection failure, or rollback-only flag; do not stop at a wrapper exception.
 
-**Bước 3 — Đọc SQL đã phát.** Lệnh `INSERT`/`UPDATE` nào chạy khi commit? Có query trước commit tự kích hoạt flush không?
+**Step 3 — Read emitted SQL.** Which `INSERT`/`UPDATE` statements ran at commit? Did a pre-commit query trigger an auto-flush?
 
-**Bước 4 — Xem thời điểm hết hạn.** Timeout áp ở transaction, statement, lock, pool hay HTTP gateway? Đơn vị thời gian giây hay mili giây?
+**Step 4 — Check expiration timing.** Did the timeout hit at transaction, statement, lock, pool, or HTTP gateway level? Were units seconds or milliseconds?
 
-**Bước 5 — Tìm nơi mark rollback-only.** Có inner Spring method ném runtime exception? Có code gọi `setRollbackOnly()`? JTA transaction manager có báo `STATUS_MARKED_ROLLBACK`?
+**Step 5 — Locate where rollback-only was marked.** Did an inner Spring method throw a runtime exception? Did code call `setRollbackOnly()`? Did JTA report `STATUS_MARKED_ROLLBACK`?
 
-**Bước 6 — Xem schema thật.** UNIQUE/FK/NOT NULL/CHECK có áp dụng, có DEFERRABLE không? Dữ liệu đã commit có cạnh tranh không?
+**Step 6 — Inspect actual schema.** Are `UNIQUE`/FK/`NOT NULL`/`CHECK` enforced, or `DEFERRABLE`? Did committed data collide?
 
-**Bước 7 — Kiểm tra concurrency.** Có `@Version`, lock wait, deadlock, serialization failure hoặc nhiều request cập nhật cùng bản ghi không?
+**Step 7 — Check concurrency.** Were there `@Version` checks, lock waits, deadlocks, serialization failures, or concurrent requests updating the same record?
 
-**Bước 8 — Phân biệt kết quả commit.** Constraint failure rõ ràng khác với mất kết nối lúc COMMIT; trường hợp sau cần đối soát trước retry.
+**Step 8 — Distinguish commit outcome.** Clear constraint failures differ from lost connections at `COMMIT`; the latter requires reconciliation before retrying.
 
-**Bước 9 — Rollback và đóng Persistence Context lỗi.** Không tiếp tục reuse Session sau lỗi persistence nghiêm trọng.
+**Step 9 — Roll back and close the broken Persistence Context.** Never reuse a Session after a serious persistence error.
 
-**Bước 10 — Cập nhật thiết kế hoặc chính sách retry.** Sửa invariant, transaction boundary, timeout, idempotency hoặc mô hình outbox theo nguyên nhân, không chỉ tăng timeout.
+**Step 10 — Update design or retry policy.** Fix invariants, transaction boundaries, timeouts, idempotency, or outbox design based on root cause rather than just raising timeouts.
 
-### Logging phục vụ điều tra
+### Diagnostic Logging
 
-Trong ứng dụng Spring Boot dùng Hibernate ORM 6.x:
+In Spring Boot applications using Hibernate ORM 6.x:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
@@ -989,87 +989,87 @@ logging.level.org.hibernate.orm.jdbc.bind=TRACE
 logging.level.org.springframework.transaction=TRACE
 ```
 
-Kết hợp với log JDBC/database, các logger này có thể giúp thấy statement nào đã chạy và transaction bắt đầu/kết thúc ở đâu. Trong production, **không bật bind logging tùy tiện** vì có thể lộ thông tin cá nhân, thông tin thanh toán hoặc secrets.
+Combined with JDBC/database logs, these loggers reveal which statements ran and where transactions started/ended. In production, **never enable bind logging casually**, as it can expose PII, payment details, or secrets.
 
-Nên ghi **correlation ID**, transaction/business ID, thời gian bắt đầu, loại timeout, exception chain và SQLState (khi an toàn) để đối soát.
+Log **correlation IDs**, transaction/business IDs, start timestamps, timeout types, exception chains, and `SQLState` (where safe) for reconciliation.
 
-## 27. Kiểm soát transaction dài và áp lực tài nguyên
+## 27. Controlling Long Transactions and Resource Pressure
 
-Một transaction quá dài có thể:
+An overly long transaction can:
 
-- Giữ connection và database locks lâu.
-- Tăng cơ hội deadlock hoặc lock timeout.
-- Tăng số entity managed trong Persistence Context.
-- Tích lũy nhiều pending SQL đến flush, khiến commit chậm và khó tìm nguồn lỗi.
-- Kéo dài vòng đời snapshot/MVCC và áp lực database tùy hệ quản trị.
-- Chạm transaction timeout dù từng statement riêng lẻ không quá chậm.
+- Hold connections and database locks for a long time.
+- Increase deadlock or lock timeout risk.
+- Accumulate many managed entities inside the Persistence Context.
+- Queue large pending SQL batches until flush, making commits slow and errors harder to trace.
+- Extend snapshot/MVCC lifetimes and DB pressure depending on the engine.
+- Hit transaction timeouts even if no single statement is slow.
 
-### Những chiến lược thường hữu ích
+### Generally Helpful Strategies
 
-**Thu nhỏ transaction boundary:** tính toán Java hoặc gọi API ngoài trước transaction nếu an toàn về mặt nghiệp vụ; chỉ giữ trong transaction những phần cần tính nguyên tử.
+**Shrink transaction boundaries:** run pure Java computations or external API calls outside the transaction when safe per business rules; keep only atomic DB work inside.
 
-**Dùng batch/chunk có kiểm soát:** job nhập hàng triệu bản ghi có thể chia transaction thành nhiều chunk nếu nghiệp vụ chấp nhận. Thỉnh thoảng `flush()/clear()` giúp quản lý bộ nhớ, nhưng mỗi chunk cần chính sách retry/idempotency.
+**Use controlled batches/chunks:** jobs importing millions of rows can split transactions into chunks if business rules allow. Periodic `flush()/clear()` helps memory, while each chunk needs its own retry/idempotency policy.
 
-**Tạo index cho truy vấn khóa:** lock wait lâu có thể do câu UPDATE/DELETE tìm hàng kém hiệu quả, không chỉ do timeout đặt thấp.
+**Index locking queries:** long lock waits may come from inefficient `UPDATE`/`DELETE` row scans rather than too-low timeouts.
 
-**Chọn timeout dựa trên số đo:** quan sát p95/p99 query latency, lock waits và độ dài transaction. Tăng timeout vô hạn có thể che đậy deadlock hoặc query plan xấu.
+**Set timeouts from measurements:** observe p95/p99 query latency, lock waits, and transaction duration. Raising timeouts indefinitely hides deadlocks or poor query plans.
 
-**Giữ transaction ngắn khi dùng pessimistic lock:** không giữ database lock trong lúc chờ email, HTTP call hoặc người dùng tương tác.
+**Keep transactions short under pessimistic locking:** never hold database locks while waiting on emails, HTTP calls, or user interactions.
 
-### Không coi “tăng timeout” là sửa mọi lỗi
+### Do Not Treat "Increasing Timeout" as a Universal Fix
 
-Nếu câu SQL luôn đụng UNIQUE constraint, tăng timeout chỉ khiến transaction thất bại muộn hơn (nếu có chờ). Nếu optimistic locking báo version mismatch, tăng timeout cũng không giải quyết xung đột dữ liệu.
+If an SQL statement always violates a `UNIQUE` constraint, increasing timeout only delays failure if waiting is involved. If optimistic locking reports a version mismatch, raising timeout never resolves the data conflict either.
 
-## 28. Ví dụ bài tập: timeout và rollback-only trong một luồng thanh toán
+## 28. Exercise Example: Timeout and Rollback-Only in a Payment Flow
 
-Giả sử ứng dụng có:
+Suppose an application has:
 
-- `orders` lưu đơn hàng.
-- `payments` lưu yêu cầu thanh toán với `request_key UNIQUE`.
-- `outbox_events` lưu sự kiện thông báo.
-- `CheckoutService` có transaction timeout 8 giây.
+- `orders` storing orders.
+- `payments` storing payment requests with `request_key UNIQUE`.
+- `outbox_events` storing notification events.
+- `CheckoutService` configured with an 8-second transaction timeout.
 
-Tình huống:
+Scenario:
 
-1. Checkout bắt đầu và persist Order.
-2. Service bên trong kiểm tra giới hạn thanh toán, phát hiện tài khoản không đủ tiền và ném runtime exception.
-3. Outer service bắt exception và ghi log nhưng không ném lại.
-4. Transaction interceptor bên ngoài chuẩn bị commit.
+1. Checkout starts and persists an `Order`.
+2. An inner service checks payment limits, detects insufficient funds, and throws a runtime exception.
+3. The outer service catches and logs the exception without rethrowing.
+4. The outer transaction interceptor prepares to commit.
 
-**Câu hỏi 1:** Vì sao caller vẫn có thể nhận `UnexpectedRollbackException`?
+**Question 1:** Why might the caller still receive `UnexpectedRollbackException`?
 
-Gợi ý: inner service tham gia cùng transaction `REQUIRED` và đánh dấu rollback-only khi runtime exception đi qua interceptor; outer bắt exception không xóa dấu rollback-only.
+Hint: the inner service joined the same `REQUIRED` transaction and marked it rollback-only when the runtime exception crossed its interceptor; catching it in outer does not remove the rollback-only flag.
 
-**Câu hỏi 2:** Nếu muốn ghi một audit event về lần thanh toán bị từ chối dù đơn hàng rollback, nên xem xét điều gì?
+**Question 2:** If you need to record an audit event about the declined payment even when the order rolls back, what should you consider?
 
-Gợi ý: một transaction audit độc lập khi chính sách cho phép, outbox cho sự kiện gắn với transaction đã commit, hoặc một luồng audit có trách nhiệm tách biệt. Chọn theo yêu cầu atomicity và nguồn dữ liệu thực tế.
+Hint: an independent audit transaction when policy permits, outbox for events tied to committed transactions, or a dedicated audit pipeline with clear responsibilities. Choose based on atomicity requirements and actual datasources.
 
-**Câu hỏi 3:** Nếu database báo connection lost ngay sau lời gọi `commit()`, có nên retry tạo Payment với `request_key` mới không?
+**Question 3:** If the database reports a lost connection right after `commit()`, should you retry creating a `Payment` with a new `request_key`?
 
-Không nên. Kết quả commit có thể chưa rõ; dùng cùng request key để đối soát và bảo đảm idempotency.
+No. The commit outcome may be ambiguous; reuse the same `request_key` to reconcile and preserve idempotency.
 
-**Câu hỏi 4:** Nếu query lấy lock mất 2 giây nhưng transaction timeout là 8 giây, có chắc mọi thứ đều hợp lệ?
+**Question 4:** If a lock query took 2 seconds and the transaction timeout is 8 seconds, is everything guaranteed to succeed?
 
-Không. Tổng thời gian của các bước khác còn lại có thể vượt 8 giây; lock timeout còn là một giới hạn độc lập.
+No. Remaining steps may exceed 8 seconds total; lock timeout is also an independent limit.
 
-**Câu hỏi 5:** Nếu UNIQUE constraint được định nghĩa `DEFERRABLE INITIALLY DEFERRED`, việc `flush()` không báo lỗi đã chứng minh transaction commit được chưa?
+**Question 5:** If a `UNIQUE` constraint is defined `DEFERRABLE INITIALLY DEFERRED`, does `flush()` returning cleanly prove the transaction can commit?
 
-Chưa. Database có thể từ chối tại `COMMIT`.
+No. The database can still reject it at `COMMIT`.
 
-## 29. Bài thực hành với Hibernate resource-local
+## 29. Hands-On Practice with Resource-Local Hibernate
 
-### Phần A — Quan sát lỗi muộn
+### Part A — Observing Late Failures
 
-1. Tạo bảng `customers` có `UNIQUE(email)`.
-2. Lưu một customer với email `demo@example.test` và commit.
-3. Mở Session/transaction mới; persist customer thứ hai cùng email bằng `SEQUENCE`.
-4. Ghi log trước và sau `persist()`.
-5. Gọi `tx.commit()` rồi quan sát exception và SQL.
-6. Thử gọi `session.flush()` trước commit và quan sát thời điểm lỗi thay đổi.
+1. Create a `customers` table with `UNIQUE(email)`.
+2. Save a customer with email `demo@example.test` and commit.
+3. Open a new `Session`/transaction; persist a second customer with the same email using `SEQUENCE`.
+4. Log before and after `persist()`.
+5. Call `tx.commit()` and observe the exception and SQL.
+6. Try calling `session.flush()` before commit and observe how error timing shifts.
 
-**Điều cần hiểu:** lỗi xảy ra khi SQL/constraint được kiểm tra, không nhất thiết ở vị trí Java đăng ký persist.
+**Key takeaway:** failures happen when SQL/constraints are checked, not necessarily at the Java line registering `persist`.
 
-### Phần B — Đánh dấu rollback-only
+### Part B — Marking Rollback-Only
 
 ```java
 EntityTransaction tx = entityManager.getTransaction();
@@ -1091,59 +1091,59 @@ try {
 }
 ```
 
-Mở transaction mới để xác nhận bản ghi chưa được commit. Đừng đánh giá kết quả bằng cách xem ID Java hay đối tượng còn trong RAM.
+Open a new transaction to confirm the record was not committed. Never verify persistence by inspecting the Java ID or in-memory object.
 
-### Phần C — Hai Spring services
+### Part C — Two Spring Services
 
-Tạo `OuterService` và `InnerService` như ví dụ `REQUIRED`. Cho Inner ném runtime exception, Outer bắt lỗi và trở về bình thường. Quan sát `UnexpectedRollbackException` khi interceptor kết thúc transaction.
+Create `OuterService` and `InnerService` following the `REQUIRED` example. Have Inner throw a runtime exception while Outer catches it and returns normally. Observe `UnexpectedRollbackException` when the interceptor finishes the transaction.
 
-Sau đó so sánh với:
+Then compare with:
 
-- Outer không bắt exception.
-- Inner được gọi qua một bean/proxy tách biệt.
-- Inner dùng transaction `REQUIRES_NEW` (khi nghiệp vụ phù hợp).
+- Outer not catching the exception.
+- Inner invoked via a separate bean/proxy.
+- Inner using `REQUIRES_NEW` (when business rules match).
 
-Mục tiêu là **nhìn thấy ranh giới transaction**, không “tắt lỗi” bằng cách catch mọi exception.
+The goal is **seeing transaction boundaries clearly**, not "silencing errors" by catching every exception.
 
-### Phần D — Query timeout và lock timeout
+### Part D — Query Timeout and Lock Timeout
 
-Tạo hai transaction truy cập cùng một hàng với pessimistic lock. Đặt `lock.timeout` và query timeout khác nhau, quan sát exception và trạng thái database. Cần chạy trên database/driver thật để thấy hành vi lock và cancellation; H2 hoặc test database in-memory có thể khác PostgreSQL/MySQL.
+Run two transactions accessing the same row with pessimistic locking. Configure different `lock.timeout` and query timeout values, observing exceptions and database state. Run against a real database/driver to see actual lock and cancellation behavior; H2 or in-memory test DBs can differ from PostgreSQL/MySQL.
 
-### Phần E — Commit failure không rõ kết quả
+### Part E — Commit Failure with Uncertain Outcome
 
-Mô phỏng phía ứng dụng nhận lỗi mạng khi chờ xác nhận commit. Thiết kế bảng có `request_key UNIQUE` và một bước đối soát bằng transaction mới để quyết định có cần retry. Không cố tình ngắt kết nối production để thử nghiệm.
+Simulate the application hitting a network error while awaiting commit confirmation. Design a table with `request_key UNIQUE` and a reconciliation step in a fresh transaction to decide whether a retry is needed. Never deliberately sever production connections to test.
 
-## 30. Mười câu hỏi tự kiểm tra
+## 30. Ten Self-Check Questions
 
-1. `flush()` và `commit()` khác nhau thế nào?
-2. Vì sao `persist()` thành công nhưng commit vẫn lỗi UNIQUE?
-3. Timeout 5 của `@Transactional` dùng giây hay mili giây?
-4. Hint `jakarta.persistence.query.timeout = 5000` có cùng đơn vị với `Query#setTimeout(5)` không?
-5. Query timeout có bảo đảm cả transaction kết thúc đúng cùng thời hạn không?
-6. Transaction bị đánh dấu rollback-only có thể được “cứu” bằng cách chỉ catch exception không?
-7. Vì sao outer Spring method bắt lỗi inner `REQUIRED` vẫn có thể nhận `UnexpectedRollbackException` ở cuối?
-8. Một constraint deferred có thể làm commit thất bại dù flush không báo lỗi không?
-9. Vì sao `@Version` conflict có thể được phát hiện muộn ở flush?
-10. Khi mất network đúng lúc commit, vì sao retry nghiệp vụ thiếu idempotency nguy hiểm?
+1. How do `flush()` and `commit()` differ?
+2. Why can `persist()` succeed while commit still fails on `UNIQUE`?
+3. Does `@Transactional(timeout = 5)` use seconds or milliseconds?
+4. Does the hint `jakarta.persistence.query.timeout = 5000` use the same unit as `Query#setTimeout(5)`?
+5. Does a query timeout guarantee the entire transaction ends within that same deadline?
+6. Can a transaction marked rollback-only be "saved" simply by catching the exception?
+7. Why can an outer Spring method catching an inner `REQUIRED` error still receive `UnexpectedRollbackException` at the end?
+8. Can a deferred constraint fail commit even when flush reported no error?
+9. Why can `@Version` conflicts be detected late at flush?
+10. When network drops right at commit, why is retrying a business operation without idempotency dangerous?
 
-**Đáp án định hướng:** (1) flush gửi SQL nhưng chưa xác nhận transaction; (2) Hibernate có thể trì hoãn INSERT tới flush trong commit; (3) giây; (4) đơn vị khác nhưng hai giá trị ví dụ đều là 5 giây; (5) không; (6) không; (7) inner đã đánh dấu transaction chung rollback-only; (8) có; (9) vì version được kiểm tra khi UPDATE chạy; (10) vì database có thể đã commit dù ứng dụng không nhận phản hồi.
+**Guiding answers:** (1) flush sends SQL without confirming the transaction; (2) Hibernate can defer INSERT until flush during commit; (3) seconds; (4) different units, though both example values equal 5 seconds; (5) no; (6) no; (7) inner already marked the shared transaction rollback-only; (8) yes; (9) because version is checked when UPDATE runs; (10) because the database may already have committed even though the application got no response.
 
-## 31. Nguyên tắc thực hành cần ghi nhớ
+## 31. Practical Principles to Remember
 
-1. **Timeout có nhiều tầng:** transaction, query, lock, database statement, connection pool, socket và HTTP timeout không thay thế nhau.
-2. **Đơn vị timeout phải được kiểm tra rõ:** Spring/JTA/Hibernate query thường dùng giây; JPA timeout hints thường dùng mili giây.
-3. **Transaction timeout không phải cơ chế interrupt mọi Java code.** Hành vi áp dụng phụ thuộc manager/driver/database.
-4. **Rollback-only là trạng thái không được phép commit**, không nhất thiết transaction đã rollback ngay ở thời điểm bị đánh dấu.
-5. **Bắt exception không xóa rollback-only.** Với Spring `REQUIRED`, inner method làm transaction rollback-only có thể khiến outer commit báo `UnexpectedRollbackException`.
-6. **Lỗi xuất hiện tại commit có thể thực chất là flush error.** Hibernate có thể chờ tới cuối transaction mới INSERT/UPDATE và kiểm tra constraint.
-7. **Một số lỗi thực sự được phát hiện tại database COMMIT**, chẳng hạn deferred constraint hoặc serialization failure.
-8. **Sau lỗi JDBC/persistence nghiêm trọng, rollback và kết thúc Persistence Context.** Không tiếp tục dùng Session lỗi như một context sạch.
-9. **Commit bị lỗi mạng có thể có kết quả không rõ.** Không retry non-idempotent operation mù quáng; dùng request/business key để đối soát.
-10. **Transaction boundary, cascade, isolation, versioning và side effects phải được thiết kế cùng nhau.** Không gửi email hoặc thanh toán bên ngoài rồi giả định rollback database sẽ hủy mọi thứ.
+1. **Timeouts exist at multiple layers:** transaction, query, lock, database statement, connection pool, socket, and HTTP timeouts do not substitute for one another.
+2. **Verify timeout units carefully:** Spring/JTA/Hibernate queries typically use seconds; JPA timeout hints typically use milliseconds.
+3. **Transaction timeout is not a universal Java interrupt mechanism.** Enforcement depends on manager, driver, and database.
+4. **Rollback-only means uncommittable**, not necessarily that physical DB rollback already ran at marking time.
+5. **Catching exceptions does not clear rollback-only.** Under Spring `REQUIRED`, an inner method marking rollback-only can cause outer commit to throw `UnexpectedRollbackException`.
+6. **Errors surfacing at commit may actually be flush errors.** Hibernate often defers `INSERT`/`UPDATE` and constraint checks until transaction end.
+7. **Some errors truly trigger at database `COMMIT`**, such as deferred constraints or serialization failures.
+8. **After serious JDBC/persistence errors, roll back and close the Persistence Context.** Never continue using a broken `Session` as a clean context.
+9. **Network failures at commit can yield ambiguous outcomes.** Never blindly retry non-idempotent operations; use request/business keys to reconcile.
+10. **Transaction boundaries, cascades, isolation, versioning, and side effects must be designed together.** Never send emails or charge payments externally assuming DB rollback will undo everything.
 
-Khi gặp lỗi Hibernate chỉ xuất hiện lúc commit, hãy lần lượt hỏi: **“SQL đã flush chưa?”, “timeout ở tầng nào?”, “transaction đã rollback-only từ trước chưa?”, “constraint/version nào vừa được kiểm tra?”** và **“kết quả commit có chắc chắn hay còn mơ hồ do lỗi kết nối?”**. Những câu hỏi này giúp xử lý đúng nguyên nhân thay vì chỉ kéo dài timeout hoặc bắt rồi bỏ qua exception.
+Whenever a Hibernate error surfaces only at commit, ask in order: **"Did SQL flush already?", "Which layer timed out?", "Was the transaction already rollback-only?", "Which constraint or version was just checked?"**, and **"Is the commit outcome certain or ambiguous due to connection loss?"**. Those questions lead to fixing the true root cause rather than merely bumping timeouts or swallowing exceptions.
 
-### Tài liệu chính thức để đọc thêm
+### Official References for Further Reading
 
 - [Hibernate ORM User Guide — Transactions and concurrency](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#transactions)
 - [Hibernate ORM User Guide — Flushing](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#flushing)

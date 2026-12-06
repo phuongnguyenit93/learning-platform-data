@@ -1,69 +1,69 @@
-# Chia dữ liệu thành lô và chọn kích thước phù hợp
+# Batching Data and Choosing an Appropriate Batch Size
 
-## 1. Vì sao cần chia dữ liệu thành lô?
+## 1. Why Batch Data?
 
-Trong module **DATA_PROCESSING**, pipeline thường phải đọc dữ liệu từ collection, tệp, truy vấn hoặc nguồn sự kiện, sau đó chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API hoặc các hệ thống batch, streaming và xử lý phân tán. Nếu đưa toàn bộ dữ liệu vào bộ nhớ trước khi xử lý, một tệp lớn hoặc một luồng không giới hạn có thể khiến JVM tăng heap, tạo áp lực garbage collector và cuối cùng hết tài nguyên. Ngược lại, nếu gửi từng bản ghi đến database hoặc dịch vụ từ xa, mỗi bản ghi phải gánh chi phí gọi hàm, round-trip, transaction hoặc network không cần thiết.
+In the **DATA_PROCESSING** module, pipelines commonly read data from collections, files, queries, or event sources, then normalize, filter, transform, group, join, and aggregate using Java Collections, the Stream API, or batch, streaming, and distributed frameworks. Loading all data into memory before processing a massive file or unbounded stream can inflate the JVM heap, trigger heavy garbage collection, and eventually exhaust resources. Conversely, sending records one by one to a database or remote service forces each record to pay unnecessary per-call, round-trip, transaction, or network overhead.
 
-**Chia dữ liệu thành lô** (*batching/chunking*) là gom một số lượng phần tử có giới hạn thành một đơn vị xử lý. Ví dụ với 10.003 bản ghi và giới hạn 1.000 bản ghi/lô, ta có **10 lô đủ 1.000 bản ghi và một lô cuối 3 bản ghi**. Lô cuối tuy nhỏ vẫn phải được xử lý hoặc đưa vào trạng thái lỗi rõ ràng, không được bỏ qua.
+**Batching / chunking** groups a bounded number of items into one unit of work. For example, with 10,003 records and a limit of 1,000 records per batch, you get **10 full batches of 1,000 records and one trailing batch of 3 records**. Even though the final batch is small, it must still be processed or routed to an explicit error state—never dropped.
 
-Một lô có thể là:
+A batch can represent:
 
-- **Lô đọc:** số hàng nhận từ JDBC, số dòng tệp đọc vào buffer hoặc số message lấy từ broker mỗi lượt.
-- **Lô biến đổi:** đơn vị đầu vào của một phép parse, normalize, filter hoặc enrichment.
-- **Lô tổng hợp:** tập các thay đổi được kết hợp thành partial aggregate hoặc state update.
-- **Lô ghi:** số hàng trong một lần JDBC batch, số record trong một lần gọi API hoặc một tệp output.
-- **Lô commit/checkpoint:** phạm vi đã xác nhận đầu ra bền vững để có thể resume/retry.
-- **Micro-batch theo thời gian:** dữ liệu tích lũy trong một khoảng ngắn trước khi chạy một lượt xử lý.
+- **Read batch:** rows fetched per JDBC round-trip, lines buffered from a file, or messages polled from a broker.
+- **Transform batch:** the input unit for parsing, normalization, filtering, or enrichment.
+- **Aggregation batch:** a set of changes combined into partial aggregates or state updates.
+- **Write batch:** rows in one JDBC batch execution, records in one API request, or one output file.
+- **Commit/checkpoint batch:** the boundary confirmed durably so resume/retry is safe.
+- **Time-based micro-batch:** data accumulated over a short interval before executing a processing cycle.
 
-Các lô này **không nhất thiết cùng kích thước và không tự có cùng ranh giới**. Ví dụ JDBC có thể fetch 500 hàng mỗi lần nhưng xử lý theo lô 2.000 bản ghi và ghi sink 250 bản ghi một lần. Cần phân biệt từng tầng để không hiểu nhầm ý nghĩa của một tham số `batchSize`.
+These batches **do not have to share the same size or boundaries**. For instance, JDBC may fetch 500 rows at a time, transform in batches of 2,000 records, and write to a sink in batches of 250. Separate each layer so you do not misinterpret a single `batchSize` parameter.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt batching theo **số bản ghi, số byte, thời gian chờ** và micro-batch theo cửa sổ xử lý.
-2. Ước lượng ngân sách bộ nhớ khi có nhiều lô và nhiều tác vụ chạy đồng thời.
-3. Chọn kích thước lô dựa trên **throughput, latency, chi phí retry, giới hạn sink** và tính đúng đắn dữ liệu.
-4. Viết mã Java 17 đọc `Iterable` thành các lô có giới hạn mà không giữ toàn bộ nguồn trong RAM.
-5. Sử dụng Collections, Stream API, JDBC và mô hình xử lý sự kiện mà không tạo các buffer tăng vô hạn.
-6. Ghi kết quả và checkpoint an toàn khi lô có thể xử lý lại, có lỗi một phần hoặc có dữ liệu trùng.
-7. Thiết kế phép đo/benchmark để điều chỉnh `batchSize` theo dữ liệu thực, tránh chọn bằng cảm tính.
+1. Distinguish batching by **record count, byte size, wait time**, and processing-window micro-batches.
+2. Estimate memory budgets with multiple concurrent batches and parallel tasks.
+3. Choose batch sizes balancing **throughput, latency, retry cost, sink limits**, and data correctness.
+4. Write Java 17 code reading an `Iterable` in bounded batches without retaining the entire source in RAM.
+5. Use Collections, the Stream API, JDBC, and event-processing patterns without creating unbounded buffers.
+6. Write outputs and checkpoints safely when batches may be reprocessed, partially fail, or contain duplicates.
+7. Design measurements/benchmarks to tune `batchSize` on real data instead of guessing.
 
-## 2. Một ví dụ: từ xử lý từng bản ghi đến xử lý theo lô
+## 2. An Example: From Record-by-Record to Batched Processing
 
-Giả sử cần ghi 10.003 giao dịch vào một sink. Mỗi lần gọi sink có chi phí khởi tạo/round-trip cố định, ngoài chi phí xử lý từng bản ghi.
+Suppose 10,003 transactions must be written to a sink. Each sink call incurs fixed setup/round-trip overhead in addition to per-record processing cost.
 
-| Chiến lược | Số bản ghi/lô | Số lần gọi sink | Lưu ý |
+| Strategy | Records per Batch | Sink Calls | Notes |
 | --- | ---: | ---: | --- |
-| Từng bản ghi | 1 | 10.003 | Overhead theo lượt gọi lớn |
-| Lô nhỏ | 100 | 101 | Giảm lời gọi, còn lô cuối 3 bản ghi |
-| Lô vừa | 1.000 | 11 | Giảm số lời gọi, cần RAM và thời gian lưu lô lâu hơn |
-| Lô rất lớn | 10.000 | 2 | Có thể tốn RAM, kéo dài transaction, retry nhiều khi lỗi |
-| Toàn bộ dữ liệu | 10.003 | 1 | Không an toàn với nguồn lớn/không giới hạn |
+| Per-record | 1 | 10,003 | High per-call overhead |
+| Small batch | 100 | 101 | Fewer calls, trailing batch of 3 |
+| Medium batch | 1,000 | 11 | Fewer calls, needs more RAM and longer wait |
+| Very large batch | 10,000 | 2 | Risk of high RAM, long transactions, costly retries |
+| Entire dataset | 10,003 | 1 | Unsafe for large or unbounded sources |
 
-Ở bảng trên, số lần gọi được tính bằng:
+In the table above, call count is calculated as:
 
 \[
 N_{\text{batches}} = \left\lceil \frac{N_{\text{records}}}{B} \right\rceil,
 \]
 
-trong đó `B > 0` là số bản ghi tối đa/lô. Công thức chỉ đúng cho **chia lô theo số lượng**, không phải khi lô còn bị giới hạn byte, thời gian hoặc khóa nhóm.
+where `B > 0` is max records per batch. This formula applies strictly to **count-based batching**, not when batches are also constrained by bytes, wait time, or grouping keys.
 
-Không thể kết luận lô 10.000 tốt hơn 1.000 chỉ vì cần ít lần gọi hơn. Một lần gọi lớn có thể vượt giới hạn payload, giữ khóa database lâu, tạo heap spike, làm tăng độ trễ bản ghi đầu lô hoặc khiến một lần retry phải xử lý lại gần như toàn bộ 10.000 bản ghi.
+You cannot conclude a 10,000-row batch beats 1,000 merely because it makes fewer calls. A huge call can exceed payload limits, hold database locks too long, trigger heap spikes, delay early records in the batch, or force a retry to reprocess nearly 10,000 records on error.
 
-### 2.1. Ba mục tiêu hay xung đột
+### 2.1. Three Competing Objectives
 
-- **Thông lượng (*throughput*):** số bản ghi xử lý thành công mỗi giây.
-- **Độ trễ (*latency*):** thời gian từ lúc bản ghi đến đến khi được xử lý/ghi bền vững.
-- **Chi phí tài nguyên và phục hồi:** RAM, CPU, I/O, transaction, số phần tử phải retry và phạm vi lỗi.
+- **Throughput:** records successfully processed per second.
+- **Latency:** time from record arrival until durable processing/commit.
+- **Resource & recovery cost:** RAM, CPU, I/O, transactions, retry blast radius, and failure scope.
 
-Tăng batch size thường làm **giảm overhead cố định trên mỗi bản ghi**, nhưng không đảm bảo latency tốt hơn; đặc biệt đối với dữ liệu thưa, bản ghi có thể phải đợi đủ lô. Phải xác định ưu tiên của workload: nhập dữ liệu lịch sử có thể ưu tiên throughput, còn cập nhật giá theo sự kiện có thể ưu tiên latency.
+Increasing batch size generally **amortizes fixed per-batch overhead**, yet does not guarantee lower latency; especially on sparse streams, early records wait longer to fill the batch. Identify workload priorities: historical backfills may prioritize throughput, while event-driven price updates may prioritize latency.
 
-## 3. Các cách định nghĩa ranh giới lô
+## 3. Ways to Define Batch Boundaries
 
-### 3.1. Theo số bản ghi (*count-based batching*)
+### 3.1. Count-Based Batching
 
-Một lô nhận tối đa `maxRecords` phần tử. Đây là cách dễ viết nhất khi dữ liệu đồng đều về kích thước và chi phí xử lý.
+A batch accepts up to `maxRecords` elements. This is simplest when records are uniform in size and processing cost.
 
 ~~~text
 B = 4
@@ -74,62 +74,62 @@ Batches:
   #3:  i j
 ~~~
 
-Điểm yếu: 100 bản ghi JSON nhỏ có thể chỉ vài KB, trong khi 100 bản ghi chứa mảng hoặc chuỗi lớn có thể nhiều MB. Chỉ giới hạn số lượng **không đủ bảo đảm giới hạn byte**.
+Weakness: 100 tiny JSON records might be a few KB, while 100 records with large arrays or text fields can be many MB. Bounding count alone **does not guarantee byte limits**.
 
-### 3.2. Theo số byte (*byte-based batching*)
+### 3.2. Byte-Based Batching
 
-Chỉ gom tới khi tổng kích thước ước lượng/serialized bytes đạt `maxBytes`. Cách này hữu ích khi API, broker hoặc network có giới hạn kích thước request.
+Accumulate only until estimated or serialized bytes reach `maxBytes`. Useful when APIs, brokers, or networks impose request size caps.
 
-Cần phân biệt:
+Distinguish carefully among:
 
-- Kích thước **payload đã serialize** trên wire.
-- Kích thước **object trong heap Java**, gồm header, tham chiếu, String, map và overhead của cấu trúc.
-- Kích thước **sau nén**, thường không thể suy từ dữ liệu chưa nén bằng một hằng số cố định.
-- Kích thước **request thực tế**, gồm header, metadata, framing và batch envelope.
+- **Serialized wire payload** size.
+- **Java heap object** size, including headers, references, Strings, maps, and structural overhead.
+- **Compressed size**, which rarely converts from uncompressed size via a fixed constant.
+- **Actual request size**, including headers, metadata, framing, and batch envelopes.
 
-Nếu hợp đồng sink giới hạn **kích thước request sau serialize**, kiểm tra ước lượng byte trong RAM chưa đủ; cần chừa overhead hoặc đo trực tiếp kích thước request trước khi gửi. Với các bản ghi quá lớn để nằm trong một lô, phải có đường xử lý **oversized record** rõ ràng; không tạo một lô vượt giới hạn chỉ để cố gắng gửi.
+If a sink contract caps **serialized request size**, checking rough RAM byte estimates is not enough; leave envelope headroom or measure serialized request size directly before sending. Oversized records that exceed a single-batch limit must have an explicit **oversized record** path; never emit an over-limit batch just to push it through.
 
-### 3.3. Theo thời gian chờ (*time-based batching*)
+### 3.3. Time-Based Batching
 
-Phát lô khi đạt `maxWait` kể từ mốc hợp đồng (ví dụ lúc phần tử đầu tiên vào buffer), ngay cả khi chưa đủ `maxRecords`. Mục tiêu là giới hạn thời gian giữ bản ghi trong hàng chờ.
+Flush the batch once `maxWait` elapses from a contractual start point (e.g., when the first item enters the buffer), even if `maxRecords` is not reached. This bounds buffer dwell time.
 
 ~~~text
-Flush nếu:
-  số bản ghi >= maxRecords
-  HOẶC số bytes >= maxBytes
-  HOẶC thời gian chờ >= maxWait
+Flush if:
+  record count >= maxRecords
+  OR bytes >= maxBytes
+  OR wait time >= maxWait
 ~~~
 
-Một hệ thống streaming thường cần **kết hợp cả ba**. Phải định nghĩa rõ time trigger, độ chính xác của timer, điều kiện empty batch và xử lý bản ghi đến sát deadline.
+Streaming systems usually **combine all three**. Clearly specify timer triggers, timer precision, empty-batch suppression, and records arriving right at the deadline.
 
-### 3.4. Theo khóa hoặc ranh giới nghiệp vụ
+### 3.4. Key or Business Transaction Boundaries
 
-Một số sink đòi lô chứa các bản ghi cùng partition/customer hoặc cùng transaction. Khi đó giới hạn còn phụ thuộc **khóa phân nhóm** hay **ranh giới giao dịch**. Nhưng không vì muốn “giữ mọi bản ghi của một khách hàng trong một lô” mà tạo buffer vô hạn cho hot key.
+Some sinks require batches containing records from the same partition/customer or transaction. Batch limits then also depend on **grouping keys** or **transaction boundaries**. Never create an unbounded buffer for a hot key just to "keep every record for one customer in one batch."
 
-Nếu phép toán phải nhìn toàn bộ nhóm, có thể dùng external aggregation, state store, partial aggregates hoặc chiến lược chia nhóm có thể hợp nhất, thay vì coi một batch vô hạn là giải pháp.
+If an operator must see an entire group, use external aggregation, state stores, partial aggregates, or mergeable grouping rather than an unbounded batch.
 
-### 3.5. Batching khác event-time window
+### 3.5. Batching Is Different from Event-Time Windows
 
-**Batch** là đơn vị thực thi/ghi, còn **window** là tập dữ liệu theo ngữ nghĩa thời gian.
+A **batch** is an execution/write unit, whereas a **window** is a semantic time-based dataset slice.
 
-Ví dụ cửa sổ event time `[10:00,10:05)` có thể nhận hàng triệu sự kiện và phải xử lý qua nhiều batch. Ngược lại, một micro-batch lấy dữ liệu mỗi 1 giây có thể chứa event từ nhiều event-time window vì dữ liệu đến muộn.
+For example, an event-time window `[10:00,10:05)` may receive millions of events spanning many execution batches. Conversely, a 1-second micro-batch may hold events belonging to multiple event-time windows due to late arrivals.
 
-Đừng dùng thời điểm flush một batch để tự suy ra bản ghi thuộc ngày/cửa sổ nghiệp vụ nào. Việc gán cửa sổ phải theo `eventTime`, timezone, watermark và chính sách late event được công bố.
+Never infer a record's business date or window from when its batch flushes. Window assignment must follow `eventTime`, timezone, watermarks, and published late-event rules.
 
-## 4. Ước lượng ngân sách bộ nhớ
+## 4. Estimating Memory Budgets
 
-Để quyết định batch size, trước hết phải biết chương trình có bao nhiêu buffer có thể tồn tại **đồng thời**.
+Before picking a batch size, determine how many buffers can exist **simultaneously**.
 
-Gọi:
+Let:
 
-- `M_budget`: ngân sách bộ nhớ tổng được cấp **cho phần xử lý đang xét**, nhỏ hơn giới hạn bộ nhớ của toàn tiến trình/JVM; từ ngân sách này phải trừ phần nền và phần tạm thời trước khi phân bổ cho các batch buffer.
-- `M_fixed`: chi phí nền của tiến trình, state store, cache, kết nối, index, GC headroom và dữ liệu khác.
-- `P`: số lô đang xử lý đồng thời.
-- `Q`: số lô tối đa đang xếp hàng chờ.
-- `s`: bytes bộ nhớ dự phòng trên một bản ghi, gồm object và cấu trúc buffer.
-- `B`: số bản ghi tối đa mỗi lô.
+- `M_budget`: total memory budget allocated **to the stage under consideration**, smaller than overall process/JVM memory; fixed baseline and temporary needs must be subtracted before sizing batch buffers.
+- `M_fixed`: baseline process overhead, state stores, caches, connections, indexes, GC headroom, and other data.
+- `P`: number of batches currently executing in parallel.
+- `Q`: maximum number of queued batches waiting.
+- `s`: reserved RAM bytes per record, including objects and buffer structures.
+- `B`: maximum records per batch.
 
-Một xấp xỉ thô để thiết kế:
+A rough design approximation:
 
 \[
 M_{\text{peak}}
@@ -137,7 +137,7 @@ M_{\text{peak}}
 + M_{\text{temporary}}.
 \]
 
-Với `M_available = M_budget - M_fixed - M_temporary`, ta cần điều kiện bảo thủ:
+With `M_available = M_budget - M_fixed - M_temporary`, a conservative constraint is:
 
 \[
 B \le \left\lfloor
@@ -145,24 +145,24 @@ B \le \left\lfloor
 \right\rfloor.
 \]
 
-Công thức **không phải dự đoán chính xác heap Java**: object graph có sharing, GC generations, serialization, thread stack và state khác nhau. Nó là phương tiện kiểm tra xem thiết kế có nguy cơ vượt ngân sách ngay từ đầu hay không.
+This formula **is not an exact Java heap predictor**: object graphs involve sharing, GC generations, serialization, thread stacks, and other state. It acts as a sanity check to detect designs that exceed budgets upfront.
 
-### 4.1. Ví dụ tính
+### 4.1. Calculation Example
 
-Giả sử dành tối đa **256 MiB** cho bộ đệm sau khi đã trừ nền, tạm thời và headroom. Có `P=4` lô đang chạy và `Q=4` lô chờ, mỗi bản ghi được dự phòng **8 KiB** trong RAM.
+Suppose at most **256 MiB** is available for buffers after fixed costs, temporaries, and headroom. There are `P=4` active batches and `Q=4` queued batches, budgeting **8 KiB** RAM per record:
 
 \[
 B_{\max} \le \frac{256\times 1024\ \text{KiB}}{8\times 8\ \text{KiB}}
 =4096\ \text{records}.
 \]
 
-Đây là **cận trên xấp xỉ** từ giả định, không phải kích thước được khuyến nghị mặc định. Có thể bắt đầu benchmark ở 256, 512, 1.024, 2.048 và quan sát heap, GC, p95 latency và retry trước khi tăng.
+This is an **approximate upper bound** under those assumptions, not a recommended default size. Start benchmarking around 256, 512, 1,024, and 2,048 while watching heap, GC, p95 latency, and retries before increasing further.
 
-Nếu bản ghi có kích thước đuôi dài, không dùng **trung bình** duy nhất. Cần xem phân phối p95/p99, giới hạn kích thước từng bản ghi, thử worst-case, hoặc kết hợp **maxRecords + maxBytes** để tránh một payload khổng lồ phá vỡ ngân sách.
+If record sizes have a long tail, never use only the **mean**. Inspect p95/p99 distributions, cap individual record sizes, test worst-case payloads, or combine **maxRecords + maxBytes** so one giant payload cannot blow the budget.
 
-### 4.2. Giới hạn số lượng lô đang chờ
+### 4.2. Bounding Queued Batches
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~java
 for (List<Row> batch : batches) {
@@ -170,66 +170,66 @@ for (List<Row> batch : batches) {
 }
 ~~~
 
-Nếu `executor` nhận task không giới hạn hoặc queue không bounded, tốc độ đọc nguồn cao hơn tốc độ ghi sink sẽ khiến queue giữ ngày càng nhiều batch. Dù **mỗi batch có kích thước nhỏ**, tổng bộ nhớ vẫn tăng không giới hạn.
+If `executor` accepts tasks into an unbounded queue, a reader faster than the sink causes queued batches to pile up. Even when **each batch is small**, total memory grows without bound.
 
-Cần giới hạn **concurrency và queue capacity**, chẳng hạn `ThreadPoolExecutor` với queue bounded cùng chính sách khi đầy, hoặc `Semaphore` giới hạn số task inflight. Khi chạm hạn mức, giảm tốc/pause upstream theo **backpressure** thay vì thêm buffer vô hạn.
+Cap **concurrency and queue capacity**, e.g., a bounded-queue `ThreadPoolExecutor` with a rejection policy, or a `Semaphore` capping in-flight tasks. Upon reaching capacity, slow or pause upstream via **backpressure** instead of buffering endlessly.
 
-### 4.3. Ngân sách ngoài heap
+### 4.3. Off-Heap Budgets
 
-Đối với một số JDBC driver, network client, thư viện nén hoặc hệ thống streaming, dữ liệu còn tiêu thụ native/direct memory, socket buffers, file cache và bộ nhớ của tiến trình bên ngoài. Dùng `-Xmx` để xác định heap không đủ để suy ra tổng RSS của tiến trình. Cần theo dõi **heap, GC, direct/native memory, RSS và dung lượng state store** theo kiến trúc thực.
+Certain JDBC drivers, network clients, compression libraries, or streaming engines also consume native/direct memory, socket buffers, file caches, and external process memory. Setting `-Xmx` for the Java heap is insufficient to bound total process RSS. Monitor **heap, GC, direct/native memory, RSS, and state store usage** for your actual architecture.
 
-## 5. Chi phí thời gian: vì sao kích thước lô tối ưu không phải lớn nhất?
+## 5. Time Cost: Why Optimal Batch Size Is Not Maximum Size
 
-Một mô hình đơn giản:
+A simple model:
 
 \[
 T(B) \approx T_0 + B\times t_r,
 \]
 
-trong đó:
+where:
 
-- `T_0`: overhead cố định cho một batch, ví dụ network round-trip hoặc setup transaction.
-- `t_r`: thời gian xử lý trung bình mỗi record.
-- `B`: số record trong batch.
+- `T_0`: fixed overhead per batch, e.g., network round-trip or transaction setup.
+- `t_r`: average processing time per record.
+- `B`: records in the batch.
 
-Thông lượng trên một worker nếu xử lý tuần tự và không có giới hạn khác là:
+Single-worker sequential throughput without other bottlenecks is:
 
 \[
 Throughput(B) \approx
 \frac{B}{T_0 + B\times t_r}.
 \]
 
-Khi tăng B, overhead `T_0/B` trên mỗi record giảm. Nhưng mô hình bỏ qua khóa database, tail latency, contention, nén, CPU spike, memory pressure, lỗi và throttling. Trong thực tế throughput có thể **đạt đỉnh rồi giảm** khi B quá lớn.
+Increasing B shrinks per-record fixed overhead `T_0/B`. Yet the model ignores database locks, tail latency, contention, compression, CPU spikes, memory pressure, errors, and throttling. In practice, throughput often **peaks and then drops** when B becomes too large.
 
-### 5.1. Latency có phần thời gian chờ lấp đầy lô
+### 5.1. Latency Includes Batch Fill Time
 
-Nếu nguồn đến đều với tốc độ `r` bản ghi/giây, thời gian lấp đầy một batch khoảng:
+If events arrive steadily at `r` records/sec, fill time for a batch is roughly:
 
 \[
 T_{\text{fill}}\approx \frac{B}{r},
 \]
 
-theo xấp xỉ thô. Một bản ghi đến sớm trong lô phải chờ các bản ghi đến sau; vì vậy độ trễ end-to-end gồm:
+as a rough estimate. Earlier records wait for later records; thus end-to-end latency includes:
 
 \[
 Latency \approx WaitInBuffer + ProcessingTime + SinkAckTime.
 \]
 
-Với nguồn thưa, batch 1.000 có thể mất lâu mới đủ. `maxWait` giúp phát lô chưa đủ phần tử, nhưng timer không loại bỏ thời gian xử lý và queue backlog phía sau. Cần đo p95/p99 theo **bản ghi**, không chỉ thời gian của một batch.
+On sparse streams, a 1,000-record batch can take a long time to fill. `maxWait` flushes partial batches, yet timers do not eliminate processing time or downstream queue backlogs. Measure p95/p99 per **record**, not just per batch.
 
-### 5.2. Retry làm thay đổi bài toán tối ưu
+### 5.2. Retries Change the Optimization Trade-Off
 
-Nếu sink thất bại ở cuối một batch 10.000 bản ghi và API chỉ cho phép retry **cả batch**, chi phí reprocess có thể lớn hơn lô 500. Nếu sink hỗ trợ nhận diện lỗi theo từng item, có thể retry subset — nhưng phải biết **mục nào đã commit** để không nhân đôi.
+If a sink fails near the end of a 10,000-record batch and the API only allows retrying **the whole batch**, reprocessing costs far more than with 500-record batches. If the sink reports per-item status, you can retry only the failed subset—provided you know **which items committed** so none duplicate.
 
-Một batch lớn làm tăng *failure blast radius* nếu ranh giới commit nằm ở batch. Lựa chọn phải cân bằng throughput với **retry cost, rollback cost, lock time và recovery time objective (RTO)**.
+Large batches widen the *failure blast radius* when commit boundaries align with batches. Balance throughput against **retry cost, rollback cost, lock duration, and recovery time objective (RTO)**.
 
-### 5.3. Điều kiện về SLA
+### 5.3. SLA Constraints
 
-Giả sử SLA yêu cầu phần lớn bản ghi được xác nhận trong vòng 200 ms. Nếu riêng việc đợi đủ batch đã có thể kéo dài 500 ms, kích thước batch không đáp ứng mục tiêu, dù throughput trung bình rất cao. Khi đó cần batch nhỏ hơn, timer flush ngắn hơn hoặc giảm số batch đang queue, thay vì chỉ tăng concurrency.
+Suppose an SLA requires most records to be confirmed within 200 ms. If merely waiting to fill a batch can take 500 ms, that batch size violates the goal despite high average throughput. Use smaller batches, shorter flush timers, or fewer queued batches rather than blindly adding concurrency.
 
-## 6. Java 17: chia lô theo số bản ghi mà không giữ toàn bộ nguồn
+## 6. Java 17: Count-Based Batching Without Retaining the Whole Source
 
-Ví dụ dưới đây dùng `Iterable<T>` và `Iterator<T>`, không cần tạo một `List` khổng lồ từ tệp hoặc kết quả truy vấn. Mỗi lô được chuyển tới một `BatchSink` đồng bộ. Nếu sink ném lỗi, phương thức dừng và **không tự xác nhận tiến độ nguồn**.
+The example below consumes `Iterable<T>` and `Iterator<T>`, avoiding creating a giant `List` from a file or query result. Each batch goes synchronously to a `BatchSink`. If the sink throws, the method halts and **does not advance source progress**.
 
 ~~~java
 import java.util.ArrayList;
@@ -260,15 +260,15 @@ public class FixedSizeBatchExample {
         long batchNumber = 0L;
 
         for (T row : source) {
-            // Chính sách minh họa: bản ghi null không được phép.
+            // Illustrative policy: null records are disallowed.
             Objects.requireNonNull(row, "source row");
             buffer.add(row);
 
             if (buffer.size() == maxRecords) {
                 batchNumber = Math.addExact(batchNumber, 1L);
-                // Bản snapshot không đổi; sink không nhận mutable buffer.
+                // Immutable snapshot; sink never receives the mutable buffer.
                 sink.accept(batchNumber, List.copyOf(buffer));
-                // Chỉ giải phóng buffer sau khi sink trả về thành công.
+                // Clear buffer only after sink returns successfully.
                 buffer.clear();
             }
         }
@@ -295,39 +295,39 @@ public class FixedSizeBatchExample {
 }
 ~~~
 
-### 6.1. Những đặc điểm đúng của ví dụ
+### 6.1. Sound Properties of the Example
 
-- **Không giữ toàn bộ nguồn ở bộ đệm của thuật toán:** buffer tối đa `maxRecords`; dù ví dụ `main` tạo `List` nhỏ, `processBatches` có thể nhận `Iterable` từ nguồn đọc tuần tự.
-- **Không bỏ phần đuôi:** sau vòng lặp, lô còn lại được flush.
-- **Không tạo lô rỗng:** với input rỗng, sink không được gọi.
-- **Kiểm tra giới hạn:** `maxRecords <= 0` bị từ chối ngay.
-- **Không chia sẻ buffer mutable với sink:** `List.copyOf(buffer)` tạo snapshot chỉ đọc, phù hợp với nội dung phần tử được giả định không bị thay đổi sau đó.
-- **Bảo toàn thứ tự duyệt của nguồn:** nếu `Iterable` có thứ tự xác định, các lô giữ thứ tự tương ứng; không suy ra thứ tự nghiệp vụ nếu nguồn vốn unordered.
-- **Dừng khi sink lỗi:** không có khối `catch` lặng lẽ bỏ qua lô thất bại.
+- **Does not retain the whole source in algorithm buffers:** buffer holds at most `maxRecords`; even though `main` constructs a small `List`, `processBatches` accepts any sequential `Iterable`.
+- **Never drops the tail:** after the loop, any remaining items are flushed.
+- **Emits no empty batches:** on empty input, sink is never called.
+- **Validates bounds:** `maxRecords <= 0` fails immediately.
+- **Does not expose mutable buffers to the sink:** `List.copyOf(buffer)` creates a read-only snapshot, assuming element contents themselves are not mutated afterward.
+- **Preserves source iteration order:** if the `Iterable` has deterministic order, batches preserve it; never infer business order if the source is unordered.
+- **Stops on sink failure:** no `catch` block silently swallows a failed batch.
 
-### 6.2. Những giới hạn cần bổ sung ở production
+### 6.2. Production Additions Needed
 
-Ví dụ chỉ kiểm soát **số lượng**, không kiểm soát byte hoặc thời gian. Nó cũng không tự tạo transaction và không có offset/checkpoint.
+The example bounds **count only**, not bytes or wait time. It also provides no transactions or offsets/checkpoints.
 
-`batchNumber` theo thứ tự trong **một lần duyệt** không phải khóa idempotency ổn định nếu đọc lại đầu vào theo thứ tự khác hoặc có bản ghi mới chen vào. Với source có phân vùng, nên dùng `sourceSnapshotId`, `partitionId`, `startOffset/endOffset` hoặc các `eventId` có thẩm quyền để xác định phạm vi lô và chống ghi lại.
+A sequential `batchNumber` within **one scan** is not a stable idempotency key if inputs are re-read in a different order or new records are inserted. For partitioned sources, use `sourceSnapshotId`, `partitionId`, `startOffset/endOffset`, or authoritative `eventId` values to define batch scope and prevent duplicate writes.
 
-Một `BatchSink` có thể đã ghi một phần rồi ném lỗi; vì vậy “sink ném exception” không chứng minh rằng không có dữ liệu nào đã commit. Cần **transaction**, idempotent item keys hoặc giao thức phân biệt phần đã commit trước khi retry.
+A `BatchSink` may write part of a batch before throwing; thus "sink threw an exception" does not prove zero rows committed. Use **transactions**, idempotent item keys, or reconciliation protocols to identify committed items before retrying.
 
-### 6.3. Vì sao không dùng subList để giả định đã tiết kiệm bộ nhớ?
+### 6.3. Why Not Use subList and Assume Memory Savings?
 
 ~~~java
 List<Row> batch = allRows.subList(from, to);
 ~~~
 
-`subList` thường là **view của danh sách gốc**, không phải bản sao độc lập. Nếu `allRows` chứa hàng triệu bản ghi, việc giữ các subList không giúp giải phóng danh sách gốc; thay đổi danh sách gốc còn có thể làm view lỗi hoặc thay đổi dữ liệu bất ngờ.
+`subList` is normally a **view over the original list**, not an independent copy. If `allRows` holds millions of records, keeping `subList` views prevents garbage-collecting the backing list; mutating the backing list can also break views or alter elements unexpectedly.
 
-Nếu source đã là `List` cần chia để xử lý tại chỗ, `subList` có thể hữu ích trong phạm vi sống ngắn và không sửa list gốc. Nếu muốn lô độc lập, dùng `List.copyOf(allRows.subList(from,to))` và bảo đảm source được giải phóng khi không dùng nữa. Với đầu vào rất lớn, tốt hơn là **đọc từng phần từ đầu** như ví dụ trước.
+If you already hold a `List` to slice in place, `subList` can work for short-lived processing without mutating the backing list. To obtain independent batches, use `List.copyOf(allRows.subList(from,to))` and release the source list once done. For huge inputs, **stream incrementally from the start** as in the previous example.
 
-## 7. Java 17: giới hạn đồng thời số record và byte
+## 7. Java 17: Bounding Both Record Count and Bytes
 
-Với record có kích thước thay đổi mạnh, nên áp dụng **ít nhất hai ngưỡng**: số record tối đa và số byte tối đa. Bản ghi có kích thước vượt `maxBytes` phải bị từ chối hoặc đưa qua đường riêng; không được phát lô quá giới hạn.
+When record sizes vary widely, enforce **at least two thresholds**: max records and max bytes. Records exceeding `maxBytes` alone must be rejected or routed separately; never emit an over-limit batch.
 
-Ví dụ sau sử dụng kích thước **payload UTF-8 của một trường dữ liệu** để minh họa. Trong sản xuất phải tính/đo **toàn bộ request đã serialize và overhead** theo contract của sink.
+The example below measures **UTF-8 payload bytes of one field** for illustration. Production systems must compute/measure **total serialized request bytes plus envelope overhead** per the sink contract.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -398,7 +398,7 @@ public class SizeBoundedBatchExample {
         sendBounded(
             events,
             3,   // maxRecords
-            6L,  // maxBytes, chỉ tính bytes của body trong ví dụ
+            6L,  // maxBytes, counting body bytes only in this demo
             p -> p.body().getBytes(StandardCharsets.UTF_8).length,
             batch -> System.out.println(
                 batch.stream().map(Payload::id).toList()
@@ -412,28 +412,28 @@ public class SizeBoundedBatchExample {
 }
 ~~~
 
-### 7.1. Tại sao kiểm tra `rowBytes > maxBytes - bytes`?
+### 7.1. Why Check `rowBytes > maxBytes - bytes`?
 
-Trong khi `bytes` được giữ từ 0 đến `maxBytes`, biểu thức trừ tránh làm phép cộng `bytes + rowBytes` tràn `long` trong điều kiện kiểm tra. Khi đã có chỗ trong lô, `Math.addExact` là hàng rào phụ để phát hiện bất nhất số học.
+Since `bytes` stays between 0 and `maxBytes`, subtracting avoids overflowing `long` during `bytes + rowBytes` in the guard check. Once room is confirmed, `Math.addExact` acts as a secondary check for arithmetic consistency.
 
-Nếu record có `rowBytes == 0`, giới hạn count vẫn ngăn batch giữ vô hạn các record không chứa payload. Nhưng đây chỉ là ước lượng payload: **0 byte payload không đồng nghĩa 0 byte RAM** vì object và metadata vẫn có overhead.
+If records have `rowBytes == 0`, the count cap still prevents accumulating infinite empty-payload records. Remember this only estimates payload size: **0 payload bytes does not mean 0 RAM bytes** because objects and metadata still carry overhead.
 
-### 7.2. Tại sao không lặng lẽ gửi oversized record?
+### 7.2. Why Not Silently Push Oversized Records Through?
 
-Nếu một record 12 MiB nhưng sink chỉ cho request 8 MiB, tăng buffer hoặc thêm concurrency không giải quyết lỗi. Các lựa chọn cần công bố:
+If a 12 MiB record hits a sink capped at 8 MiB per request, enlarging buffers or adding concurrency will not fix the failure. Explicit options:
 
-- **Reject/quarantine:** ghi nguồn, reason code `RECORD_TOO_LARGE`, kích thước và schema version.
-- **Externalize:** đưa payload lớn vào object storage, chỉ gửi tham chiếu nếu hợp đồng sink hỗ trợ.
-- **Split record:** chỉ khi định dạng và nghiệp vụ thực sự hỗ trợ chia một record thành nhiều phần và lắp lại chính xác.
-- **Thay đổi giới hạn sink:** cần đánh giá giới hạn chính thức, hạ tầng và quyền thay đổi.
+- **Reject/quarantine:** log source, reason code `RECORD_TOO_LARGE`, size, and schema version.
+- **Externalize:** write large payloads to object storage and pass references if the sink contract allows.
+- **Split record:** only if the format and business contract genuinely support splitting and reassembling accurately.
+- **Raise sink limits:** requires evaluating official limits, infrastructure, and authorization.
 
-Không tùy ý cắt chuỗi UTF-8 tại byte bất kỳ hoặc làm mất field để ép một sự kiện hợp lệ vào batch.
+Never arbitrarily truncate UTF-8 strings mid-byte or drop fields just to squeeze a valid event into a batch.
 
-## 8. Chia lô và Java Stream API
+## 8. Batching and the Java Stream API
 
-Java `Stream` cung cấp `map`, `filter`, `flatMap`, `collect`, `reduce`, `groupingBy` và nhiều thao tác khác. Nhưng **Stream API không tự bảo đảm batching có giới hạn tài nguyên**, nhất là khi dùng collector giữ toàn bộ dữ liệu.
+Java `Stream` provides `map`, `filter`, `flatMap`, `collect`, `reduce`, `groupingBy`, and more. However, **the Stream API does not automatically provide resource-bounded batching**, especially with collectors that retain everything.
 
-### 8.1. Collector có thể giữ tất cả record
+### 8.1. Collectors Can Retain All Records
 
 ~~~java
 List<Payment> all = payments.stream()
@@ -441,7 +441,7 @@ List<Payment> all = payments.stream()
     .toList();
 ~~~
 
-Nếu `payments` là nguồn rất lớn, `toList()` giữ mọi kết quả trong RAM. Tương tự:
+If `payments` is huge, `toList()` holds every result in RAM. Likewise:
 
 ~~~java
 Map<String, List<Payment>> byCustomer =
@@ -450,11 +450,11 @@ Map<String, List<Payment>> byCustomer =
     );
 ~~~
 
-`groupingBy` mặc định tạo danh sách từng nhóm, và tổng bộ nhớ có thể tăng theo **N record**. Trong khi đó, nếu chỉ cần sum/count theo khách hàng, downstream `reducing`, `counting` hoặc `toMap(..., merge)` có thể chỉ cần state theo **K khóa**, nhưng vẫn cần xử lý K rất lớn.
+Default `groupingBy` builds a list per group, scaling memory with **N records**. When only per-customer sums/counts are needed, downstream `reducing`, `counting`, or `toMap(..., merge)` reduces state to **K keys**, though huge K still needs handling.
 
-### 8.2. Stream không thay thế cursor và checkpoint
+### 8.2. Streams Do Not Replace Cursors and Checkpoints
 
-Một `Stream` thường được tiêu thụ một lần; nó không tự có giao thức resume sau crash, offset broker hay transaction sink. Có thể dùng các thao tác Stream **bên trong mỗi batch**:
+A `Stream` is generally consumed once; it has no built-in crash resume, broker offsets, or sink transactions. You can use Stream operations **inside each batch**:
 
 ~~~java
 for (List<Payment> batch : batches) {
@@ -467,27 +467,27 @@ for (List<Payment> batch : batches) {
 }
 ~~~
 
-Đoạn trên chỉ minh họa phương pháp (giả định `batches`, `Payment`, `normalize`, `valid`, `writeBatch` đã định nghĩa). Nếu nhóm chứa bản ghi cùng key trải qua nhiều batch, aggregate theo từng batch sẽ tạo **partial aggregate** và phải merge chính xác ở bước tiếp theo; không được xem mỗi batch là một nhóm hoàn chỉnh.
+This snippet illustrates the pattern (assuming `batches`, `Payment`, `normalize`, `valid`, and `writeBatch` are defined). If a group's records span multiple batches, per-batch aggregation emits **partial aggregates** that must be merged downstream; never treat each batch as a complete group.
 
-### 8.3. Parallel Stream và an toàn trạng thái
+### 8.3. Parallel Streams and State Safety
 
-`parallelStream()` có thể thay đổi lịch thực thi và thứ tự xử lý side effects. Không nên sử dụng `parallelStream().forEach(batch -> writeBatch(batch))` khi sink cần thứ tự, idempotency và checkpoint theo nguồn mà không có giao thức riêng. Nếu cần song song, nên định nghĩa rõ:
+`parallelStream()` alters execution schedules and side-effect ordering. Avoid `parallelStream().forEach(batch -> writeBatch(batch))` when the sink requires ordering, idempotency, or source checkpoints without a dedicated protocol. If parallelism is needed, define clearly:
 
-- Tác vụ nào độc lập theo key/partition.
-- Concurrency và queue bounded.
-- Cách giữ thứ tự sự kiện **trong cùng key**.
-- Cách hợp nhất kết quả partial và xử lý error.
-- Cách commit progress sau khi task liên quan thực sự hoàn tất.
+- Which work is independent by key/partition.
+- Bounded concurrency and bounded queues.
+- How per-key ordering is preserved **within each key**.
+- How partial results merge and errors are handled.
+- How progress commits only after related tasks truly finish.
 
-Một `ConcurrentHashMap` giải quyết một số race condition **trong cùng JVM**, nhưng không tạo exactly-once end-to-end giữa nhiều node và nhiều sink.
+`ConcurrentHashMap` prevents certain races **within a single JVM**, yet does not deliver end-to-end exactly-once across nodes and sinks.
 
-## 9. Chọn batch size cho JDBC và database
+## 9. Choosing Batch Sizes for JDBC and Databases
 
-Database là một nơi batching đem lại lợi ích rõ nhờ giảm số lần round-trip và có thể tận dụng prepared statement. Nhưng cần tách **fetch size** khi đọc và **write batch size** khi ghi.
+Databases gain clear benefits from batching via fewer round-trips and prepared statement reuse. Separate **fetch size** when reading from **write batch size** when writing.
 
-### 9.1. Khi đọc JDBC
+### 9.1. JDBC Reading
 
-`Statement.setFetchSize(n)` là một **gợi ý** cho JDBC driver về số hàng lấy mỗi lượt. Hành vi thực tế phụ thuộc driver, chế độ cursor, autocommit, database và cấu hình kết nối.
+`Statement.setFetchSize(n)` is a **hint** to the JDBC driver for how many rows to fetch per trip. Actual behavior depends on the driver, cursor mode, autocommit, database, and connection settings.
 
 ~~~java
 try (PreparedStatement st = connection.prepareStatement(
@@ -499,19 +499,19 @@ try (PreparedStatement st = connection.prepareStatement(
         while (rs.next()) {
             long id = rs.getLong("id");
             BigDecimal amount = rs.getBigDecimal("amount");
-            // Xử lý theo luồng hoặc đưa vào batch có giới hạn.
+            // Stream-process or enqueue into a bounded batch.
         }
     }
 }
 ~~~
 
-Đây là đoạn minh họa giả định `connection`, `lastSeenId` và các import JDBC đã có. `setFetchSize(500)` **không đảm bảo** driver chỉ giữ 500 hàng trong RAM. Cần xác minh thông số của driver thật và đo heap khi truy vấn lớn.
+This illustrative snippet assumes `connection`, `lastSeenId`, and JDBC imports exist. `setFetchSize(500)` **does not guarantee** the driver holds only 500 rows in RAM. Verify real driver behavior and monitor heap on large queries.
 
-`ORDER BY id` có thể tạo thứ tự xác định nếu `id` là khóa duy nhất ổn định. Với bảng đang thay đổi, cần snapshot hoặc keyset pagination có ranh giới thích hợp để tránh bỏ sót/đọc trùng. Chỉ lưu `lastSeenId` không phát hiện các INSERT/UPDATE/DELETE ở ID cũ, nên không thay thế CDC.
+`ORDER BY id` yields deterministic ordering if `id` is a stable unique key. Against mutating tables, use snapshots or bounded keyset pagination to avoid skipping or duplicating rows. Tracking only `lastSeenId` misses INSERT/UPDATE/DELETE on older IDs and cannot replace CDC.
 
-### 9.2. Khi ghi JDBC bằng batch
+### 9.2. JDBC Batch Writing
 
-Mẫu ghi cơ bản sau sử dụng transaction do caller quản lý:
+A basic write pattern using caller-managed transactions:
 
 ~~~java
 import java.math.BigDecimal;
@@ -543,16 +543,16 @@ static void insertBatch(Connection connection,
 }
 ~~~
 
-**Đây không phải giao thức hoàn chỉnh tự commit/retry.** Nếu caller cần atomicity cho cả lô trong một database, phải cấu hình `autoCommit=false`, commit khi thành công và rollback khi thất bại, đồng thời biết trạng thái của transaction. `executeBatch()` có thể báo **partial update counts** khi lỗi tùy driver; cần kiểm tra tài liệu JDBC và ranh giới transaction thật, không mặc định thất bại là “không hàng nào được ghi”.
+**This is not a complete auto-committing/retrying protocol.** If the caller needs batch atomicity in a database, set `autoCommit=false`, commit on success, rollback on failure, and inspect transaction state. `executeBatch()` can report **partial update counts** upon failure depending on the driver; check JDBC docs and real transaction boundaries rather than assuming failure means "zero rows written."
 
-Ví dụ transaction minh họa:
+Illustrative transaction wrapper:
 
 ~~~java
 boolean previous = connection.getAutoCommit();
 try {
     connection.setAutoCommit(false);
     insertBatch(connection, batch);
-    // Có thể ghi checkpoint/outbox trong cùng transaction DB.
+    // Optionally write checkpoint/outbox in the same DB transaction.
     connection.commit();
 } catch (SQLException | RuntimeException ex) {
     connection.rollback();
@@ -562,278 +562,278 @@ try {
 }
 ~~~
 
-Đoạn mã giả định caller **sở hữu transaction và connection**, không có transaction bao ngoài hoặc connection pool đang quản lý giao dịch. Trong production phải cân nhắc lỗi khi `rollback()`/`setAutoCommit()`, transaction timeout, deadlock và việc khôi phục trạng thái kết nối an toàn. Tránh kéo dài transaction qua nhiều lời gọi mạng không liên quan.
+This assumes the caller **owns the transaction and connection**, with no outer managed transaction or pool interference. Production code must also handle exceptions during `rollback()`/`setAutoCommit()`, transaction timeouts, deadlocks, and safe connection state cleanup. Avoid holding transactions open across unrelated network calls.
 
-### 9.3. Tác động của kích thước JDBC batch
+### 9.3. Impact of JDBC Batch Size
 
-Batch quá nhỏ: nhiều round-trip và transaction.
+Too small: excessive round-trips and transaction overhead.
 
-Batch quá lớn: có thể gây transaction log tăng, giữ khóa lâu, tăng chi phí rollback, timeout và memory. Database có thể giới hạn số tham số, kích thước statement/request hoặc tốc độ ghi.
+Too large: bloated transaction logs, prolonged locks, heavy rollback cost, timeouts, and memory spikes. Databases may also cap parameter counts, statement/request sizes, or write rates.
 
-Một bài benchmark hợp lý có thể thử **100, 250, 500, 1.000, 2.000** hàng/lô, nhưng **đây chỉ là các mốc thử nghiệm, không phải chuẩn áp dụng chung**. Phải đo trên cùng database/driver, schema, index, mức concurrency và phân phối kích thước record như production.
+A reasonable benchmark sweep might test **100, 250, 500, 1,000, 2,000** rows/batch, though **these are only sample test points, not universal defaults**. Measure on your exact database/driver, schema, indexes, concurrency, and production record-size distribution.
 
-## 10. Chọn batch size cho API, broker và sink khác
+## 10. Choosing Batch Sizes for APIs, Brokers, and Other Sinks
 
-### 10.1. HTTP/gRPC và các API nhiều phần tử
+### 10.1. HTTP/gRPC and Multi-Item APIs
 
-Nếu đích có endpoint nhận danh sách, batching có thể giảm request overhead. Nhưng phải xem:
+When targets expose bulk endpoints, batching cuts request overhead. Check:
 
-- `maxItemsPerRequest`, `maxRequestBytes`, timeout, rate limit.
-- Semantics trả về: thành công toàn bộ hay kết quả riêng mỗi item.
-- Phân biệt lỗi `429/503` có thể retry với lỗi validation `400` có thể cần cách ly record.
-- Cách xử lý partial success và idempotency keys.
-- Thứ tự xử lý: API có đảm bảo thứ tự thành viên trong batch hay không.
+- `maxItemsPerRequest`, `maxRequestBytes`, timeouts, rate limits.
+- Response semantics: all-or-nothing vs per-item status.
+- Distinguishing retryable `429/503` errors from `400` validation errors needing quarantine.
+- Partial success handling and idempotency keys.
+- Processing order: whether the API guarantees ordering within a batch.
 
-Tăng batch size để giảm số request nhưng tạo request vượt giới hạn là **đi ngược mục tiêu**. Nên có giới hạn byte, count, wait và concurrency, đồng thời điều chỉnh theo phản hồi backpressure.
+Raising batch size to cut request count while triggering over-limit errors is **counterproductive**. Enforce byte, count, wait, and concurrency caps, tuning dynamically to backpressure signals.
 
-### 10.2. Message broker và micro-batching
+### 10.2. Message Brokers and Micro-Batching
 
-Một consumer có thể poll nhiều message rồi xử lý theo batch. Nhưng một message batch có thể chứa **nhiều partition** với tiến độ khác nhau. Cần giữ metadata `topic/partition/offset` của từng record, không sử dụng một số thứ tự batch chung để commit tiến độ cho mọi partition.
+A consumer can poll many messages and process them as a batch. Yet one message batch can span **multiple partitions** with independent progress. Track `topic/partition/offset` metadata per record—never use a single global batch sequence number to commit progress across partitions.
 
-Ví dụ nếu partition 0 đã xử lý offset 101–120 nhưng partition 1 mới xử lý 51–55, tiến độ phải phản ánh các **phạm vi liên tục đã hoàn thành riêng cho từng partition**. Commit offset 120 cho partition 1 là sai dù hai tập message nằm trong cùng micro-batch.
+For example, if partition 0 processed offsets 101–120 while partition 1 processed 51–55, progress must reflect the **contiguous completed ranges per partition**. Committing offset 120 for partition 1 is wrong even if both groups arrived in the same micro-batch.
 
-Micro-batch có thể được kích hoạt bởi số message, số byte hoặc timer, nhưng **event-time window** vẫn được xác định độc lập theo timestamp nghiệp vụ và watermark.
+Micro-batches can trigger by count, bytes, or timers, while **event-time windows** remain governed independently by business timestamps and watermarks.
 
-### 10.3. Object storage và file output
+### 10.3. Object Storage and File Outputs
 
-Ghi một file cho mỗi bản ghi thường tạo quá nhiều file nhỏ; ghi một file khổng lồ có thể tăng thời gian hoàn tất và khó retry. Có thể dùng kích thước file mục tiêu theo byte, phân vùng theo ngày/currency và manifest.
+Writing one file per record creates a tiny-files problem; writing one giant file stretches completion time and complicates retries. Target byte-sized files, partition by date/currency, and use manifests.
 
-Một file output được ghi xong chưa chắc đã có thể công bố: cần kiểm tra checksum, row count, schema, partition và tập file bắt buộc. Có thể ghi các file tạm và chỉ công bố manifest hoặc snapshot version khi toàn bộ batch/job đạt điều kiện.
+Finishing writing an output file does not make it publishable: verify checksums, row counts, schemas, partitions, and required file sets. Write temporary files and publish manifests or snapshot versions only once the entire batch/job passes validation.
 
-## 11. Commit, checkpoint, retry và idempotency theo lô
+## 11. Commits, Checkpoints, Retries, and Batch Idempotency
 
-**Một batch là đơn vị thuận tiện để vận hành, không tự động là transaction nguyên tử.** Muốn chạy lại an toàn, phải phân biệt:
+**A batch is an operational convenience, not automatically an atomic transaction.** For safe reruns, separate:
 
-1. **Đã đọc:** nguồn trả record vào bộ đệm.
-2. **Đã tính:** parse/transform/aggregate xong trong RAM.
-3. **Đã ghi:** sink nhận dữ liệu; chưa chắc đã commit bền vững.
-4. **Đã commit:** đầu ra đủ điều kiện bền vững theo hợp đồng.
-5. **Đã checkpoint:** tiến độ nguồn được lưu, có thể resume đúng ranh giới.
+1. **Read:** source delivers records into buffers.
+2. **Computed:** parsing/transforms/aggregates finished in RAM.
+3. **Written:** sink received data; not necessarily durably committed.
+4. **Committed:** output meets contractual durability.
+5. **Checkpointed:** source progress persisted so resume starts at the exact boundary.
 
-Nếu cập nhật checkpoint ngay sau khi `readBatch()` mà trước khi `writeBatch()` hoàn tất, crash có thể làm mất cả lô. Nếu ghi sink thành công nhưng crash trước checkpoint, source có thể phát lại lô; vì thế sink hoặc bộ xử lý phải hỗ trợ idempotency.
+Advancing checkpoints immediately after `readBatch()` before `writeBatch()` finishes risks losing entire batches on crash. Committing the sink before checkpointing risks replaying the batch on restart; thus the sink or processor must support idempotency.
 
-### 11.1. Crash timeline
+### 11.1. Crash Timeline
 
 ~~~text
-t0  Đọc source positions 100..199
-t1  Chuẩn hóa, validate, dedup
-t2  Ghi 100 bản ghi vào sink
-t3  Sink trả kết quả thành công và commit bền vững
-t4  Crash trước khi checkpoint source=199
-t5  Restart: đọc lại 100..199
+t0  Read source positions 100..199
+t1  Normalize, validate, dedup
+t2  Write 100 records to sink
+t3  Sink returns success and commits durably
+t4  Crash before checkpointing source=199
+t5  Restart: re-read 100..199
 ~~~
 
-Kết quả ở t5 **không được nhân đôi**. Có thể dùng unique `eventId`, `INSERT ... ON CONFLICT` có chính sách, upsert theo version hoặc outbox/checkpoint chung phạm vi transaction. Nếu các phần tử trong lô có khả năng khác nhau về kết quả, phải lưu/tra **trạng thái từng item** hoặc nguồn metadata đủ để retry phần chưa hoàn tất.
+At t5, results **must not duplicate**. Use unique `eventId`, policy-driven `INSERT ... ON CONFLICT`, versioned upserts, or transactional outbox/checkpoints. When items in a batch can succeed/fail independently, track **per-item status** or metadata sufficient to retry only incomplete items.
 
-### 11.2. Khóa idempotency
+### 11.2. Idempotency Keys
 
-Một khóa batch kiểu:
+A batch key like:
 
 ~~~text
 (batchJobId, snapshotId, partitionId, startOffset, endOffset, policyVersion)
 ~~~
 
-có thể giúp nhận diện một lô **nếu ranh giới và thứ tự đầu vào ổn định**. Nhưng khi thay batch size từ 1.000 sang 500, các batch ID thay đổi dù cùng sự kiện. Vì vậy với nghiệp vụ có tác dụng một lần (ghi nhận giao dịch, thanh toán), **khóa idempotency của từng sự kiện hoặc thực thể** thường là lớp bảo vệ quan trọng hơn một batch ID thuần túy.
+identifies a batch **only if boundaries and input order stay fixed**. Changing batch size from 1,000 to 500 changes batch IDs for the exact same events. Therefore, for once-only business effects (recording transactions, payments), **per-event or per-entity idempotency keys** are usually a far stronger safeguard than batch IDs alone.
 
-Phải phân biệt:
+Distinguish:
 
-- **Message occurrence:** vị trí nguồn cụ thể của lần đọc.
-- **Logical event identity:** một sự kiện nghiệp vụ có thể xuất hiện lại ở vị trí khác khi republish.
-- **Batch execution identity:** lần gom các occurrence để gửi tới sink.
+- **Message occurrence:** the specific source position of a delivery.
+- **Logical event identity:** a business event that may reappear at another offset when republished.
+- **Batch execution identity:** a grouping of occurrences bundled for sink delivery.
 
-Nhầm ba định danh này có thể làm replay sau khi thay kích thước lô bị ghi trùng.
+Confusing these three identifiers causes duplicate writes on replay after batch resizing.
 
-### 11.3. Partial success
+### 11.3. Partial Success
 
-Nếu một batch có 100 record và sink báo 95 thành công, 5 lỗi:
+If a 100-record batch yields 95 successes and 5 failures:
 
-- Nếu API có per-item status ổn định và thành công đã commit bền vững, ghi lại 5 item chưa thành công hoặc retry cả batch qua item-level idempotency.
-- Nếu trạng thái không rõ do timeout, phải **reconcile** theo khóa idempotency trước khi gửi lại.
-- Nếu một lỗi dữ liệu không thể retry, đưa item sang quarantine với reason code theo chính sách.
-- Không coi 95 thành công là batch hoàn tất nếu hợp đồng yêu cầu tất cả 100 record được lưu hoặc xử lý lỗi rõ ràng.
+- If the API gives reliable per-item statuses and successes committed durably, retry the 5 failed items or retry the whole batch safely via item-level idempotency.
+- If status is unknown due to a timeout, **reconcile** by idempotency key before resending.
+- For non-retryable data errors, route items to quarantine with policy reason codes.
+- Never treat 95 successes as a completed batch if the contract requires all 100 records to be persisted or explicitly dispositioned.
 
-Một chiến lược khác là transaction toàn lô khi sink hỗ trợ và yêu cầu tính nguyên tử; không đánh đổi tính nhất quán lấy throughput mà không có hợp đồng.
+Alternatively, wrap the batch in an atomic transaction when the sink supports it and atomicity is required; never trade consistency for throughput without contractual approval.
 
-### 11.4. Retry với backoff
+### 11.4. Retries with Backoff
 
-Retry nên có giới hạn lần thử, `exponential backoff` và jitter khi phù hợp, phân biệt lỗi tạm thời với lỗi vĩnh viễn, và không tăng vô hạn concurrency. Lỗi retry của batch lớn có thể tạo **thundering herd** hoặc tăng tải trên dịch vụ vốn đang yếu. Có thể giảm batch size khi nhận lỗi kích thước request hoặc dấu hiệu overload, nhưng chỉ khi việc chia lại lô **không phá vỡ transaction/ordering**.
+Retries should cap attempt counts, use `exponential backoff` with jitter where appropriate, distinguish transient vs permanent errors, and avoid unbounded concurrency growth. Blindly retrying huge batches can trigger **thundering herds** or overwhelm an already struggling service. Shrinking batch size on request-size or overload errors is valid only when splitting batches **does not break transactions or ordering**.
 
-## 12. Batch và streaming: cách chọn lô khác nhau
+## 12. Batch vs Streaming: How Batching Decisions Differ
 
-| Chủ đề | Batch hữu hạn | Streaming liên tục |
+| Topic | Bounded Batch | Continuous Streaming |
 | --- | --- | --- |
-| Điểm kết thúc | Có snapshot/manifest cuối | Thường không có kết thúc tự nhiên |
-| Động cơ chia lô | Giảm RAM, chia công việc, ghi hiệu quả | Cân bằng throughput/latency và backpressure |
-| Ranh giới input | File range, query partition, snapshot | Partition offset, poll, event stream |
-| Flush cuối | Bắt buộc xử lý remainder | Timer/điều kiện dừng hoặc shutdown có kiểm soát |
-| State | Có thể lưu partial/aggregate theo lô | Cần keyed state/window/timer/checkpoint |
-| Retry | Có thể chạy lại batch/file partition | Có thể replay từng offset/partition |
-| Latency | Thường ưu tiên throughput/RTO | Có thể có SLA p95/p99 rất chặt |
-| Đối soát | Row counts và manifest đầu-cuối | Checkpoint, lag, watermark, dedup và metric theo kỳ |
+| Endpoint | Final snapshot/manifest | Typically no natural end |
+| Motivation | Bound RAM, shard work, write efficiently | Balance throughput/latency and backpressure |
+| Input boundaries | File ranges, query partitions, snapshots | Partition offsets, polls, event streams |
+| Final flush | Must process trailing remainder | Timer/stop condition or controlled shutdown |
+| State | Can store per-batch partials/aggregates | Needs keyed state/windows/timers/checkpoints |
+| Retries | Rerun batch/file partition | Replay per offset/partition |
+| Latency | Usually prioritizes throughput/RTO | Often faces tight p95/p99 SLAs |
+| Reconciliation | End-to-end row counts and manifests | Checkpoints, lag, watermarks, dedup, periodic metrics |
 
-### 12.1. Các bước có trạng thái không thể tùy tiện chia lô
+### 12.1. Stateful Steps Cannot Be Arbitrarily Chunked
 
-**Dedup:** nếu cùng `eventId` nằm ở hai batch khác nhau, dedup chỉ bên trong từng batch sẽ không loại bản trùng xuyên batch. Cần state hoặc unique key bền vững theo phạm vi dedup.
+**Deduplication:** if the same `eventId` appears in two batches, intra-batch dedup misses cross-batch duplicates. Use state or durable unique keys covering the dedup horizon.
 
-**Grouping:** nếu một khách hàng có record trong nhiều batch, từng batch tạo partial summary; phải merge partial theo khóa và bảo vệ khỏi retry.
+**Grouping:** if a customer appears across multiple batches, each batch produces a partial summary; merge partials by key while guarding against retries.
 
-**Join:** nếu bản ghi hai phía xuất hiện ở hai batch khác nhau, join chỉ trong từng batch có thể bỏ sót; cần state, index, cửa sổ/TTL hoặc database join phù hợp.
+**Joins:** if left and right records fall in different batches, intra-batch joining misses matches; use state, indexes, windows/TTL, or database joins.
 
-**Sorting/top-K:** sort từng batch rồi nối danh sách không tạo thứ tự toàn cục. Cần merge sort hoặc thuật toán external/top-K phù hợp.
+**Sorting/top-K:** sorting each batch and concatenating outputs does not yield global order. Use merge sort or proper external/top-K algorithms.
 
-**Event-time windows:** cận cửa sổ dựa trên thời gian sự kiện, không phải giới hạn batch; bản ghi đến muộn có thể điều chỉnh trạng thái của cửa sổ trước.
+**Event-time windows:** window boundaries depend on event timestamps, not batch boundaries; late arrivals can update earlier windows.
 
-### 12.2. Partial aggregates khi batch nhỏ
+### 12.2. Partial Aggregates for Small Batches
 
-Với phép tổng `SUM` và `COUNT`, mỗi batch có thể tạo:
+For `SUM` and `COUNT`, each batch can emit:
 
 ~~~text
 partial[batchId, groupKey] = {sum, count}
 ~~~
 
-Sau đó gộp theo `groupKey`. Nhưng nếu phát lại cùng `batchId` và merge lại partial, tổng bị nhân đôi. Cần cơ chế chỉ áp dụng mỗi partial đã commit **một lần**, hoặc tái tính/ghi đè theo manifest version.
+and merge by `groupKey`. Yet replaying the same `batchId` and re-merging its partial doubles totals. Ensure each committed partial applies **once**, or recompute/overwrite by manifest version.
 
-Với `AVG`, giữ `sum + count` rồi chia ở cuối; không lấy trung bình của các trung bình batch nếu số record mỗi batch khác nhau. Với `MIN/MAX`, cần comparator và tie-breaker; với `DISTINCT COUNT` hoặc median, cần state/thuật toán phù hợp hơn.
+For `AVG`, carry `sum + count` and divide at the end; never average per-batch averages when batch sizes differ. For `MIN/MAX`, keep comparators and tie-breakers; for `DISTINCT COUNT` or median, use richer state/algorithms.
 
-## 13. Khi nào chia lô theo byte có ích hơn số lượng?
+## 13. When Is Byte-Based Batching Better Than Count-Based?
 
-Có những workload mà số record không phản ánh tiêu thụ thực tế:
+For some workloads, record count poorly reflects actual resource consumption:
 
-| Workload | Phân phối kích thước | Chiến lược khuyến nghị |
+| Workload | Size Distribution | Recommended Strategy |
 | --- | --- | --- |
-| Giao dịch chuẩn schema nhỏ và đều | Thường ổn định | Count + maxWait; thêm byte limit nếu sink quy định |
-| Log JSON có payload biến thiên | Có tail dài | Count + serialized bytes + maxWait |
-| Hình/attachment hoặc binary lớn | Chênh lệch nhiều bậc | Record-level size limit, object storage, không ép vào batch lớn |
-| JDBC hàng rộng chứa text/array | Heap và network khó đo bằng row count | Đo row size, fetch size, batch buffer bytes |
-| File output sang object store | Muốn tránh tiny files | Mục tiêu bytes/file và commit manifest |
-| Streaming latency-sensitive | Luồng đến không đều | Count nhỏ hoặc time flush thấp, bounded queue |
-| Phân tán nhiều partition | Mỗi partition tốc độ khác nhau | Per-partition progress và giới hạn inflight riêng |
+| Small, uniform schema transactions | Stable | Count + maxWait; add byte cap if sink requires |
+| JSON logs with variable payloads | Long tail | Count + serialized bytes + maxWait |
+| Images/attachments or large binaries | Multi-order variance | Record-level size cap, object storage, keep out of big batches |
+| Wide JDBC rows with text/arrays | Heap/network hard to gauge via row count | Measure row sizes, fetch size, batch buffer bytes |
+| File output to object store | Avoid tiny files | Target bytes/file and commit manifest |
+| Latency-sensitive streaming | Bursty arrival | Small count or short time flush, bounded queues |
+| Multi-partition distributed | Per-partition rates differ | Per-partition progress and separate in-flight limits |
 
-Nếu áp dụng cả count, bytes và time, phải xác định **lý do flush** để giám sát. Ví dụ metric `batch_flush_reason=COUNT|BYTES|TIME|SHUTDOWN` giúp nhận biết cấu hình không phù hợp: nếu 95% batch flush do timer với size rất nhỏ, tăng `maxRecords` sẽ không giúp giảm số lượt gọi.
+When combining count, bytes, and time triggers, track **flush reasons** for observability. For instance, a `batch_flush_reason=COUNT|BYTES|TIME|SHUTDOWN` metric reveals misconfiguration: if 95% of batches flush by timer at tiny sizes, raising `maxRecords` will not reduce call count.
 
-## 14. Điều chỉnh kích thước lô dựa trên đo tải
+## 14. Tuning Batch Size from Load Measurements
 
-Không có con số cố định phù hợp cho mọi pipeline. Một phép benchmark cần điều khiển biến số và so sánh kết quả trên dữ liệu đủ đại diện.
+No single number fits every pipeline. Benchmark with controlled variables over truly representative datasets.
 
-### 14.1. Lập kế hoạch thử nghiệm
+### 14.1. Experiment Plan
 
-1. **Chốt workload:** kích thước payload, số key, mức skew, tỷ lệ lỗi, concurrency, source rate và sink behavior gần production.
-2. **Chọn baseline:** ví dụ batch 250 record, maxWait 100 ms, concurrency 4, byte cap theo giới hạn sink.
-3. **Thử một biến mỗi lần:** 100 → 250 → 500 → 1.000 → 2.000 record; giữ các tham số còn lại cố định.
-4. **Warm up:** loại bỏ sai lệch do JVM JIT, connection establishment, cache và khởi tạo driver.
-5. **Chạy nhiều lượt:** lấy trung vị và phân phối, tránh kết luận từ một lần chạy bất thường.
-6. **Đo cả kết quả nghiệp vụ:** row counts, duplicates, missing records, sum/count sau aggregate, số lỗi retry.
-7. **Kiểm tra khi lỗi:** timeout, partial success, một sink chậm, crash sau write trước checkpoint, record lớn bất thường.
-8. **Chọn cấu hình đáp ứng mọi SLO**, không chỉ throughput cao nhất.
-9. **Triển khai có kiểm soát:** canary/ramp-up, quan sát metrics và có khả năng rollback.
+1. **Lock down workload:** payload sizes, key counts, skew, error rates, concurrency, source rate, and production-like sink behavior.
+2. **Pick baseline:** e.g., 250-record batch, 100 ms maxWait, concurrency 4, byte cap per sink limit.
+3. **Vary one variable at a time:** 100 → 250 → 500 → 1,000 → 2,000 records; hold other parameters constant.
+4. **Warm up:** eliminate bias from JVM JIT, connection setup, caches, and driver initialization.
+5. **Run multiple trials:** use medians and distributions rather than one outlier run.
+6. **Verify business results:** row counts, duplicates, missing records, post-aggregate sums/counts, retry counts.
+7. **Inject failures:** timeouts, partial successes, one slow sink, crash after write before checkpoint, oversized records.
+8. **Select config meeting all SLOs**, not merely peak throughput.
+9. **Roll out carefully:** canary/ramp-up, watch metrics, keep rollback ready.
 
-Các giá trị 100–2.000 chỉ là **ví dụ bộ tham số thử nghiệm**. Với một số API giới hạn vài chục item, hoặc một DB tối ưu tới hàng nghìn item, dải thử phải khác.
+The values 100–2,000 are **illustrative test points, not universal presets**. APIs capping tens of items or databases optimized for thousands require different sweep ranges.
 
-### 14.2. Bộ metric cần đo
+### 14.2. Metric Suite
 
-| Nhóm | Metric | Câu hỏi |
+| Category | Metric | Question Answered |
 | --- | --- | --- |
-| Thông lượng | `records_committed_per_sec`, `bytes_committed_per_sec` | Thực sự xử lý được bao nhiêu kết quả bền vững? |
-| Kích thước | `batch_records_p50/p95/p99`, `batch_bytes_p95/p99` | Lô có thật sự đạt ngưỡng đã cấu hình? |
-| Độ trễ | `record_end_to_end_p95/p99`, `batch_processing_p95` | Bản ghi chờ bao lâu? |
-| Tài nguyên | `heap_used`, `rss`, `gc_pause`, `direct_memory` | Có đệm vượt ngân sách không? |
-| Đồng thời | `inflight_batches`, `queue_depth`, `blocked_upstream_time` | Có backpressure hay queue vô hạn? |
-| Sink | `sink_round_trips`, `sink_timeout_count`, `partial_failures` | Batch lớn có làm sink quá tải? |
-| Retry | `retry_batches`, `retry_records`, `duplicate_attempts` | Có tăng chi phí phục hồi? |
-| Kết quả | `input_count`, `committed_count`, `quarantined_count`, `sum_by_currency` | Có mất hoặc nhân đôi dữ liệu? |
-| Tiến độ | `checkpoint_age`, `source_lag`, `last_durable_offset` | Sau crash có resume an toàn không? |
-| Cấu hình | `batch_policy_version`, `maxRecords`, `maxBytes`, `maxWait` | Lần chạy nào dùng cấu hình nào? |
+| Throughput | `records_committed_per_sec`, `bytes_committed_per_sec` | How much durable work actually completes? |
+| Sizing | `batch_records_p50/p95/p99`, `batch_bytes_p95/p99` | Are batches actually hitting configured limits? |
+| Latency | `record_end_to_end_p95/p99`, `batch_processing_p95` | How long do records wait? |
+| Resources | `heap_used`, `rss`, `gc_pause`, `direct_memory` | Do buffers stay within budget? |
+| Concurrency | `inflight_batches`, `queue_depth`, `blocked_upstream_time` | Is backpressure working or are queues unbounded? |
+| Sink | `sink_round_trips`, `sink_timeout_count`, `partial_failures` | Are huge batches overloading the sink? |
+| Retries | `retry_batches`, `retry_records`, `duplicate_attempts` | Does batch size inflate recovery overhead? |
+| Correctness | `input_count`, `committed_count`, `quarantined_count`, `sum_by_currency` | Any lost or duplicated data? |
+| Progress | `checkpoint_age`, `source_lag`, `last_durable_offset` | Can it resume cleanly after crashes? |
+| Config | `batch_policy_version`, `maxRecords`, `maxBytes`, `maxWait` | Which config produced each run? |
 
-Metric `processing_attempts` có thể tăng khi retry; không dùng nó làm `unique_committed_records`. Với nhiều currency, tổng tiền phải được đối soát theo currency, không cộng các đơn vị khác nhau.
+`processing_attempts` grows on retries; never treat it as `unique_committed_records`. With multiple currencies, reconcile totals per currency rather than summing across units.
 
-### 14.3. Lô lớn hơn nhưng hệ thống chậm hơn: đọc metric thế nào?
+### 14.3. Bigger Batches Yet Slower System: Reading the Metrics
 
-Giả sử tăng batch size từ 500 lên 5.000:
+Suppose raising batch size from 500 to 5,000 shows:
 
-- Round-trip giảm 10 lần.
-- Heap peak tăng mạnh, p99 GC pause tăng.
-- Sink lock transaction kéo dài và conflict tăng.
-- Retry của một batch 5.000 record mất nhiều thời gian.
-- P99 end-to-end latency tăng dù throughput trung bình không tăng.
+- Round-trips drop 10×.
+- Peak heap jumps sharply and p99 GC pauses lengthen.
+- Sink transaction locks stretch and conflicts increase.
+- Retrying a single 5,000-record batch takes far longer.
+- End-to-end p99 latency climbs while average throughput flattens.
 
-Đây là tín hiệu **batch size quá lớn** cho workload hiện tại. Điều chỉnh có thể là giảm batch size, hạn chế concurrency, kiểm soát byte cap, cải thiện sink hoặc chia partition, thay vì tăng batch size nữa.
+This signals **batch size is too large** for the workload. Remedies include shrinking batch size, capping concurrency, enforcing byte caps, optimizing the sink, or partitioning—rather than pushing batch size higher.
 
-### 14.4. Batch size động (*adaptive batching*)
+### 14.4. Adaptive Batching
 
-Một số hệ thống có thể điều chỉnh:
+Some systems adjust limits dynamically:
 
-- Giảm `maxRecords` khi sink trả `429`, timeout hoặc độ trễ tăng.
-- Tăng có giới hạn khi sink ổn định, queue có backlog và memory headroom đủ.
-- Giữ `maxBytes` dưới giới hạn request.
-- Giữ `maxWait` để không vi phạm latency SLO.
-- Đặt cận trên/dưới, thời gian ổn định và hysteresis để tránh cấu hình dao động liên tục.
+- Shrink `maxRecords` when the sink returns `429`, times out, or latency spikes.
+- Grow within bounds when the sink is healthy, queues back up, and memory headroom exists.
+- Keep `maxBytes` strictly under request limits.
+- Keep `maxWait` within latency SLOs.
+- Apply min/max bounds, stabilization windows, and hysteresis to prevent oscillation.
 
-Thay batch size lúc chạy có thể làm thay đổi **ranh giới batch**; vì vậy idempotency không nên phụ thuộc vào batch number tạm thời. Nếu tính toán partial hoặc checkpoint dùng batch ID, cần định nghĩa lại khóa logic hoặc dùng event-level dedup/manifest rõ ràng.
+Resizing batches at runtime shifts **batch boundaries**; therefore idempotency must never rely on transient batch numbers. If partials or checkpoints use batch IDs, redefine logical keys or enforce event-level deduplication/manifests.
 
-## 15. Lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-**Đọc toàn bộ nguồn rồi mới chia.** Gọi `readAllLines()` hoặc `toList()` trên dữ liệu lớn, sau đó `partition()`, không giảm peak RAM đầu vào.
+**Reading the whole source before chunking.** Calling `readAllLines()` or `toList()` on huge data and then `partition()` does not lower peak input RAM.
 
-**Bỏ lô cuối nhỏ hơn giới hạn.** Chỉ flush khi `size == maxRecords` rồi kết thúc vòng lặp khiến remainder mất. Cần flush khi nguồn kết thúc/shutdown theo hợp đồng.
+**Dropping the final undersized batch.** Flushing only when `size == maxRecords` drops the trailing remainder at loop end. Always flush on source end/shutdown per contract.
 
-**Chỉ giới hạn số record.** Một payload cực lớn vẫn vượt memory/HTTP request limits; cần byte cap và record-level size limit.
+**Bounding record count only.** One giant payload still breaches memory or HTTP request limits; enforce byte caps and record-level size limits.
 
-**Tạo queue không giới hạn.** Buffer mỗi batch nhỏ nhưng hàng chục nghìn batch xếp hàng vẫn gây OOM.
+**Using unbounded queues.** Even tiny batch buffers cause OOM when tens of thousands of batches pile up in a queue.
 
-**Dùng batch ID là chỉ số vòng lặp để chống trùng.** Khi đổi batch size hoặc thứ tự input, batch ID thay đổi và không bảo vệ event-level side effects.
+**Using loop-index batch IDs for deduplication.** Changing batch sizes or input order shifts batch IDs and breaks event-level side-effect protection.
 
-**Commit offset sau khi đọc thay vì sau khi ghi bền vững.** Crash có thể gây mất kết quả.
+**Committing offsets after reading rather than after durable writes.** Crashes lose data.
 
-**Retry toàn batch không có idempotency.** Gửi lại các item đã thành công tạo giao dịch hoặc tổng tiền trùng.
+**Retrying whole batches without idempotency.** Re-sending already succeeded items creates duplicate transactions or inflated sums.
 
-**Coi JDBC fetch size là write batch size.** Chúng là hai tham số ở hai phía và có tác động khác nhau; fetch size còn phụ thuộc driver.
+**Confusing JDBC fetch size with write batch size.** They control opposite ends with distinct mechanics; fetch size also depends heavily on driver behavior.
 
-**Lấy micro-batch processing time làm event-time window.** Sự kiện đến muộn bị gán sai cửa sổ.
+**Treating micro-batch processing time as event-time windows.** Late events land in wrong time buckets.
 
-**Tách một group thành nhiều batch rồi tính riêng không merge.** Báo cáo nhóm bị thiếu hoặc nhân đôi.
+**Splitting one group across batches without merging partials.** Group reports lose data or double-count.
 
-**Tăng concurrency mà không tính tổng buffer.** `P × B × s` cùng queue có thể vượt heap dù mỗi batch vừa với RAM.
+**Scaling concurrency without summing buffer totals.** `P × B × s` plus queued batches can blow heap even when one batch fits easily.
 
-**Giữ transaction quá lâu.** Batch rất lớn có thể kéo dài lock, transaction log và rollback time.
+**Holding transactions open too long.** Huge batches bloat lock durations, transaction logs, and rollback times.
 
-**Thấy throughput cao liền kết luận tốt.** Cần kiểm tra p99 latency, error rate, queue depth, memory và số record thực sự committed.
+**Equating high throughput with a healthy design.** Always inspect p99 latency, error rates, queue depth, memory, and truly committed counts.
 
-## 16. Ma trận kiểm thử batching
+## 16. Batching Test Matrix
 
-| Test | Tình huống | Kết quả kỳ vọng |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Input rỗng | Không phát batch rỗng |
-| T02 | 1 record, `maxRecords=4` | Một batch chứa 1 record |
-| T03 | 4 record, `maxRecords=4` | Một batch đúng 4 record |
-| T04 | 10 record, `maxRecords=4` | Các batch 4, 4, 2; không mất phần đuôi |
-| T05 | 10.003 record, `maxRecords=1.000` | 11 batch; 10 batch đủ, một batch 3 |
-| T06 | `maxRecords=0` hoặc âm | Từ chối cấu hình |
-| T07 | Một record có kích thước lớn hơn `maxBytes` | Reject/quarantine có reason, không gửi request quá giới hạn |
-| T08 | Record vừa chạm `maxBytes` | Có thể gửi riêng một batch nếu overhead hợp đồng cho phép |
-| T09 | Nhiều record kích thước 0 | Count cap vẫn ngăn batch vô hạn |
-| T10 | Size estimator trả số âm | Bị từ chối |
-| T11 | Bản ghi null khi hợp đồng không cho phép | Từ chối/route lỗi rõ, không mất âm thầm |
-| T12 | Sink ném lỗi tại batch thứ 2 | Ngừng/đánh dấu lỗi, không checkpoint vượt dữ liệu chưa commit |
-| T13 | Sink ghi 95/100 rồi timeout | Retry/reconcile có idempotency, không ghi trùng 95 item |
-| T14 | Crash sau sink commit nhưng trước source checkpoint | Replay không nhân đôi kết quả |
-| T15 | Đổi batch size sau restart | Event-level idempotency vẫn đúng |
-| T16 | Nhiều partition trộn vào micro-batch | Offset được commit riêng theo partition đã hoàn tất liên tục |
-| T17 | Nguồn thưa, maxWait nhỏ | Flush lô chưa đủ để đáp ứng latency SLO |
-| T18 | Nguồn lớn, sink chậm | Queue bounded kích hoạt backpressure, memory không tăng vô hạn |
-| T19 | 100 record JSON có vài payload rất lớn | Byte cap flush sớm hơn count cap |
-| T20 | 8 worker cùng batch 4.000 record | Tính tổng buffer và đo GC/RSS đúng ngân sách |
-| T21 | Dedup ID nằm ở hai batch khác nhau | Không cộng trùng nếu dedup scope là toàn bộ nguồn |
-| T22 | Một khóa group nằm ở nhiều batch | Partial aggregates được merge đúng |
-| T23 | Event đến muộn qua nhiều micro-batch | Vẫn thuộc event-time window đúng |
-| T24 | JDBC batch thất bại một phần | Có transaction/rollback hoặc xử lý theo per-row status |
-| T25 | Snapshot/file thay đổi khi retry | Phát hiện mismatch ranh giới, tránh dùng lại batch ID sai |
-| T26 | Batch size lớn gây p99 tăng | Benchmark phát hiện và không chọn cấu hình vi phạm SLO |
-| T27 | Shutdown khi buffer còn record | Flush an toàn hoặc checkpoint/rerun theo hợp đồng |
-| T28 | Group skew/hot key | Không giữ một nhóm vô hạn, có state/partition/partial phù hợp |
+| T01 | Empty input | No empty batches emitted |
+| T02 | 1 record, `maxRecords=4` | One batch of 1 record |
+| T03 | 4 records, `maxRecords=4` | One batch of 4 records |
+| T04 | 10 records, `maxRecords=4` | Batches of 4, 4, 2; no lost tail |
+| T05 | 10,003 records, `maxRecords=1,000` | 11 batches; 10 full, one of 3 |
+| T06 | `maxRecords=0` or negative | Configuration rejected |
+| T07 | Record exceeding `maxBytes` | Rejected/quarantined with reason; no over-limit request |
+| T08 | Record right at `maxBytes` | Sent in its own batch if contractual overhead fits |
+| T09 | Many 0-byte records | Count cap prevents unbounded batch |
+| T10 | Size estimator returns negative | Rejected |
+| T11 | Null record when disallowed | Explicitly rejected/routed to error, never dropped silently |
+| T12 | Sink throws on batch 2 | Halts/fails, checkpoint does not pass uncommitted data |
+| T13 | Sink writes 95/100 then times out | Idempotent retry/reconcile avoids duplicating the 95 items |
+| T14 | Crash after sink commit, before checkpoint | Replay does not double results |
+| T15 | Batch size changed across restart | Event-level idempotency remains intact |
+| T16 | Multiple partitions mixed in micro-batch | Offsets committed per partition over contiguous completed ranges |
+| T17 | Sparse stream, small maxWait | Partial batch flushes within latency SLO |
+| T18 | Fast source, slow sink | Bounded queue triggers backpressure; memory stays bounded |
+| T19 | 100 JSON records with a few huge payloads | Byte cap flushes before count cap |
+| T20 | 8 workers with 4,000-record batches | Combined buffers and GC/RSS stay within budget |
+| T21 | Duplicate ID across two batches | Not double-counted when dedup scope is full source |
+| T22 | Same group key across multiple batches | Partial aggregates merge accurately |
+| T23 | Late event across micro-batches | Assigned to correct event-time window |
+| T24 | Partial JDBC batch failure | Transactional rollback or per-row status handling |
+| T25 | Source snapshot/file changes on retry | Boundary mismatch caught; avoids reusing stale batch IDs |
+| T26 | Oversized batch degrades p99 | Benchmark catches SLO breach and rejects config |
+| T27 | Shutdown with buffered records | Safe flush or checkpoint/rerun per contract |
+| T28 | Group skew / hot key | Never buffers one group endlessly; uses bounded state/partition/partials |
 
-### 16.1. Đối soát số lượng
+### 16.1. Count Reconciliation
 
-Với input hữu hạn, sau khi phân loại thành các nhánh loại trừ nhau:
+For finite inputs partitioned into mutually exclusive branches:
 
 \[
 N_{\text{input}}
@@ -842,9 +842,9 @@ N_{\text{input}}
 + N_{\text{pending}},
 \]
 
-**chỉ khi** các nhóm này cùng đếm theo một định nghĩa occurrence duy nhất, không đếm các attempt retry như record mới. Trong một job hoàn tất, `pending=0` nếu hợp đồng yêu cầu toàn bộ record được giải quyết. Nếu một record có thể phát sinh nhiều output do `flatMap` hoặc join một-nhiều, cần đối soát theo **phép biến đổi cụ thể**, không áp đặt phương trình input=output.
+**only when** all categories count the exact same unique occurrence definition, without counting retry attempts as new records. In a completed job, `pending=0` if the contract requires every record resolved. When a record fans out via `flatMap` or one-to-many joins, reconcile according to **the exact transformation cardinality** rather than forcing `input = output`.
 
-Với dữ liệu giao dịch, thêm bất biến theo currency:
+For transaction amounts, enforce per-currency conservation:
 
 \[
 \sum_{\text{valid unique source}} amount
@@ -852,73 +852,73 @@ Với dữ liệu giao dịch, thêm bất biến theo currency:
 \sum_{\text{committed aggregate}} amount
 \]
 
-trên cùng snapshot, cùng policy, cùng đơn vị và cùng ranh giới event time. Không thể suy ra độ chính xác từ số batch hoặc số record đã gửi request; cần kết quả đã commit và bước đối soát.
+over the same snapshot, policy, currency unit, and event-time boundary. Accuracy cannot be inferred from batch counts or attempted requests; require committed outputs and formal reconciliation.
 
-## 17. Bài tập vận dụng: nạp giao dịch từ nhiều nguồn
+## 17. Applied Exercise: Multi-Source Transaction Ingestion
 
-Một nền tảng thương mại điện tử xây dựng pipeline:
+An e-commerce platform builds a pipeline:
 
 ~~~text
-CSV lịch sử + JDBC + Kafka
+Historical CSV + JDBC + Kafka
     -> parse + normalize
     -> validate + dedup
     -> transform + join
-    -> aggregate theo (customerId, currency, businessDate)
-    -> ghi database + audit/quarantine
+    -> aggregate by (customerId, currency, businessDate)
+    -> write database + audit/quarantine
 ~~~
 
-Dữ liệu lịch sử có **12 triệu giao dịch**, payload từ 500 bytes tới 200 KiB. Có một số khách hàng rất lớn, broker có thể phát lại sự kiện và API ghi đích giới hạn **8 MiB/request**, đồng thời yêu cầu p95 end-to-end latency cho luồng sự kiện dưới 500 ms. Batch lịch sử cần hoàn tất nhanh nhưng không được vượt ngân sách heap đã cấu hình.
+Historical data holds **12 million transactions**, with payloads ranging from 500 bytes to 200 KiB. There are several massive customers, the broker can replay events, the target write API caps requests at **8 MiB/request**, and event streaming requires p95 end-to-end latency under 500 ms. Historical batching must finish quickly without exceeding configured heap budgets.
 
-**Yêu cầu thiết kế:**
+**Design tasks:**
 
-1. Xác định **ba loại giới hạn**: `maxRecords`, `maxSerializedBytes`, `maxWait`.
-2. Giải thích vì sao không dùng một batch duy nhất cho 12 triệu record và vì sao record 200 KiB ảnh hưởng byte cap nhiều hơn count cap.
-3. Với ngân sách buffer 256 MiB, 4 batch đang chạy và 4 batch chờ, giả định 8 KiB RAM/record: tính cận trên theo mô hình và đề xuất dải benchmark bảo thủ.
-4. Viết hàm Java đọc từng record và flush batch theo count/byte; bảo đảm không bỏ phần cuối.
-5. Thiết kế đường xử lý oversized record và invalid JSON, có reason code và truy vết nguồn.
-6. Quy định khóa idempotency của từng giao dịch; nêu rủi ro nếu chỉ dùng `batchNumber`.
-7. Thiết kế checkpoint riêng cho từng Kafka partition và manifest cho batch từ tệp.
-8. Phân biệt JDBC fetch size với kích thước batch ghi; chỉ ra cách benchmark cả hai.
-9. Nếu một event cùng `eventId` xuất hiện trong hai batch, đưa ra giải pháp dedup xuyên batch.
-10. Nếu một khách hàng xuất hiện trong nhiều batch, thiết kế partial aggregate chính xác và merge không nhân đôi khi retry.
-11. Đề xuất dashboard đo records committed/sec, heap/RSS, p95/p99 latency, GC pause, queue depth, batch size histogram và replay.
-12. Thử thay đổi batch size động khi sink trả `429` và chứng minh vẫn đúng số liệu khi đọc lại.
+1. Define the **three limit types**: `maxRecords`, `maxSerializedBytes`, and `maxWait`.
+2. Explain why a single 12-million-record batch cannot be used and why 200 KiB payloads impact the byte cap more than the count cap.
+3. Given a 256 MiB buffer budget, 4 active batches, 4 queued batches, and 8 KiB RAM/record: calculate the model upper bound and propose a conservative benchmark range.
+4. Write a Java function reading record-by-record and flushing by count/bytes without dropping the tail.
+5. Design handling for oversized records and invalid JSON with reason codes and source lineage.
+6. Specify per-transaction idempotency keys and explain the risks of relying solely on `batchNumber`.
+7. Design per-partition checkpoints for Kafka alongside manifests for file batches.
+8. Distinguish JDBC fetch size from write batch size and outline how to benchmark both.
+9. When an event sharing `eventId` appears in two batches, design cross-batch deduplication.
+10. When a customer appears across multiple batches, design accurate partial aggregation and retry-safe merging.
+11. Propose a dashboard tracking committed records/sec, heap/RSS, p95/p99 latency, GC pauses, queue depth, batch size histograms, and replays.
+12. Test shrinking batch size dynamically on `429` responses and prove totals remain unchanged across replays.
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- Bắt đầu benchmark trong dải **vài trăm đến vài nghìn record** nhưng không coi đó là cấu hình cuối; dùng byte cap **thấp hơn giới hạn API thực** sau khi trừ metadata/envelope.
-- Đọc nguồn qua cursor/iterator hoặc consumer poll; không gọi `readAll` trước.
-- Dùng buffer bounded và concurrency/queue bounded; khi đầy phải có backpressure.
-- Dùng transaction hoặc idempotent upsert ở sink; ghi manifest/checkpoint sau khi dữ liệu và audit cần thiết đã bền vững.
-- Với tiền, cộng bằng `BigDecimal` và giữ currency trong khóa nhóm; merge partial có tracking theo batch/snapshot version.
-- Với streaming, maxWait đặt theo latency SLO thực tế, không phụ thuộc thời điểm đóng event-time window.
+- Begin benchmarking around **a few hundred to a few thousand records** without locking that in upfront; set byte caps **below actual API limits** after reserving envelope/metadata overhead.
+- Read sources via cursors/iterators or consumer polls; never `readAll` upfront.
+- Use bounded buffers and bounded concurrency/queues; apply backpressure when full.
+- Use transactions or idempotent upserts at the sink; persist manifests/checkpoints only after data and required audit logs are durable.
+- For money, sum using `BigDecimal` with currency in the group key; track partial merges by batch/snapshot version.
+- In streaming, size `maxWait` to real latency SLOs independently of event-time window closing.
 
-### 17.1. Bài tập nhỏ bằng Java
+### 17.1. Small Java Lab
 
-Dùng `FixedSizeBatchExample`:
+Using `FixedSizeBatchExample`:
 
-1. Thay source thành 11 phần tử và `maxRecords=4`; kiểm tra batch size `4, 4, 3`.
-2. Kiểm tra input rỗng và `maxRecords=1`.
-3. Tạo sink ném ngoại lệ ở batch thứ hai; chứng minh phương thức không tiếp tục batch thứ ba.
-4. Thêm đếm số record đã được sink xác nhận nhưng không nhầm với số record **đã commit durable**.
-5. Tạo một `Iterable` giả lập đọc một record mỗi lượt, đo peak buffer và chứng minh không cần tạo danh sách toàn bộ input.
-6. Đổi sang `SizeBoundedBatchExample`; đo nguyên nhân flush theo COUNT/BYTES và bổ sung timer flush nếu triển khai thành consumer thực.
+1. Change source to 11 elements and `maxRecords=4`; verify batch sizes `4, 4, 3`.
+2. Test empty input and `maxRecords=1`.
+3. Make the sink throw on batch 2; prove batch 3 is never invoked.
+4. Track records acknowledged by the sink without confusing them with **durably committed** records.
+5. Build an `Iterable` simulating streaming one record at a time, measure peak buffer size, and verify no full input list is built.
+6. Switch to `SizeBoundedBatchExample`; log flush triggers (`COUNT`/`BYTES`) and add timer-based flushing if turning it into a live consumer.
 
-## 18. Checklist trước khi triển khai
+## 18. Pre-Deployment Checklist
 
-- [ ] Đã phân biệt batch đọc, batch xử lý, batch ghi, commit/checkpoint và event-time window.
-- [ ] Có giới hạn count, bytes và thời gian chờ phù hợp với nguồn/sink.
-- [ ] Có quy tắc cho input rỗng, lô cuối, record null và oversized record.
-- [ ] Đã ước lượng tổng bộ nhớ từ batch size, concurrency, queue và kích thước record p95/p99.
-- [ ] Không cần giữ toàn bộ nguồn trong `List` trước khi chia lô; có cursor/iterator/stream phù hợp.
-- [ ] Có bounded queue và backpressure khi sink chậm.
-- [ ] Đã đo throughput **committed**, p95/p99 latency, heap, GC, RSS và tỷ lệ lỗi.
-- [ ] Không dùng batch number không ổn định làm bảo vệ idempotency duy nhất.
-- [ ] Batch ghi và checkpoint có quy tắc atomicity/recovery đã công bố.
-- [ ] Có xử lý partial success, retry có backoff, dead-letter/quarantine và retry horizon.
-- [ ] Đã kiểm chứng dedup, join, grouping và aggregate qua ranh giới nhiều batch.
-- [ ] Streaming giữ progress theo partition, quản lý watermark, late events và trạng thái theo key/window.
-- [ ] Benchmark dùng dữ liệu đại diện, có test trường hợp lỗi, skew và thay đổi batch size.
-- [ ] Khi có adaptive batching, cấu hình có giới hạn và version, không làm thay đổi kết quả nghiệp vụ âm thầm.
+- [ ] Separated read batch, processing batch, write batch, commit/checkpoint, and event-time windows.
+- [ ] Defined count, byte, and max-wait caps aligned with source and sink limits.
+- [ ] Defined rules for empty input, final partial batch, null records, and oversized records.
+- [ ] Budgeted combined memory across batch size, concurrency, queues, and p95/p99 record sizes.
+- [ ] Avoided materializing the full source into a `List` before batching; used streaming cursors/iterators.
+- [ ] Configured bounded queues and backpressure for slow sinks.
+- [ ] Measured **committed** throughput, p95/p99 latency, heap, GC, RSS, and error rates.
+- [ ] Avoided relying on unstable batch numbers as the sole idempotency safeguard.
+- [ ] Published explicit atomicity/recovery contracts for batch writes and checkpoints.
+- [ ] Handled partial success, backoff retries, dead-letter/quarantine, and retry horizons.
+- [ ] Verified dedup, joins, grouping, and aggregation across batch boundaries.
+- [ ] Tracked streaming progress per partition alongside watermarks, late events, and keyed/window state.
+- [ ] Benchmarked with representative data, failure injection, skew, and varying batch sizes.
+- [ ] When using adaptive batching, bounded and versioned configs so business outputs never shift silently.
 
-**Kết luận:** Chia dữ liệu thành lô giúp cân bằng **bộ nhớ, số lần I/O, thông lượng và độ trễ**, nhưng không có một `batchSize` tối ưu cho mọi workload. Một thiết kế đáng tin cậy phải kết hợp giới hạn record/byte/time, ngân sách bộ nhớ của tất cả lô đồng thời, backpressure và đo tải thực tế; đồng thời bảo vệ tính đúng đắn qua dedup, partial aggregation, checkpoint, idempotency và xử lý lỗi. Trong DATA_PROCESSING, Java Collections và Stream API hỗ trợ xử lý bên trong lô, còn pipeline batch/streaming phân tán cần thêm ranh giới nguồn và sink bền vững để có thể chạy lại mà không mất hoặc nhân đôi dữ liệu.
+**Conclusion:** Batching balances **memory, I/O calls, throughput, and latency**, yet no single `batchSize` fits all workloads. Reliable designs combine record/byte/time limits, total memory budgeting across concurrent batches, backpressure, and real-load measurement while protecting correctness through deduplication, partial aggregation, checkpoints, idempotency, and error handling. In DATA_PROCESSING, Java Collections and the Stream API handle intra-batch work, while distributed batch/streaming pipelines add durable source and sink boundaries so reruns neither lose nor duplicate data.

@@ -1,98 +1,98 @@
-# Xác định cổng kiểm soát trước, trong và sau triển khai
+# Defining Pre-Deployment, In-Deployment, and Post-Deployment Quality Gates
 
-## 1. Cổng kiểm soát bảo vệ release như thế nào?
+## 1. How Do Quality Gates Protect a Release?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Một chiến lược triển khai mô tả cách thay phiên bản và chuyển traffic; cổng kiểm soát (quality gate) xác định bằng chứng nào phải đạt trước khi release được đi tiếp.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. A deployment strategy describes how versions are replaced and traffic is shifted; a quality gate defines what evidence must be met before a release can proceed.
 
-Cổng kiểm soát là một điều kiện có thể kiểm tra, gắn với một giai đoạn và một quyết định phát hành. Gate có thể chạy tự động trong CI/CD, được đánh giá bởi hệ thống quan sát hoặc cần người có trách nhiệm phê duyệt. Mục tiêu là phát hiện lỗi trước khi phạm vi ảnh hưởng tăng lên, dừng rollout khi có tín hiệu xấu và xác nhận release hoạt động đúng sau khi nhận traffic thật.
+A quality gate is a verifiable condition tied to a stage and a release decision. A gate can run automatically in CI/CD, be evaluated by an observability system, or require approval from an accountable person. The goal is to detect failures before the blast radius grows, stop the rollout when bad signals appear, and confirm the release behaves properly after receiving real traffic.
 
-Một pipeline có thể build thành công nhưng artifact chưa an toàn để production. Unit test có thể đạt nhưng migration không tương thích với phiên bản cũ. Pod có thể Ready nhưng request nghiệp vụ vẫn lỗi. Canary có thể có error rate thấp nhưng số mẫu quá ít để kết luận. Vì vậy, chất lượng release cần được đánh giá xuyên suốt ba giai đoạn:
+A pipeline can build successfully while the artifact is not yet safe for production. Unit tests can pass while a migration is incompatible with the old version. A Pod can be Ready while business requests still fail. A Canary can have a low error rate while the sample count is too small to conclude. Therefore, release quality must be evaluated across all three stages:
 
-- **Trước triển khai:** xác nhận artifact, kiểm thử, cấu hình, bảo mật, dữ liệu, capacity và kế hoạch phục hồi đã sẵn sàng.
-- **Trong triển khai:** xác nhận từng bước rollout, health, routing, warm-up, traffic và metric không vượt guardrail.
-- **Sau triển khai:** xác nhận release tiếp tục hoạt động production, nghiệp vụ đúng, không còn lỗi tồn đọng và có thể kết thúc cửa sổ quan sát.
+- **Pre-deployment:** confirm that the artifact, tests, configuration, security, data, capacity, and recovery plan are ready.
+- **In-deployment:** confirm that each rollout step, health, routing, warm-up, traffic, and metrics do not breach guardrails.
+- **Post-deployment:** confirm that the release continues operating in production, business logic is correct, no residual errors remain, and the observation window can be closed.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò của quality gate trong quy trình release.
-2. Phân biệt gate trước, trong và sau triển khai.
-3. Xây dựng tiêu chí PASS, FAIL, WAIT và ngoại lệ có kiểm soát.
-4. Chọn bằng chứng và nguồn dữ liệu phù hợp cho từng gate.
-5. Đặt threshold dựa trên SLO, baseline và mức rủi ro.
-6. Kết hợp kiểm thử tự động, phân tích canary và phê duyệt thủ công.
-7. Thiết kế hành vi pause, abort, rollback hoặc roll forward.
-8. Áp dụng gate cho Recreate, Rolling Update, Blue-Green và Canary.
-9. Lưu lại quyết định, người phê duyệt và bằng chứng release.
+1. Explain the role of quality gates in the release process.
+2. Distinguish between pre-deployment, in-deployment, and post-deployment gates.
+3. Build PASS, FAIL, WAIT, and controlled exception criteria.
+4. Select appropriate evidence and data sources for each gate.
+5. Set thresholds based on SLOs, baselines, and risk levels.
+6. Combine automated testing, canary analysis, and manual approvals.
+7. Design pause, abort, rollback, or roll-forward behaviors.
+8. Apply gates to Recreate, Rolling Update, Blue-Green, and Canary.
+9. Record decisions, approvers, and release evidence.
 
-## 2. Một quality gate tốt cần có những thành phần nào?
+## 2. What Components Should a Good Quality Gate Have?
 
-Một gate không nên chỉ là một câu “đã kiểm tra”. Nó cần xác định rõ điều kiện, dữ liệu đầu vào, thời điểm đánh giá và hành động khi không đạt.
+A gate should not be just a "checked" statement. It needs clearly defined conditions, input data, evaluation timing, and actions when criteria are not met.
 
-Mỗi gate nên mô tả:
+Each gate should describe:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 |---|---|
-| Mục tiêu | Gate ngăn loại rủi ro nào? |
-| Phạm vi | Áp dụng cho service, release, environment hay cohort nào? |
-| Điều kiện | Những tiêu chí nào phải đúng? |
-| Nguồn bằng chứng | Test report, scan, metric, log, trace hay approval nào chứng minh? |
-| Threshold | Ngưỡng định lượng hoặc tiêu chí định tính là gì? |
-| Cửa sổ đánh giá | Đo trong bao lâu, với bao nhiêu mẫu? |
-| Owner | Ai sở hữu tiêu chí và ai quyết định ngoại lệ? |
-| Kết quả | PASS, FAIL, WAIT hay SKIP theo policy? |
-| Hành động | Tiếp tục, chờ, pause, abort, rollback hay roll forward? |
-| Audit | Lưu release ID, thời điểm, kết quả và bằng chứng ở đâu? |
+| Objective | What type of risk does the gate prevent? |
+| Scope | Which service, release, environment, or cohort does it apply to? |
+| Condition | What criteria must be true? |
+| Evidence source | Which test report, scan, metric, log, trace, or approval proves it? |
+| Threshold | What is the quantitative threshold or qualitative criterion? |
+| Evaluation window | Over how long, and with how many samples, is it measured? |
+| Owner | Who owns the criteria and who decides on exceptions? |
+| Result | PASS, FAIL, WAIT, or SKIP per policy? |
+| Action | Continue, wait, pause, abort, rollback, or roll forward? |
+| Audit | Where are the release ID, timestamp, result, and evidence stored? |
 
-Ví dụ, gate “Canary error rate” cần chỉ rõ service và release nào, traffic candidate nào được tính, so với stable hay baseline nào, đo trong cửa sổ bao lâu, mẫu tối thiểu là bao nhiêu, ngưỡng lỗi nào kích hoạt pause và ai được quyền override.
+For example, a "Canary error rate" gate must specify which service and release, which candidate traffic is counted, which stable or baseline it is compared against, how long the measurement window is, what the minimum sample size is, which error threshold triggers a pause, and who is authorized to override.
 
-### 2.1. PASS, FAIL, WAIT và SKIP
+### 2.1. PASS, FAIL, WAIT, and SKIP
 
-Nên có trạng thái kết quả rõ ràng:
+Clear result statuses should be defined:
 
-- **PASS:** có đủ bằng chứng và mọi điều kiện bắt buộc đạt.
-- **FAIL:** có bằng chứng vi phạm một điều kiện bắt buộc.
-- **WAIT:** chưa đủ mẫu, telemetry chưa sẵn sàng hoặc một tác vụ còn đang chạy.
-- **SKIP:** gate không áp dụng theo policy đã định nghĩa và có lý do được ghi nhận.
+- **PASS:** sufficient evidence exists and all mandatory conditions are met.
+- **FAIL:** evidence shows a violation of a mandatory condition.
+- **WAIT:** insufficient samples, telemetry not yet ready, or a task is still running.
+- **SKIP:** the gate does not apply under a defined policy and a reason is recorded.
 
-WAIT không phải PASS. Hết timeout khi đang WAIT không nên tự động biến thành PASS. Tùy mức rủi ro, timeout nên làm gate FAIL hoặc giữ release ở trạng thái cần người xử lý.
+WAIT is not PASS. A timeout while in WAIT should not automatically turn into PASS. Depending on risk level, a timeout should make the gate FAIL or hold the release in a state requiring human action.
 
-SKIP không được dùng để bỏ qua một gate đang fail. Ví dụ, nếu release không thay đổi database, migration gate có thể được đánh dấu not applicable theo metadata release. Nếu release có migration nhưng migration job chưa chạy, không thể SKIP chỉ để pipeline tiếp tục.
+SKIP must not be used to bypass a failing gate. For example, if a release makes no database changes, the migration gate can be marked not applicable according to release metadata. If a release includes a migration but the migration job has not run, it cannot be marked SKIP just to let the pipeline continue.
 
-### 2.2. Hard gate và advisory gate
+### 2.2. Hard Gates and Advisory Gates
 
-**Hard gate** chặn release khi không đạt. Ví dụ:
+A **hard gate** blocks the release when not met. Examples:
 
-- Unit/integration test bắt buộc thất bại.
-- Image chưa được ký hoặc provenance không hợp lệ theo policy.
-- Migration phá tương thích với phiên bản đang chạy.
-- Critical vulnerability vượt ngưỡng chấp nhận.
-- Canary vi phạm error budget hoặc guardrail nghiệp vụ.
-- Không có phương án phục hồi cho thay đổi dữ liệu có rủi ro cao.
+- Mandatory unit/integration tests fail.
+- Image is unsigned or provenance is invalid per policy.
+- Migration breaks compatibility with the running version.
+- Critical vulnerabilities exceed the acceptable threshold.
+- Canary violates the error budget or business guardrails.
+- No recovery plan exists for a high-risk data change.
 
-**Advisory gate** cung cấp cảnh báo hoặc thông tin để người vận hành cân nhắc. Ví dụ:
+An **advisory gate** provides warnings or information for operators to consider. Examples:
 
-- Coverage giảm nhẹ nhưng vẫn trên ngưỡng tối thiểu.
-- Một cảnh báo non-blocking chưa ảnh hưởng runtime.
-- Tài liệu release thiếu phần không bắt buộc.
+- Coverage drops slightly but remains above the minimum threshold.
+- A non-blocking warning that does not yet affect runtime.
+- Release documentation is missing an optional section.
 
-Không nên biến mọi cảnh báo thành hard gate. Nếu gate quá nhạy hoặc thường xuyên false positive, đội ngũ sẽ tìm cách bypass. Ngược lại, các rủi ro nghiêm trọng phải có hard gate rõ ràng.
+Not every warning should be turned into a hard gate. If gates are too sensitive or frequently produce false positives, teams will look for ways to bypass them. Conversely, severe risks must have clear hard gates.
 
-### 2.3. Gate phải có owner
+### 2.3. Gates Must Have an Owner
 
-Mỗi tiêu chí cần có người chịu trách nhiệm:
+Each criterion needs an accountable owner:
 
-- Engineering owner: correctness và khả năng tương thích.
-- Security owner: vulnerability, secret, image provenance và policy.
-- Platform/SRE: health, capacity, rollout và observability.
-- Data owner: schema, migration, backfill và restore.
-- Product/business owner: luồng nghiệp vụ và trải nghiệm khách hàng.
-- Release manager hoặc người trực: quyết định triển khai và xử lý ngoại lệ theo quyền được giao.
+- Engineering owner: correctness and compatibility.
+- Security owner: vulnerabilities, secrets, image provenance, and policy.
+- Platform/SRE: health, capacity, rollout, and observability.
+- Data owner: schema, migration, backfill, and restore.
+- Product/business owner: business flows and customer experience.
+- Release manager or on-call responder: deployment decisions and handling exceptions within delegated authority.
 
-Nếu không có owner, gate dễ trở thành một bước pipeline không ai duy trì hoặc một cảnh báo bị bỏ qua.
+Without an owner, a gate easily becomes a pipeline step no one maintains or an alert that gets ignored.
 
-## 3. Kiến trúc các cổng kiểm soát theo vòng đời release
+## 3. Quality Gate Architecture Across the Release Lifecycle
 
-Một release có thể đi qua các giai đoạn sau:
+A release can pass through the following stages:
 
 ~~~mermaid
 flowchart TD
@@ -112,525 +112,525 @@ flowchart TD
     I -->|Yes| J["Release complete"]
 ~~~
 
-Trong pipeline thực tế, một số gate có thể chạy song song, nhưng các bước phụ thuộc cần được tuần tự hóa. Ví dụ, không thể chạy smoke test trên candidate trước khi backend đã đăng ký và nhận traffic thử nghiệm; không thể promote canary trước khi có đủ dữ liệu quan sát.
+In a real pipeline, some gates can run in parallel, but dependent steps need to be sequenced. For example, smoke tests cannot run against the candidate before the backend has registered and started receiving test traffic; a canary cannot be promoted before sufficient observation data exists.
 
-### 3.1. Không phải mọi release đều cần cùng một gate
+### 3.1. Not Every Release Needs the Same Gates
 
-Phạm vi gate nên dựa trên thay đổi:
+Gate scope should be based on the change:
 
-- Chỉ thay đổi text hoặc tài liệu có thể dùng bộ gate nhẹ hơn.
-- Thay đổi code xử lý request cần test, security scan và runtime health.
-- Thay đổi schema cần compatibility, migration và dữ liệu.
-- Thay đổi network, ingress hoặc service mesh cần kiểm tra routing và rollback hạ tầng.
-- Thay đổi authentication/authorization cần kiểm tra bảo mật và phân quyền.
-- Thay đổi có blast radius lớn cần canary hoặc phê duyệt theo risk policy.
+- Text-only or documentation changes can use a lighter gate set.
+- Request-handling code changes need tests, security scans, and runtime health checks.
+- Schema changes need compatibility, migration, and data checks.
+- Network, ingress, or service mesh changes need routing checks and infrastructure rollback verification.
+- Authentication/authorization changes need security and permission checks.
+- Changes with a large blast radius need a canary or approval per risk policy.
 
-Một risk classification giúp chọn gate phù hợp mà không làm mọi release đều phải qua quy trình nặng nhất.
+Risk classification helps select appropriate gates without forcing every release through the heaviest process.
 
-## 4. Pre-deployment gates: kiểm soát trước khi đưa artifact vào môi trường
+## 4. Pre-Deployment Gates: Controls Before Introducing Artifacts Into an Environment
 
-Pre-deployment gate kiểm tra những gì có thể xác minh trước khi thay đổi runtime production. Kết quả cần gắn với artifact bất biến để tránh kiểm thử một build rồi deploy một build khác.
+Pre-deployment gates check what can be verified before altering production runtime. Results must be tied to an immutable artifact to avoid testing one build and deploying another.
 
-### 4.1. Source và change gate
+### 4.1. Source and Change Gate
 
-Trước khi build hoặc release:
+Before building or releasing:
 
-- Pull request đã được review theo chính sách repository.
-- Branch protection và required checks đã đạt.
-- Thay đổi có ticket/issue hoặc release record phù hợp.
-- Không có file ngoài phạm vi hoặc secret bị commit.
-- API contract và migration thay đổi đã được review.
-- Các dependency và license được kiểm tra theo policy.
+- The pull request has been reviewed according to repository policy.
+- Branch protection and required checks have passed.
+- The change has an appropriate ticket/issue or release record.
+- No out-of-scope files or secrets were committed.
+- API contract and migration changes have been reviewed.
+- Dependencies and licenses are checked against policy.
 
-Review không chỉ là số lượng approvals. Người review cần hiểu ảnh hưởng tới API, database, event, session, security và vận hành.
+Review is not just an approval count. Reviewers need to understand the impact on APIs, databases, events, sessions, security, and operations.
 
-### 4.2. Build và artifact gate
+### 4.2. Build and Artifact Gate
 
-Artifact cần được build một cách tái lập và có thể truy xuất nguồn gốc:
+Artifacts must be built reproducibly and traceably:
 
-- Build hoàn tất với toolchain và dependency đã xác định.
-- Không dùng dependency hoặc base image không được phép.
-- Image/package có digest bất biến.
-- SBOM được tạo theo yêu cầu.
-- Artifact được ký hoặc attestation được tạo nếu policy yêu cầu.
-- Build metadata ghi commit, branch, build ID và toolchain.
-- Artifact được lưu trong registry/repository tin cậy.
+- Build completes with defined toolchain and dependencies.
+- No disallowed dependencies or base images are used.
+- Image/package has an immutable digest.
+- SBOM is generated as required.
+- Artifact is signed or attestation is generated if required by policy.
+- Build metadata records commit, branch, build ID, and toolchain.
+- Artifact is stored in a trusted registry/repository.
 
-Không deploy bằng tag mutable như `latest` nếu cần bảo đảm chính xác artifact đã qua kiểm thử. Pipeline nên promote cùng một digest qua staging và production thay vì build lại một artifact khác ở mỗi environment.
+Do not deploy using mutable tags like `latest` if you need to guarantee the exact tested artifact. Pipelines should promote the same digest across staging and production rather than rebuilding a different artifact in each environment.
 
-### 4.3. Test gate
+### 4.3. Test Gate
 
-Bộ kiểm thử có thể bao gồm:
+The test suite can include:
 
-| Loại kiểm thử | Phát hiện | Gate thường dùng |
+| Test Type | Detects | Typical Gate |
 |---|---|---|
-| Unit test | Lỗi logic ở đơn vị nhỏ | Hard gate cho test bắt buộc |
-| Integration test | Lỗi tương tác database, queue, cache, API | Hard gate cho luồng quan trọng |
-| Contract test | Producer/consumer hoặc API không tương thích | Hard gate với contract đã công bố |
-| Component test | Hành vi service trong môi trường cô lập | Theo mức rủi ro |
-| End-to-end test | Luồng nghiệp vụ xuyên service | Hard gate cho luồng critical |
-| Regression test | Hành vi cũ bị phá vỡ | Theo phạm vi thay đổi |
-| Performance test | Latency, throughput, resource regression | Hard gate khi thay đổi có ảnh hưởng hiệu năng |
-| Resilience test | Timeout, retry, failover, dependency failure | Theo mức độ critical |
-| Migration test | Schema/data conversion và rollback/forward path | Hard gate khi có thay đổi DB |
+| Unit test | Logic errors in small units | Hard gate for mandatory tests |
+| Integration test | Interaction errors with database, queue, cache, API | Hard gate for critical flows |
+| Contract test | Producer/consumer or API incompatibility | Hard gate for published contracts |
+| Component test | Service behavior in an isolated environment | By risk level |
+| End-to-end test | Cross-service business flows | Hard gate for critical flows |
+| Regression test | Previously working behavior broken | By change scope |
+| Performance test | Latency, throughput, resource regression | Hard gate when change affects performance |
+| Resilience test | Timeout, retry, failover, dependency failure | By criticality |
+| Migration test | Schema/data conversion and rollback/forward path | Hard gate when DB changes exist |
 
-Không nên chỉ dùng tổng tỷ lệ test pass. Một test critical fail không thể được bù bằng hàng nghìn test không liên quan thành công. Kết quả cần chỉ rõ suite bắt buộc, test bị skip, flaky test và lý do.
+Do not rely solely on overall test pass rate. One failing critical test cannot be offset by thousands of unrelated passing tests. Results must clearly indicate mandatory suites, skipped tests, flaky tests, and reasons.
 
-### 4.4. Security gate
+### 4.4. Security Gate
 
-Security gate có thể kiểm tra:
+A security gate can check:
 
-- SAST và lỗi code có mức độ nghiêm trọng cao.
-- Dependency vulnerability và package provenance.
+- SAST and high-severity code flaws.
+- Dependency vulnerabilities and package provenance.
 - Container image scan.
 - Secret scanning.
 - IaC/Kubernetes manifest policy.
-- Quyền IAM/RBAC và cấu hình network.
-- SBOM và license compliance.
-- Image signature và nguồn build.
+- IAM/RBAC permissions and network configuration.
+- SBOM and license compliance.
+- Image signature and build origin.
 
-Threshold cần gắn với severity, exploitability, môi trường và thời hạn xử lý. Không phải mọi CVE đều có cùng mức rủi ro; nhưng ngoại lệ phải có owner, lý do, phạm vi ảnh hưởng và thời hạn hết hiệu lực. Không để exception vô thời hạn.
+Thresholds should be tied to severity, exploitability, environment, and remediation deadlines. Not all CVEs carry the same risk; however, exceptions must have an owner, reason, impact scope, and expiration date. Never leave exceptions open-ended.
 
-### 4.5. Configuration gate
+### 4.5. Configuration Gate
 
-Kiểm tra cấu hình theo environment trước deploy:
+Validate environment-specific configuration before deployment:
 
-- Required environment variables tồn tại.
-- Secret reference hợp lệ và có quyền truy cập.
-- Feature flag mặc định đúng.
-- Resource request/limit và replica phù hợp.
-- Probe endpoint và timeout hợp lệ.
-- Service selector, port, ingress route và network policy đúng.
-- Không có cấu hình debug hoặc test endpoint không được phép.
-- Config schema tương thích với artifact.
+- Required environment variables exist.
+- Secret references are valid and accessible.
+- Default feature flags are correct.
+- Resource requests/limits and replicas are appropriate.
+- Probe endpoints and timeouts are valid.
+- Service selectors, ports, ingress routes, and network policies are correct.
+- No unauthorized debug configurations or test endpoints exist.
+- Config schema is compatible with the artifact.
 
-Nên validate config trước khi áp dụng. Một ứng dụng có thể build và test tốt nhưng crash loop vì thiếu secret hoặc sai config production.
+Validate configuration before applying it. An application can build and pass tests cleanly yet crash-loop because of a missing secret or wrong production config.
 
-### 4.6. Database và data compatibility gate
+### 4.6. Database and Data Compatibility Gate
 
-Nếu release có migration hoặc thay đổi truy vấn:
+If the release includes migrations or query changes:
 
-- Migration đã được review và kiểm thử trên dữ liệu tương đương.
-- Schema mới tương thích với binary đang chạy trong giai đoạn mixed-version.
-- Backfill có batch, checkpoint và khả năng resume.
-- Index/constraint có kế hoạch tránh lock không cần thiết.
-- Migration Job có concurrency control.
-- Có kiểm tra row count, nullability và dữ liệu sau migration.
-- Có quyết định rollback code, down migration hoặc forward fix.
-- Backup/PITR được kiểm tra nếu mức rủi ro yêu cầu.
+- Migration has been reviewed and tested on equivalent data.
+- New schema is compatible with running binaries during the mixed-version phase.
+- Backfill uses batching, checkpoints, and supports resume.
+- Indexes/constraints have a plan to avoid unnecessary locks.
+- Migration job has concurrency control.
+- Post-migration row counts, nullability, and data checks exist.
+- A decision exists for code rollback, down migration, or forward fix.
+- Backup/PITR is verified if risk level requires it.
 
-Không nên chạy destructive migration trước khi mọi reader/writer đã chuyển. Với expand–migrate–contract, pre-deployment gate xác nhận giai đoạn expand và code tương thích đã sẵn sàng; contract có thể được giữ lại tới release riêng sau khi hết rollback window.
+Do not run destructive migrations before all readers/writers have switched over. With expand–migrate–contract, the pre-deployment gate confirms that the expand phase and compatible code are ready; contract can be held for a separate release after the rollback window closes.
 
-### 4.7. Release readiness gate
+### 4.7. Release Readiness Gate
 
-Trước khi bấm deploy production, xác nhận:
+Before triggering production deployment, confirm:
 
-- Artifact và digest chính xác.
-- Release notes và phạm vi thay đổi đã rõ.
-- Owner và người trực đã được xác định.
-- Capacity và quota đủ cho chiến lược rollout.
-- Dashboard, alert và log sẵn sàng.
-- Runbook, rollback hoặc forward-fix plan đã được chuẩn bị.
-- Các dependency liên quan đang ở trạng thái phù hợp.
-- Maintenance window hoặc change freeze được tuân thủ nếu có.
-- Gate thủ công cần thiết đã được ghi nhận.
+- Artifact and digest are exact.
+- Release notes and change scope are clear.
+- Owner and on-call responder are identified.
+- Capacity and quota are sufficient for the rollout strategy.
+- Dashboards, alerts, and logs are ready.
+- Runbook, rollback, or forward-fix plan is prepared.
+- Related dependencies are in an appropriate state.
+- Maintenance window or change freeze is respected if applicable.
+- Required manual gates are recorded.
 
-Đây là gate tổng hợp, không thay thế các kiểm tra kỹ thuật chi tiết ở trên.
+This is a composite gate and does not replace the detailed technical checks above.
 
-## 5. In-deployment gates: kiểm soát khi rollout đang diễn ra
+## 5. In-Deployment Gates: Controls While Rollout Is Underway
 
-Trong khi deploy, gate cần đánh giá trạng thái runtime và traffic. Các điều kiện này thay đổi theo thời gian, nên cần cửa sổ quan sát và hành động rõ ràng.
+During deployment, gates need to evaluate runtime state and traffic. These conditions change over time, so clear observation windows and actions are required.
 
-### 5.1. Deployment progress gate
+### 5.1. Deployment Progress Gate
 
-Kiểm tra:
+Verify:
 
-- Pod/instance mới được tạo thành công.
-- Image pull và container startup thành công.
-- Startup probe đạt.
-- Warm-up hoàn tất theo readiness contract.
-- Pod Ready và endpoint được công bố.
-- Backend registration/target health đạt nếu có.
-- Deployment rollout tiến triển trong deadline.
-- Không có Pod Pending, CrashLoopBackOff hoặc OOM bất thường.
+- New Pods/instances are created successfully.
+- Image pull and container startup succeed.
+- Startup probe passes.
+- Warm-up completes per the readiness contract.
+- Pods are Ready and endpoints are published.
+- Backend registration/target health passes if applicable.
+- Deployment rollout progresses within deadline.
+- No abnormal Pod Pending, CrashLoopBackOff, or OOM events occur.
 
-Không chỉ nhìn số replica desired và available. Cần đối chiếu release ID/digest trên các Pod thực tế để xác nhận đúng artifact.
+Do not look only at desired and available replica counts. Compare the actual release ID/digest on running Pods to confirm the right artifact.
 
-### 5.2. Smoke test gate
+### 5.2. Smoke Test Gate
 
-Smoke test kiểm tra một số đường đi thiết yếu sau khi backend đã được đưa vào môi trường:
+Smoke tests verify a few essential paths once the backend is placed into the environment:
 
-- Health endpoint qua đúng network path.
-- Authentication và authorization cơ bản.
-- Một request đọc dữ liệu.
-- Một thao tác ghi an toàn trên dữ liệu test.
-- Kết nối tới database/cache/queue cần thiết.
-- Route qua ingress hoặc gateway.
-- Response có version/release metadata để xác nhận request đến đúng candidate.
+- Health endpoint over the actual network path.
+- Basic authentication and authorization.
+- A data read request.
+- A safe write operation on test data.
+- Connectivity to required database/cache/queue.
+- Routing through the ingress or gateway.
+- Response includes version/release metadata confirming the request hit the candidate.
 
-Smoke test phải tránh side effect thật. Với thao tác ghi, dùng tenant/test data, idempotency key và cleanup có kiểm soát.
+Smoke tests must avoid real side effects. For write operations, use test tenants/data, idempotency keys, and controlled cleanup.
 
-### 5.3. Traffic routing gate
+### 5.3. Traffic Routing Gate
 
-Xác minh traffic thực tế:
+Verify actual traffic:
 
-- Candidate nhận đúng tỷ lệ hoặc cohort đã cấu hình.
-- Stable vẫn nhận phần traffic dự kiến.
-- Không có request đi tới backend chưa healthy.
-- Tenant/user không bị đổi cohort ngẫu nhiên.
-- Session, connection và message routing hoạt động đúng.
-- Không có traffic bypass gateway hoặc policy ngoài dự kiến.
+- Candidate receives the configured share or cohort.
+- Stable still receives its expected traffic share.
+- No requests are routed to unhealthy backends.
+- Tenants/users do not randomly switch cohorts.
+- Session, connection, and message routing work properly.
+- No unexpected traffic bypasses the gateway or policy.
 
-Cấu hình route chỉ là ý định. Access log, metric theo version và synthetic request mới chứng minh traffic thực sự đi đúng nơi.
+Route configuration is only intent. Access logs, per-version metrics, and synthetic requests prove traffic is actually flowing to the right place.
 
-### 5.4. Health gate
+### 5.4. Health Gate
 
-Health gate theo dõi:
+The health gate monitors:
 
-- Pod readiness và restart count.
-- 4xx/5xx theo route và version.
-- Timeout, connection error và retry.
+- Pod readiness and restart count.
+- 4xx/5xx rates by route and version.
+- Timeouts, connection errors, and retries.
 - p50/p95/p99 latency.
-- CPU, memory, throttling và saturation.
-- Database connection, query latency và lock.
-- Queue lag, retry và DLQ.
-- Cache hit/miss, eviction và error.
-- Dependency health và circuit breaker state.
+- CPU, memory, throttling, and saturation.
+- Database connections, query latency, and locks.
+- Queue lag, retries, and DLQ.
+- Cache hit/miss, evictions, and errors.
+- Dependency health and circuit breaker state.
 
-Health cần được đánh giá ở cả candidate và toàn hệ thống. Candidate có thể khỏe riêng nhưng tạo tải quá mức lên database dùng chung.
+Health must be evaluated for both the candidate and the overall system. A candidate can appear healthy on its own while imposing excessive load on a shared database.
 
-### 5.5. Canary analysis gate
+### 5.5. Canary Analysis Gate
 
-Canary analysis so sánh candidate với stable hoặc baseline trong một cửa sổ đã định nghĩa. Có thể so sánh:
+Canary analysis compares the candidate against stable or a baseline over a defined window. Comparisons can include:
 
 - Error rate.
 - Latency distribution.
 - Throughput.
 - Resource usage.
 - Business success rate.
-- Tỷ lệ retry và timeout.
-- Chỉ số theo tenant/segment/region.
+- Retry and timeout rates.
+- Metrics by tenant/segment/region.
 
-Phải có minimum sample size. Nếu candidate chỉ nhận 10 request, 0 lỗi không đủ để kết luận an toàn. Khi traffic thấp, kéo dài cửa sổ hoặc dùng synthetic test phù hợp, nhưng không giả vờ có đủ bằng chứng.
+A minimum sample size is mandatory. If the candidate receives only 10 requests, 0 errors is not enough to conclude it is safe. When traffic is low, extend the window or use appropriate synthetic tests, but do not pretend sufficient evidence exists.
 
-Canary không nên chỉ có một metric tổng hợp. Một lỗi chỉ ảnh hưởng một tenant lớn hoặc một route quan trọng có thể bị che bởi traffic lành mạnh ở nơi khác.
+Canary analysis should not rely on a single aggregate metric. A bug affecting only one large tenant or one critical route can be masked by healthy traffic elsewhere.
 
-### 5.6. Capacity gate
+### 5.6. Capacity Gate
 
-Khi rollout tăng số Pod hoặc traffic candidate:
+When rollout increases Pod count or candidate traffic:
 
-- Tổng CPU/memory vẫn nằm trong capacity.
-- Node còn đủ tài nguyên cho maxSurge.
-- Database connection pool không vượt giới hạn.
-- Redis, broker và downstream service không bị quá tải.
-- Autoscaler có thể phản ứng trong thời gian cần thiết.
-- Có headroom cho failure của một zone hoặc node.
-- Warm-up không tạo spike vượt ngưỡng.
+- Total CPU/memory remains within capacity.
+- Nodes have enough resources for maxSurge.
+- Database connection pools stay within limits.
+- Redis, brokers, and downstream services are not overloaded.
+- Autoscalers can react within the required time.
+- Headroom remains for single-zone or single-node failure.
+- Warm-up does not cause threshold-breaching spikes.
 
-Một rollout có thể làm tăng tài nguyên tạm thời đáng kể. Cần đánh giá cả steady-state và surge capacity.
+A rollout can temporarily increase resource consumption significantly. Evaluate both steady-state and surge capacity.
 
-## 6. Post-deployment gates: xác nhận sau khi traffic đã chuyển
+## 6. Post-Deployment Gates: Verification After Traffic Has Shifted
 
-Post-deployment gate xác nhận release tiếp tục hoạt động sau khi rollout hoàn tất. Không nên đánh dấu release thành công ngay khi Deployment báo Available.
+Post-deployment gates verify the release continues operating properly after rollout completes. A release should not be marked successful simply because the Deployment reports Available.
 
-### 6.1. Stability window
+### 6.1. Stability Window
 
-Đặt một cửa sổ quan sát sau khi promote. Thời lượng phụ thuộc:
+Set an observation window after promotion. Duration depends on:
 
-- Tần suất request.
-- Chu kỳ nghiệp vụ.
-- Thời gian xử lý background job.
-- Batch schedule.
-- Độ trễ event/queue.
-- Mức độ quan trọng của dịch vụ.
+- Request frequency.
+- Business cycles.
+- Background job processing times.
+- Batch schedules.
+- Event/queue latency.
+- Service criticality.
 
-Một API nhiều traffic có thể có đủ mẫu sau vài phút. Một batch chạy mỗi ngày cần cửa sổ dài hơn hoặc kiểm thử tương đương. Không chọn thời gian cố định chỉ vì pipeline cần hoàn tất nhanh.
+A high-traffic API may gather enough samples in a few minutes. A daily batch job requires a longer window or equivalent testing. Never choose a fixed short duration merely because the pipeline needs to finish fast.
 
-### 6.2. Business correctness gate
+### 6.2. Business Correctness Gate
 
-Theo dõi kết quả nghiệp vụ, ví dụ:
+Monitor business outcomes, for example:
 
-- Tỷ lệ checkout hoàn tất.
-- Tỷ lệ thanh toán thành công.
-- Tỷ lệ tạo đơn và xử lý đơn.
-- Tính chính xác của hóa đơn.
-- Số giao dịch duplicate hoặc bị bỏ sót.
-- Tỷ lệ workflow hoàn thành.
-- Độ trễ cập nhật read model.
-- Số ticket hoặc complaint liên quan release.
+- Checkout completion rate.
+- Payment success rate.
+- Order creation and processing rate.
+- Invoice accuracy.
+- Number of duplicate or dropped transactions.
+- Workflow completion rate.
+- Read model update lag.
+- Number of release-related tickets or complaints.
 
-Một release có 5xx thấp vẫn có thể sai nghiệp vụ nếu trả HTTP 200 nhưng tính sai tiền hoặc cập nhật sai trạng thái. Business gate cần kiểm tra dữ liệu và outcome, không chỉ status code.
+A release with low 5xx rates can still be functionally wrong if it returns HTTP 200 while miscalculating money or writing incorrect state. Business gates must inspect data and outcomes, not just status codes.
 
-### 6.3. Data integrity gate
+### 6.3. Data Integrity Gate
 
-Sau deploy, kiểm tra:
+After deployment, verify:
 
-- Row count hoặc record count có bất thường không.
-- Tổng giá trị hoặc invariant nghiệp vụ có còn đúng không.
-- Không có orphan record ngoài dự kiến.
-- Migration/backfill hoàn tất và có thể đối chiếu.
-- Event được publish/consume đúng số lượng.
-- Không tăng duplicate, missing event hoặc DLQ.
-- Read/write giữa phiên bản cũ và mới không tạo sai lệch.
+- Whether row counts or record counts show anomalies.
+- Whether totals or business invariants still hold.
+- No unexpected orphan records exist.
+- Migration/backfill completed and can be reconciled.
+- Events are published/consumed in the right quantities.
+- No increase in duplicates, missing events, or DLQ messages.
+- Reads/writes between old and new versions cause no divergence.
 
-Với dữ liệu lớn, có thể dùng sampling, checksum, reconciliation theo batch hoặc truy vấn invariant thay vì quét toàn bộ dữ liệu trên production trong giờ cao điểm.
+For large datasets, use sampling, checksums, batch reconciliation, or invariant queries instead of scanning all production data during peak hours.
 
-### 6.4. Security and access gate
+### 6.4. Security and Access Gate
 
-Xác nhận sau rollout:
+Verify after rollout:
 
-- Authentication và authorization hoạt động.
-- Không có truy cập trái phép hoặc tenant data leakage.
-- Secret và token không xuất hiện trong log.
-- Audit event được ghi.
-- Rate limit và abuse protection còn hiệu lực.
-- Không có endpoint debug hoặc quyền tạm thời bị mở ngoài ý muốn.
+- Authentication and authorization function properly.
+- No unauthorized access or tenant data leakage occurs.
+- Secrets and tokens do not appear in logs.
+- Audit events are recorded.
+- Rate limits and abuse protection remain effective.
+- No debug endpoints or temporary permissions were left open unintentionally.
 
-### 6.5. Release closure gate
+### 6.5. Release Closure Gate
 
-Chỉ đóng release khi:
+Only close the release when:
 
-- Các ring/cohort cần thiết đã được promote.
-- Stability window đạt.
-- Business/data integrity đạt.
-- Không còn alert nghiêm trọng chưa xử lý.
-- Background job và queue đã ổn định.
-- Runbook và release record cập nhật.
-- Artifact cũ được giữ theo retention policy cần thiết.
-- Cửa sổ rollback và điều kiện dọn tài nguyên được xác định.
+- Required rings/cohorts have been promoted.
+- Stability window passes.
+- Business/data integrity passes.
+- No unresolved critical alerts remain.
+- Background jobs and queues have stabilized.
+- Runbooks and release records are updated.
+- Old artifacts are retained per required retention policy.
+- Rollback window and resource cleanup conditions are defined.
 
-Release closure không nhất thiết xóa ngay phiên bản cũ. Blue-Green có thể cần giữ pool cũ trong thời gian rollback; schema/session cũ có thể cần giữ lâu hơn do retention.
+Release closure does not necessarily mean immediately deleting the old version. Blue-Green may need to keep the old pool for the rollback window; old schemas/sessions may need longer retention.
 
-## 7. Đặt threshold có căn cứ
+## 7. Setting Grounded Thresholds
 
-Gate chỉ hữu ích khi threshold phản ánh rủi ro thực tế. Threshold quá lỏng bỏ lọt lỗi; threshold quá chặt gây false positive và chặn release lành mạnh.
+Gates are only useful when thresholds reflect real risk. Overly loose thresholds let bugs slip through; overly tight thresholds cause false positives and block healthy releases.
 
-### 7.1. Dựa trên SLO và error budget
+### 7.1. Based on SLOs and Error Budgets
 
-Nếu service có SLO availability, gate có thể kiểm tra tỷ lệ lỗi candidate và tác động toàn hệ thống so với error budget. Không nên dùng một con số chung cho mọi service. API thanh toán, trang nội bộ và batch analytics có mức độ quan trọng khác nhau.
+If a service has an availability SLO, gates can check candidate error rate and overall system impact against the error budget. Avoid applying one universal number to all services. Payment APIs, internal portals, and batch analytics have different criticality levels.
 
-Có thể đặt:
+You can define:
 
-- Hard threshold: vượt ngưỡng thì pause/abort.
-- Warning threshold: cần quan sát hoặc review thêm.
-- Recovery threshold: điều kiện để resume sau khi pause.
+- Hard threshold: breaching triggers pause/abort.
+- Warning threshold: requires observation or further review.
+- Recovery threshold: condition to resume after a pause.
 
-Threshold phải có owner và thời điểm review. SLO thay đổi thì policy gate cần được cập nhật theo.
+Thresholds must have an owner and review schedule. When SLOs change, gate policies must be updated accordingly.
 
-### 7.2. So sánh với baseline
+### 7.2. Comparing Against a Baseline
 
-Candidate nên được so với stable trong cùng khoảng thời gian và cùng loại traffic khi có thể. Cần điều chỉnh yếu tố:
+The candidate should be compared with stable over the same time interval and same traffic type whenever possible. Account for:
 
-- Ngày trong tuần và giờ cao điểm.
+- Day of week and peak hours.
 - Tenant/segment.
-- Route và loại request.
-- Khu vực và dependency.
-- Traffic volume và mix.
-- Batch hoặc campaign đang diễn ra.
+- Route and request type.
+- Region and dependencies.
+- Traffic volume and mix.
+- Ongoing batches or campaigns.
 
-So sánh p95 giữa hai nhóm có cơ cấu request khác nhau có thể dẫn tới kết luận sai. Nếu candidate chỉ nhận request nhẹ, latency thấp không chứng minh nó chịu được tải thực.
+Comparing p95 between two groups with different request mixes can lead to wrong conclusions. If the candidate only receives lightweight requests, low latency does not prove it can handle real load.
 
-### 7.3. Minimum sample và confidence
+### 7.3. Minimum Sample and Confidence
 
-Một tỷ lệ phần trăm không có mẫu số có thể gây hiểu nhầm. 1 lỗi trên 10 request là 10%; 100 lỗi trên 100.000 request là 0,1%. Tác động thực tế và độ chắc chắn khác nhau.
+A percentage without a denominator can be misleading. 1 error in 10 requests is 10%; 100 errors in 100,000 requests is 0.1%. Practical impact and certainty differ.
 
-Gate cần xác định:
+Gates must define:
 
-- Minimum request count hoặc transaction count.
+- Minimum request count or transaction count.
 - Minimum duration.
-- Phân đoạn theo route/tenant/region quan trọng.
-- Cách xử lý traffic thấp.
-- Khi nào dùng confidence interval hoặc phương pháp thống kê.
-- Khi nào không đủ dữ liệu để quyết định.
+- Segmentation by critical route/tenant/region.
+- How to handle low traffic.
+- When to use confidence intervals or statistical methods.
+- When data is insufficient to decide.
 
-Không promote chỉ vì thời gian đã hết nếu minimum sample chưa đạt. Kết quả đúng lúc đó là WAIT.
+Do not promote simply because time elapsed if minimum samples are not met. The right result then is WAIT.
 
-### 7.4. Ví dụ threshold minh họa
+### 7.4. Illustrative Threshold Examples
 
-| Chỉ số | Warning | Hard gate minh họa | Ghi chú |
-|---|---:|---:|---|
-| Candidate 5xx | Tăng 10% tương đối | Vượt 2% và đủ mẫu | Cần so với baseline cùng route |
-| p95 latency | Tăng 10% | Tăng 25% liên tục | Không dùng nếu sample quá thấp |
-| Pod restart | Có restart mới | Crash loop hoặc restart lặp | Phân tích nguyên nhân và phạm vi |
-| Queue lag | Tăng nhẹ | Vượt SLA xử lý | Xét tốc độ tăng và khả năng drain |
-| Business success | Giảm nhẹ | Giảm vượt ngưỡng nghiệp vụ | Ưu tiên metric critical |
-| DB saturation | Headroom giảm | Vượt capacity safe limit | Bao gồm stable và candidate |
-
-Các con số chỉ minh họa cách viết policy. Mỗi service phải đặt ngưỡng dựa trên SLO, lịch sử và mức độ rủi ro, không sao chép nguyên xi.
-
-## 8. Gate theo từng chiến lược triển khai
-
-Cùng một gate có thể áp dụng cho nhiều chiến lược nhưng hành động và phạm vi khác nhau.
-
-| Chiến lược | Gate trước | Gate trong rollout | Gate sau |
+| Metric | Warning | Illustrative Hard Gate | Notes |
 |---|---|---|---|
-| Recreate | Artifact, migration, downtime plan, backup | Startup/readiness, smoke test, capacity | Stability và business correctness |
-| Rolling Update | Mixed-version compatibility, maxSurge capacity | Mỗi batch Pod Ready, health, error rate | Tất cả replica đúng digest và ổn định |
-| Blue-Green | Green warm-up, target registration, data compatibility | Synthetic test, route switch, LB health | Green ổn định; Blue giữ sẵn cho rollback |
-| Canary | Candidate readiness, cohort/traffic policy, baseline | Sample size, canary analysis, guardrails | Promote đủ phạm vi và stability window |
+| Candidate 5xx | 10% relative increase | Exceeds 2% with sufficient samples | Compare against baseline on same route |
+| p95 latency | 10% increase | Sustained 25% increase | Do not use if sample count is too low |
+| Pod restarts | New restarts observed | Crash loop or repeated restarts | Analyze root cause and scope |
+| Queue lag | Slight increase | Exceeds processing SLA | Consider growth rate and drain capability |
+| Business success | Slight drop | Drops beyond business threshold | Prioritize critical metrics |
+| DB saturation | Headroom shrinks | Exceeds safe capacity limit | Include both stable and candidate |
+
+These numbers only illustrate how to write policy. Each service must set thresholds based on its SLO, history, and risk level rather than copying them verbatim.
+
+## 8. Gates by Deployment Strategy
+
+The same gate can apply across multiple strategies, but actions and scope differ.
+
+| Strategy | Pre-Deployment Gates | In-Rollout Gates | Post-Deployment Gates |
+|---|---|---|---|
+| Recreate | Artifact, migration, downtime plan, backup | Startup/readiness, smoke test, capacity | Stability and business correctness |
+| Rolling Update | Mixed-version compatibility, maxSurge capacity | Per-batch Pod Ready, health, error rate | All replicas on exact digest and stable |
+| Blue-Green | Green warm-up, target registration, data compatibility | Synthetic test, route switch, LB health | Green stable; Blue kept ready for rollback |
+| Canary | Candidate readiness, cohort/traffic policy, baseline | Sample size, canary analysis, guardrails | Full scope promotion and stability window |
 
 ### 8.1. Recreate
 
-Recreate có thể tạo downtime khi dừng phiên bản cũ trước khi phiên bản mới sẵn sàng. Gate cần kiểm tra:
+Recreate can cause downtime when stopping the old version before the new version is ready. Gates must verify:
 
-- Downtime được chấp nhận và thông báo.
-- Có maintenance window nếu cần.
-- Database migration tương thích với trạng thái phục hồi.
-- Backup/restore hoặc forward fix plan phù hợp.
-- Phiên bản mới warm-up và health check thành công trước khi mở traffic.
-- Sau khi mở, smoke test và business check đạt.
+- Downtime is accepted and communicated.
+- A maintenance window is active if required.
+- Database migrations are compatible with recovery states.
+- Backup/restore or forward-fix plan is appropriate.
+- New version warms up and passes health checks before opening traffic.
+- After opening, smoke tests and business checks pass.
 
 ### 8.2. Rolling Update
 
-Rolling Update cần gate ở từng batch:
+Rolling Update needs gates per batch:
 
-- Pod mới Ready và Available đủ thời gian.
-- Không giảm capacity dưới mức an toàn.
-- Pod cũ được drain đúng.
-- Error rate/latency không tăng vượt threshold.
-- Không có mixed-version incompatibility ở API, event, session hoặc database.
-- Rollout không vượt progress deadline.
+- New Pods stay Ready and Available for sufficient time.
+- Capacity does not drop below safe levels.
+- Old Pods drain properly.
+- Error rate/latency does not increase past thresholds.
+- No mixed-version incompatibility in APIs, events, sessions, or database.
+- Rollout does not exceed progress deadline.
 
-Nếu một batch fail, pause rollout để điều tra. Không tiếp tục tạo Pod mới chỉ vì controller vẫn còn khả năng tiến triển.
+If a batch fails, pause the rollout to investigate. Do not continue creating new Pods simply because the controller still has room to progress.
 
 ### 8.3. Blue-Green
 
-Blue-Green có thể chuyển traffic nhanh nên gate trước cutover rất quan trọng:
+Blue-Green can switch traffic rapidly, making pre-cutover gates critical:
 
-- Green đủ replica và resource.
-- Warm-up và target registration hoàn tất.
-- Synthetic test qua đường routing thực tế thành công.
-- Schema và session tương thích.
-- Có metric phân biệt Blue/Green.
-- Rollback route về Blue đã được thử.
+- Green has sufficient replicas and resources.
+- Warm-up and target registration complete.
+- Synthetic tests succeed over the actual routing path.
+- Schemas and sessions are compatible.
+- Metrics distinguish Blue from Green.
+- Rollback routing back to Blue has been tested.
 
-Sau cutover, giữ Blue trong cửa sổ rollback. Chỉ dọn Blue khi release closure gate đạt và dữ liệu/session không còn phụ thuộc.
+After cutover, keep Blue during the rollback window. Only clean up Blue once the release closure gate passes and data/sessions no longer depend on it.
 
 ### 8.4. Canary
 
-Canary cần gate theo tỷ lệ traffic và cohort:
+Canary needs gates by traffic share and cohort:
 
-- Candidate healthy trước khi nhận traffic.
-- Assignment ổn định.
-- Có minimum sample.
-- So sánh cùng route và phân khúc.
-- Hard guardrail cho reliability và business.
-- Có bước tăng traffic và thời gian quan sát rõ.
-- Có tự động pause/abort khi vi phạm.
+- Candidate is healthy before receiving traffic.
+- Assignment is stable.
+- Minimum samples are met.
+- Comparisons are within the same route and segment.
+- Hard guardrails exist for reliability and business outcomes.
+- Traffic ramp steps and observation windows are clearly defined.
+- Automatic pause/abort triggers on violation.
 
-Không tăng từ 1% lên 100% chỉ vì candidate có ít lỗi. Mỗi bước cần đủ mẫu và capacity.
+Do not jump from 1% to 100% merely because the candidate had few errors. Each step needs sufficient samples and capacity.
 
-## 9. Automated gate và manual approval
+## 9. Automated Gates and Manual Approvals
 
-### 9.1. Gate tự động
+### 9.1. Automated Gates
 
-Tự động hóa phù hợp với điều kiện có thể đo và lặp lại:
+Automation fits measurable, repeatable conditions:
 
 - Test pass/fail.
 - Artifact signature/provenance.
-- Vulnerability threshold.
-- Manifest policy.
+- Vulnerability thresholds.
+- Manifest policies.
 - Migration compatibility.
-- Pod readiness và target health.
-- Canary metric và sample size.
+- Pod readiness and target health.
+- Canary metrics and sample size.
 - SLO/error budget.
-- Data reconciliation theo invariant đã định nghĩa.
+- Data reconciliation against defined invariants.
 
-Gate tự động cần có timeout, retry policy và nguồn dữ liệu đáng tin cậy. Nếu Prometheus hoặc telemetry backend mất kết nối, query trả về empty series có thể bị hiểu sai thành zero error. Gate phải phân biệt không có lỗi với không có dữ liệu.
+Automated gates need timeouts, retry policies, and reliable data sources. If Prometheus or the telemetry backend loses connectivity, queries returning empty series could be misinterpreted as zero errors. Gates must distinguish zero errors from missing data.
 
-### 9.2. Manual approval
+### 9.2. Manual Approval
 
-Manual approval phù hợp với quyết định cần bối cảnh hoặc trách nhiệm:
+Manual approval fits decisions requiring context or accountability:
 
-- Release có rủi ro cao.
-- Thay đổi dữ liệu không thể đảo ngược.
-- Ngoại lệ security.
-- Mở rộng tới tenant hoặc region quan trọng.
-- Thực hiện cutover hoặc restore.
-- Đóng cửa sổ rollback.
+- High-risk releases.
+- Irreversible data changes.
+- Security exceptions.
+- Expanding to critical tenants or regions.
+- Executing cutover or restore.
+- Closing the rollback window.
 
-Approval phải gắn với release ID, người phê duyệt, thời điểm, lý do và bằng chứng. Không dùng một nút “Approve” chung mà không chỉ rõ người đó đang chấp nhận rủi ro gì.
+Approvals must be tied to release ID, approver, timestamp, reason, and evidence. Do not use a generic "Approve" button without clarifying what risk the approver is accepting.
 
-### 9.3. Tránh approval fatigue
+### 9.3. Avoiding Approval Fatigue
 
-Nếu mọi release đều cần nhiều cấp phê duyệt, người duyệt sẽ bấm theo thói quen. Hãy phân loại risk:
+If every release requires multi-level approvals, approvers will click out of habit. Classify risk instead:
 
-- Low risk: tự động nếu hard gates đạt.
-- Medium risk: owner review hoặc một approval phù hợp.
-- High risk: nhiều chuyên gia liên quan, canary và kế hoạch phục hồi đã xác minh.
-- Critical/destructive: quy trình thay đổi riêng, xác nhận dữ liệu và người chịu trách nhiệm.
+- Low risk: automated if hard gates pass.
+- Medium risk: owner review or one appropriate approval.
+- High risk: relevant domain experts, canary, and verified recovery plan.
+- Critical/destructive: dedicated change process, data validation, and accountable owner.
 
-Phê duyệt thủ công không thay thế test hoặc telemetry.
+Manual approval does not replace tests or telemetry.
 
-## 10. Pause, abort, rollback và roll forward
+## 10. Pause, Abort, Rollback, and Roll Forward
 
-Gate phải gắn với hành động vận hành cụ thể.
+Gates must be tied to specific operational actions.
 
 ### 10.1. Pause
 
-Pause giữ nguyên phạm vi hiện tại, không promote thêm traffic hoặc replica. Dùng khi:
+Pause holds the current scope without promoting further traffic or replicas. Use when:
 
-- Chưa đủ mẫu.
-- Telemetry bị gián đoạn.
-- Có cảnh báo cần điều tra.
-- Dependency đang có incident.
-- Candidate chưa ổn định nhưng chưa có bằng chứng cần rollback ngay.
+- Samples are insufficient.
+- Telemetry is interrupted.
+- Warnings require investigation.
+- A dependency has an ongoing incident.
+- Candidate is unstable, yet evidence does not require immediate rollback.
 
-Trong lúc pause, cần có timeout và owner. Pause vô thời hạn mà không có người xử lý sẽ khiến release bị bỏ quên.
+During a pause, require a timeout and an owner. An indefinite pause without an assignee leads to forgotten releases.
 
 ### 10.2. Abort
 
-Abort dừng release trước khi tiếp tục mở rộng. Có thể hủy candidate, ngừng job hoặc đóng rollout. Cần xác định trạng thái của migration, message, job và side effect đã chạy.
+Abort stops the release before further expansion. It may cancel the candidate, halt jobs, or terminate the rollout. Determine the state of migrations, messages, jobs, and side effects already executed.
 
-Abort không đồng nghĩa database tự quay lại trạng thái trước.
+Abort does not automatically revert the database to its prior state.
 
 ### 10.3. Rollback
 
-Rollback đưa traffic hoặc code về phiên bản trước khi điều kiện tương thích cho phép. Trước khi rollback, kiểm tra:
+Rollback shifts traffic or code back to the previous version when compatibility conditions allow. Before rolling back, verify:
 
-- Binary cũ có đọc được schema/data mới không?
-- Event/message mới có còn trong queue không?
-- Session/token có tương thích không?
-- Có side effect đã xảy ra không?
-- Có cần compensation hoặc reconciliation không?
-- Backend cũ còn capacity và healthy không?
+- Can the old binary read the new schema/data?
+- Are new events/messages still in queues?
+- Are sessions/tokens compatible?
+- Have side effects already occurred?
+- Is compensation or reconciliation needed?
+- Do old backends still have capacity and health?
 
-### 10.4. Roll forward
+### 10.4. Roll Forward
 
-Roll forward triển khai bản sửa tiếp theo trên trạng thái hiện tại. Dùng khi schema/data đã tiến về phía trước hoặc rollback không an toàn. Gate cần kiểm tra migration mới, compatibility và khả năng phục hồi trước khi tiếp tục.
+Roll forward deploys a subsequent fix on top of the current state. Use when schema/data have already moved forward or rollback is unsafe. Gates must verify the new migration, compatibility, and recoverability before proceeding.
 
-### 10.5. Hard stop và blast radius
+### 10.5. Hard Stops and Blast Radius
 
-Một số lỗi cần dừng ngay mà không chờ hết cửa sổ phân tích:
+Some failures require stopping immediately without waiting for an analysis window to finish:
 
-- Rò rỉ dữ liệu hoặc lỗi authorization.
-- Sai lệch thanh toán/giao dịch nghiêm trọng.
-- Mất dữ liệu hoặc corruption.
-- Tác động lan rộng tới dependency.
-- Tỷ lệ lỗi vượt ngưỡng incident.
-- Phát hiện artifact/provenance không đáng tin cậy.
+- Data leaks or authorization flaws.
+- Severe payment/transaction discrepancies.
+- Data loss or corruption.
+- Cascading impact on dependencies.
+- Incident-level error rates.
+- Untrusted artifact/provenance discovered.
 
-Hard stop phải được định nghĩa trước và có hành động rõ ràng. Không chờ metric tổng hợp đủ mẫu nếu đã có bằng chứng lỗi nghiêm trọng.
+Hard stops must be predefined with clear actions. Never wait for aggregate metrics to reach sample minimums when evidence of severe failure already exists.
 
-## 11. Ngoại lệ và cơ chế bypass gate
+## 11. Exceptions and Gate Bypass Mechanisms
 
-Có thể có tình huống cần phát hành khẩn cấp khi một gate không thể chạy hoặc có false positive. Ngoại lệ cần được kiểm soát chặt:
+Emergency releases may be needed when a gate cannot run or yields a false positive. Exceptions must be tightly controlled:
 
-- Chỉ rõ gate nào được bypass.
-- Lý do và bằng chứng thay thế.
-- Phạm vi release và môi trường.
-- Người có quyền chấp nhận rủi ro.
-- Thời hạn hết hiệu lực.
-- Kế hoạch khắc phục và kiểm tra bù.
-- Audit trail không thể sửa âm thầm.
+- Specify which gate is bypassed.
+- Reason and alternative evidence.
+- Release scope and environment.
+- Authorized risk acceptor.
+- Expiration time.
+- Remediation and follow-up verification plan.
+- Immutable audit trail that cannot be silently edited.
 
-Không nên cho phép developer tự đặt biến môi trường để bỏ qua hard gate production. Nếu có break-glass, quyền phải hạn chế, được log và rà soát sau incident.
+Developers should not be allowed to set environment variables to skip production hard gates. If break-glass exists, permissions must be restricted, logged, and reviewed post-incident.
 
-Một số gate có thể được thay bằng bằng chứng tương đương. Ví dụ, nếu integration test environment đang lỗi, có thể cần chạy test trong môi trường cô lập khác. Nhưng nếu không có bằng chứng đủ tin cậy, trạng thái phải là WAIT/FAIL theo policy.
+Some gates can be satisfied with equivalent evidence. For example, if the integration test environment is down, tests might run in another isolated environment. Without sufficiently reliable evidence, however, the status must remain WAIT/FAIL per policy.
 
-## 12. Release record và audit evidence
+## 12. Release Records and Audit Evidence
 
-Một release record nên lưu:
+A release record should store:
 
 ~~~yaml
 release:
@@ -663,21 +663,21 @@ release:
     owner: release-oncall
 ~~~
 
-Đây là cấu trúc minh họa. Tên field và hệ thống lưu record tùy tổ chức. Không ghi secret hoặc dữ liệu cá nhân vào evidence. Link tới report cần có quyền truy cập và retention phù hợp.
+This structure is illustrative. Field names and storage systems vary by organization. Do not store secrets or personal data in evidence. Links to reports need appropriate access controls and retention.
 
-Audit evidence giúp trả lời:
+Audit evidence helps answer:
 
-- Artifact nào đã được deploy?
-- Gate nào đã chạy trên artifact đó?
-- Ai phê duyệt và dựa trên bằng chứng nào?
-- Khi nào traffic được chuyển?
-- Threshold nào được sử dụng?
-- Có ngoại lệ nào?
-- Vì sao release được promote, pause hoặc rollback?
+- Which artifact was deployed?
+- Which gates ran on that artifact?
+- Who approved, and based on what evidence?
+- When was traffic shifted?
+- Which thresholds were used?
+- Were any exceptions granted?
+- Why was the release promoted, paused, or rolled back?
 
-## 13. Ví dụ pipeline gate theo ba giai đoạn
+## 13. Three-Stage Pipeline Gate Example
 
-Một pipeline khái quát:
+A conceptual pipeline:
 
 ~~~text
 PRE-DEPLOYMENT
@@ -713,210 +713,209 @@ POST-DEPLOYMENT
   retain_rollback_artifacts_as_required()
 ~~~
 
-Các hàm là pseudocode mô tả trình tự, không phải cú pháp pipeline của một nền tảng cụ thể. Trong implementation, mỗi bước cần exit code, timeout, log và evidence reference.
+These functions are pseudocode describing sequence, not a specific platform's pipeline syntax. In implementation, each step needs exit codes, timeouts, logs, and evidence references.
 
-### 13.1. Gate theo môi trường
+### 13.1. Gates by Environment
 
-Có thể áp dụng mức gate khác nhau:
+Different gate levels can apply per environment:
 
-| Environment | Mục tiêu | Gate chính |
+| Environment | Objective | Main Gates |
 |---|---|---|
-| Local/CI | Phản hồi nhanh | Lint, unit, static checks |
-| Integration | Kiểm tra tương tác | Integration, contract, migration test |
-| Staging | Gần production | E2E, performance smoke, config, deployment rehearsal |
-| Pre-production | Xác nhận release candidate | Security, capacity, backup/restore rehearsal theo rủi ro |
-| Production | Bảo vệ người dùng và dữ liệu | Approval, progressive rollout, health, SLO và business gates |
+| Local/CI | Fast feedback | Lint, unit, static checks |
+| Integration | Verify interactions | Integration, contract, migration tests |
+| Staging | Production-like | E2E, performance smoke, config, deployment rehearsal |
+| Pre-production | Validate release candidate | Security, capacity, backup/restore rehearsal by risk |
+| Production | Protect users and data | Approval, progressive rollout, health, SLO and business gates |
 
-Staging không tự động chứng minh production an toàn. Khác biệt về dữ liệu, traffic, IAM, network và dependency cần được tính tới.
+Staging does not automatically prove production is safe. Differences in data, traffic, IAM, networking, and dependencies must be accounted for.
 
-## 14. Gate và các tín hiệu quan sát
+## 14. Gates and Observability Signals
 
-### 14.1. Health không phải business correctness
+### 14.1. Health Is Not Business Correctness
 
-Health check trả 200 chỉ chứng minh một endpoint đáp ứng hợp đồng của nó. Nó không chứng minh người dùng hoàn tất được nghiệp vụ. Cần kết hợp:
+A health check returning 200 only proves an endpoint meets its health contract. It does not prove users can complete business workflows. Combine:
 
 - Liveness/readiness/startup.
-- Synthetic transaction.
-- Error rate và latency.
-- Business success metric.
-- Data integrity và reconciliation.
+- Synthetic transactions.
+- Error rate and latency.
+- Business success metrics.
+- Data integrity and reconciliation.
 - Queue/worker completion.
 
-### 14.2. Metric phải phân đoạn đúng
+### 14.2. Metrics Must Be Properly Segmented
 
-Khi có stable/candidate, metric nên phân biệt:
+When stable and candidate coexist, metrics should distinguish:
 
-- Release ID hoặc version.
+- Release ID or version.
 - Route/API operation.
 - Region/zone/cluster.
-- Tenant segment hoặc cohort với cardinality được kiểm soát.
+- Tenant segment or cohort with controlled cardinality.
 - Dependency.
 - Error type.
 
-Không dùng user ID, order ID hoặc session ID làm label metric có cardinality cao. Có thể dùng trace/log có kiểm soát để điều tra một request cụ thể.
+Do not use high-cardinality IDs like user ID, order ID, or session ID as metric labels. Use controlled traces/logs to investigate individual requests.
 
-### 14.3. Không để telemetry mất tích thành PASS
+### 14.3. Do Not Let Missing Telemetry Become PASS
 
-Nếu metric backend không nhận dữ liệu, query trả về empty series có thể bị hiểu sai thành zero error. Gate phải phân biệt:
+If the metric backend stops receiving data, queries returning empty series may be misread as zero errors. Gates must distinguish:
 
-- Có metric và giá trị nằm trong ngưỡng.
-- Không có metric do traffic thấp.
-- Không có metric do pipeline telemetry hỏng.
-- Metric stale hoặc query lỗi.
+- Metrics exist and values are within thresholds.
+- No metrics due to low traffic.
+- No metrics due to broken telemetry pipeline.
+- Stale metrics or query failure.
 
-Khi thiếu dữ liệu quan trọng, trạng thái nên là WAIT hoặc FAIL tùy policy. Cần health check cho chính hệ thống quan sát.
+When critical data is missing, the status should be WAIT or FAIL per policy. Health checks are needed for the observability system itself.
 
-## 15. Bài thực hành: xây dựng release gates cho orders-api
+## 15. Hands-On Lab: Building Release Gates for orders-api
 
-### Mục tiêu
+### Objective
 
-Thiết kế một bộ gate trước, trong và sau triển khai cho dịch vụ orders-api. Release thay đổi code xử lý checkout và thêm một field database. Người học phải chọn gate, đặt threshold, mô phỏng kết quả và đưa ra quyết định promote/pause/rollback.
+Design a pre-deployment, in-deployment, and post-deployment gate set for the `orders-api` service. The release modifies checkout handling code and adds a database field. Learners must select gates, set thresholds, simulate outcomes, and make promote/pause/rollback decisions.
 
-### Chuẩn bị
+### Preparation
 
-- Một artifact stable và candidate có digest.
-- Pipeline CI/CD thử nghiệm.
-- Bộ unit/integration/contract test.
-- Migration thêm field theo expand–migrate–contract.
-- Kubernetes Deployment hoặc môi trường cloud tương đương.
-- Dashboard metric stable/candidate.
-- Synthetic checkout test dùng tenant/dữ liệu thử nghiệm.
-- Release record và người phê duyệt giả lập.
+- Stable and candidate artifacts with digests.
+- Test CI/CD pipeline.
+- Unit/integration/contract test suites.
+- Migration adding a field via expand–migrate–contract.
+- Kubernetes Deployment or equivalent cloud environment.
+- Stable/candidate metric dashboard.
+- Synthetic checkout test using test tenant/data.
+- Simulated release record and approver.
 
-### Bước 1 — Phân loại rủi ro
+### Step 1 — Classify Risk
 
-Ghi các thay đổi:
+Record the changes:
 
-- Code checkout thay đổi.
-- Database thêm field optional.
-- Candidate tạo thêm một event.
-- Feature flag chỉ bật cho cohort nhỏ.
+- Checkout code changes.
+- Database adds an optional field.
+- Candidate emits an additional event.
+- Feature flag enabled only for a small cohort.
 
-Phân loại mỗi thay đổi theo impact, likelihood, blast radius và khả năng phục hồi. Từ đó xác định gate hard/advisory.
+Classify each change by impact, likelihood, blast radius, and recoverability. Determine hard vs. advisory gates accordingly.
 
-### Bước 2 — Xác định pre-deployment gates
+### Step 2 — Define Pre-Deployment Gates
 
-Thiết lập tối thiểu:
+Configure at minimum:
 
-- Source review và required checks.
+- Source review and required checks.
 - Artifact digest/signature.
-- Unit/integration/contract test.
+- Unit/integration/contract tests.
 - Security scan.
 - Config validation.
-- Migration compatibility và backfill plan.
-- Capacity cho candidate và maxSurge.
-- Dashboard, alert và rollback plan.
+- Migration compatibility and backfill plan.
+- Capacity for candidate and maxSurge.
+- Dashboards, alerts, and rollback plan.
 
-Ghi evidence reference cho từng gate.
+Record an evidence reference for each gate.
 
-### Bước 3 — Triển khai candidate
+### Step 3 — Deploy Candidate
 
-1. Deploy candidate vào phạm vi nhỏ.
-2. Chờ startup/readiness và backend registration.
-3. Chạy smoke test qua ingress/gateway.
-4. Xác nhận traffic candidate thực tế.
-5. Theo dõi Pod health, resource và dependency.
-6. Chỉ mở traffic thật khi các gate bắt buộc đạt.
+1. Deploy candidate to a small scope.
+2. Wait for startup/readiness and backend registration.
+3. Run smoke tests through ingress/gateway.
+4. Verify actual candidate traffic.
+5. Monitor Pod health, resources, and dependencies.
+6. Open real traffic only when mandatory gates pass.
 
-### Bước 4 — Mô phỏng các kết quả gate
+### Step 4 — Simulate Gate Outcomes
 
-Thử các tình huống:
+Test the scenarios:
 
-- Unit test fail.
-- Image scan phát hiện critical vulnerability.
-- Migration compatibility chưa đạt.
-- Candidate Ready nhưng target LB chưa healthy.
-- Canary có 0 lỗi nhưng chưa đủ sample.
-- Error rate vượt hard threshold.
-- Metric backend mất dữ liệu.
-- Business success giảm dù HTTP 5xx không tăng.
+- Unit test fails.
+- Image scan detects a critical vulnerability.
+- Migration compatibility fails.
+- Candidate Ready but LB target not healthy.
+- Canary has 0 errors but insufficient samples.
+- Error rate breaches hard threshold.
+- Metric backend loses data.
+- Business success drops even though HTTP 5xx does not rise.
 
-Với mỗi tình huống, ghi trạng thái PASS/FAIL/WAIT/SKIP và hành động cần thực hiện.
+For each scenario, record the PASS/FAIL/WAIT/SKIP status and required action.
 
-### Bước 5 — Promote hoặc rollback
+### Step 5 — Promote or Rollback
 
-- Promote một bước traffic khi sample và guardrail đạt.
-- Pause khi chưa đủ mẫu hoặc telemetry không đáng tin.
-- Abort khi hard gate vi phạm.
-- Thử rollback code và xác minh schema/event/session tương thích.
-- Nếu rollback không an toàn, lập forward-fix plan.
+- Promote one traffic step when samples and guardrails pass.
+- Pause when samples are insufficient or telemetry is untrustworthy.
+- Abort when hard gates are violated.
+- Attempt code rollback and verify schema/event/session compatibility.
+- If rollback is unsafe, create a forward-fix plan.
 
-### Bước 6 — Post-deployment closure
+### Step 6 — Post-Deployment Closure
 
-- Theo dõi stability window.
-- Chạy synthetic transaction và kiểm tra business metric.
-- Đối chiếu record/event quan trọng.
-- Kiểm tra queue, worker và DLQ.
-- Xác nhận không còn alert nghiêm trọng.
-- Hoàn tất release record và lưu evidence.
+- Monitor the stability window.
+- Run synthetic transactions and verify business metrics.
+- Reconcile critical records/events.
+- Inspect queues, workers, and DLQ.
+- Confirm no critical alerts remain.
+- Finalize the release record and store evidence.
 
-### Bảng ghi gate
+### Gate Log Table
 
-| ID | Giai đoạn | Điều kiện | Loại | Evidence | Kết quả | Hành động |
+| ID | Stage | Condition | Type | Evidence | Result | Action |
 |---|---|---|---|---|---|---|
-| G-01 | Trước | Required tests đạt | Hard |  |  |  |
-| G-02 | Trước | Artifact provenance hợp lệ | Hard |  |  |  |
-| G-03 | Trước | Migration tương thích | Hard |  |  |  |
-| G-04 | Trong | Candidate Ready và registered | Hard |  |  |  |
-| G-05 | Trong | Smoke test đạt | Hard |  |  |  |
-| G-06 | Trong | Canary đủ mẫu và guardrail đạt | Hard |  |  |  |
-| G-07 | Sau | Business metric ổn định | Hard |  |  |  |
-| G-08 | Sau | Data integrity và queue đạt | Theo rủi ro |  |  |  |
-| G-09 | Sau | Release record đầy đủ | Hard |  |  |  |
+| G-01 | Pre | Required tests pass | Hard |  |  |  |
+| G-02 | Pre | Artifact provenance valid | Hard |  |  |  |
+| G-03 | Pre | Migration compatible | Hard |  |  |  |
+| G-04 | In | Candidate Ready and registered | Hard |  |  |  |
+| G-05 | In | Smoke tests pass | Hard |  |  |  |
+| G-06 | In | Canary sufficient samples and guardrails pass | Hard |  |  |  |
+| G-07 | Post | Business metrics stable | Hard |  |  |  |
+| G-08 | Post | Data integrity and queues healthy | By risk |  |  |  |
+| G-09 | Post | Release record complete | Hard |  |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao build thành công không đủ để cho phép deploy?
-- Khi nào một gate nên là hard gate và khi nào advisory?
-- Vì sao WAIT khác PASS?
-- Nếu telemetry mất kết nối, pipeline nên làm gì?
-- Làm thế nào đặt minimum sample cho canary?
-- Vì sao candidate health tốt nhưng business correctness vẫn có thể sai?
-- Gate nào cần owner security, data hoặc product phê duyệt?
-- Khi rollback code, những trạng thái nào không tự quay lại?
-- Làm sao bảo đảm evidence gắn với đúng artifact digest?
-- Điều kiện nào cho phép đóng release và dọn phiên bản cũ?
+- Why is a successful build not enough to allow deployment?
+- When should a gate be a hard gate versus an advisory gate?
+- Why is WAIT different from PASS?
+- If telemetry loses connectivity, what should the pipeline do?
+- How do you set minimum samples for a canary?
+- Why can candidate health look good while business correctness is wrong?
+- Which gates require security, data, or product owner approval?
+- When rolling back code, which states do not automatically revert?
+- How do you ensure evidence is bound to the exact artifact digest?
+- What conditions allow closing a release and cleaning up the old version?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Có gate map cho cả ba giai đoạn.
-- Mỗi gate có owner, threshold, evidence và action.
-- Phân biệt PASS/FAIL/WAIT/SKIP.
-- Có risk classification và hard/advisory policy.
-- Có smoke, health, canary và business checks.
-- Có phương án pause/abort/rollback/forward fix.
-- Có release record liên kết artifact digest và evidence.
-- Đã mô phỏng ít nhất một gate fail và một gate wait.
-- Có post-deployment stability window và closure criteria.
+- Gate map exists for all three stages.
+- Every gate has an owner, threshold, evidence, and action.
+- PASS/FAIL/WAIT/SKIP are clearly distinguished.
+- Risk classification and hard/advisory policy exist.
+- Smoke, health, canary, and business checks exist.
+- Pause/abort/rollback/forward-fix plans exist.
+- Release record links artifact digest and evidence.
+- Simulated at least one gate fail and one gate wait.
+- Post-deployment stability window and closure criteria exist.
 
-## 16. Checklist thiết kế quality gates
+## 16. Quality Gate Design Checklist
 
-- [ ] Gate gắn với mục tiêu rủi ro cụ thể.
-- [ ] Có owner và phạm vi áp dụng.
-- [ ] Có điều kiện định lượng hoặc định tính rõ ràng.
-- [ ] Có nguồn evidence và retention phù hợp.
-- [ ] Có threshold, sample size và cửa sổ đánh giá.
-- [ ] Phân biệt hard gate và advisory gate.
-- [ ] Có PASS, FAIL, WAIT và SKIP với semantics rõ.
-- [ ] Timeout không tự động biến WAIT thành PASS.
-- [ ] Pre-deployment kiểm tra source, artifact, test, security, config, data và capacity.
-- [ ] In-deployment kiểm tra startup/readiness, registration, smoke, routing, health và canary.
-- [ ] Post-deployment kiểm tra stability, business correctness, data integrity và security.
-- [ ] Metric được phân đoạn theo release/version và route phù hợp.
-- [ ] Telemetry thiếu hoặc stale không bị hiểu là zero error.
-- [ ] Có minimum sample và cách xử lý traffic thấp.
-- [ ] Có hành động pause/abort/rollback/roll forward.
-- [ ] Rollback được kiểm tra cùng schema, event, session và side effect.
-- [ ] Ngoại lệ có người chấp nhận, lý do và thời hạn.
-- [ ] Release record lưu artifact digest, gate results và approvals.
-- [ ] Gate được rà soát định kỳ để giảm false positive và tránh bypass.
-- [ ] Release closure có stability window và tiêu chí dọn tài nguyên.
+- [ ] Gates tie to specific risk objectives.
+- [ ] Owners and applicability scopes are defined.
+- [ ] Quantitative or qualitative conditions are clear.
+- [ ] Evidence sources and appropriate retention exist.
+- [ ] Thresholds, sample sizes, and evaluation windows exist.
+- [ ] Hard gates and advisory gates are distinguished.
+- [ ] PASS, FAIL, WAIT, and SKIP have clear semantics.
+- [ ] Timeouts do not automatically turn WAIT into PASS.
+- [ ] Pre-deployment checks source, artifact, tests, security, config, data, and capacity.
+- [ ] In-deployment checks startup/readiness, registration, smoke, routing, health, and canary.
+- [ ] Post-deployment checks stability, business correctness, data integrity, and security.
+- [ ] Metrics are properly segmented by release/version and route.
+- [ ] Missing or stale telemetry is not treated as zero error.
+- [ ] Minimum samples and low-traffic handling exist.
+- [ ] Pause/abort/rollback/roll-forward actions exist.
+- [ ] Rollback is verified alongside schemas, events, sessions, and side effects.
+- [ ] Exceptions have an approver, reason, and expiration.
+- [ ] Release records store artifact digest, gate results, and approvals.
+- [ ] Gates are periodically reviewed to reduce false positives and prevent bypasses.
+- [ ] Release closure has a stability window and resource cleanup criteria.
 
-## 17. Tự đánh giá
+## 17. Self-Assessment
 
-Người học hoàn thành bài khi có thể thiết kế một bộ quality gate xuyên suốt trước, trong và sau triển khai. Người học cần nêu rõ gate nào chặn release, gate nào chỉ cảnh báo, dữ liệu nào chứng minh kết quả và hành động nào xảy ra khi điều kiện không đạt.
+Learners complete this lesson when they can design an end-to-end quality gate set across pre-deployment, in-deployment, and post-deployment. Learners must clearly state which gates block releases, which only warn, what data proves outcomes, and what actions occur when conditions fail.
 
-**Sai lầm cần tránh:** coi pipeline xanh là bằng chứng production an toàn; chỉ kiểm tra Pod Ready mà bỏ qua routing và business outcome; dùng threshold không có baseline hoặc sample size; coi thiếu telemetry là không có lỗi; cho phép bypass hard gate không audit; và đóng release ngay khi rollout controller báo hoàn tất.
+**Pitfalls to avoid:** treating a green pipeline as proof production is safe; checking only Pod Ready while ignoring routing and business outcomes; using thresholds without baselines or sample sizes; treating missing telemetry as zero errors; allowing unaudited hard-gate bypasses; and closing a release as soon as the rollout controller reports complete.
 
-Kết quả cuối cùng là một quy trình phát hành có thể giải thích và kiểm toán: artifact được xác minh trước khi deploy, rollout chỉ mở rộng khi runtime và traffic đạt guardrail, sau đó release chỉ được đóng khi độ ổn định và kết quả nghiệp vụ đã được xác nhận. Cổng kiểm soát được thiết kế tốt giúp phát hiện rủi ro sớm, giới hạn blast radius và đưa ra quyết định nhất quán giữa các lần phát hành.
-
+The end result is an explainable and auditable release process: artifacts are verified before deployment, rollouts expand only when runtime and traffic meet guardrails, and releases close only after stability and business outcomes are confirmed. Well-designed quality gates surface risks early, limit blast radius, and produce consistent decisions across releases.

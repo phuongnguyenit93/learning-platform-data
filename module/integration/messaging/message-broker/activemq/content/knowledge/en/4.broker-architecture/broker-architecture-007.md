@@ -1,54 +1,54 @@
-# Phân biệt mở rộng consumer, mở rộng broker và dự phòng dữ liệu
+# Distinguishing Consumer Scaling, Broker Scaling, and Data Redundancy
 
-> **Chương:** Kiến trúc broker  
-> **Phạm vi:** Apache ActiveMQ Classic, Apache ActiveMQ Artemis và hệ thống Java/JMS xử lý message bất đồng bộ.  
-> **Mục tiêu:** Chọn đúng giải pháp khi cần tăng năng lực xử lý, tăng năng lực truyền/lưu message hoặc bảo vệ dịch vụ và dữ liệu trước sự cố.
+> **Chapter:** Broker Architecture  
+> **Scope:** Apache ActiveMQ Classic, Apache ActiveMQ Artemis, and Java/JMS systems handling asynchronous messaging.  
+> **Objective:** Choose the right solution when you need to increase processing capacity, increase message ingestion/routing/storage capacity, or protect service availability and data against failures.
 
-## 1. Ba bài toán dễ bị đánh đồng
+## 1. Three Problems Frequently Conflated
 
-Một hệ thống đặt hàng nhận 800 sự kiện/giây từ nhiều ứng dụng. Consumer xử lý mỗi sự kiện trung bình 40 ms; queue tăng liên tục. Nhóm vận hành cân nhắc:
+An ordering system receives 800 events/second from multiple applications. Consumers take 40 ms on average per event; the queue grows continuously. The operations team considers:
 
-1. Thêm các instance Java consumer.
-2. Chạy thêm một broker ActiveMQ và tạo cluster/network.
-3. Đặt một broker dự phòng với bản sao dữ liệu.
+1. Adding Java consumer instances.
+2. Running another ActiveMQ broker and forming a cluster/network.
+3. Adding a standby broker with a data replica.
 
-Cả ba có thể có nhiều tiến trình hơn, nhưng giải quyết **ba nút thắt khác nhau**:
+All three may add more processes, yet they solve **three distinct bottlenecks**:
 
-| Bài toán | Mục tiêu trực tiếp | Đơn vị được tăng thêm | Ví dụ | Không tự mang lại |
+| Problem | Direct goal | Unit scaled | Example | What it does NOT automatically provide |
 | --- | --- | --- | --- | --- |
-| **Mở rộng consumer** (*consumer scaling*) | Tăng tốc độ **xử lý nghiệp vụ** đã được broker nhận | Worker, thread hoặc instance consumer | Từ 4 lên 16 worker đọc cùng queue | Tăng IOPS/CPU/dung lượng ghi journal của broker; sao chép dữ liệu để chịu lỗi |
-| **Mở rộng broker** (*broker scaling*) | Tăng năng lực **nhận, lưu, định tuyến và phát message** | Nhiều broker **đang hoạt động** và phân bố tải | Hai node Artemis hoạt động, các queue/address được định tuyến theo tải | Bảo đảm dữ liệu của node hỏng được phục hồi; tăng tốc handler Java vốn đang nghẽn |
-| **Dự phòng dữ liệu và broker** (*high availability / disaster recovery*) | Giảm gián đoạn và/hoặc mất dữ liệu khi node, đĩa, vùng gặp sự cố | Bản dự phòng, shared store, replication, backup, cơ chế failover | Artemis primary–backup, backup tiếp quản khi primary hỏng | Gấp đôi thông lượng xử lý khi backup chỉ đứng chờ |
+| **Consumer scaling** | Increase **business processing** speed for messages already received by the broker | Workers, threads, or consumer instances | Scaling from 4 to 16 workers reading the same queue | More broker journal IOPS/CPU/write capacity; data replication for fault tolerance |
+| **Broker scaling** | Increase capacity to **accept, store, route, and deliver messages** | Multiple **active** brokers sharing load | Two active Artemis nodes with queues/addresses distributed across load | Recovery of a failed node's data; speeding up bottlenecked Java handlers |
+| **Data and broker redundancy** (*high availability / disaster recovery*) | Reduce downtime and/or data loss when a node, disk, or zone fails | Standby copies, shared store, replication, backups, failover mechanisms | Artemis primary–backup where backup takes over when primary fails | Doubling normal throughput when the backup sits idle |
 
-**Quy tắc quyết định:** nhìn vào **nút thắt thật** và **kịch bản lỗi cần chống chịu**, không chọn giải pháp chỉ vì hệ thống “đông máy hơn”.
+**Decision rule:** look at the **actual bottleneck** and the **failure scenario to survive**, not merely whether a solution adds “more machines.”
 
-### 1.1. Nhìn vào đường đi của message
+### 1.1. Looking at the Message Path
 
 ```mermaid
 flowchart LR
-    P[Producer / nguồn sự kiện] --> B[Broker: nhận, lưu, route, dispatch]
+    P[Producer / event source] --> B[Broker: accept, store, route, dispatch]
     B --> Q[(Queue / subscription)]
     Q --> C1[Consumer 1]
     Q --> C2[Consumer 2]
     Q --> CN[Consumer N]
-    C1 --> D[(Dịch vụ / DB đích)]
+    C1 --> D[(Target service / DB)]
     C2 --> D
     CN --> D
 ```
 
-Có ba nhóm tài nguyên:
+There are three resource groups:
 
-- **Consumer:** CPU xử lý, thread, kết nối DB, thời gian gọi API, tốc độ commit/ack.
-- **Broker:** socket, CPU định tuyến, memory, page/cache, journal/IOPS, mạng và số lượng destination.
-- **Dữ liệu/khả dụng:** message đã được lưu bền vững chưa, bản lưu nằm ở miền lỗi nào, broker dự phòng có thể tiếp quản không, client có kết nối lại và xử lý an toàn không.
+- **Consumer:** processing CPU, threads, DB connections, external API call duration, commit/ack rate.
+- **Broker:** sockets, routing CPU, memory, page/cache, journal/IOPS, network, and destination count.
+- **Data/availability:** whether messages are durably persisted, which failure domain holds the copy, whether a standby broker can take over, and whether clients can reconnect and process safely.
 
-Phần sau tách riêng cách mở rộng từng nhóm.
+The following sections separate how to scale each group.
 
-## 2. Mở rộng consumer: tăng tốc xử lý trên cùng một hàng đợi
+## 2. Consumer Scaling: Speeding Up Processing on a Single Queue
 
-### 2.1. Competing consumers trên queue
+### 2.1. Competing Consumers on a Queue
 
-Hai consumer cùng đọc **một queue** thường cạnh tranh lấy message; broker giao mỗi lần phát cho **một** consumer của queue. Khi tăng số worker, nhiều message độc lập có thể xử lý song song:
+Two consumers reading **one queue** normally compete for messages; the broker delivers each dispatch to **one** consumer on that queue. As you add workers, independent messages can be processed in parallel:
 
 ```mermaid
 flowchart TD
@@ -63,60 +63,60 @@ flowchart TD
     W4 --> DB
 ```
 
-Đây là cơ chế chuẩn để scale xử lý hàng đợi trong **ActiveMQ Classic** lẫn **Artemis**. Không phải tạo queue mới cho từng replica. Nếu mỗi worker lại đọc một topic với subscription riêng, cùng một message có thể được giao cho **mọi** worker — hoàn toàn khác competing consumers.
+This is the standard mechanism to scale queue processing in both **ActiveMQ Classic** and **Artemis**. You do not create a new queue for each replica. If every worker reads a topic with its own subscription instead, the same message may be delivered to **every** worker—completely different from competing consumers.
 
-Với topic cần phân phối **mỗi nhóm nghiệp vụ một bản** nhưng chia tải bên trong nhóm, Artemis có shared subscription/JMS shared consumer hoặc các queue subscription tương đương; Classic thường dùng Virtual Topics + một queue riêng cho mỗi nhóm. Chi tiết API khác phiên bản, nhưng **nguyên tắc scale** không đổi: các replica cần cùng một nhóm tiêu thụ, thay vì mỗi replica sở hữu một bản sao luồng.
+For topics that must deliver **one copy per business group** while sharing load inside each group, Artemis offers shared subscriptions/JMS shared consumers or equivalent subscription queues; Classic commonly uses Virtual Topics + one dedicated queue per group. API details vary by version, but the **scaling principle** stays the same: replicas must share one consumer group, rather than each replica owning its own stream copy.
 
-### 2.2. Ước lượng số consumer cần thiết
+### 2.2. Estimating the Required Number of Consumers
 
-Ký hiệu:
+Notation:
 
-- \(\lambda\): tốc độ vào queue (message/giây).
-- \(t\): thời gian xử lý trung bình của một consumer cho một message (giây), bao gồm các lời gọi bên ngoài và commit nếu có.
-- \(N\): số consumer xử lý song song thực sự.
-- \(u\): tỷ lệ sử dụng mục tiêu của mỗi consumer, ví dụ \(0{,}70\) để còn dư địa cho dao động tải.
+- \(\lambda\): queue arrival rate (messages/second).
+- \(t\): average processing time of one consumer per message (seconds), including external calls and commits if any.
+- \(N\): number of truly parallel processing consumers.
+- \(u\): target utilization per consumer, e.g., \(0.70\) to leave headroom for traffic fluctuations.
 
-Nếu consumer xử lý tuần tự, **công suất lý thuyết** mỗi consumer xấp xỉ \(1/t\). Để xử lý đều đặn lưu lượng đầu vào và còn dư tải:
+If a consumer processes sequentially, the **theoretical capacity** per consumer is roughly \(1/t\). To keep up steadily with ingress while keeping headroom:
 
 \[
 N \ge \left\lceil \frac{\lambda \times t}{u} \right\rceil
 \]
 
-Ví dụ \(\lambda=800\) message/s, \(t=0{,}040\) s và \(u=0{,}70\):
+For example, \(\lambda=800\) messages/s, \(t=0.040\) s, and \(u=0.70\):
 
 \[
-N \ge \left\lceil \frac{800 \times 0{,}040}{0{,}70} \right\rceil
-= \lceil 45{,}71\rceil
+N \ge \left\lceil \frac{800 \times 0.040}{0.70} \right\rceil
+= \lceil 45.71\rceil
 = 46
 \]
 
-Nếu có **20** consumer thì công suất mục tiêu khoảng:
+With **20** consumers, target capacity is roughly:
 
 \[
-\mu \approx \frac{20 \times 0{,}70}{0{,}040}=350\ \text{message/s}
+\mu \approx \frac{20 \times 0.70}{0.040}=350\ \text{messages/s}
 \]
 
-Backlog khi còn đủ message để tiêu thụ tăng xấp xỉ \(\lambda-\mu=450\) message/s; sau 10 phút có thể tăng khoảng **270.000 message**. Đây chỉ là mô hình **ước lượng**; phải đo thời gian xử lý thực tế (kể cả p95/p99), burst, transaction, số khóa hoặc rate limit của dịch vụ đích.
+While enough messages exist to consume, the backlog grows by roughly \(\lambda-\mu=450\) messages/s; after 10 minutes it can grow by about **270,000 messages**. This is strictly an **estimation model**; measure real processing times (including p95/p99), bursts, transactions, lock contention, and downstream rate limits.
 
-**Giới hạn quan trọng:** công thức giả định \(N\) worker thật sự chạy song song và broker có thể cấp đủ message. Nếu một đích DB chỉ cho phép 25 transaction song song, việc thêm 100 consumer có thể làm độ trễ xấu hơn.
+**Key limitation:** the formula assumes \(N\) workers genuinely run in parallel and the broker can feed them fast enough. If a target DB only allows 25 concurrent transactions, adding 100 consumers can worsen latency.
 
-### 2.3. Những thứ làm scale consumer không tuyến tính
+### 2.3. Factors That Prevent Linear Consumer Scaling
 
-| Cơ chế / nút thắt | Triệu chứng | Cách xử lý |
+| Mechanism / bottleneck | Symptom | Mitigation |
 | --- | --- | --- |
-| **Broker dispatch chậm** | Worker nhàn rỗi dù queue còn sâu | Quan sát IO/CPU broker, paging, prefetch và flow control |
-| **DB/API đích hết công suất** | Số consumer tăng nhưng p95 xử lý tăng mạnh | Giới hạn concurrency, batch hợp lý, tối ưu query hoặc scale hệ đích |
-| **Yêu cầu thứ tự** | Một chuỗi message không thể chạy cùng lúc | Phân nhóm theo business key, chấp nhận song song **giữa** các nhóm |
-| **`JMSXGroupID` / exclusive consumer** | Nhiều worker nhưng chỉ một vài worker bận | Kiểm tra số group đang hoạt động và chính sách ghim group vào consumer |
-| **Prefetch / consumer window** | Có worker ôm nhiều message chưa xử lý, worker khác đói | Điều chỉnh prefetch (Classic) hoặc consumer window/flow control (Artemis) theo phiên bản và workload |
-| **Transaction lớn, rollback nhiều** | Throughput thấp, redelivery tăng | Giao dịch nhỏ, handler idempotent, phân loại lỗi, retry/DLQ |
-| **Quá nhiều kết nối/context** | Broker cạn socket/heap, GC tăng | Giới hạn và tái sử dụng tài nguyên theo vòng đời ứng dụng; mỗi session/context dùng đúng luồng |
+| **Slow broker dispatch** | Workers sit idle despite deep queue | Check broker I/O/CPU, paging, prefetch, and flow control |
+| **Target DB/API saturated** | More consumers spike p95 processing latency | Cap concurrency, batch appropriately, optimize queries, or scale downstream |
+| **Ordering requirements** | A stream of messages cannot run concurrently | Group by business key and parallelize **across** groups |
+| **`JMSXGroupID` / exclusive consumer** | Many workers running, yet only a few stay busy | Check active group count and group-pinning behavior |
+| **Prefetch / consumer window** | One worker hoards unacked messages while others starve | Tune prefetch (Classic) or consumer window/flow control (Artemis) per version and workload |
+| **Large transactions, frequent rollbacks** | Low throughput, rising redelivery | Keep transactions small, make handlers idempotent, classify errors, tune retry/DLQ |
+| **Too many connections/contexts** | Broker exhausts sockets/heap, GC spikes | Bound and reuse resources per app lifecycle; bind each session/context to one thread |
 
-Với JMS session, việc mở nhiều thread **không** có nghĩa được dùng chung một `JMSContext` hoặc `Session` trên tất cả các thread. Mỗi worker nên có context/session riêng (hoặc dùng container/pool được quản lý), tránh đồng thời gọi nhận/ack trên một session.
+With JMS sessions, spawning multiple threads does **not** permit sharing one `JMSContext` or `Session` across all threads. Give each worker its own context/session (or use a managed container/pool), avoiding concurrent receive/ack calls on a single session.
 
-### 2.4. Ví dụ Java: tăng số worker của **một queue**
+### 2.4. Java Example: Increasing Workers on **One Queue**
 
-Ví dụ dưới dùng Artemis JMS client ở **namespace `jakarta.jms`**. Khởi chạy broker thử nghiệm có cổng `tcp://localhost:61616`, quyền tự tạo queue hoặc queue đã được tạo. Cần dependency `artemis-jakarta-client` khớp phiên bản Artemis mà dự án sử dụng. Mỗi worker có **một `JMSContext` giao dịch riêng**, nhận message từ **cùng queue** và chỉ commit sau khi xử lý thành công.
+The example below uses the Artemis JMS client in the **`jakarta.jms` namespace**. Start a test broker listening on `tcp://localhost:61616`, with queue auto-create enabled or the queue pre-created. Include the `artemis-jakarta-client` dependency matching your project's Artemis version. Each worker owns **one dedicated transacted `JMSContext`**, consumes from the **same queue**, and commits only after successful processing.
 
 ```java
 import jakarta.jms.*;
@@ -132,9 +132,9 @@ public final class CompetingConsumersDemo {
     private static final int MESSAGES = 12;
 
     private static void process(TextMessage message) throws JMSException {
-        // Thay bằng xử lý nghiệp vụ idempotent theo eventId.
+        // Replace with business processing idempotent on eventId.
         String eventId = message.getStringProperty("eventId");
-        System.out.printf("%s xử lý %s%n",
+        System.out.printf("%s processed %s%n",
                 Thread.currentThread().getName(), eventId);
     }
 
@@ -146,7 +146,7 @@ public final class CompetingConsumersDemo {
         String runId = UUID.randomUUID().toString();
         String queueName = "probe.worker.scale." + runId;
 
-        // Tạo 12 message chờ sẵn trong một queue dùng riêng cho thử nghiệm.
+        // Seed 12 messages into a dedicated queue for this test run.
         try (JMSContext publisher = factory.createContext()) {
             Queue queue = publisher.createQueue(queueName);
             JMSProducer producer = publisher.createProducer()
@@ -167,7 +167,7 @@ public final class CompetingConsumersDemo {
         try {
             for (int i = 0; i < WORKERS; i++) {
                 tasks.add(pool.submit(() -> {
-                    // Không dùng chung JMSContext giữa các worker.
+                    // Never share a JMSContext across workers.
                     try (JMSContext context = factory.createContext(
                             JMSContext.SESSION_TRANSACTED)) {
                         Queue queue = context.createQueue(queueName);
@@ -181,13 +181,13 @@ public final class CompetingConsumersDemo {
                             try {
                                 if (!(message instanceof TextMessage)) {
                                     throw new IllegalStateException(
-                                            "Payload không phải TextMessage");
+                                            "Payload is not a TextMessage");
                                 }
                                 process((TextMessage) message);
-                                context.commit(); // Xác nhận sau xử lý.
+                                context.commit(); // Acknowledge after processing.
                                 completed.countDown();
                             } catch (Exception ex) {
-                                context.rollback(); // Cho phép redelivery.
+                                context.rollback(); // Allow redelivery.
                                 throw ex;
                             }
                         }
@@ -201,9 +201,9 @@ public final class CompetingConsumersDemo {
             }
             if (completed.getCount() != 0) {
                 throw new IllegalStateException(
-                        "Còn " + completed.getCount() + " message");
+                        "Remaining " + completed.getCount() + " messages");
             }
-            System.out.println("Đã xử lý đủ " + MESSAGES + " message");
+            System.out.println("Processed all " + MESSAGES + " messages");
         } finally {
             pool.shutdownNow();
             pool.awaitTermination(5, TimeUnit.SECONDS);
@@ -212,39 +212,39 @@ public final class CompetingConsumersDemo {
 }
 ```
 
-**Quan sát đúng:** tổng số message được commit bởi **nhóm** là 12, không yêu cầu cả bốn worker đều nhận đúng ba message; broker có thể phân phối lệch vì scheduling hoặc prefetch. Khi thử nghiệm lặp lại, đổi `WORKERS` từ 1 lên 4, đo tổng thời gian và CPU của **cả consumer, broker, DB**. Queue có tên duy nhất để tránh lẫn dữ liệu; dọn destination thử nghiệm theo cơ chế quản trị của broker sau khi đo.
+**What to observe properly:** total messages committed by the **group** is 12; there is no requirement that all four workers receive exactly three each, as scheduling or prefetch may distribute unevenly. When repeating the test, vary `WORKERS` from 1 to 4 and measure total duration and CPU across **consumers, broker, and DB**. The queue uses a unique name to avoid stale data; clean up test destinations afterward using broker management tools.
 
-Trong production, xử lý lỗi cần có retry giới hạn, chính sách redelivery/DLQ và kiểm soát idempotency. Transaction của JMS **không tự gộp** với transaction database nghiệp vụ; nếu DB đã commit mà JMS commit thất bại, message có thể quay lại và làm trùng hiệu ứng.
+In production, error handling needs bounded retries, redelivery/DLQ policies, and idempotency checks. A JMS transaction **does not automatically span** business database transactions; if the DB commits and JMS commit fails, the message can return and duplicate side effects.
 
-## 3. Mở rộng broker: tăng năng lực nhận, lưu và chuyển message
+## 3. Broker Scaling: Increasing Capacity to Accept, Store, and Route Messages
 
-### 3.1. Khi nào một broker đơn lẻ trở thành nút thắt?
+### 3.1. When Does a Single Broker Become the Bottleneck?
 
-Dấu hiệu điển hình:
+Typical signs:
 
-- Producer bị chặn bởi producer flow control hoặc tăng thời gian gửi persistent message.
-- Journal/disk IOPS, fsync, paging hoặc network saturate trong khi các consumer còn tài nguyên.
-- Số destination, connection hoặc message inflight lớn làm broker CPU/heap/GC tăng.
-- Hàng đợi tích tụ ngay cả khi đã có đủ worker nhanh để tiêu thụ.
-- Nhu cầu cô lập workload: thanh toán không nên chịu tác động từ traffic analytics khối lượng lớn.
+- Producers are blocked by producer flow control, or persistent send latencies rise.
+- Journal/disk IOPS, fsync, paging, or network saturates while consumers still have free capacity.
+- Large counts of destinations, connections, or in-flight messages drive up broker CPU/heap/GC.
+- Queues keep growing even with enough fast workers to consume them.
+- Workload isolation is needed: payments should not suffer because of high-volume analytics traffic.
 
-Thêm broker **đang phục vụ tải** có thể mở rộng năng lực, nhưng hiệu quả phụ thuộc **cách message được phân bố**. Chạy hai broker nhưng tất cả producer và consumer vẫn trỏ vào broker A thì B không tạo ra thêm công suất thực tế.
+Adding **active** brokers can expand capacity, but effectiveness depends on **how messages are distributed**. Running two brokers while every producer and consumer still points to broker A adds zero practical capacity from B.
 
-### 3.2. Bốn kiểu bố trí dễ gặp
+### 3.2. Four Common Layouts
 
-| Cách bố trí | Cơ chế | Tác dụng thật | Điều cần kiểm tra |
+| Layout | Mechanism | Actual effect | What to verify |
 | --- | --- | --- | --- |
-| **Chia workload theo broker** | Queue/topic nhóm A ở broker 1, nhóm B ở broker 2; producer chọn endpoint đúng | Tách journal, CPU, lỗi theo miền nghiệp vụ | Router/service discovery, mapping destination, di chuyển workload |
-| **Nhiều broker hoạt động trong Artemis cluster** | `cluster-connection` chia sẻ thông tin topology/binding và có thể route/redistribute message giữa node | Phân phối message/destination và consumer trên nhiều broker | `address`, routing type, local/remote queue bindings, load-balancing policy, rebalance/redistribution |
-| **Classic Network of Brokers** | Network connector chuyển message theo nhu cầu subscription/consumer giữa broker | Liên thông broker và phân phối consumer/workload theo thiết kế network | Network TTL, demand forwarding, selector, subscription advisory, loops/duplicates |
-| **Nhiều primary, mỗi primary có backup** | Nhiều broker active gánh tải; backup tương ứng bảo vệ từng primary | Kết hợp **scale broker** và **HA** | Ràng buộc cặp HA, dung lượng mỗi backup, failover client, vị trí journal |
+| **Workload split by broker** | Group A queues/topics on broker 1, group B on broker 2; producers pick the right endpoint | Isolates journals, CPU, and faults by business domain | Router/service discovery, destination mapping, workload migration |
+| **Multiple active brokers in an Artemis cluster** | `cluster-connection` shares topology/binding info and can route/redistribute messages between nodes | Distributes messages/destinations and consumers across brokers | `address`, routing type, local/remote queue bindings, load-balancing policy, rebalance/redistribution |
+| **Classic Network of Brokers** | Network connectors forward messages across brokers based on subscription/consumer demand | Interconnects brokers and distributes consumers/workload per network design | Network TTL, demand forwarding, selectors, subscription advisories, loops/duplicates |
+| **Multiple primaries, each with a backup** | Multiple active brokers share load; paired backups protect each primary | Combines **broker scaling** and **HA** | HA pair bindings, capacity of each backup, client failover, journal placement |
 
-Hai lưu ý không được bỏ qua:
+Two critical points not to miss:
 
-1. **Artemis cluster không tạo một journal toàn cục duy nhất.** Các node trao đổi topology/bindings và chuyển message theo cấu hình; message được lưu ở node/queue cụ thể, không tự động thành các bản sao dữ liệu trên mọi node. **`cluster-connection` không đồng nghĩa `ha-policy`.**
-2. **Classic Network of Brokers không tự động là replication HA.** Message chuyển qua network là hoạt động routing/forwarding theo nhu cầu, không phải bản dự phòng đồng bộ của kho message tại broker nguồn.
+1. **An Artemis cluster does not create a single global journal.** Nodes exchange topology/bindings and forward messages per configuration; each message lives on a specific node/queue rather than automatically replicating to every node. **`cluster-connection` is not `ha-policy`.**
+2. **Classic Network of Brokers is not automatic HA replication.** Forwarding across the network is demand-driven routing, not a synchronous backup copy of the source broker's message store.
 
-### 3.3. Minh họa cluster nhiều node đang hoạt động
+### 3.3. Illustration of a Multi-Node Active Cluster
 
 ```mermaid
 flowchart TB
@@ -258,51 +258,51 @@ flowchart TB
     QB --> WB[Consumers B]
 ```
 
-Đường giữa broker A và B không biểu thị sao chép dữ liệu đầy đủ. Trong Artemis, cần lựa chọn `message-load-balancing` và `redistribution` tùy nhu cầu; hàng đợi trên từng broker và demand của consumer ảnh hưởng nơi message nằm. Không được giả định “hai broker = thông lượng gấp đôi”: có thể còn bottleneck chung ở storage, connection gateway, network link, routing hoặc DB đích.
+The link between brokers A and B does not represent full data replication. In Artemis, configure `message-load-balancing` and `redistribution` to suit your needs; per-broker queues and consumer demand govern where messages live. Never assume “two brokers = double throughput”: shared bottlenecks can remain in storage, connection gateways, network links, routing, or the target DB.
 
-**Ví dụ capacity:** nếu một node đo được bền vững 500 message/s, hai node được phân tải đều *có thể* tiến gần 1.000 message/s. Nếu toàn bộ destination nóng vẫn trên node A, hệ thống vẫn chỉ gần 500 message/s. Cần thử lại dưới phân bố thật, với persistent messages và failure test.
+**Capacity example:** if one node sustains 500 messages/s, two evenly loaded nodes *can* approach 1,000 messages/s. If the entire hot destination remains on node A, the system stays near 500 messages/s. Always test under realistic distributions, persistent messages, and failure tests.
 
-### 3.4. Ordering và việc di chuyển message giữa broker
+### 3.4. Ordering and Moving Messages Between Brokers
 
-Mở rộng broker thường làm yêu cầu thứ tự trở nên khó hơn:
+Scaling out brokers makes ordering harder:
 
-- Message đi qua nhiều producer/route/queue có thể không giữ **thứ tự toàn cục**.
-- Thêm broker, redistribution, failover hoặc redelivery có thể làm thứ tự quan sát khác với lúc gửi.
-- Nếu chỉ cần thứ tự **theo đơn hàng**, định tuyến nhất quán bằng `orderId`/group và tránh xử lý song song các message cùng key.
-- Nếu cần thứ tự tuyệt đối trên một stream, khả năng song song hóa và scale out bị giới hạn; phải nêu rõ trade-off trước khi chọn topology.
+- Messages traversing multiple producers/routes/queues may lose **global ordering**.
+- Adding brokers, redistribution, failover, or redelivery can make observed order differ from send order.
+- If you only need **per-order** ordering, route consistently by `orderId`/group and avoid concurrent processing for the same key.
+- If you need strict total order on a single stream, parallelization and scale-out are constrained; state this trade-off explicitly before choosing a topology.
 
-Đừng dùng số node thay cho hợp đồng về thứ tự. Kiểm thử bằng nhiều producer, failover và redelivery, không chỉ bằng luồng gửi tuần tự trong một process.
+Never substitute node count for an ordering contract. Test with multiple producers, failover, and redeliveries—not just sequential sends in a single process.
 
-## 4. Dự phòng broker và dữ liệu: bảo vệ trước sự cố
+## 4. Broker and Data Redundancy: Protecting Against Failures
 
-### 4.1. Ba thuật ngữ cần tách rõ
+### 4.1. Three Terms to Keep Distinct
 
-- **Durable/persistent message:** broker có cơ chế lưu message ổn định theo delivery mode và cấu hình. Message `PERSISTENT` hướng tới tồn tại qua restart broker theo contract JMS; nhưng dữ liệu trên **một đĩa** vẫn gặp rủi ro khi đĩa hoặc cả máy hỏng.
-- **High availability (HA):** thành phần dự phòng có thể tiếp tục dịch vụ khi broker chính ngừng hoạt động. Đòi hỏi cả **bản dữ liệu đủ mới**, điều phối vai trò và client reconnect/failover.
-- **Disaster recovery (DR):** phục hồi sau lỗi miền lớn (mất cả cụm, storage, vùng mạng, site); thường cần replication/backup sang miền lỗi khác và quy trình khôi phục được diễn tập.
+- **Durable/persistent message:** the broker persists messages per delivery mode and configuration. `PERSISTENT` messages aim to survive a broker restart under the JMS contract; yet data on a **single disk** remains at risk if the disk or machine fails.
+- **High availability (HA):** a standby component can continue service when the primary broker goes down. Requires **sufficiently fresh data**, role coordination, and client reconnect/failover.
+- **Disaster recovery (DR):** recovery from large-domain failures (loss of an entire cluster, storage array, network zone, or site); usually needs replication/backups to another failure domain and rehearsed recovery procedures.
 
-Các chỉ tiêu quản trị:
+Operational objectives:
 
-| Chỉ tiêu | Nghĩa | Ví dụ mục tiêu |
+| Objective | Meaning | Example target |
 | --- | --- | --- |
-| **RTO** (*Recovery Time Objective*) | Thời gian gián đoạn tối đa mong muốn trước khi dịch vụ hoạt động trở lại | 30 giây để consumer kết nối lại |
-| **RPO** (*Recovery Point Objective*) | Khoảng dữ liệu gần thời điểm lỗi tối đa được phép mất | 0 message **đã được xác nhận bền vững**, nếu cơ chế thực tế bảo đảm và đã test |
-| **Data durability** | Message và trạng thái ack/transaction chịu được loại sự cố đã định nghĩa không? | Process crash khác hỏng cả disk |
-| **Consistency khi failover** | Primary và backup có thể cùng nhận ghi không? | Cần cơ chế tránh split-brain/fencing |
+| **RTO** (*Recovery Time Objective*) | Maximum tolerable outage duration before service resumes | 30 seconds for consumers to reconnect |
+| **RPO** (*Recovery Point Objective*) | Maximum acceptable window of recent data loss at failure | 0 **durably confirmed** messages, if actually guaranteed and tested |
+| **Data durability** | Do messages and ack/transaction state survive the defined failure type? | Process crash differs from total disk loss |
+| **Failover consistency** | Can primary and backup both accept writes simultaneously? | Requires split-brain/fencing protection |
 
-Không tuyên bố RPO=0 chỉ vì UI hiển thị “replication enabled”: cần xét khi nào broker xác nhận gửi, journal đã flush chưa, replication đồng bộ/không đồng bộ theo cấu hình, và một sự cố mạng có thể tạo hai primary hay không.
+Never claim RPO=0 just because a UI says “replication enabled”: verify when the broker confirms sends, whether the journal is flushed, whether replication is synchronous or asynchronous per configuration, and whether a network split could produce two primaries.
 
-### 4.2. Các topology dự phòng thường gặp
+### 4.2. Common Redundancy Topologies
 
-**A. Broker đơn, persistence nội bộ**
+**A. Single broker, local persistence**
 
 ```text
-Producer --> Broker A --> Journal trên disk A --> Consumer
+Producer --> Broker A --> Journal on disk A --> Consumer
 ```
 
-Có thể khôi phục sau restart tiến trình nếu storage còn nguyên; mất máy/ổ đĩa có thể làm mất service và dữ liệu. Persistence là một phần của durability, **chưa phải dự phòng**.
+Can recover across process restarts if storage remains intact; losing the host or disk can lose both service and data. Persistence contributes to durability, **but is not redundancy**.
 
-**B. Primary–backup dùng shared store**
+**B. Primary–backup using shared store**
 
 ```text
 Producer/Consumer --> Primary (active)
@@ -310,9 +310,9 @@ Producer/Consumer --> Primary (active)
                     Shared journal  <--- Backup (standby)
 ```
 
-Primary và backup truy cập kho lưu bền vững dùng chung, thường cần storage và khóa/leader coordination tương thích. Khi primary lỗi, backup tiếp quản journal. **Shared storage có thể trở thành single point of failure** nếu không được bảo vệ độc lập; thiết kế HA của compute không đồng nghĩa HA của storage.
+Primary and backup access a shared durable store, typically requiring compatible storage and locking/leader coordination. When the primary fails, the backup takes over the journal. **Shared storage can become a single point of failure** if not independently protected; compute HA does not equal storage HA.
 
-**C. Primary–backup dùng replication**
+**C. Primary–backup using replication**
 
 ```text
                    replicated journal/state
@@ -321,9 +321,9 @@ Primary (active) ---------------------------> Backup (standby)
  local journal                             local journal
 ```
 
-Hai node có storage riêng; bản dự phòng đồng bộ/đồng bộ hóa trạng thái theo giao thức và cấu hình sản phẩm. Cần thiết kế rõ điều kiện backup được quyền trở thành primary, thời điểm client được thông báo gửi thành công, xử lý khi link replication bị đứt, khôi phục node cũ và nguy cơ split-brain.
+Both nodes have separate local storage; the standby synchronizes state according to the product's protocol and configuration. Explicitly design when the backup may promote to primary, when clients receive send confirmations, how broken replication links are handled, how the old node rejoins, and split-brain prevention.
 
-**D. Cluster nhiều primary + HA cho từng primary**
+**D. Multi-primary cluster + HA per primary**
 
 ```mermaid
 flowchart TB
@@ -338,124 +338,124 @@ flowchart TB
     BB --> JBB[(Backup journal B)]
 ```
 
-Đây là cách kết hợp **hai mục tiêu độc lập**: A và B đều xử lý tải bình thường, còn backup A/B là nơi tiếp quản lỗi. Tùy cấu hình thực tế, có thể dùng shared-store thay replication. Số broker đang *active* mới giúp chia công suất; backup chuyên dụng thường không được tính là nguồn thông lượng xử lý thường ngày.
+This combines **two independent goals**: A and B both serve normal traffic, while backups A/B take over on failure. Depending on actual setup, shared-store can replace replication. Only *active* brokers share normal capacity; dedicated standby backups do not contribute to everyday throughput.
 
-### 4.3. Classic và Artemis khác nhau thế nào về cơ chế?
+### 4.3. How Do Classic and Artemis Mechanisms Differ?
 
-| Đặc điểm | ActiveMQ Classic | ActiveMQ Artemis |
+| Aspect | ActiveMQ Classic | ActiveMQ Artemis |
 | --- | --- | --- |
-| Mở rộng giữa nhiều broker | **Network of Brokers**, network connectors, virtual destinations hoặc tự chia workload | **Cluster connections**, topology/bindings, routing/redistribution; cũng có thể chia workload thủ công |
-| Dự phòng | Các cấu hình **master/slave** theo phiên bản, ví dụ shared file system hoặc JDBC store; cần kiểm tra kiểu store và chế độ đang được hỗ trợ ở bản cụ thể | **HA primary–backup**, thường theo mô hình **shared-store** hoặc **replication** |
-| Kho message | Ví dụ **KahaDB** hoặc JDBC persistence adapter theo cấu hình | Journal/paging/bindings trên storage node; replication hoặc shared-store do HA policy quyết định |
-| Failover client | Ví dụ **failover transport** của Classic, cần kiểm tra client URL, retry, transaction | Client Artemis có topology/reconnect/failover; cần cấu hình locator/connection factory và thử trên phiên bản thật |
-| Điều không nên suy diễn | Có network connector **không** chứng minh backup của message gốc | Có cluster-connection **không** chứng minh journal đã được replicate |
+| Scaling across brokers | **Network of Brokers**, network connectors, virtual destinations, or manual workload partitioning | **Cluster connections**, topology/bindings, routing/redistribution; or manual workload partitioning |
+| Redundancy | **Master/slave** configurations per version, e.g., shared file system or JDBC store; check supported store types and modes for the exact release | **Primary–backup HA**, commonly via **shared-store** or **replication** |
+| Message store | E.g., **KahaDB** or JDBC persistence adapter per config | Journal/paging/bindings on node storage; replication or shared-store governed by HA policy |
+| Client failover | E.g., Classic **failover transport**; check client URL, retries, transactions | Artemis clients have topology/reconnect/failover; configure locator/connection factory and test on target version |
+| What NOT to assume | Having a network connector **does not** mean the original message is backed up | Having a cluster-connection **does not** mean the journal is replicated |
 
-Classic và Artemis có phiên bản, storage engine, transport và lựa chọn HA khác nhau; ví dụ cấu hình của một nhánh không được sao chép nguyên sang nhánh còn lại. Đặc biệt, những mô hình HA Classic cũ có trạng thái hỗ trợ khác nhau theo release; cần đọc tài liệu chính thức của **đúng phiên bản broker đang vận hành** trước khi dùng trong sản xuất.
+Classic and Artemis have distinct versions, storage engines, transports, and HA options; configurations from one line cannot be copied directly to the other. In particular, older Classic HA models vary in support status by release; always read the official documentation for the **exact broker version in production**.
 
-### 4.4. Đã có backup vẫn phải kiểm tra hành vi của ứng dụng
+### 4.4. Even With Backups, Verify Application Behavior
 
-Một sự cố xảy ra giữa các bước có thể tạo kết quả khó xác định:
+A failure between steps can leave an ambiguous state:
 
 ```text
-1. Producer gửi message M
-2. Broker ghi M / chuyển thông tin sang backup
-3. Primary mất kết nối trước khi producer nhận phản hồi
-4. Client kết nối lại và không rõ M đã được chấp nhận hay chưa
-5. Ứng dụng retry M -> có khả năng message trùng
+1. Producer sends message M
+2. Broker writes M / replicates to backup
+3. Primary loses connection before producer receives reply
+4. Client reconnects unsure whether M was accepted
+5. Application retries M -> potential duplicate message
 ```
 
-Tương tự, consumer có thể đã ghi DB nhưng broker chưa ghi nhận JMS ack/commit. Sau failover, message được redeliver. Vì vậy:
+Similarly, a consumer may have written to the DB before the broker recorded JMS ack/commit. After failover, the message is redelivered. Therefore:
 
-- Producer gắn **business event ID** ổn định cho mỗi sự kiện; retry không đổi ID.
-- Consumer **idempotent**: kiểm tra ID đã xử lý, ràng buộc unique hoặc inbox table.
-- Ack/commit chỉ khi xử lý thành công; hiểu rõ ranh giới transaction giữa JMS và DB.
-- Theo dõi redelivery, DLQ, duplicate và số message **đang chuyển giao** khi mất kết nối.
-- Thử failover ngay trong lúc **đang gửi persistent message** và **đang commit**; không chỉ thử lúc broker nhàn rỗi.
+- Producers attach a stable **business event ID** per event; retries keep the same ID.
+- Consumers are **idempotent**: check processed IDs via unique constraints or an inbox table.
+- Ack/commit only after processing succeeds; understand transaction boundaries between JMS and DB.
+- Monitor redeliveries, DLQs, duplicates, and messages **in-flight** during disconnects.
+- Test failover actively **while sending persistent messages** and **mid-commit**—not only when the broker is idle.
 
-HA giúp dịch vụ tiếp tục và tăng cơ hội giữ dữ liệu, nhưng không biến mô hình queue/JMS thông thường thành “exactly-once business processing” một cách tự động.
+HA keeps the service running and improves data survival odds, yet does not automatically turn standard queue/JMS messaging into “exactly-once business processing.”
 
-## 5. Chọn giải pháp theo dấu hiệu thực tế
+## 5. Choosing a Solution by Observed Symptoms
 
-### 5.1. Bảng chẩn đoán nhanh
+### 5.1. Quick Diagnostic Table
 
-| Dấu hiệu | Bước đo xác nhận | Giải pháp ưu tiên |
+| Symptom | Verification measurement | Preferred solution |
 | --- | --- | --- |
-| Queue depth tăng, worker CPU cao, broker disk/CPU còn dư | Thời gian xử lý, số worker bận, tốc độ dequeue so với enqueue | **Thêm/điều chỉnh consumer**, tối ưu handler |
-| Queue depth tăng nhưng worker nhàn rỗi, broker I/O hoặc CPU cao | Journal latency, paging, enqueue/dispatch latency, producer blocked | Tối ưu broker/storage; nếu một node không đủ, **phân phối tải qua nhiều broker** |
-| Một workload “nóng” ảnh hưởng tất cả destination | CPU/heap/journal theo broker, queue hot spot | **Phân tách workload/destination** sang broker khác hoặc cluster có routing rõ ràng |
-| Restart broker gây downtime nhiều phút | RTO đo từ client, reconnect, recovery journal | **HA primary–backup** và cải thiện client failover |
-| Hỏng ổ đĩa có thể mất message quan trọng | Mô hình storage, retention, mức replication, restore test | **Dự phòng dữ liệu** ở miền lỗi khác, kiểm thử RPO |
-| Sự cố cả site làm ngưng dịch vụ | Phạm vi hỏng, replication sang site khác, runbook chuyển site | **DR đa vùng/site**, cùng chiến lược phục hồi producer/consumer |
-| Message trùng sau lỗi mạng | Log ID, retry producer, redelivery consumer, trạng thái commit | **Idempotency/transaction**; thêm broker không giải quyết gốc |
+| Queue depth grows, worker CPU high, broker disk/CPU have headroom | Processing time, busy workers, dequeue vs. enqueue rate | **Add/tune consumers**, optimize handlers |
+| Queue depth grows, workers idle, broker I/O or CPU high | Journal latency, paging, enqueue/dispatch latency, producer blocked | Tune broker/storage; if one node is insufficient, **spread load across multiple brokers** |
+| One “hot” workload impacts all destinations | Per-broker CPU/heap/journal, queue hot spots | **Isolate workloads/destinations** onto separate brokers or explicitly routed clusters |
+| Broker restart causes multi-minute downtime | Client-measured RTO, reconnect, journal recovery | **HA primary–backup** and improve client failover |
+| Disk failure could lose critical messages | Storage layout, retention, replication level, restore tests | **Data redundancy** in a separate failure domain, test RPO |
+| Entire site outage stops service | Failure scope, cross-site replication, site-switch runbook | **Multi-region/site DR** with producer/consumer recovery strategy |
+| Duplicate messages after network glitches | ID logs, producer retries, consumer redeliveries, commit state | **Idempotency/transactions**; adding brokers will not fix the root cause |
 
-### 5.2. Decision tree ngắn
+### 5.2. Short Decision Tree
 
 ```mermaid
 flowchart TD
-    A{Vấn đề chính là gì?}
-    A -->|Xử lý không kịp| C{Consumer/DB là bottleneck?}
-    C -->|Có| CS[Scale consumer / tối ưu handler và DB]
-    C -->|Không, broker bận| BS[Scale broker / storage / routing]
-    A -->|Gián đoạn hoặc mất dữ liệu| F{Miền lỗi cần chịu đựng?}
+    A{What is the main issue?}
+    A -->|Processing cannot keep up| C{Is Consumer/DB the bottleneck?}
+    C -->|Yes| CS[Scale consumers / optimize handlers & DB]
+    C -->|No, broker is busy| BS[Scale broker / storage / routing]
+    A -->|Outages or data loss| F{Which failure domain to survive?}
     F -->|Process / node| HA[HA primary-backup + failover]
-    F -->|Disk / site| DR[Replication / shared storage HA / DR]
-    A -->|Cả hiệu năng và chịu lỗi| BOTH[Nhiều primary active, mỗi primary có HA riêng]
+    F -->|Disk / site| DR[Replication / shared-storage HA / DR]
+    A -->|Both throughput and fault tolerance| BOTH[Multiple active primaries, each with its own HA]
 ```
 
-Không cần đợi tới khi broker “chết” mới tính HA; khả năng chịu lỗi được thiết kế dựa trên **mục tiêu RTO/RPO** và mức quan trọng của luồng message.
+Do not wait until a broker “dies” to design HA; fault tolerance is engineered upfront from **RTO/RPO goals** and message-stream criticality.
 
-## 6. Đo lường để không scale sai tầng
+## 6. Measuring so You Do Not Scale the Wrong Layer
 
-### 6.1. Các tín hiệu nên lấy cùng thời điểm
+### 6.1. Signals to Sample Together
 
-| Nhóm | Chỉ số | Diễn giải |
+| Group | Metrics | Interpretation |
 | --- | --- | --- |
-| **Nguồn vào** | Enqueue rate, publish/send latency, producer blocked time | Nhu cầu và áp lực lên broker |
-| **Consumer** | Dequeue/ack rate, processing duration p50/p95/p99, số worker bận, lỗi DB/API | Năng lực xử lý nghiệp vụ |
-| **Backlog** | Queue message count, age of oldest message, unacknowledged/delivering count | Khả năng bắt kịp và nguy cơ trễ |
-| **Broker** | CPU, heap/GC, memory/page usage, disk usage/IOPS, journal sync latency, connection count | Giới hạn routing/storage |
-| **Độ tin cậy** | Replication/backup health, failover count/duration, reconnect failures, RPO/RTO đo được | Mức chịu lỗi thực tế |
-| **Chất lượng xử lý** | Redelivery count, DLQ depth, duplicate rate, transaction rollback | Lỗi có thể bị che sau throughput tổng |
+| **Ingress** | Enqueue rate, publish/send latency, producer blocked time | Demand and pressure placed on the broker |
+| **Consumer** | Dequeue/ack rate, processing duration p50/p95/p99, busy workers, DB/API errors | Business processing capacity |
+| **Backlog** | Queue message count, oldest message age, unacknowledged/delivering count | Catch-up ability and delay risk |
+| **Broker** | CPU, heap/GC, memory/page usage, disk usage/IOPS, journal sync latency, connection count | Routing/storage limits |
+| **Reliability** | Replication/backup health, failover count/duration, reconnect failures, measured RPO/RTO | Actual fault tolerance |
+| **Processing quality** | Redelivery count, DLQ depth, duplicate rate, transaction rollbacks | Errors that aggregate throughput can hide |
 
-Tránh chỉ nhìn **queue depth**: queue có thể luôn gần 0 vì **producer bị throttle**, dù hệ thống không đáp ứng được lưu lượng. Ngược lại, queue depth cao trong burst ngắn không nhất thiết là lỗi nếu consumer có khả năng drain backlog trước hạn SLA.
+Avoid looking solely at **queue depth**: a queue can stay near 0 because **producers are throttled**, even though the system fails to keep up with demand. Conversely, high queue depth during a short burst is not automatically an incident if consumers can drain the backlog before SLA limits.
 
-### 6.2. Hai công thức đơn giản nhưng hữu ích
+### 6.2. Two Simple Yet Useful Formulas
 
-**Tốc độ thay đổi backlog** (ước lượng trong khoảng thời gian ổn định):
+**Backlog rate of change** (estimated over a steady interval):
 
 \[
 \frac{\Delta Q}{\Delta t} \approx \lambda - \mu
 \]
 
-trong đó \(\mu\) là tốc độ **xử lý và ack/commit thành công**. Nếu \(\lambda > \mu\) kéo dài, backlog tăng; tăng số broker mà không tăng \(\mu\) của consumer sẽ không giải quyết khối lượng xử lý tồn.
+where \(\mu\) is the rate of **successful processing and ack/commit**. If \(\lambda > \mu\) persists, backlog grows; adding brokers without raising consumer \(\mu\) will not clear accumulated work.
 
-**Thời gian dọn backlog** khi đầu vào trở lại mức bình thường, nếu \(\mu > \lambda\):
+**Time to drain backlog** once ingress returns to normal, when \(\mu > \lambda\):
 
 \[
 T_{\text{drain}} \approx \frac{Q_0}{\mu-\lambda}
 \]
 
-Ví dụ backlog 36.000 message, lưu lượng mới 400 message/s và consumer xử lý ổn định 500 message/s thì cần khoảng **360 giây (6 phút)** để xóa backlog, chưa tính thay đổi tải hoặc retry. Đây là phép tính cho workload, không phải SLA mặc định của broker.
+For example, a backlog of 36,000 messages, new ingress of 400 messages/s, and steady consumer throughput of 500 messages/s requires roughly **360 seconds (6 minutes)** to clear, excluding load spikes or retries. This is a workload calculation, not a default broker SLA.
 
-### 6.3. Thử nghiệm có kiểm soát
+### 6.3. Controlled Experiments
 
-Chạy ít nhất bốn vòng, trên môi trường với cấu hình persistence, security, producer acknowledgment và kích thước message giống production:
+Run at least four rounds in an environment matching production persistence, security, producer confirmations, and message sizes:
 
-1. **Baseline:** một broker active, một số consumer cố định; đo gửi, xử lý, backlog và tài nguyên.
-2. **Scale consumer:** giữ topology broker, tăng consumer từ 1 → 2 → 4 → 8; tìm lúc throughput không tăng tương xứng và xác định bottleneck.
-3. **Scale broker:** giữ tổng worker và lưu lượng, phân bổ workload thực sự qua hai broker active; kiểm tra hotspot và lưu lượng chuyển broker.
-4. **Failover/DR:** với tải đang chạy, dừng primary có kiểm soát hoặc mô phỏng node/storage failure; đo client reconnect, message thiếu/trùng, backlog và thời gian khôi phục.
+1. **Baseline:** one active broker, fixed consumers; measure sends, processing, backlog, and resources.
+2. **Scale consumers:** keep broker topology fixed, raise consumers 1 → 2 → 4 → 8; find where throughput stops scaling linearly and pinpoint the bottleneck.
+3. **Scale brokers:** keep total workers and traffic fixed, genuinely distribute load across two active brokers; check for hotspots and inter-broker traffic.
+4. **Failover/DR:** under live load, cleanly stop the primary or simulate node/storage failure; measure client reconnects, missing/duplicate IDs, backlog, and recovery duration.
 
-Đừng dùng cùng một bài test chỉ đo “đã có message đến consumer” để kết luận cả **khả năng scale** và **độ bền dữ liệu**. Phép thử failover cần đối chiếu **tập ID** của producer với bản ghi xử lý thành công và trạng thái DLQ/backlog.
+Never use a single test that only checks “messages arrived at a consumer” to claim both **scalability** and **data durability**. Failover tests must reconcile the producer's **set of IDs** against successful processing records and DLQ/backlog state.
 
-## 7. Thiết kế ví dụ: khi vừa cần scale vừa cần HA
+## 7. Design Example: Needing Both Scale and HA
 
-Giả sử hệ thống có hai luồng:
+Suppose a system has two streams:
 
-- **Thanh toán:** 100–200 message/s, yêu cầu không bỏ sót, hạn chế trùng effect, RTO thấp.
-- **Phân tích:** 1.500–3.000 message/s, payload lớn, có thể chấp nhận xử lý trễ hơn.
+- **Payments:** 100–200 messages/s, zero missed messages allowed, minimize duplicate side effects, low RTO.
+- **Analytics:** 1,500–3,000 messages/s, large payloads, higher processing delay acceptable.
 
-Thiết kế tham khảo:
+Reference design:
 
 ```mermaid
 flowchart LR
@@ -471,75 +471,75 @@ flowchart LR
     AnaA -. HA replicate .-> AnaB[Broker A backup]
 ```
 
-Ở đây:
+Here:
 
-- **Scale consumer:** tăng số payment worker khi DB thanh toán cho phép; tăng analytics worker khi backlog tăng và DB/warehouse còn công suất.
-- **Scale broker / isolation:** tách payment và analytics sang broker active khác nhau để hạn chế contention journal/CPU/flow control; nếu analytics tiếp tục tăng, có thể phân luồng analytics sang nhiều primary active nữa.
-- **HA:** mỗi primary có backup và chiến lược replication/storage riêng, với cấu hình client failover; dự phòng không cộng vào công suất thường nhật.
-- **Khôi phục nghiệp vụ:** dùng event ID, idempotent handler, transaction, redelivery/DLQ để kiểm soát kết quả trong khi broker chuyển vai trò.
+- **Consumer scaling:** increase payment workers when the payment DB permits; increase analytics workers when backlog grows and the warehouse still has capacity.
+- **Broker scaling / isolation:** separate payments and analytics onto distinct active brokers to prevent journal/CPU/flow-control contention; if analytics grows further, shard analytics across more active primaries.
+- **HA:** each primary has its own backup, replication/storage strategy, and client failover settings; standbys do not count toward daily capacity.
+- **Business recovery:** use event IDs, idempotent handlers, transactions, and redelivery/DLQ to keep outcomes accurate during broker role transitions.
 
-**Không mặc định phải dựng toàn bộ topology này.** Nếu một broker vẫn còn headroom và RTO/RPO cho phép, một broker cộng backup có thể phù hợp hơn; nếu DB thanh toán là nút thắt, thêm broker không tăng throughput thanh toán.
+**Do not blindly deploy this entire topology.** If one broker still has headroom and meets RTO/RPO, one broker plus backup may be more appropriate; if the payment DB is the bottleneck, adding brokers will not raise payment throughput.
 
-## 8. Sự cố cần mô phỏng để xác nhận kiến trúc
+## 8. Failures to Simulate to Validate the Architecture
 
-| Tình huống | Thứ cần đo | Dấu hiệu đạt |
+| Scenario | What to measure | Passing sign |
 | --- | --- | --- |
-| Tăng đột ngột 3 lần producer rate | Enqueue latency, queue age, flow control, time to drain | Hệ thống chặn tải có kiểm soát và phục hồi trong SLA |
-| Tắt 1/4 consumer | Throughput, backlog, redelivery, phân phối tới worker còn lại | Không mất message đã được cam kết; các worker còn lại tiếp tục |
-| Broker active hết disk/IOPS | Producer timeout/flow control, journal latency, alert | Phát hiện trước đầy disk; không xác nhận bền vững sai |
-| Ngắt network giữa các node cluster | Route/redistribution, tình trạng queue trên từng node | Không giả định cluster tự chữa mọi partition; trạng thái và hướng xử lý rõ ràng |
-| Tắt primary khi đang gửi persistent | Thời gian failover, ID thiếu/trùng, publisher retry | Đáp ứng RTO/RPO đã thống nhất, duplicate được xử lý an toàn |
-| Mất link replication | Trạng thái backup, quyền promotion, split-brain | Chỉ một primary được phép nhận ghi, cảnh báo rõ |
-| Mất dữ liệu/storage site | Thời gian restore, độ mới backup, thủ tục chuyển site | Đáp ứng mục tiêu DR bằng phép thử thực tế |
+| Sudden 3x spike in producer rate | Enqueue latency, queue age, flow control, time to drain | System throttles gracefully and recovers within SLA |
+| Kill 1/4 of consumers | Throughput, backlog, redelivery, redistribution to remaining workers | Zero loss of committed messages; surviving workers continue |
+| Active broker runs out of disk/IOPS | Producer timeout/flow control, journal latency, alerts | Detected before disk fills; no false durable confirmations |
+| Network partition between cluster nodes | Routing/redistribution, per-node queue state | Does not assume cluster heals all partitions automatically; clear state and runbook |
+| Kill primary mid-persistent-send | Failover time, missing/duplicate IDs, publisher retries | Meets agreed RTO/RPO; duplicates handled safely |
+| Lose replication link | Backup status, promotion eligibility, split-brain | At most one primary accepts writes; clear alerts |
+| Lose site storage/data | Restore duration, backup freshness, site-switch procedure | Meets DR targets verified by actual drill |
 
-Khi thao tác với production, thử nghiệm phá hủy cần kế hoạch diễn tập riêng, cơ chế rollback và cửa sổ vận hành được phê duyệt. Với bài học, hãy bắt đầu trên môi trường lab có tập message ID xác định.
+In production, destructive testing requires an approved rehearsal plan, rollback procedures, and an authorized maintenance window. For learning, start in a lab environment using a known set of message IDs.
 
-## 9. Những nhận định sai cần tránh
+## 9. Misconceptions to Avoid
 
-**“Cứ tăng consumer là throughput tăng tuyến tính.”** Sai khi broker, DB, network, prefetch hoặc thứ tự xử lý trở thành giới hạn. Có thể chỉ tăng số kết nối và redelivery.
+**“Adding consumers always scales throughput linearly.”** False when the broker, DB, network, prefetch, or ordering constraints become the limit. You may only add connections and redeliveries.
 
-**“Tôi có hai broker trong cluster nên dữ liệu luôn có hai bản.”** Sai: cluster routing không nhất thiết replicate journal. Phải xem cấu hình HA/storage cụ thể và xác minh dữ liệu được lưu ở đâu.
+**“I have two brokers in a cluster, so data always has two copies.”** False: cluster routing does not necessarily replicate journals. Inspect exact HA/storage settings and verify where data lives.
 
-**“Có một primary và một backup thì công suất tăng gấp đôi.”** Sai nếu backup chỉ chờ tiếp quản. Công suất bình thường chủ yếu do các **primary đang active** quyết định.
+**“One primary and one backup doubles capacity.”** False when the backup merely waits to take over. Normal throughput is mainly determined by **active primaries**.
 
-**“Message PERSISTENT thì không thể mất trong mọi loại sự cố.”** Sai nếu storage duy nhất bị phá hỏng, cấu hình chưa đạt durability mong muốn hoặc trạng thái gửi/commit còn chưa xác định khi broker sập. Cần quy định miền lỗi, storage, replication và điểm xác nhận.
+**“PERSISTENT messages cannot be lost under any failure.”** False if the sole storage is destroyed, durability settings fall short, or send/commit states were in-doubt during a crash. Define failure domains, storage, replication, and confirmation points.
 
-**“Failover sẽ không bao giờ giao lại message.”** Sai: producer/consumer có thể mất phản hồi đúng lúc lỗi mạng. Redelivery và gửi trùng phải được xử lý ở lớp nghiệp vụ.
+**“Failover will never redeliver a message.”** False: producers/consumers can lose responses right at a network failure. Redeliveries and duplicate sends must be handled in the business layer.
 
-**“ActiveMQ Classic và Artemis có thể dùng chung config cluster/HA.”** Sai: hai sản phẩm có kiến trúc routing, store và cơ chế HA riêng. Tham chiếu tài liệu đúng **phiên bản sản phẩm**, broker và client trước khi thay cấu hình.
+**“ActiveMQ Classic and Artemis can share cluster/HA configs.”** False: the two products have separate routing architectures, stores, and HA mechanisms. Consult documentation for the exact **product version**, broker, and client before modifying config.
 
-## 10. Checklist quyết định kiến trúc
+## 10. Architectural Decision Checklist
 
-- [ ] Xác định SLA: thông lượng, p95/p99 latency, backlog age tối đa, RTO, RPO.
-- [ ] Phân biệt bottleneck của **handler**, **broker** hay **khả dụng/storage** bằng metrics.
-- [ ] Xác định queue vs topic subscription để consumer replicas nhận **chia việc** hay **mỗi người một bản**.
-- [ ] Đo capacity theo tải thật, gồm persistent message, kích thước payload, transaction và rate limit của DB.
-- [ ] Nếu scale consumer: mỗi worker dùng session/context phù hợp; xem prefetch, ordering, message group, ack, retry và idempotency.
-- [ ] Nếu scale broker: chứng minh cách định tuyến thực sự dùng nhiều node active; kiểm tra hotspot, cross-broker link và journal ownership.
-- [ ] Nếu yêu cầu HA: nêu rõ primary–backup, shared-store/replication, backup health, failover client, fencing/quorum và storage failure domain.
-- [ ] Nếu yêu cầu DR: diễn tập mất cả node/site và đo RTO/RPO thật; backup không chỉ tồn tại “trên giấy”.
-- [ ] Test failover khi có inflight producer send, JMS transaction và DB side effect; đối chiếu message ID, backlog và DLQ.
-- [ ] Đọc hướng dẫn đúng phiên bản của **ActiveMQ Classic hoặc Artemis**; không đồng nhất cluster với replication hay HA.
+- [ ] Define SLAs: throughput, p95/p99 latency, max backlog age, RTO, RPO.
+- [ ] Distinguish **handler**, **broker**, and **availability/storage** bottlenecks using metrics.
+- [ ] Decide queue vs. topic subscription so consumer replicas either **share work** or **each receive a copy**.
+- [ ] Measure capacity under realistic load: persistent messages, payload sizes, transactions, and DB rate limits.
+- [ ] If scaling consumers: give each worker its own session/context; tune prefetch, ordering, message groups, acks, retries, and idempotency.
+- [ ] If scaling brokers: prove routing genuinely uses multiple active nodes; inspect hotspots, inter-broker links, and journal ownership.
+- [ ] If HA is required: specify primary–backup, shared-store/replication, backup health, client failover, fencing/quorum, and storage failure domains.
+- [ ] If DR is required: drill full node/site loss and measure actual RTO/RPO; backups must not exist only “on paper.”
+- [ ] Test failover during active in-flight producer sends, JMS transactions, and DB side effects; reconcile message IDs, backlog, and DLQ.
+- [ ] Consult guides for the exact version of **ActiveMQ Classic or Artemis**; never equate clustering with replication or HA.
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercises
 
-1. **Queue 50.000 message, broker CPU 15%, disk 20%, hai consumer CPU 95%.** Bạn tăng broker hay consumer trước? Chỉ số nào chứng minh quyết định đúng?
-2. **Queue 50.000 message, tám consumer nhàn rỗi, journal latency cao.** Vì sao mở thêm consumer có thể làm tình hình tệ hơn? Kế hoạch đo và scale broker hợp lý là gì?
-3. **Artemis cluster có ba node active nhưng không cấu hình HA.** Một node bị mất cả disk: những message còn nằm trên node đó có chắc khôi phục được từ hai node khác không? Vì sao?
-4. **Một cặp primary–backup có cùng storage chia sẻ.** Có chống được mất một tiến trình broker không? Có tự chống được việc storage dùng chung bị phá hỏng không?
-5. **Consumer đã commit DB, primary sập trước JMS commit.** Điều gì có thể xảy ra khi failover? Cần cơ chế gì bảo vệ nghiệp vụ?
-6. **Bảo đảm “theo từng orderId” phải đúng thứ tự.** Làm thế nào tăng song song hóa mà vẫn giữ thứ tự trong một order? Những giới hạn sẽ gặp?
+1. **Queue has 50,000 messages, broker CPU 15%, disk 20%, two consumers at CPU 95%.** Do you scale brokers or consumers first? Which metrics prove the right choice?
+2. **Queue has 50,000 messages, eight consumers idle, high journal latency.** Why might adding more consumers make things worse? What is a sound measurement and broker-scaling plan?
+3. **An Artemis cluster has three active nodes but no HA configured.** One node loses its entire disk: can messages still stored on that node be recovered reliably from the other two? Why?
+4. **A primary–backup pair shares the same storage.** Does it survive losing a broker process? Does it automatically survive corruption of the shared storage?
+5. **Consumer committed the DB, and the primary crashed before JMS commit.** What can happen during failover? What mechanisms protect business correctness?
+6. **Strict per-`orderId` ordering is required.** How do you raise concurrency while keeping order within a single order? What limits will you hit?
 
-**Định hướng đáp án:** (1) ưu tiên consumer, đo dequeue/handler throughput; (2) broker là bottleneck I/O, kiểm tra journal/paging rồi phân tải; (3) không, clustering không tự replicate journal; (4) chống lỗi process/compute theo điều kiện failover, không thay thế HA của storage; (5) message có thể redeliver, cần idempotency/inbox/transaction phù hợp; (6) partition/group theo orderId, tăng concurrency giữa các group, chấp nhận giới hạn bởi nhóm nóng.
+**Guided answers:** (1) prioritize consumers and measure dequeue/handler throughput; (2) the broker is I/O-bottlenecked—inspect journal/paging then partition load; (3) no—clustering does not automatically replicate journals; (4) survives process/compute failure per failover conditions, does not replace storage HA; (5) messages may redeliver, requiring idempotency/inbox/appropriate transactions; (6) partition/group by orderId to parallelize across groups, accepting limits from hot groups.
 
-## 12. Tài liệu tham khảo để đối chiếu theo phiên bản
+## 12. Version-Specific Reference Documentation
 
-- [ActiveMQ Classic — Networks of Brokers](https://activemq.apache.org/components/classic/documentation/networks-of-brokers): network connector, định tuyến và nhu cầu consumer.
-- [ActiveMQ Classic — Master Slave](https://activemq.apache.org/components/classic/documentation/masterslave): các mô hình dự phòng broker/store của Classic và điều kiện cấu hình.
-- [ActiveMQ Classic — What is the Prefetch Limit For?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): dispatch/prefetch của consumer Classic.
-- [Artemis — Clusters](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): `cluster-connection`, message load balancing và redistribution.
-- [Artemis — High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): HA primary–backup, replication, shared-store, điều phối và client failover.
-- [Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address, queue và routing type trong Artemis.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): contract về delivery, session, transaction và acknowledgment; cần đọc đúng API edition ứng dụng đang dùng.
+- [ActiveMQ Classic — Networks of Brokers](https://activemq.apache.org/components/classic/documentation/networks-of-brokers): network connectors, routing, and consumer demand.
+- [ActiveMQ Classic — Master Slave](https://activemq.apache.org/components/classic/documentation/masterslave): Classic broker/store redundancy models and configuration prerequisites.
+- [ActiveMQ Classic — What is the Prefetch Limit For?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): Classic consumer dispatch/prefetch.
+- [ActiveMQ Artemis — Clusters](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): `cluster-connection`, message load balancing, and redistribution.
+- [ActiveMQ Artemis — High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): primary–backup HA, replication, shared-store, coordination, and client failover.
+- [ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): addresses, queues, and routing types in Artemis.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): delivery, session, transaction, and acknowledgment contracts; verify against the API edition your application uses.
 
-> **Kết luận kỹ thuật:** **Consumer** xử lý message nhanh hơn; **broker active** gánh thêm tải nhận/lưu/định tuyến; **dự phòng dữ liệu và HA** giúp dịch vụ tồn tại qua sự cố. Một kiến trúc tốt có thể dùng cả ba, nhưng mỗi tầng cần metric và phép thử riêng để chứng minh hiệu quả.
+> **Technical takeaway:** **Consumers** process messages faster; **active brokers** carry more ingestion/storage/routing load; **data redundancy and HA** keep services alive across failures. A sound architecture can combine all three, but each layer requires its own metrics and tests to prove effectiveness.

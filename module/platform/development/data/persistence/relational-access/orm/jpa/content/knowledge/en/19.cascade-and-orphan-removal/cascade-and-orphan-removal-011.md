@@ -1,42 +1,42 @@
-# Kiểm thử đồ thị dùng chung để tránh xóa dữ liệu ngoài ý muốn
+# Testing Shared Graphs to Prevent Unintended Data Deletion
 
-Trong JPA, `cascade` và `orphanRemoval` quyết định các thao tác lên một entity có thể lan truyền tới những entity khác trong **đồ thị đối tượng** (*object graph*). Hai cơ chế này rất thuận tiện khi entity con thực sự thuộc vòng đời của entity cha. Tuy nhiên, nếu đồ thị có những entity **dùng chung** (*shared entities*), một cấu hình xóa thiếu cẩn trọng có thể xóa cả dữ liệu mà những entity khác vẫn đang sử dụng.
+In JPA, `cascade` and `orphanRemoval` determine how operations on one entity can propagate to other entities in the **object graph**. These two mechanisms are very convenient when child entities truly belong to the parent's lifecycle. However, if the graph includes **shared entities**, a careless deletion configuration can delete data that other entities still depend on.
 
-Ví dụ: hai đơn hàng có những dòng hàng khác nhau, nhưng cùng tham chiếu đến một sản phẩm. Nếu xóa một đơn hàng, hệ thống cần xóa những dòng hàng của đơn đó, **không được xóa sản phẩm** vì sản phẩm vẫn thuộc danh mục và còn được các đơn hàng khác tham chiếu.
+For example: two orders have different order lines, yet reference the same product. If one order is deleted, the system must delete that order's lines, **never deleting the product** because the product still belongs to the catalog and is still referenced by other orders.
 
-Bài **“Kiểm thử đồ thị dùng chung để tránh xóa dữ liệu ngoài ý muốn”** thuộc chương **Cascade và orphanRemoval** trong chủ đề **Data Persistence Relational Access ORM JPA**. Trọng tâm không chỉ là biết chọn annotation, mà còn xây dựng các **integration test có cấu trúc đồ thị đủ khó** để phát hiện cấu hình cascade xóa sai, orphan removal không đúng đối tượng và những lỗi bị che khuất bởi persistence context.
+The lesson **"Testing Shared Graphs to Prevent Unintended Data Deletion"** belongs to the **Cascade and orphanRemoval** chapter in the **Data Persistence Relational Access ORM JPA** topic. The focus is not only knowing how to pick annotations, but also building **integration tests with sufficiently challenging graph structures** to catch wrong deletion cascades, misapplied orphan removal, and bugs masked by the persistence context.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định entity nào **sở hữu vòng đời**, entity nào chỉ **được tham chiếu hoặc dùng chung**.
-- Phân biệt xóa root entity, xóa entity con và chỉ gỡ một liên kết.
-- Dựng fixture có ít nhất **hai root dùng chung một target** để kiểm thử tác động của `CascadeType.REMOVE`, `CascadeType.ALL` và `orphanRemoval`.
-- Viết integration test xác nhận cả **dữ liệu phải bị xóa** và **dữ liệu bắt buộc phải còn**.
-- Dùng `flush()`, `clear()`, transaction mới và truy vấn kiểm chứng để không bị first-level cache đánh lừa.
-- Kiểm thử ranh giới rollback, database constraints, truy cập đồng thời và các thay đổi mapping về sau.
+- Identify which entities **own lifecycles** and which are merely **referenced or shared**.
+- Distinguish deleting a root entity, deleting a child entity, and merely removing a link.
+- Build fixtures with at least **two roots sharing one target** to test the impact of `CascadeType.REMOVE`, `CascadeType.ALL`, and `orphanRemoval`.
+- Write integration tests asserting both **data that must be deleted** and **data that must survive**.
+- Use `flush()`, `clear()`, fresh transactions, and verification queries so the first-level cache does not mislead results.
+- Test rollback boundaries, database constraints, concurrent access, and future mapping changes.
 
-Ví dụ dùng Jakarta Persistence (`jakarta.persistence`), Java 17+ và JUnit Jupiter (JUnit 5). Các đoạn code là mẫu thiết kế để đưa vào dự án có persistence unit, migration và test database phù hợp.
+Examples use Jakarta Persistence (`jakarta.persistence`), Java 17+, and JUnit Jupiter (JUnit 5). Code snippets are design patterns meant to fit into a project with an appropriate persistence unit, migrations, and test database.
 
-## 1. Vấn đề cốt lõi: liên kết không đồng nghĩa sở hữu vòng đời
+## 1. Core problem: linking does not mean lifecycle ownership
 
-Xét hai loại mối quan hệ:
+Consider two types of relationships:
 
-1. **Đơn hàng – dòng hàng:** mỗi `OrderLine` thuộc một `PurchaseOrder`. Xóa đơn hàng có thể cần xóa các dòng hàng của nó. Một dòng hàng bị gỡ khỏi đơn hàng có thể bị xóa theo `orphanRemoval = true`.
-2. **Dòng hàng – sản phẩm:** mỗi `OrderLine` tham chiếu một `Product` thuộc danh mục dùng chung. Xóa dòng hàng **không được xóa Product** vì sản phẩm có thể được nhiều dòng hàng của nhiều đơn khác cùng sử dụng.
+1. **Order – order line:** each `OrderLine` belongs to one `PurchaseOrder`. Deleting an order may need to delete its lines. An order line removed from an order can be deleted via `orphanRemoval = true`.
+2. **Order line – product:** each `OrderLine` references a `Product` from the shared catalog. Deleting an order line **must not delete Product** because the product can be used by many lines across other orders.
 
-Đồ thị minh họa:
+Illustrative graph:
 
 ```text
   PurchaseOrder A                         PurchaseOrder B
         │                                        │
-        │ sở hữu dòng hàng                       │ sở hữu dòng hàng
+        │ owns order lines                       │ owns order lines
         ▼                                        ▼
     OrderLine A1                              OrderLine B1
         │                                        │
         └───────────────┐         ┌──────────────┘
                         ▼         ▼
-                     Product P
-                 (entity dùng chung)
+                      Product P
+                   (shared entity)
 
 
   PurchaseOrder A
@@ -46,39 +46,39 @@ Xét hai loại mối quan hệ:
         │
         ▼
      Product Q
-  (sản phẩm khác)
+  (other product)
 ```
 
-Khi xóa `PurchaseOrder A`, kết quả nghiệp vụ mong muốn:
+When deleting `PurchaseOrder A`, the desired business outcome:
 
 ```text
-BỊ XÓA:
+DELETED:
   PurchaseOrder A
   OrderLine A1
   OrderLine A2
 
-PHẢI CÒN:
+MUST SURVIVE:
   PurchaseOrder B
   OrderLine B1
   Product P
   Product Q
 ```
 
-Đặc biệt, **Product Q vẫn phải còn ngay cả khi sau khi xóa A không có dòng hàng nào còn tham chiếu nó**. Việc không còn được tham chiếu bởi OrderLine không làm Product trở thành một entity con thuộc vòng đời Order.
+In particular, **Product Q must still survive even when no order line references it after A is deleted**. Having no remaining OrderLine references does not turn Product into a child entity belonging to Order's lifecycle.
 
-Chính tình huống Product Q giúp một bài test phát hiện việc xóa sai mà foreign key không nhất thiết ngăn được: nếu không có hàng nào khác tham chiếu Q, một cascade REMOVE sai có thể xóa Q hoàn toàn thành công, không xuất hiện lỗi DB.
+That Product Q case helps a test catch an erroneous deletion that foreign keys do not necessarily block: if no other row references Q, a wrong REMOVE cascade can delete Q completely without any DB error.
 
-### Quy tắc quan trọng
+### Important rule
 
-**Cascade REMOVE và orphan removal phải đi theo ownership của vòng đời, không đơn giản đi theo hướng của quan hệ JPA hoặc việc một entity có chứa tham chiếu tới entity khác.**
+**Cascade REMOVE and orphan removal must follow lifecycle ownership, not simply follow JPA relationship direction or the fact that one entity holds a reference to another.**
 
-Một entity có field `product` không có nghĩa nó được quyền xóa Product. Một entity là owning side của foreign key cũng không có nghĩa nó là chủ sở hữu vòng đời của target.
+An entity having a `product` field does not mean it has the right to delete Product. An entity being the foreign key owning side also does not mean it is the lifecycle owner of the target.
 
-## 2. Phân biệt cascade và orphanRemoval
+## 2. Distinguishing cascade and orphanRemoval
 
-### Cascade: lan truyền thao tác EntityManager
+### Cascade: propagating EntityManager operations
 
-Một association có thể khai báo:
+An association can declare:
 
 ```java
 @OneToMany(
@@ -88,24 +88,24 @@ Một association có thể khai báo:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Điều này cho phép `persist(order)` lan truyền persist tới các `OrderLine`; `remove(order)` lan truyền remove tới những dòng hàng liên quan.
+This lets `persist(order)` propagate persist to `OrderLine`s; `remove(order)` propagates remove to related lines.
 
-Các cascade chuẩn thông dụng:
+Common standard cascades:
 
-| Cascade | Tác dụng cốt lõi | Câu hỏi nghiệp vụ |
+| Cascade | Core effect | Business question |
 | --- | --- | --- |
-| `PERSIST` | Lan truyền thao tác persist | Khi tạo cha có tự tạo con không? |
-| `MERGE` | Lan truyền merge | Có chủ đích đồng bộ detached graph không? |
-| `REMOVE` | Lan truyền remove | Xóa cha có được xóa target không? |
-| `REFRESH` | Lan truyền refresh | Có làm mới state entity liên quan không? |
-| `DETACH` | Lan truyền detach | Có tách các entity liên quan khỏi context không? |
-| `ALL` | Bao gồm tất cả cascade chuẩn | Có thực sự muốn **mọi** thao tác kể cả REMOVE lan truyền? |
+| `PERSIST` | Propagates persist operation | When creating parent, auto-create children? |
+| `MERGE` | Propagates merge | Intentionally synchronizing detached graph? |
+| `REMOVE` | Propagates remove | Does deleting parent permit deleting target? |
+| `REFRESH` | Propagates refresh | Refreshing related entity state? |
+| `DETACH` | Propagates detach | Detaching related entities from context? |
+| `ALL` | Includes all standard cascades | Truly want **every** operation including REMOVE to propagate? |
 
-Với entity dùng chung, đặc biệt cẩn trọng với `REMOVE` và `ALL`.
+For shared entities, be especially careful with `REMOVE` and `ALL`.
 
-### Orphan removal: xóa entity con bị gỡ khỏi quan hệ sở hữu
+### Orphan removal: deleting child entities removed from an owning relationship
 
-`orphanRemoval = true` được hỗ trợ trên `@OneToOne` và `@OneToMany` theo ngữ nghĩa của JPA.
+`orphanRemoval = true` is supported on `@OneToOne` and `@OneToMany` under JPA semantics.
 
 ```java
 @OneToMany(
@@ -116,54 +116,54 @@ Với entity dùng chung, đặc biệt cẩn trọng với `REMOVE` và `ALL`.
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Nếu một `OrderLine` persistent bị loại khỏi relationship sở hữu, nó có thể được xóa khi provider đồng bộ persistence context. Đây không phải `CascadeType.REMOVE`: orphan removal có thể phát sinh **khi gỡ con khỏi quan hệ mà không xóa cha**.
+If a persistent `OrderLine` is removed from the owning relationship, it can be deleted when the provider synchronizes the persistence context. This is not `CascadeType.REMOVE`: orphan removal can occur **when removing a child from the relationship without deleting the parent**.
 
-Hai trường hợp:
+Two cases:
 
 ```java
-em.remove(order);       // Xóa cha: cascade REMOVE nếu được khai báo.
-order.removeLine(line); // Gỡ con: orphanRemoval xử lý line nếu khai báo.
+em.remove(order);       // Delete parent: cascade REMOVE if declared.
+order.removeLine(line); // Remove child: orphanRemoval handles line if declared.
 ```
 
-Khi dùng `orphanRemoval = true`, JPA còn có ngữ nghĩa xóa các target khi root bị remove trên quan hệ sở hữu phù hợp. Tuy vậy, để diễn đạt rõ lifecycle của các dòng hàng qua những thao tác khác nhau, ví dụ dưới đây dùng cấu hình cụ thể và kiểm thử hành vi cần thiết.
+When using `orphanRemoval = true`, JPA also carries semantics to delete targets when the root is removed on an appropriate owning relationship. Still, to express order-line lifecycles clearly across different operations, the examples below use explicit configurations and test the required behaviors.
 
-### So sánh theo thao tác
+### Comparison by operation
 
-| Thao tác | Cascade REMOVE | orphanRemoval |
+| Operation | Cascade REMOVE | orphanRemoval |
 | --- | --- | --- |
-| `em.remove(order)` | Có thể lan truyền remove tới OrderLine | Cơ chế xóa target phụ thuộc association, ngữ nghĩa ownership |
-| `order.removeLine(line)` khi order vẫn sống | Không tự kích hoạt chỉ vì gỡ một phần tử | Có thể xóa OrderLine bị orphan |
-| Gỡ tham chiếu tới Product dùng chung | Không nên xóa Product | Không nên dùng orphanRemoval trên Product dùng chung |
-| Xóa root có entity target đang được root khác dùng | Nguy cơ xóa nhầm target | Nguy cơ nếu mô hình nhầm target dùng chung thành con sở hữu |
+| `em.remove(order)` | Can propagate remove to OrderLines | Mechanism deleting association-dependent targets; ownership semantics |
+| `order.removeLine(line)` while order lives | Does not auto-trigger just from removing one element | Can delete orphaned OrderLine |
+| Remove reference to shared Product | Must not delete Product | Must not use orphanRemoval on shared Product |
+| Delete root whose target is used by another root | Risk of deleting target by mistake | Risk if model mistakes shared target for owned child |
 
-**Không áp dụng orphan removal chỉ vì collection có chữ “children” trong code.** Hãy hỏi entity bị loại khỏi collection có thật sự phải kết thúc vòng đời hay không.
+**Do not apply orphan removal merely because a collection has "children" in its name.** Ask whether an entity removed from the collection must genuinely end its lifecycle.
 
-## 3. Phân loại cạnh trong đồ thị trước khi viết test
+## 3. Classifying graph edges before writing tests
 
-Một mô hình dễ kiểm thử khi mỗi cạnh được phân loại theo semantics.
+A model becomes easy to test when each edge is classified by semantics.
 
-| Cạnh | Cardinality | Ownership vòng đời | Cấu hình gợi ý | Khi gỡ/xóa |
+| Edge | Cardinality | Lifecycle ownership | Suggested configuration | On remove/delete |
 | --- | --- | --- | --- | --- |
-| `PurchaseOrder → OrderLine` | OneToMany | Order sở hữu dòng hàng | Cascade PERSIST/REMOVE, orphanRemoval true khi phù hợp | Xóa dòng hàng thuộc Order |
-| `OrderLine → Product` | ManyToOne | Không: Product độc lập | Không cascade REMOVE/ALL | Chỉ loại tham chiếu/dòng hàng, giữ Product |
-| `Playlist ↔ Song` | ManyToMany | Song độc lập, dùng chung | Không cascade REMOVE/ALL tới Song | Xóa hàng join, giữ Song |
-| `Employee → Department` | ManyToOne | Department độc lập, nhiều Employee dùng | Không cascade REMOVE | Xóa Employee không xóa Department |
-| `Customer → Address` | Tùy mô hình | Phụ thuộc Address có độc lập/dùng chung không | Chỉ cascade remove khi thực sự độc quyền vòng đời | Thiết kế theo ownership thực tế |
-| `Account → Profile` | OneToOne | Có thể phụ thuộc hoặc độc lập | Xét quy tắc nghiệp vụ | Không suy từ OneToOne rằng luôn cần orphan removal |
+| `PurchaseOrder → OrderLine` | OneToMany | Order owns order lines | Cascade PERSIST/REMOVE, orphanRemoval true when fitting | Delete lines belonging to Order |
+| `OrderLine → Product` | ManyToOne | No: Product is independent | No REMOVE/ALL cascade | Only remove reference/line; keep Product |
+| `Playlist ↔ Song` | ManyToMany | Song is independent, shared | No REMOVE/ALL cascade to Song | Delete join row; keep Song |
+| `Employee → Department` | ManyToOne | Department independent, shared by Employees | No REMOVE cascade | Deleting Employee does not delete Department |
+| `Customer → Address` | Model-dependent | Depends on whether Address is independent/shared | Cascade remove only if genuinely exclusive lifecycle | Design per actual ownership |
+| `Account → Profile` | OneToOne | Can be dependent or independent | Evaluate business rules | Do not infer from OneToOne that orphan removal is always needed |
 
-Đặc biệt với ManyToOne và ManyToMany, áp dụng `CascadeType.REMOVE` có thể không portable theo quy tắc JPA và tiềm ẩn xóa nhầm shared targets. Với `@ManyToMany`, hãy mặc định hai phía là các entity có vòng đời độc lập, chỉ dùng cascade khi nghiệp vụ chứng minh được điều ngược lại và provider/đặc tả cho phép.
+Especially with ManyToOne and ManyToMany, applying `CascadeType.REMOVE` may be non-portable under JPA rules and risks accidentally deleting shared targets. For `@ManyToMany`, default to assuming both sides have independent lifecycles, using cascade only when business rules prove otherwise and the provider/spec permits it.
 
-## 4. Lập mô hình test bằng ba loại entity
+## 4. Modeling the test with three entity types
 
-Ví dụ gồm `Product`, `PurchaseOrder` và `OrderLine`. Ý định thiết kế:
+The example consists of `Product`, `PurchaseOrder`, and `OrderLine`. Design intent:
 
-- Product là danh mục sản phẩm tồn tại độc lập.
-- PurchaseOrder sở hữu vòng đời của OrderLine.
-- OrderLine tham chiếu Product nhưng không sở hữu vòng đời Product.
-- Nhiều OrderLine có thể tham chiếu cùng Product.
-- Một OrderLine chỉ thuộc một PurchaseOrder.
+- Product is an independently existing catalog item.
+- PurchaseOrder owns the lifecycle of OrderLine.
+- OrderLine references Product yet does not own Product's lifecycle.
+- Many OrderLines can reference the same Product.
+- An OrderLine belongs to only one PurchaseOrder.
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE products (
@@ -192,11 +192,11 @@ CREATE TABLE order_lines (
 );
 ```
 
-Cú pháp `GENERATED BY DEFAULT AS IDENTITY` là minh họa; khi dùng PostgreSQL, MySQL hoặc database khác, cần chỉnh DDL theo dialect. Trong dự án production, constraint cũng có thể được quản lý bằng migration độc lập.
+`GENERATED BY DEFAULT AS IDENTITY` syntax is illustrative; adjust DDL per dialect for PostgreSQL, MySQL, or other databases. In production projects, constraints can also be managed via independent migrations.
 
-Ở schema này, foreign key giữ tính toàn vẹn tham chiếu; nó **không diễn đạt toàn bộ quy tắc vòng đời**. Ví dụ nếu chỉ có một OrderLine trỏ Product Q, database có thể cho phép xóa cả OrderLine và Product Q dù nghiệp vụ yêu cầu giữ Product Q. Vì vậy **constraint cần nhưng chưa đủ: integration test phải khẳng định dữ liệu còn lại**.
+In this schema, foreign keys preserve referential integrity; they **do not express all lifecycle rules**. For example, if only one OrderLine points to Product Q, the database would allow deleting both OrderLine and Product Q even though business rules require keeping Product Q. Therefore, **constraints are necessary but not sufficient: integration tests must assert surviving data**.
 
-## 5. Entity Product: không phụ thuộc OrderLine
+## 5. Product entity: independent of OrderLine
 
 ```java
 import jakarta.persistence.Column;
@@ -236,11 +236,11 @@ public class Product {
 }
 ```
 
-Entity Product không cần collection `orderLines` chỉ để làm test. Nếu muốn điều hướng ngược, có thể khai báo inverse `@OneToMany(mappedBy = "product")`, nhưng **không đặt cascade REMOVE từ Product tới OrderLine hoặc ngược lại nếu nó làm trái vòng đời nghiệp vụ**.
+The `Product` entity does not need an `orderLines` collection just for testing. If reverse navigation is desired, an inverse `@OneToMany(mappedBy = "product")` can be declared, yet **never place cascade REMOVE from Product to OrderLine or vice versa if it violates business lifecycles**.
 
-Product có identity riêng, có thể tồn tại ngay cả khi chưa có đơn hàng.
+Product has its own identity and can exist even with zero orders.
 
-## 6. Entity PurchaseOrder: sở hữu vòng đời OrderLine
+## 6. PurchaseOrder entity: owning OrderLine lifecycle
 
 ```java
 import jakarta.persistence.CascadeType;
@@ -308,17 +308,17 @@ public class PurchaseOrder {
 }
 ```
 
-Giải thích mapping:
+Mapping explanation:
 
-- `mappedBy = "order"` trỏ đến field `OrderLine.order`; phía `OrderLine` sở hữu foreign key `order_id`.
-- Cascade `PERSIST` cho phép persist Order cùng các dòng hàng mới.
-- Cascade `REMOVE` cho phép xóa Order cùng các dòng hàng của nó.
-- `orphanRemoval = true` cho phép gỡ một OrderLine khỏi Order và xóa entity dòng hàng đó nếu đúng vòng đời.
-- Không có cascade từ Order tới Product vì không có association trực tiếp Order–Product trong ví dụ này.
+- `mappedBy = "order"` points to `OrderLine.order`; `OrderLine` owns the `order_id` foreign key.
+- Cascade `PERSIST` allows persisting Order together with new lines.
+- Cascade `REMOVE` allows deleting Order together with its lines.
+- `orphanRemoval = true` allows removing an OrderLine from Order and deleting that line entity per lifecycle.
+- No cascade from Order to Product because there is no direct Order–Product association in this example.
 
-Dùng `CascadeType.ALL` trên Order–OrderLine cũng có thể hợp lý nếu dòng hàng thật sự có vòng đời hoàn toàn phụ thuộc Order, nhưng đoạn code cố ý khai báo **đúng thao tác cần thiết** để tránh lan truyền không cần thiết.
+Using `CascadeType.ALL` on Order–OrderLine could also make sense if order lines' lifecycles depend completely on Order, yet the snippet deliberately declares **exact required operations** to prevent unneeded propagation.
 
-## 7. Entity OrderLine: tham chiếu Product dùng chung, tuyệt đối không cascade xóa Product
+## 7. OrderLine entity: referencing shared Product, never cascading deletion to Product
 
 ```java
 import jakarta.persistence.Column;
@@ -383,7 +383,7 @@ public class OrderLine {
 }
 ```
 
-Chú ý dòng:
+Note the lines:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -391,18 +391,18 @@ Chú ý dòng:
 private Product product;
 ```
 
-**Không có `cascade = CascadeType.REMOVE` và không có `cascade = CascadeType.ALL`.**
+**There is no `cascade = CascadeType.REMOVE` and no `cascade = CascadeType.ALL`.**
 
-Đây là quyết định bảo vệ Product dùng chung. Xóa OrderLine phải xóa **dòng hàng** chứ không xóa **sản phẩm**.
+This decision protects shared Products. Deleting an OrderLine must delete the **order line**, not the **product**.
 
-Method `detachFromOrder()` đặt reference Java về null để đồng bộ object graph khi gỡ dòng hàng. Vì mapping `order_id` được khai báo bắt buộc, thao tác này chỉ được dùng cùng workflow orphan removal để xóa line, không phải để giữ một OrderLine persistent không có Order. Tùy provider và ràng buộc, thứ tự SQL khi xóa orphan cần được kiểm thử trên DB thực tế; nếu provider cố update FK về null trước DELETE, sẽ gặp lỗi và mapping/service cần được điều chỉnh cho phù hợp.
+The `detachFromOrder()` method sets the Java reference to null to synchronize the object graph when removing an order line. Because `order_id` mapping is declared mandatory, this operation must only be used together with the orphan removal workflow to delete the line, not to keep a persistent OrderLine without an Order. Depending on provider and constraints, SQL ordering during orphan deletion must be tested on a real DB; if a provider tries updating the FK to null before DELETE, it will hit an error and mapping/service must be adjusted accordingly.
 
-## 8. Anti-pattern: cascade REMOVE chạy qua cạnh dùng chung
+## 8. Anti-pattern: cascade REMOVE running across a shared edge
 
-Đoạn sau rất nguy hiểm:
+The following is very dangerous:
 
 ```java
-// SAI về ownership của vòng đời:
+// WRONG regarding lifecycle ownership:
 @ManyToOne(
     fetch = FetchType.LAZY,
     cascade = CascadeType.ALL
@@ -411,30 +411,30 @@ Method `detachFromOrder()` đặt reference Java về null để đồng bộ ob
 private Product product;
 ```
 
-`CascadeType.ALL` bao gồm `REMOVE`. Nếu khi xóa OrderLine, provider lan truyền remove sang Product, hệ thống có thể cố xóa sản phẩm dùng chung.
+`CascadeType.ALL` includes `REMOVE`. If deleting an OrderLine causes the provider to propagate remove to Product, the system may try deleting the shared product.
 
-Giả sử Product P còn được OrderLine B1 tham chiếu. Nếu database có foreign key, thao tác xóa Product P có thể gây constraint violation. Nhờ đó dữ liệu không bị xóa, nhưng nghiệp vụ xóa đơn hàng thất bại.
+Suppose Product P is still referenced by OrderLine B1. If the database has foreign keys, attempting to delete Product P can cause a constraint violation. That saves the data from deletion, yet breaks the order-deletion workflow.
 
-Nguy hiểm hơn, Product Q chỉ còn tham chiếu bởi OrderLine A2. Nếu xóa Order A và A2 trước, cascade remove sai có thể xóa Product Q mà database **không còn foreign key nào cản**, dẫn tới mất sản phẩm hợp lệ khỏi danh mục.
+Worse still, Product Q is referenced solely by OrderLine A2. If Order A and A2 are deleted first, a wrong remove cascade can delete Product Q with **no remaining foreign key in the database to block it**, losing a valid product from the catalog.
 
-Vì vậy test cần phát hiện cả hai tình huống:
+Thus tests must catch both situations:
 
-1. **Target đang được root khác dùng:** thao tác xóa không được hủy target hoặc làm root khác hỏng.
-2. **Target không còn liên kết sau thao tác:** vẫn phải giữ target nếu đó là entity có vòng đời độc lập.
+1. **Target currently used by another root:** deletion must neither destroy the target nor break other roots.
+2. **Target left unreferenced after operation:** target must still survive if it is an entity with an independent lifecycle.
 
-Chỉ kiểm tra “không có foreign key exception” không đủ. Có những lỗi xóa nhầm diễn ra **hoàn toàn hợp lệ ở SQL** nhưng sai về nghiệp vụ.
+Simply asserting "no foreign key exception" is insufficient. Erroneous deletions can succeed **completely validly in SQL** while being wrong in business terms.
 
-## 9. Vì sao test phải có đồ thị dùng chung thực sự?
+## 9. Why must tests have a genuine shared graph?
 
-Một fixture quá đơn giản:
+An overly simple fixture:
 
 ```text
 Order A ──► Line A1 ──► Product P
 ```
 
-không chứng minh được quy tắc sản phẩm dùng chung. Với một root duy nhất, test có thể đi qua những trường hợp thuận lợi: xóa Order, xóa Line, xóa luôn Product rồi vẫn commit thành công. Nếu assertion chỉ kiểm tra Order không còn, test sẽ **xanh dù Product bị xóa sai**.
+cannot prove the shared-product rule. With only one root, a test can pass happy cases—deleting Order, deleting Line, even deleting Product—and commit successfully. If assertions only check Order is gone, the test will **pass green even when Product was wrongly deleted**.
 
-Fixture tốt hơn:
+A better fixture:
 
 ```text
              Product P (shared)
@@ -443,30 +443,30 @@ Fixture tốt hơn:
 Order A ─► Line A1      Line B1 ◄─ Order B
     │
     └────► Line A2 ────► Product Q
-                           (không còn ai dùng
-                            sau khi Order A bị xóa)
+                           (no longer used
+                            after Order A is deleted)
 ```
 
-Fixture này kiểm thử hai invariant độc lập:
+This fixture tests two independent invariants:
 
-- **Invariant A:** Product P phải còn vì Order B vẫn dùng.
-- **Invariant B:** Product Q cũng phải còn vì Product không thuộc vòng đời của OrderLine.
+- **Invariant A:** Product P must remain because Order B still uses it.
+- **Invariant B:** Product Q must also remain because Product does not belong to OrderLine's lifecycle.
 
-Cùng lúc kiểm tra thêm:
+At the same time, verify:
 
-- Order A bị xóa.
-- Line A1 và A2 bị xóa.
-- Order B vẫn tồn tại.
-- Line B1 vẫn tồn tại.
-- B1 vẫn tham chiếu Product P.
+- Order A is deleted.
+- Lines A1 and A2 are deleted.
+- Order B still exists.
+- Line B1 still exists.
+- B1 still references Product P.
 
-Một test có đủ các assertion sẽ phát hiện việc xóa nhầm target, mất liên kết, cascade không chạy, orphan không xóa hoặc rollback do constraint.
+A test with this full set of assertions detects accidental target deletion, lost links, missing cascades, unremoved orphans, or constraint rollbacks.
 
-## 10. Thiết kế fixture có ID rõ ràng và dữ liệu cô lập
+## 10. Designing fixtures with explicit IDs and isolated data
 
-Ta tạo hai Order dùng chung Product P và một Product Q khác.
+We create two Orders sharing Product P and another Product Q.
 
-Ví dụ logic fixture:
+Fixture logic example:
 
 ```java
 Product shared = new Product("P-SHARED");
@@ -484,31 +484,31 @@ em.persist(independent);
 em.persist(first);
 em.persist(second);
 
-// Cascade PERSIST từ Order tới OrderLine.
-// Không cascade persist/remove tới Product.
+// Cascade PERSIST from Order to OrderLine.
+// No cascade persist/remove to Product.
 ```
 
-Khi flush và commit thành công, database có:
+After flush and commit succeed, the database contains:
 
-| Entity | ID giả định | Liên kết |
+| Entity | Hypothetical ID | Link |
 | --- | ---: | --- |
-| Product P | 100 | Dùng chung |
-| Product Q | 200 | Độc lập |
-| Order A | 10 | Có A1 và A2 |
-| Order B | 20 | Có B1 |
+| Product P | 100 | Shared |
+| Product Q | 200 | Independent |
+| Order A | 10 | Has A1 and A2 |
+| Order B | 20 | Has B1 |
 | Line A1 | 1000 | Order A → Product P |
 | Line A2 | 1001 | Order A → Product Q |
 | Line B1 | 2000 | Order B → Product P |
 
-Các ID chỉ minh họa; test thực tế phải lấy ID từ entity sau khi persist/flush, không hardcode ID giả định.
+IDs are illustrative; real tests must read IDs from entities after persist/flush rather than hardcoding hypothetical IDs.
 
-Khi các test chạy song song hoặc dùng lại một database, sử dụng order number và SKU riêng cho từng fixture (ví dụ kết hợp UUID), tránh test nọ ảnh hưởng test kia.
+When tests run in parallel or reuse one database, generate distinct order numbers and SKUs per fixture (e.g., incorporating UUIDs) so tests do not interfere with one another.
 
-Một quy tắc quan trọng: **fixture phải được commit trước khi bắt đầu thao tác xóa cần kiểm thử**, và kết quả phải được đọc lại trong một persistence context mới. Nếu tất cả nằm trong một persistence context vừa tạo vừa xóa, first-level cache có thể che giấu tình trạng DB.
+An important rule: **the fixture must be committed before starting the deletion under test**, and results must be re-read in a fresh persistence context. If everything sits in one persistence context creating and deleting together, the first-level cache can mask the DB state.
 
-## 11. Khung JUnit integration test dùng EntityManagerFactory
+## 11. JUnit integration test skeleton using EntityManagerFactory
 
-Ví dụ sau giả định dự án có persistence unit test tên `integration-test`, entity mappings đã đăng ký và test database đã được chuẩn bị schema.
+The following assumes the project has a test persistence unit named `integration-test`, registered entity mappings, and a prepared test database schema.
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -574,25 +574,25 @@ class SharedGraphDeletionIT {
         }
     }
 
-    // Các test và seedGraph() sẽ được bổ sung ở phần kế tiếp.
+    // Tests and seedGraph() will be added in subsequent sections.
 }
 ```
 
-Trong môi trường Spring/JTA, transaction thường do framework/container quản lý thay vì gọi `em.getTransaction()`. Các helper trên chỉ minh họa một cách kiểm soát **resource-local transactions** độc lập giữa bước thiết lập dữ liệu và bước kiểm chứng.
+In Spring/JTA environments, transactions are usually managed by the framework/container instead of calling `em.getTransaction()`. The helpers above only illustrate controlling isolated **resource-local transactions** between data setup and verification steps.
 
-Lợi ích của việc mỗi giai đoạn có `EntityManager` mới:
+Benefits of giving each stage a fresh `EntityManager`:
 
-1. Fixture được commit rồi mới kiểm thử xóa.
-2. Thao tác xóa thực thi trong transaction riêng.
-3. Assertion được đọc từ context mới, không dựa vào managed object cũ.
-4. Exception/constraint xuất hiện ở flush hoặc commit được nhìn thấy.
-5. Mỗi test có thể tự tạo dữ liệu có ID và SKU riêng.
+1. The fixture is committed before testing deletion.
+2. Deletion runs in a separate transaction.
+3. Assertions read from a fresh context, not relying on stale managed objects.
+4. Exceptions/constraints surfacing at flush or commit are observed.
+5. Each test can create isolated data with distinct IDs and SKUs.
 
-Không dùng shared `EntityManager` static cho các test chạy song song: EntityManager không được xem là tài nguyên thread-safe để nhiều thread tự ý chia sẻ.
+Never use a shared static `EntityManager` for parallel tests: EntityManager is not a thread-safe resource for concurrent sharing across threads.
 
-## 12. Định nghĩa GraphIds và tạo fixture đã commit
+## 12. Defining GraphIds and creating a committed fixture
 
-Trong class test, thêm record chứa định danh để không phải giữ các entity managed qua transaction:
+Inside the test class, add a record holding identifiers so managed entities do not span across transactions:
 
 ```java
 record GraphIds(
@@ -606,7 +606,7 @@ record GraphIds(
 ) {}
 ```
 
-Method tạo fixture:
+Fixture creation method:
 
 ```java
 private GraphIds seedGraph() {
@@ -633,7 +633,7 @@ private GraphIds seedGraph() {
         em.persist(orderA);
         em.persist(orderB);
 
-        // Đảm bảo các IDENTITY ID được tạo trước khi đóng transaction.
+        // Ensure IDENTITY IDs are generated before closing transaction.
         em.flush();
 
         return new GraphIds(
@@ -649,13 +649,13 @@ private GraphIds seedGraph() {
 }
 ```
 
-`em.flush()` ở đây giúp làm rõ thời điểm identity được cấp và SQL cần thiết được đồng bộ, nhưng bản thân nó chưa commit. Helper `inTransaction` mới commit trước khi trả dữ liệu ra bên ngoài.
+`em.flush()` here clarifies when identities are assigned and required SQL is synced, though flush itself does not commit. `inTransaction` commits before returning data outside.
 
-Các đối tượng entity không thoát ra khỏi helper; test chỉ nhận IDs. Điều này giúp tránh việc dùng nhầm một object detached từ context fixture.
+Entity objects never escape the helper; tests only receive IDs. This prevents accidentally reusing a detached object from the fixture context.
 
-### SQL kiểm tra fixture
+### SQL to verify the fixture
 
-Có thể dùng query trực tiếp hoặc JPQL:
+Direct SQL or JPQL can verify:
 
 ```sql
 SELECT order_id, product_id, quantity
@@ -663,7 +663,7 @@ FROM order_lines
 WHERE order_id IN (?, ?);
 ```
 
-Để xác nhận cả hai Order dùng chung Product P:
+To confirm both Orders share Product P:
 
 ```sql
 SELECT product_id, COUNT(DISTINCT order_id)
@@ -672,16 +672,16 @@ GROUP BY product_id
 HAVING COUNT(DISTINCT order_id) > 1;
 ```
 
-Điểm quyết định là fixture phải có **ít nhất một Product được hai Order khác nhau cùng dùng**. Nếu không, bài test không thực sự kiểm thử đồ thị dùng chung.
+The decisive point is that the fixture has **at least one Product used by two different Orders**. Otherwise, the test is not genuinely testing a shared graph.
 
-## 13. Test 1: xóa một root, target dùng chung phải còn
+## 13. Test 1: deleting one root leaves shared targets intact
 
-Mục tiêu:
+Goal:
 
-- Xóa Order A.
-- Hai dòng hàng thuộc A bị xóa.
-- Order B và dòng hàng của B vẫn còn.
-- Product P và Product Q đều còn.
+- Delete Order A.
+- Both lines belonging to A are deleted.
+- Order B and B's line remain.
+- Both Product P and Product Q remain.
 
 JUnit test:
 
@@ -733,31 +733,31 @@ void removingOneOrderDoesNotDeleteSharedProducts() {
 }
 ```
 
-Test có cả assertion **bị xóa** và **không bị xóa**. Nếu vô tình thêm cascade REMOVE từ `OrderLine.product`, test có thể thất bại vì:
+The test has both **deleted** and **not deleted** assertions. If someone accidentally adds cascade REMOVE to `OrderLine.product`, the test can fail because:
 
-- Provider cố xóa Product P trong khi B1 còn tham chiếu, gây foreign key violation; hoặc
-- Provider xóa Product Q thành công nhưng assertion `find(Product Q) != null` thất bại; hoặc
-- Một cấu hình khác làm thay đổi graph sai ngoài mong đợi.
+- Provider attempts to delete Product P while B1 still references it, causing a foreign key violation; or
+- Provider deletes Product Q successfully and `assertNotNull(find(Product Q))` fails; or
+- Another configuration mutates the graph unexpectedly.
 
-### Vì sao cần assertion Product Q?
+### Why assert Product Q too?
 
-Giả sử chỉ kiểm tra Product P còn. Database FK có thể từ chối cascade xóa P do B1 tham chiếu. Test sẽ thất bại, điều đó tốt; nhưng không bao phủ một bug nguy hiểm hơn là **xóa nhầm một Product không có tham chiếu còn lại mà không phát lỗi**.
+Suppose we only checked that Product P remained. A DB FK can reject cascading deletion of P because B1 references it. The test would fail, which is good; yet it would miss a stealthier bug: **wrongly deleting a Product with no remaining references without throwing an error**.
 
-Product Q chứng minh rằng **Product được giữ vì vòng đời độc lập, không phải chỉ vì đang có FK bảo vệ từ dòng hàng khác**.
+Product Q proves **Products are preserved due to independent lifecycles, not merely because another order line happens to hold an FK guard**.
 
-### Đừng chỉ assert không có exception
+### Do not merely assert no exception
 
-Đoạn sau là test quá yếu:
+This test is too weak:
 
 ```java
 assertDoesNotThrow(() -> deleteOrder(orderAId));
 ```
 
-Vì operation có thể xóa Order, Line và cả Product nhưng commit hoàn toàn thành công. Phải đọc lại DB để kiểm chứng **những entity bắt buộc phải giữ**.
+Because an operation could delete Order, Lines, and Products yet commit cleanly. You must re-read the DB to verify **entities that must survive**.
 
-## 14. Test 2: gỡ một dòng hàng, orphanRemoval chỉ xóa OrderLine
+## 14. Test 2: removing one order line, orphanRemoval deletes only OrderLine
 
-Ở test này, Order A vẫn tồn tại, nhưng một dòng hàng được gỡ khỏi collection.
+In this test, Order A stays alive, while one line is removed from its collection.
 
 ```java
 @Test
@@ -810,21 +810,21 @@ void removingOneLineDeletesOnlyTheOrphanLine() {
 }
 ```
 
-Test xác nhận `orphanRemoval` đang tác động đúng đối tượng: **OrderLine A1**, không phải `Product P`.
+The test confirms `orphanRemoval` acts on the right target: **OrderLine A1**, not `Product P`.
 
-### Vì sao dùng entity persistent chứ không gỡ một object mới vừa tạo?
+### Why use a persistent entity instead of removing a freshly created object?
 
-Orphan removal có ngữ nghĩa dành cho entity bị gỡ khỏi quan hệ sở hữu. Với các entity new chưa từng được persistent và với thao tác chuyển/reassign một orphan giữa các owner, các chi tiết lifecycle có thể khác nhau hoặc không portable. Nếu mục tiêu là kiểm chứng xóa một dòng hàng **đã lưu**, fixture nên commit OrderLine trước, rồi gỡ trong transaction mới.
+Orphan removal has semantics for entities removed from an owning relationship. For new entities that were never persisted and for transferring/reassigning an orphan between owners, lifecycle details can differ or be non-portable. When the goal is verifying deletion of a **saved** order line, the fixture should commit OrderLine first, then remove it in a fresh transaction.
 
-### Hai phía quan hệ phải được đồng bộ
+### Both sides of the relationship must stay synced
 
-`PurchaseOrder.lines` là phía inverse của `@OneToMany(mappedBy = "order")`, còn `OrderLine.order` sở hữu FK. Helper `removeLine()` cập nhật collection và reference để object graph không mâu thuẫn.
+`PurchaseOrder.lines` is the inverse side of `@OneToMany(mappedBy = "order")`, while `OrderLine.order` owns the FK. The `removeLine()` helper updates both collection and reference so the object graph does not contradict itself.
 
-Nếu test chỉ xóa khỏi inverse collection mà không sửa owner side trong một mapping không có orphanRemoval, thay đổi DB có thể không như mong đợi. Vì vậy nên kiểm thử chính API domain được ứng dụng sử dụng, không dùng reflection để sửa field qua mặt helper.
+If a test only removes from the inverse collection without updating the owner side in a mapping without orphanRemoval, DB changes may not happen as expected. Thus test the actual domain API used by the application rather than using reflection to bypass helpers.
 
-## 15. Test 3: xóa cả hai Order vẫn không được xóa Product
+## 15. Test 3: deleting both Orders still must not delete Product
 
-Sau khi xóa cả Order A và Order B, không còn OrderLine nào tham chiếu Product P. Nhưng nếu Product là danh mục độc lập, Product P vẫn phải còn.
+After deleting both Order A and Order B, no OrderLine references Product P anymore. Yet if Product is an independent catalog entity, Product P must still survive.
 
 ```java
 @Test
@@ -874,15 +874,15 @@ void deletingAllOrdersStillKeepsProductCatalog() {
 }
 ```
 
-Đây là test rất có giá trị vì nó chứng minh Product còn tồn tại **không phụ thuộc việc các OrderLine còn liên kết**. Nếu mapping sai làm cascade remove tới Product khi xóa Order cuối cùng, test có thể phát hiện mất dữ liệu mà không có foreign key ngăn lại.
+This is a high-value test because it proves Product survives **independently of remaining OrderLine links**. If a faulty mapping cascades remove to Product when the last Order is deleted, this test catches data loss that no foreign key stops.
 
-Cũng cần xác nhận trong mô hình sản phẩm có chính sách archive hoặc soft delete: nếu nghiệp vụ không cho phép xóa Product đang có lịch sử giao dịch, test phải thể hiện chính sách cụ thể, không chỉ kiểm tra số lượng hàng.
+Also check whether the product model has an archive or soft-delete policy: if business rules forbid deleting Products with transaction history, tests must express that specific policy, not just row counts.
 
-## 16. Test 4: kiểm tra số lượng dòng hàng theo Product
+## 16. Test 4: verifying order line counts per Product
 
-Các assertion từng ID rất rõ ràng, nhưng query aggregate giúp kiểm tra số liên kết còn lại, đặc biệt khi graph lớn.
+Per-ID assertions are clear, while aggregate queries help verify remaining links, especially in large graphs.
 
-Một helper:
+Helper:
 
 ```java
 private long countLinesForProduct(
@@ -898,7 +898,7 @@ private long countLinesForProduct(
 }
 ```
 
-Test xóa Order A:
+Test deleting Order A:
 
 ```java
 @Test
@@ -935,23 +935,23 @@ void remainingOrderKeepsItsSharedProductLink() {
 }
 ```
 
-Ở đây:
+Here:
 
-- Product P có đúng một dòng hàng còn lại (B1).
-- Product Q có zero dòng hàng còn lại.
-- Cả hai Product vẫn tồn tại.
+- Product P has exactly one remaining order line (B1).
+- Product Q has zero remaining order lines.
+- Both Products still exist.
 
-Bộ assertion này chặt hơn việc chỉ kiểm tra có hay không một Product, vì nó còn bảo vệ **tính đúng của các cạnh trong graph**.
+This assertion set is tighter than merely checking whether a Product exists, because it also guards the **correctness of graph edges**.
 
-### Đừng nhầm row count với object count trong cache
+### Do not confuse row count with cached object count
 
-Nếu chỉ gọi `orderB.getLines().size()` trên một object từng được load trước khi xóa Order A và sau đó tiếp tục sử dụng object ấy, collection trong persistence context có thể chưa phản ánh chính xác kết quả DB theo thời điểm mong muốn. Dùng `EntityManager` mới và query COUNT trực tiếp là cách giảm nguy cơ test bị first-level cache che giấu.
+If you only check `orderB.getLines().size()` on an object loaded prior to deleting Order A and keep reusing that object, the collection in the persistence context may not accurately reflect DB state at the desired point. Using a fresh `EntityManager` and direct COUNT queries reduces the risk of tests being masked by the first-level cache.
 
-## 17. Test 5: Product không được xóa khi chỉ gỡ association
+## 17. Test 5: Product is not deleted when merely changing an association
 
-Một thay đổi nghiệp vụ có thể cho phép thay sản phẩm trong một dòng hàng hoặc xóa một association riêng. Điểm quan trọng: **xóa reference không đồng nghĩa xóa target**.
+A business change may allow swapping the product on an order line or removing a separate association. Key point: **clearing a reference does not mean deleting the target**.
 
-Với `OrderLine.product` là ManyToOne bắt buộc, không được đặt product về null rồi giữ lại line trong DB vì sẽ vi phạm `product_id NOT NULL`. Thay vì vậy, nghiệp vụ có thể thay Product A bằng Product B:
+With `OrderLine.product` as a mandatory ManyToOne, you must not set product to null and keep the line in the DB since it would violate `product_id NOT NULL`. Instead, business logic can replace Product A with Product B:
 
 ```java
 public void replaceProduct(Product newProduct) {
@@ -962,16 +962,16 @@ public void replaceProduct(Product newProduct) {
 }
 ```
 
-Nếu bổ sung method vào `OrderLine`, test có thể:
+If that method is added to `OrderLine`, a test can:
 
-1. Tạo Product P và Q.
-2. Lấy managed Line A1 đang tham chiếu P.
-3. Gọi `lineA1.replaceProduct(Q)`.
+1. Create Product P and Q.
+2. Fetch managed Line A1 referencing P.
+3. Call `lineA1.replaceProduct(Q)`.
 4. Commit transaction.
-5. Dùng context mới xác nhận A1 tham chiếu Q.
-6. Xác nhận cả P và Q đều còn tồn tại.
+5. In a new context, verify A1 references Q.
+6. Verify both P and Q still exist.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -1009,11 +1009,11 @@ void replacingProductReferenceDoesNotDeleteOldProduct() {
 }
 ```
 
-Test này giả định `replaceProduct` được bổ sung vào `OrderLine`. Nó giúp phát hiện việc nhầm **đổi foreign key** với **xóa entity ở đầu kia**.
+This test assumes `replaceProduct` is added to `OrderLine`. It catches confusing **updating a foreign key** with **deleting the entity at the other end**.
 
-## 18. Một test có thể “xanh giả” nếu không kiểm tra sau commit
+## 18. A test can pass "false green" if it does not check after commit
 
-Giả sử có test:
+Suppose a test does:
 
 ```java
 em.getTransaction().begin();
@@ -1026,17 +1026,17 @@ assertNull(em.find(PurchaseOrder.class, id));
 em.getTransaction().rollback();
 ```
 
-Test trên chưa chứng minh database cuối cùng đã xóa Order hoặc giữ Product đúng.
+This test does not prove the database ultimately deleted Order or kept Product intact.
 
-Các vấn đề:
+Problems:
 
-- `find()` trong cùng context có thể chịu ảnh hưởng trạng thái removed ngay trong bộ nhớ.
-- SQL DELETE có thể chưa được gửi.
-- Transaction bị rollback nên xóa không được commit.
-- Product dùng chung có thể không được truy vấn.
-- Không có xác nhận trạng thái cuối cùng của DB.
+- `find()` in the same context can reflect the in-memory `removed` state right away.
+- SQL DELETE may not even have been sent.
+- The transaction rolled back, so deletion was never committed.
+- Shared Products may not have been queried.
+- There is no confirmation of final DB state.
 
-Mẫu tốt:
+Good pattern:
 
 ```text
 SETUP:
@@ -1046,25 +1046,25 @@ ACTION:
   Transaction 2: remove root → FLUSH → COMMIT
 
 ASSERT:
-  EntityManager/context mới:
-    kiểm tra row phải mất
-    kiểm tra row phải giữ
-    kiểm tra liên kết phải còn
+  Fresh EntityManager/context:
+    verify rows that must vanish
+    verify rows that must survive
+    verify links that must remain
 ```
 
-Khi test hành vi rollback, lại cần một kịch bản khác:
+When testing rollback behavior, a different scenario is needed:
 
 ```text
 SETUP: commit fixture
 ACTION: remove → flush → rollback
-ASSERT: context mới thấy graph như trước
+ASSERT: fresh context sees graph as before
 ```
 
-Không được trộn hai mục đích rồi kết luận từ một assertion.
+Never mix both goals and draw conclusions from a single assertion.
 
-## 19. Test 6: rollback thao tác xóa phải giữ cả graph
+## 19. Test 6: rolling back a deletion must preserve the entire graph
 
-Nếu thao tác xóa bị rollback, database phải không commit những thay đổi của transaction đó. Test riêng:
+If deletion rolls back, the database must commit none of that transaction's changes. Dedicated test:
 
 ```java
 @Test
@@ -1117,53 +1117,53 @@ void rollbackOfDeleteKeepsOrdersLinesAndProducts() {
 }
 ```
 
-Việc `flush()` trước `rollback()` làm test có ý nghĩa rõ: các câu SQL DELETE cần thiết có thể đã được gửi, nhưng không được commit.
+Calling `flush()` before `rollback()` makes the test meaningful: required SQL DELETE statements may have been sent, yet were never committed.
 
-### Không dùng entity cũ để assert sau rollback
+### Do not use old entities to assert after rollback
 
-Không nên kiểm tra `orderA.getLines()` của instance đã bị remove trong transaction lỗi rồi kết luận về database. Rollback không tự khôi phục mọi thay đổi collection và state của Java objects. Test phải đọc lại trong context mới.
+Do not inspect `orderA.getLines()` on an instance removed inside a failed transaction to infer database contents. Rollback does not automatically restore collection mutations and Java object states. Tests must re-read in a fresh context.
 
-## 20. Nếu foreign key vi phạm thì test phải làm gì?
+## 20. If a foreign key violates, what should the test do?
 
-Với mapping sai:
+With a wrong mapping:
 
 ```java
 @ManyToOne(cascade = CascadeType.REMOVE)
 private Product product;
 ```
 
-khi xóa một OrderLine tham chiếu Product dùng chung, provider có thể cố xóa Product đó. Nếu một OrderLine khác vẫn tham chiếu Product, DB có thể từ chối với foreign key violation.
+when deleting an OrderLine referencing a shared Product, the provider may try deleting that Product. If another OrderLine still references Product, the DB can reject it with a foreign key violation.
 
-Điều đó có thể cho thấy constraint hoạt động, nhưng **không có nghĩa mapping đúng**.
+That shows the constraint works, yet **does not mean the mapping is right**.
 
-Đừng sửa bằng cách:
+Never fix it by doing:
 
 ```sql
 ALTER TABLE order_lines DROP CONSTRAINT fk_lines_product;
 ```
 
-vì như vậy có thể biến lỗi rõ ràng thành silent data loss.
+because that turns a loud bug into silent data loss.
 
-Cách sửa là:
+The fix is:
 
-- Bỏ cascade remove khỏi association tới Product dùng chung.
-- Giữ foreign key để bảo vệ referential integrity.
-- Thiết kế test để xác nhận xóa Order và Line thành công nhưng Product vẫn còn.
-- Kiểm tra dữ liệu đã tồn tại và xử lý hậu quả nếu hệ thống trước đây đã xóa sai.
+- Remove cascade remove from associations to shared Products.
+- Keep foreign keys to protect referential integrity.
+- Design tests confirming deleting Order and Lines succeeds while Product stays intact.
+- Audit existing data and fix consequences if the system previously deleted records wrongly.
 
-Nếu application dùng soft delete cho Product, test cần xác nhận trạng thái `deleted` của Product vẫn đúng, không chỉ rằng hàng chưa bị xóa vật lý.
+If the application uses soft delete on Product, tests must verify Product's `deleted` status remains right, not just that the row wasn't physically deleted.
 
-## 21. Trường hợp ManyToMany: Playlist dùng chung Song
+## 21. ManyToMany case: Playlists sharing Songs
 
-Mô hình khác rất dễ mắc lỗi:
+Another model very prone to errors:
 
 ```text
 Playlist A ── song 1 ─┐
-                       ├── Song S (dùng chung)
+                       ├── Song S (shared)
 Playlist B ── song 1 ─┘
 ```
 
-Mapping đúng theo hướng đơn giản:
+Simple right mapping:
 
 ```java
 @Entity
@@ -1205,39 +1205,39 @@ public class Song {
 }
 ```
 
-Ở đây **không khai báo CascadeType.REMOVE hoặc CascadeType.ALL từ Playlist tới Song**.
+Here **neither `CascadeType.REMOVE` nor `CascadeType.ALL` is declared from Playlist to Song**.
 
-Khi xóa Playlist A, các hàng nối của A cần được loại bỏ theo mapping/SQL phù hợp. Song S vẫn tồn tại và Playlist B vẫn liên kết đến Song S.
+When deleting Playlist A, A's join rows must be removed per appropriate mapping/SQL. Song S remains intact and Playlist B remains linked to Song S.
 
-### Anti-pattern ManyToMany
+### ManyToMany anti-pattern
 
 ```java
-// Nguy hiểm khi Song là entity dùng chung:
+// Dangerous when Song is a shared entity:
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Song> songs;
 ```
 
-Nếu cascade REMOVE lan tới Song, xóa Playlist A có thể cố xóa Song S mà Playlist B đang dùng. Thêm cascade ALL để tránh gọi `persist(song)` không phải lý do hợp lệ, vì ALL có cả REMOVE.
+If cascade REMOVE reaches Song, deleting Playlist A may try deleting Song S which Playlist B uses. Adding cascade ALL to avoid calling `persist(song)` is not a valid excuse, because ALL includes REMOVE.
 
-### Test cần có những điều kiện gì?
+### What conditions must the test cover?
 
-1. Tạo Song S.
-2. Tạo Playlist A và B, cả hai chứa S.
+1. Create Song S.
+2. Create Playlist A and B, both containing S.
 3. Commit fixture.
-4. Xóa Playlist A hoặc gọi `playlistA.removeSong(S)`.
+4. Delete Playlist A or call `playlistA.removeSong(S)`.
 5. Commit.
-6. Từ context mới xác nhận Playlist B còn.
-7. Xác nhận Song S còn.
-8. Xác nhận association B–S còn.
-9. Xác nhận hàng nối A–S đã bị xóa.
-10. Nếu xóa Playlist A, xác nhận không còn hàng playlist A.
+6. From a fresh context, verify Playlist B survives.
+7. Verify Song S survives.
+8. Verify association B–S survives.
+9. Verify join row A–S was deleted.
+10. If deleting Playlist A, verify no Playlist A row remains.
 
-Đặc biệt, nếu Song S không còn nằm trong playlist nào, vẫn cần giữ Song nếu nó là một mục thư viện độc lập. Test thêm trường hợp “xóa playlist cuối cùng” để phát hiện cascade sai nhưng không bị foreign key chặn.
+Specifically, if Song S is no longer in any playlist, Song must still survive if it is an independent library item. Add a "delete last playlist" test case to catch wrong cascades not blocked by foreign keys.
 
-### SQL minh họa
+### Illustrative SQL
 
 ```sql
--- Bảng nối:
+-- Join table:
 CREATE TABLE playlist_songs (
     playlist_id BIGINT NOT NULL,
     song_id BIGINT NOT NULL,
@@ -1246,22 +1246,22 @@ CREATE TABLE playlist_songs (
     FOREIGN KEY (song_id) REFERENCES songs(id)
 );
 
--- Gỡ một liên kết:
+-- Remove one link:
 DELETE FROM playlist_songs
 WHERE playlist_id = ? AND song_id = ?;
 ```
 
-SQL xóa liên kết không phải:
+The link deletion SQL is NOT:
 
 ```sql
 DELETE FROM songs WHERE id = ?;
 ```
 
-**Trong ManyToMany, xóa khỏi collection thường có nghĩa xóa link row, không phải xóa target entity.**
+**In ManyToMany, removing from a collection usually means deleting the link row, not deleting the target entity.**
 
-## 22. Nếu bảng nối là entity riêng: orphanRemoval phải nhắm đúng association entity
+## 22. If the join table is a separate entity: orphanRemoval must target the association entity
 
-Giả sử playlist cần thứ tự phát, thời điểm thêm và người thêm. Khi đó `PlaylistSong` trở thành association entity:
+Suppose a playlist needs playback order, added timestamp, and who added it. Then `PlaylistSong` becomes an association entity:
 
 ```text
 Playlist 1 ─── * PlaylistSong * ─── 1 Song
@@ -1270,16 +1270,16 @@ Playlist 1 ─── * PlaylistSong * ─── 1 Song
                     └── addedAt
 ```
 
-Mô hình:
+Model:
 
-- `Playlist` sở hữu vòng đời các `PlaylistSong`.
-- `PlaylistSong` tham chiếu `Song` dùng chung.
-- Xóa một playlist entry phải xóa **PlaylistSong**, không xóa **Song**.
+- `Playlist` owns the lifecycle of `PlaylistSong`s.
+- `PlaylistSong` references shared `Song`.
+- Removing a playlist entry must delete **PlaylistSong**, not **Song**.
 
 Mapping:
 
 ```java
-// Trong Playlist:
+// In Playlist:
 @OneToMany(
     mappedBy = "playlist",
     cascade = CascadeType.ALL,
@@ -1287,7 +1287,7 @@ Mapping:
 )
 private List<PlaylistSong> entries = new ArrayList<>();
 
-// Trong PlaylistSong:
+// In PlaylistSong:
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
 @JoinColumn(name = "playlist_id", nullable = false)
 private Playlist playlist;
@@ -1297,56 +1297,56 @@ private Playlist playlist;
 private Song song;
 ```
 
-Test khi remove một entry:
+Test when removing an entry:
 
-| Đối tượng | Kết quả cần assert |
+| Object | Required assertion |
 | --- | --- |
-| Playlist A | Còn |
-| PlaylistSong A–S | Bị xóa |
-| Song S | Còn |
-| PlaylistSong B–S | Còn |
-| Playlist B | Còn |
+| Playlist A | Remains |
+| PlaylistSong A–S | Deleted |
+| Song S | Remains |
+| PlaylistSong B–S | Remains |
+| Playlist B | Remains |
 
-Nếu dùng `CascadeType.ALL` trên `PlaylistSong.song`, ta lại tạo rủi ro xóa Song dùng chung. Test phải bảo vệ **đúng đường ranh giữa association entity được sở hữu và target được chia sẻ**.
+Using `CascadeType.ALL` on `PlaylistSong.song` reintroduces the risk of deleting shared Songs. Tests must guard the **exact boundary between owned association entities and shared targets**.
 
-## 23. Kiểm thử “gỡ khỏi một collection” và “xóa cha” là hai use case khác nhau
+## 23. Testing "removing from a collection" and "deleting parent" are two separate use cases
 
-Nếu chỉ kiểm thử:
+If you only test:
 
 ```java
 em.remove(order);
 ```
 
-ta mới kiểm tra việc xóa root và cascade REMOVE.
+you have only tested root deletion and cascade REMOVE.
 
-Còn thao tác:
+Meanwhile:
 
 ```java
 order.removeLine(line);
 ```
 
-khi Order vẫn tồn tại kiểm tra orphan removal. Không được suy từ việc test xóa Order pass rằng orphan removal khi gỡ một line đã đúng.
+while Order remains alive tests orphan removal. Do not infer from a passing Order-deletion test that orphan removal on removing one line works properly.
 
-Vì vậy mỗi relationship sở hữu cần ít nhất hai loại test:
+Hence each owned relationship needs at least two kinds of tests:
 
-**Test xóa root:**
+**Root deletion test:**
 
-- Xóa Order.
-- Các line thuộc Order bị xóa.
-- Shared Product còn.
+- Delete Order.
+- Lines belonging to Order are deleted.
+- Shared Product survives.
 
-**Test gỡ child:**
+**Child removal test:**
 
-- Giữ Order.
-- Gỡ một Line.
-- Chỉ Line đó bị xóa.
-- Các Line còn lại và Product liên quan vẫn còn.
+- Keep Order.
+- Remove one Line.
+- Only that Line is deleted.
+- Remaining Lines and related Products survive.
 
-Nếu nghiệp vụ cho phép chuyển child giữa hai parent, phải kiểm thử riêng case chuyển chủ. Nhưng với `orphanRemoval = true`, việc tái gán một entity đã orphan trong cùng transaction không có ngữ nghĩa portable để “cứu” entity khỏi bị xóa. Nếu child cần chuyển chủ thường xuyên, mô hình orphan removal có thể không phù hợp; cần thiết kế thao tác chuyển owner và lifecycle rõ ràng.
+If business rules allow moving children between two parents, test the owner-transfer case separately. Yet with `orphanRemoval = true`, reassigning an orphaned entity in the same transaction has no portable semantics to "rescue" the entity from deletion. If children frequently switch owners, an orphan removal model may not fit; design explicit owner-transfer operations and lifecycles.
 
-## 24. Test phân biệt xóa relationship và xóa target
+## 24. Tests distinguishing relationship removal from target deletion
 
-Bộ test nên có những tên thể hiện rõ kỳ vọng:
+Test suites should have names clearly stating expectations:
 
 ```java
 void removingOrderRemovesItsLinesButKeepsProducts()
@@ -1360,27 +1360,27 @@ void deletingLastReferenceStillKeepsIndependentProduct()
 void rollingBackRootDeletionRestoresDatabaseGraph()
 ```
 
-Tên test như `testDelete()` hoặc `testCascade()` quá chung, khiến người đọc không biết đang bảo vệ quy tắc nào.
+Names like `testDelete()` or `testCascade()` are too generic, leaving readers unsure which rule is protected.
 
-Một tên có cấu trúc:
+A structured naming format:
 
 ```text
 [When action]_[What is deleted]_[What must survive]
 ```
 
-Ví dụ:
+Example:
 
 ```java
 void deletingOrderRemovesOwnedLinesAndPreservesCatalogProducts()
 ```
 
-Tên đó ghi lại trực tiếp ranh giới ownership.
+That name directly documents the ownership boundary.
 
-## 25. Đừng dùng lazy collection cũ để xác nhận DB state
+## 25. Do not use old lazy collections to verify DB state
 
-JPA quản lý entity trong persistence context theo identity map. Nếu kiểm thử xóa và xác nhận trên những object đã load trong cùng context, có thể vô tình quan sát **state Java đang nhớ**, không phải dữ liệu đã commit.
+JPA manages entities in the persistence context using an identity map. Testing deletion and asserting on objects already loaded in the same context can accidentally inspect **cached Java state**, not committed data.
 
-Ví dụ chưa đủ tin cậy:
+Unreliable example:
 
 ```java
 PurchaseOrder orderA = em.find(PurchaseOrder.class, aId);
@@ -1391,23 +1391,23 @@ em.remove(orderA);
 assertTrue(orderB.getLines().size() > 0);
 ```
 
-Assertion này không chứng minh commit thành công, Product không bị xóa hoặc join/foreign key trong DB còn nguyên. `orderB.getLines()` còn có thể là collection lazy được load trước đó.
+This assertion does not prove commit succeeded, Product was not deleted, or joins/foreign keys in the DB remain intact. `orderB.getLines()` might even be a previously loaded lazy collection.
 
-Một vòng kiểm chứng tốt hơn:
+A better verification cycle:
 
 ```text
-1. Persist fixture và commit.
-2. Kết thúc context fixture.
-3. Mở context mới, thực hiện thao tác xóa, flush và commit.
-4. Kết thúc context thao tác.
-5. Mở context mới, dùng find/query kiểm tra.
+1. Persist fixture and commit.
+2. Close fixture context.
+3. Open fresh context, execute deletion, flush, and commit.
+4. Close operation context.
+5. Open fresh context, verify using find/queries.
 ```
 
-Có thể dùng `em.clear()` sau flush để buộc context tải lại state, nhưng với những test cần chứng minh **trạng thái đã commit**, cách mở một EntityManager mới sau commit rõ ràng hơn. `clear()` trước commit có thể làm mất pending changes nếu chưa flush.
+`em.clear()` after flush can force a context to reload state, yet for tests needing to prove **committed state**, opening a fresh EntityManager after commit is clearer. Calling `clear()` before commit can discard unflushed pending changes.
 
-### Query trực tiếp
+### Direct queries
 
-Ngoài `find`, có thể dùng:
+Besides `find`, you can use:
 
 ```java
 Long count = em.createQuery(
@@ -1419,15 +1419,15 @@ Long count = em.createQuery(
 assertEquals(1L, count);
 ```
 
-Nếu cần chứng minh một hàng DB tồn tại độc lập với mapping của Product, có thể dùng native query hoặc JDBC với schema test, nhưng phải cân nhắc flush/cache và transaction. Tránh kiểm tra state từ cùng context đang có pending deletes rồi coi đó là kết quả bền vững.
+To prove a DB row exists independently of Product's mapping, use native queries or JDBC against the test schema, keeping flush/cache and transactions in mind. Avoid checking state from the same context holding pending deletes and treating that as durable results.
 
-## 26. Spring `@DataJpaTest`: cần biết mặc định rollback
+## 26. Spring `@DataJpaTest`: understand default rollback
 
-Trong Spring Boot, `@DataJpaTest` là công cụ tiện lợi để kiểm thử repository và mapping. Tuy nhiên, nhiều cấu hình test dùng transaction và **rollback sau mỗi test** để cô lập dữ liệu.
+In Spring Boot, `@DataJpaTest` is a convenient tool for testing repositories and mappings. However, many test configurations wrap each test in a transaction and **roll back after each test** for data isolation.
 
-Điều này có lợi cho test tốc độ nhanh, nhưng với mục tiêu **khẳng định hiệu ứng sau commit**, phải cẩn thận. Một test có thể assert trên persistence context trong transaction rồi kết thúc bằng rollback; nó chưa chứng minh xóa đã commit.
+This helps tests run fast, yet when the goal is **asserting post-commit effects**, be careful. A test may assert inside the persistence context within a transaction and end with a rollback; it has not proven deletion committed.
 
-Ví dụ kiểu test repository:
+Repository test skeleton:
 
 ```java
 @DataJpaTest
@@ -1436,39 +1436,39 @@ class OrderRepositoryTest {
     @Autowired
     private TestEntityManager testEntityManager;
 
-    // Các test kiểm tra mapping trong test transaction.
+    // Tests checking mappings inside test transaction.
 }
 ```
 
-Đây chỉ là skeleton; Spring Data JPA là framework bên ngoài chuẩn Jakarta Persistence. Khi cần kiểm tra kết quả sau commit có thể:
+This is only a skeleton; Spring Data JPA is a framework outside the Jakarta Persistence specification. When verifying post-commit results is required, you can:
 
-- Sử dụng `TestTransaction` trong ngữ cảnh test được Spring hỗ trợ để kết thúc transaction và mở transaction mới có chủ đích.
-- Tách setup/action/verification thành các transaction riêng qua `TransactionTemplate` hoặc service test thích hợp.
-- Sử dụng integration test không được bao bọc bởi một transaction rollback mặc định, và tự quản lý cleanup dữ liệu.
-- Khởi tạo database cô lập cho test và kiểm chứng từ một transaction/context khác.
+- Use `TestTransaction` in Spring-supported test contexts to intentionally end a transaction and start a new one.
+- Split setup/action/verification into separate transactions via `TransactionTemplate` or appropriate service tests.
+- Use integration tests not wrapped in a default rollback transaction, managing data cleanup yourself.
+- Initialize an isolated database for the test and verify from another transaction/context.
 
-Điểm cần đạt là **hành vi transaction thực tế được kiểm thử**, không chỉ thấy assertion xanh trong một graph chưa commit.
+The objective is testing **actual transaction behavior**, not seeing green assertions on an uncommitted graph.
 
-### Không lạm dụng `@Rollback(false)`
+### Do not overuse `@Rollback(false)`
 
-Tắt rollback mặc định có thể khiến dữ liệu test tồn tại và làm các test sau phụ thuộc thứ tự. Nếu muốn commit, cần một chiến lược cleanup/database isolation rõ ràng. Với Testcontainers, mỗi test có thể dùng transaction riêng và dữ liệu được cô lập theo cấu hình phù hợp; không mặc định container tự reset toàn bộ database giữa mỗi test.
+Disabling default rollback can leave test data behind and make later tests order-dependent. To commit, establish an explicit cleanup/database isolation strategy. With Testcontainers, each test can use separate transactions and isolate data per configuration; do not assume the container auto-resets the entire database between every test.
 
-## 27. H2 hay database thật cho kiểm thử cascade?
+## 27. H2 or a real database for cascade testing?
 
-H2 hoặc database in-memory có thể rất hữu ích để phát hiện lỗi mapping cơ bản và chạy test nhanh. Tuy nhiên, với hành vi xóa dữ liệu, nên có thêm integration test trên **RDBMS giống production** hoặc môi trường tương đương vì:
+H2 or in-memory databases are very useful for catching basic mapping bugs and running fast tests. However, for data-deletion behavior, also run integration tests on a **production-like RDBMS** or equivalent environment because:
 
-- Foreign key enforcement và DDL có thể khác.
-- Tên constraint và thứ tự thực thi DML có thể khác.
-- Transaction isolation và locking khác.
-- Cơ chế constraint deferrable khác.
-- Trigger, cascade DB và soft delete khác.
-- Dialect của Hibernate/JPA provider ảnh hưởng SQL.
+- Foreign key enforcement and DDL can differ.
+- Constraint names and DML execution ordering can differ.
+- Transaction isolation and locking differ.
+- Deferrable constraint mechanisms differ.
+- Triggers, DB cascades, and soft deletes differ.
+- Hibernate/JPA provider dialects affect SQL.
 
-Ví dụ dùng Testcontainers để chạy PostgreSQL trong test là một hướng triển khai; bài này không buộc dự án phải chọn một phiên bản thư viện cụ thể. Điều quan trọng là test đang kiểm chứng **dữ liệu đã được commit trên DB áp dụng constraint thực tế**.
+Using Testcontainers to run PostgreSQL in tests is one implementation approach; this lesson does not force projects onto a specific library version. What matters is that tests verify **committed data on a DB enforcing real constraints**.
 
-### Test database phải bật foreign key
+### Test databases must enable foreign keys
 
-Một test chạy trên cấu hình DB không thực thi FK có thể bỏ qua lỗi cascade nguy hiểm. Cần xác minh constraint:
+A test running on a DB setup that does not enforce FKs can miss dangerous cascade bugs. Verify constraints:
 
 ```sql
 SELECT *
@@ -1476,13 +1476,13 @@ FROM information_schema.table_constraints
 WHERE table_name = 'order_lines';
 ```
 
-Cú pháp truy vấn metadata phụ thuộc RDBMS. Trong môi trường test, sử dụng migration tương đương production giúp tránh khác biệt giữa JPA auto-DDL và schema thật.
+Metadata query syntax depends on the RDBMS. In test environments, using migrations matching production avoids differences between JPA auto-DDL and the real schema.
 
-**Nhưng nhớ:** FK không thay thế assertion Product còn tồn tại. Một Product độc lập không còn được OrderLine nào tham chiếu vẫn có thể bị xóa nhầm mà DB không báo lỗi.
+**Yet remember:** FKs do not replace asserting that Product still exists. An independent Product no longer referenced by any OrderLine can still be deleted wrongly without the DB raising an error.
 
-## 28. Cần kiểm thử cả database cascade và JPA cascade
+## 28. Both database cascade and JPA cascade must be tested
 
-Hai loại cascade dễ bị nhầm:
+Two cascade types are easily confused:
 
 **JPA cascade:**
 
@@ -1491,7 +1491,7 @@ Hai loại cascade dễ bị nhầm:
 private List<OrderLine> lines;
 ```
 
-Đây là lan truyền **EntityManager.remove** qua object graph.
+This is propagating **`EntityManager.remove`** across the object graph.
 
 **Database cascade:**
 
@@ -1501,159 +1501,159 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-Đây là quy tắc của database khi một hàng parent bị xóa.
+This is a database rule applied when a parent row is deleted.
 
-Hai cơ chế không đồng nghĩa:
+The two mechanisms are not synonymous:
 
-- JPA cascade liên quan tới lifecycle của managed entities, callbacks và persistence context.
-- DB cascade diễn ra ở SQL engine, không nhất thiết làm JPA cập nhật ngay các managed objects đã tải.
-- DB cascade có thể xóa hàng mà JPA không hề load entity tương ứng.
-- Một ứng dụng dùng native SQL DELETE có thể đi qua DB cascade mà bỏ qua JPA cascade.
-- Một provider có extension hỗ trợ DB-level on-delete behavior, nhưng đó không phải `CascadeType.REMOVE` chuẩn.
+- JPA cascade involves managed entity lifecycles, callbacks, and persistence contexts.
+- DB cascade happens in the SQL engine, not necessarily updating already loaded managed objects in JPA.
+- DB cascade can delete rows for which JPA never loaded entities.
+- An application running native SQL DELETE goes through DB cascade while bypassing JPA cascade.
+- A provider may have extensions supporting DB-level on-delete behavior, yet that is not standard `CascadeType.REMOVE`.
 
-Bộ test cần dùng **cùng đường thao tác mà ứng dụng thực sự dùng**. Nếu service xóa bằng JPA `remove()`, test điều đó. Nếu một job dùng native SQL DELETE và DB-level cascade, cần test riêng tác động của job. Không dùng test đường này để chứng minh đường kia.
+Test suites must exercise **the exact execution path the application actually uses**. If the service deletes via JPA `remove()`, test that. If a job uses native SQL DELETE and DB-level cascade, write a dedicated test for the job's impact. Never use tests of one path to prove the other.
 
-## 29. Kiểm thử soft delete và audit retention
+## 29. Testing soft delete and audit retention
 
-Trong một số hệ thống, Product và Order không bị xóa vật lý mà được đánh dấu `deleted` hoặc `archived`.
+In some systems, Products and Orders are not physically deleted but marked `deleted` or `archived`.
 
-Ví dụ:
+Example:
 
 ```java
 @Column(name = "archived", nullable = false)
 private boolean archived;
 ```
 
-Khi đó test không chỉ kiểm tra:
+Then tests must not just check:
 
 ```java
 assertNotNull(em.find(Product.class, productId));
 ```
 
-vì Product có thể còn hàng nhưng đã bị đánh dấu archived sai hoặc bị filter loại khỏi truy vấn nghiệp vụ.
+because Product might still have a row yet have been wrongly marked archived or filtered out of business queries.
 
-Cần kiểm tra chính invariant:
+Verify the exact invariants:
 
-- Product tồn tại vật lý nếu policy giữ lịch sử.
-- Product không bị đánh dấu archived/deleted ngoài ý muốn.
-- Giá, SKU và các thuộc tính quan trọng không bị sửa bởi cascade/merge sai.
-- Order còn lại vẫn tham chiếu Product đúng.
-- Audit history vẫn đầy đủ.
+- Product physically exists if retention policy requires history.
+- Product is not unintentionally marked archived/deleted.
+- Price, SKU, and critical attributes are not overwritten by wrong cascades/merges.
+- Remaining Orders still reference Product accurately.
+- Audit history remains complete.
 
-Nếu dùng provider extension cho soft delete, một lệnh `remove()` có thể trở thành SQL UPDATE cờ xóa thay vì DELETE. Do đó, assertion phải dựa trên quy tắc nghiệp vụ, không chỉ kỳ vọng số câu DELETE.
+If using a provider extension for soft delete, a `remove()` call may become a SQL UPDATE on a deletion flag instead of DELETE. Therefore, base assertions on business rules rather than merely expected DELETE counts.
 
-## 30. Những lỗi thiết kế test phổ biến
+## 30. Common test design mistakes
 
-### Lỗi 1: Fixture không có entity dùng chung
+### Mistake 1: Fixture lacks shared entities
 
-Chỉ tạo một OrderLine cho một Product. Test có thể không phát hiện cascade sai khi target không được root khác tham chiếu.
+Creating only one OrderLine for one Product. The test can miss a wrong cascade when no other root references the target.
 
-**Cách khắc phục:** tạo ít nhất hai root độc lập cùng tham chiếu target, đồng thời một target độc lập không còn liên kết sau thao tác.
+**Fix:** create at least two independent roots referencing the same target, plus an independent target left unreferenced after the operation.
 
-### Lỗi 2: Chỉ assert root bị xóa
+### Mistake 2: Asserting only that the root was deleted
 
-`assertNull(find(Order A))` chưa đủ. Product, Order B, Line B1 và các liên kết của B cũng phải được kiểm tra.
+`assertNull(find(Order A))` is not enough. Product, Order B, Line B1, and B's links must also be verified.
 
-### Lỗi 3: Không commit fixture
+### Mistake 3: Not committing the fixture
 
-Nếu vừa tạo graph vừa xóa trong cùng transaction rồi rollback, test không chứng minh cơ chế xóa graph đã persist.
+Creating and deleting the graph in the same transaction and rolling back does not prove deletion of persisted graphs works.
 
-**Cách khắc phục:** commit fixture trước và lấy IDs để thao tác trong transaction mới.
+**Fix:** commit the fixture first and capture IDs to act on in a fresh transaction.
 
-### Lỗi 4: Xác minh trong cùng persistence context
+### Mistake 4: Verifying inside the same persistence context
 
-First-level cache có thể trả object đã tải hoặc state đã sửa, không chứng minh DB đã commit đúng.
+First-level cache can return already loaded objects or modified state, failing to prove the DB committed properly.
 
-**Cách khắc phục:** dùng EntityManager mới ở bước kiểm tra.
+**Fix:** use a fresh EntityManager in the verification step.
 
-### Lỗi 5: Chỉ tin vào FK violation
+### Mistake 5: Relying solely on FK violations
 
-FK có thể chặn xóa shared Product P, nhưng không chặn việc xóa độc lập Product Q sau khi không còn tham chiếu. Cần assert Q còn.
+An FK can block deleting shared Product P, yet will not block deleting independent Product Q once unreferenced. Assert Q survives.
 
-### Lỗi 6: Dùng `CascadeType.ALL` cho tất cả association
+### Mistake 6: Using `CascadeType.ALL` on all associations
 
-ALL bao gồm REMOVE. Dùng nó trên cạnh tham chiếu tới shared target có thể gây xóa sai.
+ALL includes REMOVE. Using it on an edge pointing to a shared target can cause accidental deletion.
 
-### Lỗi 7: Dùng orphanRemoval cho target dùng chung
+### Mistake 7: Using orphanRemoval on shared targets
 
-Orphan removal thể hiện target thuộc vòng đời owner; không phù hợp với shared Product/Song/Department thông thường.
+Orphan removal expresses that the target belongs to the owner's lifecycle; inappropriate for shared Products/Songs/Departments.
 
-### Lỗi 8: Chỉ test xóa root, không test gỡ child
+### Mistake 8: Testing only root deletion, not child removal
 
-Orphan removal khi remove khỏi collection và cascade remove khi xóa root là hai workflow khác nhau. Cần test riêng.
+Orphan removal when removing from a collection and cascade remove when deleting a root are two different workflows. Test them separately.
 
-### Lỗi 9: Không kiểm tra SQL/constraint thực tế
+### Mistake 9: Not checking actual SQL/constraints
 
-Một mapping có thể đi qua nhiều INSERT/DELETE/UPDATE tùy provider. Nếu test lỗi, xem SQL, không chỉ exception stack trace.
+A mapping can trigger extra INSERT/DELETE/UPDATE statements depending on provider. When a test fails, inspect SQL, not just the exception stack trace.
 
-### Lỗi 10: Test dùng mock repository thay vì DB thật
+### Mistake 10: Testing with mock repositories instead of a real DB
 
-Mock có thể trả `null` sau `delete()` theo cách test tự cấu hình nhưng không phát hiện cascade sang Product hoặc FK violation. Với chủ đề này, **integration test với JPA provider và database** là cần thiết.
+A mock can return `null` after `delete()` as configured by the test while missing cascades to Product or FK violations. For this topic, **integration tests with a JPA provider and database** are essential.
 
-### Lỗi 11: Dữ liệu test cố định gây trùng giữa các lần chạy
+### Mistake 11: Fixed test data colliding across runs
 
-Dùng chung `"ORDER-A"`, `"P-SHARED"` trong database không được reset có thể gây unique constraint hoặc làm test phụ thuộc thứ tự.
+Reusing `"ORDER-A"`, `"P-SHARED"` in an unreset database can cause unique constraint errors or order-dependent tests.
 
-**Cách khắc phục:** tạo mã riêng theo test, cô lập transaction/database và cleanup phù hợp.
+**Fix:** generate per-test identifiers, isolate transactions/databases, and clean up properly.
 
-### Lỗi 12: Test mặc định rollback nhưng kết luận về commit
+### Mistake 12: Default-rollback tests concluding about commits
 
-Test rollback mặc định vẫn có thể assert đúng state JPA tạm thời, nhưng chưa xác nhận dữ liệu sau commit.
+Default-rollback tests can still assert transient JPA state properly, yet do not verify post-commit data.
 
-### Lỗi 13: Gộp test rollback và test delete success
+### Mistake 13: Combining rollback tests and delete-success tests
 
-Nếu cùng test vừa rollback vừa kiểm tra xóa thành công, kỳ vọng có thể mâu thuẫn. Tách test thành hai mục đích.
+Rolling back and asserting deletion succeeded in the same test creates conflicting expectations. Separate tests by intent.
 
-### Lỗi 14: Giả định thứ tự SQL DELETE cố định
+### Mistake 14: Assuming fixed SQL DELETE ordering
 
-Provider có thể batch, order statements hoặc dùng DB cascade khác nhau. Hãy kiểm tra invariant cuối cùng; chỉ assert SQL cụ thể khi đó là requirement riêng.
+Providers may batch, reorder statements, or use DB cascades differently. Assert final invariants; only assert specific SQL when that is an explicit requirement.
 
-## 31. Kiểm thử concurrency khi hai root dùng chung target
+## 31. Testing concurrency when two roots share a target
 
-Dữ liệu dùng chung còn tạo rủi ro khi các transaction chạy đồng thời:
+Shared data also introduces risks when transactions run concurrently:
 
 ```text
 Transaction A                          Transaction B
-delete Order A                         cập nhật Product P
+delete Order A                         update Product P
        │                                    │
        │                                    │
-       └───────── Product P dùng chung ─────┘
+       └────────── Shared Product P ────────┘
 ```
 
-Nếu mapping sai cascade REMOVE tới Product P, transaction A có thể cố xóa Product trong khi B đang sử dụng hoặc cập nhật. Kết quả phụ thuộc lock, FK, transaction isolation và provider.
+If mapping wrongly cascades REMOVE to Product P, transaction A may try deleting Product while B is using or updating it. Outcomes depend on locks, FKs, transaction isolation, and provider.
 
-Bộ test tối thiểu phải bảo đảm xóa Order A **không có ý định xóa Product**. Sau đó có thể xây thêm test concurrency riêng cho yêu cầu mạnh hơn:
+Minimum tests must ensure deleting Order A **never attempts to delete Product**. Then add dedicated concurrency tests for stronger requirements:
 
-- Transaction A xóa Order A.
-- Transaction B đọc/sửa Product P hoặc thêm OrderLine B2 tham chiếu P.
-- Commit theo thứ tự đã xác định.
-- Kiểm tra P còn và các OrderLine hợp lệ.
-- Quan sát optimistic/pessimistic lock, deadlock hoặc constraint behavior.
+- Transaction A deletes Order A.
+- Transaction B reads/updates Product P or adds OrderLine B2 referencing P.
+- Commit in deterministic order.
+- Verify P survives and OrderLines are valid.
+- Observe optimistic/pessimistic locks, deadlocks, or constraint behavior.
 
-### Không dùng `Thread.sleep()` để đoán thứ tự
+### Do not use `Thread.sleep()` to guess ordering
 
-Test cạnh tranh cần cơ chế đồng bộ có kiểm soát như latches/barriers và timeout. Dùng sleep ngẫu nhiên dễ khiến test lúc xanh lúc đỏ.
+Concurrency tests need controlled synchronization like latches/barriers and timeouts. Random sleeps easily cause flaky tests.
 
-Với concurrency test, nên chạy trên DB và transaction manager phù hợp production. In-memory DB có thể xử lý lock khác đáng kể.
+For concurrency tests, run against a production-representative DB and transaction manager. In-memory DBs can handle locking significantly differently.
 
-### Khi nào nên kỳ vọng conflict?
+### When should a conflict be expected?
 
-Nếu hai transaction cùng muốn cập nhật một entity versioned, `@Version` có thể giúp phát hiện optimistic locking conflict. Nhưng xóa Order A và sửa Product P không nên mặc nhiên xung đột nếu chỉ có association tham chiếu và không ai xóa Product.
+If two transactions simultaneously try updating one versioned entity, `@Version` helps detect optimistic locking conflicts. Yet deleting Order A and editing Product P should not inherently conflict if there is only a reference association and nobody is deleting Product.
 
-Đừng tạo xung đột giả bằng cascade không đúng rồi cố xử lý bằng retry; phải sửa ownership trước.
+Do not create artificial conflicts via bad cascades and try hiding them with retries; fix ownership first.
 
-## 32. Mutation test: cố tình cài bug rồi xem test có phát hiện không
+## 32. Mutation testing: intentionally planting a bug to check if tests catch it
 
-Một kỹ thuật hữu ích để đánh giá **sức mạnh của test** là thay đổi mapping có chủ đích trên nhánh thử nghiệm (không áp dụng vào production) và xem test có thất bại.
+A useful technique to gauge **test strength** is deliberately altering a mapping on an experimental branch (never apply to production) and seeing if tests fail.
 
-Ví dụ mutation:
+Mutation example:
 
 ```java
-// Mapping đúng:
+// Correct mapping:
 @ManyToOne(fetch = FetchType.LAZY)
 private Product product;
 
-// Mapping bị sửa sai có chủ đích:
+// Intentionally broken mapping:
 @ManyToOne(
     fetch = FetchType.LAZY,
     cascade = CascadeType.ALL
@@ -1661,214 +1661,214 @@ private Product product;
 private Product product;
 ```
 
-Sau mutation, test `removingOneOrderDoesNotDeleteSharedProducts` hoặc `deletingAllOrdersStillKeepsProductCatalog` cần thất bại, vì xóa Product là sai.
+After the mutation, `removingOneOrderDoesNotDeleteSharedProducts` or `deletingAllOrdersStillKeepsProductCatalog` must fail, because deleting Product is wrong.
 
-Nếu test vẫn xanh, hãy hỏi:
+If the test still passes green, ask:
 
-- Fixture có thật sự tạo shared Product không?
-- Có assert Product tồn tại sau commit không?
-- Có assert Product độc lập Q tồn tại không?
-- Có đọc từ context mới không?
-- Có đang chạy trên schema FK không đúng không?
-- Có phải action xóa chưa được flush/commit không?
-- Có phải provider không chạy đường cascade mà test tưởng đang kiểm thử không?
+- Did the fixture genuinely create a shared Product?
+- Did it assert Product survives after commit?
+- Did it assert independent Product Q survives?
+- Did it read from a fresh context?
+- Is it running on a broken FK schema?
+- Was the delete action never flushed/committed?
+- Did the provider bypass the cascade path the test thought it was exercising?
 
-Đây là một dạng kiểm chứng chất lượng test trong thực hành phát triển. **Trong quy trình viết tài liệu này, không thực thi mutation test hay Content QA**; phần này mô tả cách người học có thể áp dụng trong dự án của mình.
+This is a test-quality verification technique in development practice. **In authoring this documentation, mutation tests and Content QA were not executed**; this section describes how learners can apply it in their own projects.
 
-## 33. Một ma trận kiểm thử tham khảo
+## 33. A reference testing matrix
 
-| Ca kiểm thử | Action | Được phép xóa | Bắt buộc còn |
+| Test case | Action | Allowed to delete | Must survive |
 | --- | --- | --- | --- |
-| Xóa một Order | `remove(Order A)` | A, A1, A2 | B, B1, P, Q |
-| Gỡ một OrderLine | `A.removeLine(A1)` | A1 | A, A2, B, B1, P, Q |
-| Xóa cả hai Order | Remove A rồi B | A, B, A1, A2, B1 | P, Q |
-| Đổi Product của Line | `A1.replaceProduct(Q)` | Không xóa entity nào | A, B, mọi Line, P, Q |
-| Xóa một Playlist | `remove(Playlist A)` | Playlist A, link rows của A | Playlist B, shared Song |
-| Gỡ Song khỏi Playlist | `A.removeSong(S)` | Link A–S | Playlist A, B, Song S, link B–S |
-| Gỡ association entity | `Playlist.removeEntry(entry)` | Entry bị gỡ | Song, các entry khác |
-| Rollback xóa Order | `remove(A)` rồi rollback | Không commit xóa nào | Toàn bộ graph ban đầu |
-| Xóa root cuối cùng | Remove mọi Order | Order/Line tương ứng | Product danh mục độc lập |
-| Xóa trong concurrency | Remove A, B vẫn dùng P | A/Line của A | P, B và liên kết B–P |
+| Delete one Order | `remove(Order A)` | A, A1, A2 | B, B1, P, Q |
+| Remove one OrderLine | `A.removeLine(A1)` | A1 | A, A2, B, B1, P, Q |
+| Delete both Orders | Remove A then B | A, B, A1, A2, B1 | P, Q |
+| Swap Line's Product | `A1.replaceProduct(Q)` | No entities deleted | A, B, all Lines, P, Q |
+| Delete one Playlist | `remove(Playlist A)` | Playlist A, A's link rows | Playlist B, shared Song |
+| Remove Song from Playlist | `A.removeSong(S)` | Link A–S | Playlist A, B, Song S, link B–S |
+| Remove association entity | `Playlist.removeEntry(entry)` | Removed entry | Song, other entries |
+| Rollback Order deletion | `remove(A)` then rollback | No committed deletions | Entire initial graph |
+| Delete last root | Remove all Orders | Corresponding Orders/Lines | Independent catalog Products |
+| Concurrent deletion | Remove A while B still uses P | A / A's Lines | P, B, and link B–P |
 
-Ma trận là một cách biến yêu cầu nghiệp vụ thành những test có tên, setup và assertion cụ thể. Không nhất thiết một test phải kiểm tra mọi tình huống; chia theo ý định giúp lỗi được định vị rõ hơn.
+The matrix turns business rules into concrete test names, setups, and assertions. A single test need not cover every case; splitting by intent pinpoints failures clearly.
 
-## 34. Nguyên tắc tránh xóa nhầm trước cả khi chạy test
+## 34. Principles to prevent accidental deletion even before running tests
 
-Test là tuyến bảo vệ quan trọng, nhưng mapping và domain design đúng mới là nền tảng.
+Tests are an important safety net, yet sound mappings and domain design are the foundation.
 
-### 34.1. Cascade theo lifecycle ownership
+### 34.1. Cascade by lifecycle ownership
 
-- `PurchaseOrder → OrderLine`: thường có thể cascade PERSIST/REMOVE.
-- `OrderLine → Product`: không cascade REMOVE tới Product.
-- `Playlist ↔ Song`: không cascade REMOVE giữa các entity độc lập.
-- `Employee → Department`: xóa Employee không xóa Department.
-- Association entity `Enrollment`: xóa Enrollment không xóa Student hoặc Course.
+- `PurchaseOrder → OrderLine`: can usually cascade PERSIST/REMOVE.
+- `OrderLine → Product`: no REMOVE cascade to Product.
+- `Playlist ↔ Song`: no REMOVE cascade between independent entities.
+- `Employee → Department`: deleting Employee does not delete Department.
+- Association entity `Enrollment`: deleting Enrollment does not delete Student or Course.
 
-### 34.2. Orphan removal chỉ cho entity phụ thuộc
+### 34.2. Orphan removal only for dependent entities
 
-`orphanRemoval = true` phù hợp khi loại khỏi parent là kết thúc vòng đời child. Nó không phải cơ chế “tự dọn mọi object không còn xuất hiện trong collection”.
+`orphanRemoval = true` fits when leaving the parent terminates the child's lifecycle. It is not a mechanism to "auto-clean every object missing from a collection."
 
-### 34.3. FK và UNIQUE được khai báo đúng
+### 34.3. Properly declared FKs and UNIQUE constraints
 
-Constraints bảo vệ referential integrity và tính duy nhất. Không xóa FK để tránh lỗi cascade; lỗi đó có thể là dấu hiệu mapping sai.
+Constraints protect referential integrity and uniqueness. Never drop FKs to avoid cascade errors; those errors can signal faulty mappings.
 
-### 34.4. Không suy ownership từ owning side của JPA
+### 34.4. Do not infer ownership from JPA's owning side
 
-`@ManyToOne` thường sở hữu foreign key; điều đó không có nghĩa child có quyền xóa entity target. Owning side của association và ownership vòng đời là hai khái niệm khác nhau.
+`@ManyToOne` usually owns the foreign key; that does not mean the child has authority to delete the target entity. The association owning side and lifecycle ownership are two distinct concepts.
 
-### 34.5. Domain methods giữ hai phía nhất quán
+### 34.5. Domain methods keep both sides consistent
 
-Khi quan hệ hai hướng, helper thêm/gỡ child phải cập nhật cả collection và reference thích hợp. Nếu không, persistence context có thể chứa graph mâu thuẫn với ý định nghiệp vụ.
+In bidirectional relationships, helpers adding/removing children must update both the collection and appropriate reference. Otherwise, the persistence context can hold a graph contradicting business intent.
 
-### 34.6. Mỗi thao tác xóa là một transaction rõ ràng
+### 34.6. Every deletion operation is an explicit transaction
 
-Nhờ vậy test có thể xác định kết quả commit/rollback; ứng dụng có thể chuyển constraint violation thành lỗi nghiệp vụ phù hợp.
+That lets tests verify commit/rollback outcomes; the application can translate constraint violations into meaningful business errors.
 
-### 34.7. Test “còn” quan trọng ngang test “mất”
+### 34.7. Testing "what remains" matters as much as testing "what disappears"
 
-Trong những graph dùng chung, bảo vệ shared target thường là mục tiêu cao hơn việc xóa root cho thành công. Mỗi test xóa nên hỏi thêm: **“Những entity nào tuyệt đối không được thay đổi?”**
+In shared graphs, protecting shared targets is often a higher priority than making root deletion succeed. Every deletion test should also ask: **"Which entities must absolutely never change?"**
 
-## 35. Bài tập thực hành
+## 35. Practice exercises
 
-### Bài tập 1: Nhận diện cạnh dùng chung
+### Exercise 1: Identifying shared edges
 
-Một ứng dụng có:
+An application has:
 
 ```text
 Invoice 1 ──► InvoiceLine A ──► TaxRate R
 Invoice 2 ──► InvoiceLine B ──► TaxRate R
 ```
 
-**Câu hỏi:** Khi xóa Invoice 1, nên cascade xóa gì?
+**Question:** When deleting Invoice 1, what should cascade deletion target?
 
-**Đáp án:** Có thể xóa InvoiceLine A nếu nó thuộc vòng đời Invoice 1. Không nên xóa TaxRate R vì Invoice 2 còn tham chiếu và TaxRate là dữ liệu dùng chung.
+**Answer:** InvoiceLine A can be deleted if it belongs to Invoice 1's lifecycle. TaxRate R must not be deleted because Invoice 2 still references it and TaxRate is shared data.
 
-### Bài tập 2: Test cần tối thiểu những assertion nào?
+### Exercise 2: Minimum assertions needed in a test
 
-Hai Order dùng chung Product P. Xóa Order A.
+Two Orders share Product P. Delete Order A.
 
-**Gợi ý đáp án:** Assert A và các Line của A bị xóa; assert B, các Line của B, Product P còn; assert liên kết B–P còn. Thêm Product Q không còn tham chiếu để xác nhận Product độc lập cũng được giữ.
+**Suggested answer:** Assert A and A's Lines are deleted; assert B, B's Lines, and Product P survive; assert link B–P survives. Add an unreferenced Product Q to verify independent Products survive too.
 
-### Bài tập 3: Gỡ khỏi collection có đồng nghĩa xóa entity không?
+### Exercise 3: Does removing from a collection equal deleting the entity?
 
 ```java
 playlist.getSongs().remove(song);
 ```
 
-**Câu hỏi:** Có nên xóa `Song` khỏi DB?
+**Question:** Should `Song` be deleted from the DB?
 
-**Đáp án:** Không, nếu Song là thư viện dùng chung. Chỉ xóa row liên kết Playlist–Song. Không cấu hình cascade REMOVE tới Song.
+**Answer:** No, if Song is part of a shared library. Only delete the Playlist–Song link row. Do not configure cascade REMOVE to Song.
 
-### Bài tập 4: OrphanRemoval đặt ở đâu?
+### Exercise 4: Where does orphanRemoval belong?
 
-Một `PurchaseOrder` sở hữu những `OrderLine`. Mỗi Line tham chiếu `Product` dùng chung.
+A `PurchaseOrder` owns `OrderLine`s. Each Line references a shared `Product`.
 
-**Câu hỏi:** Đặt `orphanRemoval = true` ở Order.lines hay ở Line.product?
+**Question:** Put `orphanRemoval = true` on `Order.lines` or on `Line.product`?
 
-**Đáp án:** Nếu nghiệp vụ yêu cầu dòng hàng bị gỡ sẽ bị xóa, đặt trên `Order.lines` (OneToMany). Không có orphanRemoval chuẩn trên ManyToOne và Product không thuộc vòng đời Line.
+**Answer:** If business rules require removed lines to be deleted, put it on `Order.lines` (OneToMany). There is no standard orphanRemoval on ManyToOne and Product does not belong to Line's lifecycle.
 
-### Bài tập 5: Vì sao FK chưa đủ?
+### Exercise 5: Why are FKs not enough?
 
-Product Q chỉ được OrderLine A2 tham chiếu; xóa Order A cùng A2 rồi mapping sai cũng xóa Product Q.
+Product Q is referenced only by OrderLine A2; deleting Order A along with A2 and a wrong mapping also deletes Product Q.
 
-**Câu hỏi:** Tại sao DB có thể không báo lỗi?
+**Question:** Why might the DB raise no error?
 
-**Đáp án:** Sau khi A2 bị xóa, không còn FK trỏ Q, nên xóa Q có thể hợp lệ về referential integrity nhưng trái quy tắc nghiệp vụ. Cần assertion Product Q vẫn tồn tại.
+**Answer:** Once A2 is deleted, no FK points to Q, so deleting Q can be valid under referential integrity while violating business rules. Assert Product Q still exists.
 
-### Bài tập 6: Test chạy trong một transaction rollback mặc định
+### Exercise 6: Tests running in a default-rollback transaction
 
-Một test dùng `@DataJpaTest` tạo graph, xóa Order rồi kiểm tra trong cùng EntityManager, sau đó framework rollback.
+A test uses `@DataJpaTest` to create a graph, delete Order, check inside the same EntityManager, and then the framework rolls back.
 
-**Câu hỏi:** Test đã chứng minh xóa sau commit đúng chưa?
+**Question:** Has the test proven post-commit deletion works?
 
-**Đáp án:** Chưa. Cần kiểm chứng trong một transaction/context mới sau commit khi mục tiêu là kết quả đã commit, đồng thời tổ chức cleanup phù hợp.
+**Answer:** Not yet. Verify in a new transaction/context after commit when the goal is committed results, while arranging proper cleanup.
 
-### Bài tập 7: Entity graph sau rollback
+### Exercise 7: Entity graph after rollback
 
-Test gọi `remove(Order A)` rồi rollback nhưng tiếp tục dùng `orderA.getLines()` để suy ra DB còn bao nhiêu Line.
+A test calls `remove(Order A)`, rolls back, yet continues reading `orderA.getLines()` to deduce how many Lines remain in the DB.
 
-**Câu hỏi:** Có đáng tin không?
+**Question:** Is this reliable?
 
-**Đáp án:** Không. Java object graph không tự được phục hồi sau rollback. Mở context mới và query DB để kiểm tra.
+**Answer:** No. The Java object graph is not automatically restored after rollback. Open a fresh context and query the DB to check.
 
-### Bài tập 8: Mapping sai trên ManyToMany
+### Exercise 8: Wrong mapping on ManyToMany
 
 ```java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Song> songs;
 ```
 
-Playlist A và B cùng chứa Song S.
+Playlist A and B both contain Song S.
 
-**Câu hỏi:** Lỗi tiềm ẩn là gì?
+**Question:** What is the latent bug?
 
-**Đáp án:** `ALL` bao gồm `REMOVE`; xóa Playlist A có thể cố xóa Song S, gây FK violation hoặc mất dữ liệu nếu constraint không ngăn. Không cascade remove tới shared Song.
+**Answer:** `ALL` includes `REMOVE`; deleting Playlist A may try deleting Song S, causing an FK violation or data loss if constraints do not stop it. Never cascade remove to shared Songs.
 
-### Bài tập 9: Association entity có trạng thái
+### Exercise 9: Association entity with state
 
-`Enrollment` nối Student và Course, có field `grade`, `status`.
+`Enrollment` joins Student and Course, having `grade` and `status` fields.
 
-**Câu hỏi:** Khi gỡ Enrollment khỏi Student, entity nào được xóa?
+**Question:** When removing Enrollment from Student, which entity is deleted?
 
-**Đáp án:** Nếu Enrollment thuộc vòng đời quan hệ đăng ký và mapping cho phép, có thể xóa Enrollment. Student và Course độc lập phải còn.
+**Answer:** If Enrollment belongs to the enrollment relationship lifecycle and mapping permits, Enrollment can be deleted. Independent Student and Course must survive.
 
-### Bài tập 10: Test mutation
+### Exercise 10: Mutation test
 
-Thêm tạm `cascade = REMOVE` vào association `OrderLine.product`.
+Temporarily add `cascade = REMOVE` to `OrderLine.product`.
 
-**Câu hỏi:** Test nào phải thất bại?
+**Question:** Which tests must fail?
 
-**Đáp án:** Test xóa Order nhưng vẫn giữ shared Product, và đặc biệt test xóa Order cuối cùng mà vẫn giữ Product độc lập. Nếu không thất bại, fixture/assertion chưa đủ mạnh hoặc không chạy đúng đường xóa.
+**Answer:** Tests deleting an Order while keeping shared Products, and especially the test deleting the last Order while keeping independent Products. If none fail, fixtures/assertions are too weak or the wrong deletion path was exercised.
 
-### Bài tập 11: Native SQL và DB cascade
+### Exercise 11: Native SQL and DB cascade
 
-Một batch job dùng native SQL xóa Order, còn API dùng `EntityManager.remove`.
+A batch job uses native SQL to delete Orders, while the API uses `EntityManager.remove`.
 
-**Câu hỏi:** Một bộ test JPA remove đã đủ chưa?
+**Question:** Is a single JPA remove test suite enough?
 
-**Đáp án:** Chưa. Hai đường thực thi có thể kích hoạt cascade khác nhau. Cần integration test riêng cho native SQL/DB cascade và kiểm tra shared targets.
+**Answer:** No. The two execution paths can trigger different cascades. Add separate integration tests for native SQL/DB cascades and check shared targets.
 
-### Bài tập 12: Soft delete
+### Exercise 12: Soft delete
 
-Product không bị xóa vật lý nhưng có cờ `archived`.
+Product is not physically deleted, yet has an `archived` flag.
 
-**Câu hỏi:** Assert `find(Product) != null` đã đủ bảo vệ Product chưa?
+**Question:** Is `assertNotNull(find(Product))` enough to protect Product?
 
-**Đáp án:** Chưa. Product có thể vẫn có hàng nhưng bị archived ngoài ý muốn. Cần assert trạng thái nghiệp vụ, association còn lại và các field quan trọng.
+**Answer:** Not yet. Product may still have a row yet be unintentionally archived. Assert business status, remaining associations, and key fields.
 
-## 36. Checklist cuối cùng khi thiết kế test đồ thị dùng chung
+## 36. Final checklist when designing shared-graph tests
 
-Trước khi đưa một thay đổi cascade/orphanRemoval vào production, hãy tự hỏi:
+Before shipping a cascade/orphanRemoval change to production, ask:
 
-1. **Entity nào là root nghiệp vụ?** `PurchaseOrder`, `Playlist` hay một aggregate khác?
-2. **Entity nào thực sự phụ thuộc vòng đời root?** `OrderLine`, `PlaylistSong` hoặc association entity?
-3. **Entity nào dùng chung?** `Product`, `Song`, `Department`, `TaxRate`?
-4. **Có ít nhất hai root cùng tham chiếu một target trong fixture chưa?**
-5. **Có target không còn reference sau xóa nhưng vẫn phải giữ không?**
-6. **Có test xóa root và test gỡ child riêng không?**
-7. **Mapping có cascade REMOVE/ALL trên cạnh tới shared target không?**
-8. **Có orphanRemoval trên quan hệ target thực sự thuộc độc quyền owner không?**
-9. **Helper có đồng bộ owning/inverse side không?**
-10. **Database có FK/UNIQUE/NOT NULL tương ứng không?**
-11. **Test có commit transaction xóa không?**
-12. **Assertion có chạy trong EntityManager/context mới không?**
-13. **Có kiểm tra đủ cả entity bị xóa, entity phải còn và association còn không?**
-14. **Có test xóa target cuối cùng không còn được tham chiếu mà vẫn phải giữ không?**
-15. **Có test rollback độc lập với test delete success không?**
-16. **Có test soft delete hoặc provider-specific delete behavior nếu áp dụng không?**
-17. **Có test đường native SQL/DB cascade nếu ứng dụng thực sự sử dụng không?**
-18. **Có kiểm chứng trên DB tương đương production không?**
-19. **Có phân loại lỗi FK thành mapping sai thay vì vội tắt constraint không?**
-20. **Nếu thay đổi mapping cascade, test có phát hiện mutation xóa sai không?**
+1. **Which entity is the business root?** `PurchaseOrder`, `Playlist`, or another aggregate?
+2. **Which entities truly depend on the root's lifecycle?** `OrderLine`, `PlaylistSong`, or association entities?
+3. **Which entities are shared?** `Product`, `Song`, `Department`, `TaxRate`?
+4. **Do at least two roots reference the same target in the fixture?**
+5. **Is there a target left unreferenced after deletion that still must survive?**
+6. **Are root deletion and child removal tested separately?**
+7. **Does the mapping have cascade REMOVE/ALL on an edge to a shared target?**
+8. **Is orphanRemoval placed on relationships whose target genuinely belongs exclusively to the owner?**
+9. **Do helpers sync owning and inverse sides?**
+10. **Does the database have matching FK/UNIQUE/NOT NULL constraints?**
+11. **Does the test commit the deletion transaction?**
+12. **Do assertions run in a fresh EntityManager/context?**
+13. **Are deleted entities, surviving entities, and surviving associations all verified?**
+14. **Is deleting the last referencing root tested while keeping the independent target?**
+15. **Is rollback tested separately from delete-success tests?**
+16. **Are soft delete or provider-specific delete behaviors tested if applicable?**
+17. **Are native SQL/DB cascade paths tested if the application actually uses them?**
+18. **Is verification run on a production-equivalent DB?**
+19. **Are FK errors diagnosed as faulty mappings rather than rushing to drop constraints?**
+20. **If cascade mappings change, do tests catch wrong-deletion mutations?**
 
-Bộ câu hỏi này biến một thay đổi annotation tưởng như nhỏ thành một thay đổi có thể đánh giá được bằng **invariant trên database sau transaction**.
+This checklist turns a seemingly minor annotation change into a change verifiable by **post-transaction database invariants**.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử `cascade` và `orphanRemoval` không chỉ nhằm chứng minh entity cần xóa đã biến mất. Trong đồ thị JPA có entity dùng chung, yêu cầu quan trọng hơn thường là **chứng minh những entity không được xóa vẫn tồn tại, đồng thời những liên kết còn lại vẫn đúng**.
+Testing `cascade` and `orphanRemoval` is not only about proving entities marked for deletion vanished. In JPA graphs with shared entities, the more critical requirement is usually **proving that entities not meant to be deleted still survive, while remaining links stay intact**.
 
-Một fixture tốt nên có ít nhất **hai root dùng chung một target** và một target độc lập không còn được tham chiếu sau khi xóa root. Bộ test cần phân biệt xóa root với orphan removal khi gỡ child, kiểm tra kết quả sau **commit** từ persistence context mới, và khẳng định cả hai mặt **“phải mất”** và **“phải còn”**.
+A strong fixture should include at least **two roots sharing one target** plus an independent target left unreferenced after deleting a root. Test suites must separate root deletion from orphan removal on child removal, verify results after **commit** from a fresh persistence context, and assert both **"must disappear"** and **"must survive."**
 
-Trong mô hình đơn hàng, `PurchaseOrder` có thể sở hữu vòng đời `OrderLine`, nhưng `OrderLine` **không sở hữu vòng đời `Product`**. Trong mô hình playlist, xóa liên kết tới Song chỉ nên xóa hàng nối hoặc association entity, không xóa Song dùng chung. Foreign key bảo vệ dữ liệu khỏi một số cách xóa sai, nhưng không thay thế được assertion về ownership nghiệp vụ.
+In the order model, `PurchaseOrder` may own `OrderLine`'s lifecycle, yet `OrderLine` **does not own `Product`'s lifecycle**. In the playlist model, removing a link to a Song should only delete the join row or association entity, never the shared Song. Foreign keys protect data from certain wrong deletes, yet cannot replace assertions about business ownership.
 
-Khi chuẩn bị một test xóa dữ liệu, hãy hỏi bốn câu: **“Tôi đang xóa entity hay chỉ xóa liên kết? Entity đích có được root khác sử dụng không? Điều gì phải còn ngay cả khi không còn tham chiếu nào? Tôi đã kiểm tra trạng thái đã commit trong context mới chưa?”**. Trả lời được những câu hỏi đó sẽ giúp phát hiện sớm cascade sai, orphan removal sai và hạn chế nguy cơ mất dữ liệu ngoài ý muốn.
+When preparing a data-deletion test, ask four questions: **"Am I deleting an entity or merely a link? Is the target entity used by another root? What must survive even with zero remaining references? Did I verify committed state in a fresh context?"** Answering these catches wrong cascades, wrong orphan removals, and limits the risk of unintended data loss early.

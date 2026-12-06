@@ -1,286 +1,286 @@
-# Chuẩn bị PowerShell, kết nối và cơ chế xác thực
+# Preparing PowerShell, Connectivity, and Authentication Mechanisms
 
-> **Chương:** Windows  
-> **Phạm vi module:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — làm chủ tự động hóa cấu hình hạ tầng bằng Ansible thông qua inventory, kết nối, playbook, module và biến Jinja2; kết hợp roles, collections, Ansible Vault, kiểm tra thay đổi và vận hành nhất quán trên nhiều máy.
+> **Chapter:** Windows  
+> **Module scope:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — mastering infrastructure configuration automation with Ansible through inventories, connections, playbooks, modules, and Jinja2 variables; combining roles, collections, Ansible Vault, change previews, and consistent multi-host operations.
 
-## 1. Vì sao cần chuẩn bị riêng cho Windows?
+## 1. Why Does Windows Require Separate Preparation?
 
-Trước khi Ansible cài tính năng Windows Server, tạo thư mục, thay đổi Registry hoặc quản lý Windows Service, máy điều khiển (controller) phải **kết nối, xác thực và thực thi được tác vụ trên máy Windows**. Khác với mô hình Linux thường dùng SSH, hệ thống Windows hay được quản trị từ xa bằng **Windows Remote Management (WinRM)** và **PowerShell**.
+Before Ansible can install Windows Server features, create directories, edit the Registry, or manage Windows Services, the controller must be able to **connect, authenticate, and execute tasks on the Windows machine**. Unlike Linux systems that typically use SSH, Windows systems are commonly managed remotely using **Windows Remote Management (WinRM)** and **PowerShell**.
 
-Một lệnh `ansible.windows.win_ping` chỉ thành công khi các lớp phụ thuộc phối hợp đúng:
+An `ansible.windows.win_ping` command succeeds only when all dependent layers align properly:
 
-1. Controller có Ansible, collection `ansible.windows` và thư viện hỗ trợ kết nối.
-2. Inventory trỏ đến đúng hostname/FQDN, cổng và connection plugin.
-3. WinRM service/listener trên máy Windows đang hoạt động, firewall cho phép nguồn truy cập.
-4. TLS certificate hợp lệ nếu kết nối bằng HTTPS.
-5. Windows xác thực danh tính được khai báo qua NTLM, Kerberos hoặc phương thức cho phép khác.
-6. Tài khoản có quyền sử dụng endpoint remoting và chạy module PowerShell.
+1. The controller has Ansible, the `ansible.windows` collection, and connection support libraries.
+2. The inventory points to the correct hostname/FQDN, port, and connection plugin.
+3. The WinRM service/listener on the Windows host is running, and the firewall permits the source address.
+4. A valid TLS certificate is in place if connecting over HTTPS.
+5. Windows authenticates the declared identity via NTLM, Kerberos, or another permitted method.
+6. The account has permission to use the remoting endpoint and run PowerShell modules.
 
-Bài học tập trung vào **chuẩn bị PowerShell, kết nối và cơ chế xác thực**. Chúng ta sẽ tạo một cấu hình lab có thể kiểm chứng, rồi phân tích những tình huống phát sinh trong production. Bài này chưa thực hiện thay đổi cấu hình ứng dụng trên Windows.
+This lesson focuses on **preparing PowerShell, connectivity, and authentication mechanisms**. We will build a verifiable lab configuration and then analyze scenarios that arise in production. This lesson does not yet modify application configuration on Windows.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt PowerShell, WinRM, PSRP, SSH và các loại plugin/module Ansible liên quan.
-- Kiểm tra PowerShell và WinRM trên Windows, chuẩn bị listener HTTPS và phạm vi firewall.
-- Chọn NTLM hoặc Kerberos có căn cứ, hiểu giới hạn của Basic, CredSSP và certificate authentication.
-- Cấu hình inventory, secrets bằng Ansible Vault và collection `ansible.windows` trên controller.
-- Kiểm chứng `win_ping` và các tác vụ PowerShell chỉ đọc mà không sửa cấu hình máy.
-- Phân loại lỗi mạng, TLS, xác thực, quyền và runtime, tránh thay đổi bảo mật tràn lan.
-- Thiết lập quy trình kiểm tra trước khi triển khai trên nhiều Windows host.
+- Distinguish PowerShell, WinRM, PSRP, SSH, and the corresponding Ansible plugins/modules.
+- Inspect PowerShell and WinRM on Windows, and prepare an HTTPS listener and firewall scope.
+- Choose NTLM or Kerberos on solid grounds, and understand the limits of Basic, CredSSP, and certificate authentication.
+- Configure inventories, secrets with Ansible Vault, and the `ansible.windows` collection on the controller.
+- Verify `win_ping` and read-only PowerShell tasks without altering machine configuration.
+- Classify network, TLS, authentication, authorization, and runtime errors without making sweeping security relaxations.
+- Establish a verification workflow before deploying across multiple Windows hosts.
 
-## 2. Các lớp trong kiến trúc Ansible quản lý Windows
+## 2. Layers in Ansible Architecture for Managing Windows
 
 ~~~mermaid
 flowchart LR
     A["Ansible controller (Linux)\nansible-core + ansible.windows"] --> B["Connection plugin\nwinrm / psrp / ssh"]
-    B -->|"HTTPS, thường TCP 5986"| C["WinRM listener trên Windows"]
-    C --> D["Xác thực NTLM / Kerberos"]
-    D --> E["PowerShell chạy module Windows"]
-    E --> F["Service, file, Registry, feature"]
+    B -->|"HTTPS, typically TCP 5986"| C["WinRM listener on Windows"]
+    C --> D["NTLM / Kerberos authentication"]
+    D --> E["PowerShell executes Windows modules"]
+    E --> F["Services, files, Registry, features"]
     G["Inventory + Vault"] --> A
 ~~~
 
-Trong mô hình chính của bài, controller Linux chạy Ansible, mở kết nối tới máy Windows qua WinRM HTTPS, sau đó thực thi module Windows. Inventory chứa danh sách host và thông số kết nối; Ansible Vault bảo vệ dữ liệu nhạy cảm ở trạng thái lưu trữ.
+In this lesson's primary model, a Linux controller runs Ansible, opens a connection to the Windows machine over WinRM HTTPS, and executes Windows modules. The inventory holds the host list and connection parameters; Ansible Vault protects sensitive data at rest.
 
-| Thành phần | Nhiệm vụ | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Inventory | Chọn máy, connection, user, cổng | `hosts.yml` và `group_vars/windows` |
-| Connection plugin | Thiết lập phiên từ controller tới máy đích | `ansible_connection: winrm` |
-| Authentication | Chứng minh danh tính tài khoản Windows | NTLM, Kerberos |
-| PowerShell | Thực thi phần lớn module Windows | Windows PowerShell 5.1 trên Windows Server hiện đại |
-| Collection | Cung cấp module Windows cho playbook | `ansible.windows.win_ping` |
-| Ansible Vault | Mã hóa dữ liệu như password trong repository | `vault_windows_password` |
+| Inventory | Selects hosts, connection, user, port | `hosts.yml` and `group_vars/windows` |
+| Connection plugin | Establishes session from controller to target | `ansible_connection: winrm` |
+| Authentication | Proves the Windows account identity | NTLM, Kerberos |
+| PowerShell | Executes most Windows modules | Windows PowerShell 5.1 on modern Windows Server |
+| Collection | Supplies Windows modules for playbooks | `ansible.windows.win_ping` |
+| Ansible Vault | Encrypts data such as passwords in the repository | `vault_windows_password` |
 
-**Phân biệt ba cơ chế thường bị nhầm:** xác thực (authentication) xác định bạn là ai; phân quyền (authorization) quyết định bạn làm được gì; mã hóa kênh truyền (TLS) bảo vệ kết nối và giúp xác minh danh tính server. Bật HTTPS không tự cấp quyền Administrator, còn nhập đúng mật khẩu không tự sửa lỗi chứng chỉ TLS.
+**Distinguishing three commonly confused mechanisms:** authentication determines who you are; authorization decides what you are allowed to do; transport encryption (TLS) protects the connection and helps verify the server's identity. Enabling HTTPS does not automatically grant Administrator rights, and entering the right password does not fix a TLS certificate error.
 
-### 2.1. WinRM, PSRP và SSH
+### 2.1. WinRM, PSRP, and SSH
 
-| Lựa chọn | Connection plugin | Yêu cầu chính | Khi nào xem xét |
+| Option | Connection plugin | Key requirements | When to consider |
 |---|---|---|---|
-| **WinRM** | `winrm` | Windows WinRM service/listener; `pywinrm` trên controller | Lựa chọn thông dụng khi quản lý Windows từ Ansible |
-| **PSRP** | `psrp` | PowerShell Remoting; thường dùng `pypsrp` | Khi cần dùng connection plugin dựa trên PowerShell Remoting Protocol |
-| **SSH** | `ssh` | OpenSSH Server trên Windows; shell tương thích | Hạ tầng đã tiêu chuẩn hóa truy cập Windows qua SSH |
+| **WinRM** | `winrm` | Windows WinRM service/listener; `pywinrm` on controller | Common choice when managing Windows from Ansible |
+| **PSRP** | `psrp` | PowerShell Remoting; typically uses `pypsrp` | When you want a connection plugin based on the PowerShell Remoting Protocol |
+| **SSH** | `ssh` | OpenSSH Server on Windows; compatible shell | Infrastructure already standardized on Windows access over SSH |
 
-**WinRM** triển khai WS-Management cho quản lý từ xa. **PSRP** là giao thức PowerShell Remoting có thể hoạt động qua hạ tầng WinRM; hai connection plugin có biến cấu hình và dependency riêng. **SSH** là phương án khác, không dùng WinRM listener 5986. Không trộn các phương án chỉ để vượt qua một lỗi chưa được chẩn đoán.
+**WinRM** implements WS-Management for remote administration. **PSRP** is the PowerShell Remoting protocol that can run over WinRM infrastructure; the two connection plugins have their own configuration variables and dependencies. **SSH** is a separate option that does not use the WinRM 5986 listener. Do not mix approaches just to bypass an undiagnosed error.
 
-Cổng thường dùng:
+Common ports:
 
 - `5985/TCP`: WinRM HTTP.
 - `5986/TCP`: WinRM HTTPS.
 - `22/TCP`: SSH.
 
-Đây là giá trị mặc định thông dụng, có thể được thay đổi theo chính sách mạng. Dùng cổng 5986 không tự đảm bảo TLS được xác minh hoặc tài khoản đã có quyền truy cập.
+These are common defaults and may be changed according to network policy. Using port 5986 does not by itself guarantee TLS is verified or the account has access rights.
 
-## 3. Chuẩn bị PowerShell trên Windows
+## 3. Preparing PowerShell on Windows
 
-### 3.1. Kiểm tra phiên bản và môi trường thực thi
+### 3.1. Checking version and execution environment
 
-Windows Server hiện đại thường có **Windows PowerShell 5.1**. Máy có thể đồng thời cài **PowerShell 7** (lệnh `pwsh.exe`); hai môi trường này không đồng nhất. Nếu cài PowerShell 7, không thể suy ra ngay rằng mọi phiên WinRM của Ansible chuyển sang chạy PowerShell 7.
+Modern Windows Server releases usually include **Windows PowerShell 5.1**. A machine may also have **PowerShell 7** (`pwsh.exe`) installed alongside it; these two environments are not identical. Installing PowerShell 7 does not imply that all Ansible WinRM sessions automatically switch to PowerShell 7.
 
-Trên máy Windows lab, mở **Windows PowerShell với quyền Administrator** và chạy lệnh chỉ đọc:
+On the Windows lab machine, open **Windows PowerShell as Administrator** and run read-only commands:
 
 ~~~powershell
-# Thông tin PowerShell đang sử dụng
+# PowerShell information currently in use
 $PSVersionTable
 $PSVersionTable.PSVersion.ToString()
 $PSVersionTable.PSEdition
 (Get-Process -Id $PID).Path
 
-# Hệ điều hành Windows
+# Windows operating system
 Get-CimInstance Win32_OperatingSystem |
   Select-Object Caption, Version, BuildNumber
 
-# WinRM service và listener hiện có
+# WinRM service and existing listeners
 Get-Service WinRM
 Get-ChildItem WSMan:\localhost\Listener
 ~~~
 
-Kiểm tra thêm trạng thái dịch vụ:
+Inspect service status further:
 
 ~~~powershell
 Get-Service WinRM | Format-List Name, Status, StartType
 ~~~
 
-Nếu WinRM chưa chạy hoặc chưa có listener phù hợp, chỉ chạy các bước cấu hình thay đổi ở mục sau khi đã xác định chính sách của môi trường. Một máy có thể bị quản lý bởi Group Policy, cấu hình tập trung hoặc các giải pháp bảo mật như AppLocker/WDAC.
+If WinRM is not running or lacks an appropriate listener, run the modifying configuration steps in the next section only after confirming your environment's policy. A machine may be governed by Group Policy, centralized configuration, or security controls such as AppLocker/WDAC.
 
-Phiên bản PowerShell tối thiểu và Windows được hỗ trợ phụ thuộc vào **phiên bản `ansible-core` và collection `ansible.windows` cụ thể**. Chốt và kiểm tra bộ phiên bản trước khi triển khai production; một giá trị `$PSVersionTable` hợp lệ không chứng minh mọi module của collection hoạt động.
+Minimum supported PowerShell and Windows versions depend on the **specific `ansible-core` and `ansible.windows` collection versions**. Lock and test the version set before production rollout; a valid `$PSVersionTable` value alone does not prove every module in the collection will work.
 
 ### 3.2. Execution Policy
 
-Dùng lệnh chỉ đọc:
+Use a read-only command:
 
 ~~~powershell
 Get-ExecutionPolicy -List
 ~~~
 
-Execution Policy kiểm soát một số điều kiện chạy script PowerShell; đây **không phải biên giới bảo mật thay thế cho phân quyền Windows hoặc chính sách thực thi ứng dụng**. Không đặt `Unrestricted` cho toàn máy chỉ để xử lý lỗi Ansible. Cần đọc lỗi thực tế rồi xác định nó liên quan PowerShell, WinRM, Group Policy, AppLocker hay WDAC.
+Execution Policy controls certain conditions for running PowerShell scripts; it is **not a security boundary replacing Windows permissions or application execution policies**. Do not set `Unrestricted` machine-wide just to resolve an Ansible error. Read the actual error and determine whether it relates to PowerShell, WinRM, Group Policy, AppLocker, or WDAC.
 
-### 3.3. Quyền tài khoản được quản trị từ xa
+### 3.3. Remote management account permissions
 
-Tài khoản Ansible dùng để mở phiên Windows có thể là domain service account hoặc local account. Phải có quyền sử dụng endpoint remoting; các thao tác như quản lý Windows Service, cài Windows Feature hoặc sửa Registry thường cần quyền cao hơn một user thông thường.
+The Windows account Ansible uses to open a session can be a domain service account or a local account. It must have permission to use the remoting endpoint; operations such as managing Windows Services, installing Windows Features, or modifying the Registry usually require privileges higher than a standard user.
 
-Lập bảng phân quyền theo task trước khi cấp Administrator:
+Map permissions by task before granting Administrator:
 
-| Nhu cầu | Quyền cần xét | Lưu ý |
+| Requirement | Permission to consider | Notes |
 |---|---|---|
-| Kết nối và chạy lệnh đọc thông tin | Quyền dùng endpoint PowerShell Remoting | Thành công ở đây chưa chứng minh quyền quản trị |
-| Quản lý Windows Service | Quyền quản lý service liên quan | Có thể cần Administrator hoặc ACL được ủy quyền |
-| Cài Windows Feature | Quyền quản trị hệ điều hành | Chạy trên Windows Server hỗ trợ |
-| Ghi thư mục riêng của ứng dụng | ACL của thư mục đích | Có thể cấp quyền hẹp hơn quyền quản trị máy |
-| Truy cập network share từ host đích | Danh tính và quyền trên máy thứ hai | Có thể gặp vấn đề double hop |
+| Connect and run read-only info commands | Permission to use PowerShell Remoting endpoint | Success here does not prove administrative privileges |
+| Manage Windows Services | Permission to manage the relevant service | May require Administrator or delegated ACLs |
+| Install Windows Features | OS administrative privileges | Runs on supported Windows Server |
+| Write to an application-specific folder | ACL on the target directory | Can be granted narrower permissions than machine admin |
+| Access a network share from target host | Identity and permissions on the second machine | May encounter the double-hop issue |
 
-**UAC remote restrictions** có thể khiến local account được xác thực nhưng bị giảm quyền token khi truy cập từ xa. Phải phân tích chính sách UAC/token và nhu cầu task; không tắt UAC hoặc cấp quyền rộng tùy tiện. Khi cần nâng quyền trên Windows, phương thức `runas` trong Ansible khác với `sudo` trên Linux.
+**UAC remote restrictions** can cause a local account to authenticate yet receive a filtered token when accessing remotely. Analyze UAC/token policies and task needs; do not disable UAC or grant broad permissions arbitrarily. When privilege escalation is needed on Windows, `runas` in Ansible differs from `sudo` on Linux.
 
-## 4. Cấu hình WinRM qua HTTPS
+## 4. Configuring WinRM over HTTPS
 
-Chỉ thực hiện thay đổi trên host lab hoặc host được phép cấu hình, bằng quyền quản trị và theo chính sách tổ chức. Trong Active Directory, việc cấu hình WinRM, chứng chỉ và firewall có thể thuộc quản trị bằng GPO.
+Make changes only on a lab host or an authorized host, using administrative privileges and following organizational policy. In Active Directory, configuring WinRM, certificates, and firewalls may be managed via GPO.
 
-### 4.1. Khởi tạo remoting khi chưa được cấu hình
+### 4.1. Initializing remoting when not yet configured
 
-Trong Windows PowerShell Administrator:
+In an Administrator Windows PowerShell session:
 
 ~~~powershell
-# Kích hoạt cơ chế remoting trong lab khi đã được phép
+# Enable remoting in the lab when permitted
 Enable-PSRemoting -Force
 
-# Đọc lại service và listener
+# Re-check service and listeners
 Get-Service WinRM
 Get-ChildItem WSMan:\localhost\Listener
 ~~~
 
-`Enable-PSRemoting` có thể tạo hoặc cập nhật **HTTP listener**, service và rule firewall tùy phiên bản Windows, network profile và GPO. **Lệnh này chưa thiết lập đầy đủ WinRM HTTPS production**. Đừng tắt toàn bộ firewall nếu profile Public hoặc GPO không cho phép thao tác.
+`Enable-PSRemoting` may create or update an **HTTP listener**, the service, and firewall rules depending on the Windows version, network profile, and GPO. **This command does not fully configure production WinRM HTTPS.** Do not disable the entire firewall if a Public profile or GPO restricts changes.
 
-### 4.2. Chuẩn bị chứng chỉ server
+### 4.2. Preparing the server certificate
 
-Đối với WinRM HTTPS, dùng certificate được CA mà controller tin cậy cấp, với:
+For WinRM HTTPS, use a certificate issued by a CA trusted by the controller, with:
 
-- Tên DNS trong subject alternative name (SAN) phù hợp FQDN kết nối.
-- Private key có thể sử dụng trên máy Windows.
-- Mục đích sử dụng phù hợp **Server Authentication**.
-- Thời hạn hiệu lực, chuỗi CA và kế hoạch gia hạn hợp lệ.
+- A DNS name in the Subject Alternative Name (SAN) matching the connection FQDN.
+- A usable private key on the Windows machine.
+- Usage appropriate for **Server Authentication**.
+- Valid expiration, CA chain, and renewal plan.
 
-Kiểm tra các certificate trong computer store:
+Inspect certificates in the computer store:
 
 ~~~powershell
 Get-ChildItem Cert:\LocalMachine\My |
   Select-Object Subject, Thumbprint, NotAfter, HasPrivateKey
 ~~~
 
-Nếu hệ thống chưa có listener HTTPS, người quản trị có thể gắn certificate đã được kiểm tra vào listener mới. Ví dụ **chỉ dành cho lab được phép**:
+If the system does not yet have an HTTPS listener, an administrator can bind a verified certificate to a new listener. Example **for an authorized lab only**:
 
 ~~~powershell
-# Thay chuỗi minh họa bằng thumbprint của certificate được phê duyệt
+# Replace placeholder with the approved certificate thumbprint
 $thumbprint = "<APPROVED_CERTIFICATE_THUMBPRINT>"
 
-# Chỉ chạy khi chưa có listener HTTPS và PKI/hostname đã đúng
+# Run only when no HTTPS listener exists and PKI/hostname are correct
 New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbprint $thumbprint
 
-# Xác minh listener được gắn
+# Verify the listener is attached
 Get-ChildItem WSMan:\localhost\Listener
 ~~~
 
-Không chạy lệnh tạo listener lặp lại trên máy đã có listener do GPO quản lý. Trong production, nên triển khai PKI và binding qua quy trình cấu hình tập trung. Nếu certificate được thay thế, kiểm tra lại listener sau gia hạn; một certificate mới tồn tại trong store chưa bảo đảm WinRM đã sử dụng nó.
+Do not repeatedly run listener creation commands on machines where listeners are already managed by GPO. In production, deploy PKI and bindings through centralized configuration processes. If a certificate is replaced, re-check the listener after renewal; having a new certificate in the store does not guarantee WinRM is using it.
 
-**Không coi `ansible_winrm_server_cert_validation: ignore` là cấu hình chuẩn.** Nếu controller báo lỗi certificate, hãy kiểm tra FQDN, CA trust, chain và certificate binding. Tắt validation khiến controller không xác thực đúng danh tính máy chủ như mong muốn.
+**Do not treat `ansible_winrm_server_cert_validation: ignore` as a standard configuration.** If the controller reports a certificate error, check the FQDN, CA trust, chain, and certificate binding. Disabling validation prevents the controller from verifying the server's identity as intended.
 
-### 4.3. Firewall có giới hạn nguồn
+### 4.3. Source-restricted firewall
 
-Controller cần truy cập được TCP 5986. Ví dụ tạo rule inbound chỉ cho IP controller trong lab:
+The controller needs to reach TCP 5986. Example creating an inbound rule only for the controller IP in the lab:
 
 ~~~powershell
 New-NetFirewallRule -DisplayName "WinRM HTTPS for Ansible Controller" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 5986 -RemoteAddress 10.20.0.10
 ~~~
 
-IP trên chỉ là ví dụ. **Một rule hẹp không vô hiệu hóa các rule rộng đã tồn tại**; cần kiểm tra toàn bộ chính sách Windows Firewall, network firewall và GPO. Không công khai listener WinRM ra Internet.
+The IP above is only an example. **A narrow rule does not override existing broad rules**; inspect the entire Windows Firewall policy, network firewalls, and GPOs. Never expose the WinRM listener to the Internet.
 
-Kiểm tra cổng và listener trên host:
+Check port and listener on the host:
 
 ~~~powershell
 Get-NetTCPConnection -LocalPort 5986 -State Listen
 Get-ChildItem WSMan:\localhost\Listener
 ~~~
 
-Trên máy quản trị Windows có đường mạng đến host:
+From a Windows management workstation with network access to the host:
 
 ~~~powershell
 Test-NetConnection -ComputerName win-app-01.example.net -Port 5986
 Test-WSMan -ComputerName win-app-01.example.net -UseSSL
 ~~~
 
-`Test-NetConnection` chủ yếu xác minh TCP; `Test-WSMan` thăm dò WS-Management. Chúng chưa chứng minh user của Ansible được xác thực hay có quyền chạy module. Kiểm tra trên controller thật có ý nghĩa hơn kiểm tra từ một máy ở mạng khác.
+`Test-NetConnection` mainly verifies TCP; `Test-WSMan` probes WS-Management. Neither proves the Ansible user authenticates or has permission to run modules. Testing directly from the actual controller is more meaningful than testing from a machine on a different network.
 
-## 5. Chuẩn bị controller và thư viện kết nối
+## 5. Preparing the Controller and Connection Libraries
 
-Ví dụ dùng controller Linux/WSL đã được quản trị và cài Ansible trong Python environment phù hợp.
+Examples use a managed Linux/WSL controller with Ansible installed in an appropriate Python environment.
 
-### 5.1. Ansible và collection Windows
+### 5.1. Ansible and the Windows collection
 
 ~~~bash
 ansible --version
 ansible-galaxy collection list
 
-# Collection cung cấp các module win_ping, win_file, win_service...
+# Collection providing win_ping, win_file, win_service, etc.
 ansible-galaxy collection install ansible.windows
 ~~~
 
-`ansible-core` và `ansible.windows` được phát hành phiên bản độc lập. Trong dự án thật, nên khóa các phiên bản đã kiểm thử vào cấu hình phụ thuộc, ví dụ `requirements.yml`:
+`ansible-core` and `ansible.windows` are versioned independently. In real projects, pin tested versions in dependency configuration, such as `requirements.yml`:
 
 ~~~yaml
 ---
 collections:
   - name: ansible.windows
-    # Đặt version cụ thể đã kiểm thử trong môi trường production.
+    # Specify a concrete version tested in production.
 ~~~
 
-Khóa phiên bản giúp CI và môi trường của các thành viên dùng cùng bộ API. Đừng tự lấy bản mới nhất mà chưa đối chiếu compatibility matrix với controller và phiên bản Windows.
+Pinning versions ensures CI and team members' environments use the same APIs. Do not blindly pull the latest release without checking the compatibility matrix against your controller and Windows versions.
 
-### 5.2. Thư viện cho connection plugin
+### 5.2. Libraries for the connection plugin
 
-Với `ansible_connection: winrm`, controller cần `pywinrm` cài trong **cùng Python environment** mà Ansible thực sự chạy:
+With `ansible_connection: winrm`, the controller needs `pywinrm` installed in the **same Python environment** that Ansible actually runs in:
 
 ~~~bash
 python3 -m pip install pywinrm
 ~~~
 
-Nếu xác thực Kerberos, có thể cần cài thêm dependency Kerberos:
+For Kerberos authentication, additional Kerberos dependencies may be required:
 
 ~~~bash
 python3 -m pip install 'pywinrm[kerberos]'
 ~~~
 
-Tùy hệ điều hành, Kerberos client packages, realm, DNS và cấu hình KDC cũng cần được chuẩn bị. Không cài các Python dependency này lên Windows managed node chỉ vì controller dùng WinRM.
+Depending on the OS, Kerberos client packages, realm, DNS, and KDC configuration must also be prepared. Do not install these Python dependencies onto the Windows managed node just because the controller uses WinRM.
 
-Nếu dùng `ansible_connection: psrp` thì cần thư viện tương ứng, thường là `pypsrp`, thay vì giả định `pywinrm` đủ cho tất cả connection plugin.
+If using `ansible_connection: psrp`, you need the corresponding library—typically `pypsrp`—instead of assuming `pywinrm` covers all connection plugins.
 
-### 5.3. Kiểm tra hạ tầng trước khi đăng nhập
+### 5.3. Infrastructure checks before logging in
 
-Từ controller hoặc máy kiểm tra nằm cùng vùng mạng:
+From the controller or a test machine in the same network zone:
 
-- Hostname/FQDN phân giải đúng và khớp certificate.
-- Controller đi được cổng 5986.
-- CA ký server certificate đã được controller tin cậy.
-- Đồng hồ controller, domain controller và Windows host đồng bộ, đặc biệt khi dùng Kerberos.
-- Không có proxy, NAT hoặc quy tắc firewall làm sai tuyến kết nối.
+- Hostname/FQDN resolves accurately and matches the certificate.
+- The controller can reach port 5986.
+- The CA signing the server certificate is trusted by the controller.
+- Clocks on the controller, domain controller, and Windows host are synchronized, especially for Kerberos.
+- No proxy, NAT, or firewall rule breaks the connection path.
 
-**Mở được TCP không đồng nghĩa xác thực thành công**. Vẫn phải kiểm tra TLS và thực thi Ansible module.
+**An open TCP port does not mean authentication succeeds.** You must still verify TLS and Ansible module execution.
 
-## 6. Chọn xác thực NTLM, Kerberos và các phương thức khác
+## 6. Choosing NTLM, Kerberos, and Other Authentication Methods
 
-| Phương thức | Tình huống thường phù hợp | Cần kiểm soát |
+| Method | Typical suitable scenario | What to control |
 |---|---|---|
-| **Kerberos** | Active Directory có DNS/SPN, KDC và thời gian chuẩn | Ticket, realm, SPN, quyền endpoint, delegation khi thật sự cần |
-| **NTLM** | Local/domain account trong mạng cho phép NTLM, khi chưa có Kerberos | Chính sách NTLM, HTTPS, quyền user, không phụ thuộc double hop |
-| **CredSSP** | Nhu cầu ủy quyền credential qua máy trung gian đã được xem xét | Credential được ủy quyền tới host đích; yêu cầu tin cậy và quyền tối thiểu |
-| **Basic** | Trường hợp ngoại lệ được quản trị chặt chẽ | Không dùng qua HTTP không mã hóa, ưu tiên phương thức mạnh hơn |
-| **Certificate authentication** | Môi trường có cơ chế ánh xạ chứng chỉ client tới tài khoản Windows | Không nhầm certificate client authentication với certificate TLS server |
+| **Kerberos** | Active Directory with DNS/SPN, KDC, and synced clocks | Tickets, realm, SPN, endpoint permissions, delegation only when truly needed |
+| **NTLM** | Local/domain accounts in networks permitting NTLM, when Kerberos is unavailable | NTLM policy, HTTPS, user permissions, no reliance on double-hop |
+| **CredSSP** | Reviewed requirement to delegate credentials through an intermediate host | Credentials are delegated to the target host; requires high trust and least privilege |
+| **Basic** | Tightly governed exceptional cases | Never use over unencrypted HTTP; prefer stronger methods |
+| **Certificate authentication** | Environments mapping client certificates to Windows accounts | Do not confuse client certificate authentication with the TLS server certificate |
 
-**Khuyến nghị cho bài lab:** NTLM qua WinRM HTTPS với certificate được xác minh và tài khoản có quyền tối thiểu. Đối với môi trường domain có Kerberos đã chuẩn hóa, ưu tiên Kerberos theo chính sách tổ chức.
+**Recommendation for lab exercises:** NTLM over WinRM HTTPS with a verified certificate and a least-privilege account. For domain environments with standardized Kerberos, prefer Kerberos per organizational policy.
 
-### 6.1. NTLM qua HTTPS
+### 6.1. NTLM over HTTPS
 
-Cấu hình nhóm Windows trong Ansible:
+Windows group configuration in Ansible:
 
 ~~~yaml
 # inventory/group_vars/windows/connection.yml
@@ -291,20 +291,20 @@ ansible_winrm_scheme: https
 ansible_winrm_transport: ntlm
 ansible_winrm_server_cert_validation: validate
 
-# Dùng YAML single quotes cho tên domain\user để giữ dấu gạch ngược
+# Use YAML single quotes for domain\user to preserve the backslash
 ansible_user: 'EXAMPLE\svc_ansible'
 
-# Dữ liệu thật nằm trong nguồn bí mật được bảo vệ
+# Real data resides in a protected secret source
 ansible_password: "{{ vault_windows_password }}"
 ~~~
 
-Tài khoản `EXAMPLE\svc_ansible` và tên domain chỉ là ví dụ. Windows host phải cho phép NTLM và tài khoản đã được ủy quyền truy cập qua WinRM. Mật khẩu Windows không được đặt bản rõ trong `connection.yml`.
+The account `EXAMPLE\svc_ansible` and domain name are examples. The Windows host must allow NTLM and the account must be authorized to access WinRM. Do not store the Windows password in plaintext inside `connection.yml`.
 
-Nếu dùng local account, cách ghi username có thể là `HOSTNAME\svc_ansible` hoặc `.\svc_ansible` tùy bối cảnh và phương thức xác thực; phải thử trên môi trường thực tế và chú ý UAC remote filtering.
+When using a local account, the username format may be `HOSTNAME\svc_ansible` or `.\svc_ansible` depending on context and authentication method; test in your actual environment and watch for UAC remote filtering.
 
-### 6.2. Kerberos trong Active Directory
+### 6.2. Kerberos in Active Directory
 
-Với domain account và hạ tầng Kerberos sẵn sàng, nhóm biến kết nối có thể chuyển thành:
+With domain accounts and Kerberos infrastructure ready, the connection group variables can change to:
 
 ~~~yaml
 ---
@@ -316,26 +316,26 @@ ansible_winrm_server_cert_validation: validate
 ansible_user: "svc_ansible@EXAMPLE.NET"
 ~~~
 
-Controller cần ticket/nguồn xác thực Kerberos hợp lệ. Nếu tổ chức quản lý ticket thủ công, có thể kiểm tra:
+The controller needs a valid Kerberos ticket or authentication source. If your organization manages tickets manually, you can check:
 
 ~~~bash
 kinit svc_ansible@EXAMPLE.NET
 klist
 ~~~
 
-`kinit` lấy ticket theo Kerberos client configuration; `klist` liệt kê ticket. Điều kiện để Kerberos hoạt động gồm: DNS và FQDN đúng, Service Principal Name (SPN) phù hợp, realm/KDC truy cập được, đồng hồ đồng bộ và tài khoản được Windows cho phép. Tùy cấu hình plugin, controller có thể quản lý ticket tự động hoặc sử dụng ticket có sẵn; tránh trộn hai cơ chế thiếu kiểm soát.
+`kinit` acquires a ticket per Kerberos client configuration; `klist` lists tickets. Conditions for Kerberos to function include: accurate DNS and FQDN, appropriate Service Principal Name (SPN), reachable realm/KDC, synchronized clocks, and an account permitted by Windows. Depending on plugin configuration, the controller may manage tickets automatically or use an existing ticket; avoid mixing the two mechanisms without control.
 
-**Kerberos không tự cho phép mọi truy cập qua máy thứ hai.** Nếu task trên Windows cần đọc network share bằng danh tính người dùng, có thể xảy ra *double hop*. Cần thiết kế delegation/identity cụ thể hoặc thay đổi luồng chuyển artifact.
+**Kerberos does not automatically enable all access to a third machine.** If a task on Windows needs to read a network share using the user's identity, *double hop* can occur. Design specific delegation/identity handling or change the artifact delivery flow.
 
-### 6.3. CredSSP, Basic và các lựa chọn nhạy cảm
+### 6.3. CredSSP, Basic, and sensitive options
 
-CredSSP có thể gửi thông tin xác thực sang máy Windows đích để phục vụ một số tác vụ cần delegation. Điều đó tăng rủi ro nếu host đích bị xâm nhập. Chỉ cân nhắc CredSSP sau khi đã đánh giá giải pháp khác và thỏa điều kiện tin cậy, quyền tối thiểu, phạm vi mạng.
+CredSSP can forward credentials to the target Windows machine for certain tasks needing delegation. That increases risk if the target host is compromised. Consider CredSSP only after evaluating alternatives and meeting trust, least-privilege, and network-scope requirements.
 
-Basic authentication không phải là giải pháp mặc định, đặc biệt khi chỉ có HTTP không mã hóa. Không bật `AllowUnencrypted` hoặc tắt TLS validation để “cho qua” một lỗi 401/TLS. Phải xác định đúng lớp lỗi: thông tin xác thực, chính sách tài khoản, kênh TLS, SPN hay quyền remote management.
+Basic authentication is not a default solution, especially over unencrypted HTTP. Do not enable `AllowUnencrypted` or disable TLS validation just to "get past" a 401/TLS error. Identify the exact failing layer: credentials, account policy, TLS channel, SPN, or remote management permissions.
 
-## 7. Thực hành đầy đủ: inventory, Vault và PowerShell
+## 7. Complete Practice: Inventory, Vault, and PowerShell
 
-### 7.1. Cấu trúc project
+### 7.1. Project structure
 
 ~~~text
 windows-automation/
@@ -344,7 +344,7 @@ windows-automation/
 │   └── group_vars/
 │       └── windows/
 │           ├── connection.yml
-│           └── vault.yml       # Toàn bộ tệp được mã hóa bằng Ansible Vault
+│           └── vault.yml       # Entire file encrypted with Ansible Vault
 └── playbooks/
     └── verify-windows.yml
 ~~~
@@ -362,39 +362,39 @@ all:
         win-app-02.example.net:
 ~~~
 
-Ansible dùng tên inventory làm host kết nối nếu không đặt `ansible_host` riêng. Khi phải khai báo `ansible_host`, chọn FQDN mà chứng chỉ WinRM HTTPS xác thực; dùng IP có thể gây hostname mismatch nếu certificate chỉ có tên DNS.
+Ansible uses the inventory name as the target host if `ansible_host` is not set separately. When `ansible_host` must be declared, choose the FQDN validated by the WinRM HTTPS certificate; using an IP can cause a hostname mismatch if the certificate only contains DNS names.
 
-Tệp `connection.yml` dùng mẫu NTLM HTTPS ở mục 6.1. Tệp `vault.yml` sau khi giải mã có cấu trúc tương tự:
+`connection.yml` uses the NTLM HTTPS sample from Section 6.1. `vault.yml` when decrypted has a structure similar to:
 
 ~~~yaml
-# Chỉ là sơ đồ minh họa, KHÔNG commit plaintext
+# Illustrative schema only; DO NOT commit plaintext
 vault_windows_password: "<PLACEHOLDER_ONLY>"
 ~~~
 
-Tạo tệp Vault từ editor an toàn trên controller, nhập mật khẩu Windows thật vào vùng nội dung tệp, lưu bản **được mã hóa**:
+Create the Vault file from a secure editor on the controller, enter the real Windows password in the file body, and save the **encrypted** version:
 
 ~~~bash
 ansible-vault create inventory/group_vars/windows/vault.yml
 ~~~
 
-Lệnh này yêu cầu mật khẩu **Ansible Vault** để mã hóa `vault.yml`; nội dung YAML chứa mật khẩu **tài khoản Windows**. Đây là hai bí mật khác nhau, có vòng đời và chính sách cấp quyền khác nhau. Với hệ thống lớn, có thể dùng secret manager/Automation Controller để cấp credential khi chạy, thay vì lưu thông tin đăng nhập tài khoản Windows trong repository.
+This command asks for the **Ansible Vault** password to encrypt `vault.yml`; the YAML content holds the **Windows account** password. These are two different secrets with separate lifecycles and authorization policies. For larger systems, a secret manager/Automation Controller can inject credentials at runtime instead of storing Windows login credentials in the repository.
 
-Không bật debug in mật khẩu, không truyền credential trong đối số shell, không lưu bản rõ vào Git hoặc log CI. Ngay cả luồng nhập editor cũng cần workstation và nơi chứa temporary files an toàn.
+Do not enable debug output that prints passwords, do not pass credentials in shell arguments, and do not store plaintext in Git or CI logs. Even the editor workflow requires a secure workstation and secure temporary file storage.
 
-### 7.2. Kiểm tra inventory rồi chạy `win_ping`
+### 7.2. Check the inventory and run `win_ping`
 
 ~~~bash
-# Từ thư mục windows-automation/
+# From the windows-automation/ directory
 ansible-inventory -i inventory/hosts.yml --graph
 
-# Nhập mật khẩu Vault tại prompt để đọc tệp vault.yml
+# Enter the Vault password at the prompt to read vault.yml
 ansible -i inventory/hosts.yml \
   windows \
   -m ansible.windows.win_ping \
   --ask-vault-pass
 ~~~
 
-Khi kết nối thành công, output có dạng:
+When the connection succeeds, output looks like:
 
 ~~~text
 win-app-01.example.net | SUCCESS => {
@@ -403,40 +403,40 @@ win-app-01.example.net | SUCCESS => {
 }
 ~~~
 
-**`win_ping` không gửi gói ICMP**. Nó kiểm tra Ansible có thể thiết lập kết nối, xác thực, thực thi module Windows và nhận kết quả. Nếu máy trả lời ICMP nhưng `win_ping` lỗi, hãy kiểm tra WinRM, TLS, tài khoản, quyền và PowerShell.
+**`win_ping` does not send ICMP packets.** It verifies that Ansible can establish a connection, authenticate, execute a Windows module, and receive the result. If the machine answers ICMP but `win_ping` fails, check WinRM, TLS, account, permissions, and PowerShell.
 
-### 7.3. Playbook xác minh không thay đổi cấu hình
+### 7.3. Verification playbook that does not alter configuration
 
 ~~~yaml
 # playbooks/verify-windows.yml
 ---
-- name: Kiểm tra PowerShell và danh tính trên Windows host
+- name: Verify PowerShell and identity on Windows hosts
   hosts: windows
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra Ansible có thể chạy module Windows
+    - name: Verify Ansible can run a Windows module
       ansible.windows.win_ping:
 
-    - name: Đọc phiên bản PowerShell
+    - name: Read PowerShell version
       ansible.windows.win_shell: |
         $PSVersionTable.PSVersion.ToString()
       register: windows_ps_version
       changed_when: false
 
-    - name: Đọc identity của tiến trình
+    - name: Read process identity
       ansible.windows.win_command: whoami
       register: windows_identity
       changed_when: false
 
-    - name: Hiển thị kết quả không nhạy cảm
+    - name: Display non-sensitive results
       ansible.builtin.debug:
         msg:
           - "PowerShell: {{ windows_ps_version.stdout | trim }}"
           - "Windows identity: {{ windows_identity.stdout | trim }}"
 ~~~
 
-Chạy trên một host canary:
+Run against a single canary host:
 
 ~~~bash
 ansible-playbook -i inventory/hosts.yml \
@@ -445,15 +445,15 @@ ansible-playbook -i inventory/hosts.yml \
   --ask-vault-pass
 ~~~
 
-`changed_when: false` thể hiện hai lệnh đọc thông tin không làm thay đổi trạng thái mong muốn. `ansible.builtin.debug` hiển thị phiên bản và user, không hiển thị password. `gather_facts: false` giúp bài thử tập trung vào connection và PowerShell; playbook quản trị thật có thể bật `gather_facts: true` và dùng module Windows tương ứng.
+`changed_when: false` indicates the two read-only commands do not modify desired state. `ansible.builtin.debug` displays the version and user, not the password. `gather_facts: false` keeps this test focused on connection and PowerShell; real management playbooks can enable `gather_facts: true` and use the corresponding Windows modules.
 
-Kết nối thành công **chưa chứng minh** user có quyền cài Windows Feature hay sửa service. Phần đó phải thử bằng tác vụ có chủ đích trên host canary và quyền đã được phê duyệt.
+A successful connection **does not prove** the user has permission to install Windows Features or modify services. That must be tested via purposeful tasks on a canary host with approved permissions.
 
-## 8. Hai phương án khác: PSRP và SSH
+## 8. Two Other Options: PSRP and SSH
 
 ### 8.1. PSRP
 
-Nếu dùng `psrp`, controller cần `pypsrp` và cấu hình riêng theo plugin:
+If using `psrp`, the controller needs `pypsrp` and plugin-specific configuration:
 
 ~~~yaml
 ---
@@ -465,11 +465,11 @@ ansible_user: 'EXAMPLE\svc_ansible'
 ansible_password: "{{ vault_windows_password }}"
 ~~~
 
-`negotiate` cho phép lựa chọn phương thức phù hợp theo cấu hình môi trường. Khi sử dụng, phải kiểm tra đúng tên biến certificate validation và auth transport trong tài liệu plugin phiên bản đã chọn. Không chuyển toàn bộ các biến `ansible_winrm_*` sang `ansible_psrp_*` bằng cách chỉ đổi tiền tố, vì không phải biến nào cũng tương ứng.
+`negotiate` allows selecting an appropriate method based on environment configuration. When using it, verify the exact certificate validation and auth transport variable names in the documentation for your plugin version. Do not convert all `ansible_winrm_*` variables to `ansible_psrp_*` simply by swapping prefixes, as not every variable maps one-to-one.
 
-### 8.2. SSH đến Windows
+### 8.2. SSH to Windows
 
-Máy Windows có OpenSSH Server và default shell tương thích có thể dùng:
+Windows machines with OpenSSH Server and a compatible default shell can use:
 
 ~~~yaml
 ---
@@ -479,53 +479,53 @@ ansible_shell_type: powershell
 ansible_user: "svc_ansible"
 ~~~
 
-Cần cấu hình SSH service, host-key verification, quyền account, môi trường PowerShell và xác minh độ tương thích của bản Ansible. Đường SSH không sử dụng WinRM listener 5986, do đó nguyên tắc mở firewall và cấu hình xác thực khác với WinRM.
+You must configure the SSH service, host-key verification, account permissions, PowerShell environment, and verify Ansible version compatibility. The SSH path does not use the WinRM 5986 listener, so firewall rules and authentication setup differ from WinRM.
 
 ### 8.3. Double hop
 
-Giả sử Ansible đã đăng nhập thành công trên `win-app-01`, rồi một task cố truy cập `\\fileserver\releases` bằng credential hiện tại. Máy thứ hai có thể từ chối vì thông tin xác thực không được ủy quyền qua hop tiếp theo.
+Suppose Ansible logs into `win-app-01` successfully, and then a task tries to access `\\fileserver\releases` using the current credentials. The second machine may reject access because credentials are not delegated across the next hop.
 
-Trước khi bật CredSSP hoặc cơ chế delegation rộng, xem xét các cách khác như đưa artifact từ controller tới máy đích, dùng repository/package endpoint với danh tính ứng dụng được cấp quyền, hoặc delegation Kerberos có phạm vi giới hạn nếu tổ chức cho phép. Việc xác thực thành công ở hop thứ nhất không đảm bảo truy cập được tài nguyên ở hop thứ hai.
+Before enabling CredSSP or broad delegation, consider alternatives such as pushing the artifact from the controller to the target, using an authorized repository/package endpoint with an application identity, or scoped Kerberos delegation if permitted by policy. Authenticating successfully on the first hop does not guarantee access to resources on the second hop.
 
-## 9. Chẩn đoán lỗi theo từng lớp
+## 9. Layer-by-Layer Error Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra ưu tiên |
+| Symptom | Possible cause | Priority check |
 |---|---|---|
-| `UNREACHABLE` hoặc timeout | DNS, routing, firewall, WinRM service/listener | Kiểm tra FQDN, TCP 5986, service và listener |
-| Không thấy listener HTTPS | Chưa cấu hình cert/binding hoặc bị GPO ghi đè | Kiểm tra `WSMan:\localhost\Listener` và cấu hình tập trung |
-| TLS certificate verification failed | Sai FQDN, hết hạn, CA không tin cậy, chain thiếu | Kiểm tra SAN, thumbprint, CA store và cert listener |
-| HTTP 401 / login failed | Sai password/user/domain hoặc auth bị policy chặn | Kiểm tra tài khoản, NTLM/Kerberos policy và Vault source |
-| Kerberos SPN/realm lỗi | DNS, SPN, KDC hoặc clock skew | Kiểm tra FQDN, realm, ticket `klist`, time sync |
-| Kết nối được nhưng `Access is denied` | Quyền endpoint, UAC, ACL hoặc token không đủ | Kiểm tra quyền user và tác vụ cụ thể |
-| `couldn't resolve module/action` cho `win_ping` | Collection `ansible.windows` chưa có hoặc path sai | `ansible-galaxy collection list`, module FQCN |
-| Python báo không import được `winrm` | Dependency trên controller thiếu | `ansible --version`, Python environment, `pywinrm` |
-| PowerShell script chạy lỗi | Runtime/edition, policy, cú pháp hoặc environment | Kiểm tra `$PSVersionTable` và thông báo lỗi của task |
-| Kết nối được nhưng không đọc được network share | Double hop hoặc thiếu ACL máy thứ hai | Xác định identity thực và cách phân phối artifact |
-| CI chạy được nhưng máy developer lỗi | Khác phiên bản, CA trust, inventory, DNS, secrets | So sánh từng phần cấu hình controller |
+| `UNREACHABLE` or timeout | DNS, routing, firewall, WinRM service/listener | Check FQDN, TCP 5986, service, and listener |
+| No HTTPS listener visible | Cert/binding not configured or overwritten by GPO | Check `WSMan:\localhost\Listener` and centralized configuration |
+| TLS certificate verification failed | Wrong FQDN, expired, untrusted CA, missing chain | Check SAN, thumbprint, CA store, and listener cert |
+| HTTP 401 / login failed | Wrong password/user/domain or auth blocked by policy | Check account, NTLM/Kerberos policy, and Vault source |
+| Kerberos SPN/realm error | DNS, SPN, KDC, or clock skew | Check FQDN, realm, `klist` ticket, time sync |
+| Connects but `Access is denied` | Endpoint permission, UAC, ACL, or insufficient token | Check user permissions and the specific task |
+| `couldn't resolve module/action` for `win_ping` | `ansible.windows` collection missing or wrong path | `ansible-galaxy collection list`, module FQCN |
+| Python fails to import `winrm` | Missing dependency on controller | `ansible --version`, Python environment, `pywinrm` |
+| PowerShell script fails | Runtime/edition, policy, syntax, or environment | Check `$PSVersionTable` and task error message |
+| Connects but cannot read network share | Double hop or missing ACL on second machine | Identify actual identity and artifact distribution method |
+| CI passes but developer machine fails | Different versions, CA trust, inventory, DNS, secrets | Compare each controller configuration layer |
 
-Một quy trình chẩn đoán hiệu quả:
+An effective diagnostic workflow:
 
 ~~~mermaid
 flowchart TD
-  A["DNS và cổng đúng?"] -->|Không| N["Sửa DNS/firewall/network"]
-  A -->|Có| B["TLS được xác minh?"]
-  B -->|Không| C["Sửa cert/SAN/CA trust"]
-  B -->|Có| D["WinRM cho phép xác thực?"]
-  D -->|Không| E["Kiểm tra user, NTLM/Kerberos, Vault"]
-  D -->|Có| F["PowerShell và endpoint có đủ quyền?"]
-  F -->|Không| G["Kiểm tra policy/UAC/authorization"]
-  F -->|Có| H["ansible.windows.win_ping trả pong"]
-  H --> I["Thử task read-only trên canary"]
+  A["DNS and port reachable?"] -->|No| N["Fix DNS/firewall/network"]
+  A -->|Yes| B["TLS verified?"]
+  B -->|No| C["Fix cert/SAN/CA trust"]
+  B -->|Yes| D["WinRM accepts authentication?"]
+  D -->|No| E["Check user, NTLM/Kerberos, Vault"]
+  D -->|Yes| F["PowerShell and endpoint have enough permissions?"]
+  F -->|No| G["Check policy/UAC/authorization"]
+  F -->|Yes| H["ansible.windows.win_ping returns pong"]
+  H --> I["Test read-only tasks on canary"]
 ~~~
 
-Đi từng lớp tránh việc bật Basic, tắt TLS verification hoặc cấp Administrator khi nguyên nhân thật chỉ là tên máy sai hay thiếu `pywinrm`.
+Working layer by layer avoids enabling Basic auth, disabling TLS verification, or granting Administrator rights when the true cause is just a wrong hostname or missing `pywinrm`.
 
-### 9.1. Kiểm tra thay đổi trước khi chạy diện rộng
+### 9.1. Testing changes before running broadly
 
-Sau khi bài kiểm tra chỉ đọc thành công, playbook cấu hình thực tế có thể được kiểm tra trên host canary:
+After read-only checks pass, the actual configuration playbook can be tested on a canary host:
 
 ~~~bash
-# Tên playbook minh họa cho bước cấu hình sau này
+# Illustrative playbook name for the subsequent configuration step
 ansible-playbook -i inventory/hosts.yml \
   playbooks/configure-windows.yml \
   --check --diff \
@@ -533,47 +533,46 @@ ansible-playbook -i inventory/hosts.yml \
   --ask-vault-pass
 ~~~
 
-`configure-windows.yml` là **tệp minh họa chưa được tạo trong bài**. `--check` chỉ mô phỏng các module hỗ trợ; `--diff` có thể hiển thị dữ liệu nhạy cảm trong bản khác biệt. Vì vậy cần bảo đảm task có bí mật được bảo vệ với `no_log` và chính sách logging phù hợp. Khi đã kiểm chứng ở lab, triển khai theo `--limit` hoặc `serial` để kiểm soát phạm vi nhiều máy.
+`configure-windows.yml` is an **illustrative file not yet created in this lesson**. `--check` only simulates modules that support it; `--diff` may display sensitive data in diff output. Therefore ensure tasks handling secrets are protected with `no_log` and proper logging policies. Once verified in the lab, deploy using `--limit` or `serial` to control multi-host scope.
 
-## 10. Checklist triển khai trên nhiều máy
+## 10. Multi-Host Rollout Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass criteria |
 |---|---|
-| Inventory | Nhóm Windows và tên host/FQDN chính xác |
-| Runtime | Windows PowerShell tương thích với `ansible-core`/collection |
-| WinRM | Service, HTTPS listener và certificate binding đúng |
-| Network | Chỉ controller/bastion được phép tới cổng cần thiết |
-| TLS | Server cert còn hiệu lực, SAN khớp tên, CA được tin cậy |
-| Authentication | NTLM/Kerberos được chính sách cho phép; user và password/ticket hợp lệ |
-| Authorization | Account có đủ quyền task, tránh cấp Administrator rộng |
-| Controller | `ansible.windows` và `pywinrm`/`pypsrp` đúng environment |
-| Secrets | Password Windows không xuất hiện bản rõ trong Git/log |
-| Thử nghiệm | `win_ping` và task PowerShell read-only thành công trên canary |
-| Rollout | Có bước review, giám sát và giới hạn host theo đợt |
+| Inventory | Windows group and hostnames/FQDNs are accurate |
+| Runtime | Windows PowerShell compatible with `ansible-core`/collection |
+| WinRM | Service, HTTPS listener, and certificate binding are correct |
+| Network | Only controller/bastion permitted to required ports |
+| TLS | Server cert is valid, SAN matches name, CA is trusted |
+| Authentication | NTLM/Kerberos allowed by policy; user and password/ticket valid |
+| Authorization | Account has sufficient task permissions; avoid broad Administrator grants |
+| Controller | `ansible.windows` and `pywinrm`/`pypsrp` in the right environment |
+| Secrets | Windows passwords do not appear in plaintext in Git/logs |
+| Testing | `win_ping` and read-only PowerShell tasks pass on canary |
+| Rollout | Review, monitoring, and batched host limits are in place |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bối cảnh:** Đội DevOps cần quản trị hai Windows Server `win-app-01.example.net` và `win-app-02.example.net` trong domain `EXAMPLE.NET`. Ansible controller chạy Linux; chính sách mạng yêu cầu WinRM HTTPS với certificate do CA nội bộ cấp.
+**Scenario:** A DevOps team needs to manage two Windows Servers `win-app-01.example.net` and `win-app-02.example.net` in the `EXAMPLE.NET` domain. The Ansible controller runs Linux; network policy requires WinRM HTTPS with certificates issued by an internal CA.
 
-### Yêu cầu thực hiện
+### Tasks to complete
 
-1. Kiểm tra PowerShell edition/version, WinRM service, listener và tình trạng certificate trên host lab bằng lệnh PowerShell chỉ đọc.
-2. Lập danh sách FQDN của hai máy và giải thích vì sao dùng IP không có trong SAN có thể khiến xác minh TLS thất bại.
-3. Xác định phạm vi firewall chỉ cho controller tới 5986; so sánh kết quả `Test-NetConnection` và `win_ping`.
-4. Viết inventory với nhóm `windows`, cấu hình `winrm` qua HTTPS và xác minh certificate.
-5. Tách tài khoản NTLM khỏi mật khẩu được bảo vệ bằng Ansible Vault; không commit plaintext.
-6. Cài collection `ansible.windows` và `pywinrm` lên controller, rồi chạy `ansible.windows.win_ping` trên **một** host.
-7. Dùng `win_shell` xem phiên bản PowerShell, `win_command` xem `whoami`, đánh dấu task chỉ đọc với `changed_when: false`.
-8. Nếu chuyển sang Kerberos, nêu điều kiện DNS, SPN, KDC, time sync và nguồn ticket phải thay đổi.
-9. Giả lập lỗi xác minh certificate và mô tả cách chẩn đoán; không dùng `ignore` để che giấu lỗi.
-10. Nếu cần đọc file từ `\\fileserver\releases`, giải thích double hop và đề xuất một hướng triển khai artifact an toàn hơn.
-11. Nêu những điều phải kiểm tra bổ sung trước khi chạy playbook cài service trên cả hai máy.
+1. Inspect PowerShell edition/version, WinRM service, listeners, and certificate status on the lab host using read-only PowerShell commands.
+2. List the FQDNs of both machines and explain why using an IP absent from the SAN can cause TLS verification to fail.
+3. Define firewall scope allowing only the controller to reach 5986; compare `Test-NetConnection` output with `win_ping`.
+4. Write an inventory with a `windows` group, configuring `winrm` over HTTPS and certificate validation.
+5. Separate the NTLM account from the password protected by Ansible Vault; do not commit plaintext.
+6. Install the `ansible.windows` collection and `pywinrm` on the controller, then run `ansible.windows.win_ping` against **one** host.
+7. Use `win_shell` to inspect PowerShell version and `win_command` to inspect `whoami`, marking read-only tasks with `changed_when: false`.
+8. If switching to Kerberos, state what DNS, SPN, KDC, time sync, and ticket source conditions must change.
+9. Simulate a certificate verification failure and describe how to diagnose it; do not use `ignore` to hide the error.
+10. If files must be read from `\\fileserver\releases`, explain double hop and propose a safer artifact deployment approach.
+11. State what additional checks are needed before running a service-installation playbook across both machines.
 
-**Tiêu chí tự đánh giá:** Bạn phân biệt được kết nối, xác thực và phân quyền; cấu hình WinRM HTTPS với TLS được xác minh; bảo vệ password; chạy được `win_ping` và PowerShell read-only; xác định được điểm cần chẩn đoán khi có lỗi và biết cách thử trên canary trước khi mở rộng.
+**Self-assessment criteria:** You can distinguish connectivity, authentication, and authorization; configure WinRM HTTPS with verified TLS; protect passwords; run `win_ping` and read-only PowerShell; identify the right diagnostic point on failure; and test on a canary before expanding.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Quản lý Windows bằng Ansible bắt đầu từ **PowerShell tương thích, kênh WinRM/PSRP hoặc SSH phù hợp, chứng chỉ TLS hợp lệ, xác thực đúng và quyền theo nhiệm vụ**. FQCN `ansible.windows.win_ping` cho phép kiểm chứng thực tế rằng controller đã chạy được module trên Windows; nó không đơn thuần là ICMP ping và cũng không chứng minh tài khoản có quyền quản trị mọi tài nguyên.
+Managing Windows with Ansible starts with **compatible PowerShell, an appropriate WinRM/PSRP or SSH channel, valid TLS certificates, proper authentication, and task-scoped permissions**. The FQCN `ansible.windows.win_ping` verifies in practice that the controller can run a module on Windows; it is not simply an ICMP ping and does not prove the account has administrative rights over all resources.
 
-Khi tích hợp inventory, biến Jinja2, Ansible Vault, roles, collections và kiểm tra `--check --diff` đúng phạm vi, nhóm DevOps có thể triển khai cùng một quy trình quản trị trên nhiều Windows host nhất quán. Hãy giữ bí mật ở nguồn quản lý được kiểm soát, ưu tiên sửa đúng lỗi DNS/TLS/authentication và xác minh ở canary trước khi chạy diện rộng.
-
+When integrating inventories, Jinja2 variables, Ansible Vault, roles, collections, and properly scoped `--check --diff` verification, a DevOps team can apply the same management workflow consistently across many Windows hosts. Keep secrets in controlled sources, fix DNS/TLS/authentication issues directly, and verify on a canary before broad execution.

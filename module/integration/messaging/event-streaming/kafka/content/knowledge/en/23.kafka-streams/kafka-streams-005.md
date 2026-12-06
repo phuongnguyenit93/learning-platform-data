@@ -1,18 +1,18 @@
-# filter, map, mapValues, flatMap và selectKey
+# filter, map, mapValues, flatMap, and selectKey
 
-Kafka Streams DSL cung cấp các toán tử để lọc record, biến đổi key/value và mở rộng một record thành nhiều record. Năm toán tử **filter**, **map**, **mapValues**, **flatMap** và **selectKey** thường xuất hiện trong hầu hết topology xử lý dữ liệu.
+The Kafka Streams DSL provides operators to filter records, transform keys/values, and expand one record into multiple records. The five operators **filter**, **map**, **mapValues**, **flatMap**, and **selectKey** appear in almost every data processing topology.
 
-Điểm cần hiểu rõ là mỗi toán tử tác động lên phần nào của record. filter quyết định giữ hay loại record; map có thể thay cả key và value; mapValues chỉ thay value; flatMap có thể tạo không, một hoặc nhiều record; selectKey chỉ tính lại key. Sự khác biệt này ảnh hưởng đến partitioning, ordering, SerDes và cách Kafka Streams tối ưu topology.
+The key to understanding them is knowing which part of the record each operator affects. filter decides whether to keep or drop a record; map can change both key and value; mapValues changes only the value; flatMap can produce zero, one, or many records; selectKey recomputes only the key. These differences impact partitioning, ordering, SerDes, and how Kafka Streams optimizes the topology.
 
-## 1. Record trong Kafka Streams
+## 1. Records in Kafka Streams
 
-Một record trong KStream có thể được nhìn như cặp:
+A record in a KStream can be viewed as a pair:
 
 \[
 (key,\ value)
 \]
 
-Ví dụ topic orders.raw chứa:
+For example, the orders.raw topic contains:
 
 | Key | Value |
 |---|---|
@@ -20,7 +20,7 @@ Ví dụ topic orders.raw chứa:
 | order-102 | 102\|customer-8\|NEW\|180000 |
 | order-103 | 103\|customer-7\|PAID\|320000 |
 
-KStream biểu diễn một luồng record bất biến theo thời gian. Mỗi toán tử DSL tạo một KStream mới về mặt logic; record đầu vào không bị sửa tại chỗ.
+KStream represents an immutable stream of records over time. Each DSL operator logically produces a new KStream; input records are not mutated in place.
 
 ~~~mermaid
 flowchart LR
@@ -32,9 +32,9 @@ flowchart LR
     F --> G["orders.customer-events"]
 ~~~
 
-Các toán tử trong bài là những phép biến đổi stateless: chúng không cần lưu state qua nhiều record. Chúng thường chạy trong processor task của Kafka Streams và có thể được kết hợp thành một topology.
+The operators in this lesson are stateless transformations: they do not need to retain state across multiple records. They normally execute inside Kafka Streams processor tasks and can be composed into a topology.
 
-Các ví dụ dùng Java 17 và một số domain record minh họa:
+The examples use Java 17 and several illustrative domain records:
 
 ~~~java
 import java.util.List;
@@ -53,24 +53,24 @@ record OrderView(String orderId, String status, long totalAmount) {}
 record OrderLine(String orderId, String productId, int quantity) {}
 ~~~
 
-Các SerDe cho domain record cần được cung cấp theo schema/serializer của ứng dụng; ví dụ có thể dùng JSON, Avro hoặc Protobuf.
+SerDes for domain records must be supplied according to the application's schema/serializers; for example, JSON, Avro, or Protobuf.
 
-Tóm tắt callback và kiểu đầu ra của các operator:
+Summary of callbacks and output characteristics for these operators:
 
-| Operator | Callback nhận | Callback trả về | Key đầu ra |
+| Operator | Callback Receives | Callback Returns | Output Key |
 |---|---|---|---|
-| filter | key, value | boolean | Giữ key cũ |
-| map | key, value | một KeyValue | Có thể đổi |
-| mapValues | value hoặc key + value | value mới | Giữ key cũ |
-| flatMap | key, value | Iterable<KeyValue> | Có thể đổi |
-| flatMapValues | value hoặc key + value | Iterable<value> | Giữ key cũ |
-| selectKey | key, value | key mới | Thay key, giữ value |
+| filter | key, value | boolean | Keeps old key |
+| map | key, value | one KeyValue | May change |
+| mapValues | value or key + value | new value | Keeps old key |
+| flatMap | key, value | Iterable<KeyValue> | May change |
+| flatMapValues | value or key + value | Iterable<value> | Keeps old key |
+| selectKey | key, value | new key | Changes key, keeps value |
 
-Các callback tương ứng trong API là Predicate, KeyValueMapper, ValueMapper và ValueMapperWithKey. Kiểu generic thực tế cho phép đổi K/V đầu vào sang KR/VR đầu ra.
+The corresponding API callbacks are Predicate, KeyValueMapper, ValueMapper, and ValueMapperWithKey. Generic types allow transforming input K/V into output KR/VR.
 
-## 2. filter: chỉ giữ record thỏa điều kiện
+## 2. filter: Keep Only Records Matching a Condition
 
-filter nhận một predicate gồm key và value. Nếu predicate trả về true, record được chuyển tiếp; nếu trả về false, record bị loại khỏi nhánh stream đó.
+filter takes a predicate over key and value. If the predicate returns true, the record is forwarded; if false, the record is dropped from that stream branch.
 
 ~~~java
 KStream<String, OrderEvent> paidOrders =
@@ -79,11 +79,11 @@ KStream<String, OrderEvent> paidOrders =
     );
 ~~~
 
-Trong ví dụ, chỉ đơn hàng có trạng thái PAID được chuyển tiếp. Key và value của record được giữ nguyên.
+In this example, only orders with status PAID are forwarded. Both the key and value of the record are preserved.
 
 ### filterNot
 
-filterNot là phép ngược của filter: giữ record khi predicate trả về false.
+filterNot is the inverse of filter: it keeps records when the predicate returns false.
 
 ~~~java
 KStream<String, OrderEvent> nonPaidOrders =
@@ -92,18 +92,18 @@ KStream<String, OrderEvent> nonPaidOrders =
     );
 ~~~
 
-### Khi nào dùng filter?
+### When to Use filter?
 
-- Loại event không thuộc phạm vi xử lý.
-- Chỉ giữ đơn hàng đã thanh toán.
-- Bỏ record không đạt điều kiện chất lượng dữ liệu.
-- Chọn một nhóm event trước khi đưa sang nhánh xử lý khác.
+- Drop events outside the processing scope.
+- Keep only paid orders.
+- Discard records failing data quality checks.
+- Select a subset of events before routing to another processing branch.
 
-filter không thay đổi key, value, partition hay thứ tự tương đối của những record được giữ trong cùng một partition. Nó cũng không tự ghi record bị loại sang topic khác. Nếu cần lưu record không hợp lệ, hãy tạo nhánh riêng hoặc dùng cơ chế xử lý lỗi phù hợp.
+filter does not change keys, values, partitions, or the relative order of kept records within the same partition. Nor does it automatically write dropped records to another topic. If you need to save invalid records, create a separate branch or use an appropriate error-handling mechanism.
 
-### Cẩn thận với value null
+### Watch Out for Null Values
 
-Kafka record có thể có key nhưng value null, ví dụ tombstone. Predicate có thể nhận value null; vì vậy cần kiểm tra null trước khi truy cập field:
+A Kafka record can have a key and a null value, such as a tombstone. Predicates can receive null values, so check for null before accessing fields:
 
 ~~~java
 KStream<String, OrderEvent> validOrders =
@@ -114,11 +114,11 @@ KStream<String, OrderEvent> validOrders =
     );
 ~~~
 
-Nếu nghiệp vụ cần xử lý tombstone, không lọc bỏ chúng một cách vô thức. Hãy xác định tombstone có nghĩa xóa key khỏi state hay chỉ cần bỏ qua trong nhánh event hiện tại.
+If business logic needs to process tombstones, do not filter them out thoughtlessly. Determine whether a tombstone means deleting a key from state or should simply be ignored in the current event branch.
 
-## 3. map: biến đổi cả key và value
+## 3. map: Transform Both Key and Value
 
-map nhận key và value hiện tại rồi trả về một KeyValue mới. Nó cho phép thay cả key lẫn value, đồng thời có thể đổi kiểu dữ liệu.
+map takes the current key and value and returns a new KeyValue. It lets you change both key and value, as well as their data types.
 
 ~~~java
 KStream<String, OrderSummary> summaries =
@@ -132,16 +132,16 @@ KStream<String, OrderSummary> summaries =
     ));
 ~~~
 
-Ở đây:
+Here:
 
-- Key cũ có thể là một định danh khác.
-- Key mới là event.orderId().
-- Value mới là OrderSummary.
-- Kiểu value đã đổi từ OrderEvent sang OrderSummary.
+- The old key may be a different identifier.
+- The new key is event.orderId().
+- The new value is OrderSummary.
+- The value type changed from OrderEvent to OrderSummary.
 
-map hữu ích khi cần chuẩn hóa key, đổi schema dữ liệu, kết hợp field hoặc chuyển record sang một kiểu biểu diễn mới.
+map is useful for normalizing keys, changing data schemas, combining fields, or projecting records into a new representation.
 
-### Ví dụ thay đổi key và value
+### Example Changing Both Key and Value
 
 ~~~java
 KStream<String, String> normalized =
@@ -156,17 +156,17 @@ KStream<String, String> normalized =
     });
 ~~~
 
-Ví dụ input có key source-row-9 và value 101|customer-7|paid|250000, output có key 101 và value customer-7|PAID.
+For an input with key source-row-9 and value 101|customer-7|paid|250000, the output has key 101 and value customer-7|PAID.
 
-### map có thể làm thay đổi partitioning
+### map Can Affect Partitioning
 
-Key mới có thể khác key cũ. Nếu record sau đó đi vào thao tác phụ thuộc key như groupByKey, join hoặc aggregation, Kafka Streams có thể cần repartition để đưa các record cùng key về đúng partition.
+The new key may differ from the old key. If the record subsequently enters key-dependent operations such as groupByKey, join, or aggregation, Kafka Streams may need to repartition to bring records with the same key to the right partition.
 
-Không nên dùng map chỉ để thay value khi key phải được giữ nguyên. Trong trường hợp đó mapValues thể hiện ý định rõ hơn và cho phép Kafka Streams giữ nguyên partitioning metadata.
+Do not use map merely to change values when the key must stay intact. In that case, mapValues expresses intent more clearly and allows Kafka Streams to preserve partitioning metadata.
 
-## 4. mapValues: chỉ biến đổi value
+## 4. mapValues: Transform Only the Value
 
-mapValues thay value và giữ nguyên key. Đây là lựa chọn phù hợp khi nghiệp vụ chỉ cần tính toán hoặc chuyển đổi payload.
+mapValues changes the value while preserving the key. This is the right choice when business logic only needs to compute or convert the payload.
 
 ~~~java
 KStream<String, OrderView> views =
@@ -179,11 +179,11 @@ KStream<String, OrderView> views =
     );
 ~~~
 
-Key vẫn là order-101; chỉ value được chuyển từ OrderEvent sang OrderView.
+The key remains order-101; only the value is converted from OrderEvent to OrderView.
 
-### mapValues có truy cập được key không?
+### Can mapValues Access the Key?
 
-Có overload nhận cả key và value qua ValueMapperWithKey:
+There is an overload accepting both key and value via ValueMapperWithKey:
 
 ~~~java
 KStream<String, String> descriptions =
@@ -192,32 +192,32 @@ KStream<String, String> descriptions =
     );
 ~~~
 
-Overload này vẫn giữ nguyên key. Nó chỉ cho mapper đọc key để tính value mới.
+This overload still preserves the key. It simply gives the mapper read access to the key when computing the new value.
 
-### Vì sao mapValues thường hiệu quả hơn map?
+### Why Is mapValues Usually More Efficient Than map?
 
-Kafka Streams biết mapValues không thay đổi key, nên có thể giữ thông tin partitioning và tránh một lần repartition không cần thiết ở các thao tác key-based tiếp theo. Đây là lý do nên ưu tiên mapValues khi không có nhu cầu đổi key.
+Kafka Streams knows mapValues does not alter the key, so it can retain partitioning metadata and avoid an unnecessary repartition before subsequent key-based operations. That is why you should prefer mapValues whenever there is no need to change the key.
 
-Điều này chỉ có nghĩa mapValues không tự tạo thêm yêu cầu repartition. Nếu upstream đã dùng map, flatMap hoặc selectKey để đổi key, mapValues không xóa yêu cầu repartition mà toán tử trước đó đã tạo ra.
+Note that this only means mapValues does not introduce a new repartition requirement itself. If an upstream map, flatMap, or selectKey already changed the key, mapValues does not clear the repartition requirement flagged by the earlier operator.
 
-| Tiêu chí | map | mapValues |
+| Criterion | map | mapValues |
 |---|---|---|
-| Đọc key đầu vào | Có | Có ở overload ValueMapperWithKey |
-| Thay key | Có | Không |
-| Thay value | Có | Có |
-| Đổi kiểu value | Có | Có |
-| Bảo toàn key/partitioning metadata | Không bảo đảm | Có |
-| Dùng khi | Cần tính lại key và/hoặc value | Chỉ cần tính lại value |
+| Reads input key | Yes | Yes with ValueMapperWithKey overload |
+| Changes key | Yes | No |
+| Changes value | Yes | Yes |
+| Changes value type | Yes | Yes |
+| Preserves key/partitioning metadata | Not guaranteed | Yes |
+| Use when | Recomputing key and/or value | Only recomputing value |
 
-## 5. flatMap: một record tạo ra nhiều record
+## 5. flatMap: One Record Produces Multiple Records
 
-flatMap nhận một record và trả về một Iterable<KeyValue<KR, VR>>. Từ một record đầu vào, mapper có thể tạo:
+flatMap takes a record and returns an Iterable<KeyValue<KR, VR>>. From one input record, the mapper can emit:
 
-- Không record nào: loại record khỏi nhánh.
-- Một record: tương tự map.
-- Nhiều record: fan-out một event thành nhiều event.
+- Zero records: drops the record from the branch.
+- One record: similar to map.
+- Multiple records: fans out one event into several events.
 
-Ví dụ một đơn hàng có nhiều sản phẩm; tạo một record cho mỗi sản phẩm:
+Example where an order contains multiple products; emit one record per product:
 
 ~~~java
 KStream<String, OrderLine> orderLines =
@@ -239,26 +239,26 @@ KStream<String, OrderLine> orderLines =
     });
 ~~~
 
-Một order có ba item sẽ tạo ba record OrderLine. Nếu danh sách item rỗng, mapper trả về danh sách rỗng và không có record nào được phát ra.
+An order with three items emits three OrderLine records. If the item list is empty, the mapper returns an empty list and no records are emitted.
 
-### flatMap khác map như thế nào?
+### How Does flatMap Differ from map?
 
 | Input | map | flatMap |
 |---|---|---|
-| Một record | Một KeyValue output | Iterable có thể chứa 0, 1 hoặc nhiều KeyValue |
-| Đổi key | Có | Có |
-| Fan-out | Không trực tiếp | Có |
-| Loại record bằng output rỗng | Không | Có |
+| One record | One output KeyValue | Iterable containing 0, 1, or more KeyValues |
+| Changes key | Yes | Yes |
+| Fan-out | Not directly | Yes |
+| Drops record via empty output | No | Yes |
 
-flatMap phù hợp khi tách một event tổng hợp thành nhiều event nhỏ, bung danh sách, tách nội dung hoặc phát nhiều loại record từ một input.
+flatMap is suitable for splitting a composite event into smaller events, expanding lists, breaking apart payloads, or emitting multiple event types from one input.
 
-### Thứ tự khi fan-out
+### Ordering During Fan-Out
 
-Các output do một lần gọi mapper tạo ra được chuyển tiếp theo thứ tự iterable trả về trong cùng processor invocation. Tuy nhiên, khi có nhiều task/partition hoặc xử lý song song downstream, không có thứ tự toàn cục giữa các partition. Nếu thứ tự của cùng entity quan trọng, giữ key ổn định và thiết kế partitioning phù hợp.
+Outputs produced by a single mapper invocation are forwarded in the order returned by the iterable within the same processor invocation. However, across multiple tasks/partitions or parallel downstream processing, there is no global ordering across partitions. If ordering for the same entity matters, keep keys stable and design partitioning accordingly.
 
-## 6. flatMapValues: mở rộng value nhưng giữ key
+## 6. flatMapValues: Expand Values While Keeping the Key
 
-Nếu cần tạo nhiều value từ một record nhưng tất cả output vẫn dùng cùng key, flatMapValues đơn giản hơn flatMap.
+If you need to produce multiple values from one record while keeping the same key on every output, flatMapValues is simpler than flatMap.
 
 ~~~java
 KStream<String, String> productIds =
@@ -271,18 +271,18 @@ KStream<String, String> productIds =
     );
 ~~~
 
-Một order có ba sản phẩm tạo ba record, cả ba đều giữ key của order ban đầu.
+An order with three products generates three records, all retaining the original order key.
 
-| Toán tử | Có đổi key? | Có thể tạo nhiều record? |
+| Operator | Changes Key? | Can Emit Multiple Records? |
 |---|---:|---:|
-| flatMap | Có | Có |
-| flatMapValues | Không | Có |
+| flatMap | Yes | Yes |
+| flatMapValues | No | Yes |
 
-flatMapValues là lựa chọn phù hợp khi key đã đúng và chỉ cần bung danh sách value. Vì key được giữ nguyên, Kafka Streams cũng giữ được thông tin partitioning theo key đầu vào.
+flatMapValues is the right choice when the key is already correct and you only need to unpack a list of values. Because the key is preserved, Kafka Streams also preserves partitioning metadata for the input key.
 
-## 7. selectKey: tính lại key, giữ nguyên value
+## 7. selectKey: Recompute Key, Keep Value
 
-selectKey nhận key/value hiện tại và trả về key mới. Value được giữ nguyên:
+selectKey receives the current key/value and returns a new key. The value stays unchanged:
 
 ~~~java
 KStream<String, OrderEvent> ordersByCustomer =
@@ -291,20 +291,20 @@ KStream<String, OrderEvent> ordersByCustomer =
     );
 ~~~
 
-Ví dụ record ban đầu có key order-101; sau selectKey, key trở thành customer-7, còn value vẫn là OrderEvent.
+For example, a record initially has key order-101; after selectKey, the key becomes customer-7 while the value remains OrderEvent.
 
-Các trường hợp thường dùng:
+Common use cases:
 
-- Đổi từ order ID sang customer ID để xử lý theo khách hàng.
-- Đổi key sang account ID trước khi aggregate số dư.
-- Chuẩn hóa key từ field trong payload.
-- Đưa record về cùng key logic trước khi join/group.
+- Switching from order ID to customer ID to process by customer.
+- Changing the key to account ID before aggregating balances.
+- Standardizing keys from a field inside the payload.
+- Aligning records to the same logical key before joining/grouping.
 
-### selectKey không tự repartition ngay
+### selectKey Does Not Immediately Repartition
 
-selectKey cập nhật key của record trong topology, nhưng không ngay lập tức ghi lại toàn bộ stream vào topic repartition. Nếu tiếp theo là thao tác phụ thuộc key như groupByKey, Kafka Streams có thể tự chèn repartition node/topic nội bộ khi cần. Nếu muốn chủ động điểm phân phối lại, có thể gọi repartition():
+selectKey updates the record's key inside the topology, but does not immediately write the entire stream to a repartition topic. If a key-dependent operation such as groupByKey follows, Kafka Streams can automatically insert an internal repartition node/topic when needed. If you want to explicitly control the redistribution point, you can call repartition():
 
-map và flatMap cũng có thể làm thay đổi key; nếu topology tiếp tục group/join/aggregate theo key mới, hãy kiểm tra topology description để xác nhận có repartition node tại đúng vị trí.
+map and flatMap can also change keys; if the topology proceeds to group/join/aggregate by the new key, inspect the topology description to verify a repartition node appears in the right place.
 
 ~~~java
 KStream<String, OrderEvent> byCustomer =
@@ -317,19 +317,19 @@ KStream<String, OrderEvent> byCustomer =
         );
 ~~~
 
-Repartition tạo luồng trung gian được phân phối lại theo key mới. Việc này có chi phí serialize, ghi/đọc topic nội bộ và network. Chỉ dùng khi cần bảo đảm record được phân vùng theo key mới trước thao tác downstream hoặc khi muốn chủ động topology.
+Repartitioning creates an intermediate stream redistributed by the new key. This incurs serialization, internal topic write/read, and network costs. Use it only when downstream semantics require partitioning by the new key or when you want explicit topology control.
 
-Nếu chỉ gọi to() để ghi ra topic khác, sink producer sẽ dùng key mới và partitioner của topic đích để chọn partition theo cấu hình. Điều đó không đồng nghĩa các bước xử lý trước to() đã được repartition theo key mới.
+If you only call to() to write to another topic, the sink producer uses the new key and the target topic's partitioner to pick partitions as configured. That does not mean steps prior to to() were repartitioned by the new key.
 
-## 8. Kết hợp các toán tử trong một topology
+## 8. Combining Operators in a Topology
 
-Giả sử topic orders.raw có value theo định dạng:
+Suppose the orders.raw topic has values in the format:
 
 ~~~text
 orderId|customerId|status|amount
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 key=source-1 value=101|customer-7|PAID|250000
@@ -337,14 +337,14 @@ key=source-2 value=102|customer-8|NEW|180000
 key=source-3 value=103|customer-7|PAID|320000
 ~~~
 
-Topology dưới đây thực hiện:
+The topology below performs:
 
-1. filter: chỉ giữ đơn hàng PAID hợp lệ.
-2. map: đổi key từ source key sang order ID và rút gọn value.
-3. mapValues: chuẩn hóa payload mà không đổi order ID.
-4. flatMap: phát hai event từ một order.
-5. selectKey: đổi key sang customer ID.
-6. to: ghi các event vào topic đầu ra.
+1. filter: keep only valid PAID orders.
+2. map: change key from source key to order ID and trim the value.
+3. mapValues: normalize payload without changing order ID.
+4. flatMap: emit two events per order.
+5. selectKey: change key to customer ID.
+6. to: write events to the output topic.
 
 ~~~java
 import java.util.List;
@@ -426,31 +426,31 @@ public class OrderTopology {
 }
 ~~~
 
-Với input order 101 và 103, topology tạo các event có key customer-7. Order 102 bị filter vì trạng thái NEW. mapValues chỉ chuẩn hóa status thành chữ hoa và giữ nguyên customer ID. Value đầu ra có hai loại event: ORDER_PAID và AMOUNT_PAID.
+With inputs for order 101 and 103, the topology emits events keyed by customer-7. Order 102 is filtered out because its status is NEW. mapValues only uppercases the status while preserving the customer ID. The output values contain two event types: ORDER_PAID and AMOUNT_PAID.
 
-Ví dụ dùng String để tập trung vào semantics của DSL. Trong ứng dụng thực tế, nên dùng schema/POJO và SerDe tương ứng thay vì ghép chuỗi; kiểm tra dữ liệu đầu vào trước khi parse và định nghĩa cách xử lý record lỗi.
+This example uses String to focus on DSL semantics. In real applications, use schemas/POJOs and corresponding SerDes instead of string concatenation; validate inputs before parsing and define how malformed records are handled.
 
-## 9. SerDes khi thay đổi kiểu dữ liệu
+## 9. SerDes When Changing Data Types
 
-SerDe (Serializer/Deserializer) quy định cách chuyển key/value giữa object Java và byte array Kafka. Source stream khai báo SerDes đầu vào; sink hoặc stateful operator có thể cần SerDes cho kiểu dữ liệu mới.
+SerDes (Serializer/Deserializer) govern how keys/values convert between Java objects and Kafka byte arrays. Source streams declare input SerDes; sinks or stateful operators may require SerDes for the new types.
 
-| Toán tử | Ảnh hưởng kiểu dữ liệu | Điều cần kiểm tra |
+| Operator | Effect on Data Types | What to Check |
 |---|---|---|
-| filter | Không đổi key/value type | SerDes giữ nguyên |
-| map | Có thể đổi key và value type | SerDes cho key/value mới ở sink hoặc repartition |
-| mapValues | Có thể đổi value type | SerDe value mới ở sink/state store |
-| flatMap | Có thể đổi key/value type | SerDes cho output mới |
-| selectKey | Có thể đổi key type | Key SerDe mới khi repartition hoặc ghi topic |
+| filter | Does not change key/value types | SerDes stay the same |
+| map | May change key and value types | SerDes for new key/value at sink or repartition |
+| mapValues | May change value type | New value SerDe at sink/state store |
+| flatMap | May change key/value types | SerDes for new output |
+| selectKey | May change key type | New key SerDe when repartitioning or writing to topic |
 
-Ví dụ khi key được đổi từ String sang Long, các bước downstream cần dùng Long SerDe. Nếu cấu hình Produced.with(Serdes.String(), ...) trong khi key thực tế là Long, serialization sẽ thất bại.
+For example, when a key changes from String to Long, downstream steps need a Long SerDe. If Produced.with(Serdes.String(), ...) is configured while the actual key is Long, serialization fails.
 
-Kafka Streams có thể cần serialize dữ liệu khi ghi repartition topic hoặc state store. Vì vậy, lỗi SerDe có thể xuất hiện ở giữa topology chứ không chỉ tại source/sink.
+Kafka Streams may need to serialize data when writing to repartition topics or state stores. Thus, SerDe errors can occur mid-topology, not just at sources/sinks.
 
-## 10. Key, partition và ordering sau selectKey/map
+## 10. Keys, Partitions, and Ordering After selectKey/map
 
-Kafka bảo đảm thứ tự trong một partition. Các record cùng key thường được partitioner mặc định đưa về cùng partition của một topic. Tuy nhiên, sau khi đổi key trong topology, record vẫn đang được xử lý theo partition nguồn cho đến khi có bước repartition hoặc sink.
+Kafka guarantees order within a single partition. Records with the same key are usually routed by the default partitioner to the same partition of a topic. However, after changing a key inside a topology, records continue processing in their source partitions until a repartition or sink step occurs.
 
-Ví dụ:
+Example:
 
 ~~~text
 Source topic:
@@ -458,56 +458,56 @@ partition 0: order-101 -> customer-7
 partition 1: order-103 -> customer-7
 ~~~
 
-Sau selectKey(customerId), hai record đều có key customer-7 nhưng có thể vẫn đang chạy trên hai task/partition nguồn khác nhau. Nếu tiếp tục aggregate theo customer, Kafka Streams cần repartition để đưa các record cùng customer về cùng partition của repartition topic.
+After selectKey(customerId), both records have key customer-7, yet they may still be running on two separate source tasks/partitions. If you subsequently aggregate by customer, Kafka Streams must repartition to move records for the same customer onto the same partition of a repartition topic.
 
-Không giả định selectKey tự bảo đảm thứ tự toàn cục của customer. Nếu cần thứ tự theo entity, hãy:
+Do not assume selectKey automatically guarantees global ordering per customer. If ordering by entity is needed:
 
-- Dùng cùng một key ổn định cho mọi event của entity.
-- Repartition trước thao tác stateful theo key mới.
-- Không xử lý bất đồng bộ bên ngoài làm đảo thứ tự hoàn tất.
-- Kiểm tra ảnh hưởng khi thay đổi số partition hoặc partitioner.
+- Use the same stable key for every event of that entity.
+- Repartition before stateful operations on the new key.
+- Avoid external asynchronous processing that reorders completion.
+- Assess impacts when changing partition counts or partitioners.
 
-## 11. Null và tombstone qua các toán tử
+## 11. Nulls and Tombstones Across Operators
 
-Trong Kafka, record có value null thường được dùng làm tombstone. KStream có thể nhận record như vậy; mapper cần có chủ đích khi xử lý.
+In Kafka, records with a null value are commonly used as tombstones. A KStream can receive such records; mappers must handle them deliberately.
 
-| Toán tử | Lưu ý với value null |
+| Operator | Note on Null Values |
 |---|---|
-| filter | Predicate có thể nhận null; kiểm tra null trước khi đọc field |
-| map | Mapper nhận null; cần quyết định bỏ qua, biến đổi hoặc phát record phù hợp |
-| mapValues | Mapper nhận null; giá trị trả về null vẫn là record có value null |
-| flatMap | Mapper nhận null; có thể trả iterable rỗng để loại record |
-| selectKey | Mapper nhận null; có thể trả key null, nhưng key null không phù hợp cho các thao tác cần partition theo key |
+| filter | Predicate can receive null; check null before reading fields |
+| map | Mapper receives null; decide whether to skip, transform, or emit an appropriate record |
+| mapValues | Mapper receives null; returning null still produces a record with a null value |
+| flatMap | Mapper receives null; can return an empty iterable to drop the record |
+| selectKey | Mapper receives null; can return a null key, though null keys are unsuitable for key-partitioned operations |
 
-Một record output có value null vẫn có thể mang semantics tombstone ở sink. Đừng vô tình biến lỗi parse thành null value nếu downstream sẽ hiểu đó là xóa key.
+An output record with a null value can still carry tombstone semantics at a sink. Do not accidentally turn parse failures into null values if downstream treats that as deleting a key.
 
-Nếu topology dùng KTable, tombstone có ý nghĩa xóa row khỏi table state. Với KStream, record null là một event trong stream; cách downstream diễn giải phụ thuộc toán tử và việc chuyển sang KTable/changelog.
+If a topology uses a KTable, tombstones carry delete semantics for table state. In a KStream, a null record is simply an event in the stream; how downstream interprets it depends on operators and conversions to a KTable/changelog.
 
-## 12. Stateless mapper và xử lý lỗi
+## 12. Stateless Mappers and Error Handling
 
-Các mapper nên là hàm xác định (deterministic) và tránh side effect:
+Mappers should be deterministic and free of side effects:
 
-- Không gọi API thanh toán hoặc gửi email trực tiếp trong mapValues.
-- Không ghi database ngoài trong flatMap.
-- Không tạo kết quả phụ thuộc trạng thái mutable dùng chung giữa task.
-- Không giả định mapper chỉ chạy đúng một lần; task có thể khôi phục và xử lý lại record.
+- Do not call payment APIs or send emails directly inside mapValues.
+- Do not write to external databases inside flatMap.
+- Do not produce results depending on mutable state shared across tasks.
+- Do not assume a mapper executes strictly once; tasks can recover and reprocess records.
 
-Nếu cần gọi dịch vụ ngoài, cân nhắc tách thành consumer/service chuyên trách với retry, idempotency và quan sát lỗi rõ ràng.
+If external service calls are required, consider separating them into a dedicated consumer/service with explicit retries, idempotency, and error observability.
 
-Lỗi parse hoặc exception trong mapper có thể làm stream task thất bại tùy exception handler và cấu hình ứng dụng. Hãy xác định chiến lược:
+Parse errors or exceptions inside a mapper can fail the stream task depending on exception handlers and app configuration. Define a clear strategy:
 
-- Kiểm tra schema/field trước khi biến đổi.
-- Gửi record lỗi sang nhánh quarantine/DLQ nếu thiết kế topology hỗ trợ.
-- Ghi log kèm topic, partition, offset và correlation ID; tránh log payload nhạy cảm.
-- Cấu hình production exception handler phù hợp với mức độ nghiêm trọng.
+- Validate schemas/fields before transforming.
+- Route invalid records to a quarantine/DLQ branch if the topology design supports it.
+- Log topic, partition, offset, and correlation ID; avoid logging sensitive payloads.
+- Configure production exception handlers matching error severity.
 
-Không dùng filter để âm thầm loại dữ liệu lỗi nếu cần kiểm toán hoặc khắc phục sau này.
+Do not use filter to silently discard malformed data if auditing or later remediation is required.
 
-## 13. Kiểm thử topology
+## 13. Testing Topologies
 
-Kafka Streams cung cấp TopologyTestDriver để kiểm thử DSL mà không cần chạy broker thật. Có thể tạo input topic, pipe record và đọc output topic trong bộ nhớ.
+Kafka Streams provides TopologyTestDriver to test the DSL without running a real broker. Tests can create input topics, pipe records, and read output topics in memory.
 
-Ví dụ khung kiểm thử:
+Example test skeleton:
 
 ~~~java
 import java.util.List;
@@ -564,55 +564,55 @@ class OrderTopologyTest {
             List<KeyValue<String, String>> records =
                 output.readKeyValuesToList();
 
-            // Kỳ vọng hai output cho order 101; order 102 bị filter.
+            // Expect two outputs for order 101; order 102 is filtered out.
             assertEquals(2, records.size());
         }
     }
 }
 ~~~
 
-Ví dụ cần dependency kafka-streams-test-utils cùng phiên bản với kafka-streams và JUnit 5. Các import ở trên minh họa những lớp được dùng; trong dự án thực tế, tạo builder từ đúng topology được kiểm thử và thêm assertion cho key/value cụ thể. Source và sink trong topology cần khai báo SerDes tường minh như ví dụ ở phần kết hợp toán tử.
+This example requires kafka-streams-test-utils matching the kafka-streams version and JUnit 5. The imports above illustrate the classes used; in real projects, build the topology under test and add assertions for specific keys/values. Sources and sinks in the topology must declare explicit SerDes as in the combined-operators example.
 
-Các ca kiểm thử nên có:
+Test cases should cover:
 
-1. Record PAID hợp lệ được giữ.
-2. Record NEW bị filter.
-3. map đổi key đúng order ID.
-4. mapValues giữ key nhưng chuẩn hóa value.
-5. flatMap tạo đúng số output.
-6. selectKey đổi key sang customer ID.
-7. Input value null không gây NullPointerException.
-8. SerDe đầu ra khớp kiểu key/value sau biến đổi.
-9. Repartition trước groupByKey đưa cùng key về cùng phân vùng.
+1. Valid PAID records are kept.
+2. NEW records are filtered out.
+3. map changes the key to the correct order ID.
+4. mapValues keeps the key while normalizing the value.
+5. flatMap produces the right number of outputs.
+6. selectKey switches the key to customer ID.
+7. Null input values do not throw NullPointerException.
+8. Output SerDes match the key/value types after transformation.
+9. Repartitioning before groupByKey routes identical keys to the same partition.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Key output không như mong muốn | Dùng mapValues trong khi cần đổi key | Dùng map hoặc selectKey |
-| Mapper không compile | Trả về value thay vì KeyValue trong map/flatMap | Kiểm tra generic type và kiểu trả về |
-| Chỉ nhận một output khi cần nhiều | Dùng map thay cho flatMap | Dùng flatMap hoặc flatMapValues |
-| Record cùng entity bị aggregate sai | Key mới chưa được repartition trước thao tác key-based | Dùng groupBy/groupByKey đúng cách hoặc repartition() |
-| SerializationException | SerDe không khớp kiểu key/value sau operator | Cấu hình SerDe mới ở source, repartition hoặc sink |
-| NullPointerException | Mapper truy cập field khi value null | Kiểm tra null trước khi xử lý |
-| Tombstone bị mất ý nghĩa | Filter hoặc mapper loại record null ngoài ý muốn | Thiết kế riêng semantics delete |
-| Topology chậm sau map/flatMap | Mapper parse nặng hoặc fan-out quá lớn | Tối ưu phép biến đổi, giới hạn fan-out và theo dõi throughput |
+| Unexpected output key | Used mapValues when key change was needed | Use map or selectKey |
+| Mapper fails to compile | Returned value instead of KeyValue in map/flatMap | Check generic types and return type |
+| Received one output when multiple needed | Used map instead of flatMap | Use flatMap or flatMapValues |
+| Records for same entity aggregated wrongly | New key not repartitioned before key-based operation | Use groupBy/groupByKey properly or repartition() |
+| SerializationException | SerDe does not match key/value type after operator | Configure new SerDe at source, repartition, or sink |
+| NullPointerException | Mapper accessed fields when value was null | Check for null before processing |
+| Tombstone semantics lost | Filter or mapper dropped null records unintentionally | Design delete semantics explicitly |
+| Topology slow after map/flatMap | Heavy parsing in mapper or excessive fan-out | Optimize transformations, cap fan-out, monitor throughput |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-1. filter khác map ở đầu ra như thế nào?
-2. Vì sao mapValues có thể giúp tránh repartition không cần thiết?
-3. Khi nào chọn map thay vì selectKey?
-4. flatMap có thể tạo bao nhiêu output cho một input?
-5. flatMapValues khác flatMap ở cách giữ key ra sao?
-6. selectKey có tự ghi record vào repartition topic ngay không?
-7. Vì sao đổi key trước groupByKey có thể cần repartition?
-8. Nếu mapValues trả về null, downstream có thể nhận semantics gì?
-9. Vì sao không nên gọi API ngoài có side effect trong mapper?
-10. Cần kiểm thử những trường hợp nào với tombstone và SerDe?
+1. How does filter differ from map in its output?
+2. Why can mapValues help avoid unnecessary repartitioning?
+3. When should you choose map instead of selectKey?
+4. How many outputs can flatMap emit for one input?
+5. How does flatMapValues differ from flatMap in preserving keys?
+6. Does selectKey immediately write records to a repartition topic?
+7. Why might changing a key before groupByKey require repartitioning?
+8. If mapValues returns null, what semantics might downstream receive?
+9. Why should you avoid calling external APIs with side effects inside mappers?
+10. What test cases are needed for tombstones and SerDes?
 
-## Kết luận
+## Conclusion
 
-Năm toán tử DSL có trách nhiệm khác nhau: filter chọn record; map biến đổi cả key/value; mapValues chỉ biến đổi value và giữ key; flatMap mở rộng một record thành nhiều cặp key/value; selectKey tính lại key và giữ value. flatMapValues là lựa chọn bổ sung khi muốn bung nhiều value nhưng giữ nguyên key.
+The five DSL operators have distinct responsibilities: filter selects records; map transforms both key/value; mapValues transforms only the value and preserves the key; flatMap expands one record into multiple key/value pairs; selectKey recomputes the key and keeps the value. flatMapValues is a complementary option when expanding multiple values while preserving the original key.
 
-Khi kết hợp chúng, cần theo dõi kiểu dữ liệu và SerDes sau mỗi phép biến đổi, xử lý null/tombstone có chủ đích, và hiểu rằng đổi key chưa đồng nghĩa đã repartition. Nếu downstream group, join hoặc aggregate theo key mới, hãy bảo đảm repartition phù hợp. Mapper nên deterministic, không chứa side effect và cần được kiểm thử với record hợp lệ, dữ liệu lỗi và tombstone.
+When combining them, track data types and SerDes after each transformation, handle nulls/tombstones intentionally, and remember that changing a key does not mean repartitioning has happened yet. If downstream groups, joins, or aggregates by the new key, ensure proper repartitioning. Mappers should be deterministic, side-effect-free, and tested with valid records, malformed data, and tombstones.

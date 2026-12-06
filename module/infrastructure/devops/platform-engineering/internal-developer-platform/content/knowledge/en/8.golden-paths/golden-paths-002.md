@@ -1,100 +1,100 @@
-# Phân biệt golden path với template tạo mã ban đầu
+# Distinguishing Golden Paths from Starter Templates
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, chúng ta thiết kế **Internal Developer Platform (IDP) như một sản phẩm nội bộ**: lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai thông qua lộ trình chuẩn; nền tảng kết nối service catalog, template, self-service API, chính sách bảo vệ và năng lực vận hành, đồng thời đo lường trải nghiệm nhà phát triển.
+In the **DEVOPS_INTERNAL_DEVELOPER_PLATFORM** module, we design an **Internal Developer Platform (IDP) as an internal product**: developers self-serve service creation, resource provisioning, and deployment along golden paths; the platform connects the service catalog, templates, self-service APIs, guardrails, and operational capabilities while measuring developer experience.
 
-Hai khái niệm rất dễ bị dùng lẫn trong thiết kế IDP là **template tạo mã ban đầu** (scaffolding template, starter template) và **golden path** (lộ trình chuẩn). Cả hai đều thúc đẩy việc tái sử dụng chuẩn kỹ thuật, nhưng phạm vi, kết quả và trách nhiệm duy trì khác nhau.
+Two concepts frequently conflated in IDP design are **starter templates** (scaffolding templates) and **golden paths**. Both promote reuse of engineering standards, but their scope, outcomes, and maintenance responsibilities differ significantly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa template tạo mã và golden path bằng mục tiêu mà người dùng thực sự nhận được.
-2. Nhận biết template là một thành phần của golden path nhưng bản thân nó không tự động tạo thành một hành trình đầy đủ.
-3. So sánh vòng đời, giao diện, tự động hóa, guardrails, service catalog, ownership, vận hành và cơ chế nâng cấp của hai cách tiếp cận.
-4. Phân tích một tình huống thực tế từ tạo repository đến chạy dịch vụ trên môi trường và quyết định những gì cần bổ sung.
-5. Xây dựng tiêu chí hoàn tất, chỉ số đánh giá và kế hoạch nâng cấp từ template đơn lẻ thành golden path có thể vận hành.
+1. Define starter templates and golden paths in terms of the actual outcome the user receives.
+2. Recognize that a template is a component of a golden path, but does not by itself constitute a complete journey.
+3. Compare the lifecycle, interfaces, automation, guardrails, service catalog integration, ownership, operations, and upgrade mechanisms of both approaches.
+4. Analyze a realistic scenario from repository creation to running a service in an environment and decide what must be added.
+5. Establish completion criteria, evaluation metrics, and an upgrade plan to evolve a standalone template into an operational golden path.
 
-## 1. Hai khái niệm bắt đầu từ hai câu hỏi khác nhau
+## 1. Two Concepts Starting from Two Different Questions
 
-### Template tạo mã ban đầu: “Tôi bắt đầu dự án bằng cấu trúc nào?”
+### Starter Template: "What structure should I start my project with?"
 
-**Template tạo mã ban đầu** là một khuôn mẫu giúp sinh ra bộ mã nguồn và các file cấu hình khởi đầu theo quy ước. Thay vì tạo từng thư mục và sao chép cấu hình thủ công, người dùng khai báo tên dự án, ngôn ngữ, framework hoặc vài tùy chọn; công cụ scaffolding dùng những giá trị đó để tạo repository hoặc tập tin.
+A **starter template** is a blueprint that generates initial source code and configuration files according to convention. Instead of creating directories and copying configurations manually, users supply the project name, language, framework, or a few options; the scaffolding tool uses those values to produce a repository or file bundle.
 
-Ví dụ, một template REST API có thể tạo:
+For example, a REST API template might generate:
 
-- Khung source code và một endpoint health.
-- Cấu trúc thư mục và cấu hình unit test, lint.
-- Dockerfile/Containerfile, file ignore và tài liệu README.
-- Cấu hình pipeline CI mẫu và manifest deployment cơ bản.
-- File mô tả metadata cho service catalog.
+- Source code skeleton and a health endpoint.
+- Directory layout alongside unit test and linting configs.
+- Dockerfile/Containerfile, ignore files, and a README.
+- Sample CI pipeline configuration and basic deployment manifests.
+- A metadata descriptor file for the service catalog.
 
-Đầu ra có thể là **repository hoặc gói file nhất quán, có thể build**, nhưng vẫn cần người dùng hoàn tất các bước vận hành tùy bối cảnh. Template thường được áp dụng tại thời điểm khởi tạo (*bootstrap*) và không nhất thiết tiếp tục điều phối những bước tiếp theo.
+The output can be a **consistent, buildable repository or file package**, yet the user may still have to complete environment-specific operational steps. Templates typically run at initialization (*bootstrap*) time and do not necessarily orchestrate subsequent stages.
 
-**Đặc điểm cốt lõi:** template chuẩn hóa **điểm xuất phát**.
+**Core characteristic:** a template standardizes the **starting point**.
 
-### Golden path: “Tôi hoàn thành công việc từ đầu đến kết quả được hỗ trợ như thế nào?”
+### Golden Path: "How do I complete this job from start to a supported outcome?"
 
-**Golden path** là hành trình được khuyến nghị, có tài liệu và được tổ chức hỗ trợ để thực hiện **một nhu cầu phổ biến từ đầu đến kết quả đã định nghĩa**. Một golden path “tạo API và triển khai lên môi trường dev” có thể bao gồm:
+A **golden path** is a recommended, documented, and organizationally supported journey to fulfill **a common need from start to a defined outcome**. A golden path for "creating an API and deploying it to dev" might include:
 
-1. Khám phá và chọn đúng loại dịch vụ trong portal hoặc CLI.
-2. Khởi tạo repository từ template.
-3. Xác định owner, quyền truy cập và đăng ký service catalog.
-4. Cấp namespace, secret reference và những tài nguyên cần thiết qua self-service API.
-5. Build, test, quét bảo mật, phát hành artifact và triển khai.
-6. Kiểm tra dịch vụ sẵn sàng; gắn log, dashboard, alert, runbook.
-7. Hỗ trợ sự cố, chính sách nâng cấp, phản hồi để cải tiến đường chuẩn.
+1. Discovering and selecting the right service type in the portal or CLI.
+2. Initializing the repository from a template.
+3. Assigning ownership, permissions, and registering in the service catalog.
+4. Provisioning a namespace, secret references, and required resources via self-service APIs.
+5. Building, testing, security scanning, publishing an artifact, and deploying.
+6. Verifying service readiness; attaching logs, dashboards, alerts, and runbooks.
+7. Incident support, upgrade policies, and feedback loops to improve the path.
 
-Golden path sử dụng **quyết định mặc định đã được tổ chức xác nhận**, automation và guardrails để dẫn lập trình viên đi qua hành trình đó. Người dùng biết bước tiếp theo và điều kiện hoàn tất, thay vì phải tự tìm cách kết nối nhiều công cụ rời rạc.
+A golden path combines **organizationally validated defaults**, automation, and guardrails to guide developers through that journey. Users know the next step and completion criteria rather than stitching together disconnected tools themselves.
 
-**Đặc điểm cốt lõi:** golden path chuẩn hóa **trải nghiệm hoàn thành một công việc**.
+**Core characteristic:** a golden path standardizes the **experience of getting a job done**.
 
-> **Phân biệt nhanh:** Template trả lời “Mã nguồn khởi đầu trông thế nào?”; golden path trả lời “Làm sao thực hiện nhu cầu này một cách được hỗ trợ, có thể kiểm chứng và vận hành?”.
+> **Quick distinction:** A template answers "What does the starter codebase look like?"; a golden path answers "How do I accomplish this need in a supported, verifiable, and operable way?".
 
-## 2. Bảng đối chiếu: khác biệt nằm ở phạm vi và hợp đồng với người dùng
+## 2. Comparison Table: The Difference Lies in Scope and User Contract
 
-| Góc nhìn | Template tạo mã ban đầu | Golden path |
+| Perspective | Starter Template | Golden Path |
 |---|---|---|
-| **Mục tiêu** | Sinh mã và cấu hình khởi đầu nhất quán | Hoàn thành nhu cầu kỹ thuật phổ biến theo hành trình được hỗ trợ |
-| **Điểm bắt đầu** | Chọn template, nhập các biến để sinh file | Xác định nhu cầu, điều kiện áp dụng rồi chọn hành trình phù hợp |
-| **Điểm kết thúc** | Repository/file được tạo theo mẫu; có thể kèm build thử | Kết quả được định nghĩa trước: ví dụ dịch vụ healthy trên dev với owner và dashboard |
-| **Phạm vi thời gian** | Chủ yếu lúc khởi tạo | Từ khám phá, provisioning, triển khai đến mức vận hành mà use case yêu cầu |
-| **Đầu ra chính** | Mã nguồn, config, tài liệu mẫu | Dịch vụ/tài nguyên/trải nghiệm hoàn chỉnh cùng bằng chứng xác minh |
-| **Tự động hóa** | Render file, tạo repo, tùy chọn chạy một vài bước | Kết hợp template, orchestration, IaC, CI/CD, catalog, chính sách và hỗ trợ |
-| **Tích hợp** | Có thể tích hợp CI hay catalog qua file có sẵn | Xác định cách các hệ thống tích hợp và xử lý lỗi giữa các bước |
-| **Bảo mật** | Cung cấp cấu hình và ví dụ mặc định | Kiểm soát từ lúc yêu cầu tài nguyên đến build, deploy và runtime |
-| **Phân quyền** | Thường giới hạn ở việc tạo repository hoặc tài liệu | Có thể kiểm soát quyền người yêu cầu, quyền workload, quota và approval |
-| **Trạng thái tác vụ** | Có thể chỉ báo “đã tạo file thành công” | Có trạng thái cho quá trình cấp phát/triển khai, cách retry và thông tin lỗi |
-| **Vận hành** | Có thể sinh sẵn mẫu dashboard/runbook | Đảm bảo dashboard, log, cảnh báo và ownership thực sự được kết nối khi cần |
-| **Cập nhật** | Thay đổi template thường ảnh hưởng lần tạo mới; repo cũ không tự đổi | Quản trị phiên bản template, hợp đồng nền tảng, hỗ trợ và chuyển đổi dịch vụ cũ |
-| **Chỉ số giá trị** | Số lượt dùng, thời gian tạo repo, chất lượng khung mã | Thời gian đến kết quả usable, tỷ lệ tự phục vụ hoàn tất, độ tin cậy và mức hài lòng |
-| **Đội chịu trách nhiệm** | Người duy trì template và chuẩn mã khởi đầu | Đội sở hữu trải nghiệm xuyên hệ thống, phối hợp các đơn vị liên quan |
+| **Goal** | Generate consistent starter code and config | Fulfill a common engineering need through a supported journey |
+| **Starting point** | Pick template, enter variables to render files | Identify need and applicability criteria, then choose the right journey |
+| **Ending point** | Repository/files generated from pattern; optionally a sample build | Predefined outcome: e.g., healthy service on `dev` with owner and dashboard |
+| **Time horizon** | Primarily at initialization | From discovery, provisioning, and deployment through operational readiness required by the use case |
+| **Primary output** | Source code, config, sample docs | Complete service/resource/experience with verification evidence |
+| **Automation** | Render files, create repo, optionally run a few setup steps | Combines templates, orchestration, IaC, CI/CD, catalog, policies, and support |
+| **Integration** | May include CI or catalog config files | Defines how systems integrate and handle failures across steps |
+| **Security** | Provides default configs and examples | Enforces controls from resource request through build, deploy, and runtime |
+| **Authorization** | Often limited to creating a repository or files | Controls requester permissions, workload identity, quotas, and approvals |
+| **Task status** | May only report "files created successfully" | Tracks provisioning/deployment progress, retries, and error details |
+| **Operations** | May generate sample dashboard/runbook files | Ensures dashboards, logs, alerts, and ownership are genuinely wired up |
+| **Updates** | Template changes affect new creations; existing repos do not auto-update | Manages template versions, platform contracts, support windows, and migration of existing services |
+| **Value metrics** | Usage count, repo creation time, starter code quality | Time to usable outcome, self-service completion rate, reliability, and satisfaction |
+| **Owning team** | Template and starter-code maintainers | Cross-system experience owners coordinating across relevant teams |
 
-Bảng trên mô tả **khác biệt về khái niệm**, không phải quy định bắt buộc về công cụ. Một template được tích hợp automation mạnh có thể thực hiện phần lớn công việc của golden path; ngược lại, golden path có thể dùng CLI và script mà không cần portal đồ họa. Hãy **xét mục tiêu, đầu ra, mức hỗ trợ và khả năng quan sát toàn hành trình** thay vì nhìn tên phần mềm.
+This table describes **conceptual differences**, not mandatory tooling boundaries. A template integrated with strong automation can handle much of a golden path's work; conversely, a golden path can use CLIs and scripts without a graphical portal. **Evaluate the goal, output, support level, and end-to-end visibility** rather than tool names.
 
-### Không phải hai lựa chọn loại trừ nhau
+### Not Mutually Exclusive Choices
 
-Một cấu trúc hợp lý là:
+A clean layering model looks like this:
 
-- **IDP:** sản phẩm nội bộ cung cấp giao diện, API, automation, catalog, guardrails và khả năng vận hành.
-- **Golden path:** hành trình được khuyến nghị sử dụng các năng lực IDP cho một mục tiêu cụ thể.
-- **Template:** công cụ khởi tạo mã/cấu hình, thường được gọi ở một bước trong golden path.
+- **IDP:** the internal product providing interfaces, APIs, automation, catalog, guardrails, and operational capabilities.
+- **Golden path:** the recommended journey leveraging IDP capabilities for a specific goal.
+- **Template:** the code/config initialization tool, typically invoked at one step within a golden path.
 
-Sơ đồ mô tả mối quan hệ:
+Diagram showing their relationship:
 
 ~~~mermaid
 flowchart TD
-  A["Developer chọn nhu cầu: tạo HTTP API"] --> B["Golden path: HTTP API -> dev"]
-  B --> C["Template: tạo repo và mã khởi đầu"]
-  B --> D["Self-service API: tài nguyên, quyền"]
+  A["Developer selects need: create HTTP API"] --> B["Golden path: HTTP API -> dev"]
+  B --> C["Template: generate repo and starter code"]
+  B --> D["Self-service API: resources, permissions"]
   B --> E["CI/CD: test, build, deploy"]
   B --> F["Guardrails: policy, audit"]
   B --> G["Catalog + observability + runbook"]
-  C --> H["Kết quả: API trên dev hoạt động, có owner"]
+  C --> H["Outcome: working API on dev with owner"]
   D --> H
   E --> H
   F --> H
   G --> H
-  I["IDP cung cấp năng lực nền tảng"] -.-> B
+  I["IDP provides platform capabilities"] -.-> B
   I -.-> C
   I -.-> D
   I -.-> E
@@ -102,25 +102,25 @@ flowchart TD
   I -.-> G
 ~~~
 
-## 3. Ví dụ đối chiếu: cùng tạo dịch vụ `orders-api`
+## 3. Comparative Example: Creating the `orders-api` Service
 
-Giả sử nhóm **team-checkout** cần phát triển một API quản lý đơn hàng. Yêu cầu công việc cụ thể là:
+Suppose **team-checkout** needs to develop an order management API. The concrete job requirement is:
 
-> “Tạo một API có thể chạy trên môi trường dev, được kiểm thử, có định danh, người phụ trách và cách theo dõi lỗi để bắt đầu phát triển tính năng.”
+> "Create an API running in the `dev` environment, tested, with clear identity, an owner, and error visibility so feature development can begin."
 
-### Trường hợp A: chỉ có template
+### Scenario A: Template Only
 
-Lập trình viên chạy công cụ sinh mã với các tham số:
+A developer runs a scaffolding tool with parameters:
 
 ~~~bash
-# Ví dụ cú pháp minh họa, không phải lệnh của một sản phẩm cụ thể.
+# Illustrative syntax only, not a command from a specific product.
 scaffold new http-api \
   --name orders-api \
   --language java \
   --owner team-checkout
 ~~~
 
-Kết quả là repository:
+The result is a repository:
 
 ~~~text
 orders-api/
@@ -138,25 +138,25 @@ orders-api/
 └── README.md
 ~~~
 
-Template có thể được thiết kế tốt: project build được, unit test chạy được, cấu trúc ổn định và có CI YAML. Tuy nhiên, sau khi sinh file, lập trình viên vẫn có thể phải tự giải quyết:
+The template may be well-crafted: the project builds, unit tests pass, the structure is clean, and CI YAML is included. However, after generating files, the developer may still have to figure out:
 
-- Repository đã có quyền đẩy image lên registry chưa?
-- Namespace dev, quota, service account và ingress được cấp ở đâu?
-- CI YAML trỏ tới những secret và quyền nào?
-- Ai tạo secret reference cho ứng dụng?
-- File `catalog-info.yaml` đã được đăng ký vào catalog hay chỉ tồn tại trong repo?
-- Pipeline đã có runner, token, environment và đích triển khai hợp lệ chưa?
-- Khi deploy lỗi, phải hỏi ai; logs và dashboard nằm ở đâu?
+- Does the repository already have permission to push images to the registry?
+- Where are the `dev` namespace, quota, service account, and ingress provisioned?
+- Which secrets and permissions does the CI YAML reference?
+- Who creates the secret reference for the application?
+- Is `catalog-info.yaml` actually registered in the catalog, or does it merely sit in the repo?
+- Does the pipeline have a valid runner, token, environment, and deployment target?
+- When deployment fails, whom should I ask, and where are logs and dashboards?
 
-Nút “Tạo project thành công” đúng về mặt **scaffolding** nhưng chưa chứng minh yêu cầu “API chạy trên dev” đã hoàn thành.
+A "Project created successfully" button is accurate for **scaffolding**, but does not prove the requirement "API running on dev" has been met.
 
-**Điểm cần chú ý:** template *có thể* sinh đầy đủ manifest và CI/CD; điều đó vẫn khác với việc **các tài nguyên tồn tại, các kết nối có quyền hợp lệ và dịch vụ thực sự hoạt động**.
+**Key distinction:** a template *can* generate full manifests and CI/CD files; that is still different from **the resources existing, integrations holding valid permissions, and the service actually running**.
 
-### Trường hợp B: có golden path “HTTP API lên dev”
+### Scenario B: With the "HTTP API to Dev" Golden Path
 
-Lập trình viên truy cập portal/CLI và chọn “Tạo HTTP API chạy trên dev”. Giao diện làm rõ phạm vi được hỗ trợ, yêu cầu đầu vào, mặc định bảo mật và những gì sẽ tạo.
+A developer opens the portal/CLI and selects "Create HTTP API running on dev." The interface clarifies supported scope, required inputs, security defaults, and what will be provisioned.
 
-Một hợp đồng yêu cầu self-service có thể có dạng **minh họa riêng của IDP**, không phải schema chuẩn của Kubernetes, Backstage hay cloud provider:
+A self-service request contract might take this **IDP-specific illustrative form** (not a standard schema from Kubernetes, Backstage, or a cloud provider):
 
 ~~~yaml
 apiVersion: idp.example/v1
@@ -175,48 +175,48 @@ spec:
   observabilityProfile: standard
 ~~~
 
-Golden path tổ chức hành trình:
+The golden path orchestrates the journey:
 
-| Bước | Hệ thống thực hiện | Cách kiểm tra kết quả |
+| Step | System Action | How Result Is Verified |
 |---|---|---|
-| Khai báo | Portal/CLI kiểm tra tên, team owner, môi trường và quyền yêu cầu | Biểu mẫu hợp lệ; người dùng biết chi phí/quota và policy áp dụng |
-| Khởi tạo | Scaffolder sinh repo và metadata từ template | Repo được tạo đúng owner, có tài liệu và CI config |
-| Catalog | Đăng ký hoặc đồng bộ metadata dịch vụ | Tìm thấy orders-api, link repo và team-checkout |
-| Provisioning | Platform API điều phối namespace, IAM, secret reference, quota | Tác vụ cấp phát chuyển READY, trả tham chiếu tài nguyên |
-| CI | Pipeline chạy test, kiểm tra policy và build image | Artifact có định danh và log kiểm thử |
-| CD | Pipeline/GitOps đưa phiên bản image lên dev | Deployment được ghi nhận; rollout đạt health check |
-| Observability | Gắn log/metrics/dashboard vào owner và catalog | Có link xem tình trạng và cách xử lý lỗi |
-| Bàn giao | Trả trang kết quả với đường dẫn và bước tiếp theo | Lập trình viên truy cập API dev và biết cách vận hành |
+| Declare | Portal/CLI validates name, owning team, environment, and requester permissions | Valid form; user sees cost/quota and applicable policies |
+| Bootstrap | Scaffolder generates repo and metadata from template | Repo created with correct owner, docs, and CI config |
+| Catalog | Registers or syncs service metadata | `orders-api` is searchable, linked to repo and `team-checkout` |
+| Provisioning | Platform API orchestrates namespace, IAM, secret references, quota | Provisioning operation reaches `READY`, returns resource references |
+| CI | Pipeline runs tests, policy checks, and builds image | Identifiable artifact and test logs produced |
+| CD | Pipeline/GitOps deploys image version to `dev` | Deployment recorded; rollout passes health checks |
+| Observability | Connects logs/metrics/dashboards to owner and catalog | Links available for health inspection and debugging |
+| Handover | Presents result page with links and next steps | Developer accesses `dev` API and knows how to operate it |
 
-Luồng có thể được triển khai bằng một hoặc nhiều công cụ. Vấn đề quan trọng là người sử dụng nhìn thấy **toàn bộ quá trình**, kể cả trạng thái trung gian và thất bại, thay vì được chuyển qua các trang tài liệu rời rạc.
+The flow can be implemented using one or multiple tools. What matters is that the user sees **the entire process**, including intermediate states and failures, rather than being bounced across disconnected wiki pages.
 
 ~~~mermaid
 sequenceDiagram
-    actor Dev as Lập trình viên
+    actor Dev as Developer
     participant Portal as Portal / CLI
     participant API as Platform API
     participant Repo as Repo + Catalog
     participant Infra as IaC / Cloud
     participant CD as CI/CD
-    Dev->>Portal: Chọn "HTTP API lên dev", điền owner
-    Portal->>API: Gửi yêu cầu có định danh
-    API->>API: Xác thực, kiểm tra policy/quota
-    API->>Repo: Sinh repository từ template
-    API->>Infra: Cấp tài nguyên, quyền, secret reference
-    Infra-->>API: READY hoặc lỗi có nguyên nhân
-    API->>CD: Kích hoạt kiểm thử, build, deploy
-    CD-->>API: Bản deploy + kết quả health check
+    Dev->>Portal: Select "HTTP API to dev", fill owner
+    Portal->>API: Submit authenticated request
+    API->>API: Authenticate, validate policy/quota
+    API->>Repo: Generate repository from template
+    API->>Infra: Provision resources, permissions, secret references
+    Infra-->>API: READY or error with cause
+    API->>CD: Trigger tests, build, deploy
+    CD-->>API: Deployment + health check result
     API-->>Portal: READY, endpoint, catalog, dashboard
-    Portal-->>Dev: Hiển thị kết quả có thể xác minh
+    Portal-->>Dev: Display verifiable outcome
 ~~~
 
-Quy trình thực tế có thể dùng sự kiện hoặc worker bất đồng bộ thay cho lời gọi trực tiếp giữa mọi thành phần. Sơ đồ chỉ nêu các trách nhiệm cần phối hợp.
+Real implementations may use events or asynchronous workers rather than direct synchronous calls between every component. The diagram highlights the responsibilities that must be coordinated.
 
-### Vì sao phần “sau khi tạo repo” có giá trị lớn?
+### Why the "Post-Repo Creation" Part Holds High Value
 
-Phần lớn ma sát phát sinh từ **điểm chuyển giao**: repository không có quyền registry; namespace đã được cấp nhưng service account sai; pipeline chạy mà thiếu secret; image có rồi nhưng ingress chưa được cấu hình; catalog có entry nhưng owner để trống. Template giải quyết từng file cấu hình; golden path phải xử lý tính liên tục **giữa các hệ thống và các nhóm phụ trách**.
+Most friction comes from **handoff points**: the repository lacks registry permissions; the namespace exists but the service account is wrong; the pipeline runs without required secrets; the image is built but ingress is unconfigured; the catalog entry exists with an empty owner. Templates solve individual config files; golden paths solve continuity **across systems and owning teams**.
 
-Với golden path, một phản hồi hợp lý cho tác vụ đang chạy có thể là:
+In a golden path, an appropriate response for a long-running operation might be:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -226,295 +226,294 @@ Location: /platform/v1/operations/op-2048
 {"operationId":"op-2048","state":"PROVISIONING"}
 ~~~
 
-API trả về một mã để người dùng tra cứu. Nếu khởi tạo repo thành công nhưng cấp namespace thất bại, hệ thống cần giải thích rõ trạng thái từng phần, cách tiếp tục hoặc dọn dẹp, thay vì gắn nhãn “hoàn tất”. Với các thao tác có thể thử lại, cơ chế **idempotency** hoặc kiểm tra trùng giúp tránh tạo nhiều tài nguyên ngoài ý muốn.
+The API returns an ID the user can poll. If repo initialization succeeds but namespace provisioning fails, the system must clearly report partial state, how to resume, or how to clean up — never labeling it "complete." For retryable operations, **idempotency** or duplicate checks prevent unintended duplicate resources.
 
-## 4. Template là một bước, golden path là hợp đồng kết quả
+## 4. A Template Is a Step; a Golden Path Is an Outcome Contract
 
-Để tránh lẫn lộn, nên xác định **Definition of Done** (tiêu chí hoàn tất) riêng theo use case.
+To avoid confusion, define a distinct **Definition of Done** per use case.
 
-### Tiêu chí hoàn tất của một template
+### Definition of Done for a Template
 
-Một template Java HTTP API có thể được nghiệm thu khi:
+A Java HTTP API template can be accepted when:
 
-- Sinh được repository/file từ đầu vào được hỗ trợ.
-- Tên project, package, owner và các biến được thay thế chính xác.
-- Build và unit test mẫu chạy thành công.
-- Không chứa credential thật hoặc endpoint bí mật.
-- Tài liệu hướng dẫn khởi chạy và cấu trúc mã rõ ràng.
-- Các file mẫu như Dockerfile, pipeline, deployment manifest hợp lệ.
+- It generates a repository/files from supported inputs.
+- Project name, package, owner, and variables substitute cleanly.
+- Sample build and unit tests pass.
+- No real credentials or secret endpoints are included.
+- Documentation clearly explains local startup and code layout.
+- Sample files such as Dockerfile, pipeline, and deployment manifests are valid.
 
-Các tiêu chí này tập trung vào **chất lượng artifact khởi tạo**. Template hoàn thành trách nhiệm kể cả khi người dùng chưa triển khai lên môi trường.
+These criteria focus on **starter artifact quality**. The template fulfills its responsibility even if the user never deploys to an environment.
 
-### Tiêu chí hoàn tất của golden path “HTTP API lên dev”
+### Definition of Done for the "HTTP API to Dev" Golden Path
 
-Cùng use case đó, golden path cần xác nhận thêm:
+For the same use case, the golden path must additionally verify:
 
-- Đầu vào và quyền của người yêu cầu đã được kiểm tra.
-- Repo tồn tại, quyền truy cập đúng, owner được ghi nhận trong catalog.
-- Hạ tầng dev đã cấp và tài nguyên ở trạng thái sử dụng được.
-- CI chạy được trên repo thật và tạo artifact được quản lý.
-- Bản triển khai đã qua health/smoke check trên môi trường mục tiêu.
-- Người dùng biết endpoint, phiên bản, dashboard/log, kênh hỗ trợ và rollback.
-- Giao diện hiển thị tình trạng đầy đủ, kể cả lỗi hoặc tài nguyên cần xử lý.
-- Quy trình có chính sách nâng cấp và hỗ trợ rõ ràng cho các dịch vụ đã tạo.
+- User inputs and requester permissions were validated.
+- The repo exists with proper access rights, and the owner is recorded in the catalog.
+- `dev` infrastructure is provisioned and resources are usable.
+- CI executes on the real repo and produces a managed artifact.
+- The deployment passes health/smoke checks on the target environment.
+- The user knows the endpoint, running version, dashboards/logs, support channel, and rollback method.
+- The UI surfaces full status, including failures or resources needing attention.
+- Clear upgrade and support policies exist for created services.
 
-**Chọn tiêu chí theo lời hứa của golden path.** Một đường chuẩn tên “Tạo thư viện SDK và đưa vào registry” không cần namespace hoặc dashboard runtime. Một đường chuẩn “Tạo API production-ready” cần nhiều kiểm soát hơn đường chuẩn “Tạo API thử nghiệm trên dev”.
+**Match criteria to the golden path's promise.** A path named "Create SDK Library and Publish to Registry" does not need a namespace or runtime dashboard. A path named "Create Production-Ready API" needs stricter controls than "Create Experimental Dev API."
 
-Không nên mặc định rằng mọi golden path đều phải bao trùm production, Kubernetes, mọi môi trường và mọi tài nguyên. Điều bắt buộc là **nội dung được hỗ trợ phải đủ để đạt kết quả mà lộ trình đã công bố**.
+Do not assume every golden path must cover production, Kubernetes, all environments, and all resource types. What is mandatory is that **supported capabilities are sufficient to achieve the outcome the path advertises**.
 
-### Ví dụ ma trận năng lực
+### Example Capability Matrix
 
-| Năng lực | Template Java API | Golden path API lên dev | Golden path API lên production |
-|---|:---:|:---:|:---:|
-| Sinh mã và test mẫu | Có | Có | Có |
-| Tạo repository, owner và catalog | Có thể có | Bắt buộc trong phạm vi ví dụ | Bắt buộc trong phạm vi ví dụ |
-| Cấp quyền và tài nguyên dev | Không cần | Có | Có nếu lộ trình bao gồm dev |
-| Kiểm tra CI/build artifact | Nên có cấu hình mẫu | Có kết quả thực thi | Có kết quả thực thi |
-| Triển khai vào môi trường đích | Không cần | Dev | Production |
-| Guardrails theo mức rủi ro | Mặc định trong file mẫu | Có enforcement cho dev | Có enforcement theo yêu cầu production |
-| Khả năng quan sát và rollback | Có thể cung cấp file mẫu | Có tối thiểu theo use case | Có theo tiêu chuẩn vận hành production |
-| Approval và theo dõi thay đổi | Tùy ngữ cảnh | Theo chính sách dev | Theo chính sách production |
-| SLO và phản ứng sự cố | Không cần | Mức phù hợp dev | Phù hợp mức quan trọng dịch vụ |
-
-Bảng là ví dụ minh họa về **phạm vi hợp đồng**, không áp đặt một chuẩn toàn ngành.
-
-## 5. Khác biệt về bảo mật và guardrails
-
-Template là nơi thuận tiện để đặt **mặc định an toàn**. Chẳng hạn, Dockerfile dùng user không có quyền root, dependencies được ghim phiên bản phù hợp, pipeline có bước kiểm tra lỗ hổng và manifest hạn chế tài nguyên.
-
-Tuy nhiên, các file mặc định không thể tự xác minh tất cả điều kiện tại thời điểm thực thi:
-
-- Người tạo có được phép cấp database hoặc môi trường thuộc team khác không?
-- Namespace, quota, policy mạng và quyền IAM thực tế có đáp ứng quy định không?
-- Artifact được deploy có đúng từ nguồn build được tin cậy không?
-- Secret đã được tham chiếu đúng từ secret manager hay bị ghi lộ vào repo?
-- Production có yêu cầu review hoặc phê duyệt thay đổi không?
-- Policy mới có được áp dụng khi cấu hình hoặc hạ tầng đổi không?
-
-Golden path gắn **guardrails tại các điểm quyết định**: kiểm tra input của portal/API, kiểm soát quyền khi provision, kiểm tra ở CI/CD, chính sách tại runtime và lưu dấu audit. Chính sách có thể phân loại thành mặc định khuyến nghị, cảnh báo hoặc ràng buộc bắt buộc theo rủi ro.
-
-Một nguyên tắc hữu ích: **template làm điều đúng trở nên dễ dàng từ đầu; golden path tiếp tục giữ hệ thống trong ranh giới được hỗ trợ khi công việc diễn ra**.
-
-Điều này không có nghĩa mọi thao tác phải chờ phê duyệt. Nếu policy rõ và mức rủi ro thấp, việc tự động hóa cấp môi trường dev qua self-service giúp giảm ticket. Với thay đổi production rủi ro cao, golden path nên công bố minh bạch điều kiện phê duyệt và thời điểm diễn ra.
-
-## 6. Khác biệt về catalog, ownership và vận hành
-
-### Một file catalog chưa đồng nghĩa dịch vụ đã được quản lý
-
-Template có thể tạo `catalog-info.yaml` chứa tên, mô tả và owner. Nhưng cần xác minh:
-
-1. File có được đăng ký hoặc đồng bộ vào catalog thực tế?
-2. Owner có phải team hợp lệ và còn hoạt động?
-3. Repository, pipeline, môi trường và dashboard đã liên kết?
-4. Metadata có được cập nhật khi dịch vụ đổi owner hay ngừng hoạt động?
-5. Có cách tìm runbook và liên hệ người trực khi dịch vụ gặp sự cố?
-
-Golden path quy định hoặc tự động hóa phần kết nối này. Với đường chuẩn phục vụ triển khai ứng dụng, catalog nên là **điểm tìm thông tin vận hành** chứ không chỉ là trang mô tả được sinh từ template.
-
-### File cấu hình observability chưa đồng nghĩa có khả năng quan sát
-
-Một template có thể chứa cấu hình logging và ví dụ dashboard. Để vận hành thực tế, cần kiểm tra collector, quyền gửi metrics/logs, chính sách giữ dữ liệu, dashboard có dữ liệu, cảnh báo được gửi đến chủ sở hữu và runbook mô tả cách ứng phó.
-
-Golden path bảo đảm những điều đó ở mức phù hợp với use case. Ví dụ, với API chạy dev, người dùng phải xem được log và lỗi; với production, cần thêm các SLI/SLO, cảnh báo và quy trình xử lý sự cố phù hợp với mức quan trọng.
-
-### Trách nhiệm không dừng lại ở công cụ scaffolding
-
-| Hoạt động | Người duy trì template | Đội/platform owner của golden path | Đội ứng dụng |
+| Capability | Java API Template | API-to-Dev Golden Path | API-to-Production Golden Path |
 |---|---|---|---|
-| Cấu trúc project, mã và test mẫu | Thiết kế và cập nhật | Xác định yêu cầu tiêu chuẩn tích hợp | Duy trì mã nghiệp vụ và test |
-| Tạo repo/catalog | Cung cấp file/đầu vào | Điều phối, tích hợp và quan sát kết quả | Duy trì ownership và mô tả |
-| Provisioning, IAM, quota | Cung cấp manifest tham chiếu nếu cần | Cung cấp self-service và thực thi chính sách | Khai báo nhu cầu hợp lệ |
-| Pipeline/runtime | Cung cấp file cấu hình khởi đầu | Duy trì cơ chế build/deploy và tài nguyên nền tảng | Quyết định release, xử lý lỗi ứng dụng |
-| Logs, alerts, rollback | Cung cấp ví dụ hoặc hook | Duy trì nền tảng quan sát và khả năng tích hợp | Xác định SLO nghiệp vụ, xử lý sự cố dịch vụ |
-| Nâng cấp tiêu chuẩn | Version template, tài liệu thay đổi | Chuyển đổi các thành phần của hành trình, hỗ trợ | Áp dụng migration và kiểm tra ứng dụng |
+| Generate code and sample tests | Yes | Yes | Yes |
+| Create repository, owner, and catalog | Optional | Required within example scope | Required within example scope |
+| Provision `dev` permissions and resources | Not needed | Yes | Yes if path includes `dev` |
+| CI checks / artifact build | Should include sample config | Actual execution result | Actual execution result |
+| Deploy to target environment | Not needed | Dev | Production |
+| Risk-tiered guardrails | Defaults in sample files | Enforced for `dev` | Enforced to production standards |
+| Observability and rollback | May provide sample files | Minimum suited to use case | Meets production operational standards |
+| Approvals and change tracking | Context-dependent | Per `dev` policy | Per production policy |
+| SLOs and incident response | Not needed | Appropriate for `dev` | Matched to service criticality |
 
-Một người hoặc một team có thể đảm nhiệm nhiều cột. Sự phân biệt ở đây là **trách nhiệm công việc**, không yêu cầu tổ chức phải lập thêm đội ngũ.
+This table illustrates **contract scope**, not a rigid industry-wide standard.
 
-## 7. Khác biệt lớn nhất về vòng đời: “sinh một lần” và “được hỗ trợ liên tục”
+## 5. Differences in Security and Guardrails
 
-### Vấn đề drift sau khi scaffold
+Templates are a convenient place to put **secure defaults**. For instance, Dockerfiles use non-root users, dependencies pin appropriate versions, pipelines include vulnerability scanning, and manifests include resource limits.
 
-Giả sử template v1.0 sinh pipeline thiếu một kiểm tra mới được tổ chức yêu cầu. Sáu tháng sau, template v2.0 đã bổ sung kiểm tra đó. Những repository tạo từ v1.0 **không tự động thừa hưởng thay đổi** chỉ vì template được nâng phiên bản.
+However, default files alone cannot verify runtime conditions at execution time:
 
-Hiện tượng này thường được gọi là **template drift** hoặc sự phân kỳ giữa artifact đã sinh và chuẩn hiện tại. Golden path trưởng thành cần quyết định cách các dịch vụ cũ được nâng cấp:
+- Is the creator authorized to provision a database or environment for another team?
+- Do the actual namespace, quota, network policies, and IAM roles comply with policy?
+- Does the deployed artifact come from a trusted build source?
+- Are secrets properly referenced from a secret manager rather than leaked into the repo?
+- Does production require peer review or change approval?
+- Are new policies enforced when configurations or infrastructure change?
 
-- Duy trì version và changelog của template lẫn hợp đồng platform API.
-- Xác định phạm vi hỗ trợ, lịch ngừng hỗ trợ và mức độ bắt buộc của từng thay đổi.
-- Phát hành hướng dẫn migration hoặc tự động mở pull request nâng cấp.
-- Tách phần cấu hình chung có thể dùng lại dưới dạng action, pipeline chuẩn hay runtime policy, nếu phù hợp kiến trúc.
-- Theo dõi phiên bản template và mức tương thích trong catalog.
-- Kiểm tra lại dịch vụ sau migration và cung cấp đường rollback phù hợp.
+A golden path places **guardrails at decision points**: validating portal/API inputs, controlling permissions during provisioning, enforcing CI/CD gates, applying runtime policies, and recording audit logs. Policies can be tiered into recommended defaults, warnings, or mandatory blocks based on risk.
 
-Không có cách duy nhất tối ưu. Ví dụ, chia sẻ pipeline tập trung giúp giảm số repo cần sửa, nhưng thay đổi pipeline tập trung cũng có thể ảnh hưởng đồng loạt và phải được kiểm thử/công bố kỹ.
+A helpful rule of thumb: **templates make doing the right thing easy at the start; golden paths keep systems within supported boundaries as work progresses**.
 
-### Mô hình quản trị hai lớp
+This does not mean every action waits on human approval. Where policies are clear and risk is low, automating `dev` environment provisioning via self-service eliminates tickets. For high-risk production changes, the golden path should transparently publish approval criteria and when they apply.
 
-Có thể xem vòng đời gồm hai lớp:
+## 6. Differences in Catalog, Ownership, and Operations
 
-**Lớp 1 — Artifact khởi tạo:** template version, cấu trúc source, test, mã mẫu, manifest và README.
+### A Catalog File Does Not Mean a Service Is Managed
 
-**Lớp 2 — Hành trình được hỗ trợ:** công cụ tự phục vụ, hợp đồng provisioning, chính sách, CI/CD, khả năng vận hành, hỗ trợ và migration.
+A template can generate `catalog-info.yaml` with name, description, and owner. Still, you must verify:
 
-Khi cập nhật một lớp, cần đánh giá hợp đồng tương tác với lớp kia. Chẳng hạn, đổi tên secret reference trong platform API có thể khiến repository cũ thất bại dù template mới hoạt động tốt. Đó là lỗi cần phát hiện bằng kiểm thử xuyên suốt và quy trình quản lý tương thích của golden path.
+1. Is the file actually registered or synced into the live catalog?
+2. Is the owner a valid, active team?
+3. Are the repository, pipeline, environments, and dashboards linked?
+4. Does metadata stay current when a service changes owners or is decommissioned?
+5. Can responders find the runbook and on-call contact during an incident?
 
-## 8. Từ template đơn lẻ đến golden path khả dụng: lộ trình thực hiện
+A golden path defines or automates this wiring. For application delivery paths, the catalog should serve as an **operational lookup hub**, not just a static description generated from a template.
 
-Không cần xây một portal lớn mới có golden path. Bắt đầu bằng một template tốt, một API/CLI hoặc script có hợp đồng rõ và lộ trình chạy được từ đầu đến cuối; mở rộng dần dựa trên vướng mắc thực tế.
+### An Observability Config File Does Not Mean Observability Exists
 
-### Bước 1. Chọn một job-to-be-done cụ thể
+A template can contain logging configuration and an example dashboard. To operate in reality, you must verify collectors, permissions to emit metrics/logs, retention policies, populated dashboards, alerts routed to the owner, and runbooks explaining how to respond.
 
-Thay cho mục tiêu mơ hồ “xây golden path cho backend”, chọn:
+The golden path guarantees these at a level appropriate for the use case. For an API in `dev`, users need access to logs and errors; for production, they also need SLIs/SLOs, alerts, and incident workflows matching service criticality.
 
-> “Lập trình viên thuộc team hợp lệ có thể tạo Java HTTP API và có bản deploy đầu tiên trên dev, kèm owner, log, link dashboard, trong quy trình tự phục vụ được hỗ trợ.”
+### Responsibility Does Not Stop at Scaffolding Tools
 
-Xác định rõ đầu vào bắt buộc, ranh giới môi trường, loại workload được hỗ trợ, điều kiện thành công và trách nhiệm hỗ trợ.
+| Activity | Template Maintainer | Golden Path Platform Owner | Application Team |
+|---|---|---|---|
+| Project layout, starter code, sample tests | Designs and updates | Defines integration standards | Maintains business logic and tests |
+| Repo/catalog creation | Supplies files/inputs | Orchestrates, integrates, monitors outcome | Maintains ownership and descriptions |
+| Provisioning, IAM, quota | Supplies reference manifests if needed | Provides self-service and enforces policy | Declares valid needs |
+| Pipeline/runtime | Supplies starter config files | Maintains build/deploy mechanisms and platform resources | Decides releases, fixes app bugs |
+| Logs, alerts, rollback | Supplies examples or hooks | Maintains observability platform and integration | Defines business SLOs, handles service incidents |
+| Standard upgrades | Versions template, documents changes | Migrates journey components, provides support | Applies migrations and tests the app |
 
-### Bước 2. Kiểm kê những gì template hiện có đã làm được
+A single person or team may wear multiple hats across columns. This separation reflects **functional responsibilities**, not a mandate to create separate org teams.
 
-Đánh dấu chức năng nào **đã hoạt động trong môi trường thật**, chức năng nào mới chỉ là file mẫu:
+## 7. Biggest Lifecycle Difference: "Generate Once" vs. "Continuously Supported"
 
-| Câu hỏi kiểm tra | Dấu hiệu “mới dừng ở template” | Mục tiêu khi nâng lên golden path |
+### The Post-Scaffolding Drift Problem
+
+Suppose template v1.0 generates a pipeline missing a newly mandated organizational check. Six months later, template v2.0 adds that check. Repositories created from v1.0 **do not automatically inherit the change** just because the template was bumped.
+
+This phenomenon is commonly called **template drift** — divergence between generated artifacts and current standards. A mature golden path decides how older services get upgraded:
+
+- Version and maintain changelogs for both templates and platform API contracts.
+- Publish support windows, deprecation schedules, and whether each change is mandatory.
+- Issue migration guides or open automated upgrade pull requests.
+- Extract shared config into centralized reusable actions, standard pipelines, or runtime policies where architecturally appropriate.
+- Track template versions and compatibility status in the catalog.
+- Re-verify services after migration and provide safe rollback paths.
+
+No single approach fits all cases. Centralized shared pipelines reduce the number of repos needing edits, for instance, but central pipeline updates can also affect all services simultaneously and must be carefully tested and communicated.
+
+### Two-Layer Governance Model
+
+Lifecycle can be viewed across two layers:
+
+**Layer 1 — Initialization artifacts:** template version, source layout, tests, sample code, manifests, and README.
+
+**Layer 2 — Supported journey:** self-service tooling, provisioning contracts, policies, CI/CD, operability, support, and migrations.
+
+When updating one layer, evaluate its interaction contract with the other. For example, renaming a secret reference convention in the platform API could break older repositories even while the new template works fine. End-to-end testing and golden path compatibility management exist to catch these issues.
+
+## 8. Evolving from a Standalone Template to a Usable Golden Path: Implementation Roadmap
+
+You do not need a massive portal to launch a golden path. Start with a solid template, a well-contracted API/CLI or script, and an end-to-end working journey; expand iteratively based on real friction.
+
+### Step 1. Pick a Specific Job-to-Be-Done
+
+Instead of a vague goal like "build a backend golden path," choose:
+
+> "A developer on an authorized team can create a Java HTTP API and reach a first healthy deployment on `dev`, complete with owner, logs, and dashboard link, in a supported self-service workflow."
+
+Define required inputs, environment boundaries, supported workload types, success criteria, and support responsibilities.
+
+### Step 2. Audit What the Existing Template Already Solves
+
+Mark which functions **actually work in real environments** versus which are merely sample files:
+
+| Audit Question | Sign It "Stops at Template" | Goal When Elevating to Golden Path |
 |---|---|---|
-| Sinh mã? | Repo được tạo và build local | Giữ chất lượng này, version template |
-| Quyền và môi trường? | README yêu cầu gửi ticket | API có quyền, quota, trạng thái provision |
-| CI/CD? | Có YAML nhưng phải cấu hình thủ công | Pipeline chạy ngay với môi trường hỗ trợ |
-| Catalog? | Có descriptor trong repo | Entry tìm thấy được, owner hợp lệ |
-| Secrets? | File cấu hình đòi nhập secret trực tiếp | Secret reference được cấp và phân quyền |
-| Observability? | README hướng dẫn tự tạo dashboard | Link và dữ liệu log/metric có sẵn |
-| Sự cố? | Lỗi bị chuyển giữa nhiều nhóm | Có owner lộ trình, báo lỗi và kênh hỗ trợ |
-| Nâng cấp? | Sao chép file mới bằng tay | Có version, chính sách hỗ trợ, đường migration |
+| Code generation? | Repo created and builds locally | Preserve quality, version the template |
+| Permissions & environments? | README tells user to file a ticket | API handles auth, quota, provisioning status |
+| CI/CD? | YAML exists but requires manual setup | Pipeline runs immediately for supported environments |
+| Catalog? | Descriptor sits in repo | Entry is searchable with valid owner |
+| Secrets? | Config asks user to paste secrets directly | Secret references provisioned and authorized |
+| Observability? | README says to create dashboards manually | Log/metric links and live data ready out of the box |
+| Incidents? | Failures bounce between teams | Clear path owner, error reporting, support channel |
+| Upgrades? | Copy new files manually | Versioned, support policy, migration path |
 
-Ma trận này giúp chọn **khoảng trống quan trọng nhất**, không nhất thiết phải tự động hóa tất cả ngay lập tức.
+This matrix helps prioritize **the biggest gaps** without requiring you to automate everything on day one.
 
-### Bước 3. Đặt giao diện tự phục vụ và hợp đồng trạng thái
+### Step 3. Establish a Self-Service Interface and State Contract
 
-Thiết kế portal/CLI hoặc API có những thông tin tối thiểu:
+Design a portal/CLI or API capturing at minimum:
 
-- Danh tính người yêu cầu và team/owner.
-- Loại dịch vụ, môi trường, profile tài nguyên và các tùy chọn được hỗ trợ.
-- Validation, policy và thông điệp lỗi có thể xử lý.
-- Mã yêu cầu và trạng thái `PENDING`, `RUNNING`, `READY`, `FAILED` hoặc trạng thái tương đương.
-- Chống tạo trùng khi retry, quản lý lỗi một phần, ghi audit.
-- Kết quả có link repo, catalog, môi trường, pipeline và tài liệu.
+- Requester identity and owning team.
+- Service type, environment, resource profile, and supported options.
+- Validation, policies, and actionable error messages.
+- Request ID and states such as `PENDING`, `RUNNING`, `READY`, `FAILED` (or equivalents).
+- Duplicate prevention on retry, partial-failure management, and audit logging.
+- Output containing links to repo, catalog, environment, pipeline, and docs.
 
-Với công việc kéo dài, nên báo trạng thái từng bước. Nếu cấp tài nguyên thành công nhưng deploy lỗi, người dùng cần biết tài nguyên nào còn tồn tại và phải tiếp tục hoặc dọn dẹp ra sao.
+For long-running tasks, report step-by-step status. If provisioning succeeds but deployment fails, users must know which resources remain and how to resume or clean up.
 
-### Bước 4. Ghép provisioning, CI/CD và guardrails
+### Step 4. Wire Provisioning, CI/CD, and Guardrails
 
-Nối template với automation cấp tài nguyên và pipeline triển khai. Đặt policy tại các điểm có rủi ro thực sự và chú ý quyền tối thiểu, secret manager, quota, kiểm tra artifact và audit.
+Connect the template to resource provisioning automation and deployment pipelines. Enforce policies at real risk points, emphasizing least privilege, secret managers, quotas, artifact checks, and audit logs.
 
-Các công cụ như Terraform, Crossplane, GitHub Actions, GitLab CI, Argo CD hay Backstage **chỉ là ví dụ các lựa chọn thực thi**. Golden path không được định nghĩa bằng tên công cụ; nền tảng có thể dùng công cụ khác khi thỏa hợp đồng trải nghiệm.
+Tools like Terraform, Crossplane, GitHub Actions, GitLab CI, Argo CD, or Backstage **are merely implementation examples**. A golden path is not defined by tool names; the platform can swap tools underneath as long as the experience contract holds.
 
-### Bước 5. Hoàn thiện khả năng quan sát và xử lý ngoại lệ
+### Step 5. Complete Observability and Exception Handling
 
-Bản deploy thành công cần có link đến log/metrics, người phụ trách, cách rollback, tài liệu sự cố và kênh hỗ trợ. Nếu workload không phù hợp template được hỗ trợ, người dùng cần một lộ trình khác hoặc quy trình ngoại lệ rõ ràng.
+A successful deployment must include links to logs/metrics, ownership, rollback procedures, incident docs, and support channels. If a workload does not fit a supported template, users need an alternative path or a clear exception process.
 
-Không nên bắt mọi nhóm tuân thủ một đường duy nhất: golden path là **đường được khuyến nghị và hỗ trợ**, còn ngoại lệ được quản lý theo rủi ro và nhu cầu thực tế.
+Never force every team down one rigid path: a golden path is the **recommended and supported route**, while exceptions are managed around actual risk and business needs.
 
-### Bước 6. Kiểm thử toàn hành trình và cập nhật định kỳ
+### Step 6. Test the Full Journey and Iterate Regularly
 
-Tạo dịch vụ thử từ tài khoản người dùng phù hợp và đi đến trạng thái đã hứa, rồi thực hiện kịch bản lỗi: trùng tên, thiếu quyền, hết quota, build thất bại, deployment health check không đạt. Quan sát thông điệp lỗi, trạng thái từng phần, khả năng tiếp tục và hỗ trợ.
+Create a test service from a realistic developer account and walk it to the promised state, then test failure scenarios: duplicate names, missing permissions, exhausted quota, failed builds, and failed deployment health checks. Inspect error messages, partial state visibility, resumability, and support flow.
 
-Cuối cùng, quản lý golden path như một sản phẩm: có người sở hữu, version, backlog, dữ liệu sử dụng và lịch phản hồi với developer.
+Finally, run the golden path like a product: with an owner, versions, backlog, usage telemetry, and scheduled developer feedback sessions.
 
-## 9. Đo lường: dùng template nhiều chưa chắc golden path đã tốt
+## 9. Measurement: High Template Usage Does Not Guarantee a Good Golden Path
 
-Các chỉ số của template giúp đánh giá **chất lượng khởi tạo**; các chỉ số của golden path cần phản ánh **kết quả đạt được và ma sát xuyên suốt**.
+Template metrics evaluate **initialization quality**; golden path metrics must reflect **achieved outcomes and end-to-end friction**.
 
-| Lớp đo lường | Chỉ số gợi ý | Mục đích |
+| Measurement Layer | Suggested Metric | Purpose |
 |---|---|---|
-| Template | Tỷ lệ sinh repo/file thành công | Phát hiện lỗi scaffolder hoặc input |
-| Template | Tỷ lệ project mẫu build/test thành công | Kiểm tra chất lượng mã khởi đầu |
-| Template | Số lỗi do thay biến hoặc cấu hình mẫu | Xác định vấn đề thiết kế template |
-| Golden path | **Time to first healthy deployment** | Thời gian từ yêu cầu hợp lệ đến bản deploy đầu tiên healthy |
-| Golden path | **End-to-end completion rate** | Tỷ lệ yêu cầu đạt Definition of Done |
-| Golden path | **Self-service rate** | Tỷ lệ hoàn tất không cần trợ giúp thủ công ngoài quy trình chuẩn |
-| Golden path | **Support/exception rate** | Điểm nào khiến người dùng cần ticket hoặc ngoại lệ |
-| Golden path | **Provisioning/deployment failure rate** | Độ tin cậy và vùng lỗi của automation |
-| Golden path | **Developer satisfaction** | Người dùng có hiểu, tin cậy và muốn dùng lại không |
-| Golden path | **Adoption trong nhóm phù hợp** | Bao nhiêu use case đủ điều kiện chọn đường chuẩn |
-| Vòng đời | Tỷ lệ dịch vụ trên phiên bản được hỗ trợ | Khả năng duy trì chuẩn sau khởi tạo |
+| Template | Repo/file generation success rate | Catch scaffolder or input defects |
+| Template | Sample project build/test pass rate | Verify starter code quality |
+| Template | Variable substitution or sample config errors | Spot template design issues |
+| Golden path | **Time to first healthy deployment** | Time from valid request to first healthy deployment |
+| Golden path | **End-to-end completion rate** | Share of requests achieving Definition of Done |
+| Golden path | **Self-service rate** | Share completed without manual help outside standard workflow |
+| Golden path | **Support/exception rate** | Pinpoint where users need tickets or exceptions |
+| Golden path | **Provisioning/deployment failure rate** | Automation reliability and failure hotspots |
+| Golden path | **Developer satisfaction** | Whether users understand, trust, and would reuse the path |
+| Golden path | **Adoption among eligible group** | Share of eligible use cases choosing the golden path |
+| Lifecycle | Share of services on supported versions | Ability to sustain standards post-creation |
 
-Ví dụ giả định:
+Hypothetical example:
 
-- Trong một tuần có 100 lần sử dụng template và 96 repo được tạo thành công: **tỷ lệ scaffolding thành công 96%**.
-- Trong 96 repo đó, chỉ 55 lần người dùng có API chạy healthy trên dev theo tiêu chí đã định: nếu tập 100 yêu cầu đều hợp lệ và có cùng mục tiêu, **tỷ lệ hoàn tất toàn hành trình là 55%**.
+- In one week, a template is used 100 times and 96 repos are generated: **96% scaffolding success rate**.
+- Out of those 96 repos, only 55 result in a healthy API running on `dev` meeting defined criteria: assuming all 100 requests were valid with the same goal, **end-to-end completion rate is 55%**.
 
-Hai chỉ số trả lời hai câu hỏi khác nhau. Chỉ số thứ nhất không thể thay cho chỉ số thứ hai. Khi đo thật, phải xác định mẫu số, loại bỏ yêu cầu cố ý hủy theo quy tắc rõ ràng và phân loại nguyên nhân thất bại; nếu không, so sánh dễ sai lệch.
+These two metrics answer different questions. The first cannot substitute for the second. In real measurement, define the denominator carefully, exclude intentional cancellations using clear rules, and classify failure causes; otherwise comparisons mislead.
 
-Ngoài ra, các chỉ số giao hàng phần mềm như tần suất triển khai, lead time, tỷ lệ triển khai thất bại và thời gian khôi phục có thể phản ánh môi trường phát triển nói chung, nhưng **không được quy mọi cải thiện hoặc suy giảm chỉ do một golden path** nếu chưa có phân tích nguyên nhân.
+Likewise, software delivery metrics such as deployment frequency, lead time, change failure rate, and recovery time reflect the broader development environment, and **improvements or regressions should not be attributed solely to one golden path** without root-cause analysis.
 
-## 10. Những ngộ nhận thường gặp
+## 10. Common Misconceptions
 
-### “Template đã tạo CI/CD YAML nên là golden path”
+### "Our template generates CI/CD YAML, so it's a golden path"
 
-**Chưa đủ căn cứ.** YAML trong repository có thể là bước chuẩn bị rất tốt. Cần xem pipeline có quyền, runner, registry, target environment và kiểm tra thực tế không; khi lỗi xảy ra, có ai hỗ trợ và một trạng thái có thể xác minh không.
+**Not sufficient.** YAML in a repository is a good preparation step. You must check whether the pipeline actually has runners, permissions, a registry, a target environment, real checks, support when things fail, and verifiable status.
 
-### “Golden path nhất thiết phải có developer portal”
+### "A golden path requires a developer portal"
 
-**Không bắt buộc.** Portal giúp khả năng khám phá và self-service, đặc biệt khi có nhiều use case. Một CLI hoặc API với tài liệu rõ, automation, hỗ trợ và tiêu chí hoàn tất cũng có thể thể hiện golden path. Đừng nhầm giao diện với trải nghiệm.
+**Not mandatory.** A portal helps discoverability and self-service, especially with many use cases. A CLI or API with clear docs, automation, support, and completion criteria can also embody a golden path. Do not confuse UI with experience.
 
-### “Golden path càng nhiều automation càng tốt”
+### "More automation always makes a better golden path"
 
-Automation nên phục vụ **kết quả và độ tin cậy**, không phải số lượng bước tự động. Một chuỗi không có thông báo lỗi, không thể retry hoặc rollback có thể tạo nhiều khó khăn hơn. Ưu tiên quy trình quan sát được, khả năng phục hồi và các quyết định có ý nghĩa cho người dùng.
+Automation should serve **outcomes and reliability**, not step count. An automated chain lacking error messages, retries, or rollback can create more pain than value. Prioritize observable workflows, recoverability, and meaningful user decisions.
 
-### “Golden path tốt phải áp vào mọi team”
+### "A good golden path must apply to every team"
 
-Golden path có **phạm vi áp dụng**. Đường chuẩn cho API stateless có thể không phù hợp dịch vụ dữ liệu nhạy cảm hay hệ thống realtime đặc thù. Cần công bố giới hạn, có đường ngoại lệ và dùng phản hồi để mở đường chuẩn mới khi nhu cầu đủ lớn.
+Golden paths have **applicability scope**. A stateless API path may not suit sensitive data workloads or specialized real-time systems. Publish boundaries, provide off-ramps, and use feedback to justify new paths when demand warrants.
 
-### “Đã có template mới thì dịch vụ cũ tự tuân thủ chuẩn mới”
+### "Once we release a new template, old services automatically follow the new standard"
 
-Template sinh mã thường tác động tại thời điểm tạo. Muốn nâng cấp repository cũ cần kế hoạch migration hoặc cơ chế dùng chung phù hợp. Đội nền tảng phải coi nâng cấp và tương thích là phần của vòng đời golden path.
+Code-generation templates typically act at creation time. Upgrading existing repositories requires a migration plan or appropriate shared mechanisms. Platform teams must treat upgrades and compatibility as part of the golden path lifecycle.
 
-### “Golden path thành công khi có nhiều repo được tạo”
+### "A golden path succeeds if many repos are created"
 
-Số lượt sử dụng phản ánh độ phổ biến của điểm vào, chưa nói lên thời gian đến deployment, lỗi provisioning, ticket, khả năng vận hành hoặc mức hài lòng. Cần theo dõi **tỷ lệ đạt kết quả người dùng muốn** và vấn đề họ gặp trong toàn hành trình.
+Usage count reflects entry-point popularity, not time to deployment, provisioning errors, ticket load, operability, or satisfaction. Track **the rate at which users achieve their intended outcome** and the obstacles encountered along the way.
 
-## 11. Bài tập tình huống: template đã đủ để công bố golden path chưa?
+## 11. Case Exercise: Is This Template Ready to Launch as a Golden Path?
 
-Một đội nền tảng có template “Spring Boot Service” tạo được repository, unit test, Dockerfile, `catalog-info.yaml`, workflow CI và deployment manifest. Trong README có các bước sau:
+A platform team has a "Spring Boot Service" template that generates a repository, unit tests, Dockerfile, `catalog-info.yaml`, CI workflow, and deployment manifests. The README lists these manual steps:
 
-1. Gửi ticket xin namespace.
-2. Hỏi đội bảo mật để cấp quyền vào registry.
-3. Sao chép secret thủ công vào CI.
-4. Tạo ingress và tự chọn host.
-5. Tìm nhóm SRE để tạo dashboard.
-6. Đăng ký catalog bằng một thao tác riêng.
+1. File a ticket to request a namespace.
+2. Ask the security team for registry push permissions.
+3. Manually copy secrets into CI settings.
+4. Create an ingress and pick a hostname manually.
+5. Contact SRE to set up a dashboard.
+6. Register the service in the catalog separately.
 
-Đội nền tảng muốn đặt nút “Create Golden Path” trong portal.
+The platform team wants to add a "Create Golden Path" button in the portal.
 
-**Yêu cầu phân tích:**
+**Analysis prompts:**
 
-- Xác định những gì **template đã làm tốt** và những khoảng trống để đạt mục tiêu “dịch vụ chạy trên dev”.
-- Đề xuất ba bổ sung ưu tiên trước khi công bố lộ trình.
-- Viết Definition of Done từ góc nhìn lập trình viên.
-- Chọn hai chỉ số để đánh giá kết quả sau triển khai.
-- Nêu một tình huống thất bại một phần và cách hiển thị/khôi phục.
+- Identify what the **template already handles well** and the gaps blocking the goal "service running on dev."
+- Propose three top additions before publishing the path.
+- Write a Definition of Done from the developer's perspective.
+- Choose two metrics to evaluate outcomes post-launch.
+- Describe one partial-failure scenario and how it should be surfaced and recovered.
 
-**Gợi ý giải quyết:**
+**Suggested solution:**
 
-Template đã giải quyết phần bootstrap, chuẩn code và CI config ban đầu. Ba ưu tiên hợp lý có thể là: **(1)** provision namespace/quyền/secret reference qua hợp đồng tự phục vụ; **(2)** nối pipeline để có deployment healthy; **(3)** đồng bộ catalog với owner và các link log/dashboard. Điều kiện hoàn tất nên chứng minh API đã chạy trên dev, có owner, có tín hiệu sức khỏe và đầu mối hỗ trợ. Hai chỉ số phù hợp là thời gian đến deployment healthy và tỷ lệ yêu cầu hoàn tất không cần ticket. Tình huống lỗi ví dụ: repo và namespace đã được tạo nhưng CI không có quyền đẩy image; hệ thống phải báo `FAILED` ở bước tương ứng, giữ link tới phần đã tạo, cho phép retry an toàn hoặc xử lý dọn dẹp có kiểm soát.
+The template already covers bootstrapping, code standards, and starter CI configs. Three sensible priorities are: **(1)** provision namespaces, permissions, and secret references via a self-service contract; **(2)** wire the pipeline to reach a healthy deployment; **(3)** sync the catalog with ownership and log/dashboard links. Definition of Done should prove the API runs on `dev`, has an owner, emits health signals, and lists support contacts. Suitable metrics are time to healthy deployment and percentage of requests completed without tickets. Example partial failure: repo and namespace are created, but CI lacks image push permissions; the system should report `FAILED` at that step, preserve links to created resources, and support safe retry or controlled cleanup.
 
-## 12. Checklist phân biệt trong thực tế
+## 12. Practical Distinction Checklist
 
-Khi review một giải pháp được giới thiệu là “golden path”, hãy hỏi:
+When reviewing a solution presented as a "golden path," ask:
 
-- [ ] Đầu ra đã hứa là **file/repository**, hay một **kết quả công việc** có thể kiểm tra?
-- [ ] Có mô tả phạm vi hỗ trợ, input, điều kiện hoàn tất và các tình huống ngoại lệ?
-- [ ] Tác vụ có đưa được người dùng qua provisioning, build, deploy hoặc các bước thiết yếu của use case?
-- [ ] Các file cấu hình tạo ra có được hệ thống thực thi thực sự hay chỉ là mẫu?
-- [ ] Có xác thực, ủy quyền, guardrails, quota và audit tại các bước nhạy cảm?
-- [ ] Catalog có owner hợp lệ và liên kết tới môi trường, pipeline và dashboard?
-- [ ] Khi thao tác thất bại một phần, người dùng thấy trạng thái và cách tiếp tục/khắc phục?
-- [ ] Có mức hỗ trợ, người chịu trách nhiệm, cách rollback và quy trình sự cố?
-- [ ] Có version, chính sách tương thích và hướng nâng cấp cho dịch vụ đã tạo?
-- [ ] Các chỉ số đo **kết quả cuối và trải nghiệm** thay vì chỉ đếm số repo?
+- [ ] Is the promised output a **file/repository**, or a **verifiable work outcome**?
+- [ ] Are supported scope, inputs, completion criteria, and exception paths documented?
+- [ ] Does the workflow carry users through provisioning, build, deployment, or other essential steps?
+- [ ] Are generated config files actually executed by platform systems rather than remaining inert samples?
+- [ ] Are authentication, authorization, guardrails, quotas, and audits enforced at sensitive steps?
+- [ ] Does the catalog hold a valid owner and links to environments, pipelines, and dashboards?
+- [ ] On partial failure, do users see clear status and how to resume or remediate?
+- [ ] Are support levels, responsible owners, rollback procedures, and incident processes defined?
+- [ ] Are versioning, compatibility policies, and upgrade paths in place for created services?
+- [ ] Do metrics track **end outcomes and experience** rather than just repository counts?
 
-Nếu giải pháp chỉ trả lời tốt việc “sinh những file nào”, hãy gọi đúng là **template tốt**. Nếu nó dẫn người dùng đến **kết quả được cam kết, quan sát được và có cơ chế hỗ trợ**, nó đã thể hiện tính chất của một **golden path** trong phạm vi công bố.
+If the solution only excels at answering "which files get generated," accurately call it a **good template**. If it guides users to **a committed, observable, and supported outcome**, it embodies a **golden path** within its published scope.
 
-## Kết luận
+## Conclusion
 
-**Template tạo mã ban đầu** chuẩn hóa cách một dự án bắt đầu; **golden path** chuẩn hóa hành trình được hỗ trợ để một nhu cầu kỹ thuật được hoàn thành. Trong một IDP vận hành như sản phẩm nội bộ, template thường là mảnh ghép quan trọng nhưng cần được kết nối với service catalog, self-service API, provisioning, CI/CD, guardrails, runtime, vận hành và phản hồi nhà phát triển.
+**Starter templates** standardize how a project begins; **golden paths** standardize the supported journey to fulfill an engineering need end-to-end. In an IDP run as an internal product, templates are a vital piece, but must connect with the service catalog, self-service APIs, provisioning, CI/CD, guardrails, runtime, operations, and developer feedback.
 
-Cách đánh giá hữu ích nhất không phải là “có những file mẫu hoặc công cụ nào” mà là **lập trình viên có thực sự đạt được kết quả đã hứa, biết cách xác minh, khắc phục và tiếp tục duy trì dịch vụ hay không**.
-
+The most useful measure is not "which sample files or tools exist," but **whether developers reliably achieve the promised outcome, know how to verify and troubleshoot it, and can sustainably maintain the service**.

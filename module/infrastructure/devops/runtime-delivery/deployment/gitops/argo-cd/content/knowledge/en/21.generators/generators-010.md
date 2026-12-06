@@ -1,100 +1,100 @@
-# Đánh giá OCI generator theo hỗ trợ của phiên bản
+# Evaluating the OCI Generator by Version Support
 
-## Mục tiêu và tình huống mở đầu
+## Objective and Opening Scenario
 
-Một nhóm đã dùng Helm chart lưu trong OCI registry và muốn chuyển inventory ApplicationSet sang một OCI artifact. Họ thêm `oci:` vào generator nhưng cluster báo field không hợp lệ, hoặc file được nhận mà controller không tạo Application như dự kiến.
+A team already uses Helm charts stored in an OCI registry and wants to move its ApplicationSet inventory into an OCI artifact. They add `oci:` to `generators`, only for the cluster to reject the field as invalid, or the file is accepted while the controller fails to generate Applications as expected.
 
-Nguyên nhân có thể là nhóm đang suy từ một khả năng OCI sang một khả năng OCI khác. Argo CD đọc được Helm OCI hoặc dùng OCI artifact làm source của một Application không tự chứng minh ApplicationSet controller có OCI generator.
+The cause may be inferring one OCI capability from another OCI capability. The fact that Argo CD can read OCI Helm charts or use an OCI artifact as an Application source does not by itself prove the ApplicationSet controller includes an OCI generator.
 
-**OCI generator được bổ sung trong release upstream Argo CD v3.6.0.** Release note ghi rõ tính năng này. Vì vậy, cần bắt đầu bằng bằng chứng theo phiên bản, không chỉ nhìn tài liệu stable hoặc một ví dụ trên mạng. [Release Argo CD v3.6.0](https://github.com/argoproj/argo-cd/releases/tag/v3.6.0).
+**The OCI generator was added in upstream Argo CD release v3.6.0.** The release notes explicitly document this feature. Therefore, start with version-specific evidence rather than relying solely on `stable` documentation or an online snippet. [Argo CD v3.6.0 Release](https://github.com/argoproj/argo-cd/releases/tag/v3.6.0).
 
-Bài học thuộc phạm vi DEVOPS_ARGO_CD: Git làm nguồn trạng thái mong muốn, Argo CD sinh và đối soát Application để phân phối Kubernetes. OCI artifact có thể là đầu vào đã được đóng gói từ Git; Git vẫn có thể lưu manifest ApplicationSet và tham chiếu tới artifact được chấp thuận.
+This lesson falls within the scope of DEVOPS_ARGO_CD: Git as the source of desired state, Argo CD generating and reconciling Applications for Kubernetes delivery. An OCI artifact can be input packaged from Git; Git can still hold the ApplicationSet manifest referencing an approved artifact.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt OCI generator với Helm OCI và OCI source của Application.
-- Kiểm tra CRD, controller, repo-server và CLI theo release thực tế.
-- Đánh giá artifact, layer, media type, revision và credential.
-- Preview một OCI directory generator trên môi trường có hỗ trợ.
-- Nhận diện giới hạn xác minh chữ ký ở mốc phiên bản được đối chiếu.
-- Phân loại kết quả thành dùng được trong phạm vi đã kiểm chứng, chưa hỗ trợ hoặc chưa đủ bằng chứng.
-- Lập phương án nâng cấp, fallback và kiểm tra vòng đời.
+- Distinguish the OCI generator from Helm OCI and Application OCI sources.
+- Inspect CRD, controller, repo-server, and CLI against the actual release.
+- Evaluate artifacts, layers, media types, revisions, and credentials.
+- Preview an OCI directory generator in a supported environment.
+- Identify signature verification limitations at the referenced release milestone.
+- Classify results as usable within tested scope, unsupported, or insufficient evidence.
+- Plan upgrades, fallbacks, and lifecycle checks.
 
-Các lệnh và manifest trong bài phục vụ đánh giá/lab. Bài không khẳng định đã kiểm tra một cài đặt Argo CD cụ thể của người học. Mốc kỹ thuật chính được đối chiếu là upstream v3.6.0; với bản khác, cần lặp lại quá trình xác minh.
+Commands and manifests in this lesson serve evaluation/lab purposes. This lesson does not claim to have tested a specific learner's Argo CD installation. The primary technical baseline referenced is upstream v3.6.0; for other versions, repeat the verification process.
 
-## 1. Ba khả năng OCI cần phân biệt
+## 1. Three OCI capabilities to distinguish
 
-| Khả năng | Đối tượng cấu hình | Câu hỏi được giải quyết |
+| Capability | Configuration target | Question answered |
 |---|---|---|
-| Helm chart từ OCI registry | Source Helm và credential tương ứng | Một Application lấy chart ở đâu? |
-| OCI artifact làm source Application | `Application.spec.source.repoURL`, revision, path | Một Application đọc manifest từ artifact nào? |
-| OCI generator của ApplicationSet | `ApplicationSet.spec.generators[].oci` | Những Application nào được sinh từ thư mục/file trong artifact? |
+| Helm chart from OCI registry | Helm source and matching credentials | Where does one Application fetch its chart? |
+| OCI artifact as Application source | `Application.spec.source.repoURL`, revision, path | Which artifact does one Application read manifests from? |
+| ApplicationSet OCI generator | `ApplicationSet.spec.generators[].oci` | Which Applications are generated from directories/files inside an artifact? |
 
-Một hệ thống có thể hỗ trợ hàng đầu nhưng chưa hỗ trợ hàng cuối. Cú pháp URL và credential cũng có khác biệt giữa các đường sử dụng; không sao chép toàn bộ cấu hình Helm OCI sang native OCI chỉ vì cùng registry.
+An installation may support the first row without yet supporting the last row. URL syntax and credentials also differ across usage paths; do not copy an entire Helm OCI config to native OCI merely because they share a registry.
 
-### 1.1. OCI generator sinh Application
+### 1.1. OCI generator produces Applications
 
-Mô hình:
+Model:
 
 ~~~mermaid
 flowchart LR
-    A[Git và quy trình build được duyệt] --> B[OCI artifact chứa manifest hoặc inventory]
+    A[Git and approved build pipeline] --> B[OCI artifact with manifests or inventory]
     B --> C[OCI generator]
-    C --> D[Tham số theo directory hoặc file]
-    D --> E[Template ApplicationSet]
+    C --> D[Directory or file parameters]
+    D --> E[ApplicationSet template]
     E --> F[Application]
-    F --> G[Argo CD đọc source và sync workload]
+    F --> G[Argo CD reads source and syncs workloads]
 ~~~
 
-Source của Application con có thể là cùng OCI artifact hoặc một Git repository khác. Đây là hai tầng tham chiếu riêng:
+Child Application sources can point to the same OCI artifact or a separate Git repository. These are two distinct reference layers:
 
 ~~~text
 Generator revision:
-  Quyết định tập tham số và thành viên ApplicationSet.
+  Determines parameter sets and ApplicationSet membership.
 
 Application targetRevision:
-  Quyết định nội dung workload mà Application đọc.
+  Determines workload contents read by the Application.
 ~~~
 
-Đổi generator revision không tự bảo đảm mọi child targetRevision đổi theo đúng ý định nếu template vẫn ghi một giá trị cố định cũ.
+Changing the generator revision does not guarantee child `targetRevision` updates as intended if the template still hardcodes an old fixed value.
 
-### 1.2. OCI artifact không chỉ là container chạy được
+### 1.2. An OCI artifact is not only a runnable container
 
-Artifact có thể đóng gói YAML, JSON, chart hoặc nội dung khác. OCI generator cần đọc được nội dung theo định dạng mà Argo CD hỗ trợ; một image ứng dụng nhiều layer không tự trở thành bundle manifest phù hợp.
+Artifacts can package YAML, JSON, charts, or other content. The OCI generator must read content in a format supported by Argo CD; a multi-layer application container image does not automatically become a valid manifest bundle.
 
-Không dùng kết quả `docker pull` thành công làm bằng chứng generator đọc được thư mục bên trong. Pull được artifact, giải nén đúng layer và sinh đúng Application là những bước khác nhau.
+Do not treat a successful `docker pull` as proof that the generator can read directories inside. Pulling an artifact, unpacking the right layer, and generating the right Applications are separate steps.
 
-## 2. Bằng chứng theo phiên bản
+## 2. Version-specific evidence
 
-### 2.1. Mốc upstream được đối chiếu
+### 2.1. Referenced upstream milestones
 
-| Mốc | Bằng chứng | Kết luận phù hợp |
+| Milestone | Evidence | Appropriate conclusion |
 |---|---|---|
-| Upstream v3.5.0 | Kiểu ApplicationSet được đối chiếu không có generator oci | Không dùng ví dụ native OCI generator v3.6 làm tính năng mặc định của bản này |
-| Upstream v3.6.0 | Release note, kiểu OciGenerator, schema và mã generator có mặt | Có cơ sở đánh giá OCI generator của release này |
-| Bản vá hoặc release mới hơn | Cần xem release note, schema và thử nghiệm tương ứng | Không mặc định mọi giới hạn/hành vi giống v3.6.0 |
-| Bản phân phối có backport | Cần bằng chứng từ bản build và vendor | Không suy chỉ từ số minor hiển thị |
-| Nhánh master/latest | Có thể chứa thay đổi đang phát triển | Không dùng làm bằng chứng runtime của bản đang cài |
+| Upstream v3.5.0 | Inspected ApplicationSet types lack the `oci` generator | Do not treat v3.6 native OCI generator examples as built-in to this release |
+| Upstream v3.6.0 | Release notes, `OciGenerator` type, schema, and generator code present | Basis exists to evaluate this release's OCI generator |
+| Patch or newer release | Must inspect release notes, schema, and corresponding tests | Do not assume every limit/behavior matches v3.6.0 |
+| Vendor distribution with backports | Requires evidence from build and vendor | Do not infer solely from displayed minor version |
+| `master`/`latest` branch | May contain unreleased work in progress | Do not use as runtime evidence for an installed version |
 
-Đối chiếu kiểu dữ liệu ở tag giúp tránh kết luận từ một trang tài liệu bị chuyển hướng. [ApplicationSet types v3.5.0](https://github.com/argoproj/argo-cd/blob/v3.5.0/pkg/apis/application/v1alpha1/applicationset_types.go), [ApplicationSet types v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/pkg/apis/application/v1alpha1/applicationset_types.go).
+Checking data types at exact tags prevents mistakes from redirected documentation pages. [ApplicationSet types v3.5.0](https://github.com/argoproj/argo-cd/blob/v3.5.0/pkg/apis/application/v1alpha1/applicationset_types.go), [ApplicationSet types v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/pkg/apis/application/v1alpha1/applicationset_types.go).
 
-Bảng không phải khuyến nghị cài một bản .0 cũ. Khi chọn bản để vận hành, cần bản vá được tổ chức chấp thuận cùng đánh giá nâng cấp và bảo mật.
+This table is not a recommendation to install an unpatched `.0` release. When selecting an operational version, use an organization-approved patch release with upgrade and security evaluation.
 
-### 2.2. Không tự gán nhãn maturity
+### 2.2. Do not assign maturity labels by guesswork
 
-Feature có tài liệu không tự chứng minh mọi yêu cầu production đã được đáp ứng. Ngược lại, việc không thấy tên nó trong một bảng Alpha/Beta cũng không đủ để suy ra mọi đường sử dụng đã được chứng nhận ổn định.
+Having documentation for a feature does not prove every production requirement is satisfied. Conversely, not seeing its name in an Alpha/Beta table does not mean every usage path is certified stable.
 
-Đọc release note, feature maturity và known limitations của đúng release. Nếu tổ chức yêu cầu một mức hỗ trợ hoặc cam kết vendor cụ thể, ghi đó là tiêu chí riêng. [Feature maturity](https://argo-cd.readthedocs.io/en/stable/operator-manual/feature-maturity/).
+Read release notes, feature maturity, and known limitations for your exact release. If your organization requires a specific support tier or vendor commitment, record that as its own criterion. [Feature maturity](https://argo-cd.readthedocs.io/en/stable/operator-manual/feature-maturity/).
 
-### 2.3. Đừng coi nâng CLI là nâng server
+### 2.3. Do not confuse upgrading the CLI with upgrading the server
 
-CLI mới có thể hiểu file mới nhưng server hoặc controller cũ chưa biết field/RPC cần thiết. CRD mới cũng không tự thêm mã xử lý vào binary cũ.
+A newer CLI may understand a new manifest field while an older server or controller lacks the needed fields or RPCs. A newer CRD also does not inject new handling code into an older binary.
 
-Cần kiểm tra cả tập thành phần, đặc biệt khi cài đặt đang rollout hoặc có nhiều replica dùng image khác nhau.
+Inspect all components, especially during active rollouts or when replicas run mixed images.
 
-## 3. Kiểm kê cài đặt thực tế
+## 3. Inventorying the live installation
 
-### 3.1. Ghi nhận version và image
+### 3.1. Record versions and images
 
 ~~~bash
 argocd version --argocd-context lab
@@ -102,9 +102,9 @@ argocd version --argocd-context lab
 kubectl --context platform-lab -n argocd get deployments,statefulsets -o wide
 ~~~
 
-Tên workload khác nhau theo Helm chart/operator/cách cài. Sau khi xác định đúng ApplicationSet controller, repo-server, API server và application controller, đọc image của các workload đó.
+Workload names vary by Helm chart, operator, or installation method. After identifying the ApplicationSet controller, repo-server, API server, and application controller, read the running container images for those workloads.
 
-Ví dụ với tên mặc định đã được xác nhận:
+Example using verified default names:
 
 ~~~bash
 kubectl --context platform-lab -n argocd get deployment argocd-applicationset-controller -o jsonpath='{.spec.template.spec.containers[*].image}'
@@ -112,73 +112,73 @@ kubectl --context platform-lab -n argocd get deployment argocd-applicationset-co
 kubectl --context platform-lab -n argocd get deployment argocd-repo-server -o jsonpath='{.spec.template.spec.containers[*].image}'
 ~~~
 
-Image tag chỉ là một dấu vết; nếu cần độ chính xác cao hơn, đối chiếu image ID/digest của Pod đang chạy và trạng thái rollout. Không kết luận từ manifest Deployment mới trong khi Pod cũ vẫn xử lý request.
+Image tags are only one clue; for higher precision, inspect running Pod image IDs/digests and rollout status. Do not draw conclusions from a new Deployment manifest while old Pods still handle requests.
 
-Không yêu cầu thành viên xuất token hoặc kubeconfig để ghi version. Các thông tin bí mật không cần thiết cho bước này.
+Never ask team members to dump tokens or kubeconfigs just to record versions. Secrets are unnecessary for this step.
 
-### 3.2. Kiểm tra schema live
+### 3.2. Inspect the live schema
 
 ~~~bash
 kubectl --context platform-lab explain applicationset.spec.generators.oci --api-version=argoproj.io/v1alpha1
 ~~~
 
-Nếu kubectl hoặc OpenAPI không hỗ trợ cách truy vấn thuận tiện này, đọc CRD live bằng quyền kiểm toán phù hợp:
+If `kubectl` or OpenAPI does not support that query conveniently, read the live CRD with appropriate audit permissions:
 
 ~~~bash
 kubectl --context platform-lab get crd applicationsets.argoproj.io -o json
 ~~~
 
-Cần xác định field oci tồn tại trong schema của version được phục vụ, không chỉ thấy chuỗi OCI ở phần mô tả không liên quan.
+Confirm the `oci` field exists in the served version's schema, not merely seeing the string "OCI" in an unrelated description.
 
-Field có trong CRD là điều kiện cần, chưa chứng minh controller hoặc repo-server thực thi được. Field không có là dấu hiệu rõ để dừng áp dụng manifest mới, điều tra phiên bản và quy trình nâng cấp.
+Having the field in the CRD is a necessary condition, not proof that the controller or repo-server can execute it. Missing the field is a clear signal to stop applying the new manifest and investigate version and upgrade plans.
 
-### 3.3. Kiểm tra đường preview
+### 3.3. Inspect the preview path
 
 ~~~bash
 argocd appset generate --help
 ~~~
 
-Đối chiếu CLI/server hỗ trợ đường generate cần dùng. Sau đó thực hiện một ca tối thiểu theo các bước lab phía dưới.
+Verify CLI/server support for the generation path needed. Then run a minimal test case per the lab steps below.
 
-Phân biệt:
+Distinguish:
 
-- CLI không nhận lệnh hoặc flag.
-- API không biết request tương ứng.
-- CRD không nhận field.
-- Controller không có generator.
-- Repo-server không xử lý được nội dung OCI.
-- Registry hoặc artifact không hợp lệ.
+- CLI does not recognize command or flag.
+- API server does not recognize the RPC.
+- CRD rejects the field.
+- Controller lacks the generator.
+- Repo-server cannot process OCI contents.
+- Registry or artifact is invalid.
 
-Các lỗi này không được giải quyết giống nhau. Không bỏ strict validation hoặc đổi tên field sang một phỏng đoán để làm file được nhận.
+These failures have different fixes. Do not disable strict validation or guess alternate field names just to force a file to be accepted.
 
-### 3.4. Dùng server dry-run đúng ý nghĩa
+### 3.4. Use server dry-run for what it actually tests
 
 ~~~bash
 kubectl --context platform-lab apply --dry-run=server --validate=strict -f oci-directory-lab.yaml -o yaml
 ~~~
 
-Đây là kiểm tra API/schema/admission của parent tại thời điểm đó. Nó không chạy đầy đủ quá trình generator và không chứng minh workload hoạt động.
+This checks API/schema/admission of the parent at that moment. It does not run the full generator pipeline or prove workloads work.
 
-Đọc output để bảo đảm field oci được giữ và hiểu đúng. Không dùng `--validate=false` làm bằng chứng hỗ trợ tính năng. Nếu field bị bỏ hoặc cảnh báo unknown field, đó là dữ kiện cần xử lý, không phải warning có thể bỏ qua.
+Inspect output to verify the `oci` field is preserved and understood. Do not use `--validate=false` as evidence of feature support. If a field is dropped or raises an unknown-field warning, treat that as a finding to address, not a warning to ignore.
 
-### 3.5. Không cập nhật riêng CRD một cách mù quáng
+### 3.5. Never blindly update only the CRD
 
-Nếu phát hiện thiếu hỗ trợ, quay về quy trình nâng cấp của hệ thống. Cần phối hợp CRD, binary, chart/operator và cấu hình liên quan.
+If support is missing, return to your system's upgrade procedure. CRDs, binaries, charts/operators, and related configs must be coordinated.
 
-Không áp dụng CRD từ master lên production chỉ để chấp nhận một file mới. Việc schema nhận được object nhưng controller cũ không xử lý có thể làm vận hành khó hiểu hơn.
+Do not apply a CRD from `master` onto production just to make a new manifest pass validation. Letting schema accept an object that an older controller cannot process makes operations harder to diagnose.
 
-Kế hoạch nâng cấp cần có snapshot/backup phù hợp, lab, kiểm tra tương thích, release note và phương án rollback được đánh giá. [Hướng dẫn nâng v3.5 lên v3.6](https://argo-cd.readthedocs.io/en/release-3.6/operator-manual/upgrading/3.5-3.6/).
+An upgrade plan needs appropriate snapshots/backups, lab validation, compatibility checks, release notes, and an evaluated rollback plan. [Upgrading v3.5 to v3.6](https://argo-cd.readthedocs.io/en/release-3.6/operator-manual/upgrading/3.5-3.6/).
 
-## 4. Đánh giá artifact trước generator
+## 4. Evaluating the artifact before the generator
 
-### 4.1. Directory và file là hai chế độ
+### 4.1. Directory and file are two modes
 
-| Chế độ | Dữ liệu dùng để sinh tham số | Nhu cầu minh họa |
+| Mode | Data used to generate parameters | Illustrative need |
 |---|---|---|
-| Directories | Cấu trúc thư mục trong artifact | Mỗi thư mục component thành một Application |
-| Files | Nội dung YAML/JSON phù hợp trong artifact | Mỗi record cấu hình tạo tham số Application |
+| Directories | Directory structure inside artifact | Each component directory becomes an Application |
+| Files | Matching YAML/JSON contents inside artifact | Each config record produces Application parameters |
 
-Trong ví dụ directory:
+In a directory example:
 
 ~~~text
 bundle/
@@ -189,39 +189,39 @@ bundle/
         └── configmap.yaml
 ~~~
 
-Pattern components/* nhắm hai thư mục alpha và beta trong nội dung đã giải nén, không phải đường dẫn repository registry hay thư mục trên máy repo-server.
+Pattern `components/*` targets the `alpha` and `beta` directories inside unpacked content, not registry repository paths or paths on the repo-server host.
 
-Với file mode, phải kiểm tra kiểu record, key bắt buộc, null, mảng/object và cấu trúc path theo release. Không xem việc parse YAML thành công là đã validate destination hoặc quyền.
+In file mode, check record schemas, required keys, nulls, arrays/objects, and release-specific path structures. Do not treat YAML parsing cleanly as having validated destinations or permissions.
 
-### 4.2. Layer và media type
+### 4.2. Layers and media types
 
-Tài liệu OCI source của release được đối chiếu yêu cầu artifact phù hợp với cơ chế repo-server, gồm điều kiện layer và media type được chấp nhận. Các mặc định gồm dạng tar+gzip cho OCI layer và dạng nội dung Helm chart tương ứng.
+OCI source documentation for the referenced release requires artifacts compatible with repo-server mechanics, including accepted layer counts and media types. Defaults include `tar+gzip` for OCI layers and matching Helm chart content types.
 
-Một artifact nhiều layer hoặc layer có media type khác có thể bị từ chối. Nếu thêm media type tùy chỉnh, đó là thay đổi cấu hình repo-server cần review, không phải chỉnh một field ApplicationSet đơn lẻ. [OCI source trong release 3.6](https://argo-cd.readthedocs.io/en/release-3.6/user-guide/oci/).
+A multi-layer artifact or a layer with a different media type may be rejected. Adding custom media types is a repo-server configuration change requiring review, not a single ApplicationSet field tweak. [OCI source in release 3.6](https://argo-cd.readthedocs.io/en/release-3.6/user-guide/oci/).
 
-Không chỉ nhìn media type của manifest ngoài cùng; cần kiểm tra descriptor của layer chứa nội dung mà Argo CD sẽ đọc.
+Do not inspect only the outer manifest's media type; inspect the descriptor of the layer holding the contents Argo CD will read.
 
-### 4.3. Tag không đồng nghĩa bất biến
+### 4.3. Tags are not synonymous with immutability
 
-Tag 1.0.0 nhìn giống phiên bản nhưng registry có thể cho phép ghi đè. Digest xác định nội dung theo cơ chế OCI; chính sách tag immutability là điều kiện riêng của registry.
+Tag `1.0.0` looks like a version, yet a registry can allow overwriting it. Digests identify content under OCI; tag immutability policies are separate registry rules.
 
-Khi đánh giá, ghi:
+When evaluating, record:
 
 ~~~text
 Registry/repository:
-Reference được khai báo:
-Digest resolve tại thời điểm kiểm tra:
-Số layer và layer media type:
-Cấu trúc thư mục/file sau giải nén:
-Ai có quyền push, đổi tag hoặc xóa artifact:
-Chính sách retention và immutability:
+Declared reference:
+Digest resolved at inspection time:
+Layer count and layer media types:
+Directory/file structure after unpacking:
+Who has permission to push, retag, or delete artifacts:
+Retention and immutability policies:
 ~~~
 
-Nếu generator và child cùng ghi tag nhưng tag bị chuyển giữa hai lần đọc, chúng có thể nhìn nội dung khác nhau. “Cùng chuỗi revision” chưa bảo đảm cùng content khi reference mutable.
+If both generator and child specify a tag and that tag moves between two reads, they can see different contents. "Same revision string" does not guarantee identical content when the reference is mutable.
 
-### 4.4. Revision generator và child phải được quản lý cùng ý định
+### 4.4. Generator and child revisions must be managed with shared intent
 
-Ví dụ sai ý định:
+Example of mismatched intent:
 
 ~~~yaml
 generators:
@@ -234,54 +234,54 @@ template:
       targetRevision: 1.0.0
 ~~~
 
-Generator có thể phát hiện thư mục mới của 1.1.0 nhưng child vẫn đọc source 1.0.0, nơi chưa có thư mục đó.
+The generator can discover a new directory from `1.1.0` while the child still reads source `1.0.0`, where that directory does not exist yet.
 
-Không phải lúc nào hai revision cũng phải giống: file generator có thể dùng OCI làm inventory và Git làm workload. Nhưng nếu thiết kế yêu cầu cùng một bundle thì phải cập nhật cả hai tham chiếu hoặc có cơ chế bảo đảm chúng thống nhất.
+The two revisions do not always have to match: a file generator can use OCI as inventory and Git for workloads. But if the design expects the same bundle, both references must update together or enforce consistency.
 
-## 5. Credential, TLS và môi trường mạng
+## 5. Credentials, TLS, and network environment
 
-### 5.1. Pull được trên laptop chưa chứng minh Argo CD pull được
+### 5.1. Pulling on a laptop does not prove Argo CD can pull
 
-Máy người dùng có thể có registry login, CA hoặc proxy khác với repo-server. OCI generator sử dụng dịch vụ repository của Argo CD, nên cần kiểm tra đường truy cập và credential thực tế của cài đặt.
+A user's workstation may have registry logins, CAs, or proxies different from repo-server. The OCI generator uses Argo CD's repository service, so you must verify the installation's actual access path and credentials.
 
-Mã generator v3.6.0 gọi các phương thức đọc directory/file OCI thông qua dịch vụ repository. Đây là lý do repo-server và API tương ứng phải hỗ trợ cùng chức năng. [Mã OCI generator v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/generators/oci.go).
+v3.6.0 generator code calls OCI directory/file reading methods through the repository service. This is why repo-server and its API must support the same capability. [OCI generator code v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/generators/oci.go).
 
-### 5.2. Không trộn hai loại cấu hình OCI
+### 5.2. Do not mix the two OCI configuration paths
 
-Native OCI source có đường cấu hình repository type oci. Helm OCI có đường cấu hình Helm/enableOCI và quy tắc URL riêng.
+Native OCI sources use repository type `oci` configuration. Helm OCI uses Helm/`enableOCI` configuration and its own URL rules.
 
-Đối chiếu chính xác tài liệu của release cho loại source đang dùng. Không giả định chỉ thêm enableOCI vào mọi Secret Git hoặc Helm là đủ cho OCI generator.
+Check the exact documentation for your release and source type. Do not assume adding `enableOCI` to every Git or Helm Secret suffices for the OCI generator.
 
-Bài lab có thể dùng artifact public trong registry lab để tách lỗi nội dung khỏi lỗi private credential. Đánh giá production vẫn phải có ca registry private và quyền pull tối thiểu nếu đó là yêu cầu thật.
+A lab can use a public artifact in a lab registry to separate content errors from private credential errors. Production evaluation still requires testing private registries and least-privilege pull permissions if required.
 
-Không commit username/password/token vào manifest bài học. Repository Secret hoặc credential template phải được cấp qua cơ chế quản lý bí mật của tổ chức.
+Never commit usernames/passwords/tokens in lesson manifests. Repository Secrets or credential templates must be provisioned via your organization's secret management mechanism.
 
-### 5.3. Không chữa lỗi TLS bằng cách hạ bảo vệ chung
+### 5.3. Do not fix TLS errors by globally lowering protections
 
-Phân biệt CA chưa được tin cậy, DNS, proxy, authentication và quyền repository. Cài CA hoặc sửa endpoint phù hợp với thiết kế lab.
+Distinguish untrusted CAs, DNS, proxies, authentication, and repository permissions. Install CAs or fix endpoints to match lab design.
 
-Plain HTTP registry và các flag insecure có thể có hành vi khác theo release. Không dùng một ví dụ Helm OCI cũ để suy ra repo-server native OCI sẽ xử lý giống nhau.
+Plain HTTP registries and insecure flags can behave differently across releases. Do not take an old Helm OCI snippet and assume repo-server handles native OCI identically.
 
-## 6. Lab có điều kiện: directory generator trên bản có hỗ trợ
+## 6. Conditional lab: directory generator on a supported version
 
-### 6.1. Cổng trước lab
+### 6.1. Pre-lab gate
 
-Chỉ tiếp tục khi có bằng chứng:
+Proceed only when evidence confirms:
 
 ~~~text
-CRD nhận field oci.
-ApplicationSet controller có OCI generator.
-Repo-server hỗ trợ đọc directory/file OCI tương ứng.
-CLI/server preview tương thích.
-Registry/credential/CA hoạt động.
-Artifact có định dạng được chấp nhận.
+CRD accepts the oci field.
+ApplicationSet controller includes the OCI generator.
+Repo-server supports reading OCI directories/files.
+CLI/server preview is compatible.
+Registry/credentials/CA work.
+Artifact uses an accepted format.
 ~~~
 
-Nếu không đạt, ghi NOT_SUPPORTED hoặc INSUFFICIENT_EVIDENCE cho môi trường hiện tại và chuyển sang phần phương án thay thế. Không cần nâng cấp cluster chỉ để hoàn thành mục tiêu học đánh giá.
+If not met, record `NOT_SUPPORTED` or `INSUFFICIENT_EVIDENCE` for the current environment and move to the alternatives section. Do not upgrade a cluster solely to finish this evaluation lesson.
 
-### 6.2. Chuẩn bị hai component vô hại
+### 6.2. Prepare two harmless components
 
-Trong thư mục bundle/components/alpha/configmap.yaml:
+In `bundle/components/alpha/configmap.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -293,7 +293,7 @@ data:
   release: "1.0.0"
 ~~~
 
-Trong bundle/components/beta/configmap.yaml:
+In `bundle/components/beta/configmap.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -305,13 +305,13 @@ data:
   release: "1.0.0"
 ~~~
 
-Không ghi namespace để lab dùng namespace đích của Application. Không đóng gói secret hoặc credential vào artifact.
+Omit `namespace` so the lab uses the Application's destination namespace. Never pack secrets or credentials into artifacts.
 
-Thư mục ngoài bundle không nên bị đưa vào archive ngoài ý định. Kiểm tra danh sách file trước khi push.
+Directories outside `bundle` must not leak into the archive unintentionally. Check the file list before pushing.
 
-### 6.3. Đóng gói và push vào registry lab
+### 6.3. Package and push to a lab registry
 
-Ví dụ Bash, từ thư mục cha chứa bundle:
+Bash example, from the parent directory containing `bundle`:
 
 ~~~bash
 tar -czf bundle-1.0.0.tar.gz -C bundle .
@@ -321,13 +321,13 @@ tar -tzf bundle-1.0.0.tar.gz
 oras push ghcr.io/example/argo-oci-lab:1.0.0 bundle-1.0.0.tar.gz:application/vnd.oci.image.layer.v1.tar+gzip
 ~~~
 
-Thay registry/repository bằng nơi được phép ghi của lab. Đăng nhập registry bằng cơ chế an toàn đã chuẩn bị; không đưa mật khẩu vào history theo ví dụ minh họa.
+Replace registry/repository with a writable lab location. Log in securely via your prepared mechanism; never put passwords into shell history.
 
-Lệnh push tạo hoặc cập nhật artifact ở registry thật khi người học chạy. Chọn tag mới hoặc registry có immutability theo mục tiêu, tránh ghi đè bản đang được hệ thống khác sử dụng.
+The push command creates or updates a real artifact in the registry when executed. Pick a fresh tag or an immutable registry matching your goal, avoiding overwriting versions used by other systems.
 
-Dùng một tarball một layer cùng media type rõ ràng giúp kiểm tra định dạng, thay vì giả định mọi cách push thư mục của mọi phiên bản ORAS đều giống nhau. [ORAS push](https://oras.land/docs/commands/oras_push/).
+Using a single tarball layer with an explicit media type makes format verification deterministic instead of assuming every ORAS version's directory push behaves identically. [ORAS push](https://oras.land/docs/commands/oras_push/).
 
-### 6.4. Ghi digest và xem layer
+### 6.4. Record digest and inspect layers
 
 ~~~bash
 oras resolve ghcr.io/example/argo-oci-lab:1.0.0
@@ -335,29 +335,29 @@ oras resolve ghcr.io/example/argo-oci-lab:1.0.0
 oras manifest fetch ghcr.io/example/argo-oci-lab:1.0.0
 ~~~
 
-Đọc output và ghi digest, số layer, media type. Đừng nhầm digest của manifest với digest của layer.
+Read output and record digest, layer count, and media type. Do not confuse the manifest digest with the layer digest.
 
-Các lệnh ORAS là kiểm tra registry từ máy người học. Chúng chưa chứng minh repo-server dùng đúng credential hoặc thấy cùng nội dung. [ORAS resolve](https://oras.land/docs/commands/oras_resolve/), [manifest fetch](https://oras.land/docs/commands/oras_manifest_fetch/).
+ORAS commands test the registry from the learner's machine. They do not prove repo-server uses the right credentials or sees the same content. [ORAS resolve](https://oras.land/docs/commands/oras_resolve/), [manifest fetch](https://oras.land/docs/commands/oras_manifest_fetch/).
 
-### 6.5. Project và namespace lab
+### 6.5. Lab project and namespace
 
-Chuẩn bị namespace oci-gen-lab bằng nền tảng. Project oci-gen-lab cần cho phép:
+Provision namespace `oci-gen-lab` via the platform. Project `oci-gen-lab` must allow:
 
 ~~~text
-Source OCI repository đã chọn.
-Cluster lab.
+Selected OCI source repository.
+Lab cluster.
 Namespace oci-gen-lab.
-Loại ConfigMap.
-Không có đích namespace quản trị hay tài nguyên cluster-scoped.
+ConfigMap kind.
+No management namespaces or cluster-scoped resources.
 ~~~
 
-Cú pháp sourceRepos phải theo URL và hành vi của release. Xác minh bằng ca thực tế; không mở wildcard toàn bộ nguồn chỉ để bypass lỗi cấu hình.
+`sourceRepos` syntax must match your release's URL and matching rules. Verify with a real test case; do not open a global source wildcard just to bypass configuration errors.
 
-Hai child trong lab dùng cùng namespace nhưng tên ConfigMap khác nhau, nên không cùng quản lý một tài nguyên. Nếu source đóng gói có cùng tên tài nguyên, phải tách namespace hoặc định danh trước khi sync.
+Both lab children share the same namespace yet have distinct ConfigMap names, so they do not fight over one resource. If packaged sources share resource names, separate namespaces or identities before syncing.
 
-### 6.6. ApplicationSet directory mẫu
+### 6.6. Sample directory ApplicationSet
 
-Lưu oci-directory-lab.yaml:
+Save `oci-directory-lab.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -394,32 +394,32 @@ spec:
         namespace: oci-gen-lab
 ~~~
 
-Mẫu dựa trên cấu trúc OCI generator của mốc v3.6.0 và dùng tag cố định cho lab. Giữ tag không bị ghi đè trong phép đo, đồng thời ghi digest thực tế.
+This sample follows the v3.6.0 OCI generator structure and uses a fixed tag for the lab. Keep the tag un-overwritten during evaluation while recording the actual digest.
 
-Mẫu chưa bật child auto-sync. Preserve true phục vụ lựa chọn giữ workload của lab theo cơ chế vòng đời tương ứng, không phải bảo vệ mọi thao tác xóa.
+Child auto-sync is not enabled. `preserveResourcesOnDeletion: true` supports the lab's choice to keep workloads per lifecycle rules, not protection against all deletion actions.
 
-Những field path tương tự Git directory generator ở chế độ Go Template, nhưng cần kiểm tra trên release đang dùng. [OCI generator release 3.6](https://argo-cd.readthedocs.io/en/release-3.6/operator-manual/applicationset/Generators-OCI/).
+Path fields mirror the Git directory generator in Go Template mode, though they must be checked on your running release. [OCI generator release 3.6](https://argo-cd.readthedocs.io/en/release-3.6/operator-manual/applicationset/Generators-OCI/).
 
-### 6.7. Preview và kiểm tra output
+### 6.7. Preview and inspect output
 
 ~~~bash
 argocd appset generate oci-directory-lab.yaml --argocd-context lab -o yaml
 ~~~
 
-Kỳ vọng:
+Expected:
 
 | Application | Source path | Revision | Destination namespace |
 |---|---|---|---|
 | oci-lab-alpha | components/alpha | 1.0.0 | oci-gen-lab |
 | oci-lab-beta | components/beta | 1.0.0 | oci-gen-lab |
 
-Đọc cả repoURL, project và server. Không chỉ đếm hai tên.
+Check `repoURL`, `project`, and `server` as well. Do not just count two names.
 
-Nếu preview lỗi, phân loại trước: version/schema/RPC, auth/TLS, media type/layer, artifact path hay template. Không đổi thành List rồi báo OCI generator đã pass; đó là một phương án khác, không phải cùng phép đo.
+If preview fails, classify first: version/schema/RPC, auth/TLS, media type/layer, artifact path, or template. Do not switch to List and report OCI generator passed; that is a fallback, not the same measurement.
 
-### 6.8. Áp dụng có kiểm soát
+### 6.8. Controlled apply
 
-Sau khi preview và điều kiện project/source đạt:
+Once preview and project/source preconditions pass:
 
 ~~~bash
 kubectl --context platform-lab apply -f oci-directory-lab.yaml
@@ -429,7 +429,7 @@ kubectl --context platform-lab -n argocd get applicationset oci-directory-lab -o
 kubectl --context platform-lab -n argocd get applications -l app.kubernetes.io/part-of=oci-directory-lab
 ~~~
 
-Đọc child spec, owner reference và finalizer. Sau đó diff/sync đúng Application lab nếu mục tiêu bao gồm workload:
+Inspect child specs, owner references, and finalizers. Then diff/sync the specific lab Applications if the goal includes workloads:
 
 ~~~bash
 argocd app diff oci-lab-alpha --argocd-context lab
@@ -441,11 +441,11 @@ argocd app sync oci-lab-beta --argocd-context lab
 kubectl --context platform-lab -n oci-gen-lab get configmaps
 ~~~
 
-ApplicationSet sinh child thành công và Application đọc OCI source thành công là hai bằng chứng riêng. Ghi kết quả từng bước.
+ApplicationSet generating children cleanly and Applications reading OCI sources cleanly are two separate pieces of evidence. Record results for each step.
 
-## 7. Đánh giá OCI file generator
+## 7. Evaluating the OCI file generator
 
-Ví dụ artifact inventory chứa:
+Example inventory artifact contents:
 
 ~~~text
 inventory/
@@ -453,7 +453,7 @@ inventory/
 └── beta.yaml
 ~~~
 
-Một record:
+One record:
 
 ~~~yaml
 appName: alpha
@@ -461,7 +461,7 @@ workloadPath: apps/alpha
 namespace: workload-alpha
 ~~~
 
-Generator có thể được khai báo:
+The generator can be declared as:
 
 ~~~yaml
 generators:
@@ -472,204 +472,204 @@ generators:
         - path: inventory/*.yaml
 ~~~
 
-Template có thể đọc appName/workloadPath/namespace và trỏ tới Git source riêng. Không cần ép child cũng dùng OCI nếu artifact chỉ là inventory.
+The template can read `appName`/`workloadPath`/`namespace` and point to a separate Git source. You do not have to force children to use OCI when the artifact is only an inventory.
 
-Cần kiểm chứng:
+Verify:
 
-- File đơn object và dạng mảng được release hỗ trợ ra sao.
-- Path metadata và pathParamPrefix.
-- Kiểu số/boolean/null khi dùng Go Template.
-- Missing key và field tùy chọn.
-- Tên trùng giữa các record.
-- Giá trị project/destination ngoài phạm vi.
-- Artifact inventory và Git workload được gắn revision thế nào.
+- How single-object vs. array files are supported in your release.
+- Path metadata and `pathParamPrefix`.
+- Numbers/booleans/nulls with Go Template.
+- Missing keys and optional fields.
+- Duplicate names across records.
+- Out-of-scope project/destination values.
+- How inventory artifact revisions and Git workload revisions are pinned.
 
-Không lấy namespace từ inventory chưa tin cậy rồi coi đây chỉ là dữ liệu. Người phát hành inventory có ảnh hưởng trực tiếp tới tập triển khai.
+Do not take `namespace` from an untrusted inventory and dismiss it as "just data." Publishers of the inventory directly influence the deployment set.
 
-## 8. Digest, tag và semver trong quyết định vận hành
+## 8. Digests, tags, and semver in operational decisions
 
-### 8.1. Ba cách chọn reference có mục tiêu khác nhau
+### 8.1. Three ways to pick a reference have different goals
 
-| Lựa chọn | Lợi ích | Điều cần kiểm tra |
+| Option | Benefit | What to check |
 |---|---|---|
-| Tag phiên bản được registry cưỡng chế bất biến | Dễ đọc, phù hợp promote có kiểm soát | Chính sách tag và retention thực tế |
-| Digest được đường sử dụng hỗ trợ | Gắn nội dung cụ thể | Cú pháp/hành vi generator và child theo release, khả năng giữ artifact |
-| Ràng buộc semver hoặc tag mutable | Tự theo các bản phù hợp | Tập chọn, cache, rollout, rollback và kiểm soát nguồn phát hành |
+| Version tag enforced immutable by registry | Readable, fits controlled promotion | Actual tag immutability and retention policies |
+| Digest where supported by the path | Pins exact content | Generator and child syntax/behavior per release, artifact retention |
+| Semver constraints or mutable tags | Tracks matching versions automatically | Selected set, cache, rollout, rollback, and publisher controls |
 
-OCI source của Application có tài liệu hỗ trợ tag hoặc digest; với generator và các thao tác phụ như webhook, vẫn phải kiểm chứng đúng đường sử dụng của release. Không suy rằng mọi lựa chọn revision có hành vi refresh giống nhau.
+Application OCI sources document support for tags or digests; for the generator and auxiliary paths like webhooks, still verify the exact path in your release. Do not assume all revision choices share identical refresh behavior.
 
-### 8.2. Chọn mới nhất không phải phê duyệt nội dung
+### 8.2. Picking latest is not content approval
 
-Semver constraint có thể làm generator chọn một artifact mới mà không đổi chuỗi revision trong Git. Khi đó Git lưu quy tắc lựa chọn, không lưu duy nhất digest đang được dùng.
+A semver constraint can cause the generator to pick a new artifact without any Git change to the revision string. Git then stores the selection rule rather than uniquely pinning the active digest.
 
-Nếu tổ chức yêu cầu approval cho từng bundle, pin tham chiếu được chấp thuận và cập nhật qua review phù hợp. Nếu chủ động dùng tự cập nhật, ghi rõ ai có quyền publish version phù hợp và phạm vi rollout.
+If your organization requires per-bundle approval, pin approved references and update through proper review. If intentionally auto-updating, document who can publish matching versions and the rollout blast radius.
 
-### 8.3. Rollback phải giữ được nội dung cũ
+### 8.3. Rollback requires retaining old content
 
-Một kế hoạch quay lại tag cũ chỉ có ích nếu artifact vẫn còn, credential còn đọc được và dữ liệu workload cho phép quay lại.
+A plan to revert to an old tag only works if the artifact still exists, credentials still read it, and workload data permits rolling back.
 
-Registry garbage collection, retention hoặc xóa tag có thể làm bản rollback mất sẵn sàng. Lưu bằng chứng digest và kiểm tra retention; không gọi registry là backup duy nhất của Git, dữ liệu hoặc manifest.
+Registry garbage collection, retention rules, or tag deletion can make rollback targets unavailable. Record digest provenance and check retention; never treat the registry as the sole backup of Git, data, or manifests.
 
-## 9. Giới hạn xác minh nguồn ở mốc v3.6.0
+## 9. Source verification limitations at v3.6.0
 
-Đây là một điều kiện quyết định quan trọng: tài liệu và mã OCI generator v3.6.0 nêu rằng generator chưa xác minh chữ ký artifact bằng cosign/sigstore, và chưa áp dụng source integrity enforcement qua AppProject.spec.sourceIntegrity cho đầu vào OCI generator.
+This is a decisive check: documentation and code for the v3.6.0 OCI generator state that the generator does not verify artifact signatures with cosign/sigstore, and does not enforce `AppProject.spec.sourceIntegrity` on OCI generator inputs.
 
-Trong mã được đối chiếu, hàm xử lý source integrity của OCI generator trả về không có cấu hình xác minh. Vì vậy, **artifact có signature không đồng nghĩa generator đã kiểm tra signature đó**. [Known limitations và mã v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/generators/oci.go).
+In the referenced source code, the OCI generator's source integrity handler returns without verification checks configured. Therefore, **having a signed artifact does not mean the generator verified that signature**. [Known limitations and v3.6.0 code](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/generators/oci.go).
 
-Cần phân biệt:
+Distinguish:
 
 ~~~text
 Digest:
-  Giúp nhận diện nội dung.
+  Identifies exact content.
 
-Chữ ký:
-  Gắn nội dung với danh tính/chính sách tin cậy theo cơ chế ký.
+Signature:
+  Binds content to a signing identity/trust policy.
 
 Registry authentication:
-  Giới hạn ai đọc hoặc ghi.
+  Restricts who can read or push.
 
 Verification enforcement:
-  Chặn nội dung không đáp ứng chính sách tại đường thực thi.
+  Blocks non-compliant content along the execution path.
 ~~~
 
-Một pipeline đã verify trước khi promote có thể là lớp kiểm soát bù đắp, nhưng phải mô tả chính xác điểm thực thi, quyền push và khả năng bypass. Nó không biến OCI generator thành tính năng verify mà release chưa có.
+A pipeline verifying before promotion can act as a compensating control, provided you document the exact enforcement point, push permissions, and bypass paths. It does not turn the OCI generator into an enforcement capability absent in the release.
 
-Nếu yêu cầu bắt buộc là controller phải chặn artifact không ký ngay tại lúc sinh tham số, kết luận phù hợp cho đường này ở mốc đối chiếu có thể là **chưa đáp ứng yêu cầu**, dù lab directory đã sinh Application thành công.
+If a mandatory requirement is that the controller block unsigned artifacts right at parameter generation, the proper conclusion for this path at the referenced milestone may be **does not meet requirement**, even if the directory lab generated Applications successfully.
 
-Với release mới hơn, kiểm tra lại tài liệu và thử âm bằng artifact không hợp lệ trong lab; không kéo giới hạn v3.6.0 sang mọi tương lai hoặc tự giả định giới hạn đã được sửa.
+For newer releases, re-check documentation and run negative tests with invalid artifacts in a lab; do not carry v3.6.0 limitations forward indefinitely or assume a gap was fixed without testing.
 
-## 10. Polling, cache và webhook theo release
+## 10. Polling, cache, and webhooks per release
 
-OCI generator có cơ chế requeue theo cấu hình và mặc định của release. Một khoảng polling không bảo đảm toàn bộ workload cập nhật trong đúng khoảng đó; còn cache, registry, render và sync.
+The OCI generator has requeue mechanics configurable per release defaults. A polling interval does not guarantee all workloads update within that exact window; caches, registry behavior, rendering, and syncing all contribute.
 
-Tài liệu release 3.6 mô tả webhook OCI generator cho GHCR với điều kiện event, repository và revision phù hợp. Không suy ra mọi registry phát cùng payload hoặc mọi media type đều tạo event được GHCR gửi.
+Release 3.6 docs describe OCI generator webhooks for GHCR given matching events, repositories, and revisions. Do not assume every registry emits the same payloads or every media type triggers the same GHCR events.
 
-Có hai đối tượng cần refresh khi cùng dùng artifact:
+Two objects must refresh when sharing an artifact:
 
-- ApplicationSet cần sinh lại tập Application.
-- Application con cần cập nhật việc đọc source của nó.
+- ApplicationSet must regenerate the Application set.
+- Child Applications must refresh reading their sources.
 
-Webhook của ApplicationSet và webhook API server cho source Application là hai đường khác nhau theo tài liệu. Một delivery tới một endpoint chưa chứng minh cả hai tầng đã cập nhật.
+ApplicationSet webhooks and API server webhooks for Application sources are two separate endpoints per docs. One delivery to one endpoint does not prove both layers refreshed.
 
-Bài lab ưu tiên polling với tag giữ bất biến để giảm biến số. Chỉ thêm webhook sau khi kiểm chứng cơ bản, rồi thử đúng registry, signature secret, event và revision matching của release đang dùng.
+The lab prefers polling against immutable tags to minimize variables. Only add webhooks after validating basics, then test exact registry, signature secret, event, and revision matching for your release.
 
-Không tắt xác minh webhook để làm một delivery pass mà chưa đánh giá ranh giới tin cậy.
+Do not disable webhook verification just to make a delivery succeed without evaluating trust boundaries.
 
-## 11. Tập Application thay đổi khi bundle thay đổi
+## 11. Application set changes when the bundle changes
 
-Bundle 1.0.0 có alpha và beta. Bundle 1.1.0 có alpha và gamma.
+Bundle `1.0.0` has `alpha` and `beta`. Bundle `1.1.0` has `alpha` and `gamma`.
 
-Nếu generator chuyển sang 1.1.0:
+If the generator moves to `1.1.0`:
 
 ~~~text
-Giữ định danh: oci-lab-alpha
-Không còn được sinh: oci-lab-beta
-Tạo mới về mặt khai báo: oci-lab-gamma
+Keeps identity: oci-lab-alpha
+No longer generated: oci-lab-beta
+Newly declared: oci-lab-gamma
 ~~~
 
-Nếu template child vẫn 1.0.0, gamma có thể trỏ tới path không có trong source cũ. Nếu đổi cả hai nhưng policy chặn delete, beta có thể còn live.
+If the child template stays at `1.0.0`, `gamma` can point to a path absent in the old source. If both update while policy blocks deletion, `beta` can remain live.
 
-Review trước/sau cần gồm:
+Before/after review must include:
 
-- Số lượng và định danh namespace/name.
-- Source revision/path của từng child.
-- Destination và project.
-- Create/update/delete policy hiệu lực.
-- Ignore/preserved fields.
-- Owner reference và finalizer.
-- Tác động lên namespace, PVC và dữ liệu.
-- Digest được dùng thực tế ở từng tầng.
+- Count and namespace/name identities.
+- Source revision/path for each child.
+- Destination and project.
+- Effective create/update/delete policies.
+- Ignored/preserved fields.
+- Owner references and finalizers.
+- Impact on namespaces, PVCs, and data.
+- Actual digests used at each layer.
 
-Không chỉ nói “đã nâng bundle từ 1.0 lên 1.1”. Đó chưa phải mô tả đầy đủ tác động vận hành.
+Do not simply say "bumped bundle from 1.0 to 1.1." That does not describe operational impact.
 
-## 12. Ma trận kiểm chứng khả năng hỗ trợ
+## 12. Support verification matrix
 
-| Ca kiểm tra | Bằng chứng mong muốn |
+| Test case | Expected evidence |
 |---|---|
-| Schema có oci | Field được nhận và giữ theo đúng CRD version |
-| Controller/repo-server cùng hỗ trợ | Sinh directory/file thành công, không lỗi RPC hoặc generator |
-| Artifact public hợp lệ | Preview đúng tập |
-| Artifact private | Credential Argo CD pull được, không chỉ laptop |
-| Sai credential hoặc CA | Lỗi rõ, không tự biến thành tập rỗng hợp lệ |
-| Layer/media type không hỗ trợ | Bị từ chối đúng lớp |
-| Pattern không khớp | Tập rỗng được phân biệt với lỗi registry |
-| Missing key ở file record | Template báo lỗi theo hợp đồng |
-| Tag bị đổi trong lab riêng | Quan sát digest/cache/refresh, đánh giá policy bất biến |
-| Generator/child khác revision | Report phát hiện lệch ý định |
-| Thêm/bỏ component | Preview phân loại tạo và không còn được sinh |
-| Signature không hợp lệ | Xác định thực sự có enforcement ở đường đang dùng không |
-| Registry tạm lỗi | Child live và quá trình reconcile được quan sát theo release |
-| Downgrade hoặc rollback kế hoạch | Không để manifest oci ở runtime không hỗ trợ mà không có phương án |
+| Schema includes `oci` | Field accepted and retained in the right CRD version |
+| Controller/repo-server both support | Directory/file generation succeeds with no RPC or generator error |
+| Valid public artifact | Preview yields exact set |
+| Private artifact | Argo CD credentials pull cleanly, not just a laptop |
+| Bad credentials or CA | Explicit error, not silently turned into a valid empty set |
+| Unsupported layer/media type | Rejected at the right layer |
+| Pattern matches nothing | Empty set clearly distinguished from registry errors |
+| Missing key in file record | Template errors per contract |
+| Retagged artifact in dedicated lab | Observe digest/cache/refresh; evaluate immutability policy |
+| Mismatched generator/child revisions | Report flags unintended divergence |
+| Add/remove component | Preview classifies created vs. removed |
+| Invalid signature | Verify whether enforcement actually occurs on the path used |
+| Temporary registry outage | Live children and reconciliation behavior observed per release |
+| Downgrade or rollback plan | Avoid leaving `oci` manifests on unsupported runtimes without a plan |
 
-Không cần chạy mọi ca gây lỗi trên production. Chọn registry/cluster lab dùng một lần và giữ quyền pull/push riêng.
+You do not need to run failure tests on production. Use a disposable lab registry/cluster with isolated pull/push permissions.
 
-Nếu chưa có môi trường cho một ca bắt buộc, ghi INSUFFICIENT_EVIDENCE thay vì suy từ câu trả lời của một lệnh khác.
+If an environment lacks a required test setup, record `INSUFFICIENT_EVIDENCE` rather than inferring from an unrelated command's output.
 
-## 13. Chọn dùng, hoãn hoặc fallback
+## 13. Adopt, defer, or fallback
 
-### 13.1. Dùng trong phạm vi đã kiểm chứng
+### 13.1. Use within verified scope
 
-Phù hợp khi:
+Appropriate when:
 
 ~~~text
-Tất cả thành phần runtime/CRD hỗ trợ.
-Artifact và registry đáp ứng hợp đồng.
-Nguồn phát hành, credential và ranh giới quyền rõ.
-Preview và workload lab đạt.
-Giới hạn ký/xác minh phù hợp yêu cầu hoặc có kiểm soát bù đắp được chấp thuận.
-Có retention, rollback và owner vận hành.
+All runtime/CRD components support it.
+Artifacts and registry satisfy the contract.
+Publishers, credentials, and permission boundaries are clear.
+Lab preview and workloads pass.
+Signing/verification limits fit requirements or approved compensating controls exist.
+Retention, rollback, and operational owners are established.
 ~~~
 
-Kết luận phải gắn release/digest/cấu hình, không chỉ “OCI generator supported”.
+Conclusions must cite specific release, digest, and configuration—not merely "OCI generator supported."
 
-### 13.2. Hoãn triển khai
+### 13.2. Defer adoption
 
-Phù hợp khi runtime chưa hỗ trợ, cài đặt đang lệch phiên bản hoặc một yêu cầu bắt buộc như source verification chưa đáp ứng.
+Appropriate when runtime support is missing, installation versions are skewed, or a mandatory requirement such as controller-side source verification is unmet.
 
-Không coi đây là lỗi bài học. Đánh giá đúng giới hạn và dừng ở kết luận có bằng chứng là một kết quả hoàn chỉnh của nhiệm vụ.
+Do not treat this as a failed lesson. Accurately identifying limits and stopping at an evidence-backed conclusion is a complete engineering outcome.
 
-### 13.3. Phương án thay thế
+### 13.3. Alternative options
 
-| Nhu cầu | Lựa chọn cần đánh giá |
+| Need | Option to evaluate |
 |---|---|
-| Chưa có OCI generator nhưng cần tập Application | Giữ List/Git generator theo khả năng bản đang dùng |
-| Muốn workload ở OCI nhưng inventory ở Git | Git/List generator sinh child OCI source nếu đường source được hỗ trợ |
-| Cần bundle inventory được verify trước | Pipeline promotion/verification và nguồn Git được kiểm soát |
-| Cần native OCI generator đầy đủ | Lập kế hoạch nâng cấp toàn bộ cài đặt phù hợp |
-| Không muốn thêm nguồn động | Sinh inventory tĩnh được review và lưu trong Git |
+| No OCI generator yet, need Application set | Keep List/Git generators per current version support |
+| Want workloads in OCI, inventory in Git | Git/List generator generating OCI-sourced children if source path is supported |
+| Need pre-verified inventory bundle | Promotion/verification pipeline into a controlled Git source |
+| Need full native OCI generator | Plan coordinated upgrade of the entire installation |
+| Do not want dynamic external sources | Generate reviewed static inventory stored in Git |
 
-Không gọi fallback là “OCI generator đã hoạt động”. Nó giải quyết một nhu cầu tương tự bằng một đường khác và cần bằng chứng tương ứng.
+Do not label a fallback as "OCI generator works." It solves a similar need through a different path and requires its own evidence.
 
-## 14. Chẩn đoán lỗi
+## 14. Troubleshooting
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Investigation direction |
 |---|---|
-| Unknown field oci | CRD/version served/strict validation |
-| File được nhận nhưng không sinh | Binary controller, field có bị bỏ, conditions |
-| Unimplemented hoặc lỗi RPC OCI | Repo-server/API/server lệch khả năng |
-| Laptop pull được, Argo CD lỗi | Credential/CA/proxy/network của runtime |
-| Unsupported media type/layers | Manifest/layer descriptor và cấu hình repo-server |
-| Tập rỗng ngoài ý định | Pattern, archive root, artifact revision, dữ liệu thực |
-| Name/path không đúng | Cấu trúc path Go Template, prefix, normalization |
-| Child source không có path | Generator và child đang đọc khác bundle hoặc cấu trúc archive sai |
-| Push tag mới không đổi output | Reference vẫn pin tag cũ, constraint/cache/refresh |
-| Signature tồn tại nhưng nội dung vẫn được dùng | Điểm enforcement thực sự; giới hạn generator theo release |
-| Bỏ component mà child còn | Delete policy, ignore/ownership, reconcile |
-| Child bị xóa làm mất workload | Finalizer và vòng đời chưa được đánh giá |
+| Unknown field `oci` | CRD / served version / strict validation |
+| File accepted yet nothing generated | Controller binary, dropped fields, conditions |
+| Unimplemented or OCI RPC error | Version/capability skew between repo-server, API, and controller |
+| Laptop pulls, Argo CD errors | Runtime credentials/CA/proxy/networking |
+| Unsupported media type/layers | Manifest/layer descriptors and repo-server config |
+| Unintended empty set | Pattern, archive root, artifact revision, actual contents |
+| Wrong name/path | Go Template path structure, prefixes, normalization |
+| Child source missing path | Generator and child reading different bundles or wrong archive structure |
+| Pushing new tag does not change output | Reference pinned to old tag, constraints/cache/refresh |
+| Signature present yet content still used | Actual enforcement point; release generator limits |
+| Component removed yet child remains | Delete policy, ignore/ownership, reconciliation |
+| Deleting child wipes workload | Finalizers and unreviewed lifecycle |
 
-Không tăng quyền cluster để sửa lỗi đọc OCI artifact. Không mở sourceRepos hoặc tắt TLS toàn cục để chữa một lỗi URL/credential chưa được xác định.
+Never escalate cluster permissions to fix an OCI artifact read error. Never open `sourceRepos` or disable TLS globally to mask an unverified URL/credential bug.
 
-## 15. Mẫu kết luận đánh giá
+## 15. Evaluation conclusion template
 
 ~~~text
-Môi trường và ngày đánh giá:
-Phiên bản CLI:
-Phiên bản API server:
-Image/digest ApplicationSet controller:
-Image/digest repo-server:
+Environment and evaluation date:
+CLI version:
+API server version:
+ApplicationSet controller image/digest:
+repo-server image/digest:
 CRD version/schema:
 
-Capability:
+Capabilities:
   Helm OCI:
   Application OCI source:
   ApplicationSet OCI generator:
@@ -677,52 +677,52 @@ Capability:
 Artifact:
   Registry/repository:
   Tag/digest:
-  Layer/media type:
-  Cấu trúc directory/file:
-  Credential và CA:
+  Layers/media type:
+  Directory/file layout:
+  Credentials and CA:
 
-Kết quả:
+Results:
   Schema dry-run:
-  Generate directory:
-  Generate file nếu cần:
-  Child source/manifest:
-  Sync workload lab:
-  Ca lỗi và vòng đời:
+  Directory generate:
+  File generate if needed:
+  Child source/manifests:
+  Lab workload sync:
+  Failure and lifecycle cases:
   Verification enforcement:
 
-Kết luận:
+Conclusion:
   SUPPORTED_IN_TESTED_SCOPE / NOT_SUPPORTED / INSUFFICIENT_EVIDENCE
-  Giới hạn còn lại:
-  Quyết định dùng/hoãn/fallback:
-  Owner và bước tiếp theo:
+  Remaining limitations:
+  Decision (adopt / defer / fallback):
+  Owner and next steps:
 ~~~
 
-Chỉ dùng SUPPORTED_IN_TESTED_SCOPE khi các tiêu chí của phạm vi đã xác định có bằng chứng. Không tự điền PASS cho môi trường thật từ việc đọc release note.
+Use `SUPPORTED_IN_TESTED_SCOPE` only when every criterion in the defined scope has evidence. Never mark a real environment PASS solely from reading release notes.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Một Application dùng Helm OCI có chứng minh OCI generator được hỗ trợ không?
-2. Mốc upstream nào được đối chiếu là bổ sung OCI generator?
-3. Vì sao cần kiểm tra CRD và binary riêng?
-4. Nâng CLI có giải quyết controller/repo-server cũ không?
-5. Directory generator và file generator đọc hai loại đầu vào nào?
-6. Tag giống số phiên bản có chắc bất biến không?
-7. Vì sao generator revision và child targetRevision cần được review cùng nhau?
-8. Pull trên laptop có chứng minh Argo CD pull được không?
-9. Tại mốc v3.6.0, artifact có chữ ký có đồng nghĩa generator verify nó không?
-10. Một webhook tới ApplicationSet có tự làm mọi Application con cập nhật source không?
-11. Pattern không khớp khác lỗi registry như thế nào?
-12. Khi chưa có đủ bằng chứng runtime, kết luận nào phù hợp hơn việc nói supported?
-13. Nếu chưa nâng cấp, có thể tách inventory Git và workload OCI theo cách nào?
-14. Vì sao rollback cần retention artifact và đánh giá dữ liệu workload?
+1. Does an Application using Helm OCI prove the OCI generator is supported?
+2. Which upstream milestone is referenced as adding the OCI generator?
+3. Why must CRD and binaries be checked separately?
+4. Does upgrading the CLI fix an older controller or repo-server?
+5. What two kinds of input do the directory generator and file generator read?
+6. Is a version-like tag guaranteed immutable?
+7. Why must generator revision and child `targetRevision` be reviewed together?
+8. Does pulling on a laptop prove Argo CD can pull?
+9. At v3.6.0, does a signed artifact mean the generator verifies the signature?
+10. Does a webhook to ApplicationSet automatically update all child Applications' sources?
+11. How does an unmatched pattern differ from a registry error?
+12. Without sufficient runtime evidence, what conclusion is more accurate than saying "supported"?
+13. Before upgrading, how can Git inventory and OCI workloads be separated?
+14. Why does rollback require artifact retention and workload data evaluation?
 
-Bài thực hành đạt mục tiêu khi người học đưa ra được kết luận theo bằng chứng phiên bản và thử nghiệm, đồng thời chỉ rõ giới hạn về artifact, quyền, xác minh nguồn và vòng đời.
+The lab meets its goal when learners deliver a conclusion grounded in version and test evidence while clearly stating artifact, permission, source verification, and lifecycle limits.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-- [Release Argo CD v3.6.0](https://github.com/argoproj/argo-cd/releases/tag/v3.6.0)
+- [Argo CD v3.6.0 Release](https://github.com/argoproj/argo-cd/releases/tag/v3.6.0)
 - [OCI generator release 3.6](https://argo-cd.readthedocs.io/en/release-3.6/operator-manual/applicationset/Generators-OCI/)
 - [OCI source release 3.6](https://argo-cd.readthedocs.io/en/release-3.6/user-guide/oci/)
-- [OCI generator code v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/generators/oci.go) và [ApplicationSet types v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/pkg/apis/application/v1alpha1/applicationset_types.go)
-- [Feature maturity](https://argo-cd.readthedocs.io/en/stable/operator-manual/feature-maturity/) và [upgrading v3.5–v3.6](https://argo-cd.readthedocs.io/en/release-3.6/operator-manual/upgrading/3.5-3.6/)
-- [ORAS push](https://oras.land/docs/commands/oras_push/), [resolve](https://oras.land/docs/commands/oras_resolve/) và [manifest fetch](https://oras.land/docs/commands/oras_manifest_fetch/)
+- [OCI generator code v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/generators/oci.go) and [ApplicationSet types v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/pkg/apis/application/v1alpha1/applicationset_types.go)
+- [Feature maturity](https://argo-cd.readthedocs.io/en/stable/operator-manual/feature-maturity/) and [upgrading v3.5–v3.6](https://argo-cd.readthedocs.io/en/release-3.6/operator-manual/upgrading/3.5-3.6/)
+- [ORAS push](https://oras.land/docs/commands/oras_push/), [resolve](https://oras.land/docs/commands/oras_resolve/), and [manifest fetch](https://oras.land/docs/commands/oras_manifest_fetch/)

@@ -1,300 +1,300 @@
-# Xác định mức quan trọng và tác động khi dịch vụ gián đoạn
+# Assessing Service Criticality and Disruption Impact
 
-Trước khi đưa một dịch vụ vào production, đội phát triển và vận hành cần hiểu dịch vụ đó quan trọng đến đâu, ai phụ thuộc vào nó và điều gì sẽ xảy ra nếu dịch vụ ngừng hoạt động. Một API phục vụ thanh toán trực tiếp có thể làm giao dịch của khách hàng dừng ngay khi gặp lỗi. Một dịch vụ tổng hợp báo cáo nội bộ có thể vẫn cho phép nhân viên làm việc bằng dữ liệu cũ trong vài giờ. Cả hai đều cần được vận hành có trách nhiệm, nhưng mức độ khẩn cấp, cách ứng phó và nguồn lực phục hồi không giống nhau.
+Before bringing a service into production, development and operations teams need to understand how critical the service is, who depends on it, and what happens if it stops working. A live payment API can halt customer transactions the moment it fails. An internal reporting aggregation service might allow staff to keep working with stale data for several hours. Both require responsible operations, yet their urgency, response procedures, and recovery resources differ.
 
-**Mức quan trọng của dịch vụ (service criticality)** thể hiện mức độ thiết yếu của dịch vụ đối với người dùng, quy trình kinh doanh và các dịch vụ khác. **Tác động khi gián đoạn (service disruption impact)** mô tả hậu quả cụ thể khi dịch vụ không hoạt động hoặc suy giảm, xét theo phạm vi ảnh hưởng và thời gian kéo dài. Đánh giá hai yếu tố này giúp tổ chức xác định thứ tự ưu tiên, yêu cầu hỗ trợ, mục tiêu phục hồi và mức kiểm soát cần có trước khi triển khai.
+**Service criticality** reflects how essential the service is to users, business processes, and other services. **Service disruption impact** describes the concrete consequences when the service stops working or degrades, evaluated across scope of impact and duration. Assessing both factors helps the organization establish priorities, support requirements, recovery objectives, and controls required prior to deployment.
 
-Trong module DevOps Reliability Operations, hồ sơ dịch vụ là đầu vào để đánh giá mức sẵn sàng vận hành. Hồ sơ cần cho biết dịch vụ làm gì, ai sở hữu, ai sử dụng, các phụ thuộc quan trọng, mức độ ảnh hưởng khi lỗi và yêu cầu phục hồi. Những thông tin này giúp Operational Readiness Review (ORR) tập trung vào rủi ro thực tế và đưa ra quyết định triển khai, bàn giao phù hợp.
+In the DevOps Reliability Operations module, the service profile serves as input for evaluating operational readiness. The profile must state what the service does, who owns it, who uses it, critical dependencies, failure impact levels, and recovery requirements. This information helps the Operational Readiness Review (ORR) focus on real risks and make sound deployment and handover decisions.
 
-## 1. Hồ sơ dịch vụ và mức quan trọng
+## 1. Service profile and criticality
 
-**Hồ sơ dịch vụ (service profile)** là bản ghi có cấu trúc mô tả một dịch vụ từ góc nhìn kinh doanh và vận hành. Nó giúp các đội có cùng cách hiểu về phạm vi dịch vụ, trách nhiệm, người dùng, phụ thuộc và yêu cầu hỗ trợ. Hồ sơ nên được lưu ở nơi các đội phát triển, SRE, vận hành, bảo mật và hỗ trợ có thể truy cập, đồng thời có người chịu trách nhiệm cập nhật.
+A **service profile** is a structured record describing a service from business and operational perspectives. It establishes a shared understanding among teams regarding service boundaries, responsibilities, users, dependencies, and support requirements. The profile should be stored where development, SRE, operations, security, and support teams can access it, with a designated owner responsible for keeping it current.
 
-Một hồ sơ cơ bản thường có các nhóm thông tin sau:
+A baseline profile typically contains the following information groups:
 
-| Nhóm thông tin | Nội dung cần ghi nhận | Vì sao cần |
+| Information group | Content to record | Why it is needed |
 |---|---|---|
-| Nhận diện dịch vụ | Tên, mô tả, mã định danh, môi trường và phạm vi chức năng | Tránh nhầm lẫn giữa các dịch vụ hoặc thành phần có tên gần giống |
-| Mục đích kinh doanh | Quy trình hoặc kết quả kinh doanh mà dịch vụ hỗ trợ | Hiểu điều gì bị ảnh hưởng nếu dịch vụ không hoạt động |
-| Người dùng và bên phụ thuộc | Khách hàng, nhân viên, hệ thống gọi API, đội hỗ trợ và đối tác | Xác định phạm vi ảnh hưởng trực tiếp và gián tiếp |
-| Quyền sở hữu | Đội owner, người liên hệ, lịch trực, tuyến escalation | Biết ai chịu trách nhiệm khi chất lượng dịch vụ suy giảm |
-| Ranh giới dịch vụ | Chức năng thuộc dịch vụ, chức năng do hệ thống khác cung cấp, API và luồng dữ liệu | Đánh giá đúng phạm vi lỗi và trách nhiệm giữa các đội |
-| Phụ thuộc | Database, message broker, identity provider, nhà cung cấp bên ngoài, nền tảng dùng chung | Nhận diện điểm lỗi có thể lan truyền |
-| Dữ liệu | Loại dữ liệu, mức nhạy cảm, yêu cầu toàn vẹn, lưu giữ và khôi phục | Xác định hậu quả của mất dữ liệu, sai dữ liệu hoặc lộ dữ liệu |
-| Mức quan trọng và tác động | Cấp độ criticality, kịch bản gián đoạn, phạm vi và mức độ nghiêm trọng | Ưu tiên ứng phó và đầu tư độ tin cậy |
-| Mục tiêu phục hồi | RTO, RPO, thời gian chịu gián đoạn tối đa và phương án phục hồi | Chuyển nhu cầu kinh doanh thành yêu cầu kỹ thuật có thể kiểm chứng |
-| Hỗ trợ và vận hành | SLI/SLO, dashboard, cảnh báo, runbook, backup, rollback và DR | Xác nhận dịch vụ có thể được theo dõi và hỗ trợ trong thực tế |
+| Service identification | Name, description, identifier, environment, and functional scope | Avoid confusion between services or components with similar names |
+| Business purpose | Processes or business outcomes supported by the service | Understand what breaks if the service is unavailable |
+| Users and dependents | Customers, employees, API-calling systems, support teams, and partners | Identify direct and indirect blast radius |
+| Ownership | Owning team, contacts, on-call schedule, escalation path | Know who is accountable when service quality degrades |
+| Service boundaries | Capabilities owned by the service, capabilities provided by other systems, APIs, and data flows | Accurately scope errors and cross-team responsibilities |
+| Dependencies | Databases, message brokers, identity providers, external vendors, shared platforms | Identify failure points that can propagate |
+| Data | Data types, sensitivity, integrity requirements, retention, and recovery | Assess consequences of data loss, corruption, or exposure |
+| Criticality and impact | Criticality tier, disruption scenarios, scope, and severity | Prioritize response and reliability investments |
+| Recovery objectives | RTO, RPO, maximum tolerable outage, and recovery plans | Translate business needs into verifiable technical requirements |
+| Support and operations | SLIs/SLOs, dashboards, alerts, runbooks, backups, rollbacks, and DR | Confirm the service can be monitored and supported in practice |
 
-Hồ sơ không phải một danh sách tài sản kỹ thuật đơn thuần. Ví dụ, ghi “PostgreSQL, Kubernetes, Redis” cho biết một số công nghệ được sử dụng, nhưng chưa giải thích những thành phần đó phục vụ luồng nghiệp vụ nào, mất chúng sẽ gây hậu quả gì và đội nào có thể khôi phục.
+A profile is not merely a list of technical assets. For example, writing "PostgreSQL, Kubernetes, Redis" indicates some technologies in use, but fails to explain which business flows those components serve, what consequences follow if they are lost, and which team can restore them.
 
-### Phân biệt mức quan trọng và mức độ ảnh hưởng
+### Distinguishing criticality from disruption impact
 
-Hai khái niệm liên quan nhưng trả lời các câu hỏi khác nhau:
+These two concepts are related yet answer different questions:
 
-- **Mức quan trọng** trả lời: dịch vụ thiết yếu đến đâu đối với hoạt động của tổ chức và các bên phụ thuộc?
-- **Tác động gián đoạn** trả lời: trong một tình huống lỗi cụ thể, ai bị ảnh hưởng, điều gì không thực hiện được và hậu quả nghiêm trọng đến mức nào?
+- **Criticality** answers: how essential is the service to the organization's operations and dependent parties?
+- **Disruption impact** answers: in a specific failure scenario, who is affected, what cannot be performed, and how severe are the consequences?
 
-Một dịch vụ có mức quan trọng cao thường có khả năng tạo ra tác động lớn khi ngừng hoạt động. Tuy nhiên, tác động thực tế còn phụ thuộc vào thời điểm, thời lượng, phạm vi lỗi và phương án thay thế. Một dịch vụ quan trọng có thể chỉ suy giảm nhẹ nếu có chế độ dự phòng hoạt động tốt; một dịch vụ ít được chú ý có thể gây tác động lớn nếu nó là phụ thuộc dùng chung của nhiều hệ thống.
+A high-criticality service generally has the potential to create large impact when down. However, actual impact also depends on timing, duration, failure scope, and workarounds. A critical service might degrade only mildly if a fallback mode works well; a low-profile service can cause major impact if it is a shared dependency of many systems.
 
-Cần đánh giá dịch vụ theo chức năng mà người dùng nhận được, thay vì chỉ nhìn vào tên ứng dụng, kích thước hệ thống hoặc mức tiêu thụ tài nguyên. Một thành phần nhỏ nằm trên đường đi của mọi giao dịch có thể quan trọng hơn một cụm máy chủ lớn chỉ chạy tác vụ theo lô vào ban đêm.
+Evaluate a service based on the capability users receive, rather than looking solely at application names, system size, or resource consumption. A small component sitting in the path of every transaction can be more critical than a large server cluster running only overnight batch jobs.
 
-## 2. Xác định dịch vụ hỗ trợ quy trình nào và ai phụ thuộc vào nó
+## 2. Identifying which processes the service supports and who depends on it
 
-Bước đầu tiên là hiểu dịch vụ tạo ra giá trị gì. Đội sở hữu nên mô tả dịch vụ bằng ngôn ngữ nghiệp vụ: người dùng thực hiện công việc gì, kết quả nào cần được tạo ra và dịch vụ tham gia ở bước nào.
+The first step is understanding what value the service creates. The owning team should describe the service in business language: what tasks users perform, what outcomes must be produced, and which step the service participates in.
 
-Thay vì mô tả chung chung “dịch vụ xử lý request”, có thể mô tả “dịch vụ xác thực người dùng trước khi họ truy cập tài khoản và thực hiện giao dịch”. Cách mô tả này làm rõ rằng gián đoạn không chỉ ảnh hưởng đến một API mà có thể chặn nhiều hành trình của khách hàng.
+Instead of a generic description like "service processes requests," you can describe "service authenticates users before they access accounts and execute transactions." This framing makes clear that an outage affects not just one API, but can block multiple customer journeys.
 
-### Xác định người dùng và bên phụ thuộc
+### Identifying users and dependents
 
-Người dùng của dịch vụ có thể là con người hoặc hệ thống khác. Cần xem xét ít nhất:
+Service users can be humans or other systems. Consider at least:
 
-- Khách hàng bên ngoài và các nhóm người dùng nội bộ.
-- Ứng dụng web, ứng dụng di động, API gateway hoặc dịch vụ gọi trực tiếp.
-- Các quy trình nghiệp vụ dựa vào kết quả của dịch vụ.
-- Đối tác, nhà cung cấp và hệ thống tích hợp.
-- Đội hỗ trợ khách hàng, tài chính, vận hành hoặc tuân thủ cần dữ liệu từ dịch vụ.
+- External customers and internal user groups.
+- Web applications, mobile apps, API gateways, or direct-calling services.
+- Business processes relying on the service's outputs.
+- Partners, vendors, and integrated systems.
+- Customer support, finance, operations, or compliance teams needing data from the service.
 
-Không nên chỉ đếm số lượng người dùng trực tiếp. Một API nội bộ có ít caller vẫn có thể ảnh hưởng đến hàng triệu khách hàng nếu caller đó là hệ thống xử lý đơn hàng. Cần truy ngược từ dịch vụ đến các hành trình và kết quả cuối cùng.
+Do not simply count direct users. An internal API with few callers can still affect millions of customers if that caller is the order processing system. Trace backward from the service to end journeys and outcomes.
 
-### Lập bản đồ phụ thuộc
+### Mapping dependencies
 
-Phụ thuộc thường có nhiều lớp:
+Dependencies typically span multiple layers:
 
-1. **Phụ thuộc kỹ thuật trực tiếp:** database, cache, queue, object storage, DNS, identity provider và nền tảng mạng.
-2. **Phụ thuộc nghiệp vụ:** dịch vụ khác cần dữ liệu hoặc quyết định do dịch vụ đang xét cung cấp.
-3. **Phụ thuộc tổ chức:** đội vận hành nền tảng, đội quản lý nhà cung cấp, người phê duyệt thay đổi hoặc nhóm hỗ trợ ngoài giờ.
-4. **Phụ thuộc dữ liệu:** nguồn dữ liệu đầu vào, pipeline đồng bộ, hệ thống lưu trữ và nơi tiêu thụ dữ liệu.
+1. **Direct technical dependencies:** databases, caches, queues, object storage, DNS, identity providers, and network platforms.
+2. **Business dependencies:** other services requiring data or decisions provided by the service under review.
+3. **Organizational dependencies:** platform operations teams, vendor management teams, change approvers, or off-hours support teams.
+4. **Data dependencies:** input data sources, sync pipelines, storage systems, and data consumers.
 
-Một sơ đồ phụ thuộc cần thể hiện chiều gọi, dữ liệu được trao đổi, mức độ quan trọng và phương án khi phụ thuộc không sẵn sàng. Cần phân biệt phụ thuộc bắt buộc với phụ thuộc có thể suy giảm chức năng. Nếu một dịch vụ có thể chuyển sang chế độ read-only khi hệ thống ghi bị lỗi, tác động có thể khác đáng kể so với trường hợp mọi request đều thất bại.
+A dependency diagram must show call direction, exchanged data, criticality, and behavior when a dependency is unavailable. Distinguish mandatory dependencies from dependencies that allow graceful degradation. If a service can switch to read-only mode when the write system fails, impact can differ significantly from a case where every request fails.
 
-Ví dụ:
+For example:
 
 ~~~mermaid
 flowchart LR
-    U["Khách hàng"] --> APP["Ứng dụng bán hàng"]
-    APP --> PAY["API thanh toán"]
-    PAY --> IDP["Dịch vụ định danh"]
-    PAY --> PSP["Nhà cung cấp thanh toán"]
-    PAY --> DB["Cơ sở dữ liệu giao dịch"]
-    PAY --> MQ["Hàng đợi sự kiện"]
-    MQ --> ORD["Dịch vụ đơn hàng"]
+    U["Customer"] --> APP["Sales Application"]
+    APP --> PAY["Payment API"]
+    PAY --> IDP["Identity Service"]
+    PAY --> PSP["Payment Provider"]
+    PAY --> DB["Transaction Database"]
+    PAY --> MQ["Event Queue"]
+    MQ --> ORD["Order Service"]
 ~~~
 
-Nếu API thanh toán bị gián đoạn, khách hàng có thể không hoàn tất giao dịch. Nếu hàng đợi sự kiện chậm nhưng API vẫn nhận yêu cầu, giao dịch có thể đã được ghi nhận nhưng trạng thái đơn hàng cập nhật trễ. Hai tình huống này cần cách phát hiện, thông báo và phục hồi khác nhau. Sơ đồ giúp nhận diện mối liên hệ, nhưng vẫn cần xác minh bằng luồng xử lý thực tế và kiểm thử lỗi.
+If the Payment API goes down, customers may be unable to complete transactions. If the event queue lags while the API still accepts requests, transactions may be recorded while order statuses update late. These two scenarios require different detection, notification, and recovery methods. Diagrams help identify relationships, yet still need verification through actual execution flows and fault testing.
 
-## 3. Đánh giá tác động theo nhiều chiều
+## 3. Evaluating impact across multiple dimensions
 
-Không có một chỉ số duy nhất thể hiện đầy đủ tác động của sự cố. Đội đánh giá nên xem xét các chiều sau và ghi rõ bằng chứng hoặc giả định cho từng nhận định.
+No single metric captures the full impact of an incident. Review teams should examine the following dimensions and record evidence or assumptions for each assessment.
 
-| Chiều tác động | Câu hỏi cần trả lời | Ví dụ |
+| Impact dimension | Questions to answer | Examples |
 |---|---|---|
-| Khách hàng và người dùng | Ai không thể hoàn thành công việc? Có bao nhiêu người bị ảnh hưởng? | Người dùng không đăng nhập hoặc không thể đặt hàng |
-| Doanh thu và tài chính | Có giao dịch bị mất, trì hoãn, hoàn tiền hoặc phát sinh chi phí không? | Thanh toán thất bại, đơn hàng không được ghi nhận |
-| Hoạt động nội bộ | Đội nào không thể làm việc? Có quy trình thủ công thay thế không? | Nhân viên kho không nhận được danh sách đơn mới |
-| Dữ liệu | Có nguy cơ mất, sai lệch, trùng lặp hoặc không nhất quán dữ liệu không? | Trạng thái thanh toán khác trạng thái đơn hàng |
-| Pháp lý và tuân thủ | Có vi phạm thời hạn, nghĩa vụ báo cáo, lưu trữ hoặc bảo vệ dữ liệu không? | Không thể truy xuất hồ sơ cần thiết khi kiểm toán |
-| An toàn và sức khỏe | Sự cố có thể gây nguy hiểm cho con người hoặc làm gián đoạn dịch vụ thiết yếu không? | Hệ thống giám sát thiết bị không gửi cảnh báo |
-| Danh tiếng và niềm tin | Người dùng có mất niềm tin hoặc chuyển sang dịch vụ khác không? | Nhiều lần gián đoạn trong thời điểm giao dịch cao điểm |
-| Hệ thống và phụ thuộc | Lỗi có lan sang dịch vụ khác hoặc làm cạn tài nguyên dùng chung không? | Retry đồng loạt gây quá tải database và API phụ thuộc |
+| Customers and users | Who cannot complete their work? How many people are affected? | Users cannot log in or place orders |
+| Revenue and finance | Are transactions lost, delayed, refunded, or incurring costs? | Payment fails, orders are not recorded |
+| Internal operations | Which teams cannot work? Is there a manual workaround? | Warehouse staff do not receive new order lists |
+| Data | Is there risk of data loss, corruption, duplication, or inconsistency? | Payment status differs from order status |
+| Legal and compliance | Are deadlines, reporting, retention, or data protection obligations violated? | Unable to retrieve records required during an audit |
+| Safety and health | Could an outage endanger people or disrupt essential services? | Device monitoring system stops sending alerts |
+| Reputation and trust | Will users lose trust or switch to another service? | Repeated outages during peak transaction hours |
+| Systems and dependencies | Does the error cascade to other services or exhaust shared resources? | Simultaneous retries overload databases and dependent APIs |
 
-Không phải dịch vụ nào cũng có tác động ở mọi chiều. Hãy ghi “không áp dụng” khi phù hợp và nêu lý do, thay vì bỏ trống khiến người đọc không biết khía cạnh đó đã được xem xét hay chưa.
+Not every service impacts every dimension. Record "not applicable" where appropriate with a reason, rather than leaving blanks that make it unclear whether an aspect was reviewed.
 
-### Đánh giá phạm vi ảnh hưởng
+### Assessing scope of impact
 
-Phạm vi ảnh hưởng mô tả phần nào của dịch vụ hoặc nhóm người dùng bị tác động. Có thể phân biệt:
+Scope of impact describes which parts of the service or user base are affected. Distinguish:
 
-- **Toàn bộ dịch vụ:** mọi request hoặc mọi người dùng đều bị ảnh hưởng.
-- **Một phần chức năng:** chỉ một API, tính năng hoặc hành trình bị lỗi.
-- **Một nhóm người dùng:** ví dụ một khu vực, tenant, phiên bản ứng dụng hoặc nhóm khách hàng.
-- **Một mức chất lượng:** dịch vụ vẫn phản hồi nhưng chậm, dữ liệu cũ hoặc tỷ lệ lỗi tăng.
-- **Một nhóm phụ thuộc:** một số hệ thống gọi dịch vụ bị lỗi trong khi các hệ thống khác vẫn hoạt động.
+- **Entire service:** all requests or all users are affected.
+- **Partial functionality:** only one API, feature, or journey fails.
+- **Specific user segment:** for example, one region, tenant, app version, or customer tier.
+- **Quality degradation:** the service still responds, but slowly, with stale data, or elevated error rates.
+- **Subset of dependents:** some calling systems fail while others continue working.
 
-Cần ghi cả tỷ lệ người dùng bị ảnh hưởng và mức độ quan trọng của nhóm đó. Một lỗi chỉ tác động đến một tỷ lệ nhỏ nhưng chặn hoàn toàn giao dịch của nhóm khách hàng doanh nghiệp lớn có thể nghiêm trọng hơn một lỗi nhẹ ảnh hưởng đến nhiều người dùng.
+Record both the percentage of users affected and the importance of that group. A bug affecting only a small percentage that completely blocks transactions for major enterprise customers may be more severe than a minor issue affecting many users.
 
-### Đánh giá theo thời gian
+### Assessing impact over time
 
-Tác động thường tăng theo thời gian gián đoạn. Một báo cáo nội bộ có thể chấp nhận trễ 30 phút nhưng không thể chấp nhận dữ liệu sai trong kỳ chốt sổ. Một dịch vụ đăng nhập có thể gây ảnh hưởng ngay khi ngừng hoạt động vì chặn mọi hành trình tiếp theo.
+Impact typically grows with outage duration. An internal report may tolerate a 30-minute delay, yet cannot tolerate wrong data during financial close. A login service can cause immediate impact the moment it stops because it blocks every downstream journey.
 
-Nên đặt câu hỏi ở các mốc thời gian phù hợp với dịch vụ:
+Ask questions at time horizons tailored to the service:
 
-- Điều gì xảy ra trong vài phút đầu?
-- Sau 15 hoặc 30 phút, nhóm người dùng hay quy trình nào bắt đầu bị ảnh hưởng?
-- Sau vài giờ, có tồn đọng công việc, giao dịch hoặc dữ liệu không?
-- Nếu kéo dài một ngày, có phát sinh hậu quả tài chính, tuân thủ hoặc danh tiếng đáng kể không?
-- Có thời điểm cao điểm hoặc thời hạn nghiệp vụ nào làm tác động tăng nhanh không?
+- What happens in the first few minutes?
+- After 15 or 30 minutes, which user groups or processes begin feeling the impact?
+- After several hours, is there a backlog of work, transactions, or data?
+- If prolonged for a day, do significant financial, compliance, or reputational consequences arise?
+- Are there peak periods or business deadlines that cause impact to escalate rapidly?
 
-Các mốc thời gian phải dựa trên thực tế kinh doanh, không chọn tùy tiện theo một mẫu chung. Cần phân tích cả thời điểm xảy ra sự cố: cùng một giờ gián đoạn có thể ít ảnh hưởng vào ban đêm nhưng rất nghiêm trọng trong giờ giao dịch hoặc thời điểm chốt kỳ.
+Time horizons must reflect business reality, not arbitrary generic templates. Analyze incident timing as well: a one-hour outage may have low impact overnight, yet be severe during trading hours or period-end close.
 
-## 4. Phân loại mức quan trọng của dịch vụ
+## 4. Classifying service criticality
 
-Phân loại (service tiering) giúp tổ chức áp dụng mức hỗ trợ và đầu tư độ tin cậy phù hợp với hậu quả khi dịch vụ lỗi. Mỗi tổ chức có thể dùng tên tier, số cấp hoặc quy tắc riêng. Điều quan trọng là tiêu chí phải được định nghĩa nhất quán và các đội hiểu cùng một ý nghĩa.
+Classification (service tiering) helps the organization apply support levels and reliability investments commensurate with failure consequences. Each organization may use its own tier names, levels, or rules. What matters is defining criteria consistently so teams share the same interpretation.
 
-Ví dụ về một mô hình bốn cấp:
+Example of a four-tier model:
 
-| Cấp tham khảo | Đặc điểm | Kỳ vọng vận hành thường gặp |
+| Reference tier | Characteristics | Typical operational expectations |
 |---|---|---|
-| **Tier 0 – Thiết yếu** | Gián đoạn gây nguy cơ an toàn, vi phạm nghiêm trọng, ngừng quy trình cốt lõi hoặc ảnh hưởng diện rộng tới nhiều dịch vụ trọng yếu | Hỗ trợ liên tục, phát hiện và escalation nhanh, phương án dự phòng và phục hồi được kiểm chứng |
-| **Tier 1 – Quan trọng cao** | Gián đoạn ảnh hưởng đáng kể đến khách hàng, doanh thu hoặc hoạt động cốt lõi; thời gian chịu lỗi ngắn | On-call rõ ràng, SLO chặt chẽ, runbook đầy đủ, kiểm thử tải và phục hồi định kỳ |
-| **Tier 2 – Quan trọng trung bình** | Có ảnh hưởng đến một số quy trình nhưng có thể trì hoãn hoặc dùng phương án thay thế trong thời gian giới hạn | Hỗ trợ theo lịch phù hợp, cảnh báo và phục hồi theo mức độ ảnh hưởng |
-| **Tier 3 – Thông thường** | Gián đoạn có tác động hạn chế, thường có cách làm lại hoặc chấp nhận được độ trễ dài hơn | Có owner, giám sát cơ bản, backup và quy trình khôi phục phù hợp |
+| **Tier 0 – Mission Critical** | Outage creates safety risk, severe compliance breach, halts core processes, or broadly impacts multiple essential services | Continuous support, rapid detection and escalation, verified redundancy and recovery plans |
+| **Tier 1 – High Criticality** | Outage significantly impacts customers, revenue, or core operations; short fault tolerance | Clear on-call coverage, strict SLOs, complete runbooks, periodic load and recovery testing |
+| **Tier 2 – Medium Criticality** | Impacts some processes, but can be deferred or worked around for a limited duration | Scheduled support coverage, alerting and recovery aligned with impact level |
+| **Tier 3 – Standard** | Outage has limited impact, typically reworkable or tolerates longer delays | Designated owner, basic monitoring, appropriate backups and restore procedures |
 
-Đây chỉ là ví dụ về cách tổ chức các cấp. Không được mặc định Tier 0 luôn là cấp cao nhất ở mọi công ty; có tổ chức dùng Tier 1 cho dịch vụ quan trọng nhất. Tên cấp cần được định nghĩa trong chính sách nội bộ.
+This is only an example of tier organization. Do not assume Tier 0 is always the highest tier at every company; some organizations use Tier 1 for their most critical services. Tier definitions must be established in internal policy.
 
-### Tiêu chí phân loại
+### Classification criteria
 
-Có thể dùng các tiêu chí sau để xác định cấp:
+Use the following criteria to determine tiers:
 
-- Mức độ thiết yếu của quy trình kinh doanh mà dịch vụ hỗ trợ.
-- Mức độ nghiêm trọng nếu người dùng không thể hoàn thành công việc.
-- Số lượng và loại người dùng bị ảnh hưởng.
-- Thời gian tổ chức có thể hoạt động khi thiếu dịch vụ.
-- Khả năng có phương án thay thế và thời gian duy trì phương án đó.
-- Khả năng lỗi lan sang các dịch vụ khác.
-- Mức nhạy cảm và yêu cầu toàn vẹn của dữ liệu.
-- Nghĩa vụ pháp lý, hợp đồng, an toàn và cam kết với khách hàng.
-- Khả năng phát hiện, cô lập và khôi phục sự cố.
+- Essentiality of the business processes supported by the service.
+- Severity when users cannot complete tasks.
+- Number and type of users affected.
+- Duration the organization can operate without the service.
+- Availability of workarounds and how long they can be sustained.
+- Potential for failures to cascade to other services.
+- Sensitivity and integrity requirements of the data.
+- Legal, contractual, safety, and customer commitments.
+- Ability to detect, isolate, and recover from incidents.
 
-Không nên cộng điểm máy móc rồi coi kết quả là chân lý. Một tác động an toàn hoặc tuân thủ đặc biệt nghiêm trọng có thể cần nâng cấp phân loại dù các tiêu chí khác có điểm thấp. Mọi quy tắc chấm điểm nên đi kèm ngưỡng, trọng số, trường hợp ngoại lệ và người có quyền phê duyệt.
+Do not mechanically add up scores and treat the result as absolute truth. A particularly severe safety or compliance impact may require raising the tier even if other criteria score low. Every scoring rule should include thresholds, weights, exceptions, and designated approvers.
 
-### Ví dụ ma trận đánh giá
+### Example assessment matrix
 
-Một cách đơn giản là chấm mức độ nghiêm trọng của từng chiều tác động, sau đó xem xét thời gian và phạm vi:
+A straightforward method is scoring the severity of each impact dimension, then considering duration and scope:
 
-| Mức | Khách hàng / kinh doanh | Hoạt động và dữ liệu | Cách diễn giải |
+| Level | Customer / Business | Operations and Data | Interpretation |
 |---|---|---|---|
-| Thấp | Bất tiện nhỏ, ít người bị ảnh hưởng | Có thể trì hoãn hoặc làm lại mà không mất dữ liệu quan trọng | Có thể xử lý theo quy trình hỗ trợ thông thường |
-| Trung bình | Một nhóm người dùng hoặc một chức năng bị gián đoạn | Có tồn đọng nhưng có cách xử lý thay thế | Cần owner theo dõi và thời hạn khôi phục rõ |
-| Cao | Quy trình quan trọng bị dừng, nhiều khách hàng hoặc doanh thu bị ảnh hưởng | Có nguy cơ mất dữ liệu, sai giao dịch hoặc gián đoạn diện rộng | Cần incident response và escalation ưu tiên |
-| Nghiêm trọng | Dịch vụ thiết yếu không thể cung cấp, hậu quả lớn hoặc có rủi ro an toàn / tuân thủ | Khôi phục chậm có thể gây thiệt hại không thể chấp nhận | Cần kích hoạt quy trình khẩn cấp và quyết định ở cấp có thẩm quyền |
+| Low | Minor inconvenience, few affected | Can be delayed or re-run without losing important data | Can be handled via standard support processes |
+| Medium | A user group or single function is disrupted | Backlog builds, but workaround exists | Requires owner tracking and clear recovery deadline |
+| High | Critical process stops, many customers or revenue affected | Risk of data loss, wrong transactions, or broad disruption | Requires priority incident response and escalation |
+| Critical | Essential service cannot be delivered, major consequences or safety/compliance risk | Slow recovery could cause unacceptable damage | Requires emergency procedures and authorized leadership decisions |
 
-Ví dụ, một lỗi khiến 2% request thất bại có thể được xếp mức cao nếu 2% đó đều là giao dịch có giá trị lớn hoặc thuộc một khu vực duy nhất không có phương án thay thế. Ngược lại, tỷ lệ request lỗi cao trong một tác vụ báo cáo có thể có tác động thấp nếu dữ liệu còn nguyên và có thể chạy lại trước hạn nghiệp vụ.
+For example, an error causing 2% of requests to fail may be rated High if that 2% consists entirely of high-value transactions or belongs to a single region with no fallback. Conversely, a high error rate in a reporting job may have Low impact if source data remains intact and the job can rerun before the business deadline.
 
-## 5. Liên kết tác động với mục tiêu phục hồi
+## 5. Linking impact to recovery objectives
 
-Đánh giá tác động chỉ có ích khi được chuyển thành yêu cầu phục hồi cụ thể. Hai khái niệm thường được sử dụng là **RTO** và **RPO**.
+Impact assessment is only useful when translated into concrete recovery requirements. Two commonly used concepts are **RTO** and **RPO**.
 
-- **RTO (Recovery Time Objective)** là khoảng thời gian mục tiêu để khôi phục dịch vụ sau gián đoạn. Ví dụ, RTO hai giờ nghĩa là tổ chức đặt mục tiêu đưa dịch vụ trở lại trạng thái có thể sử dụng trong vòng hai giờ kể từ thời điểm gián đoạn theo cách đo đã thống nhất.
-- **RPO (Recovery Point Objective)** là mức mất dữ liệu tối đa có thể chấp nhận, thường biểu thị bằng khoảng thời gian dữ liệu. Ví dụ, RPO 15 phút nghĩa là phương án phục hồi được thiết kế để giới hạn lượng dữ liệu có thể mất tương đương tối đa 15 phút cập nhật gần nhất.
+- **RTO (Recovery Time Objective)** is the target duration to restore a service after a disruption. For example, a two-hour RTO means the organization aims to bring the service back to a usable state within two hours of the disruption time according to the agreed measurement method.
+- **RPO (Recovery Point Objective)** is the maximum acceptable data loss, usually expressed as a data time window. For example, a 15-minute RPO means the recovery plan is designed to limit potential data loss to at most the last 15 minutes of updates.
 
-RTO và RPO phải xuất phát từ nhu cầu kinh doanh và được kiểm chứng bằng kiến trúc, quy trình cùng kết quả diễn tập. Không nên chọn mục tiêu chỉ vì nền tảng hiện tại có thể đáp ứng hoặc vì một con số phổ biến trong ngành.
+RTO and RPO must derive from business needs and be validated by architecture, procedures, and drill results. Do not choose objectives simply because the current platform can meet them or because a figure is popular in the industry.
 
-Một số khái niệm liên quan:
+Related concepts:
 
-- **MTPD / MTD (Maximum Tolerable Period of Disruption / Maximum Tolerable Downtime):** khoảng thời gian gián đoạn tối đa mà tổ chức có thể chịu trước khi hậu quả trở nên không thể chấp nhận.
-- **MAO (Maximum Acceptable Outage):** thời gian ngừng hoạt động tối đa có thể chấp nhận, thường được tổ chức dùng trong phân tích tác động kinh doanh.
-- **RTO:** mục tiêu thời gian khôi phục, cần nằm trong giới hạn chịu đựng đã xác định.
-- **RPO:** giới hạn mất dữ liệu có thể chấp nhận.
+- **MTPD / MTD (Maximum Tolerable Period of Disruption / Maximum Tolerable Downtime):** the maximum outage duration an organization can tolerate before consequences become unacceptable.
+- **MAO (Maximum Acceptable Outage):** the maximum acceptable downtime, often used in business impact analysis.
+- **RTO:** target recovery time, which must fall within the defined tolerance limit.
+- **RPO:** acceptable data loss limit.
 
-Tên gọi và cách định nghĩa MTPD, MTD, MAO có thể khác nhau giữa các khung quản trị. Tổ chức cần thống nhất thuật ngữ và cách tính. Về nguyên tắc, RTO không nên dài hơn khoảng thời gian gián đoạn tối đa mà quy trình kinh doanh có thể chịu; đồng thời cần có khoảng đệm cho việc phát hiện, ra quyết định và xác nhận phục hồi.
+Terminology and definitions for MTPD, MTD, and MAO can vary across governance frameworks. Organizations must standardize terms and calculation methods. In principle, RTO should not exceed the maximum disruption window the business process can tolerate, and must leave buffer for detection, decision-making, and recovery verification.
 
-Ví dụ:
+Examples:
 
-| Dịch vụ | Tác động nếu gián đoạn | Yêu cầu phục hồi minh họa |
+| Service | Impact if disrupted | Illustrative recovery requirements |
 |---|---|---|
-| API thanh toán | Khách hàng không thể hoàn tất giao dịch; doanh thu bị ảnh hưởng trực tiếp | RTO ngắn, RPO rất thấp; cần xác minh giao dịch không bị ghi nhận trùng hoặc mất trạng thái |
-| Dịch vụ xác thực | Nhiều ứng dụng không cho người dùng đăng nhập | RTO ngắn; có phương án dự phòng và kiểm soát an toàn khi chuyển đổi |
-| Hệ thống báo cáo quản trị | Báo cáo chậm cập nhật nhưng giao dịch gốc vẫn được xử lý | Có thể chấp nhận RTO dài hơn; cần bảo đảm dữ liệu được tái tạo đầy đủ |
-| Kho lưu trữ tài liệu nội bộ | Nhân viên khó truy cập tài liệu trong thời gian gián đoạn | RTO/RPO phụ thuộc mức quan trọng của tài liệu và phương án truy cập thay thế |
+| Payment API | Customers cannot complete transactions; direct revenue impact | Short RTO, very low RPO; must verify transactions are neither duplicated nor lost in state |
+| Authentication service | Multiple applications block user logins | Short RTO; fallback plan and safe controls during switchover |
+| Management reporting system | Reports update late, while source transactions still process | Longer RTO acceptable; must ensure data is fully regenerated |
+| Internal document repository | Staff struggle to access documents during outage | RTO/RPO depend on document criticality and alternative access methods |
 
-Các giá trị cụ thể phải do chủ quy trình kinh doanh, owner dịch vụ và các bên liên quan thống nhất. Bảng trên chỉ minh họa mối liên hệ giữa hậu quả và yêu cầu, không phải SLA hay tiêu chuẩn mặc định.
+Specific values must be agreed upon by business process owners, service owners, and stakeholders. The table above only illustrates the link between consequences and requirements, not default SLAs or standards.
 
-### Không nhầm SLO với RTO và RPO
+### Do not confuse SLOs with RTO and RPO
 
-Các mục tiêu này bổ sung cho nhau nhưng có mục đích khác nhau:
+These objectives complement each other yet serve different purposes:
 
-- **SLO** mô tả chất lượng dịch vụ cần duy trì trong hoạt động bình thường, ví dụ tỷ lệ request thành công hoặc độ trễ trong một cửa sổ đo.
-- **RTO** mô tả thời gian mục tiêu để khôi phục sau khi xảy ra gián đoạn.
-- **RPO** mô tả mức dữ liệu có thể phải tái tạo hoặc chấp nhận mất sau phục hồi.
+- **SLO** describes the service quality to maintain during normal operations, such as request success rate or latency over a measurement window.
+- **RTO** describes the target time to recover after a disruption occurs.
+- **RPO** describes the amount of data that may need to be recreated or accepted as lost after recovery.
 
-Một dịch vụ có SLO 99,9% không tự động có RTO tương đương một con số cụ thể. SLO được đo trong một cửa sổ thời gian và phản ánh ngân sách lỗi; RTO/RPO phục vụ lập kế hoạch khôi phục từ một sự cố. Cả ba cần nhất quán với mức quan trọng và kỳ vọng của người dùng.
+A service with a 99.9% SLO does not automatically map to a specific RTO number. SLOs are measured over a time window and reflect an error budget; RTO/RPO support planning recovery from an incident. All three must align with service criticality and user expectations.
 
-## 6. Quy trình thực hiện đánh giá tác động
+## 6. Impact assessment process
 
-Có thể tổ chức đánh giá theo các bước sau:
+An assessment can be structured in the following steps:
 
-1. **Xác định phạm vi dịch vụ.** Chọn dịch vụ và phiên bản đang được đánh giá; xác định chức năng, môi trường, ranh giới và owner. Tránh gộp nhiều dịch vụ có mức ảnh hưởng khác nhau thành một hồ sơ không rõ trách nhiệm.
-2. **Mô tả quy trình và kết quả cần bảo vệ.** Xác định hành trình người dùng, quy trình kinh doanh, thời hạn nghiệp vụ và đầu ra quan trọng mà dịch vụ cung cấp.
-3. **Lập danh sách người dùng và phụ thuộc.** Xác định caller trực tiếp, hệ thống downstream, nhà cung cấp, dữ liệu và nền tảng dùng chung. Kiểm tra cả phụ thuộc kỹ thuật lẫn phụ thuộc tổ chức.
-4. **Xây dựng kịch bản gián đoạn.** Xem xét ngừng hoàn toàn, suy giảm một phần, độ trễ cao, dữ liệu sai hoặc mất, phụ thuộc lỗi, quá tải và lỗi vùng triển khai.
-5. **Đánh giá tác động theo phạm vi và thời gian.** Với mỗi kịch bản, ghi ai bị ảnh hưởng, chức năng nào không thực hiện được, hậu quả ở các mốc thời gian và khả năng dùng phương án thay thế.
-6. **Xác định criticality và mục tiêu phục hồi.** Áp dụng tiêu chí phân loại đã thống nhất; đề xuất RTO, RPO, yêu cầu hỗ trợ và SLO phù hợp.
-7. **Xác nhận và phê duyệt.** Owner dịch vụ, đại diện nghiệp vụ và vận hành xác nhận giả định, bằng chứng, cấp độ và các rủi ro còn lại.
-8. **Cập nhật hồ sơ và rà soát lại.** Lưu kết quả, ngày đánh giá, người phê duyệt và điều kiện thay đổi cần kích hoạt lần đánh giá tiếp theo.
+1. **Define service scope.** Select the service and version under evaluation; identify functions, environments, boundaries, and owners. Avoid merging multiple services with different impact levels into one profile with unclear accountability.
+2. **Describe processes and outcomes to protect.** Identify user journeys, business processes, business deadlines, and critical outputs provided by the service.
+3. **List users and dependencies.** Identify direct callers, downstream systems, vendors, data, and shared platforms. Check both technical and organizational dependencies.
+4. **Build disruption scenarios.** Consider complete outages, partial degradation, high latency, corrupted or lost data, dependency failures, overload, and deployment zone failures.
+5. **Assess impact by scope and duration.** For each scenario, record who is affected, which functions fail, consequences across time horizons, and feasibility of workarounds.
+6. **Determine criticality and recovery objectives.** Apply agreed classification criteria; propose appropriate RTO, RPO, support requirements, and SLOs.
+7. **Confirm and approve.** Service owners, business representatives, and operations confirm assumptions, evidence, tier, and residual risks.
+8. **Update profile and re-review.** Store results, review date, approvers, and change conditions that trigger the next review.
 
-Luồng công việc:
+Workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Xác định dịch vụ và owner"] --> B["Làm rõ quy trình kinh doanh"]
-    B --> C["Lập bản đồ người dùng và phụ thuộc"]
-    C --> D["Xây dựng kịch bản gián đoạn"]
-    D --> E["Đánh giá phạm vi, mức độ và thời gian"]
-    E --> F["Phân loại criticality"]
-    F --> G["Đề xuất RTO, RPO và yêu cầu vận hành"]
-    G --> H{"Owner và nghiệp vụ xác nhận?"}
-    H -->|"Có"| I["Cập nhật service profile"]
-    H -->|"Chưa"| J["Bổ sung bằng chứng / làm rõ giả định"]
+    A["Identify service and owner"] --> B["Clarify business processes"]
+    B --> C["Map users and dependencies"]
+    C --> D["Build disruption scenarios"]
+    D --> E["Assess scope, severity, and timing"]
+    E --> F["Classify criticality"]
+    F --> G["Propose RTO, RPO, and operational requirements"]
+    G --> H{"Confirmed by owner and business?"}
+    H -->|"Yes"| I["Update service profile"]
+    H -->|"Not yet"| J["Add evidence / clarify assumptions"]
     J --> E
-    I --> K["Đưa vào Operational Readiness Review"]
+    I --> K["Submit to Operational Readiness Review"]
 ~~~
 
-### Phân biệt sự kiện, giả định và bằng chứng
+### Distinguishing facts, assumptions, and evidence
 
-Kết quả đánh giá cần chỉ ra cơ sở của từng nhận định:
+Assessment results must show the basis for each statement:
 
-- **Bằng chứng:** dữ liệu đo được, kết quả kiểm thử, hợp đồng, quy trình đã được phê duyệt hoặc xác nhận từ owner.
-- **Giả định:** điều chưa được kiểm chứng, ví dụ “nhà cung cấp sẽ phục hồi trong 30 phút” hoặc “đội có thể xử lý thủ công trong một giờ”.
-- **Khoảng trống:** thông tin chưa có, người chịu trách nhiệm chưa rõ hoặc phương án chưa được thử.
-- **Rủi ro chấp nhận:** hậu quả còn lại đã được người có thẩm quyền hiểu và chấp nhận, kèm điều kiện hoặc thời hạn.
+- **Evidence:** measured data, test results, contracts, approved procedures, or owner confirmation.
+- **Assumptions:** unverified beliefs, such as "the vendor will recover within 30 minutes" or "the team can process manually for one hour."
+- **Gaps:** missing data, unclear owners, or untested procedures.
+- **Accepted risk:** residual consequences understood and accepted by an authorized party, with conditions or expiration dates.
 
-Không được biến giả định thành sự thật trong hồ sơ. Nếu chưa biết số lượng người dùng bị ảnh hưởng, cần ghi rõ dữ liệu chưa có và giao hành động thu thập. Nếu phương án thủ công chưa từng diễn tập, không nên dùng nó làm cơ sở duy nhất để hạ mức criticality.
+Never turn assumptions into facts in the profile. If the number of affected users is unknown, record that data is missing and assign an action to collect it. If a manual workaround has never been rehearsed, do not use it as the sole basis to lower criticality.
 
-## 7. Ví dụ: phân tích mức quan trọng của API thanh toán
+## 7. Example: criticality analysis for a payment API
 
-Giả sử một nền tảng thương mại điện tử chuẩn bị phát hành API thanh toán mới. API nhận yêu cầu thanh toán từ ứng dụng, gọi nhà cung cấp thanh toán, lưu trạng thái giao dịch và phát sự kiện cho dịch vụ đơn hàng.
+Suppose an e-commerce platform is preparing to release a new Payment API. The API receives payment requests from applications, calls a payment provider, stores transaction status, and publishes events to the order service.
 
-**Mục đích và phụ thuộc:** API nằm trên hành trình hoàn tất đơn hàng. Người dùng trực tiếp là ứng dụng web và di động; người chịu tác động cuối cùng là khách hàng, đội hỗ trợ và bộ phận tài chính. Các phụ thuộc gồm dịch vụ định danh, nhà cung cấp thanh toán, database giao dịch và message broker.
+**Purpose and dependencies:** The API sits on the checkout completion journey. Direct users are web and mobile applications; end-impacted parties are customers, support teams, and finance. Dependencies include the identity service, payment provider, transaction database, and message broker.
 
-**Kịch bản gián đoạn và hậu quả:**
+**Disruption scenarios and consequences:**
 
-| Kịch bản | Tác động tức thời | Tác động nếu kéo dài | Bằng chứng / câu hỏi cần xác minh |
+| Scenario | Immediate impact | Impact if prolonged | Evidence / questions to verify |
 |---|---|---|---|
-| API không phản hồi | Khách hàng không hoàn tất thanh toán | Giao dịch và doanh thu bị mất hoặc trì hoãn; yêu cầu hỗ trợ tăng | Tỷ lệ giao dịch thất bại, lưu lượng cao điểm, dashboard |
-| Nhà cung cấp thanh toán lỗi | Không xác nhận được trạng thái giao dịch | Có thể tồn tại giao dịch chưa rõ kết quả, phát sinh đối soát thủ công | Timeout, idempotency, truy vấn trạng thái và quy trình đối soát |
-| Database giao dịch mất kết nối | Không ghi hoặc đọc được trạng thái thanh toán | Nguy cơ mất tính nhất quán giữa thanh toán và đơn hàng | Kiến trúc HA, backup, thử restore, kiểm thử failover |
-| Message broker chậm | Sự kiện đơn hàng bị trễ dù giao dịch đã được xử lý | Tồn đọng tăng, các hệ thống downstream hiển thị trạng thái cũ | Queue depth, dead-letter queue, replay và cảnh báo |
-| Một vùng triển khai gặp lỗi | Một phần request thất bại hoặc tăng độ trễ | Khách hàng ở vùng đó chịu ảnh hưởng kéo dài | Phân vùng lưu lượng, failover và kiểm tra dữ liệu giữa vùng |
+| API unresponsive | Customers cannot complete payments | Transactions and revenue lost or delayed; support tickets rise | Failed transaction rate, peak traffic, dashboards |
+| Payment provider fails | Unable to confirm transaction status | Ambiguous transaction states may arise, requiring manual reconciliation | Timeouts, idempotency, status queries, and reconciliation process |
+| Transaction database disconnected | Cannot write or read payment status | Risk of inconsistency between payment and order state | HA architecture, backups, restore tests, failover tests |
+| Message broker lags | Order events delayed even though payment processed | Backlog grows; downstream systems display stale state | Queue depth, dead-letter queue, replay, and alerts |
+| Deployment zone fails | Subset of requests fails or latency rises | Customers in that zone experience prolonged impact | Traffic zoning, failover, and cross-zone data checks |
 
-Từ các dữ kiện này, tổ chức có thể xếp API vào nhóm quan trọng cao hoặc cấp tương đương theo taxonomy nội bộ. Tuy nhiên, cấp chính thức cần được chủ quy trình kinh doanh và owner xác nhận dựa trên quy mô giao dịch, cam kết khách hàng, thời gian chịu gián đoạn và khả năng thay thế.
+From these facts, the organization might classify the API as high criticality or the equivalent tier under its internal taxonomy. However, the official tier must be confirmed by business process owners and service owners based on transaction volume, customer commitments, tolerable outage duration, and substitutability.
 
-Đội có thể đề xuất RTO ngắn, RPO rất thấp, giám sát tỷ lệ giao dịch thành công và cảnh báo theo luồng nghiệp vụ. Để chứng minh khả năng đáp ứng, cần thử failover database, kiểm tra hành vi khi nhà cung cấp timeout, xác minh xử lý request lặp và diễn tập đối soát. Nếu các thử nghiệm chưa được thực hiện, hồ sơ phải ghi đó là khoảng trống cần xử lý trước quyết định readiness.
+The team may propose a short RTO, very low RPO, transaction success rate monitoring, and business-flow alerting. To prove readiness, they must test database failover, verify behavior on vendor timeouts, validate duplicate request handling, and rehearse reconciliation. If these tests have not been executed, the profile must record them as gaps to address before the readiness decision.
 
-### So sánh với dịch vụ báo cáo
+### Comparison with a reporting service
 
-Một dịch vụ tổng hợp báo cáo nội bộ có thể sử dụng cùng database hoặc message broker nhưng không nằm trên đường đi của giao dịch. Nếu báo cáo chậm vài giờ, nhân viên có thể tiếp tục xử lý công việc dựa trên hệ thống giao dịch gốc và chạy lại tác vụ sau khi phục hồi. Dịch vụ này có thể được phân loại thấp hơn API thanh toán, với điều kiện dữ liệu nguồn vẫn an toàn và thời hạn nghiệp vụ cho phép.
+An internal reporting aggregation service might use the same database or message broker without sitting on the transaction path. If reports are delayed by a few hours, staff can continue working from the source transaction system and rerun the job after recovery. This service can be classified lower than the Payment API, provided source data remains safe and business deadlines allow.
 
-Ví dụ này cho thấy mức quan trọng không phụ thuộc đơn thuần vào công nghệ hoặc kích thước hệ thống. Nó phụ thuộc vào chức năng, người dùng, hậu quả và khả năng thay thế.
+This example shows criticality does not depend merely on technology or system size. It depends on capability, users, consequences, and substitutability.
 
-## 8. Dùng hồ sơ dịch vụ trong Operational Readiness Review
+## 8. Using the service profile in Operational Readiness Review
 
-Hồ sơ dịch vụ giúp ORR hiểu mức rủi ro cần quản lý trước khi đưa dịch vụ vào production. Kết quả phân loại criticality nên ảnh hưởng trực tiếp đến chiều sâu đánh giá:
+The service profile helps ORR understand the risks that need to be managed before moving a service to production. Criticality classification should directly shape review depth:
 
-- Dịch vụ thiết yếu cần bằng chứng rõ về on-call, escalation, dự phòng, failover, backup/restore và diễn tập ứng phó.
-- Dịch vụ quan trọng cao cần SLI/SLO, cảnh báo theo tác động người dùng, runbook và kế hoạch khôi phục đã được kiểm tra.
-- Dịch vụ có thể chấp nhận gián đoạn dài hơn vẫn cần owner, giám sát, backup và quy trình hỗ trợ phù hợp với cam kết.
+- Mission-critical services require clear evidence of on-call coverage, escalation, redundancy, failover, backup/restore, and response drills.
+- High-criticality services require SLIs/SLOs, user-impact alerting, runbooks, and tested recovery plans.
+- Services tolerating longer outages still need owners, monitoring, backups, and support procedures aligned with commitments.
 
-ORR cần xem xét liệu các mục tiêu đã đề xuất có khả thi hay không. Nếu hồ sơ ghi RTO 30 phút nhưng phương án restore cần ba giờ và chưa có failover, dịch vụ chưa có bằng chứng đáp ứng mục tiêu. Nếu hồ sơ đánh giá tác động thấp vì có quy trình thủ công nhưng đội chưa xác định người thực hiện hoặc chưa thử quy trình, giả định đó cần được xử lý.
+ORR must examine whether proposed targets are achievable. If the profile lists a 30-minute RTO while restore procedures take three hours and no failover exists, the service lacks evidence of meeting its target. If the profile rates impact as low because a manual workaround exists, yet the team has not identified who executes it or tested the procedure, that assumption must be resolved.
 
-Một mức criticality cao không tự động đồng nghĩa với “Not ready”. Nó cho biết mức kiểm soát và bằng chứng cần có cao hơn. Quyết định readiness phải dựa trên việc dịch vụ có đáp ứng các yêu cầu tương ứng và rủi ro còn lại có được chấp nhận đúng thẩm quyền hay không.
+A high criticality rating does not automatically mean "Not ready." It indicates that higher levels of control and evidence are required. The readiness decision must be based on whether the service satisfies corresponding requirements and whether residual risks have been accepted with proper authority.
 
-## 9. Mẫu nội dung cho service profile
+## 9. Sample content for a service profile
 
-Có thể dùng cấu trúc sau để bắt đầu hồ sơ. Các giá trị minh họa cần được thay bằng dữ liệu đã xác nhận của dịch vụ thực tế.
+You can use the following structure to start a profile. Illustrative values must be replaced with verified data from the actual service.
 
 ~~~yaml
 service:
   name: payment-api
-  purpose: Xử lý yêu cầu thanh toán cho đơn hàng
+  purpose: Process payment requests for orders
   owner_team: commerce-payments
   users:
     - web-store
@@ -310,7 +310,7 @@ service:
 
 criticality:
   tier: tier-1
-  rationale: "Gián đoạn chặn hoàn tất giao dịch của khách hàng"
+  rationale: "Disruption blocks customer transaction completion"
   impact_dimensions:
     customer: high
     financial: high
@@ -336,27 +336,26 @@ operations:
   approved_by: "service-owner-and-business-owner"
 ~~~
 
-Đây là mẫu minh họa, không phải schema bắt buộc hoặc cấu hình có thể áp dụng trực tiếp. Không điền cấp độ, RTO/RPO hoặc trạng thái kiểm soát bằng giá trị giả định khi chưa có phê duyệt và bằng chứng. Tổ chức nên chuẩn hóa trường dữ liệu, giá trị enum, cách tham chiếu tài liệu và quy trình cập nhật theo hệ thống quản lý dịch vụ đang sử dụng.
+This is an illustrative template, not a mandatory schema or configuration for direct deployment. Do not populate tiers, RTO/RPO, or control statuses with assumed values without approval and evidence. Organizations should standardize data fields, enum values, document reference conventions, and update workflows according to their service management system.
 
-## 10. Khi nào cần đánh giá lại?
+## 10. When should it be re-evaluated?
 
-Mức quan trọng và tác động có thể thay đổi dù mã nguồn không đổi. Một dịch vụ tăng số lượng khách hàng, trở thành phụ thuộc của nhiều ứng dụng hoặc bắt đầu xử lý dữ liệu nhạy cảm có thể cần cấp criticality cao hơn.
+Criticality and impact can change even when source code does not. A service that grows its customer base, becomes a dependency for more applications, or begins handling sensitive data may require a higher criticality tier.
 
-Nên đánh giá lại hồ sơ khi:
+Re-evaluate the profile when:
 
-- Dịch vụ đảm nhận thêm quy trình nghiệp vụ hoặc chức năng quan trọng.
-- Số lượng người dùng, lưu lượng hoặc phạm vi khu vực phục vụ thay đổi đáng kể.
-- Thêm, bỏ hoặc thay đổi phụ thuộc kỹ thuật và nhà cung cấp.
-- Thay đổi loại dữ liệu, yêu cầu bảo mật, hợp đồng hoặc nghĩa vụ tuân thủ.
-- Phương án thay thế, RTO, RPO hoặc mục tiêu SLO thay đổi.
-- Có sự cố nghiêm trọng, diễn tập thất bại hoặc phát hiện tác động lớn hơn dự kiến.
-- Thay đổi đội sở hữu, mô hình trực hoặc khả năng hỗ trợ.
+- The service takes on additional business processes or critical functions.
+- User volume, traffic, or served geographic scope changes significantly.
+- Technical dependencies or vendors are added, removed, or changed.
+- Data types, security requirements, contracts, or compliance obligations change.
+- Workarounds, RTO, RPO, or SLO targets change.
+- A major incident occurs, a drill fails, or larger-than-expected impact is discovered.
+- Owning teams, on-call models, or support capabilities change.
 
-Hồ sơ nên có ngày đánh giá gần nhất, người xác nhận và thời điểm cần rà soát tiếp theo. Sau mỗi sự cố, so sánh tác động thực tế với kịch bản đã dự báo để điều chỉnh phân loại, mục tiêu phục hồi và kế hoạch vận hành.
+The profile should record the last review date, confirmer, and next scheduled review time. After every incident, compare actual impact against predicted scenarios to refine classification, recovery targets, and operational plans.
 
-## Kết luận
+## Conclusion
 
-Xác định mức quan trọng và tác động gián đoạn bắt đầu từ việc hiểu dịch vụ hỗ trợ quy trình nào, ai sử dụng, hệ thống nào phụ thuộc và hậu quả sẽ thay đổi ra sao theo phạm vi và thời gian. Hồ sơ dịch vụ cần lưu những thông tin này cùng bằng chứng, giả định, owner và mục tiêu phục hồi để các đội có thể đưa ra quyết định nhất quán.
+Determining criticality and disruption impact begins with understanding which processes the service supports, who uses it, which systems depend on it, and how consequences evolve across scope and duration. The service profile must store this information alongside evidence, assumptions, owners, and recovery objectives so teams can make consistent decisions.
 
-Khi criticality được xác định đúng, tổ chức có cơ sở ưu tiên nguồn lực, đặt SLO và RTO/RPO phù hợp, chuẩn bị cảnh báo và runbook theo mức rủi ro, đồng thời tổ chức ORR có trọng tâm. Hồ sơ phải được cập nhật khi dịch vụ và hoạt động kinh doanh thay đổi để quyết định triển khai và bàn giao luôn dựa trên bối cảnh hiện tại.
-
+When criticality is accurately defined, the organization has a solid basis to prioritize resources, set appropriate SLOs and RTO/RPO targets, prepare risk-aligned alerts and runbooks, and conduct focused ORRs. The profile must be updated as the service and business operations evolve so deployment and handover decisions always reflect current context.

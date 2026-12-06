@@ -1,31 +1,31 @@
-# Cấu hình WsConfigurer, API bị thay thế và khác biệt chữ ký mở rộng
+# WsConfigurer Configuration, Replaced APIs, and Extension Signature Differences
 
-> **Chương:** Nâng cấp và di chuyển
-> **Phạm vi:** Spring Web Services (Spring-WS), đặc biệt là cấu hình SOAP server bằng Java Config và các điểm mở rộng khi nâng phiên bản thư viện.
+> **Chapter:** Upgrades and Migration
+> **Scope:** Spring Web Services (Spring-WS), specifically Java Config SOAP server configuration and extension points during library version upgrades.
 
-## 1. Mục tiêu và tình huống áp dụng
+## 1. Purpose and Applicable Scenarios
 
-Trong hệ thống SOAP phát triển theo hướng **contract-first**, XSD/WSDL là hợp đồng với đối tác; phía Java dùng JAXB, các endpoint, interceptor, SOAP Fault và cơ chế WS-Security để thực thi hợp đồng đó. Khi nâng cấp Spring Web Services, một thay đổi nhỏ tại lớp cấu hình có thể khiến chuỗi xác thực XML, kiểm tra chữ ký, ánh xạ tham số endpoint hoặc xử lý giá trị trả về không còn được đăng ký như trước, dù tài liệu WSDL không đổi.
+In a **contract-first** SOAP system, XSD/WSDL is the contract with partners; on the Java side, JAXB, endpoints, interceptors, SOAP Faults, and WS-Security mechanisms enforce that contract. When upgrading Spring Web Services, a small change in the configuration layer can silently prevent XML validation chains, signature verification, endpoint parameter binding, or return value handling from being registered as before, even when the WSDL document itself is unchanged.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-1. Phân biệt vai trò của **WsConfigurer**, **WsConfigurerAdapter**, **DelegatingWsConfiguration** và **WsConfigurationSupport**.
-2. Đọc đúng chữ ký ba callback cấu hình interceptor, argument resolver và return value handler.
-3. Chuyển từ adapter cũ sang cách triển khai **WsConfigurer** phù hợp với Spring-WS 4.1 trở lên; biết điểm cần kiểm tra khi đi từ nhánh 4.x sang 5.x.
-4. Xử lý các API bị đánh dấu deprecated/for removal mà không làm mất hành vi mặc định của framework.
-5. Thiết kế kiểm thử hồi quy cho SOAP contract, fault, WS-Security và tương thích với client doanh nghiệp.
+1. Distinguish the roles of **WsConfigurer**, **WsConfigurerAdapter**, **DelegatingWsConfiguration**, and **WsConfigurationSupport**.
+2. Read the exact signatures of the three callbacks for configuring interceptors, argument resolvers, and return value handlers.
+3. Migrate from the legacy adapter to implementing **WsConfigurer** appropriately for Spring-WS 4.1 and later, and know what to check when moving from 4.x to 5.x.
+4. Handle APIs marked deprecated/for removal without losing framework default behaviors.
+5. Design regression tests for SOAP contracts, faults, WS-Security, and enterprise client compatibility.
 
-**Giới hạn:** WsConfigurer là điểm mở rộng của **SOAP server**, không phải cấu hình MVC controller hay SOAP client. Cấu hình WebServiceTemplate, ClientInterceptor, truststore và chứng chỉ phía client có vòng đời riêng; cần kiểm tra chúng trong kế hoạch nâng cấp tổng thể nhưng không đăng ký qua ba callback của WsConfigurer.
+**Boundary:** `WsConfigurer` is a **SOAP server** extension point, not for MVC controllers or SOAP clients. Client-side `WebServiceTemplate`, `ClientInterceptor`, truststore, and certificate configurations have their own lifecycles; they must be verified in the overall upgrade plan but are not registered through `WsConfigurer`'s three callbacks.
 
-## 2. WsConfigurer nằm ở đâu trong luồng khởi tạo?
+## 2. Where Does WsConfigurer Fit in the Initialization Flow?
 
-Khi một lớp cấu hình dùng **@EnableWs**, Spring nhập cấu hình nền qua **DelegatingWsConfiguration** (kế thừa **WsConfigurationSupport**). Lớp này thu thập các bean triển khai **WsConfigurer** rồi gọi callback để bổ sung các thành phần vào cấu hình SOAP endpoint.
+When a configuration class carries **@EnableWs**, Spring imports the base infrastructure via **DelegatingWsConfiguration** (which extends **WsConfigurationSupport**). That class collects all beans implementing **WsConfigurer** and invokes their callbacks to register components for SOAP endpoint processing.
 
 ~~~mermaid
 flowchart TD
     A["@Configuration + @EnableWs"] --> B["DelegatingWsConfiguration"]
-    C["Bean WsConfigurer: auditing"] --> B
-    D["Bean WsConfigurer: validation"] --> B
+    C["WsConfigurer bean: auditing"] --> B
+    D["WsConfigurer bean: validation"] --> B
     B --> E["WsConfigurationSupport"]
     E --> F["EndpointMapping + EndpointInterceptor"]
     E --> G["DefaultMethodEndpointAdapter"]
@@ -34,34 +34,34 @@ flowchart TD
     H --> I
 ~~~
 
-Ba callback thường dùng:
+The three common callbacks:
 
-| Callback của WsConfigurer | Thay đổi được gì? | Tình huống cụ thể |
+| WsConfigurer Callback | What Can It Customize? | Concrete Scenario |
 | --- | --- | --- |
-| **addInterceptors(...)** | Bổ sung các **EndpointInterceptor** tham gia xử lý request/response SOAP của server. | Kiểm tra XSD, audit đã lọc dữ liệu nhạy cảm, xác thực WS-Security. |
-| **addArgumentResolvers(...)** | Bổ sung **MethodArgumentResolver** chuyển đầu vào thành tham số của phương thức endpoint. | Trích xuất một kiểu dữ liệu tùy chỉnh từ SOAP message/header. |
-| **addReturnValueHandlers(...)** | Bổ sung **MethodReturnValueHandler** xử lý kiểu trả về của phương thức endpoint. | Ghi một kiểu kết quả đặc thù thành nội dung SOAP response. |
+| **addInterceptors(...)** | Registers **EndpointInterceptor** instances participating in server SOAP request/response processing. | XSD validation, redacted auditing, WS-Security verification. |
+| **addArgumentResolvers(...)** | Registers **MethodArgumentResolver** instances converting incoming inputs into endpoint method parameters. | Extracting a custom data type from a SOAP message/header. |
+| **addReturnValueHandlers(...)** | Registers **MethodReturnValueHandler** instances handling endpoint method return types. | Writing a specialized result type into the SOAP response body. |
 
-Các callback tùy chỉnh **hành vi server**, không tự sinh WSDL, không chỉnh XSD và cũng không tự tạo chính sách bảo mật. Định nghĩa schema/WSDL, JAXB, endpoint mapping và WS-Security cần được giữ đồng bộ bằng kiểm thử.
+These callbacks customize **server behavior**; they do not generate WSDLs, modify XSDs, or create security policies on their own. Schema/WSDL definitions, JAXB, endpoint mappings, and WS-Security must stay synchronized through testing.
 
-## 3. Khác biệt giữa các nhánh phiên bản
+## 3. Differences Across Version Branches
 
-Đọc đúng **phiên bản Spring-WS thực tế trong dependency tree** trước khi sửa source. Một chữ ký giống nhau về tên có thể khác trạng thái API giữa các bản phát hành.
+Check the **actual Spring-WS version in the dependency tree** before editing source code. The same method name can have a different API status across releases.
 
-| Nhánh | WsConfigurer | WsConfigurerAdapter | Hệ quả khi di chuyển |
+| Branch | WsConfigurer | WsConfigurerAdapter | Migration Impact |
 | --- | --- | --- | --- |
-| **4.0.x** | Ba phương thức callback là **abstract** trong interface. | Có thể kế thừa adapter với các phương thức rỗng để chỉ override phần cần dùng. | Nếu đổi trực tiếp sang implements WsConfigurer trên 4.0.x, phải triển khai đủ ba phương thức. |
-| **4.1.x** | Ba phương thức trở thành **default methods**; triển khai trực tiếp và chỉ override phần cần dùng. | Được đánh dấu **@Deprecated(since = "4.1.0", forRemoval = true)**. | Ưu tiên implements WsConfigurer, bỏ kế thừa adapter và các lệnh gọi super rỗng. |
-| **5.0.x** | Tiếp tục dùng trực tiếp **WsConfigurer** với các callback default. | Không nên phụ thuộc vào adapter cũ; kiểm tra API của đúng phiên bản đích khi biên dịch. | Đồng thời đánh giá thay đổi nền tảng Spring Framework 7, Jakarta EE 11 và null safety. |
-| **5.1.x** | Mẫu cấu hình trực tiếp qua interface vẫn là hướng phù hợp. | Dòng 5.1 có đợt loại bỏ API cũ đã đánh dấu for removal. | Quét mã dùng API cũ và biên dịch với artifact đích; kiểm tra thêm các thay đổi về bảo mật/quan sát hệ thống. |
+| **4.0.x** | The three callback methods are **abstract** in the interface. | Can extend the adapter with empty methods to override only what is needed. | Switching directly to `implements WsConfigurer` on 4.0.x requires implementing all three methods. |
+| **4.1.x** | The three methods become **default methods**; implement directly and override only what is needed. | Marked **@Deprecated(since = "4.1.0", forRemoval = true)**. | Prefer `implements WsConfigurer`; remove adapter inheritance and empty `super` calls. |
+| **5.0.x** | Continue implementing **WsConfigurer** directly with default callbacks. | Do not rely on the old adapter; verify the exact target version's API at compile time. | Also evaluate Spring Framework 7, Jakarta EE 11, and null-safety platform changes. |
+| **5.1.x** | Direct interface implementation remains the recommended pattern. | The 5.1 line removes legacy APIs previously marked for removal. | Scan code for deprecated APIs and compile against the target artifact; also verify security/observability changes. |
 
-Lưu ý về nền tảng: Spring-WS **4.0** gắn với Spring Framework 6, Java 17 và chuyển nhiều API Java EE từ **javax.*** sang **jakarta.***; Spring-WS **5.0** chuyển sang Spring Framework 7, Jakarta EE 11 và sử dụng JSpecify cho null safety. Việc đổi package Jakarta chỉ áp dụng cho các API tương ứng (ví dụ Servlet/JAXB), **không** đổi tên package **org.springframework.ws.***.
+Platform notes: Spring-WS **4.0** aligns with Spring Framework 6, Java 17, and moves many Java EE APIs from **javax.*** to **jakarta.***; Spring-WS **5.0** moves to Spring Framework 7, Jakarta EE 11, and adopts JSpecify for null safety. The Jakarta package migration applies only to the corresponding EE APIs (such as Servlet/JAXB); it does **not** rename **org.springframework.ws.***.
 
-Đến tháng 11/2026, Spring-WS 5.1.0 đã được công bố. Trong dự án thực tế, hãy dùng release notes và Javadoc đúng bản vá được khóa trong Maven/Gradle; tránh suy trạng thái deprecated từ đường dẫn tài liệu “current” vì đường dẫn này có thể trỏ tới một nhánh khác.
+As of November 2026, Spring-WS 5.1.0 has been released. In real projects, consult the release notes and Javadoc for the exact patch version pinned in Maven/Gradle; avoid inferring deprecation status from "current" documentation URLs, which may point to a different branch.
 
-## 4. Chữ ký mở rộng phải chính xác tuyệt đối
+## 4. Extension Signatures Must Be Exact
 
-Với Spring-WS **4.1+**, interface có dạng tương đương sau (rút gọn từ API công khai):
+In Spring-WS **4.1+**, the interface has the following effective shape (abbreviated from the public API):
 
 ~~~java
 package org.springframework.ws.config.annotation;
@@ -81,7 +81,7 @@ public interface WsConfigurer {
 }
 ~~~
 
-**Đây là sơ đồ chữ ký để học, không phải mã cần chép đè vào thư viện.** Khi override callback thực tế, khai báo **public void** và giữ nguyên kiểu phần tử của **List**:
+**This is a signature reference for learning, not code to copy over the library.** When overriding callbacks in practice, declare **public void** and preserve the exact **List** element types:
 
 ~~~java
 import java.util.List;
@@ -95,37 +95,37 @@ public class SoapExtensions implements WsConfigurer {
 
     @Override
     public void addInterceptors(List<EndpointInterceptor> interceptors) {
-        // Thêm interceptor SOAP server nếu cần.
+        // Add SOAP server interceptors if needed.
     }
 
     @Override
     public void addArgumentResolvers(List<MethodArgumentResolver> resolvers) {
-        // Thêm resolver của Spring-WS nếu cần.
+        // Add Spring-WS resolvers if needed.
     }
 
     @Override
     public void addReturnValueHandlers(List<MethodReturnValueHandler> handlers) {
-        // Thêm handler của Spring-WS nếu cần.
+        // Add Spring-WS handlers if needed.
     }
 }
 ~~~
 
-Ở Spring-WS 4.1+, có thể xóa các callback rỗng và chỉ giữ callback thực sự sử dụng. Nếu vẫn chạy 4.0.x, việc xóa hai callback rỗng khiến class triển khai interface không biên dịch, vì ba phương thức khi đó còn abstract.
+On Spring-WS 4.1+, you can omit empty callbacks and keep only the callbacks you actually use. If you are still on 4.0.x, deleting the two empty callbacks will prevent the implementing class from compiling because all three methods are still abstract there.
 
-### Hai họ API dễ bị nhập nhằng
+### Two Easily Confused API Families
 
-- **Spring-WS:** org.springframework.ws.server.EndpointInterceptor và org.springframework.ws.server.endpoint.adapter.method.MethodArgumentResolver / MethodReturnValueHandler.
-- **Spring MVC:** org.springframework.web.servlet.HandlerInterceptor và org.springframework.web.method.support.HandlerMethodArgumentResolver / HandlerMethodReturnValueHandler.
+- **Spring-WS:** `org.springframework.ws.server.EndpointInterceptor` and `org.springframework.ws.server.endpoint.adapter.method.MethodArgumentResolver` / `MethodReturnValueHandler`.
+- **Spring MVC:** `org.springframework.web.servlet.HandlerInterceptor` and `org.springframework.web.method.support.HandlerMethodArgumentResolver` / `HandlerMethodReturnValueHandler`.
 
-Chúng phục vụ hai pipeline khác nhau. Việc IDE tự import một tên gần giống khiến **@Override không khớp**, hoặc xuất hiện lỗi **name clash** do generic type erasure. Luôn giữ annotation **@Override** để trình biên dịch phát hiện ngay. Tên biến tham số có thể đổi; **tên phương thức, số lượng và kiểu tham số, visibility** mới quyết định chữ ký.
+They serve two completely different pipelines. Letting an IDE auto-import a similar name causes **@Override mismatches** or **name clash** errors from generic type erasure. Always keep **@Override** so the compiler catches mistakes immediately. Parameter variable names can vary; **method name, parameter count/types, and visibility** determine the signature.
 
-**Phân biệt access modifier:** ở interface WsConfigurer, phương thức override phải là **public**; còn các hook cùng tên trong **WsConfigurationSupport** có thể là **protected** vì chúng là template method của lớp cha. Không sao chép nguyên xi **protected void** từ ví dụ subclass sang class implements WsConfigurer.
+**Access modifier distinction:** on the `WsConfigurer` interface, overridden methods must be **public**; whereas hooks with the same names in **WsConfigurationSupport** can be **protected** because they are superclass template methods. Never copy **protected void** verbatim from a subclass example into a class implementing `WsConfigurer`.
 
-## 5. Thay thế WsConfigurerAdapter từng bước
+## 5. Replacing WsConfigurerAdapter Step by Step
 
-### 5.1. Mã cũ: kế thừa adapter
+### 5.1. Legacy Code: Extending the Adapter
 
-Một cấu hình quen thuộc ở 4.0.x:
+A familiar configuration in 4.0.x:
 
 ~~~java
 import java.util.List;
@@ -147,9 +147,9 @@ public class LegacySoapConfig extends WsConfigurerAdapter {
 }
 ~~~
 
-Trong 4.1.x, class adapter bị đánh dấu **deprecated for removal**. Để tránh ràng buộc với API sắp bị loại bỏ, viết lại như sau.
+In 4.1.x, the adapter class is marked **deprecated for removal**. To avoid depending on an API scheduled for removal, rewrite it as follows.
 
-### 5.2. Mã mới: implements WsConfigurer
+### 5.2. Modern Code: Implementing WsConfigurer
 
 ~~~java
 import java.util.List;
@@ -171,20 +171,20 @@ public class SoapConfig implements WsConfigurer {
 }
 ~~~
 
-Mã mới chỉ cần override một callback khi dùng Spring-WS 4.1+. **PayloadLoggingInterceptor ở đây chỉ dùng để minh họa đăng ký hook**: không bật logging payload chứa mật khẩu, token, chữ ký, thông tin cá nhân hoặc dữ liệu nghiệp vụ nhạy cảm trong môi trường thực.
+The new code only needs to override one callback on Spring-WS 4.1+. **`PayloadLoggingInterceptor` here only illustrates hook registration**: never enable payload logging containing passwords, tokens, signatures, personal data, or sensitive business data in real environments.
 
-Những chỉnh sửa tối thiểu khi chuyển đổi:
+Minimal edits during conversion:
 
-1. Thay **extends WsConfigurerAdapter** bằng **implements WsConfigurer**.
-2. Đổi import sang **org.springframework.ws.config.annotation.WsConfigurer**; giữ import **EndpointInterceptor** thuộc Spring-WS.
-3. Xóa lệnh gọi **super.addInterceptors(...)**, **super.addArgumentResolvers(...)**, **super.addReturnValueHandlers(...)** của adapter rỗng.
-4. Dùng **public void** với đúng kiểu **List**; nếu thiếu **@Override** trước đó, bổ sung để bắt lỗi chữ ký.
-5. Trên Spring-WS 4.1+ có thể bỏ method rỗng; với Spring-WS 4.0.x phải giữ đủ callback hoặc tạm dùng adapter.
-6. Khởi động lại context, kiểm tra callback được gọi và interceptor thực sự nằm trong chuỗi của endpoint mapping.
+1. Replace **extends WsConfigurerAdapter** with **implements WsConfigurer**.
+2. Update the import to **org.springframework.ws.config.annotation.WsConfigurer**; keep the Spring-WS **EndpointInterceptor** import.
+3. Delete empty adapter calls like **super.addInterceptors(...)**, **super.addArgumentResolvers(...)**, **super.addReturnValueHandlers(...)**.
+4. Use **public void** with the exact **List** element type; if **@Override** was missing before, add it to catch signature errors.
+5. On Spring-WS 4.1+ you may drop empty methods; on Spring-WS 4.0.x you must keep all callbacks or temporarily retain the adapter.
+6. Restart the context and verify the callbacks execute and the interceptors actually appear in the endpoint mapping chain.
 
-### 5.3. Ví dụ contract-first thực tế: kiểm tra XSD trước endpoint
+### 5.3. Realistic Contract-First Example: XSD Validation Before the Endpoint
 
-Giả sử hệ thống cung cấp SOAP operation **submitOrder**, contract ở **src/main/resources/xsd/orders.xsd**, JAXB ánh xạ request/response từ schema và endpoint xử lý đặt hàng. Một cách tổ chức dễ kiểm soát là tạo bean schema và interceptor riêng, rồi đưa interceptor vào cấu hình server.
+Suppose a system exposes the SOAP operation **submitOrder**, with contract at **src/main/resources/xsd/orders.xsd**, JAXB mapping request/response from the schema, and an endpoint handling orders. A clean way to organize this is defining dedicated schema and interceptor beans, then registering the interceptor in server config.
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -237,13 +237,13 @@ class OrderSoapConfig implements WsConfigurer {
 }
 ~~~
 
-Giả định: hai lớp nằm trong phạm vi component scan của ứng dụng, thư viện Spring-WS tương thích đã được khai báo, và file XSD tồn tại ở đường dẫn trên. Với cấu hình này, cấu trúc XML sai schema có thể bị chặn trước khi endpoint thực thi. Nếu request/response có khác biệt schema có chủ đích, cần áp dụng chiến lược versioning hoặc validation tương ứng thay vì tắt validation để “cho qua” lỗi.
+Assumptions: both classes lie within the application's component-scan scope, compatible Spring-WS dependencies are declared, and the XSD file exists at that path. With this setup, schema-invalid XML structures can be rejected before the endpoint executes. If requests/responses intentionally differ from the schema, apply proper versioning or validation policies rather than turning off validation to "let errors pass."
 
-Trong hệ thống có **Wss4jSecurityInterceptor**, thứ tự kiểm tra chữ ký, giải mã và xác thực XSD ảnh hưởng kết quả. Thiết lập chuỗi interceptor trong một cấu hình có thứ tự rõ ràng, chạy các tình huống message đã ký/mã hóa, message sai chữ ký, và SOAP Fault. Không kết luận dữ liệu đã an toàn chỉ vì interceptor được khởi tạo: phải chứng minh bằng request thực tế và kiểm thử.
+In systems using **Wss4jSecurityInterceptor**, the order of signature verification, decryption, and XSD validation affects outcomes. Configure the interceptor chain in a single clearly ordered configuration and test signed/encrypted messages, invalid signatures, and SOAP Faults. Never assume data is secure merely because an interceptor bean initialized: prove it with real requests and tests.
 
-## 6. Nhiều cấu hình WsConfigurer trong cùng ứng dụng
+## 6. Multiple WsConfigurer Configurations in One Application
 
-**@EnableWs** chỉ nên đặt trên **một** lớp **@Configuration** trong cùng application context để nhập hạ tầng Spring-WS. Ngược lại, có thể có **nhiều bean WsConfigurer**:
+**@EnableWs** should only be placed on **one** **@Configuration** class per application context to import Spring-WS infrastructure. Conversely, you can have **multiple WsConfigurer beans**:
 
 ~~~java
 import java.util.List;
@@ -268,36 +268,36 @@ class SoapLoggingConfiguration implements WsConfigurer {
 }
 ~~~
 
-**Đoạn trên minh họa hai lớp cấu hình cùng phối hợp**, trong đó logging payload chỉ phù hợp với dữ liệu thử nghiệm đã được kiểm soát. DelegatingWsConfiguration thu thập các bean triển khai WsConfigurer để áp dụng callback; không cần tự lập một **WsConfigurerComposite**. Với chuỗi mà **thứ tự có ý nghĩa bảo mật**, nên quản lý việc thêm các interceptor trong một configurer và kiểm thử thứ tự thực tế, thay vì giả định thứ tự quét bean luôn ổn định.
+**The snippet above illustrates two cooperating configuration classes**, where payload logging is suitable only for controlled test data. `DelegatingWsConfiguration` collects `WsConfigurer` beans to apply their callbacks; there is no need to assemble a **WsConfigurerComposite** manually. For chains where **order is security-critical**, manage interceptor registration in a single configurer and test the runtime order rather than assuming bean scan order is always deterministic.
 
-Nếu cả ứng dụng có SOAP và REST, việc triển khai **WebMvcConfigurer** không thay thế được **WsConfigurer**. Chúng cấu hình các phần khác nhau của ứng dụng.
+If an application serves both SOAP and REST, implementing **WebMvcConfigurer** does not replace **WsConfigurer**. They configure different parts of the application.
 
-## 7. API bị thay thế và cách đọc hướng di chuyển
+## 7. Replaced APIs and How to Read Migration Guidance
 
-Ngoài WsConfigurerAdapter, một số API trong quá trình nâng cấp thường xuất hiện cảnh báo:
+Besides `WsConfigurerAdapter`, several other APIs commonly trigger warnings during upgrades:
 
-| API cũ hoặc dấu hiệu | Trạng thái/ý nghĩa | Hướng xử lý |
+| Legacy API or Signal | Status / Meaning | How to Handle |
 | --- | --- | --- |
-| **WsConfigurerAdapter** | Deprecated for removal từ **4.1.0**. | Dùng **implements WsConfigurer**; trên 4.1+ chỉ override callback cần thiết. |
-| **WsConfigurerComposite** | Deprecated for removal từ **4.0.12**, tài liệu ghi **không có replacement trực tiếp**. | Để **DelegatingWsConfiguration** thu thập các bean WsConfigurer hoặc tự quản lý chuỗi callback khi có yêu cầu đặc biệt. |
-| **DelegatingWsConfiguration.setConfigurers(List&lt;WsConfigurer&gt;)** | Overload nhận List bị đánh dấu deprecated for removal. | Thông thường không gọi thủ công; để Spring tự phát hiện WsConfigurer. Nếu đang tùy biến hạ tầng, kiểm tra overload và API trên đúng phiên bản. |
-| **DefaultMethodEndpointAdapter.setCustomMethodArgumentResolvers(...)** | Deprecated từ **4.1.0**, chuyển dần sang mô hình một danh sách resolver. | Ưu tiên **WsConfigurer.addArgumentResolvers(...)**; khi cấu hình adapter trực tiếp thì xem **setMethodArgumentResolvers(...)** và giữ các resolver mặc định cần thiết. |
-| **DefaultMethodEndpointAdapter.setCustomMethodReturnValueHandlers(...)** | Deprecated từ **4.1.0**. | Ưu tiên **WsConfigurer.addReturnValueHandlers(...)**; khi chỉnh adapter trực tiếp thì xem **setMethodReturnValueHandlers(...)**. |
-| **getCustomMethodArgumentResolvers() / getCustomMethodReturnValueHandlers()** | Deprecated từ **4.1.0**, Javadoc ghi không có replacement tương đương trực tiếp. | Đánh giá lại mục đích đọc “custom”; danh sách hợp nhất **getMethodArgumentResolvers() / getMethodReturnValueHandlers()** không phải luôn đồng nghĩa danh sách chỉ gồm phần mở rộng. |
+| **WsConfigurerAdapter** | Deprecated for removal since **4.1.0**. | Use **implements WsConfigurer**; on 4.1+ override only needed callbacks. |
+| **WsConfigurerComposite** | Deprecated for removal since **4.0.12**; docs note **no direct replacement**. | Let **DelegatingWsConfiguration** collect `WsConfigurer` beans or manage the callback chain yourself for special cases. |
+| **DelegatingWsConfiguration.setConfigurers(List&lt;WsConfigurer&gt;)** | Overload accepting a List is marked deprecated for removal. | Normally do not call manually; let Spring auto-detect `WsConfigurer` beans. If customizing infrastructure, check overloads and APIs on your exact version. |
+| **DefaultMethodEndpointAdapter.setCustomMethodArgumentResolvers(...)** | Deprecated since **4.1.0**, moving toward a single resolver list model. | Prefer **WsConfigurer.addArgumentResolvers(...)**; when configuring the adapter directly, inspect **setMethodArgumentResolvers(...)** and retain required default resolvers. |
+| **DefaultMethodEndpointAdapter.setCustomMethodReturnValueHandlers(...)** | Deprecated since **4.1.0**. | Prefer **WsConfigurer.addReturnValueHandlers(...)**; when configuring the adapter directly, inspect **setMethodReturnValueHandlers(...)**. |
+| **getCustomMethodArgumentResolvers() / getCustomMethodReturnValueHandlers()** | Deprecated since **4.1.0**; Javadoc notes no direct equivalent replacement. | Re-evaluate why "custom" entries are being read; the unified **getMethodArgumentResolvers() / getMethodReturnValueHandlers()** list is not synonymous with an extensions-only list. |
 
-**Bẫy quan trọng:** ở đường đi cấu hình trực tiếp **DefaultMethodEndpointAdapter**, việc gọi setter thay thế với danh sách **chỉ chứa custom resolver** có thể làm mất các resolver mặc định cho JAXB, DOM hoặc các kiểu argument đã hỗ trợ. Nếu muốn bổ sung chứ không thay thế, dùng callback **addArgumentResolvers** / **addReturnValueHandlers** của WsConfigurer; nếu buộc phải cấu hình adapter, cần xác định rõ danh sách mặc định và thứ tự áp dụng trong phiên bản đang chạy.
+**Critical trap:** when configuring **DefaultMethodEndpointAdapter** directly, calling the replacement setter with a list containing **only custom resolvers** can wipe out default resolvers for JAXB, DOM, or supported argument types. If you want to append rather than replace, use `WsConfigurer`'s **addArgumentResolvers** / **addReturnValueHandlers** callbacks; if you must configure the adapter directly, explicitly verify the default list and ordering in the active version.
 
-Phân biệt các nhãn trong Javadoc:
+Distinguish Javadoc labels:
 
-- **@Deprecated**: API còn có thể biên dịch ở phiên bản hiện tại nhưng dự kiến không còn được ưu tiên.
-- **forRemoval = true**: có kế hoạch gỡ bỏ trong một phiên bản tương lai; **không có nghĩa đã bị gỡ ngay** tại bản đầu tiên gắn nhãn.
-- **Removed/không tìm thấy symbol**: phải thay đường gọi hoặc cách cấu hình. Đừng chỉ tắt compiler warning.
+- **@Deprecated**: the API still compiles in the current version but is no longer recommended.
+- **forRemoval = true**: scheduled for removal in a future version; **does not mean it was already removed** in the first version carrying the annotation.
+- **Removed / symbol not found**: you must change the call site or configuration approach. Never simply suppress compiler warnings.
 
-Trong một đợt nâng cấp, phạm vi có thể lan tới Spring Boot, Spring Framework, servlet, JAXB, HTTP transport, WSS4J và Spring Security. Tách rõ lỗi cấu hình **WsConfigurer** với lỗi dependency hoặc namespace để xử lý đúng nguyên nhân.
+During an upgrade, the blast radius can span Spring Boot, Spring Framework, servlets, JAXB, HTTP transport, WSS4J, and Spring Security. Separate **WsConfigurer** configuration errors from dependency or namespace errors to fix the true root cause.
 
-## 8. Khi nào cần WsConfigurationSupport thay cho WsConfigurer?
+## 8. When to Use WsConfigurationSupport Instead of WsConfigurer?
 
-**WsConfigurer** chỉ cung cấp ba callback đã nêu. Nếu cần thay đổi sâu hơn như tạo lại **PayloadRootAnnotationMethodEndpointMapping** hoặc **DefaultMethodEndpointAdapter** với cấu hình đặc biệt, tài liệu Spring-WS chỉ dẫn tùy biến bằng lớp kế thừa **WsConfigurationSupport**.
+**WsConfigurer** only exposes the three callbacks listed above. If you need deeper customization, such as recreating **PayloadRootAnnotationMethodEndpointMapping** or **DefaultMethodEndpointAdapter** with custom settings, Spring-WS documentation guides customizing via a subclass of **WsConfigurationSupport**.
 
 ~~~java
 import java.util.List;
@@ -317,36 +317,36 @@ public class AdvancedSoapConfiguration extends WsConfigurationSupport {
 }
 ~~~
 
-Ở kiểu **kế thừa WsConfigurationSupport**, hook có access modifier **protected**; lớp cấu hình này **không đồng thời đặt @EnableWs** vì annotation sẽ nhập thêm DelegatingWsConfiguration và dễ khiến cấu hình hạ tầng chồng lấn. Khi override phương thức tạo bean vốn mang **@Bean** từ lớp cha, phải xem lại annotation **@Bean** trên phương thức override theo hướng dẫn Javadoc và kiểm tra lifecycle bean thực tế.
+When **extending WsConfigurationSupport**, the hooks use **protected** access; this configuration class **must not also carry @EnableWs** because `@EnableWs` imports `DelegatingWsConfiguration` and can cause overlapping infrastructure registration. When overriding superclass methods originally annotated with **@Bean**, review **@Bean** annotations on the overriding method per Javadoc guidance and verify actual bean lifecycles.
 
-Chỉ nên đi đường này khi callback của WsConfigurer thực sự không đủ. Việc thay hẳn adapter hoặc mapping có thể tác động cách tìm **@PayloadRoot**, **@SoapAction**, argument resolver, SOAP Fault và những endpoint cũ; chi phí kiểm thử cao hơn nhiều so với thêm interceptor qua interface.
+Take this route only when `WsConfigurer` callbacks genuinely fall short. Replacing the adapter or mapping outright can affect how **@PayloadRoot**, **@SoapAction**, argument resolvers, SOAP Faults, and legacy endpoints behave; the testing cost is significantly higher than adding interceptors via the interface.
 
-## 9. Những lỗi chữ ký thường gặp khi nâng cấp
+## 9. Common Signature Errors During Upgrades
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách phát hiện/sửa |
+| Symptom | Common Cause | How to Detect / Fix |
 | --- | --- | --- |
-| **method does not override or implement a method from a supertype** | Import nhầm **org.springframework.web.servlet.HandlerInterceptor** hoặc resolver của MVC. | Kiểm tra fully qualified class và **@Override**. |
-| **attempting to assign weaker access privileges** | Ghi **protected** khi triển khai interface WsConfigurer. | Dùng **public void**. |
-| **class is not abstract and does not override ...** trên Spring-WS 4.0 | Interface còn ba method abstract. | Triển khai đủ cả ba hoặc tạm kế thừa adapter nếu chưa nâng phiên bản. |
-| **cannot find symbol: WsConfigurerAdapter** | Đã chọn artifact không còn cung cấp lớp adapter. | Dùng **implements WsConfigurer**; loại bỏ import và super calls. |
-| **name clash: same erasure** | Danh sách tham số generic dùng sai kiểu interceptor/resolver, ví dụ MVC thay cho Spring-WS. | Sửa import, method declaration, không tạo overload “chữa cháy”. |
-| Context lên nhưng SOAP request không qua validator | Cấu hình không được phát hiện, thiếu @EnableWs ở nơi cần thiết, hoặc mapping tùy chỉnh không gắn interceptor. | Kiểm tra bean/configuration và chạy request lỗi schema để xác minh interceptor thật sự xử lý. |
-| Payload JAXB đang chạy bỗng không ánh xạ được | Ghi đè danh sách resolver/handler mặc định trên DefaultMethodEndpointAdapter. | Bổ sung bằng WsConfigurer hoặc tạo lại danh sách đầy đủ. |
-| SOAP Fault/WS-Security đổi hành vi | Sai thứ tự interceptor, thiếu handler sau khi refactor, thư viện security thay đổi. | Kiểm thử cả luồng thành công và nhánh lỗi, bao gồm chữ ký/chứng chỉ. |
+| **method does not override or implement a method from a supertype** | Accidentally imported **org.springframework.web.servlet.HandlerInterceptor** or an MVC resolver. | Inspect the fully qualified class and **@Override**. |
+| **attempting to assign weaker access privileges** | Wrote **protected** while implementing the `WsConfigurer` interface. | Use **public void**. |
+| **class is not abstract and does not override ...** on Spring-WS 4.0 | The interface still has three abstract methods. | Implement all three or temporarily extend the adapter until upgrading. |
+| **cannot find symbol: WsConfigurerAdapter** | Upgraded to an artifact that no longer ships the adapter class. | Use **implements WsConfigurer**; remove old import and `super` calls. |
+| **name clash: same erasure** | Generic list parameter uses the wrong interceptor/resolver type, e.g., MVC instead of Spring-WS. | Fix imports and method declarations rather than creating workaround overloads. |
+| Context starts, yet SOAP requests bypass validator | Configuration not component-scanned, `@EnableWs` missing where needed, or custom mapping omits interceptors. | Inspect beans/configuration and send a schema-invalid request to verify the interceptor actually runs. |
+| Previously working JAXB payload fails to map | Overwrote default resolvers/handlers on `DefaultMethodEndpointAdapter`. | Append via `WsConfigurer` or rebuild the full list. |
+| SOAP Fault / WS-Security behavior changes | Wrong interceptor order, missing handler after refactor, or security library changes. | Test both happy paths and error paths, including signatures/certificates. |
 
-Ví dụ lỗi do import nhầm:
+Example error from a wrong import:
 
 ~~~java
-// SAI: HandlerInterceptor của Spring MVC, không phải SOAP EndpointInterceptor.
+// WRONG: Spring MVC HandlerInterceptor, not SOAP EndpointInterceptor.
 import org.springframework.web.servlet.HandlerInterceptor;
 
-// @Override dưới đây không khớp WsConfigurer.addInterceptors.
+// @Override below will not match WsConfigurer.addInterceptors.
 public void addInterceptors(List<HandlerInterceptor> interceptors) {
 }
 ~~~
 
 ~~~java
-// ĐÚNG: dùng Spring-WS endpoint interceptor.
+// RIGHT: use Spring-WS endpoint interceptor.
 import org.springframework.ws.server.EndpointInterceptor;
 
 @Override
@@ -354,67 +354,67 @@ public void addInterceptors(List<EndpointInterceptor> interceptors) {
 }
 ~~~
 
-## 10. Quy trình di chuyển an toàn trong dự án doanh nghiệp
+## 10. Safe Migration Process in Enterprise Projects
 
-Giả sử đang chuyển một dịch vụ SOAP nhận đơn hàng từ Spring-WS 4.0/4.1 sang 5.x. Bạn có thể triển khai theo các cổng kiểm tra sau.
+Suppose you are migrating an order-receiving SOAP service from Spring-WS 4.0/4.1 to 5.x. You can structure the work around these verification gates.
 
-### Giai đoạn A — Chụp hành vi trước nâng cấp
+### Phase A — Capture Pre-Upgrade Behavior
 
-1. Khóa phiên bản JDK, Spring Boot/Spring Framework và Spring-WS hiện tại; xuất dependency tree để tìm mọi artifact Spring-WS, Spring XML, JAXB, Jakarta và WSS4J.
-2. Lưu bản WSDL/XSD đã công bố; lưu mẫu SOAP request/response và Fault từ đối tác. Ghi nhận namespace, QName, SOAPAction, header WS-Security và certificate chain.
-3. Liệt kê mọi chỗ kế thừa WsConfigurerAdapter, tự lắp WsConfigurerComposite, override WsConfigurationSupport hoặc cấu hình thủ công DefaultMethodEndpointAdapter.
-4. Kiểm thử baseline: endpoint mapping, JAXB marshal/unmarshal, kiểm tra schema, SOAP Fault, client WebServiceTemplate và negative cases bảo mật.
+1. Pin current JDK, Spring Boot/Spring Framework, and Spring-WS versions; export the dependency tree to locate every Spring-WS, Spring XML, JAXB, Jakarta, and WSS4J artifact.
+2. Archive the published WSDL/XSD and sample SOAP requests/responses and Faults from partners. Record namespaces, QNames, `SOAPAction`, WS-Security headers, and certificate chains.
+3. Inventory every class extending `WsConfigurerAdapter`, assembling `WsConfigurerComposite`, overriding `WsConfigurationSupport`, or manually configuring `DefaultMethodEndpointAdapter`.
+4. Run baseline tests: endpoint mapping, JAXB marshaling/unmarshaling, schema validation, SOAP Faults, `WebServiceTemplate` clients, and negative security cases.
 
-### Giai đoạn B — Sửa mã nguồn và cấu hình
+### Phase B — Update Code and Configuration
 
-1. Chọn phiên bản đích đồng bộ với Spring Framework/Boot; chuyển các import **javax → jakarta** nơi thư viện nền tảng yêu cầu.
-2. Đổi **extends WsConfigurerAdapter → implements WsConfigurer**; kiểm tra ba chữ ký, callback rỗng và thứ tự interceptor.
-3. Với API deprecated khác, đọc Javadoc của bản đích; không tự giả định setter/getter mới tương đương 1:1 với API cũ.
-4. Xác nhận chỉ một nơi enable SOAP; các cấu hình WsConfigurer khác vẫn được tạo bean và phát hiện.
-5. Giữ nguyên contract XSD/WSDL nếu mục tiêu chỉ là nâng cấp hạ tầng. Nếu cần đổi contract, quản lý versioning và đánh giá tác động với client riêng.
+1. Pick a target version aligned with Spring Framework/Boot; migrate **javax -> jakarta** imports where required by platform libraries.
+2. Change **extends WsConfigurerAdapter -> implements WsConfigurer**; verify the three signatures, empty callbacks, and interceptor ordering.
+3. For other deprecated APIs, read the target version's Javadoc; never assume a new setter/getter is a 1:1 equivalent of the old API.
+4. Confirm SOAP is enabled in only one place; verify other `WsConfigurer` configurations are still registered as beans and picked up.
+5. Keep the XSD/WSDL contract unchanged when the goal is solely an infrastructure upgrade. If contract changes are needed, manage versioning and assess client impact separately.
 
-### Giai đoạn C — Kiểm chứng bằng hành vi
+### Phase C — Behavioral Verification
 
-| Bài kiểm thử | Đầu vào | Kết quả cần quan sát |
+| Test Case | Input | Observable Outcome |
 | --- | --- | --- |
-| SOAP hợp lệ | XML đúng namespace/XSD, operation tồn tại. | Endpoint được gọi, JAXB ánh xạ đúng, response hợp đồng không đổi. |
-| SOAP sai schema | Thiếu field bắt buộc, sai kiểu, sai namespace. | Interceptor validation thực sự chạy và trả lỗi dự kiến; không xử lý nghiệp vụ ngoài ý muốn. |
-| SOAP operation lạ | QName hoặc SOAPAction không khớp. | Endpoint mapping và Fault theo chính sách dự kiến. |
-| SOAP Fault nghiệp vụ | Endpoint ném exception đã ánh xạ. | Fault code/string/detail đúng yêu cầu tích hợp, không rò stack trace nhạy cảm. |
-| WS-Security hợp lệ | SOAP có chữ ký/token/chứng chỉ đúng. | Xác thực thành công, thứ tự kiểm tra bảo mật hoạt động. |
-| WS-Security không hợp lệ | Chữ ký sai, token hết hạn, chứng chỉ không tin cậy. | Request bị từ chối; endpoint không được xử lý trái phép. |
-| Hồi quy client | Client cũ gọi WSDL/endpoint như trước. | Không đổi ngoài ý muốn ở SOAP envelope, header, encoding, action và Fault. |
-| Bootstrap context | Khởi động toàn ứng dụng với cấu hình mới. | Không lỗi bean trùng, không mất resolver/handler, callback chạy đúng. |
+| Valid SOAP | XML matching namespace/XSD, existing operation. | Endpoint invoked, JAXB maps cleanly, response contract unchanged. |
+| Schema-invalid SOAP | Missing required field, wrong type, wrong namespace. | Validation interceptor runs and returns the expected error; no unintended business execution. |
+| Unknown SOAP operation | Non-matching `QName` or `SOAPAction`. | Endpoint mapping and Fault follow expected policy. |
+| Business SOAP Fault | Endpoint throws a mapped exception. | Fault code/string/detail meet integration specs without leaking sensitive stack traces. |
+| Valid WS-Security | SOAP with valid signature/token/certificate. | Authentication succeeds and security verification order works. |
+| Invalid WS-Security | Bad signature, expired token, untrusted certificate. | Request rejected; endpoint never executes unauthorized logic. |
+| Client regression | Legacy client invokes WSDL/endpoint as before. | No unintended changes in SOAP envelope, headers, encoding, action, or Faults. |
+| Context bootstrap | Start the full application with the new config. | No duplicate bean errors, no lost resolvers/handlers, callbacks run properly. |
 
-Có thể dùng **MockWebServiceClient** để kiểm tra request/response ở server và **MockWebServiceServer** để kiểm tra SOAP client. Với các tình huống WS-Security, chứng chỉ, TLS hoặc hệ thống tích hợp ngoài, bổ sung integration test chạy qua transport thật. Mock endpoint thành công chưa chứng minh cấu hình bảo mật end-to-end đã đúng.
+You can use **MockWebServiceClient** to test server requests/responses and **MockWebServiceServer** to test SOAP clients. For WS-Security, certificates, TLS, or external integrations, add integration tests over real transport. A passing mock endpoint alone does not prove end-to-end security configuration is right.
 
-### Giai đoạn D — Triển khai có kiểm soát
+### Phase D — Controlled Rollout
 
-Giữ bản ghi kiểm thử trước/sau, diff WSDL/XSD, đánh giá log/metric và thử gọi với ít nhất một client thực tế. Kiểm tra cảnh báo deprecated còn tồn tại; xử lý theo phiên bản đích và ưu tiên các API **forRemoval=true**. Khi có thay đổi WS-Security hoặc chứng chỉ, phối hợp lịch quay vòng khóa và khả năng trust đối tác thay vì giả định client sẽ tự tương thích.
+Keep before/after test records, WSDL/XSD diffs, review logs/metrics, and test against at least one real client. Review remaining deprecation warnings; address them per target version, prioritizing **forRemoval=true** APIs. When WS-Security or certificates change, coordinate key rotation schedules and partner trust capabilities rather than assuming clients will adapt automatically.
 
-## 11. Tình huống thực hành
+## 11. Practice Scenario
 
-**Bối cảnh:** Dịch vụ **submitOrder** dùng schema XSD cố định, code cũ kế thừa WsConfigurerAdapter để thêm validator và WSS4J interceptor. Sau nâng cấp, IDE báo không tìm thấy adapter; một lập trình viên đổi sang WsConfigurer nhưng copy **protected void addInterceptors(...)** từ ví dụ WsConfigurationSupport.
+**Context:** The **submitOrder** service uses a fixed XSD schema, and legacy code extends `WsConfigurerAdapter` to register a validator and WSS4J interceptor. After upgrading, the IDE reports the adapter cannot be found; a developer switches to `WsConfigurer` but copies **protected void addInterceptors(...)** from a `WsConfigurationSupport` example.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tìm hai lỗi độc lập: class adapter không còn phù hợp với artifact đích; method interface override phải là **public**, không phải protected.
-2. Chuyển cấu hình sang **implements WsConfigurer** và **public void addInterceptors(List&lt;EndpointInterceptor&gt;)**.
-3. Đảm bảo danh sách interceptor chứa cả validation và security theo đúng thứ tự được xác minh qua test; không xóa callback resolver/handler của ứng dụng nếu chúng đang thực hiện chuyển đổi đặc thù.
-4. Kiểm thử hai SOAP request: một message hợp lệ đã ký, một message sai chữ ký nhưng đúng XSD. Lần thứ hai phải bị từ chối trước khi logic submitOrder chạy.
-5. So sánh WSDL trước/sau nâng cấp và chạy lại client cũ để phát hiện thay đổi contract hoặc Fault.
+1. Identify two independent mistakes: the adapter class is no longer present in the target artifact; interface method overrides must be **public**, not `protected`.
+2. Migrate the configuration to **implements WsConfigurer** and **public void addInterceptors(List&lt;EndpointInterceptor&gt;)**.
+3. Ensure the interceptor list includes both validation and security in the verified order via tests; do not drop application resolver/handler callbacks if they perform specialized conversions.
+4. Test two SOAP requests: one valid signed message, and one invalid-signature message that still passes XSD. The second must be rejected before `submitOrder` business logic runs.
+5. Diff the WSDL before/after upgrading and rerun legacy clients to detect contract or Fault regressions.
 
-**Tiêu chí đạt:** source biên dịch với dependency đích; context nạp không trùng; các callback được áp dụng; các bài thử tích hợp thành công; không bỏ lọt request sai XSD/chữ ký. Việc biên dịch thành công **chưa đủ** chứng minh đã di chuyển chính xác.
+**Acceptance criteria:** source compiles against the target dependency; context loads without duplicates; callbacks are applied; integration tests pass; and no XSD-invalid or signature-invalid request slips through. Successful compilation alone **is not enough** to prove a correct migration.
 
-## 12. Ghi nhớ và tài liệu đối chiếu
+## 12. Takeaways and Reference Documentation
 
-- **WsConfigurer** là điểm mở rộng Java Config của **SOAP server**. Dùng **@Override** và các kiểu thuộc **org.springframework.ws.***.
-- Spring-WS **4.0.x**: ba callback interface còn abstract. **4.1+**: callback là default và **WsConfigurerAdapter** deprecated for removal.
-- **WsConfigurationSupport** là đường tùy biến hạ tầng sâu hơn; hook có thể **protected**, khác với **public** trong interface.
-- Tránh thay một danh sách resolver/handler mặc định bằng danh sách chỉ có custom handler. Đọc kỹ API khi chuyển từ **setCustom...**.
-- Bảo toàn hành vi contract-first qua các phép thử XSD/WSDL, JAXB, endpoint mapping, Fault, WS-Security, chứng chỉ và client tương thích.
+- **WsConfigurer** is the Java Config extension point for the **SOAP server**. Use **@Override** and **org.springframework.ws.*** types.
+- Spring-WS **4.0.x**: the three interface callbacks are abstract. **4.1+**: callbacks are default and **WsConfigurerAdapter** is deprecated for removal.
+- **WsConfigurationSupport** is the deeper infrastructure customization path; hooks can be **protected**, unlike **public** on the interface.
+- Avoid replacing default resolver/handler lists with custom-only lists. Read API docs carefully when moving off **setCustom...**.
+- Preserve contract-first behavior across XSD/WSDL, JAXB, endpoint mapping, Faults, WS-Security, certificates, and compatible clients.
 
-Nguồn tham chiếu chính thức để tra cứu theo phiên bản:
+Official version-specific references:
 
 1. [Spring-WS 4.0.x — WsConfigurer Javadoc](https://docs.spring.io/spring-ws/docs/4.0.x/api/org/springframework/ws/config/annotation/WsConfigurer.html).
 2. [Spring-WS 4.1.1 — WsConfigurer Javadoc](https://docs.spring.io/spring-ws/docs/4.1.1/api/org/springframework/ws/config/annotation/WsConfigurer.html).
@@ -422,5 +422,5 @@ Nguồn tham chiếu chính thức để tra cứu theo phiên bản:
 4. [Spring-WS 4.1.1 — Deprecated API](https://docs.spring.io/spring-ws/docs/4.1.1/api/deprecated-list.html).
 5. [Spring-WS 4.1.1 — DefaultMethodEndpointAdapter Javadoc](https://docs.spring.io/spring-ws/docs/4.1.1/api/org/springframework/ws/server/endpoint/adapter/DefaultMethodEndpointAdapter.html).
 6. [Spring-WS 4.0.x — WsConfigurationSupport Javadoc](https://docs.spring.io/spring-ws/docs/4.0.x/api/org/springframework/ws/config/annotation/WsConfigurationSupport.html).
-7. [Spring-WS 5.0.0 — thông báo phát hành](https://spring.io/blog/2025/11/18/spring-ws-5-0-0-available-now/).
-8. [Spring-WS 5.1.0 — thông báo phát hành](https://spring.io/blog/2026/11/19/spring-ws-5-1-0-available-now/).
+7. [Spring-WS 5.0.0 — release announcement](https://spring.io/blog/2025/11/18/spring-ws-5-0-0-available-now/).
+8. [Spring-WS 5.1.0 — release announcement](https://spring.io/blog/2026/11/19/spring-ws-5-1-0-available-now/).

@@ -1,31 +1,31 @@
-# OPTIONS và Allow: tìm hiểu lựa chọn giao tiếp với tài nguyên
+# OPTIONS and Allow: discovering communication options for a resource
 
-**`OPTIONS` là phương thức HTTP dùng để yêu cầu thông tin về những lựa chọn giao tiếp đang có với tài nguyên đích hoặc với server nói chung.** Header phản hồi **`Allow`** cho biết tập phương thức HTTP hiện được tài nguyên hỗ trợ. Kết hợp hai cơ chế này, client có thể tìm hiểu một phần khả năng giao tiếp trước khi quyết định dùng GET, POST, PUT, PATCH hay DELETE.
+**`OPTIONS` is the HTTP method used to request information about the communication options available for the target resource or the server in general.** The **`Allow`** response header reports the set of HTTP methods currently supported by the resource. Combining both mechanisms allows a client to learn part of the communication capabilities before deciding whether to use GET, POST, PUT, PATCH, or DELETE.
 
-Tuy nhiên, **OPTIONS không phải lệnh yêu cầu server thực hiện một thao tác nghiệp vụ**, và **Allow không cấp quyền cho người gọi**. Nếu response ghi `Allow: GET, HEAD, OPTIONS, PATCH`, điều đó không chứng minh client hiện tại được phép sửa tài nguyên bằng PATCH. Quyền thực tế vẫn phụ thuộc authentication, authorization, trạng thái tài nguyên và hợp đồng API. Header Allow cũng không có nghĩa mỗi method luôn thành công với mọi request body.
+However, **OPTIONS is not a command asking the server to perform a business operation**, and **Allow does not grant permissions to the caller**. If a response states `Allow: GET, HEAD, OPTIONS, PATCH`, that does not prove the current client is authorized to modify the resource with PATCH. Actual permissions still depend on authentication, authorization, resource state, and the API contract. Nor does `Allow` imply that each method will succeed with any arbitrary request body.
 
-Bài thuộc chương **Phương thức HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Ta đặt OPTIONS và Allow trong toàn bộ hành trình HTTP request-response: URI, method, request/response header, status code, body, HTTP/1.1–HTTP/3, kết nối, cache, redirect, content negotiation và lỗi truyền tải. Một trường hợp đặc biệt cần phân biệt rõ là **CORS preflight**, vốn dùng OPTIONS nhưng giải quyết một câu hỏi khác.
+This lesson belongs to the **HTTP Methods** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. We situate OPTIONS and Allow within the complete HTTP request-response journey: URI, method, request/response headers, status code, body, HTTP/1.1–HTTP/3, connections, caching, redirects, content negotiation, and transport failures. One special case that must be clearly separated is **CORS preflight**, which uses OPTIONS yet answers a different question.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **`OPTIONS /resource`** để hỏi về một tài nguyên và **`OPTIONS *`** để hỏi về server nói chung.
-- Giải thích `Allow`, trường hợp bắt buộc đi kèm **`405 Method Not Allowed`**, và khác biệt với `501 Not Implemented`.
-- Hiểu vì sao **method được công bố là hỗ trợ** không đồng nghĩa **caller có quyền sử dụng** hoặc endpoint chấp nhận bất kỳ định dạng dữ liệu nào.
-- Đọc `Accept-Patch` và các metadata bổ sung về lựa chọn giao tiếp.
-- Phân biệt **OPTIONS thông thường** với **OPTIONS trong CORS preflight**, nhất là `Access-Control-Allow-Methods` và `Access-Control-Max-Age`.
-- Gửi request với cURL/Java HttpClient, đọc status và headers, và chẩn đoán lỗi do proxy, redirect, xác thực hoặc kết nối.
+- Distinguish **`OPTIONS /resource`** to query a specific resource from **`OPTIONS *`** to query the server in general.
+- Explain `Allow`, when it is mandatory alongside **`405 Method Not Allowed`**, and how it differs from `501 Not Implemented`.
+- Understand why **an advertised supported method** is not synonymous with **the caller having permission to use it** or the endpoint accepting any data format.
+- Read `Accept-Patch` and supplementary metadata regarding communication options.
+- Distinguish **regular OPTIONS** from **OPTIONS in CORS preflight**, especially `Access-Control-Allow-Methods` and `Access-Control-Max-Age`.
+- Send requests with cURL/Java HttpClient, inspect statuses and headers, and diagnose errors caused by proxies, redirects, auth, or connections.
 
-## 1. OPTIONS hỏi về những lựa chọn giao tiếp nào?
+## 1. What communication options does OPTIONS ask about?
 
-Một request HTTP thường dùng method để yêu cầu một hành động: GET để đọc representation, PUT để thiết lập trạng thái tại URI, PATCH để áp dụng thay đổi, DELETE để gỡ quan hệ với chức năng hiện tại của tài nguyên. **OPTIONS khác những phương thức ấy**: nó hỏi server về cách client *có thể* giao tiếp, thay vì yêu cầu đọc hay sửa chính tài nguyên.
+Typical HTTP requests use a method to request an action: GET to read a representation, PUT to establish state at a URI, PATCH to apply changes, DELETE to remove a resource's association with its current functionality. **OPTIONS differs from these methods**: it asks the server about how a client *can* communicate, rather than asking to read or modify the resource itself.
 
-Ví dụ tài nguyên:
+Example resource:
 
 ```text
 https://api.example.com/profiles/u42
 ```
 
-Một client có thể hỏi:
+A client can ask:
 
 ```http
 OPTIONS /profiles/u42 HTTP/1.1
@@ -33,7 +33,7 @@ Host: api.example.com
 
 ```
 
-Server có thể đáp:
+The server may respond:
 
 ```http
 HTTP/1.1 204 No Content
@@ -42,35 +42,35 @@ Accept-Patch: application/json-patch+json, application/merge-patch+json
 
 ```
 
-Kết quả cho ta biết hai lớp thông tin:
+The response conveys two layers of information:
 
-1. **`Allow`**: tài nguyên đích công bố các method `GET`, `HEAD`, `OPTIONS` và `PATCH` là những method hiện được hỗ trợ.
-2. **`Accept-Patch`**: nếu dùng PATCH, server công bố hai **media type của patch document** có thể được chấp nhận: JSON Patch và JSON Merge Patch.
+1. **`Allow`**: the target resource advertises `GET`, `HEAD`, `OPTIONS`, and `PATCH` as the methods currently supported.
+2. **`Accept-Patch`**: if using PATCH, the server advertises two **patch document media types** that may be accepted: JSON Patch and JSON Merge Patch.
 
-**`204 No Content`** là một kết quả thành công phù hợp khi server chỉ cần trả metadata qua response headers. Nó không chứa response body.
+**`204 No Content`** is an appropriate success outcome when the server only needs to return metadata via response headers. It contains no response body.
 
-Không phải server nào cũng trả `Allow` hoặc `Accept-Patch` cho mỗi OPTIONS. Thông tin về các lựa chọn có thể được cung cấp trong header khác hoặc một representation ở response `200 OK`. Vì thế OPTIONS không bảo đảm sẽ tự khám phá được **toàn bộ** hợp đồng của mọi API.
+Not every server returns `Allow` or `Accept-Patch` on every OPTIONS request. Option information may be provided in other headers or inside a `200 OK` representation. Thus, OPTIONS does not guarantee automatic discovery of the **entire** contract for every API.
 
-### Quan hệ giữa URL, method và header
+### Relationship between URL, method, and headers
 
-| Phần của request-response | Vai trò khi hỏi OPTIONS |
+| Part of request-response | Role when querying OPTIONS |
 |---|---|
-| Scheme, host và port | Chỉ origin/server cần hỏi |
-| Path/query của request target | Chọn tài nguyên cần hỏi khi dùng dạng tài nguyên cụ thể |
-| Method `OPTIONS` | Yêu cầu thông tin lựa chọn giao tiếp |
-| Request `Accept` | Nếu server có response content, client có thể nêu kiểu representation mong muốn |
-| Response status | Cho biết request OPTIONS có được xử lý hay gặp lỗi |
-| Response `Allow` | Liệt kê những HTTP method hiện được tài nguyên hỗ trợ |
-| Response `Accept-Patch` | Liệt kê các media type PATCH được chấp nhận nếu server công bố |
-| Response body | Có thể vắng mặt, hoặc chứa mô tả khả năng theo định dạng của ứng dụng |
+| Scheme, host, and port | Identifies the target origin/server |
+| Request target path/query | Selects the specific resource to query when using resource-target form |
+| `OPTIONS` method | Requests communication options information |
+| Request `Accept` | If the server returns response content, client can state desired representation type |
+| Response status | Indicates whether OPTIONS was processed or errored |
+| Response `Allow` | Lists HTTP methods currently supported by the resource |
+| Response `Accept-Patch` | Lists accepted PATCH media types if advertised by server |
+| Response body | May be absent, or contain capability descriptions in an application-defined format |
 
-Phương thức được công bố cho một URI có thể thay đổi theo thời gian, cấu hình hoặc trạng thái của tài nguyên. **Không lưu cứng kết quả Allow như một quyền vĩnh viễn.**
+Methods advertised for a URI can change over time, configuration, or resource state. **Never hardcode `Allow` results as permanent permissions.**
 
-## 2. Hai dạng request target: OPTIONS /path và OPTIONS *
+## 2. Two request target forms: OPTIONS /path and OPTIONS *
 
-HTTP phân biệt hai câu hỏi mà OPTIONS có thể đặt ra.
+HTTP distinguishes two questions OPTIONS can pose.
 
-### 2.1. OPTIONS với URI tài nguyên cụ thể
+### 2.1. OPTIONS with a specific resource URI
 
 ```http
 OPTIONS /reports/42 HTTP/1.1
@@ -78,7 +78,7 @@ Host: api.example.com
 
 ```
 
-Request này hỏi về lựa chọn giao tiếp đối với **tài nguyên được xác định bởi `/reports/42`**. Server có thể công bố:
+This request asks about communication options for **the resource identified by `/reports/42`**. The server may advertise:
 
 ```http
 HTTP/1.1 204 No Content
@@ -86,11 +86,11 @@ Allow: GET, HEAD, OPTIONS
 
 ```
 
-Điều này **không có nghĩa server chỉ hỗ trợ ba method trên mọi endpoint**. Một tài nguyên khác như `/reports` có thể hỗ trợ POST, hoặc `/reports/42` có thể thay đổi tập method theo chính sách.
+This **does not mean the server only supports those three methods across every endpoint**. Another resource like `/reports` might support POST, or `/reports/42` might alter its method set based on policy.
 
-### 2.2. OPTIONS với request target dấu sao (*)
+### 2.2. OPTIONS with asterisk (*) request target
 
-HTTP/1.1 còn định nghĩa dạng:
+HTTP/1.1 also defines the form:
 
 ```http
 OPTIONS * HTTP/1.1
@@ -98,44 +98,44 @@ Host: api.example.com
 
 ```
 
-Dấu `*` ở đây là **request target đặc biệt**, biểu đạt câu hỏi về server nói chung, không phải đường dẫn `/*` và cũng không có nghĩa “quét tất cả tài nguyên”. Theo RFC 9110, dạng này hữu ích để thăm dò khả năng giao tiếp của server, đôi khi giống phép kiểm tra giao thức không gây tác dụng nghiệp vụ.
+The `*` here is a **special request target** representing a query about the server in general, not the path `/*` and not a "scan all resources" directive. Under RFC 9110, this form is useful for probing server capabilities, sometimes acting as a protocol-level check without business side effects.
 
-Một server có thể đáp:
+A server might respond:
 
 ```http
 HTTP/1.1 204 No Content
 
 ```
 
-Việc server trả thành công **không chứng minh mọi URI đều hỗ trợ DELETE, PUT hay PATCH**. Tập method của một endpoint cụ thể còn phụ thuộc vào resource. Một số proxy/gateway không chuyển tiếp hoặc không hỗ trợ tốt dạng `OPTIONS *`; khi tích hợp, cần kiểm tra hệ thống đích.
+Receiving success **does not prove every URI supports DELETE, PUT, or PATCH**. An individual endpoint's method set still depends on the resource. Some proxies/gateways do not forward or support `OPTIONS *` well; verify target system behavior when integrating.
 
-| Câu hỏi | Request target | Độ rộng thông tin |
+| Question | Request target | Information scope |
 |---|---|---|
-| “Endpoint hồ sơ hỗ trợ method nào?” | `OPTIONS /profiles/u42` | Gắn với tài nguyên cụ thể |
-| “Server có thể xử lý một yêu cầu OPTIONS tổng quát không?” | `OPTIONS *` | Gắn với server nói chung |
-| “Mọi URI của server hỗ trợ method nào?” | Không có request OPTIONS chuẩn tự liệt kê mọi URI | Cần API docs hoặc hợp đồng discovery riêng |
+| "Which methods does the profile endpoint support?" | `OPTIONS /profiles/u42` | Tied to a specific resource |
+| "Can the server handle a general OPTIONS inquiry?" | `OPTIONS *` | Tied to the server in general |
+| "Which methods does every URI on the server support?" | No standard OPTIONS request lists all URIs | Requires API docs or a custom discovery contract |
 
-Trong HTTP/2 và HTTP/3, method và request target được diễn đạt bằng pseudo-header, ví dụ `:method = OPTIONS` và `:path = /reports/42`; dạng asterisk dùng `:path = *` khi được hỗ trợ. **Ngữ nghĩa của OPTIONS không thay đổi theo phiên bản HTTP.**
+In HTTP/2 and HTTP/3, method and request target are expressed via pseudo-headers, e.g., `:method = OPTIONS` and `:path = /reports/42`; the asterisk form uses `:path = *` where supported. **OPTIONS semantics do not change across HTTP versions.**
 
-## 3. Header Allow: danh sách method được tài nguyên hỗ trợ
+## 3. The Allow header: list of methods supported by the resource
 
-**`Allow` là response header liệt kê tập phương thức hiện được tài nguyên đích hỗ trợ.** Cú pháp cơ bản là một danh sách method token, phân tách bằng dấu phẩy:
+**`Allow` is a response header listing the set of methods currently supported by the target resource.** Basic syntax is a comma-separated list of method tokens:
 
 ```http
 Allow: GET, HEAD, OPTIONS, PATCH
 ```
 
-Cần đọc đúng ba lớp:
+Read three distinct layers:
 
-- **Hỗ trợ method:** API/route biết xử lý yêu cầu với những method nào cho tài nguyên đó.
-- **Quyền sử dụng:** caller có được phép gọi method ấy trên tài nguyên cụ thể không, phụ thuộc authentication và authorization.
-- **Tính hợp lệ của request:** ngay cả khi có quyền, body, `Content-Type`, validator và trạng thái nghiệp vụ vẫn có thể khiến request bị từ chối.
+- **Method support:** which HTTP methods the API/route knows how to handle for that resource.
+- **Usage permission:** whether the caller is allowed to invoke that method on the specific resource, governed by authentication and authorization.
+- **Request validity:** even with permission, body, `Content-Type`, validators, and business state can still cause a request to be rejected.
 
-Ví dụ `Allow: PATCH` chỉ cho biết PATCH là một lựa chọn được tài nguyên hỗ trợ. Nó **không** cho biết phải gửi JSON Patch hay Merge Patch, user nào được chỉnh sửa, hoặc field nào được phép thay. Những điều đó do `Accept-Patch`, hợp đồng API và logic kiểm tra quyền xác định.
+For instance, `Allow: PATCH` only states that PATCH is an option supported by the resource. It **does not** tell you whether to send JSON Patch or Merge Patch, which users may edit, or which fields may change. Those are determined by `Accept-Patch`, the API contract, and authorization logic.
 
-### 3.1. Khi nào server bắt buộc gửi Allow?
+### 3.1. When is the server required to send Allow?
 
-Theo RFC 9110, **origin server phải tạo header Allow trong response `405 Method Not Allowed`**. Ví dụ client gửi nhầm POST tới một tài nguyên chỉ cho đọc:
+Under RFC 9110, **an origin server must generate an `Allow` header in a `405 Method Not Allowed` response**. For example, a client mistakenly sends POST to a read-only resource:
 
 ```http
 POST /reports/42 HTTP/1.1
@@ -146,7 +146,7 @@ Content-Length: 2
 {}
 ```
 
-Server đáp:
+The server responds:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -155,81 +155,81 @@ Content-Length: 0
 
 ```
 
-Thông điệp `405` nói rằng **server nhận biết method POST**, nhưng **tài nguyên đích không hỗ trợ method đó**. Header Allow cho client biết những lựa chọn hiện được công bố; client không nên tự động đổi POST thành GET nếu mục tiêu ban đầu là thực hiện một thao tác ghi.
+The `405` message states that **the server recognizes the POST method**, yet **the target resource does not support that method**. The `Allow` header informs the client of currently advertised options; the client must not automatically convert POST to GET if its original goal was a write operation.
 
-Ngoài `405`, server **có thể** gửi Allow trong response khác, ví dụ `OPTIONS 200/204`; đây là khả năng **được phép, không bắt buộc trên mọi response**.
+Outside `405`, servers **may** include `Allow` in other responses, such as `OPTIONS 200/204`; this is **permitted, not mandatory on every response**.
 
-### 3.2. Allow có thể thay đổi, kể cả danh sách rỗng
+### 3.2. Allow can change, including an empty list
 
-Tập method cho một tài nguyên có thể thay đổi động. Một response:
+The method set for a resource can change dynamically. A response:
 
 ```http
 Allow: GET, HEAD, OPTIONS
 ```
 
-hôm nay không cam kết thứ tự, quyền hoặc sự sẵn có ngày mai. Theo ngữ nghĩa Allow, **trường Allow rỗng** có thể được dùng để chỉ ra rằng tài nguyên hiện không cho phép method nào, ví dụ trong một cấu hình tạm thời.
+today does not guarantee the same order, permissions, or availability tomorrow. Under Allow semantics, an **empty `Allow` field** can indicate that the resource currently permits no methods, e.g., under a temporary configuration.
 
-**Đừng suy quyền truy cập từ sự hiện diện của một method trong Allow.** Với REST API có phân quyền, endpoint có thể công bố PATCH trong Allow nhưng trả `401`/`403` cho caller không đủ quyền. Đồng thời, một response OPTIONS thiếu Allow không đủ cơ sở để kết luận mọi method đều bị cấm.
+**Never infer access permissions from a method appearing in Allow.** In REST APIs with access control, an endpoint may advertise PATCH in `Allow` yet return `401`/`403` to an unprivileged caller. Likewise, an OPTIONS response lacking `Allow` is not sufficient grounds to conclude all methods are forbidden.
 
-### 3.3. Allow có giúp biết mọi chức năng nghiệp vụ không?
+### 3.3. Does Allow reveal all business functionality?
 
-Không. Method token chỉ mô tả **kiểu hành động HTTP**, không mô tả:
+No. Method tokens only describe **HTTP action types**, not:
 
-- URL nào tạo đơn hàng hay hủy đơn hàng;
-- JSON schema phải gửi ở POST/PUT;
-- PATCH hỗ trợ đường dẫn và điều kiện nào;
-- người gọi có quyền gì với một bản ghi;
-- rate limit, quota, các yêu cầu domain, transaction hoặc trạng thái cho phép thực hiện.
+- Which URL creates or cancels an order;
+- Which JSON schema to submit in POST/PUT;
+- Which paths and preconditions PATCH supports;
+- What permissions the caller holds on a specific record;
+- Rate limits, quotas, domain constraints, transactions, or states allowing execution.
 
-Vì vậy, Allow hữu ích cho **HTTP-level discovery**; để tích hợp đầy đủ vẫn cần hợp đồng API, ví dụ OpenAPI và tài liệu nghiệp vụ mà nhóm phát triển công bố.
+Therefore, `Allow` is useful for **HTTP-level discovery**; full integration still requires an API contract, such as OpenAPI and published business documentation.
 
-## 4. 405 Method Not Allowed khác 501 Not Implemented như thế nào?
+## 4. How does 405 Method Not Allowed differ from 501 Not Implemented?
 
-Hai status này dễ bị nhầm khi kiểm tra method.
+These two statuses are easily confused when testing methods.
 
-| Status | Ý nghĩa | Tình huống minh họa | Cần làm |
+| Status | Meaning | Illustrative scenario | Action needed |
 |---|---|---|---|
-| `405 Method Not Allowed` | Server biết method nhưng tài nguyên đích không hỗ trợ | `POST /reports/42` trên tài nguyên chỉ đọc | Xem `Allow`; kiểm tra URI/hợp đồng |
-| `501 Not Implemented` | Server không nhận biết hoặc không hỗ trợ chức năng cần để xử lý method của request | Server không triển khai một method HTTP nhất định | Kiểm tra khả năng của server, proxy và method |
-| `401 Unauthorized` | Thiếu/không hợp lệ credentials | Caller cần đăng nhập trước khi dùng PATCH | Xem `WWW-Authenticate` và xác thực |
-| `403 Forbidden` | Server hiểu yêu cầu nhưng từ chối | Caller không có quyền ghi tài nguyên | Kiểm tra phân quyền |
-| `404 Not Found` | Tài nguyên không tìm thấy hoặc server không muốn tiết lộ | Gửi OPTIONS tới URI sai hoặc bị che giấu | Kiểm tra URI/quyền, không đoán method |
-| `400 Bad Request` | Request sai cú pháp hoặc không hợp lệ | Header/request target bị lỗi | Sửa request |
+| `405 Method Not Allowed` | Server knows the method yet the target resource does not support it | `POST /reports/42` on a read-only resource | Inspect `Allow`; check URI/contract |
+| `501 Not Implemented` | Server does not recognize or support the functionality needed to fulfill the method | Server lacks implementation for a given HTTP method | Check server, proxy, and method support |
+| `401 Unauthorized` | Missing/invalid credentials | Caller must log in before using PATCH | Check `WWW-Authenticate` and authenticate |
+| `403 Forbidden` | Server understands request yet refuses it | Caller lacks write permission on resource | Check authorization |
+| `404 Not Found` | Resource not found or server refuses to disclose it | Sending OPTIONS to wrong or hidden URI | Check URI/permissions; do not guess methods |
+| `400 Bad Request` | Malformed syntax or invalid request | Broken headers/request target | Fix request |
 
-Sự khác biệt thực tế:
+Practical distinction:
 
 ```text
-405: "Tôi biết method này; nhưng resource hiện không cho dùng nó."
-501: "Server không hỗ trợ khả năng cần thiết cho method này."
-403: "Tôi hiểu yêu cầu nhưng từ chối cho caller thực hiện."
-404: "Tại URI này tôi không công bố một tài nguyên phù hợp."
+405: "I recognize this method; this resource just doesn't allow it."
+501: "The server lacks the capability required for this method."
+403: "I understand the request, but I refuse to let this caller perform it."
+404: "At this URI I am not exposing a matching resource."
 ```
 
-**`405` cần có Allow; `501` không có yêu cầu như vậy.** Không phải mọi response `403`/`404` đều phải có Allow. Việc một gateway trả `405` hoặc `501` thay cho origin cũng có thể cho biết request chưa tới đúng handler; khi chẩn đoán cần xét mọi tầng trung gian.
+**`405` requires `Allow`; `501` carries no such requirement.** Not every `403`/`404` response includes `Allow`. A gateway returning `405` or `501` on behalf of an origin can also indicate the request never reached the right handler; when diagnosing, inspect every intermediary layer.
 
-## 5. OPTIONS có các thuộc tính safe, idempotent và cacheable không?
+## 5. Does OPTIONS have safe, idempotent, and cacheable properties?
 
-| Thuộc tính | OPTIONS | Giải thích |
+| Property | OPTIONS | Explanation |
 |---|---|---|
-| **Safe** | **Có** | Client yêu cầu đọc thông tin khả năng giao tiếp, không yêu cầu đổi trạng thái nghiệp vụ |
-| **Idempotent** | **Có** | Lặp lại OPTIONS giống nhau không tích lũy tác động nghiệp vụ do method yêu cầu |
-| **Cacheable** | **Không** theo HTTP Semantics | **Response của OPTIONS không cacheable** theo RFC 9110 |
+| **Safe** | **Yes** | Client requests reading communication capability info, not changing business state |
+| **Idempotent** | **Yes** | Repeating identical OPTIONS does not accumulate business effects requested by the method |
+| **Cacheable** | **No** under HTTP Semantics | **OPTIONS responses are not cacheable** per RFC 9110 |
 
-**Safe** không có nghĩa server không bao giờ cập nhật log hoặc thống kê: đây là các tác dụng phụ ngoài ý định nghiệp vụ mà client yêu cầu. OPTIONS không nên kích hoạt gửi email, xác nhận thanh toán hoặc xóa dữ liệu.
+**Safe** does not mean the server never updates logs or metrics: those are operational side effects outside business intent requested by the client. OPTIONS must never trigger sending emails, confirming payments, or deleting data.
 
-**Idempotent** không có nghĩa mỗi response Allow phải giống nhau. Server có thể thay đổi cấu hình, quyền hoặc trạng thái tài nguyên giữa hai lần gọi.
+**Idempotent** does not mean every `Allow` response must stay identical. The server can change configuration, permissions, or resource state between calls.
 
-**Không cacheable** nói đến **HTTP response caching thông thường** đối với method OPTIONS. Phần CORS preflight có **cơ chế cache riêng của trình duyệt**, được điều khiển bởi `Access-Control-Max-Age`; đây là hai cơ chế khác nhau, tránh nhầm lẫn.
+**Not cacheable** refers to **standard HTTP response caching** for the OPTIONS method. CORS preflight has its **own browser-specific cache**, controlled by `Access-Control-Max-Age`; these are two distinct mechanisms—do not confuse them.
 
-Ví dụ một client GET trả `Cache-Control: max-age=120` có thể tận dụng HTTP cache theo điều kiện phù hợp. Ngược lại, không nên kỳ vọng OPTIONS được cache như GET chỉ vì nó là method safe.
+For instance, a GET returning `Cache-Control: max-age=120` can leverage HTTP caching when conditions hold. Conversely, do not expect OPTIONS to be cached like GET simply because it is a safe method.
 
-## 6. OPTIONS có thể trả response body hoặc nhận request body không?
+## 6. Can OPTIONS return a response body or accept a request body?
 
-### 6.1. Response OPTIONS có thể không có body
+### 6.1. OPTIONS responses may lack a body
 
-Response `204 No Content` thích hợp khi chỉ cần header `Allow` hoặc `Accept-Patch`. Client không được cố parse JSON body từ `204`.
+A `204 No Content` response is appropriate when only headers like `Allow` or `Accept-Patch` are needed. The client must not try to parse a JSON body from `204`.
 
-Server cũng có thể trả **`200 OK` kèm một representation mô tả các lựa chọn giao tiếp**. Ví dụ dưới đây dùng **định dạng JSON riêng của ứng dụng**, không phải schema tiêu chuẩn cho mọi OPTIONS:
+A server can also return **`200 OK` with a representation describing communication options**. The example below uses a **custom application JSON format**, not a universal standard schema for all OPTIONS responses:
 
 ```http
 HTTP/1.1 200 OK
@@ -240,19 +240,19 @@ Content-Length: 44
 {"methods":["GET","HEAD","OPTIONS","PATCH"]}
 ```
 
-Body giúp mô tả API theo cách ứng dụng chọn, nhưng **không có JSON schema discovery chung được HTTP bắt buộc**. Các hệ thống khác có thể chỉ phát headers, trả HTML, JSON riêng hoặc không công bố thêm chi tiết.
+A body helps describe an API in an application-chosen format, yet **there is no universal discovery JSON schema mandated by HTTP**. Other systems may emit only headers, return HTML, return custom JSON, or disclose no further detail.
 
-### 6.2. Request OPTIONS có body được không?
+### 6.2. Can an OPTIONS request have a body?
 
-HTTP Semantics không định nghĩa một công dụng chung cho **request content** của OPTIONS. Thông thường, client gửi OPTIONS **không có body**. Nếu một extension thật sự gửi content trong OPTIONS, RFC 9110 yêu cầu client gửi `Content-Type` hợp lệ để mô tả media type; server không hỗ trợ extension đó có thể không xử lý nội dung.
+HTTP Semantics defines no general purpose for **request content** in OPTIONS. Normally, clients send OPTIONS **without a body**. If an extension genuinely sends content in OPTIONS, RFC 9110 requires the client to send a valid `Content-Type` describing the media type; servers not supporting that extension may ignore or reject the content.
 
-Không tự gửi JSON body `{"methods":["GET"]}` rồi mong mọi server hiểu thành câu hỏi. **Method + URI + các header chuẩn** mới là điểm khởi đầu chung của OPTIONS; bất kỳ định dạng hỏi khả năng chuyên biệt nào cần được thỏa thuận trước.
+Never invent a JSON body like `{"methods":["GET"]}` expecting every server to understand it as a query. **Method + URI + standard headers** are the universal starting point for OPTIONS; any specialized capability-query format must be agreed upon beforehand.
 
-## 7. Accept-Patch: lựa chọn về định dạng cập nhật từng phần
+## 7. Accept-Patch: options for partial update formats
 
-`Allow` chỉ liệt kê **method**. Đối với PATCH, client thường còn cần biết **định dạng patch document** được server chấp nhận.
+`Allow` only lists **methods**. For PATCH, clients often also need to know which **patch document formats** the server accepts.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 204 No Content
@@ -261,49 +261,49 @@ Accept-Patch: application/json-patch+json, application/merge-patch+json
 
 ```
 
-Theo RFC 5789:
+Under RFC 5789:
 
-- **`Accept-Patch: application/json-patch+json`** cho biết server công bố hỗ trợ JSON Patch (RFC 6902), sử dụng mảng thao tác như `add`, `remove`, `replace`.
-- **`Accept-Patch: application/merge-patch+json`** cho biết server công bố hỗ trợ JSON Merge Patch (RFC 7396), dùng object theo quy tắc merge, trong đó `null` có ý nghĩa xóa thuộc tính.
-- Nếu response có `Accept-Patch` thì đó là dấu hiệu server hỗ trợ PATCH đối với tài nguyên; một server hỗ trợ PATCH **có thể không gửi header này**, nên vắng mặt không đồng nghĩa chắc chắn không hỗ trợ.
+- **`Accept-Patch: application/json-patch+json`** indicates the server advertises support for JSON Patch (RFC 6902), using operation arrays like `add`, `remove`, `replace`.
+- **`Accept-Patch: application/merge-patch+json`** indicates the server advertises support for JSON Merge Patch (RFC 7396), using objects under merge rules where `null` deletes properties.
+- If the response includes `Accept-Patch`, that signals the server supports PATCH for the resource; a server supporting PATCH **might omit this header**, so absence does not guarantee lack of support.
 
-Các header không nên đánh đồng:
+Headers not to equate:
 
-| Header | Chiều truyền | Câu hỏi trả lời |
+| Header | Direction | Question answered |
 |---|---|---|
-| Response `Allow` | Server → client | Những HTTP method nào được tài nguyên hỗ trợ? |
-| Response `Accept-Patch` | Server → client | PATCH document có thể dùng những media type nào? |
-| Request `Content-Type` | Client → server | Body thực tế tôi gửi có media type gì? |
-| Request `Accept` | Client → server | Tôi ưu tiên nhận representation phản hồi ở media type nào? |
-| Response `Content-Type` | Server → client | Body thực tế server gửi có media type gì? |
+| Response `Allow` | Server → client | Which HTTP methods does the resource support? |
+| Response `Accept-Patch` | Server → client | Which media types can PATCH documents use? |
+| Request `Content-Type` | Client → server | What media type is the body I am actually sending? |
+| Request `Accept` | Client → server | Which media type do I prefer for the response representation? |
+| Response `Content-Type` | Server → client | What media type is the body the server actually sent? |
 
-Ví dụ client muốn dùng JSON Patch có thể gửi `Content-Type: application/json-patch+json` với PATCH. Việc chỉ ghi `Accept: application/json` trên request OPTIONS **không chứng minh** rằng PATCH nhận JSON Patch; đó là hai cơ chế negotiation khác nhau.
+For example, a client wanting to use JSON Patch sends `Content-Type: application/json-patch+json` with PATCH. Putting `Accept: application/json` on an OPTIONS request **does not prove** that PATCH accepts JSON Patch; those are two separate negotiation mechanisms.
 
-**Content negotiation** còn có thể dùng `Accept-Language` và `Accept-Encoding` để chọn representation phản hồi. Nếu server cung cấp body mô tả khả năng ở nhiều định dạng/ngôn ngữ, các header này có thể ảnh hưởng representation và `Vary` cho biết các yếu tố lựa chọn; không tự đưa mọi header vào `Vary` nếu server không sử dụng chúng.
+**Content negotiation** can also use `Accept-Language` and `Accept-Encoding` to choose response representations. If a server returns a capability-description body in multiple formats/languages, these headers can affect representation selection and `Vary` indicates the selection inputs; do not put every header into `Vary` unless the server actually uses them.
 
-## 8. OPTIONS thường và CORS preflight là hai ngữ cảnh khác nhau
+## 8. Regular OPTIONS and CORS preflight are two different contexts
 
-Trong browser, khi JavaScript muốn gửi request **cross-origin** mà không thuộc nhóm CORS-safelisted, trình duyệt thường gửi một **preflight request bằng OPTIONS** trước request thực tế.
+In a browser, when JavaScript attempts to send a **cross-origin** request that is not CORS-safelisted, the browser typically sends a **preflight request using OPTIONS** before the actual request.
 
-Ví dụ web app chạy tại `https://app.example` muốn cập nhật hồ sơ trên `https://api.example.com` bằng PATCH kèm `Authorization` và `Content-Type: application/json-patch+json`. Trình duyệt cần biết **origin gọi có được phép dùng method/headers đó hay không**.
+For example, a web app running at `https://app.example` wants to update a profile on `https://api.example.com` via PATCH with `Authorization` and `Content-Type: application/json-patch+json`. The browser must check whether **the calling origin is permitted to use that method and those headers**.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 sequenceDiagram
-    participant B as Browser tại app.example
+    participant B as Browser at app.example
     participant S as api.example.com
     B->>S: OPTIONS /profiles/u42 + Origin + Access-Control-Request-Method: PATCH
     S-->>B: 204 + Access-Control-Allow-Origin/Methods/Headers
-    Note over B: Chính sách CORS cho phép request thực tế?
+    Note over B: Does CORS policy permit the actual request?
     B->>S: PATCH /profiles/u42 + Authorization + patch document
     S-->>B: 204 No Content + Access-Control-Allow-Origin
-    Note over B: JavaScript chỉ đọc được response khi kiểm tra CORS thành công
+    Note over B: JavaScript can only read response when CORS checks pass
 ```
 
-Đây là luồng **CORS preflight**. Nó tận dụng OPTIONS để hỏi chính sách CORS dành cho một origin, method và tập header dự kiến. **Nó không có cùng câu hỏi với OPTIONS thông thường dùng `Allow` để khám phá method hỗ trợ tại tài nguyên.**
+This is a **CORS preflight** flow. It leverages OPTIONS to query CORS policy for an intended origin, method, and header set. **It does not ask the same question as regular OPTIONS using `Allow` to discover resource-supported methods.**
 
-### 8.1. Đọc request CORS preflight
+### 8.1. Reading a CORS preflight request
 
 ```http
 OPTIONS /profiles/u42 HTTP/1.1
@@ -314,17 +314,17 @@ Access-Control-Request-Headers: authorization,content-type
 
 ```
 
-Các header quan trọng:
+Key headers:
 
-1. **`Origin`**: origin của trang đang gửi request cross-origin, ở ví dụ là `https://app.example`.
-2. **`Access-Control-Request-Method: PATCH`**: method của request thực tế mà JavaScript muốn gửi sau preflight.
-3. **`Access-Control-Request-Headers`**: những request header không thuộc nhóm tự được cho phép mà client định sử dụng, ví dụ `authorization` và `content-type`.
+1. **`Origin`**: the origin of the page making the cross-origin request, `https://app.example` here.
+2. **`Access-Control-Request-Method: PATCH`**: the method of the actual request JavaScript intends to send after preflight.
+3. **`Access-Control-Request-Headers`**: non-safelisted request headers the client plans to send, such as `authorization` and `content-type`.
 
-Tại thời điểm này, preflight chỉ là **câu hỏi về chính sách**. Server không nên coi nó là thao tác PATCH thực sự; không được sửa hồ sơ hoặc yêu cầu JSON Patch body trong OPTIONS.
+At this moment, preflight is purely a **policy inquiry**. The server must not treat it as an actual PATCH operation; never modify the profile or require a JSON Patch body during OPTIONS.
 
-### 8.2. Đọc response CORS preflight
+### 8.2. Reading a CORS preflight response
 
-Ví dụ origin được cho phép:
+Example when the origin is permitted:
 
 ```http
 HTTP/1.1 204 No Content
@@ -336,75 +336,75 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ```
 
-Ý nghĩa:
+Meanings:
 
-| Header | Vai trò |
+| Header | Role |
 |---|---|
-| `Access-Control-Allow-Origin` | Chỉ ra origin được phép truy cập theo chính sách CORS |
-| `Access-Control-Allow-Methods` | Liệt kê method được cho phép trong giao tiếp cross-origin theo chính sách CORS |
-| `Access-Control-Allow-Headers` | Cho phép các request header được hỏi trong preflight |
-| `Access-Control-Max-Age` | Thời gian trình duyệt có thể lưu kết quả preflight trong **preflight cache** theo quy tắc browser |
-| `Vary` | Giúp phân biệt response khi chính sách thay đổi theo Origin, method hoặc các header đề nghị |
+| `Access-Control-Allow-Origin` | Specifies which origin is permitted to access under CORS policy |
+| `Access-Control-Allow-Methods` | Lists methods permitted in cross-origin communication under CORS policy |
+| `Access-Control-Allow-Headers` | Permits the request headers queried in preflight |
+| `Access-Control-Max-Age` | Duration the browser may cache the preflight result in its **preflight cache** per browser rules |
+| `Vary` | Differentiates responses when policy varies by Origin, requested method, or requested headers |
 
-Sau khi preflight hợp lệ, browser có thể gửi PATCH thật. Tuy nhiên **PATCH thật vẫn phải trải qua authentication, authorization, validation và điều kiện phiên bản**; preflight thành công không chứng minh caller có quyền ghi hồ sơ. Response của request thật cũng cần CORS headers phù hợp để JavaScript có thể sử dụng nội dung.
+Once preflight passes, the browser can send the actual PATCH. However, **the actual PATCH must still pass authentication, authorization, validation, and version preconditions**; a successful preflight does not prove the caller has permission to edit the profile. The actual request's response also needs appropriate CORS headers so JavaScript can access its content.
 
-Nếu request cross-origin có credentials (cookie hoặc thông tin xác thực do trình duyệt quản lý), cần cấu hình CORS cho trường hợp credentials, chẳng hạn `Access-Control-Allow-Credentials: true` khi đúng chính sách; không thể sử dụng wildcard `*` cho `Access-Control-Allow-Origin` trong trường hợp request dùng credentials như một cách thay thế origin cụ thể.
+If the cross-origin request carries credentials (browser-managed cookies or auth credentials), configure CORS for credentials, such as `Access-Control-Allow-Credentials: true` when policy allows; wildcard `*` cannot be used for `Access-Control-Allow-Origin` on credentialed requests in place of a specific origin.
 
-### 8.3. Allow khác Access-Control-Allow-Methods
+### 8.3. Allow differs from Access-Control-Allow-Methods
 
-| So sánh | `Allow` | `Access-Control-Allow-Methods` |
+| Comparison | `Allow` | `Access-Control-Allow-Methods` |
 |---|---|---|
-| Nền tảng | HTTP Semantics (RFC 9110) | Fetch/CORS |
-| Trả lời câu hỏi | Tài nguyên hiện hỗ trợ những HTTP method nào? | Origin của trang được cho phép dùng những method nào trong giao tiếp CORS? |
-| Thường xuất hiện | `405` bắt buộc; có thể xuất hiện ở `OPTIONS` hoặc response khác | Response CORS preflight |
-| Có phải cấp quyền nghiệp vụ? | Không | Không |
-| Có phải chỉ dẫn định dạng PATCH? | Không | Không |
-| Bản chất cache | Theo ngữ nghĩa response/method HTTP | Quy tắc preflight cache của trình duyệt áp dụng cho preflight |
+| Basis | HTTP Semantics (RFC 9110) | Fetch/CORS |
+| Question answered | Which HTTP methods does the resource currently support? | Which methods is the page's origin allowed to use in CORS communication? |
+| Typically appears | Mandatory on `405`; optional on `OPTIONS` or other responses | CORS preflight responses |
+| Grants business permission? | No | No |
+| Specifies PATCH format? | No | No |
+| Cache nature | Follows HTTP method/response semantics | Browser preflight cache rules apply to preflight |
 
-Ví dụ một server có thể công bố:
+For example, a server can advertise:
 
 ```http
 Allow: GET, HEAD, OPTIONS, PATCH, DELETE
 Access-Control-Allow-Methods: GET, PATCH
 ```
 
-Điều này có thể có nghĩa resource hỗ trợ cả DELETE nhưng chính sách CORS của origin đang hỏi **chỉ cho phép GET/PATCH**. Một native HTTP client vẫn có thể gửi DELETE nếu API hỗ trợ và caller đủ quyền, bởi **CORS là cơ chế áp dụng cho browser**, không phải firewall hay thay thế server-side authorization.
+This may mean the resource supports DELETE too, yet the CORS policy for the querying origin **only permits GET/PATCH**. A native HTTP client can still send DELETE if the API supports it and the caller is authorized, because **CORS is a browser-enforced mechanism**, not a firewall or substitute for server-side authorization.
 
-**Không dùng Allow thay cho Access-Control-Allow-Methods** khi triển khai CORS, và cũng không dùng response preflight để kết luận toàn bộ hợp đồng business API.
+**Never use `Allow` in place of `Access-Control-Allow-Methods`** when implementing CORS, and never use a preflight response to deduce the entire business API contract.
 
-### 8.4. Vì sao OPTIONS “không cacheable” mà preflight vẫn được cache?
+### 8.4. Why is OPTIONS "not cacheable" yet preflight gets cached?
 
-HTTP Semantics nói **response OPTIONS không cacheable** theo cơ chế HTTP cache thông thường. CORS lại có **preflight cache riêng** của trình duyệt, được kiểm soát bởi `Access-Control-Max-Age` và các khóa/giới hạn theo Fetch/triển khai browser. Đó là hai chính sách khác nhau.
+HTTP Semantics states that **OPTIONS responses are not cacheable** under standard HTTP response caching. CORS has a **separate browser preflight cache**, governed by `Access-Control-Max-Age` and keys/limits per Fetch and browser implementations. Those are two separate policies.
 
-Ví dụ response preflight có `Access-Control-Max-Age: 600` cho phép trình duyệt cân nhắc dùng lại kết quả trong khoảng quy định, dù mỗi browser có thể áp dụng giới hạn tối đa và chính sách riêng. Nó **không có nghĩa response OPTIONS trở thành một GET response cacheable**.
+For instance, a preflight response with `Access-Control-Max-Age: 600` allows the browser to consider reusing the result for the specified window, though each browser enforces its own cap and policy. It **does not make an OPTIONS response a cacheable GET response**.
 
-**CORS có thể chặn JavaScript đọc kết quả dù server đã xử lý request.** Khi debug, kiểm tra cả preflight lẫn actual request; đặc biệt với thao tác ghi, đừng retry chỉ vì browser báo lỗi CORS khi chưa đối soát trạng thái server.
+**CORS can block JavaScript from reading an outcome even though the server processed the request.** When debugging, inspect both preflight and actual requests; especially for writes, never retry merely because the browser reported a CORS error without reconciling server state.
 
-## 9. Status code và redirect khi gọi OPTIONS
+## 9. Status codes and redirects when calling OPTIONS
 
-Các response có thể gặp:
+Responses you may encounter:
 
-| Status | Cách hiểu trong luồng OPTIONS | Hướng xử lý |
+| Status | Interpretation in an OPTIONS flow | Handling |
 |---|---|---|
-| `200 OK` | Server xử lý thành công, có thể trả body mô tả khả năng | Xem headers và `Content-Type` trước khi đọc body |
-| `204 No Content` | Xử lý thành công, không có body | Đọc `Allow`/`Accept-Patch` hoặc CORS headers |
-| `301` / `308` | Địa chỉ mới mang tính lâu dài | Xem `Location`; kiểm tra method và URI mới |
-| `302` / `307` | Redirect tạm thời | Kiểm tra policy client và mục tiêu redirect |
-| `400 Bad Request` | Request/header/request target không hợp lệ | Kiểm tra cú pháp |
-| `401 Unauthorized` | Server yêu cầu credentials hợp lệ | Kiểm tra auth; với preflight kiểm tra chính sách của gateway |
-| `403 Forbidden` | Server từ chối request | Kiểm tra chính sách hoặc quyền |
-| `404 Not Found` | URI không tồn tại hoặc không được tiết lộ | Xác minh đường dẫn và origin |
-| `405 Method Not Allowed` | OPTIONS không được hỗ trợ tại tài nguyên | Xem `Allow`; đây là header bắt buộc cho `405` |
-| `406 Not Acceptable` | Server không tạo được representation phù hợp với negotiation đã yêu cầu | Kiểm tra `Accept` nếu OPTIONS có body trả về |
-| `429 Too Many Requests` | Vượt giới hạn gọi | Giảm tần suất; cân nhắc `Retry-After` |
-| `501 Not Implemented` | Server không hỗ trợ chức năng cần cho method | Kiểm tra server/gateway |
-| `500` / `502` / `503` / `504` | Lỗi server/gateway/upstream | Chẩn đoán theo từng tầng |
+| `200 OK` | Server succeeded, may return a capability-description body | Check headers and `Content-Type` before reading body |
+| `204 No Content` | Succeeded with no body | Read `Allow`/`Accept-Patch` or CORS headers |
+| `301` / `308` | Permanent new address | Inspect `Location`; verify method and new URI |
+| `302` / `307` | Temporary redirect | Check client policy and redirect target |
+| `400 Bad Request` | Invalid request/headers/request target | Check syntax |
+| `401 Unauthorized` | Server requires valid credentials | Check auth; for preflight check gateway policy |
+| `403 Forbidden` | Server refuses request | Check policy or permissions |
+| `404 Not Found` | URI does not exist or is undisclosed | Verify path and origin |
+| `405 Method Not Allowed` | OPTIONS is not supported at the resource | Check `Allow`; mandatory on `405` |
+| `406 Not Acceptable` | Server cannot produce a representation matching negotiation | Check `Accept` if OPTIONS returns a body |
+| `429 Too Many Requests` | Rate limit exceeded | Slow down; consider `Retry-After` |
+| `501 Not Implemented` | Server lacks functionality required for the method | Check server/gateway |
+| `500` / `502` / `503` / `504` | Server/gateway/upstream error | Diagnose layer by layer |
 
-**Với preflight, chỉ nhận status thành công chưa đủ.** Browser còn kiểm tra `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods` và `Access-Control-Allow-Headers` có cho phép request dự kiến không. Một `OPTIONS 204` thiếu CORS headers cần thiết vẫn có thể khiến trình duyệt không gửi request thực tế.
+**For preflight, merely receiving a success status is insufficient.** The browser also verifies that `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, and `Access-Control-Allow-Headers` allow the intended request. An `OPTIONS 204` missing required CORS headers will still stop the browser from sending the actual request.
 
-### Redirect và OPTIONS
+### Redirects and OPTIONS
 
-Ví dụ:
+Example:
 
 ```http
 OPTIONS /v1/reports/42 HTTP/1.1
@@ -415,19 +415,19 @@ Location: /v2/reports/42
 
 ```
 
-Nếu client theo `307` hoặc `308`, method của request tiếp theo phải được giữ nguyên là OPTIONS. Nhưng browser có những quy tắc riêng về redirect trong CORS preflight, và proxy có thể hạn chế đường đi. Khi preflight bị redirect ngoài dự kiến, thường cần sửa cấu hình endpoint/gateway hoặc sử dụng URI đích chuẩn ngay từ đầu.
+If a client follows `307` or `308`, the next request's method must remain OPTIONS. However, browsers enforce strict rules against redirects during CORS preflight, and proxies may restrict paths. When a preflight unexpectedly hits a redirect, you usually need to fix the endpoint/gateway configuration or call the canonical target URI directly.
 
-Không tự động chuyển OPTIONS thành một method ghi chỉ vì redirect cho biết URL khác. Nếu mục tiêu là khám phá method tại URI mới, cần thực hiện OPTIONS đối với đúng tài nguyên đó và kiểm tra response.
+Never automatically convert OPTIONS into a write method just because a redirect points to another URL. If the goal is to discover methods at the new URI, issue OPTIONS against that exact resource and inspect its response.
 
-## 10. HTTP/1.1, HTTP/2, HTTP/3: cùng ngữ nghĩa, khác cách truyền
+## 10. HTTP/1.1, HTTP/2, HTTP/3: same semantics, different transport
 
-| Phiên bản | Cách biểu diễn request | Điều cần lưu ý |
+| Version | Request representation | Notes |
 |---|---|---|
-| HTTP/1.1 | `OPTIONS /path HTTP/1.1`, `Host`, headers và dòng trống kết thúc phần header | Dạng `OPTIONS * HTTP/1.1` dùng asterisk request target |
-| HTTP/2 | Pseudo-header như `:method`, `:scheme`, `:authority`, `:path` và HTTP/2 frames trên TCP | Method/header vẫn mang cùng ngữ nghĩa OPTIONS/Allow |
-| HTTP/3 | HTTP streams/frames qua QUIC | Thay đổi truyền tải không đổi ý nghĩa method/status/header |
+| HTTP/1.1 | `OPTIONS /path HTTP/1.1`, `Host`, headers, and blank line ending headers | `OPTIONS * HTTP/1.1` uses asterisk-form request target |
+| HTTP/2 | Pseudo-headers like `:method`, `:scheme`, `:authority`, `:path` and HTTP/2 frames over TCP | Method/headers retain identical OPTIONS/Allow semantics |
+| HTTP/3 | HTTP streams/frames over QUIC | Transport change does not alter method/status/header meaning |
 
-Ví dụ ý nghĩa metadata HTTP/2/HTTP/3:
+Example HTTP/2/HTTP/3 metadata meaning:
 
 ```text
 :method = OPTIONS
@@ -436,42 +436,42 @@ Ví dụ ý nghĩa metadata HTTP/2/HTTP/3:
 :path = /profiles/u42
 ```
 
-Trong HTTP/1.1, một request OPTIONS thông thường không mang body; thông điệp kết thúc sau phần headers. Với response `204`, không có body; với response `200` chứa body, framing vẫn phải được client/server HTTP xử lý đúng theo giao thức. Một lần đọc TCP không tự đồng nghĩa một thông điệp hoàn chỉnh.
+In HTTP/1.1, a normal OPTIONS request carries no body; the message ends after the headers. With a `204` response, there is no body; with a `200` response carrying a body, framing must still be handled properly by the HTTP client/server per protocol. One TCP read does not automatically equal a complete message.
 
-Khi gọi qua HTTPS, còn có DNS, thiết lập kết nối, bắt tay TLS và các tầng proxy/gateway trước khi ứng dụng nhận response. Nếu lỗi xảy ra **trước khi client nhận được HTTP response**, không tồn tại status HTTP ở phía client để đọc.
+When calling over HTTPS, DNS, connection establishment, TLS handshake, and proxy/gateway layers also precede the response reaching the application. If an error occurs **before the client receives an HTTP response**, no HTTP status exists on the client side to read.
 
-Đừng gọi timeout hoặc lỗi TLS là “HTTP 500”. Chỉ gọi `500` nếu thực sự nhận được status `500 Internal Server Error` từ một HTTP response.
+Do not call a timeout or TLS error "HTTP 500." Only say `500` if you actually received a `500 Internal Server Error` status in an HTTP response.
 
-## 11. Bảo mật và giới hạn của khả năng tự khám phá
+## 11. Security and limits of self-discovery
 
-Một response OPTIONS có thể tiết lộ tập method và đặc điểm API. Việc công bố metadata phải được thiết kế theo chính sách của hệ thống, nhưng **không thể dựa vào việc ẩn method để thay thế xác thực**.
+An OPTIONS response can disclose supported methods and API characteristics. Advertising metadata must align with system policy, yet **hiding methods cannot replace authentication**.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-1. **Authentication/authorization áp dụng cho request thực tế**, ngay cả khi OPTIONS hoặc CORS preflight đã thành công.
-2. **`Allow` không chứng minh quyền của caller**. Gọi PATCH/DELETE vẫn có thể bị từ chối bằng `401`/`403`, hoặc `404` nếu server giấu sự tồn tại.
-3. **CORS không phải bảo mật API tổng thể**. cURL và Java HttpClient không bị browser chặn bởi CORS; server phải kiểm tra quyền trên mọi thao tác cần thiết.
-4. **CORS preflight có thể không mang credentials như actual request**. Nếu middleware auth chặn OPTIONS trước khi chính sách CORS được xử lý, trình duyệt có thể báo preflight thất bại ngay cả khi actual endpoint hỗ trợ method. Cần thiết kế xử lý preflight phù hợp mà vẫn xác thực request thật.
-5. **Giới hạn method và header được cho phép** theo nguyên tắc cần thiết; không trả `Access-Control-Allow-Origin: *` một cách tùy tiện cho dữ liệu riêng tư hoặc luồng có credentials.
-6. **Kiểm tra proxy/API gateway**. Một reverse proxy có thể tự trả OPTIONS, viết lại Allow hoặc chặn CORS preflight trước khi request tới ứng dụng.
-7. **Giữ log an toàn**. Ghi status, request ID và nguyên nhân lỗi khi cần, nhưng không log token và dữ liệu nhạy cảm không cần thiết.
+1. **Authentication/authorization apply to the actual request**, even if OPTIONS or CORS preflight succeeded.
+2. **`Allow` does not prove caller permissions**. Calling PATCH/DELETE can still be rejected with `401`/`403`, or `404` if the server hides existence.
+3. **CORS is not overall API security**. cURL and Java HttpClient are not blocked by browser CORS; the server must enforce authorization on all sensitive operations.
+4. **CORS preflight may omit credentials present on the actual request**. If auth middleware blocks OPTIONS before CORS policy runs, browsers may report preflight failure even though the actual endpoint supports the method. Handle preflight appropriately while still authenticating the actual request.
+5. **Restrict allowed methods and headers** under least privilege; do not return `Access-Control-Allow-Origin: *` indiscriminately for private data or credentialed flows.
+6. **Check proxies/API gateways**. A reverse proxy may answer OPTIONS itself, rewrite `Allow`, or block CORS preflight before the request reaches the application.
+7. **Keep logs safe**. Log status, request ID, and error causes when needed, without logging tokens or unnecessary sensitive data.
 
-Trình duyệt còn có chính sách **CSRF** cho ứng dụng dùng cookie: preflight thành công không tự giải quyết tấn công giả mạo yêu cầu; cần kiểm tra CSRF, origin và cookie theo mô hình xác thực của ứng dụng.
+Browsers also face **CSRF** considerations for cookie-based apps: a successful preflight does not by itself neutralize cross-site request forgery; enforce CSRF tokens, origin checks, and cookie policies appropriate to your auth model.
 
-## 12. Thực hành OPTIONS với cURL
+## 12. Practicing OPTIONS with cURL
 
-Các URI `example.com` và `api.example.com` dưới đây là **địa chỉ minh họa**, không khẳng định tồn tại endpoint tương ứng.
+The `example.com` and `api.example.com` URIs below are **illustrative addresses** and do not imply live endpoints exist.
 
-### 12.1. Hỏi tài nguyên cụ thể
+### 12.1. Querying a specific resource
 
 ```bash
 curl -i -X OPTIONS \
   'https://api.example.com/profiles/u42'
 ```
 
-`-X OPTIONS` chọn method; `-i` in status và response header/body (nếu có). Hãy tìm `Allow`, `Accept-Patch`, status và header redirect. Nếu server chỉ trả `204`, **không có body để đọc**.
+`-X OPTIONS` selects the method; `-i` prints status and response headers/body (if any). Look for `Allow`, `Accept-Patch`, status, and redirect headers. If the server returns `204`, **there is no body to read**.
 
-### 12.2. Hỏi server nói chung bằng OPTIONS *
+### 12.2. Querying the server in general with OPTIONS *
 
 ```bash
 curl --http1.1 -i -X OPTIONS \
@@ -479,11 +479,11 @@ curl --http1.1 -i -X OPTIONS \
   'https://api.example.com/'
 ```
 
-Tùy phiên bản cURL và các thành phần trung gian, tùy chọn `--request-target '*'` yêu cầu dạng **asterisk-form request target** của HTTP/1.1. Khác biệt quan trọng: `curl -X OPTIONS https://api.example.com/` thông thường gửi `OPTIONS /`, **không phải `OPTIONS *`**.
+Depending on cURL version and intermediaries, `--request-target '*'` requests HTTP/1.1's **asterisk-form request target**. Important distinction: `curl -X OPTIONS https://api.example.com/` normally sends `OPTIONS /`, **not `OPTIONS *`**.
 
-Một số proxy hoặc origin không hỗ trợ dạng này; vì vậy kết quả không phải danh sách đầy đủ các endpoint và method trên server.
+Some proxies or origins do not support this form; furthermore, the result is never an exhaustive catalog of all server endpoints and methods.
 
-### 12.3. Tái hiện CORS preflight để quan sát header
+### 12.3. Reproducing CORS preflight to inspect headers
 
 ```bash
 curl -i -X OPTIONS \
@@ -493,29 +493,29 @@ curl -i -X OPTIONS \
   -H 'Access-Control-Request-Headers: authorization,content-type'
 ```
 
-Kiểm tra `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` và `Access-Control-Max-Age`. Nếu response thiếu một điều kiện được yêu cầu, browser có thể từ chối luồng CORS.
+Inspect `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and `Access-Control-Max-Age`. If the response omits a required condition, the browser may reject the CORS flow.
 
-**cURL không tự áp dụng chính sách CORS của trình duyệt.** Một lệnh cURL thành công chỉ chứng minh server gửi response; không bảo đảm JavaScript cross-origin đọc được response hoặc browser chấp thuận preflight. Để xác minh, kiểm tra Network tab trong trình duyệt và response của request thực tế.
+**cURL does not enforce browser CORS policies.** A successful cURL command only proves the server sent a response; it does not guarantee cross-origin JavaScript can read the response or that the browser will approve preflight. To verify, inspect the browser's Network tab and the actual request's response.
 
-### 12.4. So sánh OPTIONS với 405
+### 12.4. Comparing OPTIONS with 405
 
 ```bash
-# OPTIONS: hỏi khả năng giao tiếp
+# OPTIONS: ask about communication capabilities
 curl -i -X OPTIONS 'https://api.example.com/reports/42'
 
-# POST đến tài nguyên giả định chỉ đọc: có thể trả 405 và Allow
+# POST to a hypothetically read-only resource: may return 405 and Allow
 curl -i -X POST 'https://api.example.com/reports/42' \
   -H 'Content-Type: application/json' \
   --data-raw '{}'
 ```
 
-Đừng thực hiện request ghi trên hệ thống thật chỉ để đoán method hỗ trợ. Các ví dụ này giả định môi trường test được kiểm soát; trong thực tế, hợp đồng API và OPTIONS là điểm bắt đầu tốt hơn.
+Do not send write requests to real systems just to guess supported methods. These examples assume a controlled test environment; in practice, API contracts and OPTIONS are a better starting point.
 
-Trong Windows PowerShell 5.1, dùng `curl.exe` để gọi cURL thực thay vì alias `curl`; dấu `\` nối dòng dùng cho shell Unix, còn PowerShell có cú pháp riêng hoặc có thể viết mỗi lệnh trên một dòng.
+In Windows PowerShell 5.1, use `curl.exe` to invoke real cURL instead of the `curl` alias; `\` line continuations suit Unix shells, whereas PowerShell has its own syntax or commands can be written on one line.
 
-## 13. Java HttpClient: gửi OPTIONS và đọc headers
+## 13. Java HttpClient: sending OPTIONS and reading headers
 
-Java 11+ có `java.net.http.HttpClient`. Không có builder `.OPTIONS()` riêng; dùng `.method("OPTIONS", BodyPublishers.noBody())`.
+Java 11+ includes `java.net.http.HttpClient`. There is no dedicated `.OPTIONS()` builder; use `.method("OPTIONS", BodyPublishers.noBody())`.
 
 ```java
 import java.net.URI;
@@ -553,17 +553,17 @@ public class OptionsExample {
 }
 ```
 
-Các điểm cần hiểu:
+Key takeaways:
 
-- `method("OPTIONS", noBody())` tạo OPTIONS không có request body.
-- `BodyHandlers.discarding()` phù hợp khi chỉ cần status/header; nếu API trả body mô tả khả năng và bạn muốn đọc, chọn handler khác như `ofString()` rồi kiểm tra `Content-Type`.
-- `Redirect.NEVER` giữ lại response redirect ban đầu để ứng dụng tự quyết định có theo `Location` hay không.
-- `firstValue(...).orElse(...)` xử lý trường hợp server **không gửi Allow/Accept-Patch**.
-- Nếu `send(...)` ném `IOException` hoặc `InterruptedException` vì lỗi transport/ngắt luồng, chương trình có thể **không có HTTP status**.
+- `method("OPTIONS", noBody())` creates an OPTIONS request with no request body.
+- `BodyHandlers.discarding()` fits when you only need status/headers; if the API returns a capability-description body you want to read, choose another handler like `ofString()` and check `Content-Type`.
+- `Redirect.NEVER` preserves the initial redirect response so the application can decide whether to follow `Location`.
+- `firstValue(...).orElse(...)` handles cases where the server **does not send `Allow`/`Accept-Patch`**.
+- If `send(...)` throws `IOException` or `InterruptedException` due to transport error or thread interruption, the program may **have no HTTP status**.
 
-### 13.1. Quan sát response CORS bằng Java
+### 13.1. Inspecting a CORS response in Java
 
-Java client có thể gửi **một request HTTP OPTIONS mô phỏng preflight** để kiểm tra server trả header gì:
+A Java client can send **an HTTP OPTIONS request simulating a preflight** to check which headers the server returns:
 
 ```java
 HttpRequest preflight = HttpRequest.newBuilder()
@@ -583,104 +583,104 @@ System.out.println(preflightResponse.headers()
         .firstValue("Access-Control-Allow-Methods").orElse("(absent)"));
 ```
 
-Đoạn này dùng lại biến `client` từ ví dụ trước; khi tách thành chương trình riêng cần khởi tạo `HttpClient`. **Java HttpClient không phải trình duyệt**: nó không tự thực hiện đầy đủ kiểm tra CORS hoặc preflight cache như browser. Muốn kiểm tra hành vi JavaScript thực sự, quan sát request trong trình duyệt.
+This snippet reuses `client` from the previous example; if extracted into a standalone program, initialize `HttpClient`. **Java HttpClient is not a browser**: it does not enforce full CORS checks or preflight caching like a browser. To verify real JavaScript behavior, inspect requests in the browser.
 
-## 14. Quy trình chẩn đoán khi OPTIONS hoặc Allow “không đúng”
+## 14. Diagnostic workflow when OPTIONS or Allow "looks wrong"
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. **Xác nhận đích:** đang hỏi `OPTIONS /path` hay `OPTIONS *`? Scheme, host, port, path và query có đúng không?
-2. **Kiểm tra method thực tế:** client đã gửi OPTIONS hay bị middleware/redirect đổi method? Trình duyệt đang gửi preflight tự động hay ứng dụng gọi OPTIONS chủ động?
-3. **Đọc status trước:** `200`/`204` thường là thành công; `405` cần `Allow`; `501` liên quan hỗ trợ method ở server; `401`/`403` liên quan quyền/chính sách.
-4. **Đọc Allow đúng nghĩa:** header có mặt không? Nó nói về method tài nguyên hỗ trợ, **không chứng minh quyền của caller** và không đưa ra JSON schema của PATCH.
-5. **Nếu là PATCH:** có `Accept-Patch` không? Header này liệt kê media type PATCH, không thay cho `Content-Type` của request PATCH thật.
-6. **Nếu là CORS:** request có `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers` không? Response có cho phép đầy đủ origin/method/headers không?
-7. **Phân biệt cache:** OPTIONS response không cacheable trong HTTP cache thông thường; browser có thể dùng preflight cache theo `Access-Control-Max-Age`.
-8. **Kiểm tra gateway/proxy:** OPTIONS hoặc asterisk-form có bị chặn/định tuyến sai trước khi tới origin? Header `Allow` và CORS headers có bị thay đổi?
-9. **Kiểm tra kết nối:** có nhận HTTP response hay chỉ timeout, lỗi DNS/TLS? Nếu chưa có response, không gán là `405`/`500`.
-10. **Kiểm tra request thật:** sau OPTIONS/preflight, method ghi vẫn cần auth, validation, content negotiation và xử lý lỗi riêng. Một `204` ở preflight không chứng minh PATCH tiếp theo đã thành công.
+1. **Verify target:** Are you querying `OPTIONS /path` or `OPTIONS *`? Are scheme, host, port, path, and query correct?
+2. **Verify actual method:** Did the client send OPTIONS, or did middleware/redirect change the method? Is the browser sending an automatic preflight or is the app calling OPTIONS intentionally?
+3. **Read status first:** `200`/`204` usually mean success; `405` requires `Allow`; `501` relates to server method support; `401`/`403` relate to permissions/policy.
+4. **Interpret Allow accurately:** Is the header present? It reports methods the resource supports, **does not prove caller permissions**, and does not provide PATCH JSON schemas.
+5. **If PATCH:** Is `Accept-Patch` present? It lists PATCH media types and does not replace `Content-Type` on the actual PATCH request.
+6. **If CORS:** Did the request carry `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`? Does the response permit the full origin/method/headers?
+7. **Distinguish caches:** OPTIONS responses are not cacheable in standard HTTP caches; browsers may use a preflight cache per `Access-Control-Max-Age`.
+8. **Check gateway/proxy:** Did an intermediary block or misroute OPTIONS or asterisk-form before reaching origin? Were `Allow` or CORS headers altered?
+9. **Check connectivity:** Was an HTTP response received, or only a timeout, DNS error, or TLS error? Without a response, do not label it `405`/`500`.
+10. **Check actual request:** After OPTIONS/preflight, write methods still need auth, validation, content negotiation, and separate error handling. A `204` on preflight does not prove the subsequent PATCH succeeded.
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-| Hiện tượng | Nhận định có thể đúng | Hướng xử lý |
+| Symptom | Likely valid diagnosis | Handling |
 |---|---|---|
-| OPTIONS trả `204` nhưng không có body | Bình thường, thông tin có thể nằm trong headers | Đọc `Allow`/`Accept-Patch` hoặc CORS headers |
-| OPTIONS trả `204` và không có `Allow` | RFC không bắt buộc Allow trong mọi response OPTIONS | Xem API docs; thử method phù hợp trong môi trường test |
-| POST trả `405` kèm `Allow: GET, HEAD` | Resource không hỗ trợ POST | Dùng đúng URI/method theo hợp đồng |
-| `Allow: PATCH` nhưng PATCH trả `403` | Method được hỗ trợ nhưng caller không đủ quyền | Kiểm tra authorization, không suy Allow là quyền |
-| `Allow: PATCH` nhưng PATCH trả `415` | Server không hỗ trợ media type body được gửi | Kiểm tra `Accept-Patch` và `Content-Type` |
-| CORS preflight trả `204` nhưng browser vẫn chặn | Thiếu/mâu thuẫn CORS headers hoặc phương thức/header không được phép | Kiểm tra `Access-Control-Allow-*` chính xác |
-| Browser báo lỗi preflight trong khi cURL thành công | cURL không thực thi chính sách CORS browser | Kiểm tra Network, Origin, credentials, preflight |
-| `OPTIONS *` lỗi nhưng `OPTIONS /` thành công | Server/proxy không hỗ trợ asterisk-form | Dùng URI cụ thể, kiểm tra đường truyền |
-| `OPTIONS 405` thiếu Allow | Server/gateway không tuân thủ yêu cầu của response `405` | Sửa handler/gateway; dùng tài liệu API để tìm method |
-| Sau preflight thành công, PATCH vẫn `401` | Preflight chỉ xác nhận chính sách CORS | Bổ sung credentials đúng và xác thực actual request |
-| Chỉ thấy timeout, không có status code | Lỗi transport hoặc response chưa tới | Kiểm tra DNS, TLS, gateway, kết nối và log |
-| Gửi OPTIONS nhiều lần, Allow thay đổi | Cấu hình hoặc trạng thái resource có thể thay đổi | Không coi metadata là lời hứa vĩnh viễn |
+| OPTIONS returns `204` with no body | Normal; information may be in headers | Read `Allow`/`Accept-Patch` or CORS headers |
+| OPTIONS returns `204` without `Allow` | RFC does not require `Allow` on every OPTIONS response | Check API docs; test suitable method in test environment |
+| POST returns `405` with `Allow: GET, HEAD` | Resource does not support POST | Use correct URI/method per contract |
+| `Allow: PATCH` yet PATCH returns `403` | Method supported yet caller lacks permission | Check authorization; do not treat `Allow` as permission |
+| `Allow: PATCH` yet PATCH returns `415` | Server does not support submitted body media type | Check `Accept-Patch` and `Content-Type` |
+| CORS preflight returns `204` yet browser still blocks | Missing/conflicting CORS headers or disallowed method/header | Inspect exact `Access-Control-Allow-*` headers |
+| Browser reports preflight error while cURL succeeds | cURL does not enforce browser CORS policies | Inspect Network tab, Origin, credentials, preflight |
+| `OPTIONS *` fails while `OPTIONS /` succeeds | Server/proxy does not support asterisk-form | Use specific URI, check intermediary path |
+| `OPTIONS 405` lacks `Allow` | Server/gateway violates `405` requirement | Fix handler/gateway; consult API docs for methods |
+| After successful preflight, PATCH still gets `401` | Preflight only checks CORS policy | Supply proper credentials and authenticate actual request |
+| Only timeout seen, no status code | Transport error or response never arrived | Check DNS, TLS, gateway, connection, and logs |
+| Calling OPTIONS multiple times shows changing `Allow` | Resource config or state can change | Do not treat metadata as a permanent promise |
 
-## 15. Tình huống tự kiểm tra
+## 15. Self-check scenarios
 
-**Tình huống 1.** Client nhận `Allow: GET, HEAD, OPTIONS, DELETE` từ OPTIONS. Có thể kết luận mọi người dùng đã đăng nhập đều có quyền DELETE không?
+**Scenario 1.** A client receives `Allow: GET, HEAD, OPTIONS, DELETE` from OPTIONS. Can it conclude every signed-in user has permission to DELETE?
 
-*Trả lời:* Không. Allow nói resource **hỗ trợ method**, không cấp quyền. DELETE thực tế vẫn phải qua authorization và điều kiện nghiệp vụ.
+*Answer:* No. `Allow` states the resource **supports the method**, not that it grants permission. Actual DELETE still passes through authorization and business rules.
 
-**Tình huống 2.** Client gửi POST tới `/reports/42`, server trả `405 Method Not Allowed`. Header nào origin server bắt buộc gửi theo RFC 9110?
+**Scenario 2.** A client sends POST to `/reports/42` and the server returns `405 Method Not Allowed`. Which header is the origin server required to send under RFC 9110?
 
-*Trả lời:* **`Allow`**, liệt kê tập method hiện được tài nguyên đích hỗ trợ.
+*Answer:* **`Allow`**, listing the set of methods currently supported by the target resource.
 
-**Tình huống 3.** Server trả `501 Not Implemented` thay vì `405`. Hai mã này khác nhau thế nào?
+**Scenario 3.** The server returns `501 Not Implemented` instead of `405`. How do these two codes differ?
 
-*Trả lời:* `501` cho biết server không hỗ trợ chức năng cần để xử lý method; `405` nói server nhận biết method nhưng resource đích không cho dùng nó.
+*Answer:* `501` indicates the server lacks the capability needed to process the method; `405` means the server recognizes the method yet the target resource disallows it.
 
-**Tình huống 4.** `OPTIONS * HTTP/1.1` có nghĩa là truy vấn tất cả URI của server, mỗi URI một response không?
+**Scenario 4.** Does `OPTIONS * HTTP/1.1` mean querying every URI on the server, returning one response per URI?
 
-*Trả lời:* Không. `*` là request target đặc biệt hỏi **server nói chung**. Nó không quét endpoints và không bắt buộc server trả danh sách resource.
+*Answer:* No. `*` is a special request target querying **the server in general**. It does not scan endpoints and does not compel the server to list resources.
 
-**Tình huống 5.** OPTIONS response không có Allow. Có thể kết luận endpoint không hỗ trợ GET hoặc PATCH không?
+**Scenario 5.** An OPTIONS response omits `Allow`. Can you conclude the endpoint does not support GET or PATCH?
 
-*Trả lời:* Không. Allow bắt buộc trong `405` nhưng chỉ là tùy chọn trong nhiều response khác. Hợp đồng API hoặc request được xử lý trong môi trường test mới cho biết khả năng thực tế.
+*Answer:* No. `Allow` is mandatory in `405` yet optional in many other responses. The API contract or requests tested in a test environment reveal actual support.
 
-**Tình huống 6.** Một server có `Allow: PATCH` và `Accept-Patch: application/json-patch+json`. Client gửi PATCH với `Content-Type: application/merge-patch+json`. Có chắc được hỗ trợ không?
+**Scenario 6.** A server returns `Allow: PATCH` and `Accept-Patch: application/json-patch+json`. A client sends PATCH with `Content-Type: application/merge-patch+json`. Is it guaranteed to work?
 
-*Trả lời:* Không. Header Accept-Patch chỉ công bố JSON Patch, không công bố Merge Patch. Client cần gửi đúng media type và nội dung theo định dạng được hỗ trợ, hoặc tham chiếu API docs.
+*Answer:* No. `Accept-Patch` only advertises JSON Patch, not Merge Patch. The client should send the supported media type and matching payload format, or consult API docs.
 
-**Tình huống 7.** Browser muốn gửi cross-origin PATCH, preflight `OPTIONS` trả `204` nhưng không có `Access-Control-Allow-Methods`. `Allow: PATCH` có đủ để browser chấp nhận không?
+**Scenario 7.** A browser wants to send a cross-origin PATCH; preflight `OPTIONS` returns `204` without `Access-Control-Allow-Methods`. Is `Allow: PATCH` enough for the browser to proceed?
 
-*Trả lời:* Không. CORS preflight cần chính sách CORS phù hợp như `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods` và các header liên quan. Allow không thay cho CORS.
+*Answer:* No. CORS preflight requires appropriate CORS policies such as `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, and related headers. `Allow` does not substitute for CORS.
 
-**Tình huống 8.** Response OPTIONS không cacheable theo RFC 9110, nhưng browser giữ kết quả preflight trong vài phút. Có mâu thuẫn không?
+**Scenario 8.** OPTIONS responses are not cacheable under RFC 9110, yet the browser caches preflight results for several minutes. Is there a contradiction?
 
-*Trả lời:* Không. Browser có **preflight cache riêng** theo Fetch và `Access-Control-Max-Age`, khác HTTP response cache thông thường.
+*Answer:* No. Browsers have a **separate preflight cache** governed by Fetch and `Access-Control-Max-Age`, distinct from standard HTTP response caching.
 
-**Tình huống 9.** CORS preflight `204` và browser gửi PATCH thật. PATCH nhận `403`. Preflight có bị sai không?
+**Scenario 9.** CORS preflight returns `204` and the browser sends the actual PATCH. PATCH receives `403`. Was the preflight wrong?
 
-*Trả lời:* Không nhất thiết. Preflight xác nhận chính sách giao tiếp cross-origin, còn PATCH thật kiểm tra quyền nghiệp vụ và có thể từ chối.
+*Answer:* Not necessarily. Preflight verifies cross-origin communication policy, whereas the actual PATCH checks business authorization and can deny access.
 
-**Tình huống 10.** cURL gửi OPTIONS nhận response có CORS headers hợp lệ. Có thể kết luận JavaScript từ mọi website được phép gọi API không?
+**Scenario 10.** cURL sends OPTIONS and receives valid CORS headers. Can you conclude JavaScript from any website is permitted to call the API?
 
-*Trả lời:* Không. Phải xét đúng `Origin` được phép, credentials, method, headers dự kiến và response thực tế. cURL không áp dụng các kiểm tra browser.
+*Answer:* No. You must evaluate the exact allowed `Origin`, credentials, methods, intended headers, and actual response. cURL does not enforce browser checks.
 
-**Tình huống 11.** Java HttpClient gửi OPTIONS bị timeout, không nhận response. Có nên báo “HTTP 405” không?
+**Scenario 11.** Java HttpClient sends OPTIONS, times out, and receives no response. Should you report "HTTP 405"?
 
-*Trả lời:* Không. Timeout trước response không có status code HTTP. Cần chẩn đoán kết nối/proxy/TLS và thử lại theo chính sách phù hợp.
+*Answer:* No. A timeout before a response has no HTTP status code. Diagnose connectivity/proxy/TLS and retry under an appropriate policy.
 
-**Tình huống 12.** Server trả `Allow: GET, HEAD, OPTIONS, PATCH`; liệu PATCH có luôn cập nhật được với bất kỳ JSON nào không?
+**Scenario 12.** The server returns `Allow: GET, HEAD, OPTIONS, PATCH`; will PATCH always succeed with any arbitrary JSON?
 
-*Trả lời:* Không. Hợp đồng PATCH còn yêu cầu media type, schema, precondition, validation và quyền. `Allow` chỉ công bố method.
+*Answer:* No. The PATCH contract still requires media type, schema, preconditions, validation, and permissions. `Allow` only advertises supported methods.
 
-## 16. Ghi nhớ để vận dụng
+## 16. Key takeaways
 
-**OPTIONS = hỏi về các lựa chọn giao tiếp** đối với tài nguyên đích hoặc server nói chung; **Allow = danh sách method hiện được tài nguyên hỗ trợ**. Origin server **phải** gửi Allow trong `405 Method Not Allowed` nhưng không bắt buộc gửi ở mọi OPTIONS thành công. `Accept-Patch` có thể công bố các định dạng patch document. OPTIONS là method **safe**, **idempotent** và có response **không cacheable** theo HTTP Semantics.
+**OPTIONS = query communication options** for a target resource or the server in general; **Allow = list of methods currently supported by the resource**. An origin server **must** send `Allow` in `405 Method Not Allowed` but is not required to send it on every successful OPTIONS. `Accept-Patch` can advertise accepted patch document formats. OPTIONS is **safe**, **idempotent**, and **non-cacheable** in its responses under HTTP Semantics.
 
-Trong browser, **CORS preflight dùng OPTIONS cho một mục đích riêng**: hỏi origin/method/headers có được phép cho request cross-origin hay không. `Access-Control-Allow-Methods` là chỉ dẫn CORS, khác `Allow` của HTTP; `Access-Control-Max-Age` điều khiển preflight cache riêng. Không lấy kết quả OPTIONS làm bằng chứng caller có quyền, thao tác ghi sẽ thành công, hoặc server đã xử lý request thực tế.
+In browsers, **CORS preflight uses OPTIONS for a specific purpose**: asking whether an origin/method/headers are allowed for a cross-origin request. `Access-Control-Allow-Methods` is a CORS directive, distinct from HTTP's `Allow`; `Access-Control-Max-Age` governs a separate preflight cache. Never treat an OPTIONS result as proof that the caller is authorized, that a write will succeed, or that the server processed an actual request.
 
-Khi tích hợp client-server, luôn kiểm tra **URI + method + request header**, **status + response header + body**, các tầng proxy/redirect và lỗi kết nối. Các công cụ như cURL và Java giúp đọc metadata, nhưng hành vi CORS cuối cùng phải được xác minh trong trình duyệt.
+When integrating client and server, always verify **URI + method + request headers**, **status + response headers + body**, proxy/redirect layers, and connection errors. Tools like cURL and Java help inspect metadata, yet final CORS behavior must be verified in a browser.
 
-### Tài liệu chuẩn để tra cứu thêm
+### Standards for further reference
 
-- [RFC 9110 — HTTP Semantics, mục 9.3.7 OPTIONS](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.7): mục đích OPTIONS, asterisk request target, request/response content và caching.
-- [RFC 9110 — mục 10.2.1 Allow](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.1): ý nghĩa và cú pháp header Allow.
-- [RFC 9110 — mục 15.5.6 405 Method Not Allowed](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.6): yêu cầu Allow trong `405`.
-- [RFC 9110 — mục 15.6.2 501 Not Implemented](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.2): phân biệt method không được server hỗ trợ.
-- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html): header `Accept-Patch` và các định dạng PATCH.
-- [Fetch Standard — CORS-preflight request](https://fetch.spec.whatwg.org/#cors-preflight-fetch): cơ chế browser preflight, CORS headers và preflight cache.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): truyền HTTP method, URI và headers qua các phiên bản giao thức.
+- [RFC 9110 — HTTP Semantics, Section 9.3.7 OPTIONS](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.7): purpose of OPTIONS, asterisk request target, request/response content, and caching.
+- [RFC 9110 — Section 10.2.1 Allow](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.1): meaning and syntax of the Allow header.
+- [RFC 9110 — Section 15.5.6 405 Method Not Allowed](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.6): requirement for `Allow` in `405`.
+- [RFC 9110 — Section 15.6.2 501 Not Implemented](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.2): distinguishing methods unsupported by the server.
+- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html): `Accept-Patch` header and PATCH formats.
+- [Fetch Standard — CORS-preflight request](https://fetch.spec.whatwg.org/#cors-preflight-fetch): browser preflight mechanics, CORS headers, and preflight cache.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): carrying HTTP methods, URIs, and headers across protocol versions.

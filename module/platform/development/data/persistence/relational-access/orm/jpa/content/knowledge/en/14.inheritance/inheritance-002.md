@@ -1,20 +1,20 @@
-# Tái sử dụng ánh xạ bằng `@MappedSuperclass`
+# Reusing Mappings with `@MappedSuperclass`
 
-## 1. Vì sao cần tái sử dụng mapping trong JPA?
+## 1. Why is mapping reuse needed in JPA?
 
-Trong ứng dụng sử dụng Jakarta Persistence (JPA), nhiều entity không cùng một loại thực thể nghiệp vụ nhưng có những thuộc tính và quy tắc persistence giống nhau. Ví dụ, `Product`, `Customer` và `Invoice` đều có thể cần:
+In applications using Jakarta Persistence (JPA), many entities that are not the same kind of business entity still share similar attributes and persistence rules. For example, `Product`, `Customer`, and `Invoice` might all need:
 
-- Một thuộc tính khóa chính `id`.
-- Thông tin thời điểm tạo `createdAt` và thời điểm cập nhật `updatedAt`.
-- Một cột `version` để kiểm soát cập nhật đồng thời.
-- Một số phương thức lifecycle callback như `@PrePersist` và `@PreUpdate`.
-- Các quy ước khai báo cột như `nullable = false` hoặc `updatable = false`.
+- A primary key attribute `id`.
+- Creation timestamp `createdAt` and update timestamp `updatedAt`.
+- A `version` column to control concurrent updates.
+- Lifecycle callback methods such as `@PrePersist` and `@PreUpdate`.
+- Column declaration conventions such as `nullable = false` or `updatable = false`.
 
-Nếu sao chép toàn bộ annotation và method này vào từng entity, việc duy trì dễ sai lệch: entity này dùng `created_at`, entity khác lại đặt `create_time`; một entity có `@Version`, một entity quên mất; hoặc hai method cập nhật thời gian có cách làm khác nhau.
+If you copy all of these annotations and methods into every entity, maintenance easily diverges: one entity uses `created_at`, another names it `create_time`; one entity has `@Version`, another forgets it; or two timestamp-updating methods behave differently.
 
-Java cho phép dùng **kế thừa lớp**, còn JPA cung cấp **`@MappedSuperclass`** để các mapping thuộc tính của lớp cha được **áp dụng vào các entity con**.
+Java allows using **class inheritance**, while JPA provides **`@MappedSuperclass`** so that the attribute mappings of the superclass are **applied to the child entities**.
 
-Ví dụ:
+Example:
 
 ```text
                   @MappedSuperclass
@@ -29,76 +29,76 @@ Ví dụ:
          products     customers     invoices
             table       table        table
 
-Không có bảng AuditedRecord.
-Không có entity riêng tên AuditedRecord.
+No AuditedRecord table exists.
+No separate entity named AuditedRecord exists.
 ```
 
-**Ý nghĩa cốt lõi:** `@MappedSuperclass` là cơ chế **tái sử dụng metadata ánh xạ và mã Java** giữa các entity khác nhau. Nó **không tạo ra một entity cha có định danh độc lập**, không tự sinh bảng riêng cho lớp cha và **không tạo quan hệ kế thừa đa hình ở mức JPA entity**.
+**Core meaning:** `@MappedSuperclass` is a mechanism for **reusing mapping metadata and Java code** across different entities. It **does not create a parent entity with an independent identity**, does not automatically generate a separate table for the superclass, and **does not establish polymorphic inheritance at the JPA entity level**.
 
-Bài học này làm rõ cách khai báo, cách các thuộc tính được ánh xạ sang bảng con, cách override metadata và khi nào không nên dùng `@MappedSuperclass`.
+This lesson clarifies how to declare it, how attributes are mapped to child tables, how to override metadata, and when not to use `@MappedSuperclass`.
 
-## 2. `@MappedSuperclass` hoạt động như thế nào?
+## 2. How does `@MappedSuperclass` work?
 
-### 2.1. Annotation và ý nghĩa
+### 2.1. Annotation and meaning
 
 ```java
 import jakarta.persistence.MappedSuperclass;
 
 @MappedSuperclass
 public abstract class AuditedRecord {
-    // Các thuộc tính và mapping sẽ được entity con kế thừa.
+    // Attributes and mappings to be inherited by child entities.
 }
 ```
 
-JPA coi lớp này là một **nguồn metadata persistence**, không phải một entity có thể lưu độc lập.
+JPA treats this class as a **source of persistence metadata**, not an entity that can be persisted independently.
 
-Nếu một entity kế thừa:
+If an entity extends it:
 
 ```java
 @Entity
 @Table(name = "products")
 public class Product extends AuditedRecord {
-    // Các trường riêng của Product.
+    // Fields specific to Product.
 }
 ```
 
-thì các thuộc tính persistent trong `AuditedRecord` được xem như một phần của mapping `Product`. Theo hướng thông thường, cột của chúng nằm trong **bảng `products`**, không nằm trong một bảng cho lớp cha.
+then the persistent attributes in `AuditedRecord` are treated as part of `Product`'s mapping. Ordinarily, their columns reside in the **`products` table**, not in a table for the superclass.
 
-Nếu `Customer extends AuditedRecord`, các thuộc tính tương tự lại được ánh xạ vào **bảng `customers`**. Cùng một khai báo Java được tái sử dụng để mô tả nhiều bảng vật lý.
+If `Customer extends AuditedRecord`, the same attributes are mapped into the **`customers` table**. The same Java declaration is reused to describe multiple physical tables.
 
-### 2.2. Những điều `@MappedSuperclass` có thể mang xuống entity con
+### 2.2. What `@MappedSuperclass` can pass down to child entities
 
-Lớp mapped superclass có thể khai báo:
+A mapped superclass can declare:
 
-| Thành phần | Ví dụ | Khi entity con kế thừa |
+| Element | Example | When inherited by a child entity |
 |---|---|---|
-| Thuộc tính cơ bản | `@Column String createdBy` | Trở thành cột của bảng entity con |
-| Khóa chính | `@Id Long id` | Entity con sử dụng định danh được thừa kế |
-| Sinh khóa | `@GeneratedValue` | Provider dùng chiến lược sinh khóa tương ứng theo entity/schema |
-| Optimistic locking | `@Version long version` | Version column nằm ở bảng entity con |
-| Quan hệ | `@ManyToOne UserAccount owner` | Association được kế thừa; FK nằm theo mapping của từng entity con |
-| Thuộc tính nhúng | `@Embedded Address address` | Các thành phần embeddable được ánh xạ trong bảng con |
-| Lifecycle callback | `@PrePersist`, `@PreUpdate` | Callback có thể áp dụng khi entity con được quản lý |
-| Java method dùng chung | Getter, validation helper | Được kế thừa theo Java như bình thường |
+| Basic attributes | `@Column String createdBy` | Becomes a column in the child entity's table |
+| Primary key | `@Id Long id` | The child entity uses the inherited identifier |
+| Key generation | `@GeneratedValue` | The provider uses the corresponding key generation strategy per entity/schema |
+| Optimistic locking | `@Version long version` | Version column resides in the child entity's table |
+| Relationships | `@ManyToOne UserAccount owner` | Association is inherited; FK resides according to each child entity's mapping |
+| Embedded attributes | `@Embedded Address address` | Embeddable components are mapped in the child table |
+| Lifecycle callbacks | `@PrePersist`, `@PreUpdate` | Callbacks apply when the child entity is managed |
+| Shared Java methods | Getters, validation helpers | Inherited in Java as usual |
 
-`@MappedSuperclass` không buộc mọi entity con có cấu trúc nghiệp vụ giống nhau; nó chỉ chia sẻ những phần thực sự chung. Entity con vẫn có field riêng, quan hệ riêng, constraint riêng và bảng riêng.
+`@MappedSuperclass` does not force all child entities to have the same business structure; it only shares what is genuinely common. Child entities still have their own fields, relationships, constraints, and tables.
 
-### 2.3. Những điều nó **không** tạo ra
+### 2.3. What it does **not** create
 
-- Không có persistence identity cho chính lớp mapped superclass.
-- Không có bảng cho lớp mapped superclass theo mặc định.
-- Không tạo cơ chế `SINGLE_TABLE` hoặc `JOINED` polymorphic inheritance như một `@Entity` root.
-- Không khiến `EntityManager.find(AuditedRecord.class, id)` trở thành thao tác hợp lệ.
-- Không cho phép JPQL chuẩn truy vấn `from AuditedRecord` như một entity.
-- Không khiến một association `@ManyToOne` có thể trỏ đến lớp mapped superclass như đích entity đa hình.
+- No persistence identity for the mapped superclass itself.
+- No table for the mapped superclass by default.
+- Does not create `SINGLE_TABLE` or `JOINED` polymorphic inheritance like an `@Entity` root.
+- Does not make `EntityManager.find(AuditedRecord.class, id)` a valid operation.
+- Does not allow standard JPQL to query `from AuditedRecord` as an entity.
+- Does not allow a `@ManyToOne` association to point to the mapped superclass as a polymorphic entity target.
 
-Java vẫn có thể gán một `Product` vào biến kiểu `AuditedRecord` hoặc gọi method thừa kế. Nhưng **đa hình Java** và **đa hình truy vấn entity của JPA** là hai khái niệm khác nhau.
+Java can still assign a `Product` to a variable of type `AuditedRecord` or invoke inherited methods. However, **Java polymorphism** and **JPA entity query polymorphism** are two different concepts.
 
-## 3. Ví dụ hoàn chỉnh: chia sẻ ID, version và audit timestamp
+## 3. Complete example: sharing ID, version, and audit timestamps
 
-Ta dùng hai bảng riêng: `products` và `customers`. Mỗi bảng có cột khóa chính, version, thời điểm tạo và cập nhật.
+We use two separate tables: `products` and `customers`. Each table has a primary key, version, created timestamp, and updated timestamp column.
 
-### 3.1. Lớp mapped superclass
+### 3.1. The mapped superclass
 
 **`src/main/java/com/example/shop/domain/AuditedRecord.java`**
 
@@ -139,7 +139,7 @@ public abstract class AuditedRecord {
     private Instant updatedAt;
 
     protected AuditedRecord() {
-        // Constructor cho entity subclass và JPA.
+        // Constructor for entity subclasses and JPA.
     }
 
     public Long getId() {
@@ -175,20 +175,20 @@ public abstract class AuditedRecord {
 }
 ```
 
-Ý nghĩa:
+Explanation:
 
-1. **`@MappedSuperclass`** thông báo đây là nguồn mapping để các entity con thừa kế.
-2. **`@Id` + `@GeneratedValue(IDENTITY)`** áp dụng một chiến lược khóa chính dùng chung. Mỗi bảng con phải có cột `id` và cơ chế identity tương thích.
-3. **`@Version`** cho phép JPA kiểm tra và cập nhật phiên bản khi entity được ghi theo cơ chế optimistic locking.
-4. **`@Column`** mô tả các thuộc tính audit nằm trong bảng của entity con.
-5. **`@PrePersist` / `@PreUpdate`** chia sẻ logic gán timestamp vào thời điểm JPA thực hiện các lifecycle event tương ứng.
-6. Method getter được kế thừa; mã nghiệp vụ không cần lặp lại chúng ở từng entity.
+1. **`@MappedSuperclass`** indicates this is a mapping source for child entities to inherit.
+2. **`@Id` + `@GeneratedValue(IDENTITY)`** applies a shared primary key strategy. Each child table must have an `id` column and a compatible identity mechanism.
+3. **`@Version`** allows JPA to check and update the version when an entity is written using optimistic locking.
+4. **`@Column`** describes the audit attributes residing in the child entity's table.
+5. **`@PrePersist` / `@PreUpdate`** shares the logic to assign timestamps when JPA triggers the corresponding lifecycle events.
+6. Getter methods are inherited; business code does not need to repeat them in each entity.
 
-Ví dụ sử dụng `Instant.now()` trực tiếp cho ngắn gọn. Trong hệ thống cần kiểm thử thời gian, đồng bộ chính sách clock, hoặc thời điểm do database quyết định, có thể chuyển cơ chế cấp timestamp sang service/listener/database theo thiết kế rõ ràng.
+The example uses `Instant.now()` directly for brevity. In systems requiring time testing, clock policy synchronization, or database-determined timestamps, the timestamp assignment mechanism can be moved to a service/listener/database according to an explicit design.
 
-**Quan trọng:** `createdAt`, `updatedAt` và `version` là trạng thái **của từng entity con**, không phải trạng thái của một “bản ghi AuditedRecord” riêng.
+**Important:** `createdAt`, `updatedAt`, and `version` are states **of each child entity**, not the state of a separate "AuditedRecord row".
 
-### 3.2. Entity con `Product`
+### 3.2. Child entity `Product`
 
 **`Product.java`**
 
@@ -245,16 +245,16 @@ public class Product extends AuditedRecord {
     public void changePrice(BigDecimal nextPrice) {
         if (nextPrice == null || nextPrice.signum() < 0) {
             throw new IllegalArgumentException(
-                "Đơn giá phải không âm");
+                "Unit price must be non-negative");
         }
         this.unitPrice = nextPrice;
     }
 }
 ```
 
-`Product` không có field `id`, `version`, `createdAt` hay `updatedAt` riêng, nhưng JPA vẫn biết cách ánh xạ chúng vì lớp này kế thừa `AuditedRecord`.
+`Product` has no separate `id`, `version`, `createdAt`, or `updatedAt` fields, yet JPA knows how to map them because the class extends `AuditedRecord`.
 
-Java code có thể gọi:
+Java code can call:
 
 ```java
 Product product = entityManager.find(Product.class, 7L);
@@ -264,9 +264,9 @@ long version = product.getVersion();
 Instant createdAt = product.getCreatedAt();
 ```
 
-Provider xác định rằng `Product.class` tương ứng bảng `products`, rồi đọc các cột vừa riêng của Product vừa thừa kế từ superclass.
+The provider determines that `Product.class` corresponds to the `products` table, then reads both Product-specific columns and columns inherited from the superclass.
 
-### 3.3. Entity con `Customer`
+### 3.3. Child entity `Customer`
 
 **`Customer.java`**
 
@@ -309,11 +309,11 @@ public class Customer extends AuditedRecord {
 }
 ```
 
-`Product` và `Customer` dùng chung mapping audit, nhưng có bảng và vòng đời riêng.
+`Product` and `Customer` share the audit mapping, but have separate tables and lifecycles.
 
-### 3.4. Database schema tương ứng
+### 3.4. Corresponding database schema
 
-Ví dụ với PostgreSQL:
+Example with PostgreSQL:
 
 ```sql
 CREATE TABLE products (
@@ -338,20 +338,20 @@ CREATE TABLE customers (
 );
 ```
 
-Không có lệnh:
+There is no command:
 
 ```sql
--- Không cần bảng riêng chỉ vì khai báo @MappedSuperclass:
+-- No separate table needed just for declaring @MappedSuperclass:
 CREATE TABLE audited_records (...);
 ```
 
-Các cột `id`, `row_version`, `created_at` và `updated_at` **lặp lại về mặt vật lý** trong hai bảng. Điều được tái sử dụng là **định nghĩa mapping trong mã Java**, chứ không phải một bảng quan hệ dùng chung.
+The `id`, `row_version`, `created_at`, and `updated_at` columns are **physically repeated** in both tables. What is reused is the **mapping definition in Java code**, not a shared relational table.
 
-Đây cũng là khác biệt lớn nhất so với `@Entity` inheritance theo chiến lược `JOINED`, vốn có thể sử dụng bảng gốc chứa các cột chung.
+This is also the biggest difference compared to `@Entity` inheritance using the `JOINED` strategy, which can use a root table containing shared columns.
 
-### 3.5. Thao tác persist và kiểm soát phiên bản
+### 3.5. Persist operations and version control
 
-Giả sử `em` là `EntityManager` có transaction `RESOURCE_LOCAL`:
+Suppose `em` is an `EntityManager` with a `RESOURCE_LOCAL` transaction:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -378,11 +378,11 @@ try {
 }
 ```
 
-Đoạn mã sử dụng `java.math.BigDecimal` và `jakarta.persistence.EntityTransaction`. Với JTA hoặc Spring-managed transactions, cách quản lý transaction sẽ khác.
+The snippet uses `java.math.BigDecimal` and `jakarta.persistence.EntityTransaction`. With JTA or Spring-managed transactions, transaction management differs.
 
-Khi persist entity, provider sẽ sử dụng mapping inherited và thực hiện callback `@PrePersist` để set các timestamp. Khóa `id` được sinh bằng cơ chế identity; thời điểm chính xác ID được biết phụ thuộc thao tác INSERT/provider. Field `@Version` được provider quản lý, không nên cập nhật thủ công trong mã nghiệp vụ.
+When persisting the entity, the provider uses the inherited mapping and executes the `@PrePersist` callback to set the timestamps. The `id` key is generated via the identity mechanism; the exact moment the ID is known depends on the INSERT operation/provider. The `@Version` field is managed by the provider and should not be updated manually in business code.
 
-Khi sửa `unitPrice` của một Product managed, một câu SQL có thể tương đương:
+When modifying `unitPrice` on a managed Product, an equivalent SQL statement might be:
 
 ```sql
 UPDATE products
@@ -393,13 +393,13 @@ WHERE id = ?
   AND row_version = ?;
 ```
 
-Nếu version đã thay đổi bởi transaction khác, ORM có thể ném một ngoại lệ optimistic locking khi đồng bộ. SQL chính xác và cách cấp giá trị version thuộc provider; ví dụ minh họa nguyên tắc so sánh version.
+If the version has been changed by another transaction, the ORM can throw an optimistic locking exception during synchronization. The exact SQL and how version values are assigned belong to the provider; the example illustrates the version comparison principle.
 
-## 4. `@MappedSuperclass` khác `@Entity` inheritance ra sao?
+## 4. How does `@MappedSuperclass` differ from `@Entity` inheritance?
 
-Hai cách đều dùng Java `extends`, nhưng **ý nghĩa persistence khác nhau**.
+Both approaches use Java `extends`, but **their persistence semantics differ**.
 
-### 4.1. Mapped superclass: tái sử dụng cấu hình
+### 4.1. Mapped superclass: configuration reuse
 
 ```java
 @MappedSuperclass
@@ -415,15 +415,15 @@ public class Product extends AuditedRecord {}
 public class Customer extends AuditedRecord {}
 ```
 
-Hệ quả:
+Consequences:
 
-- `Product` và `Customer` là **hai entity type riêng**.
-- Không thể truy vấn `AuditedRecord` như một entity.
-- Không tự có một bảng gốc chứa hàng chung của Product và Customer.
-- Không có mặc định polymorphic query trả về cả Product lẫn Customer theo kiểu mapped superclass.
-- Các subtype có thể có cùng giá trị ID, ví dụ Product #1 và Customer #1, mà vẫn là hai entity hoàn toàn khác.
+- `Product` and `Customer` are **two distinct entity types**.
+- `AuditedRecord` cannot be queried as an entity.
+- There is no automatic root table containing shared rows of Product and Customer.
+- There is no default polymorphic query returning both Product and Customer via the mapped superclass.
+- Subtypes can have the same ID value, such as Product #1 and Customer #1, while remaining completely different entities.
 
-### 4.2. Entity inheritance: mô hình đa hình thực sự
+### 4.2. Entity inheritance: true polymorphic model
 
 ```java
 @Entity
@@ -447,7 +447,7 @@ public class BankPayment extends Payment {
 }
 ```
 
-Với `@Entity` root là `Payment`, JPA có thể quản lý quan hệ kế thừa entity và truy vấn đa hình:
+With `@Entity` root `Payment`, JPA can manage entity inheritance relationships and polymorphic queries:
 
 ```jpql
 select p
@@ -455,45 +455,45 @@ from Payment p
 where p.amount > :minimum
 ```
 
-Tùy `InheritanceType`, schema có thể gồm bảng gốc và bảng subtype (`JOINED`), một bảng duy nhất (`SINGLE_TABLE`), hoặc bảng theo concrete class (`TABLE_PER_CLASS`). Provider xử lý tính đa hình qua metadata của entity hierarchy.
+Depending on `InheritanceType`, the schema can consist of a root table and subtype tables (`JOINED`), a single table (`SINGLE_TABLE`), or a table per concrete class (`TABLE_PER_CLASS`). The provider handles polymorphism through the entity hierarchy's metadata.
 
-### 4.3. Bảng so sánh
+### 4.3. Comparison table
 
-| Khía cạnh | `@MappedSuperclass` | `@Entity` root + `@Inheritance` |
+| Aspect | `@MappedSuperclass` | `@Entity` root + `@Inheritance` |
 |---|---|---|
-| Lớp cha là JPA entity? | **Không** | **Có** |
-| Lớp cha có bảng riêng? | **Không có bảng chỉ vì là mapped superclass** | Phụ thuộc chiến lược inheritance |
-| Kế thừa field, mapping và method? | Có | Có |
-| `EntityManager.find(Base.class, id)` | Không hợp lệ với mapped superclass | Hợp lệ nếu Base là entity, có dữ liệu tương ứng |
-| JPQL `from Base` | Không hợp lệ | Hợp lệ, có thể là truy vấn đa hình |
-| Association trỏ tới Base | Không dùng Base như entity target | Có thể dùng entity root khi phù hợp |
-| Discriminator/hierarchy query | Không tự tạo | Có thể được sử dụng theo chiến lược |
-| Phù hợp | Audit, ID conventions, timestamp và trường dùng chung giữa entity độc lập | Các subtype là những loại của **cùng một khái niệm thực thể** |
-| Chỗ lưu dữ liệu inherited | Trong bảng entity con | Theo chiến lược `SINGLE_TABLE/JOINED/TABLE_PER_CLASS` |
+| Is the superclass a JPA entity? | **No** | **Yes** |
+| Does the superclass have its own table? | **No table just for being a mapped superclass** | Depends on the inheritance strategy |
+| Inherits fields, mappings, and methods? | Yes | Yes |
+| `EntityManager.find(Base.class, id)` | Invalid for a mapped superclass | Valid if Base is an entity, with corresponding data |
+| JPQL `from Base` | Invalid | Valid, can be a polymorphic query |
+| Association pointing to Base | Cannot use Base as an entity target | Can use the entity root when appropriate |
+| Discriminator/hierarchy queries | Not created automatically | Can be used according to strategy |
+| Suitable for | Audits, ID conventions, timestamps, and shared fields among independent entities | Subtypes that are kinds of **the same entity concept** |
+| Where inherited data is stored | In the child entity's table | According to `SINGLE_TABLE/JOINED/TABLE_PER_CLASS` strategy |
 
-**Một dấu hiệu để chọn:** nếu nghiệp vụ muốn hỏi “trả về mọi `Payment` bất kể loại thanh toán” hoặc có quan hệ `Transaction → Payment` mà target có nhiều subtype, `@Entity` inheritance thích hợp hơn. Nếu chỉ muốn `Product` và `Customer` cùng có `createdAt`, `@MappedSuperclass` thường nhẹ nhàng hơn.
+**A sign for choosing:** if the business needs to ask "return every `Payment` regardless of payment type" or has a `Transaction → Payment` relationship whose target has multiple subtypes, `@Entity` inheritance is more suitable. If you only want `Product` and `Customer` to both have `createdAt`, `@MappedSuperclass` is usually lighter.
 
-### 4.4. `@Inheritance` không biến mapped superclass thành entity
+### 4.4. `@Inheritance` does not turn a mapped superclass into an entity
 
-Ví dụ không phải cách thiết kế đúng:
+An example of an improper design:
 
 ```java
 @MappedSuperclass
 @Inheritance(strategy = InheritanceType.JOINED)
 public abstract class SharedRecord {
-    // Tưởng rằng có bảng gốc cùng JOINED hierarchy.
+    // Assuming there is a root table with a JOINED hierarchy.
 }
 ```
 
-Chiến lược `@Inheritance` được định nghĩa cho **entity inheritance hierarchy**, không làm cho lớp `@MappedSuperclass` trở thành một entity root. Nếu cần thực thể cha có persistence identity và polymorphic querying, phải mô hình hóa nó là `@Entity`.
+The `@Inheritance` strategy is defined for an **entity inheritance hierarchy**; it does not turn a `@MappedSuperclass` class into an entity root. If you need a parent entity with persistence identity and polymorphic querying, you must model it as `@Entity`.
 
-## 5. Override cột được thừa kế bằng `@AttributeOverride`
+## 5. Overriding inherited columns with `@AttributeOverride`
 
-Một lợi ích của mapped superclass là chia sẻ cấu trúc Java nhưng cho phép từng entity con **điều chỉnh metadata ánh xạ**.
+One benefit of a mapped superclass is sharing Java structure while allowing each child entity to **adjust mapping metadata**.
 
-Giả sử bảng `customers` trong hệ thống đã tồn tại có cột `registered_at`, còn `products` dùng `created_at`. Ta vẫn muốn dùng thuộc tính Java `createdAt` trong superclass.
+Suppose an existing `customers` table has a `registered_at` column, while `products` uses `created_at`. We still want to use the Java property `createdAt` in the superclass.
 
-### 5.1. Đổi tên cột ở entity con
+### 5.1. Renaming a column in a child entity
 
 ```java
 import jakarta.persistence.AttributeOverride;
@@ -512,18 +512,18 @@ import jakarta.persistence.Table;
     )
 )
 public class Customer extends AuditedRecord {
-    // Các trường của Customer...
+    // Fields of Customer...
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `name = "createdAt"` là **tên thuộc tính Java inherited**, không phải tên cột SQL.
-- `column = @Column(name = "registered_at", ...)` thay metadata cột cho mapping **Customer.createdAt**.
-- `Product.createdAt` tiếp tục dùng `created_at` từ superclass.
-- Getter `getCreatedAt()` vẫn tồn tại trên cả hai entity; nghiệp vụ không cần biết tên cột vật lý khác nhau.
+- `name = "createdAt"` is the **inherited Java attribute name**, not the SQL column name.
+- `column = @Column(name = "registered_at", ...)` replaces the column metadata for the **Customer.createdAt** mapping.
+- `Product.createdAt` continues to use `created_at` from the superclass.
+- The `getCreatedAt()` getter still exists on both entities; business logic does not need to know the physical column names differ.
 
-Schema tương ứng cho Customer cần:
+The corresponding schema for Customer requires:
 
 ```sql
 CREATE TABLE customers (
@@ -536,11 +536,11 @@ CREATE TABLE customers (
 );
 ```
 
-Đây là **phương án thay thế** schema Customer của ví dụ trước, không phải thêm cả `registered_at` và `created_at` cho cùng một thuộc tính mà không có lý do.
+This is an **alternative** Customer schema to the previous example, not adding both `registered_at` and `created_at` for the same attribute without reason.
 
-### 5.2. Override nhiều thuộc tính
+### 5.2. Overriding multiple attributes
 
-Nếu một entity con cần đổi cả `createdAt` và `updatedAt`:
+If a child entity needs to change both `createdAt` and `updatedAt`:
 
 ```java
 @Entity
@@ -561,29 +561,29 @@ public class LegacyDocument extends AuditedRecord {
 }
 ```
 
-Import `jakarta.persistence.AttributeOverrides` và `AttributeOverride` khi dùng đoạn này.
+Import `jakarta.persistence.AttributeOverrides` and `AttributeOverride` when using this snippet.
 
-**`@AttributeOverride` đổi cấu hình cột, không đổi quy tắc callback hoặc Java field**. `beforeInsert()` trong mapped superclass vẫn gán `createdAt`/`updatedAt` như trước.
+**`@AttributeOverride` changes column configuration, not callback rules or Java fields**. `beforeInsert()` in the mapped superclass still assigns `createdAt`/`updatedAt` as before.
 
-### 5.3. Override những gì, không override những gì?
+### 5.3. What to override and what not to override?
 
-`@AttributeOverride` chủ yếu dùng cho metadata ánh xạ cột của basic/embedded attributes. Nó không phải một cơ chế “thay mọi annotation inherited”:
+`@AttributeOverride` is primarily used for column mapping metadata of basic/embedded attributes. It is not a mechanism to "replace any inherited annotation":
 
-- Không dùng để đổi `@Id` thành một thuộc tính khác.
-- Không dùng để chọn lại một `@GeneratedValue`/generator tùy ý cho mỗi entity.
-- Không biến một mapped superclass thành entity.
-- Không thay đổi business semantics của field.
-- Không thay thế `@AssociationOverride` đối với quan hệ cần đổi join column/join table.
+- Do not use it to change `@Id` to a different attribute.
+- Do not use it to arbitrarily reselect a `@GeneratedValue`/generator per entity.
+- Does not turn a mapped superclass into an entity.
+- Does not change the business semantics of the field.
+- Does not replace `@AssociationOverride` for relationships needing to change a join column/join table.
 
-Khi schema các entity con khác nhau quá nhiều, việc ép tất cả vào một mapped superclass có thể tạo vô số override. Khi đó cân nhắc **thu hẹp phần metadata chia sẻ** và để mỗi entity tự khai báo những mapping riêng.
+When child entity schemas differ too much, forcing everything into one mapped superclass can create countless overrides. In that case, consider **narrowing the shared metadata** and letting each entity declare its own mappings.
 
-## 6. Tái sử dụng quan hệ và đổi join column bằng `@AssociationOverride`
+## 6. Reusing relationships and changing join columns with `@AssociationOverride`
 
-Mapped superclass không chỉ chứa scalar fields. Nó có thể khai báo một association mà nhiều entity con cần dùng chung.
+A mapped superclass does not only hold scalar fields. It can declare an association that many child entities need to share.
 
-Ví dụ một số entity quản trị đều lưu người tạo bản ghi, tham chiếu đến `UserAccount`.
+For example, several administrative entities store the user who created the record, referencing `UserAccount`.
 
-### 6.1. Lớp cha giữ quan hệ
+### 6.1. Superclass holding the relationship
 
 ```java
 package com.example.shop.domain;
@@ -613,9 +613,9 @@ public abstract class CreatedByUser {
 }
 ```
 
-Entity đích của association là **`UserAccount`**, một lớp được gắn `@Entity` và có `@Id`. Bản thân `CreatedByUser` chỉ cung cấp cấu hình tham chiếu, không phải một entity target.
+The target entity of the association is **`UserAccount`**, a class annotated with `@Entity` and having an `@Id`. `CreatedByUser` itself only provides the reference configuration, not a target entity.
 
-Ví dụ lớp UserAccount:
+Example UserAccount class:
 
 ```java
 @Entity
@@ -632,7 +632,7 @@ public class UserAccount {
 }
 ```
 
-### 6.2. Entity con giữ tên FK mặc định
+### 6.2. Child entity keeping the default FK name
 
 ```java
 @Entity
@@ -648,16 +648,16 @@ public class Article extends CreatedByUser {
 }
 ```
 
-Bảng `articles` có thể có cột:
+The `articles` table can have the column:
 
 ```sql
 created_by_user_id BIGINT NOT NULL
     REFERENCES user_accounts(id)
 ```
 
-### 6.3. Entity con đổi join column
+### 6.3. Child entity changing the join column
 
-Bảng `approval_requests` có quy ước dùng cột `initiator_id`. Entity này override association:
+The `approval_requests` table follows a convention using an `initiator_id` column. This entity overrides the association:
 
 ```java
 import jakarta.persistence.AssociationOverride;
@@ -685,18 +685,18 @@ public class ApprovalRequest extends CreatedByUser {
 }
 ```
 
-Ở đây:
+Here:
 
-- `name = "createdBy"` là **tên property inherited**, không phải tên SQL.
-- `joinColumns` chỉ định cột FK của chính bảng `approval_requests`.
-- Quan hệ vẫn trỏ tới `UserAccount`; chỉ cột vật lý thay đổi.
-- Nếu có nhiều quan hệ cần override, dùng `@AssociationOverrides` tương ứng.
+- `name = "createdBy"` is the **inherited property name**, not the SQL name.
+- `joinColumns` specifies the FK column of the `approval_requests` table itself.
+- The relationship still points to `UserAccount`; only the physical column changes.
+- If there are multiple relationships to override, use `@AssociationOverrides` accordingly.
 
-Có thể dùng `@AssociationOverride` cho các mapping association hỗ trợ, bao gồm cấu hình join table thích hợp. Nó là công cụ điều chỉnh **join metadata**, khác `@AttributeOverride` dành cho basic/embedded column metadata.
+`@AssociationOverride` can be used for supported association mappings, including appropriate join table configurations. It is a tool for adjusting **join metadata**, distinct from `@AttributeOverride` meant for basic/embedded column metadata.
 
-### 6.4. Một lưu ý quan trọng: superclass không nhất thiết chứa ID
+### 6.4. An important note: the superclass does not necessarily contain the ID
 
-`CreatedByUser` không có `@Id`. Hai entity con tự khai báo ID riêng:
+`CreatedByUser` has no `@Id`. The two child entities declare their own IDs:
 
 ```java
 @Entity
@@ -712,13 +712,13 @@ public class ApprovalRequest extends CreatedByUser {
 }
 ```
 
-Đây là thiết kế hoàn toàn hợp lý: **tái sử dụng quan hệ** nhưng **không ép mọi entity dùng cùng ID type và generator**.
+This is a completely sound design: **reusing the relationship** without **forcing every entity to use the same ID type and generator**.
 
-## 7. Có nên đặt `@Id` trong mapped superclass?
+## 7. Should `@Id` be placed in a mapped superclass?
 
-### 7.1. Khi kế thừa ID là hợp lý
+### 7.1. When inheriting ID is appropriate
 
-Nếu mọi entity con cùng tuân thủ chính sách ID, ta có thể khai báo ID một lần trong superclass:
+If all child entities follow the same ID policy, you can declare the ID once in the superclass:
 
 ```java
 @MappedSuperclass
@@ -737,21 +737,21 @@ public abstract class NumericIdentified {
 }
 ```
 
-Các entity con kế thừa ID và **không cần khai báo lại `@Id`**. Với `IDENTITY`, mỗi bảng con phải có cột identity phù hợp. Việc có `Product(id=1)` và `Customer(id=1)` hoàn toàn bình thường: hai entity khác nhau, hai bảng khác nhau.
+Child entities inherit the ID and **do not need to redeclare `@Id`**. With `IDENTITY`, each child table must have an appropriate identity column. Having both `Product(id=1)` and `Customer(id=1)` is completely normal: two different entities, two different tables.
 
-### 7.2. Khi nên để ID ở từng entity con
+### 7.2. When ID should be left on each child entity
 
-Không nên cố định `@Id` trong mapped superclass nếu:
+Do not fix `@Id` in the mapped superclass if:
 
-- Một entity cần `Long` identity, entity khác cần `UUID`.
-- Một bảng dùng key nghiệp vụ `String code`, bảng khác dùng sequence.
-- Có entity dùng khóa ghép `@EmbeddedId` hoặc `@IdClass`.
-- Một số entity legacy có tên và chiến lược khóa khác biệt đáng kể.
-- Tầng dữ liệu phân biệt identity theo tenant hoặc cần một cách sinh khóa riêng.
+- One entity needs a `Long` identity, another needs a `UUID`.
+- One table uses a business key `String code`, another uses a sequence.
+- Some entity uses a composite key `@EmbeddedId` or `@IdClass`.
+- Some legacy entities have significantly different key names and strategies.
+- The data layer differentiates identities per tenant or requires a custom key generation approach.
 
-Trong tình huống này, mapped superclass chỉ chứa phần chung thực sự như `createdAt`, `updatedAt` hoặc người tạo, còn mỗi entity tự đặt `@Id`.
+In this situation, the mapped superclass only holds what is truly shared—such as `createdAt`, `updatedAt`, or creator—while each entity sets its own `@Id`.
 
-Ví dụ:
+Example:
 
 ```java
 @MappedSuperclass
@@ -763,7 +763,7 @@ public abstract class AuditFields {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    // Getter và callback...
+    // Getters and callbacks...
 }
 
 @Entity
@@ -781,21 +781,21 @@ public class ExternalPartner extends AuditFields {
 }
 ```
 
-`GenerationType.UUID` được chuẩn hóa từ Jakarta Persistence 3.1; các dự án dùng phiên bản cũ phải chọn chiến lược phù hợp hoặc tự cấp UUID.
+`GenerationType.UUID` was standardized starting in Jakarta Persistence 3.1; projects using older versions must choose a suitable strategy or assign UUIDs manually.
 
-### 7.3. Không thể tạo generator chung mà bỏ qua thực tế database
+### 7.3. Cannot create a shared generator while ignoring database realities
 
-`@GeneratedValue(strategy = SEQUENCE)` và `@SequenceGenerator` trong một mapped superclass có thể làm nhiều entity sử dụng cùng cấu hình sinh khóa, nhưng không phải lúc nào schema cũng cho phép hoặc có ý nghĩa như nhau. Chẳng hạn một database yêu cầu sequence khác nhau cho từng bảng, hoặc phần mềm cần tối ưu allocation riêng.
+`@GeneratedValue(strategy = SEQUENCE)` and `@SequenceGenerator` in a mapped superclass can make multiple entities use the same key generation configuration, but the schema does not always allow it or give it the same meaning. For instance, a database might require different sequences per table, or the software might need separate allocation tuning.
 
-`@AttributeOverride` **không phải cách tiêu chuẩn để override toàn bộ chiến lược `@GeneratedValue`**. Nếu generator thay đổi theo entity, có thể cần để phần ID ở từng entity, dùng provider-specific extension được tài liệu hóa hoặc thiết kế lại base class.
+`@AttributeOverride` **is not a standard way to override the entire `@GeneratedValue` strategy**. If the generator varies per entity, you may need to keep the ID on each entity, use a documented provider-specific extension, or redesign the base class.
 
-Nguyên tắc: **tái sử dụng cấu hình ID khi chính sách ID thực sự chung**, không đặt ID trong superclass chỉ để giảm vài dòng annotation.
+Rule of thumb: **reuse ID configuration when the ID policy is genuinely shared**, do not place ID in the superclass just to save a few lines of annotations.
 
-## 8. Field access, property access và annotation placement
+## 8. Field access, property access, and annotation placement
 
-### 8.1. Chọn cùng mô hình truy cập
+### 8.1. Choose the same access model
 
-Trong ví dụ `AuditedRecord`, annotation `@Id` được đặt trên **field**. JPA sử dụng field access cho mapping phù hợp, và các thuộc tính được quản lý thông qua field chứ không dựa hoàn toàn vào getter/setter nghiệp vụ.
+In the `AuditedRecord` example, the `@Id` annotation is placed on the **field**. JPA uses field access for the corresponding mapping, and attributes are managed through fields rather than relying entirely on business getters/setters.
 
 ```java
 @MappedSuperclass
@@ -813,7 +813,7 @@ public abstract class AuditedRecord {
 }
 ```
 
-Nếu entity con cũng đặt annotation trên field, mapping dễ theo dõi:
+If child entities also place annotations on fields, mappings are easy to follow:
 
 ```java
 @Entity
@@ -824,9 +824,9 @@ public class Product extends AuditedRecord {
 }
 ```
 
-### 8.2. Không trộn annotation field/getter tùy tiện
+### 8.2. Do not arbitrarily mix field/getter annotations
 
-Ví dụ dễ gây nhầm:
+A confusing example:
 
 ```java
 @MappedSuperclass
@@ -848,9 +848,9 @@ public class Product extends Base {
 }
 ```
 
-Nếu access type mặc định là field, `@Column` đặt trên getter có thể không được áp dụng theo cách mong muốn. Cách rõ hơn là dùng field mapping nhất quán, hoặc **`@Access`** để chỉ định cách truy cập ở phạm vi phù hợp khi có lý do thật sự.
+If the default access type is field, `@Column` placed on the getter might not be applied as intended. A clearer approach is consistent field mapping, or **`@Access`** to specify the access mode at the appropriate scope when there is a genuine reason.
 
-Ví dụ thiết lập rõ:
+Explicit configuration example:
 
 ```java
 @MappedSuperclass
@@ -868,13 +868,13 @@ public class Product extends Base {
 }
 ```
 
-Có thể dùng property access, nhưng phải tổ chức getter/setter và metadata tương ứng. **Tên property để `@AttributeOverride` hoặc `@AssociationOverride` tham chiếu phải theo metadata Java**, không theo tên cột vật lý.
+Property access can be used, but getters/setters and corresponding metadata must be structured properly. **Property names referenced by `@AttributeOverride` or `@AssociationOverride` must follow the Java metadata**, not physical column names.
 
-### 8.3. Các field nào của superclass được lưu?
+### 8.3. Which fields of the superclass are persisted?
 
-Trong một `@MappedSuperclass` theo field access, các field persistent hợp lệ được kế thừa **không nhất thiết phải gắn `@Column`** mới được JPA nhận diện. Nếu provider sử dụng default basic mapping, một field không có annotation vẫn có thể được ánh xạ theo quy tắc tên mặc định.
+In a `@MappedSuperclass` using field access, valid persistent inherited fields **do not strictly require `@Column`** to be recognized by JPA. If the provider uses default basic mapping, an unannotated field can still be mapped according to default naming rules.
 
-Khi muốn một field dùng cho tính toán, không lưu database, sử dụng `@Transient` hoặc modifier Java `transient` phù hợp:
+When you want a field used for computation and not persisted to the database, use `@Transient` or the appropriate Java `transient` modifier:
 
 ```java
 @MappedSuperclass
@@ -887,13 +887,13 @@ public abstract class Base {
 }
 ```
 
-Không nên để các field helper trong mapped superclass bị JPA ánh xạ ngoài ý muốn chỉ vì quên `@Transient`.
+Do not let helper fields in a mapped superclass get unintentionally mapped by JPA just because `@Transient` was forgotten.
 
-## 9. Lifecycle callback được kế thừa nhưng không thay transaction
+## 9. Lifecycle callbacks are inherited, but do not replace transactions
 
-### 9.1. Callback trong superclass
+### 9.1. Callbacks in the superclass
 
-`@PrePersist` và `@PreUpdate` có thể đặt trên mapped superclass để tái sử dụng logic audit:
+`@PrePersist` and `@PreUpdate` can be placed on a mapped superclass to reuse audit logic:
 
 ```java
 @MappedSuperclass
@@ -919,27 +919,27 @@ public abstract class Timestamped {
 }
 ```
 
-Entity con kế thừa mapping và logic callback. Khi persist một entity con, provider xử lý lifecycle của **entity con**, không tạo một entity `Timestamped` riêng.
+The child entity inherits the mapping and callback logic. When persisting a child entity, the provider handles the lifecycle of the **child entity**, without creating a separate `Timestamped` entity.
 
-### 9.2. Giới hạn của callback
+### 9.2. Limitations of callbacks
 
-- `@PrePersist` xảy ra trong quá trình persist trước thao tác INSERT tương ứng; ID do database sinh có thể chưa có tại thời điểm callback chạy.
-- `@PreUpdate` được gọi khi provider thực sự thực hiện một lifecycle update tương ứng, không phải mỗi lần Java setter được gọi.
-- Nếu không có thay đổi persistent cần UPDATE, không nên giả định callback update chắc chắn chạy.
-- JPQL bulk `UPDATE`/`DELETE` bỏ qua phần lớn cơ chế lifecycle thông thường của từng managed entity, vì vậy không tự chạy callback như khi cập nhật entity từng instance.
-- Callback không thay thế **transaction** hoặc **ràng buộc database**. Cột `NOT NULL` và rule doanh nghiệp vẫn cần được bảo vệ phù hợp.
+- `@PrePersist` occurs during persist before the corresponding INSERT operation; a database-generated ID may not exist yet when the callback runs.
+- `@PreUpdate` is invoked when the provider actually performs a corresponding lifecycle update, not every time a Java setter is called.
+- If there are no persistent changes requiring an UPDATE, do not assume the update callback is guaranteed to run.
+- JPQL bulk `UPDATE`/`DELETE` bypasses most normal per-managed-entity lifecycle mechanisms, so callbacks do not run automatically as they do when updating entities individually.
+- Callbacks do not replace **transactions** or **database constraints**. `NOT NULL` columns and business rules still need proper protection.
 
-Nếu hệ thống nhận update từ cả SQL ngoài ứng dụng, background jobs và nhiều dịch vụ, `updatedAt` do JPA callback gán **không tự phản ánh những cập nhật ngoài JPA**. Có thể cần trigger hoặc quy ước đồng bộ giữa các kênh ghi.
+If the system receives updates from external SQL, background jobs, and multiple services, `updatedAt` assigned by JPA callbacks **does not automatically reflect updates outside JPA**. Database triggers or synchronization conventions across write channels may be needed.
 
-### 9.3. Có cần dùng `@EntityListeners` không?
+### 9.3. Should `@EntityListeners` be used?
 
-`@EntityListeners` là một công cụ JPA khác để tách lifecycle callback sang listener class. Nếu nhiều entity chỉ muốn tái sử dụng **hành vi audit** mà không cùng thuộc tính hoặc mapping, listener có thể dễ hiểu hơn việc ép tất cả dùng chung một superclass.
+`@EntityListeners` is another JPA tool for separating lifecycle callbacks into a listener class. If multiple entities only want to reuse **audit behavior** without sharing attributes or mappings, a listener can be clearer than forcing everything to share a superclass.
 
-Mapped superclass có lợi nhất khi cần tái sử dụng **cả field mapping và logic**. Listener có thể kết hợp với cấu trúc entity phù hợp; đừng tạo một lớp cha chứa hàng chục field không dùng tới chỉ để chia sẻ một method.
+A mapped superclass is most beneficial when you need to reuse **both field mappings and logic**. Listeners can be combined with suitable entity structures; do not create a parent class full of unused fields just to share one method.
 
-## 10. `@Version` được thừa kế và kiểm soát cập nhật đồng thời
+## 10. Inherited `@Version` and concurrent update control
 
-Khi một mapped superclass chứa:
+When a mapped superclass contains:
 
 ```java
 @Version
@@ -947,33 +947,33 @@ Khi một mapped superclass chứa:
 private long version;
 ```
 
-mỗi entity con có một version column của riêng nó. Một update lên Product kiểm tra **version của hàng Product**; một update lên Customer kiểm tra **version của hàng Customer**, không có “version toàn hệ thống” chung ở superclass.
+each child entity has its own version column. An update to Product checks **the version of the Product row**; an update to Customer checks **the version of the Customer row**—there is no shared "system-wide version" in the superclass.
 
-Ví dụ hai transaction:
+Example with two transactions:
 
 ```text
-T1: đọc Product #7, version = 3
-T2: đọc Product #7, version = 3
+T1: reads Product #7, version = 3
+T2: reads Product #7, version = 3
 
-T1: đổi giá và commit
-    -> UPDATE với WHERE id=7 AND version=3
-    -> version mới = 4
+T1: changes price and commits
+    -> UPDATE with WHERE id=7 AND version=3
+    -> new version = 4
 
-T2: đổi tên và commit
-    -> UPDATE với WHERE id=7 AND version=3
-    -> không còn hàng nào khớp version cũ
+T2: changes name and commits
+    -> UPDATE with WHERE id=7 AND version=3
+    -> no row matches old version anymore
     -> optimistic locking exception
 ```
 
-Đặt `@Version` ở mapped superclass là lựa chọn tốt nếu **mọi entity con đều cần cùng cơ chế optimistic locking**. Nhưng nếu có entity đặc thù đã dùng cách kiểm soát khác, việc đưa `@Version` vào superclass chung có thể gây thêm cột/version semantics không mong muốn. Một số quan hệ collection và bulk operation có hành vi version khác; không coi annotation là giải pháp cho mọi xung đột đồng thời.
+Placing `@Version` in the mapped superclass is a good choice if **every child entity needs the same optimistic locking mechanism**. However, if a particular entity already uses another control mechanism, putting `@Version` in a shared superclass can introduce unwanted columns/version semantics. Certain collection relationships and bulk operations have different version behaviors; do not treat the annotation as a solution for all concurrency conflicts.
 
-Không nên có hai thuộc tính `@Version` trong cùng một entity chỉ vì superclass và subclass đều khai báo. Nếu mỗi lớp cần version riêng, nên phân tách mô hình hoặc chọn chính sách nhất quán.
+Do not have two `@Version` attributes in the same entity just because both superclass and subclass declare one. If each class needs a separate version, separate the models or choose a consistent policy.
 
-## 11. `@MappedSuperclass` so với `@Embeddable` và Java superclass thường
+## 11. `@MappedSuperclass` vs. `@Embeddable` and plain Java superclasses
 
-Cùng một bộ field `createdAt`/`updatedAt` có thể được tái sử dụng theo nhiều cách. Lựa chọn nên dựa trên **ngữ nghĩa mô hình**.
+The same set of `createdAt`/`updatedAt` fields can be reused in several ways. The choice should be based on **model semantics**.
 
-### 11.1. `@MappedSuperclass`: tái sử dụng theo kế thừa kiểu
+### 11.1. `@MappedSuperclass`: reuse via type inheritance
 
 ```java
 @MappedSuperclass
@@ -989,9 +989,9 @@ public class Product extends AuditFields {
 }
 ```
 
-Các field và method trở thành một phần thừa kế của entity. Java chỉ cho kế thừa **một lớp cha trực tiếp**, nên việc chọn mapped superclass tiêu tốn vị trí extends trong thiết kế object-oriented.
+Fields and methods become an inherited part of the entity. Java only allows extending **one direct superclass**, so choosing a mapped superclass consumes the `extends` slot in object-oriented design.
 
-### 11.2. `@Embeddable`: tái sử dụng theo thành phần
+### 11.2. `@Embeddable`: reuse via composition
 
 ```java
 @Embeddable
@@ -1015,13 +1015,13 @@ public class Product {
 }
 ```
 
-`AuditInfo` là một value object được **nhúng như thành phần** của Product, không phải superclass. Có thể dùng nhiều embeddable trong một entity, điều chỉnh cột bằng `@AttributeOverrides` và truy cập qua `product.getAudit()` nếu định nghĩa getter.
+`AuditInfo` is a value object **embedded as a component** of Product, not a superclass. Multiple embeddables can be used in one entity, columns can be adjusted with `@AttributeOverrides`, and they can be accessed via `product.getAudit()` if a getter is defined.
 
-`@Embeddable` phù hợp khi domain muốn nói “Product **có một** AuditInfo”, thay vì “Product **là một** loại AuditFields”. Nó cũng tránh phụ thuộc vào cây kế thừa Java.
+`@Embeddable` fits when the domain wants to say "Product **has an** AuditInfo", rather than "Product **is a** kind of AuditFields". It also avoids coupling to the Java inheritance tree.
 
-Nếu audit logic cần callback/automatic timestamps, phải tổ chức callback/listener và cách cập nhật embeddable phù hợp; không mặc định mọi cơ chế callback trong mapped superclass hoạt động giống hệt một embeddable.
+If audit logic needs callbacks/automatic timestamps, you must organize callbacks/listeners and embeddable updates appropriately; do not assume all callback mechanisms in a mapped superclass work identically inside an embeddable.
 
-### 11.3. Java superclass không có `@MappedSuperclass`
+### 11.3. Java superclass without `@MappedSuperclass`
 
 ```java
 public abstract class PlainBase {
@@ -1040,27 +1040,27 @@ public class Product extends PlainBase {
 }
 ```
 
-Java vẫn kế thừa field/method, nhưng một superclass **không được đánh dấu là mapped superclass hay entity** không phải nguồn mapping JPA kế thừa theo cách `@MappedSuperclass` cung cấp. Không nên trông chờ mọi field ở lớp Java thường tự được lưu ở các bảng con.
+Java still inherits fields/methods, but a superclass **not marked as a mapped superclass or entity** is not a source of inherited JPA mapping in the way `@MappedSuperclass` provides. Do not expect fields in a plain Java class to automatically be persisted in child tables.
 
-Nếu muốn lưu `createdAt`, cách rõ ràng là khai báo mapping đúng trong entity, dùng `@Embeddable` hoặc đặt `@MappedSuperclass` cho lớp base nếu mô hình kế thừa phù hợp.
+If you want to persist `createdAt`, the clear way is to declare the mapping properly in the entity, use `@Embeddable`, or place `@MappedSuperclass` on the base class if the inheritance model fits.
 
-### 11.4. So sánh
+### 11.4. Comparison
 
-| Tiêu chí | `@MappedSuperclass` | `@Embeddable` | Superclass Java thường |
+| Criterion | `@MappedSuperclass` | `@Embeddable` | Plain Java superclass |
 |---|---|---|---|
-| Quan hệ Java | `extends Base` | `has-a` thành phần | `extends Base` |
-| Metadata persistent được tái sử dụng? | Có | Có, khi `@Embedded` | Không theo cơ chế mapped superclass |
-| Có entity/table riêng? | Không | Không | Không |
-| Có thể chứa `@Id` kế thừa? | Có | Không dùng như entity root `@Id` theo kiểu tương tự |
-| Truy vấn trực tiếp như entity? | Không | Không | Không |
-| Thích hợp khi | Nhiều entity chia sẻ field/ID/audit/callback | Nhiều entity có cùng value object | Chỉ cần tái sử dụng Java method/logic |
-| Có chiếm vị trí Java `extends`? | Có | Không | Có |
+| Java relationship | `extends Base` | `has-a` component | `extends Base` |
+| Persistent metadata reused? | Yes | Yes, when `@Embedded` | Not via the mapped superclass mechanism |
+| Has its own entity/table? | No | No | No |
+| Can contain inherited `@Id`? | Yes | Not used as an entity root `@Id` in the same way | No |
+| Directly queryable as an entity? | No | No | No |
+| Suitable when | Multiple entities share fields/ID/audit/callbacks | Multiple entities share a value object | Only reusing Java methods/logic is needed |
+| Consumes Java `extends` slot? | Yes | No | Yes |
 
-Cả mapped superclass và embeddable đều có thể cần `@AttributeOverride` khi tên cột khác nhau; vị trí đường dẫn thuộc tính trong override phụ thuộc cấu trúc nesting.
+Both mapped superclasses and embeddables may require `@AttributeOverride` when column names differ; the attribute path in the override depends on the nesting structure.
 
-## 12. Mapped superclass trong một hierarchy nhiều tầng
+## 12. Mapped superclasses in a multi-level hierarchy
 
-Một entity có thể thừa kế qua nhiều lớp, trong đó các lớp mapped superclass ở nhiều tầng cung cấp metadata:
+An entity can inherit through multiple levels, where mapped superclasses at multiple tiers provide metadata:
 
 ```text
 @MappedSuperclass Identified
@@ -1077,7 +1077,7 @@ Một entity có thể thừa kế qua nhiều lớp, trong đó các lớp mapp
     BigDecimal price
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @MappedSuperclass
@@ -1107,13 +1107,13 @@ public class Product extends Audited {
 }
 ```
 
-`Product` thừa kế ID từ `Identified` và `createdAt` từ `Audited`. JPA không cần bảng `identified` hoặc `audited`. Các mapping inherited được kết hợp trong entity concrete.
+`Product` inherits ID from `Identified` and `createdAt` from `Audited`. JPA does not need `identified` or `audited` tables. Inherited mappings are merged in the concrete entity.
 
-Tuy nhiên, tầng kế thừa càng sâu thì việc tìm nguồn gốc `@Id`, `@Column`, callback và access type càng khó. Nếu superclass bắt đầu chứa nhiều trường không dùng ở một số subclass, đó là dấu hiệu nên chia thành các khối mapping hẹp hơn hoặc dùng composition.
+However, the deeper the inheritance hierarchy, the harder it becomes to trace the origin of `@Id`, `@Column`, callbacks, and access types. If a superclass starts containing many fields unused by some subclasses, that is a sign to split into narrower mapping blocks or use composition.
 
-### Không khai báo trùng ID ở entity con
+### Do not declare duplicate IDs in the child entity
 
-Ví dụ không mong muốn:
+An undesirable example:
 
 ```java
 @MappedSuperclass
@@ -1126,26 +1126,26 @@ abstract class Identified {
 class Product extends Identified {
 
     @Id
-    private Long productId; // Tạo thêm identifier khác.
+    private Long productId; // Creates another identifier.
 }
 ```
 
-Điều này làm model không còn là entity khóa đơn như dự định, có thể dẫn tới lỗi metadata hoặc yêu cầu khóa ghép theo cách không chủ đích. Nếu các entity có chính sách ID khác nhau, **đừng đặt `@Id` ở superclass dùng chung**.
+This turns the model away from the intended single-key entity, potentially causing metadata errors or unintended composite key requirements. If entities have different ID policies, **do not put `@Id` in the shared superclass**.
 
-## 13. Kế thừa method `equals`/`hashCode`: điểm cần thận trọng
+## 13. Inheriting `equals`/`hashCode` methods: points requiring caution
 
-`@MappedSuperclass` có thể chia sẻ method Java, nhưng việc đặt `equals` và `hashCode` dùng ID vào lớp cha **không tự động phù hợp với mọi entity con**.
+`@MappedSuperclass` can share Java methods, but placing `equals` and `hashCode` using ID in the parent class **does not automatically fit every child entity**.
 
-### 13.1. Hai entity khác loại có thể có cùng ID
+### 13.1. Two different entity types can have the same ID
 
-Vì `Product` và `Customer` có bảng riêng:
+Because `Product` and `Customer` have separate tables:
 
 ```text
 products.id = 1
 customers.id = 1
 ```
 
-Nếu base class triển khai:
+If the base class implements:
 
 ```java
 @Override
@@ -1157,28 +1157,28 @@ public boolean equals(Object other) {
 }
 ```
 
-thì `Product(id=1)` và `Customer(id=1)` có thể bị xem là bằng nhau dù chúng là **hai loại entity độc lập**. Hơn nữa, hai entity mới cùng `id == null` cũng có thể bị coi là bằng nhau nếu code không kiểm tra ID khác null.
+then `Product(id=1)` and `Customer(id=1)` could be considered equal even though they are **two independent entity types**. Moreover, two new entities both with `id == null` could also be treated as equal if the code does not check for non-null IDs.
 
-Cách suy nghĩ khi cần equality theo identity:
+How to think when identity-based equality is needed:
 
-- Hai tham chiếu Java giống nhau luôn bằng nhau.
-- Hai entity khác tham chiếu chỉ so sánh theo **ID đã được cấp** và **loại entity có cùng ý nghĩa identity**.
-- Khi có Hibernate proxy hoặc entity inheritance, phải xác định thế nào là “cùng loại” một cách tương thích với provider.
-- `hashCode` phải ổn định nếu entity được đưa vào `HashSet` trước khi ID sinh; việc dùng `Objects.hashCode(id)` có thể làm thay đổi bucket sau persist.
+- Two identical Java references are always equal.
+- Two distinct entity references should only compare equal based on an **assigned ID** and **entity types with the same identity meaning**.
+- When Hibernate proxies or entity inheritance are present, you must define what "same type" means in a provider-compatible way.
+- `hashCode` must remain stable if an entity is placed into a `HashSet` before its ID is generated; using `Objects.hashCode(id)` can change its bucket after persist.
 
-Không nên đặt một `equals`/`hashCode` “one size fits all” vào mapped superclass nếu nó không xét tới entity type, proxy, transient ID và phạm vi tenant. Khi không có nhu cầu so sánh entity từ nhiều persistence context, reference equality mặc định cũng có thể là lựa chọn đơn giản.
+Do not put a "one size fits all" `equals`/`hashCode` into a mapped superclass if it fails to consider entity type, proxies, transient IDs, and tenant scope. When there is no need to compare entities across multiple persistence contexts, default reference equality can also be a simple choice.
 
-### 13.2. Audit fields không phải định danh
+### 13.2. Audit fields are not identifiers
 
-Hai Product có cùng `createdAt` và `updatedAt` vẫn là hai Product khác nhau. Timestamp, version hoặc người tạo không phải khóa identity.
+Two Products with the same `createdAt` and `updatedAt` are still two different Products. Timestamps, version, or creator are not identity keys.
 
-Không triển khai equality dựa trên mọi field audit và business mutable. Các thuộc tính này có thể thay đổi và làm hash của entity biến động, dẫn đến lỗi collection hoặc gây lazy loading khi so sánh.
+Do not implement equality based on all audit and mutable business fields. These attributes can change and make the entity's hash fluctuate, leading to collection bugs or triggering lazy loading during comparison.
 
-## 14. Quan hệ inherited không có nghĩa polymorphic target
+## 14. Inherited relationships do not mean a polymorphic target
 
-Một câu hỏi thực tế: “Nếu Product và Customer đều kế thừa AuditedRecord, có thể tạo entity `ActivityLog` với `@ManyToOne AuditedRecord target` không?”
+A practical question: "If Product and Customer both extend AuditedRecord, can we create an `ActivityLog` entity with `@ManyToOne AuditedRecord target`?"
 
-Ví dụ không phù hợp với mapping chuẩn:
+An example incompatible with standard mapping:
 
 ```java
 @Entity
@@ -1188,42 +1188,42 @@ public class ActivityLog {
     private Long id;
 
     @ManyToOne
-    private AuditedRecord target; // AuditedRecord không phải entity.
+    private AuditedRecord target; // AuditedRecord is not an entity.
 }
 ```
 
-Lý do: JPA association như `@ManyToOne` phải trỏ tới **entity type** hợp lệ. `AuditedRecord` chỉ là mapped superclass, không có entity identity/table root để provider dùng như một target đa hình chung.
+Reason: a JPA association like `@ManyToOne` must point to a valid **entity type**. `AuditedRecord` is only a mapped superclass, with no entity identity/root table for the provider to use as a generic polymorphic target.
 
-Các phương án thiết kế:
+Design options:
 
-1. **Nếu Product và Customer thực sự là subtype của cùng một entity concept**, chuyển mô hình sang một entity root với `@Inheritance` thích hợp.
-2. **Nếu chúng là entity độc lập**, ActivityLog có thể lưu `targetType` + `targetId` như hai thuộc tính scalar, nhưng đây là polymorphic reference do ứng dụng tự diễn giải, không có một FK SQL bình thường bảo vệ tới nhiều bảng khác nhau. Phải thiết kế integrity và lookup rõ ràng.
-3. Dùng **hai association riêng** nếu chỉ có vài loại target và ràng buộc database cần mạnh.
-4. Dùng event table/snapshot hoặc một aggregate root khác nếu audit không cần truy cập entity target qua ORM association trực tiếp.
+1. **If Product and Customer are genuinely subtypes of the same entity concept**, switch the model to an entity root with appropriate `@Inheritance`.
+2. **If they are independent entities**, ActivityLog can store `targetType` + `targetId` as two scalar attributes, though this is an application-interpreted polymorphic reference without a normal SQL FK protecting against multiple different tables. Integrity and lookup must be explicitly designed.
+3. Use **two separate associations** if there are only a few target types and strong database constraints are needed.
+4. Use an event table/snapshot or another aggregate root if auditing does not need direct ORM association access to the target entity.
 
-Không nên mong `targetEntity=AuditedRecord.class` biến một mapped superclass thành entity. Thuộc tính `targetEntity` không thay đổi bản chất metadata của class đích.
+Do not expect `targetEntity=AuditedRecord.class` to turn a mapped superclass into an entity. The `targetEntity` attribute does not change the metadata nature of the target class.
 
-## 15. Thiết kế schema và migration khi thêm một field ở superclass
+## 15. Schema design and migrations when adding a field to the superclass
 
-Một thay đổi nhỏ ở lớp mapped superclass có thể tác động **nhiều bảng vật lý**.
+A small change in a mapped superclass can impact **multiple physical tables**.
 
-Giả sử lúc đầu `AuditedRecord` chỉ có:
+Suppose `AuditedRecord` initially has only:
 
 ```java
 @Column(name = "created_at")
 private Instant createdAt;
 ```
 
-Sau đó thêm:
+Later you add:
 
 ```java
 @Column(name = "updated_by", length = 120)
 private String updatedBy;
 ```
 
-Vì `Product` và `Customer` đều kế thừa, mapping mới đòi hỏi cột `updated_by` ở **cả hai bảng**, trừ khi có override/thiết kế khác.
+Since `Product` and `Customer` both inherit from it, the new mapping requires an `updated_by` column in **both tables**, unless overridden or designed otherwise.
 
-Migration có thể gồm:
+The migration might include:
 
 ```sql
 ALTER TABLE products
@@ -1233,32 +1233,32 @@ ALTER TABLE customers
 ADD COLUMN updated_by VARCHAR(120);
 ```
 
-Nếu quên một bảng, thao tác đọc/ghi entity con tương ứng có thể thất bại với lỗi thiếu cột.
+If one table is forgotten, reads/writes on the corresponding child entity may fail with a missing column error.
 
-### 15.1. Các trường hợp dễ gây lệch schema
+### 15.1. Cases prone to schema drift
 
-- Đổi `@Column(name="created_at")` thành `created_on` ở superclass nhưng chỉ migrate một bảng.
-- Chuyển `nullable=true` sang `false` mà chưa backfill dữ liệu cũ ở tất cả bảng.
-- Thêm `@Version` ở superclass nhưng quên tạo/version backfill cho một entity con.
-- Đổi chiến lược ID từ `IDENTITY` sang `SEQUENCE` mà không đồng bộ database generator của các bảng.
-- Thay enum hoặc kiểu cột chung, trong khi vài entity legacy đang dùng representation khác.
-- Đổi tên field Java khiến tên mặc định của cột thay đổi ở nhiều bảng vì thiếu `@Column` tường minh.
+- Changing `@Column(name="created_at")` to `created_on` in the superclass but only migrating one table.
+- Changing `nullable=true` to `false` without backfilling old data in all tables.
+- Adding `@Version` in the superclass while forgetting to create/backfill version for one child entity.
+- Changing the ID strategy from `IDENTITY` to `SEQUENCE` without synchronizing the database generators of the tables.
+- Changing an enum or shared column type while some legacy entities use a different representation.
+- Renaming a Java field, causing default column names to change across multiple tables due to missing explicit `@Column`.
 
-**Metadata chia sẻ làm giảm việc lặp code, nhưng có thể tăng số bảng cần migration mỗi khi quy ước thay đổi.** Đây là đánh đổi quan trọng của `@MappedSuperclass`.
+**Shared metadata reduces code duplication, but can increase the number of tables needing migration whenever conventions change.** This is an important trade-off of `@MappedSuperclass`.
 
-### 15.2. Có phải dùng hbm2ddl tự động để tạo tất cả cột?
+### 15.2. Should hbm2ddl auto-generation be used for all columns?
 
-JPA provider như Hibernate có thể hỗ trợ tạo/kiểm tra schema trong môi trường phát triển, nhưng không nên dựa vào chế độ tự động chỉnh DDL để migrate production mà không kiểm soát. Dùng migration như Flyway hoặc Liquibase theo quy trình triển khai phù hợp và kiểm tra schema của **mọi entity con**.
+JPA providers like Hibernate can assist with schema generation/validation in development environments, but you should not rely on automatic DDL modification to migrate production without control. Use migrations like Flyway or Liquibase following a proper deployment workflow and verify the schema of **every child entity**.
 
-Khi nâng cấp provider, kiểm tra quy tắc naming, type binding, sequence allocation và generated DDL vì các mapping được thừa kế vẫn phụ thuộc dialect.
+When upgrading the provider, check naming rules, type bindings, sequence allocation, and generated DDL because inherited mappings still depend on the dialect.
 
-## 16. Hiệu năng và thiết kế truy vấn
+## 16. Performance and query design
 
-### 16.1. `@MappedSuperclass` tự nó không sinh JOIN
+### 16.1. `@MappedSuperclass` itself does not generate JOINs
 
-Vì không có bảng base riêng, khi đọc Product, ORM thường truy cập bảng `products` và các association cần thiết. `@MappedSuperclass` **không bắt buộc một JOIN tới bảng superclass**.
+Because there is no separate base table, when reading Product, the ORM usually accesses the `products` table and needed associations. `@MappedSuperclass` **does not require a JOIN to a superclass table**.
 
-Ví dụ `Product extends AuditedRecord`:
+For `Product extends AuditedRecord`:
 
 ```jpql
 select p
@@ -1266,63 +1266,63 @@ from Product p
 where p.createdAt >= :from
 ```
 
-`p.createdAt` là một inherited property hợp lệ trên entity `Product`. Provider ánh xạ tới cột `products.created_at` hoặc tên đã được override.
+`p.createdAt` is a valid inherited property on the `Product` entity. The provider maps it to the `products.created_at` column or its overridden name.
 
-Nhưng không thể dùng:
+However, you cannot use:
 
 ```jpql
--- Không hợp lệ nếu AuditedRecord chỉ là @MappedSuperclass:
+-- Invalid if AuditedRecord is only @MappedSuperclass:
 select a from AuditedRecord a
 ```
 
-Muốn lấy Product và Customer cùng thời gian tạo, có thể chạy hai truy vấn tương ứng hoặc tổ chức một read model chuyên dụng. Nếu yêu cầu query đa hình thường xuyên, đó là dấu hiệu cần xem lại mô hình entity inheritance.
+To fetch both Product and Customer with the same creation time, you can run two corresponding queries or organize a dedicated read model. If polymorphic queries are frequently required, that is a sign to revisit the entity inheritance model.
 
-### 16.2. Kế thừa quan hệ có thể mang theo chi phí fetch
+### 16.2. Inherited relationships can carry fetch costs
 
-Nếu mapped superclass khai báo:
+If a mapped superclass declares:
 
 ```java
 @ManyToOne(fetch = FetchType.EAGER)
 private UserAccount owner;
 ```
 
-thì **mọi entity con kế thừa association này** có thể chịu chi phí fetch mà không hề sử dụng owner trong use case đang chạy. Thông thường nên chủ động chọn fetch plan theo nhu cầu; `LAZY` ở `@ManyToOne` có thể hữu ích nhưng cần hiểu proxy và session/transaction boundaries.
+then **every child entity inheriting this association** may incur the fetch cost without using `owner` in the active use case. Usually you should proactively select fetch plans based on need; `LAZY` on `@ManyToOne` can be useful, though you must understand proxies and session/transaction boundaries.
 
-Không đặt một `@OneToMany` collection lớn vào superclass chỉ vì vài entity có quan hệ cùng tên nếu nghiệp vụ và database của chúng không thực sự giống nhau. Mapped superclass tái sử dụng metadata, và vì vậy cũng có thể vô tình **nhân rộng chi phí fetch/dirty checking** sang nhiều entity.
+Do not put a large `@OneToMany` collection into a superclass just because a few entities have a similarly named relationship if their business logic and database structures are not truly identical. A mapped superclass reuses metadata, and can thus accidentally **multiply fetch/dirty-checking costs** across many entities.
 
-### 16.3. Gói thiết kế chung nên nhỏ và ổn định
+### 16.3. Shared design packages should be small and stable
 
-Một mapped superclass tốt thường chỉ chia sẻ những thành phần **thực sự nhất quán**:
+A good mapped superclass usually only shares components that are **truly consistent**:
 
-- ID strategy chung khi có bằng chứng nhiều entity dùng giống nhau.
-- Timestamps hoặc audit fields có cùng semantics.
-- Version field khi mọi entity con cùng dùng optimistic locking.
-- Association thật sự giống nhau về target, lifecycle và join semantics.
+- Shared ID strategy when there is evidence multiple entities use the same one.
+- Timestamps or audit fields with identical semantics.
+- Version field when all child entities use optimistic locking together.
+- Associations that are genuinely identical in target, lifecycle, and join semantics.
 
-Nếu số lượng `@AttributeOverride`, `@AssociationOverride` và ngoại lệ nghiệp vụ lớn dần, thành phần chung đang trở nên quá rộng. Có thể chia nhỏ bằng mapped superclass theo nhóm entity hoặc chuyển vài trường sang `@Embeddable` thay vì xây cây kế thừa sâu.
+If the number of `@AttributeOverride`, `@AssociationOverride`, and business exceptions grows, the shared component is becoming too broad. You can split into mapped superclasses by entity group or move some fields into `@Embeddable` instead of building deep inheritance trees.
 
-## 17. Lỗi thường gặp
+## 17. Common mistakes
 
-| Tình huống | Vì sao không đúng / dễ lỗi | Hướng xử lý |
+| Situation | Why it is wrong / error-prone | How to handle |
 |---|---|---|
-| Đặt `@Entity` cho base chỉ để chia sẻ cột | Vô tình tạo một entity hierarchy với semantics polymorphism/schema khác | Dùng `@MappedSuperclass` nếu base không phải entity |
-| Mong JPQL `from Base` hoạt động với mapped superclass | Base không phải entity name/type | Truy vấn các entity con, hoặc dùng entity root khi cần đa hình |
-| Dùng `@ManyToOne Base` làm association target | Mapped superclass không có entity identity | Trỏ tới entity type thực hoặc thiết kế lại hierarchy |
-| Quên `@MappedSuperclass` trên lớp chứa `@Column` muốn kế thừa | Superclass Java thường không cung cấp mapped inheritance metadata theo cách này | Annotate `@MappedSuperclass` hoặc dùng embeddable/field riêng |
-| Khai báo `@Id` ở base rồi thêm `@Id` khác ở con | Có thể tạo cấu hình khóa ghép/sai metadata không chủ đích | Chỉ đặt ID ở nơi phản ánh chính sách thật |
-| Các entity con cần generator khác nhau | `@GeneratedValue` chung gây xung đột schema/strategy | Để ID ở từng entity hoặc tách base |
-| Dùng `@AttributeOverride` để đổi quan hệ | AttributeOverride dành cho column của basic/embedded attribute | Dùng `@AssociationOverride` khi đổi join metadata |
-| Trong override dùng tên cột SQL thay tên Java | JPA đối chiếu theo tên property inherited | Dùng `createdAt`, không dùng `created_at` |
-| Đổi cột ở base nhưng chỉ migrate một bảng | Mapping inherited áp dụng cho nhiều bảng | Migrate mọi bảng con cần cột mới |
-| Kết hợp field/getter mapping thiếu nhất quán | Annotation có thể bị bỏ qua hoặc gây lỗi metadata | Thống nhất access type, dùng `@Access` khi cần |
-| Dùng `equals` base chỉ theo non-null ID mà bỏ qua concrete type | Product #1 và Customer #1 có thể bị coi là cùng object | Xác định identity theo loại entity và ID phù hợp |
-| Dùng `hashCode` thay đổi theo generated ID | HashSet/HashMap có thể không tìm lại phần tử | Chọn chính sách hash ổn định hoặc key bất biến |
-| Cho rằng `@PreUpdate` luôn chạy khi đổi Java field | Không phải setter nào cũng dẫn tới SQL UPDATE | Hiểu dirty checking, flush và lifecycle |
-| Mong bulk JPQL update chạy mọi callback | Bulk query bỏ qua lifecycle callback từng entity | Xử lý audit/trạng thái ở service hoặc DB theo thiết kế |
-| Dùng `@MappedSuperclass` khi cần bảng cha chung | Mapped superclass không tạo bảng cha | Chọn `@Entity` inheritance như `JOINED` hoặc `SINGLE_TABLE` |
-| Dùng một base khổng lồ cho mọi entity | Mọi entity phải mang field/mapping không phù hợp | Phân chia mapping theo semantics, cân nhắc embeddable |
+| Putting `@Entity` on base just to share columns | Accidentally creates an entity hierarchy with different polymorphism/schema semantics | Use `@MappedSuperclass` if the base is not an entity |
+| Expecting JPQL `from Base` to work with mapped superclass | Base is not an entity name/type | Query child entities, or use an entity root when polymorphism is needed |
+| Using `@ManyToOne Base` as association target | Mapped superclass has no entity identity | Point to a real entity type or redesign the hierarchy |
+| Forgetting `@MappedSuperclass` on a class holding `@Column` to be inherited | Plain Java superclasses do not provide mapped inheritance metadata this way | Annotate `@MappedSuperclass` or use embeddable/separate fields |
+| Declaring `@Id` in base and adding another `@Id` in child | Can create unintended composite key config/invalid metadata | Only place ID where it reflects the true policy |
+| Child entities need different generators | Shared `@GeneratedValue` causes schema/strategy conflicts | Keep ID on individual entities or split bases |
+| Using `@AttributeOverride` to change a relationship | AttributeOverride is for basic/embedded attribute columns | Use `@AssociationOverride` when changing join metadata |
+| Using SQL column name instead of Java name in override | JPA matches by inherited property name | Use `createdAt`, not `created_at` |
+| Changing a column in base but migrating only one table | Inherited mapping applies to multiple tables | Migrate all child tables needing the new column |
+| Mixing field/getter mappings inconsistently | Annotations may be ignored or cause metadata errors | Standardize access type, use `@Access` when needed |
+| Base `equals` using only non-null ID while ignoring concrete type | Product #1 and Customer #1 may be treated as the same object | Define identity by entity type and appropriate ID |
+| Using `hashCode` that changes with generated ID | HashSet/HashMap may fail to locate elements | Choose a stable hash policy or immutable key |
+| Assuming `@PreUpdate` always runs when changing a Java field | Not every setter triggers a SQL UPDATE | Understand dirty checking, flush, and lifecycle |
+| Expecting bulk JPQL update to run all callbacks | Bulk queries bypass per-entity lifecycle callbacks | Handle audit/state in service or DB by design |
+| Using `@MappedSuperclass` when a shared parent table is needed | Mapped superclass does not create a parent table | Choose `@Entity` inheritance such as `JOINED` or `SINGLE_TABLE` |
+| Using one giant base for all entities | Every entity must carry unsuitable fields/mappings | Split mappings by semantics, consider embeddables |
 
-### 17.1. Ví dụ lỗi: mong provider tạo bảng base
+### 17.1. Error example: expecting the provider to create a base table
 
 ```java
 @MappedSuperclass
@@ -1334,9 +1334,9 @@ public abstract class BaseRecord {
 }
 ```
 
-`@MappedSuperclass` không phải entity và không tạo bảng chỉ vì có annotation `@Table`. Không nên đặt `@Table` như một lời yêu cầu tạo parent table; nếu muốn một thực thể cha có bảng thì phải chọn entity inheritance đúng.
+`@MappedSuperclass` is not an entity and does not create a table just because `@Table` is present. Do not put `@Table` as a request to create a parent table; if you want a parent entity with a table, you must choose proper entity inheritance.
 
-### 17.2. Ví dụ lỗi: override sai tên thuộc tính
+### 17.2. Error example: overriding with the wrong attribute name
 
 ```java
 @MappedSuperclass
@@ -1348,58 +1348,58 @@ public abstract class Audited {
 
 @Entity
 @AttributeOverride(
-    name = "created_at", // Sai: đây là tên cột SQL.
+    name = "created_at", // Wrong: this is the SQL column name.
     column = @Column(name = "inserted_at")
 )
 public class Product extends Audited {
 }
 ```
 
-Cách đúng:
+Correct way:
 
 ```java
 @AttributeOverride(
-    name = "createdAt",  // Đúng: tên thuộc tính Java.
+    name = "createdAt",  // Correct: the Java attribute name.
     column = @Column(name = "inserted_at")
 )
 ```
 
-Tên trường trong `@AttributeOverride` phải khớp mapping attribute của JPA, không chỉ khớp DDL.
+The field name in `@AttributeOverride` must match the JPA mapping attribute, not just the DDL.
 
-## 18. Lựa chọn giải pháp theo tình huống
+## 18. Choosing a solution by scenario
 
-| Yêu cầu | Thiết kế khởi đầu | Lý do |
+| Requirement | Starting design | Reason |
 |---|---|---|
-| Nhiều entity khác nhau đều có createdAt/updatedAt | Mapped superclass audit nhỏ gọn | Tránh lặp metadata và callback |
-| Mọi entity con dùng cùng `Long id`, cùng generator | Mapped superclass khai báo `@Id` | Chia sẻ ID mapping nhất quán |
-| Entity con có ID types/generator khác nhau | Mapped superclass audit **không có `@Id`** | Giữ linh hoạt ở từng entity |
-| Cùng value object nhiều field như `Money` hoặc `Address` | `@Embeddable` | Quan hệ has-a, không tiêu tốn extends |
-| Nhiều subtype thuộc cùng một loại thực thể và cần query chung | `@Entity` root + `@Inheritance` | Cần polymorphic entity identity |
-| Chỉ cần chia sẻ method validation, không cần persistence mapping | Superclass Java hoặc service/helper | Không cần JPA annotation |
-| Entity con cần tên cột khác nhau cho inherited field | `@AttributeOverride` | Giữ Java property chung, đổi mapping cột |
-| Entity con cần tên FK khác nhau cho inherited association | `@AssociationOverride` | Điều chỉnh join metadata cụ thể |
-| Các bảng có cấu trúc quá khác nhau | Không ép cùng base mapping | Giảm override, giảm coupling schema |
-| Nhiều hệ thống cùng cập nhật audit timestamp ngoài JPA | Cân nhắc DB trigger hoặc audit infrastructure | Callback JPA không quan sát mọi đường ghi |
+| Multiple distinct entities all have createdAt/updatedAt | Compact audit mapped superclass | Avoids repeating metadata and callbacks |
+| All child entities use the same `Long id`, same generator | Mapped superclass declaring `@Id` | Consistent shared ID mapping |
+| Child entities have different ID types/generators | Audit mapped superclass **without `@Id`** | Keeps flexibility in each entity |
+| Shared multi-field value object like `Money` or `Address` | `@Embeddable` | Has-a relationship, does not consume `extends` |
+| Multiple subtypes belong to one entity type and need shared queries | `@Entity` root + `@Inheritance` | Needs polymorphic entity identity |
+| Only need to share validation methods, no persistence mapping | Plain Java superclass or service/helper | No JPA annotations needed |
+| Child entity needs a different column name for inherited field | `@AttributeOverride` | Keeps shared Java property, changes column mapping |
+| Child entity needs a different FK name for inherited association | `@AssociationOverride` | Adjusts specific join metadata |
+| Tables have overly different structures | Do not force the same base mapping | Reduces overrides, reduces schema coupling |
+| Multiple systems update audit timestamps outside JPA | Consider DB triggers or audit infrastructure | JPA callbacks do not observe all write paths |
 
-Một nguyên tắc thiết kế hữu ích: **“Dùng mapped superclass để chia sẻ những thứ nhiều entity *có* giống nhau ở tầng lưu trữ, không phải để tuyên bố chúng *là cùng một loại entity*.”**
+A useful design principle: **"Use a mapped superclass to share what multiple entities *have* in common at the storage layer, not to declare that they *are the same entity type*."**
 
-## 19. Thực hành
+## 19. Practice
 
-### Bài 1 — Tái sử dụng audit và version
+### Exercise 1 — Reusing audit and version
 
-Tạo `AuditedRecord` chứa `id`, `version`, `createdAt` và `updatedAt` như phần 3. Tạo `Product` và `Customer` kế thừa, mỗi entity có các field nghiệp vụ khác nhau.
+Create `AuditedRecord` containing `id`, `version`, `createdAt`, and `updatedAt` as in Section 3. Create `Product` and `Customer` extending it, each with different business fields.
 
-Viết schema cho hai bảng và tạo vài bản ghi. Xác định:
+Write the schema for both tables and create a few records. Determine:
 
-1. Có bảng `audited_records` không?
-2. Các cột inherited nằm ở bảng nào?
-3. Hai entity con có thể cùng mang `id = 1` không?
-4. JPQL `select p from Product p where p.createdAt > :time` có hợp lệ không?
-5. Vì sao `select a from AuditedRecord a` lại khác?
+1. Is there an `audited_records` table?
+2. Which tables contain the inherited columns?
+3. Can both child entities have `id = 1`?
+4. Is JPQL `select p from Product p where p.createdAt > :time` valid?
+5. Why is `select a from AuditedRecord a` different?
 
-### Bài 2 — Override tên cột inherited
+### Exercise 2 — Overriding an inherited column name
 
-Giả sử bảng legacy `customers` dùng `registered_at`. Thêm:
+Suppose the legacy `customers` table uses `registered_at`. Add:
 
 ```java
 @AttributeOverride(
@@ -1412,46 +1412,46 @@ Giả sử bảng legacy `customers` dùng `registered_at`. Thêm:
 )
 ```
 
-vào `Customer`. Đối chiếu SQL schema trước và sau, giải thích vì sao Product không bị đổi cột và method `getCreatedAt()` vẫn dùng được.
+to `Customer`. Compare the SQL schema before and after, explain why Product's column does not change and `getCreatedAt()` still works.
 
-### Bài 3 — Override association
+### Exercise 3 — Overriding an association
 
-Viết `CreatedByUser` mapped superclass có `@ManyToOne UserAccount createdBy` và join column mặc định `created_by_user_id`. Tạo `Article` và `ApprovalRequest`, trong đó ApprovalRequest dùng `@AssociationOverride` chuyển FK sang `initiator_id`.
+Write a `CreatedByUser` mapped superclass with `@ManyToOne UserAccount createdBy` and default join column `created_by_user_id`. Create `Article` and `ApprovalRequest`, where ApprovalRequest uses `@AssociationOverride` to switch the FK to `initiator_id`.
 
-Kiểm tra hai bảng khác nhau về tên FK như thế nào. Tự trả lời: `CreatedByUser` có phải entity target của relation không?
+Examine how the two tables differ in FK names. Answer for yourself: is `CreatedByUser` the target entity of the relation?
 
-### Bài 4 — Hai kiểu ID khác nhau
+### Exercise 4 — Two different ID types
 
-Tạo `Shipment` dùng `UUID` và `LegacyPartner` dùng `String partnerCode`. Cả hai cần audit timestamps.
+Create `Shipment` using `UUID` and `LegacyPartner` using `String partnerCode`. Both need audit timestamps.
 
-Thử thiết kế một superclass chung có `Long id` rồi nhận xét vì sao không phù hợp. Sau đó tạo `AuditFields` **không khai báo ID**, để từng entity tự ánh xạ khóa theo nhu cầu.
+Try designing a common superclass with `Long id` and explain why it does not fit. Then create `AuditFields` **without declaring an ID**, letting each entity map its key according to its needs.
 
-### Bài 5 — Optimistic locking
+### Exercise 5 — Optimistic locking
 
-Tạo một Product version 1. Mở hai `EntityManager`/transaction riêng, cùng tải Product đó. Transaction đầu đổi giá và commit, transaction sau đổi tên rồi commit.
+Create a Product at version 1. Open two separate `EntityManager`s/transactions, both loading that Product. The first transaction changes the price and commits, the second changes the name and commits.
 
-Quan sát optimistic locking exception và giải thích cột `row_version` nằm ở bảng `products` hay một bảng superclass tưởng tượng.
+Observe the optimistic locking exception and explain whether the `row_version` column resides in the `products` table or an imaginary superclass table.
 
-### Bài 6 — Mapped superclass hay entity hierarchy?
+### Exercise 6 — Mapped superclass or entity hierarchy?
 
-Xét ba lớp `CreditCardPayment`, `BankTransferPayment` và `CashPayment`. Nghiệp vụ cần query mọi Payment cùng một API, lưu reference tới Payment từ Refund và làm báo cáo tổng hợp.
+Consider three classes `CreditCardPayment`, `BankTransferPayment`, and `CashPayment`. The business needs to query all Payments via one API, store references to Payment from Refund, and build aggregate reports.
 
-Giải thích vì sao `@Entity Payment` với `@Inheritance` có thể thích hợp hơn `@MappedSuperclass Payment`. Sau đó so sánh với hai lớp `Customer` và `Product` chỉ cùng timestamp audit nhưng không chung entity identity.
+Explain why `@Entity Payment` with `@Inheritance` may be more appropriate than `@MappedSuperclass Payment`. Then compare with `Customer` and `Product`, which only share audit timestamps without sharing entity identity.
 
-### Bài 7 — Migration khi thêm field ở base
+### Exercise 7 — Migration when adding a field to the base
 
-Thêm `updatedBy` vào `AuditedRecord`. Giả sử hệ thống có bốn entity kế thừa với bốn bảng riêng. Liệt kê các migration cần thực hiện và rủi ro nếu chỉ thêm cột vào một bảng.
+Add `updatedBy` to `AuditedRecord`. Suppose the system has four inheriting entities with four separate tables. List the migrations needed and the risks if the column is added to only one table.
 
-### Bài 8 — Chẩn đoán access type và transient field
+### Exercise 8 — Diagnosing access type and transient fields
 
-Một base có `@Id` trên field, entity con đặt `@Column` trên getter. Hãy chọn một access strategy nhất quán rồi chỉnh annotation cho phù hợp.
+A base has `@Id` on the field, while a child entity puts `@Column` on the getter. Choose a consistent access strategy and adjust the annotations accordingly.
 
-Thêm một cache field `String displayCache` vào superclass. Hãy bảo đảm nó không bị lưu database bằng `@Transient` hoặc Java `transient`, và giải thích vì sao.
+Add a cache field `String displayCache` to the superclass. Ensure it is not persisted to the database using `@Transient` or Java `transient`, and explain why.
 
-## 20. Ghi nhớ cốt lõi
+## 20. Key takeaways
 
-**`@MappedSuperclass` dùng để tái sử dụng ánh xạ và hành vi persistence qua kế thừa Java, nhưng bản thân lớp cha không phải JPA entity.** Các field inherited như `@Column`, `@Id`, `@Version` và association được ánh xạ vào **bảng của từng entity con**, chứ không nằm trong một bảng superclass riêng.
+**`@MappedSuperclass` is used to reuse persistence mappings and behavior via Java inheritance, yet the superclass itself is not a JPA entity.** Inherited fields such as `@Column`, `@Id`, `@Version`, and associations are mapped into **each child entity's table**, not into a separate superclass table.
 
-Khi có khác biệt schema, dùng **`@AttributeOverride`** để điều chỉnh basic/embedded column mapping và **`@AssociationOverride`** để điều chỉnh join metadata của association inherited. Chọn nhất quán field/property access, chiến lược sinh ID và chính sách migration, vì một thay đổi ở superclass có thể tác động nhiều bảng.
+When schema differences exist, use **`@AttributeOverride`** to adjust basic/embedded column mappings and **`@AssociationOverride`** to adjust join metadata of inherited associations. Keep field/property access, ID generation strategy, and migration policies consistent, since a change in the superclass can impact multiple tables.
 
-Cuối cùng, không dùng `@MappedSuperclass` thay cho **`@Entity` inheritance** khi cần truy vấn hoặc liên kết đa hình tới entity cha. Cũng không cố dùng lớp cha chứa ID chung khi các entity con có cách định danh khác nhau. Thiết kế tốt chia sẻ đúng những thuộc tính thật sự ổn định, để từng entity giữ **identity và vòng đời nghiệp vụ riêng**.
+Finally, do not use `@MappedSuperclass` instead of **`@Entity` inheritance** when polymorphic queries or associations to the parent entity are needed. Nor should you force a superclass containing a shared ID when child entities have different identification schemes. Good design shares only genuinely stable attributes, letting each entity retain **its own identity and business lifecycle**.

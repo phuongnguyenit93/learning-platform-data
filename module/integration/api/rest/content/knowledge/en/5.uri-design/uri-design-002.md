@@ -1,20 +1,20 @@
-# Tham số đường dẫn để định danh, tham số truy vấn để chọn dữ liệu
+# Path Parameters for Identification, Query Parameters for Data Selection
 
-Khi thiết kế REST API, cùng một yêu cầu nghiệp vụ thường có thể được biểu diễn bằng nhiều URI. Ví dụ, để lấy các đơn hàng đang xử lý của một khách hàng, bạn có thể nghĩ đến `/customers/42/orders/processing`, `/orders/customer/42/status/processing` hoặc `/customers/42/orders?status=processing`. Chọn cách nào ảnh hưởng trực tiếp đến khả năng đọc hiểu, mở rộng, kiểm thử và kiểm soát truy cập của API.
+When designing a REST API, the same business requirement can often be expressed with multiple URIs. For example, to retrieve a customer's in-progress orders, you might consider `/customers/42/orders/processing`, `/orders/customer/42/status/processing`, or `/customers/42/orders?status=processing`. Which option you choose directly affects readability, extensibility, testability, and access control.
 
-Trong chương **Thiết kế URI** của module `INTEGRATION_API_REST`, bài này tập trung vào một quy tắc thực hành: **dùng tham số đường dẫn để định danh tài nguyên hoặc phạm vi tài nguyên; dùng tham số truy vấn để diễn tả cách chọn dữ liệu trong phạm vi đó**. Ví dụ Java/Spring bên dưới minh họa cách biến quy tắc thiết kế thành hợp đồng HTTP rõ ràng.
+In the **URI Design** chapter of the `INTEGRATION_API_REST` module, this lesson focuses on one practical rule: **use path parameters to identify a resource or resource scope; use query parameters to describe how to select data within that scope**. The Java/Spring examples below illustrate how to turn this design rule into a clear HTTP contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của path parameter và query parameter trong một yêu cầu HTTP.
-- Chọn vị trí tham số theo mô hình tài nguyên, quan hệ sở hữu và nhu cầu truy vấn.
-- Thiết kế bộ lọc, sắp xếp, phân trang mà không tạo ra nhiều tuyến đường khó duy trì.
-- Xử lý giá trị thiếu, rỗng, lặp, không hợp lệ và các ký tự cần mã hóa.
-- Triển khai, mô tả và kiểm thử hợp đồng tham số nhất quán bằng Java/Spring hoặc công nghệ tương đương.
+- Distinguish the role of a path parameter from a query parameter in an HTTP request.
+- Choose parameter placement based on the resource model, ownership relationships, and querying needs.
+- Design filtering, sorting, and pagination without creating hard-to-maintain routes.
+- Handle missing, empty, repeated, invalid values, and characters that require encoding.
+- Implement, document, and test a consistent parameter contract in Java/Spring or an equivalent stack.
 
-## 1. Nhìn một URI theo từng phần
+## 1. Examining a URI by Its Parts
 
-Xét yêu cầu:
+Consider the request:
 
 ```http
 GET /customers/42/orders?status=PROCESSING&sort=createdAt,desc&limit=20 HTTP/1.1
@@ -22,7 +22,7 @@ Host: api.example.com
 Accept: application/json
 ```
 
-Có thể phân tích như sau:
+It can be broken down as follows:
 
 ```text
 /customers/42/orders ? status=PROCESSING & sort=createdAt,desc & limit=20
@@ -31,29 +31,29 @@ Có thể phân tích như sau:
      customerId = 42
 ```
 
-Trong một mô tả tuyến đường, API thường viết:
+In a route description, an API typically writes:
 
 ```text
 /customers/{customerId}/orders
 ```
 
-`{customerId}` là biến do framework hoặc tài liệu API quy ước; dấu ngoặc nhọn không được gửi nguyên dạng trong yêu cầu thực tế. Đường dẫn chứa `42` xác định tập đơn hàng thuộc khách hàng đó. Các tham số truy vấn tiếp tục chọn những đơn hàng phù hợp, sắp xếp chúng và giới hạn số kết quả.
+`{customerId}` is a variable defined by framework or API documentation conventions; the curly braces are not sent literally in actual requests. The path containing `42` identifies the set of orders belonging to that customer. The query parameters then select matching orders, sort them, and limit the number of results.
 
-| Thành phần | Câu hỏi thường trả lời | Ví dụ |
+| Component | Question it usually answers | Example |
 | --- | --- | --- |
-| Tham số đường dẫn | Đang truy cập tài nguyên nào, trong phạm vi nào? | `/orders/ord_1001`, `/customers/cus_42/orders` |
-| Bộ lọc truy vấn | Những phần tử nào của tập tài nguyên được chọn? | `?status=PROCESSING&minTotal=100000` |
-| Sắp xếp truy vấn | Các phần tử được trả về theo thứ tự nào? | `?sort=createdAt,desc` |
-| Phân trang truy vấn | Lấy đoạn nào, tối đa bao nhiêu phần tử? | `?limit=20&cursor=...` |
-| Chọn trường truy vấn | Cần những trường nào trong biểu diễn? | `?fields=id,status,total` |
+| Path parameter | Which resource is being accessed, and in what scope? | `/orders/ord_1001`, `/customers/cus_42/orders` |
+| Query filter | Which elements of the resource set are selected? | `?status=PROCESSING&minTotal=100000` |
+| Query sort | In what order are elements returned? | `?sort=createdAt,desc` |
+| Query pagination | Which slice is retrieved, and up to how many items? | `?limit=20&cursor=...` |
+| Query field selection | Which fields are needed in the representation? | `?fields=id,status,total` |
 
-Đây là quy tắc thiết kế ứng dụng, không phải một định luật nói rằng query không tham gia định danh. Về cấu trúc URI, cả path và query đều có thể góp phần xác định tài nguyên đích. `/orders?status=PROCESSING` và `/orders?status=SHIPPED` là hai URI khác nhau. Quy tắc trong bài giúp bạn phân chia trách nhiệm dễ hiểu khi xây dựng API theo resource.
+This is an application design rule, not a law stating that queries do not participate in identification. Structurally in a URI, both the path and the query can help identify the target resource. `/orders?status=PROCESSING` and `/orders?status=SHIPPED` are two distinct URIs. The rule in this lesson helps you divide responsibilities clearly when building resource-oriented APIs.
 
-## 2. Dùng path parameter cho định danh ổn định
+## 2. Use Path Parameters for Stable Identification
 
-### 2.1. Định danh một tài nguyên cụ thể
+### 2.1. Identifying a Specific Resource
 
-Một đơn hàng có ID `ord_1001` có thể được truy cập bằng:
+An order with ID `ord_1001` can be accessed via:
 
 ```http
 GET /orders/ord_1001
@@ -61,64 +61,64 @@ PATCH /orders/ord_1001
 DELETE /orders/ord_1001
 ```
 
-Đường dẫn giữ nguyên tài nguyên đích; phương thức HTTP diễn tả thao tác. Không cần tạo thêm những đường dẫn như `/orders/get/ord_1001` hoặc `/orders/delete/ord_1001` cho CRUD thông thường.
+The path keeps the target resource constant; the HTTP method expresses the operation. There is no need to create extra paths like `/orders/get/ord_1001` or `/orders/delete/ord_1001` for standard CRUD.
 
-Các định danh phù hợp thường có những tính chất sau:
+Good identifiers typically have these properties:
 
-- Có ý nghĩa duy nhất trong phạm vi đã công bố.
-- Đủ ổn định để liên kết vẫn hữu ích khi tên hiển thị thay đổi.
-- Có một quy tắc cú pháp được mô tả rõ: số nguyên dương, UUID, mã có tiền tố hoặc chuỗi opaque.
-- Không buộc client phải phân tích cấu trúc nội bộ nếu ID được công bố là opaque.
+- Unique within the published scope.
+- Stable enough that links remain useful when display names change.
+- Governed by a clearly documented syntax rule: positive integer, UUID, prefixed code, or opaque string.
+- Not forcing clients to parse internal structure if the ID is published as opaque.
 
-Ví dụ, tên khách hàng có thể thay đổi nên `/customers/cus_42` thường ổn định hơn `/customers/Nguyen-Van-An`. Slug vẫn là một lựa chọn hợp lệ nếu sản phẩm chấp nhận quy tắc đổi tên, chuyển hướng hoặc lưu slug cũ; điều quan trọng là hợp đồng vòng đời của định danh.
+For instance, a customer's name can change, so `/customers/cus_42` is usually more stable than `/customers/Nguyen-Van-An`. A slug remains a valid choice if the product accepts rename rules, redirects, or storing old slugs; what matters is the identifier lifecycle contract.
 
-ID xuất hiện trong path không đồng nghĩa ID là bí mật, và ID khó đoán không thay thế kiểm tra quyền truy cập.
+Having an ID appear in the path does not make the ID a secret, and hard-to-guess IDs do not replace access control checks.
 
-### 2.2. Định danh phạm vi hoặc tài nguyên có định danh cục bộ
+### 2.2. Identifying a Scope or a Locally Scoped Resource
 
-Đường dẫn có thể chứa nhiều định danh:
+A path can contain multiple identifiers:
 
 ```http
 GET /projects/prj_7/tasks/task_18
 GET /stores/store_3/products/sku_9
 ```
 
-Thiết kế này hữu ích nếu task được nhận diện trong phạm vi project, hoặc mã sản phẩm chỉ duy nhất trong một cửa hàng. Khi đó, cả cặp định danh mới đủ xác định tài nguyên.
+This design is useful if a task is identified within a project, or a product code is unique only within a single store. In that case, the pair of identifiers is required to identify the resource.
 
-Một collection con cũng là tài nguyên có thể được truy cập:
+A sub-collection is also an addressable resource:
 
 ```http
 GET /customers/cus_42/orders
 ```
 
-Ở đây, `cus_42` xác định phạm vi collection; yêu cầu vẫn có thể trả về không có đơn hàng nào.
+Here, `cus_42` defines the collection scope; the request can still legitimately return zero orders.
 
-Nếu `orderId` đã duy nhất toàn hệ thống, API có thể công bố đường dẫn chuẩn ngắn hơn:
+If `orderId` is already globally unique across the system, the API can publish shorter canonical paths:
 
 ```http
 GET /orders/ord_1001
 GET /customers/cus_42/orders
 ```
 
-Tuyến thứ nhất lấy một đơn hàng cụ thể; tuyến thứ hai duyệt đơn hàng theo khách hàng. Không cần lồng mọi quan hệ vào đường dẫn như `/companies/co_1/regions/r_2/customers/cus_42/orders/ord_1001` chỉ vì dữ liệu có các quan hệ đó.
+The first route fetches a specific order; the second browses orders by customer. There is no need to nest every relationship into the path like `/companies/co_1/regions/r_2/customers/cus_42/orders/ord_1001` solely because those relationships exist in the data.
 
-### 2.3. Path phải thể hiện quan hệ có thật
+### 2.3. Paths Must Represent Real Relationships
 
-Nếu API chấp nhận:
+If an API accepts:
 
 ```http
 GET /customers/cus_42/orders/ord_1001
 ```
 
-server phải kiểm tra `ord_1001` thực sự thuộc `cus_42`, bên cạnh quyền truy cập của người gọi. Nếu chỉ tìm đơn hàng theo `orderId` và bỏ qua `customerId`, URI đang hứa một phạm vi mà hệ thống không thực thi.
+the server must verify that `ord_1001` actually belongs to `cus_42`, in addition to verifying the caller's permissions. If it looks up the order solely by `orderId` and ignores `customerId`, the URI is promising a scope that the system does not enforce.
 
-Với tài nguyên không thuộc phạm vi đã nêu, API có thể trả `404 Not Found`. Trường hợp tài nguyên tồn tại nhưng người gọi thiếu quyền cần được xử lý theo chính sách `403` hoặc `404` nhất quán của hệ thống; không dùng hình dạng URI để suy ra đã được phân quyền.
+For a resource outside the stated scope, the API can return `404 Not Found`. Cases where the resource exists but the caller lacks permission should follow the system's consistent `403` or `404` policy; never infer authorization from the shape of the URI.
 
-## 3. Dùng query parameter để chọn dữ liệu
+## 3. Use Query Parameters to Select Data
 
-### 3.1. Bộ lọc trên một collection
+### 3.1. Filtering a Collection
 
-Bộ lọc thu hẹp tập dữ liệu được trả về:
+Filters narrow down the returned dataset:
 
 ```http
 GET /orders?status=PROCESSING
@@ -126,15 +126,15 @@ GET /orders?customerId=cus_42&status=PROCESSING
 GET /products?categoryId=cat_9&minPrice=100000&maxPrice=500000
 ```
 
-Đưa bộ lọc vào query giúp mở rộng nhu cầu tìm kiếm mà không phải thêm tuyến đường cho từng tổ hợp:
+Placing filters in the query allows search needs to expand without adding a new route for every combination:
 
 ```http
 GET /orders?status=PROCESSING&createdFrom=2026-01-01&createdBefore=2026-02-01
 ```
 
-Hợp đồng phải nói rõ hai mốc ngày có nghĩa gì. Ví dụ trên có thể quy ước `createdFrom` bao gồm thời điểm đầu ngày 01/01/2026, `createdBefore` loại trừ thời điểm đầu ngày 01/02/2026, cả hai theo UTC. Nếu dữ liệu là timestamp, một lựa chọn khác là nhận trực tiếp thời điểm ISO 8601 có offset. Không để client tự đoán múi giờ hoặc tính bao gồm của biên.
+The contract must state clearly what the two date bounds mean. The example above could define `createdFrom` as inclusive of the start of 2026-01-01 and `createdBefore` as exclusive of the start of 2026-02-01, both in UTC. If the data is a timestamp, another option is accepting ISO 8601 instants with an offset directly. Never leave clients to guess time zones or boundary inclusivity.
 
-Khi không có kết quả phù hợp, một truy vấn collection hợp lệ thông thường trả `200 OK` với danh sách rỗng, thay vì `404`:
+When no matching results exist, a valid collection query normally returns `200 OK` with an empty list rather than `404`:
 
 ```json
 {
@@ -144,88 +144,88 @@ Khi không có kết quả phù hợp, một truy vấn collection hợp lệ th
 }
 ```
 
-Riêng `/customers/cus_42/orders`, việc khách hàng không tồn tại và việc khách hàng tồn tại nhưng chưa có đơn hàng là hai tình huống khác nhau. API cần công bố cách phân biệt; một hợp đồng thường dùng là khách hàng không tồn tại trả `404`, còn collection rỗng trả `200`.
+Specifically for `/customers/cus_42/orders`, a non-existent customer and an existing customer with no orders yet are two different situations. The API must publish how it distinguishes them; a common contract returns `404` when the customer does not exist and `200` for an empty collection.
 
-### 3.2. Sắp xếp
+### 3.2. Sorting
 
-Ví dụ:
+Examples:
 
 ```http
 GET /orders?sort=createdAt,desc
 GET /products?sort=price,asc
 ```
 
-Hợp đồng cần định nghĩa:
+The contract needs to define:
 
-- Những trường nào được phép sắp xếp.
-- Giá trị hướng sắp xếp hợp lệ, chẳng hạn `asc` và `desc`.
-- Thứ tự mặc định khi không truyền `sort`.
-- Cách xử lý nhiều tiêu chí nếu API hỗ trợ.
-- Tiêu chí phụ để có thứ tự xác định khi nhiều bản ghi trùng giá trị.
+- Which fields are allowed for sorting.
+- Valid sort directions, such as `asc` and `desc`.
+- The default order when `sort` is omitted.
+- How multiple criteria are handled if the API supports them.
+- A tie-breaker criterion to ensure deterministic order when multiple records share the same value.
 
-Ví dụ, `createdAt DESC, id DESC` tạo thứ tự xác định nếu `id` là duy nhất. Một thứ tự xác định giúp phân trang có thể dự đoán được, nhưng riêng nó không ngăn mọi hiện tượng dịch chuyển trang khi dữ liệu thay đổi; mức nhất quán còn tùy cơ chế phân trang và snapshot.
+For example, `createdAt DESC, id DESC` produces a deterministic order if `id` is unique. Deterministic ordering makes pagination predictable, though by itself it does not prevent all page-shift effects when data mutates; consistency also depends on the pagination mechanism and snapshotting.
 
-Không đưa nguyên chuỗi `sort` của client vào câu SQL. Hãy ánh xạ tên công khai sang danh sách trường và hướng sắp xếp được phép.
+Never pass the client's raw `sort` string into an SQL statement. Map public names to an allowlist of fields and sort directions.
 
-### 3.3. Phân trang
+### 3.3. Pagination
 
-Hai hợp đồng thường gặp:
+Two common contracts:
 
 ```http
 GET /orders?page=0&size=20
 GET /orders?limit=20&cursor=eyJ...
 ```
 
-| Kiểu phân trang | Cần ghi rõ trong hợp đồng |
+| Pagination style | Must be specified in the contract |
 | --- | --- |
-| Page/size | Trang bắt đầu từ 0 hay 1, kích thước mặc định/tối đa, thứ tự sắp xếp và hành vi với trang vượt phạm vi |
-| Cursor | Cursor có tính opaque, giới hạn số phần tử, hướng duyệt, thời hạn hoặc điều kiện hết hiệu lực nếu có |
+| Page/size | Whether pages start at 0 or 1, default/maximum size, sort order, and behavior for out-of-range pages |
+| Cursor | That the cursor is opaque, element limit, traversal direction, expiration or invalidation conditions if any |
 
-Với cursor, client nên dùng lại token server trả về, không tự dựng token bằng cách đoán cấu trúc. Các tham số lọc và sắp xếp phải tương thích với cursor. Nếu token chỉ có nghĩa cho `status=PROCESSING`, hợp đồng cần nêu việc đổi sang `status=SHIPPED` yêu cầu bắt đầu một lượt duyệt mới.
+With cursors, clients should reuse the token returned by the server rather than trying to construct tokens by guessing their structure. Filter and sort parameters must remain compatible with the cursor. If a token is only valid for `status=PROCESSING`, the contract should state that switching to `status=SHIPPED` requires starting a new traversal.
 
-Không trộn page và cursor trong cùng một yêu cầu nếu API không định nghĩa rõ cách kết hợp. Với tham số mâu thuẫn, trả lỗi rõ ràng tốt hơn là âm thầm ưu tiên một kiểu.
+Do not mix page and cursor in the same request unless the API explicitly defines how they combine. For conflicting parameters, returning a clear error is better than silently prioritizing one style.
 
-### 3.4. Chọn trường và mở rộng dữ liệu liên quan
+### 3.4. Field Selection and Expanding Related Data
 
-Một số API hỗ trợ:
+Some APIs support:
 
 ```http
 GET /orders/ord_1001?fields=id,status,total
 GET /orders/ord_1001?include=items
 ```
 
-Hai yêu cầu vẫn hướng đến đơn hàng `ord_1001`, nhưng yêu cầu biểu diễn khác nhau. `fields` và `include` là quy ước của API, không phải khả năng tự động có sẵn trong mọi REST framework.
+Both requests still target order `ord_1001`, but ask for different representations. `fields` and `include` are API conventions, not capabilities automatically built into every REST framework.
 
-Server phải có danh sách trường hoặc quan hệ được phép chọn, vẫn áp dụng phân quyền và giới hạn chi phí truy vấn. `include=payments` không thể tự động cho phép một người dùng xem thông tin thanh toán mà họ không có quyền đọc.
+The server must enforce an allowlist of selectable fields or relationships, while still applying authorization and query-cost limits. `include=payments` must never automatically let a user view payment details they lack permission to read.
 
-## 4. Cùng một thuộc tính có thể xuất hiện ở vị trí khác nhau
+## 4. The Same Attribute Can Appear in Different Positions
 
-Không thể quyết định vị trí tham số chỉ từ tên cột dữ liệu. Hãy nhìn vai trò của nó trong tài nguyên đang được thiết kế.
+You cannot decide parameter placement solely from a database column name. Look at its role in the resource being designed.
 
-| Nhu cầu | URI minh họa | Lý do |
+| Need | Illustrative URI | Reason |
 | --- | --- | --- |
-| Lấy khách hàng cụ thể | `/customers/cus_42` | `customerId` là định danh tài nguyên đích |
-| Duyệt đơn hàng của một khách hàng | `/customers/cus_42/orders` | Khách hàng xác định phạm vi collection |
-| Tìm đơn hàng trên collection toàn cục | `/orders?customerId=cus_42` | Khách hàng là điều kiện lọc |
-| Lấy một đơn hàng cụ thể | `/orders/ord_1001` | `orderId` định danh một resource |
-| Tìm nhiều đơn hàng theo danh sách ID | `/orders?id=ord_1001&id=ord_1002` | Query chọn một tập con; phải mô tả cú pháp lặp |
-| Lấy bản dịch cụ thể có thể quản lý độc lập | `/articles/art_8/translations/vi` | Mã ngôn ngữ là phần của định danh bản dịch |
-| Yêu cầu một biến thể ngôn ngữ khi đọc bài viết | `/articles/art_8?lang=vi` hoặc dùng `Accept-Language` | Lựa chọn phụ thuộc hợp đồng biểu diễn và thương lượng nội dung |
+| Fetch a specific customer | `/customers/cus_42` | `customerId` identifies the target resource |
+| Browse orders of a customer | `/customers/cus_42/orders` | The customer defines the collection scope |
+| Find orders on the global collection | `/orders?customerId=cus_42` | The customer is a filter condition |
+| Fetch a specific order | `/orders/ord_1001` | `orderId` identifies a single resource |
+| Fetch multiple orders by a list of IDs | `/orders?id=ord_1001&id=ord_1002` | The query selects a subset; repeated-key syntax must be documented |
+| Fetch an independently managed translation | `/articles/art_8/translations/vi` | The language code is part of the translation's identity |
+| Request a language variant when reading an article | `/articles/art_8?lang=vi` or use `Accept-Language` | Choice depends on representation and content-negotiation contracts |
 
-`/customers/cus_42/orders` và `/orders?customerId=cus_42` đều có thể hợp lý. Quyết định cần dựa vào các câu hỏi:
+Both `/customers/cus_42/orders` and `/orders?customerId=cus_42` can make sense. Base the decision on these questions:
 
-1. Client đang duyệt một collection nằm dưới khách hàng, hay tìm kiếm trong collection đơn hàng?
-2. Đơn hàng có tồn tại và được định danh độc lập với khách hàng không?
-3. Mô hình phân quyền cần phạm vi nào, và server sẽ thực thi phạm vi đó thế nào?
-4. Hành vi khi khách hàng không tồn tại có cần khác hành vi lọc không có kết quả không?
+1. Is the client browsing a collection nested under a customer, or searching within the orders collection?
+2. Does an order exist and have an identity independent of the customer?
+3. What scope does the authorization model need, and how will the server enforce it?
+4. Does the behavior when the customer does not exist need to differ from a filter returning zero matches?
 
-Không cần công bố cả hai dạng nếu chỉ một dạng đã phục vụ đủ nhu cầu. Nếu công bố cả hai, hãy xác định đường dẫn chuẩn của từng đơn hàng để link trong response và tài liệu được nhất quán.
+There is no need to publish both forms if one serves all needs. If both are published, define each order's canonical path so links in responses and documentation stay consistent.
 
-## 5. Thiết kế hợp đồng query rõ ràng
+## 5. Designing a Clear Query Contract
 
-### 5.1. Phân biệt vắng mặt, rỗng và sai giá trị
+### 5.1. Distinguish Absent, Empty, and Invalid Values
 
-Các yêu cầu sau không đương nhiên có cùng ý nghĩa:
+The following requests do not automatically share the same meaning:
 
 ```http
 GET /orders
@@ -234,93 +234,93 @@ GET /orders?status=PROCESSING
 GET /orders?status=UNKNOWN
 ```
 
-Một hợp đồng có thể quy định:
+A contract may specify:
 
-| Đầu vào | Hành vi |
+| Input | Behavior |
 | --- | --- |
-| Không có `status` | Không lọc theo trạng thái |
-| `status=PROCESSING` | Chỉ trả đơn hàng có trạng thái tương ứng |
-| `status=` | `400 Bad Request` vì giá trị rỗng không hợp lệ |
-| `status=UNKNOWN` | `400 Bad Request` vì không thuộc tập giá trị cho phép |
+| No `status` | Do not filter by status |
+| `status=PROCESSING` | Return only orders with that status |
+| `status=` | `400 Bad Request` because an empty value is invalid |
+| `status=UNKNOWN` | `400 Bad Request` because it is not in the allowed value set |
 
-Không nên vô tình coi chuỗi rỗng là “không lọc” nếu điều đó khiến một lỗi ở client làm truy vấn trả về tập dữ liệu lớn hơn dự kiến. Nếu API chủ ý gộp hai trường hợp, phải ghi rõ và triển khai nhất quán.
+Do not accidentally treat an empty string as "no filter" if that causes a client bug to return a much larger dataset than intended. If an API intentionally merges the two cases, document it clearly and implement it consistently.
 
-### 5.2. Tham số lặp và bộ lọc nhiều giá trị
+### 5.2. Repeated Parameters and Multi-Value Filters
 
-Có nhiều cách biểu diễn:
+There are multiple ways to represent them:
 
 ```http
 GET /orders?status=PROCESSING&status=SHIPPED
 GET /orders?status=PROCESSING,SHIPPED
 ```
 
-Chọn một cú pháp chính và mô tả rõ:
+Choose one primary syntax and document clearly:
 
-- Các giá trị trong cùng bộ lọc kết hợp theo OR hay AND.
-- Các bộ lọc khác loại kết hợp thế nào.
-- Có loại bỏ phần tử trùng nhau hay không.
-- Giới hạn số phần tử trong danh sách.
-- Ký tự phân cách được hiểu thế nào nếu chính giá trị có dấu phẩy.
+- Whether values within the same filter combine with OR or AND.
+- How filters of different types combine.
+- Whether duplicates are deduplicated.
+- The maximum number of items in the list.
+- How the delimiter is handled if a value itself contains a comma.
 
-Ví dụ: các `status` lặp kết hợp theo OR; `status` và `customerId` kết hợp theo AND. Không dựa vào hành vi framework tự chọn giá trị đầu hoặc cuối của một tham số lặp vốn được định nghĩa là đơn trị.
+For example: repeated `status` values combine with OR; `status` and `customerId` combine with AND. Never rely on a framework implicitly picking the first or last value of a repeated parameter that was defined as single-valued.
 
-### 5.3. Tham số không được hỗ trợ
+### 5.3. Unsupported Parameters
 
-Xét lỗi gõ nhầm:
+Consider a typo:
 
 ```http
 GET /orders?stauts=PROCESSING
 ```
 
-Nếu server bỏ qua tên lạ, client có thể hiểu nhầm rằng kết quả đã được lọc. Nếu server trả lỗi, API chặt chẽ hơn nhưng cần kế hoạch tương thích khi client và server được triển khai ở các thời điểm khác nhau.
+If the server ignores unknown names, the client may mistakenly believe the results were filtered. If the server returns an error, the API is stricter, but you must plan compatibility when clients and servers deploy at different times.
 
-Cả hai chính sách đều cần được quyết định có chủ đích. Với các truy vấn quan trọng, từ chối tham số lạ bằng `400` là lựa chọn dễ phát hiện lỗi; không được giả định framework tự thực hiện chính sách đó. Ví dụ Spring ở phần sau có kiểm tra danh sách tên được hỗ trợ.
+Both policies must be decided intentionally. For important queries, rejecting unknown parameters with `400` makes bugs easy to catch; never assume a framework enforces that policy by default. The Spring example later in this lesson explicitly checks the list of supported parameter names.
 
-### 5.4. Kiểu dữ liệu, giới hạn và lỗi
+### 5.4. Data Types, Limits, and Errors
 
-Một bảng hợp đồng nhỏ thường ngăn được nhiều lỗi tích hợp:
+A compact contract table prevents many integration bugs:
 
-| Tham số | Kiểu công khai | Mặc định | Quy tắc |
+| Parameter | Public type | Default | Rules |
 | --- | --- | --- | --- |
-| `customerId` trong path | Chuỗi có tiền tố | Không có | Bắt buộc, ví dụ `cus_42` |
-| `status` trong query | Enum đơn trị | Không lọc | Phân biệt hoa/thường, không chấp nhận rỗng |
-| `limit` trong query | Số nguyên | `20` | Từ `1` đến `100` |
-| `sort` trong query | Chuỗi theo cú pháp đã công bố | `createdAt,desc` | Chỉ các trường và hướng cho phép |
+| `customerId` in path | Prefixed string | None | Required, e.g., `cus_42` |
+| `status` in query | Single-valued enum | No filter | Case-sensitive, empty value rejected |
+| `limit` in query | Integer | `20` | From `1` to `100` |
+| `sort` in query | String per published syntax | `createdAt,desc` | Only allowed fields and directions |
 
-Bắt buộc không đồng nghĩa với phải nằm ở path: một query parameter vẫn có thể là bắt buộc nếu hợp đồng yêu cầu, chẳng hạn `q` của một endpoint tìm kiếm. Ngược lại, biến trong một route cụ thể phải có giá trị để route đó khớp; bỏ `orderId` khỏi `/orders/{orderId}` thường chuyển sang route collection `/orders`, không tạo ra một item với ID mặc định.
+Required does not mean it must be in the path: a query parameter can still be required if the contract demands it, such as `q` on a search endpoint. Conversely, a variable in a specific route must have a value for that route to match; omitting `orderId` from `/orders/{orderId}` usually routes to the `/orders` collection instead of creating an item with a default ID.
 
-Phân biệt các loại lỗi:
+Distinguish error types:
 
-- Sai định dạng ID, enum hoặc giới hạn: có thể dùng `400 Bad Request` theo hợp đồng của bài này.
-- ID hợp lệ về cú pháp nhưng không có tài nguyên tương ứng: `404 Not Found`.
-- Chưa xác thực hoặc thông tin xác thực không hợp lệ: `401 Unauthorized` theo cơ chế xác thực của API.
-- Đã xác thực nhưng thiếu quyền: `403 Forbidden`, hoặc `404` nếu chính sách nhất quán yêu cầu che giấu sự tồn tại.
+- Malformed ID, invalid enum, or out-of-range limit: `400 Bad Request` can be used under this lesson's contract.
+- Syntactically valid ID with no corresponding resource: `404 Not Found`.
+- Unauthenticated or invalid credentials: `401 Unauthorized` per the API's authentication scheme.
+- Authenticated but lacking permission: `403 Forbidden`, or `404` if a consistent policy requires hiding existence.
 
-## 6. Mã hóa giá trị đúng theo thành phần URI
+## 6. Encode Values Properly by URI Component
 
-Giá trị tham số có thể chứa khoảng trắng, dấu tiếng Việt hoặc ký tự có ý nghĩa trong URI:
+Parameter values may contain spaces, Vietnamese diacritics, or characters with special meaning in URIs:
 
 ```text
 Cà phê & trà
 ```
 
-Ví dụ một giá trị query đã được mã hóa theo UTF-8:
+Example of a query value encoded in UTF-8:
 
 ```http
 GET /products?q=C%C3%A0%20ph%C3%AA%20%26%20tr%C3%A0
 ```
 
-`%26` biểu diễn dấu `&` nằm trong giá trị; một dấu `&` chưa được mã hóa thường bị bộ phân tích query dùng làm dấu phân cách tham số. Trong các bộ giải mã query theo quy ước form URL encoding, dấu `+` thường được hiểu là khoảng trắng. Nếu cần gửi dấu cộng nguyên nghĩa, hãy để thư viện mã hóa nó thành `%2B`.
+`%26` represents `&` inside the value; an unencoded `&` is typically treated by the query parser as a parameter delimiter. In query decoders following form URL encoding rules, `+` is often interpreted as a space. If you need to send a literal plus sign, let the library encode it as `%2B`.
 
-Các nguyên tắc thực hành:
+Practical guidelines:
 
-1. Dùng URI builder của thư viện thay vì nối chuỗi đầu vào vào URL.
-2. Mã hóa từng giá trị theo đúng ngữ cảnh path segment hoặc query value, không mã hóa nguyên URL đã ghép như một giá trị duy nhất.
-3. Không mã hóa lặp lại một giá trị đã mã hóa nếu thư viện đang nhận đầu vào dạng thô.
-4. Không coi slash `/` tùy ý là một phần an toàn của ID trong path. `%2F` có thể bị proxy, server hoặc router xử lý khác nhau; nếu ID thực sự chứa slash, phải thiết kế và kiểm thử toàn bộ tuyến xử lý.
-5. Không giải mã thêm nhiều lần ở các tầng ứng dụng khác nhau.
+1. Use a library URI builder instead of concatenating input strings into a URL.
+2. Encode each value according to its context (path segment or query value); do not encode an already-assembled URL as a single value.
+3. Do not double-encode an already-encoded value if the library expects raw input.
+4. Do not treat an arbitrary slash `/` as a safe part of a path ID. `%2F` can be handled differently by proxies, servers, or routers; if an ID truly contains slashes, design and test the entire request pipeline.
+5. Do not decode multiple times across different application layers.
 
-Ví dụ client Java dùng Spring URI builder:
+Java client example using Spring's URI builder:
 
 ```java
 import java.net.URI;
@@ -337,15 +337,15 @@ URI uri = UriComponentsBuilder
     .toUri();
 ```
 
-Đầu vào `keyword` ở đây là văn bản thô. Template expansion cùng bước encode giúp giữ ký tự đặc biệt trong vai trò giá trị query.
+Here, the `keyword` input is raw text. Template expansion paired with the encode step preserves special characters as query value data.
 
-Fragment sau dấu `#` không được gửi tới server trong yêu cầu HTTP thông thường. Vì vậy, `/orders#status=PROCESSING` không phải cách gửi bộ lọc `status` cho API.
+The fragment after `#` is not sent to the server in a normal HTTP request. Therefore, `/orders#status=PROCESSING` is not a way to send a `status` filter to the API.
 
-## 7. Triển khai hợp đồng bằng Java/Spring
+## 7. Implementing the Contract in Java/Spring
 
-Ví dụ sau dùng Spring MVC, kiểu `record` của Java và các DTO do ứng dụng định nghĩa. Endpoint chỉ minh họa ba tham số: `customerId`, `status`, `limit`. Các phần sắp xếp hoặc cursor cần hợp đồng và triển khai riêng nếu được bổ sung.
+The following example uses Spring MVC, Java `record` types, and application-defined DTOs. The endpoint illustrates only three parameters: `customerId`, `status`, and `limit`. Sorting or cursors require separate contract definitions and implementation if added.
 
-### 7.1. Controller phân biệt rõ hai vai trò
+### 7.1. Controller Separating the Two Roles Clearly
 
 ```java
 import java.math.BigDecimal;
@@ -380,10 +380,10 @@ public class CustomerOrderController {
             @RequestParam MultiValueMap<String, String> query) {
 
         if (!CUSTOMER_ID.matcher(customerId).matches()) {
-            throw badRequest("customerId phải có dạng cus_42");
+            throw badRequest("customerId must have the form cus_42");
         }
         if (!ALLOWED_QUERY.containsAll(query.keySet())) {
-            throw badRequest("Có query parameter không được hỗ trợ");
+            throw badRequest("Unsupported query parameter present");
         }
 
         String rawStatus = singleValue(query, "status");
@@ -391,7 +391,7 @@ public class CustomerOrderController {
         OrderStatus status = parseStatus(rawStatus);
         int limit = parseLimit(rawLimit);
 
-        // Service phải kiểm tra khách hàng, quyền truy cập và phạm vi dữ liệu.
+        // The service must verify the customer, access permissions, and data scope.
         return service.findForCustomer(customerId, status, limit);
     }
 
@@ -403,19 +403,19 @@ public class CustomerOrderController {
         }
         if (values.size() != 1 || values.get(0) == null
                 || values.get(0).isBlank()) {
-            throw badRequest(name + " phải có đúng một giá trị không rỗng");
+            throw badRequest(name + " must have exactly one non-empty value");
         }
         return values.get(0);
     }
 
     private static OrderStatus parseStatus(String raw) {
         if (raw == null) {
-            return null; // Không lọc theo trạng thái.
+            return null; // Do not filter by status.
         }
         try {
             return OrderStatus.valueOf(raw);
         } catch (IllegalArgumentException ex) {
-            throw badRequest("status phải là PROCESSING, SHIPPED hoặc CANCELLED");
+            throw badRequest("status must be PROCESSING, SHIPPED, or CANCELLED");
         }
     }
 
@@ -424,11 +424,11 @@ public class CustomerOrderController {
             return 20;
         }
         if (!raw.matches("[0-9]{1,3}")) {
-            throw badRequest("limit phải là số nguyên từ 1 đến 100");
+            throw badRequest("limit must be an integer from 1 to 100");
         }
         int value = Integer.parseInt(raw);
         if (value < 1 || value > 100) {
-            throw badRequest("limit phải là số nguyên từ 1 đến 100");
+            throw badRequest("limit must be an integer from 1 to 100");
         }
         return value;
     }
@@ -453,34 +453,34 @@ public class CustomerOrderController {
 }
 ```
 
-`@PathVariable` lấy biến định danh từ đường dẫn. `@RequestParam MultiValueMap` đọc query theo danh sách giá trị, để ví dụ chủ động từ chối tham số lạ, tham số lặp và giá trị rỗng. Với hợp đồng đơn giản hơn, Spring cũng có thể bind trực tiếp `@RequestParam` vào enum hoặc số nguyên; khi đó cần kiểm tra hành vi chuyển đổi, giá trị mặc định và lỗi có khớp tài liệu hay không.
+`@PathVariable` extracts the identifier variable from the path. `@RequestParam MultiValueMap` reads query parameters as lists of values, allowing the example to explicitly reject unknown parameters, repeated parameters, and empty values. For simpler contracts, Spring can also bind `@RequestParam` directly to an enum or integer; in that case, verify that the conversion behavior, defaults, and errors match the documentation.
 
-`OrderQueryService` cần có implementation được đăng ký thành bean trong ứng dụng. Controller này không phải toàn bộ dự án chạy độc lập; lớp xác thực, phân quyền, truy cập dữ liệu và chuyển đổi lỗi là các phần phải nối vào hệ thống thực tế.
+`OrderQueryService` must have an implementation registered as a bean in the application. This controller is not a complete standalone project; authentication, authorization, data access, and error translation layers must be wired into the actual system.
 
-Ví dụ giới hạn số phần tử nhưng chưa cung cấp cơ chế duyệt tiếp. Nếu client phải lấy toàn bộ collection qua nhiều lần gọi, bổ sung page hoặc cursor cùng metadata tương ứng; không xem `limit` riêng lẻ là một hợp đồng phân trang hoàn chỉnh.
+The example limits the number of items, but does not yet provide a mechanism to fetch subsequent pages. If clients must retrieve the entire collection across multiple calls, add `page` or `cursor` along with corresponding metadata; do not treat `limit` alone as a complete pagination contract.
 
-### 7.2. Service phải thực thi phạm vi truy vấn
+### 7.2. The Service Must Enforce Query Scope
 
-Đây là luồng xử lý cần có ở tầng nghiệp vụ:
+This is the processing flow required in the business layer:
 
 ```text
-Nhận customerId, status, limit đã hợp lệ
-  → Xác thực người gọi tại lớp bảo mật
-  → Kiểm tra quyền đọc phạm vi khách hàng theo chính sách hệ thống
-  → Kiểm tra khách hàng tồn tại theo hợp đồng đã công bố
-  → Truy vấn đơn hàng với điều kiện customer_id = customerId
-  → Nếu có status, thêm điều kiện status tương ứng
-  → Áp dụng thứ tự xác định và giới hạn kết quả
-  → Trả DTO chỉ gồm dữ liệu người gọi được phép đọc
+Receive validated customerId, status, limit
+  → Authenticate the caller at the security layer
+  → Check permission to read the customer scope per system policy
+  → Verify customer existence per the published contract
+  → Query orders with condition customer_id = customerId
+  → If status is present, add the corresponding status condition
+  → Apply deterministic ordering and limit results
+  → Return DTO containing only data the caller is permitted to read
 ```
 
-Thứ tự kiểm tra quyền và sự tồn tại cần phù hợp chính sách chống tiết lộ thông tin của hệ thống. Điều không được bỏ qua là điều kiện phạm vi trong truy vấn thực tế. Việc controller có `customerId` trong path chưa tự làm cho câu truy vấn an toàn.
+The order of checking permissions and existence must match the system's anti-information-disclosure policy. What cannot be omitted is the scope condition in the actual query. Having `customerId` in the controller path does not make the query safe by itself.
 
-Các giá trị lọc phải được bind bằng cơ chế tham số hóa hoặc query API phù hợp. Nếu bổ sung `sort`, ánh xạ từ tên công khai sang trường được phép; bind parameter không thay thế được việc kiểm soát tên cột động.
+Filter values must be bound via parameterization or an appropriate query API. If `sort` is added, map public names to allowed fields; parameter binding cannot replace allowlisting dynamic column names.
 
-### 7.3. Hợp đồng lỗi có thể đọc được bởi client
+### 7.3. Client-Readable Error Contract
 
-Để lỗi cú pháp tham số có hình dạng ổn định, ứng dụng có thể chuẩn hóa response theo Problem Details bằng error handler hoặc cấu hình xử lý lỗi thích hợp:
+To give parameter syntax errors a consistent shape, the application can standardize responses using Problem Details via an error handler or appropriate error-handling configuration:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -492,22 +492,22 @@ Content-Type: application/problem+json
   "type": "about:blank",
   "title": "Bad Request",
   "status": 400,
-  "detail": "limit phải là số nguyên từ 1 đến 100",
+  "detail": "limit must be an integer from 1 to 100",
   "instance": "/customers/cus_42/orders"
 }
 ```
 
-Đây là response mục tiêu của hợp đồng; việc chỉ ném `ResponseStatusException` trong controller không bảo đảm mọi cấu hình Spring sẽ tự sinh đúng JSON trên. Cần cấu hình hoặc triển khai handler tương ứng và kiểm thử response thực tế. Tránh trả stack trace hoặc chi tiết truy vấn cơ sở dữ liệu cho client.
+This is the contract's target response; merely throwing `ResponseStatusException` in a controller does not guarantee every Spring configuration will automatically produce the exact JSON above. You must configure or implement an appropriate handler and test the actual response. Avoid returning stack traces or database query details to clients.
 
-## 8. Ghi lại vị trí tham số trong OpenAPI
+## 8. Documenting Parameter Placement in OpenAPI
 
-Đoạn YAML dưới đây minh họa khai báo cho endpoint trong ví dụ, không phải toàn bộ tài liệu OpenAPI:
+The YAML snippet below illustrates the declaration for the example endpoint, not a complete OpenAPI document:
 
 ```yaml
 paths:
   /customers/{customerId}/orders:
     get:
-      summary: Liệt kê đơn hàng của một khách hàng
+      summary: List orders of a customer
       parameters:
         - name: customerId
           in: path
@@ -516,7 +516,7 @@ paths:
             type: string
             pattern: '^cus_[1-9][0-9]*$'
           example: cus_42
-          description: Định danh khách hàng; định dạng phân biệt hoa/thường.
+          description: Customer identifier; case-sensitive format.
         - name: status
           in: query
           required: false
@@ -524,8 +524,8 @@ paths:
             type: string
             enum: [PROCESSING, SHIPPED, CANCELLED]
           description: >-
-            Chỉ chấp nhận một giá trị. Bỏ qua tham số để không lọc trạng thái;
-            giá trị rỗng hoặc tham số lặp bị từ chối.
+            Accepts only a single value. Omit parameter to skip status filtering;
+            empty values or repeated parameters are rejected.
         - name: limit
           in: query
           required: false
@@ -535,118 +535,118 @@ paths:
             maximum: 100
             default: 20
           description: >-
-            Giới hạn số phần tử, chỉ chấp nhận một giá trị. Khi truyền trên URI,
-            dùng chuỗi 1 đến 3 chữ số thập phân không dấu; không chấp nhận rỗng.
+            Maximum number of items, accepts only a single value. When sent in the URI,
+            use an unsigned string of 1 to 3 decimal digits; empty values are rejected.
       description: >-
-        Chỉ hỗ trợ status và limit trong query; tên tham số khác bị từ chối.
-        Kết quả được sắp xếp theo createdAt giảm dần, sau đó id giảm dần.
-        Endpoint này chưa hỗ trợ lấy trang tiếp theo.
+        Only status and limit are supported in the query; other parameter names are rejected.
+        Results are ordered by createdAt descending, then id descending.
+        This endpoint does not yet support fetching the next page.
       responses:
         '200':
-          description: Danh sách có thể rỗng của khách hàng được phép truy cập.
+          description: Possibly empty list for an accessible customer.
         '400':
-          description: Sai định dạng hoặc vi phạm hợp đồng tham số.
+          description: Invalid format or parameter contract violation.
         '401':
-          description: Chưa xác thực hoặc thông tin xác thực không hợp lệ.
+          description: Unauthenticated or invalid credentials.
         '403':
-          description: Người gọi không được phép đọc dữ liệu khách hàng.
+          description: Caller is not permitted to read customer data.
         '404':
-          description: Không tìm thấy khách hàng trong phạm vi được phép kiểm tra.
+          description: Customer not found within permitted visibility scope.
 ```
 
-Trong OpenAPI, path parameter phải khai báo `required: true`; tên `customerId` phải khớp biến trong path template. Query parameter có thể bắt buộc hoặc tùy chọn theo hợp đồng.
+In OpenAPI, path parameters must declare `required: true`; the `customerId` name must match the variable in the path template. Query parameters can be required or optional depending on the contract.
 
-Schema mô tả kiểu và giới hạn, nhưng các quy tắc như từ chối query parameter lạ hoặc lặp vẫn cần triển khai thực tế và kiểm thử. Với tài liệu hoàn chỉnh, bổ sung schema response, hợp đồng lỗi, security scheme và ví dụ tương ứng.
+The schema describes types and limits, but rules such as rejecting unknown or repeated query parameters still require actual implementation and testing. For a complete specification, add response schemas, error contracts, security schemes, and corresponding examples.
 
-## 9. URI ảnh hưởng đến cache và hành vi HTTP
+## 9. How URIs Affect Caching and HTTP Behavior
 
-### 9.1. Query không tự làm response mất khả năng cache
+### 9.1. Queries Do Not Automatically Make Responses Uncacheable
 
-Hai yêu cầu:
+Two requests:
 
 ```http
 GET /orders?status=PROCESSING
 GET /orders?status=SHIPPED
 ```
 
-có URI khác nhau và có thể trả dữ liệu khác nhau. Cache cần phân biệt chúng theo cấu hình và quy tắc cache áp dụng. Không thể kết luận rằng “có query thì không cache được”. Khả năng cache còn phụ thuộc phương thức, status, header như `Cache-Control`, thông tin xác thực và chính sách của các tầng trung gian.
+have different URIs and can return different data. Caches distinguish them according to configuration and applicable caching rules. You cannot conclude that "having a query makes a response uncacheable." Cacheability also depends on the method, status, headers such as `Cache-Control`, credentials, and intermediary policies.
 
-Nếu response phụ thuộc người dùng, phải thiết kế chính sách cache phù hợp để không dùng nhầm dữ liệu giữa người gọi. `Vary` giải quyết biến thể theo các request header được chỉ định; nó không thay thế việc đưa query ảnh hưởng đến kết quả vào cache key.
+If a response is user-dependent, design an appropriate cache policy so data is never accidentally shared between callers. `Vary` handles variants based on specified request headers; it does not replace including result-affecting query parameters in the cache key.
 
-### 9.2. Chuẩn hóa query phải tôn trọng ngữ nghĩa
+### 9.2. Query Canonicalization Must Respect Semantics
 
-Với bộ lọc độc lập, ứng dụng có thể chủ ý định nghĩa:
+For independent filters, an application may intentionally define:
 
 ```text
 /orders?status=PROCESSING&limit=20
 /orders?limit=20&status=PROCESSING
 ```
 
-là tương đương về kết quả. Tuy nhiên, không nên mặc định mọi cache, cơ chế ký URL hoặc query parser đều xử lý chúng như một khóa duy nhất.
+as equivalent in results. However, do not assume every cache, URL signing mechanism, or query parser treats them as a single key.
 
-Đặc biệt, không tự ý sắp xếp hoặc gộp mọi giá trị query nếu API có tham số lặp mang ý nghĩa thứ tự. Chính sách canonicalization phải thống nhất giữa client, gateway, chữ ký và backend.
+In particular, never blindly sort or merge all query values if the API has repeated parameters where order carries meaning. Canonicalization policies must be consistent across clients, gateways, signing, and the backend.
 
-### 9.3. Vị trí tham số không quyết định tính an toàn và idempotency
+### 9.3. Parameter Placement Does Not Determine Safety or Idempotency
 
 ```http
 GET /orders/ord_1001?cancel=true
 ```
 
-Nếu yêu cầu này hủy đơn hàng, vấn đề nằm ở việc dùng GET cho thay đổi trạng thái nghiệp vụ. Đưa `cancel` từ query vào path không tự sửa được ý nghĩa của phương thức HTTP.
+If this request cancels an order, the flaw lies in using GET for a business state change. Moving `cancel` from the query into the path does not fix the misuse of the HTTP method.
 
-Tương tự, tính idempotent của một thao tác phụ thuộc hợp đồng phương thức và cách thực thi. Nó không xuất hiện chỉ vì ID nằm trong path hoặc vì client dùng query parameter.
+Similarly, an operation's idempotency depends on the method contract and implementation. It does not arise merely because an ID is in the path or because a client uses query parameters.
 
-Thông tin xác thực như access token nên truyền qua cơ chế xác thực phù hợp, thường là header `Authorization` với Bearer token; tránh đưa vào path hoặc query vì URL có thể xuất hiện trong log và nhiều công cụ theo dõi.
+Credentials such as access tokens should be transmitted via an appropriate authentication mechanism, typically the `Authorization` header with a Bearer token; avoid putting them in the path or query because URLs can appear in logs and many monitoring tools.
 
-## 10. Các thiết kế dễ gây nhầm và cách cải thiện
+## 10. Confusing Designs and How to Improve Them
 
-| Thiết kế | Điều cần xem lại | Hướng cải thiện |
+| Design | Issue to review | Direction for improvement |
 | --- | --- | --- |
-| `/orders/status/PROCESSING/minTotal/100000` | Path đang chứa chuỗi bộ lọc có thể kết hợp tùy ý | `/orders?status=PROCESSING&minTotal=100000` |
-| `/getOrder?id=ord_1001` | Tên thao tác lấn át resource trong một CRUD API | `GET /orders/ord_1001` |
-| `/customers/cus_42/orders/ord_1001` nhưng không kiểm tra quan hệ | Phạm vi URI không được thực thi | Truy vấn theo đúng cả hai ID và kiểm tra quyền |
-| `/orders?limit=1000000` được chấp nhận | Thiếu giới hạn chi phí truy vấn | Công bố và áp dụng giới hạn tối đa |
-| `/orders?status=` âm thầm trở thành không lọc | Dễ che giấu lỗi client | Chọn rõ chính sách rỗng và kiểm thử |
-| `/orders?sort=` được ghép trực tiếp vào SQL | Đầu vào điều khiển biểu thức truy vấn | Ánh xạ trường và hướng theo danh sách cho phép |
-| `/orders?access_token=...` | Thông tin xác thực có thể lọt vào URL log | Dùng cơ chế xác thực qua header phù hợp |
-| `/orders#status=PROCESSING` | Fragment không đến server trong request thông thường | Dùng query parameter |
+| `/orders/status/PROCESSING/minTotal/100000` | The path embeds an arbitrarily combinable chain of filters | `/orders?status=PROCESSING&minTotal=100000` |
+| `/getOrder?id=ord_1001` | Operation name overshadows the resource in a CRUD API | `GET /orders/ord_1001` |
+| `/customers/cus_42/orders/ord_1001` without relationship checks | URI scope is not enforced | Query by both IDs and verify permissions |
+| `/orders?limit=1000000` accepted | Missing query cost limit | Publish and enforce a maximum limit |
+| `/orders?status=` silently becomes unfiltered | Easily masks client bugs | Choose an explicit empty-value policy and test it |
+| `/orders?sort=` concatenated directly into SQL | Input controls query expressions | Map fields and directions against an allowlist |
+| `/orders?access_token=...` | Credentials can leak into URL logs | Use header-based authentication |
+| `/orders#status=PROCESSING` | Fragments do not reach the server in standard requests | Use query parameters |
 
-URI dài và nhiều điều kiện không phải lúc nào cũng phù hợp với GET. Nếu truy vấn có cấu trúc quá phức tạp, API có thể cần một hợp đồng tìm kiếm bằng request body, chẳng hạn `POST /order-searches`, hoặc một tài nguyên truy vấn có vòng đời riêng. Cần thiết kế lại ý nghĩa và đặc tính HTTP của endpoint đó; không giả định GET body sẽ được mọi client, proxy và server xử lý thống nhất. Không có một giới hạn độ dài URL duy nhất áp dụng cho toàn bộ hệ thống; phải xét các thành phần triển khai thực tế.
+Long URIs with many criteria do not always fit GET well. If a query is structurally too complex, the API may need a search contract using a request body, such as `POST /order-searches`, or a search resource with its own lifecycle. Redesign the endpoint's HTTP semantics and characteristics; do not assume a GET body will be handled consistently by all clients, proxies, and servers. There is no single URL length limit applicable across all systems; you must evaluate actual deployment components.
 
-## 11. Kiểm thử hợp đồng tham số
+## 11. Testing the Parameter Contract
 
-Với endpoint `/customers/{customerId}/orders`, các ca sau kiểm tra những điểm mà chữ ký method riêng lẻ không bảo đảm:
+For the `/customers/{customerId}/orders` endpoint, the following cases verify aspects that method signatures alone do not guarantee:
 
-| Yêu cầu hoặc tình huống | Kết quả cần xác minh |
+| Request or scenario | Expected outcome to verify |
 | --- | --- |
-| Khách hàng tồn tại, không truyền query | `200`, mặc định `limit=20`, không lọc trạng thái |
-| `?status=PROCESSING&limit=10` | Chỉ trả đơn đúng khách hàng và trạng thái, tối đa 10 phần tử |
-| Khách hàng tồn tại nhưng chưa có đơn | `200` và `items: []` |
-| `customerId` sai cú pháp | `400` |
-| Khách hàng không tồn tại, người gọi được phép kiểm tra phạm vi | `404` theo hợp đồng |
-| `?status=` hoặc `?status=UNKNOWN` | `400`, lỗi có hình dạng thống nhất |
-| `?status=PROCESSING&status=SHIPPED` | `400` vì endpoint ví dụ chỉ nhận một giá trị |
-| `?limit=0`, `?limit=101`, `?limit=abc`, `?limit=` | `400`, không âm thầm thay thành mặc định |
-| `?stauts=PROCESSING` | `400` theo chính sách từ chối tham số lạ |
-| Cùng query nhưng đổi thứ tự `status` và `limit` | Kết quả dữ liệu tương đương theo hợp đồng của endpoint |
-| Người gọi đổi `customerId` sang khách hàng không được phép xem | Không lộ dữ liệu; đúng chính sách `403`/`404` đã chọn |
-| Dữ liệu có đơn hàng thuộc khách hàng khác | Không có đơn hàng ngoài phạm vi trong kết quả |
+| Existing customer, no query supplied | `200`, defaults to `limit=20`, no status filter |
+| `?status=PROCESSING&limit=10` | Returns only orders matching customer and status, at most 10 items |
+| Existing customer with no orders yet | `200` and `items: []` |
+| Malformed `customerId` | `400` |
+| Non-existent customer, caller allowed to inspect scope | `404` per contract |
+| `?status=` or `?status=UNKNOWN` | `400`, consistent error shape |
+| `?status=PROCESSING&status=SHIPPED` | `400` because example endpoint accepts a single value |
+| `?limit=0`, `?limit=101`, `?limit=abc`, `?limit=` | `400`, does not silently fall back to default |
+| `?stauts=PROCESSING` | `400` per unknown-parameter rejection policy |
+| Same query with `status` and `limit` swapped | Equivalent data results per endpoint contract |
+| Caller changes `customerId` to an unauthorized customer | No data leaked; follows chosen `403`/`404` policy |
+| Dataset includes orders belonging to other customers | No out-of-scope orders appear in results |
 
-Với endpoint tìm kiếm theo chuỗi tự do, kiểm tra thêm giá trị có tiếng Việt, `&`, `+`, `%` và khoảng trắng qua client URI builder thực tế. Với phân trang cursor, kiểm tra cursor hết hiệu lực, đổi filter giữa các lần gọi và nhiều bản ghi trùng giá trị sort.
+For free-text search endpoints, also test values with Vietnamese diacritics, `&`, `+`, `%`, and spaces through a real client URI builder. For cursor pagination, test expired cursors, changing filters between calls, and multiple records sharing identical sort values.
 
-Có thể dùng MockMvc cho lớp HTTP và kiểm thử tích hợp cho truy vấn/phân quyền. Một bài test chỉ kiểm tra service đã nhận `customerId` chưa đủ chứng minh rằng câu truy vấn thực sự giới hạn theo khách hàng; cần có dữ liệu khác phạm vi để kiểm chứng.
+MockMvc can be used for the HTTP layer alongside integration tests for querying and authorization. A test checking only that the service received `customerId` is not enough to prove the query actually restricts by customer; out-of-scope test data is needed to verify it.
 
-## 12. Bài tập áp dụng
+## 12. Practice Exercise
 
-Một hệ thống quản lý khóa học có các yêu cầu sau:
+A course management system has the following requirements:
 
-1. Đọc khóa học có ID `course_12`.
-2. Liệt kê bài học thuộc khóa học đó.
-3. Trong collection bài học của khóa học, lọc bài đã xuất bản và sắp xếp theo thứ tự học tăng dần.
-4. Tìm khóa học theo từ khóa và cấp độ.
-5. Đọc một bài học có ID duy nhất toàn hệ thống.
+1. Read the course with ID `course_12`.
+2. List the lessons belonging to that course.
+3. Within the course's lessons collection, filter published lessons and sort in ascending lesson order.
+4. Search courses by keyword and level.
+5. Read a lesson that has a globally unique ID.
 
-Một thiết kế có thể là:
+A possible design is:
 
 ```http
 GET /courses/course_12
@@ -656,17 +656,17 @@ GET /courses?q=java&level=BEGINNER
 GET /lessons/lesson_99
 ```
 
-Giải thích:
+Explanation:
 
-- `course_12` và `lesson_99` là định danh tài nguyên nên nằm trong path.
-- `status`, `sort`, `q`, `level` lựa chọn dữ liệu hoặc thứ tự nên nằm trong query.
-- `course_12` trong collection con xác định phạm vi bài học, không chỉ là một bộ lọc được bỏ qua tùy ý.
-- Đường dẫn chuẩn của một bài học có thể là `/lessons/{lessonId}` nếu ID đã duy nhất toàn hệ thống.
+- `course_12` and `lesson_99` are resource identifiers, so they belong in the path.
+- `status`, `sort`, `q`, and `level` select data or ordering, so they belong in the query.
+- `course_12` in the sub-collection scopes the lessons rather than acting as an optionally ignored filter.
+- A lesson's canonical path can be `/lessons/{lessonId}` if its ID is already globally unique.
 
-Để hoàn thiện hợp đồng, hãy tự xác định hành vi khi khóa học không tồn tại, khi collection rỗng, khi `level` không hợp lệ, khi có nhiều bài trùng `position` và khi người gọi chưa được phép xem nội dung chưa xuất bản.
+To complete the contract, specify the behavior when the course does not exist, when the collection is empty, when `level` is invalid, when multiple lessons share the same `position`, and when the caller is not permitted to view unpublished content.
 
-## 13. Những điểm cần ghi nhớ
+## 13. Key Takeaways
 
-Dùng path parameter để diễn tả tài nguyên và phạm vi ổn định; dùng query parameter để lọc, sắp xếp, phân trang và chọn biểu diễn. Cùng một thuộc tính có thể giữ vai trò khác nhau tùy endpoint, vì vậy quyết định phải xuất phát từ mô hình tài nguyên thay vì chỉ nhìn tên trường.
+Use path parameters to express resources and stable scopes; use query parameters for filtering, sorting, pagination, and representation selection. The same attribute can serve different roles depending on the endpoint, so the decision must stem from the resource model rather than just looking at field names.
 
-Một URI dễ đọc mới là bước đầu. Hợp đồng đầy đủ còn phải xác định cú pháp, kiểu dữ liệu, giá trị mặc định, giới hạn, cách xử lý rỗng/lặp, mã lỗi và mã hóa. Triển khai phải thực thi đúng phạm vi, phân quyền và truy vấn an toàn; tài liệu OpenAPI và kiểm thử phải phản ánh chính những quy tắc đó.
+A readable URI is only the first step. A complete contract must also define syntax, data types, defaults, limits, empty/repeated handling, error codes, and encoding. The implementation must enforce scope, authorization, and safe querying; OpenAPI documentation and tests must reflect those exact rules.

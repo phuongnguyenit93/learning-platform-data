@@ -1,14 +1,14 @@
-# Tránh chuyển qua nhiều biểu diễn trung gian không cần thiết
+# Avoiding Unnecessary Conversions Across Intermediate Representations
 
-Khi dùng Jackson, một request JSON có thể đi qua nhiều dạng dữ liệu trước khi đến object Java mà ứng dụng cần. Ví dụ, code đọc JSON thành chuỗi, parse thành JsonNode, chuyển thành Map, rồi lại chuyển Map thành DTO. Mỗi bước có thể tạo thêm object, buffer, bản sao chuỗi hoặc một lần duyệt toàn bộ dữ liệu.
+When using Jackson, a JSON request can pass through multiple data forms before reaching the Java object the application actually needs. For example, code might read JSON into a string, parse it into a `JsonNode`, convert it into a `Map`, and then convert the `Map` into a DTO. Each step can allocate extra objects, buffers, string copies, or perform another full pass over the data.
 
-Những bước trung gian đôi khi cần thiết, nhưng nếu chúng chỉ phục vụ việc chuyển qua lại giữa các kiểu mà Jackson đã hỗ trợ trực tiếp, chúng làm tăng chi phí CPU, bộ nhớ và garbage collection. Với payload lớn hoặc lưu lượng cao, chi phí này có thể đáng kể.
+Intermediate steps are sometimes necessary, but if they only serve to bounce between types Jackson already supports directly, they increase CPU, memory, and garbage collection costs. With large payloads or high traffic, this overhead can become substantial.
 
-Nguyên tắc của bài học là **đưa dữ liệu từ nguồn trực tiếp đến kiểu đích khi cấu trúc đã biết; chỉ tạo biểu diễn trung gian khi nó giải quyết một nhu cầu thực sự**. Jackson có API đọc/ghi trực tiếp từ stream, reader, writer và parser/generator. Khi cần cây JSON linh hoạt, JsonNode vẫn là lựa chọn hợp lý. Điều quan trọng là chọn đúng biểu diễn cho công việc, tránh tạo rồi hủy nhiều dạng dữ liệu không cần thiết.
+The principle of this lesson is to **take data directly from the source to the target type when the structure is known; create an intermediate representation only when it solves a real requirement**. Jackson has APIs to read/write directly from streams, readers, writers, and parsers/generators. When a flexible JSON tree is needed, `JsonNode` remains a reasonable choice. What matters is picking the right representation for the job and avoiding creating and discarding unnecessary data forms.
 
-## 1. Một payload có thể bị chuyển đổi qua nhiều lớp
+## 1. How a Payload Can Be Converted Across Multiple Layers
 
-Xét một API nhận JSON và tạo Order:
+Consider an API receiving JSON and creating an `Order`:
 
 ~~~json
 {
@@ -19,7 +19,7 @@ Xét một API nhận JSON và tạo Order:
 }
 ~~~
 
-Cách trực tiếp:
+Direct approach:
 
 ~~~java
 Order order = objectMapper.readValue(
@@ -28,7 +28,7 @@ Order order = objectMapper.readValue(
 );
 ~~~
 
-Cách nhiều bước:
+Multi-step approach:
 
 ~~~java
 JsonNode tree = objectMapper.readTree(requestBody);
@@ -41,31 +41,31 @@ Map<String, Object> values = objectMapper.convertValue(
 Order order = objectMapper.convertValue(values, Order.class);
 ~~~
 
-Cả hai cách có thể tạo ra cùng một kết quả, nhưng cách thứ hai thực hiện thêm các công việc:
-- Parse JSON thành cây node.
-- Duyệt cây để tạo Map và các giá trị lồng nhau.
-- Duyệt Map để tạo Order.
-- Tạo thêm object trung gian và tham chiếu.
-- Có thể thực hiện chuyển đổi kiểu ở nhiều bước.
+Both approaches can produce the same result, but the second performs extra work:
+- Parses JSON into a tree of nodes.
+- Traverses the tree to build a `Map` and nested values.
+- Traverses the `Map` to construct `Order`.
+- Allocates extra intermediate objects and references.
+- Potentially performs type conversions across multiple steps.
 
-Nếu ứng dụng không cần đọc cấu trúc động, kiểm tra nhiều nhánh hoặc giữ lại field tùy ý, các bước này không mang lại giá trị tương ứng với chi phí.
+If the application does not need dynamic structural reads, multi-branch inspection, or retaining arbitrary fields, these steps deliver no value commensurate with their cost.
 
-### 1.1. Các dạng trung gian thường gặp
+### 1.1. Common Intermediate Forms
 
-| Biểu diễn | Khi nào hữu ích | Chi phí có thể phát sinh |
+| Representation | When Useful | Potential Cost |
 |---|---|---|
-| String JSON | API hoặc hệ thống thực sự yêu cầu text | Giữ toàn bộ nội dung trong bộ nhớ, có thể phải encode/decode |
-| byte[] JSON | Cần buffer bytes để truyền/lưu hoặc retry | Cấp phát mảng lớn và sao chép |
-| JsonNode tree | Schema động, truy cập field tùy chọn, sửa cây | Tạo node cho toàn bộ cấu trúc |
-| Map/List | Cấu trúc linh hoạt hoặc tích hợp API Map-based | Tạo collection, boxing và mất một phần thông tin kiểu |
-| TokenBuffer | Cần lưu token để đọc lại hoặc chuyển tiếp | Giữ token và nội dung trong bộ nhớ |
-| DTO/POJO | Dữ liệu có schema và kiểu đã biết | Tạo object nghiệp vụ cần thiết |
+| JSON `String` | API or system genuinely requires text | Holds full content in memory, may require encode/decode |
+| JSON `byte[]` | Need byte buffer for transfer/storage or retry | Allocates large array and copies |
+| `JsonNode` tree | Dynamic schema, optional field access, tree editing | Creates nodes for the entire structure |
+| `Map`/`List` | Flexible structure or Map-based API integration | Collection allocation, boxing, and partial loss of type info |
+| `TokenBuffer` | Need to store tokens to re-read or forward | Retains tokens and content in memory |
+| DTO/POJO | Data with known schema and types | Creates necessary business objects |
 
-Không có biểu diễn nào luôn tốt nhất. Chi phí chỉ trở thành lãng phí khi ứng dụng tạo nó mà không dùng được lợi ích của nó.
+No representation is always best. Cost only becomes waste when the application builds it without using its benefits.
 
-## 2. Đọc trực tiếp JSON thành POJO
+## 2. Reading JSON Directly into a POJO
 
-Khi kiểu đích đã biết, dùng readValue trực tiếp:
+When the target type is known, call `readValue` directly:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -76,15 +76,15 @@ Order order = mapper.readValue(
 );
 ~~~
 
-Jackson đọc token từ stream và tạo Order theo data binding. Ứng dụng không cần tạo một chuỗi JSON đầy đủ hoặc cây JsonNode trước đó.
+Jackson reads tokens from the stream and constructs `Order` via data binding. The application does not need to build a full JSON string or `JsonNode` tree beforehand.
 
-Với chuỗi đã có sẵn:
+With an existing string:
 
 ~~~java
 Order order = mapper.readValue(jsonText, Order.class);
 ~~~
 
-Với Reader:
+With a `Reader`:
 
 ~~~java
 try (Reader reader = Files.newBufferedReader(
@@ -95,17 +95,17 @@ try (Reader reader = Files.newBufferedReader(
 }
 ~~~
 
-Chọn overload theo nguồn dữ liệu hiện có:
-- InputStream nếu dữ liệu đang ở dạng bytes.
-- Reader nếu ứng dụng đã có character stream.
-- String nếu dữ liệu thực sự đang ở dạng String.
-- File/URL hoặc nguồn khác nếu API của phiên bản Jackson đang dùng hỗ trợ và quyền sở hữu tài nguyên đã rõ.
+Choose the overload matching the available data source:
+- `InputStream` if the data is in bytes.
+- `Reader` if the application already has a character stream.
+- `String` if the data is actually already a `String`.
+- `File`/`URL` or another source if supported by your Jackson version and resource ownership is clear.
 
-Không chuyển InputStream thành String chỉ để gọi readValue(String, Class). Việc đó có thể tạo thêm một buffer ký tự lớn và một bản sao của nội dung.
+Do not turn an `InputStream` into a `String` just to call `readValue(String, Class)`. Doing so can allocate an extra large character buffer and a copy of the content.
 
-### 2.1. Dùng ObjectReader khi kiểu đích và cấu hình đã cố định
+### 2.1. Use `ObjectReader` When Target Type and Settings Are Fixed
 
-ObjectReader là cấu hình đọc bất biến dựa trên ObjectMapper:
+`ObjectReader` is an immutable read configuration derived from `ObjectMapper`:
 
 ~~~java
 ObjectReader orderReader = mapper.readerFor(Order.class);
@@ -114,21 +114,21 @@ Order first = orderReader.readValue(firstInputStream);
 Order second = orderReader.readValue(secondInputStream);
 ~~~
 
-Có thể tạo reader một lần cho một kiểu hoặc một contract cụ thể rồi tái sử dụng. ObjectReader lưu kiểu đích và các tùy chọn đọc, giúp code thể hiện rõ ý định.
+You can create a reader once for a type or specific contract and reuse it. `ObjectReader` retains the target type and read options, making code intent explicit.
 
-Nếu cần cấu hình khác nhau cho từng luồng, tạo reader biến thể bằng with/without thay vì thay đổi ObjectMapper dùng chung.
+If different flows need different configurations, derive a reader variant with `with`/`without` rather than mutating the shared `ObjectMapper`.
 
-## 3. Ghi trực tiếp object ra OutputStream
+## 3. Writing Objects Directly to an OutputStream
 
-Chiều serialize cũng có thể tạo nhiều bản sao không cần thiết.
+The serialization side can also produce unnecessary copies.
 
-Cách trực tiếp:
+Direct approach:
 
 ~~~java
 mapper.writeValue(outputStream, order);
 ~~~
 
-Cách tạo chuỗi rồi chuyển sang bytes:
+Creating a string then converting to bytes:
 
 ~~~java
 String json = mapper.writeValueAsString(order);
@@ -136,13 +136,13 @@ byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
 outputStream.write(bytes);
 ~~~
 
-Cách thứ hai cần:
-1. Serialize object thành String.
-2. Giữ String trong bộ nhớ.
-3. Encode String thành byte[].
-4. Ghi byte[] ra stream.
+The second approach must:
+1. Serialize the object to a `String`.
+2. Hold the `String` in memory.
+3. Encode the `String` into a `byte[]`.
+4. Write the `byte[]` to the stream.
 
-Nếu đích cuối cùng là OutputStream, hãy để Jackson ghi trực tiếp:
+If the final destination is an `OutputStream`, let Jackson write directly:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -150,52 +150,52 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ~~~
 
-Với response HTTP, framework thường có thể dùng Jackson message converter để ghi DTO trực tiếp ra response stream. Tránh tự serialize thành String rồi trả String nếu framework vốn đã có thể serialize object.
+For HTTP responses, frameworks can usually use a Jackson message converter to write DTOs straight to the response stream. Avoid manually serializing to `String` and returning `String` if the framework can already serialize the object.
 
-### 3.1. Khi nào String vẫn hợp lý?
+### 3.1. When Is `String` Still Reasonable?
 
-String JSON là phù hợp nếu ứng dụng thật sự cần:
-- Trả về một chuỗi cho API yêu cầu String.
-- Tạo nội dung để ký hoặc hash theo một quy trình canonicalization cụ thể.
-- Đưa payload vào một API chỉ nhận String.
-- Hiển thị hoặc lưu nội dung text theo yêu cầu sản phẩm.
-- So sánh hoặc xử lý văn bản theo một quy tắc đã xác định.
+A JSON `String` is appropriate if the application genuinely needs to:
+- Return a string to an API requiring `String`.
+- Create content for signing or hashing under a specific canonicalization flow.
+- Pass the payload to an API that only accepts `String`.
+- Display or store text content per product requirements.
+- Compare or process text according to a defined rule.
 
-Không nên loại bỏ String một cách máy móc. Hãy tránh tạo String chỉ để chuyển ngay thành bytes hoặc parse lại thành object.
+Do not eliminate `String` mechanically. Simply avoid creating a `String` only to immediately convert it into bytes or re-parse it into an object.
 
-## 4. Không serialize rồi deserialize lại cùng một object
+## 4. Do Not Serialize and Deserialize Back the Same Object
 
-Một mẫu lãng phí thường gặp là dùng JSON làm cầu nối giữa hai kiểu Java:
+A common wasteful pattern uses JSON as a bridge between two Java types:
 
 ~~~java
 String json = mapper.writeValueAsString(source);
 Target target = mapper.readValue(json, Target.class);
 ~~~
 
-Đây là một vòng đi qua textual JSON:
-- Serialize source thành token.
-- Encode token thành ký tự JSON.
-- Giữ String.
-- Parse String trở lại thành token.
-- Deserialize token thành Target.
+This performs a round trip through textual JSON:
+- Serialize `source` into tokens.
+- Encode tokens into JSON characters.
+- Hold the `String`.
+- Parse the `String` back into tokens.
+- Deserialize tokens into `Target`.
 
-Nếu mục đích chỉ là chuyển đổi một object Java trong bộ nhớ sang một kiểu Java khác, hãy cân nhắc convertValue:
+If the goal is merely to convert an in-memory Java object to another Java type, consider `convertValue`:
 
 ~~~java
 Target target = mapper.convertValue(source, Target.class);
 ~~~
 
-convertValue không tạo một String JSON trung gian. Trong Jackson Databind, quá trình này sử dụng cơ chế token buffer nội bộ để serialize và deserialize giữa các kiểu. Vì vậy nó tránh bước encode/parse văn bản, nhưng **vẫn thực hiện một lượt chuyển đổi và có chi phí**. Nó không phải phép cast và cũng không phải zero-copy.
+`convertValue` does not create an intermediate JSON `String`. In Jackson Databind, it uses an internal token buffer mechanism to serialize and deserialize across types. Thus it avoids text encoding/parsing, though **it still performs a conversion pass and has a cost**. It is neither a cast nor zero-copy.
 
-### 4.1. convertValue phù hợp khi nào?
+### 4.1. When Does `convertValue` Fit?
 
-Có thể dùng convertValue khi:
-- Chuyển giữa hai DTO tương thích trong bộ nhớ.
-- Chuyển một object thành Map để gọi một API Map-based.
-- Dữ liệu nguồn đã là object Java, không phải request text cần parse.
-- Muốn tận dụng annotation và serializer/deserializer của Jackson cho phép chuyển đổi đó.
+You can use `convertValue` when:
+- Converting between two compatible in-memory DTOs.
+- Converting an object into a `Map` to call a `Map`-based API.
+- The source data is already a Java object, not request text needing parsing.
+- Wanting to leverage Jackson annotations and serializers/deserializers for that conversion.
 
-Ví dụ:
+Example:
 
 ~~~java
 CreateOrderCommand command = mapper.convertValue(
@@ -204,25 +204,25 @@ CreateOrderCommand command = mapper.convertValue(
 );
 ~~~
 
-Tuy nhiên, nếu source và target có thể được tạo trực tiếp từ cùng một input, hãy cân nhắc deserialize thẳng thành kiểu cần dùng. Nếu chỉ cần copy vài field, constructor hoặc mapper chuyên dụng có thể đơn giản và nhanh hơn convertValue.
+However, if `source` and `target` could be created directly from the same input, consider deserializing directly into the type you need. If you only need to copy a few fields, a constructor or dedicated mapper can be simpler and faster than `convertValue`.
 
-### 4.2. convertValue không phải công cụ validation
+### 4.2. `convertValue` Is Not a Validation Tool
 
-convertValue có thể thực hiện coercion và mapping theo cấu hình Jackson. Nó không chứng minh dữ liệu đáp ứng constraint nghiệp vụ.
+`convertValue` can perform coercion and mapping per Jackson configuration. It does not prove data satisfies business constraints.
 
-Sau khi chuyển đổi, vẫn cần:
+After conversion, you still need:
 - Bean Validation.
-- Kiểm tra domain rule.
-- Kiểm tra quyền và trạng thái hệ thống.
-- Xử lý lỗi mapping theo contract.
+- Domain rule checks.
+- Permission and system state checks.
+- Contract-compliant mapping error handling.
 
-Không dùng convertValue để che lỗi bằng cách chuyển mọi input thành một kiểu chung rồi mặc định chấp nhận kết quả.
+Do not use `convertValue` to mask errors by converting arbitrary inputs into a generic type and blindly accepting the result.
 
-## 5. treeToValue và valueToTree: dùng khi thực sự cần cây JSON
+## 5. `treeToValue` and `valueToTree`: Use When a JSON Tree Is Truly Needed
 
-JsonNode hữu ích khi cấu trúc đầu vào động hoặc chưa biết kiểu đích ngay từ đầu.
+`JsonNode` is useful when input structure is dynamic or the target type is not known upfront.
 
-Ví dụ cần đọc discriminator trước:
+Example needing to read a discriminator first:
 
 ~~~json
 {
@@ -234,7 +234,7 @@ Ví dụ cần đọc discriminator trước:
 }
 ~~~
 
-Ứng dụng có thể đọc cây:
+The application can read the tree:
 
 ~~~java
 JsonNode root = mapper.readTree(inputStream);
@@ -251,11 +251,11 @@ if ("invoice".equals(kind)) {
 }
 ~~~
 
-Ở đây tree có ích vì code cần kiểm tra cấu trúc và chọn kiểu đích dựa trên nội dung. treeToValue chuyển một node đã có thành POJO mà không serialize node thành String rồi parse lại.
+Here a tree is helpful because code must inspect the structure and select the target type based on content. `treeToValue` converts an existing node into a POJO without serializing the node to a `String` and parsing it again.
 
-### 5.1. Không chuyển cả cây qua String
+### 5.1. Do Not Pass an Entire Tree Through `String`
 
-Tránh:
+Avoid:
 
 ~~~java
 JsonNode node = mapper.readTree(inputStream);
@@ -268,42 +268,42 @@ Invoice invoice = mapper.readValue(
 );
 ~~~
 
-Nếu đã có JsonNode, dùng treeToValue:
+If you already have a `JsonNode`, use `treeToValue`:
 
 ~~~java
 Invoice invoice = mapper.treeToValue(node, Invoice.class);
 ~~~
 
-Cách trực tiếp tránh tạo text JSON mới rồi parse lại. Tuy nhiên, cây JsonNode ban đầu vẫn đã được materialize trong bộ nhớ.
+The direct approach avoids generating and re-parsing new JSON text. However, the initial `JsonNode` tree has still been materialized in memory.
 
-### 5.2. valueToTree cũng không miễn phí
+### 5.2. `valueToTree` Is Not Free Either
 
-Khi cần biểu diễn một object thành JsonNode:
+When you need to represent an object as a `JsonNode`:
 
 ~~~java
 JsonNode tree = mapper.valueToTree(order);
 ~~~
 
-valueToTree tránh tạo String JSON trung gian, nhưng Jackson vẫn phải serialize object thành token và xây dựng cây node. Nếu ứng dụng chỉ cần một vài giá trị, gọi getter trực tiếp thường đơn giản và rẻ hơn.
+`valueToTree` avoids creating an intermediate JSON `String`, but Jackson still must serialize the object into tokens and construct the node tree. If the application only needs a few values, calling getters directly is usually simpler and cheaper.
 
-Ví dụ, thay vì:
+For instance, instead of:
 
 ~~~java
 JsonNode tree = mapper.valueToTree(order);
 long id = tree.path("id").asLong();
 ~~~
 
-hãy dùng:
+use:
 
 ~~~java
 long id = order.getId();
 ~~~
 
-Dùng tree khi cần thao tác trên cấu trúc JSON, không dùng nó chỉ để đọc lại field mà object Java đã cung cấp.
+Use a tree when you need to operate on JSON structure, not merely to read back fields a Java object already exposes.
 
-## 6. Đừng parse cùng một request nhiều lần
+## 6. Do Not Parse the Same Request Multiple Times
 
-Một số ứng dụng đọc request thành cây để kiểm tra, sau đó đọc lại cùng nội dung thành DTO:
+Some applications read a request into a tree to validate it, then read the same content again into a DTO:
 
 ~~~java
 JsonNode root = mapper.readTree(body);
@@ -313,14 +313,14 @@ validateShape(root);
 Order order = mapper.readValue(body, Order.class);
 ~~~
 
-Điều này có thể hợp lý nếu validation cần thao tác trên cây và không thể biểu diễn bằng DTO. Nhưng nếu kiểm tra chỉ là:
-- Field bắt buộc.
-- Kiểu dữ liệu.
-- Giới hạn số.
-- Chuỗi rỗng.
-- Constraint trên object.
+This may make sense if validation must operate on the tree and cannot be expressed with a DTO. But if checks only cover:
+- Required fields.
+- Data types.
+- Numeric bounds.
+- Empty strings.
+- Object constraints.
 
-thì có thể deserialize một lần thành DTO rồi dùng Bean Validation.
+then you can deserialize once into a DTO and run Bean Validation.
 
 ~~~java
 OrderRequest request = mapper.readValue(
@@ -336,24 +336,24 @@ if (!violations.isEmpty()) {
 }
 ~~~
 
-Một lần parse và một lần validation trên object thường dễ theo dõi hơn việc parse toàn bộ body thành tree rồi parse lại.
+A single parse plus object validation is usually easier to reason about than parsing the entire body into a tree and then parsing it again.
 
-### 6.1. Khi tree và DTO đều có ích
+### 6.1. When Both Tree and DTO Are Useful
 
-Có những trường hợp cần cả hai:
-- Cần giữ extension fields chưa biết.
-- Cần chọn subtype dựa trên discriminator tùy biến.
-- Cần áp dụng JSON Patch hoặc biến đổi tree.
-- Cần lưu một phần payload gốc để chuyển tiếp.
-- Cần kiểm tra schema động mà DTO chưa mô tả được.
+There are cases needing both:
+- Retaining unknown extension fields.
+- Selecting subtypes based on a custom discriminator.
+- Applying JSON Patch or transforming a tree.
+- Storing part of the original payload for forwarding.
+- Checking a dynamic schema that a DTO cannot describe.
 
-Khi đó, hãy tạo tree một lần, xử lý trực tiếp trên tree và chỉ chuyển các nhánh cần thiết sang DTO. Tránh lặp lại readTree, writeValueAsString và readValue cho cùng payload.
+In those cases, build the tree once, operate directly on the tree, and convert only the needed branches to DTOs. Avoid repeating `readTree`, `writeValueAsString`, and `readValue` for the same payload.
 
-## 7. Dùng JsonParser để xử lý token theo kiểu streaming
+## 7. Using `JsonParser` for Streaming Token Processing
 
-Nếu chỉ cần đọc một vài field hoặc xử lý từng phần tử của một mảng lớn, không nhất thiết phải tạo JsonNode cho toàn bộ document.
+If you only need to read a few fields or process elements of a large array one by one, there is no need to build a `JsonNode` for the entire document.
 
-Jackson Core cung cấp JsonParser để đọc token tuần tự:
+Jackson Core provides `JsonParser` to read tokens sequentially:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
@@ -371,20 +371,20 @@ try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
 }
 ~~~
 
-Parser tiến qua document theo thứ tự. Ứng dụng chỉ giữ những giá trị cần thiết tại thời điểm đó, thay vì xây dựng toàn bộ cây.
+The parser advances through the document in order. The application keeps only the values needed at that moment rather than constructing the whole tree.
 
-Streaming phù hợp khi:
-- File hoặc payload lớn.
-- Chỉ cần một tập field.
-- Có thể xử lý và giải phóng từng record.
-- Muốn giới hạn bộ nhớ.
-- Dữ liệu đến từ stream liên tục.
+Streaming fits when:
+- Files or payloads are large.
+- Only a subset of fields is needed.
+- Records can be processed and released individually.
+- Memory must be bounded.
+- Data arrives from a continuous stream.
 
-Streaming đòi hỏi code quản lý trạng thái parser cẩn thận. Phải biết token hiện tại, khi nào cần gọi nextToken và khi nào phải bỏ qua subtree bằng skipChildren.
+Streaming requires careful management of parser state in code. You must track the current token, know when to call `nextToken`, and know when to skip a subtree using `skipChildren`.
 
-### 7.1. Đọc từng object trong root array
+### 7.1. Reading Objects One by One in a Root Array
 
-Giả sử file là một JSON array chứa hàng triệu record:
+Suppose a file is a JSON array containing millions of records:
 
 ~~~json
 [
@@ -394,7 +394,7 @@ Giả sử file là một JSON array chứa hàng triệu record:
 ]
 ~~~
 
-Không nên đọc toàn bộ array thành List nếu ứng dụng chỉ cần xử lý từng record. Có thể duyệt parser:
+Do not read the whole array into a `List` if the application only needs to process each record. Iterate with the parser:
 
 ~~~java
 ObjectReader eventReader = mapper.readerFor(Event.class);
@@ -414,24 +414,24 @@ try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
 }
 ~~~
 
-Mỗi lần đọc, ObjectReader tạo một Event từ object hiện tại. Sau khi xử lý, ứng dụng có thể bỏ tham chiếu đến event đó và tiếp tục phần tử tiếp theo.
+On each read, `ObjectReader` constructs one `Event` from the current object. After processing, the application can drop the reference to that event and continue to the next element.
 
-Nếu root array có thể chứa null hoặc kiểu token khác, hãy quy định cách xử lý và kiểm tra token trước khi gọi reader. Với input không tin cậy, cần giới hạn kích thước, độ sâu và số record.
+If the root array may contain nulls or other token types, define how to handle them and check tokens before calling the reader. With untrusted input, bound size, depth, and record count.
 
-### 7.2. Streaming không có nghĩa là zero-copy
+### 7.2. Streaming Does Not Mean Zero-Copy
 
-Ngay cả khi đọc trực tiếp từ InputStream, Jackson vẫn cần:
-- Đọc bytes vào buffer.
-- Giải mã ký tự.
-- Tạo token.
-- Tạo object Java nếu dùng data binding.
-- Tạo String hoặc number object cho những field cần giữ lại.
+Even when reading directly from an `InputStream`, Jackson still needs to:
+- Read bytes into a buffer.
+- Decode characters.
+- Create tokens.
+- Instantiate Java objects if using data binding.
+- Create `String` or number objects for retained fields.
 
-Streaming giúp tránh giữ toàn bộ document hoặc cây JSON trong bộ nhớ. Nó không loại bỏ mọi allocation.
+Streaming avoids holding the entire document or JSON tree in memory. It does not eliminate all allocations.
 
-## 8. Dùng JsonGenerator để ghi trực tiếp token
+## 8. Using `JsonGenerator` to Write Tokens Directly
 
-Khi output có cấu trúc đơn giản hoặc quá lớn để materialize thành một object graph, có thể ghi trực tiếp bằng JsonGenerator:
+When output has a simple structure or is too large to materialize as an object graph, write directly using `JsonGenerator`:
 
 ~~~java
 try (JsonGenerator generator =
@@ -444,19 +444,19 @@ try (JsonGenerator generator =
 }
 ~~~
 
-Generator quản lý escape, quote và cấu trúc JSON. Không cần tạo Map rồi serialize nếu output chỉ có một vài field.
+The generator handles escaping, quoting, and JSON structure. There is no need to build a `Map` and serialize it when output only has a few fields.
 
-Với cấu trúc phức tạp, ObjectWriter thường dễ đọc và ít lỗi hơn. Chỉ chuyển sang generator thủ công khi:
-- Cần stream output từng phần.
-- Dữ liệu quá lớn để giữ thành object graph.
-- Cần điều khiển chính xác thứ tự hoặc cấu trúc token.
-- Muốn kết hợp dữ liệu từ nhiều nguồn mà không tạo một object trung gian lớn.
+For complex structures, `ObjectWriter` is usually more readable and less error-prone. Switch to a manual generator only when:
+- Output must be streamed incrementally.
+- Data is too large to hold as an object graph.
+- Exact token order or structure must be controlled.
+- Combining data from multiple sources without creating a large intermediate object.
 
-Không nên dùng generator thủ công cho mọi response nhỏ. Code streaming cấp thấp có thể khó bảo trì hơn lợi ích hiệu năng thu được.
+Do not use a manual generator for every small response. Low-level streaming code can be harder to maintain than the performance gain justifies.
 
-## 9. Tránh chuyển InputStream thành byte[] hoặc String nếu không cần
+## 9. Avoid Converting `InputStream` to `byte[]` or `String` Unnecessarily
 
-Một mẫu phổ biến:
+A common pattern:
 
 ~~~java
 byte[] body = inputStream.readAllBytes();
@@ -464,15 +464,15 @@ String json = new String(body, StandardCharsets.UTF_8);
 Order order = mapper.readValue(json, Order.class);
 ~~~
 
-Ở đây ứng dụng giữ byte[] và String, rồi Jackson lại parse String. Với payload lớn, bộ nhớ có thể chứa nhiều bản sao cùng lúc.
+Here the application holds `byte[]` and `String`, and then Jackson parses the `String`. For large payloads, memory may contain multiple copies simultaneously.
 
-Đọc trực tiếp:
+Read directly:
 
 ~~~java
 Order order = mapper.readValue(inputStream, Order.class);
 ~~~
 
-Nếu nguồn là file:
+If the source is a file:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -480,19 +480,19 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Nếu cần xác minh chữ ký trên bytes gốc hoặc cần retry, buffering có thể là yêu cầu hợp lệ. Khi đó hãy giới hạn kích thước, xác định quyền sở hữu buffer và tránh tạo thêm String không cần thiết.
+If you need to verify a signature over the original bytes or support retries, buffering can be a valid requirement. In that case, enforce size limits, define buffer ownership, and avoid creating extra unnecessary `String`s.
 
-### 9.1. InputStream và Reader có ý nghĩa khác nhau
+### 9.1. `InputStream` and `Reader` Have Different Meanings
 
-InputStream cung cấp bytes; Reader cung cấp characters đã được giải mã. Nếu dữ liệu là JSON UTF-8 từ network hoặc file, đưa InputStream trực tiếp cho Jackson thường cho phép parser xử lý decoding theo byte stream và cấu hình encoding.
+`InputStream` provides bytes; `Reader` provides already-decoded characters. If the data is UTF-8 JSON from the network or a file, passing the `InputStream` directly to Jackson usually lets the parser handle decoding according to the byte stream and encoding configuration.
 
-Nếu ứng dụng đã có Reader từ một nguồn text, dùng Reader trực tiếp. Đừng chuyển Reader về String chỉ để parse rồi tạo một Reader mới.
+If the application already has a `Reader` from a text source, use the `Reader` directly. Do not turn a `Reader` into a `String` only to parse and create another `Reader`.
 
-## 10. Tái sử dụng ObjectMapper, ObjectReader và ObjectWriter
+## 10. Reusing `ObjectMapper`, `ObjectReader`, and `ObjectWriter`
 
-Tạo ObjectMapper liên tục có thể tốn chi phí vì mapper cần cấu hình factory, module, serializer/deserializer cache và các metadata introspection.
+Repeatedly creating `ObjectMapper` can be costly because the mapper must initialize the factory, modules, serializer/deserializer caches, and introspection metadata.
 
-Không nên:
+Avoid:
 
 ~~~java
 public Order parse(String json) throws IOException {
@@ -501,7 +501,7 @@ public Order parse(String json) throws IOException {
 }
 ~~~
 
-Nên cấu hình mapper một lần:
+Configure the mapper once:
 
 ~~~java
 public final class JsonSupport {
@@ -518,16 +518,16 @@ public final class JsonSupport {
 }
 ~~~
 
-Sau khi cấu hình xong, ObjectMapper có thể được tái sử dụng giữa các thread. Không tiếp tục thay đổi cấu hình mapper trong lúc ứng dụng đang dùng nó.
+Once configured, `ObjectMapper` can be reused across threads. Do not continue mutating mapper configuration while the application is using it.
 
-ObjectReader và ObjectWriter là các đối tượng cấu hình bất biến, thích hợp để tạo sẵn cho từng kiểu hoặc contract:
+`ObjectReader` and `ObjectWriter` are immutable configuration objects suitable for pre-creating per type or contract:
 
 ~~~java
 ObjectReader orderReader = mapper.readerFor(Order.class);
 ObjectWriter orderWriter = mapper.writerFor(Order.class);
 ~~~
 
-Có thể tạo biến thể cho một thao tác cụ thể:
+You can create a variant for a specific operation:
 
 ~~~java
 ObjectWriter prettyWriter = orderWriter.with(
@@ -535,13 +535,13 @@ ObjectWriter prettyWriter = orderWriter.with(
 );
 ~~~
 
-Dùng reader/writer giúp tránh việc mỗi request phải lặp lại cấu hình kiểu và feature.
+Using readers/writers avoids repeating type and feature configuration on every request.
 
-### 10.1. Cẩn thận với cấu hình theo request
+### 10.1. Be Careful with Per-Request Configuration
 
-Nếu mỗi request cần một option khác nhau, hãy tạo reader/writer biến thể từ mapper đã cấu hình thay vì mutate mapper dùng chung.
+If each request needs a different option, create a reader/writer variant from the configured mapper instead of mutating the shared mapper.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectReader strictOrderReader = mapper
@@ -549,13 +549,13 @@ ObjectReader strictOrderReader = mapper
         .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ~~~
 
-Không bật/tắt feature trên ObjectMapper toàn cục giữa hai request vì có thể gây hành vi khó đoán khi nhiều thread cùng chạy.
+Do not toggle features on a global `ObjectMapper` between two requests, as this can cause unpredictable behavior under concurrent execution.
 
-## 11. Không chuyển POJO sang Map nếu chỉ cần truy cập property
+## 11. Do Not Convert a POJO to a `Map` Just to Access Properties
 
-Map hữu ích cho cấu trúc linh hoạt, nhưng chuyển một DTO thành Map chỉ để đọc vài giá trị sẽ tạo thêm collection và boxing.
+`Map` is useful for flexible structures, yet converting a DTO into a `Map` just to read a few values creates extra collections and boxing.
 
-Tránh:
+Avoid:
 
 ~~~java
 Map<String, Object> values = mapper.convertValue(
@@ -566,34 +566,34 @@ Map<String, Object> values = mapper.convertValue(
 String currency = (String) values.get("currency");
 ~~~
 
-Dùng getter:
+Use getters:
 
 ~~~java
 String currency = order.getCurrency();
 ~~~
 
-Map phù hợp khi:
-- Schema không cố định.
-- Consumer nhận field động.
-- Cần biểu diễn extension data.
-- Tích hợp với API thực sự yêu cầu Map.
-- Cần xử lý generic key/value.
+`Map` fits when:
+- The schema is not fixed.
+- Consumers accept dynamic fields.
+- Extension data must be represented.
+- Integrating with an API that genuinely requires `Map`.
+- Handling generic key/value data.
 
-Nếu schema đã biết, DTO thường cho type safety tốt hơn và tránh lookup key bằng String.
+When the schema is known, DTOs usually provide better type safety and avoid `String`-keyed lookups.
 
-## 12. Chỉ materialize JsonNode khi cần khả năng thao tác cây
+## 12. Only Materialize `JsonNode` When Tree Operations Are Needed
 
-JsonNode rất hữu ích cho:
+`JsonNode` is very useful for:
 - JSON Patch.
-- So sánh hai cấu trúc JSON.
-- Truy cập field tùy chọn theo path.
-- Giữ unknown properties.
-- Chọn kiểu đích theo discriminator tùy biến.
-- Chỉnh sửa payload trước khi serialize lại.
+- Comparing two JSON structures.
+- Accessing optional fields by path.
+- Preserving unknown properties.
+- Selecting target types via custom discriminators.
+- Modifying payloads before serializing again.
 
-Nhưng nếu chỉ cần kiểm tra một field cố định, có thể dùng DTO hoặc streaming parser.
+But if you only need to inspect a fixed field, you can use a DTO or a streaming parser.
 
-Ví dụ cần sửa một field trong payload động:
+Example needing to modify a field in a dynamic payload:
 
 ~~~java
 ObjectNode root = (ObjectNode) mapper.readTree(inputStream);
@@ -602,13 +602,13 @@ root.put("processed", true);
 mapper.writeValue(outputStream, root);
 ~~~
 
-Tree là lựa chọn hợp lý vì ứng dụng thực sự cần thay đổi cấu trúc JSON.
+A tree is a sensible choice because the application actually needs to alter the JSON structure.
 
-Ngược lại, nếu chỉ cần thêm một field vào object đã biết, có thể thêm property vào DTO và serialize DTO đó. Không cần chuyển DTO sang tree rồi sửa tree.
+Conversely, if you only need to add a field to a known object, add the property to the DTO and serialize that DTO. No need to convert the DTO to a tree and edit the tree.
 
-## 13. Tránh parse, convert và serialize lặp lại trong vòng lặp
+## 13. Avoid Repeated Parsing, Converting, and Serializing in Loops
 
-Một anti-pattern khác là tạo mapper hoặc chuyển đổi nhiều lần cho mỗi phần tử:
+Another anti-pattern is creating a mapper or converting multiple times per element:
 
 ~~~java
 for (String json : messages) {
@@ -619,7 +619,7 @@ for (String json : messages) {
 }
 ~~~
 
-Nếu kiểu đích cố định, đọc trực tiếp bằng reader đã cấu hình:
+If the target type is fixed, read directly with a configured reader:
 
 ~~~java
 ObjectReader eventReader = mapper.readerFor(Event.class);
@@ -630,22 +630,22 @@ for (String json : messages) {
 }
 ~~~
 
-Nếu messages là một nguồn stream hoặc file chứa nhiều record, tốt hơn là dùng parser/reader tuần tự để tránh giữ tất cả String trong List.
+If `messages` comes from a stream or file with many records, it is better to use a sequential parser/reader to avoid holding every `String` in a `List`.
 
-Điều cần tránh:
-- Tạo ObjectMapper trong vòng lặp.
-- Parse thành tree rồi chuyển ngay thành POJO.
-- Serialize object thành String rồi parse lại.
-- Tạo Map chỉ để đọc field đã có getter.
-- Giữ nhiều bản sao payload trong một batch.
+What to avoid:
+- Creating `ObjectMapper` inside a loop.
+- Parsing into a tree and immediately converting to a POJO.
+- Serializing an object to `String` and parsing it back.
+- Creating a `Map` just to read fields that already have getters.
+- Holding multiple copies of payloads in a batch.
 
-## 14. Custom serializer/deserializer có thể loại bỏ bước hậu xử lý
+## 14. Custom Serializers/Deserializers Can Eliminate Post-Processing Steps
 
-Đôi khi ứng dụng serialize DTO thành JsonNode hoặc Map, sau đó sửa tên field, format ngày hoặc cấu trúc lồng nhau bằng một vòng lặp hậu xử lý.
+Sometimes applications serialize a DTO to a `JsonNode` or `Map`, then fix field names, date formats, or nested structures in a post-processing loop.
 
-Nếu format đó là hợp đồng ổn định, có thể dùng annotation hoặc custom serializer/deserializer để định nghĩa representation trực tiếp.
+If that format is a stable contract, you can use annotations or a custom serializer/deserializer to define the representation directly.
 
-Ví dụ custom serializer ghi một kiểu ngày theo định dạng cụ thể:
+Example custom serializer writing a date type in a specific format:
 
 ~~~java
 public class LocalDateSerializer
@@ -666,181 +666,180 @@ public class LocalDateSerializer
 }
 ~~~
 
-Đăng ký serializer qua module hoặc annotation phù hợp. Khi đó, object được serialize theo wire format ngay từ đầu, không cần tạo tree rồi đổi từng field sau đó.
+Register the serializer through an appropriate module or annotation. That way, the object is serialized to the wire format from the start without building a tree and editing fields afterward.
 
-Tuy nhiên, custom serializer tăng độ phức tạp và có thể ảnh hưởng đến nhiều API dùng chung kiểu đó. Chỉ dùng khi representation là một phần của contract và không thể diễn đạt rõ bằng annotation hoặc DTO riêng.
+However, custom serializers add complexity and can affect multiple APIs sharing that type. Use them only when the representation is part of the contract and cannot be expressed clearly with annotations or a dedicated DTO.
 
-## 15. Khi cần đọc lại token, TokenBuffer có thể hợp lý
+## 15. When Tokens Must Be Re-Read, `TokenBuffer` Can Make Sense
 
-JsonParser là forward-only: sau khi đã đọc qua token, parser thông thường không thể quay lại token cũ.
+`JsonParser` is forward-only: once a token has been read past, a standard parser cannot rewind to older tokens.
 
-Nếu một thành phần cần đọc discriminator trước, sau đó một thành phần khác cần deserialize toàn bộ object từ đầu, có thể cần buffer token.
+If one component needs to read a discriminator first and another component needs to deserialize the whole object from the beginning, token buffering may be needed.
 
-Jackson có TokenBuffer để giữ token trong bộ nhớ và tạo parser mới đọc lại chúng. Đây là một biểu diễn trung gian, nhưng nó có mục đích cụ thể: cho phép replay token mà không cần serialize thành JSON text.
+Jackson provides `TokenBuffer` to retain tokens in memory and create a new parser to replay them. This is an intermediate representation, yet it serves a specific purpose: allowing token replay without serializing to JSON text.
 
-Sử dụng TokenBuffer khi:
-- Một phần của pipeline cần xem trước token.
-- Sau đó cần replay cùng token stream.
-- Không thể đọc lại nguồn ban đầu.
-- Không muốn tạo String JSON trung gian.
+Use `TokenBuffer` when:
+- Part of a pipeline must look ahead at tokens.
+- The same token stream must later be replayed.
+- The original source cannot be re-read.
+- You want to avoid generating an intermediate JSON `String`.
 
-Không dùng TokenBuffer nếu có thể:
-- Đọc discriminator và chọn subtype bằng @JsonTypeInfo chuẩn.
-- Dùng một custom deserializer điều phối việc đọc.
-- Đọc trực tiếp nguồn thành kiểu đích.
-- Lưu một vài giá trị nhỏ thay vì toàn bộ token stream.
+Do not use `TokenBuffer` if you can:
+- Read the discriminator and select subtypes using standard `@JsonTypeInfo`.
+- Use a custom deserializer to coordinate reading.
+- Read the source directly into the target type.
+- Store a couple of small values instead of the entire token stream.
 
-TokenBuffer vẫn dùng bộ nhớ theo số lượng và kích thước token. Nó không phải cơ chế zero-copy.
+`TokenBuffer` still consumes memory proportional to token count and size. It is not a zero-copy mechanism.
 
-## 16. Chọn giữa POJO, JsonNode, Map và streaming parser
+## 16. Choosing Between POJO, `JsonNode`, `Map`, and Streaming Parser
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Typically Appropriate Choice | Reason |
 |---|---|---|
-| Schema cố định, kiểu đích rõ | POJO + ObjectReader | Data binding trực tiếp và type safety |
-| JSON động, cần sửa cấu trúc | JsonNode | Truy cập và biến đổi cây thuận tiện |
-| Field động theo key/value | Map | Không cần model cố định |
-| File rất lớn, xử lý từng record | JsonParser + ObjectReader | Không giữ toàn bộ document |
-| Output lớn hoặc tạo token từng phần | JsonGenerator | Ghi tuần tự ra stream |
-| Chuyển object Java sang DTO tương thích | convertValue hoặc mapper chuyên dụng | Không cần textual JSON round trip |
-| Chuyển JsonNode sang POJO | treeToValue | Không tạo String trung gian |
-| Cần replay token đã đọc | TokenBuffer | Giữ token stream trong bộ nhớ |
+| Fixed schema, clear target type | POJO + `ObjectReader` | Direct data binding and type safety |
+| Dynamic JSON, need structural edits | `JsonNode` | Convenient tree access and transformation |
+| Dynamic key/value fields | `Map` | No fixed model required |
+| Very large file, per-record processing | `JsonParser` + `ObjectReader` | Avoids holding entire document |
+| Large output or incremental token creation | `JsonGenerator` | Writes sequentially to stream |
+| Converting Java object to compatible DTO | `convertValue` or dedicated mapper | No textual JSON round trip |
+| Converting `JsonNode` to POJO | `treeToValue` | No intermediate `String` created |
+| Need to replay already-read tokens | `TokenBuffer` | Holds token stream in memory |
 
-Không nên chọn streaming chỉ vì nghe nói nó nhanh. Nếu payload nhỏ và POJO đơn giản, readValue thường vừa ngắn vừa hiệu quả. Streaming chỉ đáng dùng khi cần kiểm soát bộ nhớ, xử lý tuần tự hoặc định dạng có kích thước lớn.
+Do not choose streaming merely because it sounds fast. If payloads are small and POJOs are simple, `readValue` is both concise and efficient. Streaming is worthwhile when you need memory control, sequential processing, or large-format handling.
 
-## 17. Đo hiệu năng thay vì suy đoán
+## 17. Measure Performance Instead of Guessing
 
-Một cách chuyển đổi ít bước hơn thường giảm allocation, nhưng mức cải thiện thực tế phụ thuộc:
-- Kích thước payload.
-- Độ sâu object graph.
-- Số lượng field.
-- Serializer/deserializer tùy chỉnh.
-- Cấu hình mapper.
-- Tốc độ nguồn và đích.
-- Tần suất request.
-- Chi phí xử lý nghiệp vụ sau deserialize.
+An approach with fewer conversion steps usually reduces allocation, yet actual improvement depends on:
+- Payload size.
+- Object graph depth.
+- Field count.
+- Custom serializers/deserializers.
+- Mapper configuration.
+- Source and sink speed.
+- Request rate.
+- Post-deserialization business processing cost.
 
-Không nên kết luận chỉ từ số dòng code hoặc một lần chạy local.
+Do not conclude from line count or a single local run.
 
-### 17.1. So sánh các pipeline tương đương
+### 17.1. Comparing Equivalent Pipelines
 
-Một benchmark có thể so sánh:
+A benchmark can compare:
 
-1. readValue trực tiếp từ byte[] hoặc InputStream.
-2. readTree rồi treeToValue.
-3. readTree, convertValue sang Map rồi convertValue sang DTO.
-4. String parse lại từ JSON đã serialize.
-5. Parser streaming cho file chứa nhiều record.
+1. Direct `readValue` from `byte[]` or `InputStream`.
+2. `readTree` followed by `treeToValue`.
+3. `readTree`, `convertValue` to `Map`, then `convertValue` to DTO.
+4. Parsing a `String` re-serialized from JSON.
+5. Streaming parser for a multi-record file.
 
-Đảm bảo mỗi phương án tạo cùng kết quả và thực hiện cùng validation/nghiệp vụ. Nếu một phương án bỏ qua công việc mà phương án khác thực hiện, phép so sánh không công bằng.
+Ensure each option produces the same result and executes the same validation/business work. If one option skips work that another performs, the comparison is unfair.
 
-### 17.2. Dùng JMH cho microbenchmark
+### 17.2. Using JMH for Microbenchmarks
 
-JMH phù hợp để đo throughput, latency và allocation trong một JVM có warmup/fork được kiểm soát.
+JMH is suitable for measuring throughput, latency, and allocation in a JVM with controlled warmup/forks.
 
-Các nguyên tắc:
-- Dùng payload đại diện cho production.
-- Warmup trước khi đo.
-- Chạy nhiều fork để giảm ảnh hưởng trạng thái JVM.
-- Dùng Blackhole hoặc trả kết quả để tránh dead-code elimination.
-- Đo allocation rate và GC, không chỉ thời gian.
-- Giữ mapper configuration giống nhau.
-- Tách chi phí parse, convert và business processing nếu cần.
+Principles:
+- Use payloads representative of production.
+- Warm up before measuring.
+- Run multiple forks to reduce JVM state interference.
+- Use `Blackhole` or return results to avoid dead-code elimination.
+- Measure allocation rate and GC, not only time.
+- Keep mapper configuration identical.
+- Separate parse, conversion, and business processing costs if needed.
 
-Không dùng một vòng lặp System.nanoTime đơn giản làm kết luận cuối cùng. JIT compilation, GC, CPU scaling và cache có thể làm kết quả sai lệch.
+Do not use a simple `System.nanoTime` loop as a final conclusion. JIT compilation, GC, CPU scaling, and caches can distort results.
 
-### 17.3. Đo end-to-end
+### 17.3. End-to-End Measurement
 
-Microbenchmark cho biết chi phí của một đoạn code. Production còn có network, database, validation, logging, serialization response và concurrency.
+Microbenchmarks reveal the cost of a code snippet. Production also involves network, database, validation, logging, response serialization, and concurrency.
 
-Sau khi tối ưu cục bộ, hãy quan sát:
+After local optimization, observe:
 - Throughput.
 - p50/p95/p99 latency.
 - Heap allocation.
-- GC frequency và pause.
+- GC frequency and pauses.
 - Payload size.
 - CPU utilization.
-- Số request đồng thời.
+- Concurrent request count.
 
-Một pipeline parse nhanh hơn chưa chắc cải thiện đáng kể thời gian request nếu database mới là bottleneck.
+A faster parsing pipeline may not noticeably improve request latency if the database is the bottleneck.
 
-## 18. Những trường hợp biểu diễn trung gian là lựa chọn đúng
+## 18. Cases Where Intermediate Representations Are the Right Choice
 
-Không nên loại bỏ mọi bước trung gian. Có những yêu cầu khiến JsonNode, Map, byte[] hoặc TokenBuffer trở thành lựa chọn hợp lý.
+Do not strip out every intermediate step. Some requirements make `JsonNode`, `Map`, `byte[]`, or `TokenBuffer` the right choice.
 
-**JsonNode** phù hợp khi schema động, cần sửa tree, kiểm tra cấu trúc tùy biến hoặc giữ field chưa biết.
+**`JsonNode`** fits when schemas are dynamic, trees need editing, custom structural checks are required, or unknown fields must be preserved.
 
-**Map** phù hợp khi làm việc với extension data hoặc API nhận key/value động.
+**`Map`** fits when working with extension data or APIs accepting dynamic key/value pairs.
 
-**byte[]** phù hợp khi cần ký trên bytes gốc, retry cùng payload, truyền cho API binary hoặc lưu buffer có giới hạn.
+**`byte[]`** fits when signing raw bytes, retrying the same payload, calling binary APIs, or holding a bounded buffer.
 
-**String** phù hợp khi contract yêu cầu text, cần hiển thị hoặc chuyển cho API chỉ nhận chuỗi.
+**`String`** fits when contracts require text, display is needed, or passing to string-only APIs.
 
-**TokenBuffer** phù hợp khi cần replay token stream mà không thể đọc lại nguồn.
+**`TokenBuffer`** fits when replaying a token stream without being able to re-read the source.
 
-Hãy hỏi: biểu diễn này mang lại khả năng nào mà đường đi trực tiếp không cung cấp? Nếu không có câu trả lời cụ thể, có thể đang tạo một bước trung gian không cần thiết.
+Ask: what capability does this representation provide that the direct path does not? If there is no concrete answer, you may be creating an unnecessary intermediate step.
 
-## 19. Những lưu ý khi dùng stream
+## 19. Considerations When Using Streams
 
-Đọc trực tiếp từ InputStream giúp tránh buffer trung gian do ứng dụng tự tạo, nhưng cần quản lý tài nguyên và lỗi đúng cách.
+Reading directly from an `InputStream` avoids application-created intermediate buffers, but requires proper resource and error management.
 
-- Quy định rõ ai sở hữu và đóng InputStream/OutputStream.
-- Không đọc lại một stream đã tiêu thụ trừ khi nguồn hỗ trợ reset/seek hoặc dữ liệu đã được buffer có chủ đích.
-- Đặt giới hạn kích thước request, số record và độ sâu JSON.
-- Xử lý EOF và JSON bị cắt cụt.
-- Không giả định stream luôn có sẵn toàn bộ payload ngay lập tức.
-- Nếu cần retry, thiết kế nguồn replayable hoặc lưu buffer có giới hạn.
-- Không giữ parser/generator lâu hơn vòng đời request nếu không cần.
+- Clearly define who owns and closes `InputStream`/`OutputStream`.
+- Do not re-read an already-consumed stream unless the source supports reset/seek or data was intentionally buffered.
+- Enforce limits on request size, record count, and JSON depth.
+- Handle EOF and truncated JSON.
+- Do not assume a stream always has the entire payload available immediately.
+- If retries are needed, design a replayable source or keep a bounded buffer.
+- Do not hold parsers/generators longer than the request lifecycle unnecessarily.
 
-Trong web framework, để framework quản lý body stream thường an toàn hơn việc tự đọc body nhiều lần trong filter và controller.
+In web frameworks, letting the framework manage body streams is usually safer than reading the body multiple times in filters and controllers.
 
-## 20. Quy trình đơn giản hóa pipeline Jackson
+## 20. Process for Simplifying a Jackson Pipeline
 
-Khi gặp code có nhiều bước chuyển đổi, hãy lần theo đường đi của payload:
+When encountering code with many conversion steps, trace the payload path:
 
-1. Xác định nguồn dữ liệu ban đầu: bytes, stream, Reader hay String.
-2. Xác định kiểu đích cuối cùng và schema có cố định không.
-3. Ghi lại mọi bước tạo String, byte[], JsonNode, Map hoặc TokenBuffer.
-4. Với schema cố định, thử readValue trực tiếp vào DTO.
-5. Với object Java trong bộ nhớ, cân nhắc convertValue hoặc mapping tường minh thay cho JSON text round trip.
-6. Với JsonNode đã có, dùng treeToValue nếu cần chuyển node sang POJO.
-7. Với output stream, dùng writeValue thay cho writeValueAsString rồi encode bytes.
-8. Với file lớn, xử lý token hoặc record theo streaming.
-9. Chỉ giữ biểu diễn trung gian khi cần inspect, transform, replay hoặc forward dữ liệu.
-10. Tái sử dụng ObjectMapper và reader/writer đã cấu hình.
-11. Đo allocation, GC và latency trên payload thực tế.
-12. Kiểm tra lại error handling, validation, resource ownership và tương thích dữ liệu sau thay đổi.
+1. Identify the initial data source: bytes, stream, `Reader`, or `String`.
+2. Identify the final target type and whether the schema is fixed.
+3. Note every step creating a `String`, `byte[]`, `JsonNode`, `Map`, or `TokenBuffer`.
+4. For fixed schemas, try `readValue` directly into the DTO.
+5. For in-memory Java objects, consider `convertValue` or explicit mapping instead of a textual JSON round trip.
+6. With an existing `JsonNode`, use `treeToValue` when converting the node to a POJO.
+7. With output streams, use `writeValue` instead of `writeValueAsString` followed by byte encoding.
+8. For large files, process tokens or records via streaming.
+9. Retain intermediate representations only when inspecting, transforming, replaying, or forwarding data.
+10. Reuse configured `ObjectMapper` and readers/writers.
+11. Measure allocation, GC, and latency on realistic payloads.
+12. Re-verify error handling, validation, resource ownership, and data compatibility after changes.
 
-## 21. Các anti-pattern thường gặp
+## 21. Common Anti-Patterns
 
-| Anti-pattern | Chi phí hoặc rủi ro | Cách đơn giản hơn |
+| Anti-pattern | Cost or Risk | Simpler Alternative |
 |---|---|---|
-| readTree rồi treeToValue ngay lập tức | Tạo toàn bộ cây rồi tạo POJO | readValue trực tiếp |
-| writeValueAsString rồi readValue | Serialize, encode, parse lại | convertValue hoặc mapping tường minh |
-| writeValueAsString rồi getBytes | Tạo String và byte[] | writeValue(OutputStream, value) |
-| readAllBytes rồi tạo String rồi parse | Giữ nhiều bản sao payload | readValue(InputStream, Type) |
-| POJO sang Map chỉ để gọi getter | Tạo Map và boxing | Dùng getter |
-| ObjectMapper mới trong mỗi request | Lặp cấu hình và mất cache | Tái sử dụng mapper |
-| Parse request hai lần | Đọc và materialize payload lặp lại | Deserialize một lần rồi validate DTO |
-| JsonNode chỉ để đọc field cố định | Tạo tree không cần thiết | DTO hoặc JsonParser |
-| readAll cho file rất lớn | Giữ toàn bộ record trong heap | Duyệt tuần tự |
-| Custom tree rewrite cho format cố định | Tạo tree và vòng lặp hậu xử lý | DTO hoặc custom serializer |
+| `readTree` then `treeToValue` immediately | Builds entire tree then builds POJO | Direct `readValue` |
+| `writeValueAsString` then `readValue` | Serialize, encode, parse back | `convertValue` or explicit mapping |
+| `writeValueAsString` then `getBytes` | Creates `String` and `byte[]` | `writeValue(OutputStream, value)` |
+| `readAllBytes` then build `String` then parse | Keeps multiple payload copies | `readValue(InputStream, Type)` |
+| POJO to `Map` just to call getters | Creates `Map` and boxing | Use getters |
+| New `ObjectMapper` per request | Repeats configuration and loses caches | Reuse mapper |
+| Parsing the same request twice | Reads and materializes payload repeatedly | Deserialize once then validate DTO |
+| `JsonNode` just to read fixed fields | Builds unnecessary tree | DTO or `JsonParser` |
+| `readAll` on huge files | Keeps all records in heap | Iterate sequentially |
+| Custom tree rewrite for fixed format | Builds tree and post-processing loop | DTO or custom serializer |
 
-## 22. Những điểm cần nhớ
+## 22. Key Takeaways
 
-- Đường đi trực tiếp từ InputStream/Reader đến POJO thường phù hợp khi schema đã biết.
-- Ghi trực tiếp bằng ObjectWriter hoặc ObjectMapper vào OutputStream giúp tránh String và byte[] trung gian.
-- Không serialize rồi deserialize lại cùng object chỉ để chuyển kiểu; cân nhắc convertValue hoặc mapping tường minh.
-- convertValue tránh textual JSON round trip nhưng vẫn thực hiện chuyển đổi qua token buffer nội bộ, không phải zero-copy.
-- treeToValue chuyển JsonNode đã có thành POJO mà không cần serialize node thành String.
-- valueToTree vẫn phải duyệt object và tạo tree; dùng khi cần thao tác cấu trúc JSON.
-- JsonNode phù hợp với schema động, tree transformation và extension fields.
-- JsonParser/JsonGenerator phù hợp với streaming và xử lý dữ liệu lớn.
-- MappingIterator hoặc parser loop giúp tránh giữ toàn bộ file trong List.
-- TokenBuffer chỉ nên dùng khi cần replay token stream.
-- Tái sử dụng ObjectMapper sau khi cấu hình; dùng ObjectReader/ObjectWriter cho kiểu và contract cụ thể.
-- Streaming giảm nhu cầu giữ toàn bộ document nhưng không loại bỏ mọi allocation.
-- Đừng tối ưu chỉ dựa trên cảm giác; đo throughput, latency, allocation và GC với dữ liệu đại diện.
-- Chỉ loại bỏ biểu diễn trung gian khi nó không cung cấp giá trị cần thiết cho xử lý.
+- A direct path from `InputStream`/`Reader` to POJO is usually appropriate when the schema is known.
+- Writing directly with `ObjectWriter` or `ObjectMapper` to an `OutputStream` avoids intermediate `String` and `byte[]` objects.
+- Never serialize and deserialize the same object back just to change types; consider `convertValue` or explicit mapping.
+- `convertValue` avoids textual JSON round-tripping yet still converts via an internal token buffer; it is not zero-copy.
+- `treeToValue` converts an existing `JsonNode` to a POJO without serializing the node to a `String`.
+- `valueToTree` still traverses the object and builds a tree; use it when JSON structural manipulation is needed.
+- `JsonNode` fits dynamic schemas, tree transformations, and extension fields.
+- `JsonParser`/`JsonGenerator` fit streaming and processing large data.
+- `MappingIterator` or a parser loop avoids holding an entire file in a `List`.
+- `TokenBuffer` should only be used when replaying a token stream is necessary.
+- Reuse `ObjectMapper` after configuration; use `ObjectReader`/`ObjectWriter` for specific types and contracts.
+- Streaming reduces the need to hold the entire document, but does not eliminate all allocations.
+- Do not optimize on gut feeling alone; measure throughput, latency, allocation, and GC with representative data.
+- Remove an intermediate representation only when it provides no needed processing value.
 
-Tối ưu pipeline Jackson bắt đầu bằng việc nhìn rõ dữ liệu đang đi qua những biểu diễn nào. Nếu schema đã biết, hãy đọc thẳng vào DTO và ghi thẳng ra stream. Nếu cần cấu trúc động, dùng JsonNode một lần và thao tác trên cây đó. Nếu cần xử lý dữ liệu lớn, dùng parser/generator theo kiểu streaming. Khi mỗi biểu diễn được tạo vì một lý do cụ thể, ứng dụng giảm allocation và công việc parse/serialize lặp lại mà vẫn giữ code dễ hiểu, an toàn và đúng hợp đồng.
-
+Optimizing a Jackson pipeline begins by seeing clearly which representations data passes through. If the schema is known, read straight into a DTO and write straight to a stream. If dynamic structure is needed, build a `JsonNode` once and manipulate that tree. If large data must be processed, use streaming parsers/generators. When every representation is created for a specific reason, the application reduces allocation and duplicate parse/serialize work while keeping code readable, safe, and true to contract.

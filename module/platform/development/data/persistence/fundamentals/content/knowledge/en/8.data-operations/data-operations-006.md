@@ -1,78 +1,78 @@
-# Cập nhật có điều kiện theo trạng thái hiện tại
+# Conditional Updates Based on Current State
 
-Trong chương **Thao tác dữ liệu** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, một lệnh cập nhật không chỉ trả lời câu hỏi “ghi giá trị mới là gì?” mà còn phải trả lời **“chỉ được ghi nếu trạng thái hiện tại còn cho phép thay đổi này hay không?”**. Chẳng hạn, chỉ xác nhận lượt giữ chỗ đang chờ và chưa hết hạn, chỉ hủy đơn chưa giao, chỉ duyệt yêu cầu chưa được duyệt, hoặc chỉ trừ tồn kho khi số lượng còn đủ.
+In the **Data Operations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, an update command does not merely answer "what new value should be written?"—it must also answer **"should this write be allowed only if the current state still permits this transition?"** For instance, confirm a reservation only while pending and unexpired, cancel an order only before shipment, approve a request only once, or deduct inventory only when enough stock remains.
 
-Nếu ứng dụng Java đọc trạng thái, kiểm tra ở bộ nhớ rồi thực hiện `UPDATE` không điều kiện, hai request đồng thời có thể cùng quyết định dựa trên dữ liệu cũ. Kết quả là một thao tác hợp lệ bị ghi đè, một chuyển trạng thái không được phép xảy ra hoặc một tác động nghiệp vụ bị lặp. **Cập nhật có điều kiện (conditional update)** chuyển điều kiện chấp nhận vào chính câu lệnh ghi tại nguồn dữ liệu có thẩm quyền.
+If a Java application reads state, checks it in memory, and then executes an unconditional `UPDATE`, two concurrent requests can both decide based on stale data. As a result, a valid operation is overwritten, a forbidden state transition occurs, or a business effect executes twice. A **conditional update** pushes the acceptance predicate directly into the write statement at the authoritative data store.
 
-Bài học kết hợp mô hình trạng thái, lược đồ, truy vấn, chỉ mục, giao dịch, cô lập và kiểm soát đồng thời với ranh giới persistence Java/JDBC, xử lý lỗi kết nối, retry, idempotency, audit/outbox, bảo mật, migration và tối ưu hiệu năng.
+This lesson integrates state models, schemas, queries, indexes, transactions, isolation, and concurrency control with Java/JDBC persistence boundaries, connection-error handling, retries, idempotency, audit/outbox patterns, security, migrations, and performance tuning.
 
-**Mục tiêu học tập**
+**Learning objectives**
 
-- Xây dựng điều kiện chuyển trạng thái hợp lệ thay vì chỉ thay giá trị cột.
-- Phân biệt bước *kiểm tra trước khi ghi* và lệnh `UPDATE ... WHERE` bảo vệ bất biến tại thời điểm ghi.
-- Dùng điều kiện `state`, `version`, quyền sở hữu và thời hạn để ngăn cập nhật đè hoặc chuyển trạng thái sai.
-- Hiểu ý nghĩa của số hàng bị ảnh hưởng, `RETURNING`, kết quả không xác định lúc commit và retry.
-- Viết Java/JDBC cập nhật trạng thái và ghi outbox trong một transaction; nhận diện giới hạn khi thao tác trải qua nhiều dịch vụ.
-- Kiểm thử các tình huống cạnh tranh và quan sát hiệu năng khi nhiều request cùng tác động một đối tượng.
+- Formulate valid state-transition predicates instead of merely overwriting column values.
+- Distinguish *checking before writing* from an `UPDATE ... WHERE` statement that enforces invariants at write time.
+- Use `state`, `version`, ownership, and expiration predicates to prevent overwrites and illegal transitions.
+- Understand affected row counts, `RETURNING`, uncertain commit outcomes, and retries.
+- Write Java/JDBC code that updates state and records an outbox event in one transaction, and recognize limits across multiple services.
+- Test concurrent contention and observe performance when multiple requests target the same object.
 
-## 1. Bắt đầu bằng bất biến và máy trạng thái
+## 1. Start with invariants and a state machine
 
-Giả sử dịch vụ đặt chỗ có một **Reservation** với bốn trạng thái:
+Suppose a booking service has a **Reservation** with four states:
 
-| Trạng thái | Ý nghĩa | Có được chuyển tiếp không? |
+| State | Meaning | Allowed transitions? |
 | --- | --- | --- |
-| `PENDING` | Đã tạo lượt giữ chỗ; chưa xác nhận và còn thời hạn | Có thể xác nhận, hủy hoặc đánh dấu hết hạn theo điều kiện |
-| `CONFIRMED` | Giữ chỗ được xác nhận | Kết thúc trong mô hình đơn giản này |
-| `CANCELLED` | Người dùng/hệ thống đã hủy trước khi xác nhận | Kết thúc |
-| `EXPIRED` | Hết hạn mà không được xác nhận | Kết thúc |
+| `PENDING` | Hold created; unconfirmed and not yet expired | Can transition to confirmed, cancelled, or expired under conditions |
+| `CONFIRMED` | Reservation confirmed | Terminal in this simplified model |
+| `CANCELLED` | Cancelled by user/system before confirmation | Terminal |
+| `EXPIRED` | Timed out without confirmation | Terminal |
 
-Một máy trạng thái đơn giản:
+A simple state machine:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> CONFIRMED: Xác nhận khi chưa hết hạn
-    PENDING --> CANCELLED: Hủy
-    PENDING --> EXPIRED: Xử lý hết hạn
+    PENDING --> CONFIRMED: Confirm before expiry
+    PENDING --> CANCELLED: Cancel
+    PENDING --> EXPIRED: Expiry sweep
     CONFIRMED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ~~~
 
-Trong ví dụ này, **không tồn tại** chuyển `CANCELLED → CONFIRMED`, `EXPIRED → CONFIRMED` hoặc `CONFIRMED → EXPIRED`. Nếu sản phẩm cho phép hoàn tiền hay mở lại chỗ, đó là **quy trình nghiệp vụ mới**, cần định nghĩa trạng thái và sự kiện riêng, không tự tùy tiện cho phép mọi thao tác ghi một state khác.
+In this example, transitions `CANCELLED → CONFIRMED`, `EXPIRED → CONFIRMED`, and `CONFIRMED → EXPIRED` **do not exist**. If the product allows refunds or reopening a booking, that is a **new business flow** requiring its own states and events rather than allowing arbitrary writes to overwrite states.
 
-Quy tắc xác nhận có thể phát biểu chính xác:
+The confirmation rule can be stated precisely:
 
-> Chỉ chuyển reservation từ `PENDING` sang `CONFIRMED` khi đúng tenant sở hữu, phiên bản khách đã quan sát còn khớp và thời hạn xác nhận chưa qua tại thời điểm quyết định ghi.
+> Transition a reservation from `PENDING` to `CONFIRMED` only when owned by the authorized tenant, the version observed by the caller still matches, and the confirmation deadline has not passed at the moment the write decision is evaluated.
 
-Đây là một **bất biến có điều kiện**, khác với ràng buộc `CHECK (state IN (...))`: `CHECK` chỉ chặn giá trị trạng thái không hợp lệ, nhưng không biết lịch sử để tự chặn mọi chuyển trạng thái sai từ giá trị cũ sang giá trị mới.
+This is a **conditional transition invariant**, distinct from a `CHECK (state IN (...))` constraint: `CHECK` blocks invalid state strings, but it has no history to forbid illegal transitions from an old value to a new value.
 
-## 2. Vì sao đọc, kiểm tra rồi ghi có thể sai?
+## 2. Why read, check, then write can fail
 
-Một triển khai dễ gặp:
+A common flawed implementation:
 
 ~~~java
-// Mã sai về kiểm soát đồng thời, chỉ dùng để phân tích lỗi.
+// Broken concurrency code, shown only for failure analysis.
 Reservation current = repository.findById(reservationId);
 if (current.state().equals("PENDING")) {
     repository.updateState(reservationId, "CONFIRMED");
 }
 ~~~
 
-Giữa `findById` và `updateState`, một request khác có thể hủy lượt giữ chỗ.
+Between `findById` and `updateState`, another request may cancel the reservation.
 
-| Thời điểm | Request A: xác nhận | Request B: hủy |
+| Time | Request A: confirm | Request B: cancel |
 | --- | --- | --- |
-| T1 | Đọc trạng thái `PENDING` | |
-| T2 | | Đọc trạng thái `PENDING` |
-| T3 | | Ghi `CANCELLED`, commit |
-| T4 | Ghi `CONFIRMED` **không có điều kiện** | |
-| T5 | Commit | |
-| Hậu quả | Lượt giữ chỗ đã hủy lại thành xác nhận | |
+| T1 | Reads state `PENDING` | |
+| T2 | | Reads state `PENDING` |
+| T3 | | Writes `CANCELLED`, commits |
+| T4 | Writes `CONFIRMED` **unconditionally** | |
+| T5 | Commits | |
+| Outcome | A cancelled reservation becomes confirmed | |
 
-Đây là biến thể của lỗi **time-of-check to time-of-use (TOCTOU)** và có thể gây *lost update*: quyết định được đưa ra từ dữ liệu cũ rồi ghi đè trạng thái mới hơn.
+This is a variant of **time-of-check to time-of-use (TOCTOU)** and causes *lost updates*: a decision made on stale data overwrites newer state.
 
-Chỉ thêm một transaction quanh `SELECT` và `UPDATE` chưa bảo đảm đúng ở mọi isolation level thông dụng. Hai transaction có thể cùng đọc một giá trị trước khi một transaction thay đổi nó. Để bảo vệ quy tắc, có thể dùng khóa hàng và một protocol nhất quán hoặc, cho trường hợp một hàng đơn giản, đưa predicate vào lệnh cập nhật.
+Merely wrapping `SELECT` and `UPDATE` in a transaction does not guarantee correctness across all common isolation levels. Two transactions can still read the same value before either writes. To enforce the rule, use row locking with a consistent protocol or, for a simple single-row invariant, put the predicate directly into the update statement.
 
 ~~~sql
 UPDATE reservation
@@ -81,11 +81,11 @@ WHERE reservation_id = :id
   AND state = 'PENDING';
 ~~~
 
-Ở đây, **điều kiện thuộc chính câu lệnh ghi**. Khi hàng đã chuyển sang `CANCELLED` và transaction đó commit trước khi lệnh xác nhận có thể cập nhật hàng, điều kiện `state = 'PENDING'` không còn đúng. Lệnh xác nhận không được coi là thành công nếu không sửa được hàng.
+Here, **the condition belongs to the write statement itself**. If another transaction transitioned the row to `CANCELLED` and committed before the confirm command updates it, `state = 'PENDING'` no longer matches. Confirming cannot be treated as succeeding when it failed to modify the row.
 
-## 3. Lược đồ minh họa cho dữ liệu có trạng thái
+## 3. Illustrative schema for stateful data
 
-Các ví dụ tiếp theo sử dụng **PostgreSQL** và một reservation có định danh toàn cục, tenant, thời hạn và phiên bản. Khi dùng hệ quản trị khác, cần đổi cú pháp `TIMESTAMPTZ`, `RETURNING`, hàm thời gian và kiểm tra semantics concurrency tương ứng.
+The following examples use **PostgreSQL** and a reservation with a global ID, tenant, expiration timestamp, and version. When porting to another DBMS, adapt `TIMESTAMPTZ`, `RETURNING`, clock functions, and verify concurrency semantics.
 
 ~~~sql
 CREATE TABLE reservation (
@@ -111,24 +111,24 @@ ON reservation (expires_at, reservation_id)
 WHERE state = 'PENDING';
 ~~~
 
-**Vai trò từng trường:**
+**Role of each column:**
 
-- `state` biểu diễn giai đoạn nghiệp vụ hiện tại; không dùng các chuỗi không khai báo.
-- `version` tăng sau mỗi thay đổi được chấp nhận, phục vụ **optimistic locking**.
-- `tenant_id` bảo vệ phạm vi sở hữu; giá trị phải lấy từ ngữ cảnh xác thực, không tin trực tiếp tenant do client tự chọn.
-- `expires_at` là thời điểm tuyệt đối để kiểm tra quyền xác nhận; dùng kiểu có ngữ nghĩa múi giờ rõ.
-- `confirmed_at`, `cancelled_at` ghi thời điểm thực thi chuyển trạng thái tương ứng.
-- Index partial hỗ trợ worker tìm các reservation `PENDING` hết hạn. Truy vấn một reservation theo `reservation_id` đã có khóa chính; không nên tạo thêm chỉ mục `state` cho đường ghi này một cách máy móc.
+- `state` represents the current business phase; never allow undeclared strings.
+- `version` increments on every accepted change for **optimistic locking**.
+- `tenant_id` protects ownership boundaries; derive it from the authentication context, never trusting client-supplied tenants blindly.
+- `expires_at` is an absolute instant for verifying confirmation eligibility; use a type with unambiguous time-zone semantics.
+- `confirmed_at` and `cancelled_at` record when the corresponding transitions executed.
+- The partial index helps background workers locate expired `PENDING` reservations. Single-row lookups by `reservation_id` already use the primary key; do not blindly add a separate `state` index for that write path.
 
-Các `CHECK` ở đây giữ giá trị cột hợp lệ nhưng **không thay thế quy tắc chuyển trạng thái**. Nếu đường import hoặc lệnh SQL quản trị có quyền `UPDATE reservation SET state = 'CONFIRMED'` không điều kiện, họ vẫn có thể vượt qua chính sách ở application service. Cần giới hạn quyền ghi, thống nhất repository/procedure hoặc dùng trigger khi thật sự cần buộc mọi đường ghi tuân thủ quy tắc.
+`CHECK` constraints keep individual column values valid **but do not replace transition rules**. If an import path or admin SQL script can run an unconditional `UPDATE reservation SET state = 'CONFIRMED'`, it bypasses application-service rules. Restrict direct write privileges, route writes through unified repositories/procedures, or add triggers where every write path must enforce the rules.
 
-## 4. UPDATE theo trạng thái, version và thời gian
+## 4. UPDATE by state, version, and time
 
-### 4.1. Xác nhận có điều kiện và trả kết quả
+### 4.1. Conditional confirmation with returned result
 
 ~~~sql
--- PostgreSQL, cú pháp :parameter được dùng để dễ đọc;
--- JDBC PreparedStatement thông thường dùng dấu ?.
+-- PostgreSQL; :parameter notation is used for readability;
+-- standard JDBC PreparedStatement uses ?.
 UPDATE reservation
 SET state = 'CONFIRMED',
     confirmed_at = clock_timestamp(),
@@ -142,36 +142,36 @@ WHERE reservation_id = :reservation_id
 RETURNING reservation_id, version, confirmed_at;
 ~~~
 
-Lệnh trên đặt các **điều kiện chấp nhận** và **tác động ghi** trong cùng một câu SQL. Nếu một hàng được trả về, lệnh đã tìm và cập nhật đúng một reservation theo các predicate ở thời điểm cập nhật. Tuy nhiên, kết quả chỉ có thể được coi là **thành công bền vững sau khi transaction commit**; nếu transaction còn phải ghi audit hoặc outbox mà bước đó thất bại, tất cả phải rollback.
+This command combines **acceptance predicates** and **write effects** in one SQL statement. If a row returns, it found and updated exactly one reservation matching the predicates at update time. Even so, the outcome is only **durably committed once the transaction commits**; if the transaction must also write an audit or outbox row and that step fails, everything must roll back.
 
-Nếu không có hàng được trả về (hoặc `executeUpdate()` trả `0` với câu lệnh không dùng `RETURNING`), có nhiều khả năng:
+If zero rows return (or `executeUpdate()` returns `0` without `RETURNING`), several causes are possible:
 
-- Không có reservation với ID/tenant tương ứng.
-- Reservation không còn `PENDING`: đã xác nhận, hủy hoặc hết hạn.
-- `version` hiện tại khác `expected_version`: client gửi yêu cầu dựa trên dữ liệu cũ.
-- Hạn xác nhận đã hết trước khi predicate được thỏa.
+- No reservation exists for that ID/tenant.
+- The reservation is no longer `PENDING` (already confirmed, cancelled, or expired).
+- Current `version` differs from `expected_version`: the client acted on stale data.
+- The confirmation deadline passed before the predicate was evaluated.
 
-**Số hàng cập nhật bằng 0 không đủ phân biệt các nguyên nhân này.** Ứng dụng có thể đọc lại một cách có phân quyền để xác định phản hồi phù hợp. Cũng không mặc nhiên cho rằng `0` đồng nghĩa “lỗi hệ thống”: đó thường là kết quả xung đột nghiệp vụ dự kiến.
+**An affected count of 0 does not distinguish these causes.** The application can perform an authorized diagnostic read to craft an appropriate response. Also never treat `0` automatically as "system error": it is usually an expected business conflict outcome.
 
-### 4.2. Vì sao cần cả state lẫn version?
+### 4.2. Why are both state and version needed?
 
-Khi chỉ cần chặn chuyển trạng thái không hợp lệ, `WHERE state = 'PENDING'` có thể đủ cho một hàng. Khi client đọc nhiều thông tin trước khi quyết định, `version` còn chặn thay đổi đã xảy ra nhưng **state vẫn giống cũ**:
+When only blocking illegal state transitions, `WHERE state = 'PENDING'` may suffice for one row. When a client inspects multiple attributes before acting, `version` also catches changes where **the state remained the same**:
 
-1. Client A đọc reservation phiên bản 3, state `PENDING`, giá trị `expires_at = T1`.
-2. Quản trị viên gia hạn thành `T2`, cập nhật version lên 4 nhưng vẫn để state `PENDING`.
-3. Client A gửi xác nhận với phiên bản 3. Nếu chỉ kiểm tra state, lệnh có thể được chấp nhận dù quyết định của A dựa trên hạn cũ. Nếu kiểm tra version, lệnh bị từ chối để client đọc lại.
+1. Client A reads reservation version 3, state `PENDING`, `expires_at = T1`.
+2. An administrator extends the deadline to `T2`, bumping version to 4 while keeping state `PENDING`.
+3. Client A submits confirmation with version 3. Checking only `state` would accept A's command even though A's decision rested on the old deadline. Checking `version` rejects the stale write so A re-reads.
 
-Điều này tương đương **compare-and-set (CAS)** hoặc **compare-and-swap** ở cấp bản ghi: “chỉ ghi trạng thái mới nếu dữ liệu hiện tại vẫn khớp điều kiện dự kiến”. Trong SQL, thao tác không bắt buộc phải thực hiện bằng một câu lệnh chuyên biệt tên CAS; điều kiện `WHERE` và hàng được cập nhật quyết định kết quả.
+This corresponds to row-level **compare-and-set (CAS)** or **compare-and-swap**: "write the new state only if current data still matches expected conditions." In SQL, there is no special CAS keyword required; `WHERE` predicates and the affected row count define the result.
 
-### 4.3. Đồng hồ và ranh giới thời hạn
+### 4.3. Clocks and deadline boundaries
 
-Ví dụ dùng `clock_timestamp()` của PostgreSQL để so sánh với `expires_at` tại lúc đánh giá điều kiện. Không dùng giờ của client làm nguồn quyết định, vì đồng hồ thiết bị có thể sai hoặc bị sửa. Hai lần gọi `clock_timestamp()` trong một statement có thể không hoàn toàn giống nhau, vì hàm trả thời gian khi được gọi; điều đó không ảnh hưởng đến nguyên tắc kiểm tra hạn ở predicate nhưng nên được tính đến nếu cần một mốc thời gian duy nhất cho toàn bộ quyết định.
+The example uses PostgreSQL's `clock_timestamp()` to compare against `expires_at` when evaluating the condition. Never rely on client clocks, which can drift or be forged. Two calls to `clock_timestamp()` inside a single statement can return slightly different instants because it reads the wall clock per invocation; that preserves the predicate's expiry rule, though you should account for it if a single exact timestamp is needed across the entire decision.
 
-Nếu nghiệp vụ yêu cầu đúng **một thời điểm quyết định** dùng cho cả so hạn và ghi `confirmed_at`, cần tính một giá trị ở nguồn có thẩm quyền trong cơ chế thích hợp, và giữ semantics của nó trong khi chờ khóa. Cũng cần định nghĩa chính xác “hết hạn” là trước thời điểm bắt đầu command, thời điểm hàng được cập nhật hay thời điểm commit. Mẫu trên coi điều kiện **chưa hết hạn tại thời điểm predicate được đánh giá** là cơ sở chấp nhận, không hứa rằng commit sẽ xảy ra trước `expires_at` nếu transaction bị chậm.
+If business rules require **one authoritative decision timestamp** for both expiry comparison and `confirmed_at`, compute one authoritative timestamp appropriately and verify how its semantics behave while waiting on locks. Define precisely whether "expired" is measured at command start, row-update time, or commit time. The pattern above accepts confirmation if **unexpired when the predicate evaluates**; it does not promise commit itself completes before `expires_at` if the transaction stalls afterward.
 
-## 5. Hai chuyển trạng thái cạnh tranh: xác nhận và hết hạn
+## 5. Two competing transitions: confirm and expire
 
-Ngoài request xác nhận, một background worker có thể đánh dấu reservation hết hạn:
+Alongside confirmation requests, a background worker may mark reservations expired:
 
 ~~~sql
 UPDATE reservation
@@ -184,28 +184,28 @@ WHERE reservation_id = :reservation_id
 RETURNING reservation_id, version;
 ~~~
 
-Khi hai lệnh cùng muốn thay đổi một hàng, database phải phối hợp quyền ghi/khóa hàng. Trong PostgreSQL ở `READ COMMITTED`, khi một `UPDATE` chờ transaction khác thay đổi cùng hàng, điều kiện của lệnh chờ được đánh giá lại với phiên bản hàng mới sau khi transaction kia hoàn tất. Nhờ vậy, nếu xác nhận đã chuyển hàng sang `CONFIRMED`, worker hết hạn không còn thỏa `state = 'PENDING'`; nếu worker đã chuyển sang `EXPIRED`, yêu cầu xác nhận không còn thỏa điều kiện.
+When two statements target the same row concurrently, the database arbitrates via row write locks. Under PostgreSQL `READ COMMITTED`, an `UPDATE` waiting on another transaction that modifies the same row re-evaluates its `WHERE` condition against the newly committed row version once the first transaction finishes. Consequently, if confirm moved the row to `CONFIRMED`, the expiry worker no longer satisfies `state = 'PENDING'`; if the worker moved it to `EXPIRED`, confirm no longer satisfies the predicate.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Confirm request
     participant D as Database
     participant E as Expiry worker
-    C->>D: UPDATE ... WHERE state=PENDING AND chưa hết hạn
-    E->>D: UPDATE ... WHERE state=PENDING AND đã hết hạn
-    Note over D: Đồng bộ ghi lên cùng hàng
-    D-->>C: Có thể cập nhật 1 hoặc 0 hàng
-    D-->>E: Có thể cập nhật 1 hoặc 0 hàng
-    Note over C,E: Không được chấp nhận hai trạng thái kết thúc khác nhau cho cùng version
+    C->>D: UPDATE ... WHERE state=PENDING AND not expired
+    E->>D: UPDATE ... WHERE state=PENDING AND expired
+    Note over D: Serialize writes on the same row
+    D-->>C: May update 1 or 0 rows
+    D-->>E: May update 1 or 0 rows
+    Note over C,E: Two distinct terminal states cannot both succeed for the same version
 ~~~
 
-Tại đúng ranh giới thời hạn, cách diễn giải hai predicate phải thống nhất: lệnh xác nhận dùng `expires_at > now`, lệnh hết hạn dùng `expires_at <= now`. Không nên để hai service tự tính hạn với các múi giờ, độ làm tròn hoặc đồng hồ khác nhau.
+At the exact boundary, both predicates must agree: confirmation uses `expires_at > now` and expiration uses `expires_at <= now`. Never let two services evaluate deadlines using different time zones, rounding rules, or unsynchronized clocks.
 
-**Lưu ý:** kết quả “xác nhận thành công” chỉ mang ý nghĩa database đã chấp nhận một chuyển trạng thái. Nó không tự chứng minh một khoản thanh toán bên ngoài đã được xử lý đúng một lần. Side effect ngoài database có thể cần workflow, idempotency và đối soát riêng.
+**Note:** "confirmation succeeded" means only that the database accepted a state transition. It does not prove an external payment was processed exactly once. Side effects outside the database may require workflows, idempotency, and separate reconciliation.
 
-### 5.1. Hủy cũng phải có điều kiện
+### 5.1. Cancellation must also be conditional
 
-Trong máy trạng thái đang dùng, chỉ cho phép hủy khi còn `PENDING`:
+In this state machine, cancellation is permitted only while still `PENDING`:
 
 ~~~sql
 UPDATE reservation
@@ -219,13 +219,13 @@ WHERE reservation_id = :reservation_id
 RETURNING reservation_id, version;
 ~~~
 
-Nếu có chính sách hủy sau xác nhận, phải thêm chuyển trạng thái và hành động bù phù hợp, chẳng hạn hoàn tiền; không đổi `CONFIRMED → CANCELLED` một cách âm thầm và giả định toàn bộ nghiệp vụ đã hoàn tất.
+If post-confirmation cancellation is allowed, add dedicated transitions and compensating actions such as refunds; never silently flip `CONFIRMED → CANCELLED` and pretend the entire business workflow is done.
 
-## 6. Thực hiện transaction và outbox trong Java/JDBC
+## 6. Executing transaction and outbox in Java/JDBC
 
-Trong ứng dụng Java, đường ghi nên tập trung ở application service/repository sở hữu trạng thái. Ví dụ dưới đây dùng PostgreSQL, Java 17+ và JDBC để cập nhật một reservation **và ghi bản ghi outbox** trong cùng transaction. Nếu ghi outbox lỗi, trạng thái xác nhận cũng bị rollback.
+In Java applications, write paths should sit in the application service/repository owning the state. The following example uses PostgreSQL, Java 17+, and JDBC to update a reservation **and insert an outbox record** in one transaction. If writing the outbox fails, the confirmation state change also rolls back.
 
-Schema outbox tối giản:
+Minimal outbox schema:
 
 ~~~sql
 CREATE TABLE reservation_outbox (
@@ -246,7 +246,7 @@ CREATE TABLE reservation_outbox (
 );
 ~~~
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import java.sql.Connection;
@@ -341,24 +341,24 @@ public final class ReservationWriter {
 }
 ~~~
 
-**Đọc đúng ví dụ:**
+**Reading this example properly:**
 
-- Trước khi gọi repository, tầng ứng dụng phải xác thực actor và tenant, kiểm tra quyền xác nhận cũng như yêu cầu đầu vào.
-- `Optional.empty()` có nghĩa **không có hàng nào thỏa điều kiện cập nhật**, không tự phân biệt không tồn tại, đã hủy, hết hạn hay xung đột version.
-- Khi update trả hàng, outbox ghi sự kiện gắn với **version sau cập nhật** trong cùng transaction.
-- Mã này không phát sự kiện tới broker trong transaction. Publisher riêng đọc outbox **sau commit**, gửi lại khi lỗi; consumer phải xử lý được thông điệp lặp.
-- `result.getTimestamp(...).toInstant()` đọc thời điểm xác nhận; cần kiểm chứng mapping `TIMESTAMPTZ` của driver và chính sách UTC/múi giờ.
-- Ví dụ này chưa có **idempotency key**, audit actor, xử lý mã lỗi HTTP, timeout, metrics hay cơ chế phân loại kết quả commit không chắc chắn; phần tiếp theo bổ sung cách thiết kế.
+- Before calling the repository, the application layer must authenticate actor and tenant, authorize confirmation, and validate inputs.
+- `Optional.empty()` means **no row matched the update conditions**; it does not distinguish missing, cancelled, expired, or version conflict.
+- When the update returns a row, the outbox records an event tied to the **post-update version** in the same transaction.
+- This code does not publish directly to a message broker inside the transaction. A separate publisher reads the outbox **after commit** and retries on failure; consumers must handle duplicate messages.
+- `result.getTimestamp(...).toInstant()` reads the confirmation timestamp; verify your driver's `TIMESTAMPTZ` mapping and UTC/time-zone policies.
+- This snippet omits **idempotency keys**, actor auditing, HTTP error mapping, timeouts, metrics, and uncertain commit-outcome classification; the next section covers those patterns.
 
-Tại thời điểm `connection.commit()`, nếu client mất kết nối, có thể **không xác định được từ phía ứng dụng** liệu transaction đã commit hay chưa. Do đó không được biến mọi `SQLException` thành chỉ thị “retry tạo lại thao tác” mà không đối soát.
+At `connection.commit()`, if connectivity drops, the application may **not know whether the transaction committed**. Never blindly turn any `SQLException` into "retry creating/executing the operation again" without reconciliation.
 
-## 7. Trạng thái đích không phải bằng chứng về cùng một yêu cầu
+## 7. Reaching the target state is not proof of the same request
 
-Giả sử request A xác nhận thành công, nhưng phản hồi bị mất. Client gửi lại cùng lệnh; điều kiện `state = 'PENDING'` không còn đúng nên nhận `0` hàng cập nhật. Nếu API trả “không xác nhận được” ngay, người dùng có thể hiểu nhầm rằng thao tác trước đó thất bại.
+Suppose request A confirms successfully, but the response is lost. The client resends the same command; `state = 'PENDING'` no longer holds, so 0 rows are updated. If the API immediately reports "cannot confirm," the user may mistakenly think the first attempt failed.
 
-Mặt khác, nếu state đang là `CONFIRMED` do một **yêu cầu khác** đã thành công, API không được trả “đây là xác nhận của bạn” chỉ vì thấy trạng thái đích giống nhau.
+Conversely, if the state is `CONFIRMED` because a **different request** succeeded, the API must not reply "here is your confirmation" just because the target state happens to match.
 
-**Idempotency** cần nhận diện *cùng một ý định nghiệp vụ*, thường qua `request_id` ổn định và fingerprint của payload:
+**Idempotency** requires identifying *the same business intent*, typically via a stable `request_id` and payload fingerprint:
 
 ~~~sql
 CREATE TABLE reservation_command (
@@ -374,29 +374,29 @@ CREATE TABLE reservation_command (
 );
 ~~~
 
-Một luồng command hoàn chỉnh nên:
+A complete command flow should:
 
-1. Nhận `request_id` do client/nguồn gửi ổn định qua các lần retry, cùng payload đã xác thực.
-2. Trong transaction, đảm bảo chỉ một người xử lý cùng key (ví dụ ghi một hàng lệnh duy nhất rồi khóa/kiểm tra theo chiến lược phù hợp).
-3. Nếu key đã hoàn tất, so sánh payload hash và trả **kết quả đã lưu**; nếu payload khác, từ chối tái sử dụng key sai.
-4. Nếu là key mới, thực hiện conditional update, ghi trạng thái/kết quả lệnh và outbox **cùng transaction**.
-5. Nếu kết nối bị đứt ở commit, yêu cầu retry tra kết quả theo key sau khi database phục hồi; không tạo lệnh độc lập với ID mới.
+1. Accept a `request_id` kept stable by the client/origin across retries, along with a validated payload.
+2. Inside the transaction, ensure only one execution processes that key (e.g., insert a unique command row and lock/check via a clear protocol).
+3. If the key is already completed, compare payload hashes and return **the stored outcome**; if the payload differs, reject the misused key.
+4. If the key is new, run the conditional update, record command status/outcome, and write the outbox **in the same transaction**.
+5. If connectivity drops at commit, retries look up the outcome by key once the database recovers rather than issuing an independent command with a new ID.
 
-Bảng `reservation_command` minh họa cấu trúc, **chưa phải một triển khai idempotency hoàn chỉnh**. Việc đặt `PRIMARY KEY(request_id)` không tự giải quyết tiến trình xử lý song song, trạng thái đang xử lý, timeout và kết quả trả về. Cần thiết kế giao thức ghi/đọc và xử lý xung đột tương ứng. `reservation_outbox` và `reservation_command` cũng phục vụ hai mục tiêu khác nhau: **phát sự kiện đáng tin cậy** và **ghi nhớ kết quả của một ý định**.
+`reservation_command` illustrates the table structure, **not a complete idempotency implementation**. Declaring `PRIMARY KEY(request_id)` alone does not handle concurrent in-flight attempts, pending states, timeouts, and response replay. You must design the read/write protocol and conflict rules accordingly. `reservation_outbox` and `reservation_command` also serve distinct purposes: **reliable event publishing** versus **remembering the outcome of an intent**.
 
-## 8. So sánh các chiến lược kiểm soát đồng thời
+## 8. Comparing concurrency-control strategies
 
-| Chiến lược | Cách dùng | Điểm mạnh | Giới hạn cần hiểu |
+| Strategy | Usage | Strengths | Limits to understand |
 | --- | --- | --- | --- |
-| **UPDATE có điều kiện** | `UPDATE ... WHERE state = ...`; kiểm tra hàng cập nhật | Gọn, nguyên tử cho một lệnh, ngăn chuyển state sai | Có thể thiếu đủ dữ kiện cho bất biến nhiều hàng |
-| **Optimistic locking** | Thêm `WHERE version = :expected`, tăng version | Chặn ghi đè quyết định dựa trên dữ liệu cũ | Conflict tăng khi cùng hàng bị sửa nhiều; cần đọc lại |
-| **Pessimistic locking** | `SELECT ... FOR UPDATE` trong transaction, sau đó kiểm tra/ghi | Dễ diễn tả logic nhiều bước trên cùng hàng | Chờ khóa, deadlock, timeout; transaction phải ngắn |
-| **Serializable transaction** | Database kiểm tra lịch thực thi tương đương tuần tự | Có thể bảo vệ nhiều bất biến nếu toàn bộ transaction tuân thủ | Cần xử lý lỗi serialization và retry an toàn |
-| **Unique/foreign key/CHECK** | Ràng buộc lược đồ | Bảo vệ tính đúng đắn trên mọi đường ghi trong phạm vi ràng buộc | Không thể tự mô tả mọi chuyển trạng thái lịch sử |
+| **Conditional UPDATE** | `UPDATE ... WHERE state = ...`; check affected rows | Concise, atomic for one command, blocks invalid transitions | May lack scope for multi-row invariants |
+| **Optimistic locking** | Add `WHERE version = :expected`, increment version | Blocks overwriting decisions based on stale reads | Conflicts rise on hot rows; requires re-reading |
+| **Pessimistic locking** | `SELECT ... FOR UPDATE` in transaction, then check/write | Clear for multi-step logic on the same row | Lock waits, deadlocks, timeouts; transactions must stay short |
+| **Serializable transactions** | Database verifies serial-equivalent execution schedules | Protects complex multi-row invariants if used consistently | Must handle serialization failures with safe retries |
+| **Unique / foreign key / CHECK** | Schema constraints | Enforces correctness across all write paths within scope | Cannot express all historical state-transition rules alone |
 
-Không có lựa chọn “mạnh nhất luôn tốt nhất”. Một câu `UPDATE inventory SET available = available - ? WHERE available >= ?` có thể đủ cho bất biến số lượng không âm trên một hàng. Với thao tác di chuyển tiền qua hai tài khoản, cần cập nhật cả hai số dư, ghi sổ và bảo vệ các ràng buộc liên quan **trong cùng transaction**; chỉ điều kiện ở một hàng không đủ.
+"Strongest" is not always best. `UPDATE inventory SET available = available - ? WHERE available >= ?` can suffice for a non-negative single-row quantity invariant. Moving money between two accounts requires updating both balances, writing ledger entries, and protecting related invariants **in the same transaction**; a single-row predicate is not enough.
 
-### 8.1. Ví dụ trừ tồn kho có điều kiện
+### 8.1. Conditional inventory deduction example
 
 ~~~sql
 UPDATE inventory
@@ -407,59 +407,59 @@ WHERE sku = :sku
 RETURNING available, version;
 ~~~
 
-Phải kiểm tra `quantity > 0` trước khi ghi và đặt ràng buộc `CHECK (available >= 0)` nếu database phù hợp. Khi `quantity = -5`, predicate `available >= -5` có thể đúng và phép trừ số âm sẽ **tăng tồn kho**, nên không thể bỏ validation. Tương tự, không được suy ra mọi bước tạo đơn và thu tiền đã commit chỉ vì một lệnh trừ tồn kho thành công: cần transaction và ranh giới nghiệp vụ rõ.
+Validate `quantity > 0` before writing and enforce `CHECK (available >= 0)` where supported. If `quantity = -5`, `available >= -5` evaluates true and subtracting a negative number **increases inventory**, so input validation cannot be skipped. Likewise, never assume order creation and payment capture committed solely because the inventory deduction succeeded: use clear transactions and business boundaries.
 
-## 9. API, quyền truy cập và phân loại kết quả
+## 9. APIs, authorization, and outcome classification
 
-Ứng dụng không nên trả cùng một thông báo cho mọi trường hợp `UPDATE` không sửa hàng:
+An application should not return the same generic message for every `UPDATE` affecting 0 rows:
 
-| Kết quả được xác minh | Phản hồi có thể phù hợp | Ghi chú |
+| Verified outcome | Suitable response | Notes |
 | --- | --- | --- |
-| Không có ID trong phạm vi được phép quan sát | `404 Not Found` | Không lộ thông tin của tenant khác |
-| Đối tượng có nhưng trạng thái không cho phép thao tác | `409 Conflict` | Có thể trả trạng thái hiện tại nếu người gọi có quyền |
-| Client dùng version cũ | `409 Conflict` hoặc `412 Precondition Failed` | `412` thường dùng khi có điều kiện HTTP như `If-Match` không thỏa |
-| Yêu cầu đã xử lý với cùng idempotency key | Trả kết quả đã ghi nhận | Chỉ sau khi kiểm tra key và payload tương ứng |
-| Payload không hợp lệ | `400` hoặc `422` theo hợp đồng API | Không thử ghi khi vi phạm validation rõ |
-| Database không truy cập được, lỗi hạ tầng | Lỗi 5xx/thử lại theo chính sách | Không báo nhầm “đã hủy” hay “không tồn tại” |
+| ID missing within authorized scope | `404 Not Found` | Do not leak another tenant's existence |
+| Object exists, state disallows transition | `409 Conflict` | May include current state if caller is authorized |
+| Client sent stale version | `409 Conflict` or `412 Precondition Failed` | `412` is standard when HTTP preconditions like `If-Match` fail |
+| Request already processed under same idempotency key | Return recorded outcome | Only after matching key and payload |
+| Invalid payload | `400` or `422` per API contract | Do not attempt DB write on obvious validation failures |
+| Database unreachable, infrastructure failure | `5xx` / retry per policy | Never misreport as "cancelled" or "not found" |
 
-Khi API có ETag/version, client có thể gửi `If-Match` để yêu cầu “chỉ cập nhật nếu phiên bản tôi đã thấy vẫn là phiên bản hiện tại”. Tầng server ánh xạ điều kiện này vào `WHERE version = :expected` hoặc cơ chế tương đương. **ETag phải được phát sinh và so sánh theo hợp đồng của API**, không tự dùng thời gian `updated_at` có độ phân giải thấp làm token đồng thời.
+When APIs expose ETag/version, clients send `If-Match` meaning "update only if the version I saw is still current." The server maps that precondition into `WHERE version = :expected` or equivalent. **ETags must be generated and compared per API contract**—never use low-resolution `updated_at` timestamps as concurrency tokens.
 
-**Quyền là một điều kiện độc lập:** `tenant_id`, owner và quyền hành động cần được kiểm tra từ danh tính đã xác thực. Đặt `tenant_id` vào `WHERE` giúp thu hẹp phạm vi cập nhật nhưng không thay thế hoàn toàn chính sách phân quyền, và không được lấy tenant tùy ý từ request chưa xác minh.
+**Authorization is an independent requirement:** `tenant_id`, owner, and action permissions must be verified from the authenticated identity. Putting `tenant_id` in `WHERE` narrows update scope but does not replace full authorization policies, and tenant must never be accepted blindly from unverified request fields.
 
-## 10. Khi quy tắc liên quan đến nhiều hàng hoặc nhiều hệ thống
+## 10. When rules span multiple rows or systems
 
-### 10.1. Nhiều hàng trong cùng database
+### 10.1. Multiple rows in the same database
 
-Ví dụ xác nhận một đặt chỗ đồng thời phải:
+Suppose confirming a booking must atomically:
 
-- Chuyển trạng thái reservation.
-- Trừ quota một sự kiện hoặc đánh dấu ghế đã dùng.
-- Ghi biên nhận nghiệp vụ và outbox.
+- Transition the reservation state.
+- Deduct event quota or mark a seat taken.
+- Write a receipt and outbox event.
 
-Mỗi lệnh ghi phải có điều kiện thích hợp. Nếu quota hết, **rollback toàn transaction** thay vì giữ trạng thái `CONFIRMED` nhưng không có chỗ. Cần chọn thứ tự khóa nhất quán để giảm deadlock và đặt constraint cho các bất biến có thể biểu đạt (ví dụ ghế không bị chiếm hai lần bằng unique index phù hợp).
+Every write must carry appropriate predicates. If quota runs out, **roll back the entire transaction** rather than leaving the reservation `CONFIRMED` with no seat. Use consistent lock ordering to minimize deadlocks, and add schema constraints for expressible invariants (e.g., a unique index preventing a seat from being claimed twice).
 
-Một `UPDATE reservation ... WHERE state = 'PENDING'` không tự bảo vệ quan hệ một-một giữa ghế và người giữ khi nhiều reservation cùng nhắm một ghế. Thiết kế đúng cần điều kiện ở **đúng dữ liệu có thẩm quyền** của bất biến đó, cùng khóa/ràng buộc và transaction tương ứng.
+A single `UPDATE reservation ... WHERE state = 'PENDING'` does not protect a one-to-one seat-to-holder invariant if multiple reservations target the same seat. Correct design enforces conditions on **the authoritative record** owning that invariant, backed by appropriate locks/constraints and transactions.
 
-### 10.2. Giữa nhiều dịch vụ hoặc database
+### 10.2. Across multiple services or databases
 
-Giả sử xác nhận reservation cần gọi cổng thanh toán bên ngoài. Database và cổng thanh toán thường **không cùng một transaction ACID**. Không nên giữ transaction database mở trong lúc gọi network không kiểm soát; cũng không được giả định có thể rollback một khoản tiền đã thu bằng `connection.rollback()`.
+Suppose confirming a reservation calls an external payment gateway. The database and payment gateway **do not share an ACID transaction**. Never hold a database transaction open across unbounded network calls, and never assume `connection.rollback()` reverses a captured charge.
 
-Một phương án là:
+A sound pattern is:
 
 ~~~mermaid
 flowchart LR
-    A["Command xác nhận"] --> B[("DB: conditional update + outbox")]
+    A["Confirm command"] --> B[("DB: conditional update + outbox")]
     B --> C["Publisher / worker"]
-    C --> D["Dịch vụ bên ngoài"]
-    D --> E["Webhook / result có idempotency key"]
-    E --> F["Conditional update trạng thái tiếp theo"]
+    C --> D["External service"]
+    D --> E["Webhook / result with idempotency key"]
+    E --> F["Conditional update to next state"]
 ~~~
 
-Quy trình thực tế có thể cần trạng thái trung gian như `PAYMENT_PENDING`, `PAYMENT_CONFIRMED` và hành động bù khi thất bại. Sơ đồ minh họa mô hình tổng quát, **không có nghĩa phải đánh dấu `CONFIRMED` trước khi thật sự đạt điều kiện thanh toán**. Chọn thời điểm chuyển trạng thái theo cam kết nghiệp vụ; mọi webhook và lệnh retry phải được khử trùng/đối soát bằng ID, version và trạng thái.
+Real workflows often need intermediate states like `PAYMENT_PENDING`, `PAYMENT_CONFIRMED`, and compensating actions on failure. The diagram illustrates the general pattern—**not a mandate to mark `CONFIRMED` before payment conditions are truly met**. Choose transition timing to match business commitments; every webhook and retry must be deduplicated/reconciled by ID, version, and state.
 
-## 11. Worker xử lý hàng loạt với điều kiện trạng thái
+## 11. Batch workers with state predicates
 
-Một worker hết hạn có thể xử lý từng reservation, nhưng với hàng triệu dòng cần tránh một lệnh khổng lồ làm tăng thời gian giữ khóa, WAL và độ trễ request giao dịch. Một chiến lược trên PostgreSQL là:
+An expiry worker can process reservations individually, yet across millions of rows it must avoid one giant statement that spikes lock duration, WAL, and transaction API latency. A PostgreSQL batching strategy:
 
 ~~~sql
 WITH due AS (
@@ -482,98 +482,98 @@ WHERE r.reservation_id = due.reservation_id
 RETURNING r.reservation_id, r.version;
 ~~~
 
-Ví dụ chọn một nhóm hàng cần xử lý, khóa những hàng chọn được và bỏ qua hàng đang bị khóa để nhiều worker có thể cùng chạy. **`SKIP LOCKED` không bảo đảm thứ tự công bằng hoặc xử lý hết mọi hàng ngay trong một lượt**; worker cần chạy lặp và theo dõi backlog. Câu lệnh cũng chưa ghi sự kiện outbox tương ứng; trong sản phẩm thật, phải lưu event/việc cần làm trong **cùng transaction** trước khi commit nếu hệ thống khác phụ thuộc vào thông tin hết hạn.
+This selects a bounded slice of due rows, locks available ones, and skips rows locked by other workers so multiple workers can run concurrently. **`SKIP LOCKED` does not guarantee strict fairness or draining every row in a single pass**; workers must loop and monitor backlog. The snippet also omits outbox writes; in production, write required events/tasks **in the same transaction** before committing if downstream systems depend on expiry notices.
 
-Đo batch size, thời gian transaction, lock wait và tốc độ worker. Nếu hàng bị bỏ qua liên tục do khóa nóng, cần cảnh báo và chính sách retry. Không tự ý dùng thao tác xóa trạng thái hàng loạt khi các đối tượng phải giữ lịch sử.
+Measure batch size, transaction duration, lock waits, and worker throughput. If rows are repeatedly skipped due to hot locks, add alerting and retry policies. Never bulk-delete stateful entities when audit history must be preserved.
 
-## 12. Migration, audit và bảo mật
+## 12. Migrations, auditing, and security
 
-### 12.1. Thay đổi máy trạng thái theo phiên bản ứng dụng
+### 12.1. Evolving a state machine across application versions
 
-Giả sử sau này thêm trạng thái `PAYMENT_PENDING`. Đây không chỉ là thêm một chuỗi vào `CHECK`: phải xem mọi đường ghi, câu `WHERE state IN (...)`, UI, consumer, dashboard và báo cáo.
+Suppose you later add `PAYMENT_PENDING`. That is not merely adding a string to `CHECK`: audit all write paths, `WHERE state IN (...)` clauses, UIs, consumers, dashboards, and reports.
 
-Quy trình nên theo **expand–migrate–contract**:
+Follow **expand–migrate–contract**:
 
-1. Mở rộng schema/contract để các phiên bản đang chạy đọc được trạng thái mới mà không lỗi.
-2. Cập nhật producer/consumer và repository để hỗ trợ chuyển trạng thái mới, giữ tương thích trong giai đoạn triển khai cuốn chiếu.
-3. Backfill dữ liệu lịch sử **chỉ khi có đủ bằng chứng**; không suy đoán trạng thái cũ từ timestamp đơn lẻ.
-4. Triển khai logic ghi mới rồi kiểm thử các phiên bản ứng dụng chạy xen kẽ.
-5. Sau khi chắc chắn không còn đường ghi cũ phá vỡ bất biến, mới siết ràng buộc và loại bỏ trường/transition cũ.
+1. Expand schema/contract so running versions can read the new state without failing.
+2. Update producers/consumers and repositories to support new transitions while remaining backward-compatible during rolling deploys.
+3. Backfill historical rows **only when evidence supports it**; never guess past states from timestamps alone.
+4. Roll out new write logic and test mixed application versions running concurrently.
+5. Only after confirming no legacy writer can violate invariants, tighten constraints and retire old transitions/fields.
 
-Không để một worker cũ tiếp tục chạy `UPDATE ... WHERE state = 'PENDING'` theo ngữ nghĩa cũ nếu từ phiên bản mới `PENDING` cần thêm điều kiện thanh toán khác.
+Never let an older worker keep running `UPDATE ... WHERE state = 'PENDING'` under legacy rules once `PENDING` requires new payment preconditions in the new version.
 
-### 12.2. Nhật ký trạng thái và quyền can thiệp
+### 12.2. State logs and intervention permissions
 
-Các thông tin hữu ích trong audit là `reservation_id`, trạng thái cũ/mới, version, actor, nguồn lệnh, request ID, thời điểm và lý do. Việc chỉ có trạng thái hiện tại không giải thích được chuỗi thay đổi.
+Useful audit fields include `reservation_id`, old/new state, version, actor, command source, request ID, timestamp, and reason. Having only current state cannot explain the sequence of transitions.
 
-Nếu audit là yêu cầu bắt buộc, **ghi nó cùng transaction** với cập nhật hoặc dùng event/outbox mang đủ thông tin theo hợp đồng. Outbox dùng để phát thông điệp không đương nhiên là audit log lâu dài: có thể được dọn sau khi phát, thiếu thông tin actor hoặc không đủ kiểm soát tính bất biến.
+When auditing is mandatory, **write it in the same transaction** as the update or via an outbox event carrying the full contract payload. An outbox meant for message delivery is not automatically a long-term audit log: it may be purged after publishing, lack actor metadata, or lack immutability guarantees.
 
-Đường cập nhật phải kiểm tra quyền; không cho một client tự gửi `state = 'CONFIRMED'` rồi dùng câu SQL update không điều kiện. Hạn chế quyền SQL trực tiếp cho những thành phần không sở hữu state machine. Những bản ghi bị sai do thao tác quản trị hoặc migration cần được xử lý theo quy trình có audit, backup và kiểm chứng, không sửa lịch sử một cách âm thầm.
+Update paths must enforce authorization; never accept a client-supplied `state = 'CONFIRMED'` into an unconditional SQL update. Restrict direct SQL privileges for components that do not own the state machine. Corrupted records caused by admin mistakes or migrations must be repaired via audited, backed-up, verified procedures rather than silently patching history.
 
-## 13. Quan sát hiệu năng và các lỗi thường gặp
+## 13. Observing performance and common failure modes
 
-| Hiện tượng | Điều cần kiểm tra | Hướng xử lý |
+| Symptom | What to inspect | Remediation |
 | --- | --- | --- |
-| Nhiều cập nhật trả 0 hàng | Tỷ lệ state/version conflict, request lặp, hạn đã qua | Phân loại nghiệp vụ, điều chỉnh UX/retry; không tăng timeout mù quáng |
-| p99 tăng khi nhiều request cùng ghi | Hot row, lock wait, transaction dài, pool chờ | Rút ngắn transaction, giảm tranh chấp, cân nhắc mô hình dữ liệu |
-| Hết hạn chậm xử lý | Worker backlog, partial index, batch size, hàng khóa lâu | Theo dõi lag, retry, chia nhóm và giới hạn batch |
-| API trả thành công nhưng không có event | Outbox không nằm cùng transaction, publisher lỗi | Ghi outbox nguyên tử và theo dõi publish/replay |
-| Event phát lặp | At-least-once delivery, publisher retry | Consumer idempotent bằng event ID/version |
-| Transaction commit nhưng client nhận lỗi | Kết nối đứt ở thời điểm commit | Đối soát bằng request ID/receipt, không thực hiện lại mù quáng |
-| Data ở replica khác state primary | Replication lag hoặc cache chưa invalidation | Dùng nơi đọc đáp ứng cam kết read-your-writes cho quyết định ghi |
+| Many updates return 0 rows | State/version conflict rate, duplicate retries, past deadlines | Classify by business cause, tune UX/retries; do not blindly raise timeouts |
+| p99 latency spikes under concurrent writes | Hot rows, lock waits, long transactions, pool waiting | Shorten transactions, reduce contention, rethink data boundaries |
+| Expirations fall behind | Worker backlog, partial index usage, batch size, long-held locks | Monitor lag, tune batch sizes, shard work, cap batch time |
+| API returns success with no event | Outbox outside transaction, publisher failure | Write outbox atomically and monitor publish/replay |
+| Duplicate events delivered | At-least-once delivery, publisher retries | Idempotent consumers keyed by event ID/version |
+| Transaction committed, client got error | Connection drop at commit | Reconcile via request ID/receipt; never rerun blindly |
+| Replica data differs from primary state | Replication lag or uninvalidated cache | Route read-your-writes decisions to primary/fresh source |
 
-**Chỉ mục:** với cập nhật theo `reservation_id` (primary key), database thường tìm hàng nhanh nhờ index khóa chính rồi kiểm tra `state`, `tenant_id` và `version`. Không nên tự thêm index cho từng điều kiện trong `WHERE` vì mỗi index tăng chi phí ghi. Với truy vấn worker `WHERE state='PENDING' AND expires_at <= ...`, partial index theo thời hạn có thể hữu ích; cần xác minh bằng query plan và số liệu thật.
+**Indexes:** updating by `reservation_id` (primary key) finds the row quickly via the PK index and checks `state`, `tenant_id`, and `version`. Avoid adding indexes for every column in `WHERE`, as each index slows writes. For worker queries `WHERE state='PENDING' AND expires_at <= ...`, a partial index on expiry time helps; verify with query plans and real metrics.
 
-Khi các transaction cùng nhắm một hàng, **index không thể loại bỏ tranh chấp do bất biến đòi hỏi tuần tự hóa quyết định trên hàng đó**. Nếu một sự kiện nhận hàng chục nghìn lượt giữ chỗ, phải xem lại ranh giới/thiết kế quota, sharding hoặc phân phối quyền ghi chứ không chỉ tìm cách tối ưu SQL.
+When transactions contend on the same row, **indexes cannot eliminate contention caused by an invariant requiring serialized decisions on that row**. If one event receives tens of thousands of reservations, redesign quota partitioning, sharding, or write distribution rather than merely tuning SQL.
 
-## 14. Kiểm thử cạnh tranh và lỗi kết nối
+## 14. Testing concurrency and connection failures
 
-Một bài kiểm thử tuần tự không chứng minh conditional update có ý nghĩa. Cần nhiều kết nối độc lập và barrier để tạo tình huống cạnh tranh:
+Sequential tests cannot prove a conditional update works under race conditions. Use multiple independent connections and synchronization barriers to induce contention:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Hai client cùng xác nhận reservation `PENDING` phiên bản 1 | Chỉ một lệnh sửa hàng và commit; lệnh khác nhận kết quả xung đột hoặc no-op hợp lệ |
-| Client A xác nhận, worker B đánh dấu hết hạn | Không commit cả hai trạng thái kết thúc; kết quả phù hợp ranh giới thời gian đã định |
-| Client dùng version cũ sau khi quản trị viên gia hạn | Không sửa hàng; đọc lại version mới theo quyền |
-| Hủy reservation đã `CONFIRMED` | Bị chặn theo state machine hiện tại |
-| Xác nhận ngay sát hoặc qua `expires_at` | Tuân thủ ranh giới `>` và `<=` đã chọn |
-| Outbox INSERT thất bại sau UPDATE | Cả thay đổi state và outbox rollback |
-| Mất kết nối ngay lúc commit | Không mặc định thất bại; có đường đối soát request ID |
-| Retry cùng request ID và payload | Trả kết quả cũ, không sinh event/tác động lặp |
-| Cùng request ID nhưng payload khác | Phát hiện xung đột thay vì tái sử dụng kết quả |
-| Tenant B đoán ID reservation của tenant A | Không thay đổi dữ liệu và không lộ thông tin bị cấm |
-| Hàng triệu reservation hết hạn | Batch xử lý có giới hạn, đo lag và không làm sập p99 API |
+| Two clients concurrently confirm `PENDING` reservation v1 | Only one modifies the row and commits; the other gets conflict or valid no-op |
+| Client A confirms while worker B expires | Never commit two terminal states; outcome respects the chosen deadline boundary |
+| Client sends stale version after admin extends expiry | Row unchanged; caller re-reads new version per permissions |
+| Cancel an already `CONFIRMED` reservation | Blocked by current state machine |
+| Confirm right at or past `expires_at` | Strictly honors the chosen `>` and `<=` boundary |
+| Outbox INSERT fails after UPDATE | Both state change and outbox roll back |
+| Connection drops at commit | Do not assume failure; request ID reconciliation path works |
+| Retry with same request ID and payload | Returns prior outcome; no duplicate events or side effects |
+| Same request ID with different payload | Rejected as conflict instead of reusing prior outcome |
+| Tenant B probes Tenant A's reservation ID | No data modified and no forbidden info leaked |
+| Millions of expired reservations | Bounded batch processing; track lag without breaking API p99 |
 
-Khi kết thúc các request, kiểm tra **trạng thái đã commit**, version, số sự kiện outbox và receipt/idempotency; không kết luận chỉ từ mã HTTP trả về. Với các bài test race cần chạy lặp và có điều khiển lịch thực thi để giảm khả năng lỗi chỉ xuất hiện ngẫu nhiên.
+After requests complete, assert **committed DB state**, version, outbox event counts, and receipts/idempotency records—not just HTTP status codes. Repeat race tests across controlled schedules to catch intermittent bugs.
 
-### 14.1. Bài tập ứng dụng
+### 14.1. Applied exercise
 
-Một đơn hàng có trạng thái `CREATED → PAID → SHIPPED`; người mua được hủy khi đơn ở `CREATED`, còn worker thanh toán cập nhật `CREATED → PAID`. Một người dùng và một webhook cùng thao tác trong lúc mạng không ổn định.
+An order follows `CREATED → PAID → SHIPPED`; buyers can cancel while `CREATED`, and a payment worker updates `CREATED → PAID`. A user and a webhook act concurrently while the network is flaky.
 
-**Hãy làm các việc sau:**
+**Complete the following:**
 
-1. Viết bảng chuyển trạng thái hợp lệ và xác định rõ điều kiện chấp nhận hủy.
-2. Viết `UPDATE ... WHERE` để chỉ chuyển `CREATED → PAID` nếu version khớp; viết lệnh hủy tương ứng.
-3. Giải thích kết quả nếu hủy và xác nhận thanh toán cùng đến một lúc; chọn thứ tự ưu tiên nghiệp vụ nếu có.
-4. Cho biết vì sao `SELECT status` trước rồi `UPDATE` không điều kiện là sai.
-5. Thiết kế request ID để callback thanh toán lặp không tạo hai tác động, kể cả khi lần đầu đã commit nhưng phản hồi bị mất.
-6. Đề xuất ba chỉ số giám sát và năm ca kiểm thử đồng thời hoặc lỗi kết nối.
+1. Write the valid state-transition table and define exact preconditions for cancellation.
+2. Write `UPDATE ... WHERE` to transition `CREATED → PAID` only if the version matches, and the corresponding cancel update.
+3. Explain the outcome if cancel and payment confirmation arrive simultaneously; state business precedence if any.
+4. Explain why reading `SELECT status` first and running an unconditional `UPDATE` is wrong.
+5. Design a request ID scheme so duplicate payment callbacks never apply twice, even if the first committed and lost its response.
+6. Propose three monitoring metrics and five concurrency or connection-failure test cases.
 
-**Hướng giải:** cả hai lệnh chỉ cập nhật nếu `status = 'CREATED'` và điều kiện version/quyền phù hợp; đúng một chuyển trạng thái được chấp nhận theo lịch ghi ở database. Callback thanh toán cần idempotency theo định danh sự kiện từ nhà cung cấp và có quy trình xử lý trường hợp tiền đã thu nhưng đơn bị hủy trước khi ghi nhận. Không tự coi việc update thất bại là đã hoàn tiền; đây là một bước nghiệp vụ khác cần đối soát và có thể phát sinh bù trừ.
+**Solution guidance:** both updates require `status = 'CREATED'` plus matching version/permission predicates; exactly one transition wins per database serialization on that row. Payment callbacks need idempotency keyed by the provider's event ID and a procedure for handling payments captured after the order was already cancelled. Never treat a failed state update as having refunded the payment; refunds are a separate business step requiring reconciliation and possible compensation.
 
-## 15. Checklist thiết kế cập nhật có điều kiện
+## 15. Conditional update design checklist
 
-- [ ] Đã xác định máy trạng thái, trạng thái kết thúc và các chuyển tiếp hợp lệ.
-- [ ] Mỗi lệnh thay đổi trạng thái có điều kiện `WHERE state = ...` ngay tại nguồn ghi có thẩm quyền.
-- [ ] Đã thêm điều kiện `version` khi phải bảo vệ quyết định dựa trên dữ liệu đã đọc.
-- [ ] Điều kiện tenant, owner, quyền và thời hạn được lấy từ ngữ cảnh đáng tin cậy.
-- [ ] Phân biệt `0` hàng cập nhật với lỗi SQL/timeout và xác minh nguyên nhân khi cần.
-- [ ] Không xem kết quả trả về từ `UPDATE` là commit thành công nếu transaction còn việc chưa hoàn tất.
-- [ ] Các thay đổi trạng thái, dữ liệu phụ thuộc, audit/outbox bắt buộc được ghi nguyên tử.
-- [ ] Đã thiết kế idempotency, request ID và đối soát khi kết nối mất tại thời điểm commit.
-- [ ] Không để worker/import/migration đi vòng quy tắc chuyển trạng thái hoặc bỏ qua quyền.
-- [ ] Đã đo lock wait, hot row, p95/p99, backlog worker và ảnh hưởng của chỉ mục.
-- [ ] Có kiểm thử các lệnh cạnh tranh, version cũ, thời hạn, rollback và retry.
-- [ ] Có kế hoạch migration state machine, backup/restore và giám sát dữ liệu sai trạng thái.
+- [ ] Defined the state machine, terminal states, and legal transitions.
+- [ ] Every state-changing command carries `WHERE state = ...` directly at the authoritative writer.
+- [ ] Added `version` predicates whenever decisions depend on previously read attributes.
+- [ ] Tenant, owner, permission, and deadline checks come from trusted context.
+- [ ] Distinguished `0` affected rows from SQL/timeout errors, diagnosing causes when needed.
+- [ ] Never treat `UPDATE` return values as committed while remaining transaction steps can fail.
+- [ ] State transitions, dependent rows, and mandatory audit/outbox entries commit atomically.
+- [ ] Designed idempotency, request IDs, and reconciliation for commit-time connection losses.
+- [ ] Prevented workers, imports, or migrations from bypassing state-machine rules or authorization.
+- [ ] Measured lock waits, hot rows, p95/p99 latency, worker backlog, and index impact.
+- [ ] Tested concurrent writes, stale versions, boundary expirations, rollbacks, and retries.
+- [ ] Planned state-machine migrations, backups/restores, and monitoring for invalid states.
 
-**Ghi nhớ:** Điều kiện “được phép chuyển từ trạng thái hiện tại sang trạng thái đích” phải được **kiểm tra ngay trong thao tác ghi có thẩm quyền**, thay vì chỉ được kiểm tra trước bằng Java. `UPDATE ... WHERE state ... AND version ...` cùng việc kiểm tra số hàng thay đổi tạo nền tảng cho chuyển trạng thái an toàn dưới tải đồng thời. Để bảo vệ toàn bộ nghiệp vụ, vẫn cần transaction, ràng buộc, quyền, idempotency, audit/outbox, đối soát lỗi kết nối và kiểm thử tình huống cạnh tranh.
+**Takeaway:** Checking whether a transition from current state to target state is allowed must happen **inside the authoritative write operation itself**, not solely in Java beforehand. `UPDATE ... WHERE state ... AND version ...` combined with affected-row checks forms the foundation for safe state transitions under concurrent load. Protecting the full business operation still requires transactions, constraints, authorization, idempotency, audits/outbox, commit-failure reconciliation, and concurrency testing.

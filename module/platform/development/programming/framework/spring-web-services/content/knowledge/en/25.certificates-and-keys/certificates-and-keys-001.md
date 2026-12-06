@@ -1,175 +1,175 @@
-# Keystore, truststore, khóa riêng và chứng chỉ công khai
+# Keystores, Truststores, Private Keys, and Public Certificates
 
-## 1. Tại sao SOAP integration cần hiểu chứng chỉ và khóa?
+## 1. Why Does SOAP Integration Require Understanding Certificates and Keys?
 
-Một ứng dụng Java dùng **Spring Web Services (Spring-WS)** gửi `SubmitOrderRequest` đến hệ thống đối tác qua HTTPS. Hai bên đồng ý XSD/WSDL theo hướng **contract-first**, đã sinh JAXB classes, cấu hình `WebServiceTemplate`, SOAP endpoint, SOAP Fault và interceptors. Đến môi trường tích hợp, một trong các lỗi sau xuất hiện:
+A Java application using **Spring Web Services (Spring-WS)** sends a `SubmitOrderRequest` to a partner system over HTTPS. Both sides agree on a **contract-first** XSD/WSDL, generate JAXB classes, and configure `WebServiceTemplate`, a SOAP endpoint, SOAP Faults, and interceptors. In the integration environment, one of the following errors occurs:
 
-- Client kết nối HTTPS thất bại: `PKIX path building failed`.
-- Đối tác yêu cầu mutual TLS (mTLS), nhưng client không gửi được client certificate.
-- Request SOAP có `wsse:Security` nhưng server trả Fault vì không xác minh được XML Signature.
-- Server mã hóa SOAP response bằng certificate cũ khiến client không giải mã được.
-- Một thành viên đề xuất gửi file `client.p12` chứa **private key** cho đối tác để “có thể xác minh chữ ký”.
+- The client fails to connect over HTTPS: `PKIX path building failed`.
+- The partner requires mutual TLS (mTLS), but the client cannot present a client certificate.
+- The SOAP request includes `wsse:Security`, yet the server returns a Fault because it cannot verify the XML Signature.
+- The server encrypts the SOAP response with an old certificate, preventing the client from decrypting it.
+- A team member suggests sending the `client.p12` file containing the **private key** to the partner so they "can verify the signature".
 
-Tình huống cuối rất nghiêm trọng: **đối tác cần public certificate, không cần private key của chúng ta**. Những lỗi còn lại thường xuất phát từ sự nhầm lẫn giữa **danh tính của mình**, **danh tính mình tin**, **TLS transport** và **WS-Security message-level**.
+The last scenario is critical: **the partner needs our public certificate, not our private key**. The other errors usually stem from confusing **our own identity**, **identities we trust**, **TLS transport**, and **WS-Security message-level** security.
 
-Bài này thuộc chương **Chứng chỉ và khóa** của module `SPRING_WEB_SERVICES`. Mục tiêu là dùng kiến thức PKI, Java keystore/truststore và X.509 để cấu hình an toàn kết nối SOAP và XML security trong hệ thống doanh nghiệp ổn định. Chủ đề tập trung vào **khóa riêng, khóa công khai, chứng chỉ, keystore, truststore và mối quan hệ giữa chúng**; các ví dụ triển khai Spring-WS chỉ nhằm giúp kết nối kiến thức với dự án thực tế.
+This lesson belongs to the **Certificates and Keys** chapter of the `SPRING_WEB_SERVICES` module. The goal is to apply PKI, Java keystore/truststore, and X.509 concepts to safely configure SOAP connectivity and XML security in a reliable enterprise system. The topic focuses on **private keys, public keys, certificates, keystores, truststores, and the relationships between them**; the Spring-WS implementation examples are only intended to connect these concepts to real-world projects.
 
-### Sau bài này, bạn có thể
+### After this lesson, you will be able to
 
-1. Giải thích private key, public key và X.509 certificate có vai trò khác nhau ra sao.
-2. Phân biệt **keystore chứa danh tính của mình** với **truststore xác định danh tính/chứng chỉ mình chấp nhận**.
-3. Phân biệt certificate, certificate chain, CA/root trust anchor và việc kiểm tra danh tính hostname.
-4. Đọc và tạo ví dụ PKCS#12/JKS an toàn bằng `keytool`; xem public certificate bằng `openssl` mà không xuất private key.
-5. Hiểu luồng HTTPS một chiều, mTLS hai chiều, WS-Security Signature và XML Encryption.
-6. Dùng Java `KeyStore`, `KeyManagerFactory`, `TrustManagerFactory` và `SSLContext` để biểu diễn identity/trust tách biệt.
-7. Chẩn đoán lỗi alias, password, chain, trust, certificate validity, hostname, Extended Key Usage và thuật toán.
-8. Lập kế hoạch phát hành, phân phối public certificate, thay mới/thu hồi, kiểm thử và bảo vệ private key trong sản phẩm Spring-WS.
+1. Explain the different roles of a private key, a public key, and an X.509 certificate.
+2. Distinguish between a **keystore holding your own identity** and a **truststore defining the identities/certificates you accept**.
+3. Distinguish between a certificate, a certificate chain, a CA/root trust anchor, and hostname identity verification.
+4. Safely inspect and create PKCS#12/JKS examples using `keytool`; inspect public certificates with `openssl` without exporting the private key.
+5. Understand one-way HTTPS, two-way mTLS, WS-Security Signature, and XML Encryption flows.
+6. Use Java `KeyStore`, `KeyManagerFactory`, `TrustManagerFactory`, and `SSLContext` to represent identity and trust separately.
+7. Diagnose errors related to aliases, passwords, chains, trust, certificate validity, hostnames, Extended Key Usage, and algorithms.
+8. Plan issuance, public certificate distribution, rotation/revocation, testing, and private key protection in Spring-WS production systems.
 
-## 2. Bốn khái niệm nền tảng: private key, public key, certificate, trust
+## 2. Four Foundational Concepts: Private Key, Public Key, Certificate, Trust
 
-### 2.1. Cặp khóa bất đối xứng
+### 2.1. Asymmetric Key Pair
 
-Một **key pair** gồm:
+A **key pair** consists of:
 
-- **Private key (khóa riêng)**: bí mật, được chủ sở hữu bảo vệ; có thể dùng để tạo digital signature hoặc giải mã một khóa phiên được bọc cho người nhận, tùy thuật toán và mục đích.
-- **Public key (khóa công khai)**: có thể chia sẻ; dùng để xác minh chữ ký do private key tương ứng tạo, hoặc hỗ trợ mã hóa/thiết lập khóa cho người giữ private key, tùy thuật toán.
+- **Private key**: kept secret and protected by the owner; can be used to create a digital signature or decrypt a session key wrapped for the recipient, depending on the algorithm and purpose.
+- **Public key**: can be shared; used to verify a signature created by the corresponding private key, or to encrypt/establish a key for the holder of the private key, depending on the algorithm.
 
 ```mermaid
 flowchart LR
-    A["Private key: chỉ chủ sở hữu giữ"] -->|"Ký dữ liệu"| S["Digital signature"]
-    P["Public key tương ứng"] -->|"Xác minh"| V["Verify signature"]
+    A["Private key: held only by the owner"] -->|"Sign data"| S["Digital signature"]
+    P["Corresponding public key"] -->|"Verify"| V["Verify signature"]
     S --> V
-    E["Public key người nhận"] -->|"Mã hóa/bọc khóa phù hợp"| C["Ciphertext / wrapped key"]
-    C -->|"Giải mã bằng private key người nhận"| D["Dữ liệu/khóa được khôi phục"]
+    E["Recipient's public key"] -->|"Encrypt/wrap key appropriately"| C["Ciphertext / wrapped key"]
+    C -->|"Decrypt with recipient's private key"| D["Recovered data/key"]
 ```
 
-**Lưu ý quan trọng:** không phải thuật toán bất đối xứng nào cũng hỗ trợ cả ký và mã hóa. Ví dụ ECDSA dùng để **ký/xác minh**, không dùng trực tiếp làm RSA-style public-key encryption. Trong XML Encryption, thông thường nội dung được mã hóa bằng **symmetric content key**, rồi content key được bảo vệ/bọc bằng cơ chế thích hợp cho certificate người nhận.
+**Important note:** Not every asymmetric algorithm supports both signing and encryption. For example, ECDSA is used for **signing/verification**, not directly for RSA-style public-key encryption. In XML Encryption, content is typically encrypted using a **symmetric content key**, and the content key is then protected/wrapped using an appropriate mechanism for the recipient's certificate.
 
-### 2.2. Chứng chỉ X.509 không phải private key
+### 2.2. An X.509 Certificate Is Not a Private Key
 
-**X.509 certificate** là cấu trúc dữ liệu có chữ ký số từ issuer, liên kết public key với một subject/identity và những ràng buộc sử dụng nhất định.
+An **X.509 certificate** is a data structure digitally signed by an issuer, binding a public key to a subject/identity and specific usage constraints.
 
 ```text
 X.509 Certificate
-  Subject / SAN (danh tính được chứng nhận)
-  Issuer (ai cấp)
+  Subject / SAN (certified identity)
+  Issuer (who issued it)
   Serial Number
   Validity (notBefore, notAfter)
-  Subject Public Key Info (public key + thuật toán)
+  Subject Public Key Info (public key + algorithm)
   Key Usage / Extended Key Usage
   Basic Constraints / SKI / AKI ...
   Signature Algorithm
   Issuer's digital signature
 
-Không chứa private key của subject.
+Does not contain the subject's private key.
 ```
 
-Một file `.cer`/`.crt`/`.pem` chỉ chứa certificate có thể được gửi cho đối tác theo quy trình. Ngược lại, một file `.p12`/`.pfx` có thể chứa cả **private key** và certificate chain; không được chia sẻ bừa với đối tác.
+A `.cer`/`.crt`/`.pem` file containing only a certificate can be sent to a partner following standard procedures. Conversely, a `.p12`/`.pfx` file can contain both the **private key** and the certificate chain; it must never be shared casually with a partner.
 
-### 2.3. Sự khác nhau giữa biết public key và tin public key
+### 2.3. The Difference Between Knowing a Public Key and Trusting a Public Key
 
-Ai cũng có thể tạo một cặp khóa và chứng chỉ self-signed:
+Anyone can generate a key pair and a self-signed certificate:
 
 ```text
-Attacker tự tạo key pair
-  -> tạo certificate Subject=CN=partner.example.org
-  -> gửi certificate này cho client
+Attacker generates a key pair
+  -> creates certificate Subject=CN=partner.example.org
+  -> sends this certificate to the client
 ```
 
-Certificate mang đúng tên **không đủ** chứng minh nó là certificate của đối tác. Client phải xác thực chain/trust anchor, certificate validity, key usages, danh tính endpoint (ví dụ SAN khớp hostname) và policy liên quan.
+A certificate carrying the right name is **not enough** to prove it belongs to the partner. The client must validate the chain/trust anchor, certificate validity, key usages, endpoint identity (e.g., SAN matching the hostname), and relevant policies.
 
-**Một certificate tự mô tả danh tính; một trust decision mới quyết định certificate đó có được chấp nhận cho vai trò cụ thể hay không.**
+**A certificate merely claims an identity; a trust decision determines whether that certificate is accepted for a specific role.**
 
-### 2.4. Hai thao tác không được nhầm
+### 2.4. Two Operations You Must Not Confuse
 
-| Thao tác | Khóa được dùng để thực hiện | Khóa được dùng để kiểm tra/đọc |
+| Operation | Key used to perform | Key used to verify/read |
 | --- | --- | --- |
-| Tạo chữ ký số | **Private key của người ký** | Public key của người ký để **xác minh** |
-| Mã hóa dữ liệu cho đối tác | Public key/cơ chế key agreement của **người nhận** | Private key của người nhận để giải mã/khôi phục khóa |
-| TLS server authentication | Server chứng minh nắm private key theo handshake | Client dùng public certificate + trust/hostname checks |
-| mTLS client authentication | Client chứng minh nắm private key theo handshake | Server xác minh client certificate/chain theo policy |
-| WS-Security SOAP signature | Sender private key | Recipient có public certificate/trust phù hợp |
-| WS-Security SOAP encryption | Sender dùng recipient public certificate để bảo vệ content key | Recipient private key để giải mã |
+| Create a digital signature | **Signer's private key** | Signer's public key to **verify** |
+| Encrypt data for a partner | **Recipient's** public key / key agreement mechanism | Recipient's private key to decrypt/recover the key |
+| TLS server authentication | Server proves possession of private key during handshake | Client uses public certificate + trust/hostname checks |
+| mTLS client authentication | Client proves possession of private key during handshake | Server verifies client certificate/chain per policy |
+| WS-Security SOAP signature | Sender's private key | Recipient has matching public certificate/trust |
+| WS-Security SOAP encryption | Sender uses recipient's public certificate to protect content key | Recipient's private key to decrypt |
 
-**Không gửi private key để đối tác “verify” chữ ký.** Chỉ cần public certificate hoặc public key theo contract kèm trust validation.
+**Do not send a private key so a partner can "verify" a signature.** Only the public certificate or public key per contract, along with trust validation, is needed.
 
-## 3. Keystore là gì? Truststore là gì?
+## 3. What Is a Keystore? What Is a Truststore?
 
-Trong Java, `java.security.KeyStore` là **API và định dạng trừu tượng** để giữ keys và certificates. Từ “keystore” và “truststore” thường mô tả **vai trò sử dụng**, không phải hai loại file mang tính phép thuật.
+In Java, `java.security.KeyStore` is an **abstract API and container format** for holding keys and certificates. The terms "keystore" and "truststore" usually describe **usage roles**, not two magical file types.
 
-### 3.1. Keystore: danh tính mà hệ thống sở hữu
+### 3.1. Keystore: The Identity Owned by the System
 
-Một **identity keystore** dùng cho SOAP client hoặc server có thể chứa:
+An **identity keystore** used by a SOAP client or server might contain:
 
 ```text
 orders-client.p12     (PKCS12)
 └── alias: orders-client
     ├── PrivateKeyEntry
-    │   └── private key (bí mật, được bảo vệ)
+    │   └── private key (secret, protected)
     └── certificate chain
         ├── client leaf certificate
         └── intermediate CA certificates
 ```
 
-Ứng dụng tải private key bằng một **key manager** hoặc crypto provider khi cần:
+The application loads the private key via a **key manager** or crypto provider when it needs to:
 
-- Chứng minh danh tính client trong mTLS.
-- Ký SOAP request bằng WS-Security XML Signature.
-- Giải mã SOAP message đã được mã hóa cho client.
+- Prove client identity in mTLS.
+- Sign a SOAP request with WS-Security XML Signature.
+- Decrypt a SOAP message encrypted for the client.
 
-Server cũng có keystore của riêng mình để phục vụ HTTPS/mTLS hoặc ký SOAP response. Không được nhầm danh tính **client** và **server** chỉ vì cả hai đều dùng PKCS12.
+The server also has its own keystore for HTTPS/mTLS or signing SOAP responses. Never confuse **client** and **server** identities just because both use PKCS12.
 
-### 3.2. Truststore: tập chứng chỉ/CA được chấp nhận
+### 3.2. Truststore: The Set of Accepted Certificates/CAs
 
-Ví dụ:
+Example:
 
 ```text
 partner-trust.p12     (PKCS12)
 ├── alias: partner-root-ca
 │   └── trustedCertEntry: root CA certificate
 └── alias: partner-intermediate-or-pin
-    └── trustedCertEntry (khi policy cho phép)
+    └── trustedCertEntry (when policy permits)
 ```
 
-Truststore thường chứa **CA certificates làm trust anchors** hoặc certificate cụ thể mà hệ thống được cấu hình tin. Nó phục vụ:
+A truststore typically holds **CA certificates acting as trust anchors** or specific certificates that the system is configured to trust. It is used for:
 
-- Client xác minh chứng chỉ HTTPS server của đối tác.
-- Server xác minh client certificates trong mTLS.
-- WS-Security verifier tìm trust anchors/known recipient-signer certificates theo cấu hình.
+- Client verification of a partner's HTTPS server certificate.
+- Server verification of client certificates in mTLS.
+- A WS-Security verifier looking up configured trust anchors or known recipient-signer certificates.
 
-**Truststore không dùng để “chứa private key của đối tác”.** Phía verifier chỉ cần public certificate/CA và trust policy; private key phải ở bên giữ danh tính.
+**A truststore is not for "storing a partner's private key".** The verifier only needs the public certificate/CA and trust policy; the private key must remain with the identity owner.
 
-### 3.3. So sánh trực tiếp
+### 3.3. Direct Comparison
 
-| Câu hỏi | Identity keystore | Truststore |
+| Question | Identity keystore | Truststore |
 | --- | --- | --- |
-| Mục đích | Tôi là ai, tôi có private key nào? | Tôi tin CA/certificate nào? |
-| Nội dung thường gặp | `PrivateKeyEntry` + certificate chain | `trustedCertEntry` của CA/certificate |
-| Thành phần tiêu thụ | `KeyManagerFactory`; WS-Security signer/decryptor | `TrustManagerFactory`; signature verifier/trust provider |
-| Có cần private key không? | Có nếu ký, mTLS client/server hoặc giải mã | Không |
-| Bên nào sở hữu? | Chủ thể của danh tính | Bên ra quyết định tin cậy |
-| Có thể cùng format PKCS12? | Có | Có |
-| Dùng alias để làm gì? | Chọn danh tính/key entry | Đặt tên một certificate/trust anchor |
-| Sai cấu hình thường gặp | No suitable client certificate; cannot recover key | PKIX path building failed; untrusted issuer |
+| Purpose | Who am I, which private keys do I have? | Which CAs/certificates do I trust? |
+| Typical contents | `PrivateKeyEntry` + certificate chain | `trustedCertEntry` of CAs/certificates |
+| Consumer | `KeyManagerFactory`; WS-Security signer/decryptor | `TrustManagerFactory`; signature verifier/trust provider |
+| Private key required? | Yes, for signing, mTLS client/server, or decryption | No |
+| Owner | The identity holder | The party making the trust decision |
+| Can both use PKCS12? | Yes | Yes |
+| What is the alias used for? | Selecting an identity/key entry | Naming a certificate/trust anchor |
+| Common misconfiguration | No suitable client certificate; cannot recover key | PKIX path building failed; untrusted issuer |
 
-### 3.4. Keystore/truststore chỉ là vai trò, không phải ranh giới vật lý bắt buộc
+### 3.4. Keystore and Truststore Are Roles, Not Mandatory Physical Boundaries
 
-Một file PKCS12 có thể chứa nhiều entry types và về mặt kỹ thuật có thể được dùng cho cả identity/trust. Nhưng đối với ứng dụng doanh nghiệp, nên **tách hai vai trò** để:
+A single PKCS12 file can hold multiple entry types and technically can be used for both identity and trust. However, for enterprise applications, you should **separate the two roles** in order to:
 
-- Có quyền đọc/ghi và quy trình rotation riêng.
-- Giảm rủi ro dùng nhầm private key hoặc trust không mong muốn.
-- Chỉ cấp certificate cần thiết theo nguyên tắc tối thiểu.
-- Tách các bí mật của từng integration/tenant/environment.
+- Maintain separate read/write permissions and rotation procedures.
+- Reduce the risk of misusing a private key or granting unintended trust.
+- Provision only the certificates required under the principle of least privilege.
+- Isolate secrets per integration, tenant, or environment.
 
-Không dựa vào phần mở rộng `.jks`/`.p12` để kết luận file có hay không có private key; hãy kiểm tra entry type.
+Do not rely on `.jks`/`.p12` file extensions to conclude whether a file contains a private key; inspect the actual entry types.
 
-### 3.5. Đừng đánh đồng password với trust
+### 3.5. Do Not Equate Password with Trust
 
-Store password có thể bảo vệ integrity của store và/hoặc key material theo format/provider. Key password có thể bảo vệ private-key entry. Nhưng **biết password không có nghĩa chứng chỉ bên trong đáng tin**, và **một certificate hợp lệ không làm private key an toàn nếu file bị rò rỉ**.
+A store password can protect store integrity and/or key material depending on the format/provider. A key password can protect a private-key entry. However, **knowing the password does not mean the certificates inside are trustworthy**, and **a valid certificate does not keep a private key safe if the file is leaked**.
 
-## 4. Trong HTTPS, mTLS và WS-Security, ai giữ gì?
+## 4. In HTTPS, mTLS, and WS-Security, Who Holds What?
 
-### 4.1. HTTPS thông thường (server authentication)
+### 4.1. Standard HTTPS (Server Authentication)
 
 ```mermaid
 sequenceDiagram
@@ -177,15 +177,15 @@ sequenceDiagram
     participant S as HTTPS SOAP server
     C->>S: TLS ClientHello
     S-->>C: Certificate chain + TLS handshake proof
-    Note over C: Truststore/TrustManager xác minh chain + identity
-    C->>S: TLS handshake hoàn tất
-    C->>S: HTTP POST SOAP Envelope (kênh TLS)
-    S-->>C: SOAP response/Fault (kênh TLS)
+    Note over C: Truststore/TrustManager verifies chain + identity
+    C->>S: TLS handshake complete
+    C->>S: HTTP POST SOAP Envelope (TLS channel)
+    S-->>C: SOAP response/Fault (TLS channel)
 ```
 
-Server sử dụng **private key + server certificate chain** để chứng minh danh tính TLS. Client cần **trust anchors và hostname verification** để xác minh phía server. Trong HTTPS một chiều, client không nhất thiết phải có client-certificate keystore.
+The server uses its **private key + server certificate chain** to prove its TLS identity. The client needs **trust anchors and hostname verification** to verify the server. In one-way HTTPS, the client does not necessarily need a client-certificate keystore.
 
-### 4.2. Mutual TLS (hai phía có danh tính)
+### 4.2. Mutual TLS (Both Sides Have Identities)
 
 ```mermaid
 sequenceDiagram
@@ -197,84 +197,84 @@ sequenceDiagram
     S-->>C: Client certificate request
     C-->>S: Client certificate chain + proof of private key
     Note over S: Validate client chain + policy
-    C->>S: SOAP request qua kênh TLS đã xác thực
+    C->>S: SOAP request over authenticated TLS channel
     S-->>C: SOAP response/Fault
 ```
 
-Lúc này:
+At this point:
 
-- SOAP **client** có identity keystore chứa private key và client certificate.
-- SOAP **client** có truststore để xác minh server certificate.
-- SOAP **server** có server keystore chứa private key và server certificate.
-- SOAP **server** có truststore/validation policy để xác minh client certificate.
+- The SOAP **client** has an identity keystore containing its private key and client certificate.
+- The SOAP **client** has a truststore to verify the server certificate.
+- The SOAP **server** has a server keystore containing its private key and server certificate.
+- The SOAP **server** has a truststore/validation policy to verify client certificates.
 
-**mTLS không tự phân quyền** một identity được phép gọi `CancelOrder` trên tài nguyên cụ thể. Server cần ánh xạ certificate identity sang principal và áp dụng authorization độc lập.
+**mTLS does not automatically authorize** an identity to invoke `CancelOrder` on a specific resource. The server still needs to map the certificate identity to a principal and enforce authorization independently.
 
 ### 4.3. WS-Security SOAP Signature
 
-Ở tầng thông điệp, sender có thể ký XML (thường SOAP Body, Timestamp và những headers theo policy). Ví dụ:
+At the message layer, the sender can sign XML (typically the SOAP Body, Timestamp, and headers specified by policy). Example:
 
 ```text
 Sender's private key
-  -> tạo XML Signature trên những phần được chỉ định
+  -> creates XML Signature over designated parts
   -> SOAP Header <wsse:Security>...
-  -> gửi SOAP qua HTTP(S)
+  -> sends SOAP over HTTP(S)
 
 Recipient:
-  -> lấy signer public certificate / key identifier
-  -> xác minh cryptographic signature
-  -> xác minh trust + identity + signed parts + timestamps/replay policy
-  -> mới cho vào business endpoint
+  -> retrieves signer public certificate / key identifier
+  -> verifies cryptographic signature
+  -> verifies trust + identity + signed parts + timestamps/replay policy
+  -> only then dispatches to business endpoint
 ```
 
-Chữ ký hợp lệ về toán học chỉ chứng minh message khớp với private key tương ứng; **trust, authorization, signed-parts coverage và chống replay vẫn cần được kiểm tra**.
+A mathematically valid signature only proves the message matches the corresponding private key; **trust, authorization, signed-parts coverage, and replay protection still need to be checked**.
 
 ### 4.4. WS-Security SOAP Encryption
 
-Sender dùng **public certificate của recipient** để mã hóa/bọc symmetric content key theo profile. Recipient dùng **private key của mình** để giải mã. Chứng chỉ của signer và chứng chỉ của encryption recipient có thể khác nhau; không giả định luôn là một certificate.
+The sender uses the **recipient's public certificate** to encrypt/wrap a symmetric content key according to the profile. The recipient uses **its own private key** to decrypt. The signer certificate and the encryption recipient certificate may differ; never assume they are always the same certificate.
 
-### 4.5. Các lớp không thay thế nhau
+### 4.5. Layers Do Not Replace Each Other
 
-| Cơ chế | Bảo vệ chính | Không tự bảo đảm |
+| Mechanism | Primary protection | Does not automatically guarantee |
 | --- | --- | --- |
-| TLS | Kênh vận chuyển, danh tính endpoint theo trust | SOAP Body không bị thay sau TLS termination, WS-A signed parts |
-| mTLS | Hai peer chứng minh danh tính ở TLS | Authorization nghiệp vụ hoặc SOAP XML Signature |
-| WS-Security Signature | Integrity/authenticity của các XML parts được ký | HTTPS hostname, toàn bộ Header nếu không ký |
-| WS-Security Encryption | Bí mật của những XML parts được mã hóa | Xác thực người gửi chỉ từ encrypted content |
-| XSD validation | Hợp đồng XML hợp lệ | Chữ ký/trust/certificate validity |
-| Keystore/truststore | Key material và anchors cho các cơ chế trên | Chính sách ứng dụng tự động an toàn |
+| TLS | Transport channel, endpoint identity per trust | SOAP Body unchanged after TLS termination, WS-A signed parts |
+| mTLS | Both peers prove identity at TLS | Business authorization or SOAP XML Signature |
+| WS-Security Signature | Integrity/authenticity of signed XML parts | HTTPS hostname, unsigned headers |
+| WS-Security Encryption | Confidentiality of encrypted XML parts | Sender authentication from encrypted content alone |
+| XSD validation | Valid XML contract | Signature/trust/certificate validity |
+| Keystore/truststore | Key material and anchors for the above mechanisms | Application policies being automatically secure |
 
-Không “đưa private key vào truststore đối tác để tiện tích hợp”; và không coi có HTTPS là đã thực thi WS-Security policy nếu đối tác yêu cầu message signing/encryption.
+Do not "put the partner's private key into your truststore for convenience"; and do not assume HTTPS satisfies a WS-Security policy if the partner requires message signing/encryption.
 
-## 5. X.509 certificate: những trường phải đọc trước khi trust
+## 5. X.509 Certificate: Fields You Must Read Before Trusting
 
-Chứng chỉ public X.509 không đơn thuần là một file chứa public key. Các trường quan trọng quyết định **danh tính, quyền sử dụng khóa, thời hạn và chain**.
+A public X.509 certificate is not merely a file containing a public key. Key fields govern **identity, key usage permissions, validity period, and chain**.
 
-| Thuộc tính | Ý nghĩa | Kiểm tra thường gặp |
+| Attribute | Meaning | Common checks |
 | --- | --- | --- |
-| `Subject` | Danh tính được chứng nhận | Đúng thực thể theo policy, không chỉ nhìn CN |
-| `Subject Alternative Name (SAN)` | Các DNS names/IP addresses/URIs được ràng buộc | HTTPS hostname khớp SAN theo quy tắc xác minh |
-| `Issuer` | CA/issuer đã ký certificate | Có chain tới trust anchor đã được tin? |
-| `Not Before / Not After` | Khoảng thời gian hiệu lực | Đồng hồ máy, expired/not-yet-valid |
-| `Serial Number` | Định danh certificate trong phạm vi issuer | Tìm sự kiện thu hồi, quản lý rotation |
-| `Public Key / Algorithm` | Thuật toán và public key | Được policy/TLS/WS-Security profile hỗ trợ? |
-| `Key Usage (KU)` | Mục đích cryptographic | Ví dụ digitalSignature phù hợp signing |
-| `Extended Key Usage (EKU)` | Vai trò ứng dụng | `serverAuth`, `clientAuth` theo profile |
-| `Basic Constraints` | CA hay end-entity, path length | Không dùng leaf thông thường làm CA |
-| `Subject Key Identifier (SKI)` | Hỗ trợ liên kết key/issuer | Hữu ích khi dựng chain và key identifiers |
-| `Authority Key Identifier (AKI)` | Tham chiếu tới issuer key | Hỗ trợ chain building |
-| Signature Algorithm | Cách issuer ký certificate | Không dùng thuật toán bị policy cấm |
-| SHA-256 fingerprint | Dấu vân tay bytes certificate | Đối chiếu **ngoài băng** khi trao đổi chứng chỉ |
+| `Subject` | Certified identity | Matches the right entity per policy, not just CN |
+| `Subject Alternative Name (SAN)` | Bound DNS names/IP addresses/URIs | HTTPS hostname matches SAN per verification rules |
+| `Issuer` | CA/issuer that signed the certificate | Chains to a trusted anchor? |
+| `Not Before / Not After` | Validity period | Machine clock, expired/not-yet-valid |
+| `Serial Number` | Certificate identifier scoped to the issuer | Look up revocation events, manage rotation |
+| `Public Key / Algorithm` | Algorithm and public key | Supported by policy/TLS/WS-Security profile? |
+| `Key Usage (KU)` | Cryptographic purpose | E.g., digitalSignature appropriate for signing |
+| `Extended Key Usage (EKU)` | Application role | `serverAuth`, `clientAuth` per profile |
+| `Basic Constraints` | CA vs end-entity, path length | Do not treat a regular leaf as a CA |
+| `Subject Key Identifier (SKI)` | Helps link keys/issuers | Useful for chain building and key identifiers |
+| `Authority Key Identifier (AKI)` | Reference to the issuer key | Assists chain building |
+| Signature Algorithm | How the issuer signed the certificate | Does not use policy-forbidden algorithms |
+| SHA-256 fingerprint | Digest of the certificate bytes | Cross-checked **out-of-band** when exchanging certificates |
 
-### 5.1. SAN quan trọng hơn tên hiển thị CN khi xác minh HTTPS
+### 5.1. SAN Matters More Than Display CN During HTTPS Verification
 
-Giả sử SOAP client kết nối tới:
+Suppose a SOAP client connects to:
 
 ```text
 https://soap.partner.example.org/integration/orders
 ```
 
-Server trình certificate:
+The server presents a certificate:
 
 ```text
 Subject: CN=old-host.partner.example.org
@@ -282,132 +282,132 @@ Subject Alternative Name:
   DNS:api.partner.example.org
 ```
 
-Certificate **không tự trở nên hợp lệ cho `soap.partner.example.org`** chỉ vì do cùng công ty cấp hoặc CA đã tin. HTTPS hostname verification kiểm tra danh tính endpoint theo SAN/policy; cần certificate có danh tính phù hợp hoặc sửa URI sang endpoint đã được phê duyệt.
+The certificate **does not automatically become valid for `soap.partner.example.org`** simply because it was issued by the same company or a trusted CA. HTTPS hostname verification checks endpoint identity against SAN/policy; you need a certificate with the right identity or must fix the URI to an approved endpoint.
 
-Không “sửa nhanh” bằng một `HostnameVerifier` luôn trả `true`. Cách đó bỏ qua xác minh danh tính server và mở đường cho man-in-the-middle.
+Do not "quick-fix" this with a `HostnameVerifier` that always returns `true`. Doing so bypasses server identity verification and opens the door to man-in-the-middle attacks.
 
-### 5.2. Certificate time validity và clock skew
+### 5.2. Certificate Time Validity and Clock Skew
 
-Một certificate có `Not Before` vào ngày mai chưa hợp lệ ở hiện tại, dù chain đúng. Một certificate hết hạn hôm qua cũng không được trust theo validation mặc định. Kiểm tra UTC/time synchronization trên client, proxy và server; không sửa bằng cách tắt certificate expiration checks.
+A certificate with `Not Before` set to tomorrow is not yet valid today, even with a valid chain. A certificate that expired yesterday is also untrusted under default validation. Check UTC/time synchronization across client, proxy, and server; do not fix this by disabling certificate expiration checks.
 
-### 5.3. Key Usage và Extended Key Usage
+### 5.3. Key Usage and Extended Key Usage
 
-Một CA có thể phát hành các certificates cho mục đích khác nhau:
+A CA can issue certificates for different purposes:
 
-- TLS server: thường liên quan `serverAuth`.
-- TLS client authentication: thường liên quan `clientAuth`.
-- XML Signature: cần key algorithm/usage phù hợp (ví dụ `digitalSignature`) cùng policy WS-Security/WSS4J.
-- XML Encryption: cần certificate/key algorithm phù hợp với key transport/agreement đã thỏa thuận.
+- TLS server: typically involves `serverAuth`.
+- TLS client authentication: typically involves `clientAuth`.
+- XML Signature: requires appropriate key algorithm/usage (e.g., `digitalSignature`) along with WS-Security/WSS4J policy.
+- XML Encryption: requires a certificate/key algorithm compatible with the agreed key transport/agreement mechanism.
 
-Không suy rằng một certificate có `clientAuth` tự động được đối tác chấp nhận làm SOAP message-signing identity hoặc ngược lại. **Mục đích được chấp nhận phụ thuộc profile và validator**.
+Do not assume a certificate with `clientAuth` is automatically accepted by a partner as a SOAP message-signing identity or vice versa. **Accepted purposes depend on the profile and validator.**
 
-### 5.4. Serial, fingerprint và alias khác nhau
+### 5.4. Serial, Fingerprint, and Alias Are Different
 
 ```text
-alias       = orders-client           (tên entry trong KeyStore)
-subject     = CN=orders-client.dev... (identity trong certificate)
+alias       = orders-client           (entry name inside a KeyStore)
+subject     = CN=orders-client.dev... (identity inside the certificate)
 serial      = 49A03...               (issuer-scoped identifier)
-fingerprint = SHA-256 của certificate bytes
-messageId   = WS-Addressing ID của từng SOAP message
+fingerprint = SHA-256 of certificate bytes
+messageId   = WS-Addressing ID of an individual SOAP message
 ```
 
-Các giá trị này **không thay thế nhau**:
+These values **do not substitute for one another**:
 
-- Alias không đi lên wire như danh tính TLS.
-- Fingerprint thay đổi khi certificate được phát hành mới, kể cả cùng private/public key trong một số quy trình.
-- WS-Addressing MessageID không phải certificate identity.
-- Subject/SAN không chứng minh certificate được tin nếu chưa validate chain.
+- An alias does not go on the wire as a TLS identity.
+- A fingerprint changes when a certificate is re-issued, even with the same private/public key in some workflows.
+- A WS-Addressing MessageID is not a certificate identity.
+- Subject/SAN does not prove a certificate is trusted until the chain is validated.
 
-## 6. Certificate chain: leaf, intermediate CA và trust anchor
+## 6. Certificate Chain: Leaf, Intermediate CA, and Trust Anchor
 
-Một PKI chain đơn giản:
+A simple PKI chain:
 
 ```mermaid
 flowchart TD
-    R["Root CA certificate\nTrust anchor trong truststore"] --> I["Intermediate CA certificate"]
+    R["Root CA certificate\nTrust anchor in truststore"] --> I["Intermediate CA certificate"]
     I --> L["Leaf certificate\nSOAP server / client / SOAP signer"]
-    L --> K["Public key của leaf"]
-    L -.->|"Private key tương ứng được giữ riêng bởi subject"| P["Identity keystore / HSM"]
+    L --> K["Leaf public key"]
+    L -.->|"Corresponding private key held privately by subject"| P["Identity keystore / HSM"]
 ```
 
-Thực chất, mỗi certificate được issuer ký. Verifier xây và xác minh một **certification path** từ leaf qua intermediate(s) đến một **trust anchor** đã được cấu hình.
+In essence, each certificate is signed by its issuer. The verifier builds and validates a **certification path** from the leaf through intermediate(s) to a configured **trust anchor**.
 
-### 6.1. Server thường gửi certificate chain nào?
+### 6.1. Which Certificate Chain Does the Server Usually Send?
 
-Trong TLS, server thường gửi **leaf certificate** và những intermediate certificates cần để client dựng chain. Root CA certificate thường đã nằm trong truststore phía client nên **không bắt buộc** phải gửi trong handshake.
+In TLS, the server typically sends the **leaf certificate** and the intermediate certificates needed for the client to build the chain. The Root CA certificate is usually already in the client's truststore, so it is **not required** to be sent in the handshake.
 
-Một vấn đề phổ biến:
+A common issue:
 
 ```text
 Client truststore:
-  Root CA: có
+  Root CA: present
 
-Server gửi:
-  Leaf certificate: có
-  Intermediate CA: thiếu
+Server sends:
+  Leaf certificate: present
+  Intermediate CA: missing
 
-Kết quả:
+Result:
   PKIX path building failed
 ```
 
-Không nên xử lý bằng cách trust-all certificates. Hãy sửa chain phía server hoặc cung cấp intermediate từ một nguồn hợp lệ đã được xác minh theo chính sách.
+Do not resolve this by trusting all certificates. Fix the chain on the server side or supply the intermediate from a valid, policy-verified source.
 
-### 6.2. Tin root CA có nghĩa gì?
+### 6.2. What Does Trusting a Root CA Mean?
 
-Trust root CA có thể khiến validator chấp nhận nhiều certificates hợp lệ do root và các subordinate CAs phù hợp phát hành, **không chỉ một certificate của một đối tác**. Vì vậy:
+Trusting a root CA can cause the validator to accept many valid certificates issued by that root and its qualifying subordinate CAs, **not just a single partner's certificate**. Therefore:
 
-- Với public WebPKI, nhiều hệ thống dùng truststore tiêu chuẩn của runtime/platform.
-- Với private PKI, nên thêm **chính xác CA** mà tổ chức đã phê duyệt.
-- Với một partner-specific truststore, cân nhắc phạm vi CA và việc giới hạn peer identity bổ sung.
-- Không import một root/intermediate không rõ nguồn chỉ để làm mất lỗi PKIX.
+- For public WebPKI, many systems use the runtime/platform standard truststore.
+- For private PKI, add **only the exact CA** approved by your organization.
+- For a partner-specific truststore, consider CA scope and additional peer identity constraints.
+- Do not import an unverified root/intermediate just to make a PKIX error disappear.
 
-### 6.3. Trust leaf trực tiếp và certificate pinning
+### 6.3. Trusting a Leaf Directly and Certificate Pinning
 
-Một truststore có thể đặt leaf certificate cụ thể làm trust anchor hoặc ứng dụng có pinning policy riêng. Điều này **hạn chế phạm vi tin cậy hơn trong một số trường hợp**, nhưng làm rotation nhạy cảm:
-
-```text
-Partner leaf certificate cũ -> trust trực tiếp
-Partner renew leaf mới       -> fingerprint/public key đổi
-Client không trust mới       -> kết nối thất bại
-```
-
-Nếu dùng pinning, cần kế hoạch **backup pin và overlapping rotation**. Việc import leaf vào truststore không đồng nghĩa đã thực hiện pinning đầy đủ theo threat model, vì cách trust manager xây path và xác minh peer identity vẫn quan trọng.
-
-### 6.4. Certificate revocation: CRL và OCSP
-
-Certificate chưa hết hạn vẫn có thể bị thu hồi vì key compromise hoặc thay đổi trạng thái. Tùy policy:
-
-- CRL: danh sách certificates đã bị thu hồi.
-- OCSP: hỏi trạng thái của certificate.
-- Stapling/caching/soft-fail/hard-fail: phụ thuộc TLS implementation và môi trường.
-
-**Không mặc định Java TLS hoặc WS-Security luôn kiểm tra revocation đúng chính sách chỉ vì đã có truststore.** Cần cấu hình và kiểm thử revocation behavior theo JDK, trust manager và WSS4J/Crypto provider đang sử dụng.
-
-### 6.5. Certificate chain và truststore không phải danh sách quyền nghiệp vụ
-
-Một client cert được cấp bởi CA tin cậy chỉ chứng minh identity theo PKI. Nó không tự cho phép:
+A truststore can treat a specific leaf certificate as a trust anchor, or an application can enforce its own pinning policy. This **narrows the trust scope in some cases**, but makes rotation fragile:
 
 ```text
-CN=partner-A -> CancelOrder trên mọi tenant
+Old partner leaf certificate -> trusted directly
+Partner renews new leaf      -> fingerprint/public key changes
+Client does not trust new    -> connection fails
 ```
 
-Ứng dụng vẫn cần ánh xạ certificate identity tới principal, tenant, vai trò và quyền theo business policy. **Authentication và authorization là hai bước độc lập.**
+If using pinning, plan for **backup pins and overlapping rotation**. Importing a leaf into a truststore does not mean full pinning per threat model is implemented, because how the trust manager builds paths and verifies peer identity still matters.
 
-## 7. Các định dạng thường gặp: PKCS12, JKS, PEM, DER, PKCS11
+### 6.4. Certificate Revocation: CRL and OCSP
 
-| Định dạng/cơ chế | Thường chứa | Đặc điểm |
+An unexpired certificate can still be revoked due to key compromise or status changes. Depending on policy:
+
+- CRL: a list of revoked certificates.
+- OCSP: querying the status of a certificate.
+- Stapling/caching/soft-fail/hard-fail: depends on the TLS implementation and environment.
+
+**Do not assume Java TLS or WS-Security always checks revocation according to policy just because a truststore is present.** You must configure and test revocation behavior for the JDK, trust manager, and WSS4J/Crypto provider in use.
+
+### 6.5. Certificate Chain and Truststore Are Not a Business Permission List
+
+A client cert issued by a trusted CA only proves identity under PKI. It does not automatically grant permission:
+
+```text
+CN=partner-A -> CancelOrder across all tenants
+```
+
+The application still needs to map the certificate identity to a principal, tenant, roles, and permissions per business policy. **Authentication and authorization are two independent steps.**
+
+## 7. Common Formats: PKCS12, JKS, PEM, DER, PKCS11
+
+| Format/Mechanism | Typically contains | Characteristics |
 | --- | --- | --- |
-| **PKCS#12** (`.p12`, `.pfx`) | Private key + certificate chain, đôi khi trusted certificates | Container phổ biến cho identity material; Java hiện đại dùng rộng rãi |
-| **JKS** (`.jks`) | Java keystore entries | Format truyền thống, nhiều hệ thống legacy |
-| **PEM** (`.pem`, `.crt`, `.key`) | Certificate, CSR, hoặc private key tùy `BEGIN...` label | Encoding text Base64 với header/footer |
-| **DER** (`.der`, `.cer`) | Binary-encoded X.509 certificate hoặc key structure | File nhị phân; phải xem nội dung thực |
-| **PKCS#8** | Private key structure | Có thể chứa private key mã hóa hoặc không |
-| **PKCS#10 CSR** | Certificate Signing Request, public key + identity request và chữ ký chứng minh sở hữu key | Gửi CA để xin certificate, không chứa private key |
-| **PKCS#11** | Interface/token provider đến HSM, smart card | Key có thể không xuất ra file và thao tác ký nằm trong HSM |
+| **PKCS#12** (`.p12`, `.pfx`) | Private key + certificate chain, sometimes trusted certificates | Common container for identity material; widely used in modern Java |
+| **JKS** (`.jks`) | Java keystore entries | Traditional format, many legacy systems |
+| **PEM** (`.pem`, `.crt`, `.key`) | Certificate, CSR, or private key depending on the `BEGIN...` label | Base64 text encoding with header/footer |
+| **DER** (`.der`, `.cer`) | Binary-encoded X.509 certificate or key structure | Binary file; must inspect actual contents |
+| **PKCS#8** | Private key structure | Can hold an encrypted or unencrypted private key |
+| **PKCS#10 CSR** | Certificate Signing Request, public key + requested identity and proof-of-possession signature | Sent to CA to request a certificate; contains no private key |
+| **PKCS#11** | Interface/token provider to an HSM or smart card | Keys may be non-exportable and signing occurs inside the HSM |
 
-### 7.1. Phần mở rộng không quyết định bí mật
+### 7.1. File Extensions Do Not Determine Secrecy
 
-Một PEM có thể là certificate public:
+A PEM file can be a public certificate:
 
 ```text
 -----BEGIN CERTIFICATE-----
@@ -415,58 +415,58 @@ Một PEM có thể là certificate public:
 -----END CERTIFICATE-----
 ```
 
-Nhưng cũng có thể là private key:
+But it can also be a private key:
 
 ```text
 PEM header label: BEGIN PRIVATE KEY
-... phần nội dung là private key material bí mật ...
+... contents are secret private key material ...
 PEM footer label: END PRIVATE KEY
 ```
 
-Hoặc private key đã mã hóa:
+Or an encrypted private key:
 
 ```text
 PEM header label: BEGIN ENCRYPTED PRIVATE KEY
-... private key material đã được mã hóa; vẫn là bí mật ...
+... encrypted private key material; still a secret ...
 PEM footer label: END ENCRYPTED PRIVATE KEY
 ```
 
-**Không** dựa vào tên `partner.pem` để quyết định có thể gửi qua email hay lưu trong Git. Kiểm tra nội dung file, phân loại và xử lý theo chính sách.
+**Do not** rely on a filename like `partner.pem` to decide whether it can be emailed or committed to Git. Inspect the file contents, classify them, and handle them according to policy.
 
-### 7.2. PKCS12 là lựa chọn thực dụng cho nhiều ứng dụng Java
+### 7.2. PKCS12 Is a Practical Choice for Many Java Applications
 
-Từ các JDK hiện đại, `PKCS12` được dùng rộng rãi làm default keystore type. Nó có thể giữ private key và chain, hỗ trợ import/export thuận tiện giữa Java và các công cụ tiêu chuẩn.
+In modern JDKs, `PKCS12` is widely used as the default keystore type. It can hold both private keys and chains and supports convenient import/export between Java and standard tools.
 
-Tuy vậy:
+However:
 
-- Không phải mọi PKCS12 do các công cụ cũ tạo đều dùng thuật toán bảo vệ tương thích mọi JDK.
-- Một số legacy systems dùng JKS và cần chuyển đổi có kế hoạch.
-- Một file password-protected vẫn cần file permissions, secret management và kiểm soát backup.
-- Không nên để identity store và truststore của nhiều môi trường có thể bị nhầm lẫn.
+- Not every PKCS12 created by older tools uses protection algorithms compatible with every JDK.
+- Some legacy systems use JKS and require a planned migration.
+- Even a password-protected file still requires file permissions, secret management, and backup controls.
+- Identity stores and truststores across different environments should not be mixed up.
 
-### 7.3. HSM/KMS khác một file keystore thông thường
+### 7.3. How HSM/KMS Differs from a Regular Keystore File
 
-Trong hệ thống có yêu cầu bảo mật cao, private key có thể nằm trong **Hardware Security Module** hoặc managed key service; Java kết nối qua PKCS#11 hoặc provider thích hợp. Mục tiêu là **ký/giải mã mà private key không rời vùng bảo vệ**, tùy hệ thống.
+In high-security systems, private keys can reside inside a **Hardware Security Module** or managed key service; Java connects via PKCS#11 or an appropriate provider. The goal is to **sign/decrypt without the private key ever leaving the protected boundary**, depending on the system.
 
-Không đưa ra giả định “mọi PKCS11 keystore đều có private key exportable”. Trong nhiều triển khai, **private key cố ý không được export**. Việc rotate, backup và cấp quyền sử dụng key phụ thuộc HSM/KMS.
+Do not assume "every PKCS11 keystore has exportable private keys". In many deployments, **the private key is intentionally non-exportable**. Rotation, backups, and key access permissions depend on the HSM/KMS.
 
-### 7.4. Password của keystore và password của key entry
+### 7.4. Keystore Password vs Key Entry Password
 
-Một keystore có thể dùng store password và private-key password riêng, nhưng mức hỗ trợ khác nhau theo định dạng/provider. Đừng mặc định:
+A keystore can use separate store passwords and private-key passwords, though support varies by format and provider. Do not assume:
 
 ```text
 store password = key password
 ```
 
-trong mọi file. Khi `KeyManagerFactory.init(keyStore, keyPassword)` thất bại với `UnrecoverableKeyException`, cần xác minh loại store, alias, key entry password và provider, **không tự động tắt password protection**.
+in every file. When `KeyManagerFactory.init(keyStore, keyPassword)` fails with `UnrecoverableKeyException`, verify the store type, alias, key entry password, and provider—**do not turn off password protection**.
 
-## 8. Tạo key pair và certificate cho môi trường học bằng `keytool`
+## 8. Generating Key Pairs and Certificates for Lab Environments with `keytool`
 
-Các lệnh ở đây **chỉ phục vụ lab/sandbox**, không thay thế quy trình phát hành certificate production qua CA được tổ chức/đối tác phê duyệt.
+The commands here are **for lab/sandbox use only**; they do not replace production certificate issuance through an organization- or partner-approved CA.
 
-### 8.1. Tạo PKCS12 identity store bằng keytool
+### 8.1. Creating a PKCS12 Identity Store with keytool
 
-Ví dụ tạo một RSA key pair trong `orders-client-dev.p12`:
+Example generating an RSA key pair in `orders-client-dev.p12`:
 
 ```bash
 keytool -genkeypair \
@@ -482,9 +482,9 @@ keytool -genkeypair \
   -ext "EKU=clientAuth"
 ```
 
-Lệnh dùng cú pháp **Bash**. Trên PowerShell/Windows, chạy `keytool.exe` và dùng cách xuống dòng/quote tương ứng. `keytool` sẽ hỏi password nếu không truyền ở command line.
+The command uses **Bash** syntax. On PowerShell/Windows, run `keytool.exe` with the appropriate line continuation and quoting rules. `keytool` prompts for a password if none is passed on the command line.
 
-Kết quả chính:
+Main result:
 
 ```text
 orders-client-dev.p12
@@ -494,13 +494,13 @@ orders-client-dev.p12
     self-signed demo certificate
 ```
 
-Certificate tự ký từ `-genkeypair` là **bước đầu của lab**, không phải mặc nhiên được đối tác production trust. Đừng gửi private key/store file cho đối tác; với production phải làm việc với approved CA và key provisioning policy.
+A self-signed certificate from `-genkeypair` is a **first step for a lab**, not something a production partner will trust by default. Never send the private key or store file to a partner; for production, follow the approved CA and key provisioning policy.
 
-**Giá trị RSA 3072 chỉ là ví dụ.** Thuật toán/key size/curve, Key Usage/EKU và thời hạn phải theo security standard + tương thích SOAP partner và WS-Security algorithms. Có thể dùng ECC nếu stack và profile hỗ trợ; không chọn thuật toán chỉ vì một ví dụ code.
+**The RSA 3072 value is just an example.** Algorithm/key size/curve, Key Usage/EKU, and validity period must follow security standards plus SOAP partner and WS-Security algorithm compatibility. ECC can be used if the stack and profile support it; do not choose an algorithm solely because of a code sample.
 
-### 8.2. Tạo CSR (Certificate Signing Request)
+### 8.2. Generating a CSR (Certificate Signing Request)
 
-Khi cần CA phát hành certificate từ public key của key entry:
+When a CA needs to issue a certificate from a key entry's public key:
 
 ```bash
 keytool -certreq \
@@ -512,20 +512,20 @@ keytool -certreq \
   -ext "EKU=clientAuth"
 ```
 
-File CSR có public key/subject/đề nghị extensions và được ký bằng private key tương ứng để chứng minh sở hữu. **Không chứa private key**. CA có thể bỏ qua/thay đổi extensions; phải kiểm tra certificate thật sau khi CA cấp.
+The CSR file contains the public key, subject, and requested extensions, and is signed by the corresponding private key to prove possession. **It does not contain the private key.** The CA may ignore or alter extensions; always inspect the actual certificate after issuance.
 
-### 8.3. Nhận certificate đã được CA ký
+### 8.3. Importing a CA-Signed Certificate
 
-Quy trình tổng quát:
+General workflow:
 
-1. CA xác minh identity theo quy trình.
-2. CA phát hành leaf certificate với subject/public key đã yêu cầu.
-3. Nhận leaf certificate và intermediate CA certificates.
-4. Xác minh fingerprint/issuer/SAN/EKU/validity qua kênh tin cậy.
-5. Import certificate chain vào **đúng key-pair alias** trong PKCS12.
-6. Kiểm tra entry vẫn là `PrivateKeyEntry`, chứa certificate chain phù hợp.
+1. The CA verifies identity per procedure.
+2. The CA issues the leaf certificate with the requested subject/public key.
+3. Receive the leaf certificate and intermediate CA certificates.
+4. Verify fingerprint/issuer/SAN/EKU/validity over a trusted channel.
+5. Import the certificate chain into the **exact key-pair alias** in PKCS12.
+6. Verify the entry remains a `PrivateKeyEntry` and contains the proper certificate chain.
 
-Ví dụ (giả sử `client-issued-chain.pem` chứa chain đúng format/đúng thứ tự được công cụ hỗ trợ):
+Example (assuming `client-issued-chain.pem` contains the chain in a format/order supported by the tool):
 
 ```bash
 keytool -importcert \
@@ -535,9 +535,9 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-**Nếu keytool không xây được chain** do thiếu trust của CA cần thiết, hãy import/thiết lập certificates CA đã được xác minh bằng quy trình thích hợp rồi thử lại. Không dùng `-noprompt` hoặc import ngẫu nhiên một CA tải từ Internet để “có dấu thành công”.
+**If keytool cannot build the chain** because trust for the required CA is missing, import/configure the verified CA certificates through the proper procedure and retry. Do not use `-noprompt` or randomly import a CA downloaded from the Internet just to make it "succeed".
 
-### 8.4. Xác minh identity store
+### 8.4. Verifying the Identity Store
 
 ```bash
 keytool -list -v \
@@ -546,17 +546,17 @@ keytool -list -v \
   -alias orders-client-dev
 ```
 
-Những điều cần thấy:
+What to look for:
 
-- Entry type là `PrivateKeyEntry`.
-- Certificate chain dài như policy yêu cầu; leaf đứng đúng vị trí.
-- Public certificate subject/SAN/issuer phù hợp.
-- Certificate validity, fingerprint, KU/EKU đúng.
-- Thuật toán/key size tương thích với partner.
+- Entry type is `PrivateKeyEntry`.
+- Certificate chain length matches policy; the leaf is in the right position.
+- Public certificate subject/SAN/issuer match expectations.
+- Certificate validity, fingerprint, and KU/EKU are correct.
+- Algorithm/key size are compatible with the partner.
 
-Không in/export `PrivateKey` ra stdout hoặc gửi screenshot có secret prompts.
+Do not print/export `PrivateKey` to stdout or share screenshots containing secret prompts.
 
-### 8.5. Xuất **chỉ public certificate** để trao đổi với đối tác
+### 8.5. Exporting **Only the Public Certificate** to Share with a Partner
 
 ```bash
 keytool -exportcert -rfc \
@@ -566,27 +566,27 @@ keytool -exportcert -rfc \
   -file ./orders-client-public.pem
 ```
 
-Lệnh `-exportcert` xuất certificate public tại alias, **không xuất private key**. Nếu đối tác cần cả certificate chain, cung cấp chain public được chuẩn bị theo policy, không gửi `.p12` chứa PrivateKeyEntry.
+The `-exportcert` command exports the public certificate at the alias; it **does not export the private key**. If the partner also needs the certificate chain, provide a public chain prepared per policy—never send the `.p12` containing the `PrivateKeyEntry`.
 
-Một file public certificate không phải bí mật như private key, nhưng **tính xác thực** của certificate được trao đổi vẫn phải kiểm tra (fingerprint/out-of-band, CA validation, trust policy).
+A public certificate file is not a secret like a private key, but the **authenticity** of the exchanged certificate must still be verified (fingerprint/out-of-band check, CA validation, trust policy).
 
-## 9. Tạo truststore để xác minh chứng chỉ của đối tác
+## 9. Creating a Truststore to Verify Partner Certificates
 
-Giả sử đối tác HTTPS sử dụng private PKI và đội PKI cung cấp certificate của root CA `partner-root-ca.pem`. Client Java cần **tin CA này theo policy**.
+Suppose a partner's HTTPS endpoint uses a private PKI and the PKI team provides the root CA certificate `partner-root-ca.pem`. The Java client needs to **trust this CA per policy**.
 
-### 9.1. Xác minh CA certificate trước khi import
+### 9.1. Verifying the CA Certificate Before Importing
 
-Trước khi đưa certificate vào truststore, đối chiếu:
+Before placing a certificate into a truststore, check:
 
-- Nguồn nhận certificate có đáng tin và được phê duyệt không?
-- SHA-256 fingerprint có khớp với giá trị nhận qua **kênh độc lập** không?
-- Certificate `Basic Constraints` cho phép CA, key usage đúng?
-- Subject/issuer/validity có phù hợp mục đích không?
-- Có thực sự cần tin **root này** hay chỉ được phép tin một partner identity cụ thể?
+- Is the source of the certificate trustworthy and approved?
+- Does the SHA-256 fingerprint match the value obtained via an **independent channel**?
+- Does the certificate's `Basic Constraints` allow CA usage, and is key usage valid?
+- Are subject/issuer/validity appropriate for the purpose?
+- Do you truly need to trust **this root**, or should you only trust a specific partner identity?
 
-Không mở rộng trust chỉ vì import certificate làm lỗi kết nối biến mất. Quyết định trust là một thay đổi bảo mật có tác động đến mọi certificate được chain tới anchor đó.
+Do not broaden trust merely because importing a certificate makes a connection error go away. A trust decision is a security change affecting every certificate chaining to that anchor.
 
-### 9.2. Import CA vào truststore riêng
+### 9.2. Importing the CA into a Dedicated Truststore
 
 ```bash
 keytool -importcert \
@@ -596,9 +596,9 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-`keytool` có thể hỏi xác nhận trust và password. Không dùng `-noprompt` trong quy trình thủ công khi chưa xác minh fingerprint; trong automation, chỉ import **certificate đã được kiểm định và versioned** với quy trình approval thích hợp.
+`keytool` may prompt for trust confirmation and a password. Do not use `-noprompt` in manual workflows before verifying the fingerprint; in automation, only import **verified and versioned certificates** under a proper approval workflow.
 
-Kết quả mong đợi:
+Expected result:
 
 ```text
 partner-trust.p12
@@ -607,9 +607,9 @@ partner-trust.p12
   public CA certificate
 ```
 
-**Không nên có private key của đối tác trong truststore này.**
+**There should be no partner private keys in this truststore.**
 
-### 9.3. Kiểm tra truststore
+### 9.3. Inspecting the Truststore
 
 ```bash
 keytool -list -v \
@@ -617,43 +617,43 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Xác minh `trustedCertEntry`, subject/issuer, fingerprint, validity, basic constraints và phạm vi CA. Alias `partner-root-ca` chỉ là tên entry do người vận hành đặt, **không phải danh tính TLS tự động gửi lên server**.
+Verify `trustedCertEntry`, subject/issuer, fingerprint, validity, basic constraints, and CA scope. The alias `partner-root-ca` is just an operator-assigned entry name; **it is not a TLS identity automatically sent to the server**.
 
-### 9.4. Một truststore quá rộng hoặc quá hẹp đều có vấn đề
+### 9.4. Both Overly Broad and Overly Narrow Truststores Cause Problems
 
-**Quá rộng:** import mọi CA từ nhiều file không rõ nguồn để không còn `PKIX path building failed`. Điều này mở rộng tập certificates có thể được tin quá mức cần thiết.
+**Too broad:** importing every CA from miscellaneous unverified files just to eliminate `PKIX path building failed`. This expands the set of trusted certificates far beyond what is necessary.
 
-**Quá hẹp:** chỉ tin chính một leaf certificate, không có kế hoạch rotation. Khi leaf gia hạn/thay key, integration bị ngắt dù CA/đối tác vẫn hợp lệ.
+**Too narrow:** trusting only a single leaf certificate without a rotation plan. When the leaf renews or re-keys, the integration breaks even though the CA/partner remains valid.
 
-Chọn chiến lược:
+Choose a strategy:
 
-- Trust CA theo quy định tổ chức + luôn xác minh hostname/identity.
-- Trust CA riêng của đối tác nếu đây là private PKI.
-- Leaf/public-key pinning nếu threat model bắt buộc và có kế hoạch rotation.
-- Truststore riêng theo đối tác/môi trường khi cần giảm blast radius.
+- Trust organizational CAs + always verify hostname/identity.
+- Trust a partner's private CA when using a private PKI.
+- Use leaf/public-key pinning if the threat model mandates it and a rotation plan is in place.
+- Maintain separate truststores per partner/environment when needed to limit blast radius.
 
-**Không có một lựa chọn duy nhất cho mọi hệ thống.** Hãy đánh đổi phạm vi tin cậy, chi phí vận hành và yêu cầu partner.
+**There is no single choice for every system.** Weigh trust scope, operational overhead, and partner requirements.
 
-### 9.5. JDK default truststore và custom truststore
+### 9.5. JDK Default Truststore vs Custom Truststore
 
-Java TLS thường dựa trên trust material do runtime/platform và JSSE cấu hình. Nhiều ứng dụng có thể kết nối các public HTTPS endpoints nhờ trust anchors sẵn có.
+Java TLS typically relies on trust material configured by the runtime/platform and JSSE. Many applications can connect to public HTTPS endpoints using built-in trust anchors.
 
-Khi thay bằng một **custom truststore**, không tự giả định Java sẽ tự merge cả default public CA store. Tùy cấu hình, bạn có thể **vô tình mất** khả năng gọi các public services khác. Với ứng dụng nhiều đối tác:
+When replacing it with a **custom truststore**, do not assume Java automatically merges the default public CA store. Depending on configuration, you can **accidentally lose** the ability to call other public services. For multi-partner applications:
 
-1. Xác định rõ trust set cần thiết cho từng connection.
-2. Cấu hình trust manager theo sender/client thay vì một global override không kiểm soát.
-3. Nếu cần kết hợp default CA với private CA, thiết kế **composite trust policy** có chủ đích và kiểm thử; không trust-all.
-4. Tránh đưa CA của môi trường test vào production.
+1. Explicitly identify the trust set needed for each connection.
+2. Configure trust managers per sender/client rather than applying an uncontrolled global override.
+3. If you must combine default CAs with a private CA, design and test an intentional **composite trust policy**; never trust-all.
+4. Avoid putting test environment CAs into production.
 
-### 9.6. Truststore password không phải danh tính client
+### 9.6. A Truststore Password Is Not a Client Identity
 
-Password của truststore không phải client certificate, không được gửi trong TLS certificate handshake và không thay thế mTLS. Khi server đòi **client authentication**, bạn phải cung cấp identity keystore/key manager, không phải chỉ tạo thêm truststore.
+A truststore password is not a client certificate, is not sent during the TLS certificate handshake, and does not replace mTLS. When the server requires **client authentication**, you must supply an identity keystore/key manager, not merely create another truststore.
 
-## 10. Kiểm tra public certificate bằng `openssl`
+## 10. Inspecting Public Certificates with `openssl`
 
-`openssl` hữu ích để đọc public certificates/chain và điều tra TLS. Không cần export private keys để làm các bước này.
+`openssl` is useful for inspecting public certificates/chains and investigating TLS. You do not need to export private keys for these steps.
 
-### 10.1. Xem subject, issuer, validity và fingerprint
+### 10.1. Viewing Subject, Issuer, Validity, and Fingerprint
 
 ```bash
 openssl x509 \
@@ -666,7 +666,7 @@ openssl x509 \
   -sha256
 ```
 
-Kết quả được dùng để **đối chiếu**, không phải bằng chứng tự động đã trust:
+The output is used for **verification**, not as automatic proof of trust:
 
 ```text
 subject=...
@@ -676,9 +676,9 @@ notAfter=...
 sha256 Fingerprint=...
 ```
 
-Chỉ đọc fingerprint từ một file nhận được qua chính kênh email đã bị giả mạo **không làm file trở nên đáng tin**; fingerprint cần được xác minh qua nguồn/kênh độc lập.
+Reading a fingerprint from a file received in the same potentially spoofed email **does not make the file trustworthy**; the fingerprint must be verified via an independent source/channel.
 
-### 10.2. Xem SAN và EKU
+### 10.2. Viewing SAN and EKU
 
 ```bash
 openssl x509 \
@@ -687,9 +687,9 @@ openssl x509 \
   -text
 ```
 
-Trong output, xem `X509v3 Subject Alternative Name`, `Key Usage`, `Extended Key Usage`, `Basic Constraints` và `Signature Algorithm`. Tránh in toàn bộ output vào logs sản xuất; metadata certificate có thể chứa tên hạ tầng nội bộ.
+In the output, inspect `X509v3 Subject Alternative Name`, `Key Usage`, `Extended Key Usage`, `Basic Constraints`, and `Signature Algorithm`. Avoid printing full output into production logs; certificate metadata can reveal internal infrastructure names.
 
-### 10.3. Kiểm tra TLS server trong sandbox được ủy quyền
+### 10.3. Inspecting a TLS Server in an Authorized Sandbox
 
 ```bash
 openssl s_client \
@@ -699,20 +699,20 @@ openssl s_client \
   -verify_return_error
 ```
 
-Đây là **địa chỉ ví dụ**, chỉ dùng với endpoint bạn được phép kiểm tra. `-servername` đặt SNI để server chọn certificate phù hợp trong môi trường nhiều virtual hosts.
+This is an **example address**; only use it against endpoints you are authorized to test. `-servername` sets SNI so the server selects the matching certificate in virtual-hosted environments.
 
-Thông tin cần xem:
+What to inspect:
 
-- Certificate chain server thực sự gửi.
-- TLS protocol/cipher đã thương lượng.
-- Verify return code và lỗi dựng path trong trust context của OpenSSL.
+- The certificate chain the server actually sends.
+- Negotiated TLS protocol/cipher.
+- Verify return code and path-building errors in OpenSSL's trust context.
 - Leaf SAN/issuer/expiration.
 
-**Cảnh báo:** OpenSSL và Java `TrustManager` có thể dùng **trust anchors khác nhau**. `openssl s_client` thành công **không chứng minh** Java SOAP client dùng đúng truststore, và ngược lại. Cần kiểm tra bằng **ứng dụng Java thật**.
+**Warning:** OpenSSL and Java's `TrustManager` may use **different trust anchors**. A successful `openssl s_client` run **does not prove** the Java SOAP client uses the right truststore, and vice versa. Always test with the **actual Java application**.
 
-### 10.4. Không xuất private key khi chỉ cần xem certificate
+### 10.4. Do Not Export Private Keys When You Only Need to View a Certificate
 
-Tránh những thao tác như trích toàn bộ private-key contents từ PKCS12 ra PEM không mã hóa chỉ để debug. Nếu chỉ cần xem certificate của key entry, dùng:
+Avoid extracting raw unencrypted private-key contents from PKCS12 to PEM just for debugging. If you only need to inspect a key entry's certificate, use:
 
 ```bash
 keytool -exportcert -rfc \
@@ -722,13 +722,13 @@ keytool -exportcert -rfc \
   -file ./client-public-only.pem
 ```
 
-Với PKCS12 từ nguồn khác, có thể kiểm tra phần certificate **không xuất key** bằng những tùy chọn OpenSSL phù hợp; tuy nhiên thao tác chuyển định dạng cần quy trình vận hành riêng nếu có nguy cơ làm lộ private key.
+For PKCS12 files from other sources, you can inspect the certificate portion **without exporting the key** using appropriate OpenSSL options; any format conversion that risks exposing a private key requires a dedicated operational procedure.
 
-## 11. Java `KeyStore`: kiểm tra alias và entry mà không rút private key ra
+## 11. Java `KeyStore`: Inspecting Aliases and Entries Without Extracting Private Keys
 
-Java API `KeyStore` cho phép mở store theo type, đọc metadata và cấp material cho các provider.
+The Java `KeyStore` API lets you open a store by type, read metadata, and supply material to providers.
 
-### 11.1. Đọc PKCS12 và liệt kê entries
+### 11.1. Reading PKCS12 and Listing Entries
 
 ```java
 import java.io.InputStream;
@@ -781,13 +781,13 @@ public final class StoreInspector {
 }
 ```
 
-Code sử dụng Java hỗ trợ `instanceof` pattern matching, và `password` phải đến từ một **secret source** có kiểm soát. Không hard-code password hoặc ghi ra logs. `getCertificate()` và `getCertificateChain()` chỉ lấy public certificate objects; code không xuất private key.
+This code uses a Java version supporting `instanceof` pattern matching, and `password` must come from a controlled **secret source**. Never hard-code passwords or print them to logs. `getCertificate()` and `getCertificateChain()` only retrieve public certificate objects; the code never exports private keys.
 
-**Lưu ý:** `isKeyEntry(alias)` có thể bao gồm `SecretKeyEntry`, không luôn là `PrivateKeyEntry`. Khi cần kiểm tra chính xác kiểu entry, dùng `entryInstanceOf(alias, KeyStore.PrivateKeyEntry.class)` với policy/format phù hợp.
+**Note:** `isKeyEntry(alias)` can include `SecretKeyEntry`, not always `PrivateKeyEntry`. When you need to verify the exact entry type, use `entryInstanceOf(alias, KeyStore.PrivateKeyEntry.class)` as appropriate for your policy/format.
 
-### 11.2. Chọn alias là trách nhiệm của cấu hình ứng dụng
+### 11.2. Alias Selection Is an Application Configuration Responsibility
 
-Một identity store có thể chứa:
+An identity store might contain:
 
 ```text
 orders-client-2026    PrivateKeyEntry
@@ -795,36 +795,36 @@ orders-client-2027    PrivateKeyEntry
 test-signing          PrivateKeyEntry
 ```
 
-Key managers/crypto providers có thể chọn identity dựa trên key type, issuer constraints, alias configuration và handshake. Nếu ứng dụng phải dùng **một certificate cụ thể**, cần explicit selection policy (ví dụ alias ở WS-Security, hoặc custom `X509KeyManager` cho TLS nếu provider không chọn đúng).
+Key managers/crypto providers may choose an identity based on key type, issuer constraints, alias configuration, and handshake parameters. If the application must use a **specific certificate**, configure an explicit selection policy (such as an alias in WS-Security, or a custom `X509KeyManager` for TLS if the provider does not pick the right one).
 
-Đừng mặc định “store có certificate đúng” là **certificate đó sẽ được gửi/ký**. Hãy kiểm tra peer certificate trong mTLS handshake và signer key identifier trong WS-Security response/request thực tế.
+Do not assume "the store contains the right certificate" means **that certificate will be sent/signed with**. Verify the peer certificate during the mTLS handshake and the signer key identifier in actual WS-Security requests/responses.
 
-### 11.3. Store password và key password
+### 11.3. Store Password and Key Password
 
-Khi đọc store:
+When loading a store:
 
 ```java
 store.load(input, storePassword);
 ```
 
-Khi key manager dùng private key:
+When a key manager accesses the private key:
 
 ```java
 keyManagerFactory.init(store, keyPassword);
 ```
 
-Hai passwords có thể khác nhau, nhưng phải được cung cấp đúng theo provider/format. Không chuyển chúng thành `String` chỉ để logging. Hãy dùng `char[]` khi API hỗ trợ, làm sạch memory copies theo chính sách và dùng secret manager/container secret mount thay vì hard-code.
+The two passwords may differ, and must be supplied accurately per provider/format. Do not convert them to `String` just for logging. Use `char[]` where APIs support it, clear memory copies per policy, and load them from a secret manager/container secret mount rather than hard-coding.
 
-## 12. Tạo `SSLContext` với identity và trust tách biệt
+## 12. Creating an `SSLContext` with Separate Identity and Trust
 
-Với HTTPS/mTLS, Java JSSE có hai factory chính:
+For HTTPS/mTLS, Java JSSE provides two primary factories:
 
-- `KeyManagerFactory` lấy **own identity private key + certificate chain** để TLS trình chứng chỉ và chứng minh sở hữu key.
-- `TrustManagerFactory` lấy **trusted certificate anchors** để xác minh chứng chỉ peer.
+- `KeyManagerFactory` loads **your own identity private key + certificate chain** so TLS can present the certificate and prove key possession.
+- `TrustManagerFactory` loads **trusted certificate anchors** to verify the peer's certificate.
 
-Sau đó `SSLContext` kết hợp key managers, trust managers và secure random source cho TLS connections.
+`SSLContext` then combines the key managers, trust managers, and a secure random source for TLS connections.
 
-### 12.1. Code Java minh họa một SSLContext riêng
+### 12.1. Java Code Illustrating a Dedicated SSLContext
 
 ```java
 import java.io.InputStream;
@@ -847,7 +847,7 @@ public final class PartnerTlsContextFactory {
             Path trustStorePath,
             char[] trustStorePassword) throws Exception {
 
-        // Danh tính của client: PrivateKeyEntry + chain.
+        // Client identity: PrivateKeyEntry + chain.
         KeyStore identity = KeyStore.getInstance("PKCS12");
         try (InputStream in =
                  Files.newInputStream(identityStorePath)) {
@@ -860,7 +860,7 @@ public final class PartnerTlsContextFactory {
             );
         keyManagers.init(identity, keyPassword);
 
-        // Ai được client tin làm TLS peer.
+        // Whom the client trusts as a TLS peer.
         KeyStore trust = KeyStore.getInstance("PKCS12");
         try (InputStream in =
                  Files.newInputStream(trustStorePath)) {
@@ -884,53 +884,53 @@ public final class PartnerTlsContextFactory {
 }
 ```
 
-Đây là **factory tạo context**, chưa gắn vào một HTTP sender. Để thật sự sử dụng, phải cấu hình đúng `WebServiceMessageSender`/HTTP client dùng `SSLContext` này, đồng thời giữ **hostname verification** ở lớp HTTPS client.
+This is a **context factory**, not yet wired into an HTTP sender. To actually use it, you must configure the `WebServiceMessageSender`/HTTP client to use this `SSLContext` while keeping **hostname verification** enabled at the HTTPS client layer.
 
-**Không gọi `SSLContext.setDefault(...)`** cho toàn JVM chỉ vì một đối tác cần private truststore; việc này có thể thay đổi trust/identity của các outbound integrations khác một cách không mong muốn.
+**Do not call `SSLContext.setDefault(...)`** for the entire JVM just because one partner needs a private truststore; doing so can unexpectedly alter trust/identity for other outbound integrations.
 
-### 12.2. Nếu chỉ dùng HTTPS một chiều
+### 12.2. When Using One-Way HTTPS Only
 
-Client không cần private-key identity trong TLS khi server không yêu cầu client certificate. Một context cho HTTPS một chiều có thể khởi tạo `ssl.init(null, trustManagers.getTrustManagers(), random)`, hoặc dùng default trusted JSSE context khi policy cho phép.
+A client does not need a private-key identity in TLS when the server does not request a client certificate. A one-way HTTPS context can be initialized with `ssl.init(null, trustManagers.getTrustManagers(), random)`, or use the default trusted JSSE context when policy permits.
 
-Ngược lại, **mTLS client cần key managers** có certificate chain/PrivateKeyEntry phù hợp, và vẫn cần **trust managers** để xác minh server.
+Conversely, an **mTLS client requires key managers** holding a matching certificate chain/`PrivateKeyEntry`, and still requires **trust managers** to verify the server.
 
-### 12.3. Không cấu hình TrustManager “accept all”
+### 12.3. Never Configure an "Accept All" TrustManager
 
 Anti-pattern:
 
 ```java
-// Anti-pattern: KHÔNG triển khai trong production.
-// X509TrustManager.checkServerTrusted(...) để trống
-// hoặc HostnameVerifier luôn trả true.
+// Anti-pattern: DO NOT deploy in production.
+// Leaving X509TrustManager.checkServerTrusted(...) empty
+// or a HostnameVerifier that always returns true.
 ```
 
-Nếu dùng trust-all và tắt hostname verification, bất kỳ peer giả mạo phù hợp điều kiện network có thể được client chấp nhận, làm lộ SOAP payload, WS-Security tokens hoặc thông tin đăng nhập ở tầng transport.
+If you trust all certificates and disable hostname verification, any spoofing peer meeting network conditions can be accepted by the client, exposing SOAP payloads, WS-Security tokens, or transport-layer credentials.
 
-Giải pháp đúng là sửa certificate chain, trust anchor, SAN/hostname, SNI, mTLS identity và policy.
+The right fix is correcting the certificate chain, trust anchor, SAN/hostname, SNI, mTLS identity, and policy.
 
-### 12.4. SSLContext không tự xác minh hostname
+### 12.4. SSLContext Does Not Automatically Verify Hostnames
 
-`SSLContext`/`TrustManagerFactory` thiết lập TLS trust path và cryptographic context. **HTTPS hostname verification** thường được HTTP client/`SSLSocket` endpoint identification algorithm thực hiện; phải bảo đảm tính năng này được bật trong **message sender thực tế**. Một custom raw TLS socket dùng SSLContext mà không cấu hình endpoint identification có thể không kiểm tra hostname như HTTPS client.
+`SSLContext`/`TrustManagerFactory` sets up the TLS trust path and cryptographic context. **HTTPS hostname verification** is typically performed by the HTTP client or `SSLSocket` endpoint identification algorithm; ensure this is enabled in the **actual message sender**. A custom raw TLS socket using `SSLContext` without configuring endpoint identification might skip hostname checks unlike an HTTPS client.
 
-### 12.5. Cấp phát/cached contexts và rotation
+### 12.5. Context Caching and Rotation
 
-Nhiều HTTP clients và SSLContexts được cấu hình **một lần** khi khởi động. Khi file `.p12` được thay trên disk, context đang hoạt động không nhất thiết tự reload.
+Many HTTP clients and SSLContexts are configured **once** at startup. When a `.p12` file is replaced on disk, an active context does not necessarily reload automatically.
 
-Khi rotation:
+During rotation:
 
-1. Cập nhật secrets/material bằng quy trình đã phê duyệt.
-2. Reload/rebuild key managers/trust managers/SSLContext hoặc restart/redeploy phù hợp.
-3. Kiểm tra existing pooled TLS connections có thể còn dùng identity/session cũ.
-4. Xác minh handshake mới đã dùng certificate mới.
-5. Ghi nhận rollback/overlap strategy.
+1. Update secrets/material through the approved procedure.
+2. Reload/rebuild key managers, trust managers, and `SSLContext`, or restart/redeploy as appropriate.
+3. Check existing pooled TLS connections that might still hold the old identity/session.
+4. Verify new handshakes use the new certificate.
+5. Document the rollback/overlap strategy.
 
-## 13. Spring-WS SOAP server: TLS certificate nằm ở đâu?
+## 13. Spring-WS SOAP Server: Where Does the TLS Certificate Live?
 
-SOAP endpoint trong Spring Boot có thể nhận HTTPS trực tiếp hoặc thông qua **reverse proxy/API gateway/load balancer/service mesh**. Điểm kết thúc TLS quyết định **thành phần nào giữ server private key** và **thành phần nào xác minh client certificate**.
+A SOAP endpoint in Spring Boot may receive HTTPS directly or via a **reverse proxy, API gateway, load balancer, or service mesh**. Where TLS terminates determines **which component holds the server private key** and **which component verifies client certificates**.
 
-### 13.1. Khi Spring Boot trực tiếp nhận HTTPS
+### 13.1. When Spring Boot Terminates HTTPS Directly
 
-Ví dụ cấu hình `application.yml` (giả định server/JDK/Spring Boot hỗ trợ các properties này):
+Example `application.yml` configuration (assuming the server/JDK/Spring Boot version supports these properties):
 
 ```yaml
 server:
@@ -943,13 +943,13 @@ server:
     key-alias: orders-server
 ```
 
-`${SERVER_KEYSTORE_PASSWORD}` là **Spring property placeholder** lấy giá trị từ môi trường/secret source, không phải password viết cứng. Đường dẫn và alias chỉ minh họa. Một số phiên bản Spring Boot có TLS bundles và cách cấu hình khác; kiểm tra runtime và secret mounting thực tế.
+`${SERVER_KEYSTORE_PASSWORD}` is a **Spring property placeholder** resolved from environment/secret sources, not a hard-coded password. Paths and aliases are illustrative only. Some Spring Boot versions use SSL/TLS bundles and different property structures; verify against your actual runtime and secret mounting setup.
 
-Server giữ **private key + certificate chain**. SOAP client xác minh server certificate chain **và hostname** theo trust policy; `WSDL GET` chạy được không tự chứng minh bảo mật chính xác.
+The server holds the **private key + certificate chain**. The SOAP client verifies the server certificate chain **and hostname** per trust policy; `WSDL GET` succeeding does not by itself prove security is properly configured.
 
-### 13.2. Bật client certificate authentication tại server
+### 13.2. Enabling Client Certificate Authentication on the Server
 
-Khi dùng mTLS, server còn cần trust material để xác minh client certificate:
+For mTLS, the server also needs trust material to verify client certificates:
 
 ```yaml
 server:
@@ -960,41 +960,41 @@ server:
     trust-store-password: "${SERVER_TRUSTSTORE_PASSWORD}"
 ```
 
-Đây là **mảnh YAML bổ sung**, không phải thay thế toàn bộ cấu hình `server.ssl` ở trên. `client-auth=need` minh họa yêu cầu client certificate trong TLS.
+This is an **additional YAML snippet**, not a replacement for the entire `server.ssl` configuration above. `client-auth=need` illustrates requiring a client certificate during TLS.
 
-Sau TLS authentication, ứng dụng vẫn cần ánh xạ certificate identity tới principal/tenant và kiểm tra **authorization** ở cấp SOAP operation/tài nguyên. Không tự cho rằng CA đã tin thì mọi certificate của CA đều được gọi `CancelOrder`.
+After TLS authentication, the application must still map the certificate identity to a principal/tenant and enforce **authorization** at the SOAP operation/resource level. Do not assume every certificate issued by a trusted CA is allowed to invoke `CancelOrder`.
 
-### 13.3. Khi TLS kết thúc ở gateway
+### 13.3. When TLS Terminates at a Gateway
 
 ```mermaid
 flowchart LR
     C["External SOAP client"] -->|"HTTPS/mTLS"| G["Gateway\nTLS private key + trust validation"]
-    G -->|"Private trusted channel / mTLS theo policy"| S["Spring-WS @Endpoint"]
+    G -->|"Private trusted channel / mTLS per policy"| S["Spring-WS @Endpoint"]
     S --> G
     G --> C
 ```
 
-Gateway có thể giữ public TLS server key, Spring-WS app không trực tiếp giữ nó. Nhưng phải bảo vệ đường gateway → app và **không tin các header giả mạo certificate/identity** nếu external client có thể truy cập app trực tiếp.
+The gateway may hold the public TLS server key while the Spring-WS app does not hold it directly. However, you must secure the gateway → app leg and **never trust spoofable certificate/identity headers** if external clients could reach the app directly.
 
-### 13.4. TLS và SOAP message security có thể dùng certificates khác nhau
+### 13.4. TLS and SOAP Message Security Can Use Different Certificates
 
 ```text
-api-server-tls.p12    -> HTTPS server private key/certificate
-api-soap-signer.p12   -> WS-Security SOAP signing key/certificate
+api-server-tls.p12     -> HTTPS server private key/certificate
+api-soap-signer.p12    -> WS-Security SOAP signing key/certificate
 api-soap-recipient.p12 -> WS-Security decryption private key
 ```
 
-Tách identities theo mục đích là lựa chọn theo policy, không bắt buộc mọi hệ thống dùng ba certificates. Khi dùng một key cho nhiều mục đích, cần kiểm tra KU/EKU, thuật toán và các yêu cầu của đối tác.
+Separating identities by purpose is a policy choice; not every system must use three distinct certificates. If reusing one key across multiple purposes, verify KU/EKU, algorithms, and partner requirements.
 
-## 14. Spring-WS SOAP client: keystore/truststore nằm ở thành phần nào?
+## 14. Spring-WS SOAP Client: Which Component Holds the Keystore/Truststore?
 
-`WebServiceTemplate` tạo/điều phối SOAP message và JAXB; **`WebServiceMessageSender`/HTTP client** thực hiện kết nối HTTPS/mTLS. `Wss4jSecurityInterceptor` hoặc crypto provider tương ứng xử lý **message-level WS-Security**.
+`WebServiceTemplate` builds and orchestrates SOAP messages and JAXB; **`WebServiceMessageSender`/the HTTP client** handles the HTTPS/mTLS connection. `Wss4jSecurityInterceptor` or the equivalent crypto provider handles **message-level WS-Security**.
 
 ```text
 JAXB request
   -> WebServiceTemplate
      -> SOAP MessageFactory + ClientInterceptor
-     -> WS-Security Signature/Encryption (nếu có)
+     -> WS-Security Signature/Encryption (if any)
      -> HTTPS MessageSender
         -> SSLContext
            -> KeyManagers (client mTLS identity)
@@ -1002,21 +1002,21 @@ JAXB request
   -> SOAP response / Fault
 ```
 
-### 14.1. Bảng vật liệu khóa từng thành phần
+### 14.1. Key Material Matrix by Component
 
-| Thành phần client | Identity/trust material | Khi nào cần |
+| Client component | Identity/trust material | When needed |
 | --- | --- | --- |
-| HTTPS KeyManager | Client TLS private key + certificate chain | Server đòi mTLS |
+| HTTPS KeyManager | Client TLS private key + certificate chain | Server requires mTLS |
 | HTTPS TrustManager | Trusted server CA/cert + identity validation | HTTPS server authentication |
 | WSS4J securement signer | Client SOAP signing private key + signer certificate | SOAP request XML Signature |
-| WSS4J encryption | SOAP server **recipient public certificate** | Client mã hóa SOAP request |
-| WSS4J signature validator | Trusted server signer public cert/CA | Server ký SOAP response/Fault |
-| WSS4J decryption | Client recipient private key | Server mã hóa SOAP response cho client |
+| WSS4J encryption | SOAP server **recipient public certificate** | Client encrypts SOAP request |
+| WSS4J signature validator | Trusted server signer public cert/CA | Server signs SOAP response/Fault |
+| WSS4J decryption | Client recipient private key | Server encrypts SOAP response for client |
 | JAXB marshaller | XSD-generated classes | Java ↔ SOAP Body XML |
 
-### 14.2. Gắn `SSLContext` vào đúng HTTP sender
+### 14.2. Attaching `SSLContext` to the Right HTTP Sender
 
-`PartnerTlsContextFactory.build(...)` ở mục 12 tạo một context. Ứng dụng phải **gắn context này vào HTTP client và WebServiceMessageSender thật**:
+`PartnerTlsContextFactory.build(...)` in section 12 creates a context. The application must **wire this context into the actual HTTP client and WebServiceMessageSender**:
 
 ```text
 PartnerTlsContextFactory.build(...)
@@ -1026,16 +1026,16 @@ PartnerTlsContextFactory.build(...)
   -> WebServiceTemplate.setMessageSender(...)
 ```
 
-Code cụ thể khác nhau giữa URLConnection sender, Apache HttpClient 4, HttpClient 5 và các Spring-WS versions. Không sao chép `HttpComponentsMessageSender` của phiên bản cũ vào một stack mới mà không xem API sender/TLS connection manager thực tế.
+Exact code differs across the URLConnection sender, Apache HttpClient 4, HttpClient 5, and different Spring-WS versions. Do not copy `HttpComponentsMessageSender` code from an older version into a newer stack without checking the actual sender and TLS connection manager APIs.
 
-Khi kiểm thử:
+When testing:
 
-- Phải thấy đúng **client leaf certificate** được chọn trong mTLS handshake.
-- Phải xác minh server hostname/SAN (không dùng trust-all).
-- Phải kiểm tra truststore có CA phù hợp, chain không thiếu intermediate.
-- Phải kiểm tra connect/read timeouts và connection pool không làm giữ identity cũ khi rotate.
+- Verify the right **client leaf certificate** is selected during the mTLS handshake.
+- Verify server hostname/SAN checking (do not use trust-all).
+- Verify the truststore has the right CA and no intermediate is missing from the chain.
+- Verify connect/read timeouts and connection pooling do not retain old identities across rotations.
 
-### 14.3. JSSE global system properties
+### 14.3. JSSE Global System Properties
 
 ```text
 javax.net.ssl.keyStore
@@ -1047,284 +1047,284 @@ javax.net.ssl.trustStoreType
 javax.net.ssl.trustStorePassword
 ```
 
-Chúng có thể ảnh hưởng **default JSSE context**, nhưng không tự áp dụng cho HTTP client đã được cấp custom context. Dùng global properties trong JVM gọi nhiều đối tác dễ thay đổi identity/trust của những integrations khác.
+These can affect the **default JSSE context**, though they do not automatically apply to an HTTP client given a custom context. Using global properties in a JVM calling multiple partners can easily alter the identity/trust of unrelated integrations.
 
-Ưu tiên per-partner TLS configuration, hoặc Spring Boot TLS bundles và sender-specific adapters nếu stack hỗ trợ. Không set global SSLContext chỉ vì một đối tác dùng private CA.
+Prefer per-partner TLS configuration, or Spring Boot SSL/TLS bundles and sender-specific adapters if your stack supports them. Never set a global `SSLContext` just because one partner uses a private CA.
 
-### 14.4. Chỉ có truststore chưa đủ cho mTLS
+### 14.4. Having Only a Truststore Is Not Enough for mTLS
 
-Client có thể tin server CA nên TLS xác minh server thành công, nhưng server vẫn từ chối vì **client không trình certificate**. Khi đó cần cấu hình **identity KeyStore + KeyManager** trên sender, kiểm tra alias, clientAuth EKU, certificate chain, issuer constraints và trust policy phía server.
+A client may trust the server CA so TLS server verification succeeds, yet the server still rejects the connection because **the client presented no certificate**. In that case, configure an **identity KeyStore + KeyManager** on the sender, and verify the alias, `clientAuth` EKU, certificate chain, issuer constraints, and server-side trust policy.
 
-**Không gửi file PKCS12 chứa private key cho đối tác** để “cài mTLS”. Đối tác cần public certificate/CA theo onboarding policy. Private key phải tiếp tục được giữ ở client/HSM.
+**Do not send a PKCS12 file containing a private key to a partner** to "set up mTLS". The partner needs your public certificate/CA per onboarding policy. The private key must remain on the client/HSM.
 
-## 15. WS-Security và WSS4J: certificate ở cấp SOAP message
+## 15. WS-Security and WSS4J: Certificates at the SOAP Message Level
 
-Spring-WS có tích hợp **WSS4J**, ví dụ các cấu hình dùng `Wss4jSecurityInterceptor` trong những phiên bản hỗ trợ WSS4J 2.x. Cơ chế này phục vụ các yêu cầu như SOAP XML Signature, XML Encryption, Timestamp hoặc token theo profile. **Không đồng nhất WS-Security với HTTPS/mTLS.**
+Spring-WS integrates with **WSS4J**, such as configurations using `Wss4jSecurityInterceptor` in versions supporting WSS4J 2.x. This mechanism handles SOAP XML Signature, XML Encryption, Timestamp, or token profiles. **Do not equate WS-Security with HTTPS/mTLS.**
 
-### 15.1. SOAP request được ký
+### 15.1. Signed SOAP Request
 
 ```mermaid
 sequenceDiagram
     participant C as SOAP client
     participant S as SOAP server
-    Note over C: Signer private key nằm trong client keystore/HSM
-    C->>C: Canonicalize + sign Body/headers theo policy
+    Note over C: Signer private key sits in client keystore/HSM
+    C->>C: Canonicalize + sign Body/headers per policy
     C->>S: SOAP Envelope + wsse:Security/ds:Signature
     Note over S: Trust signer public certificate/CA
     S->>S: Verify signature, signed-parts, trust, timestamp/replay
-    S-->>C: SOAP response hoặc security Fault
+    S-->>C: SOAP response or security Fault
 ```
 
-Một `wsse:BinarySecurityToken` có thể mang signer public certificate, nhưng **có certificate được gửi trong Header không có nghĩa certificate đó được trust**. Server phải xác minh chữ ký, trust path/identity, scope of signed elements và policy. Một kẻ tấn công có thể gửi certificate tự tạo và ký bằng private key của chính họ; toán học đúng nhưng identity chưa được tin.
+A `wsse:BinarySecurityToken` can carry the signer's public certificate, but **having a certificate embedded in the Header does not mean that certificate is trusted**. The server must verify the signature, trust path/identity, scope of signed elements, and policy. An attacker can generate a self-signed certificate and sign with their own private key; the math checks out, yet the identity is untrusted.
 
-### 15.2. SOAP request được mã hóa
+### 15.2. Encrypted SOAP Request
 
 ```text
 Client:
-  có public encryption certificate của SOAP server
-  tạo content key đối xứng
-  mã hóa những phần SOAP XML theo profile
-  bảo vệ/bọc content key cho server recipient
-  gửi XML Encryption metadata + ciphertext
+  holds the SOAP server's public encryption certificate
+  generates a symmetric content key
+  encrypts designated SOAP XML parts per profile
+  protects/wraps the content key for the server recipient
+  sends XML Encryption metadata + ciphertext
 
 Server:
-  giữ recipient private key
-  giải mã/unwrap content key
-  giải mã SOAP XML
-  kiểm tra security/contract/authorization
+  holds the recipient private key
+  decrypts/unwraps the content key
+  decrypts the SOAP XML
+  validates security/contract/authorization
 ```
 
-Không dùng **private key của client signer** để “mã hóa cho server”. **Recipient public certificate** và **sender signing private key** phục vụ hai mục đích khác nhau.
+Do not use the **client signer's private key** to "encrypt for the server". **Recipient public certificate** and **sender signing private key** serve two distinct purposes.
 
-### 15.3. Ma trận request và response
+### 15.3. Request and Response Matrix
 
-| Thông điệp | Ai ký? | Ai xác minh? | Public certificate dùng để mã hóa cho ai? |
+| Message | Who signs? | Who verifies? | Whose public certificate is used to encrypt? |
 | --- | --- | --- | --- |
-| SOAP request C → S | Client private signing key | Server trust client signer cert/CA | **Server recipient public cert** |
-| SOAP response S → C | Server private signing key | Client trust server signer cert/CA | **Client recipient public cert** |
-| SOAP Fault S → C | Theo fault signing policy | Client verify nếu policy yêu cầu | Theo fault encryption policy |
+| SOAP request C → S | Client private signing key | Server trusts client signer cert/CA | **Server recipient public cert** |
+| SOAP response S → C | Server private signing key | Client trusts server signer cert/CA | **Client recipient public cert** |
+| SOAP Fault S → C | Per fault signing policy | Client verifies if policy requires | Per fault encryption policy |
 
-Nếu một SOAP response được ký bằng certificate khác TLS server certificate, verifier cần trust **đúng SOAP signer** theo WS-Security policy. Không tự lấy chain đã validate ở TLS rồi coi mọi SOAP signature đều hợp lệ.
+If a SOAP response is signed using a certificate different from the TLS server certificate, the verifier must trust the **actual SOAP signer** per WS-Security policy. Do not reuse the TLS-validated chain and assume every SOAP signature is automatically valid.
 
-### 15.4. Các thông số phải thống nhất với đối tác
+### 15.4. Parameters That Must Be Agreed with the Partner
 
-1. WS-Security actions (Signature, Encryption, Timestamp, UsernameToken...), chiều request và response.
-2. Thuật toán ký/hash, key transport/agreement và symmetric encryption cho phép.
-3. Signer certificate identities và **trust chain** mỗi chiều.
-4. Encryption recipient certificate, key usage, key identifier, certificate rollover.
-5. SOAP Body/Header parts nào được ký, đặc biệt WS-Addressing `Action`/`To`/`MessageID` nếu ảnh hưởng routing.
-6. Thứ tự sign/encrypt theo profile và policy xác minh sau decrypt.
-7. Timestamp/replay window, duplicate XML IDs, XPath/reference transforms.
-8. SOAP Fault có cần được ký/mã hóa không và client sẽ xử lý thế nào.
-9. Certificate rotation, overlap, multiple aliases, key compromise response.
+1. WS-Security actions (Signature, Encryption, Timestamp, UsernameToken, etc.), per request and response direction.
+2. Allowed signing/hashing, key transport/agreement, and symmetric encryption algorithms.
+3. Signer certificate identities and **trust chains** in each direction.
+4. Encryption recipient certificate, key usage, key identifier, and certificate rollover.
+5. Which SOAP Body/Header parts are signed, especially WS-Addressing `Action`/`To`/`MessageID` if they affect routing.
+6. Sign/encrypt order per profile and post-decryption verification policy.
+7. Timestamp/replay window, duplicate XML IDs, and XPath/reference transforms.
+8. Whether SOAP Faults are signed/encrypted and how the client handles them.
+9. Certificate rotation, overlap windows, multiple aliases, and key compromise response.
 
-### 15.5. Phác thảo cấu hình WSS4J
+### 15.5. WSS4J Configuration Outline
 
-Một cấu hình client-side thường có các trách nhiệm:
+A client-side configuration typically covers these responsibilities:
 
 ```text
 Wss4jSecurityInterceptor
   outbound securement:
-    Signature (nếu contract yêu cầu)
+    Signature (if required by contract)
     signer Crypto -> client signing keystore / HSM
     signer alias -> client private key entry
     private-key password -> secure CallbackHandler
-    Encrypt (nếu contract yêu cầu)
+    Encrypt (if required by contract)
     recipient public certificate -> server encryption identity
 
   inbound validation:
-    Signature/TimeStamp/Encrypt theo partner policy
+    Signature/TimeStamp/Encrypt per partner policy
     trusted signer certificates/CA
-    client private key khi cần decrypt response
+    client private key when response decryption is needed
     verify signed parts + identity + replay/timestamp
 ```
 
-Đây là **sơ đồ vai trò**, không phải một bean hoàn chỉnh. Tên setter, loại `Crypto`, callback handler và security actions thay đổi theo **Spring-WS/WSS4J version**; phải đọc API đúng stack và làm test interoperability với đối tác.
+This is a **role outline**, not a complete bean definition. Setter names, `Crypto` types, callback handlers, and security actions vary across **Spring-WS/WSS4J versions**; consult the API for your exact stack and run interoperability tests with the partner.
 
-Chỉ cấu hình `Signature` mà không cung cấp signer crypto/alias/password hoặc chỉ nhận một public certificate trong XML **không đủ** để ký/xác minh an toàn.
+Configuring `Signature` alone without supplying signer crypto/alias/password—or merely accepting a public certificate inside the XML—is **not enough** for secure signing/verification.
 
-### 15.6. Bảo vệ XML processing ở cả message layer
+### 15.6. Protecting XML Processing at the Message Layer Too
 
-WS-Security signature verification có thể xử lý canonicalization, XML References/XPath và certificate parsing — tất cả đều tiêu tốn tài nguyên. Bên cạnh key/trust:
+WS-Security signature verification involves canonicalization, XML References/XPath, and certificate parsing—all of which consume resources. Alongside keys and trust:
 
-- Giới hạn XML byte size, depth, element count, entity expansion và external resources (XXE).
-- Giới hạn số signature references/transforms theo provider policy.
-- Phát hiện ID duplication và XML Signature wrapping.
-- Chỉ chấp nhận thuật toán/security profiles đã được duyệt.
-- Xác minh đúng parts mà business code thực sự sử dụng.
+- Enforce limits on XML byte size, depth, element count, entity expansion, and external resources (XXE).
+- Limit the number of signature references/transforms per provider policy.
+- Detect duplicate IDs and XML Signature wrapping.
+- Accept only approved algorithms and security profiles.
+- Verify the exact parts actually consumed by business logic.
 
-Một chữ ký hợp lệ về toán học **không chứng minh mọi SOAP Header/Body đều đã được ký**, và TLS/mTLS **không thay thế** các yêu cầu này.
+A mathematically valid signature **does not prove every SOAP Header/Body was signed**, and TLS/mTLS **does not replace** these checks.
 
-## 16. Alias, certificate chain và chọn đúng khóa khi có nhiều identities
+## 16. Aliases, Certificate Chains, and Selecting the Right Key Among Multiple Identities
 
-Một identity keystore có nhiều entries:
+An identity keystore may hold multiple entries:
 
 ```text
 partner-integration.p12
   orders-mtls-2026       -> PrivateKeyEntry / clientAuth
   orders-soap-sign-2026  -> PrivateKeyEntry / XML Signature
   orders-decrypt-2026    -> PrivateKeyEntry / XML Encryption
-  orders-mtls-2027       -> PrivateKeyEntry / chuẩn bị rotation
+  orders-mtls-2027       -> PrivateKeyEntry / prepared for rotation
 ```
 
-### 16.1. Alias không phải Subject/CN/SAN
+### 16.1. An Alias Is Not a Subject/CN/SAN
 
-`orders-mtls-2026` là **tên entry nội bộ**. Đối tác xác minh certificate identity/trust theo TLS/WS-Security policy; alias không được tự gửi làm danh tính certificate trong handshake.
+`orders-mtls-2026` is an **internal entry name**. Partners verify certificate identity/trust according to TLS/WS-Security policy; aliases are not sent on the wire as certificate identities during the handshake.
 
-Đừng đặt authorization rule dựa trên alias trong local client key store; phía server không đáng tin alias đó và trong TLS không có trường “Java KeyStore alias”.
+Never base authorization rules on a local client keystore alias; the server cannot trust that alias, and TLS has no "Java KeyStore alias" field.
 
-### 16.2. TLS key manager có thể tự chọn certificate khác ý muốn
+### 16.2. A TLS Key Manager May Select a Different Certificate Than Intended
 
-Nếu một `KeyManagerFactory` được khởi tạo từ store có nhiều `PrivateKeyEntry`, key manager sẽ lựa chọn theo key type, issuer hints, TLS algorithm constraints và implementation behavior.
+If a `KeyManagerFactory` is initialized from a store with multiple `PrivateKeyEntry` entries, the key manager picks one based on key type, issuer hints, TLS algorithm constraints, and implementation behavior.
 
-Ví dụ:
+Example:
 
 ```text
-Partner A yêu cầu client certificate do CA-A phát hành
-Partner B yêu cầu client certificate do CA-B phát hành
+Partner A requires a client certificate issued by CA-A
+Partner B requires a client certificate issued by CA-B
 
-Client có cả cert A và B trong một store.
+The client holds both cert A and cert B in one store.
 ```
 
-Việc “store chứa cert A” chưa chứng minh **cert A được trình cho Partner A**. Cần:
+Having "cert A in the store" does not prove **cert A is presented to Partner A**. You need:
 
-- Per-partner identity store/context nếu phù hợp.
-- Hoặc custom `X509KeyManager` alias-selection policy được kiểm thử.
-- Quan sát mTLS handshake thực tế và kiểm tra peer identity phía server.
-- Không ép alias bằng private hack làm bỏ qua key type/issuer policy.
+- Per-partner identity stores/contexts where appropriate.
+- Or a tested custom `X509KeyManager` alias-selection policy.
+- Verification of the actual mTLS handshake and the peer identity seen by the server.
+- Never force an alias via private hacks that bypass key type or issuer policies.
 
-### 16.3. WS-Security signer alias phải được chọn có chủ đích
+### 16.3. WS-Security Signer Alias Must Be Chosen Deliberately
 
-Một SOAP signer có thể cấu hình alias/key identifier riêng. Nếu alias chỉ tới certificate encryption recipient thay vì signing key, server có thể không verify được XML Signature hoặc key usage không đúng.
+A SOAP signer can configure a specific alias/key identifier. If the alias points to the encryption recipient certificate instead of the signing key, the server may fail to verify the XML Signature or reject the key usage.
 
-Kiểm tra:
+Checklist:
 
-1. Alias tồn tại và là `PrivateKeyEntry`.
-2. Private key algorithm tương thích signature algorithm/policy.
-3. Certificate chain của alias đúng signer identity.
-4. Password handler trả password đúng entry, không log ra.
-5. Server trust certificate/CA của signer.
-6. Signed parts cover Body và những headers bắt buộc.
+1. The alias exists and is a `PrivateKeyEntry`.
+2. The private key algorithm is compatible with the signature algorithm/policy.
+3. The alias's certificate chain has the right signer identity.
+4. The password handler supplies the right password for that entry without logging it.
+5. The server trusts the signer's certificate/CA.
+6. Signed parts cover the Body and required headers.
 
-### 16.4. Hai certificates có thể cùng subject nhưng khác key/serial
+### 16.4. Two Certificates Can Share a Subject Yet Have Different Keys/Serials
 
-Trong rotation, certificate cũ và mới có thể cùng `Subject`/SAN nhưng khác public key hoặc serial. Client không nên dùng Subject string như khóa lookup duy nhất. Cần quản lý issuer, serial, fingerprint, validity, purpose và version trong inventory.
+During rotation, the old and new certificates can have the same `Subject`/SAN while differing in public key or serial number. Clients should not use the Subject string as the sole lookup key. Track issuer, serial, fingerprint, validity, purpose, and version in an inventory.
 
-### 16.5. Một cert hợp lệ về TLS chưa chắc hợp lệ cho SOAP signing
+### 16.5. A Certificate Valid for TLS Is Not Automatically Valid for SOAP Signing
 
-Certificate có `serverAuth` và server SAN đúng HTTPS hostname có thể được trust cho TLS, nhưng SOAP signer policy có thể yêu cầu **client SOAP signing certificate** với key usage/identity và trust riêng. Không gộp trust decisions chỉ vì cả hai dùng X.509.
+A certificate with `serverAuth` and a server SAN matching the HTTPS hostname may be trusted for TLS, whereas the SOAP signer policy may require a **client SOAP signing certificate** with distinct key usage/identity and trust. Do not conflate trust decisions simply because both use X.509.
 
-## 17. Bảo vệ private key và mật khẩu trong production
+## 17. Protecting Private Keys and Passwords in Production
 
-### 17.1. Quy tắc tối thiểu
+### 17.1. Minimum Rules
 
-- **Không commit** `.p12`/`.pfx` chứa private key, `.key`, PEM private keys, store passwords hoặc secret snapshots vào source control.
-- Không gửi private key qua email/chat/ticket cho đối tác hoặc đồng nghiệp chỉ cần verify public certificate.
-- Dùng secret manager, protected mounts, restricted file permissions và identity-based access.
-- Không ghi passwords/private key bytes trong stack traces, CI logs, debugging dumps hoặc screenshots.
-- Không để container image bao gồm production key material.
-- Không dùng cùng certificate/key cho dev, staging, production nếu security policy yêu cầu tách môi trường.
-- Kiểm tra backups và artifact retention: file bị xóa khỏi working directory chưa chắc biến mất khỏi backups/build caches.
+- **Never commit** `.p12`/`.pfx` files containing private keys, `.key` files, PEM private keys, store passwords, or secret snapshots to source control.
+- Never send private keys over email/chat/tickets to partners or colleagues who only need to verify a public certificate.
+- Use a secret manager, protected mounts, restricted file permissions, and identity-based access.
+- Never print passwords or private key bytes in stack traces, CI logs, debug dumps, or screenshots.
+- Never bake production key material into container images.
+- Do not share the same certificate/key across dev, staging, and production when security policy requires environment isolation.
+- Check backups and artifact retention: a file deleted from a working directory may still persist in backups or build caches.
 
-### 17.2. Mức độ nhạy cảm khác nhau
+### 17.2. Different Sensitivity Levels
 
-| Vật liệu | Có thể chia sẻ với đối tác? | Yêu cầu bảo vệ |
+| Material | Can share with partner? | Protection required |
 | --- | --- | --- |
-| Public leaf certificate `.crt/.pem` | Có, qua kênh được xác minh | Authenticity/integrity, inventory |
-| Public CA certificate | Có, khi được phê duyệt | Kiểm chứng fingerprint/trust policy |
-| CSR `.csr` | Có, gửi CA/issuer | Không chứa private key nhưng chứa identity/public metadata |
-| Private key `.key` | **Không** | Bí mật nghiêm ngặt, HSM/secret manager |
-| PKCS12 chứa `PrivateKeyEntry` | **Không** | File + password + access control |
-| Store/key password | **Không** | Secret manager/rotation |
-| Certificate fingerprint | Có trong ngữ cảnh kiểm chứng | Nên đối chiếu qua kênh độc lập |
-| SOAP message signature | Được gửi trên wire theo contract | Không tiết lộ private key |
+| Public leaf certificate `.crt/.pem` | Yes, over a verified channel | Authenticity/integrity, inventory |
+| Public CA certificate | Yes, when approved | Fingerprint/trust policy verification |
+| CSR `.csr` | Yes, sent to CA/issuer | No private key, though contains identity/public metadata |
+| Private key `.key` | **No** | Strict secret, HSM/secret manager |
+| PKCS12 containing `PrivateKeyEntry` | **No** | File + password + access control |
+| Store/key password | **No** | Secret manager/rotation |
+| Certificate fingerprint | Yes, for verification context | Should be cross-checked over an independent channel |
+| SOAP message signature | Sent on the wire per contract | Does not reveal the private key |
 
-### 17.3. Password protection không thay thế access control
+### 17.3. Password Protection Does Not Replace Access Control
 
-Một PKCS12 có password nhưng được đăng công khai vẫn có rủi ro lớn (brute-force, offline analysis, tái sử dụng password). Chỉ file permissions không đủ nếu private key đã bị copy vào CI artifact.
+A password-protected PKCS12 published openly still carries major risk (brute-force, offline analysis, password reuse). File permissions alone are insufficient if the private key was copied into a CI artifact.
 
-Dùng **defense in depth**: permission, encryption, secret distribution, workload identity, backup policy, audit logs và kế hoạch phản ứng sự cố.
+Apply **defense in depth**: permissions, encryption, secret distribution, workload identity, backup policy, audit logs, and an incident response plan.
 
-### 17.4. Không tạo String không cần thiết từ password
+### 17.4. Avoid Creating Unnecessary Strings from Passwords
 
-Java `KeyStore.load(...)` nhận `char[]`. Không in password, và nên xóa temporary arrays khi không cần:
+Java's `KeyStore.load(...)` accepts `char[]`. Do not print passwords, and zero out temporary arrays when done:
 
 ```java
 char[] password = secretSupplier.getPassword();
 try {
-    // Chỉ dùng password để mở keystore / key manager.
-    // Không log hoặc đưa vào exception text.
+    // Use password only to open the keystore / key manager.
+    // Do not log or include in exception text.
 } finally {
     java.util.Arrays.fill(password, '\0');
 }
 ```
 
-`secretSupplier` là abstraction giả định. Việc xóa `char[]` là biện pháp giảm lifetime của bản sao memory, **không đảm bảo JVM/provider xóa mọi bản sao nội bộ**. Không coi nó thay thế HSM/secret manager.
+`secretSupplier` is an illustrative abstraction. Clearing `char[]` reduces the lifetime of that memory copy, **though it does not guarantee the JVM or provider erases every internal copy**. Do not treat it as a substitute for an HSM or secret manager.
 
-### 17.5. Private key có thể không được export
+### 17.5. Private Keys May Be Non-Exportable
 
-Khi dùng HSM/PKCS11, crypto operations có thể được thực hiện trong thiết bị/service bảo vệ khóa. Việc “không thể tải `PrivateKey.getEncoded()`” có thể là hành vi bảo mật mong muốn, không phải lỗi. Ứng dụng nên dùng provider API thay vì cố export key rồi đưa vào file PEM.
+With an HSM/PKCS11, cryptographic operations can run inside the key-protecting device/service. Being "unable to retrieve `PrivateKey.getEncoded()`" can be intentional security behavior, not a bug. Applications should use provider APIs rather than trying to export keys into PEM files.
 
-## 18. Vòng đời certificate: phát hành, gia hạn, thay khóa và thu hồi
+## 18. Certificate Lifecycle: Issuance, Renewal, Re-Keying, and Revocation
 
-Một SOAP integration chạy được hôm nay vẫn có thể ngừng hoạt động khi certificate hết hạn hoặc bị thay đổi. Certificate management phải là **quy trình vận hành liên tục**, không chỉ thao tác `keytool` khi triển khai lần đầu.
+A SOAP integration working today can stop working when a certificate expires or changes. Certificate management must be an **ongoing operational process**, not a one-time `keytool` command at initial deployment.
 
-### 18.1. Những loại thay đổi khác nhau
+### 18.1. Different Types of Changes
 
-| Thay đổi | Public key đổi? | Truststore thường phải đổi? | Ảnh hưởng |
+| Change | Public key changes? | Truststore usually changes? | Impact |
 | --- | --- | --- | --- |
-| Renew leaf, giữ cùng key, cùng CA | Không | Thường không nếu tin CA và identity không đổi | Leaf serial/validity/fingerprint mới; pinning theo cert có thể phải đổi |
-| Re-key leaf, cùng CA | Có | Thường không nếu trust CA | WS-Security recipient/signer cert có thể phải cập nhật |
-| Đổi intermediate CA | Có thể | Tùy chain/trust anchors | Peer cần gửi đúng chain mới |
-| Đổi root CA/trust anchor | Không nhất thiết | **Có thể cần** cập nhật | Phải overlap old/new trust với kế hoạch |
-| Đổi TLS hostname | Không nhất thiết | Chưa đủ nếu chỉ sửa trust | Cần certificate SAN và endpoint URL tương ứng |
-| Đổi signer identity WS-Security | Có thể | Có thể cần trust/cert registration | Partner phải tin signer mới theo policy |
-| Đổi encryption recipient certificate | Có thể | Sender cần public cert mới | In-flight messages có thể còn cần old private key |
-| Private key bị lộ | Có, phải thay key | Cần revoke/distrust theo policy | Incident response, invalidate credentials/certs |
+| Renew leaf, same key, same CA | No | Usually no if CA is trusted and identity unchanged | New leaf serial/validity/fingerprint; cert-based pinning may need updating |
+| Re-key leaf, same CA | Yes | Usually no if CA is trusted | WS-Security recipient/signer cert may need updating |
+| Change intermediate CA | Possibly | Depends on chain/trust anchors | Peer must send the right new chain |
+| Change root CA/trust anchor | Not necessarily | **May require** updating | Must overlap old/new trust with a plan |
+| Change TLS hostname | Not necessarily | Trust fix alone is insufficient | Requires updated certificate SAN and matching endpoint URL |
+| Change WS-Security signer identity | Possibly | May need trust/cert registration | Partner must trust new signer per policy |
+| Change encryption recipient certificate | Possibly | Sender needs new public cert | In-flight messages may still need the old private key |
+| Private key compromised | Yes, must re-key | Must revoke/distrust per policy | Incident response, invalidate credentials/certs |
 
-### 18.2. Rotation không gián đoạn với overlapping window
+### 18.2. Zero-Downtime Rotation with an Overlapping Window
 
-Một kế hoạch điển hình:
+A typical plan:
 
 ```mermaid
 flowchart TD
-    A["1. Inventory cert/key/aliases/consumers"] --> B["2. Tạo key pair mới trong vùng bảo vệ"]
-    B --> C["3. CA cấp certificate + chain"]
-    C --> D["4. Phân phối public certificate/CA cho verifier"]
-    D --> E["5. Verifier trust cả old/new theo policy"]
-    E --> F["6. Chuyển signer/TLS identity sang cert mới"]
-    F --> G["7. Test handshake + SOAP signed/encrypted messages"]
-    G --> H["8. Hết overlap: revoke/remove old material"]
+    A["1. Inventory certs/keys/aliases/consumers"] --> B["2. Generate new key pair inside protected boundary"]
+    B --> C["3. CA issues certificate + chain"]
+    C --> D["4. Distribute public certificate/CA to verifiers"]
+    D --> E["5. Verifiers trust both old/new per policy"]
+    E --> F["6. Cut over signer/TLS identity to new cert"]
+    F --> G["7. Test handshake + signed/encrypted SOAP messages"]
+    G --> H["8. End of overlap: revoke/remove old material"]
 ```
 
-Với **server TLS certificate** do cùng CA phát hành, nhiều client chỉ cần chain mới mà không phải import leaf mới, nếu vẫn dùng CA trust và SAN hợp lệ. Với **WS-Security** có pinning hoặc cấu hình encryption recipient by certificate, đối tác thường phải cập nhật certificate public trước khi chuyển traffic.
+For a **server TLS certificate** issued by the same CA, many clients only need the new chain without importing a new leaf, provided CA trust and SAN remain valid. For **WS-Security** using pinning or certificate-configured encryption recipients, partners typically must update the public certificate before traffic cutover.
 
-### 18.3. Ký response trong giai đoạn rotation
+### 18.3. Signing Responses During Rotation
 
-Giả sử SOAP server chuyển từ signer `server-sign-2026` sang `server-sign-2027`. Nếu client chỉ trust public signer cũ, nó có thể từ chối chữ ký mới dù HTTPS vẫn hoàn toàn hợp lệ.
+Suppose a SOAP server rotates from signer `server-sign-2026` to `server-sign-2027`. If the client only trusts the old public signer, it may reject the new signature even while HTTPS remains completely valid.
 
-Quy trình:
+Procedure:
 
-1. Phân phối **public certificate signer mới** và các required chain/cert identifiers.
-2. Client cho phép xác minh old/new signer trong thời gian overlap, theo policy.
-3. Server đổi signer alias một cách được kiểm soát.
-4. Client test SOAP normal response **và Fault response**.
-5. Giảm/phế bỏ trust cho certificate cũ khi hết kỳ overlap.
+1. Distribute the **new public signer certificate** and any required chain/cert identifiers.
+2. Allow the client to verify both old/new signers during the overlap window per policy.
+3. Switch the server's signer alias in a controlled cutover.
+4. Client tests both normal SOAP responses **and Fault responses**.
+5. Deprecate/remove trust for the old certificate once the overlap period ends.
 
-### 18.4. Giải mã message còn đang xử lý
+### 18.4. Decrypting In-Flight Messages
 
-Nếu client/server thay **encryption private key**, những SOAP messages đã mã hóa bằng **public certificate cũ** có thể vẫn cần old private key để decrypt trong một thời gian. Do đó **không xóa old decryption key ngay** nếu còn in-flight/enqueued encrypted messages hợp lệ.
+If a client or server rotates its **encryption private key**, SOAP messages already encrypted with the **old public certificate** may still need the old private key for decryption for some time. Therefore **do not delete the old decryption key immediately** while valid in-flight/enqueued encrypted messages remain.
 
-Thời hạn giữ old decryption capability phải dựa trên queue retention, replay controls, transaction SLAs và policy bảo mật. Khi key compromise, ưu tiên an ninh có thể buộc loại bỏ/quarantine messages theo incident procedure thay vì tiếp tục decrypt tất cả.
+How long to retain old decryption capability depends on queue retention, replay controls, transaction SLAs, and security policy. In a key compromise, security priority may require discarding/quarantining messages under incident procedures rather than continuing to decrypt all traffic.
 
-### 18.5. Giám sát hết hạn
+### 18.5. Expiration Monitoring
 
-Một inventory cần lưu:
+An inventory should record:
 
 ```text
 partner / environment / operation
 certificate purpose: tls-server / tls-client / soap-sign / soap-encrypt
-alias / store reference (không lưu password)
+alias / store reference (never store passwords)
 issuer / subject / SAN / serial / fingerprint
 notBefore / notAfter
 key algorithm / KU / EKU
@@ -1333,110 +1333,110 @@ owner / renewal contact / rotation procedure
 current + next certificate status
 ```
 
-Đặt cảnh báo trước hạn hết hiệu lực theo SLA của tổ chức (ví dụ 30/14/7 ngày là **minh họa**, không phải quy tắc bắt buộc). Nếu dùng certificate cấp ngắn ngày/automation, threshold phải phù hợp chu kỳ và hệ thống monitoring.
+Set expiration alerts aligned with organizational SLAs (e.g., 30/14/7 days are **illustrative**, not mandatory rules). With short-lived certificates or automation, thresholds must match the issuance cycle and monitoring system.
 
-### 18.6. Khi private key bị lộ
+### 18.6. When a Private Key Is Compromised
 
-Một private key compromise không thể được khắc phục chỉ bằng đổi store password. Kẻ có bản sao key có thể vẫn giả mạo danh tính khi certificate còn được trust.
+A private key compromise cannot be remediated simply by changing the store password. Anyone holding a copy of the key can continue impersonating the identity as long as the certificate remains trusted.
 
-Các bước cần xem xét:
+Steps to consider:
 
-- Kích hoạt security incident response, điều tra phạm vi lộ.
-- Ngừng sử dụng key cũ, tạo **key pair mới** trong môi trường sạch.
-- Thu hồi certificate khi hệ sinh thái/policy hỗ trợ; cập nhật CRL/OCSP hoặc explicit deny list.
-- Phân phối trust/certificate mới và chuyển traffic có kiểm soát.
-- Rà soát logs về chữ ký/giao dịch đáng ngờ, credentials liên quan.
-- Loại bỏ key cũ khỏi runtime, backups, CI artifacts và storage theo quy trình khả thi.
+- Trigger security incident response and investigate exposure scope.
+- Stop using the old key and generate a **new key pair** in a clean environment.
+- Revoke the certificate where supported by the ecosystem/policy; update CRL/OCSP or explicit deny lists.
+- Distribute new trust/certificates and cut over traffic in a controlled manner.
+- Audit logs for suspicious signatures/transactions and related credentials.
+- Purge the old key from runtimes, backups, CI artifacts, and storage as feasible.
 
-**Không chỉ renew certificate với cùng private key đã bị lộ.**
+**Do not merely renew the certificate with the same compromised private key.**
 
-## 19. Chẩn đoán lỗi certificate, keystore và truststore
+## 19. Diagnosing Certificate, Keystore, and Truststore Errors
 
-### 19.1. Các tình huống phổ biến
+### 19.1. Common Scenarios
 
-| Dấu hiệu/log | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom/Log | Possible Cause | Where to Check |
 | --- | --- | --- |
-| `PKIX path building failed` | Client không xây được chain tới trusted anchor | Server certificate chain, intermediate CA, client truststore |
-| `unable to find valid certification path` | CA không được tin/chain không đầy đủ | Trust anchor source, certificate chain |
-| `No subject alternative names matching ...` | Hostname/SAN sai | URI gọi thật, SNI, SAN và proxy |
-| `CertificateExpiredException` | Leaf/CA certificate hết hạn | Validity, current time, rotation |
-| `CertificateNotYetValidException` | Certificate chưa đến `Not Before` hoặc clock sai | Time sync, certificate validity |
-| `UnrecoverableKeyException` | Key password sai hoặc provider/entry mismatch | Store password vs key password, alias, store type |
-| `Keystore was tampered with, or password was incorrect` | Store không mở được | File đúng? Store format/password/provider? |
-| `No such algorithm` / `algorithm constraints` | Thuật toán/key size không được hỗ trợ hoặc bị policy chặn | JDK/provider, TLS/WS-Security profiles |
-| `handshake_failure` | Client/server không tìm được giao thức/cipher/cert phù hợp | TLS versions, client cert, issuer constraints, auth policy |
-| `bad_certificate` | Peer không chấp nhận certificate | Chain, KU/EKU, identity, revocation, policy |
-| `certificate_unknown` | Peer không tin certificate hoặc không phù hợp | Logs phía peer, issuer/truststore, hostname/policy |
-| `No available authentication scheme` | Client không thể trình cert phù hợp trong TLS handshake | KeyManager, aliases, EKU, algorithm, issuer request |
-| mTLS thất bại dù `partner-trust.p12` đúng | Client chưa có identity KeyManager | Client PrivateKeyEntry + sender SSLContext |
-| HTTPS thành công nhưng SOAP Signature invalid | WS-Security là lớp độc lập | Signer crypto, alias, signed parts, trust, canonicalization |
-| SOAP Decryption failure | Recipient private key/cipher profile sai | Encryption cert ID, private key alias, algorithms, old/new key |
-| `Cannot find key for alias ...` | Alias không tồn tại hoặc sai store | `keytool -list`, runtime config, key entry type |
-| SOAP Fault `FailedCheck` (profile-dependent) | Chữ ký/trust/security policy lỗi | WSS4J validation config, trusted signer, timestamps |
-| Chỉ một đối tác lỗi sau đổi truststore | Global JSSE trust bị thay | Per-partner SSLContexts, default roots đã bị loại |
-| Rotated PKCS12 trên disk nhưng vẫn gửi cert cũ | Context/pool chưa reload | Recreate/reload HTTP sender, TLS sessions, restart policy |
-| WSDL tải được nhưng SOAP POST báo lỗi TLS | Metadata endpoint/transport khác | Endpoint HTTPS URI, redirect, SNI, client cert |
+| `PKIX path building failed` | Client cannot build a chain to a trusted anchor | Server certificate chain, intermediate CA, client truststore |
+| `unable to find valid certification path` | Untrusted CA / incomplete chain | Trust anchor source, certificate chain |
+| `No subject alternative names matching ...` | Hostname/SAN mismatch | Actual target URI, SNI, SAN, and proxy |
+| `CertificateExpiredException` | Leaf/CA certificate expired | Validity, current time, rotation |
+| `CertificateNotYetValidException` | Certificate `Not Before` is in the future or clock skew | Time sync, certificate validity |
+| `UnrecoverableKeyException` | Wrong key password or provider/entry mismatch | Store password vs key password, alias, store type |
+| `Keystore was tampered with, or password was incorrect` | Store cannot be opened | Right file? Store format/password/provider? |
+| `No such algorithm` / `algorithm constraints` | Algorithm/key size unsupported or blocked by policy | JDK/provider, TLS/WS-Security profiles |
+| `handshake_failure` | Client/server could not negotiate protocol/cipher/cert | TLS versions, client cert, issuer constraints, auth policy |
+| `bad_certificate` | Peer rejected the certificate | Chain, KU/EKU, identity, revocation, policy |
+| `certificate_unknown` | Peer does not trust certificate or considers it unsuitable | Peer logs, issuer/truststore, hostname/policy |
+| `No available authentication scheme` | Client could not present a suitable cert in TLS handshake | KeyManager, aliases, EKU, algorithm, issuer request |
+| mTLS fails even though `partner-trust.p12` is right | Client has no identity KeyManager | Client `PrivateKeyEntry` + sender `SSLContext` |
+| HTTPS succeeds but SOAP Signature is invalid | WS-Security is an independent layer | Signer crypto, alias, signed parts, trust, canonicalization |
+| SOAP Decryption failure | Wrong recipient private key/cipher profile | Encryption cert ID, private key alias, algorithms, old/new key |
+| `Cannot find key for alias ...` | Alias missing or wrong store | `keytool -list`, runtime config, key entry type |
+| SOAP Fault `FailedCheck` (profile-dependent) | Signature/trust/security policy error | WSS4J validation config, trusted signer, timestamps |
+| Only one partner breaks after changing truststore | Global JSSE trust replaced | Per-partner `SSLContext`s, default roots dropped |
+| PKCS12 rotated on disk yet old cert still sent | Context/pool not reloaded | Recreate/reload HTTP sender, TLS sessions, restart policy |
+| WSDL loads fine yet SOAP POST fails TLS | Different metadata endpoint/transport | HTTPS endpoint URI, redirects, SNI, client cert |
 
-Các exception/error texts phụ thuộc JDK, HTTP sender, OS, reverse proxy và WSS4J version; **không chẩn đoán chỉ dựa vào một substring**. Đọc nested causes, TLS handshake direction, HTTP response nếu có và SOAP Fault nếu đã vào SOAP layer.
+Exact exceptions/error text depend on JDK, HTTP sender, OS, reverse proxy, and WSS4J version; **do not diagnose from a single substring alone**. Inspect nested causes, TLS handshake direction, any HTTP response, and the SOAP Fault if processing reached the SOAP layer.
 
-### 19.2. Quy trình chẩn đoán theo lớp
+### 19.2. Layered Diagnostic Workflow
 
 ```text
-1. Có TCP/HTTPS connection tới đúng host/port không?
+1. Is there a TCP/HTTPS connection to the right host/port?
      no  -> DNS / firewall / connect timeout
      yes
-2. TLS handshake có hoàn thành không?
+2. Did the TLS handshake complete?
      no  -> server chain / trust / hostname / client cert /
             algorithm / revocation / SNI
      yes
-3. HTTP request tới đúng SOAP endpoint/path không?
+3. Did the HTTP request reach the right SOAP endpoint/path?
      no  -> proxy/URL/context path/HTTP auth
      yes
-4. SOAP Envelope, WS-Security Header có đúng contract không?
+4. Do the SOAP Envelope and WS-Security Header match the contract?
      no  -> JAXB/WSDL/WS-Security format
      yes
-5. XML Signature/decryption/trust có thành công không?
+5. Did XML Signature/decryption/trust succeed?
      no  -> signer/recipient key, alias, certificate trust,
             signed parts, algorithms, timestamps
      yes
-6. XSD/endpoint/business xử lý thế nào?
-     -> SOAP response hoặc business Fault
+6. How did XSD/endpoint/business logic handle it?
+     -> SOAP response or business Fault
 ```
 
-### 19.3. Khi nào dùng debug TLS?
+### 19.3. When to Enable TLS Debugging
 
-Trong sandbox hoặc phiên điều tra được phê duyệt, Java JSSE có các tùy chọn:
+In a sandbox or authorized investigation session, Java JSSE offers:
 
 ```text
 -Djavax.net.debug=ssl,handshake,trustmanager
 -Djava.security.debug=certpath
 ```
 
-Hãy bật có kiểm soát, tắt sau khi điều tra và bảo vệ logs: debug có thể chứa metadata phiên TLS/certificate, endpoints và chi tiết cấu hình. Không bật verbose SSL debugging thường trực trong production hoặc gửi raw logs công khai.
+Enable it selectively, disable it once investigation ends, and protect the logs: debug output can expose TLS/certificate session metadata, endpoints, and configuration details. Never leave verbose SSL debugging enabled permanently in production or share raw logs publicly.
 
-### 19.4. Dùng `openssl s_client` không thay thế kiểm thử Java
+### 19.4. `openssl s_client` Does Not Replace Java Testing
 
-`openssl s_client` có thể cho thấy chain/SNI ở endpoint, nhưng Java `TrustManager` và HTTP sender có truststore, TLS policy và certificate selection riêng. Nếu OpenSSL thành công nhưng Java thất bại, kiểm tra **đúng runtime keystore/truststore**, không vội kết luận “do Java bug”.
+`openssl s_client` can reveal the chain/SNI at an endpoint, but Java's `TrustManager` and HTTP sender have their own truststore, TLS policy, and certificate selection logic. If OpenSSL succeeds while Java fails, inspect the **actual runtime keystore/truststore** rather than jumping to "it's a Java bug".
 
-### 19.5. Phân biệt TLS handshake error với SOAP Fault
+### 19.5. Distinguishing TLS Handshake Errors from SOAP Faults
 
-Nếu TLS thất bại, server SOAP application có thể chưa đọc được request. Client sẽ nhận I/O/handshake error, **không phải `SoapFaultClientException`**.
+If TLS fails, the server SOAP application may never have read the request. The client receives an I/O or handshake error, **not a `SoapFaultClientException`**.
 
-Nếu HTTPS hoàn thành, server nhận SOAP nhưng WSS4J từ chối chữ ký, phía client có thể nhận **SOAP security Fault** theo profile — hai lỗi cần remediation khác nhau.
+If HTTPS completes and the server receives the SOAP request, yet WSS4J rejects the signature, the client may receive a **SOAP security Fault** per profile—the two failures require entirely different remediation.
 
-## 20. Kiểm thử certificate và key configuration
+## 20. Testing Certificate and Key Configuration
 
-### 20.1. Những điều có thể unit-test
+### 20.1. What Can Be Unit-Tested
 
-Một unit test có thể mở PKCS12 test fixture (chỉ gồm key/cert được tạo cho test) và assert:
+A unit test can open a PKCS12 test fixture (containing only keys/certs generated for tests) and assert:
 
-- Alias tồn tại.
-- Entry đúng `PrivateKeyEntry` hoặc `trustedCertEntry`.
-- Certificate validity/issuer/SAN/EKU phù hợp test profile.
-- Chain length và key algorithm đúng.
-- Không lẫn test alias/prod alias.
+- The alias exists.
+- The entry is `PrivateKeyEntry` or `trustedCertEntry` as expected.
+- Certificate validity/issuer/SAN/EKU match the test profile.
+- Chain length and key algorithm are correct.
+- Test aliases and prod aliases are not mixed.
 
-Ví dụ JUnit 5 test metadata:
+Example JUnit 5 metadata test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1452,7 +1452,7 @@ class IdentityStoreTest {
 
     @Test
     void hasExpectedClientIdentity() throws Exception {
-        // Sử dụng fixture riêng trong sandbox, KHÔNG phải prod store.
+        // Use an isolated sandbox fixture, NOT a prod store.
         Path path = Path.of("test-data/orders-client-test.p12");
         char[] password = TestSecrets.clientStorePassword();
 
@@ -1484,87 +1484,87 @@ class IdentityStoreTest {
 }
 ```
 
-`TestSecrets` và `test-data/orders-client-test.p12` là **test fixtures cần tự tạo** bằng key material giả lập. Đoạn này không kiểm tra toàn bộ PKIX trust path/hostname/EKU; cần integration test riêng. Không copy production private key vào test repository.
+`TestSecrets` and `test-data/orders-client-test.p12` are **test fixtures you generate yourself** using dummy key material. This snippet does not test the full PKIX trust path/hostname/EKU; a separate integration test is required. Never copy production private keys into a test repository.
 
-### 20.2. HTTPS/mTLS integration test bắt buộc
+### 20.2. Mandatory HTTPS/mTLS Integration Tests
 
-Một test server/sandbox được cấu hình:
+A test server/sandbox configured with:
 
-1. Server có key/cert chain được CA test cấp.
-2. Client trust đúng test CA, với hostname đúng SAN.
-3. Server yêu cầu mTLS; client có test PrivateKeyEntry.
-4. Gửi SOAP request thật qua `WebServiceTemplate`/HTTP sender thực.
-5. Kiểm tra server nhìn thấy **đúng client cert identity**.
-6. Kiểm tra SOAP response bình thường và SOAP Fault.
+1. Server key/cert chain issued by a test CA.
+2. Client trusting the test CA with a matching SAN hostname.
+3. Server requiring mTLS; client holding a test `PrivateKeyEntry`.
+4. Sending a real SOAP request through the real `WebServiceTemplate`/HTTP sender.
+5. Asserting the server sees the **right client cert identity**.
+6. Testing both normal SOAP responses and SOAP Faults.
 
-### 20.3. Negative tests chứng minh policy không bị bỏ qua
+### 20.3. Negative Tests Proving Policies Are Enforced
 
-| Mã test | Tình huống | Mong đợi |
+| Test ID | Scenario | Expected |
 | --- | --- | --- |
-| TLS-01 | Server chain + SAN hợp lệ | HTTPS thành công |
-| TLS-02 | Server certificate do CA không tin | Handshake thất bại |
-| TLS-03 | Server SAN không khớp URL | HTTPS bị từ chối |
-| TLS-04 | Leaf hết hạn/chưa hiệu lực | Từ chối theo validity policy |
-| TLS-05 | Thiếu intermediate chain | Fail hoặc không build chain nếu không có alternate trusted path |
-| TLS-06 | Client cert không cấu hình, server đòi mTLS | Authentication thất bại |
-| TLS-07 | Client cert do CA không được server trust | Authentication thất bại |
-| TLS-08 | Client alias sai/private-key entry không có | Không thể trình cert đúng |
-| TLS-09 | Store/key password sai | Config hoặc key-loading failure |
-| TLS-10 | Cert đúng nhưng caller không có quyền `CancelOrder` | TLS pass, business authorization deny |
-| SOAP-01 | TLS pass, signer WS-Security không tin | SOAP security validation fail |
-| SOAP-02 | TLS pass, SOAP Body bị sửa sau ký | Signature validation fail |
-| SOAP-03 | SOAP response encrypted cho public cert cũ | Chỉ decrypt nếu matching old private key vẫn được phép |
-| SOAP-04 | SOAP Signature thiếu Body trong signed parts | Reject theo security policy |
-| ROT-01 | Old/new signer overlap | Cả hai verify trong overlap window nếu policy cho phép |
-| ROT-02 | Remove old trust khi hết overlap | Old signer không còn được chấp nhận |
+| TLS-01 | Valid server chain + SAN | HTTPS succeeds |
+| TLS-02 | Server certificate from untrusted CA | Handshake fails |
+| TLS-03 | Server SAN does not match URL | HTTPS rejected |
+| TLS-04 | Expired or not-yet-valid leaf | Rejected per validity policy |
+| TLS-05 | Missing intermediate chain | Fails or cannot build chain without an alternate trusted path |
+| TLS-06 | Client cert not configured, server requires mTLS | Authentication fails |
+| TLS-07 | Client cert from CA not trusted by server | Authentication fails |
+| TLS-08 | Wrong client alias / missing private-key entry | Cannot present right cert |
+| TLS-09 | Wrong store/key password | Config or key-loading failure |
+| TLS-10 | Valid cert yet caller lacks `CancelOrder` permission | TLS passes, business authorization denies |
+| SOAP-01 | TLS passes, WS-Security signer untrusted | SOAP security validation fails |
+| SOAP-02 | TLS passes, SOAP Body tampered after signing | Signature validation fails |
+| SOAP-03 | SOAP response encrypted for old public cert | Decrypts only if matching old private key is still allowed |
+| SOAP-04 | SOAP Signature omits Body from signed parts | Rejected per security policy |
+| ROT-01 | Old/new signer overlap | Both verify during overlap window if policy permits |
+| ROT-02 | Remove old trust after overlap ends | Old signer is no longer accepted |
 
-### 20.4. `MockWebServiceServer` không kiểm tra TLS handshake
+### 20.4. `MockWebServiceServer` Does Not Test TLS Handshakes
 
-Spring-WS `MockWebServiceServer` hữu ích cho JAXB, callback, SOAP Fault và interceptor behavior, nhưng nó **không mở network socket TLS thật**. Tương tự `MockWebServiceClient` không thay thế HTTPS web-server configuration test.
+Spring-WS `MockWebServiceServer` is useful for JAXB, callbacks, SOAP Faults, and interceptor behavior, but it **does not open a real TLS network socket**. Likewise, `MockWebServiceClient` does not replace HTTPS web-server configuration tests.
 
-Để xác nhận mTLS, phải có **HTTP/TLS integration test** đi qua sender/server/proxy thật hoặc sandbox tương đương. Để xác nhận SOAP XML Signature, cần test **WSS4J signer/verifier và chính xác XML parts được ký**, không chỉ assert header `wsse:Security` tồn tại.
+To validate mTLS, you need an **HTTP/TLS integration test** exercising a real sender/server/proxy or equivalent sandbox. To verify SOAP XML Signature, test the **WSS4J signer/verifier and the exact signed XML parts**, not merely asserting the presence of a `wsse:Security` header.
 
-### 20.5. Đo kết quả, không chỉ nhìn logs
+### 20.5. Verify Outcomes, Not Just Logs
 
-Một bài test đúng phải chứng minh:
+A proper test must prove:
 
-- Client **từ chối** untrusted server thay vì trust-all.
-- Server **từ chối** unknown client certificate khi mTLS bắt buộc.
-- SOAP signed message **không** được xử lý nghiệp vụ khi signature/trust/signed parts fail.
-- Response encryption cần đúng recipient private key.
-- Không có side effects khi authentication/authorization bị từ chối.
-- Khi rotation, những kết nối **mới** sử dụng material đúng version.
+- The client **rejects** an untrusted server instead of trusting all.
+- The server **rejects** an unknown client certificate when mTLS is required.
+- A signed SOAP message is **not** processed by business logic when signature/trust/signed parts fail.
+- Response encryption requires the matching recipient private key.
+- No side effects occur when authentication/authorization is rejected.
+- During rotation, **new** connections use the right version of key material.
 
-## 21. Case study: tích hợp đơn hàng yêu cầu mTLS và SOAP message signing
+## 21. Case Study: Order Integration Requiring mTLS and SOAP Message Signing
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Công ty A xây SOAP client bằng Spring-WS gọi `https://soap.partner-b.example.org/orders`. B yêu cầu:
+Company A builds a Spring-WS SOAP client calling `https://soap.partner-b.example.org/orders`. B requires:
 
-1. HTTPS server certificate của B phải được client A xác minh.
-2. A phải chứng minh danh tính bằng **mTLS client certificate**.
-3. A phải **ký SOAP Body** bằng certificate đã đăng ký với B.
-4. B ký SOAP response; A phải xác minh signer theo trust policy.
-5. B có thể gửi SOAP Fault khi signature sai; SOAP client cần phân biệt security Fault và TLS handshake error.
+1. B's HTTPS server certificate must be verified by client A.
+2. A must prove its identity using an **mTLS client certificate**.
+3. A must **sign the SOAP Body** with a certificate registered with B.
+4. B signs the SOAP response; A must verify the signer per trust policy.
+5. B may return a SOAP Fault when a signature is invalid; the SOAP client must distinguish security Faults from TLS handshake errors.
 
-Hệ thống đồng thời sử dụng XSD/WSDL để sinh JAXB `SubmitOrderRequest`/`SubmitOrderResponse`, có `WebServiceTemplate` và `Wss4jSecurityInterceptor`.
+The system also uses XSD/WSDL to generate JAXB `SubmitOrderRequest`/`SubmitOrderResponse`, with `WebServiceTemplate` and `Wss4jSecurityInterceptor`.
 
-### 21.2. Inventory khóa và certificates
+### 21.2. Key and Certificate Inventory
 
-| Material | Chủ sở hữu | Nằm ở đâu? | Dùng để làm gì? |
+| Material | Owner | Where it lives | Purpose |
 | --- | --- | --- | --- |
-| A client TLS private key | A | A mTLS identity store/HSM | A chứng minh danh tính trong mTLS |
-| A client TLS public certificate/chain | A phát hành/CA | A store + B trust/policy | B xác minh mTLS client identity |
-| B server TLS private key | B | B server identity store/HSM | B chứng minh HTTPS server identity |
-| B server TLS public certificate/chain | B | B TLS handshake + A trust anchors | A xác minh server chain/hostname |
-| A SOAP signing private key | A | A WS-Security signer store/HSM | A ký SOAP request |
-| A SOAP signing public certificate | A | B WS-Security trusted signer config | B xác minh request signature |
-| B SOAP signing private key | B | B WS-Security signer store/HSM | B ký SOAP response/Fault |
-| B SOAP signer public certificate | B | A WS-Security validation config | A xác minh SOAP signature |
+| A client TLS private key | A | A mTLS identity store/HSM | A proves identity in mTLS |
+| A client TLS public certificate/chain | Issued for A/CA | A store + B trust/policy | B verifies mTLS client identity |
+| B server TLS private key | B | B server identity store/HSM | B proves HTTPS server identity |
+| B server TLS public certificate/chain | B | B TLS handshake + A trust anchors | A verifies server chain/hostname |
+| A SOAP signing private key | A | A WS-Security signer store/HSM | A signs SOAP request |
+| A SOAP signing public certificate | A | B WS-Security trusted signer config | B verifies request signature |
+| B SOAP signing private key | B | B WS-Security signer store/HSM | B signs SOAP response/Fault |
+| B SOAP signer public certificate | B | A WS-Security validation config | A verifies SOAP signature |
 
-Trong một triển khai, A TLS client identity và A SOAP signer có thể cùng một certificate **nếu hai bên đồng ý và policy cho phép**. Bảng tách mục đích để người học không nhầm trách nhiệm.
+In some deployments, A's TLS client identity and A's SOAP signer may be the same certificate **if both parties agree and policy permits**. The table separates purposes so learners do not confuse responsibilities.
 
-### 21.3. Luồng end-to-end
+### 21.3. End-to-End Flow
 
 ```mermaid
 sequenceDiagram
@@ -1580,23 +1580,23 @@ sequenceDiagram
     A->>B: HTTP POST SOAP + wsse:Security
     Note over B: Trust A SOAP signer certificate
     B->>B: Verify SOAP XML Signature + authorization + XSD
-    B->>B: Xử lý nghiệp vụ
+    B->>B: Process business logic
     Note over B: B private SOAP signing key
     B-->>A: SOAP response + B XML Signature
     Note over A: Trust B SOAP signer certificate
     A->>A: Verify signature + JAXB unmarshal
 ```
 
-**Có hai bước xác minh khác nhau** tại A:
+**There are two distinct verification steps** on A:
 
-- Ở TLS handshake: A tin B HTTPS server certificate/CA và hostname.
-- Ở SOAP response: A tin **B SOAP signer** và XML Signature có signed-parts policy đúng.
+- During the TLS handshake: A trusts B's HTTPS server certificate/CA and hostname.
+- On the SOAP response: A trusts **B's SOAP signer** and an XML Signature with the right signed-parts policy.
 
-Tương tự, B xác minh A ở mTLS **và** xác minh A SOAP signing identity. Thành công ở một bước không thể thay thế bước còn lại.
+Similarly, B verifies A in mTLS **and** verifies A's SOAP signing identity. Success at one step never substitutes for the other.
 
-### 21.4. Các cấu hình ứng dụng phải chuẩn bị
+### 21.4. Configuration Stores the Application Must Prepare
 
-Phía client A:
+Client A side:
 
 ```text
 orders-tls-client.p12
@@ -1612,57 +1612,57 @@ partner-b-soap-trust.p12
   trustedCertEntry(s): b-soap-approved-signer/CA
 ```
 
-Đây là một **cách tách store theo mục đích**, không phải format bắt buộc của mọi triển khai. Server B phải có bộ material tương ứng của mình. Passwords lưu trong secret manager, không nằm trong WSDL hoặc source code.
+This is one **way of separating stores by purpose**, not a mandatory format for all deployments. Server B must hold its corresponding set of material. Passwords are stored in a secret manager, never inside WSDL or source code.
 
-### 21.5. Ba lỗi và cách chẩn đoán
+### 21.5. Three Errors and How to Diagnose Them
 
-**Lỗi A — TLS chưa hoàn thành:**
+**Error A — TLS did not complete:**
 
 ```text
 SSLHandshakeException: PKIX path building failed
 ```
 
-Kiểm tra A **truststore cho HTTPS server B** và chain/SAN/issuer; chưa có bằng chứng SOAP request đã tới `@Endpoint`.
+Check A's **truststore for HTTPS server B** along with chain/SAN/issuer; there is no evidence the SOAP request ever reached `@Endpoint`.
 
-**Lỗi B — TLS pass nhưng SOAP Fault security:**
+**Error B — TLS passed, yet SOAP security Fault returned:**
 
 ```text
 SOAP Fault: message signature verification failed
 ```
 
-Kiểm tra A SOAP signer private key alias, certificate chain/trust tại B, signed parts, timestamp/canonicalization và profile WSS4J. Không sửa TLS truststore chỉ vì Fault nói đến “certificate”.
+Check A's SOAP signer private key alias, certificate chain/trust at B, signed parts, timestamp/canonicalization, and WSS4J profile. Do not edit the TLS truststore just because the Fault mentions "certificate".
 
-**Lỗi C — SOAP response không unmarshal được:**
+**Error C — SOAP response failed to unmarshal:**
 
 ```text
 JAXB unexpected element {urn:example:orders:v2}SubmitOrderResponse
 ```
 
-TLS và WS-Security có thể đều đã pass; lỗi nằm ở **contract/XSD/JAXB version**. Không import thêm CA để sửa root QName.
+Both TLS and WS-Security may have passed; the error lies in the **contract/XSD/JAXB version**. Do not import another CA to fix a root QName mismatch.
 
-### 21.6. Tiêu chí nghiệm thu
+### 21.6. Acceptance Criteria
 
-Một test thành công cần chứng minh:
+A passing test suite should prove:
 
-- A từ chối TLS server certificate giả/không tin hoặc SAN sai.
-- B từ chối A khi thiếu client certificate, sai CA hoặc sai authorization.
-- B từ chối SOAP Body bị sửa sau khi ký, dù mTLS đã pass.
-- A từ chối SOAP response có signer không được tin, dù HTTPS đã pass.
-- A và B dùng đúng aliases/chains trong log metadata an toàn.
-- Cả successful SOAP response và SOAP Fault đi qua đúng security policy.
-- Không có private key/password trong file chia sẻ, CI logs hoặc request XML.
+- A rejects a forged/untrusted TLS server certificate or mismatched SAN.
+- B rejects A when the client certificate is missing, from the wrong CA, or lacks authorization.
+- B rejects a SOAP Body tampered with after signing, even if mTLS passed.
+- A rejects a SOAP response from an untrusted signer, even if HTTPS passed.
+- A and B use the expected aliases/chains in safe metadata logs.
+- Both successful SOAP responses and SOAP Faults adhere to the security policy.
+- No private keys or passwords appear in shared files, CI logs, or XML payloads.
 
-## 22. Bài thực hành có đáp án
+## 22. Practice Exercises with Answers
 
-### Bài 1. Private key có được gửi cho đối tác không?
+### Exercise 1. Can a Private Key Be Sent to a Partner?
 
-Đối tác muốn kiểm tra chữ ký SOAP của client A và yêu cầu “gửi file `orders-client.p12` cùng password”.
+A partner wants to verify client A's SOAP signature and asks to "send the `orders-client.p12` file and password".
 
-**Đáp án:** Không gửi file có PrivateKeyEntry/password. Đối tác cần **public signer certificate/CA và trust policy** để verify SOAP Signature. Nếu họ yêu cầu keystore chứa private key, phải làm rõ và sửa quy trình chia sẻ.
+**Answer:** Never send a file containing a `PrivateKeyEntry`/password. The partner needs the **public signer certificate/CA and trust policy** to verify the SOAP Signature. If they ask for a keystore containing a private key, clarify and correct the sharing process.
 
-### Bài 2. Certificate có phải là private key không?
+### Exercise 2. Is a Certificate a Private Key?
 
-Bạn có một file:
+You have a file:
 
 ```text
 -----BEGIN CERTIFICATE-----
@@ -1670,173 +1670,173 @@ Bạn có một file:
 -----END CERTIFICATE-----
 ```
 
-**Đáp án:** Đây là một PEM-encoded certificate, có public key và X.509 metadata, **không chứa private key**. Tuy nhiên cần xác minh fingerprint/issuer/trust trước khi dùng; “public” không đồng nghĩa “đáng tin”.
+**Answer:** This is a PEM-encoded certificate containing a public key and X.509 metadata; **it does not contain a private key**. Still, verify its fingerprint/issuer/trust before using it; "public" does not mean "trusted".
 
-### Bài 3. `.pem` có luôn được phép công bố không?
+### Exercise 3. Is a `.pem` File Always Safe to Publish?
 
-Một PEM khác bắt đầu bằng `-----BEGIN PRIVATE KEY-----`.
+Another PEM file starts with `-----BEGIN PRIVATE KEY-----`.
 
-**Đáp án:** Không. PEM chỉ là encoding/container văn bản; file này chứa **private key bí mật**. Không chia sẻ, đưa vào Git hoặc log. Kiểm tra `BEGIN...` label và mục đích trước khi xử lý.
+**Answer:** No. PEM is just a text encoding/container; this file contains a **secret private key**. Do not share it, commit it to Git, or log it. Inspect the `BEGIN...` label and purpose before handling.
 
-### Bài 4. Keystore và truststore khác nhau ở đâu?
+### Exercise 4. How Do a Keystore and Truststore Differ?
 
-Client A gọi HTTPS B. A có `a-identity.p12` với PrivateKeyEntry và `b-trust.p12` có trustedCertEntry.
+Client A calls B over HTTPS. A has `a-identity.p12` with a `PrivateKeyEntry` and `b-trust.p12` with a `trustedCertEntry`.
 
-**Đáp án:** `a-identity.p12` cung cấp danh tính/private key mà **A sở hữu** (cần cho mTLS hoặc các mục đích được cấu hình). `b-trust.p12` chứa certificate/CA mà **A chấp nhận** để xác minh B. Hai store có thể cùng PKCS12 format nhưng chức năng khác.
+**Answer:** `a-identity.p12` supplies the identity/private key **owned by A** (needed for mTLS or configured roles). `b-trust.p12` holds the certificates/CAs **accepted by A** to verify B. Both stores can share the PKCS12 format while serving different functions.
 
-### Bài 5. HTTPS một chiều có cần client private key không?
+### Exercise 5. Does One-Way HTTPS Require a Client Private Key?
 
-Server B chỉ yêu cầu HTTPS server authentication, không có mTLS.
+Server B only requires HTTPS server authentication, without mTLS.
 
-**Đáp án:** Không nhất thiết. A cần verify B certificate chain/hostname; mTLS client key không bắt buộc. Tuy nhiên A có thể vẫn cần SOAP signing key riêng nếu WS-Security yêu cầu ký message.
+**Answer:** Not necessarily. A must verify B's certificate chain/hostname; an mTLS client key is not required. However, A might still need a separate SOAP signing key if WS-Security requires message signing.
 
-### Bài 6. Đã trust B CA nhưng mTLS vẫn bị từ chối
+### Exercise 6. Partner CA Is Trusted Yet mTLS Still Fails
 
-Client A chỉ cấu hình `TrustManagerFactory`, chưa có `KeyManagerFactory`.
+Client A configured only `TrustManagerFactory`, without a `KeyManagerFactory`.
 
-**Đáp án:** A có thể xác minh B server nhưng không trình được **client certificate/private key** cho mTLS. Cần A identity keystore với `PrivateKeyEntry`, key manager, alias/certificate phù hợp và server B trust CA phát hành certificate A.
+**Answer:** A can verify server B, yet cannot present a **client certificate/private key** for mTLS. You need A's identity keystore with a `PrivateKeyEntry`, a key manager, the right alias/certificate, and server B trusting the CA that issued A's certificate.
 
-### Bài 7. SAN và hostname
+### Exercise 7. SAN and Hostname
 
-Client kết nối `https://soap.partner.example.org`, server cert có SAN `DNS:api.partner.example.org` nhưng không có SAN tương ứng `soap.partner.example.org`.
+The client connects to `https://soap.partner.example.org`; the server cert has SAN `DNS:api.partner.example.org` without a matching SAN for `soap.partner.example.org`.
 
-**Đáp án:** HTTPS hostname verification phải từ chối nếu không có matching SAN theo policy. Sửa URL/endpoint certificate một cách được phê duyệt; không tắt hostname verification.
+**Answer:** HTTPS hostname verification must reject it if there is no matching SAN per policy. Fix the URL or the endpoint certificate through an approved process; never disable hostname verification.
 
-### Bài 8. Vì sao biết CA chưa đủ để authorization?
+### Exercise 8. Why Is Knowing the CA Insufficient for Authorization?
 
-Một client cert được CA tin cậy cấp, nhưng chủ sở hữu không được phép hủy đơn của tenant khác.
+A client cert was issued by a trusted CA, yet its owner is not allowed to cancel orders belonging to another tenant.
 
-**Đáp án:** CA trust chứng minh identity theo PKI, không tự cấp quyền trên business resources. Server phải ánh xạ certificate identity tới principal/tenant và kiểm tra quyền operation/resource.
+**Answer:** CA trust proves PKI identity, not permissions on business resources. The server must map the certificate identity to a principal/tenant and enforce operation/resource permissions.
 
-### Bài 9. Root CA và intermediate CA
+### Exercise 9. Root CA and Intermediate CA
 
-Client A tin root CA của B, nhưng B chỉ gửi leaf certificate và thiếu intermediate cần thiết.
+Client A trusts B's root CA, yet B only sends its leaf certificate and omits the required intermediate.
 
-**Đáp án:** Có thể không dựng được PKIX chain. B nên trình đầy đủ leaf + intermediate certificates hoặc client dùng nguồn intermediates được cho phép, không import bừa CA hoặc trust-all.
+**Answer:** PKIX chain building may fail. B should present the full leaf + intermediate certificates, or the client should obtain intermediates from an approved source—never import random CAs or trust-all.
 
-### Bài 10. `PKIX path building failed` có phải SOAP Fault không?
+### Exercise 10. Is `PKIX path building failed` a SOAP Fault?
 
-Client nhận `SSLHandshakeException` trước HTTP POST.
+The client receives an `SSLHandshakeException` before any HTTP POST.
 
-**Đáp án:** Không. Đây là lỗi TLS certificate validation/transport, thường xảy ra **trước SOAP processing**. Không có lý do suy rằng `@Endpoint` đã ném SOAP Fault. Kiểm tra truststore, issuer/chain/hostname và TLS logs.
+**Answer:** No. This is a TLS certificate validation/transport failure occurring **before SOAP processing**. There is no reason to conclude `@Endpoint` threw a SOAP Fault. Check the truststore, issuer/chain/hostname, and TLS logs.
 
-### Bài 11. Import root CA của đối tác vào identity store có đủ không?
+### Exercise 11. Is Importing a Partner's Root CA into the Identity Store Enough?
 
-Client import root CA vào `client-identity.p12` nhưng chưa cấu hình trust manager.
+The client imports the root CA into `client-identity.p12` without configuring a trust manager.
 
-**Đáp án:** Không tự bảo đảm TLS server verification dùng certificate đó. Cần đưa approved CA vào trust material **thực sự được TrustManager/HTTPS sender sử dụng**; identity store là vai trò cho own keys, không thay thế đúng trust configuration.
+**Answer:** That does not ensure TLS server verification uses the certificate. You must place approved CAs into the trust material **actually used by the TrustManager/HTTPS sender**; the identity store serves own keys and does not replace proper trust configuration.
 
-### Bài 12. Alias có được gửi trên TLS wire không?
+### Exercise 12. Is an Alias Sent on the TLS Wire?
 
-Client có alias `orders-mtls-2027`.
+The client has alias `orders-mtls-2027`.
 
-**Đáp án:** Alias là tên entry trong Java KeyStore. Peer thấy certificate chain và bằng chứng sở hữu private key, không phải tên alias. Peer authorization phải dựa vào validated certificate identity, không dựa vào alias local của client.
+**Answer:** An alias is an entry name inside a Java `KeyStore`. The peer sees the certificate chain and proof of private-key possession, not the alias name. Peer authorization must rely on the validated certificate identity, never on the client's local alias.
 
-### Bài 13. Store password và key password
+### Exercise 13. Store Password vs Key Password
 
-`KeyStore.load(...)` thành công nhưng `KeyManagerFactory.init(...)` ném `UnrecoverableKeyException`.
+`KeyStore.load(...)` succeeds, yet `KeyManagerFactory.init(...)` throws `UnrecoverableKeyException`.
 
-**Đáp án:** Có thể store password đúng nhưng **private-key entry password sai**, entry/provider không phù hợp hoặc thuật toán bảo vệ key không tương thích. Kiểm tra alias, type, provider và key password được nạp từ secret manager. Không tắt password hoặc tạo trust-all để khắc phục.
+**Answer:** The store password may be right while the **private-key entry password is wrong**, the entry/provider mismatches, or the key protection algorithm is incompatible. Verify the alias, type, provider, and key password loaded from the secret manager. Do not disable passwords or switch to trust-all.
 
-### Bài 14. Certificate signer khác TLS server certificate
+### Exercise 14. Signer Certificate Differs from TLS Server Certificate
 
-SOAP response qua HTTPS hợp lệ nhưng WSS4J báo signer certificate không được tin.
+The SOAP response arrives over valid HTTPS, yet WSS4J reports the signer certificate is untrusted.
 
-**Đáp án:** HTTPS TLS trust và WS-Security signer trust là **hai validation decisions độc lập**. Kiểm tra certificate signer trong `wsse:Security`, XML Signature, WSS4J validation crypto/truststore, key identifier và partner policy. Không suy TLS pass thì SOAP signature pass.
+**Answer:** HTTPS TLS trust and WS-Security signer trust are **two independent validation decisions**. Inspect the signer certificate in `wsse:Security`, the XML Signature, WSS4J validation crypto/truststore, key identifier, and partner policy. Never assume TLS passing implies SOAP signatures pass.
 
-### Bài 15. Ký SOAP request bằng khóa nào?
+### Exercise 15. Which Key Signs a SOAP Request?
 
-Client muốn ký `SubmitOrderRequest` để đối tác verify.
+The client wants to sign `SubmitOrderRequest` so the partner can verify it.
 
-**Đáp án:** Client dùng **private signing key của chính mình** để tạo XML Signature; đối tác dùng client signer **public certificate** và trust policy để xác minh. Không dùng private key của server, không đưa private key vào SOAP message.
+**Answer:** The client uses **its own private signing key** to create the XML Signature; the partner uses the client signer's **public certificate** and trust policy to verify it. Never use the server's private key or embed the private key inside the SOAP message.
 
-### Bài 16. Mã hóa SOAP request bằng khóa nào?
+### Exercise 16. Which Key Encrypts a SOAP Request?
 
-Client muốn mã hóa `SubmitOrderRequest` để chỉ server B đọc được.
+The client wants to encrypt `SubmitOrderRequest` so only server B can read it.
 
-**Đáp án:** Client dùng **public encryption certificate của B** để bảo vệ content key theo WS-Security XML Encryption profile. B dùng **private key của B** để decrypt. Private signing key của client không phải recipient decryption key.
+**Answer:** The client uses **B's public encryption certificate** to protect the content key per the WS-Security XML Encryption profile. B uses **B's private key** to decrypt. The client's private signing key is not a recipient decryption key.
 
-### Bài 17. Có certificate trong BinarySecurityToken thì đã trust chưa?
+### Exercise 17. Does a Certificate Inside BinarySecurityToken Imply Trust?
 
-Server nhận `wsse:BinarySecurityToken` chứa certificate tự ký của client và chữ ký toán học đúng.
+The server receives `wsse:BinarySecurityToken` containing a client's self-signed certificate with a mathematically valid signature.
 
-**Đáp án:** Chưa. Server cần kiểm tra **trust/identity của signer** theo policy, chain, signed-parts, timestamps/replay và authorization. Client có thể tự tạo key/certificate; chữ ký hợp lệ chỉ chứng minh sử dụng matching private key.
+**Answer:** No. The server must check **trust/identity of the signer** per policy, chain, signed-parts, timestamps/replay, and authorization. A client can generate its own key/certificate; a valid signature only proves use of the matching private key.
 
-### Bài 18. MockWebServiceServer có kiểm tra mTLS không?
+### Exercise 18. Does MockWebServiceServer Test mTLS?
 
-Test sử dụng `MockWebServiceServer` và assert SOAP response đúng JAXB.
+A test uses `MockWebServiceServer` and asserts the SOAP response matches JAXB.
 
-**Đáp án:** Không. Mock server Spring-WS không thực hiện TLS handshake thực; cần test HTTP/mTLS integration với key manager/trust manager/server/sender thật. Mock test vẫn hữu ích cho SOAP Fault và message processing.
+**Answer:** No. Spring-WS's mock server does not perform an actual TLS handshake; you need an HTTP/mTLS integration test with real key manager/trust manager/server/sender components. Mock tests remain valuable for SOAP Faults and message processing.
 
-### Bài 19. Gia hạn leaf cùng CA
+### Exercise 19. Renewing a Leaf Under the Same CA
 
-Server B renew certificate, subject/SAN không đổi, CA chain vẫn được tin.
+Server B renews its certificate; subject/SAN are unchanged and the CA chain remains trusted.
 
-**Đáp án:** Client **tin CA** thường không cần import leaf mới nếu chain/hostname/validity/policy đúng. Nếu client **pin certificate fingerprint hoặc trust leaf trực tiếp**, phải có kế hoạch cập nhật/overlap và regression test.
+**Answer:** Clients that **trust the CA** typically do not need to import the new leaf if chain/hostname/validity/policy are valid. If a client **pins the certificate fingerprint or trusts the leaf directly**, it must have an update/overlap plan and regression tests.
 
-### Bài 20. Root CA rollover
+### Exercise 20. Root CA Rollover
 
-Đối tác B chuyển từ root CA cũ sang root CA mới nhưng A chỉ trust CA cũ.
+Partner B migrates from an old root CA to a new root CA, while A only trusts the old CA.
 
-**Đáp án:** A có thể không build chain cho certificate mới. Cần xác minh CA mới qua quy trình độc lập, import/phê duyệt trust trước khi B cutover, cho phép overlap có kiểm soát rồi loại bỏ trust CA cũ theo kế hoạch.
+**Answer:** A may fail to build a chain for the new certificate. Verify the new CA through an independent procedure, import/approve trust before B's cutover, allow controlled overlap, and then remove trust for the old CA per plan.
 
-### Bài 21. Certificate hết hạn nhưng ứng dụng vẫn dùng context cũ
+### Exercise 21. Certificate Expired Yet Application Still Uses the Old Context
 
-Đội vận hành thay `orders-client.p12` trên disk nhưng client vẫn trình old certificate.
+Operations replaces `orders-client.p12` on disk, yet the client continues presenting the old certificate.
 
-**Đáp án:** `SSLContext`/key manager/HTTP pool đã được khởi tạo từ material cũ có thể không tự reload. Phải reload/rebuild context/sender hoặc restart, kiểm tra new connections và TLS session/pooling behavior.
+**Answer:** An `SSLContext`/key manager/HTTP pool initialized from the old material may not auto-reload. Reload/rebuild the context/sender or restart, and verify new connections and TLS session/pooling behavior.
 
-### Bài 22. Private key bị lộ, chỉ thay password đã đủ?
+### Exercise 22. Private Key Compromised—Is Changing the Password Enough?
 
-File `client.p12` bị đưa vào public CI artifact. Đội dự án đổi password keystore nhưng giữ key pair và certificate cũ.
+`client.p12` was leaked in a public CI artifact. The team changes the keystore password while keeping the old key pair and certificate.
 
-**Đáp án:** Chưa đủ. Người khác có thể đã copy private key trước đó. Cần incident response, **re-key**, revoke/distrust certificate cũ theo policy, phát hành mới, cập nhật các bên tin cậy, kiểm tra logs và bảo vệ artifacts/backups.
+**Answer:** Not enough. Someone may already have copied the private key. Trigger incident response, **re-key**, revoke/distrust the old certificate per policy, issue a new one, update trusting parties, audit logs, and secure artifacts/backups.
 
-### Bài 23. Gọi nhiều đối tác bằng một global truststore
+### Exercise 23. Calling Multiple Partners with One Global Truststore
 
-Ứng dụng đổi `javax.net.ssl.trustStore` thành truststore riêng của Partner A; sau đó kết nối HTTPS với Partner B thất bại.
+The application changes `javax.net.ssl.trustStore` to Partner A's custom truststore; afterward, HTTPS calls to Partner B fail.
 
-**Đáp án:** Global trust configuration có thể đã thay thế các trust anchors trước đó. Nên kiểm tra sender/JSSE config và ưu tiên **per-partner SSLContext/trust policy**. Nếu phải kết hợp trust sources, thực hiện composite policy được review/test, không trust-all.
+**Answer:** Global trust configuration may have replaced previous trust anchors. Check sender/JSSE configuration and prefer **per-partner `SSLContext`/trust policies**. If trust sources must be combined, implement a reviewed/tested composite policy, never trust-all.
 
-### Bài 24. HSM không cho export private key
+### Exercise 24. HSM Disallows Exporting the Private Key
 
-Để tích hợp SOAP signing, lập trình viên định lấy `PrivateKey.getEncoded()` từ HSM rồi xuất PEM.
+To integrate SOAP signing, a developer plans to call `PrivateKey.getEncoded()` from the HSM and write a PEM file.
 
-**Đáp án:** Với HSM/PKCS11, private key có thể cố ý **non-exportable**. Ứng dụng phải dùng provider ký bằng key trong HSM hoặc Crypto abstraction tương ứng; không biến private key thành file plaintext chỉ để tương thích API.
+**Answer:** With HSM/PKCS11, private keys may be intentionally **non-exportable**. The application must use the provider to sign inside the HSM or an appropriate Crypto abstraction; never turn a private key into a plaintext file just to fit an API.
 
-## 23. Checklist triển khai production
+## 23. Production Deployment Checklist
 
-| Nhóm | Câu hỏi phải xác nhận |
+| Category | Questions to Confirm |
 | --- | --- |
-| Sở hữu | Ai sở hữu mỗi private key? Có được phép export không? |
-| Vai trò | Key dùng TLS server, TLS client, SOAP signer hay SOAP decryption? |
-| Format | File là PKCS12/JKS/PEM/DER hay HSM/PKCS11? Entry types đúng? |
-| Alias | Đúng PrivateKeyEntry alias và key type? Có nhiều aliases/rotation keys không? |
-| Password | Store/key passwords nạp từ secret manager? Không log/commit? |
-| Public cert | Có chia sẻ **chỉ public certificate/CSR/CA** đúng đối tác không? |
-| Authenticity | Fingerprint/issuer/chain được xác minh ngoài băng khi tiếp nhận certificate? |
-| X.509 | SAN, validity, KU/EKU, Basic Constraints, algorithm và key size đúng policy? |
-| Trust chain | CA trust anchor đúng và intermediate chain đầy đủ? |
-| Scope trust | Có tránh tin root CA không cần thiết, trust-all hoặc leaf pin không có rotation? |
-| Revocation | CRL/OCSP/deny-list policy được xác định và test theo runtime? |
-| HTTPS | Hostname verification bật, SNI/URI đúng, TLS config đáp ứng tiêu chuẩn? |
-| mTLS client | HTTP sender thật có KeyManager/PrivateKeyEntry và trình cert đúng? |
-| mTLS server | Gateway/web server có trust CA client và ánh xạ identity an toàn? |
-| TLS termination | Biết private key ở gateway hay embedded server? Kênh backend được bảo vệ? |
-| SOAP signer | WSS4J sử dụng đúng private key alias và signer public cert/CA? |
-| SOAP encrypt | Đúng recipient public cert; recipient có matching private key? |
-| SOAP reply/Fault | Có signer validation/encryption policy cho response và Fault? |
-| Signed parts | Signature bao phủ Body/headers/WS-A fields theo contract? |
-| Replay/XXE | Có timestamp/replay checks, XML parser limits và chống signature wrapping? |
-| Authorization | TLS/WS-Security identity được map tới quyền nghiệp vụ, không chỉ CA trust? |
-| Isolation | Có tách dev/staging/prod, tenant/partner và minimal access? |
-| Rotation | Có cert inventory, expiry alerts, overlapping windows, rollback/reload plan? |
-| Compromise | Có quy trình re-key/revoke/distrust và incident response? |
+| Ownership | Who owns each private key? Is export permitted? |
+| Role | Is the key for TLS server, TLS client, SOAP signer, or SOAP decryption? |
+| Format | Is the file PKCS12/JKS/PEM/DER or HSM/PKCS11? Are entry types right? |
+| Alias | Right `PrivateKeyEntry` alias and key type? Multiple aliases/rotation keys? |
+| Password | Store/key passwords loaded from secret manager? Never logged or committed? |
+| Public cert | Sharing **only public certificate/CSR/CA** with the right partner? |
+| Authenticity | Fingerprint/issuer/chain verified out-of-band when receiving certificates? |
+| X.509 | SAN, validity, KU/EKU, Basic Constraints, algorithm, and key size match policy? |
+| Trust chain | Right CA trust anchor and complete intermediate chain? |
+| Trust scope | Avoiding unnecessary root CAs, trust-all, or leaf pins without rotation? |
+| Revocation | CRL/OCSP/deny-list policy defined and tested for the runtime? |
+| HTTPS | Hostname verification enabled, SNI/URI right, TLS config meets standards? |
+| mTLS client | Real HTTP sender has KeyManager/`PrivateKeyEntry` and presents right cert? |
+| mTLS server | Gateway/web server trusts client CA and maps identity securely? |
+| TLS termination | Know whether private key sits at gateway or embedded server? Backend leg secured? |
+| SOAP signer | WSS4J uses right private key alias and signer public cert/CA? |
+| SOAP encrypt | Right recipient public cert; recipient holds matching private key? |
+| SOAP reply/Fault | Signer validation/encryption policy covers responses and Faults? |
+| Signed parts | Signature covers Body/headers/WS-A fields per contract? |
+| Replay/XXE | Timestamp/replay checks, XML parser limits, and signature-wrapping protection? |
+| Authorization | TLS/WS-Security identity mapped to business permissions, not just CA trust? |
+| Isolation | Dev/staging/prod, tenants/partners isolated with minimal access? |
+| Rotation | Cert inventory, expiry alerts, overlapping windows, rollback/reload plan? |
+| Compromise | Re-key/revoke/distrust procedure and incident response ready? |
 | Tests | Unit alias/chain + real TLS/mTLS + WS-Security interoperability + negative tests? |
-| Logs | Không có private key, password, raw SOAP security headers, PII/credentials? |
-| Dependencies | Đã test đúng JDK, Spring-WS, WSS4J, JAXB, HTTP sender, gateway? |
+| Logs | No private keys, passwords, raw SOAP security headers, PII/credentials? |
+| Dependencies | Tested against exact JDK, Spring-WS, WSS4J, JAXB, HTTP sender, gateway? |
 
-### 23.1. Một mẫu hồ sơ cho mỗi certificate
+### 23.1. Sample Record per Certificate
 
 ```text
 Integration: Partner B / Orders SOAP
@@ -1844,7 +1844,7 @@ Environment: production
 Purpose: TLS client authentication
 Owner: Integration Operations
 Keystore reference: secrets://orders/partner-b/tls-client
-Store type: PKCS12 (hoặc PKCS11/HSM theo triển khai)
+Store type: PKCS12 (or PKCS11/HSM per deployment)
 Alias: orders-partner-b-tls
 Private key export allowed: no/according to policy
 Certificate subject/SAN: [approved identity]
@@ -1857,88 +1857,88 @@ Overlap / rollback plan: [record]
 Monitoring and expiry alerts: [record]
 ```
 
-Hồ sơ không chứa private key/password. `secrets://...` chỉ là cách biểu diễn một secret reference, không phải URI truy cập thật.
+The record holds no private keys or passwords. `secrets://...` is merely a notation for a secret reference, not a real access URI.
 
-### 23.2. Thứ tự triển khai một kết nối mới
+### 23.2. Order of Implementing a New Connection
 
-1. **Đọc WSDL và security profile:** SOAP 1.1/1.2, TLS/mTLS, WS-Security actions, cert roles, key algorithms.
-2. **Chốt identity:** ai giữ private key cho TLS và SOAP signer/decryption.
-3. **Cấp key/certificate:** dùng CA hoặc HSM được phê duyệt; tách môi trường.
-4. **Trao đổi public material:** CSR, public leaf/chain, CA/fingerprint qua kênh xác thực.
-5. **Tạo truststores:** chỉ chứa approved anchors/signer certificates theo policy.
-6. **Cấu hình HTTP sender:** SSLContext riêng, trust+key managers, hostname verification.
-7. **Cấu hình WSS4J:** signer/decryptor keys và verifier trust đúng chiều, signed parts/algorithms.
-8. **Kiểm thử tầng TLS:** server cert validity, SAN, trust chain, client certificate khi mTLS.
-9. **Kiểm thử tầng SOAP:** JAXB, SOAP Fault, signature/encryption, tampering, wrong signer.
-10. **Bổ sung quan sát và vận hành:** expiry alerts, cert inventory, rotation overlap, safe logs.
+1. **Read WSDL and security profile:** SOAP 1.1/1.2, TLS/mTLS, WS-Security actions, cert roles, key algorithms.
+2. **Establish identities:** who holds private keys for TLS and SOAP signer/decryption.
+3. **Provision keys/certificates:** use an approved CA or HSM; isolate environments.
+4. **Exchange public material:** CSR, public leaf/chain, CA/fingerprint over an authenticated channel.
+5. **Build truststores:** include only approved anchors/signer certificates per policy.
+6. **Configure HTTP sender:** dedicated `SSLContext`, trust+key managers, hostname verification.
+7. **Configure WSS4J:** signer/decryptor keys and verifier trust per direction, signed parts/algorithms.
+8. **Test TLS layer:** server cert validity, SAN, trust chain, client certificate for mTLS.
+9. **Test SOAP layer:** JAXB, SOAP Faults, signature/encryption, tampering, wrong signer.
+10. **Add observability and operations:** expiry alerts, cert inventory, rotation overlap, safe logs.
 
-### 23.3. Bảng câu hỏi nhanh khi đối tác gửi “cần chứng chỉ”
+### 23.3. Quick Questionnaire When a Partner Says "Need a Certificate"
 
-Một yêu cầu không rõ “hãy gửi certificate để tích hợp” cần được làm rõ theo **mục đích**, không chỉ hỏi file extension:
+An ambiguous request like "send your certificate for integration" must be clarified by **purpose**, not merely file extension:
 
-| Đối tác cần làm gì? | Public material nên trao đổi | Material phải ở lại bên sở hữu |
+| What does the partner need to do? | Public material to exchange | Material that must stay with the owner |
 | --- | --- | --- |
-| Xác minh SOAP request do A ký | A signer public certificate/chain | A signer private key |
-| Xác minh A qua mTLS | A TLS client public cert/CA theo policy | A TLS client private key |
-| A xác minh HTTPS server B | B server chain/CA từ nguồn xác thực | B TLS server private key |
-| A mã hóa SOAP cho B | B recipient encryption public cert | B recipient decryption private key |
-| B mã hóa SOAP response cho A | A recipient encryption public cert | A recipient decryption private key |
-| CA cấp certificate cho A | CSR của A | A private key |
+| Verify SOAP requests signed by A | A signer public certificate/chain | A signer private key |
+| Verify A over mTLS | A TLS client public cert/CA per policy | A TLS client private key |
+| A verifies HTTPS server B | B server chain/CA from verified source | B TLS server private key |
+| A encrypts SOAP for B | B recipient encryption public cert | B recipient decryption private key |
+| B encrypts SOAP response for A | A recipient encryption public cert | A recipient decryption private key |
+| CA issues certificate for A | A's CSR | A private key |
 
-Nếu bên nhận đề nghị **private key/password**, dừng và xác minh quy trình với đội bảo mật trước khi chia sẻ bất kỳ artifact nào.
+If the recipient asks for a **private key/password**, stop and verify the process with the security team before sharing any artifact.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Keystore, truststore, private key và public certificate giải quyết bốn câu hỏi khác nhau**:
+**Keystore, truststore, private key, and public certificate answer four distinct questions**:
 
-- **Private key:** Tôi giữ bí mật nào để ký/chứng minh sở hữu/giải mã?
-- **Public certificate:** Public key đó gắn với danh tính và thuộc tính sử dụng nào, được ai chứng nhận?
-- **Identity keystore:** Những private keys và certificate chains nào thuộc về hệ thống này?
-- **Truststore/policy:** Tôi chấp nhận và xác minh certificates/issuers của ai cho vai trò gì?
+- **Private key:** Which secret do I hold to sign, prove possession, or decrypt?
+- **Public certificate:** Which identity and usage attributes is that public key bound to, and who certified it?
+- **Identity keystore:** Which private keys and certificate chains belong to this system?
+- **Truststore/policy:** Whose certificates/issuers do I accept and verify for which roles?
 
-### 24.1. Mô hình luồng kiểm chứng
+### 24.1. Verification Flow Model
 
 ```text
 SOAP Client A                             SOAP Server B
 -------------                             -------------
-A identity keystore                      B identity keystore
+A identity keystore                       B identity keystore
   A private key                             B private key
   A public cert chain                       B public cert chain
 
 A truststore                              B truststore
-  CA/cert để tin B                          CA/cert để tin A
+  CA/cert to trust B                        CA/cert to trust A
 
 HTTPS:
-  A xác minh B chain + hostname
-  B xác minh A cert khi mTLS
+  A verifies B chain + hostname
+  B verifies A cert in mTLS
 
 SOAP WS-Security:
-  A ký request bằng A private signer key
-  B verify bằng A public signer cert + trust/policy
-  B ký response bằng B private signer key
-  A verify bằng B public signer cert + trust/policy
+  A signs request with A private signer key
+  B verifies with A public signer cert + trust/policy
+  B signs response with B private signer key
+  A verifies with B public signer cert + trust/policy
 
 SOAP Encryption:
-  A mã hóa cho B bằng B recipient public cert
-  B giải mã bằng B private recipient key
-  B mã hóa cho A bằng A recipient public cert
-  A giải mã bằng A private recipient key
+  A encrypts for B with B recipient public cert
+  B decrypts with B private recipient key
+  B encrypts for A with A recipient public cert
+  A decrypts with A private recipient key
 ```
 
-### 24.2. Những nguyên tắc cần nhớ lâu dài
+### 24.2. Principles to Remember Long Term
 
-1. **Không bao giờ trao private key cho đối tác chỉ để họ xác minh chữ ký hoặc certificate.**
-2. **Certificate công khai không tự được tin**: cần CA chain/trust anchor, identity, validity, key usage và policy.
-3. **Alias không phải certificate identity**, và PKCS12 có thể chứa private key nên phải phân loại trước khi chia sẻ.
-4. **HTTPS/mTLS khác WS-Security**; có thể dùng certificates/truststores khác nhau.
-5. **TLS/WS-Security authentication khác authorization**, không tự cấp quyền nghiệp vụ.
-6. **Trust-all và tắt hostname verification là sai hướng** khi gặp PKIX/handshake errors.
-7. **Rotation cần overlap và kế hoạch reload**; khi key compromise, thay password không đủ.
-8. **Mock SOAP tests không thay TLS/mTLS integration tests**; phải chứng minh correct key/cert được trình trên wire.
+1. **Never give a private key to a partner just so they can verify a signature or certificate.**
+2. **A public certificate is not automatically trusted**: it requires a CA chain/trust anchor, identity, validity, key usage, and policy.
+3. **An alias is not a certificate identity**, and PKCS12 can contain private keys, so classify files before sharing.
+4. **HTTPS/mTLS differs from WS-Security**; they may use different certificates and truststores.
+5. **TLS/WS-Security authentication differs from authorization** and does not automatically grant business permissions.
+6. **Trust-all and disabling hostname verification are the wrong direction** when encountering PKIX/handshake errors.
+7. **Rotation requires overlap and a reload plan**; upon key compromise, changing the password is not enough.
+8. **Mock SOAP tests do not replace TLS/mTLS integration tests**; you must prove the right key/cert is presented on the wire.
 
-Với Spring-WS, hãy tiếp tục áp dụng đúng XSD/WSDL, JAXB root QName, SOAP Fault, interceptor, XML processing limits và WS-Security signed-parts policy. **Certificate/key material chỉ an toàn khi cả cấu hình trust, cách sử dụng và vòng đời vận hành đều được kiểm soát.**
+With Spring-WS, continue applying proper XSD/WSDL, JAXB root QName, SOAP Fault, interceptor, XML processing limits, and WS-Security signed-parts policies. **Certificate and key material are only secure when trust configuration, usage, and operational lifecycle are all controlled.**
 
-### Tài liệu tham khảo
+### References
 
 - [Oracle — Java KeyStore API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/KeyStore.html).
 - [Oracle — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html).

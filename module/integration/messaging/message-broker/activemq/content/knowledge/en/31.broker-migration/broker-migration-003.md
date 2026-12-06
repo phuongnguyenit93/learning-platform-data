@@ -1,27 +1,27 @@
-# Ánh xạ Queue, Topic, Virtual Topic sang mô hình đích
+# Mapping Queues, Topics, and Virtual Topics to the Target Model
 
-> **Chương:** Di chuyển broker  
-> **Học phần:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue, topic, routing và JMS; thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Phạm vi:** Ánh xạ destination từ ActiveMQ Classic sang Apache ActiveMQ Artemis. Trọng tâm là giữ đúng **ngữ nghĩa giao nhận** khi chuyển Queue, Topic và Virtual Topic; tên destination giống nhau không có nghĩa semantics tự động giống nhau.
+> **Chapter:** Broker Migration  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis in asynchronous communication using queues, topics, routing, and JMS; hands-on Java producers/consumers, acknowledgment, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Scope:** Destination mapping from ActiveMQ Classic to Apache ActiveMQ Artemis. The focus is preserving **delivery semantics** when migrating Queues, Topics, and Virtual Topics; identical destination names do not guarantee identical semantics.
 
-## 1. Bắt đầu từ ngữ nghĩa, không bắt đầu từ tên destination
+## 1. Start from Semantics, Not Destination Names
 
-Một hệ thống Classic có ba loại luồng:
+A Classic system has three flow types:
 
-- **Orders.Command:** queue cho một worker pool xử lý lệnh; mỗi message được một consumer trong pool nhận.
-- **Orders.Events:** topic cho billing, analytics và audit cùng nhận một sự kiện.
-- **VirtualTopic.OrderConfirmed:** producer publish một lần; mỗi nhóm consumer nhận một bản riêng qua queue có dạng **Consumer.<group>.VirtualTopic.OrderConfirmed**.
+- **Orders.Command:** a queue for a worker pool processing commands; each message is received by one consumer in the pool.
+- **Orders.Events:** a topic so billing, analytics, and audit each receive every event.
+- **VirtualTopic.OrderConfirmed:** the producer publishes once; each consumer group receives its own copy via queues named **Consumer.<group>.VirtualTopic.OrderConfirmed**.
 
-Khi chuyển sang Artemis, mục tiêu là bảo toàn các hợp đồng này. Nếu chỉ tạo destination cùng tên, có thể gặp các lỗi khó phát hiện:
+When migrating to Artemis, the goal is to preserve these contracts. Simply creating destinations with the same names can cause subtle failures:
 
-- Topic bị tạo thành ANYCAST queue, khiến các subscriber cạnh tranh nhau thay vì mỗi subscriber nhận một bản.
-- Virtual Topic bị chuyển thành topic thuần, làm mất queue backlog riêng và competing-consumer group.
-- Một queue bị tạo thành MULTICAST, làm mỗi consumer nhận một bản thay vì chia tải.
-- Durable subscription bị đổi client ID/name, khiến broker tạo subscription mới và backlog cũ nằm lại.
-- Queue filter/selector khác nhau, làm message bị bỏ khỏi luồng mong đợi.
-- DLQ hoặc expiry policy thay đổi, làm message lỗi bị chuyển tới nơi khác hoặc hết hạn sớm.
+- A Topic created as an ANYCAST queue causes subscribers to compete instead of each receiving a copy.
+- A Virtual Topic turned into a plain topic loses isolated queue backlogs and competing-consumer groups.
+- A Queue created as MULTICAST delivers a copy to every consumer instead of load-balancing.
+- A durable subscription with a changed client ID/name causes the broker to create a new subscription, stranding the old backlog.
+- Different queue filters/selectors drop messages from expected flows.
+- Changed DLQ or expiry policies route failed messages elsewhere or expire them prematurely.
 
-**Nguyên tắc ánh xạ:** trước hết xác định ai phải nhận message, bao nhiêu bản giao cần tồn tại, message phải được giữ khi consumer offline đến mức nào và consumer nào được phép cạnh tranh trên cùng backlog. Sau đó mới chọn address, routing type và queue ở Artemis.
+**Mapping principle:** first determine who must receive messages, how many delivery copies should exist, how long messages must be retained while consumers are offline, and which consumers may compete on the same backlog. Only then choose the address, routing type, and queues in Artemis.
 
 ~~~mermaid
 flowchart TD
@@ -35,36 +35,36 @@ flowchart TD
     C --> D["Provision + client mapping + cutover tests"]
 ~~~
 
-## 2. Lập inventory Classic trước khi chuyển
+## 2. Inventory Classic Before Migrating
 
-Destination name chỉ là một phần dữ liệu cần thu thập. Với mỗi destination, ghi rõ:
+A destination name is only part of the data you need to collect. For each destination, document:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Questions to Answer |
 |---|---|
-| Loại | Queue, Topic hay Virtual Topic? |
-| Producer | Ứng dụng nào publish/send? Giao thức nào? |
-| Consumer | Consumer đơn, competing pool hay nhiều subscriber độc lập? |
-| Durability | Message persistent? Topic subscription durable? |
-| Offline behavior | Consumer offline thì message được giữ ở đâu và bao lâu? |
-| Selector | Có selector ở consumer/subscription không? Property nào được lọc? |
-| Ordering | FIFO toàn queue, theo group hay không có cam kết thứ tự? |
-| Redelivery | Max attempts, delay, backoff và poison-message handling? |
-| DLQ/expiry | Dead-letter destination và expiry destination nào? |
-| Security | User/role nào send, consume, browse, create hoặc delete? |
-| Volume | Message/s, size p95, peak backlog, retention và số subscription? |
-| Ownership | Team nào sở hữu destination và chịu trách nhiệm cutover? |
+| Type | Queue, Topic, or Virtual Topic? |
+| Producer | Which applications publish/send? Which protocol? |
+| Consumer | Single consumer, competing pool, or multiple independent subscribers? |
+| Durability | Are messages persistent? Are topic subscriptions durable? |
+| Offline behavior | When consumers are offline, where are messages held and for how long? |
+| Selector | Are there consumer/subscription selectors? Which properties are filtered? |
+| Ordering | Queue-wide FIFO, per-group, or no ordering guarantee? |
+| Redelivery | Max attempts, delay, backoff, and poison-message handling? |
+| DLQ/expiry | Which dead-letter destination and expiry destination? |
+| Security | Which users/roles send, consume, browse, create, or delete? |
+| Volume | Messages/s, p95 size, peak backlog, retention, and subscription count? |
+| Ownership | Which team owns the destination and is responsible for cutover? |
 
-### 2.1. Phân biệt Queue, Topic và Virtual Topic trong Classic
+### 2.1. Distinguishing Queue, Topic, and Virtual Topic in Classic
 
-| Classic pattern | Cách producer gửi | Cách consumer nhận | Delivery contract |
+| Classic Pattern | How Producers Send | How Consumers Receive | Delivery Contract |
 |---|---|---|---|
-| Queue Orders.Command | Gửi vào queue | Nhiều consumer cùng đọc queue | Một delivery được một consumer xử lý; competing consumers chia tải |
-| Topic Orders.Events | Publish topic | Mỗi subscription nhận message phù hợp | Một publish có thể tạo một delivery cho từng subscriber |
-| Virtual Topic VirtualTopic.OrderConfirmed | Publish topic VirtualTopic.* | Consumer đọc queue Consumer.<group>.VirtualTopic.* | Mỗi group có backlog riêng; consumer trong cùng group cạnh tranh nhau |
+| Queue `Orders.Command` | Send to queue | Multiple consumers read the same queue | One delivery is processed by one consumer; competing consumers share load |
+| Topic `Orders.Events` | Publish to topic | Each subscription receives matching messages | One publish can produce one delivery per subscriber |
+| Virtual Topic `VirtualTopic.OrderConfirmed` | Publish to topic `VirtualTopic.*` | Consumers read queue `Consumer.<group>.VirtualTopic.*` | Each group has its own backlog; consumers within the same group compete |
 
-### 2.2. Virtual Topic Classic thực sự làm gì?
+### 2.2. What Does a Classic Virtual Topic Actually Do?
 
-Virtual Topic kết hợp mô hình publish/subscribe với queue cho từng consumer group. Ví dụ:
+A Virtual Topic combines publish/subscribe with a dedicated queue for each consumer group. Example:
 
 ~~~text
 Producer
@@ -85,13 +85,13 @@ Classic broker
            +--> audit-worker-2          (competing consumers)
 ~~~
 
-Billing, analytics và audit đều nhận bản riêng. Hai billing workers chia nhau queue billing; analytics không cạnh tranh với billing. Đây là điểm cần bảo toàn khi chuyển broker.
+Billing, analytics, and audit each receive their own copy. The two billing workers split the billing queue; analytics does not compete with billing. This behavior must be preserved during broker migration.
 
-Tên **Consumer.Billing.VirtualTopic.OrderConfirmed** là một queue destination thực trong mô hình Classic, không phải tên của một durable topic subscription. Consumer group được thể hiện bằng queue prefix và có queue backlog riêng.
+The name **Consumer.Billing.VirtualTopic.OrderConfirmed** is a real queue destination in the Classic model, not the name of a durable topic subscription. Each consumer group is represented by a queue prefix and maintains its own queue backlog.
 
-### 2.3. Kiểm tra Virtual Topic interceptor đang dùng
+### 2.3. Inspecting the Active Virtual Topic Interceptor
 
-Classic thường cấu hình Virtual Topic qua destination interceptor, ví dụ:
+Classic typically configures Virtual Topics via a destination interceptor, for example:
 
 ~~~xml
 <destinationInterceptors>
@@ -104,45 +104,45 @@ Classic thường cấu hình Virtual Topic qua destination interceptor, ví d�
 </destinationInterceptors>
 ~~~
 
-Đây là fragment cần hợp nhất với cấu hình activemq.xml hiện hữu và xác minh theo release/configuration thực tế. Có thể hệ thống đã tùy chỉnh prefix, wildcard hoặc destination policy. Không mặc định mọi broker đều dùng prefix Consumer.*.
+This is a fragment to merge with your existing `activemq.xml` and verify against the actual running release/configuration. The system may have customized the prefix, wildcard, or destination policies. Do not assume every broker uses `Consumer.*.`.
 
-Một số hệ thống còn có consumer prefix/suffix riêng, selector hoặc policy tạo queue. Hãy lấy **destination thực sự đang tồn tại** từ runtime/management, không chỉ đọc tên trong source code.
+Some systems also have custom consumer prefixes/suffixes, selectors, or queue creation policies. Pull **actually existing destinations** from runtime/management, not just names from source code.
 
-## 3. Bản đồ ánh xạ sang Artemis
+## 3. Mapping Chart to Artemis
 
-Artemis tách **address** (điểm định tuyến) và **queue** (nơi giữ message reference để dispatch). Routing type quyết định một message được gửi tới một queue ANYCAST hay nhiều queue MULTICAST.
+Artemis separates **address** (routing point) and **queue** (where message references are stored for dispatch). The routing type determines whether a message goes to a single `ANYCAST` queue or multiple `MULTICAST` queues.
 
-| Classic | Artemis đích | Hành vi phải giữ |
+| Classic | Target Artemis | Behavior to Preserve |
 |---|---|---|
-| Queue Orders.Command | Address Orders.Command, ANYCAST queue Orders.Command | Competing consumers chia một backlog |
-| Topic Orders.Events | Address Orders.Events, MULTICAST; queue/subscription riêng cho subscriber | Mỗi subscription nhận một bản |
-| Durable Topic subscription | MULTICAST address + durable subscription queue do JMS/provider quản lý | Cùng subscription identity phục hồi backlog |
-| Virtual Topic VirtualTopic.OrderConfirmed | MULTICAST address cùng tên + một queue logic cho mỗi consumer group | Mỗi group có backlog riêng; consumers trong group cạnh tranh |
-| Consumer.Billing.VirtualTopic.OrderConfirmed | Queue trên address VirtualTopic.OrderConfirmed, truy cập bằng FQQN | Billing workers cùng đọc một queue group |
-| Classic DLQ | Artemis dead-letter address/queue theo policy | Message poison được giữ và điều tra đúng nơi |
-| Expiry destination | Artemis expiry address/queue theo policy | Message hết hạn được định tuyến có chủ đích |
+| Queue Orders.Command | Address Orders.Command, ANYCAST queue Orders.Command | Competing consumers share one backlog |
+| Topic Orders.Events | Address Orders.Events, MULTICAST; dedicated queue/subscription per subscriber | Each subscription receives one copy |
+| Durable Topic subscription | MULTICAST address + JMS/provider-managed durable subscription queue | Same subscription identity recovers backlog |
+| Virtual Topic VirtualTopic.OrderConfirmed | MULTICAST address of same name + one logical queue per consumer group | Each group has its own backlog; consumers in group compete |
+| Consumer.Billing.VirtualTopic.OrderConfirmed | Queue on address VirtualTopic.OrderConfirmed, accessed via FQQN | Billing workers read from the same group queue |
+| Classic DLQ | Artemis dead-letter address/queue per policy | Poison messages retained and investigated in the right place |
+| Expiry destination | Artemis expiry address/queue per policy | Expired messages routed intentionally |
 
-**FQQN (Fully Qualified Queue Name)** của Artemis có dạng:
+Artemis's **FQQN (Fully Qualified Queue Name)** has the form:
 
 ~~~text
 <address>::<queue>
 ~~~
 
-Nó xác định queue cụ thể gắn với một address. Với Virtual Topic mapping, producer gửi vào topic/address VirtualTopic.OrderConfirmed, còn consumer đọc queue group qua FQQN:
+It identifies a specific queue bound to an address. For Virtual Topic mapping, producers send to topic/address `VirtualTopic.OrderConfirmed`, while consumers read their group queue via FQQN:
 
 ~~~text
 VirtualTopic.OrderConfirmed::Consumer.Billing.VirtualTopic.OrderConfirmed
 ~~~
 
-Không dùng tên queue đơn lẻ Consumer.Billing.VirtualTopic.OrderConfirmed nếu queue được bind vào address VirtualTopic.OrderConfirmed và client cần đọc đúng queue đó; tên queue đơn lẻ có thể khiến client tìm hoặc auto-create một address khác. Dùng FQQN để nói rõ cả hai phần.
+Do not use the bare queue name `Consumer.Billing.VirtualTopic.OrderConfirmed` when the queue is bound to address `VirtualTopic.OrderConfirmed` and clients need to read that exact queue; a bare queue name may cause the client to look up or auto-create a different address. Use FQQN to specify both parts explicitly.
 
-## 4. Ánh xạ Queue: Classic Queue sang Artemis ANYCAST
+## 4. Mapping Queues: Classic Queue to Artemis ANYCAST
 
-### 4.1. Semantics cần bảo toàn
+### 4.1. Semantics to Preserve
 
-Classic Queue thường có một backlog logic; nhiều consumer nhận message theo competing-consumer semantics. Một message được giao cho một consumer tại một thời điểm, và sau ACK/commit nó không còn chờ consumer khác.
+A Classic Queue typically has one logical backlog; multiple consumers receive messages with competing-consumer semantics. A message is delivered to one consumer at a time, and after ACK/commit it is no longer available to other consumers.
 
-Artemis biểu diễn mô hình này bằng address có routing type ANYCAST và queue. Nếu chỉ có một queue cùng tên, có thể khai báo:
+Artemis models this with an `ANYCAST` address and queue. For a single queue of the same name, you can declare:
 
 ~~~xml
 <addresses>
@@ -154,11 +154,11 @@ Artemis biểu diễn mô hình này bằng address có routing type ANYCAST và
 </addresses>
 ~~~
 
-Đây là fragment cho phần addresses trong broker.xml; hợp nhất vào cấu hình hiện hữu, không tạo thêm phần tử trùng. Nếu queue được provision qua management/CLI hoặc auto-create policy, cần bảo đảm routing type thực tế là ANYCAST.
+This is a fragment for the `<addresses>` section in `broker.xml`; merge it into your existing configuration rather than creating duplicate elements. If queues are provisioned via management/CLI or auto-create policy, verify the actual routing type is `ANYCAST`.
 
-### 4.2. Producer và consumer Java
+### 4.2. Java Producer and Consumer
 
-Với Jakarta JMS client của Artemis:
+Using the Artemis Jakarta JMS client:
 
 ~~~java
 Queue queue = context.createQueue("Orders.Command");
@@ -168,7 +168,7 @@ context.createProducer()
        .send(queue, message);
 ~~~
 
-Consumer trong worker pool:
+Consumer in a worker pool:
 
 ~~~java
 Queue queue = context.createQueue("Orders.Command");
@@ -176,16 +176,16 @@ Queue queue = context.createQueue("Orders.Command");
 try (JMSConsumer consumer = context.createConsumer(queue)) {
     Message message = consumer.receive(5000);
     if (message != null) {
-        // Xử lý nghiệp vụ và ACK theo session/transaction policy.
+        // Process business logic and ACK per session/transaction policy.
     }
 }
 ~~~
 
-Nhiều consumer tạo consumer trên cùng queue Orders.Command sẽ chia tải. Không tạo một multicast queue cho mỗi worker nếu mong muốn của hệ thống là competing consumers; điều đó biến một bản giao thành nhiều bản giao.
+Multiple consumers creating consumers on the same `Orders.Command` queue share the load. Do not create a multicast queue per worker if the system expects competing consumers; that turns one delivery into multiple deliveries.
 
-### 4.3. Queue có selector
+### 4.3. Queues with Selectors
 
-Classic consumer có thể dùng JMS selector trên message properties. Artemis cũng hỗ trợ selector, nhưng phải giữ đúng property names/types và kiểm thử các message không match.
+Classic consumers can use JMS selectors on message properties. Artemis also supports selectors, but you must preserve exact property names/types and test unmatched messages.
 
 ~~~java
 JMSConsumer consumer = context.createConsumer(
@@ -193,15 +193,15 @@ JMSConsumer consumer = context.createConsumer(
         "tenant = 'acme' AND commandType = 'capture'");
 ~~~
 
-Selector không tạo quota hoặc backlog riêng cho tenant. Nếu từng tenant có retention/SLA/ACL riêng, hãy cân nhắc queue riêng thay vì gom tất cả vào một queue và dựa hoàn toàn vào selector.
+A selector does not create separate quotas or backlogs per tenant. If each tenant has distinct retention/SLA/ACL requirements, consider separate queues instead of pooling everything into one queue and relying solely on selectors.
 
-## 5. Ánh xạ Topic: Classic Topic sang Artemis MULTICAST
+## 5. Mapping Topics: Classic Topic to Artemis MULTICAST
 
-### 5.1. Semantics của topic
+### 5.1. Topic Semantics
 
-Classic Topic phân phối event tới các subscription phù hợp. Mỗi subscriber có delivery độc lập. Một subscriber chậm không được phép làm subscriber khác ACK thay cho nó.
+A Classic Topic distributes events to matching subscriptions. Each subscriber has independent delivery. A slow subscriber must not allow another subscriber to ACK on its behalf.
 
-Artemis dùng address MULTICAST. Mỗi subscription tương ứng với queue riêng; với durable subscription, queue subscription được giữ qua thời gian subscriber offline theo policy của broker.
+Artemis uses a `MULTICAST` address. Each subscription corresponds to its own queue; for durable subscriptions, the subscription queue is retained across subscriber offline periods according to broker policy.
 
 ~~~xml
 <addresses>
@@ -211,7 +211,7 @@ Artemis dùng address MULTICAST. Mỗi subscription tương ứng với queue ri
 </addresses>
 ~~~
 
-Producer gửi tới JMS Topic:
+Producer sending to a JMS Topic:
 
 ~~~java
 Topic topic = context.createTopic("Orders.Events");
@@ -221,19 +221,19 @@ context.createProducer()
        .send(topic, event);
 ~~~
 
-Mỗi subscription phù hợp nhận bản riêng. Không ánh xạ topic sang ANYCAST: nếu nhiều subscriber cùng đọc một ANYCAST queue, họ sẽ cạnh tranh nhau và mỗi event không còn được broadcast tới tất cả subscriber.
+Each matching subscription receives its own copy. Do not map a topic to `ANYCAST`: if multiple subscribers read the same `ANYCAST` queue, they will compete with one another and events will no longer be broadcast to every subscriber.
 
-### 5.2. Non-durable và durable subscription
+### 5.2. Non-Durable and Durable Subscriptions
 
-| Loại | Subscriber offline | Dữ liệu cần giữ |
+| Type | Offline Subscriber | Data to Retain |
 |---|---|---|
-| Non-durable | Không có backlog dài hạn cho subscriber đã ngừng | Chỉ message khi subscription hoạt động |
-| Durable | Message phù hợp có thể được giữ trong subscription queue | Subscription identity và message persistence |
-| Shared durable | Nhiều consumer chia sẻ một subscription theo JMS/provider semantics | Cần test concurrency, ordering và ownership |
+| Non-durable | No long-term backlog for stopped subscribers | Only messages while the subscription is active |
+| Durable | Matching messages can be held in the subscription queue | Subscription identity and message persistence |
+| Shared durable | Multiple consumers share a subscription per JMS/provider semantics | Requires testing concurrency, ordering, and ownership |
 
-Với durable subscription, clientID và subscriptionName phải ổn định theo hợp đồng. Không dùng Pod name/UUID mới mỗi lần deploy nếu muốn phục hồi đúng subscription. Đóng consumer không giống unsubscribe; thao tác unsubscribe có thể xóa subscription và backlog.
+For durable subscriptions, `clientID` and `subscriptionName` must remain stable per contract. Do not use a new Pod name/UUID on every deployment if you want to recover the existing subscription. Closing a consumer is not the same as unsubscribing; calling `unsubscribe` can delete the subscription and its backlog.
 
-### 5.3. Ví dụ durable consumer Jakarta JMS
+### 5.3. Jakarta JMS Durable Consumer Example
 
 ~~~java
 try (JMSContext context = factory.createContext(
@@ -248,22 +248,22 @@ try (JMSContext context = factory.createContext(
             false)) {
         Message message = consumer.receive(5000);
         if (message != null) {
-            // Xử lý nghiệp vụ, sau đó commit transaction JMS.
+            // Process business logic, then commit the JMS transaction.
             context.commit();
         }
     }
 }
 ~~~
 
-Client ID phải được thiết lập trước khi tạo consumer. Đóng consumer/context không unsubscribe durable subscription. Với Classic client cũ có thể dùng namespace javax.jms; Artemis Jakarta client dùng jakarta.jms. Không trộn hai namespace trong cùng một ứng dụng.
+The client ID must be set before creating the consumer. Closing the consumer/context does not unsubscribe the durable subscription. Older Classic clients may use the `javax.jms` namespace; the Artemis Jakarta client uses `jakarta.jms`. Do not mix the two namespaces in the same application.
 
-Khi chuyển subscription, kiểm kê cả client ID, subscription name, selector, noLocal và durable/shared mode. Nếu selector thay đổi, cân nhắc version subscription mới và drain backlog cũ trước khi retire.
+When migrating subscriptions, inventory `clientID`, subscription name, selector, `noLocal`, and durable/shared mode. If the selector changes, consider versioning a new subscription and draining the old backlog before retiring it.
 
-## 6. Ánh xạ Virtual Topic: MULTICAST address + queue cho từng group
+## 6. Mapping Virtual Topics: MULTICAST Address + One Queue per Group
 
-Đây là phần cần chú ý nhất khi di chuyển từ Classic sang Artemis.
+This is the part that requires the closest attention when migrating from Classic to Artemis.
 
-### 6.1. Ví dụ source và target
+### 6.1. Source and Target Example
 
 Classic producer:
 
@@ -282,7 +282,7 @@ MessageConsumer billingConsumer =
         session.createConsumer(billingQueue);
 ~~~
 
-Artemis giữ producer topic name, tạo MULTICAST address và queue cho từng group:
+Artemis keeps the producer topic name and creates a `MULTICAST` address with one queue per group:
 
 ~~~xml
 <addresses>
@@ -296,7 +296,7 @@ Artemis giữ producer topic name, tạo MULTICAST address và queue cho từng 
 </addresses>
 ~~~
 
-Producer publish tới VirtualTopic.OrderConfirmed. Artemis tạo một queue reference cho từng group queue được cấu hình. Consumer Billing đọc đúng queue qua FQQN:
+The producer publishes to `VirtualTopic.OrderConfirmed`. Artemis routes a queue reference to each configured group queue. Billing consumers read the exact queue via FQQN:
 
 ~~~java
 Queue billingGroup = context.createQueue(
@@ -306,9 +306,9 @@ Queue billingGroup = context.createQueue(
 JMSConsumer consumer = context.createConsumer(billingGroup);
 ~~~
 
-Analytics và Audit dùng FQQN tương ứng. Nhiều Billing worker cùng đọc **một FQQN** để chia tải; chúng không tạo thêm queue mới cho từng worker.
+Analytics and Audit use their corresponding FQQNs. Multiple Billing workers read **the same FQQN** to share load; they do not create a new queue per worker.
 
-### 6.2. Mô hình routing sau chuyển đổi
+### 6.2. Routing Model After Migration
 
 ~~~mermaid
 flowchart TD
@@ -323,33 +323,33 @@ flowchart TD
     D --> D2["Audit worker 2"]
 ~~~
 
-Kết quả:
+Result:
 
-- Một event publish được route tới mọi group queue đã khai báo.
-- Billing backlog độc lập với Analytics backlog.
-- Billing workers cạnh tranh trên queue Billing.
-- Analytics không lấy message khỏi queue Billing.
-- Subscriber group mới chỉ nhận message sau khi queue được provision; nếu cần lịch sử cũ, phải có replay/backfill riêng.
+- One published event is routed to every declared group queue.
+- The Billing backlog is independent of the Analytics backlog.
+- Billing workers compete on the Billing queue.
+- Analytics never steals messages from the Billing queue.
+- A new subscriber group only receives messages published after its queue is provisioned; if historical events are needed, a separate replay/backfill is required.
 
-### 6.3. Vì sao không chỉ tạo một Topic subscriber cho mỗi service?
+### 6.3. Why Not Just Create One Topic Subscriber per Service?
 
-Virtual Topic queue group và durable subscription có thể cùng giữ message khi consumer offline nhưng khác cách tổ chức consumer:
+Virtual Topic queue groups and durable subscriptions can both retain messages when consumers are offline, but they organize consumers differently:
 
-- **Virtual Topic queue group:** nhiều consumer trong cùng group cạnh tranh trên một queue, có queue backlog/management riêng.
-- **Unshared durable subscription:** một durable subscription có identity riêng; thường gắn với một logical subscriber.
-- **Shared durable subscription:** nhiều consumer chia sẻ subscription theo JMS/provider semantics; phải kiểm tra tương thích client và ordering.
+- **Virtual Topic queue group:** multiple consumers in the same group compete on a single queue with its own queue backlog and management controls.
+- **Unshared durable subscription:** a durable subscription has its own identity, typically bound to a single logical subscriber.
+- **Shared durable subscription:** multiple consumers share a subscription per JMS/provider semantics; client compatibility and ordering must be tested.
 
-Virtual Topic thường được dùng vì muốn scale consumer theo queue semantics, tách backlog từng nhóm và không buộc mỗi instance có durable client ID riêng. Khi mapping, queue per group + FQQN là cách thể hiện trực tiếp, dễ quan sát và kiểm soát.
+Virtual Topics are often chosen because teams want to scale consumers using queue semantics, isolate per-group backlogs, and avoid assigning unique durable client IDs per instance. When mapping, queue-per-group + FQQN is direct, observable, and easy to control.
 
-### 6.4. Queue group phải được provision trước hoặc tạo theo policy có kiểm soát
+### 6.4. Group Queues Must Be Pre-Provisioned or Controlled by Policy
 
-Đừng giả định broker tự tạo tất cả Consumer.*.VirtualTopic.* queues giống Classic interceptor. Trong Artemis, cấu hình address/queue, management API hoặc automation phải tạo đúng queue group và gắn vào multicast address. Nếu client gửi FQQN tới queue chưa tồn tại, auto-create behavior có thể tạo destination không như mong muốn hoặc trả lỗi tùy policy/version.
+Do not assume the broker automatically creates all `Consumer.*.VirtualTopic.*` queues the way Classic's interceptor does. In Artemis, address/queue configuration, management APIs, or automation must create the group queues and bind them to the multicast address. If a client connects to an FQQN for a nonexistent queue, auto-create behavior may create an unintended destination or return an error depending on policy and version.
 
-Với số lượng Virtual Topic/group lớn, dùng manifest/config generation có kiểm soát từ inventory. Không cho application user quyền tạo queue tùy ý nếu điều đó có thể tạo backlog hoặc destination không được giám sát.
+With a large number of Virtual Topics/groups, use controlled manifest/config generation from the inventory. Do not grant application users arbitrary queue creation rights if that could spawn unmonitored backlogs or destinations.
 
-### 6.5. Consumer group selector
+### 6.5. Consumer Group Selectors
 
-Nếu Billing chỉ nhận một loại event, có thể gắn filter vào queue group:
+If Billing only receives one event type, you can attach a filter to its group queue:
 
 ~~~xml
 <address name="VirtualTopic.OrderConfirmed">
@@ -362,52 +362,52 @@ Nếu Billing chỉ nhận một loại event, có thể gắn filter vào queue
 </address>
 ~~~
 
-Filter ở queue được áp dụng lúc routing vào queue group; consumer selector được áp dụng khi dispatch tới consumer. Không dùng cả hai mà không hiểu kết quả kết hợp. Kiểm thử message match/non-match và xác minh event không bị loại khỏi tất cả các queue ngoài ý muốn.
+Queue filters apply when routing into the group queue; consumer selectors apply when dispatching to consumers. Do not combine both without understanding the combined result. Test matching/non-matching messages and verify events are not accidentally dropped from all queues.
 
-## 7. Ánh xạ selector, message group, priority và ordering
+## 7. Mapping Selectors, Message Groups, Priority, and Ordering
 
-### 7.1. Selector
+### 7.1. Selectors
 
-- Kiểm kê selector thực tế trên queue consumer và topic subscription.
-- Giữ property name, type và null behavior.
-- Chạy positive/negative test cho mỗi selector.
-- Selector không tương đương ACL: nó lọc message, không cấp quyền truy cập.
-- Nếu queue filter Artemis được dùng để route Virtual Topic group, xác minh filter không làm mất event của nhóm khác.
+- Inventory actual selectors on queue consumers and topic subscriptions.
+- Preserve property names, types, and null behavior.
+- Run positive and negative tests for every selector.
+- A selector is not equivalent to an ACL: it filters messages, not access rights.
+- If Artemis queue filters route Virtual Topic groups, verify filters do not drop events meant for other groups.
 
-### 7.2. Message group
+### 7.2. Message Groups
 
-Classic và Artemis hỗ trợ message grouping qua JMSXGroupID theo semantics provider. Nếu source dùng group ID để giữ thứ tự theo order/account, giữ nguyên key format và kiểm thử:
+Classic and Artemis support message grouping via `JMSXGroupID` according to provider semantics. If the source uses group IDs to preserve per-order/per-account ordering, preserve the key format and test:
 
 ~~~java
 message.setStringProperty("JMSXGroupID", orderId);
 ~~~
 
-Trong Virtual Topic, group queue là lớp phân phối giữa consumer groups; JMSXGroupID là lớp phân phối bên trong từng queue group. Hai loại “group” này khác nhau:
+In Virtual Topics, group queues are the distribution layer across consumer groups; `JMSXGroupID` is the distribution layer inside each group queue. These two meanings of "group" are distinct:
 
-- Queue Consumer.Billing... phân biệt nhóm ứng dụng Billing với Analytics.
-- JMSXGroupID bằng order-42 giữ các message cùng order có affinity/ordering trong queue Billing.
+- Queue `Consumer.Billing...` separates the Billing application group from Analytics.
+- `JMSXGroupID` equal to `order-42` keeps messages for the same order affine/ordered within the Billing queue.
 
-Không đổi group ID hoặc chuyển từ queue sang topic nếu nghiệp vụ cần thứ tự per-aggregate. Consumer vẫn cần xử lý tuần tự và idempotent; broker dispatch đúng không bảo đảm side effect DB hoàn tất theo thứ tự nếu application tự xử lý song song.
+Do not change the group ID or convert a queue to a topic if the business requires per-aggregate ordering. Consumers must still process sequentially and idempotently; correct broker dispatch does not guarantee DB side effects complete in order if the application processes asynchronously in parallel.
 
 ### 7.3. Priority
 
-JMS priority nằm trong khoảng 0–9, nhưng hành vi dispatch có thể khác theo broker/version/config. Kiểm tra Classic prioritizedMessages nếu source dựa vào priority ordering; benchmark Artemis đích riêng. Không mặc định priority cao có thể preempt message đã được giao hoặc bảo đảm total ordering.
+JMS priority ranges from 0–9, though dispatch behavior can vary by broker/version/configuration. Check Classic `prioritizedMessages` if the source relies on priority ordering; benchmark target Artemis separately. Do not assume higher priority preempts already-delivered messages or guarantees total ordering.
 
-### 7.4. Ordering và concurrency
+### 7.4. Ordering and Concurrency
 
-| Mô hình | Điều có thể giữ | Không nên hứa |
+| Model | What Can Be Preserved | What Should Not Be Promised |
 |---|---|---|
-| Queue ANYCAST một consumer | Thứ tự dispatch trong điều kiện cấu hình bình thường | Business completion order khi async handler |
-| Queue ANYCAST nhiều consumers | Competing delivery | Total processing order |
-| Topic MULTICAST | Mỗi subscription có luồng delivery riêng | Ordering đồng bộ giữa mọi subscriber |
-| Virtual Topic queue per group | Ordering/affinity trong từng queue theo broker/group semantics | Một thứ tự toàn cục giữa các group |
-| Group ID theo aggregate | Affinity cho cùng key trong queue | Global order giữa các queue hoặc sau replay |
+| Single-consumer `ANYCAST` queue | Dispatch order under normal configuration | Business completion order with async handlers |
+| Multi-consumer `ANYCAST` queue | Competing delivery | Total processing order |
+| `MULTICAST` Topic | Each subscription has its own delivery stream | Synchronized ordering across all subscribers |
+| Virtual Topic queue per group | Ordering/affinity within each queue per broker/group semantics | A single global order across groups |
+| Aggregate-keyed Group ID | Affinity for the same key within a queue | Global order across queues or after replay |
 
-## 8. Ánh xạ DLQ và expiry policy
+## 8. Mapping DLQ and Expiry Policies
 
-Không chuyển tên DLQ một cách máy móc. Classic thường có chiến lược dead-letter destination chung hoặc per-destination qua deadLetterStrategy. Artemis dùng dead-letter-address và expiry-address trong address-settings.
+Do not transfer DLQ names mechanically. Classic often uses a shared dead-letter destination or per-destination DLQs via `deadLetterStrategy`. Artemis uses `dead-letter-address` and `expiry-address` inside `address-settings`.
 
-Ví dụ Artemis cho luồng đơn hàng:
+Artemis example for an order flow:
 
 ~~~xml
 <addresses>
@@ -439,13 +439,13 @@ Ví dụ Artemis cho luồng đơn hàng:
 </address-settings>
 ~~~
 
-Đây là ví dụ policy; xác minh wildcard syntax và thứ tự match của Artemis version đang dùng. Nếu nhiều queue group cần DLQ tách biệt, tạo dead-letter address/queue riêng hoặc policy phù hợp theo address/queue. Đừng để Billing poison message trộn với Audit nếu vận hành yêu cầu ownership riêng.
+This is an example policy; verify wildcard syntax and match precedence for your Artemis version. If multiple queue groups require separate DLQs, create distinct dead-letter addresses/queues or targeted per-address/per-queue policies. Do not mix Billing poison messages with Audit if operations require separate ownership.
 
-Khi migrate, kiểm tra max delivery attempts, redelivery delay/backoff, DLQ destination, quyền browse/replay, expiry/TTL và metadata gốc/event ID. Replay cần idempotency; không tự publish lại hàng loạt vào production.
+During migration, verify max delivery attempts, redelivery delay/backoff, DLQ destinations, browse/replay permissions, expiry/TTL, and original metadata/event IDs. Replay requires idempotency; never blindly republish in bulk into production.
 
-## 9. Java/Jakarta JMS lab: producer Virtual Topic và consumer group trên Artemis
+## 9. Java/Jakarta JMS Lab: Virtual Topic Producer and Consumer Groups on Artemis
 
-Lab dùng Java 17, Jakarta JMS 3.1 và Artemis Jakarta client. Nó minh họa **producer gửi topic** và hai worker Billing cạnh tranh trên queue group Billing, trong khi Analytics nhận bản độc lập.
+The lab uses Java 17, Jakarta JMS 3.1, and the Artemis Jakarta client. It demonstrates **a producer sending to a topic** and two Billing workers competing on the Billing group queue, while Analytics receives an independent copy.
 
 ### 9.1. Maven
 
@@ -490,9 +490,9 @@ Lab dùng Java 17, Jakarta JMS 3.1 và Artemis Jakarta client. Nó minh họa **
 </project>
 ~~~
 
-### 9.2. Java chương trình
+### 9.2. Java Program
 
-File src/main/java/lab/VirtualTopicMappingLab.java:
+File `src/main/java/lab/VirtualTopicMappingLab.java`:
 
 ~~~java
 package lab;
@@ -651,11 +651,11 @@ public final class VirtualTopicMappingLab {
 }
 ~~~
 
-Ghi chú: JMSXGroupID trong ví dụ giữ group affinity trong từng queue group; nó không thay thế group Billing/Analytics. Producer tạo UUID một lần cho mỗi event mới. Nếu gửi lại cùng business event sau timeout, caller cần giữ event ID ban đầu để consumer idempotent.
+Note: `JMSXGroupID` in the example maintains group affinity within each group queue; it does not replace the Billing/Analytics groups. The producer generates a UUID once per new event. If resending the same business event after a timeout, the caller must retain the original event ID for idempotent consumers.
 
-### 9.3. Chạy thử
+### 9.3. Running the Lab
 
-Giả định Artemis đã provision các address/queue ở mục 4 và 6. PowerShell:
+Assuming Artemis has provisioned the addresses/queues in sections 4 and 6. PowerShell:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61616"
@@ -663,159 +663,159 @@ $env:BROKER_USER = "lab"
 $env:BROKER_PASSWORD = "LAB_ONLY_PASSWORD"
 mvn -q -DskipTests package
 
-# Khởi động hai Billing worker ở hai terminal để thấy competing consumers.
+# Start two Billing workers in two terminals to observe competing consumers.
 mvn -q exec:java "-Dexec.mainClass=lab.VirtualTopicMappingLab" "-Dexec.args=billing"
 
-# Khởi động Analytics consumer.
+# Start the Analytics consumer.
 mvn -q exec:java "-Dexec.mainClass=lab.VirtualTopicMappingLab" "-Dexec.args=analytics"
 
-# Publish event sau khi consumer sẵn sàng, hoặc dùng durable queues đã provision.
+# Publish events after consumers are ready, or use pre-provisioned durable queues.
 mvn -q exec:java "-Dexec.mainClass=lab.VirtualTopicMappingLab" "-Dexec.args=publish"
 ~~~
 
-Billing workers cùng FQQN sẽ chia nhau message của queue Billing. Analytics nhận bản riêng từ queue Analytics. Nếu chỉ có một Billing process, nó nhận toàn bộ queue Billing; thêm worker thứ hai không tạo thêm bản giao.
+Billing workers using the same FQQN split messages from the Billing queue. Analytics receives its own copy from the Analytics queue. If only one Billing process runs, it receives the entire Billing queue; adding a second worker does not create extra delivery copies.
 
-### 9.4. Kiểm tra routing bằng message ID
+### 9.4. Verifying Routing by Message ID
 
-Với 20 event publish, ghi lại tập eventId:
+For 20 published events, record the `eventId` sets:
 
-- Billing queue phải nhận 20 event.
-- Analytics queue phải nhận 20 event.
-- Nếu có Audit queue đã provision, Audit cũng nhận 20 event.
-- Hai Billing workers cộng lại nhận 20 event, không phải mỗi worker 20 event.
-- Orders.Command queue có semantics khác: hai worker cùng đọc thì tổng cộng chỉ một worker nhận mỗi command.
+- The Billing queue must receive 20 events.
+- The Analytics queue must receive 20 events.
+- If an Audit queue is provisioned, Audit also receives 20 events.
+- Both Billing workers combined receive 20 events total, not 20 events each.
+- The `Orders.Command` queue has different semantics: with two workers reading together, only one worker receives each command.
 
-Số lượng thực tế có thể thấp hơn nếu selector, expiry, TTL, DLQ hoặc consumer đã nhận/ACK trước khi quan sát. Dùng queue depth, message IDs và log của test run để đối chiếu, không chỉ dựa vào tổng số dòng console.
+Actual observed counts may be lower if selectors, expiry, TTL, DLQ, or consumers received/ACKed messages before observation. Reconcile using queue depths, message IDs, and test run logs rather than relying solely on console line counts.
 
-## 10. Cutover migration theo từng bước
+## 10. Step-by-Step Migration Cutover
 
-### 10.1. Lập bản đồ và đóng băng contract
+### 10.1. Map and Freeze Contracts
 
-1. Export destination inventory từ Classic management/runtime.
-2. Phân loại queue, topic, durable subscription và Virtual Topic.
-3. Ghi tên, selector, prefix/suffix, DLQ, expiry, TTL, priority, message group và ACL.
-4. Xác định producer/consumer dùng javax.jms, OpenWire, AMQP hoặc protocol khác.
-5. Chốt target address/queue, routing type, subscription identity và owner.
+1. Export the destination inventory from Classic management/runtime.
+2. Classify queues, topics, durable subscriptions, and Virtual Topics.
+3. Record names, selectors, prefixes/suffixes, DLQ, expiry, TTL, priority, message groups, and ACLs.
+4. Identify whether producers/consumers use `javax.jms`, OpenWire, AMQP, or another protocol.
+5. Lock target addresses/queues, routing types, subscription identities, and owners.
 
-Không chỉ tìm chuỗi VirtualTopic. trong code; consumer có thể lấy tên queue từ config hoặc environment.
+Do not just search for the string `VirtualTopic.` in code; consumers may pull queue names from configuration or environment variables.
 
-### 10.2. Provision target
+### 10.2. Provision Target
 
-1. Tạo Artemis address ANYCAST cho queue.
-2. Tạo address MULTICAST cho topic.
-3. Tạo queue per consumer group cho Virtual Topic.
-4. Cấu hình FQQN consumer mapping.
-5. Áp dụng security roles, selector/filter, DLQ và expiry.
-6. Kiểm tra routing type thực tế bằng management API.
-7. Kiểm tra user ứng dụng không có quyền admin không cần thiết.
+1. Create Artemis `ANYCAST` addresses for queues.
+2. Create `MULTICAST` addresses for topics.
+3. Create per-consumer-group queues for Virtual Topics.
+4. Configure FQQN consumer mappings.
+5. Apply security roles, selectors/filters, DLQs, and expiry.
+6. Verify actual routing types via the management API.
+7. Verify application users do not hold unnecessary admin rights.
 
-### 10.3. Kiểm thử tương thích client
+### 10.3. Test Client Compatibility
 
-- Nâng hoặc thay JMS client theo namespace đích (javax.jms sang jakarta.jms nếu ứng dụng và framework yêu cầu).
-- Kiểm tra transaction/acknowledgment, redelivery, message properties, priority và group ID.
-- Kiểm tra durable subscription identity và Virtual Topic queue FQQN.
-- Kiểm tra TLS/authentication/authorization trên tất cả destinations.
-- Test poison message, DLQ, expiry và replay.
+- Upgrade or swap JMS clients per target namespace (`javax.jms` to `jakarta.jms` if required by the app and framework).
+- Verify transactions/acknowledgment, redelivery, message properties, priority, and group IDs.
+- Verify durable subscription identities and Virtual Topic queue FQQNs.
+- Verify TLS/authentication/authorization across all destinations.
+- Test poison messages, DLQ, expiry, and replay.
 
-Artemis hỗ trợ nhiều protocol nhưng không nên coi mọi Classic client/provider behavior là tương thích hoàn toàn. Ứng dụng dùng Classic-specific API, advisory topic, broker-specific header hoặc Virtual Topic naming convention có thể cần thay đổi.
+Artemis supports multiple protocols, but not all Classic client/provider behaviors should be assumed fully compatible. Applications relying on Classic-specific APIs, advisory topics, broker-specific headers, or Virtual Topic naming conventions may require changes.
 
-### 10.4. Chuyển message đang tồn tại
+### 10.4. Migrate Existing Messages
 
-Destination mapping không tự di chuyển message trong KahaDB sang Artemis journal. Store của hai broker không phải một định dạng để mount qua lại. Chọn phương án có thể kiểm soát:
+Destination mapping does not automatically move messages from KahaDB into the Artemis journal. The two brokers' stores do not share a mountable format. Choose a controllable approach:
 
-- **Drain rồi cutover:** dừng producer, để consumer xử lý hết backlog source, xác nhận queue/DLQ/durable subscription rồi chuyển producer/consumer.
-- **Bridge/relay:** chuyển message từ source sang target trong thời gian chạy; cần event ID ổn định, retry và duplicate handling.
-- **Snapshot/replay từ nguồn sự thật:** phù hợp khi event được lưu ở database/outbox/log độc lập và có thể phát lại.
+- **Drain then cutover:** pause producers, let consumers drain the source backlog, verify queues/DLQs/durable subscriptions, then switch producers/consumers.
+- **Bridge/relay:** forward messages from source to target during runtime; requires stable event IDs, retries, and duplicate handling.
+- **Snapshot/replay from source of truth:** suitable when events are persisted in an independent database/outbox/log and can be replayed.
 
-Không copy trực tiếp thư mục data/KahaDB sang Artemis hoặc ngược lại. Không để hai broker cùng nhận producer traffic không kiểm soát; dual-publish có thể tạo hai bản nghiệp vụ.
+Never copy `data`/KahaDB directories directly to Artemis or vice versa. Never allow both brokers to receive uncontrolled producer traffic concurrently; dual-publishing can create duplicate business records.
 
-### 10.5. Cutover và đối soát
+### 10.5. Cutover and Reconciliation
 
-1. Đặt maintenance/cutover window và xác định owner rollback.
-2. Chuyển producer sang Artemis theo destination mapping.
-3. Chuyển consumer theo queue/topic/group tương ứng.
-4. Quan sát source/target backlog và lỗi auth/routing.
-5. Đối chiếu event IDs, counts, business effects, DLQ và expiry.
-6. Chỉ đóng source khi backlog được xử lý hoặc có quyết định retention/replay.
-7. Giữ source ở chế độ read-only/isolated trong rollback window theo chính sách.
+1. Schedule a maintenance/cutover window and designate a rollback owner.
+2. Switch producers to Artemis per the destination mapping.
+3. Switch consumers per their corresponding queues/topics/groups.
+4. Monitor source/target backlogs and auth/routing errors.
+5. Reconcile event IDs, counts, business effects, DLQs, and expiry.
+6. Shut down the source only after backlog is drained or a retention/replay decision is made.
+7. Keep the source read-only/isolated during the rollback window per policy.
 
-Nếu cần dual-run, dùng routing có chủ đích và dedup theo event ID. Không để cùng một consumer business effect chạy đồng thời trên cả Classic và Artemis mà không có ownership/fencing.
+If dual-run is required, use intentional routing and deduplicate by `eventId`. Never run consumers producing the same business effect simultaneously on both Classic and Artemis without clear ownership/fencing.
 
-## 11. Ma trận kiểm thử ánh xạ
+## 11. Mapping Test Matrix
 
-| ID | Source → Target | Kiểm thử | PASS khi |
+| ID | Source → Target | Test | PASS Criteria |
 |---|---|---|---|
-| MAP-Q-01 | Classic Queue → Artemis ANYCAST | Gửi 100 command với 2 consumer | Tổng cộng 100 command được xử lý theo business ID, không fan-out |
-| MAP-Q-02 | Queue selector | Match/non-match properties | Message chỉ đến consumer phù hợp; unmatched được quan sát |
-| MAP-T-01 | Classic Topic → Artemis MULTICAST | 3 subscribers active | Mỗi subscriber nhận đúng tập event |
-| MAP-T-02 | Durable Topic | Subscriber offline sau khi tạo durable identity | Message phù hợp được giữ và giao lại khi reconnect cùng identity |
-| MAP-T-03 | Durable selector change | Thay selector cùng identity | Conflict/backlog được xử lý có chủ đích |
-| MAP-VT-01 | Virtual Topic → multicast + group queues | Billing/Analytics/Audit | Mỗi group có bản độc lập |
-| MAP-VT-02 | Competing consumers trong Billing | 2 Billing workers | Hai worker chia cùng queue; tổng delivery không nhân đôi |
-| MAP-VT-03 | FQQN | Consumer dùng address::queue | Đọc đúng queue group, không tạo address sai |
-| MAP-VT-04 | Group ID | Cùng order ID | Ordering/affinity theo queue được kiểm chứng |
-| MAP-DLQ-01 | DLQ/expiry | Poison và TTL | Message đến đúng DLQ/expiry destination |
-| MAP-SEC-01 | ACL | Producer/consumer role riêng | Send/consume đúng quyền, admin bị giới hạn |
-| MAP-CUT-01 | Cutover | Drain/relay/replay | Event IDs được đối soát, không có business effect trùng |
-| MAP-ROLLBACK-01 | Rollback window | Mô phỏng target failure | Quay về source không mất/nhân đôi event ngoài hợp đồng |
+| MAP-Q-01 | Classic Queue → Artemis `ANYCAST` | Send 100 commands with 2 consumers | Total 100 commands processed by business ID, no fan-out |
+| MAP-Q-02 | Queue selector | Matching/non-matching properties | Messages reach only matching consumers; unmatched observed |
+| MAP-T-01 | Classic Topic → Artemis `MULTICAST` | 3 active subscribers | Each subscriber receives the exact event set |
+| MAP-T-02 | Durable Topic | Subscriber offline after creating durable identity | Matching messages retained and delivered upon reconnect with same identity |
+| MAP-T-03 | Durable selector change | Change selector with same identity | Conflict/backlog handled intentionally |
+| MAP-VT-01 | Virtual Topic → multicast + group queues | Billing/Analytics/Audit | Each group receives an independent copy |
+| MAP-VT-02 | Competing consumers in Billing | 2 Billing workers | Workers share one queue; total deliveries not duplicated |
+| MAP-VT-03 | FQQN | Consumer uses `address::queue` | Reads the right group queue without creating an unintended address |
+| MAP-VT-04 | Group ID | Same order ID | Per-queue ordering/affinity verified |
+| MAP-DLQ-01 | DLQ/expiry | Poison and TTL | Messages reach the right DLQ/expiry destination |
+| MAP-SEC-01 | ACL | Separate producer/consumer roles | Send/consume allowed appropriately, admin restricted |
+| MAP-CUT-01 | Cutover | Drain/relay/replay | Event IDs reconciled, no duplicate business effects |
+| MAP-ROLLBACK-01 | Rollback window | Simulate target failure | Revert to source with no uncontracted loss/duplication |
 
-## 12. Những sai lầm ánh xạ thường gặp
+## 12. Common Mapping Mistakes
 
-**1. Queue Classic → Artemis MULTICAST.**  
-Sai semantics: nhiều consumer có thể nhận mỗi bản. Queue competing phải là ANYCAST + queue.
+**1. Classic Queue → Artemis MULTICAST.**  
+Wrong semantics: multiple consumers can receive every copy. Competing queues must be `ANYCAST` + queue.
 
-**2. Topic Classic → Artemis ANYCAST.**  
-Sai semantics: subscriber cạnh tranh nhau, không phải tất cả nhận event. Topic phải là MULTICAST.
+**2. Classic Topic → Artemis ANYCAST.**  
+Wrong semantics: subscribers compete against each other instead of all receiving events. Topics must be `MULTICAST`.
 
-**3. Virtual Topic → một Artemis Topic thuần.**  
-Mất queue backlog độc lập và competing-consumer group. Cần queue per group trên multicast address hoặc một thiết kế shared durable đã được kiểm chứng.
+**3. Virtual Topic → plain Artemis Topic.**  
+Loses independent queue backlogs and competing-consumer groups. You need one queue per group on a multicast address or a verified shared durable design.
 
-**4. Virtual Topic → một queue duy nhất cho tất cả consumer groups.**  
-Billing và Analytics cạnh tranh nhau, nên một nhóm có thể lấy mất message của nhóm khác.
+**4. Virtual Topic → single queue shared by all consumer groups.**  
+Billing and Analytics compete against each other, causing one group to steal messages from the other.
 
-**5. Mỗi worker tạo một Virtual Topic queue riêng.**  
-Làm tăng số bản giao và phá competing-consumer semantics. Queue được tạo theo **logical consumer group**, không theo instance/pod.
+**5. Creating a separate Virtual Topic queue per worker.**  
+Multiplies deliveries and breaks competing-consumer semantics. Queues are created per **logical consumer group**, not per instance/Pod.
 
-**6. Bỏ qua FQQN.**  
-Consumer có thể truy cập destination sai hoặc kích hoạt auto-create một queue/address không mong muốn. Dùng address::queue khi queue nằm trên address khác tên.
+**6. Skipping FQQN.**  
+Consumers may read the wrong destination or trigger auto-creation of an unintended queue/address. Use `address::queue` when a queue is bound to a differently named address.
 
-**7. Coi durable Topic subscription là Virtual Topic.**  
-Durable identity và queue-per-consumer-group có lifecycle/scale semantics khác nhau; phải chọn theo contract thực tế.
+**7. Treating durable Topic subscriptions as Virtual Topics.**  
+Durable identities and queue-per-consumer-group have different lifecycle/scaling semantics; choose according to the actual contract.
 
-**8. Giữ tên destination nhưng bỏ selector/ACL.**  
-Message có thể đi sai tenant hoặc lộ cho consumer không được phép. Mapping phải gồm security và filter, không chỉ routing.
+**8. Keeping destination names while dropping selectors/ACLs.**  
+Messages can route to the wrong tenant or leak to unauthorized consumers. Mapping must include security and filters, not just routing.
 
-**9. Copy KahaDB vào Artemis.**  
-Hai store không tương thích. Dùng drain, bridge/relay hoặc replay từ nguồn sự thật.
+**9. Copying KahaDB into Artemis.**  
+The two stores are incompatible. Use drain, bridge/relay, or replay from a source of truth.
 
-**10. Cutover bằng dual-publish không có dedup.**  
-Một event có thể tạo hai business effects. Dùng stable event ID, inbox/idempotency và cutover ownership rõ.
+**10. Cutting over via dual-publish without deduplication.**  
+A single event can trigger two business effects. Use stable event IDs, inbox/idempotency, and explicit cutover ownership.
 
-## 13. Checklist trước khi nghiệm thu
+## 13. Pre-Acceptance Checklist
 
-- [ ] Mọi Classic destination đã phân loại Queue, Topic, durable subscription hoặc Virtual Topic.
-- [ ] Mỗi queue target là Artemis ANYCAST với queue đúng.
-- [ ] Mỗi topic target là Artemis MULTICAST.
-- [ ] Mỗi Virtual Topic có một queue cho mỗi logical consumer group.
-- [ ] Producer Virtual Topic gửi tới address/topic; consumer group dùng FQQN address::queue.
-- [ ] Consumer instances trong cùng group cùng đọc một queue, không tạo queue riêng từng Pod.
-- [ ] Durable subscription giữ client ID, subscription name, selector và lifecycle theo hợp đồng.
-- [ ] Selector properties giữ nguyên tên, kiểu dữ liệu và null behavior.
-- [ ] JMSXGroupID, priority và ordering được kiểm thử riêng.
-- [ ] DLQ, expiry, max delivery attempts và redelivery delay được ánh xạ.
-- [ ] Security roles được tách cho producer, consumer, operator và provisioning.
-- [ ] Client namespace/protocol/API compatibility được kiểm tra.
-- [ ] Không copy broker store trực tiếp giữa Classic và Artemis.
-- [ ] Drain/bridge/replay có stable event ID và duplicate handling.
-- [ ] Cutover đối soát message IDs, counts, backlog, DLQ và business effects.
-- [ ] Rollback window và ownership được xác định rõ.
+- [ ] Every Classic destination is classified as Queue, Topic, durable subscription, or Virtual Topic.
+- [ ] Every target queue is Artemis `ANYCAST` with the right queue.
+- [ ] Every target topic is Artemis `MULTICAST`.
+- [ ] Every Virtual Topic has one queue per logical consumer group.
+- [ ] Virtual Topic producers send to the address/topic; consumer groups use FQQN `address::queue`.
+- [ ] Consumer instances in the same group read from the same queue rather than creating per-Pod queues.
+- [ ] Durable subscriptions retain `clientID`, subscription name, selector, and lifecycle per contract.
+- [ ] Selector properties preserve exact names, data types, and null behavior.
+- [ ] `JMSXGroupID`, priority, and ordering are tested separately.
+- [ ] DLQ, expiry, max delivery attempts, and redelivery delay are mapped.
+- [ ] Security roles are separated for producers, consumers, operators, and provisioning.
+- [ ] Client namespace/protocol/API compatibility is verified.
+- [ ] Broker stores are never copied directly between Classic and Artemis.
+- [ ] Drain/bridge/replay uses stable event IDs and duplicate handling.
+- [ ] Cutover reconciles message IDs, counts, backlogs, DLQs, and business effects.
+- [ ] Rollback window and ownership are clearly defined.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Ánh xạ destination từ Classic sang Artemis phải giữ **delivery contract**:
+Mapping destinations from Classic to Artemis must preserve the **delivery contract**:
 
-- **Queue → ANYCAST address + queue:** một backlog, nhiều competing consumers.
-- **Topic → MULTICAST address + subscription queues:** mỗi subscriber nhận bản độc lập.
-- **Virtual Topic → MULTICAST address + queue per consumer group:** mỗi nhóm có backlog riêng; nhiều worker trong cùng nhóm cạnh tranh trên một queue.
+- **Queue → ANYCAST address + queue:** one backlog, competing consumers.
+- **Topic → MULTICAST address + subscription queues:** each subscriber receives an independent copy.
+- **Virtual Topic → MULTICAST address + queue per consumer group:** each group has its own backlog; workers within a group compete on one queue.
 
-Durable Topic subscription và Virtual Topic queue group có thể cùng giữ message khi consumer offline nhưng không phải cùng một abstraction. Selector, priority, message group, DLQ, expiry, ACL và client identity đều phải được kiểm tra như một phần migration contract. Cuối cùng, destination mapping chỉ thiết lập routing đích; dữ liệu đang tồn tại phải được drain, relay hoặc replay theo quy trình riêng, với event ID ổn định và đối soát để tránh mất hoặc nhân đôi side effect.
+Durable Topic subscriptions and Virtual Topic queue groups can both hold messages while consumers are offline, but they are not the same abstraction. Selectors, priority, message groups, DLQs, expiry, ACLs, and client identities must all be verified as part of the migration contract. Finally, destination mapping only establishes target routing; existing data must be drained, relayed, or replayed via a dedicated workflow with stable event IDs and reconciliation to prevent lost or duplicated side effects.

@@ -1,185 +1,185 @@
-# Giữ bản ghi đầu tiên, cuối cùng hoặc có phiên bản cao nhất
+# Keeping the First, Last, or Highest-Version Record
 
-## 1. Chọn bản ghi đại diện là một quyết định nghiệp vụ
+## 1. Selecting a Representative Record Is a Business Decision
 
-Trong module **DATA_PROCESSING**, pipeline thường đọc dữ liệu từ tệp, database, API hoặc luồng sự kiện, rồi chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections và Stream API. Một thực thể như đơn hàng có thể xuất hiện nhiều lần do gửi lại dữ liệu, cập nhật trạng thái, chạy lại job, lỗi mạng hoặc nhận sự kiện đến muộn. Trước khi tổng hợp, cần quyết định **những dòng nào biểu diễn cùng một thực thể** và **dòng nào được giữ**.
+In the **DATA_PROCESSING** module, pipelines typically read data from files, databases, APIs, or event streams, then normalize, filter, transform, join, group, and aggregate using Java Collections and the Stream API. An entity such as an order can appear multiple times due to data redelivery, status updates, job reruns, network errors, or late-arriving events. Before aggregating, you must decide **which rows represent the same entity** and **which row is kept**.
 
-Ví dụ, ba bản ghi cùng `orderId = "DH01"`:
+For example, three records with the same `orderId = "DH01"`:
 
-| Thứ tự xuất hiện trong nguồn | Phiên bản (`revision`) | Thời gian nghiệp vụ | Tổng tiền (nghìn đồng) |
+| Source Appearance Order | Version (`revision`) | Business Time | Total Amount (thousand VND) |
 | ---: | ---: | --- | ---: |
 | 10 | 1 | 09:00 | 100 |
 | 11 | 3 | 09:30 | 130 |
 | 12 | 2 | 09:15 | 120 |
 
-Với cùng tập ba dòng:
+Given the same three-row set:
 
-- **Giữ đầu tiên theo thứ tự nguồn:** chọn revision 1 (100).
-- **Giữ cuối cùng theo thứ tự nguồn:** chọn revision 2 (120).
-- **Giữ phiên bản cao nhất:** chọn revision 3 (130).
-- **Giữ bản ghi có thời gian nghiệp vụ mới nhất:** cũng chọn revision 3 trong ví dụ này, nhưng đó là **một tiêu chí thứ tư**, không phải luôn đồng nghĩa với “cuối cùng”.
+- **Keep first by source order:** picks revision 1 (100).
+- **Keep last by source order:** picks revision 2 (120).
+- **Keep highest version:** picks revision 3 (130).
+- **Keep record with latest business time:** also picks revision 3 in this example, yet that is **a fourth criterion**, not always synonymous with “last.”
 
-Nếu pipeline cộng cả ba dòng, doanh thu bị tính thành 350 thay vì một trạng thái đơn hàng. Nếu tùy tiện giữ dòng cuối, một cập nhật cũ đến muộn có thể ghi đè trạng thái mới. Cần thỏa thuận rõ **khóa nhóm**, **quy tắc chọn bản ghi** và **thứ tự có thẩm quyền** trước khi lập trình.
+If the pipeline sums all three rows, revenue becomes 350 instead of one order state. If it arbitrarily keeps the last row, a late-arriving old update can overwrite the newer state. You must explicitly agree on the **grouping key**, **record selection rule**, and **authoritative order** before coding.
 
-> **Mục tiêu của bài:** hiểu khi nào dùng chiến lược giữ đầu tiên, giữ cuối cùng hoặc giữ phiên bản cao nhất; xây được bộ chọn xác định, xử lý xung đột và kiểm chứng kết quả khi chạy batch, streaming hoặc phân tán.
+> **Lesson goal:** understand when to use first-wins, last-wins, or highest-version strategies; build deterministic selectors, handle conflicts, and verify results across batch, streaming, or distributed execution.
 
-## 2. Phân biệt bản sao, bản sửa đổi và thực thể
+## 2. Distinguishing Copies, Revisions, and Entities
 
-Các thuật ngữ “trùng lặp” thường che giấu ba tình huống khác nhau:
+The term “duplicate” often masks three different situations:
 
-| Tình huống | Ví dụ | Cách xử lý thường phù hợp |
+| Situation | Example | Usually Appropriate Handling |
 | --- | --- | --- |
-| **Bản sao vật lý của cùng sự kiện** | Event `E17` được gửi lại hai lần do retry | Chống trùng theo `eventId` hoặc định danh nguồn; không phát sinh tác dụng phụ lần hai |
-| **Hai phiên bản của cùng thực thể** | Đơn `DH01` có revision 1 rồi revision 2 | Chọn bản đại diện theo quy tắc first/last/max-version, hoặc lưu lịch sử nếu cần |
-| **Hai sự kiện hợp lệ khác nhau** | Đơn `DH01` có sự kiện “đã lấy hàng” và “đã giao” | Không gộp mất sự kiện nếu bài toán là lịch sử chuyển trạng thái |
+| **Physical copy of the same event** | Event `E17` delivered twice due to retry | Deduplicate by `eventId` or source identifier; produce no second side effect |
+| **Two versions of the same entity** | Order `DH01` has revision 1 then revision 2 | Pick representative via first/last/max-version rule, or store history if needed |
+| **Two distinct valid events** | Order `DH01` has “picked up” and “delivered” events | Do not collapse events if the problem tracks state-transition history |
 
-**Đơn vị quan sát (grain)** phải được xác định trước. Báo cáo “mỗi đơn hàng một dòng” có thể dùng khóa `orderId`; thống kê “mỗi lần giao một dòng” có thể dùng `deliveryAttemptId`; nhật ký sự kiện thường dùng `eventId`. Việc group theo `orderId` trên bảng lịch sử không có nghĩa mọi sự kiện đều là bản sao cần xóa.
+The **grain** of observation must be defined first. A “one row per order” report can use key `orderId`; a “one row per delivery attempt” metric can use `deliveryAttemptId`; an event log typically uses `eventId`. Grouping by `orderId` on a history table does not mean all events are duplicates to be deleted.
 
-Ví dụ hệ thống nhiều khách hàng có thể tái sử dụng mã `DH01` cho các tenant khác nhau. Khi đó khóa thực thể phải là `(tenantId, orderId)`; chỉ lấy `orderId` sẽ gộp nhầm các đơn không liên quan. Ngược lại, trường `region` có thể đổi theo từng revision nên thường **không** được dùng trong khóa nhận diện cùng đơn.
+For instance, a multi-tenant system may reuse code `DH01` across different tenants. The entity key must then be `(tenantId, orderId)`; taking only `orderId` will mistakenly merge unrelated orders. Conversely, a field like `region` may change across revisions and is usually **not** included in the key identifying the same order.
 
-### 2.1. Ba câu hỏi phải trả lời trước khi khử trùng
+### 2.1. Three Questions to Answer Before Deduplicating
 
-1. **Trùng theo khóa nào?** Khóa sự kiện, khóa thực thể hay khóa kết hợp với kỳ/phiên bản?
-2. **Đầu tiên/cuối cùng theo cái gì?** Thứ tự xuất hiện trong một snapshot có tính xác định, offset log, số thứ tự nguồn, `eventTime` hay `ingestedAt`?
-3. **Bản nào thắng khi cùng phiên bản hoặc cùng thời điểm?** Chấp nhận bản sao có payload giống nhau, từ chối payload xung đột hay dùng một quy tắc phá hòa đã được nghiệp vụ chấp thuận?
+1. **Duplicate by which key?** Event key, entity key, or a key combined with period/version?
+2. **First/last by what?** Deterministic appearance order in a snapshot, log offset, source sequence number, `eventTime`, or `ingestedAt`?
+3. **Which record wins on equal version or timestamp?** Accept copies with identical payloads, reject conflicting payloads, or apply a business-approved tie-breaker?
 
-Chỉ biết “giữ dòng đầu” hay “giữ dòng cuối” mà không biết **dòng nào là đầu/cuối** chưa đủ tạo ra hợp đồng xử lý.
+Knowing only “keep the first row” or “keep the last row” without defining **which row is first/last** is not enough to form a processing contract.
 
-## 3. Ba chiến lược và ý nghĩa của chúng
+## 3. Three Strategies and Their Meanings
 
-### 3.1. Giữ bản ghi đầu tiên (first wins)
+### 3.1. Keep the First Record (First Wins)
 
-Với một khóa thực thể `k`, giả sử mỗi dòng có số thứ tự nguồn `sourceSequence`. **First wins** chọn dòng có `sourceSequence` nhỏ nhất:
+For an entity key `k`, suppose each row has a source sequence number `sourceSequence`. **First wins** selects the row with the smallest `sourceSequence`:
 
 \[
 first(k) = \operatorname*{arg\,min}_{r:\,key(r)=k}
                sourceSequence(r)
 \]
 
-Đây có thể là quy tắc phù hợp khi nghiệp vụ cần giữ **lần đăng ký ban đầu**, **sự kiện chấp nhận đầu tiên** hoặc **giá trị tại thời điểm tạo**. Nhưng nó không phù hợp để dựng trạng thái hiện tại của đơn đã cập nhật: những thay đổi hợp lệ sau đó sẽ bị bỏ qua.
+This can be appropriate when business rules require keeping the **initial registration**, **first accepted event**, or **value at creation time**. However, it is unsuitable for building the current state of an updated order: subsequent valid changes would be ignored.
 
-Với Java `Stream`:
+With Java `Stream`:
 
 ~~~java
-// Chỉ đúng khi input là List giữ nguyên thứ tự nguồn đã cam kết
-// và ta muốn lấy phần tử đầu tiên có khóa tương ứng.
+// Valid only when input is a List preserving committed source order
+// and we want the first element matching the key.
 Optional<OrderEvent> first = events.stream()
         .filter(e -> e.orderId().equals("DH01"))
         .findFirst();
 ~~~
 
-`findFirst()` hoạt động theo **encounter order** của stream có thứ tự. Nếu nguồn là `HashSet`, phép đọc song song không có thứ tự đã cam kết, hoặc dữ liệu từ nhiều partition không có thứ tự tổng, “đầu tiên” có thể thay đổi. Tốt hơn là có `sourceSequence` do nguồn cấp và chọn `min` theo trường đó.
+`findFirst()` follows the **encounter order** of an ordered stream. If the source is a `HashSet`, an unordered parallel read, or data from multiple partitions without a total order, “first” can vary. It is better to have a source-supplied `sourceSequence` and select `min` by that field.
 
-Nếu nguồn **không bảo đảm thứ tự** giữa các dòng có cùng khóa, first wins không thể tự động cho kết quả tái lập chỉ bằng việc đổi `List` thành stream.
+If the source **does not guarantee order** among rows sharing a key, first wins cannot automatically produce reproducible results just by turning a `List` into a stream.
 
-### 3.2. Giữ bản ghi cuối cùng (last wins)
+### 3.2. Keep the Last Record (Last Wins)
 
-**Last wins theo thứ tự nguồn** chọn dòng có `sourceSequence` lớn nhất:
+**Last wins by source order** selects the row with the largest `sourceSequence`:
 
 \[
 last(k) = \operatorname*{arg\,max}_{r:\,key(r)=k}
               sourceSequence(r)
 \]
 
-Cách này phù hợp khi nguồn đảm bảo các bản ghi cập nhật cho cùng khóa được ghi theo **thứ tự có thẩm quyền**, ví dụ một log theo từng khóa có thứ tự tăng và không nhận lại trạng thái cũ dưới hình thức bản cập nhật mới. Nếu nguồn chỉ phản ánh **thứ tự nhận**, một revision thấp đến muộn vẫn có thể trở thành dòng cuối và làm lùi trạng thái.
+This fits when the source guarantees updates for the same key are written in **authoritative order**, such as an ordered per-key log that never re-emits stale state as a new update. If the source only reflects **arrival order**, a late-arriving lower revision can still become the last row and regress state.
 
-**Không đồng nhất ba loại “cuối”:**
+**Do not equate three kinds of “last”:**
 
-- **Cuối trong mảng:** phần tử xuất hiện cuối của một `List`.
-- **Cuối theo nguồn:** sự kiện có vị trí/sequence lớn nhất trong một nguồn có thứ tự xác định.
-- **Muộn nhất theo thời gian nghiệp vụ:** bản ghi có `eventTime` lớn nhất, có quy tắc phá hòa khi cùng thời điểm.
+- **Last in list:** the final element in a `List`.
+- **Last by source:** the event with the highest position/sequence in a deterministically ordered source.
+- **Latest by business time:** the record with the largest `eventTime`, with tie-breaking rules for equal timestamps.
 
-Trên một luồng giao hàng, một sự kiện xảy ra lúc 09:15 có thể được tiếp nhận **sau** sự kiện lúc 09:30 do kết nối chậm. Last-by-arrival và max-by-event-time cho kết quả khác nhau. Hợp đồng phải chỉ rõ cách nào trả lời được câu hỏi nghiệp vụ.
+In a delivery stream, an event occurring at 09:15 may arrive **after** an event at 09:30 due to slow connectivity. Last-by-arrival and max-by-event-time yield different results. The contract must state which one answers the business question.
 
-### 3.3. Giữ phiên bản cao nhất (max-version wins)
+### 3.3. Keep the Highest Version (Max-Version Wins)
 
-Nếu mỗi cập nhật của thực thể có một **revision đơn điệu tăng** do hệ thống nguồn có thẩm quyền cấp, chọn:
+If each entity update carries a **monotonically increasing revision** issued by an authoritative source system, select:
 
 \[
 maxVersion(k) = \operatorname*{arg\,max}_{r:\,key(r)=k}
                    version(r)
 \]
 
-Chiến lược này thường thích hợp để dựng **trạng thái hiện hành** từ các phiên bản được nhận không đúng thứ tự. Trong ví dụ đầu bài, revision 3 thắng revision 2 dù revision 2 đến sau.
+This strategy is usually suited for building **current state** from out-of-order versions. In the opening example, revision 3 beats revision 2 even though revision 2 arrives later.
 
-Điều kiện thiết yếu:
+Essential conditions:
 
-- Version phải có ý nghĩa và phạm vi rõ ràng: tăng **cho từng thực thể**, hay toàn hệ thống? Version có bị reset khi tái tạo thực thể không?
-- Nếu các hệ thống khác nhau cùng ghi sửa đổi, cần định nghĩa ai có thẩm quyền cấp version và cách xử lý cập nhật đồng thời. Không thể tự coi hai số version từ hai nguồn độc lập là so sánh được.
-- **Cùng khóa và cùng version nhưng payload khác nhau là xung đột**, không phải “hai bản sao giống nhau”. Nếu hợp đồng không có quy tắc giải quyết xung đột, cần từ chối hoặc cách ly để kiểm tra.
-- **Tombstone/xóa** cũng phải tham gia phép chọn phiên bản. Nếu revision 4 là lệnh xóa, lọc bỏ bản ghi xóa *trước khi* chọn max-version có thể khiến revision 3 cũ hiện trở lại.
+- Version must have clear meaning and scope: does it increment **per entity**, or system-wide? Does version reset when recreating an entity?
+- If different systems concurrently write modifications, define who has authority to issue versions and how concurrent updates are resolved. You cannot assume version numbers from two independent sources are comparable.
+- **Same key and same version with differing payloads is a conflict**, not “two identical duplicates.” Without a contract rule to resolve conflicts, reject or quarantine for inspection.
+- **Tombstones/deletes** must also participate in version selection. If revision 4 is a delete command, filtering out delete records *before* selecting max-version can resurrect stale revision 3.
 
-Nếu nguồn không cấp version đáng tin cậy, có thể cần `eventTime`, thứ tự log, sequence toàn cục hoặc cơ chế giải quyết xung đột khác. **Không tự dùng thời gian ingestion như một phiên bản nghiệp vụ.**
+If the source does not supply reliable versions, you may need `eventTime`, log ordering, a global sequence, or another conflict resolution mechanism. **Do not arbitrarily treat ingestion time as a business version.**
 
-### 3.4. Bảng quyết định nhanh
+### 3.4. Quick Decision Table
 
-| Mục tiêu | Tiêu chí thường chọn | Nguy cơ cần kiểm soát |
+| Goal | Typical Criterion | Risks to Control |
 | --- | --- | --- |
-| Lưu thông tin được ghi nhận đầu tiên | First theo sequence nguồn | Bỏ qua bản cập nhật hợp lệ |
-| Lấy thao tác cuối của một log có thứ tự theo khóa | Last theo sequence nguồn | Sự kiện cũ đến muộn hoặc nguồn ghi lặp |
-| Dựng trạng thái hiện tại khi cập nhật đến đảo thứ tự | Max-version của nguồn có thẩm quyền | Version trùng nhưng payload xung đột; xử lý tombstone |
-| Tìm sự kiện xảy ra muộn nhất | Max-event-time kèm khóa phá hòa | Đồng hồ sai, timestamp trùng, sự kiện đến trễ |
-| Đếm số sự kiện duy nhất | Dedup theo eventId | Không được gộp các sự kiện khác nhau chỉ vì cùng orderId |
+| Keep initially recorded info | First by source sequence | Ignores valid updates |
+| Take final operation of a per-key ordered log | Last by source sequence | Late-arriving stale events or source duplicates |
+| Build current state when updates arrive out of order | Max-version from authoritative source | Same version with conflicting payloads; tombstone handling |
+| Find event occurring latest | Max-event-time with tie-breaker key | Clock skew, timestamp ties, late events |
+| Count unique events | Dedup by `eventId` | Must not collapse distinct events merely due to same `orderId` |
 
-## 4. Tình huống xuyên suốt: đơn hàng có cập nhật đến muộn
+## 4. Running Scenario: Orders with Late Updates
 
-Giả sử một snapshot sự kiện đơn hàng từ **một log có số thứ tự nguồn duy nhất và tăng**. Mỗi dòng có `sourceSequence`, `revision`, `occurredAt`, `region`, `amountCents` và `deleted`. Mã đơn được xem là duy nhất trong nguồn của ví dụ; tiền lưu dưới dạng **đơn vị nhỏ nhất** để tránh sai số dấu phẩy động.
+Suppose a snapshot of order events comes from **a single log with unique, increasing source sequence numbers**. Each row has `sourceSequence`, `revision`, `occurredAt`, `region`, `amountCents`, and `deleted`. Order IDs are treated as unique within the example's source; money is stored in **minor units** to avoid floating-point errors.
 
-| sourceSequence | orderId | revision | occurredAt (UTC) | amountCents | deleted | Ghi chú |
+| sourceSequence | orderId | revision | occurredAt (UTC) | amountCents | deleted | Notes |
 | ---: | --- | ---: | --- | ---: | --- | --- |
-| 10 | DH01 | 1 | 20/11 09:00 | 10000 | false | Tạo đơn ban đầu |
-| 11 | DH01 | 3 | 20/11 09:30 | 13000 | false | Bản cập nhật mới nhất theo revision |
-| 12 | DH01 | 2 | 20/11 09:15 | 12000 | false | Cập nhật cũ được nhận muộn |
-| 20 | DH02 | 1 | 20/11 10:00 | 5000 | false | Bản ghi lần đầu |
-| 21 | DH02 | 1 | 20/11 10:00 | 5000 | false | Bản gửi lại cùng revision, cùng payload |
-| 30 | DH03 | 1 | 20/11 11:00 | 9000 | false | Bản đang hoạt động |
-| 31 | DH03 | 2 | 20/11 11:30 | 9000 | true | Phiên bản đánh dấu xóa |
+| 10 | DH01 | 1 | 20/11 09:00 | 10000 | false | Initial order creation |
+| 11 | DH01 | 3 | 20/11 09:30 | 13000 | false | Latest update by revision |
+| 12 | DH01 | 2 | 20/11 09:15 | 12000 | false | Older update received late |
+| 20 | DH02 | 1 | 20/11 10:00 | 5000 | false | First record |
+| 21 | DH02 | 1 | 20/11 10:00 | 5000 | false | Redelivery with same revision, same payload |
+| 30 | DH03 | 1 | 20/11 11:00 | 9000 | false | Active record |
+| 31 | DH03 | 2 | 20/11 11:30 | 9000 | true | Version marked deleted |
 
-Cả bảy dòng có `region = "HCM"` trong ví dụ và đã được chuẩn hóa. Có **7 dòng vật lý**, **6 cặp (orderId, revision) duy nhất** và **3 orderId**.
+All seven rows have `region = "HCM"` in the example and are already normalized. There are **7 physical rows**, **6 unique `(orderId, revision)` pairs**, and **3 `orderId`s**.
 
-Kết quả của từng chiến lược:
+Results of each strategy:
 
-| orderId | First theo sequence | Last theo sequence | Max-version |
+| orderId | First by sequence | Last by sequence | Max-version |
 | --- | --- | --- | --- |
 | DH01 | revision 1, 10000 | revision 2, 12000 | **revision 3, 13000** |
-| DH02 | revision 1 tại vị trí 20 | revision 1 tại vị trí 21 | revision 1; chọn bản sao chuẩn tắc |
-| DH03 | revision 1, đang hoạt động | revision 2, **deleted=true** | revision 2, **deleted=true** |
+| DH02 | revision 1 at position 20 | revision 1 at position 21 | revision 1; pick canonical copy |
+| DH03 | revision 1, active | revision 2, **deleted=true** | revision 2, **deleted=true** |
 
-Nếu bài toán là **dựng ảnh trạng thái mới nhất**, max-version được chọn cho nguồn dữ liệu này. Khi tính tổng `amountCents` của các đơn **đang hoạt động**, phải **chọn phiên bản trước, sau đó mới loại bản được đánh dấu xóa**: DH01 = 13000, DH02 = 5000, DH03 đã xóa. Tổng là **18000 cents**. Cộng toàn bộ 7 dòng hoặc lọc tombstone trước khi chọn phiên bản đều có nguy cơ làm sai báo cáo.
+If the problem is **building the latest state snapshot**, max-version is chosen for this dataset. When summing `amountCents` of **active** orders, you must **select the version first, then exclude records marked deleted**: `DH01 = 13000`, `DH02 = 5000`, `DH03` is deleted. The total is **18000 cents**. Summing all 7 rows or filtering tombstones before version selection risks corrupting the report.
 
-Lưu ý cách chọn **bản đại diện cho DH02**: cả hai lần gửi có cùng version và cùng payload, nhưng khác vị trí nguồn. Khi chọn max-version cần thêm quy tắc phá hòa có tính xác định (ví dụ chọn `sourceSequence` nhỏ hơn). Chọn bản nào không làm đổi dữ liệu nghiệp vụ trong trường hợp này, nhưng giúp metadata đầu ra không thay đổi ngẫu nhiên giữa các lần chạy.
+Notice how **the representative for DH02** is chosen: both deliveries have the same version and payload, but different source positions. When choosing max-version, add a deterministic tie-breaker rule (e.g., choose the smaller `sourceSequence`). Which copy is picked does not alter business data here, yet keeps output metadata from changing randomly across runs.
 
-## 5. Định nghĩa hợp đồng lựa chọn bản ghi
+## 5. Defining the Record Selection Contract
 
-Trước khi viết code, có thể ghi rõ:
+Before writing code, specify:
 
-| Thành phần hợp đồng | Giá trị minh họa | Tác dụng |
+| Contract Component | Illustrative Value | Purpose |
 | --- | --- | --- |
-| Đơn vị đầu ra | Một bản đại diện cho mỗi `orderId` | Không còn nhiều bản sửa đổi của cùng đơn |
-| Khóa thực thể | `orderId` đã chuẩn hóa, duy nhất trong nguồn | Xác định phạm vi gộp |
-| Khóa bản sửa đổi | `(orderId, revision)` | Nhận diện cùng revision |
-| Thứ tự nguồn | `sourceSequence` tăng và duy nhất trong snapshot | Cơ sở cho first/last |
-| Quy tắc xung đột | Cùng khóa revision, payload khác nhau → **reject/quarantine** | Không tự chọn bản không có thẩm quyền |
-| Quy tắc hòa | Khi revision bằng nhau và payload giống nhau, ưu tiên sequence nhỏ hơn | Tạo đầu ra xác định |
-| Cờ xóa | Tombstone tham gia chọn; chỉ lọc ở bước tạo ảnh các bản còn hiệu lực | Không làm sống lại dữ liệu đã xóa |
-| Phạm vi dữ liệu | Source snapshot hoặc tập offset đã chốt | Tái lập kết quả |
-| Phiên bản luật | `dedupRuleVersion` và schema/version nguồn | Phân biệt retry với tính lại theo luật mới |
-| Chất lượng kết quả | Số dòng nhận, số bản sao, số revision, số khóa, số xung đột | Đối soát mất/trùng |
+| Output grain | One representative record per `orderId` | No multiple revisions of the same order remain |
+| Entity key | Normalized `orderId`, unique within source | Defines grouping scope |
+| Revision key | `(orderId, revision)` | Identifies the same revision |
+| Source order | Increasing and unique `sourceSequence` in snapshot | Basis for first/last |
+| Conflict rule | Same revision key, different payload → **reject/quarantine** | Avoids arbitrarily choosing an unauthoritative record |
+| Tie-breaker rule | On equal revision and identical payload, prefer smaller sequence | Yields deterministic output |
+| Delete flag | Tombstones participate in selection; filter only when projecting active records | Prevents resurrecting deleted data |
+| Data scope | Source snapshot or committed offset set | Reproducible results |
+| Rule version | `dedupRuleVersion` and source schema/version | Distinguishes retries from recomputing under new rules |
+| Output quality | Rows read, duplicates, revisions, keys, conflicts | Reconciles drops/duplicates |
 
-Đối với nhiều partition, `sourceSequence` của ví dụ phải là **thứ tự tổng có thẩm quyền** hoặc thứ tự theo từng khóa do nguồn cung cấp. Kafka offset đơn lẻ **chỉ có thứ tự bên trong một partition**; không được so offset của partition 0 với offset của partition 1 để kết luận sự kiện nào “cuối cùng” trên toàn hệ thống. Có thể dùng khóa `(topic, partition, offset)` để nhận diện sự kiện, nhưng bộ ba đó chưa tự tạo ra thứ tự nghiệp vụ giữa các partition.
+Across multiple partitions, `sourceSequence` in the example must be an **authoritative total order** or a per-key order provided by the source. A standalone Kafka offset **is ordered only within one partition**; never compare an offset from partition 0 with an offset from partition 1 to conclude which event is “last” system-wide. You can use `(topic, partition, offset)` to identify an event, but that triple does not itself establish business order across partitions.
 
-### Những bất biến quan trọng
+### Key Invariants
 
-- Sau lựa chọn, số bản ghi đại diện tối đa bằng số khóa thực thể duy nhất.
-- Mỗi khóa chỉ có **một** bản được chọn, với chính sách rõ ràng về tombstone.
-- Bản chọn first có thứ tự nguồn **nhỏ nhất** trong nhóm; last có thứ tự **lớn nhất**; max-version có version **lớn nhất**.
-- Với cùng khóa và version, các bản sao hợp lệ phải có payload nhất quán. Nếu xung đột, công đoạn dừng/cách ly theo hợp đồng.
-- Thay thứ tự duyệt bộ nhớ không được làm đổi kết quả khi thứ tự so sánh và quy tắc phá hòa đã được cố định.
-- Không làm mất dòng nguồn thô cần thiết cho audit hoặc dựng lại lịch sử nếu có yêu cầu truy vết.
+- After selection, the number of representative records is at most the number of unique entity keys.
+- Each key has **one** selected record, with an explicit tombstone policy.
+- First selection picks the **smallest** source order in the group; last picks the **largest**; max-version picks the **highest** version.
+- For the same key and version, valid copies must have consistent payloads. On conflict, the stage halts/quarantines per contract.
+- Changing in-memory iteration order must not alter the result once comparison order and tie-breakers are fixed.
+- Do not discard raw source rows needed for auditing or reconstructing history if traceability is required.
 
-## 6. Java 17: ba chiến lược bằng Comparator và Stream API
+## 6. Java 17: Three Strategies Using `Comparator` and the Stream API
 
-Ví dụ sau sử dụng Java 17. Nó cố định định nghĩa `sourceSequence` là một thứ tự toàn phần duy nhất của **snapshot một log đã chốt**. Hai bản cùng `(orderId, version)` chỉ được xem là bản gửi lại hợp lệ khi **payload nghiệp vụ giống nhau**. Ở đây payload gồm thời gian nghiệp vụ, mã khu vực, số tiền và cờ xóa; số thứ tự nguồn là metadata vận chuyển nên không tham gia so payload.
+The following example uses Java 17. It fixes `sourceSequence` as a unique total order of **a closed log snapshot**. Two records sharing `(orderId, version)` are treated as a valid redelivery only when their **business payload matches**. Here the payload consists of business time, region code, amount, and delete flag; `sourceSequence` is transport metadata and does not participate in payload comparison.
 
 ~~~java
 import java.time.Instant;
@@ -207,7 +207,7 @@ public final class SelectOrderRevision {
             Instant occurredAt, String region,
             long amountCents, boolean deleted) {}
 
-    // Bảo vệ giả định về nguồn trước khi chọn bản đại diện.
+    // Guard source assumptions before choosing a representative.
     private static Collection<Event> validateAndDedupSource(
             List<Event> input) {
 
@@ -225,7 +225,7 @@ public final class SelectOrderRevision {
                 throw new IllegalArgumentException("Invalid event: " + e);
             }
 
-            // Đọc lại đúng sự kiện ở cùng vị trí không tạo sự kiện mới.
+            // Rereading the exact event at the same position creates no new event.
             Event atPosition =
                     bySourceSequence.putIfAbsent(e.sourceSequence(), e);
             if (atPosition != null && !atPosition.equals(e)) {
@@ -233,7 +233,7 @@ public final class SelectOrderRevision {
                         "Conflicting source sequence: " + e.sourceSequence());
             }
 
-            // Cùng entity/version phải có cùng nội dung nghiệp vụ.
+            // Same entity/version must carry the same business content.
             RevisionKey key = new RevisionKey(e.orderId(), e.version());
             Payload payload = new Payload(
                     e.occurredAt(), e.region(),
@@ -249,17 +249,17 @@ public final class SelectOrderRevision {
 
     private static Comparator<Event> ranking(Choice choice) {
         return switch (choice) {
-            // Bản tốt nhất là bản có sequence nhỏ nhất.
+            // Best record is the one with the smallest sequence.
             case FIRST -> Comparator
                     .comparingLong(Event::sourceSequence)
                     .reversed();
 
-            // Bản tốt nhất là bản có sequence lớn nhất.
+            // Best record is the one with the largest sequence.
             case LAST -> Comparator
                     .comparingLong(Event::sourceSequence);
 
-            // Version cao nhất thắng; nếu cùng version và payload,
-            // chọn sequence nhỏ nhất để phá hòa có tính xác định.
+            // Highest version wins; if version and payload match,
+            // choose smaller sequence for deterministic tie-breaking.
             case HIGHEST_VERSION -> Comparator
                     .comparingLong(Event::version)
                     .thenComparing(Comparator
@@ -289,7 +289,7 @@ public final class SelectOrderRevision {
     public static long activeAmountCents(
             SortedMap<String, Event> selected) {
         return selected.values().stream()
-                .filter(e -> !e.deleted()) // Chỉ lọc sau khi chọn.
+                .filter(e -> !e.deleted()) // Filter only after selection.
                 .mapToLong(Event::amountCents)
                 .sum();
     }
@@ -325,15 +325,15 @@ public final class SelectOrderRevision {
 }
 ~~~
 
-### 6.1. Giải thích cách bộ chọn hoạt động
+### 6.1. Explaining How the Selector Works
 
-- `validateAndDedupSource` kiểm tra dữ liệu và bỏ những bản đọc lại **giống hệt ở cùng sourceSequence**. Bản gửi lại ở **vị trí nguồn khác** nhưng cùng revision và payload vẫn tồn tại ở mức vật lý; nó không làm tăng số thực thể ở đầu ra.
-- `ranking(FIRST)` đảo comparator theo sequence để `rank.compare(a,b) >= 0` chọn **sequence thấp hơn**. `LAST` chọn sequence cao hơn.
-- `ranking(HIGHEST_VERSION)` ưu tiên version cao nhất. Nếu hai dòng cùng version và payload, chọn vị trí nguồn nhỏ hơn làm quy tắc phá hòa. Nếu cùng version mà payload khác nhau, mã **ném lỗi trước khi lựa chọn**.
-- `Collectors.toMap` ghép theo `orderId` và dùng hàm chọn bản thắng có tính xác định theo comparator. Kết quả là `TreeMap` để duyệt theo orderId ổn định; **thứ tự key của map không quyết định bản ghi nào thắng**.
-- `activeAmountCents` chỉ loại tombstone **sau khi** đã chọn bản theo chiến lược. Nếu xóa được biểu diễn bằng bản sửa đổi mới nhất, thứ tự này ngăn việc “phục sinh” bản cũ.
+- `validateAndDedupSource` validates data and removes **identical rereads at the same `sourceSequence`**. A redelivery at a **different source position** with the same revision and payload still exists physically; it does not increase the entity count in the output.
+- `ranking(FIRST)` reverses the sequence comparator so `rank.compare(a,b) >= 0` chooses the **lower sequence**. `LAST` chooses the higher sequence.
+- `ranking(HIGHEST_VERSION)` prefers the highest version. If two rows share the same version and payload, it selects the smaller source position as a tie-breaker. If the same version has differing payloads, the code **throws an error before selection**.
+- `Collectors.toMap` groups by `orderId` and uses a deterministic winner function driven by the comparator. The result is a `TreeMap` for stable iteration by `orderId`; **map key order does not decide which record wins**.
+- `activeAmountCents` excludes tombstones **only after** choosing records by strategy. When deletion is represented by the latest revision, this order prevents “resurrecting” an older record.
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 FIRST:           [DH01=v1@10, DH02=v1@20, DH03=v1@30]
@@ -342,15 +342,15 @@ HIGHEST_VERSION: [DH01=v3@11, DH02=v1@20, DH03=v2@31]
 18000
 ~~~
 
-**Giới hạn cố ý của ví dụ:** record `Event` đòi đủ các trường kể cả đối với tombstone; nhiều hệ thống CDC thực tế phát tombstone với payload tối thiểu hoặc null. Khi đó phải thiết kế schema sự kiện và cách áp dụng xóa riêng. `sourceSequence` phải duy nhất và có thứ tự trong phạm vi dữ liệu đang chọn; nếu đọc nhiều log độc lập, không thể dùng trực tiếp các con số này như một thứ tự chung. Code không ghi database, không quản lý checkpoint và không bảo đảm chống ghi trùng vào sink; những nhiệm vụ đó thuộc hợp đồng vận hành của pipeline.
+**Intentional limitations of the example:** `Event` requires all fields even for tombstones; many real-world CDC systems emit tombstones with minimal or null payloads. In those cases, design dedicated event schemas and delete handling. `sourceSequence` must be unique and ordered within the selected dataset; when reading multiple independent logs, those numbers cannot be used directly as a unified order. The code does not write to a database, manage checkpoints, or guarantee idempotent sink writes; those responsibilities belong to the pipeline's operational contract.
 
-### 6.2. Vì sao không dùng merge function đơn giản?
+### 6.2. Why Not Use a Simple Merge Function?
 
-Hai cách viết sau nhìn gọn nhưng dễ gây sai lệch:
+These two idioms look concise but are error-prone:
 
 ~~~java
-// (a, b) -> a: giữ bản đầu theo thứ tự gặp khi gộp.
-// (a, b) -> b: giữ bản cuối theo thứ tự gặp khi gộp.
+// (a, b) -> a: keeps the first encountered record when merging.
+// (a, b) -> b: keeps the last encountered record when merging.
 Map<String, Event> result = source.stream()
         .collect(Collectors.toMap(
                 Event::orderId,
@@ -358,116 +358,116 @@ Map<String, Event> result = source.stream()
                 (a, b) -> b));
 ~~~
 
-Nếu chỉ có một `List` tuần tự và hợp đồng xác định **thứ tự của List là thẩm quyền**, `(a,b) -> b` có thể đáp ứng last wins. Nhưng với tập đầu vào được đọc từ `HashMap`, `unordered()`, nhiều nguồn phân vùng hoặc merge từ các worker, encounter order có thể thay đổi. Một lần chạy lại có thể giữ bản khác mà không hề thay dữ liệu nghiệp vụ. Khi cần tính tái lập, hãy đưa thứ tự ra **thành một trường có nguồn gốc rõ ràng**, rồi so sánh tường minh.
+If you have only a sequential `List` and the contract defines **the `List`'s order as authoritative**, `(a,b) -> b` can satisfy last wins. However, with inputs read from a `HashMap`, `unordered()`, multiple partitioned sources, or merges across workers, encounter order can change. A rerun might retain a different record without any business data changing. When reproducibility is needed, externalize order **into a field with clear provenance** and compare explicitly.
 
-## 7. Chọn bản ghi trước hay sau normalize, filter và join?
+## 7. Select Before or After Normalize, Filter, and Join?
 
-### 7.1. Khóa chuẩn hóa và nhận diện trùng
+### 7.1. Normalized Keys and Duplicate Detection
 
-Nếu mã `orderId` được phép có khoảng trắng bao quanh, `" DH01 "` và `"DH01"` có thể đại diện cùng một thực thể **chỉ khi hợp đồng cho phép chuẩn hóa đó**. Ngược lại, tùy tiện đổi chữ hoa/thường hoặc bỏ dấu gạch có thể hợp nhất hai ID khác nhau. Cần giữ cả khóa nguồn và khóa chuẩn nếu cần audit các xung đột.
+If `orderId` is allowed to have surrounding whitespace, `" DH01 "` and `"DH01"` can represent the same entity **only when the contract permits that normalization**. Conversely, arbitrarily changing case or removing hyphens can merge two distinct IDs. Keep both the raw source key and normalized key when auditing conflicts.
 
-**Không dùng toàn bộ record làm khóa trùng thực thể** nếu mục tiêu là “một bản sửa đổi được chọn trên mỗi orderId”: hai revision có nội dung khác nhau sẽ không bao giờ bằng nhau. Cũng không dùng chỉ `orderId` để dedup event khi muốn giữ lịch sử từng thay đổi.
+**Do not use the entire record as the entity deduplication key** if the goal is “one selected revision per `orderId`”: two revisions with differing content will never be equal. Likewise, do not use only `orderId` to deduplicate events when change history must be preserved.
 
-### 7.2. Lọc trạng thái sau lựa chọn
+### 7.2. Filter Status After Selection
 
-Giả sử `DH03` có revision 1 còn hoạt động và revision 2 là tombstone. Nếu viết:
+Suppose `DH03` has active revision 1 and tombstone revision 2. If you write:
 
 ~~~java
-// Sai nếu mục tiêu là dựng trạng thái hiện hành:
+// Wrong if the goal is to build current state:
 source.stream()
         .filter(e -> !e.deleted())
-        .collect(/* chọn bản có version cao nhất */);
+        .collect(/* select highest version */);
 ~~~
 
-thì revision 2 bị loại quá sớm; revision 1 có thể bị giữ như thể đơn chưa từng bị xóa. Với yêu cầu dựng ảnh trạng thái mới nhất, cần **giữ tombstone tham gia chọn revision**, sau đó mới xét có nên hiện thực thể trong danh sách hoạt động hay không.
+then revision 2 is dropped too early; revision 1 may be kept as if the order were never deleted. To build the latest state snapshot, **include tombstones during revision selection**, then decide whether to project the entity in the active list.
 
-Tương tự, nếu một đơn phiên bản cũ có `status = ACTIVE` còn phiên bản mới có `status = CANCELLED`, lọc `ACTIVE` trước khi chọn max-version sẽ làm báo cáo chứa đơn đã hủy. Cần xác định chỉ số đang đo **trạng thái hiện tại** hay **tất cả sự kiện từng ACTIVE**; hai câu hỏi đòi thứ tự xử lý khác nhau.
+Similarly, if an older order version has `status = ACTIVE` while a newer version has `status = CANCELLED`, filtering `ACTIVE` before choosing max-version will leave a cancelled order in the report. Clarify whether the metric measures **current state** or **all events that were ever ACTIVE**; the two questions require different processing orders.
 
-### 7.3. Khử trùng trước khi join và aggregate
+### 7.3. Deduplicate Before Join and Aggregate
 
-Nếu một bản ghi đơn hàng có ba revision và bảng khu vực có hai phiên bản hiệu lực, join trực tiếp có thể tạo sáu dòng. Tổng hợp `SUM(amount)` sẽ bị nhân bản, ngay cả khi phép cộng chính xác. Với báo cáo trạng thái hiện hành:
+If an order has three revisions and a region table has two effective versions, joining directly can produce six rows. Aggregating `SUM(amount)` will be multiplied, even though the addition itself is accurate. For a current-state report:
 
-1. Chuẩn hóa và kiểm tra schema/khóa.
-2. Khử trùng vật lý và xử lý xung đột revision.
-3. Chọn một bản có hiệu lực cho mỗi thực thể theo hợp đồng.
-4. Áp chính sách tombstone, trạng thái và lọc nghiệp vụ.
-5. Join bảng tham chiếu đúng phiên bản hoặc theo thời điểm hiệu lực.
-6. GroupBy và tổng hợp, kiểm tra số dòng và bất biến.
+1. Normalize and validate schema/keys.
+2. Deduplicate physical repeats and handle revision conflicts.
+3. Select one effective record per entity per contract.
+4. Apply tombstone, status, and business filters.
+5. Join reference tables at the right version or effective timestamp.
+6. `GroupBy` and aggregate, verifying row counts and invariants.
 
-Với thống kê “số lần cập nhật trong ngày”, **không được gộp các revision hợp lệ**: khi đó cần khử bản sao theo eventId nhưng giữ mọi sự kiện cập nhật khác nhau. Việc xếp thứ tự các bước phải đi theo **grain của kết quả**.
+For a statistic like “number of updates per day,” **do not collapse valid revisions**: deduplicate repeats by `eventId`, while retaining every distinct update event. Step ordering must follow **the grain of the output**.
 
-## 8. Batch, streaming và xử lý phân tán
+## 8. Batch, Streaming, and Distributed Processing
 
-### 8.1. Batch: kết quả tái lập được
+### 8.1. Batch: Reproducible Results
 
-Batch thường xử lý một tập dữ liệu hữu hạn, có thể nhóm theo `orderId` rồi chọn bản. Để chạy lại cho cùng kết quả, cần cố định:
+Batch jobs usually process a finite dataset, grouping by `orderId` to pick a record. For deterministic reruns, fix:
 
-- Source snapshot/manifest, schema và phiên bản bảng mã.
-- Khóa thực thể, phiên bản luật chuẩn hóa và chiến lược first/last/max-version.
-- Trường sắp thứ tự có thẩm quyền, quy tắc phá hòa và cách xử lý xung đột.
-- Phạm vi thời gian, chính sách tombstone và phiên bản kết quả đầu ra.
+- Source snapshot/manifest, schema, and lookup-table versions.
+- Entity key, normalization rule version, and first/last/max-version strategy.
+- Authoritative ordering field, tie-breaker rules, and conflict handling.
+- Time range, tombstone policy, and output version.
 
-Khi chạy lại với cùng dữ liệu, chiến lược chọn phải **bất biến khi đảo thứ tự đọc** nếu hợp đồng dựa trên `sourceSequence` hoặc `version`, chứ không dựa vào encounter order. Nếu dữ liệu đầu vào thay đổi vì backfill, kết quả mới có thể khác hợp lệ và cần phiên bản công bố mới.
+When rerunning on the same data, selection must be **invariant to read-order permutations** if the contract relies on `sourceSequence` or `version` rather than encounter order. If input data changes due to a backfill, the new output may legitimately differ and should receive a new publication version.
 
-### 8.2. Streaming: cập nhật không theo thứ tự và thời gian giữ state
+### 8.2. Streaming: Out-of-Order Updates and State Retention
 
-Streaming thường có **at-least-once delivery**, khiến sự kiện có thể được nhận lại sau retry hoặc restart. Nếu chọn max-version, trạng thái theo khóa có thể lưu `maxVersion` và payload đã chọn. Một sự kiện version thấp đến sau phải được nhận diện là **cũ**, không ghi đè trạng thái hiện hành; cùng version/payload thì là bản sao; cùng version/payload khác thì thành xung đột.
+Streaming typically uses **at-least-once delivery**, meaning events can arrive again after retries or restarts. Under max-version, keyed state can store `maxVersion` and the selected payload. A lower-version event arriving later must be recognized as **stale** without overwriting current state; equal version with identical payload is a duplicate; equal version with differing payload becomes a conflict.
 
-Ví dụ logic khái niệm cho một thực thể:
+Conceptual per-entity logic:
 
 ~~~text
 event.version > state.version
-    -> cập nhật state bằng event (kể cả tombstone)
+    -> update state with event (including tombstones)
 
-event.version == state.version và payload giống nhau
-    -> không thay đổi state (duplicate)
+event.version == state.version and payload matches
+    -> leave state unchanged (duplicate)
 
-event.version == state.version và payload khác nhau
-    -> phát hiện xung đột, cách ly/cảnh báo
+event.version == state.version and payload differs
+    -> detect conflict, quarantine/alert
 
 event.version < state.version
-    -> sự kiện cũ; không ghi đè trạng thái hiện hành
+    -> stale event; do not overwrite current state
 ~~~
 
-Với **first wins**, trạng thái theo khóa giữ sequence nhỏ nhất; với **last wins**, giữ sequence lớn nhất theo thứ tự đã thống nhất. Nếu nguồn không cung cấp thứ tự tổng ổn định, kết quả “first/last được nhận” có thể phụ thuộc lịch chạy và retry. Cần xác định liệu kết quả tạm được phép điều chỉnh khi có bản đến muộn hay không.
+Under **first wins**, keyed state retains the smallest sequence; under **last wins**, it retains the largest sequence under the agreed order. If the source lacks a stable total order, “first/last received” can depend on scheduling and retries. Decide whether provisional results may be revised when late records arrive.
 
-Bài toán giữ state dài hạn có giới hạn bộ nhớ. Nếu áp TTL 24 giờ rồi quên khóa đã thấy, một bản sao xuất hiện sau 48 giờ có thể được nhận như mới. Vì vậy, **khả năng dedup chỉ được đảm bảo trong phạm vi retention/state đã chốt**. Với cửa sổ sự kiện, phải xác định khóa cửa sổ, `eventTime`, watermark, độ trễ cho phép và chính sách cập nhật khi late event xuất hiện. Watermark **không thay thế** version hay event ID.
+Long-term state retention faces memory limits. If a 24-hour TTL expires and forgets a seen key, a duplicate arriving after 48 hours may be treated as new. Thus, **dedup capability is guaranteed only within the committed retention/state window**. For event-time windows, specify window key, `eventTime`, watermark, allowed lateness, and update policy when late events appear. Watermarks **do not replace** versions or event IDs.
 
-### 8.3. Phân tán: quy tắc kết hợp phải độc lập thứ tự worker
+### 8.3. Distributed: Merge Rules Must Be Worker-Order Independent
 
-Khi nhiều partition xử lý song song, thứ tự mà các worker hoàn tất là không xác định. Một merge `(a,b) -> b` dựa trên thứ tự kết quả đến có thể làm thay đổi bản được giữ theo lịch thực thi. Nếu chọn bản thắng bằng **một thứ tự tổng ổn định**, việc gộp các tập trung gian có thể thực hiện theo bất kỳ thứ tự nào mà vẫn ra cùng kết quả.
+When multiple partitions execute in parallel, the order in which workers finish is nondeterministic. A merge `(a,b) -> b` based on result arrival order can alter the retained record depending on execution timing. If the winner is chosen using **a stable total order**, intermediate sets can be merged in any order and still produce the same outcome.
 
-Ví dụ max-version với quy tắc phá hòa đã xác định cho phép tính bản tốt nhất cục bộ mỗi partition rồi lấy **max theo cùng comparator** trên những bản tốt nhất. Nhưng việc phát hiện **cùng version có payload xung đột** phải được bảo toàn qua các partition; chỉ giữ một đại diện ở local stage mà bỏ thông tin xung đột có thể khiến lỗi không bao giờ được thấy. Có thể phân vùng theo khóa thực thể và kiểm tra xung đột tại cùng nơi, hoặc dùng bước đối soát toàn cục.
+For example, max-version with a deterministic tie-breaker allows computing a local best per partition and then taking the **max under the same comparator** across local winners. However, detection of **conflicting payloads at the same version** must be preserved across partitions; keeping only a local representative while dropping conflict info can hide errors forever. Partition by entity key and check conflicts in one place, or add a global reconciliation stage.
 
-Nếu thứ tự theo `sourceSequence` chỉ có nghĩa **trong từng partition**, không được merge bằng so sánh các số offset rời rạc. Cần nguồn cấp thứ tự theo khóa hoặc một quy tắc nghiệp vụ khác. Khi repartition, rebalance hay retry, checkpoint phải khớp với trạng thái dedup và vị trí nguồn; không được nhận lại sự kiện rồi cộng doanh thu thêm một lần.
+If `sourceSequence` order is meaningful **only within each partition**, do not merge by comparing disconnected offset numbers. Require a source-provided per-key sequence or another business rule. During repartitioning, rebalancing, or retries, checkpoints must align with dedup state and source positions; never re-consume an event and add revenue a second time.
 
-**Backpressure** và lỗi downstream không được làm thay đổi tiêu chí chọn bản. Nếu kho lưu bản đại diện chậm, worker có thể giảm tốc nhận, lưu checkpoint đúng vị trí hoặc đưa sự kiện lỗi vào nhánh quarantine theo hợp đồng; không được âm thầm thả những revision “không tiện xử lý”.
+**Backpressure** and downstream errors must not alter selection criteria. If the representative store is slow, workers may throttle ingestion, checkpoint at the proper boundary, or route bad events to quarantine per contract; never silently drop revisions that are “inconvenient to process.”
 
-## 9. Kiểm chứng dữ liệu, kết quả và lỗi
+## 9. Verifying Data, Outputs, and Errors
 
-### 9.1. Ma trận kiểm thử
+### 9.1. Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Một khóa chỉ xuất hiện một lần | Cả ba chiến lược đều giữ dòng đó |
-| Cùng orderId, nhiều revision | First/last/max-version chọn đúng theo nguồn/phiên bản |
-| Cập nhật cũ đến muộn | Last theo arrival có thể khác max-version; không được đánh đồng |
-| Cùng sourceSequence và payload hoàn toàn giống | Có thể coi là đọc lại cùng vị trí |
-| Cùng sourceSequence nhưng payload khác | Từ chối xung đột nguồn |
-| Cùng orderId + revision, payload giống, khác sequence | Được nhận là bản gửi lại hợp lệ; chọn theo chiến lược và tie-breaker |
-| Cùng orderId + revision, payload khác | Báo lỗi hoặc quarantine theo hợp đồng |
-| Revision cao nhất là tombstone | Không phục sinh revision cũ khi xuất ảnh trạng thái |
-| Hai tenant cùng orderId | Không gộp nếu khóa đúng là (tenantId, orderId) |
-| Có bản ghi thiếu khóa hoặc version sai | Không âm thầm chọn; đưa vào xử lý lỗi |
-| Đảo thứ tự trong List | Cùng kết quả khi dùng sequence/version có thẩm quyền |
-| Chạy song song hoặc đổi partition | Cùng bản đại diện theo comparator tổng ổn định |
-| State TTL hết hạn rồi bản gửi lại đến | Phản ánh đúng giới hạn dedup; kiểm tra rủi ro trùng |
-| Replay sau crash | Không cập nhật/cộng trùng trong sink; state và checkpoint nhất quán |
-| Đếm trạng thái sau chọn | Số đơn và tổng tiền không bị nhân bản bởi revision |
+| Key appears only once | All three strategies keep that row |
+| Same `orderId`, multiple revisions | First/last/max-version select accurately by source/version |
+| Old update arrives late | Last-by-arrival may differ from max-version; do not equate them |
+| Same `sourceSequence` and identical payload | Can be treated as rereading the same position |
+| Same `sourceSequence` but differing payload | Reject source conflict |
+| Same `orderId + revision`, identical payload, different sequence | Recognized as valid redelivery; select by strategy and tie-breaker |
+| Same `orderId + revision`, differing payload | Error or quarantine per contract |
+| Highest revision is a tombstone | Do not resurrect old revision when projecting state |
+| Two tenants share `orderId` | Do not merge if the true key is `(tenantId, orderId)` |
+| Record missing key or invalid version | Do not silently select; route to error handling |
+| Reversed `List` order | Same result when using authoritative sequence/version |
+| Parallel execution or changed partitioning | Same representative under stable total comparator |
+| State TTL expires then redelivery arrives | Reflects exact dedup limits; assess duplicate risk |
+| Replay after crash | No duplicate updates/additions in sink; state and checkpoint consistent |
+| Count states after selection | Order count and total amount not multiplied by revisions |
 
-### 9.2. Những phép đối soát cần đo
+### 9.2. Reconciliation Counts to Measure
 
-Với bộ dữ liệu ở phần 4:
+For the dataset in Section 4:
 
 \[
 N_{\text{physical}} = 7,\quad
@@ -475,7 +475,7 @@ N_{\text{unique revisions}} = 6,\quad
 N_{\text{entity keys}} = 3
 \]
 
-Với max-version:
+Under max-version:
 
 \[
 N_{\text{selected}} = 3,\quad
@@ -483,22 +483,22 @@ N_{\text{active}} = 2,\quad
 N_{\text{deleted}} = 1
 \]
 
-Kiểm tra `N_selected = N_active + N_deleted` trong snapshot khi mỗi thực thể có một đại diện, và `N_selected = N_entity keys` nếu mọi khóa hợp lệ đều được giữ đại diện, kể cả tombstone. Nên ghi thêm `duplicateDeliveryCount`, `conflictingRevisionCount`, số bản bị loại do cũ hơn, số bản đã xóa và phiên bản nguồn.
+Verify `N_selected = N_active + N_deleted` in the snapshot when each entity has one representative, and `N_selected = N_entity keys` if every valid key retains a representative, including tombstones. Also log `duplicateDeliveryCount`, `conflictingRevisionCount`, stale-dropped count, deleted count, and source version.
 
-**Không nên coi số dòng giảm sau dedup là thành công duy nhất.** Một pipeline có thể giảm từ 7 xuống 3 mà vẫn giữ sai revision DH01 hoặc phục sinh DH03. Cần kiểm tra **đúng khóa, đúng bản thắng, đúng trạng thái nghiệp vụ và đúng tổng hợp sau chọn**.
+**Do not treat row-count reduction after dedup as the sole measure of success.** A pipeline can reduce 7 rows to 3 while still keeping the wrong revision for `DH01` or resurrecting `DH03`. Verify **correct keys, correct winners, correct business statuses, and correct post-selection aggregates**.
 
-### 9.3. Kiểm thử tính chất
+### 9.3. Property-Based Testing
 
-Với mọi tập hợp đầu vào hợp lệ và không có xung đột:
+For every valid, conflict-free input set:
 
-- **Hoán vị:** đổi thứ tự các phần tử không đổi bản được chọn khi tiêu chí là sequence/version có thẩm quyền.
-- **Phân lô:** chia tập đầu vào thành nhiều nhóm rồi gộp theo đúng comparator không làm đổi bản thắng; phải bảo toàn bước phát hiện xung đột.
-- **Đọc lặp:** phát lại đúng các sự kiện (cùng ID/sequence và payload) không đổi tập bản đại diện.
-- **Đơn điệu max-version:** thêm một revision *thấp hơn* phiên bản đang chọn không được làm đổi trạng thái hiện hành; thêm revision cao hơn hợp lệ sẽ thay kết quả.
-- **Tombstone:** sau khi chọn revision xóa cao nhất, bản active cũ không được xuất trong báo cáo trạng thái hiện hành.
-- **Chạy lại:** cùng source cut và rule version cho cùng kết quả; sink không append trùng vì retry.
+- **Permutation:** reordering elements does not alter selected records when the criterion is authoritative sequence/version.
+- **Chunking:** splitting input into groups and merging with the same comparator does not alter the winner; conflict detection must be preserved.
+- **Idempotent rereads:** replaying exact events (same ID/sequence and payload) does not alter the representative set.
+- **Max-version monotonicity:** adding a revision *lower* than the selected one must not change current state; adding a valid higher revision updates the result.
+- **Tombstone:** after selecting a highest-version delete revision, older active records must not appear in the current-state report.
+- **Rerun:** same source cut and rule version yield identical output; sink does not append duplicates on retry.
 
-Một phép kiểm thử minh họa với code Java trên:
+An illustrative check on the Java code above:
 
 ~~~java
 import java.util.*;
@@ -524,49 +524,49 @@ if (selected.get("DH01").version() != 3
 }
 ~~~
 
-Đoạn kiểm thử cần đặt trong một phương thức có biến `source` được khai báo như phần 6; trong dự án thực, nên triển khai bằng framework kiểm thử và dữ liệu biến thiên nhiều hơn. Cần bổ sung ca xung đột cùng revision và các điều kiện cửa sổ/state nếu pipeline chạy streaming.
+This snippet belongs inside a method where `source` is declared as in Section 6; in production projects, implement it with a testing framework and broader test data. Add same-revision conflict cases and window/state conditions if the pipeline runs in streaming mode.
 
-## 10. Các lỗi thường gặp khi triển khai
+## 10. Common Implementation Pitfalls
 
-**Dùng `distinct()` để chọn phiên bản mới nhất.** `Stream.distinct()` dựa trên `equals()/hashCode()`, thường loại dòng giống hệt chứ **không chọn bản có version cao nhất theo khóa thực thể**. Với record chứa cả version và amount, hai revision khác nhau vẫn là hai phần tử khác nhau. Cần định nghĩa khóa nhóm và comparator hoặc collector phù hợp.
+**Using `distinct()` to pick the latest version.** `Stream.distinct()` relies on `equals()/hashCode()`, typically removing identical rows rather than **picking the highest version per entity key**. For records containing both version and amount, two distinct revisions remain two distinct elements. Define a grouping key and an appropriate comparator or collector.
 
-**Dùng `(old, current) -> current` trên nguồn không ổn định thứ tự.** Khi thực thi phân tán hoặc nguồn không có encounter order xác định, bản thắng có thể đổi giữa hai lần chạy. Phải so theo số thứ tự/version có thẩm quyền.
+**Using `(old, current) -> current` on order-unstable sources.** Under distributed execution or sources without deterministic encounter order, the winner can vary across runs. Compare by authoritative sequence/version instead.
 
-**Cho version lớn hơn luôn thắng dù version đến từ hai nguồn không tương thích.** Các số revision độc lập không biểu diễn thứ tự toàn cục. Cần hợp đồng hợp nhất dữ liệu giữa các nguồn hoặc một hệ thống phân xử.
+**Assuming a higher version always wins even across incompatible sources.** Independent revision numbers do not form a global order. Establish a cross-source merge contract or an arbitration system.
 
-**Lọc bản ghi xóa trước khi xác định trạng thái mới nhất.** Cách này làm sống lại các phiên bản cũ. Tombstone tham gia chọn, sau đó mới quyết định đầu ra hiển thị.
+**Filtering out delete records before determining latest state.** This resurrects older versions. Tombstones must participate in selection before deciding visible output.
 
-**Gộp theo ID sai đơn vị.** Hai lần giao hợp lệ của cùng đơn bị tính thành một nếu grain cần là lần giao; hai tenant bị gộp nếu thiếu `tenantId` trong khóa.
+**Grouping by the wrong ID grain.** Two valid deliveries of the same order collapse into one if the needed grain is delivery attempt; two tenants merge if `tenantId` is missing from the key.
 
-**Tự động chọn một payload khi cùng version có xung đột.** Việc chọn theo “đến cuối” có thể che giấu lỗi nguồn và tạo kết quả khác khi retry. Cần phát hiện và xử lý xung đột theo chính sách được duyệt.
+**Automatically picking one payload when the same version conflicts.** Picking by “arrived last” can hide source bugs and produce varying results on retry. Detect and resolve conflicts per approved policy.
 
-**Tin rằng dedup tại bộ nhớ bảo đảm không ghi trùng.** Nếu crash sau ghi sink nhưng trước checkpoint, cùng sự kiện có thể chạy lại. Cần upsert/idempotent sink, transaction hoặc ranh giới commit phù hợp.
+**Assuming in-memory dedup prevents duplicate writes.** If a crash happens after writing to the sink but before checkpointing, the same event can rerun. Use upsert/idempotent sinks, transactions, or proper commit boundaries.
 
-**Không giới hạn rõ thời gian lưu state.** Sau khi state dedup bị xóa theo TTL, sự kiện cũ vẫn có thể quay lại. Cần đối chiếu TTL với thời gian retry, độ trễ và retention của nguồn.
+**Not explicitly bounding state retention.** Once dedup state expires by TTL, old events can still return. Align TTL with source retry duration, latency, and log retention.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-Một hệ thống theo dõi một đơn `DH09` nhận các dòng sau theo `sourceSequence`:
+A system tracking order `DH09` receives the following rows ordered by `sourceSequence`:
 
-| Sequence | Revision | Trạng thái | Thời gian nghiệp vụ |
+| Sequence | Revision | Status | Business Time |
 | ---: | ---: | --- | --- |
 | 50 | 1 | CREATED | 08:00 |
 | 51 | 4 | SHIPPED | 09:30 |
 | 52 | 3 | PACKED | 09:00 |
 | 53 | 4 | SHIPPED | 09:30 |
 
-Giả sử hai dòng revision 4 có payload giống hệt nhau và mọi dữ liệu hợp lệ.
+Assume both revision 4 rows have identical payloads and all data is valid.
 
-**Câu hỏi 1:** First theo sequence chọn dòng nào? — **Revision 1 tại sequence 50**.
+**Question 1:** Which row does first-by-sequence select? — **Revision 1 at sequence 50**.
 
-**Câu hỏi 2:** Last theo sequence chọn dòng nào? — **Revision 4 tại sequence 53**, dù đó là bản gửi lại nội dung đã có.
+**Question 2:** Which row does last-by-sequence select? — **Revision 4 at sequence 53**, even though it is a redelivery of existing content.
 
-**Câu hỏi 3:** Max-version chọn dòng nào? — **Revision 4**; nếu quy tắc phá hòa chọn sequence nhỏ nhất giữa các bản sao cùng phiên bản, chọn **sequence 51**.
+**Question 3:** Which row does max-version select? — **Revision 4**; if the tie-breaker chooses the smallest sequence among same-version duplicates, it selects **sequence 51**.
 
-**Câu hỏi 4:** Nếu dòng sequence 53 có cùng revision 4 nhưng trạng thái `CANCELLED` thay vì `SHIPPED` thì xử lý thế nào? — **Xung đột cùng revision**. Không tự chọn 53; cần cách xử lý được nguồn và nghiệp vụ xác nhận.
+**Question 4:** If row at sequence 53 has the same revision 4 yet status `CANCELLED` instead of `SHIPPED`, how should it be handled? — **Same-revision conflict**. Do not automatically pick 53; handle via a source- and business-confirmed resolution path.
 
-**Câu hỏi 5:** Nếu revision 5 là tombstone nhưng dữ liệu đến muộn, để dựng trạng thái hiện hành phải làm gì? — Cho tombstone tham gia chọn max-version, sau đó xuất trạng thái đã xóa hoặc loại khỏi danh sách active. Không lọc tombstone trước khi chọn.
+**Question 5:** If revision 5 is a tombstone arriving late, what is required to build current state? — Include the tombstone in max-version selection, then emit deleted status or exclude it from the active list. Do not filter tombstones before selection.
 
-**Câu hỏi 6:** Nếu bài toán là số lần chuyển trạng thái từ CREATED sang PACKED rồi SHIPPED, có được gộp tất cả thành một dòng trước khi tính không? — **Không**. Đó là phân tích **lịch sử sự kiện**, cần giữ các chuyển trạng thái hợp lệ và chỉ loại bản gửi lại theo định danh sự kiện hoặc revision.
+**Question 6:** If the problem counts state transitions from `CREATED` to `PACKED` to `SHIPPED`, can all rows be collapsed into one before counting? — **No**. That is **event-history analysis**, requiring retention of valid state transitions while deduplicating only redeliveries by event or revision identity.
 
-Khi thiết kế bước **khử trùng lặp**, hãy chốt rõ **thực thể nào được coi là một, trường nào quyết định bản đầu/cuối, nguồn version nào có thẩm quyền, xử lý xung đột và tombstone thế nào, cũng như có thể tái lập kết quả sau retry hay không**. Khi những điều kiện đó được thể hiện thành hợp đồng và kiểm thử, pipeline Java Stream, batch, streaming hoặc phân tán mới có thể loại bản sao mà vẫn giữ đúng lịch sử và trạng thái nghiệp vụ.
+When designing a **deduplication** step, lock down **which entities count as one, which field defines first/last, which version source is authoritative, how conflicts and tombstones are handled, and whether results remain reproducible after retries**. Only when those rules are captured in contracts and tests can Java Stream, batch, streaming, or distributed pipelines remove duplicates while preserving accurate history and business state.

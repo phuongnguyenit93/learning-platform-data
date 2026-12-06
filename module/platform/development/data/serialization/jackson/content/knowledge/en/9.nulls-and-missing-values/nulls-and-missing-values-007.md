@@ -1,16 +1,16 @@
-# Áp dụng JsonInclude cho giá trị null, rỗng và mặc định
+# Applying JsonInclude for Null, Empty, and Default Values
 
-Khi serialize một object Java thành JSON, Jackson có thể đưa mọi thuộc tính vào output, kể cả thuộc tính đang có giá trị `null`, chuỗi rỗng, collection rỗng hoặc giá trị mặc định như `0` và `false`. Trong nhiều API, ta muốn bỏ một số giá trị để JSON gọn hơn hoặc để thể hiện đúng hợp đồng dữ liệu.
+When serializing a Java object into JSON, Jackson can include every property in the output, including properties currently holding `null`, empty strings, empty collections, or default values such as `0` and `false`. In many APIs, we want to omit certain values to keep the JSON concise or to accurately reflect the data contract.
 
-Jackson cung cấp annotation **`@JsonInclude`** để quy định khi nào một thuộc tính được đưa vào JSON. Annotation này có thể áp dụng ở cấp lớp hoặc từng thuộc tính; cấu hình của `ObjectMapper` cũng có thể đặt chính sách mặc định cho toàn ứng dụng. Ngoài việc quyết định có xuất một property hay không, Jackson còn cho phép quy định cách lọc các phần tử bên trong collection, array hoặc Map.
+Jackson provides the **`@JsonInclude`** annotation to specify when a property is included in JSON. This annotation can be applied at the class level or per property; `ObjectMapper` configuration can also set a default policy for the entire application. Beyond deciding whether to emit a property, Jackson also allows specifying how elements inside a collection, array, or Map are filtered.
 
-Điểm quan trọng là phải phân biệt rõ `null`, giá trị rỗng và giá trị mặc định. Chúng không đồng nghĩa với nhau, và mỗi chế độ `JsonInclude.Include` có tiêu chí riêng.
+The key point is to clearly distinguish `null`, empty values, and default values. They are not synonymous, and each `JsonInclude.Include` mode has its own criteria.
 
-## 1. JsonInclude dùng để làm gì?
+## 1. What Is JsonInclude Used For?
 
-`@JsonInclude` thuộc Jackson Annotations. Nó điều khiển việc **serialize**: một property hoặc nội dung bên trong property có được ghi vào JSON hay không.
+`@JsonInclude` belongs to Jackson Annotations. It controls **serialization**: whether a property or the content inside a property is written to JSON.
 
-Ví dụ, một DTO có nhiều thuộc tính tùy chọn:
+For example, a DTO has several optional properties:
 
 ```java
 public class Profile {
@@ -20,11 +20,11 @@ public class Profile {
     private Integer age;
     private boolean active;
 
-    // Constructor, getter và setter
+    // Constructor, getters, and setters
 }
 ```
 
-Nếu `nickname` là `null`, `roles` là list rỗng, `age` là `null` và `active` là `false`, output mặc định có thể chứa tất cả các thuộc tính đó:
+If `nickname` is `null`, `roles` is an empty list, `age` is `null`, and `active` is `false`, the default output may include all of those properties:
 
 ```json
 {
@@ -36,49 +36,49 @@ Nếu `nickname` là `null`, `roles` là list rỗng, `age` là `null` và `acti
 }
 ```
 
-Nếu muốn bỏ thuộc tính null, có thể đặt:
+If you want to omit `null` properties, you can add:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class Profile {
-    // Các thuộc tính và accessor
+    // Properties and accessors
 }
 ```
 
-Khi đó, `nickname` và `age` không xuất hiện trong JSON. `roles` vẫn là `[]` và `active` vẫn là `false`, vì hai giá trị này không phải null.
+Then `nickname` and `age` do not appear in the JSON. `roles` remains `[]` and `active` remains `false`, because those two values are not `null`.
 
-### 1.1. JsonInclude chỉ điều khiển output
+### 1.1. JsonInclude only controls output
 
-`@JsonInclude` là quy tắc serialize. Nó không tự quy định cách deserialize khi JSON đầu vào thiếu field hoặc có giá trị `null`.
+`@JsonInclude` is a serialization rule. It does not dictate deserialization behavior when input JSON lacks a field or contains a `null` value.
 
-Ví dụ, nếu `nickname` bị bỏ khỏi JSON do `NON_NULL`, khi đọc JSON đó trở lại, Jackson không tự suy ra rằng `nickname` phải nhận một giá trị mặc định nghiệp vụ. Hành vi khi field bị thiếu còn phụ thuộc constructor, setter, giá trị khởi tạo của field và cấu hình deserialize.
+For example, if `nickname` is omitted from JSON due to `NON_NULL`, when reading that JSON back, Jackson does not automatically infer that `nickname` must receive a business default value. Behavior when a field is missing also depends on constructors, setters, field initializers, and deserialization configuration.
 
-Nếu cần quy định cách xử lý `null` khi đọc JSON, hãy tìm hiểu `@JsonSetter`, `Nulls`, creator properties và các `DeserializationFeature` tương ứng. Không nên dùng `@JsonInclude` như một cơ chế validation hoặc defaulting cho input.
+If you need to specify how `null` is handled when reading JSON, look into `@JsonSetter`, `Nulls`, creator properties, and the corresponding `DeserializationFeature` settings. Do not use `@JsonInclude` as a validation or defaulting mechanism for input.
 
-## 2. Các chế độ JsonInclude.Include
+## 2. JsonInclude.Include Modes
 
-`JsonInclude.Include` cung cấp những chế độ thường dùng sau:
+`JsonInclude.Include` provides the following commonly used modes:
 
-| Chế độ | Điều kiện đưa property vào JSON |
+| Mode | Condition to include property in JSON |
 |---|---|
-| `ALWAYS` | Luôn đưa vào, kể cả khi giá trị là `null` hoặc rỗng. |
-| `NON_NULL` | Chỉ đưa vào khi giá trị không phải `null`. |
-| `NON_ABSENT` | Bỏ giá trị null hoặc absent, đặc biệt hữu ích với kiểu tham chiếu như `Optional`. |
-| `NON_EMPTY` | Bỏ null, absent và giá trị rỗng như chuỗi rỗng, array rỗng, collection rỗng hoặc Map rỗng. |
-| `NON_DEFAULT` | Bỏ giá trị được xem là mặc định theo quy tắc của Jackson. |
-| `CUSTOM` | Dùng filter tùy chỉnh để quyết định giá trị nào bị loại. |
-| `USE_DEFAULTS` | Dùng chính sách mặc định từ cấp cấu hình cao hơn. |
+| `ALWAYS` | Always include, even when the value is `null` or empty. |
+| `NON_NULL` | Include only when the value is not `null`. |
+| `NON_ABSENT` | Omit `null` or absent values, especially useful with reference types such as `Optional`. |
+| `NON_EMPTY` | Omit `null`, absent, and empty values such as empty strings, empty arrays, empty collections, or empty Maps. |
+| `NON_DEFAULT` | Omit values considered default according to Jackson's rules. |
+| `CUSTOM` | Use a custom filter to decide which values are excluded. |
+| `USE_DEFAULTS` | Use the default policy from a higher configuration level. |
 
-### 2.1. ALWAYS: luôn xuất thuộc tính
+### 2.1. ALWAYS: always emit the property
 
-`ALWAYS` là chế độ mặc định phổ biến khi không có chính sách inclusion khác. Giá trị null vẫn được biểu diễn thành JSON `null`:
+`ALWAYS` is the common default mode when no other inclusion policy is set. `null` values are still represented as JSON `null`:
 
 ```java
 @JsonInclude(JsonInclude.Include.ALWAYS)
 private String middleName;
 ```
 
-Ví dụ output:
+Example output:
 
 ```json
 {
@@ -86,11 +86,11 @@ Ví dụ output:
 }
 ```
 
-Chế độ này hữu ích khi hợp đồng API yêu cầu key luôn hiện diện, kể cả khi chưa có dữ liệu. Một số client phân biệt rõ giữa key không xuất hiện và key xuất hiện với giá trị `null`.
+This mode is useful when the API contract requires the key to always be present, even when there is no data yet. Some clients explicitly distinguish between an absent key and a key present with a `null` value.
 
-### 2.2. NON_NULL: bỏ giá trị null
+### 2.2. NON_NULL: omit null values
 
-`NON_NULL` chỉ kiểm tra giá trị property có phải `null` hay không:
+`NON_NULL` only checks whether the property value is `null`:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -99,13 +99,13 @@ public class UserResponse {
     private String avatarUrl;
     private Integer age;
 
-    // Constructor, getter và setter
+    // Constructor, getters, and setters
 }
 ```
 
-Nếu `avatarUrl` và `age` là null, chúng bị bỏ khỏi output. Nhưng chuỗi `""`, list `[]`, số `0` và boolean `false` vẫn được xuất.
+If `avatarUrl` and `age` are `null`, they are omitted from the output. However, the string `""`, list `[]`, number `0`, and boolean `false` are still emitted.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -115,44 +115,44 @@ Ví dụ:
 }
 ```
 
-Đây là lựa chọn phù hợp khi muốn bỏ các field chưa có dữ liệu nhưng vẫn giữ nguyên giá trị rỗng hoặc giá trị false/zero có ý nghĩa.
+This is a suitable choice when you want to omit fields without data while preserving empty values or meaningful `false`/`zero` values.
 
-### 2.3. NON_ABSENT: bỏ null và giá trị absent
+### 2.3. NON_ABSENT: omit null and absent values
 
-`NON_ABSENT` mở rộng ý nghĩa của `NON_NULL` cho các kiểu tham chiếu có trạng thái absent. Một ví dụ điển hình là `Optional` khi ứng dụng dùng module hỗ trợ kiểu JDK 8:
+`NON_ABSENT` extends the meaning of `NON_NULL` to reference types that have an absent state. A typical example is `Optional` when the application uses the module supporting JDK 8 types:
 
 ```java
 public class UserResponse {
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     private Optional<String> nickname;
 
-    // Constructor, getter và setter
+    // Constructor, getters, and setters
 }
 ```
 
-Với module hỗ trợ Optional, `Optional.empty()` được xem là absent và có thể bị bỏ khỏi JSON. `Optional.of("An")` vẫn được serialize thành giá trị tương ứng.
+With the module supporting `Optional`, `Optional.empty()` is treated as absent and can be omitted from JSON. `Optional.of("An")` is still serialized as the corresponding value.
 
-Để Jackson xử lý các kiểu JDK 8 như `Optional`, ứng dụng cần module phù hợp, thường là `jackson-datatype-jdk8`:
+For Jackson to handle JDK 8 types such as `Optional`, the application needs the appropriate module, typically `jackson-datatype-jdk8`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new Jdk8Module());
 ```
 
-Trong ứng dụng framework, hãy dùng mapper đã được framework cấu hình và kiểm tra module đã có trong runtime. `NON_ABSENT` không có nghĩa là mọi giá trị rỗng đều bị bỏ; một chuỗi rỗng hoặc collection rỗng không tự động trở thành absent.
+In a framework application, use the mapper configured by the framework and verify that the module is present at runtime. `NON_ABSENT` does not mean every empty value is omitted; an empty string or empty collection does not automatically become absent.
 
-### 2.4. NON_EMPTY: bỏ giá trị rỗng
+### 2.4. NON_EMPTY: omit empty values
 
-`NON_EMPTY` bỏ các giá trị được Jackson xem là rỗng. Những trường hợp thường gặp gồm:
+`NON_EMPTY` omits values that Jackson considers empty. Common cases include:
 
 - `null`.
-- Giá trị absent, chẳng hạn `Optional.empty()` khi có module hỗ trợ.
-- Chuỗi có độ dài bằng 0 (`""`).
-- Array có độ dài bằng 0.
-- Collection không có phần tử.
-- Map không có entry.
+- Absent values, such as `Optional.empty()` when the supporting module is registered.
+- Zero-length strings (`""`).
+- Zero-length arrays.
+- Collections with no elements.
+- Maps with no entries.
 
-Ví dụ:
+Example:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
@@ -162,43 +162,43 @@ public class SearchResponse {
     private Map<String, String> metadata;
     private String description;
 
-    // Constructor, getter và setter
+    // Constructor, getters, and setters
 }
 ```
 
-Nếu `keyword` là `""`, `results` là list rỗng, `metadata` là map rỗng và `description` là null, các thuộc tính này bị loại khỏi output.
+If `keyword` is `""`, `results` is an empty list, `metadata` is an empty map, and `description` is `null`, these properties are omitted from the output.
 
-`NON_EMPTY` không có nghĩa là bỏ mọi giá trị được xem là “không có ích” theo nghiệp vụ. Ví dụ:
+`NON_EMPTY` does not mean omitting every value considered "not useful" by business logic. For example:
 
-| Giá trị | Có bị loại bởi `NON_EMPTY` không? |
+| Value | Omitted by `NON_EMPTY`? |
 |---|---|
-| `null` | Có |
-| `""` | Có |
-| `"   "` | Không, đây vẫn là chuỗi có ký tự |
-| `0` | Không |
-| `false` | Không |
-| `new int[0]` | Có |
-| `List.of()` | Có |
-| `Map.of()` | Có |
-| List có một phần tử | Không |
+| `null` | Yes |
+| `""` | Yes |
+| `"   "` | No, this is still a string with characters |
+| `0` | No |
+| `false` | No |
+| `new int[0]` | Yes |
+| `List.of()` | Yes |
+| `Map.of()` | Yes |
+| List with one element | No |
 
-Đặc biệt, chuỗi chỉ chứa dấu cách như `"   "` vẫn không rỗng theo nghĩa kỹ thuật. Nếu muốn trim hoặc bỏ chuỗi chỉ có whitespace, hãy chuẩn hóa dữ liệu ở tầng phù hợp hoặc dùng filter tùy chỉnh.
+In particular, a whitespace-only string such as `"   "` is still not empty in the technical sense. If you want to trim or omit whitespace-only strings, normalize the data at the appropriate layer or use a custom filter.
 
-Ở các phiên bản Jackson hiện đại, `NON_EMPTY` tập trung vào null/absent và các container/string rỗng. Không nên dùng nó với kỳ vọng tự loại `0` hoặc `false`; nếu cần bỏ giá trị mặc định, hãy xem `NON_DEFAULT`.
+In modern Jackson versions, `NON_EMPTY` focuses on null/absent values and empty containers/strings. Do not use it expecting it to automatically omit `0` or `false`; if you need to omit default values, look at `NON_DEFAULT`.
 
-### 2.5. NON_DEFAULT: bỏ giá trị mặc định
+### 2.5. NON_DEFAULT: omit default values
 
-`NON_DEFAULT` dùng để loại giá trị được xem là mặc định. Các giá trị mặc định Java thường gặp:
+`NON_DEFAULT` is used to exclude values considered default. Common Java default values:
 
-| Kiểu | Giá trị mặc định |
+| Type | Default value |
 |---|---|
 | `boolean` | `false` |
 | `byte`, `short`, `int`, `long` | `0` |
 | `float`, `double` | `0.0` |
 | `char` | `\u0000` |
-| Kiểu tham chiếu | `null` |
+| Reference types | `null` |
 
-Ví dụ:
+Example:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_DEFAULT)
@@ -207,13 +207,13 @@ public class FeatureSettings {
     private int retryCount;
     private String label;
 
-    // Constructor, getter và setter
+    // Constructor, getters, and setters
 }
 ```
 
-Nếu `enabled` là `false`, `retryCount` là `0` và `label` là null, các thuộc tính này có thể bị bỏ khỏi JSON. Khi `enabled` là true hoặc `retryCount` lớn hơn 0, chúng được đưa vào.
+If `enabled` is `false`, `retryCount` is `0`, and `label` is `null`, these properties can be omitted from JSON. When `enabled` is `true` or `retryCount` is greater than `0`, they are included.
 
-**Lưu ý về phạm vi áp dụng:** `NON_DEFAULT` ở cấp lớp có thể xác định default bằng cách tạo một instance mặc định của POJO rồi so sánh giá trị thuộc tính với instance đó. Nhờ vậy, giá trị khởi tạo riêng trong lớp cũng có thể được xem là mặc định:
+**Note on scope of application:** `NON_DEFAULT` at the class level can determine defaults by instantiating a default instance of the POJO and comparing property values against that instance. As a result, custom initializers inside the class can also be treated as defaults:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_DEFAULT)
@@ -224,21 +224,21 @@ public class RetryPolicy {
     public RetryPolicy() {
     }
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Nếu một instance có `maxAttempts = 3` và `enabled = true`, các giá trị đó có thể bị bỏ vì trùng với giá trị trên instance mặc định. Cách xác định default ở cấp lớp phụ thuộc khả năng tạo instance mặc định và cấu trúc POJO.
+If an instance has `maxAttempts = 3` and `enabled = true`, those values may be omitted because they match the values on the default instance. How defaults are determined at the class level depends on the ability to create a default instance and the POJO's structure.
 
-Khi `NON_DEFAULT` được đặt ở phạm vi global hoặc trên một property riêng lẻ, Jackson so sánh với default theo kiểu dữ liệu (ví dụ null, zero, false), không nhất thiết dùng giá trị khởi tạo tùy chỉnh của một instance khác. Vì thế, cần phân biệt nơi đặt annotation khi muốn loại một giá trị mặc định do nghiệp vụ định nghĩa.
+When `NON_DEFAULT` is placed globally or on an individual property, Jackson compares against the type's default (for example `null`, zero, `false`), not necessarily the custom initializer values of another instance. Therefore, distinguish where the annotation is placed when you want to omit a business-defined default value.
 
-Nếu lớp không có constructor mặc định hoặc việc tạo instance mặc định có tác dụng phụ, không nên dựa vào cơ chế so sánh default ở cấp lớp mà chưa xác nhận hành vi của phiên bản Jackson đang dùng. Có thể dùng filter tùy chỉnh hoặc biểu diễn default rõ ràng ở tầng model.
+If a class has no default constructor or creating a default instance has side effects, do not rely on class-level default comparison without verifying the behavior of your Jackson version. You can use a custom filter or represent defaults explicitly at the model layer.
 
-### 2.6. CUSTOM: định nghĩa điều kiện loại riêng
+### 2.6. CUSTOM: define a custom exclusion condition
 
-Khi các chế độ chuẩn không đáp ứng được quy tắc nghiệp vụ, có thể dùng `CUSTOM` với `valueFilter`. Jackson tạo filter và dùng `equals()` để xác định giá trị nào bị loại.
+When standard modes do not satisfy business rules, you can use `CUSTOM` with `valueFilter`. Jackson instantiates the filter and uses `equals()` to determine which values are excluded.
 
-Ví dụ, ứng dụng muốn bỏ `retryCount` khi giá trị bằng `0`:
+For example, the application wants to omit `retryCount` when its value equals `0`:
 
 ```java
 public class ZeroFilter {
@@ -255,46 +255,46 @@ public class JobStatus {
     )
     private Integer retryCount;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Nếu `retryCount` bằng 0, filter trả về true khi so sánh và Jackson loại property. Nếu giá trị khác 0, property được giữ lại. Filter nên không có mutable state và có hành vi `equals()` rõ ràng, ổn định.
+If `retryCount` equals `0`, the filter returns `true` on comparison and Jackson omits the property. If the value is non-zero, the property is kept. Filters should have no mutable state and should have clear, stable `equals()` behavior.
 
-`CUSTOM` cũng hỗ trợ `contentFilter` để lọc phần tử hoặc value bên trong container. Cần chọn `valueFilter` hay `contentFilter` tùy muốn loại cả property hay chỉ loại các giá trị con.
+`CUSTOM` also supports `contentFilter` to filter elements or values inside a container. Choose `valueFilter` or `contentFilter` depending on whether you want to exclude the entire property or only child values.
 
-### 2.7. USE_DEFAULTS: kế thừa chính sách ở cấp khác
+### 2.7. USE_DEFAULTS: inherit policy from another level
 
-`USE_DEFAULTS` yêu cầu Jackson dùng chính sách inclusion từ cấu hình mặc định hoặc cấp cấu hình bao quanh. Nó hữu ích khi một property hoặc lớp muốn quay lại chính sách đã được cấu hình chung.
+`USE_DEFAULTS` instructs Jackson to use the inclusion policy from the default configuration or an enclosing configuration level. It is useful when a property or class wants to revert to the globally configured policy.
 
-Ví dụ, mapper đặt mặc định `NON_NULL`, nhưng một property cần dùng chính sách mặc định kế thừa:
+For example, the mapper sets a default of `NON_NULL`, and a property needs to use the inherited default policy:
 
 ```java
 @JsonInclude(JsonInclude.Include.USE_DEFAULTS)
 private String optionalNote;
 ```
 
-`USE_DEFAULTS` không có nghĩa là `ALWAYS`; nó có nghĩa là không tự đặt một chính sách inclusion riêng tại vị trí đó.
+`USE_DEFAULTS` does not mean `ALWAYS`; it means not specifying a separate inclusion policy at that location.
 
-## 3. Phân biệt value inclusion và content inclusion
+## 3. Distinguishing Value Inclusion and Content Inclusion
 
-`@JsonInclude` có hai thuộc tính quan trọng:
+`@JsonInclude` has two important attributes:
 
-- `value`: quyết định có đưa chính property vào JSON hay không.
-- `content`: quyết định có giữ các giá trị nằm bên trong property hay không, chẳng hạn phần tử của collection/array hoặc value của Map.
+- `value`: decides whether to include the property itself in JSON.
+- `content`: decides whether to keep the values inside the property, such as collection/array elements or Map values.
 
-Hai chính sách này độc lập. Một list có thể không rỗng nên property được xuất, nhưng vẫn có phần tử null cần loại bỏ.
+These two policies are independent. A list may be non-empty so the property is emitted, yet still contain `null` elements that need to be removed.
 
-### 3.1. Loại cả collection khi rỗng
+### 3.1. Omitting the entire collection when empty
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
 private List<String> tags;
 ```
 
-Nếu `tags` là null hoặc list rỗng, key `tags` bị bỏ. Nếu list có phần tử, property được giữ lại.
+If `tags` is `null` or an empty list, the `tags` key is omitted. If the list has elements, the property is kept.
 
-### 3.2. Giữ collection nhưng lọc phần tử null
+### 3.2. Keeping the collection while filtering null elements
 
 ```java
 @JsonInclude(
@@ -304,13 +304,13 @@ Nếu `tags` là null hoặc list rỗng, key `tags` bị bỏ. Nếu list có p
 private List<String> tags;
 ```
 
-Với dữ liệu:
+With data:
 
 ```java
 tags = Arrays.asList("java", null, "jackson");
 ```
 
-Jackson giữ property và loại phần tử null trong nội dung collection. Output có dạng:
+Jackson keeps the property and removes `null` elements from the collection content. The output looks like:
 
 ```json
 {
@@ -318,9 +318,9 @@ Jackson giữ property và loại phần tử null trong nội dung collection. 
 }
 ```
 
-Nếu list rỗng, key vẫn được xuất thành `"tags": []` vì `value` là `ALWAYS`.
+If the list is empty, the key is still emitted as `"tags": []` because `value` is `ALWAYS`.
 
-### 3.3. Kết hợp bỏ container rỗng và lọc phần tử null
+### 3.3. Combining omitting empty containers and filtering null elements
 
 ```java
 @JsonInclude(
@@ -330,16 +330,16 @@ Nếu list rỗng, key vẫn được xuất thành `"tags": []` vì `value` là
 private List<String> tags;
 ```
 
-Kết quả:
+Result:
 
-| Giá trị Java | JSON |
+| Java value | JSON |
 |---|---|
-| `null` | Bỏ key `tags` |
-| List rỗng | Bỏ key `tags` |
+| `null` | Omit `tags` key |
+| Empty list | Omit `tags` key |
 | `Arrays.asList("java", null)` | `"tags": ["java"]` |
 | `List.of("java", "jackson")` | `"tags": ["java", "jackson"]` |
 
-Đối với Map, `content` áp dụng lên value của entry, không phải key:
+For `Map`, `content` applies to entry values, not keys:
 
 ```java
 @JsonInclude(
@@ -349,15 +349,15 @@ Kết quả:
 private Map<String, String> metadata;
 ```
 
-Map rỗng bị bỏ; entry có value null bị lọc; key có value khác null được giữ lại.
+An empty Map is omitted; entries with `null` values are filtered out; keys with non-null values are kept.
 
-## 4. Đặt JsonInclude ở những phạm vi khác nhau
+## 4. Placing JsonInclude at Different Scopes
 
-Jackson cho phép đặt chính sách inclusion ở nhiều cấp. Cần chọn phạm vi phù hợp để tránh cấu hình quá rộng.
+Jackson allows placing inclusion policies at multiple levels. Choose an appropriate scope to avoid overly broad configuration.
 
-### 4.1. Cấp thuộc tính
+### 4.1. Property level
 
-Đặt annotation trực tiếp trên field hoặc accessor khi chỉ một property cần chính sách riêng:
+Place the annotation directly on a field or accessor when only one property needs a specific policy:
 
 ```java
 public class UserResponse {
@@ -371,11 +371,11 @@ public class UserResponse {
 }
 ```
 
-Phạm vi property phù hợp khi mỗi field có ý nghĩa khác nhau. Ví dụ nickname rỗng thì không cần hiển thị, nhưng avatar URL chỉ cần bỏ khi null.
+Property scope is appropriate when each field has a different meaning. For example, an empty `nickname` does not need to be displayed, whereas an avatar URL only needs to be omitted when `null`.
 
-### 4.2. Cấp lớp
+### 4.2. Class level
 
-Đặt annotation trên class để áp dụng chính sách mặc định cho các property của lớp:
+Place the annotation on a class to apply a default policy to the class's properties:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -389,11 +389,11 @@ public class UserResponse {
 }
 ```
 
-Các property thông thường tuân theo chính sách cấp lớp. `statusMessage` có chính sách riêng để luôn xuất hiện, kể cả null. Khi có nhiều cấp cấu hình, hãy kiểm tra annotation cụ thể và cấu hình mapper để xác nhận chính sách hiệu lực.
+Regular properties follow the class-level policy. `statusMessage` has its own policy so it always appears, even when `null`. When multiple configuration levels exist, check specific annotations and mapper configuration to verify the effective policy.
 
-### 4.3. Cấp ObjectMapper cho toàn ứng dụng
+### 4.3. ObjectMapper level for the entire application
 
-Có thể cấu hình inclusion mặc định trên mapper:
+Default inclusion can be configured on the mapper:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -405,13 +405,13 @@ mapper.setDefaultPropertyInclusion(
 );
 ```
 
-Tham số thứ nhất là value inclusion mặc định; tham số thứ hai là content inclusion mặc định. Trong ví dụ, property null bị bỏ, còn nội dung collection/Map không bị lọc theo chính sách content mặc định.
+The first argument is the default value inclusion; the second argument is the default content inclusion. In the example, `null` properties are omitted, while collection/Map contents are not filtered by the default content policy.
 
-Trong ứng dụng framework, hãy cấu hình mapper ở giai đoạn khởi tạo hoặc dùng cơ chế cấu hình Jackson do framework cung cấp. Tránh thay đổi mapper dùng chung sau khi nó đã bắt đầu serialize/deserialize.
+In a framework application, configure the mapper during startup or use the Jackson configuration mechanism provided by the framework. Avoid mutating a shared mapper after it has begun serializing/deserializing.
 
-### 4.4. Cấu hình riêng cho một kiểu Java
+### 4.4. Dedicated configuration for a Java type
 
-Nếu muốn áp dụng chính sách cho một kiểu cụ thể mà không gắn annotation vào lớp, có thể dùng `configOverride`:
+If you want to apply a policy to a specific type without annotating the class, you can use `configOverride`:
 
 ```java
 mapper.configOverride(AuditEvent.class)
@@ -423,19 +423,19 @@ mapper.configOverride(AuditEvent.class)
     );
 ```
 
-Cách này hữu ích khi không sở hữu source class hoặc muốn giữ model độc lập với cấu hình JSON. Hãy cấu hình override trước khi mapper được sử dụng và tránh tạo các quy tắc mâu thuẫn giữa annotation, type override và default inclusion.
+This is useful when you do not own the source class or want to keep models independent of JSON configuration. Configure overrides before the mapper is used and avoid creating conflicting rules across annotations, type overrides, and default inclusion.
 
-## 5. Ví dụ tổng hợp
+## 5. Comprehensive Example
 
-Giả sử API trả về thông tin hồ sơ, trong đó:
+Suppose an API returns profile information where:
 
-- Field null không cần xuất.
-- Chuỗi rỗng và collection rỗng không cần xuất.
-- `false` là một giá trị nghiệp vụ có ý nghĩa nên vẫn phải xuất.
-- Các phần tử null trong danh sách tag cần được bỏ.
-- Trường `status` phải luôn hiện diện để client biết trạng thái xử lý.
+- `null` fields do not need to be emitted.
+- Empty strings and empty collections do not need to be emitted.
+- `false` is a meaningful business value and must still be emitted.
+- `null` elements in the tag list should be omitted.
+- The `status` field must always be present so clients know the processing status.
 
-Có thể mô hình hóa như sau:
+This can be modeled as follows:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
@@ -456,11 +456,11 @@ public class ProfileResponse {
     @JsonInclude(JsonInclude.Include.ALWAYS)
     private String status;
 
-    // Constructor, getter và setter
+    // Constructor, getters, and setters
 }
 ```
 
-Với dữ liệu:
+With data:
 
 ```java
 ProfileResponse response = new ProfileResponse();
@@ -471,7 +471,7 @@ response.setActive(false);
 response.setStatus(null);
 ```
 
-JSON dự kiến:
+Expected JSON:
 
 ```json
 {
@@ -482,20 +482,20 @@ JSON dự kiến:
 }
 ```
 
-Ví dụ này thể hiện sự khác nhau giữa ba khái niệm: `nickname` bị bỏ vì chuỗi rỗng; phần tử null trong `tags` bị lọc bởi `content`; `active=false` vẫn xuất hiện vì `NON_EMPTY` không loại boolean mặc định; `status` vẫn có mặt do chính sách property-level `ALWAYS`.
+This example demonstrates the differences among the three concepts: `nickname` is omitted because it is an empty string; the `null` element in `tags` is filtered out by `content`; `active=false` still appears because `NON_EMPTY` does not exclude default booleans; `status` remains present due to the property-level `ALWAYS` policy.
 
-## 6. Null, thiếu và giá trị mặc định khi deserialize
+## 6. Null, Missing, and Default Values During Deserialization
 
-Khi làm việc với API, cần phân biệt:
+When working with APIs, distinguish:
 
-1. **Property không có trong JSON:** client không gửi key đó.
-2. **Property có giá trị null:** client gửi key với giá trị JSON `null`.
-3. **Property có giá trị rỗng:** client gửi `""`, `[]` hoặc `{}`.
-4. **Property có giá trị mặc định:** client gửi `0`, `false` hoặc một giá trị mà domain xem là mặc định.
+1. **Property absent from JSON:** the client did not send that key.
+2. **Property with null value:** the client sent the key with JSON `null`.
+3. **Property with empty value:** the client sent `""`, `[]`, or `{}`.
+4. **Property with default value:** the client sent `0`, `false`, or a value the domain considers default.
 
-`JsonInclude` chỉ quyết định trường hợp nào được ghi ra output. Khi đọc input, các trường hợp trên có thể có ý nghĩa khác nhau.
+`JsonInclude` only decides which cases are written to output. When reading input, the cases above can carry different meanings.
 
-Ví dụ, `@JsonSetter` có thể quy định cách xử lý null:
+For example, `@JsonSetter` can specify how `null` is handled:
 
 ```java
 public class UpdateProfileRequest {
@@ -512,49 +512,49 @@ public class UpdateProfileRequest {
 }
 ```
 
-Với setter được cấu hình `Nulls.SKIP`, giá trị null từ JSON sẽ không gọi việc gán null vào thuộc tính; giá trị khởi tạo hiện có được giữ lại. Nếu property hoàn toàn không xuất hiện, setter cũng không được gọi và giá trị khởi tạo vẫn còn. Đây là chính sách deserialize, độc lập với `@JsonInclude` khi serialize.
+With the setter configured with `Nulls.SKIP`, a `null` value from JSON does not trigger assigning `null` to the property; the existing initialized value is preserved. If the property is completely absent, the setter is also not called and the initialized value remains. This is a deserialization policy, independent of `@JsonInclude` during serialization.
 
-Một số giá trị `Nulls` thường gặp:
+Some common `Nulls` values:
 
-| Giá trị | Ý nghĩa khi nhận JSON null |
+| Value | Meaning when receiving JSON null |
 |---|---|
-| `SET` | Gán null vào thuộc tính (hành vi thông thường). |
-| `SKIP` | Bỏ qua việc gán, giữ giá trị hiện tại/giá trị khởi tạo. |
-| `FAIL` | Báo lỗi khi nhận null. |
-| `AS_EMPTY` | Chuyển null thành giá trị rỗng theo kiểu đích nếu có thể. |
-| `DEFAULT` | Dùng chính sách mặc định của cấu hình. |
+| `SET` | Assigns `null` to the property (typical behavior). |
+| `SKIP` | Skips assignment, keeping the current/initialized value. |
+| `FAIL` | Reports an error when receiving `null`. |
+| `AS_EMPTY` | Converts `null` to an empty value per the target type if possible. |
+| `DEFAULT` | Uses the configuration's default policy. |
 
-Đối với creator-based immutable object, field thiếu hoặc null được xử lý khi Jackson chuẩn bị các tham số creator. Cần xem các feature như `FAIL_ON_MISSING_CREATOR_PROPERTIES`, `FAIL_ON_NULL_CREATOR_PROPERTIES` và `FAIL_ON_NULL_FOR_PRIMITIVES` nếu các giá trị đó bắt buộc.
+For creator-based immutable objects, missing or `null` fields are handled when Jackson prepares creator parameters. Check features such as `FAIL_ON_MISSING_CREATOR_PROPERTIES`, `FAIL_ON_NULL_CREATOR_PROPERTIES`, and `FAIL_ON_NULL_FOR_PRIMITIVES` if those values are required.
 
-## 7. Những hiểu lầm thường gặp
+## 7. Common Misconceptions
 
-**Dùng `NON_NULL` nhưng vẫn thấy `""` hoặc `[]`.** Đây là hành vi đúng: `NON_NULL` chỉ bỏ null. Dùng `NON_EMPTY` nếu muốn bỏ chuỗi, array, collection hoặc Map rỗng.
+**Using `NON_NULL` yet still seeing `""` or `[]`.** This is expected behavior: `NON_NULL` only omits `null`. Use `NON_EMPTY` if you want to omit empty strings, arrays, collections, or Maps.
 
-**Dùng `NON_EMPTY` nhưng vẫn thấy `0` và `false`.** Đây không phải giá trị rỗng theo chính sách hiện đại của Jackson. Nếu muốn bỏ giá trị mặc định, cân nhắc `NON_DEFAULT`.
+**Using `NON_EMPTY` yet still seeing `0` and `false`.** These are not empty values under modern Jackson policies. If you want to omit default values, consider `NON_DEFAULT`.
 
-**Cho rằng chuỗi chỉ có dấu cách là rỗng.** Jackson xem `"   "` là chuỗi có độ dài khác 0. Hãy trim hoặc chuẩn hóa trước khi serialize nếu hợp đồng yêu cầu.
+**Assuming a whitespace-only string is empty.** Jackson treats `"   "` as a string with non-zero length. Trim or normalize before serialization if the contract requires it.
 
-**Cho rằng `NON_EMPTY` loại phần tử null bên trong list.** Inclusion của container và inclusion của content là hai việc khác nhau. Dùng `content = NON_NULL` nếu cần lọc phần tử null.
+**Assuming `NON_EMPTY` removes null elements inside a list.** Container inclusion and content inclusion are two separate concerns. Use `content = NON_NULL` if you need to filter `null` elements.
 
-**Cho rằng `NON_NULL` làm deserializer bỏ qua null.** Annotation này điều khiển output. Muốn xử lý null đầu vào, dùng `@JsonSetter(nulls = ...)` hoặc cấu hình deserialize phù hợp.
+**Assuming `NON_NULL` makes the deserializer ignore null.** This annotation controls output. To handle input `null`, use `@JsonSetter(nulls = ...)` or appropriate deserialization configuration.
 
-**Cho rằng `NON_DEFAULT` luôn so sánh với giá trị khởi tạo của object.** Quy tắc phụ thuộc phạm vi áp dụng. Class-level inclusion có thể so sánh với instance mặc định của POJO; global/property-level inclusion dùng default theo kiểu. Hãy chọn đúng phạm vi và kiểm tra kết quả.
+**Assuming `NON_DEFAULT` always compares against object initializer values.** The rule depends on the scope of application. Class-level inclusion can compare against a default POJO instance; global/property-level inclusion uses type defaults. Choose the right scope and verify the output.
 
-**Đặt inclusion toàn cục mà không xem hợp đồng API.** Bỏ null hoặc giá trị mặc định có thể làm client phân biệt sai giữa “không được cung cấp” và “đã được xác định là null/false/0”. Chính sách cần phù hợp với ý nghĩa của từng field.
+**Setting inclusion globally without checking the API contract.** Omitting `null` or default values can cause clients to misinterpret "not provided" versus "explicitly specified as null/false/0". Policies should match each field's semantics.
 
-## 8. Quy trình chọn chính sách JsonInclude
+## 8. Process for Choosing a JsonInclude Policy
 
-Khi thiết kế DTO hoặc response JSON, có thể làm theo các bước:
+When designing a DTO or JSON response, you can follow these steps:
 
-1. **Xác định ý nghĩa của null.** Key null có cần xuất để biểu thị trạng thái chưa có dữ liệu không?
-2. **Xác định ý nghĩa của giá trị rỗng.** Chuỗi rỗng, list rỗng và map rỗng có ý nghĩa khác với việc không có key không?
-3. **Xác định giá trị mặc định.** `0` hoặc `false` có phải dữ liệu hợp lệ cần giữ không? Có default nghiệp vụ riêng như số lần thử mặc định bằng 3 không?
-4. **Chọn chế độ value inclusion.** Dùng `NON_NULL`, `NON_ABSENT`, `NON_EMPTY`, `NON_DEFAULT` hoặc `CUSTOM` theo tiêu chí cụ thể.
-5. **Kiểm tra nội dung container.** Nếu cần lọc phần tử null hoặc value null của Map, cấu hình `content` riêng.
-6. **Chọn phạm vi.** Đặt ở property nếu chỉ một field cần chính sách riêng; cấp lớp nếu cả DTO dùng chung; mapper/type override nếu đó là quy tắc cấu hình ứng dụng.
-7. **Tách serialize và deserialize.** Nếu input có quy tắc null/missing riêng, cấu hình `@JsonSetter`, creator hoặc feature deserialize.
-8. **Kiểm tra JSON thực tế.** Dùng đúng mapper của ứng dụng và thử ít nhất null, empty, default, giá trị hợp lệ cùng container có phần tử null.
+1. **Determine the meaning of null.** Does a `null` key need to be emitted to indicate an unset state?
+2. **Determine the meaning of empty values.** Do empty strings, empty lists, and empty maps mean something different from omitting the key?
+3. **Determine default values.** Are `0` or `false` valid data that must be kept? Are there business-specific defaults such as a default retry count of `3`?
+4. **Choose the value inclusion mode.** Use `NON_NULL`, `NON_ABSENT`, `NON_EMPTY`, `NON_DEFAULT`, or `CUSTOM` based on specific criteria.
+5. **Check container content.** If `null` elements or `null` Map values must be filtered, configure `content` separately.
+6. **Choose the scope.** Place at the property if only one field needs a specific policy; class level if the whole DTO shares it; mapper/type override if it is an application-wide configuration rule.
+7. **Separate serialization and deserialization.** If input has its own null/missing rules, configure `@JsonSetter`, creators, or deserialization features.
+8. **Verify actual JSON.** Use the application's real mapper and test at least `null`, empty, default, valid values, and containers with `null` elements.
 
-## Kết luận
+## Conclusion
 
-`@JsonInclude` giúp kiểm soát property và nội dung nào được xuất trong JSON. `NON_NULL` bỏ null; `NON_ABSENT` xử lý thêm giá trị absent; `NON_EMPTY` bỏ container/string rỗng; `NON_DEFAULT` bỏ giá trị mặc định; còn `CUSTOM` cho phép áp dụng quy tắc nghiệp vụ riêng. Thuộc tính `value` quyết định có xuất cả property hay không, trong khi `content` lọc phần tử hoặc value bên trong container. Khi chọn chính sách, hãy giữ rõ sự khác nhau giữa null, thiếu, rỗng và mặc định, đồng thời nhớ rằng `JsonInclude` điều khiển serialize chứ không quyết định cách deserialize input.
+`@JsonInclude` helps control which properties and content are emitted in JSON. `NON_NULL` omits `null`; `NON_ABSENT` also handles absent values; `NON_EMPTY` omits empty containers/strings; `NON_DEFAULT` omits default values; and `CUSTOM` enables applying custom business rules. The `value` attribute decides whether to emit the entire property, while `content` filters elements or values inside a container. When choosing a policy, keep the distinctions among `null`, missing, empty, and default clear, and remember that `JsonInclude` controls serialization rather than dictating how input is deserialized.

@@ -1,53 +1,53 @@
-# Các thuật ngữ: Mapper, statement, SqlSession, resultMap và TypeHandler
+# Terminology: Mapper, Statement, SqlSession, resultMap, and TypeHandler
 
-Khi dùng MyBatis, lập trình viên chủ động viết SQL, còn MyBatis kết nối câu SQL đó với lời gọi Java và xử lý việc đưa dữ liệu qua JDBC. Để đọc được một cấu hình hay lần theo một truy vấn, cần phân biệt năm thuật ngữ: **Mapper**, **statement**, **SqlSession**, **resultMap** và **TypeHandler**.
+When using MyBatis, the developer actively writes SQL, while MyBatis connects that SQL statement to Java calls and handles passing data through JDBC. To read a configuration or trace a query, you need to distinguish five terms: **Mapper**, **statement**, **SqlSession**, **resultMap**, and **TypeHandler**.
 
-Bài học thuộc chương **Định hướng** của module **MYBATIS**. Mục tiêu là hiểu vai trò và mối liên hệ giữa các thành phần trước khi đi sâu vào SQL động, giao dịch, cache, batch hoặc tích hợp Spring Boot. Ví dụ xuyên suốt là đọc một đơn hàng rồi cập nhật trạng thái của đơn hàng đó.
+This lesson belongs to the **Overview** chapter of the **MYBATIS** module. The goal is to understand the roles and relationships among these components before diving into dynamic SQL, transactions, caching, batching, or Spring Boot integration. The end-to-end example reads an order and then updates that order's status.
 
-## 1. Bức tranh tổng thể
+## 1. Overall Picture
 
-Giả sử mã nghiệp vụ gọi:
+Suppose business code calls:
 
 ```java
 PurchaseOrder order = mapper.findById(1001L);
 ```
 
-Đằng sau một dòng Java này là nhiều trách nhiệm khác nhau:
+Behind this single Java line sit several distinct responsibilities:
 
-| Thuật ngữ | Vai trò chính | Ví dụ trong bài |
+| Term | Primary role | Example in this lesson |
 | --- | --- | --- |
-| Mapper | Cung cấp hợp đồng Java để gọi các thao tác đã ánh xạ | Interface `OrderMapper` với phương thức `findById` |
-| Statement | Định nghĩa một thao tác SQL mà MyBatis nhận diện và thực thi | `com.example.mybatis.OrderMapper.findById` |
-| SqlSession | Cung cấp ngữ cảnh thực thi, truy cập Mapper và điều khiển giao dịch trong cách dùng MyBatis thuần | Phiên được mở bằng `factory.openSession(false)` |
-| resultMap | Mô tả cách ghép các cột của kết quả truy vấn vào đối tượng Java | `customer_name` → `customerName` |
-| TypeHandler | Đọc hoặc ghi một giá trị giữa kiểu Java và JDBC | Mã `P` trong cột `status` ↔ `OrderStatus.PAID` |
+| Mapper | Provides the Java contract for invoking mapped operations | `OrderMapper` interface with `findById` method |
+| Statement | Defines a SQL operation recognized and executed by MyBatis | `com.example.mybatis.OrderMapper.findById` |
+| SqlSession | Provides the execution context, Mapper access, and transaction control in plain MyBatis usage | Session opened via `factory.openSession(false)` |
+| resultMap | Describes how query result columns map into Java objects | `customer_name` → `customerName` |
+| TypeHandler | Reads or writes a value between a Java type and JDBC | Code `P` in column `status` ↔ `OrderStatus.PAID` |
 
-Một luồng truy vấn thông thường có thể hình dung như sau:
+A typical query flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["Lời gọi phương thức Mapper"] --> B["Proxy gắn với SqlSession"]
-    B --> C["Tra cứu mapped statement"]
-    C --> D["Ràng buộc tham số: Java → TypeHandler → JDBC"]
-    D --> E["Thực thi SQL tại cơ sở dữ liệu"]
-    E --> F["Đọc ResultSet: resultMap và TypeHandler"]
-    F --> G["Trả kết quả Java cho bên gọi"]
+    A["Mapper method call"] --> B["Proxy attached to SqlSession"]
+    B --> C["Look up mapped statement"]
+    C --> D["Parameter binding: Java → TypeHandler → JDBC"]
+    D --> E["Execute SQL on the database"]
+    E --> F["Read ResultSet: resultMap and TypeHandler"]
+    F --> G["Return Java result to caller"]
 ```
 
-Sơ đồ mô tả trường hợp đi tới cơ sở dữ liệu. Khi một kết quả được phục vụ từ cache hợp lệ, phần truy cập JDBC có thể không diễn ra. Điều đó không làm thay đổi trách nhiệm của Mapper, statement hay ánh xạ kết quả.
+The diagram depicts the case going all the way to the database. When a result is served from a valid cache, JDBC access may not occur. That does not change the responsibilities of the Mapper, statement, or result mapping.
 
-Có hai hướng ánh xạ cần nhớ:
+There are two mapping directions to keep in mind:
 
-- **Đầu vào:** đối số Java → tham số SQL → giá trị JDBC.
-- **Đầu ra:** giá trị JDBC trong từng cột → thuộc tính hoặc tham số khởi tạo của đối tượng Java.
+- **Input:** Java argument → SQL parameter → JDBC value.
+- **Output:** JDBC value in each column → Java object property or constructor argument.
 
-`resultMap` tập trung vào đầu ra. `TypeHandler` có thể tham gia ở cả hai hướng.
+`resultMap` focuses on output. `TypeHandler` can participate in both directions.
 
-## 2. Mapper: hợp đồng Java cho các thao tác dữ liệu
+## 2. Mapper: Java Contract for Data Operations
 
-### 2.1. Mapper interface là gì?
+### 2.1. What Is a Mapper Interface?
 
-Trong cách dùng thông dụng, Mapper là một interface Java, mỗi phương thức đại diện cho một thao tác truy cập dữ liệu:
+In common usage, a Mapper is a Java interface where each method represents a data access operation:
 
 ```java
 package com.example.mybatis;
@@ -64,26 +64,26 @@ public interface OrderMapper {
 }
 ```
 
-Lập trình viên thường không viết một lớp `OrderMapperImpl` bằng tay. MyBatis tạo proxy thực thi interface và chuyển lời gọi phương thức sang thao tác đã cấu hình.
+Developers usually do not write an `OrderMapperImpl` class by hand. MyBatis generates a proxy implementing the interface and routes method calls to the configured operations.
 
-Kiểu trả về diễn đạt kết quả mà bên gọi nhận được:
+The return type expresses the result the caller receives:
 
-- `PurchaseOrder` phù hợp với truy vấn mong đợi tối đa một đơn hàng. Không có dòng thì trả về `null`; có nhiều hơn một dòng thì MyBatis báo lỗi vì kết quả không phù hợp với truy vấn một đối tượng.
-- `List<PurchaseOrder>` phù hợp với truy vấn nhiều đơn hàng; mỗi phần tử là một đối tượng kết quả được ánh xạ.
-- `int` trong `updateStatus` biểu diễn số dòng do thao tác cập nhật báo về, không phải mã định danh đơn hàng.
+- `PurchaseOrder` fits a query expecting at most one order. Zero rows returns `null`; more than one row causes MyBatis to report an error because the result does not fit a single-object query.
+- `List<PurchaseOrder>` fits a query returning multiple orders; each element is a mapped result object.
+- `int` in `updateStatus` represents the row count reported by the update operation, not the order identifier.
 
-Mapper giúp mã nghiệp vụ gọi một phương thức có tên và kiểu dữ liệu rõ ràng. SQL vẫn cần được viết và ánh xạ ở XML hoặc annotation.
+Mappers let business code invoke a method with a clear name and data types. SQL still needs to be written and mapped in XML or annotations.
 
-### 2.2. Liên kết phương thức với SQL bằng cách nào?
+### 2.2. How Are Methods Linked to SQL?
 
-Với Mapper XML, quy ước quan trọng là:
+With Mapper XML, the key convention is:
 
 ```text
-namespace của XML = tên đầy đủ của Mapper interface
-id của statement  = tên phương thức
+XML namespace = fully qualified name of the Mapper interface
+statement id  = method name
 ```
 
-Ví dụ, với `orderResultMap` được định nghĩa trong cùng Mapper XML:
+For example, with `orderResultMap` defined in the same Mapper XML:
 
 ```xml
 <mapper namespace="com.example.mybatis.OrderMapper">
@@ -95,45 +95,45 @@ Ví dụ, với `orderResultMap` được định nghĩa trong cùng Mapper XML:
 </mapper>
 ```
 
-Định danh đầy đủ của statement là:
+The fully qualified statement identifier is:
 
 ```text
 com.example.mybatis.OrderMapper.findById
 ```
 
-Interface và XML phải được đăng ký vào cấu hình MyBatis theo cách phù hợp. Chỉ tạo interface trong mã nguồn chưa đủ để MyBatis biết SQL cần chạy.
+The interface and XML must be registered in the MyBatis configuration in an appropriate way. Creating only the interface in source code is not enough for MyBatis to know which SQL to run.
 
-Không nên nạp chồng phương thức trong cùng Mapper để đại diện cho các SQL khác nhau chỉ bằng danh sách tham số. Định danh statement dựa trên `namespace` và tên phương thức, không bao gồm chữ ký tham số Java. Nên dùng tên rõ nghĩa như `findById` và `findByCustomerName`.
+Do not overload methods in the same Mapper to represent different SQL statements solely by parameter lists. Statement identifiers rely on `namespace` and method name, not the Java parameter signature. Use descriptive names such as `findById` and `findByCustomerName`.
 
-### 2.3. Mapper XML khác Mapper interface ra sao?
+### 2.3. How Does Mapper XML Differ from Mapper Interface?
 
-Cụm từ “Mapper” đôi khi được dùng cho cả hai, nhưng chúng chứa thông tin khác nhau:
+The term "Mapper" is sometimes used for both, yet they hold different information:
 
-| Thành phần | Chứa gì? |
+| Component | What does it contain? |
 | --- | --- |
-| Mapper interface | Tên phương thức, tham số, kiểu trả về và có thể có annotation SQL |
-| Mapper XML | Namespace, các statement, resultMap, đoạn SQL dùng lại và các cấu hình ánh xạ liên quan |
+| Mapper interface | Method names, parameters, return types, and optionally SQL annotations |
+| Mapper XML | Namespace, statements, resultMaps, reusable SQL fragments, and related mapping settings |
 
-Có thể dùng annotation như `@Select` thay cho XML đối với một số truy vấn. Hai cách này đều tạo ra các mapped statement trong cấu hình MyBatis. Bài này dùng XML để tách rõ SQL, ánh xạ đối tượng và chuyển đổi giá trị.
+Annotations like `@Select` can be used instead of XML for certain queries. Both approaches produce mapped statements in MyBatis configuration. This lesson uses XML to cleanly separate SQL, object mapping, and value conversion.
 
-## 3. Statement: một thao tác SQL có định danh và cấu hình
+## 3. Statement: an Identified and Configured SQL Operation
 
-### 3.1. Không chỉ là chuỗi SQL
+### 3.1. More Than a SQL String
 
-Trong ngữ cảnh MyBatis, “statement” thường chỉ một **mapped statement**: định nghĩa đã được đăng ký, gồm SQL cùng thông tin cần thiết để thực thi và xử lý kết quả.
+In MyBatis terminology, "statement" usually refers to a **mapped statement**: a registered definition consisting of SQL along with the metadata needed for execution and result handling.
 
-Các phần tử XML thường gặp là:
+Common XML elements are:
 
-| Phần tử | Mục đích |
+| Element | Purpose |
 | --- | --- |
-| `<select>` | Đọc dữ liệu và ánh xạ kết quả |
-| `<insert>` | Thêm dữ liệu |
-| `<update>` | Cập nhật dữ liệu |
-| `<delete>` | Xóa dữ liệu |
+| `<select>` | Read data and map results |
+| `<insert>` | Insert data |
+| `<update>` | Update data |
+| `<delete>` | Delete data |
 
-MyBatis biểu diễn định nghĩa này bằng đối tượng nội bộ `MappedStatement`. Nó gắn với các thông tin như định danh, loại thao tác, nguồn SQL, ánh xạ kết quả và lựa chọn thực thi. Với SQL động, SQL cuối cùng và danh sách tham số ràng buộc được xác định theo đầu vào của lần gọi.
+MyBatis represents this definition via the internal `MappedStatement` object. It carries information such as identifier, operation type, SQL source, result mapping, and execution options. With dynamic SQL, the final SQL and bound parameter list are determined by the call's inputs.
 
-Ví dụ:
+Example:
 
 ```xml
 <update id="updateStatus">
@@ -143,38 +143,38 @@ Ví dụ:
 </update>
 ```
 
-Đây là phần khung của lệnh cập nhật. Khi `status` là enum lưu bằng mã riêng, cần bổ sung TypeHandler như ví dụ đầy đủ ở phần 7. SQL trả lời câu hỏi “cập nhật dữ liệu thế nào”; định danh statement trả lời “MyBatis tìm đúng thao tác này bằng tên nào”.
+This is the skeleton of the update statement. When `status` is an enum stored under a custom code, a TypeHandler must be added as shown in the complete example in Section 7. The SQL answers "how to update the data"; the statement identifier answers "by what name MyBatis locates this operation."
 
-### 3.2. Phân biệt với Statement và PreparedStatement của JDBC
+### 3.2. Distinguishing from JDBC Statement and PreparedStatement
 
-Hai tầng có tên gần giống nhau:
+Two layers share similar names:
 
-| Tầng | Ý nghĩa |
+| Layer | Meaning |
 | --- | --- |
-| MyBatis mapped statement | Định nghĩa thao tác đã cấu hình và đăng ký theo định danh |
-| JDBC `Statement` hoặc `PreparedStatement` | Đối tượng JDBC được sử dụng để gửi lệnh đến cơ sở dữ liệu |
+| MyBatis mapped statement | Configured operation definition registered by identifier |
+| JDBC `Statement` or `PreparedStatement` | JDBC object used to send commands to the database |
 
-Không nên hiểu một mapped statement là một đối tượng `PreparedStatement` tồn tại cố định cho toàn bộ ứng dụng. Cách tạo, sử dụng lại hay gom lệnh JDBC còn phụ thuộc vào phiên thực thi, executor và cấu hình.
+Do not think of a mapped statement as a single `PreparedStatement` instance living permanently for the whole application. How JDBC statements are created, reused, or batched depends on the execution session, executor, and configuration.
 
-Theo mặc định, statement MyBatis sử dụng kiểu `PREPARED`. Với kiểu này, tham số viết bằng `#{...}` được chuyển thành placeholder JDBC và được gán giá trị riêng:
+By default, MyBatis statements use type `PREPARED`. Under this type, parameters written as `#{...}` become JDBC placeholders and receive values separately:
 
 ```xml
 WHERE id = #{id}
 ```
 
-Về mặt SQL gửi để chuẩn bị, điều này tương ứng với:
+In terms of the SQL sent to be prepared, this corresponds to:
 
 ```sql
 WHERE id = ?
 ```
 
-Giá trị `1001L` được ràng buộc vào vị trí tham số, không được ghép trực tiếp vào chuỗi SQL.
+The value `1001L` is bound to the parameter slot, not concatenated directly into the SQL string.
 
-Ngược lại, `${...}` thay thế văn bản vào SQL. Không dùng `${...}` để nhận các giá trị tự do từ người dùng như tên, email hoặc mã đơn hàng. Với trường hợp cần thay tên cột hay hướng sắp xếp, phải giới hạn lựa chọn bằng danh sách giá trị được phép; placeholder JDBC không đại diện được cho tên bảng hoặc tên cột.
+Conversely, `${...}` performs text substitution into SQL. Do not use `${...}` to accept free-form user values such as names, emails, or order codes. When column names or sort directions must vary, restrict choices via an allowlist of permitted values; JDBC placeholders cannot represent table or column names.
 
-### 3.3. Tham số của Mapper và tham số của SQL
+### 3.3. Mapper Parameters and SQL Parameters
 
-`@Param` đặt tên cho đối số mà SQL có thể tham chiếu:
+`@Param` names arguments that SQL can reference:
 
 ```java
 int updateStatus(
@@ -183,36 +183,36 @@ int updateStatus(
 );
 ```
 
-SQL dùng `#{id}` và `#{status}` tương ứng. Cách đặt tên này làm rõ hợp đồng ngay cả khi không dựa vào tên tham số được giữ lại bởi trình biên dịch Java.
+SQL uses `#{id}` and `#{status}` respectively. This naming makes the contract explicit even without relying on parameter names retained by the Java compiler.
 
-MyBatis có thể suy ra kiểu tham số từ đối tượng Java trong nhiều trường hợp, nên `parameterType` không bắt buộc phải xuất hiện trên mọi statement. Với nhiều đối số có `@Param`, các tên đó được MyBatis cung cấp cho quá trình phân giải tham số.
+MyBatis can infer parameter types from Java objects in many cases, so `parameterType` does not have to appear on every statement. With multiple `@Param` arguments, those names are supplied by MyBatis to parameter resolution.
 
-## 4. SqlSession: ngữ cảnh để gọi Mapper và thực thi SQL
+## 4. SqlSession: Context for Calling Mappers and Executing SQL
 
-### 4.1. Vai trò và vòng đời
+### 4.1. Role and Lifecycle
 
-`SqlSession` là API trung tâm của MyBatis thuần để:
+`SqlSession` is the central API in plain MyBatis for:
 
-- Lấy Mapper proxy bằng `getMapper(...)`.
-- Gọi trực tiếp thao tác như `selectOne(...)`, `selectList(...)` hoặc `update(...)` bằng định danh statement.
-- Quản lý giao dịch với `commit()` và `rollback()` khi dùng mô hình giao dịch do ứng dụng điều khiển.
-- Giữ ngữ cảnh thực thi và cache cục bộ theo cấu hình của phiên.
-- Giải phóng tài nguyên bằng `close()`.
+- Obtaining a Mapper proxy via `getMapper(...)`.
+- Invoking operations directly such as `selectOne(...)`, `selectList(...)`, or `update(...)` by statement identifier.
+- Managing transactions with `commit()` and `rollback()` under application-controlled transaction models.
+- Holding the execution context and session-level local cache per configuration.
+- Releasing resources via `close()`.
 
-Các đối tượng liên quan có vòng đời khác nhau:
+Related objects have distinct lifecycles:
 
-| Đối tượng | Cách dùng thông thường trong MyBatis thuần |
+| Object | Typical usage in plain MyBatis |
 | --- | --- |
-| `SqlSessionFactoryBuilder` | Dùng khi xây dựng factory |
-| `SqlSessionFactory` | Tạo khi khởi động, dùng lại trong phạm vi ứng dụng hoặc cấu hình tương ứng |
-| `SqlSession` | Mở cho một đơn vị công việc rồi đóng; không chia sẻ đồng thời giữa các luồng |
-| Mapper lấy từ một `SqlSession` thuần | Sử dụng trong phạm vi phiên đang mở |
+| `SqlSessionFactoryBuilder` | Used when building the factory |
+| `SqlSessionFactory` | Created at startup, reused within the application or matching configuration scope |
+| `SqlSession` | Opened for a unit of work then closed; not shared concurrently across threads |
+| Mapper obtained from a plain `SqlSession` | Used within the scope of that open session |
 
-Không giữ một `SqlSession` dùng chung dưới dạng biến `static` để nhiều yêu cầu đồng thời cùng gọi. Phiên MyBatis thuần không an toàn để chia sẻ giữa các luồng.
+Do not keep a shared `SqlSession` in a `static` field for concurrent requests to use together. Plain MyBatis sessions are not thread-safe.
 
-### 4.2. Truy vấn trong một phiên
+### 4.2. Querying Inside a Session
 
-Giả sử ứng dụng đã có `SqlSessionFactory`:
+Assuming the application already has a `SqlSessionFactory`:
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -221,9 +221,9 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-`try-with-resources` gọi `close()` khi ra khỏi khối. Đối tượng kết quả có thể được giữ và sử dụng sau khi phiên đóng nếu dữ liệu cần dùng đã được tải đầy đủ. Nếu cấu hình tải lười, việc truy cập thuộc tính chưa tải có thêm yêu cầu về vòng đời và cách truy vấn; ví dụ trong bài không sử dụng tải lười.
+`try-with-resources` calls `close()` upon exiting the block. Result objects can be retained and used after the session closes if all required data has been fully loaded. If lazy loading is configured, accessing unloaded properties carries additional lifecycle and querying requirements; the example in this lesson does not use lazy loading.
 
-Cũng có thể gọi trực tiếp bằng định danh:
+You can also call directly by identifier:
 
 ```java
 PurchaseOrder order = session.selectOne(
@@ -232,32 +232,32 @@ PurchaseOrder order = session.selectOne(
 );
 ```
 
-Cách gọi trực tiếp trên dùng `Map.of`, cần Java 9 trở lên. Mapper interface thường thuận tiện hơn vì trình biên dịch kiểm tra tên phương thức và kiểu đối số tại nơi gọi. Cả hai cách vẫn phải tìm được statement đã đăng ký.
+The direct call above uses `Map.of`, requiring Java 9 or later. Mapper interfaces are generally more convenient because the compiler checks method names and argument types at the call site. Both ways still need to locate a registered statement.
 
-### 4.3. Phiên không đồng nghĩa với một kết nối mở thường trực
+### 4.3. A Session Is Not a Permanently Open Connection
 
-`SqlSession` làm việc thông qua executor và cơ chế giao dịch để truy cập JDBC connection. Không nên suy ra rằng mỗi lời gọi `openSession()` lập tức tạo một kết nối vật lý mới. Connection có thể được lấy khi cần và có thể đến từ pool.
+`SqlSession` works through the executor and transaction mechanism to access a JDBC connection. Do not deduce that every `openSession()` call immediately opens a new physical connection. Connections can be acquired when needed and can come from a pool.
 
-Với data source có pool, việc đóng phiên thường dẫn tới đóng logic hoặc trả connection về pool theo cơ chế quản lý tài nguyên tương ứng. Phiên MyBatis cũng không phải HTTP session và không phải một vùng lưu dữ liệu người dùng qua nhiều yêu cầu.
+With a pooled data source, closing the session usually results in a logical close or returning the connection to the pool according to the resource management mechanism. A MyBatis session is not an HTTP session either, nor a user-data store across multiple requests.
 
-### 4.4. Giao dịch và Spring
+### 4.4. Transactions and Spring
 
-Trong MyBatis thuần, `openSession()` mặc định không bật auto-commit. Có thể viết rõ `openSession(false)` để thể hiện chủ ý điều khiển giao dịch. Các thay đổi cần được `commit()` để hoàn tất theo mô hình này; khi xử lý thất bại, dùng `rollback()` và đóng phiên.
+In plain MyBatis, `openSession()` disables auto-commit by default. You can write `openSession(false)` explicitly to show transaction-control intent. Changes need `commit()` to complete under this model; when handling failures, call `rollback()` and close the session.
 
-Trong môi trường Spring dùng MyBatis-Spring, Mapper được inject thường đi qua `SqlSessionTemplate`, còn giao dịch do Spring điều phối. Mapper đó có thể được sử dụng trong các bean theo mô hình tích hợp đã cấu hình. Không áp dụng máy móc việc tự mở, tự commit và tự đóng phiên của ví dụ MyBatis thuần vào một luồng đang được Spring quản lý giao dịch.
+In a Spring environment using MyBatis-Spring, injected Mappers typically go through `SqlSessionTemplate`, while transactions are coordinated by Spring. Those Mappers can be used in beans according to the configured integration model. Do not mechanically apply the manual open, commit, and close pattern from plain MyBatis examples to a flow whose transactions are managed by Spring.
 
-## 5. resultMap: bản thiết kế để dựng đối tượng từ kết quả
+## 5. resultMap: Blueprint for Building Objects from Results
 
-### 5.1. Cột SQL và thuộc tính Java là hai hệ tên
+### 5.1. SQL Columns and Java Properties Are Two Naming Systems
 
-Một dòng dữ liệu có thể gồm:
+A data row might look like:
 
 ```text
 id   | customer_name | total_amount | status
 1001 | Nguyễn An     | 125000.00    | N
 ```
 
-Trong Java, ta muốn có:
+In Java, we want:
 
 ```text
 PurchaseOrder
@@ -267,7 +267,7 @@ PurchaseOrder
   status       = OrderStatus.NEW
 ```
 
-`resultMap` mô tả cách liên kết cột với thuộc tính hoặc tham số khởi tạo của đối tượng. Ví dụ khởi đầu với ba thuộc tính thông thường:
+`resultMap` describes how columns link to an object's properties or constructor parameters. Initial example with three regular properties:
 
 ```xml
 <resultMap id="orderResultMap"
@@ -279,7 +279,7 @@ PurchaseOrder
 </resultMap>
 ```
 
-Statement sử dụng bản ánh xạ đó qua thuộc tính `resultMap`:
+The statement uses that map via the `resultMap` attribute:
 
 ```xml
 <select id="findById" resultMap="orderResultMap">
@@ -289,19 +289,19 @@ Statement sử dụng bản ánh xạ đó qua thuộc tính `resultMap`:
 </select>
 ```
 
-Trong ví dụ:
+In the example:
 
-- `id="orderResultMap"` là tên của bản ánh xạ trong namespace hiện tại.
-- `type` là kiểu đối tượng đầu ra.
-- `property` là tên thuộc tính Java.
-- `column` là tên hoặc nhãn cột JDBC trả về.
-- `autoMapping="false"` làm cho ví dụ chỉ sử dụng các liên kết đã khai báo.
+- `id="orderResultMap"` is the name of the map within the current namespace.
+- `type` is the output object type.
+- `property` is the Java property name.
+- `column` is the column name or JDBC column label returned.
+- `autoMapping="false"` ensures the example uses only declared links.
 
-Phần tử `<id>` đánh dấu thuộc tính định danh, đặc biệt hữu ích khi MyBatis ghép kết quả có quan hệ lồng nhau. Nó không tạo khóa chính trong cơ sở dữ liệu và không làm phát sinh giá trị ID khi insert.
+The `<id>` element marks the identifier property, especially useful when MyBatis collapses results with nested relationships. It does not create a primary key in the database and does not generate ID values on insert.
 
-### 5.2. resultType và resultMap
+### 5.2. resultType and resultMap
 
-Đối với kết quả đơn giản, có thể dùng `resultType`:
+For simple results, `resultType` can be used:
 
 ```xml
 <select id="countAll" resultType="long">
@@ -309,62 +309,62 @@ Phần tử `<id>` đánh dấu thuộc tính định danh, đặc biệt hữu 
 </select>
 ```
 
-Với POJO đơn giản, `resultType` có thể kết hợp ánh xạ tự động dựa trên tên thuộc tính và nhãn cột. Có thể đặt alias trong SQL:
+For simple POJOs, `resultType` can combine with auto-mapping based on property names and column labels. You can specify aliases in SQL:
 
 ```sql
 SELECT customer_name AS "customerName"
 FROM purchase_order
 ```
 
-Hoặc bật cấu hình `mapUnderscoreToCamelCase` khi muốn ánh xạ tên như `customer_name` sang `customerName`. Không nên mặc định rằng quy tắc này luôn được bật; giá trị mặc định của thiết lập đó là `false`.
+Or enable `mapUnderscoreToCamelCase` when you want names like `customer_name` mapped to `customerName`. Do not assume this rule is always enabled; its default setting is `false`.
 
-`resultMap` phù hợp khi muốn khai báo rõ tên cột, ánh xạ constructor, quan hệ đối tượng hoặc TypeHandler cho một thuộc tính. Một `<select>` dùng một trong hai thuộc tính `resultType` hoặc `resultMap`; không khai báo đồng thời cả hai.
+`resultMap` fits when you want explicit column declarations, constructor mapping, object relationships, or a TypeHandler on a property. A `<select>` uses either `resultType` or `resultMap`; do not declare both simultaneously.
 
-Nếu phương thức Mapper trả về `List<PurchaseOrder>`, kiểu phần tử được ánh xạ vẫn là `PurchaseOrder`. Không đặt `resultType="java.util.List"` để thể hiện danh sách đơn hàng.
+If a Mapper method returns `List<PurchaseOrder>`, the mapped element type is still `PurchaseOrder`. Do not set `resultType="java.util.List"` to represent a list of orders.
 
-## 6. TypeHandler: chuyển đổi từng giá trị qua biên JDBC
+## 6. TypeHandler: Converting Individual Values Across the JDBC Boundary
 
-### 6.1. Phân biệt ánh xạ cấu trúc và ánh xạ giá trị
+### 6.1. Distinguishing Structural Mapping from Value Mapping
 
-Hai câu hỏi khác nhau xuất hiện khi đọc cột `status`:
+Two different questions arise when reading the `status` column:
 
-1. Cột `status` cần gán vào thuộc tính Java nào? Đây là trách nhiệm của ánh xạ kết quả.
-2. Giá trị chuỗi `P` tương ứng với đối tượng Java nào? Đây là phần TypeHandler xử lý.
+1. Which Java property should the `status` column be assigned to? This is the responsibility of result mapping.
+2. Which Java object corresponds to the string value `"P"`? This is what a TypeHandler handles.
 
-Với tham số cập nhật, chiều chuyển đổi đảo lại:
+For update parameters, the conversion direction reverses:
 
 ```text
 OrderStatus.PAID → "P" → PreparedStatement
 ```
 
-Với kết quả truy vấn:
+For query results:
 
 ```text
-ResultSet trả "P" → OrderStatus.PAID → thuộc tính status
+ResultSet returns "P" → OrderStatus.PAID → status property
 ```
 
-MyBatis có sẵn nhiều TypeHandler cho các kiểu thông dụng như `String`, `Long` và `BigDecimal`. Chỉ cần tự viết khi quy ước lưu trữ và kiểu Java đòi hỏi chuyển đổi riêng.
+MyBatis provides built-in TypeHandlers for common types such as `String`, `Long`, and `BigDecimal`. You only need to write a custom one when storage conventions and Java types require custom conversion.
 
-TypeHandler thông thường không có trách nhiệm dựng toàn bộ đồ thị đơn hàng và chi tiết đơn hàng. Việc ghép nhiều cột, nhiều dòng hay các quan hệ thuộc về result mapping và cách tổ chức truy vấn.
+A typical TypeHandler is not responsible for constructing the entire graph of orders and order items. Assembling multiple columns, multiple rows, or relationships belongs to result mapping and query design.
 
-### 6.2. Chọn handler và xử lý null
+### 6.2. Selecting a Handler and Handling Null
 
-MyBatis chọn handler dựa trên kiểu Java, thông tin JDBC cùng cấu hình đã đăng ký hoặc handler được chỉ định tại vị trí ánh xạ. Có thể:
+MyBatis selects a handler based on the Java type, JDBC metadata, registered configuration, or a handler specified at the mapping site. You can:
 
-- Đăng ký handler cho một kiểu Java để dùng trong các ánh xạ phù hợp.
-- Gắn `typeHandler` trực tiếp vào một `#{...}` hoặc một phần tử kết quả để lựa chọn rõ tại vị trí đó.
+- Register a handler for a Java type to apply across matching mappings.
+- Attach `typeHandler` directly to a `#{...}` or result element for an explicit choice at that spot.
 
-Ví dụ trong bài dùng cách chỉ định trực tiếp. Điều này giúp nhìn thấy nơi handler tham gia mà chưa cần cấu hình một đăng ký dùng chung.
+The example in this lesson uses direct specification. This makes it easy to see where the handler participates without configuring a global registry yet.
 
-Với giá trị đầu vào `null`, JDBC có thể cần biết kiểu SQL khi gán null. Khai báo `jdbcType=VARCHAR` cho tham số trạng thái giúp nêu rõ kiểu cột, đặc biệt khi tham số có thể là `null`. Thuộc tính `jdbcType` không tự biến một enum thành mã chuỗi; phần chuyển đổi đó vẫn cần handler thích hợp.
+For `null` input values, JDBC may need to know the SQL type when setting null. Declaring `jdbcType=VARCHAR` on the status parameter states the column type clearly, especially when the argument might be `null`. The `jdbcType` attribute does not automatically convert an enum into a string code; that conversion still requires an appropriate handler.
 
-`BaseTypeHandler` xử lý việc đặt SQL NULL cho tham số null theo thông tin JDBC được cung cấp. Phương thức `setNonNullParameter` của lớp con chỉ xử lý giá trị khác null. Ở chiều đọc, lớp con phải trả về giá trị phù hợp khi cột là SQL NULL. Khi đọc bằng getter kiểu nguyên thủy của JDBC, còn phải chú ý `wasNull()` để không nhầm SQL NULL với `0` hoặc `false`.
+`BaseTypeHandler` handles setting SQL NULL for null parameters using the provided JDBC metadata. The subclass's `setNonNullParameter` method only handles non-null values. On the read side, the subclass must return an appropriate value when the column is SQL NULL. When reading with primitive JDBC getters, also pay attention to `wasNull()` so SQL NULL is not mistaken for `0` or `false`.
 
-## 7. Ví dụ liên kết đầy đủ năm khái niệm
+## 7. Full Example Linking All Five Concepts
 
-Ví dụ sau dùng MyBatis thuần và PostgreSQL. Ứng dụng cần thư viện MyBatis cùng PostgreSQL JDBC driver trong classpath. Các tên tệp dưới đây là vị trí minh họa trong một ứng dụng, không phải những tệp cần sửa để đọc bài học.
+The following example uses plain MyBatis and PostgreSQL. The application needs the MyBatis library and PostgreSQL JDBC driver on the classpath. File names below are illustrative locations in an application, not files you need to edit to read the lesson.
 
-### 7.1. Bảng và dữ liệu mẫu
+### 7.1. Table and Sample Data
 
 ```sql
 CREATE TABLE purchase_order (
@@ -378,11 +378,11 @@ INSERT INTO purchase_order (id, customer_name, total_amount, status)
 VALUES (1001, 'Nguyễn An', 125000.00, 'N');
 ```
 
-Quy ước trạng thái trong ví dụ là `N` cho đơn mới, `P` cho đã thanh toán và `C` cho đã hủy. Quy ước này do ứng dụng quyết định, không phải quy tắc có sẵn của MyBatis.
+The status convention in the example is `N` for new, `P` for paid, and `C` for cancelled. This convention is decided by the application, not a built-in rule of MyBatis.
 
-### 7.2. Kiểu Java của trạng thái
+### 7.2. Java Type for Status
 
-Tệp `com/example/mybatis/OrderStatus.java`:
+File `com/example/mybatis/OrderStatus.java`:
 
 ```java
 package com.example.mybatis;
@@ -413,11 +413,11 @@ public enum OrderStatus {
 }
 ```
 
-Handler enum mặc định của MyBatis lưu tên enum, chẳng hạn `PAID`. Nó không tự biết rằng ứng dụng muốn lưu `P`. Vì vậy, ví dụ cần một handler riêng cho quy ước mã này.
+MyBatis's default enum handler stores the enum name, such as `PAID`. It does not automatically know the application wants to store `P`. Thus, the example needs a custom handler for this code convention.
 
-### 7.3. Đối tượng nhận kết quả
+### 7.3. Result Object
 
-Tệp `com/example/mybatis/PurchaseOrder.java`:
+File `com/example/mybatis/PurchaseOrder.java`:
 
 ```java
 package com.example.mybatis;
@@ -467,11 +467,11 @@ public class PurchaseOrder {
 }
 ```
 
-POJO này sử dụng constructor không tham số và các setter rõ ràng. Những kiểu dữ liệu bất biến cũng có thể được ánh xạ, nhưng cần xem xét ánh xạ constructor tương ứng.
+This POJO uses a no-arg constructor and explicit setters. Immutable data types can also be mapped, though constructor mapping must be considered accordingly.
 
-### 7.4. Handler chuyển đổi mã trạng thái
+### 7.4. Handler Converting Status Codes
 
-Tệp `com/example/mybatis/OrderStatusTypeHandler.java`:
+File `com/example/mybatis/OrderStatusTypeHandler.java`:
 
 ```java
 package com.example.mybatis;
@@ -528,15 +528,15 @@ public class OrderStatusTypeHandler extends BaseTypeHandler<OrderStatus> {
 }
 ```
 
-Ba phương thức đọc đáp ứng các cách JDBC có thể cung cấp giá trị. Ví dụ truy vấn hiện tại đọc từ `ResultSet`; phương thức cho `CallableStatement` hoàn thiện hợp đồng của `BaseTypeHandler`.
+The three read methods cover the ways JDBC can supply values. The current query example reads from `ResultSet`; the `CallableStatement` method completes the `BaseTypeHandler` contract.
 
-`getString(...)` trả về `null` khi cột là SQL NULL, nên `decode` xử lý được trường hợp đó. Dù schema mẫu đặt `NOT NULL`, handler vẫn định nghĩa hành vi đọc null rõ ràng. Với mã lạ như `X`, ví dụ báo lỗi thay vì âm thầm biến dữ liệu bất hợp lệ thành một trạng thái nghiệp vụ.
+`getString(...)` returns `null` when the column is SQL NULL, so `decode` handles that case. Even though the sample schema specifies `NOT NULL`, the handler still defines explicit null-reading behavior. For an unknown code like `X`, the example throws an error rather than silently turning invalid data into a business status.
 
-Handler nên tập trung vào chuyển đổi giá trị và không giữ trạng thái thay đổi theo từng đơn hàng. Không thực hiện thanh toán, kiểm tra quyền hay truy vấn dịch vụ khác trong handler này.
+The handler should focus on value conversion and hold no per-order mutable state. Do not process payments, check permissions, or query other services inside this handler.
 
-### 7.5. Mapper interface
+### 7.5. Mapper Interface
 
-Tệp `com/example/mybatis/OrderMapper.java` dùng interface đã giới thiệu:
+File `com/example/mybatis/OrderMapper.java` uses the interface already introduced:
 
 ```java
 package com.example.mybatis;
@@ -555,7 +555,7 @@ public interface OrderMapper {
 
 ### 7.6. Mapper XML
 
-Đặt tài nguyên `com/example/mybatis/OrderMapper.xml` trong classpath:
+Place resource `com/example/mybatis/OrderMapper.xml` on the classpath:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -592,18 +592,18 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Handler được gắn ở hai vị trí có chủ đích:
+The handler is intentionally attached in two places:
 
-- Trong `resultMap`, nó giải mã cột `status` khi đọc.
-- Trong `#{status,...}`, nó mã hóa đối số `OrderStatus` khi cập nhật.
+- In `resultMap`, it decodes the `status` column when reading.
+- In `#{status,...}`, it encodes the `OrderStatus` argument when updating.
 
-Chỉ gắn handler vào ánh xạ kết quả không có nghĩa là tham số của mọi statement khác cũng tự động dùng handler đó. Ví dụ này không đăng ký handler dùng chung cho kiểu enum, nên khai báo rõ cả chiều đọc và chiều ghi.
+Attaching a handler only to the result mapping does not mean parameters of other statements will automatically use that handler. This example does not register a shared handler for the enum type, so it declares both the read and write directions explicitly.
 
-`BigDecimal` của `totalAmount` sử dụng handler có sẵn. `resultMap` xác định cột đích, còn handler phù hợp đọc giá trị số tiền từ JDBC.
+`BigDecimal` for `totalAmount` uses a built-in handler. `resultMap` identifies the target column, and the matching handler reads the monetary value from JDBC.
 
-### 7.7. Cấu hình để nạp Mapper
+### 7.7. Configuration to Load the Mapper
 
-Tài nguyên `mybatis-config.xml`:
+Resource `mybatis-config.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -629,11 +629,11 @@ Tài nguyên `mybatis-config.xml`:
 </configuration>
 ```
 
-Các biểu thức `${db.url}`, `${db.user}` và `${db.password}` trong tệp cấu hình là placeholder thuộc tính cấu hình, không phải tham số truy vấn của người dùng. Không nhầm chúng với việc chèn `${...}` vào nội dung SQL.
+The `${db.url}`, `${db.user}`, and `${db.password}` expressions in the configuration file are configuration property placeholders, not user query parameters. Do not confuse them with injecting `${...}` into SQL content.
 
-Khi XML có namespace trùng với interface tương ứng đang có trong classpath, quá trình nạp Mapper XML có thể đăng ký interface đó. Với cấu hình mẫu này, ứng dụng lấy được `OrderMapper` từ phiên sau khi factory được xây dựng.
+When XML has a namespace matching the corresponding interface present on the classpath, loading the Mapper XML can register that interface. With this sample configuration, the application can obtain `OrderMapper` from a session after the factory is built.
 
-Hàm khởi tạo factory:
+Factory initialization utility:
 
 ```java
 package com.example.mybatis;
@@ -659,11 +659,11 @@ public final class MyBatisBootstrap {
 }
 ```
 
-`dbProperties` phải chứa `db.url`, `db.user`, `db.password` phù hợp với cơ sở dữ liệu đã chuẩn bị. Ví dụ URL là `jdbc:postgresql://localhost:5432/mybatis_demo`. Ứng dụng nạp tài khoản và mật khẩu từ cấu hình môi trường của mình trước khi gọi hàm, rồi giữ factory để dùng lại; không xây một factory mới cho mỗi truy vấn.
+`dbProperties` must contain `db.url`, `db.user`, and `db.password` matching the prepared database. An example URL is `jdbc:postgresql://localhost:5432/mybatis_demo`. The application loads username and password from its environment configuration before calling the method, then retains the factory for reuse; do not build a new factory for each query.
 
-### 7.8. Đọc và cập nhật trong một đơn vị công việc
+### 7.8. Reading and Updating in a Unit of Work
 
-Tệp `com/example/mybatis/OrderOperations.java`:
+File `com/example/mybatis/OrderOperations.java`:
 
 ```java
 package com.example.mybatis;
@@ -702,66 +702,66 @@ public final class OrderOperations {
 }
 ```
 
-Với dữ liệu mẫu và lời gọi `markPaid(factory, 1001L)`, truy vấn đọc đơn hàng có trạng thái `NEW`, rồi lệnh cập nhật ghi mã `P` vào cột `status`. `commit()` hoàn tất giao dịch cập nhật. Nếu xảy ra lỗi trong khối xử lý, mã thực hiện rollback rồi truyền lỗi cho bên gọi; phiên luôn được đóng.
+With the sample data and a call to `markPaid(factory, 1001L)`, the query reads the order with status `NEW`, and then the update writes code `P` into the `status` column. `commit()` completes the update transaction. If an error occurs inside the processing block, the code rolls back and propagates the error to the caller; the session is always closed.
 
-Đây là ví dụ về liên kết MyBatis và giao dịch, chưa phải quy trình thanh toán hoàn chỉnh. Trong nghiệp vụ thật, việc chuyển trạng thái còn cần kiểm tra quy tắc hợp lệ và xử lý cập nhật đồng thời, chẳng hạn đặt trạng thái mong đợi vào điều kiện `WHERE` rồi kiểm tra số dòng ảnh hưởng. Một TypeHandler không thực hiện các quy tắc chuyển trạng thái đó.
+This is an example connecting MyBatis and transactions, not a complete payment workflow. In real business logic, status transitions also need state-rule validation and concurrent-update handling, such as placing the expected status in the `WHERE` clause and checking the affected row count. A TypeHandler does not enforce those transition rules.
 
-Cũng cần phân biệt dữ liệu trong bộ nhớ với dữ liệu trong bảng: `updateStatus` không tự thay đổi thuộc tính `status` của biến `order` đã đọc. Muốn dùng trạng thái mới trong đối tượng đang giữ, ứng dụng phải cập nhật đối tượng một cách có chủ đích hoặc đọc lại dữ liệu phù hợp.
+Also distinguish in-memory data from table data: `updateStatus` does not automatically mutate the `status` property on the `order` variable already read. If the application wants the new status in the held object, it must update the object intentionally or re-read the data appropriately.
 
-## 8. Lần theo từng bước của ví dụ
+## 8. Tracing the Example Step by Step
 
-### 8.1. Khi gọi findById
+### 8.1. When Calling findById
 
-1. `session.getMapper(OrderMapper.class)` tạo hoặc cung cấp proxy gắn với phiên hiện tại.
-2. `mapper.findById(1001L)` được phân giải tới statement `com.example.mybatis.OrderMapper.findById`.
-3. `@Param("id")` cho phép `#{id}` nhận giá trị `1001L`.
-4. Khi truy vấn đi tới JDBC, handler phù hợp với `long` ràng buộc giá trị ID vào placeholder.
-5. Cơ sở dữ liệu trả về dòng có `id = 1001`.
-6. `orderResultMap` gắn các cột vào thuộc tính của `PurchaseOrder`.
-7. `OrderStatusTypeHandler` chuyển chuỗi `N` thành `OrderStatus.NEW`; các kiểu thông thường dùng handler có sẵn.
-8. Mapper trả về đối tượng cho mã gọi.
+1. `session.getMapper(OrderMapper.class)` creates or supplies a proxy attached to the current session.
+2. `mapper.findById(1001L)` resolves to statement `com.example.mybatis.OrderMapper.findById`.
+3. `@Param("id")` lets `#{id}` receive the value `1001L`.
+4. When the query reaches JDBC, the handler matching `long` binds the ID value to the placeholder.
+5. The database returns the row with `id = 1001`.
+6. `orderResultMap` attaches the columns to `PurchaseOrder` properties.
+7. `OrderStatusTypeHandler` converts the string `N` to `OrderStatus.NEW`; common types use built-in handlers.
+8. The Mapper returns the object to the calling code.
 
-Ở đây, statement quyết định SQL và bản ánh xạ cần dùng; `resultMap` quyết định cấu trúc đối tượng; handler quyết định biểu diễn của từng giá trị.
+Here, the statement determines the SQL and mapping to use; `resultMap` determines the object structure; the handler determines the representation of each individual value.
 
-### 8.2. Khi gọi updateStatus
+### 8.2. When Calling updateStatus
 
-1. Lời gọi được phân giải tới statement `com.example.mybatis.OrderMapper.updateStatus`.
-2. `@Param` cung cấp hai tên `id` và `status`.
-3. Handler được khai báo tại tham số `status` chuyển `OrderStatus.PAID` thành chuỗi `P` và gọi JDBC để gán giá trị đó.
-4. JDBC thực thi cập nhật; MyBatis chuyển số dòng ảnh hưởng về kết quả `int` của Mapper.
-5. `session.commit()` xác nhận giao dịch trong mô hình MyBatis thuần của ví dụ.
+1. The call resolves to statement `com.example.mybatis.OrderMapper.updateStatus`.
+2. `@Param` provides the two names `id` and `status`.
+3. The handler declared on the `status` parameter converts `OrderStatus.PAID` to the string `P` and calls JDBC to bind that value.
+4. JDBC executes the update; MyBatis converts the affected row count to the Mapper's `int` result.
+5. `session.commit()` confirms the transaction in the example's plain MyBatis model.
 
-Lệnh update này không trả về một dòng đơn hàng nên không sử dụng `orderResultMap`. MyBatis cũng không có cơ chế tự theo dõi rồi ghi mọi thay đổi trên POJO: chỉ sửa `order.setStatus(...)` sẽ chưa cập nhật bảng nếu ứng dụng không gọi một thao tác SQL tương ứng.
+This update statement does not return an order row, so it does not use `orderResultMap`. MyBatis also has no automatic tracking to write every POJO change: merely calling `order.setStatus(...)` will not update the table unless the application invokes a corresponding SQL operation.
 
-## 9. Các nhầm lẫn thường gặp và hướng kiểm tra
+## 9. Common Confusions and Verification Paths
 
-| Biểu hiện hoặc cách hiểu | Điều cần phân biệt hoặc kiểm tra |
+| Symptom or assumption | What to distinguish or check |
 | --- | --- |
-| Đã có interface nhưng gọi báo `Invalid bound statement` | Kiểm tra Mapper đã được nạp, namespace, ID và tên phương thức có khớp không |
-| `customerName` không nhận dữ liệu | Kiểm tra nhãn cột, `property`, alias, cấu hình ánh xạ tự động và các liên kết trong resultMap |
-| Enum không đọc được mã `P` | Handler enum mặc định không biết quy ước mã tùy chỉnh; kiểm tra handler đang được chọn |
-| Đọc trạng thái được nhưng cập nhật lại ghi `PAID` | Handler mới được gắn ở chiều kết quả; kiểm tra ánh xạ tham số hoặc đăng ký handler dùng chung |
-| Cho rằng `resultMap` là một `Map` Java | resultMap là cấu hình ánh xạ; đối tượng đầu ra có thể là POJO hoặc kiểu khác |
-| Cho rằng `<id>` tự tạo khóa chính | Nó đánh dấu định danh trong ánh xạ kết quả; sinh khóa khi insert là cấu hình khác |
-| Dùng một SqlSession cho nhiều luồng | Mỗi phiên thuần cần phạm vi sử dụng phù hợp và không chia sẻ đồng thời |
-| Update có trả số dòng nhưng dữ liệu không được lưu như mong đợi | Kiểm tra ranh giới commit/rollback và cơ chế giao dịch thực sự đang dùng |
-| Truy vấn một đối tượng nhưng SQL trả nhiều dòng | Kiểm tra điều kiện và tính duy nhất của dữ liệu hoặc đổi hợp đồng thành danh sách |
-| Sửa POJO rồi chờ MyBatis tự ghi dữ liệu | Cần gọi statement cập nhật; MyBatis không tự đồng bộ mọi thay đổi trên đối tượng |
+| Interface exists yet calling throws `Invalid bound statement` | Check whether the Mapper is loaded, and whether namespace, ID, and method name match |
+| `customerName` receives no data | Check column label, `property`, aliases, auto-mapping settings, and links in resultMap |
+| Enum fails to read code `P` | The default enum handler does not know custom code conventions; check which handler is selected |
+| Reading status works yet updating writes `PAID` | Handler was only attached on the result side; check parameter mapping or global handler registration |
+| Thinking `resultMap` is a Java `Map` | resultMap is mapping configuration; the output object can be a POJO or another type |
+| Thinking `<id>` auto-generates primary keys | It marks the identifier in result mapping; key generation on insert is separate configuration |
+| Using one SqlSession across multiple threads | Each plain session needs proper scoping and must not be shared concurrently |
+| Update returns row count yet data is not persisted as expected | Check commit/rollback boundaries and the actual transaction mechanism in use |
+| Querying a single object yet SQL returns multiple rows | Check filter conditions and data uniqueness, or change the contract to a list |
+| Editing a POJO and waiting for MyBatis to persist it | An update statement must be called; MyBatis does not auto-sync object mutations |
 
-Khi điều tra một lỗi ánh xạ, có thể lần theo chuỗi: **phương thức Mapper → định danh statement → tham số SQL → cột kết quả → resultMap → TypeHandler**. Với lỗi tài nguyên hoặc giao dịch, kiểm tra thêm phạm vi `SqlSession`, cơ chế cấp connection và điểm commit/rollback.
+When investigating a mapping error, trace the chain: **Mapper method → statement identifier → SQL parameter → result column → resultMap → TypeHandler**. For resource or transaction errors, also check `SqlSession` scope, connection acquisition, and commit/rollback points.
 
-## 10. Tự kiểm tra cách hiểu
+## 10. Self-Check on Understanding
 
-**Một Mapper có thể có nhiều statement không?** Có. Mỗi phương thức thường gắn với một statement tương ứng. Một XML có thể chứa nhiều statement và nhiều resultMap trong cùng namespace.
+**Can a single Mapper have multiple statements?** Yes. Each method usually pairs with a corresponding statement. One XML file can contain multiple statements and multiple resultMaps within the same namespace.
 
-**Một resultMap có thể dùng lại không?** Có. Nhiều truy vấn có cấu trúc kết quả phù hợp có thể tham chiếu cùng một resultMap. Truy vấn vẫn phải cung cấp các cột hoặc nhãn cột mà ánh xạ đó yêu cầu.
+**Can a resultMap be reused?** Yes. Multiple queries with compatible result structures can reference the same resultMap. Each query must still provide the columns or column labels required by that mapping.
 
-**Có bắt buộc viết TypeHandler cho mọi thuộc tính không?** Không. MyBatis có sẵn handler cho nhiều kiểu phổ biến. Handler tùy chỉnh dành cho những quy ước chuyển đổi mà các handler hiện có chưa đáp ứng.
+**Must you write a TypeHandler for every property?** No. MyBatis comes with built-in handlers for many common types. Custom handlers are for conversion rules not covered by built-in handlers.
 
-**Có thể bỏ Mapper interface và gọi SqlSession trực tiếp không?** Có. Tuy nhiên, khi dùng định danh chuỗi, lỗi sai tên statement thường chỉ được phát hiện lúc chạy. Interface tạo ra hợp đồng Java rõ hơn cho bên gọi.
+**Can you skip the Mapper interface and call SqlSession directly?** Yes. However, when using string identifiers, misspelled statement names are usually caught only at runtime. Interfaces give callers a clearer Java contract.
 
-**Có resultMap thì không cần TypeHandler nữa đúng không?** Không. resultMap xác định cách dựng và điền đối tượng; các giá trị vẫn phải được đọc từ JDBC bằng handler phù hợp.
+**If you have a resultMap, do you no longer need TypeHandlers?** No. resultMap specifies how to instantiate and populate objects; values still must be read from JDBC using appropriate handlers.
 
-**Gọi update xong có đồng nghĩa giao dịch đã commit không?** Không. Điều này phụ thuộc cấu hình auto-commit và cơ chế quản lý giao dịch. Trong ví dụ `openSession(false)`, lệnh `session.commit()` là bước xác nhận riêng.
+**Does calling update mean the transaction is already committed?** No. That depends on auto-commit configuration and the transaction management mechanism. In the `openSession(false)` example, `session.commit()` is a separate confirmation step.
 
-Sau bài này, khi gặp một cấu hình MyBatis, hãy xác định được năm điểm: Java gọi qua Mapper nào, SQL nằm ở statement nào, phiên do ai quản lý, kết quả dùng ánh xạ nào và các kiểu giá trị được chuyển đổi ra sao. Năm điểm đó là nền tảng để tiếp tục học SQL động, cache, batch, tích hợp Spring Boot, kiểm thử và tối ưu truy vấn.
+After this lesson, whenever you encounter a MyBatis configuration, identify five things: which Mapper Java calls through, which statement holds the SQL, who manages the session, which mapping the result uses, and how value types are converted. Those five points form the foundation for continuing with dynamic SQL, caching, batching, Spring Boot integration, testing, and query optimization.

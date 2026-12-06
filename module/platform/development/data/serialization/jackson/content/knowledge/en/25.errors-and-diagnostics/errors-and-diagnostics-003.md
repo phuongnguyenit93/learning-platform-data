@@ -1,24 +1,24 @@
-# Nhận diện dữ liệu bị cắt dở hoặc token không đúng kỳ vọng
+# Detecting Truncated Data or Unexpected Tokens
 
-Khi đọc JSON bằng Jackson, lỗi không phải lúc nào cũng xuất phát từ dữ liệu sai cú pháp. Có trường hợp request bị cắt giữa chừng do kết nối đóng sớm; có trường hợp JSON hoàn chỉnh nhưng code gọi `nextToken()` sai thời điểm; cũng có trường hợp cú pháp hợp lệ nhưng token thực tế không đúng kiểu mà DTO hoặc custom deserializer mong đợi.
+When reading JSON with Jackson, errors do not always stem from syntactically invalid data. Sometimes a request is cut off mid-stream due to a premature connection close; sometimes the JSON is complete, but code calls `nextToken()` at the wrong moment; and other times the syntax is valid, but the actual token does not match the type expected by a DTO or custom deserializer.
 
-Để chẩn đoán đúng, cần phân biệt ba nhóm tình huống:
+To diagnose accurately, distinguish three groups of situations:
 
-- **Input bị thiếu hoặc bị cắt dở:** parser cần thêm byte nhưng nguồn đã kết thúc, hoặc document chưa hoàn chỉnh khi EOF xuất hiện.
-- **Token không đúng kỳ vọng:** parser đọc được token hợp lệ, nhưng token đó không phù hợp với trạng thái xử lý hiện tại, ví dụ code mong `START_OBJECT` nhưng nhận `START_ARRAY`.
-- **Lỗi ánh xạ dữ liệu:** JSON có cú pháp hợp lệ, nhưng giá trị không thể chuyển thành kiểu Java đích hoặc vi phạm cấu trúc DTO.
+- **Incomplete or truncated input:** the parser needs more bytes, but the source has ended, or the document is incomplete when EOF is reached.
+- **Unexpected token:** the parser reads a valid token, but that token does not match the current processing state, such as code expecting `START_OBJECT` and receiving `START_ARRAY`.
+- **Data mapping error:** the JSON is syntactically valid, but the value cannot be converted to the target Java type or violates the DTO structure.
 
-Nhìn vào loại exception, vị trí parser, token hiện tại và đường dẫn property sẽ giúp xác định lỗi nằm ở tầng truyền dữ liệu, cú pháp JSON, trạng thái đọc hay Databind.
+Inspecting the exception type, parser location, current token, and property path will help determine whether the error lies in the data transport layer, JSON syntax, reading state, or Databind.
 
-## 1. Một JSON document hoàn chỉnh có những ranh giới nào?
+## 1. What are the boundaries of a complete JSON document?
 
-JSON document thường là một giá trị gốc: object, array hoặc scalar. Ví dụ:
+A JSON document is typically a single root value: an object, array, or scalar. Example:
 
 ```json
 {"id":"ORD-1001","total":125.50}
 ```
 
-Khi parser đọc document này, token flow cơ bản là:
+When the parser reads this document, the basic token flow is:
 
 ```text
 START_OBJECT
@@ -29,100 +29,100 @@ START_OBJECT
 END_OBJECT
 ```
 
-Parser đã hoàn tất document khi token gốc kết thúc và không còn nội dung JSON cần đọc. Khoảng trắng sau giá trị gốc được phép. Nhưng nếu object chưa có `END_OBJECT`, array chưa có `END_ARRAY`, string chưa đóng dấu nháy hoặc number có exponent chưa hoàn chỉnh, input có thể bị cắt dở hoặc không hợp lệ.
+The parser finishes the document when the root token closes and no more JSON content remains to be read. Trailing whitespace after the root value is allowed. However, if an object lacks `END_OBJECT`, an array lacks `END_ARRAY`, a string lacks a closing quote, or a number has an incomplete exponent, the input may be truncated or invalid.
 
-Một số ví dụ:
+Some examples:
 
-| Input | Tình trạng |
+| Input | Status |
 | --- | --- |
-| `{"id":"A"}` | JSON object hoàn chỉnh |
-| `{"id":"A"` | Object chưa đóng; có thể bị cắt dở |
-| `[1,2,3]` | JSON array hoàn chỉnh |
-| `[1,2,` | Array chưa hoàn chỉnh |
-| `{"name":"An}` | String chưa có dấu nháy đóng đúng vị trí |
-| `1e` | Number có exponent chưa hoàn chỉnh |
-| `{"id":}` | Cú pháp sai: thiếu value sau dấu hai chấm |
+| `{"id":"A"}` | Complete JSON object |
+| `{"id":"A"` | Unclosed object; possibly truncated |
+| `[1,2,3]` | Complete JSON array |
+| `[1,2,` | Incomplete array |
+| `{"name":"An}` | String missing closing quote in the right place |
+| `1e` | Number with incomplete exponent |
+| `{"id":}` | Invalid syntax: missing value after colon |
 
-Không nên kết luận mọi lỗi EOF đều là lỗi mạng. Input có thể bị cắt do producer ghi thiếu, file bị truncate, framing sai hoặc code đọc nhầm số byte.
+Do not conclude that every EOF error is a network error. Input can be truncated because the producer wrote incomplete data, a file was truncated, framing was wrong, or code read the wrong number of bytes.
 
-## 2. EOF và JsonEOFException
+## 2. EOF and JsonEOFException
 
-Với parser blocking đọc từ `InputStream`, nếu nguồn kết thúc khi parser vẫn cần thêm ký tự/byte để hoàn thành một cấu trúc, Jackson thường ném lỗi parse mô tả unexpected end-of-input. Trong một số tình huống, loại exception chuyên biệt `JsonEOFException` được dùng để biểu diễn EOF xảy ra khi parser đang ở trong một cấu trúc chưa hoàn chỉnh.
+With a blocking parser reading from an `InputStream`, if the source ends while the parser still needs more characters/bytes to finish a structure, Jackson typically throws a parse error describing an unexpected end-of-input. In certain situations, the specialized `JsonEOFException` is used to represent an EOF occurring while the parser is inside an incomplete structure.
 
-Ví dụ input bị cắt:
+Example of truncated input:
 
 ```java
 String json = "{\"orderId\":\"ORD-1001\",\"items\":[1,2";
 
 try (JsonParser parser = new JsonFactory().createParser(json)) {
     while (parser.nextToken() != null) {
-        // Xử lý token.
+        // Process token.
     }
 }
 ```
 
-Parser có thể đọc được nhiều token đầu, nhưng đến cuối nguồn vẫn đang ở trong array và object chưa đóng. Lúc đó Jackson báo lỗi thay vì coi phần JSON chưa hoàn chỉnh là document hợp lệ.
+The parser can read several initial tokens, but at the end of the source it is still inside an unclosed array and object. At that point, Jackson reports an error rather than treating the incomplete JSON as a valid document.
 
-Với `ObjectMapper.readValue()`, lỗi thường được bọc trong hệ exception của Jackson, ví dụ `JsonParseException` hoặc một kiểu `JsonProcessingException` tương ứng. Thông điệp có thể cho biết parser đang mong đợi thêm dấu ngoặc, dấu nháy hoặc value.
+With `ObjectMapper.readValue()`, the error is typically wrapped within Jackson's exception hierarchy, such as `JsonParseException` or a corresponding `JsonProcessingException`. The message may indicate that the parser was expecting an additional brace, quote, or value.
 
-### 2.1. Input rỗng khác với input bị cắt giữa chừng
+### 2.1. Empty input differs from mid-stream truncated input
 
-Input rỗng:
+Empty input:
 
 ```text
-<không có byte JSON nào>
+<no JSON bytes>
 ```
 
-Không có token gốc để ánh xạ. Khi gọi `ObjectMapper.readValue()` cho một kiểu DTO, Jackson thường báo lỗi không có nội dung để map (ví dụ `MismatchedInputException`).
+There is no root token to map. When calling `ObjectMapper.readValue()` for a DTO type, Jackson usually reports an error indicating there is no content to map (for example, `MismatchedInputException`).
 
-Input bị cắt giữa cấu trúc:
+Mid-structure truncated input:
 
 ```json
 {"id":"A"
 ```
 
-Parser đã bắt đầu một document nhưng không thể hoàn tất cấu trúc. Đây là tình huống EOF trong khi parse, thường dẫn đến lỗi parse về unexpected end-of-input.
+The parser started a document but could not complete the structure. This is an EOF situation during parsing, typically resulting in a parse error about unexpected end-of-input.
 
-Input chỉ có khoảng trắng cũng không chứa JSON value. Vì vậy, cần phân biệt empty body, body chỉ có whitespace và document bắt đầu rồi bị cắt.
+Whitespace-only input also contains no JSON value. Therefore, distinguish an empty body, a whitespace-only body, and a document that started and was cut off.
 
-## 3. Phân biệt NOT_AVAILABLE với EOF trong non-blocking parser
+## 3. Distinguishing NOT_AVAILABLE from EOF in a non-blocking parser
 
-Nếu dùng non-blocking parser, `JsonToken.NOT_AVAILABLE` không có nghĩa JSON bị cắt hoặc sai cú pháp. Nó chỉ có nghĩa parser đã xử lý hết phần byte hiện có nhưng chưa đủ dữ liệu để tạo token tiếp theo.
+When using a non-blocking parser, `JsonToken.NOT_AVAILABLE` does not mean the JSON is truncated or syntactically invalid. It only means the parser has processed all currently available bytes and does not yet have enough data to form the next token.
 
-Ví dụ một JSON string bị chia thành nhiều chunk:
+For example, a JSON string split across multiple chunks:
 
 ```text
 Chunk 1: {"message":"hel
 Chunk 2: lo"}
 ```
 
-Sau chunk đầu, parser có thể trả `NOT_AVAILABLE` vì string chưa hoàn chỉnh. Khi chunk tiếp theo được cấp, parser tiếp tục và phát token còn lại.
+After the first chunk, the parser may return `NOT_AVAILABLE` because the string is incomplete. Once the next chunk is fed, the parser resumes and emits the remaining tokens.
 
-Khi nguồn thực sự kết thúc, ứng dụng phải gọi `feeder.endOfInput()`. Sau đó:
+When the source truly ends, the application must call `feeder.endOfInput()`. Afterward:
 
-- Nếu dữ liệu đã tạo thành document hoàn chỉnh, parser có thể phát hết token và cuối cùng trả `null`.
-- Nếu cấu trúc vẫn dang dở, parser báo lỗi EOF/parse tương ứng.
+- If the data formed a complete document, the parser can emit all remaining tokens and eventually return `null`.
+- If a structure is still incomplete, the parser reports an EOF/parse error accordingly.
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| Token JSON thông thường | Có đủ dữ liệu để tạo token |
-| `JsonToken.NOT_AVAILABLE` | Cần thêm input; nguồn có thể vẫn tiếp tục |
-| `null` sau khi kết thúc input hợp lệ | Không còn token; document đã được tiêu thụ đến EOF |
-| Parse exception sau `endOfInput()` | Input kết thúc khi cấu trúc JSON chưa hoàn chỉnh hoặc cú pháp không hợp lệ |
+| Regular JSON token | Enough data was available to form a token |
+| `JsonToken.NOT_AVAILABLE` | More input needed; the source may still continue |
+| `null` after end of valid input | No more tokens; document was consumed to EOF |
+| Parse exception after `endOfInput()` | Input ended while JSON structure was incomplete or syntax was invalid |
 
-Không xử lý `NOT_AVAILABLE` như một lỗi dữ liệu. Ngược lại, cũng không được bỏ qua parse exception sau khi nguồn đã báo EOF.
+Do not treat `NOT_AVAILABLE` as a data error. Conversely, do not ignore a parse exception after the source has signaled EOF.
 
-## 4. Nhận diện token không đúng kỳ vọng
+## 4. Identifying unexpected tokens
 
-Parser có thể đọc một JSON hoàn toàn hợp lệ nhưng code lại mong một token khác. Ví dụ:
+A parser may read completely valid JSON, yet the code expects a different token. Example:
 
 ```json
 {"items":[{"id":"A"}]}
 ```
 
-Code mong `items` là object nhưng thực tế nó là array. Đây không phải lỗi cú pháp JSON; đó là sự không khớp giữa cấu trúc dữ liệu và giả định của chương trình.
+Code expects `items` to be an object, whereas it is actually an array. This is not a JSON syntax error; it is a mismatch between the data structure and the program's assumptions.
 
-Ví dụ kiểm tra token:
+Example of checking tokens:
 
 ```java
 JsonToken token = parser.nextToken();
@@ -130,31 +130,31 @@ JsonToken token = parser.nextToken();
 if (token != JsonToken.START_OBJECT) {
     throw JsonMappingException.from(
             parser,
-            "Root phải là JSON object, nhưng nhận được: " + token
+            "Root must be a JSON object, but received: " + token
     );
 }
 ```
 
-Thông báo có cả token thực tế sẽ hữu ích hơn một `NullPointerException` phát sinh sau đó khi code gọi phương thức dành cho object.
+An error message that includes the actual token is more useful than a `NullPointerException` thrown later when code calls object-specific methods.
 
-Các cặp kỳ vọng thường gặp:
+Common expected vs. actual pairs:
 
-| Code đang chờ | Token thực tế có thể gặp | Vấn đề |
+| Code expects | Actual token encountered | Problem |
 | --- | --- | --- |
-| `START_OBJECT` | `START_ARRAY` | Object bị thay bằng array hoặc contract không đúng |
-| `START_ARRAY` | `START_OBJECT` | Collection bị gửi thành object |
-| `FIELD_NAME` | `END_OBJECT` | Object đã kết thúc, không còn field tiếp theo |
-| `VALUE_STRING` | `VALUE_NUMBER_INT` | Kiểu JSON khác với kiểu mong đợi |
-| `VALUE_NUMBER_INT` | `VALUE_STRING` | Client gửi số dưới dạng chuỗi |
-| `END_ARRAY` | `END_OBJECT` | Trạng thái lồng nhau hoặc giả định cấu trúc sai |
+| `START_OBJECT` | `START_ARRAY` | Object replaced by array or wrong contract |
+| `START_ARRAY` | `START_OBJECT` | Collection sent as an object |
+| `FIELD_NAME` | `END_OBJECT` | Object has ended; no next field remains |
+| `VALUE_STRING` | `VALUE_NUMBER_INT` | JSON type differs from expected type |
+| `VALUE_NUMBER_INT` | `VALUE_STRING` | Client sent a number as a string |
+| `END_ARRAY` | `END_OBJECT` | Wrong nesting state or structure assumption |
 
-Trước khi đọc giá trị, hãy kiểm tra `parser.currentToken()` hoặc token vừa nhận từ `nextToken()`.
+Before reading a value, check `parser.currentToken()` or the token just returned by `nextToken()`.
 
-## 5. Kiểm tra token flow đúng cách
+## 5. Checking token flow properly
 
-Trong Streaming API, `nextToken()` vừa di chuyển parser vừa trả về token mới. Một lần gọi dư có thể bỏ qua token cần xử lý.
+In the Streaming API, `nextToken()` both advances the parser and returns the new token. One extra call can skip a token that needed to be processed.
 
-Ví dụ object đơn giản:
+Simple object example:
 
 ```java
 JsonToken token = parser.nextToken();
@@ -183,17 +183,17 @@ while ((token = parser.nextToken()) != JsonToken.END_OBJECT) {
         );
     }
 
-    // Xử lý value theo fieldName và valueToken.
+    // Process value according to fieldName and valueToken.
 }
 ```
 
-Trong parser blocking, nếu EOF xảy ra khi object chưa đóng, parser thường ném parse exception ngay trong `nextToken()` thay vì luôn trả `null`. Kiểm tra `null` vẫn giúp code biểu đạt điều kiện kết thúc, nhưng không thay thế việc xử lý exception parse.
+In a blocking parser, if EOF occurs while an object is unclosed, the parser usually throws a parse exception immediately in `nextToken()` instead of always returning `null`. Checking for `null` still helps express the termination condition, though it does not replace parse exception handling.
 
-### 5.1. Đừng gọi getText() trước khi xác nhận token
+### 5.1. Do not call getText() before verifying the token
 
-`getText()` trả văn bản của token hiện tại. Nếu token hiện tại là `START_OBJECT` hoặc `START_ARRAY`, kết quả không phải toàn bộ JSON subtree theo cách mà code có thể mong đợi. Với number, string và field name, hãy gọi phương thức lấy dữ liệu phù hợp.
+`getText()` returns the text of the current token. If the current token is `START_OBJECT` or `START_ARRAY`, the result is not the entire JSON subtree in the way code might expect. For numbers, strings, and field names, call the appropriate data-retrieval method.
 
-Ví dụ:
+Example:
 
 ```java
 if (token == JsonToken.FIELD_NAME) {
@@ -205,60 +205,60 @@ if (token == JsonToken.FIELD_NAME) {
 } else if (token == JsonToken.VALUE_NUMBER_FLOAT) {
     BigDecimal value = parser.getDecimalValue();
 } else if (token == JsonToken.VALUE_NULL) {
-    // Xử lý null riêng.
+    // Handle null separately.
 }
 ```
 
-Code xử lý theo loại token giúp lỗi được phát hiện tại đúng điểm thay vì để một phép chuyển đổi ngầm tạo kết quả không mong muốn.
+Handling code by token type catches errors right at the source rather than letting an implicit conversion produce unintended results.
 
-## 6. Lỗi cú pháp JSON và lỗi ánh xạ Databind
+## 6. JSON syntax errors vs. Databind mapping errors
 
-Jackson có nhiều nhóm exception. Phân biệt chúng giúp tìm đúng tầng gây lỗi:
+Jackson has several exception groups. Distinguishing them helps find the exact layer causing the error:
 
-| Exception | Tầng | Ví dụ |
+| Exception | Layer | Example |
 | --- | --- | --- |
-| `JsonParseException` | Parser/cú pháp | Thiếu dấu phẩy, dấu nháy chưa đóng, token không hợp lệ |
-| `JsonEOFException` (trong các trường hợp parser dùng kiểu chuyên biệt) | Parser/EOF | Nguồn kết thúc khi string, object hoặc array chưa hoàn tất |
-| `MismatchedInputException` | Databind/kiểu đích | JSON array được đọc vào một DTO đơn, hoặc không có nội dung để map |
-| `InvalidFormatException` | Databind/chuyển đổi giá trị | Chuỗi ngày hoặc số không chuyển được sang kiểu Java đích |
-| `UnrecognizedPropertyException` | Databind/property | JSON có field không được DTO nhận diện khi strict unknown-property handling bật |
-| `InvalidDefinitionException` | Cấu hình/định nghĩa kiểu | Không có cách tạo hoặc xử lý kiểu Java theo cấu hình hiện tại |
+| `JsonParseException` | Parser/syntax | Missing comma, unclosed quote, invalid token |
+| `JsonEOFException` (when the parser uses the specialized type) | Parser/EOF | Source ended while string, object, or array was incomplete |
+| `MismatchedInputException` | Databind/target type | JSON array read into a single DTO, or no content to map |
+| `InvalidFormatException` | Databind/value conversion | Date or number string cannot be converted to target Java type |
+| `UnrecognizedPropertyException` | Databind/property | JSON has a field not recognized by the DTO when strict unknown-property handling is enabled |
+| `InvalidDefinitionException` | Configuration/type definition | No way to instantiate or handle the Java type under current configuration |
 
-Ví dụ JSON sai cú pháp:
+Invalid JSON syntax example:
 
 ```json
 {"id":"A" "status":"PAID"}
 ```
 
-Thiếu dấu phẩy giữa hai property, nên parser không thể tạo token hợp lệ cho phần tiếp theo.
+A comma is missing between the two properties, so the parser cannot form a valid token for the next part.
 
-Ví dụ JSON hợp lệ nhưng sai kiểu đích:
+Valid JSON with wrong target type example:
 
 ```json
 {"items":[1,2,3]}
 ```
 
-Nếu DTO khai báo `items` là một object đơn thay vì collection, lỗi xảy ra ở tầng Databind do cấu trúc không khớp kiểu Java.
+If the DTO declares `items` as a single object instead of a collection, the error happens at the Databind layer because the structure does not match the Java type.
 
-Ví dụ JSON hợp lệ nhưng giá trị không chuyển được:
+Valid JSON with an unconvertible value example:
 
 ```json
 {"createdAt":"not-a-date"}
 ```
 
-Nếu `createdAt` là `Instant` và module/configuration ngày giờ không thể parse chuỗi này, lỗi thường là `InvalidFormatException` hoặc lỗi mapping liên quan, không phải lỗi cú pháp JSON.
+If `createdAt` is an `Instant` and the date/time module/configuration cannot parse this string, the error is usually `InvalidFormatException` or a related mapping error, not a JSON syntax error.
 
-## 7. Lấy vị trí lỗi bằng JsonLocation
+## 7. Getting error locations with JsonLocation
 
-Khi Jackson báo lỗi parse hoặc mapping, thông tin vị trí giúp xác định vùng input gây lỗi. `JsonLocation` có thể cung cấp:
+When Jackson reports a parse or mapping error, location information identifies the input region where the error occurred. `JsonLocation` can provide:
 
-- `getLineNr()`: số dòng, thường bắt đầu từ 1.
-- `getColumnNr()`: số cột.
-- `getCharOffset()`: offset ký tự nếu có.
-- `getByteOffset()`: offset byte nếu có.
-- Thông tin nguồn qua source reference tùy phiên bản và cấu hình.
+- `getLineNr()`: line number, usually 1-based.
+- `getColumnNr()`: column number.
+- `getCharOffset()`: character offset if available.
+- `getByteOffset()`: byte offset if available.
+- Source information via source reference depending on version and configuration.
 
-Ví dụ bắt lỗi:
+Example of catching the error:
 
 ```java
 try {
@@ -280,15 +280,15 @@ try {
 }
 ```
 
-Offset byte có thể không có giá trị hữu ích trong mọi trường hợp, chẳng hạn khi parser đọc từ `Reader` hoặc nguồn không cung cấp offset byte. Khi đó, line/column hoặc character offset có thể phù hợp hơn.
+The byte offset may not hold a useful value in all cases, such as when the parser reads from a `Reader` or a source that does not provide byte offsets. In those cases, line/column or character offset may be more suitable.
 
-Không nên dựa vào chuỗi thông báo exception để phân tích máy móc nếu có thể dùng kiểu exception và location API. Nội dung thông báo có thể thay đổi giữa các phiên bản Jackson.
+Do not rely on exception message strings for programmatic parsing if exception types and the location API can be used instead. Message text can change across Jackson versions.
 
-## 8. Xem đường dẫn property khi lỗi xảy ra trong DTO lồng nhau
+## 8. Inspecting property paths when errors occur in nested DTOs
 
-Lỗi parse chỉ rõ vị trí cú pháp, nhưng lỗi Databind thường cần thêm đường dẫn property. `JsonMappingException` lưu path gồm các field/index mà Jackson đã đi qua.
+Parse errors pinpoint syntax location, whereas Databind errors often require the property path as well. `JsonMappingException` stores the path of fields/indices traversed by Jackson.
 
-Ví dụ DTO:
+DTO example:
 
 ```java
 public class Order {
@@ -316,9 +316,9 @@ JSON:
 }
 ```
 
-Khi chuyển `postalCode` sang `int` thất bại, exception có thể chứa đường dẫn như `Order["customer"] -> Customer["address"] -> Address["postalCode"]`.
+When converting `postalCode` to `int` fails, the exception can contain a path such as `Order["customer"] -> Customer["address"] -> Address["postalCode"]`.
 
-Có thể lấy path:
+You can retrieve the path:
 
 ```java
 try {
@@ -329,39 +329,39 @@ try {
 }
 ```
 
-`getPathReference()` hữu ích cho log và chẩn đoán. Đối với custom deserializer, hãy tạo lỗi bằng `JsonMappingException.from(parser, message)` hoặc API báo lỗi của `DeserializationContext` để Jackson có thể bổ sung context/path khi exception đi qua Databind.
+`getPathReference()` is useful for logging and diagnostics. For custom deserializers, create errors with `JsonMappingException.from(parser, message)` or the error-reporting APIs of `DeserializationContext` so Jackson can attach context/path as the exception bubbles through Databind.
 
-## 9. Nhận diện input bị cắt ở tầng truyền dữ liệu
+## 9. Identifying truncated input at the data transport layer
 
-Jackson chỉ nhìn thấy byte được cấp cho parser. Nếu HTTP request body bị cắt do mạng, proxy, client hoặc code đọc stream sai, parser thường chỉ phát hiện hậu quả: EOF bất ngờ hoặc JSON không hoàn chỉnh.
+Jackson sees only the bytes fed to the parser. If an HTTP request body is truncated by the network, a proxy, a client, or faulty stream-reading code, the parser usually only observes the symptom: unexpected EOF or incomplete JSON.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Client đóng kết nối trước khi gửi hết request body.
-- Server đọc body một lần rồi một filter/interceptor khác cố đọc lại cùng stream.
-- `Content-Length` hoặc framing của giao thức không khớp dữ liệu thực tế.
-- Chunked transfer bị kết thúc không đúng hoặc stream bị đóng sớm.
-- File JSON bị truncate trong lúc copy, upload hoặc ghi.
-- Giải nén gzip thất bại hoặc nguồn giải nén kết thúc sớm.
-- Code chỉ đọc một phần buffer nhưng nhầm đó là toàn bộ nội dung.
-- Một giới hạn kích thước ở gateway hoặc application cắt payload.
+- The client closed the connection before sending the full request body.
+- The server read the body once, and another filter/interceptor tried to read the same stream again.
+- `Content-Length` or protocol framing does not match the actual data.
+- Chunked transfer ended improperly or the stream was closed early.
+- A JSON file was truncated during copying, uploading, or writing.
+- Gzip decompression failed or the decompressed stream ended early.
+- Code read only a partial buffer and mistook it for the entire content.
+- A size limit at the gateway or application cut off the payload.
 
-Vì vậy, khi thấy EOF, hãy kiểm tra cả tầng vận chuyển:
+Therefore, when encountering EOF, inspect the transport layer as well:
 
-1. Số byte thực tế đã nhận.
-2. `Content-Length` hoặc framing nếu giao thức có cung cấp.
-3. Trạng thái kết nối và lý do stream kết thúc.
-4. Kết quả giải nén nếu request được nén.
-5. Mã tạo JSON ở phía producer và thời điểm đóng output.
-6. Có thành phần nào đọc trước hoặc tiêu thụ một phần stream không.
+1. Actual bytes received.
+2. `Content-Length` or framing if provided by the protocol.
+3. Connection status and reason the stream ended.
+4. Decompression result if the request was compressed.
+5. Producer code generating JSON and when output is closed.
+6. Whether any component pre-read or consumed part of the stream.
 
-Không nên chỉ tăng timeout hoặc tăng giới hạn parser nếu nguyên nhân thực tế là producer gửi thiếu byte.
+Do not simply increase timeouts or parser limits if the real cause is the producer sending too few bytes.
 
-## 10. Phân biệt dữ liệu bị cắt với giới hạn parser
+## 10. Distinguishing truncated data from parser limits
 
-Jackson có thể từ chối input vì vượt giới hạn bảo vệ, ví dụ nesting quá sâu, string quá dài hoặc number token quá dài. Đây không giống EOF bất ngờ.
+Jackson can reject input for exceeding protective limits, such as excessive nesting depth, overly long strings, or overly long number tokens. This is different from unexpected EOF.
 
-Với các phiên bản hỗ trợ `StreamReadConstraints`, có thể cấu hình giới hạn đọc:
+On versions supporting `StreamReadConstraints`, read limits can be configured:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -375,46 +375,46 @@ JsonFactory factory = JsonFactory.builder()
         .build();
 ```
 
-Nếu input vượt một giới hạn, Jackson báo lỗi constraint/read limit. Nếu input bị cắt, parser báo EOF hoặc lỗi cú pháp do cấu trúc chưa hoàn chỉnh. Hai trường hợp cần hướng xử lý khác nhau:
+If the input exceeds a limit, Jackson reports a constraint/read limit error. If the input is truncated, the parser reports EOF or a syntax error due to an incomplete structure. The two cases require different remedies:
 
-- **Vượt giới hạn:** xem xét hợp đồng kích thước, cấu hình giới hạn và khả năng payload bất thường.
-- **Bị cắt:** điều tra nguồn byte, framing và vòng đời stream.
+- **Exceeded limit:** review size contracts, limit settings, and the possibility of abnormal payloads.
+- **Truncated:** investigate the byte source, framing, and stream lifecycle.
 
-Không nên tăng giới hạn vô điều kiện để làm lỗi biến mất. Giới hạn là một phần bảo vệ tài nguyên trước payload không tin cậy.
+Do not raise limits unconditionally just to make an error disappear. Limits are part of protecting resources against untrusted payloads.
 
-## 11. Token sai do code đọc lệch trạng thái
+## 11. Wrong tokens caused by out-of-sync reading code
 
-Không phải mọi token bất ngờ đều do producer gửi sai JSON. Chính code parser có thể làm lệch trạng thái.
+Not every unexpected token is caused by the producer sending bad JSON. The parser code itself can shift out of sync.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 JsonToken token = parser.nextToken(); // START_OBJECT
 token = parser.nextToken();           // FIELD_NAME
 token = parser.nextToken();           // VALUE_STRING
-token = parser.nextToken();           // Đã sang field/token kế tiếp
+token = parser.nextToken();           // Already moved to the next field/token
 
-String value = parser.getText();      // Không còn là value ban đầu
+String value = parser.getText();      // No longer the initial value
 ```
 
-Mỗi lần gọi `nextToken()` làm parser tiến lên. Nếu code gọi thêm một lần để kiểm tra rồi quên rằng token đã đổi, nó có thể đọc nhầm property tiếp theo.
+Every call to `nextToken()` advances the parser. If code calls it an extra time to inspect something and forgets the token moved, it may read the next property by mistake.
 
-Các lỗi trạng thái thường gặp:
+Common state bugs:
 
-- Gọi `nextToken()` hai lần cho một value.
-- Gọi `skipChildren()` rồi vẫn xử lý như parser còn ở `START_OBJECT`/`START_ARRAY`.
-- Hàm con đọc hết object nhưng caller lại gọi thêm token và bỏ qua token kế tiếp.
-- Dùng một biến `currentField` chung cho nhiều object lồng nhau.
-- Nhầm `FIELD_NAME` với token value đứng sau nó.
-- Không phân biệt `END_OBJECT`/`END_ARRAY` ở cấp lồng nhau khác nhau.
+- Calling `nextToken()` twice for a single value.
+- Calling `skipChildren()` and still continuing as if the parser were on `START_OBJECT`/`START_ARRAY`.
+- A helper method consumes the entire object, then the caller advances the token again and skips the following token.
+- Sharing a single `currentField` variable across multiple nested objects.
+- Confusing `FIELD_NAME` with the value token that follows it.
+- Failing to distinguish `END_OBJECT`/`END_ARRAY` at different nesting levels.
 
-Hãy ghi rõ hợp đồng cho mỗi hàm parser: hàm nhận parser ở token nào, tiêu thụ đến token nào và trả về khi parser đang đứng ở đâu. Đây là cách giảm lỗi trạng thái trong code streaming.
+Document the contract for every parser helper method: which token the parser is positioned on when entering, how far it consumes, and where the parser is positioned upon return. This reduces state bugs in streaming code.
 
-## 12. Dùng parsing context để hiểu parser đang ở đâu
+## 12. Using the parsing context to see where the parser is
 
-`parser.getParsingContext()` trả về `JsonStreamContext` mô tả ngữ cảnh hiện tại. Nó giúp quan sát parser đang ở object hay array, tên field hiện tại, index array và context cha.
+`parser.getParsingContext()` returns a `JsonStreamContext` describing the current context. It lets you observe whether the parser is in an object or array, the current field name, array index, and parent context.
 
-Ví dụ debug:
+Debugging example:
 
 ```java
 while (parser.nextToken() != null) {
@@ -432,29 +432,29 @@ while (parser.nextToken() != null) {
 }
 ```
 
-Context đặc biệt hữu ích khi parser báo token không đúng kỳ vọng trong một cấu trúc lồng sâu. Nó cho biết vị trí parse; ứng dụng vẫn phải quản lý trạng thái nghiệp vụ của riêng mình.
+The context is especially helpful when the parser reports an unexpected token inside a deeply nested structure. It reveals the parsing position; the application must still manage its own business state.
 
-Không nên log toàn bộ payload để debug nếu dữ liệu có thông tin cá nhân, token, thông tin thanh toán hoặc bí mật. Token type, field path, line/column và một request correlation id thường đủ để khoanh vùng.
+Do not log the entire payload for debugging if the data contains personal information, tokens, payment info, or secrets. Token type, field path, line/column, and a request correlation ID are usually enough to isolate the issue.
 
-## 13. Kiểm tra document có token thừa sau root value
+## 13. Checking documents for trailing tokens after the root value
 
-Một JSON document chuẩn có một root value. Parser cấp thấp có thể tiếp tục đọc các root value khác nếu input chứa chúng nối tiếp, nhưng một API thường chỉ muốn đúng một document.
+A standard JSON document has a single root value. A low-level parser can continue reading additional root values if the input contains them back-to-back, whereas an API usually expects exactly one document.
 
-Ví dụ:
+Example:
 
 ```text
 {"id":"A"} {"id":"B"}
 ```
 
-Mỗi object riêng lẻ có cú pháp hợp lệ, nhưng cả chuỗi có hai root value. Nếu hợp đồng chỉ chấp nhận một JSON document, phần thứ hai là dữ liệu thừa.
+Each individual object is syntactically valid, but the overall string contains two root values. If the contract accepts only one JSON document, the second part is trailing data.
 
-Với Databind, có thể bật:
+With Databind, you can enable:
 
 ```java
 mapper.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 ```
 
-Feature này yêu cầu kiểm tra không còn token JSON không phải whitespace sau root value đã bind. Với Streaming API, có thể tự kiểm tra:
+This feature checks that no non-whitespace JSON tokens remain after the bound root value. With the Streaming API, you can check manually:
 
 ```java
 try (JsonParser parser = factory.createParser(input)) {
@@ -464,19 +464,19 @@ try (JsonParser parser = factory.createParser(input)) {
     if (trailing != null) {
         throw JsonMappingException.from(
                 parser,
-                "Có token thừa sau JSON root value: " + trailing
+                "Trailing token found after JSON root value: " + trailing
         );
     }
 }
 ```
 
-Hãy phân biệt token thừa với khoảng trắng sau document. Parser tự bỏ qua whitespace hợp lệ nên `nextToken()` trả `null` nếu không còn JSON token.
+Distinguish trailing tokens from trailing whitespace after the document. The parser automatically skips valid whitespace, so `nextToken()` returns `null` if no JSON tokens remain.
 
-Nếu giao thức cho phép nhiều JSON record nối tiếp, đừng bật kiểm tra một-root-document một cách máy móc. Hãy dùng framing rõ ràng như NDJSON hoặc length-prefix và xử lý từng record theo hợp đồng.
+If the protocol allows multiple consecutive JSON records, do not blindly enable single-root-document enforcement. Use explicit framing such as NDJSON or length-prefixing and process each record according to the contract.
 
-## 14. Bật kiểm tra duplicate field khi cần
+## 14. Enabling duplicate field detection when needed
 
-Một object có thể chứa cùng một tên property nhiều lần:
+An object may contain the same property name multiple times:
 
 ```json
 {
@@ -485,7 +485,7 @@ Một object có thể chứa cùng một tên property nhiều lần:
 }
 ```
 
-Đây không nhất thiết là lỗi cú pháp theo cách mọi parser xử lý, nhưng có thể tạo kết quả khác nhau giữa consumer. Nếu ứng dụng cần phát hiện duplicate field, có thể bật strict duplicate detection trên factory/parser:
+This is not necessarily a syntax error across all parsers, yet it can produce differing results across consumers. If the application needs to detect duplicate fields, enable strict duplicate detection on the factory/parser:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -493,15 +493,15 @@ JsonFactory factory = JsonFactory.builder()
         .build();
 ```
 
-Khi đó parser kiểm tra tên field trùng trong cùng object và báo lỗi thay vì âm thầm tiếp tục. Chi phí kiểm tra có thể tăng, vì vậy hãy bật theo yêu cầu an toàn và hợp đồng dữ liệu.
+The parser then checks for duplicate field names within the same object and reports an error instead of silently continuing. The checking overhead may increase, so enable it based on security and data contract requirements.
 
-Duplicate field khác với token sai kỳ vọng và khác với input bị cắt. Đây là một quy tắc kiểm tra cấu trúc bổ sung.
+Duplicate fields differ from unexpected tokens and truncated input. This is an additional structural validation rule.
 
-## 15. Xử lý exception ở đúng tầng
+## 15. Handling exceptions at the right layer
 
-Không nên bắt mọi exception rồi trả một thông báo chung “Invalid JSON”. Điều đó làm mất thông tin giúp phân biệt lỗi client, lỗi producer, lỗi cấu hình và lỗi code.
+Do not catch every exception and return a generic "Invalid JSON" message. That discards information needed to distinguish client errors, producer errors, configuration errors, and code bugs.
 
-Một cách phân loại ở tầng ứng dụng:
+One way to classify at the application layer:
 
 ```java
 try {
@@ -511,50 +511,50 @@ try {
     // JSON syntax/EOF problem.
     reportInvalidJson(e.getOriginalMessage(), e.getLocation());
 } catch (JsonMappingException e) {
-    // JSON hợp lệ nhưng không map được vào model/cấu hình.
+    // Valid JSON, but could not map to model/configuration.
     reportMappingProblem(e.getPathReference(), e.getOriginalMessage());
 } catch (IOException e) {
-    // Lỗi đọc nguồn hoặc I/O khác.
+    // Source read failure or other I/O error.
     reportInputFailure(e);
 }
 ```
 
-Thứ tự catch quan trọng vì exception chuyên biệt có thể kế thừa từ loại rộng hơn. `JsonParseException` và `JsonMappingException` đều thuộc hệ exception xử lý JSON; cần bắt trước `IOException` nếu muốn phân loại riêng.
+Catch order matters because specialized exceptions may inherit from broader types. `JsonParseException` and `JsonMappingException` both belong to the JSON processing exception hierarchy; catch them before `IOException` if you want separate classification.
 
-Trong API HTTP, có thể ánh xạ lỗi parse/mapping của request thành phản hồi client phù hợp, nhưng không nên trả stack trace hoặc chi tiết nội bộ. Lỗi I/O do kết nối bị ngắt cũng không nhất thiết cần gửi một JSON error response nếu client đã đóng socket.
+In HTTP APIs, request parse/mapping errors can be mapped to an appropriate client response, but stack traces or internal details should not be returned. I/O errors caused by dropped connections also do not necessarily warrant sending a JSON error response if the client has already closed the socket.
 
-## 16. Có nên tiếp tục parse sau lỗi?
+## 16. Should parsing continue after an error?
 
-Với một JSON document đơn, sau khi parser gặp lỗi cú pháp nghiêm trọng hoặc EOF trong cấu trúc, thường không nên cố tiếp tục từ token tiếp theo. Parser có thể không còn trạng thái đáng tin cậy để xác định ranh giới value tiếp theo.
+For a single JSON document, after the parser hits a serious syntax error or an EOF inside a structure, you usually should not try to continue from the next token. The parser may no longer be in a reliable state to determine the next value's boundaries.
 
-Nếu giao thức truyền nhiều record, hãy cô lập từng record bằng framing:
+If the protocol transmits multiple records, isolate each record with framing:
 
-- **NDJSON:** mỗi dòng là một JSON document riêng theo quy tắc NDJSON.
-- **Length-prefix:** header cho biết chính xác số byte của một JSON payload.
-- **Message frame:** mỗi message từ broker/socket là một đơn vị JSON độc lập.
+- **NDJSON:** each line is a separate JSON document per NDJSON rules.
+- **Length-prefix:** a header specifies the exact byte length of one JSON payload.
+- **Message frame:** each message from a broker/socket is an independent JSON unit.
 
-Khi một record lỗi, bỏ record đó theo chính sách và tạo parser mới cho record kế tiếp. Đừng quét byte tùy tiện để tìm dấu `{` tiếp theo trong một JSON document hỏng; dấu ngoặc có thể xuất hiện trong string hoặc dữ liệu lồng nhau, và việc phục hồi không đáng tin cậy.
+When one record fails, handle/skip that record per policy and create a fresh parser for the next record. Do not arbitrarily scan bytes looking for the next `{` inside a broken JSON document; braces can appear inside strings or nested data, making recovery unreliable.
 
-Với non-blocking parser, `NOT_AVAILABLE` là trạng thái chờ thêm input nên parser vẫn tiếp tục được. Nhưng một parse exception sau khi đã xác nhận EOF hoặc cú pháp sai là lỗi của document/frame đó; hãy kết thúc và giải phóng parser tương ứng.
+With a non-blocking parser, `NOT_AVAILABLE` is a state waiting for more input so the parser can continue. However, a parse exception after EOF is confirmed or due to invalid syntax is a failure for that document/frame; terminate and release the corresponding parser.
 
-## 17. Quy trình chẩn đoán từng bước
+## 17. Step-by-step diagnostic workflow
 
-Khi gặp lỗi đọc JSON, hãy đi theo trình tự:
+When encountering a JSON read error, follow this sequence:
 
-1. **Xác định loại exception.** `JsonParseException` thường chỉ cú pháp/token; `MismatchedInputException` hoặc `InvalidFormatException` thường thuộc Databind; lỗi I/O có thể đến từ nguồn.
-2. **Đọc location.** Ghi line, column và byte/character offset nếu có.
-3. **Kiểm tra parser state.** Xác định token hiện tại, field name và parsing context.
-4. **Kiểm tra input thực tế.** So sánh số byte nhận được, framing, EOF và payload do producer tạo.
-5. **Phân biệt EOF với NOT_AVAILABLE.** Non-blocking parser chưa có đủ byte không đồng nghĩa document bị hỏng.
-6. **Kiểm tra kiểu đích.** JSON có đúng cú pháp nhưng object/array/scalar có đúng kiểu DTO mong đợi không?
-7. **Kiểm tra code gọi token.** Tìm lần gọi `nextToken()`, `skipChildren()` hoặc hàm con có thể làm parser lệch trạng thái.
-8. **Kiểm tra giới hạn đọc và feature.** Phân biệt constraint violation, duplicate field và trailing token với lỗi truncate.
-9. **Tạo test nhỏ tái hiện.** Dùng chính input bị lỗi và đúng `JsonFactory`/`ObjectMapper` production.
-10. **Quyết định chính sách phục hồi.** Từ chối document, yêu cầu gửi lại hoặc bỏ record lỗi theo framing của giao thức.
+1. **Identify the exception type.** `JsonParseException` usually indicates syntax/tokens; `MismatchedInputException` or `InvalidFormatException` usually belongs to Databind; I/O errors may come from the source.
+2. **Read the location.** Note line, column, and byte/character offset if available.
+3. **Check parser state.** Identify current token, field name, and parsing context.
+4. **Inspect actual input.** Compare bytes received, framing, EOF, and producer-generated payload.
+5. **Distinguish EOF from NOT_AVAILABLE.** A non-blocking parser lacking enough bytes yet does not mean the document is corrupt.
+6. **Check target type.** Is the JSON syntactically valid, yet does the object/array/scalar not match the DTO's expected type?
+7. **Check token-reading code.** Look for extra `nextToken()`, `skipChildren()`, or helper calls that put the parser out of sync.
+8. **Check read limits and features.** Distinguish constraint violations, duplicate fields, and trailing tokens from truncation errors.
+9. **Create a small reproducer test.** Use the exact failing input and the exact production `JsonFactory`/`ObjectMapper`.
+10. **Decide recovery policy.** Reject the document, request a resend, or skip the faulty record per protocol framing.
 
-## 18. Ví dụ ghi log chẩn đoán mà không lộ payload
+## 18. Diagnostic logging example without leaking payloads
 
-Một helper có thể ghi nhận loại lỗi và vị trí mà không log toàn bộ JSON:
+A helper can record the error type and location without logging the entire JSON:
 
 ```java
 static void logJsonFailure(JsonProcessingException exception, String requestId) {
@@ -582,34 +582,34 @@ static void logJsonFailure(JsonProcessingException exception, String requestId) 
 }
 ```
 
-Nếu là `JsonMappingException`, có thể log thêm `getPathReference()` để xác định property. Hãy lọc hoặc chuẩn hóa thông báo nếu nó có thể chứa dữ liệu đầu vào nhạy cảm. Không nên log raw body, access token, mật khẩu hoặc nội dung tài liệu chỉ để chẩn đoán parser.
+If it is a `JsonMappingException`, you can also log `getPathReference()` to pinpoint the property. Filter or sanitize the message if it might contain sensitive input data. Do not log raw bodies, access tokens, passwords, or document contents solely for parser diagnostics.
 
-## 19. Bảng phân biệt nhanh
+## 19. Quick distinction table
 
-| Dấu hiệu | Nhóm lỗi có khả năng | Việc cần kiểm tra |
+| Symptom | Likely error category | What to check |
 | --- | --- | --- |
-| `Unexpected end-of-input` khi object/array/string chưa đóng | Input bị cắt hoặc producer tạo JSON chưa hoàn chỉnh | EOF, số byte, framing và vòng đời stream |
-| `NOT_AVAILABLE` từ non-blocking parser | Chưa nhận đủ chunk | Chờ thêm byte; chỉ báo EOF khi nguồn thật sự kết thúc |
-| Mong `START_OBJECT` nhưng nhận `START_ARRAY` | Token hợp lệ nhưng sai shape mong đợi | JSON contract và trạng thái code |
-| Mong `FIELD_NAME` nhưng nhận token đóng | Object hiện tại đã hết hoặc parser bị gọi lệch | Token flow và cấp lồng nhau |
-| `InvalidFormatException` | Giá trị không chuyển được sang kiểu Java | Kiểu JSON, format, coercion và DTO |
-| `UnrecognizedPropertyException` | Field không được DTO nhận diện | Tên field, version contract và unknown-property policy |
-| Lỗi nesting/string/number constraint | Input vượt giới hạn bảo vệ | Kích thước payload và `StreamReadConstraints` |
-| Token còn lại sau root | Nhiều root value hoặc dữ liệu thừa | Framing, `FAIL_ON_TRAILING_TOKENS` |
-| Duplicate field detection failure | Tên property xuất hiện nhiều lần | Producer và chính sách duplicate detection |
+| `Unexpected end-of-input` when object/array/string is unclosed | Truncated input or incomplete JSON generated by producer | EOF, byte count, framing, and stream lifecycle |
+| `NOT_AVAILABLE` from non-blocking parser | Not enough chunks received yet | Wait for more bytes; signal EOF only when source truly ends |
+| Expected `START_OBJECT` but received `START_ARRAY` | Valid token but wrong expected shape | JSON contract and code state |
+| Expected `FIELD_NAME` but received closing token | Current object ended or parser called out of sync | Token flow and nesting level |
+| `InvalidFormatException` | Value cannot convert to Java type | JSON type, format, coercion, and DTO |
+| `UnrecognizedPropertyException` | Field not recognized by DTO | Field name, version contract, and unknown-property policy |
+| Nesting/string/number constraint error | Input exceeded protective limit | Payload size and `StreamReadConstraints` |
+| Remaining tokens after root | Multiple root values or trailing data | Framing, `FAIL_ON_TRAILING_TOKENS` |
+| Duplicate field detection failure | Property name appears multiple times | Producer and duplicate detection policy |
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-- EOF khi JSON chưa hoàn chỉnh khác với input rỗng và khác với `JsonToken.NOT_AVAILABLE` của non-blocking parser.
-- `NOT_AVAILABLE` có nghĩa cần thêm input; sau `endOfInput()`, cấu trúc còn dang dở mới trở thành lỗi EOF/parse.
-- Token có thể hợp lệ về cú pháp nhưng không đúng trạng thái mà code mong đợi; kiểm tra `JsonToken` trước khi đọc value.
-- `nextToken()` làm parser tiến lên; gọi dư hoặc dùng sai `skipChildren()` có thể làm bỏ qua token.
-- `JsonParseException` thường chỉ lỗi cú pháp/parser; `MismatchedInputException`, `InvalidFormatException` và `UnrecognizedPropertyException` thường chỉ lỗi Databind.
-- Dùng `JsonLocation` để lấy line, column và offset; dùng `JsonMappingException.getPathReference()` để xem đường dẫn property.
-- Khi EOF xuất hiện, kiểm tra cả tầng transport/framing, không chỉ Jackson.
-- Phân biệt lỗi vượt `StreamReadConstraints` với input bị cắt.
-- `FAIL_ON_TRAILING_TOKENS` giúp từ chối token thừa sau root value; strict duplicate detection giúp phát hiện tên field lặp.
-- Không cố phục hồi tùy tiện sau lỗi cú pháp trong một document; dùng framing riêng nếu cần xử lý nhiều record độc lập.
-- Log loại exception, location và path; tránh ghi toàn bộ payload nhạy cảm.
+- EOF on incomplete JSON differs from empty input and differs from `JsonToken.NOT_AVAILABLE` in a non-blocking parser.
+- `NOT_AVAILABLE` means more input is needed; after `endOfInput()`, an incomplete structure becomes an EOF/parse error.
+- Tokens can be syntactically valid yet wrong for the state the code expects; check `JsonToken` before reading values.
+- `nextToken()` advances the parser; extra calls or misusing `skipChildren()` can skip tokens.
+- `JsonParseException` usually indicates syntax/parser errors; `MismatchedInputException`, `InvalidFormatException`, and `UnrecognizedPropertyException` usually indicate Databind errors.
+- Use `JsonLocation` to get line, column, and offset; use `JsonMappingException.getPathReference()` to inspect the property path.
+- When EOF appears, check the transport/framing layer too, not just Jackson.
+- Distinguish `StreamReadConstraints` violations from truncated input.
+- `FAIL_ON_TRAILING_TOKENS` helps reject trailing tokens after the root value; strict duplicate detection helps catch repeated field names.
+- Do not attempt arbitrary recovery after a syntax error within a single document; use separate framing if you need to process multiple independent records.
+- Log exception type, location, and path; avoid recording full sensitive payloads.
 
-Khi chẩn đoán lỗi JSON, hãy xác định parser đang thiếu dữ liệu, đang nhận token khác với giả định hay đã đọc được JSON hợp lệ nhưng không thể ánh xạ vào kiểu Java. Phân loại đúng tầng lỗi sẽ giúp tìm nguyên nhân nhanh hơn, tránh sửa sai bằng cách nới lỏng parser hoặc bỏ qua dữ liệu không hợp lệ.
+When diagnosing JSON errors, determine whether the parser is missing data, receiving a token different from code assumptions, or reading valid JSON that cannot map to Java types. Classifying the error layer accurately finds the root cause faster and avoids misguided fixes like loosening parser settings or silently ignoring invalid data.

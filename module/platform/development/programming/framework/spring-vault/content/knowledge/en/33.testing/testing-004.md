@@ -1,103 +1,103 @@
-# Máy chủ Vault tạm thời cho kiểm thử tích hợp
+# Ephemeral Vault Server for Integration Testing
 
-## 1. Vì sao cần một Vault thật trong kiểm thử?
+## 1. Why Do You Need a Real Vault in Tests?
 
-Trong module **SPRING_VAULT**, ứng dụng Java kết nối HashiCorp Vault bằng `VaultTemplate`, xác thực theo danh tính workload và ACL policy để thao tác KV secrets, token/lease, Transit encryption, PKI hoặc database dynamic credentials. Unit test dùng Mockito có thể xác minh một method Java gọi đúng tham số, nhưng không đủ để trả lời:
+In the **SPRING_VAULT** module, Java applications connect to HashiCorp Vault using `VaultTemplate`, authenticating by workload identity and ACL policies to operate on KV secrets, tokens/leases, Transit encryption, PKI, or dynamic database credentials. Unit tests with Mockito can verify a Java method calls the right arguments, but cannot answer:
 
-- Endpoint của Spring Vault có tương thích phiên bản Vault hiện dùng không?
-- Path KV v2 là `kv/data/...` hay `kv/...`, role có đúng capability không?
-- Vault token không có quyền thật sự bị từ chối hay mock đã trả về dữ liệu ngoài dự kiến?
-- Transit trả ciphertext đúng định dạng, PKI có cấp chứng thư theo role, database plugin có tạo và thu hồi username không?
-- Ứng dụng xử lý HTTP 403/404, token hết hạn, lease renewal và mất kết nối thế nào?
+- Are Spring Vault endpoints compatible with the Vault version in use?
+- Is the KV v2 path `kv/data/...` or `kv/...`, and does the role have the right capabilities?
+- Is an unauthorized Vault token actually rejected, or did a mock return unexpected data?
+- Does Transit return properly formatted ciphertext, does PKI issue certificates per role, and does the database plugin create and revoke usernames?
+- How does the application handle HTTP 403/404, token expiration, lease renewal, and connection loss?
 
-Để trả lời, ta chạy **máy chủ Vault tạm thời (ephemeral Vault server)** cho mỗi lần kiểm thử hoặc mỗi test suite, tạo fixture và gọi API thật từ Java. Máy chủ này chỉ phục vụ test, được xóa sau khi chạy; không sử dụng secrets hoặc root token của môi trường production.
+To answer these, we run an **ephemeral Vault server** for each test run or test suite, seed fixtures, and call the real API from Java. This server exists solely for testing and is destroyed afterward; production secrets or root tokens are never used.
 
-Một lựa chọn thông dụng là **Testcontainers for Java** với `VaultContainer`: Testcontainers tạo một container Vault, công bố cổng ngẫu nhiên lên máy chạy test, chờ container sẵn sàng và dọn container theo vòng đời kiểm thử. Bài học mô tả cách dùng thực tế, giới hạn của Vault dev mode và cách ghép cùng Spring Boot.
+A common choice is **Testcontainers for Java** with `VaultContainer`: Testcontainers starts a Vault container, exposes a random port on the test host, waits until the container is ready, and cleans up the container with the test lifecycle. This lesson covers practical usage, limitations of Vault dev mode, and integration with Spring Boot.
 
-### Kết quả mong muốn sau bài học
+### Expected outcomes after this lesson
 
-1. Phân biệt unit test, integration test với Vault tạm thời, và thử nghiệm gần production.
-2. Khởi động Vault dev container tạm thời bằng Testcontainers/JUnit 5.
-3. Chuẩn bị KV v2 mount, policy và token workload giới hạn quyền.
-4. Dùng `VaultTemplate` đọc secret hợp lệ, kiểm tra request ghi trái quyền bị từ chối.
-5. Quản lý khởi tạo, cô lập fixture, TLS/auth, Config Data, timeout và cleanup.
-6. Thiết kế test mở rộng cho Transit, PKI, database leases và tình huống thất bại.
+1. Distinguish unit tests, integration tests with an ephemeral Vault, and production-like testing.
+2. Start an ephemeral Vault dev container using Testcontainers/JUnit 5.
+3. Prepare a KV v2 mount, policies, and a least-privilege workload token.
+4. Use `VaultTemplate` to read allowed secrets and verify unauthorized write requests are rejected.
+5. Manage initialization, fixture isolation, TLS/auth, Config Data, timeouts, and cleanup.
+6. Design extended tests for Transit, PKI, database leases, and failure scenarios.
 
-## 2. Chọn mức kiểm thử phù hợp
+## 2. Choosing the Right Testing Level
 
-| Loại kiểm thử | Vault server thật? | Phù hợp để kiểm chứng | Không chứng minh được |
+| Test Type | Real Vault server? | Good for verifying | Does not prove |
 |---|---|---|---|
-| Unit test với mock `VaultOperations` | Không | Logic mapping request/response, validation, xử lý Java exception | ACL, path, behavior của Vault |
-| HTTP contract test với fake server | Không, chỉ mô phỏng HTTP | Serialization, URL/method, error mapper, retry HTTP | Chính sách Vault thực, lease, backend behavior |
-| Integration test với Vault dev/Testcontainers | **Có** | Vault API thật, KV v1/v2, policies, auth, Transit/PKI fixture | HA, KMS auto-unseal, hiệu năng production |
-| Integration test với Vault + database/container khác | **Có** | Dynamic DB credentials, SQL grants, revocation, network thực | Toàn bộ đặc tính cluster production |
-| Staging/prod-like E2E | **Có** | Kubernetes auth, TLS, namespace, audit, hạ tầng phân tán | Không phải test tạm thời; tốn công và cần quy trình vận hành |
+| Unit test with mock `VaultOperations` | No | Request/response mapping logic, validation, Java exception handling | ACLs, paths, Vault behavior |
+| HTTP contract test with fake server | No, HTTP simulation only | Serialization, URL/method, error mapper, HTTP retries | Real Vault policies, leases, backend behavior |
+| Integration test with Vault dev/Testcontainers | **Yes** | Real Vault API, KV v1/v2, policies, auth, Transit/PKI fixtures | HA, KMS auto-unseal, production performance |
+| Integration test with Vault + DB/other containers | **Yes** | Dynamic DB credentials, SQL grants, revocation, real networking | Full production cluster characteristics |
+| Staging/prod-like E2E | **Yes** | Kubernetes auth, TLS, namespaces, audit, distributed infrastructure | Not ephemeral; costly and requires operational process |
 
-**Quy tắc thực dụng:** dùng test nhỏ nhất có thể phát hiện lớp lỗi đang nhắm tới. Unit tests chạy nhanh cho nghiệp vụ; một tập integration tests chạy Vault thật cần thiết để kiểm tra cấu hình engine, ACL và phản hồi từ server.
+**Practical rule:** use the smallest test capable of catching the target class of bugs. Unit tests run fast for business logic; a focused integration test suite running a real Vault is necessary to verify engine configuration, ACLs, and server responses.
 
-## 3. Vault dev mode khác Vault production như thế nào?
+## 3. How Does Vault Dev Mode Differ from Production Vault?
 
-`VaultContainer` thường khởi chạy Vault ở **development mode**:
+`VaultContainer` typically starts Vault in **development mode**:
 
-- Vault được khởi tạo và unseal sẵn, không cần quy trình bootstrap production.
-- Có **root token dành riêng cho test**, được truyền khi tạo container.
-- Dữ liệu thường nằm trong bộ nhớ hoặc phạm vi lưu trữ tạm; container bị hủy thì fixture cũng mất.
-- API Vault là thật, có thể bật secrets engines và khai báo policy.
-- HTTPS, HA/raft cluster, standby/failover, auto-unseal KMS, enterprise namespace, cấu hình audit và các network policy production **không được mô phỏng đầy đủ**.
+- Vault is already initialized and unsealed, requiring no production bootstrap flow.
+- Has a **test-only root token**, passed when creating the container.
+- Data usually lives in memory or ephemeral storage; once the container is destroyed, fixtures disappear.
+- The Vault API is real, capable of enabling secrets engines and declaring policies.
+- HTTPS, HA/raft clusters, standby/failover, KMS auto-unseal, enterprise namespaces, audit configuration, and production network policies **are not fully simulated**.
 
-Root token ở dev mode **chỉ để dựng fixture**. Test cấp quyền phải đăng nhập bằng token workload có policy giới hạn, không dùng root token để chứng minh việc một thao tác được phép hoặc bị từ chối.
+The dev mode root token **is only for building fixtures**. Authorization tests must authenticate using a workload token with a restricted policy—never use the root token to prove an operation is allowed or denied.
 
-Không coi việc test `GET` KV thành công với root token là bằng chứng policy Kubernetes/AppRole của production đã chính xác. Mô hình xác thực workload thật cần test bổ sung bằng Kubernetes hoặc một auth method phù hợp hạ tầng.
+Do not treat a successful KV `GET` with the root token as proof that production Kubernetes/AppRole policies are correct. Real workload auth models require additional testing with Kubernetes or an infrastructure-appropriate auth method.
 
-### Tính “tạm thời” cần được bảo đảm ở đâu?
+### Where must "ephemerality" be guaranteed?
 
-| Tầng | Phạm vi nên tạm thời | Lý do |
+| Layer | Scope that should be ephemeral | Reason |
 |---|---|---|
-| Container Vault | Mỗi test class hoặc suite độc lập | Không đụng vào Vault cluster khác |
-| Root token | Một giá trị test riêng | Không tái sử dụng production credentials |
-| Mount/role/policy | Tên có prefix test, tạo lúc setup | Không ảnh hưởng ứng dụng thật |
-| Lease/secret | Cấp trong test và tự hết/hủy cùng container | Tránh giữ tài khoản hoặc PKI artifacts ngoài môi trường test |
-| Port host | Port ngẫu nhiên Testcontainers map | Không phụ thuộc `localhost:8200` |
-| Mạng | Chỉ cho môi trường CI/test cần thiết | Không expose Vault dev token ra Internet |
+| Vault container | Each test class or independent suite | Avoid interfering with other Vault clusters |
+| Root token | A dedicated test-only value | Never reuse production credentials |
+| Mount/role/policy | Test-prefixed names created during setup | No impact on real applications |
+| Lease/secret | Issued during tests and expired/destroyed with container | Avoid retaining accounts or PKI artifacts outside test environment |
+| Host port | Random port mapped by Testcontainers | No dependency on `localhost:8200` |
+| Network | Only accessible to required CI/test environment | Never expose Vault dev tokens to the Internet |
 
-Nếu cần nhiều bộ test chạy song song, tạo fixture có namespace logic hoặc prefix riêng thay vì để các class cùng sửa một key hoặc policy global.
+If multiple test suites need to run in parallel, create fixtures with distinct logical namespaces or prefixes rather than letting classes mutate the same global key or policy.
 
-## 4. Kiến trúc một integration test
+## 4. Architecture of an Integration Test
 
 ~~~mermaid
 sequenceDiagram
     participant J as JUnit 5
     participant T as Testcontainers
     participant V as Vault dev container
-    participant A as VaultTemplate operator
-    participant W as VaultTemplate workload
+    participant A as Operator VaultTemplate
+    participant W as Workload VaultTemplate
 
-    J->>T: Khởi tạo VaultContainer
+    J->>T: Initialize VaultContainer
     T->>V: Start dev server / expose port
     V-->>T: Ready
-    J->>A: Tạo client root chỉ cho fixture
-    A->>V: Mount KV v2, viết secret, tạo ACL policy
-    A->>V: Tạo token ít quyền với policy test
-    V-->>A: Trả token dành cho workload
-    J->>W: Tạo VaultTemplate với token ít quyền
-    W->>V: Đọc secret hợp lệ
-    V-->>W: Dữ liệu KV v2
-    W->>V: Thử ghi secret trái quyền
+    J->>A: Create root client for fixtures only
+    A->>V: Mount KV v2, write secret, create ACL policy
+    A->>V: Create least-privilege token with test policy
+    V-->>A: Return token for workload
+    J->>W: Create VaultTemplate with least-privilege token
+    W->>V: Read allowed secret
+    V-->>W: KV v2 data
+    W->>V: Attempt unauthorized write
     V-->>W: Permission denied
-    J->>T: Kết thúc test
-    T->>V: Stop/remove container và fixture
+    J->>T: End test
+    T->>V: Stop/remove container and fixtures
 ~~~
 
-Trong sơ đồ, `operator` và `workload` là **hai client khác token**. Chúng có thể dùng cùng endpoint container nhưng quyền truy cập khác nhau.
+In the diagram, `operator` and `workload` are **two clients with different tokens**. They may share the same container endpoint while having different access privileges.
 
-Một trường hợp quan trọng: có thể khởi động container Vault thành công nhưng fixture chưa được tạo, hoặc fixture tạo thành công mà token workload không được gán đúng policy. Vì vậy test phải kiểm tra **mỗi bước độc lập**, không dựa vào điều kiện “container chạy” để suy ra “ứng dụng được cấu hình đúng”.
+An important case: the Vault container may start successfully while fixture setup fails, or fixtures succeed while the workload token was not assigned the right policy. Tests must therefore verify **each step independently**, never inferring "application configured properly" solely from "container running".
 
-## 5. Dependencies và môi trường chạy
+## 5. Dependencies and Runtime Environment
 
-Với dự án Spring Boot dùng Java 17+ và JUnit Jupiter, cần có các thành phần phù hợp:
+For a Spring Boot project using Java 17+ and JUnit Jupiter, the required components are:
 
 ~~~xml
-<!-- Trích đoạn Maven dependencies; versions do BOM của project quản lý. -->
+<!-- Maven dependencies excerpt; versions managed by the project's BOM. -->
 <dependencies>
   <dependency>
     <groupId>org.springframework.vault</groupId>
@@ -121,9 +121,9 @@ Với dự án Spring Boot dùng Java 17+ và JUnit Jupiter, cần có các thà
 </dependencies>
 ~~~
 
-Nếu project không sử dụng BOM của Spring Boot/Testcontainers hoặc dependency management tương ứng, phải khai báo phiên bản đã kiểm tra tương thích; không copy trích đoạn này rồi mặc định dependency sẽ resolve trong mọi Maven project. Với Gradle, artifacts tương ứng được khai báo ở `testImplementation`.
+If the project does not use a Spring Boot/Testcontainers BOM or matching dependency management, you must declare compatibility-tested versions; do not copy this snippet assuming dependencies resolve in every Maven project. With Gradle, the corresponding artifacts are declared in `testImplementation`.
 
-Ví dụ Gradle (khi dự án đã có phiên bản được quản lý):
+Gradle example (when versions are already managed by the project):
 
 ~~~kotlin
 dependencies {
@@ -134,21 +134,21 @@ dependencies {
 }
 ~~~
 
-Trước khi chạy cần có:
+Prerequisites before running:
 
-- Docker Engine hoặc runtime Testcontainers tương thích và có thể truy cập từ JVM chạy test.
-- Khả năng kéo image Vault đã được duyệt về máy/registry nội bộ.
-- Tài nguyên CPU/RAM/disk đủ để start container.
-- Không bị chính sách mạng CI chặn Docker daemon, mapped ports hoặc container network.
-- Không có phần mềm bảo mật tự ngăn test container tạo network.
+- Docker Engine or a compatible Testcontainers runtime accessible from the test JVM.
+- Ability to pull an approved Vault image to the local machine or internal registry.
+- Sufficient CPU/RAM/disk resources to start containers.
+- No CI network policy blocking the Docker daemon, mapped ports, or container networks.
+- No security software preventing test containers from creating networks.
 
-**Không tắt kiểm thử một cách im lặng khi Docker vắng mặt trong CI** nếu integration tests là quality gate. Nếu chạy local mà Docker chưa sẵn sàng, có thể tách profile/task integration test rõ ràng; trên CI phải hiển thị test fail hoặc được skip theo một chính sách minh bạch.
+**Do not silently disable tests when Docker is absent in CI** if integration tests are a quality gate. For local runs when Docker is unavailable, separate integration test profiles/tasks clearly; in CI, either fail explicitly or skip under a transparent policy.
 
-## 6. Ví dụ JUnit 5 + Testcontainers: KV v2 và ACL thực
+## 6. JUnit 5 + Testcontainers Example: KV v2 and Real ACLs
 
-Đoạn mã sau là **một integration test tự chứa về mặt logic**. Nó tạo Vault container, bật một mount KV v2 riêng, ghi secret bằng operator, tạo ACL policy ít quyền, cấp một workload token và kiểm thử **đọc thành công / ghi bị từ chối**.
+The following code is **a logically self-contained integration test**. It creates a Vault container, enables an isolated KV v2 mount, writes a secret via the operator, creates a least-privilege ACL policy, issues a workload token, and tests **allowed read / denied write**.
 
-Cần Java 17+ cho text block, phiên bản Spring Vault/Testcontainers tương thích và image Vault có sẵn. Image `hashicorp/vault:1.16.2` chỉ là bản pin minh họa: với dự án thật, chốt tag/digest đã được kiểm thử và được phê duyệt.
+Requires Java 17+ for text blocks, compatible Spring Vault/Testcontainers versions, and an available Vault image. The image `hashicorp/vault:1.16.2` is an illustrative pin only: for real projects, pin a tested and approved tag/digest.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -173,7 +173,7 @@ import org.testcontainers.utility.DockerImageName;
 @Testcontainers
 class TemporaryVaultIntegrationTest {
 
-    // Chỉ có giá trị trong Vault dev container. Không dùng ở staging/prod.
+    // Valid only inside the Vault dev container. Never use in staging/prod.
     private static final String DEV_ROOT_TOKEN = "dev-only-root-token";
 
     @Container
@@ -195,7 +195,7 @@ class TemporaryVaultIntegrationTest {
     void kvV2ReadAllowedButWriteDeniedByAcl() {
         VaultTemplate operator = template(DEV_ROOT_TOKEN);
 
-        // Admin fixture: mount test riêng, không dựa vào secret/ mặc định.
+        // Admin fixture: isolated test mount, not relying on default secret/.
         operator.write(
             "sys/mounts/kv-it",
             Map.of("type", "kv",
@@ -208,7 +208,7 @@ class TemporaryVaultIntegrationTest {
             "apps/orders/config",
             Map.of("mode", "integration-test"));
 
-        // Policy cho phép đọc KV v2, không cho ghi/update.
+        // Policy grants KV v2 read, denies write/update.
         String policy = """
             path "kv-it/data/apps/orders/*" {
               capabilities = ["read"]
@@ -219,7 +219,7 @@ class TemporaryVaultIntegrationTest {
             "sys/policies/acl/orders-it-readonly",
             Map.of("policy", policy));
 
-        // Cấp token giới hạn quyền, không kế thừa policy default.
+        // Issue a restricted token without inheriting default policy.
         VaultResponse issued = operator.write(
             "auth/token/create",
             Map.of("policies", List.of("orders-it-readonly"),
@@ -244,7 +244,7 @@ class TemporaryVaultIntegrationTest {
         assertEquals("integration-test",
                      allowed.getData().get("mode"));
 
-        // Cùng token phải bị chặn khi cố sửa dữ liệu.
+        // Same token must be blocked when attempting to overwrite data.
         assertThrows(
             VaultException.class,
             () -> workloadKv.put(
@@ -254,75 +254,75 @@ class TemporaryVaultIntegrationTest {
 }
 ~~~
 
-### Vì sao ví dụ này có ý nghĩa hơn một mock?
+### Why is this example more meaningful than a mock?
 
-- `VaultContainer` chạy **Vault server thật** và Testcontainers điều phối start/stop.
-- `operator` gọi `sys/mounts`, `sys/policies/acl` và `auth/token/create` để dựng fixture.
-- Token trả về từ `auth/token/create` được dùng riêng cho `workload`. Không truyền root token vào đối tượng được kiểm thử quyền hạn.
-- `KeyValueBackend.KV_2` khiến Spring Vault ánh xạ path logic `apps/orders/config` tới API KV v2 phù hợp.
-- Ca positive đảm bảo mount, secret và token đang hoạt động; ca negative cùng token kiểm chứng Vault thực thi ACL.
-- Container được JUnit Jupiter extension quản lý; khi test kết thúc, tài nguyên của container được dọn theo cấu hình Testcontainers.
+- `VaultContainer` runs a **real Vault server** and Testcontainers orchestrates start/stop.
+- `operator` invokes `sys/mounts`, `sys/policies/acl`, and `auth/token/create` to set up fixtures.
+- The token returned from `auth/token/create` is used exclusively by `workload`. Never pass the root token into the subject whose permissions are being tested.
+- `KeyValueBackend.KV_2` instructs Spring Vault to map logical path `apps/orders/config` to the appropriate KV v2 API.
+- The positive case confirms the mount, secret, and token work; the negative case with the same token proves Vault enforces the ACL.
+- The container is managed by the JUnit Jupiter extension; when tests finish, container resources are cleaned up per Testcontainers configuration.
 
-**Lưu ý giới hạn:** ví dụ dùng một test method trong một container mới. Nếu tách thành nhiều methods nhưng giữ `@Container static`, mount `kv-it` sẽ tồn tại từ method trước; phải chuyển fixture sang `@BeforeAll` hoặc tạo tên riêng, đồng thời quy định rõ dọn dẹp. Nếu app có nền tảng Spring Boot và dùng `@SpringBootTest`, cần tích hợp Vault endpoint/token với Spring context đúng giai đoạn khởi tạo.
+**Scope caveat:** the example uses a single test method in a fresh container. If splitting into multiple methods while keeping `@Container static`, the `kv-it` mount persists from the previous method; move fixture creation to `@BeforeAll` or generate unique names, and specify cleanup explicitly. If the app uses Spring Boot and `@SpringBootTest`, integrate the Vault endpoint/token with the Spring context at the proper initialization phase.
 
-### Về giá trị trả về của `auth/token/create`
+### Regarding the return value of `auth/token/create`
 
-Vault token creation API trả token trong phần `auth.client_token`; với `VaultResponse`, phần `auth` có thể đọc qua `getAuth()`. Không đưa token này vào assertion message, logger hoặc log raw response. Nếu API/phiên bản client trả response không như mong đợi, phải dừng test thay vì fallback sang root token.
+Vault's token creation API returns the token under `auth.client_token`; on `VaultResponse`, the `auth` section is read via `getAuth()`. Do not put this token into assertion messages, loggers, or raw response logs. If the API/client version returns an unexpected response, fail the test rather than falling back to the root token.
 
-Trong production, workload thường sử dụng Kubernetes/AppRole auth thay vì operator cấp token trực tiếp. Token creation ở đây chỉ là **fixture để kiểm chứng ACL**. Nó không chứng minh cấu hình Kubernetes auth hoặc AppRole đã được thiết lập đúng.
+In production, workloads typically use Kubernetes/AppRole auth rather than an operator issuing tokens directly. Token creation here is purely a **fixture to verify ACLs**. It does not prove Kubernetes auth or AppRole configuration is set up properly.
 
-## 7. Đường dẫn KV v2 và quyền cần kiểm tra
+## 7. KV v2 Paths and Permissions to Test
 
-KV v2 có cách tổ chức API quan trọng đối với integration test:
+KV v2 has an API organization that matters for integration tests:
 
-| Thao tác logic | API path thực tế trên mount `kv-it` | ACL capability thường cần |
+| Logical Operation | Actual API path on mount `kv-it` | Typical ACL capability required |
 |---|---|---|
-| Đọc secret `apps/orders/config` | `kv-it/data/apps/orders/config` | `read` |
-| Ghi secret `apps/orders/config` | `kv-it/data/apps/orders/config` | `create` / `update` tùy thao tác |
-| Liệt kê key `apps/orders/` | `kv-it/metadata/apps/orders` | `list` |
-| Đọc metadata/key versions | `kv-it/metadata/apps/orders/config` | `read` khi cần metadata |
+| Read secret `apps/orders/config` | `kv-it/data/apps/orders/config` | `read` |
+| Write secret `apps/orders/config` | `kv-it/data/apps/orders/config` | `create` / `update` depending on operation |
+| List keys `apps/orders/` | `kv-it/metadata/apps/orders` | `list` |
+| Read metadata/key versions | `kv-it/metadata/apps/orders/config` | `read` when metadata is needed |
 
-Policy ở ví dụ chỉ cấp `read` cho `kv-it/data/apps/orders/*` nên cập nhật secret phải thất bại. Nếu một testcase cho phép `list` mà không cấp trên `metadata`, testcase đó có thể báo 403 mặc dù quyền `read` trên `data` đã đúng.
+The example policy grants only `read` on `kv-it/data/apps/orders/*`, so updating the secret must fail. If a test case expects `list` without granting it on `metadata`, that test case will receive 403 even if `read` on `data` is configured properly.
 
-Cần kiểm tra **cả request hợp lệ lẫn request bị từ chối**. Một kết quả thành công do root token không đủ chứng minh ACL. Một negative test bị từ chối trong lúc Vault chưa chạy cũng không chứng minh policy đúng.
+Test **both valid requests and denied requests**. A passing result with a root token is not enough to prove ACLs. A negative test failing because Vault is not running does not prove the policy works either.
 
-## 8. Testcontainers lifecycle và chiến lược cô lập
+## 8. Testcontainers Lifecycle and Isolation Strategies
 
-Testcontainers hỗ trợ hai phạm vi phổ biến trong JUnit 5:
+Testcontainers supports two common scopes in JUnit 5:
 
-| Cách khai báo | Vòng đời thường dùng | Ưu điểm | Rủi ro |
+| Declaration | Typical Lifecycle | Pros | Risks |
 |---|---|---|---|
-| `@Container static` | Một container cho test class | Tiết kiệm thời gian khởi tạo | Các test methods có thể chia sẻ trạng thái |
-| `@Container` instance | Container theo từng test instance/method (theo JUnit lifecycle) | Cô lập mạnh hơn | Chạy chậm, dùng tài nguyên nhiều hơn |
+| `@Container static` | One container per test class | Saves startup time | Test methods may share state |
+| `@Container` instance | Container per test instance/method (per JUnit lifecycle) | Stronger isolation | Slower execution, higher resource usage |
 
-Khi dùng `@Testcontainers` extension, các fields `@Container` được start/stop theo lifecycle. Nếu đặt container ở một singleton chia sẻ nhiều class, việc Testcontainers dừng container trước khi context Spring Boot kết thúc có thể gây lỗi cho test class kế tiếp.
+When using the `@Testcontainers` extension, `@Container` fields are started/stopped with the lifecycle. Placing a container in a singleton shared across multiple classes can cause Testcontainers to stop the container before a Spring Boot context finishes, breaking subsequent test classes.
 
-**Không bật container reuse toàn cục một cách mặc định trong CI**, đặc biệt với Vault chứa token/secret test. Reuse giúp tiết kiệm thời gian local, nhưng có thể khiến policy, lease hoặc key còn sót từ lần chạy trước. Với bài học về tạm thời và cô lập, nên ưu tiên container không tái sử dụng.
+**Do not enable global container reuse by default in CI**, especially for Vault containers holding test tokens/secrets. Reuse saves local time, but can leave behind policies, leases, or keys from prior runs. In this lesson on ephemerality and isolation, prefer non-reused containers.
 
-### Cô lập fixture khi chạy parallel
+### Isolating fixtures during parallel runs
 
-- Dùng mount prefix riêng: `kv-it-<runId>` hoặc tạo container độc lập.
-- Dùng policy prefix theo suite: `orders-it-readonly` và xóa khi fixture cần.
-- Không giả định namespace Enterprise tồn tại trong Vault dev OSS.
-- Mỗi test ghi key riêng, tránh `test A` ghi đè data dùng bởi `test B`.
-- Với Transit và PKI, keys/issuer/roles trong cùng mount có thể là trạng thái dùng chung; tách mount hoặc serial execution khi cần.
-- Với database dynamic credentials, dùng PostgreSQL test riêng vì revoke/SQL statements là side effects ngoài Vault container.
+- Use distinct mount prefixes: `kv-it-<runId>` or create independent containers.
+- Use suite-specific policy prefixes: `orders-it-readonly` and delete when fixtures require it.
+- Do not assume Enterprise namespaces exist in OSS Vault dev.
+- Each test writes its own keys, preventing `test A` from overwriting data used by `test B`.
+- For Transit and PKI, keys/issuers/roles within the same mount share state; isolate mounts or run serially when necessary.
+- For dynamic database credentials, use a dedicated test PostgreSQL instance because revocations/SQL statements have side effects outside the Vault container.
 
-**Khuyến nghị:** trước tiên dùng một VaultContainer cho một test class có fixture độc lập; chỉ tối ưu thành shared container khi đã có kiểm chứng về parallel isolation và vòng đời Spring context.
+**Recommendation:** start with one `VaultContainer` per test class with independent fixtures; only optimize to a shared container after verifying parallel isolation and Spring context lifecycles.
 
-## 9. Test Spring Boot: phân biệt runtime VaultTemplate và Config Data
+## 9. Testing Spring Boot: Distinguishing Runtime VaultTemplate from Config Data
 
-Đây là điểm thường gây lỗi nhất khi tích hợp Vault tạm thời với Spring Boot.
+This is the most common source of bugs when integrating an ephemeral Vault with Spring Boot.
 
-### 9.1. Runtime integration: tạo VaultTemplate từ endpoint container
+### 9.1. Runtime integration: creating VaultTemplate from the container endpoint
 
-Ví dụ ở mục 6 lấy host/port sau khi Testcontainers start và tự tạo `VaultTemplate`. Cách này phù hợp để kiểm thử `VaultOperations` tại runtime: KV, Transit, PKI, token/lease. Nó **không cần** Spring Cloud Vault Config Data import.
+The example in section 6 reads the host/port after Testcontainers starts and constructs `VaultTemplate` directly. This suits testing `VaultOperations` at runtime: KV, Transit, PKI, tokens/leases. It **does not require** Spring Cloud Vault Config Data import.
 
-Nếu muốn inject `VaultTemplate` vào service qua Spring context, có thể cung cấp `@TestConfiguration` tạo bean từ container đã start, nhưng vẫn cần quản lý nhất quán lifecycle và tránh đụng `VaultTemplate` auto-config đang tồn tại.
+If you want to inject `VaultTemplate` into services via the Spring context, you can provide a `@TestConfiguration` creating the bean from the started container, while consistently managing lifecycle and avoiding collisions with existing `VaultTemplate` auto-configuration.
 
-### 9.2. Config Data integration: Vault cần sẵn sàng sớm hơn
+### 9.2. Config Data integration: Vault must be ready earlier
 
-Nếu application có:
+If the application has:
 
 ~~~yaml
 spring:
@@ -334,83 +334,83 @@ spring:
       authentication: TOKEN
 ~~~
 
-Spring Cloud Vault có thể đọc secrets **trong giai đoạn Config Data**, trước khi `ApplicationContext` tạo xong các bean. Do vậy, **không nên mặc định** rằng chỉ dùng `@DynamicPropertySource` đặt `spring.cloud.vault.uri` và token là đủ cho mọi phiên bản Boot/Cloud: dynamic test properties có thể được áp dụng quá muộn so với bước Config Data import.
+Spring Cloud Vault may read secrets **during the Config Data phase**, before `ApplicationContext` finishes creating beans. Thus, **do not assume** `@DynamicPropertySource` setting `spring.cloud.vault.uri` and token suffices across all Boot/Cloud versions: dynamic test properties can be applied too late relative to Config Data import.
 
-Ba hướng cần cân nhắc:
+Three approaches to consider:
 
-1. **Test không cần Config Data:** vô hiệu hóa import trong một cấu hình test chuyên biệt và kiểm thử bằng `VaultTemplate`/`VaultOperations`; đây là phạm vi của ví dụ trên.
-2. **Test Config Data thật:** start Vault **trước khi Spring Boot xử lý Config Data**, truyền `spring.cloud.vault.uri`, authentication và token qua nguồn cấu hình sớm đúng với phiên bản Boot/Cloud; quản lý stop/cleanup sau khi context đóng.
-3. **Test property precedence:** cấu hình một startup fixture riêng và assertion trên `Environment` để chứng minh Vault property source được nạp; không chỉ kiểm tra bean runtime có thể đọc một secret.
+1. **Tests without Config Data:** disable import in a dedicated test profile and test via `VaultTemplate`/`VaultOperations`; this is the scope of the example above.
+2. **Real Config Data tests:** start Vault **before Spring Boot processes Config Data**, supplying `spring.cloud.vault.uri`, authentication, and token via an early configuration source appropriate for your Boot/Cloud version; manage stop/cleanup after the context closes.
+3. **Property precedence tests:** configure a dedicated startup fixture and assert on `Environment` to prove the Vault property source loaded; do not only check whether a runtime bean can read a secret.
 
-Nếu test có `spring.config.import=optional:vault://`, đừng hiểu từ `optional` rằng mọi lỗi network/TLS/ACL sẽ được bỏ qua. Tài liệu Spring Cloud Vault theo phiên bản cần được kiểm tra; một secret bắt buộc phải fail fast khi không có nguồn cần thiết.
+If tests use `spring.config.import=optional:vault://`, do not interpret `optional` as ignoring all network/TLS/ACL errors. Check Spring Cloud Vault documentation for your version; a mandatory secret must fail fast when its required source is unavailable.
 
-### 9.3. Một mô hình integration test có thể bảo trì
+### 9.3. A maintainable integration test split
 
-Tách hai nhóm test:
+Separate two test groups:
 
-- **`VaultRuntimeIT`:** dùng Testcontainers + `VaultTemplate` trực tiếp; kiểm thử API, permissions, secrets engines.
-- **`VaultBootstrapIT`:** khởi động Vault từ test launcher/initializer phù hợp, rồi khởi tạo Spring Boot với Config Data import; kiểm thử property sources, authentication và fail-fast.
+- **`VaultRuntimeIT`:** uses Testcontainers + `VaultTemplate` directly; tests APIs, permissions, and secrets engines.
+- **`VaultBootstrapIT`:** starts Vault from an appropriate test launcher/initializer, then boots Spring Boot with Config Data import; tests property sources, authentication, and fail-fast behavior.
 
-Không ép hai nhóm vào một test class phức tạp rồi sửa thứ tự bean bằng cách bật override hoặc hardcode localhost.
+Do not force both groups into one complex test class and hack bean ordering via bean overriding or hardcoded localhost.
 
-## 10. Fixture chuẩn: policy, workload identity, engines và secrets
+## 10. Standard Fixtures: Policies, Workload Identity, Engines, and Secrets
 
-Thành công của integration test phụ thuộc setup đủ chính xác. Một fixture cần mô tả những tài nguyên phải có trước khi chạy:
+Integration test reliability depends on accurate setup. A fixture needs to define the resources that must exist before running:
 
-| Tài nguyên | Ai tạo? | Kiểm thử sau setup |
+| Resource | Created by | Post-setup check |
 |---|---|---|
-| Vault dev instance và root token test | Testcontainers | HTTP API sẵn sàng, container healthy |
-| KV v2 mount riêng | Operator fixture | Có version 2 và API `data`/`metadata` |
-| KV keys/versions | Operator fixture | Đọc đúng dữ liệu đã seed |
-| ACL policy | Operator fixture | Đọc lại policy và test capability |
-| Workload token hoặc auth role | Operator fixture | Có quyền cần thiết, không có quyền thừa |
-| Transit mount/key | Operator fixture | Encrypt/decrypt hoạt động bằng token đúng quyền |
-| PKI mount/issuer/role | Operator fixture | Issue hợp lệ thành công, request ngoài role bị từ chối |
-| Database connection/role | Operator + PostgreSQL test fixture | Credentials sinh ra dùng được và bị revoke khi phù hợp |
-| Token/lease TTL | Fixture đặt giá trị ngắn hợp lý | Renew/re-auth/revoke theo vòng đời mong muốn |
+| Vault dev instance and test root token | Testcontainers | HTTP API ready, container healthy |
+| Dedicated KV v2 mount | Operator fixture | Version 2 enabled with `data`/`metadata` APIs |
+| KV keys/versions | Operator fixture | Reads back exact seeded data |
+| ACL policy | Operator fixture | Reads back policy and tests capabilities |
+| Workload token or auth role | Operator fixture | Has required permissions, no excess privileges |
+| Transit mount/key | Operator fixture | Encrypt/decrypt succeeds with authorized token |
+| PKI mount/issuer/role | Operator fixture | Valid issue succeeds, out-of-role request rejected |
+| Database connection/role | Operator + PostgreSQL test fixture | Generated credentials work and are revoked properly |
+| Token/lease TTL | Fixture sets reasonably short values | Renew/re-auth/revoke follows expected lifecycle |
 
-Trong ví dụ KV v2, ta không phụ thuộc mount `secret/` mặc định của dev server mà tạo `kv-it` tường minh. Đây là cách giảm lỗi khác biệt khi đổi image/version.
+In the KV v2 example, we do not rely on the dev server's default `secret/` mount; instead we explicitly create `kv-it`. This reduces differences across image/version upgrades.
 
-**Chỉ dựng những engines cần thiết cho từng test suite.** Một bài test KV không nên phải dựng CA, database plugin và Transit nếu không sử dụng; làm vậy tăng độ trễ, rủi ro flaky và khó xác định nguyên nhân.
+**Only enable engines needed for each test suite.** A KV test should not spin up a CA, database plugin, and Transit if unused; doing so increases latency, flakiness risk, and troubleshooting difficulty.
 
-## 11. Kiểm thử auth và ACL bằng token của workload
+## 11. Testing Auth and ACLs with Workload Tokens
 
-Trong production, `ClientAuthentication` thường được cấu hình theo Kubernetes auth hoặc AppRole. Trong Vault dev test, có hai cấp độ:
+In production, `ClientAuthentication` is typically configured with Kubernetes auth or AppRole. In Vault dev tests, there are two levels:
 
-**Cấp độ A — Xác minh ACL:** operator tạo policy và token có policy đó; Spring Vault dùng `TokenAuthentication` để thực hiện request. Phù hợp mục tiêu “path/capability đúng hay sai”.
+**Level A — Verify ACLs:** operator creates a policy and a token holding that policy; Spring Vault uses `TokenAuthentication` to execute requests. Matches the goal "is the path/capability right or wrong".
 
-**Cấp độ B — Xác minh auth method:** test setup thêm một auth mount, role và credential thử nghiệm (ví dụ AppRole). Sau đó dùng `ClientAuthentication` thực tế mà ứng dụng định sử dụng, lấy token và kiểm tra policies. Phù hợp mục tiêu “ứng dụng đăng nhập đúng phương thức và nhận đúng quyền”.
+**Level B — Verify auth method:** the test additionally sets up an auth mount, role, and test credentials (e.g., AppRole). Then the real `ClientAuthentication` intended for the application runs, acquires a token, and checks policies. Matches the goal "does the application log in with the right method and receive the right permissions".
 
-Kubernetes auth trong một Vault container độc lập **không tự mô phỏng Kubernetes API service account identity**. Nếu muốn test Kubernetes auth thật, cần môi trường K8s phù hợp với service account JWT, issuer, CA/JWKS, role và auth backend configuration. Không tạo một JWT giả rồi kết luận workload auth của production hoạt động.
+Kubernetes auth inside a standalone Vault container **does not automatically simulate Kubernetes API service account identity**. If you need to test real Kubernetes auth, you need an appropriate K8s environment with service account JWTs, issuer, CA/JWKS, roles, and auth backend configuration. Never fabricate a fake JWT and conclude production workload auth works.
 
-### Ma trận ACL tối thiểu
+### Minimum ACL matrix
 
-| ID | Danh tính | API request | Kết quả |
+| ID | Identity | API Request | Outcome |
 |---|---|---|---|
-| A01 | Operator test | `POST sys/mounts/kv-it` | Thành công khi dựng fixture |
-| A02 | Workload reader | `GET kv-it/data/apps/orders/config` | Thành công |
-| A03 | Workload reader | `POST kv-it/data/apps/orders/config` | Vault từ chối (thiếu quyền ghi) |
-| A04 | Workload reader | `GET kv-it/data/apps/payments/config` | Vault từ chối nếu không có policy khác |
-| A05 | Workload reader | `POST sys/policies/acl/orders-it-readonly` | Vault từ chối (không quản trị policy) |
-| A06 | Token không hợp lệ/hết TTL | `GET kv-it/data/apps/orders/config` | Bị từ chối xác thực, phân biệt lỗi ACL |
+| A01 | Test operator | `POST sys/mounts/kv-it` | Succeeds during fixture setup |
+| A02 | Workload reader | `GET kv-it/data/apps/orders/config` | Succeeds |
+| A03 | Workload reader | `POST kv-it/data/apps/orders/config` | Vault rejects (missing write permission) |
+| A04 | Workload reader | `GET kv-it/data/apps/payments/config` | Vault rejects unless another policy grants access |
+| A05 | Workload reader | `POST sys/policies/acl/orders-it-readonly` | Vault rejects (cannot administer policies) |
+| A06 | Invalid/expired token | `GET kv-it/data/apps/orders/config` | Rejected at authentication, distinct from ACL error |
 
-Với các negative cases, đừng chỉ `assertThrows(Exception.class)`; nếu fixture thất bại trước đó, test cũng có thể “pass”. Cần chạy ca positive trước, nhận diện status/error category và xác minh thao tác bị cấm **thật sự không thay đổi trạng thái**.
+For negative cases, do not only use `assertThrows(Exception.class)`; if earlier fixture setup failed, the test could also "pass". Run positive cases first, inspect the status/error category, and verify forbidden operations **actually leave state unchanged**.
 
-## 12. Mở rộng tích hợp: Transit encryption và PKI
+## 12. Extending Integration: Transit Encryption and PKI
 
-Vault container tạm thời có thể dùng để kiểm thử thêm các secrets engines.
+The ephemeral Vault container can test additional secrets engines.
 
 ### Transit encryption
 
-Fixture (operator) bật mount và tạo key riêng:
+Fixture (operator) enables the mount and creates an isolated key:
 
 ~~~bash
-# Chạy trong Vault test, dùng operator token của container.
+# Run in test Vault using the container's operator token.
 vault secrets enable -path=transit-it transit
 vault write -f transit-it/keys/orders-it-key
 ~~~
 
-Sau đó tạo policy workload phù hợp:
+Then create an appropriate workload policy:
 
 ~~~hcl
 path "transit-it/encrypt/orders-it-key" {
@@ -422,31 +422,31 @@ path "transit-it/decrypt/orders-it-key" {
 }
 ~~~
 
-Các assertions quan trọng:
+Important assertions:
 
-1. Encode plaintext thành Base64 đúng yêu cầu Transit API.
-2. Encrypt hợp lệ trả ciphertext có dạng `vault:vN:...`.
-3. Decrypt ciphertext đó trả plaintext gốc.
-4. Token không có `update` bị từ chối.
-5. Encrypt/decrypt sai key hoặc context bị từ chối phù hợp.
-6. Nếu test rotate, dùng key riêng; không tái sử dụng ciphertext từ test class khác.
+1. Encode plaintext to Base64 as required by the Transit API.
+2. Valid encrypt returns ciphertext formatted as `vault:vN:...`.
+3. Decrypting that ciphertext returns the original plaintext.
+4. A token lacking `update` is rejected.
+5. Encrypting/decrypting with the wrong key or context is properly rejected.
+6. If testing rotation, use a dedicated key; do not reuse ciphertext from other test classes.
 
-Không assert ciphertext mã hóa hai lần phải giống nhau: thuật toán có thể có nonce ngẫu nhiên. So sánh dữ liệu sau giải mã và tiền tố phiên bản thay vì so sánh toàn bộ ciphertext.
+Do not assert that two encryptions produce identical ciphertext: algorithms may use random nonces. Compare the decrypted data and version prefix instead of comparing full ciphertext strings.
 
 ### PKI certificates
 
-Fixture PKI đầy đủ hơn vì phải có CA/issuer, role cấp chứng thư và giới hạn tên. Một bài test cần chứng minh:
+PKI fixtures are more involved because they require a CA/issuer, issuing role, and name constraints. A test should prove:
 
-- Với role `orders-server-it`, CN/SAN thuộc `apps.example.test` được cấp chứng thư phù hợp.
-- Tên ngoài miền, wildcard hoặc TTL vượt ràng buộc bị từ chối theo cấu hình role.
-- Chứng thư trả về có SAN, validity và issuer đúng; secret private key không xuất hiện trong log.
-- Token workload không thể sửa `pki-it/roles/*` hoặc issuer configuration.
+- With role `orders-server-it`, a CN/SAN under `apps.example.test` receives a valid certificate.
+- Out-of-domain names, disallowed wildcards, or TTLs exceeding constraints are rejected per role config.
+- Returned certificates have expected SANs, validity, and issuer; secret private keys never appear in logs.
+- Workload tokens cannot modify `pki-it/roles/*` or issuer configuration.
 
-Không kết luận policy PKI đúng khi chỉ nhận HTTP 200; cần đọc certificate thực tế và kiểm tra hạn, Subject Alternative Names, Extended Key Usage, CA chain.
+Do not conclude a PKI policy is correct solely from HTTP 200; inspect the actual certificate and check expiration, Subject Alternative Names, Extended Key Usage, and CA chain.
 
-## 13. Mở rộng tích hợp: dynamic database credentials
+## 13. Extending Integration: Dynamic Database Credentials
 
-Chạy một Vault container **và** một PostgreSQL container test. Database secrets engine cần đường mạng từ Vault tới PostgreSQL để tạo, gia hạn và thu hồi tài khoản SQL.
+Run a Vault container **and** a test PostgreSQL container. The Database secrets engine needs network connectivity from Vault to PostgreSQL to create, renew, and revoke SQL accounts.
 
 ~~~mermaid
 flowchart LR
@@ -454,41 +454,41 @@ flowchart LR
     V --> P["PostgreSQL Testcontainer"]
     J --> W["Spring Vault workload client"]
     W --> V
-    J --> D["JDBC dùng dynamic credential"]
+    J --> D["JDBC with dynamic credential"]
     D --> P
 ~~~
 
-**Cảnh báo mạng quan trọng:** `VaultContainer.getHost()` và `getMappedPort(8200)` là địa chỉ từ **JVM test chạy trên host** đến Vault. Khi **Vault container kết nối PostgreSQL container**, không dùng `localhost` hoặc mapped host port của PostgreSQL; hãy đặt chúng vào **Testcontainers Network** và dùng **network alias cùng container port**.
+**Critical networking warning:** `VaultContainer.getHost()` and `getMappedPort(8200)` are the address from the **host test JVM** to Vault. When the **Vault container connects to the PostgreSQL container**, do not use `localhost` or PostgreSQL's mapped host port; place both on a **Testcontainers Network** and use the **network alias and container port**.
 
-Các ca cần có:
+Required test cases:
 
-| Ca | Dữ liệu/điều kiện | Kỳ vọng |
+| Case | Data/Condition | Expectation |
 |---|---|---|
-| D01 | `database/creds/orders-readonly` | Vault cấp username/password, lease ID và TTL |
-| D02 | JDBC dùng user động | `SELECT` được phép theo SQL grants |
-| D03 | JDBC dùng user readonly | `INSERT`/`UPDATE` bị PostgreSQL từ chối đúng vì quyền |
-| D04 | Gia hạn lease | Thời hạn được gia hạn trong giới hạn cấu hình |
-| D05 | Revoke lease | Kết nối **mới** bằng account cũ không còn được chấp nhận sau cleanup thành công |
-| D06 | PostgreSQL tạm mất kết nối | Vault báo lỗi plugin/SQL; không ghi raw password |
-| D07 | Nhiều credentials cùng role | Mỗi lease thuộc đúng tài khoản được cấp, không revoke nhầm |
+| D01 | `database/creds/orders-readonly` | Vault issues username/password, lease ID, and TTL |
+| D02 | JDBC using dynamic user | `SELECT` permitted per SQL grants |
+| D03 | JDBC using readonly user | `INSERT`/`UPDATE` rejected by PostgreSQL due to permissions |
+| D04 | Renew lease | Lease duration extended within configured limits |
+| D05 | Revoke lease | **New** connections using the old account are rejected after successful cleanup |
+| D06 | PostgreSQL temporarily unreachable | Vault reports plugin/SQL error; raw password not logged |
+| D07 | Multiple credentials on same role | Each lease belongs to its issued account, no accidental cross-revocation |
 
-Cần cân nhắc session JDBC đã mở trước revoke có thể còn hoạt động tùy PostgreSQL/plugin; kiểm tra đăng nhập mới và trạng thái account DB mới là bằng chứng chính. Phải xác minh SQL grants bằng cách tạo bảng test đã có cấu trúc/quyền phù hợp; `SELECT 1` thành công không chứng minh user có quyền đọc bảng nghiệp vụ.
+Keep in mind that JDBC sessions opened prior to revocation may stay open depending on PostgreSQL/plugin behavior; testing a fresh login and checking the DB account state is the primary proof. Verify SQL grants by creating test tables with real schema/permissions; a successful `SELECT 1` does not prove the user can read business tables.
 
-## 14. Token, lease và thời gian trong test
+## 14. Tokens, Leases, and Time in Tests
 
-Test dùng Vault thật giúp phát hiện lỗi rất dễ bị che bởi mock:
+Testing with a real Vault catches bugs easily hidden by mocks:
 
-- Token có TTL và có thể hết hạn; `SessionManager` có thể re-auth hoặc renew.
-- Database credentials trả về `lease_id`, `lease_duration`, `renewable`.
-- `SecretLeaseContainer` quản lý renewal/rotation theo lifecycle riêng, không đồng nghĩa ứng dụng JDBC đã thay connection pool.
-- PKI certificate TTL và key version của Transit phụ thuộc role/engine.
-- Vault dev mode có đồng hồ thực và scheduling thật; test phụ thuộc chính xác mili-giây dễ flaky.
+- Tokens have TTLs and can expire; `SessionManager` may re-auth or renew.
+- Database credentials return `lease_id`, `lease_duration`, and `renewable`.
+- `SecretLeaseContainer` manages renewal/rotation on its own lifecycle, which does not automatically mean the application's JDBC layer swapped its connection pool.
+- PKI certificate TTLs and Transit key versions depend on roles/engines.
+- Vault dev mode runs on real clocks and real scheduling; tests depending on millisecond precision tend to be flaky.
 
-### Thiết kế test TTL ổn định
+### Designing stable TTL tests
 
-**Không** đặt TTL bằng vài trăm mili-giây rồi dùng `Thread.sleep` cố định để chờ. Nên dùng các TTL hợp lệ, ngắn vừa đủ cho integration test và điều kiện polling với deadline hữu hạn.
+**Do not** set TTLs to a few hundred milliseconds and wait with a fixed `Thread.sleep`. Use valid TTLs short enough for integration tests and poll conditions with a bounded deadline.
 
-Ví dụ pseudo-code:
+Pseudo-code example:
 
 ~~~text
 deadline = current_monotonic_time + 30 seconds
@@ -501,181 +501,181 @@ repeat until deadline:
 FAIL with diagnostic metadata only
 ~~~
 
-Nếu API thực sự hỗ trợ revoke tường minh, kiểm thử revoke có thể nhanh và quyết định hơn chờ TTL tự hết. Mọi test lease phải clean up, kể cả khi assertion thất bại; nếu còn database container bên ngoài Vault, cần bảo đảm account được thu hồi hoặc container DB cũng bị hủy.
+When the API supports explicit revocation, testing revocation is faster and more deterministic than waiting for TTL expiration. Every lease test must clean up, even when assertions fail; if a database container runs alongside Vault, ensure accounts are revoked or the DB container is also destroyed.
 
-### Phân biệt hai loại failure
+### Distinguishing two types of failures
 
-| Hiện tượng | Kiểm tra |
+| Symptom | Check |
 |---|---|
-| Vault token hết hạn | Workload bị lỗi xác thực khi gọi Vault |
-| Database account hết hiệu lực | JDBC login thất bại dù Vault token có thể vẫn hợp lệ |
-| Vault server tắt | Mạng/HTTP từ Java đến Vault lỗi |
-| Database server tắt | Vault database plugin và JDBC đều có thể bị lỗi |
-| Lease bị revoke | Account có thể bị xóa/khóa; cần xem cleanup và kết nối mới |
+| Vault token expired | Workload gets authentication failure when calling Vault |
+| Database account invalidated | JDBC login fails even though the Vault token may still be valid |
+| Vault server stopped | Network/HTTP from Java to Vault fails |
+| Database server stopped | Both Vault database plugin and JDBC may fail |
+| Lease revoked | Account may be dropped/locked; inspect cleanup and new connections |
 
-Đừng “sửa” test bằng việc kéo dài root token hoặc cấp tất cả capabilities cho workload. Test phải chứng minh ranh giới quyền vẫn được giữ.
+Never "fix" tests by extending root token lifetimes or granting all capabilities to the workload. Tests must prove permission boundaries remain intact.
 
-## 15. Kiểm thử lỗi mất kết nối và retry
+## 15. Testing Connection Loss and Retries
 
-Một máy chủ tạm thời cho phép tạo các tình huống mà unit test khó phản ánh. Tuy nhiên, dừng `VaultContainer` trong cùng test class sẽ làm hỏng fixture và các test khác; dùng container hoặc test suite riêng cho fault injection.
+An ephemeral server lets you construct scenarios unit tests struggle to represent. However, stopping `VaultContainer` inside the same test class breaks fixtures and other tests; use a separate container or test suite for fault injection.
 
-Các tình huống hữu ích:
+Useful scenarios:
 
-1. **Vault chưa sẵn sàng:** app phải chờ readiness hợp lý hoặc fail-fast theo cấu hình.
-2. **Vault mất kết nối sau khi chạy:** request đang gửi phải timeout hữu hạn, không treo vô thời hạn.
-3. **HTTP 403:** token có thể đã nhận nhưng không đủ ACL; test phải phân biệt với lỗi kết nối.
-4. **HTTP 404:** secret/role không tồn tại hoặc API path sai, không được tự mặc định là 403.
-5. **Token hết hạn:** client có thể cần renew/re-auth, nhưng retry phải dùng danh tính workload được duyệt.
-6. **Lease renew/revoke lỗi:** thành phần quản lý lifecycle cần log metadata an toàn và báo trạng thái.
-7. **TLS sai CA:** test ở môi trường Vault TLS-enabled riêng; dev HTTP test không chứng minh cấu hình TLS production.
+1. **Vault not ready:** app must wait reasonably for readiness or fail fast per configuration.
+2. **Vault disconnects mid-run:** in-flight requests must time out finitely rather than hanging indefinitely.
+3. **HTTP 403:** token may be valid but lacks ACLs; tests must distinguish this from connection errors.
+4. **HTTP 404:** secret/role does not exist or API path is wrong; must not default to 403.
+5. **Token expired:** client may renew/re-auth, but retries must use an approved workload identity.
+6. **Lease renew/revoke error:** lifecycle manager must log safe metadata and report status.
+7. **Wrong TLS CA:** test in a separate TLS-enabled Vault environment; dev HTTP tests do not prove production TLS configuration.
 
-### Retry không phải giải pháp cho mọi lỗi
+### Retries are not a cure-all
 
-- Không retry vô hạn `403 permission denied`; cần kiểm tra policy, auth và request path.
-- Không retry vô điều kiện lệnh tạo **dynamic credentials**, cấp PKI certificate hay ghi dữ liệu, vì request đầu có thể đã thành công trên Vault nhưng client mất response, dẫn đến tác dụng phụ lặp lại.
-- Retry có giới hạn và backoff cho lỗi mạng/tạm thời; đo thời gian và số lần thử để tránh làm tăng tải cho Vault.
-- Không fallback sang root token khi workload gặp lỗi.
+- Never retry `403 permission denied` indefinitely; inspect policies, auth, and request paths.
+- Never unconditionally retry calls that create **dynamic credentials**, issue PKI certificates, or write data, because the first request may have succeeded on Vault while the client lost the response, causing duplicate side effects.
+- Use bounded retries with backoff for transient/network errors; track duration and attempt counts to avoid overloading Vault.
+- Never fall back to a root token when a workload encounters an error.
 
-Với những phép kiểm thử đang tạo side effects, log/trace chỉ ghi operation, path template, request ID (nếu có) và loại lỗi; không ghi token hoặc secret.
+For operations that create side effects, logs/traces should only record the operation, path template, request ID (if any), and error category; never log tokens or secrets.
 
-## 16. Logging, audit và kiểm tra rò rỉ secrets trong test
+## 16. Logging, Audit, and Secret Leak Checks in Tests
 
-Vault dev container cũng chứa **giá trị bí mật test**: root token, workload token, PKI private key và database password. Không vì là “dev token” mà in vào build log một cách tùy tiện.
+A Vault dev container also holds **test secret values**: root token, workload tokens, PKI private keys, and database passwords. Do not casually print them to build logs just because they are "dev tokens".
 
-Các mục cần áp dụng:
+Practices to apply:
 
-- Không `System.out.println(response)` hoặc log `VaultResponse`; phần `data` có thể chứa password/private key.
-- Không ghi giá trị `auth.client_token` trong `AssertionError`, tên test, log CI hay exception message.
-- Các giá trị canary/test secrets nên không trùng bất kỳ credential production nào.
-- Nếu bật Vault audit device trong test, bảo vệ log artifact; audit vẫn có metadata và một số trường không HMAC.
-- Có thể dùng `VaultResponse.getRequestId()` (khi response trả dạng này) để join event Java với `request.id` trong audit.
-- Token root chỉ hiện trong cấu hình test do người vận hành kiểm soát; không copy log này sang issue tracker công khai.
+- Do not `System.out.println(response)` or log `VaultResponse`; `data` may contain passwords/private keys.
+- Do not include `auth.client_token` in `AssertionError`, test names, CI logs, or exception messages.
+- Canary/test secret values must never collide with any production credentials.
+- If enabling a Vault audit device in tests, protect log artifacts; audit logs still contain metadata and some un-HMAC'd fields.
+- You can use `VaultResponse.getRequestId()` (when populated) to correlate Java events with `request.id` in audit logs.
+- Root tokens appear only in operator-controlled test setup; never copy such logs into public issue trackers.
 
-Một test bảo mật bổ sung có thể cố ý ghi canary `integration-secret-marker-123` vào KV v2 rồi quét application log/trace output để chắc chắn canary không xuất hiện ở bất kỳ dòng không được phép nào. Kiểm thử này **khác** với việc không tìm thấy canary trong Vault audit; audit có chính sách HMAC và masking riêng.
+An additional security test can intentionally write a canary `integration-secret-marker-123` to KV v2 and scan application log/trace output to confirm the canary appears in no unauthorized lines. This test **differs** from verifying the canary is absent in Vault audit logs; audit logs have their own HMAC and masking rules.
 
-## 17. CI/CD: từ chạy local đến quality gate
+## 17. CI/CD: From Local Runs to Quality Gates
 
-Cấu trúc kiểm thử gợi ý:
+Suggested test structure:
 
 ~~~text
 unitTest:
-  không cần Docker, không gọi Vault server
+  no Docker, no Vault server calls
 
 integrationTest:
-  cần Docker/Testcontainers
+  requires Docker/Testcontainers
   start Vault test container
   setup fixture
   run positive + negative assertions
   stop Vault container
-  publish test report (không chứa secrets)
+  publish test report (no secrets)
 
 stagingE2E:
-  chạy với môi trường gần production
+  runs against production-like environment
   Kubernetes/AppRole, TLS, Vault namespace, network policy
-  kiểm thử vòng đời thật và quyền được cấp
+  tests real lifecycles and granted permissions
 ~~~
 
-**Mỗi cấp có mục tiêu riêng.** Không cần thay staging E2E bằng root-token Vault dev test; cũng không nên bắt tất cả unit tests luôn phải khởi động Vault để giải bài toán không liên quan.
+**Each tier has a distinct goal.** Do not replace staging E2E with root-token Vault dev tests; likewise, do not force all unit tests to start Vault to solve unrelated problems.
 
-Một số nguyên tắc CI:
+CI principles:
 
-- Chốt version/digest image Vault; nâng version bằng một thay đổi có review và chạy lại integration suite.
-- Không dùng `latest` image nếu muốn tái lập lỗi.
-- Dùng isolated Docker network, mapped ports động và không hardcode `localhost:8200` cho mọi job.
-- Chuẩn bị image cache nếu registry truy cập hạn chế.
-- Đặt timeout startup hợp lý; phân biệt không tải được image với Vault health check thất bại.
-- Không cấu hình CI skip test khi không có Docker nếu test là quality gate.
-- Xóa container và network theo lifecycle; xử lý cả trường hợp job bị interrupt.
-- Không giữ log raw chứa token trong artifacts.
+- Pin the Vault image version/digest; upgrade versions in a reviewed change and re-run the integration suite.
+- Do not use the `latest` image if reproducibility matters.
+- Use isolated Docker networks, dynamic mapped ports, and never hardcode `localhost:8200` for every job.
+- Prepare an image cache if registry access is restricted.
+- Set sensible startup timeouts; distinguish image pull failures from Vault health-check failures.
+- Do not configure CI to silently skip tests when Docker is missing if tests are a quality gate.
+- Clean up containers and networks via lifecycle hooks, including interrupted jobs.
+- Do not retain raw logs containing tokens in build artifacts.
 
-### Cảnh báo về container reuse và parallelism
+### Warning on container reuse and parallelism
 
-Testcontainers có hỗ trợ tái sử dụng container trong môi trường phát triển, nhưng không nên dùng cho Vault integration tests chạy CI nếu chưa có chiến lược cleanup hoàn chỉnh. Một policy `orders-it-readonly` sót lại từ phiên chạy trước có thể làm testcase tưởng đã setup thành công, trong khi setup mới thật sự thất bại.
+Testcontainers supports container reuse in local development, but it should not be used for CI Vault integration tests without a complete cleanup strategy. A leftover `orders-it-readonly` policy from a prior run can make a test think setup succeeded even when the new setup actually failed.
 
-Nếu muốn test theo nhóm để tiết kiệm startup, nên nhóm các tests cùng fixture vào một class và chạy tuần tự những tests chỉnh sửa cùng mount/role/key. Đừng lạm dụng một singleton VaultContainer toàn project rồi để các test class dùng chung quyền root và một database.
+To group tests and save startup time, group tests sharing the same fixture in one class and run tests modifying the same mount/role/key sequentially. Do not abuse one project-wide singleton `VaultContainer` where test classes share root permissions and a single database.
 
-## 18. Troubleshooting: khi máy chủ Vault tạm thời không hoạt động
+## 18. Troubleshooting: When the Ephemeral Vault Server Fails
 
-| Triệu chứng | Nguyên nhân phổ biến | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 |---|---|---|
-| `Could not find a valid Docker environment` | Docker daemon/permissions không sẵn sàng | Xác minh Docker từ JVM/CI runner, không bỏ qua test lặng lẽ |
-| Container khởi động quá lâu | Image pull, tài nguyên yếu, health/wait strategy | Kiểm tra Docker logs và deadline; pin image dùng trong CI |
-| HTTP connection refused tới `localhost:8200` | Dùng port cố định thay vì mapped port | Lấy `getHost()` + `getMappedPort(8200)` sau khi start |
-| HTTP 403 dù root fixture thành công | Workload token thiếu policy hoặc sai path | Đọc policy, kiểm tra capability, không fallback root token |
-| HTTP 404 với KV v2 | Sai mount, nhầm `data`/`metadata` hoặc key không được seed | Kiểm tra mount options/version, key fixture và path thực |
-| `permission denied` khi tạo mount/policy | Fixture đang dùng workload client | Sử dụng operator test client chỉ cho setup |
-| `mount already exists` | Fixture chạy lặp trên container chia sẻ | Tạo mount một lần, cô lập tên hoặc làm setup idempotent có xác minh |
-| `NoUniqueBeanDefinitionException` | Tự tạo `VaultTemplate` trong khi auto-config đã có | Chọn owner bean, dùng `@Qualifier` và test config minh bạch |
-| Spring Boot fail trước khi `@DynamicPropertySource` có tác dụng | Config Data Vault cần kết nối sớm hơn | Start container trước giai đoạn Config Data, hoặc tách runtime test |
-| PKI test fail dù certificate hợp lệ | CA/issuer/role chưa chuẩn bị hoặc TTL/SAN mismatch | Setup issuer/role tường minh và đọc chứng thư thực |
-| Database credentials trả về nhưng JDBC fail | Vault container không nối tới DB container, SQL grants/TLS sai | Sử dụng Testcontainers Network alias và kiểm tra SQL grants |
-| Test ngẫu nhiên fail khi chờ lease | TTL quá ngắn, `sleep` cố định, CPU CI chậm | Poll có deadline và lựa chọn TTL hợp lý |
-| Container còn chạy sau test | Chạy thủ công không cleanup, reuse hoặc job bị dừng đột ngột | Kiểm tra lifecycle và cleanup trong CI |
+| `Could not find a valid Docker environment` | Docker daemon/permissions not ready | Verify Docker from JVM/CI runner; do not silently skip tests |
+| Container takes too long to start | Image pull, low resources, health/wait strategy | Check Docker logs and deadlines; pin image used in CI |
+| HTTP connection refused on `localhost:8200` | Hardcoded port instead of mapped port | Read `getHost()` + `getMappedPort(8200)` after start |
+| HTTP 403 even though root fixture succeeded | Workload token missing policy or wrong path | Inspect policy, check capabilities, do not fall back to root token |
+| HTTP 404 on KV v2 | Wrong mount, `data`/`metadata` mix-up, or unseeded key | Check mount options/version, key fixture, and actual path |
+| `permission denied` creating mount/policy | Fixture setup using workload client | Use operator test client strictly for setup |
+| `mount already exists` | Repeated fixture setup on shared container | Create mount once, isolate names, or make setup idempotent with checks |
+| `NoUniqueBeanDefinitionException` | Manually creating `VaultTemplate` alongside auto-config | Choose bean owner, use `@Qualifier` and clear test config |
+| Spring Boot fails before `@DynamicPropertySource` takes effect | Vault Config Data needs connection earlier | Start container before Config Data phase, or separate runtime tests |
+| PKI test fails despite valid certificate | CA/issuer/role not prepared or TTL/SAN mismatch | Explicitly set up issuer/role and inspect actual certificate |
+| Database credentials returned but JDBC fails | Vault container cannot reach DB container, SQL grants/TLS wrong | Use Testcontainers Network aliases and check SQL grants |
+| Test fails intermittently waiting for lease | TTL too short, fixed `sleep`, slow CI CPU | Poll with deadline and pick reasonable TTL |
+| Container left running after tests | Manual run without cleanup, reuse, or abrupt job kill | Verify lifecycle and CI cleanup |
 
-**Runbook ngắn:**
+**Short runbook:**
 
-1. Xác định test đang dùng runtime `VaultTemplate` hay đang nạp Vault Config Data khi boot.
-2. Kiểm tra container started/ready, host/port mapping và image version.
-3. Kiểm tra fixture operator đã tạo mount, policy, secret/key/role như mong đợi.
-4. Xác định token hiện gọi request: root fixture hay workload ít quyền.
-5. Kiểm tra API path chính xác và Vault status/response (đã lọc bí mật).
-6. Phân biệt 403 ACL, 404 missing path, lỗi backend và lỗi network.
-7. Kiểm tra test isolation/lifecycle, nhất là khi nhiều test class chạy song song.
+1. Identify whether the test uses runtime `VaultTemplate` or loads Vault Config Data at boot.
+2. Check container started/ready state, host/port mapping, and image version.
+3. Verify the operator fixture created mounts, policies, and secrets/keys/roles as expected.
+4. Identify which token is making the request: root fixture or least-privilege workload.
+5. Check exact API paths and Vault status/responses (secrets redacted).
+6. Distinguish 403 ACL, 404 missing path, backend errors, and network errors.
+7. Check test isolation/lifecycle, especially when multiple test classes run in parallel.
 
-## 19. Bài thực hành có tiêu chí hoàn thành
+## 19. Hands-On Exercises with Completion Criteria
 
-### Bài A — KV v2 và quyền ít nhất
+### Exercise A — KV v2 and least privilege
 
-Từ ví dụ `TemporaryVaultIntegrationTest`, mở rộng một test method:
+Starting from `TemporaryVaultIntegrationTest`, expand a test method:
 
-- Đọc `kv-it/data/apps/orders/config` thành công bằng workload token.
-- Ghi vào cùng path bằng workload token bị từ chối.
-- Đọc `kv-it/data/apps/payments/config` bị từ chối.
-- Token không có quyền sửa `sys/policies/acl/orders-it-readonly`.
-- Root fixture có thể tạo secret cho test nhưng không được dùng trong assertions kiểm tra ACL.
+- Read `kv-it/data/apps/orders/config` successfully with the workload token.
+- Write to the same path with the workload token and verify rejection.
+- Read `kv-it/data/apps/payments/config` and verify rejection.
+- Verify the token cannot modify `sys/policies/acl/orders-it-readonly`.
+- The root fixture may create test secrets but must not be used in ACL verification assertions.
 
-**Đạt** khi các ca đều chạy trên Vault test container thật và xác nhận chính xác loại lỗi; không tính pass khi Vault không kết nối được.
+**Pass** when all cases run against a real Vault test container and assert exact error categories; does not count as passing if Vault is unreachable.
 
-### Bài B — Transit và ciphertext
+### Exercise B — Transit and ciphertext
 
-Trong một VaultContainer khác, bật Transit mount, tạo key `orders-it-key`, cấp policy cho phép `encrypt`/`decrypt` nhưng không cho phép `keys/*/rotate`. Thực hiện roundtrip encode plaintext → encrypt → decrypt. Cố rotate bằng token workload và xác minh bị từ chối.
+In another `VaultContainer`, enable a Transit mount, create key `orders-it-key`, grant a policy allowing `encrypt`/`decrypt` but denying `keys/*/rotate`. Perform a round-trip encode plaintext → encrypt → decrypt. Attempt to rotate using the workload token and verify rejection.
 
-**Đạt** khi plaintext sau decrypt bằng plaintext đầu vào và một lệnh quản trị không được cấp quyền bị Vault chặn.
+**Pass** when decrypted plaintext equals input plaintext and the unauthorized administrative command is blocked by Vault.
 
-### Bài C — Config Data của Spring Boot
+### Exercise C — Spring Boot Config Data
 
-Tạo một integration test riêng để khởi động Vault trước khi Spring Boot load `spring.config.import=vault://`, seed key cấu hình theo `spring.application.name`, khởi động ứng dụng và khẳng định property có trong `Environment`. Sau đó chạy ca thiếu quyền đọc để chắc chắn ứng dụng fail fast theo cấu hình đã chọn.
+Create a separate integration test that starts Vault before Spring Boot loads `spring.config.import=vault://`, seeds config keys matching `spring.application.name`, boots the application, and asserts properties exist in `Environment`. Then run a case lacking read permission to confirm the application fails fast per configuration.
 
-**Đạt** khi test chứng minh thời điểm khởi tạo Vault phù hợp với Config Data lifecycle, không chỉ chứng minh `VaultTemplate.read` có thể lấy secret sau boot.
+**Pass** when the test proves Vault startup timing aligns with the Config Data lifecycle, not merely that `VaultTemplate.read` can fetch a secret post-boot.
 
-### Bài D — Dynamic credential lease
+### Exercise D — Dynamic credential lease
 
-Dựng Vault + PostgreSQL trên chung Testcontainers network. Định nghĩa database role readonly, lấy dynamic credential, thử `SELECT` hợp lệ và `UPDATE` trái quyền, sau đó revoke lease và thử đăng nhập JDBC **mới** bằng user cũ.
+Start Vault + PostgreSQL on a shared Testcontainers network. Define a readonly database role, acquire dynamic credentials, test an allowed `SELECT` and a forbidden `UPDATE`, then revoke the lease and attempt a **new** JDBC login using the old user.
 
-**Đạt** khi user dynamic được cấp đúng SQL permissions và bị vô hiệu hóa sau revoke, không cần đưa username/password vào log CI.
+**Pass** when the dynamic user receives proper SQL permissions and is disabled after revocation, without printing username/password to CI logs.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao một Mockito test trả về `VaultResponse` không chứng minh được Vault ACL policy đúng?
-2. Trong `TemporaryVaultIntegrationTest`, root token được dùng cho việc gì và vì sao không dùng root token ở bước negative test?
-3. Tại sao một VaultContainer có thể sẵn sàng nhưng application vẫn gặp 403?
-4. Vì sao `@Container static` có thể gây rò rỉ trạng thái giữa các test methods?
-5. `getHost()`/`getMappedPort(8200)` phục vụ kết nối từ đâu đến đâu? Vì sao container Vault cần network alias để kết nối PostgreSQL container?
-6. Khi dùng `spring.config.import=vault://`, tại sao `@DynamicPropertySource` có thể không giải quyết được bài toán chọn URI của Vault trước startup?
-7. Khi thử revoke database credentials, vì sao nên kiểm tra đăng nhập JDBC mới thay vì chỉ kiểm tra connection đã mở?
-8. Kiểm thử ACL, kiểm thử auth Kubernetes và kiểm thử PKI role có phải cùng một bài test không?
-9. Nếu một integration test negative pass do Vault chưa sẵn sàng, cần thêm bằng chứng nào để xác nhận chính sách thực sự từ chối request?
-10. Những loại dữ liệu nào tuyệt đối không nên in vào build log dù chỉ dùng Vault dev container?
+1. Why does a Mockito test returning `VaultResponse` not prove a Vault ACL policy is correct?
+2. In `TemporaryVaultIntegrationTest`, what is the root token used for, and why is it never used in the negative test step?
+3. Why can a `VaultContainer` be ready while the application still gets 403?
+4. Why can `@Container static` leak state between test methods?
+5. What endpoints do `getHost()`/`getMappedPort(8200)` connect? Why does the Vault container need a network alias to reach the PostgreSQL container?
+6. When using `spring.config.import=vault://`, why might `@DynamicPropertySource` fail to supply the Vault URI before startup?
+7. When testing database credential revocation, why should you test a new JDBC login instead of only checking an already-open connection?
+8. Are ACL testing, Kubernetes auth testing, and PKI role testing all the same test?
+9. If a negative integration test passes because Vault was unavailable, what additional evidence is needed to confirm the policy actually rejected the request?
+10. What data must never be printed to build logs even when using a Vault dev container?
 
-## 21. Tổng kết
+## 21. Summary
 
-**Máy chủ Vault tạm thời** giúp kiểm thử tích hợp Spring Vault dựa trên **Vault API thực**, thay vì chỉ mô phỏng Java method. Testcontainers/JUnit 5 cho phép dựng Vault dev container, tạo KV v2 mount, ACL policy, workload token và chạy cả ca được phép lẫn ca bị từ chối. Token quản trị chỉ dành cho fixture; ứng dụng dùng token giới hạn quyền, đúng tinh thần least privilege.
+An **ephemeral Vault server** enables Spring Vault integration testing against the **real Vault API**, rather than only mocking Java methods. Testcontainers/JUnit 5 lets you spin up a Vault dev container, create KV v2 mounts, ACL policies, and workload tokens, and verify both allowed and denied cases. The admin token is strictly for fixtures; the application uses a least-privilege token.
 
-Khi kiểm thử **SPRING_VAULT**, cần phân biệt runtime `VaultTemplate` với giai đoạn nạp Config Data, tách các tầng KV/Transit/PKI/Database, quản lý token/lease có thời hạn và cô lập fixture giữa các tests. Testcontainers phù hợp để xác minh logic tích hợp và Vault semantics, còn Kubernetes auth, TLS, HA và hạ tầng production cần được xác nhận ở một tầng E2E thích hợp.
+When testing **SPRING_VAULT**, distinguish runtime `VaultTemplate` from Config Data bootstrap loading, separate KV/Transit/PKI/Database layers, manage timed tokens/leases carefully, and isolate fixtures between tests. Testcontainers is well suited for verifying integration logic and Vault semantics, while Kubernetes auth, TLS, HA, and production infrastructure must be validated at an appropriate E2E tier.
 
-Một bộ integration test đáng tin cậy phải có **positive baseline, negative assertions có nguyên nhân rõ ràng, cleanup, không rò rỉ secrets và khả năng chạy lặp lại trong CI**.
+A reliable integration test suite must have a **positive baseline, negative assertions with verified causes, cleanup, zero secret leaks, and repeatable execution in CI**.
 
-### Tài liệu tham khảo
+### References
 
 - [Testcontainers for Java — Vault module](https://java.testcontainers.org/modules/vault/)
 - [Testcontainers for Java — JUnit 5 integration](https://java.testcontainers.org/test_framework_integration/junit_5/)

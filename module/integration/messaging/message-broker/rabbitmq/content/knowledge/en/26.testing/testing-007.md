@@ -1,29 +1,29 @@
-# Kiểm thử consumer ack, nack, requeue và redelivery trong RabbitMQ
+# Testing Consumer ACK, NACK, Requeue, and Redelivery in RabbitMQ
 
-## 1. Vì sao phải kiểm thử acknowledgement như một hợp đồng về dữ liệu?
+## 1. Why Must Acknowledgements Be Tested as a Data Contract?
 
-Trong chương **Kiểm thử** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**, chúng ta không chỉ kiểm tra publisher gửi được message qua exchange, queue, binding và routing. Phần quan trọng hơn là kiểm chứng **consumer xử lý thành công hay thất bại thì broker giữ, xóa hoặc chuyển message đúng kỳ vọng**.
+In the **Testing** chapter of the **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ** module, we do not merely verify that a publisher sends messages through exchanges, queues, bindings, and routing. Even more important is verifying **whether the broker retains, deletes, or routes messages as expected when the consumer succeeds or fails**.
 
-Một message có thể đã tới consumer nhưng database chưa commit; một consumer có thể đã commit DB rồi mất kết nối trước khi gửi ack; hoặc một handler có thể `nack(requeue=true)` liên tục tạo vòng lặp nóng. Các vấn đề này thường không thể phát hiện chỉ bằng unit test gọi method Java một lần.
+A message might reach the consumer before the database commits; a consumer might commit to the DB and lose its connection before sending an ACK; or a handler might call `nack(requeue=true)` repeatedly and create a hot loop. These issues usually cannot be caught by unit tests calling a Java method once.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt hành vi của `basicAck`, `basicNack`, `basicReject`, `requeue` và `redelivered` theo AMQP 0-9-1.
-2. Thiết kế **test matrix** kiểm tra thành công, lỗi tạm thời, lỗi vĩnh viễn, channel đóng, connection mất và consumer giao lại.
-3. Dùng **JUnit 5 + Testcontainers + RabbitMQ Java Client** để chạy integration test thật, xác minh broker đã nhận ack/nack thay vì chỉ xác nhận mock được gọi.
-4. Dùng Spring Boot/`@RabbitListener` với `AcknowledgeMode.AUTO` hoặc `MANUAL` và kiểm tra chính sách requeue/DLQ tương ứng.
-5. Viết test **ít flaky** bằng queue riêng cho từng test, thời hạn chờ hữu hạn, điều kiện kết thúc rõ và không tranh giành delivery với listener ngoài ý muốn.
-6. Phân biệt **redelivery flag** với số lần nghiệp vụ được xử lý; dùng `eventId` và idempotency để kiểm chứng bảo toàn dữ liệu.
-7. Kiểm chứng tác động của `prefetch`, nhiều consumer, `multiple=true`, quorum delivery limit và retry/DLX theo phiên bản broker.
-8. Xây tiêu chí chấp nhận và chỉ số giám sát cho hệ thống sử dụng Java hoặc Spring AMQP trong production.
+1. Distinguish the behavior of `basicAck`, `basicNack`, `basicReject`, `requeue`, and `redelivered` in AMQP 0-9-1.
+2. Design a **test matrix** covering success, transient errors, permanent errors, closed channels, lost connections, and consumer redelivery.
+3. Use **JUnit 5 + Testcontainers + RabbitMQ Java Client** to run real integration tests, verifying the broker actually received ACKs/NACKs instead of just checking mock invocations.
+4. Use Spring Boot/`@RabbitListener` with `AcknowledgeMode.AUTO` or `MANUAL` and verify corresponding requeue/DLQ policies.
+5. Write **low-flakiness** tests using dedicated queues per test, bounded deadlines, clear stopping conditions, and no unintended listener contention.
+6. Distinguish the **redelivery flag** from the number of times business processing occurred; use `eventId` and idempotency to verify data integrity.
+7. Verify the impact of `prefetch`, multiple consumers, `multiple=true`, quorum delivery limits, and retry/DLX per broker version.
+8. Establish acceptance criteria and monitoring metrics for systems using Java or Spring AMQP in production.
 
-> **Phạm vi:** Bài này kiểm thử **consumer acknowledgements AMQP 0-9-1** (RabbitMQ Java Client và Spring AMQP). Publisher confirms cũng có `basic.ack`/`basic.nack` nhưng là một cơ chế **khác** với consumer ack. RabbitMQ Streams có mô hình offset tracking riêng, không dùng `Channel.basicAck(deliveryTag, ...)` như AMQP 0-9-1.
+> **Scope:** This lesson tests **AMQP 0-9-1 consumer acknowledgements** (RabbitMQ Java Client and Spring AMQP). Publisher confirms also use `basic.ack`/`basic.nack`, but that is a **different** mechanism from consumer ACKs. RabbitMQ Streams uses its own offset tracking model rather than `Channel.basicAck(deliveryTag, ...)` as in AMQP 0-9-1.
 
-## 2. Semantics cần nắm trước khi viết test
+## 2. Semantics to Understand Before Writing Tests
 
-### 2.1. Delivery tag thuộc về channel, không phải message ID
+### 2.1. Delivery Tags Belong to a Channel, Not a Message ID
 
-RabbitMQ gắn một **delivery tag** (số dương tăng dần) cho mỗi lần giao message trên **một channel cụ thể**. Consumer dùng tag của lần giao hiện tại để xác nhận trên **chính channel đã nhận**. Khi message được giao lại qua một channel khác, tag có thể khác.
+RabbitMQ assigns a monotonically increasing positive **delivery tag** for each delivery on **a specific channel**. The consumer uses the current delivery's tag to acknowledge on **the exact channel that received it**. When a message is redelivered over a different channel, the tag may differ.
 
 ```text
 Queue orders.work
@@ -31,117 +31,117 @@ Queue orders.work
       v
 Channel A: deliveryTag=7, eventId=E-100
       |
-      +-- xử lý DB commit --> basicAck(7,false) trên Channel A
+      +-- DB commit succeeds --> basicAck(7,false) on Channel A
 
-Hoặc nếu Channel A mất trước khi ack:
+Or if Channel A drops before ACK:
       |
       v
 Channel B: deliveryTag=3, eventId=E-100, redelivered=true
       |
-      +-- idempotent check --> basicAck(3,false) trên Channel B
+      +-- idempotent check --> basicAck(3,false) on Channel B
 ```
 
-**Không** lưu `deliveryTag` làm khóa dedupe trong database; dùng `eventId`/business operation ID ổn định. Ack sai channel, ack hai lần hoặc gửi tag không còn hợp lệ có thể làm broker trả `PRECONDITION_FAILED - unknown delivery tag` và **đóng channel**.
+Do **not** store `deliveryTag` as a deduplication key in the database; use a stable `eventId`/business operation ID. ACKing on the wrong channel, ACKing twice, or sending an invalid tag can make the broker return `PRECONDITION_FAILED - unknown delivery tag` and **close the channel**.
 
-### 2.2. Các lệnh cần kiểm thử
+### 2.2. Commands to Test
 
-| Lệnh | Tham số | Kết quả mong đợi tại broker | Điều kiện nghiệp vụ |
+| Command | Parameters | Expected broker outcome | Business condition |
 | --- | --- | --- | --- |
-| `basicAck(tag, false)` | `multiple=false` | Xác nhận **một delivery**; broker bỏ trách nhiệm giao lại lần đó | Xử lý/commit thành công |
-| `basicAck(tag, true)` | `multiple=true` | Xác nhận **mọi delivery chưa ack có tag ≤ tag trên cùng channel** | Chắc chắn tất cả delivery trước đó đã hoàn thành |
-| `basicNack(tag, false, true)` | `multiple=false, requeue=true` | Trả message vào queue để có thể giao lại | Lỗi tạm thời hoặc chủ động trả việc |
-| `basicNack(tag, false, false)` | `requeue=false` | Dead-letter nếu DLX phù hợp; nếu không có thể bị loại bỏ | Không xử lý tiếp ở queue chính |
-| `basicReject(tag, true)` | `requeue=true` | Trả một delivery vào queue; ảnh hưởng delivery limit của quorum tùy phiên bản | Từ chối một delivery để có thể thử lại |
-| `basicReject(tag, false)` | `requeue=false` | Dead-letter nếu được cấu hình, hoặc loại bỏ | Payload lỗi vĩnh viễn |
-| Channel/connection đóng khi còn unacked | Không gửi ack | Broker requeue các delivery chưa xác nhận (khi nhận biết sự cố) | Xử lý lại ở consumer hợp lệ |
-| `basicConsume(queue, true, ...)` | `autoAck=true` | Broker coi delivery đã được xác nhận khi giao; không đợi handler | Chỉ khi chấp nhận mất message nếu handler crash |
+| `basicAck(tag, false)` | `multiple=false` | Confirms **one delivery**; broker drops redelivery responsibility for it | Processing/commit succeeded |
+| `basicAck(tag, true)` | `multiple=true` | Confirms **all unacked deliveries with tag ≤ tag on the same channel** | Certain all prior deliveries completed |
+| `basicNack(tag, false, true)` | `multiple=false, requeue=true` | Returns message to queue so it can be redelivered | Transient error or deliberate work return |
+| `basicNack(tag, false, false)` | `requeue=false` | Dead-lettered if suitable DLX exists; otherwise may be discarded | Stop processing on main queue |
+| `basicReject(tag, true)` | `requeue=true` | Returns one delivery to queue; affects quorum delivery limit depending on version | Reject one delivery for retry |
+| `basicReject(tag, false)` | `requeue=false` | Dead-lettered if configured, or discarded | Permanently invalid payload |
+| Channel/connection closes while unacked | No ACK sent | Broker requeues unacknowledged deliveries (upon detecting failure) | Reprocessed by a healthy consumer |
+| `basicConsume(queue, true, ...)` | `autoAck=true` | Broker considers delivery acknowledged upon dispatch; does not wait for handler | Only when message loss is acceptable if handler crashes |
 
-**Lưu ý tên tham số:** Với `basicAck`, boolean thứ hai là `multiple`, **không phải** `requeue`. Với `basicNack`, boolean thứ hai mới là `multiple` và boolean thứ ba là `requeue`. `basicReject` không có `multiple`.
+**Note parameter names:** For `basicAck`, the second boolean is `multiple`, **not** `requeue`. For `basicNack`, the second boolean is `multiple` and the third boolean is `requeue`. `basicReject` has no `multiple`.
 
-### 2.3. Một số khẳng định không nên biến thành giả định test
+### 2.3. Assertions You Must Not Turn Into Test Assumptions
 
-- `basicAck` **không có publisher-confirm-like response** cho chính consumer ack. Test nên dùng lệnh RPC tiếp theo như `basicGet` trên cùng channel, hoặc kiểm tra queue state bằng quan sát có timeout; không chỉ assert “lời gọi không ném exception”.
-- `requeue=true` không có nghĩa message phải được **giao lại ngay cho cùng consumer**. Nó có thể tới consumer khác và vị trí queue có thể thay đổi do cạnh tranh.
-- `Envelope.isRedeliver()` thường là **false** khi lần đầu giao và **true** sau khi message đã được giao và requeue; đó **không phải một bộ đếm**, cũng không chứng minh nghiệp vụ đã chạy xong một lần.
-- `x-death` là metadata của **dead-letter events**, không phải header mặc định tăng sau mọi `nack(requeue=true)`. Dùng nó để xác minh DLX, không dùng như bộ đếm retry toàn cục.
-- Lỗi ở consumer không tự kích hoạt dead-letter nếu ứng dụng cứ requeue; cần chính sách lỗi cụ thể.
-- Một test muốn chắc chắn một message bị loại khỏi queue không thể chỉ xem `Ready=0` khi message **vẫn Unacked** trong channel khác.
+- `basicAck` **has no publisher-confirm-like response** for the consumer ACK itself. Tests should follow up with an RPC command such as `basicGet` on the same channel, or inspect queue state with a bounded wait; do not merely assert "the call threw no exception".
+- `requeue=true` does not mean the message must be **redelivered immediately to the same consumer**. It may go to another consumer, and queue position may shift under contention.
+- `Envelope.isRedeliver()` is normally **false** on first delivery and **true** after the message has been delivered and requeued; it is **not a counter**, nor does it prove business logic ran once.
+- `x-death` is metadata for **dead-letter events**, not a default header incremented after every `nack(requeue=true)`. Use it to verify DLX, not as a global retry counter.
+- Consumer errors do not automatically trigger dead-lettering if the application keeps requeueing; an explicit error policy is required.
+- A test wanting to be sure a message was removed from a queue cannot look only at `Ready=0` when the message is **still Unacked** on another channel.
 
-## 3. Vòng đời một delivery nhìn từ integration test
+## 3. Delivery Lifecycle Seen from Integration Tests
 
 ```mermaid
 flowchart TD
-    Q["Message ở queue: Ready"] --> D["Broker giao tới consumer"]
+    Q["Message in queue: Ready"] --> D["Broker delivers to consumer"]
     D --> U["Unacknowledged"]
-    U -->|"basicAck(tag,false)"| A["Hoàn tất delivery, không requeue"]
+    U -->|"basicAck(tag,false)"| A["Delivery complete, no requeue"]
     U -->|"basicNack(tag,false,true)"| R["Requeue"]
     U -->|"basicReject(tag,true)"| R
     R --> Q
-    U -->|"basicNack(tag,false,false)"| X["Dead-letter nếu DLX, ngược lại loại bỏ"]
+    U -->|"basicNack(tag,false,false)"| X["Dead-letter if DLX, else discard"]
     U -->|"basicReject(tag,false)"| X
-    U -->|"Channel/connection đóng"| R
-    X --> L["DLQ hoặc discarded"]
+    U -->|"Channel/connection closes"| R
+    X --> L["DLQ or discarded"]
 ```
 
-Một integration test tốt kiểm tra **trạng thái đầu vào → thao tác → kết quả quan sát được → cleanup**. Test không nên chỉ verify `channel.basicAck(...)` bằng Mockito rồi khẳng định rằng broker đã xóa message.
+A good integration test checks **initial state → action → observable outcome → cleanup**. Tests should not merely verify `channel.basicAck(...)` via Mockito and claim the broker deleted the message.
 
-### 3.1. Các tình huống ưu tiên
+### 3.1. Priority Scenarios
 
-| ID | Setup | Hành động | Assertion trọng tâm |
+| ID | Setup | Action | Key assertion |
 | --- | --- | --- | --- |
-| ACK-01 | Queue mới, 1 message | `basicGet(autoAck=false)`, `basicAck(tag,false)` | Không còn message để nhận; không có redelivery |
-| ACK-02 | Queue mới, 2 message | Ack tag đầu, chưa ack tag sau | Chỉ delivery đầu hoàn tất, delivery sau vẫn unacked |
-| NACK-01 | 1 message, không có consumer khác | `basicNack(tag,false,true)` | Nhận lại cùng `eventId`, flag redelivered |
-| NACK-02 | Source queue có DLX và DLQ | `basicNack(tag,false,false)` | Message xuất hiện ở DLQ, không quay lại source |
-| REJECT-01 | Source queue có DLX/DLQ | `basicReject(tag,false)` | DLQ nhận message, có death metadata |
-| REJECT-02 | 1 message | `basicReject(tag,true)` | Có thể redeliver, tùy queue policy/delivery limit |
-| CLOSE-01 | Message đang unacked | Đóng **channel nhận** trước ack | Một channel khác nhận lại cùng eventId |
-| CLOSE-02 | Message đang unacked | Đóng connection hoặc kill consumer | Broker có thể giao lại khi phát hiện mất kết nối |
-| INVALID-01 | Message nhận trên channel A | Ack tag của A trên channel B | B không ack delivery của A; có thể báo unknown delivery tag/đóng B |
-| INVALID-02 | Một delivery đã ack | Ack tag đó lần nữa | Protocol exception, channel bị đóng |
-| BATCH-01 | Nhiều message cùng channel | Ack tag cuối với `multiple=true` | Toàn bộ delivery chưa ack với tag ≤ tag cuối được ack |
-| BATCH-02 | Xử lý bất đồng bộ/out-of-order | Ack dồn khi tag thấp chưa xong | Test phơi bày **mất an toàn**, không đưa pattern này vào production |
-| SPRING-01 | Listener `AUTO` | Method trả về sau DB commit | Container ack sau xử lý thành công |
-| SPRING-02 | Listener lỗi, `defaultRequeueRejected=false` | Ném exception | Message được reject không requeue và đi DLQ nếu có |
-| QUORUM-01 | Quorum queue có delivery limit | Repeated `basic.reject`/failures | Phân loại theo broker version, message có thể dead-letter khi đạt giới hạn |
-| RECOVERY-01 | Crash sau DB commit trước ack | Restart consumer | Duplicate delivery nhưng DB chỉ áp dụng một lần |
-| LOAD-01 | Prefetch + nhiều consumer | Nack/requeue khi tải cao | Không mất message, không giả định lại đúng consumer hay thứ tự ban đầu |
+| ACK-01 | Fresh queue, 1 message | `basicGet(autoAck=false)`, `basicAck(tag,false)` | No remaining message to receive; no redelivery |
+| ACK-02 | Fresh queue, 2 messages | ACK first tag, do not ACK second tag | Only first delivery completes; second stays unacked |
+| NACK-01 | 1 message, no other consumer | `basicNack(tag,false,true)` | Same `eventId` received again, redelivered flag set |
+| NACK-02 | Source queue has DLX and DLQ | `basicNack(tag,false,false)` | Message appears in DLQ, does not return to source |
+| REJECT-01 | Source queue has DLX/DLQ | `basicReject(tag,false)` | DLQ receives message with death metadata |
+| REJECT-02 | 1 message | `basicReject(tag,true)` | May redeliver, subject to queue policy/delivery limit |
+| CLOSE-01 | Unacked message | Close **receiving channel** before ACK | Another channel receives the same eventId again |
+| CLOSE-02 | Unacked message | Close connection or kill consumer | Broker can redeliver upon detecting lost connection |
+| INVALID-01 | Message received on channel A | ACK A's tag on channel B | B does not ACK A's delivery; may fail with unknown delivery tag/close B |
+| INVALID-02 | Already-acked delivery | ACK that tag again | Protocol exception, channel closes |
+| BATCH-01 | Multiple messages on same channel | ACK last tag with `multiple=true` | All unacked deliveries with tag ≤ last tag are ACKed |
+| BATCH-02 | Asynchronous/out-of-order processing | Batch ACK when a lower tag is still unfinished | Test exposes **unsafety**; never put this pattern in production |
+| SPRING-01 | `AUTO` listener | Method returns after DB commit | Container ACKs after successful processing |
+| SPRING-02 | Listener errors, `defaultRequeueRejected=false` | Throw exception | Message rejected without requeue and routed to DLQ if configured |
+| QUORUM-01 | Quorum queue with delivery limit | Repeated `basic.reject`/failures | Classified per broker version; message can dead-letter when limit reached |
+| RECOVERY-01 | Crash after DB commit before ACK | Restart consumer | Duplicate delivery, yet DB applies only once |
+| LOAD-01 | Prefetch + multiple consumers | NACK/requeue under high load | No lost messages, no assumptions about returning to same consumer or original order |
 
-## 4. Chọn mức test: unit, broker integration và resilience
+## 4. Choosing Test Levels: Unit, Broker Integration, and Resilience
 
-### 4.1. Unit test
+### 4.1. Unit Tests
 
-Kiểm tra **quyết định nghiệp vụ** độc lập với RabbitMQ:
+Verify **business decisions** independently of RabbitMQ:
 
-- Handler xác định payload hợp lệ, lỗi tạm thời, lỗi vĩnh viễn đúng không?
-- Logic phân loại lỗi có chọn `ACK`/`REQUEUE`/`DEAD_LETTER` đúng không?
-- Idempotency service xử lý trùng `eventId` có bỏ qua side effect không?
-- Retry state machine có giới hạn số lần và thời gian đúng không?
+- Does the handler classify valid payloads, transient errors, and permanent errors properly?
+- Does error classification choose `ACK`/`REQUEUE`/`DEAD_LETTER` properly?
+- Does the idempotency service skip side effects on duplicate `eventId`?
+- Does the retry state machine bound attempt counts and delays accurately?
 
-Với Mockito, bạn có thể verify rằng code gọi `basicAck` với tag chính xác, nhưng đó **không phải bằng chứng broker thực hiện ack**. Nên tách hàm quyết định thành thành phần test unit để integration test còn tập trung vào AMQP.
+With Mockito, you can verify code calls `basicAck` with the exact tag, but that is **not proof the broker executes the ACK**. Extract decision logic into unit-testable components so integration tests can focus on AMQP.
 
-### 4.2. Integration test với broker thật
+### 4.2. Integration Tests with a Real Broker
 
-Dùng RabbitMQ chạy qua **Testcontainers**:
+Use RabbitMQ via **Testcontainers**:
 
-- Tạo queue mới/isolated trên mỗi test.
-- Publish message có ID riêng.
-- Lấy delivery với `basicGet(queue,false)` hoặc đăng ký consumer thật.
-- Gọi ack/nack/reject trên **channel gốc**.
-- Đọc lại queue/DLQ hoặc chờ redelivery bằng điều kiện bounded.
-- Đóng connection/queue sau test để tránh ô nhiễm lẫn nhau.
+- Create a fresh/isolated queue per test.
+- Publish a message with a unique ID.
+- Fetch delivery via `basicGet(queue,false)` or register a real consumer.
+- Call ack/nack/reject on the **originating channel**.
+- Re-read the queue/DLQ or wait for redelivery with a bounded condition.
+- Close connections/queues after the test to prevent cross-contamination.
 
-Ưu điểm: test thực sự đi qua giao thức AMQP, broker routing, nack/requeue và DLX.
+Pros: tests genuinely traverse the AMQP protocol, broker routing, nack/requeue, and DLX.
 
-### 4.3. Resilience / chaos test
+### 4.3. Resilience / Chaos Tests
 
-Để kiểm chứng production-readiness, bổ sung test mất kết nối, kill consumer, broker restart, queue leader failover (quorum) và cạnh tranh nhiều consumer. Các test này nặng, nên chạy trong môi trường cô lập hoặc nhóm CI riêng; không nên làm mọi unit test phụ thuộc vào timing mạng bất định.
+To verify production-readiness, add tests for lost connections, killed consumers, broker restarts, quorum queue leader failovers, and multi-consumer contention. These tests are heavy and belong in an isolated environment or separate CI group; do not make every unit test depend on non-deterministic network timing.
 
-## 5. Thiết lập JUnit 5 + Testcontainers RabbitMQ
+## 5. Setting Up JUnit 5 + Testcontainers RabbitMQ
 
 ### 5.1. Dependencies
 
-Ví dụ một dự án Maven dùng **JUnit Jupiter**, **Testcontainers** và **RabbitMQ Java Client**. Phiên bản cụ thể nên do dependency management/BOM của dự án quyết định:
+Example Maven project using **JUnit Jupiter**, **Testcontainers**, and **RabbitMQ Java Client**. Exact versions should be managed by your project's dependency management/BOM:
 
 ```xml
 <dependencies>
@@ -156,7 +156,7 @@ Ví dụ một dự án Maven dùng **JUnit Jupiter**, **Testcontainers** và **
         <scope>test</scope>
     </dependency>
 
-    <!-- Với Testcontainers dòng 1.x, các artifact/package như dưới. -->
+    <!-- For Testcontainers 1.x line, artifacts/packages as below. -->
     <dependency>
         <groupId>org.testcontainers</groupId>
         <artifactId>junit-jupiter</artifactId>
@@ -170,13 +170,13 @@ Ví dụ một dự án Maven dùng **JUnit Jupiter**, **Testcontainers** và **
 </dependencies>
 ```
 
-Nếu dùng **Spring Boot**, `spring-boot-starter-test` thường cung cấp JUnit 5 và thư viện assertion; `spring-boot-starter-amqp` cung cấp Spring AMQP và Java Client. Có thể bổ sung `spring-rabbit-test` cho `@RabbitListenerTest`/hạ tầng giả lập listener.
+If using **Spring Boot**, `spring-boot-starter-test` normally provides JUnit 5 and assertion libraries; `spring-boot-starter-amqp` provides Spring AMQP and the Java Client. You can add `spring-rabbit-test` for `@RabbitListenerTest`/listener test harness utilities.
 
-**Version note:** Testcontainers **2.x** di chuyển một số container modules sang package mới, ví dụ `org.testcontainers.rabbitmq.RabbitMQContainer` thay cho `org.testcontainers.containers.RabbitMQContainer` của 1.x. Đoạn test dưới đây nhắm API dòng **Testcontainers 1.x**; nếu dự án đang ở 2.x, cập nhật import/dependency theo hướng dẫn phiên bản đang dùng. Không trộn mã 1.x và 2.x trong cùng module.
+**Version note:** Testcontainers **2.x** moved several container modules to new packages, e.g., `org.testcontainers.rabbitmq.RabbitMQContainer` instead of 1.x's `org.testcontainers.containers.RabbitMQContainer`. The test snippets below target the **Testcontainers 1.x** API; if your project is on 2.x, update imports/dependencies according to your version's guide. Do not mix 1.x and 2.x code in the same module.
 
-### 5.2. Docker image
+### 5.2. Docker Image
 
-Dùng một tag RabbitMQ **được pin** trong CI, ví dụ `rabbitmq:4.3-management` nếu tag đó có sẵn trong registry đã chọn. Tránh `latest` vì đổi phiên bản broker có thể đổi hành vi, đặc biệt **quorum delivery-limit 4.3**.
+Use a **pinned** RabbitMQ tag in CI, e.g., `rabbitmq:4.3-management` if available in your chosen registry. Avoid `latest` because broker upgrades can change behavior, especially **4.3 quorum delivery-limit**.
 
 ```text
 Test JVM
@@ -186,13 +186,13 @@ Test JVM
   +-- JUnit test -> Java Client Connection -> channel -> test queue
 ```
 
-Yêu cầu Docker daemon hoặc runtime tương thích; test không chạy được khi môi trường CI không cấp quyền chạy container. Pin image digest nếu tổ chức cần khả năng tái lập chặt hơn, và kiểm tra kết quả với đúng bản RabbitMQ đang dùng ở production.
+Requires a Docker daemon or compatible runtime; tests cannot run if the CI environment lacks permission to launch containers. Pin the image digest if your organization requires stricter reproducibility, and verify results against the exact RabbitMQ version used in production.
 
-## 6. Mã integration test: ack, nack, DLX và redelivery
+## 6. Integration Test Code: ACK, NACK, DLX, and Redelivery
 
-Đây là ví dụ **một lớp JUnit 5 tương đối hoàn chỉnh** cho RabbitMQ Java Client. Mỗi test tạo queue riêng bằng tên do server sinh (`queueDeclare("",...)`), tách khỏi listener đang hoạt động. Các queue thử nghiệm là **exclusive, auto-delete, non-durable**, chỉ phù hợp phòng lab, **không thay thế topology bền vững/quorum của production**.
+Here is a **fairly complete JUnit 5 class** for the RabbitMQ Java Client. Each test creates its own server-named queue (`queueDeclare("",...)`), isolated from active listeners. Test queues are **exclusive, auto-delete, non-durable**, suitable for lab experiments only—**never a substitute for durable/quorum topology in production**.
 
-### 6.1. Lớp `ConsumerAcksIT`
+### 6.1. `ConsumerAcksIT` Class
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -225,7 +225,7 @@ class ConsumerAcksIT {
         factory.setPort(BROKER.getAmqpPort());
         factory.setUsername(BROKER.getAdminUsername());
         factory.setPassword(BROKER.getAdminPassword());
-        factory.setAutomaticRecoveryEnabled(false); // kiểm soát test shutdown
+        factory.setAutomaticRecoveryEnabled(false); // control test shutdown
         return factory.newConnection("consumer-acks-test");
     }
 
@@ -241,8 +241,8 @@ class ConsumerAcksIT {
     }
 
     /**
-     * Thăm dò bounded bằng basicGet. Không có consumer cạnh tranh.
-     * Không ack tự động: test quyết định terminal ack/nack.
+     * Bounded polling via basicGet. No competing consumers.
+     * No auto-ack: test decides terminal ack/nack.
      */
     private static GetResponse getEventually(
             Channel channel, String queue, Duration timeout)
@@ -276,8 +276,8 @@ class ConsumerAcksIT {
             long tag = received.getEnvelope().getDeliveryTag();
             channel.basicAck(tag, false);
 
-            // basicGet là RPC thực hiện sau ack trên CÙNG channel:
-            // lệnh trước đã được broker xử lý theo thứ tự channel.
+            // basicGet is an RPC executed after ack on the SAME channel:
+            // the prior command was already processed in channel order.
             assertNull(channel.basicGet(queue, false));
         }
     }
@@ -305,7 +305,7 @@ class ConsumerAcksIT {
                 new String(again.getBody(), StandardCharsets.UTF_8));
             assertTrue(again.getEnvelope().isRedeliver());
 
-            // Delivery mới có tag mới; ack chính lần giao mới.
+            // New delivery has a new tag; ack that exact new delivery.
             channel.basicAck(
                 again.getEnvelope().getDeliveryTag(), false);
             assertNull(channel.basicGet(queue, false));
@@ -317,7 +317,7 @@ class ConsumerAcksIT {
         try (Connection connection = newConnection();
              Channel channel = connection.createChannel()) {
 
-            // Default exchange "" route theo TÊN queue.
+            // Default exchange "" routes by queue NAME.
             String deadQueue = newQueue(channel);
             Map<String, Object> args = Map.of(
                 "x-dead-letter-exchange", "",
@@ -335,10 +335,10 @@ class ConsumerAcksIT {
             channel.basicNack(
                 original.getEnvelope().getDeliveryTag(), false, false);
 
-            // Không quay về source.
+            // Does not return to source.
             assertNull(channel.basicGet(source, false));
 
-            // Được định tuyến qua DLX đến queue đã khai báo.
+            // Routed via DLX to the declared dead-letter queue.
             GetResponse dead = getEventually(
                 channel, deadQueue, Duration.ofSeconds(5));
             assertNotNull(dead);
@@ -362,15 +362,15 @@ class ConsumerAcksIT {
             String queue = newQueue(setup);
             publish(setup, queue, "event-channel-close-1");
 
-            // Channel chỉ nhận message và KHÔNG ACK.
+            // Channel only receives the message and does NOT ACK.
             try (Channel receiving = connection.createChannel()) {
                 GetResponse first = getEventually(
                     receiving, queue, Duration.ofSeconds(5));
                 assertNotNull(first);
                 assertFalse(first.getEnvelope().isRedeliver());
-            } // Close receiving -> broker requeue delivery chưa ack.
+            } // Closing receiving -> broker requeues unacked delivery.
 
-            // Vẫn là cùng connection, nhưng là CHANNEL KHÁC.
+            // Still the same connection, but a DIFFERENT CHANNEL.
             try (Channel replacement = connection.createChannel()) {
                 GetResponse again = getEventually(
                     replacement, queue, Duration.ofSeconds(5));
@@ -379,7 +379,7 @@ class ConsumerAcksIT {
                 assertEquals("event-channel-close-1",
                     new String(again.getBody(), StandardCharsets.UTF_8));
 
-                // Không dùng delivery tag cũ; tag của lần giao mới.
+                // Do not reuse the old delivery tag; use the new delivery's tag.
                 replacement.basicAck(
                     again.getEnvelope().getDeliveryTag(), false);
             }
@@ -388,105 +388,105 @@ class ConsumerAcksIT {
 }
 ```
 
-**Ý nghĩa của bốn test:**
+**Meaning of the four tests:**
 
-- **ACK:** sau khi broker xử lý ack, message không được nhận lại.
-- **NACK + requeue:** cùng payload/event ID được giao lại, `redelivered=true`; đó là **lần giao mới**, cần ack tag mới.
-- **NACK + không requeue:** message được dead-letter qua default exchange `""` tới queue đích nếu đã khai báo DLX/routing đúng; death header xác nhận sự kiện dead-letter.
-- **Channel close:** không cần `basicNack`; đóng channel có outstanding delivery khiến RabbitMQ có thể requeue. Ack phải thực hiện trên channel nhận **lần giao hiện tại**.
+- **ACK:** once the broker processes the ACK, the message is not received again.
+- **NACK + requeue:** the same payload/event ID is redelivered with `redelivered=true`; it is a **new delivery**, requiring a new tag ACK.
+- **NACK + no requeue:** the message is dead-lettered via the default exchange `""` to the target queue if DLX/routing is declared properly; the death header confirms the dead-letter event.
+- **Channel close:** no `basicNack` is needed; closing a channel with an outstanding delivery lets RabbitMQ requeue it. ACK must run on the channel that received **the current delivery**.
 
-### 6.2. Vì sao ví dụ dùng `basicGet` thay cho `@RabbitListener`?
+### 6.2. Why Does the Example Use `basicGet` Instead of `@RabbitListener`?
 
-`basicGet(queue, false)` giúp test chủ động **chính xác thời điểm nhận** delivery và giữ một message ở trạng thái unacknowledged. Nhờ vậy dễ kiểm thử ack/nack và đóng channel không có callback chạy song song.
+`basicGet(queue, false)` gives the test explicit control over **the exact moment of receiving** a delivery and holding a message unacknowledged. That makes it easy to test ack/nack and channel close without callbacks running concurrently.
 
-**Không** coi `basicGet` là thiết kế consumer production điển hình: polling quá nhanh gây tốn broker/RPC, và mô hình callback `basicConsume` hoặc `@RabbitListener` thường phù hợp hơn. Để xác minh integration với Spring listener, cần thêm một nhóm test riêng như mục 8.
+Do **not** treat `basicGet` as a typical production consumer design: rapid polling burdens the broker/RPCs, and callback models like `basicConsume` or `@RabbitListener` are normally better suited. To verify Spring listener integration, add a separate test group as in section 8.
 
-### 6.3. Vì sao không dùng `Thread.sleep(5_000)` rồi assert queue?
+### 6.3. Why Not Call `Thread.sleep(5_000)` and Assert the Queue?
 
-Đợi cố định làm test chậm ngay cả khi broker đáp ứng trong 20 ms, đồng thời vẫn flaky trên CI chậm. `getEventually` ở trên dùng **deadline 5 giây và chu kỳ thăm dò ngắn**: test dừng khi điều kiện xảy ra; nếu quá hạn thì fail rõ ràng.
+Fixed waits slow tests down even when the broker responds in 20 ms, while remaining flaky on slow CI. `getEventually` above uses a **5-second deadline and short polling intervals**: the test stops as soon as the condition holds; if the deadline expires, it fails cleanly.
 
-Với callback `basicConsume`, dùng `CountDownLatch`/`BlockingQueue` kèm `await(timeout)` hoặc Awaitility. Không dùng `while(true)` không deadline.
+With `basicConsume` callbacks, use `CountDownLatch`/`BlockingQueue` with `await(timeout)` or Awaitility. Never write `while(true)` without a deadline.
 
-**Cảnh báo khi thăm dò:** `basicGet(..., false)` làm message được lấy ra ở trạng thái unacknowledged. Mỗi lần thăm dò chỉ nên nhận một delivery thực sự rồi **ack/nack rõ ràng**, không để helper lặng lẽ lấy nhiều message gây ảnh hưởng assertion.
+**Polling warning:** `basicGet(..., false)` pulls a message out in an unacknowledged state. Each polling check should receive at most one real delivery and then **ack/nack explicitly**, without letting a helper silently consume multiple messages and skew assertions.
 
-## 7. Test bổ sung về `basicReject`, double ack và `multiple`
+## 7. Additional Tests for `basicReject`, Double ACK, and `multiple`
 
-### 7.1. `basicReject(tag, false)` có ý nghĩa gì?
+### 7.1. What Does `basicReject(tag, false)` Mean?
 
-Với source queue có DLX, có thể thay trong test thứ ba:
+With a source queue configured with a DLX, you can substitute in the third test:
 
 ```java
 channel.basicReject(
     original.getEnvelope().getDeliveryTag(),
-    false // không requeue
+    false // do not requeue
 );
 ```
 
-Kết quả kỳ vọng tương tự: dead-letter đến DLQ nếu topology đúng, hoặc bị loại bỏ nếu không có DLX. Nếu test không tạo DLX, **không được kết luận message “đã được lưu ở nơi an toàn”** chỉ vì source queue rỗng.
+The expected result is similar: dead-lettered to the DLQ if topology is right, or discarded if there is no DLX. If the test creates no DLX, **do not conclude the message is "safely stored somewhere"** simply because the source queue is empty.
 
-Với `basicReject(tag, true)`, message có thể được giao lại, giống mục đích trả lại delivery. Tuy nhiên với quorum queue phiên bản mới, `basicReject` có thể **tăng delivery count**, còn `basicNack(requeue=true)` có semantics khác từ RabbitMQ 4.3; xem mục 10.
+With `basicReject(tag, true)`, the message can be redelivered, serving a similar retry intent. However, on newer quorum queue versions, `basicReject` may **increment the delivery count**, whereas `basicNack(requeue=true)` has different semantics since RabbitMQ 4.3; see section 10.
 
-### 7.2. Double ack phải được kiểm tra như protocol error
+### 7.2. Double ACK Must Be Tested as a Protocol Error
 
 ```java
 long tag = first.getEnvelope().getDeliveryTag();
 channel.basicAck(tag, false);
-channel.basicAck(tag, false); // CỐ Ý SAI: double ack
+channel.basicAck(tag, false); // INTENTIONALLY WRONG: double ack
 ```
 
-Lệnh `basicAck` là một chiều, nên exception có thể được xử lý **bất đồng bộ** sau dòng thứ hai. Một test chỉ dùng `assertThrows` quanh lệnh ack thứ hai có thể **không bắt được lỗi**. Test đúng cần:
+`basicAck` is a one-way frame, so exceptions may be processed **asynchronously** after the second line. A test that simply wraps the second ACK in `assertThrows` may **miss the error**. A proper test should:
 
-1. Dùng **channel riêng** trong test phá hoại, không chia sẻ với test khác.
-2. Đăng ký `ShutdownListener` trên channel hoặc chờ một lệnh AMQP RPC tiếp theo phát hiện channel đã bị đóng.
-3. Chờ bounded với `CountDownLatch` và đọc shutdown reason `PRECONDITION_FAILED` / `unknown delivery tag`.
-4. Xác minh test không vô tình đóng **connection chung của suite**; vì đây là **channel-level** protocol exception.
+1. Use a **dedicated channel** in the destructive test, never shared with other tests.
+2. Register a `ShutdownListener` on the channel or follow up with an AMQP RPC to detect the closed channel.
+3. Wait with a bounded `CountDownLatch` and inspect the shutdown reason `PRECONDITION_FAILED` / `unknown delivery tag`.
+4. Verify the test does not accidentally close the **suite's shared connection**; because this is a **channel-level** protocol exception.
 
-Không thực hiện test cố tình double ack trên broker production hay một channel đang xử lý đơn hàng thật.
+Never run intentional double-ACK tests against a production broker or a channel processing real orders.
 
-### 7.3. Ack sai channel
+### 7.3. ACKing on the Wrong Channel
 
-Nếu channel A nhận tag `5` nhưng channel B không có delivery tag `5`, lệnh:
+If channel A received tag `5` while channel B does not hold delivery tag `5`:
 
 ```java
-channelB.basicAck(5L, false); // SAI: delivery được nhận trên A
+channelB.basicAck(5L, false); // WRONG: delivery was received on A
 ```
 
-có thể gây `PRECONDITION_FAILED` và B đóng. Nếu B cũng có tag 5 outstanding, nguy hiểm hơn: nó có thể **ack delivery khác** trên B. Cần test rằng helper consumer luôn dùng **channel lấy từ callback**, không dùng `Connection.createChannel()` để “ack hộ”.
+this can trigger `PRECONDITION_FAILED` and close B. Worse, if B also happens to have an outstanding tag 5, it can **ACK the wrong delivery** on B. Tests must ensure consumer helpers always use **the channel obtained from the callback**, never `Connection.createChannel()` to "ACK on its behalf".
 
-### 7.4. `multiple=true`: chỉ dùng khi tất cả delivery trước đó đã xong
+### 7.4. `multiple=true`: Only When All Prior Deliveries Are Done
 
 ```text
-Channel A đang có:
+Channel A holds:
 tag=10 -> DB commit OK
-tag=11 -> DB còn đang chạy
+tag=11 -> DB still running
 tag=12 -> DB commit OK
 
-basicAck(12,true) => ack 10, 11, 12 trên CHÍNH Channel A
+basicAck(12,true) => acks 10, 11, 12 on Channel A ITSELF
                        ^
-                       | NGUY HIỂM: tag 11 chưa commit
+                       | DANGER: tag 11 not committed yet
 ```
 
-Trong test, dựng một công việc hoàn thành lệch thứ tự rồi kiểm tra rằng ứng dụng chỉ gửi `basicAck(tag,false)` cho task đã hoàn thành; không gửi `basicAck(...,true)` khi có lỗ hổng.
+In tests, set up out-of-order task completion and verify the application only sends `basicAck(tag,false)` for completed tasks, never `basicAck(...,true)` when gaps exist.
 
-**Không dùng một test cố ý mất dữ liệu rồi coi đó là hành vi đúng.** Test nên đánh dấu pattern `multiple=true` không an toàn với xử lý out-of-order và kiểm chứng adapter/protocol coordinator ngăn nó.
+**Never write a test that intentionally loses data and treat that as expected behavior.** Tests should flag `multiple=true` as unsafe under out-of-order processing and verify that the adapter/protocol coordinator prevents it.
 
-## 8. Kiểm thử `@RabbitListener` trong Spring AMQP
+## 8. Testing `@RabbitListener` in Spring AMQP
 
-### 8.1. AUTO khác broker autoAck
+### 8.1. `AUTO` Differs from Broker `autoAck`
 
-Spring AMQP có ba `AcknowledgeMode`:
+Spring AMQP has three `AcknowledgeMode` options:
 
-| Mode | Khi nào broker xem delivery đã xử lý? | Hướng test |
+| Mode | When does the broker treat a delivery as handled? | Test focus |
 | --- | --- | --- |
-| `AUTO` | Container thường ack sau khi listener hoàn tất thành công; lỗi xử lý theo error handler | Assertion DB commit/side effect + không redeliver |
-| `MANUAL` | Listener gọi `Channel.basicAck/basicNack/basicReject` | Assertion từng nhánh ack/nack và DLQ |
-| `NONE` | Broker không chờ consumer ack (AMQP autoAck) | Test crash có thể mất message; không dùng cho công việc cần at-least-once |
+| `AUTO` | Container normally ACKs after listener finishes successfully; errors handled by error handler | Assert DB commit/side effect + no redelivery |
+| `MANUAL` | Listener calls `Channel.basicAck/basicNack/basicReject` | Assert each ack/nack branch and DLQ |
+| `NONE` | Broker does not wait for consumer ACK (AMQP autoAck) | Crash tests can lose messages; do not use for at-least-once work |
 
-**`AcknowledgeMode.AUTO` của Spring không có nghĩa `autoAck=true` của RabbitMQ.** Nó là container tự xác nhận theo kết quả callback. Người học cần phân biệt đúng để tránh test sai.
+**Spring's `AcknowledgeMode.AUTO` does not mean RabbitMQ's `autoAck=true`.** It means the container automatically acknowledges based on callback outcome. Learners must distinguish these to avoid writing wrong tests.
 
-### 8.2. Factory test dùng manual acknowledgement
+### 8.2. Test Factory Using Manual Acknowledgement
 
-Ví dụ Spring Boot với `spring-boot-starter-amqp`:
+Example with Spring Boot and `spring-boot-starter-amqp`:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -511,7 +511,7 @@ public class ManualAckTestConfig {
 }
 ```
 
-Listener giả lập ba nhánh **theo payload**:
+Listener simulating three branches **by payload**:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -535,72 +535,72 @@ public class DecisionListener {
             message.getBody(), java.nio.charset.StandardCharsets.UTF_8);
 
         if (body.startsWith("ACK:")) {
-            // Production: chờ xử lý DB/side effect commit xong.
+            // Production: wait until DB/side effect commit finishes.
             channel.basicAck(tag, false);
             return;
         }
 
         if (body.startsWith("REQUEUE:")) {
-            // Demo API. Production: retry giới hạn/backoff, tránh requeue loop.
+            // API demo. Production: bounded retry/backoff to avoid requeue loops.
             channel.basicNack(tag, false, true);
             return;
         }
 
         if (body.startsWith("DEAD:")) {
-            // Chỉ có DLQ nếu queue có DLX binding phù hợp.
+            // Only enters DLQ if the queue has a matching DLX binding.
             channel.basicReject(tag, false);
             return;
         }
 
-        // Dữ liệu sai format: xử lý như lỗi vĩnh viễn.
+        // Malformed data: treat as permanent failure.
         channel.basicReject(tag, false);
     }
 }
 ```
 
-**Đây là fixture minh họa semantics**, không nên triển khai y nguyên trong production: message `REQUEUE:...` sẽ liên tục được trả vào queue và có thể chiếm CPU/network. Trong integration test, nên giới hạn lần requeue bằng bộ đếm test **và đảm bảo callback dừng**, hoặc dùng listener có trạng thái riêng cho từng `eventId` để ack tại lần giao thứ hai.
+**This is a fixture illustrating semantics**, not code to deploy verbatim in production: a `REQUEUE:...` message will continuously return to the queue and can saturate CPU/network. In integration tests, limit requeues with a test counter **and ensure the callback stops**, or use a stateful listener keyed by `eventId` that ACKs on the second delivery.
 
-### 8.3. Không chạy `basicGet` cạnh tranh với listener đang hoạt động
+### 8.3. Never Compete with an Active Listener Using `basicGet`
 
-Giả sử test vừa bật `@RabbitListener(queues="testing.decisions")` vừa `basicGet("testing.decisions", false)` để “xem message có còn không”. Hai consumer **cạnh tranh** cùng queue: test có thể lấy mất message trước listener, hoặc listener đã lấy message khiến test thấy `null` dù message còn unacked.
+Suppose a test enables `@RabbitListener(queues="testing.decisions")` and also calls `basicGet("testing.decisions", false)` to "peek if the message is still there". Both consumers **compete** on the same queue: the test can steal the message before the listener, or the listener can grab it so the test sees `null` even while unacked.
 
-Mẫu tốt hơn:
+Better pattern:
 
-- **Test native acknowledgement:** không khởi động listener cùng queue; dùng `basicGet` chủ động như mục 6.
-- **Test Spring listener:** publish với `eventId` riêng, chờ một **quan sát nghiệp vụ** (DB row, in-memory test observer, latch, DLQ đích) và không tạo thêm consumer kiểm tra trên queue đang được xử lý.
-- Dùng queue riêng cho mỗi test (hoặc mỗi lớp) và dọn DLQ/trạng thái rõ ràng.
-- Nếu cần kiểm tra listener đã nhận mà chưa ack, dùng test hook có kiểm soát như `CountDownLatch` ở nơi bắt đầu/kết thúc callback, kết hợp broker metric hoặc channel lifecycle, không dùng `Thread.sleep` đoán thời gian.
+- **Native acknowledgement tests:** do not start listeners on the same queue; use controlled `basicGet` as in section 6.
+- **Spring listener tests:** publish with a unique `eventId`, wait for a **business observation** (DB row, in-memory test observer, latch, target DLQ), and never attach another polling consumer to the queue being processed.
+- Use a dedicated queue per test (or per class) and clean up DLQ/state explicitly.
+- If you must verify a listener received a message before ACKing, use a controlled test hook like `CountDownLatch` at callback start/end, combined with broker metrics or channel lifecycle, rather than guessing delays with `Thread.sleep`.
 
-### 8.4. Test lỗi theo chính sách container
+### 8.4. Testing Errors According to Container Policy
 
-Khi listener ném exception trong `AUTO`, container xử lý theo error handler:
+When a listener throws an exception under `AUTO`, the container delegates to its error handler:
 
-- Mặc định `defaultRequeueRejected=true` có thể requeue message lỗi, gây vòng lặp nếu lỗi không được giải quyết.
-- `defaultRequeueRejected=false` yêu cầu không requeue message bị từ chối; với DLX, message có thể đến DLQ.
-- `AmqpRejectAndDontRequeueException` thường buộc reject không requeue cho trường hợp cụ thể.
-- `ImmediateRequeueAmqpException` có thể yêu cầu requeue dù container mặc định không requeue.
-- `ConditionalRejectingErrorHandler` có thể phân loại một số lỗi fatal trước khi phương thức listener được gọi, ví dụ lỗi convert payload.
+- Default `defaultRequeueRejected=true` can requeue failing messages, creating a loop if the error is unresolved.
+- `defaultRequeueRejected=false` instructs not requeueing rejected messages; with a DLX, messages can move to the DLQ.
+- `AmqpRejectAndDontRequeueException` normally forces reject without requeue for that specific case.
+- `ImmediateRequeueAmqpException` can request requeue even if the container default does not requeue.
+- `ConditionalRejectingErrorHandler` can classify certain fatal errors before the listener method is invoked, such as payload conversion failures.
 
-Test cần xác minh **logic của container** với broker thật, bởi unit test gọi trực tiếp method Java sẽ không chạy error handler, acknowledgement hoặc retry interceptor của Spring.
+Tests must verify **container logic** against a real broker, because unit tests invoking the Java method directly bypass Spring's error handler, acknowledgement, and retry interceptor.
 
-### 8.5. `spring-rabbit-test` dùng khi nào?
+### 8.5. When to Use `spring-rabbit-test`
 
-Spring AMQP cung cấp `spring-rabbit-test` và `@RabbitListenerTest` để hỗ trợ quan sát/test listener bằng spy/capture. Nó hữu ích khi cần kiểm tra **method listener được gọi với dữ liệu gì** mà không phải tự viết toàn bộ wiring.
+Spring AMQP provides `spring-rabbit-test` and `@RabbitListenerTest` to observe/test listeners via spies/captors. It is handy when verifying **what data a listener method receives** without manually writing all wiring.
 
-Nhưng `@RabbitListenerTest`/Mockito không thay thế test với broker thật cho:
+However, `@RabbitListenerTest`/Mockito does not replace real-broker tests for:
 
-- Queues và bindings có đúng không.
-- Message có thực sự bị requeue/dead-letter không.
-- Channel đóng khi double ack/sai delivery tag không.
-- Redelivery sau crash/mất connection.
+- Whether queues and bindings are right.
+- Whether messages actually requeue or dead-letter.
+- Whether channels close on double ACK/invalid delivery tags.
+- Redelivery after crashes/connection loss.
 
-**Chiến lược:** dùng unit/spy test cho code và integration test RabbitMQ cho broker semantics; cuối cùng chạy resilience test cho failover.
+**Strategy:** use unit/spy tests for application code and RabbitMQ integration tests for broker semantics; finally run resilience tests for failover.
 
-## 9. Kiểm chứng at-least-once bằng crash sau DB commit, trước consumer ack
+## 9. Verifying At-Least-Once via Crash After DB Commit, Before Consumer ACK
 
-Đây là bài test quan trọng nhất để đánh giá **độ tin cậy nghiệp vụ**, khác hẳn việc kiểm thử câu lệnh `basicNack` thuần túy.
+This is the most important test for assessing **business reliability**, distinct from testing raw `basicNack` calls.
 
-### 9.1. Timeline tạo duplicate hợp lệ
+### 9.1. Timeline That Creates a Legitimate Duplicate
 
 ```mermaid
 sequenceDiagram
@@ -611,82 +611,82 @@ sequenceDiagram
     Q->>A: Deliver eventId=E-500 (tag=17)
     A->>DB: INSERT processed_event E-500 + update business state
     DB-->>A: COMMIT OK
-    Note over A: A bị kill trước khi gửi ack
-    Q-->>Q: Phát hiện connection đóng, requeue unacked
+    Note over A: A is killed before sending ACK
+    Q-->>Q: Detects connection closed, requeues unacked
     Q->>B: Redeliver E-500 (tag=2)
     B->>DB: INSERT processed_event E-500 (unique)
-    DB-->>B: Đã xử lý, không áp dụng side effect lần nữa
+    DB-->>B: Already processed, skip side effects
     B->>Q: basicAck(tag=2, false)
 ```
 
-### 9.2. Tiêu chí của một resilience test
+### 9.2. Criteria for a Resilience Test
 
-Bài test không nên assert “listener chỉ được gọi một lần” — **điều đó sai khi có redelivery**. Nên assert:
+The test must not assert "the listener was invoked only once"—**that is false under redelivery**. It should assert:
 
-1. `eventId=E-500` có thể được **deliver ≥ 2 lần** (nếu fault injection đúng vị trí).
-2. Bảng `processed_events` chỉ có **một bản ghi duy nhất** theo event ID.
-3. Side effect nghiệp vụ (tăng số dư, ghi hóa đơn, cập nhật tồn kho...) xảy ra **đúng một lần** ở DB.
-4. Lần giao sau được ack hợp lệ và queue không còn outstanding delivery thuộc sự kiện đó.
-5. Có log/metric liên kết attempt, delivery tag/channel, `eventId` và redelivered flag.
+1. `eventId=E-500` may be **delivered ≥ 2 times** (when fault injection hits the right spot).
+2. The `processed_events` table has **exactly one row** for that event ID.
+3. Business side effects (balance increase, invoice insert, inventory update, etc.) occur **exactly once** in the DB.
+4. The subsequent delivery is validly ACKed and the queue holds no outstanding delivery for that event.
+5. Logs/metrics correlate attempts, delivery tag/channel, `eventId`, and the redelivered flag.
 
-**Thiết kế kiểm thử có thể kiểm soát điểm crash:** tạo một hook ngay **sau DB commit nhưng trước ack**, dùng latch hoặc failpoint để test kill tiến trình/đóng channel. Không đặt `Thread.sleep(3000)` và hy vọng crash trúng đúng cửa sổ thời gian.
+**Designing a test that controls the crash point:** place a hook immediately **after DB commit and before ACK**, using a latch or failpoint so the test kills the process/closes the channel deterministically. Do not use `Thread.sleep(3000)` and hope the crash hits the window.
 
-### 9.3. Idempotent transaction mẫu
+### 9.3. Sample Idempotent Transaction
 
 ```sql
--- Schema minh họa:
+-- Illustrative schema:
 CREATE TABLE processed_events (
     event_id VARCHAR(100) PRIMARY KEY,
     processed_at TIMESTAMP NOT NULL
 );
 
--- Trong CÙNG transaction nghiệp vụ:
--- 1. INSERT event_id vào processed_events (unique).
--- 2. Nếu event đã tồn tại, skip cập nhật side effect.
--- 3. Nếu mới, cập nhật business tables.
+-- Within the SAME business transaction:
+-- 1. INSERT event_id into processed_events (unique).
+-- 2. If event already exists, skip applying side effects.
+-- 3. If new, update business tables.
 -- 4. COMMIT.
--- 5. Sau commit mới ack message.
+-- 5. Only after commit, ACK the message.
 ```
 
-Với PostgreSQL có thể dùng `INSERT ... ON CONFLICT DO NOTHING` để kiểm tra idempotency, nhưng phải bảo vệ cả side effect trong cùng transaction và xử lý race giữa các worker. Không đặt `processed_events` ở database khác rồi cho rằng hai DB được commit nguyên tử.
+With PostgreSQL you can use `INSERT ... ON CONFLICT DO NOTHING` to check idempotency, while protecting side effects in the same transaction and handling worker races. Do not put `processed_events` in a separate database and assume both DBs commit atomically.
 
-## 10. Quorum queue và delivery limit: test phụ thuộc phiên bản broker
+## 10. Quorum Queues and Delivery Limits: Version-Dependent Tests
 
-RabbitMQ quorum queue có cơ chế **poison message handling** và delivery limit. Tuy nhiên semantics **thay đổi theo phiên bản**:
+RabbitMQ quorum queues provide **poison message handling** and delivery limits. However, semantics **vary across versions**:
 
-- RabbitMQ **4.0+** có mặc định `delivery-limit=20` cho quorum queue nếu không có cấu hình khác.
-- Với **RabbitMQ 4.2 trở về trước**, `basic.nack(requeue=true)` có thể tăng counter dùng cho delivery limit.
-- **Từ RabbitMQ 4.3**, delivery limit dựa trên `delivery-count` thay vì `acquired-count`; trả delivery bằng `basic.nack(requeue=true)` **không tăng delivery-count**. `basic.reject(requeue=true)` và channel/connection failure có thể tăng delivery count theo quy tắc mới.
-- `x-delivery-count` và `x-acquired-count` là các header hữu ích trong quorum queue phiên bản phù hợp; `x-acquired-count` có từ RabbitMQ 4.3 để biết số lần message đã được assigned/acquired.
-- Hết delivery limit sẽ dead-letter nếu có DLX phù hợp hoặc loại bỏ theo cấu hình; **không mặc nhiên đến một DLQ an toàn**.
+- RabbitMQ **4.0+** defaults to `delivery-limit=20` for quorum queues if unconfigured.
+- Through **RabbitMQ 4.2**, `basic.nack(requeue=true)` could increment the counter used for delivery limits.
+- **Starting in RabbitMQ 4.3**, delivery limits rely on `delivery-count` rather than `acquired-count`; returning a delivery via `basic.nack(requeue=true)` **does not increment delivery-count**. `basic.reject(requeue=true)` and channel/connection failures can increment delivery count under the updated rules.
+- `x-delivery-count` and `x-acquired-count` are useful headers in matching quorum queue versions; `x-acquired-count` was introduced in RabbitMQ 4.3 to report how many times a message was assigned/acquired.
+- Reaching the delivery limit dead-letters if a matching DLX is configured, or drops the message per configuration; **it does not automatically land safely in a DLQ**.
 
-### 10.1. Một test sai thường thấy
+### 10.1. A Common Flawed Test
 
 ```text
 for attempt = 1..20:
     consumer.basicNack(tag, false, true)
-expect: after 20 nacks, message chắc chắn vào DLQ
+expect: after 20 nacks, message surely enters DLQ
 ```
 
-Đây **không phải** kỳ vọng ổn định trên RabbitMQ 4.3+. Test này có thể fail vì `basicNack` không tiêu thụ delivery limit. Nếu nghiệp vụ cần “thử tối đa 5 lần rồi DLQ”, bạn cần **retry strategy của ứng dụng** hoặc dùng cơ chế failure/dead-letter được broker phiên bản đó hỗ trợ chính xác.
+This is **not** a stable expectation on RabbitMQ 4.3+. The test can fail because `basicNack` does not consume the delivery limit. If the business rule requires "retry at most 5 times then DLQ", you need an **application retry strategy** or to use the failure/dead-letter mechanism specifically supported by that broker version.
 
-### 10.2. Cách viết integration test chuẩn cho quorum
+### 10.2. How to Write a Proper Quorum Integration Test
 
-1. Tạo quorum queue **durable, không exclusive/auto-delete**, unique name cho suite. Chạy trên broker version được pin.
-2. Khai báo `x-delivery-limit` nhỏ (ví dụ 3), DLX/DLQ và routing rõ ràng.
-3. Publish message có ID duy nhất; dùng consumer thử bằng `basicGet` hoặc `basicConsume`.
-4. Với trường hợp **explicit rejection**, gọi `basicReject(tag,true)` để minh họa unsuccessful delivery; kiểm tra theo tài liệu broker version.
-5. Với trường hợp **nack requeue**, gọi `basicNack(tag,false,true)` và assert message có thể redeliver, **không assert** nó phải bị dead-letter sau N lần trên 4.3+.
-6. Quan sát death headers và delivery/acquired headers nếu có; không hardcode chính xác thứ tự hoặc số lần nếu có các nguồn redelivery khác.
-7. Ack các delivery cuối hoặc để DLX xử lý, cleanup queue/DLQ theo tên riêng của test.
+1. Create a **durable, non-exclusive, non-auto-delete** quorum queue with a suite-unique name. Run against a pinned broker version.
+2. Declare a small `x-delivery-limit` (e.g., 3), DLX/DLQ, and clear routing.
+3. Publish a message with a unique ID; test consumption using `basicGet` or `basicConsume`.
+4. For **explicit rejection**, call `basicReject(tag,true)` to illustrate an unsuccessful delivery; verify against the broker version docs.
+5. For **nack requeue**, call `basicNack(tag,false,true)` and assert redelivery can occur, **without asserting** it must dead-letter after N times on 4.3+.
+6. Inspect death headers and delivery/acquired headers when present; avoid hardcoding exact counts or ordering if other redelivery sources exist.
+7. ACK final deliveries or let DLX handle them, and clean up test queues/DLQs by their unique names.
 
-Nếu chạy trên cluster, chỉ có **một node** không chứng minh replication và quorum safety. Các test leader failover cần cluster thật, có fault injection và đánh giá quorum majority.
+When running on a cluster, a **single node** does not prove replication and quorum safety. Leader failover tests require a real cluster, fault injection, and quorum majority validation.
 
-## 11. Prefetch, nhiều consumer và tính xác định của test
+## 11. Prefetch, Multiple Consumers, and Test Determinism
 
-### 11.1. Requeue không bảo đảm quay về consumer cũ
+### 11.1. Requeue Does Not Guarantee Returning to the Same Consumer
 
-Với competing consumers A và B:
+With competing consumers A and B:
 
 ```text
 RabbitMQ queue
@@ -694,94 +694,94 @@ RabbitMQ queue
   +-- delivery E-1 --> Consumer A
   |                    A nack(requeue=true)
   |
-  +-- E-1 có thể đến Consumer B trước khi A nhận lại
+  +-- E-1 may reach Consumer B before A receives it again
 ```
 
-Do đó test phải định danh **message bằng `eventId`**, không bắt buộc `consumerTag` giữ nguyên. Khi nhiều consumer chạy, trình tự giao/hoàn tất cũng có thể khác thứ tự publish.
+Tests must therefore identify **messages by `eventId`**, rather than requiring `consumerTag` to remain unchanged. When multiple consumers run, delivery/completion order can also differ from publish order.
 
-### 11.2. Test prefetch có điều kiện quan sát
+### 11.2. Observable Prefetch Testing
 
-Để kiểm chứng `prefetchCount=1`:
+To verify `prefetchCount=1`:
 
-1. Tạo queue riêng và consumer manual ack với `basicQos(1)`.
-2. Publish hai message `E-1`, `E-2`.
-3. Callback E-1 giữ delivery chưa ack bằng latch.
-4. Assert E-2 **không được dispatch trước khi E-1 ack** trong một cửa sổ timeout phù hợp, khi chỉ có một consumer trên queue.
-5. Giải phóng latch, ack E-1 và quan sát E-2 đến.
-6. Dọn latch trong `finally` để test không treo nếu assertion fail.
+1. Create a dedicated queue and a manual-ACK consumer with `basicQos(1)`.
+2. Publish two messages `E-1`, `E-2`.
+3. The E-1 callback holds the delivery unacked using a latch.
+4. Assert E-2 **is not dispatched before E-1 is ACKed** within a bounded timeout window, with only one consumer on the queue.
+5. Release the latch, ACK E-1, and observe E-2 arriving.
+6. Clean up the latch in `finally` so the test does not hang if assertions fail.
 
-**Không** dùng `Thread.sleep` một lần để kết luận chắc chắn “không bao giờ có E-2” — assertion negative luôn phải gắn với **cửa sổ thời gian hữu hạn** và tiền điều kiện đủ rõ.
+Do **not** use a single `Thread.sleep` to conclude "E-2 never arrives"—negative assertions must always be bound to a **finite time window** and clear preconditions.
 
-### 11.3. Test round-robin tuyệt đối thường flaky
+### 11.3. Strict Round-Robin Tests Are Usually Flaky
 
-RabbitMQ phân phối message theo prefetch, consumer credit, processing latency và thời điểm subscription. Test kiểu “message 1 tới A, 2 tới B, 3 tới A” không phải hợp đồng bền vững cho mọi phiên bản/cấu hình.
+RabbitMQ dispatches messages based on prefetch, consumer credit, processing latency, and subscription timing. A test asserting "message 1 to A, 2 to B, 3 to A" is not a durable contract across all versions/configs.
 
-Nên assert:
+Instead assert:
 
-- Mỗi `eventId` cuối cùng có kết quả hợp lệ.
-- Không mất message sau nack/requeue/failover.
-- Không có side effect trùng, dù số lần delivery có thể nhiều.
-- Các metric/giới hạn prefetch phù hợp ở mức broker mà test kiểm soát.
+- Every `eventId` eventually has a valid outcome.
+- No messages are lost across nack/requeue/failover.
+- No duplicate side effects occur, even if delivery counts exceed one.
+- Prefetch metrics/limits behave appropriately at the broker level under test control.
 
-## 12. Tránh flaky test: nguyên tắc thực thi
+## 12. Avoiding Flaky Tests: Execution Principles
 
-| Nguồn flaky | Phản ví dụ | Cách khắc phục |
+| Source of flakiness | Anti-pattern | Fix |
 | --- | --- | --- |
-| Message từ test trước còn trong queue | Dùng `orders.work` chung giữa các test | Tạo queue riêng/unique name, cleanup |
-| Listener cạnh tranh với `basicGet` | Test đọc queue đồng thời listener chạy | Tách test native khỏi test Spring listener |
-| Chờ bằng sleep cố định | `sleep(1s)` rồi assert DLQ | Awaitility/latch hoặc polling với deadline |
-| Chưa chờ topology tạo xong | Publish trước binding | Declare/verify queue+binding trước publish |
-| Chỉ assert `convertAndSend` không throw | Publish không route | Publisher confirms + mandatory/returns trong test cần bảo đảm route |
-| Race callback/ack | Assert queue state ngay sau publish async | Chờ kết quả cụ thể bằng điều kiện bounded |
-| Dựa vào `getMessageCount()` khi có unacked | Ready=0 bị hiểu là đã ack | Kiểm tra cả delivery/channel và queue Unacked |
-| Dùng chung connection/channel cho nhiều test | Một test cố ý double ack đóng channel chung | Test isolation; connection/channel riêng |
-| Bật automatic recovery ở test kill channel | Client tự recover khiến bài test khó đo | Tắt recovery trong test protocol/close có kiểm soát |
-| Quorum test không pin broker version | Nack delivery-count thay đổi giữa CI và local | Pin RabbitMQ version, test semantics theo version |
-| Retry vòng lặp nóng | Message lỗi liên tục requeue trong fixture | Giới hạn attempt, retry delayed, latch dừng consumer |
-| Assert deliveryTag không đổi qua redelivery | Tag là channel-scoped | So sánh `eventId`, tag lấy theo mỗi delivery |
-| Test end-to-end quá nhiều điều kiện | Một test vừa DB, DLX, network, 10 consumers | Tách nhỏ integration tests và nhóm resilience tests |
-| Container readiness giả | Port mở nhưng broker chưa sẵn sàng declare | Dựa vào Testcontainers readiness, health/declare RPC |
+| Leftover messages from previous test | Sharing `orders.work` across tests | Create dedicated/unique queue names, clean up |
+| Listener competing with `basicGet` | Test polls queue while listener runs | Separate native tests from Spring listener tests |
+| Waiting via fixed sleep | `sleep(1s)` then assert DLQ | Awaitility/latch or polling with deadline |
+| Not waiting for topology creation | Publishing before binding exists | Declare/verify queue+binding before publishing |
+| Asserting only `convertAndSend` didn't throw | Unroutable publish | Publisher confirms + mandatory/returns in routing-critical tests |
+| Callback/ack race | Assert queue state right after async publish | Wait for specific result via bounded condition |
+| Relying on `getMessageCount()` with unacked | Treating `Ready=0` as already ACKed | Inspect both delivery/channel and queue Unacked |
+| Sharing connection/channel across tests | Intentional double ACK closes shared channel | Isolate tests; dedicated connection/channel |
+| Automatic recovery enabled in kill-channel test | Client auto-recovers making test hard to measure | Disable recovery in controlled protocol/close tests |
+| Quorum test without pinned broker version | Nack delivery-count shifts between CI and local | Pin RabbitMQ version, test version-specific semantics |
+| Hot retry loop | Failing message continuously requeues in fixture | Limit attempts, delayed retry, latch to stop consumer |
+| Asserting `deliveryTag` stays constant across redelivery | Tags are channel-scoped | Compare `eventId`, grab tag per delivery |
+| End-to-end test checking too many conditions | One test mixing DB, DLX, network, 10 consumers | Split integration tests from resilience test groups |
+| Fake container readiness | Port open before broker ready to declare | Rely on Testcontainers readiness and health/declare RPCs |
 
-### 12.1. Quy tắc cleanup
+### 12.1. Cleanup Rules
 
 ```java
 try (Connection c = factory.newConnection();
      Channel ch = c.createChannel()) {
     // declare queue, publish, consume, assert, ack/reject
-} // channel và connection đóng an toàn theo thứ tự
+} // channel and connection close safely in order
 ```
 
-Nếu suite tạo queue durable có tên cố định, xóa đúng test resources đã tạo **sau khi kiểm chứng**, không xóa queue của môi trường dùng chung. Dùng vhost test/cluster test riêng là tốt nhất. Không chạy các trường hợp cố tình protocol error hoặc kill network trên RabbitMQ production.
+If a suite creates durable queues with fixed names, delete the owned test resources **after verification**; never delete queues in shared environments. Using a dedicated test vhost/cluster is best. Never run intentional protocol errors or network kills on production RabbitMQ.
 
-### 12.2. Dấu hiệu test thiếu giá trị
+### 12.2. Signs of Low-Value Tests
 
-- Verify rằng một mock được gọi nhưng không assert trạng thái message trong broker.
-- Assert số `Ready=0` ngay sau consumer nhận, bỏ qua `Unacked`.
-- Đòi redelivery xảy ra ngay trong 1 ms.
-- Cho phép một test return false nhưng không fail test khi timeout.
-- Cùng một mã sự kiện được gửi nhiều lần nhưng không có correlation/eventId để phân biệt.
-- Không đặt timeout cho `Future`, `Latch`, `getEventually` hoặc API test.
-- Dùng `basicAck(tag,true)` trong test nhiều worker mà không kiểm tra dải tag outstanding.
-- Coi `redelivered=false` là bằng chứng message **chưa từng** được xử lý nghiệp vụ ở nơi khác.
+- Verifying a mock was called without asserting broker message state.
+- Asserting `Ready=0` right after consumer receipt, ignoring `Unacked`.
+- Requiring redelivery within 1 ms.
+- Letting a helper return false without failing the test on timeout.
+- Sending the same event code repeatedly with no correlation/eventId to distinguish deliveries.
+- Omitting timeouts on `Future`, `Latch`, `getEventually`, or test APIs.
+- Using `basicAck(tag,true)` in multi-worker tests without tracking outstanding tag ranges.
+- Treating `redelivered=false` as proof a message was **never** processed elsewhere.
 
-## 13. Kết quả cần quan sát trong RabbitMQ Management
+## 13. Outcomes to Observe in RabbitMQ Management
 
-Khi cần kiểm chứng ngoài code:
+When verifying outside code:
 
-| Metric/hiện tượng | Ý nghĩa | Chú ý |
+| Metric/phenomenon | Meaning | Note |
 | --- | --- | --- |
-| `messages_ready` | Message đang đợi được giao | Không bao gồm các delivery đang unacked |
-| `messages_unacknowledged` | Delivery broker đã giao nhưng chưa được ack | Tăng nếu handler treo hoặc test quên ack |
-| `messages_total` | Tổng Ready + Unacked theo quan sát | Thay đổi theo thời điểm và sampling |
-| Delivery/ack rates | Nhịp broker giao message và nhận ack | Không thay thế assert nghiệp vụ |
-| Redelivery rate | Message bị giao lại | Tăng khi nack/requeue hoặc consumer crash |
-| DLQ depth | Message lỗi đã được dead-letter đến queue đích | Phụ thuộc DLX/binding chính xác |
-| Consumer count | Số consumer đã đăng ký | Không chứng minh message đã xử lý thành công |
-| Channel closures | Có channel bị đóng do error hay chủ động | Chẩn đoán double ack/unknown delivery tag |
+| `messages_ready` | Messages waiting to be delivered | Excludes unacked deliveries |
+| `messages_unacknowledged` | Deliveries handed out by broker, not yet ACKed | Grows if handlers hang or tests forget to ACK |
+| `messages_total` | Observed Ready + Unacked sum | Varies by sampling and timing |
+| Delivery/ack rates | Rate of broker deliveries and ACKs received | Does not replace business assertions |
+| Redelivery rate | Messages redelivered | Increases on nack/requeue or consumer crashes |
+| DLQ depth | Failed messages dead-lettered to target queue | Depends on accurate DLX/binding |
+| Consumer count | Registered consumers | Does not prove successful processing |
+| Channel closures | Channels closed due to errors or intentionally | Diagnoses double ACK/unknown delivery tag |
 
-Management metrics có độ trễ cập nhật; unit/integration test không nên assert giá trị UI thay đổi **ngay tức thì**. Ưu tiên AMQP RPC/đối chiếu DB, dùng metric cho quan sát vận hành và chaos test.
+Management metrics have update latency; unit/integration tests should not assert UI values changing **instantaneously**. Prefer AMQP RPCs/DB reconciliation, reserving metrics for operational monitoring and chaos tests.
 
-Log gợi ý:
+Suggested log format:
 
 ```text
 RECEIVED eventId=E-100 channel=5 tag=21 redelivered=false
@@ -792,116 +792,115 @@ DB_COMMITTED eventId=E-100
 ACK_SENT eventId=E-100 channel=5 tag=22 multiple=false
 ```
 
-**`ACK_SENT` không phải broker xác nhận ACK một cách đồng bộ.** Consumer ack là lệnh không có phản hồi thành công riêng; sau mất mạng, message vẫn có thể được giao lại. Không log body nhạy cảm, mật khẩu hay token trong test logs/CI artifacts.
+**`ACK_SENT` is not a synchronous broker acknowledgement of the ACK.** Consumer ACK is a one-way frame with no separate success reply; after network loss, the message can still be redelivered. Never log sensitive bodies, passwords, or tokens in test logs/CI artifacts.
 
-## 14. Bài tập thực hành mở rộng
+## 14. Extended Practice Exercises
 
-### Bài tập A — So sánh `AUTO` và `MANUAL`
+### Exercise A — Comparing `AUTO` and `MANUAL`
 
-Tạo hai Spring listeners hoạt động lần lượt trên queue test riêng.
+Create two Spring listeners running sequentially on dedicated test queues.
 
-- Với `AUTO`, listener commit DB rồi return. Assert DB state và không redelivery khi xử lý thành công.
-- Với `MANUAL`, xử lý xong nhưng **cố ý chưa ack** trong test có latch, quan sát Unacked; sau đó ack trên đúng channel.
-- Gây lỗi trong hai listener và kiểm tra chính sách requeue khác nhau.
-- Tắt listener/đóng channel ở lúc chưa ack, kiểm tra message được giao lại.
+- With `AUTO`, the listener commits to the DB and returns. Assert DB state and no redelivery on success.
+- With `MANUAL`, finish processing but **intentionally hold off on ACKing** in a latched test, observe Unacked; then ACK on the exact channel.
+- Trigger errors in both listeners and check differing requeue policies.
+- Stop the listener/close the channel while unacked, and verify the message is redelivered.
 
-**Tiêu chí:** giải thích được vì sao `AcknowledgeMode.AUTO` không tương đương broker `autoAck=true`.
+**Criteria:** explain why `AcknowledgeMode.AUTO` is not equivalent to broker `autoAck=true`.
 
-### Bài tập B — Thử retry và DLQ
+### Exercise B — Testing Retry and DLQ
 
-1. Tạo source queue có `x-dead-letter-exchange`/routing tới DLQ.
-2. Publish message có body sai định dạng.
-3. Consumer xác định lỗi vĩnh viễn và gọi `basicReject(tag,false)`.
-4. Assert message ở DLQ, death headers có lý do thích hợp.
-5. Phát lại có kiểm soát sau khi sửa dữ liệu, không publish vô hạn từ chính DLQ handler.
-6. Xác nhận message được xử lý idempotently.
+1. Create a source queue with `x-dead-letter-exchange`/routing to a DLQ.
+2. Publish a message with a malformed body.
+3. Consumer identifies a permanent failure and calls `basicReject(tag,false)`.
+4. Assert the message is in the DLQ and death headers carry the right reason.
+5. Replay in a controlled manner after fixing data, without infinitely republishing from the DLQ handler itself.
+6. Verify the message is processed idempotently.
 
-**Tiêu chí:** không cần “message biến mất khỏi source” mà phải chứng minh **message đã tới đích lỗi**.
+**Criteria:** do not rely on "the message vanished from source"—prove **the message reached the dead-letter destination**.
 
-### Bài tập C — Crash giữa commit và ack
+### Exercise C — Crash Between Commit and ACK
 
-1. Dùng DB test có unique constraint trên `eventId`.
-2. Worker A nhận event, commit transaction, bị kill/đóng channel trước ack.
-3. Worker B nhận lại cùng `eventId`.
-4. Assert DB side effect chỉ có một lần, B ack delivery mới.
-5. Đếm số lần delivery và log redelivered flag.
+1. Use a test DB with a unique constraint on `eventId`.
+2. Worker A receives the event, commits the transaction, and is killed/closes its channel before ACK.
+3. Worker B receives the same `eventId` again.
+4. Assert the DB side effect happens only once, and B ACKs the new delivery.
+5. Count deliveries and log the redelivered flag.
 
-**Tiêu chí:** **at-least-once delivery** không gây **double business effect**.
+**Criteria:** **at-least-once delivery** does not cause **double business effects**.
 
-### Bài tập D — Thử concurrency và prefetch
+### Exercise D — Testing Concurrency and Prefetch
 
-1. Cấu hình 2 consumer với prefetch 1 rồi 10, publish 100 sự kiện có ID.
-2. Chủ động trì hoãn một event của consumer A; để B tiếp tục xử lý.
-3. Nack requeue 1 message và quan sát consumer nào nhận lại.
-4. Assert tập ID xử lý thành công, không assert thứ tự tiêu thụ cố định.
-5. Đo thời gian xử lý, số Unacked và redelivery rate.
+1. Configure 2 consumers with prefetch 1 then 10, and publish 100 events with IDs.
+2. Intentionally delay one event on consumer A; let B continue processing.
+3. Nack-requeue 1 message and observe which consumer receives it again.
+4. Assert the full set of IDs completed successfully, without asserting fixed consumption order.
+5. Measure processing time, Unacked count, and redelivery rate.
 
-**Tiêu chí:** chứng minh được cơ chế cạnh tranh consumer và giới hạn prefetch mà không dựa vào giả định lịch chạy thread.
+**Criteria:** demonstrate consumer contention and prefetch limits without relying on thread-scheduling assumptions.
 
-### Bài tập E — Quorum queue phiên bản 4.3
+### Exercise E — Quorum Queue Version 4.3
 
-1. Tạo quorum queue có `delivery-limit=3` và DLQ rõ ràng trong môi trường test.
-2. So sánh kết quả sau nhiều lần `basicNack(requeue=true)` với `basicReject(requeue=true)`.
-3. Kiểm tra `x-delivery-count`, `x-acquired-count` khi broker hỗ trợ.
-4. Đối chiếu với RabbitMQ 4.2 trong một test profile khác nếu hệ thống có kế hoạch nâng cấp.
-5. Thiết kế lại retry nghiệp vụ nếu đang trông chờ nack làm tiêu thụ delivery limit.
+1. Create a quorum queue with `delivery-limit=3` and an explicit DLQ in a test environment.
+2. Compare outcomes after multiple `basicNack(requeue=true)` calls versus `basicReject(requeue=true)`.
+3. Inspect `x-delivery-count` and `x-acquired-count` where supported by the broker.
+4. Compare against RabbitMQ 4.2 in another test profile if planning an upgrade.
+5. Redesign application retries if relying on nack to consume the delivery limit.
 
-**Tiêu chí:** không khẳng định `nack(requeue=true)` sẽ tự đẩy message vào DLQ sau N lần trên RabbitMQ 4.3+.
+**Criteria:** do not assume `nack(requeue=true)` automatically routes messages to the DLQ after N attempts on RabbitMQ 4.3+.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. **Vì sao `basicAck(tag,false)` phải dùng trên channel nhận message?** — Delivery tag chỉ có hiệu lực trong phạm vi channel đó; ack sai channel có thể đóng channel hoặc tác động nhầm delivery khác.
-2. **Test gọi `channel.basicAck(...)` không throw đã đủ chứng minh broker xử lý message chưa?** — Chưa. Consumer ack là lệnh một chiều; cần quan sát state qua broker/đích nghiệp vụ.
-3. **`basicNack(tag,false,true)` có đồng nghĩa retry sau 5 giây không?** — Không. Nó requeue, có thể được giao lại ngay; muốn delayed retry cần cơ chế khác.
-4. **`basicNack(tag,false,false)` đảm bảo message chắc chắn đến DLQ?** — Chỉ khi DLX, binding, đích và quyền hoạt động đúng; nếu không message có thể bị loại bỏ.
-5. **Đóng channel còn unacked thì sao?** — Broker requeue các delivery chưa ack khi channel đóng/được phát hiện đã mất.
-6. **`redelivered=true` có cho biết số lần xử lý trước?** — Không. Nó là cờ delivery đã từng được giao và requeue, không phải counter nghiệp vụ.
-7. **Có thể dùng `x-death` để đếm mọi lần `nack(requeue=true)` không?** — Không, `x-death` phản ánh dead-letter events.
-8. **Tại sao `Ready=0` không chứng minh queue đã được xử lý xong?** — Message có thể đang Unacked ở consumer.
-9. **Tại sao integration test không nên vừa gọi `basicGet` vừa có `@RabbitListener` cùng queue?** — Hai consumer cạnh tranh; test có thể “ăn mất” message của listener.
-10. **Khác biệt của `basicAck(tag,true)`?** — Xác nhận mọi delivery chưa ack có tag ≤ tag trên cùng channel, nguy hiểm khi xử lý out-of-order.
-11. **Spring `AcknowledgeMode.AUTO` khác broker autoAck ở đâu?** — Spring container tự ack sau listener thành công; broker autoAck không đợi kết quả listener.
-12. **Spring có cách nào buộc không requeue khi listener lỗi?** — `defaultRequeueRejected=false` hoặc `AmqpRejectAndDontRequeueException` theo cơ chế error handling.
-13. **Tại sao test redelivery sau crash phải assert DB chỉ cập nhật một lần, không phải listener chỉ được gọi một lần?** — At-least-once cho phép xử lý lại; cần idempotency.
-14. **`basicNack(requeue=true)` có tiêu thụ quorum delivery limit trên RabbitMQ 4.3+ không?** — Không theo semantics mới; cần phân biệt `basicReject` và lỗi connection.
-15. **Vì sao cần unique queue mỗi test?** — Tránh backlog, consumer và acknowledgement của test khác ảnh hưởng kết quả.
-16. **Chờ `Thread.sleep(3000)` rồi assert luôn là phương án tốt?** — Không; dùng bounded await tới khi điều kiện thỏa mãn để nhanh và ít flaky.
-17. **Test failover một node đơn có chứng minh quorum HA không?** — Không. Phải thử trên cluster đủ replica/majority.
-18. **Lỗi đã đi DLQ có tự đảm bảo nghiệp vụ xử lý hoàn tất?** — Không. Cần quy trình xử lý DLQ, status/alert và replay có kiểm soát.
+1. **Why must `basicAck(tag,false)` be called on the channel that received the message?** — Delivery tags are scoped strictly to that channel; ACKing on the wrong channel can close the channel or affect another delivery.
+2. **Does calling `channel.basicAck(...)` without throwing prove the broker processed the message?** — No. Consumer ACK is a one-way command; inspect state via the broker or business destination.
+3. **Does `basicNack(tag,false,true)` mean retry after 5 seconds?** — No. It requeues immediately and can be redelivered right away; delayed retries need a different mechanism.
+4. **Does `basicNack(tag,false,false)` guarantee the message reaches the DLQ?** — Only when DLX, bindings, target, and permissions are valid; otherwise it may be discarded.
+5. **What happens when a channel with unacked messages closes?** — The broker requeues unacknowledged deliveries once the channel closure/loss is detected.
+6. **Does `redelivered=true` indicate how many times processing ran before?** — No. It is a boolean flag showing the delivery was previously dispatched and requeued, not a business counter.
+7. **Can `x-death` count every `nack(requeue=true)`?** — No, `x-death` reflects dead-letter events.
+8. **Why does `Ready=0` not prove the queue has been fully processed?** — Messages can still sit Unacked with a consumer.
+9. **Why shouldn't an integration test call both `basicGet` and `@RabbitListener` on the same queue?** — Both consumers compete; the test may steal messages from the listener.
+10. **How does `basicAck(tag,true)` differ?** — Confirms all unacked deliveries with tag ≤ tag on the same channel, which is dangerous under out-of-order processing.
+11. **How does Spring `AcknowledgeMode.AUTO` differ from broker `autoAck`?** — The Spring container ACKs after the listener succeeds; broker `autoAck` does not wait for listener results.
+12. **How can Spring force no-requeue when a listener fails?** — `defaultRequeueRejected=false` or `AmqpRejectAndDontRequeueException` per error-handling rules.
+13. **Why must a post-crash redelivery test assert the DB updated once rather than the listener ran once?** — At-least-once permits reprocessing; idempotency is required.
+14. **Does `basicNack(requeue=true)` consume the quorum delivery limit on RabbitMQ 4.3+?** — No under the new semantics; distinguish `basicReject` and connection failures.
+15. **Why does each test need a unique queue?** — Prevents leftover backlogs, consumers, and acknowledgements from other tests from skewing results.
+16. **Is waiting with `Thread.sleep(3000)` before asserting a good approach?** — No; use bounded awaits until the condition holds for speed and stability.
+17. **Does a single-node failover test prove quorum HA?** — No. Must test on a cluster with enough replicas/majority.
+18. **Does a failed message entering the DLQ mean business handling is complete?** — No. A DLQ workflow, status/alerts, and controlled replay are needed.
 
-## 16. Checklist trước khi merge
+## 16. Pre-Merge Checklist
 
-- [ ] Test sử dụng RabbitMQ instance riêng (Testcontainers hoặc test cluster), không dùng production.
-- [ ] Đã phân biệt consumer ack với publisher confirms.
-- [ ] Mỗi test có queue/`eventId` riêng, không có consumer cạnh tranh ngoài ý muốn.
-- [ ] Có test `basicAck(tag,false)` thành công và xác minh broker state.
-- [ ] Có test `basicNack(...,true)` redelivery nhưng không giả định “cùng consumer”.
-- [ ] Có test `basicNack(...,false)` và `basicReject(...,false)` đi DLQ khi topology đúng.
-- [ ] Có test channel/connection mất khi message chưa ack.
-- [ ] Có test invalid tag/double ack cô lập, không làm hỏng channel dùng chung.
-- [ ] Không dùng `basicAck(...,true)` khi xử lý message out-of-order.
-- [ ] Với Spring: test `AUTO`/`MANUAL` và error handler trong integration, không chỉ mock.
-- [ ] Có idempotency test crash sau DB commit, trước ack.
-- [ ] Có timeout hữu hạn, cleanup chắc chắn và không phụ thuộc `sleep` cố định.
-- [ ] Với quorum queue, đã pin broker version và test đúng delivery-limit semantics.
-- [ ] Có metric/log theo `eventId`, channel, tag, redelivered, retry và DLQ.
-- [ ] Chưa coi kết quả pass của test ack là bảo đảm exactly-once cho toàn hệ thống.
+- [ ] Tests use an isolated RabbitMQ instance (Testcontainers or test cluster), never production.
+- [ ] Consumer ACKs are distinguished from publisher confirms.
+- [ ] Each test has its own queue/`eventId`, with no unintended competing consumers.
+- [ ] Success `basicAck(tag,false)` is tested and broker state verified.
+- [ ] `basicNack(...,true)` redelivery is tested without assuming "same consumer".
+- [ ] `basicNack(...,false)` and `basicReject(...,false)` routing to DLQ are tested with proper topology.
+- [ ] Channel/connection loss with unacked messages is tested.
+- [ ] Invalid tag/double ACK tests are isolated so they do not break shared channels.
+- [ ] `basicAck(...,true)` is not used under out-of-order message processing.
+- [ ] For Spring: `AUTO`/`MANUAL` and error handlers are tested in integration, not only mocked.
+- [ ] Crash after DB commit before ACK is tested for idempotency.
+- [ ] Bounded timeouts, guaranteed cleanup, and no fixed `sleep` dependencies.
+- [ ] For quorum queues, broker version is pinned and exact delivery-limit semantics are tested.
+- [ ] Metrics/logs capture `eventId`, channel, tag, redelivered, retry, and DLQ.
+- [ ] Passing ACK tests are not treated as proof of system-wide exactly-once semantics.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Kiểm thử consumer reliability không chỉ là “callback có được gọi” mà là **sau mỗi nhánh xử lý, broker có còn trách nhiệm giao message, trả lại message hay chuyển nó đến nơi xử lý lỗi hay không**. Dùng unit tests để kiểm tra quyết định nghiệp vụ; dùng Testcontainers/RabbitMQ thật để kiểm tra ack/nack/requeue/DLX; cuối cùng dùng resilience tests để chứng minh redelivery sau crash không tạo side effect trùng.
+Testing consumer reliability is not just checking "whether the callback ran", but **whether after each processing branch the broker retains delivery responsibility, returns the message, or routes it to an error handler**. Use unit tests to check business decisions; use Testcontainers/real RabbitMQ to test ack/nack/requeue/DLX; and finally use resilience tests to prove redelivery after crashes causes no duplicate side effects.
 
-Điểm quan trọng nhất: **một message có thể được giao lại đúng theo thiết kế**, ngay cả khi nghiệp vụ đã commit. Hệ thống chỉ đáng tin cậy khi consumer ack đúng channel, timeout/retry có giới hạn, DLQ có đường đi xác minh được và xử lý nghiệp vụ **idempotent theo ID ổn định**.
+Most importantly: **a message can be redelivered by design**, even after business state committed. A system is only reliable when the consumer ACKs on the right channel, timeouts/retries are bounded, DLQs have verified paths, and business processing is **idempotent by a stable ID**.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tags, ack/nack/requeue, double ack và redelivery.
-- [RabbitMQ — Negative Acknowledgements](https://www.rabbitmq.com/docs/nack): `basic.nack`, `basic.reject`, `multiple` và requeue.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tags, ack/nack/requeue, double ACK, and redelivery.
+- [RabbitMQ — Negative Acknowledgements](https://www.rabbitmq.com/docs/nack): `basic.nack`, `basic.reject`, `multiple`, and requeue.
 - [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer lifecycle, redelivered flag, ack timeout.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery limit và khác biệt `nack`/`reject` từ RabbitMQ 4.3.
-- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest` và tích hợp kiểm thử listener.
-- [Spring AMQP — Resilience and Error Handling](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): retry, `defaultRequeueRejected` và recoverer.
-- [Spring AMQP — Handling Exceptions](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html): xử lý exception và hành vi container.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` và `RabbitMQContainer`.
-- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): broker cô lập trong JUnit test.
-
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery limits and `nack`/`reject` differences since RabbitMQ 4.3.
+- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, and listener test integration.
+- [Spring AMQP — Resilience and Error Handling](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): retries, `defaultRequeueRejected`, and recoverers.
+- [Spring AMQP — Handling Exceptions](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html): exception handling and container behavior.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` and `RabbitMQContainer`.
+- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): isolated broker in JUnit tests.

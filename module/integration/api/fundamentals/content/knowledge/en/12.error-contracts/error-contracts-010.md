@@ -1,10 +1,10 @@
-# Kết quả thành công một phần trong thao tác nhiều phần tử
+# Partial Success Results in Multi-Item Operations
 
-## 1. Khi một request có nhiều kết quả khác nhau
+## 1. When One Request Has Multiple Distinct Outcomes
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API được thiết kế như **hợp đồng giao tiếp giữa các hệ thống**. Hợp đồng đó phải giúp consumer hiểu request đã được xử lý đến đâu, dữ liệu nào thực sự thay đổi, lỗi nào có thể sửa và khi nào được phép thử lại. Điều này đặc biệt quan trọng khi **một request chứa nhiều phần tử**.
+In the **INTEGRATION_API_FUNDAMENTALS** module, APIs are designed as **communication contracts between systems**. That contract must help consumers understand how far a request was processed, which data actually changed, which errors can be fixed, and when retries are allowed. This becomes critical when **a single request contains multiple items**.
 
-Giả sử dịch vụ đặt hàng gửi một request để giữ tồn kho cho ba sản phẩm:
+Suppose an order service sends a request to reserve inventory for three products:
 
 ~~~http
 POST /v1/inventory-reservation-batches HTTP/1.1
@@ -22,49 +22,49 @@ Idempotency-Key: batch-checkout-9281
 }
 ~~~
 
-Hệ thống kho có thể xử lý như sau:
+The inventory system may process this as:
 
-- Dòng `line-1`: giữ được hai cuốn sách.
-- Dòng `line-2`: không đủ số lượng bút để giữ.
-- Dòng `line-3`: giữ được một chiếc túi.
+- Line `line-1`: reserved two books.
+- Line `line-2`: insufficient pen stock to reserve.
+- Line `line-3`: reserved one bag.
 
-Request không thể được diễn giải đơn giản bằng một nhãn **“toàn bộ thành công”** hoặc **“toàn bộ thất bại”**. Nếu chỉ trả HTTP 200 và `{"success":true}`, client có thể tưởng đã giữ đủ ba dòng. Nếu chỉ trả HTTP 500, client có thể tưởng không có dòng nào được giữ, rồi gửi lại và tạo yêu cầu trùng.
+The request cannot be described accurately with a single label like **"all succeeded"** or **"all failed."** Returning only HTTP 200 and `{"success":true}` misleads the client into assuming all three lines succeeded. Returning only HTTP 500 misleads the client into assuming none succeeded, prompting a resend that creates duplicates.
 
-**Thành công một phần (partial success)** là trường hợp kết quả của một thao tác nhiều phần tử có **ít nhất một phần tử hoàn tất thành công**, trong khi **một hoặc nhiều phần tử khác thất bại, chưa hoàn tất hoặc có kết quả chưa chắc chắn** theo hợp đồng.
+**Partial success** occurs when the outcome of a multi-item operation has **at least one item completed successfully**, while **one or more other items failed, remain pending, or have unconfirmed outcomes** per contract.
 
-Đây là vấn đề **thiết kế kết quả và lỗi** chứ không chỉ là bài toán chọn mã HTTP.
+This is a **result and error design problem**, not merely a matter of picking an HTTP status code.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau khi học, người thiết kế API cần biết:
+After this lesson, API designers should be able to:
 
-1. Phân biệt **atomic batch** với **best-effort batch**.
-2. Thiết kế response cho **kết quả từng phần tử**, gồm định danh, trạng thái và lỗi.
-3. Phân biệt **HTTP status của request tổng** với **kết quả nghiệp vụ của từng item**.
-4. Chọn chiến lược **retry, idempotency, đối soát và xử lý đồng thời** an toàn.
-5. Quản lý **partial success bất đồng bộ**, phân trang kết quả, bảo mật, hiệu năng và tương thích.
+1. Distinguish **atomic batches** from **best-effort batches**.
+2. Design responses for **per-item outcomes**, including identifiers, statuses, and errors.
+3. Separate **overall HTTP request status** from **per-item business outcomes**.
+4. Select safe **retry, idempotency, reconciliation, and concurrency** strategies.
+5. Manage **asynchronous partial success**, result pagination, security, performance, and compatibility.
 
-## 2. Trước hết phải chốt ngữ nghĩa của batch
+## 2. First, Lock Down Batch Semantics
 
-“Batch API” chỉ nói rằng một request gom nhiều item; nó **không tự quy định** các item được xử lý như một giao dịch hay có thể thành công riêng rẽ.
+"Batch API" merely states that one request bundles multiple items; it **does not automatically define** whether items execute as one transaction or can succeed independently.
 
-### 2.1. Hai mô hình phổ biến
+### 2.1. Two Common Models
 
-| Đặc tính | **Atomic batch — tất cả hoặc không gì** | **Best-effort batch — xử lý độc lập** |
+| Characteristic | **Atomic batch — all or nothing** | **Best-effort batch — independent processing** |
 | --- | --- | --- |
-| Đơn vị cam kết | Cả batch | Từng item hoặc nhóm item được định nghĩa |
-| Nếu một item không hợp lệ | Thường từ chối toàn bộ, không commit phần thay đổi | Có thể ghi nhận lỗi của item đó và tiếp tục item khác |
-| Khi một item lỗi giữa xử lý | Rollback toàn bộ thay đổi trong ranh giới transaction được cam kết | Giữ kết quả đã hoàn tất của những item khác |
-| Response khi mixed outcome | Không nên xảy ra nếu atomicity thực sự được bảo đảm | Cần mô tả thành công/thất bại theo từng item |
-| Ưu điểm | Consumer dễ hiểu bất biến xuyên các item | Tận dụng tiến độ, không để một item lỗi chặn tất cả |
-| Chi phí/rủi ro | Khó bảo đảm qua nhiều database hoặc đối tác | Recovery, retry và đối soát phức tạp hơn |
-| Ví dụ phù hợp | Chuyển khoản cân bằng giữa hai tài khoản trong cùng ranh giới transaction | Import dữ liệu, xử lý hồ sơ, giữ kho nhiều SKU độc lập |
+| Commitment unit | Entire batch | Individual item or defined item group |
+| If one item is invalid | Typically rejects entire batch without committing changes | Can record that item's error and continue with other items |
+| If an item fails mid-processing | Rolls back all writes within committed transaction boundary | Preserves completed outcomes for other items |
+| Response for mixed outcomes | Should not occur if atomicity is truly guaranteed | Must report success/failure per item |
+| Pros | Consumers easily reason about cross-item invariants | Salvages progress; one bad item does not block all others |
+| Cost / Risk | Hard to guarantee across multiple databases or partners | Recovery, retries, and reconciliation are more complex |
+| Good fit | Balanced ledger transfers within one transaction boundary | Data imports, record processing, independent multi-SKU holds |
 
-**Không có mô hình nào mặc định tốt hơn.** Phải chọn theo bất biến nghiệp vụ.
+**Neither model is universally better.** Choose according to business invariants.
 
-### 2.2. Ví dụ atomic batch
+### 2.2. Atomic Batch Example
 
-Một request chuyển một nhóm bút toán nội bộ yêu cầu tổng ghi Nợ và Có luôn cân bằng. Nếu thiếu bất kỳ bút toán nào, cả tập không được commit.
+A request posting internal accounting entries requires total debits to equal total credits. If any entry fails, the entire set must not commit.
 
 ~~~text
 BEGIN TRANSACTION
@@ -76,19 +76,19 @@ BEGIN TRANSACTION
 COMMIT
 ~~~
 
-Nếu validation hoặc transaction thất bại **trước commit**, hệ thống rollback các ghi trong transaction. Khi đó response toàn batch có thể là lỗi `422` hoặc `409` tùy nguyên nhân và hợp đồng, không cần thông báo “A thành công, B thất bại” vì chính sách **không cho phép commit một phần**.
+If validation or the transaction fails **before commit**, the system rolls back all transaction writes. The batch response can then be `422` or `409` depending on root cause and contract, without reporting "A succeeded, B failed" because policy **forbids partial commits**.
 
-Tuy nhiên, atomicity của một database **không tự mở rộng** sang cổng thanh toán, message broker hoặc dịch vụ ngoài. Nếu API gọi nhiều hệ thống và vẫn cam kết atomic batch xuyên chúng, phải có cơ chế phối hợp và phục hồi phù hợp; không được tuyên bố “all-or-nothing” chỉ vì code có lệnh `BEGIN TRANSACTION` ở một nơi.
+However, single-database atomicity **does not automatically extend** across payment gateways, message brokers, or external services. If an API spans multiple systems and still promises atomic batches across them, it must implement appropriate coordination and recovery—never claim "all-or-nothing" just because `BEGIN TRANSACTION` exists in one spot.
 
-### 2.3. Ví dụ best-effort batch
+### 2.3. Best-Effort Batch Example
 
-Một API nhập danh bạ với 1.000 địa chỉ email có thể cho phép 997 địa chỉ hợp lệ được tạo, ba địa chỉ còn lại trả lỗi riêng.
+A contact import API receiving 1,000 email addresses can allow the 997 valid addresses to be created while returning individual errors for the remaining three.
 
-Nếu chính sách đã công bố cho phép **độc lập từng item**, client có thể sửa ba lỗi thay vì gửi lại 1.000 item. Nhưng server phải cung cấp **bằng chứng đủ chi tiết** để xác định từng kết quả.
+When published policy permits **per-item independence**, the client can fix the three errors instead of resending all 1,000 items. Still, the server must return **sufficiently detailed evidence** to identify each outcome.
 
-### 2.4. Đặt tên chính sách rõ ràng
+### 2.4. Name the Policy Explicitly
 
-Một hợp đồng có thể dùng cấu hình riêng:
+A contract may use a dedicated setting:
 
 ~~~json
 {
@@ -100,35 +100,35 @@ Một hợp đồng có thể dùng cấu hình riêng:
 }
 ~~~
 
-`mode` là **trường do API tự định nghĩa**, không phải thành phần chuẩn của HTTP. Nếu API hỗ trợ cả `atomic` và `best_effort` thì phải mô tả điều kiện, quyền, giới hạn và cách phản hồi của từng chế độ. Nếu chỉ hỗ trợ một mô hình, thường đơn giản hơn khi **cố định chính sách theo endpoint** thay vì cho caller chọn tùy ý.
+`mode` is an **API-defined field**, not an HTTP standard property. If an API supports both `atomic` and `best_effort`, document conditions, permissions, limits, and response shapes for each mode. When supporting only one model, it is usually simpler to **fix the policy per endpoint** rather than letting callers pick arbitrarily.
 
-## 3. Ba cấp độ kết quả phải được phân biệt
+## 3. Three Result Levels Must Be Distinguished
 
-Trong thao tác nhiều item, ít nhất có ba cấp:
+In multi-item operations, there are at least three levels:
 
-| Cấp | Câu hỏi cần trả lời | Ví dụ |
+| Level | Question to Answer | Example |
 | --- | --- | --- |
-| **HTTP request** | Server đã tiếp nhận và xử lý request tổng ra sao? | HTTP 200, 201, 202, 422 hoặc 503 |
-| **Batch operation** | Công việc tổng đang chạy, hoàn tất, thất bại hay thành công một phần? | `completed_with_errors` |
-| **Item operation** | Mỗi phần tử đã thành công, thất bại, còn chờ hay chưa xác minh được? | `line-1=succeeded`, `line-2=failed` |
+| **HTTP request** | How did the server receive and process the overall request? | HTTP 200, 201, 202, 422, or 503 |
+| **Batch operation** | Is the overall job running, complete, failed, or partially successful? | `completed_with_errors` |
+| **Item operation** | Did each item succeed, fail, remain pending, or have an unconfirmed outcome? | `line-1=succeeded`, `line-2=failed` |
 
-Ba cấp này không phải lúc nào cũng kết thúc cùng lúc.
+These three levels do not always finish at the same time.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request: POST batch"] --> B{"Batch đã xử lý xong?"}
-    B -- "Chưa" --> C["HTTP 202 hoặc 201 tạo job<br/>batch state = queued/running"]
-    B -- "Rồi" --> D["HTTP 200 và bảng kết quả<br/>nếu hợp đồng hỗ trợ"]
+    A["HTTP request: POST batch"] --> B{"Batch processing finished?"}
+    B -- "No" --> C["HTTP 202 or 201 create job<br/>batch state = queued/running"]
+    B -- "Yes" --> D["HTTP 200 with results table<br/>if contract supports it"]
     D --> E["Item 1 = succeeded"]
     D --> F["Item 2 = failed"]
     D --> G["Item 3 = succeeded"]
     C --> H["GET /operations/{id}"]
-    H --> I["Batch state cuối<br/>kết quả từng item"]
+    H --> I["Final batch state<br/>per-item outcomes"]
 ~~~
 
-Với API đồng bộ, cả ba cấp có thể được diễn đạt trong một response. Với API bất đồng bộ, response đầu chỉ xác nhận **đã tiếp nhận hoặc tạo operation resource**, còn kết quả từng item được truy xuất sau.
+In synchronous APIs, all three levels can appear in one response. In asynchronous APIs, the initial response only confirms **acceptance or creation of an operation resource**, while per-item outcomes are retrieved afterward.
 
-**Quy tắc nền tảng:** Không dùng kết quả HTTP của lời gọi **tra cứu** để thay thế kết quả của **công việc đã được tra cứu**. Ví dụ:
+**Foundational rule:** Never substitute the HTTP status of a **lookup call** for the outcome of **the job being looked up**. Example:
 
 ~~~http
 GET /v1/batch-operations/BAT-19 HTTP/1.1
@@ -143,13 +143,13 @@ Content-Type: application/json
 }
 ~~~
 
-HTTP **200** nói rằng **GET trạng thái thành công**, còn `completed_with_errors` là **kết quả của batch**.
+HTTP **200** means **the status GET succeeded**, while `completed_with_errors` is the **batch's outcome**.
 
-## 4. Thiết kế response đồng bộ có thành công một phần
+## 4. Designing Synchronous Responses with Partial Success
 
-Giả sử endpoint `POST /v1/inventory-reservations:batchCreate` xử lý **đồng bộ** và trả một danh sách kết quả cho mọi item.
+Suppose `POST /v1/inventory-reservations:batchCreate` executes **synchronously** and returns a result list for every item.
 
-### 4.1. Request với clientItemId
+### 4.1. Request with `clientItemId`
 
 ~~~http
 POST /v1/inventory-reservations:batchCreate HTTP/1.1
@@ -168,9 +168,9 @@ Idempotency-Key: batch-ORD-9281-01
 }
 ~~~
 
-`clientItemId` do caller tạo để liên kết **đầu vào và đầu ra**. Hợp đồng phải quy định ID này **duy nhất trong batch**, độ dài và tập ký tự được phép. Nếu hai item cố tình trùng `clientItemId`, server phải xử lý theo quy tắc validation rõ ràng, không ghép nhầm kết quả.
+`clientItemId` is supplied by the caller to correlate **inputs and outputs**. The contract must mandate this ID be **unique within the batch**, with allowed length and characters. If two items intentionally duplicate `clientItemId`, the server must handle it per clear validation rules rather than misaligning results.
 
-### 4.2. Response ví dụ
+### 4.2. Example Response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -215,43 +215,43 @@ Content-Type: application/json
 }
 ~~~
 
-**Cách diễn giải response:**
+**Interpreting the response:**
 
-- HTTP **200** xác nhận server đã xử lý request batch thành công **theo hợp đồng best-effort** và đã tạo một **bảng kết quả đầy đủ**. Nó **không** khẳng định cả ba item thành công.
-- `state` cho biết kết quả tổng. `completed_with_errors` là **mã nghiệp vụ riêng của API**, không phải HTTP status chuẩn.
-- `results[]` có một phần tử ứng với từng `clientItemId`.
-- `status` trong mỗi phần tử là **mã diễn giải theo quy ước API**, tương tự ý nghĩa HTTP của một thao tác đơn, **không phải ba HTTP response thực sự đã được gửi**.
-- Item thành công có ID/URI để caller theo dõi hoặc dùng tiếp.
-- Item thất bại có **mã lỗi ổn định** và thông tin đủ để quyết định bước xử lý.
+- HTTP **200** confirms the server processed the batch request **under the best-effort contract** and produced a **complete result table**. It **does not** assert all three items succeeded.
+- `state` reports the aggregate outcome. `completed_with_errors` is a **custom API business code**, not a standard HTTP status.
+- `results[]` has one entry matching each `clientItemId`.
+- `status` inside each entry is an **API-convention status code**, analogous to a single operation's HTTP semantics, **not three separate HTTP responses transmitted**.
+- Succeeded items include IDs/URIs for downstream tracking or use.
+- Failed items carry a **stable error code** and enough context to decide the next action.
 
-Việc đưa `status` dạng 201/409 vào từng item **là lựa chọn thiết kế**, không phải quy tắc HTTP bắt buộc. Một API cũng có thể chỉ dùng `outcome` và `error.code`. Nếu kết hợp hai cách, phải định nghĩa tương quan chính xác, tránh mã 409 nhưng outcome lại `succeeded`.
+Putting `201`/`409` `status` numbers inside each item is a **design choice**, not an HTTP requirement. An API can equally use just `outcome` and `error.code`. If combining both, define exact correlations so status `409` never pairs with `outcome: succeeded`.
 
-### 4.3. Khi nào HTTP 200 hợp lý?
+### 4.3. When Is HTTP 200 Reasonable?
 
-200 phù hợp khi **request tổng đã được server xử lý như một thao tác batch**, và body có **kết quả chi tiết** đúng hợp đồng, bao gồm các lỗi item.
+200 fits when **the overall request was processed as a batch operation** and the body provides **detailed per-item outcomes** per contract, including item errors.
 
-Ví dụ: server đã đọc, validation và hoàn tất xử lý từng item, không còn item đang chạy và không có thất bại cấp hạ tầng khiến bảng kết quả thiếu độ tin cậy. Consumer phải đọc `state` và `results`, **không chỉ kiểm tra response.ok** rồi đánh dấu mọi item là thành công.
+For instance: the server parsed, validated, and finished processing every item, no items remain running, and no infrastructure failure compromised the reliability of the result table. Consumers must inspect `state` and `results`, **never checking only `response.ok`** and marking every item succeeded.
 
-Nếu **toàn bộ request sai cấu trúc, không được ủy quyền hoặc không thể xử lý theo hợp đồng**, dùng mã lỗi của **toàn request** thay vì cố nhét lỗi toàn bộ vào một body 200.
+If **the entire request is structurally invalid, unauthorized, or unprocessable per contract**, return a **whole-request error status** rather than cramming a global failure into a 200 body.
 
-## 5. Có nên dùng 207 Multi-Status, 206 Partial Content hoặc 202 Accepted?
+## 5. Should You Use `207 Multi-Status`, `206 Partial Content`, or `202 Accepted`?
 
-Đây là khu vực dễ nhầm khi thấy chữ “partial”.
+Seeing the word "partial" often causes confusion here.
 
-| Status HTTP | Ngữ nghĩa cơ bản | Có phù hợp với partial batch? |
+| HTTP Status | Core Semantics | Suitable for Partial Batches? |
 | --- | --- | --- |
-| **200 OK** | Request thành công theo ngữ nghĩa của method, có representation của kết quả | **Có thể**, nếu hợp đồng batch quy định response chứa kết quả riêng từng item |
-| **201 Created** | Đã tạo một hay nhiều tài nguyên và có primary created resource | **Có thể** khi request tạo **batch/job resource**, không mặc nhiên chỉ ra các item đều đã thành công |
-| **202 Accepted** | Request đã được chấp nhận để xử lý, nhưng xử lý chưa hoàn tất | **Có** khi batch bất đồng bộ; chưa phải kết quả cuối |
-| **206 Partial Content** | Server đáp ứng một phần representation theo **Range request** | **Không dùng** để báo “một số item trong batch thành công”; đây là ngữ nghĩa range, không phải partial business success |
-| **207 Multi-Status** | Mã từ **WebDAV**, cho biết có nhiều trạng thái cho nhiều tài nguyên/thao tác | Có thể thấy trong hệ sinh thái WebDAV; với JSON API thông thường **không mặc định dùng** |
-| **4xx/5xx** | Lỗi cấp request/protocol/server | Dùng khi yêu cầu tổng không thể được xử lý như cam kết, hoặc không đủ kết quả đáng tin cậy |
+| **200 OK** | Request succeeded per method semantics, returning a representation of the result | **Yes**, when the batch contract specifies per-item outcomes in the response body |
+| **201 Created** | One or more resources created, with a primary created resource | **Yes** when creating a **batch/job resource**, without implying all inner items succeeded |
+| **202 Accepted** | Request accepted for processing, not yet complete | **Yes** for async batches; not yet the final result |
+| **206 Partial Content** | Server delivers part of a representation for a **Range request** | **Never use** to mean "some batch items succeeded"; this is byte/unit range semantics, not partial business success |
+| **207 Multi-Status** | Code from **WebDAV**, conveying multiple statuses across resources/operations | Seen in WebDAV ecosystems; in ordinary JSON APIs **not used by default** |
+| **4xx/5xx** | Request/protocol/server-level failure | Use when the overall request cannot be processed as committed or lacks reliable results |
 
-### 5.1. Vì sao không dùng 206?
+### 5.1. Why Not Use `206`?
 
-`206 Partial Content` thuộc cơ chế **range requests**, ví dụ client yêu cầu các byte 0–999 của một tệp. Nó **không** nói rằng 60% giao dịch nghiệp vụ thành công.
+`206 Partial Content` belongs to **range requests**, such as a client requesting bytes 0–999 of a file. It **does not** mean 60% of business transactions succeeded.
 
-Sai:
+Wrong:
 
 ~~~http
 HTTP/1.1 206 Partial Content
@@ -260,24 +260,24 @@ Content-Type: application/json
 {"succeeded":2,"failed":1}
 ~~~
 
-Nếu đây là kết quả batch, status này làm client, cache hoặc thư viện trung gian hiểu sai ngữ nghĩa HTTP. Hãy dùng một status phù hợp với **thao tác batch**, rồi diễn đạt kết quả hỗn hợp trong body theo schema rõ ràng.
+For a batch outcome, this status misleads clients, caches, and intermediaries about HTTP semantics. Use a status matching **the batch operation**, and express mixed outcomes inside a clearly defined response schema.
 
-### 5.2. 207 Multi-Status là gì?
+### 5.2. What Is `207 Multi-Status`?
 
-`207 Multi-Status` được định nghĩa trong **WebDAV (RFC 4918)** để biểu diễn nhiều status cho nhiều tài nguyên hoặc hoạt động. WebDAV có cấu trúc response riêng thường dựa trên XML.
+`207 Multi-Status` is defined in **WebDAV (RFC 4918)** to represent multiple statuses for multiple resources or operations. WebDAV defines its own response format, typically XML-based.
 
-Với một JSON API thông thường:
+For a typical JSON API:
 
-- Không có quy tắc chung rằng **mọi mixed outcome phải trả 207**.
-- Nếu sử dụng 207 ngoài WebDAV, phải **định nghĩa body, status từng item, hành vi client, SDK và gateway**; đừng giả định toolchain tự hiểu mọi item status.
-- Một số consumer chỉ kiểm tra nhóm 2xx, nên **vẫn phải đọc body** dù nhận 207.
-- Với nhiều API, **200 cùng `results[]` có hợp đồng rõ** đơn giản và tương thích hơn.
+- There is no universal rule that **all mixed outcomes must return 207**.
+- If using 207 outside WebDAV, you must **specify body shape, per-item statuses, client/SDK behavior, and gateway handling**; never assume tooling understands item statuses automatically.
+- Some consumers only check `2xx`, so they **must still inspect the body** even when receiving 207.
+- For many APIs, **200 with a clearly contracted `results[]`** is simpler and more compatible.
 
-Không nên tạo “chuẩn” toàn hệ thống bằng một status lạ nếu phần quan trọng hơn là **ngữ nghĩa từng item** còn chưa thống nhất.
+Do not invent an organization-wide "standard" around an uncommon status code when the more important piece—**per-item semantics**—remains undefined.
 
-### 5.3. 201 và tài nguyên batch được tạo
+### 5.3. `201` and a Created Batch Resource
 
-Nếu request tạo một **tài nguyên batch operation** có URI bền vững:
+If the request creates a **batch operation resource** with a durable URI:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -290,9 +290,9 @@ Content-Type: application/json
 }
 ~~~
 
-201 xác nhận **batch resource đã được tạo**. Nó **không** cam kết rằng tất cả reservation bên trong đã được tạo xong. Bên cung cấp phải mô tả rõ **tài nguyên nào được tạo**, thế nào là trạng thái cuối và cách tra cứu.
+201 confirms **the batch resource was created**. It **does not** promise all contained reservations finished creating. The provider must document **which resource was created**, what terminal states look like, and how to query them.
 
-### 5.4. 202 cho batch chạy nền
+### 5.4. `202` for Background Batches
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -306,22 +306,22 @@ Content-Type: application/json
 }
 ~~~
 
-202 là **noncommittal** đối với kết quả xử lý cuối. Hợp đồng cần đưa ra cách theo dõi trạng thái, và hệ thống nên ghi nhận yêu cầu một cách bền vững trước khi cam kết đã tiếp nhận. Không được báo 202 rồi làm mất yêu cầu nếu process dừng mà không có cơ chế khôi phục.
+202 is **noncommittal** regarding the final processing outcome. The contract must provide a way to monitor progress, and the system should durably persist the request before confirming acceptance. Never return 202 and then drop the request if a process crashes without recovery.
 
-## 6. Lỗi của cả batch khác với lỗi của một item
+## 6. Batch-Level Errors vs. Item-Level Errors
 
-### 6.1. Lỗi cấp request/batch
+### 6.1. Request/Batch-Level Errors
 
-Đây là các lỗi khiến server **không thể tin cậy xử lý yêu cầu tổng** theo hợp đồng:
+These errors prevent the server from **reliably processing the overall request** per contract:
 
-- Body không phải JSON hợp lệ hoặc sai schema tổng.
-- Không có `items`, `items` không phải array, vượt `maxItems`.
-- Thiếu xác thực hoặc không có quyền gọi endpoint.
-- Chế độ xử lý không được hỗ trợ hoặc tham số batch mâu thuẫn.
-- Không thể lưu job/operation một cách bền vững khi API đang cam kết đã tiếp nhận.
-- Hệ thống không thể xác minh kết quả tổng và không có cơ chế cung cấp trạng thái đáng tin.
+- Body is invalid JSON or fails top-level schema.
+- Missing `items`, `items` is not an array, or exceeds `maxItems`.
+- Missing authentication or unauthorized to call the endpoint.
+- Unsupported processing mode or conflicting batch parameters.
+- Unable to durably persist the job/operation when promising acceptance.
+- System cannot verify overall outcomes and lacks a reliable status reporting path.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /v1/inventory-reservations:batchCreate HTTP/1.1
@@ -340,62 +340,62 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Trong trường hợp này, server **không xử lý từng item** bởi `items` không có kiểu phù hợp. Trả lỗi cấp request rõ ràng tốt hơn bịa một `results[]` cho nội dung không thể duyệt.
+Here, the server **does not process individual items** because `items` has the wrong type. Returning a clear request-level error is far better than fabricating `results[]` for uniterable input.
 
-### 6.2. Lỗi cấp item
+### 6.2. Item-Level Errors
 
-Đây là các lỗi khi batch hợp lệ về cấu trúc nhưng **một item cụ thể** không đáp ứng điều kiện:
+These occur when the batch structure is valid, yet **a specific item** fails conditions:
 
-| Lỗi | Ví dụ | Quyết định thường phù hợp |
+| Error | Example | Typical Appropriate Decision |
 | --- | --- | --- |
-| Validation | `quantity=0` cho dòng 2 | Chỉ dòng 2 lỗi nếu hợp đồng cho phép xử lý độc lập |
-| Không tìm thấy | SKU không tồn tại | Lỗi item có `clientItemId` và mã ổn định |
-| Xung đột nghiệp vụ | Không đủ tồn kho | Mã `INSUFFICIENT_STOCK`, caller phải quyết định thay quantity/sản phẩm |
-| Thiếu quyền trên item | Truy cập kho của tenant khác | Lỗi item hoặc từ chối toàn batch tùy chính sách an toàn |
-| Rate limit theo item | Đối tác giới hạn từng yêu cầu | Thông tin retry phù hợp; không tự động retry mọi item |
-| Downstream timeout | Chưa xác minh được kết quả giữ hàng | **Không tự nói “failed chưa thay đổi”** nếu trạng thái còn bất định |
+| Validation | `quantity=0` on line 2 | Fail only line 2 if contract allows independent items |
+| Not found | SKU does not exist | Item error with `clientItemId` and stable code |
+| Business conflict | Insufficient inventory | Code `INSUFFICIENT_STOCK`; caller chooses new quantity/product |
+| Item authorization failure | Accessing another tenant's warehouse | Item error or reject entire batch per security policy |
+| Per-item rate limit | Partner throttles individual calls | Appropriate retry info; do not auto-retry every item |
+| Downstream timeout | Reservation result unconfirmed | **Never claim "failed without changes"** if state is uncertain |
 
-**Điểm khó:** Một lỗi kỹ thuật không phải lúc nào cũng cho phép kết luận item **không có tác dụng phụ**. Nếu downstream đã commit nhưng response bị mất, item có thể ở trạng thái **unknown/pending reconciliation** thay vì thất bại chắc chắn.
+**Hard case:** A technical failure does not always justify concluding an item **had zero side effects**. If downstream committed yet the response dropped, the item may sit in **unknown/pending reconciliation** rather than definite failure.
 
-### 6.3. Một lỗi có thể làm dừng cả batch không?
+### 6.3. Can One Error Halt the Entire Batch?
 
-Có, nếu hợp đồng công bố **fail-fast**, **atomic batch**, hoặc một item gây vi phạm bất biến toàn cục. Ví dụ yêu cầu thanh toán hàng loạt phải giới hạn tổng số tiền hay tài khoản phải cùng chủ sở hữu.
+Yes, if the contract specifies **fail-fast**, **atomic batch**, or an item violates a global invariant (e.g., total batch payment cap or matching account ownership).
 
-Hợp đồng cần trả lời:
+The contract must answer:
 
-1. Khi gặp item lỗi, server **tiếp tục hay dừng**?
-2. Các item đã commit trước khi dừng có giữ nguyên không?
-3. Các item chưa được thử có trạng thái gì — `skipped`, `not_started` hay `pending`?
-4. Consumer có được gửi lại item chưa chạy không?
+1. Upon hitting a failed item, does the server **continue or stop**?
+2. Are items committed prior to stopping preserved?
+3. What status do unattempted items receive—`skipped`, `not_started`, or `pending`?
+4. Can consumers resubmit unexecuted items?
 
-Không dùng `failed` cho item **chưa từng được thực thi**, bởi hai trạng thái đó dẫn tới quyết định retry khác nhau.
+Never label **unexecuted** items as `failed`, because those two states drive completely different retry decisions.
 
-## 7. Một schema kết quả từng item dễ sử dụng cần gì?
+## 7. What Makes a Per-Item Result Schema Easy to Use?
 
-Một hợp đồng partial batch tốt thường có **định danh đối chiếu**, **trạng thái**, **kết quả** và **thông tin phục hồi**.
+A solid partial batch contract usually includes **correlation IDs**, **status**, **results**, and **recovery metadata**.
 
-| Trường | Mục đích | Khuyến nghị |
+| Field | Purpose | Recommendation |
 | --- | --- | --- |
-| `clientItemId` | Ghép input và output | Do client tạo, duy nhất trong batch, giữ nguyên khi retry cùng ý định |
-| `outcome` | Trạng thái xử lý item | Enum được công bố: `succeeded`, `failed`, `pending`, `unknown`, `skipped`... |
-| `resourceId` / `resourceUri` | Định danh tài nguyên đã tạo/thay đổi | Trả khi có kết quả thành công cần dùng tiếp |
-| `error.code` | Mã lỗi ổn định để lập trình xử lý | Không phụ thuộc văn bản/ngôn ngữ `message` |
-| `error.message` | Giải thích dễ hiểu | Không chứa stack trace hoặc bí mật |
-| `error.field` / `path` | Vị trí sai trong input | Quy ước JSON Pointer hoặc tên field rõ |
-| `error.retryable` | Gợi ý xử lý lỗi | Chỉ là **gợi ý** cùng chính sách idempotency, không thay thế kiểm tra an toàn |
-| `status` | Mã tương tự HTTP cho item | Chỉ dùng nếu đã chuẩn hóa ý nghĩa và quan hệ với `outcome` |
-| `updatedAt` / `completedAt` | Thời điểm kết quả được ghi nhận | Phải phân biệt timestamp server và timestamp từ downstream |
-| `operationId` | Theo dõi item đang chạy/không chắc chắn | Đảm bảo API status có phân quyền |
+| `clientItemId` | Matches input to output | Client-supplied, unique within batch, preserved on retries of same intent |
+| `outcome` | Item processing state | Published enum: `succeeded`, `failed`, `pending`, `unknown`, `skipped`... |
+| `resourceId` / `resourceUri` | Identifier of created/modified resource | Return whenever succeeded outcome needs downstream reference |
+| `error.code` | Stable error code for programmatic handling | Independent of `message` wording/language |
+| `error.message` | Human-readable explanation | Free of stack traces or secrets |
+| `error.field` / `path` | Faulty input location | Clear JSON Pointer or field-naming convention |
+| `error.retryable` | Error handling hint | **Hint only** alongside idempotency policy; never replaces safety checks |
+| `status` | HTTP-like code for the item | Use only if semantics and relation to `outcome` are standardized |
+| `updatedAt` / `completedAt` | Timestamp result was recorded | Distinguish server timestamp from downstream timestamp |
+| `operationId` | Tracks running/uncertain item | Ensure status endpoint enforces authorization |
 
-### 7.1. Luôn có cách ghép đúng item
+### 7.1. Always Provide Exact Item Matching
 
-**Không chỉ dựa vào thứ tự phần tử** trong `results[]` để suy ra tương ứng với `items[]`. Server có thể xử lý song song và trả kết quả theo thứ tự hoàn thành. Một client an toàn nên dựa vào `clientItemId` hoặc ID ổn định tương đương.
+**Never rely solely on array index order** in `results[]` to align with `items[]`. Servers may process items concurrently and return results in completion order. Safe clients correlate using `clientItemId` or an equivalent stable identifier.
 
-Nếu API yêu cầu giữ đúng thứ tự input, điều đó cần được công bố và kiểm thử, nhưng định danh item vẫn giúp log, retry và đối soát chính xác hơn.
+If an API guarantees preserving input order, document and test it—yet item IDs still make logs, retries, and reconciliation far more reliable.
 
-### 7.2. Phân biệt “failed” với “unknown”
+### 7.2. Distinguishing `failed` from `unknown`
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -410,48 +410,48 @@ Ví dụ:
 }
 ~~~
 
-`retryable:false` trong ví dụ có nghĩa client **không nên phát lại trực tiếp ngay**, bởi kết quả lần đầu chưa được xác minh. Nó **không** có nghĩa thao tác đã thất bại; contract có thể yêu cầu tra cứu hoặc đợi đối soát.
+`retryable:false` here tells the client **not to immediately replay directly**, since the first attempt's outcome is unconfirmed. It **does not** mean the operation failed; the contract may require polling or waiting for reconciliation.
 
-### 7.3. Kết quả thành công vẫn cần thông tin đủ dùng
+### 7.3. Successful Outcomes Still Need Enough Info
 
-Không nên chỉ trả:
+Avoid returning only:
 
 ~~~json
 {"clientItemId":"line-1","success":true}
 ~~~
 
-nếu caller cần resource ID, trạng thái mới, ETag hoặc URL. Với thao tác tạo hàng loạt, trả `resourceId`/`resourceUri` giúp caller tránh **tìm lại bằng nội dung không duy nhất**.
+when callers need the resource ID, new state, ETag, or URL. For bulk creation, returning `resourceId`/`resourceUri` prevents callers from **re-querying by non-unique attributes**.
 
-### 7.4. Giới hạn độ dài và độ chi tiết
+### 7.4. Bounding Size and Verbosity
 
-Response chứa hàng nghìn lỗi có thể rất lớn. Cần quy định `maxItems`, giới hạn chiều dài `message`, cách trả nhiều lỗi validation cho cùng một item, và khi nào chuyển sang **job resource + phân trang kết quả**.
+A response carrying thousands of errors grows huge. Specify `maxItems`, `message` length limits, how multiple validation errors on a single item are represented, and when to switch to a **job resource + paginated results**.
 
-## 8. Định nghĩa tập trạng thái và phép kiểm tra nhất quán
+## 8. Defining the State Set and Consistency Checks
 
-Một mô hình kết quả có thể dùng:
+A result model can use:
 
-| Item outcome | Ý nghĩa hợp đồng |
+| Item Outcome | Contract Meaning |
 | --- | --- |
-| `succeeded` | Thao tác item đã hoàn tất và tác dụng phụ chính đã được xác nhận theo phạm vi cam kết |
-| `failed` | Thao tác có kết quả lỗi cuối và hệ thống biết đủ để hướng dẫn xử lý; cần mô tả có còn tác dụng phụ không |
-| `pending` | Đã được chấp nhận/xếp hàng hoặc đang chạy, chưa có kết quả cuối |
-| `skipped` | Item chưa được thực thi vì chính sách fail-fast, phụ thuộc hoặc lọc |
-| `unknown` | Chưa xác minh được đã commit hay chưa; cần trạng thái/đối soát |
+| `succeeded` | Item operation finished and primary side effects are confirmed within committed scope |
+| `failed` | Operation reached a terminal error and the system knows enough to guide handling; clarify whether any side effects remain |
+| `pending` | Accepted/queued or running, no terminal result yet |
+| `skipped` | Item was never executed due to fail-fast policy, failed dependency, or filtering |
+| `unknown` | Unconfirmed whether committed; requires status check/reconciliation |
 
-Đây là **một taxonomy đề xuất**, không phải enum của HTTP. API có thể dùng tên khác, nhưng phải có các trạng thái diễn đạt được **điều thực sự biết**.
+This is a **recommended taxonomy**, not an HTTP enum. APIs can pick other names as long as states faithfully express **what is actually known**.
 
-### Không nên dùng `failed` quá rộng
+### Do Not Overuse `failed`
 
-Một item có thể:
+An item can:
 
-1. Thất bại ở validation **trước khi có bất kỳ tác dụng phụ**.
-2. Thất bại trong transaction và được rollback toàn bộ trong ranh giới đã cam kết.
-3. Gặp timeout lúc commit, server **không biết chắc** đã commit hay chưa.
-4. Hoàn tất bước A ở hệ thống này, nhưng bước B ở hệ thống khác thất bại.
+1. Fail validation **before any side effects occur**.
+2. Fail mid-transaction and roll back completely within committed boundaries.
+3. Time out during commit so the server **cannot tell** whether it committed.
+4. Complete Step A in one system while Step B in another system fails.
 
-Nếu tất cả đều là `failed`, client có thể retry trường hợp 3 và 4 rồi tạo giao dịch trùng. Khi cần, mở rộng response bằng `resolutionState` hoặc `effectState` rõ ràng; không cố nhét toàn bộ trạng thái vào một boolean.
+If all four report `failed`, clients may retry cases 3 and 4 and create duplicates. Where needed, extend responses with explicit `resolutionState` or `effectState` fields instead of cramming everything into a boolean.
 
-Ví dụ một item có tác dụng phụ từng phần:
+Example of an item with partial side effects:
 
 ~~~json
 {
@@ -465,13 +465,13 @@ Ví dụ một item có tác dụng phụ từng phần:
 }
 ~~~
 
-Trường `effectState` trong ví dụ là quy ước tự thiết kế. Consumer cần xử lý đúng: **không tự coi tiền đã được hoàn hay hàng đã được giải phóng** chỉ vì `outcome` là failed.
+`effectState` here is a custom design convention. Consumers must handle it properly: **never assume funds were refunded or stock was released** solely because `outcome` is `failed`.
 
-## 9. Khi nào trả summary và cách đối chiếu số lượng?
+## 9. When to Return Summaries and How to Reconcile Counts
 
-Một summary giúp client hiểu nhanh batch, nhưng phải khớp với các item và quy tắc đếm.
+A summary gives clients a quick overview, yet must stay consistent with items and counting rules.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -488,30 +488,30 @@ Ví dụ:
 }
 ~~~
 
-Nếu mỗi item có **đúng một** outcome trong năm trạng thái trên, bất biến đếm phải là:
+If each item has **exactly one** outcome from those five states, the counting invariant must hold:
 
 ~~~text
 total = succeeded + failed + pending + skipped + unknown
 5     = 2         + 1      + 0       + 1       + 1
 ~~~
 
-Nếu API cho phép một item vừa `failed` vừa `compensation_pending`, phải đặt trạng thái bù trừ ở **trường khác**, không đếm một item hai lần vào các nhóm outcome cùng cấp.
+If an API allows an item to be both `failed` and `compensation_pending`, place compensation state in **a separate field**, never double-counting one item across peer outcome buckets.
 
-### 9.1. Summary trong response phân trang
+### 9.1. Summaries in Paginated Responses
 
-Với batch lớn, `results[]` có thể chỉ chứa **một trang** trong khi `summary` thống kê **toàn bộ batch**. Cần ghi rõ:
+For large batches, `results[]` may hold **only one page** while `summary` covers **the entire batch**. Clarify:
 
-- `summary.total` là toàn batch hay trang hiện tại?
-- `results.length` là số item trong trang hay tổng số kết quả?
-- `nextCursor` có được dùng để lấy trang tiếp theo không?
-- Summary đang là số **tạm thời khi job đang chạy** hay số cuối?
-- Khi trạng thái thay đổi trong lúc phân trang, client có được một **snapshot nhất quán** không?
+- Does `summary.total` cover the whole batch or the current page?
+- Is `results.length` the page count or total count?
+- Is `nextCursor` used to fetch subsequent pages?
+- Are summary numbers **provisional while the job runs** or final?
+- When state changes during pagination, do clients get a **consistent snapshot**?
 
-Không cho client tự suy rằng `summary.total === results.length` nếu response đã được phân trang.
+Never let clients assume `summary.total === results.length` when responses are paginated.
 
-### 9.2. Các trạng thái của batch
+### 9.2. Batch States
 
-Một mô hình có thể gồm:
+A state model can look like:
 
 ~~~text
 accepted -> running -> completed
@@ -520,13 +520,13 @@ accepted -> running -> completed
                     -> needs_reconciliation
 ~~~
 
-`completed_with_errors` có thể bao gồm các item `succeeded` và `failed` đã có kết quả cuối. Nếu còn `unknown` hoặc các tác vụ bù trừ chưa hoàn tất, có thể dùng `needs_reconciliation` thay vì khẳng định kết thúc hoàn toàn. Hợp đồng phải nêu rõ tiêu chí **terminal state**.
+`completed_with_errors` covers batches where all items reached terminal `succeeded` or `failed` outcomes. If `unknown` items or incomplete compensations remain, `needs_reconciliation` is safer than claiming complete termination. Contracts must clearly define **terminal states**.
 
-## 10. Idempotency ở hai phạm vi: batch và từng item
+## 10. Idempotency at Two Scopes: Batch and Individual Item
 
-Thành công một phần gây một vấn đề đặc biệt: **retry nguyên batch có thể xử lý lại những item đã thành công**.
+Partial success poses a unique trap: **retrying the whole batch can re-execute items that already succeeded**.
 
-### 10.1. Ví dụ mất response
+### 10.1. Lost Response Example
 
 ~~~mermaid
 sequenceDiagram
@@ -540,41 +540,41 @@ sequenceDiagram
     D-->>B: B failed
     B->>D: Reserve C
     D-->>B: C succeeded
-    B--xC: Response bị mất
-    Note over C: Client thấy timeout, không biết kết quả
-    C->>B: Retry cùng K và payload
-    B-->>C: Trả lại hoặc tra cứu kết quả cùng ý định
+    B--xC: Response lost
+    Note over C: Client sees timeout, outcome unknown
+    C->>B: Retry same K and payload
+    B-->>C: Replay or look up results for same intent
 ~~~
 
-Nếu server không hỗ trợ chống trùng, request thứ hai có thể tạo thêm reservation cho A và C.
+Without duplicate protection, the second request could create extra reservations for A and C.
 
-### 10.2. Idempotency key của batch
+### 10.2. Batch-Level Idempotency Key
 
-Client có thể gửi:
+Clients can send:
 
 ~~~http
 Idempotency-Key: batch-ORD-9281-01
 ~~~
 
-Một hợp đồng idempotency ở cấp batch cần quy định:
+A batch-level idempotency contract must specify:
 
-| Quy tắc | Yêu cầu |
+| Rule | Requirement |
 | --- | --- |
-| **Scope** | Khóa được phân vùng theo tenant, caller, endpoint/operation |
-| **Payload fingerprint** | Cùng khóa với nội dung khác bị từ chối, không biến thành batch mới |
-| **Thời hạn lưu** | Server lưu kết quả/operation bao lâu, client được retry trong cửa sổ nào |
-| **Concurrent duplicate** | Hai request cùng khóa đến đồng thời không cùng thực hiện hai batch |
-| **Kết quả phát lại** | Trả batch ID, location, trạng thái và kết quả như thế nào |
-| **Batch chạy dở** | Request cùng khóa trả cùng operation, không tạo một job độc lập nữa |
-| **Bảo mật** | Một tenant không dùng khóa để lấy kết quả của tenant khác |
+| **Scope** | Keys partitioned by tenant, caller, endpoint/operation |
+| **Payload fingerprint** | Same key with different content is rejected, never run as a new batch |
+| **Retention TTL** | How long results/operations persist and client retry window |
+| **Concurrent duplicate** | Two concurrent requests with the same key never execute two batches |
+| **Replay output** | How batch ID, location, state, and results replay |
+| **In-flight batch** | Request with same key returns existing operation, never spawns an independent job |
+| **Security** | One tenant cannot use a key to read another tenant's results |
 
-**Header idempotency không tự tạo bảo đảm**. Server phải lưu bản ghi khóa, nhận diện request trùng và phối hợp việc ghi kết quả với thay đổi nghiệp vụ trong một ranh giới nhất quán phù hợp.
+**An idempotency header creates no guarantees on its own.** The server must persist key records, detect duplicates, and coordinate result persistence with business mutations inside an appropriate consistency boundary.
 
-### 10.3. Chống trùng theo từng item
+### 10.3. Per-Item Duplicate Protection
 
-Giả sử caller muốn sửa ba item thất bại rồi gửi lại **chỉ ba item ấy** trong một batch mới. Idempotency key của batch cũ có thể **không áp dụng** cho batch mới với payload khác.
+Suppose a caller fixes three failed items and resubmits **only those three items** in a new batch. The old batch's idempotency key **cannot apply** to the new batch with a different payload.
 
-Vì vậy có thể cần **định danh ý định nghiệp vụ cho item**, chẳng hạn:
+Hence **per-item business intent identifiers** may be needed, such as:
 
 ~~~json
 {
@@ -590,25 +590,25 @@ Vì vậy có thể cần **định danh ý định nghiệp vụ cho item**, ch
 }
 ~~~
 
-`itemRequestId` trong ví dụ có thể được server dùng để nhận diện cùng một yêu cầu giữ hàng. Nhưng **sửa quantity từ 5 xuống 3 là một ý định khác** nếu hợp đồng coi lượng giữ hàng là một phần của payload fingerprint. Không được vô điều kiện tái sử dụng định danh của yêu cầu cũ với nội dung mới.
+`itemRequestId` here lets the server recognize the exact same reservation request. Yet **changing quantity from 5 to 3 is a different intent** if the contract includes quantity in the payload fingerprint. Never unconditionally reuse an old intent's identifier for modified content.
 
-Một thiết kế rõ ràng có thể chọn:
+A clear design can layer:
 
-- **Batch key** bảo vệ việc gửi lại cùng batch.
-- **Item operation key** bảo vệ từng thao tác khi được tách ra hoặc retry độc lập.
-- **Business uniqueness constraint** bảo vệ bất biến như một reservation hoạt động cho cùng order line.
+- **Batch key** protecting resends of the same batch.
+- **Item operation key** protecting individual items when split out or retried independently.
+- **Business uniqueness constraint** protecting invariants such as one active reservation per order line.
 
-Các lớp này bổ sung cho nhau; không cần tất cả nếu bài toán đơn giản hơn, nhưng phải chọn đủ để bảo đảm đúng với nghiệp vụ.
+These layers complement one another; simpler problems need fewer layers, as long as chosen guards uphold business invariants.
 
-### 10.4. Retry chỉ các item phù hợp
+### 10.4. Retry Only Eligible Items
 
-Nếu item `line-2` thất bại do thiếu hàng, retry ngay cùng quantity có thể không có ích. Caller có thể cần chọn sản phẩm khác, giảm số lượng hoặc đợi tồn kho thay đổi. Nếu lỗi là 503 tạm thời và operation có idempotency, retry có thể phù hợp.
+If `line-2` failed due to insufficient stock, retrying immediately with the same quantity accomplishes nothing. Callers may need to pick another SKU, lower quantity, or wait for restocking. If the error was a transient 503 and the operation is idempotent, retrying can make sense.
 
-Không gộp mọi `failed` thành “retry ngay”, và đặc biệt **không retry tự động item `unknown`** trước khi xác minh xem tác dụng phụ đã commit chưa.
+Never treat every `failed` item as "retry now," and especially **never auto-retry `unknown` items** before verifying whether side effects committed.
 
-## 11. Chỉ dẫn retry cần là một hợp đồng, không phải phỏng đoán
+## 11. Retry Guidance Must Be a Contract, Not Guesswork
 
-Một response item có thể chứa:
+An item result might include:
 
 ~~~json
 {
@@ -623,50 +623,50 @@ Một response item có thể chứa:
 }
 ~~~
 
-`retryAfterSeconds` là **trường ứng dụng tự định nghĩa**, không phải header HTTP `Retry-After`. Trong trường hợp này, 30 giây chỉ là **gợi ý bắt đầu retry**, vẫn phải xét quota, deadline, idempotency và khả năng kết quả trước đã có tác dụng phụ.
+`retryAfterSeconds` is a **custom application field**, not the HTTP `Retry-After` header. Here, 30 seconds is simply a **suggested wait before retrying**, still subject to quotas, deadlines, idempotency, and whether prior side effects occurred.
 
-### 11.1. Bảng quyết định theo loại item
+### 11.1. Decision Table by Item Outcome
 
-| Kết quả | Hành động của consumer |
+| Outcome | Consumer Action |
 | --- | --- |
-| `succeeded` với resource ID | Lưu ID/kết quả, **không gửi tạo lại** |
-| `failed` do lỗi cấu trúc hoặc validation | Sửa dữ liệu và tạo **ý định mới** khi cần |
-| `failed` do xung đột nghiệp vụ | Đọc trạng thái hiện tại rồi giải quyết xung đột |
-| `failed` do lỗi tạm thời đã xác nhận **không commit** | Có thể retry giới hạn theo hợp đồng |
-| `pending` | Đợi/poll đúng operation hiện tại, không tạo công việc độc lập |
-| `skipped` | Kiểm tra lý do bị bỏ qua, phụ thuộc và điều kiện thực thi |
-| `unknown` sau timeout downstream | **Đối soát/tra cứu kết quả** trước khi quyết định retry |
+| `succeeded` with resource ID | Store ID/result, **do not resend creation** |
+| `failed` due to structure or validation | Fix data and submit a **new intent** when appropriate |
+| `failed` due to business conflict | Read current state and resolve conflict |
+| `failed` due to transient error confirmed **uncommitted** | Bounded retry per contract |
+| `pending` | Wait/poll the current operation, do not spawn a duplicate job |
+| `skipped` | Inspect skip reason, dependencies, and execution conditions |
+| `unknown` after downstream timeout | **Reconcile/query outcome** before deciding whether to retry |
 
-### 11.2. Backoff, jitter và retry budget
+### 11.2. Backoff, Jitter, and Retry Budgets
 
-Khi nhiều item lỗi do downstream quá tải, retry đồng thời hàng nghìn phần tử sẽ làm tình hình xấu hơn.
+When many items fail due to downstream overload, retrying thousands of items simultaneously worsens the outage.
 
-Ví dụ ý tưởng:
+Illustrative concept:
 
 ~~~text
 retry_delay = min(max_delay, base_delay * 2^attempt) + jitter
 ~~~
 
-Đây là công thức minh họa. Production cần giới hạn số lần, tổng thời gian, lượng item đang retry đồng thời và tuân theo chỉ dẫn rate limit của API.
+This formula is illustrative. Production requires capping attempts, total duration, concurrent retrying items, and honoring API rate-limit guidance.
 
-**Lưu ý:** Retry batch có thể tương tác với **deadline của request tổng**. Nếu caller chỉ có 5 giây để xử lý, không được làm mới deadline vô hạn ở mỗi item, mỗi redirect hoặc mỗi lần retry.
+**Note:** Batch retries interact with the **overall request deadline**. If a caller has a 5-second budget, never refresh the deadline endlessly on each item, redirect, or retry.
 
-## 12. Trường hợp server chưa xác minh được một item
+## 12. When the Server Cannot Confirm an Item
 
-Một trường hợp khó:
+A tricky scenario:
 
-1. Batch API gửi lệnh thu tiền cho item A.
-2. Payment provider thu tiền thành công.
-3. Kết nối mất trước khi Batch API nhận xác nhận.
-4. Batch API không biết A đã thu tiền hay chưa.
+1. Batch API sends a charge command for Item A.
+2. Payment provider charges successfully.
+3. Connection drops before Batch API receives confirmation.
+4. Batch API does not know whether A was charged.
 
-Khi đó:
+In that case:
 
-- Không được báo `failed` với ngụ ý “chưa thu tiền”.
-- Không được tự gửi lệnh thu lần nữa bằng một ID giao dịch mới.
-- Cần **payment request ID**, khả năng tra cứu provider, idempotency và đối soát.
+- Never report `failed` implying "not charged."
+- Never automatically re-issue the charge with a new transaction ID.
+- Require **payment request IDs**, provider lookup capabilities, idempotency, and reconciliation.
 
-Response có thể biểu diễn:
+The response can represent this as:
 
 ~~~json
 {
@@ -680,15 +680,15 @@ Response có thể biểu diễn:
 }
 ~~~
 
-Sau khi đối soát, server cập nhật thành `succeeded` với `paymentId` hoặc `failed` với giải thích tương ứng.
+After reconciliation, the server updates it to `succeeded` with `paymentId` or `failed` with an explanation.
 
-**Một response “partial” đáng tin không nhất thiết là response có kết quả cuối cho tất cả item.** Nếu chưa biết, **phải biểu diễn sự chưa biết** và cho consumer cách tiếp tục thay vì bịa một kết luận chắc chắn.
+**A trustworthy "partial" response does not require final outcomes for every single item.** When uncertain, **explicitly represent the uncertainty** and give consumers a continuation path instead of fabricating certainty.
 
-## 13. Batch bất đồng bộ: nhận việc và theo dõi tiến trình
+## 13. Asynchronous Batches: Accepting Work and Tracking Progress
 
-Với 100.000 phần tử, một HTTP request đồng bộ chờ mọi item thường không phù hợp về timeout, memory và khả năng phục hồi.
+With 100,000 items, a synchronous HTTP request waiting for every item typically fails on timeouts, memory, and resilience.
 
-### 13.1. Khởi tạo operation
+### 13.1. Starting the Operation
 
 ~~~http
 POST /v1/import-jobs HTTP/1.1
@@ -711,9 +711,9 @@ Content-Type: application/json
 }
 ~~~
 
-201 ở đây xác nhận **job resource đã tạo**, không phải nhập dữ liệu hoàn tất. Một API khác có thể trả 202 để báo đã chấp nhận xử lý, miễn là status monitor và cách cam kết được công bố.
+Here `201` confirms **the job resource was created**, not that importing finished. Another API might return `202` indicating acceptance, provided status monitoring and durability commitments are documented.
 
-### 13.2. Theo dõi trạng thái
+### 13.2. Monitoring Status
 
 ~~~http
 GET /v1/import-jobs/JOB-81 HTTP/1.1
@@ -736,15 +736,15 @@ Content-Type: application/json
 }
 ~~~
 
-Số liệu minh họa và thỏa:
+The sample counts satisfy:
 
 ~~~text
 100000 = 65000 + 120 + 34880
 ~~~
 
-Khi job vẫn chạy, `summary` có thể thay đổi sau mỗi lần GET. API phải mô tả ý nghĩa `pending` là **chưa có kết quả cuối**, có thể gồm queued/running nếu không tách riêng.
+While the job runs, `summary` updates on subsequent GETs. The API must document `pending` as **no terminal outcome yet**, potentially encompassing queued/running unless split out.
 
-### 13.3. Truy xuất kết quả theo trang
+### 13.3. Retrieving Paginated Results
 
 ~~~http
 GET /v1/import-jobs/JOB-81/results?limit=2 HTTP/1.1
@@ -773,41 +773,41 @@ Content-Type: application/json
 }
 ~~~
 
-Trong ví dụ, `items[]` là **một trang kết quả**, không phải mọi item. Cursor phải được xem như opaque token; client không tự xây dựng hoặc sửa token. Với job thay đổi trong lúc đang xử lý, cần quy tắc snapshot hoặc thứ tự ổn định để tránh bỏ sót/trùng kết quả.
+Here, `items[]` is **one page of results**, not all items. Cursors must be treated as opaque tokens; clients never construct or mutate them. For jobs mutating mid-pagination, define snapshot or stable ordering rules to prevent skipped or duplicated items.
 
-### 13.4. Khi nào job hoàn tất?
+### 13.4. When Does a Job Terminate?
 
-Một job có thể kết thúc thành:
+A job can conclude in:
 
-- `completed`: mọi item đã hoàn tất theo tiêu chí thành công.
-- `completed_with_errors`: mọi item có kết quả cuối nhưng có item thất bại.
-- `failed`: toàn bộ job không thể tiếp tục hoặc không đạt cam kết, tùy định nghĩa.
-- `needs_reconciliation`: có item chưa xác minh tác dụng phụ.
-- `cancelled`: người dùng đã hủy, nhưng phải mô tả những item đã commit trước đó.
+- `completed`: every item finished meeting success criteria.
+- `completed_with_errors`: every item reached a terminal outcome, with some failures.
+- `failed`: entire job could not continue or violated its commitment, per definition.
+- `needs_reconciliation`: one or more items have unverified side effects.
+- `cancelled`: cancelled by the user, while documenting what happens to already-committed items.
 
-**Cancel job không tự rollback các item đã thành công.** Nếu nghiệp vụ yêu cầu undo, cần cơ chế bù trừ hoặc reverse operation được mô tả riêng.
+**Cancelling a job does not automatically roll back succeeded items.** If business rules require undoing them, define a separate compensation or reversal mechanism.
 
-## 14. Kiểm tra đầu vào: chọn từ chối toàn batch hay trả lỗi từng item
+## 14. Input Validation: Rejecting the Whole Batch vs. Returning Per-Item Errors
 
-Có thể tách validation thành **ba tầng**:
+Validation can be split into **three layers**:
 
-| Tầng | Ví dụ | Chính sách |
+| Layer | Example | Policy |
 | --- | --- | --- |
-| **Envelope** | `items` không phải array, vượt giới hạn, thiếu tenant scope | Từ chối request tổng trước khi xử lý item |
-| **Item schema** | Một item thiếu SKU, quantity không phải integer | Có thể trả lỗi từng item trong best-effort; từ chối tất cả trong atomic mode |
-| **Business validation** | Không đủ hàng, khách hàng bị khóa, khóa ngoại không tồn tại | Phụ thuộc hợp đồng độc lập/atomic và trạng thái hiện tại |
+| **Envelope** | `items` is not an array, exceeds limit, missing tenant scope | Reject overall request before processing items |
+| **Item schema** | One item missing SKU, quantity not an integer | Can fail individual items in best-effort; reject all in atomic mode |
+| **Business validation** | Out of stock, locked customer, missing foreign key | Depends on independent/atomic contract and current state |
 
-### 14.1. Vì sao validation toàn batch có ích?
+### 14.1. Why Whole-Batch Validation Helps
 
-Nếu endpoint giới hạn `maxItems: 100`, request chứa 10.000 item có thể bị từ chối **ngay ở envelope layer** để bảo vệ CPU/memory và tránh hệ thống phải tạo 10.000 kết quả lỗi không hữu ích.
+If an endpoint caps `maxItems: 100`, a 10,000-item request can be rejected **right at the envelope layer** to protect CPU/memory and avoid generating 10,000 useless item errors.
 
-Nếu `clientItemId` bị trùng, hợp đồng có thể từ chối cả batch vì không còn ánh xạ input–output duy nhất. Đó là **lỗi của cấu trúc batch**, không phải lỗi sản phẩm đơn lẻ.
+If `clientItemId` values collide, the contract can reject the whole batch because unique input–output mapping breaks down. That is a **batch-structure error**, not a single-product error.
 
-### 14.2. Khi nào validation per-item có ích?
+### 14.2. When Per-Item Validation Helps
 
-Với import 1.000 hồ sơ, 3 hồ sơ sai số điện thoại thì **997 hồ sơ đúng có thể được chấp nhận** nếu không có ràng buộc toàn cục.
+When importing 1,000 profiles where 3 have invalid phone numbers, **997 valid profiles can be accepted** if no global constraint prevents it.
 
-Ví dụ lỗi item:
+Example item error:
 
 ~~~json
 {
@@ -822,13 +822,13 @@ Ví dụ lỗi item:
 }
 ~~~
 
-`path` ở đây theo **JSON Pointer đối với request ban đầu**; index 16 là phần tử thứ 17 vì array index bắt đầu từ 0. Nếu input được tải lên dưới dạng file và xử lý sau, đường dẫn lỗi có thể tham chiếu **row number** hoặc `clientItemId` thay vì JSON Pointer. Phải ghi rõ quy tắc.
+`path` here follows **JSON Pointer relative to the original request**; index 16 is the 17th element under 0-based indexing. If inputs arrive as uploaded files processed later, error paths can reference **row numbers** or `clientItemId` instead of JSON Pointer. Document the rule clearly.
 
-## 15. Có nên đặt Problem Details vào từng lỗi item?
+## 15. Should Problem Details Be Placed Inside Every Item Error?
 
-**Problem Details for HTTP APIs (RFC 9457)** định nghĩa một định dạng mô tả vấn đề HTTP, thường dùng media type `application/problem+json`.
+**Problem Details for HTTP APIs (RFC 9457)** defines an HTTP problem format typically using media type `application/problem+json`.
 
-Ví dụ lỗi cấp request:
+Request-level error example:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -842,7 +842,7 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Với **partial success**, cả response tổng có thể là JSON thành công bình thường (`application/json`) và mỗi item chứa **error object** riêng:
+For **partial success**, the overall response can be standard success JSON (`application/json`) where each item carries its own **error object**:
 
 ~~~json
 {
@@ -856,33 +856,33 @@ Với **partial success**, cả response tổng có thể là JSON thành công 
 }
 ~~~
 
-Không nhất thiết mỗi error object phải là **một Problem Details hoàn chỉnh**. Nếu muốn tái sử dụng một cấu trúc tương tự, hãy định nghĩa rõ trường bắt buộc, `type`, `title`, `status` và cách diễn giải. Trường `status` bên trong nested problem **không phải status của HTTP response tổng**.
+Not every nested error object needs to be a **full Problem Details document**. If reusing a similar shape, explicitly define required fields, `type`, `title`, `status`, and interpretation. Any `status` inside a nested problem **is not the overall HTTP response status**.
 
-### 15.1. Ưu tiên mã máy ổn định
+### 15.1. Prefer Stable Machine Codes
 
-Không nên để consumer xử lý:
+Avoid letting consumers write:
 
 ~~~text
 if error.message contains "out of stock":
     askCustomerToChangeQuantity()
 ~~~
 
-Thông điệp có thể được sửa câu chữ hoặc dịch. Nên dùng:
+Wording may be edited or translated. Instead use:
 
 ~~~text
 if error.code == "INSUFFICIENT_STOCK":
     showStockCorrectionFlow()
 ~~~
 
-Các mã như `INSUFFICIENT_STOCK`, `INVALID_SKU`, `UPSTREAM_UNAVAILABLE` cần được tài liệu hóa về ý nghĩa, khả năng retry, loại kết quả cuối và khả năng mở rộng tập giá trị.
+Codes like `INSUFFICIENT_STOCK`, `INVALID_SKU`, and `UPSTREAM_UNAVAILABLE` must document meaning, retryability, terminal category, and extensibility.
 
-### 15.2. Không công bố thông tin nhạy cảm
+### 15.2. Never Disclose Sensitive Data
 
-Lỗi từng item **không nên** tiết lộ số dư tài khoản, dữ liệu của tenant khác, stack trace, SQL query, token hoặc thông tin người dùng không có quyền xem. API có thể gom các trường hợp 403/404 thành thông báo không tiết lộ tồn tại tài nguyên theo chính sách bảo mật.
+Per-item errors **must not** expose account balances, another tenant's data, stack traces, SQL queries, tokens, or unauthorized user info. APIs can fold 403/404 cases into non-disclosing messages per security policy.
 
-## 16. Giao dịch và tác dụng phụ khi kết quả hỗn hợp
+## 16. Transactions and Side Effects with Mixed Outcomes
 
-Một batch có thể đi qua nhiều hệ thống:
+A batch may touch multiple systems:
 
 ~~~mermaid
 flowchart LR
@@ -894,15 +894,15 @@ flowchart LR
     D --> G["Payment Provider"]
 ~~~
 
-### 16.1. Không có rollback xuyên hệ thống một cách mặc định
+### 16.1. No Default Cross-System Rollback
 
-Nếu item A giữ tồn kho thành công, item B thu tiền thành công, item C lỗi validation, việc batch tổng có `completed_with_errors` không cho phép client suy rằng **A và B đã rollback**.
+If Item A reserves stock, Item B captures payment, and Item C fails validation, a batch reporting `completed_with_errors` does not let the client assume **A and B rolled back**.
 
-Nếu yêu cầu nghiệp vụ là “hoặc giữ đủ mọi mặt hàng, hoặc không giữ mặt hàng nào”, mô hình best-effort đơn giản không đủ. Có thể cần một **workflow với bước kiểm tra/giữ/nhả hàng**, thực hiện bù trừ khi không đủ tất cả.
+When business rules require "reserve all items or reserve none," simple best-effort is insufficient. You may need a **check/reserve/release workflow** executing compensation if not all items succeed.
 
-### 16.2. Saga và compensation
+### 16.2. Sagas and Compensation
 
-Một workflow tham khảo:
+Reference workflow:
 
 ~~~text
 reserve A -> succeeded
@@ -916,29 +916,29 @@ release B -> succeeded
 final result -> needs_reconciliation
 ~~~
 
-Vì `release A` chưa xong, không được báo “toàn bộ đã rollback”. **Compensation không phải transaction rollback nguyên tử**; nó là hành động nghiệp vụ có thể lỗi, trễ hoặc phải retry riêng.
+Because `release A` is still pending, never report "all rolled back." **Compensation is not an atomic transaction rollback**; it is a business action that can fail, lag, or require separate retries.
 
-### 16.3. Transactional outbox và event trùng
+### 16.3. Transactional Outbox and Duplicate Events
 
-Nếu server commit trạng thái item rồi chết trước khi phát sự kiện, downstream có thể không biết item đã thành công. Có thể dùng **transactional outbox**: ghi thay đổi và sự kiện cần phát trong cùng transaction lưu trữ, sau đó worker chuyển sự kiện đi.
+If a server commits item state and crashes before emitting events, downstream misses the success. Use a **transactional outbox**: persist state mutations and outbox events in the same local transaction, then let a worker relay events.
 
-Outbox có thể phát sự kiện trùng khi worker khởi động lại; consumer cần deduplication theo event ID. **Thành công một phần** càng đòi hỏi sự kiện gắn với **item ID, operation ID, version** thay vì chỉ có “BatchCompleted” chung chung thiếu chi tiết.
+Outbox relays can emit duplicate events upon worker restarts; consumers must deduplicate by event ID. **Partial success** especially requires events tied to **item IDs, operation IDs, and versions**, rather than a vague "BatchCompleted" missing specifics.
 
-## 17. Phụ thuộc giữa các item: không phải batch nào cũng độc lập
+## 17. Dependencies Between Items: Not Every Batch Is Independent
 
-Có những item phụ thuộc vào kết quả của item khác, chẳng hạn:
+Some items depend on earlier items' outcomes, for example:
 
 ~~~text
-Item A: tạo khách hàng
-Item B: tạo đơn cho khách hàng A
-Item C: tạo yêu cầu thanh toán cho đơn B
+Item A: create customer
+Item B: create order for customer A
+Item C: create payment request for order B
 ~~~
 
-Nếu A lỗi, B và C không nên tự động thực hiện như các item độc lập.
+If A fails, B and C must not run blindly as independent items.
 
-### 17.1. Cách biểu diễn phụ thuộc
+### 17.1. Representing Dependencies
 
-Một contract riêng có thể có:
+A custom contract might support:
 
 ~~~json
 {
@@ -951,9 +951,9 @@ Một contract riêng có thể có:
 }
 ~~~
 
-Đây là **mẫu minh họa về orchestration**, không phải đề xuất tạo một endpoint thực thi hành động bất kỳ. Nếu triển khai, API phải giới hạn type action, schema, quyền, độ sâu dependency và thứ tự thực thi. Trong nhiều hệ thống, tốt hơn là **thiết kế workflow chuyên biệt** thay vì một batch generic.
+This is an **illustrative orchestration pattern**, not a recommendation to build an arbitrary-action endpoint. If implemented, strictly bound action types, schemas, permissions, dependency depth, and execution order. In many systems, **purpose-built workflows** beat generic batches.
 
-Nếu A thất bại:
+If A fails:
 
 ~~~json
 {
@@ -965,115 +965,115 @@ Nếu A thất bại:
 }
 ~~~
 
-Điểm chính: **skipped không có nghĩa đã thử và thất bại**. Caller cần sửa A hoặc thực hiện lại workflow theo quy tắc, không tự retry B/C độc lập.
+Key point: **skipped does not mean attempted and failed**. Callers must fix A or replay the workflow per rules, never independently retrying B or C.
 
-### 17.2. Thứ tự và song song
+### 17.2. Ordering and Concurrency
 
-Với các item **độc lập**, server có thể xử lý song song để tăng throughput. Với item phụ thuộc, phải có thứ tự hợp lý. Hợp đồng nên nói:
+For **independent** items, servers can process concurrently for throughput. For dependent items, enforce deterministic ordering. Contracts should specify:
 
-- Item có được xử lý **không theo thứ tự input** không?
-- Có bảo đảm thứ tự commit hoặc chỉ bảo đảm kết quả cuối?
-- Nếu cùng tài nguyên xuất hiện hai lần trong batch, có chấp nhận không?
-- Có cơ chế khóa hoặc kiểm soát version để tránh thay đổi cạnh tranh không?
+- Can items run **out of input order**?
+- Is commit order guaranteed, or only final outcomes?
+- Is referencing the same resource twice in one batch permitted?
+- Are locks or version checks used to prevent racing edits?
 
-Tránh dựa vào vị trí trong array để coi hai thao tác cập nhật cùng một object tự động được tuần tự đúng.
+Never rely on array index order to assume two updates on the same object serialize safely.
 
-## 18. Batch size, timeout và backpressure
+## 18. Batch Size, Timeouts, and Backpressure
 
-Partial success không chỉ là lỗi dữ liệu; nó còn liên quan đến hiệu năng và độ tin cậy.
+Partial success is not only about data errors; it directly impacts performance and reliability.
 
-### 18.1. Chọn giới hạn phù hợp
+### 18.1. Choosing Reasonable Limits
 
-| Yếu tố | Hệ quả nếu không giới hạn |
+| Factor | Consequence If Unbounded |
 | --- | --- |
-| `maxItems` | Một request chiếm CPU/DB connection rất lâu |
-| Kích thước body | Parser/validator có thể tốn nhiều RAM |
-| Đồng thời xử lý item | Quá tải database hoặc downstream API |
-| Số lỗi trả trong response | Body lỗi khổng lồ và tốn băng thông |
-| Số item retry | Gây retry storm khi downstream chậm |
-| Thời gian giữ trạng thái kết quả | Storage tăng vô hạn, khó bảo mật dữ liệu lịch sử |
+| `maxItems` | One request ties up CPU/DB connections for far too long |
+| Body size | Parser/validator exhausts RAM |
+| Per-item concurrency | Overloads databases or downstream APIs |
+| Returned error count | Enormous error payloads wasting bandwidth |
+| Retrying items | Triggers retry storms when downstream slows down |
+| Result retention period | Unbounded storage growth and historical data risk |
 
-Ví dụ nếu một batch có **1.000 item**, mỗi item cần trung bình **0,2 giây** khi chạy tuần tự, tổng thời gian xử lý thuần có thể lên tới **200 giây**. Có xử lý song song thì thời gian giảm nếu hệ thống đủ năng lực, nhưng concurrency quá cao lại có thể làm DB, network hoặc provider chậm hơn.
+For example, if a batch has **1,000 items** averaging **0.2 seconds** sequentially, total processing reaches **200 seconds**. Parallelism cuts wall time if capacity exists, yet excessive concurrency can slow down DBs, networks, or providers even further.
 
-Giới hạn batch và concurrency nên dựa trên **đo thực tế**, không tùy tiện nâng maxItems để giảm số HTTP request.
+Base batch limits and concurrency on **empirical measurement**, never raising `maxItems` arbitrarily just to cut HTTP request counts.
 
-### 18.2. Chuyển sang async khi cần
+### 18.2. Switching to Async When Needed
 
-Nên cân nhắc **job resource** khi:
+Consider a **job resource** when:
 
-- Xử lý kéo dài hơn request deadline thông thường.
-- Có nhiều item và downstream latency biến động.
-- Cần lưu vết tiến trình và kết quả từng phần.
-- Caller có thể quay lại lấy kết quả hoặc nhận event/webhook.
-- Thao tác cần đối soát sau lỗi mạng.
+- Processing exceeds typical request deadlines.
+- Item counts are large and downstream latency varies widely.
+- Progress and partial outcomes must be tracked durably.
+- Callers can poll for results or receive events/webhooks.
+- Operations need post-network-failure reconciliation.
 
-Không dùng 202 để “giấu” việc server không xử lý được tải. Cần có queue bền vững, giới hạn nhận việc, retry worker, TTL kết quả và cách báo quá tải.
+Never use `202` to "hide" server overload. Pair it with durable queues, admission limits, worker retries, result TTLs, and explicit overload signaling.
 
-## 19. Bảo mật riêng cho batch có kết quả từng item
+## 19. Security Specific to Per-Item Batches
 
-Một batch có thể chứa item thuộc **nhiều tài nguyên hoặc nhiều người dùng**. Việc caller có quyền gọi endpoint batch **không đồng nghĩa** được thao tác tất cả các item bên trong.
+A batch can span **multiple resources or users**. Permission to call the batch endpoint **does not imply** authorization across every contained item.
 
-### 19.1. Authorization cấp item
+### 19.1. Item-Level Authorization
 
-Ví dụ một request cập nhật 100 tài khoản, trong đó một tài khoản thuộc tenant khác. Có hai lựa chọn chính sách:
+Suppose a request updates 100 accounts, one belonging to another tenant. Two policy options:
 
-1. **Từ chối toàn batch** khi chứa item vượt phạm vi, tránh rủi ro xử lý không nhất quán hoặc tiết lộ thông tin.
-2. **Xử lý item được phép**, còn item còn lại có lỗi 403/404 theo chính sách không tiết lộ.
+1. **Reject the entire batch** if any item falls outside scope, avoiding inconsistent partial states or leaks.
+2. **Process permitted items**, returning non-disclosing 403/404 errors on unauthorized items per policy.
 
-Cả hai có thể hợp lý, nhưng phải nêu rõ, đặc biệt khi dữ liệu nhạy cảm. Không được trả các chi tiết như email, tài khoản hoặc tài nguyên thuộc tenant khác trong kết quả lỗi.
+Both can be valid if documented clearly, especially for sensitive data. Never disclose emails, accounts, or resources belonging to another tenant in error payloads.
 
-### 19.2. Bảo vệ endpoint kết quả
+### 19.2. Securing Result Endpoints
 
-Nếu response có `resultsUrl` hoặc `operationId`:
+If a response exposes `resultsUrl` or `operationId`:
 
-- Mọi lần **GET status/results** phải xác thực và phân quyền.
-- Operation ID không được coi là **bí mật đủ để cấp quyền**.
-- Result pagination và cursor phải gắn với tenant, quyền và bộ lọc phù hợp.
-- Không để user A đoán `batchId` của user B rồi xem kết quả.
-- Logs cần ẩn token, dữ liệu thanh toán và payload nhạy cảm.
+- Every **GET status/results** call must authenticate and authorize.
+- Never treat an operation ID as **a bearer secret granting access**.
+- Result pagination and cursors must stay bound to tenant, permissions, and filters.
+- Prevent User A from guessing User B's `batchId` to read results.
+- Logs must redact tokens, payment data, and sensitive payloads.
 
-### 19.3. Kích thước và kiểm thử độc hại
+### 19.3. Size and Malicious Input Testing
 
-Giới hạn số item, độ sâu JSON, độ dài string, duplicate IDs, số lượng lỗi, query cost và concurrency. Với API cho phép URL trong từng item, phải kiểm soát nguồn đích để tránh hành vi truy cập mạng ngoài ý muốn; không chỉ validate schema.
+Bound item counts, JSON depth, string lengths, duplicate IDs, error counts, query cost, and concurrency. If an API accepts URLs inside items, validate destinations against SSRF—schema validation alone is not enough.
 
-## 20. Quan sát và điều tra một batch có kết quả hỗn hợp
+## 20. Observability and Investigating Mixed-Outcome Batches
 
-Chỉ ghi “Batch succeeded” hoặc “Batch failed” trong log là không đủ.
+Logging merely "Batch succeeded" or "Batch failed" is useless.
 
-### 20.1. Các ID giúp truy vết
+### 20.1. IDs That Aid Tracing
 
-| ID | Phạm vi | Vai trò |
+| ID | Scope | Role |
 | --- | --- | --- |
-| **HTTP request ID** | Một lần gọi mạng | Tìm trace/log của request cụ thể |
-| **Batch ID / operation ID** | Một công việc nhiều item | Theo dõi trạng thái dài hạn |
-| **Client item ID** | Một phần tử theo góc nhìn caller | Ghép input, output và sửa lỗi |
-| **Business resource ID** | Tài nguyên thực sau commit | Xác minh kết quả cuối và giao tiếp downstream |
-| **Idempotency key** | Một ý định gửi lại an toàn | Nhận diện duplicate và replay kết quả |
-| **Event ID** | Một sự kiện tích hợp | Deduplicate khi phát/nhận sự kiện |
+| **HTTP request ID** | One network call | Finds trace/logs for a specific attempt |
+| **Batch ID / operation ID** | One multi-item job | Tracks long-lived state |
+| **Client item ID** | One item from caller's view | Links inputs, outputs, and fixes |
+| **Business resource ID** | Real committed resource | Verifies final state and downstream handoffs |
+| **Idempotency key** | One safely replayable intent | Detects duplicates and replays outcomes |
+| **Event ID** | One integration event | Deduplicates published/received events |
 
-Không dùng các ID này thay thế nhau một cách tùy tiện. Một batch có thể được gọi nhiều lần do retry nhưng vẫn là **cùng một batch operation**; một business resource có thể sinh nhiều events.
+Never swap these IDs arbitrarily. A batch can be called multiple times across retries while remaining **one batch operation**; one business resource can emit many events.
 
-### 20.2. Metrics nên có
+### 20.2. Metrics Worth Tracking
 
-- Số batch được nhận, hoàn tất, hoàn tất có lỗi, thất bại và cần đối soát.
-- Số item `succeeded`, `failed`, `skipped`, `unknown` theo operation type.
-- Tỷ lệ lỗi theo mã ổn định và service phụ trợ.
-- Thời gian từ `accepted` đến kết quả cuối, phân vị p95/p99.
-- Số retry, số lần nhận request trùng và tỉ lệ xử lý chống trùng thành công.
-- Queue depth, worker saturation, số job vượt thời hạn.
-- Số item cần xử lý thủ công hoặc compensation.
+- Counts of batches accepted, completed, completed with errors, failed, and needing reconciliation.
+- Item counts of `succeeded`, `failed`, `skipped`, `unknown` by operation type.
+- Error rates by stable code and downstream service.
+- Latency from `accepted` to terminal outcome (p95/p99).
+- Retry counts, duplicate request detections, and deduplication hit rate.
+- Queue depth, worker saturation, and expired jobs.
+- Items requiring manual intervention or compensation.
 
-Tránh dùng `clientItemId` hoặc dữ liệu do người dùng cung cấp làm **metric label có cardinality vô hạn**. Chúng thích hợp hơn cho trace/log có kiểm soát quyền và thời hạn lưu.
+Avoid putting `clientItemId` or user-supplied data into **unbounded metric labels**. Keep those in access-controlled logs and traces with retention rules.
 
-### 20.3. Audit đủ cho đối soát
+### 20.3. Audit Trails for Reconciliation
 
-Với nghiệp vụ thanh toán, hoàn tiền hoặc cấp quyền, cần lưu dấu vết ai gửi batch, item nào đã tác động tới tài nguyên nào, thời điểm, kết quả downstream và quyết định retry/bù trừ. Audit phải tuân thủ chính sách bảo mật, không biến thành nơi lưu lộ toàn bộ dữ liệu nhạy cảm.
+For payments, refunds, or privilege grants, audit who submitted the batch, which items touched which resources, timestamps, downstream outcomes, and retry/compensation decisions. Audits must follow security policies without dumping raw sensitive payloads indiscriminately.
 
-## 21. Hợp đồng OpenAPI: thể hiện response có kết quả riêng
+## 21. OpenAPI Contracts: Expressing Per-Item Results
 
-OpenAPI cần mô tả **status của toàn request** và **schema của từng item**, không chỉ ghi “200 OK” rồi để consumer tự đoán body.
+OpenAPI must specify **overall request status** and **per-item schemas**, rather than writing "200 OK" and leaving consumers guessing the body.
 
-Ví dụ **rút gọn**:
+**Abbreviated** example:
 
 ~~~yaml
 paths:
@@ -1142,50 +1142,50 @@ components:
             retryable: {type: boolean}
 ~~~
 
-Đây là **mẫu rút gọn để dạy mô hình**, chưa có `CreateReservationBatchRequest` và đầy đủ mọi ràng buộc, operationId, security, mô tả `status` từng item, lỗi và tính nhất quán. Khi triển khai, nên dùng `oneOf` hoặc điều kiện schema nếu cần quy định rõ:
+This is an **abbreviated teaching sample**, omitting `CreateReservationBatchRequest`, full constraints, operationId, security, item-level `status`, errors, and consistency rules. In real implementations, use `oneOf` or conditional schemas if enforcing:
 
-- Item `succeeded` **phải có resourceId** và không có error.
-- Item `failed` **phải có error.code** và không khẳng định resource mới đã tạo.
-- Item `pending/unknown` **phải có cách truy xuất trạng thái**.
+- `succeeded` items **must have `resourceId`** and no error.
+- `failed` items **must have `error.code`** and never claim a newly created resource.
+- `pending/unknown` items **must provide a status lookup path**.
 
-Nếu bổ sung mã outcome mới, phải có kế hoạch **client compatibility**. Một enum đóng trong codegen có thể khiến client cũ không parse được giá trị lạ; có thể cần quy tắc enum mở hoặc phiên bản API.
+When adding new `outcome` values, plan **client compatibility**. Closed enums in codegen can break deserialization on older clients; open enums or API versioning may be required.
 
-## 22. Tương thích: những thay đổi nào có thể phá client?
+## 22. Compatibility: Which Changes Can Break Clients?
 
-| Thay đổi | Nguy cơ |
+| Change | Risk |
 | --- | --- |
-| Từ “mọi item atomic” sang “best-effort” | Client cũ cho rằng lỗi nghĩa không có item nào commit |
-| Từ 4xx cho mixed outcome sang 200 + results | Client cũ chỉ xử lý lỗi bằng exception, bỏ qua item failed |
-| Từ 200 đồng bộ sang 202 async | Client cũ tưởng thao tác đã hoàn tất khi chỉ mới accepted |
-| Bỏ `clientItemId` hoặc đổi ý nghĩa | Không ghép đúng đầu vào và kết quả |
-| Đổi `results[]` từ array thành object map | Client parse sai cấu trúc |
-| Đổi `failed` thành `unknown` mà không mô tả | Client retry hoặc bỏ qua sai |
-| Thêm mã `error.code` hoặc `outcome` | Client switch exhaustive không có nhánh unknown bị hỏng |
-| Thay đổi `retryable` mặc định | Consumer có thể tự retry gây tác dụng phụ trùng |
-| Đổi thời hạn giữ batch results | Client cũ không đối soát được khi lấy kết quả muộn |
-| Thay đổi giới hạn `maxItems` | Client đang gửi batch lớn có thể bị từ chối |
+| Switching from "atomic" to "best-effort" | Old clients assume an error means zero items committed |
+| Switching mixed outcomes from 4xx to 200 + results | Old clients only catch exceptions and ignore item failures |
+| Switching synchronous 200 to async 202 | Old clients assume completion when work was only accepted |
+| Removing `clientItemId` or changing its meaning | Breaks matching between inputs and outputs |
+| Changing `results[]` from array to object map | Breaks client structure parsing |
+| Changing `failed` to `unknown` undocumented | Clients retry or skip erroneously |
+| Adding new `error.code` or `outcome` | Exhaustive switches without unknown branches break |
+| Changing default `retryable` | Consumers auto-retry causing duplicate side effects |
+| Shortening batch result retention TTL | Old clients fail late reconciliation |
+| Lowering `maxItems` limit | Clients sending large batches get rejected |
 
-**Tương thích là cả ngữ nghĩa**, không chỉ schema JSON. Việc thêm `summary.failed` có thể là thay đổi bổ sung dễ tương thích, nhưng chuyển từ all-or-nothing sang commit từng item là thay đổi lớn dù request và response vẫn là JSON.
+**Compatibility includes semantics**, not just JSON syntax. Adding `summary.failed` can be backward-compatible, whereas switching from all-or-nothing to per-item commits is a major behavioral break even when both use JSON.
 
-Khi cần chuyển đổi, có thể dùng version mới, feature negotiation rõ ràng, migration theo tenant hoặc giai đoạn song song; quan trọng là **không làm consumer cũ xử lý sai một trạng thái đã được cam kết**.
+When migrating, use new versions, explicit capability negotiation, per-tenant rollouts, or parallel phases; above all, **never cause old consumers to misinterpret committed states**.
 
-## 23. Case study: import 5.000 hồ sơ khách hàng
+## 23. Case Study: Importing 5,000 Customer Profiles
 
-### 23.1. Yêu cầu
+### 23.1. Requirements
 
-Một hệ thống CRM nhận file CSV chứa 5.000 hồ sơ. Một số dòng có email sai, một số khách đã tồn tại, nhiều dòng hợp lệ. Hệ thống muốn tận dụng các dòng đúng, hỗ trợ sửa và chạy lại các dòng sai, đồng thời tránh tạo khách hàng trùng.
+A CRM receives a CSV containing 5,000 profiles. Some rows have invalid emails, some customers already exist, and many rows are valid. The system wants to keep valid rows, let users fix and resubmit failed rows, and prevent duplicate customers.
 
-### 23.2. Thiết kế đề xuất
+### 23.2. Proposed Design
 
-1. Client tải file lên nguồn lưu trữ được cấp quyền, nhận `fileId`.
-2. Client **POST /v1/customer-import-jobs** với `fileId` và `Idempotency-Key`.
-3. Server tạo job resource, xác nhận có thể xử lý, trả `201` và `Location`.
-4. Worker đọc từng dòng, kiểm tra schema và nghiệp vụ.
-5. Worker lưu kết quả theo **row number và clientRowId**, cùng customer ID nếu tạo thành công.
-6. Job cung cấp `GET /jobs/{id}` và `GET /jobs/{id}/results?cursor=...`.
-7. Client tải danh sách lỗi, cho phép người dùng sửa và gửi một **import job mới chỉ cho các dòng sửa**, với định danh ý định đúng.
+1. Client uploads file to authorized storage and receives `fileId`.
+2. Client sends **POST /v1/customer-import-jobs** with `fileId` and `Idempotency-Key`.
+3. Server creates the job resource, confirms processability, returns `201` and `Location`.
+4. Worker processes each row, checking schema and business rules.
+5. Worker persists outcomes keyed by **row number and `clientRowId`**, plus customer ID on creation success.
+6. Job exposes `GET /jobs/{id}` and `GET /jobs/{id}/results?cursor=...`.
+7. Client downloads error rows, lets users fix them, and submits a **new import job containing only corrected rows** with a fresh intent ID.
 
-### 23.3. Response cuối
+### 23.3. Final Response
 
 ~~~json
 {
@@ -1202,132 +1202,132 @@ Một hệ thống CRM nhận file CSV chứa 5.000 hồ sơ. Một số dòng c
 }
 ~~~
 
-Không nhất thiết trả 5.000 result objects trong một response. Có thể cung cấp file kết quả hoặc endpoint phân trang; quyền truy cập và TTL cần công bố.
+Returning 5,000 result objects in one payload is unnecessary. Offer a downloadable report or paginated endpoint, documenting access control and TTL.
 
-### 23.4. Quy tắc retry
+### 23.4. Retry Rules
 
-- **Không tạo lại** 4.940 khách đã thành công.
-- Các dòng sai validation được **sửa trước khi gửi lại**.
-- Dòng trùng khách được xử lý theo quy tắc create/upsert được định nghĩa; không tự coi trùng là lỗi hoặc thành công nếu hợp đồng không quy định.
-- Nếu một dòng có `unknown` do timeout database, ưu tiên **tra cứu theo external customer ID hoặc operation ID** trước khi retry.
-- Tạo batch mới để xử lý các dòng đã sửa, không tái sử dụng idempotency key cũ cho payload khác.
+- **Do not recreate** the 4,940 succeeded customers.
+- Rows failing validation are **corrected before resubmission**.
+- Duplicate customer rows follow explicit create/upsert rules; never treat duplicates as silent failures or successes unless documented.
+- If a row is `unknown` from a database timeout, **query by external customer ID or operation ID** before retrying.
+- Create a new batch for corrected rows—never reuse the old idempotency key with a modified payload.
 
-### 23.5. Tiêu chí nghiệm thu
+### 23.5. Acceptance Criteria
 
-| Trường hợp | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| 5.000 dòng có 60 lỗi cố định | Summary và từng kết quả phản ánh đúng 4.940/60 |
-| Cùng job request gửi hai lần do timeout | Chỉ có một job/ý định được thực thi theo idempotency |
-| Hai dòng có cùng external ID | Có quy tắc nhận diện trùng và kết quả xác định |
-| Một item commit nhưng worker crash trước ghi result | Có cơ chế khôi phục/đối soát, không tạo customer lần hai |
-| Job hoàn tất nhưng consumer không fetch ngay | Results còn truy xuất được trong thời hạn đã cam kết |
-| Một dòng thuộc tenant khác | Không tạo trái quyền và không lộ dữ liệu |
-| Client tải failure report | Chỉ gồm lỗi được phép xem, có row ID và error code rõ |
+| 5,000 rows with 60 deterministic errors | Summary and item results accurately reflect 4,940/60 |
+| Same job request sent twice due to timeout | Only one job/intent executes per idempotency |
+| Two rows share an external ID | Deterministic duplicate detection and outcome |
+| Item commits then worker crashes before recording result | Recovery/reconciliation prevents creating a second customer |
+| Job completes yet consumer fetches late | Results stay accessible within committed retention window |
+| Row belongs to another tenant | Unauthorized write blocked and zero data leaked |
+| Client downloads failure report | Contains only authorized errors with clear row ID and error code |
 
-## 24. Những sai lầm phổ biến
+## 24. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Trả `{"success":true}` khi có item thất bại | Caller hiểu nhầm tất cả hoàn tất | Có `state`/`summary`/`results[]` rõ |
-| Trả 500 cho mixed outcome đã commit | Caller retry nguyên batch gây trùng | Phân biệt lỗi item và lỗi của request tổng |
-| Dùng 206 để biểu diễn 50% item thành công | Sai ngữ nghĩa HTTP Range | Dùng status batch phù hợp và body chi tiết |
-| Dùng 207 mà không mô tả JSON schema | Client không hiểu hoặc không kiểm tra nested status | Chỉ dùng có chủ đích; tài liệu hóa và test |
-| Dựa vào vị trí array để nối input–output | Xử lý song song làm sai ánh xạ | Dùng `clientItemId` ổn định |
-| Không phân biệt `failed` và `unknown` | Retry có thể thực hiện lại giao dịch đã commit | Theo dõi trạng thái không chắc và đối soát |
-| Không có ID tài nguyên thành công | Không thể tiếp tục chính xác sau timeout | Trả `resourceId`/URI |
-| Dùng một idempotency key cho payload thay đổi | Lẫn ý định cũ và mới | Fingerprint, từ chối key reuse không phù hợp |
-| Tạo operation mới mỗi lần GET/retry status | Nhiều workflow cho cùng tác vụ | Định danh operation bền vững |
-| Tạo summary không khớp item | Báo cáo sai, khó đối soát | Ràng buộc đếm và kiểm thử thống nhất |
-| Trả toàn bộ 100.000 errors trong một response | Tốn RAM/băng thông, dễ timeout | Job resource và phân trang/report |
-| Cho phép action trên item của tenant khác | Lỗ hổng object-level authorization | Kiểm tra quyền từng item hoặc từ chối toàn bộ |
-| Coi job cancel là đã rollback mọi item | Dữ liệu đã commit vẫn tồn tại | Công bố phạm vi cancel, compensation |
-| Chỉ dựa vào một status tổng để hoàn tiền/giao hàng | Tác dụng phụ nghiệp vụ sai | Đọc kết quả từng item và trạng thái authoritative |
+| Returning `{"success":true}` when items failed | Caller assumes everything succeeded | Provide explicit `state`/`summary`/`results[]` |
+| Returning 500 for committed mixed outcomes | Caller retries whole batch, causing duplicates | Separate item errors from overall request errors |
+| Using 206 to mean 50% of items succeeded | Violates HTTP Range semantics | Use appropriate batch status and detailed body |
+| Using 207 without defining JSON schema | Clients misunderstand or skip nested statuses | Use deliberately; document and test thoroughly |
+| Matching inputs/outputs by array index | Concurrent execution scrambles mapping | Use stable `clientItemId` |
+| Failing to separate `failed` and `unknown` | Retries replay already-committed transactions | Track uncertain state and reconcile |
+| Omitting created resource IDs on success | Cannot resume cleanly after timeouts | Return `resourceId`/URI |
+| Reusing one idempotency key across mutated payloads | Mixes old and new intents | Fingerprint payloads and reject improper reuse |
+| Minting a new operation on every GET/status retry | Spawns multiple workflows for one task | Use durable operation identifiers |
+| Summary counts disagree with items | Misleading reports, failed reconciliation | Enforce counting invariants and test consistently |
+| Returning 100,000 errors in one response | Exhausts RAM/bandwidth, triggers timeouts | Job resource plus pagination/reports |
+| Acting on items belonging to another tenant | Object-level authorization vulnerability | Authorize every item or reject whole batch |
+| Assuming job cancellation rolls back all items | Committed records remain silently | Document cancel scope and compensation |
+| Triggering refunds/shipments from aggregate status alone | Wrong business side effects | Inspect per-item outcomes and authoritative state |
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-Check Exercises
 
-### Bài 1 — Atomic hay best-effort?
+### Exercise 1 — Atomic or Best-Effort?
 
-Một request tạo 20 bút toán kế toán phải bảo đảm tổng Nợ = tổng Có; nếu một bút toán sai, không được ghi bất kỳ bút toán nào. Nên dùng mô hình nào?
+A request creating 20 accounting entries must ensure total debits equal total credits; if one entry is wrong, none may persist. Which model fits?
 
-**Gợi ý:** **Atomic batch**, với validation và transaction trong phạm vi có thể cam kết; không cho commit một phần.
+**Hint:** **Atomic batch**, with validation and transactions within committed boundaries; never allow partial commits.
 
-### Bài 2 — 200 nhưng có lỗi?
+### Exercise 2 — `200` with Errors?
 
-API trả HTTP 200, body có `state = completed_with_errors` và `summary.failed = 3`. Client có nên đánh dấu mọi item thành công?
+An API returns HTTP 200 with `state = completed_with_errors` and `summary.failed = 3`. Should the client mark every item succeeded?
 
-**Gợi ý:** Không. HTTP 200 xác nhận request batch được xử lý theo hợp đồng; phải đọc `results[]` và trạng thái từng item.
+**Hint:** No. HTTP 200 confirms the batch request was processed per contract; inspect `results[]` and each item's outcome.
 
-### Bài 3 — Chọn 206 hay 202?
+### Exercise 3 — Choosing `206` or `202`?
 
-API nhận 10.000 bản ghi, mới enqueue job, chưa xử lý. Có nên trả `206 Partial Content` vì “mới hoàn thành một phần” không?
+An API accepts 10,000 records and enqueues a job without processing yet. Should it return `206 Partial Content` because it is "only partly done"?
 
-**Gợi ý:** Không. 206 thuộc range responses. Có thể trả **202 Accepted** với monitor hoặc **201 Created** nếu đã tạo job resource theo hợp đồng.
+**Hint:** No. 206 is for range responses. Return **202 Accepted** with monitoring or **201 Created** if creating a job resource per contract.
 
-### Bài 4 — Dùng 207?
+### Exercise 4 — Using `207`?
 
-Một API JSON thông thường có ba kết quả khác nhau, developer muốn trả `207` vì “HTTP có sẵn mã multi-status”. Điều gì cần xem xét?
+A regular JSON API has three distinct outcomes and a developer wants to return `207` because "HTTP already has a multi-status code." What needs evaluation?
 
-**Gợi ý:** `207` xuất phát từ WebDAV. Không có nghĩa mọi JSON client/gateway sẽ hiểu cấu trúc mới; cần hợp đồng/schema và test. `200 + results[]` là một lựa chọn thường đơn giản hơn.
+**Hint:** `207` comes from WebDAV. Standard JSON clients/gateways may not understand custom structures; you need a contract/schema and tests. `200 + results[]` is often simpler.
 
-### Bài 5 — Bị timeout sau khi đã xử lý hai item
+### Exercise 5 — Timeout After Processing Two Items
 
-Batch có ba item: A đã commit, B đã commit, C lỗi validation. Response mất. Client có nên gửi lại cùng payload với idempotency key mới?
+A batch has three items: A committed, B committed, C failed validation. The response dropped. Should the client resend the exact same payload with a new idempotency key?
 
-**Gợi ý:** Không mặc định; có thể xử lý trùng A/B. Sử dụng **cùng key và payload** nếu server hỗ trợ, hoặc tra cứu batch/result để biết trạng thái.
+**Hint:** Not by default; that risks duplicating A and B. Reuse **the same key and payload** if supported, or query batch/results status.
 
-### Bài 6 — Lỗi downstream không chắc chắn
+### Exercise 6 — Uncertain Downstream Failure
 
-Server gọi cổng thanh toán rồi timeout khi đợi phản hồi. Có thể đánh dấu item `failed` và tự retry thu tiền ngay không?
+Server calls a payment gateway and times out awaiting a reply. Can it mark the item `failed` and immediately auto-retry charging?
 
-**Gợi ý:** Không thể kết luận chưa thu tiền. Đánh dấu `unknown/pending reconciliation`, tra cứu theo định danh giao dịch và idempotency trước khi retry.
+**Hint:** No—you cannot prove the charge failed. Mark `unknown/pending reconciliation`, and query by transaction ID and idempotency before retrying.
 
-### Bài 7 — Kết quả không theo thứ tự
+### Exercise 7 — Out-of-Order Results
 
-Input là A, B, C nhưng server trả kết quả C, A, B vì xử lý song song. Client ghép kết quả theo index. Có đúng không?
+Input was A, B, C, yet the server returns C, A, B due to parallel processing. The client matches results by array index. Is that safe?
 
-**Gợi ý:** Không. Phải ghép bằng `clientItemId` hoặc định danh ổn định. Nếu hợp đồng bảo đảm thứ tự, server phải duy trì, nhưng ID vẫn hữu ích.
+**Hint:** No. Match by `clientItemId` or a stable identifier. Even if a contract guarantees ordering, IDs remain valuable.
 
-### Bài 8 — Một item không thuộc quyền
+### Exercise 8 — One Unauthorized Item
 
-Người gọi gửi 20 tài nguyên, trong đó một tài nguyên thuộc tenant khác. Có phải xử lý 19 item rồi báo chi tiết tài nguyên thứ 20?
+Caller submits 20 resources, one belonging to another tenant. Must the server process 19 items and return full details on the 20th?
 
-**Gợi ý:** Không mặc định. Có thể từ chối toàn batch hoặc xử lý 19 item hợp lệ, nhưng không được tiết lộ thông tin của tenant khác. Hợp đồng và policy bảo mật quyết định.
+**Hint:** Not necessarily. You may reject the entire batch or process the 19 valid items, never disclosing another tenant's data. Contract and security policy govern this.
 
-### Bài 9 — Summary chưa hoàn chỉnh
+### Exercise 9 — Incomplete Summary
 
-Batch có `total=10`, `succeeded=6`, `failed=2`, `pending=1` và không có trạng thái khác. Summary có hợp lệ không?
+A batch has `total=10`, `succeeded=6`, `failed=2`, `pending=1`, and no other states. Is the summary valid?
 
-**Gợi ý:** Chưa đủ nếu hợp đồng đòi mỗi item thuộc đúng một trạng thái; thiếu một item. Cần báo trạng thái đúng hoặc sửa logic đếm.
+**Hint:** Incomplete if the contract requires every item to occupy one state; one item is unaccounted for. Report the missing state or fix counting logic.
 
-### Bài 10 — Retry item bị sửa dữ liệu
+### Exercise 10 — Retrying an Edited Item
 
-Một item đặt quantity 5 thất bại do thiếu hàng. Client muốn thử lại quantity 3 với cùng `itemRequestId`. Có nên coi là cùng ý định?
+An item reserving quantity 5 failed due to insufficient stock. The client wants to retry quantity 3 using the exact same `itemRequestId`. Should this count as the same intent?
 
-**Gợi ý:** Không nên tự coi. Khi payload thay đổi, cần quy tắc tạo **ý định mới/ID mới**, hoặc một update operation được hợp đồng cho phép; tránh tái sử dụng khóa với fingerprint không khớp.
+**Hint:** No. Once payload changes, follow rules for creating a **new intent/ID** or a contract-allowed update operation; avoid reusing keys with mismatched fingerprints.
 
-## 26. Checklist thiết kế partial batch cho API tích hợp
+## 26. Checklist for Designing Partial Batches in Integration APIs
 
-- [ ] Đã công bố **atomic** hay **best-effort**, và có điều kiện fail-fast/phụ thuộc không.
-- [ ] Đã phân biệt **HTTP request status**, **batch operation state** và **item outcome**.
-- [ ] Với mixed outcome, response biểu diễn **thành công và lỗi từng item**, không chỉ có một boolean tổng.
-- [ ] `clientItemId` hoặc định danh tương đương cho phép ghép input với output dù xử lý song song.
-- [ ] Item thành công trả ID/URI/tác dụng phụ được xác nhận khi consumer cần dùng tiếp.
-- [ ] Item thất bại có `error.code` ổn định; `message` chỉ dùng cho người đọc.
-- [ ] Phân biệt **failed**, **skipped**, **pending** và **unknown** theo điều hệ thống thật sự biết.
-- [ ] Không dùng **206 Partial Content** để báo kết quả nghiệp vụ một phần.
-- [ ] Đã cân nhắc **200/201/202/207** theo đúng ngữ nghĩa và khả năng tương thích, không chọn vì tên gọi.
-- [ ] Validation cấp envelope và cấp item có chính sách riêng; không xử lý dữ liệu sai cấu trúc một cách mơ hồ.
-- [ ] Summary và results nhất quán; nếu có pagination, xác định rõ phạm vi số liệu và snapshot.
-- [ ] Có cơ chế **batch idempotency** và/hoặc **item idempotency** phù hợp với cách retry.
-- [ ] Client chỉ retry item có thể retry an toàn, theo backoff, deadline và rate limit.
-- [ ] Kết quả mất response hoặc timeout downstream có **status/reconciliation** trước khi thực hiện lại tác dụng phụ.
-- [ ] Batch async có operation ID, monitor, kết quả cuối, TTL, pagination và chính sách hủy.
-- [ ] Các bước qua nhiều hệ thống có quy tắc **compensation/outbox/deduplication** khi cần.
-- [ ] Mỗi item được kiểm tra **authorization**; status/results endpoint cũng bảo vệ tenant và quyền.
-- [ ] Có giới hạn maxItems, body size, concurrency, queue và kích thước kết quả để tránh quá tải.
-- [ ] OpenAPI/SDK/contract test thể hiện rõ kết quả hỗn hợp và lỗi cấp item.
-- [ ] Đã kiểm thử **timeout sau commit, retry trùng, item lỗi xen kẽ, out-of-order, unknown, đồng thời, partial compensation**.
+- [ ] Explicitly published **atomic** vs. **best-effort**, plus any fail-fast or dependency rules.
+- [ ] Separated **HTTP request status**, **batch operation state**, and **item outcome**.
+- [ ] For mixed outcomes, response represents **per-item successes and errors**, not a single overall boolean.
+- [ ] `clientItemId` or equivalent identifier matches inputs to outputs even under parallel execution.
+- [ ] Succeeded items return IDs/URIs/confirmed side effects when needed by consumers.
+- [ ] Failed items carry stable `error.code`; `message` is for humans only.
+- [ ] Distinguishes **failed**, **skipped**, **pending**, and **unknown** based on what is truly known.
+- [ ] Never uses **206 Partial Content** to report partial business success.
+- [ ] Evaluates **200/201/202/207** by actual semantics and compatibility, not name similarity.
+- [ ] Envelope-level and item-level validation have distinct policies; never silently process malformed shapes ambiguously.
+- [ ] Summary and results stay consistent; if paginated, defines scope and snapshot guarantees.
+- [ ] Provides **batch idempotency** and/or **item idempotency** matching retry workflows.
+- [ ] Clients retry only safely retryable items, honoring backoff, deadlines, and rate limits.
+- [ ] Lost responses or downstream timeouts provide **status/reconciliation** before repeating side effects.
+- [ ] Async batches define operation IDs, monitoring, terminal states, TTLs, pagination, and cancellation rules.
+- [ ] Multi-system steps define **compensation/outbox/deduplication** rules where needed.
+- [ ] Every item enforces **authorization**; status/results endpoints also enforce tenant and permission checks.
+- [ ] Caps `maxItems`, body size, concurrency, queue depth, and result sizes to prevent overload.
+- [ ] OpenAPI specs, SDKs, and contract tests explicitly cover mixed outcomes and item errors.
+- [ ] Tested against **post-commit timeouts, duplicate retries, interleaved item errors, out-of-order results, unknown states, concurrency, and partial compensations**.
 
 ---
 
-**Ghi nhớ:** Với thao tác nhiều phần tử, **một HTTP status không đủ để diễn đạt toàn bộ kết quả nghiệp vụ**. Trước tiên hãy quyết định batch là **atomic hay best-effort**; tiếp theo mô tả **kết quả theo từng item**, phân biệt **lỗi toàn request** với **lỗi từng item**, và cung cấp định danh để ghép input–output. Thành công một phần phải đi cùng **idempotency, retry chọn lọc, trạng thái bất định, đối soát, bảo mật và cơ chế theo dõi tác vụ**, để consumer không mất dữ liệu hoặc vô tình thực hiện lại những thay đổi đã thành công.
+**Takeaway:** For multi-item operations, **a single HTTP status cannot express the entire business outcome**. First decide whether the batch is **atomic or best-effort**; next represent **per-item results**, separate **whole-request errors** from **item-level errors**, and supply identifiers to correlate inputs and outputs. Partial success must pair with **idempotency, selective retries, uncertain states, reconciliation, security, and task tracking**, ensuring consumers neither lose data nor accidentally replay already-committed changes.

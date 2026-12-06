@@ -1,14 +1,14 @@
-# Phân biệt Map có kiểu và đối tượng không định kiểu
+# Distinguishing Typed Maps from Untyped Objects
 
-Khi đọc JSON bằng Jackson, ứng dụng có thể chọn một mô hình Java có kiểu cụ thể, chẳng hạn Map<String, Customer>, hoặc yêu cầu Jackson đọc dữ liệu vào kiểu tổng quát Object. Hai cách này đều có thể biểu diễn một JSON object, nhưng chúng khác nhau về lượng thông tin kiểu mà Jackson có thể sử dụng.
+When reading JSON with Jackson, an application can choose a concretely typed Java model, such as Map<String, Customer>, or ask Jackson to read data into the general Object type. Both approaches can represent a JSON object, but they differ in how much type information Jackson can use.
 
-**Map có kiểu** mô tả rõ kiểu của key và value, giúp Jackson chuyển đổi từng giá trị theo một kiểu Java xác định. **Đối tượng không định kiểu** thường dùng Object, Map<String, Object> hoặc Map.class; Jackson phải suy ra cấu trúc Java từ hình dạng JSON và thường tạo Map, List cùng các kiểu scalar như String, Boolean và kiểu số.
+**A typed Map** explicitly specifies the key and value types, helping Jackson convert each value according to a defined Java type. **Untyped objects** typically use Object, Map<String, Object>, or Map.class; Jackson has to infer the Java structure from the JSON shape and usually creates Map, List, and scalar types such as String, Boolean, and numeric types.
 
-Phân biệt hai cách giúp chọn đúng mô hình khi đọc dữ liệu API, xử lý JSON linh hoạt, chuyển đổi dữ liệu và tránh lỗi ép kiểu lúc chạy.
+Distinguishing the two approaches helps you choose the right model when reading API data, handle flexible JSON, convert data, and avoid runtime cast errors.
 
-## 1. JSON object và các cách biểu diễn trong Java
+## 1. JSON Objects and Ways to Represent Them in Java
 
-JSON object là tập hợp các cặp tên thuộc tính và giá trị:
+A JSON object is a collection of property-name and value pairs:
 
 ~~~json
 {
@@ -23,29 +23,29 @@ JSON object là tập hợp các cặp tên thuộc tính và giá trị:
 }
 ~~~
 
-Nếu mỗi giá trị luôn là một User, có thể mô hình hóa bằng Map<String, User>. Nếu chưa biết kiểu của từng giá trị, có thể đọc vào Map<String, Object>.
+If every value is always a User, you can model it as Map<String, User>. If the type of each value is not known in advance, you can read it into Map<String, Object>.
 
 ~~~java
 Map<String, User> usersByCode;
 Map<String, Object> data;
 ~~~
 
-Hai khai báo này đều có key kiểu String, nhưng kiểu value khác nhau:
+Both declarations have String keys, but different value types:
 
-| Kiểu Java | Ý nghĩa |
+| Java Type | Meaning |
 |---|---|
-| Map<String, User> | Mỗi value phải được ánh xạ thành User |
-| Map<String, List<User>> | Mỗi value phải là danh sách User |
-| Map<String, Integer> | Mỗi value phải là số nguyên Integer |
-| Map<String, Object> | Mỗi value có thể là một kiểu dữ liệu khác nhau |
-| Map hoặc Map.class | Map raw, không khai báo kiểu key/value ở mức generic |
-| Object | Jackson tự chọn biểu diễn Java dựa trên loại giá trị JSON |
+| Map<String, User> | Each value must be mapped to User |
+| Map<String, List<User>> | Each value must be a list of User |
+| Map<String, Integer> | Each value must be an Integer |
+| Map<String, Object> | Each value can be a different data type |
+| Map or Map.class | Raw map, declaring no key/value types at the generic level |
+| Object | Jackson automatically picks a Java representation based on the JSON value kind |
 
-Trong Java, generic type giúp compiler kiểm tra cách sử dụng dữ liệu. Khi truyền kiểu đích cho Jackson, generic type còn cho biết cần tạo đối tượng nào cho từng value.
+In Java, generic types help the compiler check how data is used. When passing a target type to Jackson, generic types also tell it which object to create for each value.
 
-## 2. Đọc Map có kiểu bằng TypeReference
+## 2. Reading a Typed Map with TypeReference
 
-Giả sử JSON là một object trong đó mỗi key là mã người dùng và mỗi value là một object có cấu trúc User:
+Suppose the JSON is an object where each key is a user code and each value is an object structured as User:
 
 ~~~json
 {
@@ -60,7 +60,7 @@ Giả sử JSON là một object trong đó mỗi key là mã người dùng và
 }
 ~~~
 
-Mô hình:
+Model:
 
 ~~~java
 public class User {
@@ -88,7 +88,7 @@ public class User {
 }
 ~~~
 
-Đọc thành Map có kiểu:
+Reading into a typed Map:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -102,38 +102,38 @@ User user = usersByCode.get("U01");
 System.out.println(user.getName());
 ~~~
 
-TypeReference giữ thông tin generic Map<String, User> thông qua anonymous subclass. Jackson biết key là String và mỗi value là User, vì vậy nó tạo User cho từng object con. Ứng dụng có thể gọi getName() trực tiếp mà không phải ép kiểu từ Object.
+TypeReference preserves the generic information Map<String, User> via an anonymous subclass. Jackson knows keys are String and each value is User, so it creates a User for each child object. The application can call getName() directly without casting from Object.
 
-Nếu khai báo biến đích là Map<String, User> nhưng truyền Map.class cho readValue, thông tin User đã bị mất ở ranh giới Jackson. Kiểu của biến Java ở bên trái phép gán không được dùng để suy ra generic type cho phương thức đọc.
+If you declare the target variable as Map<String, User> but pass Map.class to readValue, the User information is lost at the Jackson boundary. The Java variable type on the left-hand side of the assignment is not used to infer the generic type for the read method.
 
 ~~~java
-// Không đủ thông tin kiểu phần tử:
+// Insufficient element type information:
 Map<String, User> users = mapper.readValue(json, Map.class);
 ~~~
 
-Đoạn mã trên có thể tạo cảnh báo unchecked assignment. Các value thường được đọc theo quy tắc untyped và trở thành Map lồng nhau thay vì User. Dùng TypeReference hoặc JavaType khi cần giữ generic type.
+The code above may produce an unchecked assignment warning. Values are typically read according to untyped rules and become nested Maps instead of User. Use TypeReference or JavaType when generic types need to be preserved.
 
-## 3. Đọc đối tượng không định kiểu bằng Object
+## 3. Reading Untyped Objects with Object
 
-Khi kiểu dữ liệu chưa biết trước, có thể yêu cầu Jackson đọc vào Object:
+When the data type is unknown beforehand, you can ask Jackson to read into Object:
 
 ~~~java
 Object value = mapper.readValue(json, Object.class);
 ~~~
 
-Jackson dùng hình dạng của JSON để chọn kiểu Java tổng quát. Với cấu hình mặc định thường gặp của Jackson Databind, ánh xạ untyped có dạng:
+Jackson uses the shape of the JSON to pick general Java types. With common default Jackson Databind configuration, untyped mapping looks like:
 
-| Giá trị JSON | Kiểu Java thường được tạo |
+| JSON Value | Java Type Usually Created |
 |---|---|
-| Object {...} | Map, thường là LinkedHashMap<String, Object> |
-| Array [...] | List, thường là ArrayList<Object> |
+| Object {...} | Map, usually LinkedHashMap<String, Object> |
+| Array [...] | List, usually ArrayList<Object> |
 | String | String |
 | Boolean | Boolean |
-| Số nguyên | Integer, Long hoặc BigInteger tùy độ lớn và cấu hình |
-| Số thập phân | Thường là Double; có thể dùng BigDecimal theo cấu hình |
+| Integer number | Integer, Long, or BigInteger depending on magnitude and configuration |
+| Decimal number | Usually Double; BigDecimal can be used depending on configuration |
 | null | null |
 
-Ví dụ:
+Example:
 
 ~~~java
 String json = """
@@ -151,19 +151,19 @@ String json = """
 Object value = mapper.readValue(json, Object.class);
 ~~~
 
-Đối tượng value thường là một LinkedHashMap. Bên trong có thể có:
+The `value` object is usually a LinkedHashMap. Inside it, there may be:
 
 - name: String.
-- age: Integer nếu giá trị nằm trong phạm vi phù hợp.
+- age: Integer if the value fits within range.
 - active: Boolean.
-- tags: ArrayList chứa String.
-- address: LinkedHashMap lồng nhau.
+- tags: ArrayList containing Strings.
+- address: nested LinkedHashMap.
 
-Jackson không tự tạo lớp Address hoặc một DTO nghiệp vụ khác vì kiểu đích chỉ là Object. Nó không có đủ thông tin để biết object con đó đại diện cho lớp Java nào.
+Jackson does not automatically instantiate an Address class or another domain DTO because the target type is only Object. It lacks information about which Java class that child object represents.
 
-### Duyệt dữ liệu untyped
+### Traversing Untyped Data
 
-Có thể kiểm tra kiểu trước khi sử dụng giá trị:
+You can check types before using values:
 
 ~~~java
 Object value = mapper.readValue(json, Object.class);
@@ -183,11 +183,11 @@ if (value instanceof Map<?, ?> root) {
 }
 ~~~
 
-Pattern matching với instanceof giúp kiểm tra kiểu trước khi ép kiểu. Cách này phù hợp khi cấu trúc JSON thay đổi hoặc một số trường có thể mang nhiều dạng giá trị.
+Pattern matching with instanceof helps verify types before casting. This fits cases where JSON structure varies or certain fields can carry multiple value shapes.
 
-## 4. Map<String, Object> không phải Map có value type cụ thể
+## 4. Map<String, Object> Is Not a Map with a Concrete Value Type
 
-Khai báo Map<String, Object> có vẻ đã có generic type, nhưng chỉ kiểu key được xác định cụ thể. Object có nghĩa value có thể là bất kỳ kiểu Java nào mà Jackson tạo ra theo quy tắc untyped.
+Declaring Map<String, Object> appears to have a generic type, yet only the key type is concretely specified. Object means values can be any Java type Jackson produces under untyped rules.
 
 ~~~java
 Map<String, Object> data = mapper.readValue(
@@ -196,7 +196,7 @@ Map<String, Object> data = mapper.readValue(
 );
 ~~~
 
-Kết quả có thể là:
+The result may look like:
 
 ~~~text
 Map<String, Object>
@@ -207,9 +207,9 @@ Map<String, Object>
   └── "address" -> Map<String, Object>
 ~~~
 
-Đây là một cấu trúc có key được định kiểu nhưng value vẫn không định kiểu. Nó khác với Map<String, User>, nơi tất cả value được chuyển thành User.
+This is a structure whose keys are typed while values remain untyped. It differs from Map<String, User>, where every value is converted into User.
 
-Ví dụ truy cập object con:
+Example accessing a child object:
 
 ~~~java
 Map<String, Object> data = mapper.readValue(
@@ -226,18 +226,18 @@ if (addressValue instanceof Map<?, ?> address) {
 }
 ~~~
 
-Không nên viết phép ép kiểu trực tiếp nếu không chắc hình dạng dữ liệu:
+Do not write a direct cast if you are unsure about the data shape:
 
 ~~~java
 Map<String, Object> address =
     (Map<String, Object>) data.get("address");
 ~~~
 
-Phép ép kiểu trên có thể ném ClassCastException nếu address là null, một chuỗi hoặc một giá trị khác. Với dữ liệu không tin cậy hoặc cấu trúc không cố định, nên kiểm tra instanceof ở từng cấp.
+That cast can throw ClassCastException if address is null, a string, or another value. For untrusted data or non-fixed structures, check instanceof at each level.
 
-## 5. So sánh Map có kiểu, Map untyped và Object
+## 5. Comparing Typed Maps, Untyped Maps, and Object
 
-Ba kiểu đích dưới đây thể hiện mức độ thông tin khác nhau:
+The three target types below represent different levels of type information:
 
 ~~~java
 Map<String, User> typedUsers;
@@ -245,32 +245,32 @@ Map<String, Object> dynamicData;
 Object arbitraryValue;
 ~~~
 
-| Tiêu chí | Map<String, User> | Map<String, Object> | Object |
+| Criterion | Map<String, User> | Map<String, Object> | Object |
 |---|---|---|---|
-| Kiểu key | String | String | Không áp dụng nếu root không phải Map |
-| Kiểu value | User | Bất kỳ kiểu untyped | Bất kỳ kiểu untyped |
-| JSON object ở root | Map key String, value User | Map key String, value động | Thường thành LinkedHashMap |
-| JSON array ở root | Không khớp kiểu đích thông thường | Không khớp Map | Thường thành ArrayList |
-| Truy cập thuộc tính User | Gọi trực tiếp method User | Cần kiểm tra/ép kiểu | Cần kiểm tra/ép kiểu |
-| Phù hợp | Cấu trúc value ổn định | Object có trường linh hoạt | Chưa biết loại root hoặc dữ liệu động |
+| Key type | String | String | Not applicable if root is not a Map |
+| Value type | User | Any untyped type | Any untyped type |
+| JSON object at root | Map with String key, User value | Map with String key, dynamic value | Usually becomes LinkedHashMap |
+| JSON array at root | Does not match typical target type | Does not match Map | Usually becomes ArrayList |
+| Accessing User properties | Call User methods directly | Requires checking/casting | Requires checking/casting |
+| Suitable for | Stable value structure | Object with flexible fields | Unknown root kind or dynamic data |
 
-Nếu biết JSON luôn là object có các giá trị User, hãy dùng Map có kiểu. Nếu mỗi key có thể trỏ đến chuỗi, số, mảng, object hoặc null, Map<String, Object> linh hoạt hơn. Nếu root cũng có thể thay đổi giữa object, array và scalar, Object thể hiện rõ nhất tính không xác định đó.
+If you know the JSON is always an object with User values, use a typed Map. If each key can point to a string, number, array, object, or null, Map<String, Object> is more flexible. If the root itself can vary between object, array, and scalar, Object best expresses that indeterminacy.
 
-## 6. Raw Map và generic type bị mất
+## 6. Raw Maps and Lost Generic Types
 
-Java có thể khai báo Map raw:
+Java allows declaring a raw Map:
 
 ~~~java
 Map data = mapper.readValue(json, Map.class);
 ~~~
 
-Raw Map không cung cấp kiểu key và value cho compiler hoặc Jackson. Với JSON object, Jackson thường tạo Map chứa key String và value untyped. Khi lấy giá trị, kết quả có kiểu Object:
+A raw Map provides neither key nor value types to the compiler or Jackson. For JSON objects, Jackson usually creates a Map containing String keys and untyped values. When retrieving a value, the result has type Object:
 
 ~~~java
 Object customer = data.get("customer");
 ~~~
 
-So với:
+Compare with:
 
 ~~~java
 Map<String, Object> data = mapper.readValue(
@@ -279,19 +279,19 @@ Map<String, Object> data = mapper.readValue(
 );
 ~~~
 
-Khai báo thứ hai vẫn cho phép value linh hoạt, nhưng compiler biết key là String và giúp hạn chế các thao tác sai kiểu trên key. Vì vậy, nên tránh raw Map trong mã ứng dụng trừ khi phải tương tác với API cũ hoặc một thư viện không hỗ trợ generic.
+The second declaration still allows flexible values, but the compiler knows keys are String and helps prevent mistyped operations on keys. Therefore, avoid raw Maps in application code unless you must interact with a legacy API or a library without generic support.
 
-Đối với danh sách cũng có vấn đề tương tự:
+Lists have the same issue:
 
 ~~~java
 List values = mapper.readValue(jsonArray, List.class);
 ~~~
 
-Jackson không biết phần tử cần là User, nên các object trong danh sách thường trở thành Map. Muốn có List<User>, dùng new TypeReference<List<User>>() {} hoặc JavaType tương ứng.
+Jackson does not know elements should be User, so objects in the list typically become Maps. To get List<User>, use new TypeReference<List<User>>() {} or the corresponding JavaType.
 
-## 7. Đọc Map lồng nhau có kiểu cụ thể
+## 7. Reading Concretely Typed Nested Maps
 
-Một Map có thể chứa value là collection hoặc một Map khác. Ví dụ JSON nhóm người dùng theo phòng ban:
+A Map can contain values that are collections or another Map. Example JSON grouping users by department:
 
 ~~~json
 {
@@ -305,7 +305,7 @@ Một Map có thể chứa value là collection hoặc một Map khác. Ví dụ
 }
 ~~~
 
-Kiểu Java tương ứng:
+Corresponding Java type:
 
 ~~~java
 Map<String, List<User>> usersByDepartment = mapper.readValue(
@@ -314,14 +314,14 @@ Map<String, List<User>> usersByDepartment = mapper.readValue(
 );
 ~~~
 
-Jackson xử lý từng cấp:
+Jackson handles each level:
 
-1. Root là JSON object, tương ứng Map.
-2. Tên phòng ban trở thành key String.
-3. Mỗi value là JSON array, tương ứng List<User>.
-4. Mỗi phần tử của array là JSON object, được ánh xạ thành User.
+1. Root is a JSON object, corresponding to Map.
+2. Department names become String keys.
+3. Each value is a JSON array, corresponding to List<User>.
+4. Each element of the array is a JSON object, mapped to User.
 
-Có thể truy cập dữ liệu mà không cần ép kiểu:
+You can access the data without casting:
 
 ~~~java
 List<User> engineers = usersByDepartment.get("engineering");
@@ -329,7 +329,7 @@ User firstEngineer = engineers.get(0);
 System.out.println(firstEngineer.getName());
 ~~~
 
-Với cấu trúc sâu hơn, TypeReference có thể mô tả nhiều cấp:
+For deeper structures, TypeReference can describe multiple levels:
 
 ~~~java
 Map<String, Map<String, List<User>>> data = mapper.readValue(
@@ -338,11 +338,11 @@ Map<String, Map<String, List<User>>> data = mapper.readValue(
 );
 ~~~
 
-Kiểu càng sâu thì DTO hoặc lớp wrapper có thể giúp mã dễ hiểu hơn. Map lồng nhau phù hợp khi tên key là dữ liệu động; nếu các nhánh có ý nghĩa cố định, DTO thường thể hiện hợp đồng rõ hơn.
+As types get deeper, DTOs or wrapper classes can make code easier to understand. Nested Maps fit when key names are dynamic data; if branches have fixed meanings, DTOs usually express the contract more clearly.
 
-## 8. Dùng JavaType khi generic type được tạo lúc chạy
+## 8. Using JavaType When Generic Types Are Created at Runtime
 
-TypeReference thuận tiện khi kiểu đích được biết tại thời điểm biên dịch. Nếu kiểu value được truyền vào như tham số, có thể tạo JavaType bằng TypeFactory:
+TypeReference is convenient when the target type is known at compile time. If the value type is passed as a parameter, you can create a JavaType with TypeFactory:
 
 ~~~java
 JavaType mapType = mapper.getTypeFactory()
@@ -351,7 +351,7 @@ JavaType mapType = mapper.getTypeFactory()
 Map<String, User> users = mapper.readValue(json, mapType);
 ~~~
 
-Với Map có value là List<User>:
+For a Map whose values are List<User>:
 
 ~~~java
 TypeFactory typeFactory = mapper.getTypeFactory();
@@ -370,7 +370,7 @@ Map<String, List<User>> usersByCode =
     mapper.readValue(json, usersByCodeType);
 ~~~
 
-Có thể đóng gói thành hàm tiện ích:
+You can wrap this in a utility method:
 
 ~~~java
 public <T> Map<String, T> readMap(
@@ -384,13 +384,13 @@ public <T> Map<String, T> readMap(
 }
 ~~~
 
-Hàm này đọc được Map<String, User>, Map<String, Product> hoặc kiểu value khác. Nếu value cũng là generic type phức tạp, hãy tạo JavaType của value trước rồi dùng overload nhận JavaType cho key và value.
+This method can read Map<String, User>, Map<String, Product>, or another value type. If the value is also a complex generic type, construct the value's JavaType first, then use the overload taking JavaType for key and value.
 
-## 9. Map có key không phải String
+## 9. Maps with Non-String Keys
 
-Theo cú pháp JSON, tên thuộc tính của object luôn là chuỗi. Tuy nhiên, Jackson có thể chuyển chuỗi key đó sang kiểu key Java khi kiểu đích yêu cầu.
+According to JSON syntax, object property names are always strings. However, Jackson can convert those string keys to a Java key type when the target type requires it.
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {
@@ -399,7 +399,7 @@ Ví dụ JSON:
 }
 ~~~
 
-Có thể đọc thành Map có key Integer:
+You can read it into a Map with Integer keys:
 
 ~~~java
 Map<Integer, Product> products = mapper.readValue(
@@ -408,9 +408,9 @@ Map<Integer, Product> products = mapper.readValue(
 );
 ~~~
 
-Jackson sử dụng key deserializer phù hợp để chuyển tên thuộc tính "101" thành Integer 101. Việc chuyển đổi thành công phụ thuộc kiểu key và key deserializer đã đăng ký. Nếu key không thể chuyển thành kiểu đích, thao tác đọc có thể thất bại.
+Jackson uses an appropriate key deserializer to convert property name "101" into Integer 101. Successful conversion depends on the key type and registered key deserializers. If a key cannot be converted into the target type, reading may fail.
 
-Một số kiểu key thường được hỗ trợ có thể gồm String, số, enum và các kiểu có key deserializer tương ứng. Với key là kiểu nghiệp vụ riêng, có thể đăng ký KeyDeserializer để chuyển tên JSON thành đối tượng key:
+Commonly supported key types can include String, numbers, enums, and types with corresponding key deserializers. For custom domain key types, you can register a KeyDeserializer to convert the JSON name into a key object:
 
 ~~~java
 public class RegionCode {
@@ -426,7 +426,7 @@ public class RegionCode {
 }
 ~~~
 
-Key deserializer tùy chỉnh:
+Custom key deserializer:
 
 ~~~java
 public class RegionCodeKeyDeserializer extends KeyDeserializer {
@@ -439,7 +439,7 @@ public class RegionCodeKeyDeserializer extends KeyDeserializer {
 }
 ~~~
 
-Đăng ký key deserializer bằng module:
+Registering the key deserializer with a module:
 
 ~~~java
 SimpleModule module = new SimpleModule();
@@ -452,7 +452,7 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(module);
 ~~~
 
-Khi ghi Map có key không phải String, Jackson cũng cần key serializer tương ứng để chuyển key Java thành tên thuộc tính JSON. JSON object không thể giữ một object phức tạp làm key theo nghĩa Java Map. Nếu key là cấu trúc phức tạp, nên biểu diễn dữ liệu dưới dạng array các object có trường key và value:
+When writing a Map with non-String keys, Jackson also needs a corresponding key serializer to convert the Java key into a JSON property name. A JSON object cannot hold a complex object as a key in the Java Map sense. If the key is a complex structure, represent the data as an array of objects with key and value fields:
 
 ~~~json
 [
@@ -463,11 +463,11 @@ Khi ghi Map có key không phải String, Jackson cũng cần key serializer tư
 ]
 ~~~
 
-## 10. Đọc kiểu không định kiểu với độ chính xác số
+## 10. Reading Untyped Structures with Numeric Precision
 
-Khi giá trị được đọc vào Object, Jackson phải chọn một kiểu số Java mà không có khai báo cụ thể từ người dùng. Mặc định, số nguyên thường được chọn thành Integer hoặc Long nếu nằm trong phạm vi; số nguyên quá lớn có thể thành BigInteger. Số có phần thập phân thường thành Double.
+When a value is read into Object, Jackson has to pick a Java numeric type without an explicit user declaration. By default, integers are usually mapped to Integer or Long if within range; very large integers may become BigInteger. Numbers with decimal parts usually become Double.
 
-Nếu ứng dụng cần giữ độ chính xác thập phân, có thể bật USE_BIG_DECIMAL_FOR_FLOATS:
+If the application needs to preserve decimal precision, you can enable USE_BIG_DECIMAL_FOR_FLOATS:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -475,7 +475,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Nếu cần biểu diễn số nguyên không giới hạn bằng BigInteger hoặc muốn dùng Long cho số nguyên untyped, có thể xem các feature USE_BIG_INTEGER_FOR_INTS và USE_LONG_FOR_INTS theo phiên bản Jackson đang dùng:
+If you need to represent unbounded integers with BigInteger or want Long for untyped integers, check USE_BIG_INTEGER_FOR_INTS and USE_LONG_FOR_INTS depending on your Jackson version:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -483,13 +483,13 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Các feature này chủ yếu tác động đến số được đọc vào kiểu không định kiểu như Object hoặc Number. Nếu đích đã là BigDecimal, Long hoặc Integer trong Map có kiểu, Jackson sẽ chuyển đổi theo kiểu đích đó và các quy tắc coercion liên quan.
+These features primarily affect numbers read into untyped targets like Object or Number. If the target is already BigDecimal, Long, or Integer in a typed Map, Jackson converts according to that target type and related coercion rules.
 
-Không nên dùng Double cho dữ liệu tiền tệ cần độ chính xác thập phân tuyệt đối. Với Map có kiểu, khai báo value là BigDecimal; với Map untyped, bật feature phù hợp hoặc chuyển đổi có kiểm soát sau khi đọc.
+Do not use Double for monetary data needing exact decimal precision. With typed Maps, declare the value as BigDecimal; with untyped Maps, enable appropriate features or perform controlled conversions after reading.
 
-## 11. Object trong DTO và Map có value là Object
+## 11. Object in DTOs and Maps with Object Values
 
-Một DTO có thể chứa thuộc tính kiểu Object:
+A DTO may contain a property of type Object:
 
 ~~~java
 public class Event {
@@ -514,7 +514,7 @@ public class Event {
 }
 ~~~
 
-Nếu JSON là:
+If the JSON is:
 
 ~~~json
 {
@@ -526,14 +526,14 @@ Nếu JSON là:
 }
 ~~~
 
-Khi đọc thành Event, payload thường là một Map untyped. Jackson không tự biết payload phải là User chỉ dựa vào giá trị type ở một trường khác. Nếu muốn payload là kiểu cụ thể, có một số cách:
+When read as Event, payload is usually an untyped Map. Jackson does not automatically know payload should be User solely based on the value of type in another field. If you want payload to be a concrete type, there are several options:
 
-- Dùng lớp generic như Event<User> và truyền TypeReference đầy đủ.
-- Dùng các subtype đã khai báo với metadata đa hình rõ ràng.
-- Đọc payload thành JsonNode rồi chuyển sang kiểu phù hợp dựa trên trường type.
-- Viết custom deserializer nếu quy tắc chọn kiểu có nhiều điều kiện.
+- Use a generic class such as Event<User> and pass the full TypeReference.
+- Use declared subtypes with explicit polymorphic metadata.
+- Read payload into JsonNode and convert to the appropriate type based on the type field.
+- Write a custom deserializer if the type selection rules involve multiple conditions.
 
-Ví dụ dùng generic wrapper:
+Example using a generic wrapper:
 
 ~~~java
 public class Event<T> {
@@ -565,11 +565,11 @@ Event<User> event = mapper.readValue(
 );
 ~~~
 
-Trong trường hợp này, Jackson biết payload có kiểu User từ kiểu generic được cung cấp cho root.
+In this case, Jackson knows payload has type User from the generic type supplied for the root.
 
-## 12. Khi nào nên dùng JsonNode thay cho Object?
+## 12. When Should You Use JsonNode Instead of Object?
 
-Nếu dữ liệu chưa có schema cố định và ứng dụng cần kiểm tra cấu trúc trước khi quyết định kiểu Java, JsonNode thường phù hợp hơn Object hoặc Map<String, Object>.
+If data does not yet have a fixed schema and the application needs to inspect the structure before deciding Java types, JsonNode is usually a better fit than Object or Map<String, Object>.
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -584,15 +584,15 @@ if (payload.isObject()) {
 }
 ~~~
 
-JsonNode giữ cấu trúc tree với các node riêng cho object, array, string, number, boolean và null. Ứng dụng có thể kiểm tra isObject(), isArray(), isTextual(), isNumber() hoặc isNull() mà không phải ép kiểu Java từ Object.
+JsonNode preserves the tree structure with separate nodes for object, array, string, number, boolean, and null. The application can check isObject(), isArray(), isTextual(), isNumber(), or isNull() without casting Java values from Object.
 
-Sau khi xác định được kiểu dữ liệu, có thể chuyển node thành DTO:
+After determining the data type, you can convert the node to a DTO:
 
 ~~~java
 User user = mapper.treeToValue(payload, User.class);
 ~~~
 
-Hoặc chuyển sang một kiểu generic bằng convertValue:
+Or convert to a generic type with convertValue:
 
 ~~~java
 Map<String, User> users = mapper.convertValue(
@@ -601,11 +601,11 @@ Map<String, User> users = mapper.convertValue(
 );
 ~~~
 
-JsonNode hữu ích khi cần đọc một phần JSON hoặc cấu trúc thay đổi theo loại sự kiện. Nếu cấu trúc đã biết và ổn định, binding trực tiếp vào DTO hoặc Map có kiểu thường đơn giản hơn.
+JsonNode is useful when you need to read part of a JSON payload or when the structure varies by event type. If the structure is already known and stable, binding directly to a DTO or typed Map is usually simpler.
 
-## 13. Chuyển đổi từ Map untyped sang Map có kiểu
+## 13. Converting from an Untyped Map to a Typed Map
 
-Có thể ứng dụng nhận dữ liệu qua một tầng tổng quát trước, sau đó chuyển phần cần thiết sang kiểu cụ thể. Jackson hỗ trợ convertValue để chuyển đổi giữa các object Java theo cơ chế databinding:
+An application might receive data through a generic layer first, then convert the needed portion to a concrete type. Jackson supports convertValue to convert between Java objects via databinding:
 
 ~~~java
 Map<String, Object> raw = mapper.readValue(
@@ -619,22 +619,22 @@ Map<String, User> users = mapper.convertValue(
 );
 ~~~
 
-convertValue hữu ích khi nguồn dữ liệu đã là object Java hoặc Map và muốn ánh xạ sang kiểu đích. Nó không yêu cầu serialize thành chuỗi JSON rồi parse lại bằng hai lời gọi riêng. Tuy nhiên, việc chuyển đổi vẫn có thể thất bại nếu cấu trúc hoặc giá trị không tương thích với kiểu đích.
+convertValue is useful when the data source is already a Java object or Map and needs to be mapped to a target type. It does not require serializing to a JSON string and parsing back in two separate calls. However, conversion can still fail if the structure or values are incompatible with the target type.
 
-Có thể chuyển riêng một value:
+You can convert an individual value:
 
 ~~~java
 Object rawUser = raw.get("user");
 User user = mapper.convertValue(rawUser, User.class);
 ~~~
 
-Nếu rawUser là Map lồng nhau, Jackson có thể ánh xạ Map đó sang User dựa trên tên và kiểu thuộc tính. Cần xử lý trường hợp rawUser null hoặc không phải cấu trúc mong đợi trước khi chuyển đổi.
+If rawUser is a nested Map, Jackson can map that Map to User based on property names and types. Handle cases where rawUser is null or not the expected structure before converting.
 
-## 14. Ghi Map có kiểu và Map không định kiểu thành JSON
+## 14. Writing Typed Maps and Untyped Maps to JSON
 
-Khi ghi, cả Map có kiểu và Map untyped đều được tuần tự hóa thành JSON object. Jackson duyệt các entry và ghi key cùng value theo serializer tương ứng.
+When writing, both typed Maps and untyped Maps are serialized as JSON objects. Jackson iterates over entries and writes keys and values using their corresponding serializers.
 
-Map có kiểu:
+Typed Map:
 
 ~~~java
 Map<String, User> users = new LinkedHashMap<>();
@@ -643,7 +643,7 @@ users.put("U01", new User(1L, "Mai"));
 String json = mapper.writeValueAsString(users);
 ~~~
 
-Map untyped:
+Untyped Map:
 
 ~~~java
 Map<String, Object> data = new LinkedHashMap<>();
@@ -655,19 +655,19 @@ data.put("address", Map.of("city", "Ho Chi Minh City"));
 String json = mapper.writeValueAsString(data);
 ~~~
 
-JSON đầu ra đều là object. Khác biệt nằm ở mô hình và thông tin kiểu phía Java. Với Map untyped, mỗi value có thể là scalar, List, Map con hoặc DTO; Jackson ghi theo kiểu thực tế của value. Khi đọc lại vào Object hoặc Map<String, Object>, các object và array lại trở thành Map và List tổng quát.
+The output JSON is an object in both cases. The difference lies in the Java-side model and type information. With an untyped Map, each value can be a scalar, List, child Map, or DTO; Jackson writes according to the actual runtime type of the value. When reading back into Object or Map<String, Object>, objects and arrays become generic Maps and Lists again.
 
-Nếu value là DTO nhưng Map khai báo Map<String, Object>, Jackson vẫn có thể ghi các thuộc tính của DTO theo serializer runtime. Tuy nhiên, khi đọc lại vào Map<String, Object>, Jackson không tự khôi phục DTO ban đầu nếu không có thông tin kiểu rõ ràng.
+If a value is a DTO while the Map is declared as Map<String, Object>, Jackson can still write the DTO's properties using its runtime serializer. However, when reading back into Map<String, Object>, Jackson will not automatically restore the original DTO without explicit type information.
 
-## 15. Map có value là interface hoặc lớp abstract
+## 15. Maps Whose Values Are Interfaces or Abstract Classes
 
-Map có generic type chưa chắc đã đủ để tạo value nếu kiểu value là interface hoặc abstract class:
+A Map with a generic type may not be enough to instantiate values if the value type is an interface or abstract class:
 
 ~~~java
 Map<String, Payment> payments;
 ~~~
 
-Nếu Payment là interface hoặc abstract class, Jackson cần biết subtype cụ thể cho từng value. Có thể khai báo polymorphic type metadata với danh sách subtype được cho phép:
+If Payment is an interface or abstract class, Jackson needs to know the concrete subtype for each value. You can declare polymorphic type metadata with a list of allowed subtypes:
 
 ~~~java
 @JsonTypeInfo(
@@ -680,7 +680,7 @@ Nếu Payment là interface hoặc abstract class, Jackson cần biết subtype 
     @JsonSubTypes.Type(value = CashPayment.class, name = "cash")
 })
 public abstract class Payment {
-    // Các thuộc tính chung
+    // Common properties
 }
 ~~~
 
@@ -701,7 +701,7 @@ JSON:
 }
 ~~~
 
-Đọc:
+Reading:
 
 ~~~java
 Map<String, Payment> payments = mapper.readValue(
@@ -710,42 +710,42 @@ Map<String, Payment> payments = mapper.readValue(
 );
 ~~~
 
-Discriminator kind giúp Jackson chọn CardPayment hoặc CashPayment cho từng value. Nên khai báo subtype tường minh và kiểm soát các loại được phép. Tránh bật default typing rộng để đọc tên lớp tùy ý từ JSON không tin cậy.
+The `kind` discriminator lets Jackson pick CardPayment or CashPayment for each value. Declare subtypes explicitly and control allowed types. Avoid enabling broad default typing to read arbitrary class names from untrusted JSON.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common Mistakes and Resolutions
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Value đọc từ Map là LinkedHashMap thay vì DTO | Dùng Map.class hoặc Map<String, Object> | Dùng TypeReference<Map<String, User>> |
-| Ép kiểu value gây ClassCastException | Giá trị thực tế không phải kiểu được ép | Kiểm tra instanceof hoặc đọc bằng kiểu đích rõ ràng |
-| Map lồng nhau không có generic type | Khai báo raw Map hoặc Object | Khai báo TypeReference/JavaType đầy đủ |
-| JSON array nhưng kiểu đích là Map | Root JSON không khớp kiểu đích | Dùng List, array hoặc Object/JsonNode |
-| JSON object nhưng kiểu đích là List | Root JSON không khớp kiểu đích | Dùng DTO hoặc Map tương ứng |
-| Key số không chuyển được | Key JSON không hợp lệ với kiểu key Java | Kiểm tra dữ liệu hoặc dùng KeyDeserializer |
-| Value interface không tạo được | Jackson không biết subtype cụ thể | Khai báo subtype và type metadata |
-| Số thập phân mất độ chính xác | Đọc vào Object thành Double | Dùng BigDecimal hoặc USE_BIG_DECIMAL_FOR_FLOATS |
-| Map untyped đọc lại không còn DTO ban đầu | JSON không chứa thông tin kiểu cụ thể | Dùng DTO/generic type hoặc discriminator có kiểm soát |
+| Value read from Map is LinkedHashMap instead of DTO | Used Map.class or Map<String, Object> | Use TypeReference<Map<String, User>> |
+| Casting a value throws ClassCastException | Actual value is not the cast type | Check instanceof or read with an explicit target type |
+| Nested Map lacks generic type | Declared raw Map or Object | Declare full TypeReference/JavaType |
+| JSON array but target type is Map | Root JSON does not match target type | Use List, array, or Object/JsonNode |
+| JSON object but target type is List | Root JSON does not match target type | Use matching DTO or Map |
+| Numeric key fails to convert | JSON key is invalid for Java key type | Check data or use a KeyDeserializer |
+| Interface value cannot be instantiated | Jackson does not know concrete subtype | Declare subtypes and type metadata |
+| Decimal number loses precision | Read into Object as Double | Use BigDecimal or USE_BIG_DECIMAL_FOR_FLOATS |
+| Untyped Map read back loses original DTO | JSON lacks concrete type info | Use DTO/generic type or controlled discriminator |
 
-Một nguyên tắc hữu ích là không dựa vào kiểu biến ở bên trái để kỳ vọng Jackson tự suy luận generic type. Kiểu cần tạo phải được truyền trực tiếp vào readValue, readerFor hoặc convertValue.
+A helpful rule is not to rely on the left-hand variable type and expect Jackson to infer the generic type automatically. The type to instantiate must be passed directly to readValue, readerFor, or convertValue.
 
-## 17. Chọn mô hình dữ liệu phù hợp
+## 17. Choosing the Right Data Model
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable Choice |
 |---|---|
-| Key động, mọi value cùng một DTO | Map<String, User> |
-| Key động, value là danh sách DTO | Map<String, List<User>> |
-| Key động, mỗi value có thể khác loại | Map<String, Object> |
-| Root có thể là object, array hoặc scalar | Object hoặc JsonNode |
-| Cần kiểm tra cấu trúc trước khi chọn DTO | JsonNode |
-| Hợp đồng dữ liệu cố định, có ý nghĩa nghiệp vụ | DTO hoặc generic wrapper |
-| Dữ liệu lớn cần đọc tuần tự | ObjectReader và MappingIterator |
-| Key Java có kiểu đặc biệt | Key serializer/deserializer |
+| Dynamic keys, every value is the same DTO | Map<String, User> |
+| Dynamic keys, values are lists of DTOs | Map<String, List<User>> |
+| Dynamic keys, each value can have a different kind | Map<String, Object> |
+| Root can be object, array, or scalar | Object or JsonNode |
+| Need to inspect structure before picking DTO | JsonNode |
+| Fixed data contract with domain meaning | DTO or generic wrapper |
+| Large data needing sequential reading | ObjectReader and MappingIterator |
+| Java key has a custom type | Key serializer/deserializer |
 
-Map có kiểu phù hợp khi cấu trúc key/value tương đối ổn định nhưng tên key được quyết định bởi dữ liệu, ví dụ mã người dùng, mã sản phẩm hoặc tên nhóm. DTO phù hợp khi các thuộc tính có tên cố định và cần biểu diễn hợp đồng rõ ràng. Map untyped phù hợp khi cấu trúc thay đổi hoặc cần xử lý dữ liệu linh hoạt; JsonNode phù hợp khi cần kiểm tra cây JSON trước khi quyết định kiểu.
+A typed Map fits when the key/value structure is relatively stable while key names are determined by data, such as user codes, product codes, or group names. DTOs fit when properties have fixed names and need to express a clear contract. Untyped Maps fit when structures vary or flexible processing is needed; JsonNode fits when inspecting the JSON tree before deciding types.
 
-## 18. Ví dụ tổng hợp: đọc dữ liệu có cả Map typed và untyped
+## 18. Comprehensive Example: Reading Data with Both Typed and Untyped Maps
 
-Giả sử API trả về một object chứa danh sách người dùng theo mã và metadata linh hoạt:
+Suppose an API returns an object containing users indexed by code and flexible metadata:
 
 ~~~json
 {
@@ -767,7 +767,7 @@ Giả sử API trả về một object chứa danh sách người dùng theo mã
 }
 ~~~
 
-Có thể dùng DTO wrapper để định kiểu phần users và giữ metadata linh hoạt:
+You can use a DTO wrapper to type the users portion while keeping metadata flexible:
 
 ~~~java
 public class UserDirectory {
@@ -792,7 +792,7 @@ public class UserDirectory {
 }
 ~~~
 
-Đọc dữ liệu:
+Reading data:
 
 ~~~java
 UserDirectory directory = mapper.readValue(
@@ -809,9 +809,9 @@ if (source instanceof String sourceName) {
 }
 ~~~
 
-Jackson tạo các value của users thành User vì kiểu thuộc tính đã được khai báo. Các value trong metadata được đọc theo quy tắc untyped: source thành String, page thành kiểu số phù hợp và labels thành List.
+Jackson creates the values of users as User because the property type was declared. Values in metadata are read under untyped rules: source becomes String, page becomes an appropriate numeric type, and labels becomes a List.
 
-Khi ghi lại:
+When writing back:
 
 ~~~java
 String output = mapper
@@ -819,6 +819,6 @@ String output = mapper
     .writeValueAsString(directory);
 ~~~
 
-Jackson ghi users theo cấu trúc User và ghi metadata theo kiểu thực tế của từng value. Cách kết hợp này hữu ích khi một phần hợp đồng ổn định và một phần metadata cần linh hoạt.
+Jackson writes users according to the User structure and writes metadata according to the actual runtime type of each value. This hybrid approach is useful when part of the contract is stable and part of the metadata needs flexibility.
 
-Khi lựa chọn kiểu đích cho Jackson, hãy xác định phần nào của JSON đã có schema rõ ràng và phần nào còn động. Cung cấp kiểu cụ thể cho dữ liệu ổn định; chỉ dùng Object hoặc Map<String, Object> ở những vị trí thật sự cần linh hoạt. Cách làm này giữ được khả năng mở rộng mà vẫn tận dụng kiểm tra kiểu và tính rõ ràng của Java.
+When choosing a target type for Jackson, identify which parts of the JSON already have a clear schema and which parts remain dynamic. Provide concrete types for stable data; use Object or Map<String, Object> only where flexibility is truly needed. This preserves extensibility while still taking advantage of Java's type checking and clarity.

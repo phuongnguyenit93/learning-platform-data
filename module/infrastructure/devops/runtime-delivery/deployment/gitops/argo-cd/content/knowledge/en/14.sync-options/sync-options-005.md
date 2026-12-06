@@ -1,80 +1,80 @@
-# Đánh giá SkipDryRunOnMissingResource khi phụ thuộc CRD chưa sẵn sàng
+# Evaluating `SkipDryRunOnMissingResource` When CRD Dependencies Are Not Yet Ready
 
-## 1. Bỏ qua một bước kiểm tra không làm dependency xuất hiện
+## 1. Skipping a Check Does Not Make a Dependency Appear
 
-Khi đồng bộ custom resource, Argo CD cần làm việc với một loại tài nguyên mà Kubernetes API server biết cách phục vụ. Nếu CustomResourceDefinition chưa được đăng ký, một bước kiểm tra có thể báo không tìm thấy loại resource tương ứng.
+When syncing custom resources, Argo CD needs to work with a resource type that the Kubernetes API server knows how to serve. If the `CustomResourceDefinition` has not been registered yet, a verification step may report that the corresponding resource type cannot be found.
 
-`SkipDryRunOnMissingResource=true` cho phép xử lý một trường hợp hẹp: bỏ qua dry run của resource có loại chưa được API server nhận biết trong luồng sync tương ứng. Nó không tự tạo CRD, không cài operator và không chờ toàn bộ dependency trở nên sẵn sàng.
+`SkipDryRunOnMissingResource=true` handles a narrow case: skipping dry run for a resource whose type is not yet recognized by the API server in the corresponding sync flow. It does not create the CRD, does not install the operator, and does not wait for all dependencies to become ready.
 
-Ví dụ, một controller sẽ tạo CRD sau khi nhận một object cấu hình khác. Argo CD có thể cần đi qua bước kiểm tra sớm trước khi loại API mới xuất hiện. Nhưng nếu đến thời điểm apply thật mà API đó vẫn chưa được phục vụ, request tạo custom resource vẫn có thể thất bại.
+For example, a controller might create a CRD after receiving another configuration object. Argo CD may need to get past an early check before the new API type appears. However, if by the time the real apply runs that API is still not served, the request to create the custom resource can still fail.
 
-Bài này giúp bạn phân biệt các giai đoạn, chọn đúng phạm vi tùy chọn và kiểm chứng bằng một CRD lab đơn giản. Mục tiêu là hiểu điều kiện để custom resource được chấp nhận, thay vì thêm cờ để làm thông báo biến mất.
+This lesson helps you distinguish the stages, choose the right option scope, and verify behavior using a simple lab CRD. The goal is to understand the conditions required for a custom resource to be accepted, rather than adding flags to make messages disappear.
 
-## 2. Phân biệt object thiếu với loại API chưa tồn tại
+## 2. Distinguishing a Missing Object from a Non-Existent API Type
 
-| Trường hợp | Ví dụ | Có phải thiếu loại resource không? |
+| Case | Example | Is This a Missing Resource Type? |
 |---|---|---|
-| Deployment chưa được tạo | Không có Deployment `api` | Không, nếu API `apps/v1 Deployment` đã được cluster phục vụ |
-| CRD chưa được cài | Cluster chưa biết kind `DeliveryNote` | Có thể là trường hợp thiếu loại API |
-| Manifest ghi sai apiVersion | CRD có v1 nhưng CR yêu cầu v2 không được phục vụ | Là vấn đề ánh xạ API/version cần sửa |
-| Tài khoản không có quyền | Forbidden khi tạo custom resource | Là authorization, không được giải quyết bằng bỏ dry run |
-| CRD có nhưng webhook lỗi | Request gọi conversion/admission không thành công | Là dependency/API request khác cần điều tra |
+| Deployment not yet created | No Deployment `api` exists | No, if `apps/v1 Deployment` API is already served by the cluster |
+| CRD not installed | Cluster does not know kind `DeliveryNote` | Potentially a missing API type case |
+| Manifest has wrong `apiVersion` | CRD has `v1` but CR requests unserved `v2` | An API/version mapping issue that must be fixed |
+| Account lacks permissions | Forbidden when creating custom resource | Authorization, not solved by skipping dry run |
+| CRD exists but webhook fails | Request calls conversion/admission unsuccessfully | Another dependency/API request issue to investigate |
 
-Một resource mới chưa có live object là tình huống triển khai bình thường. Không cần thêm SkipDryRunOnMissingResource cho mọi Deployment, Service hoặc ConfigMap mới.
+A new resource that does not yet have a live object is a normal deployment situation. You do not need to add `SkipDryRunOnMissingResource` for every new `Deployment`, `Service`, or `ConfigMap`.
 
-Trong custom resource, `apiVersion` chứa group/version; `kind` xác định loại object. Tên plural dùng trong URL và CLI do CRD định nghĩa. Kiểm tra đủ group, version, kind và scope thay vì chỉ tìm một tên CRD gần giống.
+In a custom resource, `apiVersion` contains the group/version; `kind` identifies the object type. The plural name used in URLs and CLIs is defined by the CRD. Check group, version, kind, and scope completely instead of just looking for a similar CRD name.
 
-Nếu manifest viết nhầm kind, thêm skip có thể chỉ chuyển lỗi sang bước sau. Cần sửa danh tính API, không biến một lỗi nhập sai thành ngoại lệ được giữ lâu dài.
+If a manifest has a typo in `kind`, adding skip may merely shift the error to a later step. You must fix the API identity rather than turning a typo into a long-lived exception.
 
-## 3. Các bước cần được tách trong một lần sync
+## 3. Stages to Separate Within a Single Sync
 
-Một cách nhìn hữu ích là:
+A useful mental model:
 
-1. Lấy nguồn và render manifest mong muốn.
-2. Đối chiếu loại API, resource và các điều kiện cần thiết của luồng sync.
-3. Thực hiện dry run theo cơ chế đang dùng khi phù hợp.
-4. Gửi yêu cầu apply/create/update thật.
-5. Theo dõi resource, controller và health/chức năng liên quan.
+1. Fetch source and render desired manifests.
+2. Check API types, resources, and required conditions of the sync flow.
+3. Perform dry run according to the active mechanism when applicable.
+4. Send the real apply/create/update request.
+5. Track the resource, controller, and related health/functionality.
 
-Các bước có thể được thực hiện với cache, strategy và thứ tự khác nhau theo phiên bản, nhưng không nên gộp chúng thành một kết quả “YAML hợp lệ”. Render thành công chưa chứng minh API tồn tại. Dry run thành công chưa chứng minh operator đã hoàn tất công việc. Apply thành công chưa chứng minh chức năng nghiệp vụ sẵn sàng.
+Steps may execute with different caching, strategies, and ordering depending on the version, but they should not be collapsed into a single "valid YAML" outcome. Successful rendering does not prove the API exists. A successful dry run does not prove the operator has finished its work. A successful apply does not prove business functionality is ready.
 
-Kubernetes có cơ chế server dry run để xử lý request mà không lưu thay đổi. Nó vẫn liên quan tới admission, validation và authorization theo quy tắc của API. Đó là một khái niệm cần phân biệt với việc Argo CD quyết định bỏ một bước dry run cho loại chưa biết. Xem [Kubernetes API Concepts: Dry-run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run).
+Kubernetes has a server dry-run mechanism to process a request without persisting changes. It still involves admission, validation, and authorization per API rules. That concept must be distinguished from Argo CD deciding to skip a dry-run step for an unknown type. See [Kubernetes API Concepts: Dry-run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run).
 
-Vì vậy, `kubectl apply --dry-run=server` là một phép thăm dò API hiện tại, không phải mô phỏng đầy đủ mọi quyết định của Argo CD trong một operation nhiều resource.
+Therefore, `kubectl apply --dry-run=server` is a probe against the current API, not a complete simulation of all Argo CD decisions inside a multi-resource operation.
 
-## 4. Khi CRD và CR thuộc cùng một sync
+## 4. When the CRD and CR Belong to the Same Sync
 
-Nếu CRD cần thiết nằm trong cùng luồng sync và được Argo CD nhận diện, Argo CD có cơ chế tự bỏ dry run sớm cho custom resource tương ứng để cho phép CRD được áp dụng trước. Tài liệu nêu đây là một trong hai tình huống chính của custom resource chưa được cluster biết tới. Xem [Skip Dry Run for new custom resources types](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#skip-dry-run-for-new-custom-resources-types).
+If the required CRD is in the same sync flow and recognized by Argo CD, Argo CD has a mechanism to automatically skip the early dry run for the corresponding custom resource so the CRD can be applied first. Documentation notes this as one of the two primary scenarios for custom resources not yet known to the cluster. See [Skip Dry Run for new custom resources types](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#skip-dry-run-for-new-custom-resources-types).
 
-Điều này không có nghĩa cứ đặt hai file trong cùng repository là đủ. Cần xác nhận CRD thực sự có trong đầu ra manifest, source/path đã chọn đúng và operation không bỏ qua resource cần thiết.
+This does not mean simply placing two files in the same repository is enough. You must confirm the CRD is actually in the manifest output, the source/path selects it properly, and the operation does not omit required resources.
 
-Ví dụ, chart có thể không sinh CRD theo cấu hình đang dùng; file CRD có thể nằm ngoài overlay Kustomize; hoặc người vận hành đang chọn một operation chỉ gồm một phần resource. Phải xem target manifests và phạm vi operation thực tế.
+For example, a chart might not emit CRDs under the current configuration; a CRD file might sit outside a Kustomize overlay; or an operator might run a selective operation covering only a subset of resources. Inspect the target manifests and actual operation scope.
 
-Có thể dùng wave để thể hiện thứ tự rõ ràng, chẳng hạn CRD ở wave âm và custom resource ở wave sau. Tuy nhiên, số wave không tự sửa một CRD sai, một version không được phục vụ hoặc một webhook chưa hoạt động.
+You can use waves to express explicit ordering, such as placing the CRD in a negative wave and the custom resource in a later wave. However, wave numbers do not fix a broken CRD, an unserved version, or a non-functioning webhook.
 
-Đừng thêm tùy chọn rộng chỉ vì cả bộ cài lần đầu có một CRD mới. Trước hết xác nhận cơ chế mặc định có phù hợp với tập manifest cùng sync hay không.
+Do not add a broad option merely because an initial installation includes a new CRD. First verify whether the default mechanism handles the manifest set within the same sync.
 
-## 5. Khi CRD được tạo bên ngoài Application
+## 5. When the CRD Is Created Outside the Application
 
-Một số hệ thống tạo CRD thông qua controller khác hoặc một Application nền tảng riêng. Ví dụ trong tài liệu Argo CD là Gatekeeper tạo loại constraint dựa trên ConstraintTemplate. Khi Argo CD kiểm tra custom resource, CRD tương ứng có thể chưa xuất hiện.
+Some systems create CRDs via another controller or a separate platform Application. An example in Argo CD documentation is Gatekeeper creating constraint kinds based on a `ConstraintTemplate`. When Argo CD checks the custom resource, the corresponding CRD may not exist yet.
 
-Trường hợp này cần trả lời một chuỗi câu hỏi:
+This case requires answering a series of questions:
 
-- Thành phần nào chịu trách nhiệm tạo CRD?
-- Nó đã được triển khai và có quyền cần thiết chưa?
-- Loại API/version sẽ được phục vụ khi nào, dựa trên bằng chứng gì?
-- Thời điểm apply custom resource có được điều phối hay chỉ là một cuộc đua?
-- Nếu dependency không xuất hiện, operation sẽ kết thúc hoặc được retry theo cách nào?
+- Which component is responsible for creating the CRD?
+- Has it been deployed and does it have the necessary permissions?
+- When will the API/version be served, and based on what evidence?
+- Is the timing of applying the custom resource coordinated, or is it just a race?
+- If the dependency never appears, how will the operation terminate or be retried?
 
-Skip dry run có thể là một phần của thiết kế bootstrap, nhưng không thay thế những câu trả lời đó. Nếu CRD không được tạo bởi bất cứ thành phần nào, skip chỉ khiến request lỗi ở thời điểm khác.
+Skipping dry run can be part of a bootstrap design, but it does not replace those answers. If no component creates the CRD, skipping simply causes the request to fail at a different moment.
 
-Đối với hai Application riêng, wave trong Application chứa CR không tạo ra một thứ tự toàn cục giữa hai controller Application. Cần một luồng bootstrap có kiểm tra readiness phù hợp hoặc triển khai từng giai đoạn theo quy trình.
+For two separate Applications, a wave in the Application containing the CR does not create a global ordering across two Application reconciliations. You need a bootstrap flow with proper readiness checks or staged deployment by procedure.
 
-Nếu dependency vốn có thể được cài và xác nhận trước, cách đó thường giúp đầu vào rõ hơn cho lần sync CR. Việc dùng tùy chọn phải có lý do cụ thể, không chỉ vì hệ thống có operator.
+If the dependency can instead be installed and verified beforehand, that usually yields cleaner inputs for the CR sync. Using the option needs a specific reason, not merely the presence of an operator.
 
-## 6. Cấu hình theo resource hoặc theo Application
+## 6. Configuring Per Resource or Per Application
 
-Phạm vi hẹp trên custom resource:
+Narrow scope on the custom resource:
 
 ```yaml
 apiVersion: lessons.example.com/v1alpha1
@@ -88,7 +88,7 @@ spec:
   message: example-only
 ```
 
-Hoặc cấu hình ở Application:
+Or configured on the Application:
 
 ```yaml
 spec:
@@ -97,47 +97,47 @@ spec:
       - SkipDryRunOnMissingResource=true
 ```
 
-Đoạn thứ hai chỉ là phần cấu hình, không phải Application đầy đủ. Tùy chọn ở cấp Application ảnh hưởng rộng tới những resource gặp trường hợp thiếu loại trong phạm vi đó. Khi chỉ có một loại CR cần ngoại lệ, annotation theo resource giúp ý định dễ review hơn.
+The second snippet is only a configuration fragment, not a full Application. An Application-level option broadly affects any resource hitting a missing-type case within that scope. When only one CR type needs the exception, a per-resource annotation makes intent easier to review.
 
-Nếu đã có nhiều sync option trong annotation, khai báo theo cú pháp nối được phiên bản hỗ trợ và giữ đúng các lựa chọn hiện có. Không ghi đè cả annotation để thêm một tùy chọn rồi vô tình bỏ chính sách prune hoặc apply khác.
+If there are already multiple sync options in the annotation, declare them using the comma-separated syntax supported by your version while preserving existing choices. Do not overwrite the whole annotation to add one option and accidentally drop other prune or apply policies.
 
-Với ApplicationSet hoặc Application được quản lý từ Git, sửa đúng nguồn có thẩm quyền rồi xác nhận cấu hình live. Một thay đổi tạm trên object sinh ra có thể không được giữ sau reconcile.
+With an `ApplicationSet` or Git-managed Application, edit the authoritative source and then confirm live configuration. A temporary edit on a generated object may not survive reconciliation.
 
-Tùy chọn chỉ thay đổi một phần luồng đồng bộ. Nó không cấp thêm quyền tạo CRD, không đổi AppProject và không tạo namespace đích.
+The option changes only one part of the sync flow. It grants no permission to create CRDs, does not alter the `AppProject`, and does not create destination namespaces.
 
-## 7. Điều kiện hẹp của nhánh bỏ dry run
+## 7. Narrow Conditions of the Skip Dry-Run Branch
 
-Trong mã nguồn gitops-engine đi cùng Argo CD v3.6.3, khi discovery trả NotFound, task có thể được đánh dấu bỏ dry run nếu tùy chọn tương ứng bật hoặc CRD được nhận diện trong sync. Những lỗi discovery khác đi theo nhánh xử lý lỗi. Xem [sync_context.go tại v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/sync/sync_context.go).
+In the `gitops-engine` source code bundled with Argo CD v3.6.3, when discovery returns `NotFound`, a task can be marked to skip dry run if the corresponding option is enabled or the CRD is recognized in the sync. Other discovery errors follow error-handling branches. See [`sync_context.go` at v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/sync/sync_context.go).
 
-Điểm cần rút ra là không dùng SkipDryRunOnMissingResource như cờ “bỏ mọi kiểm tra”. Forbidden, API không truy cập được, lỗi TLS hoặc một policy từ chối request không trở thành hợp lệ chỉ vì cờ này tồn tại.
+The takeaway is not to use `SkipDryRunOnMissingResource` as a "skip all checks" flag. Forbidden errors, unreachable APIs, TLS errors, or a policy rejecting the request do not become valid simply because this flag is present.
 
-Khi CRD đã hiện diện và loại API được biết, tài liệu mô tả dry run vẫn được thực hiện. Vì vậy, annotation có thể vẫn nằm trên resource nhưng không có nghĩa mọi lần sync tương lai đều bỏ dry run.
+Once the CRD is present and the API type is known, documentation notes that dry run is still executed. Thus, the annotation may remain on the resource without meaning every future sync skips dry run.
 
-Nếu cần chẩn đoán, ghi lại lỗi ở giai đoạn nào và loại API có được discovery nhận biết tại thời điểm đó hay chưa. Chỉ tìm chuỗi “resource not found” mà không xem ngữ cảnh có thể nhầm loại chưa tồn tại với object tên cụ thể chưa tồn tại.
+When diagnosing, record which stage reported the error and whether discovery already knew the API type at that moment. Merely searching for the string "resource not found" without context can confuse a non-existent type with a specifically named object not existing yet.
 
-## 8. CRD có mặt khác với hệ thống đã sẵn sàng
+## 8. CRD Presence Differs from System Readiness
 
-Các lớp sẵn sàng cần phân biệt:
+Readiness layers to distinguish:
 
-| Lớp | Bằng chứng ví dụ |
+| Layer | Example Evidence |
 |---|---|
-| CRD đã được lưu | Có object CustomResourceDefinition đúng tên |
-| API được đăng ký | Condition Established và discovery thấy group/version/resource |
-| Version đúng được phục vụ | CRD có version yêu cầu với served phù hợp |
-| Webhook dùng được nếu có | Service/endpoints/certificate và request liên quan hoạt động |
-| Controller/operator hoạt động | Deployment/Pod/controller có trạng thái phù hợp |
-| Custom resource được xử lý xong | Status/conditions theo hợp đồng của controller |
-| Chức năng nghiệp vụ đạt | Kiểm tra thực tế của dịch vụ liên quan |
+| CRD persisted | `CustomResourceDefinition` object exists with the right name |
+| API registered | `Established` condition and discovery sees group/version/resource |
+| Right version served | CRD has the requested version with `served` appropriately set |
+| Webhook usable if present | Service/endpoints/certificates and related requests work |
+| Controller/operator active | Deployment/Pod/controller in appropriate state |
+| Custom resource processed | Status/conditions per the controller's contract |
+| Business functionality achieved | Real check of the associated service |
 
-Kubernetes lưu ý rằng endpoint mới có thể cần thời gian xuất hiện sau khi tạo CRD; quan sát discovery là cách xác nhận loại API đã sẵn sàng để sử dụng. Xem [Extend the Kubernetes API with CRDs](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/).
+Kubernetes notes that a new endpoint can take time to appear after CRD creation; observing discovery is how to confirm the API type is ready for use. See [Extend the Kubernetes API with CRDs](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/).
 
-Một CRD chỉ định nghĩa API và schema; không tự tạo logic reconcile của một operator tùy ý. Trong lab không có operator ở phần sau, việc tạo CR thành công chỉ chứng minh API đã chấp nhận object, không chứng minh có workload nghiệp vụ được triển khai.
+A CRD only defines an API and schema; it does not automatically create reconciliation logic for an arbitrary operator. In a lab without an operator later in this lesson, successfully creating a CR only proves the API accepted the object—not that any business workload was deployed.
 
-Nếu custom health được dùng làm điều kiện wave, phải xác định nó phản ánh contract nào. Một trạng thái Healthy tổng hợp không nên được diễn giải vượt quá các kiểm tra đã thực sự triển khai.
+If custom health is used as a wave condition, you must identify which contract it reflects. An aggregated `Healthy` status should not be interpreted beyond the checks actually implemented.
 
-## 9. Waves, readiness gate và retry có vai trò khác nhau
+## 9. Waves, Readiness Gates, and Retries Have Different Roles
 
-Có thể thể hiện thứ tự trong cùng Application:
+Ordering within the same Application can be expressed:
 
 ```yaml
 metadata:
@@ -145,49 +145,49 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 ```
 
-Đặt đoạn annotation phù hợp trên CRD hoặc resource nền tảng, rồi cho CR nằm ở wave sau. Argo CD sắp thứ tự theo phase/wave và các quy tắc liên quan; cơ chế được mô tả trong [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Place the appropriate annotation on the CRD or foundational resource, and place the CR in a later wave. Argo CD orders by phase/wave and related rules; the mechanism is described in [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-Nhưng wave không phải điều kiện “mọi dependency bên ngoài đã sẵn sàng”. Nếu một controller mới bắt đầu chạy rồi cần thêm thời gian tạo CRD, phải xác định tín hiệu chờ đúng: API discovery, condition của cấu hình tạo CRD hoặc kiểm tra khác được thiết kế.
+However, a wave is not a "all external dependencies are ready" condition. If a controller just started running and needs time to create a CRD, you must identify the right wait signal: API discovery, a condition on the CRD-creating resource, or another designed check.
 
-Một hook kiểm tra readiness phải có timeout, quyền và tiêu chí rõ ràng. Nếu dùng selective sync, nhớ rằng hooks không chạy theo luồng chọn lọc; không dựa vào một gate sẽ bị bỏ qua trong operation thực tế.
+A readiness-checking hook must have clear timeouts, permissions, and criteria. If using selective sync, remember hooks do not run under selective sync; do not rely on a gate that gets skipped in an actual operation.
 
-Retry có thể giúp khi dependency xuất hiện trễ, nhưng phải hữu hạn và có khả năng quan sát. Nó không thay thế một thành phần cài CRD bị thiếu hoặc manifest sai apiVersion.
+Retry can help when a dependency appears late, but it must be bounded and observable. It does not replace a missing CRD installation component or a manifest with the wrong `apiVersion`.
 
-Đặt một khoảng sleep cố định rồi hy vọng đủ lâu không chứng minh readiness. Trong một hệ thống nhiều cluster, thời gian khởi tạo có thể khác nhau và thất bại cần thông báo rõ.
+Putting in a fixed sleep and hoping it is long enough does not prove readiness. In a multi-cluster system, initialization times can vary and failures need clear reporting.
 
-## 10. Không nhầm với Validate=false hoặc server-side apply
+## 10. Do Not Confuse with `Validate=false` or Server-Side Apply
 
-| Tùy chọn/cơ chế | Vấn đề nó liên quan |
+| Option/Mechanism | Problem It Relates To |
 |---|---|
-| SkipDryRunOnMissingResource | Ngoại lệ dry run khi loại resource chưa được biết trong luồng phù hợp |
-| Validate=false | Điều chỉnh validation của công cụ apply theo tùy chọn Argo CD |
-| ServerSideApply=true | Cách API server xử lý ý định apply và field management |
-| Retry/backoff | Cách thử lại operation khi có lỗi |
-| Custom health | Cách đánh giá trạng thái resource sau khi quan sát được |
+| `SkipDryRunOnMissingResource` | Dry-run exception when a resource type is not yet known in an eligible flow |
+| `Validate=false` | Adjusts apply tool validation per Argo CD's option |
+| `ServerSideApply=true` | How the API server processes apply intent and field management |
+| Retry/backoff | How operations are retried on error |
+| Custom health | How resource status is evaluated once observed |
 
-Không thêm tất cả các lựa chọn vào một Application chỉ vì một CR chưa tạo được. Mỗi lựa chọn cần gắn với nguyên nhân đã xác minh.
+Do not add every option to an Application just because one CR could not be created. Each option must be tied to a verified cause.
 
-Nếu API đã tồn tại nhưng schema yêu cầu `spec.message` là string, gửi một số nguyên có thể bị từ chối. Skip dry run không sửa kiểu dữ liệu đó. Nếu conversion webhook không hoạt động, phải xử lý webhook. Nếu Argo CD thiếu quyền, phải xử lý authorization đúng phạm vi.
+If the API already exists but the schema requires `spec.message` to be a string, sending an integer can be rejected. Skipping dry run does not fix that data type. If a conversion webhook is broken, fix the webhook. If Argo CD lacks permissions, fix authorization within the proper scope.
 
-Tương tự, chuyển sang SSA không tạo loại API còn thiếu. Nó thay đổi chiến lược apply và có các vấn đề ownership riêng cần đánh giá.
+Similarly, switching to SSA does not create a missing API type. It changes the apply strategy and introduces its own ownership considerations to evaluate.
 
-Một cấu hình đơn giản và có giải thích dễ vận hành hơn một nhóm cờ che lấp giai đoạn lỗi. Giữ lại những kiểm tra còn hữu ích để lỗi được phát hiện trước khi tạo thêm tác động.
+A simple, explainable configuration is easier to operate than a cluster of flags masking failure stages. Keep useful checks enabled so errors are caught before causing further impact.
 
-## 11. Bài thực hành: thiếu CRD vẫn khiến apply thật thất bại
+## 11. Hands-On Lab: A Missing CRD Still Causes Real Apply to Fail
 
-### Phạm vi và điều kiện chuẩn bị
+### Scope and Prerequisites
 
-Dùng cluster lab riêng có quyền tạo một CRD mới dành cho bài. Namespace `crd-lab` đã tồn tại. Application `crd-lab` đã tạo, trỏ tới thư mục Git `labs/crd-missing`, destination đúng cluster/namespace, dùng đồng bộ thủ công và không cấu hình retry tự động cho lượt thử.
+Use a dedicated lab cluster with permission to create a new CRD for this lesson. Namespace `crd-lab` already exists. Application `crd-lab` is created, pointing to Git directory `labs/crd-missing`, targeting the right cluster/namespace, using manual sync, and with automatic retry unconfigured for this test run.
 
-Argo CD context `lab-argocd` và Kubernetes context `lab-cluster` là tên minh họa. Thay bằng context thật đã xác nhận. CRD là tài nguyên cấp cluster; dù CR trong bài có scope namespaced, CRD vẫn ảnh hưởng API toàn cluster.
+Argo CD context `lab-argocd` and Kubernetes context `lab-cluster` are illustrative names. Replace them with verified real contexts. A CRD is a cluster-scoped resource; even though the CR in this lesson is namespaced, the CRD affects the cluster-wide API.
 
-Xác nhận CRD `deliverynotes.lessons.example.com` chưa tồn tại và không thuộc bất kỳ bộ cài nào của môi trường. Nếu đã có resource cùng tên không thuộc lượt thử, dùng group/kind lab mới nhất quán thay vì xóa hoặc ghi đè CRD đó.
+Verify CRD `deliverynotes.lessons.example.com` does not already exist and does not belong to any installation in the environment. If a resource with the same name exists outside this test run, use a new consistent lab group/kind instead of deleting or overwriting that CRD.
 
-Bài không cài operator, không tạo Pod và không có dịch vụ bên ngoài. Không xóa CRD dùng chung để tạo tình huống thiếu dependency.
+This lesson installs no operator, creates no Pods, and uses no external services. Do not delete a shared CRD to manufacture a missing-dependency scenario.
 
-### Bước 1: chỉ đưa CR vào nguồn
+### Step 1: Put Only the CR in the Source
 
-Trong thư mục nguồn Application, tạo `delivery-note.yaml`:
+In the Application source directory, create `delivery-note.yaml`:
 
 ```yaml
 apiVersion: lessons.example.com/v1alpha1
@@ -199,7 +199,7 @@ spec:
   message: hello-from-git
 ```
 
-Commit/push A. Xem target manifest và thông tin Application. Thử sync theo luồng của môi trường và đọc lỗi/conditions/operation:
+Commit/push A. Inspect target manifests and Application info. Attempt to sync via your environment's workflow and read the error/conditions/operation:
 
 ```sh
 argocd app get crd-lab --argocd-context lab-argocd --refresh
@@ -208,11 +208,11 @@ argocd app sync crd-lab --argocd-context lab-argocd
 argocd app get crd-lab --argocd-context lab-argocd --show-operation
 ```
 
-Kỳ vọng chưa tạo được CR vì cluster chưa phục vụ loại API. Giai đoạn hiển thị lỗi có thể khác theo phiên bản, cache và strategy; ghi nhận thông báo thực tế, không chỉ một phase giả định.
+Expect the CR cannot be created yet because the cluster does not serve that API type. The stage reporting the error may vary by version, cache, and strategy; record the actual message, not just an assumed phase.
 
-### Bước 2: thêm ngoại lệ theo resource nhưng chưa cài CRD
+### Step 2: Add the Per-Resource Exception Without Installing the CRD
 
-Thêm annotation vào manifest CR:
+Add the annotation to the CR manifest:
 
 ```yaml
 metadata:
@@ -222,15 +222,15 @@ metadata:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 ```
 
-Giữ các field apiVersion, kind và spec, commit/push B. Refresh, kiểm tra target đã có annotation rồi sync lại khi operation trước đã kết thúc.
+Keep `apiVersion`, `kind`, and `spec`, and commit/push B. Refresh, verify the target has the annotation, and sync again once the previous operation has ended.
 
-Quan sát kết quả. Tùy chọn có thể cho luồng đi qua bước dry run thiếu loại theo cơ chế đã mô tả, nhưng không có CRD nào được tạo bởi thao tác này. Nếu request apply thật được thực hiện khi endpoint vẫn thiếu, nó vẫn không thể tạo custom resource.
+Observe the result. The option may let the flow pass the missing-type dry-run step under the described mechanism, yet no CRD is created by this operation. If the real apply request runs while the endpoint is still missing, it still cannot create the custom resource.
 
-Đây là điểm chính của thử nghiệm: không dùng việc vượt qua một bước kiểm tra làm bằng chứng dependency đã được giải quyết. Nếu lỗi vẫn xuất hiện ở giai đoạn sớm, kiểm tra đúng phiên bản và cơ chế discovery/so sánh; không thêm các cờ khác để ép kết quả theo mô tả.
+This is the core point of the experiment: do not treat passing an earlier check as proof the dependency is resolved. If an error still appears at an early stage, check the exact version and discovery/comparison mechanism; do not add other flags to force the described outcome.
 
-### Bước 3: tạo CRD lab theo một bước quản trị riêng
+### Step 3: Create the Lab CRD via a Separate Administrative Step
 
-Tạo file cục bộ `deliverynote-crd.yaml`, đặt ngoài thư mục nguồn Application đang chứa CR:
+Create a local file `deliverynote-crd.yaml` outside the Application source directory containing the CR:
 
 ```yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -261,7 +261,7 @@ spec:
                   type: string
 ```
 
-Trong lượt lab được phép quản lý CRD này, apply rồi chờ điều kiện:
+In a lab run permitted to manage this CRD, apply and wait for the condition:
 
 ```sh
 kubectl --context lab-cluster apply -f deliverynote-crd.yaml
@@ -269,13 +269,13 @@ kubectl --context lab-cluster wait --for=condition=Established --timeout=60s crd
 kubectl --context lab-cluster api-resources --api-group=lessons.example.com
 ```
 
-Kiểm tra discovery thấy `deliverynotes`, version/scope/kind đúng. Nếu chờ hết hạn hoặc discovery chưa có loại mong muốn, điều tra CRD và API server trước khi gửi thêm operation.
+Verify discovery sees `deliverynotes` with the right version/scope/kind. If waiting times out or discovery does not show the expected type, investigate the CRD and API server before sending another operation.
 
-Bước này cố ý quản lý CRD bên ngoài Application chứa CR để minh họa dependency nền tảng. Không đổi quyền sở hữu CRD sang Application khác giữa bài mà chưa có kế hoạch.
+This step intentionally manages the CRD outside the Application containing the CR to illustrate a platform dependency. Do not switch CRD ownership to another Application mid-lesson without a plan.
 
-### Bước 4: đồng bộ lại sau khi API đã sẵn sàng
+### Step 4: Re-Sync Once the API Is Ready
 
-Khi CRD Established và discovery đã nhận loại, refresh rồi sync Application:
+Once the CRD is `Established` and discovery recognizes the type, refresh and sync the Application:
 
 ```sh
 argocd app get crd-lab --argocd-context lab-argocd --refresh
@@ -284,13 +284,13 @@ argocd app get crd-lab --argocd-context lab-argocd --show-operation
 kubectl --context lab-cluster -n crd-lab get deliverynotes.lessons.example.com example -o yaml
 ```
 
-Kỳ vọng CR được tạo với `spec.message: hello-from-git`. Kiểm tra revision operation thực tế và namespace của object, không chỉ việc lệnh Sync trả về thành công.
+Expect the CR to be created with `spec.message: hello-from-git`. Check the actual operation revision and the object's namespace, not just that the Sync command returned success.
 
-Annotation skip vẫn có thể còn trong manifest, nhưng khi loại API đã biết thì cơ chế bình thường vẫn có thể dry run theo tài liệu. Điều kiện đã thay đổi ở đây là API tồn tại; không phải annotation tự cài được CRD.
+The skip annotation may still remain in the manifest, but once the API type is known, normal mechanisms can still dry-run per documentation. What changed here is that the API exists—not that the annotation installed the CRD.
 
-### Bước 5: kiểm tra schema bằng server dry run riêng
+### Step 5: Verify Schema via a Separate Server Dry Run
 
-Tạo file cục bộ `invalid-delivery-note.yaml` ngoài nguồn Git:
+Create a local file `invalid-delivery-note.yaml` outside Git:
 
 ```yaml
 apiVersion: lessons.example.com/v1alpha1
@@ -304,42 +304,42 @@ spec:
   message: 123
 ```
 
-Thăm dò bằng:
+Probe with:
 
 ```sh
 kubectl --context lab-cluster apply --dry-run=server -f invalid-delivery-note.yaml
 ```
 
-Kỳ vọng lỗi kiểu dữ liệu vì schema yêu cầu string. Request dry run không tạo object `invalid-example`. Annotation Argo CD nằm trong metadata không ra lệnh cho kubectl bỏ validation hoặc làm API server chấp nhận dữ liệu sai.
+Expect a data-type error because the schema requires a string. The dry-run request does not create the `invalid-example` object. The Argo CD annotation in `metadata` does not tell `kubectl` to skip validation or make the API server accept invalid data.
 
-Nếu muốn kiểm chứng riêng trong Argo CD, thiết kế một lượt có thay đổi nguồn và operation rõ ràng; không suy luận rằng lệnh kubectl đã đi qua toàn bộ cùng pipeline như Argo CD. Bài hiện tại chỉ dùng phép thăm dò schema không lưu dữ liệu.
+If you want to verify separately in Argo CD, design a run with explicit source changes and operations; do not assume a `kubectl` command passed through the exact same pipeline as Argo CD. This lesson uses only a non-persisting schema probe.
 
-### Bước 6: kết luận đúng phạm vi
+### Step 6: Draw Scoped Conclusions
 
-| Giai đoạn | Điều đã thay đổi | Điều quan sát được |
+| Stage | What Changed | What Was Observed |
 |---|---|---|
-| A | Chỉ có CR, chưa có CRD | Không thể tạo object của loại chưa được phục vụ |
-| B | Thêm annotation skip | Không tự tạo API còn thiếu |
-| Sau bước quản trị | CRD được tạo và discovery đã nhận | Apply CR có điều kiện cần để hoạt động |
-| Thăm dò schema | Gửi message sai kiểu qua dry run | API vẫn kiểm tra kiểu dữ liệu |
+| A | Only CR, no CRD yet | Cannot create an object of an unserved type |
+| B | Added skip annotation | Does not automatically create the missing API |
+| After admin step | CRD created and recognized by discovery | Applying CR now has its prerequisite met |
+| Schema probe | Sent wrong type for `message` via dry run | API still enforces data types |
 
-Không có operator trong lab, nên kết quả cuối chỉ chứng minh CR đã được API lưu đúng schema. Không có workload hoặc hệ thống phân phối ứng dụng nào được tạo từ CR giả định này.
+Because there is no operator in this lab, the final result only proves the API persisted the CR matching the schema. No workload or application delivery system was created from this hypothetical CR.
 
-Bài không yêu cầu xóa CRD. Xóa một CRD sẽ gỡ endpoint và có thể xóa toàn bộ custom object của loại đó; tạo lại CRD không khôi phục các object đã bị xóa. Chỉ dọn môi trường bằng quy trình đã xác định đúng phạm vi và dữ liệu của lượt lab.
+The lesson does not require deleting the CRD. Deleting a CRD removes the endpoint and can delete all custom objects of that type; recreating the CRD does not restore deleted objects. Only clean up the environment using a procedure scoped to the lab run's resources and data.
 
-## 12. Biến thể: CRD và CR cùng một Application
+## 12. Variant: CRD and CR in the Same Application
 
-Để kiểm chứng cơ chế nhận diện CRD cùng sync, dùng một lượt lab riêng với group/kind chưa được đăng ký. Đưa CRD thật và CR tương ứng vào cùng đầu ra nguồn, giữ custom resource không có annotation skip ban đầu.
+To verify CRD recognition within the same sync, use a separate lab run with an unregistered group/kind. Place the real CRD and its corresponding CR in the same source output, initially keeping the custom resource without the skip annotation.
 
-Có thể đặt CRD ở wave `-1`, CR ở wave `0`. Kiểm tra target manifests chứa cả hai, source/version đúng và Application có quyền cần thiết. Sau sync, xác minh CRD, discovery, CR và operation.
+You can put the CRD in wave `-1` and the CR in wave `0`. Verify target manifests include both, source/version are right, and the Application has necessary permissions. After sync, verify the CRD, discovery, CR, and operation.
 
-Đây là một thử nghiệm khác với bài chính. Không xóa CRD của phần trước để tạo lại điều kiện thiếu loại nếu đã có resource khác đang sử dụng nó. Không dùng kết quả khi CRD đã tồn tại từ trước để kết luận đã kiểm thử đúng nhánh bootstrap.
+This is a different experiment from the main lesson. Do not delete the CRD from the earlier section to recreate a missing-type condition if other resources are already using it. Do not use a run where the CRD already existed beforehand to conclude you tested the bootstrap branch.
 
-Nếu trong bộ cài thật CRD được một controller sinh ra động, không chép một CRD thủ công vào Application chỉ để giống biến thể này. Phải tuân theo nơi quản lý và cơ chế nâng cấp CRD của hệ thống đó.
+If in a real installation a CRD is generated dynamically by a controller, do not copy a manual CRD into the Application just to mimic this variant. You must follow that system's CRD management location and upgrade mechanism.
 
-## 13. Chẩn đoán theo bằng chứng
+## 13. Evidence-Based Diagnosis
 
-Các lệnh quan sát thường hữu ích:
+Commonly useful inspection commands:
 
 ```sh
 kubectl --context lab-cluster get crd deliverynotes.lessons.example.com -o yaml
@@ -348,38 +348,38 @@ argocd app get crd-lab --argocd-context lab-argocd --show-operation
 argocd app get crd-lab --argocd-context lab-argocd -o yaml
 ```
 
-| Thông báo/hiện tượng | Câu hỏi cần trả lời |
+| Message/Symptom | Question to Answer |
 |---|---|
-| No matches for kind hoặc requested resource không tồn tại | Group/version/kind đúng không, API đã được discovery thấy chưa? |
-| CRD có nhưng CR vẫn không tạo được | Served version, scope, schema, webhook và quyền có đúng không? |
-| Forbidden | Ai gửi request, verb/resource/namespace nào bị từ chối? |
-| Conversion/admission webhook lỗi | Service, endpoint, certificate và controller nền tảng có hoạt động không? |
-| Sync qua được rồi resource chưa sẵn sàng | Operator có tồn tại không, contract status/conditions là gì? |
-| Chờ/retry kéo dài | Thành phần nào thực sự sẽ tạo dependency, có giới hạn và cảnh báo không? |
+| `No matches for kind` or requested resource does not exist | Are group/version/kind right, and has discovery seen the API yet? |
+| CRD exists yet CR still fails to create | Are served version, scope, schema, webhook, and permissions right? |
+| Forbidden | Who sent the request, and which verb/resource/namespace was denied? |
+| Conversion/admission webhook error | Are the Service, endpoints, certificates, and platform controller working? |
+| Sync succeeded yet resource is not ready | Does an operator exist, and what is the status/conditions contract? |
+| Prolonged waiting/retrying | Which component will actually create the dependency, and are there bounds and alerts? |
 
-Đừng hard refresh liên tục rồi coi đó là sửa lỗi. Nếu cache chưa nhận API mới, cập nhật quan sát có thể cần thiết, nhưng trước hết phải xác nhận API server thực sự phục vụ loại và controller có quyền truy cập.
+Do not repeatedly hard-refresh and treat that as fixing the error. If cache has not picked up a new API, refreshing observation may be necessary, but first confirm the API server actually serves the type and the controller has access.
 
-Cũng không xóa CRD rồi cài lại để xử lý lỗi discovery khi chưa hiểu dữ liệu hiện có. CRD là một ranh giới API cấp cluster, không phải cache tạm có thể dọn tùy ý.
+Nor should you delete and reinstall a CRD to deal with discovery errors before understanding existing data. A CRD is a cluster-wide API boundary, not a temporary cache to clear at will.
 
-## 14. Ghi nhận lý do giữ tùy chọn
+## 14. Documenting Reasons for Keeping the Option
 
-Nếu dùng SkipDryRunOnMissingResource lâu dài, ghi rõ resource nào cần nó, thành phần tạo CRD, điều kiện readiness và hành vi khi dependency không xuất hiện. Một annotation không có lý do dễ bị sao chép sang những Application không cần thiết.
+If keeping `SkipDryRunOnMissingResource` long-term, document which resources need it, which component creates the CRD, readiness conditions, and behavior if the dependency does not appear. An undocumented annotation easily gets copied to Applications that do not need it.
 
-Review lại sau khi cấu trúc bootstrap hoặc operator thay đổi. Có thể một ngoại lệ từng cần nay không còn phù hợp, hoặc dependency đã chuyển sang một Application nền tảng riêng cần gate khác.
+Review it again after bootstrap structure or operators change. An exception once needed may no longer apply, or the dependency may have moved to a separate platform Application requiring a different gate.
 
-Biên bản triển khai nên phân biệt “dry run được bỏ qua vì loại chưa biết”, “apply thật đã thành công” và “controller đã hoàn tất xử lý”. Ba câu này mô tả ba mức bằng chứng khác nhau.
+Deployment records should distinguish "dry run skipped because type was unknown," "real apply succeeded," and "controller finished processing." Those three sentences describe three different levels of evidence.
 
-Nếu lỗi xảy ra sau khi một số resource đã được áp dụng, kiểm tra trạng thái thật trước khi retry. Một lần sync thất bại không tự đưa tất cả resource về trạng thái trước đó.
+If an error occurs after some resources were already applied, inspect the actual state before retrying. A failed sync does not automatically roll back all resources to their previous state.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Một Deployment mới chưa có live object có cần SkipDryRunOnMissingResource chỉ vì nó chưa được tạo không?
-2. Tại sao CRD nằm trong repository nhưng không có trong output của overlay chưa giúp được lần sync CR?
-3. Tùy chọn skip có tự tạo CRD hoặc chờ operator ready không?
-4. Khi CRD đã có, vì sao vẫn cần kiểm tra served version, scope và webhook?
-5. Wave cao hơn có tự tạo dependency giữa hai Application riêng không?
-6. `Validate=false` và SkipDryRunOnMissingResource giải quyết hai vấn đề nào khác nhau?
-7. Bài lab không có operator; tạo được DeliveryNote chứng minh điều gì và chưa chứng minh điều gì?
-8. Vì sao không nên xóa CRD để làm một lỗi discovery biến mất?
+1. Does a brand-new Deployment with no live object yet need `SkipDryRunOnMissingResource` just because it hasn't been created?
+2. Why does having a CRD in the repository—but missing from an overlay's output—fail to help the CR sync?
+3. Does the skip option automatically create a CRD or wait for an operator to become ready?
+4. Once a CRD exists, why do you still need to check served version, scope, and webhooks?
+5. Does a higher wave automatically create a dependency between two separate Applications?
+6. What two different problems do `Validate=false` and `SkipDryRunOnMissingResource` solve?
+7. The lab has no operator; what does successfully creating `DeliveryNote` prove, and what does it not prove?
+8. Why should you not delete a CRD to make a discovery error disappear?
 
-Dùng tùy chọn này đúng cách nghĩa là hiểu bước nào được bỏ qua và bằng chứng nào vẫn phải có trước khi apply thật. Một luồng bootstrap có thể giải thích được dependency, quyền, readiness và kết quả sẽ dễ chẩn đoán hơn việc chỉ thêm ngoại lệ vào mọi custom resource.
+Using this option properly means understanding which step is skipped and what evidence is still required before real apply. A bootstrap flow that can explain dependencies, permissions, readiness, and outcomes is easier to troubleshoot than simply adding exceptions to every custom resource.

@@ -1,71 +1,71 @@
-# Kiểm thử điều kiện role không cho phép cấp chứng thư
+# Testing Role Conditions That Disallow Certificate Issuance
 
-## 1. Mục tiêu và ngữ cảnh
+## 1. Objective and context
 
-Trong **SPRING_VAULT**, ứng dụng Java dùng `VaultTemplate` hoặc `VaultPkiOperations` để yêu cầu HashiCorp Vault cấp chứng thư X.509 cho máy chủ TLS, mTLS giữa các dịch vụ hoặc client authentication. Khi PKI secrets engine đã có CA/issuer hợp lệ, mỗi yêu cầu cấp chứng thư phải qua **hai lớp kiểm soát độc lập**:
+In **SPRING_VAULT**, Java applications use `VaultTemplate` or `VaultPkiOperations` to request X.509 certificates from HashiCorp Vault for TLS servers, service-to-service mTLS, or client authentication. Once the PKI secrets engine has a valid CA/issuer, every issuance request must pass **two independent control layers**:
 
-1. **ACL của token:** danh tính workload (Kubernetes auth, AppRole hoặc phương thức khác) có được gọi `pki/issue/<role>` hay `pki/sign/<role>` không?
-2. **Điều kiện của PKI role:** tên miền, CN, Subject Alternative Names (SAN), kiểu chứng thư và thời hạn yêu cầu có đáp ứng chính sách cấp phát của role không?
+1. **Token ACL:** is the workload identity (Kubernetes auth, AppRole, or another method) permitted to call `pki/issue/<role>` or `pki/sign/<role>`?
+2. **PKI role conditions:** do the requested domain, CN, Subject Alternative Names (SANs), certificate type, and lifetime satisfy the role's issuance policy?
 
-Bài này tập trung vào **kiểm thử các điều kiện của role dẫn đến yêu cầu cấp chứng thư bị từ chối**, đồng thời chứng minh rằng các yêu cầu hợp lệ vẫn được cấp. Đây là kiểm thử bảo mật cần thiết: chỉ kiểm thử đường đi thành công có thể bỏ sót việc role vô tình cho phép tên miền ngoài phạm vi, wildcard, IP SAN hoặc thời hạn quá dài.
+This lesson focuses on **testing role conditions that cause certificate issuance requests to be rejected**, while proving that valid requests still succeed. This is essential security testing: testing only the happy path can overlook a role accidentally allowing out-of-scope domains, wildcards, IP SANs, or excessive lifetimes.
 
-Ví dụ xuyên suốt:
+Running example:
 
-- Mount PKI: `pki/`.
+- PKI mount: `pki/`.
 - PKI role: `orders-server`.
-- Phạm vi được phép: **các subdomain của `apps.example.test`**; không cấp cho chính `apps.example.test`, không cấp wildcard.
-- Workload: dịch vụ Orders chỉ được yêu cầu chứng thư qua `pki/issue/orders-server`.
-- Ví dụ hợp lệ: `api.apps.example.test`.
-- Ví dụ cần bị từ chối: `api.other.example.test`, `apps.example.test`, `*.apps.example.test`, IP SAN bất kỳ.
+- Allowed scope: **subdomains of `apps.example.test`**; disallow `apps.example.test` itself, disallow wildcards.
+- Workload: the Orders service may only request certificates via `pki/issue/orders-server`.
+- Valid example: `api.apps.example.test`.
+- Examples that must be rejected: `api.other.example.test`, `apps.example.test`, `*.apps.example.test`, any IP SAN.
 
-Các tên `example.test` chỉ là dữ liệu mô phỏng trong môi trường thử nghiệm, không đại diện cho DNS công khai hay một CA sản xuất.
+The `example.test` names are test simulation data only, not public DNS or a production CA.
 
-## 2. Vai trò của PKI role khác với quyền ACL
+## 2. How PKI role constraints differ from ACL permissions
 
-| Lớp kiểm soát | Ví dụ | Nếu không đáp ứng | Cần kiểm chứng |
+| Control layer | Example | If unsatisfied | What to verify |
 |---|---|---|---|
-| Workload identity và ACL | Token có `update` trên `pki/issue/orders-server` | Yêu cầu bị chặn bởi cơ chế xác thực/phân quyền, thường có HTTP 403 | Token hiện dùng, namespace, capability trên API path |
-| PKI role | `allowed_domains=apps.example.test`, `allow_subdomains=true` | Vault từ chối yêu cầu cấp với tên không hợp lệ, thường ở mức validation (ví dụ 400) | Cấu hình role, CN và **mọi SAN** trong request |
-| CA/issuer và mount | Issuer mặc định tồn tại, còn hiệu lực, tương thích với request | Không thể cấp dù ACL và role hợp lệ | Mount, issuer, chain, trạng thái CA |
-| Thời hạn và loại chứng thư | `max_ttl=72h`, `server_flag=true` | Yêu cầu vượt giới hạn hoặc không tương thích bị từ chối/điều chỉnh theo quy tắc liên quan | Cấu hình role, issuer, mount TTL và request |
+| Workload identity and ACL | Token has `update` on `pki/issue/orders-server` | Request blocked by auth/authorization, typically HTTP 403 | Active token, namespace, capability on API path |
+| PKI role | `allowed_domains=apps.example.test`, `allow_subdomains=true` | Vault rejects issuance with invalid names, usually at validation (e.g., 400) | Role configuration, CN, and **every SAN** in the request |
+| CA/issuer and mount | Default issuer exists, is valid, and matches request | Cannot issue even with valid ACL and role | Mount, issuer, chain, CA status |
+| Lifetime and certificate type | `max_ttl=72h`, `server_flag=true` | Excessive or incompatible requests rejected/capped per rules | Role, issuer, mount TTL config, and request |
 
-**Không đồng nhất “role từ chối” với “token không có quyền”.** Một token có đầy đủ quyền gọi `pki/issue/orders-server` vẫn phải bị Vault từ chối khi xin cấp chứng thư cho `attacker.example.test`. Ngược lại, role cho phép một CN không tự cấp quyền truy cập endpoint đó cho token không được phép.
+**Do not equate "rejected by role" with "token lacks permission."** A token fully authorized to call `pki/issue/orders-server` must still be rejected by Vault when requesting a certificate for `attacker.example.test`. Conversely, a role permitting a CN does not grant endpoint access to an unauthorized token.
 
-Khi sửa lỗi, không mở rộng `allowed_domains` hay bật `allow_any_name` để xử lý một lỗi 403 do ACL; cũng không cấp `sys/*` hoặc `pki/roles/*` cho ứng dụng để xử lý một lỗi validation.
+When fixing errors, never widen `allowed_domains` or enable `allow_any_name` to fix an ACL 403 error; nor grant `sys/*` or `pki/roles/*` to an application to work around a validation error.
 
-## 3. Những điều kiện role cần đưa vào bộ kiểm thử
+## 3. Role conditions to include in the test suite
 
-| Thuộc tính role | Ý nghĩa | Ca thử từ chối tiêu biểu |
+| Role attribute | Meaning | Representative rejection test case |
 |---|---|---|
-| `allowed_domains` | Danh sách miền có thể xin cấp; được diễn giải cùng các cờ match | CN/SAN ngoài miền đã được duyệt |
-| `allow_bare_domains` | Có cho phép tên đúng bằng một miền trong `allowed_domains` không | Xin cấp chính `apps.example.test` khi flag là `false` |
-| `allow_subdomains` | Có cho phép subdomain của tên được khai báo không | Tên subdomain bị chặn khi flag `false` |
-| `allow_glob_domains` | Có cho phép biểu thức glob trong danh sách domain không | Tên chỉ khớp glob nhưng role không cho glob |
-| `allow_any_name` | Nới rộng kiểm tra tên, có rủi ro cấp sai phạm vi | Kiểm chứng flag giữ `false`; test ngoài miền vẫn bị từ chối |
-| `allow_wildcard_certificates` | Có cho phép chứng thư tên wildcard không | `*.apps.example.test` bị chặn dù subdomain thông thường được phép |
-| `allow_ip_sans` | Có cho yêu cầu IP SAN không | `ip_sans=192.0.2.10` bị từ chối khi `false` |
-| `allow_localhost` | Cho phép các tên localhost đặc biệt | `common_name=localhost` không được cấp khi role bị giới hạn |
-| `enforce_hostnames` | Kiểm tra tính hợp lệ hostname trong CN/DNS SAN | Tên sai định dạng phải bị từ chối |
-| `require_cn` | Có bắt buộc trường common name trong yêu cầu issue không | Không gửi `common_name` khi `true` |
-| `max_ttl` | Ngưỡng thời hạn tối đa role cho phép | Xin cấp `ttl=96h` khi `max_ttl=72h` |
-| `server_flag` / `client_flag` | Mục đích sử dụng chứng thư được thiết lập trên role | Kiểm chứng EKU trên chứng thư thành công; role server-only không nên tạo client auth ngoài mục đích |
+| `allowed_domains` | List of requestable domains; interpreted alongside match flags | CN/SAN outside approved domains |
+| `allow_bare_domains` | Whether exact match to a domain in `allowed_domains` is allowed | Requesting `apps.example.test` directly when flag is `false` |
+| `allow_subdomains` | Whether subdomains of listed domains are allowed | Subdomains blocked when flag is `false` |
+| `allow_glob_domains` | Whether glob expressions are allowed in the domain list | Name matching only via glob when globbing is disabled |
+| `allow_any_name` | Relaxes name checks, risking out-of-scope issuance | Verify flag remains `false`; out-of-domain test still rejected |
+| `allow_wildcard_certificates` | Whether wildcard certificates are permitted | `*.apps.example.test` blocked even though normal subdomains are allowed |
+| `allow_ip_sans` | Whether IP SANs can be requested | `ip_sans=192.0.2.10` rejected when `false` |
+| `allow_localhost` | Allows special localhost names | `common_name=localhost` denied when role is restricted |
+| `enforce_hostnames` | Validates hostname syntax in CN/DNS SANs | Malformed names must be rejected |
+| `require_cn` | Whether common name is required in issue requests | Omitting `common_name` when `true` |
+| `max_ttl` | Maximum lifetime allowed by the role | Requesting `ttl=96h` when `max_ttl=72h` |
+| `server_flag` / `client_flag` | Intended certificate usage configured on the role | Verify EKU on successful certs; server-only role must not grant unexpected client auth |
 
-Một số chi tiết quan trọng:
+Important details:
 
-- Role phải xét **toàn bộ tên xin cấp**, gồm `common_name` và `alt_names` (DNS/email SAN). Nếu **một** SAN không được phép, Vault từ chối **toàn bộ** yêu cầu; không tự xóa SAN sai rồi cấp phần còn lại.
-- CN không thay thế DNS SAN trong kiểm tra danh tính TLS hiện đại. Với ca thành công, cần kiểm tra chứng thư thực tế chứa SAN phù hợp và chuỗi tin cậy hợp lệ.
-- `allow_subdomains=true` không có nghĩa là tự động cho phép cấp wildcard khi đã tắt `allow_wildcard_certificates`.
-- Các rule cho URI SAN, Other SAN, `cn_validations`, template và CSR có thể làm phạm vi chấp nhận thay đổi. Nếu hệ thống sử dụng chúng, bổ sung ca thử tương ứng; đừng mặc định những kiểm tra trên đủ cho mọi biến thể cấu hình.
-- Giới hạn TTL còn phụ thuộc mount, issuer, quy tắc `leaf_not_after_behavior` và thời hạn CA; nếu kết quả khác kỳ vọng, phải quan sát cấu hình đó trước khi kết luận một policy role hoạt động sai.
+- The role evaluates **every requested name**, including `common_name` and `alt_names` (DNS/email SANs). If **even one** SAN is disallowed, Vault rejects the **entire** request; it does not silently strip invalid SANs and issue the rest.
+- CN does not replace DNS SANs in modern TLS identity checks. For positive cases, verify the actual issued certificate contains matching SANs and a valid trust chain.
+- `allow_subdomains=true` does not automatically allow wildcards when `allow_wildcard_certificates` is disabled.
+- Rules for URI SANs, Other SANs, `cn_validations`, templates, and CSRs can alter acceptance boundaries. If your system uses them, add corresponding test cases; do not assume these checks alone cover every configuration variant.
+- TTL limits also depend on mount, issuer, `leaf_not_after_behavior` rules, and CA lifetime; if results differ from expectations, inspect those configurations before concluding a role policy misbehaved.
 
-## 4. Chuẩn bị môi trường và vai trò minh họa
+## 4. Preparing the test environment and illustrative role
 
-Chạy bài thực hành trên một **Vault dev instance hoặc cụm thử nghiệm cô lập**. Giả định mount `pki` đã được bật, có CA và một **issuer mặc định đang hoạt động**, thời hạn CA đủ dài. Các công việc khởi tạo CA, quản trị issuer và cấp policy do tài khoản vận hành thực hiện; test workload chỉ dùng token của mình.
+Run this practice on an **isolated Vault dev instance or test cluster**. Assume the `pki` mount is enabled with a CA and an **active default issuer** whose CA validity is sufficiently long. CA setup, issuer administration, and policy creation are performed by an operator account; the test workload uses only its own token.
 
-Định nghĩa role tối giản, cố định các cờ quan trọng để kết quả thử nghiệm không phụ thuộc mặc định thay đổi giữa phiên bản:
+Define a minimal role explicitly fixing key flags so test outcomes do not depend on version-specific defaults:
 
 ~~~bash
-# Chạy bằng danh tính quản trị PKI, trong môi trường kiểm thử.
+# Run with a PKI admin identity in the test environment.
 vault write pki/roles/orders-server \
   allowed_domains="apps.example.test" \
   allow_bare_domains=false \
@@ -83,19 +83,19 @@ vault write pki/roles/orders-server \
   client_flag=false
 ~~~
 
-Đọc lại role sau khi ghi:
+Read the role back after writing:
 
 ~~~bash
 vault read pki/roles/orders-server
 ~~~
 
-**Tại sao phải đọc lại?** Lệnh `vault write` trên role có thể thay thế các trường không được truyền bằng giá trị mặc định. Kiểm thử phải dựa trên **cấu hình role thực tế**, gồm các flag đang tác động đến kiểm tra tên và SAN. Nếu role dùng `issuer_ref`, xác minh issuer tương ứng; nếu mount chưa có issuer phù hợp, một ca “đúng tên” cũng thất bại và không thể dùng để đánh giá rule.
+**Why read it back?** Running `vault write` on a role can reset omitted fields to default values. Tests must reflect the **actual role configuration**, including every flag affecting name and SAN validation. If the role specifies `issuer_ref`, verify that issuer; if the mount lacks a usable issuer, even a "valid name" case fails and cannot evaluate role rules.
 
-Điểm cần nắm rõ: cấu hình trên **cho phép** `api.apps.example.test` nhưng **không cho phép** chính `apps.example.test`. Nếu muốn chính domain gốc hợp lệ, phải chủ động đặt `allow_bare_domains=true`; không nên suy diễn từ `allow_subdomains`.
+Key distinction: the configuration above **allows** `api.apps.example.test` yet **forbids** `apps.example.test` itself. To make the apex domain valid, explicitly set `allow_bare_domains=true`; never infer it from `allow_subdomains`.
 
-### Policy của workload
+### Workload policy
 
-Token ứng dụng chỉ được cấp quyền gọi đúng endpoint issue:
+The application token only gets permission to call the target issue endpoint:
 
 ~~~hcl
 # orders-pki-issue.hcl
@@ -104,60 +104,60 @@ path "pki/issue/orders-server" {
 }
 ~~~
 
-Người vận hành có thể tải policy bằng:
+An operator can upload the policy via:
 
 ~~~bash
 vault policy write orders-pki-issue orders-pki-issue.hcl
 ~~~
 
-Sau đó gán policy vào **auth role chuyên biệt của workload**, đăng nhập bằng phương thức thực tế và dùng token vừa nhận cho các yêu cầu sau. Cách gắn policy phụ thuộc Kubernetes auth, AppRole hoặc auth method đang triển khai.
+Then attach the policy to the **workload's dedicated auth role**, log in via the active auth method, and use the resulting token for subsequent requests. How policies attach depends on Kubernetes auth, AppRole, or the deployed auth method.
 
-Để chứng minh quyền của token đang dùng:
+To verify capabilities on the active token:
 
 ~~~bash
-# Các lệnh tiếp theo phải sử dụng token và namespace của workload.
+# Subsequent commands must use the workload's token and namespace.
 vault token capabilities pki/issue/orders-server
 vault token capabilities pki/issue/another-role
 vault token capabilities pki/roles/orders-server
 ~~~
 
-Kỳ vọng: `pki/issue/orders-server` có `update`, các đường dẫn khác không có quyền thao tác tương đương. Quyền tạo hoặc sửa role thuộc danh tính vận hành; ứng dụng không cần quyền đó.
+Expected: `pki/issue/orders-server` shows `update`, while the other paths lack equivalent permissions. Creating or editing roles belongs to operational identities; the application does not need that permission.
 
-## 5. Thiết kế test matrix: thành công và bị từ chối
+## 5. Designing the test matrix: allowed and rejected cases
 
-Bộ test phải có ít nhất **một ca thành công** dùng cùng role, issuer và workload token. Nếu mọi request đều lỗi do CA không tồn tại, token hết hạn hoặc Vault mất kết nối, các phép thử âm tính sẽ là **false positive**.
+The suite must include at least **one positive case** using the same role, issuer, and workload token. If all requests fail because the CA is missing, the token expired, or Vault is unreachable, negative tests become **false positives**.
 
-| Mã | Request tới `pki/issue/orders-server` | Kỳ vọng | Lý do |
+| ID | Request to `pki/issue/orders-server` | Expectation | Reason |
 |---|---|---|---|
-| P01 | `common_name=api.apps.example.test`, `ttl=1h` | **Được cấp** | Subdomain được cho phép; TTL dưới ngưỡng |
-| N01 | `common_name=api.other.example.test` | **Bị từ chối** | Ngoài `allowed_domains` |
-| N02 | `common_name=apps.example.test` | **Bị từ chối** | `allow_bare_domains=false` |
-| N03 | `common_name=api.apps.example.test`, `alt_names=admin.other.example.test` | **Bị từ chối** | Một SAN ngoài miền làm thất bại toàn bộ request |
-| N04 | `common_name=*.apps.example.test` | **Bị từ chối** | `allow_wildcard_certificates=false` |
-| N05 | `common_name=api.apps.example.test`, `ip_sans=192.0.2.10` | **Bị từ chối** | `allow_ip_sans=false` |
-| N06 | `common_name=api.apps.example.test`, `ttl=96h` | **Bị từ chối theo ràng buộc TTL** | `max_ttl=72h` |
-| N07 | Thiếu `common_name`, không có tên thay thế phù hợp | **Bị từ chối** | `require_cn=true` |
-| N08 | `common_name=localhost` | **Bị từ chối** | Không thuộc domain, `allow_localhost=false` |
-| A01 | Cùng request P01 nhưng token không có `pki/issue/orders-server` | **Bị từ chối bởi ACL** | Phân quyền API, không phải rule tên |
+| P01 | `common_name=api.apps.example.test`, `ttl=1h` | **Issued** | Subdomain allowed; TTL below cap |
+| N01 | `common_name=api.other.example.test` | **Rejected** | Outside `allowed_domains` |
+| N02 | `common_name=apps.example.test` | **Rejected** | `allow_bare_domains=false` |
+| N03 | `common_name=api.apps.example.test`, `alt_names=admin.other.example.test` | **Rejected** | One out-of-domain SAN fails the entire request |
+| N04 | `common_name=*.apps.example.test` | **Rejected** | `allow_wildcard_certificates=false` |
+| N05 | `common_name=api.apps.example.test`, `ip_sans=192.0.2.10` | **Rejected** | `allow_ip_sans=false` |
+| N06 | `common_name=api.apps.example.test`, `ttl=96h` | **Rejected by TTL constraint** | `max_ttl=72h` |
+| N07 | Missing `common_name`, no matching alternate name | **Rejected** | `require_cn=true` |
+| N08 | `common_name=localhost` | **Rejected** | Not in domain, `allow_localhost=false` |
+| A01 | Same request as P01, but token lacks `pki/issue/orders-server` | **Rejected by ACL** | API authorization, not name rules |
 
-Đối với N06, kiểm tra lỗi/TTL theo **phiên bản Vault cụ thể** và các giới hạn của mount/issuer; không dựa duy nhất vào mã HTTP. Test nhằm chứng minh role không phát chứng thư có thời hạn vượt `max_ttl`, bất kể chính sách xử lý thời hạn ở tầng issuer có ảnh hưởng đến kết quả.
+For N06, verify the TTL/error behavior according to your **specific Vault version** and mount/issuer limits; do not rely solely on HTTP status codes. The test aims to prove the role never issues a certificate exceeding `max_ttl`, regardless of issuer-level expiration handling policies.
 
-Trong các ca N01–N08, cần giữ **cùng token có quyền gọi endpoint** như P01; chỉ thay đổi field đầu vào đang kiểm tra. Nếu dùng token khác cho một ca, kết quả không cô lập được nguyên nhân từ chối.
+Across cases N01–N08, keep **the exact same endpoint-authorized token** as P01; vary only the input field under test. Using a different token for a case fails to isolate the rejection cause.
 
-## 6. Thực hành Vault CLI: quan sát kết quả thực
+## 6. Vault CLI practice: observing actual outcomes
 
-### 6.1. Ca hợp lệ để xác nhận môi trường đã sẵn sàng
+### 6.1. Valid case to confirm environment readiness
 
 ~~~bash
-# In ra serial number thay vì toàn bộ private key.
+# Prints only the serial number instead of the full private key.
 vault write -field=serial_number pki/issue/orders-server \
   common_name="api.apps.example.test" \
   ttl="1h"
 ~~~
 
-Kỳ vọng lệnh thành công và trả về serial number. Kiểm thử tự động nên nhận toàn bộ response vào vùng nhớ bí mật, phân tích certificate, serial number, SAN và validity; **không ghi private_key ra log**.
+The command should succeed and return a serial number. Automated tests should parse the response in protected memory to verify certificate, serial number, SANs, and validity; **never write `private_key` to logs**.
 
-### 6.2. Tên miền ngoài phạm vi
+### 6.2. Out-of-scope domain
 
 ~~~bash
 vault write -field=serial_number pki/issue/orders-server \
@@ -165,9 +165,9 @@ vault write -field=serial_number pki/issue/orders-server \
   ttl="1h"
 ~~~
 
-Kỳ vọng request không được cấp chứng thư vì role chỉ cho phép subdomain của `apps.example.test`. Nếu lệnh thành công, coi đó là lỗi kiểm soát phạm vi cần điều tra: role có thể đã bật `allow_any_name`, có glob quá rộng, template sai hoặc role thực tế khác với cấu hình dự kiến.
+The request should fail to issue a certificate because the role permits only subdomains of `apps.example.test`. If the command succeeds, treat it as a scope-control bug to investigate: the role may have `allow_any_name` enabled, overly broad globs, wrong templates, or differ from expected config.
 
-### 6.3. Không cho phép domain gốc
+### 6.3. Disallowing apex/bare domain
 
 ~~~bash
 vault write -field=serial_number pki/issue/orders-server \
@@ -175,9 +175,9 @@ vault write -field=serial_number pki/issue/orders-server \
   ttl="1h"
 ~~~
 
-Yêu cầu phải bị từ chối vì `allow_bare_domains=false`. Đây là ca dễ bị bỏ qua khi team chỉ kiểm tra “danh sách domain được phép” mà không kiểm tra cờ đối chiếu.
+The request must be rejected because `allow_bare_domains=false`. This case is easily missed when teams check only "allowed domain lists" without checking matching flags.
 
-### 6.4. CN đúng nhưng SAN sai
+### 6.4. Valid CN paired with invalid SAN
 
 ~~~bash
 vault write -field=serial_number pki/issue/orders-server \
@@ -186,28 +186,28 @@ vault write -field=serial_number pki/issue/orders-server \
   ttl="1h"
 ~~~
 
-Kỳ vọng **toàn bộ yêu cầu bị từ chối**. Không được chấp nhận kết quả chỉ bỏ tên SAN sai và trả chứng thư hợp lệ cho CN; đó không phải hành vi bảo mật cần chứng minh.
+Expect **the entire request to be rejected**. Never accept behavior that merely drops the invalid SAN and returns a valid certificate for the CN; that is not the security behavior being verified.
 
-### 6.5. Wildcard, IP SAN và TTL
+### 6.5. Wildcard, IP SAN, and TTL
 
 ~~~bash
-# Wildcard bị chặn.
+# Wildcard blocked.
 vault write -field=serial_number pki/issue/orders-server \
   common_name="*.apps.example.test" ttl="1h"
 
-# IP SAN bị chặn.
+# IP SAN blocked.
 vault write -field=serial_number pki/issue/orders-server \
   common_name="api.apps.example.test" \
   ip_sans="192.0.2.10" ttl="1h"
 
-# TTL yêu cầu vượt max_ttl=72h.
+# Requested TTL exceeds max_ttl=72h.
 vault write -field=serial_number pki/issue/orders-server \
   common_name="api.apps.example.test" ttl="96h"
 ~~~
 
-Mỗi lệnh thử âm tính cần được harness xác minh **exit code khác 0 và lý do cụ thể liên quan đến role/request**. Chỉ thấy non-zero exit chưa đủ: lỗi mất mạng, Vault sealed, token hết hạn, namespace sai hoặc issuer hỏng cũng có thể tạo exit code khác 0.
+Each negative command must be verified by the test harness for **a non-zero exit code and a specific reason tied to the role/request**. Seeing only a non-zero exit is insufficient: network outages, sealed Vault, expired tokens, wrong namespaces, or broken issuers also produce non-zero exit codes.
 
-Ví dụ với shell trong môi trường test, có thể dùng điều kiện thất bại cơ bản:
+Example in a test shell script checking basic failure:
 
 ~~~bash
 if vault write -field=serial_number pki/issue/orders-server \
@@ -219,11 +219,11 @@ else
 fi
 ~~~
 
-Đoạn shell này **chưa phải assertion đầy đủ**: cần kiểm tra thêm thông báo phản hồi hoặc audit log và bảo đảm P01 thành công cùng token ngay trước đó.
+This shell snippet **is not yet a full assertion**: inspect the response message or audit log as well, and ensure P01 succeeded with the same token immediately beforehand.
 
-## 7. Kiểm thử bằng Spring Vault trong ứng dụng Java
+## 7. Testing with Spring Vault in a Java application
 
-Spring Vault cung cấp `VaultPkiOperations` với `issueCertificate(roleName, request)` để cấp chứng thư; `VaultTemplate` cũng có thể gọi trực tiếp endpoint `pki/issue/<role>`. Để minh họa điều kiện đầu vào và so sánh từng ca, ví dụ dưới sử dụng request map qua `VaultOperations.write`.
+Spring Vault provides `VaultPkiOperations` with `issueCertificate(roleName, request)` to issue certificates; `VaultTemplate` can also invoke `pki/issue/<role>` directly. To illustrate input parameters and compare each case, the example below sends request maps through `VaultOperations.write`.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -244,7 +244,7 @@ class PkiRoleRejectionIntegrationTest {
     private static final String ISSUE_PATH = "pki/issue/orders-server";
 
     @Autowired
-    private VaultOperations vault; // Bean dùng workload identity của test.
+    private VaultOperations vault; // Bean configured with test workload identity.
 
     @Test
     void allowedSubdomainIsIssued() {
@@ -258,13 +258,13 @@ class PkiRoleRejectionIntegrationTest {
         assertNotNull(response.getData());
         assertNotNull(response.getData().get("certificate"));
         assertNotNull(response.getData().get("serial_number"));
-        // Không in response: có thể chứa private_key.
+        // Do not print response: it may contain private_key.
     }
 
     @Test
     void forbiddenDomainIsRejected() {
-        // Kiểm tra baseline cùng token để tránh false positive
-        // do Vault chưa sẵn sàng hoặc credential sai.
+        // Run baseline with the same token to prevent false positives
+        // caused by an unready Vault or invalid credentials.
         allowedSubdomainIsIssued();
 
         assertThrows(VaultException.class, () ->
@@ -319,22 +319,22 @@ class PkiRoleRejectionIntegrationTest {
 }
 ~~~
 
-Điều kiện chạy ví dụ:
+Prerequisites for running the example:
 
-1. `@SpringBootTest` phải nạp được một bean `VaultOperations` đã cấu hình đúng endpoint Vault và auth workload; Java không nên nhúng token cố định vào test.
-2. PKI mount, issuer và role do fixture hoặc setup quản trị chuẩn bị trước; test chỉ dùng quyền `pki/issue/orders-server`.
-3. `assertThrows(VaultException.class, ...)` xác nhận Spring Vault báo lỗi, nhưng **chưa phân loại được lỗi**. Một bộ test production cần kết hợp thông tin HTTP status/response từ client đang dùng hoặc audit log để khẳng định request bị từ chối vì **đúng ràng buộc role**; tránh assert cứng chuỗi tiếng Anh vốn thay đổi theo phiên bản.
-4. Baseline trong mỗi test trên cố ý cấp thêm một chứng thư hợp lệ nhằm cô lập lỗi kết nối; khi tối ưu bộ test thực tế, có thể gom vào setup/health check dùng chung và giảm số chứng thư phát sinh.
-5. Đối với chứng thư cấp thành công, cần phân tích X.509 để xác nhận `subjectAltName`, `notBefore`, `notAfter`, `extendedKeyUsage`, issuer và chain; không chỉ xét `response != null`.
+1. `@SpringBootTest` must load a `VaultOperations` bean configured with the test Vault endpoint and workload auth; Java tests should not hardcode static tokens.
+2. The PKI mount, issuer, and role are provisioned in advance by fixtures or admin setup; the test uses only `pki/issue/orders-server` permissions.
+3. `assertThrows(VaultException.class, ...)` confirms Spring Vault raised an error, yet **does not classify the error**. A production-grade test suite should inspect HTTP status/response metadata from the underlying client or audit logs to confirm the request failed due to **the exact role constraint**, avoiding brittle assertions on English message text that varies across versions.
+4. The baseline inside each test intentionally issues a valid certificate to isolate connectivity issues; when optimizing a real suite, this can move to shared setup/health checks to mint fewer certificates.
+5. For successfully issued certificates, parse X.509 fields to verify `subjectAltName`, `notBefore`, `notAfter`, `extendedKeyUsage`, issuer, and chain, rather than checking only `response != null`.
 
-Trong ứng dụng thực tế, có thể thay lệnh `vault.write` bằng:
+In real applications, `vault.write` can be replaced with:
 
 ~~~java
 import java.time.Duration;
 import org.springframework.vault.core.VaultPkiOperations;
 import org.springframework.vault.support.VaultCertificateRequest;
 
-// vaultOps được inject từ cấu hình ứng dụng.
+// vaultOps is injected from application configuration.
 VaultPkiOperations pki = vaultOps.opsForPki("pki");
 
 VaultCertificateRequest request = VaultCertificateRequest.builder()
@@ -345,93 +345,93 @@ VaultCertificateRequest request = VaultCertificateRequest.builder()
 pki.issueCertificate("orders-server", request);
 ~~~
 
-Cả hai cách đều đi qua cùng cơ chế kiểm tra ACL và role phía Vault. Với `signCertificateRequest`, cần viết thêm test cung cấp **CSR thực tế**, gồm CN/SAN nằm trong CSR, vì endpoint `pki/sign/<role>` có thể được cấp quyền và có luồng dữ liệu khác với `issue`. Không mặc định test `issue` đã bao phủ `sign`.
+Both approaches pass through the same Vault ACL and role enforcement. For `signCertificateRequest`, write additional tests supplying **a real CSR**, including CN/SAN inside the CSR, because `pki/sign/<role>` may have separate permissions and data handling from `issue`. Never assume `issue` tests cover `sign`.
 
-## 8. Kiểm chứng chính sách bằng cách đọc chứng thư thành công
+## 8. Verifying policy by inspecting successful certificates
 
-Một chứng thư được cấp thành công vẫn có thể không khớp mục đích vận hành nếu role hoặc issuer cấu hình sai. Đọc X.509 chứng thư trong test để kiểm tra:
+Even a successfully issued certificate may fail operational intent if the role or issuer is misconfigured. Parse the X.509 certificate in tests to verify:
 
-- **DNS SAN:** chứa `api.apps.example.test` và không có tên ngoài phạm vi được yêu cầu.
-- **Subject:** CN tương ứng nếu role yêu cầu; lưu ý các client TLS hiện đại chủ yếu kiểm chứng SAN.
-- **Validity:** `NotBefore` / `NotAfter` phù hợp thời hạn mong đợi trong giới hạn role, mount và issuer; đừng assert chính xác tuyệt đối tới từng giây vì có thể có backdating.
-- **Extended Key Usage:** theo role `server_flag=true` và `client_flag=false`, xác minh chứng thư phù hợp mục đích TLS server.
-- **Issuer và CA chain:** issuer đúng cấu hình và certificate có thể xác thực đến trust anchor thích hợp.
-- **Serial number:** tồn tại để có thể theo dõi và xử lý thu hồi chứng thư test được cấp.
+- **DNS SAN:** contains `api.apps.example.test` and no out-of-scope names were introduced.
+- **Subject:** matching CN if required by the role; remember modern TLS clients verify SANs primarily.
+- **Validity:** `NotBefore` / `NotAfter` match expected lifetime within role, mount, and issuer caps; avoid asserting exact seconds due to potential backdating.
+- **Extended Key Usage:** matching `server_flag=true` and `client_flag=false`, confirming the cert fits TLS server usage.
+- **Issuer and CA chain:** expected issuer and chain validates to the right trust anchor.
+- **Serial number:** present for tracking and revoking test certificates.
 
-Phần lớn response `pki/issue` chứa **private key** do Vault tạo. Không đưa toàn bộ JSON response vào log hoặc báo cáo CI; cần thiết kế quản lý khóa riêng tư ngay trong test và xóa sạch dữ liệu sau khi hoàn tất.
+Most `pki/issue` responses contain a Vault-generated **private key**. Never print the full JSON response to logs or CI reports; manage sensitive key data inside tests and scrub it afterward.
 
-Nếu chỉ cần xác nhận policy tên, kiểm tra endpoint thực tế bằng cùng token là thiết yếu. Thực hiện test success với token quản trị nhưng test denial với workload token sẽ không chứng minh được ranh giới role.
+When validating name policies, testing the live endpoint with the exact same token is essential. Running positive tests with an admin token and negative tests with a workload token fails to prove role boundaries.
 
-## 9. Xử lý lỗi: xác định đúng nguyên nhân từ chối
+## 9. Troubleshooting: pinpointing the exact rejection cause
 
-| Triệu chứng | Giả thuyết đầu tiên | Kiểm tra có ý nghĩa |
+| Symptom | First hypothesis | Meaningful check |
 |---|---|---|
-| `permission denied`, HTTP 403 | Token thiếu `update` trên đúng issue/sign path; token sai hoặc hết hạn | `vault token capabilities` bằng token workload, auth role, namespace, TTL |
-| Tên nằm ngoài phạm vi và request bị từ chối | `allowed_domains`, `allow_bare_domains`, `allow_subdomains` hoặc SAN validation | Đọc lại role và toàn bộ CN/SAN request |
-| Tên đúng nhưng không cấp được | Issuer chưa sẵn sàng, CA hết hạn, role không tồn tại, mount/namespace sai | Ca P01, `vault read pki/roles/orders-server` bằng operator, issuer config |
-| Chỉ request wildcard bị từ chối | `allow_wildcard_certificates=false` | Kiểm tra flag và tên wildcard thực được yêu cầu |
-| Chỉ request có IP SAN bị từ chối | `allow_ip_sans=false` | Kiểm tra payload `ip_sans` và role |
-| Request TTL lớn gặp lỗi | Role `max_ttl`, mount/issuer TTL hoặc CA gần hết hạn | So sánh TTL request với role/mount/issuer, kiểm tra response |
-| Một client đi qua được, client khác thất bại | Token, Vault namespace, mount, role hoặc CSR payload khác nhau | Ghi lại method/path và field không nhạy cảm của từng request |
-| Test âm tính “pass” dù Vault offline | Harness chỉ check exception hoặc exit code | Bắt buộc test baseline thành công, xác nhận response/loại lỗi |
+| `permission denied`, HTTP 403 | Token lacks `update` on exact issue/sign path; wrong or expired token | `vault token capabilities` using workload token, auth role, namespace, TTL |
+| Out-of-scope name rejected | `allowed_domains`, `allow_bare_domains`, `allow_subdomains`, or SAN validation | Re-read role and inspect full CN/SAN payload |
+| Valid name still fails | Issuer not ready, CA expired, missing role, wrong mount/namespace | Case P01, `vault read pki/roles/orders-server` as operator, issuer config |
+| Only wildcard requests rejected | `allow_wildcard_certificates=false` | Check flag and exact wildcard name requested |
+| Only requests with IP SAN rejected | `allow_ip_sans=false` | Inspect `ip_sans` payload and role |
+| Long TTL requests fail | Role `max_ttl`, mount/issuer TTL, or CA nearing expiry | Compare requested TTL against role/mount/issuer; inspect response |
+| One client passes, another fails | Differing token, Vault namespace, mount, role, or CSR payload | Log non-sensitive method/path and request fields for each call |
+| Negative tests "pass" while Vault is offline | Harness checks only exception type or exit code | Require positive baseline success; verify response/error classification |
 
-**Quy trình chẩn đoán đề xuất:**
+**Recommended diagnostic workflow:**
 
-1. Xác định chính xác endpoint mà Java gọi: `pki/issue/orders-server` hay `pki/sign/orders-server`.
-2. Dùng cùng danh tính workload và Vault namespace để kiểm tra quyền endpoint.
-3. Đọc cấu hình role bằng danh tính vận hành, đối chiếu tất cả flag liên quan.
-4. Chạy P01 để chứng minh CA/issuer, mount và đường truyền có thể cấp chứng thư hợp lệ.
-5. Thực hiện một ca negative, chỉ thay một điều kiện, giữ nguyên token/role/issuer.
-6. Phân loại lỗi role validation và lỗi ACL dựa trên response/audit; kiểm tra rằng không có chứng thư cho request bị từ chối.
-7. Kiểm tra chứng thư hợp lệ thực tế và lặp lại test sau mỗi lần cập nhật role, issuer hoặc thư viện.
+1. Identify the exact endpoint Java calls: `pki/issue/orders-server` vs. `pki/sign/orders-server`.
+2. Use the exact workload identity and Vault namespace to check endpoint permissions.
+3. Read the role configuration using an operational identity and inspect all relevant flags.
+4. Run P01 to confirm CA/issuer, mount, and transport can issue a valid certificate.
+5. Run one negative case, changing only a single condition while keeping token/role/issuer identical.
+6. Distinguish role validation errors from ACL errors using responses/audit logs; confirm no certificate was issued for rejected requests.
+7. Inspect actual valid certificates and re-run tests after any role, issuer, or library update.
 
-Đừng dựa duy nhất vào HTTP status như một “chứng minh” tuyệt đối: phiên bản Vault, proxy, client HTTP của Spring Vault và nguyên nhân lỗi có thể ảnh hưởng biểu hiện. Bằng chứng nên bao gồm input, chính sách role thực tế, token capability, kết quả ca positive và nguyên nhân request bị từ chối.
+Do not rely solely on HTTP status as absolute proof: Vault version, proxies, Spring Vault's HTTP client, and failure modes can affect presentation. Evidence should cover inputs, actual role policy, token capabilities, positive baseline output, and the exact reason a request was denied.
 
-## 10. Mở rộng bài test: CSR, templates và các SAN đặc biệt
+## 10. Extending tests: CSRs, templates, and special SANs
 
-Các ca thử nền tảng ở trên mô tả luồng `issue`; môi trường sản xuất thường phức tạp hơn.
+The foundational test cases above cover the `issue` flow; production environments are often more complex.
 
-**CSR và `sign`:** nếu ứng dụng tự tạo private key và gửi CSR, cần kiểm tra cả subject/SAN trong CSR lẫn các tham số request ký. Với cấu hình như `use_csr_values`, dữ liệu subject và extension được lấy theo cơ chế riêng. Test phải cố ý đưa CN/SAN không được phép vào CSR và xác nhận không được ký thành công. Chỉ cấp quyền `pki/sign/<role>` khi workload cần; tránh vô tình cấp endpoint thay đổi issuer theo path.
+**CSR and `sign`:** if applications generate private keys and submit CSRs, test both subject/SANs inside the CSR and parameters on the sign request. With settings like `use_csr_values`, subject and extension fields follow dedicated rules. Tests should intentionally place disallowed CN/SANs inside CSRs and verify signing fails. Grant `pki/sign/<role>` only when needed; avoid accidentally granting path-based issuer-override endpoints.
 
-**URI SAN và workload identity:** môi trường service mesh có thể dùng `spiffe://...` trong `uri_sans`. Khi role thiết lập `allowed_uri_sans`, kiểm tra URI được duyệt và URI ngoài phạm vi. URI SAN có quy tắc riêng, không đồng nhất với `allowed_domains` dành cho DNS/email.
+**URI SAN and workload identity:** service meshes may use `spiffe://...` in `uri_sans`. When a role sets `allowed_uri_sans`, test both allowed URIs and out-of-scope URIs. URI SANs follow separate rules from `allowed_domains` for DNS/email.
 
-**Other SAN và template:** nếu dùng `allowed_other_sans` hoặc `allowed_domains_template` / `allowed_uri_sans_template`, thêm trường hợp principal không khớp template, namespace khác hoặc prefix giả mạo. Việc dùng glob `*` quá rộng có thể vô tình mở toàn bộ namespace; vì vậy ca negative cần bao gồm giá trị gần giống tên hợp lệ.
+**Other SANs and templates:** if using `allowed_other_sans` or `allowed_domains_template` / `allowed_uri_sans_template`, add cases for principals mismatching templates, different namespaces, or spoofed prefixes. Overly broad `*` globs can accidentally expose an entire namespace, so negative tests should include lookalike names close to valid ones.
 
-**Kiểm tra hostname validation:** nếu bật cấu hình vô hiệu hóa các kiểm tra CN, phải đánh giá lại toàn bộ giả định về `allowed_domains`. Bất kỳ ngoại lệ nào với xác thực tên cần được kiểm thử ở mức certificate payload, thay vì chỉ dựa trên tên flag.
+**Hostname validation checks:** if configurations disable CN validation checks, re-evaluate every assumption around `allowed_domains`. Any exception to name validation must be tested at the certificate payload level, not merely by inspecting flag names.
 
-**Độ dài khóa và mục đích sử dụng:** trường `key_type`/`key_bits`, `server_flag`/`client_flag` và thời hạn chứng thư thường do operator quyết định tại role; workload không nên được tự ý sửa role để đáp ứng một request bất thường. Xác minh bằng cách đọc certificate thực thay vì suy luận từ JSON request.
+**Key length and usage:** `key_type`/`key_bits`, `server_flag`/`client_flag`, and certificate lifetimes are typically governed by operators on the role; workloads must never modify roles to satisfy unusual requests. Verify by parsing the issued certificate rather than assuming from JSON request inputs.
 
-## 11. Lưu ý khi chạy test trên CI và môi trường tích hợp
+## 11. Notes for CI and integration environments
 
-Kiểm thử negative thật sự nên giao tiếp với Vault instance được cô lập (ví dụ môi trường integration test sử dụng Vault dev/test hoặc Testcontainers nếu dự án hỗ trợ), vì mock `VaultTemplate` sẽ không chứng minh Vault áp dụng role policy. Dùng tên role và CA dành riêng cho bộ test, tránh phụ thuộc vào issuer sản xuất.
+Genuine negative tests should communicate with an isolated Vault instance (e.g., an integration test environment running Vault dev/test or Testcontainers if supported by the project), because mocking `VaultTemplate` does not prove Vault enforces the role policy. Use dedicated test roles and CAs rather than production issuers.
 
-- **Thứ tự thiết lập:** Vault sẵn sàng → PKI mount/issuer hợp lệ → role → ACL/auth role → workload token → positive baseline → negative matrix.
-- **Tính ổn định:** chốt version Vault của test để diễn giải lỗi và khả năng cấu hình; đối chiếu lại khi upgrade Vault/Spring Vault.
-- **Cô lập:** tránh chỉnh sửa role đang được service khác dùng trong khi test. Tạo namespace hoặc mount riêng nếu môi trường hỗ trợ.
-- **Dữ liệu nhạy cảm:** không log private key, token, CA private key, CSR chứa thông tin nhạy cảm hoặc toàn bộ response.
-- **Tiêu chí pass:** positive request được cấp và certificate đúng thuộc tính; từng negative request bị từ chối **vì ràng buộc đã nêu**; token không có quyền thực sự bị ACL chặn.
-- **Dọn dẹp:** thu hồi chứng thư test đã cấp khi phù hợp và xóa role/mount tạm chỉ trong môi trường được cấp quyền dọn dẹp; không xóa PKI mount dùng chung.
-- **Giám sát:** theo dõi số lần cấp thành công, tỉ lệ request bị từ chối, latency, lỗi issuer và lỗi token; log theo mã request/correlation ID, không theo nội dung private key.
+- **Setup order:** Vault ready → valid PKI mount/issuer → role → ACL/auth role → workload token → positive baseline → negative matrix.
+- **Stability:** pin the test Vault version when interpreting errors and configuration options; re-verify when upgrading Vault/Spring Vault.
+- **Isolation:** avoid editing roles used by other services during tests. Use dedicated namespaces or mounts when supported.
+- **Sensitive data:** never log private keys, tokens, CA private keys, sensitive CSRs, or full responses.
+- **Pass criteria:** positive requests issue certificates with expected attributes; each negative request fails **due to the stated constraint**; unauthorized tokens are blocked by ACL.
+- **Cleanup:** revoke test certificates when appropriate and remove temporary roles/mounts only in environments authorized for cleanup; never delete shared PKI mounts.
+- **Monitoring:** track issuance successes, rejection rates, latency, issuer errors, and token errors; log by request/correlation ID, never private key contents.
 
-Việc role từ chối request ngoài phạm vi là một **kết quả bảo mật mong đợi**, không nhất thiết là sự cố. Theo dõi tỉ lệ lỗi cần phân biệt “rejection theo policy” với “PKI không cấp được khi hợp lệ”, nhất là khi nâng phiên bản thư viện hoặc cập nhật workload identity.
+A role rejecting an out-of-scope request is an **expected security outcome**, not necessarily an incident. Error-rate monitoring should separate "policy rejections" from "PKI failing on valid requests," especially during library upgrades or workload identity updates.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Token có `update` trên `pki/issue/orders-server`. Vì sao request `common_name=admin.other.example.test` vẫn phải bị từ chối?
-2. Role có `allowed_domains=apps.example.test` và `allow_subdomains=true`. Vì sao `apps.example.test` vẫn có thể bị từ chối?
-3. Khi CN hợp lệ nhưng `alt_names` chứa tên ngoài phạm vi, Vault nên cấp chứng thư đã lược bỏ SAN hay từ chối toàn bộ?
-4. Một integration test `assertThrows` luôn pass ngay cả khi Vault bị ngắt mạng. Thiếu bước xác minh nào?
-5. Vì sao test `pki/issue/<role>` không tự động bao phủ đường đi ký CSR `pki/sign/<role>`?
+1. A token has `update` on `pki/issue/orders-server`. Why must `common_name=admin.other.example.test` still be rejected?
+2. A role has `allowed_domains=apps.example.test` and `allow_subdomains=true`. Why can `apps.example.test` still be rejected?
+3. When CN is valid but `alt_names` contains an out-of-scope name, should Vault strip the invalid SAN and issue, or reject the entire request?
+4. An integration test using `assertThrows` passes even when Vault is disconnected from the network. Which verification step is missing?
+5. Why do `pki/issue/<role>` tests not automatically cover the `pki/sign/<role>` CSR signing path?
 
-## 13. Tổng kết
+## 13. Summary
 
-Để kiểm thử **điều kiện role không cho phép cấp chứng thư** trong Vault PKI, cần xây dựng ma trận gồm **ca được phép** và **ca bị cấm** cho tên miền, domain gốc, SAN ngoài phạm vi, wildcard, IP SAN, CN bắt buộc và TTL. Mỗi negative test phải dùng cùng token có quyền gọi endpoint như positive test để phân biệt lỗi validation của role với lỗi ACL, token, issuer hoặc đường truyền.
+To test **role conditions disallowing certificate issuance** in Vault PKI, build a matrix covering both **allowed cases** and **forbidden cases** for domains, apex domains, out-of-scope SANs, wildcards, IP SANs, required CNs, and TTLs. Each negative test must use the same endpoint-authorized token as the positive test to isolate role validation errors from ACL, token, issuer, or transport errors.
 
-Trong Spring Vault, `VaultPkiOperations` và `VaultTemplate` chỉ gửi request; **Vault mới là nơi thực thi các điều kiện role**. Bộ kiểm thử có giá trị khi chứng minh request hợp lệ cấp được chứng thư với thuộc tính đúng và request vi phạm bị từ chối bởi chính điều kiện cần bảo vệ. Khi cần kiểm tra CSR, URI SAN hay role template, hãy mở rộng thêm ca thử theo cấu hình thực tế.
+In Spring Vault, `VaultPkiOperations` and `VaultTemplate` only dispatch requests; **Vault enforces role constraints**. A test suite proves its value when valid requests yield certificates with accurate attributes and violating requests are rejected by the exact guard under test. When testing CSRs, URI SANs, or role templates, expand test cases to match real configurations.
 
-### Tài liệu tham khảo
+### References
 
 - [HashiCorp Vault — PKI secrets engine HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki)
 - [HashiCorp Vault — Build your own certificate authority](https://developer.hashicorp.com/vault/tutorials/pki/pki-engine)
-- [Spring Vault — Vault secrets engines, mục PKI](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
+- [Spring Vault — Vault secrets engines, PKI section](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
 - [Spring Vault — `VaultPkiOperations` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultPkiOperations.html)

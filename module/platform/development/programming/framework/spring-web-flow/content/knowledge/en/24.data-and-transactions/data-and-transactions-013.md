@@ -1,50 +1,50 @@
-# Phân biệt khôi phục snapshot với hoàn tác thay đổi trong cơ sở dữ liệu
+# Distinguishing Snapshot Restoration from Undoing Database Changes
 
-Trong module **SPRING_WEB_FLOW**, một hành trình nhiều bước có thể được lưu lại để người dùng quay về state trước, tải lại trang hoặc tiếp tục execution. Spring Web Flow có cơ chế snapshot/continuation để khôi phục trạng thái của flow execution. Cơ chế này thường bị nhầm với rollback của transaction cơ sở dữ liệu, nhưng hai việc giải quyết hai loại trạng thái khác nhau.
+In the **SPRING_WEB_FLOW** module, a multi-step journey can be saved so users can go back to an earlier state, refresh a page, or resume an execution. Spring Web Flow provides a snapshot/continuation mechanism to restore a flow execution's state. This mechanism is often confused with database transaction rollback, yet the two handle completely different kinds of state.
 
-Khôi phục snapshot đưa flow execution về một trạng thái điều phối đã được lưu: state hiện tại, dữ liệu trong các scope và những thông tin execution mà repository quản lý. Rollback transaction hoàn tác các thao tác database chưa commit trong một transaction đang hoạt động. Khi transaction đã commit, khôi phục snapshot của flow không thể tự đảo ngược dữ liệu đã ghi. Muốn sửa một thay đổi đã commit, ứng dụng phải thực hiện một nghiệp vụ bù trừ hoặc một thao tác cập nhật mới theo quy tắc nghiệp vụ.
+Snapshot restoration returns a flow execution to a saved orchestration state: current state, scoped data, and execution metadata managed by the repository. Transaction rollback reverts uncommitted database operations inside an active transaction. Once a transaction has committed, restoring a flow snapshot cannot automatically undo written data. To alter an already-committed change, the application must execute a compensating business operation or a new update according to business rules.
 
-## 1. Hai loại trạng thái cần phân biệt
+## 1. Two kinds of state to distinguish
 
-Một flow chỉnh sửa booking có thể giữ dữ liệu người dùng nhập trong `flowScope`, đi qua các view-state và gọi service để lưu dữ liệu. Trong quá trình đó tồn tại ít nhất hai loại trạng thái:
+A booking edit flow may hold user input in `flowScope`, move through view-states, and invoke services to persist data. During that process, at least two kinds of state exist:
 
-| Loại trạng thái | Ví dụ | Cơ chế quản lý |
+| Kind of state | Example | Management mechanism |
 |---|---|---|
-| Trạng thái điều phối của flow | State `editBooking`, event đã xử lý, `flowScope.bookingForm`, dữ liệu phục vụ view | Spring Web Flow execution và repository/snapshot |
-| Trạng thái nghiệp vụ đã lưu | Booking trong database, số lượng tồn kho, khoản thanh toán, trạng thái phê duyệt | Database, transaction manager và service nghiệp vụ |
+| Flow orchestration state | `editBooking` state, processed events, `flowScope.bookingForm`, view-rendering data | Spring Web Flow execution and repository/snapshots |
+| Persisted business state | Booking in database, inventory counts, payments, approval status | Database, transaction manager, and business services |
 
-Flow snapshot ghi nhận trạng thái execution tại một điểm phù hợp với cơ chế lưu continuation của Web Flow. Khi một request quay lại continuation đó và repository còn giữ snapshot tương ứng, framework có thể khôi phục flow về trạng thái đã lưu.
+A flow snapshot captures execution state at a point matching Web Flow's continuation persistence mechanism. When a request returns to that continuation and the repository still holds the corresponding snapshot, the framework can restore the flow to the saved state.
 
-Database transaction quản lý một đơn vị công việc trên database. Nếu transaction bị rollback trước khi commit, các thay đổi thuộc transaction đó không được giữ lại. Sau khi commit thành công, transaction đã kết thúc; một snapshot cũ của flow không thể yêu cầu database tự quay ngược về trước commit.
+A database transaction manages a unit of work on the database. If the transaction rolls back before commit, its changes are not kept. Once commit succeeds, the transaction is over; an older flow snapshot cannot tell the database to rewind prior to commit.
 
-Không nên gọi cả hai cơ chế là “rollback” mà không nói rõ đối tượng được hoàn tác. Hãy dùng các thuật ngữ riêng:
+Never call both mechanisms "rollback" without specifying what is being reverted. Use distinct terms:
 
-- **Restore flow snapshot:** khôi phục trạng thái điều phối của một flow execution.
-- **Database rollback:** hủy các thay đổi chưa commit trong transaction hiện tại.
-- **Compensation/undo nghiệp vụ:** thực hiện một thao tác nghiệp vụ mới để bù trừ một thay đổi đã commit, nếu quy tắc nghiệp vụ cho phép.
+- **Restore flow snapshot:** restore the orchestration state of a flow execution.
+- **Database rollback:** discard uncommitted changes in the current transaction.
+- **Business compensation/undo:** execute a new business operation to compensate for a committed change, if business rules permit.
 
-Ngoài ra, một số hệ quản trị database dùng thuật ngữ **database snapshot** cho bản chụp dữ liệu tại một thời điểm hoặc ảnh chụp ở tầng lưu trữ. Khôi phục loại snapshot này là thao tác vận hành database, có thể ảnh hưởng tới phạm vi dữ liệu rộng và cần quy trình backup/restore riêng. Nó cũng khác với rollback của một transaction đang mở và khác với snapshot của Spring Web Flow.
+Additionally, some database systems use the term **database snapshot** for a point-in-time data image or storage-level snapshot. Restoring that kind of snapshot is a database administration operation that can affect a broad scope of data and requires dedicated backup/restore procedures. It also differs from rolling back an open transaction and from Spring Web Flow snapshots.
 
-## 2. Snapshot của Spring Web Flow lưu và khôi phục điều gì?
+## 2. What does a Spring Web Flow snapshot save and restore?
 
-Spring Web Flow quản lý một `FlowExecution` qua nhiều request. Repository lưu trạng thái execution để request tiếp theo có thể tiếp tục. Tùy repository, cấu hình và phiên bản, framework có thể giữ các snapshot/continuation của execution để hỗ trợ quay lại một điểm trước đó hoặc xử lý request tiếp tục.
+Spring Web Flow manages a `FlowExecution` across requests. The repository stores execution state so subsequent requests can resume. Depending on the repository, configuration, and version, the framework can retain execution snapshots/continuations to support returning to an earlier point or resuming requests.
 
-Một snapshot có thể đại diện cho trạng thái điều phối như:
+A snapshot can represent orchestration state such as:
 
-- State hiện tại và vị trí tiếp tục của flow.
-- Các biến trong scope của flow, view hoặc conversation theo vòng đời của chúng.
-- Dữ liệu model đang được flow giữ để hiển thị hoặc dùng ở bước tiếp theo.
-- Thông tin execution cần thiết để tiếp tục các transition.
+- Current state and continuation position in the flow.
+- Variables in flow, view, or conversation scope according to their lifecycles.
+- Model data held by the flow for display or use in subsequent steps.
+- Execution metadata required to continue transitions.
 
-Phạm vi dữ liệu thực tế phụ thuộc cách repository và snapshot được triển khai. Không nên giả định mọi object Java đang được tham chiếu trong JVM đều được sao chép sâu hoặc mọi tài nguyên bên ngoài đều được snapshot. Connection database, transaction đang mở, file handle, HTTP client hoặc trạng thái của hệ thống bên ngoài không trở thành một phần có thể phục hồi chỉ vì chúng được tham chiếu từ flow scope.
+The actual data scope depends on how the repository and snapshots are implemented. Do not assume every Java object referenced in the JVM is deep-copied or that external resources are snapshotted. Database connections, open transactions, file handles, HTTP clients, or external system state do not become recoverable merely by being referenced from flow scope.
 
-Ví dụ, người dùng nhập ghi chú vào `flowScope.bookingForm`, chuyển sang màn hình xem lại và sau đó dùng Back để quay về continuation trước. Flow có thể khôi phục nội dung form đã lưu trong snapshot. Điều đó chỉ khôi phục dữ liệu form mà execution giữ; nếu một service đã ghi booking xuống database trước đó, database vẫn giữ thay đổi đã commit.
+For example, a user enters a note into `flowScope.bookingForm`, advances to a review screen, and later clicks Back to return to an earlier continuation. The flow can restore the form contents saved in the snapshot. That restores only the form data held by the execution; if a service already wrote the booking to the database earlier, the database still holds the committed change.
 
-## 3. Database rollback chỉ có tác dụng trong transaction chưa commit
+## 3. Database rollback only applies to uncommitted transactions
 
-Spring quản lý transaction thường thông qua `PlatformTransactionManager` và `@Transactional`. Một service method được gọi trong transaction có thể đọc và ghi dữ liệu. Nếu thao tác thất bại và transaction được đánh dấu rollback theo cấu hình, các thay đổi thuộc transaction đó sẽ bị hủy khi transaction kết thúc.
+Spring typically manages transactions via `PlatformTransactionManager` and `@Transactional`. A service method called within a transaction can read and write data. If the operation fails and the transaction is marked for rollback per configuration, changes within that transaction are discarded when the transaction finishes.
 
-Ví dụ service lưu booking và các dòng hàng trong cùng một transaction:
+Example service saving a booking and line items inside one transaction:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -71,55 +71,55 @@ public class BookingService {
 }
 ```
 
-Nếu `replaceItems` phát sinh lỗi khiến transaction rollback, thao tác lưu booking và thay thế các dòng hàng trong cùng transaction sẽ được hoàn tác theo khả năng transaction của database. Khi method kết thúc bình thường và transaction commit, các thay đổi được lưu bền vững.
+If `replaceItems` throws an error causing the transaction to roll back, both saving the booking and replacing its items within that transaction are rolled back per the database's transactional guarantees. When the method completes normally and the transaction commits, changes are persisted durably.
 
-Với cấu hình Spring mặc định, unchecked exception (`RuntimeException`) và `Error` thường kích hoạt rollback; checked exception không tự động rollback trong mọi cấu hình. Nếu nghiệp vụ cần rollback khi một checked exception được ném ra, hãy khai báo rõ, ví dụ `@Transactional(rollbackFor = BookingWriteException.class)`. Quy tắc rollback có thể được tùy chỉnh bằng annotation hoặc transaction configuration.
+With default Spring settings, unchecked exceptions (`RuntimeException`) and `Error` normally trigger rollback; checked exceptions do not roll back automatically in all setups. If business logic requires rollback when a checked exception is thrown, declare it explicitly, e.g. `@Transactional(rollbackFor = BookingWriteException.class)`. Rollback rules can be customized via annotations or transaction configuration.
 
-`@Transactional` cần được áp dụng qua Spring proxy. Nếu một method trong cùng bean tự gọi một method khác có `@Transactional`, self-invocation có thể không đi qua proxy và không tạo ranh giới transaction như mong muốn. Giữ transaction ở service được Spring quản lý và kiểm tra cấu hình thực tế.
+`@Transactional` must be applied through a Spring proxy. If one method in the same bean calls another `@Transactional` method directly, self-invocation may bypass the proxy and fail to create the intended transaction boundary. Keep transactions on Spring-managed services and verify real configuration.
 
-## 4. Ví dụ: khôi phục snapshot không hủy lần lưu đã commit
+## 4. Example: restoring a snapshot does not undo a committed save
 
-Xét hành trình sau:
+Consider this journey:
 
-1. Flow hiển thị `editBooking`; người dùng sửa ghi chú.
-2. Người dùng gửi `save`; action gọi `bookingService.save`.
-3. Service commit thay đổi booking vào database.
-4. Flow chuyển sang `bookingSaved` và render màn hình kết quả.
-5. Người dùng bấm Back để quay lại continuation trước đó.
+1. Flow renders `editBooking`; user edits the note.
+2. User submits `save`; action invokes `bookingService.save`.
+3. Service commits the booking change to the database.
+4. Flow transitions to `bookingSaved` and renders the result screen.
+5. User clicks Back to return to an earlier continuation.
 
-Ở bước 5, Web Flow có thể khôi phục snapshot của state trước. Form trong flow có thể hiển thị ghi chú cũ hoặc dữ liệu cũ tùy snapshot được khôi phục. Database vẫn chứa ghi chú mới đã commit ở bước 3. Hai trạng thái có thể khác nhau:
+At step 5, Web Flow may restore a snapshot of the earlier state. The form in the flow may show the old note or old data depending on which snapshot was restored. The database still holds the new note committed in step 3. The two states can diverge:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant F as Spring Web Flow
     participant S as BookingService
     participant D as Database
-    U->>F: Gửi event save
+    U->>F: Send save event
     F->>S: save(booking)
     S->>D: UPDATE booking
-    D-->>S: Commit thành công
-    S-->>F: Trả kết quả
-    F-->>U: Hiển thị bookingSaved
-    U->>F: Back tới continuation trước
-    F-->>U: Khôi phục flow snapshot cũ
-    Note over D: Dữ liệu đã commit vẫn giữ nguyên
+    D-->>S: Commit succeeded
+    S-->>F: Return result
+    F-->>U: Display bookingSaved
+    U->>F: Back to prior continuation
+    F-->>U: Restore old flow snapshot
+    Note over D: Committed data remains unchanged
 ```
 
-Vì vậy, không được dựa vào thao tác Back hoặc restore snapshot để hủy cập nhật database. Nếu người dùng cần sửa lại, flow phải tải dữ liệu mới nhất từ service hoặc hiển thị rõ dữ liệu nào đang là bản nháp và dữ liệu nào đã được lưu.
+Therefore, never rely on Back navigation or snapshot restoration to cancel a database update. If the user needs to edit again, the flow must load the latest data from the service or clearly indicate what is a draft versus what has already been saved.
 
-## 5. Giữ transaction ngắn, không kéo dài qua thời gian người dùng nhập form
+## 5. Keep transactions short; do not stretch them across form entry
 
-Một flow có thể kéo dài vài phút hoặc vài giờ vì người dùng đọc, nhập, chuyển màn hình hoặc tạm rời ứng dụng. Không nên mở transaction database khi flow bắt đầu rồi giữ transaction trong toàn bộ thời gian người dùng tương tác.
+A flow can last minutes or hours as users read, type, switch screens, or step away from the app. Do not open a database transaction at flow start and hold it open for the entire user interaction.
 
-Transaction dài có thể:
+Long transactions can:
 
-- Giữ connection và lock lâu, làm giảm khả năng phục vụ request khác.
-- Tăng nguy cơ deadlock hoặc xung đột khi nhiều người cùng sửa dữ liệu.
-- Bị timeout hoặc mất kết nối trong lúc người dùng chưa gửi form.
-- Không thể phục hồi đáng tin cậy chỉ bằng flow snapshot khi session hoặc process bị mất.
+- Hold connections and locks too long, hurting capacity for other requests.
+- Increase deadlock or conflict risk when multiple users edit data concurrently.
+- Time out or drop connections before the user submits the form.
+- Fail to recover reliably via flow snapshots alone if the session or process is lost.
 
-Thay vào đó, hãy để form giữ dữ liệu nháp trong flow scope, rồi gọi một service method có transaction ngắn khi người dùng xác nhận lưu:
+Instead, keep draft data in flow scope in the form, and call a short-transaction service method when the user confirms saving:
 
 ```xml
 <view-state id="editBooking" view="booking/edit" model="bookingForm">
@@ -139,22 +139,22 @@ Thay vào đó, hãy để form giữ dữ liệu nháp trong flow scope, rồi 
 </action-state>
 ```
 
-Service `confirmAndSave` thực hiện kiểm tra trạng thái, cập nhật dữ liệu và commit trong một transaction ngắn. Flow snapshot chỉ quản lý bản nháp và vị trí điều phối giữa các màn hình; transaction của service quản lý tính nguyên tử của lần ghi.
+`confirmAndSave` performs state checks, updates data, and commits inside a short transaction. The flow snapshot manages only the draft and screen navigation position; the service's transaction manages the atomicity of the write.
 
-## 6. Thiết kế Back và Cancel theo trạng thái nghiệp vụ
+## 6. Designing Back and Cancel around business state
 
-Nút Back và Cancel có thể mang ý nghĩa khác nhau:
+Back and Cancel buttons carry different meanings depending on state:
 
-| Hành động | Khi nào dùng | Tác động mong đợi |
+| Action | When used | Expected effect |
 |---|---|---|
-| Back trong form chưa lưu | Người dùng muốn quay lại bước nhập trước | Khôi phục hoặc hiển thị dữ liệu form theo flow execution; không cần database rollback |
-| Cancel trước khi lưu | Người dùng bỏ bản nháp | Kết thúc hoặc rời flow; dọn dữ liệu tạm và giải phóng tài nguyên nếu có |
-| Back sau khi đã commit | Người dùng muốn xem lại bước trước | Có thể khôi phục UI snapshot; dữ liệu đã lưu vẫn còn trong database |
-| Hủy một nghiệp vụ đã commit | Người dùng muốn đảo ngược kết quả đã lưu | Gọi service nghiệp vụ bù trừ, nếu trạng thái và chính sách cho phép |
+| Back in an unsaved form | User wants to return to an earlier input step | Restores or displays form data per flow execution; no database rollback needed |
+| Cancel before saving | User discards the draft | Exits or ends flow; cleans up temporary data and releases resources if any |
+| Back after commit | User wants to view an earlier step | May restore UI snapshot; persisted data stays in the database |
+| Cancel an already-committed operation | User wants to reverse a saved outcome | Calls a compensating business service, if status and policy allow |
 
-Không đặt tên event `cancel` rồi giả định nó tự rollback database. Event chỉ là tín hiệu điều phối. Nếu cancel xảy ra trước commit, flow có thể bỏ dữ liệu nháp và không gọi service lưu. Nếu cancel xảy ra sau commit, cần một thao tác nghiệp vụ riêng, ví dụ `cancelBooking`, với kiểm tra quyền, trạng thái, phí hủy và khả năng hoàn tiền.
+Never name an event `cancel` and assume it automatically rolls back the database. An event is purely an orchestration signal. If cancel occurs before commit, the flow can drop draft data without calling a persistence service. If cancel occurs after commit, a dedicated business operation—such as `cancelBooking`—is required, checking permissions, status, cancellation fees, and refund eligibility.
 
-Ví dụ flow xử lý hủy booking đã lưu:
+Example flow handling cancellation of a saved booking:
 
 ```xml
 <view-state id="bookingSaved" view="booking/saved">
@@ -169,42 +169,42 @@ Ví dụ flow xử lý hủy booking đã lưu:
 </action-state>
 ```
 
-`cancelCommittedBooking` là thao tác mới trên database, không phải phục hồi snapshot. Service cần quyết định có thể hủy hay không và ghi nhận lịch sử thay đổi.
+`cancelCommittedBooking` is a new database operation, not a snapshot restore. The service must decide whether cancellation is allowed and record change history.
 
-## 7. Bù trừ nghiệp vụ sau commit
+## 7. Business compensation after commit
 
-Khi một thao tác đã commit, không thể dùng rollback của transaction cũ để đảo ngược nó. Với nghiệp vụ cho phép hoàn tác, hãy tạo một thao tác bù trừ rõ ràng. Đây thường là một transaction mới và có thể tạo ra bản ghi lịch sử riêng.
+Once an operation has committed, an old transaction's rollback cannot reverse it. When business rules allow undoing an action, build an explicit compensating operation. This is usually a new transaction and can generate its own audit/history records.
 
-Ví dụ:
+Examples:
 
-- Booking đã xác nhận: tạo yêu cầu hủy booking, kiểm tra thời hạn và chính sách phí.
-- Đã trừ tồn kho: thực hiện nghiệp vụ trả tồn kho nếu việc hủy được chấp nhận.
-- Đã thu tiền: gọi quy trình hoàn tiền thông qua payment provider, sau đó ghi nhận kết quả hoàn tiền.
-- Đã gửi thông báo: không thể thu hồi email đã gửi; có thể gửi thông báo đính chính hoặc hủy.
+- Confirmed booking: create a cancellation request, check deadlines and fee policies.
+- Inventory deducted: execute an inventory-restoration operation if cancellation is accepted.
+- Payment captured: invoke a refund workflow through the payment provider, then record the refund outcome.
+- Notification sent: a sent email cannot be unsent; send a correction or cancellation notice instead.
 
-Một thao tác bù trừ không phải lúc nào cũng là phép đảo ngược toán học chính xác. Ví dụ, hoàn tiền có thể phát sinh phí, thời gian xử lý hoặc trạng thái chờ từ nhà cung cấp. Hãy mô hình hóa các bước và kết quả này như một quy trình nghiệp vụ riêng.
+A compensating action is not always an exact mathematical inverse. For example, a refund may incur fees, processing delays, or pending provider states. Model these steps and outcomes as a dedicated business workflow.
 
-Với quy trình nhiều hệ thống, có thể cần mô hình saga/process manager: mỗi bước đã commit có một hành động bù trừ tương ứng nếu bước sau thất bại. Lưu trạng thái từng bước và bảo đảm các hành động bù trừ có thể retry an toàn. Flow điều phối giao diện có thể hiển thị tiến độ, nhưng tính nhất quán giữa các hệ thống cần được quản lý bởi tầng nghiệp vụ.
+For multi-system processes, a saga/process manager model may be needed: each committed step has a corresponding compensating action if a later step fails. Persist per-step state and ensure compensating actions can retry safely. The UI flow can display progress, while cross-system consistency is managed by the business layer.
 
-## 8. Tránh lưu object không phù hợp trong flow scope
+## 8. Avoid storing unsuitable objects in flow scope
 
-Flow snapshot không nên được xem là bản sao lưu của toàn bộ trạng thái ứng dụng. Chỉ giữ dữ liệu mà flow cần để tiếp tục. Đối tượng ORM đang được quản lý, lazy proxy, connection, stream hoặc object chứa tài nguyên không thể serialize có thể gây vấn đề khi execution được lưu, passivate, replicate hoặc khôi phục tùy repository.
+A flow snapshot should not be treated as a backup of the entire application state. Keep only the data the flow needs to continue. Managed ORM entities, lazy proxies, connections, streams, or objects holding unserializable resources can cause issues when executions are saved, passivated, replicated, or restored depending on the repository.
 
-Các nguyên tắc thực tế:
+Practical rules:
 
-1. Giữ DTO hoặc dữ liệu form cần cho màn hình trong `flowScope`.
-2. Với dữ liệu nghiệp vụ cần tải lại, ưu tiên giữ ID và gọi service để lấy bản mới nhất.
-3. Không giữ `EntityManager`, JDBC connection, transaction status hoặc tài nguyên hạ tầng trong scope.
-4. Không coi một entity đã nạp trong snapshot là dữ liệu mới nhất; database có thể đã được cập nhật bởi request khác.
-5. Nếu repository yêu cầu serialize execution hoặc hỗ trợ replication, kiểm tra các object trong scope có đáp ứng yêu cầu serialization của cấu hình đó không.
+1. Keep DTOs or form data needed by screens in `flowScope`.
+2. For business data that must be reloaded, prefer keeping IDs and calling services for the latest version.
+3. Never keep `EntityManager`, JDBC connections, transaction status, or infrastructure resources in scope.
+4. Never treat an entity loaded in a snapshot as the latest data; the database may have been updated by another request.
+5. If your repository serializes executions or supports replication, verify all scoped objects satisfy that configuration's serialization requirements.
 
-Ví dụ, thay vì giữ một entity `Booking` lớn trong flow scope qua nhiều bước, có thể giữ `bookingId` và một `BookingForm` gọn. Khi người dùng xác nhận, service tải lại booking trong transaction, kiểm tra version và áp dụng các trường được phép thay đổi.
+For instance, instead of keeping a large `Booking` entity in flow scope across steps, keep `bookingId` and a compact `BookingForm`. When the user confirms, the service reloads the booking in a transaction, verifies the version, and applies permitted fields.
 
-## 9. Xử lý xung đột khi snapshot cũ hơn database
+## 9. Handling conflicts when a snapshot is older than the database
 
-Một snapshot có thể chứa dữ liệu được đọc trước khi một người dùng khác cập nhật cùng bản ghi. Khi flow được khôi phục, dữ liệu trong scope có thể cũ. Nếu ghi thẳng snapshot đó xuống database, thay đổi mới hơn có thể bị ghi đè.
+A snapshot may hold data read before another user updated the same record. When the flow resumes, data in scope may be stale. Writing that snapshot straight back to the database would overwrite newer changes.
 
-Dùng optimistic locking để phát hiện xung đột. Ví dụ entity có trường `version` được quản lý bởi JPA:
+Use optimistic locking to detect conflicts. Example entity with a JPA-managed `version` field:
 
 ```java
 @Entity
@@ -219,7 +219,7 @@ public class Booking {
 }
 ```
 
-Form có thể mang version lúc được tải. Khi lưu, service tải entity hiện tại, so sánh version và áp dụng thay đổi có kiểm soát. Nếu version đã đổi, persistence provider có thể ném optimistic locking exception; service ánh xạ lỗi đó thành kết quả `conflict` để flow yêu cầu người dùng tải lại hoặc so sánh thay đổi.
+The form can carry the version captured at load time. When saving, the service loads the current entity, compares versions, and applies edits in a controlled way. If the version changed, the persistence provider can throw an optimistic locking exception; the service maps that error to a `conflict` outcome so the flow asks the user to reload or compare edits.
 
 ```java
 @Transactional
@@ -236,62 +236,62 @@ public Booking updateNote(Long bookingId, long expectedVersion, String note) {
 }
 ```
 
-Việc so sánh version ở service làm rõ ý định và giúp đưa xung đột thành một nhánh nghiệp vụ. Cần vẫn xử lý optimistic locking exception ở thời điểm flush/commit vì dữ liệu có thể thay đổi sau lần so sánh. Snapshot restore không thay thế kiểm soát đồng thời.
+Comparing versions in the service clarifies intent and turns conflicts into a business branch. You still must handle optimistic locking exceptions at flush/commit because data can change after the comparison. Snapshot restoration does not replace concurrency control.
 
-## 10. Idempotency khi người dùng gửi lại event
+## 10. Idempotency when users resubmit events
 
-Back, refresh, retry mạng hoặc mở nhiều tab có thể khiến một event được gửi lại. Nếu action tạo booking, thu tiền hoặc giữ chỗ, gửi lặp có thể tạo side effect trùng. Không nên dựa vào snapshot để bảo đảm thao tác chỉ chạy một lần.
+Back navigation, refreshes, network retries, or multiple tabs can cause an event to be sent again. If an action creates bookings, charges payments, or reserves capacity, duplicate submissions can produce duplicate side effects. Never rely on snapshots to guarantee single execution.
 
-Hãy dùng một hoặc nhiều biện pháp ở tầng nghiệp vụ:
+Use one or more business-layer safeguards:
 
-- Idempotency key duy nhất cho một ý định submit, được lưu cùng kết quả xử lý.
-- Unique constraint hoặc khóa nghiệp vụ để ngăn tạo bản ghi trùng.
-- Kiểm tra trạng thái trước khi thực hiện chuyển đổi, ví dụ chỉ cho phép `PENDING` chuyển sang `CONFIRMED`.
-- Transaction để ghi kết quả nghiệp vụ và idempotency record một cách nhất quán.
-- Outbox hoặc cơ chế phát sự kiện bền vững nếu cần đồng bộ thông báo/hệ thống ngoài sau commit.
+- A unique idempotency key per submission intent, stored alongside the processing result.
+- A unique constraint or business key preventing duplicate rows.
+- State preconditions prior to transitions, such as allowing only `PENDING` to transition to `CONFIRMED`.
+- Transactions persisting both the business outcome and idempotency record atomically.
+- An outbox or durable event-publishing mechanism when syncing notifications/external systems post-commit.
 
-Ví dụ service có thể nhận `submissionKey` từ flow và bảo đảm cùng một key không tạo hai booking. Key phải được tạo và quản lý an toàn; không dùng execution key của Web Flow làm idempotency key nghiệp vụ nếu vòng đời và phạm vi duy nhất của nó không đáp ứng yêu cầu.
+For example, the service can accept a `submissionKey` from the flow and guarantee the same key never creates two bookings. Keys must be generated and managed safely; do not use Web Flow's execution key as a business idempotency key if its lifecycle and uniqueness scope do not meet your requirements.
 
-## 11. Kiểm thử snapshot, rollback và compensation riêng biệt
+## 11. Testing snapshots, rollbacks, and compensation separately
 
-Một bộ test tốt phải chứng minh từng cơ chế hoạt động đúng phạm vi. Không dùng một test Back để kết luận database đã rollback.
+A solid test suite proves each mechanism works within its proper scope. Never use a Back-navigation test to claim the database rolled back.
 
-| Tình huống kiểm thử | Assertion cần có |
+| Test case | Required assertion |
 |---|---|
-| Quay lại snapshot trước khi lưu | State và dữ liệu form trong flow được khôi phục theo continuation; database không thay đổi |
-| Service thất bại trước commit | Transaction rollback; dữ liệu database không có thay đổi một phần |
-| Service commit thành công rồi flow quay lại snapshot cũ | Database vẫn chứa dữ liệu đã commit; flow có thể đang hiển thị dữ liệu cũ |
-| Người dùng hủy trước commit | Không có thay đổi database; dữ liệu nháp được bỏ theo thiết kế |
-| Hủy nghiệp vụ sau commit | Một transaction mới ghi nhận thao tác bù trừ và kiểm tra đúng điều kiện |
-| Snapshot cũ và database có version mới | Service phát hiện xung đột; không ghi đè dữ liệu mới hơn |
-| Gửi event lặp | Idempotency hoặc constraint ngăn side effect trùng |
-| Execution không thể phục hồi | Ứng dụng xử lý lỗi continuation/session và hướng người dùng bắt đầu lại an toàn |
+| Return to snapshot before saving | Flow state and form data restore per continuation; database unchanged |
+| Service fails prior to commit | Transaction rolls back; database shows no partial edits |
+| Service commits then flow returns to old snapshot | Database still holds committed data; flow may display stale form data |
+| User cancels before commit | No database changes; draft data discarded per design |
+| Business cancellation after commit | A new transaction records compensation and checks preconditions |
+| Stale snapshot vs. newer database version | Service detects conflict; newer data is not overwritten |
+| Duplicate event submission | Idempotency or constraint prevents duplicate side effects |
+| Unrecoverable execution | App handles continuation/session error and guides user to restart safely |
 
-Ở cấp service, kiểm thử rollback bằng transaction test và xác nhận dữ liệu sau khi transaction kết thúc. Ở cấp flow, dùng test support của Spring Web Flow để khởi chạy execution, gửi event, lưu URL/continuation phù hợp với test harness và kiểm tra state cùng scope. Ở cấp tích hợp, kiểm thử HTTP session, repository và database để xác nhận hành vi thật khi refresh, Back hoặc session hết hạn.
+At the service level, test rollbacks with transaction tests and verify data after the transaction ends. At the flow level, use Spring Web Flow's test support to launch executions, signal events, capture URLs/continuations fitting the test harness, and assert states and scopes. At the integration level, test HTTP sessions, repositories, and the database to verify real behavior on refresh, Back, or session expiration.
 
-Một kịch bản quan trọng là: lưu thành công, xác nhận database đã commit, sau đó khôi phục snapshot trước. Assertion phải chứng minh database vẫn giữ thay đổi. Kịch bản này trực tiếp ngăn việc hiểu nhầm restore snapshot là rollback database.
+A key scenario: save successfully, assert the database committed, then restore an earlier snapshot. The assertion must prove the database still retains the committed change. This scenario directly prevents mistaking snapshot restoration for database rollback.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Cách làm sai | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho rằng Back tự hoàn tác lần lưu trước | Người dùng thấy form cũ nhưng database vẫn chứa dữ liệu mới | Hiển thị trạng thái đã lưu và cung cấp thao tác sửa/hủy nghiệp vụ riêng |
-| Giữ transaction trong suốt thời gian người dùng nhập form | Lock, connection và transaction timeout kéo dài | Chỉ mở transaction ngắn quanh service method ghi dữ liệu |
-| Giữ entity/connection trong flow scope | Snapshot hoặc passivation có thể lỗi, dữ liệu dễ cũ | Giữ DTO/ID và tải lại qua service |
-| Dùng Cancel để xóa bản ghi đã commit mà không có quy tắc | Mất lịch sử hoặc vi phạm chính sách nghiệp vụ | Tạo quy trình cancel/compensation có kiểm tra trạng thái |
-| Không kiểm tra version khi khôi phục snapshot cũ | Ghi đè cập nhật của người dùng khác | Dùng optimistic locking và nhánh xử lý conflict |
-| Giả định action chỉ chạy một lần vì flow đã chuyển state | Refresh hoặc retry có thể lặp side effect | Thiết kế service idempotent và kiểm tra trạng thái |
-| Chỉ kiểm thử flow state, không kiểm tra database | Bỏ sót thay đổi đã commit hoặc transaction không rollback | Kiểm thử flow và persistence ở hai cấp |
+| Assuming Back automatically undoes the prior save | User sees old form while database retains new data | Display saved status and provide dedicated business edit/cancel actions |
+| Holding a transaction across form input time | Prolonged locks, connections, and transaction timeouts | Open short transactions strictly around persisting service methods |
+| Keeping entities/connections in flow scope | Snapshots or passivation may fail; data easily goes stale | Keep DTOs/IDs and reload through services |
+| Using Cancel to delete committed records without rules | Lost history or violated business policies | Create a cancel/compensation workflow with status checks |
+| Skipping version checks when restoring an old snapshot | Overwrites another user's updates | Use optimistic locking and conflict-resolution branches |
+| Assuming an action runs only once because the flow transitioned | Refreshes or retries can repeat side effects | Design idempotent services and check state |
+| Testing only flow state without checking the database | Misses committed writes or failed rollbacks | Test flow and persistence at both levels |
 
-## 13. Quy trình quyết định cơ chế phù hợp
+## 13. Decision workflow for choosing the right mechanism
 
-Khi người dùng muốn “quay lại”, “hủy” hoặc “khôi phục”, hãy xác định trước trạng thái nào cần thay đổi:
+When a user wants to "go back," "cancel," or "restore," first identify which state needs to change:
 
-1. **Chỉ muốn quay về màn hình hoặc dữ liệu nháp trước:** dùng navigation/continuation và snapshot của flow nếu execution còn hợp lệ.
-2. **Muốn bỏ dữ liệu chưa lưu:** kết thúc hoặc rời flow, dọn dữ liệu tạm; không cần database rollback nếu chưa có transaction ghi dữ liệu.
-3. **Một lần ghi đang chạy bị lỗi trước commit:** để transaction manager rollback đơn vị công việc đó.
-4. **Dữ liệu đã commit và cần thay đổi lại:** gọi service nghiệp vụ mới để sửa hoặc bù trừ theo chính sách.
-5. **Snapshot chứa dữ liệu cũ:** tải lại dữ liệu từ service và kiểm tra version trước khi cập nhật.
-6. **Có thể gửi event nhiều lần:** bảo vệ thao tác bằng idempotency và constraint ở tầng nghiệp vụ.
+1. **Only returning to a prior screen or draft input:** use flow navigation/continuations and snapshots while the execution remains valid.
+2. **Discarding unsaved data:** exit or finish the flow and clean up temporary data; no database rollback is needed if no write transaction ran.
+3. **An in-flight write fails prior to commit:** let the transaction manager roll back that unit of work.
+4. **Data already committed and must be changed again:** invoke a new business service to edit or compensate according to policy.
+5. **Snapshot holds stale data:** reload data from the service and verify version before updating.
+6. **Events may be resubmitted:** protect operations with idempotency and constraints at the business layer.
 
-Spring Web Flow quản lý trạng thái của hành trình; transaction manager quản lý tính nguyên tử của lần truy cập database; service nghiệp vụ quyết định cách sửa hoặc bù trừ một thay đổi đã commit. Giữ ranh giới này rõ ràng giúp Back và refresh không tạo cảm giác sai rằng dữ liệu đã lưu được hoàn tác, đồng thời giúp ứng dụng phục hồi an toàn khi flow snapshot cũ hơn trạng thái thật trong database.
+Spring Web Flow manages journey state; the transaction manager manages atomicity of database accesses; business services decide how to modify or compensate for committed changes. Keeping this boundary crisp prevents Back navigation and refreshes from giving the false impression that saved data was undone, while letting the application recover safely whenever a flow snapshot lags behind the real database state.

@@ -1,130 +1,130 @@
-# Phân bố dữ liệu và điểm nóng truy cập
+# Data Distribution and Access Hotspots
 
-Trong chương **Hiệu năng** của module **DATA_PERSISTENCE_FUNDAMENTALS**, câu hỏi cốt lõi không chỉ là “database có bao nhiêu dòng?” mà còn là **những dòng, khóa, trang chỉ mục và phân vùng nào đang phải phục vụ phần lớn lưu lượng?** Hai hệ thống có cùng số bản ghi, cùng CPU và cùng số kết nối vẫn có thể có độ trễ rất khác nhau nếu một hệ thống chịu tải phân bố tương đối đều, còn hệ thống kia nhận nhiều truy cập tập trung vào một phần dữ liệu nhỏ.
+In the **Performance** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, the core question is not only "how many rows does the database hold?" but also **which rows, keys, index pages, and partitions are serving most of the traffic?** Two systems with identical row counts, CPUs, and connection counts can show drastically different latencies if one sees relatively uniform load while the other concentrates traffic onto a tiny slice of data.
 
-Ví dụ, một website bán hàng có một triệu sản phẩm nhưng phần lớn request trong đợt mở bán chỉ đọc hoặc cập nhật tồn kho của **một sản phẩm duy nhất**. Thêm chỉ mục, tăng số thread hoặc chia bảng thành 32 partition chưa chắc giải quyết được tắc nghẽn. Thậm chí, nếu nhiều giao dịch đều `UPDATE` cùng một hàng tồn kho, database phải phối hợp chúng để bảo đảm **không bán vượt số lượng còn lại**. Đây là một điểm nóng cần phân tích cả **hiệu năng và tính đúng đắn**.
+For example, an e-commerce site holds one million products, yet during a flash sale most requests read or update inventory for **a single product**. Adding indexes, adding threads, or splitting the table into 32 partitions may still fail to relieve the choke point. Worse, when many transactions `UPDATE` the same inventory row, the database must serialize them to guarantee **stock is never oversold**. That makes a hotspot both a **performance and correctness** problem.
 
-Bài học này giúp người phát triển Java nhận diện phân bố dữ liệu lệch (*data skew*), điểm nóng truy cập (*hotspots*), đo tải theo khóa/tenant/shard, đọc chỉ số PostgreSQL, và chọn giải pháp từ chỉ mục, thay đổi truy vấn, phân vùng, caching tới điều tiết tải. Mục tiêu là **giảm tranh chấp ở đúng tầng đang nghẽn** mà không đánh đổi lén lút những bảo đảm về transaction, isolation, bảo mật hoặc durability.
+This lesson equips Java developers to recognize **data skew** and **access hotspots**, measure load by key/tenant/shard, read PostgreSQL statistics, and select remedies across indexes, query rewrites, partitioning, caching, and load shedding. The objective is **cutting contention at the actual bottleneck layer** without quietly trading away transaction, isolation, security, or durability guarantees.
 
-## 1. Phân biệt phân bố dữ liệu với phân bố lưu lượng
+## 1. Distinguishing Data Distribution from Traffic Distribution
 
-Một bảng `orders` có thể chứa 100 triệu bản ghi tương đối đều giữa các tháng, nhưng 95% truy vấn chỉ hỏi các đơn hàng tạo trong hôm nay. Ngược lại, nhiều tenant có thể có số dòng khác nhau rất nhiều nhưng mỗi tenant hiếm khi được truy cập. Vì vậy cần ít nhất ba góc nhìn:
+An `orders` table may hold 100 million rows spread fairly evenly across months, while 95% of queries target orders created today. Conversely, tenants can differ wildly in row count while being accessed rarely. Therefore examine at least three perspectives:
 
-| Góc nhìn | Câu hỏi | Ví dụ |
+| Perspective | Question | Example |
 | --- | --- | --- |
-| **Phân bố dữ liệu** (*data distribution*) | Các giá trị, kích thước hàng và dữ liệu vật lý nằm ở đâu? | 70% dòng thuộc một tenant, một partition lớn bất thường |
-| **Phân bố truy cập** (*access distribution*) | Request đang đọc/ghi khóa nào, bao nhiêu lần và trong khoảng nào? | 90% yêu cầu đọc cùng `product_id`, dù nó chỉ có một hàng |
-| **Phân bố chi phí** (*cost distribution*) | Thao tác nào chiếm CPU, I/O, khóa, memory, network và connection? | Một query hiếm nhưng quét hàng triệu dòng chiếm đa số I/O |
+| **Data distribution** | Where do values, row sizes, and physical data sit? | 70% of rows belong to one tenant; one partition is unusually huge |
+| **Access distribution** | Which keys are read/written, how often, and over what window? | 90% of requests read the same `product_id`, even though it is one row |
+| **Cost distribution** | Which operations consume CPU, I/O, locks, memory, network, and connections? | One rare query scanning millions of rows dominates I/O |
 
-**Nhiều dữ liệu không nhất thiết là điểm nóng; ít dữ liệu cũng có thể rất nóng.** Một hàng `global_counter` dài vài chục byte có thể gây tranh chấp lớn hơn một bảng sự kiện hàng terabyte chỉ được ghi/đọc tuần tự theo các khóa phân tán.
+**Large data does not automatically create a hotspot; tiny data can still run red-hot.** A `global_counter` row only a few dozen bytes long can generate worse contention than a terabyte event table appended and read evenly across keys.
 
-### 1.1. Các dạng lệch thường gặp
+### 1.1. Common Types of Skew
 
-- **Lệch tần suất giá trị:** trạng thái `ACTIVE` chiếm phần lớn bảng, trong khi `CANCELLED` rất hiếm.
-- **Lệch theo tenant:** một khách hàng doanh nghiệp tạo nhiều giao dịch hơn phần lớn tenant còn lại.
-- **Lệch theo thời gian:** toàn bộ ghi mới đi vào partition hiện tại, hoặc tăng đột biến theo giờ.
-- **Lệch theo khóa phổ biến:** một ID sản phẩm, bài viết, tài khoản hoặc user profile được đọc liên tục.
-- **Lệch theo thao tác:** cùng một khóa có thể đọc hàng nghìn lần nhưng hiếm ghi; một khóa khác ít đọc mà cập nhật liên tục.
-- **Lệch theo chi phí:** mỗi truy vấn có thể rất khác nhau về số hàng quét, số page chạm, số round-trip và thời gian giữ khóa.
-- **Lệch theo địa lý:** một region, một zone hoặc một node nhận phần lớn truy cập.
+- **Value frequency skew:** status `ACTIVE` dominates the table while `CANCELLED` is rare.
+- **Tenant skew:** one enterprise customer generates more transactions than nearly all other tenants combined.
+- **Temporal skew:** all new writes hit the latest time partition, or traffic spikes sharply at certain hours.
+- **Popular-key skew:** one product ID, article, account, or profile is read nonstop.
+- **Operation skew:** a key may be read thousands of times yet rarely updated, while another is updated continuously.
+- **Cost skew:** queries vary hugely in rows scanned, pages touched, round trips, and lock hold times.
+- **Geographic skew:** one region, zone, or node absorbs most traffic.
 
-Phân loại như vậy giúp tránh giải pháp sai: **thêm read replica** có thể cải thiện điểm nóng đọc khi chấp nhận replica lag, nhưng không loại bỏ tranh chấp cập nhật trên một hàng authoritative.
+Classifying skew prevents wrong fixes: **adding read replicas** can ease a read hotspot when replica lag is tolerable, yet does nothing to eliminate write contention on a single authoritative row.
 
-## 2. Nhận diện hotspot ở những cấp độ khác nhau
+## 2. Recognizing Hotspots Across Layers
 
-Một điểm nóng có thể nằm ở nhiều tầng, kể cả khi người dùng chỉ thấy “API chậm”.
+A hotspot can live at many layers even when users observe only "the API is slow."
 
 ```mermaid
 flowchart TB
-    A["Request / API"] --> B["Thread, connection pool và queue"]
+    A["Request / API"] --> B["Threads, connection pool, and queues"]
     B --> C["SQL query / transaction"]
-    C --> D["Key hoặc row nóng"]
-    C --> E["Trang index / data page nóng"]
-    C --> F["Partition hoặc shard nóng"]
-    D --> G["Lock contention, transaction wait"]
+    C --> D["Hot key or row"]
+    C --> E["Hot index / data page"]
+    C --> F["Hot partition or shard"]
+    D --> G["Lock contention, transaction waits"]
     E --> H["Buffer contention, I/O, WAL"]
-    F --> I["Node CPU, disk, network mất cân bằng"]
+    F --> I["Imbalanced node CPU, disk, network"]
     A --> J["Cache / message queue / external service"]
-    J --> K["Hot cache key, stampede hoặc partition lệch"]
+    J --> K["Hot cache key, stampede, or skewed partition"]
 ```
 
-| Điểm nóng | Triệu chứng gợi ý | Cơ chế có thể gây ra |
+| Hotspot | Indicative symptoms | Possible underlying mechanism |
 | --- | --- | --- |
-| **Một hàng dữ liệu** | Nhiều transaction chờ, TPS không tăng dù tăng thread | Row-level locking, update conflict, ghi nối tiếp để bảo vệ invariant |
-| **Một khóa ứng dụng** | Lượng request theo key rất lớn, cache hit vẫn chậm | Hot key, single-key serialization, cùng đường gọi backend |
-| **Một index leaf/page** | CPU/đợi tài nguyên nội bộ cao khi ghi hàng loạt | Nhiều insert/update chạm vùng page hoặc index gần nhau |
-| **Một phân vùng** | Một partition lớn hoặc bận hơn phần còn lại | Partition key lựa chọn không cân bằng, ghi dồn partition mới nhất |
-| **Một shard/node** | Một node quá tải, node khác nhàn | Hash bị skew theo access, tenant rất lớn, routing lệch |
-| **Một connection pool** | Pending threads tăng, acquisition timeout | Query/transaction giữ connection lâu, pool không đủ hoặc DB quá tải |
-| **Một cache key** | Cache node CPU/network cao; khi hết TTL DB đột ngột quá tải | Hot key, cache stampede, invalidation hàng loạt |
-| **Một queue partition** | Lag chỉ tăng ở một partition dù consumer khác rảnh | Partition key quá tập trung, xử lý tuần tự một khóa |
+| **Single data row** | Many transactions wait; TPS flat despite extra threads | Row-level locking, update conflicts, serialized writes protecting invariants |
+| **Single application key** | High per-key request volume; slow even on cache hits | Hot key, single-key serialization, shared backend path |
+| **Index leaf/page** | High CPU/internal waits during bulk writes | Sequential inserts/updates hitting adjacent index/table pages |
+| **Single partition** | One partition much larger or busier than others | Unbalanced partition key, writes concentrated on latest partition |
+| **Single shard/node** | One node overloaded while peers sit idle | Skewed hash traffic, whale tenant, imbalanced routing |
+| **Connection pool** | Pending threads rise, acquisition timeouts | Long-held queries/transactions, undersized pool, or overloaded DB |
+| **Cache key** | Cache node CPU/network spikes; DB crushed on TTL expiry | Hot key, cache stampede, mass invalidation |
+| **Queue partition** | Lag builds on one partition while other consumers sit idle | Over-concentrated partition key, sequential per-key processing |
 
-Không nên gắn nhãn “hotspot DB” chỉ vì API p99 tăng. Cần xác định **tài nguyên nào bão hòa trước**. Có thể DB vẫn còn CPU nhưng request bị chặn vì connection pool cạn; có thể pool còn rảnh nhưng giao dịch xếp hàng chờ khóa một hàng.
+Never label an incident a "DB hotspot" solely because API p99 spiked. Pinpoint **which resource saturates first**. The DB may have spare CPU while requests stall in an exhausted connection pool, or the pool may have free slots while transactions queue behind one row lock.
 
-### 2.1. Điểm nóng đọc và điểm nóng ghi khác nhau
+### 2.1. Read Hotspots and Write Hotspots Differ
 
-Với một khóa được đọc liên tục nhưng ít thay đổi, cache hoặc read replica có thể hấp thụ phần lớn request. Với một khóa ghi liên tục, database phải kiểm soát thứ tự thay đổi và tính nguyên tử; cache không thể thay thế transaction chỉ bằng cách giảm số round-trip.
+For a key read constantly yet rarely modified, caches or read replicas can absorb most traffic. For a frequently written key, the database must enforce ordering and atomicity; caches cannot replace transactions simply by cutting round trips.
 
-Ví dụ:
+Example:
 
 ```text
-GET /products/101                → đọc nhiều, ít ghi
-POST /products/101/reserve       → nhiều ghi cạnh tranh cùng tồn kho
+GET /products/101                → read-heavy, write-light
+POST /products/101/reserve       → competing writes on the same inventory
 ```
 
-Hai endpoint truy cập cùng ID nhưng không nên dùng cùng một giải pháp tối ưu. Endpoint GET có thể chấp nhận dữ liệu tồn kho hơi trễ để hiển thị; endpoint reserve cần thực hiện **thao tác có điều kiện trên nguồn dữ liệu authoritative** để không bán vượt số lượng.
+Both endpoints touch the same ID yet require distinct optimizations. `GET` may tolerate slightly delayed display inventory; `reserve` must execute **a conditional operation against the authoritative source** to prevent overselling.
 
-## 3. Mô hình hóa mức độ lệch phân bố
+## 3. Modeling Distribution Skew
 
-Một mô hình đơn giản giả định request được phân đều trên \(K\) khóa:
+A uniform model assumes requests spread evenly over \(K\) keys:
 
 \[
 P(X = k) = \frac{1}{K}.
 \]
 
-Khi đó, với \(Q\) request trong một cửa sổ đo, mỗi khóa có khoảng \(Q/K\) request trung bình. Nhưng nhiều hệ thống thật có **phân bố đuôi dài**: một số ít khóa được truy cập thường xuyên, phần lớn khóa hiếm khi được chạm.
+Over \(Q\) requests in a window, each key averages \(Q/K\) requests. Yet many real systems exhibit **long-tail distributions**: a handful of keys receive heavy traffic while most are touched rarely.
 
-Một mô hình tham khảo là **phân bố Zipf**:
+A common reference is the **Zipf distribution**:
 
 \[
 P(X = k) = \frac{k^{-s}}{\sum_{i=1}^{K} i^{-s}}, \qquad s > 0,
 \]
 
-trong đó \(k\) là **thứ hạng mức độ phổ biến** (1 là phổ biến nhất), không phải giá trị ID thực. Khi \(s\) tăng, tần suất có xu hướng tập trung mạnh hơn vào các khóa ở đầu bảng xếp hạng.
+where \(k\) is **popularity rank** (1 = most popular), not the raw ID value. As \(s\) grows, frequency concentrates more sharply on top-ranked keys.
 
-Mô hình Zipf hữu ích khi tạo workload benchmark, **không được mặc định rằng mọi dữ liệu production tuân theo Zipf**. Hãy đo phân bố thật, tính cả các đợt flash sale hoặc traffic burst vốn có thể khác xa phân bố trung bình cả ngày.
+Zipf helps generate skewed benchmark workloads, **yet never assume production data strictly obeys Zipf**. Measure real distributions, including flash sales and traffic bursts that look nothing like daily averages.
 
-### 3.1. Ví dụ số học
+### 3.1. Numerical Example
 
-Giả sử trong một cửa sổ có 100.000 lượt đọc trên 1.000 sản phẩm:
+Suppose 100,000 reads hit 1,000 products in a window:
 
-| Mẫu | Sản phẩm nóng nhất | Các sản phẩm còn lại |
+| Pattern | Hottest product | Remaining products |
 | --- | ---: | --- |
-| Phân bố gần đều | Khoảng 100 lượt | Chia gần đều |
-| Phân bố lệch | 40.000 lượt | 60.000 lượt chia cho 999 sản phẩm |
+| Nearly uniform | ~100 hits | Split fairly evenly |
+| Skewed | 40,000 hits | 60,000 hits across 999 products |
 
-Trong mẫu lệch, **40% traffic dồn vào đúng một khóa**, mặc dù khóa này chỉ chiếm 0,1% số lượng sản phẩm. Hash ID của sản phẩm vào 16 shard vẫn đưa **toàn bộ 40.000 lượt** tới một shard, trừ khi hệ thống chủ động tạo cơ chế phân tách hoặc caching riêng.
+In the skewed case, **40% of traffic lands on one key**, representing just 0.1% of products. Hashing product IDs across 16 shards still routes **all 40,000 hits** onto one shard unless the system explicitly isolates or caches hot keys.
 
-### 3.2. Không chỉ đo trung bình
+### 3.2. Do Not Measure Averages Alone
 
-Cần xét ít nhất:
+Track at least:
 
-- **Top-k share:** tỉ lệ request thuộc top 1, top 10, top 100 khóa/tenant.
-- **Max-to-mean:** tải shard bận nhất so với tải trung bình các shard trong cùng cửa sổ.
-- **p95/p99 latency theo nhóm khóa hoặc tenant:** p99 tổng thể có thể che giấu một khách hàng lớn đang bị nghẽn.
-- **Concurrency per key:** bao nhiêu transaction cùng cố sửa một khóa tại cùng thời điểm.
-- **Hot key lifespan:** điểm nóng kéo dài nhiều giờ hay chỉ vài giây.
-- **Work per request:** số trang quét, số hàng cập nhật, độ dài transaction, số SQL cho một request.
+- **Top-k share:** fraction of requests hitting the top 1, 10, 100 keys/tenants.
+- **Max-to-mean:** busiest shard load relative to average shard load in the same window.
+- **p95/p99 latency per key group or tenant:** overall p99 can mask a large tenant suffering stalls.
+- **Concurrency per key:** how many transactions concurrently try modifying the same key.
+- **Hot key lifespan:** whether hotspots persist for hours or spike for seconds.
+- **Work per request:** pages scanned, rows updated, transaction duration, SQL count per request.
 
-Một phép đo duy nhất tại “giờ trung bình” dễ bỏ sót đặc điểm nguy hiểm nhất của hệ thống. Độ phân giải thời gian của thống kê cần đủ nhỏ để nhìn thấy các **burst** mà hệ thống đang gặp.
+A single measurement during an "average hour" misses the riskiest traffic shapes. Keep statistic windows fine-grained enough to reveal **bursts**.
 
-## 4. Đọc thống kê PostgreSQL để phát hiện phân bố lệch
+## 4. Reading PostgreSQL Statistics to Spot Skew
 
-PostgreSQL thu thập thống kê về **giá trị dữ liệu**, **truy vấn**, **I/O** và **tiến trình**. Các nguồn này phục vụ những câu hỏi khác nhau và không có một bảng hệ thống nào tự trả lời đầy đủ “khóa nào nóng nhất trong 5 giây vừa rồi?”.
+PostgreSQL records statistics on **data values**, **queries**, **I/O**, and **processes**. These answer different questions, and no single view answers "which key was hottest over the last 5 seconds?"
 
-### 4.1. `pg_stats`: giá trị dữ liệu nào phổ biến?
+### 4.1. `pg_stats`: Which Data Values Are Common?
 
-Sau khi cơ chế `ANALYZE` thu thập thống kê trên bảng, view `pg_stats` cho biết các thông tin như `null_frac`, `n_distinct`, `most_common_vals`, `most_common_freqs` và histogram của những cột thích hợp:
+After `ANALYZE` collects table statistics, `pg_stats` exposes `null_frac`, `n_distinct`, `most_common_vals`, `most_common_freqs`, and histograms for eligible columns:
 
 ```sql
 SELECT attname,
@@ -138,19 +138,19 @@ WHERE schemaname = 'public'
   AND attname IN ('tenant_id', 'status');
 ```
 
-Ví dụ nếu `most_common_vals` cho `status` có giá trị `PENDING` với tần suất rất cao, optimizer có thể biết phân bố không đều. Nhưng phải hiểu các giới hạn:
+If `most_common_vals` for `status` shows `PENDING` at high frequency, the optimizer recognizes value skew. Keep limitations in mind:
 
-- **Thống kê là ước lượng dựa trên mẫu** tại thời điểm thu thập, không phải phép đếm toàn bảng luôn cập nhật.
-- Cột `n_distinct` có cách diễn giải giá trị âm như tỷ lệ ước lượng trên tổng số hàng; không nên đọc nó như số lượng âm theo nghĩa thông thường.
-- Các giá trị phổ biến **trong dữ liệu** không nhất thiết là những giá trị **được truy cập nhiều nhất**.
-- `most_common_vals` có thể chứa giá trị nhạy cảm; chỉ xem qua kết nối có quyền và môi trường phù hợp.
-- Các thống kê của từng cột có thể không biểu đạt tương quan giữa nhiều cột, ví dụ `tenant_id` và `status`.
+- **Statistics are sample-based estimates** at collection time, not live exact table counts.
+- Negative `n_distinct` values encode estimated fractions of total rows; never read them as literal negative counts.
+- Common values **in stored data** are not necessarily the values **most frequently queried**.
+- `most_common_vals` can contain sensitive values; restrict access to authorized connections and environments.
+- Single-column stats miss correlations across columns such as `tenant_id` and `status`.
 
-Khi nhiều cột có tương quan quan trọng, PostgreSQL hỗ trợ **extended statistics** cho một số loại thống kê đa cột, chẳng hạn dependencies/ndistinct/MCV. Cần chọn loại phù hợp với query shape và xác minh bằng execution plan; không tự tạo mọi thống kê vì chúng cũng có chi phí thu thập và lưu trữ.
+When multi-column correlation matters, PostgreSQL supports **extended statistics** (`dependencies`, `ndistinct`, `mcv`). Choose types matching query shapes and verify via execution plans; avoid creating unnecessary stats since they add maintenance and storage cost.
 
-### 4.2. `pg_stat_statements`: query shape nào tốn nhiều tài nguyên?
+### 4.2. `pg_stat_statements`: Which Query Shapes Consume Resources?
 
-Khi extension `pg_stat_statements` đã được cài đặt/cấu hình và người đọc có quyền phù hợp:
+When `pg_stat_statements` is installed/configured and accessible:
 
 ```sql
 SELECT queryid,
@@ -165,13 +165,13 @@ ORDER BY total_exec_time DESC
 LIMIT 15;
 ```
 
-Các trường trên áp dụng cho những phiên bản PostgreSQL có schema tương ứng; cần kiểm tra phiên bản extension và quyền truy cập. Extension có thể cần cấu hình như `shared_preload_libraries` và khởi động lại server trước khi thống kê hoạt động đúng.
+Columns match compatible PostgreSQL versions; verify extension version and privileges. Enabling it often requires `shared_preload_libraries` and a restart.
 
-**Điểm cần tránh hiểu lầm:** `pg_stat_statements` chủ yếu gom theo dạng câu SQL đã chuẩn hóa và ngữ cảnh thống kê, không tự chia số lần theo `product_id=101` với `product_id=102`. Một query `UPDATE inventory SET ... WHERE product_id = $1` có thể được ghi nhận chung, khiến **một hot key** ẩn sau tổng số lượt gọi. Muốn biết tải theo giá trị tham số, nên dùng **instrumentation ở ứng dụng hoặc tracing đã lọc**, không bật log toàn bộ bind parameter trong production.
+**Avoid a common trap:** `pg_stat_statements` aggregates by normalized SQL shape, not separating `product_id=101` from `product_id=102`. One `UPDATE inventory SET ... WHERE product_id = $1` entry hides **one hot key** inside aggregate totals. To measure per-parameter skew, use **application-level instrumentation or filtered tracing**, never full bind-parameter logging in production.
 
-### 4.3. Phân biệt query chậm vì kế hoạch thực thi hay vì khóa
+### 4.3. Distinguishing Slow Plans from Lock Contention
 
-Ví dụ phân tích câu đọc với dữ liệu/ID thử nghiệm:
+Analyzing a read query with test parameters:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -183,21 +183,21 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-`EXPLAIN (ANALYZE)` **thực thi câu SQL thực tế**; với `UPDATE`, `DELETE` hoặc `INSERT`, nó có thể làm thay đổi dữ liệu, nên không tự chạy các câu đó trên production. Có thể dùng transaction và `ROLLBACK` để khảo sát một số DML trong môi trường kiểm soát, nhưng `ROLLBACK` không hoàn tác mọi side effect bên ngoài hoặc tác động của sequence. Thực nghiệm được ưu tiên ở môi trường test với dữ liệu đại diện.
+`EXPLAIN (ANALYZE)` **actually executes the SQL statement**; on `UPDATE`, `DELETE`, or `INSERT`, it modifies data, so never run those carelessly in production. Wrapping DML in a transaction and `ROLLBACK` works in controlled test settings, yet `ROLLBACK` does not undo external side effects or sequence advances. Prefer test environments with representative data.
 
-Khi xem execution plan, cần chú ý:
+When reading execution plans, inspect:
 
-- `actual rows` so với `rows` ước lượng: chênh lệch lớn gợi ý thống kê chưa mô tả đúng phân bố hoặc correlation.
-- `loops`: một nhánh chạy rất nhiều lần có thể tạo chi phí lớn dù mỗi lần rẻ.
-- `Buffers`: phân biệt page được đọc từ shared buffers và page cần đọc thêm từ tầng lưu trữ; đo nhiều lần để giảm hiệu ứng warm-up.
-- `Sort`, `Hash`, `Nested Loop`, `Seq Scan`, `Index Scan` cùng số hàng được xử lý; không kết luận `Seq Scan` luôn sai.
-- `Planning Time` và `Execution Time` là các thành phần khác nhau; thời gian chờ lấy connection ở Java nằm **ngoài** phần này.
+- `actual rows` vs. estimated `rows`: huge gaps suggest stale stats, skew, or missing column correlations.
+- `loops`: a node invoked thousands of times adds big total cost even if cheap per call.
+- `Buffers`: separate shared-buffer hits from reads; run multiple times to separate warm-up effects.
+- `Sort`, `Hash`, `Nested Loop`, `Seq Scan`, `Index Scan` alongside processed row counts; never declare `Seq Scan` universally bad.
+- `Planning Time` and `Execution Time` are distinct; Java-side pool waits lie **outside** both.
 
-Một câu SQL nhanh khi chạy độc lập vẫn có thể gây độ trễ lớn khi nhiều transaction cùng cập nhật một hàng và phải đợi **row lock**. Do đó cần kết hợp execution plan với thông tin **wait** và **transaction duration**.
+A SQL query that is fast in isolation can still suffer huge latency when concurrent transactions update the same row and wait on **row locks**. Combine execution plans with **wait events** and **transaction duration**.
 
-### 4.4. Nhận diện lock wait qua `pg_stat_activity`
+### 4.4. Spotting Lock Waits via `pg_stat_activity`
 
-Ví dụ quan sát các backend đang chờ lock:
+Inspecting lock-waiting backends:
 
 ```sql
 SELECT pid,
@@ -211,24 +211,24 @@ WHERE datname = current_database()
 ORDER BY elapsed DESC;
 ```
 
-`pg_blocking_pids` cho biết các tiến trình có liên quan đến việc chặn theo cơ chế lock manager, không tự nói **khóa nghiệp vụ** nào gây ra mọi độ trễ. Có nhiều loại chờ khác như `LWLock`, I/O hoặc client/network wait; không nên chỉ lọc `Lock` rồi kết luận DB không có tranh chấp nếu kết quả rỗng.
+`pg_blocking_pids` identifies processes blocking via the lock manager without revealing which **business key** causes delays. Other waits (`LWLock`, I/O, client/network) exist too; an empty `Lock` filter does not prove the DB is free of contention.
 
-Có thể dùng thêm `pg_locks`, `pg_stat_user_tables`, các thống kê I/O tương ứng phiên bản PostgreSQL và metric connection pool. Đọc `query` thô trong `pg_stat_activity` hoặc log bind parameters có thể làm lộ dữ liệu nhạy cảm; cần quyền quan sát tối thiểu và chính sách xử lý thông tin.
+Supplement with `pg_locks`, `pg_stat_user_tables`, version-appropriate I/O stats, and connection pool metrics. Reading raw `query` text in `pg_stat_activity` or logging bind parameters can expose sensitive data; enforce least-privilege access and data handling policies.
 
-### 4.5. Bảng triệu chứng và phép đo
+### 4.5. Symptoms and Measurements Matrix
 
-| Hiện tượng | Kiểm tra ưu tiên | Điều chưa được chứng minh |
+| Symptom | Check first | What is not yet proven |
 | --- | --- | --- |
-| Một tenant rất lớn | `pg_stats`, thống kê số hàng theo tenant được phép | Tenant đó cũng tạo nhiều QPS nhất |
-| Một query tốn phần lớn CPU | `pg_stat_statements` + `EXPLAIN` | Mọi lần gọi query đều chậm vì cùng nguyên nhân |
-| Request ghi chậm khi tải cao | `pg_stat_activity`, blocking PIDs, transaction duration | Chỉ tăng connection pool sẽ cải thiện |
-| Một partition nhiều dữ liệu | Kích thước partition, distribution theo thời gian | Partition lớn nhất chính là node đang nghẽn |
-| p99 chậm nhưng median tốt | Tracing từng bước, phân nhóm tenant/key, wait metrics | Chỉ có một SQL statement gây lỗi |
-| Sau thêm index ghi chậm | Write latency, index size/page, WAL, vacuum | Index mới chắc chắn là nguyên nhân duy nhất |
+| One very large tenant | `pg_stats`, authorized per-tenant row counts | That this tenant also drives the most QPS |
+| One query dominates CPU | `pg_stat_statements` + `EXPLAIN` | That all calls are slow for the same reason |
+| Writes slow under high load | `pg_stat_activity`, blocking PIDs, transaction age | That merely growing the pool will help |
+| One oversized partition | Partition sizes, time distribution | That the largest partition is the bottleneck node |
+| Slow p99 with good median | Step tracing, per-tenant/key grouping, wait metrics | That one SQL statement caused the failure |
+| Writes slow after adding index | Write latency, index size/pages, WAL, vacuum | That the new index is the sole cause |
 
-## 5. Instrumentation tại Java: đo đúng khóa mà không lộ dữ liệu
+## 5. Java Instrumentation: Measuring Keys Without Leaking Data
 
-Một lớp repository/service thường biết **tên thao tác nghiệp vụ**, **tenant**, **shard** hoặc **nhóm key**. Đây là thông tin database statistics có thể không biểu đạt đầy đủ.
+The repository/service layer knows **business operation names**, **tenant**, **shard**, and **key groups**—context DB statistics often omit.
 
 ```java
 public final class OrderReader {
@@ -255,40 +255,40 @@ public final class OrderReader {
 }
 ```
 
-`Metrics`, `OrderRepository` và `OrderView` là interface/kiểu minh họa. `System.nanoTime()` thích hợp đo **elapsed time** trong một JVM, không phải timestamp để so giữa nhiều máy. Timer ở ví dụ bao trùm thời gian của phương thức repository, có thể gồm acquisition time của connection, queue và network. Muốn biết nó chậm ở đâu, cần thêm các điểm đo riêng và trace context.
+`Metrics`, `OrderRepository`, and `OrderView` are illustrative types. `System.nanoTime()` measures **elapsed intervals** inside one JVM, not cross-host wall timestamps. This timer covers the repository method, including connection acquisition, queues, and network. Add finer spans and trace context to pinpoint slow sub-stages.
 
-### 5.1. Vì sao không đặt `tenantId` và `orderId` vào mọi metric label?
+### 5.1. Why Not Put `tenantId` and `orderId` on Every Metric Label?
 
-Metric label có độ phân biệt rất cao làm tăng số time series, tiêu thụ bộ nhớ và có thể làm lộ dữ liệu người dùng. Thay vì tạo hàng triệu series dạng `latency{order_id="..."}`, có thể:
+High-cardinality labels explode time-series counts, exhaust memory, and leak user data. Instead of creating millions of `latency{order_id="..."}` series:
 
-1. Ghi metric aggregate theo **operation**, vùng, shard và nhóm tenant được quản lý chặt.
-2. Dùng **sampling hoặc heavy-hitter detector** để xác định top-k key nóng trong một cửa sổ ngắn, giới hạn kích thước bộ nhớ.
-3. Truy dấu bằng correlation ID trong hệ thống log/tracing **được cấp quyền**, có lọc hoặc mã hóa trường nhạy cảm.
-4. Lưu dashboard theo shard/partition và hạng mức tải, không công khai ID tài khoản/đơn hàng.
-5. Tách chỉ số **đọc** và **ghi**, bởi cùng key nóng có biện pháp giảm tải khác nhau.
+1. Aggregate metrics by **operation**, region, shard, and bounded tenant tiers.
+2. Use **sampling or bounded heavy-hitter detectors** to surface top-k hot keys over short windows with capped memory.
+3. Correlate via correlation IDs inside **access-controlled** log/trace systems with redaction or encryption.
+4. Scope dashboards to shards/partitions and load tiers without exposing raw account/order IDs.
+5. Separate **read** and **write** metrics, since the same hot key needs different remedies for reads vs. writes.
 
-Khi hệ thống multi-tenant, việc báo “tenant A đang chiếm 70% tài nguyên” có thể là thông tin thương mại nhạy cảm; quyền truy cập vào dashboard và log cũng thuộc phạm vi bảo mật dữ liệu.
+In multi-tenant SaaS, revealing "tenant A uses 70% of capacity" can itself be commercially sensitive; dashboard and log permissions belong under data security.
 
-### 5.2. Đo ở nhiều tầng để tìm nút nghẽn đầu tiên
+### 5.2. Multi-Layer Timing to Spot the First Bottleneck
 
 ```text
 HTTP request elapsed
-  ├── xác thực/validate
-  ├── đợi task executor
+  ├── auth / validation
+  ├── task executor wait
   ├── connection acquisition wait
   ├── SQL round-trip
   │     ├── DB lock wait
   │     ├── CPU + logical I/O
   │     └── physical I/O / WAL
-  ├── map DTO / serialize
-  └── gửi response
+  ├── DTO mapping / serialization
+  └── response transmission
 ```
 
-Không nên cộng các con số được lấy từ những clock hoặc metric có phạm vi khác nhau mà coi chúng là phép phân rã chính xác 100%. Một request có thể thực hiện nhiều truy vấn, song song hoặc có overlap; các số liệu cần được định nghĩa đúng điểm bắt đầu/kết thúc và sampling.
+Never add numbers collected from clocks or metrics with different boundaries claiming a 100% exact breakdown. Requests run multiple queries, concurrent work, or overlapping spans; define start/end points and sampling consistently.
 
-## 6. Điểm nóng hàng dữ liệu: tranh chấp cập nhật và bất biến nghiệp vụ
+## 6. Data Row Hotspots: Update Contention and Business Invariants
 
-Hãy xét bảng tồn kho với một hàng cho mỗi cặp `tenant_id, product_id`:
+Consider an inventory table holding one row per `(tenant_id, product_id)`:
 
 ```sql
 CREATE TABLE inventory (
@@ -300,7 +300,7 @@ CREATE TABLE inventory (
 );
 ```
 
-Để giữ hàng một cách nguyên tử trên PostgreSQL, service có thể dùng:
+To reserve stock atomically in PostgreSQL:
 
 ```sql
 UPDATE inventory
@@ -312,45 +312,45 @@ WHERE tenant_id = :tenant_id
 RETURNING available, version;
 ```
 
-`:` là cú pháp named parameter của một số lớp truy cập dữ liệu Java, **không phải placeholder SQL thuần của JDBC**. JDBC `PreparedStatement` thông thường dùng `?`. Nếu câu lệnh không trả hàng, caller phải xét **hết hàng hay thiếu sản phẩm** theo hợp đồng nghiệp vụ; không được báo đã giữ hàng thành công.
+`:` denotes named parameters in certain Java data-access layers, **not plain JDBC SQL placeholders** (standard `PreparedStatement` uses `?`). If no row returns, distinguish **insufficient stock vs. missing product** per business rules; never report reservation success.
 
-Một điểm nóng khi hàng nghìn request cùng trừ kho một sản phẩm có thể là **điều không thể xóa hoàn toàn bằng tuning index**: mọi cập nhật phải phối hợp quanh cùng trạng thái `available`. Việc tăng `maximumPoolSize` lên rất lớn có thể khiến nhiều transaction chỉ **đợi khóa** hơn, làm p99 và contention xấu đi.
+A hotspot where thousands of requests decrement one product **cannot be eliminated purely by index tuning**: every update must coordinate around the same `available` state. Raising `maximumPoolSize` dramatically simply lets more transactions **queue on the lock**, worsening p99 and contention.
 
-### 6.1. Phân biệt mutex ứng dụng và row lock tại DB
+### 6.1. Application Mutex vs. DB Row Lock
 
-Đặt `synchronized` trong một JVM có thể giảm số thread của **instance đó** cùng tranh chấp, nhưng không bảo vệ nhiều instance của service, worker và batch job đang ghi cùng bảng. Khóa đúng ở nguồn dữ liệu giúp giữ invariant trong phạm vi transaction, với điều kiện tất cả đường ghi đều tuân thủ.
+Synchronizing inside one JVM reduces thread contention within **that single instance**, yet provides zero protection across multiple service instances, workers, or batch jobs writing the same table. Authoritative DB locks preserve invariants across transactions provided all write paths honor them.
 
-Những lựa chọn thực tế:
+Practical options:
 
-- **Conditional update:** thực hiện kiểm tra và cập nhật trong một SQL/transaction, xác minh số hàng.
-- **Optimistic locking:** đọc `version`, cập nhật có điều kiện theo `version`, và xử lý conflict/retry có giới hạn. Khi nhiều writer cùng một hàng, tỷ lệ conflict có thể cao.
-- **Pessimistic locking:** khóa hàng rõ ràng trước các bước phụ thuộc, nếu cần; phải đánh giá lock ordering, deadlock và thời gian giữ khóa.
-- **Giới hạn đồng thời theo khóa:** queue/bulkhead tại application để tránh gửi quá nhiều transaction tranh chấp; không thay thế ràng buộc DB.
-- **Đổi mô hình nghiệp vụ:** phân bổ quota/escrow theo các nhóm trước, hoặc xử lý tuần tự qua một actor/worker có owner rõ ràng, khi hợp đồng cho phép.
+- **Conditional update:** check and update in one SQL/transaction, verifying affected row count.
+- **Optimistic locking:** read `version`, conditionally update by `version`, and run bounded conflict retries. High-contention rows see high conflict rates.
+- **Pessimistic locking:** lock rows explicitly prior to dependent steps when needed; manage lock ordering, deadlocks, and hold duration.
+- **Per-key concurrency caps:** application-level queues/bulkheads limiting how many contending transactions hit the DB at once (never replacing DB constraints).
+- **Redesigning the business model:** pre-allocating regional/worker quota/escrow buckets, or serializing writes through an explicit actor/owner when contracts permit.
 
-**Đừng “shard” một hàng số dư hoặc tồn kho thành nhiều hàng độc lập mà không định nghĩa lại tính đúng đắn.** Nếu invariant là tổng số lượng không được âm, việc mỗi shard quyết định dựa trên một phần dữ liệu có thể dẫn tới cấp phát sai khi các shard không phối hợp. Một thiết kế quota được phân trước cho từng vùng có thể giảm tranh chấp, nhưng cần quy tắc cấp phát, chuyển quota, thu hồi và đối chiếu chặt chẽ.
+**Never "shard" a single balance or inventory row into independent rows without redefining correctness.** If the invariant is non-negative total stock, uncoordinated shard-local decisions can oversell. Pre-allocated quota designs ease contention yet require strict allocation, transfer, reclamation, and reconciliation protocols.
 
-### 6.2. Transaction càng dài, điểm nóng càng tệ
+### 6.2. Longer Transactions Make Hotspots Worse
 
-Một pattern có hại:
+A harmful pattern:
 
 ```text
 BEGIN
 UPDATE inventory WHERE product_id=101
-→ giữ lock
-→ gọi API thanh toán qua mạng 2 giây
+→ holds lock
+→ calls payment API over network for 2 seconds
 COMMIT
 ```
 
-Những transaction khác cùng sản phẩm phải đợi trong khi transaction đầu đang chờ API ngoài. Hãy rút ngắn ranh giới transaction, đưa external side effects vào workflow/outbox phù hợp, và đo **lock wait** chứ không chỉ thời gian của riêng lệnh `UPDATE`.
+Every concurrent request for that product stalls while the first waits on external HTTP. Shrink transaction boundaries, push external side effects to an outbox/workflow, and track **lock wait time** alongside `UPDATE` duration.
 
-## 7. Điểm nóng chỉ mục và trang dữ liệu
+## 7. Index and Data Page Hotspots
 
-Không phải mọi bottleneck ghi đều do một **row lock**. Một số workload có nhiều hàng khác nhau nhưng các thao tác vẫn đụng cùng vùng dữ liệu vật lý hoặc cùng cấu trúc index.
+Not every write bottleneck stems from a single **row lock**. Workloads touching distinct rows can still collide on the same physical pages or index structures.
 
-### 7.1. Insert khóa tăng dần
+### 7.1. Sequential Key Inserts
 
-Ví dụ bảng event dùng ID tăng liên tục:
+Example event table with sequential IDs:
 
 ```sql
 CREATE TABLE events (
@@ -361,26 +361,26 @@ CREATE TABLE events (
 );
 ```
 
-Các insert mới theo ID tăng thường đi tới **phía phải của B-tree index**. Đây có thể là một điểm tập trung thao tác trên các trang index cuối, đặc biệt ở mức ghi đồng thời rất cao. Tuy nhiên cần tránh kết luận rằng khóa tuần tự luôn chậm:
+Sequential inserts typically target **the right-hand edge of the B-tree index**, creating hot leaf pages under extreme concurrent write rates. Still, avoid concluding sequential keys are always slow:
 
-- Khóa tăng thường có **tính cục bộ** tốt hơn, ít gây truy cập ngẫu nhiên trong B-tree so với một số kiểu ID phân tán.
-- Sequence được PostgreSQL tối ưu cho việc sinh giá trị và không phải một row counter transaction thông thường; `nextval` **không bị rollback** như UPDATE một hàng.
-- Độ nghẽn còn phụ thuộc tốc độ insert, số index, đặc tính page/latch, bloat, WAL, cấu hình lưu trữ và phiên bản DB.
-- Thay khóa tuần tự bằng UUID ngẫu nhiên có thể phân tán vị trí insert nhưng cũng tăng kích thước index, page split và I/O ngẫu nhiên. UUID có tính thứ tự theo thời gian có đánh đổi khác.
+- Sequential keys exhibit strong **locality**, avoiding random B-tree page access seen with some distributed IDs.
+- PostgreSQL sequences are optimized for generation and are non-transactional (`nextval` **does not roll back** like row updates).
+- Real contention depends on insert rate, index count, page latching, bloat, WAL, storage, and DB version.
+- Swapping sequential keys for random UUIDs scatters writes yet inflates index size, page splits, and random I/O. Time-ordered UUIDs carry different trade-offs.
 
-**Phải có bằng chứng từ profiling trước khi đổi chiến lược ID.** Đừng dùng UUID v4/v7 hay một kỹ thuật “randomize key” chỉ vì lý thuyết có rightmost page contention; trong nhiều workload, khóa tăng và index nhỏ lại là lựa chọn tốt.
+**Profile before changing ID strategies.** Never switch to UUID v4/v7 or "key randomization" purely from theory about rightmost page contention; in many workloads, compact sequential keys outperform random ones.
 
-### 7.2. Bảng có nhiều index
+### 7.2. Heavily Indexed Tables
 
-Mỗi insert, delete hoặc update liên quan cột được index có thể phải duy trì các cấu trúc index tương ứng. Một hệ thống đọc nhanh nhờ rất nhiều index có thể ghi chậm và làm tăng WAL/dung lượng.
+Every insert, delete, or update touching indexed columns maintains those index structures. Read-optimized tables packed with indexes pay higher write latency, WAL volume, and disk usage.
 
 ```sql
--- Ví dụ index cho truy vấn tenant, trạng thái, mới nhất.
+-- Example index for tenant, status, newest orders.
 CREATE INDEX orders_tenant_status_recent_idx
 ON orders (tenant_id, status, created_at DESC, id DESC);
 ```
 
-Index trên có thể hữu ích cho truy vấn:
+This index can serve:
 
 ```sql
 SELECT id, status, created_at
@@ -391,36 +391,36 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-Nhưng có phù hợp hay không phải được xác nhận bằng `EXPLAIN`, thống kê selectivity và kích thước/khối lượng cập nhật thật. Nếu cột `status` thay đổi rất thường xuyên, index chứa `status` có thể làm tăng chi phí update và hạn chế cơ hội **HOT update** của PostgreSQL (*Heap-Only Tuple*, **khác nghĩa với hot key**), vốn phụ thuộc việc những cột được index có thay đổi hay không cùng điều kiện về trang dữ liệu. Tạo index mới **không miễn phí cho đường ghi**.
+Verify actual utility via `EXPLAIN`, selectivity stats, and write volume. If `status` mutates frequently, indexing `status` raises update cost and restricts PostgreSQL **HOT updates** (*Heap-Only Tuple*—**distinct from "hot key"**), which depend on indexed columns staying unchanged and page space availability. **Indexes are never free on the write path.**
 
-### 7.3. Ghi theo thời gian vào partition mới nhất
+### 7.3. Time-Ordered Writes Hitting the Latest Partition
 
-Một bảng sự kiện được range partition theo tháng có thể dồn **toàn bộ insert hôm nay** vào partition tháng hiện tại. Partition của tháng cũ giúp quản lý retention và pruning, nhưng **không tự phân tán write load của hiện tại**.
+A monthly range-partitioned event table sends **every new insert today** into the current month's partition. Older partitions ease retention and pruning, yet **do not distribute present-day write load**.
 
-Nếu partition hiện tại là bottleneck, cần cân nhắc workload đọc, khóa partition, index và I/O, thay vì chỉ tăng số partition quá khứ. Có thể sử dụng hash subpartition hoặc đưa dữ liệu sang nhiều shard vật lý khi cần, nhưng mỗi tầng bổ sung làm tăng số object, độ phức tạp quản trị và số lượng partition/index mà planner phải xử lý.
+When the current partition bottlenecks, examine read patterns, partition locks, indexes, and I/O rather than adding more historical partitions. Hash subpartitioning or physical multi-shard distribution may help if warranted, though each layer adds objects, operational complexity, and planner overhead.
 
-### 7.4. Dữ liệu nóng không nhất thiết phải nằm trong RAM
+### 7.4. Hot Data Does Not Guarantee Speed Just by Sitting in RAM
 
-Một phần dữ liệu nhỏ được truy cập liên tục có thể nằm trong shared buffers và đạt tỷ lệ cache hit cao, nhưng hệ thống vẫn chậm do **khóa/latch, WAL, CPU hoặc serialization**. Ngược lại, một vùng dữ liệu lớn hơn bộ nhớ và truy cập ngẫu nhiên có thể tạo I/O vật lý đáng kể dù không có hàng nào bị cập nhật cùng lúc.
+A tiny working set living in shared buffers can achieve a high cache hit ratio while still choking on **locks/latches, WAL, CPU, or serialization**. Conversely, a larger randomly accessed working set triggers heavy physical I/O even with zero concurrent row updates.
 
-Không kết luận “cache hit cao = không còn bottleneck”, cũng không kết luận “I/O cao = chỉ cần nhiều RAM”. Cần xem **loại truy cập**, chi phí từng truy vấn và bộ phận đang đợi.
+Never assume "high cache hit = no bottlenecks" or "high I/O = just add RAM." Inspect **access patterns**, per-query cost, and where time waits.
 
-## 8. Chọn partition key và shard key
+## 8. Choosing Partition Keys and Shard Keys
 
-**Partitioning** tổ chức dữ liệu thành các phần theo quy tắc được định nghĩa. **Sharding** thường chỉ việc đặt các phần dữ liệu trên **nhiều đơn vị lưu trữ/nút** có thể mở rộng tài nguyên độc lập. Một bảng partition trong một PostgreSQL instance **không tự biến thành nhiều máy chủ**; nó vẫn dùng CPU, I/O, WAL và connection của instance đó.
+**Partitioning** splits data into defined segments. **Sharding** distributes segments across **independent storage/compute nodes** scaling resources separately. Partitioning a table inside one PostgreSQL instance **does not turn it into multiple servers**; all partitions share that instance's CPU, I/O, WAL, and connections.
 
-Một khóa phân chia tốt cần xét cả:
+A good distribution key weighs:
 
-1. **Tính cân bằng dữ liệu:** số hàng/kích thước mỗi phần.
-2. **Tính cân bằng truy cập:** QPS, TPS, byte/s và CPU mỗi phần, đặc biệt ở p99.
-3. **Cách truy vấn:** có lọc theo khóa partition/shard để tránh quét nhiều phần không?
-4. **Tính cục bộ transaction/join:** hai dòng cần cập nhật nguyên tử có nằm cùng shard không?
-5. **Tăng trưởng và di chuyển dữ liệu:** có tái cân bằng khi thêm node hoặc tenant lớn không?
-6. **Tenant isolation/bảo mật:** có chặn được truy vấn chéo tenant và giới hạn noisy neighbor không?
+1. **Data balance:** rows and bytes per segment.
+2. **Traffic balance:** QPS, TPS, bytes/s, and CPU per segment, especially at p99.
+3. **Query alignment:** filtering by partition/shard key to prune unnecessary segments.
+4. **Transaction/join locality:** keeping rows updated atomically together on the same shard.
+5. **Growth and rebalancing:** moving data smoothly as nodes expand or tenants outgrow segments.
+6. **Tenant isolation/security:** preventing cross-tenant leaks and noisy-neighbor bleed.
 
-### 8.1. Chia theo thời gian
+### 8.1. Time-Based Partitioning
 
-Thích hợp khi truy vấn và retention theo thời gian:
+Suits time-scoped queries and retention:
 
 ```sql
 CREATE TABLE audit_events (
@@ -437,11 +437,11 @@ CREATE TABLE audit_events_2026_11
              TO ('2026-12-01 00:00:00+00');
 ```
 
-Trong PostgreSQL, unique/primary key của một partitioned table phải tuân theo các yêu cầu về cột partition key; ví dụ đã bao gồm `occurred_at`. Đây là thiết kế minh họa, cần chuẩn bị partition cho các kỳ tiếp theo và chính sách xử lý dữ liệu ngoài phạm vi partition. Nếu query có predicate thời gian phù hợp, planner có thể **partition prune** các phần không cần đọc; vẫn phải kiểm chứng execution plan.
+In PostgreSQL, unique/primary keys on partitioned tables must include partition key columns—hence `occurred_at` above. This illustrative design requires creating future partitions ahead of time and handling out-of-range inserts. Matching time predicates allow **partition pruning**, which must be verified in execution plans.
 
-**Điểm nóng tiềm ẩn:** toàn bộ event hiện tại ghi vào partition tháng 11. Muốn chia tải ghi sang nhiều node phải thiết kế thêm physical distribution, không chỉ tách từng tháng.
+**Potential hotspot:** all current events write into November's partition. Distributing writes across nodes requires physical sharding, not merely monthly partitions.
 
-### 8.2. Hash partition theo tenant
+### 8.2. Hash Partitioning by Tenant
 
 ```sql
 CREATE TABLE tenant_events (
@@ -461,17 +461,17 @@ CREATE TABLE tenant_events_p3 PARTITION OF tenant_events
     FOR VALUES WITH (MODULUS 4, REMAINDER 3);
 ```
 
-Hash partition có thể giúp phân bố **nhiều tenant tương đối độc lập** trên các partition theo giá trị hash. Nhưng **mọi hàng của một tenant nhất định** thường vẫn vào cùng một partition khi hash theo tenant ID. Nếu một tenant tạo 80% lượt ghi, partition chứa tenant đó vẫn quá tải.
+Hash partitioning spreads **many independent tenants** across partitions by hash value. Yet **every row of a single tenant** still lands in the same partition. If one tenant drives 80% of writes, that partition still overloads.
 
-Tương tự ở hệ thống sharding phân tán: hash shard key ngẫu nhiên hóa vị trí của **nhiều key khác nhau**, không chia đôi tải từ **một key duy nhất**. Cần xét tenant lớn (*whale tenant*) riêng bằng isolation, split tenant theo nhóm khóa con hoặc một mô hình có thể điều phối transaction và query tương ứng.
+The same holds in distributed sharding: hashing a shard key scatters **many distinct keys**, not traffic from **one giant key**. Whale tenants need explicit isolation, sub-key splitting, or adapted transaction/query architectures.
 
-## 9. Sharding nâng cao: virtual buckets, salting và tái cân bằng
+## 9. Advanced Sharding: Virtual Buckets, Salting, and Rebalancing
 
-Khi dữ liệu thực sự nằm trên nhiều máy chủ, lựa chọn **shard key** ảnh hưởng trực tiếp đến cân bằng tải, số nút truy vấn mỗi request và khả năng giữ transaction cục bộ. Một hash function “phân bố đều” **chỉ có nghĩa khi đầu vào đủ đa dạng** và lưu lượng mỗi khóa không tập trung cực đoan.
+When data spans multiple physical servers, **shard key** selection governs load balance, cross-node fan-out, and local transactions. A "uniform hash" helps **only when input keys are diverse** and traffic per key is not overwhelmingly skewed.
 
-### 9.1. Logical bucket và physical shard
+### 9.1. Logical Buckets vs. Physical Shards
 
-Một chiến lược là phân ánh xạ từ **logical bucket** sang **physical shard**, thay vì gắn khóa trực tiếp vào máy vật lý:
+Mapping keys through **logical buckets** to **physical shards** decouples routing from physical hardware:
 
 ```text
 entity key → hash → bucket (0..255)
@@ -486,64 +486,64 @@ buckets 128..191 → shard C
 buckets 192..255 → shard D
 ```
 
-Khi cần thêm máy, hệ thống có thể di chuyển một số bucket và cập nhật routing theo quy trình có kiểm soát. Consistent hashing và virtual nodes là những kỹ thuật liên quan, nhưng **chi tiết thuật toán/routing khác nhau giữa sản phẩm**.
+When adding nodes, buckets migrate incrementally and routing updates safely. Consistent hashing and virtual nodes follow related ideas, though **exact algorithms vary across products**.
 
-Chúng giúp giải quyết **mất cân bằng giữa nhiều bucket**; không làm một *single hot key* tự chia thành hàng trăm đơn vị ghi độc lập. Nếu khóa nóng chiếm 40% traffic, bucket chứa khóa vẫn có thể chiếm gần 40% traffic bất kể có thêm bao nhiêu node.
+These resolve **imbalances across many buckets**; they cannot split a *single hot key* into hundreds of independent write units. If one key generates 40% of traffic, whichever bucket holds it still receives ~40% of traffic regardless of node count.
 
-### 9.2. Salt hoặc stripe để phân tán tải
+### 9.2. Salting or Striping to Spread Load
 
-Một cách chủ động chia một nhóm truy cập lớn là thêm một thành phần **bucket/stripe** vào khóa:
+One way to split a massive access group adds a **bucket/stripe** suffix to the key:
 
 ```text
-Không chia:
+Unstriped:
     event_key = tenant_id
 
-Có chia:
+Striped:
     event_key = (tenant_id, stripe)
     stripe = stable_hash(event_id) mod 16
 ```
 
-Khi mỗi event có ID đủ phân tán, các event của một tenant rất nóng có thể được trải trên 16 nhóm. Tuy nhiên hệ thống phải chấp nhận và xử lý:
+With well-distributed event IDs, a hot tenant's events fan out across 16 stripes. Trade-offs the system must handle:
 
-- **Đọc dữ liệu tenant** có thể phải truy vấn nhiều stripe rồi hợp nhất (*fan-out/fan-in*).
-- **Thứ tự toàn tenant** không còn tự có nếu dữ liệu ở nhiều stripe.
-- **Unique constraint** như `(tenant_id, external_reference)` có thể cần cơ chế kiểm tra toàn cục khác, bởi unique tại từng stripe không chặn trùng giữa stripe.
-- **Transaction nhiều stripe** có thể đắt hoặc không được database hỗ trợ nguyên tử.
-- **Reshard** từ 16 lên 32 stripe cần chiến lược chuyển dữ liệu/routing và đọc hai thế hệ key trong giai đoạn chuyển đổi.
-- Chọn stripe ngẫu nhiên ở mỗi lần retry có thể ghi cùng một event lên hai stripe; phải cố định theo operation ID hoặc dùng idempotency bền vững.
+- **Tenant reads** must fan out across stripes and merge (*fan-out/fan-in*).
+- **Strict per-tenant global order** disappears across stripes.
+- **Unique constraints** like `(tenant_id, external_reference)` need extra global enforcement since per-stripe uniqueness cannot catch cross-stripe duplicates.
+- **Cross-stripe transactions** become costly or lack atomic guarantees.
+- **Resharding** from 16 to 32 stripes requires dual-read/migration across key generations.
+- Randomizing stripes on retries can write the same event to two stripes; derive stripes deterministically from operation IDs or enforce durable idempotency.
 
-**Salt không miễn phí:** nó chuyển một phần chi phí từ ghi sang **đọc, tổng hợp, vận hành và nhất quán**. Chỉ dùng khi đã chứng minh bottleneck nằm ở một nhóm khóa có thể chia tách về mặt ngữ nghĩa.
+**Salting is not free:** it shifts cost from writes onto **reads, aggregation, operations, and consistency**. Use it only after proving the bottleneck sits on a semantically splittable key group.
 
-### 9.3. Split tenant lớn có cần thiết?
+### 9.3. Splitting Out Whale Tenants
 
-Thay vì cố buộc mọi tenant vào cùng cách phân vùng, hệ thống multi-tenant đôi khi đặt **tenant rất lớn vào shard riêng** hoặc tách workload của nó theo đối tượng con. Điều này có thể giảm ảnh hưởng của một tenant lên các tenant khác (*noisy neighbor*), nhưng cần thiết kế cách di chuyển không làm mất hoặc nhân đôi dữ liệu:
+Rather than forcing every tenant into one partitioning rule, multi-tenant systems sometimes move **massive tenants onto dedicated shards** or partition them by sub-entities. This isolates noisy neighbors, requiring lossless, duplicate-free migration:
 
-1. Chọn khóa và phạm vi di chuyển.
-2. Copy dữ liệu với snapshot/checkpoint đáng tin.
-3. Đồng bộ các ghi phát sinh trong thời gian copy bằng change log/CDC hoặc dual-write được quản lý chặt.
-4. Kiểm tra checksum, số bản ghi và các bất biến nghiệp vụ.
-5. Chuyển routing bằng phiên bản cấu hình/fencing, tránh hai shard cùng nhận ghi không phối hợp.
-6. Giữ đường rollback/đối soát trong thời gian xác nhận.
+1. Define migration keys and boundaries.
+2. Copy baseline data via reliable snapshots/checkpoints.
+3. Sync concurrent writes during copying via change logs/CDC or tightly controlled dual writes.
+4. Verify checksums, row counts, and business invariants.
+5. Flip routing with versioned config/fencing so two shards never accept uncoordinated writes.
+6. Retain rollback/reconciliation paths throughout validation.
 
-Không nên chỉ thay `tenant_id -> newShard` trong một config rồi coi chuyển shard hoàn tất. Khi routing sai hoặc client giữ config cũ, cùng tenant có thể bị đọc/ghi ở hai nơi.
+Never update `tenant_id -> newShard` in one config file and call it done. Stale caches or wrong routing can split reads and writes across both shards.
 
-### 9.4. Hotspot do thứ tự khóa
+### 9.4. Key-Order Hotspots
 
-Nếu các shard được chọn theo **range** của ID tăng dần hoặc timestamp, các bản ghi mới thường đi vào một shard ở cuối dải. Hash ID có thể phân tán ghi tốt hơn nhưng làm một truy vấn range theo thời gian tốn nhiều shard. Một thiết kế kết hợp bucket theo hash và partition theo thời gian có thể phù hợp, nhưng cần cân bằng số lượng partition, chi phí query và retention.
+Range-sharding by sequential IDs or timestamps directs all new inserts onto the trailing shard. Hash-sharding spreads writes better yet makes time-range queries fan out across shards. Combining hash buckets with time partitioning can help, balanced against partition counts, query cost, and retention.
 
-## 10. Giảm điểm nóng ghi mà không làm sai phép tính
+## 10. Relieving Write Hotspots Without Corrupting Calculations
 
-Một giải pháp hiệu quả trong những tình huống thích hợp là thay đổi **đơn vị ghi** thay vì chỉ thêm replica hoặc index.
+When fitting, changing the **unit of writing** helps more than adding replicas or indexes.
 
-### 10.1. Bộ đếm phân dải (*striped/sharded counter*)
+### 10.1. Striped / Sharded Counters
 
-Thay một hàng:
+Replace one row:
 
 ```sql
 UPDATE global_counters SET value = value + 1 WHERE name = 'page_views';
 ```
 
-bằng nhiều hàng counter được chọn theo bucket:
+with multiple bucketed counter rows:
 
 ```sql
 CREATE TABLE counter_stripes (
@@ -553,14 +553,14 @@ CREATE TABLE counter_stripes (
     PRIMARY KEY (metric_name, stripe_id)
 );
 
--- Bảng được nạp sẵn các stripe hợp lệ.
+-- Table pre-seeded with valid stripes.
 UPDATE counter_stripes
 SET value = value + 1
 WHERE metric_name = :metric_name
   AND stripe_id = :stripe_id;
 ```
 
-Ứng dụng chọn `stripe_id` theo event/request ID ổn định hoặc thuật toán phân bổ tải có kiểm soát, ví dụ:
+Applications assign `stripe_id` from a stable event/request ID or bounded distribution:
 
 ```java
 int stripeFor(UUID eventId, int stripeCount) {
@@ -571,7 +571,7 @@ int stripeFor(UUID eventId, int stripeCount) {
 }
 ```
 
-Để đọc tổng:
+Reading the total:
 
 ```sql
 SELECT COALESCE(SUM(value), 0) AS total
@@ -579,26 +579,26 @@ FROM counter_stripes
 WHERE metric_name = :metric_name;
 ```
 
-Thay vì tất cả update chờ **một row lock**, chúng có thể phân tán qua nhiều row lock. Nhưng đọc tổng cần gom nhiều hàng; với nhiều shard vật lý, tổng có thể không đến từ cùng một snapshot toàn cục nếu backend không hỗ trợ. **Không dùng sharded counter kiểu eventual để thay thế số dư tài khoản hoặc tồn kho cần kiểm soát nguyên tử**, trừ khi đã thiết kế quota/escrow hay transaction phù hợp.
+Instead of every update queuing behind **one row lock**, writes spread across multiple row locks. Reading totals aggregates multiple rows; across physical shards, totals may not reflect one global snapshot unless the backend supports it. **Never replace atomically guarded account balances or inventory with eventual sharded counters**, unless using proper quota/escrow or transactional designs.
 
-Ngoài ra, câu `UPDATE value = value + 1` **không idempotent**: nếu client timeout sau commit rồi retry, có thể cộng hai lần. Chọn stripe ổn định là cần thiết để không di chuyển giữa các shard, nhưng **chưa đủ để ngăn cộng trùng**; còn cần event ID/dedup được ghi nguyên tử trong phạm vi hệ thống hỗ trợ.
+Furthermore, `UPDATE value = value + 1` is **not idempotent**: a post-commit timeout retry increments twice. Deterministic stripe selection prevents cross-stripe drift, yet **does not prevent double-counting**; deduplicate event IDs atomically alongside updates.
 
-### 10.2. Gom ghi (*batching*) đúng bối cảnh
+### 10.2. Context-Appropriate Write Batching
 
-Nếu nhiều event độc lập có thể được gom thành một lần ghi:
+When independent events can be grouped into one write:
 
-- Giảm số round-trip giữa Java và DB.
-- Giảm overhead chuẩn bị statement và commit cho từng event.
-- Có thể cải thiện thông lượng với batch insert hoặc cơ chế bulk load phù hợp.
+- Fewer round trips between Java and DB.
+- Lower statement setup and per-event commit overhead.
+- Higher throughput via batch inserts or bulk loaders.
 
-Nhưng:
+Caveats:
 
-- Batch quá lớn có thể giữ transaction và lock lâu, tạo WAL spike và tăng latency p99.
-- Batch không tự giúp nhiều lần `UPDATE` cùng một hàng; vẫn cần kiểm soát contention và thứ tự.
-- Khi batch chứa cả event tốt và xấu, phải định nghĩa kết quả từng phần và retry mà không ghi trùng.
-- `executeBatch()` trên JDBC có thể có hành vi báo `BatchUpdateException` và update counts tùy driver/chế độ; phải thiết kế transaction và error handling rõ.
+- Oversized batches hold transactions/locks longer, cause WAL spikes, and inflate p99.
+- Batching does not eliminate contention across multiple `UPDATE`s hitting the same row; ordering and contention controls still apply.
+- Mixed valid/invalid batches require explicit partial-outcome handling and duplicate-safe retries.
+- JDBC `executeBatch()` semantics for `BatchUpdateException` and update counts vary by driver/mode; design transaction and error handling explicitly.
 
-Ví dụ:
+Example:
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -624,17 +624,17 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-Đây là code minh họa dùng các kiểu `Event`/`dataSource` do ứng dụng định nghĩa, giả định connection có trạng thái mặc định phù hợp. Trong production, cần xác định giới hạn batch, độ lớn payload, idempotency khi mất ACK ở `commit()`, cách đóng connection và timeout. Nếu framework sở hữu transaction, hãy dùng abstraction phù hợp thay vì tự thay đổi `autoCommit` của connection do framework quản lý.
+This illustrative code uses application-defined `Event`/`dataSource` types and assumes default connection state. In production, enforce batch and byte caps, handle idempotency on lost `commit()` ACKs, manage connection closing, and enforce timeouts. When a framework manages transactions, use its abstractions rather than mutating `autoCommit` directly.
 
-### 10.3. Queue một khóa nóng theo thứ tự
+### 10.3. Single-Owner Queue for a Hot Key
 
-Nếu tất cả lệnh trên một tài khoản phải có thứ tự rõ ràng, có thể đặt chúng vào một **queue partition** theo account ID để một owner xử lý tuần tự. Cách này giảm đám đông transaction cùng chạy tới DB và có thể tối ưu việc gom ghi.
+When all commands for an account must serialize cleanly, route them to a **partitioned queue** keyed by account ID so one owner processes sequentially. This prevents a stampede of competing DB transactions and enables controlled write batching.
 
-Nhưng nó chỉ chuyển điểm nghẽn thành **một lane có giới hạn**. Một account nhận nhiều request hơn khả năng xử lý của lane sẽ tích backlog. Queue không tự bảo đảm đúng một lần; cần message ID, xử lý duplicate, ACK đúng thời điểm và trạng thái bền vững. Nếu hệ thống chuyển owner giữa các consumer, cần cơ chế fencing hoặc bảo đảm không có hai owner đồng thời ghi không được điều phối.
+Still, it moves the bottleneck into **a single bounded lane**. An account receiving traffic faster than one lane drains builds backlog. Queues do not automatically deliver exactly-once processing; enforce message IDs, deduplication, proper ACKs, and durable state. On consumer failovers, enforce fencing so two owners never issue uncoordinated concurrent writes.
 
-### 10.4. Pre-aggregation và read model
+### 10.4. Pre-Aggregation and Read Models
 
-Với trang dashboard “số đơn hôm nay”, thay vì mỗi request chạy:
+For a "today's order count" dashboard, rather than having every request run:
 
 ```sql
 SELECT COUNT(*) FROM orders
@@ -643,364 +643,358 @@ WHERE tenant_id = :tenant_id
   AND created_at < :next_day;
 ```
 
-có thể duy trì một bảng tổng hợp theo ngày/tenant hoặc một read model bất đồng bộ. Giảm chi phí đọc phải đánh đổi thêm chi phí ghi/đồng bộ, version và khả năng **stale**. Nếu báo cáo dùng cho kiểm toán, phải phân biệt số liệu tạm thời với số liệu đã đối soát và cho phép rebuild tổng hợp từ dữ liệu gốc.
+you can maintain a daily/tenant summary table or async read model. Lower read cost trades off write/sync overhead, versioning, and **staleness**. For auditable reports, distinguish provisional counts from reconciled numbers and support rebuilding summaries from source records.
 
-## 11. Điểm nóng đọc: cache, replica và single-flight
+## 11. Read Hotspots: Caching, Replicas, and Single-Flight
 
-Đọc một sản phẩm cực kỳ phổ biến có thể khiến DB bận, nhưng nhiều request có thể **chia sẻ cùng một snapshot đủ mới** nếu nghiệp vụ cho phép. Caching là một trong những cách giảm tải phổ biến, đặc biệt với dữ liệu đọc nhiều/ghi ít.
+Reading one viral product repeatedly loads the DB, yet many requests can **share one sufficiently fresh snapshot** if business rules permit. Caching is a standard lever for read-heavy, write-light data.
 
-### 11.1. Cache-aside và nguy cơ cache stampede
+### 11.1. Cache-Aside and Cache Stampede Risk
 
-Luồng đọc điển hình:
+Typical read flow:
 
 ```text
 GET product:101
-  → cache HIT: trả snapshot
-  → cache MISS: SELECT DB → PUT cache → trả kết quả
+  → cache HIT: return snapshot
+  → cache MISS: SELECT DB → PUT cache → return result
 ```
 
-Với khóa cực nóng, khi cache entry hết hạn, hàng nghìn request có thể cùng **MISS** rồi cùng truy vấn DB. Đây là *cache stampede* hoặc *thundering herd*. Mức cache hit trung bình 99% **không loại trừ** việc DB chịu burst rất lớn trong vài trăm mili giây sau một đợt hết hạn đồng loạt.
+On ultra-hot keys, cache expiration triggers thousands of simultaneous **MISSes** slamming the DB—a *cache stampede* or *thundering herd*. A 99% average hit ratio **does not prevent** the DB from suffering massive spikes during the milliseconds following synchronized expiration.
 
-Các kỹ thuật:
+Mitigations:
 
-- **Single-flight/per-key load coordination:** chỉ một loader cho một key trong phạm vi được quản lý, các request khác cùng chờ kết quả.
-- **TTL jitter:** thêm dao động cho hạn sử dụng các key để tránh hết hạn hàng loạt.
-- **Stale-while-revalidate:** cho phép trả snapshot cũ trong thời gian giới hạn rồi refresh ngầm, **chỉ khi nghiệp vụ cho phép**.
-- **Negative caching:** cache “không tồn tại” với TTL/chính sách phù hợp, chú ý dữ liệu mới tạo và security enumeration.
-- **Rate limit/bulkhead:** giới hạn số lượt truy cập DB khi cache hỏng.
-- **Cache warming:** chuẩn bị dữ liệu cho một số key nóng trước sự kiện lớn, tránh làm ấm ồ ạt gây quá tải.
+- **Single-flight / per-key coalescing:** allow one loader per key within a controlled scope while concurrent callers await its result.
+- **TTL jitter:** randomize expiration times to prevent synchronized mass expiry.
+- **Stale-while-revalidate:** serve slightly stale snapshots briefly while refreshing asynchronously, **only if business rules allow**.
+- **Negative caching:** cache "not found" carefully with short TTLs, watching newly created records and enumeration risks.
+- **Rate limits / bulkheads:** cap DB fallback traffic when caches degrade.
+- **Cache warming:** pre-populate critical keys before big events without flooding the DB during warmup.
 
-Single-flight trong một JVM **không tự phối hợp** với các instance khác. Distributed lock có thể giảm stampede toàn cluster nhưng bổ sung lỗi lock expiry, crash và thời gian chờ. Với một số hệ thống, chỉ cần **single-flight cục bộ + DB backpressure + TTL ngắn** đã là lựa chọn đơn giản hơn, sau khi đo bằng tải thật.
+Single-flight inside one JVM **does not coordinate** across separate instances. Distributed locks cut cluster-wide stampedes yet add lock expiry, crash recovery, and wait latency. For many systems, **local single-flight + DB backpressure + short TTLs** proves simpler once load-tested.
 
-### 11.2. Cache giảm QPS, không làm tăng độ mới của dữ liệu
+### 11.2. Caching Cuts QPS, Not Staleness
 
-Một cache có thể chứa bản cũ sau khi DB commit. Thao tác `cache.put` trước commit có thể làm người đọc thấy giá trị chưa được xác nhận; `cache.evict` sau commit có thể bị mất nếu app crash; reader cũ có thể `PUT` lại bản stale sau lần invalidate.
+Caches can retain old snapshots after DB commits. Running `cache.put` before commit exposes uncommitted data; post-commit `cache.evict` can be lost on crashes; stale readers can `PUT` old values back after invalidation.
 
-Khi cần bảo đảm **read-your-writes** hoặc tránh dữ liệu đi lùi:
+When **read-your-writes** or monotonic freshness matters:
 
-- Cân nhắc cache snapshot có **version** được cập nhật cùng dữ liệu DB.
-- Sử dụng so sánh/ghi nguyên tử hoặc version barrier để không nạp lại bản cũ.
-- Với endpoint rất nhạy cảm, đọc primary/đường authoritative hoặc yêu cầu min-version.
-- Nếu invalidation phải được giao bền vững, ghi **outbox event** cùng DB transaction; consumer xử lý idempotent, chấp nhận độ trễ eventual consistency.
+- Version cached snapshots alongside DB updates.
+- Use atomic compare-and-set or version barriers to block stale overwrites.
+- Route ultra-sensitive endpoints to the primary/authoritative path or enforce minimum versions.
+- For reliable async invalidation, write an **outbox event** inside the DB transaction and process idempotently, accepting bounded eventual consistency.
 
-**Đừng dùng cache của trạng thái tồn kho để quyết định cho phép trừ kho.** Nó có thể hỗ trợ UI, nhưng chính database authoritative phải bảo vệ invariant ghi bằng conditional update/constraint/transaction.
+**Never rely on cached inventory counts to authorize stock deductions.** Caches can render UI views, while the authoritative database enforces write invariants via conditional updates, constraints, and transactions.
 
-### 11.3. Read replicas có giúp một hot key không?
+### 11.3. Do Read Replicas Help a Hot Key?
 
-Read replicas có thể chia bớt lượt đọc khỏi primary, nhưng có các điều kiện:
+Read replicas offload reads from the primary under specific conditions:
 
-- Replica cần đủ khả năng xử lý và chịu được độ trễ replication.
-- Route theo khu vực địa lý hoặc người dùng phải cân bằng tải giữa replica, không để mọi request vẫn đổ vào một node.
-- Một số request cần read-your-writes hoặc linearizable read có thể **không được gửi tới replica chưa bắt kịp**.
-- Mọi ghi vẫn phải qua đường authoritative/consensus theo hợp đồng; thêm read replica không chữa tranh chấp cập nhật cùng một row.
-- Thêm replica có thể làm tăng I/O replication, dung lượng và công vận hành; không phải tăng thông lượng vô hạn.
+- Replicas have sufficient capacity and consumers tolerate replication lag.
+- Routing spreads traffic across replicas rather than pinning everyone onto one node.
+- Endpoints needing read-your-writes or linearizable reads **must not route to lagging replicas**.
+- Writes still go through the authoritative/consensus path; adding read replicas never fixes write contention on one row.
+- Extra replicas add replication I/O, storage, and operational overhead—not infinite scaling.
 
-Một read replica có cùng 100 triệu dòng với primary nhưng chỉ có một vài dashboard report quét dữ liệu vẫn có thể quá tải. Cần đo query mix của từng replica, replication lag và ảnh hưởng tới các SLA đọc.
+A read replica carrying the same 100 million rows can still overload from a few heavy reporting scans. Measure per-replica query mixes, replication lag, and read SLA impact.
 
-## 12. Noisy neighbor và giới hạn tài nguyên giữa tenant
+## 12. Noisy Neighbors and Per-Tenant Resource Isolation
 
-Trong dịch vụ multi-tenant, một tenant tạo một đợt batch lớn có thể chiếm connection pool, CPU, I/O, lock và cache của tenant khác. Đây là **noisy-neighbor problem**.
+In multi-tenant services, one tenant running a huge batch can starve connection pools, CPU, I/O, locks, and caches for everyone else—the **noisy-neighbor problem**.
 
-Một số biện pháp:
+Countermeasures:
 
-1. **Per-tenant concurrency limit:** giới hạn số transaction đang hoạt động của tenant đó.
-2. **Per-tenant rate limit và quota:** bảo vệ hệ thống khỏi một burst vượt khả năng thiết kế, với tín hiệu throttle rõ.
-3. **Fair scheduling:** bảo đảm batch của tenant lớn không làm interactive traffic của tenant nhỏ bị đói tài nguyên.
-4. **Workload isolation:** tách read/batch workers, pool, queue hoặc shard khi số liệu cho thấy cần thiết.
-5. **Query budgets:** timeout, giới hạn số hàng/bytes được trả, tránh truy vấn không phân trang.
-6. **Tenant-specific tuning:** tối ưu index hoặc chuyển tenant lớn sang vùng tài nguyên chuyên biệt nếu cost/độ phức tạp hợp lý.
+1. **Per-tenant concurrency limits:** cap active transactions for any single tenant.
+2. **Per-tenant rate limits and quotas:** shield the platform from oversized bursts with clear throttle signals.
+3. **Fair scheduling:** prevent giant tenant batches from starving small tenants' interactive requests.
+4. **Workload isolation:** separate read/batch workers, pools, queues, or shards when metrics warrant.
+5. **Query budgets:** timeouts, row/byte caps, and eliminating unpaginated queries.
+6. **Tenant-specific tuning:** tailored indexes or dedicated isolation tiers for giant tenants when justified.
 
-### 12.1. Backpressure không giống lỗi database
+### 12.1. Backpressure Is Not a Database Failure
 
-Nếu hệ thống đang xử lý tối đa 100 request ghi đồng thời an toàn, request thứ 101 có thể **đợi trong queue có giới hạn** hoặc nhận thông báo quá tải. Việc để 10.000 request nằm trong hàng chờ vô hạn có thể làm tăng latency, giữ bộ nhớ và làm timeout dây chuyền.
+If a system safely serves at most 100 concurrent writes, the 101st request should **wait in a bounded queue** or fail fast with overload status. Letting 10,000 requests pile into unbounded queues bloats latency, consumes memory, and triggers cascading timeouts.
 
 ```mermaid
 flowchart LR
     A["Incoming requests"] --> B["Per-key / per-tenant admission control"]
     B -->|admitted| C["Bounded executor / DB pool"]
-    B -->|over limit| D["429/503 theo hợp đồng"]
-    C --> E["Database authoritative"]
+    B -->|over limit| D["429/503 per contract"]
+    C --> E["Authoritative database"]
 ```
 
-Khi trả HTTP `429` hay `503`, cần định nghĩa rõ rate limit hay service overload, có `Retry-After` phù hợp hay không và client có thể retry **an toàn** hay không. Với thao tác ghi đã gửi tới DB nhưng bị timeout gần commit, không được tự tuyên bố “chưa xử lý” chỉ vì một lớp ứng dụng đang quá tải.
+When returning HTTP `429` or `503`, clearly distinguish rate limiting from service overload, include `Retry-After` if suitable, and clarify when clients may retry **safely**. For writes sent to the DB that timed out near commit, never assume "unprocessed" solely because an app layer was overloaded.
 
-### 12.2. Giới hạn theo khóa không thay thế transaction
+### 12.2. Per-Key Limits Do Not Replace Transactions
 
-Nếu chọn chỉ cho **một task per product ID** chạy trong executor của instance A, instance B vẫn có thể xử lý product đó đồng thời. Cơ chế này hữu ích để giảm tải **cục bộ**, nhưng không tự tạo khóa phân tán. Khi có nhiều instance, invariant vẫn phải được bảo vệ ở database hoặc bằng một giao thức ownership/fencing đủ mạnh.
+Limiting executor concurrency to **one task per product ID** on instance A still lets instance B modify the same product concurrently. Local limits ease **single-instance** bursts without providing distributed locks. Across multiple instances, enforce invariants inside the database or via strong ownership/fencing protocols.
 
-Nếu queue chia partition theo khóa, mỗi khóa có thể được xử lý tuần tự trong một consumer group theo chính sách broker. Tuy nhiên cần kiểm soát **rebalance/failover**, duplicate delivery, xử lý idempotent và nguy cơ một hot key làm nghẽn cả partition queue.
+Partitioned queues serialize each key within a consumer group per broker semantics. Still handle **rebalances/failovers**, duplicate deliveries, idempotency, and one hot key backing up an entire queue partition.
 
-## 13. Liên hệ giữa connection pool và phân bố tải
+## 13. Connection Pools and Load Distribution
 
-Pool size là một **giới hạn đồng thời**, không phải bộ tăng tốc kỳ diệu:
+Pool size acts as a **concurrency cap**, not a magic turbocharger:
 
 ```text
-Request A..Z → pool có 20 connection → DB
-                        |
-              nhiều transaction cùng
-              UPDATE một hàng tồn kho
+Requests A..Z → 20-connection pool → DB
+                         |
+               many transactions all
+               UPDATE one inventory row
 ```
 
-Nếu 20 transaction cùng cạnh tranh một row lock, tăng pool lên 100 có thể tăng độ dài hàng chờ tại DB. Ngược lại, pool quá nhỏ khiến những truy vấn độc lập phải đợi vô ích. Mục tiêu là tìm **điểm cân bằng** dựa trên tải thật, đặc biệt là phân bố loại truy vấn và thời gian giữ connection.
+When 20 transactions contend on one row lock, enlarging the pool to 100 simply lengthens the DB wait queue. Conversely, an undersized pool stalls unrelated fast queries. Find the **balance** from real load data, especially query mix and connection hold times.
 
-Theo dạng cơ bản của **định luật Little**, khi hệ thống ổn định:
+By **Little's Law** in steady state:
 
 \[
 L \approx \lambda \times W,
 \]
 
-trong đó \(L\) là số đơn vị công việc đang tồn tại trung bình, \(\lambda\) là tốc độ hoàn tất và \(W\) là thời gian ở trong hệ thống tương ứng. Nếu đo **thời gian giữ connection**, công thức có thể giúp ước lượng mức mượn đồng thời trung bình; **không phải** công thức trực tiếp để quyết định `maximumPoolSize`, vì còn burst, tail latency, DB limit, lock wait và số instance.
+where \(L\) is average active work items, \(\lambda\) is completion rate, and \(W\) is average residence time. Measuring **connection hold time** helps estimate average borrowed connections—**never** as a direct formula for `maximumPoolSize`, given bursts, tail latencies, DB caps, lock waits, and instance counts.
 
-Một ví dụ định lượng **giả định**:
+**Hypothetical** quantitative example:
 
 ```text
-Tốc độ:                  200 thao tác DB/giây
-Thời gian giữ connection: 0,050 giây trung bình
-Số connection mượn trung bình: ≈ 10
+Rate:                        200 DB operations/second
+Average connection hold time: 0.050 seconds
+Average borrowed connections: ≈ 10
 ```
 
-Ngay cả khi mức trung bình là 10, một burst của hot tenant vẫn có thể tạo backlog và tăng p99. Cần đo **active/idle/pending connections, acquisition time, transaction duration, DB lock waits** cùng nhau trước khi thay pool size.
+Even with an average of 10, a hot-tenant burst builds backlogs and spikes p99. Inspect **active/idle/pending connections, acquisition latency, transaction duration, and DB lock waits** together before changing pool sizes.
 
-### 13.1. Virtual threads không thay đổi giới hạn database
+### 13.1. Virtual Threads Do Not Change Database Limits
 
-Java virtual threads giúp chạy nhiều tác vụ I/O blocking với chi phí quản lý luồng thường thấp hơn platform threads. Nhưng 10.000 virtual threads đang cố mượn pool 20 connections **không thể có 10.000 giao dịch JDBC đang dùng 10.000 kết nối cùng lúc**.
+Java virtual threads let applications run many blocking I/O tasks with lower thread overhead than platform threads. Still, 10,000 virtual threads sharing a 20-connection pool **cannot run 10,000 concurrent JDBC transactions against the DB**.
 
-Thay vì nâng vô hạn số luồng để xử lý hot key, hãy giới hạn concurrency phù hợp, giảm transaction duration và xác định nguồn contention. Virtual threads không biến row lock hoặc disk bandwidth thành tài nguyên vô hạn.
+Rather than spawning unbounded threads against hot keys, cap concurrency appropriately, shorten transactions, and resolve contention sources. Virtual threads do not turn row locks or disk bandwidth into infinite resources.
 
-## 14. Quy trình chẩn đoán có hệ thống
+## 14. A Systematic Diagnostic Process
 
-Khi latency tăng và nghi có điểm nóng, có thể làm theo trình tự:
+When latency spikes and hotspots are suspected:
 
-1. **Xác định SLO và đơn vị công việc.** Endpoint nào? Đọc hay ghi? p95/p99, error rate và throughput của nhóm tenant/key nào?
-2. **Đo phân bố truy cập.** Top-k key/tenant, QPS/TPS theo shard và khoảng thời gian đủ nhỏ để thấy burst.
-3. **Tìm tài nguyên bão hòa.** Pool wait, row lock, LWLock, CPU, I/O, WAL, queue, cache node hay network?
-4. **Kiểm tra SQL và plan.** `pg_stat_statements`, `EXPLAIN`, thống kê dữ liệu, số hàng được quét, index usage và dữ liệu trả về.
-5. **Kiểm tra hình thái partition/sharding.** Có tenant lớn hay shard tải cao bất thường? Partition mới nhất có đang nhận toàn bộ ghi?
-6. **Thử tối ưu đơn giản trước.** Bỏ N+1, tránh `SELECT *`, giảm vòng đời transaction, thêm index phù hợp, phân trang, gộp truy vấn và cache dữ liệu đủ an toàn.
-7. **Nếu nghẽn vẫn ở một khóa**, cân nhắc per-key admission, quota allocation, striped counter, event queue hoặc thay mô hình ghi theo bất biến.
-8. **Nếu nghẽn ở shard/node**, cân nhắc virtual buckets/rebalance, tenant isolation và read replicas khi đúng loại workload.
-9. **Kiểm chứng lại với burst, skew và lỗi.** Không chỉ đo throughput trung bình; kiểm tra p99, retries, lock waits, bloat, WAL và kết quả nghiệp vụ.
-10. **Chuẩn bị rollback.** Mọi thay đổi index, partition routing, cache policy hoặc shard mapping phải có kế hoạch đảo chiều và giám sát sau triển khai.
+1. **Define SLOs and work units.** Which endpoint, read or write, and which key/tenant tier's p95/p99, error rate, and throughput?
+2. **Measure access skew.** Top-k keys/tenants, QPS/TPS per shard, using windows short enough to expose bursts.
+3. **Find the saturated resource.** Pool wait, row locks, LWLock, CPU, I/O, WAL, queues, cache nodes, or network?
+4. **Inspect SQL and plans.** `pg_stat_statements`, `EXPLAIN`, value stats, rows scanned, index usage, and returned payloads.
+5. **Inspect partition/shard topology.** Is one tenant or shard disproportionately loaded, or is the newest partition taking all writes?
+6. **Apply simple fixes first.** Remove N+1, avoid `SELECT *`, shorten transactions, add fitting indexes, paginate, batch, and cache safely.
+7. **If one key still bottlenecks**, evaluate per-key admission, pre-allocated quotas, striped counters, serialized queues, or invariant-safe write redesigns.
+8. **If a shard/node bottlenecks**, evaluate virtual buckets/rebalancing, tenant isolation, or read replicas where workloads fit.
+9. **Re-verify with bursts, skew, and failures.** Inspect p99, retries, lock waits, bloat, WAL, and business correctness—not averages.
+10. **Prepare rollbacks.** Keep safe reversal paths and post-deploy monitoring for index, routing, cache, or shard changes.
 
-### 14.1. Tối ưu query trước hay shard trước?
+### 14.1. Optimize Queries First or Shard First?
 
-Thường nên **đo và tối ưu truy vấn trước khi thêm nhiều node**, vì một query quét nhiều dữ liệu trên một node có thể thành **query quét nhiều dữ liệu trên hàng chục node** sau khi shard, đồng thời tăng network/fan-out overhead.
+Usually **measure and tune queries before adding nodes**: a wide-scanning query on one node becomes a **wide-scanning query across dozens of nodes** after sharding, adding network/fan-out overhead.
 
-Tuy nhiên, nếu một shard đã đầy dung lượng, đã vượt giới hạn I/O hoặc tenant cần cô lập riêng, việc phân chia vật lý có thể cần thiết song song với tối ưu SQL. Không có quy tắc cứng “luôn phải làm X trước Y”; lựa chọn cần dựa trên nút nghẽn quan sát được.
+Still, if a shard hits storage or I/O ceilings or a tenant needs strict isolation, physical splitting may be needed alongside SQL tuning. No rigid rule dictates always doing X before Y; follow the observed bottleneck.
 
-## 15. Thiết kế thực nghiệm phân bố dữ liệu và điểm nóng
+## 15. Designing Experiments for Skew and Hotspots
 
-Mục tiêu thực nghiệm không chỉ là “tối ưu được bao nhiêu phần trăm”, mà phải xác minh **nguyên nhân gây nghẽn** và bảo đảm kết quả sau tối ưu vẫn đúng. Nên chạy trên **database test cô lập** có schema, thống kê, cấu hình và lưu lượng gần production ở phạm vi hợp lý; không cố tình bắn hàng nghìn giao dịch tranh chấp vào hệ thống đang phục vụ người dùng.
+Experiments must do more than report "% speedup"—they must confirm **the root bottleneck** and prove post-change correctness. Run on an **isolated test database** matching production schemas, stats, configs, and realistic load; never blast thousands of contending transactions at live users.
 
-### 15.1. Cùng dữ liệu, đổi phân bố request
+### 15.1. Same Data, Varying Request Distribution
 
-Chuẩn bị một bảng `inventory` có nhiều sản phẩm và số lượng tồn ban đầu đủ lớn. Tạo hai workload:
+Prepare an `inventory` table with plenty of products and initial stock. Run two workloads:
 
-| Đặc tính | Workload A: gần đều | Workload B: hot key |
+| Property | Workload A: near-uniform | Workload B: hot key |
 | --- | --- | --- |
-| Số sản phẩm | 10.000 | 10.000 |
-| Số request dự kiến | Bằng nhau | Bằng nhau |
-| Phân bố khóa | Chọn sản phẩm gần đều | 50% request tới một sản phẩm |
-| Tác vụ | `UPDATE inventory` có điều kiện | Cùng câu SQL, cùng transaction |
-| Mức concurrency | Giữ cố định khi so sánh | Giữ cố định khi so sánh |
-| Kỳ vọng cần kiểm tra | Tranh chấp có thể phân tán | Hot row có thể nối đuôi lock waits |
+| Product count | 10,000 | 10,000 |
+| Target request count | Equal | Equal |
+| Key distribution | Near-uniform product selection | 50% of requests target one product |
+| Operation | Conditional `UPDATE inventory` | Identical SQL and transaction |
+| Concurrency | Held identical when comparing | Held identical when comparing |
+| Hypothesis to test | Contention spreads evenly | Hot row serializes lock waits |
 
-Đây là **workload nhân tạo** để phát hiện mức nhạy của hệ thống với skew, không phải bằng chứng phân bố production cũng có 50% traffic cho một khóa.
+This is a **synthetic workload** probing skew sensitivity, not claiming production sees 50% traffic on one key.
 
-Các bước:
+Steps:
 
-1. **Làm mới dữ liệu test và thống kê** giữa hai kịch bản; giữ schema/index, pool size và cấu hình DB giống nhau.
-2. **Warm-up** hệ thống trong khoảng đủ để giảm nhiễu do JIT, cold cache và tạo connection.
-3. **Chạy ở nhiều mức concurrency**, ví dụ 4, 16, 64, 128 tác vụ, với cùng giới hạn tổng request và thời gian đo.
-4. **Đo thông lượng thành công, p50/p95/p99 latency**, số transaction conflict/deadlock, lock wait, active/pending connections và CPU/I/O.
-5. **Xác nhận tính đúng đắn:** mỗi lần reserve thành công trừ đúng lượng yêu cầu, số tồn không âm và retry không ghi trùng.
-6. **Lặp lại nhiều lần**, báo độ phân tán kết quả; không kết luận từ một lần chạy do nhiễu lịch chạy/network.
+1. **Reset test data and stats** between runs; keep schema/indexes, pool size, and DB configs fixed.
+2. **Warm up** long enough to clear JIT, cold cache, and pool-creation noise.
+3. **Sweep concurrency levels**, e.g., 4, 16, 64, 128 workers, with matching request/time bounds.
+4. **Record successful throughput, p50/p95/p99**, conflicts/deadlocks, lock waits, active/pending pool counts, and CPU/I/O.
+5. **Verify correctness:** every successful reservation decrements exact stock, inventory stays non-negative, retries never double-deduct.
+6. **Repeat multiple times** and report variance; avoid single-run conclusions.
 
-Điều cần quan sát: khi tăng concurrency, throughput của workload B có thể **bão hòa sớm hơn** workload A nếu nhiều transaction cùng phải cập nhật một hàng. Nếu không thấy điều đó, hãy xem hệ thống có đang bị giới hạn ở một tầng khác như executor, pool, round-trip hay log flush.
+Look for Workload B's throughput **saturating earlier** than Workload A as concurrency rises under single-row updates. If it does not, check whether another layer (executor, pool, round trips, WAL flush) caps both first.
 
-### 15.2. Kết hợp đọc và ghi vào cùng khóa
+### 15.2. Mixing Reads and Writes on the Same Key
 
-Một workload khác có tỷ lệ 95% GET và 5% UPDATE vào một sản phẩm:
+Another workload tests 95% GET and 5% UPDATE on one product:
 
 ```text
-Kịch bản 1: mọi GET đọc primary
-Kịch bản 2: GET qua cache-aside, TTL có giới hạn
-Kịch bản 3: GET qua cache + single-flight + rate limit fallback
+Scenario 1: all GETs read primary
+Scenario 2: GETs via cache-aside, bounded TTL
+Scenario 3: GETs via cache + single-flight + rate-limited fallback
 
-Đo:
-  - DB read QPS và p99
-  - cache hit/miss và stampede tại lúc hết hạn
-  - write p99 và thời gian cập nhật hiển thị
-  - mức stale sau commit
-  - hành vi nếu cache server bị ngắt
+Measure:
+  - DB read QPS and p99
+  - cache hits/misses and expiry stampedes
+  - write p99 and display propagation delay
+  - post-commit staleness window
+  - behavior during cache outages
 ```
 
-Không chỉ so sánh “cache càng nhiều thì càng nhanh”: một chính sách cache trả tồn kho cũ quá lâu có thể cải thiện latency nhưng làm người dùng nhận thông tin sai. Cần ghi **mức độ trễ được chấp nhận** trong yêu cầu, rồi đánh giá cả tốc độ lẫn độ mới.
+Never benchmark purely "more caching is faster": long-stale inventory cuts read latency while misleading buyers. State **acceptable staleness bounds** upfront and evaluate speed alongside freshness.
 
-### 15.3. Kiểm thử shard skew và rebalancing
+### 15.3. Testing Shard Skew and Rebalancing
 
-Với nhiều shard/bucket, thử ít nhất ba phân bố:
+Across multiple shards/buckets, test at least three shapes:
 
-- **Uniform keys + uniform traffic:** kiểm tra overhead cơ bản của routing.
-- **Uniform key count + skewed traffic:** cùng số key ở mỗi shard nhưng một số key nhận nhiều request.
-- **Skewed tenant sizes + skewed traffic:** nhiều tenant nhỏ và một vài tenant rất lớn.
+- **Uniform keys + uniform traffic:** baseline routing overhead.
+- **Uniform key counts + skewed traffic:** balanced storage, hot keys overloading specific shards.
+- **Skewed tenant sizes + skewed traffic:** many tiny tenants plus a few whales.
 
-Ghi lại **max/mean throughput theo shard**, CPU/IO per shard, số request bị redirect khi routing thay đổi, độ trễ các query có fan-out và trạng thái dữ liệu trước/sau di chuyển. Khi giả lập mất node hoặc chuyển tenant lớn, xác minh không có ghi bị mất/nhân đôi và không xảy ra hai chủ sở hữu cùng chấp nhận ghi sai quy tắc.
+Track **max/mean shard throughput**, per-shard CPU/I/O, redirected requests during routing changes, fan-out query latency, and pre/post-migration integrity. During simulated node loss or tenant moves, verify zero lost/duplicated writes and zero split-brain owners accepting uncoordinated writes.
 
-### 15.4. Mẫu bảng kết quả để so sánh
+### 15.4. Comparison Reporting Template
 
-| Chỉ số | Trước tối ưu | Sau tối ưu | Giải thích bắt buộc |
+| Metric | Before optimization | After optimization | Required explanation |
 | --- | --- | --- | --- |
-| Successful TPS | Đo thực nghiệm | Đo thực nghiệm | Giữ cùng workload và correctness |
-| p95/p99 latency | Đo thực nghiệm | Đo thực nghiệm | Kiểm tra tail, không chỉ trung bình |
-| DB lock wait | Đo thực nghiệm | Đo thực nghiệm | Hot row đã giảm tranh chấp chưa? |
-| Cache stale age | Đo thực nghiệm | Đo thực nghiệm | Có đánh đổi freshness để đạt tốc độ không? |
-| CPU/I/O shard bận nhất | Đo thực nghiệm | Đo thực nghiệm | Có chuyển nghẽn sang node khác không? |
-| Pool pending/timeouts | Đo thực nghiệm | Đo thực nghiệm | Admission control có hoạt động? |
-| Duplicate/retry errors | Đo thực nghiệm | Đo thực nghiệm | Có phá idempotency không? |
+| Successful TPS | Measured | Measured | Matching workload and correctness |
+| p95/p99 latency | Measured | Measured | Check tail, not just averages |
+| DB lock waits | Measured | Measured | Did hot-row contention drop? |
+| Cache stale age | Measured | Measured | Was freshness traded for speed? |
+| Hottest shard CPU/I/O | Measured | Measured | Did the bottleneck shift elsewhere? |
+| Pool pending/timeouts | Measured | Measured | Did admission control hold? |
+| Duplicate/retry errors | Measured | Measured | Was idempotency preserved? |
 
-Không điền số minh họa vào bảng rồi trình bày như kết quả benchmark thật. Một thay đổi giảm p99 nhưng làm mất dữ liệu hoặc giảm isolation **không thể coi là tối ưu thành công**.
+Never present illustrative numbers as measured benchmarks. Any change cutting p99 while losing data or weakening isolation **is not a successful optimization**.
 
-## 16. Hai tình huống phân tích kiến trúc
+## 16. Two Architecture Case Studies
 
-### 16.1. Flash sale một sản phẩm: 95% request dồn vào một hàng
+### 16.1. Flash Sale on One Product: 95% of Requests Hit One Row
 
-Giả sử hệ thống bán 2.000 sản phẩm giới hạn, lượng người mua tăng đột ngột. Thiết kế ban đầu:
+Suppose a system sells 2,000 limited units during a sudden surge. Initial design:
 
 ```text
 HTTP requests → 100 worker threads
-            → getConnection từ pool
+            → borrow Connection from pool
             → SELECT available
-            → UPDATE inventory cùng product_id
-            → gọi payment provider trong transaction
+            → UPDATE inventory on same product_id
+            → call payment provider inside transaction
             → COMMIT
 ```
 
-Những vấn đề có thể xuất hiện:
+Problems that surface:
 
-- **Read-then-write race:** nếu cập nhật không có điều kiện bảo vệ, hai request cùng thấy số tồn cũ.
-- **Hot row lock:** nhiều transaction nối đuôi trên cùng hàng.
-- **Long transaction:** gọi payment API khi giữ lock/connection.
-- **Timeout và retry trùng:** người dùng bấm lại sau khi đã bị trừ hàng hoặc thanh toán nhưng chưa thấy ACK.
-- **Pool bão hòa:** thêm thread chỉ tăng request chờ, không tăng khả năng update một row.
+- **Read-then-write race:** unguarded updates let concurrent requests act on stale availability.
+- **Hot row lock:** transactions queue sequentially on one row.
+- **Long transaction:** calling payment APIs while holding locks/connections.
+- **Timeouts and duplicate retries:** users re-click after stock deduction or payment when ACKs lag.
+- **Pool exhaustion:** adding threads merely grows queues without speeding up single-row updates.
 
-Một thiết kế cải thiện theo mức rủi ro:
+Risk-prioritized improvements:
 
-1. **Bảo vệ invariant bằng conditional UPDATE** và kiểm tra affected rows; không dựa vào giá trị tồn kho trong cache.
-2. **Tách thanh toán thành workflow** có trạng thái bền vững và provider idempotency; không giữ DB transaction trong lúc chờ network ngoài.
-3. **Admission control** cho mặt hàng nóng, giữ queue có giới hạn; phản hồi từ chối rõ khi quá tải.
-4. Nếu bottleneck vẫn là một hàng và SLA yêu cầu throughput cao hơn, cân nhắc **phân bổ trước inventory quota** cho nhiều worker/partition với invariant tổng được chứng minh, hoặc một actor xử lý tuần tự nhưng tối ưu batch theo quy tắc.
-5. Dùng cache cho màn hình giới thiệu tồn kho với chính sách stale công khai; transaction mới là nơi quyết định còn hàng.
-6. Kiểm thử mất ACK ở thời điểm commit, concurrent buyers và retry cùng `request_id` để tránh trùng đơn/charge.
+1. **Enforce invariants with conditional `UPDATE`** checking affected rows; never trust cached stock.
+2. **Decouple payments into a stateful workflow** with provider idempotency; never hold DB transactions over external calls.
+3. **Add per-item admission control** with bounded queues and explicit overload rejections.
+4. If single-row throughput still lags SLAs, evaluate **pre-allocated inventory quotas** across workers/partitions with proven total invariants, or a single serialized actor batching updates cleanly.
+5. Cache display inventory with explicit staleness policies while keeping transactional writes authoritative.
+6. Test lost commit ACKs, concurrent buyers, and retries sharing `request_id` to prevent duplicate orders or double charges.
 
-Không có công nghệ index hoặc cache nào tự chứng minh rằng hệ thống không bán quá 2.000 sản phẩm. Đó là **bất biến nghiệp vụ** cần kiểm chứng bằng transaction/conditional write và kiểm thử đối kháng.
+No index or cache alone guarantees never selling past 2,000 units. That is a **business invariant** enforced by transactional conditional writes and adversarial testing.
 
-### 16.2. Một tenant chiếm 70% workload trong hệ thống SaaS
+### 16.2. One Tenant Generates 70% of SaaS Workload
 
-Giả sử hệ thống quản lý đơn cho 1.000 tenant, nhưng một tenant lớn tạo 70% event ghi vào bảng. Dữ liệu hash theo `tenant_id` thành 16 logical shard; một shard chứa tenant lớn liên tục bị full CPU/I/O, trong khi nhiều shard khác rất rảnh.
+Suppose a system serves 1,000 tenants, yet one giant tenant generates 70% of table writes. Hash-sharding by `tenant_id` across 16 logical shards leaves one shard pinned at 100% CPU/I/O while peers sit idle.
 
-Các phương án đánh đổi:
+Trade-off options:
 
-| Hướng xử lý | Giúp điều gì? | Giới hạn |
+| Option | What it helps | Limitation |
 | --- | --- | --- |
-| Tối ưu SQL/index và batch | Giảm chi phí mỗi event | Không thay số event của tenant lớn |
-| Per-tenant queue/rate limit | Giảm ảnh hưởng tenant lớn lên tenant khác | Có thể tăng backlog của chính tenant lớn |
-| Chuyển tenant sang shard riêng | Cô lập noisy neighbor | Tenant vẫn có thể quá tải trên shard của mình |
-| Stripe event của tenant theo event ID | Phân tán write load qua nhiều phần | Query fan-out và thứ tự theo tenant phức tạp hơn |
-| Read replica và cache | Giảm read workload | Không chữa hot write path |
-| Thay schema/time partition | Tối ưu retention, query theo thời gian | Partition hiện tại có thể vẫn nóng |
-| Rebalance virtual buckets | Phân đều nhiều bucket khác nhau | Không tự chia một hot key duy nhất |
+| SQL/index tuning and batching | Cuts per-event cost | Does not shrink the whale tenant's event volume |
+| Per-tenant queues/rate limits | Protects small tenants from noisy neighbor | Builds backlog for the whale tenant |
+| Dedicated shard for whale tenant | Isolates noisy neighbor | Tenant can still saturate its dedicated shard |
+| Striping tenant events by event ID | Spreads write load across segments | Complicates fan-out queries and per-tenant ordering |
+| Read replicas and caches | Offloads reads | Does not fix hot write paths |
+| Time partitioning/schema changes | Aids retention and time-scoped reads | Current partition can remain hot |
+| Rebalancing virtual buckets | Balances multiple buckets | Never splits one hot key |
 
-Quyết định phải dựa trên **mục tiêu**: chỉ cần các tenant nhỏ không bị chậm (isolation), hay cần **nâng thông lượng của tenant lớn**? Hai mục tiêu có thể dẫn đến hai thiết kế khác nhau.
+Decisions depend on **the goal**: isolating small tenants from slowdowns, or **raising throughput for the giant tenant**? Both goals lead to different designs.
 
-### 16.3. Vì sao các biện pháp có thể chuyển hotspot sang nơi khác?
+### 16.3. Why Mitigations Can Shift Hotspots Elsewhere
 
-Tối ưu một tầng có thể chỉ **dịch chuyển nút nghẽn**:
+Optimizing one layer often **moves the bottleneck**:
 
-- Tăng batch insert làm giảm round-trip nhưng khiến WAL/disk ghi thành đợt lớn hơn.
-- Thêm cache cho key nóng giảm DB read nhưng làm cache node/network thành điểm nóng.
-- Tăng số shard giúp phân tán ghi nhưng tăng fan-out reads và chi phí tổng hợp.
-- Dùng queue tuần tự giúp giảm DB lock contention nhưng tăng queue lag của hot key.
-- Tăng số worker giảm backlog ngắn hạn nhưng lại làm DB pool bão hòa.
-- Thêm index làm query đọc nhanh hơn nhưng tăng chi phí ghi và maintenance.
+- Larger batch inserts cut round trips yet create burstier WAL/disk writes.
+- Caching hot keys relieves DB reads yet turns cache nodes/networks into hotspots.
+- Adding shards spreads writes yet increases fan-out reads and aggregation cost.
+- Serialized queues cut DB lock contention yet build queue lag on hot keys.
+- Adding workers drains short-term queues yet saturates the DB pool.
+- Adding indexes speeds reads yet slows writes and maintenance.
 
-Sau mỗi thay đổi cần đo lại toàn bộ đường đi request, đặc biệt **p99, throughput thành công, lỗi, retry và độ mới của dữ liệu**.
+After any change, re-measure the full request path—especially **p99, successful throughput, errors, retries, and data freshness**.
 
-## 17. Checklist khi thiết kế persistence chịu tải lệch
+## 17. Checklist for Designing Persistence Under Skewed Load
 
-Trước khi thay index, partition key, cache policy hay connection pool, hãy kiểm tra:
+Before modifying indexes, partition keys, cache policies, or connection pools, verify:
 
-1. **Đã đo phân bố request theo key/tenant/shard chưa?** Đếm theo thời gian, phân biệt đọc/ghi và các burst.
-2. **Đã phân biệt phân bố dữ liệu và phân bố truy cập chưa?** Tenant nhiều bản ghi không nhất thiết là tenant có QPS cao nhất.
-3. **Hotspot nằm chính xác ở đâu?** Row lock, index page, partition, shard, cache node, queue hay pool?
-4. **Đã xem execution plan và thống kê giá trị chưa?** `pg_stats`, `pg_stat_statements`, `EXPLAIN`, query tracing có được dùng đúng ngữ cảnh không?
-5. **Có một hoặc vài hot key không?** Nếu có, hash sharding toàn bộ bảng có thực sự chia được tải của các key đó không?
-6. **Có invariant nghiệp vụ cần bảo vệ không?** Số dư/tồn kho/unique constraint có được kiểm tra bằng thao tác nguyên tử ở nguồn authoritative không?
-7. **Transaction có quá dài không?** Có gọi HTTP, chờ queue, xử lý file hoặc sleep khi đang giữ DB lock/connection không?
-8. **Index mới có lợi cho đọc nhưng làm ghi chậm không?** Đã đo page/index size, WAL, cập nhật cột index và bloat chưa?
-9. **Partition/shard key có giúp truy vấn phổ biến không?** Có giữ locality của join, tránh fan-out quá lớn và hỗ trợ pruning không?
-10. **Hot tenant được cô lập hay được tăng throughput?** Hai mục tiêu này có giải pháp khác nhau; đã công bố rõ chưa?
-11. **Đã cân nhắc cache stampede và stale reads chưa?** Không đưa dữ liệu chưa commit vào cache và có chính sách invalidation/TTL đúng SLA.
-12. **Đã đặt giới hạn concurrency và backpressure chưa?** Không để queue vô hạn hoặc để hàng nghìn request cùng đợi một row lock.
-13. **Batch/sharding có làm hỏng idempotency không?** Retry cùng event có tăng counter, tạo đơn hoặc ghi event hai lần không?
-14. **Có thử failure/rebalance chưa?** Chuyển shard, crash sau commit, mất ACK, cache outage và consumer duplicate được xử lý thế nào?
-15. **Đã đo trước/sau công bằng chưa?** Giữ cùng workload, correctness, cấu hình và cửa sổ thời gian đo; báo cả p99 và throughput.
-16. **Có kế hoạch rollback và repair không?** Thay đổi routing, index hoặc key format phải có đường khôi phục đáng tin.
+1. **Measured request distribution per key/tenant/shard?** Tracked over short windows, separating reads from writes and capturing bursts.
+2. **Separated data skew from access skew?** Large storage tenants are not always the highest-QPS tenants.
+3. **Located the exact hotspot?** Row lock, index page, partition, shard, cache node, queue, or pool?
+4. **Inspected execution plans and value statistics?** Used `pg_stats`, `pg_stat_statements`, `EXPLAIN`, and query tracing appropriately.
+5. **Identified single hot keys?** If present, verify whether table-wide hash sharding actually splits their load.
+6. **Protected business invariants?** Enforced balances/inventory/uniqueness atomically at the authoritative source.
+7. **Checked transaction length?** Stripped HTTP calls, queue waits, file I/O, and sleeps out of DB locks/connections.
+8. **Measured write impact of new indexes?** Tracked page/index growth, WAL, indexed-column updates, and bloat.
+9. **Matched partition/shard keys to common queries?** Preserved join locality, bounded fan-out, and enabled pruning.
+10. **Clarified isolation vs. whale-tenant throughput?** Chosen designs matching the stated objective.
+11. **Addressed cache stampedes and stale reads?** Never cached uncommitted data; aligned invalidation/TTLs to SLAs.
+12. **Added concurrency caps and backpressure?** Prevented unbounded queues and lock stampedes.
+13. **Preserved idempotency across batching/sharding?** Verified retries never double-count, duplicate orders, or double-write events.
+14. **Tested failures and rebalancing?** Tested shard moves, post-commit crashes, lost ACKs, cache outages, and duplicate deliveries.
+15. **Conducted fair before/after benchmarks?** Held workloads, correctness checks, configs, and windows steady; reported p99 and throughput.
+16. **Prepared rollback and repair plans?** Ensured safe recovery for routing, index, or key changes.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Một bảng có 10 triệu sản phẩm nhưng 60% lượt GET chỉ đọc một sản phẩm. Vì sao tăng số partition theo `product_id` chưa chắc giảm độ trễ?
+**Question 1.** A table has 10 million products, yet 60% of GETs read one product. Why won't adding partitions by `product_id` necessarily reduce latency?
 
-**Gợi ý:** Partitioning có thể chia nhiều key, nhưng cùng một `product_id` vẫn đi đến một partition. Với điểm nóng đọc có thể cần cache/replica/routing; phải xác định bottleneck trước.
+**Hint:** Partitioning separates distinct keys, yet every hit for that `product_id` still lands on the same partition. Read hotspots often need caches/replicas/routing after pinpointing the bottleneck.
 
-**Câu 2.** `pg_stats` cho biết một tenant chiếm 40% số dòng. Có thể kết luận tenant đó chiếm 40% tải DB không?
+**Question 2.** `pg_stats` shows one tenant holds 40% of rows. Can you conclude that tenant drives 40% of DB load?
 
-**Gợi ý:** Không. `pg_stats` chủ yếu mô tả phân bố giá trị dữ liệu, không đo request QPS hay chi phí truy cập theo tenant. Cần instrumentation/tracing và metric workload.
+**Hint:** No. `pg_stats` reflects stored data values, not QPS or per-tenant execution cost. Use application instrumentation/tracing and workload metrics.
 
-**Câu 3.** Hai transaction cùng `UPDATE inventory` trên một hàng. Vì sao nâng connection pool từ 20 lên 200 có thể làm p99 xấu hơn?
+**Question 3.** Concurrent transactions `UPDATE inventory` on one row. Why can raising the connection pool from 20 to 200 worsen p99?
 
-**Gợi ý:** Nhiều connection hơn có thể chỉ tạo thêm transaction chờ row lock. Throughput của critical section không tăng theo pool size, còn memory/overhead và độ dài hàng chờ có thể tăng.
+**Hint:** More connections simply queue more transactions waiting on the same row lock. Critical-section throughput does not scale with pool size, while memory, overhead, and queue lengths grow.
 
-**Câu 4.** Tại sao hash partition theo `tenant_id` vẫn có thể khiến một partition nóng?
+**Question 4.** Why can hash partitioning by `tenant_id` still leave one partition hot?
 
-**Gợi ý:** Một tenant rất lớn vẫn rơi vào một partition. Hash phân tán nhiều tenant khác nhau, không chia tải của một tenant duy nhất.
+**Hint:** All rows for a giant tenant still hash to one partition. Hashing spreads distinct tenants, not load from one single tenant.
 
-**Câu 5.** Vì sao đổi khóa primary key tuần tự thành UUID ngẫu nhiên không luôn tăng hiệu năng insert?
+**Question 5.** Why does switching sequential primary keys to random UUIDs not always speed up inserts?
 
-**Gợi ý:** Có thể giảm tập trung vào trang cuối B-tree trong một số workload, nhưng làm mất locality, tăng kích thước index và I/O ngẫu nhiên. Cần profiling và benchmark trước.
+**Hint:** It can ease rightmost B-tree page contention in some workloads, yet destroys locality, bloats index size, and increases random I/O. Profile and benchmark first.
 
-**Câu 6.** Nếu counter được chia thành 16 stripe, việc tăng mỗi stripe bằng `UPDATE value=value+1` đã bảo đảm retry không cộng trùng chưa?
+**Question 6.** If a counter is split into 16 stripes updated via `UPDATE value=value+1`, do retries avoid double counting?
 
-**Gợi ý:** Chưa. `UPDATE ... +1` không idempotent; event/operation ID cần được deduplicate theo một phạm vi nguyên tử phù hợp.
+**Hint:** No. `UPDATE ... +1` is non-idempotent; deduplicate event/operation IDs atomically within a matching scope.
 
-**Câu 7.** Một cache key có hit rate 99%. Database vẫn có thể bị nghẽn khi key đó hết TTL không?
+**Question 7.** A cache key has a 99% hit ratio. Can the DB still choke when its TTL expires?
 
-**Gợi ý:** Có. Nhiều request đồng thời cache miss và cùng gọi DB (*stampede*). Single-flight, TTL jitter và backpressure có thể giảm tải.
+**Hint:** Yes. Concurrent misses flood the DB simultaneously (*stampede*). Use single-flight, TTL jitter, and backpressure.
 
-**Câu 8.** Vì sao `EXPLAIN (ANALYZE, BUFFERS)` không nên chạy tùy tiện với `DELETE` hoặc `UPDATE` ở production?
+**Question 8.** Why shouldn't `EXPLAIN (ANALYZE, BUFFERS)` be run casually on `DELETE` or `UPDATE` in production?
 
-**Gợi ý:** `ANALYZE` ở đây yêu cầu DB thực thi câu lệnh, có thể thay đổi dữ liệu và gây tác động thật. Cần test cô lập và hiểu rollback không hoàn tác mọi side effect.
+**Hint:** `ANALYZE` executes the statement, modifying data and creating real side effects. Test in isolation and remember rollbacks do not undo every side effect.
 
-**Câu 9.** Một câu SQL chạy 5 ms khi thử thủ công nhưng request production mất 3 giây. Cần đo thêm những gì?
+**Question 9.** A SQL query takes 5 ms manually yet production requests take 3 seconds. What else should you measure?
 
-**Gợi ý:** Pool acquisition, queue wait, lock wait, transaction duration, số câu SQL trên request, network, dữ liệu và concurrency thực tế; 5 ms độc lập không đại diện cho đường đi production.
+**Hint:** Pool acquisition, queue waits, lock waits, transaction duration, queries per request, network, realistic data skew, and concurrency; an isolated 5 ms run does not represent production paths.
 
-**Câu 10.** Vì sao queue tuần tự theo `product_id` vừa có thể giúp, vừa có thể trở thành điểm nóng mới?
+**Question 10.** Why can a sequential per-`product_id` queue both help and become a new hotspot?
 
-**Gợi ý:** Nó giới hạn transaction cùng tranh chấp trong DB, nhưng một hot key có thể vượt tốc độ xử lý của một lane và tích backlog; vẫn cần idempotency, failover và giới hạn queue.
+**Hint:** It caps concurrent DB lock contention, yet a viral key can exceed one lane's drain rate and build deep backlogs; idempotency, failover, and queue limits remain essential.
 
-**Câu 11.** Dùng thêm read replica có bảo đảm `POST` thành công rồi `GET` ngay luôn thấy dữ liệu mới không?
+**Question 11.** Does adding read replicas guarantee a `GET` right after a successful `POST` sees the new write?
 
-**Gợi ý:** Không. Replica có thể lag; cần đường đọc authoritative hoặc session version/read-your-writes phù hợp cho endpoint đó.
+**Hint:** No. Replicas can lag; route read-your-writes paths to the authoritative primary or enforce session versions.
 
-**Câu 12.** Một thay đổi giảm p99 40% nhưng làm sai số dư sau các lần retry. Có được xem là thành công không?
+**Question 12.** A change cuts p99 by 40% yet corrupts balances after retries. Is it a success?
 
-**Gợi ý:** Không. Kết quả tối ưu phải giữ invariant, idempotency và durability đúng hợp đồng; hiệu năng chỉ có ý nghĩa khi tính đúng đắn không bị phá.
+**Hint:** No. Optimizations must preserve invariants, idempotency, and durability per contract; performance means nothing if correctness breaks.
 
-**Điểm cần ghi nhớ:** **Hiệu năng persistence chịu ảnh hưởng mạnh bởi phân bố truy cập, không chỉ kích thước dữ liệu hay số lượng index.** Hãy đo hot key/tenant/shard cùng lock, I/O, pool và p99; phân biệt điểm nóng đọc với điểm nóng ghi; lựa chọn partitioning, caching, batching, salting hoặc queue phù hợp; và luôn kiểm chứng rằng tối ưu không làm mất tính nguyên tử, nhất quán, bảo mật hay khả năng khôi phục.
-
-
-
-
-
-
+**Key takeaway:** **Persistence performance is heavily shaped by access distribution, not only data size or index count.** Measure hot keys/tenants/shards alongside locks, I/O, pools, and p99; separate read hotspots from write hotspots; apply fitting partitioning, caching, batching, salting, or queues; and always verify optimizations preserve atomicity, consistency, security, and recoverability.

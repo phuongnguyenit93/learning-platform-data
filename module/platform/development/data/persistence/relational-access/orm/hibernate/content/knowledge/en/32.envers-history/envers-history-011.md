@@ -1,45 +1,45 @@
-# Phân biệt Envers, event sourcing và nhật ký phục vụ tuân thủ
+# Distinguishing Envers, Event Sourcing, and Compliance Audit Logs
 
-Khi xây dựng ứng dụng Java với Hibernate, một yêu cầu quen thuộc là: **“Cần lưu lịch sử mọi thay đổi để sau này biết chuyện gì đã xảy ra.”** Câu này nghe đơn giản nhưng có thể đại diện cho ba nhu cầu rất khác nhau:
+When building a Java application with Hibernate, a familiar requirement is: **"We need to save the history of all changes so later we know what happened."** That sentence sounds simple yet can represent three very different needs:
 
-1. Muốn biết **một entity trong database đã có trạng thái gì ở một thời điểm hoặc revision trước đây**.
-2. Muốn mô hình hóa toàn bộ nghiệp vụ bằng **chuỗi sự kiện đã xảy ra**, từ đó xây dựng lại trạng thái hiện tại.
-3. Muốn có **bằng chứng kiểm toán và truy vết** ai đã thực hiện hành động nào, khi nào, vì sao, có thành công hay không, và bản ghi có bị sửa/xóa trái phép không.
+1. Wanting to know **what state an entity in the database had at a previous point in time or revision**.
+2. Wanting to model the entire domain via **an immutable sequence of events that occurred**, from which current state is constructed.
+3. Wanting **audit evidence and traceability** of who performed which action, when, why, whether it succeeded or failed, and whether records suffered unauthorized edits/deletions.
 
-Ba hướng tiếp cận phổ biến tương ứng là:
+The three corresponding common approaches are:
 
-- **Hibernate Envers:** audit lịch sử thay đổi của các entity JPA/Hibernate được đánh dấu theo dõi.
-- **Event sourcing:** lưu các sự kiện nghiệp vụ không thể bỏ qua làm nguồn sự thật để tính lại trạng thái.
-- **Nhật ký phục vụ tuân thủ** (*compliance/security audit log*): thu thập bằng chứng theo các yêu cầu bảo mật, pháp lý, nội bộ và vận hành; thường cần khả năng chống giả mạo, phân quyền độc lập và retention rõ ràng.
+- **Hibernate Envers:** auditing state change history of JPA/Hibernate entities marked for tracking.
+- **Event sourcing:** storing unskippable business events as the source of truth to recompute state.
+- **Compliance audit log** (*compliance/security audit log*): collecting evidence per security, legal, internal, and operational requirements; usually requiring tamper resistance, independent access control, and explicit retention.
 
-Chúng có thể cùng tồn tại nhưng **không có cái nào tự động thay thế hoàn toàn hai cái còn lại**.
+They can coexist, yet **none automatically replaces the other two completely**.
 
-Ví dụ: một đơn hàng chuyển từ `DRAFT` sang `PAID`. Envers có thể lưu bản sao giá trị `status=PAID` ở revision mới. Event sourcing có thể lưu sự kiện `PaymentCaptured` chứa định danh giao dịch thanh toán và quyết định nghiệp vụ. Audit log có thể lưu bằng chứng rằng request của người dùng X với quyền Y đã gửi lệnh xác nhận thanh toán, kết quả authorization và correlation ID — kể cả khi request bị từ chối và không hề có entity update.
+For example, an order transitions from `DRAFT` to `PAID`. Envers can save a copy of `status=PAID` at a new revision. Event sourcing can store a `PaymentCaptured` event carrying the payment transaction identifier and business decision. An audit log can store evidence that a request from user X with role Y submitted the confirm-payment command, the authorization outcome, and the correlation ID — even when the request was denied and no entity update happened at all.
 
-**Đích học của bài:** hiểu rõ nguồn sự thật, loại thông tin được lưu, phạm vi quan sát, cơ chế truy vấn và mức tin cậy của từng cách; biết chọn công nghệ theo yêu cầu thực tế, thiết kế kết hợp khi cần, và tránh dùng Envers như một “event store” hoặc một hệ thống compliance log mặc định.
+**Lesson goal:** understand the source of truth, types of data stored, observation scope, query mechanisms, and trust level of each approach; know how to choose technologies by real requirements, combine them when needed, and avoid using Envers as an "event store" or a default compliance log system.
 
-> **Bối cảnh phiên bản:** ví dụ dùng Jakarta Persistence và Hibernate Envers theo cách dùng phổ biến trên Hibernate 6.x/7.x. Hibernate 5.x thường dùng namespace `javax.persistence`, dependency/một số API/configuration khác. Cần kiểm tra Javadocs và migration guide đúng phiên bản đang chạy, nhất là khi tự tạo revision entity, cấu hình audit strategy hoặc xử lý lazy associations.
+> **Version context:** examples use Jakarta Persistence and Hibernate Envers as commonly used on Hibernate 6.x/7.x. Hibernate 5.x typically uses the `javax.persistence` namespace and has different dependencies/some APIs/configurations. Check Javadocs and migration guides for your exact running version, especially when creating custom revision entities, configuring audit strategies, or handling lazy associations.
 
 ---
 
-## 1. Trả lời nhanh: ba cơ chế trả lời ba câu hỏi khác nhau
+## 1. Quick Answer: Three Mechanisms Answer Three Different Questions
 
-| Câu hỏi | Envers | Event sourcing | Audit log phục vụ tuân thủ |
+| Question | Envers | Event Sourcing | Compliance Audit Log |
 | --- | --- | --- | --- |
-| “Entity Order#10 có giá trị gì trước lần sửa?” | Rất phù hợp | Có thể tái dựng bằng replay | Có thể, nếu log lưu đủ dữ liệu |
-| “Vì sao Order được thanh toán?” | Không nhất thiết biết | Sự kiện nghiệp vụ có thể giải thích | Ghi actor/lý do/quyết định, nếu được thiết kế |
-| “Tính lại state từ đầu được không?” | Không phải mục đích thiết kế | Là nguyên tắc trung tâm | Không phải mặc định |
-| “Ai đọc hồ sơ nhạy cảm này?” | Không theo dõi SELECT thông thường | Không tự theo dõi đọc | Phải ghi bằng cơ chế access audit |
-| “Ai thử sửa nhưng bị từ chối?” | Không có entity change thì thường không có revision | Thường không có domain event thành công | Có thể/đôi khi phải ghi cả failed attempt |
-| “Có bằng chứng bản ghi không bị sửa bởi DBA?” | Không tự bảo đảm | Không tự bảo đảm | Cần các kiểm soát bảo vệ tính toàn vẹn |
-| “Có thể rollback transaction ghi không?” | Audit row thường rollback cùng entity | Event append cũng có transaction semantics | Failure/security logs có thể cần ghi độc lập |
-| “Ai là nguồn sự thật?” | Thường là các bảng entity hiện tại | Event stream | Phụ thuộc phạm vi chứng cứ, không mặc định là nguồn domain state |
+| "What value did Order#10 have before the edit?" | Very suitable | Can reconstruct by replay | Possible, if log stores enough data |
+| "Why was the Order paid?" | Does not necessarily know | Business event can explain | Records actor/reason/decision, if designed |
+| "Can state be recomputed from scratch?" | Not its design goal | Central principle | Not by default |
+| "Who read this sensitive record?" | Does not track normal SELECTs | Does not auto-track reads | Must be logged by access audit mechanism |
+| "Who tried to edit yet was denied?" | No entity change usually means no revision | Usually no successful domain event | Can/sometimes must log failed attempts too |
+| "Is there proof records were not edited by a DBA?" | Not guaranteed automatically | Not guaranteed automatically | Needs integrity protection controls |
+| "Can the write transaction roll back?" | Audit row normally rolls back with entity | Event append also has transaction semantics | Failure/security logs may need independent writes |
+| "What is the source of truth?" | Usually current entity tables | Event stream | Depends on evidence scope; not domain state source by default |
 
-**Quy tắc thực hành:** trước khi chọn công nghệ, hãy viết lại yêu cầu dưới dạng một câu hỏi có thể kiểm chứng, thay vì dùng từ “audit” chung chung.
+**Practical rule:** before choosing a technology, rewrite the requirement as a verifiable question instead of using the generic word "audit".
 
-## 2. Ba tầng dữ liệu trong một ứng dụng
+## 2. Three Data Layers in an Application
 
-Một hệ thống có thể có sơ đồ:
+A system may have this architecture:
 
 ```mermaid
 flowchart TB
@@ -53,21 +53,21 @@ flowchart TB
     L --> I["Protected audit storage / SIEM / Archive"]
 ```
 
-Đây là sơ đồ **hệ thống kết hợp**, không phải mô hình bắt buộc mọi ứng dụng đều cần.
+This diagram shows a **combined system**, not a mandatory pattern for every application.
 
-- Các bảng entity chứa **trạng thái hiện tại**.
-- Các bảng Envers chứa **lịch sử revision của những entity đã audited**.
-- Event store chứa **các sự kiện nghiệp vụ** nếu kiến trúc chọn event sourcing.
-- Outbox có thể chuyển domain/integration events sang broker một cách đáng tin; chỉ dùng outbox **không có nghĩa hệ thống là event-sourced**.
-- Security/compliance log lưu **bằng chứng tương tác, truy cập và kết quả xử lý** theo yêu cầu kiểm soát.
+- Entity tables hold **current state**.
+- Envers tables hold **revision history of audited entities**.
+- The event store holds **business events** if the architecture chooses event sourcing.
+- Outbox can reliably deliver domain/integration events to a broker; using outbox alone **does not mean the system is event-sourced**.
+- Security/compliance logs store **interaction, access, and outcome evidence** per control requirements.
 
-Một thiết kế đơn giản có thể chỉ cần bảng entity và Envers. Một hệ thống tài chính hoặc có yêu cầu truy vết nghiêm ngặt có thể cần cả nhật ký riêng và event-oriented architecture.
+A simple design may only need entity tables and Envers. A financial system or one with strict traceability rules may need both dedicated audit logs and an event-oriented architecture.
 
-## 3. Từ vựng cơ bản
+## 3. Basic Vocabulary
 
-### Current state
+### Current State
 
-Trạng thái hiện tại được query trực tiếp từ bảng nghiệp vụ, ví dụ:
+Current state queried directly from the business table, for example:
 
 ```sql
 SELECT id, status, total_amount
@@ -77,33 +77,33 @@ WHERE id = 10;
 
 ### Revision
 
-Một lần thay đổi được Envers ghi nhận theo **revision number** và metadata liên quan. Nhiều audited entities được thay đổi trong cùng transaction thường chia sẻ một revision.
+A change milestone recorded by Envers with a **revision number** and related metadata. Multiple audited entities modified in the same transaction typically share one revision.
 
-### Audit row
+### Audit Row
 
-Một bản ghi trong bảng audit của một entity, chẳng hạn `purchase_orders_AUD`. Nó mang state của entity ở revision tương ứng theo chiến lược lưu trữ.
+A record in an entity's audit table, such as `purchase_orders_AUD`. It carries the entity's state at the corresponding revision per storage strategy.
 
-### Domain event
+### Domain Event
 
-Một **sự kiện nghiệp vụ đã xảy ra**, có ý nghĩa domain, ví dụ `PaymentCaptured`, `OrderCancelled` hoặc `CreditLimitChanged`.
+A **business event that has occurred**, carrying domain meaning, such as `PaymentCaptured`, `OrderCancelled`, or `CreditLimitChanged`.
 
-### Event stream
+### Event Stream
 
-Chuỗi events cho một aggregate/stream identity, được append theo thứ tự với quy tắc concurrency.
+A sequence of events for an aggregate/stream identity, appended in order under concurrency rules.
 
-### Projection/read model
+### Projection/Read Model
 
-Dữ liệu được xây từ event stream hoặc query để phục vụ đọc. Trong event sourcing, current state thường là kết quả replay/snapshot+replay.
+Data built from an event stream or queries to serve reads. In event sourcing, current state is typically the result of replay or snapshot+replay.
 
-### Compliance/security audit record
+### Compliance/Security Audit Record
 
-Thông tin có thể dùng làm chứng cứ: actor, action, resource, thời điểm, kết quả, lý do, nguồn, correlation ID, và bằng chứng về nguồn gốc/tính toàn vẹn.
+Information usable as evidence: actor, action, resource, time, outcome, reason, source, correlation ID, and provenance/integrity metadata.
 
-**Revision**, **domain event** và **audit record** không phải ba tên cho cùng một object.
+**Revision**, **domain event**, and **audit record** are not three names for the same object.
 
-## 4. Ví dụ xuyên suốt: đơn hàng được thanh toán
+## 4. Running Example: An Order Gets Paid
 
-Giả sử một đơn hàng có:
+Suppose an order has:
 
 ```text
 Order ID: 10
@@ -111,7 +111,7 @@ Status: DRAFT
 Total: 250.00 USD
 ```
 
-Một request thanh toán dẫn tới:
+A payment request leads to:
 
 ```text
 DRAFT -> PAID
@@ -120,16 +120,16 @@ Actor: user-42
 Request: req-9fe
 ```
 
-Ba cách ghi thông tin:
+Three ways to record the information:
 
-**Envers** có thể lưu:
+**Envers** might store:
 
 ```text
 REV=102, REVTYPE=MOD
 order_id=10, status=PAID, total_amount=250.00
 ```
 
-**Event sourcing** có thể lưu:
+**Event sourcing** might store:
 
 ```json
 {
@@ -146,7 +146,7 @@ order_id=10, status=PAID, total_amount=250.00
 }
 ```
 
-**Audit log** có thể lưu:
+**Audit log** might store:
 
 ```json
 {
@@ -161,19 +161,19 @@ order_id=10, status=PAID, total_amount=250.00
 }
 ```
 
-Các giá trị trên là dữ liệu **minh họa**. Một bản ghi tuân thủ thật cần schema, phân quyền, nguồn thời gian, integrity controls, retention và validation phù hợp.
+These values are **illustrative** data. A real compliance record needs appropriate schema, access control, time source, integrity controls, retention, and validation.
 
-Khác biệt lớn nhất: Envers cho thấy **state thay đổi thế nào**; event sourcing ghi **business fact nào khiến state thay đổi**; audit log cố gắng chứng minh **hành động và người/nguồn thực hiện trong bối cảnh nào**.
+The biggest difference: Envers shows **how state changed**; event sourcing records **which business fact caused state to change**; an audit log aims to prove **who/what source performed which action and in what context**.
 
 ---
 
-## 5. Envers hoạt động ở tầng nào?
+## 5. At Which Layer Does Envers Operate?
 
-Hibernate Envers là module mở rộng lịch sử cho các entity JPA/Hibernate.
+Hibernate Envers is a history extension module for JPA/Hibernate entities.
 
-Khi entity/field được đánh dấu `@Audited` và thay đổi thông qua lifecycle ORM được Envers hỗ trợ, Envers ghi lịch sử vào các bảng audit trong cùng đơn vị transaction tương ứng.
+When an entity/field is marked `@Audited` and modified through an ORM lifecycle supported by Envers, Envers writes history into audit tables within the corresponding transaction unit.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.*;
@@ -211,7 +211,7 @@ public class PurchaseOrder {
     public void markPaid() {
         if (status != OrderStatus.DRAFT) {
             throw new IllegalStateException(
-                "Chỉ đơn DRAFT mới được thanh toán"
+                "Only DRAFT orders can be paid"
             );
         }
 
@@ -220,18 +220,18 @@ public class PurchaseOrder {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Entity được audit nhờ `@Audited`.
-- `status`, `totalAmount` và những thuộc tính được audit khác có thể có state lịch sử.
-- `ephemeralUiHint` không được Envers audit vì `@NotAudited`.
-- Không có yêu cầu nghiệp vụ đặt domain event type hoặc event stream chỉ để Envers hoạt động.
+- The entity is audited via `@Audited`.
+- `status`, `totalAmount`, and other audited properties can have historical states.
+- `ephemeralUiHint` is not audited by Envers due to `@NotAudited`.
+- No domain event type or event stream is required just for Envers to work.
 
-**Envers là cơ chế lưu lịch sử ORM-managed state**, không phải một service ghi mọi thao tác đối với database.
+**Envers is a mechanism for storing ORM-managed state history**, not a service logging every operation against the database.
 
-## 6. Dependency Envers phải khớp Hibernate ORM
+## 6. Envers Dependency Must Match Hibernate ORM
 
-Với Hibernate ORM 6/7, artifact thông dụng là:
+With Hibernate ORM 6/7, the standard artifact is:
 
 ```kotlin
 dependencies {
@@ -239,58 +239,58 @@ dependencies {
 }
 ```
 
-Khi dùng Spring Boot BOM/dependency management phù hợp, version có thể được quản lý tập trung. Nếu khai version thủ công, `hibernate-envers` và `hibernate-core` cần tương thích, thường cùng dòng version.
+When using an appropriate Spring Boot BOM/dependency management, versions are centrally managed. If declaring versions manually, `hibernate-envers` and `hibernate-core` must be compatible, usually the same release line.
 
-Với Hibernate 5, tọa độ dependency và namespace có thể khác. Không trộn `hibernate-envers` 5.x với `hibernate-core` 6.x.
+With Hibernate 5, dependency coordinates and namespaces may differ. Do not mix `hibernate-envers` 5.x with `hibernate-core` 6.x.
 
-Bật Envers không đồng nghĩa Hibernate tự audit mọi entity: phải cấu hình mapping/thành phần thực tế theo công nghệ đang dùng. Trong ứng dụng production, schema audit table nên được tạo bởi migration kiểm soát được, thay vì tự động `hbm2ddl.auto=update` không qua review.
+Enabling Envers does not mean Hibernate automatically audits all entities: actual mappings/components must be configured per the tech stack in use. In production applications, audit table schemas should be created via controlled migrations rather than unreviewed `hbm2ddl.auto=update`.
 
-## 7. Envers tạo những bảng gì?
+## 7. Which Tables Does Envers Create?
 
-Với mapping mặc định, có thể thấy:
+With default mappings, you may see:
 
 ```text
-purchase_orders          -- bảng current state
-purchase_orders_AUD      -- lịch sử trạng thái đã audit
-REVINFO                  -- metadata về revisions
+purchase_orders          -- current state table
+purchase_orders_AUD      -- audited state history
+REVINFO                  -- revision metadata
 ```
 
-Tên thực tế có thể được tùy biến bằng annotation/property và naming strategy.
+Actual names can be customized via annotations/properties and naming strategies.
 
-Một audit row thường có:
+An audit row typically has:
 
-| Cột | Vai trò |
+| Column | Role |
 | --- | --- |
-| `id` | Identifier của entity được audit |
+| `id` | Identifier of the audited entity |
 | `REV` | Revision number |
-| `REVTYPE` | Loại thay đổi: add, modify, delete |
-| `status` | Giá trị trạng thái của entity tại revision |
-| `total_amount` | Giá trị thuộc tính được audit |
-| Các cột khác | State của những thuộc tính audit phù hợp mapping |
+| `REVTYPE` | Change type: add, modify, delete |
+| `status` | Entity status value at the revision |
+| `total_amount` | Audited property value |
+| Other columns | States of audited properties per mapping |
 
-Bảng revision metadata có thể chứa:
+The revision metadata table can contain:
 
-| Cột | Vai trò |
+| Column | Role |
 | --- | --- |
 | `REV` | Revision identifier |
-| `REVTSTMP` | Timestamp của revision |
-| Thuộc tính bổ sung | Actor, tenant, correlation ID... nếu custom revision entity |
+| `REVTSTMP` | Revision timestamp |
+| Additional properties | Actor, tenant, correlation ID... if using a custom revision entity |
 
-Đây là cấu trúc khái niệm. Với association/mapping phức tạp, Envers có thể sinh thêm audit join tables; tên cột, khóa và indexing phụ thuộc schema/mapping.
+This is a conceptual structure. With complex associations/mappings, Envers can generate additional audit join tables; column names, keys, and indexing depend on schema/mapping.
 
 ### `REVTYPE`
 
-Các giá trị enum Envers:
+Envers enum values:
 
-- `ADD`: entity được thêm.
-- `MOD`: entity bị sửa.
-- `DEL`: entity bị xóa.
+- `ADD`: entity was added.
+- `MOD`: entity was modified.
+- `DEL`: entity was deleted.
 
-Không hiểu `REVTYPE=MOD` như “PaymentCaptured”. Nó chỉ nói có một **entity modification**, không giải thích domain cause.
+Do not read `REVTYPE=MOD` as "PaymentCaptured". It only states there was an **entity modification**, without explaining the domain cause.
 
-## 8. Một revision không đồng nghĩa một API request
+## 8. One Revision Is Not Synonymous with One API Request
 
-Trong một transaction:
+Inside a transaction:
 
 ```java
 @Transactional
@@ -307,27 +307,27 @@ public void payOrder(Long orderId) {
 }
 ```
 
-Nếu cả Order và Payment đều được audited, Envers có thể ghi nhiều audit rows thuộc **cùng một revision number** cho các thay đổi audited trong transaction.
+If both Order and Payment are audited, Envers can write multiple audit rows sharing **the same revision number** for audited changes within the transaction.
 
-Một request có thể khởi tạo nhiều transactions; một transaction có thể xử lý nhiều commands; hệ thống có thể chạy background job không gắn HTTP request.
+One request can initiate multiple transactions; one transaction can handle multiple commands; the system can run background jobs untied to any HTTP request.
 
-Do đó không suy:
+Hence never infer:
 
 ```text
 1 HTTP request = 1 revision = 1 domain event
 ```
 
-Chúng là các ranh giới khác nhau.
+These are distinct boundaries.
 
-### Timestamp revision không phải timestamp pháp lý chắc chắn
+### Revision Timestamp Is Not Guaranteed Legal Timestamp
 
-Timestamp revision thường phản ánh thời điểm Hibernate tạo revision metadata, không mặc định là **thời điểm commit thực tế được hệ thống chứng thực** hoặc “thời điểm người dùng ấn nút”.
+Revision timestamps typically reflect when Hibernate created the revision metadata, not by default the **verified real database commit time** or "when the user clicked the button".
 
-Nếu cần thứ tự commit, transaction ID, nguồn giờ tin cậy hoặc timestamp chứng thực, phải thiết kế thêm.
+If commit ordering, transaction IDs, trusted time sources, or certified timestamps are needed, design them separately.
 
-## 9. Đọc entity ở một revision cụ thể
+## 9. Reading an Entity at a Specific Revision
 
-Envers cung cấp `AuditReader`:
+Envers provides `AuditReader`:
 
 ```java
 import org.hibernate.envers.AuditReader;
@@ -342,11 +342,11 @@ PurchaseOrder oldOrder = reader.find(
 );
 ```
 
-Ý nghĩa: đọc state lịch sử của PurchaseOrder theo revision yêu cầu, nếu entity tồn tại ở revision đó theo Envers semantics.
+Meaning: read PurchaseOrder's historical state at the requested revision, if the entity existed at that revision per Envers semantics.
 
-`reader.find(...)` **không** tự đảo ngược các giao dịch đã xảy ra. Kết quả phục vụ đọc, so sánh và tạo DTO lịch sử.
+`reader.find(...)` **does not** undo past transactions. Results serve for reading, comparing, and constructing historical DTOs.
 
-Để liệt kê revisions:
+To list revisions:
 
 ```java
 List<Number> revisions = reader.getRevisions(
@@ -355,11 +355,11 @@ List<Number> revisions = reader.getRevisions(
 );
 ```
 
-Có thể dùng số revision để xây màn hình “Xem các lần thay đổi”.
+Revision numbers can be used to build a "View change history" screen.
 
-### Lịch sử không phải bản ghi “before/after” do Envers tự giải thích
+### History Is Not a Self-Explaining "Before/After" Record from Envers
 
-Bạn có thể so sánh state tại revision trước và sau:
+You can compare state at prior and subsequent revisions:
 
 ```java
 PurchaseOrder before = reader.find(
@@ -371,11 +371,11 @@ PurchaseOrder after = reader.find(
 );
 ```
 
-Nhưng lý do chuyển trạng thái, lệnh nào được gửi, external payment reference hoặc actor không nhất thiết có trong hai snapshots.
+Yet the reason for the state transition, which command was sent, external payment references, or actor are not necessarily inside those two snapshots.
 
-## 10. Query lịch sử và loại thay đổi
+## 10. Querying History and Change Types
 
-Có thể query các revisions bằng `AuditQuery`:
+You can query revisions via `AuditQuery`:
 
 ```java
 import org.hibernate.envers.AuditReader;
@@ -389,7 +389,7 @@ AuditReader reader = AuditReaderFactory.get(em);
 List<Object[]> changes = reader.createQuery()
     .forRevisionsOfEntity(
         PurchaseOrder.class,
-        false, // trả entity + revision metadata + revision type
+        false, // returns entity + revision metadata + revision type
         true   // include deleted revisions
     )
     .add(AuditEntity.id().eq(orderId))
@@ -401,32 +401,32 @@ for (Object[] change : changes) {
     Object revisionMetadata = change[1];
     RevisionType type = (RevisionType) change[2];
 
-    // Chuyển snapshot + type + metadata thành DTO lịch sử.
+    // Map snapshot + type + metadata into a history DTO.
 }
 ```
 
-Khi tham số `selectEntitiesOnly=false`, Envers trả tuple gồm entity snapshot, revision entity và revision type theo query API tương ứng.
+When `selectEntitiesOnly=false`, Envers returns tuples of entity snapshot, revision entity, and revision type per the query API.
 
-Một màn hình audit trail cần phân trang và giới hạn dữ liệu: không trả tất cả lịch sử của một aggregate có hàng triệu revisions trong một request.
+An audit trail screen requires pagination and bounding: never return all history of an aggregate with millions of revisions in a single request.
 
-### Query theo revision hay theo wall-clock time?
+### Query by Revision or by Wall-Clock Time?
 
-`REV` là revision number logic. Có thể tìm các revision theo thời gian qua AuditReader/revision metadata, nhưng không được mặc định revision timestamp tương đương commit timestamp hay có thứ tự thời gian hoàn hảo giữa mọi node.
+`REV` is a logical revision number. You can look up revisions by time via AuditReader/revision metadata, yet never assume revision timestamps equal commit timestamps or maintain perfect chronological ordering across all nodes.
 
-Nếu báo cáo đòi thời điểm sự kiện nghiệp vụ phát sinh (*effective time*), cần ghi thuộc tính đó riêng.
+If reports demand when the business event took effect (*effective time*), store that attribute separately.
 
-## 11. Audit strategy: Default và Validity
+## 11. Audit Strategy: Default and Validity
 
-Envers có hai chiến lược audit phổ biến.
+Envers has two common audit strategies.
 
-| Chiến lược | Cách biểu diễn hiệu lực | Đánh đổi |
+| Strategy | How Validity Is Represented | Trade-Off |
 | --- | --- | --- |
-| `DefaultAuditStrategy` | Tìm audit row có revision lớn nhất không vượt revision cần đọc | Ghi đơn giản; truy vấn as-of có thể dùng subquery |
-| `ValidityAuditStrategy` | Ghi thời điểm bắt đầu/end revision cho mỗi khoảng hiệu lực | Query as-of có thể đơn giản/nhanh hơn; ghi cần cập nhật audit row trước |
+| `DefaultAuditStrategy` | Find audit row with highest revision not exceeding queried revision | Simple writes; as-of queries may use subqueries |
+| `ValidityAuditStrategy` | Record start and end revisions for each validity interval | As-of queries can be simpler/faster; writes must update prior audit row |
 
 ### Default
 
-Khái niệm:
+Concept:
 
 ```text
 Order#10:
@@ -434,14 +434,14 @@ REV 1: DRAFT
 REV 4: CONFIRMED
 REV 9: PAID
 
-Tại REV 6 -> CONFIRMED
+At REV 6 -> CONFIRMED
 ```
 
-Envers phải chọn row audit gần nhất không vượt `REV=6` và kiểm tra deletion semantics.
+Envers must pick the closest audit row not exceeding `REV=6` and check deletion semantics.
 
 ### Validity
 
-Khái niệm:
+Concept:
 
 ```text
 REV_START=1, REV_END=4: DRAFT
@@ -449,43 +449,43 @@ REV_START=4, REV_END=9: CONFIRMED
 REV_START=9, REV_END=NULL: PAID
 ```
 
-DB có thể tìm khoảng revision chứa thời điểm cần đọc.
+The DB can locate the revision interval containing the queried point.
 
-Cấu hình Hibernate-specific:
+Hibernate-specific configuration:
 
 ```properties
 spring.jpa.properties.org.hibernate.envers.audit_strategy=org.hibernate.envers.strategy.ValidityAuditStrategy
 ```
 
-Tên property/class và schema phải kiểm tra theo phiên bản. Chuyển từ Default sang Validity với bảng audit đã có dữ liệu không đơn thuần là thay property: có thể cần migration/backfill `REVEND` và indexes.
+Check property/class names and schema per version. Switching from Default to Validity when audit tables already contain data is not just changing a property: migrating/backfilling `REVEND` and indexes may be necessary.
 
-**Không chọn Validity chỉ vì tin rằng nó “phù hợp pháp lý hơn”.** Đây là lựa chọn cơ chế lưu trữ/truy vấn lịch sử, không phải cấp độ chứng cứ.
+**Do not pick Validity merely believing it is "more legally compliant".** It is a storage/query trade-off, not a higher level of evidence.
 
-## 12. Envers lưu state hay delta?
+## 12. Does Envers Store State or Deltas?
 
-Envers thường lưu state của audited properties tại các revisions. Nó không mặc định lưu một event nghiệp vụ có hành vi, lý do và toàn bộ input của command.
+Envers typically stores the state of audited properties at revisions. By default it does not store a business event containing behavior, reason, and all command inputs.
 
-Ví dụ:
+Example:
 
 ```text
 REV 30: status=DRAFT, total=250
 REV 31: status=PAID,  total=250
 ```
 
-Từ hai row có thể suy ra `status` đổi, nhưng không suy ra:
+From these two rows you can deduce `status` changed, yet cannot deduce:
 
-- Thanh toán bằng thẻ hay chuyển khoản?
-- Có bao nhiêu lần retry?
-- Payment gateway đã trả result nào?
-- User nào phê duyệt?
-- Thanh toán thành công trước hay sau khi reserve inventory?
-- Vì sao business rule cho phép chuyển status?
+- Was payment by card or bank transfer?
+- How many retries occurred?
+- What result did the payment gateway return?
+- Which user approved?
+- Did payment succeed before or after reserving inventory?
+- Why did business rules allow the status transition?
 
-Một số thông tin có thể được bổ sung bằng revision metadata hoặc entity fields, nhưng **audit snapshot không tự mang đầy đủ causal domain semantics**.
+Some info can be added via revision metadata or entity fields, yet **audit snapshots do not inherently carry full causal domain semantics**.
 
-### Modification flags
+### Modification Flags
 
-Envers hỗ trợ modification flags cho thuộc tính, ví dụ:
+Envers supports modification flags on properties, for example:
 
 ```java
 @Audited(withModifiedFlag = true)
@@ -495,7 +495,7 @@ public class PurchaseOrder {
 }
 ```
 
-Có thể truy vấn một property đã thay đổi bằng API như:
+You can query whether a property changed via an API such as:
 
 ```java
 reader.createQuery()
@@ -503,13 +503,13 @@ reader.createQuery()
     .add(AuditEntity.property("status").hasChanged());
 ```
 
-Điều này giúp biết field nào changed, nhưng không biến snapshot thành `PaymentCaptured` event. Tên các cột flag và support query phụ thuộc mapping/configuration.
+This helps tell which field changed, without turning a snapshot into a `PaymentCaptured` event. Flag column names and query support depend on mapping/configuration.
 
-## 13. Thêm actor, request ID và lý do vào Envers
+## 13. Adding Actor, Request ID, and Reason to Envers
 
-Envers default revision metadata **không tự biết authenticated user, ticket, mục đích thay đổi**. Bạn có thể mở rộng revision entity bằng `@RevisionEntity` và `RevisionListener`.
+Envers's default revision metadata **does not automatically know authenticated user, ticket, or change intent**. You can extend the revision entity with `@RevisionEntity` and `RevisionListener`.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```java
 import jakarta.persistence.Column;
@@ -571,22 +571,22 @@ public class ActorRevisionListener
 }
 ```
 
-`AuditContext` ở ví dụ là **một adapter do ứng dụng phải triển khai**; nó không phải class của Hibernate. Có thể tích hợp Spring Security/context propagation theo contract của ứng dụng.
+`AuditContext` in the example is **an adapter the application must implement**; it is not a Hibernate class. It can integrate Spring Security/context propagation per the application's contract.
 
-### Những lưu ý bắt buộc
+### Mandatory Notes
 
-- Revision listener có thể được gọi trong transaction/flush lifecycle; không dựa vào việc nó chạy đúng lúc controller bắt đầu.
-- Request context và thread-local có thể **không tồn tại** trong scheduled jobs, async tasks hoặc message consumers.
-- Actor ID phải đến từ nguồn đã được authentication/authorization xác thực; không tin giá trị client gửi tùy ý.
-- Một revision chứa nhiều entity changes trong cùng transaction, nên metadata ở revision level không thay thế thông tin actor cho từng operation nếu một transaction phục vụ nhiều actors (một thiết kế thường cần tránh).
-- Không gửi email, Kafka hoặc gọi remote service từ `newRevision(...)`.
-- Nếu actor/context thiếu ở một action cần compliance, phải có policy chặn hoặc đánh dấu lỗi; không âm thầm ghi `"unknown"` rồi coi đã đạt yêu cầu.
+- The revision listener can be called during transaction/flush lifecycle; do not assume it executes right when the controller begins.
+- Request context and thread-locals may **not exist** in scheduled jobs, async tasks, or message consumers.
+- Actor ID must come from an authenticated/authorized source; never trust arbitrary client-sent values.
+- One revision covers multiple entity changes in the same transaction, so revision-level metadata cannot substitute for per-operation actors if one transaction serves multiple actors (a design best avoided).
+- Never send emails, Kafka messages, or call remote services from `newRevision(...)`.
+- If actor/context is missing in a compliance-sensitive action, have a policy to block or flag the error; never silently write `"unknown"` and treat compliance as met.
 
-Custom revision metadata giúp lịch sử Envers hữu ích hơn nhưng vẫn chưa tạo ra **bằng chứng bất biến và đầy đủ** của compliance audit.
+Custom revision metadata makes Envers history more useful, yet still does not create **immutable, complete evidence** for compliance auditing.
 
-## 14. Envers không ghi SELECT/read access
+## 14. Envers Does Not Record SELECT/Read Access
 
-Envers chủ yếu quan sát những thay đổi state của audited entities thông qua ORM. Một request chỉ đọc:
+Envers primarily observes state changes of audited entities through the ORM. A read-only request:
 
 ```java
 @Transactional(readOnly = true)
@@ -596,46 +596,46 @@ public CustomerDto viewCustomer(Long id) {
 }
 ```
 
-không khiến Envers tự tạo revision chỉ vì có người đọc một hồ sơ.
+does not cause Envers to create a revision simply because someone viewed a record.
 
-Trong hệ thống có yêu cầu:
+In systems requiring:
 
-- Ai đã xem thông tin lương?
-- Ai đã xuất danh sách khách hàng?
-- Ai đã tải hồ sơ y tế?
-- Ai đã xem dữ liệu của tenant khác?
-- Có bao nhiêu lần đọc bị từ chối?
+- Who viewed salary data?
+- Who exported the customer list?
+- Who downloaded medical records?
+- Who viewed another tenant's data?
+- How many read requests were denied?
 
-cần **access audit** riêng tại API/security/query boundary, không chỉ `@Audited`.
+you need a dedicated **access audit** at the API/security/query boundary, not just `@Audited`.
 
-### Bài toán “đọc” còn khó hơn “ghi”
+### Auditing Reads Is Even Harder Than Auditing Writes
 
-Một câu SQL SELECT có thể trả hàng nghìn rows. DB audit ở mức statement biết câu query nhưng có thể không biết ứng dụng đã tiết lộ trường dữ liệu nào sau khi áp authorization/filter. API audit biết user và endpoint nhưng có thể không có toàn bộ IDs.
+A single SQL SELECT can return thousands of rows. Statement-level DB audits know the query yet may not know which fields the app exposed after applying authorization/filters. API audits know the user and endpoint yet may lack all returned IDs.
 
-Cần xác định granularity của bằng chứng:
+Define evidence granularity:
 
 - Request/resource-level.
 - Record-level.
-- Field-level hoặc category-level.
+- Field-level or category-level.
 - Export/bulk retrieval.
 - Administrative data access.
 
-Chi phí, privacy và khả năng bảo vệ log sẽ rất khác nhau.
+Storage costs, privacy, and log protection vary dramatically across these levels.
 
-## 15. Envers không mặc định bắt mọi đường ghi database
+## 15. Envers Does Not Capture Every Database Write Path by Default
 
-Một số đường cập nhật có thể bỏ qua entity lifecycle:
+Several update paths bypass the entity lifecycle:
 
 - JPQL/HQL bulk UPDATE/DELETE.
-- Native SQL qua `EntityManager.createNativeQuery` hoặc `Session.doWork`.
-- JDBC thuần.
-- Database trigger.
-- ETL/import chạy ngoài Hibernate.
-- Service khác ghi chung database.
+- Native SQL via `EntityManager.createNativeQuery` or `Session.doWork`.
+- Plain JDBC.
+- Database triggers.
+- External ETL/imports running outside Hibernate.
+- Other services writing to the shared database.
 - DBA/manual SQL.
-- Stored procedure có side effects.
+- Stored procedures with side effects.
 
-Ví dụ:
+Example:
 
 ```java
 em.createQuery(
@@ -648,19 +648,19 @@ em.createQuery(
 .executeUpdate();
 ```
 
-HQL bulk DML được thực hiện trực tiếp trên database và **không đồng nghĩa Envers ghi từng entity revision như khi update managed entity**.
+Bulk HQL DML executes directly against the database and **does not mean Envers writes per-entity revisions as when updating managed entities**.
 
-Nếu ứng dụng dùng bulk DML, không được quảng bá rằng “Envers theo dõi mọi thay đổi trong bảng” trừ khi hệ thống có một cơ chế bổ sung để audit những đường ghi ấy.
+If the application uses bulk DML, never advertise that "Envers tracks every change in the table" unless the system has a complementary mechanism auditing those write paths.
 
-### Tại sao đây là giới hạn thiết kế?
+### Why Is This a Design Limit?
 
-Envers tích hợp với persistence events của Hibernate để biết entity nào đã thay đổi. Một SQL UPDATE có predicate phức tạp có thể ảnh hưởng hàng triệu rows mà Hibernate không materialize mỗi entity. Để thu đầy đủ history ở database level, có thể cần DB trigger, CDC, temporal tables hoặc giải pháp auditing khác.
+Envers integrates with Hibernate persistence events to know which entities changed. An SQL UPDATE with a complex predicate can affect millions of rows without Hibernate materializing each entity. To capture complete database-level history, DB triggers, CDC, temporal tables, or another auditing solution may be needed.
 
-Ngay cả khi dùng DB triggers/CDC, vẫn cần giải quyết actor identity, integrity, tính đầy đủ và compliance semantics.
+Even when using DB triggers/CDC, you still must address actor identity, integrity, completeness, and compliance semantics.
 
-## 16. Envers và transaction rollback
+## 16. Envers and Transaction Rollback
 
-Nếu trong một transaction:
+If inside a transaction:
 
 ```java
 @Transactional
@@ -672,41 +672,41 @@ public void cancelOrder(Long id) {
 
     order.cancel();
 
-    throw new BusinessException("Không thể hoàn tất");
+    throw new BusinessException("Cannot complete");
 }
 ```
 
-và outer transaction rollback theo policy, cả thay đổi entity lẫn Envers audit writes thuộc transaction đó thông thường đều được rollback.
+and the outer transaction rolls back per policy, both entity changes and Envers audit writes belonging to that transaction normally roll back.
 
-Đây là điều tốt cho **lịch sử trạng thái đã commit**: không lưu một revision thể hiện thay đổi DB không bao giờ thành công.
+This is desirable for **committed state history**: no revision is saved showing a DB change that never succeeded.
 
-Nhưng với **compliance/security**, request bị từ chối hoặc transaction thất bại vẫn có thể cần lưu bằng chứng:
+Yet for **compliance/security**, rejected requests or failed transactions may still require evidence:
 
 ```text
-User X cố hủy Order#10
+User X tries to cancel Order#10
 Authorization: DENIED
-Entity state: không đổi
-Envers revision: không có
-Security audit event: có thể bắt buộc ghi
+Entity state: unchanged
+Envers revision: none
+Security audit event: may be mandatory to record
 ```
 
-Vì vậy không nên phụ thuộc Envers để ghi mọi unsuccessful attempt.
+Therefore, do not depend on Envers to log unsuccessful attempts.
 
-### Đừng ghi compliance audit “trong cùng transaction” rồi nghĩ sẽ còn sau rollback
+### Do Not Write Compliance Audits "in the Same Transaction" Expecting Them to Survive Rollback
 
-Nếu gọi `auditRepository.save(...)` cùng transaction nghiệp vụ và transaction rollback, audit record đó cũng có thể biến mất.
+If you call `auditRepository.save(...)` inside the business transaction and the transaction rolls back, that audit record can disappear too.
 
-Đối với failure/denial log, cần cơ chế ghi có failure isolation/acknowledgement phù hợp, ví dụ audit pipeline độc lập với action bị từ chối, có độ bền và cơ chế theo dõi lỗi.
+For failure/denial logging, use a write mechanism with appropriate failure isolation/acknowledgement, such as an audit pipeline independent of the rejected action, with durability and error monitoring.
 
-Ngược lại, nếu audit sự kiện `OrderPaid` khẳng định đã commit, phát nó **trước commit** vào pipeline độc lập cũng nguy hiểm vì có thể lưu sự kiện thành công của transaction về sau rollback. Phải phân loại **attempt** với **committed outcome**.
+Conversely, for `OrderPaid` success audits, publishing them **before commit** into an independent pipeline is also dangerous because it can record a success event for a transaction that later rolls back. Separate **attempts** from **committed outcomes**.
 
 ---
 
-## 17. Event sourcing là gì?
+## 17. What Is Event Sourcing?
 
-Event sourcing là một cách tổ chức persistence trong đó **chuỗi domain events đã xảy ra** là nguồn sự thật của trạng thái aggregate.
+Event sourcing is a persistence architecture where **the sequence of domain events that occurred** is the source of truth for aggregate state.
 
-Thay vì:
+Instead of:
 
 ```sql
 UPDATE purchase_orders
@@ -714,7 +714,7 @@ SET status = 'PAID'
 WHERE id = 10;
 ```
 
-là nguồn duy nhất của sự thật, hệ thống ghi một domain fact:
+being the sole source of truth, the system appends a domain fact:
 
 ```text
 OrderPlaced
@@ -723,7 +723,7 @@ PaymentAuthorized
 PaymentCaptured
 ```
 
-Trạng thái hiện tại có thể được tính bằng cách áp dụng lần lượt events.
+Current state can be computed by applying events sequentially.
 
 ```mermaid
 flowchart LR
@@ -735,9 +735,9 @@ flowchart LR
     P --> R["Current order read model"]
 ```
 
-Về nguyên tắc, event store là **bản ghi có thẩm quyền**; current-state table là projection/cache/read model có thể tái tạo từ event history (nếu events và các phụ thuộc cần thiết được giữ đầy đủ).
+In principle, the event store is the **authoritative record**; current-state tables are projections/caches/read models rebuildable from event history (provided events and necessary dependencies are preserved completely).
 
-### “Event” ở đây phải có ý nghĩa nghiệp vụ
+### "Events" Here Must Carry Business Meaning
 
 ```text
 Good:
@@ -751,11 +751,11 @@ FieldStatusSetToPaid
 EntityDirty
 ```
 
-Các dạng kỹ thuật không nhất thiết sai, nhưng nếu event store chỉ lưu “entity updated” kèm serialized snapshot mà không có semantics, lợi ích lớn nhất của event sourcing sẽ giảm mạnh.
+Technical shapes are not necessarily wrong, yet if an event store only stores "entity updated" with serialized snapshots and no semantics, the main value of event sourcing diminishes sharply.
 
-## 18. Một aggregate được khôi phục từ events
+## 18. Restoring an Aggregate from Events
 
-Một mô hình Java rất giản lược:
+A heavily simplified Java model:
 
 ```java
 sealed interface OrderEvent
@@ -814,31 +814,31 @@ public final class OrderState {
 }
 ```
 
-Mẫu trên minh họa replay, **không phải production state machine đầy đủ**. Nó chưa kiểm tra thứ tự, “không thể thanh toán order đã hủy”, event IDs, schema evolution, aggregate version hoặc nhiều đồng tiền.
+This pattern illustrates replay, **not a complete production state machine**. It omits ordering checks, "cannot pay a cancelled order", event IDs, schema evolution, aggregate versioning, or multiple currencies.
 
-### Command ≠ event
+### Command ≠ Event
 
-- Command: “Hãy thanh toán đơn hàng”.
-- Domain event: “Thanh toán đã được ghi nhận thành công”.
+- Command: "Pay the order".
+- Domain event: "Payment was successfully captured".
 
-Một command có thể bị từ chối, không sinh event thành công nào. Hoặc một command có thể sinh nhiều domain events trong cùng transaction.
+A command can be rejected, producing no success event. Or one command can emit multiple domain events in the same transaction.
 
-## 19. Event store phải có hợp đồng append và concurrency
+## 19. Event Stores Must Have Append and Concurrency Contracts
 
-Một event stream thường chứa:
+An event stream usually stores:
 
-| Field | Vai trò |
+| Field | Role |
 | --- | --- |
-| `event_id` | Định danh event, hỗ trợ deduplication |
+| `event_id` | Event identifier supporting deduplication |
 | `stream_id` | Aggregate/stream identifier |
-| `stream_version` | Vị trí/phiên bản trong stream |
-| `event_type` | Tên loại domain fact |
-| `schema_version` | Phiên bản payload |
-| `payload` | Dữ liệu cần replay/consume |
-| `metadata` | Actor/correlation/causation, theo contract |
-| `recorded_at` | Thời điểm lưu, theo nguồn đồng hồ được chọn |
+| `stream_version` | Position/version in stream |
+| `event_type` | Domain fact type name |
+| `schema_version` | Payload version |
+| `payload` | Data needed for replay/consumption |
+| `metadata` | Actor/correlation/causation per contract |
+| `recorded_at` | Storage timestamp per chosen clock source |
 
-Ví dụ DDL quan niệm:
+Conceptual DDL example:
 
 ```sql
 CREATE TABLE order_events (
@@ -853,22 +853,22 @@ CREATE TABLE order_events (
 );
 ```
 
-Đây là **schema minh họa**. Production event stores còn cần lưu metadata, indexes, retention/partitioning, payload serialization, uniqueness/idempotency, atomic append và safeguards cho multi-tenant.
+This is an **illustrative schema**. Production event stores also need metadata, indexes, retention/partitioning, payload serialization, uniqueness/idempotency, atomic append, and multi-tenant safeguards.
 
-### Optimistic concurrency
+### Optimistic Concurrency
 
-Giả sử stream `order-10` có version 7. Hai commands đồng thời muốn append version 8:
+Suppose stream `order-10` is at version 7. Two concurrent commands attempt to append version 8:
 
 ```text
 Command A: expectedVersion=7
 Command B: expectedVersion=7
 ```
 
-Chỉ một append nên được chấp nhận; command kia phải reload/re-evaluate business invariants hoặc báo conflict.
+Only one append should succeed; the other command must reload/re-evaluate business invariants or report conflict.
 
-Không giải quyết bằng cách đọc `MAX(stream_version)+1` rồi INSERT không có uniqueness/transaction protocol. Unique index là rào chắn cuối, nhưng application cần expected-version check và retry policy đúng.
+Do not solve this by reading `MAX(stream_version)+1` and INSERTing without uniqueness/transaction protocols. A unique index is the final guardrail, while applications need expected-version checks and proper retry policies.
 
-## 20. Replay khác đọc snapshot Envers
+## 20. Replay Differs from Reading Envers Snapshots
 
 **Envers:**
 
@@ -877,7 +877,7 @@ REV 10 -> OrderState {DRAFT, 250}
 REV 20 -> OrderState {PAID, 250}
 ```
 
-Muốn đọc trạng thái ở REV 20, query bản lịch sử tương ứng.
+To read state at REV 20, query the corresponding history row.
 
 **Event sourcing:**
 
@@ -888,28 +888,28 @@ PaymentAuthorized(...)
 PaymentCaptured(...)
     |
     v
-apply tất cả events theo thứ tự
+apply all events in order
     |
     v
 OrderState {PAID, 250}
 ```
 
-Sự khác biệt:
+Differences:
 
-- Envers có **historical state snapshots/revisions** sau các ORM changes.
-- Event sourcing có **facts và state transition logic**.
-- Event sourcing có thể tính lại read models theo một projection mới, miễn events chứa đủ thông tin.
-- Envers có thể so sánh field changes nhưng không bảo đảm đủ domain semantics để tái chạy business model.
+- Envers holds **historical state snapshots/revisions** after ORM changes.
+- Event sourcing holds **facts and state transition logic**.
+- Event sourcing can recompute read models for new projections, provided events hold enough info.
+- Envers can compare field changes, yet does not guarantee sufficient domain semantics to re-run the business model.
 
-### Không “replay side effects” bừa bãi
+### Never "Replay Side Effects" Carelessly
 
-Khi rebuild event-sourced state, `apply(event)` phải là phép biến đổi state deterministic và **không gửi email, gọi payment gateway hoặc phát hành hàng** một lần nữa.
+When rebuilding event-sourced state, `apply(event)` must be a deterministic state transformation and **must not send emails, call payment gateways, or ship goods** again.
 
-Side effects được xử lý ở command/workflow boundary hoặc projection consumer có idempotency. Replay events là tính lại state, không phải thực hiện lại nghiệp vụ ngoài thế giới.
+Side effects belong at command/workflow boundaries or idempotent projection consumers. Replaying events recomputes state, not re-executing external world actions.
 
-## 21. Snapshot trong event sourcing không làm event store biến mất
+## 21. Snapshots in Event Sourcing Do Not Eliminate the Event Store
 
-Event stream lớn có thể khiến replay từ đầu tốn thời gian. Event-sourced systems thường tạo snapshots:
+Long event streams can make replaying from the start slow. Event-sourced systems often create snapshots:
 
 ```text
 Snapshot at streamVersion=10,000
@@ -917,41 +917,41 @@ Snapshot at streamVersion=10,000
   = Current state at 10,123
 ```
 
-Snapshot là **tối ưu khôi phục**, không phải thay thế event history trong những hệ thống yêu cầu event store đầy đủ.
+Snapshots are a **recovery optimization**, not a replacement for event history in systems requiring a complete event store.
 
-Cần lưu:
+Store:
 
 - Snapshot schema version.
 - Last included event version.
 - Aggregate type/identity.
-- Checksum/validation nếu thiết kế yêu cầu.
-- Chính sách invalidation khi business rules/upcasters thay đổi.
+- Checksum/validation if design requires.
+- Invalidation policy when business rules/upcasters change.
 
-Nếu snapshot thiếu/tệ, hệ thống vẫn nên có con đường khôi phục từ events hợp lệ, trong phạm vi retention được cam kết.
+If snapshots are missing/corrupt, the system should still recover from valid events within committed retention bounds.
 
-## 22. Event sourcing có chi phí phát triển và vận hành lớn
+## 22. Event Sourcing Carries High Development and Operational Cost
 
-Không nên đưa event sourcing vào mọi CRUD service chỉ vì muốn lịch sử.
+Do not introduce event sourcing into every CRUD service merely to get history.
 
-Một số chi phí:
+Costs include:
 
-- Thiết kế event types có ý nghĩa domain bền vững.
+- Designing durable, domain-meaningful event types.
 - Expected-version optimistic concurrency.
-- Idempotency và duplicate event handling.
+- Idempotency and duplicate event handling.
 - Event schema evolution/upcasters.
 - Snapshot/replay performance.
-- Read projections và consistency delay.
-- Rebuild projections sau đổi logic.
-- Event ordering, partitioning và causal relationships.
-- GDPR/privacy, retention và quyền xóa trong append-only stream.
-- Monitoring corrupt streams, missing events và replay drift.
-- Khả năng audit có chứng cứ độc lập nếu có requirement tuân thủ.
+- Read projections and eventual consistency lag.
+- Rebuilding projections after logic changes.
+- Event ordering, partitioning, and causal relationships.
+- GDPR/privacy, retention, and erasure rights in append-only streams.
+- Monitoring corrupt streams, missing events, and replay drift.
+- Independent evidentiary auditing if compliance requires it.
 
-Với một ứng dụng quản lý nội bộ chỉ cần “xem giá trị hồ sơ trước lần cập nhật”, Envers thường là lựa chọn nhỏ hơn và có lợi hơn so với chuyển toàn bộ persistence sang event sourcing.
+For an internal management app that only needs "view record values before an update", Envers is usually smaller and more beneficial than rewriting all persistence around event sourcing.
 
-## 23. Domain events trong CRUD không đồng nghĩa event sourcing
+## 23. Domain Events in CRUD Do Not Equal Event Sourcing
 
-Một service có thể lưu entity hiện tại:
+A service can store current entities:
 
 ```java
 @Transactional
@@ -969,79 +969,79 @@ public void markPaid(Long orderId) {
 }
 ```
 
-Nếu `purchase_orders` vẫn là **nguồn sự thật**, còn `PaymentCapturedEvent` chỉ dùng để thông báo cho hệ thống khác, đây là một kiến trúc CRUD + domain/integration events + outbox — **không phải event sourcing** theo nghĩa đầy đủ.
+If `purchase_orders` remains **the source of truth**, while `PaymentCapturedEvent` only notifies other systems, this is a CRUD + domain/integration events + outbox architecture — **not event sourcing** in the full sense.
 
-### Đừng đánh đồng event-driven architecture và event sourcing
+### Do Not Equate Event-Driven Architecture with Event Sourcing
 
-| Event-driven | Event-sourced |
+| Event-Driven | Event-Sourced |
 | --- | --- |
-| Hệ thống phát/nhận events để phối hợp services | Event stream là nguồn sự thật để dựng lại state |
-| State có thể lưu trong bảng CRUD truyền thống | State hiện tại được diễn giải từ events |
-| Event retention có thể ngắn hoặc theo integration policy | Events cần được giữ đủ để rebuild theo contract |
-| Có thể không replay state | Replay/rebuild là năng lực cốt lõi |
-| Dễ thêm vào một service CRUD | Đòi thay đổi cách mô hình hóa persistence |
+| System emits/receives events to coordinate services | Event stream is the source of truth to rebuild state |
+| State may live in traditional CRUD tables | Current state is derived from events |
+| Event retention can be short or per integration policy | Events must be retained long enough to rebuild per contract |
+| May not replay state | Replay/rebuild is a core capability |
+| Easy to add to a CRUD service | Requires changing how persistence is modeled |
 
-Một hệ thống có thể **vừa event-driven vừa event-sourced**, nhưng hai nhãn không thay thế nhau.
+A system can be **both event-driven and event-sourced**, yet the two labels are not interchangeable.
 
-## 24. Envers có thể cùng tồn tại với event sourcing không?
+## 24. Can Envers Coexist with Event Sourcing?
 
-Có, nhưng nên biết mình đang lưu cái gì để tránh trùng lặp vô ích.
+Yes, provided you know what each stores to avoid pointless duplication.
 
-Một hệ thống event-sourced có thể:
+An event-sourced system can:
 
-- Lưu events làm nguồn sự thật.
-- Xây các projection vào relational tables.
-- Dùng Hibernate để đọc/ghi projection.
-- Dùng Envers cho một số projection tables nếu cần xem lịch sử thay đổi cách projection được áp dụng.
+- Store events as the source of truth.
+- Build projections into relational tables.
+- Use Hibernate to read/write projections.
+- Use Envers on certain projection tables if needing history of how a projection was updated.
 
-Tuy nhiên Envers history của projection **không phải nguồn sự thật gốc**. Nếu rebuild projection từ events, audit entries của projection có thể bị thay đổi/nhân lên tùy cách rebuild. Vì vậy có thể cần loại trừ auditing trong replay process hoặc phân biệt rebuild revisions với business changes.
+However, Envers history on a projection **is not the original source of truth**. Rebuilding projections from events can alter or multiply projection audit entries depending on how rebuilds run. You may need to disable auditing during replay or distinguish rebuild revisions from business changes.
 
-Ngược lại, một hệ thống CRUD có Envers có thể phát business events, nhưng không vì thế đã chuyển sang event sourcing.
+Conversely, a CRUD system with Envers can emit business events without thereby becoming event sourcing.
 
-### Chọn một canonical source of truth
+### Choose One Canonical Source of Truth
 
-Không nên có hai nguồn sự thật cạnh tranh:
+Never have two competing sources of truth:
 
 ```text
-Order table nói PAID
-Event stream nói CANCELLED
-Cả hai đều được coi là canonical
+Order table says PAID
+Event stream says CANCELLED
+Both treated as canonical
 ```
 
-Cần xác định rõ aggregate nào canonical ở event store hay current-state DB; nguồn còn lại được cập nhật như projection/derived view với cơ chế reconciliation.
+Explicitly designate for each aggregate whether the event store or current-state DB is canonical; the other updates as a projection/derived view with reconciliation.
 
 ---
 
-## 25. Nhật ký phục vụ tuân thủ là gì?
+## 25. What Is a Compliance Audit Log?
 
-Trong bài này, *compliance audit log* là hệ thống ghi bằng chứng phục vụ những yêu cầu được xác định bởi tổ chức, khách hàng, ngành nghề hoặc pháp luật.
+In this lesson, a *compliance audit log* is a system recording evidence to satisfy requirements set by the organization, customers, industry, or law.
 
-Nó khác với **application debug log**:
+It differs from **application debug logs**:
 
 ```text
 DEBUG: findById(10) took 7 ms
 ```
 
-và khác với **Envers revision**:
+and differs from **Envers revisions**:
 
 ```text
 REV 20, Order status=PAID
 ```
 
-Một bản ghi kiểm toán có thể cần:
+An audit record may need:
 
 ```text
 Actor:
-  người dùng, service account, role, session identity
+  user, service account, role, session identity
 
 Action:
-  đọc/sửa/xóa/xuất dữ liệu, phê duyệt, đăng nhập, thay quyền
+  read/modify/delete/export data, approve, login, change roles
 
 Target:
-  loại tài nguyên và ID, tenant hoặc phạm vi dữ liệu
+  resource type and ID, tenant or data scope
 
 Context:
-  request ID, IP/client context theo policy,
+  request ID, IP/client context per policy,
   business reason, approval/ticket reference
 
 Time:
@@ -1051,60 +1051,60 @@ Outcome:
   SUCCESS / DENIED / FAILED / PARTIAL
 
 Evidence:
-  changed fields hoặc hashes trước/sau theo policy,
+  changed fields or before/after hashes per policy,
   revision/transaction correlation,
   integrity metadata
 
 Control:
-  lưu giữ, quyền truy cập, chống sửa/xóa, tìm kiếm/khôi phục
+  retention, access control, tamper resistance, search/recovery
 ```
 
-**Không phải mọi hệ thống cần lưu tất cả trường trên.** Danh sách thực tế phụ thuộc chính sách cụ thể; logging quá nhiều dữ liệu nhạy cảm cũng là rủi ro bảo mật và riêng tư.
+**Not every system needs all fields above.** Actual schemas depend on specific policies; logging excessive sensitive data is itself a security and privacy risk.
 
-## 26. Ghi cả những hành động không thay đổi entity
+## 26. Recording Actions That Do Not Modify Entities
 
-Các sự kiện mà Envers không tự ghi nhưng compliance có thể yêu cầu:
+Events Envers does not automatically record yet compliance may mandate:
 
-| Hành động | Có thay đổi JPA entity không? | Có thể cần audit log riêng không? |
+| Action | Modifies a JPA Entity? | Might Need Separate Audit Log? |
 | --- | --- | --- |
-| Đăng nhập thất bại | Không | Có |
-| Xem hồ sơ khách hàng | Không | Có nếu policy yêu cầu |
-| Tải báo cáo chứa PII | Có thể không | Có |
-| Thay đổi vai trò truy cập | Có thể có | Có, cả actor và approval |
-| Request bị từ chối vì thiếu quyền | Không | Có |
-| Truy xuất dữ liệu qua DBA SQL console | Không qua Hibernate | Có, qua DB/security tooling |
-| Thay đổi cấu hình bảo mật | Không nhất thiết qua entity | Có |
-| Gửi lệnh thanh toán rồi timeout | Có thể transaction không commit | Có, với outcome phân biệt |
-| Background job xử lý dữ liệu | Có thể có | Có nếu phạm vi chính sách yêu cầu |
-| Tạo/sửa tài khoản qua service | Có thể có | Có thể kết hợp Envers và security audit |
+| Failed login | No | Yes |
+| Viewing customer profile | No | Yes if policy requires |
+| Downloading report containing PII | Probably not | Yes |
+| Changing access roles | Possibly yes | Yes, including actor and approval |
+| Request denied due to missing permission | No | Yes |
+| Querying data via DBA SQL console | Bypasses Hibernate | Yes, via DB/security tooling |
+| Changing security configuration | Not necessarily via entity | Yes |
+| Sending payment command then timing out | Transaction may not commit | Yes, with distinct outcome |
+| Background job processing data | Possibly yes | Yes if policy scope requires |
+| Creating/editing account via service | Possibly yes | Can combine Envers and security audit |
 
-Do đó “chúng ta đã gắn `@Audited` cho tất cả entities” **không đủ** để tuyên bố đã đáp ứng mọi yêu cầu kiểm toán.
+Thus "we put `@Audited` on all entities" **is not enough** to claim all audit requirements are met.
 
-## 27. Tính toàn vẹn của audit log là thuộc tính vận hành
+## 27. Audit Log Integrity Is an Operational Property
 
-Một bảng `audit_log` trong cùng database với ứng dụng có thể hữu ích, nhưng nếu application account/DBA có quyền UPDATE/DELETE audit rows, thì nó không tự là bằng chứng chống sửa đổi.
+An `audit_log` table in the same database as the application can help, yet if the application account or DBA has UPDATE/DELETE privileges on audit rows, it is not self-proving tamper-resistant evidence.
 
-Các lớp kiểm soát có thể cần:
+Control layers that may be needed:
 
-- **Append-only access policy:** application chỉ được ghi thêm, không được sửa/xóa.
-- **Tách quyền:** đội vận hành ứng dụng không cùng quyền xóa log chứng cứ.
-- **Lưu trữ được bảo vệ:** object storage có retention lock/WORM tương ứng.
-- **Transport bảo mật:** TLS, authentication giữa producer và collector.
-- **Integrity protection:** hash chain, HMAC/signature hoặc external timestamp/anchor nếu threat model cần.
-- **Centralization:** thu log từ app, DB, gateway, identity provider và infrastructure.
-- **Monitoring:** alert mất heartbeat, log gap, producer errors hoặc integrity mismatch.
-- **Backup/retention:** backup riêng, kiểm tra phục hồi, chính sách xóa theo yêu cầu pháp lý.
-- **Audit truy cập log:** ai xem/export chính các bản ghi audit.
+- **Append-only access policy:** the application can only append, never modify or delete.
+- **Separation of duties:** application operators lack permission to delete evidence logs.
+- **Protected storage:** object storage with retention locks/WORM.
+- **Secure transport:** TLS and authentication between producer and collector.
+- **Integrity protection:** hash chains, HMAC/signatures, or external timestamps/anchors if threat models require.
+- **Centralization:** collect logs from app, DB, gateway, identity provider, and infrastructure.
+- **Monitoring:** alert on lost heartbeats, log gaps, producer errors, or integrity mismatches.
+- **Backup/retention:** separate backups, restore testing, deletion policies aligned with legal rules.
+- **Auditing log access:** who views/exports the audit records themselves.
 
-Không có một công cụ duy nhất tự cung cấp tất cả lớp bảo vệ này.
+No single tool provides all these layers automatically.
 
-### Mối đe dọa phải được định nghĩa
+### The Threat Model Must Be Defined
 
-Chống nhân viên application sửa log là một mức. Chống DBA có đặc quyền cao hay một cloud administrator bị xâm nhập là mức khác. Hash chain lưu cùng DB có thể bị kẻ nắm toàn DB tính lại. Muốn phát hiện việc đó, cần **anchor/chứng thực ngoài miền tin cậy có thể bị sửa**, cùng cơ chế xác minh độc lập.
+Preventing an app employee from editing logs is one level. Protecting against a high-privilege DBA or a compromised cloud administrator is another. A hash chain stored in the same DB can be recomputed by someone controlling the entire DB. Detecting that requires **anchors/attestation outside the mutable trust boundary**, paired with independent verification.
 
-## 28. Hash chain không tự chứng minh log đầy đủ
+## 28. Hash Chains Do Not Automatically Prove Logs Are Complete
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 H0 = trusted initial anchor
@@ -1113,54 +1113,54 @@ H2 = HASH(H1 || canonicalize(record2))
 H3 = HASH(H2 || canonicalize(record3))
 ```
 
-Nếu ai đó sửa record2 mà không cập nhật chain, kiểm tra integrity có thể phát hiện.
+If someone alters record2 without updating the chain, integrity checks detect it.
 
-Nhưng:
+However:
 
-- Kẻ có quyền ghi toàn bộ chain có thể tính lại nếu không có external anchor/key protection.
-- Nếu một sự kiện **không bao giờ được ghi**, hash chain không tự biết nó tồn tại ngoài đời.
-- Không có thứ tự canonical ổn định sẽ khó xác minh.
-- Timestamp do host bị xâm nhập tạo không tự trở thành trusted time.
-- Hash plain không chứng minh ai tạo event; cần identity/signature hoặc các bằng chứng khác.
+- Anyone with write access to the whole chain can recompute it if there is no external anchor/key protection.
+- If an event **was never recorded**, the hash chain cannot know it happened in the real world.
+- Without stable canonical ordering, verification breaks.
+- Timestamps generated by a compromised host do not automatically become trusted time.
+- Plain hashes do not prove who created the event; identity/signatures or other evidence are needed.
 
-**Tamper-evident**, **tamper-resistant**, **complete**, **authentic** và **legally admissible** là các yêu cầu khác nhau. Không gắn chúng thành một checkbox “audit=true”.
+**Tamper-evident**, **tamper-resistant**, **complete**, **authentic**, and **legally admissible** are distinct requirements. Never collapse them into one `"audit=true"` checkbox.
 
-## 29. Envers có chống tampering không?
+## 29. Is Envers Tamper-Resistant?
 
-Envers lưu trong database. Nó không tự đảm bảo:
+Envers stores inside the database. It does not automatically prevent:
 
-- DBA không sửa/xóa audit tables.
-- Một migration script không làm mất lịch sử.
-- Application superuser không có quyền xóa audit rows.
-- Một entity update ngoài ORM có audit row tương ứng.
-- Audit entries không bị thiếu vì một producer thất bại.
-- Chữ ký số/time-stamping độc lập.
-- Retention bất biến theo thời hạn pháp lý.
-- Evidence chain được một bên độc lập xác nhận.
+- A DBA editing/deleting audit tables.
+- A migration script wiping out history.
+- An application superuser deleting audit rows.
+- An entity update outside the ORM lacking an audit row.
+- Audit entries going missing because a producer failed.
+- Lack of digital signatures/independent timestamping.
+- Immutable retention across legal timeframes.
+- Independent third-party chain verification.
 
-Có thể áp thêm DB privileges, backup, CDC, exports, protected storage và monitoring để củng cố Envers. Nhưng **Envers đơn lẻ** nên được đánh giá là một **ORM history feature**, không phải giải pháp compliance hoàn chỉnh.
+You can layer DB privileges, backups, CDC, exports, protected storage, and monitoring to strengthen Envers. Yet **Envers alone** should be evaluated as an **ORM history feature**, not a complete compliance solution.
 
-## 30. Event sourcing có tự chống tampering không?
+## 30. Is Event Sourcing Automatically Tamper-Resistant?
 
-Event sourcing thường được mô tả là *append-only*. Nhưng “application chỉ append” khác với “storage chống được sửa/xóa bởi người có đặc quyền”.
+Event sourcing is often described as *append-only*. Yet "the application only appends" differs from "storage prevents edits/deletions by privileged accounts".
 
-Một event store viết vào bảng SQL với quyền admin có thể vẫn bị thay đổi.
+An event store written into an SQL table by admin credentials can still be altered.
 
-Để dùng event store như một phần chứng cứ compliance, có thể cần:
+To use an event store as part of compliance evidence, you may need:
 
-- Privilege model và append-only enforcement.
-- Event ID, sequence, optimistic concurrency.
-- Integrity checks và external anchors.
+- Privilege models and append-only enforcement.
+- Event IDs, sequences, optimistic concurrency.
+- Integrity checks and external anchors.
 - Backups/protected archives.
-- Retention đúng chính sách.
-- Đối chiếu với nguồn bên ngoài.
-- Ghi các attempt/read/denied actions mà event store domain không chứa.
+- Policy-aligned retention.
+- Reconciliation with external sources.
+- Recording attempts/reads/denied actions absent from the domain event store.
 
-**Nguồn sự thật nghiệp vụ** không mặc nhiên đồng nghĩa **nguồn chứng cứ an ninh đầy đủ**.
+**Business source of truth** does not automatically equal **complete security evidence source**.
 
-## 31. Một lớp audit log tập trung có thể kết hợp ba nguồn
+## 31. A Centralized Audit Log Layer Can Combine Three Sources
 
-Một kiến trúc có thể nhận:
+An architecture can ingest:
 
 ```text
 Hibernate/Envers change notifications
@@ -1177,15 +1177,15 @@ Audit normalization / correlation
 Protected storage + search + monitoring
 ```
 
-Mỗi nguồn có độ bao phủ khác nhau.
+Each source has different coverage.
 
-Ví dụ Envers record nói Order đổi `DRAFT → PAID`. Payment event nói capture payment thành công. API security audit nói action do user-42 được cho phép. Khi gắn cùng `requestId`/`correlationId`/`transactionId`, hệ thống có thể hỗ trợ điều tra tốt hơn.
+For example, the Envers record says Order moved `DRAFT → PAID`. The payment event says payment capture succeeded. The API security audit says the action by `user-42` was permitted. Correlated by `requestId`/`correlationId`/`transactionId`, the system supports thorough investigations.
 
-Tuy nhiên correlation không tự tạo absolute causal ordering. Cần mô hình sequence/version/time và xử lý clock skew để không suy sai thứ tự giữa services.
+Still, correlation does not create absolute causal ordering. Sequence/version/time models and clock-skew handling are needed to avoid misordering events across services.
 
-## 32. Một mô hình AuditRecord riêng
+## 32. A Dedicated AuditRecord Model
 
-Ví dụ DTO dành cho audit pipeline:
+Example DTO for an audit pipeline:
 
 ```java
 import java.time.Instant;
@@ -1206,74 +1206,74 @@ public record SecurityAuditRecord(
 ) {}
 ```
 
-Đây là model minh họa, chưa đủ mọi yêu cầu compliance và chưa có integrity metadata.
+This is an illustrative model, not yet sufficient for every compliance mandate and lacking integrity metadata.
 
-### Vì sao có occurredAt và recordedAt?
+### Why Have Both `occurredAt` and `recordedAt`?
 
-- `occurredAt`: nguồn phát sự kiện cho rằng hành động xảy ra lúc nào.
-- `recordedAt`: audit collector đã tiếp nhận/lưu sự kiện khi nào.
+- `occurredAt`: when the emitter says the action occurred.
+- `recordedAt`: when the audit collector ingested/stored the event.
 
-Hai mốc khác nhau khi có queue/network delay.
+These two timestamps diverge under queue/network delays.
 
-Nếu cần thời gian có giá trị chứng cứ cao, phải lựa chọn clock synchronization, trusted timestamping và provenance rõ. Không dựa vào `Instant.now()` trên một host bất kỳ như nguồn thời gian đáng tin tuyệt đối.
+If high evidentiary time accuracy is required, establish clock synchronization, trusted timestamping, and explicit provenance. Never rely on `Instant.now()` on an arbitrary host as an infallible time source.
 
-### Dữ liệu trong `attributes` phải có allowlist
+### Data in `attributes` Must Have an Allowlist
 
-Không lưu toàn bộ HTTP request body hoặc entity JSON vô điều kiện: có thể chứa password, token, số thẻ, dữ liệu cá nhân hoặc bí mật doanh nghiệp.
+Never log entire HTTP request bodies or entity JSON unconditionally: they can contain passwords, tokens, card numbers, personal data, or trade secrets.
 
-Nên có schema rõ, masking/redaction và data classification.
+Enforce explicit schemas, masking/redaction, and data classification.
 
-## 33. Lưu audit thành công sau commit: bài toán dual write
+## 33. Saving Success Audits After Commit: The Dual-Write Problem
 
-Giả sử:
+Suppose:
 
 ```text
-1. Commit Order = PAID trong DB.
-2. Gửi audit message sang hệ thống bên ngoài.
+1. Commit Order = PAID in DB.
+2. Send audit message to external system.
 ```
 
-Nếu process chết giữa bước 1 và 2, Order đã PAID nhưng audit event có thể mất.
+If the process crashes between steps 1 and 2, Order is PAID yet the audit event can be lost.
 
-Nếu đổi thứ tự:
+If you swap the order:
 
 ```text
-1. Gửi audit message "Order paid".
+1. Send audit message "Order paid".
 2. Commit Order.
 ```
 
-và transaction DB rollback, audit pipeline có thể ghi “Order paid” sai sự thật.
+and the DB transaction rolls back, the audit pipeline falsely records "Order paid".
 
-Đây là **dual-write problem**.
+This is the **dual-write problem**.
 
-### Transactional outbox
+### Transactional Outbox
 
-Một giải pháp phổ biến khi muốn thông điệp về thay đổi đã commit:
+A common solution when messages must reflect committed changes:
 
 ```text
-Trong cùng DB transaction:
+In the same DB transaction:
     UPDATE orders SET status=PAID
     INSERT INTO outbox(eventType, payload, correlationId)
 COMMIT
 
-Sau commit:
-    Relay đọc outbox -> publish audit/business event
+After commit:
+    Relay reads outbox -> publishes audit/business event
     Mark delivered/retry
 ```
 
-Outbox row commit cùng entity change, giúp tránh event về success bị phát trước khi transaction thành công và tránh mất intent publish sau commit nếu relay có durability/retry.
+The outbox row commits alongside the entity change, preventing success events from publishing before commit and preventing lost publication intent after commit when the relay has durability/retries.
 
-Nhưng:
+However:
 
-- Relay có thể publish **ít nhất một lần**, nên consumer phải idempotent.
-- Một event thành công không bao gồm các request bị từ chối trước transaction.
-- Outbox vẫn cần quyền và lifecycle riêng.
-- Nó không tự cung cấp WORM, retention hoặc forensic integrity.
+- Relays can publish **at least once**, so consumers must be idempotent.
+- A success event does not cover requests denied before reaching a transaction.
+- Outbox still needs permissions and its own lifecycle.
+- It does not automatically provide WORM, retention, or forensic integrity.
 
-**Outbox là cơ chế delivery consistency**, không phải đồng nghĩa event sourcing hay compliance solution.
+**Outbox is a delivery consistency mechanism**, not synonymous with event sourcing or a full compliance solution.
 
-## 34. Ghi các failed attempts như thế nào?
+## 34. How to Record Failed Attempts
 
-Khi request bị từ chối trước business transaction:
+When a request is denied before a business transaction:
 
 ```java
 if (!authorization.canApprove(actor, orderId)) {
@@ -1284,93 +1284,93 @@ if (!authorization.canApprove(actor, orderId)) {
     );
 
     throw new AccessDeniedException(
-        "Không có quyền phê duyệt"
+        "Missing approval permission"
     );
 }
 ```
 
-`auditPublisher` là abstraction ứng dụng; việc implement phải tuân theo policy bảo mật.
+`auditPublisher` is an application abstraction; its implementation must follow security policy.
 
-Những điều cần quyết định:
+Decisions required:
 
-- Nếu audit write thất bại, có từ chối thao tác/đóng cửa (*fail closed*) không?
-- Với hành vi chỉ đọc, có tiếp tục đáp ứng request khi collector unavailable không?
-- Có queue local bền vững hay retry buffer không?
-- Khi request bị abuse, có rate-limit audit event để tránh DOS vào logging infrastructure không?
-- Làm sao chứng minh không có khoảng trống log sau outage?
-- Có thể mất PII vào log khi exception chứa raw input không?
+- If writing the audit fails, reject the operation (*fail closed*)?
+- For read-only actions, keep serving requests if the collector is unavailable?
+- Is there a durable local queue or retry buffer?
+- Under request abuse, rate-limit audit events to avoid DoSing logging infrastructure?
+- How do you prove no log gaps occurred after an outage?
+- Might PII leak into logs if exceptions carry raw inputs?
 
-Không có một answer chung cho mọi ngành. Nhưng failure logging cần có semantics **độc lập** với transaction business bị rollback.
+No single answer fits every industry. Still, failure logging needs semantics **independent** of rolled-back business transactions.
 
-## 35. “Exactly once” không tự đến từ Envers hoặc message broker
+## 35. "Exactly Once" Does Not Come Automatically from Envers or Brokers
 
-Trong một transaction Hibernate, Envers audit row có thể được ghi atomically cùng entity update theo DB transaction.
+Inside one Hibernate transaction, Envers audit rows can be written atomically with entity updates per the DB transaction.
 
-Khi chuyển message ra ngoài DB:
+Once messages leave the DB:
 
-- Producer có thể retry.
-- Broker có thể redeliver.
-- Consumer có thể process rồi crash trước ack.
-- Hai events cùng request có thể đến không theo thứ tự mạng.
-- Một action có thể được retry bởi client.
+- Producers can retry.
+- Brokers can redeliver.
+- Consumers can process and crash before acking.
+- Two events from the same request can arrive out of network order.
+- Clients can retry actions.
 
-Do đó audit pipeline và event projections thường cần:
+Therefore audit pipelines and event projections generally need:
 
-- `eventId`/`auditId` unique.
-- Idempotent consumer.
+- Unique `eventId`/`auditId`.
+- Idempotent consumers.
 - Deduplication/unique constraints.
 - Ordering per aggregate/stream.
-- Retry/backoff và dead-letter queue.
+- Retries/backoff and dead-letter queues.
 - Reconciliation/monitoring.
 
-Không tuyên bố “exactly once end to end” chỉ vì dùng `@Transactional`, Envers hay Kafka transaction. Phải phân tích từng resource và consumer side effect.
+Never claim "exactly once end to end" merely because you use `@Transactional`, Envers, or Kafka transactions. Analyze every resource and consumer side effect.
 
-## 36. So sánh khả năng phục hồi trạng thái
+## 36. Comparing State Recovery Capabilities
 
-| Nhu cầu phục hồi | Envers | Event sourcing | Compliance log |
+| Recovery Need | Envers | Event Sourcing | Compliance Log |
 | --- | --- | --- | --- |
-| Xem state entity tại revision cũ | Trực tiếp | Replay đến event/version | Chỉ khi log có đủ data |
-| Tạo lại current state sau mất bảng projection | Không phải cam kết tổng quát | Có, nếu stream đầy đủ và replay logic đúng | Không phải mục đích |
-| “Undo” một nghiệp vụ | Cần domain command/compensation | Phát sự kiện bù theo business rule | Chỉ ghi bằng chứng |
-| Khôi phục nhiều aggregates nhất quán | Cần transaction/schema và quan hệ lịch sử | Cần global ordering/process model phù hợp | Không tự giải quyết |
-| Khôi phục dữ liệu sau xóa vật lý entity | Có thể có revision lịch sử nếu chưa purge | Có nếu events được giữ | Phụ thuộc retention/payload |
-| Khôi phục phiên bản rules/phép tính cũ | Không tự bảo đảm | Cần event schema/rules version hoặc logic tương ứng | Không tự bảo đảm |
+| View entity state at old revision | Directly | Replay up to event/version | Only if log holds sufficient data |
+| Rebuild current state after losing projection table | Not a general guarantee | Yes, if stream complete and replay logic sound | Not its purpose |
+| "Undo" a business operation | Needs domain command/compensation | Emit compensating event per business rule | Only records evidence |
+| Restore multiple aggregates consistently | Needs transactions/schemas and historical relations | Needs global ordering/process model | Does not solve alone |
+| Recover data after physical entity deletion | Historical revision may exist if unpurged | Yes if events retained | Depends on retention/payload |
+| Restore old rules/calculation versions | Not automatically guaranteed | Needs versioned event schemas/rules or logic | Not automatically guaranteed |
 
-### Envers “restore” không nên là `persist(oldSnapshot)`
+### Envers "Restore" Should Never Be `persist(oldSnapshot)`
 
-Một entity đọc từ lịch sử có thể chứa IDs, associations và state không còn hợp lệ theo schema/domain hiện tại.
+An entity read from history may hold IDs, associations, and states no longer valid under current schemas/domains.
 
-Nếu cần khôi phục, nên:
+To restore:
 
-1. Đọc state lịch sử.
-2. Xác định người yêu cầu và quyền thực hiện.
-3. So sánh với state hiện tại.
-4. Validate invariants/business rules hiện hành.
-5. Thực thi một **command mới**/transaction mới để áp dụng những field được phép.
-6. Ghi actor/reason và audit của hành động khôi phục.
+1. Read historical state.
+2. Verify requester and permissions.
+3. Compare with current state.
+4. Validate current invariants/business rules.
+5. Execute a **new command**/transaction applying permitted fields.
+6. Record actor/reason and audit the restoration action.
 
-Không copy nguyên historical entity graph rồi gọi `merge` mà không xét version/concurrency/constraints.
+Never copy a historical entity graph wholesale and call `merge` ignoring versions/concurrency/constraints.
 
-## 37. Event sourcing “undo” cũng thường là compensation
+## 37. Event Sourcing "Undo" Is Also Usually Compensation
 
-Một event `PaymentCaptured` đã xảy ra không nên bị “xóa khỏi quá khứ” chỉ vì người dùng muốn hoàn tiền.
+A `PaymentCaptured` event that occurred should not be "erased from the past" just because a user requested a refund.
 
-Thay vào đó:
+Instead:
 
 ```text
 PaymentCaptured(paymentId, 250 USD)
 PaymentRefunded(refundId, paymentId, 250 USD)
 ```
 
-State mới được diễn giải từ cả hai facts.
+New state is derived from both facts.
 
-Đây là thế mạnh của event sourcing đối với domain có các sự kiện bất biến và bù trừ nghiệp vụ rõ. Nhưng việc phát compensation cần transaction, authorization, idempotency và side effects thực tế — không chỉ replay events theo chiều ngược.
+This is a strength of event sourcing for domains with immutable facts and clear business compensations. Still, emitting compensation requires transactions, authorization, idempotency, and real side effects — not simply replaying events backward.
 
-## 38. Truy vấn “ai đã làm gì?” bằng Envers có đủ không?
+## 38. Is Querying "Who Did What?" with Envers Enough?
 
-Giả sử thêm `actorId` vào custom revision entity.
+Suppose `actorId` is added to a custom revision entity.
 
-Có thể tra:
+You can query:
 
 ```text
 Revision 110
@@ -1378,211 +1378,211 @@ actorId = user-42
 Order#10 changed DRAFT -> PAID
 ```
 
-Điều đó hữu ích, nhưng còn những câu hỏi:
+That is helpful, yet questions remain:
 
-- User được xác thực bằng phương pháp nào?
-- Có ủy quyền thay mặt người khác không?
-- Action được phê duyệt theo policy version nào?
-- Request có bị sửa qua proxy không?
-- IP/client context có đáng tin không?
-- Có thao tác trực tiếp database ngoài ORM không?
-- Có ai có quyền sửa `app_revision`?
-- Những yêu cầu bị DENIED có được ghi không?
-- Bản ghi có được giữ đúng thời hạn và chống xóa không?
+- How was the user authenticated?
+- Was there delegation on someone else's behalf?
+- Which policy version approved the action?
+- Was the request altered by a proxy?
+- Is IP/client context trustworthy?
+- Were there direct DB operations outside the ORM?
+- Does anyone have permission to edit `app_revision`?
+- Were DENIED requests logged?
+- Are records retained for the required period and protected from deletion?
 
-Envers metadata có thể là **một nguồn đầu vào** cho audit trail, không tự hoàn thành các yêu cầu chứng cứ đó.
+Envers metadata can be **one input** into an audit trail, without fulfilling all evidentiary requirements on its own.
 
-## 39. Khi nào chỉ dùng Envers là hợp lý?
+## 39. When Is Using Envers Alone Reasonable?
 
-Ví dụ một ứng dụng nội bộ quản lý danh mục sản phẩm:
+Example: an internal product catalog management app:
 
-- Admin chỉnh tên, mô tả, giá đề xuất.
-- Muốn xem ai đổi field nào và xem lại giá trị trước.
-- Không cần truy vết read access từng bản ghi.
-- Thay đổi chủ yếu đi qua ORM.
-- Không có yêu cầu chứng cứ bất biến độc lập.
-- Có thể quản lý audit tables/retention trong database.
+- Admins edit name, description, suggested price.
+- Need to see who changed which field and review previous values.
+- No need to trace per-record read access.
+- Changes go primarily through the ORM.
+- No requirement for independent immutable evidence.
+- Can manage audit tables/retention inside the database.
 
-Khi đó có thể dùng:
+Then you can use:
 
-- `@Audited` cho entity cần lịch sử.
-- `@NotAudited` cho field không cần/mang dữ liệu nhạy cảm tạm thời.
-- Custom revision metadata cho actor/request.
-- AuditReader để hiển thị lịch sử.
-- Kiểm tra bulk SQL/native writes, DB permissions, backups và retention.
+- `@Audited` on entities needing history.
+- `@NotAudited` on unnecessary or temporary sensitive fields.
+- Custom revision metadata for actor/request.
+- `AuditReader` to display history.
+- Audits of bulk SQL/native writes, DB privileges, backups, and retention.
 
-**Một giải pháp vừa đủ tốt** không bắt buộc chuyển toàn bộ system sang event sourcing hoặc xây SIEM phức tạp.
+**A good-enough solution** does not require migrating the whole system to event sourcing or building a complex SIEM.
 
-## 40. Khi nào event sourcing đáng cân nhắc?
+## 40. When Is Event Sourcing Worth Considering?
 
-Các dấu hiệu:
+Signs:
 
-- Domain mang tính chuỗi quyết định/sự kiện rõ ràng.
-- Cần giải thích và tái dựng trạng thái từ business facts.
-- Nhiều read models/projections khác nhau cần xây từ cùng stream.
-- Cần replay một dòng xử lý với logic mới.
-- Cần lịch sử nghiệp vụ đầy đủ để điều tra quyết định.
-- Team có năng lực quản lý schema evolution, replay, concurrency và operational complexity.
+- The domain naturally forms a clear sequence of decisions/events.
+- State must be explained and reconstructed from business facts.
+- Multiple distinct read models/projections need to be built from the same stream.
+- Need to replay a processing history under new logic.
+- Need full business history to investigate decisions.
+- The team has the capability to manage schema evolution, replay, concurrency, and operational complexity.
 
-Ví dụ có thể gồm ledger, workflow phức tạp, đơn hàng với nhiều state transitions hoặc hệ thống cần mô phỏng lại business state. Nhưng “có audit requirement” một mình không đủ để chọn event sourcing.
+Examples may include ledgers, complex workflows, orders with rich state transitions, or systems needing business-state simulation. Yet "having an audit requirement" alone is not reason enough to choose event sourcing.
 
-### Cảnh báo ledger
+### Ledger Warning
 
-Event sourcing **không đồng nghĩa** một ledger kế toán có cân đối, double-entry, reconciliation và controls chuẩn. Ledger là mô hình domain/constraint riêng. Nếu dùng event sourcing cho tài chính, vẫn phải enforce các invariants và regulatory controls cụ thể.
+Event sourcing **does not automatically equal** an accounting ledger with balanced double-entry, reconciliation, and standard controls. A ledger is its own domain/constraint model. If using event sourcing for finance, you must still enforce specific invariants and regulatory controls.
 
-## 41. Khi nào cần audit log riêng?
+## 41. When Is a Dedicated Audit Log Needed?
 
-Nên đánh giá nghiêm túc khi có yêu cầu:
+Evaluate seriously when requirements include:
 
-- Ghi và tra cứu đăng nhập/thất bại/denied actions.
-- Theo dõi quyền truy cập thông tin nhạy cảm.
-- Bằng chứng actor, approval, reason và kết quả.
-- Lưu log ngoài quyền sửa/xóa của application admin.
-- Hợp nhất nguồn từ ứng dụng, DB, identity provider và infrastructure.
-- Retention/tamper evidence/forensic investigation.
-- Xuất bằng chứng audit theo phạm vi có kiểm soát.
+- Recording and querying logins/failures/denied actions.
+- Tracking access to sensitive data.
+- Evidence of actor, approval, reason, and outcome.
+- Storing logs beyond the edit/delete reach of application admins.
+- Merging sources from apps, DBs, identity providers, and infrastructure.
+- Retention/tamper evidence/forensic investigations.
+- Exporting audit evidence within controlled scopes.
 
-Không có nghĩa tất cả dữ liệu phải được lưu **trùng lặp nguyên bản**. Có thể lưu references/hashes/correlation IDs và truy xuất Envers/event history có kiểm soát, với điều kiện reference data có retention và integrity tương ứng.
+This does not mean all data must be **duplicated verbatim**. You can store references/hashes/correlation IDs and fetch Envers/event history under controls, provided reference data has matching retention and integrity.
 
-## 42. Bảng quyết định cho bốn tình huống
+## 42. Decision Table for Four Scenarios
 
-| Tình huống | Đề xuất nền tảng | Bổ sung khi cần |
+| Scenario | Recommended Foundation | Additions When Needed |
 | --- | --- | --- |
-| CRUD quản lý sản phẩm, cần xem lịch sử sửa | Envers | Actor revision metadata, access logging nếu bắt buộc |
-| Quy trình thanh toán nhiều sự kiện có replay | Event sourcing hoặc event-oriented domain tùy yêu cầu | Envers cho projections nếu hữu ích; compliance log cho hành động |
-| Truy xuất hồ sơ nhạy cảm, cần audit cả xem và từ chối | Security/compliance audit log | Envers cho thay đổi nội dung, DB audit cho truy cập đặc quyền |
-| Hệ thống cũ đã có relational source of truth, cần phát tích hợp | CRUD + outbox | Envers cho history; audit pipeline riêng cho controls |
+| Product management CRUD needing edit history | Envers | Actor revision metadata, access logging if mandated |
+| Multi-event payment workflow with replay | Event sourcing or event-oriented domain per requirements | Envers on projections if helpful; compliance log for actions |
+| Accessing sensitive records needing read and denial audits | Security/compliance audit log | Envers for content edits, DB audit for privileged access |
+| Legacy system with relational source of truth needing integrations | CRUD + outbox | Envers for history; dedicated audit pipeline for controls |
 
-Tránh chọn công nghệ theo nhãn “enterprise”, “advanced” hoặc “audit-ready”. Bắt đầu từ acceptance criteria có thể kiểm thử.
+Avoid choosing tech by labels like "enterprise", "advanced", or "audit-ready". Start with testable acceptance criteria.
 
 ---
 
-## 43. Nên ghi gì để nối Envers, events và audit records?
+## 43. What Should Be Recorded to Correlate Envers, Events, and Audit Records?
 
-Một số correlation fields hữu ích:
+Useful correlation fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `requestId` | Theo dõi một HTTP/API request |
-| `correlationId` | Liên kết một workflow xuyên services |
-| `causationId` | Event/command nào gây ra event này |
-| `actorId` | Người hoặc service thực thi |
-| `tenantId` | Phạm vi tenant |
-| `aggregateId` | Đối tượng nghiệp vụ |
-| `transactionId` hoặc revision | Liên kết giao dịch/Envers revision khi có |
-| `eventId` | Deduplication và lookup |
-| `schemaVersion` | Cách diễn giải payload |
-| `policyVersion` | Chính sách authorization/quyết định được áp dụng |
-| `occurredAt`/`recordedAt` | Phân biệt event time và ingestion time |
+| `requestId` | Tracks an HTTP/API request |
+| `correlationId` | Links a workflow across services |
+| `causationId` | Which event/command caused this event |
+| `actorId` | Executing person or service |
+| `tenantId` | Tenant scope |
+| `aggregateId` | Business object |
+| `transactionId` or revision | Links transaction/Envers revision when present |
+| `eventId` | Deduplication and lookup |
+| `schemaVersion` | How to interpret payload |
+| `policyVersion` | Applied authorization/decision policy |
+| `occurredAt`/`recordedAt` | Distinguishes event time from ingestion time |
 
-Không nhất thiết mọi nơi đều có tất cả field. Những trường có thể nhận dạng cá nhân cần có kiểm soát truy cập/retention đúng chính sách.
+Not every record needs every field everywhere. Personally identifiable fields need access controls and retention aligned with policy.
 
-### Không dùng mỗi timestamp để nối events
+### Do Not Rely Solely on Timestamps to Link Events
 
-Hai events xảy ra cùng mili-giây có thể đến theo thứ tự khác vì network/clock skew. Khi cần biết quan hệ nhân quả, dùng correlation/causation/stream version/transaction mapping, không chỉ sort theo `createdAt`.
+Two events occurring in the same millisecond can arrive in different orders due to network/clock skew. When causal relationships matter, use correlation/causation/stream versions/transaction mappings rather than merely sorting by `createdAt`.
 
-## 44. Schema evolution của Envers và event store khác nhau
+## 44. Schema Evolution Differs Between Envers and Event Stores
 
 ### Envers
 
-Audit tables thường mang columns tương ứng với audited entity state.
+Audit tables typically carry columns corresponding to audited entity state.
 
-Khi entity thêm `currency_code`:
+When an entity adds `currency_code`:
 
-- Bảng hiện tại cần migration.
-- Bảng `_AUD` có thể cần cột tương ứng.
-- Historical rows cũ không tự có giá trị currency code.
-- Một báo cáo historical cần hiểu NULL do data legacy hay do business.
-- Nếu đổi kiểu/cột, mapping và AuditReader của version mới cần đọc lịch sử có cấu trúc phù hợp.
+- The live table needs migration.
+- The `_AUD` table may need the corresponding column.
+- Old historical rows do not automatically gain currency codes.
+- Historical reports must distinguish legacy NULLs from business NULLs.
+- If changing types/columns, new-version mappings and `AuditReader` must still read old-structured history.
 
-Envers không tự bảo đảm mọi lịch sử cũ luôn đọc được sau mọi refactor entity. Cần migration strategy và integration tests với dữ liệu audit thật.
+Envers does not automatically guarantee all old history remains readable after every entity refactor. Migration strategies and integration tests on real audit data are needed.
 
-### Event sourcing
+### Event Sourcing
 
-Events là immutable historical facts theo schema phiên bản:
+Events are immutable historical facts under versioned schemas:
 
 ```text
 OrderPlaced v1 {amountCents}
 OrderPlaced v2 {amount, currency}
 ```
 
-Consumers cần:
+Consumers need:
 
-- Upcasters/decoders có version.
-- Không thay nghĩa của event type cũ một cách âm thầm.
-- Khả năng rebuild projections từ mọi version được hỗ trợ.
-- Schema registry/contracts khi dùng message formats.
-- Chính sách bỏ event versions cũ chỉ khi retention/migration cho phép.
+- Versioned upcasters/decoders.
+- Never silently changing the meaning of an old event type.
+- Ability to rebuild projections across all supported versions.
+- Schema registries/contracts when using message formats.
+- Policies retiring old event versions only when retention/migrations allow.
 
-Đây là một chi phí dài hạn của event sourcing: không thể coi schema của event payload là JSON tùy ý thay đổi theo deploy.
+This is a long-term cost of event sourcing: event payload schemas cannot be treated as arbitrary JSON changed casually on every deploy.
 
-## 45. Không dùng `@Audited` cho mọi field vô điều kiện
+## 45. Do Not Use `@Audited` Unconditionally on All Fields
 
-Một entity có thể chứa:
+An entity may contain:
 
-- Password hash hoặc secret material.
-- API token.
-- Dữ liệu thanh toán nhạy cảm.
-- Văn bản PII.
-- Blob/file lớn.
-- Các giá trị được tính có thể tái dựng.
-- Dữ liệu tạm thời không cần history.
+- Password hashes or secret material.
+- API tokens.
+- Sensitive payment data.
+- PII text.
+- Large blobs/files.
+- Derived values that can be recomputed.
+- Temporary data needing no history.
 
-Nếu gắn `@Audited` lên mọi thứ:
+If you attach `@Audited` to everything:
 
-- Audit tables tăng dung lượng mạnh.
-- Dữ liệu nhạy cảm được sao chép nhiều nơi.
-- Quyền xóa/ẩn dữ liệu trở nên phức tạp.
-- Retention/backups có thể giữ PII lâu ngoài ý muốn.
-- Hệ thống truy vấn lịch sử có thêm bề mặt tấn công.
+- Audit tables swell in size.
+- Sensitive data gets copied into many places.
+- Erasure/redaction rights become complicated.
+- Retention/backups can hold PII longer than intended.
+- History query systems gain larger attack surfaces.
 
-Dùng `@NotAudited` hoặc mapping có kiểm soát; cân nhắc lưu hash/reference thay nội dung gốc nếu phù hợp yêu cầu, nhưng hash của dữ liệu có entropy thấp vẫn có thể cho phép suy đoán giá trị.
+Use `@NotAudited` or controlled mappings; consider storing hashes/references instead of raw content when appropriate, remembering low-entropy hashes can still allow value guessing.
 
-### Dữ liệu nhạy cảm trong event stream cũng vậy
+### Same Applies to Sensitive Data in Event Streams
 
-Một event store append-only có thể giữ PII lâu dù current-state DB đã xóa. Cần data minimization, encryption/key management, tokenization và mô hình xóa/hạn chế sử dụng đúng pháp luật/chính sách cụ thể.
+An append-only event store can hold PII long after the current-state DB deletes it. Apply data minimization, encryption/key management, tokenization, and deletion/restriction models matching applicable laws and policies.
 
-Không hứa “event store không bao giờ xóa” nếu doanh nghiệp có nghĩa vụ xóa dữ liệu. Cần thiết kế sao cho **immutability và data subject rights** được giải quyết trong threat model và compliance policy thực tế.
+Never promise "an event store never deletes anything" if the enterprise has legal data-erasure duties. Design so **immutability and data subject rights** are addressed within real threat models and compliance policies.
 
-## 46. Retention: lưu lâu không phải luôn tốt
+## 46. Retention: Keeping Everything Forever Is Not Always Good
 
-Ba loại dữ liệu có thể có retention khác nhau:
+Three kinds of data can have different retentions:
 
-| Dữ liệu | Khả năng retention | Nguy cơ |
+| Data | Retention Possibility | Risk |
 | --- | --- | --- |
-| Current-state entity | Theo vòng đời nghiệp vụ | Mất state khi xóa |
-| Envers audit history | Theo nhu cầu history và policy | Tăng storage/PII, khó purge có quan hệ |
-| Event source history | Theo khả năng replay được cam kết | Payload evolution, privacy, chi phí lâu dài |
-| Compliance/security logs | Theo yêu cầu chính sách/pháp luật | Lưu thiếu/đủ lâu, quyền truy cập và evidence integrity |
+| Current-state entity | Per business lifecycle | Loses state upon deletion |
+| Envers audit history | Per history needs and policy | Storage/PII growth, hard relational purging |
+| Event source history | Per committed replay horizon | Payload evolution, privacy, long-term cost |
+| Compliance/security logs | Per policy/legal mandate | Under-/over-retention, access rights, evidence integrity |
 
-Không tự đưa ra một thời hạn cụ thể cho mọi ngành. Nhu cầu audit và pháp luật thay đổi theo khu vực, loại dữ liệu và hợp đồng.
+Do not invent one universal retention duration for every industry. Audit and legal obligations vary by region, data class, and contracts.
 
-### Purge audit history cần hiểu tính nhất quán
+### Purging Audit History Requires Consistency Awareness
 
-Xóa audit rows tùy tiện có thể làm AuditReader không còn trả được những revision cũ, hoặc làm hỏng mô hình reconstruct lịch sử. Nên dùng lifecycle/archive/purge được thiết kế và kiểm thử, đặc biệt với ValidityAuditStrategy hoặc liên kết revisions.
+Arbitrarily deleting audit rows can break `AuditReader` for old revisions or corrupt history reconstruction. Use designed and tested lifecycle/archive/purge processes, especially with `ValidityAuditStrategy` or cross-revision links.
 
-### Purge event store có thể phá replay
+### Purging Event Stores Can Break Replay
 
-Nếu ứng dụng cam kết replay từ đầu nhưng đã xóa các events gốc, snapshot và retention policy phải được tái định nghĩa. Không còn đủ events thì không thể bảo đảm rebuild đầy đủ theo nghĩa ban đầu.
+If the application promises full replay from scratch yet purged early events, snapshots and retention policies must be redefined. Once events are gone, full rebuilds in the original sense are no longer guaranteed.
 
-## 47. Quyền truy cập lịch sử thường nhạy cảm hơn bảng hiện tại
+## 47. History Access Permissions Are Often More Sensitive Than Live Tables
 
-Bảng current-state có thể đã loại thông tin cũ, nhưng audit history vẫn giữ nó. Một user có quyền xem Order hôm nay không tự có quyền xem:
+Current-state tables may have removed old info, while audit history still keeps it. A user allowed to view Order today is not automatically allowed to view:
 
-- Giá cũ của đối tác.
-- Địa chỉ trước khi khách hàng yêu cầu xóa.
-- Dữ liệu nhân sự cũ.
-- Thông tin đơn bị hủy.
-- Phê duyệt và ghi chú nội bộ.
-- Actor identity của những người khác.
+- Old partner prices.
+- Addresses prior to customer deletion requests.
+- Past HR records.
+- Details of cancelled orders.
+- Internal approvals and notes.
+- Other people's actor identities.
 
-Ứng dụng cần authorization trên **audit API**, không chỉ trên CRUD API.
+The application needs authorization on **audit APIs**, not just CRUD APIs.
 
-Với multi-tenancy, query Envers by entity ID cần enforce tenant scope; không chỉ tin rằng cache/query lịch sử tự biết tất cả quy tắc truy cập của request.
+In multi-tenancy, querying Envers by entity ID must enforce tenant scope; never assume history caches/queries automatically know every request access rule.
 
-### Audit UI không nên trả entity lịch sử trực tiếp
+### Audit UIs Should Not Return Historical Entities Directly
 
-Dùng DTO rõ ràng:
+Use explicit DTOs:
 
 ```java
 public record OrderHistoryDto(
@@ -1594,13 +1594,13 @@ public record OrderHistoryDto(
 ) {}
 ```
 
-Map dữ liệu lịch sử sang DTO trong transaction phù hợp, giới hạn fields và permissions. Tránh serialize nguyên entity history graph, có thể chứa associations nhạy cảm hoặc lazy data không như mong đợi.
+Map historical data to DTOs inside an appropriate transaction, limiting fields and permissions. Avoid serializing raw entity history graphs, which may pull in sensitive associations or unexpected lazy data.
 
-## 48. Liên kết audited với non-audited association
+## 48. Linking Audited Entities with Non-Audited Associations
 
-Ví dụ `PurchaseOrder` audited nhưng `Category` không audited. Khi truy vấn Order ở revision cũ, một association trỏ đến Category hiện tại có thể không phản ánh Category ở thời điểm lịch sử.
+For example, `PurchaseOrder` is audited while `Category` is not audited. When querying Order at an old revision, an association pointing to current Category may not reflect Category at the historical point.
 
-Hibernate Envers có `RelationTargetAuditMode.NOT_AUDITED` cho những trường hợp quan hệ đến target không audited, ví dụ:
+Hibernate Envers has `RelationTargetAuditMode.NOT_AUDITED` for relations to non-audited targets, e.g.:
 
 ```java
 @Audited(
@@ -1611,41 +1611,41 @@ Hibernate Envers có `RelationTargetAuditMode.NOT_AUDITED` cho những trường
 private Category category;
 ```
 
-Ví dụ cần áp trên association/target phù hợp với mapping đã chọn. Khi target không có lịch sử, giá trị target được truy cập có thể là **trạng thái hiện tại**, không phải target as-of revision.
+Apply appropriately to associations/targets matching your chosen mapping. When the target lacks history, accessed target values may reflect **current state**, not target state as-of the revision.
 
-Đây là khác biệt quan trọng khi xây lịch sử:
+This is a critical distinction when building history:
 
 ```text
 Order at REV 5 -> category_id=7
-Category#7 hôm nay -> name="Home & Living"
-Category#7 ở REV 5 -> từng là "Furniture"
+Category#7 today -> name="Home & Living"
+Category#7 at REV 5 -> used to be "Furniture"
 ```
 
-Nếu Category không audited, không thể dùng Envers để suy ra tên cũ chỉ từ quan hệ đến Category hiện tại.
+If Category is not audited, Envers cannot deduce the old name merely from linking to current Category.
 
-### Cần historical consistency theo đồ thị?
+### Need Graph-Wide Historical Consistency?
 
-Nếu yêu cầu snapshot “toàn bộ aggregate như tại REV 5”, phải audit những entity/relationships cần thiết và hiểu relation semantics, hoặc thiết kế DTO snapshot có dữ liệu denormalized đúng lúc ghi. Không mặc định `reader.find(Order, REV5)` cho ra một graph lịch sử nhất quán của mọi entity liên quan.
+If a snapshot of "the whole aggregate as of REV 5" is required, audit the necessary entities/relationships and understand relation semantics, or design snapshot DTOs with data denormalized at write time. Never assume `reader.find(Order, REV5)` automatically yields a point-in-time consistent graph of every related entity.
 
-## 49. Soft delete và hard delete
+## 49. Soft Delete and Hard Delete
 
-Với Envers:
+With Envers:
 
-- Hard delete qua ORM lifecycle được audit có thể tạo `DEL` revision.
-- Cấu hình default thường không lưu đầy đủ state của entity bị xóa ở DELETE audit row.
-- Property `org.hibernate.envers.store_data_at_delete=true` có thể thay đổi cách lưu dữ liệu tại deletion, với chi phí storage.
-- Soft delete thường là một UPDATE status/flag: Envers có thể thấy MOD revision, không phải DEL.
-- Bulk SQL DELETE ngoài Hibernate có thể không tạo Envers history tương ứng.
+- Hard delete via audited ORM lifecycle can create a `DEL` revision.
+- Default config usually does not store full deleted entity state on the DELETE audit row.
+- Setting `org.hibernate.envers.store_data_at_delete=true` changes delete-time storage, at extra storage cost.
+- Soft delete is usually a status/flag UPDATE: Envers may see a MOD revision, not DEL.
+- Bulk SQL DELETE outside Hibernate may produce no Envers history.
 
-Không hiểu `REVTYPE=DEL` là “người dùng xóa hồ sơ vì lý do X”. Để giải thích lý do, cần domain command/reason và audit metadata riêng.
+Do not read `REVTYPE=DEL` as "user deleted record for reason X". Explaining why requires domain commands/reasons and separate audit metadata.
 
-### Phục hồi sau hard delete
+### Restoring After Hard Delete
 
-Ngay cả khi Envers giữ snapshot trước xóa, tạo lại entity có thể bị cản bởi unique constraints, FK, dữ liệu liên quan đã bị xóa hoặc những quy định retention. Việc “restore” cần application command riêng và đánh giá hiệu lực nghiệp vụ.
+Even when Envers keeps a pre-deletion snapshot, recreating an entity can be blocked by unique constraints, FKs, deleted related data, or retention rules. "Restore" needs a dedicated application command evaluating current business validity.
 
-## 50. Độ chính xác của lịch sử: update trong một transaction
+## 50. History Accuracy: Multiple Updates in One Transaction
 
-Giả sử trong cùng transaction:
+Suppose within the same transaction:
 
 ```java
 order.setStatus(CONFIRMED);
@@ -1653,97 +1653,97 @@ order.setStatus(PAID);
 entityManager.flush();
 ```
 
-Envers có thể ghi state cuối cùng theo ORM transaction/revision handling, chứ không nhất thiết ghi một revision riêng cho từng lời gọi setter.
+Envers may write the final state per ORM transaction/revision handling, rather than recording a separate revision for every setter call.
 
-Nếu Hibernate phát nhiều SQL updates trong cùng transaction, Envers vẫn có revision-level semantics, không phải guarantee một domain event cho mỗi lần đổi value trong memory.
+Even if Hibernate emits multiple SQL updates within one transaction, Envers still uses revision-level semantics, not guaranteeing one domain event per in-memory value change.
 
-Event sourcing có thể ghi hai business facts khác nhau nếu command/domain logic quyết định:
+Event sourcing can record two distinct business facts if command/domain logic decides:
 
 ```text
 OrderConfirmed
 PaymentCaptured
 ```
 
-Ngay cả khi cả hai được append trong một transaction, stream chứa hai events có meaning riêng.
+Even when appended in the same transaction, the stream holds two events with distinct meanings.
 
-**Envers là lịch sử persistence state, không phải call trace của mọi setter/method trong Java.**
+**Envers is persistence state history, not a call trace of every Java setter/method.**
 
-## 51. Truy vấn theo thời gian: transaction time và business-effective time
+## 51. Time Queries: Transaction Time vs. Business-Effective Time
 
-Một nghiệp vụ có thể có:
+A business process can have:
 
 ```text
-Sự kiện thanh toán thực tế: 10:00
-Hệ thống nhận callback:     10:02
+Actual payment event:      10:00
+System receives callback:  10:02
 DB commit:                 10:03
-Envers revision created:   khoảng transaction commit processing
+Envers revision created:   around transaction commit processing
 ```
 
-Các mốc này không đồng nghĩa.
+These milestones are not identical.
 
-- **Recorded/transaction time:** hệ thống đã biết/lưu thông tin khi nào.
-- **Effective/valid time:** sự kiện có hiệu lực nghiệp vụ từ khi nào.
-- **Ingestion time:** log collector nhận lúc nào.
-- **Revision number:** thứ tự logic trong Envers, không phải timestamp chuẩn pháp lý.
+- **Recorded/transaction time:** when the system learned/stored the info.
+- **Effective/valid time:** when the event became effective in business terms.
+- **Ingestion time:** when the log collector received it.
+- **Revision number:** logical order in Envers, not a legal standard timestamp.
 
-Nếu yêu cầu **bitemporal history** (state có hiệu lực trong nghiệp vụ theo khoảng thời gian và thời điểm hệ thống biết về nó), Envers alone thường không đủ. Cần mô hình valid_from/valid_to và transaction-time rõ, hoặc cơ chế temporal database phù hợp.
+If **bitemporal history** is required (state effective in business over a time span plus when the system learned it), Envers alone is usually insufficient. Model `valid_from`/`valid_to` and explicit transaction-time, or use a suitable temporal database.
 
-Event sourcing cũng không tự có bitemporal semantics nếu event payload không lưu effective date và rule xử lý late-arriving events.
+Event sourcing also lacks bitemporal semantics automatically unless event payloads carry effective dates and rules handle late-arriving events.
 
-## 52. CDC và database temporal tables nằm ở đâu?
+## 52. Where Do CDC and Database Temporal Tables Fit?
 
-Ngoài ba khái niệm chính, còn có:
+Beyond the three main concepts, there are also:
 
 ### Change Data Capture (CDC)
 
-Đọc thay đổi từ database log hoặc cơ chế tương đương. CDC có thể bắt cả writers ngoài ORM mà Envers không thấy, tùy nguồn/cấu hình.
+Reads changes from database logs or equivalents. CDC can catch non-ORM writers invisible to Envers, depending on source/config.
 
-Nhưng CDC records thường là **row-level data changes**, chưa tự có business intent/actor identity/compliance protection.
+Still, CDC records are usually **row-level data changes**, lacking business intent/actor identity/compliance protection on their own.
 
-### Temporal/system-versioned tables
+### Temporal/System-Versioned Tables
 
-Một số DBMS có system-versioned temporal tables hoặc flashback features để xem state theo thời gian transaction/database.
+Some DBMSs offer system-versioned temporal tables or flashback features to inspect state by transaction/database time.
 
-Chúng có thể phù hợp cho lịch sử row-level toàn nguồn ghi, nhưng không tự giải thích domain event và không bảo đảm mọi yêu cầu compliance.
+They can fit row-level history across all write sources, yet do not explain domain events and do not meet all compliance mandates on their own.
 
-### Application audit logs
+### Application Audit Logs
 
-Ghi actor/action/context ở request/service/security boundary.
+Record actor/action/context at request/service/security boundaries.
 
-Có thể kết hợp với CDC/Envers để cho cả “DB thay đổi gì” và “ứng dụng cho phép ai làm gì”.
+Can combine with CDC/Envers to provide both "what changed in the DB" and "who the app allowed to do what".
 
-**Không chọn Envers vs CDC vs temporal table bằng tên gọi**; cần kiểm tra nguồn ghi dữ liệu, loại lịch sử cần truy vấn, retention, performance và quyền truy cập.
+**Do not pick Envers vs. CDC vs. temporal tables by buzzword**; examine data write paths, query patterns, retention, performance, and access controls.
 
-## 53. Kịch bản so sánh: đổi địa chỉ khách hàng
+## 53. Comparison Scenario: Changing Customer Address
 
-Yêu cầu: “Cho biết địa chỉ trước ngày 1/7 và ai đã sửa.”
+Requirement: "Show the address before July 1 and who modified it."
 
 **Envers:**
 
-- Audit thuộc tính address của Customer.
-- Query revision trước mốc tương ứng.
-- Custom revision metadata ghi actor.
-- Kiểm tra liệu có writers ngoài ORM không.
+- Audit Customer's address property.
+- Query the revision prior to the matching milestone.
+- Custom revision metadata records the actor.
+- Verify whether any writers bypass the ORM.
 
 **Event sourcing:**
 
-- Domain event `CustomerAddressChanged` chứa old/new hoặc new address cùng business context.
-- Replay/customer state as-of event version.
-- Actor metadata nếu cần.
+- Domain event `CustomerAddressChanged` contains old/new or new address plus business context.
+- Replay customer state as-of event version.
+- Actor metadata if needed.
 
 **Compliance log:**
 
-- Record thao tác sửa địa chỉ, actor và nguồn xác thực.
-- Ghi cả denied attempts nếu policy yêu cầu.
-- Bảo vệ record khỏi sửa/xóa trái phép và có retention.
+- Record the address edit action, actor, and authentication source.
+- Log denied attempts too if policy requires.
+- Protect records from unauthorized edits/deletions with retention.
 
-Nếu chỉ cần lịch sử địa chỉ để support xử lý khiếu nại, Envers có thể đủ. Nếu cần chứng cứ pháp lý có integrity/approval, cần kiểm soát bổ sung. Nếu event-sourced CRM có nhiều projections, dùng event stream làm canonical.
+If you only need address history for support handling complaints, Envers may suffice. If legal evidence with integrity/approvals is needed, add controls. If an event-sourced CRM feeds multiple projections, keep the event stream canonical.
 
-## 54. Kịch bản so sánh: đơn bị hoàn tiền
+## 54. Comparison Scenario: Duplicate Refund
 
-Yêu cầu: “Vì sao khách nhận hai lần hoàn tiền?”
+Requirement: "Why did the customer receive two refunds?"
 
-Envers có thể cho thấy:
+Envers might show:
 
 ```text
 Refund.status:
@@ -1751,9 +1751,9 @@ PENDING -> COMPLETED
 PENDING -> COMPLETED
 ```
 
-nhưng không nhất thiết giải thích hai payment gateway requests, retry keys, causation và state machine.
+yet does not necessarily explain two payment gateway requests, retry keys, causation, and state machines.
 
-Event sourcing/business events có thể lưu:
+Event sourcing/business events can store:
 
 ```text
 RefundRequested
@@ -1762,213 +1762,213 @@ RefundSentToGateway
 RefundConfirmed
 ```
 
-với reference/idempotency keys. Điều này giúp hiểu workflow, nhưng vẫn phải đảm bảo không log dữ liệu nhạy cảm quá mức.
+with reference/idempotency keys. This clarifies the workflow, provided sensitive data is not over-logged.
 
-Compliance log giúp biết operator nào phê duyệt, policy nào cho phép, ai export dữ liệu và có ai cố replay request bị từ chối.
+Compliance logs tell which operator approved, which policy allowed it, who exported data, and whether anyone attempted to replay a denied request.
 
-Trong trường hợp này có thể cần **cả event/business trace lẫn security audit**, chứ không chỉ Envers.
+Here you may need **both event/business traces and security audits**, not Envers alone.
 
-## 55. Kịch bản so sánh: truy cập hồ sơ nhạy cảm
+## 55. Comparison Scenario: Viewing Sensitive Records
 
-Yêu cầu: “Ai đã xem hồ sơ số 123 trong 90 ngày qua?”
+Requirement: "Who viewed record #123 in the last 90 days?"
 
-Envers **không phải lựa chọn chính**, vì SELECT không phải entity update.
+Envers **is not the primary choice**, because SELECT is not an entity update.
 
-Event sourcing cũng không phải mặc định: “UserViewedRecord” có thể là domain event nhưng lưu mọi view thành canonical event stream của record thường gây nhiễu và không phục vụ state rebuild.
+Event sourcing is also not the default: `"UserViewedRecord"` could be modeled, yet cramming every view into the record's canonical event stream adds noise and does not serve state rebuilding.
 
-Audit log ở API/security/data access boundary là lựa chọn trung tâm. Có thể kết hợp database audit nếu DBA/ứng dụng ngoài cũng truy cập.
+An audit log at the API/security/data-access boundary is the central choice. Combine with DB auditing if DBAs or external apps also query it.
 
-Cần xác định chính sách dữ liệu:
+Define data policies:
 
-- Có ghi user ID, record ID, timestamp, purpose không?
-- Có ghi result count và data classification không?
-- Có phân biệt view và export không?
-- Request bị denied có ghi không?
-- Audit collector thất bại thì hành vi gì?
-- Ai có quyền truy vấn chính audit logs?
+- Record user ID, record ID, timestamp, purpose?
+- Record result count and data classification?
+- Distinguish view from export?
+- Record denied requests?
+- Behavior if the audit collector fails?
+- Who is allowed to query the audit logs themselves?
 
-## 56. Kịch bản so sánh: thay đổi bảng bằng SQL migration
+## 56. Comparison Scenario: Table Altered via SQL Migration
 
-Yêu cầu: “Ai đã đổi trạng thái 50.000 orders bằng một lệnh SQL?”
+Requirement: "Who changed the status of 50,000 orders using an SQL statement?"
 
-Nếu chạy direct SQL/DB script, Envers thường không ghi 50.000 ORM entity revisions tự động.
+If run via direct SQL/DB script, Envers does not automatically record 50,000 ORM entity revisions.
 
-Event sourcing không tự phát domain events nếu migration bypass event store; điều này có thể phá source-of-truth model.
+Event sourcing does not emit domain events if migrations bypass the event store; doing so breaks the source-of-truth model.
 
-Compliance/audit infrastructure cần ghi:
+Compliance/audit infrastructure must record:
 
 - Change ticket/approval.
 - Actor/service account.
-- Query hoặc migration identifier an toàn.
-- Thời điểm và phạm vi thay đổi.
-- Outcome và row count.
-- Bằng chứng vận hành/cập nhật DB.
+- Safe query or migration identifier.
+- Timestamp and scope of change.
+- Outcome and row count.
+- Operational/DB update evidence.
 
-Nếu domain state được event-sourced, không được âm thầm update projection rows rồi coi đã đổi canonical state; phải thực hiện event migration/compensation hoặc rebuild đúng policy.
+If domain state is event-sourced, never silently update projection rows and pretend canonical state changed; perform event migration/compensation or rebuild under policy.
 
 ---
 
-## 57. Tác động hiệu năng và lưu trữ
+## 57. Performance and Storage Impact
 
-| Tiêu chí | Envers | Event sourcing | Compliance audit |
+| Criterion | Envers | Event Sourcing | Compliance Audit |
 | --- | --- | --- | --- |
-| Chi phí ghi | Thêm audit rows và revision metadata | Append events + có thể update projections/outbox | Ingestion/storage ở nhiều nguồn |
-| Chi phí đọc lịch sử | Truy vấn audit tables/indexes | Replay hoặc snapshots+replay | Search/index/archives |
-| Tăng dung lượng | Theo số audited changes/fields | Theo số events/payloads/snapshots | Theo số actions/accesses/retention |
-| Query current state | Các bảng entity hiện tại | Projection/read model | Không dùng làm source của UI |
-| Tác động bulk DML | Có thể bypass ORM audit | Phải append events tương ứng | Cần audit riêng cho migration |
-| Operational burden | Schema/index/cache/purge | Replay, schema versions, concurrency | Security, integrity, retention, access controls |
+| Write cost | Extra audit rows and revision metadata | Append events + optional projection/outbox updates | Multi-source ingestion/storage |
+| History read cost | Query audit tables/indexes | Replay or snapshots+replay | Search/indexes/archives |
+| Storage growth | Per audited changes/fields | Per events/payloads/snapshots | Per actions/accesses/retention |
+| Current state queries | Current entity tables | Projections/read models | Never used as UI source |
+| Bulk DML impact | Can bypass ORM auditing | Must append matching events | Needs separate migration auditing |
+| Operational burden | Schemas/indexes/cache/purges | Replay, schema versions, concurrency | Security, integrity, retention, access controls |
 
-### Envers có chi phí ghi thật
+### Envers Has Real Write Cost
 
-Một UPDATE entity có thể dẫn tới INSERT vào `_AUD` và revision metadata; với ValidityAuditStrategy còn có thể cần update audit row trước.
+An entity UPDATE can cause an INSERT into `_AUD` and revision metadata; with `ValidityAuditStrategy` it also updates the prior audit row.
 
-Nếu bảng update rất thường xuyên hoặc entity chứa nhiều fields, audit storage và write throughput có thể tăng đáng kể.
+If tables update very frequently or entities have many fields, audit storage and write throughput impact can be significant.
 
-### Event sourcing không tự rẻ hơn
+### Event Sourcing Is Not Automatically Cheaper
 
-Một command có thể append nhiều events, update projections và publish integrations. Cần cân nhắc consistency và indexing/partitioning event store.
+A single command may append multiple events, update projections, and publish integrations. Account for consistency and event store indexing/partitioning.
 
-### Compliance audit có chi phí lớn ở read-heavy systems
+### Compliance Auditing Costs Heavily in Read-Heavy Systems
 
-Nếu lưu event cho mỗi hồ sơ được xem hoặc mỗi row export, lượng log có thể rất lớn. Cần sampling **chỉ nếu policy cho phép**, aggregation hoặc batch audit semantics được định nghĩa rõ; không tự bỏ log bắt buộc để tiết kiệm storage.
+Logging every record viewed or every row exported can generate massive log volumes. Use sampling **only if policy allows**, aggregation, or explicitly defined batch audit semantics; never drop mandatory logs simply to save disk.
 
-## 58. Quyền và bảo mật trên audit tables
+## 58. Permissions and Security on Audit Tables
 
-Một thiết kế Hibernate có Envers nên xem xét:
+A Hibernate design using Envers should review:
 
-1. App account có quyền SELECT/INSERT audit tables theo nhu cầu.
-2. Có thể hạn chế UPDATE/DELETE audit tables không?
-3. Có job maintenance nào cần quyền đặc biệt?
-4. Ai xem API lịch sử?
-5. DB backup/replica có bảo vệ PII trong `_AUD` không?
-6. Nếu cần chứng cứ, có export protected archive không?
-7. Có detection khi audit table bị truncate/alter không?
-8. Có data retention/purge workflow được phê duyệt không?
-9. Có index giúp queries mà không tạo overhead quá lớn không?
-10. Có đối soát audit coverage của những SQL writers ngoài ORM không?
+1. App account has SELECT/INSERT on audit tables as needed.
+2. Can UPDATE/DELETE on audit tables be revoked?
+3. Do maintenance jobs need elevated rights?
+4. Who accesses history APIs?
+5. Do DB backups/replicas protect PII inside `_AUD`?
+6. If evidence is required, is there protected archive export?
+7. Is there detection if an audit table is truncated/altered?
+8. Is there an approved data retention/purge workflow?
+9. Do indexes speed queries without excessive overhead?
+10. Is audit coverage reconciled for non-ORM SQL writers?
 
-**Không cấp quyền UPDATE/DELETE rộng cho tài khoản ứng dụng rồi tuyên bố audit rows “không thể sửa”.** Tính chất immutable phải được enforcement theo threat model.
+**Never grant broad UPDATE/DELETE permissions to the application account and claim audit rows are "immutable".** Immutability must be enforced according to the threat model.
 
-## 59. Multi-tenancy và audit
+## 59. Multi-Tenancy and Auditing
 
-Một hệ thống shared schema có thể có:
+A shared-schema system might have:
 
 ```text
 tenant_id, order_id, status
 ```
 
-Mọi audit/history/event/compliance query phải bảo đảm scope tenant:
+Every audit/history/event/compliance query must enforce tenant scoping:
 
-- Envers audit row/query cần có cách nhận tenant và authorization đúng mapping.
-- Event stream keys nên phân biệt tenant nếu ID không unique toàn cục.
-- Compliance log cần lưu tenant context do hệ thống tin cậy cung cấp.
-- Cache keys/search indexes cần tránh trộn tenant data.
-- Cross-tenant admin audit access phải có policy/justification riêng.
-- Export/retention theo tenant có thể có nghĩa vụ khác nhau.
+- Envers audit rows/queries need tenant identification and authorization matching the mapping.
+- Event stream keys should isolate tenants if IDs are not globally unique.
+- Compliance logs need tenant context supplied by trusted systems.
+- Cache keys/search indexes must avoid mixing tenant data.
+- Cross-tenant admin audit access needs its own policy/justification.
+- Retention/export obligations may differ per tenant.
 
-Không dựa vào việc tên bảng `orders_AUD` có hậu tố AUD để suy ra đã an toàn đa tenant.
+Do not assume a table named `orders_AUD` with an AUD suffix is automatically multi-tenant safe.
 
-## 60. Cách viết yêu cầu có thể kiểm thử
+## 60. How to Write Testable Requirements
 
-Một câu mơ hồ:
+A vague statement:
 
-> “Mọi thay đổi phải được audit.”
+> "All changes must be audited."
 
-Nên được chuyển thành các acceptance criteria cụ thể:
+Should be translated into concrete acceptance criteria:
 
-- Với một Order được cập nhật qua ORM, có audit revision với state trước/sau và revision metadata.
-- Với một bulk SQL update, có bằng chứng và cơ chế lưu history tương ứng theo policy (không giả định Envers tự làm).
-- Với request bị DENIED, có security audit record chứa actor/action/resource/outcome.
-- Với successful business operation, audit event được phát sau commit hoặc qua outbox atomic.
-- Người quản trị ứng dụng không được sửa/xóa protected audit records.
-- Có truy vấn audit API phân quyền, phân trang và lọc theo tenant.
-- Có retention và quy trình purge/archive được phê duyệt.
-- Có test mất audit pipeline/DB failover và cảnh báo coverage.
-- Có khả năng xác minh integrity trong threat model đã định nghĩa.
+- For an Order updated through ORM, there is an audit revision with before/after state and revision metadata.
+- For a bulk SQL update, there is evidence and history storage per policy (without assuming Envers does it automatically).
+- For a DENIED request, there is a security audit record with actor/action/resource/outcome.
+- For a successful business operation, the audit event is emitted post-commit or via an atomic outbox.
+- Application administrators cannot edit/delete protected audit records.
+- Audit query APIs enforce authorization, pagination, and tenant filtering.
+- Approved retention and purge/archive workflows exist.
+- Tests verify audit pipeline failures/DB failovers and coverage alerts.
+- Integrity can be verified within the defined threat model.
 
-Khi yêu cầu được cụ thể hóa, quyết định dùng Envers, event sourcing hay audit log riêng trở nên rõ ràng.
+Once requirements are concrete, choosing between Envers, event sourcing, or a dedicated audit log becomes clear.
 
-## 61. Checklist chọn công nghệ
+## 61. Technology Selection Checklist
 
-### Nếu nghiêng về Envers
+### If Leaning Toward Envers
 
-- [ ] Nguồn ghi quan trọng có đi qua Hibernate entity lifecycle không?
-- [ ] Cần historical entity state hơn là domain event semantics?
-- [ ] Audit table/migration/retention phù hợp ngân sách?
-- [ ] Có những fields/associations không nên audit?
-- [ ] Có yêu cầu actor metadata không?
-- [ ] Có bulk/native SQL cần giải pháp khác?
-- [ ] Lịch sử được truy vấn qua DTO với authorization?
-- [ ] Đã hiểu deletion, audit strategy, relation to non-audited target?
+- [ ] Do important write paths go through the Hibernate entity lifecycle?
+- [ ] Is historical entity state needed more than domain event semantics?
+- [ ] Do audit table/migration/retention costs fit the budget?
+- [ ] Are there fields/associations that should not be audited?
+- [ ] Is actor metadata required?
+- [ ] Are there bulk/native SQL paths needing another solution?
+- [ ] Is history queried via DTOs with authorization?
+- [ ] Are deletion, audit strategy, and non-audited target relations understood?
 
-### Nếu nghiêng về event sourcing
+### If Leaning Toward Event Sourcing
 
-- [ ] Event stream thật sự là nguồn sự thật?
-- [ ] Domain events có ý nghĩa nghiệp vụ và đủ để rebuild?
-- [ ] Đã thiết kế expected-version concurrency/idempotency?
-- [ ] Có schema evolution/upcasters?
-- [ ] Có snapshots/projection rebuild và monitoring?
-- [ ] Side effects được tách khỏi replay?
-- [ ] Có kế hoạch xử lý PII/retention và multi-tenant?
-- [ ] Team chấp nhận chi phí vận hành dài hạn?
+- [ ] Is the event stream truly the source of truth?
+- [ ] Are domain events business-meaningful and sufficient for rebuild?
+- [ ] Are expected-version concurrency/idempotency designed?
+- [ ] Are schema evolution/upcasters ready?
+- [ ] Are snapshots/projection rebuilds and monitoring designed?
+- [ ] Are side effects isolated from replay?
+- [ ] Are PII/retention and multi-tenancy planned?
+- [ ] Does the team accept the long-term operational cost?
 
-### Nếu cần compliance audit log
+### If a Compliance Audit Log Is Needed
 
-- [ ] Đã xác định loại event bắt buộc: read/write/deny/export/admin?
-- [ ] Có actor identity tin cậy, action, outcome, context?
-- [ ] Thành công sau commit và failed attempts được phân biệt?
-- [ ] Audit pipeline có durability/retry/idempotency?
-- [ ] Có quyền độc lập, protected storage, tamper evidence nếu cần?
-- [ ] Có retention, access control, privacy/redaction?
-- [ ] Có phát hiện missing events và audit log tampering?
-- [ ] Có quyền truy xuất/kiểm tra bằng chứng theo chính sách?
+- [ ] Are required event types defined: read/write/deny/export/admin?
+- [ ] Are trusted actor identity, action, outcome, and context available?
+- [ ] Are post-commit successes and failed attempts clearly separated?
+- [ ] Does the audit pipeline have durability/retries/idempotency?
+- [ ] Are independent permissions, protected storage, and tamper evidence ready if needed?
+- [ ] Are retention, access control, and privacy/redaction defined?
+- [ ] Are missing events and audit log tampering detected?
+- [ ] Are evidence retrieval/inspection rights aligned with policy?
 
-Một hệ thống có thể đánh dấu cả ba nhóm, nhưng phải biết vì sao và mỗi nhóm chịu trách nhiệm cụ thể cho câu hỏi nào.
+A system can check boxes in all three groups, provided it knows why and which component answers which exact question.
 
-## 62. Bài thực hành 1 — Bật Envers
+## 62. Practice 1 — Enabling Envers
 
-Tạo entity `PurchaseOrder` với `@Audited`; thực hiện trong ba transactions riêng:
+Create entity `PurchaseOrder` with `@Audited`; execute in three separate transactions:
 
 1. INSERT Order DRAFT.
 2. UPDATE status=CONFIRMED.
 3. UPDATE status=PAID.
 
-Dùng `AuditReader.getRevisions` để liệt kê revision numbers, sau đó `reader.find` lấy state ở từng revision. Đối chiếu với dữ liệu `_AUD` và `REVINFO` theo schema thực tế.
+Use `AuditReader.getRevisions` to list revision numbers, then `reader.find` to fetch state at each revision. Cross-check `_AUD` and `REVINFO` data per actual schema.
 
-## 63. Bài thực hành 2 — Actor metadata
+## 63. Practice 2 — Actor Metadata
 
-Tạo `@RevisionEntity` custom ghi `actorId` và `requestId` qua `RevisionListener`.
+Create a custom `@RevisionEntity` recording `actorId` and `requestId` via `RevisionListener`.
 
-Thử:
+Test:
 
-- HTTP request có authenticated user.
-- Background job chạy không có HTTP context.
-- Async consumer xử lý message.
-- Transaction update hai entities.
+- HTTP request with an authenticated user.
+- Background job running without HTTP context.
+- Async consumer processing a message.
+- Transaction updating two entities.
 
-Xác định actor fallback policy và kiểm tra một revision có thể chứa nhiều entity changes.
+Define an actor fallback policy and verify one revision can contain multiple entity changes.
 
-## 64. Bài thực hành 3 — Rollback
+## 64. Practice 3 — Rollback
 
-Trong transaction mới, sửa entity rồi cố tình ném unchecked exception để rollback.
+In a new transaction, modify an entity and deliberately throw an unchecked exception to trigger rollback.
 
-Đọc lại trong Session/transaction khác và xác nhận:
+Re-read in another Session/transaction and confirm:
 
-- Current state không đổi.
-- Không có Envers revision mới thể hiện thay đổi đã rollback.
-- Nếu policy yêu cầu log failed attempt, audit pipeline riêng vẫn ghi đúng outcome.
+- Current state is unchanged.
+- No new Envers revision reflects the rolled-back change.
+- If policy requires logging failed attempts, the separate audit pipeline still records the right outcome.
 
-## 65. Bài thực hành 4 — Bulk SQL
+## 65. Practice 4 — Bulk SQL
 
-So sánh:
+Compare:
 
 ```java
 em.find(PurchaseOrder.class, id)
   .markPaid();
 ```
 
-với:
+with:
 
 ```java
 em.createQuery(
@@ -1980,17 +1980,17 @@ em.createQuery(
 .executeUpdate();
 ```
 
-Quan sát audit rows của hai đường ghi. Giải thích vì sao bulk DML không được mặc định kích hoạt Envers theo từng entity.
+Observe audit rows of both write paths. Explain why bulk DML does not trigger Envers per-entity by default.
 
-## 66. Bài thực hành 5 — Modification flags
+## 66. Practice 5 — Modification Flags
 
-Bật `@Audited(withModifiedFlag=true)`, thay lần lượt status và totalAmount trong các revisions. Dùng `AuditEntity.property("status").hasChanged()` tìm revisions liên quan.
+Enable `@Audited(withModifiedFlag=true)`, modify status and totalAmount sequentially across revisions. Use `AuditEntity.property("status").hasChanged()` to find matching revisions.
 
-So sánh việc biết **field nào đổi** với việc biết **business action nào gây ra thay đổi**.
+Compare knowing **which field changed** with knowing **which business action caused the change**.
 
-## 67. Bài thực hành 6 — Event sourcing từ đầu
+## 67. Practice 6 — Event Sourcing from Scratch
 
-Tạo một Order stream:
+Create an Order stream:
 
 ```text
 OrderOpened
@@ -1998,469 +1998,469 @@ LineAdded
 PaymentCaptured
 ```
 
-Viết `apply(OrderEvent)` để rebuild current state. Test replay hai lần cho kết quả giống nhau và không gửi bất kỳ external side effect nào.
+Write `apply(OrderEvent)` to rebuild current state. Test that replaying twice yields the same result without triggering any external side effects.
 
-## 68. Bài thực hành 7 — Expected-version append
+## 68. Practice 7 — Expected-Version Append
 
-Giả sử stream version=4, hai commands cùng muốn append version 5.
+Suppose stream version=4 and two commands attempt to append version 5 concurrently.
 
-Thiết kế unique index `(stream_id, stream_version)` và optimistic append protocol. Kiểm tra chỉ một command thành công và command còn lại được xử lý conflict, không âm thầm ghi trùng.
+Design a unique index `(stream_id, stream_version)` and optimistic append protocol. Verify only one command succeeds and the other handles conflict cleanly without silent duplicate writes.
 
-## 69. Bài thực hành 8 — Outbox khác event sourcing
+## 69. Practice 8 — Outbox vs. Event Sourcing
 
-Tạo CRUD service cập nhật `Order.status` rồi ghi `outbox_events` trong cùng transaction.
+Create a CRUD service updating `Order.status` and writing `outbox_events` in the same transaction.
 
-Giải thích:
+Explain:
 
-- Vì sao outbox giúp phát business message sau commit.
-- Vì sao entity table vẫn là source of truth.
-- Vì sao consumer phải idempotent.
-- Vì sao kiến trúc này chưa phải event sourcing.
+- Why outbox enables publishing business messages after commit.
+- Why the entity table remains the source of truth.
+- Why consumers must be idempotent.
+- Why this architecture is not yet event sourcing.
 
-## 70. Bài thực hành 9 — Compliance denied access
+## 70. Practice 9 — Compliance Denied Access
 
-Thiết kế audit record cho request xem hồ sơ nhạy cảm nhưng bị từ chối quyền. Bằng chứng cần có actor/action/resource/outcome/time, không log raw secret.
+Design an audit record for a request viewing a sensitive record that was denied permission. Evidence must include actor/action/resource/outcome/time without logging raw secrets.
 
-Giải thích vì sao không có Envers revision và tại sao event store domain không nhất thiết chứa action này.
+Explain why no Envers revision exists and why a domain event store does not necessarily contain this action.
 
-## 71. Bài thực hành 10 — Kiểm thử chống tampering
+## 71. Practice 10 — Testing Tamper Resistance
 
-Tạo audit log append-only trên một bảng test. Giả lập người có quyền admin sửa một row:
+Create an append-only audit log in a test table. Simulate an admin user altering one row:
 
-- Kiểm tra hash chain không có external anchor thì còn lỗ hổng gì.
-- Nếu có external anchor, xác minh mismatch.
-- Phân biệt phát hiện sửa bản ghi với phát hiện event chưa bao giờ được phát.
+- Check what vulnerability remains if the hash chain lacks an external anchor.
+- With an external anchor, verify mismatch detection.
+- Distinguish detecting a modified record from detecting an event that was never emitted.
 
-## 72. Bài thực hành 11 — Xóa và quyền riêng tư
+## 72. Practice 11 — Deletion and Privacy Rights
 
-Một Customer yêu cầu xóa dữ liệu cá nhân. Trả lời:
+A Customer requests personal data erasure. Answer:
 
-- Current entity được xử lý thế nào?
-- Envers có giữ PII cũ không?
-- Event payload đã lưu có PII không?
-- Compliance record có thể cần giữ gì theo policy?
-- Ai có quyền truy cập sau khi xóa?
-- Có yêu cầu retention/legal hold thực tế hay không?
+- How is the current entity handled?
+- Does Envers retain old PII?
+- Do stored event payloads contain PII?
+- What might compliance records need to retain per policy?
+- Who retains access after erasure?
+- Are there real retention/legal hold obligations?
 
-Không trả lời bằng “append-only thì không xóa được” như một lý do bỏ qua quyền riêng tư.
+Do not answer "it's append-only so it can't be deleted" as an excuse to ignore privacy rights.
 
-## 73. Bài thực hành 12 — Actor và transaction outcome
+## 73. Practice 12 — Actor and Transaction Outcome
 
-Một request `CapturePayment`:
+A `CapturePayment` request:
 
-1. Authorization thành công.
-2. ORM UPDATE Order PAID.
-3. Gửi audit message ra broker.
-4. DB transaction rollback.
+1. Authorization succeeds.
+2. ORM UPDATEs Order PAID.
+3. Publishes audit message to broker.
+4. DB transaction rolls back.
 
-Chỉ ra lỗi logic nếu bước 3 gửi message thành công trước commit. Thiết kế lại bằng outbox và một security audit record ghi attempt/outcome theo semantics khác.
+Point out the logic flaw if step 3 published successfully before commit. Redesign using outbox plus a security audit record tracking attempt/outcome with separate semantics.
 
-## 74. Bài thực hành 13 — Lịch sử liên kết
+## 74. Practice 13 — Link History
 
-Order audited nhưng Category không audited.
+Order is audited yet Category is not audited.
 
-Đổi tên Category sau revision cũ rồi đọc Order lịch sử. Kiểm tra target association được resolve theo mapping thế nào và tại sao không thể coi graph kết quả là snapshot lịch sử đầy đủ.
+Rename Category after an older revision, then read historical Order. Check how the target association resolves per mapping and why the resulting graph cannot be treated as a full historical snapshot.
 
-## 75. Bài thực hành 14 — Audit data quality
+## 75. Practice 14 — Audit Data Quality
 
-Định nghĩa một phép đối soát:
+Define a reconciliation check across:
 
-- Số transactions nghiệp vụ đã commit.
-- Số domain/outbox events được mong đợi.
-- Số audit records đã ingest.
-- Số lỗi publish/retry/dead-letter.
-- Số access denials recorded.
+- Committed business transactions.
+- Expected domain/outbox events.
+- Ingested audit records.
+- Publish/retry/dead-letter errors.
+- Recorded access denials.
 
-Giải thích những trường hợp một audit row Envers không tương đương một business command/event.
+Explain scenarios where one Envers audit row does not correspond 1-to-1 with a business command/event.
 
-## 76. Bài thực hành 15 — Quyết định kiến trúc
+## 76. Practice 15 — Architectural Decision
 
-Cho ba yêu cầu:
+Given three requirements:
 
-A. “Muốn xem trạng thái Product trước mỗi lần sửa.”
+A. "Want to view Product state before every edit."
 
-B. “Muốn rebuild ledger từ các business facts, phục hồi projections.”
+B. "Want to rebuild the ledger from business facts and recover projections."
 
-C. “Muốn chứng minh ai đã xem và xuất hồ sơ, kể cả denied attempts, bảo vệ log khỏi sửa đổi.”
+C. "Want to prove who viewed and exported records, including denied attempts, protecting logs from alteration."
 
-Hãy đề xuất Envers, event sourcing hoặc audit log (có thể kết hợp) và mô tả những controls cần bổ sung.
+Recommend Envers, event sourcing, or audit logs (or combinations) and describe additional controls needed.
 
 ---
 
-## 77. Những lỗi thường gặp
+## 77. Common Mistakes
 
-### Lỗi 1: coi Envers là event sourcing
+### Mistake 1: Treating Envers as Event Sourcing
 
-Audit rows lưu state changes chứ không phải chuỗi domain facts có semantics/replay.
+Audit rows store state changes, not a sequence of semantic/replayable domain facts.
 
-**Sửa:** xác định canonical source of truth và replay requirement.
+**Fix:** define the canonical source of truth and replay requirements.
 
-### Lỗi 2: coi `@Audited` là compliance-ready
+### Mistake 2: Treating `@Audited` as Compliance-Ready
 
-Không có chứng cứ đầy đủ về reads, denied access, tampering hoặc external writes.
+Lacks complete evidence of reads, denied accesses, tampering, or external writes.
 
-**Sửa:** định nghĩa requirements và thêm audit pipeline/controls.
+**Fix:** define requirements and add an audit pipeline/controls.
 
-### Lỗi 3: mặc định Envers biết actor
+### Mistake 3: Assuming Envers Knows the Actor Automatically
 
-Default revision metadata không tự có authenticated principal.
+Default revision metadata does not automatically capture the authenticated principal.
 
-**Sửa:** custom revision entity/listener với context đáng tin.
+**Fix:** custom revision entity/listener with trusted context.
 
-### Lỗi 4: một revision được hiểu là một API command
+### Mistake 4: Equating One Revision with One API Command
 
-Một transaction có thể đổi nhiều entities; một request có thể có nhiều transactions.
+One transaction can modify multiple entities; one request can span multiple transactions.
 
-**Sửa:** dùng request/correlation/causation IDs.
+**Fix:** use request/correlation/causation IDs.
 
-### Lỗi 5: gọi `@PreUpdate` rồi nghĩ sẽ audit bulk SQL
+### Mistake 5: Expecting `@PreUpdate` to Audit Bulk SQL
 
-Bulk/native SQL có thể bypass ORM lifecycle.
+Bulk/native SQL can bypass the ORM lifecycle.
 
-**Sửa:** xác định coverage và dùng DB audit/CDC/trigger hoặc command-level logging khi phù hợp.
+**Fix:** audit coverage analysis and DB audit/CDC/triggers or command-level logging where appropriate.
 
-### Lỗi 6: ghi failed attempt cùng transaction sẽ rollback
+### Mistake 6: Writing Failed Attempts in the Transaction That Rolls Back
 
-Audit row bị rollback cùng nghiệp vụ.
+The audit row rolls back along with business work.
 
-**Sửa:** có pipeline riêng cho denied/failed actions với outcome rõ.
+**Fix:** separate pipeline for denied/failed actions with explicit outcomes.
 
-### Lỗi 7: publish “success” trước commit
+### Mistake 7: Publishing "Success" Before Commit
 
-Có thể phát event dù DB rollback.
+Can emit events even though the DB rolls back.
 
-**Sửa:** outbox hoặc cơ chế đảm bảo commit-aware phù hợp.
+**Fix:** outbox or commit-aware delivery mechanisms.
 
-### Lỗi 8: outbox được gọi là event sourcing
+### Mistake 8: Calling Outbox Event Sourcing
 
-Outbox giải quyết integration delivery; không xác định event stream là source of truth.
+Outbox solves integration delivery; it does not make the event stream the source of truth.
 
-**Sửa:** phân biệt kiến trúc persistence và giao tiếp.
+**Fix:** distinguish persistence architecture from messaging architecture.
 
-### Lỗi 9: replay events lại gọi payment gateway
+### Mistake 9: Replaying Events Calls Payment Gateways Again
 
-Gây side effects lặp và có thể charge hai lần.
+Causes duplicate side effects and double-charging.
 
-**Sửa:** `apply(event)` chỉ cập nhật state deterministic.
+**Fix:** `apply(event)` performs deterministic state updates only.
 
-### Lỗi 10: event store không có expected-version concurrency
+### Mistake 10: Event Store Without Expected-Version Concurrency
 
-Hai commands có thể append conflicting events.
+Two commands can append conflicting events.
 
-**Sửa:** stream version, atomic append, unique constraint và conflict policy.
+**Fix:** stream version, atomic append, unique constraint, and conflict policy.
 
-### Lỗi 11: coi hash chain lưu cùng DB là không thể giả mạo
+### Mistake 11: Treating an In-DB Hash Chain as Unforgeable
 
-Admin có thể rewrite cả chain nếu không có external trust anchor.
+Admins can rewrite the entire chain without an external trust anchor.
 
-**Sửa:** thiết kế threat model/keys/anchors.
+**Fix:** design threat models/keys/anchors.
 
-### Lỗi 12: log cả secrets
+### Mistake 12: Logging Secrets
 
-Audit storage trở thành nơi rò rỉ tokens, credentials hoặc PII.
+Audit storage turns into a leak of tokens, credentials, or PII.
 
-**Sửa:** allowlist fields, mask, encryption, data classification.
+**Fix:** allowlist fields, mask, encrypt, classify data.
 
-### Lỗi 13: audit toàn entity không phân loại fields
+### Mistake 13: Auditing Whole Entities Without Classifying Fields
 
-Tăng dữ liệu nhạy cảm, storage và retention complexity.
+Expands sensitive data, storage, and retention complexity.
 
-**Sửa:** `@NotAudited` và policy từng field.
+**Fix:** `@NotAudited` and per-field policies.
 
-### Lỗi 14: đọc lịch sử không authorization
+### Mistake 14: Reading History Without Authorization
 
-Audit tables có thể chứa những thông tin hiện tại đã xóa/ẩn.
+Audit tables can hold info already deleted or hidden from live views.
 
-**Sửa:** bảo vệ history API, tenant scope và audit chính access to history.
+**Fix:** guard history APIs, enforce tenant scope, and audit access to history itself.
 
-### Lỗi 15: audit association non-audited được tưởng là state cũ
+### Mistake 15: Treating Non-Audited Association Targets as Old State
 
-Target có thể resolve theo state hiện tại.
+Targets can resolve to current state.
 
-**Sửa:** audit dependencies cần thiết hoặc lưu historical DTO snapshot thích hợp.
+**Fix:** audit needed dependencies or store appropriate historical DTO snapshots.
 
-### Lỗi 16: dùng Envers để undo bằng `merge(old)`
+### Mistake 16: Using Envers to Undo via `merge(old)`
 
-Có thể ghi đè update mới hoặc phá domain invariant.
+Can overwrite newer updates or break domain invariants.
 
-**Sửa:** restore qua command, authorization, optimistic locking và validation.
+**Fix:** restore via commands, authorization, optimistic locking, and validation.
 
-### Lỗi 17: xóa event để “undo” thanh toán
+### Mistake 17: Deleting Events to "Undo" Payments
 
-Lịch sử business fact bị thay đổi.
+Alters the history of business facts.
 
-**Sửa:** compensation event như RefundIssued.
+**Fix:** compensating events such as `RefundIssued`.
 
-### Lỗi 18: entity deleted vẫn phải còn full audit row
+### Mistake 18: Expecting Deleted Entities to Keep Full Audit Rows
 
-DELETE audit data phụ thuộc cấu hình.
+DELETE audit data depends on configuration.
 
-**Sửa:** hiểu `store_data_at_delete` và đọc revision trước DEL.
+**Fix:** understand `store_data_at_delete` and read the revision before DEL.
 
-### Lỗi 19: quên schema migration cho `_AUD`
+### Mistake 19: Forgetting Schema Migrations for `_AUD`
 
-Entity mới thêm cột nhưng audit table chưa phù hợp.
+New entity adds a column while the audit table lags behind.
 
-**Sửa:** migration cho cả current và audit schema.
+**Fix:** migrate both current and audit schemas.
 
-### Lỗi 20: dùng audit timestamps làm strict global ordering
+### Mistake 20: Using Audit Timestamps as Strict Global Ordering
 
-Clocks và revision creation time có giới hạn.
+Clocks and revision creation times have limits.
 
-**Sửa:** stream versions/transaction sequence/causal IDs.
+**Fix:** stream versions/transaction sequences/causal IDs.
 
-### Lỗi 21: dùng compliance log làm current-state database
+### Mistake 21: Using Compliance Logs as Current-State Database
 
-Audit log không nhất thiết có đầy đủ invariants hoặc projection model.
+Audit logs lack invariants and projection models.
 
-**Sửa:** tách nguồn trạng thái với bằng chứng.
+**Fix:** separate state sources from evidence.
 
-### Lỗi 22: coi event sourcing tự đáp ứng retention/được quyền xóa
+### Mistake 22: Assuming Event Sourcing Satisfies Retention/Erasure Automatically
 
-Append-only events có thể chứa PII tồn tại lâu.
+Append-only events can retain PII long-term.
 
-**Sửa:** privacy-by-design và legal review theo chính sách cụ thể.
+**Fix:** privacy-by-design and legal review per specific policy.
 
-### Lỗi 23: không đo audit storage write overhead
+### Mistake 23: Not Measuring Audit Storage Write Overhead
 
-Envers và audit pipeline làm tăng IO/storage.
+Envers and audit pipelines raise IO/storage.
 
-**Sửa:** benchmark, index/partition/archive policy.
+**Fix:** benchmark, index/partition/archive policies.
 
-### Lỗi 24: giả định mọi DB writer đi qua Hibernate
+### Mistake 24: Assuming Every DB Writer Goes Through Hibernate
 
-ETL, triggers và admin SQL có thể bypass Envers.
+ETL, triggers, and admin SQL can bypass Envers.
 
-**Sửa:** audit coverage inventory và controls ở DB/source boundary.
+**Fix:** write-path inventory and controls at DB/source boundaries.
 
-### Lỗi 25: không phát hiện mất audit events
+### Mistake 25: Failing to Detect Lost Audit Events
 
-Producer/queue outage có thể tạo gaps mà UI không hay.
+Producer/queue outages can create silent gaps.
 
-**Sửa:** monitoring delivery, reconciliation, heartbeat và alerts.
+**Fix:** delivery monitoring, reconciliation, heartbeats, and alerts.
 
-### Lỗi 26: dùng `@Audited` lên read model rebuild được rồi coi audit là domain truth
+### Mistake 26: Putting `@Audited` on Rebuildable Read Models and Calling It Domain Truth
 
-Projection rebuild có thể sinh audit entries kỹ thuật không phải business facts.
+Projection rebuilds produce technical audit entries, not business facts.
 
-**Sửa:** phân biệt canonical events và projection history.
+**Fix:** distinguish canonical events from projection history.
 
-### Lỗi 27: chỉ đo số audit rows để kết luận đầy đủ
+### Mistake 27: Judging Completeness Solely by Audit Row Counts
 
-Một revision có thể tương ứng nhiều rows; một hành động không thay đổi entity có thể không có row.
+One revision can map to many rows; an action not touching an entity may emit zero rows.
 
-**Sửa:** so coverage theo defined actions/transactions/outcomes.
+**Fix:** check coverage against defined actions/transactions/outcomes.
 
-### Lỗi 28: dùng retention một mức cho tất cả log
+### Mistake 28: Using One Retention Tier for All Logs
 
-History, events và compliance records có nghĩa vụ khác nhau.
+History, events, and compliance records carry different duties.
 
-**Sửa:** policy riêng theo data class/nguồn và jurisdiction.
+**Fix:** separate policies by data class/source and jurisdiction.
 
-### Lỗi 29: không xử lý duplicates khi relay outbox
+### Mistake 29: Ignoring Duplicates During Outbox Relay
 
-At-least-once delivery làm audit event bị nhân đôi.
+At-least-once delivery duplicates audit events.
 
-**Sửa:** eventId, deduplication, idempotent consumers.
+**Fix:** `eventId`, deduplication, idempotent consumers.
 
-### Lỗi 30: tin rằng “có đủ logs” đồng nghĩa “có chứng cứ đáng tin”
+### Mistake 30: Believing "Having Enough Logs" Equals "Trustworthy Evidence"
 
-Tính đầy đủ, authenticity, integrity và access controls cần kiểm chứng riêng.
+Completeness, authenticity, integrity, and access controls must be verified separately.
 
-**Sửa:** acceptance criteria, threat model và kiểm thử forensic controls.
+**Fix:** acceptance criteria, threat models, and forensic control tests.
 
-## 78. Câu hỏi tự kiểm tra
+## 78. Self-Check Questions
 
-**1. Envers trả lời câu hỏi chính nào?**
+**1. What primary question does Envers answer?**
 
-Entity audited có state như thế nào ở một revision và đã được thay đổi qua các revisions ra sao.
+What state an audited entity had at a revision and how it changed across revisions.
 
-**2. Event sourcing khác Envers ở đâu?**
+**2. How does event sourcing differ from Envers?**
 
-Event sourcing dùng domain events làm nguồn sự thật và dựng lại state bằng replay; Envers lưu lịch sử state của entity do ORM quản lý.
+Event sourcing uses domain events as the source of truth and rebuilds state by replay; Envers stores state history of ORM-managed entities.
 
-**3. Compliance audit log nhấn mạnh điều gì?**
+**3. What does a compliance audit log emphasize?**
 
-Bằng chứng actor/action/resource/outcome/context cùng tính toàn vẹn, bảo mật, retention và quyền truy cập theo policy.
+Evidence of actor/action/resource/outcome/context along with integrity, security, retention, and policy-based access control.
 
-**4. `@Audited` có theo dõi mọi SELECT không?**
+**4. Does `@Audited` track every SELECT?**
 
-Không.
+No.
 
-**5. Envers có tự biết authenticated actor không?**
+**5. Does Envers automatically know the authenticated actor?**
 
-Không; cần custom revision metadata hoặc mechanism khác.
+No; custom revision metadata or another mechanism is required.
 
-**6. Revision number có đồng nghĩa HTTP request ID không?**
+**6. Is a revision number synonymous with an HTTP request ID?**
 
-Không.
+No.
 
-**7. Một transaction cập nhật ba audited entities có thể có bao nhiêu revision?**
+**7. One transaction updates three audited entities; how many revisions might that create?**
 
-Thông thường cùng một revision cho những audited changes trong transaction, nhưng có nhiều audit rows cho các entities.
+Usually one shared revision for the transaction's audited changes, with multiple audit rows across the entities.
 
-**8. HQL bulk UPDATE có đảm bảo từng row Envers revision không?**
+**8. Does bulk HQL UPDATE guarantee per-row Envers revisions?**
 
-Không.
+No.
 
-**9. Nếu transaction rollback, Envers có nên lưu state PAID chưa commit không?**
+**9. If a transaction rolls back, should Envers store uncommitted PAID state?**
 
-Không, audit writes thuộc DB transaction thường rollback cùng entity.
+No; audit writes inside the DB transaction normally roll back with the entity.
 
-**10. Làm sao audit một request bị DENIED?**
+**10. How do you audit a DENIED request?**
 
-Ghi security/compliance audit event độc lập với ORM entity update theo policy.
+Write a security/compliance audit event independently of ORM entity updates per policy.
 
-**11. Modification flags có biến Envers thành event sourcing không?**
+**11. Do modification flags turn Envers into event sourcing?**
 
-Không; chúng giúp biết property changed, không tự mang business meaning.
+No; they show a property changed, without carrying business meaning.
 
-**12. DefaultAuditStrategy và ValidityAuditStrategy khác nhau?**
+**12. How do `DefaultAuditStrategy` and `ValidityAuditStrategy` differ?**
 
-Khác cách biểu diễn/query khoảng revision hiệu lực và chi phí ghi.
+They differ in how valid revision intervals are represented/queried and in write cost.
 
-**13. Event sourcing có cần business events đủ nghĩa để replay không?**
+**13. Does event sourcing need meaningful business events for replay?**
 
-Có, nếu muốn rebuild state đúng theo domain.
+Yes, to rebuild state faithfully per the domain.
 
-**14. Snapshot trong event sourcing là nguồn sự thật không?**
+**14. Are snapshots in event sourcing the source of truth?**
 
-Thông thường là tối ưu replay; event stream là nguồn sự thật.
+Usually they are a replay optimization; the event stream is the source of truth.
 
-**15. Domain event khác command thế nào?**
+**15. How does a domain event differ from a command?**
 
-Command là yêu cầu thực hiện hành động; event là business fact đã xảy ra.
+A command requests performing an action; an event is a business fact that already occurred.
 
-**16. Domain event được publish từ CRUD có chứng minh event sourcing không?**
+**16. Does publishing domain events from CRUD prove event sourcing?**
 
-Không; có thể chỉ là event-driven integration.
+No; that may simply be event-driven integration.
 
-**17. Transactional outbox giải quyết vấn đề gì?**
+**17. What problem does transactional outbox solve?**
 
-Giúp commit state change và lưu intent publish message atomically trong cùng DB transaction.
+Committing state changes and storing message-publishing intent atomically in the same DB transaction.
 
-**18. Outbox có tự ngăn duplicate delivery không?**
+**18. Does outbox automatically prevent duplicate delivery?**
 
-Không; relay/consumers thường cần idempotency.
+No; relays/consumers typically need idempotency.
 
-**19. Event store append-only có tự chống DBA sửa dữ liệu không?**
+**19. Does an append-only event store automatically stop DBAs from modifying data?**
 
-Không, cần controls và threat model thích hợp.
+No; appropriate controls and threat models are required.
 
-**20. Hash chain có tự phát hiện event bị bỏ qua ngay từ đầu không?**
+**20. Does a hash chain automatically detect an event skipped from the beginning?**
 
-Không; nó bảo vệ integrity của những bản ghi đã được đưa vào chain dưới giả định trust/anchors phù hợp.
+No; it protects the integrity of records already entered into the chain under proper trust/anchor assumptions.
 
-**21. Envers có thể biết lịch sử của non-audited target association không?**
+**21. Can Envers know the history of a non-audited target association?**
 
-Không đầy đủ; non-audited target có thể được resolve theo state hiện tại.
+Not completely; non-audited targets may resolve to current state.
 
-**22. Envers có tự ghi đầy đủ state khi hard delete không?**
+**22. Does Envers automatically record full state on hard delete?**
 
-Không theo mọi cấu hình; cần xem `store_data_at_delete` và lịch sử trước DEL.
+Not under all configurations; check `store_data_at_delete` and pre-DEL history.
 
-**23. Vì sao cần authorization cho AuditReader API?**
+**23. Why does the `AuditReader` API need authorization?**
 
-Lịch sử có thể chứa dữ liệu nhạy cảm đã thay đổi hoặc xóa khỏi current state.
+History can retain sensitive data changed or deleted from current state.
 
-**24. Vì sao không replay side effects?**
+**24. Why should side effects never be replayed?**
 
-Replay có thể diễn ra nhiều lần, và side effects bên ngoài như charge payment không được lặp.
+Replay can run multiple times, and external side effects like charging payments must not repeat.
 
-**25. Khi nào Envers thường phù hợp hơn event sourcing?**
+**25. When is Envers usually a better fit than event sourcing?**
 
-Khi ứng dụng CRUD cần xem historical entity state mà không yêu cầu domain event stream làm nguồn sự thật.
+When a CRUD application needs historical entity state without needing a domain event stream as the source of truth.
 
-**26. Khi nào event sourcing có giá trị?**
+**26. When is event sourcing valuable?**
 
-Khi events có meaning là nguồn truth, cần replay/projections và chấp nhận chi phí evolution/operational complexity.
+When meaningful events are the source of truth, replay/projections are needed, and evolution/operational complexity is acceptable.
 
-**27. Khi nào cần audit log riêng?**
+**27. When is a dedicated audit log needed?**
 
-Khi phải ghi accesses, denials, actors, administrative actions hoặc cần protected evidence/retention.
+When accesses, denials, actors, and administrative actions must be recorded, or protected evidence/retention is required.
 
-**28. Một hệ thống có thể dùng cả ba không?**
+**28. Can a system use all three?**
 
-Có, nếu ranh giới trách nhiệm và nguồn truth rõ.
+Yes, if responsibility boundaries and sources of truth are clear.
 
-**29. Vì sao Envers không phải audit bất biến mặc định?**
+**29. Why is Envers not an immutable audit log by default?**
 
-Audit tables nằm trong DB, không tự có WORM/independent integrity hoặc bảo vệ khỏi privileged tampering.
+Audit tables live in the DB without built-in WORM/independent integrity or protection against privileged tampering.
 
-**30. Tại sao schema evolution là bài toán riêng của event store?**
+**30. Why is schema evolution a dedicated concern for event stores?**
 
-Events cũ phải tiếp tục được decode/replay khi producer và domain model thay đổi.
+Old events must remain decodable/replayable as producers and domain models evolve.
 
-**31. Thời gian revision có tương đương thời gian sự kiện nghiệp vụ không?**
+**31. Is revision time equivalent to business event time?**
 
-Không nhất thiết; cần phân biệt event time, recorded/transaction time và revision semantics.
+Not necessarily; distinguish event time, recorded/transaction time, and revision semantics.
 
-**32. Compliance audit log có nên chứa mọi request body không?**
+**32. Should compliance audit logs store every request body?**
 
-Không; cần data minimization, allowlist, masking và retention.
+No; apply data minimization, allowlists, masking, and retention.
 
-**33. Ai nên được phép xem lịch sử audit?**
+**33. Who should be permitted to view audit history?**
 
-Những vai trò đã được phân quyền theo tenant/data classification và audit-access policy.
+Roles authorized by tenant/data classification and audit-access policy.
 
-**34. Có thể xóa Envers rows tùy ý để tiết kiệm storage không?**
+**34. Can Envers rows be deleted arbitrarily to save storage?**
 
-Không; cần archive/retention/purge strategy hiểu lịch sử và tính nhất quán.
+No; an archive/retention/purge strategy preserving history and consistency is needed.
 
-**35. Sự khác biệt lớn nhất giữa “đã thay đổi gì”, “đã xảy ra việc gì” và “ai đã làm gì”?**
+**35. What is the biggest difference between "what changed", "what happened", and "who did what"?**
 
-Tương ứng với entity-state history, domain event semantics và evidence/actor-outcome audit.
+They correspond respectively to entity-state history, domain event semantics, and evidence/actor-outcome auditing.
 
 ---
 
-## 79. Cách áp dụng trong dự án thực tế
+## 79. Practical Adoption Roadmap
 
-Một lộ trình triển khai vừa phải:
+A balanced rollout path:
 
-**Bước 1 — Viết rõ câu hỏi cần trả lời.** Ví dụ “state trước khi sửa”, “chuỗi quyết định thanh toán”, hoặc “ai đã xem hồ sơ”.
+**Step 1 — Write down the exact questions to answer.** E.g., "state before edit", "payment decision sequence", or "who viewed the record".
 
-**Bước 2 — Kiểm kê các đường đọc/ghi.** ORM entity lifecycle, bulk SQL, ETL, admin SQL, message consumer, API/gateway và background jobs. Từ đó biết Envers có phủ được yêu cầu không.
+**Step 2 — Inventory read/write paths.** ORM entity lifecycle, bulk SQL, ETL, admin SQL, message consumers, API/gateways, and background jobs. From this, determine whether Envers covers the requirements.
 
-**Bước 3 — Chọn nguồn sự thật.** Current-state relational tables hay domain event store? Đừng tạo hai canonical sources cho một aggregate mà không có reconciliation protocol.
+**Step 3 — Pick the source of truth.** Current-state relational tables or a domain event store? Never create two canonical sources for one aggregate without a reconciliation protocol.
 
-**Bước 4 — Nếu dùng Envers,** đánh dấu chính xác entities/fields, chuẩn bị schema/migrations, revision metadata và AuditReader API có quyền truy cập.
+**Step 4 — If using Envers,** mark exact entities/fields, prepare schemas/migrations, revision metadata, and authorized `AuditReader` APIs.
 
-**Bước 5 — Nếu dùng event sourcing,** thiết kế domain event contracts, stream version, atomic append, replay, snapshots và read projections. Không để replay kích hoạt external side effects.
+**Step 5 — If using event sourcing,** design domain event contracts, stream versions, atomic appends, replay, snapshots, and read projections. Never let replay trigger external side effects.
 
-**Bước 6 — Nếu có compliance requirements,** định nghĩa event taxonomy, actor identity, outcomes, access logs, storage integrity, retention, data minimization và failure behavior của audit pipeline.
+**Step 6 — If compliance requirements exist,** define event taxonomy, actor identity, outcomes, access logs, storage integrity, retention, data minimization, and audit pipeline failure behavior.
 
-**Bước 7 — Kết nối các nguồn bằng identifiers có ngữ nghĩa.** Request/correlation/causation/aggregate/event/revision IDs khi thích hợp.
+**Step 7 — Connect sources with meaningful identifiers.** Request/correlation/causation/aggregate/event/revision IDs where appropriate.
 
-**Bước 8 — Kiểm thử failures.** Rollback, denied access, broker outage, duplicated message, bulk SQL, DB admin change, cache stale, read access và restore/retention.
+**Step 8 — Test failures.** Rollbacks, denied access, broker outages, duplicate messages, bulk SQL, DB admin edits, stale caches, read access, and restore/retention.
 
-**Bước 9 — Đo và vận hành.** Storage growth, audit query latency, event replay duration, delivery lag, missing event alerts và quyền truy cập audit records.
+**Step 9 — Measure and operate.** Storage growth, audit query latency, event replay duration, delivery lag, missing-event alerts, and audit record access rights.
 
-**Bước 10 — Đánh giá định kỳ.** Việc tuân thủ dựa trên các yêu cầu và kiểm soát được xác minh, không chỉ dựa vào checkbox “audit enabled”.
+**Step 10 — Review periodically.** Compliance rests on verified requirements and controls, not an `"audit enabled"` checkbox.
 
-## 80. Tổng kết
+## 80. Summary
 
-- **Hibernate Envers**: lưu lịch sử *entity state* gắn với các thay đổi ORM được audit; mạnh ở đọc revision cũ và so sánh trạng thái.
-- **Event sourcing**: lưu *business facts* làm nguồn sự thật; mạnh ở replay, rebuild projections và mô hình hóa diễn biến domain.
-- **Compliance/security audit log**: lưu *bằng chứng hành động và truy cập*; mạnh khi được thiết kế cùng actor identity, outcome, integrity, retention và controls độc lập.
-- **Envers không tự biết mọi actor, đọc dữ liệu, failed attempts, native/bulk SQL hoặc thay đổi của external writers.**
-- **Event sourcing không tự trở thành hệ thống chứng cứ chống giả mạo**, và domain events không tự ghi mọi denial/read access.
-- **Append-only không đồng nghĩa tamper-proof.** Cần định nghĩa threat model, privilege separation, protected storage và khả năng xác minh.
-- **Outbox giải quyết rủi ro dual write khi publish events sau DB commit**, nhưng không biến CRUD thành event sourcing hay đảm bảo compliance đầy đủ.
-- **Chọn công nghệ theo câu hỏi và acceptance criteria**; có thể phối hợp cả ba với một nguồn sự thật rõ ràng.
-- **Lịch sử thường mang dữ liệu nhạy cảm lâu hơn current state** nên phải có authorization, data minimization và retention phù hợp.
-- **Kiểm thử rollback, bulk writes, audit pipeline failures và unauthorized access** trước khi tuyên bố hệ thống có khả năng truy vết đáng tin.
+- **Hibernate Envers**: records *entity state* history tied to audited ORM changes; strong at reading older revisions and comparing states.
+- **Event sourcing**: stores *business facts* as the source of truth; strong at replay, rebuilding projections, and modeling domain progression.
+- **Compliance/security audit log**: records *action and access evidence*; strong when designed with actor identity, outcomes, integrity, retention, and independent controls.
+- **Envers does not automatically know all actors, data reads, failed attempts, native/bulk SQL, or external writer changes.**
+- **Event sourcing does not automatically become a tamper-proof evidence system**, and domain events do not automatically log denials/read accesses.
+- **Append-only is not synonymous with tamper-proof.** Define threat models, privilege separation, protected storage, and verification capabilities.
+- **Outbox solves the dual-write risk when publishing events after DB commit**, yet does not turn CRUD into event sourcing or guarantee full compliance.
+- **Pick technologies by questions and acceptance criteria**; all three can work together around one clear source of truth.
+- **History often holds sensitive data longer than current state**, so proper authorization, data minimization, and retention are mandatory.
+- **Test rollbacks, bulk writes, audit pipeline failures, and unauthorized access** before declaring a system reliably traceable.
 
-**Ghi nhớ cuối cùng:** “Biết bản ghi *đã có giá trị gì*” là bài toán của lịch sử trạng thái; “biết *sự kiện nghiệp vụ nào đã xảy ra*” là bài toán của event sourcing; còn “chứng minh *ai đã làm gì, vào lúc nào và bản ghi chứng cứ có đáng tin không*” là bài toán của kiểm toán và tuân thủ. Chọn đúng ranh giới này giúp ứng dụng Hibernate có lịch sử hữu ích mà không đặt kỳ vọng sai lên Envers hoặc xây một kiến trúc event sourcing quá mức cần thiết.
+**Final takeaway:** "Knowing what value a record *used to have*" is a state-history problem; "knowing *which business event happened*" is an event-sourcing problem; and "proving *who did what, when, and whether the evidence is trustworthy*" is an auditing and compliance problem. Choosing the right boundaries gives Hibernate applications useful history without misplacing expectations on Envers or over-engineering an unnecessary event-sourcing architecture.
 
 ---
 
-## Tài liệu tham khảo để đọc sâu hơn
+## Further Reading
 
-- [Hibernate ORM User Guide — Envers](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#envers): cấu hình, revision entity, audit strategies và truy vấn lịch sử.
-- [Hibernate Envers `AuditReader` Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/AuditReader.html): tìm state ở revision và liệt kê revisions.
-- [Hibernate Envers `AuditQueryCreator` Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/query/AuditQueryCreator.html): query revision và tuples.
-- [Hibernate Envers `RevisionListener` Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/RevisionListener.html): mở rộng revision metadata.
-- [Martin Fowler — Event Sourcing](https://martinfowler.com/eaaDev/EventSourcing.html): nền tảng khái niệm event stream, replay và projection.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): gợi ý về loại sự kiện bảo mật, dữ liệu nhạy cảm, chống giả mạo và quản trị log.
+- [Hibernate ORM User Guide — Envers](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#envers): configuration, revision entities, audit strategies, and querying history.
+- [Hibernate Envers `AuditReader` Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/AuditReader.html): finding state at revisions and listing revisions.
+- [Hibernate Envers `AuditQueryCreator` Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/query/AuditQueryCreator.html): querying revisions and tuples.
+- [Hibernate Envers `RevisionListener` Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/RevisionListener.html): extending revision metadata.
+- [Martin Fowler — Event Sourcing](https://martinfowler.com/eaaDev/EventSourcing.html): foundational concepts of event streams, replay, and projections.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): guidance on security event types, sensitive data, tamper resistance, and log governance.
 
-Tài liệu trên cung cấp điểm khởi đầu để đối chiếu API/khái niệm. Không thể kết luận một hệ thống đã đạt chuẩn tuân thủ cụ thể chỉ từ việc sử dụng Envers, event sourcing hoặc một bảng audit log; phải đánh giá yêu cầu và kiểm soát áp dụng cho hệ thống thực tế.
+These resources offer a starting point for verifying APIs and concepts. You cannot conclude a system satisfies a specific compliance standard merely by using Envers, event sourcing, or an audit log table; evaluate the requirements and controls applied to the actual system.

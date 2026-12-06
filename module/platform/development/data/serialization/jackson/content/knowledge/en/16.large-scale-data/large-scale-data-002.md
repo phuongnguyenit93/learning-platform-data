@@ -1,14 +1,14 @@
-# Đọc nhiều giá trị với ObjectReader và MappingIterator
+# Reading Multiple Values with ObjectReader and MappingIterator
 
-Khi một nguồn JSON chứa rất nhiều bản ghi, đọc toàn bộ dữ liệu thành `List<T>` có thể làm bộ nhớ tăng theo số lượng phần tử. Jackson cung cấp `ObjectReader` và `MappingIterator<T>` để đọc từng giá trị một. Cách này đặc biệt hữu ích khi file có một JSON array lớn hoặc chứa nhiều JSON value nối tiếp nhau.
+When a JSON source contains a large number of records, reading the entire dataset into a `List<T>` can cause memory usage to grow with the number of elements. Jackson provides `ObjectReader` and `MappingIterator<T>` to read one value at a time. This approach is especially useful when a file has a large JSON array or contains multiple consecutive JSON values.
 
-`ObjectReader` giữ kiểu đích và cấu hình deserialize đã chọn. `MappingIterator` điều khiển việc đọc tuần tự: mỗi lần lấy phần tử tiếp theo, Jackson deserialize một giá trị thành object Java. Ứng dụng có thể xử lý xong phần tử hiện tại rồi chuyển sang phần tử kế tiếp, nhờ đó không cần giữ toàn bộ collection trong bộ nhớ.
+`ObjectReader` holds the target type and chosen deserialization configuration. `MappingIterator` controls sequential reading: each time the next element is retrieved, Jackson deserializes one value into a Java object. The application can finish processing the current element and then move on to the next one, avoiding the need to hold the entire collection in memory.
 
-Điểm quan trọng là `MappingIterator` chỉ giúp đọc tăng dần; nó không tự bảo đảm bộ nhớ thấp nếu ứng dụng vẫn gom tất cả object vào một list hoặc giữ mọi phần tử trong cache. Lợi ích xuất hiện khi mỗi giá trị được xử lý và giải phóng tham chiếu trước khi đọc tiếp.
+An important point is that `MappingIterator` only provides incremental reading; it does not by itself guarantee low memory usage if the application still collects all objects into a list or caches every element. The benefit appears when each value is processed and its references are released before reading further.
 
-## 1. Vì sao cần ObjectReader và MappingIterator?
+## 1. Why Are ObjectReader and MappingIterator Needed?
 
-Giả sử file `users.json` chứa một array có hàng triệu user:
+Suppose a `users.json` file contains an array with millions of users:
 
 ```json
 [
@@ -18,7 +18,7 @@ Giả sử file `users.json` chứa một array có hàng triệu user:
 ]
 ```
 
-Nếu đọc toàn bộ array thành list:
+If reading the entire array into a list:
 
 ```java
 List<User> users = mapper.readValue(
@@ -31,9 +31,9 @@ for (User user : users) {
 }
 ```
 
-Jackson phải tạo toàn bộ `List<User>` và các object `User` trước khi code xử lý vòng lặp. Bộ nhớ cần thiết tăng theo tổng số bản ghi và kích thước object.
+Jackson must build the entire `List<User>` and all `User` objects before the loop code runs. Required memory increases with the total number of records and object sizes.
 
-Với `MappingIterator`, có thể đọc từng user:
+With `MappingIterator`, each user can be read individually:
 
 ```java
 ObjectReader reader = mapper.readerFor(User.class);
@@ -46,24 +46,24 @@ try (MappingIterator<User> users = reader.readValues(input)) {
 }
 ```
 
-Iterator lấy từng object từ nguồn. Nếu `process(user)` hoàn tất và ứng dụng không giữ lại tham chiếu đến user, object đó có thể được garbage collector thu hồi khi không còn được sử dụng.
+The iterator retrieves each object from the source. If `process(user)` finishes and the application does not retain a reference to the user, that object becomes eligible for garbage collection once no longer used.
 
-## 2. Vai trò của ObjectReader
+## 2. Role of ObjectReader
 
-`ObjectReader` là đối tượng đọc có cấu hình bất biến được tạo từ `ObjectMapper`. Nó có thể giữ:
+`ObjectReader` is an immutable reader configuration object created from `ObjectMapper`. It can hold:
 
-- Kiểu Java đích, chẳng hạn `User.class` hoặc một `JavaType` generic.
-- Các `DeserializationFeature` riêng cho luồng đọc.
-- Injectable values, view hoặc schema khi ứng dụng cần.
-- Các tùy chọn đọc khác được kế thừa từ mapper.
+- The target Java type, such as `User.class` or a generic `JavaType`.
+- Specific `DeserializationFeature` settings for the read stream.
+- Injectable values, views, or schemas when the application requires them.
+- Other read options inherited from the mapper.
 
-Ví dụ tạo reader cho `User`:
+Example creating a reader for `User`:
 
 ```java
 ObjectReader userReader = mapper.readerFor(User.class);
 ```
 
-Sau đó có thể tái sử dụng reader cho nhiều nguồn dữ liệu cùng kiểu:
+The reader can then be reused across multiple data sources of the same type:
 
 ```java
 try (MappingIterator<User> first = userReader.readValues(firstInput)) {
@@ -79,7 +79,7 @@ try (MappingIterator<User> second = userReader.readValues(secondInput)) {
 }
 ```
 
-Reader bất biến, vì vậy các phương thức cấu hình như `with()` hoặc `without()` trả về reader mới thay vì sửa reader hiện có. Có thể tạo reader một lần ở giai đoạn khởi tạo service rồi dùng lại:
+The reader is immutable, so configuration methods like `with()` or `without()` return a new reader rather than modifying the existing one. You can create a reader once during service initialization and reuse it:
 
 ```java
 public class UserImportService {
@@ -98,18 +98,18 @@ public class UserImportService {
     }
 
     private void process(User user) {
-        // Lưu hoặc xử lý một user
+        // Save or process a single user
     }
 }
 ```
 
-Không cần tạo `ObjectMapper` mới cho mỗi file. Dùng mapper đã được cấu hình trong ứng dụng để giữ module, naming strategy và serializer/deserializer chung.
+There is no need to create a new `ObjectMapper` for each file. Use the mapper configured in the application to preserve shared modules, naming strategies, and serializers/deserializers.
 
-## 3. Đọc một JSON array lớn bằng MappingIterator
+## 3. Reading a Large JSON Array with MappingIterator
 
-Trường hợp phổ biến nhất là một array ở root, trong đó mỗi phần tử là một object cùng kiểu.
+The most common case is an array at the root, where each element is an object of the same type.
 
-### 3.1. Đọc từ InputStream
+### 3.1. Reading from InputStream
 
 ```java
 ObjectReader userReader = mapper.readerFor(User.class);
@@ -124,13 +124,13 @@ try (InputStream input = Files.newInputStream(Path.of("users.json"));
 }
 ```
 
-`readValues(input)` tạo parser từ nguồn byte và trả về iterator. Với overload nhận stream do reader tạo, iterator quản lý parser mà nó đã tạo; đóng iterator là bước quan trọng để giải phóng parser và nguồn liên quan. Ví dụ vẫn đặt cả stream trong `try-with-resources` để vòng đời nguồn được thể hiện rõ ràng.
+`readValues(input)` creates a parser from the byte source and returns an iterator. With overloads accepting a stream where the reader creates the parser, the iterator manages the parser it created; closing the iterator is essential to release the parser and associated resources. The example also places the stream in `try-with-resources` so the resource lifecycle is explicit.
 
-Jackson đọc từng object trong array. Mỗi lần gọi `nextValue()`, iterator chuyển phần tử hiện tại thành `User`.
+Jackson reads each object in the array. Each call to `nextValue()` converts the current element into a `User`.
 
-### 3.2. Đọc từ Reader
+### 3.2. Reading from Reader
 
-Nếu dữ liệu đã có dưới dạng ký tự hoặc ứng dụng cần chỉ định charset trước khi parse, có thể dùng `Reader`:
+If data is already in character form or the application needs to specify a charset before parsing, `Reader` can be used:
 
 ```java
 ObjectReader userReader = mapper.readerFor(User.class);
@@ -145,11 +145,11 @@ try (Reader source = Files.newBufferedReader(
 }
 ```
 
-Ở đây `Files.newBufferedReader()` giải mã byte thành ký tự bằng UTF-8. `ObjectReader` nhận `Reader` và đọc JSON từ các ký tự đó.
+Here `Files.newBufferedReader()` decodes bytes into characters using UTF-8. `ObjectReader` takes the `Reader` and reads JSON from those characters.
 
-### 3.3. Đọc từ file hoặc chuỗi
+### 3.3. Reading from a File or String
 
-`ObjectReader` cũng có các overload đọc từ những nguồn khác được Jackson hỗ trợ, chẳng hạn file hoặc chuỗi JSON. Ví dụ với file:
+`ObjectReader` also has overloads to read from other sources supported by Jackson, such as files or JSON strings. Example with a file:
 
 ```java
 try (MappingIterator<User> users = userReader.readValues(
@@ -160,7 +160,7 @@ try (MappingIterator<User> users = userReader.readValues(
 }
 ```
 
-Với dữ liệu đã nằm trong `String`:
+For data already in a `String`:
 
 ```java
 String json = "[{\"id\":1,\"name\":\"An\"},{\"id\":2,\"name\":\"Binh\"}]";
@@ -172,13 +172,13 @@ try (MappingIterator<User> users = userReader.readValues(json)) {
 }
 ```
 
-Lưu ý: dùng `String` chỉ thuận tiện khi dữ liệu đã ở trong bộ nhớ. Nếu mục tiêu là xử lý file lớn, hãy dùng `InputStream` hoặc `Reader` thay vì nạp toàn bộ nội dung vào chuỗi trước.
+Note: using `String` is only convenient when data is already in memory. If the goal is processing large files, use `InputStream` or `Reader` instead of loading the entire content into a string first.
 
-## 4. MappingIterator đọc được những dạng JSON nào?
+## 4. What JSON Forms Can MappingIterator Read?
 
-`readValues()` được thiết kế để đọc một chuỗi các giá trị cùng kiểu. Nguồn có thể biểu diễn chuỗi đó bằng một JSON array hoặc bằng các root-level JSON value nối tiếp nhau.
+`readValues()` is designed to read a sequence of values of the same type. The source can represent that sequence as a JSON array or as consecutive root-level JSON values.
 
-### 4.1. Một array chứa nhiều object
+### 4.1. An Array Containing Multiple Objects
 
 ```json
 [
@@ -187,11 +187,11 @@ Lưu ý: dùng `String` chỉ thuận tiện khi dữ liệu đã ở trong bộ
 ]
 ```
 
-Với `readerFor(User.class).readValues(...)`, mỗi phần tử của array được ánh xạ thành một `User`.
+With `readerFor(User.class).readValues(...)`, each element of the array is mapped to a `User`.
 
-### 4.2. Nhiều root-level value nối tiếp
+### 4.2. Multiple Consecutive Root-Level Values
 
-Jackson cũng có thể đọc nhiều JSON value ở root trong cùng một nguồn:
+Jackson can also read multiple root-level JSON values from the same source:
 
 ```json
 {"id": 1, "name": "An"}
@@ -199,13 +199,13 @@ Jackson cũng có thể đọc nhiều JSON value ở root trong cùng một ngu
 {"id": 3, "name": "Chi"}
 ```
 
-Đây là một chuỗi các JSON document, mỗi document là một object. Với reader cho `User`, iterator trả về từng user.
+This is a sequence of JSON documents, each being an object. With a reader for `User`, the iterator returns each user.
 
-JSON chuẩn thường được trao đổi dưới dạng một root value. Việc nối nhiều root value trong một nguồn là khả năng xử lý sequence của Jackson, nhưng không phải mọi hệ thống JSON đều chấp nhận định dạng đó. Nếu dùng định dạng này giữa các hệ thống, cần thống nhất framing và cách phát hiện ranh giới bản ghi.
+Standard JSON is usually exchanged as a single root value. Concatenating multiple root values in one source is Jackson's sequence-handling capability, though not every JSON system accepts that format. When using this format between systems, agree on framing and how record boundaries are detected.
 
 ### 4.3. JSON Lines (NDJSON)
 
-Một định dạng thường gặp cho log hoặc import là JSON Lines: mỗi dòng chứa một JSON value hoàn chỉnh:
+A common format for logs or imports is JSON Lines: each line contains one complete JSON value:
 
 ```text
 {"id":1,"name":"An"}
@@ -213,9 +213,9 @@ Một định dạng thường gặp cho log hoặc import là JSON Lines: mỗi
 {"id":3,"name":"Chi"}
 ```
 
-`MappingIterator` có thể đọc chuỗi root-level value như trên vì xuống dòng là whitespace giữa các JSON value. Tuy nhiên, iterator không áp đặt ranh giới theo dòng và cũng không cung cấp cơ chế cô lập lỗi theo từng dòng.
+`MappingIterator` can read a sequence of root-level values like the above because newlines act as whitespace between JSON values. However, the iterator does not enforce line-based boundaries and does not provide line-level error isolation.
 
-Nếu hợp đồng yêu cầu xử lý từng dòng độc lập, chẳng hạn ghi nhận số dòng lỗi rồi tiếp tục với dòng sau, dùng `BufferedReader.readLine()` và deserialize từng dòng:
+If the contract requires processing each line independently, such as recording an invalid line number and continuing with the next line, use `BufferedReader.readLine()` and deserialize each line:
 
 ```java
 ObjectReader userReader = mapper.readerFor(User.class);
@@ -242,13 +242,13 @@ try (BufferedReader lines = Files.newBufferedReader(
 }
 ```
 
-Cách đọc từng dòng tạo một chuỗi nhỏ cho mỗi bản ghi nhưng cho phép báo lỗi và tiếp tục ở ranh giới dòng. Nếu cần parse một JSON sequence liên tục và dừng khi có lỗi cú pháp, `MappingIterator` phù hợp hơn.
+Line-by-line reading creates a small string for each record, yet allows reporting errors and continuing at line boundaries. If you need to parse a continuous JSON sequence and stop on syntax errors, `MappingIterator` is more suitable.
 
-## 5. Phân biệt đọc sequence với đọc một collection duy nhất
+## 5. Distinguishing Sequence Reading from Reading a Single Collection
 
-Đây là điểm quan trọng khi chọn kiểu đích.
+This is an important distinction when choosing the target type.
 
-Nếu JSON root là một array chứa nhiều `User`, hãy dùng reader cho `User` với `readValues()`:
+If the JSON root is an array containing multiple `User` items, use a reader for `User` with `readValues()`:
 
 ```java
 MappingIterator<User> users = mapper
@@ -256,9 +256,9 @@ MappingIterator<User> users = mapper
     .readValues(input);
 ```
 
-Mỗi phần tử array là một giá trị `User` độc lập.
+Each array element is an independent `User` value.
 
-Nếu muốn đọc toàn bộ JSON array thành một object `List<User>`, dùng `readValue()` với kiểu collection:
+If you want to read the entire JSON array into a single `List<User>` object, use `readValue()` with the collection type:
 
 ```java
 List<User> users = mapper.readValue(
@@ -267,29 +267,29 @@ List<User> users = mapper.readValue(
 );
 ```
 
-Không dùng `readerFor(new TypeReference<List<User>>() {}).readValues(input)` để thay thế ví dụ đầu tiên. Trong trường hợp `readValues()` nhận root array, iterator xem các phần tử trong array là các giá trị sequence. Kiểu đích `List<User>` khi đó có nghĩa mỗi phần tử của sequence phải là một list, không phải cả array root là một list duy nhất.
+Do not use `readerFor(new TypeReference<List<User>>() {}).readValues(input)` as a replacement for the first example. When `readValues()` receives a root array, the iterator treats elements inside the array as sequence values. A target type of `List<User>` in that case means each element of the sequence must be a list, not that the entire root array is a single list.
 
-| Mục tiêu | API và kiểu đích |
+| Goal | API and target type |
 |---|---|
-| Đọc từng phần tử `User` trong root array | `readerFor(User.class).readValues(input)` |
-| Đọc một root array thành `List<User>` | `readValue(input, new TypeReference<List<User>>() {})` |
-| Đọc nhiều root object nối tiếp | `readerFor(User.class).readValues(input)` |
-| Đọc từng dòng NDJSON và cô lập lỗi theo dòng | `readLine()` rồi `readerFor(User.class).readValue(line)` |
+| Read each `User` element in a root array | `readerFor(User.class).readValues(input)` |
+| Read a root array into `List<User>` | `readValue(input, new TypeReference<List<User>>() {})` |
+| Read multiple consecutive root objects | `readerFor(User.class).readValues(input)` |
+| Read NDJSON line by line with line-level error isolation | `readLine()` then `readerFor(User.class).readValue(line)` |
 
-## 6. Đọc generic type với ObjectReader
+## 6. Reading Generic Types with ObjectReader
 
-`ObjectReader` có thể được tạo từ `JavaType` hoặc `TypeReference` khi mỗi giá trị trong sequence là một kiểu generic.
+`ObjectReader` can be created from a `JavaType` or `TypeReference` when each value in the sequence has a generic type.
 
-### 6.1. Đọc từng phần tử có kiểu generic
+### 6.1. Reading Elements with a Generic Type
 
-Giả sử mỗi root value là một response:
+Suppose each root value is a response:
 
 ```json
 {"status":"ok","data":{"id":1,"name":"An"}}
 {"status":"ok","data":{"id":2,"name":"Binh"}}
 ```
 
-Có thể tạo reader cho `ApiResponse<User>`:
+You can create a reader for `ApiResponse<User>`:
 
 ```java
 JavaType responseType = mapper.getTypeFactory()
@@ -305,9 +305,9 @@ try (MappingIterator<ApiResponse<User>> responses = responseReader.readValues(in
 }
 ```
 
-### 6.2. Dùng TypeReference
+### 6.2. Using TypeReference
 
-Có thể khai báo kiểu generic trực tiếp:
+The generic type can be declared directly:
 
 ```java
 ObjectReader groupReader = mapper.readerFor(
@@ -322,11 +322,11 @@ try (MappingIterator<Map<String, List<User>>> groups = groupReader.readValues(in
 }
 ```
 
-Ở đây mỗi giá trị trong sequence là một map có value là list user. Nếu JSON root là một array của những map như vậy, iterator trả về từng map.
+Here each value in the sequence is a map whose values are lists of users. If the JSON root is an array of such maps, the iterator returns each map one by one.
 
-### 6.3. Khi nào cần JavaType?
+### 6.3. When Is JavaType Needed?
 
-Nếu kiểu phần tử được quyết định lúc chạy, hãy xây dựng `JavaType` bằng `TypeFactory`, sau đó tạo reader:
+If the element type is determined at runtime, construct a `JavaType` using `TypeFactory`, then create the reader:
 
 ```java
 JavaType itemType = mapper.getTypeFactory()
@@ -335,24 +335,24 @@ JavaType itemType = mapper.getTypeFactory()
 ObjectReader reader = mapper.readerFor(itemType);
 ```
 
-Reader giữ kiểu đã phân giải và có thể được tái sử dụng cho các nguồn cùng cấu trúc. Hãy dùng `TypeFactory` của mapper đang thực hiện deserialize để giữ cùng ngữ cảnh cấu hình.
+The reader retains the resolved type and can be reused for sources with the same structure. Use the `TypeFactory` from the mapper performing deserialization to keep the same configuration context.
 
-## 7. Cách dùng MappingIterator
+## 7. Using MappingIterator
 
-`MappingIterator<T>` triển khai `Iterator<T>` và `Closeable`. Các phương thức thường dùng:
+`MappingIterator<T>` implements `Iterator<T>` and `Closeable`. Commonly used methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `hasNextValue()` | Kiểm tra còn JSON value nào có thể đọc; có thể ném `IOException`. |
-| `nextValue()` | Deserialize và trả về value tiếp theo. |
-| `hasNext()` | Phiên bản theo giao diện `Iterator`; không thể khai báo thêm checked exception. |
-| `next()` | Lấy phần tử theo giao diện `Iterator`. |
-| `readAll()` | Đọc hết các value còn lại và trả về `List<T>`. |
-| `readAll(Collection<T>)` | Đọc hết và thêm vào collection được truyền vào. |
-| `close()` | Đóng iterator và parser nếu iterator sở hữu parser. |
-| `getParser()` | Truy cập parser liên quan khi cần thông tin vị trí hoặc trạng thái. |
+| `hasNextValue()` | Checks whether another JSON value is available to read; can throw `IOException`. |
+| `nextValue()` | Deserializes and returns the next value. |
+| `hasNext()` | `Iterator` interface version; cannot declare additional checked exceptions. |
+| `next()` | Retrieves the next element per the `Iterator` interface. |
+| `readAll()` | Reads all remaining values and returns `List<T>`. |
+| `readAll(Collection<T>)` | Reads all remaining values and appends them to the provided collection. |
+| `close()` | Closes the iterator and the parser if the iterator owns the parser. |
+| `getParser()` | Accesses the underlying parser when location or state information is needed. |
 
-Trong code xử lý I/O, `hasNextValue()` và `nextValue()` thường rõ ràng hơn vì chúng cho phép `IOException` được truyền ra ngoài:
+In I/O-handling code, `hasNextValue()` and `nextValue()` are usually clearer because they allow `IOException` to propagate:
 
 ```java
 while (iterator.hasNextValue()) {
@@ -361,44 +361,44 @@ while (iterator.hasNextValue()) {
 }
 ```
 
-Nếu dùng `hasNext()`/`next()`, lỗi I/O có thể được bọc trong `RuntimeException` theo hợp đồng của `Iterator`. Với import lớn, cách dùng API có checked exception thường giúp ranh giới xử lý lỗi rõ hơn.
+If using `hasNext()`/`next()`, I/O errors may be wrapped in a `RuntimeException` per the `Iterator` contract. For large imports, using the checked-exception API typically provides clearer error-handling boundaries.
 
-## 8. Quản lý bộ nhớ khi đọc dữ liệu lớn
+## 8. Memory Management When Reading Large Data
 
-`MappingIterator` không tạo sẵn một `List` chứa mọi object. Nó đọc một value, trả object cho caller rồi tiếp tục khi caller yêu cầu. Mức sử dụng bộ nhớ thường phụ thuộc vào:
+`MappingIterator` does not pre-build a `List` containing every object. It reads one value, returns the object to the caller, and proceeds when the caller requests the next one. Memory usage typically depends on:
 
-- Kích thước của một object hiện tại.
-- Buffer nội bộ của parser và stream.
-- Bộ nhớ mà logic xử lý từng record sử dụng.
-- Những object mà ứng dụng giữ lại sau khi xử lý.
+- The size of the single current object.
+- Internal buffers of the parser and stream.
+- Memory used by the processing logic for each record.
+- Objects retained by the application after processing.
 
-Nếu mỗi record được xử lý độc lập, bộ nhớ có thể gần như ổn định theo kích thước record lớn nhất và các buffer, thay vì tăng tuyến tính theo số lượng record.
+If each record is processed independently, memory can remain roughly stable around the largest record size and buffers, rather than growing linearly with the number of records.
 
-### 8.1. Xử lý xong rồi bỏ tham chiếu
+### 8.1. Process and Drop References
 
 ```java
 try (MappingIterator<User> users = userReader.readValues(input)) {
     while (users.hasNextValue()) {
         User current = users.nextValue();
         repository.save(toEntity(current));
-        // Không thêm current vào một collection giữ lâu dài
+        // Do not add current to a long-lived collection
     }
 }
 ```
 
-Sau khi vòng lặp chuyển sang record kế tiếp, biến `current` có thể được gán lại và object cũ trở thành eligible for garbage collection nếu không còn tham chiếu nào khác.
+Once the loop moves to the next record, the `current` variable can be reassigned and the old object becomes eligible for garbage collection if no other references remain.
 
-### 8.2. Tránh readAll() với file lớn
+### 8.2. Avoid readAll() for Large Files
 
-Đoạn sau đọc toàn bộ sequence vào một list:
+The following reads the entire sequence into a list:
 
 ```java
 List<User> allUsers = userReader.readValues(input).readAll();
 ```
 
-`readAll()` tiện khi số lượng record nhỏ và ứng dụng thật sự cần toàn bộ kết quả trong bộ nhớ. Với file lớn, nó loại bỏ phần lớn lợi ích streaming vì mọi object vẫn được giữ trong list.
+`readAll()` is convenient when the record count is small and the application genuinely needs all results in memory. For large files, it negates most streaming benefits because every object is still held in the list.
 
-Nếu cần xử lý theo lô, hãy tự gom một batch có giới hạn:
+If batch processing is needed, accumulate a bounded batch manually:
 
 ```java
 List<User> batch = new ArrayList<>(500);
@@ -419,17 +419,17 @@ try (MappingIterator<User> users = userReader.readValues(input)) {
 }
 ```
 
-Batch giới hạn số object đang được giữ. Cần lưu ý `saveBatch()` không được giữ tham chiếu tới list sau khi trả về nếu code tiếp tục gọi `clear()`.
+Batching caps the number of retained objects. Note that `saveBatch()` must not hold onto a reference to the list after returning if the code subsequently calls `clear()`.
 
-### 8.3. Xử lý backpressure
+### 8.3. Handling Backpressure
 
-Nếu mỗi record được chuyển tới một hệ thống downstream chậm, không nên đọc và xếp hàng vô hạn. Xử lý tuần tự hoặc dùng queue có giới hạn giúp tốc độ đọc không vượt quá khả năng tiêu thụ quá xa.
+If each record is forwarded to a slow downstream system, you should not read and queue without limit. Processing sequentially or using a bounded queue keeps reading speed from outrunning consumption capacity too far.
 
-`MappingIterator` là API đồng bộ, caller kiểm soát thời điểm gọi `nextValue()`. Đây là lợi thế tự nhiên để tạo backpressure: chỉ yêu cầu record tiếp theo sau khi xử lý record hiện tại hoặc sau khi có chỗ trong batch/queue.
+`MappingIterator` is a synchronous API; the caller controls when `nextValue()` is called. This is a natural advantage for backpressure: only request the next record after processing the current record or after space becomes available in the batch/queue.
 
-## 9. Quản lý parser và tài nguyên
+## 9. Parser and Resource Management
 
-`MappingIterator` có thể quản lý parser do chính `ObjectReader` tạo ra từ `InputStream`, `Reader`, `File` hoặc nguồn khác. Hãy đóng iterator bằng `try-with-resources`:
+`MappingIterator` can manage a parser created by `ObjectReader` itself from an `InputStream`, `Reader`, `File`, or other source. Always close the iterator with `try-with-resources`:
 
 ```java
 try (MappingIterator<User> users = userReader.readValues(input)) {
@@ -439,7 +439,7 @@ try (MappingIterator<User> users = userReader.readValues(input)) {
 }
 ```
 
-Khi truyền một `JsonParser` đã được tạo bên ngoài:
+When passing an externally created `JsonParser`:
 
 ```java
 try (JsonParser parser = mapper.getFactory().createParser(input)) {
@@ -450,21 +450,21 @@ try (JsonParser parser = mapper.getFactory().createParser(input)) {
 }
 ```
 
-Parser do caller tạo vẫn thuộc trách nhiệm quản lý của caller. Đóng iterator và parser trong `try-with-resources` làm rõ vòng đời và bảo đảm parser được đóng ngay cả khi xử lý lỗi. `MappingIterator` phân biệt parser được quản lý nội bộ với parser do caller truyền vào; không nên giả định đóng iterator luôn đồng nghĩa đóng mọi parser bên ngoài.
+A parser created by the caller remains the caller's management responsibility. Closing both the iterator and the parser in `try-with-resources` clarifies lifecycles and ensures the parser is closed even when errors occur. `MappingIterator` distinguishes internally managed parsers from caller-supplied parsers; you should not assume closing the iterator always closes every external parser.
 
-Nếu nguồn stream thuộc framework hoặc một thành phần khác, hãy hiểu cấu hình `AUTO_CLOSE_SOURCE` của factory và quyền sở hữu stream. Không đóng nguồn trước khi iterator đọc xong.
+If the stream source belongs to a framework or another component, understand the factory's `AUTO_CLOSE_SOURCE` setting and stream ownership. Do not close the source before the iterator finishes reading.
 
-## 10. Xử lý lỗi khi đọc sequence
+## 10. Error Handling When Reading a Sequence
 
-Lỗi có thể xảy ra ở nhiều giai đoạn:
+Errors can happen at several stages:
 
-- JSON sai cú pháp hoặc bị cắt giữa chừng.
-- Một field có kiểu không tương thích với DTO.
-- Creator hoặc custom deserializer ném exception.
-- Lỗi I/O từ file, network hoặc nguồn dữ liệu.
-- Logic xử lý record ném exception sau khi deserialize thành công.
+- Malformed or truncated JSON.
+- A field having a type incompatible with the DTO.
+- A creator or custom deserializer throwing an exception.
+- I/O errors from a file, network, or data source.
+- Record processing logic throwing an exception after successful deserialization.
 
-Ví dụ:
+Example:
 
 ```java
 try (MappingIterator<User> users = userReader.readValues(input)) {
@@ -482,11 +482,11 @@ try (MappingIterator<User> users = userReader.readValues(input)) {
 }
 ```
 
-Đoạn này dừng import khi gặp lỗi. Đây là chính sách phù hợp khi file phải được xem như một đơn vị toàn vẹn.
+This snippet stops the import when an error is encountered. This is the right policy when the file must be treated as an all-or-nothing unit.
 
-### 10.1. Lỗi ở record nào?
+### 10.1. Which Record Failed?
 
-Có thể dùng bộ đếm record để bổ sung ngữ cảnh:
+You can use a record counter to add context:
 
 ```java
 long index = 0;
@@ -501,17 +501,17 @@ try (MappingIterator<User> users = userReader.readValues(input)) {
 }
 ```
 
-Số thứ tự này cho biết record đang được yêu cầu đọc khi lỗi xảy ra. Với một JSON array lớn, vị trí byte/character của parser có thể hỗ trợ điều tra sâu hơn; có thể truy cập parser qua `getParser()` và lấy location phù hợp khi cần.
+This index indicates the record being requested when the error occurred. For a large JSON array, the parser's byte/character location can assist deeper investigation; you can access the parser via `getParser()` and retrieve the relevant location when needed.
 
-### 10.2. Có nên bỏ qua record lỗi và tiếp tục?
+### 10.2. Should Faulty Records Be Skipped to Continue?
 
-Không phải lỗi deserialize nào cũng có thể phục hồi an toàn. Nếu JSON bị sai cú pháp giữa một array, parser có thể không biết ranh giới value tiếp theo. Cố gắng skip tùy tiện có thể làm dữ liệu sau đó bị đọc sai.
+Not every deserialization error can be safely recovered from. If JSON is syntactically malformed in the middle of an array, the parser may not know the boundary of the next value. Attempting to skip arbitrarily can cause subsequent data to be misread.
 
-Nếu yêu cầu nghiệp vụ là xử lý độc lập từng record và tiếp tục khi một record lỗi, hãy chọn định dạng có ranh giới rõ như JSON Lines. Đọc từng dòng riêng giúp bắt lỗi ở một dòng rồi chuyển sang dòng kế tiếp mà không phải đoán vị trí parser trong một tài liệu JSON lớn.
+If the business requirement is to process each record independently and continue when a record fails, choose a format with clear boundaries such as JSON Lines. Reading line by line allows catching an error on one line and moving to the next line without guessing parser position inside a large JSON document.
 
-## 11. Kết hợp MappingIterator với xử lý nghiệp vụ
+## 11. Combining MappingIterator with Business Processing
 
-Một service import thường cần validate, chuyển đổi và lưu từng record. Nên tách việc đọc JSON khỏi logic xử lý:
+An import service typically needs to validate, transform, and save each record. Separate JSON reading from processing logic:
 
 ```java
 public void importUsers(InputStream input) throws IOException {
@@ -525,61 +525,61 @@ public void importUsers(InputStream input) throws IOException {
 }
 ```
 
-Nếu lưu theo batch, hãy giới hạn kích thước batch. Nếu downstream có thể thất bại giữa chừng, xác định rõ tính chất transaction:
+If saving in batches, bound the batch size. If downstream can fail mid-way, clearly define transactional semantics:
 
-- Toàn file là một transaction: lỗi ở record nào cũng rollback toàn bộ nếu database và quy mô cho phép.
-- Mỗi batch là một transaction: các batch trước có thể đã commit khi batch sau lỗi.
-- Mỗi record là một transaction: dễ cô lập lỗi nhưng có thể tốn overhead lớn.
+- Entire file as one transaction: any record error rolls back everything if the database and scale allow.
+- Each batch as one transaction: earlier batches may already be committed when a later batch fails.
+- Each record as one transaction: easy to isolate errors, but can incur high overhead.
 
-Jackson chỉ chịu trách nhiệm parse và deserialize. Transaction, retry, idempotency và báo cáo số record thành công/thất bại thuộc logic ứng dụng.
+Jackson is only responsible for parsing and deserializing. Transactions, retries, idempotency, and reporting succeeded/failed record counts belong to application logic.
 
-## 12. Khi nào nên dùng MappingIterator thay vì các API khác?
+## 12. When to Use MappingIterator Instead of Other APIs?
 
-| API | Cách hoạt động | Trường hợp phù hợp |
+| API | How it works | Suitable cases |
 |---|---|---|
-| `ObjectMapper.readValue(..., List<T>)` | Đọc cả collection vào bộ nhớ | Dữ liệu nhỏ, cần toàn bộ list |
-| `ObjectReader.readValues(...)` | Đọc tuần tự nhiều giá trị thành `T` | Array lớn hoặc JSON value sequence |
-| `JsonParser` thủ công | Đọc token và tự quyết định cách tạo object | Cần kiểm soát cấu trúc rất chi tiết hoặc bỏ qua nhiều nhánh |
-| Đọc từng dòng NDJSON | Mỗi dòng deserialize độc lập | Cần cô lập lỗi và tiếp tục theo record |
+| `ObjectMapper.readValue(..., List<T>)` | Reads the whole collection into memory | Small data, full list needed |
+| `ObjectReader.readValues(...)` | Sequentially reads multiple values into `T` | Large arrays or JSON value sequences |
+| Manual `JsonParser` | Reads tokens and decides how to create objects | Very fine-grained structural control or skipping many branches needed |
+| Line-by-line NDJSON reading | Each line deserialized independently | Record-level error isolation and continuation needed |
 
-Chọn API có mức trừu tượng phù hợp:
+Choose the API at the appropriate level of abstraction:
 
-- Nếu chỉ cần `List<T>` nhỏ, `readValue()` dễ đọc hơn.
-- Nếu cần xử lý nhiều record cùng kiểu, `MappingIterator<T>` giảm nhu cầu giữ toàn bộ list.
-- Nếu cần đọc các phần cấu trúc rất khác nhau hoặc bỏ qua phần lớn dữ liệu, `JsonParser` trực tiếp có thể phù hợp hơn.
-- Nếu cần ranh giới lỗi từng record, JSON Lines và đọc theo dòng thường dễ phục hồi hơn.
+- If only a small `List<T>` is needed, `readValue()` is easier to read.
+- If processing many records of the same type is needed, `MappingIterator<T>` reduces the need to hold the full list.
+- If reading very diverse structural parts or skipping most of the data is needed, direct `JsonParser` may be more suitable.
+- If per-record error boundaries are needed, JSON Lines and line-by-line reading are usually easier to recover with.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-**Dùng `readerFor(List<User>)` để đọc từng user trong root array.** Kiểu đích phải là kiểu của từng phần tử sequence, tức `User.class`. Nếu muốn một `List<User>` duy nhất, dùng `readValue()`.
+**Using `readerFor(List<User>)` to read each user in a root array.** The target type must be the type of each sequence element, i.e., `User.class`. If you want a single `List<User>`, use `readValue()`.
 
-**Gọi `readAll()` cho file lớn.** Phương thức này tạo list chứa toàn bộ kết quả, khiến bộ nhớ tăng theo số record. Hãy xử lý tuần tự hoặc theo batch giới hạn.
+**Calling `readAll()` on large files.** This method creates a list holding all results, causing memory to grow with record count. Process sequentially or in bounded batches instead.
 
-**Quên đóng MappingIterator.** Iterator quản lý parser và có thể quản lý nguồn được reader mở. Dùng `try-with-resources`.
+**Forgetting to close `MappingIterator`.** The iterator manages the parser and may manage the source opened by the reader. Use `try-with-resources`.
 
-**Giữ tất cả object đã đọc trong cache hoặc list phụ.** Dù dùng iterator, ứng dụng vẫn có thể tiêu thụ bộ nhớ lớn nếu giữ mọi tham chiếu. Xử lý và giải phóng từng record.
+**Holding all read objects in a cache or auxiliary list.** Even with an iterator, the application can still consume high memory if it retains every reference. Process and release each record.
 
-**Cho rằng MappingIterator tự phục hồi sau mọi lỗi.** Lỗi cú pháp có thể làm parser mất khả năng xác định ranh giới value tiếp theo. Muốn cô lập lỗi, dùng định dạng record độc lập như NDJSON.
+**Assuming `MappingIterator` automatically recovers from any error.** Syntax errors can cause the parser to lose the ability to determine the next value's boundary. To isolate errors, use an independent-record format like NDJSON.
 
-**Nhầm JSON array với nhiều root-level document.** Cả hai có thể được đọc theo sequence, nhưng framing và hợp đồng giữa hệ thống khác nhau. Hãy thống nhất định dạng đầu vào.
+**Confusing a JSON array with multiple root-level documents.** Both can be read as a sequence, but framing and inter-system contracts differ. Agree on the input format.
 
-**Tạo ObjectMapper mới trong vòng lặp.** Việc này lãng phí và có thể làm mất cấu hình. Tạo `ObjectReader` một lần rồi tái sử dụng.
+**Creating a new `ObjectMapper` inside a loop.** This is wasteful and can lose configuration. Create an `ObjectReader` once and reuse it.
 
-**Dùng parser ngoài mà không quản lý parser.** Khi truyền `JsonParser` cho `readValues(parser)`, caller vẫn cần hiểu và quản lý vòng đời parser.
+**Using an external parser without managing it.** When passing a `JsonParser` to `readValues(parser)`, the caller still needs to understand and manage the parser lifecycle.
 
-## 14. Quy trình triển khai đọc dữ liệu lớn
+## 14. Implementation Workflow for Reading Large Data
 
-1. Xác định nguồn chứa một root array, nhiều root value hay JSON Lines.
-2. Chọn kiểu Java của từng record, ví dụ `User.class` hoặc một `JavaType` generic.
-3. Tạo `ObjectReader` từ mapper đã cấu hình.
-4. Mở nguồn bằng `InputStream` hoặc `Reader` để không nạp toàn bộ file vào chuỗi.
-5. Gọi `readValues()` và dùng `MappingIterator` trong `try-with-resources`.
-6. Lặp bằng `hasNextValue()` và `nextValue()`.
-7. Xử lý record ngay hoặc gom batch có giới hạn; tránh `readAll()` nếu dữ liệu lớn.
-8. Xác định chính sách lỗi: dừng toàn file hay cô lập lỗi theo record bằng định dạng có framing rõ.
-9. Quản lý transaction, retry và idempotency ở tầng nghiệp vụ.
-10. Đo bộ nhớ và throughput với kích thước dữ liệu gần môi trường thật.
+1. Determine whether the source contains a root array, multiple root values, or JSON Lines.
+2. Choose the Java type for each record, such as `User.class` or a generic `JavaType`.
+3. Create an `ObjectReader` from the configured mapper.
+4. Open the source via `InputStream` or `Reader` so the entire file is not loaded into a string.
+5. Call `readValues()` and use `MappingIterator` inside `try-with-resources`.
+6. Iterate with `hasNextValue()` and `nextValue()`.
+7. Process records immediately or collect bounded batches; avoid `readAll()` if data is large.
+8. Define the error policy: fail the whole file or isolate errors per record using a clearly framed format.
+9. Manage transactions, retries, and idempotency at the business layer.
+10. Measure memory and throughput with data sizes close to production.
 
-## Kết luận
+## Conclusion
 
-`ObjectReader` giữ kiểu đích và cấu hình deserialize; `MappingIterator<T>` đọc nhiều giá trị JSON tuần tự và trả về từng object. Với một root array lớn, dùng `readerFor(T.class).readValues(source)` để xử lý từng phần tử mà không tạo một list chứa toàn bộ dữ liệu. Hãy tái sử dụng reader, đóng iterator đúng cách, xử lý record ngay hoặc theo batch giới hạn và tránh `readAll()` khi nguồn lớn. Nếu cần cô lập lỗi theo từng bản ghi, định dạng JSON Lines với ranh giới dòng rõ ràng thường dễ quản lý hơn một tài liệu JSON lớn.
+`ObjectReader` holds the target type and deserialization configuration; `MappingIterator<T>` reads multiple JSON values sequentially and returns each object. For a large root array, use `readerFor(T.class).readValues(source)` to process each element without creating a list containing all data. Reuse readers, close iterators properly, process records immediately or in bounded batches, and avoid `readAll()` when the source is large. If per-record error isolation is required, the JSON Lines format with explicit line boundaries is usually easier to manage than a single large JSON document.

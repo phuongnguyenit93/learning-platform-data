@@ -1,32 +1,32 @@
-# Xây dựng API Spring MVC với DTO, validation và Problem Details
+# Building a Spring MVC API with DTOs, Validation, and Problem Details
 
-Một API có thể trả đúng JSON nhưng vẫn khó tích hợp nếu `POST` tạo tài nguyên mà không trả `201 Created` và `Location`, nếu JSON sai không được kiểm tra trước khi ghi dữ liệu, hoặc lỗi `404`/`409` có cấu trúc hoàn toàn khác nhau. Trong bài **thực hành tổng hợp** này, chúng ta xây dựng một REST API Java/Spring MVC nhỏ nhưng nhất quán từ **hợp đồng HTTP → DTO → validation → nghiệp vụ → Problem Details → kiểm thử**.
+An API might return valid JSON yet still be difficult to integrate if `POST` creates a resource without returning `201 Created` and `Location`, if invalid JSON is not checked before persisting data, or if `404`/`409` errors have completely different structures. In this **integrated exercise**, we build a small but consistent Java/Spring MVC REST API from **HTTP contract → DTO → validation → business logic → Problem Details → testing**.
 
-Ngữ cảnh là module `INTEGRATION_API_REST`: học thiết kế REST dựa trên resource, URI, HTTP method/status và hợp đồng dữ liệu, đồng thời kết nối với phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring hoặc tương đương. `SPECIAL_NOTE` không có yêu cầu bổ sung. Bài chọn tài nguyên **orders** để người học triển khai; dữ liệu lưu tạm trong bộ nhớ nhằm làm nổi bật HTTP contract thay vì cấu hình database.
+The context is the `INTEGRATION_API_REST` module: learning resource-oriented REST design, URIs, HTTP methods/status codes, and data contracts while connecting with pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing using Java/Spring or an equivalent stack. `SPECIAL_NOTE` has no additional requirements. The exercise uses an **orders** resource for learners to implement; data is stored temporarily in memory to emphasize the HTTP contract rather than database setup.
 
-> **Phạm vi:** Đây là một ứng dụng thực hành dùng Java 17 và Spring Boot 3.x / Spring Framework 6.x. Mã nguồn minh họa dùng repository in-memory, **chưa có xác thực/phân quyền, cơ sở dữ liệu, idempotency store hay giao dịch phân tán**. Không đưa API mẫu lên Internet hoặc dùng cho thanh toán thật. Các phần mở rộng ở cuối chỉ rõ những gì cần bổ sung trước production.
+> **Scope:** This is a practice application using Java 17 and Spring Boot 3.x / Spring Framework 6.x. The sample code uses an in-memory repository and **does not yet include authentication/authorization, a database, an idempotency store, or distributed transactions**. Do not expose this sample API to the Internet or use it for real payments. The extension sections at the end specify what must be added before production.
 
-## 1. Mục tiêu và sản phẩm cuối
+## 1. Objectives and Final Deliverables
 
-Sau khi hoàn thành, bạn sẽ có:
+Upon completion, you will have:
 
-1. Một hợp đồng REST API nhất quán cho `/v1/orders` và `/v1/orders/{id}`, bao gồm request/response schema, HTTP status, headers và media types.
-2. **Request DTO** chỉ chứa dữ liệu client được phép gửi, **response DTO** chỉ chứa dữ liệu muốn công bố; không trả entity nội bộ trực tiếp.
-3. Bean Validation với `@Valid`, `@NotBlank`, `@NotEmpty`, `@Positive` và `@NotNull`, kể cả trường hợp danh sách lồng nhau.
-4. Xử lý lỗi tập trung bằng `ProblemDetail` / `ResponseEntityExceptionHandler` với `application/problem+json`, mã `400`, `404`, `409` và không lộ exception nội bộ.
-5. Kiểm thử `MockMvc` cho cả success/error: `201`/`Location`, `200`/`ETag`, `204` không body, validation `400`, sai method `405`, sai media type `415`, không chấp nhận response `406`.
-6. Các bài tập nâng cấp optimistic locking, security, pagination, idempotency, OpenAPI và khả năng quan sát.
+1. A consistent REST API contract for `/v1/orders` and `/v1/orders/{id}`, including request/response schemas, HTTP statuses, headers, and media types.
+2. **Request DTOs** containing only client-allowed inputs and **response DTOs** containing only intentionally exposed data; never returning internal entities directly.
+3. Bean Validation with `@Valid`, `@NotBlank`, `@NotEmpty`, `@Positive`, and `@NotNull`, including nested lists.
+4. Centralized error handling via `ProblemDetail` / `ResponseEntityExceptionHandler` using `application/problem+json`, status codes `400`, `404`, `409`, and no leaked internal exceptions.
+5. `MockMvc` tests covering both success and error cases: `201`/`Location`, `200`/`ETag`, `204` without body, `400` validation, `405` wrong method, `415` unsupported media type, and `406` unacceptable response type.
+6. Upgrade exercises for optimistic locking, security, pagination, idempotency, OpenAPI, and observability.
 
-### 1.1. Bối cảnh nghiệp vụ
+### 1.1. Business Context
 
-Một order chứa các dòng hàng (SKU và số lượng), trạng thái và phiên bản. Khi mới tạo, trạng thái là `PENDING`. Người dùng có thể cập nhật trạng thái:
+An order contains line items (SKU and quantity), a status, and a version. Upon creation, the status is `PENDING`. Users can update the status:
 
 - `PENDING → CONFIRMED`;
 - `PENDING → CANCELLED`;
-- yêu cầu trạng thái đang có là **no-op**;
-- không cho `CONFIRMED → CANCELLED` hoặc `CANCELLED → CONFIRMED` trong mô hình đơn giản này; trả `409 Conflict`.
+- requesting the current status is a **no-op**;
+- `CONFIRMED → CANCELLED` or `CANCELLED → CONFIRMED` is disallowed in this simplified model, returning `409 Conflict`.
 
-Đây là **quy tắc ví dụ**, không phải luật chung cho mọi cửa hàng. Phiên bản `version` tăng mỗi khi trạng thái thực sự đổi, chuẩn bị cho bài mở rộng ETag/`If-Match`.
+These are **example rules**, not universal rules for every store. `version` increments whenever the status actually changes, preparing for the ETag/`If-Match` extension exercise.
 
 ```mermaid
 flowchart LR
@@ -40,20 +40,20 @@ flowchart LR
     A --> P[HTTP Problem Details]
 ```
 
-## 2. Thiết kế hợp đồng HTTP trước khi viết controller
+## 2. Designing the HTTP Contract Before Writing Controllers
 
-### 2.1. Danh sách endpoint
+### 2.1. Endpoint List
 
-| Method + URI | Ý nghĩa | Request | Response thành công |
+| Method + URI | Meaning | Request | Success response |
 |---|---|---|---|
-| `POST /v1/orders` | Tạo order | `application/json`: danh sách dòng hàng | `201 Created`, `Location: /v1/orders/{id}`, `ETag`, body JSON |
-| `GET /v1/orders/{id}` | Xem order | Không có body | `200 OK`, `ETag`, body JSON |
-| `PATCH /v1/orders/{id}` | Thay trạng thái theo rule | JSON với `status` | `200 OK`, `ETag` phiên bản mới, body JSON |
-| `DELETE /v1/orders/{id}` | Xóa order khỏi store thực hành | Không có body | `204 No Content`, body rỗng |
+| `POST /v1/orders` | Create order | `application/json`: list of line items | `201 Created`, `Location: /v1/orders/{id}`, `ETag`, JSON body |
+| `GET /v1/orders/{id}` | View order | No body | `200 OK`, `ETag`, JSON body |
+| `PATCH /v1/orders/{id}` | Change status per rules | JSON with `status` | `200 OK`, `ETag` of new version, JSON body |
+| `DELETE /v1/orders/{id}` | Delete order from practice store | No body | `204 No Content`, empty body |
 
-Không có `PUT` trong bài: thử `PUT /v1/orders/{id}` phải nhận `405 Method Not Allowed` nếu URI có handler nhưng method PUT không được hỗ trợ. Response `405` cần có `Allow` chứa các method được phép theo framework. `HEAD`/`OPTIONS` có thể được Spring tự hỗ trợ; khi kiểm `Allow` không ép thứ tự văn bản.
+There is no `PUT` in this exercise: trying `PUT /v1/orders/{id}` must return `405 Method Not Allowed` if the URI has handlers but PUT is unsupported. The `405` response must include an `Allow` header listing allowed methods per the framework. `HEAD`/`OPTIONS` may be automatically supported by Spring; when asserting `Allow`, do not enforce a specific text order.
 
-### 2.2. Ví dụ tạo order
+### 2.2. Order Creation Example
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -90,29 +90,29 @@ Cache-Control: no-store
 }
 ```
 
-UUID và timestamp chỉ minh họa; mỗi request tạo thật có giá trị khác. `Location` là URI reference tương đối hợp lệ và trỏ đúng resource vừa tạo. `ETag` là validator có dấu ngoặc kép; ở phần lõi nó mới để **tham khảo phiên bản**, chưa có conditional GET/PATCH cho đến bài mở rộng.
+The UUID and timestamp are illustrative; each real creation request produces different values. `Location` is a valid relative URI reference pointing to the newly created resource. `ETag` is a quoted validator; in the core exercise it only serves as a **version reference**, without conditional GET/PATCH until the extension exercise.
 
-### 2.3. Quy tắc status và lỗi
+### 2.3. Status and Error Rules
 
-| Trường hợp | Status | Lý do |
+| Case | Status | Rationale |
 |---|---:|---|
-| Tạo order hợp lệ | `201` | Resource mới được tạo, có `Location` |
-| Đọc / cập nhật order hợp lệ | `200` | Trả representation JSON |
-| Xóa order thành công | `204` | Không có response body |
-| Request JSON sai cú pháp, enum không nhận được | `400` | Không đọc được request body |
-| DTO thiếu `items`, SKU rỗng, quantity không dương, thiếu status | `400` | Bean Validation theo chính sách của bài |
-| Path ID không phải UUID | `400` | Không chuyển được path parameter |
-| Order UUID hợp lệ nhưng không tồn tại | `404` | Không có resource |
-| Chuyển trạng thái trái quy tắc | `409` | Xung đột trạng thái nghiệp vụ |
-| Dùng method không hỗ trợ trên resource | `405` + `Allow` | Method được nhận biết nhưng không hợp lệ với URI |
-| Client yêu cầu `Accept: application/xml` | `406` | API chỉ có representation JSON |
-| Request dùng `Content-Type: text/plain` khi POST/PATCH chỉ nhận JSON | `415` | Không hỗ trợ media type đầu vào |
+| Valid order creation | `201` | New resource created, with `Location` |
+| Valid order read / update | `200` | Returns JSON representation |
+| Order deleted successfully | `204` | No response body |
+| Malformed JSON request, unrecognized enum | `400` | Request body cannot be read |
+| DTO missing `items`, blank SKU, non-positive quantity, missing status | `400` | Bean Validation per exercise policy |
+| Path ID is not a UUID | `400` | Path parameter conversion failed |
+| Valid order UUID that does not exist | `404` | Resource not found |
+| State transition violates rules | `409` | Business state conflict |
+| Unsupported method on resource | `405` + `Allow` | Method recognized but invalid for URI |
+| Client requests `Accept: application/xml` | `406` | API only produces JSON representation |
+| Request uses `Content-Type: text/plain` when POST/PATCH only accept JSON | `415` | Input media type unsupported |
 
-`422 Unprocessable Content` cũng có thể được API khác dùng cho lỗi semantic, nhưng **mẫu này thống nhất 400 cho Bean Validation** để phù hợp mapping thực hành của Spring MVC. Không nên đổi status chỉ vì muốn mọi lỗi giống nhau. `401/403` chỉ có ý nghĩa khi cấu hình Security thật; bài này chưa triển khai filter xác thực.
+`422 Unprocessable Content` may be used by other APIs for semantic errors, but **this sample standardizes on 400 for Bean Validation** to align with Spring MVC's default mapping. Do not change status codes just to make all errors look the same. `401/403` only take effect when real Security is configured; this exercise does not yet implement an authentication filter.
 
-### 2.4. Hợp đồng Problem Details
+### 2.4. Problem Details Contract
 
-Lỗi trả media type `application/problem+json` theo RFC 9457, tối thiểu các trường `type`, `title`, `status`, `detail`; `instance` là tùy chọn. Ví dụ:
+Errors return the `application/problem+json` media type per RFC 9457, with at least `type`, `title`, `status`, and `detail`; `instance` is optional. Example:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -131,15 +131,15 @@ Cache-Control: no-store
 }
 ```
 
-`violations` là **extension do API này quy định**, không phải trường bắt buộc của RFC 9457. Nội dung message tùy provider Bean Validation và locale; test không nên cố định mọi câu chữ mặc định. Không đưa giá trị nhập nhạy cảm, rejected value, stack trace hoặc SQL vào response lỗi.
+`violations` is a **custom extension defined by this API**, not a required RFC 9457 field. Message wording depends on the Bean Validation provider and locale; tests should not hardcode all default wording. Do not include sensitive input values, rejected values, stack traces, or SQL in error responses.
 
-## 3. Khởi tạo dự án Java/Spring
+## 3. Initializing the Java/Spring Project
 
-Yêu cầu: JDK 17+, Spring Boot 3.x (một bản vá còn được hỗ trợ theo chính sách dự án), Gradle/Maven, `spring-boot-starter-web`, `spring-boot-starter-validation` và `spring-boot-starter-test`. Để tập trung vào code, dùng Gradle Kotlin DSL:
+Requirements: JDK 17+, Spring Boot 3.x (a supported patch release per project policy), Gradle/Maven, `spring-boot-starter-web`, `spring-boot-starter-validation`, and `spring-boot-starter-test`. To focus on code, we use Gradle Kotlin DSL:
 
 ```kotlin
-// build.gradle.kts - phiên bản plugin minh họa, hãy pin bản vá
-// đã được phê duyệt và cập nhật theo BOM của dự án.
+// build.gradle.kts - illustrative plugin versions; pin an approved patch
+// version and keep aligned with your project's BOM.
 plugins {
     java
     id("org.springframework.boot") version "3.4.0"
@@ -168,9 +168,9 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Đây là các phiên bản **minh họa cú pháp**, không phải khuyến nghị bảo mật cho production năm hiện tại; khi thực hành trên dự án thật, dùng phiên bản Spring Boot/Gradle và Java được tổ chức hỗ trợ, lock/dependency scan và đọc release notes tương ứng. Đoạn này dùng Spring MVC/Servlet chứ không dùng WebFlux.
+These versions are **syntax illustrations**, not current production security recommendations; in a real project, use Spring Boot/Gradle and Java versions supported by your organization, lock/scan dependencies, and read the corresponding release notes. This snippet uses Spring MVC/Servlet, not WebFlux.
 
-Cấu trúc gợi ý:
+Suggested structure:
 
 ```text
 src/main/java/com/example/orders/
@@ -186,9 +186,9 @@ src/test/java/com/example/orders/
   OrderHttpIntegrationTest.java
 ```
 
-Ở ví dụ này **mọi thành phần thuộc `api` dùng chung package** `com.example.orders.api` để code mẫu gọn. Về production, thường tách domain/repository/service/api theo trách nhiệm.
+In this example, **all components under `api` share the package** `com.example.orders.api` to keep sample code concise. In production, domain/repository/service/api are typically separated by responsibility.
 
-### 3.1. Spring Boot entrypoint
+### 3.1. Spring Boot Entrypoint
 
 ```java
 // src/main/java/com/example/orders/OrdersApplication.java
@@ -205,7 +205,7 @@ public class OrdersApplication {
 }
 ```
 
-### 3.2. Cấu hình tối thiểu
+### 3.2. Minimal Configuration
 
 ```yaml
 # src/main/resources/application.yaml
@@ -220,11 +220,11 @@ server:
   port: 8080
 ```
 
-`spring.mvc.problemdetails.enabled` giúp Spring Boot hỗ trợ Problem Details cho các lỗi MVC/framework theo phiên bản. `@RestControllerAdvice` ở mục 6 vẫn chủ động chuẩn hóa lỗi nghiệp vụ và validation. Nguồn cấu hình production nên externalize; không dùng ví dụ này để bật actuator debug hay cho phép truy cập hệ thống không xác thực.
+`spring.mvc.problemdetails.enabled` enables Spring Boot Problem Details support for MVC/framework errors depending on the version. `@RestControllerAdvice` in section 6 still actively standardizes business and validation errors. Production configuration sources should be externalized; do not use this example to expose debug actuator endpoints or allow unauthenticated system access.
 
-## 4. DTO: tách đầu vào, đầu ra khỏi mô hình lưu trữ
+## 4. DTOs: Separating Inputs and Outputs from the Storage Model
 
-Không sử dụng một `OrderEntity` cho cả request và response: client không nên được phép tự nhập ID, `createdAt`, trạng thái khởi tạo hay version. Bài dùng các record Java làm DTO bất biến theo ý nghĩa dữ liệu.
+Do not reuse one `OrderEntity` for both request and response: clients should not be allowed to supply ID, `createdAt`, initial status, or version. This exercise uses Java records as data-immutable DTOs.
 
 ```java
 // src/main/java/com/example/orders/api/OrderDtos.java
@@ -267,21 +267,21 @@ public final class OrderDtos {
 }
 ```
 
-**Giải thích từng annotation:**
+**Explanation of each annotation:**
 
-- `@NotBlank` từ chối `null`, chuỗi rỗng hoặc chỉ có whitespace cho `sku`.
-- `@Positive` yêu cầu số lượng lớn hơn 0. Vì `quantity` là `int` primitive, field vắng mặt có thể được Jackson gán giá trị 0 và sau đó bị validation loại; nếu muốn phân biệt “không gửi” với “gửi 0”, dùng `Integer` kèm `@NotNull @Positive`.
-- `@NotEmpty` yêu cầu `items` không null và không rỗng; `List<@NotNull @Valid OrderItemRequest>` từ chối phần tử null và kiểm các ràng buộc ở mỗi phần tử lồng nhau.
-- `@NotNull` buộc request PATCH có `status`; enum không nhận diện thường gây JSON deserialization error trước Bean Validation.
-- `OrderResponse` không chứa secret hoặc entity nội bộ, chỉ công bố những gì hợp đồng nói.
+- `@NotBlank` rejects `null`, empty strings, or whitespace-only strings for `sku`.
+- `@Positive` requires quantity greater than 0. Because `quantity` is a primitive `int`, an omitted field may be assigned `0` by Jackson and then rejected by validation; if you need to distinguish "omitted" from "sent 0", use `Integer` with `@NotNull @Positive`.
+- `@NotEmpty` requires `items` to be non-null and non-empty; `List<@NotNull @Valid OrderItemRequest>` rejects null elements and validates constraints on each nested element.
+- `@NotNull` requires `status` in PATCH requests; unrecognized enum values usually cause a JSON deserialization error prior to Bean Validation.
+- `OrderResponse` contains no secrets or internal entities, exposing only what the contract specifies.
 
-Chú ý: `@NotNull` ở phần tử list là cần thiết để `items: [null]` bị loại bằng 400 thay vì dẫn tới lỗi khi map trong service. Để giới hạn kích thước payload, thêm `@Size(max = ...)` cho danh sách/chuỗi, giới hạn HTTP request body và quota; **validation DTO không thay authentication, authorization hoặc rate limiting**.
+Note: `@NotNull` on the list element is necessary so that `items: [null]` is rejected with 400 rather than causing an error when mapped in the service. To bound payload size, add `@Size(max = ...)` on lists/strings, HTTP request body limits, and quotas; **DTO validation does not replace authentication, authorization, or rate limiting**.
 
-## 5. Service: kiểm quy tắc nghiệp vụ, không chứa HTTP
+## 5. Service: Enforcing Business Rules Without HTTP Coupling
 
-`OrderService` không trả `ResponseEntity`, không đọc `HttpServletRequest` và không tự chọn mã 400/404/409. Nó làm việc với DTO/domain và ném **ngoại lệ có ý nghĩa nghiệp vụ**; lớp MVC sẽ ánh xạ exception thành HTTP response.
+`OrderService` does not return `ResponseEntity`, read `HttpServletRequest`, or directly choose 400/404/409 codes. It works with DTOs/domain types and throws **business-meaningful exceptions**; the MVC layer maps exceptions to HTTP responses.
 
-Để bài có thể chạy mà không cần database, dùng `ConcurrentHashMap` lưu một `StoredOrder` bất biến. `ConcurrentHashMap.compute` thực hiện thay đổi tại một key theo thao tác nguyên tử trong instance; **không** thay thế transaction DB hay khóa phân tán khi scale nhiều replica.
+To keep the exercise runnable without a database, `ConcurrentHashMap` stores an immutable `StoredOrder`. `ConcurrentHashMap.compute` performs updates on a key atomically within one instance; it does **not** replace DB transactions or distributed locks when scaling across multiple replicas.
 
 ```java
 // src/main/java/com/example/orders/api/OrderService.java
@@ -329,11 +329,11 @@ public class OrderService {
             }
             OrderStatus next = request.status();
 
-            // Cùng một trạng thái: không tạo version mới.
+            // Same status: do not create a new version.
             if (current.status() == next) {
                 return current;
             }
-            // Chỉ cho PENDING -> CONFIRMED/CANCELLED.
+            // Only allow PENDING -> CONFIRMED/CANCELLED.
             if (current.status() != OrderStatus.PENDING ||
                     next == OrderStatus.PENDING) {
                 throw new OrderConflictException();
@@ -365,7 +365,7 @@ public class OrderService {
             long version) {}
 }
 
-// Package-private exceptions trong cùng tệp Java.
+// Package-private exceptions in the same Java file.
 final class OrderNotFoundException extends RuntimeException {
     OrderNotFoundException() {
         super("Order not found");
@@ -379,19 +379,19 @@ final class OrderConflictException extends RuntimeException {
 }
 ```
 
-**Giải thích cấu trúc:**
+**Structure explanation:**
 
-- `StoredOrder` là mô hình lưu nội bộ, không đưa trực tiếp ra JSON.
-- `OrderResponse` được dựng khi đọc/trả kết quả; sau này thêm database, có thể thay `StoredOrder` bằng entity và mapper mà không đổi hợp đồng API.
-- `compute` giúp hai thread trên **một instance** không đồng thời ghi đè trạng thái của cùng order; ở database thật phải dùng transaction, optimistic locking hoặc atomic update.
-- `delete` lần đầu trả thành công; lần thứ hai có thể trả 404 theo hợp đồng bài này. `DELETE` vẫn có ngữ nghĩa **idempotent về hiệu ứng dự định**, không bắt buộc mọi lần gọi phải có cùng status.
-- Mô hình này không có giới hạn số order hoặc TTL; chỉ chạy local/test. Một service nhiều replica với map riêng sẽ không đọc được order tạo ở replica khác.
+- `StoredOrder` is the internal storage model, never serialized directly to JSON.
+- `OrderResponse` is constructed on read/return; when adding a database later, `StoredOrder` can be replaced with an entity and mapper without changing the API contract.
+- `compute` prevents two threads in **one instance** from concurrently overwriting the same order's status; with a real database, use transactions, optimistic locking, or atomic updates.
+- `delete` succeeds on the first call; the second call returns 404 per this exercise's contract. `DELETE` remains **idempotent with respect to intended effect**, without requiring every call to return the same status.
+- This model has no order count limit or TTL; it is for local/test runs only. A multi-replica service with separate in-memory maps will not see orders created on other replicas.
 
-**Bổ sung cần làm trước khi triển khai:** validation chặt hơn (giới hạn số items, SKU, payload), kiểm product SKU tồn tại, giá/tồn kho, transaction và tenant/owner authorization. Chưa có `Idempotency-Key`: retry `POST` sau timeout có thể tạo hai order vì `UUID.randomUUID()` được gọi lại; đây là yêu cầu mở rộng riêng ở cuối bài.
+**Additions required before deployment:** stricter validation (limits on item count, SKU, payload), verifying product SKU existence, pricing/inventory, transactions, and tenant/owner authorization. There is no `Idempotency-Key` yet: retrying `POST` after a timeout can create two orders because `UUID.randomUUID()` runs again; this is covered as a separate extension exercise at the end.
 
-## 6. Controller: method, URI, status, Location, ETag và JSON
+## 6. Controller: Method, URI, Status, Location, ETag, and JSON
 
-Controller nối hợp đồng HTTP với service:
+The controller connects the HTTP contract to the service:
 
 ```java
 // src/main/java/com/example/orders/api/OrderController.java
@@ -471,27 +471,27 @@ public class OrderController {
 }
 ```
 
-### 6.1. Tại sao sử dụng các annotation này?
+### 6.1. Why These Annotations?
 
-| Annotation/API | Tác dụng | Lỗi dễ mắc |
+| Annotation/API | Effect | Common mistake |
 |---|---|---|
-| `@RestController` | Trả response body JSON thay vì view template | Dùng `@Controller` thiếu `@ResponseBody` |
-| `@RequestMapping("/v1/orders")` | Đặt URI gốc theo resource | Đưa động từ `create`/`delete` vào path |
-| `@PostMapping(consumes, produces)` | Khai request/response media type | Nhầm `Accept` với `Content-Type` |
-| `@Valid @RequestBody` | Deserialize JSON rồi kiểm bean constraints | Quên `@Valid` nên input sai vẫn qua service |
-| `@PathVariable UUID` | Chuyển path param thành UUID | Không xử lý UUID sai thành client error |
-| `ResponseEntity.created(location)` | Tạo response `201` + `Location` | Trả `200` nhưng quên URI resource |
-| `ResponseEntity.noContent()` | `204` không body | Trả `204` kèm `{}` hoặc `null` |
-| `.eTag(...)` | Header validator có cú pháp hợp lệ | Quên quote hoặc nhầm ETag với quyền truy cập |
+| `@RestController` | Returns JSON response body instead of a view template | Using `@Controller` without `@ResponseBody` |
+| `@RequestMapping("/v1/orders")` | Sets resource-oriented base URI | Putting verbs like `create`/`delete` in the path |
+| `@PostMapping(consumes, produces)` | Declares request/response media types | Confusing `Accept` with `Content-Type` |
+| `@Valid @RequestBody` | Deserializes JSON then checks bean constraints | Forgetting `@Valid`, letting invalid input reach the service |
+| `@PathVariable UUID` | Converts path param to UUID | Not handling invalid UUIDs as client errors |
+| `ResponseEntity.created(location)` | Produces `201` + `Location` | Returning `200` or forgetting resource URI |
+| `ResponseEntity.noContent()` | `204` without body | Returning `204` with `{}` or `null` |
+| `.eTag(...)` | Emits syntactically valid validator header | Forgetting quotes or confusing ETag with access control |
 
-Hai chi tiết cần hiểu sâu:
+Two details worth understanding deeply:
 
-1. **Validation ở ranh giới HTTP:** `@Valid` kiểm dữ liệu request có đúng các ràng buộc cú pháp/hình dạng. Service vẫn phải kiểm business transition, data integrity, concurrency và quyền owner. Không gọi mọi lỗi là validation error.
-2. **ETag trong ví dụ không thực thi concurrency:** Controller đang trả `ETag: "v1"`, `"v2"` nhưng **không đọc `If-Match`** và không trả `412`. Do đó, chưa thể tuyên bố API chống lost update. Bài mở rộng yêu cầu thêm kiểm `If-Match` nguyên tử trong service/database và test race.
+1. **Validation at the HTTP boundary:** `@Valid` checks whether request data meets syntactic/shape constraints. The service must still validate business transitions, data integrity, concurrency, and owner permissions. Do not treat every error as a validation error.
+2. **ETag in this example does not enforce concurrency:** The controller returns `ETag: "v1"`, `"v2"`, yet **does not read `If-Match`** or return `412`. Therefore, the API cannot yet claim to prevent lost updates. The extension exercise adds atomic `If-Match` checking in the service/database and race tests.
 
-### 6.2. PATCH ở đây không phải JSON Patch tiêu chuẩn
+### 6.2. PATCH Here Is Not Standard JSON Patch
 
-`PATCH` trong bài nhận JSON kiểu:
+`PATCH` in this exercise accepts JSON like:
 
 ```http
 PATCH /v1/orders/550e8400-e29b-41d4-a716-446655440000 HTTP/1.1
@@ -501,13 +501,13 @@ Accept: application/json
 {"status":"CONFIRMED"}
 ```
 
-Đó là **hợp đồng cập nhật trạng thái tự định nghĩa** bằng `application/json`. Nó không tự động là JSON Patch (`application/json-patch+json`) hay JSON Merge Patch (`application/merge-patch+json`). Nếu muốn triển khai các chuẩn đó, cần thay media type, schema, semantics và kiểm thử, không chỉ đổi tên annotation.
+This is a **custom status-update contract** using `application/json`. It is not automatically JSON Patch (`application/json-patch+json`) or JSON Merge Patch (`application/merge-patch+json`). If you want to implement those standards, you must change the media type, schema, semantics, and tests—not merely rename an annotation.
 
-## 7. Problem Details và xử lý lỗi tập trung
+## 7. Problem Details and Centralized Error Handling
 
-Trong Spring MVC, lỗi có thể xuất hiện ở nhiều giai đoạn: mapping method/URI, content negotiation, deserialize JSON, Bean Validation, service nghiệp vụ. Không nên dùng `catch (Exception e)` trong từng controller rồi trả `200 {"success":false}`. Dùng `@RestControllerAdvice` để thống nhất error contract.
+In Spring MVC, errors can occur at multiple stages: method/URI mapping, content negotiation, JSON deserialization, Bean Validation, and business service logic. Do not use `catch (Exception e)` in individual controllers and return `200 {"success":false}`. Use `@RestControllerAdvice` to standardize the error contract.
 
-`ProblemDetail` là kiểu Spring cung cấp cho RFC 9457. `ResponseEntityExceptionHandler` xử lý nhiều exception của Spring MVC; ta override hai trường hợp quan trọng để giữ thông điệp validation an toàn.
+`ProblemDetail` is Spring's built-in type for RFC 9457. `ResponseEntityExceptionHandler` handles many Spring MVC exceptions; we override two key methods to keep validation messages safe.
 
 ```java
 // src/main/java/com/example/orders/api/OrderErrors.java
@@ -532,7 +532,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
-// Ưu tiên advice này trước error advice mặc định khi Boot bật Problem Details.
+// Prioritize this advice ahead of default error advice when Boot enables Problem Details.
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice
 public class OrderErrors extends ResponseEntityExceptionHandler {
@@ -615,19 +615,19 @@ public class OrderErrors extends ResponseEntityExceptionHandler {
 }
 ```
 
-**Vì sao không trả chi tiết exception trực tiếp?**
+**Why not return raw exception details directly?**
 
-- `HttpMessageNotReadableException` có thể chứa đoạn input chưa kiểm chứng và thông tin parser; chỉ trả thông điệp ngắn, ổn định.
-- `FieldError.getRejectedValue()` có thể chứa email/token/PII; chỉ trả tên trường và thông điệp đã kiểm soát, không echo giá trị.
-- `type` dùng URI mô tả loại lỗi để client tra tài liệu; đường dẫn `api.example.com` là **placeholder minh họa**, khi áp dụng thật nên có trang tài liệu tương ứng hoặc chọn `about:blank`.
-- `status` trong ProblemDetail phải khớp HTTP status. `detail` hữu ích cho người dùng nhưng không được lộ stack trace, secret hoặc hostname nội bộ.
-- Các exception MVC khác (`405`/`406`/`415`/UUID conversion) được xử lý bởi Spring/framework, có thể ra cấu trúc/headers khác theo phiên bản; test xem response thực. Để bắt buộc mọi lỗi cũng có schema `application/problem+json`, hãy tùy biến thêm các handler tương ứng và kiểm filter/proxy.
+- `HttpMessageNotReadableException` can contain unvalidated input snippets and parser internals; return only a short, stable message.
+- `FieldError.getRejectedValue()` may contain emails/tokens/PII; return only the field name and a controlled message without echoing the value.
+- `type` uses a URI describing the error type so clients can look up documentation; `api.example.com` is an **illustrative placeholder**—in real systems, host an actual documentation page or use `about:blank`.
+- `status` in ProblemDetail must match the HTTP status. `detail` should be helpful to users without leaking stack traces, secrets, or internal hostnames.
+- Other MVC exceptions (`405`/`406`/`415`/UUID conversion) are handled by Spring/the framework and may differ in structure/headers across versions; test to observe actual responses. To enforce `application/problem+json` schema on all errors, customize the corresponding handlers and verify filters/proxies.
 
-**Lưu ý content negotiation:** Với `406 Not Acceptable`, client đã yêu cầu một media type không được hỗ trợ. Không nên mặc định test rằng *mọi* response 406 phải chứa `application/problem+json`; tùy Spring MVC và `Accept`, body có thể rỗng hoặc khác. Điều quan trọng là status đúng và server không trả sai representation một cách âm thầm.
+**Content negotiation note:** For `406 Not Acceptable`, the client requested an unsupported media type. Do not assume in tests that *every* 406 response must contain an `application/problem+json` body; depending on Spring MVC and `Accept`, the body may be empty or differ. What matters is the correct status and that the server does not silently return the wrong representation.
 
-## 8. Chạy ứng dụng và thử HTTP bằng curl
+## 8. Running the Application and Testing HTTP with curl
 
-Sau khi tạo đúng những file ở mục 3–7, chạy bằng Gradle Wrapper trong dự án của **người học**:
+After creating the files in sections 3–7, run via the Gradle Wrapper in the **learner's project**:
 
 ```bash
 # Linux/macOS:
@@ -637,9 +637,9 @@ Sau khi tạo đúng những file ở mục 3–7, chạy bằng Gradle Wrapper 
 .\gradlew.bat bootRun
 ```
 
-Các câu lệnh là hướng dẫn **thực hành**, không phải lệnh đã được thực thi khi biên soạn bài. Thay cổng nếu environment `SERVER_PORT` khác `8080`.
+These commands are **practice instructions**, not commands executed while authoring this guide. Change the port if `SERVER_PORT` is not `8080`.
 
-### 8.1. Tạo và đọc order
+### 8.1. Creating and Reading an Order
 
 ```bash
 curl -i -X POST 'http://localhost:8080/v1/orders' \
@@ -648,7 +648,7 @@ curl -i -X POST 'http://localhost:8080/v1/orders' \
   --data '{"items":[{"sku":"BOOK-101","quantity":2}]}'
 ```
 
-Quan sát `HTTP/1.1 201`, `Location`, `ETag: "v1"` và body có `id`, `status=PENDING`. Lấy UUID thực được tạo rồi thay vào những lệnh bên dưới:
+Observe `HTTP/1.1 201`, `Location`, `ETag: "v1"`, and the body containing `id` and `status=PENDING`. Copy the generated UUID and substitute it into the commands below:
 
 ```bash
 curl -i 'http://localhost:8080/v1/orders/<uuid-from-location>' \
@@ -668,63 +668,63 @@ curl -i -X DELETE \
   'http://localhost:8080/v1/orders/<uuid-from-location>'
 ```
 
-Kết quả mong đợi: GET `200`, PATCH đầu `200` với version 2, PATCH từ CONFIRMED sang CANCELLED `409` Problem Details, DELETE `204` body rỗng. Gọi GET lại UUID đã xóa nhận `404`. Nếu copy chuỗi `<uuid-from-location>` nguyên văn thay vì UUID thật, server sẽ trả `400` do không parse được path.
+Expected results: GET `200`, first PATCH `200` with version 2, PATCH from CONFIRMED to CANCELLED `409` Problem Details, DELETE `204` empty body. Calling GET on the deleted UUID returns `404`. If you copy `<uuid-from-location>` literally instead of a real UUID, the server returns `400` because it cannot parse the path.
 
-### 8.2. Gửi request không hợp lệ
+### 8.2. Sending Invalid Requests
 
 ```bash
-# SKU blank, quantity = 0 -> 400 validation-error
+# Blank SKU, quantity = 0 -> 400 validation-error
 curl -i -X POST 'http://localhost:8080/v1/orders' \
   -H 'Content-Type: application/json' \
   --data '{"items":[{"sku":" ","quantity":0}]}'
 
-# Danh sách rỗng -> 400
+# Empty list -> 400
 curl -i -X POST 'http://localhost:8080/v1/orders' \
   -H 'Content-Type: application/json' \
   --data '{"items":[]}'
 
-# JSON hỏng -> 400 malformed-json
+# Malformed JSON -> 400 malformed-json
 curl -i -X POST 'http://localhost:8080/v1/orders' \
   -H 'Content-Type: application/json' \
   --data '{"items":['
 
-# Content-Type không hỗ trợ -> 415
+# Unsupported Content-Type -> 415
 curl -i -X POST 'http://localhost:8080/v1/orders' \
   -H 'Content-Type: text/plain' \
   --data 'BOOK-101'
 
-# Accept không phù hợp -> 406
+# Unacceptable Accept -> 406
 curl -i 'http://localhost:8080/v1/orders/550e8400-e29b-41d4-a716-446655440000' \
   -H 'Accept: application/xml'
 
-# Method không hỗ trợ -> 405 + Allow
+# Unsupported method -> 405 + Allow
 curl -i -X PUT \
   'http://localhost:8080/v1/orders/550e8400-e29b-41d4-a716-446655440000' \
   -H 'Content-Type: application/json' \
   --data '{}'
 ```
 
-Khi chạy trên Windows PowerShell, cú pháp quoting/line continuation của `curl.exe` hoặc PowerShell cần được điều chỉnh; các mẫu trên dùng cú pháp Bash. Không dùng `-k/--insecure` để giải quyết lỗi TLS khi đổi sang HTTPS. `curl` cho phép quan sát HTTP headers nhưng không mô phỏng CORS của browser hoặc tự kiểm chứng Security.
+When running on Windows PowerShell, quoting/line continuation for `curl.exe` or PowerShell must be adapted; the snippets above use Bash syntax. Do not use `-k/--insecure` to bypass TLS errors when switching to HTTPS. `curl` lets you inspect HTTP headers, but it does not simulate browser CORS or verify Security by itself.
 
-### 8.3. Bảng chẩn đoán nhanh
+### 8.3. Quick Troubleshooting Table
 
-| Hiện tượng | Vị trí cần kiểm |
+| Symptom | Where to check |
 |---|---|
-| 404 cho `POST /v1/orders` | Package scan, `@RestController`, `@RequestMapping`, port/context path |
-| 500 khi gửi body invalid | Có `spring-boot-starter-validation`, `@Valid` và `OrderErrors` đúng không? |
-| SKU rỗng vẫn được tạo | Thiếu Bean Validation hoặc thiếu `@Valid` ở controller/nested list |
-| 415 khi gửi JSON | Header `Content-Type`, `consumes`, HTTP client thực sự gửi gì |
-| 406 khi GET | Header `Accept` không cho phép JSON |
-| 409 không xuất hiện | Service thiếu state transition check, test đã gọi đúng trạng thái trước đó chưa |
-| 204 nhưng body có `null` | Controller đang trả object thay vì `ResponseEntity.noContent().build()` |
-| 201 nhưng thiếu Location | Không dùng `ResponseEntity.created(...)` hoặc có gateway sửa header |
-| Problem JSON lộ exception/stack trace | Exception handler đang đưa `ex.getMessage()`/stack vào response |
+| 404 for `POST /v1/orders` | Package scan, `@RestController`, `@RequestMapping`, port/context path |
+| 500 when sending invalid body | Are `spring-boot-starter-validation`, `@Valid`, and `OrderErrors` configured properly? |
+| Blank SKU still created | Missing Bean Validation or missing `@Valid` on controller/nested list |
+| 415 when sending JSON | `Content-Type` header, `consumes`, what the HTTP client actually sent |
+| 406 on GET | `Accept` header does not allow JSON |
+| 409 does not appear | Service missing state transition check, or test failed to set up prior state |
+| 204 but body is `null` | Controller returning an object instead of `ResponseEntity.noContent().build()` |
+| 201 but missing Location | Not using `ResponseEntity.created(...)` or a gateway stripped the header |
+| Problem JSON leaks exception/stack trace | Exception handler putting `ex.getMessage()`/stack into response |
 
-## 9. Kiểm thử bằng Spring Boot Test và MockMvc
+## 9. Testing with Spring Boot Test and MockMvc
 
-Kiểm thử HTTP contract phải làm hơn việc gọi `OrderService.create()` rồi assert dữ liệu. Dùng `@SpringBootTest` và `@AutoConfigureMockMvc` để nạp MVC controller, HTTP message converters, Bean Validation và exception advice trong ứng dụng thực hành. Không cần mở socket thật với `MockMvc`; khi bổ sung gateway, TLS, CORS hoặc JWT, thêm **HTTP integration tests** riêng.
+Testing an HTTP contract requires more than calling `OrderService.create()` and asserting fields. Use `@SpringBootTest` and `@AutoConfigureMockMvc` to load MVC controllers, HTTP message converters, Bean Validation, and exception advice in the practice application. `MockMvc` does not open a real socket; when adding a gateway, TLS, CORS, or JWT, add separate **HTTP integration tests**.
 
-### 9.1. Bài test end-to-end trong một phương thức
+### 9.1. End-to-End Test in a Single Method
 
 ```java
 // src/test/java/com/example/orders/OrderHttpIntegrationTest.java
@@ -810,11 +810,11 @@ class OrderHttpIntegrationTest {
 }
 ```
 
-Lợi ích: test kiểm **hành vi** xuyên Controller → Validation → Service → Advice, nhưng không phụ thuộc order ID cố định. Mỗi test tạo dữ liệu riêng với UUID mới, tránh phụ thuộc thứ tự test. Mã này chưa khởi chạy database hay gateway thật; không được coi là test transaction, JWT hoặc khả năng chạy nhiều replica.
+Benefit: the test exercises **behavior** across Controller → Validation → Service → Advice without relying on hardcoded order IDs. Each test creates its own data with a fresh UUID, avoiding test-order dependencies. This code does not start a real database or gateway; it must not be treated as a test of transactions, JWT, or multi-replica execution.
 
-### 9.2. Test validation và JSON hỏng
+### 9.2. Testing Validation and Malformed JSON
 
-Thêm các phương thức sau vào cùng lớp `OrderHttpIntegrationTest`:
+Add these methods to the same `OrderHttpIntegrationTest` class:
 
 ```java
 @Test
@@ -869,9 +869,9 @@ void malformedJsonReturns400WithoutEchoingInput() throws Exception {
 }
 ```
 
-**Điểm quan sát:** Thông báo `violations` có thể khác theo locale/provider; test chỉ nên chốt cấu trúc và status nếu không sở hữu message catalog. `@Valid` ở Controller + `@NotEmpty` ở request + `@Valid` ở phần tử list là ba mảnh phối hợp. Mọi input invalid phải bị loại **trước khi** `OrderService.create` ghi order.
+**Observation:** `violations` messages can vary by locale/provider; tests should assert structure and status unless you own the message catalog. `@Valid` on the Controller + `@NotEmpty` on the request + `@Valid` on the list elements work together. All invalid inputs must be rejected **before** `OrderService.create` records an order.
 
-### 9.3. Test method, media type và path ID
+### 9.3. Testing Method, Media Type, and Path ID
 
 ```java
 @Test
@@ -915,36 +915,36 @@ void missingOrderReturns404ProblemDetails() throws Exception {
 }
 ```
 
-Với 405, Spring MVC có thể thêm HEAD/OPTIONS; test quan tâm `Allow` đúng theo contract, không nên so chuỗi có thứ tự cố định. Với 406, client đòi XML nhưng API chỉ trả JSON; không ép luôn body Problem JSON trong response 406. Với 400 path UUID sai, Spring dùng framework exception resolver; nếu error body là yêu cầu bắt buộc của hệ thống, cần thêm bài kiểm cho advice/framework mappings tương ứng.
+For 405, Spring MVC may include HEAD/OPTIONS; tests should verify `Allow` matches the contract without enforcing fixed string ordering. For 406, the client requested XML while the API only returns JSON; do not always require a Problem JSON body in a 406 response. For 400 on an invalid path UUID, Spring uses its framework exception resolver; if an error body is mandatory in your system, add tests for the corresponding advice/framework mappings.
 
-### 9.4. Chạy test và đọc kết quả
+### 9.4. Running Tests and Reading Results
 
 ```bash
-# Linux/macOS trong dự án:
+# Linux/macOS in the project:
 ./gradlew test
 
 # Windows:
 .\gradlew.bat test
 ```
 
-Nếu test không đạt, phân loại trước khi sửa:
+If a test fails, classify before fixing:
 
-| Test fail | Giả thuyết cần xác minh |
+| Test failure | Hypothesis to verify |
 |---|---|
-| 201/Location fail | Controller dùng `ok` thay `created`, mapping POST sai |
-| Validation 400 fail | Thiếu starter validation, `@Valid`, cascaded `@Valid` hoặc DTO annotation |
-| 409 fail | Business transition không được kiểm hoặc state test chuẩn bị sai |
-| 404 fail | Service không ném exception có chủ đích, advice thiếu handler |
-| 406/415 fail | `produces`/`consumes`, request headers hoặc thứ tự filter |
-| Error media type fail | Advice chưa đặt `application/problem+json`, framework error handler khác |
-| 204 body fail | Controller trả `null` hoặc object dù status 204 |
-| Test phụ thuộc thứ tự | Dùng ID cố định/in-memory state chia sẻ không được cô lập |
+| 201/Location fails | Controller used `ok` instead of `created`, or POST mapping is wrong |
+| Validation 400 fails | Missing starter validation, `@Valid`, cascaded `@Valid`, or DTO annotation |
+| 409 fails | Business transition not checked or test state set up incorrectly |
+| 404 fails | Service didn't throw the intended exception, or advice missing handler |
+| 406/415 fails | `produces`/`consumes`, request headers, or filter order |
+| Error media type fails | Advice didn't set `application/problem+json`, or another framework error handler ran |
+| 204 body fails | Controller returned `null` or an object despite 204 status |
+| Order-dependent tests | Hardcoded IDs or unisolated shared in-memory state |
 
-Không sửa hợp đồng OpenAPI cho khớp một lỗi implementation nếu hợp đồng ban đầu đúng. Nếu hành vi mới được quyết định chính thức, phải review compatibility, cập nhật tài liệu và test đồng bộ.
+Do not change the OpenAPI contract to match an implementation bug if the original contract was right. If a new behavior is officially decided, review compatibility and update documentation and tests together.
 
-## 10. Mô tả API bằng OpenAPI 3.1
+## 10. Describing the API with OpenAPI 3.1
 
-OpenAPI là **hợp đồng**, không phải cách để Spring tự động kiểm mọi quy tắc nghiệp vụ. Có thể viết `api/openapi.yaml` trong dự án học tập (không phải file được tạo bởi bài viết này) để phản ánh behavior đã xây. Bản sau trình bày khung các endpoint chính và reusable schemas; khi dùng thật, bổ sung description/examples/headers/error responses đầy đủ.
+OpenAPI is a **contract**, not a mechanism for Spring to automatically enforce all business rules. You can author `api/openapi.yaml` in your learning project (not a file generated by this article) to reflect the implemented behavior. The following presents the skeleton for the main endpoints and reusable schemas; for production use, add complete descriptions/examples/headers/error responses.
 
 ```yaml
 openapi: 3.1.0
@@ -1129,44 +1129,44 @@ components:
             $ref: '#/components/schemas/Problem'
 ```
 
-OpenAPI trên cố ý không khai `securitySchemes` vì **bản thực hành lõi không có authentication**; nó không an toàn để đưa ra mạng công cộng. Khi bật Spring Security ở phần mở rộng, bắt buộc thêm OAuth2 Bearer scheme, `401/403`, mô tả scope/ownership và test tương ứng. Không “bảo mật bằng tài liệu”: thêm `security: [...]` trong YAML không khiến server xác thực thật.
+The OpenAPI spec above intentionally omits `securitySchemes` because **the core exercise has no authentication**; it is unsafe to expose on a public network. When enabling Spring Security in the extension, you must add an OAuth2 Bearer scheme, `401/403` responses, scope/ownership descriptions, and corresponding tests. Never do "security by documentation": adding `security: [...]` in YAML does not make the server actually authenticate requests.
 
-### 10.1. So hợp đồng với code, đừng chỉ lint YAML
+### 10.1. Comparing the Contract Against Code, Not Just Linting YAML
 
-Đối chiếu:
+Comparison:
 
-| OpenAPI | Spring code | Cách phát hiện sai lệch |
+| OpenAPI | Spring code | How to detect drift |
 |---|---|---|
-| `POST` nhận `items` tối thiểu 1 | `@NotEmpty List<@Valid ...>` | MockMvc `items: []` → 400 |
-| SKU phải không rỗng, số lượng dương | `@NotBlank`, `@Positive` | Validation nested test |
-| `PATCH` chỉ status enum | `UpdateOrderStatusRequest` | Gửi `SHIPPED` → 400 |
-| `201` và `Location` | `ResponseEntity.created` | Test 201/Location |
-| `204` không body | `noContent().build()` | Test body empty |
-| `404` khi order không tồn tại | `OrderNotFoundException` → advice | GET random UUID → 404 |
-| `409` khi chuyển trạng thái không hợp lệ | `OrderConflictException` → advice | PENDING → CONFIRMED → CANCELLED |
-| Lỗi đúng media type | `ProblemDetail` + `@RestControllerAdvice` | Assert `application/problem+json` |
+| `POST` requires at least 1 item in `items` | `@NotEmpty List<@Valid ...>` | MockMvc `items: []` → 400 |
+| SKU non-empty, positive quantity | `@NotBlank`, `@Positive` | Nested validation test |
+| `PATCH` status enum only | `UpdateOrderStatusRequest` | Send `SHIPPED` → 400 |
+| `201` and `Location` | `ResponseEntity.created` | Test 201/Location |
+| `204` without body | `noContent().build()` | Test empty body |
+| `404` when order missing | `OrderNotFoundException` → advice | GET random UUID → 404 |
+| `409` on invalid state transition | `OrderConflictException` → advice | PENDING → CONFIRMED → CANCELLED |
+| Error has proper media type | `ProblemDetail` + `@RestControllerAdvice` | Assert `application/problem+json` |
 
-**Một điểm cần review thêm:** `@NotBlank` xem chuỗi chỉ chứa whitespace là invalid; OpenAPI `minLength: 1` chưa diễn tả đầy đủ điều đó. Nếu contract cần mô tả chính xác, thêm pattern hoặc mô tả schema tương thích với cách Java xử lý Unicode/whitespace, và test cả hai. Tương tự, Spring Boot/Jackson có thể bỏ qua **unknown JSON properties** theo cấu hình mặc định; nếu muốn từ chối field lạ, phải cấu hình deserialize policy và cập nhật OpenAPI `additionalProperties` đồng bộ. Lint OpenAPI không tự chứng minh runtime thực sự dùng rule đó.
+**One point needing extra review:** `@NotBlank` considers whitespace-only strings invalid; OpenAPI `minLength: 1` does not fully capture that. If the contract must specify this precisely, add a pattern or schema description compatible with how Java handles Unicode/whitespace, and test both. Similarly, Spring Boot/Jackson may ignore **unknown JSON properties** by default; if unknown fields should be rejected, configure the deserialization policy and update OpenAPI `additionalProperties` accordingly. Linting OpenAPI alone does not prove the runtime enforces that rule.
 
-### 10.2. Static lint và provider conformance là hai vòng riêng
+### 10.2. Static Linting and Provider Conformance Are Two Separate Loops
 
-Trong dự án của người học, có thể dùng OpenAPI parser/validator và Spectral với ruleset nội bộ để phát hiện thiếu `operationId`, `summary`, schema/status/header. Sau đó chạy `MockMvc`/HTTP tests ở mục 9 để xác nhận server thực sự làm đúng như tài liệu. Nếu có baseline của bản API đã phát hành, chạy compatibility diff và consumer tests trước khi thay kiểu dữ liệu hoặc business semantics.
+In a learner's project, you can use an OpenAPI parser/validator and Spectral with an internal ruleset to catch missing `operationId`, `summary`, or schema/status/header issues. Then run the `MockMvc`/HTTP tests in section 9 to confirm the server actually behaves as documented. If a baseline of a published API version exists, run compatibility diffs and consumer tests before changing data types or business semantics.
 
-Không kiểm OpenAPI ở CI rồi coi đó là bằng chứng `OrderService` có tenant authorization hoặc idempotency: những thuộc tính đó cần kiểm ở implementation và transaction/database.
+Do not run OpenAPI checks in CI and treat them as proof that `OrderService` enforces tenant authorization or idempotency: those properties must be tested in the implementation and transaction/database layer.
 
-## 11. Những giới hạn của mini-project và hướng nâng cấp
+## 11. Mini-Project Limitations and Upgrade Paths
 
-### 11.1. Không có xác thực/phân quyền
+### 11.1. No Authentication or Authorization
 
-Ứng dụng mẫu **không có Spring Security dependency**; mọi ai truy cập vào `localhost:8080` có thể thao tác mọi order. Để đưa gần production:
+The sample app **has no Spring Security dependency**; anyone reaching `localhost:8080` can manipulate any order. To move closer to production:
 
-1. Thêm `spring-boot-starter-security` và `spring-boot-starter-oauth2-resource-server` vào build.
-2. Cấu hình resource server kiểm signature, issuer, audience, expiry và JWKS theo identity provider tin cậy.
-3. Tạo `SecurityFilterChain`: GET cần scope `orders:read`, POST/PATCH/DELETE cần `orders:write`.
-4. **Kiểm owner/tenant từng order trong service/repository**; chỉ scope tổng quát không chặn lỗi BOLA (đọc order của người khác).
-5. Test `401 + WWW-Authenticate` khi không có/sai token, `403` khi thiếu quyền, 404/403 theo policy cho order tenant khác.
+1. Add `spring-boot-starter-security` and `spring-boot-starter-oauth2-resource-server` to the build.
+2. Configure the resource server to verify signatures, issuer, audience, expiry, and JWKS against a trusted identity provider.
+3. Define a `SecurityFilterChain`: GET requires `orders:read` scope; POST/PATCH/DELETE require `orders:write`.
+4. **Check owner/tenant on every order in the service/repository**; broad scopes alone do not prevent BOLA (reading another user's order).
+5. Test `401 + WWW-Authenticate` for missing/invalid tokens, `403` for missing scopes, and `404/403` per policy for cross-tenant orders.
 
-Fragment cấu hình định hướng:
+Indicative configuration fragment:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -1183,103 +1183,103 @@ http.authorizeHttpRequests(auth -> auth
             Customizer.withDefaults()));
 ```
 
-Đây là **fragment**, không phải cấu hình có thể copy vào project lõi khi chưa thêm dependencies/issuer/JwtDecoder, chưa xử lý CSRF cho cookie workflows và chưa kiểm tenant. Dùng `jwt()` trong `spring-security-test` có thể kiểm quyền scope ở tầng web nhưng không verify JWT signature/JWKS thật; cần integration test token thực với key test riêng.
+This is a **fragment**, not a complete configuration to drop into the core project without adding dependencies/issuer/`JwtDecoder`, handling CSRF for cookie workflows, and checking tenant boundaries. Using `jwt()` in `spring-security-test` tests scope enforcement at the web layer, but does not verify real JWT signatures/JWKS; separate integration tests with real tokens and test keys are required.
 
-### 11.2. ETag phải có If-Match để chống lost update
+### 11.2. ETag Needs `If-Match` to Prevent Lost Updates
 
-Hiện tại trả `ETag` nhưng chưa dùng validator khi PATCH. Để nhiều client cập nhật đồng thời an toàn:
+Currently `ETag` is returned but not checked during PATCH. For safe concurrent updates by multiple clients:
 
-1. Client GET order nhận `ETag: "v1"`.
-2. Client PATCH kèm `If-Match: "v1"`.
-3. Server kiểm **strong ETag** và version ngay trong thao tác cập nhật nhất quán; nếu match, tăng version và trả ETag mới; nếu stale, trả `412 Precondition Failed` mà **không sửa** dữ liệu.
-4. Nếu API quy định bắt buộc `If-Match` mà client không gửi, trả `428 Precondition Required`.
-5. Test hai PATCH cùng ETag: chỉ một thành công, request còn lại 412; không đủ nếu chỉ kiểm `If-Match` trước khi transaction DB.
+1. Client GETs the order and receives `ETag: "v1"`.
+2. Client PATCHes with `If-Match: "v1"`.
+3. Server checks the **strong ETag** and version atomically within the update operation; if matched, increments version and returns the new ETag; if stale, returns `412 Precondition Failed` without modifying data.
+4. If the API mandates `If-Match` and the client omits it, return `428 Precondition Required`.
+5. Test two PATCHes with the same ETag: only one succeeds, the other gets 412; checking `If-Match` only before starting a DB transaction is not sufficient.
 
-`If-Match` có cú pháp danh sách entity tags và `*` theo HTTP; không nên chỉ so chuỗi thô nếu đặt mục tiêu hỗ trợ đầy đủ chuẩn. `GET If-None-Match`/`304 Not Modified` là bài mở rộng cache khác, không tự xuất hiện chỉ vì controller trả ETag. Với order nhạy cảm, `Cache-Control: no-store` vẫn hợp lý dù dùng ETag cho concurrency.
+In HTTP, `If-Match` supports a list of entity tags and `*`; do not rely solely on naive string comparison if aiming for full standard compliance. `GET If-None-Match`/`304 Not Modified` is a separate caching extension and does not happen automatically just because the controller returns an ETag. For sensitive orders, `Cache-Control: no-store` remains appropriate even when ETag is used for concurrency.
 
-### 11.3. POST và idempotency
+### 11.3. POST and Idempotency
 
-Request tạo order có thể bị client timeout sau khi service đã lưu. Nếu retry `POST` như hiện tại, `UUID.randomUUID()` tạo thêm order. Để thêm hợp đồng `Idempotency-Key`:
+An order-creation request may time out on the client after the service has already saved it. Retrying `POST` as currently implemented will invoke `UUID.randomUUID()` and create another order. To add an `Idempotency-Key` contract:
 
-- Header required/optional theo policy, có format/length/TTL công bố trong OpenAPI.
-- Scope key theo caller/tenant và request fingerprint; cùng key khác payload phải nhận conflict theo hợp đồng.
-- Lưu **key + kết quả + trạng thái thao tác** cùng tính nhất quán với side effect (transaction/unique constraint) để hai request đồng thời không tạo trùng.
-- Retry cùng key và cùng payload nhận kết quả đã lưu/đường truy vấn trạng thái theo contract; đừng dùng trace ID/correlation ID làm khóa idempotency.
-- Với payment/charge, timeout không chứng minh downstream chưa commit; cần đối soát.
+- Define required/optional header policy, format/length, and TTL in OpenAPI.
+- Scope the key by caller/tenant and request fingerprint; reusing a key with a different payload must receive a conflict per contract.
+- Persist **key + result + operation state** atomically with the side effect (transaction/unique constraint) so two concurrent requests never create duplicates.
+- Retrying with the same key and payload receives the stored result or a status-query path per contract; do not use trace ID/`X-Correlation-ID` as an idempotency key.
+- For payment/charges, a timeout does not prove the downstream did not commit; reconciliation is required.
 
-In-memory `ConcurrentHashMap` riêng từng instance **không đủ** để bảo đảm idempotency toàn cluster; cần kho dữ liệu/transaction chia sẻ và chính sách xử lý request đang xử lý dở.
+An in-memory `ConcurrentHashMap` per instance is **not enough** to guarantee cluster-wide idempotency; a shared datastore/transaction and a policy for in-flight requests are required.
 
-### 11.4. Pagination, database và tính ổn định của dữ liệu
+### 11.4. Pagination, Database, and Data Stability
 
-Nếu thêm `GET /v1/orders?limit=20&cursor=...`, cần một sort order ổn định, tie-breaker, giới hạn tối đa và filter theo tenant. Cursor phải opaque, có validate/scope, không phải raw SQL/offset người dùng có thể sửa tùy ý. Với database, dùng repository và transaction, kiểm concurrency và schema migration. Không đưa trực tiếp JPA entity ra REST response; lazy loading, field nhạy cảm và chu trình quan hệ có thể làm response không ổn định.
+When adding `GET /v1/orders?limit=20&cursor=...`, define a deterministic sort order, tie-breaker, maximum limit, and tenant filter. The cursor must be opaque, validated, and scoped—not raw SQL or an offset clients can freely manipulate. With a database, use repositories and transactions, and verify concurrency and schema migrations. Never expose JPA entities directly as REST responses; lazy loading, sensitive fields, and circular relationships can make responses unstable.
 
-### 11.5. Observability và resilience
+### 11.5. Observability and Resilience
 
-Khi API gọi inventory/payment thật:
+When the API calls real inventory/payment services:
 
-- Dùng timeout budget đầu cuối, connect/read timeout, retry có kiểm soát, circuit breaker/bulkhead theo đo đạc; không retry mutation không idempotent mù.
-- Có `X-Correlation-ID` để support tìm log và W3C `traceparent` để liên kết distributed spans; các ID này **không phải credential**.
-- Tránh log raw request body/JWT/PII; metrics dùng route template/status/method, không dùng UUID/order ID làm label.
-- Trả `502`/`503`/`504` đúng vai trò khi dependency lỗi, Problem Details không lộ hostname/token nội bộ. `408` không phải mã chung cho mọi backend timeout.
-- Không cache công khai order có dữ liệu cá nhân, áp `Cache-Control`/`Vary` và CORS theo origin thực sự được phép.
+- Use end-to-end timeout budgets, connect/read timeouts, bounded retries, and circuit breakers/bulkheads based on measurements; do not blindly retry non-idempotent mutations.
+- Propagate `X-Correlation-ID` for support log lookup and W3C `traceparent` for distributed tracing; these IDs are **not credentials**.
+- Avoid logging raw request bodies/JWTs/PII; use route templates/status/method in metrics, never UUIDs/order IDs as metric labels.
+- Return `502`/`503`/`504` according to role when dependencies fail, with Problem Details hiding internal hostnames/tokens. `408` is not a catch-all code for backend timeouts.
+- Do not publicly cache orders containing personal data; configure `Cache-Control`/`Vary` and CORS only for genuinely permitted origins.
 
-## 12. Bài tập nâng cấp theo từng mức độ
+## 12. Tiered Upgrade Exercises
 
-Để luyện tập có chủ đích, mỗi bài dưới đây ghi **đầu vào cần xử lý**, **kết quả kỳ vọng** và **điểm kiểm chứng**. Nên làm theo thứ tự; bài nâng cao có thể thực hiện với database test hoặc mock dependency, không cần dùng credential/dữ liệu production.
+For deliberate practice, each exercise below specifies **inputs to handle**, **expected results**, and **verification points**. Complete them in order; advanced exercises can use a test database or mock dependencies without using production credentials or data.
 
-### Bài 1 — Hoàn thiện DTO và validation (cơ bản)
+### Exercise 1 — Complete DTOs and Validation (Basic)
 
-**Yêu cầu:** Thêm giới hạn tối đa 30 dòng hàng/order, tối đa 64 ký tự cho SKU, không nhận phần tử null, và giới hạn mỗi quantity 1–100. Bảo đảm không có order nào được tạo khi dữ liệu vi phạm.
+**Requirement:** Add limits of at most 30 line items per order, at most 64 characters for SKU, no null elements, and quantity bounded to 1–100. Ensure no order is created when input violates constraints.
 
-| Input | Kỳ vọng |
+| Input | Expected |
 |---|---|
-| `{"items":[]}` | `400` với violations cho `items` |
+| `{"items":[]}` | `400` with violations for `items` |
 | `{"items":null}` | `400` |
-| `{"items":[null]}` | `400`, không có 500 |
+| `{"items":[null]}` | `400`, no 500 |
 | `{"items":[{"sku":" ","quantity":2}]}` | `400` |
 | `{"items":[{"sku":"BOOK-101","quantity":0}]}` | `400` |
 | `{"items":[{"sku":"BOOK-101","quantity":101}]}` | `400` |
-| 31 dòng hàng hợp lệ | `400` |
-| Một dòng hàng hợp lệ | `201` |
+| 31 valid line items | `400` |
+| One valid line item | `201` |
 
-*Gợi ý:* Thêm `@Size(max=30)` trên list, `@Size(max=64)` cho SKU, `@Max(100)` cho quantity. Bắt lỗi ở request DTO, không chờ `OrderService` ném `NullPointerException`. Nếu muốn nhận null/missing quantity khác nhau, dùng `Integer` và `@NotNull`.
+*Hint:* Add `@Size(max=30)` on the list, `@Size(max=64)` on SKU, and `@Max(100)` on quantity. Catch errors at the request DTO rather than letting `OrderService` throw `NullPointerException`. To distinguish null from missing quantity, use `Integer` and `@NotNull`.
 
-### Bài 2 — Chỉ trả dữ liệu an toàn (cơ bản)
+### Exercise 2 — Return Safe Data Only (Basic)
 
-Thêm trường nội bộ `internalCost` hoặc `paymentReference` vào `StoredOrder` nhưng **không thêm** vào `OrderResponse`. Viết test tạo/get order khẳng định JSON không chứa trường nội bộ. Thử gửi thêm `{"id":"fake-id","status":"CONFIRMED"}` trong body POST và thảo luận policy xử lý unknown fields: bỏ qua hay trả 400? Nếu chọn từ chối, phải cấu hình Jackson tương ứng và ghi trong OpenAPI; không chỉ giả định record tự từ chối.
+Add an internal field `internalCost` or `paymentReference` to `StoredOrder` without adding it to `OrderResponse`. Write create/get order tests confirming the JSON excludes internal fields. Try sending `{"id":"fake-id","status":"CONFIRMED"}` in the POST body and discuss the unknown-fields policy: ignore or return 400? If choosing rejection, configure Jackson accordingly and document it in OpenAPI; do not assume Java records reject them automatically.
 
-*Tiêu chí đạt:* client không thể tự đặt ID/status/createdAt/price, response không rò entity fields, request DTO và response DTO độc lập.
+*Passing criteria:* clients cannot set ID/status/createdAt/price, responses do not leak entity fields, and request/response DTOs are independent.
 
-### Bài 3 — Chuẩn hóa lỗi validation (trung bình)
+### Exercise 3 — Standardize Validation Errors (Intermediate)
 
-Mở rộng `OrderErrors` để các lỗi validation có `violations[]` sắp xếp ổn định theo `field`, có mã lỗi `VALIDATION_FAILED` là extension, đồng thời không chứa `rejectedValue`. Thêm tests cho hai lỗi lồng nhau trong cùng request và JSON sai cú pháp.
+Extend `OrderErrors` so validation errors include `violations[]` deterministically sorted by `field`, an extension error code `VALIDATION_FAILED`, and no `rejectedValue`. Add tests for two nested errors in one request and malformed JSON.
 
-*Tiêu chí đạt:* HTTP status 400, media type `application/problem+json`, `type/title/status/detail` đúng; một test không bị phụ thuộc thứ tự mặc định của Hibernate Validator; log/response không chứa raw payload nhạy cảm.
+*Passing criteria:* HTTP status 400, media type `application/problem+json`, accurate `type/title/status/detail`; tests do not depend on Hibernate Validator's default ordering; logs/responses contain no sensitive raw payload.
 
-### Bài 4 — Phân biệt 404 và 409 (trung bình)
+### Exercise 4 — Distinguish 404 and 409 (Intermediate)
 
-Viết hai integration tests độc lập:
+Write two independent integration tests:
 
-1. `GET`/`PATCH`/`DELETE` với UUID hợp lệ nhưng không có → 404.
-2. Tạo order, PATCH từ PENDING sang CONFIRMED, rồi PATCH sang CANCELLED → 409; GET lại vẫn là CONFIRMED và version không tăng.
+1. `GET`/`PATCH`/`DELETE` with a valid UUID that does not exist → 404.
+2. Create order, PATCH from PENDING to CONFIRMED, then PATCH to CANCELLED → 409; subsequent GET still shows CONFIRMED and unchanged version.
 
-*Tiêu chí đạt:* 404 và 409 có `type` riêng; state không bị thay đổi khi service ném conflict; test không dùng một UUID được hard-code trùng dữ liệu test khác.
+*Passing criteria:* 404 and 409 have distinct `type` URIs; state does not mutate when the service throws conflict; tests do not hardcode a UUID that collides with other tests.
 
-### Bài 5 — Media negotiation và HTTP semantics (trung bình)
+### Exercise 5 — Media Negotiation and HTTP Semantics (Intermediate)
 
-Thêm các kiểm thử:
+Add tests for:
 
 - `POST Content-Type: text/plain` → 415.
 - `GET Accept: application/xml` → 406.
-- `PUT` tại URI order chỉ hỗ trợ GET/PATCH/DELETE → 405 + `Allow`.
-- `HEAD` trên URI có GET → header phù hợp nhưng không body.
-- `DELETE` thành công → 204 body rỗng; gọi lại theo chính sách bài này → 404.
+- `PUT` on order URI supporting only GET/PATCH/DELETE → 405 + `Allow`.
+- `HEAD` on URI with GET → appropriate headers without body.
+- Successful `DELETE` → 204 empty body; calling again per this exercise's policy → 404.
 
-*Gợi ý:* `Allow` là danh sách method không phân biệt thứ tự; `HEAD` có thể được Spring MVC hỗ trợ tự động từ `@GetMapping`. Dùng HTTP server integration test nếu cần kiểm chính xác transport; không khẳng định `curl` mô phỏng browser CORS.
+*Hint:* `Allow` is an order-insensitive list of methods; `HEAD` may be automatically supported by Spring MVC from `@GetMapping`. Use an HTTP server integration test if exact transport verification is needed; do not claim `curl` simulates browser CORS.
 
-### Bài 6 — Optimistic locking với ETag (nâng cao)
+### Exercise 6 — Optimistic Locking with ETag (Advanced)
 
-Thêm `@RequestHeader("If-Match")` cho PATCH và điều kiện:
+Add `@RequestHeader("If-Match")` to PATCH with precondition checks:
 
 ```http
 PATCH /v1/orders/550e8400-e29b-41d4-a716-446655440000 HTTP/1.1
@@ -1289,108 +1289,108 @@ Content-Type: application/json
 {"status":"CONFIRMED"}
 ```
 
-Server trả 200 + `ETag: "v2"` nếu version khớp, `412` nếu không khớp; `428` nếu thiếu header theo chính sách mới. Viết test hai request cùng `If-Match: "v1"` chạy gần đồng thời và chứng minh chỉ một lần ghi thành công. Với bộ nhớ, dùng `ConcurrentHashMap.compute`; với DB, dùng optimistic locking/conditional UPDATE trong transaction.
+The server returns 200 + `ETag: "v2"` if version matches, `412` if mismatched, and `428` if missing per the new policy. Write a test launching two nearly simultaneous requests with `If-Match: "v1"` and prove only one write succeeds. In memory, use `ConcurrentHashMap.compute`; with a DB, use optimistic locking/conditional UPDATE in a transaction.
 
-*Lưu ý:* Nếu đổi API đang có client, việc bắt buộc `If-Match` là **breaking change**; cần OpenAPI/SDK migration plan. Không dùng ETag làm credential.
+*Note:* If changing an existing API with live clients, requiring `If-Match` is a **breaking change**; an OpenAPI/SDK migration plan is needed. Do not use ETag as a credential.
 
-### Bài 7 — Idempotency cho POST (nâng cao)
+### Exercise 7 — Idempotency for POST (Advanced)
 
-Client gửi cùng `Idempotency-Key` và body tạo order hai lần do retry mạng. Thiết kế kho idempotency có unique key theo caller/tenant, fingerprint payload, trạng thái IN_PROGRESS/SUCCEEDED/FAILED, TTL và transaction với side effect.
+A client sends the same `Idempotency-Key` and order creation body twice due to a network retry. Design an idempotency store with a unique key per caller/tenant, payload fingerprint, `IN_PROGRESS/SUCCEEDED/FAILED` states, TTL, and transactional consistency with side effects.
 
-*Tiêu chí đạt:* Hai request cùng key/payload → cùng kết quả theo contract và **chỉ một order**; cùng key nhưng payload khác → conflict; concurrency không tạo hai order; kho chia sẻ được giữa nhiều replica. Giải thích vì sao `traceId`/`X-Correlation-ID` không thay `Idempotency-Key`.
+*Passing criteria:* two requests with the same key/payload yield the same result per contract and **only one order**; same key with different payload returns conflict; concurrency does not create two orders; the store can be shared across replicas. Explain why `traceId`/`X-Correlation-ID` cannot replace `Idempotency-Key`.
 
-### Bài 8 — Security và quyền sở hữu order (nâng cao)
+### Exercise 8 — Security and Order Ownership (Advanced)
 
-Thêm Spring Security OAuth2 Resource Server. Mỗi `StoredOrder` có `ownerId/tenantId` nội bộ, lấy danh tính từ JWT **đã verify**, không lấy owner ID tùy ý từ JSON body. Viết các test:
+Add Spring Security OAuth2 Resource Server. Each `StoredOrder` carries an internal `ownerId/tenantId`, with identity taken from a **verified** JWT rather than an arbitrary owner ID in the JSON body. Write tests for:
 
-| Request | Kỳ vọng |
+| Request | Expected |
 |---|---|
-| Không Bearer token | `401 + WWW-Authenticate` |
-| Token hợp lệ nhưng thiếu `orders:read` | `403` khi GET |
-| Token hợp lệ có `orders:read` và đúng tenant | `200` |
-| Token hợp lệ đúng scope nhưng order khác tenant | `403` hoặc `404` theo chính sách che tồn tại |
-| Token sai issuer/audience/signature | `401` |
-| Token có quyền ghi, đúng tenant, PATCH hợp lệ | `200` |
+| No Bearer token | `401 + WWW-Authenticate` |
+| Valid token missing `orders:read` | `403` on GET |
+| Valid token with `orders:read` and matching tenant | `200` |
+| Valid token with right scope but order belongs to another tenant | `403` or `404` per existence-concealment policy |
+| Token with wrong issuer/audience/signature | `401` |
+| Token with write permission, matching tenant, valid PATCH | `200` |
 
-*Gợi ý:* `jwt()` trong Spring Security Test là mock Authentication, không tự test chữ ký/JWKS. Cần test resource server thật với test key/issuer. Không coi CORS, trace ID hoặc correlation ID là cơ chế authorization.
+*Hint:* `jwt()` in Spring Security Test mocks `Authentication` and does not test real signatures/JWKS. Real resource server tests using test keys/issuer are required. Never treat CORS, trace ID, or correlation ID as authorization mechanisms.
 
-### Bài 9 — Phân trang và OpenAPI (nâng cao)
+### Exercise 9 — Pagination and OpenAPI (Advanced)
 
-Thêm `GET /v1/orders?limit=20&cursor=...` trả `items` và `nextCursor`. Đặt max limit, sort order/tie-breaker ổn định, tenant filter và opaque cursor. Bổ sung OpenAPI 3.1 schemas/errors và validator. Viết test nhiều trang, chèn thêm order trong khi phân trang, limit không hợp lệ, cursor hết hạn/sai tenant.
+Add `GET /v1/orders?limit=20&cursor=...` returning `items` and `nextCursor`. Enforce max limit, deterministic sort order/tie-breaker, tenant filter, and opaque cursor. Add OpenAPI 3.1 schemas/errors and validation. Write tests for multiple pages, inserting orders during pagination, invalid limits, and expired/cross-tenant cursors.
 
-*Tiêu chí đạt:* API không trả toàn bộ store trong một response, không làm lộ order tenant khác và không phụ thuộc thứ tự map. Tách “có schema phân trang” khỏi “phân trang ổn định thực tế”.
+*Passing criteria:* the API never dumps the entire store in one response, never leaks another tenant's orders, and does not rely on map iteration order. Separate "having a pagination schema" from "actually stable pagination."
 
-### Bài 10 — Quan sát và lỗi dependency (nâng cao)
+### Exercise 10 — Observability and Dependency Failures (Advanced)
 
-Giả lập `payment-api`/`inventory-api` từ MockWebServer hoặc WireMock. Khi dependency timeout, đo remaining budget và trả `504` nếu service đóng vai gateway theo hợp đồng. Thêm correlation ID vào response lỗi và distributed tracing context qua HTTP client được instrument. Test retry có giới hạn, không log API key/JWT hoặc body nhạy cảm.
+Stub `payment-api`/`inventory-api` using MockWebServer or WireMock. When a dependency times out, check remaining budget and return `504` if the service acts as a gateway per contract. Include correlation IDs in error responses and propagate distributed tracing context via an instrumented HTTP client. Test bounded retries and ensure API keys/JWTs or sensitive bodies are never logged.
 
-*Tiêu chí đạt:* 504 không bị gộp vào 400, lỗi không lộ hostname/secret, idempotency được xem xét khi downstream có side effect; trace ID không thay quyền truy cập.
+*Passing criteria:* 504 is not collapsed into 400, errors do not leak hostnames/secrets, idempotency is accounted for when downstreams have side effects, and trace ID does not substitute for access control.
 
-## 13. Tiêu chí chấm bài và nghiệm thu
+## 13. Grading and Acceptance Criteria
 
-Một bài thực hành có thể được đánh giá theo thang 100 điểm:
+A submission can be evaluated on a 100-point scale:
 
-| Nhóm đánh giá | Điểm | Tiêu chí |
+| Category | Points | Criteria |
 |---|---:|---|
-| Resource/HTTP contract | 20 | URI/method đúng, POST 201 + Location, GET/PATCH 200, DELETE 204, header/media type nhất quán |
-| DTO và validation | 20 | Request/response tách riêng, nested constraints hoạt động, input lỗi không gây side effect |
-| Service/business rules | 15 | PENDING transition đúng, 404/409 đúng, không sửa version khi fail |
-| Problem Details | 15 | RFC 9457 fields, error type/status/media type hợp đồng, không lộ internal |
-| Kiểm thử | 20 | MockMvc success/error, JSON malformed, 405/406/415, 204 body, kiểm dữ liệu sau cập nhật |
-| Tài liệu/vận hành | 10 | OpenAPI mô tả đúng mã nguồn, chỉ ra giới hạn demo/security, hướng nâng cấp rõ |
-| **Tổng** | **100** | |
+| Resource/HTTP contract | 20 | Correct URI/method, POST 201 + Location, GET/PATCH 200, DELETE 204, consistent headers/media types |
+| DTO and validation | 20 | Request/response separated, nested constraints working, invalid input causes no side effects |
+| Service/business rules | 15 | Proper PENDING transitions, proper 404/409, version unchanged on failure |
+| Problem Details | 15 | RFC 9457 fields, contract error type/status/media type, no internal leakage |
+| Testing | 20 | MockMvc success/error, malformed JSON, 405/406/415, 204 body, post-update state checks |
+| Documentation/operations | 10 | OpenAPI matches source code, demo/security limits documented, clear upgrade path |
+| **Total** | **100** | |
 
-**Điều kiện bắt buộc**, bất kể điểm số: không có secret thật trong source/log; không triển khai public khi chưa có auth/tenant policy; không dùng `200 {"error":...}` cho lỗi; không làm trôi trạng thái khi validation/409; không tuyên bố hỗ trợ idempotency hay optimistic locking khi chưa kiểm/test.
+**Mandatory requirements**, regardless of score: no real secrets in source/logs; never deploy publicly without auth/tenant policy; never use `200 {"error":...}` for errors; never corrupt state on validation/409 failures; never claim idempotency or optimistic locking support without implementing and testing them.
 
-### 13.1. Checklist tự đánh giá
+### 13.1. Self-Assessment Checklist
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 |---|---|
-| Source compile với Java 17 và dependency đã chọn | □ |
-| `POST` hợp lệ trả 201 + Location + JSON + ETag | □ |
-| `GET` theo Location trả 200 và cùng ID | □ |
-| `PATCH` hợp lệ thay status, tăng version, trả ETag mới | □ |
-| Chuyển trạng thái sai trả 409 và không đổi dữ liệu | □ |
-| `DELETE` trả 204, response body rỗng | □ |
-| `items: []`, SKU blank, quantity 0, status thiếu → 400 | □ |
-| `items: [null]` không gây 500 | □ |
-| JSON hỏng/enum không hỗ trợ → 400 Problem Details | □ |
-| UUID sai định dạng → 400; UUID chưa có → 404 | □ |
-| Sai method → 405 + Allow | □ |
-| `Accept` không hỗ trợ → 406; `Content-Type` sai → 415 | □ |
-| Problem Details có type/title/status/detail, không lộ stacktrace/raw input | □ |
-| OpenAPI khớp status, schema, headers và media types của code | □ |
-| Unit/MVC tests không phụ thuộc thứ tự, có dữ liệu kiểm thử độc lập | □ |
-| Có kế hoạch cho auth/tenant, DB, If-Match và idempotency trước production | □ |
+| Source compiles with Java 17 and selected dependencies | □ |
+| Valid `POST` returns 201 + Location + JSON + ETag | □ |
+| `GET` via Location returns 200 and same ID | □ |
+| Valid `PATCH` changes status, increments version, returns new ETag | □ |
+| Invalid transition returns 409 and leaves data unchanged | □ |
+| `DELETE` returns 204 with empty response body | □ |
+| `items: []`, blank SKU, quantity 0, missing status → 400 | □ |
+| `items: [null]` does not cause 500 | □ |
+| Broken JSON/unsupported enum → 400 Problem Details | □ |
+| Invalid UUID format → 400; missing UUID → 404 | □ |
+| Wrong method → 405 + Allow | □ |
+| Unsupported `Accept` → 406; wrong `Content-Type` → 415 | □ |
+| Problem Details has type/title/status/detail, no stacktrace/raw input leakage | □ |
+| OpenAPI matches code statuses, schemas, headers, and media types | □ |
+| Unit/MVC tests are order-independent with isolated test data | □ |
+| Clear plan for auth/tenant, DB, If-Match, and idempotency before production | □ |
 
-### 13.2. Lỗi phổ biến khi làm bài
+### 13.2. Common Mistakes During Implementation
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 |---|---|---|
-| Entity DB cũng là request DTO | Client có thể ghi trường nội bộ | Tách input/output/domain model |
-| Có annotation `@NotBlank` nhưng không có `@Valid` | Ràng buộc không được kích hoạt tại HTTP boundary | Dùng `@Valid @RequestBody` |
-| Quên validation phần tử list | SKU/quantity lồng nhau bị bỏ qua | `List<@NotNull @Valid OrderItemRequest>` |
-| Catch mọi exception, trả `200` | Client/cache không nhận biết lỗi | `@RestControllerAdvice` và status phù hợp |
-| Chỉ trả `ex.getMessage()` | Có thể lộ SQL/stack/input nhạy cảm | Dùng error code/detail an toàn |
-| Dùng `@ResponseStatus(201)` nhưng thiếu Location | Hợp đồng tạo resource chưa đủ | `ResponseEntity.created(...)` |
-| `204` có body `{}` | Vi phạm semantics của 204 | `noContent().build()` |
-| Test chỉ assert JSON, bỏ qua status/header | Không phát hiện breaking HTTP contract | MockMvc status/header/media type assertions |
-| Trả `409` cho mọi lỗi input | Không phân biệt validation với state conflict | 400/409/412 theo lý do thực |
-| Chỉ thêm `ETag` rồi tuyên bố chống lost update | Không có atomic precondition check | `If-Match` + 412/428 + concurrency test |
-| Dùng in-memory map cho production cluster | Dữ liệu mất và phân mảnh giữa replicas | Shared datastore + transaction/migration |
-| Bật CORS wildcard rồi nghĩ API đã có auth | CORS không chặn client ngoài browser | JWT + object-level authorization |
+| Using DB entity as request DTO | Client can overwrite internal fields | Separate input/output/domain models |
+| `@NotBlank` present without `@Valid` | Constraints are never triggered at the HTTP boundary | Use `@Valid @RequestBody` |
+| Forgetting list-element validation | Nested SKU/quantity bypassed | `List<@NotNull @Valid OrderItemRequest>` |
+| Catching all exceptions and returning `200` | Clients/caches fail to recognize errors | `@RestControllerAdvice` with proper statuses |
+| Returning `ex.getMessage()` directly | May leak SQL/stack traces/sensitive input | Use safe error codes/details |
+| Using `@ResponseStatus(201)` without Location | Resource creation contract incomplete | `ResponseEntity.created(...)` |
+| `204` with `{}` body | Violates 204 semantics | `noContent().build()` |
+| Tests assert JSON only, ignoring status/headers | Fails to catch breaking HTTP contract changes | MockMvc status/header/media type assertions |
+| Returning `409` for all input errors | Confuses validation errors with state conflicts | Use 400/409/412 based on actual cause |
+| Adding `ETag` and claiming lost-update protection | No atomic precondition check | `If-Match` + 412/428 + concurrency tests |
+| Using in-memory map in a production cluster | Data lost and fragmented across replicas | Shared datastore + transactions/migrations |
+| Enabling wildcard CORS and thinking API is authenticated | CORS does not block non-browser clients | JWT + object-level authorization |
 
-## 14. Tài liệu chuẩn để tham khảo
+## 14. Standard Reference Documentation
 
-- **RFC 9110 — HTTP Semantics:** `GET`, `POST`, `PATCH`, `DELETE`, `201`, `204`, `400`, `404`, `405`, `406`, `409`, `415`, `ETag` và `Location`.
-- **RFC 9457 — Problem Details for HTTP APIs:** media type `application/problem+json`, các trường `type`, `title`, `status`, `detail`, `instance` và extension members.
-- **RFC 5789 — PATCH Method for HTTP:** đặc tính của PATCH và yêu cầu cân nhắc tính atomic của áp dụng patch.
-- **Spring Framework Reference — Spring Web MVC:** `@RestController`, mapping annotations, message conversion, exception handling và `ResponseEntity`.
-- **Spring Framework Reference — Error Responses:** `ProblemDetail`, `ErrorResponse`, `ResponseEntityExceptionHandler` và quản lý exceptions.
-- **Spring Boot Reference — Validation / Testing Spring Boot Applications:** Bean Validation, `@SpringBootTest`, `@AutoConfigureMockMvc` và context tests.
-- **Jakarta Bean Validation Specification:** `@NotNull`, `@NotEmpty`, `@NotBlank`, `@Positive`, container-element validation và cascaded `@Valid`.
-- **OpenAPI Specification 3.1 + JSON Schema 2020-12:** mô tả request/response schemas, status/headers và điều kiện dữ liệu.
-- **Spring Security Reference — OAuth2 Resource Server / Testing:** Bearer JWT, scope, object authorization và security tests khi nâng cấp.
-- **OWASP API Security Top 10:** đặc biệt Broken Object Level Authorization, Broken Authentication và Security Misconfiguration.
+- **RFC 9110 — HTTP Semantics:** `GET`, `POST`, `PATCH`, `DELETE`, `201`, `204`, `400`, `404`, `405`, `406`, `409`, `415`, `ETag`, and `Location`.
+- **RFC 9457 — Problem Details for HTTP APIs:** `application/problem+json` media type, `type`, `title`, `status`, `detail`, `instance`, and extension members.
+- **RFC 5789 — PATCH Method for HTTP:** properties of PATCH and atomicity considerations when applying patches.
+- **Spring Framework Reference — Spring Web MVC:** `@RestController`, mapping annotations, message conversion, exception handling, and `ResponseEntity`.
+- **Spring Framework Reference — Error Responses:** `ProblemDetail`, `ErrorResponse`, `ResponseEntityExceptionHandler`, and exception management.
+- **Spring Boot Reference — Validation / Testing Spring Boot Applications:** Bean Validation, `@SpringBootTest`, `@AutoConfigureMockMvc`, and context tests.
+- **Jakarta Bean Validation Specification:** `@NotNull`, `@NotEmpty`, `@NotBlank`, `@Positive`, container-element validation, and cascaded `@Valid`.
+- **OpenAPI Specification 3.1 + JSON Schema 2020-12:** describing request/response schemas, statuses/headers, and data constraints.
+- **Spring Security Reference — OAuth2 Resource Server / Testing:** Bearer JWT, scopes, object authorization, and security tests when upgrading.
+- **OWASP API Security Top 10:** especially Broken Object Level Authorization, Broken Authentication, and Security Misconfiguration.
 
-**Kết luận:** Xây dựng một REST API nhỏ nhưng **đúng hợp đồng** đòi hỏi nhiều hơn một controller trả JSON. Request/response DTO giữ ranh giới dữ liệu, Bean Validation loại input sai, service bảo vệ quy tắc trạng thái, `ProblemDetail` tạo lỗi nhất quán, và MockMvc kiểm chứng **method + URI + status + headers + media type + body + side effect**. Với bài `INTEGRATION_API_REST` này, hãy hoàn thành các test lõi trước, rồi mở rộng từng bước về bảo mật, concurrency, idempotency, phân trang và vận hành để tiến tới một API có thể sử dụng an toàn.
+**Conclusion:** Building a small REST API that **honors its contract** takes more than a controller returning JSON. Request/response DTOs guard data boundaries, Bean Validation rejects bad inputs, the service enforces state rules, `ProblemDetail` produces consistent errors, and MockMvc verifies **method + URI + status + headers + media type + body + side effects**. For this `INTEGRATION_API_REST` exercise, complete the core tests first, then incrementally add security, concurrency, idempotency, pagination, and operational readiness to progress toward a production-safe API.

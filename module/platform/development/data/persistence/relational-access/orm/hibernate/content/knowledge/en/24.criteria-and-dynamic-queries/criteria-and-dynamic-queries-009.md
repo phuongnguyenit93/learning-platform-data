@@ -1,28 +1,28 @@
-# Tái sử dụng phần điều kiện mà không làm sai alias hoặc phạm vi truy vấn trong Hibernate Criteria API
+# Reusing Conditions Without Breaking Aliases or Query Scope in the Hibernate Criteria API
 
-Trong ứng dụng Hibernate/Jakarta Persistence, nhiều truy vấn khác nhau có thể dùng **cùng một quy tắc lọc nghiệp vụ**: tìm đơn hàng đang hoạt động, chỉ lấy dữ liệu thuộc tenant hiện tại, lọc theo khoảng ngày hoặc trạng thái, và đếm tổng số bản ghi khớp để phân trang. Một nhu cầu tự nhiên là viết phần điều kiện một lần rồi dùng lại cho nhiều query.
+In Hibernate/Jakarta Persistence applications, different queries often share **the exact same business filtering rules**: finding active orders, restricting data to the current tenant, filtering by date range or status, and counting matching records for pagination. A natural desire is writing those conditions once and reusing them across multiple queries.
 
-Điểm dễ mắc lỗi nằm ở chữ **“dùng lại”**. Một đối tượng `Predicate`, `Path`, `Root` hoặc `Join` của Criteria API không phải đoạn SQL độc lập có thể mang sang mọi query. Nó là một **nút trong cây truy vấn** được gắn với nguồn dữ liệu, alias logic, association join và phạm vi (*scope*) của câu query đã tạo nó.
+The mistake hides in the word **"reuse"**. A Criteria API `Predicate`, `Path`, `Root`, or `Join` object is not a standalone SQL fragment you can drop into any query. It is a **node inside a query tree** bound to the data source, logical alias, association joins, and *scope* of the query that created it.
 
-Nếu lấy predicate được xây từ `dataRoot` rồi gắn vào `countQuery` có `countRoot` khác, Hibernate có thể không tìm được SQL table group tương ứng, phát sinh alias sai, lỗi semantic model hoặc SQL không như kỳ vọng. Kể cả khi một phiên bản Hibernate nào đó chấp nhận trường hợp cụ thể, thiết kế này không phải cách tái sử dụng portable và đáng tin cậy.
+If you take a predicate built from `dataRoot` and attach it to a `countQuery` that has a different `countRoot`, Hibernate may fail to locate the corresponding SQL table group, emit invalid aliases, raise semantic model errors, or generate unexpected SQL. Even if a particular Hibernate version happens to accept one specific case, this design is neither portable nor reliable reuse.
 
-Nguyên tắc trọng tâm của bài:
+Core principle of this lesson:
 
-> **Tái sử dụng quy tắc hoặc hàm tạo điều kiện; tạo mới các node Criteria theo đúng `Root`, `Join`, `CriteriaQuery` và phạm vi truy vấn mà chúng phục vụ.**
+> **Reuse the rules or functions that build conditions; create fresh Criteria nodes bound to the exact `Root`, `Join`, `CriteriaQuery`, and query scope they serve.**
 
-Tài liệu này giải thích bản chất của alias/scope trong Criteria, trình bày cách viết bộ lọc tái sử dụng an toàn, quản lý join theo từng query, tạo data/count query, xử lý subquery tương quan, Spring Data `Specification`, multi-tenant scope, kiểm thử và những lỗi thường gặp.
+This document explains the nature of aliases and scope in Criteria, demonstrates how to write safely reusable filters, manages joins per query, constructs data/count queries, handles correlated subqueries, covers Spring Data `Specification`, multi-tenant scoping, testing, and common pitfalls.
 
-## 1. Đặt vấn đề: một filter, nhiều loại truy vấn
+## 1. Problem Statement: One Filter, Multiple Query Types
 
-Giả sử trang quản trị đơn hàng cần:
+Suppose an order administration page needs to:
 
-- Lấy danh sách đơn theo trạng thái, khoảng thời gian và tổng tiền.
-- Đếm tổng số đơn khớp để trả thông tin phân trang.
-- Tính tổng doanh thu của cùng tập đơn.
-- Lấy ID những đơn được phép thao tác hàng loạt.
-- Kiểm tra có tồn tại đơn chậm giao hay không.
+- Fetch a list of orders by status, time range, and total amount.
+- Count total matching orders for pagination metadata.
+- Sum total revenue for the same set of orders.
+- Fetch IDs of orders eligible for a bulk operation.
+- Check whether any late-delivery orders exist.
 
-Các câu query có `SELECT` và `FROM` khác nhau, nhưng nhiều predicate logic giống nhau:
+These queries have different `SELECT` and `FROM` clauses, yet share the same logical predicates:
 
 ```text
 tenantId = currentTenant
@@ -32,28 +32,28 @@ AND createdAt < toExclusive
 AND totalAmount >= minTotal
 ```
 
-Nếu copy-paste bộ lọc vào năm nơi, dễ quên một predicate bảo mật hoặc làm dữ liệu trang và count không thống nhất. Nếu chia sẻ một đối tượng `Predicate` được tạo trước, lại vướng scope của Criteria tree.
+Copy-pasting filters in five places makes it easy to forget a security predicate or let the data page and count drift out of sync. Sharing a pre-built `Predicate` instance runs afoul of Criteria tree scoping.
 
-Giải pháp là giữ **giá trị filter bất biến** và một **factory/helper xây expression riêng cho từng root**.
+The solution is keeping **immutable filter values** and a **factory/helper that builds fresh expressions for each root**.
 
-### 1.1. Sơ đồ ranh giới đúng
+### 1.1. Proper Boundary Diagram
 
 ```mermaid
 flowchart TD
-    F["OrderFilter: giá trị đầu vào đã chuẩn hóa"] --> B["OrderPredicateFactory / reusable filter logic"]
-    B --> D["CriteriaQuery<Order>: dataRoot riêng"]
-    B --> C["CriteriaQuery<Long>: countRoot riêng"]
-    B --> A["CriteriaQuery<Revenue>: aggregateRoot riêng"]
-    D --> DP["Predicate/Path/Join cho data query"]
-    C --> CP["Predicate/Path/Join cho count query"]
-    A --> AP["Predicate/Path/Join cho aggregate query"]
+    F["OrderFilter: normalized input values"] --> B["OrderPredicateFactory / reusable filter logic"]
+    B --> D["CriteriaQuery<Order>: separate dataRoot"]
+    B --> C["CriteriaQuery<Long>: separate countRoot"]
+    B --> A["CriteriaQuery<Revenue>: separate aggregateRoot"]
+    D --> DP["Predicate/Path/Join for data query"]
+    C --> CP["Predicate/Path/Join for count query"]
+    A --> AP["Predicate/Path/Join for aggregate query"]
 ```
 
-Hàm tạo predicate có thể tái sử dụng. Những node được tạo ra trong mỗi lần gọi thì thuộc **cây query tương ứng**.
+The predicate-building function is reusable. The nodes produced during each call belong to **their respective query tree**.
 
-## 2. Mô hình dữ liệu xuyên suốt
+## 2. Running Data Model
 
-Ví dụ dùng hệ thống bán hàng đa tenant:
+Examples use a multi-tenant sales domain:
 
 ```java
 public enum OrderStatus {
@@ -154,26 +154,26 @@ public class OrderLine {
 }
 ```
 
-Bảng dữ liệu có thể có các cột `purchase_order.tenant_id`, `purchase_order.customer_id` và `order_line.order_id`. Criteria dùng tên thuộc tính Java, ví dụ `root.get("createdAt")`, **không** dùng tên cột `created_at`.
+Database tables may have columns `purchase_order.tenant_id`, `purchase_order.customer_id`, and `order_line.order_id`. Criteria uses Java attribute names such as `root.get("createdAt")`, **not** the column name `created_at`.
 
-## 3. Cây Criteria không phải chuỗi SQL độc lập
+## 3. A Criteria Tree Is Not a Standalone SQL String
 
-Những kiểu chính của Jakarta Persistence Criteria API:
+Core types of the Jakarta Persistence Criteria API:
 
-| Kiểu | Chức năng | Phạm vi cần hiểu |
+| Type | Function | Scope to Understand |
 |---|---|---|
-| `CriteriaBuilder` | Tạo query, predicate, expression và operation | Factory; không đồng nghĩa source của query |
-| `CriteriaQuery<T>` | Đại diện cho SELECT query có kiểu `T` | Query tree riêng |
-| `Root<X>` | Entity root khai báo trong `FROM` | Thuộc một query/from clause |
-| `Path<X>` | Đường dẫn attribute bắt nguồn từ root/join | Gắn với parent path |
-| `Join<Z, X>` | Node join association | Gắn với parent from/join |
-| `Predicate` | Biểu thức Boolean | Thường tham chiếu các Path/Join thuộc query |
-| `Subquery<T>` | Truy vấn lồng trong query cha | Có scope nội bộ và tương quan cha |
-| `ParameterExpression<T>` | Chỗ giữ parameter có kiểu | Phải bind trong query được thực thi |
-| `Selection<T>` | Thành phần SELECT/alias kết quả | Phạm vi selection riêng |
-| `Order` | Biểu thức sắp xếp | Dẫn xuất từ expression thuộc query |
+| `CriteriaBuilder` | Creates queries, predicates, expressions, operations | Factory; not a query data source itself |
+| `CriteriaQuery<T>` | Represents a SELECT query returning type `T` | Its own query tree |
+| `Root<X>` | Root entity declared in `FROM` | Belongs to one query/from clause |
+| `Path<X>` | Attribute path originating from a root/join | Bound to parent path |
+| `Join<Z, X>` | Association join node | Bound to parent from/join |
+| `Predicate` | Boolean expression | Usually references Paths/Joins belonging to a query |
+| `Subquery<T>` | Nested query inside a parent query | Has internal scope and parent correlation |
+| `ParameterExpression<T>` | Typed parameter placeholder | Must be bound on the executed query |
+| `Selection<T>` | SELECT item / result alias | Selection-specific scope |
+| `Order` | Sort expression | Derived from an expression in the query |
 
-Về hình thức:
+Formally:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -189,11 +189,11 @@ Predicate p =
 query.select(root).where(p);
 ```
 
-`p` không chứa một câu SQL text có thể copy sang query bất kỳ. Nó giữ quan hệ với `root.get("status")`, mà root đó thuộc `query` hiện tại.
+`p` does not hold SQL text that can be copied to any query. It holds a reference to `root.get("status")`, where `root` belongs to the current `query`.
 
-### 3.1. Alias ở tầng HQL/Criteria và SQL alias không đồng nhất
+### 3.1. HQL/Criteria-Level Aliases and SQL Aliases Are Not Identical
 
-Một truy vấn JPQL/HQL dùng:
+A JPQL/HQL query uses:
 
 ```hql
 select o
@@ -201,7 +201,7 @@ from PurchaseOrder o
 where o.status = :status
 ```
 
-Ở đây `o` là identification variable của HQL. Hibernate có thể sinh SQL với alias như `po1_0` hoặc bất kỳ tên alias nào nó chọn:
+Here `o` is an HQL identification variable. Hibernate may emit SQL with aliases like `po1_0` or any generated alias:
 
 ```sql
 SELECT po1_0.id, po1_0.status, ...
@@ -209,24 +209,24 @@ FROM purchase_order po1_0
 WHERE po1_0.status = ?;
 ```
 
-Tên SQL alias là chi tiết của SQL translator và Dialect; nó không phải một chuỗi nên được tự chế rồi gán vào mọi node Criteria.
+The SQL alias is an internal detail of the SQL translator and Dialect; it is not a string you should invent and attach to arbitrary Criteria nodes.
 
-### 3.2. `root.alias(...)` không giải quyết lỗi scope
+### 3.2. `root.alias(...)` Does Not Fix Scope Errors
 
-Criteria cho phép đặt alias:
+Criteria allows assigning an alias:
 
 ```java
 Root<PurchaseOrder> root = query.from(PurchaseOrder.class);
 root.alias("orderRoot");
 ```
 
-Alias này có thể hữu ích với selection/tuple hoặc diễn đạt query model, nhưng **không biến root thành node toàn cục**. Đặt cùng tên alias cho hai root trong hai query không có nghĩa có thể dùng `Predicate` của query thứ nhất trong query thứ hai.
+This alias can help with selections/tuples or modeling queries, yet it **does not turn a root into a global node**. Giving two roots in two queries the same alias string does not make a `Predicate` from the first query valid in the second.
 
-Vấn đề nằm ở **đối tượng root và phạm vi AST**, không chỉ ở tên alias nhìn thấy trong source.
+The issue lies in **root object identity and AST scope**, not the alias name visible in source code.
 
-## 4. Anti-pattern: lưu sẵn `Predicate` rồi dùng ở nhiều query
+## 4. Anti-Pattern: Storing a Pre-Built `Predicate` for Multiple Queries
 
-Đoạn sau có vấn đề:
+The following code is broken:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -242,7 +242,7 @@ Predicate paid =
 
 dataQuery.select(dataRoot).where(paid);
 
-// Query khác, root khác.
+// Different query, different root.
 CriteriaQuery<Long> countQuery =
     cb.createQuery(Long.class);
 
@@ -250,28 +250,28 @@ Root<PurchaseOrder> countRoot =
     countQuery.from(PurchaseOrder.class);
 
 countQuery.select(cb.count(countRoot))
-          .where(paid); // SAI THIẾT KẾ: paid trỏ về dataRoot.
+          .where(paid); // BAD DESIGN: paid points to dataRoot.
 ```
 
-`paid` được sinh từ `dataRoot` nhưng count query chỉ khai báo `countRoot`. Khi chuyển thành SQL, translator có thể không tìm ra table group tương ứng với `dataRoot` trong `countQuery` hoặc tạo SQL không hợp lệ.
+`paid` was created from `dataRoot`, whereas `countQuery` only declares `countRoot`. When translating to SQL, the translator may fail to locate the table group for `dataRoot` inside `countQuery` or generate invalid SQL.
 
-Một số lỗi hay gặp ở những phiên bản và trường hợp khác nhau:
+Common errors seen across versions and scenarios:
 
-- `Could not locate TableGroup` hoặc thông báo thiếu table group.
-- `Invalid path`/lỗi giải quyết alias.
-- `Already registered a copy` trong một số luồng copy Semantic Query Model.
-- Lỗi SQL alias không nằm trong `FROM`.
-- Query trả count sai nếu node/joins được tái sử dụng không đúng.
+- `Could not locate TableGroup` or missing table group messages.
+- `Invalid path` / alias resolution errors.
+- `Already registered a copy` in certain Semantic Query Model copy flows.
+- Missing SQL alias in `FROM` errors.
+- Incorrect counts if nodes/joins are reused improperly.
 
-Tên exception chính xác là implementation detail, **không phải tiêu chuẩn để xác nhận thiết kế**. Ngay cả khi một test tình cờ chạy được, không nên dựa vào việc chia sẻ node giữa các query độc lập.
+Exact exception names are implementation details, **not a standard to validate designs against**. Even if one test passes by coincidence, never rely on sharing nodes across independent queries.
 
-### 4.1. “Cùng entity type” không có nghĩa “cùng root”
+### 4.1. "Same Entity Type" Does Not Mean "Same Root"
 
-`dataRoot` và `countRoot` đều có type `PurchaseOrder`, nhưng chúng được tạo từ những câu query khác nhau. Giống như hai biến Java cùng kiểu không tự đại diện cho một đối tượng, hai `Root<PurchaseOrder>` cũng không thể thay thế cho nhau trong cây query.
+`dataRoot` and `countRoot` both have type `PurchaseOrder`, yet they were created by separate queries. Just as two Java variables of the same class do not automatically refer to the same object, two `Root<PurchaseOrder>` instances are not interchangeable across query trees.
 
-## 5. Cách đúng: tái sử dụng hàm tạo predicate
+## 5. Right Way: Reuse Predicate-Building Functions
 
-Thay vì lưu `Predicate`, lưu **công thức tạo Predicate**:
+Instead of storing a `Predicate`, store **the recipe that builds the Predicate**:
 
 ```java
 static Predicate hasStatus(
@@ -283,7 +283,7 @@ static Predicate hasStatus(
 }
 ```
 
-Dùng trong data query:
+Use in the data query:
 
 ```java
 CriteriaQuery<PurchaseOrder> dataQuery =
@@ -298,7 +298,7 @@ dataQuery.select(dataRoot)
          ));
 ```
 
-Dùng trong count query:
+Use in the count query:
 
 ```java
 CriteriaQuery<Long> countQuery =
@@ -313,23 +313,23 @@ countQuery.select(cb.count(countRoot))
           ));
 ```
 
-Mỗi lời gọi tạo một `Predicate` mới trỏ tới đúng root. Tái sử dụng nằm ở hàm `hasStatus` và giá trị `PAID`, không ở node đã tạo.
+Each call builds a fresh `Predicate` pointing to the proper root. Reuse happens in the `hasStatus` function and the `PAID` value, not in the constructed nodes.
 
-### 5.1. Chữ ký helper nên nhận những phụ thuộc gì?
+### 5.1. What Dependencies Should a Helper Signature Accept?
 
-Một helper đơn giản nên nhận:
+A clean helper should accept:
 
-- `CriteriaBuilder` để tạo expression.
-- `Root<T>` hoặc `From<?, T>`/`Join<?, T>` đúng phạm vi.
-- Giá trị filter, tốt nhất qua object bất biến.
-- Nếu cần subquery: `CriteriaQuery<?>` hoặc `CommonAbstractCriteria`/`Subquery<?>` phù hợp.
-- Nếu cần join: một query-local join registry thay vì global cache.
+- `CriteriaBuilder` to build expressions.
+- `Root<T>` or properly scoped `From<?, T>`/`Join<?, T>`.
+- Filter values, ideally in an immutable object.
+- If a subquery is needed: `CriteriaQuery<?>` or an appropriate `CommonAbstractCriteria`/`Subquery<?>`.
+- If joins are needed: a query-local join registry rather than a global cache.
 
-Không nên cho helper tự tạo `EntityManager` mới hoặc mở transaction khi chỉ cần xây predicate. Điều đó làm mờ ranh giới truy vấn và khiến test khó kiểm soát.
+Never have a predicate helper create a new `EntityManager` or start transactions when it only needs to build predicates. Doing so blurs query boundaries and makes testing harder.
 
-## 6. Tạo filter object bất biến
+## 6. Creating Immutable Filter Objects
 
-Giả sử request có các tiêu chí:
+Suppose a request carries these criteria:
 
 ```java
 import java.math.BigDecimal;
@@ -352,29 +352,29 @@ public record OrderFilter(
 }
 ```
 
-`OrderFilter` chứa **giá trị** và không giữ `Root`, `Path` hay `Predicate`. Nó có thể được dùng cho:
+`OrderFilter` holds **values** and holds no `Root`, `Path`, or `Predicate`. It can be passed to:
 
-- Query dữ liệu.
-- Query đếm.
-- Query tổng hợp.
-- Query kiểm tra tồn tại.
-- Query lấy ID.
+- Data queries.
+- Count queries.
+- Aggregate queries.
+- Existence queries.
+- ID-fetching queries.
 
-Nếu cần chuẩn hóa `customerName`, làm ở lớp validate/normalization hoặc trong helper, nhưng phải đảm bảo nhất quán. Không để query data lowercase nhưng count lại so sánh case-sensitive.
+If `customerName` needs normalization, do it in validation/normalization or consistently inside the helper. Never lowercase in the data query while comparing case-sensitively in the count query.
 
-### 6.1. Quy định rõ ý nghĩa của tập status rỗng
+### 6.1. Define the Meaning of Empty Status Sets Explicitly
 
-Ba trường hợp khác nhau:
+Three distinct cases:
 
-1. `statuses == null`: không áp dụng filter status.
-2. `statuses.isEmpty()`: không status nào được phép, kết quả rỗng.
-3. Có phần tử: lọc theo tập tương ứng.
+1. `statuses == null`: do not apply a status filter.
+2. `statuses.isEmpty()`: no status is permitted; empty result.
+3. Non-empty: filter by the given set.
 
-Nếu nghiệp vụ chọn ý nghĩa khác cho list rỗng, phải ghi rõ. Đừng để một query bỏ qua list rỗng còn query khác tạo `IN ()` không tương thích DBMS.
+If business rules choose another meaning for empty lists, document it clearly. Never let one query ignore an empty list while another emits DBMS-incompatible `IN ()`.
 
-## 7. Bộ lọc tái sử dụng cho các thuộc tính của root
+## 7. Reusable Root-Attribute Filter Builder
 
-Một helper xây tất cả điều kiện thuộc root:
+A helper constructing all root-level conditions:
 
 ```java
 import jakarta.persistence.criteria.*;
@@ -395,7 +395,7 @@ public final class OrderFilters {
 
         List<Predicate> conditions = new ArrayList<>();
 
-        // Điều kiện bắt buộc, không phụ thuộc request.
+        // Mandatory condition, independent of request.
         conditions.add(cb.equal(
             root.get("tenantId"),
             currentTenantId
@@ -444,15 +444,15 @@ public final class OrderFilters {
 }
 ```
 
-Điểm quan trọng:
+Key details:
 
-- Mỗi lần gọi `rootPredicates` tạo **List/Predicate mới**.
-- Những Path được tạo từ `root` được cung cấp trong lời gọi hiện tại.
-- `currentTenantId` là giá trị tin cậy do server xác định.
-- `cb.disjunction()` diễn đạt “không match hàng nào” với tập status rỗng.
-- `maxTotal` và `minTotal` không tự bảo đảm khoảng hợp lệ; cần validate riêng.
+- Every call to `rootPredicates` creates a **new List and new Predicates**.
+- Paths are created from the `root` passed to that invocation.
+- `currentTenantId` is a trusted server-determined value.
+- `cb.disjunction()` expresses "match no rows" for an empty status set.
+- `maxTotal` and `minTotal` do not validate range ordering by themselves; validate separately.
 
-### 7.1. Áp dụng bộ điều kiện
+### 7.1. Applying the Condition List
 
 ```java
 List<Predicate> predicates =
@@ -463,7 +463,7 @@ List<Predicate> predicates =
 query.where(predicates.toArray(Predicate[]::new));
 ```
 
-Nếu muốn gộp với predicate khác, có thể:
+If combining with another predicate:
 
 ```java
 predicates.add(cb.isNotNull(root.get("createdAt")));
@@ -471,11 +471,11 @@ predicates.add(cb.isNotNull(root.get("createdAt")));
 query.where(cb.and(predicates.toArray(Predicate[]::new)));
 ```
 
-Không gọi `where(...)` nhiều lần với kỳ vọng nó tự động nối `AND`. Một lời gọi `where` mới **thay thế** những restriction được đặt trước đó. Hãy gom các điều kiện thành một cây logic cuối cùng.
+Do not call `where(...)` multiple times expecting it to append with `AND`. A new `where` call **replaces** previously set restrictions. Accumulate conditions into a single final logical tree.
 
-## 8. Data query và count query phải có root riêng
+## 8. Data Query and Count Query Must Have Separate Roots
 
-Ví dụ phương thức tìm kiếm phân trang:
+Example paginated search method:
 
 ```java
 public List<PurchaseOrder> findPage(
@@ -540,25 +540,25 @@ public long countOrders(
 }
 ```
 
-Hai query gọi **cùng helper** nhưng tạo root riêng. Điều kiện lọc được giữ đồng nhất về logic mà không trộn scope.
+Both queries invoke **the same helper** yet create separate roots. Filter logic stays consistent without mixing scopes.
 
-### 8.1. Trách nhiệm không giống nhau của data và count
+### 8.1. Different Responsibilities of Data vs. Count
 
-| Phần | Data query | Count query |
+| Part | Data Query | Count Query |
 |---|---|---|
-| Root | Riêng | Riêng |
-| Filter logic | Dùng helper chung | Dùng helper chung |
-| Selection | Entity hoặc DTO | `count`/`countDistinct` |
-| Ordering | Có nếu API yêu cầu | Thường không cần |
-| Pagination | `setFirstResult`/`setMaxResults` | Không |
-| Fetch association | Theo use case | Thường không fetch |
-| Grouping | Chỉ khi cần | Cần thiết kế lại nếu count nhóm |
+| Root | Separate | Separate |
+| Filter logic | Shared helper | Shared helper |
+| Selection | Entity or DTO | `count`/`countDistinct` |
+| Ordering | Yes, if API requires | Usually unnecessary |
+| Pagination | `setFirstResult`/`setMaxResults` | No |
+| Association fetching | Per use case | Usually no fetching |
+| Grouping | Only when needed | Needs redesign if counting groups |
 
-Không cố “copy toàn bộ data query rồi thay select bằng count” khi query có fetch join, group/having hoặc projections đặc thù.
+Never try to "copy the whole data query and swap select for count" when the query has fetch joins, grouping/having, or specialized projections.
 
-## 9. Vì sao alias SQL không thể được tái sử dụng bằng cách đặt tên giống nhau?
+## 9. Why SQL Aliases Cannot Be Reused by Assigning Matching Names
 
-Một lập trình viên thử:
+A developer might try:
 
 ```java
 Root<PurchaseOrder> dataRoot = dataQuery.from(PurchaseOrder.class);
@@ -568,20 +568,20 @@ Root<PurchaseOrder> countRoot = countQuery.from(PurchaseOrder.class);
 countRoot.alias("o");
 ```
 
-Rồi cho rằng predicate `cb.equal(dataRoot.get("status"), ...)` có thể dùng cho count query vì cả hai root mang alias `"o"`.
+and assume `cb.equal(dataRoot.get("status"), ...)` works in `countQuery` because both roots share the alias `"o"`.
 
-Sai. Tên alias là **metadata của node**, không phải cơ chế “trỏ root mới”. Predicate vẫn tham chiếu object `dataRoot`.
+Wrong. The alias name is **node metadata**, not a "rebind to new root" mechanism. The predicate still references the `dataRoot` object.
 
-Phân biệt:
+Distinguish clearly:
 
-- **Alias logic trong Criteria/HQL**: tên biểu tượng dùng trong một phạm vi query.
-- **SQL table alias**: tên mà Hibernate sinh trong SQL cuối cùng.
-- **Root identity**: node cụ thể xuất hiện trong `FROM` của query.
-- **Scope**: nơi một root/path được phép tham chiếu.
+- **Logical alias in Criteria/HQL**: symbolic name within one query scope.
+- **SQL table alias**: alias Hibernate generates in final SQL.
+- **Root identity**: the specific node appearing in a query's `FROM`.
+- **Scope**: where a root/path may validly be referenced.
 
-Tái sử dụng alias name không chuyển `Path` từ scope này sang scope khác.
+Reusing an alias string does not move a `Path` from one scope to another.
 
-### 9.1. Alias của Tuple/Selection là trường hợp khác
+### 9.1. Tuple/Selection Aliases Are a Different Case
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -593,18 +593,18 @@ cq.multiselect(
 );
 ```
 
-Tên `"orderId"`/`"orderStatus"` dùng để lấy phần tử `Tuple`:
+Names `"orderId"`/`"orderStatus"` are used to read `Tuple` elements:
 
 ```java
 Tuple row = em.createQuery(cq).getResultList().get(0);
 Long id = row.get("orderId", Long.class);
 ```
 
-Chúng **không** làm các `Path` này trở thành có thể gắn vào query khác. Alias selection còn có thể bị ràng buộc tính duy nhất trong compound selection; tránh gán trùng alias.
+They **do not** make those `Path`s attachable to other queries. Selection aliases may also be subject to uniqueness rules in compound selections; avoid duplicate aliases.
 
-## 10. Join cũng là node thuộc query
+## 10. Joins Are Also Query-Scoped Nodes
 
-Bộ lọc theo tên khách hàng cần join:
+Filtering by customer name requires a join:
 
 ```java
 Join<PurchaseOrder, Customer> customer =
@@ -616,7 +616,7 @@ Predicate p = cb.like(
 );
 ```
 
-`customer` được tạo từ `root` cụ thể. Không mang join ấy sang count query có root khác.
+`customer` was created from that specific `root`. Never pass that join into a count query with a different root.
 
 Anti-pattern:
 
@@ -629,17 +629,17 @@ Predicate customerNameFilter = cb.like(
     "An%"
 );
 
-// countRoot là Root khác:
-countQuery.where(customerNameFilter); // Sai scope.
+// countRoot is a different Root:
+countQuery.where(customerNameFilter); // Wrong scope.
 ```
 
-Cách đúng: mỗi query tạo join của riêng nó, rồi tạo predicate theo join đó.
+Right approach: each query creates its own join and builds predicates from that join.
 
-### 10.1. Join type ảnh hưởng semantics
+### 10.1. Join Type Affects Semantics
 
-`INNER JOIN` chỉ giữ root có association khớp. `LEFT JOIN` giữ cả root không có association, nhưng nếu đặt điều kiện ở `WHERE` trên cột bên phải, các root có NULL có thể vẫn bị loại.
+`INNER JOIN` keeps only roots with a matching association. `LEFT JOIN` keeps roots without an association, yet placing a condition on right-side columns in `WHERE` can still exclude NULL roots.
 
-Ví dụ với customer không bắt buộc:
+For an optional customer:
 
 ```java
 Join<PurchaseOrder, Customer> customer =
@@ -651,13 +651,13 @@ Predicate exactName =
 query.where(exactName);
 ```
 
-Điều kiện ở `WHERE` có thể khiến `LEFT JOIN` vận hành như lọc inner đối với mục đích này.
+A `WHERE` condition can cause `LEFT JOIN` to behave like an inner filter for this purpose.
 
-Nếu muốn lọc **hàng bên phải mà vẫn giữ root không khớp**, cân nhắc predicate trong `join.on(...)` và cách xây selection/aggregate phù hợp. Không chuyển mọi predicate giữa `ON` và `WHERE` một cách máy móc.
+If you want to filter **right-side rows while keeping unmatched roots**, consider placing predicates in `join.on(...)` with suitable selection/aggregation. Never mechanically move predicates back and forth between `ON` and `WHERE`.
 
-## 11. Tái sử dụng helper có join một cách an toàn
+## 11. Safely Reusing Helpers That Create Joins
 
-Một helper trực tiếp:
+A straightforward helper:
 
 ```java
 static Predicate customerNameContains(
@@ -679,22 +679,22 @@ static Predicate customerNameContains(
 }
 ```
 
-Helper trên tạo join mới theo root được truyền, nên tránh scope sai. Nhưng còn một vấn đề: nếu gọi helper nhiều lần cho các điều kiện của cùng association, có thể tạo **nhiều join**.
+This helper creates a fresh join on the passed root, avoiding cross-query scope errors. Yet another issue remains: calling multiple helpers on the same association can create **duplicate joins**.
 
-Ví dụ:
+Example:
 
 ```java
 Predicate p1 = customerNameContains(cb, root, "an");
-Predicate p2 = customerIsActive(cb, root); // Nếu hàm này cũng join("customer").
+Predicate p2 = customerIsActive(cb, root); // If this also calls join("customer").
 ```
 
-Query có thể chứa hai join đến `customer`. Với to-one, SQL có thể chỉ dư join; với to-many, join lặp có thể gây nhân số hàng nghiêm trọng hoặc thay đổi semantics.
+The query may end up with two joins to `customer`. For to-one, SQL merely gets an extra join; for to-many, duplicate joins can severely multiply rows or change semantics.
 
-Giải pháp là **chia sẻ join trong cùng query**, nhưng **không chia sẻ join giữa các query khác nhau**.
+The solution is **sharing joins within the same query**, while **never sharing joins across different queries**.
 
-## 12. Query-local join registry
+## 12. Query-Local Join Registry
 
-Một cách đơn giản với một association thường dùng là tạo object giữ join cho đúng root:
+A simple approach for a commonly used association is creating an object holding joins for one specific root:
 
 ```java
 import jakarta.persistence.criteria.Join;
@@ -720,7 +720,7 @@ public final class OrderJoins {
 }
 ```
 
-Trong data query:
+In the data query:
 
 ```java
 Root<PurchaseOrder> root = query.from(PurchaseOrder.class);
@@ -738,17 +738,17 @@ Predicate p2 = cb.isTrue(customer.get("active"));
 query.where(cb.and(p1, p2));
 ```
 
-Trong count query, tạo registry **mới**:
+In the count query, create a **fresh** registry:
 
 ```java
 Root<PurchaseOrder> root = countQuery.from(PurchaseOrder.class);
 OrderJoins joins = new OrderJoins(root);
-// Các helper của count dùng joins mới này.
+// Count helpers use this new joins instance.
 ```
 
-### 12.1. Không cache Join trong singleton
+### 12.1. Never Cache Joins in a Singleton
 
-Sai thiết kế:
+Wrong design:
 
 ```java
 @Service
@@ -757,19 +757,19 @@ public class GlobalJoinCache {
 }
 ```
 
-Join phụ thuộc root và query, không phải trạng thái singleton. Nếu service này phục vụ nhiều request/transaction, việc giữ join có thể gây scope sai, race condition và leak các query tree.
+A `Join` depends on its root and query, not singleton state. If the service handles multiple requests/transactions, storing joins causes scope bugs, race conditions, and leaked query trees.
 
-Một join registry đúng phải có **lifecycle ngắn bằng query builder context** và không được chia sẻ giữa các query độc lập.
+A proper join registry has a **short lifecycle matching one query builder context** and is never shared across independent queries.
 
-### 12.2. Khóa cache join phải thể hiện cả join type và ngữ nghĩa `ON`
+### 12.2. Join Cache Keys Must Capture Join Type and `ON` Semantics
 
-Nếu dùng map nhiều association, key không thể chỉ luôn là tên `"customer"`. Cùng association có thể được join dạng `LEFT` hoặc `INNER`, hoặc có `ON` khác nhau. Reuse sai join type/ON làm thay đổi kết quả.
+If using a map across many associations, the key cannot simply be `"customer"`. The same association might be joined as `LEFT` or `INNER`, or carry different `ON` predicates. Reusing the wrong join type/ON alters query results.
 
-Với ví dụ `OrderJoins` bên trên, chỉ hỗ trợ `INNER` một cách tường minh. Nếu cần cả LEFT và INNER, phải thiết kế các method/cache key khác nhau hoặc tái cấu trúc query.
+In the `OrderJoins` example above, only `INNER` is explicitly supported. If both LEFT and INNER are needed, provide distinct methods/cache keys or restructure the query.
 
-## 13. Filter builder nhận query-local context
+## 13. Filter Builders Accepting a Query-Local Context
 
-Một giải pháp giúp code rõ khi nhiều predicate cùng dùng join là context cục bộ:
+A pattern that keeps code clean when multiple predicates share joins is a local context:
 
 ```java
 public final class OrderQueryContext {
@@ -804,24 +804,24 @@ public final class OrderQueryContext {
 }
 ```
 
-Mỗi data/count query tạo một `OrderQueryContext` mới với root của chính nó. Helper có thể tái sử dụng cách diễn đạt điều kiện mà vẫn giới hạn node vào đúng phạm vi.
+Both the data query and count query instantiate a fresh `OrderQueryContext` around their own root. Helpers reuse how conditions are expressed while confining nodes to the proper scope.
 
-**QueryContext ở đây là helper do ứng dụng tạo**, không phải Hibernate persistence context. Tránh đặt tên chung chung gây hiểu nhầm giữa hai khái niệm.
+**`QueryContext` here is an application-created helper**, not the Hibernate persistence context. Avoid overly generic naming that blurs those two concepts.
 
-## 14. Tách logic thuần khỏi cây Criteria
+## 14. Separating Pure Logic from the Criteria Tree
 
-Không phải mọi phần của filter đều cần truy cập `CriteriaBuilder`. Một số bước nên thực hiện bằng Java thuần:
+Not every part of filtering needs `CriteriaBuilder`. Several steps belong in pure Java:
 
-- Chuẩn hóa chữ hoa/thường theo chính sách.
-- Kiểm tra khoảng `min <= max`.
-- Quy đổi ngày địa phương sang instant/timezone thống nhất.
-- Chuyển trạng thái từ text sang enum hợp lệ.
-- Áp dụng default và giới hạn page size.
-- Whitelist trường sắp xếp.
-- Escape wildcard cho `LIKE`.
-- Chọn giới hạn tối đa cho tập `IN`.
+- Case normalization per policy.
+- Range validation `min <= max`.
+- Converting local dates to consistent instants/timezones.
+- Parsing status text into valid enums.
+- Applying defaults and capping page size.
+- Whitelisting sort fields.
+- Escaping wildcards for `LIKE`.
+- Enforcing maximum sizes on `IN` sets.
 
-Ví dụ:
+Example:
 
 ```java
 public static String likeContainsPattern(String input) {
@@ -837,7 +837,7 @@ public static String likeContainsPattern(String input) {
 }
 ```
 
-Trong Criteria:
+In Criteria:
 
 ```java
 Predicate nameFilter = cb.like(
@@ -847,15 +847,15 @@ Predicate nameFilter = cb.like(
 );
 ```
 
-Hàm `likeContainsPattern` có thể tái sử dụng giữa nhiều query mà không có rủi ro alias vì nó chỉ xử lý dữ liệu Java, không giữ `Path`.
+`likeContainsPattern` can be reused across any number of queries without alias risk because it only processes Java values and holds no `Path`.
 
-### 14.1. Đừng lẫn normalization với authorization
+### 14.1. Do Not Confuse Normalization with Authorization
 
-Một filter tùy chọn có thể bị bỏ qua. Nhưng điều kiện `tenantId = currentTenant` hoặc `deleted = false` (nếu domain có soft delete) phải luôn được áp dụng theo chính sách server. Không để client quyết định có thêm guard hay không.
+An optional filter can be omitted. However, `tenantId = currentTenant` or `deleted = false` (if the domain uses soft deletes) must always be enforced per server policy. Never let the client decide whether guards are added.
 
-## 15. Kết hợp điều kiện với `AND`, `OR` mà không mất phạm vi
+## 15. Combining Conditions with `AND` and `OR` Without Losing Scope
 
-Giả sử lọc:
+Suppose filtering:
 
 ```text
 tenant = T
@@ -865,7 +865,7 @@ AND
 (total >= minTotal)
 ```
 
-Cách đúng:
+Right approach:
 
 ```java
 Predicate allowedStatuses = cb.or(
@@ -889,14 +889,14 @@ query.where(cb.and(
 ));
 ```
 
-Nếu dùng `cb.or(tenant, allowedStatuses, minTotal)` thì logic trở thành hoàn toàn khác và có thể cho phép vượt tenant. Điều này là lỗi nghiệp vụ/bảo mật, không chỉ cú pháp.
+Using `cb.or(tenant, allowedStatuses, minTotal)` produces completely different logic and can leak across tenants. That is a business/security bug, not just a syntax error.
 
-### 15.1. `conjunction` và `disjunction`
+### 15.1. `conjunction` and `disjunction`
 
-- `cb.conjunction()`: predicate đúng với zero conjuncts.
-- `cb.disjunction()`: predicate sai với zero disjuncts.
+- `cb.conjunction()`: predicate true with zero conjuncts.
+- `cb.disjunction()`: predicate false with zero disjuncts.
 
-Dùng chúng khi logic đòi hỏi rõ:
+Use them when logic explicitly calls for them:
 
 ```java
 Predicate noneAllowed = cb.disjunction();
@@ -904,18 +904,18 @@ Predicate noneAllowed = cb.disjunction();
 Predicate noExtraRestriction = cb.conjunction();
 ```
 
-Không lạm dụng `conjunction()` trong một helper filter bắt buộc; nó có thể vô tình biến thiếu dữ liệu kiểm soát truy cập thành điều kiện luôn đúng.
+Do not abuse `conjunction()` inside a mandatory filter helper; it can accidentally turn missing access-control data into an always-true condition.
 
-### 15.2. Mỗi lần `where(...)` là một thiết lập của query
+### 15.2. Each `where(...)` Call Sets the Query's Restrictions
 
-Sai kỳ vọng:
+Wrong expectation:
 
 ```java
 query.where(tenantPredicate);
-query.where(statusPredicate); // Có thể thay thế tenantPredicate.
+query.where(statusPredicate); // Can replace tenantPredicate.
 ```
 
-Cách đúng:
+Right way:
 
 ```java
 query.where(cb.and(
@@ -924,11 +924,11 @@ query.where(cb.and(
 ));
 ```
 
-Hoặc gom tất cả predicate vào list và gọi `where` một lần sau khi hoàn tất các filter.
+Or collect all predicates into a list and call `where` once after finishing all filters.
 
-## 16. Count query và duplicate roots khi join to-many
+## 16. Count Queries and Duplicate Roots with To-Many Joins
 
-Một query tìm customer có đơn PAID:
+A query finding customers with PAID orders:
 
 ```java
 CriteriaQuery<Customer> dataQuery =
@@ -945,17 +945,17 @@ dataQuery.select(customer)
          ));
 ```
 
-Nếu một customer có 5 order PAID, SQL join có thể tạo 5 hàng cho customer đó.
+If a customer has 5 PAID orders, the SQL join can generate 5 rows for that customer.
 
-Count query tương ứng **không thể** đơn giản chỉ làm:
+The matching count query **cannot** simply do:
 
 ```java
 countQuery.select(cb.count(countRoot));
 ```
 
-trên cùng join rồi nghĩ kết quả là số customer. Nó có thể đếm 5 hàng join.
+on the same join and expect the customer count. It can count 5 joined rows.
 
-Nếu count cần số customer duy nhất:
+When count needs unique customers:
 
 ```java
 countQuery.select(
@@ -963,19 +963,19 @@ countQuery.select(
 );
 ```
 
-Nhưng điều kiện join phải được xây **lại theo countRoot**, không dùng `orders` từ data query.
+Still, the join condition must be **rebuilt against `countRoot`**, never reusing `orders` from the data query.
 
-### 16.1. `countDistinct` cũng có chi phí
+### 16.1. `countDistinct` Also Has a Cost
 
-`countDistinct(id)` có thể cần sort/hash hoặc chiến lược loại duplicate. Nếu chỉ cần biết mỗi customer có ít nhất một order PAID, `EXISTS` thường là cách diễn đạt rõ ràng và có thể tránh join multiplication ở tầng query logic.
+`countDistinct(id)` may require sorting/hashing or deduplication work. If you only need to know whether each customer has at least one PAID order, `EXISTS` is often clearer and avoids join multiplication at the query-logic level.
 
-Tuy nhiên, chọn cách nào cần dựa trên SQL execution plan và DBMS mục tiêu. `EXISTS` không phải lời hứa luôn nhanh hơn.
+Nevertheless, base the choice on SQL execution plans and your target DBMS. `EXISTS` is not a guarantee of always being faster.
 
-## 17. Tái sử dụng quy tắc “có ít nhất một child” bằng subquery
+## 17. Reusing "Has At Least One Child" Rules with Subqueries
 
-Yêu cầu: lấy customer có ít nhất một order PAID. Chúng ta muốn dùng cùng quy tắc trong query lấy customer và query đếm customer.
+Requirement: fetch customers with at least one PAID order. We want to reuse the same rule in both the customer-fetching query and customer-counting query.
 
-Cách an toàn là helper nhận **outer query** và **outer root** rồi tạo `Subquery` mới mỗi lần:
+The safe approach is a helper accepting the **outer query** and **outer root**, creating a fresh `Subquery` on each call:
 
 ```java
 static Predicate hasPaidOrder(
@@ -1028,26 +1028,26 @@ count.select(cb.count(countCustomer))
      .where(hasPaidOrder(cb, count, countCustomer));
 ```
 
-Mỗi lời gọi tạo một subquery gắn với **outer query tương ứng**. Predicate bên trong dùng root mới của subquery và tham chiếu outer root đúng phạm vi.
+Each call creates a subquery attached to **its corresponding outer query**. Inner predicates use the subquery's fresh root and reference the properly scoped outer root.
 
-### 17.1. Không giữ `Subquery` toàn cục
+### 17.1. Never Hold a Global `Subquery`
 
-Sai:
+Wrong:
 
 ```java
 private Subquery<Long> cachedPaidOrderSubquery;
 ```
 
-`Subquery` có query parent và scope. Nó không phải “mẫu truy vấn” độc lập để gắn vào mọi outer query. Nếu muốn reuse, giữ một helper tạo subquery mới như trên.
+`Subquery` has a parent query and scope. It is not a standalone "query template" to plug into arbitrary outer queries. To reuse it, keep a subquery-building helper like the one above.
 
-## 18. Correlation scope: outer query và subquery khác nhau
+## 18. Correlation Scope: Outer Query vs. Subquery
 
-Một subquery có scope nội bộ. Có hai cách diễn đạt tương quan thường gặp:
+A subquery has an internal scope. There are two common ways to express correlation:
 
-1. Tạo root riêng trong subquery, rồi so sánh với path của outer root.
-2. Dùng `subquery.correlate(outerRootOrJoin)` để tạo correlated root/join theo Criteria API.
+1. Create a separate root in the subquery and compare against a path of the outer root.
+2. Call `subquery.correlate(outerRootOrJoin)` to create a correlated root/join via the Criteria API.
 
-Ví dụ tương quan bằng `correlate`:
+Example correlation using `correlate`:
 
 ```java
 CriteriaQuery<Customer> cq =
@@ -1072,15 +1072,15 @@ cq.select(customer)
   .where(cb.exists(sq));
 ```
 
-`correlatedCustomer` đại diện cho customer của outer query trong scope subquery. Điều này khác với việc tạo một root mới độc lập và hi vọng Hibernate tự đoán quan hệ.
+`correlatedCustomer` represents the outer query's customer inside the subquery scope. That is different from creating a brand-new unrelated root and hoping Hibernate guesses the relationship.
 
-### 18.1. Correlate là thao tác có chủ đích
+### 18.1. Correlate Is an Intentional Operation
 
-Dùng `correlate` khi cần thể hiện association/path của outer query trong subquery. Không dùng để “sửa” một predicate được copy từ data query sang count query. Một subquery tương quan vẫn phải được tạo đúng cho **parent query** hiện tại.
+Use `correlate` when you need to traverse an outer query's association/path inside a subquery. Never use it to "patch" a predicate copied from a data query into a count query. A correlated subquery must still be built for the current **parent query**.
 
-### 18.2. Subquery lồng nhau cần phân biệt mỗi scope
+### 18.2. Nested Subqueries Must Distinguish Each Scope
 
-Nếu query có hai cấp subquery, hãy dùng tên biến rõ:
+If a query has two levels of subqueries, use clear variable names:
 
 ```text
 outerCustomerRoot
@@ -1091,13 +1091,13 @@ outerCustomerRoot
               -> subLineRoot
 ```
 
-Không dùng một biến `root` chung rồi vô tình tham chiếu sai cấp. Đặc biệt khi các entity có attribute cùng tên `id`, lỗi scope có thể khó nhìn vì Java type vẫn hợp lệ.
+Never reuse one generic `root` variable and accidentally reference the wrong level. Especially when entities share an attribute named `id`, scope bugs can be hard to spot because Java types remain valid.
 
-## 19. Correlation và filter tenant trong subquery
+## 19. Correlation and Tenant Filters in Subqueries
 
-Trong multi-tenant app, việc outer root có `tenantId` đúng chưa chắc đủ cho mọi query nếu database/schema cho phép liên kết chéo tenant hoặc subquery được dùng độc lập.
+In a multi-tenant app, having the right `tenantId` on the outer root may not be enough for every query if the schema allows cross-tenant links or the subquery is reused independently.
 
-Ví dụ:
+Example:
 
 ```java
 sq.where(
@@ -1107,22 +1107,22 @@ sq.where(
 );
 ```
 
-Nếu mỗi tenant dùng ID global và FK chặt, một số predicate có thể về mặt logic đã được implied. Nhưng không giả định điều đó khi thiết kế bảo mật nếu schema, migration hoặc writer ngoài ORM có thể tạo dữ liệu không nhất quán.
+If each tenant uses global IDs with strict FKs, some predicates might seem logically implied. Still, do not assume that in security design if schemas, migrations, or non-ORM writers can introduce inconsistent rows.
 
-Một chính sách an toàn cần xem:
+A sound security policy checks:
 
-- Entity nào là nguồn xác định tenant?
-- Mọi subquery/join có thể truy cập dữ liệu khác tenant không?
-- User có quyền đối với customer/order được yêu cầu không?
-- Filter có thể bị bỏ qua bởi một code path nào không?
-- Bulk update/delete có áp dụng điều kiện tenant không?
-- Query count có tiết lộ thông tin ngoài phạm vi không?
+- Which entity is the source of tenant identity?
+- Can any subquery/join reach another tenant's data?
+- Does the user have permission for the requested customer/order?
+- Can any code path bypass the filter?
+- Do bulk updates/deletes apply tenant conditions?
+- Could count queries leak out-of-scope information?
 
-**Đúng alias nhưng sai authorization vẫn là truy vấn sai.** Scope về dữ liệu cũng quan trọng như scope của cây Criteria.
+**Right aliases with wrong authorization is still a broken query.** Data scope is just as important as Criteria tree scope.
 
-## 20. `Specification` trong Spring Data JPA: tái sử dụng hàm, không lưu node
+## 20. `Specification` in Spring Data JPA: Reuse Functions, Do Not Store Nodes
 
-Spring Data JPA cung cấp `Specification<T>` dựa trên Criteria API. Mỗi `Specification` mô tả cách tạo predicate dựa trên `Root`, `CriteriaQuery` và `CriteriaBuilder` được cung cấp khi query được xây.
+Spring Data JPA provides `Specification<T>` built atop the Criteria API. Each `Specification` describes how to produce a predicate given the `Root`, `CriteriaQuery`, and `CriteriaBuilder` supplied when building a query.
 
 ```java
 import org.springframework.data.jpa.domain.Specification;
@@ -1161,7 +1161,7 @@ public final class OrderSpecifications {
 }
 ```
 
-Kết hợp:
+Combining them:
 
 ```java
 Specification<PurchaseOrder> filters =
@@ -1170,9 +1170,9 @@ Specification<PurchaseOrder> filters =
         .and(OrderSpecifications.minimumTotal(minAmount));
 ```
 
-Đây là composition của **lambda/helper**. Khi Spring Data tạo data query và count query, nó có thể gọi `toPredicate` với root/query riêng, nhờ đó các node được tạo trong đúng context.
+This composes **lambdas/helpers**. When Spring Data constructs the data query and count query, it invokes `toPredicate` with each query's separate root and query object, ensuring nodes are built in the proper context.
 
-### 20.1. Đừng lưu kết quả `toPredicate` để tái sử dụng
+### 20.1. Never Save the Result of `toPredicate` for Reuse
 
 ```java
 Predicate cached = specification.toPredicate(
@@ -1180,11 +1180,11 @@ Predicate cached = specification.toPredicate(
 );
 ```
 
-Rồi gắn `cached` vào query khác vẫn có cùng lỗi scope như Criteria thông thường. Giá trị cần tái sử dụng là object `Specification` (hàm), không phải `Predicate` nó tạo ra.
+Attaching `cached` to another query causes the exact same scope error as raw Criteria. The reusable object is the `Specification` (the function), not the `Predicate` it produced.
 
-### 20.2. `Specification` không bắt buộc sửa query
+### 20.2. `Specification` Should Not Mutate Query Structure Unnecessarily
 
-Một Specification tốt chủ yếu mô tả **điều kiện lọc**. Nếu nó làm:
+A clean Specification primarily describes **filter conditions**. If it runs:
 
 ```java
 root.fetch("lines", JoinType.LEFT);
@@ -1192,19 +1192,19 @@ query.distinct(true);
 query.orderBy(cb.desc(root.get("createdAt")));
 ```
 
-thì việc kết hợp với specification khác hoặc dùng trong count query có thể làm query thay đổi không mong muốn. Tùy Spring Data version, count query có thể có semantics riêng và fetch có thể gây lỗi.
+combining it with other specifications or running it in a count query can alter queries unexpectedly. Depending on Spring Data version, count queries have specific semantics and fetching can throw errors.
 
-Nên tách fetch plan, ordering, projection và pagination khỏi filter specification khi có thể.
+Separate fetch plans, ordering, projections, and pagination from filter specifications whenever possible.
 
-### 20.3. Kiểm tra version Spring Data JPA
+### 20.3. Check Your Spring Data JPA Version
 
-Các helper/chữ ký như `Specification.where(...)` và cách kết hợp có thể thay đổi hoặc deprecate theo Spring Data version. Phần nền tảng vẫn là `toPredicate(root, query, cb)` được gọi với query context tương ứng. Hãy dựa vào API của phiên bản dự án, không sao chép nguyên mẫu cũ khi nâng framework.
+Helpers/signatures like `Specification.where(...)` and composition methods can change or be deprecated across Spring Data versions. The core remains `toPredicate(root, query, cb)` called per query context. Follow your project version's API rather than copying old patterns during framework upgrades.
 
-## 21. Join registry trong Specification: tránh trạng thái dùng chung
+## 21. Join Registries in Specifications: Avoid Shared State
 
-Với nhiều Specification cùng cần `customer`, có hai hướng:
+When multiple Specifications need `customer`, there are two approaches:
 
-**Hướng A — Tạo một Specification tổng** và quản lý join local trong lambda:
+**Approach A — Create a composite Specification** and manage the join locally inside the lambda:
 
 ```java
 public static Specification<PurchaseOrder> customerFilters(
@@ -1234,13 +1234,13 @@ public static Specification<PurchaseOrder> customerFilters(
 }
 ```
 
-**Hướng B — Dùng builder/query context** chỉ trong lần xây query và truyền join local giữa các predicate. Đây là cách phù hợp khi query không dựa vào nhiều Specification độc lập hoặc repository đã có custom implementation.
+**Approach B — Use a builder/query context** scoped strictly to one query construction and pass local joins between predicates. This works well when queries do not rely on independent Specifications or when a custom repository implementation is used.
 
-Không giữ một `Map<String, Join<?, ?>>` toàn cục. Một registry dùng chung giữa nhiều query có thể tái sử dụng Join sai root. Nếu cần tìm join đã tồn tại trong `root.getJoins()`, phải phân biệt association name, join type và `ON`; logic đó cần được thiết kế rõ, không chỉ so sánh tên attribute.
+Never keep a global `Map<String, Join<?, ?>>`. A shared registry across queries can reuse a Join from the wrong root. If inspecting existing joins via `root.getJoins()`, distinguish association name, join type, and `ON` clauses; design that logic explicitly rather than matching attribute names alone.
 
-## 22. Tái sử dụng filter nhưng không vô tình biến LEFT JOIN thành INNER JOIN
+## 22. Reusing Filters Without Turning LEFT JOIN into INNER JOIN
 
-Giả sử ứng dụng tìm **tất cả customer**, kèm số order PAID của mỗi người, kể cả customer không có order.
+Suppose an application fetches **all customers** along with each customer's PAID order count, including customers with zero orders.
 
 Criteria:
 
@@ -1263,29 +1263,29 @@ query.multiselect(
 query.groupBy(customer.get("id"));
 ```
 
-Đặt filter `PAID` vào `ON` giúp giữ customer không có order PAID với count bằng 0.
+Placing `PAID` in `ON` preserves customers without PAID orders at count 0.
 
-Nếu dùng lại một helper chỉ trả:
+If you reuse a helper returning:
 
 ```java
 cb.equal(paidOrders.get("status"), OrderStatus.PAID)
 ```
 
-rồi đưa vào `query.where(...)`, những customer không có order PAID có thể bị loại. Cùng một điều kiện logic `status=PAID` nhưng **vị trí áp dụng trong join** tạo semantics khác.
+and place it into `query.where(...)`, customers without PAID orders get filtered out. The exact same logical condition `status=PAID` produces different semantics depending on **where in the join it is applied**.
 
-Do đó, khi tái sử dụng predicate cần xác định nó là:
+Therefore, when reusing predicates, distinguish whether each one is:
 
-- `WHERE` filter cho root result.
-- `ON` filter chỉ giới hạn association được join.
-- `HAVING` filter sau aggregate.
-- Predicate của `EXISTS` subquery.
-- Guard bảo mật cho tất cả query.
+- A `WHERE` filter on the root result.
+- An `ON` filter restricting only the joined association.
+- A `HAVING` filter after aggregation.
+- A predicate inside an `EXISTS` subquery.
+- A security guard applied across all queries.
 
-Đừng thiết kế một helper trả `Predicate` rồi áp vào bất kỳ vị trí nào mà không xét semantics.
+Never design a helper returning a `Predicate` and apply it blindly to any clause without considering semantics.
 
-## 23. Tái sử dụng biểu thức trong GROUP BY và HAVING
+## 23. Reusing Expressions in GROUP BY and HAVING
 
-Một report tính tổng doanh thu theo khách hàng:
+A report summing total revenue per customer:
 
 ```java
 CriteriaQuery<Tuple> query = cb.createTupleQuery();
@@ -1316,20 +1316,20 @@ query.having(cb.greaterThan(
 ));
 ```
 
-Ở đây `revenue` là Expression thuộc **query hiện tại**. Nếu cần một report khác với root khác, tạo lại `cb.sum(otherRoot.get("totalAmount"))`. Không đưa expression `revenue` từ report này vào report kia.
+Here `revenue` is an Expression belonging to the **current query**. If another report with a different root needs it, recreate `cb.sum(otherRoot.get("totalAmount"))`. Never carry the `revenue` expression from this report into another.
 
-### 23.1. WHERE và HAVING không thay thế nhau
+### 23.1. WHERE and HAVING Are Not Interchangeable
 
-- `WHERE` áp điều kiện trước grouping.
-- `HAVING` áp điều kiện sau aggregate.
-- Một predicate trên `sum(totalAmount)` thường thuộc `HAVING`.
-- Một predicate trên `status` để chỉ tính đơn PAID thường thuộc `WHERE`.
+- `WHERE` applies conditions before grouping.
+- `HAVING` applies conditions after aggregation.
+- A predicate on `sum(totalAmount)` normally belongs in `HAVING`.
+- A predicate on `status` to include only PAID orders normally belongs in `WHERE`.
 
-Nếu helper gộp cả hai thành một list rồi đưa vào `where`, report có thể sai hoặc SQL bị từ chối.
+If a helper mixes both into one list and passes them to `where`, the report will be wrong or rejected by SQL.
 
-## 24. Sắp xếp và phân trang phải dùng expression thuộc đúng root
+## 24. Sorting and Pagination Must Use Expressions from the Right Root
 
-Data query có thể cần:
+A data query might need:
 
 ```java
 dataQuery.orderBy(
@@ -1338,9 +1338,9 @@ dataQuery.orderBy(
 );
 ```
 
-Count query không cần `ORDER BY`. Không copy `Order` objects của data query sang count query và cũng không thêm sorting vào helper filter.
+The count query does not need `ORDER BY`. Never copy `Order` objects from the data query to the count query, and do not add sorting inside filter helpers.
 
-Khi user chọn sort field, whitelist key rồi tạo `Path` từ root hiện tại:
+When the user selects a sort field, whitelist the key and resolve the `Path` from the current root:
 
 ```java
 static jakarta.persistence.criteria.Order sortOrder(
@@ -1362,11 +1362,11 @@ static jakarta.persistence.criteria.Order sortOrder(
 }
 ```
 
-Tái sử dụng logic map từ client key sang attribute là an toàn. Không lưu sẵn `Order` có chứa `Path` rồi áp sang query khác.
+Reusing the mapping logic from client key to attribute name is safe. Never store a pre-built `Order` containing a `Path` and apply it to another query.
 
-### 24.1. Phân trang ổn định
+### 24.1. Stable Pagination
 
-Nếu sắp xếp theo `createdAt`, nhiều order có thể trùng thời gian. Bổ sung `id` làm tie-breaker để kết quả giữa các trang ổn định hơn.
+When sorting by `createdAt`, multiple orders can share the same timestamp. Add `id` as a tie-breaker so results remain stable across pages.
 
 ```java
 dataQuery.orderBy(
@@ -1375,11 +1375,11 @@ dataQuery.orderBy(
 );
 ```
 
-Count query không lấy trang nên không `setMaxResults` và không cần order.
+The count query does not paginate, so it needs neither `setMaxResults` nor ordering.
 
-## 25. Khi có fetch join, filter logic và fetch plan phải tách
+## 25. Separating Filter Logic and Fetch Plans When Fetch Joins Are Present
 
-Một data query có thể fetch to-one customer để hiển thị:
+A data query might fetch the to-one customer for display:
 
 ```java
 Root<PurchaseOrder> root = dataQuery.from(PurchaseOrder.class);
@@ -1410,19 +1410,19 @@ countQuery.select(cb.count(root))
           .where(predicates.toArray(Predicate[]::new));
 ```
 
-Count **không** cần `root.fetch("customer")` nếu mục tiêu chỉ tính số root. Fetch join thường giả định owner entity xuất hiện trong selection; thêm vào count query có thể dẫn tới exception hoặc câu SQL không cần thiết.
+Count **does not** need `root.fetch("customer")` when the goal is only counting roots. Fetch joins usually assume the owner entity appears in the selection; adding them to a count query can cause exceptions or unnecessary SQL.
 
-### 25.1. Filter join và fetch join có vai trò khác nhau
+### 25.1. Filter Joins and Fetch Joins Have Different Roles
 
-- `root.join("customer")`: cho phép tham chiếu attribute customer trong filter/group/order.
-- `root.fetch("customer")`: yêu cầu customer được tải theo fetch plan.
-- `EntityGraph`: cách khác để mô tả association cần fetch mà không trộn trực tiếp vào filter logic.
+- `root.join("customer")`: allows referencing customer attributes in filters/grouping/ordering.
+- `root.fetch("customer")`: requests loading customer per the fetch plan.
+- `EntityGraph`: another way to declare associations to fetch without mixing them directly into filter logic.
 
-Không cast `Fetch` sang `Join` chỉ để dùng trong `WHERE` nếu có thể xây truy vấn qua API chuẩn. Dựa vào behavior provider cụ thể làm giảm portability và có thể gãy khi nâng Hibernate.
+Do not cast `Fetch` to `Join` just to use it in `WHERE` when standard API constructs work. Relying on provider-specific behavior reduces portability and can break on Hibernate upgrades.
 
-## 26. Tái sử dụng lọc qua `EXISTS` thay vì join collection
+## 26. Reusing Filters via `EXISTS` Instead of Collection Joins
 
-Ví dụ cần tìm đơn chứa SKU `"A-001"`. Join `order.lines` có thể nhân số dòng nếu nhiều line khớp. `EXISTS` diễn đạt mục đích rõ hơn:
+Suppose you need orders containing SKU `"A-001"`. Joining `order.lines` can multiply rows when multiple lines match. `EXISTS` expresses the goal more cleanly:
 
 ```java
 static Predicate containsSku(
@@ -1464,36 +1464,36 @@ Predicate skuCountFilter =
     containsSku(cb, countQuery, countRoot, "A-001");
 ```
 
-Một helper dùng được ở cả hai nơi nhưng **mỗi lần tạo subquery mới**, gắn với outer query riêng. Đây là ví dụ quan trọng vì filter cần cả `CriteriaQuery<?>` chứ không chỉ `Root`.
+One helper works in both places, yet **creates a new subquery each time**, bound to the respective outer query. This example is key because the filter requires `CriteriaQuery<?>` as well as `Root`.
 
-### 26.1. Có thể dùng `CommonAbstractCriteria` không?
+### 26.1. Can `CommonAbstractCriteria` Be Used?
 
-Một số API Criteria dùng kiểu chung như `CommonAbstractCriteria` cho query/subquery. Khi thiết kế helper tổng quát, có thể cân nhắc kiểu này để tạo subquery từ đúng parent. Tuy nhiên, chữ ký cụ thể và overload cần đối chiếu Jakarta Persistence version đang dùng; với ví dụ SELECT data/count, nhận `CriteriaQuery<?>` là đủ rõ ràng.
+Some Criteria APIs accept the shared supertype `CommonAbstractCriteria` for queries and subqueries. When designing general helpers, you can consider it to create subqueries from the appropriate parent. Verify exact signatures and overloads against your Jakarta Persistence version; for SELECT data/count queries, accepting `CriteriaQuery<?>` is clear and sufficient.
 
-## 27. Áp dụng cùng filter cho projection, aggregate và EXISTS
+## 27. Applying the Same Filters to Projections, Aggregates, and EXISTS
 
-Không phải truy vấn nào cũng trả entity. Tái sử dụng ở đây là **những điều kiện có cùng semantics**, nhưng selection khác:
+Not every query returns entities. Reuse here means **conditions with identical semantics**, while selections differ:
 
-| Use case | Selection | Filter logic |
+| Use Case | Selection | Filter Logic |
 |---|---|---|
-| Danh sách order | `select(root)` | OrderFilter + tenant |
-| Tổng số order | `count(root)` | OrderFilter + tenant |
-| Trang DTO | `cb.construct(...)` | OrderFilter + tenant |
-| Tổng doanh thu | `sum(root.totalAmount)` | OrderFilter + tenant |
-| Kiểm tra có tồn tại order | `select(root.id)` với `setMaxResults(1)` | OrderFilter + tenant |
-| Bulk update | `CriteriaUpdate` | Có thể dùng helper phù hợp nhưng khác API/semantics |
+| Order list | `select(root)` | OrderFilter + tenant |
+| Order count | `count(root)` | OrderFilter + tenant |
+| DTO page | `cb.construct(...)` | OrderFilter + tenant |
+| Total revenue | `sum(root.totalAmount)` | OrderFilter + tenant |
+| Existence check | `select(root.id)` with `setMaxResults(1)` | OrderFilter + tenant |
+| Bulk update | `CriteriaUpdate` | Compatible helper adjusted for DML API/semantics |
 
-Tránh tạo một helper mang cả `select`, `orderBy` và `fetch` vào trong filter. Nếu cùng filter logic nhưng context khác, thiết kế factory phù hợp cho từng loại query.
+Avoid putting `select`, `orderBy`, and `fetch` inside filter helpers. When filter logic is shared across different query types, design appropriate factories per query kind.
 
-### 27.1. Trường hợp count nhóm không chỉ là đổi `select`
+### 27.1. Group Counting Is Not Just Swapping `select`
 
-Nếu data query `groupBy(customer.id)` và `having(sum > threshold)`, tổng số trang là số **nhóm** thỏa điều kiện, không phải số order. `cb.count(root)` có thể đếm order chứ không đếm nhóm.
+If a data query uses `groupBy(customer.id)` and `having(sum > threshold)`, the total page count is the number of matching **groups**, not the number of orders. `cb.count(root)` would count orders rather than groups.
 
-Khi đó count query cần thiết kế riêng (có thể subquery/derived query hoặc một query tổng hợp khác tùy JPA/Hibernate/DBMS), không chỉ gọi lại helper rootPredicates rồi `count(root)`.
+In that case, the count query must be designed specifically (e.g., via subquery/derived query or another aggregate query depending on JPA/Hibernate/DBMS), not merely calling `rootPredicates` with `count(root)`.
 
-## 28. Lưu ý với CriteriaUpdate và CriteriaDelete
+## 28. Notes on CriteriaUpdate and CriteriaDelete
 
-Bulk DML Criteria có API khác SELECT:
+Bulk DML Criteria uses a different API from SELECT:
 
 ```java
 CriteriaUpdate<PurchaseOrder> update =
@@ -1503,17 +1503,17 @@ Root<PurchaseOrder> updateRoot =
     update.from(PurchaseOrder.class);
 ```
 
-Filter thuần root có thể trừu tượng hóa bằng `Root`/`Path` phù hợp, nhưng các query bulk có **giới hạn khác**: chuẩn JPA bulk update/delete thường chỉ có một root và không hỗ trợ JOIN như SELECT thông thường. Có thể cần subquery hợp lệ hoặc điều kiện trên field của root; chi tiết tùy provider và DBMS.
+Pure root filters can be abstracted over `Root`/`Path`, yet bulk queries have **different constraints**: standard JPA bulk updates/deletes typically allow only a single root and do not support JOINs like normal SELECTs. You may need valid subqueries or root-field conditions depending on provider and DBMS.
 
-Không viết một helper luôn gọi:
+Do not write a helper that unconditionally calls:
 
 ```java
 root.join("customer", JoinType.INNER)
 ```
 
-rồi giả định nó sẽ hoạt động trên mọi `CriteriaUpdate` hoặc `CriteriaDelete`.
+assuming it works inside every `CriteriaUpdate` or `CriteriaDelete`.
 
-### 28.1. Ví dụ bulk update scope tenant
+### 28.1. Tenant-Scoped Bulk Update Example
 
 ```java
 CriteriaUpdate<PurchaseOrder> update =
@@ -1536,40 +1536,40 @@ update.where(
 int changed = em.createQuery(update).executeUpdate();
 ```
 
-Ở đây các predicate mới được tạo từ `updateRoot`, **không phải** copy predicate của SELECT query. Điều kiện tenant vẫn bắt buộc.
+Here fresh predicates are built from `updateRoot`—**never** copied from a SELECT query. The tenant condition remains mandatory.
 
-### 28.2. Bulk DML có side effect với persistence context
+### 28.2. Bulk DML Has Persistence Context Side Effects
 
-`CriteriaUpdate` và `CriteriaDelete` thực hiện SQL trực tiếp. Managed entities đã có trong persistence context có thể trở thành stale; entity lifecycle callbacks, dirty checking per-entity và optimistic version semantics không tự vận hành như sửa từng managed instance.
+`CriteriaUpdate` and `CriteriaDelete` execute SQL directly. Managed entities already in the persistence context can become stale; per-entity lifecycle callbacks, dirty checking, and optimistic version semantics do not run automatically like editing individual managed instances.
 
-Sau bulk DML, cần xác định flush/clear/refresh phù hợp, không tiếp tục dùng state cũ mà không biết database đã thay đổi.
+After bulk DML, decide whether to flush/clear/refresh rather than continuing to use stale state unaware that the database changed.
 
-## 29. Static metamodel giúp an toàn tên thuộc tính, không sửa scope
+## 29. Static Metamodel Improves Attribute Name Safety, Not Scope
 
-Static metamodel có thể cung cấp attribute có kiểu:
+The static metamodel provides typed attributes:
 
 ```java
-// Class PurchaseOrder_ được annotation processor sinh ra.
+// PurchaseOrder_ is generated by the annotation processor.
 root.get(PurchaseOrder_.status)
 root.get(PurchaseOrder_.totalAmount)
 root.get(PurchaseOrder_.createdAt)
 ```
 
-Ưu điểm:
+Advantages:
 
-- Hạn chế typo tên field.
-- Type information rõ hơn.
-- IDE refactor dễ hơn.
+- Reduces field-name typos.
+- Clearer type information.
+- Safer IDE refactoring.
 
-Nhưng:
+However:
 
 ```java
 Path<OrderStatus> p = dataRoot.get(PurchaseOrder_.status);
 ```
 
-`p` **vẫn thuộc `dataRoot`**. Metamodel chỉ thay cách xác định thuộc tính, không biến path thành độc lập với query.
+`p` **still belongs to `dataRoot`**. The metamodel only changes how attributes are referenced; it does not make paths query-independent.
 
-Cách đúng:
+Right way:
 
 ```java
 Predicate dataP =
@@ -1579,76 +1579,76 @@ Predicate countP =
     cb.equal(countRoot.get(PurchaseOrder_.status), OrderStatus.PAID);
 ```
 
-Giữ type-safe metadata, tạo expression mới ở mỗi root.
+Keep type-safe metadata, and build fresh expressions on each root.
 
-## 30. Không chia sẻ CriteriaQuery mutable giữa request/thread
+## 30. Never Share a Mutable CriteriaQuery Across Requests or Threads
 
-Criteria query được xây bằng các method như `select`, `where`, `orderBy`, `groupBy` và `having`. Quá trình xây query là một quá trình cấu hình cây truy vấn.
+A Criteria query is configured using methods like `select`, `where`, `orderBy`, `groupBy`, and `having`. Building a query mutates the query tree.
 
-Không thiết kế singleton chứa một `CriteriaQuery` rồi mỗi HTTP request sửa filter trên đó:
+Never hold a `CriteriaQuery` in a singleton and let HTTP requests overwrite its filters:
 
 ```java
 // Anti-pattern
 private final CriteriaQuery<PurchaseOrder> sharedQuery;
 ```
 
-Đặc biệt không dùng chung `EntityManager` giữa các thread; EntityManager/Session không được thiết kế cho truy cập đồng thời.
+Especially never share an `EntityManager` across threads; EntityManager/Session is not designed for concurrent access.
 
-Cách an toàn:
+Safe approach:
 
-- Lưu **filter object/value** bất biến.
-- Lưu **helper function** hoặc `Specification` có thể tạo node mới.
-- Tạo `CriteriaQuery`, `Root`, `Join` và `Predicate` riêng cho mỗi operation.
-- Giữ join registry/query context trong scope xây dựng một query.
-- Không cho các object Criteria có state thoát ra thành field cache đa request.
+- Store immutable **filter objects/values**.
+- Store **helper functions** or `Specification`s that build fresh nodes.
+- Create separate `CriteriaQuery`, `Root`, `Join`, and `Predicate` instances per operation.
+- Keep join registries/query contexts scoped to building a single query.
+- Never let stateful Criteria objects leak into multi-request field caches.
 
-Nếu cần query plan cache, để Hibernate/JDBC/DBMS quản lý các tầng cache tương ứng; không tự dùng một Criteria tree mutable làm “plan cache” ở service.
+Leave query plan caching to Hibernate/JDBC/DBMS layers rather than trying to use a mutable Criteria tree as a service-level "plan cache".
 
-## 31. Các dạng lỗi scope thường gặp trong Hibernate
+## 31. Common Scope Errors in Hibernate
 
-Khi chuyển Criteria thành SQM/SQL AST, Hibernate có thể báo lỗi mang nội dung như:
+When translating Criteria to SQM/SQL AST, Hibernate may throw errors mentioning:
 
-- Không xác định được path hoặc alias.
-- Không tìm được table group cho một `NavigablePath`.
-- Root/From không thuộc phạm vi query hiện tại.
-- Copy context đã đăng ký một node.
-- Không thể xác định SQL table reference cho path.
-- Truy vấn count có fetch join nhưng owner không nằm trong selection.
-- Alias selection trùng hoặc projection không tương thích.
+- Unable to resolve path or alias.
+- Could not locate table group for a `NavigablePath`.
+- Root/From does not belong to the current query scope.
+- Copy context already registered a node.
+- Cannot determine SQL table reference for path.
+- Count query contains a fetch join whose owner is not in the selection.
+- Duplicate selection alias or incompatible projection.
 
-Không phải lúc nào những lỗi này cũng do reuse predicate. Chúng cũng có thể đến từ mapping sai, dynamic join phức tạp hoặc thay đổi behavior giữa Hibernate versions. Nhưng khi lỗi xuất hiện ngay sau refactor “dùng chung predicate cho data và count”, hãy kiểm tra **nguồn gốc mọi Root/Path/Join/Predicate** trước.
+These errors do not always come from predicate reuse—they can also arise from bad mappings, complex dynamic joins, or behavior changes across Hibernate versions. Still, whenever an error appears right after a refactor to "share predicates between data and count", inspect **where every `Root`, `Path`, `Join`, and `Predicate` came from** first.
 
-### 31.1. Đọc log theo tầng
+### 31.1. Reading Logs by Layer
 
-| Tầng | Dấu hiệu | Hướng kiểm tra |
+| Layer | Symptom | What to Check |
 |---|---|---|
-| Criteria construction | Property/attribute không tồn tại | Tên Java field, static metamodel |
-| Semantic query model | Path/From scope không hợp lệ | Predicate tham chiếu root nào? |
-| SQL AST translation | TableGroup/alias không có | Join/path có thuộc query không? |
-| JDBC/SQL | SQL alias không tồn tại, syntax error | SQL Hibernate sinh và Dialect |
-| Kết quả nghiệp vụ | Count khác data, trùng root | Join cardinality, distinct/exists |
-| Hiệu năng | N+1, join multiplication | SQL statements, result rows, fetch plan |
+| Criteria construction | Property/attribute does not exist | Java field names, static metamodel |
+| Semantic query model | Invalid Path/From scope | Which root does the predicate reference? |
+| SQL AST translation | Missing TableGroup/alias | Do joins/paths belong to this query? |
+| JDBC/SQL | Missing SQL alias, syntax error | Hibernate-generated SQL and Dialect |
+| Business results | Count mismatches data, duplicate roots | Join cardinality, distinct/exists |
+| Performance | N+1, join multiplication | SQL statement counts, result rows, fetch plan |
 
-### 31.2. Cách điều tra có hệ thống
+### 31.2. Systematic Investigation Steps
 
-1. Xác định data query hay count query đang lỗi.
-2. Đánh dấu từng `Root` được tạo và query sở hữu nó.
-3. Xem từng helper nhận root nào.
-4. Kiểm tra predicate có bị lưu vào biến field/cached lambda output không.
-5. Kiểm tra join có được tạo từ đúng root và đúng join type.
-6. Kiểm tra subquery có được tạo từ outer query hiện tại không.
-7. Kiểm tra `where(...)` có bị gọi nhiều lần làm mất điều kiện không.
-8. Xem SQL Hibernate sinh ra, nếu đã đến tầng SQL.
-9. Chạy lại integration test với fixture nhiều child và nhiều tenant.
-10. Tách biệt lỗi query scope khỏi lỗi mapping/DBMS.
+1. Identify whether the data query or count query is failing.
+2. Trace each `Root` created and the query that owns it.
+3. Check which root each helper receives.
+4. Check whether any predicate was stored in a field or cached lambda output.
+5. Verify joins are created from the right root with the right join type.
+6. Verify subqueries are created from the current outer query.
+7. Check whether `where(...)` was called multiple times, dropping earlier conditions.
+8. Inspect Hibernate's generated SQL if execution reached the SQL stage.
+9. Re-run integration tests with multi-child and multi-tenant fixtures.
+10. Separate query-scope bugs from mapping/DBMS issues.
 
-Đừng chỉ đổi tên alias trong `root.alias(...)` để “sửa” một predicate dùng sai root; đó là giải pháp nhầm tầng.
+Never rename aliases via `root.alias(...)` to "fix" a predicate bound to the wrong root; that addresses the wrong layer.
 
-## 32. Kiểm thử helper tái sử dụng
+## 32. Testing Reusable Helpers
 
-Một bộ test nên bao gồm cả kết quả truy vấn và tính nhất quán giữa các query type.
+A test suite should verify both query results and consistency across query types.
 
-Fixture minh họa:
+Illustrative fixture:
 
 | Order ID | Tenant | Status | Customer | Total |
 |---|---|---|---|---:|
@@ -1658,15 +1658,15 @@ Fixture minh họa:
 | 4 | 20 | PAID | Cường | 1000 |
 | 5 | 10 | PAID | An | 600 |
 
-Với filter `tenant = 10`, `statuses = {PAID, SHIPPED}`, `minTotal = 500`:
+With filter `tenant = 10`, `statuses = {PAID, SHIPPED}`, `minTotal = 500`:
 
-- Data query phải trả ID 1, 2, 5.
-- Count query phải trả 3.
-- Aggregate tổng tiền phải là 1.900 theo đơn vị ví dụ.
-- Order của tenant 20 không được xuất hiện dù cùng status.
-- Nếu sắp xếp, phải có thứ tự xác định.
+- Data query must return IDs 1, 2, 5.
+- Count query must return 3.
+- Total revenue aggregate must be 1,900 in sample units.
+- Tenant 20's order must never appear despite matching status.
+- When sorted, order must be deterministic.
 
-### 32.1. Test data/count nhất quán
+### 32.1. Testing Data/Count Consistency
 
 ```java
 @Test
@@ -1688,31 +1688,31 @@ void dataAndCountUseSameFilters() {
 }
 ```
 
-Ví dụ `repository` ở đây là custom repository được triển khai bằng các phương thức `findPage`/`countOrders` minh họa ở trên; không phải method có sẵn của `JpaRepository`.
+Here `repository` is a custom repository implementing the `findPage`/`countOrders` methods shown earlier, not built-in `JpaRepository` methods.
 
-### 32.2. Test filter có join
+### 32.2. Testing Filters with Joins
 
-Thêm test customerName và trạng thái active:
+Add tests for `customerName` and `active` status:
 
-- Data query có join customer.
-- Count query xây lại join riêng.
-- Không dùng lại `Join` cũ.
-- Nếu join to-many, kiểm tra kết quả distinct/count đúng.
-- Nếu áp dụng `LEFT JOIN` và `ON`, kiểm tra customer không có child vẫn được giữ khi nghiệp vụ yêu cầu.
+- Data query joins customer.
+- Count query builds its own separate join.
+- Never reuses the old `Join`.
+- If joining to-many, check distinct/count accuracy.
+- When applying `LEFT JOIN` and `ON`, check that childless customers are kept when required.
 
-### 32.3. Test subquery scope
+### 32.3. Testing Subquery Scope
 
-Gọi helper `hasPaidOrder` trong cả data/count query; chạy với customer có nhiều order PAID, một order, không order và order khác tenant.
+Invoke `hasPaidOrder` in both data and count queries; test against customers with multiple PAID orders, one order, zero orders, and orders in another tenant.
 
-Test này vừa kiểm tra helper tạo subquery mới, vừa xác nhận `EXISTS` không làm số root tăng do nhiều child.
+This test confirms both that the helper creates fresh subqueries and that `EXISTS` prevents multiple children from inflating root counts.
 
-### 32.4. Test thật với Hibernate và DBMS mục tiêu
+### 32.4. Testing Against Real Hibernate and Target DBMS
 
-Mock `CriteriaBuilder` thường làm test phức tạp mà không chứng minh SQL có thể được dịch đúng. Với lỗi alias/scope, nên dùng integration test trên Hibernate thật và database phù hợp. H2 có thể phát hiện một số lỗi query model, nhưng không bảo đảm mọi SQL Dialect production đều giống nhau.
+Mocking `CriteriaBuilder` makes tests complex without proving SQL translates cleanly. For alias/scope bugs, run integration tests against real Hibernate and a suitable database. H2 can catch some query model errors, yet does not guarantee identical production SQL Dialects.
 
-## 33. Logging và quan sát SQL để nhận biết alias sai
+## 33. Logging and Inspecting SQL to Catch Wrong Aliases
 
-Trong môi trường dev/test, có thể bật:
+In dev/test, enable:
 
 ```properties
 hibernate.show_sql=true
@@ -1720,32 +1720,32 @@ hibernate.format_sql=true
 hibernate.generate_statistics=true
 ```
 
-Hoặc dùng logging category của Hibernate/JDBC proxy tương ứng với version.
+Or use the Hibernate/JDBC proxy logging categories appropriate for your version.
 
-Khi xem SQL:
+When inspecting SQL:
 
-- Data query có đúng điều kiện tenant/status/date không?
-- Count query có cùng filter logic không?
-- Alias của bảng trong `WHERE` có thuộc `FROM/JOIN` không?
-- Có join customer hoặc lines bị lặp không?
-- Có `DISTINCT`/`EXISTS` khi cần tránh trùng root không?
-- Count query có fetch join thừa không?
-- Có các query lazy phụ ngoài dự kiến không?
+- Does the data query have the right tenant/status/date conditions?
+- Does the count query have identical filter logic?
+- Do table aliases in `WHERE` belong to `FROM/JOIN`?
+- Are customer or line joins duplicated?
+- Are `DISTINCT`/`EXISTS` used when needed to avoid duplicate roots?
+- Does the count query have any extraneous fetch joins?
+- Are unexpected lazy secondary queries firing?
 
-Tên alias SQL thường do Hibernate tự sinh và có thể khác sau upgrade. **Không viết test so sánh tuyệt đối tên alias như `po1_0`** nếu mục đích thực sự là kiểm tra semantics. Kiểm tra kết quả và cấu trúc SQL quan trọng hơn.
+SQL aliases are generated by Hibernate and can change across upgrades. **Never write tests asserting exact alias strings like `po1_0`** when your goal is testing semantics. Verify results and SQL structure instead.
 
-## 34. Tối ưu hóa mà không đánh đổi tính đúng đắn
+## 34. Optimizing Without Sacrificing Correctness
 
-Việc tái sử dụng filter có thể ảnh hưởng hiệu năng theo hai hướng:
+Reusing filters impacts performance in two ways:
 
-- **Tốt:** giảm copy-paste, nhất quán data/count, chọn `EXISTS` thay join trùng và kiểm soát query shape.
-- **Không tốt nếu lạm dụng:** helper luôn thêm join/fetch, làm count chậm, tạo nhiều SQL rows hoặc làm mất predicate tenant.
+- **Positive:** cuts copy-paste, keeps data/count consistent, prefers `EXISTS` over duplicate joins, controls query shape.
+- **Negative if misused:** helpers unconditionally add joins/fetches, slow down counts, multiply SQL rows, or drop tenant predicates.
 
-Một câu query có ít dòng Java không nhất thiết ít SQL hoặc chạy nhanh.
+A query with fewer lines of Java does not automatically emit less SQL or run faster.
 
-### 34.1. N+1 không được sửa chỉ bằng reuse predicate
+### 34.1. N+1 Is Not Fixed Merely by Reusing Predicates
 
-Nếu data query trả `PurchaseOrder` với `customer` lazy, sau đó code duyệt:
+If the data query returns `PurchaseOrder` with lazy `customer` and code loops:
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -1753,19 +1753,19 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-có thể xảy ra N+1. Điều này không liên quan trực tiếp đến việc filter predicate được tái sử dụng đúng. Phải chọn fetch plan/DTO projection phù hợp cho endpoint.
+N+1 can still happen. That is independent of reusing filter predicates correctly. Choose a fetch plan or DTO projection suited to the endpoint.
 
-### 34.2. Count có thể đắt dù chỉ trả một Long
+### 34.2. Count Queries Can Be Costly Even Though They Return One Long
 
-Count query có `EXISTS` hoặc join và filter nhiều bảng có thể cần scan/aggregate lớn. Hãy dùng execution plan và index phù hợp. Không chỉ đo kích thước result count bằng một hàng.
+A count query with `EXISTS` or multi-table joins and filters may need heavy scans/aggregations. Use proper execution plans and indexes. Never gauge cost by the 1-row result size.
 
-### 34.3. Đo theo request
+### 34.3. Measure per Request
 
-Nên ghi nhận SQL statement count, rows returned/scanned, entity/collection load và p95 latency. Khi refactor predicate helper, chạy lại test correctness **và** benchmark kịch bản quan trọng.
+Track SQL statement counts, rows returned/scanned, entity/collection loads, and p95 latency. After refactoring predicate helpers, re-run correctness tests **and** benchmark key scenarios.
 
-## 35. Bài thực hành A — Sửa lỗi dùng chung predicate
+## 35. Practice Exercise A — Fixing a Shared Predicate Bug
 
-Đoạn code sau đang lỗi:
+The following code is broken:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1785,15 +1785,15 @@ Root<PurchaseOrder> b = count.from(PurchaseOrder.class);
 count.select(cb.count(b)).where(filter);
 ```
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Giải thích `filter` thuộc root nào.
-2. Vì sao gắn `filter` vào count query là sai scope?
-3. Viết helper nhận `CriteriaBuilder`, `Root<PurchaseOrder>` và status.
-4. Gọi helper riêng cho `a` và `b`.
-5. Giải thích vì sao `a.alias("x")` và `b.alias("x")` không sửa được lỗi.
+1. Explain which root `filter` belongs to.
+2. Explain why passing `filter` to the count query violates scope.
+3. Write a helper accepting `CriteriaBuilder`, `Root<PurchaseOrder>`, and status.
+4. Invoke the helper separately for `a` and `b`.
+5. Explain why `a.alias("x")` and `b.alias("x")` do not fix the bug.
 
-**Gợi ý đáp án:**
+**Suggested solution:**
 
 ```java
 static Predicate statusEquals(
@@ -1808,109 +1808,109 @@ data.where(statusEquals(cb, a, OrderStatus.PAID));
 count.where(statusEquals(cb, b, OrderStatus.PAID));
 ```
 
-Tái sử dụng nằm ở function, không phải Predicate instance.
+Reuse lives in the function, not in the `Predicate` instance.
 
-## 36. Bài thực hành B — Hai filter cùng dùng customer join
+## 36. Practice Exercise B — Two Filters Sharing a Customer Join
 
-Bạn có hai filter:
+You have two filters:
 
-- `customer.fullName` chứa một chuỗi.
+- `customer.fullName` contains a string.
 - `customer.active = true`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Nếu mỗi helper đều `root.join("customer")`, SQL có thể gặp vấn đề gì?
-2. Tại sao không giữ join ở field của singleton repository?
-3. Làm sao tái sử dụng join trong một query mà không chia sẻ sang count query?
-4. Nếu đổi sang `LEFT JOIN` nhưng đặt `active = true` trong `WHERE`, customer thiếu association có được giữ không?
+1. If each helper calls `root.join("customer")`, what SQL issue can occur?
+2. Why should you not store the join in a singleton repository field?
+3. How do you reuse the join within one query without sharing it with the count query?
+4. If you switch to `LEFT JOIN` yet place `active = true` in `WHERE`, are customers lacking the association preserved?
 
-**Gợi ý:** Dùng `OrderJoins` theo mỗi root/query. Trong data query tạo một registry, trong count query tạo registry mới. Join type và vị trí `ON`/`WHERE` cần theo semantics chính xác.
+**Hint:** Use an `OrderJoins` registry per root/query. Create one registry in the data query and a fresh registry in the count query. Match join type and `ON`/`WHERE` placement to exact semantics.
 
-## 37. Bài thực hành C — Tái sử dụng EXISTS subquery
+## 37. Practice Exercise C — Reusing an EXISTS Subquery
 
-**Yêu cầu:** Tạo helper `hasSku(cb, outerQuery, outerRoot, sku)` dùng `EXISTS` để xác định đơn có ít nhất một line thuộc SKU yêu cầu.
+**Requirement:** Create a helper `hasSku(cb, outerQuery, outerRoot, sku)` using `EXISTS` to check whether an order has at least one line matching the requested SKU.
 
-Dùng helper trong:
+Use the helper in:
 
-- Data query trả danh sách `PurchaseOrder`.
-- Count query trả tổng số order.
-- Query lấy ID để thao tác hàng loạt.
+- A data query returning `PurchaseOrder` list.
+- A count query returning total orders.
+- An ID-fetching query for bulk operations.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao helper cần `outerQuery`?
-2. Vì sao không cache `Subquery` giữa các query?
-3. Vì sao `EXISTS` có thể tránh số root bị nhân do join to-many?
-4. Điều kiện `tenantId` nên được áp dụng ở đâu?
+1. Why does the helper need `outerQuery`?
+2. Why should you not cache `Subquery` across queries?
+3. Why can `EXISTS` prevent root multiplication caused by to-many joins?
+4. Where should the `tenantId` condition be applied?
 
-**Gợi ý:** Mỗi query tạo `Subquery` của riêng nó, với root line của subquery và outer order root được truyền vào. Tenant guard phải nằm trong chính sách bắt buộc, không chỉ phụ thuộc input khách hàng.
+**Hint:** Each query builds its own `Subquery` using the subquery's line root and the passed outer order root. The tenant guard must belong to mandatory policy rather than depending on client inputs.
 
-## 38. Bài thực hành D — Data/count với điều kiện rỗng
+## 38. Practice Exercise D — Data/Count with Empty Conditions
 
-Giả sử filter có `statuses = []` và `minTotal = null`.
+Suppose a filter has `statuses = []` and `minTotal = null`.
 
-**Yêu cầu:** Viết rõ ba chính sách có thể:
+**Requirement:** State three possible policies clearly:
 
-- `null` nghĩa là bỏ qua filter.
-- List rỗng nghĩa là không có giá trị hợp lệ nên trả rỗng.
-- Hoặc API trả lỗi input cho list rỗng.
+- `null` means skip the filter.
+- Empty list means no valid values, so return empty.
+- Or the API returns an input error for empty lists.
 
-**Câu hỏi:**
+**Questions:**
 
-1. `cb.disjunction()` có ý nghĩa gì?
-2. Nếu data query trả rỗng nhưng count query bỏ qua list rỗng, user sẽ thấy lỗi gì?
-3. Vì sao filter object bất biến hữu ích?
-4. Vì sao không nên truyền trực tiếp raw JSON filter vào singleton Predicate cache?
+1. What does `cb.disjunction()` mean?
+2. If the data query returns empty while the count query skips empty lists, what bug does the user see?
+3. Why is an immutable filter object helpful?
+4. Why should you not pass raw JSON filters directly into a singleton Predicate cache?
 
-**Gợi ý:** Chọn một semantics thống nhất trong helper dùng cho cả data/count. Dữ liệu filter có thể tái sử dụng, nhưng Predicate phải được tạo mới theo root.
+**Hint:** Pick one consistent semantics inside the shared helper for both data and count. Filter data is reusable; Predicates must be freshly built per root.
 
-## 39. Bài thực hành E — Phân biệt ON và WHERE
+## 39. Practice Exercise E — Distinguishing ON and WHERE
 
-Yêu cầu tính số order PAID cho tất cả customer, bao gồm khách hàng có 0 order PAID.
+Requirement: count PAID orders for all customers, including customers with 0 PAID orders.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tại sao cần `LEFT JOIN`?
-2. Điều kiện `status=PAID` nên nằm trong `ON` hay `WHERE`?
-3. Nếu helper trả Predicate rồi đặt bừa ở `WHERE`, kết quả sai ra sao?
-4. Count `order.id` có cho 0 khi không có hàng PAID không?
-5. Cần `GROUP BY` những trường nào theo DBMS và selection?
+1. Why is `LEFT JOIN` required?
+2. Should `status=PAID` go in `ON` or `WHERE`?
+3. If a helper returns a Predicate and it gets put in `WHERE`, what wrong result occurs?
+4. Does counting `order.id` give 0 when there are no PAID rows?
+5. Which fields must be in `GROUP BY` per DBMS and selection?
 
-**Gợi ý:** Dùng `leftJoin.on(status=PAID)` và `groupBy(customer.id)`. Đếm `paidOrders.id`; khi không khớp sẽ có NULL phía child, nên `count(child.id)` cho 0. Nếu SELECT thêm tên customer, cần group by tên theo yêu cầu SQL/DBMS.
+**Hint:** Use `leftJoin.on(status=PAID)` and `groupBy(customer.id)`. Count `paidOrders.id`; unmatched rows have NULL on the child side, so `count(child.id)` yields 0. If customer name is also selected, include it in `GROUP BY` per SQL/DBMS rules.
 
-## 40. Bảng quyết định thiết kế helper
+## 40. Helper Design Decision Table
 
-| Nhu cầu | Nên tái sử dụng | Không nên giữ lại |
+| Need | What to Reuse | What Never to Keep |
 |---|---|---|
-| Lọc status/amount/date | Hàm tạo predicate + filter values | `Predicate` gắn với root cũ |
-| Data/count có filter giống nhau | Hàm builder nhận root mới | `Root`/`Path` của data query |
-| Hai điều kiện cùng join customer | Join registry local trong query | `Join` ở singleton/global |
-| Lọc bằng EXISTS | Hàm tạo `Subquery` mới theo outer query | `Subquery` của query khác |
-| Sort theo field từ client | Whitelist + hàm tạo `Order` | `Order` đã gắn với path cũ |
-| DTO projection | Hàm tạo selection theo root mới | `Selection` của query khác |
-| Aggregate | Công thức aggregate theo root mới | `Expression` tổng hợp của query khác |
-| Multi-tenant authorization | Giá trị tenant tin cậy + guard factory | Predicate cache bỏ qua tenant |
-| Spring Data Specification | Lambda/specification tạo node mỗi lần | Kết quả `toPredicate` đã tạo |
-| CriteriaUpdate/Delete | Filter semantics được chuyển phù hợp API | Join/fetch từ SELECT query |
+| Status/amount/date filters | Predicate-building function + filter values | `Predicate` bound to an old root |
+| Data/count sharing filters | Builder function taking a fresh root | `Root`/`Path` from the data query |
+| Two filters sharing a customer join | Query-local join registry | `Join` in a singleton/global |
+| Filtering with EXISTS | Function creating a fresh `Subquery` on outer query | `Subquery` from another query |
+| Client-driven field sorting | Whitelist + `Order`-building function | `Order` bound to an old path |
+| DTO projection | Function building selection on a fresh root | `Selection` from another query |
+| Aggregates | Aggregate recipe on a fresh root | Aggregate `Expression` from another query |
+| Multi-tenant authorization | Trusted tenant value + guard factory | Predicate cache skipping tenant |
+| Spring Data Specification | Lambda/specification creating nodes per call | Already-built `toPredicate` output |
+| CriteriaUpdate/Delete | Adapted filter semantics per DML API | Joins/fetches from SELECT queries |
 
-## 41. Tổng kết
+## 41. Summary
 
-Trong Hibernate Criteria API, mỗi `CriteriaQuery` là một cây truy vấn riêng. `Root`, `Path`, `Join`, `Predicate`, `Subquery` và nhiều `Expression` nằm trong cây đó và mang ý nghĩa theo **nguồn dữ liệu cũng như phạm vi** mà chúng được tạo ra. Đặt cùng tên alias không làm các node thuộc query khác nhau trở nên hoán đổi được.
+In the Hibernate Criteria API, each `CriteriaQuery` is its own query tree. `Root`, `Path`, `Join`, `Predicate`, `Subquery`, and many `Expression` objects live inside that tree and derive meaning from the **data source and scope** in which they were created. Assigning matching alias names never makes nodes from different queries interchangeable.
 
-Một thiết kế an toàn có những nguyên tắc:
+Safe design rests on these principles:
 
-1. **Tái sử dụng quy tắc, không tái sử dụng node Criteria** đã tạo từ root/query khác.
-2. Dùng **filter object bất biến** để giữ điều kiện và giá trị đã chuẩn hóa.
-3. Dùng **predicate factory** nhận `CriteriaBuilder` và `Root` của query hiện tại.
-4. Tạo **join registry riêng cho từng query**, không giữ Join toàn cục.
-5. Với `EXISTS`, tạo **subquery mới từ outer query hiện tại** và tương quan đúng outer root.
-6. Tách **WHERE**, **ON**, **HAVING**, selection, fetch và ordering vì mỗi phần có semantics khác nhau.
-7. Xây **data query và count query riêng**, không copy root/predicate/fetch giữa chúng.
-8. Kiểm soát **to-many cardinality**, duplicate root và `countDistinct` hoặc `EXISTS` khi cần.
-9. Với Spring Data JPA, tái sử dụng **Specification lambda**, không lưu sẵn output `Predicate`.
-10. Giữ **tenant/authorization guards** bắt buộc trong mọi đường query, kể cả count và bulk DML.
-11. Không chia sẻ `EntityManager` hoặc CriteriaQuery mutable giữa request/thread.
-12. Dùng static metamodel để giảm lỗi tên thuộc tính, nhưng hiểu rằng nó **không thay đổi scope**.
-13. Đo SQL/result semantics trên Hibernate/DBMS thật và kiểm thử data/count nhất quán.
+1. **Reuse rules, never Criteria nodes** created from another root or query.
+2. Use **immutable filter objects** to hold normalized conditions and values.
+3. Use **predicate factories** receiving the current query's `CriteriaBuilder` and `Root`.
+4. Create a **separate join registry per query**, never holding Joins globally.
+5. For `EXISTS`, create a **fresh subquery from the current outer query** and correlate against its outer root.
+6. Keep **WHERE**, **ON**, **HAVING**, selections, fetches, and ordering distinct because each has different semantics.
+7. Build **data and count queries separately**, never copying roots, predicates, or fetches between them.
+8. Manage **to-many cardinality**, duplicate roots, and `countDistinct` or `EXISTS` where needed.
+9. With Spring Data JPA, reuse **`Specification` lambdas**, never cached `Predicate` outputs.
+10. Keep **tenant/authorization guards** mandatory on every query path, including counts and bulk DML.
+11. Never share `EntityManager` or mutable `CriteriaQuery` objects across requests/threads.
+12. Use the static metamodel to prevent attribute-name mistakes, while remembering it **does not alter scope**.
+13. Measure SQL/result semantics on real Hibernate/DBMS setups and test data/count consistency.
 
-Khi refactor truy vấn động, tiêu chí thành công không chỉ là “ít dòng code hơn”. Điều quan trọng là **mỗi điều kiện vẫn trỏ tới đúng root, đúng join và đúng query**, các query data/count/aggregate cùng phản ánh một quy tắc nghiệp vụ, và không có dữ liệu nào vô tình lọt khỏi phạm vi được phép đọc hoặc sửa.
+When refactoring dynamic queries, success is not merely "fewer lines of code." What matters is that **every condition points to the right root, the right join, and the right query**, that data/count/aggregate queries reflect the exact same business rule, and that no data ever leaks outside permitted read or write boundaries.

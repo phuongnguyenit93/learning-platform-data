@@ -1,29 +1,29 @@
-# Phạm vi lưu giữ entity trong persistence context của JPA
+# Entity Retention Scope in the JPA Persistence Context
 
-Trong **Jakarta Persistence (JPA)**, sau khi một entity được nạp vào **persistence context**, JPA không chỉ trả về một Java object rồi bỏ qua nó. Provider còn theo dõi **danh tính entity, trạng thái quản lý và những thay đổi cần đồng bộ với database**. Cơ chế này thường được gọi là **first-level cache (L1 cache)**.
+In **Jakarta Persistence (JPA)**, after an entity is loaded into a **persistence context**, JPA does not simply return a Java object and forget about it. The provider also tracks **entity identity, managed state, and changes that need to be synchronized with the database**. This mechanism is commonly called the **first-level cache (L1 cache)**.
 
-Điểm dễ nhầm là chữ *cache*: persistence context **không phải bộ nhớ đệm dùng chung toàn ứng dụng**. Nó có ranh giới rõ ràng, phụ thuộc vào cách `EntityManager` và transaction được quản lý.
+A common point of confusion is the word *cache*: the persistence context **is not an application-wide shared cache**. It has clear boundaries depending on how the `EntityManager` and transactions are managed.
 
-Một entity có thể đang managed trong context này, detached ở context khác, hoặc là một managed instance hoàn toàn khác trong context khác dù cùng trỏ tới một database row.
+An entity may be managed in one context, detached in another, or be a completely different managed instance in another context even though both point to the same database row.
 
-Bài học thuộc chương **Bộ nhớ đệm** của chủ đề **Data Persistence Relational Access ORM JPA**, tập trung vào **phạm vi lưu giữ entity trong persistence context**: thời điểm một entity được giữ, lý do identity map quan trọng, các thao tác `flush`, `clear`, `detach`, `refresh`, `close` và `commit` tác động ra sao, khác biệt giữa transaction-scoped với extended/application-managed contexts, cùng những hệ quả về stale data, bộ nhớ, lazy loading, concurrency và kiểm thử.
+This lesson belongs to the **Caching** chapter of the **Data Persistence Relational Access ORM JPA** topic, focusing on **entity retention scope in the persistence context**: when an entity is retained, why the identity map matters, how `flush`, `clear`, `detach`, `refresh`, `close`, and `commit` affect it, the difference between transaction-scoped and extended/application-managed contexts, along with consequences for stale data, memory, lazy loading, concurrency, and testing.
 
-**Nguyên tắc chính:** *persistence context giữ những managed entities trong phạm vi vòng đời của chính context đó; transaction kết thúc, flush và clear không phải ba khái niệm đồng nghĩa.*
+**Core principle:** *the persistence context retains managed entities within the lifecycle of that context itself; transaction completion, flush, and clear are not synonymous.*
 
 ---
 
-## 1. Persistence context là gì?
+## 1. What is the Persistence Context?
 
-Persistence context là môi trường quản lý những entity instances được JPA provider nhận diện theo entity identity. Khi đã quản lý một entity, provider có thể:
+A persistence context is an environment that manages entity instances identified by the JPA provider according to entity identity. Once an entity is managed, the provider can:
 
-- Bảo đảm một managed instance đại diện cho một entity identity trong cùng context.
-- Theo dõi thay đổi để đồng bộ khi flush/commit.
-- Giữ snapshot hoặc metadata phục vụ dirty checking tùy implementation.
-- Quản lý trạng thái entity và các association được tải.
-- Duy trì phiên bản `@Version` để kiểm soát optimistic updates.
-- Phối hợp insert, update và delete theo quy tắc JPA.
+- Ensure one managed instance represents one entity identity within the same context.
+- Track changes for synchronization upon flush/commit.
+- Hold snapshots or metadata for dirty checking depending on the implementation.
+- Manage entity state and loaded associations.
+- Maintain the `@Version` value to control optimistic updates.
+- Coordinate inserts, updates, and deletes according to JPA rules.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
                   Persistence context A
@@ -33,7 +33,7 @@ Sơ đồ:
 | Customer#7        -------> object B                    |
 | PurchaseOrder#50  -------> object C                    |
 |                                                       |
-| Tracking state / collections / metadata tùy provider  |
+| Tracking state / collections / metadata per provider  |
 +-------------------------------------------------------+
                            |
                       flush / query
@@ -42,9 +42,9 @@ Sơ đồ:
                         Database
 ~~~
 
-Đây là **identity map** chứ không chỉ một kho dữ liệu immutable. Những objects trong context có thể tiếp tục bị sửa bởi Java code và được provider theo dõi.
+This is an **identity map**, not merely an immutable data store. Objects in the context can continue to be modified by Java code and tracked by the provider.
 
-### 1.1. Một entity identity trong một context
+### 1.1. One Entity Identity in One Context
 
 ~~~java
 InventoryItem first =
@@ -53,26 +53,26 @@ InventoryItem first =
 InventoryItem second =
     em.find(InventoryItem.class, 101L);
 
-System.out.println(first == second); // true trong cùng context
+System.out.println(first == second); // true in the same context
 ~~~
 
-Với một managed entity identity xác định, JPA duy trì một managed instance trong context đó. Assertion phù hợp:
+For a given managed entity identity, JPA maintains a single managed instance within that context. Appropriate assertion:
 
 ~~~java
 assertSame(first, second);
 ~~~
 
-Không dùng `equals()` thay cho identity test: entity có thể override `equals()`/`hashCode()` theo nhiều cách, nhất là khi ID được sinh sau `persist`.
+Do not use `equals()` instead of an identity test: an entity may override `equals()`/`hashCode()` in various ways, especially when the ID is generated after `persist`.
 
-### 1.2. Context có thể chứa nhiều entity types
+### 1.2. A Context Can Hold Multiple Entity Types
 
-Một context có thể giữ `InventoryItem#101`, `Customer#7` và `PurchaseOrder#50` cùng lúc. Entity không được quản lý chỉ vì chúng có cùng bảng; provider phân biệt bằng **entity identity** trong persistence unit.
+A context can hold `InventoryItem#101`, `Customer#7`, and `PurchaseOrder#50` at the same time. Entities are not managed merely because they share a table; the provider distinguishes them by **entity identity** within the persistence unit.
 
-Không nên suy ra kích thước context bằng số bảng đang được truy vấn. Một truy vấn có thể materialize hàng chục nghìn entity instances dù chỉ liên quan một table.
+Do not infer context size from the number of tables being queried. A single query can materialize tens of thousands of entity instances even if it involves only one table.
 
-## 2. Phạm vi L1 cache: theo persistence context, không theo toàn app
+## 2. L1 Cache Scope: Per Persistence Context, Not Application-Wide
 
-Hai EntityManagers độc lập thường có hai contexts độc lập:
+Two independent EntityManagers typically have two independent contexts:
 
 ~~~text
 Request / unit of work A              Request / unit of work B
@@ -91,7 +91,7 @@ Request / unit of work A              Request / unit of work B
                          Database
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 EntityManager em1 = emf.createEntityManager();
@@ -114,24 +114,24 @@ try {
 }
 ~~~
 
-Hai instances có thể cùng đại diện cho database row ID 101, nhưng **không phải cùng object trong Java heap**. Mỗi EntityManager quản lý state riêng, và hai contexts có thể nhìn thấy version khác nhau của dữ liệu.
+Both instances may represent database row ID 101, but they **are not the same object on the Java heap**. Each EntityManager manages its own state, and the two contexts may see different versions of the data.
 
-### 2.1. EntityManagerFactory khác EntityManager
+### 2.1. EntityManagerFactory vs. EntityManager
 
-| Thành phần | Trách nhiệm | Phạm vi thông thường |
+| Component | Responsibility | Typical Scope |
 | --- | --- | --- |
-| `EntityManagerFactory` | Factory, mapping metadata và tài nguyên cấp factory | Chia sẻ lâu dài trong ứng dụng |
-| `EntityManager` | API làm việc với persistence context | Theo unit of work/transaction tùy kiến trúc |
-| Persistence context | Quản lý managed entity identity/state | Theo lifecycle context |
-| First-level cache | Identity map của context | Không chia sẻ managed objects tùy ý |
-| Second-level cache | Shared cache tùy provider/cấu hình | Có thể chia sẻ qua nhiều contexts |
-| Query cache | Tối ưu query results theo provider | Không phải identity map |
+| `EntityManagerFactory` | Factory, mapping metadata, and factory-level resources | Long-lived, shared across the application |
+| `EntityManager` | API for working with a persistence context | Per unit of work/transaction depending on architecture |
+| Persistence context | Manages managed entity identity/state | Follows context lifecycle |
+| First-level cache | Identity map of the context | Does not arbitrarily share managed objects |
+| Second-level cache | Shared cache depending on provider/configuration | Can be shared across multiple contexts |
+| Query cache | Optimizes query results per provider | Not an identity map |
 
-`EntityManagerFactory` thường được dùng chung giữa threads. **`EntityManager` không thread-safe**; không giữ một EntityManager singleton rồi cho mọi request cùng sử dụng.
+`EntityManagerFactory` is normally shared across threads. **`EntityManager` is not thread-safe**; do not keep a singleton EntityManager for every request to use concurrently.
 
-## 3. Entity mẫu để theo dõi lifecycle
+## 3. Sample Entity for Lifecycle Tracking
 
-Các ví dụ dùng Java 17+, `jakarta.persistence` và entity đơn giản:
+The examples use Java 17+, `jakarta.persistence`, and a simple entity:
 
 ~~~java
 package com.example.inventory.domain;
@@ -202,7 +202,7 @@ public class InventoryItem {
 }
 ~~~
 
-Schema minh họa theo PostgreSQL:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE inventory_items (
@@ -215,11 +215,11 @@ CREATE TABLE inventory_items (
 );
 ~~~
 
-Schema thực tế phải khớp migration và provider/dialect. Không hardcode giá trị version khởi tạo vì chiến lược version và type có thể khác nhau.
+The actual schema must match migrations and the provider/dialect. Do not hardcode initial version values because version strategies and types can vary.
 
-## 4. Bốn trạng thái entity trong JPA
+## 4. Four Entity States in JPA
 
-Để biết persistence context giữ object nào, cần phân biệt bốn trạng thái.
+To know which objects the persistence context retains, you need to distinguish the four states.
 
 ### 4.1. NEW
 
@@ -228,7 +228,7 @@ InventoryItem item =
     new InventoryItem("SKU-100", 10);
 ~~~
 
-Đây là Java object mới. Nó chưa được context quản lý và chưa phải row đã được JPA persist.
+This is a new Java object. It is not yet managed by the context and is not yet a row persisted by JPA.
 
 ### 4.2. MANAGED
 
@@ -242,9 +242,9 @@ assertTrue(em.contains(item));
 em.getTransaction().commit();
 ~~~
 
-`persist` chuyển entity mới thành managed. SQL INSERT có thể xảy ra sớm hoặc khi flush tùy ID generation và provider.
+`persist` transitions a new entity to managed. SQL INSERT may occur early or at flush depending on ID generation and the provider.
 
-Entity managed được theo dõi để đồng bộ với database khi transaction cho phép.
+A managed entity is tracked for synchronization with the database when the transaction allows.
 
 ### 4.3. DETACHED
 
@@ -254,15 +254,15 @@ em.detach(item);
 assertFalse(em.contains(item));
 ~~~
 
-Object vẫn tồn tại trong Java, có thể giữ những giá trị đã tải, nhưng context không còn dirty-check nó.
+The object still exists in Java and may retain previously loaded values, but the context no longer dirty-checks it.
 
-Detach có thể xảy ra do:
+Detachment can happen due to:
 
 - `em.detach(entity)`.
 - `em.clear()`.
 - `em.close()`.
-- Transaction-scoped persistence context kết thúc.
-- Một entity object được truyền ra ngoài scope quản lý tương ứng.
+- A transaction-scoped persistence context ending.
+- An entity object being passed outside its corresponding management scope.
 
 ### 4.4. REMOVED
 
@@ -273,9 +273,9 @@ InventoryItem item =
 em.remove(item);
 ~~~
 
-Entity chuyển sang trạng thái chờ xóa. SQL DELETE có thể được gửi khi flush. `remove` không đồng nghĩa row đã bị xóa bền vững ở thời điểm method trả về.
+The entity transitions to a pending deletion state. SQL DELETE may be sent upon flush. `remove` does not mean the row has been durably deleted at the moment the method returns.
 
-### 4.5. Sơ đồ giản lược
+### 4.5. Simplified Diagram
 
 ~~~text
    new Entity()
@@ -284,9 +284,9 @@ Entity chuyển sang trạng thái chờ xóa. SQL DELETE có thể được g�
         v
      MANAGED
         |
-        +-- field mutation --> dirty checking --> UPDATE khi flush
+        +-- field mutation --> dirty checking --> UPDATE on flush
         |
-        +-- remove() ------> REMOVED -------> DELETE khi flush
+        +-- remove() ------> REMOVED -------> DELETE on flush
         |
         +-- detach()/clear()/context end
                               |
@@ -298,25 +298,25 @@ Entity chuyển sang trạng thái chờ xóa. SQL DELETE có thể được g�
                         managed copy
 ~~~
 
-Điều quan trọng: `merge(detached)` **trả một managed instance** chứa state được hợp nhất. Không mặc định chính tham số detached trở thành managed object.
+Crucially: `merge(detached)` **returns a managed instance** containing the merged state. Do not assume the detached argument itself becomes the managed object.
 
 ---
 
-## 5. Persistence context tồn tại trong bao lâu?
+## 5. How Long Does a Persistence Context Live?
 
-Câu trả lời chính xác là: **theo lifecycle của context**. Tùy cách tạo/điều phối EntityManager, context có thể gắn với một transaction hoặc sống qua nhiều transactions.
+The accurate answer is: **according to the context's lifecycle**. Depending on how the EntityManager is created/coordinated, a context can be bound to a single transaction or live across multiple transactions.
 
-| Mô hình | Phạm vi context điển hình | Khi transaction commit |
+| Model | Typical Context Scope | When Transaction Commits |
 | --- | --- | --- |
-| Jakarta EE transaction-scoped `@PersistenceContext` | Theo transaction | Context transaction-scoped kết thúc |
-| Jakarta EE extended `@PersistenceContext` | Theo lifecycle thành phần sở hữu | Có thể tiếp tục quản lý entity qua nhiều transactions |
-| Application-managed `emf.createEntityManager()` | Từ tạo EntityManager đến close | Có thể tiếp tục giữ managed entities nếu EntityManager còn mở |
-| Spring-managed transaction-scoped EntityManager | Theo transaction infrastructure | Context thường được cleanup khi transaction kết thúc |
-| Spring OSIV | Có thể mở EM qua cả HTTP request | Context có thể sống sau service transaction, dù transaction đã kết thúc |
+| Jakarta EE transaction-scoped `@PersistenceContext` | Per transaction | Transaction-scoped context ends |
+| Jakarta EE extended `@PersistenceContext` | Lifecycle of the owning component | Can continue managing entities across multiple transactions |
+| Application-managed `emf.createEntityManager()` | From EntityManager creation until close | Can continue retaining managed entities if the EntityManager remains open |
+| Spring-managed transaction-scoped EntityManager | Per transaction infrastructure | Context is typically cleaned up when the transaction ends |
+| Spring OSIV | Can keep EM open across the HTTP request | Context can outlive the service transaction even after the transaction ends |
 
-**Không áp dụng câu “commit sẽ clear tất cả” cho mọi mô hình.** Commit là thao tác transaction, còn lifecycle persistence context phụ thuộc cách nó được quản lý.
+**Do not apply "commit clears everything" to every model.** Commit is a transaction operation, whereas the persistence context lifecycle depends on how it is managed.
 
-## 6. Transaction-scoped context trong Jakarta EE
+## 6. Transaction-Scoped Context in Jakarta EE
 
 Container-managed EntityManager:
 
@@ -340,18 +340,18 @@ public class InventoryService {
 }
 ~~~
 
-Context loại **TRANSACTION** gắn với JTA transaction. Trong cùng context:
+A **TRANSACTION** context is bound to a JTA transaction. Within the same context:
 
 ~~~java
 InventoryItem first = em.find(InventoryItem.class, id);
 InventoryItem second = em.find(InventoryItem.class, id);
 ~~~
 
-sẽ dùng managed identity theo JPA.
+uses managed identity according to JPA.
 
-Khi transaction-scoped context kết thúc cùng transaction, entities không còn được context đó quản lý.
+When the transaction-scoped context ends along with the transaction, the entities are no longer managed by that context.
 
-### 6.1. Trả entity khỏi service không kéo dài context
+### 6.1. Returning an Entity from a Service Does Not Extend the Context
 
 ~~~text
 JTA transaction begins
@@ -372,17 +372,17 @@ Context ends
 Returned Java object may be detached
 ~~~
 
-Một controller giữ reference tới object không làm transaction-scoped context tự sống tiếp.
+A controller holding a reference to the object does not keep the transaction-scoped context alive on its own.
 
-### 6.2. Cùng transaction không phải luôn cùng Java variable EM
+### 6.2. Same Transaction Does Not Always Mean Same Java EM Variable
 
-Nhiều container-managed proxies có thể trỏ tới context gắn với cùng transaction/persistence unit. Điều cần xác định là **context thực**, không phải một field Java có tên `em`.
+Multiple container-managed proxies can point to the context bound to the same transaction/persistence unit. What matters is identifying the **actual context**, not a Java field named `em`.
 
-Các ranh giới transaction propagation, persistence unit và container configuration đều quan trọng khi lý giải identity.
+Transaction propagation boundaries, persistence unit, and container configuration all matter when reasoning about identity.
 
-## 7. Extended persistence context
+## 7. Extended Persistence Context
 
-**Extended persistence context** có thể giữ managed state qua nhiều transaction. Ví dụ thường gặp trong Jakarta EE là một **stateful session bean**:
+An **extended persistence context** can retain managed state across multiple transactions. A common example in Jakarta EE is a **stateful session bean**:
 
 ~~~java
 import jakarta.ejb.Stateful;
@@ -410,14 +410,14 @@ public class InventoryDraftWorkflow {
     }
 
     public void save() {
-        // Transaction/container quản lý thời điểm đồng bộ.
+        // Transaction/container manages synchronization timing.
     }
 }
 ~~~
 
-Đoạn ví dụ minh họa **lifecycle**; method `save()` chưa phải triển khai use case hoàn chỉnh. Cần transaction semantics, validation và xử lý concurrency theo container/project.
+This snippet illustrates the **lifecycle**; the `save()` method is not yet a complete use-case implementation. Transaction semantics, validation, and concurrency handling are required according to the container/project.
 
-### 7.1. Extended không có nghĩa global
+### 7.1. Extended Does Not Mean Global
 
 ~~~text
 Stateful workflow A              Stateful workflow B
@@ -429,29 +429,29 @@ Stateful workflow A              Stateful workflow B
         +------------ DB ----------------+
 ~~~
 
-Hai workflows có contexts riêng, không dùng một entity Java object chung.
+The two workflows have separate contexts and do not share a single entity Java object.
 
-### 7.2. Những đánh đổi
+### 7.2. Trade-offs
 
-Lợi ích:
+Benefits:
 
-- Duy trì state khi workflow nhiều bước.
-- Identity nhất quán bên trong cùng workflow.
-- Có thể giảm nhu cầu merge giữa các bước.
+- Maintains state across multi-step workflows.
+- Consistent identity within the same workflow.
+- Can reduce the need to merge between steps.
 
-Rủi ro:
+Risks:
 
-- Long-lived managed state dễ stale.
-- Nhiều entity được giữ lâu làm tăng memory.
-- Optimistic conflicts xuất hiện khi commit sau nhiều bước.
-- Khó xử lý đồng thời từ nhiều requests.
-- Phải quản lý lifecycle, rollback, passivation và cleanup theo container.
+- Long-lived managed state easily becomes stale.
+- Retaining many entities over a long time increases memory usage.
+- Optimistic conflicts surface when committing after many steps.
+- Difficult to handle concurrent access from multiple requests.
+- Lifecycle, rollback, passivation, and cleanup must be managed per the container.
 
-Một API HTTP stateless thông thường không cần extended context chỉ để tránh gọi `find` ở request sau.
+A typical stateless HTTP API does not need an extended context just to avoid calling `find` on a subsequent request.
 
-## 8. Application-managed EntityManager có thể sống qua nhiều transactions
+## 8. Application-Managed EntityManager Can Live Across Multiple Transactions
 
-Với Java SE/`RESOURCE_LOCAL`:
+With Java SE/`RESOURCE_LOCAL`:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -466,7 +466,7 @@ try {
 
     em.getTransaction().commit();
 
-    // EntityManager chưa close.
+    // EntityManager is not closed yet.
     boolean stillManaged = em.contains(item);
 
     System.out.println(stillManaged);
@@ -476,25 +476,25 @@ try {
 }
 ~~~
 
-Một application-managed EntityManager bình thường giữ context cho tới khi `close()`, trừ các thao tác detach/clear hoặc lifecycle transitions khác. Do đó sau transaction commit, `em.contains(item)` có thể vẫn là true.
+An application-managed EntityManager normally retains its context until `close()`, aside from detach/clear operations or other lifecycle transitions. Therefore, after transaction commit, `em.contains(item)` can still be true.
 
-### 8.1. Commit không tương đương clear
+### 8.1. Commit Is Not Equivalent to Clear
 
-Hai lời gọi khác nhau:
+Two distinct calls:
 
 ~~~java
 em.getTransaction().commit();
 ~~~
 
-và:
+and:
 
 ~~~java
 em.clear();
 ~~~
 
-`commit` kết thúc transaction. `clear` detach các managed entities trong context. Chúng không thể thay thế cho nhau.
+`commit` ends the transaction. `clear` detaches managed entities from the context. They are not interchangeable.
 
-### 8.2. Context còn mở không đồng nghĩa transaction đang active
+### 8.2. An Open Context Does Not Mean an Active Transaction
 
 ~~~text
 EntityManager created
@@ -513,15 +513,15 @@ EntityManager created
 Context lifecycle ends
 ~~~
 
-Tồn tại managed state giữa hai transactions không có nghĩa các thao tác ghi yêu cầu transaction đã được phép commit ngoài transaction.
+Having managed state between two transactions does not mean write operations requiring a transaction are permitted to commit outside a transaction.
 
-**Đừng dùng một EntityManager sống vô hạn làm cache ứng dụng.** Nó có thể tích lũy entity references, dữ liệu cũ và trở thành nguồn lỗi concurrency.
+**Do not use an infinitely lived EntityManager as an application cache.** It can accumulate entity references, stale data, and become a source of concurrency bugs.
 
 ---
 
-## 9. Spring và transaction-scoped EntityManager proxy
+## 9. Spring and the Transaction-Scoped EntityManager Proxy
 
-Trong Spring:
+In Spring:
 
 ~~~java
 @Service
@@ -545,21 +545,21 @@ public class InventoryService {
 }
 ~~~
 
-Trong cấu hình Spring JPA thường gặp, field inject có thể là **shared EntityManager proxy**. Proxy điều phối tới EntityManager/context hiện hành theo transaction/thread binding. Nó không đồng nghĩa toàn bộ requests dùng một persistence context.
+In a common Spring JPA setup, the injected field may be a **shared EntityManager proxy**. The proxy routes to the current EntityManager/context according to transaction/thread binding. It does not mean all requests share one persistence context.
 
-### 9.1. Cùng một field nhưng context khác
+### 9.1. Same Field, Different Context
 
-Hai request độc lập có thể gọi cùng `InventoryService.getItem`, cùng dùng field `em`, nhưng thực tế được transaction manager gắn với **hai contexts riêng**.
+Two independent requests can call the same `InventoryService.getItem`, both using the `em` field, while the transaction manager actually binds them to **two separate contexts**.
 
-Không dựa vào tên biến `em` hoặc identity của proxy để suy luận hai thao tác dùng chung L1 state.
+Do not rely on the variable name `em` or proxy identity to infer that two operations share L1 state.
 
-### 9.2. REQUIRES_NEW có context riêng
+### 9.2. REQUIRES_NEW Has Its Own Context
 
-Khi một transaction thực sự dùng `REQUIRES_NEW`, transaction trước có thể bị tạm ngưng; transaction mới sử dụng tài nguyên/context tương ứng. Vì vậy một proxy field có thể đại diện cho các contexts khác nhau theo transaction.
+When a transaction actually uses `REQUIRES_NEW`, the previous transaction may be suspended; the new transaction uses its corresponding resource/context. Thus, one proxy field can represent different contexts depending on the transaction.
 
 ### 9.3. Open EntityManager in View
 
-Nếu bật OSIV:
+If OSIV is enabled:
 
 ~~~text
 HTTP request begins
@@ -578,17 +578,17 @@ HTTP response completes
 EntityManager closes
 ~~~
 
-Điều này giải thích tại sao một lazy relationship đôi khi còn được tải trong serializer sau khi service transaction đã kết thúc.
+This explains why a lazy relationship can sometimes still be loaded during serialization after the service transaction has finished.
 
-Nhưng context mở **không đồng nghĩa transaction vẫn active**. OSIV có thể giấu N+1, tạo SQL ngoài service và khiến latency khó kiểm soát. Tốt hơn là thiết kế fetch plan và trả DTO hoàn chỉnh từ service.
+However, an open context **does not mean the transaction is still active**. OSIV can hide N+1 queries, issue SQL outside the service, and make latency hard to control. It is better to design a fetch plan and return complete DTOs from the service.
 
-### 9.4. Không chia sẻ EntityManager giữa threads
+### 9.4. Do Not Share an EntityManager Across Threads
 
-EntityManager không thread-safe. Với background jobs hoặc async tasks, truyền ID/DTO rồi mở unit of work riêng khi cần DB access. Không chia sẻ một managed entity graph đang biến đổi giữa nhiều threads.
+EntityManager is not thread-safe. For background jobs or async tasks, pass IDs/DTOs and open a separate unit of work when DB access is needed. Do not share a mutable managed entity graph across multiple threads.
 
-## 10. find() và identity map
+## 10. find() and the Identity Map
 
-Trong cùng context:
+Within the same context:
 
 ~~~java
 InventoryItem first =
@@ -600,11 +600,11 @@ InventoryItem second =
 assertSame(first, second);
 ~~~
 
-Nếu entity đã nằm trong context, provider thường không cần SELECT lại cho `find` lần hai.
+If the entity is already in the context, the provider generally does not need to SELECT again for the second `find`.
 
-Nhưng điều này **không có nghĩa mọi JPQL query đều được cache**.
+However, this **does not mean every JPQL query is cached**.
 
-### 10.1. JPQL query có thể vẫn chạy SQL
+### 10.1. A JPQL Query May Still Execute SQL
 
 ~~~java
 List<InventoryItem> rows = em.createQuery(
@@ -619,18 +619,18 @@ List<InventoryItem> rows = em.createQuery(
 .getResultList();
 ~~~
 
-JPQL có thể thực thi SQL để xác định rows khớp filter. Khi kết quả chứa entity identity đã managed, provider duy trì managed instance trong context.
+JPQL may execute SQL to determine which rows match the filter. When results contain an entity identity that is already managed, the provider maintains the managed instance in the context.
 
-- L1 quản lý **entity identity và state**.
-- Query result caching là cơ chế khác.
-- Một JPQL query có thể phát SQL dù L1 đang giữ entity.
-- Query không mặc định refresh toàn bộ field của managed instance đang cũ.
+- L1 manages **entity identity and state**.
+- Query result caching is a separate mechanism.
+- A JPQL query may issue SQL even when L1 already holds the entity.
+- A query does not by default refresh all fields of a stale managed instance.
 
-### 10.2. L1 không đảm bảo đọc dữ liệu mới nhất
+### 10.2. L1 Does Not Guarantee Reading the Latest Data
 
-Nếu transaction khác sửa DB nhưng context hiện tại đã managed entity, lần `find(id)` tiếp theo có thể trả object cũ. Đó là identity consistency, không phải một lần forced refresh.
+If another transaction modifies the DB while the current context already manages the entity, a subsequent `find(id)` may return the old object. That is identity consistency, not a forced refresh.
 
-## 11. contains() chỉ kiểm tra managed membership
+## 11. contains() Only Checks Managed Membership
 
 ~~~java
 InventoryItem item =
@@ -643,20 +643,20 @@ em.detach(item);
 assertFalse(em.contains(item));
 ~~~
 
-`contains` trả lời: **Entity object này có đang được EntityManager/context này quản lý không?**
+`contains` answers: **Is this entity object currently managed by this EntityManager/context?**
 
-Nó không trả lời:
+It does not answer:
 
-- Database có row ID này không?
-- L2 cache có chứa entity data không?
-- Field `lines` của entity có được lazy-loaded chưa?
-- Entity có phải bản ghi mới nhất của database không?
+- Does the database have a row with this ID?
+- Does the L2 cache contain the entity data?
+- Has the entity's `lines` field been lazy-loaded yet?
+- Is the entity the latest record from the database?
 
-Không gọi `contains` cho DTO thông thường; nó không phải entity được JPA mapping.
+Do not call `contains` on a plain DTO; it is not a JPA-mapped entity.
 
 ---
 
-## 12. flush(): đồng bộ SQL, không giải phóng context
+## 12. flush(): Synchronizes SQL, Does Not Release the Context
 
 ~~~java
 em.getTransaction().begin();
@@ -673,7 +673,7 @@ assertTrue(em.contains(item));
 em.getTransaction().commit();
 ~~~
 
-`flush` có thể gửi pending INSERT/UPDATE/DELETE xuống database trong transaction hiện tại. Nó không tự detach entity, không đóng EntityManager và **không tự commit**.
+`flush` can send pending INSERT/UPDATE/DELETE statements to the database within the current transaction. It does not detach the entity, does not close the EntityManager, and **does not commit**.
 
 ~~~text
 managed entity
@@ -691,17 +691,17 @@ SQL in current transaction
 durable change according to database transaction
 ~~~
 
-Nếu transaction rollback sau flush, SQL chưa commit có thể bị rollback theo database semantics.
+If the transaction rolls back after a flush, uncommitted SQL can be rolled back according to database semantics.
 
-### 12.1. Flush không phải memory cleanup
+### 12.1. Flush Is Not Memory Cleanup
 
-Khi context đang quản lý 50.000 entities, gọi `flush()` không tự làm nó quên 50.000 managed objects. Nếu mục tiêu là giảm memory, cần xem `clear()`, `detach()` hoặc scope context ngắn.
+When a context manages 50,000 entities, calling `flush()` does not make it forget those 50,000 managed objects. If the goal is to reduce memory, look at `clear()`, `detach()`, or shorter context scopes.
 
-### 12.2. Flush cần transaction thích hợp
+### 12.2. Flush Requires an Appropriate Transaction
 
-Các thao tác đồng bộ thay đổi yêu cầu active transaction/context tham gia phù hợp. Không gọi `em.flush()` tùy tiện khi transaction chưa mở rồi kỳ vọng JPA tự commit.
+Operations synchronizing changes require an active transaction/context participating appropriately. Do not call `em.flush()` arbitrarily when no transaction is open and expect JPA to auto-commit.
 
-## 13. clear(): detach toàn bộ managed entities
+## 13. clear(): Detaches All Managed Entities
 
 ~~~java
 InventoryItem item =
@@ -714,11 +714,11 @@ em.clear();
 assertFalse(em.contains(item));
 ~~~
 
-`clear()` ngừng quản lý các entities trong context. Nó **không xóa database rows**.
+`clear()` stops managing the entities in the context. It **does not delete database rows**.
 
-### 13.1. Pending changes có thể bị bỏ
+### 13.1. Pending Changes Can Be Discarded
 
-Sai:
+Incorrect:
 
 ~~~java
 em.getTransaction().begin();
@@ -732,9 +732,9 @@ em.clear();
 em.getTransaction().commit();
 ~~~
 
-Nếu provider chưa flush, entity đã detach trước khi dirty changes được đồng bộ. Application có thể nghĩ commit đã save nhưng thực tế không.
+If the provider has not flushed yet, the entity becomes detached before dirty changes are synchronized. The application might think commit saved the change when in fact it did not.
 
-Khi cần giữ thay đổi và giải phóng context:
+When you need to keep changes and free the context:
 
 ~~~java
 em.getTransaction().begin();
@@ -750,9 +750,9 @@ em.clear();
 em.getTransaction().commit();
 ~~~
 
-**Flush vẫn chưa commit**, nên phải xử lý rollback/exception đúng. Đừng sao chép cách này vào mọi use case; nó làm các references tới entity cũ trở thành detached.
+**Flush still has not committed**, so rollback/exceptions must be handled properly. Do not copy this pattern into every use case; it turns references to the old entity into detached objects.
 
-### 13.2. find sau clear có thể tạo instance khác
+### 13.2. find After clear May Create a Different Instance
 
 ~~~java
 InventoryItem before =
@@ -768,9 +768,9 @@ assertFalse(em.contains(before));
 assertTrue(em.contains(after));
 ~~~
 
-`before` vẫn tồn tại ở Java heap, nhưng không còn là managed entity của context đó. `after` là managed instance mới.
+`before` still exists on the Java heap, but it is no longer a managed entity of that context. `after` is a new managed instance.
 
-## 14. detach(entity): detach chọn lọc
+## 14. detach(entity): Selective Detachment
 
 ~~~java
 InventoryItem first =
@@ -785,13 +785,13 @@ assertFalse(em.contains(first));
 assertTrue(em.contains(second));
 ~~~
 
-`detach` chỉ yêu cầu ngừng quản lý một entity; cascade detach sang association tùy mapping `CascadeType.DETACH` và semantics JPA. Không mặc định một lời gọi detach root làm toàn object graph tách hoàn toàn.
+`detach` only requests stopping management of one entity; cascading detach to associations depends on `CascadeType.DETACH` mapping and JPA semantics. Do not assume a single detach call on a root completely detaches the entire object graph.
 
-### 14.1. Detach không flush
+### 14.1. Detach Does Not Flush
 
-Nếu `first` có pending updates, detach có thể khiến những updates đó không tự được đồng bộ. Khi cần giữ thay đổi, tổ chức transaction/flush theo ý định rồi mới detach.
+If `first` has pending updates, detaching may cause those updates not to be synchronized automatically. When changes must be preserved, organize transaction/flush intentionally before detaching.
 
-### 14.2. Merge trả managed copy
+### 14.2. Merge Returns a Managed Copy
 
 ~~~java
 em.detach(first);
@@ -802,9 +802,9 @@ InventoryItem managedCopy =
     em.merge(first);
 ~~~
 
-Tiếp tục làm việc trên `managedCopy`, không giả định `first` đã tự reattach. Cần kiểm tra optimistic version và các invariants khi hợp nhất detached state.
+Continue working on `managedCopy`; do not assume `first` reattached itself. Optimistic version and invariants must be checked when merging detached state.
 
-## 15. close(): kết thúc lifecycle application-managed EntityManager
+## 15. close(): Ends the Application-Managed EntityManager Lifecycle
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -813,19 +813,19 @@ try {
     InventoryItem item =
         em.find(InventoryItem.class, id);
 
-    // Làm việc với managed entity / map DTO.
+    // Work with managed entity / map DTO.
 } finally {
     em.close();
 }
 ~~~
 
-Sau `close()`, context do EntityManager đó sở hữu kết thúc. Java references có thể vẫn tồn tại nhưng không còn được context đã đóng theo dõi.
+After `close()`, the context owned by that EntityManager ends. Java references may still exist, but they are no longer tracked by the closed context.
 
-**Không gọi close trên container-managed EntityManager để “dọn cache chung”**; container/framework chịu trách nhiệm lifecycle của nó.
+**Do not call close on a container-managed EntityManager to "clean up a shared cache"**; the container/framework owns its lifecycle.
 
-### 15.1. Close không thay commit/rollback
+### 15.1. Close Does Not Replace Commit/Rollback
 
-Một mẫu resource-local chuẩn:
+A standard resource-local pattern:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -833,7 +833,7 @@ EntityManager em = emf.createEntityManager();
 try {
     em.getTransaction().begin();
 
-    // Thao tác với managed entities.
+    // Operations with managed entities.
 
     em.getTransaction().commit();
 } catch (RuntimeException ex) {
@@ -846,28 +846,28 @@ try {
 }
 ~~~
 
-Nếu transaction đã thất bại, đừng cố tiếp tục với cùng persistence context như thể không có lỗi.
+If a transaction has failed, do not attempt to continue using the same persistence context as if no error occurred.
 
-## 16. refresh(): nạp state mới cho managed entity
+## 16. refresh(): Reloads Fresh State for a Managed Entity
 
-Một context có thể giữ state cũ:
+A context may hold stale state:
 
 ~~~java
 InventoryItem item =
     em.find(InventoryItem.class, id);
 
-// Transaction khác commit một thay đổi trên row.
+// Another transaction commits a change on the row.
 ~~~
 
-Khi ứng dụng cần đọc lại entity hiện đang managed:
+When the application needs to re-read an entity that is currently managed:
 
 ~~~java
 em.refresh(item);
 ~~~
 
-`refresh` nạp lại state cho managed instance theo semantics JPA/context/transaction hợp lệ. Nó **không phải clear toàn bộ context**.
+`refresh` reloads the state for the managed instance according to valid JPA/context/transaction semantics. It **does not clear the entire context**.
 
-### 16.1. Refresh có thể ghi đè pending changes
+### 16.1. Refresh Can Overwrite Pending Changes
 
 ~~~java
 InventoryItem item =
@@ -878,39 +878,39 @@ item.changeQuantity(99);
 em.refresh(item);
 ~~~
 
-Nếu chưa flush, thay đổi 99 trên Java object có thể bị ghi đè bởi database state. Không dùng refresh như một lệnh vô hại trong workflow đang có edits chưa lưu.
+If not yet flushed, the change to 99 on the Java object can be overwritten by the database state. Do not treat refresh as a harmless command in a workflow that has unsaved edits.
 
-### 16.2. Refresh và clear khác nhau
+### 16.2. Refresh and Clear Are Different
 
-| Phương thức | Tác động chính |
+| Method | Primary Effect |
 | --- | --- |
-| `refresh(item)` | Nạp state cho cùng managed instance |
-| `detach(item)` | Ngừng quản lý một instance |
-| `clear()` | Ngừng quản lý mọi managed entities trong context |
-| `find(id)` sau clear | Tải/lấy managed instance mới |
-| `close()` | Kết thúc application-managed context |
+| `refresh(item)` | Reloads state for the same managed instance |
+| `detach(item)` | Stops managing one instance |
+| `clear()` | Stops managing all managed entities in the context |
+| `find(id)` after clear | Loads/obtains a new managed instance |
+| `close()` | Ends an application-managed context |
 
 ---
 
-## 17. Bảng tổng hợp các thao tác
+## 17. Summary Table of Operations
 
-| Thao tác | Có thể phát SQL? | Còn managed? | Tự commit? |
+| Operation | Can Issue SQL? | Still Managed? | Auto-Commits? |
 | --- | --- | --- | --- |
-| `find` | Có nếu cần | Có | Không |
-| `persist` | Có thể INSERT tùy ID/flush | Có | Không |
-| Sửa field managed | Thường chưa ngay | Có | Không |
-| `flush` | Có thể INSERT/UPDATE/DELETE | Thường có | Không |
-| `commit` | Có thể flush | **Tùy scope context** | Có |
-| `detach` | Không nhằm ghi | Entity đó không | Không |
-| `clear` | Không nhằm ghi | Không đối với entities đã detach | Không |
-| `refresh` | Có thể SELECT | Có nếu entity hợp lệ/managed | Không |
-| `remove` | DELETE có thể trì hoãn | Chuyển removed state | Không |
-| `close` | Cleanup | Context kết thúc | Không thay commit |
-| `merge` | Có thể query/flush | Managed copy trả về | Không |
+| `find` | Yes if needed | Yes | No |
+| `persist` | Possibly INSERT depending on ID/flush | Yes | No |
+| Mutate managed field | Usually not immediately | Yes | No |
+| `flush` | Can INSERT/UPDATE/DELETE | Usually yes | No |
+| `commit` | Can flush | **Depends on context scope** | Yes |
+| `detach` | Not for writing | Not that entity | No |
+| `clear` | Not for writing | Not for detached entities | No |
+| `refresh` | Possibly SELECT | Yes if entity is valid/managed | No |
+| `remove` | DELETE may be deferred | Transitions to removed state | No |
+| `close` | Cleanup | Context ends | Does not replace commit |
+| `merge` | Can query/flush | Returned managed copy | No |
 
-Không nên đơn giản hóa hàng `commit` thành “luôn managed” hoặc “luôn detached”. Đó là điểm khác biệt quan trọng giữa transaction-scoped và application-managed/extended contexts.
+Do not oversimplify the `commit` row into "always managed" or "always detached." That is a crucial distinction between transaction-scoped and application-managed/extended contexts.
 
-## 18. L1 và L2 là hai bộ nhớ đệm khác nhau
+## 18. L1 and L2 Are Two Different Caches
 
 ~~~text
 EntityManager A               EntityManager B
@@ -928,41 +928,41 @@ L1 context A                  L1 context B
                   Database
 ~~~
 
-### 18.1. First-level cache
+### 18.1. First-Level Cache
 
-- Một phần của persistence context.
-- Quản lý identity và managed entity state.
-- Không phải một cache dùng chung tùy ý giữa EntityManagers.
-- Không tự mất hiệu lực chỉ vì tắt shared L2 cache.
-- Có cơ chế detach/clear/close theo context lifecycle.
+- Part of the persistence context.
+- Manages identity and managed entity state.
+- Not an arbitrary shared cache across EntityManagers.
+- Does not stop working simply because the shared L2 cache is disabled.
+- Has detach/clear/close operations bound to the context lifecycle.
 
-### 18.2. Second-level cache
+### 18.2. Second-Level Cache
 
-- Shared cache tùy provider/configuration.
-- Có thể giảm các lần đọc database giữa contexts.
-- Không có nghĩa hai contexts sử dụng cùng một managed Java object.
-- Không thay thế concurrency control, transaction isolation và versioning.
-- Evict L2 **không tự detach L1 entities**.
+- Shared cache depending on provider/configuration.
+- Can reduce database reads across contexts.
+- Does not mean two contexts use the same managed Java object.
+- Does not replace concurrency control, transaction isolation, or versioning.
+- Evicting L2 **does not automatically detach L1 entities**.
 
-### 18.3. Query cache
+### 18.3. Query Cache
 
-Query-result cache nếu có thường là một khả năng riêng của provider; nó không đồng nghĩa với first-level identity map. JPQL query có thể chạy SQL dù managed entities đã nằm trong L1.
+A query-result cache, if present, is typically a provider-specific capability; it is not synonymous with the first-level identity map. A JPQL query may execute SQL even when managed entities are already in L1.
 
-### 18.4. So sánh nhanh
+### 18.4. Quick Comparison
 
-| Tiêu chí | L1/persistence context | L2 shared cache | Query cache |
+| Criterion | L1/Persistence Context | L2 Shared Cache | Query Cache |
 | --- | --- | --- | --- |
-| Scope | Một context | Có thể nhiều contexts | Theo provider |
-| Managed Java identity | Có | Không theo cùng nghĩa | Không |
-| Dirty checking | Có theo managed state | Không | Không |
-| `em.contains` | Liên quan trực tiếp | Không | Không |
-| `em.clear` | Có tác động | Không trực tiếp | Không trực tiếp |
-| `emf.getCache().evict` | Không trực tiếp | Có | Tùy provider |
-| Cần bật riêng? | Không theo nghĩa JPA identity map | Có thể | Thường có |
+| Scope | One context | Potentially multiple contexts | Per provider |
+| Managed Java identity | Yes | Not in the same sense | No |
+| Dirty checking | Yes per managed state | No | No |
+| `em.contains` | Directly related | No | No |
+| `em.clear` | Has effect | Not directly | Not directly |
+| `emf.getCache().evict` | Not directly | Yes | Depends on provider |
+| Needs explicit enabling? | No in terms of JPA identity map | Possibly | Usually yes |
 
-## 19. CacheRetrieveMode.BYPASS không bỏ qua L1 identity
+## 19. CacheRetrieveMode.BYPASS Does Not Bypass L1 Identity
 
-JPA có cache hints:
+JPA provides cache hints:
 
 ~~~java
 InventoryItem item = em.find(
@@ -977,11 +977,11 @@ InventoryItem item = em.find(
 );
 ~~~
 
-Những hints này hướng tới **shared-cache semantics**. Nếu entity ID đã managed trong L1, không mặc định gọi `BYPASS` sẽ làm provider bỏ object đó và tạo object mới.
+These hints target **shared-cache semantics**. If the entity ID is already managed in L1, do not assume calling `BYPASS` will make the provider discard that object and create a new one.
 
-Khi cần state mới cho managed entity, cân nhắc `refresh` hoặc dùng một context phù hợp khác.
+When fresh state is needed for a managed entity, consider `refresh` or using another appropriate context.
 
-### 19.1. Evict L2 không evict L1
+### 19.1. Evicting L2 Does Not Evict L1
 
 ~~~java
 emf.getCache().evict(
@@ -990,34 +990,34 @@ emf.getCache().evict(
 );
 ~~~
 
-Lời gọi tác động tới shared cache. Entity managed trong `em` có thể vẫn được giữ:
+This call affects the shared cache. A managed entity in `em` may still be retained:
 
 ~~~java
 assertTrue(em.contains(item));
 ~~~
 
-Muốn detach entity đó khỏi context hiện tại, dùng `detach` hoặc `clear` có chủ đích, không thay bằng L2 eviction.
+To detach that entity from the current context, use `detach` or `clear` intentionally—do not substitute L2 eviction.
 
 ---
 
-## 20. Vì sao một managed entity có thể giữ dữ liệu cũ?
+## 20. Why Can a Managed Entity Hold Stale Data?
 
-Kịch bản:
+Scenario:
 
 ~~~text
 Context A: find Item#101 -> quantity=10
 Context B: find Item#101 -> quantity=10
 Context B: update quantity=20, commit
-Context A: find Item#101 một lần nữa
+Context A: find Item#101 once more
 ~~~
 
-Trong Context A, `find` có thể trả lại managed instance đã có quantity=10:
+In Context A, `find` may return the already managed instance with quantity=10:
 
 ~~~java
 InventoryItem before =
     emA.find(InventoryItem.class, id);
 
-// Context B commit quantity=20.
+// Context B commits quantity=20.
 
 InventoryItem again =
     emA.find(InventoryItem.class, id);
@@ -1025,27 +1025,27 @@ InventoryItem again =
 assertSame(before, again);
 ~~~
 
-Đây là tính nhất quán identity của context, không phải bằng chứng database không commit.
+This is context identity consistency, not proof that the database failed to commit.
 
-### 20.1. Ba lựa chọn
+### 20.1. Three Options
 
-- `refresh(before)` nếu muốn nạp lại state của managed entity.
-- Kết thúc unit of work hiện tại, mở context mới cho lần đọc mới.
-- Thiết kế scope ngắn ngay từ đầu nếu không cần giữ state qua nhiều requests.
+- `refresh(before)` if you want to reload the managed entity's state.
+- End the current unit of work and open a new context for a fresh read.
+- Design short scopes from the start if state does not need to be retained across requests.
 
-Mọi lựa chọn vẫn phải xét **transaction isolation**. Một transaction có snapshot isolation có thể không thấy dữ liệu mới chỉ bằng cách đổi cách lấy managed object.
+Every option must still consider **transaction isolation**. A transaction with snapshot isolation may not see new data merely by changing how the managed object is fetched.
 
-### 20.2. L1 và transaction isolation là hai lớp khác nhau
+### 20.2. L1 and Transaction Isolation Are Two Different Layers
 
-- L1 trả lời entity instance nào được context quản lý.
-- Database isolation quy định transaction nhìn thấy row versions nào.
-- `@Version` giúp phát hiện stale update lúc ghi.
+- L1 answers which entity instance the context manages.
+- Database isolation determines which row versions a transaction sees.
+- `@Version` helps detect stale updates on write.
 
-Không quy mọi trường hợp giá trị cũ về lỗi cache.
+Do not attribute every stale value to a cache bug.
 
-## 21. @Version không tự refresh L1
+## 21. @Version Does Not Automatically Refresh L1
 
-Ví dụ entity có `@Version`:
+Example entity with `@Version`:
 
 ~~~text
 Context A read quantity=10, version=3
@@ -1058,11 +1058,11 @@ Context A tries update
     -> optimistic conflict
 ~~~
 
-JPA dùng version để **ngăn stale write**, không đẩy state mới vào mọi persistence contexts ngay khi transaction khác commit.
+JPA uses versions to **prevent stale writes**, not to push new state into every persistence context the moment another transaction commits.
 
-Sau optimistic failure, rollback và không tiếp tục dùng context lỗi như một unit of work hợp lệ. Khi retry, mở transaction/context mới, đọc version mới và xem xét ý định nghiệp vụ.
+After an optimistic failure, roll back and do not continue using the failed context as a valid unit of work. When retrying, open a new transaction/context, read the new version, and reconsider business intent.
 
-## 22. Bulk JPQL/native DML có thể làm context stale
+## 22. Bulk JPQL/Native DML Can Make the Context Stale
 
 ~~~java
 InventoryItem item =
@@ -1071,7 +1071,7 @@ InventoryItem item =
 System.out.println(item.getQuantity()); // 10
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 int affected = em.createQuery(
@@ -1086,9 +1086,9 @@ int affected = em.createQuery(
 .executeUpdate();
 ~~~
 
-Bulk UPDATE có thể đã đổi database nhưng **managed item vẫn giữ quantity=10**. Bulk DML không tự điều chỉnh mọi managed instances qua dirty checking.
+The bulk UPDATE may have changed the database, yet **the managed item still holds quantity=10**. Bulk DML does not automatically adjust all managed instances via dirty checking.
 
-### 22.1. Đồng bộ trước và làm sạch sau nếu phù hợp
+### 22.1. Synchronize Before and Clean Up After When Appropriate
 
 ~~~java
 em.flush();
@@ -1107,18 +1107,18 @@ int affected = em.createQuery(
 em.clear();
 ~~~
 
-`flush` tránh bỏ sót pending changes trước bulk operation; `clear` detach managed state cũ sau đó. Tuy nhiên đây không phải công thức luôn đúng:
+`flush` avoids losing pending changes before the bulk operation; `clear` detaches stale managed state afterward. However, this is not an always-right formula:
 
-- Clear có tác động tới **mọi** managed entities trong context.
-- DML có thể ảnh hưởng `@Version`/callbacks/cache theo cách khác entity updates.
-- Nếu cần giữ các entities khác managed, `refresh` hoặc tách transaction có thể phù hợp hơn.
-- Khi transaction rollback, ứng dụng cần xử lý theo semantics giao dịch.
+- Clear affects **all** managed entities in the context.
+- DML may affect `@Version`/callbacks/cache differently from entity updates.
+- If other entities must stay managed, `refresh` or splitting transactions may fit better.
+- When a transaction rolls back, the application must handle it according to transaction semantics.
 
 ---
 
-## 23. Lazy associations và phạm vi context
+## 23. Lazy Associations and Context Scope
 
-Entity có:
+An entity has:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1128,9 +1128,9 @@ private Customer customer;
 private List<OrderLine> lines;
 ~~~
 
-Một entity managed không nhất thiết đã tải toàn bộ associations. Khi application truy cập chúng trong context hợp lệ, provider có thể phát SELECT bổ sung.
+A managed entity has not necessarily loaded all associations. When the application accesses them inside a valid context, the provider may issue additional SELECTs.
 
-Nếu context đã đóng:
+If the context has closed:
 
 ~~~java
 PurchaseOrder order =
@@ -1141,11 +1141,11 @@ em.close();
 order.getLines().size();
 ~~~
 
-một collection chưa initialized có thể gây lỗi lazy loading, chẳng hạn `LazyInitializationException` của Hibernate.
+an uninitialized collection can trigger a lazy-loading error, such as Hibernate's `LazyInitializationException`.
 
-Những field đã nạp trước detach vẫn tồn tại ở object; detached không có nghĩa dữ liệu Java bị xóa.
+Fields loaded before detachment still exist on the object; detached does not mean Java data was erased.
 
-### 23.1. DTO mapping trong ranh giới hợp lệ
+### 23.1. DTO Mapping Within Valid Boundaries
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1157,17 +1157,17 @@ public OrderDetailDto detail(Long id) {
 }
 ~~~
 
-`findWithFetchPlan` đại diện cho truy vấn tải association cần thiết; code đầy đủ tùy model/project.
+`findWithFetchPlan` represents a query loading required associations; complete code depends on the model/project.
 
-DTO nên chứa scalar hoặc nested DTO, không mang entity/proxy ra serializer. Điều này làm response không phụ thuộc context còn mở sau service.
+DTOs should contain scalars or nested DTOs, not leak entities/proxies to the serializer. This ensures the response does not depend on an open context after leaving the service.
 
-### 23.2. L1 không tự chữa N+1
+### 23.2. L1 Does Not Automatically Cure N+1
 
-L1 có thể tránh SELECT lặp lại cho cùng một Customer ID đã managed. Nhưng với 100 Orders và 100 collections khác nhau, mapper vẫn có thể phát 100 SELECT lines.
+L1 can avoid repeated SELECTs for the same already-managed Customer ID. However, with 100 Orders and 100 distinct collections, a mapper can still issue 100 SELECTs for lines.
 
-Cần fetch plan như `JOIN FETCH`, `EntityGraph`, DTO projection hoặc batch fetching theo use case, không chỉ dựa vào persistence context cache.
+A fetch plan such as `JOIN FETCH`, `EntityGraph`, DTO projection, or batch fetching is needed per use case—do not rely solely on persistence context caching.
 
-## 24. PersistenceUnitUtil.isLoaded khác EntityManager.contains
+## 24. PersistenceUnitUtil.isLoaded vs. EntityManager.contains
 
 ~~~java
 jakarta.persistence.PersistenceUnitUtil util =
@@ -1178,17 +1178,17 @@ boolean linesLoaded =
     util.isLoaded(order, "lines");
 ~~~
 
-`managed` nói entity thuộc context hiện tại hay không. `linesLoaded` nói attribute được xem là đã tải theo provider hay chưa.
+`managed` tells whether the entity belongs to the current context. `linesLoaded` tells whether the attribute is considered loaded by the provider.
 
-Managed entity vẫn có thể có `linesLoaded == false`.
+A managed entity can still have `linesLoaded == false`.
 
-`isLoaded` không tự load association và không đếm SQL. Nó là công cụ quan sát trạng thái tải, không thay fetch plan.
+`isLoaded` does not load the association itself and does not count SQL statements. It is a tool for observing load state, not a replacement for a fetch plan.
 
 ---
 
-## 25. Batch import: context giữ nhiều entity gây tăng bộ nhớ
+## 25. Batch Import: Retaining Many Entities Increases Memory Usage
 
-Ví dụ import 100.000 items trong một transaction:
+Example importing 100,000 items in a single transaction:
 
 ~~~java
 em.getTransaction().begin();
@@ -1202,15 +1202,15 @@ for (int i = 1; i <= 100_000; i++) {
 em.getTransaction().commit();
 ~~~
 
-JPA provider có thể giữ nhiều entity instances, metadata và state trong context. Hệ quả:
+The JPA provider may retain many entity instances, metadata, and state in the context. Consequences:
 
-- Memory và garbage collection tăng.
-- Flush/dirty checking tốn nhiều công hơn.
-- Một transaction rất dài có thể rủi ro.
-- JDBC batching phụ thuộc ID strategy/provider.
-- Nếu application không cần sửa lại 100.000 entities, không nên giữ tất cả managed đến cuối.
+- Memory and garbage collection increase.
+- Flush/dirty checking costs more work.
+- A very long transaction can be risky.
+- JDBC batching depends on the ID strategy/provider.
+- If the application does not need to modify all 100,000 entities again, it should not keep all of them managed until the end.
 
-### 25.1. Flush + clear theo batch
+### 25.1. Batch Flush + Clear
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -1246,25 +1246,25 @@ try {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Flush đồng bộ SQL của batch hiện tại.
-- Clear detach entities đã đồng bộ.
-- Commit hoàn tất transaction.
+- Flush synchronizes SQL for the current batch.
+- Clear detaches already-synchronized entities.
+- Commit completes the transaction.
 
-**Flush/clear theo batch không tự biến một transaction lớn thành nhiều transactions nhỏ.** Nếu cần commit theo chunk để giảm thời gian transaction, phải thiết kế unit of work/transaction boundaries khác.
+**Batch flush/clear does not turn one large transaction into multiple small transactions.** If chunked commits are needed to shorten transaction duration, different unit-of-work/transaction boundaries must be designed.
 
-### 25.2. Cẩn thận entity graph và cascades
+### 25.2. Watch Out for Entity Graphs and Cascades
 
-Nếu đang persist parent với children, gọi clear ở giữa có thể khiến object references trở thành detached và ảnh hưởng cascade/relationship operations. Phải xác định graph ownership trước khi áp dụng batch pattern.
+If persisting a parent with children, calling clear in the middle can make object references detached and affect cascade/relationship operations. Graph ownership must be clear before applying the batch pattern.
 
-### 25.3. IDENTITY và JDBC batching
+### 25.3. IDENTITY and JDBC Batching
 
-`GenerationType.IDENTITY` có thể khiến provider INSERT sớm để nhận generated ID. Điều này ảnh hưởng hiệu quả JDBC batching theo provider/database. `flush+clear` giới hạn context size, **không bảo đảm** batch insert performance theo một số statement cố định.
+`GenerationType.IDENTITY` may force the provider to INSERT early to obtain generated IDs. This affects JDBC batching effectiveness depending on the provider/database. `flush+clear` bounds context size, **it does not guarantee** batch insert performance with a fixed statement count.
 
-## 26. Bulk read và DTO projection
+## 26. Bulk Read and DTO Projection
 
-Một read query:
+A read query:
 
 ~~~java
 List<InventoryItem> all = em.createQuery(
@@ -1273,9 +1273,9 @@ List<InventoryItem> all = em.createQuery(
 ).getResultList();
 ~~~
 
-có thể materialize rất nhiều managed objects nếu bảng lớn.
+can materialize a vast number of managed objects if the table is large.
 
-Khi chỉ cần báo cáo, dùng DTO/scalar projection:
+When only reporting is needed, use DTO/scalar projection:
 
 ~~~java
 public record InventoryRow(
@@ -1305,20 +1305,20 @@ List<InventoryRow> rows = em.createQuery(
 .getResultList();
 ~~~
 
-Projection chỉ gồm scalar fields thường không cần tạo managed entity graph cho mỗi row.
+A projection consisting only of scalar fields typically does not need to build a managed entity graph per row.
 
-Các lựa chọn khi dữ liệu lớn:
+Options for large datasets:
 
-- Projection theo đúng cột cần.
-- Pagination/chunks theo key ổn định.
-- Context ngắn theo batch.
-- `detach`/`clear` khi xử lý managed entities.
-- Streaming với quản lý connection/cursor/transaction rõ.
-- Đo số rows, memory và SQL thay vì chỉ đếm number of statements.
+- Projection selecting only needed columns.
+- Pagination/chunks by a stable key.
+- Short context per batch.
+- `detach`/`clear` when processing managed entities.
+- Streaming with explicit connection/cursor/transaction management.
+- Measure row count, memory, and SQL rather than merely counting statements.
 
 ---
 
-## 27. Tại sao không dùng một EntityManager singleton như cache?
+## 27. Why Not Use a Singleton EntityManager as a Cache?
 
 Anti-pattern:
 
@@ -1334,22 +1334,22 @@ public class GlobalInventoryCache {
 }
 ~~~
 
-Nếu class sống suốt ứng dụng và được nhiều requests gọi:
+If the class lives for the lifetime of the application and is called by many requests:
 
-- EntityManager không thread-safe.
-- Context có thể tích lũy hàng nghìn managed entities.
-- Giá trị có thể stale rất lâu.
-- Transaction ownership khó điều phối.
-- Cleanup không rõ ràng.
-- Đồng thời thay đổi entity có thể gây lỗi nghiêm trọng.
+- EntityManager is not thread-safe.
+- The context can accumulate thousands of managed entities.
+- Values can become stale for a very long time.
+- Transaction ownership is difficult to coordinate.
+- Cleanup is unclear.
+- Concurrent entity mutations can cause severe bugs.
 
-First-level cache được thiết kế cho **unit of work**, không phải thay Redis, application caching hoặc shared second-level cache.
+The first-level cache is designed for a **unit of work**, not to replace Redis, application caching, or a shared second-level cache.
 
-Nếu cần cache toàn cục, thiết kế tầng caching riêng có TTL, invalidation, security và consistency rõ ràng.
+If a global cache is needed, design a dedicated caching layer with explicit TTL, invalidation, security, and consistency.
 
-## 28. Persistence context khác JDBC connection lifetime
+## 28. Persistence Context vs. JDBC Connection Lifetime
 
-Một context mở không bắt buộc cùng một JDBC connection được giữ từ đầu tới cuối. Provider/transaction manager có thể lấy và trả connection theo chính sách cụ thể.
+An open context does not require holding the same JDBC connection from start to finish. The provider/transaction manager can acquire and release connections according to specific policies.
 
 ~~~text
 EntityManager/context lifetime
@@ -1362,17 +1362,17 @@ Connection use
     |-----|               |----|
 ~~~
 
-Sơ đồ chỉ minh họa. Connection acquisition/release phụ thuộc provider, pool và transaction manager.
+The diagram is illustrative only. Connection acquisition/release depends on the provider, pool, and transaction manager.
 
-Đừng suy luận số entity trong context chỉ bằng số JDBC connections đang mở, hoặc mặc định EntityManager mở lâu luôn giữ một connection liên tục.
+Do not infer the number of entities in the context solely from open JDBC connections, or assume a long-lived EntityManager continuously holds a connection.
 
 ---
 
-## 29. Kiểm thử first-level identity
+## 29. Testing First-Level Identity
 
-Một integration test nên dùng JPA provider và database hoặc fixture thích hợp. Tránh mock nếu mục tiêu là chứng minh context identity.
+An integration test should use a JPA provider and a real database or appropriate fixture. Avoid mocks if the goal is to prove context identity.
 
-### 29.1. Setup fixture
+### 29.1. Fixture Setup
 
 ~~~java
 private Long createFixture(EntityManagerFactory emf) {
@@ -1405,9 +1405,9 @@ private Long createFixture(EntityManagerFactory emf) {
 }
 ~~~
 
-Fixture được commit và context tạo fixture đã đóng. Mỗi test dùng SKU riêng để tránh xung đột khi chạy song song.
+The fixture is committed and the context that created it is closed. Each test uses a distinct SKU to avoid collisions during parallel runs.
 
-### 29.2. find cùng context
+### 29.2. find in the Same Context
 
 ~~~java
 @Test
@@ -1432,9 +1432,9 @@ void sameContextReturnsSameManagedInstance() {
 }
 ~~~
 
-Test chứng minh entity identity map, không cần assert chính xác SELECT count.
+The test proves the entity identity map without needing to assert an exact SELECT count.
 
-### 29.3. Hai contexts khác nhau
+### 29.3. Two Different Contexts
 
 ~~~java
 @Test
@@ -1464,9 +1464,9 @@ void differentContextsHaveDifferentManagedInstances() {
 }
 ~~~
 
-Shared L2 cache có thể ảnh hưởng số lần SELECT, nhưng không làm hai contexts dùng chung một managed Java object.
+A shared L2 cache may affect the number of SELECTs, but it does not make two contexts share a managed Java object.
 
-## 30. Test clear và find lại
+## 30. Testing clear and Finding Again
 
 ~~~java
 @Test
@@ -1496,9 +1496,9 @@ void clearDetachesAndFindLoadsManagedInstanceAgain() {
 }
 ~~~
 
-Đây là test trực quan về **scope của L1**: clear không xóa database row nhưng thay đổi managed identity đang được giữ.
+This is an intuitive test of **L1 scope**: clear does not delete the database row, but it changes the managed identity being retained.
 
-## 31. Test flush không detach
+## 31. Testing That flush Does Not Detach
 
 ~~~java
 @Test
@@ -1530,9 +1530,9 @@ void flushKeepsManagedEntityInContext() {
 }
 ~~~
 
-Kết quả cần chứng minh: flush **đồng bộ** nhưng không tự detach entity.
+Result to prove: flush **synchronizes** without detaching the entity.
 
-## 32. Test commit trong application-managed context
+## 32. Testing Commit in an Application-Managed Context
 
 ~~~java
 @Test
@@ -1558,9 +1558,9 @@ void applicationManagedContextSurvivesCommitUntilClose() {
 }
 ~~~
 
-Đây là test cho application-managed `RESOURCE_LOCAL` context. **Không dùng để suy ra** container-managed transaction-scoped context phải còn managed sau một JTA transaction.
+This tests an application-managed `RESOURCE_LOCAL` context. **Do not use it to infer** that a container-managed transaction-scoped context must remain managed after a JTA transaction.
 
-## 33. Test detach loại khỏi dirty checking
+## 33. Testing That detach Excludes an Entity from Dirty Checking
 
 ~~~java
 @Test
@@ -1599,236 +1599,236 @@ void detachedChangeIsNotAutomaticallyPersisted() {
 }
 ~~~
 
-Sau detach, sửa object Java không tự được context cũ flush. Phải có bước update/merge được thiết kế riêng nếu muốn ghi state đó.
+After detachment, modifying the Java object is not automatically flushed by the old context. A dedicated update/merge step must be designed if that state should be persisted.
 
-## 34. Đo SQL mà không nhầm L1 với L2
+## 34. Measuring SQL Without Confusing L1 and L2
 
-Để so sánh:
+For comparison:
 
-| Case | Context | L2 | Điều cần quan sát |
+| Case | Context | L2 | What to Observe |
 | --- | --- | --- | --- |
-| A | EM mới | Tắt | Lần đầu materialize entity |
-| B | Cùng EM | Tùy | `find` cùng ID trả cùng object |
-| C | EM khác | Bật | Có thể ít SQL nhờ shared cache, nhưng object khác |
-| D | Cùng EM sau clear | Tùy | New managed instance; SQL phụ thuộc L2 |
-| E | JPQL query | Tùy | Query có thể chạy SQL dù entity đã managed |
+| A | Fresh EM | Off | First-time entity materialization |
+| B | Same EM | Either | `find` with same ID returns same object |
+| C | Different EM | On | Potentially fewer SQL statements due to shared cache, but different object |
+| D | Same EM after clear | Either | New managed instance; SQL depends on L2 |
+| E | JPQL query | Either | Query may run SQL even if entity is already managed |
 
-Nếu đang test **scope**, dùng `assertSame`, `assertNotSame`, `contains`. Nếu đang test **query performance**, đo SQL/rows/latency với config cache rõ ràng.
+If testing **scope**, use `assertSame`, `assertNotSame`, and `contains`. If testing **query performance**, measure SQL/rows/latency with explicit cache configuration.
 
-Với Hibernate 6:
+With Hibernate 6:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Logger là provider-specific; bind logs có thể chứa dữ liệu nhạy cảm, chỉ bật trong môi trường kiểm soát.
+Loggers are provider-specific; bind logs can expose sensitive data, so enable them only in controlled environments.
 
 ---
 
-## 35. Lựa chọn context scope theo use case
+## 35. Choosing Context Scope by Use Case
 
-| Use case | Scope nên cân nhắc | Lý do |
+| Use Case | Scope to Consider | Reason |
 | --- | --- | --- |
-| HTTP CRUD stateless | Transaction-scoped | Boundary rõ, giảm stale state |
-| Read API DTO | Theo service/query | Không đẩy managed entities ra ngoài |
-| Batch import | Theo chunk/transaction được kiểm soát | Giới hạn memory và transaction duration |
-| Wizard nhiều bước | Thường DTO/draft; extended nếu thực sự cần | Tránh giữ managed state quá lâu |
-| Stateful Jakarta EE workflow | Extended context nếu đúng yêu cầu | Duy trì identity qua nhiều transaction |
-| Long-running admin session | Không mặc định giữ EM mở | Stale/concurrency/memory |
-| Cache reference data toàn app | Shared/application cache | L1 không phải global cache |
-| Async/background job | Context riêng theo job/chunk | Thread safety và cleanup |
+| Stateless HTTP CRUD | Transaction-scoped | Clear boundary, reduces stale state |
+| Read API DTO | Per service/query | Avoids exposing managed entities outward |
+| Batch import | Per controlled chunk/transaction | Bounds memory and transaction duration |
+| Multi-step wizard | Usually DTO/draft; extended only if truly needed | Avoids holding managed state too long |
+| Stateful Jakarta EE workflow | Extended context if genuinely required | Preserves identity across multiple transactions |
+| Long-running admin session | Do not leave EM open by default | Stale state/concurrency/memory |
+| App-wide reference data cache | Shared/application cache | L1 is not a global cache |
+| Async/background job | Separate context per job/chunk | Thread safety and cleanup |
 
-Đừng giữ một EntityManager mở nhiều phút chỉ để tránh gọi lại `find`. Thường tốt hơn là lưu command/DTO, rồi mở transaction mới khi người dùng thực sự save.
+Do not keep an EntityManager open for minutes just to avoid calling `find` again. It is usually better to store commands/DTOs and open a new transaction when the user actually saves.
 
-## 36. Các ngộ nhận thường gặp
+## 36. Common Misconceptions
 
-**“L1 cache tồn tại trong EntityManagerFactory.”** Không. EntityManagerFactory tạo/quản lý factories/resources; managed identity thuộc persistence context.
+**"L1 cache lives in EntityManagerFactory."** No. EntityManagerFactory creates/manages factories/resources; managed identity belongs to the persistence context.
 
-**“Commit luôn clear context.”** Không đúng với application-managed/extended contexts. Phải biết scope.
+**"Commit always clears the context."** False for application-managed/extended contexts. You must know the scope.
 
-**“Flush sẽ giải phóng bộ nhớ.”** Không. Flush đồng bộ SQL, entities vẫn managed.
+**"Flush frees memory."** No. Flush synchronizes SQL; entities remain managed.
 
-**“Clear lưu hết thay đổi trước khi detach.”** Không. Pending changes chưa flush có thể bị bỏ.
+**"Clear saves all changes before detaching."** No. Unflushed pending changes may be discarded.
 
-**“Gọi find lại chắc chắn đọc DB mới nhất.”** Không. Context có thể trả managed instance đang giữ.
+**"Calling find again guarantees reading the latest DB state."** No. The context can return the already-held managed instance.
 
-**“Evict L2 làm entity đang managed biến mất khỏi L1.”** Không. Hai lớp cache khác nhau.
+**"Evicting L2 removes a managed entity from L1."** No. They are two different cache layers.
 
-**“CacheRetrieveMode.BYPASS chắc chắn bỏ L1.”** Không. Hints shared-cache không thay thế entity identity semantics.
+**"CacheRetrieveMode.BYPASS definitely bypasses L1."** No. Shared-cache hints do not replace entity identity semantics.
 
-**“Có @Version thì entity tự refresh khi transaction khác commit.”** Không. Version giúp kiểm soát ghi, không push state vào các contexts.
+**"Having @Version means the entity auto-refreshes when another transaction commits."** No. Version helps control writes, not push state into other contexts.
 
-**“Entity detached không còn dữ liệu.”** Không. Nó giữ những giá trị đã được nạp; chỉ không còn managed.
+**"A detached entity loses its data."** No. It retains loaded values; it is simply no longer managed.
 
-**“EntityManager singleton có thể thay application cache.”** Không. Nó không thread-safe và giữ state stale/memory không kiểm soát.
+**"A singleton EntityManager can replace an application cache."** No. It is not thread-safe and accumulates stale state/unbounded memory.
 
-**“JPQL không bao giờ chạy SQL nếu entity ở L1.”** Sai. L1 không phải query-result cache.
+**"JPQL never runs SQL if the entity is in L1."** False. L1 is not a query-result cache.
 
-**“OSIV nghĩa là transaction vẫn mở đến khi JSON được serialize.”** Không. Context có thể mở ngoài phạm vi transaction.
+**"OSIV means the transaction stays open until JSON is serialized."** No. The context may remain open beyond the transaction scope.
 
-## 37. Bảng lỗi và cách xử lý
+## 37. Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `find` trả quantity cũ | Managed instance trong L1 | Refresh hoặc context/scope mới |
-| Cùng ID nhưng Java object khác | Hai contexts hoặc clear rồi find | Identity theo context |
-| `clear` rồi commit không lưu | Dirty state đã detach trước flush | Flush trước clear hoặc đổi workflow |
-| `flush` xong memory vẫn cao | Managed entities còn trong context | Clear/detach/chunk |
-| Lazy getter lỗi sau close | Association chưa initialized | Fetch/map DTO trong context |
-| DTO vẫn kích hoạt SQL | DTO chứa proxy/entity | Dùng nested DTO/scalar |
-| Sửa object không ghi DB | Object detached | Reattach bằng merge/command đúng |
-| Merge xong sửa object cũ | Không dùng managed copy | Dùng giá trị merge trả về |
-| Bulk UPDATE nhưng entity vẫn cũ | Bulk DML bypass managed state | Refresh/clear theo kế hoạch |
-| Evict L2 rồi find vẫn ra object cũ | L1 vẫn quản lý entity | Xem L1 scope, refresh |
-| BYPASS nhưng không có SELECT | L1 identity map | Phân biệt L1 và L2 |
-| Memory tăng trong batch | Context giữ nhiều entities | Flush+clear/chunk |
-| Lỗi khi dùng EM ở nhiều threads | EntityManager không thread-safe | Context riêng per thread/unit |
-| Spring field EM có state khó hiểu | Proxy và transaction binding | Kiểm tra scope/OSIV |
-| Optimistic conflict sau workflow dài | Extended context stale | Đọc lại/retry trong context mới |
-| Test không thấy SQL vì cache | Fixture còn L1/L2 | New context, cache config |
-| Query vẫn chạy SQL với entity managed | L1 không cache tất cả query results | Phân biệt query và identity |
-| State khác giữa hai reads | Isolation và context state | Quy định consistency |
-| EntityManager bị leak | Không close application-managed EM | try/finally/lifecycle ownership |
+| `find` returns old quantity | Managed instance in L1 | Refresh or use a new context/scope |
+| Same ID but different Java object | Two contexts or clear then find | Identity is per context |
+| `clear` then commit does not save | Dirty state detached before flush | Flush before clear or change workflow |
+| Memory stays high after `flush` | Managed entities still in context | Clear/detach/chunk |
+| Lazy getter fails after close | Uninitialized association | Fetch/map DTO inside context |
+| DTO still triggers SQL | DTO contains proxy/entity | Use nested DTOs/scalars |
+| Modifying object does not write to DB | Object is detached | Reattach via proper merge/command |
+| Modifying old object after merge | Ignored returned managed copy | Use the return value of merge |
+| Bulk UPDATE leaves entity stale | Bulk DML bypasses managed state | Refresh/clear as planned |
+| Evict L2 then find still returns old object | L1 still manages entity | Check L1 scope, refresh |
+| BYPASS yet no SELECT issued | L1 identity map | Distinguish L1 from L2 |
+| Memory grows during batch | Context holds too many entities | Flush+clear/chunk |
+| Errors using EM across threads | EntityManager is not thread-safe | Separate context per thread/unit |
+| Spring EM field has confusing state | Proxy and transaction binding | Check scope/OSIV |
+| Optimistic conflict after long workflow | Extended context is stale | Re-read/retry in a new context |
+| Test sees no SQL due to cache | Fixture still in L1/L2 | Fresh context, cache config |
+| Query still runs SQL for managed entity | L1 does not cache all query results | Distinguish query from identity |
+| State differs between two reads | Isolation and context state | Define consistency rules |
+| EntityManager leaked | Unclosed application-managed EM | try/finally/lifecycle ownership |
 
 ---
 
-## 38. Bài tập có lời giải
+## 38. Exercises with Solutions
 
-### Bài 1. Hai lần find
+### Exercise 1. Two find Calls
 
 ~~~java
 InventoryItem a = em.find(InventoryItem.class, id);
 InventoryItem b = em.find(InventoryItem.class, id);
 ~~~
 
-**Đáp án:** Trong cùng context, `a == b` thường true vì JPA quản lý entity identity.
+**Answer:** Within the same context, `a == b` is normally true because JPA manages entity identity.
 
-### Bài 2. Hai EntityManagers
+### Exercise 2. Two EntityManagers
 
-**Đáp án:** Hai managed instances độc lập dù cùng ID và factory. Shared L2 có thể giúp đọc nhưng không biến chúng thành cùng Java object.
+**Answer:** Two independent managed instances despite having the same ID and factory. Shared L2 may help reads, but does not make them the same Java object.
 
-### Bài 3. Flush rồi contains
+### Exercise 3. Flush Then contains
 
-**Đáp án:** Flush không detach, entity vẫn có thể managed.
+**Answer:** Flush does not detach; the entity can still be managed.
 
-### Bài 4. Clear rồi find
+### Exercise 4. Clear Then find
 
-**Đáp án:** Object trước clear detached; object sau find là managed instance mới.
+**Answer:** The object before clear is detached; the object after find is a new managed instance.
 
-### Bài 5. Thay đổi rồi clear ngay
+### Exercise 5. Mutate Then Clear Immediately
 
-**Đáp án:** Pending update có thể bị bỏ nếu chưa flush. Clear không tự commit.
+**Answer:** Pending updates may be lost if not flushed. Clear does not auto-commit.
 
-### Bài 6. Commit application-managed EM
+### Exercise 6. Commit on an Application-Managed EM
 
-**Đáp án:** Context có thể tiếp tục tồn tại nếu EntityManager chưa close.
+**Answer:** The context can continue to exist if the EntityManager has not been closed.
 
-### Bài 7. Commit transaction-scoped context
+### Exercise 7. Commit in a Transaction-Scoped Context
 
-**Đáp án:** Context transaction-scoped thường kết thúc cùng transaction, khác extended/application-managed.
+**Answer:** A transaction-scoped context typically ends with the transaction, unlike extended/application-managed contexts.
 
-### Bài 8. @Version có tự refresh?
+### Exercise 8. Does @Version Auto-Refresh?
 
-**Đáp án:** Không. Version giúp phát hiện stale write, không làm context nhận update từ nơi khác ngay lập tức.
+**Answer:** No. Version helps detect stale writes, not make the context receive updates from elsewhere immediately.
 
-### Bài 9. Bulk JPQL UPDATE
+### Exercise 9. Bulk JPQL UPDATE
 
-**Đáp án:** Managed entities trong context có thể vẫn giữ state cũ; cân nhắc flush/clear/refresh và versioning.
+**Answer:** Managed entities in the context may still hold stale state; consider flush/clear/refresh and versioning.
 
-### Bài 10. Detached update
+### Exercise 10. Detached Update
 
-**Đáp án:** Sửa detached object không tự được dirty checking. Dùng managed entity hoặc merge/command theo transaction.
+**Answer:** Mutating a detached object is not automatically dirty-checked. Use a managed entity or transactional merge/command.
 
-### Bài 11. CacheRetrieveMode.BYPASS
+### Exercise 11. CacheRetrieveMode.BYPASS
 
-**Đáp án:** Hướng tới shared cache; không bảo đảm bỏ qua managed instance trong L1.
+**Answer:** Targets the shared cache; does not guarantee bypassing a managed instance in L1.
 
-### Bài 12. Evict L2
+### Exercise 12. Evict L2
 
-**Đáp án:** Không detach managed entity trong context đang mở.
+**Answer:** Does not detach managed entities in an open context.
 
-### Bài 13. Lazy sau close
+### Exercise 13. Lazy After close
 
-**Đáp án:** Values đã nạp vẫn có thể dùng, lazy association chưa nạp có thể lỗi. Map DTO trước khi rời boundary.
+**Answer:** Already-loaded values remain usable; unloaded lazy associations may fail. Map DTOs before leaving the boundary.
 
-### Bài 14. Nhiều entities trong batch
+### Exercise 14. Many Entities in Batch
 
-**Đáp án:** Context có thể giữ nhiều objects/snapshots gây tăng memory. Dùng projection/chunk hoặc flush+clear phù hợp.
+**Answer:** The context can retain many objects/snapshots causing memory growth. Use projections/chunks or flush+clear appropriately.
 
-### Bài 15. Flush nhưng không clear
+### Exercise 15. Flush Without Clear
 
-**Đáp án:** Entity vẫn managed; memory chưa chắc giảm.
+**Answer:** Entities stay managed; memory does not necessarily drop.
 
-### Bài 16. Clear mà vẫn muốn sửa entity cũ
+### Exercise 16. Clear Yet Still Want to Edit the Old Entity
 
-**Đáp án:** Entity đã detached, cần tải lại/merge hoặc đổi thiết kế scope.
+**Answer:** The entity is already detached; reload/merge it or redesign the scope.
 
-### Bài 17. OSIV
+### Exercise 17. OSIV
 
-**Đáp án:** Có thể giữ EntityManager qua HTTP request, nhưng service transaction không nhất thiết còn active trong serializer.
+**Answer:** Can keep the EntityManager open across the HTTP request, but the service transaction is not necessarily still active in the serializer.
 
-### Bài 18. Spring @PersistenceContext
+### Exercise 18. Spring @PersistenceContext
 
-**Đáp án:** Thường inject proxy điều phối theo transaction/thread, không phải một persistence context global.
+**Answer:** Typically injects a proxy routing by transaction/thread, not a global persistence context.
 
-### Bài 19. Query JPQL với entity đã ở L1
+### Exercise 19. JPQL Query with Entity Already in L1
 
-**Đáp án:** Query có thể chạy SQL, nhưng entity materialization tôn trọng managed instance cùng identity.
+**Answer:** The query may execute SQL, while entity materialization respects the managed instance with the same identity.
 
-### Bài 20. Transaction isolation
+### Exercise 20. Transaction Isolation
 
-**Đáp án:** L1 state và database snapshot là hai cơ chế khác nhau; clear/context mới không tự bảo đảm thấy latest state dưới mọi isolation modes.
+**Answer:** L1 state and database snapshot are two separate mechanisms; clear/new context does not automatically guarantee seeing the latest state under all isolation modes.
 
-### Bài 21. Application-managed EM dùng trong nhiều threads
+### Exercise 21. Application-Managed EM Used Across Threads
 
-**Đáp án:** Không an toàn vì EntityManager không thread-safe. Sử dụng context riêng theo task/request.
+**Answer:** Unsafe because EntityManager is not thread-safe. Use a separate context per task/request.
 
-### Bài 22. contains và isLoaded
+### Exercise 22. contains vs. isLoaded
 
-**Đáp án:** `contains` kiểm tra managed membership; `isLoaded` kiểm tra load state của entity/attribute.
+**Answer:** `contains` checks managed membership; `isLoaded` checks the load state of an entity/attribute.
 
-### Bài 23. Clear có xóa row DB không?
+### Exercise 23. Does Clear Delete DB Rows?
 
-**Đáp án:** Không. Clear detach entity khỏi persistence context, không thực hiện DELETE.
+**Answer:** No. Clear detaches entities from the persistence context; it does not execute DELETE.
 
-### Bài 24. Tại sao DTO thường an toàn sau service?
+### Exercise 24. Why Is a DTO Usually Safe After the Service?
 
-**Đáp án:** Một DTO không chứa entity/proxy đã được tạo hoàn chỉnh có thể dùng mà không cần context tiếp tục mở.
+**Answer:** A fully constructed DTO containing no JPA entities/proxies can be used without keeping the context open.
 
-## 39. Checklist thiết kế persistence context scope
+## 39. Persistence Context Scope Design Checklist
 
-Trước khi hoàn tất một use case JPA, hãy hỏi:
+Before finalizing a JPA use case, ask:
 
-1. EntityManager được tạo bởi application, container hay Spring?
-2. Persistence context là transaction-scoped, extended hay application-managed?
-3. Context bắt đầu và kết thúc khi nào?
-4. Entity nào thực sự managed?
-5. Có transaction active khi flush/ghi không?
-6. Sau commit, context còn sống không?
-7. Có pending changes trước clear/detach không?
-8. Có dùng merge và xử lý managed copy đúng không?
-9. Có lazy associations được truy cập sau close không?
-10. DTO có chứa entity/proxy JPA không?
-11. Có N+1 trong mapper không?
-12. Có concurrent transactions làm context stale không?
-13. `@Version` có đáp ứng yêu cầu concurrent updates không?
-14. Có bulk DML/native SQL làm L1 stale không?
-15. Khi cần mới nhất, dùng refresh hay một context mới?
-16. Đã phân biệt L1 với shared L2 cache chưa?
-17. Có dùng CacheRetrieveMode và kỳ vọng sai về L1 không?
-18. Có batch import/read giữ quá nhiều entities không?
-19. Có cần flush+clear hoặc chunk transaction không?
-20. EntityManager có bị chia sẻ giữa threads không?
-21. Có cleanup/rollback/close rõ ràng không?
-22. Test có dùng context sạch và fixture committed không?
-23. OSIV có đang che giấu lazy-loading ngoài service không?
-24. Query performance có được đo với cache settings rõ không?
-25. Long-lived context có thật sự cần thiết hơn một unit of work ngắn không?
+1. Is the EntityManager created by the application, container, or Spring?
+2. Is the persistence context transaction-scoped, extended, or application-managed?
+3. When does the context begin and end?
+4. Which entities are actually managed?
+5. Is an active transaction present when flushing/writing?
+6. Does the context remain alive after commit?
+7. Are there pending changes before clear/detach?
+8. If merge is used, is the managed copy handled properly?
+9. Are any lazy associations accessed after close?
+10. Do DTOs contain JPA entities/proxies?
+11. Is there N+1 in the mapper?
+12. Do concurrent transactions make the context stale?
+13. Does `@Version` satisfy concurrent update requirements?
+14. Does bulk DML/native SQL make L1 stale?
+15. When freshness is needed, use refresh or a fresh context?
+16. Have L1 and shared L2 cache been distinguished?
+17. Is CacheRetrieveMode used with wrong expectations about L1?
+18. Do batch imports/reads retain too many entities?
+19. Are flush+clear or chunked transactions needed?
+20. Is an EntityManager shared across threads?
+21. Are cleanup/rollback/close explicit?
+22. Do tests use clean contexts and committed fixtures?
+23. Is OSIV hiding lazy-loading outside the service?
+24. Is query performance measured with explicit cache settings?
+25. Is a long-lived context truly more necessary than a short unit of work?
 
-## 40. Kết luận
+## 40. Conclusion
 
-**Persistence context là ranh giới quản lý entity của JPA**, đồng thời cung cấp first-level cache/identity map.
+**The persistence context is JPA's entity management boundary**, while also providing the first-level cache/identity map.
 
 ~~~text
                       EntityManagerFactory
@@ -1849,28 +1849,28 @@ Trước khi hoàn tất một use case JPA, hãy hỏi:
                                v
                             Database
 
-Trong cùng một context:
-    cùng entity identity -> cùng managed instance
+Within one context:
+    same entity identity -> same managed instance
 
-Giữa hai contexts:
-    managed instances độc lập, có thể khác snapshot
+Between two contexts:
+    independent managed instances, possibly different snapshots
 
-Khi context kết thúc/clear/detach:
-    object không còn được context đó dirty-check
+When context ends/clears/detaches:
+    object is no longer dirty-checked by that context
 ~~~
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- **L1 là theo persistence context**, không phải cache toàn cục.
-- **`find()` có thể trả instance đã managed**, không bắt buộc SELECT lại.
-- **`flush()` đồng bộ SQL nhưng không detach**.
-- **`clear()` và `detach()` ngừng quản lý**, không tự flush/commit.
-- **`close()` kết thúc application-managed context**.
-- **`commit()` có tác động tới transaction, còn managed lifecycle phụ thuộc context scope**.
-- **`refresh()` có thể nạp lại managed state**, nhưng có thể ghi đè pending edits.
-- **`@Version` bảo vệ stale writes**, không tự làm mới những contexts khác.
-- **Bulk DML, lazy loading, large batches và long-lived contexts** đòi hỏi kế hoạch quản lý state/memory nhất quán.
-- **L2 cache/query cache không thay thế identity và dirty checking của L1**.
-- EntityManager cần ownership, transaction scope, thread safety và cleanup rõ ràng.
+- **L1 is per persistence context**, not a global cache.
+- **`find()` may return an already-managed instance**, without necessarily re-SELECTing.
+- **`flush()` synchronizes SQL but does not detach.**
+- **`clear()` and `detach()` stop management**, without auto-flushing/committing.
+- **`close()` ends an application-managed context.**
+- **`commit()` affects the transaction, while managed lifecycle depends on context scope.**
+- **`refresh()` can reload managed state**, but can overwrite pending edits.
+- **`@Version` protects against stale writes**, without automatically refreshing other contexts.
+- **Bulk DML, lazy loading, large batches, and long-lived contexts** require a consistent state/memory management plan.
+- **L2 cache/query cache does not replace L1 identity and dirty checking.**
+- EntityManager requires explicit ownership, transaction scope, thread safety, and cleanup.
 
-**Hãy xem persistence context là phạm vi lưu giữ và quản lý entity của một đơn vị công việc, không phải kho cache toàn ứng dụng. Biết chính xác nó tồn tại đến khi nào là điều kiện để ứng dụng JPA đúng dữ liệu, tránh stale state và kiểm soát bộ nhớ.**
+**Treat the persistence context as the entity retention and management scope of a unit of work, not an application-wide cache store. Knowing exactly how long it lives is essential for accurate data, avoiding stale state, and controlling memory in JPA applications.**

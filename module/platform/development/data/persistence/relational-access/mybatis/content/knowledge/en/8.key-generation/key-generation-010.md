@@ -1,69 +1,69 @@
-# Giới hạn tương thích của cơ chế sinh khóa theo JDBC driver
+# JDBC Driver Compatibility Limits for Key Generation
 
-Một cấu hình MyBatis nhận khóa chạy đúng trên máy phát triển chưa đủ để khẳng định nó sẽ chạy đúng với mọi hệ quản trị hoặc JDBC driver. Cơ sở dữ liệu chịu trách nhiệm sinh giá trị, driver quyết định cách cung cấp giá trị ấy qua JDBC, còn MyBatis gán kết quả vào tham số Java. Chỉ cần một mắt xích có hành vi khác dự kiến, ứng dụng có thể thêm dữ liệu thành công nhưng không nhận được khóa, nhận thiếu khóa hoặc nhận nhầm giá trị.
+A MyBatis key-retrieval configuration working on a development machine is not enough to assert it will work identically across every DBMS or JDBC driver. The database is responsible for generating values, the driver decides how to supply those values via JDBC, and MyBatis assigns results onto Java parameters. If even one link behaves differently from expectations, the application can insert data successfully yet receive no key, incomplete keys, or the wrong value.
 
-Bài này thuộc chương **Khóa sinh** của module **MYBATIS**. Trọng tâm là hiểu ranh giới tương thích khi chủ động viết SQL, dùng Mapper và `SqlSession`, đồng thời lựa chọn cách kiểm thử, giao dịch và batch phù hợp. Chúng ta không xây dựng một bảng cam kết rằng một tên driver luôn hỗ trợ mọi tình huống; điều cần xác nhận là tổ hợp cụ thể mà ứng dụng thực sự triển khai.
+This lesson belongs to the **Key Generation** chapter of the **MYBATIS** module. The focus is on understanding compatibility boundaries when writing SQL explicitly, using Mappers and `SqlSession`, and choosing appropriate testing, transaction, and batching strategies. We do not build a blanket guarantee table claiming a driver name supports all cases; what must be verified is the exact combination your application deploys.
 
-## 1. “Hỗ trợ sinh khóa” có nhiều nghĩa khác nhau
+## 1. "Key Generation Support" Means Different Things
 
-Khi nói một hệ thống hỗ trợ khóa sinh, cần phân biệt ít nhất bốn khả năng:
+When saying a system supports generated keys, distinguish at least four capabilities:
 
-1. Cơ sở dữ liệu có thể sinh một giá trị cho cột, chẳng hạn identity, auto increment, sequence hoặc default.
-2. JDBC driver có thể trả generated keys sau câu lệnh ghi.
-3. Driver có thể trả đúng cột, đúng số hàng và đúng kiểu dữ liệu mà ứng dụng cần.
-4. MyBatis có thể gán những giá trị ấy vào đúng thuộc tính của các đối tượng đầu vào.
+1. The database can generate a column value, such as identity, auto-increment, sequence, or default.
+2. The JDBC driver can return generated keys after a write statement.
+3. The driver can return the right columns, right row count, and right data types the application needs.
+4. MyBatis can assign those values onto the right properties of input objects.
 
-Bốn khả năng này không tự kéo theo nhau.
+These four capabilities do not automatically imply one another.
 
-Ví dụ, bảng có cột identity không bảo đảm driver trả đủ khóa cho một batch gồm nhiều lệnh. Driver trả một `ResultSet` cũng không bảo đảm cột đầu tiên là khóa chính mà Mapper cần nhận.
+For example, a table having an identity column does not guarantee the driver returns all keys for a multi-statement batch. A driver returning a `ResultSet` also does not guarantee the first column is the primary key the Mapper expects.
 
-Một biểu thức hữu ích để mô tả phạm vi cần kiểm tra là:
-
-```text
-Hệ quản trị + phiên bản máy chủ
-          + schema và cơ chế sinh khóa
-          + JDBC driver và phiên bản
-          + thuộc tính kết nối
-          + câu SQL cụ thể
-          + kiểu thực thi
-          + phiên bản và cấu hình MyBatis
-```
-
-Kết quả tương thích thuộc về cả tổ hợp này, không chỉ thuộc về tên hệ quản trị.
-
-## 2. Ranh giới trách nhiệm giữa cơ sở dữ liệu, JDBC và MyBatis
+A useful expression describing the scope to verify is:
 
 ```text
-Mapper nhận đối tượng chưa có ID
-             |
-             v
-MyBatis chuẩn bị statement có yêu cầu generated keys
-             |
-             v
-Driver gửi lệnh tới cơ sở dữ liệu
-             |
-             v
-Cơ sở dữ liệu ghi dòng và sinh giá trị
-             |
-             v
-Driver trả ResultSet của generated keys
-             |
-             v
-MyBatis chuyển kiểu và gán vào keyProperty
+DBMS + server version
+          + schema and key-generation mechanism
+          + JDBC driver and version
+          + connection properties
+          + specific SQL statement
+          + execution mode
+          + MyBatis version and configuration
 ```
 
-| Thành phần | Có trách nhiệm | Không tự bảo đảm |
+Compatibility belongs to this entire combination, not just the DBMS name.
+
+## 2. Responsibility Boundaries Between Database, JDBC, and MyBatis
+
+```text
+Mapper receives object without ID
+             |
+             v
+MyBatis prepares statement requesting generated keys
+             |
+             v
+Driver sends command to the database
+             |
+             v
+Database inserts row and generates value
+             |
+             v
+Driver returns ResultSet of generated keys
+             |
+             v
+MyBatis converts types and assigns to keyProperty
+```
+
+| Component | Responsible For | Does Not Automatically Guarantee |
 | --- | --- | --- |
-| Cơ sở dữ liệu | Sinh giá trị theo schema và thực thi SQL | Driver sẽ trả giá trị ấy theo mọi API JDBC |
-| JDBC driver | Chuyển yêu cầu JDBC thành thao tác phù hợp với máy chủ | Mọi kiểu SQL, batch và danh sách cột đều có cùng mức hỗ trợ |
-| MyBatis | Chọn cơ chế nhận khóa, đọc kết quả, gán vào tham số | Khắc phục mọi thiếu hụt hoặc hành vi riêng của driver |
-| Ứng dụng | Thiết kế đích nhận, giao dịch và kiểm tra kết quả | Chỉ cần ID khác `null` là biết dữ liệu đã commit đúng |
+| Database | Generating values per schema and executing SQL | That the driver will return those values across all JDBC APIs |
+| JDBC driver | Translating JDBC requests into server-appropriate operations | Equal support across all SQL forms, batching, and column lists |
+| MyBatis | Choosing retrieval mechanism, reading results, assigning to parameters | Overcoming missing driver features or driver-specific quirks |
+| Application | Designing assignment targets, transactions, and verifying results | That non-`null` ID alone means data committed accurately |
 
-`useGeneratedKeys="true"` không sinh khóa trong Java. Nó yêu cầu sử dụng cơ chế generated keys của JDBC. Nếu driver không trả khóa phù hợp, MyBatis không thể tự suy ra chính xác khóa của dòng vừa thêm.
+`useGeneratedKeys="true"` does not generate keys in Java. It requests using JDBC's generated-keys mechanism. If the driver does not return suitable keys, MyBatis cannot deduce the exact key of the newly inserted row on its own.
 
-## 3. Hai dạng yêu cầu generated keys cần phân biệt
+## 3. Two Forms of Generated-Keys Requests to Distinguish
 
-Với `PreparedStatement`, JDBC có thể được yêu cầu trả khóa theo cách tổng quát:
+With `PreparedStatement`, JDBC can be asked to return keys generically:
 
 ```java
 PreparedStatement statement = connection.prepareStatement(
@@ -72,7 +72,7 @@ PreparedStatement statement = connection.prepareStatement(
 );
 ```
 
-Hoặc theo danh sách tên cột:
+Or by a list of column names:
 
 ```java
 PreparedStatement statement = connection.prepareStatement(
@@ -81,13 +81,13 @@ PreparedStatement statement = connection.prepareStatement(
 );
 ```
 
-Sau khi thực thi:
+After execution:
 
 ```java
 ResultSet keys = statement.getGeneratedKeys();
 ```
 
-Với statement MyBatis dùng cơ chế khóa JDBC, `keyColumn` liên quan đến việc yêu cầu cột theo tên:
+For a MyBatis statement using JDBC key retrieval, `keyColumn` relates to requesting columns by name:
 
 ```xml
 <insert id="insert"
@@ -99,18 +99,18 @@ Với statement MyBatis dùng cơ chế khóa JDBC, `keyColumn` liên quan đế
 </insert>
 ```
 
-Cần phân biệt:
+Distinguish:
 
-- `keyColumn="customer_id"`: tên cột ở phía cơ sở dữ liệu/driver.
-- `keyProperty="id"`: thuộc tính nhận giá trị ở phía Java.
+- `keyColumn="customer_id"`: column name on the database/driver side.
+- `keyProperty="id"`: receiving property on the Java side.
 
-Một driver có thể hỗ trợ yêu cầu tổng quát nhưng có hạn chế với dạng chỉ định tên cột hoặc với một loại statement nhất định. Những hạn chế có thể biểu hiện bằng exception, tập khóa rỗng hoặc kết quả khác mong đợi. Cần kiểm tra đúng overload và kiểu lệnh mà MyBatis đang sử dụng.
+A driver may support the generic request while having limitations with the column-name overload or specific statement types. Limitations may surface as exceptions, empty key sets, or unexpected results. Verify the exact overload and statement type MyBatis uses.
 
-Các ví dụ trong bài tập trung vào `PreparedStatement`, là loại statement mặc định thông thường của MyBatis. Không suy rộng khả năng này cho mọi thủ tục lưu trữ hay mọi loại statement khác.
+Examples in this lesson focus on `PreparedStatement`, which is MyBatis's standard default. Do not extrapolate this capability to all stored procedures or all other statement types.
 
-## 4. Điểm khởi đầu: kiểm tra năng lực khai báo của driver
+## 4. Starting Point: Checking Driver-Declared Capabilities
 
-JDBC metadata cung cấp một số tín hiệu ban đầu:
+JDBC metadata provides initial signals:
 
 ```java
 DatabaseMetaData metadata = connection.getMetaData();
@@ -123,39 +123,39 @@ System.out.println(metadata.supportsGetGeneratedKeys());
 System.out.println(metadata.supportsBatchUpdates());
 ```
 
-Thông tin này giúp trả lời:
+This information helps answer:
 
-- Kết nối thực tế đang đi tới hệ quản trị nào?
-- Driver thực tế là driver nào và phiên bản nào?
-- Driver khai báo hỗ trợ generated keys hay batch hay không?
+- Which DBMS is the connection actually reaching?
+- Which driver and version is actually loaded?
+- Does the driver declare support for generated keys or batch updates?
 
-Tuy nhiên:
+However:
 
 ```text
 supportsGetGeneratedKeys() = true
 supportsBatchUpdates() = true
 ```
 
-không đồng nghĩa:
+does not mean:
 
 ```text
-Mọi batch đều trả đủ khóa
-Mọi câu INSERT nhiều dòng đều giữ thứ tự khóa mong muốn
-Mọi cột do trigger hoặc default sinh đều được trả
-Mọi kiểu dữ liệu khóa đều được chuyển sang Java đúng
+Every batch returns all keys
+Every multi-row INSERT preserves expected key order
+Every trigger- or default-generated column is returned
+Every key data type converts to Java cleanly
 ```
 
-Metadata là một đầu vào chẩn đoán, không phải chứng nhận đầy đủ cho một ca nghiệp vụ. Phép thử quan trọng vẫn là thực thi đúng SQL của ứng dụng với đúng cấu hình kết nối.
+Metadata is a diagnostic input, not full certification for a business case. The decisive test remains executing your application's exact SQL with its exact connection configuration.
 
-## 5. Giới hạn về cột được trả
+## 5. Limits on Returned Columns
 
-### 5.1. Generated keys không luôn chỉ gồm khóa chính
+### 5.1. Generated Keys Do Not Always Consist Solely of the Primary Key
 
-Tên gọi generated keys dễ khiến người dùng hiểu rằng kết quả chắc chắn chỉ có một cột khóa chính. Trên thực tế, tập cột do driver trả có thể khác nhau tùy cơ chế yêu cầu và hệ quản trị.
+The name "generated keys" easily misleads people into thinking the result definitely contains only one primary key column. In practice, the column set returned by a driver can vary by request mode and DBMS.
 
-Có trường hợp driver trả đúng một cột identity. Có trường hợp nó trả nhiều cột của dòng vừa thêm hoặc một giá trị nhận diện khác với kiểu khóa mà ứng dụng mong đợi.
+In some cases, the driver returns a single identity column. In other cases, it returns multiple columns of the inserted row or a row identifier differing from the key type the application expects.
 
-Xét bảng:
+Consider the table:
 
 ```sql
 CREATE TABLE customer_record (
@@ -165,44 +165,44 @@ CREATE TABLE customer_record (
 );
 ```
 
-Nếu driver trả các cột theo thứ tự `email`, `customer_id`, `display_name`, một cấu hình chỉ có `keyProperty="id"` không tự có nghĩa là MyBatis sẽ tìm cột `customer_id` theo tên.
+If the driver returns columns in order `email`, `customer_id`, `display_name`, configuring only `keyProperty="id"` does not mean MyBatis will look up `customer_id` by name.
 
-Cơ chế nhận khóa JDBC thông thường của MyBatis gán các cột kết quả theo vị trí vào danh sách thuộc tính nhận. Vì vậy, yêu cầu rõ cột khóa bằng `keyColumn` có thể là điều cần thiết.
+MyBatis's standard JDBC key retriever assigns result columns positionally into the target property list. Therefore, explicitly requesting the key column via `keyColumn` may be necessary.
 
-### 5.2. `keyColumn` cũng phụ thuộc hỗ trợ của driver
+### 5.2. `keyColumn` Also Depends on Driver Support
 
 ```xml
 keyProperty="id"
 keyColumn="customer_id"
 ```
 
-Cấu hình trên làm rõ ý định, nhưng cần xác nhận driver chấp nhận tên cột theo cách đó. Quy tắc chữ hoa/thường, định danh có dấu nháy và khả năng yêu cầu một nhóm cột có thể khác nhau.
+The configuration above clarifies intent, yet you must verify the driver accepts column names in that form. Case rules, quoted identifiers, and support for requesting multiple columns can vary.
 
-Không dùng tên thuộc tính Java, alias `@Param` hoặc biểu thức SQL trong `keyColumn`:
+Do not place Java property names, `@Param` aliases, or SQL expressions inside `keyColumn`:
 
 ```text
-customer_id        tên cột mong muốn
-customer.id        đường dẫn Java, không phải tên cột trong ví dụ
-MAX(customer_id)   biểu thức SQL, không phải khai báo cột generated keys
+customer_id        intended column name
+customer.id        Java path, not a column name in this example
+MAX(customer_id)   SQL expression, not a generated-keys column declaration
 ```
 
-### 5.3. Những kiểu cơ chế sinh khóa cần chú ý
+### 5.3. Key-Generation Mechanisms Requiring Attention
 
-| Cơ chế tại cơ sở dữ liệu | Điều cần kiểm tra |
+| Database Mechanism | What to Verify |
 | --- | --- |
-| Identity/auto increment | Cột nào được trả, có cần `keyColumn` không |
-| Sequence dùng trong câu `INSERT` | Driver có trả giá trị vừa được dùng làm khóa hay cần chiến lược lấy trước |
-| Giá trị mặc định | Cột default có nằm trong kết quả generated keys được hỗ trợ hay không |
-| Trigger gán hoặc thay đổi khóa | Giá trị driver trả có phản ánh đúng khóa của dòng mục tiêu hay không |
-| Thủ tục lưu trữ | Giá trị cần nhận thuộc generated keys, OUT parameter hay một tập kết quả riêng |
+| Identity/auto-increment | Which columns are returned; whether `keyColumn` is needed |
+| Sequence used inside `INSERT` | Whether the driver returns the value used as the key or a pre-fetch strategy is needed |
+| Default values | Whether default columns appear in supported generated-keys results |
+| Trigger setting or altering keys | Whether the driver-returned value reflects the target row's true key |
+| Stored procedures | Whether the value to receive belongs to generated keys, an OUT parameter, or a separate result set |
 
-Không mặc định rằng mọi giá trị do máy chủ tính đều xuất hiện trong `getGeneratedKeys()`.
+Do not assume every server-computed value appears in `getGeneratedKeys()`.
 
-## 6. Giới hạn về số hàng và thứ tự khóa
+## 6. Limits on Row Count and Key Order
 
-Một `INSERT` đơn và một `INSERT` nhiều dòng là hai ca kiểm thử khác nhau.
+A single `INSERT` and a multi-row `INSERT` are two distinct test cases.
 
-Ví dụ nhiều dòng:
+Multi-row example:
 
 ```xml
 <insert id="insertMany"
@@ -217,33 +217,33 @@ Ví dụ nhiều dòng:
 </insert>
 ```
 
-Giả định Mapper có:
+Assume the Mapper has:
 
 ```java
 int insertMany(@Param("customers") List<Customer> customers);
 ```
 
-Để nhận khóa đúng, cần có đủ các điều kiện:
+To receive keys accurately, all conditions must hold:
 
-1. SQL nhiều dòng được hệ quản trị chấp nhận.
-2. Driver trả khóa cho các dòng được thêm.
-3. Số lượng khóa đủ cho các phần tử cần cập nhật.
-4. Thứ tự các hàng khóa phù hợp với việc gán cho danh sách đầu vào.
-5. Đích nhận khóa được khai báo đúng và có thể ghi.
+1. Multi-row SQL is accepted by the DBMS.
+2. The driver returns keys for the inserted rows.
+3. The key count suffices for all elements requiring updates.
+4. The order of key rows matches assignment onto the input list.
+5. The key target is declared accurately and is writable.
 
-Việc có hai khóa khác `null` không chứng minh chúng được gán đúng người. Hãy dùng từng ID đọc lại bản ghi và đối chiếu trường phân biệt, chẳng hạn email.
+Having two non-`null` keys does not prove they were assigned to the right people. Use each ID to read back the record and compare a distinguishing field such as email.
 
-Không lấp khóa còn thiếu bằng phép tính:
+Do not fill in missing keys with arithmetic:
 
 ```text
-ID dòng thứ hai = ID dòng đầu + 1
+Second row ID = First row ID + 1
 ```
 
-Sequence có thể có khoảng trống, auto increment có thể dùng bước tăng khác, trigger có thể can thiệp và các giao dịch khác có thể sinh giá trị xen kẽ. Không có cấu hình `keyProperty` hay `keyColumn` nào biến phép cộng này thành một cam kết hợp lệ.
+Sequences can have gaps, auto-increment can use different step increments, triggers can intervene, and concurrent transactions can interleave values. No `keyProperty` or `keyColumn` setting turns this arithmetic into a valid guarantee.
 
-## 7. Batch là một mức tương thích riêng
+## 7. Batching Is a Separate Compatibility Tier
 
-`ExecutorType.BATCH` đưa nhiều lần gọi statement vào batch JDBC. Nó khác một câu SQL có nhiều nhóm `VALUES`.
+`ExecutorType.BATCH` places multiple statement calls into a JDBC batch. It differs from a single SQL statement with multiple `VALUES` tuples.
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(
@@ -259,7 +259,7 @@ try (SqlSession session = sqlSessionFactory.openSession(
 
         for (Customer customer : customers) {
             if (customer.getId() == null) {
-                throw new IllegalStateException("Thiếu khóa sau batch");
+                throw new IllegalStateException("Missing keys after batch");
             }
         }
 
@@ -271,37 +271,37 @@ try (SqlSession session = sqlSessionFactory.openSession(
 }
 ```
 
-Ví dụ giả định statement `insert` đã cấu hình generated keys, mỗi phần tử là một `Customer` riêng và Mapper đã được đăng ký.
+The example assumes the `insert` statement configures generated keys, each element is a distinct `Customer`, and the Mapper is registered.
 
-Các giới hạn cần hiểu:
+Limits to understand:
 
-- Trước khi batch thực thi, ID có thể chưa được gán.
-- `flushStatements()` thực thi các lệnh đang chờ, nhưng chưa đồng nghĩa commit.
-- Driver hỗ trợ batch không có nghĩa nó hỗ trợ đầy đủ batch generated keys.
-- Tùy chọn driver tối ưu hoặc viết lại batch có thể làm đường thực thi khác với các câu lệnh đơn.
-- Lỗi có thể chỉ xuất hiện khi flush, thay vì ngay lúc gọi từng phương thức Mapper.
+- Before the batch executes, IDs may not be assigned yet.
+- `flushStatements()` executes pending statements, yet does not mean commit.
+- A driver supporting batch updates does not guarantee full support for batch generated keys.
+- Driver batch-optimization or rewrite options can alter the execution path compared to single statements.
+- Errors may only surface at flush time rather than on individual Mapper calls.
 
-Giá trị trả về tạm thời từ một lệnh ghi trong batch không nên được đọc như số dòng thực tế của lệnh đó. Khi đọc kết quả JDBC batch, cần hiểu các trạng thái như `Statement.SUCCESS_NO_INFO`; chúng nói về kết quả cập nhật, không phải khóa sinh.
+Provisional return values from write calls in batch mode must not be read as actual row counts for those commands. When reading JDBC batch results, understand statuses such as `Statement.SUCCESS_NO_INFO`; they describe update counts, not generated keys.
 
-Mỗi dòng nên có một đối tượng tham số riêng. Tái sử dụng một đối tượng rồi sửa dữ liệu liên tục có thể làm mất mối quan hệ rõ ràng giữa các lệnh đang chờ và nơi cần nhận khóa.
+Each row should have its own parameter object. Reusing one object and mutating it repeatedly can break the clear association between pending commands and key targets.
 
-## 8. Cú pháp đặc thù thay đổi ý nghĩa của kết quả
+## 8. Specialized Syntax Changes Result Semantics
 
-### 8.1. Upsert và bỏ qua xung đột
+### 8.1. Upserts and Conflict Skipping
 
-Một câu lệnh có thể:
+A statement might:
 
-- Chèn dòng mới.
-- Cập nhật dòng đã tồn tại.
-- Bỏ qua dòng do xung đột.
+- Insert a new row.
+- Update an existing row.
+- Skip a row due to conflict.
 
-Ba nhánh này không có nghĩa sinh khóa giống nhau. Một đối tượng vẫn có ID cũ từ lần gọi trước còn có thể khiến kiểm tra `id != null` đưa ra kết luận sai.
+These three branches do not share identical key-generation semantics. An object still carrying a stale ID from an earlier call can also mislead an `id != null` check.
 
-Không áp dụng nguyên kỳ vọng của `INSERT` đơn vào upsert. Cần xác định rõ ID cần trả trong mỗi nhánh và thử cả nhánh thêm, nhánh cập nhật lẫn nhánh không thay đổi dữ liệu.
+Do not carry single-`INSERT` expectations straight into upserts. Define the expected ID behavior in every branch and test the insert branch, update branch, and no-op branch alike.
 
-### 8.2. `RETURNING` hoặc `OUTPUT`
+### 8.2. `RETURNING` or `OUTPUT`
 
-Một số hệ quản trị có cú pháp trả dữ liệu từ câu lệnh ghi, chẳng hạn:
+Some DBMSs have syntax to return data directly from write statements, such as:
 
 ```sql
 INSERT INTO customer_record (email, display_name)
@@ -309,53 +309,53 @@ VALUES (?, ?)
 RETURNING customer_id;
 ```
 
-Đây là ví dụ theo cú pháp PostgreSQL. SQL Server có cơ chế `OUTPUT` với cú pháp riêng.
+This example uses PostgreSQL syntax. SQL Server has an `OUTPUT` mechanism with its own syntax.
 
-Một tập kết quả do câu lệnh SQL trả trực tiếp và một tập generated keys lấy qua JDBC là hai đường ánh xạ cần được phân biệt. Tùy hệ quản trị và driver, chúng có thể có liên hệ ở tầng triển khai, nhưng ứng dụng không nên xem hai kiểu cấu hình MyBatis là một.
+A result set returned directly by SQL and generated keys retrieved via JDBC are two mapping paths that must be distinguished. Depending on the DBMS and driver, they may relate at the implementation layer, yet applications should not treat the two MyBatis configuration styles as identical.
 
-Nếu chọn ánh xạ dữ liệu trả trực tiếp từ lệnh ghi, hãy dùng cấu hình statement phù hợp với phiên bản MyBatis đang sử dụng, bao gồm việc nhận diện statement làm thay đổi dữ liệu và xử lý cache. Không chỉ gắn `RETURNING` vào một `<insert>` rồi mong giá trị trả về của Mapper tự biến thành ID.
+If choosing to map data returned directly from a write statement, use statement configuration suited to your MyBatis version, including flagging the statement as modifying data and handling cache appropriately. Do not just append `RETURNING` to an `<insert>` and expect the Mapper's return value to turn into the ID.
 
-### 8.3. Trigger và nhiều thao tác bên trong
+### 8.3. Triggers and Internal Side Effects
 
-Trigger có thể tạo dữ liệu phụ, gán khóa hoặc thay đổi các giá trị. Cần kiểm chứng rằng khóa driver trả thực sự thuộc dòng mà ứng dụng muốn nhận, nhất là khi schema có nhiều bước ghi dữ liệu phía máy chủ.
+Triggers can create auxiliary data, assign keys, or alter values. Verify that the key returned by the driver actually belongs to the row the application expects, especially when the schema runs multi-step server-side writes.
 
-Một kiểm thử với bảng không có trigger không đại diện đầy đủ cho bảng có trigger trong môi trường triển khai.
+A test against a triggerless table does not adequately represent a table with triggers in deployment.
 
-## 9. Các hệ quản trị gợi ra những câu hỏi khác nhau
+## 9. Different DBMSs Raise Different Questions
 
-Bảng dưới đây nêu hướng kiểm tra, không phải danh sách hỗ trợ tuyệt đối cho mọi phiên bản driver.
+The table below points out areas to verify rather than serving as an absolute compatibility matrix across all driver versions.
 
-| Hệ quản trị | Điểm thường cần kiểm chứng |
+| DBMS | Points Commonly Requiring Verification |
 | --- | --- |
-| MySQL/MariaDB | Khóa auto increment, nhiều dòng, batch được driver tối ưu, nhánh upsert hoặc bỏ qua xung đột |
-| PostgreSQL | Tập cột generated keys, cột khóa không đứng đầu bảng, nhu cầu chỉ rõ `keyColumn`, lựa chọn dùng `RETURNING` |
-| SQL Server | Identity, hành vi khi có trigger, lựa chọn giữa generated keys và dữ liệu trả qua `OUTPUT` |
-| Oracle Database | Cơ chế identity hoặc sequence, yêu cầu cột trả về của driver, phân biệt khóa nghiệp vụ cần nhận với định danh hàng nếu driver cung cấp loại giá trị khác |
-| Cơ sở dữ liệu trong bộ nhớ dùng kiểm thử | Khác biệt với máy chủ thật về cú pháp và generated keys, dù một chế độ tương thích được bật |
+| MySQL/MariaDB | Auto-increment keys, multi-row inserts, driver-optimized batches, upsert or conflict-skip branches |
+| PostgreSQL | Generated-keys column set, key column not first in table, need to specify `keyColumn`, option to use `RETURNING` |
+| SQL Server | Identity, behavior with triggers, choice between generated keys and `OUTPUT`-returned data |
+| Oracle Database | Identity or sequence mechanisms, driver's return-column requirements, distinguishing business keys from row identifiers if the driver returns a different value kind |
+| In-memory test databases | Differences from real servers in syntax and generated keys, even when compatibility mode is enabled |
 
-Ngay cả khi hai hệ quản trị dùng cùng ý tưởng “khóa tăng tự động”, API driver và dữ liệu trả về vẫn có thể khác. Tránh xây dựng một lớp trừu tượng chỉ dựa trên tên gọi chung này rồi bỏ kiểm thử trên hệ quản trị đích.
+Even when two DBMSs share the same "auto-incrementing key" concept, driver APIs and returned data can differ. Avoid building an abstraction layer solely around that generic label and skipping tests on the target DBMS.
 
-## 10. Giới hạn về kiểu dữ liệu của khóa
+## 10. Limits on Key Data Types
 
-Khóa đúng cột chưa đủ; kiểu dữ liệu cũng phải phù hợp.
+Picking the right column is not enough; the data type must fit as well.
 
-| Kiểu hoặc tình huống | Rủi ro cần xem xét |
+| Type or Scenario | Risk to Consider |
 | --- | --- |
-| `BIGINT` thông thường | Dùng `Integer` ở Java có thể tràn khi dữ liệu lớn |
-| Số nguyên không dấu có miền lớn hơn `Long` | `Long` có thể không chứa toàn bộ miền giá trị của cột |
-| Khóa số có độ chính xác lớn | Driver có thể cung cấp kiểu số cần được ánh xạ chính xác |
-| UUID hoặc kiểu riêng của hệ quản trị | Cần xác nhận kiểu JDBC thực tế và khả năng chuyển sang kiểu Java |
-| Giá trị nhận diện hàng đặc thù | Không được mặc định coi đó là khóa số của ứng dụng |
+| Standard `BIGINT` | Using `Integer` in Java risks overflow as data grows |
+| Unsigned integers exceeding `Long` range | `Long` may not cover the column's full value range |
+| High-precision numeric keys | Driver may supply a numeric type requiring exact mapping |
+| UUID or DBMS-specific types | Must verify actual JDBC type and conversion to the Java type |
+| Specialized row identifiers | Must not assume they are the application's numeric keys |
 
-`TypeHandler` có thể giúp chuyển từ kiểu JDBC sang kiểu Java khi cần. Nó không sửa được trường hợp driver trả sai cột, không có hàng khóa hoặc chỉ trả một phần khóa của batch.
+A `TypeHandler` can help convert from JDBC types to Java types when needed. It cannot fix cases where the driver returns the wrong column, omits key rows, or returns only partial keys in a batch.
 
-Với đối tượng nhận khóa, nên dùng kiểu tham chiếu như `Long` để phân biệt chưa được gán với giá trị mặc định của kiểu nguyên thủy. Đích nhận phải có khả năng cập nhật, chẳng hạn setter phù hợp.
+For the key-receiving object, prefer reference types like `Long` to distinguish unassigned state from primitive defaults. The target must be updatable, such as via an appropriate setter.
 
-## 11. Một phép thử JDBC để tách vấn đề driver khỏi Mapper
+## 11. A JDBC Probe to Separate Driver Issues from Mapper Issues
 
-Khi không rõ lỗi thuộc driver hay đường dẫn `keyProperty`, có thể dùng một kiểm thử tích hợp nhỏ gọi JDBC trực tiếp với cùng DataSource.
+When unsure whether a bug lies in the driver or the `keyProperty` path, use a small integration test calling JDBC directly with the same DataSource.
 
-Ví dụ dưới đây giả định bảng `customer_record` có `customer_id` được sinh bởi cơ sở dữ liệu:
+The example below assumes `customer_record` has a database-generated `customer_id`:
 
 ```java
 String sql = """
@@ -370,11 +370,11 @@ try (Connection connection = dataSource.getConnection()) {
         try (PreparedStatement statement = connection.prepareStatement(
                 sql, new String[] { "customer_id" })) {
             statement.setString(1, "driver-probe@example.com");
-            statement.setString(2, "Kiểm tra driver");
+            statement.setString(2, "Driver Probe");
 
             int rows = statement.executeUpdate();
             if (rows != 1) {
-                throw new IllegalStateException("Không thêm đúng một dòng");
+                throw new IllegalStateException("Did not insert exactly one row");
             }
 
             try (ResultSet keys = statement.getGeneratedKeys()) {
@@ -391,12 +391,12 @@ try (Connection connection = dataSource.getConnection()) {
                 }
 
                 if (!keys.next()) {
-                    throw new IllegalStateException("Không có hàng khóa");
+                    throw new IllegalStateException("No key row returned");
                 }
 
                 Object key = keys.getObject(1);
                 if (key == null) {
-                    throw new IllegalStateException("Khóa là NULL");
+                    throw new IllegalStateException("Key is NULL");
                 }
 
                 System.out.println(key.getClass().getName());
@@ -409,53 +409,53 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Ví dụ cần các lớp trong `java.sql` và DataSource đã được cấu hình. Mục đích là quan sát hình dạng dữ liệu driver trả trong môi trường kiểm thử.
+The example requires classes from `java.sql` and a configured DataSource. Its purpose is observing the shape of data returned by the driver in the test environment.
 
-Có thể tạo một phép thử riêng dùng `Statement.RETURN_GENERATED_KEYS` rồi so sánh số cột, tên cột và kiểu dữ liệu với dạng chỉ rõ `customer_id`. Mỗi phép thử phải quản lý giao dịch và dữ liệu riêng phù hợp.
+You can write a separate probe using `Statement.RETURN_GENERATED_KEYS` and compare column counts, column names, and data types against the explicit `customer_id` form. Each probe must manage its own transaction and test data appropriately.
 
-Kết quả giúp khoanh vùng:
+The results narrow down the fault:
 
 ```text
-JDBC trực tiếp không trả khóa đúng
-    -> xem SQL, schema, cơ sở dữ liệu, driver và thuộc tính kết nối
+Direct JDBC does not return the right key
+    -> check SQL, schema, database, driver, and connection properties
 
-JDBC trực tiếp trả đúng nhưng MyBatis không gán được
-    -> xem keyProperty, @Param, keyColumn, kiểu thuộc tính và cấu hình statement
+Direct JDBC returns the right key, yet MyBatis fails to assign it
+    -> check keyProperty, @Param, keyColumn, property type, and statement config
 ```
 
-Không đưa cả phép thử JDBC thủ công lẫn Mapper vào cùng luồng thêm khách hàng. Đây là công cụ chẩn đoán, không phải một cơ chế nhận khóa thứ hai trong nghiệp vụ.
+Do not put both manual JDBC probes and Mapper calls in the same customer-creation flow. This is a diagnostic tool, not a secondary key-retrieval mechanism in business code.
 
-## 12. Giao dịch không đồng nghĩa với việc đã nhận khóa
+## 12. Transactions Are Not Synonymous with Receiving a Key
 
-Một câu `INSERT` có thể trả ID trước khi commit. Điều này cho phép dùng ID để tạo bản ghi con trong cùng giao dịch, nhưng không chứng minh toàn bộ nghiệp vụ đã thành công.
+An `INSERT` statement may return an ID before commit. This lets you use the ID to create child records within the same transaction, yet does not prove the overall business operation succeeded.
 
 ```text
-INSERT thành công
-    -> driver trả khóa
-    -> MyBatis gán ID
-    -> lệnh tiếp theo lỗi
+INSERT succeeds
+    -> driver returns key
+    -> MyBatis assigns ID
+    -> subsequent command fails
     -> rollback
 ```
 
-Sau rollback:
+After rollback:
 
-- Dòng dữ liệu có thể chưa từng trở thành dữ liệu đã commit.
-- ID trên đối tượng Java vẫn có thể còn nguyên.
-- Bộ sinh khóa có thể đã tiêu thụ một giá trị, tạo khoảng trống trong dãy.
+- The row may never have become committed data.
+- The ID on the Java object may still remain intact.
+- The key generator may have consumed a value, creating a gap in the series.
 
-Trong Spring Boot, Mapper cần tham gia đúng DataSource và transaction manager. Nếu tự mở một kết nối khác để truy vấn “khóa cuối cùng”, bạn có thể đã rời ngữ cảnh kết nối tạo ra khóa.
+In Spring Boot, Mappers must participate in the right DataSource and transaction manager. If you manually open another connection to query "the last key," you may have left the connection context that produced the key.
 
-Các hàm hoặc truy vấn lấy giá trị cuối cùng theo phiên kết nối, nếu được dùng trong một chiến lược riêng, phải tuân thủ đúng phạm vi mà hệ quản trị quy định. Không gọi chúng qua một phiên độc lập rồi coi kết quả là khóa của lệnh Mapper trước đó.
+Session-scoped "last value" functions or queries, if used in a specific strategy, must adhere strictly to the scope defined by the DBMS. Do not invoke them through an independent session and treat the result as the key of a prior Mapper command.
 
-Không dùng `SELECT MAX(id)` để tìm khóa vừa tạo. Mức cô lập giao dịch không tự biến cách này thành một giao thức nhận khóa phù hợp cho mọi tình huống chèn đồng thời.
+Do not use `SELECT MAX(id)` to locate the newly created key. Transaction isolation levels do not turn this approach into a suitable key-retrieval protocol under concurrent inserts.
 
-## 13. Khi generated keys không đáp ứng được nhu cầu
+## 13. When Generated Keys Do Not Meet Requirements
 
-### 13.1. Lấy sequence trước bằng `selectKey`
+### 13.1. Fetching a Sequence Beforehand with `selectKey`
 
-Nếu thiết kế chủ động lấy số sequence trước rồi truyền vào `INSERT`, có thể chọn `selectKey`.
+If the design proactively fetches a sequence number beforehand to pass into `INSERT`, `selectKey` can be chosen.
 
-Ví dụ PostgreSQL với một thiết kế bảng dùng khóa số do ứng dụng truyền sau khi lấy sequence:
+PostgreSQL example with a table design using numeric keys supplied by the application after fetching a sequence:
 
 ```sql
 CREATE SEQUENCE customer_id_seq;
@@ -480,46 +480,46 @@ CREATE TABLE customer_record (
 </insert>
 ```
 
-Ví dụ giả định một POJO không bọc `@Param` ở cấp gốc. Nếu tham số có tên, đường dẫn cần được sửa tương ứng.
+The example assumes a POJO without `@Param` wrapping at the root. If the parameter is named, update the path accordingly.
 
-Đây là một chiến lược khác với generated keys, dùng schema khác ví dụ identity phía trên. Không thêm nó vào statement đang dùng khóa identity theo cách máy chủ cấm truyền ID và cũng không dùng như cơ chế dự phòng ngầm bên cạnh `useGeneratedKeys`.
+This is a different strategy from generated keys, using a different schema than the identity example above. Do not add it to a statement using an identity column where the server forbids passing IDs, nor use it as an implicit fallback alongside `useGeneratedKeys`.
 
-Lấy sequence trước vẫn có thể tạo khoảng trống nếu thao tác sau đó thất bại.
+Pre-fetching sequences can still leave gaps if subsequent operations fail.
 
-### 13.2. Dùng cú pháp trả dữ liệu của hệ quản trị
+### 13.2. Using the DBMS's Data-Returning Syntax
 
-Nếu cần nhận nhiều giá trị do máy chủ tạo, cú pháp như `RETURNING` hoặc `OUTPUT` có thể phù hợp. Cần cấu hình MyBatis để ánh xạ đúng tập kết quả và quản lý tác động ghi theo khả năng của phiên bản đang dùng.
+If needing multiple server-generated values, syntax like `RETURNING` or `OUTPUT` may fit. Configure MyBatis to map the result set accurately and manage write side effects according to your MyBatis version's capabilities.
 
-### 13.3. Sinh ID tại ứng dụng
+### 13.3. Generating IDs in the Application
 
-Với một thiết kế đã chọn khóa do ứng dụng tạo, chẳng hạn UUID, ứng dụng biết khóa trước khi ghi và có thể truyền trực tiếp vào SQL. Lựa chọn này cần phù hợp kiểu cột, ràng buộc duy nhất, kích thước chỉ mục và nhu cầu nghiệp vụ.
+With a design choosing application-assigned keys such as UUIDs, the application knows the key before writing and can pass it directly in SQL. This choice must suit column types, unique constraints, index sizing, and business needs.
 
-Không thay đổi toàn bộ mô hình khóa chỉ để che một lỗi cấu hình `keyProperty`. Trước hết cần biết giới hạn thực tế đang nằm ở đâu.
+Do not overhaul the entire key model just to mask a `keyProperty` configuration mistake. Identify where the actual limitation lies first.
 
-## 14. Thiết kế kiểm thử tương thích có ý nghĩa
+## 14. Designing Meaningful Compatibility Tests
 
-Mock Mapper không kiểm tra được generated keys của driver. Một kiểm thử chỉ chạy trên cơ sở dữ liệu trong bộ nhớ cũng có thể bỏ sót hành vi của môi trường triển khai.
+Mocking a Mapper cannot test the driver's generated keys. A test running solely on an in-memory database can also miss behaviors of the deployment environment.
 
-Bộ ca kiểm thử nên bám vào tính năng mà ứng dụng dùng:
+The test suite should cover features the application uses:
 
-| Ca kiểm thử | Điều cần xác nhận |
+| Test Case | What to Verify |
 | --- | --- |
-| `INSERT` đơn | Có ID, đúng kiểu, đọc lại đúng bản ghi |
-| Cột khóa không đứng đầu bảng | `keyColumn` chọn đúng cột trong môi trường đích |
-| Tham số có `@Param` | Gán đúng đối tượng, chẳng hạn `customer.id` |
-| Một `INSERT` nhiều dòng | Đủ khóa và đúng ánh xạ giữa ID với dữ liệu từng dòng |
-| Batch | Khóa có sau thực thi batch, đủ cho từng đối tượng |
-| Upsert hoặc bỏ qua xung đột | Mỗi nhánh có kết quả đúng theo hợp đồng nghiệp vụ |
-| Trigger/default thực tế | Giá trị nhận phản ánh đúng khóa cần dùng |
-| Rollback | Dữ liệu không commit dù đối tượng có thể còn ID |
-| Chèn đồng thời | Mỗi yêu cầu nhận đúng khóa của chính nó |
+| Single `INSERT` | ID present, right type, reads back the exact record |
+| Key column not first in table | `keyColumn` selects the right column in target environment |
+| `@Param`-annotated parameter | Assigns to the right object, such as `customer.id` |
+| Single multi-row `INSERT` | Complete keys and accurate mapping between IDs and row payloads |
+| Batching | Keys available after batch execution, complete for all objects |
+| Upsert or conflict skipping | Each branch yields results per business contract |
+| Real triggers/defaults | Received values reflect the intended keys |
+| Rollback | Data does not commit even though objects may retain IDs |
+| Concurrent inserts | Each request receives its own key |
 
-Một phần xác nhận tối thiểu trong JUnit:
+A minimal JUnit verification snippet:
 
 ```java
 Customer customer = new Customer(
     "compatibility-test@example.com",
-    "Kiểm thử tương thích"
+    "Compatibility Test"
 );
 
 assertNull(customer.getId());
@@ -534,58 +534,58 @@ assertNotNull(loaded);
 assertEquals(customer.getEmail(), loaded.getEmail());
 ```
 
-Đoạn này giả định có POJO với `id`, `email`, `displayName`, Mapper thật và fixture cơ sở dữ liệu. Với batch, thời điểm kiểm tra và cách đọc số dòng phải được điều chỉnh theo cơ chế batch.
+This snippet assumes a POJO with `id`, `email`, `displayName`, a real Mapper, and database fixtures. With batching, check timing and how row counts are read must be adjusted for batch mechanics.
 
-Điểm quan trọng là kiểm tra mối liên hệ ID với dữ liệu vừa ghi. Không chỉ kiểm tra ID dương, khác `null` hoặc khác ID trước đó.
+What matters is verifying the link between the ID and newly written data. Do not merely assert the ID is positive, non-`null`, or different from the prior ID.
 
-### Khi nào cần chạy lại?
+### When to Re-Run?
 
-Những thay đổi sau có thể làm giả định cũ không còn đúng:
+The following changes can invalidate prior assumptions:
 
-- Đổi hoặc nâng cấp JDBC driver.
-- Nâng cấp hệ quản trị hoặc MyBatis.
-- Bật tùy chọn tối ưu batch của driver.
-- Chuyển từ chèn đơn sang nhiều dòng hoặc batch.
-- Thêm trigger, đổi cột khóa, đổi cách sinh khóa.
-- Đổi sang một DataSource hoặc đường kết nối khác.
+- Changing or upgrading the JDBC driver.
+- Upgrading the DBMS or MyBatis.
+- Enabling driver batch-optimization options.
+- Switching from single inserts to multi-row inserts or batching.
+- Adding triggers, changing key columns, or changing key-generation methods.
+- Switching to a different DataSource or connection path.
 
-Cần ghi nhận phiên bản thực tế và thuộc tính kết nối liên quan trong kết quả kiểm thử, đồng thời tránh đưa thông tin xác thực vào log.
+Record actual versions and relevant connection properties in test outputs while avoiding logging credentials.
 
-## 15. Quy trình lựa chọn cơ chế nhận khóa
+## 15. Process for Choosing a Key-Retrieval Mechanism
 
-Có thể dùng trình tự sau cho một nhu cầu mới:
+You can follow this sequence for a new requirement:
 
-1. Xác định khóa do ứng dụng hay cơ sở dữ liệu sinh.
-2. Nếu cơ sở dữ liệu sinh, bắt đầu bằng statement đơn và một đối tượng có đích nhận rõ ràng.
-3. Khai báo `useGeneratedKeys`, `keyProperty` và `keyColumn` phù hợp.
-4. Kiểm chứng trên đúng hệ quản trị, driver và schema.
-5. Chỉ mở rộng sang nhiều dòng hoặc batch sau khi có ca kiểm thử riêng.
-6. Nếu driver không đáp ứng, chọn một chiến lược khác có hợp đồng rõ ràng.
-7. Giữ kiểm thử đó khi nâng cấp hoặc tối ưu hiệu năng.
+1. Determine whether keys are generated by the application or the database.
+2. If database-generated, start with a single statement and one object with a clear assignment target.
+3. Declare `useGeneratedKeys`, `keyProperty`, and `keyColumn` appropriately.
+4. Verify on the target DBMS, driver, and schema.
+5. Expand to multi-row inserts or batching only after dedicated test cases exist.
+6. If the driver falls short, choose an alternative strategy with an explicit contract.
+7. Retain those tests during upgrades or performance tuning.
 
-Cách lựa chọn này tránh việc xem một tùy chọn tăng tốc là thay đổi thuần hiệu năng. Nếu tối ưu batch làm thay đổi hành vi khóa trả về, nó cũng làm thay đổi tính đúng đắn của ứng dụng.
+This selection process prevents treating a speedup option as purely a performance change. If a batch optimization alters key-return behavior, it also alters application correctness.
 
-## 16. Bài thực hành
+## 16. Practice Exercise
 
-Với hệ quản trị và JDBC driver của dự án:
+Using your project's DBMS and JDBC driver:
 
-1. Ghi nhận tên, phiên bản driver và máy chủ bằng JDBC metadata.
-2. Tạo một bảng có cột khóa sinh và một trường phân biệt duy nhất như email.
-3. Viết statement MyBatis chèn đơn rồi nhận khóa vào POJO.
-4. Dùng khóa đó truy vấn lại và xác nhận đúng email.
-5. Nếu driver hỗ trợ, so sánh yêu cầu generated keys chung với yêu cầu chỉ rõ tên cột.
-6. Thử nhiều dòng và batch bằng các ca độc lập; kiểm tra đủ khóa và đúng dữ liệu từng dòng.
-7. Rollback một thao tác đã nhận ID và quan sát trạng thái còn lại trên đối tượng Java.
-8. Ghi rõ những kiểu lệnh đã được kiểm chứng và những kiểu lệnh chưa được sử dụng.
+1. Record the driver and server names and versions via JDBC metadata.
+2. Create a table with a generated key column and a unique distinguishing field such as email.
+3. Write a single-insert MyBatis statement and retrieve the key into a POJO.
+4. Query back using that key and verify the matching email.
+5. If the driver supports it, compare generic generated-keys requests against column-name requests.
+6. Test multi-row inserts and batching in independent cases; verify complete keys and per-row data accuracy.
+7. Roll back an operation that already received an ID and observe the remaining state on the Java object.
+8. Document which statement forms were verified and which remain unused.
 
-Bạn hoàn thành bài khi giải thích được vì sao `supportsGetGeneratedKeys()` không thay thế kiểm thử tích hợp, vì sao driver hỗ trợ batch chưa chắc trả đủ batch generated keys, và khi nào cần cân nhắc một cơ chế khác.
+You complete the exercise when you can explain why `supportsGetGeneratedKeys()` does not replace integration tests, why a driver supporting batch updates does not necessarily return complete batch generated keys, and when to consider an alternative mechanism.
 
-## 17. Các điểm cần ghi nhớ
+## 17. Key Takeaways
 
-- Khả năng nhận khóa thuộc về tổ hợp cơ sở dữ liệu, schema, driver, SQL và kiểu thực thi cụ thể.
-- `useGeneratedKeys` yêu cầu JDBC trả khóa; MyBatis không thể tự suy ra khóa bị thiếu.
-- Cần xác nhận cột, kiểu dữ liệu, số hàng và thứ tự của generated keys.
-- `keyColumn` giúp chỉ rõ cột nhưng vẫn phụ thuộc hỗ trợ của driver.
-- Chèn đơn, nhiều dòng, batch, upsert và lệnh có trigger là những ca cần kiểm tra riêng.
-- Khóa đã gán trên đối tượng không chứng minh giao dịch đã commit.
-- Khi generated keys không phù hợp, chọn chiến lược khác có chủ đích và tiếp tục kiểm thử trên hệ quản trị đích.
+- Key-retrieval capability belongs to the specific combination of database, schema, driver, SQL, and execution mode.
+- `useGeneratedKeys` asks JDBC to return keys; MyBatis cannot deduce missing keys on its own.
+- Verify columns, data types, row counts, and order of generated keys.
+- `keyColumn` helps specify columns yet still depends on driver support.
+- Single inserts, multi-row inserts, batching, upserts, and trigger-backed writes must be tested separately.
+- A key assigned onto an object does not prove the transaction committed.
+- When generated keys do not fit, pick another strategy intentionally and continue testing against the target DBMS.

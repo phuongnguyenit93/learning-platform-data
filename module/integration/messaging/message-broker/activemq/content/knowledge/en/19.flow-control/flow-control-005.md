@@ -1,127 +1,127 @@
-# consumerWindowSize, producerWindowSize và cơ chế credit của Artemis Core client
+# Artemis Core Client `consumerWindowSize`, `producerWindowSize`, and Credit Mechanics
 
-> **Chương:** Điều tiết lưu lượng  
-> **Phạm vi:** Apache ActiveMQ **Artemis 2.57.x**, giao thức **Core** với Java/JMS (`jakarta.jms`). Bài tập trung vào window/credit giữa Artemis broker và Core client, không đi sâu lại vào acknowledgment, transaction, paging hay DLQ. ActiveMQ Classic/OpenWire và AMQP có cơ chế flow control khác; không dùng trực tiếp các quy tắc credit này để suy diễn hành vi của chúng.
+> **Chapter:** Flow Control  
+> **Scope:** Apache ActiveMQ **Artemis 2.57.x**, **Core** protocol with Java/JMS (`jakarta.jms`). This lesson focuses on windows/credits between the Artemis broker and Core client, without diving deep again into acknowledgments, transactions, paging, or DLQs. ActiveMQ Classic/OpenWire and AMQP have different flow control mechanisms; do not directly apply these credit rules to infer their behavior.
 
-## 1. Hai hướng truyền dữ liệu, hai ngân sách credit khác nhau
+## 1. Two Data Transfer Directions, Two Different Credit Budgets
 
-Trong một luồng queue bất đồng bộ, backlog có thể xuất hiện tại broker, nhưng cũng có thể nằm trong bộ đệm client. Nếu một consumer chậm đã nhận trước hàng trăm message vào buffer, consumer nhanh khác **không thể lấy ngay** những message đó dù broker vẫn còn sức xử lý. Ở hướng ngược lại, một producer có thể gửi nhanh hơn tốc độ broker lưu/xử lý; nếu không có cơ chế hãm, các bộ đệm mạng và server tăng không kiểm soát.
+In an asynchronous queue flow, backlogs can accumulate on the broker, or sit inside client buffers. If a slow consumer has pre-received hundreds of messages into its buffer, a faster consumer **cannot immediately grab** those messages even though the broker still has capacity. In the reverse direction, a producer may send faster than the broker can store/process; without a throttling mechanism, network and server buffers grow without bound.
 
-Artemis Core xử lý hai tình huống bằng **credit theo byte**:
+Artemis Core handles both scenarios using **byte-based credits**:
 
 ```text
-                 DÒNG CONSUMER (broker -> client)
-      broker queue  ──── messages (tốn credit) ────▶ [client buffer] -> receive()
-                    ◀── bổ sung consumer credit ──
+                 CONSUMER FLOW (broker -> client)
+      broker queue  ──── messages (consume credit) ────▶ [client buffer] -> receive()
+                    ◀── replenish consumer credit ────
                        consumerWindowSize
 
-                 DÒNG PRODUCER (client -> broker)
-      producer      ──── messages (tốn credit) ────▶ broker address/queue
-                    ◀── cấp thêm producer credit ───
+                 PRODUCER FLOW (client -> broker)
+      producer      ──── messages (consume credit) ────▶ broker address/queue
+                    ◀── grant more producer credit ────
                        producerWindowSize
 ```
 
-| Thuộc tính | Hướng được điều tiết | Phạm vi | Trả lời câu hỏi |
+| Property | Regulated Direction | Scope | Question Answered |
 |---|---|---|---|
-| `consumerWindowSize` | **Broker → consumer** | Buffer/credit cho từng Core consumer | Broker được đẩy trước bao nhiêu **byte** đến một consumer? |
-| `producerWindowSize` | **Producer → broker** | Credit của Core producer theo address | Producer được gửi bao nhiêu **byte** trước khi phải xin thêm credit? |
-| `max-size-bytes` + `address-full-policy` | Broker kiểm soát tài nguyên **address** | Mọi queue/binding thuộc address | Khi address đầy, broker **PAGE/BLOCK/FAIL/DROP** như thế nào? |
+| `consumerWindowSize` | **Broker → consumer** | Buffer/credit per Core consumer | How many **bytes** may the broker pre-push to a consumer? |
+| `producerWindowSize` | **Producer → broker** | Core producer credit per address | How many **bytes** may the producer send before requesting more credit? |
+| `max-size-bytes` + `address-full-policy` | Broker controls **address** resources | All queues/bindings on the address | When the address is full, how does the broker **PAGE/BLOCK/FAIL/DROP**? |
 
-**Không nhầm các đơn vị:** window là **byte**, không phải số message, số lần giao hay mili giây. Payload 2 KiB không nhất thiết chiếm chính xác 2.048 byte credit vì còn phần header/encoding và cách implementation định lượng message. Window cũng không phải giới hạn cứng cho toàn bộ heap của client hoặc tổng bộ nhớ broker.
+**Do not confuse units:** windows are in **bytes**, not message counts, delivery counts, or milliseconds. A 2 KiB payload does not necessarily consume exactly 2,048 bytes of credit because of headers/encoding and implementation accounting. Nor is a window a hard cap on total client heap or total broker memory.
 
-## 2. Consumer credit: vì sao broker có thể giao trước khi Java gọi receive?
+## 2. Consumer Credit: Why Can the Broker Deliver Before Java Calls `receive`?
 
-### 2.1. Vòng đời của credit
+### 2.1. Credit Lifecycle
 
-Core consumer có một ngân sách credit. Khi consumer được phép nhận message, broker dispatch các message tương ứng với credit còn lại; phía client đưa chúng vào **buffer** để `receive()` hoặc `MessageListener` lấy khi sẵn sàng. Khi client lấy/xử lý dữ liệu và giải phóng phần buffer đã dùng, client bổ sung credit để broker tiếp tục đẩy message.
+A Core consumer holds a credit budget. When the consumer is eligible to receive, the broker dispatches messages up to its remaining credit; the client places them into a **buffer** for `receive()` or a `MessageListener` to consume when ready. As the client consumes/processes data and frees buffer space, it replenishes credit so the broker can continue pushing messages.
 
 ```text
-Thời điểm          Credit giả định       Hành động
+Time               Hypothetical Credit   Action
 -----------------------------------------------------------------------
-t0                 64 KiB               client đăng ký consumer
-t1                 48 KiB               broker đã giao ~16 KiB dữ liệu
-t2                 16 KiB               broker giao thêm ~32 KiB
-t3                 gần hết              client tạm thời không nhận thêm
-t4                 tăng trở lại          Java nhận dữ liệu, client cấp thêm credit
-t5                 được phép dispatch   broker tiếp tục gửi
+t0                 64 KiB                client registers consumer
+t1                 48 KiB                broker delivers ~16 KiB of data
+t2                 16 KiB                broker delivers ~32 KiB more
+t3                 nearly empty          client temporarily receives no more
+t4                 rises again           Java reads data, client grants credit
+t5                 dispatch allowed      broker resumes sending
 ```
 
-Đây là **sơ đồ cơ chế**, không phải công thức chính xác cho từng gói tin. Artemis có thể gom credit request, hỗ trợ message lớn và đặt ngưỡng tối ưu nhằm tránh mỗi message cần một lượt mạng. Điểm quan trọng: **credit điều khiển việc dispatch vào client buffer**, còn **commit/ACK điều khiển thời điểm broker coi message đã được xử lý**. Hai khái niệm này không đồng nhất.
+This is a **conceptual diagram**, not an exact per-packet formula. Artemis can batch credit requests, handle large messages, and apply optimization thresholds to avoid a network round trip for every message. Key distinction: **credit controls dispatching into the client buffer**, while **commit/ACK controls when the broker considers a message processed**. These two concepts are not identical.
 
-### 2.2. Ba chế độ của `consumerWindowSize`
+### 2.2. Three Modes of `consumerWindowSize`
 
-| Giá trị | Hành vi | Trường hợp sử dụng |
+| Value | Behavior | When to Use |
 |---|---|---|
-| `-1` | Không giới hạn buffer prefetch bằng window (unbounded) | Chỉ cân nhắc với consumer rất nhanh, message/lưu lượng đã được kiểm soát; có nguy cơ cạn heap |
-| `0` | Không prefetch vào buffer của consumer; lấy message theo nhu cầu | Consumer xử lý chậm, nhiều competing consumers, muốn hạn chế message bị giữ ở client |
-| `> 0` | Cấp một window theo byte, có prefetch giới hạn | Thường là lựa chọn cân bằng throughput/heap/độ công bằng |
+| `-1` | Unbounded prefetch buffer via window | Consider only for very fast consumers with controlled messages/traffic; risks heap exhaustion |
+| `0` | No prefetching into consumer buffer; fetches messages on demand | Slow consumers, multiple competing consumers, minimizing client-held messages |
+| `> 0` | Grants a byte window with bounded prefetch | Usually balances throughput, heap, and fairness |
 
-**Mặc định Artemis Core 2.57.0 là 1.048.576 byte (1 MiB)** nếu không bị override bởi `default-consumer-window-size` trên address hoặc cấu hình explicit ở client. Không có một window tối ưu chung: message vài trăm byte, payload 64 KiB và consumer gọi HTTP 200 ms có đặc tính rất khác nhau.
+**The Artemis Core 2.57.0 default is 1,048,576 bytes (1 MiB)** unless overridden by `default-consumer-window-size` on the address or configured explicitly on the client. There is no single universally optimal window: a few-hundred-byte message, a 64 KiB payload, and a consumer making 200 ms HTTP calls have very different profiles.
 
-`consumerWindowSize=0` **không có nghĩa không bao giờ có message in-flight**. Nó ngăn việc *giữ trước hàng loạt message trong client buffer*; một message vẫn có thể đã được dispatch và đang được `receive()`/listener xử lý. Khi transaction chưa commit hoặc client rớt mạng, broker vẫn phải xử lý redelivery theo chính sách.
+`consumerWindowSize=0` **does not mean there can never be an in-flight message**. It prevents *pre-buffering batches of messages in the client buffer*; a message can still be dispatched and actively handled by `receive()`/listener. If a transaction has not committed or the client drops its connection, the broker must still handle redelivery per policy.
 
-### 2.3. Ví dụ hai competing consumers: một nhanh, một chậm
+### 2.3. Example of Two Competing Consumers: One Fast, One Slow
 
-Giả sử cùng queue `lab.flow.share` có hai consumer:
+Suppose queue `lab.flow.share` has two consumers:
 
-- **Fast** xử lý mỗi message rất nhanh.
-- **Slow** mất 120 ms cho mỗi message vì một công việc giả lập.
+- **Fast** processes each message very quickly.
+- **Slow** takes 120 ms per message due to simulated work.
 
-Với window 1 MiB, broker có thể prefetch lượng message đáng kể vào buffer Slow trước khi nó kịp xử lý. Lúc đó Fast có thể rảnh trong khi Slow vẫn giữ backlog **đã dispatch**. Với `consumerWindowSize=0`, Slow không giữ trước nhiều message; những message chưa giao còn trên broker để Fast có cơ hội nhận.
+With a 1 MiB window, the broker can prefetch a sizable batch into Slow's buffer before it can finish them. Fast may sit idle while Slow holds a **dispatched** backlog. With `consumerWindowSize=0`, Slow does not hoard messages ahead of time; undelivered messages stay on the broker so Fast can pick them up.
 
-| Chỉ số | Window lớn | Window 0 |
+| Metric | Large Window | Window 0 |
 |---|---|---|
-| Throughput khi **một consumer nhanh** | Thường cao nhờ ít round trip | Có thể thấp hơn do lấy message theo nhu cầu |
-| Competing consumers khác tốc độ | Có thể xảy ra phân phối lệch, client chậm ôm backlog | Thường công bằng với năng lực xử lý hơn |
-| Bộ nhớ client | Tăng theo số consumer, kích thước window và metadata | Giảm prefetch; không xóa các bộ nhớ khác |
-| Message đang delivering nhưng chưa ACK | Có thể nhiều vì prefetch/transaction | Thường ít hơn |
+| Throughput with **one fast consumer** | Usually higher due to fewer round trips | Can be lower due to on-demand fetching |
+| Competing consumers at different speeds | Skewed distribution possible; slow client hoards backlog | Usually fairer relative to processing capacity |
+| Client memory | Scales with consumer count, window size, and metadata | Eliminates prefetch buffer; does not remove other memory |
+| Messages delivering but unACKed | Can be high due to prefetch/transactions | Usually lower |
 
-**Phân phối không được bảo đảm theo một tỷ lệ 50/50.** Với consumer có tốc độ xử lý khác nhau, mục tiêu thường là **không để consumer nhanh ngồi chờ vì message đã bị giao trước cho consumer chậm**, chứ không buộc mỗi consumer phải nhận bằng nhau. Từ đó phải benchmark trên workload thật.
+**Distribution is not guaranteed to be 50/50.** With consumers running at different speeds, the goal is usually **to avoid leaving fast consumers idle while messages sit pre-dispatched to slow ones**, not to force identical counts per consumer. Benchmark on real workloads from there.
 
-## 3. Producer credit: khi nào send bị hãm?
+## 3. Producer Credit: When Are Sends Throttled?
 
-Core producer tiêu thụ **byte credit** khi gửi message tới một address. Khi sắp cạn, client xin thêm; broker phân bổ credit dựa trên cấu hình address và tài nguyên khả dụng. Khi không được cấp đủ, lời gọi `send` có thể **chờ** cho đến khi nhận được thêm credit.
+A Core producer consumes **byte credits** when sending messages to an address. When running low, the client requests more; the broker allocates credit based on address settings and available resources. When insufficient credit is granted, the `send` call may **wait** until more credit arrives.
 
 ```text
 Producer                  Broker (address lab.flow.block)
    | -- request credits --> |
    | <-- grant credits ---- |
-   | -- SEND bytes -------> |  address dùng thêm bộ nhớ
-   | -- SEND bytes -------> |  address gần max-size-bytes
+   | -- SEND bytes -------> |  address uses more memory
+   | -- SEND bytes -------> |  address nears max-size-bytes
    | -- request credits --> |
-   |    (không cấp tiếp khi address đang đầy + BLOCK)
-   | [producer chờ]         |  consumer chưa giải phóng chỗ
+   |    (no more granted when address is full + BLOCK)
+   | [producer waits]       |  consumers have not freed space
    |                        |
-   |           consumer ACK -> address có thêm headroom
+   |           consumer ACK -> address gains headroom
    | <-- grant credits ---- |
-   | -- SEND tiếp --------> |
+   | -- resume SEND ------> |
 ```
 
-### 3.1. Mặc định và các giá trị hợp lệ
+### 3.1. Default and Valid Values
 
-Artemis 2.57.0 đặt `ActiveMQClient.DEFAULT_PRODUCER_WINDOW_SIZE = 65536` (**64 KiB**). Giá trị này có thể đặt ở URI `producerWindowSize` hoặc `ServerLocator.setProducerWindowSize(...)`:
+Artemis 2.57.0 sets `ActiveMQClient.DEFAULT_PRODUCER_WINDOW_SIZE = 65536` (**64 KiB**). This can be set via URI `producerWindowSize` or `ServerLocator.setProducerWindowSize(...)`:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `-1` | Vô hiệu hóa cơ chế producer flow control theo window; rủi ro client đẩy quá nhanh, không nên dùng để “chữa” nghẽn broker |
-| `> 0` | Kích thước byte credit được request cho producer; điều chỉnh mức dữ liệu đang truyền/chờ trên connection |
-| `0` | **Không phải giá trị hợp lệ** của `setProducerWindowSize`; đừng suy diễn từ consumerWindowSize=0 |
+| `-1` | Disables window-based producer flow control; risks clients pushing too fast, never use to "fix" broker congestion |
+| `> 0` | Credit byte size requested for the producer; regulates data in transit/waiting on the connection |
+| `0` | **Invalid value** for `setProducerWindowSize`; do not extrapolate from `consumerWindowSize=0` |
 
-Window nhỏ làm credit request diễn ra thường xuyên hơn, tăng chi phí điều phối và có thể giảm throughput. Window lớn giảm một số round trip nhưng làm tăng lượng dữ liệu **có khả năng đã được phép gửi** trước khi broker dừng cấp thêm credit. Không lấy nó làm giới hạn tuyệt đối cho số message đã lưu trên disk.
+A smaller window causes more frequent credit requests, raising coordination overhead and potentially lowering throughput. A larger window cuts some round trips but increases how much data **may already be authorized for sending** before the broker stops granting credits. Do not use it as an absolute cap on messages stored on disk.
 
-### 3.2. Cần `address-full-policy=BLOCK` để quan sát blocking thật
+### 3.2. `address-full-policy=BLOCK` Is Required to Observe True Blocking
 
-Trong `broker.xml` của **broker Artemis lab**, đặt policy dành riêng cho một address:
+In the **lab Artemis broker's** `broker.xml`, configure a policy for one specific address:
 
 ```xml
-<!-- Fragment bên trong <address-settings> đã có. -->
+<!-- Fragment inside existing <address-settings>. -->
 <address-setting match="lab.flow.block">
     <max-size-bytes>65536</max-size-bytes>
     <address-full-policy>BLOCK</address-full-policy>
 </address-setting>
 ```
 
-Và queue ANYCAST tường minh trong `<addresses>`:
+And an explicit ANYCAST queue inside `<addresses>`:
 
 ```xml
 <address name="lab.flow.block">
@@ -131,27 +131,27 @@ Và queue ANYCAST tường minh trong `<addresses>`:
 </address>
 ```
 
-Ở ví dụ này, khi broker thấy address đạt giới hạn 64 KiB và không còn khả năng cấp thêm credit, producer có thể bị **block**. Nếu consumer xử lý/ACK message, address giải phóng tài nguyên và broker cấp credit để producer tiếp tục.
+In this example, when the broker sees the address hit its 64 KiB limit and can no longer grant credits, the producer can be **blocked**. Once consumers process/ACK messages, the address frees resources and the broker grants credits so the producer can resume.
 
-**Chính sách đầy address là cơ chế riêng:** `PAGE` cho phép broker đẩy message ra paging store thay vì chủ động chặn theo ngưỡng memory; `FAIL` trả lỗi; `DROP` bỏ message. Tài liệu bản cũ có thể mô tả default khác. Với bài thử, **đặt `BLOCK` rõ ràng**, không suy từ mặc định; đọc cấu hình hiệu lực của phiên bản triển khai.
+**Address-full policies are a separate mechanism:** `PAGE` lets the broker push messages to the paging store rather than actively blocking at the memory threshold; `FAIL` returns errors; `DROP` discards messages. Older documentation may describe different defaults. For tests, **set `BLOCK` explicitly** rather than guessing defaults; check the effective configuration of your deployed version.
 
-#### Credit không phải một hàng rào cứng bảo đảm `AddressSize ≤ max-size-bytes`
+#### Credit Is Not a Hard Fence Guaranteeing `AddressSize ≤ max-size-bytes`
 
-Vì credit được cấp cho **từng producer**, các producer đồng thời có thể đã nhận credit rồi cùng gửi trong khi address chỉ vừa đạt ngưỡng. Tài liệu Artemis đưa ra mức vượt xấp xỉ có thể phụ thuộc:
+Because credits are granted **per producer**, concurrent producers may already hold granted credits and send simultaneously just as the address hits its threshold. Artemis documentation notes an approximate overshoot depending on:
 
 ```text
-số producer trên address × producerWindowSize
+number of producers on address × producerWindowSize
 ```
 
-Ví dụ bốn producer với window 16 KiB có thể làm lượng message đã được phép gửi lớn hơn ngưỡng khoảng vài chục KiB trong một số thời điểm. Đây là **ước lượng tình huống**, không phải phép cộng luôn đúng hoặc cam kết giá trị chính xác; kích thước message, thời điểm cấp credit và cơ chế tính tài nguyên còn ảnh hưởng.
+For example, four producers with 16 KiB windows can allow authorized data to exceed the threshold by tens of KiB at certain moments. This is a **situational estimate**, not an always-exact formula or value guarantee; message sizes, credit grant timing, and resource accounting also matter.
 
-Khi yêu cầu hard limit, cần policy và quy trình bảo vệ riêng; không sử dụng window credit như một quota bảo mật. Broker cũng giả định client Core tuân thủ credit; một client không tuân thủ giao thức có thể gây tải ngoài dự kiến.
+When a hard limit is required, use dedicated policies and safeguards; never treat window credits as a security quota. The broker also assumes Core clients honor credits; a non-compliant client can impose unexpected load.
 
-## 4. Cấu hình Core client: URI, JNDI và API
+## 4. Configuring the Core Client: URI, JNDI, and API
 
-Hai thuộc tính được cấu hình **phía client**, không đặt vào `<acceptor>` của `broker.xml`. Tạo factory **trước khi** tạo connection/session/consumer để các consumer và producer mới dùng cấu hình mong muốn.
+Both properties are configured **on the client side**, never inside `<acceptor>` in `broker.xml`. Configure the factory **before** creating connections/sessions/consumers so new consumers and producers inherit the intended settings.
 
-### 4.1. Java/JMS — cấu hình URI trực tiếp
+### 4.1. Java/JMS — Direct URI Configuration
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -163,15 +163,15 @@ String brokerUri = "tcp://127.0.0.1:61616"
 ActiveMQConnectionFactory factory =
     new ActiveMQConnectionFactory(brokerUri);
 try {
-    // Tạo JMSContext/JMSProducer/JMSConsumer từ factory tại đây.
+    // Create JMSContext/JMSProducer/JMSConsumer from factory here.
 } finally {
     factory.close();
 }
 ```
 
-Chỉ dùng factory **Artemis Core**. Client OpenWire của ActiveMQ Classic và AMQP JMS provider có cách flow control khác. `consumerWindowSize`/`producerWindowSize` không phải option được gắn vào từng `Queue` object.
+Use only the **Artemis Core** factory. ActiveMQ Classic OpenWire clients and AMQP JMS providers have different flow control mechanisms. `consumerWindowSize`/`producerWindowSize` are not options attached to individual `Queue` objects.
 
-### 4.2. Cấu hình JNDI trong ứng dụng Java SE
+### 4.2. JNDI Configuration in a Java SE Application
 
 ```properties
 java.naming.factory.initial=org.apache.activemq.artemis.jndi.ActiveMQInitialContextFactory
@@ -180,57 +180,57 @@ queue.flowShare=lab.flow.share
 queue.flowBlock=lab.flow.block
 ```
 
-Ứng dụng tra cứu `context.lookup("FlowCF")` để lấy factory, sau đó `context.lookup("flowShare")` hoặc `flowBlock`. Trong Java `.properties`, ký tự `&` trên cùng dòng là **phần của giá trị URI**; nếu viết URI bên trong attribute XML phải encode thành `&amp;`.
+The application looks up `context.lookup("FlowCF")` to get the factory, then `context.lookup("flowShare")` or `flowBlock`. In Java `.properties`, `&` on the same line is **part of the URI value**; if writing the URI inside an XML attribute, encode it as `&amp;`.
 
-### 4.3. Core API thuần
+### 4.3. Pure Core API
 
-Với `org.apache.activemq.artemis.api.core.client.ServerLocator` đã được tạo:
+With an already created `org.apache.activemq.artemis.api.core.client.ServerLocator`:
 
 ```java
-// Đặt trước khi createSessionFactory/createSession.
+// Set before createSessionFactory/createSession.
 locator.setConsumerWindowSize(0);
 locator.setProducerWindowSize(16 * 1024);
 ```
 
-`ServerLocator` là nơi cấu hình Core session factory; nó không tạo một `jakarta.jms.JMSContext` từ chính các lệnh setter này. Ở ứng dụng JMS, ưu tiên URI/`ActiveMQConnectionFactory` để tránh trộn Core API và JMS API không cần thiết.
+`ServerLocator` configures Core session factories; it does not create a `jakarta.jms.JMSContext` from these setters alone. In JMS applications, prefer URI/`ActiveMQConnectionFactory` to avoid mixing Core and JMS APIs unnecessarily.
 
-### 4.4. Override mặc định phía broker cho Core consumer
+### 4.4. Broker-Side Default Override for Core Consumers
 
-Artemis hỗ trợ default theo **address** nếu Core consumer **không** khai báo window:
+Artemis supports a per-**address** default if a Core consumer **does not** declare a window:
 
 ```xml
-<!-- Fragment bên trong <address-settings>. -->
+<!-- Fragment inside <address-settings>. -->
 <address-setting match="lab.flow.share">
     <default-consumer-window-size>65536</default-consumer-window-size>
 </address-setting>
 ```
 
-Đây là **default được broker áp dụng khi client không đặt tường minh**, không thay thế giá trị `consumerWindowSize=0` đã chọn rõ trong URI. Không nhầm `default-consumer-window-size` với một broker-side `producerWindowSize` tương tự: producer window trong bài này cấu hình ở Core client.
+This is a **default applied by the broker when the client does not specify one explicitly**; it does not override an explicit `consumerWindowSize=0` in the URI. Do not confuse `default-consumer-window-size` with a broker-side `producerWindowSize`: producer windows in this lesson are configured on the Core client.
 
-## 5. Bốn cơ chế thường bị nhầm với window credit
+## 5. Four Mechanisms Often Confused with Window Credits
 
-| Cơ chế | Đơn vị | Tác dụng | Không nên suy diễn |
+| Mechanism | Unit | Effect | Do Not Infer |
 |---|---|---|---|
-| `consumerWindowSize` | Byte | Giới hạn prefetch vào buffer Core consumer | Không quyết định ACK/commit |
-| `producerWindowSize` | Byte | Giới hạn credit request/in-flight trước khi xin thêm | Không thay max-size của broker |
-| `consumerMaxRate` / `producerMaxRate` | Message/giây | Rate limiting ở phía client | Không giới hạn trực tiếp byte trong buffer; mặc định `-1` (tắt) |
-| `confirmationWindowSize` | Byte | Bộ đệm lệnh phục vụ replay/confirmation khi reconnect/failover của Core client | Không phải credit window producer |
-| `blockOnDurableSend` | Boolean | Có chờ broker xác nhận gửi durable hay không | Không thay chính sách cấp credit |
-| `callTimeout` | Mili giây | Timeout cho blocking Core call theo hợp đồng API | Không bảo đảm luôn ngắt một producer đang đợi credit ở mọi tình huống |
-| `max-size-bytes` + `address-full-policy` | Byte + policy | Chọn hành động khi address đầy | Không quyết định lượng prefetch của consumer |
+| `consumerWindowSize` | Bytes | Limits prefetch into Core consumer buffer | Does not control ACK/commit |
+| `producerWindowSize` | Bytes | Limits credit requests/in-flight before requesting more | Does not replace broker `max-size` |
+| `consumerMaxRate` / `producerMaxRate` | Messages/sec | Client-side rate limiting | Does not directly bound buffer bytes; defaults to `-1` (disabled) |
+| `confirmationWindowSize` | Bytes | Command buffer for Core client replay/confirmation on reconnect/failover | Not the producer credit window |
+| `blockOnDurableSend` | Boolean | Whether to wait for broker confirmation on durable sends | Does not replace credit-granting policy |
+| `callTimeout` | Milliseconds | Timeout for blocking Core calls per API contract | Does not guarantee breaking a credit-waiting producer in every scenario |
+| `max-size-bytes` + `address-full-policy` | Bytes + policy | Chooses action when address is full | Does not determine consumer prefetch volume |
 
-**Điểm vận hành:** nếu thread producer đang chờ cấp credit, tăng `callTimeout` chưa chắc giải quyết; nếu send đợi ACK bền vững, tăng `producerWindowSize` chưa chắc giảm latency journal. Luôn xác định nó bị chậm **ở credit, broker memory/page, network hay durability** trước khi chỉnh.
+**Operational note:** if a producer thread is waiting for credits, increasing `callTimeout` may not help; if sends wait on durable ACKs, increasing `producerWindowSize` may not cut journal latency. Always identify whether the slowdown is **credit, broker memory/paging, network, or durability** before tuning.
 
-**Khác biệt AMQP:** credit của AMQP link được tính theo **số message** (bên cạnh các giới hạn của broker), còn Core producer credit trong bài được tính theo **byte**. Không đưa `producerWindowSize` vào Qpid JMS rồi kỳ vọng cùng semantics.
+**AMQP difference:** AMQP link credits are counted in **number of messages** (alongside broker limits), whereas Core producer credits here are counted in **bytes**. Do not pass `producerWindowSize` to Qpid JMS expecting the same semantics.
 
-## 6. Bài thực hành A: consumer nhanh và chậm cạnh tranh trên một queue
+## 6. Lab A: Fast and Slow Consumers Competing on One Queue
 
-Mục tiêu: so sánh `consumerWindowSize=1048576` và `consumerWindowSize=0` trong khi giữ producer, payload, broker và tốc độ xử lý không đổi. Không đặt `address-full-policy=BLOCK` cho queue này, tránh producer bị nghẽn khiến khó quan sát phân phối cho consumer.
+Goal: compare `consumerWindowSize=1048576` and `consumerWindowSize=0` while keeping producer, payload, broker, and processing speed constant. Do not set `address-full-policy=BLOCK` on this queue, so producer throttling does not obscure consumer distribution.
 
-**Broker lab:** khai báo queue riêng `lab.flow.share`:
+**Lab broker:** declare a dedicated `lab.flow.share` queue:
 
 ```xml
-<!-- Trong <addresses> hiện hữu. -->
+<!-- Inside existing <addresses>. -->
 <address name="lab.flow.share">
     <anycast>
         <queue name="lab.flow.share"/>
@@ -238,22 +238,22 @@ Mục tiêu: so sánh `consumerWindowSize=1048576` và `consumerWindowSize=0` tr
 </address>
 ```
 
-Có thể dùng một policy riêng `address-full-policy=PAGE` với `max-size-bytes` đủ lớn, nhưng **không** dùng namespace/queue `lab.flow.block` trong bài so sánh consumer. Ứng dụng có quyền send/consume và không có competing consumer nào khác.
+You can use a separate `address-full-policy=PAGE` with a sufficiently large `max-size-bytes`, yet **do not** use the `lab.flow.block` namespace/queue for the consumer comparison. Ensure the app has send/consume permissions and no other competing consumers exist.
 
-### 6.1. Dependency và mã Java
+### 6.1. Dependency and Java Code
 
-JDK 17, chọn client Artemis Jakarta:
+JDK 17, using the Artemis Jakarta client:
 
 ```xml
-<!-- Fragment trong <dependencies> của pom.xml. -->
+<!-- Fragment inside <dependencies> of pom.xml. -->
 <dependency>
-    <groupId>org.apache.artemis</groupId>
+    <groupId>org.apache.activemq</groupId>
     <artifactId>artemis-jakarta-client</artifactId>
     <version>2.57.0</version>
 </dependency>
 ```
 
-**`ConsumerWindowLab.java`** — một queue, hai worker độc lập, mỗi worker có **JMSContext/Session riêng**:
+**`ConsumerWindowLab.java`** — one queue, two independent workers, each with its own **`JMSContext`/Session**:
 
 ```java
 import jakarta.jms.BytesMessage;
@@ -290,7 +290,7 @@ public final class ConsumerWindowLab {
                             String runId, int workMs, String label,
                             CountDownLatch ready, AtomicInteger finished)
                             throws Exception {
-        // Không chia sẻ JMSContext giữa hai thread.
+        // Never share a JMSContext across two threads.
         try (JMSContext ctx = cf.createContext(
                 user, pass, JMSContext.SESSION_TRANSACTED)) {
             String selector = "labRunId = '" + runId + "'";
@@ -308,7 +308,7 @@ public final class ConsumerWindowLab {
                 if (workMs > 0) {
                     Thread.sleep(workMs);
                 }
-                ctx.commit(); // chỉ tính đã xử lý sau commit thành công
+                ctx.commit(); // count as processed only after successful commit
                 finished.incrementAndGet();
                 local++;
             }
@@ -346,7 +346,7 @@ public final class ConsumerWindowLab {
             if (!ready.await(10, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("Consumers not ready");
             }
-            // Đợi cả hai đăng ký rồi mới gửi để giảm thiên lệch startup.
+            // Wait for both to register before sending to reduce startup skew.
             try (JMSContext sender = factory.createContext(user, pass)) {
                 JMSProducer producer = sender.createProducer()
                     .setDeliveryMode(DeliveryMode.PERSISTENT);
@@ -375,25 +375,25 @@ public final class ConsumerWindowLab {
 }
 ```
 
-**Cách thử:**
+**How to Test:**
 
-1. Dùng queue lab rỗng, chạy `ConsumerWindowLab 1048576`; ghi `fast/slow`, thời gian hoàn tất, số message **delivering** qua management.
-2. Với **một lượt dữ liệu mới**, chạy `ConsumerWindowLab 0` trên cùng broker, JDK, payload và số consumer; ghi chỉ số tương ứng.
-3. Nếu còn message từ lần trước do test ngắt giữa chừng, **không purge queue nghiệp vụ**; dùng queue lab riêng và dọn theo quy trình được phép. Chương trình gắn `labRunId` để phân biệt từng lượt.
+1. On an empty lab queue, run `ConsumerWindowLab 1048576`; record `fast/slow`, completion time, and **delivering** count via management.
+2. With a **fresh data run**, run `ConsumerWindowLab 0` on the same broker, JDK, payload, and consumer count; record the same metrics.
+3. If messages remain from an interrupted previous run, **never purge business queues**; use a dedicated lab queue and clean up per approved procedures. The program tags `labRunId` to distinguish runs.
 
-**Kỳ vọng, không phải output đã chạy:** với window 0, Fast thường nhận được phần việc lớn hơn và độ trễ hoàn tất giảm khi Slow thực sự chậm; với window 1 MiB, Slow có thể giữ message đã dispatch. Kết quả phụ thuộc scheduling, thời điểm dispatch, tốc độ broker và policy. Không đặt assertion `fastCount > slowCount` như quy tắc bắt buộc của giao thức.
+**Expected behavior, not observed output:** with window 0, Fast generally takes a larger share of work and completion latency drops when Slow is genuinely slow; with a 1 MiB window, Slow can hoard pre-dispatched messages. Outcomes depend on scheduling, dispatch timing, broker speed, and policies. Do not assert `fastCount > slowCount` as a mandatory protocol rule.
 
-**Lưu ý về tài nguyên:** phần thử nghiệm tạo hai task rồi gửi 240 message từ một factory. `JMSContext` không được chia sẻ giữa các task; factory có thể được dùng để tạo nhiều context. Nếu timeout kết thúc trước khi xử lý hết, những transaction chưa commit phải được broker xử lý khi context/connection đóng; kiểm tra queue trước lần thử kế tiếp.
+**Resource note:** the test spawns two tasks and sends 240 messages from one factory. `JMSContext` is not shared across tasks; the factory can create multiple contexts. If a timeout exits before all messages are processed, uncommitted transactions are handled by the broker when context/connection closes; inspect the queue before the next run.
 
-## 7. Bài thực hành B: producer chờ credit khi address đầy
+## 7. Lab B: Producer Waiting for Credit When Address Is Full
 
-Mục tiêu: với `producerWindowSize` hữu hạn và `address-full-policy=BLOCK`, chứng minh producer **bị hãm do broker không cấp thêm credit** khi không có consumer rút message.
+Goal: with a finite `producerWindowSize` and `address-full-policy=BLOCK`, demonstrate that the producer **is throttled because the broker stops granting credits** when no consumer drains messages.
 
-### 7.1. Chuẩn bị broker
+### 7.1. Broker Preparation
 
-Áp dụng `lab.flow.block` ở mục 3.2 với `max-size-bytes=65536`, `BLOCK` và queue ANYCAST cùng tên. Đảm bảo không có consumer. Kiểm tra lại cấu hình đang hiệu lực bằng management/broker log; `max-size-bytes` là **byte usage do broker tính**, không phải đúng 16 message 4 KiB rồi dừng.
+Apply `lab.flow.block` from Section 3.2 with `max-size-bytes=65536`, `BLOCK`, and the matching ANYCAST queue. Ensure no consumers are running. Verify effective settings via management/broker logs; `max-size-bytes` is **broker-accounted byte usage**, not stopping at exactly 16 messages of 4 KiB.
 
-### 7.2. Producer minh họa
+### 7.2. Illustrative Producer
 
 ```java
 import jakarta.jms.BytesMessage;
@@ -444,66 +444,66 @@ public final class ProducerWindowLab {
 }
 ```
 
-Chạy trên **lab cô lập** và dùng **timeout của process/terminal** (ví dụ lệnh `timeout` trên Linux), vì với `BLOCK` và không có consumer, một `send()` **có thể chờ lâu không xác định**. Nếu hết thời gian chờ ngoài, đó là **bằng chứng cần kết hợp với metrics**, không khẳng định message cuối bị mất hay chưa được broker nhận. Không dựa vào việc interrupt thread hay `Future.get(timeout)` như một cơ chế hủy send an toàn.
+Run in an **isolated lab** using a **process/terminal timeout** (such as `timeout` on Linux), because with `BLOCK` and no consumers, a `send()` **can wait indefinitely**. If the external timeout triggers, treat it as **evidence to combine with metrics**, rather than claiming the last message was lost or never received by the broker. Do not rely on thread interruption or `Future.get(timeout)` as a safe send-cancellation mechanism.
 
-Lặp lần thử với **producerWindowSize=8192** và **65536**, cùng queue lab đã được trả về trạng thái trống và cùng policy. Quan sát tốc độ gửi, vị trí producer bắt đầu block, `addressSize`, `messageCount`, paging state và metrics I/O. Cửa sổ lớn có thể cho phép nhiều byte được gửi trước khi producer chờ; **không bảo đảm** message thứ N cố định sẽ là message bị block. Sau đó khởi động một consumer để ACK message, quan sát producer có thể tiếp tục khi broker cấp thêm credit. Nếu không biết queue còn chứa dữ liệu gì, **không** purge tùy tiện.
+Repeat with **`producerWindowSize=8192`** and **`65536`**, on a lab queue returned to empty with the same policy. Observe send rate, where the producer starts blocking, `addressSize`, `messageCount`, paging state, and I/O metrics. A larger window can let more bytes be sent before waiting; there is **no guarantee** a specific Nth message will be the one that blocks. Then start a consumer to ACK messages and observe the producer resume as the broker grants more credits. If you do not know what else is in the queue, **never** purge arbitrarily.
 
-## 8. Đo và chẩn đoán: credit đang hết hay broker đang nghẽn?
+## 8. Measuring and Diagnosing: Out of Credits or Broker Bottleneck?
 
-| Triệu chứng | Tín hiệu cần xem | Hướng xử lý |
+| Symptom | Signal to Inspect | Action |
 |---|---|---|
-| Consumer nhanh nhưng `receive()` thường đợi mạng | Window quá nhỏ/0, RTT cao, client không prefetch | Thử 64 KiB → 1 MiB; đo throughput và heap |
-| Nhiều consumer mà một worker chậm giữ backlog | `deliveringCount` cao ở queue, buffer client lớn, worker chậm | Thử window 0 hoặc nhỏ; đánh giá fairness |
-| Heap consumer tăng khi producer đẩy nhanh | Client prefetch không giới hạn `-1` hoặc quá nhiều consumer | Giảm window và giới hạn concurrency/payload |
-| Producer `send()` đứng chờ ở địa chỉ đầy | `addressSize` sát `max-size-bytes`, policy `BLOCK`, consumer không ACK | Bổ sung consumer, xử lý backlog, xem policy/storage |
-| Producer nhanh nhưng broker paging quá nhiều | Address policy `PAGE`, tốc độ consume thấp | Tối ưu throughput/consumer và storage; không chỉ tăng window |
-| Gửi chậm dù address chưa đầy | Journal fsync, network RTT, blockOnDurableSend, credit quá nhỏ | Đo latency từng lớp, thử window mà không tắt durability |
-| Chỉnh window nhưng không thay đổi hành vi | Kết nối cũ vẫn hoạt động, sai provider/protocol, config chưa có hiệu lực | Tạo factory/connection mới, xác minh URI Core, đọc broker metrics |
-| Tăng producerWindowSize làm address vượt memory limit | Nhiều producer đã có credit outstanding | Giảm window/concurrency; không coi window là hard quota |
+| Fast consumer, yet `receive()` often waits on network | Window too small/0, high RTT, no client prefetch | Try 64 KiB → 1 MiB; measure throughput and heap |
+| Multiple consumers, one slow worker holds backlog | High queue `deliveringCount`, large client buffer, slow worker | Try window 0 or small; evaluate fairness |
+| Consumer heap grows when producer sends fast | Unbounded `-1` client prefetch or too many consumers | Reduce window and bound concurrency/payloads |
+| Producer `send()` stalls on a full address | `addressSize` near `max-size-bytes`, `BLOCK` policy, no consumer ACKs | Add consumers, drain backlog, review policy/storage |
+| Fast producer, heavy broker paging | `PAGE` address policy, low consume rate | Optimize consumer throughput and storage; do not just enlarge windows |
+| Slow sends even when address is not full | Journal fsync, network RTT, `blockOnDurableSend`, tiny credits | Measure latency per layer; tune windows without sacrificing durability |
+| Changing window produces no change | Old connections still active, wrong provider/protocol, config not loaded | Recreate factory/connections, verify Core URI, inspect broker metrics |
+| Raising `producerWindowSize` pushes address past memory limit | Multiple producers holding outstanding credits | Lower window/concurrency; never treat window as a hard quota |
 
-**Chỉ số nên thu thập theo cùng khoảng thời gian:** `AddressControl.addressSize`, queue `messageCount` và `deliveringCount`, `consumerCount`, số producer/connection, gửi/nhận mỗi giây, p95/p99 `send` latency, p95 `receive` latency, heap/GC client, paging/disk I/O. Lưu ý `messageCount` có thể **bao gồm cả message đang delivering**; không lấy `messageCount - deliveringCount` làm công thức phổ quát cho backlog ở mọi phiên bản/topology mà không xác minh semantics.
+**Metrics to collect over the same time window:** `AddressControl.addressSize`, queue `messageCount` and `deliveringCount`, `consumerCount`, producer/connection count, messages sent/received per second, p95/p99 `send` latency, p95 `receive` latency, client heap/GC, and paging/disk I/O. Note that `messageCount` can **include messages currently delivering**; never use `messageCount - deliveringCount` as a universal backlog formula across every version/topology without checking semantics.
 
-### Kế hoạch benchmark có kiểm soát
+### Controlled Benchmark Plan
 
-| Tham số | Bộ thử A | Bộ thử B | Bộ thử C |
+| Parameter | Run A | Run B | Run C |
 |---|---:|---:|---:|
 | `consumerWindowSize` | 0 | 65536 | 1048576 |
 | `producerWindowSize` | 16384 | 16384 | 16384 |
-| Số consumer | 2 (một nhanh, một chậm) | 2 | 2 |
-| Payload / tổng message | 2 KiB / 240 | Giữ nguyên | Giữ nguyên |
-| Broker address policy | Không `BLOCK` | Giữ nguyên | Giữ nguyên |
+| Consumers | 2 (one fast, one slow) | 2 | 2 |
+| Payload / total messages | 2 KiB / 240 | Unchanged | Unchanged |
+| Broker address policy | No `BLOCK` | Unchanged | Unchanged |
 
-Đo **tổng thời gian xử lý, độ lệch số message đã commit giữa fast/slow, heap client và số delivering**. Sau đó cố định consumer window và chỉ thay `producerWindowSize` ở thí nghiệm B. **Không thay đồng thời hai window** khi muốn suy ra nguyên nhân.
+Measure **total processing time, commit-count skew between fast/slow, client heap, and delivering count**. Then hold consumer window constant and vary only `producerWindowSize` in Experiment B. **Never change both windows simultaneously** when trying to isolate cause and effect.
 
-## 9. Những kết luận sai cần tránh
+## 9. False Conclusions to Avoid
 
-1. **“consumerWindowSize=0 thì consumer không nhận message.”** Sai: consumer vẫn nhận theo nhu cầu, chỉ không buffer trước nhiều message.
-2. **“Cửa sổ 1 MiB tức là broker chỉ giao tối đa 1 MiB message toàn hệ thống.”** Sai: đó là kích thước tính **trên mỗi consumer** (với điều kiện và overhead riêng).
-3. **“producerWindowSize là kích thước queue hoặc hạn mức disk.”** Sai: nó là ngân sách cấp credit khi producer gửi, không thay policy/persistence của address.
-4. **“Đặt producerWindowSize=0 giống consumerWindowSize=0.”** Sai: `0` không hợp lệ cho API producer window này.
-5. **“Cứ send block là network hỏng.”** Sai: broker có thể cố tình ngừng cấp credit vì `BLOCK` hoặc một nút thắt khác.
-6. **“Tăng window chữa được message loss.”** Sai: reliability thuộc send confirmation, persistence, transaction và xử lý lỗi; flow control giải quyết sức chứa/tốc độ.
-7. **“ACK = trả một credit.”** Sai: đơn vị credit là **byte**, việc replenish client-buffer và ACK/commit là hai trục xử lý khác nhau.
-8. **“AMQP credit cũng tính bằng byte như Core.”** Sai: AMQP link credit thường tính theo **message**, cần tài liệu/gateway AMQP riêng.
-9. **“Window đủ lớn thì không có backpressure.”** Sai: nó chỉ cho phép thêm dữ liệu in-flight trước khi giới hạn address/protocol khiến producer chậm lại.
+1. **"With `consumerWindowSize=0`, the consumer receives no messages."** False: it still receives on demand, just without pre-buffering multiple messages.
+2. **"A 1 MiB window means the broker delivers at most 1 MiB system-wide."** False: that size applies **per consumer** (subject to conditions and overhead).
+3. **"`producerWindowSize` is queue size or disk quota."** False: it is a producer credit budget for sending, not an address policy or persistence setting.
+4. **"Setting `producerWindowSize=0` works like `consumerWindowSize=0`."** False: `0` is invalid for this producer window API.
+5. **"Every blocked send means the network broke."** False: the broker may intentionally withhold credits due to `BLOCK` or another bottleneck.
+6. **"Raising the window fixes message loss."** False: reliability comes from send confirmations, persistence, transactions, and error handling; flow control governs capacity and pace.
+7. **"1 ACK = returning 1 credit."** False: credit is measured in **bytes**, and client-buffer replenishment vs. ACK/commit are separate axes.
+8. **"AMQP credits are also counted in bytes like Core."** False: AMQP link credits are typically counted in **messages**; consult separate AMQP docs/gateway guides.
+9. **"A large enough window eliminates backpressure."** False: it only allows more in-flight data before address/protocol limits slow the producer down.
 
-## 10. Checklist trước khi áp dụng vào môi trường thực
+## 10. Pre-Production Checklist
 
-- [ ] Đã xác định client dùng **Artemis Core**, không nhầm Classic OpenWire hoặc AMQP.
-- [ ] `consumerWindowSize` được đặt theo throughput và tốc độ xử lý; tránh `-1` khi không có giới hạn dữ liệu và heap.
-- [ ] Với competing consumers có tốc độ khác nhau, đã thử `consumerWindowSize=0` và đo fairness, throughput, `deliveringCount`.
-- [ ] `producerWindowSize` là số byte dương; hiểu `-1` vô hiệu hóa producer window, `0` không hợp lệ.
-- [ ] Nếu cần backpressure khi address đầy, đã khai báo tường minh `max-size-bytes` + `address-full-policy=BLOCK` và kiểm tra hành vi thực.
-- [ ] Không dùng window thay quota bộ nhớ, durability, confirmation timeout, rate limit hoặc JMS transaction.
-- [ ] Đã đo p95/p99 latency, throughput, heap, address size và paging trên đúng topology/container/storage.
-- [ ] Mỗi worker dùng session/context riêng; shutdown/exception không làm mất message chưa commit.
+- [ ] Verified client uses **Artemis Core**, not Classic OpenWire or AMQP.
+- [ ] `consumerWindowSize` sized for throughput and processing speed; avoided `-1` without bounded data and heap.
+- [ ] For competing consumers with differing speeds, tested `consumerWindowSize=0` and measured fairness, throughput, and `deliveringCount`.
+- [ ] `producerWindowSize` is a positive byte count; understood `-1` disables producer windows and `0` is invalid.
+- [ ] If backpressure on address full is needed, explicitly configured `max-size-bytes` + `address-full-policy=BLOCK` and verified real behavior.
+- [ ] Did not substitute windows for memory quotas, durability, confirmation timeouts, rate limits, or JMS transactions.
+- [ ] Measured p95/p99 latency, throughput, heap, address size, and paging on the real topology/container/storage.
+- [ ] Each worker uses its own session/context; shutdowns/exceptions do not lose uncommitted messages.
 
-**Kết luận:** `consumerWindowSize` quyết định khả năng **prefetch** từ broker vào Core consumer, ảnh hưởng hiệu năng và phân phối giữa các consumer. `producerWindowSize` quyết định lượng **byte credit** Core producer dùng khi gửi, ảnh hưởng mức dữ liệu in-flight và backpressure khi broker không cấp thêm credit. Hiểu đúng chiều và đơn vị của từng window, kết hợp với `address-full-policy` và kiểm chứng trên workload thật, là cách điều tiết lưu lượng mà không đánh đổi độ tin cậy.
+**Conclusion:** `consumerWindowSize` governs **prefetching** from the broker into a Core consumer, impacting throughput and cross-consumer balance. `producerWindowSize` governs the **byte credits** a Core producer uses when sending, affecting in-flight volume and backpressure when the broker stops granting credits. Understanding the direction and unit of each window, pairing them with `address-full-policy`, and validating on real workloads lets you regulate traffic without sacrificing reliability.
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. [Apache Artemis 2.57.0 — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): prefetch phía consumer, byte credit phía producer, `BLOCK`, rate limiting và khác biệt với AMQP.
-2. [Apache Artemis 2.57.0 — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `default-consumer-window-size`, `max-size-bytes`, `address-full-policy` và quy tắc match address.
-3. [Apache Artemis 2.57.0 Javadoc — ActiveMQClient](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/org/apache/activemq/artemis/api/core/client/ActiveMQClient.html): hằng số `DEFAULT_CONSUMER_WINDOW_SIZE` và `DEFAULT_PRODUCER_WINDOW_SIZE`.
-4. [Apache Artemis 2.57.0 Javadoc — ServerLocator](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/org/apache/activemq/artemis/api/core/client/ServerLocator.html): giá trị hợp lệ và setter `setConsumerWindowSize`/`setProducerWindowSize`.
-5. [Apache Artemis — The Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html): dependency `artemis-jakarta-client` tương ứng với `jakarta.jms`.
+1. [Apache Artemis 2.57.0 — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): consumer prefetch, producer byte credits, `BLOCK`, rate limiting, and differences from AMQP.
+2. [Apache Artemis 2.57.0 — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `default-consumer-window-size`, `max-size-bytes`, `address-full-policy`, and address matching rules.
+3. [Apache Artemis 2.57.0 Javadoc — ActiveMQClient](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/org/apache/activemq/artemis/api/core/client/ActiveMQClient.html): constants `DEFAULT_CONSUMER_WINDOW_SIZE` and `DEFAULT_PRODUCER_WINDOW_SIZE`.
+4. [Apache Artemis 2.57.0 Javadoc — ServerLocator](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/org/apache/activemq/artemis/api/core/client/ServerLocator.html): valid values and setters `setConsumerWindowSize`/`setProducerWindowSize`.
+5. [Apache Artemis — The Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html): `artemis-jakarta-client` dependency for `jakarta.jms`.

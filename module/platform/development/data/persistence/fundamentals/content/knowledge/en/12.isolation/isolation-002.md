@@ -1,71 +1,71 @@
-# Đọc dữ liệu chưa commit (dirty read)
+# Reading Uncommitted Data (Dirty Read)
 
-Trong chương **Tính cô lập** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, ta tìm hiểu một lỗi xảy ra khi nhiều giao dịch cùng truy cập cơ sở dữ liệu: **đọc dữ liệu chưa commit**, hay *dirty read*. Đây là một trong những hiện tượng cơ bản cần nhận diện trước khi chọn mức cô lập cho tầng persistence của ứng dụng Java.
+In the **Isolation** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, we examine a bug that occurs when multiple transactions access a database concurrently: **reading uncommitted data**, or *dirty read*. This is one of the fundamental phenomena to recognize before choosing an isolation level for the persistence layer of a Java application.
 
-Một ứng dụng có thể thiết kế đúng lược đồ, truy vấn và chỉ mục nhưng vẫn đưa ra quyết định sai nếu đọc dữ liệu của giao dịch khác khi giao dịch ấy chưa hoàn tất. Hiểu dirty read giúp ta xác định ranh giới transaction, chọn mức cô lập phù hợp, xử lý lỗi kết nối và kiểm tra tính đúng đắn của các thao tác đồng thời.
+An application can have well-designed schemas, queries, and indexes and still make wrong decisions if it reads data from another transaction before that transaction finishes. Understanding dirty reads helps us define transaction boundaries, select appropriate isolation levels, handle connection errors, and verify the correctness of concurrent operations.
 
-## 1. Dirty read là gì?
+## 1. What Is a Dirty Read?
 
-**Dirty read xảy ra khi giao dịch B đọc một giá trị do giao dịch A ghi, trong lúc A vẫn chưa commit.** Giá trị này chưa trở thành kết quả được chấp nhận của A; A có thể tiếp tục sửa hoặc rollback, khiến B đã đọc một trạng thái không bao giờ được lưu chính thức.
+**A dirty read occurs when transaction B reads a value written by transaction A while A has not yet committed.** This value has not become A's accepted result; A may continue modifying it or roll back, leaving B having read a state that was never officially saved.
 
-Để xảy ra dirty read, thường có đủ ba yếu tố:
+For a dirty read to occur, three factors are usually present:
 
-1. **A đã thay đổi dữ liệu** nhưng còn ở trạng thái chưa commit.
-2. **B là một giao dịch khác** và có quyền nhìn thấy thay đổi chưa commit đó theo cơ chế cô lập của hệ quản trị.
-3. **B thực hiện truy vấn** và nhận giá trị do A ghi trước khi A kết thúc.
+1. **A has modified data** but remains in an uncommitted state.
+2. **B is a different transaction** and is permitted to see that uncommitted change under the DBMS's isolation mechanism.
+3. **B executes a query** and receives the value written by A before A ends.
 
-Giả sử tài khoản số 101 đang có số dư **1.000.000 đồng**. Giao dịch A chuẩn bị chuyển 900.000 đồng ra khỏi tài khoản, nhưng cuối cùng bị hủy. Nếu giao dịch B đọc đúng lúc A mới trừ tiền, B có thể nhận **100.000 đồng** dù giá trị cuối cùng vẫn là **1.000.000 đồng**.
+Suppose account number 101 currently has a balance of **1,000,000 VND**. Transaction A prepares to transfer 900,000 VND out of the account, but is eventually canceled. If transaction B reads right after A deducts the amount, B could receive **100,000 VND** even though the final value remains **1,000,000 VND**.
 
-| Thời điểm | Giao dịch A | Giao dịch B | Giá trị đã commit |
+| Time | Transaction A | Transaction B | Committed value |
 | --- | --- | --- | --- |
-| T0 | Chưa bắt đầu | Chưa bắt đầu | 1.000.000 |
-| T1 | `BEGIN`; cập nhật số dư thành 100.000, **chưa commit** | | 1.000.000 |
-| T2 | Giao dịch vẫn mở | Đọc số dư = **100.000** | 1.000.000 |
-| T3 | `ROLLBACK`, hủy lần trừ tiền | | 1.000.000 |
-| T4 | Đã kết thúc | Có thể đã từ chối giao dịch mới vì tưởng số dư thấp | 1.000.000 |
+| T0 | Not started | Not started | 1,000,000 |
+| T1 | `BEGIN`; updates balance to 100,000, **uncommitted** | | 1,000,000 |
+| T2 | Transaction still open | Reads balance = **100,000** | 1,000,000 |
+| T3 | `ROLLBACK`, cancels the deduction | | 1,000,000 |
+| T4 | Ended | May have rejected a new transaction thinking the balance was low | 1,000,000 |
 
-Ở T2, B đã đọc giá trị mà A **chưa cam kết giữ lại**. Đó chính là dirty read. Nếu B dùng giá trị này để gửi thông báo hết tiền, chặn một đơn hàng hoặc ghi sang dịch vụ khác thì tác động của quyết định sai có thể tiếp tục tồn tại dù A đã rollback.
+At T2, B read a value that A **had not committed to keeping**. That is a dirty read. If B uses this value to send an insufficient-funds notification, block an order, or write to another service, the effect of the wrong decision can persist even after A rolls back.
 
 ```mermaid
 sequenceDiagram
-    participant A as Giao dịch A
-    participant DB as Cơ sở dữ liệu
-    participant B as Giao dịch B
-    A->>DB: BEGIN; số dư = 100.000 (chưa commit)
+    participant A as Transaction A
+    participant DB as Database
+    participant B as Transaction B
+    A->>DB: BEGIN; balance = 100,000 (uncommitted)
     B->>DB: SELECT balance
-    DB-->>B: 100.000 (dirty read nếu được phép)
-    B->>B: Quyết định dựa trên giá trị tạm
+    DB-->>B: 100,000 (dirty read if permitted)
+    B->>B: Decision based on temporary value
     A->>DB: ROLLBACK
-    Note over DB: Số dư đã commit vẫn là 1.000.000
+    Note over DB: Committed balance remains 1,000,000
 ```
 
-**Chú ý:** Một giao dịch đọc lại chính các thay đổi chưa commit **của nó** là hành vi bình thường, không gọi là dirty read. Thuật ngữ này chỉ việc nhìn thấy thay đổi chưa commit **của giao dịch khác**.
+**Note:** A transaction reading back its **own** uncommitted changes is normal behavior and is not called a dirty read. This term refers specifically to seeing uncommitted changes **of another transaction**.
 
-Dirty read cũng không đòi hỏi A nhất thiết phải rollback. Ngay cả khi A sau đó commit, B vẫn đọc trước lúc A cam kết hoàn tất; A có thể thay đổi giá trị thêm lần nữa trước khi commit. Rollback chỉ là tình huống làm hậu quả của dirty read dễ nhận thấy nhất.
+A dirty read also does not require A to roll back. Even if A later commits, B still read before A committed to completion; A could modify the value again before committing. Rollback is simply the scenario that makes the consequences of a dirty read easiest to see.
 
-## 2. Tại sao dirty read nguy hiểm?
+## 2. Why Is a Dirty Read Dangerous?
 
-Rủi ro chính không chỉ là đọc một giá trị “cũ” hay “chậm cập nhật”, mà là **đọc trạng thái tạm thời chưa có hiệu lực**.
+The main risk is not merely reading a "stale" or "delayed" value, but **reading a temporary state that is not yet in effect**.
 
-| Ngữ cảnh | Dữ liệu tạm mà B nhìn thấy | Hậu quả có thể xảy ra |
+| Context | Temporary data B sees | Possible consequence |
 | --- | --- | --- |
-| Chuyển khoản | A đã tạm trừ tiền nhưng chưa commit | B từ chối thanh toán hợp lệ vì tưởng thiếu số dư. |
-| Kho hàng | A tạm giảm tồn kho, sau đó rollback | B thông báo hết hàng hoặc hủy đơn không cần thiết. |
-| Đặt phòng | A tạm chiếm phòng nhưng chưa xác nhận | B báo phòng đã kín dù giao dịch giữ chỗ thất bại. |
-| Báo cáo | A tạm sửa doanh thu trước khi kiểm tra xong | B xuất báo cáo chứa doanh thu chưa được chấp nhận. |
-| Điều phối quy trình | A tạm chuyển trạng thái đơn hàng | B phát sự kiện hoặc gọi API dựa trên trạng thái chưa hợp lệ. |
+| Funds transfer | A temporarily deducted money without committing | B rejects a valid payment thinking the balance is insufficient. |
+| Inventory | A temporarily reduced stock, then rolled back | B reports out-of-stock or cancels an order unnecessarily. |
+| Room booking | A temporarily reserved a room without confirming | B reports no rooms available even though the reservation transaction failed. |
+| Reporting | A temporarily edited revenue before verification finished | B exports a report containing unaccepted revenue. |
+| Workflow orchestration | A temporarily transitioned order status | B emits an event or calls an API based on an invalid state. |
 
-Một truy vấn chỉ đọc cũng có thể gây tác dụng phụ **ở tầng ứng dụng**: kết quả của nó kích hoạt quyết định, email, cache hoặc API. Rollback của A không có cơ chế tự động đảo ngược các hiệu ứng bên ngoài ấy.
+A read-only query can also cause side effects **at the application layer**: its result triggers decisions, emails, caches, or APIs. A's rollback has no mechanism to automatically reverse those external effects.
 
-Đọc “nhanh” với dữ liệu chưa commit không phải lựa chọn an toàn mặc định cho bảng điều khiển hay báo cáo. Ngoài giá trị tạm, một số hệ quản trị ở mức cô lập thấp còn có thể cho kết quả truy vấn không ổn định theo những cách khác. Chỉ đánh đổi tính đúng đắn khi có yêu cầu rõ ràng và đã xác minh hành vi cụ thể của hệ quản trị.
+"Fast" reads using uncommitted data are not a safe default choice for dashboards or reports. Beyond temporary values, some DBMSs at low isolation levels can also produce unstable query results in other ways. Only trade off correctness when there is a clear requirement and you have verified the exact behavior of the DBMS.
 
-## 3. Thực hành dirty read với hai kết nối MySQL/InnoDB
+## 3. Practicing Dirty Reads with Two MySQL/InnoDB Connections
 
-Ví dụ này dùng **MySQL với bảng InnoDB** vì InnoDB có thể cho dirty read khi giao dịch đọc ở mức `READ UNCOMMITTED`. Cần hai kết nối độc lập đến **cùng một cơ sở dữ liệu**, chẳng hạn hai cửa sổ SQL. Gọi chúng là **phiên A** và **phiên B**.
+This example uses **MySQL with InnoDB tables** because InnoDB can exhibit dirty reads when a reading transaction runs at `READ UNCOMMITTED`. Two independent connections to the **same database** are required, such as two SQL windows. Let us call them **Session A** and **Session B**.
 
-### 3.1. Chuẩn bị dữ liệu
+### 3.1. Preparing the Data
 
-Chạy một lần, ngoài các giao dịch thử nghiệm:
+Run once, outside the test transactions:
 
 ```sql
 CREATE TABLE demo_accounts (
@@ -80,11 +80,11 @@ SELECT id, balance FROM demo_accounts WHERE id = 101;
 -- 101 | 1000000.00
 ```
 
-Đây là bảng thử nghiệm riêng. Câu lệnh khởi tạo có thể cần đổi tên bảng hoặc chạy trong schema thực hành nếu đã tồn tại bảng cùng tên.
+This is a dedicated test table. The initialization statement may need the table renamed or run in a practice schema if a table with the same name already exists.
 
-### 3.2. Phiên A: tạo một thay đổi chưa commit
+### 3.2. Session A: Create an Uncommitted Change
 
-Ở **phiên A**, chạy:
+In **Session A**, run:
 
 ```sql
 START TRANSACTION;
@@ -94,56 +94,56 @@ SET balance = 100000.00
 WHERE id = 101;
 
 SELECT balance FROM demo_accounts WHERE id = 101;
--- A thấy 100000.00 vì đang đọc thay đổi của chính mình.
+-- A sees 100000.00 because it is reading its own change.
 
--- DỪNG TẠI ĐÂY: chưa COMMIT hoặc ROLLBACK.
+-- STOP HERE: do not COMMIT or ROLLBACK yet.
 ```
 
-Phiên A đang giữ một thay đổi chưa commit. Số dư được lưu chính thức trước giao dịch này vẫn là 1.000.000 đồng.
+Session A is holding an uncommitted change. The officially saved balance prior to this transaction is still 1,000,000 VND.
 
-### 3.3. Phiên B: cố ý đọc ở READ UNCOMMITTED
+### 3.3. Session B: Intentionally Read at READ UNCOMMITTED
 
-Trong lúc A vẫn chưa kết thúc, chạy ở **phiên B**:
+While A is still open, run in **Session B**:
 
 ```sql
 SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 START TRANSACTION;
 
 SELECT balance FROM demo_accounts WHERE id = 101;
--- Với InnoDB ở READ UNCOMMITTED, có thể thấy 100000.00:
--- đây là giá trị A chưa commit.
+-- With InnoDB at READ UNCOMMITTED, this can return 100000.00:
+-- this is A's uncommitted value.
 
 COMMIT;
 ```
 
-Phiên B đã đọc 100.000 đồng trong khi A chưa commit. Việc B commit một giao dịch chỉ đọc **không biến** thay đổi của A thành dữ liệu đã commit.
+Session B read 100,000 VND while A had not yet committed. B committing a read-only transaction **does not turn** A's change into committed data.
 
-### 3.4. Phiên A rollback và kiểm tra lại
+### 3.4. Session A Rolls Back and Re-checks
 
-Quay lại **phiên A**:
+Return to **Session A**:
 
 ```sql
 ROLLBACK;
 ```
 
-Sau đó, ở **phiên B**, truy vấn lại:
+Then, in **Session B**, query again:
 
 ```sql
 SELECT balance FROM demo_accounts WHERE id = 101;
 -- 1000000.00
 ```
 
-Giá trị 100.000 mà B đã nhận trước đó biến mất vì A rollback. Một hành động nghiệp vụ dựa trên lần đọc đầu tiên có thể đã sai và không thể tự đảo ngược.
+The value 100,000 that B previously received vanished because A rolled back. Any business action based on the first read may already be wrong and cannot automatically be undone.
 
-**Điều kiện để tái hiện đúng:** Hai phiên phải là **hai kết nối riêng**; truy vấn B chạy **sau UPDATE nhưng trước ROLLBACK** của A; phiên B phải thật sự ở `READ UNCOMMITTED`; bảng sử dụng engine InnoDB. Nếu A commit quá sớm hoặc B dùng mức cô lập cao hơn thì kết quả có thể khác. Lệnh `SET SESSION` thay đổi cấu hình của phiên B cho cả các giao dịch tiếp theo trên kết nối này; không để cấu hình thực hành ấy vô tình rò rỉ sang phiên nghiệp vụ khác.
+**Conditions to reproduce accurately:** Both sessions must be **two separate connections**; B's query must run **after A's UPDATE but before A's ROLLBACK**; Session B must actually be at `READ UNCOMMITTED`; the table must use the InnoDB engine. If A commits too early or B uses a higher isolation level, the outcome may differ. `SET SESSION` changes Session B's configuration for subsequent transactions on that connection as well; do not let that practice setting accidentally leak into another business session.
 
-## 4. Ngăn dirty read bằng READ COMMITTED
+## 4. Preventing Dirty Reads with READ COMMITTED
 
-Mức cô lập **READ COMMITTED** yêu cầu một giao dịch không đọc các thay đổi chưa commit của giao dịch khác. Trong ví dụ tài khoản, nếu A tạm sửa số dư thành 100.000 nhưng chưa commit, B phải đọc được trạng thái đã commit thích hợp, thay vì tin vào giá trị tạm ấy.
+The **READ COMMITTED** isolation level requires a transaction not to read uncommitted changes from other transactions. In the account example, if A temporarily modifies the balance to 100,000 without committing, B must read an appropriate committed state rather than trusting that temporary value.
 
-Hãy thực hiện lại thí nghiệm sau khi số dư đã về 1.000.000:
+Repeat the experiment after the balance is back to 1,000,000:
 
-**Phiên A:**
+**Session A:**
 
 ```sql
 START TRANSACTION;
@@ -152,102 +152,102 @@ UPDATE demo_accounts
 SET balance = 100000.00
 WHERE id = 101;
 
--- Giữ giao dịch mở; chưa commit.
+-- Keep transaction open; do not commit yet.
 ```
 
-**Phiên B:**
+**Session B:**
 
 ```sql
 SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED;
 START TRANSACTION;
 
 SELECT balance FROM demo_accounts WHERE id = 101;
--- Với truy vấn SELECT thông thường trên MySQL/InnoDB:
--- đọc phiên bản đã commit trước đó: 1000000.00.
+-- For a regular SELECT query on MySQL/InnoDB:
+-- reads the previously committed version: 1000000.00.
 
 COMMIT;
 ```
 
-**Phiên A** kết thúc bằng `ROLLBACK`.
+**Session A** ends with `ROLLBACK`.
 
-Với truy vấn đọc nhất quán (*consistent read*) của InnoDB, phiên B nhận được phiên bản dữ liệu đã commit. Hệ quản trị khác có thể **chờ khóa** thay vì trả ngay phiên bản cũ, tùy cơ chế kiểm soát đồng thời và loại truy vấn; điểm chung của `READ COMMITTED` là **không cho thấy thay đổi chưa commit**.
+With InnoDB's consistent read, Session B receives the committed version of the data. Other DBMSs may **wait on a lock** instead of immediately returning the old version, depending on concurrency control mechanisms and query type; the common guarantee of `READ COMMITTED` is **never exposing uncommitted changes**.
 
-Đây là một khác biệt quan trọng giữa việc đọc:
+This is an important distinction between reading:
 
-- **Dữ liệu đã commit nhưng có thể sắp thay đổi**: được phép ở `READ COMMITTED`.
-- **Dữ liệu do giao dịch khác đang sửa nhưng chưa commit**: không được phép ở `READ COMMITTED`.
+- **Data that is committed but may soon change**: allowed at `READ COMMITTED`.
+- **Data currently being modified by another transaction but not yet committed**: not allowed at `READ COMMITTED`.
 
-`READ COMMITTED` ngăn dirty read nhưng **không bảo đảm** rằng mọi lần đọc trong một giao dịch đều có cùng kết quả. Một giao dịch khác có thể commit giữa hai lần `SELECT`, khiến lần đọc thứ hai thấy giá trị mới. Đó là hiện tượng khác, sẽ được phân biệt ở phần tiếp theo.
+`READ COMMITTED` prevents dirty reads, but **does not guarantee** that every read within a transaction produces the same result. Another transaction can commit between two `SELECT` statements, causing the second read to see the new value. That is a different phenomenon, which is distinguished in the next section.
 
-## 5. Phân biệt dirty read với các lỗi đồng thời khác
+## 5. Distinguishing Dirty Reads from Other Concurrency Bugs
 
-| Hiện tượng | Điều kiện đặc trưng | Ví dụ |
+| Phenomenon | Distinguishing condition | Example |
 | --- | --- | --- |
-| **Dirty read** | Đọc giá trị do giao dịch **khác chưa commit** ghi. | B thấy số dư 100.000 khi A còn có thể rollback. |
-| **Non-repeatable read** | Đọc lại **cùng hàng**, nhận giá trị khác vì giao dịch khác đã **commit** giữa hai lần đọc. | B đọc 1.000.000; A commit 800.000; B đọc lại 800.000. |
-| **Phantom read** | Chạy lại truy vấn theo điều kiện, tập hàng phù hợp thay đổi vì giao dịch khác commit. | B đếm 10 đơn chờ xử lý; A thêm và commit một đơn; B đếm 11. |
-| **Lost update** | Một phép ghi vô tình làm mất kết quả ghi của giao dịch khác. | Hai phiên đọc cùng số dư cũ rồi lần lượt ghi đè số dư được tính trong Java. |
-| **Dirty write** | Một giao dịch ghi đè dữ liệu do giao dịch khác sửa nhưng chưa commit. | B ghi lên hàng mà A đang sửa trước khi A kết thúc. |
+| **Dirty read** | Reading a value written by **another uncommitted transaction**. | B sees balance 100,000 while A can still roll back. |
+| **Non-repeatable read** | Re-reading **the same row** and getting a different value because another transaction **committed** between the two reads. | B reads 1,000,000; A commits 800,000; B reads 800,000 again. |
+| **Phantom read** | Re-running a conditional query and the matching row set changes because another transaction committed. | B counts 10 pending orders; A inserts and commits one order; B counts 11. |
+| **Lost update** | A write inadvertently overwrites the write result of another transaction. | Two sessions read the same old balance and successively overwrite balances computed in Java. |
+| **Dirty write** | A transaction overwrites data modified by another transaction that has not yet committed. | B writes to a row that A is modifying before A ends. |
 
-Hai ví dụ tối giản:
+Two minimal examples:
 
 **Dirty read:**
 
 ```text
-A: UPDATE số dư = 100.000  (chưa commit)
-B: SELECT -> 100.000       (đã đọc giá trị tạm)
-A: ROLLBACK                (số dư quay lại 1.000.000)
+A: UPDATE balance = 100,000  (uncommitted)
+B: SELECT -> 100,000         (read temporary value)
+A: ROLLBACK                  (balance reverts to 1,000,000)
 ```
 
 **Non-repeatable read:**
 
 ```text
-B: SELECT -> 1.000.000
-A: UPDATE số dư = 800.000; COMMIT
-B: SELECT -> 800.000       (đã đọc thay đổi được commit)
+B: SELECT -> 1,000,000
+A: UPDATE balance = 800,000; COMMIT
+B: SELECT -> 800,000         (read committed change)
 ```
 
-Ở ví dụ thứ hai, B không đọc dữ liệu chưa commit. B chỉ thấy **hai trạng thái đã commit khác nhau** trong cùng một giao dịch. Vì vậy một giải pháp ngăn dirty read chưa chắc ngăn non-repeatable read, phantom hoặc lost update.
+In the second example, B did not read uncommitted data. B only saw **two different committed states** within the same transaction. Therefore, a solution that prevents dirty reads does not necessarily prevent non-repeatable reads, phantoms, or lost updates.
 
-Trong các hệ quản trị giao dịch phổ biến, ghi đè thay đổi chưa commit của người khác thường bị ngăn bằng khóa ghi; khả năng xuất hiện một hiện tượng cụ thể luôn phụ thuộc hệ quản trị, engine, mức cô lập và kiểu truy vấn.
+In common transactional DBMSs, overwriting another transaction's uncommitted changes is typically prevented by write locks; whether a specific phenomenon can appear always depends on the DBMS, engine, isolation level, and query type.
 
-## 6. Mức cô lập nào cho phép dirty read?
+## 6. Which Isolation Levels Allow Dirty Reads?
 
-Các mức cô lập SQL thường được nhắc đến như sau:
+SQL isolation levels are commonly described as follows:
 
-| Mức cô lập | Dirty read có được phép theo mô hình mức cô lập SQL? | Ghi chú thực hành |
+| Isolation level | Is dirty read allowed under the SQL isolation model? | Practical notes |
 | --- | --- | --- |
-| `READ UNCOMMITTED` | **Có thể** | Mức yếu nhất; đọc giá trị chưa commit là hành vi có thể gặp ở một số hệ quản trị. |
-| `READ COMMITTED` | **Không** | Mỗi lần đọc thông thường chỉ thấy dữ liệu đã commit theo quy tắc của hệ quản trị. |
-| `REPEATABLE READ` | **Không** | Còn tăng bảo đảm cho việc đọc lặp lại; hiện thực giữa các CSDL khác nhau. |
-| `SERIALIZABLE` | **Không** | Các giao dịch thành công có kết quả tương đương một lịch thực thi tuần tự. |
+| `READ UNCOMMITTED` | **Possible** | Weakest level; reading uncommitted values is behavior that can occur in some DBMSs. |
+| `READ COMMITTED` | **No** | Each normal read only sees committed data according to DBMS rules. |
+| `REPEATABLE READ` | **No** | Also strengthens guarantees for repeatable reads; implementations vary across DBs. |
+| `SERIALIZABLE` | **No** | Successful transactions produce results equivalent to a serial execution schedule. |
 
-**“Cho phép” không có nghĩa là “luôn xảy ra”.** Cách một CSDL hiện thực mức cô lập có thể nghiêm ngặt hơn mức tối thiểu mà tên gọi gợi ra:
+**"Allowed" does not mean "always happens."** How a database implements an isolation level can be stricter than the minimum implied by its name:
 
-- **MySQL/InnoDB:** `READ UNCOMMITTED` cho phép đọc chưa commit ở truy vấn đọc thông thường. Ví dụ hai phiên ở phần 3 dùng đặc điểm này.
-- **PostgreSQL:** chấp nhận cú pháp `READ UNCOMMITTED` nhưng xử lý như `READ COMMITTED`; ví dụ dirty read ở phần 3 **không thể tái hiện theo cùng cách** trên PostgreSQL.
-- **SQL Server:** mức `READ UNCOMMITTED` và gợi ý `WITH (NOLOCK)` có thể đọc dữ liệu chưa commit. `NOLOCK` còn có những sai lệch quét dữ liệu khác, nên không coi đây là “cách đọc nhanh vô hại”.
+- **MySQL/InnoDB:** `READ UNCOMMITTED` allows reading uncommitted data in regular read queries. The two-session example in section 3 relies on this behavior.
+- **PostgreSQL:** accepts the `READ UNCOMMITTED` syntax but handles it as `READ COMMITTED`; the dirty read example in section 3 **cannot be reproduced the same way** on PostgreSQL.
+- **SQL Server:** `READ UNCOMMITTED` and the `WITH (NOLOCK)` hint can read uncommitted data. `NOLOCK` also carries other scan anomalies, so do not treat it as a "harmless fast read."
 
-Sự khác biệt không làm thay đổi định nghĩa dirty read; nó nhắc rằng tên mức cô lập không đủ để dự đoán mọi chi tiết thực thi. Khi cấu hình một ứng dụng, hãy xác nhận **hệ quản trị, phiên bản, engine, chế độ khóa/MVCC và cách tài xế JDBC ánh xạ mức cô lập**.
+These differences do not change the definition of a dirty read; they serve as a reminder that an isolation level's name alone is not enough to predict every execution detail. When configuring an application, verify the **DBMS, version, engine, locking/MVCC mode, and how the JDBC driver maps isolation levels**.
 
-### Tại sao MVCC giúp tránh dirty read?
+### Why Does MVCC Help Avoid Dirty Reads?
 
-Nhiều CSDL dùng **Multi-Version Concurrency Control (MVCC)** để giữ nhiều phiên bản của dữ liệu. Một truy vấn chỉ được đọc những phiên bản phù hợp với quy tắc hiển thị của giao dịch; ở `READ COMMITTED`, nó không lấy phiên bản còn chưa commit của giao dịch khác.
+Many databases use **Multi-Version Concurrency Control (MVCC)** to maintain multiple versions of data. A query may only read versions matching the transaction's visibility rules; at `READ COMMITTED`, it does not pick up another transaction's uncommitted version.
 
 ```text
-Hàng tài khoản 101
-    ├─ Bản đã commit: balance = 1.000.000
-    └─ Bản A đang sửa: balance = 100.000 (chưa commit)
+Account row 101
+    ├─ Committed version: balance = 1,000,000
+    └─ Version A is modifying: balance = 100,000 (uncommitted)
 
-B đọc ở READ COMMITTED → thấy bản đã commit phù hợp
-B đọc ở READ UNCOMMITTED → có thể thấy bản A đang sửa (nếu CSDL hỗ trợ)
+B reads at READ COMMITTED → sees the appropriate committed version
+B reads at READ UNCOMMITTED → may see the version A is modifying (if the DB supports it)
 ```
 
-MVCC thường giúp truy vấn đọc không phải chờ khóa ghi cho mọi trường hợp. Tuy nhiên, truy vấn khóa như `SELECT ... FOR UPDATE`, lệnh `UPDATE`, các mức cô lập mạnh hơn hoặc các quyết định lập lịch nội bộ vẫn có thể chờ hoặc xung đột. Cần phân biệt **không dirty read** với **không bao giờ bị chặn bởi khóa**.
+MVCC often prevents read queries from having to wait on write locks in most cases. However, locking queries like `SELECT ... FOR UPDATE`, `UPDATE` statements, stronger isolation levels, or internal scheduling decisions can still wait or conflict. Distinguish **no dirty reads** from **never blocked by locks**.
 
-## 7. Cấu hình và sử dụng mức cô lập trong Java/JDBC
+## 7. Configuring and Using Isolation Levels in Java/JDBC
 
-JDBC biểu diễn mức cô lập qua các hằng số của `java.sql.Connection`, chẳng hạn:
+JDBC represents isolation levels through constants on `java.sql.Connection`, such as:
 
 ```java
 Connection.TRANSACTION_READ_UNCOMMITTED
@@ -256,7 +256,7 @@ Connection.TRANSACTION_REPEATABLE_READ
 Connection.TRANSACTION_SERIALIZABLE
 ```
 
-Đối với nghiệp vụ yêu cầu dữ liệu đáng tin cậy, có thể chủ động đặt `READ_COMMITTED` trước khi thực thi truy vấn. Ví dụ sau chỉ thực hiện **một lần đọc**; với một câu `SELECT` đơn lẻ, mỗi lần gọi là một giao dịch riêng khi auto-commit được bật theo mặc định:
+For business operations requiring reliable data, you can explicitly set `READ_COMMITTED` before executing queries. The following example performs only **a single read**; with a single `SELECT`, each call is a separate transaction when auto-commit is enabled by default:
 
 ```java
 import java.math.BigDecimal;
@@ -275,7 +275,7 @@ public final class AccountReader {
 
     public BigDecimal readCommittedBalance(long accountId) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
-            // Cấu hình trước khi thực thi câu lệnh hoặc bắt đầu transaction.
+            // Configure before executing statements or starting a transaction.
             connection.setTransactionIsolation(
                     Connection.TRANSACTION_READ_COMMITTED);
 
@@ -285,7 +285,7 @@ public final class AccountReader {
 
                 try (ResultSet result = statement.executeQuery()) {
                     if (!result.next()) {
-                        throw new SQLException("Tai khoan khong ton tai");
+                        throw new SQLException("Account does not exist");
                     }
                     return result.getBigDecimal("balance");
                 }
@@ -295,9 +295,9 @@ public final class AccountReader {
 }
 ```
 
-`setTransactionIsolation(...)` yêu cầu driver và CSDL hỗ trợ mức được chọn. Một số hệ thống có thể từ chối, ánh xạ hoặc hiện thực mức này khác nhau. Cần kiểm tra tài liệu và có thể dùng `DatabaseMetaData.supportsTransactionIsolationLevel(...)` để xác nhận khả năng hỗ trợ. Khi sử dụng **connection pool**, bảo đảm cấu hình isolation của kết nối được khôi phục theo quy ước của pool trước khi giao cho luồng nghiệp vụ khác.
+`setTransactionIsolation(...)` requires the driver and DB to support the selected level. Some systems may reject, map, or implement the level differently. Check the documentation and optionally use `DatabaseMetaData.supportsTransactionIsolationLevel(...)` to confirm support. When using a **connection pool**, ensure the connection's isolation configuration is restored according to the pool's convention before handing it to another business thread.
 
-Để kiểm tra mức hiện tại:
+To check the current level:
 
 ```java
 int currentLevel = connection.getTransactionIsolation();
@@ -306,78 +306,78 @@ boolean supportsReadCommitted = connection.getMetaData()
                 Connection.TRANSACTION_READ_COMMITTED);
 ```
 
-Ở các ứng dụng dùng Spring, có thể khai báo `@Transactional(isolation = Isolation.READ_COMMITTED)` trên phương thức service có transaction do Spring quản lý. Hiệu lực phụ thuộc transaction manager, driver và việc lời gọi thật sự đi qua cơ chế quản lý transaction của Spring.
+In applications using Spring, you can declare `@Transactional(isolation = Isolation.READ_COMMITTED)` on a service method with a Spring-managed transaction. Effectiveness depends on the transaction manager, driver, and whether the call genuinely passes through Spring's transaction management mechanism.
 
-### READ COMMITTED giải quyết được vấn đề gì, và chưa giải quyết điều gì?
+### What Does READ COMMITTED Solve, and What Does It Not Solve?
 
-Trong ví dụ trên, `READ COMMITTED` đủ để B **không đọc số dư A đang sửa nhưng chưa commit**. Tuy vậy, khi thực hiện **đọc → tính toán → ghi** trong Java, hai giao dịch vẫn có thể cùng dựa trên một giá trị đã commit nhưng sau đó ghi đè kết quả của nhau nếu thiếu kiểm soát đồng thời.
+In the example above, `READ COMMITTED` is enough so B **does not read the balance A is modifying but has not committed**. However, when performing **read → compute → write** in Java, two transactions can still both rely on a committed value and then overwrite each other's results if concurrency control is missing.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
-B1: SELECT balance -> 1.000.000
-B2: SELECT balance -> 1.000.000
-B1: UPDATE balance = 900.000; COMMIT
-B2: UPDATE balance = 800.000; COMMIT
+B1: SELECT balance -> 1,000,000
+B2: SELECT balance -> 1,000,000
+B1: UPDATE balance = 900,000; COMMIT
+B2: UPDATE balance = 800,000; COMMIT
 ```
 
-Nếu B1 muốn trừ 100.000 và B2 muốn trừ 200.000, số dư đúng phải là **700.000**, không phải 800.000. Đây là bài toán *lost update*, khác với dirty read. Để bảo vệ thao tác trừ tiền, có thể dùng cập nhật có điều kiện ở ngay SQL:
+If B1 wants to deduct 100,000 and B2 wants to deduct 200,000, the correct balance must be **700,000**, not 800,000. This is the *lost update* problem, distinct from dirty read. To protect the deduction operation, you can use a conditional update directly in SQL:
 
 ```sql
 UPDATE demo_accounts
 SET balance = balance - 200000.00
 WHERE id = 101
   AND balance >= 200000.00;
--- Ứng dụng phải kiểm tra số hàng được cập nhật = 1.
+-- The application must verify updated row count = 1.
 ```
 
-Với nghiệp vụ có bất biến trên nhiều hàng, có thể cần thêm ràng buộc, khóa, kiểm soát phiên bản hoặc mức cô lập mạnh hơn. **Ngăn dirty read là một yêu cầu của tính cô lập, nhưng chưa đủ để bảo đảm mọi bất biến nghiệp vụ khi có giao dịch đồng thời.**
+For business logic with invariants spanning multiple rows, you may also need constraints, locks, version checking, or a stronger isolation level. **Preventing dirty reads is a requirement of isolation, but is not sufficient to protect all business invariants under concurrent transactions.**
 
-## 8. Kiểm chứng và xử lý sự cố liên quan đến dirty read
+## 8. Verifying and Troubleshooting Issues Related to Dirty Reads
 
-Khi nghi ngờ hệ thống đang đọc giá trị chưa commit, cần thu thập thông tin giúp tái hiện chính xác:
+When suspecting that a system is reading uncommitted values, gather information that helps reproduce the issue accurately:
 
-1. Xác nhận **hai truy vấn thuộc hai transaction/kết nối độc lập**, không phải hai câu lệnh của cùng transaction.
-2. Ghi nhận thời điểm `BEGIN`, `UPDATE`, `SELECT`, `COMMIT` hoặc `ROLLBACK`; lần đọc đáng nghi có xảy ra **trước commit** của giao dịch ghi không?
-3. Kiểm tra mức cô lập thực tế của **kết nối đọc** và các hint riêng trên truy vấn; không chỉ dựa vào cấu hình mặc định của ứng dụng.
-4. Kiểm tra loại CSDL và cơ chế truy cập dữ liệu (InnoDB, MVCC, khóa, query hint) để biết `READ UNCOMMITTED` có cho dirty read thật hay không.
-5. Tái hiện trên dữ liệu thử nghiệm với giao dịch ghi được giữ mở, rồi rollback; so sánh kết quả ở `READ UNCOMMITTED` và `READ COMMITTED`.
-6. Nếu đã có quyết định nghiệp vụ dựa trên dữ liệu tạm, truy dấu tác động tiếp theo: cache, thông báo, đơn hàng hoặc API bên ngoài.
+1. Confirm that **the two queries belong to two independent transactions/connections**, not two statements in the same transaction.
+2. Record the timestamps of `BEGIN`, `UPDATE`, `SELECT`, `COMMIT`, or `ROLLBACK`; did the suspicious read happen **before the commit** of the writing transaction?
+3. Inspect the actual isolation level of the **reading connection** and any query-specific hints; do not rely solely on the application's default configuration.
+4. Check the database type and data-access mechanism (InnoDB, MVCC, locking, query hints) to know whether `READ UNCOMMITTED` genuinely permits dirty reads.
+5. Reproduce on test data with the writing transaction kept open, then roll back; compare results at `READ UNCOMMITTED` and `READ COMMITTED`.
+6. If a business decision was already made based on temporary data, trace downstream impacts: caches, notifications, orders, or external APIs.
 
-**Không nên diễn giải mọi kết quả “khác mong đợi” là dirty read.** Nếu A đã commit rồi B mới đọc, đó không phải dirty read; nếu B đọc lại sau một commit mới và thấy giá trị khác, có thể là non-repeatable read. Nếu ứng dụng đọc từ replica bất đồng bộ và thấy dữ liệu cũ, đó thường là vấn đề độ trễ sao chép, cũng không phải dirty read theo định nghĩa trên.
+**Do not interpret every "unexpected" result as a dirty read.** If A committed before B read, it is not a dirty read; if B reads again after a new commit and sees a different value, it may be a non-repeatable read. If an application reads from an asynchronous replica and sees stale data, that is typically a replication lag issue, also not a dirty read by the definition above.
 
-### Những lỗi thiết kế thường gặp
+### Common Design Mistakes
 
-- Tạm thời hạ isolation xuống `READ UNCOMMITTED` hoặc thêm `NOLOCK` chỉ để xử lý chậm truy vấn mà chưa đánh giá dữ liệu nghiệp vụ cần chính xác đến mức nào.
-- Không kiểm soát isolation của kết nối được lấy từ pool; một thay đổi cấu hình ở chỗ này có thể ảnh hưởng chỗ khác.
-- Hiểu sai rằng `READ COMMITTED` đảm bảo mọi lần đọc trong cùng transaction đều giống nhau.
-- Gửi email hoặc gọi API dựa trên dữ liệu tạm rồi tin rằng rollback một transaction khác sẽ tự đảo ngược hành động đó.
-- Viết kiểm thử một kết nối duy nhất rồi kết luận ứng dụng không gặp dirty read khi có nhiều phiên đồng thời.
+- Temporarily lowering isolation to `READ UNCOMMITTED` or adding `NOLOCK` just to address slow queries without evaluating how accurate the business data needs to be.
+- Failing to control the isolation level of connections obtained from a pool; a configuration change in one place can affect another.
+- Misunderstanding that `READ COMMITTED` guarantees every read within the same transaction is identical.
+- Sending emails or calling APIs based on temporary data and believing that rolling back another transaction will automatically undo that action.
+- Writing single-connection tests and concluding the application cannot encounter dirty reads under multiple concurrent sessions.
 
-## 9. Tự kiểm tra mức độ hiểu bài
+## 9. Checking Your Understanding
 
-**Tình huống 1:** A cập nhật điểm thưởng của khách hàng từ 50 thành 100 nhưng chưa commit. B đọc 100, gửi thông báo “đã đủ điểm đổi quà”. A rollback, điểm về 50. B gặp hiện tượng gì?
+**Scenario 1:** A updates a customer's reward points from 50 to 100 without committing. B reads 100 and sends a "sufficient points to redeem gift" notification. A rolls back, returning points to 50. What phenomenon did B encounter?
 
-Đó là **dirty read**: B nhìn thấy kết quả chưa commit của A, rồi dùng giá trị ấy để tạo hiệu ứng bên ngoài. Chuyển truy vấn đọc sang mức ngăn dirty read và kiểm soát thời điểm gửi thông báo có thể tránh tình huống này.
+That is a **dirty read**: B saw A's uncommitted result and used that value to produce an external side effect. Moving the read query to an isolation level that prevents dirty reads and controlling when notifications are sent can avoid this situation.
 
-**Tình huống 2:** B đọc 50 điểm. A cập nhật thành 100 và commit. B đọc lại 100 trong cùng transaction. Đây có phải dirty read?
+**Scenario 2:** B reads 50 points. A updates them to 100 and commits. B reads 100 again within the same transaction. Is this a dirty read?
 
-**Không.** B chỉ đọc các trạng thái đã commit; đây là ví dụ của **non-repeatable read** nếu mức cô lập và cơ chế của CSDL cho phép.
+**No.** B only read committed states; this is an example of a **non-repeatable read** if the database's isolation level and mechanism permit it.
 
-**Tình huống 3:** Chương trình Java chạy PostgreSQL và đặt `Connection.TRANSACTION_READ_UNCOMMITTED`. Có thể mặc định kỳ vọng tái hiện dirty read như MySQL/InnoDB không?
+**Scenario 3:** A Java program runs on PostgreSQL and sets `Connection.TRANSACTION_READ_UNCOMMITTED`. Can you expect by default to reproduce dirty reads like on MySQL/InnoDB?
 
-**Không.** PostgreSQL xử lý mức đó như `READ COMMITTED`, do vậy không cho dirty read theo ví dụ này.
+**No.** PostgreSQL handles that level as `READ COMMITTED`, and therefore does not allow dirty reads as in this example.
 
-**Tình huống 4:** Một giao dịch đọc được chính giá trị mà nó vừa `UPDATE` trước khi commit. Đó có phải dirty read?
+**Scenario 4:** A transaction reads the exact value it just `UPDATE`d before committing. Is that a dirty read?
 
-**Không.** Một transaction đọc thay đổi của chính mình là bình thường. Dirty read liên quan đến **giao dịch khác**.
+**No.** A transaction reading its own changes is normal. A dirty read involves **another transaction**.
 
-**Tình huống 5:** Đặt tất cả truy vấn ở `READ COMMITTED` có đủ để giải quyết mọi sai lệch tiền trong nghiệp vụ chuyển khoản không?
+**Scenario 5:** Is setting all queries to `READ COMMITTED` sufficient to resolve all monetary discrepancies in a funds-transfer workflow?
 
-**Không.** Mức này bảo vệ khỏi dirty read; luồng chuyển khoản còn cần transaction nguyên tử, ràng buộc, thao tác cập nhật có điều kiện hoặc các cơ chế đồng thời phù hợp.
+**No.** This level protects against dirty reads; a funds-transfer flow also requires atomic transactions, constraints, conditional update operations, or appropriate concurrency mechanisms.
 
-## 10. Ghi nhớ khi thiết kế tầng persistence
+## 10. Takeaways for Designing the Persistence Layer
 
-Khi một giao dịch chưa commit, giá trị nó vừa ghi vẫn là **trạng thái tạm**. Nếu giao dịch khác đọc trạng thái ấy và hành động dựa vào nó, hệ thống có thể đưa ra quyết định dựa trên dữ liệu chưa từng tồn tại như một kết quả giao dịch hợp lệ.
+While a transaction has not committed, the values it has just written remain **temporary state**. If another transaction reads that state and acts on it, the system can make decisions based on data that never existed as a valid transaction outcome.
 
-Vì vậy, với truy vấn nghiệp vụ Java cần dữ liệu đáng tin cậy, hãy kiểm tra isolation thực tế, tránh đọc chưa commit và xây các kiểm tra đồng thời phù hợp với bất biến cần bảo vệ. `READ COMMITTED` là một biện pháp phổ biến để **ngăn dirty read**, trong khi những vấn đề như lost update, phantom và write skew cần được đánh giá riêng.
+Therefore, for Java business queries requiring reliable data, verify the actual isolation level, avoid reading uncommitted data, and build concurrency checks appropriate for the invariants to protect. `READ COMMITTED` is a standard measure to **prevent dirty reads**, whereas issues such as lost updates, phantoms, and write skew must be evaluated separately.

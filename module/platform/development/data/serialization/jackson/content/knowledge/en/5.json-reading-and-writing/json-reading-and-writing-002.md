@@ -1,12 +1,12 @@
-# Ghi JSON ra String, byte array, tệp và luồng đầu ra
+# Writing JSON to String, byte array, file, and output stream
 
-Sau khi có một object Java, Jackson có thể chuyển object đó thành JSON và ghi kết quả ra nhiều loại đích: `String`, `byte[]`, `File`, `OutputStream` hoặc `Writer`. Các API này cùng dựa trên cơ chế serialization, nhưng khác nhau về kiểu kết quả, cách xử lý encoding, bộ nhớ và quyền sở hữu tài nguyên.
+Once you have a Java object, Jackson can convert it into JSON and write the result to various targets: `String`, `byte[]`, `File`, `OutputStream`, or `Writer`. These APIs all rely on the serialization mechanism, but they differ in return/output type, encoding handling, memory usage, and resource ownership.
 
-Trong bài này, các ví dụ dùng API Jackson 2.x với package `com.fasterxml.jackson`. Nếu dự án dùng major version khác, cần đối chiếu API và dependency của chính phiên bản đó trước khi áp dụng.
+In this lesson, the examples use the Jackson 2.x API with the `com.fasterxml.jackson` package. If the project uses a different major version, verify the API and dependencies of that exact version before applying them.
 
-## 1. Chuẩn bị `ObjectMapper`
+## 1. Preparing `ObjectMapper`
 
-`ObjectMapper` thuộc Jackson Databind. Đây là API cấp cao thường dùng để chuyển object Java thành JSON. Ví dụ dưới đây dùng một `Map` để minh họa dữ liệu đầu vào:
+`ObjectMapper` belongs to Jackson Databind. It is the high-level API commonly used to convert Java objects into JSON. The example below uses a `Map` to illustrate input data:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,19 +24,19 @@ Map<String, Object> product = Map.of(
 );
 ```
 
-`ObjectMapper` chịu trách nhiệm tìm serializer phù hợp cho từng kiểu dữ liệu, xử lý cấu trúc object lồng nhau và yêu cầu Jackson Core ghi các token JSON. Trong ứng dụng thực tế, nên cấu hình mapper hoàn chỉnh khi khởi tạo rồi tái sử dụng. Không thay đổi cấu hình của mapper sau khi đã chia sẻ nó cho nhiều luồng xử lý.
+`ObjectMapper` is responsible for locating the appropriate serializer for each data type, handling nested object structures, and instructing Jackson Core to write JSON tokens. In real applications, configure the mapper completely at startup and then reuse it. Do not modify the mapper's configuration after sharing it across multiple processing threads.
 
-Với một ứng dụng cần cấu hình serialization riêng cho từng nhóm output, có thể tạo `ObjectWriter` từ mapper. `ObjectWriter` là đối tượng cấu hình ghi bất biến, phù hợp để tái sử dụng:
+For an application that needs a specific serialization configuration per output group, you can create an `ObjectWriter` from the mapper. `ObjectWriter` is an immutable write configuration object suitable for reuse:
 
 ```java
 ObjectWriter prettyWriter = mapper.writerWithDefaultPrettyPrinter();
 ```
 
-Các ví dụ tiếp theo sử dụng cùng dữ liệu `product` và mapper này.
+The following examples use this same `product` data and mapper.
 
-## 2. Ghi JSON ra `String`
+## 2. Writing JSON to `String`
 
-Khi cần JSON dưới dạng chuỗi, dùng `writeValueAsString()`:
+When you need JSON as a string, use `writeValueAsString()`:
 
 ```java
 String json = mapper.writeValueAsString(product);
@@ -44,17 +44,17 @@ String json = mapper.writeValueAsString(product);
 System.out.println(json);
 ```
 
-Kết quả là một chuỗi JSON tương đương:
+The result is an equivalent JSON string:
 
 ```json
 {"id":"P-100","name":"Mechanical Keyboard","price":89.90,"available":true}
 ```
 
-Khoảng trắng và thứ tự field có thể thay đổi theo cấu hình serializer. JSON vẫn phải được hiểu theo cấu trúc và giá trị, không nên phụ thuộc vào cách trình bày nếu hợp đồng dữ liệu không quy định điều đó.
+Whitespace and field order can vary depending on serializer configuration. JSON should still be interpreted by its structure and values rather than relying on formatting if the data contract does not mandate it.
 
-### 2.1. Ghi chuỗi có thụt lề
+### 2.1. Writing an indented string
 
-Mặc định, Jackson thường tạo JSON compact để giảm dung lượng. Nếu chuỗi cần dễ đọc khi log hoặc lưu làm dữ liệu kiểm tra, dùng pretty printer:
+By default, Jackson usually produces compact JSON to reduce size. If the string needs to be human-readable for logging or storing test data, use a pretty printer:
 
 ```java
 String readableJson = mapper
@@ -62,7 +62,7 @@ String readableJson = mapper
         .writeValueAsString(product);
 ```
 
-Ví dụ kết quả:
+Example output:
 
 ```json
 {
@@ -73,11 +73,11 @@ Ví dụ kết quả:
 }
 ```
 
-Pretty printing chỉ thay đổi cách trình bày JSON, không thay đổi ý nghĩa dữ liệu. Chuỗi có thụt lề sẽ chiếm nhiều ký tự hơn, vì vậy thường phù hợp với file cấu hình hoặc log phục vụ con người đọc hơn là payload cần tối ưu dung lượng.
+Pretty printing only changes how JSON is formatted, not the meaning of the data. An indented string takes more characters, so it is usually better suited for configuration files or human-readable logs than payloads where size optimization matters.
 
-### 2.2. Xử lý lỗi
+### 2.2. Error handling
 
-`writeValueAsString()` có thể phát sinh `JsonProcessingException`, ví dụ khi Jackson không tìm được cách serialize một kiểu dữ liệu hoặc một serializer báo lỗi:
+`writeValueAsString()` can throw `JsonProcessingException`, for example when Jackson cannot find a way to serialize a data type or a serializer reports an error:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -85,22 +85,22 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 try {
     String json = mapper.writeValueAsString(product);
 } catch (JsonProcessingException ex) {
-    // Ghi nhận lỗi serialization hoặc chuyển thành lỗi nghiệp vụ phù hợp.
+    // Log the serialization error or translate it into an appropriate business error.
     throw new IllegalStateException("Cannot serialize product", ex);
 }
 ```
 
-Không nên bắt lỗi rồi trả về chuỗi rỗng hoặc JSON tự chế. Làm như vậy khiến phía nhận khó phân biệt dữ liệu hợp lệ với lỗi serialization.
+You should not catch the error and return an empty string or hand-crafted JSON. Doing so makes it hard for the receiver to distinguish valid data from a serialization failure.
 
-## 3. Ghi JSON ra `byte[]`
+## 3. Writing JSON to `byte[]`
 
-Khi cần dữ liệu dạng byte để gửi qua API, ghi vào bộ đệm nhị phân, tính hash hoặc chuyển tiếp sang một tầng khác, dùng `writeValueAsBytes()`:
+When you need byte-form data to send over an API, write to a binary buffer, compute a hash, or forward to another layer, use `writeValueAsBytes()`:
 
 ```java
 byte[] jsonBytes = mapper.writeValueAsBytes(product);
 ```
 
-Với JSON, Jackson sử dụng UTF-8 cho kết quả byte này. Khi cần xem nội dung dưới dạng chuỗi, chỉ rõ charset:
+For JSON, Jackson uses UTF-8 for this byte result. When you need to view the content as a string, specify the charset explicitly:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -108,19 +108,19 @@ import java.nio.charset.StandardCharsets;
 String json = new String(jsonBytes, StandardCharsets.UTF_8);
 ```
 
-Khi cần chuyển ngược một chuỗi JSON thành byte để gửi đi:
+When converting a JSON string back into bytes for sending:
 
 ```java
 byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
 ```
 
-Không dùng `new String(bytes)` hoặc `json.getBytes()` nếu muốn kết quả nhất quán giữa các máy, vì các overload không chỉ rõ charset phụ thuộc charset mặc định của môi trường.
+Do not use `new String(bytes)` or `json.getBytes()` if you want consistent results across machines, because overloads that do not specify a charset depend on the environment's default charset.
 
-### 3.1. Phân biệt byte JSON với Java serialization
+### 3.1. Distinguishing JSON bytes from Java serialization
 
-`writeValueAsBytes()` tạo ra **byte của văn bản JSON được mã hóa UTF-8**. Đây không phải byte stream từ `ObjectOutputStream` và cũng không phải định dạng Java native serialization.
+`writeValueAsBytes()` produces **bytes of UTF-8 encoded JSON text**. This is not a byte stream from `ObjectOutputStream`, nor is it Java native serialization format.
 
-Ví dụ:
+For example:
 
 ```text
 Object Java
@@ -133,17 +133,17 @@ JSON text encoded as UTF-8
 byte[]
 ```
 
-Vì là JSON, byte array có thể được đọc bởi hệ thống khác không chạy Java, miễn là hệ thống đó hiểu schema và kiểu dữ liệu trong payload.
+Because it is JSON, the byte array can be read by another system not running Java, provided that system understands the schema and data types in the payload.
 
-### 3.2. Khi nào không nên dùng `byte[]`?
+### 3.2. When not to use `byte[]`
 
-`byte[]` chứa toàn bộ kết quả trong bộ nhớ. Với JSON lớn, ứng dụng phải giữ cả object đầu vào và mảng byte đầu ra cùng lúc. Nếu tiếp tục tạo thêm một `String` từ byte array, bộ nhớ lại cần thêm vùng chứa cho chuỗi.
+`byte[]` holds the entire result in memory. For large JSON, the application must hold both the input object and the output byte array at the same time. If you go on to create a `String` from the byte array, memory must also accommodate the string.
 
-Nếu đích cuối cùng là file, HTTP response hoặc một stream khác, cân nhắc ghi trực tiếp ra đích đó thay vì tạo `byte[]` trung gian.
+If the final destination is a file, HTTP response, or another stream, consider writing directly to that destination instead of creating an intermediate `byte[]`.
 
-## 4. Ghi JSON ra tệp (`File`)
+## 4. Writing JSON to a file (`File`)
 
-Để ghi object thành file JSON, có thể dùng `writeValue(File, Object)`:
+To write an object to a JSON file, you can use `writeValue(File, Object)`:
 
 ```java
 import java.io.File;
@@ -154,7 +154,7 @@ outputFile.getParentFile().mkdirs();
 mapper.writeValue(outputFile, product);
 ```
 
-Hoặc dùng `Path` của NIO để quản lý đường dẫn:
+Or use NIO `Path` to manage paths:
 
 ```java
 import java.nio.file.Files;
@@ -166,17 +166,17 @@ Files.createDirectories(outputPath.getParent());
 mapper.writeValue(outputPath.toFile(), product);
 ```
 
-Jackson ghi JSON ra file bằng UTF-8. API `writeValue(File, ...)` tự tạo và quản lý generator/stream bên trong, vì vậy ứng dụng không cần tự mở `FileOutputStream` cho trường hợp thông thường.
+Jackson writes JSON to a file using UTF-8. The `writeValue(File, ...)` API creates and manages the generator/stream internally, so the application does not need to open a `FileOutputStream` for ordinary cases.
 
-### 4.1. File đã tồn tại thì sao?
+### 4.1. What if the file already exists?
 
-Khi ghi vào một file đã tồn tại, nội dung cũ sẽ bị thay thế; không nên xem API này là thao tác append JSON. Nếu ứng dụng cần lưu lịch sử nhiều bản ghi, hãy thiết kế định dạng và cơ chế append riêng, ví dụ JSON Lines, thay vì nối nhiều JSON document tùy tiện vào cùng một file.
+When writing to an existing file, the old content is replaced; this API should not be treated as a JSON append operation. If the application needs to store a history of multiple records, design a dedicated format and append mechanism, such as JSON Lines, rather than arbitrarily concatenating multiple JSON documents into the same file.
 
-Đường dẫn cha phải tồn tại hoặc được tạo trước. Cũng cần bảo đảm tiến trình có quyền ghi vào thư mục đích. Nếu thao tác ghi thất bại giữa chừng, file đích có thể đã bị tạo hoặc thay đổi một phần.
+The parent directory must exist or be created beforehand. You also need to ensure the process has write permission to the target directory. If the write operation fails partway through, the target file may have been created or partially modified.
 
-### 4.2. Ghi file an toàn hơn khi cần thay thế cấu hình quan trọng
+### 4.2. Safer file writing when replacing important configuration
 
-Với file mà hệ thống khác đang đọc, có thể ghi vào file tạm trước rồi mới thay thế file đích. Mẫu dưới đây tạo file tạm trong cùng thư mục để có cơ hội dùng atomic move trên filesystem hỗ trợ:
+For files that another system is reading, you can write to a temporary file first and then replace the target file. The pattern below creates a temporary file in the same directory to allow using an atomic move on supported filesystems:
 
 ```java
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -209,11 +209,11 @@ try {
 }
 ```
 
-Atomic move phụ thuộc filesystem và môi trường triển khai. Nhánh fallback vẫn thay thế file nhưng không bảo đảm tính nguyên tử. Với dữ liệu quan trọng, cần xác định rõ hành vi khi tiến trình dừng đột ngột, quyền truy cập và chính sách backup.
+Atomic move depends on the filesystem and deployment environment. The fallback branch still replaces the file, but does not guarantee atomicity. For critical data, clearly define behavior on abrupt process termination, access permissions, and backup policies.
 
-## 5. Ghi JSON ra `OutputStream`
+## 5. Writing JSON to `OutputStream`
 
-`OutputStream` cho phép ghi JSON đến nhiều loại đích: file stream, bộ đệm byte, network stream hoặc output stream do framework cung cấp.
+`OutputStream` allows writing JSON to many kinds of destinations: a file stream, byte buffer, network stream, or an output stream provided by a framework.
 
 ```java
 import java.io.OutputStream;
@@ -228,11 +228,11 @@ try (OutputStream output = Files.newOutputStream(outputPath)) {
 }
 ```
 
-`ObjectMapper.writeValue(OutputStream, Object)` ghi JSON theo UTF-8. Phương thức này tạo generator và hoàn tất việc ghi. Với cấu hình mặc định của Jackson 2.x, generator đóng target khi được đóng; do đó output stream truyền vào thường cũng bị đóng sau thao tác. `try-with-resources` bên ngoài vẫn làm rõ quyền sở hữu và bảo đảm đóng tài nguyên nếu có lỗi xảy ra trước hoặc trong quá trình ghi.
+`ObjectMapper.writeValue(OutputStream, Object)` writes JSON as UTF-8. This method creates a generator and completes writing. With the default Jackson 2.x configuration, the generator closes the target when closed; therefore, the passed-in output stream is usually closed after the operation as well. An outer `try-with-resources` still clarifies ownership and ensures resource cleanup if an error occurs before or during writing.
 
-### 5.1. Ghi vào `ByteArrayOutputStream`
+### 5.1. Writing to `ByteArrayOutputStream`
 
-`ByteArrayOutputStream` là một `OutputStream` tích lũy dữ liệu trong bộ nhớ. Có thể dùng nó khi một API yêu cầu stream nhưng kết quả cuối cùng vẫn cần là byte array:
+`ByteArrayOutputStream` is an `OutputStream` that accumulates data in memory. You can use it when an API requires a stream, yet the final result still needs to be a byte array:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -244,13 +244,13 @@ try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
 }
 ```
 
-`ByteArrayOutputStream.close()` không làm mất dữ liệu đã ghi; `toByteArray()` vẫn lấy được nội dung sau khi đóng. Tuy vậy, với mục tiêu đơn giản là lấy byte array từ object, `writeValueAsBytes()` ngắn gọn hơn và thường là lựa chọn trực tiếp.
+`ByteArrayOutputStream.close()` does not discard written data; `toByteArray()` can still retrieve the content after closing. However, when the goal is simply to get a byte array from an object, `writeValueAsBytes()` is more concise and is usually the direct choice.
 
-### 5.2. Không đóng stream do framework quản lý
+### 5.2. Not closing streams managed by a framework
 
-Một số output stream thuộc quyền quản lý của thành phần gọi, chẳng hạn HTTP response stream hoặc stream trong một pipeline lớn. Nếu truyền trực tiếp stream đó vào `mapper.writeValue(output, value)`, hành vi auto-close mặc định có thể đóng stream trước khi framework hoàn tất response hoặc ghi phần dữ liệu tiếp theo.
+Some output streams are managed by the caller, such as an HTTP response stream or a stream in a larger pipeline. If you pass that stream directly into `mapper.writeValue(output, value)`, the default auto-close behavior may close the stream before the framework finishes the response or writes subsequent data.
 
-Trong trường hợp này, hãy tạo `JsonGenerator`, tắt `AUTO_CLOSE_TARGET` trước khi ghi, rồi để mapper ghi qua generator:
+In this case, create a `JsonGenerator`, disable `AUTO_CLOSE_TARGET` before writing, and then let the mapper write through the generator:
 
 ```java
 import com.fasterxml.jackson.core.JsonEncoding;
@@ -272,21 +272,21 @@ public void writeWithoutClosing(OutputStream output,
 }
 ```
 
-Ở đây, `try-with-resources` đóng generator để hoàn tất và flush nội dung. Vì `AUTO_CLOSE_TARGET` đã tắt, thao tác đó không đóng `OutputStream` bên ngoài. Ứng dụng hoặc framework sở hữu stream vẫn chịu trách nhiệm đóng nó vào đúng thời điểm.
+Here, `try-with-resources` closes the generator to finalize and flush the content. Because `AUTO_CLOSE_TARGET` is disabled, that operation does not close the external `OutputStream`. The application or framework that owns the stream remains responsible for closing it at the proper time.
 
-Hãy cấu hình feature trước khi generator ghi dữ liệu. Nếu cần hành vi này ở nhiều nơi, có thể tạo một factory riêng đã cấu hình thay vì thay đổi factory dùng chung một cách bất ngờ.
+Configure the feature before the generator writes data. If this behavior is needed in multiple places, you can create a separate preconfigured factory rather than unexpectedly mutating a shared factory.
 
-### 5.3. Phân biệt `flush()` và `close()`
+### 5.3. Distinguishing `flush()` and `close()`
 
-- `flush()` đẩy dữ liệu đang được đệm xuống đích đầu ra, nhưng không kết thúc generator.
-- `close()` hoàn tất generator và giải phóng tài nguyên mà generator sở hữu; theo feature `AUTO_CLOSE_TARGET`, nó có thể đóng cả stream đích.
-- Đóng một generator chưa đóng object/array JSON đúng cách có thể dẫn đến output không hoàn chỉnh hoặc lỗi tùy trạng thái và implementation.
+- `flush()` pushes buffered data down to the output target, without terminating the generator.
+- `close()` finalizes the generator and releases resources owned by the generator; depending on the `AUTO_CLOSE_TARGET` feature, it may also close the target stream.
+- Closing a generator that has not properly closed JSON objects/arrays can result in incomplete output or errors depending on state and implementation.
 
-Không nên gọi `close()` trên một response stream chỉ để bảo đảm JSON đã được ghi. Hãy quản lý vòng đời generator và stream theo đúng chủ sở hữu.
+You should not call `close()` on a response stream merely to ensure JSON has been written. Manage generator and stream lifecycles according to their proper owner.
 
-## 6. Ghi JSON ra `Writer`
+## 6. Writing JSON to `Writer`
 
-`Writer` là lựa chọn phù hợp khi ứng dụng đã có luồng ký tự và muốn tự quyết định charset ở lúc tạo writer:
+`Writer` is a suitable choice when the application already has a character stream and wants to decide the charset when creating the writer:
 
 ```java
 import java.io.BufferedWriter;
@@ -303,13 +303,13 @@ try (BufferedWriter writer = Files.newBufferedWriter(
 }
 ```
 
-Khác với `OutputStream`, `Writer` đã làm việc ở tầng ký tự. Charset được quyết định khi tạo writer; Jackson ghi ký tự JSON vào writer đó. Nếu writer dùng UTF-8 thì file kết quả là văn bản UTF-8.
+Unlike `OutputStream`, `Writer` already operates at the character layer. The charset is decided when creating the writer; Jackson writes JSON characters to that writer. If the writer uses UTF-8, the resulting file is UTF-8 text.
 
-Với một `Writer` do thành phần khác quản lý, cũng cần lưu ý hành vi auto-close target của generator. Có thể áp dụng cùng cách dùng `JsonGenerator` và tắt `AUTO_CLOSE_TARGET` trước khi truyền generator vào `mapper.writeValue(generator, value)`.
+For a `Writer` managed by another component, also pay attention to the generator's auto-close target behavior. You can apply the same approach of using `JsonGenerator` and disabling `AUTO_CLOSE_TARGET` before passing the generator to `mapper.writeValue(generator, value)`.
 
-## 7. Dùng `JsonGenerator` khi muốn kiểm soát trực tiếp cấu trúc JSON
+## 7. Using `JsonGenerator` when you want direct control over JSON structure
 
-Các phương thức `ObjectMapper.writeValue...()` phù hợp khi dữ liệu đã nằm trong object Java. Nếu ứng dụng đang đọc dữ liệu từng phần hoặc muốn ghi một JSON document theo từng bước mà không tạo object trung gian, dùng `JsonGenerator` của Jackson Core.
+`ObjectMapper.writeValue...()` methods are suitable when the data already resides in a Java object. If the application reads data incrementally or wants to write a JSON document step-by-step without creating intermediate objects, use Jackson Core's `JsonGenerator`.
 
 ```java
 import com.fasterxml.jackson.core.JsonEncoding;
@@ -340,32 +340,32 @@ public void writeManually(OutputStream output) throws IOException {
 }
 ```
 
-Generator tự xử lý dấu ngoặc, dấu phẩy, dấu nháy và escape chuỗi. Không nên tự ghép JSON bằng toán tử `+` vì dữ liệu có thể chứa ký tự cần escape, giá trị null hoặc cấu trúc lồng nhau.
+The generator handles braces, commas, quotes, and string escaping automatically. You should not concatenate JSON manually using the `+` operator because data may contain characters needing escaping, null values, or nested structures.
 
-Với dữ liệu lớn, generator cho phép ghi từng phần. Ứng dụng không cần giữ toàn bộ JSON text hoặc toàn bộ cây dữ liệu trong bộ nhớ. Đổi lại, ứng dụng phải đảm bảo thứ tự mở/đóng object và array chính xác.
+For large data, the generator enables incremental writing. The application does not need to keep the entire JSON text or the entire data tree in memory. In return, the application must ensure the opening and closing order of objects and arrays is accurate.
 
-## 8. So sánh các cách ghi JSON
+## 8. Comparing ways to write JSON
 
-| API | Kiểu kết quả/đích | Encoding | Đặc điểm chính |
+| API | Result/target type | Encoding | Key characteristics |
 |---|---|---|---|
-| `writeValueAsString(value)` | `String` | Chuỗi ký tự Java | Tiện cho API cần JSON text; giữ toàn bộ kết quả trong bộ nhớ |
-| `writeValueAsBytes(value)` | `byte[]` | UTF-8 | Tiện cho giao tiếp nhị phân, hash hoặc API cần byte array; giữ toàn bộ kết quả trong bộ nhớ |
-| `writeValue(file, value)` | `File` | UTF-8 | Ghi trực tiếp ra file, tự quản lý generator/stream |
-| `writeValue(outputStream, value)` | `OutputStream` | UTF-8 | Ghi trực tiếp ra stream; mặc định đóng target khi hoàn tất |
-| `writeValue(writer, value)` | `Writer` | Do writer quyết định | Ghi ký tự vào writer có sẵn |
-| `JsonGenerator` | `OutputStream` hoặc `Writer` | Theo đích tạo generator | Kiểm soát trực tiếp token và thứ tự ghi |
+| `writeValueAsString(value)` | `String` | Java character string | Convenient for APIs needing JSON text; holds entire result in memory |
+| `writeValueAsBytes(value)` | `byte[]` | UTF-8 | Convenient for binary transport, hashing, or APIs needing a byte array; holds entire result in memory |
+| `writeValue(file, value)` | `File` | UTF-8 | Writes directly to file, manages generator/stream automatically |
+| `writeValue(outputStream, value)` | `OutputStream` | UTF-8 | Writes directly to stream; closes target on completion by default |
+| `writeValue(writer, value)` | `Writer` | Determined by writer | Writes characters to an existing writer |
+| `JsonGenerator` | `OutputStream` or `Writer` | According to generator target | Direct control over tokens and write order |
 
-Lựa chọn theo đích cuối cùng thường giúp tránh một bước chuyển đổi không cần thiết:
+Choosing based on the final target typically avoids an unnecessary conversion step:
 
-- Ứng dụng cần trả JSON text cho một API nội bộ: dùng `writeValueAsString()`.
-- API cần byte payload UTF-8: dùng `writeValueAsBytes()`.
-- Muốn lưu một object thành file: dùng `writeValue(File, ...)`.
-- Đang có stream và muốn ghi tuần tự: dùng `writeValue(OutputStream, ...)`, đồng thời xác định rõ ai sở hữu stream.
-- Cần tự điều khiển từng token hoặc xử lý dữ liệu rất lớn: dùng `JsonGenerator`.
+- The application needs to return JSON text to an internal API: use `writeValueAsString()`.
+- An API needs a UTF-8 byte payload: use `writeValueAsBytes()`.
+- You want to save an object as a file: use `writeValue(File, ...)`.
+- You already have a stream and want to write sequentially: use `writeValue(OutputStream, ...)`, while clearly determining who owns the stream.
+- You need per-token control or to process very large data: use `JsonGenerator`.
 
-## 9. Pretty printing và cấu hình serialization
+## 9. Pretty printing and serialization configuration
 
-Có thể tái sử dụng `ObjectWriter` để ghi JSON có thụt lề cho nhiều loại đích:
+You can reuse an `ObjectWriter` to write indented JSON to multiple target types:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectWriter;
@@ -376,19 +376,19 @@ String jsonText = prettyWriter.writeValueAsString(product);
 byte[] jsonData = prettyWriter.writeValueAsBytes(product);
 ```
 
-`ObjectWriter` có các overload ghi ra file, stream và writer tương tự mapper. Việc tạo writer riêng giúp giữ cấu hình định dạng cho một mục đích mà không phải thay đổi cấu hình toàn cục của mapper.
+`ObjectWriter` has overloads for writing to files, streams, and writers similar to the mapper. Creating a dedicated writer keeps the formatting configuration for a specific purpose without changing the mapper's global configuration.
 
-Ngoài pretty printing, kết quả JSON còn chịu ảnh hưởng bởi serializer và cấu hình như:
+In addition to pretty printing, the JSON result is also influenced by serializers and settings such as:
 
-- Tên property và annotation như `@JsonProperty`.
-- Quy tắc đưa giá trị null vào output.
-- Cách ghi ngày giờ và kiểu số.
-- Thứ tự property nếu ứng dụng bật sắp xếp hoặc khai báo thứ tự rõ ràng.
-- Module hỗ trợ kiểu dữ liệu bổ sung, chẳng hạn Java Time.
+- Property names and annotations such as `@JsonProperty`.
+- Rules for including null values in output.
+- How dates/times and numeric types are written.
+- Property order if the application enables sorting or declares an explicit order.
+- Modules supporting additional data types, such as Java Time.
 
-Nếu hợp đồng API yêu cầu định dạng ổn định, hãy cấu hình và kiểm thử các quy tắc đó rõ ràng. Không nên phụ thuộc vào default không được quy định hoặc thứ tự field tình cờ của một serializer.
+If the API contract requires a stable format, configure and test those rules explicitly. Do not depend on unspecified defaults or incidental field ordering of a serializer.
 
-Ví dụ, khi cần bỏ qua property có giá trị null, có thể cấu hình mapper bằng `JsonInclude`:
+For example, when properties with null values need to be omitted, you can configure the mapper with `JsonInclude`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -398,30 +398,30 @@ ObjectMapper apiMapper = new ObjectMapper();
 apiMapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
 ```
 
-Đây là cấu hình mapper và cần hoàn tất trước khi dùng mapper cho nhiều request. Nếu chỉ một loại output cần quy tắc khác, cân nhắc tạo writer/configuration riêng hoặc dùng annotation phù hợp với model.
+This is a mapper configuration and should be completed before using the mapper for multiple requests. If only one output type needs different rules, consider creating a dedicated writer/configuration or using annotations appropriate to the model.
 
-## 10. Các trường hợp dữ liệu đặc biệt
+## 10. Special data cases
 
-### 10.1. Giá trị `null`
+### 10.1. `null` values
 
-Khi ghi một tham chiếu null ở cấp root:
+When writing a null reference at the root level:
 
 ```java
 String json = mapper.writeValueAsString(null);
-// Kết quả: "null"
+// Result: "null"
 ```
 
-Đây là JSON null hợp lệ, không phải chuỗi rỗng và cũng không phải không có output. Phân biệt ba trường hợp này khi thiết kế API:
+This is valid JSON null, not an empty string and not the absence of output. Distinguish these three cases when designing an API:
 
 ```text
-null   -> có một JSON value, giá trị null
-""     -> JSON string rỗng nếu được quote thành ""
-no body -> không có JSON document nào được gửi
+null   -> there is a JSON value, whose value is null
+""     -> empty JSON string if quoted as ""
+no body -> no JSON document was sent
 ```
 
-### 10.2. Collection và mảng
+### 10.2. Collections and arrays
 
-Jackson có thể ghi collection hoặc array thành JSON array:
+Jackson can write a collection or array as a JSON array:
 
 ```java
 List<String> names = List.of("An", "Binh", "Chi");
@@ -429,11 +429,11 @@ String json = mapper.writeValueAsString(names);
 // ["An","Binh","Chi"]
 ```
 
-Không cần tự tạo vòng lặp để nối dấu phẩy. Databind xử lý collection và phần tử theo serializer tương ứng.
+There is no need to write a manual loop to join commas. Databind handles the collection and its elements via their corresponding serializers.
 
-### 10.3. Ngày giờ
+### 10.3. Dates and times
 
-Các kiểu `java.time` thường cần module Java Time của Jackson 2.x. Nếu dự án dùng `LocalDate`, `LocalDateTime` hoặc `Instant`, thêm module tương ứng và đăng ký nó trước khi serialization:
+`java.time` types typically require Jackson 2.x's Java Time module. If the project uses `LocalDate`, `LocalDateTime`, or `Instant`, add the corresponding module and register it before serialization:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -443,26 +443,26 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new JavaTimeModule());
 ```
 
-Hình thức JSON của ngày giờ còn phụ thuộc cấu hình timestamp/format. Nếu hợp đồng cần chuỗi ISO hoặc pattern riêng, hãy cấu hình rõ ràng bằng feature hoặc annotation thay vì dựa vào default.
+The JSON representation of dates and times also depends on timestamp/format settings. If the contract requires an ISO string or a specific pattern, configure it explicitly with features or annotations rather than relying on defaults.
 
-## 11. Các lỗi thường gặp khi ghi JSON
+## 11. Common errors when writing JSON
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 |---|---|---|
-| Không tìm thấy serializer cho kiểu dữ liệu | Kiểu dữ liệu không có serializer phù hợp hoặc thiếu module | Kiểm tra kiểu property, module và annotation |
-| File không được tạo | Thư mục cha không tồn tại hoặc tiến trình không có quyền ghi | Tạo thư mục và kiểm tra quyền truy cập |
-| File chỉ có một phần nội dung sau lỗi | Serialization hoặc I/O thất bại trong lúc ghi | Xem exception; với file quan trọng, ghi file tạm rồi thay thế |
-| HTTP response bị đóng sớm | `writeValue(OutputStream, ...)` đóng target theo mặc định | Dùng generator với `AUTO_CLOSE_TARGET` tắt và để framework sở hữu stream |
-| Tiếng Việt bị lỗi khi đọc byte | Dùng charset mặc định hoặc charset không khớp | Dùng UTF-8 rõ ràng ở cả phía ghi và đọc |
-| JSON quá lớn gây áp lực bộ nhớ | Giữ toàn bộ String/byte[] trong bộ nhớ | Ghi trực tiếp ra stream bằng mapper hoặc generator |
-| Output có định dạng khác mong đợi | Pretty printer, annotation hoặc serialization feature | Kiểm tra cấu hình mapper/writer và hợp đồng JSON |
-| Ngày giờ không đúng định dạng | Thiếu module hoặc cấu hình Java Time chưa phù hợp | Đăng ký module và quy định format rõ ràng |
+| No serializer found for data type | Data type lacks a matching serializer or module is missing | Check property type, modules, and annotations |
+| File is not created | Parent directory does not exist or process lacks write permission | Create directories and check access permissions |
+| File contains only partial content after an error | Serialization or I/O failed mid-write | Inspect exception; for critical files, write to a temp file then replace |
+| HTTP response closed prematurely | `writeValue(OutputStream, ...)` closes target by default | Use a generator with `AUTO_CLOSE_TARGET` disabled and let the framework own the stream |
+| Vietnamese text corrupted when reading bytes | Default charset used or mismatched charset | Use UTF-8 explicitly on both write and read sides |
+| Overly large JSON causes memory pressure | Holding entire `String`/`byte[]` in memory | Write directly to stream using mapper or generator |
+| Output has unexpected formatting | Pretty printer, annotations, or serialization features | Check mapper/writer configuration and JSON contract |
+| Dates/times formatted incorrectly | Missing module or unsuitable Java Time config | Register module and specify format explicitly |
 
-Khi xử lý lỗi, giữ lại nguyên nhân gốc trong log hoặc exception chain. Tránh log toàn bộ payload nếu JSON có thể chứa token, thông tin cá nhân hoặc dữ liệu nhạy cảm.
+When handling errors, preserve the root cause in logs or the exception chain. Avoid logging the entire payload if the JSON may contain tokens, personal information, or sensitive data.
 
-## 12. Một ví dụ tổng hợp với nhiều đích ghi
+## 12. A comprehensive example with multiple write targets
 
-Đoạn code sau cho thấy cùng một object có thể được ghi ra các đích khác nhau mà không cần thay đổi dữ liệu đầu vào:
+The following code shows how the same object can be written to different targets without modifying the input data:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -508,10 +508,10 @@ public class JsonOutputExample {
 }
 ```
 
-Ví dụ dùng `throws Exception` để giữ phần minh họa ngắn. Trong code ứng dụng, nên khai báo và xử lý các loại lỗi cụ thể phù hợp với tầng đang thực hiện I/O. Nếu `OutputStream` do framework hoặc thành phần khác quản lý, áp dụng cách tạo generator và tắt auto-close như phần 5.2.
+The example uses `throws Exception` to keep the illustration brief. In application code, declare and handle specific error types appropriate to the layer performing I/O. If the `OutputStream` is managed by a framework or another component, apply the approach of creating a generator and disabling auto-close as shown in section 5.2.
 
-## 13. Ghi nhớ khi chọn API ghi JSON
+## 13. Takeaways when choosing a JSON writing API
 
-`ObjectMapper` cung cấp API thuận tiện để ghi một object ra `String`, `byte[]`, file, stream hoặc writer. `String` và `byte[]` giữ toàn bộ kết quả trong bộ nhớ; file và stream cho phép ghi trực tiếp đến đích. `byte[]` của Jackson là JSON UTF-8, còn `Writer` sử dụng charset đã được quyết định khi tạo writer.
+`ObjectMapper` provides convenient APIs to write an object to `String`, `byte[]`, file, stream, or writer. `String` and `byte[]` hold the entire result in memory; files and streams allow writing directly to the destination. Jackson's `byte[]` is UTF-8 JSON, while `Writer` uses the charset decided when creating the writer.
 
-Điểm cần chú ý nhất khi ghi ra stream là quyền sở hữu tài nguyên: `writeValue(OutputStream, ...)` mặc định đóng target khi hoàn tất. Nếu stream thuộc framework hoặc cần dùng tiếp, hãy quản lý generator riêng và tắt `AUTO_CLOSE_TARGET`. Khi dữ liệu lớn hoặc cần kiểm soát từng token, `JsonGenerator` giúp ghi tuần tự mà không phải tạo toàn bộ JSON text trong bộ nhớ.
+The most important thing to watch when writing to a stream is resource ownership: `writeValue(OutputStream, ...)` closes the target on completion by default. If the stream belongs to a framework or needs further use, manage the generator explicitly and disable `AUTO_CLOSE_TARGET`. When data is large or per-token control is required, `JsonGenerator` enables sequential writing without holding the entire JSON text in memory.

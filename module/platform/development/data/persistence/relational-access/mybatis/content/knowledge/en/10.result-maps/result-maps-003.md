@@ -1,12 +1,12 @@
-# Khai báo column, property, javaType và jdbcType
+# Declaring column, property, javaType, and jdbcType
 
-Một mapping kết quả cần nói rõ hai việc: giá trị đi từ đâu đến đâu, và nó được đọc bằng kiểu nào. Trong MyBatis, `column` và `property` mô tả nguồn–đích; `javaType` và `jdbcType` tham gia mô tả kiểu dữ liệu cùng cách chọn `TypeHandler`.
+A result mapping needs to state two things clearly: where a value moves from and to, and what type is used to read it. In MyBatis, `column` and `property` describe the source–target pair; `javaType` and `jdbcType` participate in describing data types and selecting the `TypeHandler`.
 
-Trong chương **resultMap** của MYBATIS, hiểu đúng bốn thuộc tính này giúp ứng dụng Java chủ động viết SQL mà vẫn giữ việc ánh xạ tham số và kết quả nhất quán. Một tên cột đúng không bảo đảm kiểu dữ liệu đúng; một kiểu Java đúng cũng không sửa được việc đang đọc sai cột.
+In the **resultMap** chapter of MYBATIS, understanding these four attributes properly helps Java applications write SQL explicitly while keeping parameter and result mapping consistent. A correct column name does not guarantee the right data type; a correct Java type cannot fix reading the wrong column.
 
-Bài học sử dụng một đối tượng hóa đơn phẳng. Ví dụ SQL có thể thực hành trên PostgreSQL với driver hỗ trợ `LocalDate`. Các kiểu JDBC được khai báo bằng tên của `JdbcType` trong MyBatis, không phải bằng mọi tên kiểu SQL riêng của một hệ quản trị.
+This lesson uses a flat invoice object. The SQL examples can be practiced on PostgreSQL with a driver supporting `LocalDate`. JDBC types are declared using MyBatis `JdbcType` names, not arbitrary vendor-specific SQL type names.
 
-## 1. Đọc một mapping theo hai cặp thông tin
+## 1. Reading a mapping by two pairs of information
 
 ```xml
 <result property="total"
@@ -15,27 +15,27 @@ Bài học sử dụng một đối tượng hóa đơn phẳng. Ví dụ SQL c�
         jdbcType="NUMERIC"/>
 ```
 
-Có thể đọc như sau:
+Can be read as:
 
 ```text
-Cột kết quả total_amount
-    → được đọc theo cơ chế kiểu phù hợp
-    → trở thành giá trị Java BigDecimal
-    → được gán vào thuộc tính total của đối tượng đích
+Result column total_amount
+    → read via the appropriate type mechanism
+    → becomes Java BigDecimal value
+    → assigned to the total property of the target object
 ```
 
-| Thuộc tính | Câu hỏi nó trả lời | Ví dụ |
+| Attribute | Question it answers | Example |
 |---|---|---|
-| `column` | Đọc giá trị từ cột kết quả nào? | `total_amount` |
-| `property` | Gán giá trị vào thuộc tính nào? | `total` |
-| `javaType` | Kiểu Java của giá trị đích là gì? | `java.math.BigDecimal` |
-| `jdbcType` | Loại JDBC nào được mô tả cho mapping? | `NUMERIC` |
+| `column` | Which result column is the value read from? | `total_amount` |
+| `property` | Which property receives the value? | `total` |
+| `javaType` | What is the Java type of the target value? | `java.math.BigDecimal` |
+| `jdbcType` | Which JDBC type is described for the mapping? | `NUMERIC` |
 
-Không dùng `column` để đặt tên thuộc tính Java, cũng không dùng `property` để chỉ tên cột vật lý một cách tùy ý. Hai phía có thể mang tên giống nhau, nhưng đó là hai vai trò riêng.
+Do not use `column` to name a Java property, nor use `property` to refer to a physical column name arbitrarily. Both sides may happen to share a name, but they have distinct roles.
 
-## 2. Schema và lớp đích cho ví dụ
+## 2. Schema and target class for the example
 
-### 2.1. Bảng invoice
+### 2.1. The invoice table
 
 ```sql
 CREATE TABLE invoice (
@@ -63,7 +63,7 @@ VALUES (
 );
 ```
 
-### 2.2. Lớp InvoiceView
+### 2.2. The InvoiceView class
 
 ```java
 package example.invoices;
@@ -120,11 +120,11 @@ public class InvoiceView {
 }
 ```
 
-`Long` và `Boolean` là kiểu tham chiếu. `BigDecimal` phù hợp số tiền thập phân chính xác. `LocalDate` thể hiện ngày đến hạn, không mang giờ hay múi giờ.
+`Long` and `Boolean` are reference types. `BigDecimal` suits exact decimal currency amounts. `LocalDate` represents a due date without time or time zone.
 
-Các thuộc tính không cố lặp lại nguyên tên cột SQL. `resultMap` sẽ mô tả quan hệ cụ thể giữa hai phía.
+The properties do not attempt to mirror the exact SQL column names. The `resultMap` will describe the specific relationship between the two sides.
 
-## 3. resultMap khai báo đủ bốn thuộc tính
+## 3. resultMap declaring all four attributes
 
 Interface:
 
@@ -141,7 +141,7 @@ public interface InvoiceMapper {
 }
 ```
 
-Mapping cho bean:
+Mapping for the bean:
 
 ```xml
 <resultMap id="invoiceViewMap"
@@ -174,7 +174,7 @@ Mapping cho bean:
 </resultMap>
 ```
 
-Statement sử dụng:
+Statement using it:
 
 ```xml
 <select id="findById" resultMap="invoiceViewMap">
@@ -184,28 +184,28 @@ Statement sử dụng:
 </select>
 ```
 
-Các khai báo XML của bài được đặt trong:
+The XML declarations in this lesson are placed inside:
 
 ```xml
 <mapper namespace="example.invoices.InvoiceMapper">
-    <!-- Các resultMap và mapped statement đặt ở đây. -->
+    <!-- Place resultMaps and mapped statements here. -->
 </mapper>
 ```
 
-Ví dụ khai báo đầy đủ để thấy vai trò của từng thuộc tính. Trong nhiều bean đơn giản, có thể bỏ `javaType` và `jdbcType` khi MyBatis đã suy ra, chọn handler đúng từ thông tin sẵn có. Khai báo nhiều thuộc tính hơn không tự làm mapping chính xác hơn nếu các giá trị khai báo lại sai.
+The example declares everything explicitly to show each attribute's role. In many simple beans, `javaType` and `jdbcType` can be omitted when MyBatis already infers and selects the right handler from available metadata. Declaring more attributes does not automatically make a mapping more accurate if the declared values are wrong.
 
-## 4. column: nguồn là cột của kết quả truy vấn
+## 4. column: the source is a column of the query result
 
-### 4.1. Cột kết quả không nhất thiết trùng tên vật lý
+### 4.1. The result column does not have to match the physical name
 
-Với cấu hình thông thường `useColumnLabel=true`, MyBatis đọc theo nhãn cột do JDBC cung cấp. Ví dụ:
+Under the standard configuration `useColumnLabel=true`, MyBatis reads by the column label provided by JDBC. For example:
 
 ```sql
 SELECT total_amount AS payable_total
 FROM invoice;
 ```
 
-Nhãn cần dùng trong mapping là:
+The label to use in the mapping is:
 
 ```xml
 <result property="total"
@@ -213,51 +213,51 @@ Nhãn cần dùng trong mapping là:
         javaType="java.math.BigDecimal"/>
 ```
 
-`total_amount` vẫn là cột nguồn trong bảng, nhưng `payable_total` là tên trong bộ kết quả. Đổi alias mà không xem lại `column` có thể làm thuộc tính không còn được điền đúng.
+`total_amount` remains the source column in the table, but `payable_total` is the name in the result set. Changing an alias without reviewing `column` can prevent the property from being populated properly.
 
-Nếu ứng dụng thay `useColumnLabel`, cần đối chiếu lại cách driver cung cấp tên và nhãn. Không giả định mọi môi trường đã giữ cùng một thiết lập.
+If the application changes `useColumnLabel`, recheck how the driver supplies column names and labels. Do not assume all environments keep the same setting.
 
-### 4.2. Biểu thức cũng cần nhãn rõ ràng
+### 4.2. Expressions also need clear labels
 
 ```sql
 SELECT SUM(total_amount) AS total_amount
 FROM invoice;
 ```
 
-Kết quả có thể được ánh xạ vào một thuộc tính `total` qua nhãn `total_amount`, dù đây là giá trị tổng hợp chứ không phải một ô nguyên gốc của bảng.
+The result can be mapped to a `total` property via the `total_amount` label, even though it is an aggregated value rather than an original table cell.
 
-Do đó, cột cùng tên chưa đủ để chứng minh cùng ý nghĩa nghiệp vụ. Một mapping dùng cho một hóa đơn cụ thể không nên bị tái sử dụng tùy tiện cho một báo cáo tổng hợp chỉ vì có một nhãn giống nhau.
+Therefore, identical column names alone do not guarantee identical business semantics. A mapping used for a specific invoice should not be arbitrarily reused for a summary report just because they share a label.
 
-### 4.3. Join cần nhãn không mơ hồ
+### 4.3. Joins need unambiguous labels
 
-Nếu một join chọn hai cột cùng nhãn `id`, việc đọc theo nhãn có thể không lấy giá trị mong muốn. Nên chọn alias như `invoice_id`, `customer_id` rồi khai báo đúng cho từng thuộc tính hoặc đối tượng con.
+If a join selects two columns both labeled `id`, reading by label may not pick the intended value. Choose aliases like `invoice_id` and `customer_id`, then declare them appropriately for each property or child object.
 
-`column` không phải một biểu thức SQL sẽ được chạy thêm. Điền `column="i.total_amount"` không khiến MyBatis truy vấn lại bảng alias `i`; tên phải tương ứng với thông tin cột thực sự có trong kết quả.
+`column` is not a SQL expression that will be re-evaluated. Writing `column="i.total_amount"` does not make MyBatis query table alias `i` again; the name must match the column metadata actually present in the result.
 
-## 5. property: đích trong mô hình Java
+## 5. property: the target in the Java model
 
-### 5.1. Tên thuộc tính, không phải tên cột
+### 5.1. Property name, not column name
 
 ```xml
 <result property="customerName" column="buyer_label"/>
 ```
 
-`customerName` là thuộc tính Java. Trong bean của bài, nó được thể hiện qua trường cùng tên và phương thức `setCustomerName`.
+`customerName` is the Java property. In this lesson's bean, it is represented by the field of the same name and the `setCustomerName` method.
 
-Không viết:
+Do not write:
 
 ```xml
-<!-- Sai với lớp InvoiceView của ví dụ. -->
+<!-- Wrong for the example InvoiceView class. -->
 <result property="buyer_label" column="buyer_label"/>
 ```
 
-chỉ vì hai phía cùng dùng một chuỗi trông thuận tiện. Lớp Java không có thuộc tính `buyer_label` theo hợp đồng đang khai báo.
+just because using the same string on both sides looks convenient. The Java class has no `buyer_label` property under the declared contract.
 
-MyBatis hỗ trợ cơ chế phản chiếu và nhiều cách truy cập đối tượng, nhưng một bean có getter/setter rõ ràng giúp quan hệ gán dữ liệu dễ kiểm soát. Với mô hình bất biến hoặc constructor đặc biệt, cần cơ chế mapping tương ứng.
+MyBatis supports reflection and multiple object-access mechanisms, but a bean with clear getters and setters makes data-assignment relationships easy to inspect. For immutable models or special constructors, use the corresponding mapping mechanism.
 
-### 5.2. property có thể là đường dẫn
+### 5.2. property can be a path
 
-Trong một mô hình khác, nếu đối tượng có cấu trúc:
+In another model, if an object has the structure:
 
 ```text
 InvoiceWithCustomer
@@ -265,61 +265,61 @@ InvoiceWithCustomer
         name
 ```
 
-một đường dẫn như `customer.name` có thể mô tả đích lồng nhau. Khi sử dụng, các đối tượng trung gian và khả năng tạo, gán chúng phải phù hợp.
+a path such as `customer.name` can describe a nested target. When used, intermediate objects and their instantiation and assignment capabilities must be compatible.
 
-Không suy ra rằng một đường dẫn bất kỳ sẽ luôn hoạt động trên mọi lớp. Với một quan hệ cần định danh, điều kiện tồn tại hoặc tái sử dụng cấu hình con, `association` thường là cấu trúc cần được xem xét rõ ràng.
+Do not assume an arbitrary path works on every class. For a relationship that needs an identifier, an existence condition, or reusable child configuration, `association` is usually the construct to consider explicitly.
 
-### 5.3. Với Map, property là tên entry đích
+### 5.3. With Map, property is the target entry key
 
-Khi kiểu đích là một map, `property="total"` chỉ key tương ứng thay vì một setter `setTotal`. Điều đó làm `javaType` trở nên hữu ích hơn nếu muốn mô tả kiểu của từng entry.
+When the target type is a map, `property="total"` specifies the map key instead of a `setTotal` setter. That makes `javaType` more useful if you want to specify the type of each entry.
 
-## 6. javaType: kiểu Java của giá trị được ánh xạ
+## 6. javaType: Java type of the mapped value
 
-### 6.1. Khác với type của resultMap
+### 6.1. Different from resultMap type
 
 ```xml
 <resultMap type="example.invoices.InvoiceView" ...>
 ```
 
-`type` mô tả **cả đối tượng đích**.
+`type` describes **the whole target object**.
 
 ```xml
 <result javaType="java.math.BigDecimal" .../>
 ```
 
-`javaType` mô tả **giá trị của một thuộc tính**.
+`javaType` describes **the value of a single property**.
 
-Không dùng `javaType="example.invoices.InvoiceView"` cho thuộc tính `total`. Cũng không đổi `type` của resultMap thành `BigDecimal` chỉ vì một trường tiền cần kiểu đó.
+Do not use `javaType="example.invoices.InvoiceView"` on the `total` property. Nor should you change the resultMap's `type` to `BigDecimal` just because one monetary field uses that type.
 
-### 6.2. Khi nào có thể bỏ javaType?
+### 6.2. When can javaType be omitted?
 
-Với bean đã biết kiểu thuộc tính, MyBatis thường có thể suy ra:
+For a bean with known property types, MyBatis can usually infer:
 
 ```xml
 <result property="total" column="total_amount"/>
 ```
 
-từ `InvoiceView.total` là `BigDecimal`.
+from `InvoiceView.total` being `BigDecimal`.
 
-Tương tự, `dueDate` là `LocalDate` và `paid` là `Boolean` đã có trong lớp Java. Khai báo tường minh có ích khi cần làm rõ hoặc hỗ trợ một tình huống đặc biệt, nhưng không bắt buộc chỉ vì thuộc tính có kiểu không phải `String`.
+Similarly, `dueDate` as `LocalDate` and `paid` as `Boolean` are already defined on the Java class. Explicit declaration helps clarify intent or handle special cases, but is not mandatory simply because a property is not a `String`.
 
-### 6.3. javaType phải phù hợp với nơi nhận
+### 6.3. javaType must match the receiver
 
-Nếu setter nhận `BigDecimal` nhưng mapping khai báo một kiểu không tương thích, handler có thể trả giá trị không gán được. Không dùng thuộc tính này để ép đối tượng bất kỳ vào một setter không phù hợp.
+If the setter expects `BigDecimal` while the mapping declares an incompatible type, the handler may return a value that cannot be assigned. Do not use this attribute to force an arbitrary object into an incompatible setter.
 
-Nó cũng không sửa miền giá trị. Chọn `Long` không làm một cột số cực lớn tự nằm trong giới hạn 64 bit; chọn `BigDecimal` không khôi phục được độ chính xác đã mất trước đó khi dữ liệu được lưu trong một kiểu số gần đúng.
+Nor does it fix value ranges. Choosing `Long` does not keep an oversized numeric column within 64-bit bounds; choosing `BigDecimal` does not recover precision already lost earlier when data was stored in an approximate numeric type.
 
-### 6.4. Tên đầy đủ và bí danh
+### 6.4. Full names and aliases
 
-MyBatis có các bí danh kiểu Java. Trong bài dùng tên đầy đủ để tránh nhầm lẫn.
+MyBatis provides Java type aliases. This lesson uses full names to avoid confusion.
 
-Một điểm cần nhớ là các bí danh kiểu primitive và wrapper trong MyBatis có quy tắc riêng. Ví dụ `long` là bí danh của `java.lang.Long`, còn `_long` chỉ kiểu primitive `long`. Nếu chưa cần tận dụng bí danh, viết tên đầy đủ giúp ý định nullable dễ đọc hơn.
+One point to remember is that MyBatis primitive and wrapper type aliases follow specific rules. For example, `long` is an alias for `java.lang.Long`, whereas `_long` denotes the primitive `long` type. Unless you deliberately leverage aliases, writing full names makes nullability intent easier to read.
 
-Đặt `javaType="java.lang.Long"` không thể biến một thuộc tính Java đã khai báo primitive thành một thuộc tính nhận được NULL. Thiết kế lớp vẫn là phần quyết định khả năng biểu diễn dữ liệu.
+Setting `javaType="java.lang.Long"` cannot turn a Java property declared as a primitive into one capable of holding NULL. Class design still governs data-representation capability.
 
-## 7. Map với kiểu từng entry được khai báo rõ
+## 7. Map with explicitly declared entry types
 
-Nếu trả một hàng hóa đơn thành map, có thể khai báo:
+If returning an invoice row as a map, you can declare:
 
 ```xml
 <resultMap id="invoiceMapRow"
@@ -358,52 +358,52 @@ Nếu trả một hàng hóa đơn thành map, có thể khai báo:
 </select>
 ```
 
-`Map<String, Object>` trong interface không cho MyBatis một setter có kiểu cố định cho key `"total"`. Khai báo `javaType` làm rõ giá trị cần được đọc thành `BigDecimal`; tương tự `dueDate` được đọc thành `LocalDate`.
+`Map<String, Object>` in the interface does not give MyBatis a typed setter for the `"total"` key. Declaring `javaType` makes clear that the value should be read as `BigDecimal`; likewise, `dueDate` is read as `LocalDate`.
 
-Đây là map của một hàng. Nó không phải một map dùng giá trị `invoice_id` làm key ngoài để đánh chỉ mục nhiều hàng; tình huống đó cần một hợp đồng khác như `@MapKey` phù hợp.
+This is a map representing one row. It is not an outer map keyed by `invoice_id` indexing multiple rows; that case requires a different contract such as an appropriate `@MapKey`.
 
-Với dữ liệu NULL, sự hiện diện của entry còn chịu ảnh hưởng cấu hình như `callSettersOnNulls`. Khai báo `javaType` không tự bắt buộc map luôn chứa mọi key có giá trị NULL.
+For NULL values, whether an entry is present also depends on settings such as `callSettersOnNulls`. Declaring `javaType` does not automatically guarantee that the map always contains every key with a NULL value.
 
-## 8. jdbcType: loại JDBC, không phải một lệnh đổi schema
+## 8. jdbcType: JDBC type, not a schema-changing command
 
-### 8.1. Dùng tên của JdbcType
+### 8.1. Use JdbcType names
 
-Ví dụ các giá trị thường gặp:
+Examples of common values:
 
-| Dữ liệu SQL | Tên JDBC thường tương ứng | Kiểu Java minh họa |
+| SQL data | Typical JDBC name | Illustrative Java type |
 |---|---|---|
-| Số nguyên lớn | `BIGINT` | `Long` |
-| Chuỗi ký tự | `VARCHAR` | `String` |
-| Số thập phân chính xác | `NUMERIC` hoặc `DECIMAL` theo kiểu thực tế | `BigDecimal` |
-| Ngày | `DATE` | `LocalDate` |
-| Boolean | `BOOLEAN` hoặc loại tương ứng của môi trường | `Boolean` |
-| Dữ liệu nhị phân | `BINARY`, `VARBINARY` hoặc cơ chế LOB thích hợp | `byte[]` hay mô hình tài nguyên phù hợp |
+| Large integer | `BIGINT` | `Long` |
+| Character string | `VARCHAR` | `String` |
+| Exact decimal | `NUMERIC` or `DECIMAL` depending on actual type | `BigDecimal` |
+| Date | `DATE` | `LocalDate` |
+| Boolean | `BOOLEAN` or environment equivalent | `Boolean` |
+| Binary data | `BINARY`, `VARBINARY`, or appropriate LOB mechanism | `byte[]` or appropriate resource model |
 
-Không điền nguyên một tên riêng như `NUMERIC(19,4)` hoặc `VARCHAR(150)` vào `jdbcType`. Precision, scale và độ dài là thông tin của schema; `jdbcType` nhận tên loại JDBC.
+Do not enter full vendor syntax like `NUMERIC(19,4)` or `VARCHAR(150)` into `jdbcType`. Precision, scale, and length belong to the schema; `jdbcType` accepts a JDBC type name.
 
-Tương tự, một tên kiểu đặc thù như `BYTEA` không phải tự động là một hằng `JdbcType`. Cần xem driver biểu diễn loại dữ liệu đó thế nào.
+Likewise, a vendor-specific type name like `BYTEA` is not automatically a `JdbcType` constant. Check how the driver represents that data type.
 
-### 8.2. jdbcType tham gia chọn cách xử lý kiểu
+### 8.2. jdbcType participates in selecting type handling
 
-MyBatis sử dụng thông tin Java type, JDBC type và đăng ký handler để xác định cách đọc giá trị. Trong nhiều mapping bean tiêu chuẩn, không cần khai báo `jdbcType` cho từng cột vì cơ chế sẵn có đã đủ chọn đúng handler.
+MyBatis uses Java type, JDBC type, and handler registrations to determine how to read a value. In many standard bean mappings, `jdbcType` does not need to be declared on every column because built-in resolution already picks the right handler.
 
-Khi có handler tùy chỉnh hoặc nhiều cách xử lý cho cùng một kiểu Java, thông tin JDBC type có thể quan trọng. Cần xem chính đăng ký handler đang dùng thay vì thêm một giá trị cho có.
+When custom handlers exist or multiple handlers apply to the same Java type, JDBC type metadata can matter. Check the actual handler registrations in use rather than adding a value just for appearance.
 
-### 8.3. Những việc jdbcType không làm
+### 8.3. What jdbcType does NOT do
 
-Khai báo `jdbcType="NUMERIC"` không:
+Declaring `jdbcType="NUMERIC"` does not:
 
-- Đổi kiểu của cột trong cơ sở dữ liệu.
-- Chạy một biểu thức `CAST` thay cho SQL.
-- Tự đặt precision hoặc scale của giá trị tiền.
-- Biến chuỗi đã định dạng như `"1.250.000 đồng"` thành một số theo mọi quy tắc địa phương.
-- Thêm ràng buộc `NOT NULL` hoặc giá trị mặc định.
+- Change the column type in the database.
+- Run a `CAST` expression on behalf of SQL.
+- Enforce precision or scale on monetary values.
+- Turn a formatted string like `"1.250.000 đồng"` into a number under locale rules.
+- Add `NOT NULL` constraints or default values.
 
-Nếu SQL cần chuyển kiểu một biểu thức, phải thiết kế phép chuyển trong SQL hoặc cơ chế chuyển đổi phù hợp. Nếu nghiệp vụ cần làm tròn, phải chọn quy tắc đó riêng.
+If SQL needs to cast an expression, design the conversion in SQL or an appropriate converter. If business logic requires rounding, define that rule separately.
 
-## 9. NULL ở kết quả và NULL ở tham số là hai chiều khác nhau
+## 9. NULL in results and NULL in parameters are two different directions
 
-Trong resultMap:
+In a resultMap:
 
 ```xml
 <result property="dueDate"
@@ -412,50 +412,50 @@ Trong resultMap:
         jdbcType="DATE"/>
 ```
 
-đang mô tả **chiều đọc kết quả**.
+describes the **result-reading direction**.
 
-Trong một câu insert hoặc update:
+In an insert or update statement:
 
 ```xml
 #{dueDate,jdbcType=DATE}
 ```
 
-đang mô tả **chiều binding tham số**. Khi giá trị Java là NULL, driver có thể cần biết loại JDBC để thực hiện việc gán NULL thích hợp.
+describes the **parameter-binding direction**. When a Java value is NULL, the driver may need to know the JDBC type to bind NULL properly.
 
-Khai báo `jdbcType` ở resultMap không tự chuyển sang mọi placeholder cùng tên trong một câu ghi khác. Tên thuộc tính giống nhau không tạo quan hệ cấu hình hai chiều tự động.
+Declaring `jdbcType` in a resultMap does not automatically carry over to placeholders of the same name in a write statement. Identical property names do not create an automatic two-way configuration link.
 
-### NULL không được thay thế chỉ bằng khai báo kiểu
+### NULL is not replaced solely by type declarations
 
-Với hóa đơn `502`, `due_date` và `is_paid` là NULL. `LocalDate` và `Boolean` có thể biểu diễn trạng thái đó.
+For invoice `502`, `due_date` and `is_paid` are NULL. `LocalDate` and `Boolean` can represent that state.
 
-Nếu dùng primitive `boolean` thay `Boolean`, không thể giữ trạng thái thứ ba chỉ bằng `javaType` trong XML. Giá trị mặc định Java có thể bị nhầm với dữ liệu `FALSE` thực sự.
+If primitive `boolean` is used instead of `Boolean`, a third state cannot be preserved merely by setting `javaType` in XML. The Java default value could be confused with an actual `FALSE` value.
 
-Cũng cần biết `callSettersOnNulls` không bật theo cấu hình thông thường. Một setter không nhất thiết được gọi với NULL; nếu lớp có giá trị khởi tạo riêng, phải xét ảnh hưởng của giá trị đó. Đây là chính sách gán NULL, không phải lỗi của `column` nếu cột đã khớp.
+Note also that `callSettersOnNulls` is off by default in typical configurations. A setter is not necessarily invoked for NULL; if the class has custom initializers, evaluate their impact. That is a null-setting policy, not a `column` error when the column already matches.
 
-## 10. TypeHandler là nơi thực hiện chuyển đổi
+## 10. TypeHandler is where conversion happens
 
-Có thể hình dung bốn thuộc tính cung cấp một phần hợp đồng cho quá trình đọc:
+You can think of the four attributes as providing part of the contract for the read pipeline:
 
 ```text
-column xác định nguồn
-javaType và jdbcType hỗ trợ chọn cách đọc
-TypeHandler tạo giá trị Java
-property xác định nơi gán
+column identifies the source
+javaType and jdbcType assist in selecting how to read
+TypeHandler produces the Java value
+property identifies the assignment target
 ```
 
-Với các kiểu chuẩn của ví dụ, handler sẵn có thường đủ. Một handler tùy chỉnh phù hợp khi có quy tắc như:
+For standard types in this example, built-in handlers are usually sufficient. A custom handler is appropriate when rules require things such as:
 
-- Mã trạng thái trong cột `VARCHAR` cần chuyển sang enum theo bảng mã riêng.
-- Số nguyên trong cơ sở dữ liệu biểu diễn một đơn vị khác với đối tượng Java.
-- Một kiểu dữ liệu riêng của driver cần cách đọc và ghi đặc biệt.
+- A status code in a `VARCHAR` column mapped to an enum via a custom code table.
+- An integer in the database representing a different unit than the Java object.
+- A driver-specific data type needing special read and write handling.
 
-Không chỉ đổi `javaType` sang một enum rồi mặc định mọi mã nghiệp vụ trong cột sẽ tự được hiểu. Cần xác định cách handler chuyển mã, xử lý NULL và báo lỗi cho giá trị chưa biết.
+Do not simply change `javaType` to an enum and assume any business code in the column will be understood automatically. Define how the handler translates codes, handles NULL, and reports unknown values.
 
-Một handler được cấu hình rộng có thể ảnh hưởng nhiều mapper. Khi hành vi chỉ thuộc một cột, cần cân nhắc khai báo cục bộ bằng `typeHandler` để giữ phạm vi rõ ràng.
+A broadly registered handler can affect multiple mappers. When behavior belongs to a single column, consider local declaration via `typeHandler` to keep scope clear.
 
-## 11. Quan sát kết quả tại điểm gọi mapper
+## 11. Observing results at the mapper call site
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã được cấu hình, XML được đăng ký và cả hai resultMap ở trên đã đặt trong namespace của `InvoiceMapper`:
+The following code assumes `SqlSessionFactory sqlSessionFactory` is configured, the XML is registered, and both resultMaps above are placed in the `InvoiceMapper` namespace:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -466,7 +466,7 @@ try (org.apache.ibatis.session.SqlSession session =
     java.util.Map<String, Object> row = mapper.findAsMap(501L);
 
     if (invoice == null || row == null) {
-        throw new IllegalStateException("Không tìm thấy hóa đơn mẫu");
+        throw new IllegalStateException("Sample invoice not found");
     }
 
     System.out.println(invoice.getCustomerName());
@@ -476,34 +476,34 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Với dữ liệu mẫu và mapping đã khai báo, `total` được đọc thành `BigDecimal`, `dueDate` thành `LocalDate`. Cần đối chiếu cả **giá trị** lẫn **kiểu**, không chỉ việc mapper không ném lỗi.
+With the sample data and declared mappings, `total` is read as `BigDecimal` and `dueDate` as `LocalDate`. Verify both **values** and **types**, not just that the mapper throws no exceptions.
 
-Với số thập phân, chọn tiêu chí so sánh phù hợp: `BigDecimal.equals` còn xét scale, còn `compareTo` so sánh độ lớn số học. Khai báo kiểu chính xác không tự quyết định nghiệp vụ cần tiêu chí nào.
+For decimal numbers, choose the appropriate comparison criterion: `BigDecimal.equals` also checks scale, whereas `compareTo` compares numeric magnitude. Declaring the right type does not decide which comparison rule business logic requires.
 
-## 12. Chẩn đoán theo đúng lớp vấn đề
+## 12. Diagnosing by problem layer
 
-| Hiện tượng | Điều cần kiểm tra trước |
+| Symptom | What to check first |
 |---|---|
-| Một thuộc tính không có dữ liệu | SQL có chọn cột không, alias có khớp `column` không, `property` có đúng không |
-| Có giá trị nhưng đi vào sai trường | Cột trùng nhãn, mapping nguồn–đích bị đảo hoặc thiếu alias rõ ràng |
-| Lỗi gán giá trị vào bean | `javaType`, kiểu thuộc tính và giá trị handler trả về có tương thích không |
-| Handler không được chọn như dự kiến | Kiểu Java/JDBC được khai báo và phạm vi đăng ký handler |
-| NULL ở câu insert bị lỗi | `jdbcType` của placeholder và khả năng driver, không chỉ resultMap |
-| Giá tiền bị mất độ chính xác | Kiểu cột, biểu thức SQL, nguồn giá trị và cách chuyển đổi, không chỉ tên mapping |
-| Map nhận kiểu khác mong muốn | Có khai báo kiểu entry hoặc đang dựa hoàn toàn vào metadata JDBC không |
-| XML không nhận tên loại JDBC | Giá trị có phải tên `JdbcType` hợp lệ thay vì tên SQL kèm độ dài hay không |
+| A property has no data | Does SQL select the column, does the alias match `column`, is `property` correct |
+| A value goes into the wrong field | Duplicate column labels, swapped source–target mapping, or missing distinct aliases |
+| Error assigning value to bean | Are `javaType`, property type, and handler return value compatible |
+| Expected handler is not selected | Declared Java/JDBC types and handler registration scope |
+| NULL fails on insert | Placeholder `jdbcType` and driver capability, not just the resultMap |
+| Monetary value loses precision | Column type, SQL expression, value source, and conversion logic, not just mapping names |
+| Map receives a different type than expected | Are entry types declared or is it relying entirely on JDBC metadata |
+| XML rejects JDBC type name | Is the value a valid `JdbcType` name rather than a SQL type with length |
 
-Không sửa một lỗi nhãn cột bằng cách thay `javaType`. Không sửa một lỗi chuyển đổi nghiệp vụ bằng cách đổi `property` sang tên khác. Xác định đúng lớp vấn đề giúp thay đổi mapper có mục tiêu.
+Do not fix a column-label error by changing `javaType`. Do not fix a business conversion error by renaming `property`. Identifying the right problem layer keeps mapper edits targeted.
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-Với dữ liệu và mapper của bài:
+Using the data and mapper in this lesson:
 
-1. Đọc hóa đơn `501` thành bean và map; đối chiếu giá trị cùng kiểu của `total`, `dueDate`, `paid`.
-2. Bỏ `javaType` khỏi các mapping bean chuẩn và giải thích thông tin nào trong lớp Java giúp suy ra kiểu.
-3. Đọc hóa đơn `502` và phân biệt cột NULL với lỗi không tìm thấy alias.
-4. Đổi `total_amount AS payable_total` trong một truy vấn, cập nhật `column` tương ứng rồi đối chiếu kết quả.
-5. Xác định vì sao `jdbcType="NUMERIC(19,4)"` không phải cách khai báo precision và scale trong resultMap.
-6. Thiết kế một trường trạng thái có mã riêng và chỉ ra phần nào thuộc `column`/`property`, phần nào thuộc quy tắc `TypeHandler`.
+1. Read invoice `501` as a bean and as a map; compare both values and types of `total`, `dueDate`, and `paid`.
+2. Remove `javaType` from the standard bean mappings and explain what information in the Java class allows type inference.
+3. Read invoice `502` and distinguish a NULL column from a missing-alias error.
+4. Change `total_amount AS payable_total` in a query, update `column` accordingly, and verify the result.
+5. Explain why `jdbcType="NUMERIC(19,4)"` is not how precision and scale are declared in a resultMap.
+6. Design a status field with custom codes and indicate which part belongs to `column`/`property` and which belongs to `TypeHandler` rules.
 
-Một mapping rõ ràng phải trả lời được: nguồn cột nào, đích thuộc tính nào, kiểu Java gì và cách đọc JDBC nào phù hợp. Khi cần bổ sung chuyển đổi đặc biệt, hãy làm rõ quy tắc tại handler hoặc SQL thay vì để bốn thuộc tính này mang những trách nhiệm mà chúng không thực hiện.
+A clear mapping must answer: which source column, which target property, which Java type, and which JDBC reading mechanism applies. When special conversion is needed, specify the rule in a handler or SQL instead of overloading these four attributes with responsibilities they do not perform.

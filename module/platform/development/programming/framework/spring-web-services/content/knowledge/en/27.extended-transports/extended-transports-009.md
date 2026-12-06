@@ -1,18 +1,18 @@
-# Kiểm soát đích phản hồi khác kênh và các kết nối do thông điệp kích hoạt
+# Controlling Out-of-Band Reply Destinations and Message-Triggered Connections
 
-Một SOAP client có thể gửi yêu cầu rồi nhận kết quả sau qua callback endpoint. WS-Addressing biểu diễn đích logic bằng Endpoint Reference (EPR), thường qua **`ReplyTo`** và **`FaultTo`**. Cơ chế này hữu ích cho tích hợp bất đồng bộ, nhưng tạo ra ranh giới bảo mật quan trọng: **thông điệp đến có thể khiến server mở một kết nối mạng mới tới địa chỉ do bên gửi cung cấp**.
+A SOAP client can submit a request and receive the result later through a callback endpoint. WS-Addressing represents logical targets using an Endpoint Reference (EPR), typically via **`ReplyTo`** and **`FaultTo`**. This mechanism is useful for asynchronous integrations, yet introduces a critical security boundary: **an incoming message can cause the server to open a new network connection to a sender-supplied address**.
 
-Nếu server POST SOAP response tới `http://169.254.169.254/`, tới loopback hoặc host trong mạng nội bộ, endpoint có thể trở thành một **SSRF primitive**. Rủi ro còn xuất hiện ở `wsa:To`, URL tải file, WSDL/XSD import, XML DTD, XSLT `document()`, CRL/OCSP URI hoặc bất kỳ dữ liệu nào khiến ứng dụng tự động dereference một địa chỉ.
+If the server POSTs a SOAP response to `http://169.254.169.254/`, to loopback, or to an internal network host, the endpoint becomes an **SSRF primitive**. The risk also arises in `wsa:To`, file-download URLs, WSDL/XSD imports, XML DTDs, XSLT `document()`, CRL/OCSP URIs, or any data that causes the application to dereference an address automatically.
 
-Bài thuộc chương **Truyền tải mở rộng** của module **SPRING_WEB_SERVICES**. Trong hệ SOAP contract-first, Spring Web Services (Spring-WS) cung cấp endpoint, SOAP client, JAXB/OXM, interceptor và tích hợp WS-Addressing/WS-Security; HTTP, JMS hoặc broker có vòng đời và ranh giới tin cậy riêng. Bài tập trung vào kiểm soát callback khác kênh, chống SSRF, DNS rebinding, redirect, TLS, xác thực callback, correlation, idempotency và kiểm thử tương thích.
+This lesson belongs to the **Extended Transports** chapter of the **SPRING_WEB_SERVICES** module. In contract-first SOAP systems, Spring Web Services (Spring-WS) provides endpoints, SOAP clients, JAXB/OXM, interceptors, and WS-Addressing/WS-Security integration; HTTP, JMS, or brokers have separate lifecycles and trust boundaries. This lesson focuses on controlling out-of-band callbacks, preventing SSRF, DNS rebinding, redirects, TLS, callback authentication, correlation, idempotency, and interoperability testing.
 
-Ví dụ dùng Java 17+, Spring-WS hiện đại và WS-Addressing 1.0. URI/IP/tenant là dữ liệu giả. Code là ví dụ kiến trúc, không phải một callback transport hoàn chỉnh để sao chép nguyên trạng vào production.
+Examples use Java 17+, modern Spring-WS, and WS-Addressing 1.0. URIs/IPs/tenants are synthetic data. Code snippets are architectural examples, not complete callback transports to copy verbatim into production.
 
-## 1. Phản hồi cùng kênh và phản hồi khác kênh
+## 1. Same-Channel vs. Out-of-Band Replies
 
-### 1.1. Cùng kênh
+### 1.1. Same-Channel
 
-Trong HTTP request-response, client gửi SOAP request và server trả response trên cùng kết nối:
+In HTTP request-response, the client sends a SOAP request and the server returns the response over the same connection:
 
 ```mermaid
 sequenceDiagram
@@ -23,11 +23,11 @@ sequenceDiagram
     S-->>C: HTTP response + SOAP Response
 ```
 
-Server không phải tự chọn hostname mới để trả response; HTTP transport đã xác định kết nối.
+The server does not pick a new hostname to return the response; the HTTP transport already defines the connection.
 
-### 1.2. Khác kênh qua WS-Addressing
+### 1.2. Out-of-Band via WS-Addressing
 
-Request có thể mang `ReplyTo`:
+A request may carry `ReplyTo`:
 
 ```xml
 <wsa:ReplyTo
@@ -36,7 +36,7 @@ Request có thể mang `ReplyTo`:
 </wsa:ReplyTo>
 ```
 
-Luồng logic:
+Logical flow:
 
 ```mermaid
 sequenceDiagram
@@ -44,29 +44,29 @@ sequenceDiagram
     participant S as Spring-WS Service
     C->>S: SOAP request + ReplyTo
     S->>S: Authenticate / authorize / accept job
-    S-->>C: Acknowledgement theo contract
+    S-->>C: Acknowledgement per contract
     Note over S: Async work
     S->>C: Outbound SOAP callback
     C->>C: Verify signer / correlation
 ```
 
-Callback là một outbound network connection mới từ server tới receiver. Server phải kiểm tra **có được phép gọi đích ấy không** trước khi gửi. Không suy ra Spring-WS tự động thực hiện callback chỉ vì thấy `ReplyTo`; WS-Addressing biểu diễn địa chỉ logic, còn job, worker, retry và delivery cần application/transport architecture.
+A callback is a new outbound network connection from the server to the receiver. The server must verify **whether calling that target is permitted** before sending. Never assume Spring-WS automatically executes callbacks just because `ReplyTo` appears; WS-Addressing expresses logical addresses, while jobs, workers, retries, and delivery require application/transport architecture.
 
-### 1.3. Phân biệt các trường WS-Addressing
+### 1.3. Distinguishing WS-Addressing Fields
 
-| Field | Vai trò | Rủi ro nếu tự động sử dụng |
+| Field | Role | Risk if used automatically |
 | --- | --- | --- |
-| `wsa:To` | Đích logic message hiện tại | Dispatch/proxy tới URI tùy ý |
-| `wsa:ReplyTo` | Địa chỉ nhận response | Callback SSRF, rò dữ liệu |
-| `wsa:FaultTo` | Địa chỉ nhận Fault | Gửi lỗi nội bộ ra host ngoài |
-| `wsa:From` | EPR logic bên gửi | Nhầm với authenticated identity |
-| `wsa:Action` | Operation/action | Route sai nếu không ràng buộc |
-| `wsa:MessageID` | Định danh message | Replay/collision |
-| `wsa:RelatesTo` | Liên hệ response với request | Ghép nhầm job/tenant |
+| `wsa:To` | Logical target of current message | Dispatch/proxy to arbitrary URIs |
+| `wsa:ReplyTo` | Address to receive response | Callback SSRF, data leakage |
+| `wsa:FaultTo` | Address to receive Fault | Sending internal errors to external hosts |
+| `wsa:From` | Sender's logical EPR | Confusing with authenticated identity |
+| `wsa:Action` | Operation/action | Misrouting if unconstrained |
+| `wsa:MessageID` | Message identifier | Replay/collision |
+| `wsa:RelatesTo` | Links response to request | Cross-job/cross-tenant mismatch |
 
-`ReplyTo` có thể là `anonymous` theo binding, khi đó response thường đi cùng HTTP channel. Non-anonymous ReplyTo/FaultTo biểu thị đích khác kênh và cần policy riêng.
+`ReplyTo` may be `anonymous` per binding, in which case the response usually travels on the same HTTP channel. Non-anonymous `ReplyTo`/`FaultTo` indicate out-of-band targets and require dedicated policies.
 
-## 2. Endpoint Reference là địa chỉ, không phải quyền mạng
+## 2. An Endpoint Reference Is an Address, Not a Network Permission
 
 ```xml
 <wsa:EndpointReference
@@ -80,9 +80,9 @@ Callback là một outbound network connection mới từ server tới receiver.
 </wsa:EndpointReference>
 ```
 
-`Address` là URI; `ReferenceParameters` là dữ liệu được mang theo theo binding; `Metadata` mô tả contract/profile. Reference Parameter không tự là credential. `subscriptionId` do caller gửi phải được gắn với subscription đã đăng ký và kiểm tra owner/tenant.
+`Address` is a URI; `ReferenceParameters` are values carried along per binding; `Metadata` describes the contract/profile. A Reference Parameter is not a credential. Any caller-supplied `subscriptionId` must bind to a registered subscription and pass owner/tenant checks.
 
-### 2.1. Đích cần bị từ chối
+### 2.1. Targets That Must Be Rejected
 
 ```text
 http://localhost:8080/admin
@@ -94,49 +94,49 @@ file:///etc/passwd
 gopher://127.0.0.1:25/
 ```
 
-XML hợp lệ không có nghĩa server được phép gọi địa chỉ trên. Cần xem IPv4, IPv6, private, loopback, link-local, metadata, multicast, unspecified, reserved ranges và dạng IPv4-mapped IPv6; không chỉ chặn chuỗi `localhost`.
+Valid XML does not mean the server may call the address above. Check IPv4, IPv6, private, loopback, link-local, metadata, multicast, unspecified, reserved ranges, and IPv4-mapped IPv6 forms — do not merely block the string `localhost`.
 
-### 2.2. DNS rebinding
+### 2.2. DNS Rebinding
 
-Hostname allowlist hôm nay có thể resolve tới IP public, rồi đổi sang private/link-local trước khi worker kết nối. Đây là **DNS rebinding/TOCTOU**. Nếu application kiểm hostname một lần nhưng HTTP client tự DNS lookup lại khi mở socket, attacker có thể thay kết quả giữa hai bước. Proxy có thể resolve ở nơi khác với ứng dụng.
+An allowlisted hostname might resolve to a public IP now, then switch to a private/link-local IP before the worker connects. This is **DNS rebinding/TOCTOU**. If the application checks the hostname once while the HTTP client runs its own DNS lookup when opening the socket, an attacker can swap results between steps. Proxies may also resolve separately from the application.
 
-DNS/IP policy phải nhất quán với **thành phần thực sự mở socket**. Kiểm tra ở service nhưng HTTP sender lookup độc lập chưa đủ chống rebinding.
+DNS/IP policies must align with **the component that actually opens the socket**. Checking in the service layer while an HTTP sender performs independent lookups is insufficient against rebinding.
 
-## 3. Các nguồn outbound request do message kích hoạt
+## 3. Sources of Message-Triggered Outbound Requests
 
-| Nguồn dữ liệu | Hành động có thể kích hoạt | Rủi ro |
+| Data source | Triggerable action | Risk |
 | --- | --- | --- |
-| `wsa:ReplyTo` | Gửi SOAP response | Callback SSRF |
-| `wsa:FaultTo` | Gửi SOAP Fault | Rò lỗi |
-| `wsa:To` | Dispatch/forward | Proxy tới mạng nội bộ |
+| `wsa:ReplyTo` | Send SOAP response | Callback SSRF |
+| `wsa:FaultTo` | Send SOAP Fault | Error leakage |
+| `wsa:To` | Dispatch/forward | Proxy into internal network |
 | Business `documentUrl` | Download file | SSRF |
-| WSDL/XSD import/include | Tải schema | External access |
-| XML DTD/entity | Resolve entity | XXE/file/network |
-| XSLT `document()`/include | Tải XML/stylesheet | SSRF |
-| CRL/OCSP/AIA trong cert | Tải PKI metadata | Outbound tùy URI |
-| HTTP redirect | Chuyển host | Vượt allowlist |
+| WSDL/XSD `import`/`include` | Fetch schema | External access |
+| XML DTD/entity | Resolve entity | XXE/file/network access |
+| XSLT `document()`/`include` | Fetch XML/stylesheet | SSRF |
+| CRL/OCSP/AIA in certs | Fetch PKI metadata | Arbitrary URI outbound calls |
+| HTTP redirects | Switch hosts | Allowlist bypass |
 | JMS reply destination | Publish message | Destination injection |
 
-**Mọi outbound request dựa trên dữ liệu ngoài phải đi qua outbound destination policy.** URI trong SOAP Header cũng không đáng tin hơn URI trong SOAP Body.
+**Every outbound request driven by external data must pass an outbound destination policy.** URIs in SOAP Headers are no more trustworthy than URIs in SOAP Bodies.
 
-Tác động có thể gồm đọc metadata/private services, dò mạng nội bộ, gửi SOAP data tới attacker, lộ fault/tenant data, tạo tải hoặc retry storm. Ngay cả khi bỏ qua response body, hành động gửi request đã nhạy cảm.
+Impacts can include reading metadata/private services, scanning internal networks, sending SOAP data to attackers, leaking fault/tenant data, generating load, or causing retry storms. Even when ignoring the response body, merely issuing the request is sensitive.
 
-## 4. Policy quyết định callback
+## 4. Callback Decision Policy
 
-Một policy vững cần xét:
+A solid policy evaluates:
 
-1. **Identity:** request đến từ partner/principal đã xác thực nào?
-2. **Authorization:** partner có quyền đăng ký/đổi callback cho operation và tenant nào?
-3. **Destination:** scheme, host, port, path có khớp allowlist/registration?
-4. **Network:** IP thực có thuộc private/loopback/link-local/metadata range?
-5. **Resolution:** DNS có bị rebinding; redirect/proxy có đổi đích không?
-6. **TLS:** hostname/certificate callback có được xác minh? Có yêu cầu mTLS?
-7. **Message:** action, payload, reference parameters, signature có hợp lệ?
-8. **Lifecycle:** timeout, retry, rate limit, idempotency, audit, cancellation?
+1. **Identity:** which authenticated partner/principal sent the request?
+2. **Authorization:** which operations and tenants may that partner register/change callbacks for?
+3. **Destination:** do scheme, host, port, and path match the allowlist/registration?
+4. **Network:** do resolved IPs fall inside private/loopback/link-local/metadata ranges?
+5. **Resolution:** is DNS rebinding occurring; do redirects/proxies alter the target?
+6. **TLS:** are the callback hostname/certificate verified? Is mTLS required?
+7. **Message:** are action, payload, reference parameters, and signatures valid?
+8. **Lifecycle:** timeouts, retries, rate limits, idempotency, auditing, cancellation?
 
-### 4.1. Ưu tiên callback registry
+### 4.1. Prefer a Callback Registry
 
-Client đăng ký callback trước qua onboarding/API quản lý đã xác thực. Hệ thống lưu:
+Clients register callbacks ahead of time through authenticated onboarding/management APIs. The system stores:
 
 ```yaml
 partnerId: partner-A
@@ -153,29 +153,29 @@ status: ACTIVE
 version: 3
 ```
 
-Đây là metadata minh họa. Request gửi `callbackId`; server tra endpoint canonical và kiểm partner/tenant có quyền dùng. Không cần gọi URL tùy ý trong message.
+This is illustrative metadata. The request sends `callbackId`; the server looks up the canonical endpoint and verifies partner/tenant permission. Calling arbitrary URIs from messages is unnecessary.
 
-### 4.2. Nếu bắt buộc EPR động
+### 4.2. When Dynamic EPRs Are Unavoidable
 
-Cần authentication mạnh, allowlist host/path/port theo partner, HTTPS, hostname verification, DNS/IP policy tại connection boundary, redirect tắt mặc định, không forward credentials/cookies qua origin khác, giới hạn timeout/bytes/calls/concurrency. Nếu không kiểm soát được DNS và egress tại nơi mở socket, **không nên cho phép callback URI động**.
+Enforce strong authentication, per-partner host/path/port allowlists, HTTPS, hostname verification, DNS/IP policies at the connection boundary, redirects disabled by default, no forwarding of credentials/cookies across origins, and limits on timeouts/bytes/calls/concurrency. If you cannot control DNS and egress where sockets open, **do not allow dynamic callback URIs**.
 
-## 5. Chuẩn hóa URI và allowlist
+## 5. URI Normalization and Allowlists
 
-Dùng URI parser chuẩn, không tách chuỗi bằng dấu hai chấm hay regex. Policy ví dụ:
+Use a standard URI parser — never split strings on colons or use ad-hoc regexes. Example policy:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 | --- | --- |
-| Scheme | Chỉ `https` |
-| User info | Cấm `user:password@host` |
-| Host | FQDN đã đăng ký, normalize IDN |
-| Port | 443 hoặc port được duyệt |
-| Path | Exact path/path prefix đã đăng ký |
-| Query | Từ chối hoặc allowlist key/value |
-| Fragment | Từ chối |
-| Redirect | Tắt hoặc kiểm mọi hop |
-| DNS/IP | Từ chối ranges bị cấm |
+| Scheme | `https` only |
+| User info | Forbid `user:password@host` |
+| Host | Registered FQDN, IDN-normalized |
+| Port | `443` or approved port |
+| Path | Registered exact path or path prefix |
+| Query | Reject or allowlist keys/values |
+| Fragment | Reject |
+| Redirect | Disabled or validate every hop |
+| DNS/IP | Reject forbidden ranges |
 
-Ví dụ kiểm hình dạng URI:
+Example URI shape validation:
 
 ```java
 import java.net.URI;
@@ -217,73 +217,73 @@ public final class CallbackUriPolicy {
 }
 ```
 
-Đây chỉ là **kiểm tra hình dạng URI theo allowlist tĩnh**. Nó chưa xác thực principal/tenant, DNS, IP kết nối, redirect, TLS hay egress. Production lấy host/path từ partner registry và kiểm tra DNS/IP tại connection boundary. Không dùng phép so lỏng `endsWith("partner.example.org")`; `evilpartner.example.org` có thể đánh lừa.
+This is solely a **static allowlist URI shape check**. It does not authenticate principal/tenant, DNS, connected IPs, redirects, TLS, or egress. Production pulls hosts/paths from a partner registry and enforces DNS/IP checks at the connection boundary. Never use loose checks like `endsWith("partner.example.org")`, which `evilpartner.example.org` can bypass.
 
-Hostname cần canonicalize IDN/punycode, trailing dot, case và IPv6 theo policy thống nhất. Từ chối dạng không hỗ trợ thay vì thử nhiều cách diễn giải.
+Canonicalize IDN/punycode, trailing dots, casing, and IPv6 hostnames under one consistent policy. Reject unsupported forms rather than trying multiple interpretations.
 
-## 6. DNS/IP, redirect và network egress
+## 6. DNS/IP, Redirects, and Network Egress
 
-Tại nơi thực sự mở TCP connection:
+At the exact point where the TCP connection opens:
 
-1. Resolve cả A và AAAA bằng resolver được kiểm soát.
-2. Kiểm mọi địa chỉ trả về, không chỉ địa chỉ đầu tiên.
-3. Từ chối loopback, private, link-local, multicast, unspecified, metadata và ranges bị cấm.
-4. Kết nối đúng địa chỉ đã kiểm, tránh lookup khác ngoài ý muốn.
-5. Xác minh TLS hostname theo registry, không đổi identity sang IP tùy tiện.
-6. Bảo đảm proxy/resolver khác không bỏ qua policy.
+1. Resolve both `A` and `AAAA` records using a controlled resolver.
+2. Check every returned address, not only the first one.
+3. Reject loopback, private, link-local, multicast, unspecified, metadata, and reserved ranges.
+4. Connect directly to the validated address, avoiding unintended second lookups.
+5. Verify the TLS hostname against the registry; never rewrite identity arbitrarily to an IP.
+6. Ensure proxies/other resolvers cannot bypass the policy.
 
-IPv4 private gồm các dải như `10.0.0.0/8`, `172.16.0.0/12` và `192.168.0.0/16`; IPv6 cần xem `::1/128`, `fc00::/7`, `fe80::/10`, multicast và IPv4-mapped. Không tự viết một danh sách CIDR ngắn rồi tuyên bố bao phủ mọi special-purpose range; dùng thư viện/network policy được cập nhật và egress firewall.
+Private IPv4 includes ranges like `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16`; IPv6 requires checking `::1/128`, `fc00::/7`, `fe80::/10`, multicast, and IPv4-mapped addresses. Do not hand-roll a short CIDR list claiming to cover every special-purpose range; use maintained libraries/network policies and an egress firewall.
 
-### 6.1. Redirect
+### 6.1. Redirects
 
-Host callback được phép có thể trả:
+An allowlisted callback host could return:
 
 ```text
 HTTP/1.1 302 Found
 Location: http://127.0.0.1:8080/admin
 ```
 
-Mặc định tắt redirect. Nếu business bắt buộc follow, kiểm scheme/host/port/path/DNS/IP/TLS lại ở mỗi hop, giới hạn số hop và không forward Authorization/cookie/client credentials sang origin khác.
+Disable redirects by default. If business rules force following them, re-run the entire scheme/host/port/path/DNS/IP/TLS check on every hop, cap hop counts, and never forward `Authorization`/cookies/client credentials to another origin.
 
-### 6.2. Egress firewall
+### 6.2. Egress Firewall
 
-Egress firewall/service mesh/proxy nên chỉ cho outbound tới callback host/port đã duyệt, chặn metadata/private management ranges, tách callback worker khỏi subnet quản trị/database và rate-limit theo partner. Network layer vẫn có thể ngăn SSRF nếu application có lỗi.
+Egress firewalls/service meshes/proxies should allow outbound traffic only to approved callback hosts/ports, block metadata/private management ranges, isolate callback workers from admin/database subnets, and rate-limit per partner. The network layer still blocks SSRF even if an application bug slips through.
 
-## 7. TLS, mTLS và credential callback
+## 7. TLS, mTLS, and Callback Credentials
 
-Khi server gửi callback, nó là SOAP client trong giao tiếp mới. Phải xác minh server TLS certificate/hostname. Nếu partner yêu cầu mTLS, dùng client certificate đúng partner. WS-Security signing/encryption là lớp khác và theo contract.
+When the server sends a callback, it acts as a SOAP client in a new exchange. Verify the server TLS certificate and hostname. If the partner requires mTLS, present the client certificate belonging to that partner. WS-Security signing/encryption is a separate layer governed by contract.
 
-Không dùng `trustAll` hoặc tắt hostname verification để chữa lỗi CA private. Cài trust anchor/CA hoặc pin được quản lý. Không nhầm mTLS client certificate với SOAP signer certificate.
+Never use `trustAll` or disable hostname verification to work around private CAs. Install managed trust anchors/CAs or pins. Never confuse mTLS client certificates with SOAP signer certificates.
 
-Không gắn global Authorization header, cookie hoặc private-key policy vào mọi URI lấy từ message. Chọn credentials từ **verified partner + callback registration**, không từ hostname/alias tự khai. Không để partner header chưa xác minh chọn truststore hoặc key alias.
+Never attach global `Authorization` headers, cookies, or private-key policies to every URI extracted from messages. Select credentials from the **verified partner + callback registration**, never from self-asserted hostnames or aliases. Never let unverified partner headers pick a truststore or key alias.
 
-## 8. `FaultTo` và rò dữ liệu
+## 8. `FaultTo` and Data Leakage
 
-`FaultTo` có thể khác `ReplyTo`; Fault có thể chứa code, reason, detail và correlation nhạy cảm. Chỉ gửi Fault đã sanitize tới callback owner được phép. Không gửi stack trace, SQL, filesystem path, certificate detail hoặc raw XML. Nếu `FaultTo` không đăng ký/không được phép, không mở kết nối; dùng fault channel đã thỏa thuận và audit nội bộ.
+`FaultTo` may differ from `ReplyTo`; Faults can carry sensitive codes, reasons, details, and correlations. Send only sanitized Faults to authorized callback owners. Never send stack traces, SQL, filesystem paths, certificate details, or raw XML. If `FaultTo` is unregistered/unauthorized, do not open a connection; use the agreed fault channel and internal auditing.
 
-| Tình huống | Hành vi |
+| Situation | Behavior |
 | --- | --- |
-| FaultTo anonymous/absent | Theo binding/transport |
-| FaultTo đã đăng ký | Gửi Fault sanitized |
-| FaultTo chưa đăng ký | Không connect; audit |
-| Caller chưa xác thực | Không tin EPR tùy ý |
-| Callback lỗi | Retry có giới hạn |
+| `FaultTo` anonymous/absent | Per binding/transport |
+| `FaultTo` registered | Send sanitized Fault |
+| `FaultTo` unregistered | Do not connect; audit |
+| Caller unauthenticated | Never trust arbitrary EPRs |
+| Callback fails | Bounded retries |
 
-## 9. WS-Addressing, JMS và broker
+## 9. WS-Addressing, JMS, and Brokers
 
-| Kiến trúc | Response | Security concerns |
+| Architecture | Response | Security concerns |
 | --- | --- | --- |
-| HTTP synchronous | Cùng HTTP response | TLS, authz, timeout |
-| WS-A callback | HTTP(S) outbound tới EPR | SSRF, DNS, TLS, callback auth |
-| JMS request/reply | Reply destination/correlation | Queue ACL, destination injection, selector |
-| Broker/event bus | Publish event/job | Topic ACL, tenant isolation, replay |
-| Durable callback worker | Registry + worker | SSRF, retry, outbox, audit |
+| HTTP synchronous | Same HTTP response | TLS, authz, timeout |
+| WS-A callback | Outbound HTTP(S) to EPR | SSRF, DNS, TLS, callback auth |
+| JMS request/reply | Reply destination/correlation | Queue ACLs, destination injection, selectors |
+| Broker/event bus | Publish event/job | Topic ACLs, tenant isolation, replay |
+| Durable callback worker | Registry + worker | SSRF, retries, outbox, audit |
 
-Không coi `JMSReplyTo` hoặc tên queue client gửi là destination đáng tin. Broker ACL giới hạn sender/consumer; server map destination tới namespace/queue được quản lý. Correlation cần scope partner/tenant/job.
+Never treat `JMSReplyTo` or a client-sent queue name as a trusted destination. Broker ACLs restrict senders/consumers; the server maps destinations into managed namespaces/queues. Scope correlations by partner/tenant/job.
 
-Phân biệt `MessageID` (message), `RelatesTo` (response correlation), business job ID (server sinh), partner ID (identity đã xác minh), tenant ID (authorization scope) và callback registration ID (registry lookup). Không để client chọn ID của tenant khác để nhận response.
+Distinguish `MessageID` (message), `RelatesTo` (response correlation), business job ID (server-generated), partner ID (verified identity), tenant ID (authorization scope), and callback registration ID (registry lookup). Never let a client pick another tenant's ID to receive its responses.
 
-## 10. Async callback an toàn: registry, outbox và worker
+## 10. Safe Async Callbacks: Registry, Outbox, and Workers
 
 ```mermaid
 flowchart TD
@@ -299,11 +299,11 @@ flowchart TD
     I --> J["Recipient verifies signer, RelatesTo, idempotency"]
 ```
 
-Không enqueue raw EPR như một quyền vĩnh viễn. Lưu callback registration ID/version, owner/expiry và job correlation. Worker tra policy hiện tại hoặc snapshot version/expiry được duyệt; DNS/IP cần revalidate lúc connect.
+Never enqueue a raw EPR as a permanent permission. Store the callback registration ID/version, owner/expiry, and job correlation. The worker looks up the active policy or approved version/expiry snapshot; DNS/IP must be revalidated at connect time.
 
-Transactional outbox ghi job và event trong cùng transaction. Delivery state có thể là `PENDING`, `SENDING`, `DELIVERED`, `RETRY_SCHEDULED`, `UNKNOWN`, `FAILED`, `CANCELLED` hoặc `DEAD_LETTERED`. Timeout sau khi partner đã nhận nhưng acknowledgement mất tạo trạng thái **không xác định**; cần idempotency/reconciliation, không retry mù.
+A transactional outbox writes the job and event in the same transaction. Delivery states can be `PENDING`, `SENDING`, `DELIVERED`, `RETRY_SCHEDULED`, `UNKNOWN`, `FAILED`, `CANCELLED`, or `DEAD_LETTERED`. A timeout after the partner received the callback while the acknowledgement was lost creates an **unknown** state; use idempotency/reconciliation, never blind retries.
 
-## 11. Outbound SOAP callback với Spring-WS
+## 11. Outbound SOAP Callbacks with Spring-WS
 
 ```java
 package com.example.soap.callback;
@@ -342,7 +342,7 @@ public final class RegisteredCallbackSender {
 }
 ```
 
-Các domain contracts minh họa:
+Illustrative domain contracts:
 
 ```java
 public record VerifiedPartner(String partnerId) { }
@@ -363,15 +363,15 @@ public interface CallbackDestinationPolicy {
 public final class CallbackNotAllowedException extends RuntimeException { }
 ```
 
-Đây là **application skeleton**, không phải SSRF-safe transport hoàn chỉnh. Policy phải kiểm URI/registry/DNS-IP; WebServiceTemplate phải dùng sender cấu hình TLS hostname/mTLS, timeout, redirect và egress. Nếu sender tự DNS lookup khác sau validation, policy này chưa đủ chống rebinding.
+This is an **application skeleton**, not a complete SSRF-safe transport. The policy must validate URI/registry/DNS-IP; `WebServiceTemplate` must use a sender configured with TLS hostname/mTLS, timeouts, redirects, and egress controls. If the sender performs its own DNS lookup after validation, this policy alone does not stop rebinding.
 
-Không dùng một WebServiceTemplate mutable thay truststore/credentials giữa nhiều partner song song. Dùng sender profile immutable/factory theo partner registration, quản lý cache và certificate rotation.
+Never mutate a single shared `WebServiceTemplate`'s truststore/credentials across concurrent partners. Use immutable sender profiles/factories per partner registration, managing caching and certificate rotation.
 
-Callback có thể cần `wsa:Action` khớp WSDL và `wsa:RelatesTo` trỏ đúng request đã xác minh. Chúng là correlation/routing data, không phải authorization. Dùng WS-Addressing support phù hợp phiên bản Spring-WS và kiểm wire message; không ghép XML Header bằng string.
+Callbacks may require `wsa:Action` matching the WSDL and `wsa:RelatesTo` referencing the verified request. These are correlation/routing data, not authorization. Use Spring-WS WS-Addressing support matching your version and inspect wire messages; never assemble XML Headers via string concatenation.
 
-## 12. Inbound callback receiver cũng phải xác minh
+## 12. Inbound Callback Receivers Must Verify Too
 
-Callback là một SOAP request mới. Recipient phải kiểm TLS/client authentication, WS-Security signer nếu contract yêu cầu, Body/XSD/Action, `RelatesTo`, partner/tenant/job, idempotency, timestamp/replay và payload limits. Việc server đã gửi request tới endpoint không làm mọi response từ endpoint tự động đáng tin.
+A callback is a brand-new SOAP request. The recipient must verify TLS/client authentication, WS-Security signers if required by contract, Body/XSD/Action, `RelatesTo`, partner/tenant/job, idempotency, timestamps/replay protection, and payload limits. The fact that your server originally sent a request to an endpoint does not make every incoming request from that endpoint trustworthy.
 
 Pseudocode:
 
@@ -393,155 +393,155 @@ if (!job.markDeliveredOnce(callback.idempotencyKey())) {
 }
 ```
 
-Đây là pseudocode. `markDeliveredOnce` phải transactional/atomic (unique constraint hoặc compare-and-set); câu if trong memory không chống được hai node xử lý cùng lúc.
+This is pseudocode. `markDeliveredOnce` must be transactional/atomic (unique constraint or compare-and-set); an in-memory `if` check cannot stop two nodes from processing concurrently.
 
-## 13. Timeout, retry và Fault
+## 13. Timeouts, Retries, and Faults
 
-Timeout có thể xảy ra trước connect, trong TLS handshake, khi gửi body hoặc sau khi partner đã xử lý nhưng acknowledgement bị mất. Cần connect/TLS/read timeout, deadline job, per-partner rate/concurrency, bounded exponential backoff với jitter, dead-letter, circuit breaker và cleanup registration revoked.
+Timeouts can happen before connect, during the TLS handshake, while sending the body, or after the partner processed the callback when the acknowledgement was lost. Configure connect/TLS/read timeouts, job deadlines, per-partner rate/concurrency limits, bounded exponential backoff with jitter, dead-letter handling, circuit breakers, and cleanup for revoked registrations.
 
-| Lỗi | Hành vi |
+| Failure | Handling |
 | --- | --- |
-| DNS temporary failure | Retry ít lần với backoff |
-| TLS hostname/cert failure | Fail/quarantine, không trust-all |
-| HTTP 401/403 | Xử lý credential/policy |
-| HTTP 429/503 | Retry theo quota/Retry-After nếu hợp đồng cho phép |
-| HTTP 3xx | Mặc định từ chối |
-| HTTP 4xx contract/payload | Không retry như lỗi mạng |
-| Timeout sau khi partner nhận | UNKNOWN; idempotency/reconciliation |
-| Registration bị revoke | Cancel/quarantine |
+| Temporary DNS failure | Retry a few times with backoff |
+| TLS hostname/cert failure | Fail/quarantine; never trust-all |
+| HTTP 401/403 | Fix credentials/policy |
+| HTTP 429/503 | Retry per quota/`Retry-After` if contract allows |
+| HTTP 3xx | Reject by default |
+| HTTP 4xx contract/payload | Do not retry as a network error |
+| Timeout after partner receipt | `UNKNOWN`; idempotency/reconciliation |
+| Revoked registration | Cancel/quarantine |
 
-SOAP Fault công khai chỉ nên nêu mã ổn định như `CALLBACK_NOT_REGISTERED`; không tiết lộ IP bị chặn, hostname nội bộ, DNS answers, certificate secrets, stack trace hoặc network topology. Log nội bộ không ghi Authorization, private key, raw token, full SOAP Body/PII hoặc query có secret.
+Public SOAP Faults should expose only stable codes such as `CALLBACK_NOT_REGISTERED`; never reveal blocked IPs, internal hostnames, DNS answers, certificate secrets, stack traces, or network topology. Internal logs must omit `Authorization`, private keys, raw tokens, full SOAP Bodies/PII, or queries with secrets.
 
-## 14. Kiểm thử callback và SSRF
+## 14. Testing Callbacks and SSRF
 
-### 14.1. URI/IP negative tests
+### 14.1. URI/IP Negative Tests
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| `http://127.0.0.1/`, `http://[::1]/` | Từ chối |
-| `http://169.254.169.254/`, `http://10.1.2.3/` | Từ chối |
-| `file:///etc/passwd`, `gopher://127.0.0.1/` | Từ chối scheme |
-| HTTPS URI có user-info | Từ chối |
-| Host lookalike ngoài exact allowlist | Từ chối |
-| Allowlisted host resolve private IPv4/IPv6 | Từ chối trước connect |
-| DNS có public và private IP | Từ chối theo strict policy |
-| DNS đổi sau validation | Transport/egress chặn |
-| Redirect tới loopback/private | Không follow |
-| Port/path/query/fragment ngoài policy | Từ chối |
-| IDN/trailing dot | Normalize hoặc reject |
+| `http://127.0.0.1/`, `http://[::1]/` | Rejected |
+| `http://169.254.169.254/`, `http://10.1.2.3/` | Rejected |
+| `file:///etc/passwd`, `gopher://127.0.0.1/` | Scheme rejected |
+| HTTPS URI with user-info | Rejected |
+| Lookalike host outside exact allowlist | Rejected |
+| Allowlisted host resolving to private IPv4/IPv6 | Rejected before connect |
+| DNS returning both public and private IPs | Rejected under strict policy |
+| DNS changes after validation | Blocked at transport/egress |
+| Redirect to loopback/private IP | Not followed |
+| Port/path/query/fragment outside policy | Rejected |
+| IDN/trailing dot | Normalized or rejected |
 
-Chỉ thử trong sandbox thuộc quyền kiểm soát, không gửi request tới metadata endpoint hoặc mạng production.
+Run these tests only in a controlled sandbox — never send probes to real metadata endpoints or production networks.
 
-### 14.2. WS-Addressing và delivery tests
+### 14.2. WS-Addressing and Delivery Tests
 
-Kiểm tra ReplyTo anonymous/non-anonymous, FaultTo chưa đăng ký, EPR thuộc partner khác, ReferenceParameters trùng, To/Action không khớp, MessageID duplicate, RelatesTo không tồn tại, WS-Security thiếu signed Header, partner cert/hostname sai, callback 302, 401/403/429/503, timeout sau nhận, worker crash, hai worker cùng claim, callback trùng idempotency key, registration revoked và cross-tenant correlation.
+Test anonymous/non-anonymous `ReplyTo`, unregistered `FaultTo`, EPRs belonging to another partner, duplicate `ReferenceParameters`, mismatched `To`/`Action`, duplicate `MessageID`, nonexistent `RelatesTo`, WS-Security missing signed Headers, wrong partner cert/hostname, callback 302, 401/403/429/503, timeout after receipt, worker crashes, two workers claiming simultaneously, duplicate callback idempotency keys, revoked registrations, and cross-tenant correlation.
 
-### 14.3. Chọn công cụ
+### 14.3. Choosing Tools
 
-| Công cụ | Kiểm tra | Không tự chứng minh |
+| Tool | Tests | Does NOT prove |
 | --- | --- | --- |
-| `MockWebServiceClient` | SOAP inbound endpoint/WS-A | Socket/DNS/TLS thật |
-| `MockWebServiceServer` | SOAP outbound payload/header | SSRF/egress/hostname verification |
-| JUnit | URI policy/registry/retry | Transport thực |
-| HTTP integration test | TLS, hostname, redirect, egress | Broker ACL nếu không test broker |
-| Broker integration test | Queue ACL/reply destination/redelivery | WS-Security parts nếu không test riêng |
+| `MockWebServiceClient` | Inbound SOAP endpoints/WS-A | Real sockets/DNS/TLS |
+| `MockWebServiceServer` | Outbound SOAP payloads/headers | SSRF/egress/hostname verification |
+| JUnit | URI policy/registry/retries | Real transport |
+| HTTP integration test | TLS, hostnames, redirects, egress | Broker ACLs unless broker tested |
+| Broker integration test | Queue ACLs/reply destinations/redelivery | WS-Security parts unless tested explicitly |
 
-Mock không chứng minh socket dùng đúng IP đã kiểm hoặc firewall chặn private network; các ranh giới ấy cần integration test và network policy.
+Mocks do not prove sockets use the validated IP or that firewalls block private networks; those boundaries require integration tests and network policies.
 
-## 15. Lỗi triển khai thường gặp
+## 15. Common Implementation Mistakes
 
-| Triệu chứng | Nguyên nhân | Hướng sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Callback tới localhost | Tin thẳng ReplyTo | Registry/allowlist/IP/egress |
-| Host allowlist vẫn SSRF | DNS rebinding/proxy resolver | Enforce connection boundary |
-| URL redirect private host | HTTP client auto-follow | Tắt redirect/kiểm từng hop |
-| Callback sai partner | Registry không scope tenant | Lookup partner+tenant+registration |
-| Fault lộ stack trace | Tin FaultTo, gửi raw exception | Sanitize Fault |
-| TLS callback fail | Truststore/hostname/SAN/mTLS sai | Sender profile đúng; không trust-all |
-| Response sai job | RelatesTo/tenant correlation yếu | Scope correlation/verify signer |
-| Duplicate result | Retry không idempotent | Atomic delivery/outbox/idempotency |
-| Queue tới destination tùy ý | Tin JMSReplyTo | Broker ACL/registry |
-| Worker dùng key sai | Template global mutable | Immutable profile per partner |
-| SSRF qua DTD/XSLT | External access mở | JAXP secure processing/resolver |
-| Retry storm | Không giới hạn | Retry budget/circuit breaker/DLQ |
+| Callback hits `localhost` | Blindly trusting `ReplyTo` | Registry/allowlist/IP/egress |
+| SSRF despite host allowlist | DNS rebinding/proxy resolver | Enforce at connection boundary |
+| Redirect reaches private host | HTTP client auto-follows | Disable redirects/validate every hop |
+| Callback hits wrong partner | Registry not tenant-scoped | Lookup partner+tenant+registration |
+| Fault leaks stack trace | Trusting `FaultTo`, sending raw exception | Sanitize Faults |
+| Callback TLS fails | Wrong truststore/hostname/SAN/mTLS | Right sender profile; never trust-all |
+| Response updates wrong job | Weak `RelatesTo`/tenant correlation | Scope correlation/verify signer |
+| Duplicate results | Non-idempotent retries | Atomic delivery/outbox/idempotency |
+| Queue writes to arbitrary destination | Trusting `JMSReplyTo` | Broker ACLs/registry |
+| Worker uses wrong key | Mutable global template | Immutable per-partner profile |
+| SSRF via DTD/XSLT | External access enabled | JAXP secure processing/resolvers |
+| Retry storm | Unbounded retries | Retry budget/circuit breaker/DLQ |
 
-Quy trình chẩn đoán: **message field kích hoạt kết nối → verified owner → URI normalize → DNS/IP socket → redirect/proxy → TLS principal → payload/action/correlation → retry state**.
+Diagnostic path: **message field triggering connection → verified owner → URI normalization → DNS/IP socket → redirect/proxy → TLS principal → payload/action/correlation → retry state**.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-1. Xác định response binding: anonymous HTTP, WS-A non-anonymous, JMS hay broker.
-2. Không tự động connect tới ReplyTo/FaultTo trong message.
-3. Ưu tiên callback registry theo verified partner + tenant + operation.
-4. URI động cần exact scheme/host/path/port allowlist và canonicalization.
-5. Chống DNS rebinding ở connection boundary; kiểm IPv4/IPv6/DNS answers/proxy.
-6. Tắt redirect mặc định; kiểm mọi hop nếu bắt buộc follow.
-7. Egress firewall chặn metadata/private management ranges.
-8. TLS hostname verification; mTLS/WS-Security theo partner profile.
-9. Không để Header tự khai chọn truststore, key alias, Authorization hay tenant authority.
-10. Ký/xác minh WS-A headers quan trọng; kiểm exact node.
-11. Ràng buộc MessageID/RelatesTo/job/tenant/partner; replay/idempotency.
-12. Outbox/worker, bounded retry, timeout, per-partner concurrency, DLQ.
-13. Callback receiver xác minh sender, correlation, signer và duplicate.
-14. Sanitize Fault/log/audit; không gửi secrets tới FaultTo.
-15. Negative tests SSRF, rebinding, redirect, TLS mismatch, replay, tenant mismatch và concurrency trên transport thật.
+1. Define the response binding: anonymous HTTP, non-anonymous WS-A, JMS, or broker.
+2. Never auto-connect to `ReplyTo`/`FaultTo` from messages.
+3. Prefer a callback registry keyed by verified partner + tenant + operation.
+4. Dynamic URIs require exact scheme/host/path/port allowlists and canonicalization.
+5. Prevent DNS rebinding at the connection boundary; check IPv4/IPv6/DNS answers/proxies.
+6. Disable redirects by default; revalidate every hop if following is mandatory.
+7. Egress firewalls block metadata and private management ranges.
+8. Enforce TLS hostname verification; apply mTLS/WS-Security per partner profile.
+9. Never let self-declared Headers choose truststores, key aliases, `Authorization`, or tenant authority.
+10. Sign/verify critical WS-A headers; enforce exact node checks.
+11. Bind `MessageID`/`RelatesTo`/job/tenant/partner; enforce replay/idempotency controls.
+12. Use outbox/workers, bounded retries, timeouts, per-partner concurrency, and DLQs.
+13. Callback receivers verify sender, correlation, signer, and duplicates.
+14. Sanitize Faults/logs/audits; never send secrets to `FaultTo`.
+15. Run negative tests for SSRF, rebinding, redirects, TLS mismatches, replay, tenant mismatches, and concurrency on real transports.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** ReplyTo là HTTPS URL hợp lệ. Có thể POST callback ngay không?
+**Q1.** `ReplyTo` is a valid HTTPS URL. Can we POST the callback immediately?
 
-**Đáp án:** Không. Cú pháp hợp lệ không chứng minh destination được phép. Cần authentication/authorization, registry/allowlist, DNS/IP/egress và TLS verification.
+**Answer:** No. Valid syntax does not prove the destination is authorized. You need authentication/authorization, registry/allowlists, DNS/IP/egress checks, and TLS verification.
 
-**Câu 2.** Vì sao chặn localhost và 127.0.0.1 chưa chống SSRF?
+**Q2.** Why is blocking `localhost` and `127.0.0.1` insufficient against SSRF?
 
-**Đáp án:** Còn IPv6, private/link-local/metadata IP, hostname resolve tới IP cấm, DNS rebinding, redirect, proxy và scheme khác.
+**Answer:** There are IPv6, private/link-local/metadata IPs, hostnames resolving to forbidden IPs, DNS rebinding, redirects, proxies, and other schemes.
 
-**Câu 3.** Partner A ký ReplyTo. Có đủ quyền yêu cầu server connect tới host đó không?
+**Q3.** Partner A signed `ReplyTo`. Is that enough permission for the server to connect to that host?
 
-**Đáp án:** Không. Chữ ký chứng minh A gửi địa chỉ, không chứng minh A được phép yêu cầu server kết nối tới đó.
+**Answer:** No. The signature proves A sent the address, not that A is authorized to make the server connect there.
 
-**Câu 4.** Callback host allowlisted trả 302 tới 169.254.169.254. Hành vi an toàn?
+**Q4.** An allowlisted callback host returns 302 to `169.254.169.254`. What is the safe behavior?
 
-**Đáp án:** Không follow redirect; nếu bắt buộc, kiểm lại toàn policy ở mỗi hop.
+**Answer:** Do not follow redirects; if forced to follow, re-evaluate the entire policy at every hop.
 
-**Câu 5.** FaultTo có thể gây rò dữ liệu gì?
+**Q5.** What data can `FaultTo` leak?
 
-**Đáp án:** Fault detail, stack, PII hoặc thông tin nội bộ; chỉ gửi Fault sanitized tới recipient được phép.
+**Answer:** Fault details, stack traces, PII, or internal system info; send only sanitized Faults to authorized recipients.
 
-**Câu 6.** wsa:From có thể làm principal không?
+**Q6.** Can `wsa:From` serve as the security principal?
 
-**Đáp án:** Không. Đó là địa chỉ logic, không phải bằng chứng authentication.
+**Answer:** No. It is a logical address, not proof of authentication.
 
-**Câu 7.** JMSReplyTo do client gửi có thể là destination bất kỳ?
+**Q7.** Can client-supplied `JMSReplyTo` point to any destination?
 
-**Đáp án:** Không. Cần broker ACL, registry và authorization theo sender.
+**Answer:** No. Broker ACLs, registries, and per-sender authorization are required.
 
-**Câu 8.** Kiểm DNS lúc nhận request, worker connect sau 30 phút có đủ?
+**Q8.** Is checking DNS when receiving the request enough if the worker connects 30 minutes later?
 
-**Đáp án:** Không. Revalidate ở thời điểm connect, bind policy với resolver/socket và dùng egress firewall.
+**Answer:** No. Revalidate at connect time, bind policy to the resolver/socket, and enforce an egress firewall.
 
-**Câu 9.** HTTP 200 chứng minh business đã xử lý đúng một lần?
+**Q9.** Does HTTP 200 prove business logic processed exactly once?
 
-**Đáp án:** Không nhất thiết. Cần application-level acknowledgement, idempotency và reconciliation.
+**Answer:** Not necessarily. Application-level acknowledgements, idempotency, and reconciliation are needed.
 
-**Câu 10.** MockWebServiceServer pass chứng minh SSRF bị chặn?
+**Q10.** Does passing `MockWebServiceServer` prove SSRF is blocked?
 
-**Đáp án:** Không. Mock không kiểm DNS rebinding, redirect, TLS hostname hoặc firewall; cần network integration test.
+**Answer:** No. Mocks do not test DNS rebinding, redirects, TLS hostnames, or firewalls; network integration tests are needed.
 
-**Câu 11.** RelatesTo khớp job ID nhưng signer thuộc partner khác. Có nhận không?
+**Q11.** `RelatesTo` matches a job ID, yet the signer belongs to another partner. Should we accept it?
 
-**Đáp án:** Không. Correlation phải scope theo verified partner và tenant.
+**Answer:** No. Correlation must be scoped to the verified partner and tenant.
 
-**Câu 12.** Vì sao Spring-WS có ReplyTo không đồng nghĩa đã có callback scheduler?
+**Q12.** Why does Spring-WS supporting `ReplyTo` not mean a callback scheduler exists automatically?
 
-**Đáp án:** WS-Addressing biểu diễn địa chỉ logic; job lifecycle, worker, delivery, retry và acknowledgement là trách nhiệm application/transport.
+**Answer:** WS-Addressing models logical addresses; job lifecycles, workers, delivery, retries, and acknowledgements are application/transport responsibilities.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **WS-Addressing ReplyTo/FaultTo là địa chỉ logic, không phải permission để server mở kết nối tùy ý.**
-- Callback là outbound client operation mới; áp URI allowlist, authentication/authorization, DNS/IP, TLS/mTLS và egress policy.
-- SSRF có thể đến từ DNS rebinding, IPv6, redirect, proxy, DTD/XSLT, CRL/OCSP và queue destination.
-- Ưu tiên callback registry theo verified partner + tenant + operation; EPR động phải được kiểm cả ở application và connection boundary.
-- FaultTo có nguy cơ rò dữ liệu; chỉ gửi Fault sanitized tới recipient được phép.
-- MessageID/RelatesTo là correlation, không là authorization; kiểm partner/tenant/job, replay và idempotency.
-- WebServiceTemplate không tự tạo hệ thống async delivery hoàn chỉnh; cần registry, worker/outbox, retry budget, timeout, audit và receiver validation.
-- Kiểm thử negative cases và transport thật: private IP, DNS rebinding, redirect, TLS mismatch, duplicate delivery, cross-tenant correlation và concurrency.
+- **WS-Addressing `ReplyTo`/`FaultTo` are logical addresses, not permission for the server to open arbitrary connections.**
+- Callbacks are new outbound client operations; enforce URI allowlists, authentication/authorization, DNS/IP, TLS/mTLS, and egress policies.
+- SSRF can stem from DNS rebinding, IPv6, redirects, proxies, DTD/XSLT, CRL/OCSP, and queue destinations.
+- Prefer a callback registry keyed by verified partner + tenant + operation; dynamic EPRs must be checked at both application and connection boundaries.
+- `FaultTo` risks data leakage; send only sanitized Faults to authorized recipients.
+- `MessageID`/`RelatesTo` are correlation, not authorization; enforce partner/tenant/job scoping, replay protection, and idempotency.
+- `WebServiceTemplate` does not automatically provide a complete async delivery system; build registry, worker/outbox, retry budgets, timeouts, auditing, and receiver validation.
+- Test negative cases and real transports: private IPs, DNS rebinding, redirects, TLS mismatches, duplicate deliveries, cross-tenant correlation, and concurrency.

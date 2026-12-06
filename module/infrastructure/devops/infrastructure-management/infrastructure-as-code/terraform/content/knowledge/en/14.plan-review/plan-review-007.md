@@ -1,44 +1,44 @@
-# Kiểm tra kế hoạch theo môi trường, tài khoản, vùng và phạm vi tài nguyên
+# Checking a Plan by Environment, Account, Region, and Resource Scope
 
-## Mục tiêu
+## Objectives
 
-Một bản `terraform plan` có thể hợp lệ về cú pháp nhưng vẫn nguy hiểm nếu được tạo trong sai workspace, dùng nhầm backend, xác thực vào tài khoản cloud khác, triển khai ở sai region hoặc tác động đến nhiều tài nguyên hơn dự kiến. Trước khi phê duyệt, người review cần xác minh ngữ cảnh triển khai và phạm vi thay đổi, sau đó mới đánh giá từng hành động Terraform đề xuất.
+A `terraform plan` can be syntactically valid yet still dangerous if generated in the wrong workspace, using the wrong backend, authenticating into another cloud account, deploying to the wrong region, or affecting more resources than expected. Before approving, reviewers must verify the deployment context and scope of changes, then evaluate each proposed Terraform action.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Bài này tập trung vào cách xác nhận môi trường, cloud account, region và resource scope trước khi duyệt kế hoạch.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module teaches practical infrastructure management with Terraform and HCL, from providers, resources, and modules to `plan`/`apply` workflows and dependency graphs; it also helps you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure delivery. This lesson focuses on how to confirm environment, cloud account, region, and resource scope before approving a plan.
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you can:
 
-- Xác định root module, working directory, workspace và backend đang được dùng.
-- Kiểm tra tài khoản cloud và role mà provider thực sự sử dụng.
-- Xác nhận region và provider alias của từng nhóm tài nguyên.
-- Kiểm tra file biến và các giá trị đầu vào theo môi trường.
-- Đọc phạm vi tài nguyên, module address và hành động create/update/delete/replace trong plan.
-- Nhận biết rủi ro khi dùng `-target` hoặc tái sử dụng saved plan không đúng ngữ cảnh.
-- Thiết kế checklist review để plan được gắn với đúng commit, môi trường và approval.
+- Identify the root module, working directory, workspace, and backend currently in use.
+- Verify the cloud account and role that the provider actually uses.
+- Confirm the region and provider alias for each resource group.
+- Check variable files and input values by environment.
+- Read resource scope, module addresses, and create/update/delete/replace actions in a plan.
+- Recognize risks when using `-target` or reusing a saved plan out of context.
+- Design a review checklist so plans stay bound to the right commit, environment, and approval.
 
-## Vì sao phải kiểm tra ngữ cảnh trước khi đọc diff?
+## Why Check Context Before Reading the Diff?
 
-Terraform lấy thông tin từ nhiều thành phần độc lập. Workspace và backend xác định state được đọc; provider configuration xác định API, tài khoản và region mà resource được quản lý; input variables quyết định giá trị cấu hình; resource blocks và module calls xác định phạm vi tài nguyên.
+Terraform pulls information from several independent components. Workspace and backend determine which state is read; provider configuration determines the API, account, and region where resources are managed; input variables set configuration values; resource blocks and module calls define resource scope.
 
-Nếu một thành phần sai, cùng một cấu hình có thể tác động tới môi trường khác với dự định. Ví dụ, `prod.tfvars` có thể đúng nhưng AWS provider lại assume role vào tài khoản staging; hoặc provider đúng tài khoản nhưng backend trỏ tới state key của một hệ thống khác.
+If one component is wrong, the same configuration can impact an unintended environment. For example, `prod.tfvars` may be right, yet the AWS provider assumes a role in the staging account; or the provider uses the right account, yet the backend points to another system's state key.
 
-Hãy xác minh các lớp theo thứ tự:
+Verify these layers in order:
 
-| Lớp | Cần xác nhận | Câu hỏi review |
+| Layer | What to Confirm | Review Question |
 |---|---|---|
-| Source và working directory | Repository, commit, root module, thư mục chạy | Plan được tạo từ đúng phiên bản cấu hình và đúng root module chưa? |
-| Backend và workspace | Backend type, bucket/container, key/path, workspace | Terraform đang đọc đúng state của môi trường nào? |
-| Input variables | File `.tfvars`, biến môi trường, tham số CLI | Các giá trị có đúng môi trường và đúng nguồn đã duyệt không? |
-| Provider identity | Account, subscription/project, role, credential | Provider có quyền vào đúng tài khoản đích không? |
-| Region/location | Region hoặc vùng triển khai của từng provider alias | Resource có được tạo ở đúng khu vực không? |
-| Resource scope | Resource address, module, count/for_each key | Plan có chỉ tác động tới tài nguyên dự kiến không? |
-| Saved plan và approval | Commit, state snapshot, artifact, người phê duyệt | Artifact có phải đúng plan đã được review không? |
+| Source and working directory | Repository, commit, root module, execution directory | Was the plan generated from the right config version and root module? |
+| Backend and workspace | Backend type, bucket/container, key/path, workspace | Which environment's state is Terraform reading? |
+| Input variables | `.tfvars` files, environment variables, CLI flags | Do values match the target environment and approved sources? |
+| Provider identity | Account, subscription/project, role, credentials | Does the provider have access to the right target account? |
+| Region/location | Region or deployment location of each provider alias | Are resources created in the right region? |
+| Resource scope | Resource addresses, modules, count/for_each keys | Does the plan only affect expected resources? |
+| Saved plan and approval | Commit, state snapshot, artifact, approver | Is the artifact the exact plan that was reviewed? |
 
-Không nên chỉ nhìn dòng tổng kết `Plan: ...` rồi phê duyệt. Dòng đó không cho biết đầy đủ tài khoản, backend, region hoặc ý nghĩa của từng resource address.
+Do not approve merely by looking at the `Plan: ...` summary line. That line does not reveal the full account, backend, region, or meaning of each resource address.
 
-## Xác nhận root module và working directory
+## Confirming Root Module and Working Directory
 
-Terraform đọc các file `.tf` trong thư mục hiện tại để tạo root module. Trước khi plan, xác nhận terminal hoặc CI job đang ở đúng thư mục dự án:
+Terraform reads `.tf` files in the current directory to form the root module. Before planning, verify that the terminal or CI job is in the right project directory:
 
 ```shell
 pwd
@@ -46,22 +46,22 @@ terraform version
 git rev-parse HEAD
 ```
 
-`pwd` cho biết thư mục làm việc, `terraform version` cho biết CLI đang chạy và `git rev-parse HEAD` xác định commit hiện tại trong repository Git. Các lệnh Git chỉ áp dụng nếu dự án được quản lý bằng Git. Khi review plan, cần đối chiếu commit với pull request hoặc change request được phê duyệt.
+`pwd` prints the working directory, `terraform version` shows the running CLI, and `git rev-parse HEAD` identifies the current commit in a Git repository. Git commands apply only if the project is managed with Git. When reviewing a plan, match the commit against the approved pull request or change request.
 
-Nếu repository chứa nhiều root module, ví dụ `network/`, `database/` và `application/`, phải chạy plan từ đúng thư mục hoặc dùng đúng `-chdir` đã được pipeline quy định. Chạy nhầm root module có thể dẫn tới một plan hoàn toàn hợp lệ nhưng không liên quan tới yêu cầu thay đổi.
+If a repository contains multiple root modules—such as `network/`, `database/`, and `application/`—run plan from the right directory or use the exact `-chdir` defined by the pipeline. Running the wrong root module can produce an entirely valid plan that is unrelated to the change request.
 
-## Xác nhận workspace và backend
+## Confirming Workspace and Backend
 
-Workspace là một phạm vi state logic trong một backend. Kiểm tra workspace hiện tại:
+A workspace is a logical state scope within a backend. Check the current workspace:
 
 ```shell
 terraform workspace show
 terraform workspace list
 ```
 
-Tên workspace giúp nhận biết state đang được sử dụng, nhưng workspace không phải ranh giới bảo mật và không tự chọn tài khoản cloud. Hai workspace có thể vẫn dùng cùng một provider credential; quyền truy cập và cách phân tách môi trường phải được thiết kế riêng.
+The workspace name helps identify which state is used, but workspaces are not security boundaries and do not automatically choose cloud accounts. Two workspaces may still share the same provider credentials; access control and environment isolation must be designed separately.
 
-Backend xác định nơi lưu state. Ví dụ cấu hình S3 backend:
+The backend defines where state is stored. Example S3 backend configuration:
 
 ```hcl
 terraform {
@@ -77,38 +77,38 @@ terraform {
 }
 ```
 
-Khi review, kiểm tra backend type, bucket, key, region và workspace key được dùng cho môi trường đó. Với S3 backend, `key` xác định vị trí state; nếu dùng workspace khác `default`, backend tạo đường dẫn state riêng theo quy tắc workspace của backend. Cần biết chính xác state đang được đọc trước khi plan.
+During review, inspect the backend type, bucket, key, region, and workspace key used for that environment. With the S3 backend, `key` defines the state location; if using a workspace other than `default`, the backend creates a dedicated state path according to the backend's workspace convention. You must know the exact state being read before planning.
 
-Thông tin xác thực backend có thể khác thông tin xác thực provider. Ví dụ, Terraform có thể đọc state từ một bucket trong tài khoản nền tảng, sau đó assume role vào tài khoản ứng dụng để tạo resource. Xác minh hai luồng quyền riêng biệt. Không in credential hoặc nội dung state vào log để chứng minh backend đang dùng.
+Backend credentials can differ from provider credentials. For example, Terraform might read state from a bucket in a platform account, then assume a role into an application account to create resources. Verify both permission flows separately. Do not print credentials or state contents into logs to prove which backend is used.
 
-Không dùng `terraform workspace select` hoặc đổi backend chỉ để làm cho plan khớp một ảnh chụp màn hình. Nếu cần chuyển môi trường, hãy xác định state đích, quyền truy cập và quy trình migration trước khi thay đổi.
+Do not run `terraform workspace select` or switch backends just to make a plan match a screenshot. If you need to switch environments, identify the target state, access permissions, and migration process before making changes.
 
-## Xác nhận input variables theo môi trường
+## Confirming Environment-Specific Input Variables
 
-File biến cần phản ánh môi trường đang review. Ví dụ:
+Variable files must reflect the environment under review. Example:
 
 `prod.tfvars`:
 
 ```hcl
-environment       = "prod"
-aws_region        = "ap-southeast-1"
-instance_count    = 3
+environment         = "prod"
+aws_region          = "ap-southeast-1"
+instance_count      = 3
 deployment_role_arn = "arn:aws:iam::111122223333:role/terraform-deploy"
 ```
 
-Khi tạo plan, chỉ rõ file biến:
+When generating a plan, explicitly specify the variable file:
 
 ```shell
 terraform plan -var-file="prod.tfvars" -out="prod.tfplan"
 ```
 
-Kiểm tra các giá trị quan trọng như environment, region, account/role identifier, CIDR, cluster name, replica count và resource naming prefix. Nếu cùng một biến có thể được gán từ `terraform.tfvars`, `*.auto.tfvars`, `TF_VAR_` hoặc `-var`, hãy xác định nguồn nào thắng theo quy tắc ưu tiên của Terraform. Tránh để một giá trị production bị ghi đè âm thầm bởi biến môi trường của runner.
+Check critical values such as environment, region, account/role identifier, CIDR, cluster name, replica count, and resource naming prefix. If the same variable could be set via `terraform.tfvars`, `*.auto.tfvars`, `TF_VAR_`, or `-var`, determine which source wins under Terraform's precedence rules. Avoid letting a production value be silently overridden by a runner environment variable.
 
-Không đưa secret vào file biến được commit. Credential nên được cấp từ secret store hoặc workload identity. Nếu variable nhạy cảm được đánh dấu `sensitive`, giá trị vẫn có thể nằm trong state hoặc saved plan; artifact cần được bảo vệ.
+Do not put secrets into committed variable files. Credentials should be provided from a secret store or workload identity. Even if a sensitive variable is marked `sensitive`, the value can still appear in state or saved plans; artifacts must be protected.
 
-## Xác nhận cloud account và role của provider
+## Confirming Provider Cloud Account and Role
 
-Một trong những lỗi nguy hiểm nhất là provider kết nối đúng dịch vụ nhưng sai tài khoản. Có thể dùng data source của provider để hiển thị danh tính mà provider đang sử dụng trong plan:
+One of the most dangerous mistakes is a provider connecting to the right service in the wrong account. You can use provider data sources to surface the identity the provider actually uses in the plan:
 
 ```hcl
 provider "aws" {
@@ -123,31 +123,31 @@ data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
 output "review_aws_account_id" {
-  description = "Account ID mà provider AWS đang sử dụng."
+  description = "Account ID currently used by the AWS provider."
   value       = data.aws_caller_identity.current.account_id
 }
 
 output "review_aws_region" {
-  description = "Region mà provider AWS đang sử dụng."
+  description = "Region currently used by the AWS provider."
   value       = data.aws_region.current.name
 }
 ```
 
-Các output này đưa account ID và region do provider xác định vào dữ liệu plan để người review hoặc policy kiểm tra. Ở giao diện text, output thường được in khi có thay đổi; trong pipeline có thể kiểm tra `planned_values` của JSON plan nếu cần xác minh tự động cả những giá trị không đổi. `aws_caller_identity` phản ánh danh tính của credential mà provider AWS sử dụng; `aws_region` phản ánh region của provider configuration tương ứng. Đây là bằng chứng trực tiếp hơn việc chỉ nhìn biến `aws_region` hoặc một biến tên `account_id` do người dùng tự truyền.
+These outputs place the provider-determined account ID and region into plan data for reviewers or policies to inspect. In text output, outputs usually print when they change; in pipelines, you can inspect `planned_values` in the JSON plan to automatically verify even unchanged values. `aws_caller_identity` reflects the credentials used by the AWS provider; `aws_region` reflects the region of that provider configuration. This is more direct evidence than looking solely at an `aws_region` variable or a user-supplied `account_id` variable.
 
-AWS account ID trong ví dụ là giá trị minh họa. Trong thực tế, hãy so sánh với danh sách tài khoản đã được tổ chức phê duyệt. Không coi account ID trong file `.tfvars` là bằng chứng provider thực sự đã assume role vào tài khoản đó.
+The AWS account ID in the example is illustrative. In practice, compare it against your organization's approved account list. Do not treat an account ID in a `.tfvars` file as proof that the provider actually assumed a role in that account.
 
-Có thể kiểm tra nhanh credential chain của AWS CLI bằng:
+You can quickly inspect the AWS CLI credential chain with:
 
 ```shell
 aws sts get-caller-identity
 ```
 
-Lệnh này cho biết danh tính AWS CLI hiện tại. Tuy nhiên, kết quả chỉ chứng minh credential của AWS CLI, không nhất thiết là credential provider Terraform đang dùng nếu provider có `assume_role`, profile hoặc cấu hình riêng. Khi cần xác nhận provider identity, ưu tiên data source gắn với đúng provider configuration.
+This command shows the current AWS CLI identity. However, its output only proves the AWS CLI credentials, not necessarily the credentials Terraform's provider uses if the provider defines `assume_role`, a profile, or its own settings. When verifying provider identity, prefer data sources bound to the exact provider configuration.
 
-## Kiểm tra provider alias và nhiều tài khoản
+## Checking Provider Aliases and Multiple Accounts
 
-Một root module có thể dùng nhiều provider configuration để quản lý tài nguyên ở nhiều region hoặc account. Mỗi alias cần được review độc lập:
+A root module can use multiple provider configurations to manage resources across regions or accounts. Each alias must be reviewed independently:
 
 ```hcl
 provider "aws" {
@@ -185,7 +185,7 @@ data "aws_region" "shared" {
 }
 ```
 
-Resource có thể chỉ định provider alias:
+A resource can specify a provider alias:
 
 ```hcl
 resource "aws_s3_bucket" "application_logs" {
@@ -194,7 +194,7 @@ resource "aws_s3_bucket" "application_logs" {
 }
 ```
 
-Khi gọi child module, truyền provider configuration phù hợp:
+When calling a child module, pass the appropriate provider configurations:
 
 ```hcl
 module "shared_dns" {
@@ -206,53 +206,53 @@ module "shared_dns" {
 }
 ```
 
-Khi review plan có nhiều provider alias, xác định từng resource thuộc provider nào, account nào và region nào. Không giả định mọi resource trong root module đều dùng provider mặc định. Nếu module cần nhiều alias, kiểm tra mapping trong `providers` và các `configuration_aliases` mà child module khai báo.
+When reviewing a plan with multiple provider aliases, identify which provider, account, and region each resource belongs to. Do not assume every resource in the root module uses the default provider. If a module needs multiple aliases, check the `providers` mapping and `configuration_aliases` declared by the child module.
 
-## Xác nhận region hoặc vùng triển khai
+## Confirming Region or Deployment Location
 
-Region có thể được cấu hình ở provider block, được chọn qua alias hoặc nhận từ input variable. Hãy kiểm tra region thực tế của từng provider configuration, không chỉ kiểm tra một biến môi trường duy nhất.
+Regions can be configured in a provider block, selected via an alias, or received from an input variable. Verify the actual region of every provider configuration rather than checking just a single environment variable.
 
-Với AWS, data source `aws_region` có thể xác nhận region của provider gắn với data source. Với Azure hoặc Google Cloud, dùng data source/identity phù hợp của provider để xác minh subscription/project và location. Đối với resource có thuộc tính region/location riêng, hãy kiểm tra thuộc tính đó trong plan vì một số dịch vụ hỗ trợ chỉ định vùng ở cấp resource.
+In AWS, the `aws_region` data source confirms the region of the provider attached to it. In Azure or Google Cloud, use the appropriate provider data sources/identities to verify subscription/project and location. For resources with their own region/location attribute, verify that attribute in the plan as well because some services allow specifying location at the resource level.
 
-Một plan có thể chứa nhiều region nếu cấu hình dùng nhiều provider alias. Trong trường hợp đó, ghi rõ mapping resource → provider alias → account/project → region trong nội dung review. Nếu tổ chức chỉ cho phép một số region, hãy đối chiếu với policy và danh sách region được phê duyệt.
+A single plan can span multiple regions if the configuration uses multiple provider aliases. In that case, document the mapping `resource → provider alias → account/project → region` in the review notes. If your organization permits only specific regions, check against policy and the approved region list.
 
-## Đọc phạm vi tài nguyên trong plan
+## Reading Resource Scope in the Plan
 
-Sau khi xác minh ngữ cảnh, xem tổng quan kế hoạch:
+After verifying context, inspect the full plan overview:
 
 ```shell
 terraform plan -var-file="prod.tfvars" -out="prod.tfplan"
 terraform show -no-color "prod.tfplan"
 ```
 
-Đọc cả dòng tổng kết và từng resource address. Một số ký hiệu phổ biến:
+Read both the summary line and every resource address. Common symbols:
 
-| Ký hiệu | Hành động | Ý nghĩa khi review |
+| Symbol | Action | Review Meaning |
 |---|---|---|
-| `+` | Create | Tạo resource mới |
-| `~` | Update in-place | Thay đổi thuộc tính trên resource hiện có |
-| `-` | Destroy | Xóa resource |
-| `-/+` | Destroy then create | Thay thế resource; có thể gây gián đoạn |
-| `+/-` | Create then destroy | Tạo resource thay thế trước rồi mới xóa resource cũ nếu lifecycle và dependency cho phép |
-| `<=` | Read data source | Đọc dữ liệu từ provider; không phải tạo resource quản lý |
+| `+` | Create | Create a new resource |
+| `~` | Update in-place | Modify attributes on an existing resource |
+| `-` | Destroy | Delete a resource |
+| `-/+` | Destroy then create | Replace a resource; may cause disruption |
+| `+/-` | Create then destroy | Create replacement before deleting old resource if lifecycle and dependencies allow |
+| `<=` | Read data source | Read data from provider; not creating a managed resource |
 
-Kiểm tra địa chỉ đầy đủ như `module.network.aws_subnet.private["app-a"]` hoặc `aws_instance.app[0]`. Địa chỉ cho biết module, resource type, resource name và key/index của instance. Đối chiếu với yêu cầu thay đổi để phát hiện resource ngoài phạm vi.
+Check full addresses such as `module.network.aws_subnet.private["app-a"]` or `aws_instance.app[0]`. The address indicates module, resource type, resource name, and instance key or index. Cross-check against the change request to catch out-of-scope resources.
 
-Hãy hỏi:
+Ask:
 
-- Có đúng module và resource được yêu cầu không?
-- Có resource nào bị destroy hoặc replace không? Lý do là gì?
-- Số lượng instance tạo/xóa có khớp thay đổi mong muốn không?
-- Có resource dùng provider alias hoặc region không đúng không?
-- Có data source nào đọc nhầm tài khoản hoặc vùng không?
-- Các thuộc tính nhạy cảm, network exposure, IAM policy, encryption và backup có thay đổi không?
-- Những resource không liên quan có xuất hiện trong plan không? Nếu có, vì sao?
+- Are these the requested modules and resources?
+- Are any resources destroyed or replaced? What is the reason?
+- Do the counts of created/deleted instances match the desired change?
+- Does any resource use the wrong provider alias or region?
+- Does any data source query the wrong account or region?
+- Do sensitive attributes, network exposure, IAM policies, encryption, or backups change?
+- Do unrelated resources appear in the plan? If so, why?
 
-Dòng tổng kết `Plan: x to add, y to change, z to destroy` chỉ là bản tóm tắt. Một lần replace thường được tính vào cả add và destroy; cần đọc từng block để hiểu chính xác tác động và thứ tự lifecycle.
+The `Plan: x to add, y to change, z to destroy` line is only a summary. A single replacement is usually counted in both add and destroy; read each block to understand exact impact and lifecycle order.
 
-## Hiểu phạm vi module và resource address
+## Understanding Module Scope and Resource Addresses
 
-Resource scope có thể trải qua nhiều module. Ví dụ:
+Resource scope can span multiple modules. Example:
 
 ```text
 module.network.aws_vpc.this
@@ -261,106 +261,106 @@ module.application.aws_instance.api[0]
 module.database.aws_db_instance.primary
 ```
 
-Khi change request chỉ yêu cầu thêm subnet cho ứng dụng, plan có thể hợp lý nếu tạo một subnet và cập nhật một output. Nếu plan đồng thời thay thế database hoặc xóa VPC, cần dừng review và tìm nguyên nhân.
+When a change request only asks to add a subnet for an application, a plan creating one subnet and updating one output may be reasonable. If the plan simultaneously replaces a database or deletes a VPC, stop the review and investigate why.
 
-Với resource dùng `count`, địa chỉ có index số như `[0]`, `[1]`. Với `for_each`, địa chỉ chứa key như `["app-a"]`. Thay đổi thứ tự list có thể ảnh hưởng địa chỉ dùng count; thay đổi key của for_each có thể được xem là xóa instance cũ và tạo instance mới nếu không có moved mapping. Khi thấy nhiều địa chỉ thay đổi, kiểm tra input collection và mapping trước khi phê duyệt.
+For resources using `count`, addresses have numeric indices such as `[0]`, `[1]`. For `for_each`, addresses contain keys such as `["app-a"]`. Changing list order can shift `count`-indexed addresses; changing `for_each` keys may be treated as destroying the old instance and creating a new one unless a `moved` mapping exists. When many addresses change, inspect input collections and mappings before approving.
 
-## Cẩn trọng với `-target`
+## Be Careful with `-target`
 
-`-target` giới hạn plan vào một resource address và các phụ thuộc cần thiết. Nó được thiết kế cho một số tình huống phục hồi hoặc thao tác đặc biệt, không phải cách thông thường để làm plan nhỏ hơn:
+`-target` restricts a plan to a specific resource address and its required dependencies. It is designed for recovery or special operations, not as a routine way to make a plan smaller:
 
 ```shell
 terraform plan -target=aws_instance.app[0]
 ```
 
-Một targeted plan có thể bỏ qua thay đổi ở phần còn lại của cấu hình. Vì vậy, nó không thể hiện đầy đủ toàn bộ trạng thái mong muốn của root module và không nên được dùng như bằng chứng rằng toàn bộ môi trường đã được review. Nếu có lý do vận hành bắt buộc phải target, ghi rõ lý do, resource address, phụ thuộc bị kéo theo và kế hoạch chạy một full plan sau đó.
+A targeted plan can omit changes in the rest of the configuration. Therefore, it does not represent the complete desired state of the root module and must not be used as proof that the whole environment was reviewed. If an operational need forces targeting, record the reason, resource addresses, pulled-in dependencies, and plan to run a full plan afterward.
 
-Không nhầm `-target` với việc kiểm tra resource scope. Để review scope, hãy đọc toàn bộ plan và xác định những resource được đề xuất thay đổi; không cắt bỏ phần không mong muốn chỉ để kết quả trông gọn hơn.
+Do not confuse `-target` with checking resource scope. To review scope, read the full plan and examine every proposed resource change; do not trim unwanted parts just to make the output look cleaner.
 
-## Saved plan phải gắn với đúng ngữ cảnh
+## Saved Plans Must Bind to the Exact Context
 
-Để người review và job apply dùng cùng một kế hoạch, tạo saved plan:
+So reviewers and the apply job use the exact same plan, create a saved plan:
 
 ```shell
 terraform plan -input=false -var-file="prod.tfvars" -out="prod.tfplan"
 terraform show -no-color "prod.tfplan"
 ```
 
-Artifact review nên được gắn với:
+The review artifact should be tied to:
 
-- Commit ID hoặc pull request đã tạo plan.
-- Root module và working directory.
-- Backend, state key và workspace.
-- Environment và file biến đã dùng.
-- Provider account/role và region.
-- Thời điểm tạo plan và người/job tạo plan.
-- Kết quả review, approval và người cho phép apply.
+- The commit ID or pull request that generated the plan.
+- Root module and working directory.
+- Backend, state key, and workspace.
+- Environment and variable files used.
+- Provider account/role and region.
+- Timestamp when the plan was created and the person/job that created it.
+- Review result, approval, and the person authorizing apply.
 
-Sau khi được phê duyệt, apply đúng saved plan:
+Once approved, apply that exact saved plan:
 
 ```shell
 terraform apply -input=false "prod.tfplan"
 ```
 
-Không tạo lại plan trong job apply rồi áp dụng một kết quả khác với artifact đã review. Nếu cấu hình, state hoặc ngữ cảnh môi trường thay đổi khiến saved plan không còn hợp lệ, tạo plan mới và review lại.
+Do not regenerate a new plan in the apply job and apply a result different from the reviewed artifact. If configuration, state, or environment context changes and invalidates the saved plan, generate a new plan and review it again.
 
-Saved plan có thể chứa giá trị nhạy cảm. Bảo vệ artifact bằng quyền truy cập, thời hạn lưu và kênh truyền phù hợp; không commit file plan hoặc đính kèm vào log công khai. Không chia sẻ raw JSON plan rộng rãi vì dữ liệu nhạy cảm có thể xuất hiện trong đó.
+Saved plans can contain sensitive values. Protect artifacts with appropriate access controls, retention limits, and secure transfer channels; do not commit plan files or attach them to public logs. Do not share raw JSON plans broadly because sensitive data may appear inside them.
 
-## Tự động hóa kiểm tra ngữ cảnh trong CI/CD
+## Automating Context Checks in CI/CD
 
-Pipeline có thể đưa một số giá trị review vào output để người phê duyệt nhìn thấy account và region mà provider thực sự sử dụng. Với kiểm tra tự động, pipeline có thể đọc `planned_values` từ JSON plan để xác minh các output này kể cả khi chúng không tạo ra thay đổi hiển thị trong text plan. Có thể kết hợp với policy-as-code để từ chối plan nếu account ID, region, workspace hoặc resource scope không thuộc danh sách được phép; cần bảo vệ JSON plan vì nó có thể chứa dữ liệu nhạy cảm.
+Pipelines can expose review values in outputs so approvers see the account and region the provider actually uses. For automated checks, the pipeline can read `planned_values` from the JSON plan to verify these outputs even when they produce no visible diff in the text plan. Combined with policy-as-code, this can reject a plan if the account ID, region, workspace, or resource scope is not on the approved list; protect the JSON plan because it may contain sensitive data.
 
-Một pipeline production nên tách rõ các bước:
+A production pipeline should separate stages clearly:
 
-1. Checkout đúng commit và root module.
-2. Chọn backend/workspace theo cấu hình môi trường đã kiểm soát.
-3. Inject identity và file biến production từ nguồn đáng tin cậy.
-4. Khởi tạo provider/module, validate và tạo saved plan.
-5. Xác minh account, region, resource scope và hành động phá hủy/thay thế.
-6. Publish artifact ở nơi bảo mật và chờ approval.
-7. Apply đúng saved plan bằng identity được cấp quyền triển khai.
-8. Ghi nhận kết quả, output và audit trail.
+1. Check out the exact commit and root module.
+2. Select backend/workspace according to controlled environment configuration.
+3. Inject production identity and variable files from trusted sources.
+4. Initialize providers/modules, validate, and create a saved plan.
+5. Verify account, region, resource scope, and destructive/replacement actions.
+6. Publish the artifact to secure storage and wait for approval.
+7. Apply the exact saved plan using an identity granted deployment permissions.
+8. Record results, outputs, and audit trail.
 
-Không dùng một biến `ENV=prod` làm kiểm soát duy nhất. Cần đối chiếu đồng thời backend, workspace, provider identity, region và file biến; các lớp này độc lập và một lớp có thể cấu hình đúng trong khi lớp khác bị trỏ nhầm.
+Do not rely on a single `ENV=prod` variable as the sole control. Cross-check backend, workspace, provider identity, region, and variable files simultaneously; these layers are independent, and one layer can be configured properly while another points to the wrong target.
 
-## Lỗi thường gặp và cách xử lý
+## Common Issues and Remediation
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Remediation |
 |---|---|---|
-| Plan production nhưng account ID là staging | Provider credential hoặc assume role sai | Dừng apply, kiểm tra role ARN và provider identity data source |
-| File biến đúng nhưng resource ở sai region | Provider alias hoặc region override khác với biến dự kiến | Kiểm tra từng provider configuration và region data source |
-| Workspace hiển thị đúng nhưng state sai | Backend key hoặc working directory trỏ tới state khác | Xác minh backend type, bucket/key/path và workspace mapping |
-| Plan có nhiều resource ngoài yêu cầu | Input thay đổi, module dependency hoặc resource address bị dịch chuyển | Đọc toàn bộ diff, kiểm tra count/for_each keys và module inputs |
-| Replace resource quan trọng | Thay đổi thuộc tính buộc thay thế hoặc địa chỉ instance đổi | Xác định nguyên nhân, downtime, backup và lifecycle trước approval |
-| Targeted plan trông sạch nhưng full plan còn thay đổi | `-target` chỉ bao phủ một phần graph | Tạo full plan và review toàn bộ cấu hình |
-| Apply báo saved plan không còn hợp lệ | State hoặc cấu hình thay đổi sau khi plan được tạo | Tạo plan mới, review và approval lại |
-| AWS CLI identity khác Terraform provider | Provider dùng profile, assume role hoặc credential chain riêng | Xác minh bằng `aws_caller_identity` gắn với đúng provider config |
+| Production plan shows staging account ID | Wrong provider credentials or assumed role | Halt apply; check role ARN and provider identity data source |
+| Right variable file yet resources are in wrong region | Provider alias or region override differs from expected variable | Check each provider configuration and region data source |
+| Workspace name looks right yet state is wrong | Backend key or working directory points to another state | Verify backend type, bucket/key/path, and workspace mapping |
+| Plan includes many unexpected resources | Changed inputs, module dependencies, or shifted resource addresses | Read full diff, check `count`/`for_each` keys and module inputs |
+| Critical resource replaced | Modified ForceNew attribute or changed instance address | Determine cause, downtime, backups, and lifecycle before approval |
+| Targeted plan looks clean yet full plan has changes | `-target` covers only part of the graph | Generate a full plan and review the entire configuration |
+| Apply reports saved plan is stale | State or configuration changed after plan creation | Generate a new plan, review, and re-approve |
+| AWS CLI identity differs from Terraform provider | Provider uses its own profile, assume role, or credential chain | Verify via `aws_caller_identity` bound to the exact provider config |
 
-## Checklist trước khi phê duyệt plan
+## Checklist Before Approving a Plan
 
-- [ ] Đúng repository, commit, root module và working directory.
-- [ ] Đúng backend type, state key/path và workspace.
-- [ ] Đúng file biến và các giá trị environment.
-- [ ] Provider sử dụng đúng account/subscription/project và role.
-- [ ] Mỗi provider alias sử dụng đúng region/location.
-- [ ] Resource address và module scope nằm trong change request.
-- [ ] Số lượng create/update/destroy/replace đã được giải thích.
-- [ ] Không có destroy hoặc replacement ngoài dự kiến.
-- [ ] Các thay đổi IAM, network, encryption, backup và dữ liệu đã được review.
-- [ ] Không dùng `-target` để che phần thay đổi còn lại.
-- [ ] Saved plan gắn với đúng commit, backend, workspace và môi trường.
-- [ ] Artifact, state và log được bảo vệ; approval được ghi nhận.
+- [ ] Correct repository, commit, root module, and working directory.
+- [ ] Correct backend type, state key/path, and workspace.
+- [ ] Correct variable files and environment values.
+- [ ] Provider uses the right account/subscription/project and role.
+- [ ] Each provider alias uses the right region/location.
+- [ ] Resource addresses and module scope fall within the change request.
+- [ ] Create/update/destroy/replace counts are explained.
+- [ ] No unexpected destroys or replacements.
+- [ ] IAM, network, encryption, backup, and data changes have been reviewed.
+- [ ] `-target` is not used to hide remaining changes.
+- [ ] Saved plan is bound to the exact commit, backend, workspace, and environment.
+- [ ] Artifacts, state, and logs are protected; approval is recorded.
 
-## Bài tự kiểm tra
+## Self-Check Exercises
 
-1. Vì sao kiểm tra file `prod.tfvars` chưa đủ để chứng minh plan đang nhắm tới production?
-2. Workspace và backend khác nhau ở điểm nào? Workspace có phải ranh giới bảo mật không?
-3. Data source nào của AWS provider giúp xác nhận account ID và region mà provider sử dụng?
-4. Vì sao kết quả `aws sts get-caller-identity` có thể khác danh tính Terraform provider?
-5. Khi plan có resource address ngoài phạm vi change request, bạn cần kiểm tra những gì?
-6. Vì sao targeted plan không thay thế full plan trong review thông thường?
-7. Những thông tin nào cần gắn với saved plan để bảo đảm artifact được apply đúng ngữ cảnh?
+1. Why is checking the `prod.tfvars` file insufficient to prove a plan targets production?
+2. How do a workspace and a backend differ? Is a workspace a security boundary?
+3. Which AWS provider data sources help confirm the account ID and region used by the provider?
+4. Why can `aws sts get-caller-identity` output differ from the Terraform provider's identity?
+5. When a plan contains resource addresses outside the change request scope, what should you inspect?
+6. Why does a targeted plan not replace a full plan in normal reviews?
+7. What metadata should be bound to a saved plan to ensure the artifact is applied in the right context?
 
-Bạn hoàn thành bài khi có thể kiểm tra độc lập backend/workspace, input variables, provider identity, region và resource scope; giải thích được từng hành động trong plan; và xác nhận saved plan được review gắn với đúng commit cùng môi trường trước khi apply.
+You have completed this lesson when you can independently verify backend/workspace, input variables, provider identity, region, and resource scope; explain each action in a plan; and confirm that the reviewed saved plan is bound to the right commit and environment before applying.
 
-Trong module Terraform, plan review là một điểm kiểm soát vận hành. Hãy xác minh ngữ cảnh trước, đọc phạm vi tài nguyên sau, rồi mới đánh giá tác động và phê duyệt. Quy trình này giảm nguy cơ một cấu hình hợp lệ vô tình thay đổi nhầm tài khoản, vùng hoặc tài nguyên đang phục vụ môi trường khác.
+In the Terraform module, plan review is an operational control gate. Verify context first, read resource scope next, and then assess impact and approve. This workflow reduces the risk of a valid configuration accidentally modifying the wrong account, region, or resources serving another environment.

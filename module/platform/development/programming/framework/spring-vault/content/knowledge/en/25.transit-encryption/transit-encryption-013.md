@@ -1,85 +1,85 @@
-# Giới hạn phiên bản khóa được phép sử dụng trong Vault Transit
+# Restricting Allowed Key Versions in Vault Transit
 
-## 1. Bối cảnh: khóa Transit có nhiều phiên bản
+## 1. Context: Transit Keys Have Multiple Versions
 
-Trong module **SPRING_VAULT**, ứng dụng Java truy cập HashiCorp Vault thông qua `VaultTemplate` hoặc `VaultTransitOperations` để mã hóa, giải mã và quản lý ciphertext. Transit secrets engine thực hiện các phép toán mật mã theo yêu cầu; ứng dụng thường **lưu ciphertext ở hệ thống dữ liệu của mình** (database, message hoặc object storage), thay vì yêu cầu Transit lưu hộ nội dung đã mã hóa.
+In the **SPRING_VAULT** module, Java applications access HashiCorp Vault via `VaultTemplate` or `VaultTransitOperations` to encrypt, decrypt, and manage ciphertexts. The Transit secrets engine performs cryptographic operations on demand; applications typically **store ciphertexts in their own data systems** (databases, messages, or object storage), rather than asking Transit to store encrypted content on their behalf.
 
-Một khóa Transit có thể được **xoay vòng (rotate)** qua các phiên bản `v1`, `v2`, `v3`, v.v. Phiên bản được nhúng trong ciphertext trả về, thường có dạng:
+A Transit key can be **rotated** through versions `v1`, `v2`, `v3`, etc. The version is embedded in the returned ciphertext, typically formatted as:
 
 ~~~text
-vault:v1:<dữ-liệu-mã-hóa>
-vault:v2:<dữ-liệu-mã-hóa>
+vault:v1:<encrypted-data>
+vault:v2:<encrypted-data>
 ~~~
 
-Phần `vault:vN:` cho biết phiên bản khóa được dùng để tạo ciphertext và giúp Vault biết nên dùng phiên bản nào khi giải mã. Tuy nhiên, việc **phiên bản khóa còn tồn tại** chưa có nghĩa là Vault **cho phép** dùng phiên bản ấy cho mọi thao tác.
+The `vault:vN:` prefix identifies the key version used to create the ciphertext and tells Vault which version to use during decryption. However, the fact that a **key version still exists** does not mean Vault **allows** using that version for every operation.
 
-Ví dụ: một dịch vụ thanh toán đã sử dụng khóa `transit/keys/payment-data` ở phiên bản 1 trong nhiều tháng. Sau khi xoay sang phiên bản 2, dữ liệu mới nên mã hóa bằng `v2`, nhưng các bản ghi cũ vẫn mang `vault:v1:...`. Nếu cấm giải mã phiên bản 1 trước khi chuyển đổi dữ liệu lịch sử, dịch vụ sẽ không đọc được những bản ghi đó.
+For example, a payment service used `transit/keys/payment-data` at version 1 for several months. After rotating to version 2, new data should be encrypted with `v2`, while older records still carry `vault:v1:...`. If version 1 decryption is disallowed before migrating historical data, the service will fail to read those records.
 
-Bài học này tập trung vào **giới hạn phiên bản khóa được phép sử dụng**, là một phần của quản trị vòng đời khóa Transit. Chủ đề liên quan trực tiếp tới phân quyền workload, thao tác `encrypt` / `decrypt` / `rewrap`, giám sát lỗi và kiểm thử tích hợp với ứng dụng Java.
+This lesson focuses on **restricting allowed key versions**, an aspect of Transit key lifecycle governance. This topic connects directly to workload authorization, `encrypt` / `decrypt` / `rewrap` operations, error monitoring, and integration testing with Java applications.
 
-## 2. Hai ngưỡng điều khiển phiên bản: encryption và decryption
+## 2. Two Version-Control Thresholds: Encryption and Decryption
 
-Transit cho phép cấu hình các ngưỡng phiên bản tối thiểu trên từng khóa thông qua API cấu hình khóa:
+Transit lets you configure minimum version thresholds per key via the key configuration API:
 
 ~~~http
 POST /v1/transit/keys/:name/config
 ~~~
 
-Trong đó `transit` là tên mount minh họa; nếu engine được gắn ở mount khác, thay prefix cho phù hợp.
+Here `transit` is an illustrative mount name; if the engine is mounted elsewhere, adjust the prefix accordingly.
 
-| Trường cấu hình | Kiểm soát | Hệ quả khi đặt bằng `2` |
+| Config Field | Controls | Effect When Set to `2` |
 |---|---|---|
-| `min_encryption_version` | Phiên bản thấp nhất được phép chọn cho việc **mã hóa mới** | Yêu cầu dùng `key_version=1` để mã hóa mới bị từ chối |
-| `min_decryption_version` | Phiên bản thấp nhất được phép **giải mã ciphertext** | Ciphertext `vault:v1:...` không thể giải mã qua API thông thường |
-| `latest_version` | Phiên bản mới nhất hiện có của khóa (trạng thái do Vault quản lý, **không phải ngưỡng nhập tùy ý**) | Nếu `latest_version=2` thì thao tác mã hóa mặc định thường tạo `vault:v2:...` |
+| `min_encryption_version` | Lowest version allowed for **new encryptions** | Requests passing `key_version=1` for new encryption are rejected |
+| `min_decryption_version` | Lowest version allowed to **decrypt ciphertext** | `vault:v1:...` ciphertexts cannot be decrypted through standard APIs |
+| `latest_version` | Latest available key version (Vault-managed state, **not an arbitrary input threshold**) | When `latest_version=2`, default encryptions typically produce `vault:v2:...` |
 
-Cần phân biệt hai hành vi:
+Distinguish two behaviors:
 
-- **Mã hóa mặc định:** nếu client không yêu cầu một `key_version` cụ thể, Transit chọn phiên bản khóa mới nhất có thể dùng. Sau khi rotate, những yêu cầu mã hóa mặc định mới chuyển sang phiên bản mới; thao tác rotate **không tự mã hóa lại ciphertext cũ**.
-- **Chỉ định phiên bản cũ:** một số request mã hóa chỉ định `key_version`. `min_encryption_version` là rào chắn để workload không tiếp tục tạo dữ liệu mới bằng phiên bản quá cũ.
+- **Default encryption:** if the client does not specify a `key_version`, Transit selects the latest usable key version. After rotation, new default encryption requests move to the new version; `rotate` **does not automatically re-encrypt old ciphertexts**.
+- **Specifying an old version:** some encryption requests explicitly supply `key_version`. `min_encryption_version` acts as a guardrail preventing workloads from continuing to create new data with overly old versions.
 
-Khi ngưỡng giải mã tăng lên, ciphertext có phiên bản thấp hơn ngưỡng **không còn được API giải mã chấp nhận**, dù ciphertext vẫn còn trong database. Đây là thay đổi tác động trực tiếp đến tính sẵn sàng của dữ liệu lịch sử.
+When the decryption threshold rises, ciphertexts carrying a version below the threshold **are no longer accepted by the decrypt API**, even though the ciphertext still exists in the database. This change directly impacts historical data availability.
 
-Không suy ra rằng nâng `min_decryption_version` tự động xóa toàn bộ key material cũ, hay hạ ngưỡng chắc chắn phục hồi dữ liệu. Khả năng phục hồi phụ thuộc vào vật liệu khóa còn được Vault giữ lại hay đã bị trim/xóa, backup, cũng như các cấu hình và quyền liên quan. Vận hành thực tế cần coi thao tác nâng ngưỡng giải mã là một thay đổi có rủi ro cao và có kế hoạch khôi phục rõ ràng.
+Do not assume that raising `min_decryption_version` automatically deletes all old key material, or that lowering the threshold guarantees data recovery. Recoverability depends on whether Vault still retains key material or whether it was trimmed/deleted, backups, and related configurations and permissions. Production operations must treat raising the decryption threshold as a high-risk change with an explicit recovery plan.
 
-## 3. Ví dụ vòng đời khóa v1 → v2
+## 3. Key Lifecycle Example: v1 → v2
 
-Giả sử khóa `orders-key` thuộc mount `transit` đã tạo được hai ciphertext trước khi rotate:
+Assume key `orders-key` on mount `transit` created two ciphertexts before rotation:
 
 ~~~text
-C1 = vault:v1:...   # Bản ghi A
-C2 = vault:v1:...   # Bản ghi B
+C1 = vault:v1:...   # Record A
+C2 = vault:v1:...   # Record B
 ~~~
 
-Sau khi xoay vòng lên `v2`, muốn ứng dụng tiếp tục chạy ổn định, người vận hành phải phân biệt ba thời điểm:
+After rotating to `v2`, to keep the application operating reliably, operators must distinguish three stages:
 
-| Giai đoạn | `latest_version` | `min_encryption_version` | `min_decryption_version` | Hành vi quan trọng |
+| Stage | `latest_version` | `min_encryption_version` | `min_decryption_version` | Key Behavior |
 |---|---:|---:|---:|---|
-| Trước rotate | 1 | 1 | 1 | Mã hóa và giải mã bằng `v1` |
-| Sau rotate, trong thời gian chuyển đổi | 2 | 2 | 1 | Mã hóa mới phải dùng từ `v2`; ciphertext `v1` vẫn giải mã và rewrap được |
-| Sau khi chuyển đổi hoàn tất | 2 | 2 | 2 | Mã hóa mới dùng `v2`; giải mã ciphertext `v1` bị từ chối |
+| Before rotate | 1 | 1 | 1 | Encrypt and decrypt using `v1` |
+| After rotate, during transition window | 2 | 2 | 1 | New encryptions must use `v2`+; `v1` ciphertexts remain decryptable and rewrappable |
+| After transition completes | 2 | 2 | 2 | New encryptions use `v2`; decrypting `v1` ciphertexts is rejected |
 
-Đây là **giá trị minh họa được cấu hình chủ động**, không phải cam kết về giá trị mặc định của mọi phiên bản Vault.
+These are **explicitly configured illustrative values**, not a guarantee of defaults across all Vault versions.
 
-Đặt `min_encryption_version=2` trước khi nâng ngưỡng giải mã giúp ngăn các client tiếp tục tạo ciphertext mới bằng `v1`. Giữ `min_decryption_version=1` trong thời gian chuyển đổi tạo cơ hội đọc hoặc **rewrap** toàn bộ dữ liệu cũ.
+Setting `min_encryption_version=2` before raising the decryption threshold stops clients from continuing to create new ciphertexts with `v1`. Keeping `min_decryption_version=1` during the transition gives you a window to read or **rewrap** all old data.
 
 ~~~mermaid
 flowchart TD
-    A["Khóa v1: ciphertext cũ dùng v1"] --> B["Rotate: latest_version = 2"]
-    B --> C["Đặt min_encryption_version = 2"]
-    C --> D["Giữ min_decryption_version = 1"]
-    D --> E["Rewrap ciphertext v1 thành v2"]
-    E --> F{"Đã kiểm tra hết dữ liệu lịch sử, bản sao và consumer?"}
-    F -->|Chưa| E
-    F -->|Đã hoàn tất| G["Nâng min_decryption_version = 2"]
-    G --> H["Ciphertext v2 giải mã được; v1 bị từ chối"]
+    A["Key v1: old ciphertexts use v1"] --> B["Rotate: latest_version = 2"]
+    B --> C["Set min_encryption_version = 2"]
+    C --> D["Keep min_decryption_version = 1"]
+    D --> E["Rewrap v1 ciphertexts to v2"]
+    E --> F{"Checked all historical data, replicas, and consumers?"}
+    F -->|Not yet| E
+    F -->|Complete| G["Raise min_decryption_version = 2"]
+    G --> H["v2 ciphertexts decrypt; v1 is rejected"]
 ~~~
 
-**Nguyên tắc:** Đừng nâng ngưỡng giải mã trước khi bảo đảm tất cả ciphertext còn cần sử dụng đã được chuyển sang phiên bản được phép. Ngay cả khi ứng dụng hiện tại chỉ đọc bản ghi mới, batch job, dữ liệu backup, hàng đợi cũ hoặc một consumer khác có thể vẫn phụ thuộc vào ciphertext `v1`.
+**Principle:** Never raise the decryption threshold before ensuring all ciphertexts still needed have been migrated to an allowed version. Even if the main application currently reads only recent records, batch jobs, backups, old queues, or another consumer may still depend on `v1` ciphertexts.
 
-## 4. Rewrap khác gì với decrypt rồi encrypt?
+## 4. How Does Rewrap Differ from Decrypt Then Encrypt?
 
-Transit cung cấp thao tác **rewrap** để tạo ciphertext mới từ ciphertext cũ, dùng phiên bản khóa hiện tại mà **không trả plaintext về ứng dụng**:
+Transit provides the **rewrap** operation to create new ciphertext from old ciphertext using the current key version **without returning plaintext to the application**:
 
 ~~~http
 POST /v1/transit/rewrap/:name
@@ -90,7 +90,7 @@ Content-Type: application/json
 }
 ~~~
 
-Trong trường hợp khóa đã rotate sang `v2` và phiên bản nguồn `v1` còn được phép giải mã, kết quả có dạng:
+When the key has rotated to `v2` and source version `v1` is still allowed for decryption, the response looks like:
 
 ~~~json
 {
@@ -100,47 +100,47 @@ Trong trường hợp khóa đã rotate sang `v2` và phiên bản nguồn `v1` 
 }
 ~~~
 
-Chuỗi phía sau `vault:v2:` là kết quả minh họa; không được tự đoán hay tạo thủ công ciphertext thật.
+The string after `vault:v2:` is an illustrative output; never guess or manually craft real ciphertexts.
 
-So sánh:
+Comparison:
 
-| Cách chuyển đổi | Plaintext có đi qua ứng dụng? | Mục đích | Lưu ý |
+| Migration Approach | Does Plaintext Pass Through App? | Purpose | Notes |
 |---|---|---|---|
-| `decrypt` rồi `encrypt` | Có | Trường hợp ứng dụng cần xử lý lại nội dung rõ | Tăng bề mặt lộ plaintext và số bước xử lý |
-| `rewrap` | Không được trả về client | Nâng ciphertext lên phiên bản khóa mới | Vẫn cần quyền gọi rewrap và khả năng xử lý phiên bản ciphertext nguồn |
-| `rotate` | Không | Tạo phiên bản khóa mới | **Không** thay đổi ciphertext đã lưu |
+| `decrypt` then `encrypt` | Yes | When the app needs to reprocess plaintext content | Increases plaintext exposure surface and processing steps |
+| `rewrap` | Not returned to client | Upgrading ciphertext to a new key version | Still requires rewrap permission and ability to decrypt the source ciphertext version |
+| `rotate` | No | Creating a new key version | **Does not** alter stored ciphertexts |
 
-Một điều kiện quan trọng: để rewrap ciphertext `vault:v1:...`, phiên bản `v1` còn phải được chấp nhận làm nguồn. Nếu đã tăng `min_decryption_version=2`, việc rewrap ciphertext nguồn `v1` thông thường cũng thất bại; không thể coi rewrap là lối tắt để vượt ngưỡng giải mã.
+An important precondition: to rewrap a `vault:v1:...` ciphertext, version `v1` must still be accepted as a source. If `min_decryption_version=2` has already been set, rewrapping a `v1` source ciphertext will normally fail too; rewrap cannot be treated as a bypass around the decryption threshold.
 
-Với khóa derived hoặc cấu hình mật mã yêu cầu `context`, các yêu cầu `encrypt`, `decrypt` và `rewrap` phải truyền context phù hợp. Thiếu hoặc sai context có thể làm request thất bại dù số phiên bản đúng.
+For derived keys or cryptographic setups requiring `context`, `encrypt`, `decrypt`, and `rewrap` requests must supply the matching context. Missing or wrong context can fail requests even when version numbers are valid.
 
-## 5. Thực hành cấu hình bằng Vault CLI
+## 5. Configuration Walkthrough with Vault CLI
 
-Ví dụ giả định Vault đã hoạt động, Transit engine đã được mount tại `transit/` và người thao tác có quyền quản trị đúng khóa trong **môi trường thử nghiệm**. Các lệnh dưới đây dùng khóa minh họa `orders-key`.
+The example assumes Vault is running, the Transit engine is mounted at `transit/`, and the operator has admin permissions for the key in a **test environment**. Commands below use the illustrative key `orders-key`.
 
-### Bước 1: Tạo khóa và tạo ciphertext phiên bản 1
+### Step 1: Create the Key and Generate Version 1 Ciphertext
 
 ~~~bash
-# Thực hiện một lần nếu key chưa tồn tại.
+# Run once if the key does not exist yet.
 vault write -f transit/keys/orders-key
 
-# Quan sát metadata của key.
+# Inspect key metadata.
 vault read transit/keys/orders-key
 
-# "invoice-123" được biểu diễn dưới dạng Base64.
+# "invoice-123" represented in Base64.
 vault write transit/encrypt/orders-key plaintext=aW52b2ljZS0xMjM=
 ~~~
 
-Ghi lại giá trị `data.ciphertext` thực tế mà Vault trả về, chẳng hạn bắt đầu bằng `vault:v1:`. Phải dùng **ciphertext thực do Vault phát sinh** cho các bước sau, không thay bằng chuỗi minh họa.
+Record the actual `data.ciphertext` returned by Vault, e.g. starting with `vault:v1:`. You must use the **real Vault-generated ciphertext** in subsequent steps rather than placeholder strings.
 
-### Bước 2: Rotate và chặn mã hóa bằng phiên bản cũ
+### Step 2: Rotate and Block Encryption with Older Versions
 
 ~~~bash
-# Xoay khóa từ v1 lên v2.
+# Rotate key from v1 to v2.
 vault write -f transit/keys/orders-key/rotate
 
-# Trong cửa sổ chuyển đổi: chỉ cho phép mã hóa từ v2,
-# đồng thời vẫn cho phép giải mã dữ liệu v1.
+# During transition window: allow encryption only from v2+,
+# while still allowing decryption of v1 data.
 vault write transit/keys/orders-key/config \
   min_encryption_version=2 \
   min_decryption_version=1
@@ -148,60 +148,60 @@ vault write transit/keys/orders-key/config \
 vault read transit/keys/orders-key
 ~~~
 
-Sau bước này, `latest_version` phải phù hợp với phiên bản vừa rotate. Hãy kiểm tra ngưỡng thực tế bằng `vault read`, vì thao tác cấu hình thành công chỉ là một phần của xác minh.
+After this step, `latest_version` should reflect the newly rotated version. Verify actual thresholds with `vault read`, because a successful config write is only part of verification.
 
-Kiểm tra hành vi:
+Test the behavior:
 
 ~~~bash
-# Không chỉ định phiên bản: mã hóa bằng phiên bản mới nhất.
+# Without specifying version: encrypts using latest version.
 vault write transit/encrypt/orders-key plaintext=aW52b2ljZS0xMjM=
 
-# Cố chọn v1: phải bị từ chối do ngưỡng mã hóa.
+# Attempting to force v1: must be rejected by encryption threshold.
 vault write transit/encrypt/orders-key \
   plaintext=aW52b2ljZS0xMjM= key_version=1
 ~~~
 
-### Bước 3: Rewrap toàn bộ dữ liệu cũ
+### Step 3: Rewrap All Old Data
 
 ~~~bash
-# Thay <CIPHERTEXT_V1_THUC_TE> bằng giá trị nhận từ Vault.
+# Replace <ACTUAL_V1_CIPHERTEXT> with the value received from Vault.
 vault write transit/rewrap/orders-key \
-  ciphertext="<CIPHERTEXT_V1_THUC_TE>"
+  ciphertext="<ACTUAL_V1_CIPHERTEXT>"
 ~~~
 
-Lưu `data.ciphertext` mới vào đúng bản ghi tương ứng trong cơ sở dữ liệu sau khi xác minh kết quả và cơ chế cập nhật an toàn. Không ghi đè bản ghi bằng một ciphertext ví dụ hay bằng chuỗi chứa dấu ba chấm.
+Persist the new `data.ciphertext` back to the matching database record after verifying the output and safe update mechanism. Never overwrite a record with an illustrative ciphertext or a string containing ellipses.
 
-Đối với hệ thống lớn, cần xử lý theo batch có khả năng chạy lại, đánh dấu phiên bản và tiến độ, cập nhật atomically hoặc có optimistic locking. Đặc biệt lưu ý các bản ghi được cập nhật đồng thời bởi ứng dụng. Sau mỗi batch, kiểm tra dữ liệu đã dùng `vault:v2:` và vẫn giải mã được.
+For large systems, process in resumable batches tracking versions and progress, updating atomically or using optimistic locking. Pay particular attention to records updated concurrently by the application. After each batch, verify data now uses `vault:v2:` and still decrypts.
 
-### Bước 4: Nâng ngưỡng giải mã sau khi đã xác minh
+### Step 4: Raise Decryption Threshold After Verification
 
 ~~~bash
-# Chỉ thực hiện khi dữ liệu còn cần sử dụng đã được rewrap đầy đủ.
+# Run ONLY once all retained data has been fully rewrapped.
 vault write transit/keys/orders-key/config min_decryption_version=2
 
 vault read transit/keys/orders-key
 ~~~
 
-Kiểm tra hai chiều:
+Verify both directions:
 
-- `decrypt` với ciphertext nguồn `vault:v1:...` phải bị từ chối.
-- `decrypt` với ciphertext mới `vault:v2:...` phải thành công nếu token có đúng quyền và context.
+- `decrypt` with a `vault:v1:...` source ciphertext must be rejected.
+- `decrypt` with the new `vault:v2:...` ciphertext must succeed when the token has the right permissions and context.
 
-Các lệnh CLI minh họa hai kiểm tra:
+CLI commands illustrating both checks:
 
 ~~~bash
 vault write transit/decrypt/orders-key \
-  ciphertext="<CIPHERTEXT_V1_THUC_TE>"
+  ciphertext="<ACTUAL_V1_CIPHERTEXT>"
 
 vault write transit/decrypt/orders-key \
-  ciphertext="<CIPHERTEXT_V2_SAU_REWRAP>"
+  ciphertext="<V2_CIPHERTEXT_AFTER_REWRAP>"
 ~~~
 
-Dữ liệu `plaintext` trả về bởi `decrypt` là Base64; chỉ giải mã ra chuỗi gốc ở nơi thực sự cần và không in dữ liệu nhạy cảm vào log ứng dụng.
+The `plaintext` returned by `decrypt` is Base64; decode back to the original string only where genuinely needed and never print sensitive data to application logs.
 
-## 6. Ví dụ Spring Vault: thao tác qua VaultTemplate
+## 6. Spring Vault Example: Calling via VaultTemplate
 
-Trong Java, `VaultTemplate` có thể gọi các endpoint Transit theo đường dẫn Vault tương ứng. Mẫu sau cho thấy **đường dữ liệu**: mã hóa, giải mã và rewrap. Việc sửa ngưỡng phiên bản nằm ở luồng quản trị riêng.
+In Java, `VaultTemplate` can call Transit endpoints at the corresponding Vault path. The sample below shows the **data path**: encrypt, decrypt, and rewrap. Changing version thresholds belongs in a separate administrative flow.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -264,21 +264,21 @@ public final class OrderTransitService {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `encrypt` mã hóa Base64 đầu vào theo yêu cầu Transit. Kết quả là ciphertext do Vault cung cấp, có tiền tố `vault:vN:`.
-2. `rewrap` nhận ciphertext và trả lại ciphertext phiên bản mới, ứng dụng không cần giải mã plaintext trong tiến trình chuyển đổi.
-3. `decrypt` nhận ciphertext và giải mã Base64 của trường `plaintext` trả về.
-4. Ví dụ dùng request/response trực tiếp qua `VaultTemplate` để nhìn rõ API. Ứng dụng có thể dùng lớp `VaultTransitOperations` của Spring Vault cho thao tác cấp cao khi phù hợp.
-5. Không cài đặt logic **ép** phiên bản bằng cách chỉnh sửa tiền tố `vault:vN:`. Phiên bản là một phần định dạng ciphertext do Vault xác nhận, phải được quản lý bằng API đúng chức năng.
+1. `encrypt` Base64-encodes input per Transit's contract. Output is Vault-provided ciphertext prefixed with `vault:vN:`.
+2. `rewrap` takes ciphertext and returns new-version ciphertext without requiring the application to decrypt plaintext during migration.
+3. `decrypt` takes ciphertext and Base64-decodes the returned `plaintext` field.
+4. The example uses direct request/response calls via `VaultTemplate` to make the API explicit. Applications can use Spring Vault's `VaultTransitOperations` for higher-level operations when appropriate.
+5. Do not write logic to **force** a version by editing the `vault:vN:` prefix. Version is part of Vault-authenticated ciphertext format and must be managed using proper APIs.
 
-Mã trên chưa có kiểm tra input, retry policy, xử lý lỗi mạng và quản trị dữ liệu nhạy cảm đầy đủ; đây là ví dụ tập trung vào cơ chế phiên bản. Khi triển khai thực tế, hạn chế chuyển plaintext qua log, exception và hệ thống telemetry; kiểm thử cả timeout, phiên bản bị chặn và thay đổi token.
+The code above omits full input validation, retry policies, network error handling, and sensitive-data governance; this example focuses on version mechanics. In production, avoid passing plaintext through logs, exceptions, and telemetry; test timeouts, blocked versions, and token rotation as well.
 
-## 7. Phân quyền: workload và người vận hành giữ hai vai trò khác nhau
+## 7. Authorization: Workloads and Operators Have Distinct Roles
 
-Quản trị phiên bản khóa yêu cầu quyền rộng hơn thao tác mã hóa thông thường. Một ứng dụng Java chỉ có chức năng mã hóa/giải mã không cần quyền điều chỉnh `min_decryption_version` hay xoay khóa.
+Managing key versions requires broader permissions than routine encryption. A Java application whose job is encryption/decryption does not need permission to adjust `min_decryption_version` or rotate keys.
 
-**Policy ví dụ cho ứng dụng thông thường:**
+**Example policy for regular applications:**
 
 ~~~hcl
 # transit-workload.hcl
@@ -290,13 +290,13 @@ path "transit/decrypt/orders-key" {
   capabilities = ["update"]
 }
 
-# Chỉ cấp cho công việc chuyển đổi ciphertext có yêu cầu rewrap.
+# Grant only to ciphertext migration jobs requiring rewrap.
 path "transit/rewrap/orders-key" {
   capabilities = ["update"]
 }
 ~~~
 
-**Policy ví dụ cho nhóm vận hành khóa:**
+**Example policy for the key operations team:**
 
 ~~~hcl
 # transit-operator.hcl
@@ -313,102 +313,102 @@ path "transit/keys/orders-key/config" {
 }
 ~~~
 
-Hai policy trên là ví dụ độc lập về vai trò; trong sản phẩm thực tế, hãy gán capability phù hợp cho từng workload và quy trình vận hành. Quyền `update` trên `transit/keys/orders-key/config` có thể thay đổi các thông số nhạy cảm khác của khóa, vì vậy cần bảo vệ nghiêm ngặt. Nếu workload được xác thực qua Kubernetes auth hoặc AppRole, role tương ứng phải được gắn policy đúng nhu cầu.
+These two policies illustrate independent roles; in production, assign capabilities matching each workload and operational workflow. `update` on `transit/keys/orders-key/config` can alter other sensitive key parameters, so protect it strictly. If workloads authenticate via Kubernetes auth or AppRole, bind the matching role to the exact required policy.
 
-Một phiên bản khóa bị chặn bởi ngưỡng là **quy tắc của Transit**, không phải thiếu capability ACL trên một phiên bản riêng. Không thể khắc phục lỗi `decrypt vault:v1` bằng việc chỉ bổ sung `update` vào `transit/decrypt/orders-key` nếu `min_decryption_version` đang là `2`.
+A key version blocked by a threshold is a **Transit rule**, not a missing per-version ACL capability. You cannot fix a `decrypt vault:v1` failure merely by adding `update` on `transit/decrypt/orders-key` while `min_decryption_version` is `2`.
 
-Token còn phải hợp lệ về TTL/renewal và đúng Vault namespace. Nếu quyền bị từ chối, cần phân biệt **403 do token/policy** với **lỗi yêu cầu do key version không hợp lệ**; đừng sửa policy chỉ dựa trên một chuỗi thông báo lỗi chung.
+Tokens must also remain valid in TTL/renewal and target the right Vault namespace. When requests are rejected, distinguish **403 due to token/policy** from **request errors due to disallowed key version**; never modify policies solely based on a generic error message string.
 
-## 8. Thiết kế tiến trình chuyển đổi an toàn trong ứng dụng thật
+## 8. Designing Safe Transitions in Real Applications
 
-Đối với một hệ thống có nhiều service cùng dùng khóa Transit, thay đổi giới hạn phiên bản nên được điều phối như một quá trình chuyển đổi dữ liệu.
+For a system where multiple services share a Transit key, changing version limits should be orchestrated as a data migration.
 
-**Giai đoạn chuẩn bị**
+**Preparation phase**
 
-- Kiểm kê nơi lưu ciphertext: database, object storage, queue, cache, snapshot và các bản backup còn cần đọc.
-- Xác định key và mount của từng loại dữ liệu; không nhầm khóa Transit với khóa mã hóa nằm ngoài Vault.
-- Kiểm tra `latest_version`, `min_encryption_version` và `min_decryption_version` đang áp dụng; đánh giá khả năng dùng cùng khóa ở nhiều consumer.
-- Xác minh các client dùng API mặc định hay truyền `key_version` cố định; nếu có client khóa cứng `v1`, cần cập nhật trước khi chặn mã hóa `v1`.
-- Lên kế hoạch xử lý lỗi và cách bảo vệ dữ liệu khi tác vụ migration bị dừng giữa chừng.
+- Inventory ciphertext locations: databases, object storage, queues, caches, snapshots, and backups still needing reads.
+- Identify the key and mount for each data category; do not confuse Transit keys with encryption keys outside Vault.
+- Check active `latest_version`, `min_encryption_version`, and `min_decryption_version`; assess multi-consumer shared key usage.
+- Verify whether clients use default APIs or pass fixed `key_version`; if a legacy client hardcodes `v1`, update it before blocking `v1` encryption.
+- Plan error handling and data protection if the migration job stops partway through.
 
-**Giai đoạn chuyển đổi**
+**Transition phase**
 
-1. Rotate để có phiên bản mới và đặt ngưỡng mã hóa ngăn ghi thêm bằng phiên bản cũ.
-2. Cho phép đọc phiên bản cũ trong thời gian chuyển tiếp, bảo đảm các consumer vẫn truy xuất dữ liệu.
-3. Rewrap ciphertext cũ và lưu kết quả an toàn; theo dõi số bản ghi chưa chuyển đổi.
-4. Kiểm tra lại các nguồn dữ liệu lịch sử và những tác vụ chạy chậm hoặc bất đồng bộ.
-5. Chỉ nâng ngưỡng giải mã khi đã có bằng chứng dữ liệu còn được sử dụng không phụ thuộc phiên bản cũ.
-6. Kiểm thử các consumer sau thay đổi; giám sát lỗi giải mã và chuẩn bị quy trình xử lý sự cố.
+1. Rotate to get a new version and set the encryption threshold to block writing more data with old versions.
+2. Keep old-version reads enabled during the transition window so consumers continue accessing data.
+3. Rewrap old ciphertexts and persist results safely; track unmigrated record counts.
+4. Re-check historical data sources and slow or asynchronous jobs.
+5. Raise the decryption threshold only after proving active data no longer depends on the old version.
+6. Test consumers after the change; monitor decryption errors and maintain an incident rollback procedure.
 
-**Giai đoạn kết thúc**
+**Completion phase**
 
-- Ghi lại key, phiên bản khóa, thời điểm thay đổi, người phê duyệt và bằng chứng xác minh.
-- Xác nhận không còn thành phần tạo ciphertext phiên bản cũ hoặc giữ dữ liệu cũ chưa chuyển đổi.
-- Xem xét chính sách lưu trữ và loại bỏ các phiên bản vật liệu khóa cũ theo một quy trình riêng, được đánh giá rủi ro độc lập.
+- Record key, key version, change timestamp, approver, and verification evidence.
+- Confirm no component still creates old-version ciphertexts or retains unmigrated old data.
+- Review retention policies and retire old key-version material via a separate workflow with independent risk review.
 
-Không dùng việc nâng `min_decryption_version` như một bước “dọn dẹp” tự động mỗi lần rotate. Có thể phải duy trì khả năng giải mã các phiên bản cũ lâu hơn một chu kỳ vận hành để đáp ứng yêu cầu dữ liệu và thời gian khôi phục.
+Do not treat raising `min_decryption_version` as an automatic "cleanup" step on every rotation. You may need to preserve decryption capability for older versions across multiple operational cycles to satisfy data retention and recovery time requirements.
 
-## 9. Kiểm thử tích hợp: ranh giới phiên bản phải được chứng minh
+## 9. Integration Testing: Version Boundaries Must Be Proven
 
-Một bài test có giá trị nên sử dụng instance Vault thử nghiệm, token giới hạn như workload thật và một khóa riêng cho bộ kiểm thử. Không dùng token root để chứng minh runtime ACL.
+A meaningful test should use a test Vault instance, a restricted token matching real workloads, and a dedicated key for the test suite. Never use a root token to prove runtime ACLs.
 
-| Ca kiểm thử | Chuẩn bị | Kết quả mong đợi |
+| Test Case | Setup | Expected Outcome |
 |---|---|---|
-| Encrypt mặc định sau rotate | `latest_version=2` | Ciphertext mới mang tiền tố `vault:v2:` |
-| Encrypt ép phiên bản cũ | `min_encryption_version=2`, request `key_version=1` | Request bị từ chối |
-| Decrypt v1 trong thời gian chuyển đổi | `min_decryption_version=1`, ciphertext `vault:v1:...` còn hợp lệ | Giải mã thành công |
-| Rewrap v1 → v2 | Có quyền rewrap; vẫn cho phép dùng v1 làm nguồn | Ciphertext mới có tiền tố `vault:v2:` và giải mã ra nội dung ban đầu |
-| Decrypt v1 sau khi khóa ngưỡng | `min_decryption_version=2` | Request bị từ chối |
-| Decrypt v2 sau khi khóa ngưỡng | `min_decryption_version=2` | Giải mã thành công |
-| Workload cố sửa cấu hình khóa | Token chỉ có quyền `encrypt`/`decrypt` | Bị từ chối vì ACL |
-| Truy cập với token hết hạn | Token bị thu hồi hoặc hết TTL | Thất bại xác thực; không được hiểu là lỗi phiên bản |
+| Default encrypt after rotate | `latest_version=2` | New ciphertext carries `vault:v2:` prefix |
+| Encrypt forcing old version | `min_encryption_version=2`, request `key_version=1` | Request rejected |
+| Decrypt v1 during transition window | `min_decryption_version=1`, valid `vault:v1:...` ciphertext | Decryption succeeds |
+| Rewrap v1 → v2 | Has rewrap permission; v1 still allowed as source | New ciphertext has `vault:v2:` prefix and decrypts to original content |
+| Decrypt v1 after threshold lock | `min_decryption_version=2` | Request rejected |
+| Decrypt v2 after threshold lock | `min_decryption_version=2` | Decryption succeeds |
+| Workload tries modifying key config | Token only has `encrypt`/`decrypt` permissions | Rejected by ACL |
+| Access with expired token | Token revoked or TTL expired | Authentication fails; must not be misclassified as version error |
 
-Để kiểm tra cấu hình thực tế, hãy đọc metadata khóa từ Vault bằng **danh tính có quyền vận hành**, sau đó thực hiện các phép mã hóa và giải mã bằng **danh tính workload**. Kiểm thử cần so sánh phiên bản ciphertext **và nội dung plaintext sau giải mã**, không chỉ so sánh HTTP status.
+To verify real configuration, read key metadata from Vault using an **operator identity**, then run encryption and decryption operations using a **workload identity**. Tests must verify ciphertext version **and decrypted plaintext content**, not just HTTP status codes.
 
-Với Spring Boot, có thể cấu hình bài test tích hợp dùng một Vault instance tạm, bật Transit một lần trong bước setup, tạo khóa và xoay vòng theo từng mốc. Cần cô lập key namespace/test key để các test không tác động qua lại. Bài kiểm thử hoàn chỉnh còn phải chứng minh hai chiều: phiên bản được phép hoạt động, còn phiên bản đã chặn bị từ chối.
+With Spring Boot, configure integration tests against an ephemeral Vault instance, enable Transit once during setup, create keys, and rotate at controlled checkpoints. Isolate key namespaces/test keys so tests do not interfere with each other. A complete test suite must prove both directions: allowed versions work, while blocked versions are rejected.
 
-Lưu ý: code kiểm thử nên kiểm tra loại lỗi theo **ngữ cảnh API và response thực tế**; mã HTTP và exception do Spring Vault ánh xạ có thể phụ thuộc trạng thái xác thực, request và phiên bản thư viện.
+Note: test assertions should verify error types based on **actual API context and responses**; HTTP status codes and Spring Vault exceptions can depend on auth state, request structure, and library version.
 
-## 10. Các lỗi thường gặp khi đặt giới hạn phiên bản
+## 10. Common Pitfalls When Setting Version Limits
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Handling Approach |
 |---|---|---|
-| Ciphertext cũ đột nhiên không decrypt được | Tăng `min_decryption_version` trước khi rewrap dữ liệu | Đối chiếu phiên bản nguồn; đánh giá khả năng phục hồi theo key material, backup và quy trình được phê duyệt |
-| Rotate thành công nhưng database vẫn có `vault:v1:` | Rotate chỉ tạo phiên bản khóa mới | Chạy migration rewrap cho ciphertext đã lưu |
-| Encrypt chọn `key_version=1` thất bại | `min_encryption_version` đã lớn hơn 1 | Bỏ tham số ép phiên bản cũ hoặc nâng ứng dụng lên phiên bản hợp lệ |
-| Rewrap ciphertext nguồn v1 thất bại | V1 đã dưới ngưỡng decrypt, context không đúng hoặc thiếu quyền | Kiểm tra ngưỡng, context và ACL theo đúng request |
-| Chỉ một vài service báo lỗi | Consumer cũ vẫn truyền phiên bản cố định, token khác hoặc dữ liệu lịch sử chưa chuyển | Kiểm tra từng luồng và phiên bản của dữ liệu; tránh suy luận từ một service thành công |
-| Nhìn thấy lỗi 403 từ Spring Vault | Token sai, thiếu policy, sai namespace hoặc đã hết hạn | Kiểm tra workload identity, capability và TTL; phân biệt với quy tắc version |
-| Ciphertext `vault:v2:` nhưng decrypt sai | Nhầm key/mount, sai context hoặc ciphertext không nguyên vẹn | Kiểm tra key metadata, đầu vào và đúng API; không sửa tay prefix version |
+| Old ciphertexts suddenly fail to decrypt | Raised `min_decryption_version` before rewrapping data | Check source version; evaluate recovery options using key material, backups, and approved procedures |
+| Rotate succeeded yet DB still contains `vault:v1:` | Rotate only creates a new key version | Run rewrap migration for stored ciphertexts |
+| Encrypt specifying `key_version=1` fails | `min_encryption_version` is already higher than 1 | Drop forced old-version parameter or upgrade client to valid version |
+| Rewrapping v1 source ciphertext fails | v1 already below decrypt threshold, wrong context, or missing permission | Check threshold, context, and ACL for that exact request |
+| Only a subset of services report errors | Legacy consumer passes fixed version, uses different token, or reads unmigrated records | Check each pipeline and data version; avoid generalizing from one healthy service |
+| Seeing 403 error from Spring Vault | Invalid token, missing policy, wrong namespace, or expired token | Check workload identity, capabilities, and TTL; distinguish from version rules |
+| Ciphertext is `vault:v2:` yet decrypt fails | Wrong key/mount, wrong context, or corrupted ciphertext | Check key metadata, inputs, and proper API; never manually edit version prefix |
 
-Hai nhầm lẫn đặc biệt nguy hiểm:
+Two especially dangerous misconceptions:
 
-**Nhầm lẫn 1: “Rotate đồng nghĩa đã bảo vệ toàn bộ dữ liệu cũ.”** Rotate chỉ ảnh hưởng phiên bản dùng cho các thao tác mới. Ciphertext đã lưu vẫn mang phiên bản cũ cho đến khi được rewrap hoặc mã hóa lại.
+**Misconception 1: "Rotate means all old data is now protected under the new key."** Rotate only affects the version used for new operations. Stored ciphertexts retain old versions until rewrapped or re-encrypted.
 
-**Nhầm lẫn 2: “Có thể nâng ngưỡng decrypt ngay vì ứng dụng đã nâng cấp.”** Độ mới của phiên bản ứng dụng không chứng minh toàn bộ dữ liệu cũ đã được chuyển đổi. Cần có thống kê và kiểm tra trên **dữ liệu thực**, kể cả bản sao và consumer.
+**Misconception 2: "We can raise the decrypt threshold immediately because the application was upgraded."** An upgraded application version does not prove all old data has been migrated. You must gather counts and verify **actual stored data**, including replicas and consumers.
 
-## 11. Checklist vận hành và câu hỏi ôn tập
+## 11. Operational Checklist and Review Questions
 
-Trước khi thay đổi ngưỡng phiên bản khóa:
+Before modifying key version thresholds:
 
-- [ ] Xác định đúng Vault namespace, Transit mount, tên khóa và token thao tác.
-- [ ] Đọc lại `latest_version`, `min_encryption_version`, `min_decryption_version`.
-- [ ] Xác định nơi lưu ciphertext, những dữ liệu lịch sử và consumer còn cần giải mã.
-- [ ] Rotate và chặn việc **mã hóa mới** bằng phiên bản cũ nếu phù hợp kế hoạch.
-- [ ] Rewrap ciphertext còn cần đọc khi phiên bản nguồn vẫn được cho phép.
-- [ ] Kiểm chứng dữ liệu sau rewrap còn giải mã ra đúng nội dung.
-- [ ] Thử cả trường hợp phiên bản được phép và trường hợp phải bị chặn.
-- [ ] Chỉ thay đổi `min_decryption_version` sau khi xác minh kết quả migration.
-- [ ] Giới hạn ACL quản trị `config`/`rotate` và theo dõi lỗi sau triển khai.
+- [ ] Identified the exact Vault namespace, Transit mount, key name, and operating token.
+- [ ] Re-read `latest_version`, `min_encryption_version`, and `min_decryption_version`.
+- [ ] Identified ciphertext stores, historical datasets, and consumers still needing decryption.
+- [ ] Rotated and blocked **new encryptions** with older versions when aligned with rollout plan.
+- [ ] Rewrapped ciphertexts still needing reads while the source version remains allowed.
+- [ ] Verified data after rewrap still decrypts to exact original content.
+- [ ] Tested both permitted version behavior and expected rejection of blocked versions.
+- [ ] Changed `min_decryption_version` only after verifying migration completion.
+- [ ] Restricted `config`/`rotate` admin ACLs and monitored post-deployment errors.
 
-Tự trả lời ba câu hỏi sau để kiểm tra sự hiểu bài:
+Answer these three questions to check your understanding:
 
-1. Vì sao đặt `min_encryption_version=2` nhưng giữ `min_decryption_version=1` là cấu hình hợp lý trong giai đoạn chuyển tiếp?
-2. Khi `latest_version=3`, tại sao cơ sở dữ liệu vẫn có thể còn ciphertext `vault:v1:...`?
-3. Nếu `min_decryption_version=2` và người dùng yêu cầu đọc bản ghi `vault:v1:...`, việc cấp thêm quyền `transit/decrypt/*` có đủ để giải quyết lỗi hay không?
+1. Why is setting `min_encryption_version=2` while keeping `min_decryption_version=1` a sensible configuration during a transition period?
+2. When `latest_version=3`, why can the database still contain `vault:v1:...` ciphertexts?
+3. If `min_decryption_version=2` and a user requests reading a `vault:v1:...` record, is granting additional `transit/decrypt/*` permissions enough to resolve the error?
 
-## 12. Tổng kết
+## 12. Summary
 
-Trong Transit, giới hạn phiên bản là cách **quy định phiên bản nào còn được phép phục vụ thao tác mới và dữ liệu cũ**. `min_encryption_version` ngăn tạo ciphertext mới bằng các phiên bản thấp hơn ngưỡng; `min_decryption_version` ngăn giải mã ciphertext dưới ngưỡng. `latest_version` tăng theo thao tác rotate, trong khi ciphertext lịch sử chỉ thay đổi khi thực hiện rewrap hoặc mã hóa lại.
+In Transit, version limits define **which key versions remain permitted for new operations and historical data**. `min_encryption_version` prevents creating new ciphertexts with versions below the threshold; `min_decryption_version` blocks decrypting ciphertexts below the threshold. `latest_version` advances on rotation, whereas historical ciphertexts only change when rewrapped or re-encrypted.
 
-Với ứng dụng Java dùng Spring Vault, trình tự vận hành an toàn là **rotate → chặn mã hóa phiên bản cũ → rewrap dữ liệu lịch sử → xác minh → nâng ngưỡng giải mã**. Kết hợp trình tự đó với xác thực workload, ACL tối thiểu, giám sát lỗi và kiểm thử tích hợp sẽ giúp giảm rủi ro mất khả năng truy cập dữ liệu khi nâng cấp vòng đời khóa.
+For Java applications using Spring Vault, the safe operational sequence is **rotate → block old-version encryption → rewrap historical data → verify → raise decryption threshold**. Combining this sequence with workload authentication, least-privilege ACLs, error monitoring, and integration tests minimizes the risk of losing data access during key lifecycle upgrades.

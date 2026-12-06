@@ -1,33 +1,33 @@
-# Tổ chức tài nguyên mybatis-config.xml và Mapper XML
+# Organizing mybatis-config.xml and Mapper XML Resources
 
-## 1. Mục tiêu của cách tổ chức tài nguyên
+## 1. Purpose of Resource Organization
 
-Trong module MYBATIS, ứng dụng chủ động viết SQL và dùng MyBatis để ánh xạ tham số, kết quả về đối tượng Java một cách nhất quán. SQL, result map, khai báo cache hoặc TypeHandler chỉ phát huy tác dụng khi chúng được nạp vào đúng cấu hình. Vì vậy, bố trí tài nguyên là một phần của thiết lập ứng dụng, không chỉ là lựa chọn thư mục cho đẹp.
+In the MYBATIS module, the application actively writes SQL and uses MyBatis to map parameters and results to Java objects consistently. SQL, result maps, cache declarations, or `TypeHandler`s only take effect when loaded into the right configuration. Therefore, resource layout is part of application setup, not merely picking tidy folder names.
 
-Bài học thuộc chương **Thiết lập**, tập trung vào hai nhóm tài nguyên:
+This lesson belongs to the **Setup** chapter and focuses on two groups of resources:
 
-- `mybatis-config.xml`: cấu hình chung của một cấu hình MyBatis, chẳng hạn settings, alias, handler, environment và danh sách Mapper.
-- Mapper XML: định nghĩa namespace, SQL, tham số, ánh xạ kết quả và những khai báo thuộc phạm vi Mapper.
+- `mybatis-config.xml`: global settings for a MyBatis configuration, such as settings, aliases, handlers, environments, and the Mapper list.
+- Mapper XML: defines namespaces, SQL, parameters, result mappings, and Mapper-scoped declarations.
 
-Tên `mybatis-config.xml` là quy ước thông dụng. MyBatis core không tự tìm mọi file mang tên đó; ứng dụng phải truyền đúng tài nguyên vào quá trình bootstrap. Mapper XML cũng không tự được nạp chỉ vì có trong một thư mục tên `mapper`.
+The name `mybatis-config.xml` is a common convention. MyBatis core does not automatically search for any file with that name; the application must pass the right resource into the bootstrap process. Nor are Mapper XML files loaded automatically merely for residing in a folder named `mapper`.
 
-Sau bài học, bạn có thể bố trí một dự án Java thuần, giải thích đường dẫn classpath, chọn một cách đăng ký Mapper rõ ràng, kiểm tra tài nguyên sau đóng gói và nhận ra điểm khác biệt khi tích hợp Spring Boot.
+After this lesson, you will be able to structure a plain Java project, explain classpath paths, choose a clear Mapper registration strategy, inspect packaged resources, and recognize differences when integrating Spring Boot.
 
-## 2. Phân chia trách nhiệm của các file
+## 2. Division of Responsibilities Across Files
 
-| Tài nguyên/thành phần | Nên chứa | Không nên chịu trách nhiệm |
+| Resource / Component | Should Contain | Should Not Be Responsible For |
 | --- | --- | --- |
-| `mybatis-config.xml` | Settings, aliases, handlers, plugin, environment nếu dùng Java thuần, đăng ký Mapper | Mã nghiệp vụ hoặc SQL của mọi chức năng dồn vào một file |
-| `CustomerMapper.xml` | Statement và result map thuộc phạm vi khách hàng | URL kết nối hay mật khẩu môi trường |
-| `db.properties` | Giá trị cấu hình kết nối phù hợp với môi trường học tập | Statement SQL hoặc result map |
-| `CustomerMapper.java` | Hợp đồng phương thức và tên tham số | Đường dẫn hệ điều hành đến XML |
-| Lớp bootstrap hoặc tích hợp framework | Chọn tài nguyên, DataSource, factory và vòng đời | Tự dò tài nguyên theo thư mục hiện hành của shell |
+| `mybatis-config.xml` | Settings, aliases, handlers, plugins, environments if plain Java, Mapper registration | Business code or all features' SQL crammed into one file |
+| `CustomerMapper.xml` | Statements and result maps scoped to customers | Connection URLs or environment passwords |
+| `db.properties` | Connection settings suitable for a learning environment | SQL statements or result maps |
+| `CustomerMapper.java` | Method contracts and parameter names | OS file paths to XML files |
+| Bootstrap class or framework integration | Selecting resources, DataSource, factory, and lifecycle | Guessing resources from the shell's current working directory |
 
-Tách trách nhiệm giúp hiểu đúng lỗi. Không tìm thấy file cấu hình là lỗi định vị tài nguyên; không có statement trong cấu hình là lỗi nạp hoặc đăng ký; SQL sai là lỗi ở một lớp khác. Không giải quyết cả ba bằng cách sao chép XML sang nhiều thư mục.
+Separating responsibilities helps diagnose errors accurately. Not finding the config file is a resource-location error; missing a statement in configuration is a loading or registration error; broken SQL belongs to another layer. Do not address all three by copying XML files into multiple folders.
 
-## 3. Cấu trúc dự án Java thuần
+## 3. Plain Java Project Layout
 
-Một cách bố trí dễ kiểm soát là đặt toàn bộ tài nguyên dưới `src/main/resources`, tách khỏi source Java:
+A controllable layout places all resources under `src/main/resources`, separate from Java source code:
 
 ```text
 src/
@@ -49,31 +49,31 @@ src/
         └── mybatis-config-test.xml
 ```
 
-Đây là cấu trúc minh họa; bài học không yêu cầu tạo thêm file vào kho nội dung đang học. Những đường dẫn dưới đây là đường dẫn cho ứng dụng ví dụ.
+This is an illustrative layout; the lesson does not require adding files to the repository you are studying from. The paths below refer to the example application.
 
-Sau khi build theo cấu hình resources thông thường, nội dung trong `src/main/resources` được đưa vào classpath đầu ra. Classpath resource lúc chạy là:
+After building with standard resource configuration, contents of `src/main/resources` are placed onto the output classpath. Runtime classpath resources are:
 
 ```text
 mybatis-config.xml
 mapper/customer/CustomerMapper.xml
 ```
 
-Không phải:
+Not:
 
 ```text
 src/main/resources/mybatis-config.xml
 src/main/resources/mapper/customer/CustomerMapper.xml
 ```
 
-Tương tự, `src/test/resources` phục vụ classpath kiểm thử theo cấu hình build thông thường, không phải nơi đặt tài nguyên mà ứng dụng production bắt buộc cần.
+Similarly, `src/test/resources` serves the test classpath under standard build setups, not resources required by the production application.
 
-### Vì sao không đặt XML tùy ý trong src/main/java?
+### Why Not Place XML Arbitrarily in src/main/java?
 
-Nhiều công cụ build chỉ biên dịch `.java` ở source root, còn việc sao chép tài nguyên được cấu hình ở resource root. Nếu đặt XML bên cạnh Java trong `src/main/java`, IDE có thể giúp ứng dụng chạy cục bộ nhưng bản đóng gói lại thiếu XML.
+Many build tools only compile `.java` files under source roots, while resource copying is configured for resource roots. Placing XML beside Java files inside `src/main/java` might work locally in an IDE yet omit the XML from packaged artifacts.
 
-Nếu muốn tài nguyên có đường dẫn tương ứng package, vẫn có thể tạo cùng cấu trúc package dưới `src/main/resources`. Cách này giữ quy tắc đóng gói tài nguyên rõ ràng mà không cần dựa vào hành vi sao chép đặc biệt của IDE.
+If you want resources to share package-aligned paths, you can replicate the package directory structure under `src/main/resources`. This keeps resource packaging rules clear without relying on IDE-specific copy behavior.
 
-## 4. Ví dụ cấu hình Java thuần
+## 4. Plain Java Configuration Example
 
 ### 4.1. mybatis-config.xml
 
@@ -112,11 +112,11 @@ Nếu muốn tài nguyên có đường dẫn tương ứng package, vẫn có t
 </configuration>
 ```
 
-Ví dụ dùng PostgreSQL. Ứng dụng cần có MyBatis và JDBC driver PostgreSQL; phiên bản dependency cần phù hợp với dự án đang sử dụng.
+The example uses PostgreSQL. The application needs MyBatis and the PostgreSQL JDBC driver; dependency versions must fit the project in use.
 
-Thứ tự phần tử cấp cao phải tuân theo cấu trúc XML MyBatis: `properties`, `settings`, `typeAliases`, `typeHandlers`, `objectFactory`, `objectWrapperFactory`, `reflectorFactory`, `plugins`, `environments`, `databaseIdProvider`, `mappers`. Các phần không dùng có thể bỏ qua, nhưng không tùy ý đảo thứ tự phần có dùng.
+The order of top-level elements must follow the MyBatis XML structure: `properties`, `settings`, `typeAliases`, `typeHandlers`, `objectFactory`, `objectWrapperFactory`, `reflectorFactory`, `plugins`, `environments`, `databaseIdProvider`, `mappers`. Unused sections may be omitted, but used sections must not be reordered arbitrarily.
 
-Alias `Customer` chỉ giúp rút gọn tên kiểu Java trong XML. Nó không đổi namespace của Mapper, không đặt tên bảng và không sinh SQL tự động.
+The `Customer` alias merely shortens the Java type name in XML. It does not change the Mapper's namespace, name tables, or generate SQL automatically.
 
 ### 4.2. db.properties
 
@@ -126,11 +126,11 @@ db.username=shop_app
 db.password=replace_with_local_password
 ```
 
-Đây là giá trị minh họa cho môi trường học tập. Thông tin xác thực thật cần đi theo cơ chế cấu hình của môi trường triển khai. Khi build, ứng dụng cũng có thể truyền đối tượng `Properties` để ghi đè placeholder; MyBatis core không tự coi `${db.password}` là yêu cầu đọc secret từ hệ điều hành.
+These are illustrative values for a learning environment. Real credentials should follow the deployment environment's configuration mechanism. During bootstrap, the application can also pass a `Properties` object to override placeholders; MyBatis core does not treat `${db.password}` as a directive to read OS secrets automatically.
 
-Đường dẫn `resource="db.properties"` được tra trên classpath. Nếu chuyển cấu hình chính sang `config/mybatis-config.xml`, đường dẫn đó vẫn không tự trở thành `config/db.properties`. Khi muốn đặt properties trong `config`, phải khai báo `resource="config/db.properties"`.
+The path `resource="db.properties"` is resolved on the classpath. If the main config moves to `config/mybatis-config.xml`, that path does not automatically become `config/db.properties`. To put properties under `config`, declare `resource="config/db.properties"`.
 
-### 4.3. Đối tượng kết quả
+### 4.3. Result Object
 
 ```java
 package example.shop.customer;
@@ -166,7 +166,7 @@ public class Customer {
 }
 ```
 
-### 4.4. Mapper interface
+### 4.4. Mapper Interface
 
 ```java
 package example.shop.customer;
@@ -178,7 +178,7 @@ public interface CustomerMapper {
 }
 ```
 
-Trong Java thuần, không cần annotation Spring để interface tồn tại. Việc đăng ký với MyBatis được thực hiện bằng cấu hình. Các annotation như `@Param` vẫn thuộc MyBatis và phục vụ ràng buộc tham số.
+In plain Java, no Spring annotations are required for the interface to exist. Registration with MyBatis is handled via configuration. Annotations like `@Param` still belong to MyBatis and serve parameter binding.
 
 ### 4.5. Mapper XML
 
@@ -202,16 +202,16 @@ Trong Java thuần, không cần annotation Spring để interface tồn tại. 
 </mapper>
 ```
 
-Tài nguyên có đường dẫn `mapper/customer/CustomerMapper.xml`, còn namespace là `example.shop.customer.CustomerMapper`. Hai chuỗi phục vụ hai việc khác nhau:
+The resource has path `mapper/customer/CustomerMapper.xml`, whereas the namespace is `example.shop.customer.CustomerMapper`. These two strings serve two distinct purposes:
 
-- Đường dẫn tài nguyên giúp tìm file XML.
-- Namespace giúp định danh các khai báo bên trong và liên kết với interface khi dùng Mapper proxy.
+- The resource path locates the XML file.
+- The namespace identifies declarations inside it and binds to the interface when using a Mapper proxy.
 
-Không cần đổi namespace thành `mapper.customer.CustomerMapper` chỉ để giống đường dẫn XML.
+Do not change the namespace to `mapper.customer.CustomerMapper` just to match the XML path.
 
-`resultMap` được viết tường minh để thể hiện rõ quan hệ `full_name` và `fullName`. Trong ví dụ đơn giản, có thể dùng `resultType` cùng cấu hình ánh xạ tên cột, nhưng cách đó không thay đổi quy tắc tìm tài nguyên.
+`resultMap` is written explicitly to show the relationship between `full_name` and `fullName`. In simple examples, `resultType` can be combined with column-name mapping settings, though that does not change resource lookup rules.
 
-### 4.6. Nạp cấu hình và sử dụng Mapper
+### 4.6. Loading Configuration and Using the Mapper
 
 ```java
 package example.shop.bootstrap;
@@ -243,15 +243,15 @@ public final class MyBatisBootstrap {
             Customer customer = session.getMapper(CustomerMapper.class)
                     .findById(1L);
             System.out.println(
-                    customer == null ? "Không tìm thấy" : customer.getFullName());
+                    customer == null ? "Not found" : customer.getFullName());
         }
     }
 }
 ```
 
-Khởi tạo factory một lần cho cấu hình ứng dụng, sau đó mở session trong phạm vi công việc. Cấu hình ví dụ tạo pool do ứng dụng sở hữu; khi thiết kế vòng đời hoàn chỉnh, ứng dụng cần quản lý cả việc đóng pool lúc dừng. Đóng session không đồng nghĩa đóng toàn bộ DataSource.
+Initialize the factory once for the application configuration, then open sessions per unit of work. The example config creates an application-owned pool; in a complete lifecycle design, the application must also close the pool on shutdown. Closing a session does not close the entire DataSource.
 
-Để truy vấn được, cần database có bảng `customer` với các cột tương ứng, chẳng hạn:
+To run queries, the database needs a `customer` table with matching columns, for instance:
 
 ```sql
 CREATE TABLE customer (
@@ -264,54 +264,54 @@ INSERT INTO customer (id, full_name, email)
 VALUES (1, 'Nguyễn Minh An', 'an@example.test');
 ```
 
-Không cần database để hiểu đường dẫn tài nguyên, nhưng tạo factory và chạy truy vấn là hai mức kiểm tra khác nhau.
+A database is not needed to understand resource paths, yet building the factory and running a query are two separate verification levels.
 
-## 5. Classpath resource và đường dẫn hệ điều hành
+## 5. Classpath Resources and OS File Paths
 
-### 5.1. Đọc từ classpath
+### 5.1. Reading from the Classpath
 
-Trong ví dụ:
+In the example:
 
 ```java
 Resources.getResourceAsStream("mybatis-config.xml");
 ```
 
-Chuỗi trên được dùng để tìm tài nguyên thông qua cơ chế classloader mà MyBatis hỗ trợ. Không phụ thuộc vào thư mục hiện hành của terminal. Việc chạy từ IDE, một thư mục khác hoặc JAR vẫn có thể dùng cùng tên tài nguyên nếu file được đóng gói và classloader đọc được.
+This string locates the resource through MyBatis's classloader mechanism. It does not depend on the terminal's current working directory. Running from an IDE, another directory, or a JAR can use the same resource name as long as the file is packaged and readable by the classloader.
 
-Với `<mapper resource="mapper/customer/CustomerMapper.xml"/>`, tên bắt đầu từ gốc classpath, không bắt đầu từ vị trí của `mybatis-config.xml`. Nếu chuyển cấu hình chính vào `config/`, Mapper không tự đổi thành `config/mapper/customer/CustomerMapper.xml`.
+With `<mapper resource="mapper/customer/CustomerMapper.xml"/>`, the name starts from the classpath root, not relative to `mybatis-config.xml`. Moving the main config into `config/` does not automatically turn the Mapper path into `config/mapper/customer/CustomerMapper.xml`.
 
-Sử dụng dấu `/` trong tên resource, kể cả khi máy phát triển là Windows. Tên classpath không phải đường dẫn ổ đĩa và không cần dấu `\`.
+Use `/` in resource names, even when developing on Windows. Classpath names are not disk paths and do not need `\`.
 
-### 5.2. Đọc file ngoài ứng dụng
+### 5.2. Reading External Files Outside the Application
 
-Nếu chủ đích dùng cấu hình nằm ngoài bản đóng gói, ứng dụng có thể tự mở stream bằng API file rồi truyền vào builder. Đây là một chiến lược triển khai riêng, cần xác định đường dẫn và quyền truy cập.
+If you intentionally place configuration outside the packaged artifact, the application can open a stream using file APIs and pass it to the builder. This is a separate deployment strategy requiring clear paths and permissions.
 
 ```java
 try (InputStream input = java.nio.file.Files.newInputStream(
         java.nio.file.Path.of(args[0]))) {
     SqlSessionFactory factory = new SqlSessionFactoryBuilder().build(input);
-    // Truyền factory cho các thành phần sử dụng tiếp theo.
+    // Pass factory to components that use it next.
 }
 ```
 
-Đoạn này dùng `Path.of`, cần Java 11 trở lên và cần kiểm tra đầu vào `args` trong ứng dụng hoàn chỉnh. Việc cấu hình chính được đọc từ file ngoài không làm `<mapper resource="...">` tự chuyển sang tìm tương đối trong thư mục chứa file đó. Khai báo `resource` vẫn dùng classpath.
+This snippet uses `Path.of`, requiring Java 11 or higher and input validation on `args` in a complete application. Reading the main config from an external file does not make `<mapper resource="...">` resolve relative to that file's directory; `resource` declarations still use the classpath.
 
-Không cố biến một resource trong JAR thành `File` thông thường. URL của resource có thể biểu diễn một mục trong archive; cách đọc bằng stream phù hợp hơn khi chỉ cần nội dung.
+Do not attempt to convert a resource inside a JAR into a regular `File`. The resource URL may point to an archive entry; reading via a stream is appropriate when you only need the contents.
 
-### 5.3. Những tiền tố thuộc các cơ chế khác nhau
+### 5.3. Prefixes Belong to Different Mechanisms
 
-| Nơi khai báo | Ví dụ phù hợp | Cơ chế |
+| Declaration Place | Suitable Example | Mechanism |
 | --- | --- | --- |
-| MyBatis core, mapper resource | `mapper/customer/CustomerMapper.xml` | Tên tài nguyên classpath |
-| MyBatis core, mapper url | URL đầy đủ như `file:///...` | Nạp theo URL; cần tài nguyên thực tế tương ứng |
+| MyBatis core, mapper resource | `mapper/customer/CustomerMapper.xml` | Classpath resource name |
+| MyBatis core, mapper url | Full URL such as `file:///...` | Loaded by URL; requires matching physical resource |
 | Spring, config location | `classpath:mybatis-config.xml` | Spring Resource |
-| Spring, mapper locations | `classpath*:mapper/**/*.xml` | Bộ phân giải mẫu tài nguyên của Spring |
+| Spring, mapper locations | `classpath*:mapper/**/*.xml` | Spring resource pattern resolver |
 
-Không đặt `classpath:` vào `<mapper resource="...">` của MyBatis core rồi mong nó được hiểu như Spring Resource. Tương tự, MyBatis core không tự mở rộng `**/*.xml` trong một thuộc tính `resource`.
+Do not put `classpath:` inside MyBatis core's `<mapper resource="...">` expecting it to behave like a Spring Resource. Likewise, MyBatis core does not expand `**/*.xml` in a `resource` attribute.
 
-## 6. Chọn cách đăng ký Mapper
+## 6. Choosing How to Register Mappers
 
-### 6.1. Đăng ký XML bằng resource
+### 6.1. Registering XML by resource
 
 ```xml
 <mappers>
@@ -320,13 +320,13 @@ Không đặt `classpath:` vào `<mapper resource="...">` của MyBatis core r�
 </mappers>
 ```
 
-Cách này phù hợp khi XML tập trung trong thư mục `mapper`. Danh sách tường minh giúp biết tài nguyên nào được nạp, nhưng phải cập nhật khi thêm Mapper.
+This suits layouts where XML files are grouped under `mapper`. An explicit list makes clear which resources load, though it must be updated when adding Mappers.
 
-Khi namespace là tên một interface tồn tại, MyBatis có thể liên kết interface đó trong quá trình phân tích XML. Vì vậy, với ví dụ Java thuần, đăng ký đúng XML cùng namespace là đủ cho đường sử dụng `session.getMapper(CustomerMapper.class)`.
+When the namespace names an existing interface, MyBatis can bind that interface while parsing the XML. Therefore, in plain Java examples, registering the XML with the right namespace suffices for `session.getMapper(CustomerMapper.class)`.
 
-Một Mapper XML chỉ chứa fragment hoặc ánh xạ dùng chung cũng có thể dùng namespace không trỏ tới interface. Không bắt buộc tạo một interface rỗng chỉ để chứa các fragment XML.
+A Mapper XML containing only shared fragments or mappings can also use a namespace not backed by an interface. You do not have to create an empty interface just to host XML fragments.
 
-### 6.2. Đăng ký interface bằng class
+### 6.2. Registering an Interface by class
 
 ```xml
 <mappers>
@@ -334,24 +334,24 @@ Một Mapper XML chỉ chứa fragment hoặc ánh xạ dùng chung cũng có th
 </mappers>
 ```
 
-MyBatis phân tích annotation trên interface và có thể tìm XML theo đường dẫn tương ứng tên đầy đủ interface:
+MyBatis parses annotations on the interface and can look for an XML file at the path matching the interface's fully qualified name:
 
 ```text
 example/shop/customer/CustomerMapper.xml
 ```
 
-Nếu chọn cách này, bố trí tài nguyên như sau:
+If using this approach, organize resources as:
 
 ```text
 src/main/java/example/shop/customer/CustomerMapper.java
 src/main/resources/example/shop/customer/CustomerMapper.xml
 ```
 
-File được đưa lên classpath cùng đường dẫn logic với package interface. XML vẫn nằm ở resource root trong source tree.
+The file is placed on the classpath at the same logical path as the interface's package. The XML still resides under the resource root in the source tree.
 
-Đăng ký interface không tự tìm XML ở mọi thư mục. Nếu XML vẫn ở `mapper/customer/CustomerMapper.xml`, nó không khớp quy ước cùng package ở trên; cần một cơ chế nạp XML rõ ràng.
+Registering the interface does not search arbitrary directories for XML files. If the XML stays at `mapper/customer/CustomerMapper.xml`, it does not match the same-package convention above and needs an explicit XML loading mechanism.
 
-### 6.3. Đăng ký theo package
+### 6.3. Registering by package
 
 ```xml
 <mappers>
@@ -359,35 +359,35 @@ File được đưa lên classpath cùng đường dẫn logic với package int
 </mappers>
 ```
 
-MyBatis quét để đăng ký các Mapper interface phù hợp trong package. Đây không phải phép quét mọi XML bên dưới một thư mục resource tên `mapper`.
+MyBatis scans to register matching Mapper interfaces in the package. This is not a scan of every XML file under a resource directory named `mapper`.
 
-Nếu Mapper dùng XML, quy ước cùng đường dẫn package có thể hỗ trợ tìm tài nguyên tương ứng. Nếu XML tách sang thư mục khác, cần đăng ký tài nguyên theo chiến lược phù hợp. Những file chỉ có fragment mà không có interface cũng cần được nạp bằng cơ chế riêng.
+If a Mapper uses XML, the same-package path convention can help locate the matching resource. If XML lives in a separate directory, resources must be registered with an appropriate strategy. Fragment-only files without an interface also need separate loading.
 
-### 6.4. Một quy ước chủ đạo cho mỗi nhóm tài nguyên
+### 6.4. One Primary Convention per Resource Group
 
-Nên chọn và ghi rõ quy ước mà nhóm phát triển áp dụng:
+Choose and document the convention the team follows:
 
-| Nhu cầu | Cách bố trí phù hợp |
+| Need | Suitable Layout |
 | --- | --- |
-| Java thuần, ít Mapper, muốn nạp tường minh | XML trong `resources/mapper/...`, liệt kê bằng `resource` |
-| Muốn interface và XML cùng đường dẫn logic | XML dưới `resources/<package>/`, đăng ký interface hoặc package |
-| Spring Boot, muốn gom XML theo thư mục chức năng | Thư mục `mapper/...` và `mapper-locations` của tích hợp |
-| Có SQL fragment chung, không có interface | Đăng ký resource hoặc bảo đảm bộ nạp tài nguyên có chọn file đó |
+| Plain Java, few Mappers, explicit loading | XML in `resources/mapper/...`, listed via `resource` |
+| Keep interface and XML on the same logical path | XML under `resources/<package>/`, registered by interface or package |
+| Spring Boot, group XML by feature directory | `mapper/...` directory with integration `mapper-locations` |
+| Shared SQL fragments without an interface | Register `resource` or ensure the resource loader picks up that file |
 
-Không thêm cùng một nhóm XML vào nhiều cơ chế chỉ để bảo đảm “chắc chắn được nạp”. MyBatis có theo dõi tài nguyên đã nạp, nhưng chồng lấn cơ chế, tên tài nguyên khác nhau hoặc bản sao XML vẫn có thể gây đăng ký trùng. Cần truy được mỗi tài nguyên được phát hiện và nạp theo cách nào.
+Do not add the same group of XML files through multiple mechanisms "just to be sure they load." MyBatis tracks loaded resources, yet overlapping mechanisms, differing resource names, or duplicate XML copies can still cause duplicate registrations. You should be able to trace how each resource is discovered and loaded.
 
-## 7. Namespace, statement ID và tham chiếu XML
+## 7. Namespace, Statement ID, and XML References
 
-### 7.1. Quan hệ với interface
+### 7.1. Relationship to the Interface
 
-Với:
+Given:
 
 ```text
 Interface: example.shop.customer.CustomerMapper
 Method:    findById
 ```
 
-Khai báo XML tương ứng là:
+The matching XML declaration is:
 
 ```xml
 <mapper namespace="example.shop.customer.CustomerMapper">
@@ -397,13 +397,13 @@ Khai báo XML tương ứng là:
 </mapper>
 ```
 
-ID đầy đủ là `example.shop.customer.CustomerMapper.findById`. Tên file `CustomerMapper.xml` là quy ước dễ đọc; khi nạp tường minh bằng resource, việc tìm statement phụ thuộc namespace và ID đã đăng ký, không phụ thuộc tên file đơn lẻ.
+The full ID is `example.shop.customer.CustomerMapper.findById`. The filename `CustomerMapper.xml` is a readable convention; when loaded explicitly by resource, statement lookup depends on registered namespace and ID, not solely on the filename.
 
-Không dùng tên package cũ sau khi di chuyển interface. Refactor Java có thể không cập nhật mọi chuỗi namespace trong XML; cần kiểm tra chúng cùng nhau.
+Do not leave old package names behind after moving an interface. Java refactoring tools may not update every namespace string in XML; inspect them together.
 
-### 7.2. Tài nguyên chung và include
+### 7.2. Shared Resources and include
 
-Giả sử tách danh sách cột dùng chung vào `mapper/common/CustomerColumns.xml`:
+Suppose you extract a shared column list into `mapper/common/CustomerColumns.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -417,7 +417,7 @@ Giả sử tách danh sách cột dùng chung vào `mapper/common/CustomerColumn
 </mapper>
 ```
 
-Trong Mapper khách hàng:
+In the customer Mapper:
 
 ```xml
 <select id="findById" resultMap="customerMap">
@@ -428,7 +428,7 @@ Trong Mapper khách hàng:
 </select>
 ```
 
-Và đăng ký cả hai tài nguyên:
+And register both resources:
 
 ```xml
 <mappers>
@@ -437,27 +437,27 @@ Và đăng ký cả hai tài nguyên:
 </mappers>
 ```
 
-`refid` là định danh fragment trong namespace, không phải đường dẫn file. `<include>` không đọc một file XML tùy ý trên ổ đĩa. Tài nguyên chứa fragment cần được nạp vào cùng `Configuration`.
+`refid` is a fragment identifier within a namespace, not a file path. `<include>` does not read an arbitrary XML file from disk. The resource containing the fragment must be loaded into the same `Configuration`.
 
-Ví dụ đăng ký fragment trước để dễ theo dõi phụ thuộc. Khi tham chiếu liên file phức tạp, đừng dựa vào thứ tự ngẫu nhiên của wildcard để che lỗi thiếu khai báo. Chỉ tách fragment khi có giá trị tái sử dụng rõ ràng; tách mọi cột thành một tài nguyên riêng làm việc đọc SQL khó hơn.
+The example registers the fragment first to make dependencies easy to follow. With complex cross-file references, do not rely on accidental wildcard ordering to hide missing declarations. Only extract fragments when there is clear reuse value; extracting every column into a separate resource makes SQL harder to read.
 
-### 7.3. Tránh ID trùng khi chia file
+### 7.3. Avoid Duplicate IDs When Splitting Files
 
-Nếu hai XML cùng namespace và cùng khai báo `findById`, việc đổi tên file không làm chúng trở thành hai statement khác nhau. Hãy giữ namespace và ID duy nhất trong cấu hình.
+If two XML files share the same namespace and both declare `findById`, renaming the files does not make them two distinct statements. Keep namespaces and IDs unique within the configuration.
 
-Không chia một Mapper thành nhiều file chỉ dựa trên tên `CustomerMapper-1.xml`, `CustomerMapper-2.xml` mà thiếu quy ước sở hữu statement. Tách theo một interface/phạm vi nghiệp vụ rõ ràng thường dễ kiểm soát hơn.
+Do not split one Mapper across files named `CustomerMapper-1.xml` and `CustomerMapper-2.xml` without clear statement ownership rules. Splitting by interface/business scope is usually much easier to manage.
 
-## 8. Phân biệt cấu hình Java thuần và Spring Boot
+## 8. Distinguishing Plain Java and Spring Boot Configurations
 
-### 8.1. Java thuần
+### 8.1. Plain Java
 
-Ứng dụng tự chịu trách nhiệm đọc cấu hình, chọn environment, tạo factory, quản lý session và DataSource. Phần `<environments>` ở ví dụ đầu bài có ý nghĩa trong ngữ cảnh đó.
+The application takes responsibility for reading config, selecting the environment, building the factory, and managing sessions and the DataSource. The `<environments>` section at the start of this lesson makes sense in that context.
 
-MyBatis core không mặc định đọc `application.properties`, không tự hiểu `mybatis.mapper-locations` và không tự tạo các bean Spring.
+MyBatis core does not read `application.properties` by default, does not interpret `mybatis.mapper-locations`, and does not create Spring beans.
 
-### 8.2. Spring Boot với MyBatis starter
+### 8.2. Spring Boot with MyBatis Starter
 
-Khi dùng cơ chế tích hợp phù hợp, Spring Boot có thể tạo và quản lý DataSource, `SqlSessionFactory` cùng Mapper bean. Ví dụ cấu hình properties cho trường hợp một DataSource:
+When using the appropriate integration, Spring Boot can create and manage the `DataSource`, `SqlSessionFactory`, and Mapper beans. Example properties for a single-DataSource setup:
 
 ```properties
 spring.datasource.url=jdbc:postgresql://localhost:5432/shop
@@ -468,9 +468,9 @@ mybatis.config-location=classpath:mybatis-config.xml
 mybatis.mapper-locations=classpath*:mapper/**/*.xml
 ```
 
-Ở ví dụ này, `${DB_PASSWORD}` do cơ chế cấu hình Spring giải quyết. Không suy ra MyBatis core cũng tự đọc biến môi trường với mọi placeholder có hình thức tương tự.
+In this example, `${DB_PASSWORD}` is resolved by Spring's configuration mechanism. Do not infer that MyBatis core reads environment variables for every placeholder of a similar form.
 
-File `mybatis-config.xml` có thể chỉ chứa phần cấu hình MyBatis cần thiết:
+`mybatis-config.xml` can then contain only the required MyBatis settings:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -488,9 +488,9 @@ File `mybatis-config.xml` có thể chỉ chứa phần cấu hình MyBatis cầ
 </configuration>
 ```
 
-Đây là **biến thể Spring** thay cho cấu hình Java thuần đầu bài. DataSource và giao dịch do tích hợp Spring quản lý; không sao chép nguyên `<environments>` để mong nó thay thế cấu hình DataSource của Spring.
+This is the **Spring variant** replacing the plain Java config from earlier. The DataSource and transactions are managed by Spring integration; do not copy `<environments>` verbatim expecting it to replace Spring's DataSource configuration.
 
-Trong biến thể này, các XML ở `mapper/...` được chọn qua `mapper-locations`; không cần liệt kê lại cùng nhóm XML trong `<mappers>`. Interface được đăng ký làm Mapper bean bằng cơ chế scan, ví dụ trên một lớp cấu hình Spring:
+In this variant, XML files under `mapper/...` are selected via `mapper-locations`; there is no need to list the same XML files again inside `<mappers>`. Interfaces are registered as Mapper beans via scanning, for example on a Spring configuration class:
 
 ```java
 @Configuration
@@ -499,44 +499,44 @@ public class MyBatisMapperConfiguration {
 }
 ```
 
-Các annotation ở đây lần lượt thuộc `org.springframework.context.annotation.Configuration` và `org.mybatis.spring.annotation.MapperScan`.
+These annotations belong to `org.springframework.context.annotation.Configuration` and `org.mybatis.spring.annotation.MapperScan`, respectively.
 
-Hai việc cần phân biệt:
+Two things to distinguish:
 
-- Scan interface giúp tạo Mapper bean có thể tiêm vào service.
-- Nạp Mapper XML giúp đăng ký SQL và ánh xạ vào cấu hình tương ứng.
+- Interface scanning creates Mapper beans that can be injected into services.
+- Loading Mapper XML registers SQL and mappings into the corresponding configuration.
 
-Có cơ chế tìm XML cùng package trong một số đường đăng ký interface, nhưng không suy luận rằng scan interface sẽ tự nạp XML ở bất kỳ thư mục nào. Quy ước `mapper-locations` giúp khai báo rõ vị trí XML tách khỏi package Java.
+Some interface registration paths support finding XML in the same package, yet do not infer that interface scanning automatically loads XML from arbitrary directories. `mapper-locations` explicitly declares XML locations decoupled from Java packages.
 
-Khi đã dùng `config-location`, nên đặt settings trong file đó theo cách tổ chức đã chọn, tránh đồng thời cấu hình chồng lấn bằng `mybatis.configuration.*`. Cần theo hợp đồng của cơ chế tích hợp đang dùng thay vì hy vọng hai nguồn được trộn theo một thứ tự tùy ý.
+Once using `config-location`, place settings in that file according to your chosen organization, avoiding overlapping settings under `mybatis.configuration.*`. Follow the active integration's contract rather than hoping two sources merge in an arbitrary order.
 
-### 8.3. Nhiều factory hoặc nhiều module
+### 8.3. Multiple Factories or Multiple Modules
 
-Với nhiều DataSource/factory, phải gắn đúng nhóm interface và đúng tập XML vào từng factory. Một Mapper được tạo từ factory A không nhìn thấy statement chỉ nạp trong factory B.
+With multiple DataSources/factories, bind the exact set of interfaces and XML files to each factory. A Mapper created from factory A cannot see statements loaded only into factory B.
 
-`classpath*:` của Spring cho phép tìm tài nguyên phù hợp ở nhiều vị trí classpath, hữu ích khi XML nằm trong nhiều dependency JAR. Đồng thời, mẫu quá rộng có thể nạp nhầm Mapper của module không thuộc factory hiện tại.
+Spring's `classpath*:` searches across multiple classpath locations, helpful when XML files live across multiple dependency JARs. At the same time, overly broad patterns can load Mappers from modules that do not belong to the current factory.
 
-Nên có quy ước đủ cụ thể, chẳng hạn `mapper/customer/**` và `mapper/billing/**` cho các nhóm dữ liệu khác nhau. Với nhiều dependency có tài nguyên cùng tên, chỉ định tài nguyên bằng đường dẫn duy nhất giúp giảm xung đột.
+Use sufficiently specific conventions, such as `mapper/customer/**` and `mapper/billing/**` for separate data domains. When multiple dependencies carry resources with identical names, specifying unique resource paths reduces collisions.
 
-## 9. Tổ chức cho kiểm thử và môi trường triển khai
+## 9. Organizing for Tests and Deployment Environments
 
-### 9.1. Không sao chép toàn bộ Mapper sang test resources
+### 9.1. Do Not Copy All Mappers into Test Resources
 
-Kiểm thử tích hợp nên sử dụng Mapper production khi mục tiêu là xác minh SQL và ánh xạ của ứng dụng. Sao chép XML sang `src/test/resources` có thể tạo một bản khác với bản triển khai thực tế.
+Integration tests should use production Mappers when the goal is verifying the application's SQL and mappings. Copying XML into `src/test/resources` can create a copy that diverges from the actual deployed version.
 
-Nếu cần cấu hình riêng, dùng tên rõ ràng như `mybatis-config-test.xml` và chọn nó tường minh. Với Java thuần, cấu hình test có thể dùng environment hoặc properties riêng nhưng vẫn tham chiếu cùng tài nguyên Mapper production.
+If separate configuration is needed, use a clear name like `mybatis-config-test.xml` and select it explicitly. In plain Java, test configuration can use separate environments or properties while still referencing the production Mapper resources.
 
-Đặt một file cùng tên ở test resources có thể che bản production tùy thứ tự classpath. Vì vậy, test chạy được chưa chứng minh bản production đã được kiểm tra nếu cả hai chứa các XML cùng đường dẫn logic.
+Placing an identically named file in test resources can shadow the production file depending on classpath order. Passing tests therefore do not prove production XML was tested if both hold XML files at the same logical path.
 
-### 9.2. Thay giá trị, giữ hợp đồng tài nguyên
+### 9.2. Change Values, Keep the Resource Contract
 
-Những thứ thường thay theo môi trường là URL, thông tin xác thực và cấu hình vận hành. Namespace, statement ID và vị trí Mapper cần giữ ổn định trừ khi có chủ đích thay đổi kiến trúc.
+What normally varies across environments are URLs, credentials, and operational settings. Namespaces, statement IDs, and Mapper locations should remain stable unless an intentional architectural change is made.
 
-Đừng tạo ba bộ Mapper giống nhau cho local, test và production chỉ để đổi URL kết nối. Việc đó làm SQL dễ lệch giữa môi trường. Nếu thực sự có SQL riêng theo hệ quản trị, dùng một chiến lược lựa chọn biến thể rõ ràng, chẳng hạn cấu hình `databaseIdProvider` phù hợp.
+Do not maintain three identical sets of Mappers for local, test, and production just to swap connection URLs. That causes SQL to drift across environments. If DBMS-specific SQL variants genuinely exist, use an explicit variant selection strategy, such as configuring a suitable `databaseIdProvider`.
 
-### 9.3. Sau đóng gói, kiểm tra nội dung tài nguyên
+### 9.3. Inspect Resource Contents After Packaging
 
-Một JAR Java thông thường có thể chứa:
+A standard Java JAR might contain:
 
 ```text
 mybatis-config.xml
@@ -545,21 +545,21 @@ example/shop/customer/Customer.class
 example/shop/customer/CustomerMapper.class
 ```
 
-Trong executable JAR của Spring Boot, tài nguyên ứng dụng thường nằm dưới `BOOT-INF/classes/`, còn dependency nằm dưới `BOOT-INF/lib/`. Đây là cách đóng gói, không phải lý do đổi tên resource thành `BOOT-INF/classes/mapper/...` trong cấu hình. Classloader của ứng dụng cung cấp lớp trừu tượng cho việc đọc classpath.
+In a Spring Boot executable JAR, application resources typically reside under `BOOT-INF/classes/`, and dependencies under `BOOT-INF/lib/`. This is a packaging layout, not a reason to rename resources to `BOOT-INF/classes/mapper/...` in configuration. The application classloader abstracts classpath reading.
 
-Có thể kiểm tra danh sách mục của một JAR bằng công cụ JDK:
+You can list the entries of a JAR using the JDK tool:
 
 ```text
 jar tf shop-app.jar
 ```
 
-Lệnh trên là hướng dẫn để người học tự kiểm tra artifact của mình. Cần tìm đúng XML, đúng chữ hoa/chữ thường và không có các bản sao ngoài dự kiến.
+This command is a guide for learners to inspect their own artifacts. Look for the exact XML files, exact casing, and no unexpected duplicates.
 
-Nếu build tùy chỉnh chỉ giữ một số phần mở rộng resources, cần bảo đảm `.xml` không bị loại. Resource filtering cũng phải có chủ đích: công cụ build không nên vô tình thay `${...}` hoặc làm đổi encoding của Mapper trước khi MyBatis đọc nó.
+If a custom build filters which resource extensions are kept, ensure `.xml` is not excluded. Resource filtering must also be deliberate: the build tool should not accidentally substitute `${...}` or alter Mapper encoding before MyBatis reads it.
 
-## 10. Quy trình kiểm tra từ tài nguyên đến truy vấn
+## 10. Verification Workflow from Resource to Query
 
-### Bước 1: Tài nguyên có trên classpath không?
+### Step 1: Is the Resource on the Classpath?
 
 ```java
 String resource = "mapper/customer/CustomerMapper.xml";
@@ -567,14 +567,14 @@ ClassLoader loader = Thread.currentThread().getContextClassLoader();
 java.net.URL location = loader.getResource(resource);
 
 if (location == null) {
-    throw new IllegalStateException("Thiếu tài nguyên: " + resource);
+    throw new IllegalStateException("Missing resource: " + resource);
 }
 System.out.println(location);
 ```
 
-Đây là phép kiểm tra bằng context classloader; nếu ứng dụng dùng cơ chế classloader đặc biệt, cần kiểm tra đúng loader mà quá trình bootstrap sử dụng. URL trả về có thể chỉ tài nguyên trong JAR, không chỉ file trên ổ đĩa.
+This checks via the context classloader; if the application uses a special classloader mechanism, check the exact loader used during bootstrap. The returned URL may point inside a JAR, not only a file on disk.
 
-Để tìm bản sao cùng đường dẫn theo loader đó:
+To check for duplicates at the same path via that loader:
 
 ```java
 java.util.Enumeration<java.net.URL> locations = loader.getResources(resource);
@@ -583,13 +583,13 @@ while (locations.hasMoreElements()) {
 }
 ```
 
-Nhiều kết quả có thể chỉ ra dependency hoặc test resources đang cung cấp thêm một bản cùng tên. Không sửa bằng cách cố định đường dẫn tuyệt đối tới máy phát triển.
+Multiple results can indicate a dependency or test resources supplying another copy of the same name. Do not fix this by hardcoding an absolute path to a development machine.
 
-### Bước 2: Cấu hình có parse được không?
+### Step 2: Does the Configuration Parse?
 
-Tạo factory bằng tài nguyên được chọn tường minh. Nếu lỗi, xem chuỗi nguyên nhân và tên resource đang được phân tích. XML đúng cú pháp tổng quát vẫn có thể sai cấu trúc MyBatis, sai lớp alias, thiếu fragment hoặc tham chiếu result map không tồn tại.
+Build the factory using the explicitly selected resource. On error, inspect the cause chain and the resource name being parsed. Generally well-formed XML can still violate MyBatis structure, reference wrong alias classes, miss fragments, or refer to nonexistent result maps.
 
-### Bước 3: Mapper và statement có được đăng ký không?
+### Step 3: Are the Mapper and Statement Registered?
 
 ```java
 org.apache.ibatis.session.Configuration configuration =
@@ -603,46 +603,46 @@ System.out.println("Mapper: " + mapperPresent);
 System.out.println("Statement: " + statementPresent);
 ```
 
-Hai kiểm tra có ý nghĩa khác nhau. Interface có thể đã được đăng ký nhưng phương thức chưa có SQL tương ứng. Với nhiều factory, thực hiện trên đúng cấu hình mà service đang sử dụng.
+These two checks mean different things. An interface can be registered while a method still lacks a corresponding SQL statement. With multiple factories, run this on the exact configuration the service uses.
 
-### Bước 4: Truy vấn đại diện có chạy đúng không?
+### Step 4: Does a Representative Query Run Properly?
 
-Sau khi xác nhận tài nguyên và đăng ký, mới kiểm tra connection, SQL và ánh xạ trên database tương ứng. Tạo factory thành công chưa bảo đảm mọi SQL đúng, database truy cập được hoặc mật khẩu hợp lệ trong mọi đường bootstrap.
+After verifying resources and registration, check connectivity, SQL, and mapping against the target database. Building a factory successfully does not guarantee all SQL is valid, the database is reachable, or credentials are valid across every bootstrap path.
 
-Các bước này giúp tách lỗi đóng gói, lỗi cấu hình, lỗi binding và lỗi thực thi. Không dùng một truy vấn thất bại làm bằng chứng duy nhất để kết luận “MyBatis không tìm thấy XML”.
+These steps separate packaging errors, configuration errors, binding errors, and execution errors. Do not treat a single failed query as sole proof that "MyBatis cannot find the XML."
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách khoanh vùng |
+| Symptom | Possible Cause | How to Isolate |
 | --- | --- | --- |
-| Không tìm thấy cấu hình | Sai tên resource hoặc tài nguyên không được đóng gói | Kiểm tra classpath và nội dung JAR |
-| Chạy IDE được, chạy JAR lỗi | XML đặt ở source root không được copy, dùng đường dẫn file cục bộ | Đưa XML vào resource root và đọc bằng stream |
-| Không tìm thấy Mapper XML | Sai đường dẫn, dùng glob trong MyBatis core | Dùng resource chính xác hoặc bộ phân giải của tích hợp |
-| `Invalid bound statement` | XML chưa nạp, namespace/ID lệch, Mapper dùng sai factory | Kiểm tra đúng `Configuration` và ID đầy đủ |
-| Mapper không được Spring tiêm | Chưa scan interface hoặc scan sai package | Kiểm tra cơ chế tạo Mapper bean |
-| Đăng ký trùng statement | XML bị sao chép hoặc nhiều nguồn khai báo cùng ID | Kiểm tra nguồn tài nguyên và namespace |
-| Không tìm thấy fragment | File chứa `<sql>` chưa nạp hoặc `refid` sai | Kiểm tra namespace fragment và tập tài nguyên |
-| Không resolve được alias | Alias chưa đăng ký trong cấu hình đang dùng | Kiểm tra alias hoặc dùng tên lớp đầy đủ để khoanh vùng |
-| Máy này chạy, máy khác lỗi tên file | Khác chữ hoa/chữ thường hoặc đường dẫn `\` phụ thuộc môi trường | Dùng đúng tên và dấu `/` cho resource |
-| Test qua, production thiếu SQL | Test resources che production hoặc Mapper chỉ có ở test | Kiểm tra bản đóng gói và tài nguyên mà test thực sự dùng |
+| Configuration not found | Wrong resource name or resource not packaged | Check classpath and JAR contents |
+| Runs in IDE, fails as JAR | XML in source root not copied, or local file path used | Move XML to resource root and read via stream |
+| Mapper XML not found | Wrong path, or glob used in MyBatis core | Use exact resource or integration's pattern resolver |
+| `Invalid bound statement` | XML unloaded, namespace/ID mismatch, wrong factory | Check exact `Configuration` and full ID |
+| Mapper not injected by Spring | Interface not scanned or wrong package scanned | Check Mapper bean creation mechanism |
+| Duplicate statement registration | XML copied or multiple sources declare same ID | Check resource sources and namespaces |
+| Fragment not found | File with `<sql>` not loaded or wrong `refid` | Check fragment namespace and loaded resources |
+| Cannot resolve alias | Alias not registered in active config | Check alias or use FQCN to isolate |
+| Works on one machine, fails on another | Case sensitivity or OS-dependent `\` path | Use exact names and `/` for resources |
+| Tests pass, production lacks SQL | Test resources shadow production or Mapper only in test | Check packaged artifact and what tests actually load |
 
-## 12. Quy ước duy trì khi dự án lớn dần
+## 12. Conventions as the Project Grows
 
-Giữ một quy ước nhất quán cho đường dẫn XML, namespace, tên statement và cách đăng ký. Tổ chức `mapper/customer`, `mapper/order` theo phạm vi nghiệp vụ giúp tìm SQL nhanh hơn một thư mục chứa hàng trăm file không có nhóm.
+Keep a consistent convention for XML paths, namespaces, statement names, and registration. Organizing `mapper/customer`, `mapper/order` by business domain helps find SQL faster than one ungrouped folder containing hundreds of files.
 
-Đặt `resultMap`, fragment và statement gần nhau khi chúng cùng thuộc một Mapper. Chỉ đưa tài nguyên dùng chung ra ngoài khi có phụ thuộc thật sự cần chia sẻ, đồng thời làm rõ namespace để người đọc lần theo tham chiếu.
+Keep `resultMap`s, fragments, and statements close together when they belong to one Mapper. Extract shared resources only when genuine cross-Mapper reuse exists, and keep namespaces clear so readers can trace references.
 
-Khi thêm TypeHandler hoặc plugin, đăng ký ở cấu hình chung hoặc cơ chế tích hợp phù hợp; đừng phân tán cùng một cấu hình toàn cục qua nhiều file Mapper. Khi học cache và batch, tiếp tục giữ ranh giới giữa tài nguyên khai báo và vòng đời session/giao dịch.
+When adding `TypeHandler`s or plugins, register them in global configuration or the appropriate integration mechanism; do not scatter global config across multiple Mapper files. As you learn caching and batching, continue maintaining the boundary between declarative resources and session/transaction lifecycles.
 
-Những thay đổi cần đi cùng nhau khi di chuyển Mapper gồm package interface, namespace XML, đường dẫn resource, cấu hình scan hoặc mapper locations và các tham chiếu đầy đủ từ Mapper khác. Đổi tên file đơn lẻ thường không đủ.
+Changes that must move together when relocating a Mapper include the interface package, XML namespace, resource path, scan or mapper-locations config, and qualified references from other Mappers. Renaming a single file is rarely sufficient.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. Áp dụng cấu trúc Java thuần của ví dụ trong ứng dụng thử nghiệm riêng. Đọc `mybatis-config.xml`, xác nhận `CustomerMapper.findById` được đăng ký rồi chạy truy vấn trên bảng mẫu.
-2. Chuyển cấu hình chính sang `config/mybatis-config.xml` nhưng giữ XML trong `mapper/customer`. Xác định chính xác chuỗi nào phải đổi và vì sao đường dẫn Mapper không tự được thêm tiền tố `config/`.
-3. Chuyển sang đăng ký `<mapper class="..."/>`, đặt XML dưới đường dẫn package tương ứng trong resource root. Giải thích vì sao XML đặt ở thư mục `mapper/customer` cũ không tự được tìm theo quy ước này.
-4. Tách fragment cột ra một Mapper dùng chung. Đăng ký tài nguyên, dùng `refid` đầy đủ rồi thử bỏ đăng ký để nhận diện lỗi tham chiếu.
-5. Kiểm tra nội dung bản đóng gói và xác nhận XML có mặt. So sánh tên mục trong JAR với tên resource ứng dụng dùng, kể cả trường hợp đóng gói executable JAR.
-6. Với biến thể Spring Boot, phân biệt thao tác scan interface và thao tác nạp XML. Kiểm tra đúng factory nếu ứng dụng có nhiều nguồn dữ liệu.
+1. Apply the example's plain Java layout in a dedicated test app. Read `mybatis-config.xml`, confirm `CustomerMapper.findById` is registered, and run a query against the sample table.
+2. Move the main config to `config/mybatis-config.xml` while keeping XML in `mapper/customer`. Identify the exact string that must change and explain why the Mapper path does not automatically gain a `config/` prefix.
+3. Switch to `<mapper class="..."/>`, placing the XML under the matching package path in the resource root. Explain why XML in the old `mapper/customer` folder is not automatically found under this convention.
+4. Extract a column fragment into a shared Mapper. Register the resource, use the full `refid`, then remove registration to observe the reference error.
+5. Inspect the contents of the packaged artifact and verify XML presence. Compare JAR entry names with the resource names used by the application, including executable JAR packaging.
+6. For the Spring Boot variant, distinguish interface scanning from XML loading. Verify the right factory if the application has multiple data sources.
 
-Bài làm đạt yêu cầu khi bạn chỉ ra được tài nguyên nằm ở đâu trong source, nó xuất hiện dưới tên nào trên classpath, cơ chế nào nạp nó và namespace/statement nào được đăng ký vào cấu hình đang sử dụng.
+Your work is complete when you can point to where a resource sits in source, under what name it appears on the classpath, which mechanism loads it, and which namespace/statement is registered in the active configuration.

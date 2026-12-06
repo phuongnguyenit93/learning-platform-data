@@ -1,40 +1,40 @@
-# Tạo Location, liên kết và URI qua bộ dựng URI
+# Building Location, Links, and URIs with URI Builders
 
-Client gửi **POST /v1/orders**, server tạo **o-918**. Client cần URI chuẩn để GET/cập nhật. Nối chuỗi từ Host, path và ID dễ làm **Location** sai khi có proxy, context path hoặc ký tự đặc biệt.
+A client sends **POST /v1/orders** and the server creates **o-918**. The client needs a clean URI to GET or update it. Concatenating strings from `Host`, path, and ID easily corrupts **Location** when proxies, context paths, or special characters are involved.
 
-**UriComponentsBuilder**, **ServletUriComponentsBuilder** và **MvcUriComponentsBuilder** cùng **ResponseEntity** giúp tạo Location và link theo template/mapping. Bài thuộc chương **Spring MVC**, module **INTEGRATION_API_REST**, có HTTP, bảo mật, OpenAPI và kiểm thử.
+**UriComponentsBuilder**, **ServletUriComponentsBuilder**, and **MvcUriComponentsBuilder**, together with **ResponseEntity**, build `Location` headers and links from templates and mappings. This lesson belongs to the **Spring MVC** chapter of the **INTEGRATION_API_REST** module, covering HTTP, security, OpenAPI, and testing.
 
-## 1. Mục tiêu và những nguyên tắc phải giữ
+## 1. Objectives and Principles to Uphold
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Chọn **Location** cho **201 Created**, **202 Accepted**, redirect **3xx**, và phân biệt nó với **Content-Location**, link relation trong response.
-2. Tạo URI bằng template, path segment và query parameter với **UriComponentsBuilder**; hiểu sự khác biệt giữa **encode trước và sau khi expand**.
-3. Dùng **ServletUriComponentsBuilder** cho context path/request hiện tại; **MvcUriComponentsBuilder** cho mapping của controller.
-4. Trả **ResponseEntity.created(uri)** và cung cấp các liên kết **self/collection/next/related** rõ ngữ nghĩa.
-5. Xử lý origin phía sau reverse proxy, header **Forwarded/X-Forwarded-***, context path và external hostname mà không tạo lỗ hổng Host header injection.
-6. Kiểm thử URI, encoding, status, authorization, schema và các đường đi qua gateway bằng MockMvc và integration test.
+1. Choose **Location** for **201 Created**, **202 Accepted**, and **3xx** redirects, and distinguish it from **Content-Location** and response link relations.
+2. Construct URIs with templates, path segments, and query parameters using **UriComponentsBuilder**, understanding **encoding before vs. after expansion**.
+3. Use **ServletUriComponentsBuilder** for the current request/context path and **MvcUriComponentsBuilder** for controller mappings.
+4. Return **ResponseEntity.created(uri)** and provide semantic **self/collection/next/related** links.
+5. Handle origin resolution behind reverse proxies, **Forwarded/X-Forwarded-*** headers, context paths, and external hostnames without introducing Host header injection.
+6. Test URIs, encoding, statuses, authorization, schemas, and gateway paths via MockMvc and integration tests.
 
-Ba nguyên tắc:
+Three principles:
 
-- **URI mô tả tài nguyên**, không phải tên hàm Java; đường dẫn được công bố phải ổn định theo hợp đồng.
-- **Bộ dựng URI xử lý cấu trúc và encoding**; nó không tự xác thực quyền, tính đúng của host hoặc nội dung dữ liệu nghiệp vụ.
-- **Response header và body phải nhất quán**: Location và self phải dẫn tới đúng resource, route mới được tạo phải đọc được trong phạm vi quyền đã công bố.
+- **URIs describe resources**, not Java method names; published paths must stay contract-stable.
+- **URI builders handle structure and encoding**; they do not automatically verify permissions, host trustworthiness, or business data validity.
+- **Response headers and body must agree**: `Location` and `self` must resolve to the same resource, and newly created routes must be readable within the published permission scope.
 
-## 2. Ngữ nghĩa HTTP của Location
+## 2. HTTP Semantics of Location
 
-Theo HTTP Semantics (**RFC 9110**), **Location** là response header chứa một **URI reference** để chỉ resource liên quan đến kết quả của request. Ý nghĩa phụ thuộc **status code**.
+Under HTTP Semantics (**RFC 9110**), **Location** is a response header holding a **URI reference** pointing to a resource related to the request outcome. Its exact meaning depends on the **status code**.
 
-| Trường hợp | HTTP status | Ý nghĩa của Location | Client nên làm gì? |
+| Scenario | HTTP Status | Meaning of Location | What Should the Client Do? |
 |---|---|---|---|
-| POST tạo order thành công | **201 Created** | URI của resource được tạo (primary created resource) | Lưu URI và GET khi cần |
-| PUT tạo resource ở URI đã định danh | **201 Created** | Thường chính URI target được tạo | Dùng URI để GET/xác minh |
-| Nhận yêu cầu chạy báo cáo | **202 Accepted** | Theo **hợp đồng API**, thường trỏ tới job/status resource | Poll GET job; chưa coi tác vụ hoàn tất |
-| Redirect tới kết quả hoặc trang khác | **303 See Other** | URI để client thực hiện retrieval, thường qua GET | Theo quy tắc redirect; không gửi lại POST mù |
-| Redirect tạm thời, giữ phương thức | **307 Temporary Redirect** | URI đích tạm thời | Client giữ method/body theo semantics |
-| Redirect vĩnh viễn, giữ phương thức | **308 Permanent Redirect** | URI đích lâu dài | Cân nhắc tác động với client/cache |
+| POST creates order successfully | **201 Created** | URI of the primary created resource | Store URI and GET when needed |
+| PUT creates resource at a target URI | **201 Created** | Typically the created target URI itself | Use URI to GET/verify |
+| Accepted report generation request | **202 Accepted** | Per **API contract**, typically points to a job/status resource | Poll GET job; do not treat task as finished |
+| Redirect to result or another page | **303 See Other** | URI for client retrieval, typically via GET | Follow redirect rules; do not blindly replay POST |
+| Temporary redirect keeping method | **307 Temporary Redirect** | Temporary target URI | Keep original method/body per semantics |
+| Permanent redirect keeping method | **308 Permanent Redirect** | Long-term target URI | Account for client/cache impacts |
 
-Ví dụ tạo resource:
+Resource creation example:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -54,30 +54,30 @@ Cache-Control: no-store
 {"id":"o-918","status":"PENDING"}
 ~~~
 
-**201** xác nhận resource đã tạo; Location nếu có chỉ resource chính. Với POST tạo collection member, nên trả Location để client không phải tự ghép URI.
+**201** confirms the resource was created; `Location`, when present, identifies the primary resource. For POST creating a collection member, return `Location` so clients do not have to assemble URIs manually.
 
-### 2.1. Relative Location có hợp lệ không?
+### 2.1. Is a Relative Location Valid?
 
-Có. **Location** chấp nhận **URI-reference**, không bắt buộc absolute URI:
+Yes. **Location** accepts a **URI-reference**, not strictly an absolute URI:
 
 ~~~http
 HTTP/1.1 201 Created
 Location: /v1/orders/o-918
 ~~~
 
-Relative Location tránh phụ thuộc hostname; client phải resolve URI-reference đúng chuẩn. Đường dẫn bắt đầu **/** là root-relative: nhớ prefix triển khai như **/api**. Khi hợp đồng cần absolute, dùng public origin đáng tin.
+Relative `Location` avoids hostname coupling; clients must resolve URI-references per standards. Paths starting with **/** are root-relative: account for deployment prefixes like **/api**. When the contract demands an absolute URI, use a trusted public origin.
 
-### 2.2. Location không phải Content-Location
+### 2.2. Location Is Not Content-Location
 
-| Header | Câu hỏi trả lời |
+| Header | Question Answered |
 |---|---|
-| **Location** | Resource hoặc đích chuyển hướng liên quan đến response nằm ở đâu? |
-| **Content-Location** | Representation trong nội dung response tương ứng với URI nào? |
-| **Link** | Resource này liên quan đến những resource/quan hệ nào? |
+| **Location** | Where is the resource or redirect target related to this response? |
+| **Content-Location** | Which URI corresponds to the representation carried in this response body? |
+| **Link** | Which related resources/relations connect to this resource? |
 
-Không dùng **Content-Location** thay Location cho response **201** chỉ vì body chứa biểu diễn vừa tạo. Content-Location có ý nghĩa về **representation**, không mặc nhiên yêu cầu client chuyển hướng.
+Never use **Content-Location** in place of `Location` on a **201** response merely because the body contains the newly created representation. `Content-Location` describes the **representation** and does not instruct clients to redirect.
 
-### 2.3. 202 và Location của job là một thiết kế hợp đồng
+### 2.3. 202 and Job Location Are a Contract Choice
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -88,11 +88,11 @@ Content-Type: application/json
 {"jobId":"j-88","status":"QUEUED"}
 ~~~
 
-**202** chưa hoàn tất xử lý; Location tới job là **quy ước API**, không bắt buộc cho mọi 202. Retry-After hỗ trợ polling. Retry POST sau timeout cần idempotency/đối soát.
+**202** means processing is not complete; pointing `Location` to a job resource is an **API convention**, not mandatory for every 202. `Retry-After` guides polling. Retrying POST after a timeout still requires idempotency/reconciliation.
 
-## 3. Vì sao không nên nối chuỗi URI?
+## 3. Why Avoid String Concatenation for URIs?
 
-Một đoạn code trông đơn giản:
+A seemingly simple snippet:
 
 ~~~java
 String location = request.getScheme() + "://"
@@ -100,20 +100,20 @@ String location = request.getScheme() + "://"
         + "/v1/orders/" + orderId;
 ~~~
 
-có các rủi ro:
+carries several risks:
 
-- **Host header** có thể do client cung cấp; nếu đưa thẳng vào Location có thể tạo **link sai miền, open redirect hoặc password-reset poisoning** trong bối cảnh tương tự.
-- App chạy sau proxy có thể nhìn thấy **http://internal-service:8080** thay vì **https://api.example.test**.
-- Context path **/api** hoặc servlet mapping làm path thiếu/thừa prefix.
-- ID có **khoảng trắng, ?, #, /, % hoặc Unicode** cần được encode theo đúng **URI component**, không phải nối nguyên văn.
-- Query parameter có thể bị nối sai, lặp key hoặc mất filter khi xây link phân trang.
-- Một route đổi từ **/orders/{id}** sang đường dẫn khác làm mọi đoạn nối chuỗi rải rác phải sửa.
+- **Host header** can be client-supplied; copying it straight into `Location` can cause **wrong-domain links, open redirects, or password-reset poisoning** in similar contexts.
+- Apps behind proxies may see **http://internal-service:8080** instead of **https://api.example.test**.
+- Context paths like **/api** or servlet mappings cause missing or duplicated path prefixes.
+- IDs containing **spaces, ?, #, /, %, or Unicode** must be encoded per **URI component** rules, not concatenated raw.
+- Query parameters can be malformed, duplicated, or lose filters when constructing pagination links.
+- Changing a route from **/orders/{id}** to another path forces updates across every scattered string concatenation.
 
-Builder giảm lỗi chuỗi nhưng **không tự xác thực input**.
+Builders reduce string bugs, yet **do not automatically validate input**.
 
-## 4. UriComponentsBuilder: path, query và URI template
+## 4. UriComponentsBuilder: Path, Query, and URI Templates
 
-**UriComponentsBuilder** không cần request HTTP hiện tại; nó phù hợp để xây URI tương đối/absolute từ template đã xác định. Ví dụ Java/Spring:
+**UriComponentsBuilder** needs no active HTTP request; it builds relative or absolute URIs from explicit templates. Java/Spring example:
 
 ~~~java
 import java.net.URI;
@@ -142,21 +142,21 @@ class UriExamples {
 }
 ~~~
 
-Khi `orderId` là **o-918**, kết quả là **/v1/orders/o-918**. Khi category là **camera & lens**, query parameter được encode phù hợp thay vì làm dấu **&** trở thành ký tự tách hai tham số.
+When `orderId` is **o-918**, the result is **/v1/orders/o-918**. When `category` is **camera & lens**, the query parameter is properly encoded instead of letting **&** split it into two parameters.
 
-### 4.1. Encode trước hay sau khi expand?
+### 4.1. Encode Before or After Expansion?
 
-Điểm khác nhau quan trọng:
+An important distinction:
 
 ~~~java
-// Khuyến nghị khi biến là dữ liệu opaque, có thể chứa ký tự reserved.
+// Recommended when variable is opaque data that may contain reserved chars.
 URI strict = UriComponentsBuilder
         .fromPath("/v1/orders/{id}")
-        .encode()                   // encode template trước
+        .encode()                   // encode template first
         .buildAndExpand("o/918")
         .toUri();                   // /v1/orders/o%2F918
 
-// Không giống hoàn toàn khi dùng UriComponents.encode() sau expand.
+// Not completely equivalent to UriComponents.encode() after expand.
 URI componentAware = UriComponentsBuilder
         .fromPath("/v1/orders/{id}")
         .buildAndExpand("o/918")
@@ -164,13 +164,13 @@ URI componentAware = UriComponentsBuilder
         .toUri();
 ~~~
 
-**Builder.encode() trước khi expand** xử lý template và encode giá trị URI variable theo cách chặt hơn, kể cả ký tự reserved như **/** nếu đó là *dữ liệu của ID*, không phải delimiter của path. **UriComponents.encode() sau expand** làm việc theo cấu trúc component và có thể giữ lại những ký tự reserved hợp lệ trong component, nên không tương đương trong mọi trường hợp.
+**Calling `builder.encode()` before expansion** prepares the template and strictly encodes URI variable values, including reserved characters like **/** when they are *part of an ID's data* rather than path delimiters. **Calling `UriComponents.encode()` after expansion** encodes by component structure and may preserve reserved characters valid inside that component, so the two are not interchangeable in all cases.
 
-Đừng dùng **URLEncoder** cho toàn bộ URL; cơ chế đó hướng tới form encoding và có quy tắc dấu **+** khác với URI path. Cũng đừng encode thủ công một giá trị rồi yêu cầu builder encode lại mà không có quy ước: **double encoding** có thể biến **%2F** thành **%252F**.
+Never use **URLEncoder** for whole URLs; it targets form encoding and uses different **`+`** rules from URI paths. Nor should you pre-encode a value and feed it to a builder that encodes again without a clear convention: **double encoding** turns **%2F** into **%252F**.
 
-Servlet container có thể từ chối/giải mã **%2F** trước routing. Với ID chứa slash, ưu tiên ID URL-safe; encoding đúng không bảo đảm server route được.
+Servlet containers may reject or decode **%2F** before routing. For IDs containing slashes, prefer URL-safe IDs; valid encoding alone does not guarantee the server will route it.
 
-### 4.2. Path segment khác toàn bộ path
+### 4.2. Path Segments vs. Full Path
 
 ~~~java
 URI uri = UriComponentsBuilder
@@ -181,9 +181,9 @@ URI uri = UriComponentsBuilder
         .toUri();
 ~~~
 
-**pathSegment** diễn đạt các segment riêng, giảm lỗi thiếu/thừa slash. **path** phù hợp khi có một template path hoàn chỉnh. Nếu segment đến từ input bên ngoài, vẫn cần validation nghiệp vụ và giới hạn ký tự để đảm bảo hệ thống downstream diễn giải đúng.
+**pathSegment** expresses individual segments, preventing missing or extra slashes. **path** suits a complete path template. If segments come from external input, business validation and character restrictions are still needed so downstream systems interpret them safely.
 
-### 4.3. Query parameter có nhiều giá trị
+### 4.3. Multi-Valued Query Parameters
 
 ~~~java
 URI next = UriComponentsBuilder
@@ -195,20 +195,20 @@ URI next = UriComponentsBuilder
         .toUri();
 ~~~
 
-Client theo link **next** từ server, giữ filter/sort và không chỉnh cursor opaque hoặc đưa token vào URI.
+Clients follow the server-provided **next** link, preserving filters/sorts without tampering with opaque cursors or putting tokens in URIs.
 
-## 5. ServletUriComponentsBuilder: tạo URI từ request hiện tại
+## 5. ServletUriComponentsBuilder: Building URIs from the Current Request
 
-**ServletUriComponentsBuilder** dùng thông tin request Spring MVC:
+**ServletUriComponentsBuilder** draws from the active Spring MVC request:
 
-| Phương thức | Nội dung lấy từ request | Trường hợp phù hợp |
+| Method | What It Takes from the Request | Ideal Use Case |
 |---|---|---|
-| **fromCurrentRequestUri()** | Scheme, host, port và path của request, **không lấy query** | POST đến collection, thêm **/{id}** cho Location |
-| **fromCurrentRequest()** | URI request **có cả query** | Giữ filter/sort khi tạo link trang khác |
-| **fromCurrentContextPath()** | Origin và context path của ứng dụng | Xây route khác bắt đầu từ gốc ứng dụng |
-| **fromCurrentServletMapping()** | Origin, context path và servlet mapping liên quan | Ứng dụng có DispatcherServlet mapping đặc biệt |
+| **fromCurrentRequestUri()** | Scheme, host, port, and request path, **excluding query** | POST to collection, appending **/{id}** for `Location` |
+| **fromCurrentRequest()** | Request URI **including query** | Keeping filters/sorts when building next/prev page links |
+| **fromCurrentContextPath()** | Application origin and context path | Building another route from the application root |
+| **fromCurrentServletMapping()** | Origin, context path, and servlet mapping | Apps with non-root `DispatcherServlet` mappings |
 
-Một POST tới **/v1/orders**:
+A POST to **/v1/orders**:
 
 ~~~java
 import java.net.URI;
@@ -222,9 +222,9 @@ URI location = ServletUriComponentsBuilder
         .toUri();
 ~~~
 
-POST đến **https://api.example.test/v1/orders** tạo Location **https://api.example.test/v1/orders/o-918**. **fromCurrentRequest()** có thể giữ query ngoài ý định; ưu tiên **fromCurrentRequestUri()** ở tình huống này.
+A POST to **https://api.example.test/v1/orders** produces Location **https://api.example.test/v1/orders/o-918**. **`fromCurrentRequest()`** can unintentionally retain query parameters; prefer **`fromCurrentRequestUri()`** here.
 
-### 5.1. Bắt đầu từ context path
+### 5.1. Starting from Context Path
 
 ~~~java
 URI uri = ServletUriComponentsBuilder
@@ -235,20 +235,20 @@ URI uri = ServletUriComponentsBuilder
         .toUri();
 ~~~
 
-Context path **/shop-api** có thể tạo URI **https://api.example.test/shop-api/v1/orders/o-918**. Tránh nhân đôi prefix khi proxy đã cấu hình forwarded headers.
+A context path **/shop-api** yields **https://api.example.test/shop-api/v1/orders/o-918**. Avoid duplicating prefixes when proxies already apply forwarded headers.
 
-### 5.2. Đừng dựa vào request khi chưa tin được public origin
+### 5.2. Do Not Rely on the Request When Public Origin Is Untrusted
 
-Builder không xác thực Host/Forwarded; proxy chuyển header giả mạo có thể khiến Location trỏ tới domain attacker.
+Builders do not validate `Host`/`Forwarded`; proxies passing forged headers can make `Location` point to an attacker's domain.
 
-Lựa chọn an toàn:
+Safer options:
 
-1. **Ưu tiên relative Location** khi hợp đồng/client cho phép, và xác định base path từ route ứng dụng.
-2. Khi cần absolute URI, dùng **public base URL được cấu hình và kiểm soát**, ví dụ **https://api.example.test**, không rút từ header tùy ý.
-3. Nếu phải dùng thông tin forward, cấu hình **trusted reverse proxy** để **loại bỏ/ghi lại** header do bên ngoài gửi và chấp nhận chỉ header do proxy tin cậy sinh.
-4. Đặt allowlist hostname, scheme HTTPS, port/prefix hợp lệ và có integration test từ ingress tới backend.
+1. **Prefer relative `Location`** when contract/clients permit, deriving paths from app routes.
+2. When an absolute URI is needed, use a **configured and controlled public base URL**, such as **https://api.example.test**, rather than reading arbitrary headers.
+3. If forwarded info must be used, configure a **trusted reverse proxy** to **strip/overwrite** external client headers and accept only headers emitted by trusted proxies.
+4. Enforce hostname allowlists, HTTPS scheme, valid ports/prefixes, and run integration tests from ingress to backend.
 
-Ví dụ có base URL tin cậy:
+Example using a trusted base URL:
 
 ~~~java
 import java.net.URI;
@@ -258,7 +258,7 @@ class PublicUriFactory {
     private final URI publicBaseUri;
 
     PublicUriFactory(String configuredBaseUri) {
-        // Chỉ lấy từ cấu hình triển khai, không từ body/header client.
+        // Read strictly from deployment config, never client body/headers.
         this.publicBaseUri = URI.create(configuredBaseUri);
     }
 
@@ -272,26 +272,26 @@ class PublicUriFactory {
 }
 ~~~
 
-Validate publicBaseUri lúc startup: HTTPS, host/prefix cho phép, không có user-info/query/fragment. Với base **https://api.example.test/shop-api**, test đường dẫn cuối.
+Validate `publicBaseUri` at startup: HTTPS, allowed host/prefix, no user-info/query/fragment. With base **https://api.example.test/shop-api**, test the final assembled path.
 
-### 5.3. Spring Boot và ForwardedHeaderFilter
+### 5.3. Spring Boot and ForwardedHeaderFilter
 
-Khi HTTPS được terminate ở reverse proxy, backend có thể chỉ nhận HTTP nội bộ và host nội bộ. Các header **Forwarded** (RFC 7239) và **X-Forwarded-Proto/Host/Port/Prefix** có thể mô tả URI public. Spring hỗ trợ xử lý chúng thông qua cơ chế forwarded headers của runtime và **ForwardedHeaderFilter** trong môi trường Servlet.
+When TLS terminates at a reverse proxy, the backend may only see internal HTTP and an internal host. **Forwarded** (RFC 7239) and **X-Forwarded-Proto/Host/Port/Prefix** headers can describe the public URI. Spring supports handling these via runtime forwarded-header support and **ForwardedHeaderFilter** in Servlet environments.
 
-Ví dụ cấu hình Spring Boot minh họa:
+Illustrative Spring Boot configuration:
 
 ~~~yaml
 server:
   forward-headers-strategy: framework
 ~~~
 
-Cấu hình framework **không tạo trust boundary**. Proxy biên phải strip/overwrite Forwarded/X-Forwarded-* của client. Có thể dùng chiến lược **native** nếu container/proxy được cấu hình tin cậy; tránh hai cơ chế xử lý trùng.
+Framework configuration **does not create a trust boundary**. Edge proxies must strip/overwrite client-sent `Forwarded`/`X-Forwarded-*` headers. The **native** strategy can be used when the container/proxy trust is properly configured; avoid running both mechanisms simultaneously.
 
-Test qua backend và public proxy: URI dùng **HTTPS**, host/prefix đúng, không lộ **internal-service:8080**.
+Test through both backend and public proxy: URIs must use **HTTPS** with the right host/prefix and never expose **internal-service:8080**.
 
-## 6. MvcUriComponentsBuilder: liên kết theo mapping của controller
+## 6. MvcUriComponentsBuilder: Linking via Controller Mappings
 
-Khi đường dẫn phụ thuộc **@RequestMapping, @GetMapping và @PathVariable**, việc liên kết từ method mapping có thể giúp giảm hardcode route trong nhiều lớp.
+When paths depend on **@RequestMapping, @GetMapping, and @PathVariable**, building links from method mappings reduces hardcoded paths scattered across layers.
 
 ~~~java
 import java.net.URI;
@@ -306,7 +306,7 @@ class OrdersReadController {
 
     @GetMapping("/{id}")
     public ResponseEntity<String> getById(@PathVariable String id) {
-        return ResponseEntity.ok(id);  // Minh họa mapping.
+        return ResponseEntity.ok(id);  // Mapping illustration.
     }
 }
 
@@ -321,26 +321,26 @@ class OrdersLinks {
 }
 ~~~
 
-**fromMethodCall** suy URI từ mapping qua proxy, **không gọi nghiệp vụ**. Đổi mapping vẫn phải đánh giá backward compatibility cho URI công khai.
+**fromMethodCall** derives the URI from the mapping via a proxy **without executing business logic**. Changing mappings still requires backward-compatibility review for public URIs.
 
-Proxy có giới hạn với class/method final và một số cấu hình; kiểm thử với phiên bản Spring thật.
+Proxying has limitations with `final` classes/methods and certain configurations; test against your actual Spring version.
 
-### 6.1. Chọn builder nào?
+### 6.1. Which Builder Should You Pick?
 
-| Yêu cầu | Gợi ý |
+| Need | Recommendation |
 |---|---|
-| Xây URI từ template độc lập request | **UriComponentsBuilder** |
-| POST collection, thêm ID vào request path | **ServletUriComponentsBuilder.fromCurrentRequestUri()** |
-| Link bắt đầu từ context path đang triển khai | **ServletUriComponentsBuilder.fromCurrentContextPath()** |
-| Link theo mapping/controller method | **MvcUriComponentsBuilder** |
-| Liên kết HATEOAS theo relation và mapping | **WebMvcLinkBuilder** (Spring HATEOAS) |
-| Absolute URL công khai xuyên nhiều proxy | **Configured public base URI** hoặc forwarded-header trust chain được chứng minh |
+| Build URI from template independent of request | **UriComponentsBuilder** |
+| POST to collection, append ID to request path | **ServletUriComponentsBuilder.fromCurrentRequestUri()** |
+| Link starting from deployed context path | **ServletUriComponentsBuilder.fromCurrentContextPath()** |
+| Link from controller method mapping | **MvcUriComponentsBuilder** |
+| HATEOAS links by relation and mapping | **WebMvcLinkBuilder** (Spring HATEOAS) |
+| Public absolute URL across multiple proxies | **Configured public base URI** or proven forwarded-header trust chain |
 
-Không có builder nào thay thế **quyết định URI contract** và quy tắc authorization. Chọn kiểu dựng phù hợp với mức độ cần ổn định, phạm vi deployment và khả năng proxy.
+No builder replaces **URI contract decisions** and authorization rules. Choose the builder matching stability requirements, deployment topology, and proxy setup.
 
-## 7. ResponseEntity: tạo Location đúng mã trạng thái
+## 7. ResponseEntity: Pairing Location with Status Codes
 
-Ví dụ resource **order** với Spring Web MVC và Java 17:
+Example **order** resource with Spring Web MVC and Java 17:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -356,7 +356,7 @@ record CreateOrderRequest(@NotBlank String cartId) {}
 record OrderView(String id, String status, long totalMinor, String currency) {}
 
 interface OrdersService {
-    // Authz, validation, transaction và idempotency nằm ở service.
+    // Authz, validation, transactions, and idempotency live in the service.
     OrderView createForCurrentUser(CreateOrderRequest request);
     OrderView findVisibleForCurrentUser(String id);
 }
@@ -395,15 +395,15 @@ class OrdersController {
 }
 ~~~
 
-Khi chạy với POST **https://api.example.test/v1/orders**, Location phải trỏ tới resource có thể đọc bằng **GET /v1/orders/{id}**. **ResponseEntity.created(uri)** đặt **201 Created và Location**; nếu cần body, gọi **body(result)**. Với resource cá nhân, ví dụ trả **Cache-Control: no-store**; status thành công không thay việc kiểm tra quyền ở GET.
+When handling a POST to **https://api.example.test/v1/orders**, `Location` must point to a resource readable via **GET /v1/orders/{id}**. **ResponseEntity.created(uri)** sets **201 Created and Location**; chain **body(result)** if a body is returned. For personal resources, the example sets **Cache-Control: no-store**; a creation status does not skip permission checks on subsequent GETs.
 
-### 7.1. URI chỉ được tạo sau khi transaction nghiệp vụ thành công
+### 7.1. Only Emit the URI After Business Transaction Success
 
-Không trả **201** nếu chỉ đưa lệnh vào queue mà resource order thực tế chưa được tạo theo hợp đồng. Nếu tạo job bất đồng bộ, có thể dùng **202 + Location của job**; nếu lưu order thành công nhưng gửi email thất bại, cần xác định rõ order có được coi đã tạo hay không và cách outbox/compensation xử lý.
+Never return **201** if you only enqueued a command and the order resource does not yet exist per contract. For async job creation, use **202 + job Location**; if saving the order succeeds while sending an email fails, define clearly whether the order counts as created and how outbox/compensation handles it.
 
-Với POST có nguy cơ client retry sau timeout, dùng **Idempotency-Key** hoặc unique business constraint theo contract. Builder không chống tạo hai order; nó chỉ tạo **URI đúng** cho order thực tế đã được ghi nhận.
+For POST endpoints exposed to client retries after timeouts, apply **Idempotency-Key** or unique business constraints per contract. Builders do not stop duplicate orders; they only format an **accurate URI** for the order actually recorded.
 
-### 7.2. PUT tạo resource tại URI đã biết
+### 7.2. PUT Creating a Resource at a Known URI
 
 ~~~http
 PUT /v1/preferences/u-17 HTTP/1.1
@@ -413,17 +413,17 @@ If-None-Match: *
 {"theme":"dark"}
 ~~~
 
-Nếu được phép tạo mới và điều kiện thỏa, **201 + Location: /v1/preferences/u-17** là hợp lý; nếu đã tồn tại, precondition có thể trả **412**. Một PUT thay thế resource hiện hữu thành công thường trả **200** hoặc **204**, không tự đổi sang 201 chỉ vì vừa ghi database.
+If creation is allowed and preconditions hold, **201 + Location: /v1/preferences/u-17** is appropriate; if it already exists, the precondition returns **412**. A PUT replacing an existing resource normally returns **200** or **204**, rather than 201 just because a DB write ran.
 
-### 7.3. Không tạo Location khi phương thức chỉ đọc
+### 7.3. Do Not Emit Location on Read-Only Responses
 
-GET thông thường không cần **Location** để nói “đây là URL của chính tôi”; dùng **self link** hoặc metadata có ngữ nghĩa. Location với **200 OK** không mặc định khiến browser điều hướng như một 3xx; tránh đưa tín hiệu lẫn lộn.
+An ordinary GET does not need **Location** to say "this is my own URL"; use a **self link** or semantic metadata. `Location` with **200 OK** does not trigger browser redirects as 3xx does; avoid sending mixed signals.
 
-## 8. Tạo liên kết: self, collection, next và HATEOAS
+## 8. Building Links: self, collection, next, and HATEOAS
 
-**Location** xác định URI liên quan tới **kết quả** tạo resource/redirect. Trong khi đó, **Link header** (RFC 8288) hoặc liên kết trong representation giúp client **khám phá tài nguyên có quan hệ**, ví dụ **self, collection, next, prev, related**. Không nhất thiết trả toàn bộ liên kết có thể có trong mỗi response; chọn theo nhu cầu điều hướng và quyền.
+**Location** identifies the URI tied to resource creation or redirection **outcomes**. Meanwhile, the **Link header** (RFC 8288) or embedded representation links let clients **discover related resources**, such as **self, collection, next, prev, related**. Every response need not carry all possible links; include what navigation and permissions call for.
 
-Một GET chi tiết có thể trả:
+A detail GET can return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -434,7 +434,7 @@ Link: </v1/orders>; rel="collection"
 {"id":"o-918","status":"PENDING"}
 ~~~
 
-**Link** là metadata có relation rõ ràng; client có thể đi theo URI trả về thay vì tự ghép đường dẫn. Quan hệ **next** đặc biệt hữu ích cho cursor pagination:
+**Link** provides explicit link relations; clients follow returned URIs instead of hardcoding path assembly. The **next** relation is especially useful for cursor pagination:
 
 ~~~java
 import java.net.URI;
@@ -447,11 +447,11 @@ URI next = ServletUriComponentsBuilder.fromCurrentRequest()
         .toUri();
 ~~~
 
-Ví dụ giữ lại các filter khác đang có trong request và chỉ thay cursor. **Cursor là opaque**: không giải mã, tăng hay ghép lại từ số trang. Cần whitelist/sanitize các query parameter được chấp nhận trước khi phát link; không chuyển tiếp access token hoặc thông tin bí mật có trong query từ request của client.
+This preserves active filters from the current request while replacing `cursor`. **Cursors are opaque**: clients must not decode, increment, or synthesize them from page numbers. Allowlist/sanitize accepted query parameters before emitting links; never echo access tokens or secrets present in the client's query string.
 
 ### 8.1. Spring HATEOAS WebMvcLinkBuilder
 
-Nếu dự án dùng **spring-boot-starter-hateoas**, có thể tạo link theo mapping:
+If the project uses **spring-boot-starter-hateoas**, links can be generated from mappings:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -468,50 +468,50 @@ class OrderRepresentationFactory {
 }
 ~~~
 
-Đoạn này dùng **OrdersController** ở mục 7, chỉ minh họa cách dựng representation; nếu return EntityModel ở endpoint thực, cần cập nhật kiểu trả về/controller và **media type contract** nhất quán. Spring HATEOAS hỗ trợ HAL với **application/hal+json** và trường **_links** khi được cấu hình. Không trộn HAL với một JSON tự định nghĩa chỉ vì thấy cùng tên thuộc tính _links.
+This snippet references **OrdersController** from Section 7 solely to illustrate representation building; if returning `EntityModel` from a live endpoint, update return types and maintain a consistent **media type contract**. Spring HATEOAS supports HAL with **application/hal+json** and `_links` when configured. Never mix HAL with an ad-hoc JSON layout just because both have an `_links` field.
 
-**Link không thay authorization:** ẩn link không ngăn client gọi trực tiếp. Server phải kiểm tra role/ownership và trạng thái. Không trả link chứa token hoặc ID bí mật.
+**Links do not replace authorization:** hiding a link does not stop clients from calling the endpoint directly. The server must enforce role/ownership and state checks. Never embed tokens or secret IDs in links.
 
-## 9. Bảo mật và tính ổn định của Location/URI
+## 9. Security and Stability of Location and URIs
 
-| Rủi ro | Ví dụ lỗi | Biện pháp |
+| Risk | Error Example | Mitigation |
 |---|---|---|
-| **Host header injection** | Location trỏ tới evil.example do Host bị thay | Trusted proxy, allowlist/public base URI |
-| **Forwarded header spoofing** | Client tự gửi X-Forwarded-Host | Proxy biên strip/overwrite trước Spring |
-| **Path traversal/URI component** | ID chứa dấu slash, ?, # hoặc chuỗi đặc biệt | Dùng URI template + encode + validate ID |
-| **Open redirect** | Redirect nhận URI tuyệt đối từ query không kiểm tra | Chỉ redirect tới route/domain được phép |
-| **Thông tin cá nhân trong URI** | Link chứa email, session token hoặc chi tiết giao dịch | Dùng opaque ID; không đưa secret vào query |
-| **IDOR/BOLA** | Link tới order người khác vẫn GET được | Kiểm tra tenant/owner/quyền tại endpoint đích |
-| **Cache leak** | Location/self dẫn đến response riêng bị public-cache | Cache-Control phù hợp; Vary/authorization |
-| **HTTP downgrade** | Link absolute dùng http khi bên ngoài HTTPS | Kiểm tra public scheme và cấu hình TLS proxy |
+| **Host header injection** | `Location` points to `evil.example` due to altered `Host` | Trusted proxy, allowlist/public base URI |
+| **Forwarded header spoofing** | Client injects `X-Forwarded-Host` | Edge proxy strips/overwrites before Spring |
+| **Path traversal/URI components** | ID contains slashes, `?`, `#`, or special chars | URI templates + encoding + ID validation |
+| **Open redirect** | Redirect accepts unvalidated absolute URI from query | Redirect only to allowed routes/domains |
+| **PII in URIs** | Links expose emails, session tokens, or transaction details | Use opaque IDs; never put secrets in queries |
+| **IDOR/BOLA** | Link to another user's order still returns data on GET | Enforce tenant/owner/permissions at target endpoint |
+| **Cache leak** | `Location`/`self` leads to private response being public-cached | Appropriate `Cache-Control`; `Vary`/authorization |
+| **HTTP downgrade** | Absolute links emit `http` behind external HTTPS | Verify public scheme and proxy TLS config |
 
-### 9.1. Validation đầu vào khác với URI encoding
+### 9.1. Input Validation Differs from URI Encoding
 
-Encoding biến một giá trị thành phần URI có cú pháp hợp lệ, **không** bảo đảm giá trị đó là **ID hợp lệ** hoặc người dùng có quyền truy cập. Ví dụ **../admin** được encode phù hợp vẫn có thể không được ứng dụng chấp nhận làm order ID. Đối với order ID, dùng định dạng server cấp, độ dài giới hạn và validation trước khi truy vấn. Với redirect tới URL do client cung cấp, **phân tích scheme/host/port theo allowlist** thay vì chỉ encode.
+Encoding turns a value into a syntactically valid URI component; it **does not** prove the value is a **valid ID** or that the caller is authorized. For instance, **`../admin`** properly encoded still must not be accepted as an order ID. For order IDs, use server-issued formats, length bounds, and validation before querying. When redirecting to client-supplied URLs, **parse and allowlist scheme/host/port** rather than merely encoding.
 
-### 9.2. CORS và link tuyệt đối
+### 9.2. CORS and Absolute Links
 
-Frontend khác origin có thể đọc **Location** hoặc **Link** bằng JavaScript chỉ khi chính sách CORS hợp lệ cho phép expose header tương ứng, ví dụ:
+A cross-origin frontend can read **Location** or **Link** headers from JavaScript only if a valid CORS policy exposes them:
 
 ~~~http
 Access-Control-Expose-Headers: Location, Link
 ~~~
 
-Điều này **không cấp quyền** cho frontend gọi tài nguyên; request tiếp theo vẫn cần authentication/authorization. Nếu response dùng credentials, CORS phải cấu hình origin cụ thể và chính sách tương thích; không dùng wildcard thiếu kiểm soát để “cho tiện”. Redirect qua origin khác có thể phát sinh thêm yêu cầu CORS, preflight hoặc thay đổi cách browser gửi credentials.
+This **does not grant permission** for the frontend to fetch the resource; the follow-up request still requires authentication/authorization. For credentialed responses, CORS must configure explicit origins and compatible policies; never enable an unrestricted wildcard "for convenience." Cross-origin redirects may introduce additional CORS rules, preflights, or changes in credential forwarding.
 
-### 9.3. Absolute URI hay relative URI?
+### 9.3. Absolute URI or Relative URI?
 
-Chọn theo client thực tế:
+Choose based on actual clients:
 
-- **Relative**: hợp lý khi consumer và chuẩn HTTP của client hỗ trợ resolve URI-reference, tránh phụ thuộc hostname/prefix public nếu đã thiết kế đúng.
-- **Absolute**: hữu ích cho callback, webhook, external link hoặc SDK cần self-contained URL; phải dựa trên origin được cấu hình tin cậy.
-- **Mixed deployments**: nếu service có nhiều domain/tenant, tạo URI theo **domain đã được phê duyệt và gắn với tenant**; tuyệt đối không lấy ngẫu nhiên tenant host do requester gửi.
+- **Relative**: sensible when consumers and client HTTP libraries resolve URI-references per standards, avoiding coupling to public hostnames/prefixes when designed properly.
+- **Absolute**: helpful for callbacks, webhooks, external links, or SDKs expecting self-contained URLs; must derive from a trusted configured origin.
+- **Mixed deployments**: if a service spans multiple domains/tenants, generate URIs using an **approved tenant-bound domain**, never an arbitrary host sent by the requester.
 
-Đừng quyết định chỉ theo cảm giác “REST luôn cần absolute URL”: RFC cho phép URI-reference cho Location. Nhưng nếu tài liệu client yêu cầu absolute, hãy tuân hợp đồng và kiểm thử đúng hostname.
+Do not decide merely from gut instinct that "REST always requires absolute URLs": RFCs allow URI-references for `Location`. Conversely, if client contracts require absolute URIs, honor the contract and test the exact hostname.
 
-## 10. OpenAPI: công bố Location và URI của tài nguyên
+## 10. OpenAPI: Publishing Location and Resource URIs
 
-Client cần biết **Location** là URI của resource nào, có thể dùng phương thức nào để truy cập và response body mang schema gì:
+Clients need to know which resource **Location** points to, which methods can access it, and what schema its response body uses:
 
 ~~~yaml
 openapi: 3.0.3
@@ -556,11 +556,11 @@ paths:
         '404': { description: Not found or not disclosed }
 ~~~
 
-Trong dự án thật, thay schema object tổng quát bằng DTO/Problem Details và bổ sung security scheme, idempotency, ví dụ response. **OpenAPI khai báo Location không tự sinh header**; controller/service phải thực hiện đúng và contract test xác minh.
+In a real project, replace generic `object` schemas with concrete DTOs/Problem Details and add security schemes, idempotency, and response examples. **Declaring `Location` in OpenAPI does not generate the header automatically**; controllers/services must implement it properly and contract tests must verify it.
 
-## 11. Kiểm thử với MockMvc và gateway
+## 11. Testing with MockMvc and Gateways
 
-Một integration test cho controller mục 7 (cần Spring context, fixture/stub service và principal hợp lệ):
+An integration test for Section 7's controller (requiring Spring context, fixture/stub service, and valid principal):
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -591,37 +591,37 @@ class OrderLocationTest {
 }
 ~~~
 
-Test giả định service được cấu hình trả ID **o-918**. Nếu bật Spring Security, test phải cấp principal/token và quyền thật; **không tắt authorization để che lỗi**. Test trên mới kiểm tra Location; cần bổ sung:
+The test assumes the service is configured to return ID **o-918**. With Spring Security active, tests must supply real principals/tokens and authorities; **never disable authorization to hide errors**. The test above only checks `Location`; add coverage for:
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| Tạo rồi GET URI từ Location | GET trả đúng resource, không tự ghép ID |
-| ID/query chứa **&, ?, /, Unicode** | URI được encode và route xử lý theo policy |
-| App có context path/forwarded prefix | Không thiếu/trùng prefix |
-| Proxy HTTPS với host public | Link dùng HTTPS và domain được duyệt |
-| Host/Forwarded giả mạo | Không tạo Location tới domain attacker |
-| Hai tenant gọi cùng ID | Quyền tài nguyên vẫn được kiểm tra |
-| JSON thiếu cartId | Không tạo order/Location giả |
-| POST timeout rồi retry | Idempotency không tạo hai order |
+| Create then GET the URI from `Location` | GET returns the exact resource without manually assembling IDs |
+| ID/query containing **&, ?, /, Unicode** | URI properly encoded and routed per policy |
+| App with context path / forwarded prefix | No missing or duplicated prefixes |
+| HTTPS proxy with public host | Links use HTTPS and approved domain |
+| Forged `Host`/`Forwarded` headers | Never emits `Location` pointing to attacker domain |
+| Two tenants calling the same ID | Resource permissions remain enforced |
+| JSON missing `cartId` | No order or fake `Location` created |
+| POST timeout then retry | Idempotency prevents creating two orders |
 
-Test controller **không chứng minh forwarded-header trust chain**; phải kiểm thử qua proxy/gateway thật với header đầu vào được kiểm soát.
+Controller tests **do not prove the forwarded-header trust chain**; test through a real proxy/gateway with controlled inbound headers.
 
-## 12. Bài tập thiết kế
+## 12. Design Exercise
 
-API quản lý hóa đơn chạy tại **https://api.example.test/shop-api**. Endpoint **POST /v1/invoices** trả **201 + Location**; endpoint **GET /v1/invoices/{id}** đọc hóa đơn. Có một client gửi tên/tài nguyên chứa ký tự đặc biệt; gateway terminate TLS và thêm path prefix. Ngoài ra danh sách hóa đơn dùng **cursor pagination**.
+An invoice API runs at **https://api.example.test/shop-api**. **POST /v1/invoices** returns **201 + Location**; **GET /v1/invoices/{id}** reads an invoice. One client sends resource names containing special characters; the gateway terminates TLS and adds a path prefix. Additionally, the invoice list uses **cursor pagination**.
 
-Hãy: (1) viết response 201 cho invoice **inv-73**; (2) dùng UriComponentsBuilder dựng URI detail; (3) dùng ServletUriComponentsBuilder đúng cách sau proxy; (4) tạo Link next giữ filter; (5) đề xuất kiểm thử giả mạo Host/Forwarded và quyền khác tenant; (6) giải thích khi nào chọn URI tương đối.
+Tasks: (1) write the 201 response for invoice **inv-73**; (2) build the detail URI with `UriComponentsBuilder`; (3) use `ServletUriComponentsBuilder` safely behind a proxy; (4) build a `next` `Link` preserving filters; (5) propose tests for `Host`/`Forwarded` spoofing and cross-tenant access; (6) explain when to choose a relative URI.
 
-**Gợi ý:** Location là **/shop-api/v1/invoices/inv-73** (relative) hoặc absolute URI với host HTTPS được duyệt. Builder dùng template **{id}** và **encode trước expand**; Link next thay cursor nhưng giữ filter hợp lệ. Không tin Host header tùy ý, và GET invoice vẫn kiểm tra owner/tenant.
+**Hint:** `Location` is **/shop-api/v1/invoices/inv-73** (relative) or an absolute URI using the approved HTTPS host. The builder uses the **{id}** template with **encode before expand**; the `next` link replaces `cursor` while keeping valid filters. Never trust arbitrary `Host` headers, and GET invoice must still check owner/tenant.
 
-## 13. Checklist và tài liệu chuẩn
+## 13. Checklist and Standards
 
-- [ ] 201 có Location trỏ resource thực; 202 trỏ job chỉ theo contract.
-- [ ] Dùng template/URI builder thay nối chuỗi; kiểm tra encoding, query, context path.
-- [ ] Public host/scheme được kiểm soát; Forwarded headers có proxy tin cậy.
-- [ ] Link relation đúng nghĩa; không dùng link thay authorization.
-- [ ] Controller và OpenAPI nhất quán; test 201 → GET, CORS, gateway và security.
+- [ ] `201` has `Location` pointing to a real resource; `202` points to a job only per contract.
+- [ ] Use templates/URI builders instead of string concatenation; verify encoding, queries, and context paths.
+- [ ] Public host/scheme controlled; `Forwarded` headers backed by trusted proxies.
+- [ ] Link relations match semantics; never use links as authorization.
+- [ ] Controller and OpenAPI align; test 201 → GET, CORS, gateway, and security.
 
-Tham khảo: **RFC 9110 — HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 3986 — URI Generic Syntax**, https://www.rfc-editor.org/rfc/rfc3986.html; **RFC 7239 — Forwarded HTTP Extension**, https://www.rfc-editor.org/rfc/rfc7239.html; **RFC 8288 — Web Linking**, https://www.rfc-editor.org/rfc/rfc8288.html; **Spring Framework — URI Building**, https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-uri-building.html; **Spring HATEOAS**, https://docs.spring.io/spring-hateoas/reference/index.html.
+References: **RFC 9110 — HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 3986 — URI Generic Syntax**, https://www.rfc-editor.org/rfc/rfc3986.html; **RFC 7239 — Forwarded HTTP Extension**, https://www.rfc-editor.org/rfc/rfc7239.html; **RFC 8288 — Web Linking**, https://www.rfc-editor.org/rfc/rfc8288.html; **Spring Framework — URI Building**, https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-uri-building.html; **Spring HATEOAS**, https://docs.spring.io/spring-hateoas/reference/index.html.
 
-**Kết luận:** **Location** truyền URI của tài nguyên được tạo hoặc đích redirect; **Link** mô tả quan hệ điều hướng. Trong Spring MVC, URI builder giúp giữ cấu trúc, biến và encoding đúng, nhưng **public origin, ranh giới proxy, quyền truy cập và contract HTTP** vẫn phải được thiết kế, bảo vệ và kiểm thử độc lập.
+**Conclusion:** **Location** conveys the URI of a created resource or redirect target; **Link** expresses navigational relations. In Spring MVC, URI builders keep structure, variables, and encoding sound, yet **public origin, proxy trust boundaries, access control, and HTTP contracts** must still be designed, protected, and tested independently.

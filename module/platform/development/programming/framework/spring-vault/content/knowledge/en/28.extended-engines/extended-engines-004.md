@@ -1,129 +1,129 @@
-# Cloud secrets engine và thông tin xác thực được cấp có thời hạn trong Spring Vault
+# Cloud Secrets Engines and Short-Lived Credentials in Spring Vault
 
-## 1. Vì sao ứng dụng Java cần cloud credentials ngắn hạn?
+## 1. Why Do Java Applications Need Short-Lived Cloud Credentials?
 
-Một ứng dụng Java chạy trên Kubernetes có thể cần đọc một bucket trên AWS, gọi Google Cloud API hoặc truy cập một resource group Azure. Cách đơn giản nhưng rủi ro là tạo một access key/service principal secret tồn tại nhiều tháng rồi đặt trong `application.yml`, biến môi trường cố định hoặc CI/CD secret. Khi bí mật bị lộ, kẻ tấn công có thể sử dụng nó cho đến khi người vận hành tự phát hiện và thu hồi.
+A Java application running on Kubernetes might need to read an AWS bucket, call a Google Cloud API, or access an Azure resource group. A simple yet risky approach is creating an access key or service principal secret valid for months and placing it in `application.yml`, static environment variables, or CI/CD secrets. If that secret leaks, an attacker can exploit it until an operator manually detects and revokes it.
 
-Trong module **SPRING_VAULT**, ứng dụng sử dụng **HashiCorp Vault** thông qua `VaultTemplate`/`VaultOperations`, xác thực bằng danh tính workload và tuân thủ Vault ACL. Những **cloud secrets engine** mở rộng khả năng Vault: ứng dụng yêu cầu một bộ credential từ Vault theo **role đã được cấu hình**, sử dụng credential đó để gọi cloud API trong một khoảng thời gian, rồi gia hạn hoặc thay mới theo quy tắc của từng loại credential.
+In the **SPRING_VAULT** module, applications use **HashiCorp Vault** via `VaultTemplate`/`VaultOperations`, authenticating with a workload identity and adhering to Vault ACLs. **Cloud secrets engines** extend Vault's capabilities: the application requests a set of credentials from Vault for a **configured role**, uses those credentials to call cloud APIs for a bounded period, and then renews or replaces them according to each credential type's rules.
 
-Ví dụ: `report-worker` chỉ cần đọc báo cáo trên S3 trong khoảng một giờ. Thay vì cấp một AWS IAM access key tồn tại lâu dài, nền tảng có thể cấu hình Vault AWS secrets engine tạo AWS STS temporary credentials cho role đọc S3. Worker lấy credential qua Vault, dùng với AWS SDK, và nhận credential mới trước khi thời hạn của phiên làm việc hết.
+For example, `report-worker` only needs to read reports from S3 for about an hour. Instead of issuing a long-lived AWS IAM access key, the platform can configure Vault's AWS secrets engine to generate temporary AWS STS credentials for an S3 read role. The worker retrieves credentials from Vault, passes them to the AWS SDK, and obtains fresh credentials before the session expires.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Vault authentication** với **cloud secrets engine**; nhận diện chỗ nào xác thực workload, chỗ nào tạo quyền truy cập AWS/Azure/GCP.
-- Hiểu các loại cloud credentials phổ biến, TTL và cơ chế thu hồi thực tế.
-- Sử dụng `VaultOperations.read(...)` để nhận secret động cùng metadata lease; phân biệt phản hồi **có lease** và **không có lease**.
-- Thiết kế vòng đời credential trong ứng dụng Java: cấp phát, thay mới, gia hạn khi được phép, thu hồi và xử lý lỗi.
-- Thiết lập quyền tối thiểu, giám sát và kiểm thử tích hợp có ý nghĩa.
+- Distinguish **Vault authentication** from **cloud secrets engines**; identify where workload authentication occurs versus where AWS/Azure/GCP access permissions are created.
+- Understand common cloud credential types, TTLs, and practical revocation mechanisms.
+- Use `VaultOperations.read(...)` to receive dynamic secrets along with lease metadata; distinguish **leased** responses from **non-leased** responses.
+- Design the credential lifecycle in Java applications: issuance, replacement, renewal when permitted, revocation, and error handling.
+- Establish least privilege, observability, and meaningful integration tests.
 
-## 2. Luồng cấp phát và hai danh tính độc lập
+## 2. Issuance Flow and Two Independent Identities
 
 ```mermaid
 sequenceDiagram
     participant A as report-worker (Java)
     participant V as HashiCorp Vault
     participant C as AWS / Azure / GCP
-    A->>V: Xác thực workload (Kubernetes / AppRole / cloud auth)
+    A->>V: Authenticate workload (Kubernetes / AppRole / cloud auth)
     V-->>A: Vault token + policy
     A->>V: GET /v1/aws/creds/report-reader
-    V->>C: Yêu cầu cấp credential theo role cloud
-    C-->>V: Credential / session cloud
-    V-->>A: Credential + lease metadata (nếu có)
-    A->>C: Gọi cloud API bằng credential nhận được
-    Note over A,V: Trước khi hết hạn: renew (nếu hỗ trợ) hoặc lấy bộ mới
-    V->>C: Thu hồi cloud credential khi lease hết hạn/được revoke (nếu hỗ trợ)
+    V->>C: Request credentials for cloud role
+    C-->>V: Cloud credential / session
+    V-->>A: Credential + lease metadata (if any)
+    A->>C: Call cloud API using received credentials
+    Note over A,V: Before expiration: renew (if supported) or request a new set
+    V->>C: Revoke cloud credential when lease expires/is revoked (if supported)
 ```
 
-Trong luồng trên có **hai lớp xác thực**:
+In this flow, there are **two layers of authentication**:
 
-| Lớp | Vai trò | Ví dụ | Kết quả |
+| Layer | Role | Examples | Result |
 | --- | --- | --- | --- |
-| Xác thực **vào Vault** | Chứng minh danh tính của ứng dụng Java | Kubernetes service account, AppRole, AWS IAM auth, Azure MSI auth, GCP auth | **Vault token**, gắn policy và thời hạn riêng |
-| **Cloud secrets engine** | Cấp quyền truy cập dịch vụ cloud cho workload đã được Vault cho phép | `aws/creds/report-reader`, `azure/creds/report-reader`, `gcp/roleset/report-reader/token` | **Cloud credential**, có thời hạn do Vault hoặc cloud provider quản lý tùy loại |
+| Authentication **to Vault** | Proves the Java application's identity | Kubernetes service account, AppRole, AWS IAM auth, Azure MSI auth, GCP auth | **Vault token**, bound to policies and its own TTL |
+| **Cloud secrets engine** | Grants cloud service access to an authorized Vault workload | `aws/creds/report-reader`, `azure/creds/report-reader`, `gcp/roleset/report-reader/token` | **Cloud credential**, with a lifetime managed by Vault or the cloud provider depending on type |
 
-Ví dụ một ứng dụng chạy trên AWS có thể đăng nhập vào Vault bằng AWS IAM auth, nhưng vẫn cần đọc AWS secrets engine để nhận credential *khác* cho nhiệm vụ đọc S3. Thành công khi xác thực vào Vault **không tự cấp** quyền S3 cho ứng dụng.
+For instance, an application running on AWS may log into Vault via AWS IAM auth, yet still read from the AWS secrets engine to receive *different* credentials for reading S3. Successfully authenticating to Vault **does not automatically grant** S3 access to the application.
 
-Vault policy kiểm soát workload **được gọi endpoint nào**. IAM/RBAC của cloud provider kiểm soát credential **làm được gì tại nhà cung cấp**. Cả hai lớp phải đủ chặt: Vault ACL giới hạn role có thể yêu cầu, cloud policy giới hạn hành động và tài nguyên được truy cập.
+Vault policies control **which endpoints** the workload can call. Cloud provider IAM/RBAC controls **what the credential can do at the provider**. Both layers must be tight: Vault ACLs restrict which roles can be requested, and cloud policies restrict permitted actions and target resources.
 
-## 3. So sánh ba cloud secrets engine
+## 3. Comparing Three Cloud Secrets Engines
 
-| Engine | Credential điển hình | Endpoint đọc | Cách quản lý thời hạn/thu hồi |
+| Engine | Typical Credentials | Read Endpoint | Lifetime / Revocation Management |
 | --- | --- | --- | --- |
-| **AWS** | IAM user access key; AWS STS `assumed_role`, `federation_token`, `session_token` | `aws/creds/{role}` hoặc `aws/sts/{role}` | IAM user được Vault xóa khi revoke; STS có hạn dùng của session AWS, thường không gia hạn được |
-| **Azure** | Dynamic service principal hoặc mật khẩu mới cho principal sẵn có | `azure/creds/{role}` | Lease: Vault xóa principal hoặc password liên quan khi revoke; credential thường có thể gia hạn trong giới hạn |
-| **Google Cloud (GCP)** | OAuth2 access token hoặc service account key | `gcp/roleset/{name}/token`, `gcp/roleset/{name}/key` | **Token OAuth2 không có lease** và tự hết hạn; service account key có Vault lease, có thể bị Vault xóa khi revoke |
+| **AWS** | IAM user access key; AWS STS `assumed_role`, `federation_token`, `session_token` | `aws/creds/{role}` or `aws/sts/{role}` | IAM user is deleted by Vault on revoke; STS uses AWS session expiration and is generally non-renewable |
+| **Azure** | Dynamic service principal or new password for an existing principal | `azure/creds/{role}` | Lease-backed: Vault deletes the generated principal or password on revoke; credentials are usually renewable within limits |
+| **Google Cloud (GCP)** | OAuth2 access token or service account key | `gcp/roleset/{name}/token`, `gcp/roleset/{name}/key` | **OAuth2 tokens have no lease** and expire naturally; service account keys carry a Vault lease and can be deleted by Vault on revoke |
 
-Tên mount trong bảng (`aws`, `azure`, `gcp`) là mặc định trong ví dụ. Một hệ thống có thể mount engine dưới tên khác như `aws-prod`. Khi đó đường dẫn phải thay tương ứng; không được dựa vào tên cloud để phỏng đoán mount thực tế.
+The mount names in the table (`aws`, `azure`, `gcp`) are defaults in examples. A system may mount an engine under another name such as `aws-prod`. In that case, paths must be adjusted accordingly; never guess the real mount name from the cloud provider's name.
 
-### Dynamic khác gì static?
+### How Does Dynamic Differ from Static?
 
-- **Dynamic role:** yêu cầu mới tạo một credential hoặc session mới, có vòng đời độc lập với lần yêu cầu trước. Ví dụ Vault tạo IAM user/key mới hoặc Azure service principal mới; STS tạo session mới có thời hạn.
-- **Static role/account:** Vault quản lý credential của một danh tính cloud đã tồn tại, thường xoay vòng secret theo lịch. Ví dụ AWS static role dùng một IAM user cố định; Azure có cơ chế static role tùy phiên bản/edition.
-- **GCP roleset:** thường tạo/quản lý service account khi cấu hình roleset rồi cấp **token hoặc key** từ service account đó. Không mặc định mỗi lần lấy secret sẽ tạo service account mới.
+- **Dynamic role:** a new request creates a fresh credential or session with a lifecycle independent of previous requests. For example, Vault creates a new IAM user/key or a new Azure service principal; STS creates a new time-bounded session.
+- **Static role/account:** Vault manages credentials for a pre-existing cloud identity, typically rotating its secret on a schedule. For example, an AWS static role uses a fixed IAM user; Azure supports static role mechanisms depending on Vault version/edition.
+- **GCP roleset:** typically creates/manages a service account when the roleset is configured, then issues **tokens or keys** from that service account. Do not assume every secret fetch creates a new service account.
 
-Việc lựa chọn phụ thuộc cloud API, RBAC, quota và khả năng thu hồi, không chỉ thuộc tính `ttl` trên Vault.
+Choosing among them depends on cloud APIs, RBAC, quotas, and revocation capabilities—not just the `ttl` property in Vault.
 
-## 4. AWS secrets engine: IAM user và STS session
+## 4. AWS Secrets Engine: IAM Users and STS Sessions
 
-### 4.1. Các credential type
+### 4.1. Credential Types
 
-Vault AWS secrets engine có những loại chính:
+Vault's AWS secrets engine supports these primary types:
 
-| `credential_type` | Cách tạo | Dữ liệu trả về điển hình | Lưu ý |
+| `credential_type` | How It Is Created | Typical Returned Data | Notes |
 | --- | --- | --- | --- |
-| `iam_user` | Tạo IAM user và access key mới | `access_key`, `secret_key` | Có Vault lease; xóa IAM user/key khi revoke, phụ thuộc AWS IAM API |
-| `assumed_role` | Gọi `sts:AssumeRole` | Access key, secret key, `session_token` | Session tự hết hạn theo AWS STS; phù hợp cross-account |
-| `federation_token` | Gọi `sts:GetFederationToken` | Ba trường credential STS | Có ràng buộc về credential gốc của Vault và IAM policy |
-| `session_token` | Gọi `sts:GetSessionToken` | Ba trường credential STS | Quyền kế thừa từ caller; cần xem kỹ quyền nền |
+| `iam_user` | Creates a new IAM user and access key | `access_key`, `secret_key` | Has a Vault lease; deletes IAM user/key on revoke, subject to AWS IAM API |
+| `assumed_role` | Calls `sts:AssumeRole` | Access key, secret key, `session_token` | Session expires naturally via AWS STS; suitable for cross-account access |
+| `federation_token` | Calls `sts:GetFederationToken` | Three STS credential fields | Subject to Vault's root credential and IAM policy constraints |
+| `session_token` | Calls `sts:GetSessionToken` | Three STS credential fields | Inherits caller's permissions; examine underlying privileges carefully |
 
-**Ưu tiên `assumed_role`** cho nhiều workload AWS vì không phải tạo IAM user/key dài hạn cho mỗi tác vụ. Dùng `iam_user` khi dịch vụ cụ thể cần access key của IAM user và phải có quy trình dọn dẹp đảm bảo.
+**Prefer `assumed_role`** for many AWS workloads because it avoids creating long-lived IAM users/keys for every task. Use `iam_user` when a specific service requires an IAM user access key and ensure a reliable cleanup process is in place.
 
-Với AWS STS, credential có TTL theo **session tại AWS**. Một thao tác `vault lease revoke` không nên được xem như bằng chứng chắc chắn rằng mọi AWS STS session đã bị vô hiệu hóa ngay lập tức. Cần dựa trên loại STS, cơ chế AWS hỗ trợ và thời gian hết hạn thực tế; khi bị lộ, phải có playbook ứng phó tương ứng.
+With AWS STS, credentials have an **AWS session** TTL. A `vault lease revoke` operation should not be treated as guaranteed proof that every active AWS STS session is immediately invalidated. Rely on the STS type, AWS-supported mechanisms, and actual expiration time; if compromised, have an incident response playbook ready.
 
-### 4.2. Ví dụ cấu hình cho quản trị viên
+### 4.2. Administrator Configuration Example
 
-Giả sử quản trị viên đã thiết lập quyền IAM và trust policy để Vault có thể gọi `sts:AssumeRole` đối với role `ReportsReadOnly` trong AWS account được chỉ định:
+Suppose an administrator has set up IAM permissions and a trust policy so Vault can call `sts:AssumeRole` on the `ReportsReadOnly` role in the specified AWS account:
 
 ```bash
-# Thực hiện bởi quản trị viên, một lần khi triển khai.
+# Executed by an administrator, once during deployment.
 vault secrets enable -path=aws aws
 
-# Cấu hình region; cơ chế cấp credential nguồn cho Vault
-# (IAM role/workload identity hoặc cách phù hợp) đã được chuẩn bị.
+# Configure region; the source credential mechanism for Vault
+# (IAM role/workload identity or appropriate method) is already prepared.
 vault write aws/config/root region=ap-southeast-1
 
-# Chỉ cho phép Vault role này nhận STS credentials
-# với đúng AWS IAM role đã được duyệt.
+# Allow this Vault role to receive STS credentials
+# only for the approved AWS IAM role.
 vault write aws/roles/report-reader \
   credential_type=assumed_role \
   role_arns="arn:aws:iam::111122223333:role/ReportsReadOnly"
 ```
 
-Địa chỉ ARN và account ID trong ví dụ là giả định, cần thay bằng tài nguyên thực tế. Quyền IAM gắn với `ReportsReadOnly` nên chỉ cho đọc bucket/prefix báo cáo cần thiết; IAM trust policy phải cho phép danh tính của Vault assume role. Không tạo role với quyền `AdministratorAccess` chỉ để tránh cấu hình RBAC.
+The ARN and account ID in the example are placeholders and must be replaced with real resources. IAM permissions attached to `ReportsReadOnly` should only allow reading the required report bucket/prefix; the IAM trust policy must allow Vault's identity to assume the role. Never attach `AdministratorAccess` to avoid configuring RBAC.
 
-Workload được cấp Vault policy phù hợp có thể yêu cầu:
+A workload granted the appropriate Vault policy can request:
 
 ```bash
 vault read aws/creds/report-reader
 ```
 
-Phản hồi gồm các trường như `access_key`, `secret_key`, `session_token` và metadata `lease_id`, `lease_duration`, `lease_renewable` tùy loại credential. Trong một ứng dụng thực, không in phản hồi này ra log, không lưu nó dưới dạng file văn bản hay đưa vào kết quả HTTP.
+The response contains fields like `access_key`, `secret_key`, `session_token`, and metadata `lease_id`, `lease_duration`, `lease_renewable` depending on the credential type. In a real application, never print this response to logs, save it as a plain text file, or include it in HTTP outputs.
 
-Có thể dùng `vault write aws/sts/report-reader ttl=20m` khi role/credential type hỗ trợ tham số `ttl` cho STS. TTL cuối cùng còn phụ thuộc AWS STS, Vault role và các giới hạn của IAM role; client cần quan sát TTL/expiry trả về, không tự coi yêu cầu `20m` là chắc chắn.
+You can use `vault write aws/sts/report-reader ttl=20m` when the role/credential type supports the `ttl` parameter for STS. The final TTL also depends on AWS STS, the Vault role, and IAM role maximums; clients must observe the returned TTL/expiry rather than assuming `20m` is guaranteed.
 
-## 5. Azure secrets engine: service principal được tạo theo lease
+## 5. Azure Secrets Engine: Lease-Backed Service Principals
 
-Azure secrets engine có thể tạo **service principal mới** với role assignment được giới hạn ở một scope (subscription/resource group/resource). Một lựa chọn khác là quản lý mật khẩu cho một service principal đã có sẵn. Trong cả hai trường hợp, credential động được gắn với lease để Vault dọn dẹp.
+The Azure secrets engine can create **new service principals** with role assignments scoped to a subscription/resource group/resource. Another option is managing passwords for an existing service principal. In both cases, dynamic credentials are tied to a lease for Vault cleanup.
 
-### 5.1. Ví dụ role cho một resource group
+### 5.1. Role Example for a Resource Group
 
-Ví dụ minh họa dành cho quản trị viên (engine `azure` đã được kết nối tới Microsoft Entra ID, có quyền Graph/Azure RBAC cần thiết):
+Illustrative example for an administrator (the `azure` engine is already connected to Microsoft Entra ID with the required Graph/Azure RBAC permissions):
 
 ```bash
-# Quản trị viên thiết lập role với phạm vi resource group được chọn.
-# Ví dụ sử dụng role Reader để đọc metadata.
+# Administrator defines a role scoped to the target resource group.
+# Example uses the Reader role to inspect metadata.
 vault write azure/roles/report-reader \
   ttl=1h \
   azure_roles=-<<EOF
@@ -135,13 +135,13 @@ vault write azure/roles/report-reader \
 ]
 EOF
 
-# Workload đọc từ endpoint đã được cấp quyền.
+# Workload reads from the authorized endpoint.
 vault read azure/creds/report-reader
 ```
 
-Đoạn lệnh chỉ mô tả role và cách đọc; các bước kết nối Vault plugin với Azure, cấu hình quyền quản trị và tenant/subscription nằm trong phần triển khai hạ tầng. Giá trị `<subscription-id>` cần thay bằng subscription thực tế.
+This snippet describes only the role and read call; connecting the Vault plugin to Azure, configuring admin permissions, and setting tenant/subscription belong to infrastructure deployment. Replace `<subscription-id>` with the real subscription ID.
 
-Phản hồi từ `azure/creds/report-reader` thường có:
+The response from `azure/creds/report-reader` typically contains:
 
 ```text
 lease_id        azure/creds/report-reader/<lease-id>
@@ -151,23 +151,23 @@ client_id       <generated-app-id>
 client_secret   <generated-secret>
 ```
 
-`client_id` và `client_secret` là **credential Azure**, không phải Vault token. Ứng dụng Java có thể đưa chúng vào Azure Identity SDK để lấy access token cho Azure API. Khi lease bị revoke hoặc hết hạn, Vault xóa service principal động hoặc mật khẩu do Vault tạo, tùy cấu hình role; cloud có thể có **độ trễ đồng bộ quyền**. Không nên giả định IAM/RBAC thay đổi tức thời trong mọi vùng Azure.
+`client_id` and `client_secret` are **Azure credentials**, not a Vault token. A Java application can pass them to the Azure Identity SDK to acquire access tokens for Azure APIs. When the lease is revoked or expires, Vault deletes the dynamic service principal or Vault-created password depending on the role config; the cloud may experience **permission propagation delay**. Do not assume IAM/RBAC changes take effect instantaneously across all Azure regions.
 
-**Phân biệt:** các endpoint Azure static role và cấp OAuth token trực tiếp có thể phụ thuộc Vault version/edition. Không dùng nhầm vòng đời của **OAuth access token** (thường tự hết hạn và không có Vault lease) với vòng đời của **Azure dynamic service principal credential** có lease.
+**Distinction:** Azure static role endpoints and direct OAuth token issuance may depend on Vault version/edition. Do not confuse the lifecycle of an **OAuth access token** (which usually expires naturally without a Vault lease) with that of a leased **Azure dynamic service principal credential**.
 
-## 6. Google Cloud secrets engine: token và service account key khác nhau
+## 6. Google Cloud Secrets Engine: Tokens and Service Account Keys Differ
 
-GCP engine có thể quản lý **roleset**, **static account** hoặc **impersonated account**. Khi Vault role/roleset được thiết lập với scope và IAM bindings phù hợp, ứng dụng có thể lấy OAuth2 token hoặc private key của service account.
+The GCP engine can manage a **roleset**, **static account**, or **impersonated account**. Once a Vault role/roleset is set up with appropriate scopes and IAM bindings, applications can obtain OAuth2 tokens or service account private keys.
 
-### 6.1. OAuth2 access token: hết hạn tự nhiên, không có lease
+### 6.1. OAuth2 Access Tokens: Expire Naturally, No Lease
 
-Với một roleset đã cấu hình `secret_type=access_token`, workload đọc:
+With a roleset configured as `secret_type=access_token`, the workload reads:
 
 ```bash
 vault read gcp/roleset/report-reader/token
 ```
 
-Response `data` có các trường tương tự:
+The response `data` contains fields like:
 
 ```json
 {
@@ -177,41 +177,41 @@ Response `data` có các trường tương tự:
 }
 ```
 
-Ví dụ `expires_at_seconds` là Unix timestamp minh họa, không phải cam kết giờ hết hạn của một lần cấp phát thực. **Access token GCP này không renewable, không revocable và không có Vault lease**, thông thường có thời gian sống tối đa khoảng một giờ theo chính sách GCP API. Ứng dụng cần thay token mới khi gần hết hạn. Không gọi `vault lease renew` hoặc `vault lease revoke` trên một `lease_id` tự dựng vì token response không chứa lease như key response.
+The `expires_at_seconds` example is an illustrative Unix timestamp, not a guaranteed expiration time for an actual issuance. **This GCP access token is not renewable, not revocable, and has no Vault lease**; it typically has a maximum lifetime of around one hour per GCP API policy. The application must fetch a fresh token before expiration. Never call `vault lease renew` or `vault lease revoke` on a fabricated `lease_id`, because the token response does not contain a lease like a key response does.
 
-Điểm quan trọng về bảo mật: thu hồi Vault token hoặc xóa quyền đọc endpoint **ngăn việc lấy token GCP mới**, nhưng không đảm bảo token OAuth2 đã phát hành lập tức mất hiệu lực. Rủi ro còn tồn tại cho tới khi token hết hạn hoặc bên cung cấp xử lý theo cơ chế của họ.
+Important security point: revoking the Vault token or removing endpoint read permissions **prevents obtaining new GCP tokens**, but does not guarantee that already-issued OAuth2 tokens are immediately invalidated. Risk persists until the token expires or the provider enforces revocation through its own mechanisms.
 
-### 6.2. Service account key: Vault lease quản lý khóa cloud
+### 6.2. Service Account Keys: Vault Lease Manages Cloud Keys
 
-Với roleset cấu hình `secret_type=service_account_key`, đọc:
+With a roleset configured as `secret_type=service_account_key`, read:
 
 ```bash
 vault read gcp/roleset/report-key/key
 ```
 
-Response gồm `private_key_data` (chuỗi **Base64** của dữ liệu private key/service account JSON), `lease_id`, `lease_duration` và `renewable`. Khi lease hết hạn hoặc được revoke, Vault yêu cầu GCP **xóa service account key** liên quan.
+The response includes `private_key_data` (a **Base64** string of the service account private key JSON), `lease_id`, `lease_duration`, and `renewable`. When the lease expires or is revoked, Vault instructs GCP to **delete the corresponding service account key**.
 
-Một service account có giới hạn số khóa được phép tạo; tạo liên tục key mới mà không thu hồi key cũ có thể dẫn tới quota error. Thông thường nên ưu tiên token ngắn hạn hoặc workload identity federation khi có thể, và chỉ dùng key nếu SDK/workflow thực sự yêu cầu. Nếu phải decode `private_key_data`, làm trong bộ nhớ và quản lý vòng đời an toàn; không ghi JSON private key vào filesystem dùng chung.
+A service account has a quota on the number of keys it can hold; continuously creating new keys without revoking old ones can trigger quota errors. Prefer short-lived tokens or workload identity federation whenever possible, and only use keys when the SDK/workflow truly requires them. If you must decode `private_key_data`, do so in memory with secure lifecycle handling; never write the private key JSON to a shared filesystem.
 
-### 6.3. Chọn endpoint đúng loại credential
+### 6.3. Choosing the Right Credential Endpoint
 
-| Trường hợp | Endpoint | Dấu hiệu thời hạn |
+| Case | Endpoint | Lifetime Indicator |
 | --- | --- | --- |
-| GCP roleset cấp OAuth token | `gcp/roleset/{name}/token` | `token_ttl`, `expires_at_seconds`, **không có lease** |
-| GCP static-account cấp OAuth token | `gcp/static-account/{name}/token` | Tương tự, không lease |
-| GCP impersonated account cấp OAuth token | `gcp/impersonated-account/{name}/token` | Tương tự, không lease |
-| GCP roleset cấp service account key | `gcp/roleset/{name}/key` | `lease_id`, `lease_duration`, `renewable` |
-| GCP static-account cấp service account key | `gcp/static-account/{name}/key` | Có Vault lease |
+| GCP roleset issuing OAuth token | `gcp/roleset/{name}/token` | `token_ttl`, `expires_at_seconds`, **no lease** |
+| GCP static-account issuing OAuth token | `gcp/static-account/{name}/token` | Same, no lease |
+| GCP impersonated account issuing OAuth token | `gcp/impersonated-account/{name}/token` | Same, no lease |
+| GCP roleset issuing service account key | `gcp/roleset/{name}/key` | `lease_id`, `lease_duration`, `renewable` |
+| GCP static-account issuing service account key | `gcp/static-account/{name}/key` | Has a Vault lease |
 
-Một số đường dẫn cũ như `gcp/token/{roleset}` và `gcp/key/{roleset}` là legacy/deprecated trong API hiện hành. Ưu tiên endpoint gắn rõ `roleset`, `static-account` hoặc `impersonated-account` để tránh nhầm lẫn.
+Older paths such as `gcp/token/{roleset}` and `gcp/key/{roleset}` are legacy/deprecated in the current API. Prefer endpoints explicitly specifying `roleset`, `static-account`, or `impersonated-account` to avoid confusion.
 
-## 7. Đọc credential bằng Spring Vault
+## 7. Reading Credentials with Spring Vault
 
-Spring Vault có `VaultOperations.read(String path)`, được triển khai bởi `VaultTemplate`. Đây là cách tương tác phổ quát với các engine cloud khi không có API `opsForCloud()` chuyên biệt cho từng provider. Phản hồi `VaultResponse` cung cấp `data` và metadata lease.
+Spring Vault provides `VaultOperations.read(String path)`, implemented by `VaultTemplate`. This is the general way to interact with cloud engines when there is no provider-specific `opsForCloud()` API. The `VaultResponse` returns `data` and lease metadata.
 
-Giả sử ứng dụng đã có bean `VaultOperations`, TLS, Vault namespace (nếu có), và cơ chế xác thực workload phù hợp. Mã sau dùng Java 17, minh họa lấy AWS STS credential và metadata mà không ghi secret vào log.
+Assume the application already has a `VaultOperations` bean, TLS, Vault namespace (if applicable), and appropriate workload authentication. The following Java 17 code illustrates fetching AWS STS credentials and metadata without logging secrets.
 
-### 7.1. Service đọc AWS STS credentials
+### 7.1. Service Reading AWS STS Credentials
 
 ```java
 import org.springframework.stereotype.Service;
@@ -268,7 +268,7 @@ public class AwsReportCredentialsService {
             Duration leaseDuration,
             boolean renewable
     ) {
-        // Tránh record.toString() mặc định làm lộ secret trong log.
+        // Override default record.toString() to avoid leaking secrets in logs.
         @Override
         public String toString() {
             return "AwsCredentials[redacted]";
@@ -277,17 +277,17 @@ public class AwsReportCredentialsService {
 }
 ```
 
-Ở ví dụ này, role AWS **bắt buộc** được cấu hình là `assumed_role` hoặc một loại STS trả về `session_token`. Nếu chuyển sang `credential_type=iam_user`, thường **không có** session token và phải sử dụng một DTO khác; không tự điền chuỗi giả cho field đó.
+In this example, the AWS role **must** be configured as `assumed_role` or an STS type that returns `session_token`. If switched to `credential_type=iam_user`, there is normally **no** session token and you must use a different DTO; never fabricate a dummy string for that field.
 
-`leaseId` là metadata để quản lý lease trong Vault, **không phải cloud access key** và cũng không phải Vault login token. `leaseDuration` là thời lượng lease tính từ lúc được cấp, không phải một ngày giờ tuyệt đối; ứng dụng phải trừ thời gian mạng, thời gian khởi tạo client và khoảng an toàn khi quyết định làm mới.
+`leaseId` is metadata for managing the lease in Vault—**it is not a cloud access key** and not a Vault login token. `leaseDuration` is the lease duration from issuance, not an absolute timestamp; the application must subtract network latency, client initialization time, and a safety margin when scheduling refreshes.
 
-Ví dụ AWS SDK for Java v2 có thể tạo credential provider từ kết quả trên:
+With AWS SDK for Java v2, you can construct a credentials provider from the result above:
 
 ```java
 import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 
-// credentials lấy từ AwsReportCredentialsService.fetch().
+// credentials obtained from AwsReportCredentialsService.fetch().
 var aws = AwsSessionCredentials.create(
         credentials.accessKey(),
         credentials.secretKey(),
@@ -295,15 +295,15 @@ var aws = AwsSessionCredentials.create(
 
 var provider = StaticCredentialsProvider.create(aws);
 
-// Gắn provider với client AWS SDK. Khi credentials hết hạn,
-// phải xây dựng/hoán đổi provider hoặc client theo chiến lược rotation.
+// Attach provider to the AWS SDK client. When credentials expire,
+// rebuild/swap the provider or client according to your rotation strategy.
 ```
 
-**Chú ý:** `StaticCredentialsProvider` không tự đi lấy bộ credential mới từ Vault khi thời hạn hết. Đối với workload sống lâu, cần một provider có khả năng refresh an toàn, hoặc một vòng đời client có thể thay thế atomically. Tránh tạo lại credential mỗi request nghiệp vụ; mỗi lần `VaultOperations.read(PATH)` với endpoint động có thể tạo **một secret/lease mới**.
+**Attention:** `StaticCredentialsProvider` does not automatically fetch new credentials from Vault upon expiration. For long-running workloads, you need a provider capable of safe refreshing or a client lifecycle that swaps atomically. Avoid re-issuing credentials on every business request; each call to `VaultOperations.read(PATH)` on a dynamic endpoint can create **a new secret/lease**.
 
-### 7.2. Đọc GCP access token không có lease
+### 7.2. Reading Non-Leased GCP Access Tokens
 
-Trong GCP token response, dữ liệu về hạn dùng nằm ở `data.expires_at_seconds`, không ở `response.getLeaseId()`.
+In a GCP token response, expiration data lives in `data.expires_at_seconds`, not in `response.getLeaseId()`.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -353,11 +353,11 @@ public class GcpAccessTokenService {
 }
 ```
 
-Mã này **không tìm `lease_id`** vì endpoint access token không cấp Vault lease. Kiểm tra `expiresAt` trước mỗi giai đoạn công việc quan trọng; lấy token mới sớm một khoảng an toàn, ví dụ vài phút, thay vì đợi yêu cầu cloud API đầu tiên nhận `401`. Đồng hồ của máy chạy ứng dụng phải được đồng bộ.
+This code **does not look for `lease_id`** because the access token endpoint does not issue a Vault lease. Check `expiresAt` before every critical phase of work; fetch a new token with a safety buffer (for example, a few minutes early) rather than waiting for the first cloud API call to fail with `401`. Application host clocks must be synchronized.
 
-### 7.3. Đọc Azure dynamic client secret
+### 7.3. Reading Azure Dynamic Client Secrets
 
-Với Azure, thao tác Spring Vault tương tự:
+For Azure, the Spring Vault operation is similar:
 
 ```java
 VaultResponse response = vaultOperations.read("azure/creds/report-reader");
@@ -374,17 +374,17 @@ String leaseId = response.getLeaseId();
 long leaseTtlSeconds = response.getLeaseDuration();
 boolean renewable = response.isRenewable();
 
-// Kiểm tra clientId/clientSecret trước khi cấp cho Azure Identity SDK.
-// Quản lý lease và việc thay credential bằng vòng đời ứng dụng.
+// Validate clientId/clientSecret before passing to the Azure Identity SDK.
+// Manage lease and credential replacement via the application lifecycle.
 ```
 
-Ví dụ rút gọn để thấy schema; code sản xuất phải kiểm tra `clientId`/`clientSecret` không null/rỗng, xử lý lỗi cấu hình và thực hiện thay credential đồng bộ với client Azure. Azure Identity SDK còn có thể tạo **access token riêng** từ client secret: hạn dùng của access token này có thể khác hạn dùng lease của service principal credential, nên không được đánh đồng hai thời hạn.
+This example is abbreviated to show the schema; production code must verify `clientId`/`clientSecret` are non-null/non-blank, handle config errors, and synchronize credential replacement with the Azure client. The Azure Identity SDK may also mint **its own access tokens** from the client secret: those access tokens may have a different lifetime than the service principal credential lease, so never conflate the two lifetimes.
 
-## 8. TTL, lease, renew, revoke và rotation
+## 8. TTL, Lease, Renew, Revoke, and Rotation
 
-### 8.1. Các trường quan trọng
+### 8.1. Key Fields
 
-Một dynamic secret có lease thường được Vault trả về dưới dạng:
+A leased dynamic secret is typically returned by Vault in the form:
 
 ```json
 {
@@ -398,57 +398,57 @@ Một dynamic secret có lease thường được Vault trả về dưới dạn
 }
 ```
 
-- `lease_id`: định danh lease để quản lý, audit, renew/revoke khi có quyền.
-- `lease_duration`: TTL **tính bằng giây** ở thời điểm trả về.
-- `renewable`: liệu **Vault** cho phép xin gia hạn lease. Nó không bảo đảm luôn được gia hạn: còn phụ thuộc `max_ttl`, credential type, provider và trạng thái token.
-- `data`: cloud credential cần bảo vệ như bí mật. Không suy ra có lease chỉ vì object `data` có token/key.
+- `lease_id`: lease identifier used for management, auditing, and renew/revoke when permitted.
+- `lease_duration`: TTL **in seconds** at the moment of return.
+- `renewable`: whether **Vault** permits requesting a lease renewal. It does not guarantee indefinite renewal: `max_ttl`, credential type, provider, and token status still apply.
+- `data`: the cloud credential, which must be protected as a secret. Do not infer the presence of a lease simply because `data` contains a token/key.
 
-Ngoài lease, một ứng dụng có thể có **ít nhất ba hạn dùng** cần theo dõi: (1) Vault login token, (2) Vault secret lease, (3) cloud session/token do AWS/Azure/GCP quy định. Hạn dùng **ngắn nhất còn hiệu lực** thường giới hạn khả năng thực hiện nhiệm vụ.
+Beyond the lease, an application may have **at least three lifetimes** to track: (1) Vault login token, (2) Vault secret lease, and (3) cloud session/token enforced by AWS/Azure/GCP. The **shortest remaining valid lifetime** generally governs how long work can proceed.
 
-### 8.2. Quan sát và quản lý lease bằng CLI
+### 8.2. Inspecting and Managing Leases via CLI
 
-Các lệnh sau cần quyền tương ứng trên `sys/leases` và chỉ dùng trên **lease thuộc môi trường kiểm thử hoặc job mà bạn sở hữu**:
+The following commands require appropriate permissions on `sys/leases` and should only be used on **leases in test environments or belonging to jobs you own**:
 
 ```bash
-# Biết lease_id từ lần đọc secret, không tự tạo bằng chuỗi giả.
+# Obtain lease_id from a secret read; do not invent placeholder strings.
 vault lease lookup "$LEASE_ID"
 
-# Chỉ thử gia hạn khi response có renewable=true
-# và loại credential hỗ trợ gia hạn.
+# Only attempt renewal when the response has renewable=true
+# and the credential type supports renewal.
 vault lease renew "$LEASE_ID"
 
-# Chủ động yêu cầu thu hồi secret trước hạn.
+# Proactively revoke a secret before expiration.
 vault lease revoke "$LEASE_ID"
 ```
 
-Với STS hoặc GCP OAuth2 token **không renewable**, cách đúng là **yêu cầu bộ credential mới** trước khi hết hạn. Với dynamic credential có lease renewable, việc gia hạn có thể giữ nguyên credential trong giới hạn đã đặt; khi hết `max_ttl` hoặc renewal thất bại, cần chuyển sang credential mới.
+For STS or **non-renewable** GCP OAuth2 tokens, the right approach is to **request a new credential set** before expiration. For dynamic credentials with renewable leases, renewal can keep the same credential active within configured limits; when reaching `max_ttl` or if renewal fails, switch to a new credential.
 
-**Không dùng `vault lease revoke` như chứng nhận tuyệt đối rằng mọi cloud API từ chối credential ngay tại mili-giây đó.** Provider có thể có độ trễ cập nhật IAM, session/token tồn tại độc lập hoặc hạn chế thu hồi. Xác thực hành vi ở cloud theo loại credential.
+**Do not treat `vault lease revoke` as absolute proof that every cloud API rejects the credential at that exact millisecond.** Providers may have IAM propagation delays, independent session/token lifecycles, or revocation constraints. Verify cloud behavior per credential type.
 
-### 8.3. Lịch refresh thực tế cho Java service
+### 8.3. Practical Refresh Schedule for a Java Service
 
-Một chu kỳ an toàn cho job chạy lâu:
+A safe lifecycle for long-running jobs:
 
-1. **Cấp phát:** đọc secret qua Vault, ghi lại lúc nhận và thời hạn/lease metadata; kiểm tra schema và quyền truy cập thử nếu phù hợp.
-2. **Sử dụng:** dựng cloud SDK client/provider từ credential **chỉ trong bộ nhớ**, giới hạn quyền cloud và không chia sẻ qua log.
-3. **Làm mới sớm:** khi gần hết hạn, nếu renewable thì thử renew theo contract; nếu không thì **request credential mới**.
-4. **Chuyển đổi:** xây cloud SDK client/provider mới, xác minh có thể gọi dịch vụ, rồi chuyển request mới sang client mới một cách an toàn.
-5. **Dọn dẹp:** đóng hoặc ngừng sử dụng client cũ; revoke lease cũ khi phù hợp, hiểu rõ giới hạn revoke từ cloud provider.
-6. **Ứng phó lỗi:** retry có giới hạn với backoff/jitter, không tạo hàng loạt lease mới trong vòng lặp; phát cảnh báo nếu không còn đủ thời gian trước hết hạn.
+1. **Acquire:** read the secret via Vault, recording acquisition time and TTL/lease metadata; validate schema and perform a lightweight access check if appropriate.
+2. **Use:** build the cloud SDK client/provider from credentials **only in memory**, limit cloud permissions, and never share via logs.
+3. **Refresh early:** as expiration approaches, try renewing if renewable per contract; otherwise **request new credentials**.
+4. **Cutover:** construct a new cloud SDK client/provider, verify it can invoke the service, and safely route new requests to the new client.
+5. **Cleanup:** close or retire the old client; revoke the old lease when appropriate, understanding cloud provider revocation limits.
+6. **Error handling:** use bounded retries with backoff/jitter, avoid spawning floods of new leases in a loop, and alert if insufficient time remains before expiration.
 
-Để tránh nhiều thread cùng gọi Vault, đặt một nơi quản lý credential và dùng cơ chế single-flight/lock khi refresh. Thời điểm refresh cần tính đến **clock skew**, độ trễ cấp phát credential, IAM propagation và network jitter. Với ứng dụng dùng cơ chế lifecycle của Spring Vault, `SecretLeaseContainer` có thể giúp theo dõi và renew/rotate dynamic leased secrets theo cấu hình; phải kiểm tra backend và loại credential được hỗ trợ, và không áp dụng container giả định cho GCP OAuth token vốn không có lease.
+To prevent multiple threads from calling Vault concurrently, centralize credential management and use single-flight/locking during refresh. Refresh timing must account for **clock skew**, credential issuance latency, IAM propagation, and network jitter. For applications using Spring Vault lifecycle management, `SecretLeaseContainer` can help track and renew/rotate dynamic leased secrets as configured; verify supported backends and credential types, and do not blindly apply it to non-leased GCP OAuth tokens.
 
-Lưu ý `VaultTemplate.read()` là API đọc một lần. Chỉ gọi hàm này **không tự cấu hình lịch refresh**, không tự gia hạn cloud credential và không tự cập nhật AWS/Azure/GCP SDK provider.
+Note that `VaultTemplate.read()` is a one-shot read API. Calling this method alone **does not schedule refreshes**, does not renew cloud credentials, and does not update AWS/Azure/GCP SDK providers.
 
-### 8.4. Token Vault hết hạn ảnh hưởng thế nào?
+### 8.4. How Does Vault Token Expiration Affect Leases?
 
-Lease động thường gắn với session/token đã xin secret. Khi token cha bị thu hồi hoặc hết hạn, lease liên quan có thể bị Vault thu hồi theo quan hệ quản lý lease. **Cloud credential đã phát hành** vẫn có thể chịu cơ chế thu hồi riêng của provider; ví dụ token GCP không có lease tiếp tục sống đến khi hết hạn tự nhiên.
+Dynamic leases are typically tied to the session/token that requested the secret. When the parent token is revoked or expires, associated leases may be revoked by Vault under lease ownership rules. **Already-issued cloud credentials** remain subject to provider-specific revocation behavior; for instance, non-leased GCP tokens continue working until natural expiration.
 
-Hãy cấu hình Spring Vault session management (ví dụ đăng nhập lại Kubernetes auth/AppRole khi cần, TLS hợp lệ), thay vì đặt Vault root token tĩnh vào ứng dụng. Trong job tồn tại nhiều giờ, cần kiểm tra đồng thời cả thời hạn đăng nhập Vault và thời hạn cloud credential.
+Configure Spring Vault session management (e.g., Kubernetes auth/AppRole re-authentication as needed, valid TLS) instead of embedding static Vault root tokens in the application. In jobs running for many hours, test both Vault login expiration and cloud credential expiration together.
 
-## 9. Phân quyền tối thiểu cho workload
+## 9. Least Privilege for Workloads
 
-Một policy Vault HCL chỉ cho Java report worker đọc role AWS, Azure và GCP **đã được quản trị viên cho phép**:
+A Vault HCL policy allowing the Java report worker to read only the **administrator-approved** AWS, Azure, and GCP roles:
 
 ```hcl
 path "aws/creds/report-reader" {
@@ -464,82 +464,82 @@ path "gcp/roleset/report-reader/token" {
 }
 ```
 
-Trong sản xuất, chỉ giữ **những path thật sự được ứng dụng sử dụng**. Không cấp `list` hoặc `update` trên toàn `aws/*`, `azure/*` hay `gcp/*` chỉ vì cần một role. Tránh cấp cho workload quyền cấu hình engine như `aws/config/root`, `azure/config` hoặc `gcp/config`.
+In production, keep **only the paths actually used by the application**. Never grant `list` or `update` across all of `aws/*`, `azure/*`, or `gcp/*` just because one role is needed. Avoid granting workloads engine configuration permissions such as `aws/config/root`, `azure/config`, or `gcp/config`.
 
-Một mô hình phân quyền hữu ích:
+A useful permission separation model:
 
-| Danh tính | Quyền Vault | Quyền cloud |
+| Identity | Vault Permissions | Cloud Permissions |
 | --- | --- | --- |
-| Quản trị nền tảng | Quản lý mount, role, cấu hình tích hợp cloud và policy | Quyền tạo/điều phối IAM/RBAC theo quy trình |
-| `report-worker` | Chỉ đọc endpoint cấp credential của `report-reader` | Chỉ đọc resource báo cáo qua credential được cấp |
-| Job vận hành lease | Chỉ renew/revoke những lease cần quản lý, nếu được phép | Không cần quyền admin cloud từ ứng dụng |
-| Người làm QA | Role và cloud tài nguyên kiểm thử riêng | Không truy cập dữ liệu production |
+| Platform administrator | Manage mounts, roles, cloud integration configs, and policies | Permissions to create/govern IAM/RBAC per procedure |
+| `report-worker` | Read-only on credential issuance endpoints for `report-reader` | Read-only on report resources via issued credentials |
+| Lease operations job | Renew/revoke only target leases if permitted | No cloud admin privileges from the app |
+| QA engineer | Dedicated test roles and test cloud resources | No access to production data |
 
-Có thể dùng response wrapping để giảm việc phát tán credential trong các luồng giao nhận có trung gian, nếu kiến trúc cần. Dù dùng cơ chế nào, Vault token, AWS secret key, Azure client secret, GCP service account key và GCP OAuth token **đều phải được xem là thông tin nhạy cảm**. Không gửi các giá trị này vào log, trace, exception, URL query, metrics label, commit hay kết quả API công khai.
+Response wrapping can be used to reduce credential exposure across intermediary handoffs if required by the architecture. Regardless of mechanism, Vault tokens, AWS secret keys, Azure client secrets, GCP service account keys, and GCP OAuth tokens **must all be treated as sensitive secrets**. Never send these values into logs, traces, exceptions, URL query parameters, metric labels, commits, or public API outputs.
 
-## 10. Xử lý lỗi và giám sát
+## 10. Error Handling and Monitoring
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Vault `403 permission denied` | Sai Vault role/policy, workload auth token không có quyền path | Kiểm tra Vault identity/policy và endpoint; không thay bằng root token |
-| Vault `404` hoặc dữ liệu trống | Sai mount, role chưa cấu hình hoặc endpoint dùng legacy path | Đối chiếu tên mount/role và loại secret |
-| Vault `429`/`5xx` hoặc timeout | Rate limit, Vault HA/network hoặc cloud provider lỗi | Retry có giới hạn, backoff/jitter và cảnh báo |
-| Vault trả được secret nhưng AWS `AccessDenied` | AWS IAM role policy, trust policy, bucket policy hoặc session constraint sai | Kiểm tra quyền cloud thực tế, không nâng quyền bừa bãi |
-| AWS `ExpiredToken` / GCP `401` | Cloud credential hết hạn, đồng hồ lệch hoặc SDK giữ credential cũ | Cấp mới sớm, đổi provider/client, đồng bộ đồng hồ |
-| Azure credential được cấp nhưng API vẫn từ chối | RBAC propagation chậm hoặc scope/role assignment không đúng | Kiểm tra scope; retry có giới hạn cho lỗi mới tạo role, không kéo dài vô hạn |
-| GCP key issuance thất bại | Đạt quota số key hoặc thiếu quyền service account key admin | Thu hồi key không còn dùng; xem lại chọn token thay key |
-| `lease renew` thất bại | Lease không renewable, đã hết hạn, vượt max TTL hoặc thiếu ACL | Không loop renew vô hạn; xin bộ credential mới nếu loại secret hỗ trợ |
-| Cloud vẫn chấp nhận credential sau revoke | Cơ chế STS/OAuth không thu hồi ngay hoặc IAM propagation | Kiểm tra giới hạn revoke của cloud; dựa vào TTL và quy trình phản ứng sự cố |
+| Vault `403 permission denied` | Wrong Vault role/policy, workload auth token lacks path permission | Verify Vault identity/policy and endpoint; never replace with a root token |
+| Vault `404` or empty data | Wrong mount, unconfigured role, or legacy endpoint path | Cross-check mount/role names and secret type |
+| Vault `429`/`5xx` or timeout | Rate limiting, Vault HA/network issue, or cloud provider error | Bounded retries with backoff/jitter and alerting |
+| Vault returns secret but AWS `AccessDenied` | Faulty AWS IAM role policy, trust policy, bucket policy, or session constraint | Inspect actual cloud permissions; do not escalate privileges blindly |
+| AWS `ExpiredToken` / GCP `401` | Cloud credential expired, clock skew, or SDK caching old credential | Refresh earlier, swap provider/client, synchronize clocks |
+| Azure credential issued but API rejects | Slow RBAC propagation or wrong scope/role assignment | Verify scope; use bounded retries for newly created roles, never infinite loops |
+| GCP key issuance fails | Key quota reached or missing service account key admin permission | Revoke unused keys; reconsider using tokens instead of keys |
+| `lease renew` fails | Lease is non-renewable, expired, past max TTL, or missing ACL | Do not loop renewals infinitely; request new credentials if supported |
+| Cloud still accepts credential after revoke | STS/OAuth does not revoke immediately, or IAM propagation delay | Account for cloud revocation limits; rely on TTL and incident response playbooks |
 
-Các metric nên theo dõi:
+Metrics to track:
 
-- Số lần đọc secret theo **engine và role** (không gắn access key/client secret).
-- Tỷ lệ cấp phát thành công/thất bại, latency Vault và cloud, retry count.
-- Thời gian còn lại đến khi token/lease hết hạn, số lần renew thành công, số lần rotation thất bại.
-- Số credential/key chưa được dọn dẹp, quota cloud, các sự kiện revoke bị lỗi.
-- Số lỗi `401`/`403` từ cloud API ngay sau khi cấp phát hoặc sau lần refresh.
+- Secret read count by **engine and role** (never attach access keys/client secrets).
+- Issuance success/failure rates, Vault and cloud latency, retry counts.
+- Remaining time until token/lease expiration, successful renewals, failed rotations.
+- Uncleaned credentials/keys, cloud quotas, and failed revocation events.
+- `401`/`403` errors from cloud APIs immediately after issuance or refresh.
 
-Đặc biệt, một retry trên `aws/creds/report-reader` hoặc `azure/creds/report-reader` có thể **tạo thêm một dynamic credential mới**. Nếu request đầu đã thành công nhưng response bị mất do timeout, lần retry có thể tạo thêm một lease. Để tránh rò rỉ credential và quota exhaustion, hãy giới hạn số lần thử, theo dõi lease đã cấp, quản lý cleanup và dùng khoảng thời gian retry hợp lý.
+In particular, a retry on `aws/creds/report-reader` or `azure/creds/report-reader` can **create an additional dynamic credential**. If the first request succeeded on Vault but the response was lost due to a timeout, the retry creates another lease. To prevent credential leaks and quota exhaustion, bound retry attempts, track issued leases, manage cleanup, and use sensible retry intervals.
 
-## 11. Kiểm thử tích hợp với Vault và cloud sandbox
+## 11. Integration Testing with Vault and Cloud Sandboxes
 
-Nên kiểm thử ứng dụng Java với Vault thật trong môi trường cô lập và cloud sandbox/tài khoản thử nghiệm có tài nguyên giới hạn. Kết hợp kiểm thử contract Vault response với một phép gọi cloud API có quyền tối thiểu; chỉ mock `VaultOperations` thì chưa phát hiện được sai IAM trust, RBAC propagation hay thời hạn thực tế của token.
+Test Java applications against a real Vault instance in an isolated environment and a cloud sandbox/test account with limited resources. Combine Vault response contract tests with a minimal-privilege cloud API call; mocking `VaultOperations` alone will not catch wrong IAM trust policies, RBAC propagation delays, or real token lifetimes.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| Workload hợp lệ đọc `aws/creds/report-reader` | Trả được ba trường AWS STS cần thiết và metadata lease; cloud SDK đọc được resource thử nghiệm |
-| Workload dùng Vault role khác | Vault từ chối đọc endpoint được bảo vệ bằng ACL |
-| Role AWS chỉ đọc S3 prefix `reports/` | Đọc được đối tượng cho phép; ghi/xóa hoặc đọc prefix ngoài phạm vi bị từ chối |
-| Azure dynamic principal được tạo | `client_id`/`client_secret` dùng được trong scope, role ngoài scope bị từ chối |
-| Azure lease được revoke trong sandbox | Cloud principal/password do Vault tạo được dọn theo contract; kiểm tra độ trễ thực tế |
-| GCP access token | Có `expires_at_seconds`, **không có lease**, hệ thống chủ động lấy token mới trước hết hạn |
-| GCP service account key | Có `lease_id`; sau revoke, key bị xóa và cloud API không còn chấp nhận theo cơ chế GCP |
-| Clock gần TTL | Java service hoán đổi credential/provider trước khi request cloud hết hiệu lực |
-| Lỗi mạng giữa lúc lấy credential | Ứng dụng retry hữu hạn, không tiết lộ secret trong error/log |
-| Nhiều thread refresh cùng lúc | Không tạo thừa hàng loạt lease và không dùng credential đã hết hạn |
+| Valid workload reads `aws/creds/report-reader` | Returns the three required AWS STS fields and lease metadata; cloud SDK reads test resource |
+| Workload uses another Vault role | Vault denies reading the ACL-protected endpoint |
+| AWS role restricted to S3 prefix `reports/` | Allowed objects can be read; write/delete or out-of-scope prefixes are denied |
+| Azure dynamic principal created | `client_id`/`client_secret` work within scope; out-of-scope roles are denied |
+| Azure lease revoked in sandbox | Vault-created cloud principal/password is cleaned up per contract; check actual delay |
+| GCP access token | Has `expires_at_seconds`, **no lease**; system proactively fetches a fresh token before expiration |
+| GCP service account key | Has `lease_id`; after revoke, key is deleted and rejected by cloud API per GCP behavior |
+| Clock near TTL | Java service swaps credential/provider before cloud requests fail |
+| Network error mid-fetch | Application performs bounded retries and exposes no secrets in errors/logs |
+| Concurrent refresh threads | No burst of duplicate leases created and no expired credentials used |
 
-Một kiểm thử theo trình tự cho AWS có thể: (1) cấu hình một Vault role chỉ cho đọc một bucket thử nghiệm; (2) cấp credential STS và gọi S3 thành công; (3) xác minh thao tác ghi bị từ chối; (4) rút ngắn TTL thích hợp trong sandbox; (5) đợi credential cũ hết hiệu lực, sau đó cho service lấy mới và xác nhận đọc S3 lại thành công. Không chạy kiểm thử hết hạn bằng cách thay đồng hồ máy production.
+A sequential AWS test could: (1) configure a Vault role that only reads a test bucket; (2) issue STS credentials and call S3 successfully; (3) verify write operations are denied; (4) shorten TTL appropriately in the sandbox; (5) wait for the old credential to expire, then have the service fetch a new one and confirm S3 reads succeed again. Never test expiration by altering clocks on production hosts.
 
-Đối với GCP, hãy tạo **hai bài kiểm thử riêng**: token endpoint phải xử lý thời hạn `expires_at_seconds` mà không có lease; key endpoint phải xử lý `lease_id`, renew/revoke và quota key. Gộp hai trường hợp vào một nhánh `if (response.getLeaseId() != null)` duy nhất rất dễ bỏ sót ràng buộc của cloud provider.
+For GCP, write **two separate tests**: the token endpoint must handle `expires_at_seconds` without a lease; the key endpoint must handle `lease_id`, renewal/revocation, and key quotas. Merging both cases into a single `if (response.getLeaseId() != null)` branch easily overlooks cloud provider constraints.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Ứng dụng đăng nhập Vault thành công bằng Kubernetes auth. Vì sao điều đó chưa đủ để truy cập S3?
-2. Khi dùng AWS `iam_user` và `assumed_role`, khác nhau thế nào về việc tạo IAM identity, session token và cơ chế thu hồi?
-3. Vì sao GCP OAuth2 access token có thời hạn nhưng **không có Vault lease**? Ứng dụng phải refresh dựa trên trường nào?
-4. Nếu một Azure dynamic secret có `renewable=true`, điều đó có bảo đảm credential sử dụng được vô hạn không?
-5. Một client Java dùng `StaticCredentialsProvider` đã lấy AWS STS credential lần đầu. Điều gì xảy ra nếu không thay provider sau khi credential hết hạn?
-6. Nếu một lời gọi Vault đã tạo secret nhưng HTTP response bị mất, vì sao retry không giới hạn có thể làm tăng số lease/key?
+1. An application successfully logs into Vault using Kubernetes auth. Why is that not enough to access S3?
+2. When using AWS `iam_user` versus `assumed_role`, how do they differ in IAM identity creation, session tokens, and revocation mechanisms?
+3. Why do GCP OAuth2 access tokens have an expiration time but **no Vault lease**? Which field should the application use to schedule refreshes?
+4. If an Azure dynamic secret has `renewable=true`, does that guarantee the credential can be used indefinitely?
+5. A Java client using `StaticCredentialsProvider` fetched AWS STS credentials once at startup. What happens if it never swaps the provider after the credentials expire?
+6. If a Vault call already created a secret but the HTTP response was lost, why can unbounded retries inflate the number of active leases/keys?
 
-## Tài liệu tham khảo
+## References
 
-- [HashiCorp Vault — AWS secrets engine](https://developer.hashicorp.com/vault/docs/secrets/aws): IAM user, AssumeRole/STS, static role và phân quyền AWS.
-- [HashiCorp Vault — AWS Secrets Engine HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/aws): endpoint `aws/creds`, `aws/sts` và tham số TTL.
-- [HashiCorp Vault — Azure secrets engine](https://developer.hashicorp.com/vault/docs/secrets/azure): dynamic service principal, role assignment, lease và giới hạn.
-- [HashiCorp Vault — Google Cloud secrets engine](https://developer.hashicorp.com/vault/docs/secrets/gcp): roleset, OAuth access token không lease và service account key có lease.
-- [HashiCorp Vault — Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): vòng đời dynamic secrets và token.
-- [Spring Vault — VaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `read(String)` và `VaultTemplate`.
+- [HashiCorp Vault — AWS secrets engine](https://developer.hashicorp.com/vault/docs/secrets/aws): IAM users, AssumeRole/STS, static roles, and AWS permissions.
+- [HashiCorp Vault — AWS Secrets Engine HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/aws): `aws/creds`, `aws/sts` endpoints, and TTL parameters.
+- [HashiCorp Vault — Azure secrets engine](https://developer.hashicorp.com/vault/docs/secrets/azure): dynamic service principals, role assignments, leases, and limits.
+- [HashiCorp Vault — Google Cloud secrets engine](https://developer.hashicorp.com/vault/docs/secrets/gcp): rolesets, non-leased OAuth access tokens, and leased service account keys.
+- [HashiCorp Vault — Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): dynamic secrets and token lifecycles.
+- [Spring Vault — VaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `read(String)` and `VaultTemplate`.
 - [Spring Vault — VaultResponseSupport](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponseSupport.html): `getData()`, `getLeaseId()`, `getLeaseDuration()`, `isRenewable()`.
-- [Spring Vault — Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, token/session lifecycle và quy tắc rotation.
+- [Spring Vault — Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, token/session lifecycle, and rotation rules.
 
-**Ghi nhớ:** Cloud secrets engine giúp workload Java nhận quyền cloud **theo role và trong thời gian giới hạn**. Thiết kế đúng phải xem **Vault token**, **Vault lease** và **thời hạn cloud credential** là những vòng đời khác nhau, rồi chọn cách refresh/revoke theo **loại credential thực tế**.
+**Key Takeaway:** Cloud secrets engines let Java workloads receive cloud access **by role and for a bounded time**. Proper design treats the **Vault token**, **Vault lease**, and **cloud credential lifetime** as separate lifecycles, selecting refresh/revocation strategies according to the **actual credential type**.

@@ -1,17 +1,17 @@
-# Phân biệt bỏ qua một thuộc tính và bỏ qua mọi thuộc tính không nhận diện
+# Distinguishing Ignoring a Single Property vs. Ignoring All Unrecognized Properties
 
-Khi Jackson đọc JSON để tạo object Java, có hai tình huống dễ bị nhầm lẫn:
+When Jackson reads JSON to create a Java object, there are two scenarios that are easily confused:
 
-- JSON chứa một thuộc tính mà mô hình Java có nhận diện, nhưng ứng dụng chủ động muốn bỏ qua thuộc tính đó.
-- JSON chứa một thuộc tính mà mô hình Java không nhận diện được, chẳng hạn trường mới do hệ thống gửi bổ sung hoặc một tên trường bị viết sai.
+- JSON contains a property that the Java model recognizes, yet the application intentionally wants to ignore that property.
+- JSON contains a property that the Java model does not recognize, such as a new field added by a sending system or a misspelled field name.
 
-Jackson cung cấp các cơ chế riêng cho hai tình huống này. `@JsonIgnore` dùng để bỏ qua một property được chỉ định. `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` quyết định cách xử lý các property đầu vào không được nhận diện. Ngoài ra, `@JsonIgnoreProperties(ignoreUnknown = true)` cho phép một kiểu Java chấp nhận các trường lạ mà không cần thay đổi chính sách của toàn bộ mapper.
+Jackson provides distinct mechanisms for these two situations. `@JsonIgnore` is used to ignore a specified property. `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` determines how unrecognized input properties are handled. In addition, `@JsonIgnoreProperties(ignoreUnknown = true)` allows a single Java type to tolerate unknown fields without changing the policy of the entire mapper.
 
-Phân biệt đúng các cơ chế này giúp ứng dụng vừa kiểm soát được dữ liệu cần loại bỏ, vừa tránh vô tình bỏ qua lỗi sai tên trường hoặc dữ liệu không khớp hợp đồng API.
+Properly distinguishing these mechanisms helps the application both control which data to exclude and avoid accidentally masking misspelled field names or data that violates the API contract.
 
-## 1. Thế nào là thuộc tính được nhận diện và thuộc tính không nhận diện?
+## 1. What are recognized properties and unrecognized properties?
 
-Giả sử ứng dụng có kiểu Java:
+Suppose the application has a Java type:
 
 ```java
 public class Customer {
@@ -47,9 +47,9 @@ public class Customer {
 }
 ```
 
-Jackson Databind thực hiện introspection để tìm property thông qua field, getter, setter, creator và annotation theo visibility/cấu hình của mapper. Với cấu hình thông thường, `name`, `email` và `internalNote` đều có thể được nhận diện.
+Jackson Databind performs introspection to find properties through fields, getters, setters, creators, and annotations according to mapper visibility and configuration. With standard configuration, `name`, `email`, and `internalNote` can all be recognized.
 
-JSON sau chứa cả ba property đã biết:
+The following JSON contains all three known properties:
 
 ```json
 {
@@ -59,7 +59,7 @@ JSON sau chứa cả ba property đã biết:
 }
 ```
 
-Nếu JSON có thêm `loyaltyLevel` nhưng `Customer` không có property tương ứng, không có accessor hay cơ chế nhận dữ liệu bổ sung nào xử lý nó, thì `loyaltyLevel` là thuộc tính không nhận diện đối với kiểu đích.
+If JSON also includes `loyaltyLevel`, yet `Customer` has no matching property, accessor, or extra-data handler for it, then `loyaltyLevel` is an unrecognized property for the target type.
 
 ```json
 {
@@ -69,13 +69,13 @@ Nếu JSON có thêm `loyaltyLevel` nhưng `Customer` không có property tươn
 }
 ```
 
-Một tên trường cũng có thể trở thành không nhận diện dù class có field gần giống. Ví dụ, JSON gửi `eamil` trong khi Java có `email`. Tương tự, một field private có thể tồn tại trong class nhưng không được Jackson phát hiện do visibility hoặc cấu hình property. Vì vậy, “không nhận diện” phụ thuộc vào mô hình property mà Jackson xây dựng, không chỉ phụ thuộc vào việc có nhìn thấy tên field trong mã nguồn hay không.
+A field name can also become unrecognized even when the class has a very similar field. For example, JSON sends `eamil` while Java has `email`. Similarly, a private field may exist in the class yet not be detected by Jackson due to visibility or property settings. Therefore, "unrecognized" depends on the property model Jackson constructs, not simply on whether a field name is visible in source code.
 
-## 2. Bỏ qua một property cụ thể bằng @JsonIgnore
+## 2. Ignoring a specific property with @JsonIgnore
 
-`@JsonIgnore` đánh dấu một property cần được bỏ qua trong quá trình ánh xạ JSON. Cơ chế này phù hợp khi ứng dụng đã biết chính xác thuộc tính nào không nên tham gia trao đổi dữ liệu.
+`@JsonIgnore` marks a property to be ignored during JSON mapping. This mechanism fits when the application knows exactly which property should not participate in data exchange.
 
-Ví dụ, `internalNote` là thông tin nội bộ, không thuộc hợp đồng JSON của `Customer`:
+For example, `internalNote` is internal information and does not belong to `Customer`'s JSON contract:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -115,9 +115,9 @@ public class Customer {
 }
 ```
 
-Với property đã được Jackson hợp nhất từ field và accessor, annotation trên field được xem xét trong quá trình introspection. Khi serialize, `internalNote` không được ghi ra JSON. Khi deserialize, giá trị JSON có tên `internalNote` cũng bị bỏ qua theo quy tắc ignore.
+For a property merged by Jackson from field and accessors, the annotation on the field is evaluated during introspection. When serializing, `internalNote` is not written to JSON. When deserializing, a JSON value named `internalNote` is also ignored under ignore rules.
 
-Ví dụ input:
+Example input:
 
 ```json
 {
@@ -127,28 +127,28 @@ Ví dụ input:
 }
 ```
 
-Jackson vẫn đọc `name` và `email`; `internalNote` là property đã được đánh dấu bỏ qua nên giá trị này không được gán vào property. Đây là một trường hợp khác với một tên trường hoàn toàn không được nhận diện.
+Jackson still reads `name` and `email`; `internalNote` is a property marked to be ignored, so that value is not assigned to the property. This is a different case from a field name that is completely unrecognized.
 
-### 2.1. @JsonIgnore có tác động ở hai chiều
+### 2.1. @JsonIgnore takes effect in both directions
 
-Mặc định, `@JsonIgnore` có ý nghĩa bỏ qua property trong quá trình serialize và deserialize. Nếu chỉ muốn property được nhận vào nhưng không xuất ra JSON, hãy xem xét:
+By default, `@JsonIgnore` means ignoring the property during both serialization and deserialization. If you only want a property to be accepted on input yet not emitted to JSON, consider:
 
 ```java
 @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
 private String password;
 ```
 
-Nếu chỉ muốn property xuất ra response mà không nhận giá trị từ JSON, có thể dùng `READ_ONLY`. Hai lựa chọn này khác với `@JsonIgnore`, vốn loại property khỏi quá trình ánh xạ theo quy tắc ignore.
+If you only want a property emitted in responses without accepting values from JSON, you can use `READ_ONLY`. These two options differ from `@JsonIgnore`, which excludes the property from mapping under ignore rules.
 
-`@JsonIgnore` không xóa field khỏi object Java và không tự xóa dữ liệu khỏi database. Nó chỉ điều khiển cách Jackson xử lý property khi chuyển đổi JSON. Nếu dữ liệu nhạy cảm đã được nạp vào object, ứng dụng vẫn phải bảo vệ nó trong bộ nhớ, log, lưu trữ và các luồng xử lý khác.
+`@JsonIgnore` does not remove the field from the Java object and does not erase data from the database. It only controls how Jackson handles the property when converting JSON. If sensitive data has already been loaded into the object, the application still must protect it in memory, logs, storage, and other processing flows.
 
-## 3. Bỏ qua mọi property không nhận diện bằng FAIL_ON_UNKNOWN_PROPERTIES
+## 3. Ignoring all unrecognized properties with FAIL_ON_UNKNOWN_PROPERTIES
 
-`DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` điều khiển cách Jackson phản ứng khi JSON đầu vào có property không thể ánh xạ vào kiểu đích.
+`DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` controls how Jackson reacts when input JSON has a property that cannot be mapped onto the target type.
 
-Trong Jackson Databind độc lập, feature này mặc định được bật. Khi feature bật và không có cơ chế xử lý unknown property khác, Jackson ném `UnrecognizedPropertyException` khi gặp trường không nhận diện.
+In standalone Jackson Databind, this feature is enabled by default. When enabled and there is no other mechanism handling unknown properties, Jackson throws `UnrecognizedPropertyException` upon encountering an unrecognized field.
 
-Ví dụ, `Customer` không có property `loyaltyLevel`:
+For example, `Customer` has no `loyaltyLevel` property:
 
 ```json
 {
@@ -158,7 +158,7 @@ Ví dụ, `Customer` không có property `loyaltyLevel`:
 }
 ```
 
-Nếu dùng mapper strict:
+If using a strict mapper:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -170,11 +170,11 @@ mapper.enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 Customer customer = mapper.readValue(json, Customer.class);
 ```
 
-Jackson sẽ báo lỗi vì `loyaltyLevel` không được nhận diện. Cách này hữu ích khi dữ liệu đầu vào phải tuân thủ chính xác hợp đồng, hoặc khi muốn phát hiện sớm lỗi đánh máy ở tên trường.
+Jackson will fail with an error because `loyaltyLevel` is unrecognized. This is helpful when input data must strictly match the agreed contract, or when you want to catch typos in field names early.
 
-### 3.1. Tắt feature để bỏ qua unknown property trên mapper
+### 3.1. Disabling the feature to ignore unknown properties on a mapper
 
-Nếu ứng dụng cần tương thích với các hệ thống thường bổ sung trường mới, có thể tắt feature:
+If the application must stay compatible with systems that frequently add new fields, you can disable the feature:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -183,15 +183,15 @@ mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 Customer customer = mapper.readValue(json, Customer.class);
 ```
 
-Khi đó, các property không nhận diện trong quá trình deserialize sẽ được bỏ qua thay vì làm thao tác đọc thất bại. Các property được nhận diện như `name` và `email` vẫn được ánh xạ bình thường.
+Then, unrecognized properties during deserialization are ignored rather than failing the read operation. Recognized properties like `name` and `email` continue to map normally.
 
-Thiết lập này có phạm vi mapper: các thao tác deserialize sử dụng mapper theo cấu hình đó sẽ chịu ảnh hưởng. Vì vậy, hãy cân nhắc trước khi tắt feature toàn cục. Nếu chỉ một kiểu hoặc một luồng tích hợp cần chấp nhận trường lạ, cấu hình phạm vi hẹp hơn thường dễ kiểm soát hơn.
+This setting has mapper-wide scope: deserialization operations using the mapper under that configuration will be affected. Therefore, think carefully before disabling the feature globally. If only one type or one integration flow needs to tolerate unknown fields, a narrower scope is easier to control.
 
-Lưu ý: framework như Spring Boot có thể cấu hình `ObjectMapper` khác với mapper được tạo bằng `new ObjectMapper()`. Không nên suy ra hành vi của ứng dụng từ mặc định của thư viện mà chưa kiểm tra mapper thực tế.
+Note: frameworks such as Spring Boot may configure `ObjectMapper` differently from a mapper created with `new ObjectMapper()`. Do not deduce application behavior from library defaults without checking the actual mapper.
 
-## 4. Bỏ qua unknown property riêng cho một kiểu bằng @JsonIgnoreProperties
+## 4. Ignoring unknown properties for a single type with @JsonIgnoreProperties
 
-Nếu chỉ một DTO cần chấp nhận trường không nhận diện, có thể dùng `@JsonIgnoreProperties(ignoreUnknown = true)`:
+If only one DTO needs to accept unrecognized fields, you can use `@JsonIgnoreProperties(ignoreUnknown = true)`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -221,15 +221,15 @@ public class PartnerCustomer {
 }
 ```
 
-Annotation này yêu cầu Jackson bỏ qua các property không nhận diện khi deserialize `PartnerCustomer`. Các kiểu Java khác vẫn tuân theo chính sách unknown-property của mapper nếu chúng không có cấu hình riêng.
+This annotation tells Jackson to ignore unrecognized properties when deserializing `PartnerCustomer`. Other Java types continue following the mapper's unknown-property policy unless they have their own configuration.
 
-Ví dụ, một đối tác có thể bổ sung trường `loyaltyLevel`, `segment` hoặc `sourceSystem` theo thời gian. DTO tích hợp được đánh dấu `ignoreUnknown = true` có thể tiếp tục đọc những trường mà ứng dụng chưa sử dụng.
+For example, a partner might add `loyaltyLevel`, `segment`, or `sourceSystem` fields over time. An integration DTO marked `ignoreUnknown = true` can keep reading while skipping fields the application does not yet use.
 
-`ignoreUnknown = true` không có nghĩa mọi property của class đều bị bỏ qua. Những property đã được nhận diện như `name` và `email` vẫn được ánh xạ bình thường. Annotation cũng không làm thay đổi việc serialize object thành JSON; mục tiêu của cờ này là xử lý property không nhận diện ở chiều deserialize.
+`ignoreUnknown = true` does not mean every property of the class is ignored. Already-recognized properties like `name` and `email` still map normally. The annotation also does not alter serializing the object to JSON; this flag's purpose is handling unrecognized properties in the deserialization direction.
 
-### 4.1. Bỏ qua tên property cụ thể bằng JsonIgnoreProperties
+### 4.1. Ignoring specific property names with JsonIgnoreProperties
 
-`@JsonIgnoreProperties` còn có dạng chỉ định danh sách tên property:
+`@JsonIgnoreProperties` also has a form specifying a list of property names:
 
 ```java
 @JsonIgnoreProperties({"internalNote", "legacyCode"})
@@ -240,20 +240,20 @@ public class CustomerView {
 }
 ```
 
-Danh sách này chỉ định những tên property cụ thể cần bỏ qua theo annotation. Nó khác với `ignoreUnknown = true`, vốn chấp nhận mọi tên đầu vào mà kiểu đích không nhận diện.
+This list specifies particular property names to ignore per the annotation. It differs from `ignoreUnknown = true`, which accepts any input name that the target type does not recognize.
 
-Một số cấu hình của annotation như `allowGetters` hoặc `allowSetters` có thể điều chỉnh chiều xử lý đối với các property được liệt kê. Nếu dùng các tùy chọn đó, hãy xác định rõ mục tiêu là chỉ bỏ khi đọc hay chỉ bỏ khi ghi. Không nên nhầm danh sách tên property được ignore với chính sách bỏ qua tất cả trường lạ.
+Some annotation attributes such as `allowGetters` or `allowSetters` can adjust directional handling for listed properties. If using those options, clarify whether the goal is ignoring only on read or only on write. Do not confuse the list of ignored property names with the policy for ignoring all unknown fields.
 
-## 5. So sánh ba cơ chế thường gặp
+## 5. Comparing three common mechanisms
 
-| Cơ chế | Đối tượng bị tác động | Chiều xử lý chính | Phạm vi |
+| Mechanism | Target Affected | Primary Processing Direction | Scope |
 | --- | --- | --- | --- |
-| `@JsonIgnore` | Một property được chỉ định | Serialize và deserialize đều bỏ qua theo quy tắc ignore | Property trong mô hình |
-| `FAIL_ON_UNKNOWN_PROPERTIES` | Property đầu vào không được nhận diện | Chỉ deserialize; bật thì báo lỗi, tắt thì bỏ qua | Mapper hoặc reader sử dụng feature |
-| `@JsonIgnoreProperties(ignoreUnknown = true)` | Mọi property đầu vào không nhận diện của kiểu được đánh dấu | Chỉ deserialize đối với unknown property | Kiểu Java được annotation |
-| `@JsonIgnoreProperties({"a", "b"})` | Các property có tên được liệt kê | Theo quy tắc ignore; có thể tinh chỉnh bằng `allowGetters`/`allowSetters` | Kiểu Java được annotation |
+| `@JsonIgnore` | One designated property | Ignored in both serialization and deserialization per ignore rules | Property in the model |
+| `FAIL_ON_UNKNOWN_PROPERTIES` | Unrecognized input properties | Deserialization only; fails when enabled, ignores when disabled | Mapper or reader using the feature |
+| `@JsonIgnoreProperties(ignoreUnknown = true)` | All unrecognized input properties for the annotated type | Deserialization only for unknown properties | Annotated Java type |
+| `@JsonIgnoreProperties({"a", "b"})` | Properties with the listed names | Per ignore rules; tunable via `allowGetters`/`allowSetters` | Annotated Java type |
 
-Ví dụ với JSON:
+Example with JSON:
 
 ```json
 {
@@ -263,41 +263,41 @@ Ví dụ với JSON:
 }
 ```
 
-Giả sử `Customer` có property `name`, có property `internalNote` được đánh dấu `@JsonIgnore`, nhưng không có property `loyaltyLevel`:
+Suppose `Customer` has a `name` property, an `internalNote` property marked `@JsonIgnore`, and no `loyaltyLevel` property:
 
-- `name` được nhận diện và ánh xạ bình thường.
-- `internalNote` được nhận diện nhưng bị ignore theo annotation.
-- `loyaltyLevel` không được nhận diện. Cách xử lý nó phụ thuộc feature `FAIL_ON_UNKNOWN_PROPERTIES`, annotation `ignoreUnknown`, any-setter hoặc handler liên quan.
+- `name` is recognized and mapped normally.
+- `internalNote` is recognized yet ignored per the annotation.
+- `loyaltyLevel` is unrecognized. How it is handled depends on `FAIL_ON_UNKNOWN_PROPERTIES`, the `ignoreUnknown` annotation, an any-setter, or related handlers.
 
-Như vậy, `@JsonIgnore` không phải cách tổng quát để chấp nhận mọi trường mới từ client; còn tắt `FAIL_ON_UNKNOWN_PROPERTIES` không phải cách chỉ định một property nội bộ cần loại khỏi JSON.
+Thus, `@JsonIgnore` is not a general way to accept all new fields from clients; and disabling `FAIL_ON_UNKNOWN_PROPERTIES` is not a way to exclude a specific internal property from JSON.
 
-## 6. Khi nào nên strict, khi nào nên lenient?
+## 6. When to be strict, when to be lenient?
 
-### 6.1. Nên giữ strict khi hợp đồng đầu vào cần được kiểm soát
+### 6.1. Stay strict when the input contract must be controlled
 
-Chế độ strict phù hợp khi:
+Strict mode fits when:
 
-- API nội bộ yêu cầu client gửi đúng schema đã thống nhất.
-- Payload là lệnh nghiệp vụ quan trọng, một trường sai tên có thể khiến dữ liệu bị hiểu sai.
-- Muốn phát hiện sớm client gửi sai field hoặc dùng phiên bản hợp đồng không tương thích.
-- Dữ liệu được nhập vào hệ thống tài chính, đơn hàng hoặc quy trình cần kiểm tra chặt chẽ.
+- Internal APIs require clients to send the exact agreed schema.
+- Payloads are critical business commands where one misspelled field could cause data to be misinterpreted.
+- You want to detect clients sending wrong fields or incompatible contract versions early.
+- Data enters financial systems, orders, or workflows needing tight checks.
 
-Ví dụ, client gửi `amout` thay vì `amount`. Nếu unknown property bị bỏ qua, giá trị tiền có thể không được gán như dự kiến và lỗi chỉ xuất hiện ở bước nghiệp vụ sau đó. Chế độ strict giúp lỗi tên trường được phát hiện ngay ở ranh giới nhận dữ liệu.
+For example, a client sends `amout` instead of `amount`. If unknown properties are ignored, the monetary value might not be assigned as expected and errors only surface later in business steps. Strict mode catches field-name mistakes right at the ingestion boundary.
 
-### 6.2. Có thể lenient khi cần tương thích tiến về phía trước
+### 6.2. Be lenient when forward compatibility is needed
 
-Chế độ bỏ qua trường lạ có thể phù hợp khi:
+Ignoring unknown fields can fit when:
 
-- Ứng dụng chỉ sử dụng một phần dữ liệu từ đối tác.
-- Hệ thống nguồn thường bổ sung trường mà consumer cũ không cần biết.
-- DTO được thiết kế rõ ràng để chỉ đọc các trường ứng dụng quan tâm.
-- Hợp đồng tích hợp quy định consumer phải bỏ qua các trường chưa hỗ trợ.
+- The application uses only a subset of data from a partner.
+- Source systems routinely add fields that older consumers do not need to know about.
+- DTOs are explicitly designed to read only the fields the application cares about.
+- Integration contracts stipulate that consumers must ignore unsupported fields.
 
-Tuy nhiên, lenient có rủi ro che giấu lỗi đánh máy hoặc thay đổi schema ngoài dự kiến. Nếu bỏ qua unknown property, hãy có logging, metrics hoặc kiểm tra hợp đồng ở tầng phù hợp để phát hiện thay đổi quan trọng.
+However, leniency carries the risk of hiding typos or unexpected schema changes. If ignoring unknown properties, put logging, metrics, or contract checks in the appropriate layer to detect important changes.
 
-## 7. Không muốn bỏ dữ liệu lạ? Hãy thu thập nó
+## 7. Do not want to discard unknown data? Collect it
 
-Đôi khi ứng dụng không muốn báo lỗi nhưng cũng không muốn vứt bỏ trường chưa biết. Khi đó, `@JsonAnySetter` có thể thu thập các property còn lại vào một map.
+Sometimes the application does not want to fail, yet also does not want to discard unknown fields. In that case, `@JsonAnySetter` can collect remaining properties into a map.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAnySetter;
@@ -329,13 +329,13 @@ public class ExtensibleCustomer {
 }
 ```
 
-Với JSON có thêm `loyaltyLevel`, Jackson ánh xạ `name` vào property đã biết và chuyển trường chưa biết vào `additionalProperties`. Ứng dụng có thể lưu, ghi log hoặc xử lý những trường mở rộng đó sau.
+With JSON containing `loyaltyLevel`, Jackson maps `name` to the known property and passes the unknown field into `additionalProperties`. The application can store, log, or process those extension fields later.
 
-`@JsonAnySetter` là một cơ chế xử lý unknown property cụ thể. Khi có any-setter phù hợp, các trường được nó tiếp nhận không còn bị xem là trường không xử lý để ném lỗi theo `FAIL_ON_UNKNOWN_PROPERTIES`. Vì vậy, đây là lựa chọn hữu ích khi hợp đồng cho phép mở rộng và consumer cần giữ lại dữ liệu bổ sung.
+`@JsonAnySetter` is a concrete unknown-property handling mechanism. When an appropriate any-setter is present, fields accepted by it are no longer treated as unhandled to throw errors under `FAIL_ON_UNKNOWN_PROPERTIES`. Thus, this is a helpful option when contracts permit extensions and consumers need to retain extra data.
 
-## 8. Cấu hình theo phạm vi mapper hoặc reader
+## 8. Scoping configuration to a mapper or reader
 
-Nếu chỉ một luồng nhập dữ liệu cần bỏ qua trường lạ, không nhất thiết phải tắt feature trên mapper dùng chung:
+If only one ingestion flow needs to ignore unknown fields, you do not have to disable the feature on a shared mapper:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -344,40 +344,40 @@ import com.fasterxml.jackson.databind.ObjectReader;
 
 ObjectMapper mapper = new ObjectMapper();
 
-// Reader mặc định vẫn strict theo cấu hình mapper.
+// Default reader remains strict per mapper configuration.
 ObjectReader strictReader = mapper.readerFor(Customer.class)
         .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
-// Chỉ reader này bỏ qua property không nhận diện.
+// Only this reader ignores unrecognized properties.
 ObjectReader tolerantReader = mapper.readerFor(PartnerCustomer.class)
         .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-`ObjectReader` là cấu hình bất biến cho chiều deserialize. `with(...)` và `without(...)` tạo reader mới, không bật/tắt feature trên mapper gốc. Cách này hữu ích khi một ứng dụng có nhiều hợp đồng đầu vào với mức nghiêm ngặt khác nhau.
+`ObjectReader` is an immutable configuration for the deserialization direction. `with(...)` and `without(...)` return a new reader without toggling features on the original mapper. This is useful when an application has multiple input contracts with varying strictness levels.
 
-Nếu `PartnerCustomer` đã được đánh dấu `@JsonIgnoreProperties(ignoreUnknown = true)`, annotation cũng thể hiện chính sách ngay trên kiểu DTO. Nên chọn cách cấu hình theo kiến trúc của ứng dụng: annotation khi chính sách thuộc về kiểu đó; reader khi chính sách phụ thuộc vào luồng xử lý; mapper khi đó là mặc định chung.
+If `PartnerCustomer` is already annotated with `@JsonIgnoreProperties(ignoreUnknown = true)`, the annotation also expresses the policy right on the DTO type. Choose the configuration style matching your application architecture: annotation when the policy belongs to the type; reader when the policy depends on the processing flow; mapper when it is the shared default.
 
-## 9. Lưu ý khi dùng với Spring Boot
+## 9. Notes when using with Spring Boot
 
-Spring Boot thường cấu hình `ObjectMapper` và tích hợp nó với HTTP message converter. Hành vi xử lý unknown property trong API vì vậy phụ thuộc vào mapper thực tế của ứng dụng, các thuộc tính cấu hình Spring Boot và những customizer/module đã đăng ký.
+Spring Boot typically configures `ObjectMapper` and integrates it with HTTP message converters. Unknown-property behavior in an API therefore depends on the application's actual mapper, Spring Boot configuration properties, and registered customizers/modules.
 
-Khi endpoint có hành vi khác với đoạn thử nghiệm độc lập, hãy kiểm tra:
+When an endpoint behaves differently from a standalone test snippet, check:
 
-1. Controller đang sử dụng converter nào để đọc `Content-Type` của request.
-2. Converter đang dùng mapper nào.
-3. Mapper có bật hay tắt `FAIL_ON_UNKNOWN_PROPERTIES` không.
-4. DTO có `@JsonIgnoreProperties(ignoreUnknown = true)` hoặc `@JsonAnySetter` không.
-5. Có naming strategy hoặc annotation khiến một trường tưởng như đã biết nhưng thực tế không được nhận diện không.
+1. Which converter the controller uses to read the request's `Content-Type`.
+2. Which mapper that converter uses.
+3. Whether the mapper has `FAIL_ON_UNKNOWN_PROPERTIES` enabled or disabled.
+4. Whether the DTO has `@JsonIgnoreProperties(ignoreUnknown = true)` or `@JsonAnySetter`.
+5. Whether a naming strategy or annotation prevents a seemingly known field from actually being recognized.
 
-Không nên chỉ thêm `@JsonIgnore` để sửa lỗi một trường JSON lạ. Trước tiên hãy xác định trường đó là property đã biết cần loại bỏ, hay là dữ liệu ngoài mô hình cần được báo lỗi, bỏ qua hoặc thu thập.
+Do not just add `@JsonIgnore` to fix an error from an unknown JSON field. First determine whether that field is a known property that should be excluded, or out-of-model data that should fail, be ignored, or be collected.
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-- `@JsonIgnore` bỏ qua một property cụ thể đã được nhận diện; mặc định ảnh hưởng cả chiều serialize và deserialize.
-- `FAIL_ON_UNKNOWN_PROPERTIES` quyết định cách xử lý property đầu vào mà Jackson không nhận diện: bật thì báo lỗi, tắt thì bỏ qua.
-- `@JsonIgnoreProperties(ignoreUnknown = true)` cho phép một kiểu DTO bỏ qua các trường lạ khi deserialize mà không cần nới lỏng toàn bộ mapper.
-- `@JsonIgnoreProperties({"fieldA", "fieldB"})` liệt kê tên property cụ thể cần ignore; không đồng nghĩa với bỏ qua mọi tên không nhận diện.
-- `@JsonAnySetter` cho phép thu thập property chưa biết thay vì bỏ đi.
-- Strict giúp phát hiện lỗi hợp đồng và typo; lenient hỗ trợ tương thích với dữ liệu mở rộng nhưng có thể che giấu lỗi đầu vào.
+- `@JsonIgnore` ignores a specific already-recognized property; by default it affects both serialization and deserialization.
+- `FAIL_ON_UNKNOWN_PROPERTIES` decides how Jackson handles input properties it does not recognize: fails when enabled, skips when disabled.
+- `@JsonIgnoreProperties(ignoreUnknown = true)` lets a single DTO type skip unknown fields during deserialization without relaxing the entire mapper.
+- `@JsonIgnoreProperties({"fieldA", "fieldB"})` lists specific property names to ignore; it does not mean ignoring all unrecognized names.
+- `@JsonAnySetter` lets you collect unknown properties instead of discarding them.
+- Strict mode helps catch contract errors and typos; lenient mode supports compatibility with extensible data, yet can mask input mistakes.
 
-Khi thiết kế DTO, hãy phân loại từng trường hợp: property đã biết nhưng không muốn trao đổi, property không nằm trong mô hình, hay property mở rộng cần được giữ lại. Chọn đúng cơ chế cho từng trường hợp sẽ giúp API có hành vi rõ ràng và dễ bảo trì.
+When designing DTOs, classify each case: a known property you do not want exchanged, a property outside the model, or an extension property that must be retained. Choosing the right mechanism for each case gives the API clear, maintainable behavior.

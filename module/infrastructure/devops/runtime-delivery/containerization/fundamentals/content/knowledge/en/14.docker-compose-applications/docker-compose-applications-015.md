@@ -1,16 +1,16 @@
-# Mở rộng số container của service và xử lý xung đột cổng host
+# Scaling Service Containers and Handling Host Port Conflicts
 
-> **Chương:** Chạy ứng dụng nhiều container bằng Docker Compose
+> **Chapter:** Running Multi-Container Applications with Docker Compose
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi ứng dụng cần phục vụ nhiều request hoặc xử lý nhiều job đồng thời, có thể chạy nhiều container từ cùng một service để tăng năng lực xử lý và duy trì dịch vụ khi một instance gặp lỗi.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. When an application needs to serve more requests or process more concurrent jobs, you can run multiple containers from the same service to increase throughput and maintain availability if one instance fails.
 
-Docker Compose hỗ trợ mở rộng số container của service bằng tùy chọn `--scale`. Tuy nhiên, mỗi replica là một container riêng, có địa chỉ mạng và vòng đời riêng. Nếu tất cả replica cùng yêu cầu bind một host port cố định, Docker không thể gắn nhiều container vào cùng một endpoint host IP, port và protocol. Vì vậy, cần thiết kế đường truy cập phù hợp: giao tiếp nội bộ qua service name, cấp host port động khi thật sự cần truy cập từng replica, hoặc đặt reverse proxy/load balancer ở phía trước.
+Docker Compose supports scaling a service's container count using `--scale`. However, each replica is an independent container with its own network address and lifecycle. If every replica tries to bind a fixed host port, Docker cannot attach multiple containers to the same host IP, port, and protocol endpoint. Therefore, you must design suitable access paths: internal communication by service name, dynamic host ports when individual replica access is truly required, or placing a reverse proxy/load balancer in front.
 
-## 1. Replica là gì và khi nào cần scale?
+## 1. What Is a Replica and When Should You Scale?
 
-Một service trong Compose mô tả cách tạo container: image hoặc build context, command, environment, network, volume, health check và các thuộc tính runtime khác. Khi scale service lên nhiều replica, Compose tạo nhiều container dựa trên cùng định nghĩa service.
+A Compose service describes how to create containers: image or build context, command, environment, networks, volumes, health checks, and other runtime properties. When scaling a service to multiple replicas, Compose creates multiple containers from that same service definition.
 
-Ví dụ service `api` có thể có ba container:
+For example, service `api` might have three containers:
 
 ```mermaid
 flowchart TB
@@ -24,32 +24,32 @@ flowchart TB
     N --> DB["Service: db"]
 ```
 
-Các replica dùng chung cấu hình service nhưng mỗi container có:
+Replicas share the service configuration, yet each container has its own:
 
-- Container ID và tên riêng.
-- Network endpoint và địa chỉ IP riêng.
-- Process tree và filesystem writable layer riêng.
-- Log và trạng thái riêng.
-- Các volume được mount theo định nghĩa service.
-- Cùng image và các giá trị cấu hình được khai báo, trừ phần được cấp riêng bởi nền tảng hoặc ứng dụng.
+- Container ID and name.
+- Network endpoint and IP address.
+- Process tree and writable filesystem layer.
+- Logs and runtime status.
+- Volumes mounted per service definition.
+- Same image and declared configuration values, apart from instance-specific metadata provided by the platform or app.
 
-Scale phù hợp với service stateless hoặc service đã được thiết kế để chạy nhiều instance. Ví dụ: API stateless, web frontend, worker xử lý message độc lập, tác vụ chuyển đổi file hoặc consumer có cơ chế phân phối công việc.
+Scaling suits stateless services or services engineered for multi-instance execution—such as stateless APIs, web frontends, independent message-processing workers, file-conversion tasks, or consumers with work-distribution mechanisms.
 
-Không nên scale một service chỉ vì CPU cao mà chưa tìm nguyên nhân. Nút thắt có thể nằm ở database, giới hạn kết nối, lock, storage, external API hoặc cấu hình tài nguyên. Thêm replica có thể làm tăng tải lên dependency và khiến hệ thống kém ổn định hơn.
+Do not scale a service solely because CPU is high without diagnosing the bottleneck. The constraint may lie in the database, connection limits, locks, storage, external APIs, or resource settings. Adding replicas can increase load on dependencies and destabilize the system further.
 
-## 2. Scale service bằng Docker Compose
+## 2. Scaling Services with Docker Compose
 
-### 2.1. Dùng --scale
+### 2.1. Using `--scale`
 
-Lệnh phổ biến:
+Common command:
 
 ```bash
 docker compose up -d --scale api=3
 ```
 
-Lệnh yêu cầu Compose đưa service `api` về ba container. Nếu project chưa chạy, Compose tạo và khởi chạy các service cần thiết. Nếu service đang chạy với một hoặc hai container, Compose điều chỉnh số lượng để đạt ba replica.
+This instructs Compose to bring service `api` to three containers. If the project is not running, Compose creates and starts required services. If the service currently has one or two containers, Compose adjusts the count to reach three replicas.
 
-Có thể scale nhiều service trong cùng lệnh:
+You can scale multiple services in one command:
 
 ```bash
 docker compose up -d \
@@ -57,9 +57,9 @@ docker compose up -d \
   --scale worker=4
 ```
 
-Tên sau `--scale` là tên service trong Compose file, không phải tên container. Số lượng là số replica mong muốn, không phải số container tăng thêm. Ví dụ, từ ba lên năm dùng `--scale api=5`.
+The name after `--scale` is the service name in the Compose file, not a container name. The number is the desired total replica count, not an increment. For instance, going from three to five uses `--scale api=5`.
 
-### 2.2. Scale up và scale down
+### 2.2. Scaling Up and Scaling Down
 
 Scale up:
 
@@ -67,7 +67,7 @@ Scale up:
 docker compose up -d --scale api=5
 ```
 
-Compose tạo thêm container để đạt năm replica.
+Compose creates additional containers to reach five replicas.
 
 Scale down:
 
@@ -75,44 +75,44 @@ Scale down:
 docker compose up -d --scale api=2
 ```
 
-Compose loại bỏ số container dư để còn hai replica. Việc giảm replica có thể kết thúc process đang xử lý request hoặc job trên container bị loại bỏ. Ứng dụng cần hỗ trợ graceful shutdown, drain request, ack/requeue message và lưu trạng thái công việc phù hợp.
+Compose removes excess containers down to two replicas. Scaling down can terminate processes currently handling requests or jobs on removed containers. Applications must support graceful shutdown, request draining, message ack/requeue, and durable job state storage.
 
-Không dựa vào thứ tự tên replica để quyết định container nào sẽ bị loại bỏ. Nếu mỗi replica giữ dữ liệu cục bộ trong writable layer, dữ liệu đó có thể mất khi container bị xóa. Dữ liệu cần tồn tại lâu dài phải được lưu trong database, object storage hoặc volume được thiết kế cho nhiều instance.
+Do not rely on replica naming order to predict which container will be removed. If a replica keeps local data inside its writable layer, that data is lost when the container is deleted. Durable data must live in databases, object storage, or volumes designed for multi-instance access.
 
-### 2.3. Kiểm tra số lượng replica
+### 2.3. Checking Replica Counts
 
-Xem service và trạng thái container:
+Inspect services and container status:
 
 ```bash
 docker compose ps
 docker compose ps api
 ```
 
-Xem cả container đã dừng:
+Include stopped containers:
 
 ```bash
 docker compose ps --all
 ```
 
-Có thể xem số container thuộc service qua danh sách container của project. Tên container thường có dạng kết hợp project, service và chỉ số replica, ví dụ `orders-api-1`, `orders-api-2`, `orders-api-3`. Không nên hard-code tên container vào cấu hình ứng dụng vì container có thể được tạo lại và tên/ID có thể thay đổi theo vòng đời project.
+You can verify container counts for a service in the project's container list. Container names typically combine project, service, and replica index, such as `orders-api-1`, `orders-api-2`, `orders-api-3`. Never hardcode container names into application configs because containers can be recreated and names/IDs can change across the project lifecycle.
 
-Xem log của toàn bộ replica thuộc service:
+View logs across all replicas of a service:
 
 ```bash
 docker compose logs --tail=100 api
 ```
 
-Theo dõi log trực tiếp:
+Follow live logs:
 
 ```bash
 docker compose logs -f api
 ```
 
-Compose gom log theo container và gắn nhãn tên service/container để dễ nhận diện replica phát sinh thông báo.
+Compose aggregates logs by container and prefixes each line with the service/container name so you can identify which replica emitted each message.
 
-## 3. Cấu hình service có thể scale
+## 3. Configuring a Scalable Service
 
-Một service stateless cơ bản:
+A basic stateless service:
 
 ```yaml
 services:
@@ -130,17 +130,17 @@ networks:
   app-net:
 ```
 
-Scale service:
+Scale the service:
 
 ```bash
 docker compose up -d --scale api=3
 ```
 
-Trong ví dụ này, `api` không khai báo host port cố định. Các container tham gia cùng network và có thể giao tiếp với các service khác trong project qua service discovery của Docker.
+In this example, `api` declares no fixed host port. Containers join the shared network and can communicate with other services in the project through Docker service discovery.
 
-### 3.1. Không đặt container_name cố định
+### 3.1. Do Not Set a Fixed `container_name`
 
-Không đặt `container_name` cố định cho service cần nhiều replica:
+Do not declare a fixed `container_name` on a service that needs multiple replicas:
 
 ```yaml
 services:
@@ -149,26 +149,26 @@ services:
     container_name: orders-api
 ```
 
-Một tên container cố định chỉ có thể thuộc về một container tại một thời điểm. Compose không thể tạo nhiều replica cùng dùng tên đó. Khi scale service có `container_name`, Compose sẽ từ chối hoặc không thể tạo thêm replica theo yêu cầu.
+A fixed container name can belong to only one container at a time. Compose cannot create multiple replicas sharing that name. Scaling a service with `container_name` will fail or be unable to create additional replicas.
 
-Hãy để Compose tự đặt tên container. Nếu cần định danh cho log hoặc telemetry, dùng hostname/container metadata hoặc biến môi trường được cấp theo cơ chế phù hợp; không gắn logic nghiệp vụ vào chỉ số replica.
+Let Compose generate container names automatically. If an identifier is needed for logs or telemetry, use hostname/container metadata or platform-supplied environment variables; never tie business logic to replica index numbers.
 
-### 3.2. Service phải hỗ trợ chạy song song
+### 3.2. Services Must Support Concurrent Execution
 
-Trước khi scale, xác nhận ứng dụng có thể chạy nhiều instance:
+Before scaling, confirm the application can safely run multiple instances:
 
-- Request có phụ thuộc session lưu trong memory của một process không?
-- Job có thể được hai worker nhận cùng lúc không?
-- Có dùng file cục bộ làm trạng thái dùng chung không?
-- Có ghi vào cùng một volume hoặc file mà không có khóa không?
-- Có giới hạn số connection tới database hoặc API bên ngoài không?
-- Có cơ chế idempotency, retry và xử lý duplicate không?
+- Do requests depend on in-memory sessions inside a single process?
+- Can two workers pick up the same job simultaneously?
+- Are local files used to store shared state?
+- Do replicas write to the same volume or file without locking?
+- Are there connection limits to databases or external APIs?
+- Do idempotency, retry, and duplicate-handling mechanisms exist?
 
-Với API có session, nên chuyển session sang store dùng chung hoặc dùng cơ chế xác thực stateless phù hợp. Với worker, dùng queue có semantics rõ và thiết kế xử lý message an toàn khi giao lại. Với tác vụ có trạng thái, lưu trạng thái ở dependency dùng chung và bảo đảm thao tác đồng thời được kiểm soát.
+For APIs with sessions, move session state to a shared store or adopt stateless authentication. For workers, use queues with clear delivery semantics and design safe handling for redelivery. For stateful tasks, persist state in a shared dependency and control concurrent operations.
 
-## 4. Vì sao host port cố định gây xung đột?
+## 4. Why Do Fixed Host Ports Cause Conflicts?
 
-Xét cấu hình:
+Consider:
 
 ```yaml
 services:
@@ -178,51 +178,51 @@ services:
       - "8080:8080"
 ```
 
-Mapping này yêu cầu mỗi container bind host port `8080` và chuyển traffic đến container port `8080`. Khi scale thành ba replica:
+This mapping requests each container to bind host port `8080` and forward traffic to container port `8080`. When scaling to three replicas:
 
 ```bash
 docker compose up -d --scale api=3
 ```
 
-Cả ba container cùng muốn chiếm một endpoint host `0.0.0.0:8080/tcp`. Một host endpoint không thể được bind độc quyền bởi nhiều mapping container giống nhau. Docker có thể tạo được một container rồi thất bại khi tạo replica tiếp theo với lỗi port đã được cấp hoặc đang được sử dụng.
+All three containers attempt to claim the same host endpoint `0.0.0.0:8080/tcp`. A single host endpoint cannot be exclusively bound by multiple identical container mappings. Docker may create the first container and then fail creating subsequent replicas with an error stating the port is already allocated or in use.
 
-Mô hình xung đột:
+Conflict diagram:
 
 ```text
 Host 0.0.0.0:8080/TCP
         |
         +----> api-1:8080
         |
-        +----> api-2:8080   Xung đột cùng host endpoint
+        +----> api-2:8080   Conflict on the same host endpoint
         |
-        +----> api-3:8080   Xung đột cùng host endpoint
+        +----> api-3:8080   Conflict on the same host endpoint
 ```
 
-Xung đột được xét theo tổ hợp địa chỉ bind trên host, port và protocol. Cùng một số port có thể được dùng cho TCP và UDP riêng biệt, nhưng hai container không thể cùng chiếm một host IP/port/protocol giống nhau bằng các mapping độc lập thông thường.
+Conflicts are evaluated by the combination of host bind address, port, and protocol. The same port number can be used separately for TCP and UDP, yet two containers cannot both bind the same host IP/port/protocol with standard independent mappings.
 
-Không phải container port gây xung đột. Nhiều container có thể cùng lắng nghe `8080` bên trong network namespace riêng. Vấn đề phát sinh ở host port khi nhiều replica cùng yêu cầu một endpoint host.
+The container port itself does not cause the conflict. Multiple containers can all listen on `8080` inside their own network namespaces. The conflict arises on the host port when multiple replicas request the same host endpoint.
 
-## 5. Phân biệt container port và host port
+## 5. Distinguishing Container Ports and Host Ports
 
-Container port thuộc network namespace của từng container. Do đó, các replica có thể cùng lắng nghe một cổng:
+Container ports belong to each container's network namespace. Thus, all replicas can listen on the same port:
 
-| Replica | Địa chỉ container | Listener |
+| Replica | Container Address | Listener |
 |---|---|---|
 | `api-1` | `172.20.0.2` | `0.0.0.0:8080/TCP` |
 | `api-2` | `172.20.0.3` | `0.0.0.0:8080/TCP` |
 | `api-3` | `172.20.0.4` | `0.0.0.0:8080/TCP` |
 
-Các địa chỉ trên chỉ minh họa; IP thực do Docker network cấp.
+Addresses above are illustrative; actual IPs are assigned by the Docker network.
 
-Host port thuộc network namespace của máy host. Nếu muốn publish từng replica ra host, mỗi replica phải có host endpoint không xung đột, hoặc phải có một thành phần trung gian nhận traffic tại một host port ổn định rồi phân phối đến các replica.
+Host ports belong to the host machine's network namespace. To publish each replica to the host, each replica must receive a non-conflicting host endpoint, or an intermediary component must accept traffic on a stable host port and distribute it across replicas.
 
-Ứng dụng trong container cũng cần bind vào địa chỉ phù hợp. Với service nhận traffic từ Docker network, listener thường cần bind `0.0.0.0:8080` bên trong container. Nếu chỉ bind `127.0.0.1:8080`, request đến địa chỉ IP của container có thể không tới được listener.
+Applications inside containers must also bind to the right address. For services receiving traffic from a Docker network, listeners usually must bind `0.0.0.0:8080` inside the container. Binding only to `127.0.0.1:8080` prevents requests arriving at the container's IP from reaching the listener.
 
-## 6. Cách 1: Không publish host port, dùng service discovery nội bộ
+## 6. Approach 1: Omit Host Ports and Use Internal Service Discovery
 
-Đây thường là cách đơn giản nhất khi các service chỉ cần giao tiếp với nhau trong cùng Docker network.
+This is usually the simplest approach when services only need to communicate with one another inside a Docker network.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -244,25 +244,25 @@ networks:
   backend:
 ```
 
-Scale API:
+Scale the API:
 
 ```bash
 docker compose up -d --scale api=3
 ```
 
-Worker sử dụng hostname service `api` và container port `8080`. Docker cung cấp DNS nội bộ cho các service trên network. Các replica có endpoint riêng nhưng cùng tham gia service discovery theo tên service.
+`worker` uses service hostname `api` and container port `8080`. Docker provides internal DNS for services on the network. Each replica gets its own endpoint while participating in service discovery under the service name.
 
-`expose` giúp mô tả các cổng nội bộ mà service dự kiến sử dụng; nó không publish host port. Trong user-defined network, container cùng network có thể kết nối đến listener của nhau ngay cả khi không khai báo `expose`. Việc khai báo này chủ yếu làm cấu hình rõ ràng hơn.
+`expose` documents internal ports the service intends to serve; it publishes no host ports. On user-defined networks, containers on the same network can connect to each other's listeners even without `expose`. Declaring it mainly clarifies the configuration.
 
-Không dùng IP container cố định trong cấu hình client. IP có thể thay đổi khi container được recreate hoặc scale. Dùng service name để tránh phụ thuộc vào địa chỉ tạm thời.
+Never place fixed container IPs in client config. IPs change when containers are recreated or scaled. Use service names to avoid relying on ephemeral addresses.
 
-Service discovery cung cấp cách tìm endpoint; nó không đồng nghĩa ứng dụng tự động phân phối request hoàn hảo giữa mọi replica. Client hoặc proxy cần xử lý nhiều endpoint, retry và health phù hợp. Hành vi DNS cache và cách chọn địa chỉ phụ thuộc client runtime.
+Service discovery locates endpoints; it does not mean the application automatically balances requests perfectly across every replica. Clients or proxies must handle multiple endpoints, retries, and health checks. DNS caching and address selection depend on the client runtime.
 
-## 7. Cách 2: Publish host port động cho từng replica
+## 7. Approach 2: Publish Dynamic Host Ports per Replica
 
-Nếu cần truy cập từng container trực tiếp từ host để debug hoặc thử nghiệm, có thể không chỉ định host port. Docker sẽ cấp một host port khả dụng cho mỗi container.
+If you need direct host access to individual containers for debugging or testing, omit the host port so Docker allocates an available host port for each container.
 
-Ví dụ Compose:
+Compose example:
 
 ```yaml
 services:
@@ -278,29 +278,29 @@ Scale:
 docker compose up -d --scale api=3
 ```
 
-Mỗi replica lắng nghe container port `8080`, còn Docker cấp host port động riêng cho từng container. Các port được cấp có thể khác nhau giữa những lần tạo lại.
+Each replica listens on container port `8080`, while Docker assigns a separate dynamic host port to each container. Assigned ports may change across recreations.
 
-Xem mapping:
+View mappings:
 
 ```bash
 docker compose ps
 ```
 
-Hoặc xem mapping của service:
+Or check a service mapping:
 
 ```bash
 docker compose port api 8080
 ```
 
-Khi có nhiều replica, kiểm tra danh sách container và mapping của từng container; không giả định một host port duy nhất đại diện cho toàn bộ replica. Host port động hữu ích cho lab và chẩn đoán nhưng không phù hợp làm endpoint cố định cho client production.
+With multiple replicas, inspect the container list and each container's mapping; never assume one host port represents all replicas. Dynamic host ports are useful for labs and diagnostics, not as stable endpoints for production clients.
 
-Nếu cần truy cập từ máy khác, kiểm tra địa chỉ bind mà Docker sử dụng, firewall và route. Không đưa host port động vào cấu hình client lâu dài vì port có thể thay đổi khi container được tạo lại.
+If external machines need access, inspect Docker's bind address, firewalls, and routing. Never hardcode dynamic host ports into long-lived client configs because ports change when containers recreate.
 
-## 8. Cách 3: Đặt reverse proxy hoặc load balancer phía trước
+## 8. Approach 3: Place a Reverse Proxy or Load Balancer in Front
 
-Trong triển khai ứng dụng web, mô hình thường dùng là chỉ publish một cổng của reverse proxy hoặc load balancer. Các replica API không publish host port; proxy kết nối đến service qua Docker network.
+In web application deployments, the standard pattern is publishing only a reverse proxy or load balancer port. API replicas publish no host ports; the proxy connects to the service over the Docker network.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TB
@@ -311,7 +311,7 @@ flowchart TB
     N --> C["api replica 3 :8080"]
 ```
 
-Compose minh họa:
+Illustrative Compose:
 
 ```yaml
 services:
@@ -337,30 +337,30 @@ networks:
   backend:
 ```
 
-Scale API:
+Scale the API:
 
 ```bash
 docker compose up -d --scale api=3
 ```
 
-Proxy chỉ chiếm host port `80` (và có thể `443` nếu cấu hình TLS). Các API replica dùng cùng container port `8080` trong network riêng. Cấu hình upstream của proxy phải nhận diện các replica đang hoạt động và phân phối request theo chính sách mong muốn.
+The proxy claims only host port `80` (and optionally `443` for TLS). API replicas share container port `8080` on the private network. The proxy's upstream configuration must discover active replicas and distribute requests per your desired policy.
 
-Ví dụ trên chỉ thể hiện cấu trúc network; image proxy cần được cung cấp cấu hình upstream tương ứng. Không giả định mọi proxy tự động phát hiện replica mới chỉ vì service name tồn tại. Cần chọn cơ chế discovery phù hợp, như DNS resolver động, template/config reload, Docker provider hoặc control plane của load balancer.
+The example above shows network topology only; the proxy image must be supplied with matching upstream configuration. Do not assume every proxy automatically discovers new replicas merely because a service name exists. Choose a suitable discovery mechanism such as dynamic DNS resolution, config/template reloading, a Docker provider, or a load balancer control plane.
 
-### 8.1. Chọn thuật toán phân phối
+### 8.1. Choosing a Load-Balancing Algorithm
 
-Load balancer có thể phân phối request theo:
+A load balancer can distribute requests using:
 
-- **Round robin:** lần lượt chọn các backend.
-- **Least connections:** ưu tiên backend có ít kết nối đang mở.
-- **Weighted balancing:** phân phối theo trọng số năng lực.
-- **Hash hoặc affinity:** giữ một client/session gắn với backend theo khóa.
+- **Round robin:** cycles sequentially across backends.
+- **Least connections:** prefers the backend with fewest open connections.
+- **Weighted balancing:** distributes according to capacity weights.
+- **Hash or affinity:** pins a client/session to a backend by key.
 
-Không phải thuật toán nào cũng phù hợp mọi ứng dụng. Với API stateless, round robin thường đủ cho tải đơn giản. Với kết nối dài, WebSocket hoặc request có thời gian xử lý khác nhau, cần cân nhắc least connections hoặc chính sách khác. Session affinity chỉ nên dùng khi thật sự cần và hiểu rõ tác động khi replica bị thay thế.
+Not every algorithm fits every workload. For stateless APIs, round robin often suffices for simple traffic. For long-lived connections, WebSockets, or varied request durations, consider least connections or another fitting policy. Use session affinity only when genuinely required and after understanding the impact when a replica is replaced.
 
-### 8.2. Health check và loại backend không khỏe
+### 8.2. Health Checks and Removing Unhealthy Backends
 
-Load balancer nên ngừng gửi request đến replica không khỏe. Có thể dùng health check trong Compose để quan sát trạng thái container:
+The load balancer should stop routing requests to unhealthy replicas. You can use a healthcheck in Compose to observe container status:
 
 ```yaml
 services:
@@ -373,13 +373,13 @@ services:
       retries: 3
 ```
 
-Ví dụ này yêu cầu image có `curl`; nếu image không có, dùng health check command phù hợp với runtime của ứng dụng. Health status của Docker không tự cấu hình mọi reverse proxy. Proxy cần được nối với cơ chế kiểm tra backend tương ứng.
+This example requires `curl` in the image; if absent, use a health check command suited to the application's runtime. Docker's health status does not automatically configure every reverse proxy. The proxy must be wired to an appropriate backend health-checking mechanism.
 
-`depends_on` có thể kiểm soát thứ tự khởi chạy và, khi dùng điều kiện health phù hợp, chờ dependency healthy trong phạm vi Compose hỗ trợ. Nó không thay thế health check và cơ chế retry của ứng dụng khi dependency thay đổi trạng thái sau đó.
+`depends_on` can order startup and, with suitable health conditions, wait for dependencies to turn healthy within Compose's scope. It does not replace health checks and retry logic inside applications when dependencies change state later.
 
-## 9. Cách 4: Cấp host port khác nhau cho từng instance
+## 9. Approach 4: Assign Different Host Ports to Separate Services
 
-Có thể gán các host port khác nhau nếu tạo từng instance như những service riêng biệt:
+You can assign distinct host ports by defining each instance as its own service:
 
 ```yaml
 services:
@@ -399,15 +399,15 @@ services:
       - "18083:8080"
 ```
 
-Cách này giúp mỗi instance có endpoint host cố định, phù hợp với lab hoặc một hệ thống nhỏ cần truy cập trực tiếp từng node. Tuy nhiên, các instance là ba service riêng biệt nên phải quản lý cấu hình lặp, scale và cập nhật riêng. Đây không phải cách mở rộng một service bằng `--scale`.
+This gives each instance a fixed host endpoint, suited for labs or small setups requiring direct access to specific nodes. However, the instances are three distinct services requiring duplicated config, scaling, and separate updates. This is not scaling a single service with `--scale`.
 
-Với một service được scale, không thể đặt một host port cố định khác nhau cho từng replica bằng một mapping duy nhất trong định nghĩa service. Hãy dùng host port động hoặc reverse proxy/load balancer nếu cần mở rộng linh hoạt.
+For a scaled service, you cannot assign different fixed host ports per replica via one mapping in the service definition. Use dynamic host ports or a reverse proxy/load balancer for flexible scaling.
 
-## 10. Cổng host, địa chỉ bind và protocol
+## 10. Host Ports, Bind Addresses, and Protocols
 
-Xung đột port không chỉ xét số port. Docker cần bind một endpoint gồm địa chỉ host, port và protocol.
+Port conflicts depend on more than port numbers. Docker binds an endpoint consisting of host address, port, and protocol.
 
-Ví dụ hai mapping có thể cùng dùng số port `8080` nếu bind trên hai địa chỉ host khác nhau:
+For example, two mappings can use port `8080` if bound to two different host IP addresses:
 
 ```bash
 docker run -d --name api-local \
@@ -419,9 +419,9 @@ docker run -d --name api-lan \
   orders-api:2.4
 ```
 
-`192.0.2.20` chỉ là địa chỉ tài liệu minh họa. Địa chỉ bind phải thực sự được gán cho host. Cách này không giải quyết việc scale nhiều replica cùng bind một địa chỉ host cụ thể và một port giống nhau.
+`192.0.2.20` is an illustrative documentation address. Any bind address must actually exist on the host. This technique does not solve scaling multiple replicas that share a specific host address and port.
 
-TCP và UDP là hai protocol khác nhau. Một ứng dụng có thể publish cả hai trên cùng số port:
+TCP and UDP are distinct protocols. One application can publish both on the same port number:
 
 ```yaml
 services:
@@ -432,11 +432,11 @@ services:
       - "127.0.0.1:1053:53/tcp"
 ```
 
-Đây là một service duy nhất công bố hai protocol. Nếu scale nhiều replica, mỗi replica vẫn cần host endpoint riêng cho từng protocol hoặc cần một kiến trúc front-end phân phối traffic phù hợp.
+Here a single service publishes two protocols. If scaled to multiple replicas, each replica still requires its own host endpoint per protocol or a front-end architecture that distributes traffic.
 
-### 10.1. Bind vào loopback không giải quyết xung đột giữa replica
+### 10.1. Binding to Loopback Does Not Resolve Replica Conflicts
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -446,52 +446,52 @@ services:
       - "127.0.0.1:8080:8080"
 ```
 
-Bind vào `127.0.0.1` giới hạn phạm vi truy cập trên host, nhưng khi scale ba replica, cả ba vẫn yêu cầu cùng `127.0.0.1:8080/tcp`. Chỉ thay `0.0.0.0` bằng `127.0.0.1` không làm endpoint đó trở nên dùng chung được.
+Binding `127.0.0.1` restricts reachability to the host, yet when scaling to three replicas, all three still request `127.0.0.1:8080/tcp`. Replacing `0.0.0.0` with `127.0.0.1` does not make the endpoint shareable.
 
-Muốn giữ loopback và scale nhiều replica, dùng host port động hoặc chỉ publish một proxy trên loopback rồi để proxy truy cập các API replica qua Docker network.
+To keep loopback access while scaling replicas, use dynamic host ports or publish a single proxy on loopback that forwards to API replicas over the Docker network.
 
-## 11. Lưu ý về volume và dữ liệu khi scale
+## 11. Volume and Data Considerations When Scaling
 
-Compose áp dụng cùng khai báo volume cho các replica của một service. Nếu nhiều replica mount cùng named volume ở chế độ ghi, chúng có thể cùng đọc/ghi vào một vùng dữ liệu.
+Compose applies the same volume declarations to all replicas of a service. If multiple replicas mount the same named volume in write mode, they can read and write to the same storage area concurrently.
 
-Điều này phù hợp khi ứng dụng được thiết kế để chia sẻ filesystem và xử lý đồng thời an toàn. Nó nguy hiểm nếu mỗi replica giả định rằng file hoặc thư mục là riêng tư và không có process khác sửa cùng lúc.
+This works when the application is designed for shared filesystem access and safe concurrency. It is dangerous if each replica assumes files or directories are private with no concurrent writers.
 
-Các trường hợp cần đánh giá:
+Scenarios to evaluate:
 
-- File upload có tên trùng nhau giữa các request.
-- File tạm hoặc cache cục bộ được dùng như trạng thái nghiệp vụ.
-- SQLite hoặc database file được nhiều process truy cập.
-- Job worker cùng sửa một file trạng thái.
-- Log file được nhiều process ghi đồng thời.
-- Volume backend không hỗ trợ semantics khóa hoặc chia sẻ cần thiết.
+- Uploaded files with colliding filenames across requests.
+- Temp files or local caches treated as business state.
+- SQLite or file-based databases accessed by multiple processes.
+- Job workers editing the same state file simultaneously.
+- Log files written concurrently by multiple processes.
+- Volume backends lacking required locking or sharing semantics.
 
-Với API stateless, nên lưu file upload trong object storage hoặc dịch vụ lưu trữ dùng chung được thiết kế cho truy cập đồng thời. Với database, dùng database service riêng và cơ chế replication/clustering của chính database; không scale database container như một web API stateless.
+For stateless APIs, store uploads in object storage or a shared storage service engineered for concurrent access. For databases, use a dedicated database service with its own replication/clustering rather than scaling a database container like a stateless web API.
 
-Dữ liệu cần gắn riêng cho từng replica đòi hỏi chiến lược định danh và vòng đời storage rõ ràng. Compose local không tự biến một volume dùng chung thành một hệ thống lưu trữ stateful có khả năng phân vùng và đồng bộ.
+Per-replica private state demands an explicit storage identity and lifecycle strategy. Local Compose does not automatically turn a shared volume into partitioned, synchronized stateful storage.
 
-## 12. Giới hạn tài nguyên và khả năng thực sự của scale
+## 12. Resource Limits and the Real Capacity of Scaling
 
-Scale tăng số process/container nhưng không tự tăng tài nguyên vật lý của host. Ba replica có thể cùng tranh CPU, memory, file descriptor, network bandwidth và connection pool.
+Scaling increases container/process counts without increasing the host's physical hardware. Three replicas still compete for CPU, memory, file descriptors, network bandwidth, and connection pools.
 
-Trước khi tăng replica, kiểm tra:
+Before increasing replicas, inspect:
 
-- CPU và memory hiện tại của host.
-- CPU/memory request hoặc limit nếu nền tảng hỗ trợ.
-- Số connection tối đa của database.
-- Rate limit của external API.
-- Số worker thread/process bên trong mỗi container.
-- Thời gian xử lý và độ dài queue.
-- Khả năng của load balancer và network.
+- Available host CPU and memory.
+- CPU/memory requests or limits if supported.
+- Database maximum connection limits.
+- External API rate limits.
+- Worker thread/process counts per container.
+- Processing latency and queue depth.
+- Load balancer and network capacity.
 
-Nếu mỗi API replica mở 30 connection database, scale từ hai lên mười replica có thể làm tăng connection từ 60 lên 300. Database có thể trở thành nút thắt dù API còn nhiều CPU trống.
+If each API replica opens 30 database connections, scaling from 2 to 10 replicas raises connections from 60 to 300. The database can bottleneck even while the API has plenty of spare CPU.
 
-Scale theo số liệu: latency, throughput, error rate, queue depth, CPU, memory và dependency saturation. Tăng replica từng bước, quan sát tác động và có khả năng scale down khi tải giảm.
+Scale based on metrics: latency, throughput, error rate, queue depth, CPU, memory, and dependency saturation. Scale incrementally, observe impact, and scale back down when load subsides.
 
-## 13. Scale worker và xử lý công việc song song
+## 13. Scaling Workers and Parallel Job Processing
 
-Worker thường dễ scale hơn API vì không cần publish host port. Các replica cùng kết nối đến broker hoặc queue và nhận job theo semantics của hệ thống.
+Workers are usually easier to scale than APIs because they publish no host ports. Replicas connect to a broker or queue and pull jobs according to system semantics.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -507,26 +507,26 @@ networks:
   backend:
 ```
 
-Chạy bốn worker:
+Run four workers:
 
 ```bash
 docker compose up -d --scale worker=4
 ```
 
-Mỗi worker nhận job từ queue. Broker quyết định cách phân phối message; Compose chỉ tạo số container theo yêu cầu. Cần bảo đảm:
+Each worker pulls jobs from the queue. The broker determines message distribution; Compose simply creates the requested number of containers. Ensure:
 
-- Job có thể retry an toàn.
-- Handler idempotent hoặc có cơ chế chống xử lý trùng.
-- Ack chỉ sau khi công việc hoàn tất theo semantics của broker.
-- Worker xử lý SIGTERM, ngừng nhận job mới và drain job đang chạy.
-- Job dài có checkpoint hoặc khả năng tiếp tục nếu worker bị thay thế.
-- Số worker không vượt quá năng lực broker và dependency.
+- Jobs can be retried safely.
+- Handlers are idempotent or deduplicated against duplicate delivery.
+- Messages are acknowledged only after work completes per broker semantics.
+- Workers handle `SIGTERM`, stop claiming new jobs, and drain active jobs.
+- Long-running jobs checkpoint or support resumption if a worker is replaced.
+- Worker count stays within broker and dependency capacity.
 
-Scale down worker sẽ kết thúc một số container. Nếu worker không xử lý graceful shutdown, job đang chạy có thể bị gián đoạn và phải được giao lại theo cấu hình queue.
+Scaling workers down terminates some containers. Without graceful shutdown, in-flight jobs can be interrupted and requeued according to queue settings.
 
-## 14. Scale service bằng trường deploy.replicas
+## 14. Scaling Services via `deploy.replicas`
 
-Compose file có thể mô tả số replica mong muốn bằng `deploy.replicas` trong những triển khai hỗ trợ:
+Compose files can declare desired replica counts using `deploy.replicas` on supporting setups:
 
 ```yaml
 services:
@@ -536,42 +536,42 @@ services:
       replicas: 3
 ```
 
-Có thể điều chỉnh số lượng trực tiếp bằng CLI:
+You can override the count directly from the CLI:
 
 ```bash
 docker compose up -d --scale api=5
 ```
 
-Tùy chọn `--scale` ghi đè số replica được khai báo trong `deploy.replicas` cho lần thao tác đó. Hãy chọn một nguồn cấu hình chính để tránh khó hiểu khi số replica trong file và lệnh triển khai khác nhau.
+`--scale` overrides `deploy.replicas` for that invocation. Pick one primary source of configuration to avoid confusion when file replica counts differ from deployment commands.
 
-Compose CLI và các nền tảng điều phối khác nhau có thể hỗ trợ các thuộc tính `deploy` ở mức khác nhau. Nếu cần hành vi portable, kiểm tra phiên bản Compose và môi trường triển khai thực tế. Không nhầm `deploy.replicas` của Compose với việc scheduler cluster tự động scale theo CPU; Compose local không cung cấp autoscaling dựa trên metric.
+Compose CLI and orchestration platforms vary in how completely they support `deploy` attributes. If portability matters, test against your Compose version and deployment target. Do not confuse Compose `deploy.replicas` with metric-based cluster autoscaling; local Compose provides no automatic scaling based on CPU or traffic.
 
-## 15. Quan sát từng replica và chẩn đoán xung đột port
+## 15. Observing Replicas and Diagnosing Port Conflicts
 
-### 15.1. Xem trạng thái và tên container
+### 15.1. Check Container Status and Names
 
 ```bash
 docker compose ps --all
 ```
 
-Danh sách cho biết container nào đang chạy, dừng hoặc lỗi. Nếu chỉ có một replica trong khi yêu cầu ba, xem trạng thái và thông báo lỗi của những lần tạo container thất bại.
+The output shows which containers are running, stopped, or errored. If only one replica is running when three were requested, inspect errors from the failed container creation attempts.
 
-### 15.2. Xem log theo service và container
+### 15.2. View Logs by Service and Container
 
 ```bash
 docker compose logs --tail=100 api
 docker compose logs -f api
 ```
 
-Nếu log nhiều replica bị trộn, nhận diện tên container trong prefix của từng dòng. Có thể xem log một container cụ thể bằng Docker CLI:
+If multi-replica logs interleave, identify the container name in each line's prefix. View logs for a single container using the Docker CLI:
 
 ```bash
 docker logs --tail=100 orders-api-2
 ```
 
-Tên container ví dụ cần thay bằng tên thực tế trong `docker compose ps`.
+Replace the example container name with the actual name from `docker compose ps`.
 
-### 15.3. Xem mapping cổng
+### 15.3. Inspect Port Mappings
 
 ```bash
 docker compose ps
@@ -579,45 +579,45 @@ docker compose port api 8080
 docker ps --format "table {{.Names}}\t{{.Ports}}"
 ```
 
-`docker compose port` giúp xem host mapping của service port. Với nhiều replica dùng port host động, đối chiếu danh sách từng container trong `docker compose ps` và cột `PORTS` của `docker ps`.
+`docker compose port` shows the host mapping for a service port. With multiple replicas using dynamic host ports, cross-check individual containers in `docker compose ps` and the `PORTS` column of `docker ps`.
 
-### 15.4. Kiểm tra host port đang được sử dụng
+### 15.4. Check Which Host Ports Are Already Bound
 
-Trên Linux:
+On Linux:
 
 ```bash
 sudo ss -lntup
 docker ps --format "table {{.Names}}\t{{.Ports}}"
 ```
 
-Trên Windows có thể dùng:
+On Windows, you can use:
 
 ```powershell
 Get-NetTCPConnection -LocalPort 8080
 Get-NetUDPEndpoint -LocalPort 8080
 ```
 
-Docker có thể dùng NAT rules thay vì tiến trình user-space listen trên host port. Vì vậy, không thấy process trong `ss` hoặc `Get-NetTCPConnection` không tự chứng minh port chưa được Docker publish. Kiểm tra cả Docker container mapping và firewall/NAT.
+Docker may use NAT rules instead of user-space host listeners. Therefore, seeing no process in `ss` or `Get-NetTCPConnection` does not prove a port is unused by Docker. Inspect both Docker container mappings and firewall/NAT rules.
 
-### 15.5. Nhận diện lỗi port đã được cấp
+### 15.5. Recognizing Port-Already-Allocated Errors
 
-Thông báo lỗi có thể nói rằng port đã được allocated, address already in use hoặc không thể bind endpoint. Trình tự xử lý:
+Error messages may state that the port is already allocated, address already in use, or endpoint binding failed. Resolution sequence:
 
-1. Xem service nào đang publish host port bị trùng.
-2. Kiểm tra container/project cũ còn tồn tại không.
-3. Kiểm tra tiến trình host đang dùng port.
-4. Xác nhận host IP và protocol của mapping.
-5. Chọn host port khác, bỏ host port để dùng dynamic allocation, hoặc bỏ publish ở replica.
-6. Chạy lại `docker compose up -d --scale ...`.
-7. Kiểm tra đủ số replica và mapping sau khi khởi chạy.
+1. Identify which service publishes the conflicting host port.
+2. Check for leftover containers or old projects.
+3. Check for host processes holding the port.
+4. Confirm the mapping's host IP and protocol.
+5. Pick another host port, drop the host port for dynamic allocation, or remove publishing from replicas.
+6. Rerun `docker compose up -d --scale ...`.
+7. Verify replica count and port mappings after startup.
 
-Không xóa container hoặc process của project khác chỉ để giải phóng port khi chưa xác định chủ sở hữu.
+Never delete containers or kill host processes belonging to another project just to free a port before confirming ownership.
 
-## 16. Quy trình thực hành: scale API và xử lý port conflict
+## 16. Hands-On Workflow: Scaling an API and Resolving Port Conflicts
 
-Bài thực hành dùng một API mẫu lắng nghe TCP port `8080` trong container. Thay image bằng image thử nghiệm của bạn nếu cần.
+This lab uses a sample API listening on container TCP port `8080`. Substitute your own test image if desired.
 
-### Bước 1: Tạo cấu hình có host port cố định
+### Step 1: Create a Configuration with a Fixed Host Port
 
 ```yaml
 services:
@@ -628,28 +628,28 @@ services:
       - "18080:8080"
 ```
 
-Cấu hình này chỉ minh họa xung đột host port. Image phải có khả năng lắng nghe port `8080` như command đã khai báo.
+This configuration intentionally illustrates host port conflict. The image must listen on port `8080` as specified in `command`.
 
-### Bước 2: Khởi chạy một replica
+### Step 2: Start One Replica
 
 ```bash
 docker compose up -d --scale api=1
 docker compose ps
 ```
 
-Xác nhận một container hoạt động và host port `18080` được publish.
+Confirm one container is running and host port `18080` is published.
 
-### Bước 3: Thử scale lên ba
+### Step 3: Attempt to Scale to Three
 
 ```bash
 docker compose up -d --scale api=3
 ```
 
-Vì mọi replica đều yêu cầu cùng host endpoint `18080/tcp`, Compose không thể bind mapping đó cho tất cả container. Quan sát lỗi và trạng thái project; không kết luận scale thành công chỉ dựa trên việc một container còn chạy.
+Because every replica requests the same host endpoint `18080/tcp`, Compose cannot bind that mapping for all containers. Observe the error and project status; never assume scaling succeeded just because one container remains up.
 
-### Bước 4: Bỏ host port cố định
+### Step 4: Remove the Fixed Host Port
 
-Sửa service để không có `ports`:
+Edit the service to omit `ports`:
 
 ```yaml
 services:
@@ -660,18 +660,18 @@ services:
       - "8080"
 ```
 
-Khởi chạy lại:
+Restart:
 
 ```bash
 docker compose up -d --scale api=3
 docker compose ps
 ```
 
-Các replica có thể cùng lắng nghe container port `8080` trong network riêng. Service khác trong project truy cập qua tên `api` và port `8080`.
+All replicas can now listen on container port `8080` within the private network. Other services in the project connect using hostname `api` and port `8080`.
 
-### Bước 5: Nếu cần host truy cập từng replica
+### Step 5: If Host Access to Individual Replicas Is Needed
 
-Dùng mapping container port đơn lẻ để Docker cấp host port động:
+Use a single container-port mapping so Docker allocates dynamic host ports:
 
 ```yaml
 services:
@@ -682,67 +682,66 @@ services:
       - "8080"
 ```
 
-Tạo lại ba replica và xem các host port được cấp:
+Recreate three replicas and inspect assigned host ports:
 
 ```bash
 docker compose up -d --scale api=3
 docker compose ps
 ```
 
-Các host port có thể thay đổi sau khi recreate. Chỉ dùng cách này cho debug hoặc client có thể nhận endpoint động. Với ứng dụng production, đặt reverse proxy/load balancer ở phía trước thường phù hợp hơn.
+Host ports can change on recreation. Use this only for debugging or clients supporting dynamic endpoints. For production apps, placing a reverse proxy/load balancer in front is usually better.
 
-### Bước 6: Thu dọn
+### Step 6: Clean Up
 
 ```bash
 docker compose down
 ```
 
-Lệnh này dừng và xóa container cùng network do project quản lý. Named volume được giữ mặc định; không thêm `-v` nếu không có chủ đích xóa dữ liệu.
+This stops and removes project-managed containers and networks. Named volumes are kept by default; omit `-v` unless intentionally deleting data.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and Resolutions
 
-**Scale lên nhưng chỉ có một replica chạy.** Kiểm tra lỗi tạo container trong output của `docker compose up`, đặc biệt host port cố định, `container_name`, volume mount hoặc image startup.
+**Scaled up yet only one replica runs.** Inspect container creation errors in `docker compose up` output—specifically fixed host ports, `container_name`, volume mounts, or image startup failures.
 
-**Lỗi port already allocated.** Nhiều replica đang yêu cầu cùng host IP/port/protocol. Bỏ host port cố định, dùng port động hoặc đặt load balancer phía trước.
+**Port already allocated error.** Multiple replicas request the same host IP/port/protocol. Remove fixed host ports, switch to dynamic ports, or place a load balancer in front.
 
-**Đã bỏ `ports` nhưng service khác không kết nối được.** Kiểm tra hai service có cùng Docker network không, ứng dụng có bind `0.0.0.0` trong container không và client có dùng đúng service name/container port không.
+**Removed `ports` and now other services cannot connect.** Check whether both services share a Docker network, whether the app binds `0.0.0.0` inside the container, and whether clients use the right service name and container port.
 
-**Host truy cập được một replica nhưng không biết replica còn lại.** Dùng `docker compose ps` và mapping từng container. Nếu cần endpoint ổn định, dùng reverse proxy thay vì để client ghi nhớ host port động.
+**Host reaches one replica but cannot locate the others.** Use `docker compose ps` to check each container's mapping. If a stable endpoint is needed, use a reverse proxy rather than tracking dynamic host ports.
 
-**Scale worker làm job bị xử lý hai lần.** Kiểm tra ack/retry, visibility timeout, lock, idempotency và hành vi graceful shutdown. Compose chỉ tạo replica, không bảo đảm semantics của queue.
+**Scaling workers causes jobs to run twice.** Check ack/retry logic, visibility timeouts, locks, idempotency, and graceful shutdown. Compose only spawns replicas; it does not enforce queue semantics.
 
-**Replica ghi đè file của nhau.** Nhiều container có thể mount cùng volume. Tách dữ liệu theo key/namespace, dùng storage hỗ trợ concurrency hoặc chuyển trạng thái sang dịch vụ dữ liệu phù hợp.
+**Replicas overwrite each other's files.** Multiple containers may mount the same volume. Partition data by key/namespace, use concurrency-safe storage, or move state to a proper data service.
 
-**Scale nhiều replica làm database quá tải.** Tính tổng connection pool, giới hạn query và throughput. Giảm số replica hoặc giới hạn pool mỗi container, sau đó scale theo metric.
+**Scaling replicas overloads the database.** Compute total connection pool size, query load, and throughput. Reduce replica count or cap pool size per container, then scale guided by metrics.
 
-**Proxy chỉ gửi request đến một replica.** Kiểm tra cách proxy resolve service name, cache DNS, danh sách upstream và health check. Không giả định service discovery tự tạo load balancing theo thuật toán mong muốn.
+**Proxy routes all requests to a single replica.** Check how the proxy resolves service names, caches DNS, tracks upstreams, and checks health. Do not assume service discovery automatically balances traffic as desired.
 
-**Replica mới khởi động nhưng nhận request quá sớm.** Dùng health check/readiness phù hợp, retry khi dependency chưa sẵn sàng và cấu hình load balancer chỉ gửi traffic đến backend khỏe.
+**New replica starts receiving traffic before it is ready.** Implement proper health/readiness checks, retry unready dependencies, and configure the load balancer to route only to healthy backends.
 
-**Không thể scale service có `container_name`.** Bỏ tên container cố định để Compose tự đặt tên riêng cho từng replica.
+**Cannot scale a service with `container_name`.** Remove the fixed container name so Compose can generate unique names per replica.
 
-## 18. Checklist trước khi scale service
+## 18. Pre-Scaling Checklist
 
-Trước khi tăng hoặc giảm replica, xác nhận:
+Before scaling a service up or down, confirm:
 
-- [ ] Service có thể chạy song song nhiều instance.
-- [ ] Không khai báo `container_name` cố định.
-- [ ] Không có host port cố định bị dùng chung giữa các replica.
-- [ ] Service-to-service traffic dùng Docker network và service name.
-- [ ] Có reverse proxy/load balancer nếu cần endpoint host ổn định.
-- [ ] Nếu dùng host port động, client có thể nhận và sử dụng endpoint thay đổi.
-- [ ] Ứng dụng bind đúng interface và container port.
-- [ ] Volume dùng chung có semantics đọc/ghi an toàn cho nhiều instance.
-- [ ] Session, cache, lock và job state không chỉ nằm trong memory cục bộ.
-- [ ] Database connection pool và giới hạn dependency phù hợp tổng số replica.
-- [ ] Health check và graceful shutdown hoạt động.
-- [ ] Đã xác định cách quan sát log, trạng thái và mapping của từng replica.
-- [ ] Có metric để đánh giá hiệu quả scale up/scale down.
-- [ ] Đã kiểm tra tác động khi giảm replica và kết thúc công việc đang chạy.
+- [ ] The service supports running multiple instances concurrently.
+- [ ] No fixed `container_name` is declared.
+- [ ] No fixed host port is shared across replicas.
+- [ ] Service-to-service traffic uses Docker networks and service names.
+- [ ] A reverse proxy/load balancer is present if a stable host endpoint is needed.
+- [ ] If using dynamic host ports, clients handle changing endpoints.
+- [ ] Applications bind the right interface and container port.
+- [ ] Shared volumes have safe multi-instance read/write semantics.
+- [ ] Sessions, caches, locks, and job states do not live solely in local memory.
+- [ ] Database connection pools and dependency limits accommodate total replica count.
+- [ ] Health checks and graceful shutdown function properly.
+- [ ] You know how to inspect logs, status, and port mappings for each replica.
+- [ ] Metrics exist to evaluate scale-up/scale-down impact.
+- [ ] Impact of scaling down and terminating active work has been tested.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Docker Compose mở rộng số container của một service bằng `docker compose up -d --scale SERVICE=N`. Các replica dùng chung định nghĩa service nhưng có container ID, network endpoint và vòng đời riêng. Service stateless hoặc worker được thiết kế cho xử lý song song thường phù hợp để scale; service stateful cần chiến lược dữ liệu và đồng bộ rõ ràng.
+Docker Compose scales a service's container count via `docker compose up -d --scale SERVICE=N`. Replicas share a service definition while maintaining independent container IDs, network endpoints, and lifecycles. Stateless services or workers designed for parallel execution suit scaling well; stateful services require explicit data and synchronization strategies.
 
-Xung đột host port xảy ra khi nhiều replica cùng bind một host IP, port và protocol. Container port có thể giống nhau giữa các replica vì mỗi container có network namespace riêng. Với giao tiếp nội bộ, dùng service name trên Docker network và không publish host port. Nếu cần truy cập trực tiếp, có thể cấp host port động; nếu cần endpoint ổn định cho client, đặt reverse proxy hoặc load balancer trước các replica. Luôn kiểm tra số lượng container, health, log, mapping và năng lực của dependency sau mỗi lần scale.
-
+Host port conflicts happen when multiple replicas try to bind the same host IP, port, and protocol. Container ports can match across replicas because each container has an isolated network namespace. For internal traffic, use service names on a Docker network without publishing host ports. For direct host access, dynamic host ports can be used; for stable client endpoints, place a reverse proxy or load balancer in front of replicas. Always inspect container counts, health, logs, mappings, and dependency capacity after scaling.

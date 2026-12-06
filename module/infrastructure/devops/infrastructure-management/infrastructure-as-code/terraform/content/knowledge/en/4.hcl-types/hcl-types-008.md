@@ -1,31 +1,31 @@
-# Viết chuỗi nhiều dòng, nội suy chuỗi và escape ký tự
+# Writing Multi-Line Strings, String Interpolation, and Character Escaping
 
-Trong Terraform, HCL dùng chuỗi để mô tả tên, nhãn, đường dẫn, thông điệp và nội dung cấu hình cần truyền cho provider. Nhiều tình huống thực tế cần tạo chuỗi có nhiều dòng, chèn giá trị từ input variable hoặc local value, hoặc giữ nguyên cú pháp của một ngôn ngữ khác như Bash, JSON hay YAML. Nếu không hiểu cách HCL xử lý template và ký tự đặc biệt, cấu hình có thể tạo ra nội dung sai, thừa khoảng trắng hoặc vô tình diễn giải một biểu thức của shell thành biểu thức Terraform.
+In Terraform, HCL uses strings to describe names, labels, paths, messages, and configuration content passed to providers. Many real-world cases require creating multi-line strings, inserting values from input variables or local values, or preserving syntax from another language such as Bash, JSON, or YAML. Without understanding how HCL processes templates and special characters, configurations can produce malformed output, extra whitespace, or inadvertently interpret a shell expression as a Terraform expression.
 
-Bài học này tập trung vào ba kỹ năng: tạo chuỗi nhiều dòng bằng heredoc, nội suy biểu thức vào chuỗi và escape ký tự mở đầu template. Đây là những kỹ năng thường dùng khi viết user data, cloud-init, nội dung file cấu hình, lệnh khởi tạo máy và template được đọc từ file trong module Terraform.
+This lesson focuses on three skills: creating multi-line strings with heredocs, interpolating expressions into strings, and escaping template opener tokens. These skills are frequently used when writing user data, cloud-init, configuration file contents, VM initialization scripts, and file-based templates in Terraform modules.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt chuỗi dạng quoted string và heredoc trong HCL.
-- Chọn `<<EOT` hoặc `<<-EOT` để tạo chuỗi nhiều dòng và kiểm soát thụt lề.
-- Dùng `${...}` để nội suy giá trị và `%{...}` để viết điều kiện hoặc vòng lặp trong template.
-- Dùng đúng escape sequence trong chuỗi có dấu nháy kép và phân biệt với heredoc.
-- Giữ nguyên `${...}` hoặc `%{...}` khi nội dung được chuyển tiếp cho Bash hay một template engine khác.
-- Dùng `templatefile`, `jsonencode`, `yamlencode` và các hàm chuỗi để tạo nội dung dễ bảo trì.
-- Kiểm tra kết quả chuỗi trước khi đưa vào plan/apply.
+- Distinguish quoted strings from heredoc strings in HCL.
+- Choose `<<EOT` or `<<-EOT` to write multi-line strings and control indentation.
+- Use `${...}` to interpolate values and `%{...}` to write conditionals or loops in templates.
+- Use escape sequences properly in double-quoted strings and distinguish them from heredocs.
+- Preserve literal `${...}` or `%{...}` when output is forwarded to Bash or another template engine.
+- Use `templatefile`, `jsonencode`, `yamlencode`, and string functions to generate maintainable content.
+- Verify resulting strings before running plan/apply.
 
-## 2. Chuỗi trong HCL
+## 2. Strings in HCL
 
-### 2.1. Chuỗi dạng dấu nháy kép
+### 2.1. Double-Quoted Strings
 
-Chuỗi thông thường trong HCL được đặt trong dấu nháy kép. Cách viết này phù hợp với giá trị ngắn, một dòng, chẳng hạn tên môi trường, tên tài nguyên hoặc mô tả:
+Standard strings in HCL are enclosed in double quotes. This style fits short, single-line values such as environment names, resource names, or descriptions:
 
 ```hcl
 variable "environment" {
   type        = string
-  description = "Tên môi trường triển khai"
+  description = "Deployment environment name"
 }
 
 locals {
@@ -34,11 +34,11 @@ locals {
 }
 ```
 
-Trong quoted string, HCL cho phép dùng escape sequence để biểu diễn dấu nháy kép, dấu gạch chéo ngược, tab hoặc xuống dòng. Chuỗi dạng quoted không dùng một dòng văn bản vật lý để tạo nội dung nhiều dòng; hãy dùng `\n` hoặc chuyển sang heredoc khi cần nội dung có nhiều dòng dễ đọc.
+Inside quoted strings, HCL supports escape sequences for double quotes, backslashes, tabs, or newlines. Quoted strings do not span physical lines directly to form multi-line text; use `\n` or switch to heredocs when readable multi-line content is needed.
 
-### 2.2. Heredoc cho chuỗi nhiều dòng
+### 2.2. Heredocs for Multi-Line Strings
 
-Heredoc cho phép viết nội dung trên nhiều dòng mà không phải ghép nhiều chuỗi bằng `\n`. Cú pháp bắt đầu bằng `<<` và một dấu kết thúc do người viết chọn. Dấu kết thúc phải xuất hiện riêng trên một dòng:
+Heredocs let you write multi-line content without concatenating strings with `\n`. The syntax starts with `<<` and a delimiter marker chosen by the author. The closing marker must appear on its own line:
 
 ```hcl
 locals {
@@ -50,13 +50,13 @@ EOT
 }
 ```
 
-Phần nội dung giữa dòng mở đầu và dòng kết thúc được giữ thành một chuỗi nhiều dòng. Heredoc vẫn là template string: các biểu thức `${...}` và template directive `%{...}` bên trong vẫn được Terraform xử lý. Vì vậy, nếu nội dung là script hoặc file cấu hình có cú pháp trùng với ký hiệu template của HCL, cần escape các ký hiệu đó.
+Everything between the opening line and the closing marker line becomes a multi-line string. Heredocs are still template strings: `${...}` expressions and `%{...}` template directives inside are still evaluated by Terraform. Thus, if the content is a script or configuration file whose syntax overlaps HCL template markers, those markers must be escaped.
 
-Chọn dấu kết thúc dễ nhận biết như `EOT`, `SCRIPT`, `CLOUD_CONFIG` hoặc một tên đặc thù để tránh trùng với một dòng nội dung. Dòng kết thúc không phải một phần nội dung của chuỗi.
+Choose an easily recognizable marker such as `EOT`, `SCRIPT`, `CLOUD_CONFIG`, or a distinctive name to avoid colliding with a line of content. The closing marker line is not part of the resulting string.
 
-### 2.3. Heredoc có xử lý thụt lề
+### 2.3. Indented Heredocs
 
-Khi muốn căn lề nội dung theo cấu trúc HCL bên ngoài, dùng dạng `<<-MARKER`. Terraform sẽ loại bỏ phần thụt lề chung khỏi các dòng nội dung, giúp chuỗi kết quả không bị thêm khoảng trắng chỉ vì code được đặt trong một block:
+When you want to align content with surrounding HCL structure, use `<<-MARKER`. Terraform strips common leading indentation from content lines, preventing extra spaces from entering the resulting string just because the code sits inside a block:
 
 ```hcl
 locals {
@@ -72,15 +72,15 @@ locals {
 }
 ```
 
-Với heredoc dạng `<<-`, các dòng có thể được thụt vào trong file HCL và Terraform loại bỏ phần thụt lề chung. Các mức thụt lề tương đối bên trong nội dung vẫn thể hiện cấu trúc YAML. Với dạng `<<` thông thường, khoảng trắng đầu dòng được giữ nguyên.
+With `<<-`, lines can be indented inside the HCL file and Terraform removes the shared indentation prefix. Relative indentation levels inside the content still preserve YAML structure. With standard `<<`, leading whitespace on each line is preserved verbatim.
 
-Chọn dạng heredoc theo nội dung đích. YAML, cloud-init và file cấu hình có cấu trúc thường cần giữ thụt lề tương đối chính xác. Sau khi thay đổi indentation, hãy kiểm tra chuỗi kết quả vì một mức thụt lề sai có thể làm file đầu ra không còn hợp lệ.
+Choose the heredoc form based on target content. YAML, cloud-init, and structured config files often require exact relative indentation. After changing indentation, inspect the rendered string because a single wrong indentation level can make the output file invalid.
 
-## 3. Nội suy chuỗi bằng `${...}`
+## 3. String Interpolation with `${...}`
 
-### 3.1. Chèn giá trị biến và biểu thức
+### 3.1. Inserting Variable Values and Expressions
 
-Ký hiệu `${...}` đánh dấu một biểu thức Terraform cần được đánh giá rồi chuyển thành nội dung chuỗi. Ví dụ:
+The `${...}` marker denotes a Terraform expression to evaluate and convert into string content. Example:
 
 ```hcl
 variable "service_name" {
@@ -97,9 +97,9 @@ locals {
 }
 ```
 
-Biểu thức trong `${...}` có thể tham chiếu input variable, local value, output của module hoặc kết quả hàm. Terraform đánh giá biểu thức khi tính cấu hình và tạo giá trị chuỗi tương ứng.
+Expressions inside `${...}` can reference input variables, local values, module outputs, or function results. Terraform evaluates the expression when computing the configuration and produces the corresponding string value.
 
-Với một biểu thức đơn giản, có thể gán trực tiếp mà không cần template interpolation:
+For a single expression, assign it directly without template interpolation:
 
 ```hcl
 locals {
@@ -108,11 +108,11 @@ locals {
 }
 ```
 
-Ở ví dụ trên, `service_name` chỉ cần nhận giá trị của biến, còn `resource_name` cần ghép nhiều thành phần nên dùng chuỗi template.
+In the example above, `service_name` only needs the variable's value, whereas `resource_name` combines multiple parts and therefore uses a template string.
 
-### 3.2. Ghép chuỗi và định dạng
+### 3.2. Concatenating and Formatting Strings
 
-Có thể nội suy nhiều biểu thức trong cùng một chuỗi. Khi cần định dạng có quy tắc rõ ràng, hàm `format` thường dễ đọc hơn:
+Multiple expressions can be interpolated within the same string. When structured formatting rules are needed, `format` is often easier to read:
 
 ```hcl
 locals {
@@ -121,23 +121,23 @@ locals {
 }
 ```
 
-Các hàm chuỗi thường dùng khác gồm:
+Other commonly used string functions include:
 
-| Hàm | Công dụng | Ví dụ |
+| Function | Purpose | Example |
 |---|---|---|
-| `format` | Định dạng chuỗi theo placeholder | `format("%s-%02d", "node", 3)` tạo `node-03` |
-| `join` | Ghép danh sách thành chuỗi với dấu phân cách | `join(",", var.subnet_ids)` |
-| `formatlist` | Định dạng từng phần tử của một danh sách | `formatlist("%s.example.net", var.hosts)` |
-| `replace` | Thay thế phần khớp trong chuỗi | `replace(var.name, "_", "-")` |
-| `indent` | Thêm khoảng trắng đầu dòng cho các dòng sau dòng đầu tiên | `indent(4, local.config_text)` |
-| `chomp` | Bỏ ký tự xuống dòng cuối chuỗi | `chomp(local.multiline_text)` |
-| `trimspace` | Bỏ khoảng trắng ở hai đầu chuỗi | `trimspace(var.description)` |
+| `format` | Formats a string using placeholders | `format("%s-%02d", "node", 3)` produces `node-03` |
+| `join` | Joins a list into a string with a delimiter | `join(",", var.subnet_ids)` |
+| `formatlist` | Formats each element of a list | `formatlist("%s.example.net", var.hosts)` |
+| `replace` | Replaces matching substrings | `replace(var.name, "_", "-")` |
+| `indent` | Adds leading spaces to lines after the first line | `indent(4, local.config_text)` |
+| `chomp` | Removes trailing newline characters | `chomp(local.multiline_text)` |
+| `trimspace` | Strips leading and trailing whitespace | `trimspace(var.description)` |
 
-Không cần chuyển mọi phép ghép thành một template dài. Dùng `join` cho danh sách, `format` cho chuỗi có định dạng lặp lại và `trimspace` hoặc `chomp` khi muốn xử lý khoảng trắng có chủ đích.
+You do not need to turn every concatenation into a long template. Use `join` for lists, `format` for recurring string patterns, and `trimspace` or `chomp` to manage whitespace intentionally.
 
-### 3.3. Nội suy giá trị phức hợp
+### 3.3. Interpolating Complex Values
 
-Template interpolation hướng tới một chuỗi. Khi cần biểu diễn danh sách, map hoặc object trong một định dạng có cấu trúc, không nên ghép thủ công từng dấu ngoặc và dấu nháy. Hãy dùng `jsonencode` hoặc `yamlencode` để Terraform chuyển giá trị sang đúng cú pháp:
+Template interpolation produces a string. When representing lists, maps, or objects in a structured format, do not assemble brackets and quotes by hand. Use `jsonencode` or `yamlencode` so Terraform serializes values with valid syntax:
 
 ```hcl
 locals {
@@ -153,23 +153,23 @@ locals {
 }
 ```
 
-Cách này giúp xử lý đúng dấu nháy, ký tự xuống dòng, giá trị boolean, số và cấu trúc lồng nhau. Nó cũng giảm nguy cơ tạo JSON hoặc YAML sai khi một input chứa ký tự đặc biệt.
+This approach properly handles quotes, newlines, booleans, numbers, and nested structures. It also reduces the risk of generating malformed JSON or YAML when an input contains special characters.
 
-## 4. Escape ký tự trong quoted string
+## 4. Character Escaping in Quoted Strings
 
-Trong chuỗi dạng dấu nháy kép, dấu gạch chéo ngược `\` mở đầu một escape sequence. Các escape sequence thường dùng gồm:
+Inside double-quoted strings, a backslash `\` starts an escape sequence. Common escape sequences include:
 
-| Cách viết trong HCL | Ký tự trong kết quả | Ý nghĩa |
+| Syntax in HCL | Resulting character | Meaning |
 |---|---|---|
-| `\n` | Xuống dòng | Bắt đầu dòng mới |
-| `\r` | Carriage return | Ký tự điều khiển CR |
-| `\t` | Tab | Thụt bằng ký tự tab |
-| `\"` | `"` | Đưa dấu nháy kép vào trong chuỗi |
-| `\\` | `\` | Đưa một dấu gạch chéo ngược vào kết quả |
-| `\uNNNN` | Ký tự Unicode | Mã Unicode gồm bốn chữ số hex |
-| `\UNNNNNNNN` | Ký tự Unicode | Mã Unicode gồm tám chữ số hex |
+| `\n` | Newline | Starts a new line |
+| `\r` | Carriage return | CR control character |
+| `\t` | Tab | Indents with a tab character |
+| `\"` | `"` | Inserts a double quote inside the string |
+| `\\` | `\` | Inserts a single backslash in the output |
+| `\uNNNN` | Unicode character | Four-hex-digit Unicode code point |
+| `\UNNNNNNNN` | Unicode character | Eight-hex-digit Unicode code point |
 
-Ví dụ tạo một thông điệp nhiều dòng bằng quoted string:
+Example creating a multi-line message using a quoted string:
 
 ```hcl
 locals {
@@ -177,17 +177,17 @@ locals {
 }
 ```
 
-Kết quả có ba dòng. Dùng escape sequence khi chuỗi ngắn và cần một vài ký tự điều khiển. Với một đoạn văn bản dài, script hoặc nội dung có cấu trúc, heredoc thường dễ đọc và ít lỗi hơn.
+The output has three lines. Use escape sequences when strings are short and need only a few control characters. For long text, scripts, or structured content, heredocs are usually easier to read and less error-prone.
 
-**Lưu ý:** heredoc không xử lý các escape sequence như quoted string. Trong heredoc, `\n` là hai ký tự dấu gạch chéo ngược và chữ `n`; muốn xuống dòng, hãy tạo một dòng mới thực sự. Heredoc vẫn xử lý nội suy `${...}` và template directive `%{...}`.
+**Note:** heredocs do not process escape sequences the way quoted strings do. Inside a heredoc, `\n` is literally a backslash followed by the letter `n`; to break a line, insert an actual newline. Heredocs still evaluate `${...}` interpolations and `%{...}` template directives.
 
-## 5. Escape ký hiệu nội suy và template directive
+## 5. Escaping Interpolation and Template Directives
 
-Đôi khi Terraform cần tạo ra nội dung có chứa chính ký hiệu `${` hoặc `%{` để một chương trình khác xử lý sau đó. Ví dụ thường gặp là script Bash sử dụng `${HOME}` hoặc `${PATH}`.
+Sometimes Terraform needs to generate content containing literal `${` or `%{` for another program to process later. A common example is a Bash script using `${HOME}` or `${PATH}`.
 
-### 5.1. Giữ nguyên `${` bằng `$${`
+### 5.1. Preserving `${` with `$${`
 
-Trong quoted string và heredoc, viết `$${` để Terraform xuất ra `${` nguyên văn, không bắt đầu một biểu thức Terraform:
+In both quoted strings and heredocs, write `$${` so Terraform outputs a literal `${` without starting a Terraform expression:
 
 ```hcl
 locals {
@@ -201,13 +201,13 @@ locals {
 }
 ```
 
-Trong kết quả, `${var.service_name}` được Terraform thay bằng giá trị biến. Các chuỗi `$${HOME}`, `$${PATH}` và `$${APP_NAME:-unknown}` trở thành `${HOME}`, `${PATH}` và `${APP_NAME:-unknown}` để Bash xử lý khi script chạy.
+In the rendered result, `${var.service_name}` is replaced by Terraform with the variable's value. `$${HOME}`, `$${PATH}`, and `$${APP_NAME:-unknown}` become `${HOME}`, `${PATH}`, and `${APP_NAME:-unknown}` for Bash to evaluate when the script runs.
 
-Không dùng `\${` để escape nội suy. Cơ chế escape template của HCL là `$${` cho ký hiệu `${` và `%%{` cho ký hiệu `%{`.
+Do not use `\${` to escape interpolation. HCL's template escaping syntax is `$${` for `${` and `%%{` for `%{`.
 
-### 5.2. Giữ nguyên `%{` bằng `%%{`
+### 5.2. Preserving `%{` with `%%{`
 
-`%{` mở đầu template directive của HCL, ví dụ `if`, `for`, `else`, `endif` hoặc `endfor`. Nếu đầu ra cần chứa chuỗi `%{` nguyên văn, viết `%%{` trong template:
+`%{` starts an HCL template directive such as `if`, `for`, `else`, `endif`, or `endfor`. If output must contain a literal `%{`, write `%%{` in the template:
 
 ```hcl
 locals {
@@ -215,13 +215,13 @@ locals {
 }
 ```
 
-Kết quả bắt đầu bằng `%{`. Cơ chế này hữu ích khi Terraform tạo file cấu hình cho một công cụ khác có cú pháp template riêng.
+The result starts with `%{`. This mechanism is useful when Terraform generates configuration files for another tool with its own template syntax.
 
-## 6. Template directive `%{...}`
+## 6. Template Directives `%{...}`
 
-Ngoài nội suy biểu thức, HCL template hỗ trợ directive để điều khiển phần nội dung được sinh ra. Directive thường dùng là `if` và `for`.
+Besides expression interpolation, HCL templates support directives to control generated content. Common directives are `if` and `for`.
 
-### 6.1. Điều kiện trong template
+### 6.1. Conditionals in Templates
 
 ```hcl
 locals {
@@ -239,9 +239,9 @@ locals {
 }
 ```
 
-Khi `enable_status_endpoint` là `true`, phần `location /status` được đưa vào chuỗi. Khi là `false`, phần đó không xuất hiện. Điều kiện phải trả về boolean để kết quả dễ dự đoán.
+When `enable_status_endpoint` is `true`, the `location /status` section is included in the string. When `false`, that section is omitted. The condition should evaluate to a boolean for predictable results.
 
-### 6.2. Lặp qua danh sách
+### 6.2. Iterating Over Lists
 
 ```hcl
 variable "backend_addresses" {
@@ -259,16 +259,16 @@ locals {
 }
 ```
 
-Với mỗi phần tử của `backend_addresses`, Terraform sinh một dòng `server`. Directive `for` có thể duyệt danh sách, tuple hoặc map; khi duyệt map, có thể nhận cả key và value. Hãy dùng thứ tự ổn định nếu thứ tự đầu ra quan trọng, ví dụ sắp xếp key trước khi tạo danh sách.
+For each item in `backend_addresses`, Terraform generates a `server` line. The `for` directive can iterate over lists, tuples, or maps; when iterating over a map, it can bind both key and value. Use a deterministic ordering if output order matters, such as sorting keys before constructing a list.
 
-### 6.3. Kiểm soát khoảng trắng trong template
+### 6.3. Controlling Whitespace in Templates
 
-Các directive có thể để lại dòng trống hoặc khoảng trắng do chính dòng chứa directive. Dấu `~` giúp loại bỏ khoảng trắng liền kề:
+Directives can leave blank lines or extra spaces from the lines holding the directives themselves. The `~` marker strips adjacent whitespace:
 
-- `%{~` loại bỏ khoảng trắng ngay trước directive.
-- `~}` loại bỏ khoảng trắng ngay sau directive.
+- `%{~` strips whitespace immediately before the directive.
+- `~}` strips whitespace immediately after the directive.
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -280,13 +280,13 @@ locals {
 }
 ```
 
-Dấu `~}` ở cuối directive `for` loại bỏ phần whitespace theo sau directive, trong trường hợp này là dòng xuống dòng trước nội dung đầu tiên. Dùng strip marker thận trọng: nếu loại bỏ quá nhiều whitespace, các dòng có thể dính vào nhau hoặc làm hỏng định dạng đầu ra. Hãy xem nội dung thực tế sau khi render.
+The `~}` at the end of the `for` directive strips trailing whitespace after the directive—in this case, the newline before the first item. Use strip markers carefully: stripping too much whitespace can merge lines together or break output formatting. Inspect the rendered output directly.
 
-## 7. Dùng template từ file với `templatefile`
+## 7. Using File Templates with `templatefile`
 
-Khi template dài hoặc được nhiều cấu hình dùng chung, đặt nội dung trong một file riêng có thể dễ bảo trì hơn. Hàm `templatefile(path, vars)` đọc file UTF-8 và đánh giá cú pháp template HCL bên trong. Đuôi `.tftpl` là quy ước đặt tên phổ biến để phân biệt file template với file Terraform.
+When a template is long or shared across multiple configurations, placing its content in a separate file can improve maintainability. `templatefile(path, vars)` reads a UTF-8 file and evaluates HCL template syntax inside it. The `.tftpl` extension is a common naming convention to distinguish template files from Terraform files.
 
-Cấu trúc ví dụ:
+Example structure:
 
 ```text
 terraform-project/
@@ -296,7 +296,7 @@ terraform-project/
     cloud-init.tftpl
 ```
 
-Trong `main.tf`:
+In `main.tf`:
 
 ```hcl
 locals {
@@ -308,7 +308,7 @@ locals {
 }
 ```
 
-Nội dung `templates/cloud-init.tftpl`:
+Contents of `templates/cloud-init.tftpl`:
 
 ```yaml
 #cloud-config
@@ -323,20 +323,20 @@ write_files:
     content: ${region}
 ```
 
-Trong file template, các tên `hostname`, `packages` và `region` là thuộc tính của object được truyền vào đối số thứ hai. Template không tự truy cập `var.hostname` hoặc `local.*` từ module bên ngoài; mọi dữ liệu cần dùng phải được truyền rõ ràng trong object `vars`.
+Inside the template file, `hostname`, `packages`, and `region` are attributes of the object passed as the second argument. Templates cannot directly access `var.hostname` or `local.*` from the outer module; all required data must be explicitly passed in the `vars` object.
 
-`templatefile` đọc file có sẵn khi Terraform bắt đầu đánh giá cấu hình. Không thể dùng nó để đọc một file sẽ được tạo bởi resource trong cùng lần apply. Nếu nội dung cần được tạo từ các giá trị Terraform, hãy dùng hàm template trong cấu hình và truyền kết quả cho resource phù hợp.
+`templatefile` reads an existing file when Terraform begins evaluating the configuration. It cannot read a file created by a resource during the same `apply`. If content must be built from Terraform values, use template functions inside the configuration and pass the result to the appropriate resource.
 
-Phân biệt `file()` và `templatefile()`:
+Distinguishing `file()` and `templatefile()`:
 
-| Hàm | Hành vi | Khi nên dùng |
+| Function | Behavior | When to use |
 |---|---|---|
-| `file(path)` | Đọc nội dung file UTF-8 thành chuỗi, không đánh giá `${...}` hoặc `%{...}` như template | File văn bản tĩnh đã hoàn chỉnh |
-| `templatefile(path, vars)` | Đọc file UTF-8 và render interpolation/directive với object biến được truyền vào | File mẫu cần chèn biến hoặc lặp/điều kiện |
+| `file(path)` | Reads UTF-8 file contents as a string without evaluating `${...}` or `%{...}` as templates | Complete static text files |
+| `templatefile(path, vars)` | Reads UTF-8 file and renders interpolations/directives with the passed variables object | Template files needing variable substitution or loops/conditionals |
 
-## 8. Tạo JSON và YAML an toàn
+## 8. Generating JSON and YAML Safely
 
-Khi mục tiêu là tạo JSON hoặc YAML, ưu tiên encoder tích hợp của Terraform thay vì tự viết template chứa nhiều dấu nháy và escape.
+When the goal is producing JSON or YAML, prefer Terraform's built-in encoders instead of writing templates full of quotes and escapes.
 
 ```hcl
 locals {
@@ -356,9 +356,9 @@ locals {
 }
 ```
 
-`jsonencode` chuyển object Terraform thành JSON hợp lệ; `yamlencode` chuyển thành YAML. Các encoder xử lý đúng dấu nháy, dấu gạch chéo ngược, ký tự xuống dòng, số, boolean, danh sách và object lồng nhau. Nếu cần thêm một trường điều kiện, hãy thay đổi object Terraform trước khi encode thay vì nối thêm một đoạn JSON bằng tay.
+`jsonencode` serializes a Terraform object into valid JSON; `yamlencode` serializes it into YAML. Encoders properly handle quotes, backslashes, newlines, numbers, booleans, lists, and nested objects. If you need a conditional field, adjust the Terraform object prior to encoding instead of concatenating a JSON fragment by hand.
 
-Ví dụ tạo nội dung cloud-init có thể dùng `yamlencode` cho phần dữ liệu:
+For example, generating cloud-init content can use `yamlencode` for the structured data:
 
 ```hcl
 locals {
@@ -370,42 +370,42 @@ locals {
 }
 ```
 
-Đầu ra YAML có thể khác cách căn lề hoặc cách trình bày so với một file YAML được viết thủ công, nhưng vẫn biểu diễn cùng dữ liệu. Nếu một dịch vụ yêu cầu định dạng cụ thể, hãy kiểm tra nội dung cuối cùng và thử bằng parser phù hợp.
+The emitted YAML may differ in indentation or formatting style from a hand-written YAML file, yet it represents the exact same data. If a service requires a specific layout, inspect the final output and test it with an appropriate parser.
 
-## 9. Lưu ý bảo mật và tính đúng đắn của nội dung sinh ra
+## 9. Security and Correctness Considerations for Generated Content
 
-Terraform chỉ đánh giá template HCL và chèn giá trị vào chuỗi. Nó không tự động escape dữ liệu theo ngữ cảnh của ngôn ngữ đích. Một giá trị hợp lệ trong HCL vẫn có thể làm hỏng JSON, YAML, shell script, SQL hoặc cấu hình web nếu được chèn trực tiếp mà không mã hóa đúng cách.
+Terraform only evaluates HCL templates and substitutes values into strings. It does not automatically escape data for the target language's context. A valid HCL value can still break JSON, YAML, shell scripts, SQL, or web server configs if inserted directly without proper encoding.
 
-Áp dụng các nguyên tắc sau:
+Follow these principles:
 
-- Dùng `jsonencode` cho JSON và `yamlencode` cho YAML thay vì tự ghép dấu nháy, dấu phẩy và dấu ngoặc.
-- Với script shell, phân biệt biến Terraform cần nội suy với biến shell cần giữ nguyên bằng `$${...}`.
-- Không xem interpolation là cơ chế shell quoting hoặc kiểm tra dữ liệu đầu vào. Validate giá trị và dùng cách truyền tham số an toàn của công cụ đích.
-- Không ghi token, mật khẩu hoặc khóa truy cập cố định vào heredoc hay file `.tftpl` được commit.
-- Nếu template nhận giá trị nhạy cảm, quản lý nguồn bí mật phù hợp và nhớ rằng giá trị có thể xuất hiện trong state, plan hoặc nội dung user data của tài nguyên.
-- Kiểm tra quyền đọc file template và quyền truy cập vào kết quả render theo mức độ nhạy cảm của dữ liệu.
+- Use `jsonencode` for JSON and `yamlencode` for YAML instead of manually concatenating quotes, commas, and braces.
+- For shell scripts, separate Terraform variables to interpolate from shell variables preserved with `$${...}`.
+- Do not treat interpolation as a shell quoting mechanism or input validation. Validate inputs and use safe argument-passing mechanisms for the target tool.
+- Never hardcode tokens, passwords, or access keys into heredocs or committed `.tftpl` files.
+- If a template receives sensitive values, manage secret sources properly and remember values can appear in state, plans, or resource user data.
+- Restrict template file read permissions and access to rendered outputs according to data sensitivity.
 
-Đánh dấu biến hoặc output là `sensitive` giúp che một số giá trị trong CLI, nhưng không xóa giá trị khỏi state. Việc mã hóa state, phân quyền backend và bảo vệ artifact plan vẫn cần được cấu hình riêng.
+Marking a variable or output `sensitive` redacts some CLI output, but does not remove the value from state. State encryption, backend access control, and protecting plan artifacts still need separate configuration.
 
-## 10. Các lỗi thường gặp
+## 10. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Dùng nhiều dòng trực tiếp trong quoted string | Quoted string không phải cú pháp heredoc | Dùng `\n` cho chuỗi ngắn hoặc chuyển sang heredoc |
-| Bash `${HOME}` bị Terraform coi là biến | `${` là ký hiệu mở đầu interpolation | Viết `$${HOME}` để giữ nguyên cho Bash |
-| Template của công cụ khác bị Terraform xử lý | Nội dung có `%{` trùng cú pháp directive HCL | Viết `%%{` khi cần `%{` nguyên văn |
-| Heredoc xuất hiện `\n` thay vì xuống dòng | Heredoc không diễn giải escape sequence như quoted string | Đưa dòng mới thật vào nội dung heredoc |
-| File YAML/JSON đầu ra không hợp lệ | Ghép chuỗi thủ công làm sai dấu nháy hoặc escape | Tạo object rồi dùng `yamlencode` hoặc `jsonencode` |
-| Kết quả có dòng trống hoặc thụt lề sai | Heredoc hoặc template directive tạo whitespace ngoài dự kiến | Kiểm tra `<<-`, strip marker và chuỗi đã render |
-| `templatefile` báo thiếu biến | Biến được dùng trong template chưa có trong object `vars` | Truyền đầy đủ thuộc tính cần thiết vào đối số thứ hai |
-| `templatefile` không thấy file mới tạo | File template phải tồn tại khi Terraform đánh giá cấu hình | Đưa file vào source trước khi chạy Terraform |
-| Template tạo script chạy sai | Giá trị được chèn không được escape theo cú pháp shell | Validate đầu vào và dùng cách quoting/truyền tham số phù hợp |
+| Writing literal multiple lines inside a quoted string | Quoted strings do not support heredoc syntax | Use `\n` for short strings or switch to a heredoc |
+| Bash `${HOME}` is treated by Terraform as a variable | `${` opens interpolation | Write `$${HOME}` to preserve it for Bash |
+| Another tool's template gets evaluated by Terraform | Content contains `%{`, matching HCL directive syntax | Write `%%{` when a literal `%{` is needed |
+| Heredoc outputs `\n` literally instead of a newline | Heredocs do not interpret quoted-string escape sequences | Insert actual line breaks inside the heredoc |
+| Emitted YAML/JSON file is invalid | Manual string concatenation broke quotes or escaping | Build an object and use `yamlencode` or `jsonencode` |
+| Output has unexpected blank lines or bad indentation | Heredoc or template directives introduced unintended whitespace | Check `<<-`, strip markers, and rendered output |
+| `templatefile` reports missing variable | Variable used in template is absent from `vars` object | Pass all required attributes in the second argument |
+| `templatefile` cannot find a newly created file | Template file must exist when Terraform evaluates configuration | Include the file in source before running Terraform |
+| Template produces a broken script | Inserted value was not escaped for shell syntax | Validate inputs and apply proper quoting/parameter passing |
 
-## 11. Kiểm tra chuỗi trước khi triển khai
+## 11. Verifying Strings Before Deployment
 
-### 11.1. Dùng `terraform fmt` và `terraform validate`
+### 11.1. Using `terraform fmt` and `terraform validate`
 
-`terraform fmt` chuẩn hóa định dạng HCL, còn `terraform validate` kiểm tra cấu trúc cấu hình và một số lỗi biểu thức. Hai lệnh này nên có trong quy trình kiểm tra thường xuyên:
+`terraform fmt` standardizes HCL formatting, while `terraform validate` checks configuration structure and certain expression errors. Both commands belong in regular verification workflows:
 
 ```bash
 terraform fmt -recursive
@@ -413,17 +413,17 @@ terraform init -backend=false
 terraform validate
 ```
 
-`validate` không chứng minh nội dung cloud-init, shell script hoặc JSON sinh ra là hợp lệ với chương trình đích. Cần kiểm tra thêm chuỗi kết quả và dùng parser hoặc kiểm thử tương ứng.
+`validate` does not prove that generated cloud-init, shell scripts, or JSON are valid for the target program. Also inspect the resulting string and test it with the corresponding parser or test harness.
 
-### 11.2. Dùng `terraform console` để xem kết quả biểu thức
+### 11.2. Using `terraform console` to Inspect Expression Results
 
-`terraform console` cho phép đánh giá biểu thức Terraform trong ngữ cảnh cấu hình hiện tại. Có thể kiểm tra heredoc, escape, `jsonencode`, `yamlencode` hoặc hàm chuỗi trước khi áp dụng hạ tầng:
+`terraform console` lets you evaluate Terraform expressions in the current configuration context. You can test heredocs, escapes, `jsonencode`, `yamlencode`, or string functions before applying infrastructure:
 
 ```bash
 terraform console
 ```
 
-Ví dụ biểu thức có thể nhập tại console:
+Example expressions you can enter in the console:
 
 ```hcl
 "first line\nsecond line"
@@ -431,57 +431,57 @@ join(", ", ["web", "worker", "scheduler"])
 jsonencode({ name = "orders-api", enabled = true })
 ```
 
-Khi cần kiểm tra nội dung nhiều dòng, hãy quan sát đầy đủ kết quả và xác nhận các dòng, khoảng trắng và ký tự đặc biệt đúng như chương trình đích mong đợi. Thoát console bằng `exit` hoặc tổ hợp phím kết thúc phiên phù hợp với terminal.
+When inspecting multi-line content, examine the full output and confirm that line breaks, spacing, and special characters match what the target program expects. Exit the console with `exit` or your terminal's end-of-session shortcut.
 
-### 11.3. Kiểm thử template theo dữ liệu đại diện
+### 11.3. Testing Templates with Representative Data
 
-Với một template có nhiều nhánh, tạo các trường hợp kiểm thử cho:
+For a template with multiple branches, build test cases covering:
 
-- Chuỗi bình thường không chứa ký tự đặc biệt.
-- Chuỗi có dấu nháy kép, dấu gạch chéo ngược, dấu `$` hoặc `%`.
-- Danh sách rỗng, danh sách có một phần tử và danh sách có nhiều phần tử.
-- Điều kiện bật và tắt.
-- Giá trị tùy chọn vắng mặt hoặc rỗng theo hợp đồng input.
-- Ký tự Unicode và nội dung nhiều dòng.
+- Plain strings without special characters.
+- Strings containing double quotes, backslashes, `$`, or `%`.
+- Empty lists, single-item lists, and multi-item lists.
+- Enabled and disabled conditional branches.
+- Optional values absent or empty per the input contract.
+- Unicode characters and multi-line text.
 
-Kiểm tra cả nội dung sau render lẫn hành vi của công cụ nhận nội dung. Ví dụ, với JSON có thể parse kết quả bằng parser JSON; với YAML hoặc cloud-init, dùng công cụ xác thực phù hợp; với shell script, kiểm tra cú pháp và chạy thử trong môi trường sandbox. Không cần apply hạ tầng thật chỉ để xác nhận một biểu thức chuỗi.
+Verify both rendered content and target tool behavior. For JSON, parse output with a JSON parser; for YAML or cloud-init, run an appropriate validator; for shell scripts, run syntax checks and test in a sandbox environment. You do not need to apply real infrastructure just to verify a string expression.
 
-## 12. Quy trình thực hành
+## 12. Hands-On Practice Workflow
 
-Có thể luyện tập theo các bước sau:
+You can practice using these steps:
 
-1. Khai báo `service_name`, `environment`, `hostname` và một danh sách package bằng input variable.
-2. Tạo một quoted string ngắn có nội suy và escape newline.
-3. Tạo một heredoc cloud-init với nhiều dòng, thử cả `<<` và `<<-` để so sánh khoảng trắng.
-4. Chèn một điều kiện `%{ if }` để bật hoặc bỏ một cấu hình tùy chọn.
-5. Lặp qua danh sách backend bằng `%{ for }` và quan sát dòng trống trong kết quả.
-6. Thêm một shell variable như `${HOME}` vào script và dùng `$${HOME}` để Terraform giữ nguyên.
-7. Chuyển một template dài sang file `.tftpl`, render bằng `templatefile` và truyền biến qua object.
-8. Tạo một object cấu hình và chuyển thành JSON/YAML bằng encoder tích hợp.
-9. Kiểm tra kết quả bằng `terraform console`, parser của định dạng đích và môi trường sandbox.
+1. Declare `service_name`, `environment`, `hostname`, and a list of packages as input variables.
+2. Write a short quoted string using interpolation and an escaped newline.
+3. Write a multi-line cloud-init heredoc, trying both `<<` and `<<-` to compare whitespace.
+4. Add an `%{ if }` conditional to include or omit an optional configuration section.
+5. Loop over a list of backends with `%{ for }` and observe blank lines in the output.
+6. Add a shell variable such as `${HOME}` to a script and use `$${HOME}` so Terraform preserves it.
+7. Move a long template into a `.tftpl` file, render it with `templatefile`, and pass variables via an object.
+8. Build a configuration object and serialize it to JSON/YAML using built-in encoders.
+9. Verify outputs using `terraform console`, target format parsers, and a sandbox environment.
 
-## 13. Checklist trước khi dùng chuỗi template
+## 13. Checklist Before Using Template Strings
 
-- [ ] Đã chọn quoted string hay heredoc phù hợp với độ dài và định dạng nội dung.
-- [ ] Đã xác định biểu thức nào cần Terraform nội suy và ký hiệu nào cần giữ nguyên cho chương trình khác.
-- [ ] Đã dùng `$${` cho `${` nguyên văn và `%%{` cho `%{` nguyên văn.
-- [ ] Đã phân biệt escape sequence của quoted string với nội dung heredoc.
-- [ ] Đã kiểm tra thụt lề, dòng trống và newline ở cuối kết quả.
-- [ ] Đã dùng `jsonencode` hoặc `yamlencode` cho dữ liệu có cấu trúc khi phù hợp.
-- [ ] Với `templatefile`, mọi biến đều được truyền trong object `vars` và file tồn tại trước khi chạy.
-- [ ] Giá trị đầu vào được validate và escape theo ngữ cảnh của ngôn ngữ đích.
-- [ ] Nội dung có thể chứa bí mật được bảo vệ trong state, plan và môi trường đích.
-- [ ] Đã kiểm tra kết quả render bằng công cụ phù hợp trước khi apply.
+- [ ] Chosen quoted string or heredoc suited to content length and format.
+- [ ] Identified which expressions Terraform should interpolate and which tokens must remain literal for another program.
+- [ ] Used `$${` for literal `${` and `%%{` for literal `%{`.
+- [ ] Distinguished quoted-string escape sequences from heredoc behavior.
+- [ ] Checked indentation, blank lines, and trailing newlines in rendered output.
+- [ ] Used `jsonencode` or `yamlencode` for structured data where appropriate.
+- [ ] For `templatefile`, passed all variables in `vars` and ensured the file exists prior to execution.
+- [ ] Validated inputs and escaped them appropriately for the target language context.
+- [ ] Protected potentially sensitive rendered content in state, plans, and target environments.
+- [ ] Tested rendered output with appropriate tools before applying.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Khi nào nên dùng heredoc thay cho quoted string?
-2. Sự khác nhau giữa `<<EOT` và `<<-EOT` là gì?
-3. Trong quoted string, `\n` tạo ra kết quả gì? Cùng ký hiệu đó trong heredoc có ý nghĩa gì?
-4. `${var.name}` và `%{ if ... }` thực hiện hai loại xử lý nào?
-5. Vì sao Bash `${HOME}` cần được viết thành `$${HOME}` trong một template Terraform?
-6. Cách viết nào giúp Terraform xuất ra `%{` nguyên văn?
-7. `templatefile` nhận các biến từ đâu và khác `file` như thế nào?
-8. Vì sao nên dùng `jsonencode` thay vì tự ghép JSON bằng interpolation?
+1. When should you use a heredoc instead of a quoted string?
+2. What is the difference between `<<EOT` and `<<-EOT`?
+3. Inside a quoted string, what does `\n` produce? What does the same sequence mean inside a heredoc?
+4. What two kinds of processing do `${var.name}` and `%{ if ... }` perform?
+5. Why must Bash `${HOME}` be written as `$${HOME}` inside a Terraform template?
+6. What syntax makes Terraform output a literal `%{`?
+7. Where does `templatefile` get its variables from, and how does it differ from `file`?
+8. Why should you use `jsonencode` instead of concatenating JSON manually with interpolation?
 
-Người học sẵn sàng cho bài thực hành tiếp theo khi có thể tạo một chuỗi nhiều dòng đúng định dạng, giải thích được mọi điểm nội suy và escape, đồng thời chứng minh nội dung cuối cùng hợp lệ với chương trình sẽ sử dụng nó.
+Learners are ready for the next lab when they can construct a properly formatted multi-line string, explain every interpolation and escape point, and verify that the final output is valid for the program that consumes it.

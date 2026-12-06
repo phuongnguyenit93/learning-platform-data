@@ -1,32 +1,32 @@
-# Xử lý khoảng trắng, giá trị bị cắt và cảnh báo chuyển đổi trong JDBC
+# Handling Whitespace, Truncated Values, and Conversion Warnings in JDBC
 
-## 1. Bài toán khi đưa số và văn bản qua JDBC
+## 1. Challenges When Passing Numbers and Text Through JDBC
 
-Với **JDBC**, ứng dụng Java gửi giá trị qua `PreparedStatement`, cơ sở dữ liệu lưu theo kiểu cột SQL, rồi trả lại dữ liệu qua `ResultSet`. Trên đường đi, văn bản có thể chứa khoảng trắng không mong muốn, chuỗi có thể vượt độ dài cột, hoặc giá trị có thể bị thay đổi khi chuyển kiểu số, ký tự hay bộ mã. Nếu chỉ kiểm tra câu lệnh `INSERT`/`UPDATE` có chạy thành công, ứng dụng vẫn có thể lưu hoặc đọc một giá trị khác với điều người dùng dự định.
+With **JDBC**, a Java application sends values via `PreparedStatement`, the database stores them according to SQL column types, and then returns data via `ResultSet`. Along the way, text may contain unintended whitespace, strings may exceed column lengths, or values may change when converting numeric types, character types, or encodings. Even if you only check that an `INSERT`/`UPDATE` statement runs without throwing an error, the application might still store or read back a value different from what the user intended.
 
-Ví dụ, một hệ thống nhận mã hàng `"  SP-001  "`, mô tả `"  Phiên bản đặc biệt  "` và giá trị tiền `"12,50"` dưới dạng chuỗi. Với mã hàng, khoảng trắng đầu/cuối thường là lỗi nhập liệu; với mô tả, chúng có thể là nội dung cần giữ; với tiền, dấu phẩy mang nghĩa thập phân hay phân tách hàng nghìn tùy quy ước. Cả ba giá trị cần quy tắc xử lý riêng trước khi truyền cho JDBC.
+For example, a system receives an item code `"  SP-001  "`, a description `"  Phiên bản đặc biệt  "`, and a monetary string `"12,50"`. For the item code, leading/trailing whitespace is usually a data-entry mistake; for the description, it may be intentional content to preserve; for the monetary value, the comma can mean a decimal separator or a thousands separator depending on convention. All three values require distinct handling rules before being passed to JDBC.
 
-| Hiện tượng | Ví dụ | Cần quyết định ở đâu? |
+| Symptom | Example | Where Should the Decision Be Made? |
 | --- | --- | --- |
-| Khoảng trắng dư hoặc có ý nghĩa | `"  SP-001 "`, `" Ghi chú  "` | Quy tắc nghiệp vụ ở Java; hiểu cách `CHAR`/`VARCHAR` lưu trữ ở SQL. |
-| Chuỗi dài hơn cột | Dữ liệu dài 15 ký tự cho `VARCHAR(12)` | Kiểm tra trước khi ghi; cơ sở dữ liệu vẫn là tầng kiểm soát cuối. |
-| Cắt dữ liệu khi đọc | Cấu hình giới hạn độ dài trường trả về | Kiểm tra truy vấn, driver và cấu hình của `Statement`. |
-| Chuyển kiểu sai hoặc mất thông tin | Chuỗi `"12,50"` gửi vào `DECIMAL`, ký tự không hỗ trợ bởi bộ mã | Parse đúng kiểu tại Java; xử lý `SQLException` và `SQLWarning`. |
+| Extra or meaningful whitespace | `"  SP-001 "`, `" Ghi chú  "` | Business rules in Java; understand how `CHAR`/`VARCHAR` stores whitespace in SQL. |
+| String longer than column | 15-character data for `VARCHAR(12)` | Validate before writing; the database remains the final enforcement layer. |
+| Truncated data when reading | Configured limit on returned field length | Check the query, driver, and `Statement` configuration. |
+| Incorrect type conversion or data loss | String `"12,50"` sent to `DECIMAL`, characters unsupported by charset | Parse into the proper type in Java; handle `SQLException` and `SQLWarning`. |
 
-Mục tiêu của bài là nhận diện và xử lý các tình huống này bằng API chuẩn của JDBC, đồng thời nắm rõ phần nào phụ thuộc driver hoặc hệ quản trị cơ sở dữ liệu (DBMS).
+The goal of this lesson is to identify and handle these situations using standard JDBC APIs while understanding which parts depend on the driver or database management system (DBMS).
 
-## 2. Khoảng trắng: `String`, `CHAR`, `VARCHAR` và SQL `TRIM`
+## 2. Whitespace: `String`, `CHAR`, `VARCHAR`, and SQL `TRIM`
 
-### 2.1. Khoảng trắng trong Java không tự biến mất khi gọi JDBC
+### 2.1. Whitespace in Java Does Not Disappear Automatically on JDBC Calls
 
-`PreparedStatement#setString()` truyền chuỗi làm tham số; JDBC **không mặc định gọi** `trim()` hoặc `strip()` để làm sạch dữ liệu theo ý nghiệp vụ. Khi đọc cột văn bản bằng `ResultSet#getString()`, cũng không nên giả định mọi khoảng trắng sẽ tự bị loại bỏ.
+`PreparedStatement#setString()` passes the string as a parameter; JDBC **does not call `trim()` or `strip()` by default** to clean data according to business intent. When reading text columns with `ResultSet#getString()`, likewise do not assume all whitespace is stripped automatically.
 
 ```java
 String rawCode = "  SP-001  ";
 String rawNote = "  Giữ khoảng trắng này  ";
 
 String code = rawCode.strip();   // "SP-001" (Java 11+)
-String note = rawNote;           // Giữ nguyên nếu nghiệp vụ yêu cầu
+String note = rawNote;           // Preserve as-is if business rules require
 
 try (PreparedStatement ps = connection.prepareStatement(
         "INSERT INTO products (sku, note) VALUES (?, ?)")) {
@@ -36,57 +36,57 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Trong Java, `trim()` (có từ các phiên bản Java cũ) loại các ký tự ở hai đầu có mã đơn vị UTF-16 nhỏ hơn hoặc bằng `U+0020`; `strip()` (Java 11+) dựa trên `Character.isWhitespace`, bao quát nhiều ký tự khoảng trắng Unicode hơn. Tuy vậy, `strip()` **không loại bỏ mọi ký tự nhìn giống dấu cách**, chẳng hạn một số non-breaking space. Nếu dữ liệu đến từ bản sao HTML, tệp bên ngoài hoặc thiết bị nhập liệu, hãy xác định chính xác những ký tự cần chuẩn hóa rồi viết quy tắc rõ ràng.
+In Java, `trim()` (available since early Java versions) removes characters at both ends with UTF-16 code units less than or equal to `U+0020`; `strip()` (Java 11+) uses `Character.isWhitespace`, covering more Unicode whitespace characters. Even so, `strip()` **does not remove every character that looks like a space**, such as certain non-breaking spaces. If data originates from copied HTML, external files, or input devices, specify exactly which characters should be normalized and write explicit rules.
 
-Không nên xóa khoảng trắng một cách đại trà: giá trị nhập của mật khẩu, chữ ký, đoạn văn có định dạng, định danh bên ngoài hoặc dữ liệu kiểm toán có thể coi khoảng trắng là một phần của nội dung. Việc `strip()` mã hàng ở ví dụ trên là **quyết định nghiệp vụ**, không phải quy tắc chung của JDBC.
+Do not strip whitespace indiscriminately: passwords, signatures, formatted paragraphs, external identifiers, or audit data may treat whitespace as part of the content. Calling `strip()` on the item code in the example above is a **business decision**, not a general JDBC rule.
 
-### 2.2. Cột SQL có thể làm việc với khoảng trắng theo cách khác Java
+### 2.2. SQL Columns May Handle Whitespace Differently from Java
 
-| Kiểu/cách xử lý | Điểm cần chú ý |
+| Type/Operation | What to Watch Out For |
 | --- | --- |
-| `CHAR(n)` | Kiểu độ dài cố định; DBMS có thể đệm dấu cách ở cuối khi lưu và có quy tắc riêng khi so sánh hoặc trả dữ liệu. |
-| `VARCHAR(n)` | Kiểu độ dài biến đổi; khoảng trắng người dùng cung cấp thường có ý nghĩa, nhưng hành vi so sánh/chuẩn hóa phụ thuộc DBMS và collation. |
-| `TRIM(column)` | SQL loại khoảng trắng theo cú pháp và quy tắc của DBMS, thường dùng khi tra cứu hay biến đổi có chủ đích. |
-| `LTRIM` / `RTRIM` | Một số DBMS hỗ trợ hàm loại ký tự ở đầu/cuối; cú pháp và tập ký tự xử lý có thể khác nhau. |
+| `CHAR(n)` | Fixed-length type; DBMS may pad trailing spaces on storage and have specific rules when comparing or returning data. |
+| `VARCHAR(n)` | Variable-length type; user-supplied whitespace is usually significant, though comparison/normalization behavior depends on DBMS and collation. |
+| `TRIM(column)` | SQL strips whitespace per DBMS syntax and rules, often used for lookups or intentional transformations. |
+| `LTRIM` / `RTRIM` | Some DBMSs support leading/trailing strip functions; syntax and handled character sets may differ. |
 
-Ví dụ SQL minh họa:
+Illustrative SQL example:
 
 ```sql
 SELECT TRIM(sku) AS normalized_sku
 FROM products;
 ```
 
-Hàm này xử lý dữ liệu **trong kết quả truy vấn**; bản thân `SELECT` không sửa nội dung đã lưu. Nếu cần chuẩn hóa dữ liệu khi ghi, hãy xử lý trong Java hoặc dùng quy tắc SQL được thiết kế rõ ràng. Tránh mặc định rằng `TRIM` xử lý hết tab, xuống dòng hay các ký tự Unicode giống dấu cách trên mọi DBMS.
+This function processes data **in the query result**; `SELECT` itself does not modify stored content. If data needs normalization on write, handle it in Java or use explicitly designed SQL rules. Avoid assuming `TRIM` strips all tabs, newlines, or space-like Unicode characters across every DBMS.
 
-## 3. Độ dài chuỗi: ký tự, điểm mã Unicode và byte
+## 3. String Length: Characters, Unicode Code Points, and Bytes
 
-Giới hạn `VARCHAR(n)` không nhất thiết có cùng cách hiểu giữa các hệ quản trị; còn Java có những đại lượng đo khác nhau:
+The meaning of a `VARCHAR(n)` limit is not necessarily identical across DBMSs, while Java has different measurement units:
 
-- `String.length()` đếm **đơn vị mã UTF-16**; một ký tự ngoài BMP, chẳng hạn emoji, thường chiếm hai đơn vị.
-- `String.codePointCount(0, text.length())` đếm **điểm mã Unicode**; một chữ nhìn thấy có thể gồm nhiều điểm mã khi dùng dấu kết hợp.
-- `text.getBytes(StandardCharsets.UTF_8).length` đếm **byte trong UTF-8**, không phải độ dài cột SQL trừ khi schema/driver thực sự áp dụng giới hạn byte như vậy.
-- Quy tắc của `VARCHAR(n)`, charset, giới hạn byte tối đa và phép so sánh phụ thuộc DBMS, phiên bản và định nghĩa cột. Ví dụ, `VARCHAR(n)` của PostgreSQL giới hạn số ký tự; không suy rộng cách đếm này sang mọi hệ quản trị.
+- `String.length()` counts **UTF-16 code units**; a non-BMP character such as an emoji typically takes two units.
+- `String.codePointCount(0, text.length())` counts **Unicode code points**; a single visible character may consist of multiple code points when combining marks are used.
+- `text.getBytes(StandardCharsets.UTF_8).length` counts **bytes in UTF-8**, not SQL column length unless the schema/driver actually enforces such a byte limit.
+- Rules for `VARCHAR(n)`, charsets, maximum byte limits, and comparisons depend on the DBMS, version, and column definition. For instance, PostgreSQL `VARCHAR(n)` limits character count; do not generalize this counting method to every DBMS.
 
 ```java
 import java.nio.charset.StandardCharsets;
 
 String value = "A😀";
-System.out.println(value.length());                     // 3 đơn vị UTF-16
-System.out.println(value.codePointCount(0, value.length())); // 2 điểm mã
-System.out.println(value.getBytes(StandardCharsets.UTF_8).length); // 5 byte
+System.out.println(value.length());                     // 3 UTF-16 units
+System.out.println(value.codePointCount(0, value.length())); // 2 code points
+System.out.println(value.getBytes(StandardCharsets.UTF_8).length); // 5 bytes
 ```
 
-Vì vậy, trước khi ghi chuỗi, cần kiểm tra độ dài **theo đúng quy tắc cột lưu trữ**. Không chọn đại `substring(0, n)` để rút ngắn: thao tác này có thể cắt đôi surrogate pair UTF-16 hoặc làm mất thông tin nghiệp vụ. Nếu sản phẩm thật sự có tính năng rút gọn mô tả, hãy định nghĩa trước liệu giới hạn tính theo điểm mã, ký tự hiển thị hay byte và thông báo rõ cho người dùng.
+Therefore, before writing a string, check its length **according to the storage column's exact rules**. Do not blindly call `substring(0, n)` to shorten it: that can split a UTF-16 surrogate pair in half or lose business information. If the product genuinely needs a description truncation feature, define upfront whether the limit is measured in code points, visible characters, or bytes and inform the user clearly.
 
-## 4. Truncation: khi nào dữ liệu có thể bị cắt?
+## 4. Truncation: When Can Data Be Cut Off?
 
-**Data truncation** là tình huống giá trị bị rút ngắn trong quá trình chuyển dữ liệu giữa Java, driver và SQL. Cần phân biệt ít nhất ba nguồn:
+**Data truncation** occurs when a value is shortened while moving between Java, the driver, and SQL. Distinguish at least three sources:
 
-1. **Khi ghi:** giá trị dài hơn kích thước cột, hoặc giá trị số vượt phạm vi/độ chính xác mà cột chấp nhận. DBMS có thể báo lỗi; một số cấu hình và driver có thể cảnh báo hoặc thay đổi dữ liệu thay vì từ chối. Không dựa vào việc mọi DBMS đều xử lý giống nhau.
-2. **Khi đọc:** ứng dụng đặt giới hạn trên kích thước trường trả về, chẳng hạn `Statement#setMaxFieldSize(int)`. Đây là giới hạn do phía JDBC yêu cầu, có thể khiến nội dung văn bản/nhị phân trả về không đầy đủ.
-3. **Do chuyển kiểu hoặc truy vấn:** `CAST`, phép làm tròn, biến đổi encoding hoặc hàm SQL có thể tạo kết quả khác dữ liệu gốc. Một phép cắt có chủ đích trong SQL không nhất thiết được báo như lỗi JDBC.
+1. **On write:** a value is longer than the column size, or a numeric value exceeds the range/precision accepted by the column. The DBMS may throw an error; some configurations and drivers may warn or alter data instead of rejecting it. Do not assume all DBMSs behave identically.
+2. **On read:** the application sets a limit on returned field size, such as `Statement#setMaxFieldSize(int)`. This is a JDBC-requested limit that can cause returned text/binary content to be incomplete.
+3. **Due to type conversion or query:** `CAST`, rounding, encoding conversions, or SQL functions can produce results differing from the original data. Intentional truncation in SQL is not necessarily reported as a JDBC error.
 
-Ví dụ schema PostgreSQL:
+PostgreSQL schema example:
 
 ```sql
 CREATE TABLE products (
@@ -96,38 +96,38 @@ CREATE TABLE products (
 );
 ```
 
-`sku` dài hơn 12 ký tự sẽ bị cơ sở dữ liệu kiểm soát theo giới hạn của cột. Với PostgreSQL, thao tác vượt giới hạn thường báo lỗi `string data right truncation`, có SQLState `22001`; ở DBMS khác, hành vi còn phụ thuộc chế độ SQL và driver. Ứng dụng nên kiểm tra trước và **không tự động cắt mã định danh** để làm cho câu lệnh thành công.
+A `sku` longer than 12 characters will be enforced by the database according to the column limit. In PostgreSQL, exceeding the limit typically raises `string data right truncation` with SQLState `22001`; in other DBMSs, behavior also depends on SQL mode and driver. Applications should validate beforehand and **never automatically truncate identifiers** just to make a statement succeed.
 
-Một nguồn cắt khi đọc dễ bỏ sót là `setMaxFieldSize()`:
+An easily overlooked source of truncation on read is `setMaxFieldSize()`:
 
 ```java
 try (Statement statement = connection.createStatement()) {
-    statement.setMaxFieldSize(4); // Tối đa 4 byte/trường áp dụng; 0: không giới hạn
+    statement.setMaxFieldSize(4); // Max 4 bytes/field applied; 0: unlimited
 
     try (ResultSet rs = statement.executeQuery("SELECT note FROM products")) {
         while (rs.next()) {
             String note = rs.getString("note");
-            // Có thể chỉ nhận một phần văn bản; không coi đây là dữ liệu gốc đầy đủ.
+            // May only receive part of the text; do not treat as complete original data.
         }
     }
 }
 ```
 
-Theo hợp đồng JDBC, thiết lập này áp dụng cho một số cột kiểu ký tự/nhị phân khi đọc và phần vượt giới hạn có thể bị loại bỏ; khả năng thực thi chi tiết cần kiểm tra với driver. Thông thường, hãy để giá trị mặc định `0` nếu cần đọc nguyên vẹn cột. Đây là giới hạn **byte**, không phải số ký tự Unicode; không dùng để giới hạn độ dài nghiệp vụ một cách chính xác.
+Per the JDBC contract, this setting applies to certain character/binary columns on read and excess data may be discarded; exact enforcement details must be verified with the driver. Normally, leave the default `0` if you need to read columns intact. This is a **byte** limit, not a Unicode character count; do not use it for accurate business length limiting.
 
-## 5. `SQLWarning`, `DataTruncation` và `SQLException`
+## 5. `SQLWarning`, `DataTruncation`, and `SQLException`
 
-JDBC có cơ chế báo vấn đề ở hai mức độ chính:
+JDBC has two main levels for reporting problems:
 
-| API/kiểu | Ý nghĩa và cách dùng |
+| API/Type | Meaning and Usage |
 | --- | --- |
-| `SQLException` | Lỗi SQL, chuyển kiểu hoặc giao tiếp với DB có thể khiến lệnh thất bại. Kiểm tra `getSQLState()`, `getErrorCode()` và chuỗi ngoại lệ nếu cần. |
-| `SQLWarning` | Thông tin cảnh báo có thể xuất hiện ngay cả khi lệnh không ném lỗi. Đọc bằng `getWarnings()` từ `Connection`, `Statement`/`PreparedStatement` hoặc `ResultSet`, khi phù hợp. |
-| `DataTruncation` | Lớp con của `SQLWarning` để mô tả dữ liệu bị cắt; có thêm thông tin về thao tác đọc/ghi, vị trí và kích thước truyền dữ liệu khi driver cung cấp. |
+| `SQLException` | SQL, conversion, or DB communication error that can cause a command to fail. Inspect `getSQLState()`, `getErrorCode()`, and the exception chain if needed. |
+| `SQLWarning` | Warning information that may appear even when a command does not throw an error. Read with `getWarnings()` from `Connection`, `Statement`/`PreparedStatement`, or `ResultSet`, as appropriate. |
+| `DataTruncation` | Subclass of `SQLWarning` describing truncated data; includes extra details on read/write operation, position, and data/transfer size when provided by the driver. |
 
-`DataTruncation` kế thừa `SQLWarning`, mà `SQLWarning` kế thừa `SQLException`; vì vậy một driver có thể **ném** một đối tượng thuộc họ này khi ghi, trong khi một trường hợp khác có thể được báo trong chuỗi cảnh báo. Thực tế còn có các `SQLException` hoặc lớp con khác cho lỗi cắt chuỗi và chuyển đổi. Đừng chỉ bắt `DataTruncation` rồi cho rằng đã xử lý mọi vấn đề.
+`DataTruncation` extends `SQLWarning`, which extends `SQLException`; therefore one driver might **throw** an object of this hierarchy on write, while another case might report it in the warning chain. In practice there are also other `SQLException` instances or subclasses for string truncation and conversion errors. Do not catch only `DataTruncation` and assume every issue is handled.
 
-Chuỗi cảnh báo được duyệt qua `getNextWarning()`, khác với `SQLException#getNextException()`. Ví dụ hàm đọc thông tin cảnh báo mà không ghi giá trị nhạy cảm của người dùng ra log:
+The warning chain is traversed via `getNextWarning()`, unlike `SQLException#getNextException()`. Example method to inspect warning details without logging sensitive user values:
 
 ```java
 import java.sql.DataTruncation;
@@ -155,21 +155,21 @@ static void printWarnings(SQLWarning first) {
 }
 ```
 
-Với `DataTruncation`, các kích thước được báo theo byte nếu có, và driver có thể không xác định được mọi thông tin. Không nên suy ra số ký tự bị mất từ chênh lệch kích thước byte một cách máy móc.
+With `DataTruncation`, sizes are reported in bytes if available, and drivers may not populate all fields. Do not mechanically infer the number of lost characters from byte-size differences.
 
-Các SQLState thường hữu ích khi điều tra (cần đối chiếu với tài liệu DBMS/driver):
+Useful SQLState codes for investigation (verify against DBMS/driver documentation):
 
-| SQLState | Ý nghĩa thường gặp |
+| SQLState | Common Meaning |
 | --- | --- |
-| `01004` | Cảnh báo cắt dữ liệu ký tự/nhị phân (`string data, right truncation`). |
-| `22001` | Lỗi dữ liệu chuỗi quá dài (`string data, right truncation`). |
-| `22018` | Giá trị ký tự không hợp lệ cho phép chuyển kiểu, chẳng hạn văn bản không phải số. |
+| `01004` | Character/binary data truncation warning (`string data, right truncation`). |
+| `22001` | String data too long error (`string data, right truncation`). |
+| `22018` | Invalid character value for cast, such as non-numeric text. |
 
-**Cảnh báo không phải cơ chế phát hiện tuyệt đối.** Driver, hệ quản trị và chế độ cấu hình quyết định khi nào ném lỗi, khi nào thêm warning, hoặc không báo được. Đọc warning **ngay sau thao tác liên quan** vì các thao tác sau có thể xóa hoặc thay đổi chuỗi cảnh báo. Nếu cần, API có `clearWarnings()` để xóa các cảnh báo đã xử lý.
+**Warnings are not an absolute detection mechanism.** The driver, DBMS, and configuration mode determine when an error is thrown, when a warning is added, or when nothing is reported. Read warnings **immediately after the relevant operation**, because subsequent operations may clear or alter the warning chain. If needed, the API provides `clearWarnings()` to clear processed warnings.
 
-## 6. Ví dụ: kiểm tra dữ liệu và phát hiện cắt khi thêm bản ghi
+## 6. Example: Validating Data and Detecting Truncation on Insert
 
-Ví dụ này giả định schema PostgreSQL ở mục 4. Mã SKU chỉ cho phép chữ in hoa ASCII, chữ số, gạch ngang và gạch dưới; chính sách này **cố ý** loại khoảng trắng ở hai đầu và từ chối chuỗi quá dài. Trường `note` giữ nguyên khoảng trắng theo yêu cầu nghiệp vụ. Phương thức nhận `Connection` để bên gọi quyết định transaction; phần kiểm tra cảnh báo được thực hiện **trước `commit`**.
+This example assumes the PostgreSQL schema from Section 4. The SKU only allows uppercase ASCII letters, digits, hyphens, and underscores; this policy **intentionally** strips leading/trailing whitespace and rejects oversized strings. The `note` field preserves whitespace per business requirements. The method accepts a `Connection` so the caller controls the transaction; warning checks are performed **before `commit`**.
 
 ```java
 import java.sql.Connection;
@@ -189,13 +189,13 @@ public final class ProductWriter {
         String sku = Objects.requireNonNull(rawSku, "rawSku").strip();
         String originalNote = Objects.requireNonNull(note, "note");
 
-        // Chính sách nghiệp vụ của ví dụ, không phải yêu cầu bắt buộc của JDBC.
+        // Example business policy, not a mandatory JDBC requirement.
         if (!sku.matches("[A-Z0-9_-]{1,12}")) {
-            throw new IllegalArgumentException("SKU không đúng định dạng hoặc quá dài");
+            throw new IllegalArgumentException("SKU has invalid format or is too long");
         }
-        // Với PostgreSQL VARCHAR(40): giới hạn số ký tự Unicode.
+        // For PostgreSQL VARCHAR(40): limit Unicode character count.
         if (originalNote.codePointCount(0, originalNote.length()) > 40) {
-            throw new IllegalArgumentException("Ghi chú vượt 40 ký tự");
+            throw new IllegalArgumentException("Note exceeds 40 characters");
         }
 
         String sql = "INSERT INTO products (sku, note) VALUES (?, ?)";
@@ -204,7 +204,7 @@ public final class ProductWriter {
             ps.setString(2, originalNote);
 
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Không thêm được đúng một bản ghi");
+                throw new SQLException("Failed to insert exactly one record");
             }
 
             SQLWarning warnings = ps.getWarnings();
@@ -214,7 +214,7 @@ public final class ProductWriter {
                  warning = warning.getNextWarning()) {
                 if (warning instanceof DataTruncation
                     || "01004".equals(warning.getSQLState())) {
-                    throw new SQLException("JDBC cảnh báo dữ liệu bị cắt", warning);
+                    throw new SQLException("JDBC warned of data truncation", warning);
                 }
             }
         }
@@ -229,7 +229,7 @@ public final class ProductWriter {
 }
 ```
 
-Gọi phương thức bằng `DataSource`, dùng transaction để có thể rollback nếu quá trình thực thi báo lỗi hoặc warning mà ứng dụng coi là không chấp nhận được:
+Calling the method with `DataSource`, using a transaction so we can roll back if execution raises an error or warning deemed unacceptable by the application:
 
 ```java
 import javax.sql.DataSource;
@@ -254,16 +254,16 @@ static void saveProduct(DataSource dataSource) throws SQLException {
 }
 ```
 
-Trong hệ thống thực tế, nên đưa logging vào bộ ghi log tập trung và xây dựng chính sách riêng cho các warning không liên quan cắt dữ liệu. Đoạn ví dụ kiểm tra `01004` và `DataTruncation`, còn **không coi mọi `SQLWarning` là lỗi**. Nếu driver trả dữ liệu đã bị rút ngắn mà không báo warning, bước kiểm tra này không phát hiện được; hãy giữ kiểm tra đầu vào, cấu hình DBMS phù hợp và có kiểm thử tích hợp.
+In production systems, route logging to a centralized logger and establish separate policies for warnings unrelated to data truncation. The example checks `01004` and `DataTruncation`, rather than **treating every `SQLWarning` as an error**. If a driver returns truncated data without issuing a warning, this check cannot detect it; keep input validation, proper DBMS configuration, and integration tests in place.
 
-## 7. Chuyển đổi số và văn bản: đừng phó mặc cho DBMS
+## 7. Number and Text Conversion: Do Not Leave It to the DBMS
 
-Các phương thức JDBC có kiểu dữ liệu giúp giữ ý nghĩa của giá trị: `setString`/`getString` cho văn bản, `setInt`/`getInt` cho số nguyên, `setBigDecimal`/`getBigDecimal` cho số thập phân chính xác. Dùng `setString` để gửi văn bản số vào cột `DECIMAL` có thể dẫn tới ép kiểu ngầm phụ thuộc DBMS, lỗi `SQLException` hoặc sai số/ngữ nghĩa dấu phân cách.
+Typed JDBC methods preserve value semantics: `setString`/`getString` for text, `setInt`/`getInt` for integers, `setBigDecimal`/`getBigDecimal` for exact decimals. Using `setString` to send numeric text into a `DECIMAL` column can lead to DBMS-dependent implicit casting, `SQLException`, or separator/semantic errors.
 
 ```java
 import java.math.BigDecimal;
 
-// Ví dụ: đầu vào đã được quy định dùng dấu chấm làm dấu thập phân.
+// Example: input is standardized to use a dot as the decimal separator.
 String rawAmount = "  12.50  ";
 BigDecimal amount = new BigDecimal(rawAmount.strip());
 
@@ -274,13 +274,13 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Nếu người dùng nhập `"12,50"`, **đừng tự thay dấu phẩy bằng dấu chấm** khi chưa biết locale và quy tắc nhóm chữ số. Hãy parse bằng bộ phân tích phù hợp với định dạng đầu vào, kiểm tra tính hợp lệ và sau đó truyền một `BigDecimal`. Khi lưu vào `DECIMAL(p, s)`, vẫn cần đối chiếu **precision** (tổng số chữ số) và **scale** (số chữ số sau dấu thập phân); phép lưu có thể thất bại, làm tròn hoặc cảnh báo tùy schema và DBMS.
+If a user enters `"12,50"`, **do not blindly replace commas with dots** without knowing the locale and digit-grouping rules. Parse using a parser suited to the input format, validate it, and then pass a `BigDecimal`. When storing into `DECIMAL(p, s)`, still verify **precision** (total digits) and **scale** (digits after the decimal point); the write can fail, round, or warn depending on the schema and DBMS.
 
-Với văn bản tiếng Việt hoặc Unicode ngoài ASCII, cần thống nhất bộ mã và kiểu cột SQL để tránh ký tự bị thay thế hoặc chuyển đổi mất thông tin. `setNString`/`getNString` là các API dành cho kiểu ký tự quốc gia (`NCHAR`/`NVARCHAR`) khi hệ quản trị và driver hỗ trợ; không phải cách sửa chung cho mọi vấn đề Unicode. Kiểm thử vòng đọc-ghi trên đúng driver sẽ cho biết dữ liệu có được giữ nguyên hay không.
+For Vietnamese text or non-ASCII Unicode, align the character encoding and SQL column type to avoid character substitution or lossy conversion. `setNString`/`getNString` are APIs for national character types (`NCHAR`/`NVARCHAR`) when supported by the DBMS and driver; they are not a universal fix for every Unicode issue. Round-trip read/write testing on the actual driver will show whether data is preserved intact.
 
-## 8. Đọc warning khi truy vấn
+## 8. Reading Warnings During Queries
 
-Warning có thể gắn với `Statement` **hoặc** `ResultSet`. Nếu đang kiểm tra một vấn đề xảy ra lúc đọc cột, nên xem warning ngay sau thao tác đọc, trước khi chuyển sang hàng tiếp theo:
+Warnings can be attached to `Statement` **or** `ResultSet`. If diagnosing a problem occurring while reading columns, inspect warnings immediately after the read operation, before advancing to the next row:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -293,42 +293,42 @@ try (PreparedStatement ps = connection.prepareStatement(
             String note = rs.getString("note");
 
             printWarnings(rs.getWarnings());
-            // Xử lý sku/note; không tự strip() mọi giá trị lấy từ DB.
+            // Process sku/note; do not automatically strip() every value fetched from the DB.
         }
         printWarnings(ps.getWarnings());
     }
 }
 ```
 
-Ví dụ sử dụng hàm `printWarnings` đã minh họa ở mục 5 (hoặc hàm cùng tên trong `ProductWriter`). Đối với vấn đề từ chính kết nối, có thể kiểm tra `connection.getWarnings()` tại điểm phù hợp. Việc warning xuất hiện ở đối tượng nào và có được driver cung cấp hay không cần được kiểm chứng bằng thử nghiệm thực tế.
+The example uses `printWarnings` shown in Section 5 (or the same-named helper in `ProductWriter`). For connection-level issues, inspect `connection.getWarnings()` at an appropriate point. Which object holds warnings and whether the driver populates them must be verified through actual testing.
 
-## 9. Quy trình xử lý và những lỗi dễ mắc
+## 9. Handling Workflow and Common Mistakes
 
 ```mermaid
 flowchart TD
-    A[Nhận văn bản hoặc số từ ứng dụng] --> B[Xác định quy tắc nghiệp vụ]
-    B --> C[Chuẩn hóa có chọn lọc và kiểm tra độ dài/kiểu]
-    C --> D[Truyền bằng PreparedStatement đúng kiểu]
+    A[Receive text or number from application] --> B[Determine business rules]
+    B --> C[Selectively normalize and validate length/type]
+    C --> D[Pass via typed PreparedStatement setter]
     D --> E{SQLException?}
-    E -- Có --> F[Ghi nhận SQLState và xử lý rollback]
-    E -- Không --> G[Kiểm tra SQLWarning liên quan]
-    G --> H{Cảnh báo cắt/mất dữ liệu?}
-    H -- Có --> F
-    H -- Không --> I[Đọc lại/commit theo chính sách]
+    E -- Yes --> F[Record SQLState and handle rollback]
+    E -- No --> G[Check relevant SQLWarning]
+    G --> H{Truncation/data-loss warning?}
+    H -- Yes --> F
+    H -- No --> I[Read back / commit per policy]
 ```
 
-| Sai lầm thường gặp | Cách phòng tránh |
+| Common Mistake | How to Prevent |
 | --- | --- |
-| Luôn gọi `trim()`/`strip()` cho mọi chuỗi | Chuẩn hóa theo ý nghĩa từng trường; giữ nguyên khoảng trắng cần thiết. |
-| Dùng `String.length()` làm tiêu chuẩn duy nhất cho mọi `VARCHAR(n)` | Hiểu quy tắc ký tự/byte của DBMS và kiểu dữ liệu cột. |
-| Tự cắt `substring(0, n)` để tránh lỗi INSERT | Chỉ cắt khi đó là yêu cầu nghiệp vụ; kiểm tra nguy cơ mất thông tin và Unicode. |
-| Tin rằng `executeUpdate()` thành công thì giá trị đã được giữ nguyên | Kiểm tra dữ liệu đầu vào, warning, chế độ DBMS và thử nghiệm đọc-ghi. |
-| Không đọc `getWarnings()` hoặc chỉ bắt `DataTruncation` | Kiểm tra cả `SQLWarning`, `SQLException` và SQLState phù hợp. |
-| Dùng `setString()` cho cột số để DB tự diễn giải | Parse ở Java theo locale/định dạng đã thỏa thuận; dùng setter đúng kiểu. |
-| Nhận thấy cảnh báo sau khi lệnh đã auto-commit | Nếu warning phải làm hủy nghiệp vụ, dùng transaction và kiểm tra trước `commit`. |
+| Always calling `trim()`/`strip()` on every string | Normalize according to each field's meaning; keep required whitespace intact. |
+| Using `String.length()` as the sole standard for every `VARCHAR(n)` | Understand the DBMS's character/byte rules and column data types. |
+| Calling `substring(0, n)` to avoid INSERT errors | Truncate only when required by business rules; watch for data loss and Unicode boundaries. |
+| Assuming `executeUpdate()` succeeding means the value was preserved intact | Validate input, inspect warnings, verify DBMS mode, and run read-write tests. |
+| Ignoring `getWarnings()` or catching only `DataTruncation` | Check `SQLWarning`, `SQLException`, and relevant SQLState codes. |
+| Using `setString()` on numeric columns for the DB to interpret | Parse in Java using the agreed locale/format; use typed setters. |
+| Seeing warnings only after a command auto-commits | If a warning must cancel the operation, use a transaction and check before `commit`. |
 
-Khi kiểm thử tích hợp JDBC, nên thử mã có khoảng trắng đầu/cuối, văn bản có dấu tiếng Việt và emoji, chuỗi ở đúng ranh giới độ dài cột, chuỗi vượt giới hạn, số có dấu phân cách theo locale, và trường hợp đọc có/không đặt `setMaxFieldSize()`. Ghi nhận cả giá trị đọc lại, `SQLException` và chuỗi `SQLWarning` trên **đúng phiên bản driver/DBMS**, vì hành vi có thể khác nhau giữa các hệ thống.
+When running JDBC integration tests, test codes with leading/trailing whitespace, Vietnamese diacritics and emoji, strings right at the column length boundary, oversized strings, numbers with locale-specific separators, and reads with/without `setMaxFieldSize()`. Record read-back values, `SQLException`, and the `SQLWarning` chain on the **exact driver/DBMS version**, as behavior can differ across systems.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Với dữ liệu số và văn bản trong JDBC, **khoảng trắng cần được xử lý theo nghĩa nghiệp vụ**, **độ dài cần đo theo quy tắc của cột SQL**, còn **cắt dữ liệu và chuyển đổi cần được phát hiện bằng kiểm tra đầu vào, ngoại lệ, cảnh báo và kiểm thử đọc-ghi**. `PreparedStatement` giúp truyền tham số đúng kiểu, `ResultSet` giúp kiểm tra dữ liệu trả về, `SQLWarning`/`DataTruncation` cung cấp tín hiệu chẩn đoán khi driver hỗ trợ, và transaction cho phép hủy thao tác nếu phát hiện mất thông tin trước khi `commit`.
+With numeric and text data in JDBC, **whitespace must be handled according to business semantics**, **length must be measured by the SQL column's rules**, and **truncation and conversion issues must be caught through input validation, exceptions, warnings, and read-write tests**. `PreparedStatement` binds parameters with explicit types, `ResultSet` verifies returned data, `SQLWarning`/`DataTruncation` provide diagnostic signals when supported by the driver, and transactions let you abort operations if data loss is detected before `commit`.

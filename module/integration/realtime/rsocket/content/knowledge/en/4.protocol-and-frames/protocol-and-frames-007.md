@@ -1,23 +1,23 @@
-# ERROR và phạm vi lỗi của kết nối hoặc một luồng
+# ERROR and Connection vs. Stream Error Scope
 
-RSocket cho phép nhiều tương tác cùng chạy trên một kết nối. Vì vậy, khi một tương tác gặp lỗi, hệ thống cần phân biệt lỗi chỉ kết thúc tương tác đó với lỗi khiến toàn bộ phiên RSocket phải dừng. Frame `ERROR` biểu diễn một lỗi ở tầng giao thức và phạm vi của nó được xác định trước hết bằng `Stream ID` trong header.
+RSocket lets multiple interactions run concurrently over a single connection. Therefore, when an interaction encounters an error, the system must distinguish an error that only terminates that interaction from an error that requires stopping the entire RSocket session. The `ERROR` frame represents a protocol-level error, and its scope is determined primarily by the `Stream ID` in the header.
 
-Nếu `Stream ID` bằng `0`, lỗi thuộc phạm vi kết nối. Nếu `Stream ID` khác `0`, lỗi thuộc về luồng tương tác có mã đó. Một lỗi ở một luồng không tự động làm hỏng các luồng khác đang dùng cùng kết nối. Ngược lại, lỗi cấp kết nối làm cho mọi tương tác trên kết nối đó không thể tiếp tục.
+If `Stream ID` is `0`, the error belongs to the connection scope. If `Stream ID` is non-zero, the error belongs to the interaction stream with that ID. An error on one stream does not automatically break other streams sharing the same connection. Conversely, a connection-level error prevents all interactions on that connection from continuing.
 
-Đây là điểm quan trọng khi xây dựng ứng dụng realtime bằng RSocket Java hoặc Spring: không phải mọi lỗi nghiệp vụ đều cần đóng kết nối, và không phải mọi lỗi mạng đều có thể được biểu diễn bằng một frame `ERROR` nhận từ peer.
+This is a critical point when building realtime applications with RSocket Java or Spring: not every business error needs to close the connection, and not every network error can be represented by an `ERROR` frame received from the peer.
 
-## 1. Frame ERROR có cấu trúc như thế nào?
+## 1. What Is the Structure of the ERROR Frame?
 
-`ERROR` là một frame của giao thức RSocket, có mã frame type `0x0B`. Frame mang thông tin lỗi để peer biết tương tác hoặc kết nối đã kết thúc vì nguyên nhân nào. Phần header có `Stream ID`; phần nội dung có mã lỗi 32 bit và dữ liệu lỗi.
+`ERROR` is an RSocket protocol frame with frame type code `0x0B`. The frame carries error information so the peer knows why an interaction or connection terminated. The header contains `Stream ID`; the body contains a 32-bit error code and error data.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Stream ID | `0` biểu thị lỗi cấp kết nối; giá trị khác `0` xác định luồng bị lỗi |
+| Stream ID | `0` indicates a connection-level error; a non-zero value identifies the failed stream |
 | Frame type | `ERROR` (`0x0B`) |
-| Error Code | Mã số phân loại lỗi theo giao thức |
-| Error Data | Chuỗi UTF-8 mô tả lỗi; nội dung chi tiết do hai ứng dụng thống nhất nếu cần |
+| Error Code | Numeric code classifying the error per protocol |
+| Error Data | UTF-8 string describing the error; detailed content agreed upon by both applications if needed |
 
-Có thể hình dung phần thân frame như sau:
+The frame body can be visualized as follows:
 
 ```text
 +----------------------+----------------------+----------------------+
@@ -26,141 +26,141 @@ Có thể hình dung phần thân frame như sau:
 +----------------------+----------------------+----------------------+
 ```
 
-`ERROR` là tín hiệu kết thúc bất thường. Khi nhận frame này với `Stream ID` khác `0`, bên nhận kết thúc luồng tương ứng bằng lỗi. Khi nhận `ERROR` với `Stream ID = 0`, bên nhận xử lý lỗi ở phạm vi kết nối và đóng phiên RSocket theo quy tắc giao thức.
+`ERROR` is an abnormal termination signal. Upon receiving this frame with a non-zero `Stream ID`, the receiver terminates the corresponding stream with an error. Upon receiving `ERROR` with `Stream ID = 0`, the receiver handles the error at connection scope and closes the RSocket session per protocol rules.
 
-Nội dung `Error Data` hữu ích để ghi log hoặc hỗ trợ chẩn đoán, nhưng không nên coi đó là một hợp đồng dữ liệu ổn định nếu ứng dụng chưa định nghĩa rõ định dạng. Không gửi stack trace, thông tin đăng nhập, token hoặc dữ liệu nhạy cảm trong trường này.
+`Error Data` is useful for logging or diagnostics, but should not be treated as a stable data contract unless the application explicitly defines a format. Never send stack traces, credentials, tokens, or sensitive data in this field.
 
-## 2. Phân biệt lỗi cấp kết nối và lỗi cấp luồng
+## 2. Distinguishing Connection-Level and Stream-Level Errors
 
-Một kết nối RSocket có thể multiplex nhiều luồng tương tác. Ví dụ, client có thể đồng thời tra cứu đơn hàng, nhận luồng cập nhật giá và gửi một thông điệp fire-and-forget. Mỗi tương tác có `Stream ID` riêng.
+An RSocket connection can multiplex many interaction streams. For example, a client can simultaneously look up an order, receive a price update stream, and send a fire-and-forget event. Each interaction has its own `Stream ID`.
 
 ```mermaid
 flowchart TB
-    C[Kết nối RSocket] --> S1[Stream 1: Tra cứu đơn hàng]
-    C --> S3[Stream 3: Cập nhật giá]
-    C --> S5[Stream 5: Gửi sự kiện]
+    C[RSocket connection] --> S1[Stream 1: Order lookup]
+    C --> S3[Stream 3: Price updates]
+    C --> S5[Stream 5: Send event]
     S3 --> E1[ERROR Stream ID = 3]
-    E1 --> T1[Chỉ Stream 3 kết thúc]
-    S1 --> OK1[Stream 1 tiếp tục]
-    S5 --> OK2[Stream 5 tiếp tục]
+    E1 --> T1[Only Stream 3 ends]
+    S1 --> OK1[Stream 1 continues]
+    S5 --> OK2[Stream 5 continues]
 ```
 
-### Lỗi cấp luồng: Stream ID khác 0
+### Stream-Level Error: Non-Zero Stream ID
 
-Lỗi cấp luồng chỉ ảnh hưởng đến một tương tác cụ thể. Ví dụ, request lấy thông tin đơn hàng có thể thất bại vì mã đơn không hợp lệ, quyền truy cập bị từ chối hoặc dịch vụ nghiệp vụ không xử lý được request. RSocket kết thúc stream mang request đó bằng `ERROR`; các stream khác trên cùng kết nối vẫn có thể tiếp tục.
+A stream-level error affects only one specific interaction. For instance, an order lookup request may fail due to an invalid order ID, denied permission, or a business service unable to process the request. RSocket terminates that request's stream with `ERROR`; other streams on the same connection can keep running.
 
-Điều này phù hợp với kiến trúc realtime vì một request lỗi không nên làm gián đoạn những subscription hoặc request độc lập. Nếu một client đang nhận luồng giá và đồng thời tra cứu hồ sơ, lỗi ở thao tác tra cứu không nhất thiết phải đóng luồng giá.
+This fits realtime architectures well because one failing request should not disrupt independent subscriptions or requests. If a client is receiving a price stream while looking up a profile, a failure in the lookup operation should not close the price stream.
 
-### Lỗi cấp kết nối: Stream ID bằng 0
+### Connection-Level Error: Stream ID Equal to 0
 
-Lỗi cấp kết nối ảnh hưởng đến toàn bộ phiên RSocket. Ví dụ, frame `SETUP` không hợp lệ, cấu hình setup không được hỗ trợ hoặc server từ chối thiết lập kết nối. Khi một lỗi cấp kết nối xảy ra sau khi phiên đã được thiết lập, mọi stream đang hoạt động trên kết nối đó đều không thể tiếp tục.
+A connection-level error affects the entire RSocket session. Examples include an invalid `SETUP` frame, unsupported setup configuration, or the server rejecting connection establishment. When a connection-level error occurs after a session is established, no active stream on that connection can continue.
 
-Lỗi cấp kết nối thường đòi hỏi client tạo một kết nối mới nếu muốn tiếp tục giao tiếp. Việc có gửi lại các request cũ hay không là quyết định của ứng dụng; không thể mặc định rằng mọi request đều an toàn để thực hiện lại.
+Connection-level errors usually require the client to open a new connection to continue communicating. Whether to resend previous requests is an application decision; you cannot assume every request is safe to retry.
 
-### Bảng so sánh
+### Comparison Table
 
-| Tiêu chí | Lỗi cấp luồng | Lỗi cấp kết nối |
+| Criterion | Stream-level error | Connection-level error |
 |---|---|---|
-| Stream ID trong ERROR | Khác `0` | `0` |
-| Phạm vi ảnh hưởng | Một tương tác | Toàn bộ phiên RSocket |
-| Các stream khác | Có thể tiếp tục | Bị ảnh hưởng vì kết nối kết thúc |
-| Ví dụ | Request không hợp lệ, lỗi nghiệp vụ | Setup bị từ chối, lỗi giao thức kết nối |
-| Hướng xử lý | Xử lý lỗi ở request/stream tương ứng | Đóng phiên, tạo kết nối mới nếu cần |
+| Stream ID in ERROR | Non-zero | `0` |
+| Scope of impact | One interaction | Entire RSocket session |
+| Other streams | Can continue | Affected because the connection terminates |
+| Examples | Invalid request, business error | Setup rejected, connection protocol error |
+| Handling approach | Handle error in the corresponding request/stream | Close session, create a new connection if needed |
 
-## 3. Các mã lỗi chuẩn thường gặp
+## 3. Common Standard Error Codes
 
-RSocket định nghĩa các mã lỗi để hai implementation có thể hiểu loại lỗi ở mức giao thức. Phạm vi thực tế vẫn phải phù hợp với `Stream ID` của frame `ERROR`.
+RSocket defines error codes so implementations can understand error categories at the protocol level. Actual scope must still align with the `Stream ID` of the `ERROR` frame.
 
-### Mã lỗi cấp kết nối
+### Connection-Level Error Codes
 
-| Mã | Giá trị hex | Ý nghĩa |
+| Code | Hex value | Meaning |
 |---|---:|---|
-| `INVALID_SETUP` | `0x00000001` | Frame `SETUP` không hợp lệ |
-| `UNSUPPORTED_SETUP` | `0x00000002` | Server không hỗ trợ cấu hình hoặc phiên bản setup được yêu cầu |
-| `REJECTED_SETUP` | `0x00000003` | Server từ chối thiết lập phiên RSocket |
-| `REJECTED_RESUME` | `0x00000004` | Server từ chối khôi phục phiên đã tạm ngắt |
-| `CONNECTION_ERROR` | `0x00000101` | Lỗi khiến kết nối RSocket phải kết thúc |
-| `CONNECTION_CLOSE` | `0x00000102` | Peer thông báo đóng kết nối |
+| `INVALID_SETUP` | `0x00000001` | `SETUP` frame is invalid |
+| `UNSUPPORTED_SETUP` | `0x00000002` | Server does not support the requested setup configuration or version |
+| `REJECTED_SETUP` | `0x00000003` | Server rejected RSocket session setup |
+| `REJECTED_RESUME` | `0x00000004` | Server rejected resuming a suspended session |
+| `CONNECTION_ERROR` | `0x00000101` | Error requiring the RSocket connection to terminate |
+| `CONNECTION_CLOSE` | `0x00000102` | Peer announces connection closure |
 
-Các lỗi setup xảy ra trước khi ứng dụng có thể sử dụng phiên RSocket bình thường. Ví dụ, client gửi thông tin setup không hợp lệ hoặc server không chấp nhận cấu hình được đề xuất. Với các mã lỗi này, cần xem lại cấu hình hai đầu, phiên bản giao thức, cơ chế xác thực trong setup và các yêu cầu của server.
+Setup errors occur before the application can use the RSocket session normally. For example, the client sends invalid setup information or the server rejects the proposed configuration. With these error codes, review configuration on both ends, protocol versions, setup authentication mechanisms, and server requirements.
 
-`CONNECTION_ERROR` và `CONNECTION_CLOSE` đều có phạm vi kết nối. Chúng không phải mã để báo một request nghiệp vụ đơn lẻ thất bại. Khi nhận lỗi cấp kết nối, client cần xem xét trạng thái toàn bộ session và các stream đang hoạt động.
+`CONNECTION_ERROR` and `CONNECTION_CLOSE` both have connection scope. They are not codes for reporting that an individual business request failed. Upon receiving a connection-level error, the client must inspect the state of the whole session and active streams.
 
-### Mã lỗi cấp luồng
+### Stream-Level Error Codes
 
-| Mã | Giá trị hex | Ý nghĩa |
+| Code | Hex value | Meaning |
 |---|---:|---|
-| `APPLICATION_ERROR` | `0x00000201` | Lỗi phát sinh trong xử lý ứng dụng |
-| `REJECTED` | `0x00000202` | Request bị từ chối |
-| `CANCELED` | `0x00000203` | Tương tác bị hủy |
-| `INVALID` | `0x00000204` | Request hoặc dữ liệu tương tác không hợp lệ |
+| `APPLICATION_ERROR` | `0x00000201` | Error raised during application processing |
+| `REJECTED` | `0x00000202` | Request rejected |
+| `CANCELED` | `0x00000203` | Interaction canceled |
+| `INVALID` | `0x00000204` | Request or interaction data is invalid |
 
-Các mã này giúp phân biệt lỗi xử lý nghiệp vụ, request bị từ chối, tương tác bị hủy hoặc request sai. Chúng không có nghĩa kết nối TCP/WebSocket phải bị đóng. Những stream khác có thể tiếp tục sử dụng cùng phiên RSocket. Mã `CANCELED` trong một frame `ERROR` mô tả một kết thúc stream do hủy; nó khác với frame `CANCEL` mà subscriber gửi để yêu cầu peer dừng một stream đang chạy.
+These codes help distinguish business-processing errors, rejected requests, canceled interactions, and invalid requests. They do not imply the TCP/WebSocket connection must be closed. Other streams can continue using the same RSocket session. The `CANCELED` code in an `ERROR` frame describes stream termination due to cancellation; it differs from the `CANCEL` frame sent by a subscriber to ask the peer to stop an active stream.
 
-Không nên dùng mã lỗi như một cách thay thế cho mô hình lỗi nghiệp vụ chi tiết. Chẳng hạn, `APPLICATION_ERROR` cho biết có lỗi ứng dụng, nhưng không tự định nghĩa `ORDER_NOT_FOUND`, `PAYMENT_DECLINED` hay `QUOTA_EXCEEDED`. Nếu client cần phân biệt các trường hợp đó, hai bên phải thống nhất hợp đồng cho `Error Data` hoặc thiết kế response nghiệp vụ có cấu trúc.
+Do not use protocol error codes as a substitute for a detailed business error model. For example, `APPLICATION_ERROR` indicates an application error occurred, but does not itself define `ORDER_NOT_FOUND`, `PAYMENT_DECLINED`, or `QUOTA_EXCEEDED`. If the client needs to distinguish those cases, both sides must agree on a contract for `Error Data` or design structured business responses.
 
-## 4. ERROR khác COMPLETE và CANCEL như thế nào?
+## 4. How Does ERROR Differ from COMPLETE and CANCEL?
 
-RSocket có nhiều cơ chế điều khiển vòng đời tương tác. `ERROR` và `CANCEL` là các frame riêng; `COMPLETE` là một cờ trên frame `PAYLOAD`, không phải một frame type độc lập:
+RSocket provides multiple mechanisms to control interaction lifecycles. `ERROR` and `CANCEL` are distinct frames; `COMPLETE` is a flag on the `PAYLOAD` frame, not an independent frame type:
 
-| Frame | Ý nghĩa | Kết quả đối với stream |
+| Frame | Meaning | Effect on stream |
 |---|---|---|
-| `ERROR` frame | Tương tác kết thúc do lỗi | Kết thúc bất thường, peer nhận lỗi |
-| `PAYLOAD` với cờ `COMPLETE` | Bên gửi đã hoàn tất việc phát dữ liệu | Kết thúc bình thường theo hướng phát dữ liệu tương ứng |
-| `CANCEL` frame | Bên nhận yêu cầu dừng một tương tác đang chạy | Bên phát dữ liệu hủy công việc của stream đó nếu có thể |
+| `ERROR` frame | Interaction ended due to an error | Abnormal termination; peer receives an error |
+| `PAYLOAD` with `COMPLETE` flag | Sender finished emitting data | Normal completion in the corresponding sending direction |
+| `CANCEL` frame | Receiver requests stopping an active interaction | Sender cancels work for that stream if possible |
 
-Với request-stream, server có thể gửi nhiều `PAYLOAD` rồi gửi một `PAYLOAD` cuối cùng có cờ `COMPLETE` khi hết dữ liệu. Nếu xử lý thất bại, server gửi `ERROR` cho stream thay vì báo hoàn tất bình thường. Nếu client không còn quan tâm tới luồng, client gửi `CANCEL` để yêu cầu server dừng việc phát dữ liệu.
+With request-stream, the server can send multiple `PAYLOAD`s and then a final `PAYLOAD` with the `COMPLETE` flag when data finishes. If processing fails, the server sends `ERROR` for the stream instead of signaling normal completion. If the client is no longer interested in the stream, the client sends `CANCEL` to tell the server to stop emitting data.
 
-Trong request-channel, hai phía có thể phát dữ liệu theo hai hướng. Lỗi kết thúc tương tác channel và làm cho phía còn lại nhận được tín hiệu lỗi. Hủy một tương tác cũng cần được xử lý theo vòng đời của stream; nó không đồng nghĩa với việc đóng toàn bộ kết nối.
+In request-channel, both sides can emit data in two directions. An error ends the channel interaction and causes the other side to receive an error signal. Canceling an interaction must also be handled at the stream lifecycle level; it does not mean closing the entire connection.
 
-Một số lỗi xảy ra cục bộ trước khi frame được gửi, chẳng hạn lỗi serialize payload hoặc ứng dụng hủy publisher. Trong trường hợp đó, peer có thể không nhận bất kỳ frame `ERROR` nào. Vì vậy, log `onError` ở phía client không tự chứng minh server đã gửi một frame `ERROR`.
+Some errors occur locally before a frame is sent, such as a payload serialization failure or the application canceling a publisher. In those cases, the peer may not receive any `ERROR` frame. Therefore, an `onError` log on the client side does not by itself prove the server sent an `ERROR` frame.
 
-## 5. Một lỗi nghiệp vụ nên tác động đến stream nào?
+## 5. Which Stream Should a Business Error Affect?
 
-Giả sử một server RSocket cung cấp hai route:
+Suppose an RSocket server exposes two routes:
 
-- `orders.lookup`: tra cứu một đơn hàng và trả về một kết quả.
-- `prices.watch`: phát luồng giá liên tục.
+- `orders.lookup`: looks up an order and returns one result.
+- `prices.watch`: emits a continuous price stream.
 
-Client mở cả hai tương tác trên cùng một kết nối. Nếu `orders.lookup` nhận mã đơn không tồn tại, server nên kết thúc stream tra cứu bằng lỗi cấp luồng. Subscription `prices.watch` vẫn tiếp tục nhận dữ liệu. Đóng toàn bộ kết nối chỉ vì một mã đơn không tồn tại sẽ làm gián đoạn những tương tác độc lập và tạo thêm chi phí reconnect.
+The client opens both interactions on the same connection. If `orders.lookup` receives a nonexistent order ID, the server should terminate the lookup stream with a stream-level error. The `prices.watch` subscription continues receiving data. Closing the entire connection just because an order ID does not exist would disrupt independent interactions and add reconnect overhead.
 
-Ngược lại, nếu phiên RSocket gặp lỗi giao thức không thể tiếp tục, chẳng hạn peer gửi frame không hợp lệ ở phạm vi kết nối, việc kết thúc session là hợp lý. Các stream đang chạy trên session đó không thể được xem như vẫn hoạt động bình thường.
+Conversely, if the RSocket session suffers an unrecoverable protocol error, such as a peer sending an invalid connection-scoped frame, terminating the session is appropriate. Streams running on that session cannot be treated as still operating normally.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: SETUP
-    Note over C,S: Một kết nối RSocket được thiết lập
+    Note over C,S: One RSocket connection established
     C->>S: REQUEST_STREAM prices.watch (Stream 1)
     C->>S: REQUEST_RESPONSE orders.lookup (Stream 3)
     S-->>C: PAYLOAD (Stream 1)
     S-->>C: ERROR APPLICATION_ERROR (Stream 3)
-    Note over C,S: Stream 3 kết thúc; Stream 1 vẫn tiếp tục
+    Note over C,S: Stream 3 ends; Stream 1 continues
     S-->>C: PAYLOAD (Stream 1)
     S-->>C: PAYLOAD (Stream 1)
 ```
 
-Quy tắc thiết kế là đặt lỗi ở phạm vi nhỏ nhất phù hợp với nguyên nhân. Lỗi dữ liệu đầu vào, quyền truy cập của một request hoặc trạng thái nghiệp vụ riêng thường là lỗi stream. Lỗi làm phiên giao tiếp không còn hợp lệ hoặc không thể tiếp tục mới cần phạm vi kết nối.
+The design rule is to scope an error as narrowly as matches its cause. Bad input data, single-request authorization failures, or specific business state errors are typically stream errors. Errors that render the communication session invalid or unable to continue require connection scope.
 
-## 6. Xử lý lỗi stream trong RSocket Java và Reactor
+## 6. Handling Stream Errors in RSocket Java and Reactor
 
-Ở tầng API Java, tương tác thường được biểu diễn bằng `Mono` hoặc `Flux`. Khi peer gửi `ERROR` cho một stream, publisher tương ứng kết thúc bằng tín hiệu `onError`. Publisher của các stream khác không tự động nhận cùng lỗi đó.
+At the Java API layer, interactions are typically represented as `Mono` or `Flux`. When a peer sends `ERROR` for a stream, the corresponding publisher terminates with an `onError` signal. Publishers for other streams do not automatically receive that same error.
 
-Ví dụ client gọi request-response:
+Example of a client making a request-response call:
 
 ```java
 Mono<Order> order = requester.route("orders.lookup")
     .data(new OrderQuery("order-42"))
     .retrieveMono(Order.class)
     .doOnError(error -> log.warn(
-        "Không thể tra cứu order-42", error
+        "Unable to look up order-42", error
     ));
 ```
 
-Nếu server trả lỗi cho stream này, `Mono<Order>` phát `onError`. Ứng dụng có thể xử lý một trường hợp nghiệp vụ đã biết bằng `onErrorResume`, sau khi xác định rõ lỗi đó. Không nên biến mọi lỗi thành giá trị rỗng hoặc giá trị mặc định vì việc đó có thể che giấu lỗi mạng, lỗi xác thực hoặc lỗi lập trình.
+If the server returns an error for this stream, `Mono<Order>` emits `onError`. The application can handle a known business case using `onErrorResume` after explicitly identifying that error. Do not convert all errors into empty or default values, as that can mask network errors, authentication failures, or programming bugs.
 
-Ví dụ xử lý có chọn lọc:
+Example of selective handling:
 
 ```java
 Mono<Order> order = requester.route("orders.lookup")
@@ -174,80 +174,80 @@ Mono<Order> order = requester.route("orders.lookup")
     });
 ```
 
-`isKnownOrderNotFound` là hàm của ứng dụng, dựa trên hợp đồng lỗi mà client và server đã thống nhất. Không nên giả định mọi implementation đều ánh xạ cùng một `Error Data` thành một lớp exception Java cụ thể. Mã lỗi giao thức và nội dung lỗi cần được xem xét theo API của phiên bản thư viện đang dùng.
+`isKnownOrderNotFound` is an application method based on the error contract agreed between client and server. Do not assume every implementation maps the same `Error Data` to a specific Java exception class. Protocol error codes and error content must be inspected according to the API of your library version.
 
-Ở phía responder, một lỗi terminal trong quá trình xử lý request được chuyển thành lỗi của tương tác. Với lỗi ứng dụng thông thường, RSocket dùng mã `APPLICATION_ERROR` cho frame `ERROR` ở stream tương ứng. Nếu ứng dụng muốn client phân biệt lỗi nghiệp vụ, cần quy định nội dung lỗi có cấu trúc hoặc một cơ chế chuyển đổi lỗi nhất quán.
+On the responder side, a terminal error during request processing is translated into an interaction error. For ordinary application errors, RSocket uses `APPLICATION_ERROR` for the `ERROR` frame on that stream. If the application wants the client to distinguish business errors, define structured error content or a consistent error conversion mechanism.
 
-## 7. Xử lý lỗi cấp kết nối và reconnect
+## 7. Handling Connection-Level Errors and Reconnect
 
-Lỗi cấp kết nối có thể xuất hiện trong lúc thiết lập hoặc sau khi phiên đã hoạt động. Khi kết nối không thể tiếp tục, các request và subscription gắn với kết nối đó đều cần được xem là không còn sử dụng được. Ứng dụng có thể tạo một session mới, nhưng cần quản lý lại các subscription và quyết định request nào được phép gửi lại.
+Connection-level errors can appear during setup or after the session is active. When a connection cannot continue, requests and subscriptions tied to that connection must be considered unusable. The application can create a new session, but must re-manage subscriptions and decide which requests are safe to resend.
 
-Ví dụ bắt lỗi khi thiết lập client bằng Spring `RSocketRequester`:
+Example of catching errors when establishing a client with Spring `RSocketRequester`:
 
 ```java
 Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .connectTcp("localhost", 7000)
     .doOnError(error -> log.error(
-        "Không thể thiết lập kết nối RSocket", error
+        "Unable to establish RSocket connection", error
     ));
 ```
 
-Đoạn mã trên xử lý lỗi trong quá trình tạo kết nối. Sau khi kết nối đã được tạo, mỗi publisher request vẫn cần chính sách xử lý lỗi riêng. Khi transport bị ngắt hoặc keepalive hết hạn, ứng dụng có thể nhận lỗi cục bộ mà không có frame `ERROR` từ server.
+The snippet above handles errors during connection establishment. Once a connection is established, each request publisher still needs its own error-handling policy. When the transport drops or keepalive expires, the application can receive local errors without an `ERROR` frame from the server.
 
-Reconnect không đồng nghĩa retry tự động. Nếu client không biết server đã xử lý request trước khi kết nối mất hay chưa, gửi lại một thao tác ghi có thể tạo tác dụng phụ hai lần. Với thao tác không idempotent, hãy dùng idempotency key, mã giao dịch duy nhất hoặc cơ chế xác nhận nghiệp vụ. Với stream realtime, cần quyết định có đăng ký lại từ vị trí nào và dữ liệu nào có thể bị bỏ lỡ trong thời gian mất kết nối.
+Reconnect does not mean automatic retry. If the client does not know whether the server processed a request before the connection dropped, resending a write operation can cause duplicate side effects. For non-idempotent operations, use an idempotency key, unique transaction ID, or business confirmation mechanism. For realtime streams, decide from which position to resubscribe and what data may have been missed during the outage.
 
-Nếu triển khai RSocket resume, phải cấu hình và kiểm thử cơ chế resume ở cả hai phía. Resume liên quan đến khả năng lưu trạng thái frame và khôi phục phiên; nó không thay thế xử lý lỗi ứng dụng, không đảm bảo mọi thao tác nghiệp vụ được thực hiện đúng một lần và có thể bị từ chối bằng lỗi `REJECTED_RESUME`.
+If implementing RSocket resume, configure and test the resume mechanism on both sides. Resume involves storing frame state and recovering the session; it does not replace application error handling, does not guarantee every business operation executes exactly once, and can be rejected with `REJECTED_RESUME`.
 
-## 8. Lỗi transport không nhất thiết là frame ERROR
+## 8. Transport Errors Are Not Necessarily ERROR Frames
 
-Một điểm dễ nhầm là mọi sự cố kết nối đều được gửi dưới dạng `ERROR`. Thực tế, `ERROR` chỉ tồn tại khi một peer còn có thể gửi frame giao thức. Nếu TCP reset, WebSocket bị proxy đóng, máy chủ dừng đột ngột hoặc mạng bị chia cắt, peer có thể không còn đường truyền để gửi frame `ERROR`.
+A common misconception is that every connection failure arrives as an `ERROR` frame. In reality, `ERROR` exists only when a peer can still send protocol frames. On a TCP reset, proxy-closed WebSocket, sudden server crash, or network partition, the peer may no longer have a channel to send an `ERROR` frame.
 
-| Tình huống | Có thể nhận ERROR frame? | Phạm vi ảnh hưởng |
+| Scenario | Can an ERROR frame be received? | Scope of impact |
 |---|---|---|
-| Handler trả lỗi cho một request | Có, thường là lỗi stream | Một stream |
-| Server từ chối setup | Có, lỗi cấp kết nối | Phiên chưa được thiết lập |
-| Peer gửi lỗi giao thức cấp kết nối | Có thể có, nếu còn gửi được frame | Toàn bộ phiên |
-| TCP reset hoặc socket đóng đột ngột | Thường không | Mọi stream trên kết nối đó |
-| WebSocket bị proxy timeout và đóng | Thường không có ERROR RSocket | Mọi stream trên kết nối đó |
-| Client hủy subscription cục bộ | Không nhất thiết có ERROR; thường gửi CANCEL nếu stream đã hoạt động | Stream bị hủy |
-| Lỗi encode payload trước khi gửi | Không nhất thiết | Có thể chỉ ở phía local trước khi stream được tạo |
+| Handler returns an error for one request | Yes, usually a stream error | One stream |
+| Server rejects setup | Yes, connection-level error | Session not established |
+| Peer sends connection-level protocol error | Possibly, if frames can still be sent | Entire session |
+| TCP reset or abrupt socket closure | Usually not | All streams on that connection |
+| WebSocket timed out and closed by proxy | Usually no RSocket ERROR | All streams on that connection |
+| Client cancels subscription locally | Not necessarily an ERROR; usually sends CANCEL if stream is active | Canceled stream |
+| Payload encoding error before sending | Not necessarily | May stay purely local before stream creation |
 
-Do đó, khi quan sát log, hãy tách ba nhóm: lỗi giao thức RSocket có mã lỗi, lỗi transport như timeout/reset/close, và lỗi cục bộ của ứng dụng như serialize, validate hoặc cancel. Chúng có cách phục hồi khác nhau.
+Therefore, when inspecting logs, separate three groups: RSocket protocol errors with error codes, transport errors like timeout/reset/close, and local application errors like serialization, validation, or cancellation. Each has a different recovery approach.
 
-## 9. Logging và thiết kế hợp đồng lỗi
+## 9. Logging and Error Contract Design
 
-Khi ghi nhận lỗi, nên lưu các thông tin đủ để xác định phạm vi và tương tác: route, Stream ID nếu thư viện cung cấp, mã lỗi RSocket, thời điểm, correlation ID và loại transport. Tránh ghi toàn bộ payload hoặc nội dung xác thực nếu không cần thiết.
+When logging errors, record enough information to identify scope and interaction: route, Stream ID if exposed by the library, RSocket error code, timestamp, correlation ID, and transport type. Avoid logging full payloads or authentication data unnecessarily.
 
-Ở tầng ứng dụng, nên phân loại lỗi thành nhóm mà client có thể xử lý rõ ràng. Ví dụ:
+At the application layer, classify errors into clear categories the client can handle. For example:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý phía client |
+| Error category | Examples | Client handling direction |
 |---|---|---|
-| Dữ liệu không hợp lệ | Thiếu mã đơn, sai định dạng | Sửa request; không retry nguyên trạng |
-| Không tìm thấy | Đơn hàng không tồn tại | Hiển thị kết quả phù hợp hoặc xử lý như trạng thái rỗng theo hợp đồng |
-| Không được phép | Người dùng không có quyền truy cập | Yêu cầu xác thực/phân quyền phù hợp; không retry liên tục |
-| Tạm thời không xử lý được | Dịch vụ phụ thuộc quá tải | Retry có giới hạn nếu thao tác an toàn |
-| Kết nối không còn hoạt động | Timeout, reset, connection error | Tạo session mới và khôi phục subscription theo chính sách |
+| Invalid data | Missing order ID, bad format | Fix request; do not retry verbatim |
+| Not found | Order does not exist | Display appropriate outcome or handle as empty per contract |
+| Unauthorized | User lacks access permission | Prompt for proper authentication/authorization; do not retry continuously |
+| Temporarily unavailable | Dependent service overloaded | Bounded retry if operation is safe |
+| Connection dead | Timeout, reset, connection error | Create new session and restore subscriptions per policy |
 
-Các nhóm trên là hợp đồng nghiệp vụ của hệ thống, không phải mã lỗi RSocket mới. Có thể truyền mã nghiệp vụ trong `Error Data` theo một schema đã thống nhất, hoặc dùng một response có cấu trúc khi lỗi là kết quả nghiệp vụ bình thường mà client cần xử lý như dữ liệu.
+These categories are the system's business contract, not new RSocket error codes. You can transmit business codes inside `Error Data` following an agreed schema, or use a structured response when an error is a normal business outcome the client should process as data.
 
-Không dùng `APPLICATION_ERROR` cho mọi tình huống chỉ vì thuận tiện. Mã lỗi giao thức nên phản ánh đúng loại sự cố; mã nghiệp vụ chi tiết nên được định nghĩa riêng ở tầng ứng dụng. Cũng cần tránh trả thông tin nội bộ như tên bảng, câu SQL, stack trace hoặc địa chỉ dịch vụ phụ thuộc ra client.
+Do not use `APPLICATION_ERROR` for every situation out of convenience. Protocol error codes should reflect the true failure class; detailed business codes should be defined separately at the application layer. Also avoid leaking internal details like table names, SQL queries, stack traces, or internal dependency addresses to clients.
 
-## 10. Quy trình chẩn đoán khi nhận ERROR
+## 10. Diagnostic Procedure When Receiving ERROR
 
-Khi client nhận lỗi từ một tương tác RSocket, có thể phân tích theo thứ tự sau:
+When a client receives an error from an RSocket interaction, analyze it in this order:
 
-1. Xác định lỗi đến từ publisher nào: request-response, stream hay channel.
-2. Nếu có thông tin frame, kiểm tra `Stream ID`: `0` là phạm vi kết nối, khác `0` là phạm vi stream.
-3. Đọc `Error Code` để xác định nhóm lỗi giao thức.
-4. Kiểm tra `Error Data` theo schema đã thống nhất, đồng thời loại bỏ thông tin nhạy cảm khỏi log.
-5. Nếu lỗi chỉ thuộc một stream, xử lý publisher đó và kiểm tra các stream khác còn hoạt động hay không.
-6. Nếu lỗi cấp kết nối hoặc transport đã đóng, xem toàn bộ session là không còn hoạt động và áp dụng chính sách reconnect.
-7. Trước khi retry, xác định thao tác có idempotent không và server có thể đã xử lý request trước lúc kết nối mất hay chưa.
+1. Identify which publisher raised the error: request-response, stream, or channel.
+2. If frame details are available, check `Stream ID`: `0` is connection scope, non-zero is stream scope.
+3. Read `Error Code` to determine the protocol error category.
+4. Inspect `Error Data` against the agreed schema, while stripping sensitive info from logs.
+5. If the error belongs to a single stream, handle that publisher and verify whether other streams remain active.
+6. If the error is connection-level or the transport closed, treat the entire session as dead and apply the reconnect policy.
+7. Before retrying, determine whether the operation is idempotent and whether the server might have processed the request before the drop.
 
-Một kiểm thử quan trọng là mở ít nhất hai stream trên cùng kết nối, chủ động làm một stream phát sinh lỗi ứng dụng và xác nhận stream còn lại tiếp tục hoạt động. Sau đó kiểm thử lỗi cấp kết nối hoặc đóng transport và xác nhận mọi stream đều nhận trạng thái kết thúc phù hợp. Cách kiểm thử này xác nhận ứng dụng thực sự phân biệt phạm vi lỗi thay vì chỉ quan sát một request đơn lẻ.
+An important test is opening at least two streams on the same connection, intentionally causing an application error on one stream, and verifying the other stream keeps running. Then test a connection-level error or transport close and verify all streams receive an appropriate terminal state. This test confirms the application truly distinguishes error scopes rather than observing only a single isolated request.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Frame `ERROR` giúp RSocket truyền lỗi có cấu trúc ở tầng giao thức. `Stream ID = 0` biểu thị lỗi cấp kết nối; `Stream ID` khác `0` biểu thị lỗi của một tương tác. Lỗi stream kết thúc tương tác liên quan và cho phép các stream độc lập tiếp tục. Lỗi cấp kết nối làm kết thúc phiên và ảnh hưởng đến mọi tương tác trên phiên đó.
+The `ERROR` frame enables RSocket to communicate structured errors at the protocol layer. `Stream ID = 0` denotes a connection-level error; non-zero `Stream ID` denotes an interaction-level error. Stream errors terminate the affected interaction while letting independent streams continue. Connection-level errors terminate the session and affect every interaction on that session.
 
-Khi triển khai client/server Java hoặc Spring, hãy giữ lỗi nghiệp vụ ở phạm vi stream nếu chỉ một request bị ảnh hưởng. Chỉ xử lý ở phạm vi kết nối khi phiên RSocket thực sự không thể tiếp tục. Đồng thời phân biệt frame `ERROR` với cờ `COMPLETE` trên `PAYLOAD`, frame `CANCEL` và sự cố transport để chọn đúng cách log, phục hồi và retry.
+When implementing Java or Spring clients and servers, keep business errors at stream scope if only one request is affected. Escalate to connection scope only when the RSocket session genuinely cannot continue. Also distinguish `ERROR` frames from the `COMPLETE` flag on `PAYLOAD`, `CANCEL` frames, and transport failures to choose the right logging, recovery, and retry strategies.

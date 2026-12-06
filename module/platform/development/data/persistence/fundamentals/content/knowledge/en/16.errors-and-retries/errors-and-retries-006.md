@@ -1,77 +1,77 @@
-# Thiết kế thao tác lũy đẳng trước khi tự động thử lại
+# Designing Idempotent Operations Before Enabling Automatic Retries
 
-Một yêu cầu tạo đơn hàng có thể đã **commit thành công** trong cơ sở dữ liệu nhưng ứng dụng hoặc người gọi vẫn thấy **timeout** vì phản hồi bị mất. Nếu hệ thống tự động gọi lại thao tác mà không có cơ chế nhận diện yêu cầu đã xử lý, nó có thể tạo hai đơn hàng và trừ tồn kho hai lần. Đây là lý do cần **thiết kế tính lũy đẳng (idempotency) trước khi bật tự động thử lại (retry)**.
+An order-creation request may have **committed successfully** in the database while the application or caller still sees a **timeout** because the response was lost. If the system automatically retries the operation without a mechanism to recognize already-processed requests, it can create two orders and deduct inventory twice. That is why you must **design idempotency before enabling automatic retries**.
 
-Bài thuộc chương **Lỗi và thử lại** trong module **DATA_PERSISTENCE_FUNDAMENTALS**. Module hướng đến xây dựng nền tảng lưu trữ bền vững trong ứng dụng Java: thiết kế lược đồ, truy vấn, chỉ mục, giao dịch, mức cô lập, kiểm soát đồng thời, lỗi kết nối, bảo mật và tối ưu hiệu năng. Bài này tập trung vào **hợp đồng nghiệp vụ, ranh giới transaction và xử lý kết quả không chắc chắn**; ví dụ dùng PostgreSQL, JDBC và Spring. Khi dùng hệ quản trị hoặc message broker khác, cần xác minh lại cơ chế khóa, upsert, commit và xử lý trùng lặp.
+This lesson belongs to the **Errors and Retries** chapter in the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module aims to build a durable storage foundation in Java applications: schema design, queries, indexes, transactions, isolation levels, concurrency control, connection errors, security, and performance optimization. This lesson focuses on **business contracts, transaction boundaries, and handling uncertain outcomes**; examples use PostgreSQL, JDBC, and Spring. When using a different DBMS or message broker, verify its locking, upsert, commit, and deduplication semantics.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao **timeout không chứng minh thao tác thất bại**, nhất là lúc nhận kết quả COMMIT.
-- Phân biệt thao tác lũy đẳng tự nhiên với thao tác cần **idempotency key** và lưu kết quả đã xử lý.
-- Thiết kế **phạm vi định danh yêu cầu, kiểm tra payload, ràng buộc duy nhất và transaction boundary** để tránh tác động trùng lặp.
-- Xử lý hai request cùng khóa đến đồng thời, request được gửi lại sau lỗi mạng, và yêu cầu có cùng khóa nhưng nội dung khác nhau.
-- Kết hợp idempotency với **retry có điều kiện, exponential backoff, jitter, deadline** và giới hạn số lần thử.
-- Nhận diện ranh giới bảo đảm của một cơ sở dữ liệu và các bước tích hợp cần **outbox/inbox, deduplication hoặc đối soát**.
+- Explain why **a timeout does not prove an operation failed**, especially when receiving a COMMIT result.
+- Distinguish naturally idempotent operations from operations needing an **idempotency key** and stored outcome.
+- Design **request-identifier scoping, payload validation, unique constraints, and transaction boundaries** to prevent duplicate effects.
+- Handle two concurrent requests sharing a key, requests resent after network errors, and requests sharing a key with different content.
+- Combine idempotency with **conditional retries, exponential backoff, jitter, deadlines**, and attempt limits.
+- Identify the guarantee boundaries of a single database and integration steps requiring **outbox/inbox, deduplication, or reconciliation**.
 
-## 2. Retry tạo ra rủi ro ở đâu?
+## 2. Where Do Retries Create Risk?
 
-Giả sử client gửi thao tác đặt mua một sản phẩm. Service trừ tồn kho, tạo đơn hàng và commit:
+Suppose a client sends a request to purchase a product. The service deducts inventory, creates an order, and commits:
 
 ~~~text
-Client                    API Java                      Database
+Client                    Java API                      Database
    | POST /orders             |                              |
    |------------------------->| BEGIN                        |
    |                          | UPDATE inventory             |
    |                          | INSERT orders                |
    |                          | COMMIT --------------------->|
-   |                          |                    commit thành công
-   |          mất phản hồi    X<-----------------------------|
+   |                          |                    commit succeeded
+   |          response lost   X<-----------------------------|
    |<------ timeout ----------|                              |
    |                          |                              |
-   | POST /orders lần nữa     |                              |
-   |------------------------->| ? Tạo thêm đơn hay trả đơn cũ?|
+   | POST /orders again       |                              |
+   |------------------------->| ? Create new order or return old? |
 ~~~
 
-Từ phía client, cùng một biểu hiện **timeout** có thể tương ứng với nhiều trạng thái:
+From the client's perspective, the exact same **timeout** symptom can correspond to multiple states:
 
-1. Yêu cầu chưa đến server, chưa có tác động.
-2. Server đã bắt đầu nhưng transaction bị rollback.
-3. Server đã commit, phản hồi kết quả bị mất.
-4. Server còn đang xử lý, trong khi client đã hết thời gian chờ.
+1. The request never reached the server; no effect occurred.
+2. The server started, but the transaction rolled back.
+3. The server committed, and the result response was lost.
+4. The server is still processing while the client's wait timer expired.
 
-Một bộ retry không thể tự phân biệt chính xác các trạng thái đó chỉ từ ngoại lệ mạng. **Retry an toàn phải dựa vào thiết kế nghiệp vụ phía server**, vì server và database mới có thông tin cần thiết để nhận biết thao tác đã hoàn tất.
+A retry mechanism cannot reliably distinguish these states from a network exception alone. **Safe retries must rely on server-side business design**, because only the server and database hold the state needed to recognize completed operations.
 
-## 3. Lũy đẳng là gì?
+## 3. What Is Idempotency?
 
-Một thao tác **lũy đẳng** có tính chất: thực hiện lặp lại cùng thao tác lên cùng trạng thái mục tiêu không tạo ra tác động bổ sung ngoài lần thực hiện có hiệu lực đầu tiên.
+An **idempotent** operation has the property that applying the same operation repeatedly to the same target state produces no additional effect beyond the first effective execution.
 
-Có thể viết ngắn gọn:
+Briefly:
 
 ~~~text
 f(f(state)) = f(state)
 ~~~
 
-Ví dụ:
+Examples:
 
-| Thao tác | Có tự nhiên lũy đẳng không? | Lý do |
+| Operation | Naturally Idempotent? | Reason |
 | --- | --- | --- |
-| Đặt **status = 'CLOSED'** | Thường có, xét giá trị status cuối | Gọi nhiều lần vẫn đặt cùng một giá trị |
-| Gán **profile.name = 'An'** | Thường có, xét giá trị trường name | Lặp lại phép gán không cộng thêm gì |
-| **DELETE** một tài nguyên | Thường lũy đẳng về trạng thái cuối | Xóa lần nữa không tạo thêm trạng thái “đã xóa hơn” |
-| **balance = balance - 100** | Không | Lặp lại sẽ trừ tiếp 100 |
-| **counter = counter + 1** | Không | Mỗi lần gọi cộng một đơn vị |
-| **INSERT orders** không kiểm soát trùng | Không | Có thể tạo thêm một đơn mỗi lần |
-| Gửi email | Không có bảo đảm tự nhiên | Gửi lại thường tạo thêm email |
+| Setting **status = 'CLOSED'** | Usually yes, for the final status value | Calling repeatedly sets the exact same value |
+| Setting **profile.name = 'An'** | Usually yes, for the name field | Repeating the assignment adds nothing |
+| **DELETE** a resource | Usually idempotent regarding final state | Deleting again does not make it "more deleted" |
+| **balance = balance - 100** | No | Repeating deducts another 100 |
+| **counter = counter + 1** | No | Each call adds one unit |
+| Uncontrolled **INSERT orders** | No | Can create an extra order every time |
+| Sending an email | No natural guarantee | Resending usually sends another email |
 
-**Lũy đẳng về trạng thái không đồng nghĩa mọi phản hồi đều giống hệt nhau.** Ví dụ một DELETE có thể trả 204 ở lần đầu và 404 ở lần sau mà trạng thái tài nguyên cuối vẫn giống nhau. Một hệ API muốn trả cùng kết quả cho cùng yêu cầu cần một hợp đồng **response replay** riêng.
+**Idempotency of state does not mean every response is identical.** For instance, a DELETE might return 204 the first time and 404 subsequently while the final resource state remains the same. An API that wants to return the exact same result for the same request needs an explicit **response replay** contract.
 
-**PUT hoặc DELETE theo HTTP** thường được định nghĩa có tính lũy đẳng về tác động dự định, nhưng cách cài đặt có thể tạo tác dụng phụ như tăng counter, gửi email hoặc sinh lịch sử mỗi lần. Tên HTTP method không tự làm logic nghiệp vụ an toàn để retry.
+**HTTP PUT or DELETE** are often defined as idempotent with respect to intended effect, yet implementations can still cause side effects like incrementing counters, sending emails, or writing audit logs each time. The HTTP method name does not automatically make business logic retry-safe.
 
-## 4. Thao tác nguyên tử không đồng nghĩa lũy đẳng
+## 4. Atomic Operations Do Not Equal Idempotency
 
-Câu SQL sau là một cách tăng bộ đếm nguyên tử trên một hàng:
+The following SQL is an atomic way to increment a counter on a single row:
 
 ~~~sql
 UPDATE counters
@@ -79,29 +79,29 @@ SET value = value + 1
 WHERE id = 10;
 ~~~
 
-Hai request đồng thời chạy câu lệnh này có thể tăng đúng hai lần, không bị mất cập nhật. Nhưng nếu **chỉ một sự kiện nghiệp vụ** bị gửi lại do timeout, câu UPDATE có thể tăng hai lần dù mỗi lần đều nguyên tử.
+Two concurrent requests running this statement increment it accurately twice without lost updates. Yet if **only one business event** is resent due to a timeout, this UPDATE can increment twice even though each execution was atomic.
 
-Phân biệt:
+Distinguish:
 
-| Thuộc tính | Câu hỏi nó trả lời |
+| Property | Question It Answers |
 | --- | --- |
-| **Atomicity** | Các bước thuộc một giao dịch có commit/rollback cùng nhau không? |
-| **Isolation** | Những transaction đồng thời ảnh hưởng và nhìn thấy nhau thế nào? |
-| **Durability** | Một commit được xác nhận được giữ lại theo cam kết gì? |
-| **Idempotency** | Cùng một yêu cầu được nhận lại có tạo thêm tác động nghiệp vụ không? |
+| **Atomicity** | Do all steps in a transaction commit or roll back together? |
+| **Isolation** | How do concurrent transactions affect and see one another? |
+| **Durability** | Under what guarantees is a confirmed commit preserved? |
+| **Idempotency** | Does receiving the same request again create additional business effects? |
 
-Trong hệ thống đáng tin cậy, các thuộc tính này **phối hợp**. Dùng transaction để bảo vệ nhiều thay đổi, unique constraint để nhận diện trùng, và idempotency key để đối chiếu giữa các lần gửi lại.
+In reliable systems, these properties **work together**. Use transactions to guard multi-step changes, unique constraints to detect duplicates, and idempotency keys to correlate retries.
 
-## 5. Xác định chính xác “cùng một yêu cầu”
+## 5. Defining "The Same Request" Precisely
 
-Idempotency không chỉ là tạo một UUID ngẫu nhiên. Trước khi viết mã, hãy xác định **danh tính logic** của một thao tác.
+Idempotency is not just generating a random UUID. Before writing code, define the **logical identity** of an operation.
 
-Một hợp đồng API tạo đơn thường có:
+An order-creation API contract typically looks like:
 
 ~~~text
 POST /orders
 Idempotency-Key: 52d48a8c-08f0-4e63-9da2-f706b150a9db
-Tenant: tenant-10 (xác định từ danh tính đã xác thực)
+Tenant: tenant-10 (derived from authenticated identity)
 
 Payload:
 {
@@ -110,33 +110,33 @@ Payload:
 }
 ~~~
 
-Khi client retry do lỗi tạm thời, nó phải **gửi lại đúng idempotency key của thao tác cũ**. Nếu người dùng chủ động tạo một đơn hàng khác, dù mua cùng sản phẩm và số lượng, yêu cầu mới phải có **key mới**.
+When the client retries after a transient error, it must **resend the exact idempotency key of the original operation**. If the user intentionally places another order, even for the same product and quantity, the new request must carry a **new key**.
 
-### 5.1. Phạm vi định danh
+### 5.1. Identifier Scope
 
-Thông thường, khóa nên duy nhất trong một phạm vi nghiệp vụ rõ ràng, ví dụ:
+Typically, the key should be unique within a clear business scope, for example:
 
 ~~~text
 (tenant_id, request_id)
 ~~~
 
-Nếu cùng key được dùng cho nhiều loại thao tác, có thể cần đưa **operation_type/endpoint hoặc phiên bản API** vào phạm vi định danh. Ngược lại, chỉ dựa vào request ID toàn cục mà không xét tenant và quyền truy cập có thể gây xung đột hoặc rò rỉ thông tin giữa người dùng.
+If the same key can be reused across multiple operation types, include **operation_type/endpoint or API version** in the scope. Conversely, relying on a global request ID without considering tenant and access permissions can cause collisions or cross-user data leaks.
 
-**Tenant phải lấy từ danh tính đã xác thực/ủy quyền ở server**, không được tin một header tenant do client tự khai báo. Khi đọc lại kết quả cũ, server vẫn phải kiểm tra người gọi có quyền xem và thực hiện thao tác tương ứng.
+**Tenant must come from server-side authenticated/authorized identity**, never trusting a self-declared tenant header from the client. When replaying an old result, the server must still verify the caller is authorized to view and perform the operation.
 
-### 5.2. Cùng key nhưng payload khác
+### 5.2. Same Key, Different Payload
 
-Nếu request ID đã được dùng cho **product_id = 1001, quantity = 2**, một yêu cầu lặp lại cùng key với **quantity = 5** không phải retry hợp lệ. Server phải **báo xung đột hoặc từ chối**, không:
+If a request ID was already used for **product_id = 1001, quantity = 2**, a repeated request with the same key and **quantity = 5** is not a valid retry. The server must **report a conflict or reject**, and never:
 
-- Tự thực hiện thêm giao dịch mới.
-- Trả kết quả đơn hàng cũ như thể payload mới đã được xử lý.
-- Ghi đè payload của idempotency record.
+- Silently execute a new transaction.
+- Return the old order result as if the new payload had been processed.
+- Overwrite the idempotency record's payload.
 
-Có thể lưu các trường nghiệp vụ đã chuẩn hóa hoặc một **payload fingerprint** được tính từ dạng canonical ổn định. Nếu dùng fingerprint, cần thống nhất cách chuẩn hóa số, đơn vị tiền, Unicode, giá trị mặc định, thứ tự trường và phiên bản hợp đồng. Fingerprint/hash không thay thế xác thực, ủy quyền hoặc ràng buộc nghiệp vụ; tránh lưu dữ liệu nhạy cảm không cần thiết.
+You can store normalized business fields or a **payload fingerprint** computed from a stable canonical representation. If using a fingerprint, standardize formatting of numbers, currencies, Unicode, defaults, field order, and contract version. A fingerprint/hash does not replace authentication, authorization, or business constraints; avoid storing sensitive data unnecessarily.
 
-## 6. Mô hình dữ liệu cơ bản trong PostgreSQL
+## 6. Basic Data Model in PostgreSQL
 
-Giả sử nghiệp vụ tạo đơn và trừ tồn kho. Ví dụ tối giản có ba bảng:
+Suppose the business flow creates an order and deducts inventory. Minimal three-table example:
 
 ~~~sql
 CREATE TABLE inventory (
@@ -165,19 +165,19 @@ CREATE TABLE processed_requests (
 );
 ~~~
 
-Ý nghĩa của thiết kế:
+Rationale of the design:
 
-- **PRIMARY KEY (tenant_id, request_id)** trong **processed_requests** là điểm tranh chấp được database bảo vệ cho cùng một yêu cầu logic.
-- **product_id** và **quantity** là dữ liệu đối chiếu khi request được gửi lại; ứng dụng thật còn có thể cần giá, đơn vị tiền, địa chỉ, người đặt, phiên bản điều khoản và các giá trị quyết định hiệu ứng nghiệp vụ.
-- **order_id** ghi nhận kết quả của thao tác đã xử lý. Ví dụ chỉ lưu ID đơn; nếu hợp đồng yêu cầu replay đầy đủ response, cần lưu các trường kết quả bền vững hoặc một cách dựng lại kết quả không thay đổi ý nghĩa.
-- **UNIQUE (tenant_id, request_id)** trên bảng **orders** là một lớp phòng vệ bổ sung để ngăn hai đơn cùng request ID kể cả có luồng code khác bỏ qua bảng processed_requests.
-- Khóa chính **inventory** giúp phép giảm tồn kho kiểm tra một hàng chính xác.
+- **PRIMARY KEY (tenant_id, request_id)** in **processed_requests** is the database-enforced contention point for a single logical request.
+- **product_id** and **quantity** provide comparison data on replays; real applications may also include price, currency, address, buyer, terms version, and any values determining business effects.
+- **order_id** records the processed operation's outcome. This example stores only the order ID; if the contract requires replaying the full response, persist the outcome fields or a deterministic way to reconstruct the response without altering meaning.
+- **UNIQUE (tenant_id, request_id)** on **orders** acts as an extra safeguard preventing two orders with the same request ID even if another code path bypasses `processed_requests`.
+- The **inventory** primary key lets the stock deduction check the exact single row.
 
-Điều quan trọng nhất: **không được commit một processed_requests record biểu thị “đã xử lý” trước khi những tác động nghiệp vụ cần thiết được commit**. Trong mô hình đơn giản của bài, cả thao tác nhận key, trừ kho, tạo đơn và lưu order_id nằm trong **một transaction**.
+Most importantly: **never commit a processed_requests record indicating "processed" before the required business effects commit**. In this lesson's simple model, claiming the key, deducting inventory, creating the order, and saving `order_id` all reside in **one transaction**.
 
-## 7. Quy trình claim key và hoàn tất cùng transaction
+## 7. Claiming the Key and Completing in the Same Transaction
 
-Với PostgreSQL, service có thể dùng **INSERT ... ON CONFLICT DO NOTHING RETURNING** để thử nhận quyền xử lý một request ID.
+With PostgreSQL, a service can use **INSERT ... ON CONFLICT DO NOTHING RETURNING** to attempt claiming processing ownership for a request ID.
 
 ~~~sql
 BEGIN;
@@ -190,7 +190,7 @@ ON CONFLICT (tenant_id, request_id) DO NOTHING
 RETURNING request_id;
 ~~~
 
-Nếu trả một hàng, transaction hiện tại đã **claim được key**. Tiếp tục:
+If one row is returned, the current transaction has **claimed the key**. Continue:
 
 ~~~sql
 UPDATE inventory
@@ -198,12 +198,12 @@ SET available = available - 2
 WHERE tenant_id = 10
   AND product_id = 1001
   AND available >= 2;
--- Ứng dụng phải xác nhận đúng 1 hàng đã được cập nhật.
+-- Application must verify exactly 1 row was updated.
 
 INSERT INTO orders (tenant_id, request_id, product_id, quantity)
 VALUES (10, '52d48a8c-08f0-4e63-9da2-f706b150a9db', 1001, 2)
 RETURNING id;
--- Lấy id của đơn vừa tạo, ví dụ 5001.
+-- Retrieve id of the newly created order, e.g., 5001.
 
 UPDATE processed_requests
 SET order_id = 5001
@@ -213,48 +213,48 @@ WHERE tenant_id = 10
 COMMIT;
 ~~~
 
-Đây là **hai đoạn SQL minh họa luồng điều phối của ứng dụng**, không phải script tự động xử lý nhánh. Nếu câu INSERT đầu **không trả hàng**, ứng dụng phải **đọc bản ghi yêu cầu cũ, đối chiếu payload và trả kết quả đã lưu**, không tiếp tục trừ kho và tạo đơn. Nếu giảm kho cập nhật **0 hàng**, cần rollback và trả lỗi nghiệp vụ tương ứng.
+These are **two SQL snippets illustrating application orchestration flow**, not a script that handles branches automatically. If the first INSERT **returns no rows**, the application must **read the existing request record, compare the payload, and return the stored outcome** without deducting stock or creating an order. If stock deduction updates **0 rows**, roll back and return the corresponding business error.
 
-### 7.1. Điều gì xảy ra khi hai request cùng key đến đồng thời?
+### 7.1. What Happens When Two Requests With the Same Key Arrive Concurrently?
 
-Giả sử T1 và T2 cùng cố INSERT khóa **(10, request-123)**:
+Suppose T1 and T2 both try to INSERT key **(10, request-123)**:
 
 ~~~text
 T1                                        T2
 BEGIN                                    BEGIN
-INSERT request-123 --> nhận key          INSERT request-123
+INSERT request-123 --> claims key        INSERT request-123
                                             |
-                                            +--> có thể chờ unique conflict
+                                            +--> may wait on unique conflict
 UPDATE inventory
 INSERT orders
 UPDATE processed_requests.order_id
 COMMIT
-                                          INSERT không trả hàng
+                                          INSERT returns no rows
                                           SELECT processed_requests
-                                          kiểm tra payload, lấy order_id
+                                          verify payload, read order_id
                                           COMMIT
 ~~~
 
-Trong PostgreSQL, ràng buộc duy nhất có thể khiến T2 phải **chờ transaction đang tạo khóa trùng**. Nếu T1 commit, T2 sẽ không claim thêm được key; tại mức **READ COMMITTED**, một câu SELECT mới của T2 có thể đọc kết quả đã commit. Nếu T1 rollback, T2 có thể nhận quyền INSERT và tự xử lý yêu cầu.
+In PostgreSQL, the unique constraint may make T2 **wait for the transaction inserting the duplicate key**. If T1 commits, T2 will not claim the key; under **READ COMMITTED**, T2's subsequent SELECT obtains a fresh snapshot and can read the committed result. If T1 rolls back, T2 can succeed with its INSERT and process the request itself.
 
-Điều này khác với mẫu sai:
+Contrast this with the broken pattern:
 
 ~~~text
-SELECT xem request_id tồn tại chưa
-Nếu chưa -> INSERT và xử lý
+SELECT to check if request_id exists
+If not -> INSERT and process
 ~~~
 
-Hai transaction có thể cùng thấy **chưa có hàng**, vì thế **SELECT rồi INSERT không có unique constraint** là kiểm tra có race condition. Chỉ một ràng buộc được database thực thi mới tạo điểm phối hợp đáng tin cậy.
+Two transactions can both see **no existing row**, making **SELECT-then-INSERT without a unique constraint** vulnerable to a race condition. Only a database-enforced constraint provides a reliable coordination point.
 
-### 7.2. Nếu key đã tồn tại nhưng order_id chưa có?
+### 7.2. What If the Key Exists Without an order_id?
 
-Trong ví dụ, **mọi bước thuộc một transaction**. Nếu mã đi đúng đường và commit thành công, người đọc transaction khác sẽ thấy bản ghi đã có **order_id**; nếu lỗi xảy ra trước commit, cả bản ghi claim cũng rollback. Nếu vẫn quan sát được bản ghi committed với **order_id NULL**, đó là dấu hiệu dữ liệu hoặc đường ghi khác vi phạm hợp đồng; không nên tự coi là yêu cầu chưa từng xử lý rồi tạo đơn lần nữa.
+In this example, **all steps share one transaction**. If code follows the happy path and commits, readers in other transactions see the record already populated with **order_id**; if an error occurs before commit, the claim row rolls back too. Seeing a committed record with **NULL order_id** signals that data or another write path broke the contract; do not treat it as never processed and create another order.
 
-Với thao tác dài được xử lý bất đồng bộ, có thể **commit trạng thái IN_PROGRESS** rồi hoàn tất sau. Trường hợp đó cần thiết kế state machine, lease, timeout và quyền tiếp quản riêng; không thể áp nguyên lời giải “một transaction” cho một công việc kéo dài nhiều phút.
+For long-running asynchronous operations, you may **commit an IN_PROGRESS state** and finish later. That requires a dedicated state machine, leases, timeouts, and takeover rules; the single-transaction solution cannot simply be applied to multi-minute jobs.
 
-## 8. Triển khai với Spring JdbcTemplate và @Transactional
+## 8. Implementation With Spring JdbcTemplate and @Transactional
 
-Ví dụ sau triển khai quy trình **claim → thực hiện → lưu kết quả** trong một transaction PostgreSQL **READ COMMITTED**. Nó giả định ba bảng đã có như phần 6; **JdbcTemplate** tham gia transaction manager đúng DataSource. Các lớp kiểm soát quyền, định giá, API response và xử lý lỗi HTTP chưa được thể hiện vì trọng tâm là idempotency của thao tác ghi.
+The following example implements **claim → execute → save outcome** inside one PostgreSQL **READ COMMITTED** transaction. It assumes the three tables from Section 6 exist and **JdbcTemplate** participates in the DataSource's transaction manager. Authorization, pricing, API responses, and HTTP error mapping are omitted to focus on write idempotency.
 
 ~~~java
 import java.util.List;
@@ -281,7 +281,7 @@ public class OrderCommandService {
     ) {
         if (requestId == null || tenantId <= 0 ||
                 productId <= 0 || quantity <= 0) {
-            throw new IllegalArgumentException("Đầu vào không hợp lệ");
+            throw new IllegalArgumentException("Invalid input");
         }
 
         List<UUID> claims = jdbc.query(
@@ -315,17 +315,17 @@ public class OrderCommandService {
 
             if (found.size() != 1) {
                 throw new IllegalStateException(
-                    "Không tìm được trạng thái của request đã claim");
+                    "Could not find state of claimed request");
             }
             Saved saved = found.get(0);
             if (saved.productId() != productId ||
                     saved.quantity() != quantity) {
                 throw new IllegalArgumentException(
-                    "Cùng requestId nhưng payload khác");
+                    "Same requestId with different payload");
             }
             if (saved.orderId() == null) {
                 throw new IllegalStateException(
-                    "Request đã commit nhưng thiếu kết quả");
+                    "Request committed without outcome");
             }
             return new Result(saved.orderId(), true);
         }
@@ -340,7 +340,7 @@ public class OrderCommandService {
             quantity, tenantId, productId, quantity
         );
         if (updated != 1) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
 
         List<Long> newIds = jdbc.query(
@@ -354,7 +354,7 @@ public class OrderCommandService {
             tenantId, requestId, productId, quantity
         );
         if (newIds.size() != 1) {
-            throw new IllegalStateException("Không tạo được đơn");
+            throw new IllegalStateException("Failed to create order");
         }
 
         long orderId = newIds.get(0);
@@ -367,121 +367,121 @@ public class OrderCommandService {
             orderId, tenantId, requestId
         );
         if (saved != 1) {
-            throw new IllegalStateException("Không lưu được kết quả");
+            throw new IllegalStateException("Failed to store outcome");
         }
         return new Result(orderId, false);
     }
 }
 ~~~
 
-**Những bảo đảm và giả định quan trọng:**
+**Key guarantees and assumptions:**
 
-1. **@Transactional** đặt ranh giới chứa cả INSERT claim, UPDATE tồn kho, INSERT order và UPDATE kết quả. Method phải được gọi qua cơ chế Spring transaction proxy/manager đang hoạt động. Mặc định Spring rollback với runtime exception; ví dụ sử dụng các exception không kiểm tra để bảo vệ giao dịch.
-2. Unique constraint trên **(tenant_id, request_id)** được DB kiểm soát. Khi hai yêu cầu chạy đồng thời, **ON CONFLICT** và khóa giúp tránh cả hai cùng claim. Với mức READ COMMITTED, sau khi câu claim kết thúc, SELECT kế tiếp có snapshot mới và có thể thấy bản ghi đã commit của request khác.
-3. Nhánh **claims.isEmpty()** chỉ **đối chiếu và trả kết quả cũ**, không trừ tồn kho lần nữa. Nếu payload khác phải từ chối.
-4. Nhánh claim thành công thực hiện giảm tồn kho **có điều kiện** và kiểm tra số hàng, tránh overselling trên một hàng. UPDATE này nguyên tử nhưng chỉ được commit cùng toàn bộ transaction.
-5. **order_id** là kết quả nghiệp vụ được lưu bền vững cùng đơn hàng. Cờ **replayed** chỉ phục vụ minh họa/quan sát và có thể không cần lộ trong API response.
-6. Nếu hết hàng, ví dụ ném exception và **rollback cả claim**. Một lần retry sau khi hàng được bổ sung có thể thành công. Nếu hợp đồng yêu cầu lặp lại **cùng kết quả lỗi nghiệp vụ ban đầu**, phải thiết kế lưu trạng thái từ chối như một kết quả kết thúc, thay vì rollback claim theo mẫu này.
+1. **@Transactional** defines the boundary containing the claim INSERT, stock UPDATE, order INSERT, and outcome UPDATE. The method must be invoked through an active Spring transaction proxy/manager. By default Spring rolls back on runtime exceptions; the example uses unchecked exceptions to protect the transaction.
+2. The unique constraint on **(tenant_id, request_id)** is enforced by the DB. When two requests run concurrently, **ON CONFLICT** and locking prevent both from claiming. Under READ COMMITTED, after the claim statement finishes, the subsequent SELECT gets a fresh snapshot and can see the other request's committed record.
+3. The **claims.isEmpty()** branch only **compares and returns the prior outcome**, never deducting stock again. Mismatched payloads must be rejected.
+4. The successful claim branch performs a **conditional** inventory decrement and checks the row count, preventing overselling on a row. This UPDATE is atomic, yet commits only together with the whole transaction.
+5. **order_id** is the business result persisted durably alongside the order. The **replayed** flag is only for illustration/observability and does not need to be exposed in the API response.
+6. If out of stock, the example throws an exception and **rolls back the claim as well**. A later retry after stock replenishment can succeed. If the contract requires replaying **the same initial business failure outcome**, design an explicit rejected-state record and commit it consistently instead of rolling back the claim as shown here.
 
-Lưu ý thêm: một exception lúc **commit** do mất kết nối vẫn có thể khiến phía gọi không rõ transaction đã commit hay chưa. Việc dùng request ID cho phép lần gọi tiếp theo **kiểm tra kết quả thay vì tạo thêm đơn**. Không xem việc có **@Transactional** là bảo đảm tự động đúng một lần cho toàn HTTP request.
+Additional note: an exception at **commit** due to connection loss can still leave the caller unsure whether the transaction committed. Using a request ID lets the next call **check the outcome rather than creating another order**. Never view **@Transactional** as an automatic exactly-once guarantee for the entire HTTP request.
 
-## 9. Khi nào lưu cả phản hồi, trạng thái và thời hạn của key?
+## 9. When to Store Full Responses, Status, and Key Expiration?
 
-Mô hình đơn giản lưu **order_id** đã đủ cho việc tránh tạo lại đơn. Một API thực tế thường còn quan tâm tới:
+The simple model storing **order_id** suffices to prevent duplicate order creation. Production APIs often also track:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| **scope / tenant_id / operation_type** | Phân biệt phạm vi request ID |
-| **request_id** | Khóa ổn định giữa các lần thử lại |
-| **request_fingerprint** | Phát hiện cùng key nhưng nội dung nghiệp vụ khác |
-| **status** | Ví dụ PROCESSING, SUCCEEDED, REJECTED, FAILED_RETRYABLE theo hợp đồng |
-| **result_id / response_code / response_body** | Cho phép trả kết quả nhất quán khi request lặp |
-| **created_at / completed_at** | Quan sát tuổi yêu cầu và xác định chính sách lưu |
-| **expires_at** | Thời hạn giữ key nếu nghiệp vụ cho phép xóa |
-| **lease_owner / fencing_token** | Chỉ cần trong thiết kế công việc bất đồng bộ được tiếp quản |
+| **scope / tenant_id / operation_type** | Distinguish request ID scope |
+| **request_id** | Stable key across retries |
+| **request_fingerprint** | Detect same key with different business content |
+| **status** | E.g., PROCESSING, SUCCEEDED, REJECTED, FAILED_RETRYABLE per contract |
+| **result_id / response_code / response_body** | Enable consistent response replay on duplicates |
+| **created_at / completed_at** | Observe request age and apply retention policy |
+| **expires_at** | Key retention window if business allows deletion |
+| **lease_owner / fencing_token** | Needed only in async takeover workflows |
 
-Không nhất thiết phải có tất cả trường. Lựa chọn phụ thuộc vào điều kiện nghiệp vụ:
+Not every field is mandatory. Choices depend on business requirements:
 
-- **Tác động tài chính/điểm thưởng:** thường cần lưu bằng chứng xử lý lâu dài, có thể nằm ở sổ cái với unique business reference; xóa key quá sớm có thể làm giao dịch cũ bị thực hiện lại.
-- **Tạo nội dung/đơn hàng:** có thể lưu key trong thời hạn nêu rõ trong hợp đồng API và giữ định danh nghiệp vụ gốc sau đó.
-- **Yêu cầu thuần đọc:** nhiều thao tác đã lũy đẳng tự nhiên; có thể không cần bảng idempotency.
-- **Công việc dài:** cần trạng thái trung gian có thể đọc qua endpoint trạng thái; API có thể trả **202 Accepted** thay vì giữ kết nối HTTP suốt quá trình.
+- **Financial/loyalty effects:** typically need long-term processing records, perhaps in a ledger with unique business references; deleting keys too soon can allow old transactions to re-execute.
+- **Content/order creation:** can retain keys for a window documented in the API contract while keeping underlying business identifiers afterward.
+- **Pure read requests:** many are naturally idempotent and may not need an idempotency table.
+- **Long-running jobs:** need intermediate states readable via a status endpoint; APIs can return **202 Accepted** instead of holding HTTP connections open throughout execution.
 
-**TTL không phải chỉ là tối ưu dung lượng.** Nếu server xóa key sau 10 phút trong khi client/message broker có thể retry sau một ngày, cùng request ID có thể được coi là mới và tạo tác động lần hai. Chính sách TTL phải phù hợp cửa sổ retry, thời gian phát lại, yêu cầu pháp lý và khả năng đối soát.
+**TTL is not merely a storage optimization.** If the server deletes a key after 10 minutes while clients or message brokers can retry after a day, the same request ID will look brand new and trigger a second effect. TTL policies must match retry windows, replay periods, legal requirements, and reconciliation capabilities.
 
-## 10. Hai request đang chạy: trả lỗi, chờ hay báo đang xử lý?
+## 10. Two In-Flight Requests: Error, Wait, or Report In-Progress?
 
-Có hai mô hình thường gặp.
+Two patterns are common.
 
-### 10.1. Xử lý đồng bộ trong một transaction
+### 10.1. Synchronous Handling in One Transaction
 
-Claim chưa commit nên request khác cùng key có thể **chờ unique constraint**. Nếu transaction đầu ngắn và hoàn tất, request sau đọc kết quả đã commit và trả lại cho client. Hệ thống cần giới hạn chờ bằng **lock timeout, statement timeout, transaction deadline và HTTP deadline** phù hợp.
+An uncommitted claim can make a second request with the same key **wait on the unique constraint**. If the first transaction is short and finishes, the second reads the committed outcome and returns it to the client. Bound waiting with suitable **lock timeout, statement timeout, transaction deadline, and HTTP deadline** settings.
 
-Nếu request sau hết thời gian chờ, nó có thể trả tín hiệu **đang xử lý/thử lại sau** cho client, nhưng không được tự mở một thao tác mới với key khác.
+If the second request times out waiting, it can signal **in-progress / try again later** to the client, but must never start a new operation with a different key.
 
-### 10.2. Xử lý bất đồng bộ có trạng thái bền vững
+### 10.2. Asynchronous Handling With Durable State
 
-Khi tác vụ cần nhiều giây hoặc phút, transaction ngắn đầu tiên có thể ghi một yêu cầu **IN_PROGRESS** rồi commit. Worker xử lý nền qua các bước được quản lý. Mô hình này cần:
+When a task takes many seconds or minutes, an initial short transaction can write an **IN_PROGRESS** request and commit. Background workers process through managed steps. This pattern needs:
 
-- Quy tắc chuyển trạng thái rõ ràng: **IN_PROGRESS → SUCCEEDED / REJECTED / RETRYABLE_ERROR**.
-- Cơ chế **lease** và **fencing token** nếu worker có thể bị coi là mất rồi được worker khác tiếp quản, để worker cũ không hoàn tất chồng lên worker mới.
-- Thao tác nghiệp vụ cuối cùng phải kiểm tra trạng thái/owner và có ràng buộc chống tác động trùng.
-- Client nhận cùng key thì xem trạng thái hoặc nhận **202** cùng ID; không tự chạy thêm tác vụ song song.
-- Kế hoạch xử lý yêu cầu bị kẹt, deadline, cảnh báo và khả năng tiếp tục sau crash.
+- Explicit state transitions: **IN_PROGRESS → SUCCEEDED / REJECTED / RETRYABLE_ERROR**.
+- **Leases** and **fencing tokens** if a worker may be presumed dead and taken over by another worker, preventing the old worker from overwriting the new one.
+- Final business mutations must check state/owner and carry constraints preventing duplicate effects.
+- Clients sending the same key inspect status or receive **202** with an ID, rather than spawning parallel jobs.
+- Plans for stuck requests, deadlines, alerts, and crash recovery.
 
-Không được dùng một cột **IN_PROGRESS** rồi mặc định mọi request ở trạng thái đó sẽ tự hoàn tất. Nếu tiến trình chết, hệ thống cần cơ chế khôi phục hoặc tiếp quản được thiết kế trước.
+Never write an **IN_PROGRESS** column and assume every request in that state will finish on its own. If a process dies, you need pre-designed recovery or takeover mechanisms.
 
-## 11. Retry có điều kiện: phân loại lỗi trước
+## 11. Conditional Retries: Classify Errors First
 
-Ngay cả khi đã có idempotency, **không phải lỗi nào cũng nên retry**. Một số lỗi mang tính kết thúc, retry chỉ tăng tải và trì hoãn phản hồi rõ ràng.
+Even with idempotency in place, **not every error should be retried**. Some errors are terminal; retrying only increases load and delays clear feedback.
 
-| Lỗi hoặc tình huống | Có nên tự động retry? | Lý do và điều kiện |
+| Error or Situation | Should Auto-Retry? | Reason and Conditions |
 | --- | --- | --- |
-| Không lấy được connection từ pool | Có thể, có giới hạn | Chưa thực thi thao tác mới; cần xem pool quá tải và deadline |
-| Kết nối DB không thiết lập được | Có thể, có giới hạn | Kiểm tra lỗi tạm thời, tránh dồn retry lên DB đang sự cố |
-| PostgreSQL **40001** (serialization failure) | Thường có thể | **Retry toàn bộ transaction** và các bước đọc/ra quyết định trên snapshot mới |
-| PostgreSQL **40P01** (deadlock) | Thường có thể | DB đã hủy một transaction; retry với backoff khi nghiệp vụ cho phép |
-| **lock_timeout** | Có thể | Tìm nguyên nhân khóa, retry có jitter nếu không vượt deadline |
-| **statement_timeout** | Phụ thuộc | Truy vấn có thể quá đắt hoặc đang chờ; phải xác định transaction đã rollback/có an toàn không |
-| **23505** (unique violation) | Không retry mù quáng | Có thể là key trùng hoặc một ràng buộc nghiệp vụ khác; đọc lại và phân loại |
-| Đầu vào không hợp lệ/không đủ tồn kho | Thường không | Retry cùng trạng thái có khả năng thất bại tiếp; phụ thuộc hợp đồng kết quả lỗi |
-| Mất kết nối lúc **COMMIT** | Chỉ sau đối soát | Kết quả chưa chắc chắn; cùng key giúp đọc trạng thái trước khi quyết định |
-| HTTP **429 / 503 / 502 / 504** từ dịch vụ ngoài | Có thể | Tôn trọng **Retry-After**, deadline và tính lũy đẳng của thao tác ngoài |
+| Unable to get connection from pool | Possibly, bounded | New operation not executed yet; check pool overload and deadline |
+| Unable to establish DB connection | Possibly, bounded | Check transient nature; avoid piling retries onto an impaired DB |
+| PostgreSQL **40001** (serialization failure) | Usually yes | **Retry the entire transaction** and read/decision steps on a fresh snapshot |
+| PostgreSQL **40P01** (deadlock) | Usually yes | DB aborted one transaction; retry with backoff when business allows |
+| **lock_timeout** | Possibly | Investigate lock cause; retry with jitter if within deadline |
+| **statement_timeout** | Depends | Query may be too expensive or waiting; must determine whether transaction rolled back and is safe |
+| **23505** (unique violation) | Never blindly | Could be duplicate key or another business constraint; re-read and classify |
+| Invalid input / insufficient stock | Usually no | Retrying in the same state will likely fail again; depends on error outcome contract |
+| Connection lost at **COMMIT** | Only after reconciliation | Outcome uncertain; same key lets you read status before deciding |
+| HTTP **429 / 503 / 502 / 504** from external service | Possibly | Respect **Retry-After**, deadlines, and external operation idempotency |
 
-Trong PostgreSQL, **SQLSTATE 57014** thường liên quan query canceled, có thể do statement timeout hoặc hủy chủ động; **55P03** liên quan lock not available. Chỉ dựa vào mã nhóm là chưa đủ để quyết định retry: cần đọc ngữ cảnh, trạng thái transaction, thông điệp lỗi và hợp đồng nghiệp vụ.
+In PostgreSQL, **SQLSTATE 57014** typically relates to query cancellation (such as statement timeout or explicit cancel); **55P03** relates to lock not available. Class codes alone are insufficient for retry decisions: examine context, transaction state, error messages, and business contracts.
 
-Nếu một transaction bị lỗi ở PostgreSQL, nó thường chuyển sang trạng thái cần **ROLLBACK** trước khi tiếp tục. Không bắt SQLException rồi thử lại riêng câu UPDATE cuối trên **cùng transaction đã abort**.
+If a transaction errors in PostgreSQL, it normally enters a state requiring **ROLLBACK** before continuing. Never catch SQLException and retry only the last UPDATE on **the same aborted transaction**.
 
-## 12. Retry đúng đơn vị công việc và đúng key
+## 12. Retry the Right Unit of Work With the Right Key
 
-Giả sử nghiệp vụ phải đọc trạng thái hiện hành, trừ tồn kho và tạo đơn trong transaction. Khi lỗi serialization xảy ra, **không** được retry riêng câu INSERT cuối cùng dựa trên dữ liệu đã đọc từ snapshot cũ.
+Suppose the business flow must read current state, deduct stock, and create an order inside a transaction. When a serialization failure happens, **do not** retry only the final INSERT based on stale data read from the old snapshot.
 
 ~~~text
-Sai:
+Wrong:
   BEGIN
-    SELECT trạng thái
+    SELECT state
     UPDATE inventory
     INSERT orders --> serialization error
-    thử lại INSERT ngay trên transaction cũ
+    retry INSERT right on the old transaction
 
-Đúng:
-  ROLLBACK / để transaction manager rollback
-  BEGIN transaction mới, vẫn dùng cùng request_id
-    claim hoặc đối chiếu request_id
-    đọc lại các điều kiện nghiệp vụ
-    thực hiện mọi thay đổi bắt buộc
+Right:
+  ROLLBACK / let transaction manager roll back
+  BEGIN new transaction, still using same request_id
+    claim or reconcile request_id
+    re-read business conditions
+    perform all required mutations
   COMMIT
 ~~~
 
-Trong ứng dụng Spring, một lớp điều phối **bên ngoài** transaction có thể thực hiện retry toàn bộ lời gọi service **@Transactional**. Retry phải tạo **lần gọi giao dịch mới**; nếu đặt vòng retry trong cùng method transaction, mọi lần thử có thể dùng chung transaction bị lỗi và không bao giờ khôi phục đúng.
+In Spring applications, an orchestration layer **outside** the transaction can retry the entire **@Transactional** service call. Retries must trigger a **fresh transactional invocation**; putting the retry loop inside the transactional method can reuse the broken transaction and never recover cleanly.
 
-Với một request HTTP, người gọi giữ **cùng request ID** qua mọi attempt. Tạo UUID mới trong mỗi attempt khiến cơ chế deduplication mất tác dụng.
+For an HTTP request, the caller keeps the **same request ID** across every attempt. Generating a fresh UUID inside each attempt defeats deduplication.
 
-## 13. Exponential backoff, jitter và ngân sách retry
+## 13. Exponential Backoff, Jitter, and Retry Budgets
 
-Retry liên tiếp ngay lập tức có thể làm sự cố trầm trọng hơn. Ví dụ 2.000 request cùng bị từ chối kết nối; nếu tất cả thử lại sau đúng 100 ms, database lại nhận một đợt tải đồng bộ.
+Immediate consecutive retries can worsen incidents. For example, if 2,000 requests get connection refusals and all retry after exactly 100 ms, the database gets hit with another synchronized wave.
 
-Một chiến lược thông dụng:
+A common strategy:
 
 ~~~text
 base_delay = 100 ms
@@ -492,70 +492,70 @@ backoff_cap = min(max_delay, base_delay * 2^(attempt - 1))
 sleep_delay = random(0, backoff_cap)  // full jitter
 ~~~
 
-Đây là công thức minh họa, không phải lời khuyên dùng một bộ tham số cho mọi hệ thống. Khi triển khai cần:
+This is an illustrative formula, not advice to use one parameter set everywhere. When implementing:
 
-- **Giới hạn số attempt và thời gian tổng**, gồm thời gian pool wait, SQL, backoff và deadline HTTP.
-- Nếu bên ngoài đã retry request, tránh để mỗi tầng bên trong cùng retry nhiều lần rồi nhân tải lên theo cấp số nhân.
-- Với HTTP **429** hoặc dịch vụ có quy định **Retry-After**, cân nhắc hướng dẫn của phía nhận trong giới hạn deadline nghiệp vụ.
-- Dùng **jitter** để phân tán thời điểm retry, cùng **backpressure/circuit breaker** khi hệ phụ thuộc đang quá tải.
-- Không giữ transaction hoặc connection DB mở trong lúc chờ backoff. Mỗi attempt mới cần transaction mới.
-- Không để retry tự động che mất lỗi nghiệp vụ, làm API giữ request quá lâu hoặc làm xấu khả năng quan sát lỗi.
+- **Bound attempts and total elapsed time**, including pool waits, SQL, backoff, and HTTP deadlines.
+- If outer layers already retry requests, avoid having every inner layer retry multiple times and multiply load exponentially.
+- For HTTP **429** or services providing **Retry-After**, honor the receiver's guidance within business deadlines.
+- Use **jitter** to spread retry times, alongside **backpressure/circuit breakers** when dependencies are overloaded.
+- Never hold a transaction or DB connection open while sleeping during backoff. Each new attempt needs a fresh transaction.
+- Never let automatic retries hide business errors, hold API requests indefinitely, or obscure error observability.
 
-Ví dụ ngân sách giả định:
-
-~~~text
-Deadline request = 5 giây
-Attempt 1: lấy connection + transaction     1,4 giây
-Backoff có jitter                            0,1 giây
-Attempt 2: transaction mới                   1,2 giây
-Backoff có jitter                            0,3 giây
-Thời gian còn cho attempt 3                  tối đa 2,0 giây
-~~~
-
-Tổng thời gian cho retry phải nằm trong deadline của request, hoặc công việc phải chuyển sang **quy trình bất đồng bộ có trạng thái**. Không giữ HTTP request vô hạn chỉ vì muốn “chắc chắn thành công”.
-
-## 14. Khi kết quả COMMIT không rõ ràng
-
-Tình huống khó nhất: API đã gửi **COMMIT**, sau đó kết nối mất trước phản hồi.
+Hypothetical budget example:
 
 ~~~text
-Trường hợp A:
-  SQL đã chạy nhưng DB rollback --> không có kết quả committed
-
-Trường hợp B:
-  COMMIT đã bền vững --> response bị mất --> client nhìn thấy lỗi
+Request deadline = 5 seconds
+Attempt 1: acquire connection + transaction     1.4 seconds
+Jittered backoff                                0.1 seconds
+Attempt 2: new transaction                      1.2 seconds
+Jittered backoff                                0.3 seconds
+Remaining time for attempt 3                    at most 2.0 seconds
 ~~~
 
-Một ngoại lệ trên connection **không phân biệt chắc chắn A và B**. Ngay cả khi ứng dụng thử gọi rollback sau lỗi, rollback không thể thu hồi giao dịch đã commit trên server.
+Total retry duration must fit within the request deadline, or work must move to an **asynchronous stateful workflow**. Never hold an HTTP request forever just trying to "guarantee success".
 
-Quy trình phục hồi an toàn:
+## 14. When the COMMIT Outcome Is Ambiguous
 
-1. Không ngay lập tức tạo request ID khác để chạy lại thao tác.
-2. Dùng connection còn hoạt động hoặc **connection mới** sau khi DB sẵn sàng để truy vấn trạng thái của **request_id**.
-3. Nếu đã có kết quả committed và payload khớp, trả lại kết quả đó.
-4. Nếu chứng minh được chưa xử lý, thực hiện lại bằng **cùng request_id** qua transaction có unique constraint; phải tiếp tục chống race với tiến trình cũ đang chạy.
-5. Nếu DB chưa thể kiểm tra hoặc kết quả chưa thể kết luận, giữ trạng thái **UNKNOWN/PENDING**, trả hướng dẫn tra cứu hoặc xử lý bất đồng bộ; không khẳng định đã rollback.
+The hardest case: the API sent **COMMIT**, then the connection dropped before a response arrived.
 
-Không phải mọi hệ thống có thể chứng minh “chưa xử lý” chỉ bằng việc không thấy một hàng ở thời điểm hiện tại. Yêu cầu có thể còn đang thực thi hoặc bản ghi chưa commit. **Unique constraint và claim atomically** vẫn là tuyến phòng vệ khi hệ thống quyết định thử lại.
+~~~text
+Case A:
+  SQL ran but DB rolled back --> no committed outcome
 
-## 15. Tác dụng phụ ngoài database: gửi email và message
+Case B:
+  COMMIT persisted durably --> response lost --> client sees error
+~~~
 
-Giả sử luồng nghiệp vụ:
+A connection exception **does not reliably distinguish A from B**. Even if the application calls rollback after the error, rollback cannot undo a transaction that already committed on the server.
+
+Safe recovery procedure:
+
+1. Do not immediately generate a different request ID to re-run the operation.
+2. Use a healthy connection or a **new connection** once the DB is available to query the status of **request_id**.
+3. If a committed outcome exists and the payload matches, return that result.
+4. If proven unprocessed, re-run with the **same request_id** in a transaction guarded by a unique constraint; still guard against races with any old in-flight process.
+5. If the DB cannot be checked yet or the result remains inconclusive, keep **UNKNOWN/PENDING** state and provide lookup guidance or async handling; never assert rollback occurred.
+
+Not every system can prove "unprocessed" merely because no row appears at the moment. The request could still be executing or uncommitted. **Unique constraints and atomic claiming** remain the defensive line if the system decides to retry.
+
+## 15. External Side Effects Outside the Database: Sending Emails and Messages
+
+Consider the business flow:
 
 ~~~text
 BEGIN DB transaction
   INSERT order
-  Gửi email xác nhận --> email đã gửi
-  UPDATE inventory   --> lỗi
+  Send confirmation email --> email already sent
+  UPDATE inventory        --> error
 ROLLBACK
 ~~~
 
-Database có thể rollback đơn hàng, nhưng email không được thu hồi. Idempotency ở bảng orders cũng không tự khắc phục email đã gửi trước đó.
+The database rolls back the order, yet the email cannot be unsent. Idempotency in the orders table will not fix emails already dispatched.
 
-Một cách thiết kế thường dùng là **transactional outbox**:
+A standard design is a **transactional outbox**:
 
 ~~~text
-Transaction DB:
+DB Transaction:
   INSERT order
   INSERT processed_requests
   INSERT outbox_event(event_id, order_id, event_type, payload)
@@ -563,115 +563,115 @@ Transaction DB:
           |
           v
 Outbox publisher --> Message broker --> Consumer
-      có thể gửi lặp                kiểm tra event_id
+   may send duplicates                checks event_id
 ~~~
 
-Outbox bảo đảm **dữ liệu nghiệp vụ và ý định gửi sự kiện** được lưu cùng một transaction DB. Publisher có thể crash sau khi gửi nhưng trước khi đánh dấu đã gửi, nên event có thể được phát lại. **Consumer phải deduplicate/idempotent**.
+The outbox ensures **business data and the intent to emit an event** are saved in the same DB transaction. The publisher can crash after sending and before marking sent, so events may be redelivered. **Consumers must deduplicate/be idempotent.**
 
-Ở phía consumer, có thể dùng bảng **processed_events(consumer_name, event_id)** với unique constraint và ghi dấu đã xử lý trong cùng transaction với thay đổi DB đích. Nếu consumer còn gọi một API ngoài, transaction DB cục bộ không tự bao trùm API đó: cần idempotency key được phía API chấp nhận hoặc mô hình saga/đối soát phù hợp.
+On the consumer side, use a **processed_events(consumer_name, event_id)** table with a unique constraint and record processing in the same transaction as target DB mutations. If the consumer also calls an external API, the local DB transaction does not cover that API: you need an API-supported idempotency key or a saga/reconciliation design.
 
-## 16. Có đạt “exactly once” không?
+## 16. Does This Achieve "Exactly Once"?
 
-Đừng diễn giải idempotency key thành “mạng sẽ gửi một lần” hoặc “code sẽ chạy đúng một lần”.
+Do not interpret idempotency keys to mean "the network will deliver once" or "code will execute strictly once."
 
-Một hệ thống có thể:
+A system may:
 
-- **Nhận cùng request nhiều lần**.
-- **Chạy logic kiểm tra nhiều lần** do retry hoặc tranh chấp.
-- **Gửi sự kiện nhiều lần** vì publisher không biết broker đã nhận chưa.
-- Nhưng vẫn bảo đảm **một tác động nghiệp vụ được commit cho mỗi request ID hợp lệ** trong phạm vi DB và hợp đồng đã xác định.
+- **Receive the same request multiple times.**
+- **Run validation logic multiple times** due to retries or contention.
+- **Publish events multiple times** because the publisher does not know whether the broker received them.
+- Yet still guarantee **one committed business effect per valid request ID** within the defined DB and contract scope.
 
-Đó là cách diễn đạt thực tế hơn về **effectively-once business effect** trong phạm vi được quản lý. Bảo đảm chỉ đúng khi mọi đường ghi đều dùng cùng quy tắc unique key, không có đường vòng không kiểm soát, key được giữ đủ lâu và các tác dụng phụ ngoài DB được phối hợp phù hợp.
+That is a more realistic phrasing of **effectively-once business effect** within a managed boundary. The guarantee holds only when every write path obeys the same unique-key rules, no unguarded bypass paths exist, keys are retained long enough, and external side effects are coordinated properly.
 
-Nếu một consumer ghi vào database đích nhưng việc ghi dấu đã xử lý nằm ở một database độc lập khác, hai thao tác không cùng một transaction. Tính lũy đẳng phải được thiết kế ở **ranh giới thực sự có thể commit nguyên tử**, hoặc có kế hoạch bù trừ/đối soát.
+If a consumer writes to a target database while recording processed status in a separate independent database, the two operations do not share a transaction. Idempotency must be designed at the **boundary that can genuinely commit atomically**, or backed by compensation/reconciliation.
 
-## 17. Các trường hợp lỗi và hành vi mong đợi
+## 17. Error Cases and Expected Behavior
 
-| Tình huống | Hành vi mong đợi |
+| Situation | Expected Behavior |
 | --- | --- |
-| Request đầu hợp lệ, đủ hàng | Một transaction tạo đơn, trừ hàng, lưu request ID và kết quả |
-| Retry cùng key và cùng payload sau commit | Không trừ kho/tạo đơn lần nữa; trả lại đơn đã lưu |
-| Hai request cùng key đến đồng thời | Chỉ một transaction claim thành công; transaction khác chờ hoặc đọc lại kết quả |
-| Cùng key nhưng payload khác | Báo xung đột; không tạo tác động mới |
-| Claim được key rồi UPDATE tồn kho thất bại, toàn transaction rollback | Không tồn tại processed record committed giả thành công |
-| INSERT order thất bại sau khi giảm tồn kho nhưng chưa commit | Toàn transaction rollback, tồn kho không bị giảm vĩnh viễn |
-| Client mất phản hồi sau COMMIT | Dùng lại cùng key để đối chiếu; không tạo đơn thứ hai |
-| Chạy SERIALIZABLE gặp 40001 | Retry toàn bộ transaction mới nếu còn thời gian, giữ key |
-| Key đã hết TTL rồi client gửi lại | Có nguy cơ tạo lại tác động; chính sách giữ key phải phù hợp cửa sổ retry |
-| Publisher gửi outbox event hai lần | Consumer deduplicate theo event ID và xử lý tác động đích an toàn |
-| Retry request bị hủy bởi người dùng | Phải có hợp đồng cancel rõ ràng; hủy HTTP không chắc hủy giao dịch DB đã commit |
+| First request valid, sufficient stock | Single transaction creates order, deducts stock, saves request ID and outcome |
+| Retry with same key and matching payload after commit | Does not deduct stock/create order again; returns saved order |
+| Two requests with same key arrive concurrently | Only one transaction claims successfully; the other waits or reads the outcome |
+| Same key with different payload | Reports conflict; produces no new effect |
+| Key claimed, then stock UPDATE fails; whole transaction rolls back | No committed processed record falsely claiming success exists |
+| Order INSERT fails after decrementing stock before commit | Whole transaction rolls back; stock is not permanently reduced |
+| Client loses response after COMMIT | Reuse same key to reconcile; do not create a second order |
+| SERIALIZABLE hits 40001 | Retry whole new transaction if budget remains, keeping the key |
+| Key expired past TTL and client resends | Risk of recreating the effect; retention policy must cover retry window |
+| Publisher sends outbox event twice | Consumer deduplicates by event ID and handles target effect safely |
+| Retried request canceled by user | Must have clear cancel contract; HTTP cancel does not guarantee canceling a committed DB transaction |
 
-**Trạng thái lỗi có thể cache hay không** là một quyết định nghiệp vụ. Ví dụ nếu yêu cầu bị từ chối vì không đủ hàng, hệ thống có thể trả cùng kết quả từ chối trong mọi lần retry cùng key, hoặc cho phép cùng request được xử lý lại sau khi restock. Quy tắc này phải được công bố rõ; không để hành vi ngẫu nhiên tùy thời điểm timeout.
+**Whether error states are cached** is a business decision. For example, if rejected due to insufficient stock, the system can return the same rejection on every retry with that key, or allow the same request to process after restocking. Document this rule explicitly rather than letting behavior vary randomly with timeout timing.
 
-## 18. Cách kiểm thử idempotency và retry
+## 18. How to Test Idempotency and Retries
 
-Một test đơn giản “gửi lại hai lần rồi chỉ có một đơn” là cần thiết nhưng chưa đủ. Cần kiểm thử các ranh giới mà lỗi thật hay xảy ra:
+A simple "send twice and expect one order" test is necessary but insufficient. Test the boundaries where real bugs occur:
 
-1. **Lặp tuần tự:** gửi hai request cùng key/payload. Kiểm tra cùng kết quả nghiệp vụ, số đơn bằng 1 và tồn kho chỉ trừ một lần.
-2. **Lặp đồng thời:** cho nhiều thread gửi cùng key lên các connection khác nhau. Kiểm tra unique constraint, không deadlock kéo dài và không tạo tác động trùng.
-3. **Payload khác:** gửi cùng key nhưng đổi số lượng/sản phẩm. Kiểm tra bị từ chối mà không thay đổi dữ liệu.
-4. **Lỗi giữa transaction:** gây lỗi sau khi trừ kho nhưng trước khi tạo đơn; kiểm tra rollback cả kho và claim.
-5. **Mất phản hồi sau commit:** mô phỏng server đã commit nhưng client bị timeout. Retry cùng key phải trả kết quả cũ.
-6. **Lỗi serialization/deadlock:** bảo đảm mỗi attempt dùng transaction mới và retry toàn unit of work, không giữ snapshot hoặc connection đã lỗi.
-7. **Worker chết sau khi gửi message:** publisher khởi động lại có thể gửi lặp; consumer không ghi tác động hai lần.
-8. **TTL và dữ liệu cũ:** nếu key bị dọn theo thời hạn, kiểm tra chính sách không cho phép replay gây tác động không mong muốn.
+1. **Sequential replay:** send two requests with identical key/payload. Verify identical business result, order count = 1, and stock deducted once.
+2. **Concurrent duplicates:** have multiple threads send the same key across separate connections. Verify unique constraint handling, no prolonged deadlocks, and no duplicate effects.
+3. **Different payload:** send the same key with changed quantity/product. Verify rejection without mutating data.
+4. **Mid-transaction failure:** inject an error after deducting stock and before creating the order; verify both stock and claim roll back.
+5. **Lost response after commit:** simulate server committing while client times out. Retrying with the same key must return the original result.
+6. **Serialization/deadlock failures:** ensure each attempt opens a fresh transaction and retries the entire unit of work without reusing stale snapshots or broken connections.
+7. **Worker crash after sending message:** restarting publisher may resend; consumer must not apply the effect twice.
+8. **TTL and stale data:** if keys expire by schedule, verify policy prevents unwanted replay side effects.
 
-Trong kiểm thử, đối chiếu **bất biến dữ liệu**, không chỉ xem HTTP status:
+In tests, assert **data invariants**, not only HTTP status codes:
 
 ~~~text
-Số order với (tenant_id, request_id) = 1
-Số lần trừ tồn kho cho một request = 1
-Kết quả replay trỏ về cùng order_id
-Không có record "đã xử lý" trỏ tới một order không tồn tại
+Number of orders with (tenant_id, request_id) = 1
+Number of inventory deductions for one request = 1
+Replay results point to the same order_id
+No "processed" record points to a non-existent order
 ~~~
 
-Nếu thực hiện kiểm thử cạnh tranh, cần các connection/transaction độc lập và điểm đồng bộ phù hợp để tái hiện thực sự hai luồng chạy chồng nhau. Gọi cùng method tuần tự trong một thread không kiểm tra được race khi hai request cố claim đồng thời.
+When testing concurrency, use independent connections/transactions and synchronization points to genuinely overlap two flows. Calling the same method sequentially on one thread does not test races between concurrent claims.
 
-## 19. Quan sát và vận hành
+## 19. Observability and Operations
 
-Khi triển khai retry an toàn, hãy bổ sung các tín hiệu sau:
+When deploying safe retries, add these signals:
 
-- **idempotency_new_total:** số request mới claim thành công.
-- **idempotency_replay_total:** số lần trả kết quả đã xử lý.
-- **idempotency_payload_conflict_total:** cùng key nhưng payload khác.
-- **idempotency_inflight_wait_duration:** thời gian chờ claim khi cùng key đang được xử lý.
-- **retry_attempts / retry_exhausted:** số attempt và trường hợp hết ngân sách.
-- **commit_unknown_total:** số lần client không xác định được trạng thái commit.
-- **transaction_rollback / deadlock / serialization_failure:** phân loại lỗi DB.
-- **outbox_backlog / duplicate_event_total:** trạng thái phát/nhận sự kiện khi có tích hợp.
+- **idempotency_new_total:** new requests successfully claiming a key.
+- **idempotency_replay_total:** times a saved result was returned.
+- **idempotency_payload_conflict_total:** same key with mismatched payload.
+- **idempotency_inflight_wait_duration:** wait time to claim while the same key is processing.
+- **retry_attempts / retry_exhausted:** attempt counts and budget exhaustion cases.
+- **commit_unknown_total:** times the client could not determine commit state.
+- **transaction_rollback / deadlock / serialization_failure:** DB error breakdowns.
+- **outbox_backlog / duplicate_event_total:** event publish/consume status for integrations.
 
-Log nên có **correlation ID, tenant ID đã xác thực, request ID, operation type, trạng thái attempt và SQLSTATE**. Không ghi dữ liệu nhạy cảm không cần thiết như số thẻ, token hoặc payload nguyên văn. Khi cần lưu fingerprint, lựa chọn cách mã hóa/bảo vệ phù hợp với dữ liệu và chính sách truy cập.
+Logs should contain **correlation ID, authenticated tenant ID, request ID, operation type, attempt state, and SQLSTATE**. Do not log unnecessary sensitive data such as card numbers, tokens, or raw payloads. When storing fingerprints, choose encryption/protection suited to the data and access policies.
 
-Tăng mạnh tỷ lệ replay có thể là client retry bất thường, kết nối chập chờn hoặc ứng dụng tạo lại request quá nhiều. Tăng tỷ lệ conflict có thể báo hiệu client tái sử dụng key sai, lỗi canonicalization payload hoặc hành vi bất thường. Dùng số liệu để chẩn đoán trước khi đổi chính sách retry.
+A sharp rise in replay rates can indicate abnormal client retries, flaky connections, or applications re-issuing requests excessively. Rising conflict rates can signal buggy client key reuse, payload canonicalization bugs, or anomalous behavior. Use metrics to diagnose before altering retry policies.
 
-## 20. Những sai lầm thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mỗi attempt tạo một UUID mới | Server không nhận ra request trùng | Tạo key một lần cho ý định nghiệp vụ, giữ nguyên qua retry |
-| Chỉ **SELECT** kiểm tra key rồi **INSERT** | Hai transaction cùng thấy chưa tồn tại | Dùng unique constraint và claim bằng thao tác nguyên tử |
-| Đánh dấu SUCCESS trước khi nghiệp vụ commit | Record báo thành công nhưng đơn hàng chưa có | Ghi kết quả và tác động nghiệp vụ trong cùng transaction |
-| Coi **23505** luôn là retry thành công | Có thể vi phạm unique constraint khác hoặc payload khác | Phân biệt ràng buộc, đối chiếu payload và kết quả |
-| Cho cùng key với payload mới chạy lại | Có thể tạo tác động ngoài ý định | Lưu/đối chiếu fingerprint hoặc trường nghiệp vụ |
-| Tự động retry sau commit timeout với key mới | Dễ thanh toán/tạo đơn hai lần | Giữ key, đối soát trạng thái, xử lý kết quả chưa rõ |
-| Retry riêng statement cuối trên transaction đã lỗi | Snapshot/transaction có thể đã abort | Rollback và retry toàn bộ unit of work trong transaction mới |
-| Giữ transaction mở trong khi backoff | Giữ khóa và chiếm pool, làm tăng tải | Kết thúc transaction trước khi chờ retry |
-| Dọn key quá sớm | Retry muộn bị coi là request mới | TTL phù hợp hợp đồng và thời gian phát lại |
-| Chỉ deduplicate phía producer, quên consumer | Event lặp có thể tạo tác động lặp | Dùng inbox/event ID và unique constraint ở nơi tiêu thụ |
-| Trộn gửi email/API ngoài vào transaction DB | Rollback DB không hoàn tác tác dụng ngoài | Outbox/idempotent external API hoặc mô hình phối hợp |
-| Coi mọi lỗi timeout đều retryable | Gây bão retry và che lỗi nghiệp vụ | Phân loại lỗi, backoff, jitter, deadline, circuit breaker |
+| Generating a new UUID per attempt | Server cannot recognize duplicate requests | Create key once per business intent, preserve across retries |
+| Only **SELECT** to check key then **INSERT** | Two transactions both see it absent | Use unique constraint and atomic claim |
+| Marking SUCCESS before business logic commits | Record says succeeded while order is missing | Save outcome and business effects in the same transaction |
+| Treating **23505** as always a successful retry | Could be a different unique constraint or mismatched payload | Distinguish constraints, verify payload and outcome |
+| Letting same key with new payload execute again | Can produce unintended effects | Store/compare fingerprint or business fields |
+| Auto-retrying after commit timeout with a new key | Easily charges or creates orders twice | Keep key, reconcile state, handle unknown outcomes |
+| Retrying only last statement in failed transaction | Snapshot/transaction may be aborted | Roll back and retry entire unit of work in new transaction |
+| Holding transaction open during backoff | Holds locks and pool slots, amplifying load | Close transaction before waiting to retry |
+| Purging keys too early | Late retry gets treated as a new request | Align TTL with contracts and replay windows |
+| Deduplicating only on producer, forgetting consumer | Duplicate events can duplicate effects | Use inbox/event ID and unique constraint at consumer |
+| Mixing external emails/APIs inside DB transaction | DB rollback cannot undo external effects | Outbox/idempotent external API or coordination pattern |
+| Treating all timeouts as retryable | Causes retry storms and hides business bugs | Classify errors, use backoff, jitter, deadlines, circuit breakers |
 
-## 21. Bài tập vận dụng
+## 21. Practice Exercises
 
-### Bài 1. Hai lần bấm đặt hàng
+### Exercise 1. Clicking Place Order Twice
 
-Người dùng bấm “Đặt hàng”, nhận timeout, rồi bấm lại. Cả hai request đều có cùng key nhưng lần thứ hai đổi **quantity từ 2 thành 3**. Server nên làm gì?
+A user clicks "Place Order", gets a timeout, and clicks again. Both requests carry the same key, yet the second changes **quantity from 2 to 3**. What should the server do?
 
-**Gợi ý:** Từ chối yêu cầu thứ hai vì cùng key nhưng payload nghiệp vụ khác. Nếu người dùng muốn tạo đơn khác hoặc sửa đơn, dùng quy trình và định danh thao tác phù hợp, không tái sử dụng key cũ như một yêu cầu mới.
+**Hint:** Reject the second request because the same key has a different business payload. If the user wants another order or to modify an order, use the proper flow and operation identifier rather than reusing an old key for a new request.
 
-### Bài 2. Atomic UPDATE và retry
+### Exercise 2. Atomic UPDATE and Retry
 
-Một API tăng điểm bằng:
+An API increments points via:
 
 ~~~sql
 UPDATE rewards
@@ -679,48 +679,48 @@ SET points = points + 10
 WHERE user_id = 501;
 ~~~
 
-Câu UPDATE có tính nguyên tử trên hàng, vậy có thể tự động retry bất cứ khi nào client mất kết nối không?
+The UPDATE is atomic on the row, so can it be retried automatically whenever the client loses connection?
 
-**Gợi ý:** Không. Nếu lần đầu đã commit, lần sau cộng thêm 10. Cần định danh sự kiện điểm duy nhất, unique constraint và transaction bảo vệ cả việc ghi sổ điểm lẫn cập nhật số dư.
+**Hint:** No. If the first committed, the next adds another 10. You need a unique point-event identifier, a unique constraint, and a transaction guarding both ledger recording and balance updates.
 
-### Bài 3. Hai transaction cùng claim
+### Exercise 3. Two Transactions Claiming Together
 
-T1 đã INSERT một idempotency key nhưng chưa commit. T2 dùng cùng key và chạy **INSERT ... ON CONFLICT DO NOTHING** ở PostgreSQL. T2 chắc chắn trả kết quả ngay không?
+T1 inserted an idempotency key and has not committed yet. T2 uses the same key and runs **INSERT ... ON CONFLICT DO NOTHING** in PostgreSQL. Is T2 guaranteed to return immediately?
 
-**Gợi ý:** Không. T2 có thể phải chờ transaction T1 quyết định commit/rollback vì unique constraint. Sau commit của T1, T2 không claim được key và cần đọc kết quả; nếu T1 rollback, T2 có thể tự claim.
+**Hint:** No. T2 may wait for T1 to decide commit/rollback due to the unique constraint. After T1 commits, T2 fails to claim and must read the outcome; if T1 rolls back, T2 can claim it.
 
-### Bài 4. Hết hàng giữa transaction
+### Exercise 4. Out of Stock Mid-Transaction
 
-Service claim key thành công rồi trừ tồn kho được 0 hàng. Theo ví dụ code ở phần 8, request record sẽ ở trạng thái nào sau exception?
+The service successfully claims a key, then stock deduction affects 0 rows. Per the code example in Section 8, what state is the request record in after the exception?
 
-**Gợi ý:** Method ném runtime exception, transaction rollback, nên claim chưa commit cũng mất. Nếu muốn cache kết quả “không đủ hàng” cho key này, cần một thiết kế trạng thái từ chối có chủ đích và commit nhất quán.
+**Hint:** The method throws a runtime exception, the transaction rolls back, so the uncommitted claim disappears as well. If you want to cache the "insufficient stock" result for that key, design an explicit rejected-state record and commit consistently.
 
-### Bài 5. Serialization failure
+### Exercise 5. Serialization Failure
 
-Một transaction SERIALIZABLE đọc hạn mức, quyết định được phép thanh toán và cập nhật hai hàng. Câu cuối bị **SQLSTATE 40001**. Chỉ chạy lại câu cuối có đúng không?
+A SERIALIZABLE transaction reads a limit, decides payment is allowed, and updates two rows. The final statement hits **SQLSTATE 40001**. Is re-running just the last statement correct?
 
-**Gợi ý:** Không. Retry toàn transaction trong giao dịch mới, đọc lại hạn mức và điều kiện nghiệp vụ. Giữ request ID cũ để chống tác động trùng.
+**Hint:** No. Retry the entire transaction in a fresh transaction, re-reading limits and business conditions. Keep the original request ID to prevent duplicate effects.
 
-### Bài 6. Outbox và duplicate event
+### Exercise 6. Outbox and Duplicate Events
 
-Publisher gửi **OrderCreated(eventId=E10)** tới broker, broker đã nhận nhưng publisher crash trước khi đánh dấu hoàn tất. Sau khởi động publisher gửi E10 lần nữa. Làm sao consumer tránh tạo hai hóa đơn?
+A publisher sends **OrderCreated(eventId=E10)** to the broker; the broker receives it, yet the publisher crashes before marking it done. Upon restart, the publisher sends E10 again. How does the consumer avoid creating two invoices?
 
-**Gợi ý:** Consumer dùng event ID trong phạm vi consumer, unique constraint và transaction gộp việc ghi dấu đã xử lý với tạo hóa đơn; khi nhận lại E10, đọc/đối chiếu kết quả cũ.
+**Hint:** The consumer uses event ID scoped per consumer, a unique constraint, and a transaction combining processed tracking with invoice creation; on receiving E10 again, it reads/reconciles the prior outcome.
 
-### Bài 7. TTL ngắn
+### Exercise 7. Short TTL
 
-Service giữ idempotency key trong 15 phút, nhưng hàng đợi có thể phát lại message sau 24 giờ. Thiết kế này có rủi ro gì?
+A service retains idempotency keys for 15 minutes, whereas a queue can redeliver messages after 24 hours. What risk does this design carry?
 
-**Gợi ý:** Khi key hết hạn, message cũ có thể được xử lý như mới. Phải phối hợp thời hạn giữ key với cửa sổ phát lại, hoặc giữ một khóa nghiệp vụ bền vững hơn để ngăn trùng.
+**Hint:** Once the key expires, an old message can be treated as brand new. Align key retention with the replay window, or maintain a longer-lived unique business key to prevent duplicates.
 
-### Bài 8. Kết quả commit không chắc chắn
+### Exercise 8. Uncertain Commit Outcome
 
-Client gửi COMMIT và nhận SQLException do mất mạng. Server có thể đã commit nhưng client chưa biết. Nêu thứ tự xử lý trước khi gửi lại thao tác.
+A client sends COMMIT and receives SQLException due to network loss. The server may have committed without the client knowing. Outline the processing sequence before resending the operation.
 
-**Gợi ý:** Giữ request ID, kết nối lại và tra trạng thái, đối chiếu payload/kết quả; nếu có kết quả thì trả lại; nếu chưa thể kết luận thì duy trì trạng thái chờ/đối soát, không dùng key mới. Mọi attempt sau vẫn phải được bảo vệ bằng unique constraint và transaction.
+**Hint:** Keep the request ID, reconnect and query state, verify payload/outcome; if an outcome exists, return it; if still inconclusive, maintain waiting/reconciling state without issuing a new key. Any subsequent attempt must still be guarded by a unique constraint and transaction.
 
-## 22. Ghi nhớ khi thiết kế tầng persistence
+## 22. Key Takeaways When Designing the Persistence Layer
 
-**Thiết kế lũy đẳng phải đi trước retry.** Trước khi cho hệ thống tự thử lại, hãy xác định “một thao tác nghiệp vụ” được nhận diện bằng gì, lưu key ở phạm vi nào, xử lý thế nào khi key trùng hoặc payload khác, và kết quả nào cần được trả lại. Dùng **ràng buộc duy nhất tại database** làm điểm phối hợp và **một transaction** để ghi nhận key, tác động nghiệp vụ cùng kết quả đã hoàn tất.
+**Idempotency design must precede retries.** Before letting a system automatically retry, define what identifies "one business operation", what scope stores keys, how duplicate keys or mismatched payloads are handled, and what outcome must be returned. Use a **unique constraint in the database** as the coordination point and **one transaction** to record the key, business effect, and completed outcome together.
 
-Sau đó mới chọn **những lỗi thực sự đáng retry**, thực hiện lại **toàn bộ transaction** khi cần, giới hạn số attempt và deadline, dùng **backoff có jitter** và theo dõi lỗi. Khi có kết nối đứt lúc COMMIT hoặc tác dụng phụ ngoài DB, cần thêm **đối soát, outbox/inbox và cơ chế idempotency của hệ thống nhận**. Nhờ đó, ứng dụng Java có thể chấp nhận thông điệp hoặc request được gửi lặp mà vẫn giữ đúng bất biến dữ liệu và tránh tạo tác động nghiệp vụ ngoài ý định.
+Only then should you select **errors genuinely worth retrying**, re-run the **entire transaction** when needed, cap attempts and deadlines, apply **backoff with jitter**, and monitor failures. For connection drops during COMMIT or external DB side effects, add **reconciliation, outbox/inbox, and idempotency at the receiving system**. That enables Java applications to tolerate repeated messages or requests while preserving data invariants and preventing unintended business side effects.

@@ -1,52 +1,52 @@
-# Đóng gói execution environment và chạy cùng nội dung trên nền tảng điều khiển
+# Packaging an Execution Environment and Running the Same Content on a Control Platform
 
-> **Chương:** Thực hành  
-> **Module:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — tự động hóa cấu hình hạ tầng bằng inventory, kết nối, playbook, module và biến Jinja2; tổ chức roles, collections, sử dụng Vault bảo vệ bí mật, kiểm tra trước thay đổi và vận hành nhiều máy nhất quán.
+> **Chapter:** Hands-on Practice  
+> **Module:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — automating infrastructure configuration with inventory, connections, playbooks, modules, and Jinja2 variables; organizing roles and collections, protecting secrets with Vault, previewing changes, and operating multiple machines consistently.
 
-## 1. Đề bài thực hành: cùng Git, cùng EE, hai nơi chạy
+## 1. Practice Prompt: Same Git, Same EE, Two Execution Targets
 
-Một đội Platform muốn chuyển từ chạy `ansible-playbook` thủ công trên laptop sang vận hành tập trung bằng **AWX/Automation Controller**. Trước khi cấp quyền chỉnh sửa nhiều máy, nhóm cần chứng minh rằng:
+A Platform team wants to move from running `ansible-playbook` manually on laptops to centralized execution via **AWX/Automation Controller**. Before granting permissions to modify many machines, the team must prove that:
 
-1. Một **playbook và role trong Git** chạy được bằng Ansible trên laptop **thông qua container execution environment (EE)**, không phụ thuộc thư viện Python cài sẵn trên laptop.
-2. Chính **repository đó**, trên cùng một **Git revision**, có thể được nạp làm Project trong AWX/Controller.
-3. AWX/Controller chọn **cùng image EE** đã kiểm thử, cùng bộ dữ liệu đầu vào và chạy cùng playbook.
-4. Kết quả xác minh nghiệp vụ giống nhau; task chỉ đọc không báo thay đổi ngoài dự kiến.
-5. Người vận hành có thể chứng minh bằng Job Details rằng playbook, EE và input nào thực sự được dùng, thay vì chỉ nhìn trạng thái **Successful**.
+1. A **Git-managed playbook and role** runs via Ansible on a laptop **inside an Execution Environment (EE) container**, independent of Python libraries installed on the laptop.
+2. The **exact same repository**, at the **same Git revision**, loads as a Project in AWX/Controller.
+3. AWX/Controller uses the **exact same tested EE image**, identical inputs, and runs the same playbook.
+4. Business verification outputs match; read-only tasks report zero unexpected changes.
+5. Operators can prove from Job Details which playbook, EE, and inputs actually ran, rather than trusting a **Successful** badge alone.
 
-Bài này sử dụng **lab an toàn với một host `localhost`**. Khi dùng `connection: local` trong EE, `localhost` chỉ **container đang chạy Ansible**, không phải hệ điều hành laptop hay AWX server. Ta chủ động kiểm tra dữ liệu tĩnh và plugin của collection để kết quả không phụ thuộc filesystem hoặc OS của host vật lý.
+This lab uses a **safe `localhost`-only target**. Under `connection: local` inside an EE, `localhost` refers strictly to the **container running Ansible**, not the laptop OS or the AWX server. We intentionally verify static data and a collection plugin so results do not depend on the physical host's filesystem or OS.
 
-Sau đó có **nhánh mở rộng tùy chọn** để chạy một playbook khác trên Linux managed node bằng cùng EE, minh họa sự khác biệt giữa bài kiểm tra bên trong controller và kiểm tra máy đích thật.
+An **optional extension branch** then runs a separate read-only playbook against a Linux managed node using the same EE, illustrating the boundary between controller-side tests and real target checks.
 
-### Thành phẩm cần có
+### Deliverables
 
-| Thành phẩm | Kiểm chứng được |
+| Deliverable | How It Is Verified |
 |---|---|
-| Repository Git `ansible-ee-lab` | Playbook, role, inventory và EE definition được quản lý theo commit |
-| `execution-environment.yml` (Builder v3) | Phiên bản `ansible-core`, runner, collection, Python library và nền OS có nguồn gốc |
-| EE image `localhost/ansible-ee-lab:v1` | Image có thể chạy playbook trong container |
-| Image trên registry được phê duyệt | AWX execution node có thể pull image theo digest |
-| Project, Inventory, EE và Job Template trong AWX | Một Job gọi `verify.yml` từ Project bằng EE đó |
-| Hai bản ghi kiểm chứng local/AWX | Có mã kết quả `CONTRACT_OK`, `changed=0` và revision/digest được đối chiếu |
-| Checklist quyền truy cập và rollback | Secret không nằm trong image hoặc repository; rõ người sở hữu và quy trình khi có lỗi |
+| Git repository `ansible-ee-lab` | Playbook, role, inventory, and EE definition tracked by commit |
+| `execution-environment.yml` (Builder v3) | `ansible-core`, runner, collection, Python library, and base OS versions pinned with provenance |
+| EE image `localhost/ansible-ee-lab:v1` | Image executes the playbook inside a container |
+| Image in an approved registry | AWX execution nodes can pull the image by digest |
+| Project, Inventory, EE, and Job Template in AWX | A Job runs `verify.yml` from the Project using that EE |
+| Two verification logs (local and AWX) | Both show `CONTRACT_OK`, `changed=0`, and matching revision/digest |
+| Access and rollback checklist | No secrets in image or repo; clear ownership and failure workflow |
 
-**Phạm vi an toàn:** phần chính không gọi API cloud, không sửa production host và không cần Machine Credential. Đừng chạy trực tiếp trên production chỉ để học. Bài mở rộng remote chỉ thực hiện với máy Linux lab được phép truy cập.
+**Safety scope:** The core exercise calls no cloud APIs, modifies no production hosts, and needs no Machine Credential. Never practice directly on production. The optional remote extension applies strictly to authorized Linux lab machines.
 
-## 2. Chuẩn bị: công cụ, quyền và cách xác định “cùng nội dung”
+## 2. Preparation: Tools, Permissions, and Defining "Same Content"
 
-### 2.1. Điều kiện môi trường
+### 2.1. Environment Prerequisites
 
-**Máy phát triển/build EE** cần:
+**Build/development workstation** needs:
 
-- Linux có Podman hoặc Docker được phép dùng. Ví dụ sử dụng **Podman**.
-- Python cùng `ansible-builder` 3.x và `ansible-navigator` phù hợp. Phiên bản cụ thể cần được nhóm chọn và kiểm thử.
-- Kết nối tới nguồn image nền, Python package index và Ansible Galaxy/Automation Hub được phép.
-- Git và quyền push repository tới một Git server AWX có thể truy cập.
-- Registry container mà cả máy build và execution node AWX đều đọc được, và quyền push cho người phát hành.
-- Quyền tạo Project, Inventory, Execution Environment và Job Template ở một tổ chức hoặc workspace **lab** trong AWX/Automation Controller.
+- Linux with Podman or Docker authorized for use. Examples use **Podman**.
+- Python with compatible `ansible-builder` 3.x and `ansible-navigator`. Exact versions should be chosen and tested by your team.
+- Connectivity to approved base image registries, Python package indexes, and Ansible Galaxy/Automation Hub.
+- Git and push access to a Git server reachable by AWX.
+- A container registry readable by both the build host and AWX execution nodes, with push rights for the publisher.
+- Permissions to create a Project, Inventory, Execution Environment, and Job Template inside a **lab** organization or workspace in AWX/Automation Controller.
 
-**AWX/Controller** cần đã hoạt động, có execution node đủ capacity, có quyền pull image và có đường truy cập tới Git/registry. Bài **không hướng dẫn cài AWX, mở firewall hay cấp quyền Administrator production**. Nếu chưa có registry, có thể hoàn thành phần build/local và mô tả bước AWX dưới dạng checklist; không dùng tag `localhost/...` làm image mà AWX ở máy khác có thể tự pull.
+**AWX/Controller** must already be operational with adequate execution node capacity, image pull rights, and access to Git/the registry. This guide **does not cover installing AWX, opening firewalls, or granting production Administrator rights**. If no registry is available yet, complete the build/local portion and document AWX steps as a checklist; never expect a `localhost/...` tag to be pullable by AWX on another machine.
 
-Kiểm tra các công cụ có sẵn trên máy phát triển:
+Verify available tools on your workstation:
 
 ~~~bash
 podman --version
@@ -55,41 +55,41 @@ ansible-navigator --version
 git --version
 ~~~
 
-Các lệnh chỉ hiển thị version. Hãy ghi version vào biên bản lab; không kết luận EE đã đúng chỉ vì công cụ trên laptop có mặt.
+These commands only report versions. Record them in your lab notes; never assume an EE is valid simply because the laptop tools exist.
 
-### 2.2. Ba điều kiện bắt buộc để so sánh công bằng
+### 2.2. Three Mandatory Conditions for a Fair Comparison
 
-Kết quả ở local và controller chỉ đáng so sánh nếu đã cố định:
+Local and controller runs are comparable only when three inputs are pinned:
 
-| Thành phần | Local | AWX/Controller | Cách xác minh |
+| Component | Local | AWX/Controller | How to Verify |
 |---|---|---|---|
-| **Mã Ansible** | `verify.yml` và role từ commit `C` | Project đang dùng đúng commit `C` | Git revision trong Job Details/Project |
-| **EE image** | Image đã build và kiểm tra | Registry image cùng digest `D` | Image digest, không chỉ tag |
-| **Đầu vào** | `inventory/lab.yml` có group `ee_lab` và host `localhost`; giá trị cố định trong play | Inventory AWX có group/host tương đương; play vars y hệt | Rà soát Inventory, Extra Vars, Limit và source vars |
+| **Ansible code** | `verify.yml` and role at commit `C` | Project synced to commit `C` | Git revision in Job Details/Project |
+| **EE image** | Locally built and tested image | Registry image at same digest `D` | Image digest, not merely tag |
+| **Inputs** | `inventory/lab.yml` with `ee_lab` group and `localhost`; fixed play vars | Matching AWX Inventory group/host; identical play vars | Review Inventory, Extra Vars, Limit, and var sources |
 
-**Không cần toàn bộ log giống từng byte.** AWX có Job ID, thời gian, callback, paths và các trường event khác với CLI. Điều cần trùng là **kết quả kiểm chứng nghiệp vụ** (chuỗi `CONTRACT_OK` và các assertion), không có thay đổi ngoài dự kiến, cùng mã và cùng image.
+**Logs do not have to match byte-for-byte.** AWX adds Job IDs, timestamps, callbacks, paths, and event fields differing from CLI output. What must match are **business verification outcomes** (`CONTRACT_OK` marker and assertions), zero unintended changes, matching code commit, and matching image.
 
-### 2.3. Sơ đồ luồng làm bài
+### 2.3. Workflow Diagram
 
 ~~~mermaid
 flowchart TD
     A["Git: verify.yml + role + EE definition"] --> B["ansible-builder build"]
     B --> C["Local image: EE"]
-    C --> D["ansible-navigator run cùng verify.yml"]
-    C --> E["Push image lên registry"]
-    E --> F["AWX đăng ký EE image theo digest"]
-    A --> G["AWX Project Sync đúng commit"]
+    C --> D["ansible-navigator run with verify.yml"]
+    C --> E["Push image to registry"]
+    E --> F["Register EE image by digest in AWX"]
+    A --> G["AWX Project Sync at exact commit"]
     G --> H["Job Template: Project + Inventory + EE"]
     F --> H
-    H --> I["Launch trên inventory localhost trong EE"]
-    D --> J["Đối chiếu CONTRACT_OK / changed=0"]
+    H --> I["Launch on localhost inventory inside EE"]
+    D --> J["Compare CONTRACT_OK / changed=0"]
     I --> J
-    J --> K["Ghi bằng chứng, tùy chọn mở rộng SSH lab"]
+    J --> K["Record evidence; optional SSH lab extension"]
 ~~~
 
-## 3. Tạo một repository Ansible tự chứa
+## 3. Create a Self-Contained Ansible Repository
 
-Ta sử dụng cấu trúc:
+Use this layout:
 
 ~~~text
 ansible-ee-lab/
@@ -103,14 +103,14 @@ ansible-ee-lab/
 │       └── tasks/
 │           └── main.yml
 ├── verify.yml
-└── verify-remote.yml        # Chỉ ở bài mở rộng tùy chọn
+└── verify-remote.yml        # Only for optional extension
 ~~~
 
-Không cần tệp `ansible.cfg` riêng cho phần chính. Playbook ở **gốc repository** để Ansible tìm thấy role ở thư mục `roles/` theo cơ chế mặc định khi chạy từ project root.
+No separate `ansible.cfg` is required for the core lab. Keeping the playbook at the **repository root** lets Ansible discover roles in `roles/` automatically when run from the project root.
 
-**Không nhúng tài khoản/mật khẩu vào các tệp trên.** Ví dụ chỉ dùng dữ liệu thử được phép công bố.
+**Never embed usernames/passwords in these files.** Examples use only publishable test data.
 
-### 3.1. Inventory local: một host chạy bên trong EE
+### 3.1. Local Inventory: One Host Running Inside the EE
 
 ~~~yaml
 # inventory/lab.yml
@@ -123,18 +123,18 @@ all:
           ansible_connection: local
 ~~~
 
-Nhóm `ee_lab` và host `localhost` là hợp đồng của bài kiểm chứng. Trong AWX, ta sẽ tạo một Inventory có **cùng cấu trúc logic**; tệp YAML trong Git không tự động xuất hiện thành Inventory object của AWX.
+The `ee_lab` group and `localhost` host form the verification contract. In AWX, you will create an Inventory with the **same logical structure**; YAML files in Git do not automatically appear as AWX Inventory objects unless configured as an inventory source.
 
-Với `ansible_connection: local`, Ansible không mở SSH ra một máy Linux khác. Khi chạy qua Navigator/AWX, module localhost thực thi **trong EE container**; đây là điều có chủ đích để kiểm tra đúng toolchain.
+With `ansible_connection: local`, Ansible opens no SSH connection to an external Linux box. Under Navigator/AWX, localhost modules run **inside the EE container**, intentionally exercising the packaged toolchain.
 
-### 3.2. Một “hợp đồng” dữ liệu không phụ thuộc môi trường
+### 3.2. An Environment-Independent Data "Contract"
 
-Playbook `verify.yml` có dữ liệu bất biến cho cả local và AWX:
+Playbook `verify.yml` holds invariant data for both local and AWX runs:
 
 ~~~yaml
 # verify.yml
 ---
-- name: Xác minh cùng nội dung Ansible trong EE
+- name: Verify identical Ansible content inside EE
   hosts: ee_lab
   connection: local
   gather_facts: false
@@ -154,25 +154,25 @@ Playbook `verify.yml` có dữ liệu bất biến cho cả local và AWX:
     - role: contract_check
 ~~~
 
-**Lý do chọn `gather_facts: false`:** facts của container local và container AWX không nhất thiết trùng OS hostname, IP hay mount path. Ta muốn phép kiểm tra dựa trên *code + dependency + input* ổn định, không dựa vào thông số môi trường ngoài chủ đích.
+**Why `gather_facts: false`:** local and AWX containers may differ in OS hostname, IP, or mount paths. We want checks to depend deterministically on *code + dependencies + inputs*, not arbitrary container runtime facts.
 
-**Không truyền Extra Vars tùy ý** khi so sánh hai Job; vì Extra Vars có độ ưu tiên cao, chúng có thể thay kết quả mặc dù source và EE không đổi. Bài này dùng giá trị cố định trong playbook để đơn giản hóa bằng chứng.
+**Do not pass arbitrary Extra Vars** when comparing two jobs; because Extra Vars carry high precedence, they can alter results even when source code and EE match. This exercise fixes values inside the playbook to keep evidence clean.
 
-### 3.3. Role dùng collection và Python dependency thật
+### 3.3. A Role Using a Real Collection and Python Dependency
 
-Để EE không chỉ là container chứa `ansible-core`, role sử dụng **filter từ collection `community.general`**, phụ thuộc **Python package `jmespath`** trên controller/EE. Điều này tạo một phép thử có ý nghĩa: nếu thiếu collection hoặc Python dependency, Job không thể chạy đúng.
+So the EE is not merely an `ansible-core` container, the role uses a **filter from `community.general`**, which depends on **Python package `jmespath`** inside the controller/EE. This creates a meaningful test: missing the collection or Python dependency will break the job.
 
 ~~~yaml
 # roles/contract_check/tasks/main.yml
 ---
-- name: Chọn danh sách service bằng community.general.json_query
+- name: Select service list using community.general.json_query
   ansible.builtin.set_fact:
     selected_services: >-
       {{ lab_contract
          | community.general.json_query('services[].name')
          | sort }}
 
-- name: Khẳng định dữ liệu và kiểu đúng
+- name: Assert data values and types match
   ansible.builtin.assert:
     that:
       - lab_contract.application == 'demo-service'
@@ -181,36 +181,36 @@ Playbook `verify.yml` có dữ liệu bất biến cho cả local và AWX:
       - selected_services is sequence
       - selected_services is not string
       - selected_services == ['api', 'worker']
-    fail_msg: "CONTRACT_FAIL: dữ liệu hoặc dependency sai."
+    fail_msg: "CONTRACT_FAIL: wrong data or missing dependency."
     success_msg: "CONTRACT_OK: lab|v1|api,worker"
 
-- name: Xuất marker không nhạy cảm để so sánh kết quả
+- name: Emit non-sensitive marker for result comparison
   ansible.builtin.debug:
     msg: "CONTRACT_OK: lab|v1|api,worker"
 ~~~
 
-Phân tích:
+Breakdown:
 
-- `ansible.builtin.set_fact` thiết lập biến trong phạm vi Job; **không ghi file lên managed node** và thông thường không báo `changed`.
-- `community.general.json_query` là filter plugin chạy khi Jinja2 được xử lý ở **controller/EE**. Nó lấy danh sách tên service bằng JMESPath.
-- `| sort` làm thứ tự chuỗi ổn định nếu input có thứ tự khác, nhằm tạo so sánh dễ kiểm chứng.
-- `assert` kiểm tra cả giá trị, cấu trúc list và điều kiện logic.
-- `debug` chỉ in marker giả định không nhạy cảm, không in nguyên `hostvars` hay secret.
-- Không có timestamp ngẫu nhiên, UUID, hostname container hoặc dữ liệu cloud thay đổi theo thời gian.
+- `ansible.builtin.set_fact` sets a job-scoped fact; it **writes no files on managed nodes** and normally reports no `changed`.
+- `community.general.json_query` is a filter plugin evaluated during Jinja2 rendering on the **controller/EE**. It extracts service names using JMESPath.
+- `| sort` keeps ordering deterministic if inputs vary, aiding comparison.
+- `assert` checks values, list type, and logic.
+- `debug` prints only a non-sensitive synthetic marker, never dumping full `hostvars` or secrets.
+- No random timestamps, UUIDs, container hostnames, or time-varying cloud data appear.
 
-Nếu bỏ `community.general` khỏi EE, Ansible có thể báo không tìm thấy filter. Nếu bỏ `jmespath` khỏi EE, filter có thể lỗi import. Cả hai đều cho thấy **vai trò riêng của collection và dependency Python**.
+Removing `community.general` from the EE causes Ansible to fail finding the filter. Removing `jmespath` causes an import failure in the filter. Both prove the **distinct roles of collections and Python packages**.
 
-### 3.4. Lần chạy lại có ý nghĩa gì?
+### 3.4. What Does a Second Run Prove Here?
 
-Role chỉ đánh giá input và lưu fact tạm thời cho Job. Khi chạy lần thứ hai với cùng input, không có thay đổi hạ tầng thực tế; `changed=0` là kết quả mong đợi.
+The role only evaluates inputs and sets a temporary job fact. Re-running with identical inputs changes no real infrastructure; `changed=0` is expected.
 
-Tuy nhiên, **`changed=0` chưa chứng minh dữ liệu đúng** nếu role không chạy hoặc bị skip. Đó là lý do ta có `assert` và marker `CONTRACT_OK`.
+However, **`changed=0` alone does not prove data is right** if the role never ran or was skipped. That is why `assert` and the `CONTRACT_OK` marker exist.
 
-Bài này là **smoke/regression check cho EE và orchestration**, không thay thế Molecule idempotence của một role quản lý file/package/service trên managed node.
+This is an **EE and orchestration smoke/regression check**, not a substitute for Molecule idempotence testing of roles managing files, packages, or services on managed nodes.
 
-## 4. Định nghĩa Execution Environment bằng Ansible Builder v3
+## 4. Define the Execution Environment with Ansible Builder v3
 
-### 4.1. Khai báo collection cần cài
+### 4.1. Declare Required Collections
 
 ~~~yaml
 # collections/requirements.yml
@@ -220,11 +220,11 @@ collections:
     version: "13.4.0"
 ~~~
 
-`community.general` **không nằm trong `ansible-core`**; phải khai báo rõ nếu EE không chứa sẵn. `json_query` yêu cầu `jmespath` ở Python environment nơi filter chạy.
+`community.general` **is not included in `ansible-core`**; declare it explicitly unless already bundled. `json_query` requires `jmespath` in the Python environment where filters run.
 
-Phiên bản `13.4.0` được chọn làm **mốc lab cụ thể**, không phải tuyên bố đây là phiên bản mới nhất hoặc bản tổ chức nên sử dụng production. Khi nâng phiên bản, kiểm tra compatibility với Ansible core và lưu lại bằng chứng test.
+Version `13.4.0` is pinned as a **specific lab baseline**, not a claim that it is the latest or recommended production version. When upgrading, test compatibility with `ansible-core` and record test evidence.
 
-### 4.2. Khai báo Python, core, runner, base và OS package
+### 4.2. Declare Python, Core, Runner, Base Image, and OS Packages
 
 ~~~yaml
 # execution-environment.yml
@@ -254,53 +254,53 @@ dependencies:
     - openssh-clients
 ~~~
 
-Đây là cấu hình theo **schema 3** của Ansible Builder 3.x. Mục tiêu của từng thành phần:
+This uses **Ansible Builder 3.x schema version 3**. Each section's responsibility:
 
-| Thành phần | Trách nhiệm | Cách chứng minh |
+| Section | Responsibility | How to Verify |
 |---|---|---|
-| `images.base_image` | OS và package manager của EE | `podman image inspect`, kiểm tra image provenance |
-| `python_interpreter` | Python chạy module/plugin phía controller | `ansible --version` trong container |
-| `ansible_core` | Engine chạy playbook, modules, Jinja2 | Version trong output Job |
-| `ansible_runner` | Giao diện chạy Ansible dùng bởi nhiều công cụ orchestration | Package version trong EE |
-| `galaxy` | Cài `community.general` từ requirements | `ansible-galaxy collection list` trong EE |
-| `python` | Cài `jmespath` để filter `json_query` hoạt động | Import Python hoặc role assertion |
-| `system` | SSH client phục vụ bài mở rộng remote | Kiểm tra `ssh` bên trong EE |
+| `images.base_image` | Base OS and package manager of EE | `podman image inspect`, check image provenance |
+| `python_interpreter` | Controller-side Python running modules/plugins | `ansible --version` inside container |
+| `ansible_core` | Engine running playbooks, modules, Jinja2 | Version in Job output |
+| `ansible_runner` | Execution interface used by orchestration tools | Package version in EE |
+| `galaxy` | Installs `community.general` from requirements | `ansible-galaxy collection list` inside EE |
+| `python` | Installs `jmespath` for `json_query` filter | Python import or role assertion |
+| `system` | SSH client for optional remote extension | Check `ssh` inside EE |
 
-**Giải thích lựa chọn phiên bản:** Fedora 43 có Python thế hệ phù hợp với `ansible-core 2.20`; version core, runner và collection nêu trên đã tồn tại trước thời điểm viết. Tất cả là **đầu vào lab được cố định để minh họa**, vẫn cần xác nhận image còn được hỗ trợ và có bản vá khi sử dụng thực tế. Base image hiện dùng **tag có thể thay đổi**, nên build mới cùng YAML chưa chắc cho cùng digest.
+**Version selection note:** Fedora 43 provides a compatible Python generation for `ansible-core 2.20`; the core, runner, and collection versions listed existed at the time of writing. All are **fixed illustrative lab inputs**; confirm the base image remains supported and patched for real deployments. Since the base image uses a **mutable tag**, rebuilding later from the same YAML may yield a different digest.
 
-**Quy tắc với production:** thay base bằng image RPM-based đã phê duyệt và nên tham chiếu digest được kiểm tra. Nếu tổ chức có EE image nền bảo trì riêng, có thể dùng image đó nhưng phải xác minh Python, Ansible, các packages và chính sách registry.
+**Production rule:** switch to an approved RPM-based base image referenced by verified digest. If your organization maintains an internal EE base image, use it after confirming Python, Ansible, package versions, and registry policies.
 
-Ansible Builder v3 hiện dựa vào base image có `dnf`/`microdnf`; đừng thay thẳng bằng Ubuntu/Alpine và nghĩ cùng definition sẽ tự build. Muốn dùng base khác cần thiết kế lại dựa trên yêu cầu Builder/runtime thực tế.
+Ansible Builder v3 currently relies on `dnf`/`microdnf`-based images; do not swap directly to Ubuntu/Alpine expecting the same definition to build unchanged. Supporting another base requires redesigning per Builder/runtime requirements.
 
-### 4.3. Vì sao không chỉ chạy `pip install ansible` trên laptop?
+### 4.3. Why Not Just Run `pip install ansible` on a Laptop?
 
-Cài Ansible trên laptop không cố định:
+Installing Ansible locally on a laptop does not standardize:
 
-- Interpreter và dependency của Linux controller.
-- Các Python packages ngoài Ansible như `jmespath`.
-- Collection cụ thể mà role yêu cầu.
-- Công cụ SSH/WinRM hoặc system libraries.
-- Khả năng AWX execution node tìm đúng bộ môi trường.
-- Metadata image có thể phân phối và tham chiếu bằng digest.
+- Controller Linux interpreter and dependencies.
+- Non-Ansible Python packages like `jmespath`.
+- Exact collection versions required by roles.
+- SSH/WinRM clients or OS system libraries.
+- What an AWX execution node will load at runtime.
+- A distributable image artifact addressable by immutable digest.
 
-Execution environment đưa phần lớn dependency **controller-side** vào artifact được phát hành. Nó không chứa Inventory production, Machine Credential hay bí mật Vault theo mặc định; các đầu vào này phải được cung cấp ở runtime khi cần.
+Execution environments package controller-side dependencies into a single release artifact. By default, they do not contain production inventories, Machine Credentials, or Vault secrets; those are injected at runtime when authorized.
 
-## 5. Build image và kiểm tra nội dung trước khi chạy playbook
+## 5. Build the Image and Inspect Contents Before Running Playbooks
 
-### 5.1. Xem build context
+### 5.1. Inspect the Build Context
 
-Từ **thư mục gốc `ansible-ee-lab/`**:
+From the **`ansible-ee-lab/` root**:
 
 ~~~bash
 ansible-builder create \
   --file execution-environment.yml
 ~~~
 
-Builder tạo build context (thường ở `context/`) cùng Containerfile/Dockerfile. Đây là **tệp sinh từ definition**, không nên sửa thủ công rồi bỏ quên definition; lần build sau có thể ghi đè.
+Builder generates a build context (typically under `context/`) and Containerfile/Dockerfile. These are **generated artifacts** — do not hand-edit them while ignoring the definition file, as later builds overwrite them.
 
-Kiểm tra các lệnh cài `ansible-core`, `ansible-runner`, `community.general` và `jmespath` có mặt trong build context hay không. Không đưa password/token vào command line hoặc build layers để giải quyết lỗi tải dependency.
+Verify the generated build context installs `ansible-core`, `ansible-runner`, `community.general`, and `jmespath`. Never inject passwords or tokens via command-line flags or image build layers to bypass dependency errors.
 
-### 5.2. Build bằng Podman
+### 5.2. Build with Podman
 
 ~~~bash
 ansible-builder build \
@@ -309,18 +309,18 @@ ansible-builder build \
   --container-runtime podman
 ~~~
 
-Sau build:
+After building:
 
 ~~~bash
 podman images
 podman image inspect localhost/ansible-ee-lab:v1
 ~~~
 
-Tag `v1` chỉ là nhãn thuận tiện để thao tác local; nó có thể được gắn lại vào image khác. Nếu build lỗi, hãy đọc nguyên nhân ở **base registry, Python package, Galaxy collection hay OS package** và sửa definition. Không giải quyết bằng cách cài tạm library thủ công vào container đang chạy rồi cho rằng image đã đổi.
+`v1` is just a convenient local label that can be moved to another image. If the build fails, trace the cause in the **base registry, Python index, Galaxy collection, or OS packages** and fix the definition. Never `podman exec` into a running container to install libraries manually and assume the image changed.
 
-**Điều kiện của lab:** máy build cần truy cập Internet hoặc các mirror được phê duyệt. Build thực tế có thể thất bại vì proxy, TLS CA, package index bị chặn hoặc image nền không tồn tại; điều đó chưa chứng minh YAML của role sai.
+**Lab prerequisite:** the build host needs Internet access or approved internal mirrors. Real builds can fail due to proxies, TLS CAs, blocked package indexes, or unavailable base images; those are build environment issues, not bugs in the role YAML.
 
-### 5.3. Smoke test công cụ bên trong EE
+### 5.3. Smoke-Test Tools Inside the EE
 
 ~~~bash
 podman run --rm \
@@ -329,7 +329,7 @@ podman run --rm \
   -c 'ansible --version && ansible-galaxy collection list'
 ~~~
 
-Kiểm tra Python package theo chính interpreter trong image:
+Check the Python package using the container's interpreter:
 
 ~~~bash
 podman run --rm \
@@ -338,15 +338,15 @@ podman run --rm \
   -c 'python3 -c "import jmespath; print(jmespath.__version__)"'
 ~~~
 
-Các lệnh này giúp chứng minh image có các phụ thuộc chính, nhưng **chưa** kiểm tra rằng role chạy được. Bước `ansible-navigator run` sẽ thực thi role thật trong EE.
+These commands confirm key dependencies exist in the image, yet **do not** prove the role works. Running `ansible-navigator run` executes the role inside the EE.
 
-Nếu image dùng user không thể chạy shell, hoặc đường dẫn `python3` không đúng, điều chỉnh cách kiểm tra theo image đã xây và policy container. Đừng bật privileged container vô điều kiện để smoke test.
+If your image uses a non-root user unable to run `/bin/sh` or a different `python3` path, adapt checks to your image and container security policy. Never enable `--privileged` just for smoke tests.
 
-## 6. Chạy cùng playbook trong EE bằng Ansible Navigator
+## 6. Run the Same Playbook in the EE via Ansible Navigator
 
-### 6.1. Lần chạy đầu
+### 6.1. First Run
 
-Chạy từ project root với inventory trong Git:
+Run from project root against the Git-tracked inventory:
 
 ~~~bash
 ansible-navigator run verify.yml \
@@ -357,31 +357,31 @@ ansible-navigator run verify.yml \
   --pull-policy missing
 ~~~
 
-Các lựa chọn:
+Options explained:
 
-- `run verify.yml` gọi playbook đã được quản lý trong Git.
-- `-i inventory/lab.yml` chọn một host `localhost` trong group `ee_lab`.
-- `--execution-environment true` bật chạy bằng container image.
-- `--execution-environment-image ...` chọn image vừa build.
-- `--mode stdout` in kết quả theo kiểu CLI, tiện kiểm tra trong CI.
-- `--pull-policy missing` ưu tiên dùng image local nếu đã có; khi kiểm tra artifact từ registry nên dùng digest có thể xác minh.
+- `run verify.yml` executes the Git-managed playbook.
+- `-i inventory/lab.yml` selects `localhost` in `ee_lab`.
+- `--execution-environment true` runs inside the container image.
+- `--execution-environment-image ...` selects the newly built image.
+- `--mode stdout` prints CLI-style output, convenient for CI inspection.
+- `--pull-policy missing` uses the local image when present; when verifying registry artifacts, reference a verifiable digest.
 
-**Không được thay lệnh trên bằng `ansible-playbook verify.yml` chạy trực tiếp trên host** rồi kết luận EE hoạt động. Cần chắc chắn lệnh thực thi trong image.
+**Never substitute `ansible-playbook verify.yml` directly on the host** and claim the EE works. Confirm execution actually happened inside the image.
 
-### 6.2. Dấu hiệu thành công
+### 6.2. Success Indicators
 
-Đầu ra kỳ vọng **minh họa**:
+Illustrative expected output:
 
 ~~~text
-TASK [contract_check : Chọn danh sách service ...] *************
+TASK [contract_check : Select service list ...] *************
 ok: [localhost]
 
-TASK [contract_check : Khẳng định dữ liệu và kiểu đúng] ******
+TASK [contract_check : Assert data values and types match] **
 ok: [localhost] => {
   "msg": "CONTRACT_OK: lab|v1|api,worker"
 }
 
-TASK [contract_check : Xuất marker ...] **********************
+TASK [contract_check : Emit non-sensitive marker ...] *******
 ok: [localhost] => {
   "msg": "CONTRACT_OK: lab|v1|api,worker"
 }
@@ -390,28 +390,28 @@ PLAY RECAP ****************************************************
 localhost : ok=3 changed=0 unreachable=0 failed=0
 ~~~
 
-Số `ok` và formatting phụ thuộc callback, version và cấu hình môi trường. **Không cần so sánh đúng từng ký tự của banner hoặc dấu sao.** Điều cần:
+Exact `ok` counts and formatting depend on callback plugins, versions, and environment settings. **Do not compare banner stars byte-for-byte.** What matters:
 
-- Hai `assert`/marker đạt giá trị mong đợi.
+- Both `assert` and marker emit expected values.
 - `failed=0`, `unreachable=0`.
-- `changed=0` vì không có task thay đổi trạng thái hệ thống.
-- Filter `community.general.json_query` được gọi thành công trong EE.
+- `changed=0` because no task altered system state.
+- Filter `community.general.json_query` executed cleanly inside the EE.
 
-### 6.3. Lần chạy thứ hai
+### 6.3. Second Run
 
-Chạy lại **cùng lệnh**. Nếu không sửa repository, image hoặc input thì marker phải giống lần đầu và `changed=0`. Vì đây là bài toán đọc/kiểm chứng, việc giữ `changed=0` không chứng minh idempotence của role cấu hình production; đó là **một kiểm tra thuộc tính của lab**.
+Re-run the **exact same command**. Without changes to repository, image, or inputs, the marker matches the first run with `changed=0`. Because this is a read/verification playbook, `changed=0` does not prove idempotence of production config roles; it is a **property check for this lab**.
 
-### 6.4. Kiểm tra âm tính về dependency
+### 6.4. Negative Dependency Test
 
-Có thể tạo **một image lab khác tên** từ definition đã xóa `jmespath` hoặc collection `community.general`, rồi thử chạy role; việc không chạy được giúp chứng minh dependency thật sự cần thiết.
+You can build **a differently named lab image** from a definition omitting `jmespath` or `community.general` and run the role to confirm failure proves the dependency is genuinely required.
 
-**Không làm trên image đã phát hành**; không thay tag `v1` để tránh Job từ registry sử dụng nhầm. Không chạy các bước này khi chỉ có một registry/image dành cho production. Sau bài thử, phục hồi definition và kiểm chứng lại image chuẩn.
+**Never do this on the published image**; never overwrite tag `v1` lest registry jobs pull the broken build. Never run negative builds if you only have a single production registry/image. Restore the definition and re-verify the clean image afterward.
 
-## 7. Đưa code lên Git và phát hành EE qua registry
+## 7. Push Code to Git and Publish the EE via Registry
 
-### 7.1. Git revision là một phần của hợp đồng
+### 7.1. Git Revision Is Part of the Contract
 
-Với thư mục project đã review và repository từ xa được cấp quyền:
+Once the project is reviewed and a remote repository is authorized:
 
 ~~~bash
 git status
@@ -421,42 +421,42 @@ git commit -m "Add reproducible Ansible EE lab"
 git rev-parse HEAD
 ~~~
 
-Lệnh `git commit` chỉ thực hiện sau khi người học đã tạo repository Git hợp lệ và review các file được thêm. Đừng dùng `git add .` nếu workspace còn credential, file log hoặc nội dung ngoài phạm vi. Bài mở rộng `verify-remote.yml` chỉ được thêm khi đã review.
+Run `git commit` only after initializing a valid Git repository and reviewing staged files. Avoid `git add .` if credentials, logs, or extra files sit in the workspace. Add `verify-remote.yml` only if reviewed for the optional extension.
 
-Để Project của AWX truy cập được, push theo quy trình Git server của tổ chức:
+To let AWX's Project pull it, push per your team's Git workflow:
 
 ~~~bash
-# Ví dụ: remote origin đã được cấu hình sẵn.
+# Example: assuming remote origin is configured.
 git push origin HEAD
 ~~~
 
-**Ghi lại commit SHA thực tế** để kiểm tra với AWX Project/Job. Nếu dùng branch thay đổi liên tục, mỗi lần Sync có thể lấy commit khác; cần tag/commit được bảo vệ hoặc quy trình release rõ.
+**Record the actual commit SHA** to compare against AWX Project/Job details. On a fast-moving branch, each Sync can pull a newer commit; use tags, pinned commits, or a controlled release process.
 
-### 7.2. Push image
+### 7.2. Push the Image
 
-Một registry minh họa:
+Illustrative registry reference:
 
 ~~~text
 registry.example.net/automation/ansible-ee-lab:v1
 ~~~
 
-Tên trên là **placeholder**, không phải registry đang tồn tại. Khi đã có registry thật, quyền push/pull và xác thực TLS phù hợp:
+This is a **placeholder**, not a live registry. With a real registry, push/pull rights, and valid TLS trust:
 
 ~~~bash
-# Thay bằng tên registry/repository thật của tổ chức trước khi chạy.
+# Replace with your organization's real registry/repository before running.
 podman tag \
   localhost/ansible-ee-lab:v1 \
   registry.example.net/automation/ansible-ee-lab:v1
 
-# Đăng nhập bằng phương thức cấp credential được phê duyệt.
+# Authenticate using an approved credential method.
 podman login registry.example.net
 
 podman push registry.example.net/automation/ansible-ee-lab:v1
 ~~~
 
-`podman login` có thể lưu credential trong auth storage của user: kiểm tra vị trí, quyền và vòng đời token. Không đưa password vào script/Git hoặc shell history; với CI dùng cơ chế secret store của runner.
+`podman login` may cache credentials in user auth storage: check location, permissions, and token lifetimes. Never put passwords into scripts, Git, or shell history; in CI use the runner's secret store.
 
-Sau push, lấy **digest SHA-256 thực tế** từ registry/provider UI hoặc công cụ inspect registry đáng tin cậy. Ghi cả:
+After pushing, retrieve the **actual SHA-256 digest** from the registry UI or a trusted registry inspection tool. Record all of:
 
 ~~~text
 Source Git commit:        <COMMIT_SHA_REVIEWED>
@@ -465,25 +465,25 @@ EE immutable reference:   registry.example.net/automation/ansible-ee-lab@sha256:
 Build definition commit:  <COMMIT_SHA_REVIEWED>
 ~~~
 
-**`<REAL_DIGEST>` không phải giá trị dùng được**; phải thay bằng digest thật. Tag có thể bị ghi đè hoặc pull policy làm execution node dùng cache cũ; reference theo digest giúp chỉ đúng artifact đã kiểm thử.
+**`<REAL_DIGEST>` is not usable literally**; replace it with the real digest. Tags can be overwritten or cached on execution nodes; referencing by digest pins the exact tested artifact.
 
-### 7.3. Không nhầm các loại hash
+### 7.3. Do Not Confuse Identifier Types
 
-| Hash/định danh | Nó xác định điều gì? | Điều nó không chứng minh |
+| Hash / Identifier | What It Identifies | What It Does Not Prove |
 |---|---|---|
-| **Git commit SHA** | Nội dung repository ở commit được chọn | Không xác định chính xác toolchain của EE |
-| **EE image digest** | Nội dung image đã phát hành ở registry/platform | Không xác định Inventory/credentials của Job |
-| **Image tag** | Một nhãn tiện cho con người | Không bất biến nếu registry cho ghi đè |
-| **Job ID** | Một lần chạy cụ thể trong controller | Không chứng minh hai Job dùng cùng commit/image |
-| **Playbook marker `CONTRACT_OK`** | Điều kiện trong role đã pass | Không tự chứng minh quyền và trạng thái máy production |
+| **Git commit SHA** | Repository contents at that commit | Does not identify the EE's packaged toolchain |
+| **EE image digest** | Published image contents in registry/platform | Does not identify Job Inventory or credentials |
+| **Image tag** | Human-readable label | Not immutable if registry allows tag overwrites |
+| **Job ID** | A single run on the controller | Does not prove two Jobs used the same commit/image |
+| **Playbook marker `CONTRACT_OK`** | Conditions inside the role passed | Does not prove permissions or state on production hosts |
 
-Một báo cáo tái lập cần **ít nhất Git revision + EE digest + input + kết quả Job**.
+A reproducibility report needs **at minimum Git revision + EE digest + inputs + Job result**.
 
-## 8. Tạo tài nguyên trong AWX/Automation Controller
+## 8. Create Resources in AWX/Automation Controller
 
-Các menu UI có thể khác theo phiên bản AWX/Automation Controller. Các đối tượng và quan hệ quan trọng vẫn gồm **Organization, Project, Inventory, Credentials, Execution Environment, Job Template và Job**.
+UI menu names vary across AWX/Automation Controller versions. Core objects and relationships remain **Organization, Project, Inventory, Credentials, Execution Environment, Job Template, and Job**.
 
-### 8.1. Luồng điều phối
+### 8.1. Orchestration Flow
 
 ~~~mermaid
 flowchart LR
@@ -492,152 +492,152 @@ flowchart LR
     I["Inventory EE Lab: ee_lab / localhost"] --> JT["Job Template: Verify EE Lab"]
     P --> JT
     EE --> JT
-    JT --> J["Job cụ thể"]
+    JT --> J["Specific Job"]
     J --> C["CONTRACT_OK / changed=0 / Job Events"]
 ~~~
 
-Phần chính **không cần SSH Machine Credential**, vì playbook chạy local trong EE; nếu UI có trường Credentials, để trống cho Job Template này. **SCM Credential** chỉ cần nếu repository Git private; **Registry Credential** chỉ cần nếu image private. Chúng là các đối tượng và phạm vi quyền khác nhau.
+The core exercise **needs no SSH Machine Credential** because the playbook runs locally inside the EE; leave Credentials blank on this Job Template. **SCM Credentials** are needed only for private Git repos; **Registry Credentials** only for private images. These are distinct objects with separate scopes.
 
-### 8.2. Đăng ký Execution Environment
+### 8.2. Register the Execution Environment
 
-Trong phần **Execution Environments**, tạo:
+Under **Execution Environments**, create:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
 | Name | `ansible-ee-lab-v1` |
-| Image | Registry image theo **digest đã xác minh** |
-| Organization | Organization lab của nhóm, nếu áp dụng |
-| Pull policy | Theo chính sách registry/cache của tổ chức |
-| Registry credential | Chỉ khi registry private |
+| Image | Registry image by **verified digest** |
+| Organization | Your team's lab Organization, if applicable |
+| Pull policy | Per organization registry/cache policy |
+| Registry credential | Only if registry is private |
 
-Nếu image pull lỗi ở execution node, Job có thể fail **trước khi playbook bắt đầu**. Kiểm tra registry DNS, CA trust, proxy, auth, architecture và capacity, không sửa role `contract_check` khi lỗi thực sự ở registry.
+If image pull fails on an execution node, the Job fails **before the playbook starts**. Inspect registry DNS, CA trust, proxy, auth, CPU architecture, and node capacity rather than editing `contract_check` when the real issue is the registry.
 
-**Chỉ dùng artifact được kiểm thử.** Đừng nhập `localhost/ansible-ee-lab:v1` trong AWX chạy ở máy khác: đó là image local của developer, không tự xuất hiện trên execution node.
+**Use only the tested artifact.** Never enter `localhost/ansible-ee-lab:v1` into AWX running on remote nodes: that is a developer-local image and does not exist on execution nodes.
 
-### 8.3. Tạo Project và Sync repository
+### 8.3. Create and Sync the Project
 
-Trong **Projects**, tạo:
+Under **Projects**, create:
 
 ~~~text
 Name:           ansible-ee-lab
-Organization:   <organization lab>
+Organization:   <lab organization>
 SCM Type:       Git
-SCM URL:        <Git URL được AWX truy cập>
-SCM Branch/Tag: <release/ref được quản lý>
-SCM Credential: <chỉ khi Git private>
+SCM URL:        <Git URL reachable by AWX>
+SCM Branch/Tag: <managed release/ref>
+SCM Credential: <only if Git is private>
 ~~~
 
-Save và **Sync** Project. Đọc trạng thái Project Update; kiểm tra `verify.yml` nằm tại **project root**. Khi dùng `branch`, cần ghi commit SHA AWX đã đồng bộ và đảm bảo nó trùng SHA ghi từ máy phát triển.
+Save and **Sync** the Project. Check the Project Update status and confirm `verify.yml` sits at the **project root**. When tracking a branch, record the commit SHA synced by AWX and verify it matches your local commit SHA.
 
-Không tạo Project từ một đường dẫn filesystem chỉ có trên laptop rồi nghĩ controller sẽ nhìn thấy. Project là đối tượng **được controller quản lý**, thường sync mã từ Git.
+Do not point a Project at a filesystem path existing only on your laptop expecting the controller to see it. Projects are **controller-managed** and typically sync from Git.
 
-### 8.4. Tạo Inventory tương đương
+### 8.4. Create a Matching Inventory
 
-Trong **Inventories**, tạo Inventory `EE Lab - Controller Local` thuộc organization lab. Tạo group `ee_lab` và host `localhost`; đặt variable của host hoặc inventory:
+Under **Inventories**, create `EE Lab - Controller Local` in the lab organization. Add group `ee_lab` and host `localhost`, setting host or inventory variable:
 
 ~~~yaml
 ansible_connection: local
 ~~~
 
-Hoặc khai báo group vars tương đương. Với `verify.yml`, play đã có `connection: local`, nhưng giữ host/group đúng giúp người học quan sát sự nhất quán với file inventory trong Git.
+Or equivalent group variables. Although `verify.yml` already sets `connection: local`, keeping group and host consistent mirrors the Git inventory cleanly.
 
-**Quan trọng:** Inventory AWX là đối tượng riêng. Thay đổi tệp `inventory/lab.yml` trong Git **không tự sửa** group/host trong Inventory AWX nếu không có cấu hình inventory source đồng bộ. Với lab này, ta tạo chúng thủ công và kiểm tra bằng UI.
+**Important:** An AWX Inventory is a distinct object. Editing `inventory/lab.yml` in Git **does not automatically update** groups/hosts in AWX unless configured via an inventory sync source. For this lab, create them manually and verify in the UI.
 
-### 8.5. Tạo Job Template
+### 8.5. Create the Job Template
 
-Trong **Templates → Add Job Template** (hoặc menu tương ứng theo phiên bản), điền:
+Under **Templates → Add Job Template** (or version equivalent), set:
 
-| Trường | Giá trị của bài lab |
+| Field | Lab Value |
 |---|---|
 | **Name** | `Verify EE Lab - Same Content` |
 | **Job Type** | `Run` |
 | **Inventory** | `EE Lab - Controller Local` |
 | **Project** | `ansible-ee-lab` |
 | **Playbook** | `verify.yml` |
-| **Execution Environment** | `ansible-ee-lab-v1` (đúng registry digest) |
-| **Credentials** | **Không cần** cho phần kiểm tra localhost |
-| **Limit** | `localhost` hoặc giữ trống khi inventory chỉ có một host lab |
-| **Verbosity** | Mặc định, tăng lên `1` nếu cần xem lỗi |
-| **Extra Variables** | Trống, không override `lab_contract` |
-| **Tags/Skip Tags** | Trống |
-| **Survey / Prompt on Launch** | Tắt hoặc giới hạn, không thay input trong lần so sánh |
+| **Execution Environment** | `ansible-ee-lab-v1` (exact registry digest) |
+| **Credentials** | **None needed** for localhost check |
+| **Limit** | `localhost` or blank when inventory has only this lab host |
+| **Verbosity** | Default; raise to `1` if debugging needed |
+| **Extra Variables** | Empty; do not override `lab_contract` |
+| **Tags/Skip Tags** | Empty |
+| **Survey / Prompt on Launch** | Disabled or restricted; do not change inputs during comparison |
 
-Tên UI có thể thay đổi, nhưng điểm bắt buộc là **Job thực sự sử dụng Project, Inventory, Playbook và EE được chọn**. Một số controller có quy tắc kế thừa EE từ Project/Organization; phải đọc **Execution Environment hiệu lực trong Job Details**, không chỉ nhìn tên mặc định.
+UI labels may vary, yet the Job must **actually execute with the chosen Project, Inventory, Playbook, and EE**. Some controllers inherit default EEs from Projects or Organizations; verify the **effective Execution Environment in Job Details**, not merely the default label.
 
-### 8.6. Launch lần đầu
+### 8.6. First Launch
 
-Bấm **Launch**. Trong Job:
+Click **Launch**. In the Job output:
 
-1. Xác nhận Job Type là Run.
-2. Xác nhận Inventory có `localhost` trong `ee_lab`.
-3. Xác nhận Project và SCM Revision trùng Git commit local.
-4. Xác nhận EE image name/digest theo artifact đã phát hành.
-5. Xác nhận stdout có `CONTRACT_OK: lab|v1|api,worker`.
-6. Xác nhận Job kết thúc `Successful` và recap `changed=0`, `failed=0`, `unreachable=0`.
-7. Kiểm tra đã chạy **role tasks**, không chỉ có một job xanh nhưng host pattern không khớp.
-8. Ghi Job ID và kết quả mà không lưu credential hay raw environment variables.
+1. Confirm Job Type is `Run`.
+2. Confirm Inventory includes `localhost` in `ee_lab`.
+3. Confirm Project and SCM Revision match the local Git commit.
+4. Confirm EE image name/digest matches the published artifact.
+5. Confirm stdout contains `CONTRACT_OK: lab|v1|api,worker`.
+6. Confirm Job finishes `Successful` with recap `changed=0`, `failed=0`, `unreachable=0`.
+7. Confirm **role tasks actually executed**, rather than an empty green job matching zero hosts.
+8. Record Job ID and outcome without storing credentials or raw environment variables.
 
-**Job Type Check** cũng là lựa chọn quan trọng với playbook cấu hình, nhưng bài này cố ý chọn Run để kiểm chứng path thực thi bình thường; các task được thiết kế **chỉ đọc**, nên không thay đổi production host.
+**Job Type Check** is useful for mutating playbooks, while this lab deliberately uses `Run` to test the normal execution path; tasks are **read-only**, so no production hosts are modified.
 
-## 9. Đối chiếu local và AWX: không nhầm “giống kết quả” với “giống log”
+## 9. Comparing Local and AWX: Don't Confuse "Same Result" with "Identical Log"
 
-### 9.1. Mẫu bảng nghiệm thu
+### 9.1. Acceptance Comparison Table
 
-| Tiêu chí | Ansible Navigator local | AWX Job | Kết luận |
+| Criterion | Local Ansible Navigator | AWX Job | Verdict |
 |---|---|---|---|
-| Git revision | `<SHA_LOCAL>` | `<SHA_AWX>` | PASS nếu cùng SHA |
-| EE image digest | `<DIGEST_LOCAL>` | `<DIGEST_AWX>` | PASS nếu cùng digest/platform |
-| Playbook | `verify.yml` | `verify.yml` | PASS nếu cùng nội dung |
-| Role | `contract_check` từ repo | `contract_check` từ Project | PASS nếu đúng source |
-| Input | `lab_contract` trong play | Cùng vars, không Extra Vars override | PASS nếu tương đương |
-| Host group | `ee_lab` | `ee_lab` | PASS nếu có ít nhất host lab chạy |
-| Marker | `CONTRACT_OK: lab|v1|api,worker` | Cùng marker | PASS nếu chính xác |
-| Recap | `changed=0; failed=0` | `changed=0; failed=0` | PASS nếu không skip toàn bộ |
-| Credentials | Không có secret | Không có Machine Credential | PASS nếu đúng phạm vi |
+| Git revision | `<SHA_LOCAL>` | `<SHA_AWX>` | PASS if same SHA |
+| EE image digest | `<DIGEST_LOCAL>` | `<DIGEST_AWX>` | PASS if same digest/platform |
+| Playbook | `verify.yml` | `verify.yml` | PASS if identical content |
+| Role | `contract_check` from repo | `contract_check` from Project | PASS if right source |
+| Input | `lab_contract` in play | Same vars, no Extra Vars override | PASS if equivalent |
+| Host group | `ee_lab` | `ee_lab` | PASS if lab host actually ran |
+| Marker | `CONTRACT_OK: lab|v1|api,worker` | Same marker | PASS if exact match |
+| Recap | `changed=0; failed=0` | `changed=0; failed=0` | PASS if not skipped |
+| Credentials | No secret | No Machine Credential | PASS if right scope |
 
-Đối với tiêu chí digest, lệnh local sử dụng tag `localhost/...` từ build; hãy đối chiếu chính **content digest/ID của artifact được push** và image mà AWX pull thực sự sử dụng. Đừng so sánh hai chuỗi tag khác nhau rồi kết luận chắc chắn là hai image khác.
+For the digest check, local runs use the `localhost/...` tag from the build; compare the **pushed artifact's content digest/ID** against the image AWX actually pulled. Never compare two different tag strings and assume they prove different images.
 
-### 9.2. Những khác biệt có thể chấp nhận
+### 9.2. Acceptable Differences
 
-- Job ID, hostname container, đường dẫn mount, thời gian chạy.
-- Callback trình bày output khác nhau.
-- Số lượng dòng log khác nhau theo verbosity hoặc runner.
-- Container runtime có image pull timing và credential injection khác nhau.
-- Execution node/máy build khác CPU architecture; phải xác minh digest/platform tương thích.
+- Job ID, container hostname, mount paths, timestamps.
+- Different callback output formatting.
+- Different line counts due to verbosity or runner wrapping.
+- Container runtime image pull timing and credential injection mechanics.
+- Different CPU architecture between build host and execution node; verify matching digest/platform compatibility.
 
-**Không nên bỏ qua:** marker sai, test bị skip, thiếu collection/filter, `changed > 0` ngoài dự kiến, Git revision không trùng, image tag bị thay hoặc EE không pull được.
+**Unacceptable differences:** wrong marker, skipped tests, missing collection/filter, unexpected `changed > 0`, mismatched Git revisions, mutated image tag, or failed EE pull.
 
-### 9.3. Khi nào kết luận “cùng nội dung” là không hợp lệ?
+### 9.3. When Is "Same Content" Comparison Invalid?
 
-Ví dụ:
+Examples:
 
-- Local chạy `main` commit A, AWX sync `main` commit B.
-- Local đã có `jmespath` global, dùng `ansible-playbook` ngoài EE; AWX dùng image khác.
-- Local inventory có `localhost`, AWX inventory chỉ có `lab_linux` nên job không chọn host.
-- AWX Extra Vars ghi đè một giá trị `lab_contract`.
-- Job Template dùng EE mặc định khác hoặc image tag đã bị repush.
-- Local có thêm collection trong `~/.ansible/collections` được mount vào container nhưng AWX không có.
-- Local test với hai host, AWX job chạy check mode hoặc Limit khác.
+- Local ran `main` commit A while AWX synced `main` commit B.
+- Local had global `jmespath` outside the EE via `ansible-playbook`; AWX ran a different image.
+- Local inventory had `localhost` while AWX inventory only had `lab_linux`, matching no hosts.
+- AWX Extra Vars overrode a field in `lab_contract`.
+- Job Template used a different default EE or a tag was repushed.
+- Local mounted extra collections from `~/.ansible/collections` into the container that AWX lacked.
+- Local targeted two hosts while AWX ran check mode or a different Limit.
 
-Một trạng thái `Successful` ở cả hai nơi **chưa đủ**; phải xác minh các điều kiện của bảng nghiệm thu.
+Seeing `Successful` in both places **is insufficient**; verify every item in the comparison table.
 
-## 10. Mở rộng tùy chọn: dùng cùng EE để kiểm tra Linux managed node
+## 10. Optional Extension: Using the Same EE to Check a Linux Managed Node
 
-Phần chính đã chứng minh **controller runtime**. Để tiếp cận phạm vi Ansible thực tế hơn, có thể dùng cùng image và cùng Project chạy read-only trên máy Linux lab.
+The core exercise verified the **controller runtime**. To step closer to real infrastructure workflows, run a read-only check against a Linux lab machine using the same image and Project.
 
-### 10.1. Các điều kiện bổ sung
+### 10.1. Additional Prerequisites
 
-- Có ít nhất một máy Linux lab được phép kết nối SSH.
-- Trên máy có Python interpreter hỗ trợ bản `ansible-core`.
-- Có user `automation` hoặc user phù hợp, public key đã được quản lý.
-- AWX có **Machine Credential** tương ứng; Navigator có phương thức SSH agent/credential được cấp an toàn.
-- Network từ cả developer và AWX execution node đến máy lab hợp lệ.
-- Không dùng root/admin rộng chỉ để chạy `ping`/`stat`.
+- At least one Linux lab machine reachable via SSH.
+- Target machine has a Python interpreter compatible with the EE's `ansible-core`.
+- An `automation` or equivalent user with managed public-key authentication.
+- AWX has a matching **Machine Credential**; Navigator has an approved SSH agent/credential mechanism.
+- Network reachability from both developer host and AWX execution node to the lab machine.
+- Never use root/broad admin rights just to run `ping`/`stat`.
 
-### 10.2. Inventory minh họa
+### 10.2. Illustrative Inventory
 
 ~~~yaml
-# inventory/remote.yml (tệp bổ sung chỉ cho bài mở rộng)
+# inventory/remote.yml (supplemental file only for optional extension)
 ---
 all:
   children:
@@ -647,29 +647,29 @@ all:
           ansible_user: automation
 ~~~
 
-Trong AWX, tạo Inventory riêng `Linux Lab Remote` có group `lab_linux`, host và biến tương ứng; không chọn Inventory production.
+In AWX, create a separate Inventory `Linux Lab Remote` with group `lab_linux` and matching host/vars; never pick a production Inventory.
 
-### 10.3. Playbook read-only trên host thật
+### 10.3. Read-Only Playbook Against a Real Host
 
 ~~~yaml
-# verify-remote.yml (bài mở rộng)
+# verify-remote.yml (optional extension)
 ---
-- name: Kiểm tra Linux managed node không đổi trạng thái
+- name: Verify Linux managed node without modifying state
   hosts: lab_linux
   gather_facts: false
 
   tasks:
-    - name: Xác minh Ansible kết nối và chạy được Python module
+    - name: Confirm Ansible connects and executes a Python module
       ansible.builtin.ping:
 
-    - name: Đọc metadata của file hệ thống
+    - name: Read metadata of a system file
       ansible.builtin.stat:
         path: /etc/ssh/sshd_config
         get_checksum: false
         get_mime: false
       register: sshd_stat
 
-    - name: Xác minh file được quản lý tồn tại
+    - name: Assert managed file exists
       ansible.builtin.assert:
         that:
           - sshd_stat.stat.exists
@@ -677,9 +677,9 @@ Trong AWX, tạo Inventory riêng `Linux Lab Remote` có group `lab_linux`, host
         success_msg: "REMOTE_VERIFY_OK"
 ~~~
 
-`ansible.builtin.ping` không phải ICMP ping. Với role remote, Python của máy Linux đích là điều kiện riêng; Python package `jmespath` trong EE không tự cài Python trên managed node. File `/etc/ssh/sshd_config` có thể khác ở distro cụ thể; điều chỉnh target path theo điều kiện lab đã kiểm chứng.
+`ansible.builtin.ping` is not ICMP ping. For remote roles, the target Linux host's Python is a separate requirement; `jmespath` inside the EE does not install Python on managed nodes. `/etc/ssh/sshd_config` may differ by distro; adjust the target path to verified lab conditions.
 
-Có thể chạy qua Navigator:
+Run via Navigator:
 
 ~~~bash
 ansible-navigator run verify-remote.yml \
@@ -689,33 +689,33 @@ ansible-navigator run verify-remote.yml \
   --pull-policy missing
 ~~~
 
-Lệnh trên giả định container EE được cấp SSH key/agent và network theo cơ chế runtime được phê duyệt. **Không copy private key vào image** để tiện chạy. Với AWX, tạo Job Template khác, chọn `verify-remote.yml`, Inventory `Linux Lab Remote`, EE cùng digest và **Machine Credential** có quyền tối thiểu, đặt Limit một canary.
+This assumes the EE container receives SSH keys/agent and network access via an approved runtime mechanism. **Never copy private keys into the image** for convenience. In AWX, create a separate Job Template selecting `verify-remote.yml`, Inventory `Linux Lab Remote`, the same EE digest, a least-privilege **Machine Credential**, and Limit set to one canary.
 
-**Giới hạn kết luận:** hai nơi có thể khác đường network, host-key trust và credential dù cùng EE. `REMOTE_VERIFY_OK` chỉ đạt khi managed node thực sự đáp ứng điều kiện; nếu không, xem đó là lỗi môi trường/kết nối/target cần phân loại, không tự sửa EE.
+**Limit of conclusions:** local and AWX may differ in network paths, host-key trust, and credentials even with the same EE. `REMOTE_VERIFY_OK` succeeds only when the managed node meets its requirements; failures there indicate environment, connectivity, or target issues to classify rather than blindly editing the EE.
 
-## 11. Kiểm soát bảo mật và thay đổi
+## 11. Security and Change Controls
 
-### 11.1. Không đưa bí mật vào image hoặc repository
+### 11.1. Never Put Secrets Inside Images or Repositories
 
-| Dữ liệu | Nơi quản lý phù hợp | Không làm |
+| Data | Proper Place to Manage | Never Do |
 |---|---|---|
-| Git credential | SCM Credential của AWX hoặc Git client credential manager | Commit token/password vào repo |
-| Registry credential | Registry Credential hoặc secret store của CI | Ghi password trong Containerfile |
-| SSH private key | AWX Machine Credential hoặc SSH agent/mount runtime | `COPY` key vào EE |
-| Vault password | Vault Credential/password client | Nhúng mật khẩu mở Vault vào Git/EE |
-| Cloud token/IAM | Workload identity/Cloud credential, quyền tối thiểu | Cấp Administrator cho job chỉ đọc |
-| Inventory/hostvars | Inventory được quản trị, phân quyền | Đưa password bản rõ vào vars |
-| Log Job/CI | Kho kiểm toán có RBAC và retention | Upload nguyên output có secret lên ticket công khai |
+| Git credential | AWX SCM Credential or Git credential manager | Commit tokens/passwords into repo |
+| Registry credential | Registry Credential or CI secret store | Hardcode passwords in Containerfile |
+| SSH private key | AWX Machine Credential or runtime SSH agent/mount | `COPY` keys into EE |
+| Vault password | Vault Credential / password client | Embed Vault password in Git/EE |
+| Cloud token/IAM | Workload identity / least-privilege cloud credential | Grant Administrator to read-only jobs |
+| Inventory/hostvars | Managed, access-controlled Inventory | Put plaintext passwords in vars |
+| Job/CI logs | Audited storage with RBAC and retention | Paste raw secret-containing output in public tickets |
 
-EE là artifact phân phối; **bất cứ ai có quyền pull image có thể kiểm tra layer và filesystem của nó**. Không dùng `RUN rm secret` trong layer sau như biện pháp bảo đảm an toàn cho một secret từng bị `COPY` vào image.
+An EE is a distributable artifact; **anyone permitted to pull the image can inspect every layer and file inside it**. Never rely on `RUN rm secret` in a later layer to secure a secret previously added with `COPY`.
 
-### 11.2. Ranh giới `no_log` và diff
+### 11.2. Boundaries of `no_log` and Diff
 
-Khi mở rộng từ lab read-only sang playbook thực sự render file chứa token, cần dùng `no_log: true` trên task nhận/tiêu thụ secret và `diff: false` ở task có nội dung nhạy cảm. Không `debug` toàn bộ `register` hoặc `hostvars`.
+When expanding from read-only labs to playbooks rendering files with tokens, set `no_log: true` on tasks handling secrets and `diff: false` on sensitive file tasks. Never `debug` full `register` variables or `hostvars`.
 
 ~~~yaml
-# Chỉ là ví dụ cho production role được review, KHÔNG nằm trong lab.
-- name: Render cấu hình có bí mật
+# Illustrative example for a reviewed production role ONLY, NOT in this lab.
+- name: Render configuration with secrets
   ansible.builtin.template:
     src: service-secrets.j2
     dest: /etc/demo-service/secrets.conf
@@ -726,160 +726,159 @@ Khi mở rộng từ lab read-only sang playbook thực sự render file chứa 
   diff: false
 ~~~
 
-`no_log` không mã hóa file trên managed node; filesystem, backup, mode/ACL và audit logs phải được quản lý riêng.
+`no_log` does not encrypt files on managed nodes; filesystems, backups, modes/ACLs, and audit logs must be governed separately.
 
-### 11.3. Khi dùng `--check --diff`
+### 11.3. Using `--check --diff`
 
-Bài lab chỉ đọc không cần check mode để tránh thay đổi. Với playbook tạo file hoặc cài package, quy trình nên là:
+This read-only lab does not need check mode to avoid mutations. For playbooks writing files or installing packages, follow:
 
-1. Kiểm tra scope inventory, git commit và EE digest.
-2. `--syntax-check` và lint/role tests khi có.
-3. Chạy `--check` trên canary với module hỗ trợ; `--diff` chỉ khi không làm lộ secret.
-4. Review thay đổi dự kiến và quyền nâng đặc quyền.
-5. Run thật trên một canary, verify trạng thái và idempotence.
-6. Mở rộng có giám sát và rollback/forward-fix plan.
+1. Verify inventory scope, Git commit, and EE digest.
+2. Run `--syntax-check` and lint/role tests where available.
+3. Run `--check` on a canary for supported modules; use `--diff` only when secrets cannot leak.
+4. Review predicted changes and privilege escalation scope.
+5. Run for real on one canary, verify actual state and idempotence.
+6. Expand rollout with monitoring and a rollback/roll-forward plan.
 
-Không coi check mode thành cam kết không có side effect ở mọi module; đọc tài liệu module và xác minh trên lab khi cần.
+Never treat check mode as a guarantee of zero side effects across every module; consult module docs and verify in a lab when needed.
 
-### 11.4. Phân quyền trong AWX
+### 11.4. Role Separation in AWX
 
-Người tạo EE, người sửa Project, người quản trị Inventory, Credential owner và người được phép Launch Job Template có thể là các vai trò khác nhau. Hạn chế việc operator chỉ có nhiệm vụ kiểm tra lab được phép sửa sang Project/Inventory production hoặc gắn credential quyền rộng.
+EE builders, Project maintainers, Inventory admins, Credential owners, and Job Template operators may be distinct roles. Prevent operators authorized only for lab checks from modifying production Projects/Inventories or attaching overly broad credentials.
 
-Đối với phần `localhost`, không yêu cầu Machine Credential là một ưu điểm: người học có thể thấy rõ **không phải job nào cũng cần SSH key**. Khi chuyển sang remote, credential mới được gắn vào template có phạm vi host rõ.
+Requiring zero Machine Credentials for the `localhost` portion highlights an important principle: **not every job needs SSH keys**. Remote jobs attach credentials strictly scoped to their target templates.
 
-## 12. Troubleshooting: lỗi nào thuộc image, Project, Inventory hay Job?
+## 12. Troubleshooting: Is the Bug in the Image, Project, Inventory, or Job?
 
-| Triệu chứng | Lớp cần kiểm tra | Hướng xử lý |
+| Symptom | Layer to Inspect | Resolution |
 |---|---|---|
-| `ansible-builder` không tạo build context | Definition/schema hoặc phiên bản Builder | Kiểm tra `version: 3` và đường dẫn dependency |
-| Build lỗi `No package matching` | Base image hoặc OS package manager | Kiểm tra RPM/dnf và tên package |
-| `pip` không cài `ansible-core` | Python/version compatibility hoặc package source | Đối chiếu Python của base, core version và PyPI/mirror |
-| Galaxy không tìm được `community.general` version | Galaxy/mirror/network hoặc version | Kiểm tra requirements và repo được phép |
-| `community.general.json_query` không có | Collection chưa vào EE hoặc FQCN sai | `ansible-galaxy collection list` **trong EE** |
-| `No module named jmespath` | Python dependency ở EE | Thêm `jmespath` vào Builder definition, rebuild/push |
-| Local thành công, AWX pull image lỗi | Registry/TLS/credential/network/capacity | Kiểm tra EE resource, execution node và registry auth |
-| Project không thấy `verify.yml` | Sync/SCM revision/đường dẫn repo | Project Update và root playbook |
-| AWX không chọn được host | Inventory thiếu group `ee_lab` hoặc Limit sai | Kiểm tra group `ee_lab` và `localhost` |
-| AWX job có Successful nhưng không có marker | Task bị skip/host không khớp/role không load | Đọc Job Events, Host Summary, template fields |
-| Marker khác giữa local/AWX | Project revision, Extra Vars, role hoặc EE khác | Đối chiếu commit, digest và input |
-| `changed>0` trong bài read-only | Task lạ hoặc callback/mode logic khác | Đọc task changed; sửa nguyên nhân, không ép recap |
-| Remote `UNREACHABLE` | SSH/auth/DNS/firewall/host key | Xác minh remote inventory và Machine Credential |
-| Remote `FAILED` do thiếu Python | Interpreter trên managed node | Chuẩn bị Python target; EE chỉ chứa controller runtime |
-| Log có token/password | Task debug, callback, verbosity, diff | Dừng chia sẻ, khóa truy cập, rotate secret và sửa nguồn lộ |
+| `ansible-builder` fails creating build context | Definition/schema or Builder version | Check `version: 3` and dependency paths |
+| Build fails `No package matching` | Base image or OS package manager | Verify RPM/dnf and package names |
+| `pip` fails installing `ansible-core` | Python/version compatibility or package source | Match base Python, core version, and PyPI/mirror |
+| Galaxy cannot find `community.general` version | Galaxy/mirror/network or version | Check requirements and approved repos |
+| `community.general.json_query` missing | Collection absent from EE or wrong FQCN | Run `ansible-galaxy collection list` **inside EE** |
+| `No module named jmespath` | Missing Python dependency in EE | Add `jmespath` to Builder definition, rebuild/push |
+| Local passes, AWX fails image pull | Registry/TLS/credential/network/capacity | Inspect EE resource, execution node, registry auth |
+| Project cannot find `verify.yml` | Sync/SCM revision/repo path | Check Project Update and root playbook path |
+| AWX selects no hosts | Inventory missing `ee_lab` group or wrong Limit | Inspect `ee_lab` group and `localhost` |
+| AWX job Successful yet lacks marker | Task skipped/no host matched/role not loaded | Inspect Job Events, Host Summary, template fields |
+| Marker differs between local and AWX | Different Project revision, Extra Vars, role, or EE | Compare commit, digest, and inputs |
+| `changed>0` in read-only exercise | Unintended task or callback/mode behavior | Inspect changed task; fix root cause rather than masking recap |
+| Remote `UNREACHABLE` | SSH/auth/DNS/firewall/host key | Check remote inventory and Machine Credential |
+| Remote `FAILED` missing Python | Managed node interpreter | Provision Python on target; EE only holds controller runtime |
+| Logs show token/password | `debug` task, callback, verbosity, diff | Stop sharing, restrict access, rotate secret, fix leak |
 
-### 12.1. Cây quyết định xử lý sự cố
+### 12.1. Troubleshooting Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Job thất bại hoặc marker không đúng"] --> B{"Image pull / start thành công?"}
-    B -->|Không| C["Registry, EE config, execution node"]
-    B -->|Có| D{"Project đúng commit/playbook?"}
-    D -->|Không| E["Git/SCM Sync và playbook path"]
-    D -->|Có| F{"Inventory có host phù hợp?"}
-    F -->|Không| G["Group ee_lab, localhost, Limit"]
-    F -->|Có| H{"Module/filter được tìm thấy?"}
-    H -->|Không| I["Collection + Python package trong EE"]
-    H -->|Có| J{"Assertion và CONTRACT_OK đạt?"}
-    J -->|Không| K["Input, Extra Vars, role logic"]
-    J -->|Có| L["Đối chiếu digest/revision, ghi nghiệm thu"]
+    A["Job fails or marker mismatches"] --> B{"Image pull / start succeeded?"}
+    B -->|No| C["Registry, EE config, execution node"]
+    B -->|Yes| D{"Project on right commit/playbook?"}
+    D -->|No| E["Git/SCM Sync and playbook path"]
+    D -->|Yes| F{"Inventory has matching host?"}
+    F -->|No| G["ee_lab group, localhost, Limit"]
+    F -->|Yes| H{"Module/filter found?"}
+    H -->|No| I["Collection + Python package in EE"]
+    H -->|Yes| J{"Assertion and CONTRACT_OK pass?"}
+    J -->|No| K["Inputs, Extra Vars, role logic"]
+    J -->|Yes| L["Cross-check digest/revision, record acceptance"]
 ~~~
 
-**Đừng tăng quyền SSH khi lỗi thực sự là `jmespath` thiếu trong EE.** Đừng rebuild image khi lỗi là Job Template chọn nhầm inventory. Phân loại đúng giảm thời gian xử lý và giữ phạm vi thao tác an toàn.
+**Do not escalate SSH privileges when the real bug is missing `jmespath` in the EE.** Do not rebuild images when the Job Template targeted the wrong inventory. Classifying the layer saves time and keeps permissions tightly bounded.
 
-## 13. Kịch bản kiểm thử nâng cao và đánh giá đạt
+## 13. Advanced Test Scenarios and Evaluation Criteria
 
-### 13.1. Kịch bản tích cực
+### 13.1. Positive Scenarios
 
-| Kịch bản | Đầu vào/thao tác | Kết quả cần |
+| Scenario | Inputs / Action | Expected Result |
 |---|---|---|
-| Build image từ definition | Chốt bản core/runner/collection/SDK | Build thành công và có metadata |
-| Smoke image | `ansible --version`, collection list, import jmespath | Đúng dependency |
-| Local run 1 | `verify.yml` với localhost trong EE | `CONTRACT_OK`, `changed=0` |
-| Local run 2 | Lặp lại không đổi input | Cùng marker, `changed=0` |
-| AWX Job 1 | Cùng Git revision, image digest, input | `CONTRACT_OK`, `changed=0` |
-| AWX Job 2 | Relaunch cùng cấu hình hiệu lực | Cùng marker và các assertion |
-| Remote canary (tùy chọn) | SSH lab host, cùng EE | `REMOTE_VERIFY_OK` hoặc lỗi được phân loại rõ |
+| Build image from definition | Pin core/runner/collection/SDK | Build succeeds with metadata |
+| Smoke-test image | `ansible --version`, collection list, import `jmespath` | Expected dependencies present |
+| Local run 1 | `verify.yml` against localhost inside EE | `CONTRACT_OK`, `changed=0` |
+| Local run 2 | Repeat with identical inputs | Same marker, `changed=0` |
+| AWX Job 1 | Same Git revision, image digest, inputs | `CONTRACT_OK`, `changed=0` |
+| AWX Job 2 | Relaunch with identical effective config | Same marker and assertions |
+| Remote canary (optional) | SSH lab host, same EE | `REMOTE_VERIFY_OK` or properly classified error |
 
-### 13.2. Kịch bản âm tính có chủ đích
+### 13.2. Intentional Negative Scenarios
 
-Chỉ làm **trên lab** và tránh ghi đè artifact chuẩn:
+Run **only in the lab** and avoid overwriting standard artifacts:
 
-- Thay `release: v1` thành `v2` trong branch thử mà assertion chưa đổi: role phải **FAIL**, chứng minh test có hiệu lực. Sau đó cập nhật hợp đồng theo change request hợp lệ.
-- Bỏ collection khỏi image thử: Job phải lỗi plugin/collection.
-- Bỏ `jmespath` khỏi image thử: Job phải lỗi dependency ở controller.
-- Đổi Inventory group ở AWX thành `not_ee_lab`: job không chạy role; phải bị nghiệm thu từ chối dù Job có thể không báo failed.
-- Trỏ Project sang commit khác: marker hoặc revision phải được đánh dấu không khớp với biên bản.
-- Repush cùng tag `v1` trỏ tới image khác (chỉ trong **registry lab tạm**): digest đổi; chứng minh vì sao dùng digest quan trọng.
+- Change `release: v1` to `v2` on a test branch without updating the assertion: the role must **FAIL**, proving the check is active. Then update the contract via a valid change request.
+- Omit the collection from a test image: Job must fail on missing plugin/collection.
+- Omit `jmespath` from a test image: Job must fail on missing controller dependency.
+- Rename the AWX Inventory group to `not_ee_lab`: job skips the role; acceptance review must reject it even if AWX did not mark the job failed.
+- Point the Project to a different commit: marker or revision must be flagged as mismatched against the log record.
+- Repush the same `v1` tag pointing to a different image (strictly in a **temporary lab registry**): digest changes, demonstrating why digest pinning matters.
 
-**Không sử dụng bí mật thật cho negative tests**, không cố tình tạo lỗi trên Project/Registry production.
+**Never use real secrets in negative tests**, and never induce faults on production Projects or Registries.
 
-### 13.3. Thang chấm điểm thực hành (100 điểm)
+### 13.3. Practice Grading Rubric (100 Points)
 
-| Nội dung | Điểm | Bằng chứng |
+| Criterion | Points | Evidence |
 |---|---:|---|
-| Repository và playbook/role đúng cấu trúc | 15 | Các tệp từ Git commit được review |
-| Builder v3 và dependencies chính xác | 20 | Definition + build context/image |
-| Smoke test EE | 15 | Version/collection/SDK được kiểm tra |
-| Chạy Navigator local hai lần | 15 | Marker trùng, `changed=0` |
-| Đăng ký AWX Project/Inventory/EE/Job Template | 15 | Các object và Job Details |
-| Đối chiếu kết quả + Git SHA + digest | 10 | Bảng nghiệm thu có dữ kiện thật |
-| Bảo mật và phân quyền | 5 | Không có secret trong Git/EE/log |
-| Troubleshooting và giải thích ranh giới | 5 | Phân biệt image/Project/Inventory/credential |
+| Repository and playbook/role structure | 15 | Files from reviewed Git commit |
+| Builder v3 definition and accurate dependencies | 20 | Definition + build context/image |
+| EE smoke test | 15 | Version/collection/SDK verified |
+| Two local Navigator runs | 15 | Matching marker, `changed=0` |
+| AWX Project/Inventory/EE/Job Template setup | 15 | Objects and Job Details |
+| Result + Git SHA + digest cross-verification | 10 | Acceptance table with real evidence |
+| Security and least privilege | 5 | Zero secrets in Git/EE/logs |
+| Troubleshooting and boundary explanation | 5 | Distinguishing image/Project/Inventory/credential |
 
-**Ngưỡng đề xuất:** từ 80/100 và **không có lỗi bảo mật nghiêm trọng**. Nếu Job thành công nhưng không có marker hoặc không có host chạy, mục nghiệm thu phải đánh giá fail; không được cộng điểm vì giao diện màu xanh.
+**Recommended threshold:** 80/100 or higher with **zero critical security defects**. If a Job succeeds without emitting the marker or running on a host, mark that criterion failed; never award credit just for a green UI icon.
 
-## 14. Bài tập giao nộp cho người học
+## 14. Student Deliverable Assignment
 
-**Bối cảnh:** Nhóm cần phát hành một EE chung cho playbook kiểm tra ứng dụng trước khi mở rộng Ansible tới Linux, Windows và cloud. Nhân sự mới được giao chứng minh local và AWX chạy cùng automation artifact.
+**Scenario:** Your team needs a shared EE for application verification playbooks before expanding Ansible to Linux, Windows, and cloud targets. As a new engineer, you must prove local runs and AWX execute the same automation artifact.
 
-### Nhiệm vụ
+### Tasks
 
-1. Giải thích EE khác Docker image ứng dụng, virtualenv Python và managed node như thế nào.
-2. Tạo repository theo mục 3, chuẩn bị `verify.yml` và role `contract_check`.
-3. Xác định vì sao `community.general.json_query` cần cả collection `community.general` và thư viện Python `jmespath`.
-4. Tạo `collections/requirements.yml` khóa phiên bản collection.
-5. Viết `execution-environment.yml` schema 3, chọn base, core, runner, Python SDK và OS package.
-6. Chạy `ansible-builder create`; đọc build context thay vì sửa Dockerfile đã sinh.
-7. Build image `localhost/ansible-ee-lab:v1`, xem metadata, kiểm tra `ansible --version` và filter dependency.
-8. Chạy `ansible-navigator run` hai lần với cùng local inventory; ghi marker và recap.
-9. Commit mã, ghi Git SHA thực tế và đẩy tới Git server được phép.
-10. Push image vào registry được AWX đọc được, ghi digest thực tế của artifact.
-11. Tạo Execution Environment, Project, Inventory group `ee_lab`/`localhost` và Job Template trong AWX.
-12. Launch Job, đối chiếu SCM revision, EE image, Inventory/Limit, Extra Vars và marker.
-13. Điền bảng nghiệm thu với **dữ kiện của hai Job thật**, không sao chép kết quả minh họa trong tài liệu.
-14. Thực hiện một negative test trong lab để chứng minh dependency không thể thiếu; phục hồi image chuẩn.
-15. Nếu có Linux lab, tạo `verify-remote.yml`, cấp Machine Credential theo quyền tối thiểu và so sánh nguyên nhân lỗi local/remote.
-16. Lập checklist an toàn khi chuyển sang production, bao gồm Vault, `no_log`, `--check --diff`, canary, RBAC và rollback.
+1. Explain how an EE differs from an application Docker image, a Python virtualenv, and a managed node.
+2. Create the repository per section 3, including `verify.yml` and role `contract_check`.
+3. Explain why `community.general.json_query` requires both the `community.general` collection and the `jmespath` Python library.
+4. Create `collections/requirements.yml` pinning the collection version.
+5. Write `execution-environment.yml` schema 3, choosing base image, core, runner, Python SDK, and OS packages.
+6. Run `ansible-builder create`; inspect the build context without hand-editing the generated Dockerfile.
+7. Build `localhost/ansible-ee-lab:v1`, inspect metadata, and test `ansible --version` and filter dependencies.
+8. Run `ansible-navigator run` twice with the local inventory; record markers and recaps.
+9. Commit code, record the real Git SHA, and push to an authorized Git server.
+10. Push the image to a registry readable by AWX and record the artifact's real digest.
+11. Create the Execution Environment, Project, `ee_lab`/`localhost` Inventory, and Job Template in AWX.
+12. Launch the Job and cross-verify SCM revision, EE image, Inventory/Limit, Extra Vars, and marker.
+13. Fill out the acceptance table with **facts from both real runs**, never copying illustrative placeholders.
+14. Run one negative test in the lab proving a dependency is required; restore the standard image afterward.
+15. If you have a Linux lab node, create `verify-remote.yml`, attach a least-privilege Machine Credential, and compare local vs remote failure modes.
+16. Draft a production readiness checklist covering Vault, `no_log`, `--check --diff`, canary, RBAC, and rollback.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao cần Git commit và EE digest, thay vì chỉ chụp ảnh Job Template?
-- Nếu local và AWX dùng cùng image nhưng khác Inventory, có được kết luận cùng một phép thử không?
-- `localhost` trong `connection: local` ở AWX nằm ở đâu?
-- Nếu `ansible-playbook` chạy trực tiếp trên laptop thành công mà `ansible-navigator` trong EE thất bại, cần nghi ngờ điều gì?
-- Vì sao kiểm tra `community.general.json_query` thực sự có ích cho việc kiểm chứng dependency?
-- Có nên lưu SSH key hoặc mật khẩu Vault trong các layer image EE không?
-- Vì sao một Job màu xanh nhưng không có marker `CONTRACT_OK` không đạt bài?
-- Vì sao cùng `changed=0` chưa chứng minh playbook cấu hình production idempotent?
-- Khi chạy `verify-remote.yml`, SDK/Python nào nằm trong EE và Python nào nằm trên managed node?
-- Rollback EE digest có tự rollback thay đổi file đã được Ansible áp dụng lên máy không?
+- Why record both Git commit and EE digest instead of taking a screenshot of the Job Template?
+- If local and AWX use the same image with different Inventories, can you claim it was the same test?
+- Where does `localhost` under `connection: local` execute inside AWX?
+- If `ansible-playbook` passes directly on your laptop while `ansible-navigator` inside the EE fails, what should you suspect?
+- Why is testing `community.general.json_query` genuinely useful for dependency verification?
+- Should SSH keys or Vault passwords ever be baked into EE image layers?
+- Why does a green Job missing the `CONTRACT_OK` marker fail the exercise?
+- Why doesn't `changed=0` here prove production configuration playbooks are idempotent?
+- When running `verify-remote.yml`, which SDK/Python lives inside the EE and which Python lives on the managed node?
+- Does rolling back an EE digest automatically revert files Ansible already changed on machines?
 
-**Tiêu chí hoàn thành:** có image EE được build và kiểm tra, Job Navigator và AWX từ cùng source/digest/input, marker và assertion khớp, không chứa bí mật, có báo cáo đối chiếu và hiểu giới hạn của kết luận.
+**Completion criteria:** EE image built and tested, Navigator and AWX Jobs run from matching source/digest/inputs, marker and assertions match, zero secrets exposed, comparison report completed, and limits of conclusions understood.
 
-## 15. Kết luận và tài liệu chính thức
+## 15. Conclusion and Official Documentation
 
-**Execution Environment là đơn vị đóng gói controller runtime; Job Template là cách nền tảng điều khiển chọn playbook, Inventory, EE và credential để chạy.** Dùng cả hai giúp nhóm phân phối automation có kiểm soát giữa máy developer, CI và AWX/Automation Controller.
+**An Execution Environment packages the controller runtime; a Job Template is how the control platform binds playbook, Inventory, EE, and credentials to run.** Together they let teams distribute reproducible automation across developer workstations, CI, and AWX/Automation Controller.
 
-Muốn khẳng định “chạy cùng nội dung”, phải đối chiếu **Git revision, EE image digest, playbook/role, Inventory/Extra Vars và kết quả kiểm chứng**. Không cần stdout giống từng byte, nhưng phải xác minh task đã thật sự chạy và đạt desired assertion. Bài lab read-only cho phép quan sát điều này mà không cần quyền SSH production; bài mở rộng từ xa giúp thấy rõ ranh giới giữa controller và managed node.
+To prove "running the same content," verify **Git revision, EE image digest, playbook/role, Inventory/Extra Vars, and verification outputs**. Byte-for-byte stdout equality is unnecessary, yet you must confirm tasks actually ran and met desired assertions. The read-only lab lets you observe this without production SSH access; the optional remote extension clarifies the boundary between controller and managed nodes.
 
-**Nguồn tài liệu chính thức để đối chiếu khi triển khai:**
+**Official documentation references for deployment:**
 
-- [Ansible Builder — Execution environment definition](https://docs.ansible.com/projects/builder/en/latest/definition/): schema v3, base image, dependencies và build options.
-- [Ansible Builder — CLI usage](https://docs.ansible.com/projects/builder/en/latest/usage/): `ansible-builder create`, `build`, tag và container runtime.
-- [Ansible Community — Building your first EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/build_execution_environment.html): ví dụ Builder v3.
-- [Ansible Community — Running your EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_execution_environment.html): chạy bằng `ansible-navigator` trên localhost và remote target.
-- [Ansible Navigator — Settings](https://docs.ansible.com/projects/navigator/settings/): `--ee`, `--eei`, `--mode` và image pull policy.
-- [AWX — Execution Environments](https://docs.ansible.com/projects/awx/en/24.6.1/userguide/execution_environments.html): đăng ký image và credential registry.
-- [AWX — Job Templates](https://docs.ansible.com/projects/awx/en/24.6.1/userguide/job_templates.html): liên kết Project, Inventory, Playbook, EE và Credential.
-- [Ansible — community.general.json_query](https://docs.ansible.com/projects/ansible/latest/collections/community/general/json_query_filter.html): filter và yêu cầu `jmespath` ở controller.
-
+- [Ansible Builder — Execution environment definition](https://docs.ansible.com/projects/builder/en/latest/definition/): schema v3, base images, dependencies, and build options.
+- [Ansible Builder — CLI usage](https://docs.ansible.com/projects/builder/en/latest/usage/): `ansible-builder create`, `build`, tagging, and container runtimes.
+- [Ansible Community — Building your first EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/build_execution_environment.html): Builder v3 examples.
+- [Ansible Community — Running your EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_execution_environment.html): running with `ansible-navigator` against localhost and remote targets.
+- [Ansible Navigator — Settings](https://docs.ansible.com/projects/navigator/settings/): `--ee`, `--eei`, `--mode`, and image pull policies.
+- [AWX — Execution Environments](https://docs.ansible.com/projects/awx/en/24.6.1/userguide/execution_environments.html): registering images and registry credentials.
+- [AWX — Job Templates](https://docs.ansible.com/projects/awx/en/24.6.1/userguide/job_templates.html): linking Projects, Inventories, Playbooks, EEs, and Credentials.
+- [Ansible — community.general.json_query](https://docs.ansible.com/projects/ansible/latest/collections/community/general/json_query_filter.html): filter usage and controller-side `jmespath` requirement.

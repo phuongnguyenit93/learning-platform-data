@@ -1,22 +1,22 @@
-# Nhúng nhiều lần cùng kiểu và dùng AttributeOverride trong JPA
+# Embedding the Same Type Multiple Times and Using AttributeOverride in JPA
 
-Trong **Jakarta Persistence (JPA)**, không phải kiểu dữ liệu nào lưu xuống cơ sở dữ liệu cũng cần có một bảng và một định danh riêng. Nhiều giá trị thuộc về entity như địa chỉ, khoảng thời gian, thông số kích thước hoặc số tiền có thể được đóng gói thành **value type** bằng `@Embeddable`, sau đó được nhúng vào entity bằng `@Embedded`.
+In **Jakarta Persistence (JPA)**, not every data type stored in the database needs its own table and identifier. Many values belonging to an entity—such as addresses, date ranges, dimensions, or monetary amounts—can be encapsulated as **value types** with `@Embeddable` and embedded into an entity with `@Embedded`.
 
-Vấn đề thường xuất hiện khi một entity có **hai hoặc nhiều thuộc tính cùng kiểu embeddable**, chẳng hạn đơn hàng có cả **địa chỉ thanh toán** và **địa chỉ giao hàng**. Hai thuộc tính Java đều dùng `Address`, nhưng dữ liệu của chúng cần nằm ở **các cột khác nhau** trong cùng bảng. `@AttributeOverride` và `@AttributeOverrides` cho phép xác định ánh xạ cột riêng cho từng vị trí nhúng.
+A common issue arises when an entity has **two or more attributes of the same embeddable type**, such as an order having both a **billing address** and a **shipping address**. Both Java attributes use `Address`, yet their data must reside in **different columns** within the same table. `@AttributeOverride` and `@AttributeOverrides` allow specifying separate column mappings for each embedding site.
 
-Bài học tập trung vào cách một kiểu giá trị có thể được tái sử dụng, cách ánh xạ các thuộc tính lặp lại mà không bị trùng cột và những điểm cần lưu ý khi truy vấn, cập nhật hoặc thay đổi cấu trúc database.
+This lesson focuses on how a value type can be reused, how to map repeated attributes without column collisions, and what to watch out for when querying, updating, or changing database structure.
 
-## 1. Tại sao cần nhúng cùng một kiểu nhiều lần?
+## 1. Why Embed the Same Type Multiple Times?
 
-Giả sử hệ thống bán hàng có bảng `purchase_orders`, mỗi đơn hàng phải lưu hai địa chỉ:
+Suppose an e-commerce system has a `purchase_orders` table, and each order must store two addresses:
 
-- **Billing address:** địa chỉ dùng trên hóa đơn.
-- **Shipping address:** địa chỉ nơi giao hàng.
+- **Billing address:** the address used on the invoice.
+- **Shipping address:** the destination address for delivery.
 
-Cả hai địa chỉ đều gồm đường, thành phố, mã bưu chính và mã quốc gia. Viết các thuộc tính phẳng trong entity sẽ dẫn tới việc nhân đôi mã:
+Both addresses consist of street, city, postal code, and country code. Writing flat attributes directly in the entity leads to code duplication:
 
 ~~~java
-// Hình thức không dùng embeddable, chỉ để thấy sự lặp lại.
+// Non-embeddable form, shown only to illustrate duplication.
 private String billingStreet;
 private String billingCity;
 private String billingPostalCode;
@@ -28,7 +28,7 @@ private String shippingPostalCode;
 private String shippingCountryCode;
 ~~~
 
-Mỗi địa chỉ là một **cụm giá trị có ý nghĩa nghiệp vụ**, vì vậy có thể gom thành một kiểu `Address`:
+Each address is a **domain-meaningful group of values**, so it can be unified into an `Address` type:
 
 ~~~text
                           PurchaseOrder
@@ -42,22 +42,22 @@ Mỗi địa chỉ là một **cụm giá trị có ý nghĩa nghiệp vụ**, v
                    - countryCode         - countryCode
                         \               /
                          \             /
-                  purchase_orders (một bảng)
-                  billing_* và shipping_* columns
+                  purchase_orders (one table)
+                  billing_* and shipping_* columns
 ~~~
 
-Entity giữ hai đối tượng `Address` khác nhau, nhưng cả hai được ánh xạ vào những nhóm cột thuộc **cùng một dòng** của `purchase_orders`.
+The entity holds two distinct `Address` objects, yet both map to column groups in **the same row** of `purchase_orders`.
 
-Đây là **composition theo kiểu giá trị**:
+This is **value-type composition**:
 
-- `PurchaseOrder` là entity, có `@Id` và vòng đời persistence.
-- `Address` là embeddable, không có định danh entity độc lập.
-- Một instance `Address` thường có ý nghĩa thông qua entity và vị trí chứa nó.
-- Không tự sinh bảng `address` hoặc khóa ngoại `address_id` chỉ vì có `@Embedded`.
+- `PurchaseOrder` is an entity, with `@Id` and a persistence lifecycle.
+- `Address` is an embeddable, with no independent entity identity.
+- An `Address` instance derives its meaning from the entity and field holding it.
+- No `address` table or `address_id` foreign key is created solely because of `@Embedded`.
 
-## 2. Định nghĩa một kiểu giá trị bằng @Embeddable
+## 2. Defining a Value Type with @Embeddable
 
-Tạo lớp `Address`:
+Create the `Address` class:
 
 ~~~java
 package com.example.shop.domain;
@@ -82,7 +82,7 @@ public class Address {
     private String countryCode;
 
     protected Address() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public Address(
@@ -133,23 +133,23 @@ public class Address {
 }
 ~~~
 
-Các chi tiết cần hiểu:
+Details to understand:
 
-| Khai báo | Chức năng |
+| Declaration | Purpose |
 | --- | --- |
-| `@Embeddable` | Khai báo kiểu Java được nhúng như một thành phần giá trị của entity/embeddable khác |
-| `@Column` | Khai báo mapping cột mặc định cho thuộc tính của kiểu giá trị |
-| Constructor không tham số | Để JPA provider có thể tạo instance khi đọc dữ liệu |
-| Không có `@Id` | `Address` không có entity identity riêng trong mô hình này |
-| `equals()` và `hashCode()` theo trường | Diễn đạt ngữ nghĩa **value equality**: hai địa chỉ có cùng giá trị thì bằng nhau |
+| `@Embeddable` | Declares a Java type to be embedded as a value component of another entity/embeddable |
+| `@Column` | Declares default column mappings for attributes of the value type |
+| No-arg constructor | Allows the JPA provider to instantiate objects when reading data |
+| No `@Id` | `Address` has no separate entity identity in this model |
+| Field-based `equals()` and `hashCode()` | Expresses **value equality**: two addresses with the same values are equal |
 
-Ví dụ viết trên dùng **field access**, vì các annotation mapping được đặt trên trường. JPA truy cập những trường này khi cần materialize và theo dõi giá trị. Từ bên ngoài, API chỉ cung cấp getter và constructor; khi muốn sửa địa chỉ, ứng dụng có thể tạo một `Address` mới rồi thay toàn bộ value object.
+The code above uses **field access**, because mapping annotations are placed on fields. JPA accesses these fields when materializing and tracking values. Externally, the API exposes only getters and a constructor; when modifying an address, the application can construct a new `Address` and replace the entire value object.
 
-Lưu ý: lớp ví dụ không dùng `final` cho các trường lưu trữ vì muốn giữ khả năng làm việc theo cách phổ biến, portable với JPA provider. “Value object” ở đây nói đến **vai trò miền nghiệp vụ**; không bắt buộc mọi embeddable phải là Java record hoặc bất biến tuyệt đối ở tầng triển khai.
+Note: the sample class does not mark stored fields as `final` in order to stay broadly compatible and portable across JPA providers. "Value object" here refers to its **domain role**; not every embeddable has to be a Java record or strictly immutable at the implementation layer.
 
-## 3. Vì sao chỉ khai báo hai @Embedded là chưa đủ?
+## 3. Why Declaring Two @Embedded Fields Is Not Enough
 
-Giả sử entity có cấu trúc ban đầu:
+Suppose the entity initially looks like:
 
 ~~~java
 @Entity
@@ -166,7 +166,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Ở mức Java, hai trường `billingAddress` và `shippingAddress` hoàn toàn khác nhau. Nhưng theo mapping của `Address`, mỗi instance đều có các thuộc tính `street`, `city`, `postalCode`, `countryCode` và các tên cột mặc định là:
+At the Java level, `billingAddress` and `shippingAddress` are completely separate fields. However, per `Address`'s mapping, each instance has attributes `street`, `city`, `postalCode`, and `countryCode` with default column names:
 
 ~~~text
 Address:
@@ -176,23 +176,23 @@ Address:
     countryCode  -> country_code
 ~~~
 
-Nếu cả hai vị trí nhúng đều dùng nguyên tên cột đó, provider có thể gặp **ánh xạ trùng cột** trong cùng bảng:
+If both embedding sites use those same column names, the provider can encounter **duplicate column mappings** in the same table:
 
 ~~~text
 billingAddress.street  ----\
-                            >---- column street     (trùng)
+                            >---- column street     (duplicate)
 shippingAddress.street ----/
 
 billingAddress.city    ----\
-                            >---- column city       (trùng)
+                            >---- column city       (duplicate)
 shippingAddress.city   ----/
 ~~~
 
-Một số ORM có chiến lược đặt tên mặc định theo đường dẫn thành phần để giảm đụng độ, nhưng không nên để kết quả ánh xạ phụ thuộc ngầm vào chiến lược riêng của provider. Với JPA portable và schema rõ ràng, **khai báo tên cột riêng bằng `@AttributeOverride`** tại từng nơi nhúng.
+Some ORMs have default naming strategies that prepend component paths to reduce collisions, but you should not let mapping results implicitly depend on provider-specific naming strategies. For portable JPA and explicit schemas, **declare distinct column names using `@AttributeOverride`** at each embedding site.
 
-## 4. Dùng @AttributeOverrides cho từng vị trí nhúng
+## 4. Using @AttributeOverrides for Each Embedding Site
 
-Khai báo đầy đủ `PurchaseOrder`:
+Complete declaration of `PurchaseOrder`:
 
 ~~~java
 package com.example.shop.domain;
@@ -317,40 +317,40 @@ public class PurchaseOrder {
 }
 ~~~
 
-Bây giờ cùng một kiểu `Address` được **nhúng hai lần**, nhưng mỗi lần nhúng được ánh xạ vào các cột riêng:
+Now the same `Address` type is **embedded twice**, while each embedding maps to its own columns:
 
-| Thuộc tính trong `Address` | Vị trí `billingAddress` | Vị trí `shippingAddress` |
+| Attribute in `Address` | `billingAddress` site | `shippingAddress` site |
 | --- | --- | --- |
 | `street` | `billing_street` | `shipping_street` |
 | `city` | `billing_city` | `shipping_city` |
 | `postalCode` | `billing_postal_code` | `shipping_postal_code` |
 | `countryCode` | `billing_country_code` | `shipping_country_code` |
 
-Lưu ý cú pháp:
+Syntax notes:
 
-- `@Embedded` đánh dấu vị trí nhúng một value type vào entity.
-- `@AttributeOverride(name = "street", ...)` chọn **thuộc tính Java có tên `street`** bên trong `Address`.
-- `column = @Column(name = "billing_street", ...)` chỉ định cột vật lý dùng riêng tại vị trí nhúng này.
-- `@AttributeOverrides({ ... })` gom nhiều `@AttributeOverride`.
-- Hai khối override độc lập vì chúng đặt trên **hai trường nhúng khác nhau**.
+- `@Embedded` marks the site embedding a value type into the entity.
+- `@AttributeOverride(name = "street", ...)` selects the **Java attribute named `street`** inside `Address`.
+- `column = @Column(name = "billing_street", ...)` specifies the dedicated physical column at this embedding site.
+- `@AttributeOverrides({ ... })` groups multiple `@AttributeOverride` annotations.
+- The two override blocks are independent because they are placed on **two different embedded fields**.
 
-**Tên trong thuộc tính `name` là tên thuộc tính Java, không phải tên cột SQL.** Trong ví dụ, phải ghi `name = "postalCode"` chứ không phải `name = "postal_code"`. Tên SQL thuộc về `@Column(name = "...")`.
+**The value in `name` is the Java attribute name, not the SQL column name.** In this example, you must write `name = "postalCode"`, not `name = "postal_code"`. The SQL column name belongs in `@Column(name = "...")`.
 
-### 4.1. Không phải khai báo lại lớp Address
+### 4.1. No Need to Redeclare the Address Class
 
-Chỉ có **một** định nghĩa `Address`. Không cần tạo hai lớp `BillingAddress` và `ShippingAddress` nếu chúng có cùng cấu trúc và quy tắc giá trị. Sự khác nhau về **vị trí lưu trữ** được thể hiện bằng metadata của entity chứa chúng.
+There is only **one** `Address` definition. There is no need to create `BillingAddress` and `ShippingAddress` classes if they share the same structure and value rules. Differences in **storage location** are expressed via metadata on the containing entity.
 
-Khi nào nên tách hai lớp? Khi billing address và shipping address thực sự có **khác biệt trong luật nghiệp vụ**, thuộc tính hay hành vi, không đơn thuần khác tiền tố cột. Khi đó tách kiểu có thể diễn đạt mô hình miền rõ hơn. `@AttributeOverride` giải quyết bài toán ánh xạ cột, không có nhiệm vụ che giấu các khác biệt nghiệp vụ quan trọng.
+When should you split into two classes? When billing address and shipping address truly have **different business rules**, attributes, or behaviors rather than merely differing column prefixes. In that case, splitting types can express the domain model more clearly. `@AttributeOverride` solves column mapping, not hiding significant domain differences.
 
-### 4.2. Chỉ ghi những override cần thiết?
+### 4.2. Only Writing the Needed Overrides?
 
-Về cú pháp, `@AttributeOverride` có thể chỉ áp dụng cho một hoặc vài thuộc tính; các thuộc tính không override giữ mapping được khai báo trong embeddable hoặc mapping mặc định.
+Syntactically, `@AttributeOverride` can be applied to just one or a few attributes; attributes not overridden keep the mappings declared inside the embeddable or default mappings.
 
-Tuy nhiên, nếu nhúng **hai lần** một embeddable vào **cùng bảng**, mỗi nhóm thuộc tính cần đi tới các cột không xung đột. Vì vậy trong ví dụ này chúng ta override **toàn bộ bốn thuộc tính ở cả hai vị trí** để kết quả trực quan và độc lập với quy tắc đặt tên ngầm của ORM.
+However, if embedding an embeddable **twice** into **the same table**, each group of attributes must map to non-conflicting columns. Therefore, in this example we override **all four attributes at both sites** so the outcome is transparent and independent of implicit ORM naming rules.
 
-## 5. Schema quan hệ tương ứng
+## 5. Corresponding Relational Schema
 
-Với PostgreSQL, bảng tương ứng có thể được chuẩn bị như sau:
+With PostgreSQL, the corresponding table can be prepared as follows:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -368,14 +368,14 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Một bản ghi cụ thể có thể được đọc theo hai nhóm:
+A specific row can be read as two groups:
 
 ~~~text
 purchase_orders
 +----+----------------------+--------------+---------------------+
 | id | billing_city         | shipping_city| ...                 |
 +----+----------------------+--------------+---------------------+
-|  1 | Ho Chi Minh City     | Da Nang      | các cột còn lại    |
+|  1 | Ho Chi Minh City     | Da Nang      | remaining columns   |
 +----+----------------------+--------------+---------------------+
              |                     |
              v                     v
@@ -383,18 +383,18 @@ purchase_orders
       Address(...)            Address(...)
 ~~~
 
-Ở đây:
+Here:
 
-1. **Một dòng `purchase_orders`** ứng với một `PurchaseOrder` có ID.
-2. Mỗi nhóm cột được dùng để tạo một **giá trị `Address`**.
-3. Không tồn tại khóa chính cho từng địa chỉ.
-4. Không cần bảng riêng hoặc foreign key từ đơn hàng tới bảng địa chỉ.
+1. **One `purchase_orders` row** corresponds to one `PurchaseOrder` with an ID.
+2. Each column group is used to construct an **`Address` value**.
+3. No primary key exists for each individual address.
+4. No separate table or foreign key from the order to an address table is needed.
 
-Khi dùng migration, việc đổi tên cột trong annotation không tự sửa database đã triển khai. Nếu trước đây bảng dùng tên khác, phải cập nhật migration/schema tương ứng. `@AttributeOverride` chỉ thay cách **ORM đọc và ghi một cột**; nó không phải lệnh chuyển dữ liệu.
+When using migrations, renaming a column in an annotation does not automatically alter a deployed database. If the table previously used different names, you must update the migration/schema accordingly. `@AttributeOverride` only changes how **the ORM reads and writes a column**; it is not a data-migration command.
 
-## 6. Persist và đọc entity có hai embedded value
+## 6. Persisting and Reading an Entity with Two Embedded Values
 
-Đoạn code sau minh họa ứng dụng Java SE với persistence unit dùng kiểu giao dịch `RESOURCE_LOCAL`; giả định đã cấu hình JPA provider, DataSource/JDBC và schema đúng:
+The following code illustrates a Java SE application with a `RESOURCE_LOCAL` persistence unit; it assumes the JPA provider, DataSource/JDBC, and schema are properly configured:
 
 ~~~java
 Address billing = new Address(
@@ -429,7 +429,7 @@ try {
 }
 ~~~
 
-Provider sử dụng metadata `@AttributeOverride` để tạo lệnh chèn dữ liệu vào đúng cột. SQL minh họa, thứ tự cột thực tế do provider quyết định:
+The provider uses the `@AttributeOverride` metadata to generate an insert statement targeting the right columns. Illustrative SQL (actual column order is determined by the provider):
 
 ~~~sql
 INSERT INTO purchase_orders (
@@ -453,9 +453,9 @@ INSERT INTO purchase_orders (
 );
 ~~~
 
-Với `GenerationType.IDENTITY`, khóa chính có thể được sinh tại thời điểm INSERT theo yêu cầu của cơ sở dữ liệu. Thời điểm SQL chạy không nhất thiết trùng chính xác với lệnh `em.persist()` trong tất cả provider.
+With `GenerationType.IDENTITY`, the primary key may be generated at INSERT time as required by the database. Exact SQL execution timing does not necessarily match the exact `em.persist()` call across all providers.
 
-Khi đọc lại:
+When reading it back:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, 1L);
@@ -469,11 +469,11 @@ if (order != null) {
 }
 ~~~
 
-Kết quả hai giá trị `city` đến từ **hai cột khác nhau**, mặc dù hai getter đều thuộc class `Address`.
+The two `city` values come from **two different columns**, even though both getters belong to the `Address` class.
 
-### 6.1. Cập nhật chỉ một embedded value
+### 6.1. Updating Only One Embedded Value
 
-Bên trong transaction đang hoạt động:
+Inside an active transaction:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, 1L);
@@ -487,19 +487,19 @@ Address replacement = new Address(
 
 order.changeShippingAddress(replacement);
 
-// Khi flush/commit, provider đồng bộ các thay đổi cần thiết
-// của nhóm shipping_* trong cùng dòng purchase_orders.
+// On flush/commit, the provider synchronizes necessary changes
+// for the shipping_* group in the same purchase_orders row.
 ~~~
 
-Lệnh `changeShippingAddress` thay một kiểu giá trị trong managed entity. Không cần gọi `em.persist(replacement)` vì `Address` là **embeddable, không phải entity**.
+Calling `changeShippingAddress` replaces a value type on a managed entity. There is no need to call `em.persist(replacement)` because `Address` is **an embeddable, not an entity**.
 
-Trong mô hình này, một địa chỉ không được quản lý như entity độc lập. Nếu muốn có kho địa chỉ dùng chung, cập nhật một địa chỉ tác động đến nhiều đối tượng cùng tham chiếu, hoặc truy vấn/định danh riêng từng địa chỉ, nên cân nhắc **Address entity với `@ManyToOne` hoặc `@OneToMany`** thay vì embeddable.
+In this model, an address is not managed as an independent entity. If you want a shared address repository where updating one address affects multiple referencing objects, or you need to query/identify individual addresses separately, consider an **`Address` entity with `@ManyToOne` or `@OneToMany`** instead of an embeddable.
 
-## 7. Truy vấn bằng đường dẫn thuộc tính Java
+## 7. Querying Using Java Attribute Paths
 
-JPA Query Language (JPQL) làm việc với **tên entity và tên thuộc tính Java**, không dùng trực tiếp tên cột vật lý do `@AttributeOverride` khai báo.
+JPA Query Language (JPQL) works with **entity names and Java attribute names**, not directly with the physical column names declared by `@AttributeOverride`.
 
-Ví dụ tìm các đơn hàng có địa chỉ giao hàng ở Đà Nẵng:
+For example, finding orders whose shipping address is in Da Nang:
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -514,7 +514,7 @@ List<PurchaseOrder> orders = em.createQuery(
  .getResultList();
 ~~~
 
-Biểu thức `o.shippingAddress.city` được provider ánh xạ sang cột `shipping_city`. Tương tự, `o.billingAddress.city` tương ứng `billing_city`:
+The expression `o.shippingAddress.city` is mapped by the provider to the `shipping_city` column. Similarly, `o.billingAddress.city` corresponds to `billing_city`:
 
 ~~~jpql
 SELECT o
@@ -523,9 +523,9 @@ WHERE o.billingAddress.countryCode = :country
   AND o.shippingAddress.countryCode = :country
 ~~~
 
-Đường dẫn `billingAddress.countryCode` được xác định qua **tên property trong object model**, dù SQL có thể dùng tên `billing_country_code`.
+The path `billingAddress.countryCode` is resolved via **property names in the object model**, even though SQL may use the name `billing_country_code`.
 
-Criteria API cũng truy cập thuộc tính theo đường dẫn:
+The Criteria API also traverses attributes by path:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -544,13 +544,13 @@ List<PurchaseOrder> orders =
     em.createQuery(query).getResultList();
 ~~~
 
-Nếu đã sinh JPA static metamodel, có thể dùng thuộc tính metamodel thay chuỗi để có thêm kiểm tra kiểu lúc biên dịch. Dù viết JPQL hay Criteria, phần SQL cụ thể vẫn do provider xây dựng từ metadata mapping.
+If the JPA static metamodel is generated, metamodel attributes can be used instead of strings for compile-time type safety. Whether written in JPQL or Criteria, the actual SQL is built by the provider from the mapping metadata.
 
-## 8. Khi nhúng lồng nhau: dùng đường dẫn với dấu chấm
+## 8. Nested Embedding: Using Dot-Separated Paths
 
-`@AttributeOverride` không chỉ áp dụng với thuộc tính trực tiếp. Nếu một embeddable chứa **một embeddable khác**, ta có thể override thuộc tính lồng nhau bằng **đường dẫn thuộc tính cách nhau bởi dấu chấm**.
+`@AttributeOverride` applies not only to direct attributes. If an embeddable contains **another embeddable**, you can override nested attributes using **dot-separated attribute paths**.
 
-Ví dụ biến thể độc lập của `Address`, có thêm tọa độ:
+Standalone variant example of `Address` adding coordinates:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -576,14 +576,14 @@ public class GeoPoint {
 }
 ~~~
 
-Giả sử khai báo thêm trong `Address`:
+Suppose `Address` additionally declares:
 
 ~~~java
 @Embedded
 private GeoPoint location;
 ~~~
 
-Khi đó, ở entity chứa `billingAddress`, có thể viết thêm hai override vào cùng khối `@AttributeOverrides`:
+Then, on the entity field holding `billingAddress`, two more overrides can be added into the same `@AttributeOverrides` block:
 
 ~~~java
 @AttributeOverride(
@@ -604,7 +604,7 @@ Khi đó, ở entity chứa `billingAddress`, có thể viết thêm hai overrid
 )
 ~~~
 
-Ở `shippingAddress`, dùng đúng đường dẫn Java nhưng đổi tên cột:
+On `shippingAddress`, use the exact same Java path with different column names:
 
 ~~~java
 @AttributeOverride(
@@ -625,14 +625,14 @@ Khi đó, ở entity chứa `billingAddress`, có thể viết thêm hai overrid
 )
 ~~~
 
-Các đoạn trên là phần **bổ sung vào ví dụ trước**, không phải một phiên bản hoàn chỉnh thay thế class `Address` ở mục 2. Nếu bổ sung `location` vào model thực tế, cần khai báo thêm `@Embedded`, constructor/getter phù hợp và các cột tọa độ trong schema.
+The snippets above are **additions to the earlier example**, not a complete standalone replacement for the `Address` class in section 2. If adding `location` to a real model, you must also add `@Embedded`, appropriate constructors/getters, and the coordinate columns in the schema.
 
-Đường dẫn được diễn giải như sau:
+The path is interpreted as follows:
 
 ~~~text
-billingAddress              (property của PurchaseOrder)
-  -> location               (property @Embedded của Address)
-      -> latitude           (property của GeoPoint)
+billingAddress              (property of PurchaseOrder)
+  -> location               (@Embedded property of Address)
+      -> latitude           (property of GeoPoint)
 
 @AttributeOverride(name = "location.latitude", ...)
                               |
@@ -640,15 +640,15 @@ billingAddress              (property của PurchaseOrder)
                      billing_latitude
 ~~~
 
-Khi đặt `@AttributeOverride` **trên chính thuộc tính `billingAddress`**, đường dẫn bắt đầu **bên trong kiểu Address**, do đó ghi `"location.latitude"`. Nếu đặt override ở cấp **entity class**, đường dẫn phải bao gồm tên thuộc tính nhúng của entity, ví dụ `"billingAddress.location.latitude"`.
+When `@AttributeOverride` is placed **directly on the `billingAddress` attribute**, the path starts **inside the `Address` type**, hence `"location.latitude"`. If the override is placed at the **entity class** level, the path must include the entity's embedded attribute name, e.g., `"billingAddress.location.latitude"`.
 
-Điểm quan trọng: dấu chấm phân tách **tên thuộc tính Java lồng nhau**, không phải schema/table của SQL.
+Key point: dots separate **nested Java attribute names**, not SQL schemas/tables.
 
-## 9. Đặt override trên thuộc tính hay trên class?
+## 9. Placing Overrides on the Attribute or on the Class?
 
-Thông thường, đặt overrides ngay tại **thuộc tính `@Embedded`** dễ nhìn vì mỗi nhóm ánh xạ nằm bên cạnh nơi sử dụng. JPA cũng hỗ trợ khai báo override ở cấp entity class bằng đường dẫn đầy đủ.
+Usually, placing overrides directly on the **`@Embedded` attribute** is clearer because each mapping group sits right next to where it is used. JPA also supports declaring overrides at the entity class level using full paths.
 
-Ví dụ ngắn:
+Short example:
 
 ~~~java
 @Entity
@@ -674,28 +674,28 @@ public class CustomerProfile {
     @Embedded
     private Address workAddress;
 
-    // Những thuộc tính còn lại phải được ánh xạ phù hợp.
+    // Remaining attributes must also be mapped appropriately.
 }
 ~~~
 
-Ví dụ này chỉ cho thấy **cú pháp đường dẫn ở cấp class**; nếu dùng nguyên lớp `Address` trong mục 2 và nhúng hai lần, cần tiếp tục override các thuộc tính khác để tránh trùng cột. Không coi đây là mapping đầy đủ cho bảng `customer_profiles`.
+This example only demonstrates **class-level path syntax**; if reusing the `Address` class from section 2 twice, the remaining attributes must also be overridden to avoid column collisions. Do not treat this as a complete mapping for the `customer_profiles` table.
 
-So sánh:
+Comparison:
 
-| Vị trí khai báo | Giá trị `name` | Cách hiểu |
+| Declaration Location | `name` Value | Interpretation |
 | --- | --- | --- |
-| Trên field `billingAddress` | `"city"` | Thuộc tính `city` bên trong `Address` |
-| Trên class `PurchaseOrder` | `"billingAddress.city"` | Từ entity đi qua field `billingAddress` rồi tới `city` |
-| Trên field `billingAddress` với embedded lồng nhau | `"location.latitude"` | Từ `Address` qua `location` tới `latitude` |
-| Trên class `PurchaseOrder` với embedded lồng nhau | `"billingAddress.location.latitude"` | Đường dẫn đầy đủ tính từ entity |
+| On `billingAddress` field | `"city"` | `city` attribute inside `Address` |
+| On `PurchaseOrder` class | `"billingAddress.city"` | From entity through `billingAddress` field to `city` |
+| On `billingAddress` field with nested embeddable | `"location.latitude"` | From `Address` through `location` to `latitude` |
+| On `PurchaseOrder` class with nested embeddable | `"billingAddress.location.latitude"` | Full path starting from the entity |
 
-Tránh khai báo nhiều override mâu thuẫn cho cùng một mapping tại các vị trí khác nhau; chọn một phong cách rõ ràng cho mỗi entity.
+Avoid declaring conflicting overrides for the same mapping at different locations; pick one consistent style per entity.
 
-## 10. @AttributeOverride không thay thế @AssociationOverride
+## 10. @AttributeOverride Does Not Replace @AssociationOverride
 
-`@AttributeOverride` dùng để thay đổi **mapping cột của thuộc tính cơ bản** hoặc thuộc tính cơ bản nằm sâu trong embedded value. Nếu một embeddable chứa **quan hệ tới entity khác** bằng `@ManyToOne` hoặc `@OneToOne`, việc thay đổi cột join cần dùng **`@AssociationOverride`**.
+`@AttributeOverride` is used to change the **column mapping of basic attributes** or basic attributes nested inside embedded values. If an embeddable contains an **association to another entity** via `@ManyToOne` or `@OneToOne`, changing its join column requires **`@AssociationOverride`**.
 
-Ví dụ tách biệt:
+Separate example:
 
 ~~~java
 @Embeddable
@@ -709,7 +709,7 @@ public class ContactLocation {
 }
 ~~~
 
-Nếu một entity nhúng `ContactLocation` tại hai vị trí, mỗi vị trí muốn có khóa ngoại riêng:
+If an entity embeds `ContactLocation` at two sites and each needs its own foreign key:
 
 ~~~java
 @Embedded
@@ -727,25 +727,25 @@ private ContactLocation billingLocation;
 private ContactLocation shippingLocation;
 ~~~
 
-Trong trường hợp này, `Country` là một entity có định danh, còn `ContactLocation` là embeddable. `billing_country_id` và `shipping_country_id` là các **foreign-key column** do quan hệ entity sử dụng.
+In this case, `Country` is an entity with an identifier, while `ContactLocation` is an embeddable. `billing_country_id` and `shipping_country_id` are the **foreign-key columns** used by the entity association.
 
-| Nhu cầu | Annotation phù hợp |
+| Need | Appropriate Annotation |
 | --- | --- |
-| Đổi tên cột `Address.city` | `@AttributeOverride` + `@Column` |
-| Đổi tên cột lồng `Address.location.latitude` | `@AttributeOverride` với `name` dạng đường dẫn |
-| Đổi cột join cho `ContactLocation.country` | `@AssociationOverride` + `@JoinColumn` |
-| Đổi tên bảng cho entity `Country` | Xem mapping `@Table` của entity, không dùng `@AttributeOverride` |
+| Rename `Address.city` column | `@AttributeOverride` + `@Column` |
+| Rename nested `Address.location.latitude` column | `@AttributeOverride` with dot-path `name` |
+| Change join column for `ContactLocation.country` | `@AssociationOverride` + `@JoinColumn` |
+| Rename table for `Country` entity | See entity's `@Table` mapping, not `@AttributeOverride` |
 
-## 11. Mức độ ưu tiên giữa mapping mặc định và override
+## 11. Precedence Between Default Mapping and Overrides
 
-Giả sử `Address` có:
+Suppose `Address` has:
 
 ~~~java
 @Column(name = "postal_code", length = 20, nullable = false)
 private String postalCode;
 ~~~
 
-Tại vị trí nhúng:
+At the embedding site:
 
 ~~~java
 @AttributeOverride(
@@ -758,19 +758,19 @@ Tại vị trí nhúng:
 )
 ~~~
 
-Ánh xạ áp dụng cho trường này tại `shippingAddress` sử dụng tên cột `shipping_zip` và thông số được khai báo ở `@Column` mới. Một vị trí nhúng khác không override `postalCode` sẽ vẫn sử dụng mapping từ `Address` (hoặc cơ chế mặc định theo provider nếu không có annotation cột).
+The mapping applied to this field at `shippingAddress` uses column name `shipping_zip` and the parameters declared in the new `@Column`. Another embedding site that does not override `postalCode` will continue using the mapping from `Address` (or the provider's default mechanism if no column annotation is present).
 
-**Không nên giả định chỉ có thuộc tính `name` trong `@Column` được thay đổi còn mọi tùy chọn khác tự động kế thừa như mong muốn.** Khi override cột, hãy nêu rõ những thuộc tính quan trọng cho schema như `nullable`, `length`, `precision`, `scale`, khả năng insert/update nếu mô hình yêu cầu.
+**Do not assume only the `name` attribute of `@Column` is changed while all other options are automatically inherited as expected.** When overriding a column, explicitly specify schema-critical attributes such as `nullable`, `length`, `precision`, `scale`, and insertable/updatable flags if the model requires them.
 
-Điều này quan trọng nếu cùng một kiểu embeddable được dùng ở các bảng hoặc ngữ cảnh khác nhau, mỗi vị trí có độ dài cột hay ràng buộc riêng. Khi có khác biệt về ý nghĩa nghiệp vụ quá lớn, cân nhắc tách thành các kiểu value object khác nhau.
+This matters when the same embeddable type is used across different tables or contexts, where each site has distinct column lengths or constraints. When domain meanings diverge too far, consider splitting into separate value object types.
 
-## 12. Null, validation và việc thay thế embedded value
+## 12. Null, Validation, and Replacing Embedded Values
 
-### 12.1. Embedded object có thể null không?
+### 12.1. Can an Embedded Object Be Null?
 
-`@Embedded` tự nó không khai báo thuộc tính `optional` tương đương với `@ManyToOne(optional = ...)`. Nếu một địa chỉ là bắt buộc, hãy thiết kế invariant ở tầng nghiệp vụ, dùng validation phù hợp và đặt ràng buộc cột khi cần.
+`@Embedded` itself does not declare an `optional` attribute equivalent to `@ManyToOne(optional = ...)`. If an address is required, enforce invariants at the domain layer, apply appropriate validation, and set column constraints where needed.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Embedded
@@ -779,19 +779,19 @@ Ví dụ:
 private Address shippingAddress;
 ~~~
 
-Với Bean Validation, `@NotNull` kiểm tra bản thân reference và `@Valid` cho phép kiểm tra các ràng buộc khai báo trên những thành phần bên trong `Address`. Đây là một lớp kiểm tra **bổ sung**, không thay cho các `NOT NULL` constraint của database khi cần bảo đảm tính toàn vẹn.
+With Bean Validation, `@NotNull` checks the reference itself and `@Valid` cascades validation to constraints declared on components inside `Address`. This is a **complementary** validation layer, not a replacement for database `NOT NULL` constraints when data integrity must be guaranteed.
 
-Nếu tất cả cột của một embedded value đều `NULL`, cách provider materialize giá trị nhúng có thể cần được cân nhắc khi thiết kế và kiểm thử: có provider trả về `null` thay cho instance chứa toàn bộ thuộc tính `null`. Tránh dựa vào “embedded object luôn được tạo” nếu nhóm cột có thể cùng null.
+If all columns of an embedded value are `NULL`, how the provider materializes the embedded value should be considered during design and testing: some providers return `null` instead of an instance whose attributes are all `null`. Avoid relying on "an embedded object is always instantiated" if the column group can all be null.
 
-### 12.2. Hai vị trí nhúng có độc lập hoàn toàn không?
+### 12.2. Are Two Embedding Sites Completely Independent?
 
-Trong cùng một order, `billingAddress` và `shippingAddress` là **hai thuộc tính khác nhau** có thể chứa hai value object khác nhau. Chúng dùng chung **kiểu Java**, không dùng chung **cột database**.
+Within the same order, `billingAddress` and `shippingAddress` are **two separate attributes** that can hold two different value objects. They share the **Java type**, not **database columns**.
 
-Không nên xây dựng nghiệp vụ dựa vào việc hai thuộc tính có giữ cùng reference Java trong mọi trường hợp hay không. Nếu value object có thể thay đổi trạng thái, dùng chung reference rồi sửa trực tiếp có thể tạo tác dụng phụ khó hiểu. Cách dùng an toàn thường là tạo value object mới và gán riêng vào trường cần thay đổi.
+Do not build business logic depending on whether the two attributes hold the same Java reference in every scenario. If a value object is mutable, sharing a reference and mutating it directly can cause confusing side effects. A safer practice is to create a new value object and assign it specifically to the field being changed.
 
-### 12.3. Thay thế đối tượng và cập nhật cột
+### 12.3. Replacing the Object and Updating Columns
 
-Với entity đang managed:
+With a managed entity:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
@@ -800,28 +800,28 @@ order.changeShippingAddress(
 );
 ~~~
 
-Provider theo dõi sự thay đổi của managed entity và có thể cập nhật những cột tương ứng khi flush/commit. SQL thực tế có thể cập nhật một số hoặc toàn bộ cột của dòng tùy provider, cấu hình và dirty checking; không nên khẳng định mọi provider chỉ cập nhật đúng một cột đã đổi.
+The provider tracks changes on the managed entity and can update the corresponding columns on flush/commit. The actual SQL may update a subset or all columns of the row depending on the provider, configuration, and dirty-checking strategy; do not assume every provider updates only the single modified column.
 
-Không gọi `em.merge(address)`, `em.persist(address)` hay `em.remove(address)` với `Address` vì embeddable không phải entity độc lập.
+Do not call `em.merge(address)`, `em.persist(address)`, or `em.remove(address)` on `Address` because an embeddable is not an independent entity.
 
-## 13. Các lỗi điển hình khi nhúng nhiều lần
+## 13. Typical Errors When Embedding Multiple Times
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| ORM báo cột lặp lại hoặc duplicated column mapping | Hai embedded instances cùng ánh xạ vào `street`, `city`… | Khai báo `@AttributeOverrides` để mỗi vị trí dùng cột riêng |
-| Bảng có `billing_city` và `shipping_city` nhưng query gặp missing column | Mapping đang trỏ tới tên cũ hoặc tên do naming strategy sinh ra | Kiểm tra `@AttributeOverride`, schema và migration |
-| Override không có hiệu lực | `name` dùng tên cột SQL thay vì tên thuộc tính Java | Đổi thành `name="postalCode"`, không dùng `"postal_code"` |
-| Đọc giá trị billing nhưng lại có dữ liệu shipping | Hai nơi vô tình trỏ chung cột | Tách tên cột trên từng `@Embedded` |
-| Bổ sung trường mới vào `Address` và startup thất bại | Trường mới chưa được ánh xạ riêng cho hai nơi nhúng | Bổ sung override và migration cho các cột mới |
-| Dùng `@AttributeOverride` cho quan hệ `@ManyToOne` | Sai loại mapping | Dùng `@AssociationOverride` / `@JoinColumn` |
-| Null address gây lỗi khi truy cập getter | Nhóm cột null hoặc dữ liệu chưa bảo đảm invariant | Kiểm tra validation, ràng buộc DB và cách xử lý null |
-| Sửa địa chỉ mà không ghi xuống DB | Entity detached hoặc thao tác ngoài transaction phù hợp | Truy xuất entity managed và thực hiện thay đổi trong transaction |
-| Thêm override nhưng schema không đổi | Annotation không tự áp dụng migration ở database đã triển khai | Chạy migration riêng để tạo/đổi tên cột |
-| Truy vấn JPQL viết `o.shipping_city` | Nhầm thuộc tính Java với tên cột SQL | Dùng `o.shippingAddress.city` |
+| ORM reports repeated column or duplicated column mapping | Both embedded instances map to `street`, `city`, etc. | Declare `@AttributeOverrides` so each site uses distinct columns |
+| Table has `billing_city` and `shipping_city`, but queries hit missing column | Mapping points to old names or naming-strategy-generated names | Check `@AttributeOverride`, schema, and migrations |
+| Override has no effect | `name` uses the SQL column name instead of the Java attribute name | Change to `name="postalCode"`, not `"postal_code"` |
+| Reading billing value returns shipping data | Both sites accidentally point to the same columns | Separate column names on each `@Embedded` |
+| Adding a new field to `Address` fails at startup | The new field is not mapped distinctly for both embedding sites | Add overrides and migrations for the new columns |
+| Using `@AttributeOverride` for a `@ManyToOne` association | Wrong mapping annotation type | Use `@AssociationOverride` / `@JoinColumn` |
+| Null address throws errors when accessing getters | Null column group or unenforced invariants | Check validation, DB constraints, and null-handling rules |
+| Editing address does not persist to DB | Entity is detached or operation runs outside a proper transaction | Retrieve a managed entity and perform changes inside a transaction |
+| Added override, yet schema did not change | Annotations do not apply migrations to an already deployed database | Run a separate migration to add/rename columns |
+| JPQL query writes `o.shipping_city` | Confused Java attribute with SQL column name | Use `o.shippingAddress.city` |
 
-## 14. Tình huống mở rộng: nhúng ba lần cùng kiểu
+## 14. Extended Scenario: Embedding the Same Type Three Times
 
-Giả sử cần thêm **địa chỉ trả hàng** (`returnAddress`) cho đơn hàng. Không cần tạo lớp `ReturnAddress` nếu cấu trúc và ngữ nghĩa vẫn giống `Address`.
+Suppose a **return address** (`returnAddress`) needs to be added to an order. There is no need to create a `ReturnAddress` class if its structure and semantics remain identical to `Address`.
 
 ~~~java
 @Embedded
@@ -862,9 +862,9 @@ Giả sử cần thêm **địa chỉ trả hàng** (`returnAddress`) cho đơn 
 private Address returnAddress;
 ~~~
 
-Đoạn trên là trường **bổ sung vào class `PurchaseOrder`** cùng constructor/accessor tương ứng khi cần. Phía database phải có thêm bốn cột `return_*` tương ứng.
+The snippet above is an **additional field for the `PurchaseOrder` class** along with corresponding constructors/accessors as needed. On the database side, four matching `return_*` columns must be added.
 
-Như vậy, **một kiểu value object** có thể được dùng ba lần trong một entity, mỗi lần có **một nhóm cột độc lập**:
+Thus, **one value object type** can be used three times in a single entity, each with **an independent column group**:
 
 ~~~text
 purchase_orders
@@ -885,13 +885,13 @@ purchase_orders
        returnAddress: Address
 ~~~
 
-Nếu về sau thêm thuộc tính `district` vào `Address`, cần xem xét cả ba nơi nhúng. Việc tái sử dụng kiểu giúp giảm lặp code Java, nhưng **schema ánh xạ vẫn phải đầy đủ tại mỗi vị trí**.
+If a `district` attribute is later added to `Address`, all three embedding sites must be reviewed. Type reuse reduces Java code duplication, yet **mapping schemas must remain complete at every site**.
 
-## 15. Bài tập nhận diện mapping
+## 15. Mapping Identification Exercises
 
-### Bài 1: Kiểm tra tên cột
+### Exercise 1: Checking Column Names
 
-Một entity có:
+An entity has:
 
 ~~~java
 @Embedded
@@ -902,11 +902,11 @@ Một entity có:
 private Address officeAddress;
 ~~~
 
-**Câu hỏi:** JPQL truy cập thành phố văn phòng thế nào?
+**Question:** How does JPQL access the office city?
 
-**Trả lời:** `o.officeAddress.city` nếu alias entity là `o`. Tên `office_city` chỉ được sử dụng ở cấp SQL/mapping vật lý. Nếu entity còn các field nhúng `Address` khác, các cột còn lại cũng cần ánh xạ nhất quán để tránh xung đột.
+**Answer:** `o.officeAddress.city` if the entity alias is `o`. The name `office_city` is used only at the SQL/physical mapping layer. If the entity has other embedded `Address` fields, the remaining columns must also be mapped consistently to avoid collisions.
 
-### Bài 2: Phân biệt attribute và column
+### Exercise 2: Distinguishing Attribute and Column
 
 ~~~java
 @AttributeOverride(
@@ -915,36 +915,36 @@ private Address officeAddress;
 )
 ~~~
 
-**Câu hỏi:** Vì sao đoạn này sai với class `Address` của bài?
+**Question:** Why is this snippet incorrect for the lesson's `Address` class?
 
-**Trả lời:** Thuộc tính Java tên `postalCode`, không phải `postal_code`. Cần ghi `name = "postalCode"`. Đầu `name` của `@Column` mới chứa tên cột vật lý.
+**Answer:** The Java attribute is named `postalCode`, not `postal_code`. It must be written `name = "postalCode"`. The `name` attribute inside `@Column` holds the physical column name.
 
-### Bài 3: Có hai bảng địa chỉ không?
+### Exercise 3: Are There Two Address Tables?
 
-Entity có hai trường `@Embedded Address`, một cho thanh toán và một cho giao hàng.
+An entity has two `@Embedded Address` fields, one for billing and one for shipping.
 
-**Trả lời:** Không tự có hai bảng. Với mapping trong bài, cả hai đều nằm trong bảng `purchase_orders`, ở các nhóm cột khác nhau. Muốn địa chỉ có ID và bảng độc lập thì cần thiết kế entity/quan hệ khác.
+**Answer:** Two tables are not created automatically. With the mapping in this lesson, both reside in the `purchase_orders` table in distinct column groups. If addresses need their own IDs and an independent table, a different entity/relationship design is required.
 
-### Bài 4: Override thuộc tính lồng nhau
+### Exercise 4: Overriding Nested Attributes
 
-Nếu `Address` chứa `@Embedded GeoPoint location`, vậy khi đặt annotation ngay trên `billingAddress`, tên nào dùng để override latitude?
+If `Address` contains `@Embedded GeoPoint location`, when placing the annotation directly on `billingAddress`, what `name` overrides latitude?
 
-**Trả lời:** `name = "location.latitude"`. Nếu đặt override ở class entity, dùng đường dẫn `"billingAddress.location.latitude"`.
+**Answer:** `name = "location.latitude"`. If placing the override on the entity class, use the path `"billingAddress.location.latitude"`.
 
-### Bài 5: Thay đổi shippingAddress
+### Exercise 5: Changing shippingAddress
 
-Một managed `PurchaseOrder` gọi `changeShippingAddress(new Address(...))` trong transaction.
+A managed `PurchaseOrder` invokes `changeShippingAddress(new Address(...))` inside a transaction.
 
-**Trả lời:** JPA có thể phát hiện thay đổi và đồng bộ sang nhóm cột `shipping_*` khi flush/commit. `Address` không cần và không thể được xử lý như entity riêng bằng `persist()`.
+**Answer:** JPA can detect the change and synchronize it to the `shipping_*` column group on flush/commit. `Address` neither needs nor allows handling as a separate entity via `persist()`.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- `@Embeddable` tạo **kiểu giá trị tái sử dụng**; `@Embedded` đặt kiểu giá trị đó vào một vị trí thuộc entity.
-- Một entity được phép nhúng **cùng một kiểu nhiều lần**, ví dụ `billingAddress` và `shippingAddress`.
-- Vì các thành phần nhúng nằm **trong bảng của entity sở hữu**, nhiều lần nhúng cùng kiểu có thể làm tên cột bị trùng.
-- `@AttributeOverride` xác định cột riêng cho **một thuộc tính Java** tại một vị trí nhúng; `@AttributeOverrides` gom nhiều override.
-- `name` tham chiếu **tên thuộc tính hoặc đường dẫn thuộc tính Java** như `"postalCode"`, `"location.latitude"`; `@Column(name = ...)` mới tham chiếu tên cột vật lý.
-- Khi embeddable chứa quan hệ entity và cần thay tên cột join, dùng `@AssociationOverride`.
-- Entity vẫn nắm **ID, transaction và persistence lifecycle**. Các địa chỉ nhúng là những value object được lưu cùng dòng, không có vòng đời entity riêng.
+- `@Embeddable` creates a **reusable value type**; `@Embedded` places that value type into an entity attribute.
+- An entity is allowed to embed **the same type multiple times**, such as `billingAddress` and `shippingAddress`.
+- Because embedded components live **in the owning entity's table**, embedding the same type multiple times can cause column name collisions.
+- `@AttributeOverride` specifies a dedicated column for **one Java attribute** at an embedding site; `@AttributeOverrides` groups multiple overrides.
+- `name` references a **Java attribute name or property path** such as `"postalCode"` or `"location.latitude"`; `@Column(name = ...)` references the physical column name.
+- When an embeddable contains an entity relationship whose join column must change, use `@AssociationOverride`.
+- The entity still owns **the ID, transaction, and persistence lifecycle**. Embedded addresses are value objects stored in the same row, with no separate entity lifecycle.
 
-Ý tưởng thiết kế cần giữ là: **tái sử dụng cấu trúc và hành vi của value object trong Java, đồng thời ánh xạ tường minh từng lần sử dụng sang nhóm cột độc lập trong database**. `@AttributeOverride` chính là công cụ để thực hiện sự phân biệt đó.
+The core design idea to keep in mind is: **reuse value object structure and behavior in Java, while explicitly mapping each usage site to an independent column group in the database**. `@AttributeOverride` is the tool for expressing that distinction.

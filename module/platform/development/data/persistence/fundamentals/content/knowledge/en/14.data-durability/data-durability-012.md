@@ -1,162 +1,162 @@
-# Đánh đổi giữa xác nhận nhanh và mức bảo đảm độ bền
+# Trade-offs Between Fast Acknowledgement and Durability Guarantees
 
-## 1. Khi nhận thông báo “thành công”, dữ liệu đã an toàn đến đâu?
+## 1. When Returning “Success,” How Safe Is the Data?
 
-Một người dùng thanh toán đơn hàng và nhận thông báo **“Đã ghi nhận”**. Ngay sau đó, máy chủ lưu trữ bị mất điện. Khi hệ thống khởi động lại, đơn hàng có còn không? Nếu máy chủ chính ngừng hoạt động và hệ thống chuyển sang bản sao, bản sao ấy có chứa giao dịch đã xác nhận không?
+A user pays for an order and sees **“Recorded.”** Immediately afterward, the storage server loses power. When the system restarts, is the order still there? If the primary server goes down and traffic shifts to a replica, does that replica hold the acknowledged transaction?
 
-Câu trả lời phụ thuộc vào **điều kiện hệ thống phải hoàn thành trước khi trả lời thành công**, chứ không chỉ phụ thuộc vào việc ứng dụng đã gọi `COMMIT`. Có hệ thống chờ nhật ký giao dịch được đồng bộ xuống lưu trữ bền vững; có hệ thống trả lời sớm khi thay đổi mới nằm trong bộ nhớ hoặc bộ đệm hệ điều hành; có hệ thống còn phải chờ một hoặc nhiều bản sao từ xa.
+The answer depends on **what conditions the system must satisfy before replying success**, not merely on the application calling `COMMIT`. Some systems wait for the transaction log to sync to durable storage; some reply early while changes reside only in memory or OS buffers; some wait for one or more remote replicas.
 
-Trong chương **Độ bền dữ liệu** của module **DATA_PERSISTENCE_FUNDAMENTALS**, chúng ta phân tích mối quan hệ giữa **độ trễ xác nhận** (*acknowledgement latency*) và **mức bảo đảm độ bền** (*durability guarantee*). Đây là nền tảng để thiết kế ranh giới persistence cho Java, xử lý lỗi kết nối, sao lưu, chuyển đổi nút chính và lựa chọn chính sách dữ liệu phù hợp với từng nghiệp vụ.
+In the **Data Durability** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, we analyze the relationship between **acknowledgement latency** and **durability guarantees**. This underpins designing Java persistence boundaries, handling connection errors, backups, primary failover, and selecting data policies suited to each business workflow.
 
-> **Câu hỏi thiết kế:** Trước khi báo “thành công”, hệ thống phải đợi thay đổi được ghi tới **đâu**, và cần sống sót trước **loại sự cố nào**?
+> **Design question:** Before reporting “success,” **how far** must changes be written, and **which failure types** must they survive?
 
-## 2. Định nghĩa các mốc: đã xử lý, đã commit, đã lưu bền vững và đã sao chép
+## 2. Defining Milestones: Processed, Committed, Durably Stored, and Replicated
 
-Các mốc dưới đây thường được nhắc đến cùng nhau, nhưng không phải là một:
+These milestones are frequently mentioned together, yet they are not the same:
 
-| Mốc | Điều đã xảy ra | Điều không thể tự suy ra |
+| Milestone | What has occurred | What cannot be inferred automatically |
 | --- | --- | --- |
-| Ứng dụng nhận request | Request đã đến API | Database đã nhận hoặc ghi bất kỳ dữ liệu nào |
-| SQL thực thi xong | Engine đã thực hiện một câu lệnh | Toàn bộ transaction đã commit |
-| Transaction được commit về mặt logic | Thay đổi được chấp nhận theo cơ chế transaction của DBMS | Mọi thiết bị hoặc mọi replica đã lưu thay đổi bền vững |
-| WAL/redo log được *write* | Bản ghi có thể mới nằm trong bộ đệm hệ điều hành hoặc tầng lưu trữ | Đã *flush* xuống miền lưu trữ bền vững theo cam kết |
-| WAL/redo log được *flush/fsync* | DBMS đã yêu cầu đồng bộ bản ghi theo hợp đồng I/O của nó | Không còn rủi ro từ phần cứng lỗi, thiết bị báo sai hoặc mất cả nút |
-| Replica nhận bản ghi | Một nút khác đã nhận dữ liệu | Replica đã flush, apply hoặc có thể phục vụ truy vấn thấy thay đổi |
-| Replica đã apply | Replica đã áp dụng bản ghi vào trạng thái có thể truy vấn | Mọi replica khác đều đã bắt kịp hoặc failover chắc chắn chọn đúng replica đó |
-| API trả HTTP 200/201 | Client đã nhận xác nhận ứng dụng | Mức độ bền nằm ngoài điều API và hạ tầng thực sự cam kết |
+| Application receives request | Request reached the API | That the database received or wrote any data |
+| SQL execution finishes | Engine executed one statement | That the entire transaction committed |
+| Transaction logically committed | Changes accepted per DBMS transaction mechanics | That all devices or replicas saved the change durably |
+| WAL/redo log *written* | Record may sit solely in OS or storage buffers | That it *flushed* to durable media per guarantee |
+| WAL/redo log *flushed/fsynced* | DBMS requested syncing the record per its I/O contract | Zero risk from faulty hardware, lying devices, or total node loss |
+| Replica receives record | Another node received the data | That the replica flushed, applied, or can serve queries seeing it |
+| Replica applied record | Replica applied the record to queryable state | That every other replica caught up or failover picks that exact replica |
+| API returns HTTP 200/201 | Client received application acknowledgement | Durability levels beyond what API and infra truly guarantee |
 
-**ACK** (*acknowledgement*) là xác nhận tại một ranh giới giao tiếp cụ thể. ACK của TCP, ACK giữa các node, phản hồi `COMMIT` của database và HTTP 201 của API **không có cùng ý nghĩa**. Cần chỉ rõ ACK nào đang được đo hoặc hứa với người dùng.
+**ACK** (*acknowledgement*) is confirmation at a specific communication boundary. TCP ACKs, inter-node ACKs, database `COMMIT` replies, and API HTTP 201s **do not mean the same thing**. Specify exactly which ACK is being measured or promised to users.
 
-Trong phần còn lại, “độ bền” có nghĩa **một thay đổi đã được xác nhận sẽ tiếp tục tồn tại trước các lớp sự cố được nêu rõ**. Một cam kết “không mất dữ liệu khi tiến trình DB crash” yếu hơn một cam kết “không mất dữ liệu khi toàn bộ máy hoặc cả vùng triển khai bị phá hủy”.
+In the remainder of this lesson, "durability" means **an acknowledged change continues to exist across explicitly stated failure classes**. Promising "no data loss on DB process crash" is weaker than promising "no data loss when an entire host or deployment zone is destroyed."
 
-## 3. Mô hình WAL: vì sao có thể xác nhận trước khi ghi data page?
+## 3. The WAL Model: Why Can Systems Acknowledge Before Writing Data Pages?
 
-Nhiều cơ sở dữ liệu giao dịch sử dụng **write-ahead logging (WAL)** hoặc cơ chế **redo log**. Thay đổi dữ liệu được mô tả trong nhật ký; khi phục hồi sau sự cố, engine có thể dùng nhật ký đã lưu bền vững để tái tạo các thay đổi đã commit. Vì thế, database **không nhất thiết phải đồng bộ mọi data page của bảng xuống đĩa trước khi xác nhận transaction**.
+Many transactional databases use **write-ahead logging (WAL)** or a **redo log** mechanism. Data changes are described in the log; during post-failure recovery, the engine replays durably saved logs to reconstruct committed changes. Thus, a database **does not necessarily have to sync every table data page to disk before acknowledging a transaction**.
 
-Một đường đi khái quát:
+Conceptual path:
 
 ```mermaid
 flowchart TD
-    A["Java gửi INSERT/UPDATE"] --> B["DB sửa trang dữ liệu trong bộ nhớ"]
-    B --> C["Tạo bản ghi WAL/redo và bản ghi commit"]
-    C --> D["Write WAL vào tầng I/O"]
-    D --> E["Flush WAL theo cam kết độ bền"]
-    E --> F["Có thể phục hồi transaction bằng WAL"]
-    F --> G["Data pages được ghi/checkpoint về sau"]
-    C -.-> H["Chính sách xác nhận sớm có thể ACK trước flush"]
-    E --> I["Chính sách đồng bộ cục bộ có thể ACK"]
-    E --> J["Nếu yêu cầu, chờ replica theo chính sách"]
-    J --> K["ACK với mức bảo đảm sao chép mạnh hơn"]
+    A["Java sends INSERT/UPDATE"] --> B["DB modifies data page in memory"]
+    B --> C["Create WAL/redo record and commit record"]
+    C --> D["Write WAL to I/O layer"]
+    D --> E["Flush WAL per durability guarantee"]
+    E --> F["Transaction recoverable via WAL"]
+    F --> G["Data pages written/checkpointed later"]
+    C -.-> H["Early-ack policy may ACK before flush"]
+    E --> I["Local-sync policy may ACK"]
+    E --> J["If required, wait on replica per policy"]
+    J --> K["ACK with stronger replication guarantee"]
 ```
 
-Trong một triển khai cụ thể, thứ tự và các điểm chờ có thể khác sơ đồ này. Điều cốt lõi là **ghi trang dữ liệu, ghi nhật ký, flush nhật ký và xác nhận request là các sự kiện khác nhau**.
+In concrete implementations, exact order and wait points can differ from this diagram. What is central is that **writing data pages, writing logs, flushing logs, and acknowledging requests are distinct events**.
 
-### Write không đồng nghĩa flush
+### Write Does Not Equal Flush
 
-Một lời gọi `write` có thể đưa bytes vào bộ đệm của hệ điều hành. Lời gọi `fsync` hoặc cơ chế đồng bộ tương đương yêu cầu hệ điều hành và thiết bị đưa dữ liệu tới miền bền vững theo giao diện được cam kết. Kết quả thực tế còn phụ thuộc storage stack, bộ đệm có nguồn điện dự phòng, trình điều khiển và việc phần cứng có tuân thủ lệnh flush hay không.
+A `write` call may put bytes into OS buffers. Calling `fsync` or an equivalent sync asks the OS and device to push data to durable media per the promised interface. Actual results still depend on the storage stack, battery-backed caches, drivers, and whether hardware honors flush commands.
 
-**Thử nghiệm chỉ kill tiến trình database** có thể chưa đủ để đánh giá cấu hình “xác nhận trước flush”: bộ đệm của OS vẫn còn và tiến trình khởi động lại có thể thấy dữ liệu. Để kiểm tra cam kết trước lỗi mất điện hoặc lỗi host, cần kịch bản phù hợp với loại sự cố đó.
+**Testing by merely killing the database process** can be insufficient for evaluating an "acknowledge before flush" configuration: OS buffers remain intact and restarting processes can still read the data. Testing guarantees against power loss or host loss requires scenarios matching those failure types.
 
-### Group commit
+### Group Commit
 
-Khi nhiều transaction được commit gần nhau, DBMS có thể gom các bản ghi WAL để cùng trả chi phí một lượt flush. **Group commit** cải thiện thông lượng và có thể giảm chi phí trung bình trên mỗi transaction nhưng không loại bỏ độ trễ và độ biến động của I/O. Không nên suy ra “flush mỗi commit” luôn tương đương “một lệnh I/O vật lý riêng cho mỗi request”.
+When multiple transactions commit close together, a DBMS can coalesce WAL records to share the cost of one flush. **Group commit** improves throughput and lowers average per-transaction cost, yet does not eliminate I/O latency and variance. Never assume "flush per commit" always equals "one dedicated physical I/O per request."
 
-## 4. Ba lịch thực thi cho cùng một lệnh tạo đơn
+## 4. Three Execution Schedules for One Order-Creation Command
 
-Giả sử API có một lệnh tạo đơn với định danh `operation_id = K`. Transaction tạo bản ghi đơn và sinh một commit record.
+Suppose an API creates an order with unique `operation_id = K`. The transaction inserts an order record and produces a commit record.
 
-### Lịch A — xác nhận sớm, trước khi WAL được flush
+### Schedule A — Early Acknowledgement, Before WAL Flush
 
 ```text
-T0  Client gửi tạo đơn K
-T1  DB thực thi INSERT, tạo WAL và commit record
-T2  DB trả COMMIT thành công khi WAL còn chưa được flush bền vững
-T3  API trả 201 "Đã tạo đơn K"
-T4  Host mất điện đột ngột trước lần flush tiếp theo
-T5  Khởi động lại: commit K có thể không còn
+T0  Client sends create order K
+T1  DB executes INSERT, generates WAL and commit record
+T2  DB returns COMMIT success while WAL is not yet durably flushed
+T3  API returns 201 "Order K created"
+T4  Host loses power abruptly before next flush
+T5  Restart: commit K may be gone
 ```
 
-Đây là **cửa sổ mất dữ liệu đã được xác nhận**. Việc dữ liệu có mất thật hay không phụ thuộc WAL đã kịp được đồng bộ trước sự cố chưa. Cấu hình xác nhận sớm giúp giảm độ trễ commit nhưng chấp nhận rủi ro mất một số transaction gần đây khi xảy ra lỗi thuộc phạm vi rủi ro.
+This creates an **acknowledged data-loss window**. Whether data is actually lost depends on whether WAL synced in time before the failure. Early-ack settings reduce commit latency at the expense of risking loss of recent transactions under covered failures.
 
-### Lịch B — chờ WAL được flush cục bộ
+### Schedule B — Waiting for Local WAL Flush
 
 ```text
-T0  Client gửi tạo đơn K
-T1  DB thực thi INSERT, tạo WAL và commit record
-T2  DB flush WAL bền vững trên node chính theo cam kết I/O
-T3  DB trả COMMIT; API trả 201
-T4  Tiến trình hoặc hệ điều hành crash
-T5  Khởi động lại cùng lưu trữ: DB có thể replay WAL của K
+T0  Client sends create order K
+T1  DB executes INSERT, generates WAL and commit record
+T2  DB flushes WAL durably on primary node per I/O guarantee
+T3  DB returns COMMIT; API returns 201
+T4  Process or OS crashes
+T5  Restart with same storage: DB can replay WAL for K
 ```
 
-Thiết kế này nhắm tới khả năng phục hồi khi node còn giữ được **lưu trữ cục bộ đáng tin cậy**. Nếu cả thiết bị chứa WAL bị phá hủy hoặc volume không còn truy cập được, bảo đảm từ bản WAL cục bộ không cứu được dữ liệu. Vì thế “durable locally” chưa đồng nghĩa “durable across node loss”.
+This design targets recoverability when the node retains **reliable local storage**. If the device holding WAL is destroyed or its volume becomes unreachable, local WAL cannot save the data. Therefore, "durable locally" does not mean "durable across node loss."
 
-### Lịch C — node chính đã flush nhưng bản sao chưa theo kịp
+### Schedule C — Primary Flushed Yet Replica Lags Behind
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant P as Primary
     participant R as Replica
-    C->>P: Tạo đơn K
-    P->>P: Ghi và flush WAL của K
-    P-->>C: COMMIT / 201 (chỉ chờ local)
-    Note over P,R: Replica chưa nhận hoặc chưa flush K
-    P--xR: Primary mất hoàn toàn
-    Note over R: R được chọn làm primary mới
-    C->>R: Tra cứu đơn K
-    R-->>C: Có thể không thấy K
+    C->>P: Create order K
+    P->>P: Write and flush K's WAL
+    P-->>C: COMMIT / 201 (waited locally only)
+    Note over P,R: Replica has not received or flushed K yet
+    P--xR: Primary completely lost
+    Note over R: R promoted as new primary
+    C->>R: Look up order K
+    R-->>C: May not see K
 ```
 
-Transaction K có thể **đã bền vững trên primary cũ** mà vẫn **mất khỏi trạng thái được phục vụ sau failover**, nếu primary cũ không thể phục hồi và hệ thống promote một replica chưa có K. Đây là khác biệt giữa **độ bền tại node** và **khả năng giữ dữ liệu qua failover**.
+Transaction K can be **durable on the old primary** and still be **lost from served state after failover** if the old primary cannot recover and the system promotes a replica lacking K. This is the gap between **node-level durability** and **preserving data across failover**.
 
-## 5. Phân loại sự cố trước khi nói đến bảo đảm độ bền
+## 5. Classifying Failures Before Claiming Durability Guarantees
 
-| Loại sự cố | Dữ liệu nào có nguy cơ? | Bảo vệ thường cần |
+| Failure type | Which data is at risk? | Protection typically needed |
 | --- | --- | --- |
-| Tiến trình DB dừng, OS và volume còn | Trạng thái chỉ có trong bộ nhớ DB chưa được bảo vệ | WAL/recovery, quy tắc commit của DB |
-| OS crash hoặc mất điện host | WAL mới chỉ ở bộ đệm không bền vững | Flush/fsync và storage tuân thủ cam kết |
-| Hỏng ổ đĩa hoặc mất volume của primary | Bản sao dữ liệu chỉ nằm trên volume đó | Replication, storage redundancy, backup và restore đã kiểm thử |
-| Primary chết trước khi replica bắt kịp | Các commit chưa tới replica được promote | Chính sách synchronous replication và failover đúng giao thức |
-| Mất cả khu vực/vùng | Các bản sao cùng chịu rủi ro vùng | Phân tán vị trí địa lý theo mức rủi ro cần chịu |
-| Xóa nhầm, lỗi ứng dụng, mã độc sửa dữ liệu | Dữ liệu sai có thể được sao chép sang mọi replica | Backup độc lập, PITR, quyền truy cập và diễn tập phục hồi |
+| DB process stops, OS and volume intact | Unprotected DB in-memory state | WAL/recovery, DB commit rules |
+| OS crash or host power loss | WAL sitting solely in volatile buffers | Flush/`fsync` and contract-honoring storage |
+| Disk failure or primary volume loss | Data copies residing solely on that volume | Replication, storage redundancy, tested backups and restores |
+| Primary dies before replica catches up | Commits not yet on promoted replica | Synchronous replication policy and proper failover protocol |
+| Entire zone/region loss | Copies sharing regional risk | Geographic distribution matching tolerated risk |
+| Accidental delete, app bug, malicious tampering | Bad data can replicate to all replicas | Independent backups, PITR, access controls, recovery drills |
 
-**Sao chép không phải sao lưu.** Một lệnh `DELETE` sai được commit ở primary có thể lan tới các replica rất nhanh. Muốn trở lại trước điểm xảy ra lỗi, cần bản backup và nhật ký phục hồi phù hợp; mức replication ACK không thay thế chính sách khôi phục theo thời điểm (*point-in-time recovery*, PITR).
+**Replication is not backup.** A wrong `DELETE` committed on the primary propagates to replicas very quickly. Reverting before the mistake requires backups and recovery logs; replication ACK levels never substitute for *point-in-time recovery* (PITR).
 
-Hãy nói rõ giả định về thiết bị lưu trữ. Không có cấu hình `fsync` nào bảo đảm chống tất cả tình huống hỏng phần cứng, mất thông tin xác nhận hoặc lỗi vận hành vượt ra ngoài phạm vi hợp đồng I/O.
+State storage-device assumptions explicitly. No `fsync` setting protects against hardware failures, lying acknowledgements, or operational errors outside the I/O contract.
 
-## 6. Đánh đổi giữa các chính sách xác nhận
+## 6. Trade-Offs Across Acknowledgement Policies
 
-| Chính sách | Thời điểm thường có thể ACK | Điểm mạnh | Rủi ro hoặc chi phí |
+| Policy | When can ACK typically occur? | Strengths | Risks or costs |
 | --- | --- | --- | --- |
-| Xác nhận trước flush WAL cục bộ | Khi commit record đã được chấp nhận ở tầng bộ đệm theo cơ chế DB | Độ trễ thấp hơn, ít phải chờ I/O mỗi commit | Có thể mất các commit vừa được xác nhận khi host/OS crash |
-| Chờ flush WAL trên primary | Sau khi WAL của commit được đồng bộ cục bộ | Phục hồi tốt khi còn lưu trữ của primary | Phải chờ I/O; không tự bảo vệ failover sang replica chậm |
-| Chờ replica ghi/nhận WAL | Sau khi một replica hoặc tập replica báo đã write/receive | Giảm khoảng cách đồng bộ so với chỉ local | Nếu replica chưa flush, vẫn có thể mất dữ liệu khi node/OS tương ứng crash |
-| Chờ replica flush WAL | Sau khi số replica yêu cầu đã flush theo giao thức | Củng cố bảo đảm chống mất primary và sự cố riêng lẻ | Thêm độ trễ mạng + lưu trữ; commit có thể chờ khi replica không sẵn sàng |
-| Chờ replica apply/đọc được | Sau khi trạng thái đã áp dụng ở bản sao được chọn | Hữu ích khi cần đọc ngay trên bản sao đó | Độ trễ lớn hơn, phụ thuộc khả năng replay; chưa nói mọi replica đã đồng bộ |
-| Ghi theo giao thức quorum/consensus | Sau khi đạt điều kiện đa số hoặc chính sách cam kết của hệ | Có thể duy trì log thống nhất qua nhiều lỗi theo giả định của giao thức | Chi phí phối hợp, ảnh hưởng độ trễ và tính sẵn sàng khi mất quorum |
+| Ack before local WAL flush | When commit record is accepted into buffers per DB mechanics | Lower latency, fewer I/O waits per commit | Can lose recently acknowledged commits on host/OS crash |
+| Wait for primary WAL flush | Once commit WAL is synced locally | Recovers well while primary storage survives | I/O wait cost; does not protect failover to a lagging replica |
+| Wait for replica write/receive WAL | Once one or more replicas report write/receive | Shrinks sync gap versus local-only | If replica hasn’t flushed, data can still be lost on node/OS crash |
+| Wait for replica WAL flush | Once required replicas flushed per protocol | Strengthens protection against primary loss and single failures | Adds network + storage latency; commits wait if replicas are down |
+| Wait for replica apply/readable | Once state is applied on chosen replica | Useful when reads must immediately hit that replica | Higher latency, replay dependent; does not mean all replicas synced |
+| Quorum/consensus write protocol | Once majority or commit policy condition met | Maintains consistent log across failures per protocol assumptions | Coordination cost, latency and write-availability impact on lost quorum |
 
-**Tên chế độ không đủ để kết luận độ bền.** “Synchronous replication”, “quorum write”, “ack=all” hay “committed” có ngữ nghĩa khác nhau giữa PostgreSQL, hệ NoSQL, log phân tán và các nền tảng dịch vụ. Cần đọc đúng điều kiện ACK của công nghệ, quorum có giao nhau không, node nào được phép promote và các bản sao đặt ở miền lỗi nào.
+**Mode names alone are insufficient to conclude durability.** "Synchronous replication," "quorum write," "ack=all," or "committed" carry different semantics across PostgreSQL, NoSQL engines, distributed logs, and managed services. Read exact ACK conditions, whether quorums intersect, which nodes may promote, and which fault domains hold copies.
 
-Chờ replica apply có thể giúp một phép đọc từ **replica cụ thể ấy** nhìn thấy bản ghi sau xác nhận. Nó **không tự tạo read-your-writes trên mọi replica**, vì các replica khác vẫn có thể chậm hoặc ứng dụng định tuyến sang nguồn khác.
+Waiting for replica apply lets reads on **that specific replica** observe the record after ACK. It **does not automatically provide read-your-writes on every replica**, as other replicas may lag or requests may route elsewhere.
 
-## 7. PostgreSQL: ý nghĩa của `synchronous_commit`
+## 7. PostgreSQL: Meaning of `synchronous_commit`
 
-PostgreSQL cung cấp tùy chọn `synchronous_commit` để chọn thời điểm commit có thể trả về thành công, từ đó đánh đổi độ trễ và mức bảo đảm.
+PostgreSQL provides `synchronous_commit` to choose how long commit waits before returning success, trading latency against guarantee strength.
 
-| Giá trị | PostgreSQL chờ đến đâu? | Giới hạn cần nhớ |
+| Value | How long does PostgreSQL wait? | Limitations to remember |
 | --- | --- | --- |
-| `off` | Không cần đợi WAL của commit được flush cục bộ trước khi báo thành công | Một số transaction đã được báo commit có thể mất nếu database/OS crash trước khi WAL được flush |
-| `local` | Chờ WAL commit được flush trên primary | Không chờ xác nhận đồng bộ từ standby |
-| `remote_write` | Chờ WAL đã được write tới OS trên synchronous standby, ngoài nghĩa vụ cục bộ của commit | Write vào OS của standby chưa có nghĩa đã flush bền vững trên standby |
-| `on` | Chờ WAL commit được flush cục bộ và, nếu cấu hình synchronous standby, được flush trên standby đồng bộ theo chính sách | Nếu không có synchronous standby được cấu hình, đây chủ yếu là cam kết flush cục bộ |
-| `remote_apply` | Ngoài flush cần thiết, chờ standby đồng bộ áp dụng commit để có thể truy vấn thấy kết quả | Thêm độ trễ replay; không bao gồm các standby không thuộc điều kiện chờ |
+| `off` | Need not wait for commit WAL local flush before reporting success | Some reported commits can be lost if DB/OS crashes before WAL flushes |
+| `local` | Waits for commit WAL flush on primary | Does not wait for standby sync acknowledgements |
+| `remote_write` | Waits for WAL written to OS on synchronous standby, beyond local obligations | Writing to standby OS does not mean durably flushed on standby |
+| `on` | Waits for local WAL flush and, if synchronous standbys configured, flush on synchronous standby per policy | Without configured synchronous standbys, primarily guarantees local flush |
+| `remote_apply` | Beyond required flush, waits for synchronous standby to apply commit so queries see results | Adds replay latency; excludes standbys outside wait criteria |
 
-Đây là mô tả khái quát trên PostgreSQL với đường ghi WAL thông thường. Cấu hình `synchronous_standby_names` và sự hiện diện của các standby đồng bộ quyết định các mức `remote_write`, `on`, `remote_apply` có thực sự chờ phản hồi từ standby hay không. Nếu không cấu hình standby đồng bộ, thay đổi tên chế độ **không tự tạo bảo đảm độ bền xuyên node**.
+This summarizes PostgreSQL under standard WAL write paths. `synchronous_standby_names` and live synchronous standbys govern whether `remote_write`, `on`, and `remote_apply` actually wait on standbys. Without configured synchronous standbys, toggling mode names **does not create cross-node durability guarantees**.
 
-### Lựa chọn theo từng transaction
+### Per-Transaction Selection
 
-Ví dụ ghi một dữ liệu thống kê tạm chấp nhận mất một ít cập nhật khi crash:
+Example writing temporary analytics accepting minor update loss on crash:
 
 ```sql
 BEGIN;
@@ -168,9 +168,9 @@ VALUES (:event_id, :page_id, CURRENT_TIMESTAMP);
 COMMIT;
 ```
 
-Khi `COMMIT` trả về, bản ghi có thể **chưa được flush bền vững**. Đây chỉ là lựa chọn phù hợp nếu nghiệp vụ thật sự chấp nhận mất cập nhật gần đây trong phạm vi sự cố đã định. Lệnh `SET LOCAL` có hiệu lực trong transaction hiện tại và tránh vô tình áp dụng chính sách yếu cho request tiếp theo.
+When `COMMIT` returns, the record may **not yet be durably flushed**. This is suitable only if the business explicitly tolerates losing recent updates within the defined failure scope. `SET LOCAL` scopes to the current transaction and avoids leaking weak settings to subsequent pooled requests.
 
-Ví dụ ghi sổ cái tài chính với mục tiêu flush local:
+Example writing a financial ledger targeting local flush:
 
 ```sql
 BEGIN;
@@ -182,89 +182,89 @@ VALUES (:entry_id, :account_id, :amount);
 COMMIT;
 ```
 
-Đây là mức **local flush**, chưa đủ để suy ra không mất bản ghi khi primary mất hoàn toàn và failover sang một replica chậm. Nếu nghiệp vụ yêu cầu giữ các commit đã xác nhận qua failover, cần thiết kế **synchronous standby** và chính sách promote/fencing nhất quán với cam kết đó.
+This achieves **local flush**, insufficient to guarantee survival if the primary dies completely and fails over to a lagging replica. If business requirements demand preserving acknowledged commits across failover, design **synchronous standbys** and promotion/fencing rules aligned with that commitment.
 
-Ở một cụm có synchronous standby được cấu hình và khỏe mạnh, có thể chọn:
+In a cluster with healthy synchronous standbys configured, choose:
 
 ```sql
 BEGIN;
 SET LOCAL synchronous_commit = 'on';
--- Các thay đổi nghiệp vụ của transaction.
+-- Business modifications in the transaction.
 COMMIT;
 ```
 
-Trong trường hợp này, `on` có thể chờ WAL được flush trên standby đồng bộ theo cấu hình; nếu không có standby đủ điều kiện phản hồi, commit có thể phải chờ. Tuy nhiên, **cấu hình synchronous replication không phải bảo đảm tự động của mọi triển khai PostgreSQL**. Quy trình failover vẫn phải tránh promote một node thiếu commit đã xác nhận và tránh split-brain khi primary cũ trở lại.
+Here `on` can wait for WAL flushed on configured synchronous standbys; if no eligible standby responds, commits wait. However, **synchronous replication settings are not an automatic guarantee across every PostgreSQL deployment**. Failover workflows must still avoid promoting nodes missing acknowledged commits and prevent split-brain when an old primary returns.
 
-### Không đổi bừa cấu hình mặc định
+### Do Not Blindly Change Defaults
 
-- Đừng bật `off` trên toàn hệ thống chỉ vì một truy vấn thử nghiệm nhanh hơn; đánh giá mức mất dữ liệu chấp nhận được theo nghiệp vụ.
-- Đừng tin rằng `remote_write` đồng nghĩa đã bền vững trên ổ của standby.
-- Đừng tin rằng `remote_apply` đồng nghĩa mọi bản sao đều đang phục vụ dữ liệu mới.
-- Hãy kiểm tra cả cấu hình primary, `synchronous_standby_names`, trạng thái standby, network, failover manager và storage layer.
-- Nếu sử dụng pool, cẩn trọng với `SET` ở cấp session; `SET LOCAL` trong transaction có phạm vi rõ hơn cho ví dụ này.
+- Do not set `off` system-wide just because one benchmark query looks faster; assess acceptable data loss per business flow.
+- Do not assume `remote_write` equals durable on the standby’s disk.
+- Do not assume `remote_apply` means every replica serves the newest data.
+- Inspect primary settings, `synchronous_standby_names`, standby health, network, failover manager, and storage layer together.
+- When using connection pools, be careful with session-level `SET`; `SET LOCAL` inside a transaction gives clearer scoping here.
 
-## 8. MySQL/InnoDB: ví dụ cùng một đánh đổi với tên cấu hình khác
+## 8. MySQL/InnoDB: Same Trade-Off Under Different Parameter Names
 
-Ở MySQL InnoDB, `innodb_flush_log_at_trx_commit` điều chỉnh cách redo log được ghi và đồng bộ:
+In MySQL InnoDB, `innodb_flush_log_at_trx_commit` adjusts how the redo log is written and synced:
 
-| Giá trị thường gặp | Hành vi điển hình | Rủi ro chính |
+| Common value | Typical behavior | Key risk |
 | --- | --- | --- |
-| `1` | Redo log được ghi và flush tại commit theo chính sách InnoDB | Mạnh cho local crash recovery nếu OS/phần cứng thực thi flush đúng; trả chi phí đồng bộ |
-| `2` | Ghi redo log vào bộ đệm OS tại commit, flush theo chu kỳ | Mất điện/OS crash có thể làm mất dữ liệu gần đây dù tiến trình riêng lẻ crash có thể vẫn giữ buffer OS |
-| `0` | Việc ghi/flush redo log dựa trên chu kỳ nền | Có thể mất nhiều commit gần đây hơn trong sự cố phù hợp |
+| `1` | Redo log written and flushed at commit per InnoDB policy | Strong for local crash recovery if OS/hardware honor flushes; incurs sync cost |
+| `2` | Writes redo log to OS buffers at commit, flushes periodically | Power loss/OS crash can lose recent data even if single-process crash preserves OS buffers |
+| `0` | Redo log write/flush relies on background periodic schedule | Can lose more recent commits under covered failures |
 
-Các chu kỳ thường được mô tả theo đơn vị khoảng một giây, nhưng **không nên coi đó là giới hạn RPO cứng**: scheduler, I/O, tải và sự cố thực tế có thể làm khoảng mất dữ liệu khác đi. Cần kiểm tra tài liệu đúng phiên bản MySQL, cấu hình thực tế và chính sách binlog.
+Intervals are often described as roughly one second, yet **must not be treated as a hard RPO bound**: schedulers, I/O, load, and real incidents can alter actual loss windows. Check documentation for your exact MySQL version, real config, and binlog policy.
 
-Nếu dùng binary log để phục hồi hoặc replication, chỉ cấu hình redo log là **chưa đủ** để mô tả bảo đảm toàn hệ thống. `sync_binlog`, cơ chế phối hợp commit giữa InnoDB và binary log, replica ACK và quy trình failover đều có thể ảnh hưởng khả năng giữ lại transaction đã xác nhận.
+If using the binary log for recovery or replication, configuring redo log alone is **insufficient** to describe system-wide guarantees. `sync_binlog`, commit coordination between InnoDB and the binary log, replica ACKs, and failover procedures all affect survival of acknowledged transactions.
 
-Đây là ví dụ cho thấy **hai DBMS có thể giải quyết cùng một đánh đổi bằng các tham số và điều kiện ACK khác nhau**; không nên sao chép con số cấu hình giữa các nền tảng.
+This shows **two DBMSs solve the same trade-off with different parameters and ACK conditions**; never copy configuration numbers blindly across engines.
 
-## 9. Đọc bảng đánh đổi theo RPO, RTO và đường khôi phục
+## 9. Reading the Trade-Off Table via RPO, RTO, and Recovery Paths
 
-Hai mục tiêu phục hồi cần được phát biểu độc lập:
+Two recovery objectives must be stated independently:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa doanh nghiệp chấp nhận mất khi phục hồi, thường biểu diễn theo khoảng thời gian hoặc theo giao dịch.
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để dịch vụ hoạt động trở lại sau sự cố.
+- **RPO (Recovery Point Objective):** maximum data loss accepted by the business upon recovery, typically expressed in time or transactions.
+- **RTO (Recovery Time Objective):** maximum acceptable time to restore service after an incident.
 
-RPO được phép bằng **0 đối với các giao dịch đã xác nhận**, nếu thiết kế và phạm vi sự cố có khả năng đáp ứng. Nhưng “RPO = 0” là một **mục tiêu phải chứng minh**, không phải kết luận mặc định từ việc bật một cờ đồng bộ.
+RPO can be **0 for acknowledged transactions** if the architecture and failure scope can support it. Yet "RPO = 0" is a **target to prove**, not an automatic deduction from flipping a sync flag.
 
-| Nghiệp vụ | Mất dữ liệu đã ACK có chấp nhận được? | Điểm chờ thường cần xem xét | Khôi phục cần thiết |
+| Business workload | Is losing ACKed data acceptable? | Wait points to consider | Recovery needed |
 | --- | --- | --- | --- |
-| Lượt xem hoặc chỉ số quan sát không trọng yếu | Có thể chấp nhận mất một phần | Ghi/flush bất đồng bộ có kiểm soát | Tái tổng hợp, thống kê bù |
-| Dự thảo văn bản | Thường chỉ chấp nhận mất ít dữ liệu hoặc không mất các lần lưu được báo thành công | Ít nhất local durable commit theo cam kết UX | Backup/PITR, lịch sử phiên bản |
-| Đặt hàng đã báo thành công | Thường khó chấp nhận mất đơn đã xác nhận | Durable commit và failover policy rõ ràng | Idempotency, outbox, khôi phục theo operation ID |
-| Bút toán tài chính | Mất bút toán đã xác nhận thường không chấp nhận được | Cơ chế ghi bền vững phù hợp miền lỗi và kiểm soát đồng thời | Đối soát, backup độc lập, nhật ký bất biến, diễn tập restore |
-| Sao chép cho tìm kiếm/phân tích | Có thể trễ trong giới hạn công bố | Tùy pipeline, không nhất thiết chờ apply trước API ACK | Replay sự kiện, rebuild projection |
+| Page views or non-critical metrics | Partial loss may be acceptable | Controlled async write/flush | Re-aggregation, compensating stats |
+| Document drafts | Typically minimal loss or zero loss of confirmed saves | At least local durable commit per UX promise | Backups/PITR, version history |
+| Confirmed order placements | Rarely acceptable to lose confirmed orders | Durable commit and clear failover policy | Idempotency, outbox, recovery by operation ID |
+| Financial ledger entries | Losing confirmed entries normally unacceptable | Durable writes matching fault domains and concurrency control | Reconciliation, independent backups, immutable logs, restore drills |
+| Search/analytics replication | Can lag within published bounds | Pipeline-dependent; rarely needs apply before API ACK | Event replay, projection rebuilds |
 
-Các gợi ý trên là **ví dụ lựa chọn kiến trúc**, không phải tiêu chuẩn bắt buộc cho mọi tổ chức. Một sản phẩm cần xác định nghĩa vụ nghiệp vụ, yêu cầu pháp lý, chi phí downtime, ranh giới miền lỗi và khả năng phục hồi thực tế.
+These suggestions are **architectural example choices**, not universal standards. Every product must weigh business obligations, legal rules, downtime cost, fault-domain boundaries, and actual recoverability.
 
-### RPO mục tiêu khác RPO đo được
+### Target RPO Differs from Measured RPO
 
-Một hệ thống có thể cấu hình primary chờ flush cục bộ và đặt tên mục tiêu “zero data loss”, nhưng nếu failover tự động chọn một replica thiếu transaction vừa commit, RPO quan sát qua endpoint mới **khác 0**. Muốn đo RPO, cần gây lỗi có kiểm soát, phục hồi theo đúng runbook và so sánh tập transaction đã ACK với tập transaction đọc được sau phục hồi.
+A system can configure the primary for local flush and call the goal "zero data loss," yet if automatic failover picks a replica missing just-committed transactions, RPO measured at the new endpoint **is not zero**. Measuring RPO requires controlled fault injection, running the actual failover runbook, and comparing ACKed transactions against readable post-recovery records.
 
-## 10. Xác nhận nhanh cũng có thể làm giảm tính sẵn sàng khi đồng bộ chặt
+## 10. Fast Acknowledgement vs. Availability Under Tight Sync
 
-Thêm điều kiện ACK là thêm điều kiện mà hệ thống phải chờ:
+Adding ACK conditions adds conditions the system must wait on:
 
 ```mermaid
 flowchart LR
-    A["Client"] --> B["Primary thực thi transaction"]
+    A["Client"] --> B["Primary executes transaction"]
     B --> C["Flush local WAL"]
-    C --> D{"Cần ACK từ standby?"}
-    D -->|Không| E["Trả COMMIT"]
-    D -->|Có| F["Chờ truyền WAL / write / flush / apply"]
-    F --> G{"Đủ điều kiện ACK?"}
-    G -->|Có| E
-    G -->|Chưa| H["Tiếp tục chờ hoặc lỗi theo chính sách hệ thống"]
+    C --> D{"Need standby ACK?"}
+    D -->|No| E["Return COMMIT"]
+    D -->|Yes| F["Wait for WAL transfer / write / flush / apply"]
+    F --> G{"ACK condition met?"}
+    G -->|Yes| E
+    G -->|Not yet| H["Keep waiting or fail per system policy"]
 ```
 
-Nếu standby hoặc mạng chậm, **p95/p99 commit latency** có thể tăng dù CPU và ổ đĩa primary vẫn nhàn. Nếu một cụm cần quorum nhưng mất quorum, nó có thể không chấp nhận ghi mới để bảo vệ cam kết nhất quán/độ bền của giao thức. Đây là một đánh đổi giữa **độ trễ**, **mức chịu lỗi** và **tính sẵn sàng ghi**.
+If standbys or networks slow down, **p95/p99 commit latency** rises even while primary CPU and disks sit idle. If a quorum-based cluster loses quorum, it may halt accepting new writes to uphold protocol consistency/durability promises. This is a trade-off among **latency**, **fault tolerance**, and **write availability**.
 
-Không phải mọi thuật toán đồng thuận đều có cùng đặc tính; cần xác định có bao nhiêu bản sao, bao nhiêu ACK cần thiết, các ACK đó được lưu ở miền bền vững nào và hệ thống chọn leader mới thế nào. Số lượng bản sao đơn thuần không thay thế cách xây dựng giao thức ghi và failover.
+Not all consensus algorithms share identical properties; verify how many copies exist, how many ACKs are required, onto which durable media ACKs land, and how new leaders are elected. Replica count alone does not replace properly engineered write and failover protocols.
 
-### Biểu thức độ trễ để suy nghĩ, không phải công thức tính chính xác
+### Conceptual Latency Breakdown, Not an Exact Formula
 
-Có thể tách ngân sách một request như sau:
+A request’s latency budget can be broken down conceptually:
 
 ```text
 latency_api =
@@ -273,19 +273,19 @@ latency_api =
   + latency_commit_ack
   + latency_response_network
 
-latency_commit_ack phụ thuộc vào:
+latency_commit_ack depends on:
   local WAL flush
-  + thời gian chờ các điều kiện replication nếu có
+  + wait time for replication conditions if any
   + queueing / contention / scheduler
 ```
 
-Các bước trong cơ sở dữ liệu **có thể chồng lấp**, batching hoặc chạy song song; biểu thức trên chỉ là **phân rã khái niệm**, không được dùng để cộng máy móc từng độ trễ mạng như thể luôn tuần tự. Khi so sánh, hãy đo trực tiếp latency của commit với các percentiles và tải thực tế.
+Database steps **can overlap**, batch, or run in parallel; this expression is a **conceptual decomposition**, not a formula for mechanically summing network latencies as if strictly sequential. When comparing modes, measure commit latency directly with percentiles under realistic load.
 
-## 11. Java/JDBC: chỉ báo thành công khi giao dịch đạt mức ACK đã chọn
+## 11. Java/JDBC: Report Success Only After Reaching the Chosen ACK Level
 
-Một phương thức Java thường gọi `Connection.commit()` và nếu không có lỗi thì trả thành công cho client. Tuy nhiên, mức bảo đảm mà commit cung cấp được xác định bởi **cấu hình của database và hạ tầng**, không phải bởi tên phương thức Java.
+A Java method typically calls `Connection.commit()` and returns success if no error occurs. Still, what commit guarantees is decided by **database and infrastructure configuration**, not the Java method name.
 
-Ví dụ đơn giản dùng PostgreSQL và một bảng đơn hàng có `operation_id` duy nhất:
+Simple PostgreSQL example using an orders table with unique `operation_id`:
 
 ```sql
 CREATE TABLE durable_orders (
@@ -317,8 +317,8 @@ public final class DurableOrderRepository {
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
-                // Sử dụng chính sách commit được cấu hình cho transaction.
-                // Ví dụ: SET LOCAL synchronous_commit = 'local' (PostgreSQL).
+                // Uses the commit policy configured for the transaction.
+                // Example: SET LOCAL synchronous_commit = 'local' (PostgreSQL).
                 int inserted;
                 try (PreparedStatement insert = connection.prepareStatement("""
                         INSERT INTO durable_orders
@@ -336,7 +336,7 @@ public final class DurableOrderRepository {
                 if (inserted == 1) {
                     effectiveOrderId = candidateOrderId;
                 } else {
-                    // Câu SELECT mới trên PostgreSQL READ COMMITTED.
+                    // Fresh SELECT under PostgreSQL READ COMMITTED.
                     try (PreparedStatement select = connection.prepareStatement("""
                             SELECT payload_fingerprint, order_id
                             FROM durable_orders WHERE operation_id = ?
@@ -357,7 +357,7 @@ public final class DurableOrderRepository {
                 }
 
                 connection.commit();
-                // Trả về thành công chỉ sau khi commit trả thành công.
+                // Return success only after commit returns normally.
                 return effectiveOrderId;
             } catch (SQLException | RuntimeException failure) {
                 try {
@@ -372,37 +372,37 @@ public final class DurableOrderRepository {
 }
 ```
 
-Ví dụ giả định PostgreSQL ở `READ COMMITTED` và `fingerprint` là SHA-256 dạng hex đã được tạo từ payload chuẩn hóa. Trước khi dùng thực tế, cần validate `operationId`, `fingerprint`, thêm tenant scope nếu đa khách hàng, xử lý SQLSTATE và kiểm thử cạnh tranh. Mã tập trung vào **điểm commit** và **khả năng truy vấn lại cùng thao tác**, không phải một API đặt hàng hoàn chỉnh.
+This example assumes PostgreSQL at `READ COMMITTED` and `fingerprint` as a hex SHA-256 generated from a canonicalized payload. Before production use, validate `operationId` and `fingerprint`, add tenant scoping if multi-tenant, handle `SQLSTATE`s, and test concurrency. The code focuses on the **commit point** and **re-querying the same operation**, not a full ordering API.
 
-### Nếu `commit()` ném lỗi, không luôn được kết luận “chưa ghi”
+### If `commit()` Throws, Never Always Assume “Unwritten”
 
-Xét lịch:
+Consider this timeline:
 
 ```text
-T0  Java gửi lệnh COMMIT tới PostgreSQL
-T1  PostgreSQL commit theo chính sách đã cấu hình
-T2  Kết nối mạng đứt trước khi phản hồi COMMIT về Java
-T3  JDBC ném SQLException / timeout
-T4  Client không rõ thao tác đã commit hay chưa
+T0  Java sends COMMIT to PostgreSQL
+T1  PostgreSQL commits per configured policy
+T2  Network connection breaks before COMMIT reply reaches Java
+T3  JDBC throws SQLException / timeout
+T4  Client does not know whether the operation committed
 ```
 
-Tại T3, **rollback trong code không thể bảo đảm hoàn tác một commit đã xảy ra**. Ứng dụng cần phân biệt lỗi DB có kết quả rõ ràng (ví dụ transaction bị từ chối trước commit) với **commit outcome unknown** do mất kết nối/timed out. Không được tạo `operation_id` mới rồi gửi lại tác động một cách mù quáng.
+At T3, **calling `rollback` in code cannot guarantee reverting a commit that already happened**. Applications must separate clear DB errors (e.g., transaction rejected pre-commit) from **ambiguous commit outcomes** caused by broken connections/timeouts. Never mint a fresh `operation_id` and blindly resend the effect.
 
-Giải pháp phục hồi: client hoặc server sử dụng **cùng operation ID ổn định** để tra cứu và/hoặc retry idempotent tại database có thẩm quyền. Khi kết quả đã tồn tại và fingerprint khớp, trả lại cùng `order_id`; nếu chưa có, có thể xử lý theo chính sách retry và kiểm tra lại sau đó. Trong lúc failover hoặc replica chưa bắt kịp, **kết quả “không thấy record” từ một replica chậm chưa đủ để kết luận thao tác chưa từng commit**.
+Recovery strategy: client or server reuses the **same stable `operation_id`** to look up and/or retry idempotently against the authoritative database. If the outcome exists with a matching fingerprint, return the same `order_id`; if absent, follow retry and subsequent verification policies. During failover or replica lag, **a "not found" result from a lagging replica does not prove the operation never committed**.
 
-Nếu mức bảo đảm cấu hình cho phép **mất commit đã ACK sau crash**, idempotency key không thể khôi phục một transaction đã mất chỉ bằng cách “đọc lại”. Nó giúp nhận diện ý định và thực thi lại an toàn trong phạm vi các dữ liệu/nguồn có thẩm quyền còn tồn tại, nhưng bảo đảm độ bền vẫn phải đến từ chính hệ lưu trữ.
+If configured guarantees allow **losing ACKed commits on crash**, an idempotency key cannot resurrect a lost transaction merely by "reading again." It identifies intent and safely retries against surviving authoritative sources, while real durability must still come from the storage layer itself.
 
-## 12. Phân biệt commit DB, HTTP ACK và tác động bên ngoài
+## 12. Distinguishing DB Commit, HTTP ACK, and External Effects
 
-Một giao dịch hoàn tất ở database không có nghĩa email đã gửi hoặc cổng thanh toán đã hoàn tất. Ngược lại, một lệnh thanh toán có thể đã thành công ở nhà cung cấp dù database nội bộ rollback.
+A completed database transaction does not mean emails were sent or payment gateways finished. Conversely, a payment command may succeed at an external provider even if the local database rolls back.
 
-Mô hình thường áp dụng:
+Commonly applied pattern:
 
-1. Xử lý lệnh nghiệp vụ trong transaction DB: cập nhật dữ liệu, tạo record trạng thái và **ghi sự kiện vào outbox**.
-2. Chỉ trả HTTP “đã ghi nhận” khi DB commit đáp ứng chính sách độ bền đã chọn.
-3. Publisher chuyển sự kiện từ outbox đến hệ thống bên ngoài sau commit; có thể gửi lại khi gặp lỗi.
-4. Consumer hoặc nhà cung cấp ngoài xử lý **idempotently** theo một operation/event ID ổn định.
-5. Tách trạng thái **đã ghi nhận yêu cầu** khỏi **đã hoàn tất tất cả tác động** nếu workflow bất đồng bộ.
+1. Execute business command inside DB transaction: update data, record status, and **insert an outbox event**.
+2. Return HTTP "recorded" only once DB commit satisfies the chosen durability policy.
+3. A publisher dispatches events from the outbox to external systems post-commit, retrying on failure.
+4. Consumers or external providers handle requests **idempotently** using a stable operation/event ID.
+5. Separate **"request recorded"** from **"all downstream effects finished"** in asynchronous workflows.
 
 ```mermaid
 sequenceDiagram
@@ -412,107 +412,107 @@ sequenceDiagram
     participant O as Outbox worker
     participant E as External service
     C->>A: POST operation K
-    A->>D: BEGIN, ghi nghiệp vụ và outbox(K)
-    D->>D: COMMIT theo chính sách durability
+    A->>D: BEGIN, write business data and outbox(K)
+    D->>D: COMMIT per durability policy
     D-->>A: COMMIT ACK
-    A-->>C: Đã ghi nhận K
-    O->>D: Đọc outbox sau commit
-    O->>E: Gửi event K (có thể retry)
-    E-->>O: Xác nhận xử lý
+    A-->>C: K recorded
+    O->>D: Read outbox after commit
+    O->>E: Send event K (retryable)
+    E-->>O: Processing ACK
 ```
 
-Transactional outbox cải thiện khả năng phát sự kiện từ DB nguồn **nếu commit và outbox record còn tồn tại**. Nó không bù đắp một cấu hình độ bền quá yếu khiến cả transaction và outbox record bị mất sau crash, cũng không thay thế khả năng đối soát với hệ thống bên ngoài.
+A transactional outbox improves event emission reliability from the source DB **provided the commit and outbox record survive**. It cannot compensate for a weak durability setting that loses both transaction and outbox record on crash, nor replace reconciliation with external systems.
 
-## 13. Cách đo hiệu năng và mức an toàn theo cùng một kịch bản
+## 13. Measuring Performance and Safety Under the Same Scenario
 
-Một benchmark chỉ báo số request/giây sẽ không trả lời được câu hỏi “đã mất bao nhiêu dữ liệu đã xác nhận sau sự cố”. Hãy đo **hai bộ chỉ tiêu song song**.
+A benchmark reporting only requests/second fails to answer "how much acknowledged data was lost after failure." Measure **both metric groups side by side**.
 
-| Nhóm | Chỉ tiêu | Câu hỏi trả lời |
+| Group | Metric | Question answered |
 | --- | --- | --- |
-| Hiệu năng | p50, p95, p99 `COMMIT` latency | Người dùng phải đợi bao lâu ở mỗi chế độ? |
-| Hiệu năng | Throughput transaction/giây | Hệ thống xử lý bao nhiêu lệnh đã commit? |
-| Tắc nghẽn | WAL flush wait, I/O latency, hàng đợi commit | Độ trễ phát sinh ở đâu? |
-| Sao chép | Lag theo byte, thời gian, vị trí flush/apply | Replica còn thiếu bao nhiêu dữ liệu hoặc bao lâu? |
-| Độ bền | Số `operation_id` đã được ACK nhưng thiếu sau recovery | Có mất transaction đã xác nhận không? |
-| Khôi phục | RPO quan sát được, RTO thực tế | Mất bao nhiêu dữ liệu và mất bao lâu để phục vụ trở lại? |
-| Đúng đắn | Duplicate/missing effects, số giao dịch reconciliation lỗi | Có tạo thêm/mất tác động nghiệp vụ do retry và failover không? |
+| Performance | p50, p95, p99 `COMMIT` latency | How long must users wait in each mode? |
+| Performance | Committed transactions/sec | How many committed commands does the system handle? |
+| Bottlenecks | WAL flush wait, I/O latency, commit queues | Where does latency originate? |
+| Replication | Lag in bytes, time, flush/apply positions | How much data or time is the replica behind? |
+| Durability | Count of ACKed `operation_id`s missing after recovery | Were acknowledged transactions lost? |
+| Recovery | Observed RPO, actual RTO | How much data was lost and how long to restore service? |
+| Correctness | Duplicate/missing effects, failed reconciliations | Did retries and failover add or drop business effects? |
 
-### Thí nghiệm A: local synchronous commit so với asynchronous commit
+### Experiment A: Local Synchronous Commit vs. Asynchronous Commit
 
-1. Dùng môi trường **thử nghiệm riêng**, tạo hàng loạt transaction ghi với một `operation_id` duy nhất cho mỗi lệnh; ghi vào nhật ký **ngoài node đang thử** những ID đã được API báo thành công.
-2. Chạy với chính sách PostgreSQL `synchronous_commit = on` trên một primary không cấu hình synchronous standby; đo độ trễ, throughput và độ trễ WAL flush.
-3. Chạy cùng workload, dữ liệu ban đầu và điều kiện tải với `synchronous_commit = off`; đo lại.
-4. Trong những lần chạy lặp độc lập, tạo sự cố ở các thời điểm khác nhau. **Kill tiến trình** và **mất cả OS/host** là hai loại sự cố khác nhau; không lấy kết quả của một loại để khẳng định loại còn lại.
-5. Phục hồi database, so danh sách `operation_id` đã ACK với những hàng còn tồn tại. Ghi nhận sự cố, cách tạo lỗi, số giao dịch mất và thời gian phục hồi.
+1. In a **dedicated test environment**, run batches of write transactions with a unique `operation_id` per command; log **outside the tested node** every ID reported successful by the API.
+2. Run under PostgreSQL `synchronous_commit = on` on a single primary without synchronous standbys; record latency, throughput, and WAL flush wait.
+3. Repeat with the same workload, initial dataset, and load under `synchronous_commit = off`; measure again.
+4. Across independent repeated runs, inject failures at different moments. **Killing a process** and **losing the OS/host** are distinct failure types; never cite results of one to prove the other.
+5. Recover the database and reconcile ACKed `operation_id`s against surviving rows. Document the failure type, injection method, lost transactions, and recovery duration.
 
-Không dùng lệnh cắt điện hoặc thao tác phá hủy trên hệ thống thật. Nếu công cụ thí nghiệm chỉ giả lập crash của tiến trình, hãy ghi rõ giới hạn đó: cách làm này có thể không tái hiện việc mất buffer của hệ điều hành.
+Never pull power plugs or run destructive commands on live systems. If test tooling only simulates process crashes, document that limit explicitly: it may fail to capture loss of OS buffers.
 
-### Thí nghiệm B: local commit so với synchronous standby qua failover
+### Experiment B: Local Commit vs. Synchronous Standby Across Failover
 
-1. Dựng cụm thử nghiệm có primary và replica; xác minh **vị trí WAL được flush/applied** và cấu hình synchronous standby.
-2. Cho primary ghi các ID duy nhất, đánh dấu rõ những ID đã được API ACK.
-3. Thử chính sách chỉ local commit với replication bất đồng bộ; gây primary failure và promote replica theo quy trình dự định.
-4. Chạy lại với chính sách chờ standby phù hợp; đảm bảo failover manager chỉ chọn nút thỏa điều kiện của cam kết, đồng thời ngăn primary cũ tiếp tục ghi sau khi mất quyền làm leader.
-5. Đối chiếu tập ID sau failover, commit latency trước sự cố và thời gian gián đoạn dịch vụ. Nếu mô phỏng mạng phân vùng, ghi nhận hệ thống dừng ghi, chờ hay tiếp tục phục vụ như thế nào.
+1. Build a test cluster with primary and replica; inspect **WAL flush/applied positions** and synchronous standby settings.
+2. Have the primary write unique IDs, clearly marking which IDs received API ACKs.
+3. Test local-only commit with asynchronous replication; induce primary failure and promote the replica per runbook.
+4. Repeat with an appropriate standby-wait policy; verify the failover manager only promotes nodes meeting the guarantee and prevents the old primary from writing after losing leadership (fencing).
+5. Reconcile post-failover IDs, pre-failure commit latency, and service interruption duration. If simulating network partitions, record whether the system stalls writes, waits, or keeps serving.
 
-Việc một thử nghiệm không mất dữ liệu **không chứng minh** cấu hình đảm bảo zero loss cho mọi sự cố. Phải kết hợp đặc tả giao thức, lỗi được giả định, runbook failover và kết quả thử nghiệm lặp lại.
+One test run losing zero data **does not prove** zero loss across every failure. Combine protocol specs, failure assumptions, failover runbooks, and repeated test runs.
 
-## 14. Cách quyết định trong thiết kế persistence Java
+## 14. Decision Guide for Java Persistence Design
 
-Trước khi chọn “xác nhận sớm” hoặc “chờ đồng bộ”, hãy trả lời theo thứ tự:
+Before choosing "fast ack" or "wait for sync," answer in order:
 
-1. **Tác động đã ACK là gì?** Ghi dữ liệu vào DB, ghi nhận lệnh hay hoàn tất toàn bộ workflow? Văn bản API phải diễn đạt đúng.
-2. **Dữ liệu nào không thể tạo lại?** Một lượt xem có thể tính lại khác với bút toán tài chính hoặc một lệnh thanh toán đã xác nhận.
-3. **Miền lỗi cần chịu là gì?** Crash process, OS, disk, node, region hay lỗi vận hành xóa nhầm?
-4. **Mất dữ liệu tối đa là bao nhiêu?** Chọn RPO theo nghiệp vụ; mục tiêu RPO=0 cho dữ liệu đã ACK cần thiết kế xác nhận và failover tương xứng.
-5. **Người dùng chấp nhận chờ bao lâu?** Đặt ngân sách p95/p99 của API và đánh giá phần thời gian có thể dành cho local fsync hoặc ACK từ replica.
-6. **Sự cố xảy ra khi commit đang chờ thì làm gì?** Có timeout, retry theo operation ID, thông báo kết quả chưa rõ và reconciliation hay không?
-7. **Node mới có bảo toàn các ACK cũ không?** Kiểm tra thuật toán replication, tiêu chí chọn leader và fencing.
-8. **Có thể phục hồi từ sai sót đã sao chép không?** Backup bất biến/độc lập, PITR, kiểm tra backup và định kỳ diễn tập restore.
-9. **Có theo dõi được bảo đảm đã chọn không?** Đo WAL flush, replica lag, pending ACK, failover outcome, RPO/RTO và đối soát dữ liệu thực tế.
+1. **What effect is being ACKed?** DB write, command intake, or full workflow completion? API wording must match reality.
+2. **Which data cannot be regenerated?** A recomputable view count differs from a financial ledger entry or confirmed payment.
+3. **Which fault domain must be survived?** Process crash, OS, disk, node, region, or operator accidental deletion?
+4. **What is maximum acceptable data loss?** Choose RPO from business needs; an RPO=0 target for ACKed data requires matching confirmation and failover design.
+5. **How long can users wait?** Set API p95/p99 budgets and gauge how much can go toward local `fsync` or replica ACKs.
+6. **What happens if a failure hits mid-commit?** Are timeouts, operation-ID retries, ambiguous-outcome reporting, and reconciliation in place?
+7. **Does a new node preserve prior ACKs?** Audit replication algorithms, leader-election criteria, and fencing.
+8. **Can replicated mistakes be recovered?** Independent/immutable backups, PITR, backup verification, and regular restore drills.
+9. **Can chosen guarantees be observed?** Monitor WAL flushes, replica lag, pending ACKs, failover outcomes, RPO/RTO, and data reconciliation.
 
-Hãy tách chính sách theo **loại dữ liệu** nếu DBMS và thiết kế cho phép. Một ứng dụng có thể chấp nhận xác nhận sớm cho telemetry có thể tái tạo nhưng yêu cầu xác nhận bền vững cho đơn hàng, thanh toán và sổ cái. Khi sử dụng nhiều chính sách trong cùng ứng dụng, cần đảm bảo một transaction không vô tình dùng cấu hình yếu của connection trước đó.
+Differentiate policies by **data class** where the DBMS and design permit. An app may accept early ack for regenerable telemetry while requiring durable sync ack for orders, payments, and ledgers. When mixing policies in one app, ensure a transaction never accidentally inherits a weaker policy from a prior pooled connection.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Confusions
 
-- **“API trả HTTP 201 nghĩa là dữ liệu đã được flush trên mọi node.”** HTTP status không mô tả vị trí WAL hoặc chế độ replication.
-- **“Đã commit nghĩa là không thể mất dữ liệu sau mọi loại sự cố.”** Mức độ bền của commit phụ thuộc cấu hình và miền lỗi.
-- **“WAL write và WAL fsync là một.”** Write có thể dừng ở bộ đệm chưa an toàn trước mất điện.
-- **“Mỗi commit phải flush toàn bộ bảng.”** Nhiều DBMS phục hồi từ WAL, còn data page có thể ghi về sau.
-- **“Có hai replica là đã chịu lỗi mất primary.”** Replica được promote có thể thiếu commit mới nhất; cấu hình và quy trình failover quyết định.
-- **“Remote write nghĩa là đã durable trên ổ của standby.”** Remote write có thể chỉ tới OS buffer.
-- **“ACK từ một bản sao là mọi bản sao đã bắt kịp.”** Phải biết số lượng và điều kiện ACK, cũng như từng trạng thái write/flush/apply.
-- **“Synchronous commit thay thế backup.”** Lỗi xóa nhầm và dữ liệu sai cũng có thể được sao chép đồng bộ.
-- **“Tăng thời gian `sleep` sau commit đủ bảo đảm độ bền.”** Thời gian chờ tùy ý không thay thế điều kiện flush hoặc replicated ACK.
-- **“Nếu JDBC báo timeout, chắc chắn chưa commit.”** Lỗi trên đường phản hồi có thể làm kết quả commit không xác định từ phía client.
-- **“Idempotency key tự khôi phục dữ liệu đã mất.”** Khóa giúp xử lý trùng và retry, nhưng không thay thế lưu trữ bền vững hoặc phục hồi dữ liệu.
-- **“Chỉ đo TPS là đủ để chọn chế độ nhanh.”** Cần so sánh latency, rủi ro mất dữ liệu, RPO/RTO và hành vi khi node lỗi.
+- **“API returning HTTP 201 means data flushed across every node.”** HTTP statuses say nothing about WAL positions or replication modes.
+- **“Committed means zero data loss under any failure.”** Commit durability depends on settings and fault domains.
+- **“WAL write and WAL `fsync` are identical.”** Writes may linger in volatile buffers prior to power loss.
+- **“Every commit must flush the whole table.”** Many DBMSs recover via WAL, writing data pages later.
+- **“Having two replicas protects against losing the primary.”** Promoted replicas may miss recent commits; configuration and failover rules decide.
+- **“Remote write means durable on the standby’s drive.”** Remote write may reach only OS buffers.
+- **“An ACK from one replica means all replicas caught up.”** Specify count and ACK conditions, plus exact write/flush/apply states.
+- **“Synchronous commit replaces backups.”** Accidental deletes and corrupted writes replicate synchronously too.
+- **“Sleeping longer after commit ensures durability.”** Arbitrary delays do not substitute for flush or replicated ACK conditions.
+- **“If JDBC throws a timeout, it definitely didn’t commit.”** Errors on the reply path leave commit outcomes ambiguous client-side.
+- **“Idempotency keys recover lost data.”** Keys handle duplicates and retries, not replacing durable storage or recovery.
+- **“Measuring TPS alone suffices to pick the fastest mode.”** Compare latency, data-loss exposure, RPO/RTO, and node-failure behavior.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Tình huống 1.** Ứng dụng bật xác nhận trước flush. Một transaction đã nhận HTTP 201 rồi host mất điện trước khi WAL được đồng bộ. Sau restart không còn bản ghi đó. Loại đánh đổi nào đã xảy ra, và vì sao không thể xem HTTP 201 là lời hứa chống mất điện nếu hợp đồng API không nêu thêm?
+**Scenario 1.** An application enables early ack before flush. A transaction receives HTTP 201 and the host loses power before WAL syncs. After restart, the record is gone. What trade-off occurred, and why can't HTTP 201 be treated as a power-loss promise unless the API contract specifies it?
 
-**Tình huống 2.** Database đã flush WAL cục bộ và ACK cho client. Primary mất hoàn toàn, replica chưa áp dụng hoặc chưa nhận đủ WAL được promote. Sau failover không thấy đơn hàng. Local durability có bảo đảm dữ liệu xuất hiện trên replica được promote không?
+**Scenario 2.** The database flushed WAL locally and ACKed the client. The primary is permanently lost, and a lagging replica lacking full WAL is promoted. Post-failover, the order is missing. Did local durability guarantee the data would appear on the promoted replica?
 
-**Tình huống 3.** Nhóm bật `synchronous_commit = remote_write` trong PostgreSQL và cho rằng một ACK đồng nghĩa standby đã fsync WAL. Cách hiểu này đúng không?
+**Scenario 3.** A team enables `synchronous_commit = remote_write` in PostgreSQL and assumes an ACK means the standby `fsync`ed the WAL. Is this understanding accurate?
 
-**Tình huống 4.** Một workflow chỉ gửi email sau khi DB commit. Commit trả về nhưng ngay sau đó primary crash và không còn transaction do chế độ độ bền yếu. Outbox có tự bảo đảm email đúng một lần và khôi phục transaction không?
+**Scenario 4.** A workflow sends an email only after DB commit. Commit returns, yet immediately afterward the primary crashes and loses the transaction under weak durability settings. Does an outbox guarantee once-only email delivery and recover the transaction?
 
-**Tình huống 5.** Java gọi `commit()`; server ghi thành công nhưng mạng đứt trước khi phản hồi về. Client nên tạo `operation_id` mới để gửi lại hay tiếp tục dùng định danh cũ? Khi dùng replica để kiểm tra, cần lưu ý gì?
+**Scenario 5.** Java calls `commit()`; the server writes successfully yet the network breaks before the reply returns. Should the client mint a new `operation_id` to retry or reuse the original identifier? When checking against a replica, what must be watched?
 
-**Tình huống 6.** Một ứng dụng muốn RPO=0 cho giao dịch đã ACK khi một node mất hoàn toàn nhưng vẫn muốn p99 commit rất thấp. Cần thảo luận và đo những yếu tố nào trước khi chọn kiến trúc?
+**Scenario 6.** An application wants RPO=0 for ACKed transactions upon total single-node loss while keeping p99 commit latency very low. Which factors must be discussed and measured before choosing an architecture?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. Đó là rủi ro của **asynchronous/early commit acknowledgment**: tốc độ đổi lấy khả năng mất commit gần đây trước flush. HTTP 201 chỉ mang bảo đảm được hệ thống thiết kế và công bố.
-2. **Không.** Flush cục bộ bảo vệ theo miền lưu trữ cục bộ; cần điều kiện đồng bộ và failover đúng để giữ commit qua mất primary.
-3. **Không.** `remote_write` không tương đương `remote_flush`; cần xem cơ chế ghi vào OS và flush trên standby.
-4. **Không.** Outbox chỉ bền khi transaction chứa nó bền; gửi ngoài DB vẫn phải idempotent và có reconciliation.
-5. Dùng **cùng operation ID**, tra cứu/retry theo hợp đồng idempotency. Một replica chậm trả “không có” không chứng minh primary chưa commit.
-6. Phải xác định miền lỗi và RPO/RTO, điều kiện quorum/synchronous ACK, khoảng cách mạng, p95/p99, storage fsync, chi phí và khả năng mất tính sẵn sàng ghi khi thiếu replica/quorum; kiểm chứng bằng failover test thực tế.
+1. That is the risk of **asynchronous/early commit acknowledgement**: speed traded against losing recent pre-flush commits. HTTP 201 carries only the guarantees engineered and published by the system.
+2. **No.** Local flush protects within the local storage domain; matching sync conditions and proper failover are needed to preserve commits across primary loss.
+3. **No.** `remote_write` does not equal `remote_flush`; inspect OS writes vs. flushes on the standby.
+4. **No.** An outbox is only as durable as the transaction holding it; external sending still needs idempotency and reconciliation.
+5. Reuse the **same operation ID**, look up/retry per idempotency contract. A lagging replica returning "not found" does not prove the primary never committed.
+6. Define fault domains and RPO/RTO, quorum/synchronous ACK rules, network distance, p95/p99 budgets, storage `fsync`, cost, and write availability impact when replicas/quorum are missing; verify via real failover tests.
 
-## Kết luận
+## Conclusion
 
-**Xác nhận nhanh** làm giảm thời gian người dùng chờ bằng cách bỏ qua hoặc rút ngắn một số điều kiện đồng bộ, nhưng có thể làm tăng **khoảng mất dữ liệu đã được báo thành công** khi gặp sự cố. **Xác nhận bền vững hơn** đòi hỏi chờ WAL flush, replica flush/apply hoặc một giao thức cam kết phân tán theo phạm vi lỗi cần chịu, nên có chi phí về I/O, mạng, latency và đôi khi cả tính sẵn sàng.
+**Fast acknowledgement** shortens user wait times by skipping or relaxing synchronization conditions, yet can widen **the window of acknowledged data lost** upon failure. **Stronger durable acknowledgement** requires waiting for WAL flushes, replica flushes/applies, or distributed commit protocols matching the tolerated failure scope, incurring costs in I/O, network, latency, and sometimes availability.
 
-Khi thiết kế persistence trong Java, đừng chọn chính sách chỉ bằng độ nhanh của `commit()`. Hãy xác định chính xác ý nghĩa ACK, loại sự cố phải chịu, RPO/RTO, nguồn dữ liệu sau failover, chiến lược retry bằng định danh thao tác và khả năng phục hồi từ backup. Chính những cam kết có thể **đo được và kiểm chứng được sau sự cố** mới cho phép lựa chọn đánh đổi phù hợp với nghiệp vụ.
+When designing persistence in Java, never choose a policy solely by how fast `commit()` runs. Specify exact ACK meanings, tolerated failure classes, RPO/RTO, post-failover data sources, retry strategies using operation identifiers, and backup restorability. Only guarantees that can be **measured and verified after failures** allow making sound trade-offs for the business.

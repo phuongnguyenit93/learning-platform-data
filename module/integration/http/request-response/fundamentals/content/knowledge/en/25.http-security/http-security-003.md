@@ -1,111 +1,111 @@
-# HSTS và nâng cấp truy cập sang HTTPS
+# HSTS and Upgrading Access to HTTPS
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **HTTP Strict Transport Security (HSTS)** dùng để làm gì và vì sao redirect `HTTP → HTTPS` chưa giải quyết toàn bộ nguy cơ bị hạ cấp kết nối.
-2. Đọc và cấu hình header `Strict-Transport-Security` với các chỉ thị `max-age`, `includeSubDomains` và `preload` một cách chính xác.
-3. Mô tả cách trình duyệt ghi nhớ một **Known HSTS Host**, tự đổi URL `http://` thành `https://` **trước khi gửi request**, và xử lý lỗi chứng chỉ.
-4. Phân biệt **HSTS học được qua HTTPS** với **preload list** được tích hợp vào một số trình duyệt; giải thích rủi ro trong lần truy cập đầu tiên.
-5. Phân tích phạm vi tên miền cha/con, cách HSTS xử lý port, sự khác biệt giữa DNS hostname với IP literal và ảnh hưởng tới các subdomain cũ.
-6. Lập kế hoạch bật HSTS dần dần, mở rộng `includeSubDomains`, cân nhắc preload, giám sát và có chiến lược gỡ bỏ không gây gián đoạn.
-7. Kết hợp HSTS với certificate verification, HTTPS redirect, cookie `Secure`, mixed content, CSP, reverse proxy/CDN, cache và ứng dụng Java.
-8. Thực hành đọc HTTP response, kiểm tra cấu hình bằng `curl`, công cụ trình duyệt, Java `HttpClient`, và lập ma trận kiểm thử các tình huống bảo mật.
+1. Explain what **HTTP Strict Transport Security (HSTS)** is used for and why `HTTP → HTTPS` redirects do not address every connection-downgrade risk.
+2. Read and configure the `Strict-Transport-Security` header accurately with its `max-age`, `includeSubDomains`, and `preload` directives.
+3. Describe how a browser records a **Known HSTS Host**, rewrites `http://` URLs to `https://` **before sending a request**, and handles certificate errors.
+4. Distinguish **HSTS learned via HTTPS** from **preload lists** built into certain browsers; explain the first-visit risk.
+5. Analyze parent/child domain scopes, how HSTS handles ports, the difference between DNS hostnames and IP literals, and the impact on legacy subdomains.
+6. Plan a gradual HSTS rollout, expand `includeSubDomains`, evaluate preloading, monitor, and maintain a non-disruptive removal strategy.
+7. Combine HSTS with certificate verification, HTTPS redirects, `Secure` cookies, mixed content, CSP, reverse proxies/CDNs, caching, and Java applications.
+8. Practice reading HTTP responses, checking configuration with `curl`, browser tools, and Java `HttpClient`, and building a security test matrix.
 
-Bài thuộc chương **Bảo mật HTTP** trong module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Phạm vi module là toàn bộ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức, kết nối; đồng thời thực hành cache, redirect, content negotiation và lỗi truyền tải theo đúng ngữ nghĩa. Trong bài này, HSTS được xem là **một chính sách của user agent hỗ trợ**, bổ sung cho TLS và kiểm soát cách client chọn scheme khi truy cập máy chủ.
+This lesson belongs to the **HTTP Security** chapter in the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module scope covers the entire HTTP request–response journey via URLs, methods, status codes, headers, bodies, protocol versions, and connections; while practicing caching, redirects, content negotiation, and transport errors semantically. In this lesson, HSTS is treated as **a policy of supporting user agents**, complementing TLS and governing how clients choose schemes when accessing hosts.
 
-> **Ý chính:** HTTPS bảo vệ một kết nối đã được thiết lập đúng. HSTS giúp trình duyệt **không vô tình bắt đầu một kết nối HTTP không mã hóa** tới những host đã được biết phải dùng HTTPS. HSTS không tự cấp chứng chỉ, không mã hóa DNS, không thay thế TLS validation, và không phải chính sách được mọi HTTP client tự động hỗ trợ.
+> **Main Takeaway:** HTTPS protects a properly established connection. HSTS helps browsers **avoid accidentally initiating unencrypted HTTP connections** to hosts known to require HTTPS. HSTS does not issue certificates, does not encrypt DNS, does not replace TLS validation, and is not automatically supported by all HTTP clients.
 
 ---
 
-## 1. Tình huống mở đầu: người dùng gõ tên miền không có `https://`
+## 1. Opening Scenario: User Types a Domain Without `https://`
 
-Giả sử một người học nhập:
+Suppose a learner types:
 
 ```text
 learning.example.test
 ```
 
-Trình duyệt có thể cần quyết định thử scheme nào trước, phụ thuộc hành vi của browser và cài đặt **HTTPS-First/HTTPS-Only** của nó.
+The browser may need to decide which scheme to try first, depending on browser behavior and its **HTTPS-First/HTTPS-Only** settings.
 
-Một chuỗi truy cập không được bảo vệ lúc đầu có thể là:
+An initially unprotected access sequence might look like:
 
 ```http
 GET / HTTP/1.1
 Host: learning.example.test
 ```
 
-Sau đó server trên cổng HTTP trả:
+Then the server on the HTTP port returns:
 
 ```http
 HTTP/1.1 301 Moved Permanently
 Location: https://learning.example.test/
 ```
 
-Về chức năng, trình duyệt sẽ đi theo redirect và tải trang qua HTTPS. Tuy nhiên **request HTTP ban đầu và response redirect của nó đã đi qua đường truyền không được TLS bảo vệ**.
+Functionally, the browser follows the redirect and loads the page over HTTPS. However, **the initial HTTP request and its redirect response traveled over a link not protected by TLS**.
 
-Nếu một attacker có khả năng can thiệp vào chặng HTTP ban đầu, attacker có thể cố chặn/sửa redirect hoặc thay nội dung trước khi user agent tới HTTPS. Đây là một nhóm rủi ro thường được gọi là **SSL stripping / HTTPS downgrade**.
+If an attacker can interfere with that initial HTTP hop, the attacker can attempt to block/modify the redirect or alter content before the user agent reaches HTTPS. This risk class is commonly called **SSL stripping / HTTPS downgrade**.
 
-### HSTS thay đổi thời điểm ra quyết định
+### HSTS Changes When the Decision Is Made
 
-Khi trình duyệt **đã biết** rằng `learning.example.test` là HSTS host, nó có thể đổi:
+When a browser **already knows** `learning.example.test` is an HSTS host, it can convert:
 
 ```text
 http://learning.example.test/
 ```
 
-thành:
+into:
 
 ```text
 https://learning.example.test/
 ```
 
-**ngay bên trong trình duyệt trước khi tạo HTTP request cleartext**.
+**internally inside the browser before generating a cleartext HTTP request**.
 
-Sự khác biệt không nằm ở status `301` hay `308`; khác biệt là **quyết định nâng cấp được thực hiện trước khi liên lạc qua HTTP**.
+The difference does not lie in status `301` vs. `308`; the difference is that **the upgrade decision happens before any HTTP communication occurs**.
 
-## 2. HSTS là gì và liên quan tiêu chuẩn nào?
+## 2. What Is HSTS and Which Standard Defines It?
 
-**HTTP Strict Transport Security (HSTS)** được định nghĩa trong **RFC 6797**. Cơ chế gồm:
+**HTTP Strict Transport Security (HSTS)** is defined in **RFC 6797**. The mechanism involves:
 
-- Server gửi HTTP response header `Strict-Transport-Security` qua một kết nối HTTPS hợp lệ.
-- User agent hỗ trợ, chủ yếu là **web browser**, ghi nhớ một chính sách yêu cầu dùng secure transport cho host đó.
-- Trong thời gian hiệu lực chính sách, các URL HTTP tới host áp dụng được nâng cấp sang HTTPS trước khi tạo request.
-- User agent áp dụng quy tắc chặt đối với lỗi TLS khi kết nối tới Known HSTS Host.
+- The server sends the `Strict-Transport-Security` HTTP response header over a valid HTTPS connection.
+- Supporting user agents, primarily **web browsers**, remember a policy requiring secure transport for that host.
+- During the policy's validity period, HTTP URLs for the applicable host are upgraded to HTTPS before making the request.
+- The user agent applies strict rules for TLS errors when connecting to a Known HSTS Host.
 
-HSTS là **chính sách phía user agent**, không phải một chế độ mã hóa mới.
+HSTS is a **user-agent-side policy**, not a new encryption mode.
 
-### HSTS không biến thành giao thức riêng
+### HSTS Does Not Turn Into a Separate Protocol
 
-HTTP semantics vẫn giữ nguyên:
+HTTP semantics remain unchanged:
 
-- `GET` tiếp tục là GET; `POST` tiếp tục là POST.
-- `200`, `301`, `308`, `404`, `503` vẫn có nghĩa như trong HTTP.
-- `Content-Type`, `Accept`, `Cache-Control`, `Cookie` và body vẫn được xử lý bình thường.
-- TLS và certificate validation tiếp tục cung cấp cơ chế bảo vệ/kiểm tra danh tính endpoint.
+- `GET` stays GET; `POST` stays POST.
+- `200`, `301`, `308`, `404`, and `503` keep their HTTP meanings.
+- `Content-Type`, `Accept`, `Cache-Control`, `Cookie`, and bodies are processed normally.
+- TLS and certificate validation continue providing transport protection and endpoint identity verification.
 
-HSTS chỉ bổ sung ràng buộc: **host này phải được truy cập theo scheme bảo mật phù hợp trong phạm vi thời hạn/chính sách.**
+HSTS only adds a constraint: **this host must be accessed over an appropriate secure scheme within the policy duration and scope.**
 
-## 3. So sánh HTTPS, redirect và HSTS
+## 3. Comparing HTTPS, Redirects, and HSTS
 
-| Cơ chế | Vai trò | Khi nào phát huy? | Giới hạn |
+| Mechanism | Role | When Effective? | Limitations |
 | --- | --- | --- | --- |
-| **HTTPS/TLS** | Mã hóa, bảo toàn tính toàn vẹn và xác thực TLS peer khi cấu hình đúng | Khi kết nối TLS được thiết lập | Không tự ngăn client thử HTTP ở lần đầu |
-| **HTTP → HTTPS redirect** | Server chỉ client chuyển URL | Sau khi server nhận request và trả response | Request HTTP ban đầu có thể bị can thiệp |
-| **HSTS đã được browser ghi nhớ** | Browser nâng cấp HTTP URL sang HTTPS trước khi gửi | Với Known HSTS Host | Cần browser đã biết policy hoặc preload |
-| **HSTS preload** | Danh sách HSTS được phân phối sẵn cho browser hỗ trợ | Trước khi truy cập lần đầu, với host đã có trong list | Cần được chấp nhận/phân phối; khó gỡ ngay |
-| **HTTPS-Only/HTTPS-First browser mode** | Browser chủ động ưu tiên/đòi HTTPS | Theo sản phẩm/cài đặt browser | Không đồng nhất với HSTS do site công bố |
+| **HTTPS/TLS** | Encryption, integrity, and TLS peer authentication when configured properly | Once a TLS connection is established | Does not prevent a client from trying HTTP on the first visit |
+| **HTTP → HTTPS redirect** | Server tells client to switch URL | After server receives request and responds | Initial HTTP request may be intercepted |
+| **Browser-cached HSTS** | Browser upgrades HTTP URLs to HTTPS before sending | For Known HSTS Hosts | Requires browser to have learned policy or preload |
+| **HSTS preload** | Pre-built HSTS host list shipped with supporting browsers | Before first visit, for listed hosts | Must be accepted/distributed; cannot be removed immediately |
+| **HTTPS-Only/HTTPS-First browser mode** | Browser proactively prefers/requires HTTPS | Per browser product/settings | Not identical to site-declared HSTS |
 
-### Một câu hỏi kiểm tra nhanh
+### A Quick Sanity Check
 
-Nếu browser nhận một `301` từ HTTP để tới HTTPS, **nó đã thực hiện một chuyến HTTP cleartext**. Nếu browser đã biết HSTS và nâng cấp URL **trước khi gửi**, chuyến HTTP cleartext đó có thể không xảy ra.
+If a browser receives a `301` from HTTP to HTTPS, **it already made a cleartext HTTP trip**. If the browser already knew HSTS and upgraded the URL **before sending**, that cleartext HTTP trip may not happen.
 
-Hai hành vi có thể dẫn tới cùng trang HTTPS cuối, nhưng **mức bảo vệ ở bước đầu khác nhau**.
+Both behaviors may end up on the same final HTTPS page, but **the protection level on the first step differs**.
 
-## 4. Response header `Strict-Transport-Security`
+## 4. The `Strict-Transport-Security` Response Header
 
-Một server HTTPS có thể trả:
+An HTTPS server can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -115,59 +115,59 @@ Cache-Control: no-cache
 
 <!doctype html>
 <html lang="vi">
-  <title>Trang học tập</title>
-  <body>Xin chào</body>
+  <title>Learning Page</title>
+  <body>Hello</body>
 </html>
 ```
 
-Header `Strict-Transport-Security` là nơi server công bố chính sách HSTS.
+The `Strict-Transport-Security` header is where the server advertises its HSTS policy.
 
-### Cú pháp minh họa
+### Illustrative Syntax
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Một cấu hình có thêm `preload`:
+A configuration adding `preload`:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-**Lưu ý:** `preload` là chỉ thị được hệ sinh thái trình duyệt/preload sử dụng, **không phải cơ chế RFC 6797 tự động đăng ký một host vào preload list**.
+**Note:** `preload` is a directive used by browser/preload ecosystems, **not an RFC 6797 mechanism that automatically registers a host into a preload list**.
 
-### Phân biệt một số header khác
+### Distinguishing Other Headers
 
-| Header | Mục đích |
+| Header | Purpose |
 | --- | --- |
-| `Strict-Transport-Security` | HSTS: yêu cầu browser dùng HTTPS cho host |
-| `Location` | Chỉ đích redirect khi response có ngữ nghĩa chuyển hướng |
-| `Content-Security-Policy` | Quy tắc bảo vệ nội dung/trình duyệt, không thay HSTS |
-| `Cache-Control` | Điều khiển HTTP caching, không phải tuổi HSTS |
-| `Set-Cookie: ...; Secure` | Ràng buộc gửi cookie qua secure transport |
-| `Referrer-Policy` | Điều khiển thông tin referrer được gửi |
-| `Alt-Svc` | Quảng bá dịch vụ/giao thức thay thế; không thay HSTS |
+| `Strict-Transport-Security` | HSTS: instructs browser to use HTTPS for the host |
+| `Location` | Indicates redirect target for redirect responses |
+| `Content-Security-Policy` | Content/browser security rules; does not replace HSTS |
+| `Cache-Control` | Controls HTTP caching, not HSTS lifetime |
+| `Set-Cookie: ...; Secure` | Restricts sending cookie over secure transport |
+| `Referrer-Policy` | Controls referrer information sent |
+| `Alt-Svc` | Advertises alternative services/protocols; does not replace HSTS |
 
-## 5. Điều kiện để browser chấp nhận HSTS
+## 5. Conditions for a Browser to Accept HSTS
 
-Không phải cứ thấy chuỗi `Strict-Transport-Security` ở bất cứ response nào là browser lập tức tin.
+A browser does not blindly trust `Strict-Transport-Security` on just any response.
 
-### Tình huống đúng
+### Valid Scenario
 
 ```text
-Browser truy cập https://learning.example.test
+Browser visits https://learning.example.test
     |
     v
-TLS handshake + certificate validation đạt
+TLS handshake + certificate validation pass
     |
     v
-Nhận HTTPS response có Strict-Transport-Security hợp lệ
+Receives HTTPS response with valid Strict-Transport-Security
     |
     v
-Lưu/update HSTS policy cho host tương ứng
+Stores/updates HSTS policy for the corresponding host
 ```
 
-### Tình huống không được tin
+### Untrusted Scenario
 
 ```http
 HTTP/1.1 301 Moved Permanently
@@ -175,86 +175,86 @@ Strict-Transport-Security: max-age=31536000
 Location: https://learning.example.test/
 ```
 
-Nếu response này thực sự được nhận **qua HTTP cleartext**, user agent tuân thủ HSTS **không được lấy header đó làm HSTS policy đáng tin**. Attacker trên đường HTTP có thể thêm hoặc xóa bất kỳ header nào.
+If this response is actually received **over cleartext HTTP**, an HSTS-compliant user agent **must not accept that header as a trusted HSTS policy**. An attacker on the HTTP path could add or strip any header.
 
-### Chứng chỉ TLS có lỗi
+### TLS Certificate Errors
 
-Nếu HTTPS handshake không xác thực hợp lệ peer, trình duyệt không được coi response chưa an toàn là một cơ sở đáng tin để ghi policy.
+If the HTTPS handshake does not validly authenticate the peer, the browser must not treat the insecure response as a trusted basis for recording policy.
 
-**Nâng cấp sang HTTPS và xác thực chứng chỉ là hai bước bổ sung, không phải lựa chọn thay thế nhau.**
+**Upgrading to HTTPS and validating certificates are complementary steps, not interchangeable substitutes.**
 
-## 6. `max-age`: thời gian ghi nhớ chính sách
+## 6. `max-age`: Policy Retention Duration
 
-Giá trị `max-age` là số nguyên thập phân **không âm** biểu thị **số giây** browser cần duy trì HSTS policy tính từ lúc policy được xử lý theo quy tắc áp dụng.
+The `max-age` value is a **non-negative** decimal integer representing **the number of seconds** the browser should maintain the HSTS policy from the time the policy is processed per applicable rules.
 
 ```http
 Strict-Transport-Security: max-age=300
 ```
 
-Nghĩa là thời gian ghi nhớ **300 giây** (5 phút), không phải 300 mili-giây.
+This means a retention duration of **300 seconds** (5 minutes), not 300 milliseconds.
 
-| Giá trị | Ý nghĩa khái niệm |
+| Value | Conceptual Meaning |
 | --- | --- |
-| `max-age=0` | Yêu cầu loại bỏ policy động lưu cho **host hiện tại** |
-| `max-age=300` | 5 phút |
-| `max-age=86400` | 1 ngày |
-| `max-age=604800` | 7 ngày |
-| `max-age=31536000` | Khoảng 1 năm (365 ngày) |
-| `max-age=-1` | Không hợp lệ theo quy tắc số giây không âm |
-| `max-age=1.5` | Không hợp lệ theo cú pháp số nguyên |
-| `max-age=soon` | Không hợp lệ |
-| Thiếu `max-age` | Không phải policy HSTS hợp lệ |
+| `max-age=0` | Requests removal of dynamically stored policy for **the current host** |
+| `max-age=300` | 5 minutes |
+| `max-age=86400` | 1 day |
+| `max-age=604800` | 7 days |
+| `max-age=31536000` | Approximately 1 year (365 days) |
+| `max-age=-1` | Invalid per non-negative integer rule |
+| `max-age=1.5` | Invalid per integer syntax |
+| `max-age=soon` | Invalid |
+| Missing `max-age` | Not a valid HSTS policy |
 
-### Vì sao cần kiểm tra số học?
+### Why Check Arithmetic Handling?
 
-Một header có giá trị số rất lớn có thể gây overflow trong code tự parse. Browser/HTTP client đúng phải xử lý phòng thủ, không tự hiểu overflow thành số âm hay “hết hạn ngay”.
+A header with a huge numeric value can overflow naive custom parsers. Compliant browsers/HTTP clients must handle numbers defensively, not wrap overflow into negative values or "immediate expiration."
 
-### HSTS còn thời hạn không đồng nghĩa certificate còn thời hạn
+### Unexpired HSTS Does Not Mean Unexpired Certificate
 
-- `max-age`: tuổi **chính sách của browser**.
-- `notAfter`: ngày certificate TLS **hết hạn**.
-- Session cookie `Max-Age`: tuổi **cookie**.
-- `Cache-Control: max-age`: tuổi **freshness của response cache**.
+- `max-age`: lifetime of **the browser's policy**.
+- `notAfter`: expiration date of **the TLS certificate**.
+- Session cookie `Max-Age`: lifetime of **the cookie**.
+- `Cache-Control: max-age`: freshness lifetime of **a cached response**.
 
-Bốn giá trị **không điều khiển cùng một trạng thái**.
+These four values **do not govern the same state**.
 
-## 7. Chính sách HSTS được làm mới khi nhận response hợp lệ
+## 7. HSTS Policy Refreshes Upon Receiving Valid Responses
 
-Giả sử browser nhận:
-
-```http
-Strict-Transport-Security: max-age=86400
-```
-
-Nó ghi nhớ host trong khoảng 24 giờ theo cơ chế HSTS. Nếu hôm sau, khi policy vẫn được áp dụng hoặc sau một lần truy cập an toàn, browser tiếp tục nhận header hợp lệ:
+Suppose a browser receives:
 
 ```http
 Strict-Transport-Security: max-age=86400
 ```
 
-thời hạn có thể được **làm mới từ thời điểm xử lý response mới**. Không có nghĩa policy chỉ tồn tại 24 giờ kể từ lần truy cập đầu tiên rồi tự chấm dứt bất kể các response sau đó.
+It remembers the host for about 24 hours per HSTS rules. If the next day, while the policy still applies or on a subsequent secure visit, the browser again receives a valid header:
 
-### Điểm vận hành
+```http
+Strict-Transport-Security: max-age=86400
+```
 
-Nếu một site HTTPS được truy cập thường xuyên và luôn trả HSTS với `max-age` dài, nhiều browser sẽ tiếp tục giữ policy lâu.
+the lifetime can be **refreshed from the time the new response is processed**. The policy does not simply run for 24 hours from the very first visit and terminate regardless of subsequent responses.
 
-Khi muốn tắt HSTS, **chỉ xóa header** không bảo đảm các browser đã ghi nhớ lập tức quên policy. Cần xử lý thời gian tồn tại, `max-age=0` qua HTTPS hợp lệ và khả năng preload.
+### Operational Point
 
-## 8. `includeSubDomains`: mở phạm vi tới các host con
+If an HTTPS site is visited frequently and always returns HSTS with a long `max-age`, many browsers will keep the policy active indefinitely.
 
-Một site ở:
+When turning off HSTS, **merely removing the header** does not guarantee browsers that already cached it will immediately forget the policy. You must handle remaining lifetimes, `max-age=0` over valid HTTPS, and potential preload status.
+
+## 8. `includeSubDomains`: Extending Scope to Subhosts
+
+A site at:
 
 ```text
 https://example.test
 ```
 
-trả:
+returns:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Một browser đã ghi policy cho `example.test` sẽ áp dụng HSTS cả với những host con phù hợp, ví dụ:
+A browser that records this policy for `example.test` will also apply HSTS to matching subhosts, such as:
 
 ```text
 app.example.test
@@ -263,13 +263,13 @@ legacy.example.test
 files.media.example.test
 ```
 
-### Không yêu cầu từng subdomain tự gửi header
+### Does Not Require Every Subdomain to Emit the Header
 
-Một parent HSTS policy có `includeSubDomains` vẫn có thể bảo vệ subdomain **ngay cả khi subdomain không tự trả HSTS**.
+A parent HSTS policy with `includeSubDomains` can protect subdomains **even if a subdomain does not send HSTS itself**.
 
-### Không mở ra những domain không liên quan
+### Does Not Extend to Unrelated Domains
 
-Chính sách của `example.test` không tự áp vào:
+The policy of `example.test` does not apply to:
 
 ```text
 notexample.test
@@ -277,55 +277,55 @@ example.test.attacker.test
 other.test
 ```
 
-Việc match phải theo **ranh giới DNS label**, không phải chuỗi con tùy ý.
+Matching must follow **DNS label boundaries**, not arbitrary substrings.
 
-### Không có `includeSubDomains`
+### Without `includeSubDomains`
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-Policy được công bố cho chính host đó; không tự áp cho mọi host con nếu không có một policy tổ tiên khác đã được ghi nhớ.
+The policy is declared for that host itself; it does not automatically apply to all subhosts unless another ancestor policy is already recorded.
 
-## 9. Host con không được đặt HSTS cho host cha
+## 9. A Child Host Cannot Set HSTS for Its Parent Host
 
-Giả sử:
+Suppose:
 
 ```text
 https://app.example.test
 ```
 
-trả:
+returns:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Nó bảo vệ:
+It protects:
 
 ```text
 app.example.test
 media.app.example.test
 ```
 
-nhưng **không** tự bảo vệ:
+but **does not** protect:
 
 ```text
 example.test
 api.example.test
 ```
 
-### Vì sao?
+### Why?
 
-HSTS là chính sách được ghi cho **host đã cung cấp nó** và có thể mở phạm vi xuống các subdomain. Một subdomain không thể đơn phương nâng quyền để đặt chính sách cho tất cả sibling và parent.
+HSTS is recorded for **the host that supplied it** and can extend downward to subdomains. One subdomain cannot unilaterally elevate authority to impose policies on all siblings and parents.
 
-### Một câu hỏi quan trọng khi rollout
+### An Important Rollout Question
 
-Server nào đang phát HSTS: `example.test`, `www.example.test` hay `app.example.test`? Chỉ nhìn thấy header trên `www` **không** chứng minh root domain và `api` cũng đã nằm dưới cùng policy.
+Which server is emitting HSTS: `example.test`, `www.example.test`, or `app.example.test`? Seeing the header on `www` **does not** prove the root domain and `api` are under the same policy.
 
-## 10. Parent policy và child policy có thể chồng nhau
+## 10. Parent Policies and Child Policies Can Overlap
 
-Ví dụ browser đã lưu:
+Suppose a browser has stored:
 
 ```text
 example.test:
@@ -336,197 +336,197 @@ api.example.test:
     max-age=86400
 ```
 
-Nếu `api.example.test` trả:
+If `api.example.test` returns:
 
 ```http
 Strict-Transport-Security: max-age=0
 ```
 
-điều này có thể xóa policy **riêng của api.example.test** đã lưu động. Nhưng **parent example.test vẫn có includeSubDomains**, nên `api.example.test` vẫn được HSTS bảo vệ.
+this can delete **api.example.test's own** dynamically stored policy. However, **parent example.test still has includeSubDomains**, so `api.example.test` remains protected by HSTS.
 
-### Vì sao child không thể “opt out” khỏi parent?
+### Why Can't a Child "Opt Out" of a Parent Policy?
 
-Nếu một site cấp trên đã yêu cầu mọi subdomain chỉ dùng HTTPS, cho phép một host con tự tắt policy ấy sẽ làm giảm ý nghĩa bảo vệ toàn miền.
+If an ancestor site mandates HTTPS for all subdomains, letting one subhost turn off that policy would undermine domain-wide protection.
 
-### Khi cần rollback
+### When Rollback Is Needed
 
-Nếu bạn bật `includeSubDomains` ở root quá sớm, rồi phát hiện `legacy.example.test` không hỗ trợ TLS, chỉ cấu hình:
+If you enable `includeSubDomains` on the root too early and discover `legacy.example.test` lacks TLS support, merely configuring:
 
 ```http
 Strict-Transport-Security: max-age=0
 ```
 
-trên `legacy` **không thể ghi đè** parent policy. Cần giải quyết ở parent/khả năng HTTPS hoặc kế hoạch gỡ policy hợp lệ.
+on `legacy` **cannot override** the parent policy. You must resolve it at the parent, enable HTTPS capability, or follow a proper policy removal plan.
 
-## 11. HSTS áp cho hostname, không áp theo path
+## 11. HSTS Applies per Hostname, Not per Path
 
-Hai URI:
+These two URIs:
 
 ```text
 https://app.example.test/login
 https://app.example.test/public/images/logo.png
 ```
 
-thuộc cùng một hostname `app.example.test`.
+share the same hostname `app.example.test`.
 
-Nếu host đó đã có HSTS, policy không chỉ áp cho `/login` mà áp cho cả các URL HTTP tương ứng trên host này.
+If that host has HSTS, the policy applies not just to `/login`, but to all corresponding HTTP URLs on this host.
 
-### HSTS không có khái niệm `Path=`
+### HSTS Has No `Path=` Concept
 
-Không thể dùng header:
+You cannot use a header like:
 
 ```http
 Strict-Transport-Security: max-age=31536000; Path=/login
 ```
 
-để giới hạn chuẩn HSTS cho riêng đường dẫn `/login`. `Path` là một khái niệm xuất hiện trong cookie, không phải chỉ thị HSTS theo RFC 6797.
+to restrict standard HSTS to `/login` alone. `Path` is a cookie concept, not an HSTS directive under RFC 6797.
 
-### Hệ quả thiết kế
+### Design Consequence
 
-Trước khi bật HSTS, phải kiểm tra **toàn bộ host** có phục vụ qua HTTPS đúng cách, không chỉ một endpoint đăng nhập.
+Before enabling HSTS, verify that **the entire host** serves properly over HTTPS, not just a login endpoint.
 
-## 12. HSTS và port: quy tắc dễ hiểu sai
+## 12. HSTS and Ports: An Easily Misunderstood Rule
 
-HSTS xác định host theo **tên DNS**, không theo từng path hay từng port. Khi browser định truy cập HTTP tới Known HSTS Host, nó nâng scheme sang HTTPS và xử lý port theo quy tắc HSTS.
+HSTS identifies hosts by **DNS name**, not per path or per port. When a browser intends to access HTTP on a Known HSTS Host, it upgrades the scheme to HTTPS and handles the port according to HSTS rules.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| URL được yêu cầu ban đầu | URL sau nâng cấp HSTS |
+| Initially Requested URL | URL After HSTS Upgrade |
 | --- | --- |
 | `http://app.example.test/` | `https://app.example.test/` |
 | `http://app.example.test:80/a` | `https://app.example.test:443/a` |
 | `http://app.example.test:8080/a` | `https://app.example.test:8080/a` |
 | `http://app.example.test:8443/a` | `https://app.example.test:8443/a` |
 
-### Vì sao port tùy biến là rủi ro?
+### Why Are Custom Ports Risky?
 
-Nếu `app.example.test:8080` chỉ hỗ trợ HTTP cleartext, HSTS có thể làm browser thử **HTTPS tại port 8080**, rồi thất bại vì service không nói TLS.
+If `app.example.test:8080` only supports cleartext HTTP, HSTS may cause the browser to attempt **HTTPS on port 8080**, failing because the service does not speak TLS.
 
-HSTS không tự chuyển mọi port tùy biến thành 443.
+HSTS does not automatically rewrite every custom port to 443.
 
-### Lưu ý
+### Note
 
-Bảng mô tả quy tắc của HSTS-capable user agent theo tiêu chuẩn; browser có thể có chính sách HTTPS-first/proxy/bảo mật bổ sung. Khi test, cần xác nhận **port thực tế trong Network panel hoặc log server**.
+The table reflects the standard rules for HSTS-capable user agents; browsers may have additional HTTPS-first/proxy/security policies. When testing, verify **the actual port in the Network panel or server logs**.
 
-## 13. HSTS và địa chỉ IP literal
+## 13. HSTS and IP Literals
 
-Theo mô hình HSTS của RFC 6797, việc nhận diện Known HSTS Hosts dựa trên tên host miền; user agent **không ghi nhớ HSTS policy đối với một địa chỉ IP literal** như với DNS hostname.
+Under RFC 6797's HSTS model, Known HSTS Hosts are identified by domain hostname; user agents **do not record HSTS policies for IP literals** the way they do for DNS hostnames.
 
-Ví dụ:
+For example:
 
 ```text
 https://192.0.2.10
 ```
 
-không tương đương việc dùng:
+is not equivalent to using:
 
 ```text
 https://app.example.test
 ```
 
-với HSTS.
+with HSTS.
 
-### Đừng nghĩ certificate hợp lệ cho IP làm HSTS tự hoạt động như domain
+### Do Not Assume a Valid IP Certificate Makes HSTS Work Like a Domain
 
-TLS có thể xác thực endpoint ở IP literal bằng certificate có `iPAddress SAN` phù hợp, nhưng **HSTS host policy không vì vậy tự có cùng khả năng áp dụng theo IP**.
+TLS can authenticate an IP-literal endpoint using a certificate with a matching `iPAddress SAN`, but **HSTS host policies do not automatically gain the same applicability to IPs**.
 
-### Cách làm tốt hơn trong production
+### Better Practice in Production
 
-Sử dụng hostname ổn định, certificate SAN phù hợp, HTTPS URL rõ ràng và cơ chế quản trị DNS; không dựa vào HSTS để sửa toàn bộ các API clients dùng IP trực tiếp.
+Use stable hostnames, appropriate certificate SANs, explicit HTTPS URLs, and managed DNS; do not rely on HSTS to secure API clients calling raw IPs directly.
 
-## 14. Browser nhận biết Known HSTS Host ra sao?
+## 14. How Does a Browser Recognize a Known HSTS Host?
 
-Một mô hình đơn giản:
+A simplified model:
 
 ```mermaid
 flowchart TD
-    A[Người dùng hoặc trang yêu cầu URL] --> B{Scheme là HTTP?}
-    B -- Không --> X[Tiếp tục theo scheme và chính sách bảo mật khác]
-    B -- Có --> C{Tên DNS có chính sách HSTS hiệu lực?}
-    C -- Không --> D[Không có nâng cấp do HSTS]
-    C -- Có --> E[Đổi scheme sang HTTPS, xử lý port]
-    E --> F[Tạo kết nối TLS]
-    F --> G{Chứng chỉ/TLS xác thực đạt?}
-    G -- Không --> H[Dừng, không fallback HTTP]
-    G -- Có --> I[Gửi HTTP request đã được TLS bảo vệ]
+    A[User or page requests URL] --> B{Is scheme HTTP?}
+    B -- No --> X[Proceed per scheme and other security policies]
+    B -- Yes --> C{Does DNS name have active HSTS policy?}
+    C -- No --> D[No HSTS-triggered upgrade]
+    C -- Yes --> E[Rewrite scheme to HTTPS, adjust port]
+    E --> F[Open TLS connection]
+    F --> G{Certificate/TLS validation passes?}
+    G -- No --> H[Stop, no HTTP fallback]
+    G -- Yes --> I[Send TLS-protected HTTP request]
 ```
 
-Để xác định host có HSTS hay không, user agent có thể xét:
+To determine whether a host has HSTS, the user agent may check:
 
-1. Policy đã ghi trực tiếp cho hostname đó.
-2. Policy từ parent/superdomain phù hợp có `includeSubDomains`.
-3. Dữ liệu preload tích hợp nếu browser hỗ trợ.
-4. Thời hạn `max-age` còn hiệu lực.
+1. Policy recorded directly for that hostname.
+2. Policy from a matching parent/superdomain with `includeSubDomains`.
+3. Built-in preload data if supported by the browser.
+4. Active `max-age` lifetime.
 
-### Không dùng string prefix tùy ý
+### Do Not Use Arbitrary String Prefix/Suffix Checks
 
-`foo.example.test` là subdomain của `example.test`, còn `badexample.test` thì không. Thuật toán match phải tôn trọng **DNS label boundaries** và normalization phù hợp.
+`foo.example.test` is a subdomain of `example.test`, whereas `badexample.test` is not. Matching algorithms must respect **DNS label boundaries** and appropriate canonicalization.
 
-## 15. HSTS chỉ có tác dụng khi browser đã biết policy
+## 15. HSTS Only Works Once the Browser Knows the Policy
 
-Đây là **vấn đề lần đầu truy cập** (*first-use problem*).
+This is the **first-use problem**.
 
-### Tình huống A: browser chưa biết HSTS
+### Scenario A: Browser Does Not Know HSTS Yet
 
 ```text
-User nhập http://app.example.test
-  -> Request HTTP có thể được gửi
-  -> Server trả 301 sang HTTPS
-  -> HTTPS response trả HSTS
-  -> Browser mới ghi nhớ cho lần tiếp theo
+User enters http://app.example.test
+  -> HTTP request may be sent
+  -> Server returns 301 to HTTPS
+  -> HTTPS response returns HSTS
+  -> Browser records it for subsequent visits
 ```
 
-Attacker có vị trí trên đường truyền **có thể nhằm vào hop HTTP đầu tiên**.
+An on-path attacker **can target that initial HTTP hop**.
 
-### Tình huống B: browser đã ghi HSTS
+### Scenario B: Browser Already Recorded HSTS
 
 ```text
-User nhập http://app.example.test
-  -> Browser nâng cấp nội bộ thành HTTPS
-  -> Không cần request HTTP đầu tiên
+User enters http://app.example.test
+  -> Browser upgrades internally to HTTPS
+  -> No initial HTTP request needed
 ```
 
-### Tình huống C: tên miền có trong preload list
+### Scenario C: Domain Is in the Preload List
 
-Một browser hỗ trợ và có bản preload tương ứng có thể coi domain là HSTS **ngay từ trước khi user truy cập lần đầu**.
+A supporting browser shipping with the corresponding preload data treats the domain as HSTS **even before the user's very first visit**.
 
-### Quan trọng
+### Important
 
-Không phải tất cả browser đều bắt đầu bằng HTTP trong mọi hoàn cảnh: nhiều sản phẩm có hành vi HTTPS-First/HTTPS-Only riêng. Nhưng **khả năng tự nâng cấp của một browser không nên bị nhầm với HSTS policy đã được site truyền thành công**.
+Not every browser starts with HTTP in every circumstance: many browsers implement their own HTTPS-First/HTTPS-Only features. However, **a browser's built-in auto-upgrade behavior should not be confused with an HSTS policy successfully delivered by the site**.
 
-## 16. HSTS preload là gì?
+## 16. What Is HSTS Preload?
 
-**HSTS preload** là cơ chế một số browser/hệ sinh thái phân phối **danh sách domain phải dùng HTTPS** như một phần phần mềm/dữ liệu của user agent.
+**HSTS preload** is a mechanism where some browsers/ecosystems distribute **a list of domains that must use HTTPS** as part of the user agent's software/data.
 
-Khi tên miền được chấp nhận và có trong list mà browser sử dụng:
+When a domain is accepted and included in the list a browser uses:
 
-- Browser biết host phải dùng HTTPS ngay cả trên thiết bị chưa từng vào site.
-- Có thể giảm rủi ro downgrade ở lần truy cập đầu tiên.
-- Phạm vi subdomain phụ thuộc policy preload cụ thể.
+- The browser knows the host must use HTTPS even on a device that has never visited the site.
+- Can reduce downgrade risk on the first visit.
+- Subdomain coverage depends on the specific preload policy.
 
-### `preload` trong header không tự hoàn tất đăng ký
+### `preload` in the Header Does Not Complete Registration
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-Đây là một cấu hình thường thấy ở những site muốn đủ điều kiện preload, nhưng chỉ thêm token `preload` **không đồng nghĩa domain ngay lập tức xuất hiện trong browser preload list**.
+This configuration is commonly seen on sites aiming to qualify for preload, but merely adding the `preload` token **does not immediately place the domain in browser preload lists**.
 
-Quá trình còn cần:
+The process also requires:
 
-- Đáp ứng tiêu chí của chương trình preload đang áp dụng.
-- Chủ quản domain chủ động yêu cầu/được chấp nhận.
-- Danh sách được phân phối qua các phiên bản cập nhật của user agent.
+- Meeting the criteria of the applicable preload program.
+- The domain owner actively submitting/getting accepted.
+- Distribution of the list via user agent updates.
 
-### Tiêu chí có thể thay đổi
+### Criteria Can Change
 
-Các chương trình preload thường yêu cầu HTTPS đúng trên root/subdomains, chuyển hướng HTTP hợp lệ, thời gian `max-age` đủ dài và `includeSubDomains`. **Không coi một con số duy nhất là điều kiện bất biến cho mọi browser qua mọi thời kỳ**; kiểm tra tài liệu chương trình khi triển khai thực tế.
+Preload programs commonly require proper HTTPS on root/subdomains, valid HTTP redirects, sufficiently long `max-age`, and `includeSubDomains`. **Do not treat a single number as an immutable requirement across all browsers and eras**; check the program documentation during real deployments.
 
-## 17. Cân nhắc kỹ trước khi preload toàn miền
+## 17. Think Carefully Before Preloading an Entire Domain
 
-Preload có ưu điểm bảo vệ từ lần truy cập đầu, nhưng đánh đổi là **cam kết vận hành lâu dài**.
+Preloading offers first-visit protection, at the trade-off of **a long-term operational commitment**.
 
-Ví dụ một tổ chức sở hữu:
+Suppose an organization owns:
 
 ```text
 example.test
@@ -537,77 +537,77 @@ printer.example.test
 internal.example.test
 ```
 
-Nếu root được preload với hiệu lực subdomain, mọi host con phù hợp đều phải có kế hoạch HTTPS khi browser truy cập.
+If the root is preloaded with subdomain scope, every matching subhost must have an HTTPS plan when accessed by browsers.
 
-### Các host dễ bị bỏ sót
+### Easily Overlooked Hosts
 
-- Trang cũ chỉ có HTTP.
-- Dịch vụ tại port 8080 không hỗ trợ TLS.
-- Subdomain dành cho môi trường phát triển/staging.
-- Thiết bị nhúng không có TLS/certificate hợp lệ.
-- Host phục vụ tài nguyên từ vendor/CDN không cấu hình custom-domain certificate.
-- Các dịch vụ được truy cập qua browser từ mạng nội bộ nhưng chưa có DNS/TLS hoàn chỉnh.
-- Subdomain do đội khác quản trị không nằm trong quy trình kiểm kê.
+- Legacy HTTP-only pages.
+- Services on port 8080 lacking TLS support.
+- Dev/staging subdomains.
+- Embedded devices lacking valid TLS/certificates.
+- Hosts serving assets from vendors/CDNs without custom-domain certificates.
+- Internal-network services accessed by browsers without full DNS/TLS.
+- Subdomains managed by other teams outside the inventory process.
 
-### Hệ quả
+### Consequence
 
-Một policy bảo mật đúng ở tầng browser có thể làm **một dịch vụ nội bộ không truy cập được** nếu hạ tầng chưa sẵn sàng. Vì vậy quyết định preload phải có **owner DNS và các subdomain** tham gia, không chỉ người quản lý một web frontend.
+A valid browser-level security policy can render **an internal service inaccessible** if infrastructure is unready. Therefore, preload decisions must involve **DNS and subdomain owners**, not just one web frontend maintainer.
 
-## 18. Gỡ HSTS: `max-age=0` và giới hạn rollback
+## 18. Removing HSTS: `max-age=0` and Rollback Limits
 
-Với một **policy động** đã được ghi cho chính host:
+For a **dynamic policy** stored for the host itself:
 
 ```http
 Strict-Transport-Security: max-age=0
 ```
 
-được gửi **qua HTTPS xác thực hợp lệ** có ý nghĩa yêu cầu browser xóa policy HSTS động của host đó.
+sent **over validly authenticated HTTPS** instructs the browser to clear the dynamic HSTS policy for that host.
 
-### Những giới hạn quan trọng
+### Important Limitations
 
-1. Browser phải **nhận được response HTTPS hợp lệ** chứa header đó.
-2. Nếu certificate đã hỏng và browser không thể thiết lập HTTPS, việc gửi `max-age=0` trở nên khó khăn.
-3. Nếu parent vẫn có `includeSubDomains`, child vẫn được policy parent bảo vệ.
-4. Nếu domain vẫn nằm trong **preload list**, việc gửi `max-age=0` có thể không loại bỏ chính sách preload tích hợp.
-5. Không thể ép mọi browser đang offline xóa trạng thái ngay lập tức.
+1. The browser must **receive a valid HTTPS response** containing that header.
+2. If the certificate is already broken and the browser cannot establish HTTPS, delivering `max-age=0` becomes difficult.
+3. If a parent still has `includeSubDomains`, child hosts remain protected by the parent policy.
+4. If the domain remains on a **preload list**, sending `max-age=0` may not remove the built-in preload policy.
+5. You cannot force offline browsers to purge state instantaneously.
 
-### Vì vậy rollback phải được thiết kế từ đầu
+### Therefore, Design Rollback from Day One
 
-Giữ HTTPS hoạt động trong quá trình giảm `max-age`; có thể cần chờ chính sách cũ hết hạn trên nhiều user agents. Với preload, cần quy trình gỡ khỏi danh sách và chờ các browser cập nhật, thời gian không nhất thiết tức thì.
+Keep HTTPS working while reducing `max-age`; you may have to wait for old policies to expire across user agents. For preload, follow the list removal process and wait for browser updates—which is not instantaneous.
 
-**Không nên bật `max-age` nhiều năm và `includeSubDomains` trên root khi chưa có kế hoạch vận hành đồng bộ.**
+**Do not enable multi-year `max-age` and `includeSubDomains` on the root without a coordinated operational plan.**
 
-## 19. HSTS và lỗi certificate: “không cho bấm bỏ qua”
+## 19. HSTS and Certificate Errors: "No Click-Through Bypass"
 
-Một mục tiêu an toàn của HSTS là tránh user agent tiếp tục bằng đường không tin cậy khi host bắt buộc HTTPS.
+A core safety goal of HSTS is preventing user agents from proceeding over an untrusted path when a host mandates HTTPS.
 
-Nếu kết nối tới Known HSTS Host gặp lỗi xác thực TLS/certificate, user agent tuân thủ quy tắc HSTS phải **không cho phép người dùng tùy tiện bỏ qua lỗi rồi tiếp tục theo cách phá ràng buộc bảo mật**.
+If connecting to a Known HSTS Host hits a TLS/certificate validation error, an HSTS-compliant user agent must **not allow users to casually click through the error in a way that breaks the security guarantee**.
 
-### Các ví dụ gây lỗi
+### Examples Triggering Failure
 
-- Chứng chỉ hết hạn.
-- Hostname trong URL không khớp SAN.
-- CA không tin cậy.
-- Chuỗi chứng chỉ không hợp lệ.
-- TLS endpoint bị cấu hình sai.
+- Expired certificate.
+- URL hostname does not match SAN.
+- Untrusted CA.
+- Invalid certificate chain.
+- Misconfigured TLS endpoint.
 
-### Đừng “sửa” bằng cách HTTP fallback
+### Do Not "Fix" with HTTP Fallback
 
 ```text
-HSTS yêu cầu HTTPS
+HSTS requires HTTPS
   -> TLS certificate failed
   -> fallback http://
 ```
 
-là điều HSTS được thiết kế để chống lại.
+is exactly what HSTS is designed to prevent.
 
-### Lưu ý triển khai
+### Implementation Note
 
-Giao diện thông báo lỗi, hành vi enterprise policy và cách browser quản lý HSTS có thể khác nhau. Không viết test phụ thuộc vào một câu chữ cụ thể trên màn hình lỗi; hãy kiểm tra **không có request cleartext và không có bypass không an toàn** theo policy.
+Error UI wording, enterprise policies, and HSTS management vary across browsers and versions. Do not write tests dependent on exact error screen prose; verify **no cleartext request is sent and no unsafe bypass occurs** per policy.
 
-## 20. Redirect HTTP → HTTPS vẫn nên được cấu hình
+## 20. HTTP → HTTPS Redirects Should Still Be Configured
 
-Một HSTS deployment tốt thường vẫn có listener HTTP phục vụ **một redirect an toàn** cho các client chưa có HSTS hoặc không hỗ trợ HSTS:
+A good HSTS deployment usually maintains an HTTP listener serving **a secure redirect** for clients that don't yet have HSTS or don't support HSTS:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -615,7 +615,7 @@ Location: https://app.example.test/articles/42
 Content-Length: 0
 ```
 
-Sau khi tới HTTPS:
+Once at HTTPS:
 
 ```http
 HTTP/1.1 200 OK
@@ -625,47 +625,47 @@ Content-Type: text/html; charset=utf-8
 ...
 ```
 
-### Vì sao cần cả hai?
+### Why Are Both Needed?
 
-- Redirect phục vụ URL HTTP được truy cập từ client chưa biết HSTS.
-- HSTS làm giảm việc gửi HTTP ở **những lần tiếp theo** hoặc ngay lần đầu nếu đã preload.
-- Certificate validation bảo đảm endpoint HTTPS thực sự đúng host.
-- Browser security policy và application authorization tiếp tục bảo vệ các lớp khác.
+- Redirects handle HTTP URLs visited by clients unaware of HSTS.
+- HSTS eliminates sending HTTP on **subsequent visits** or even the first visit if preloaded.
+- Certificate validation ensures the HTTPS endpoint actually matches the host.
+- Browser security policies and application authorization continue protecting other layers.
 
-### Không đặt HSTS chỉ trên HTTP 301
+### Do Not Put HSTS Only on HTTP 301
 
-Header `Strict-Transport-Security` trên response cleartext **không phải cách học HSTS hợp lệ**. Hãy bảo đảm header xuất hiện trên **HTTPS response**.
+A `Strict-Transport-Security` header on a cleartext response **is not a valid way to learn HSTS**. Ensure the header appears on **HTTPS responses**.
 
-## 21. Chọn `301`, `302`, `307` hay `308` không thể tùy tiện
+## 21. Choosing `301`, `302`, `307`, or `308` Cannot Be Arbitrary
 
-Các redirect status có ngữ nghĩa method/body khác nhau:
+Redirect status codes carry different method/body semantics:
 
-| Status | Ý nghĩa tổng quát | Điểm liên quan đến request body |
+| Status | General Meaning | Request Body Behavior |
 | --- | --- | --- |
-| `301 Moved Permanently` | Redirect lâu dài | User agent có thể chuyển POST sang GET theo quy tắc tương thích |
-| `302 Found` | Redirect tạm thời | Có thể chuyển POST sang GET theo lịch sử triển khai |
-| `303 See Other` | Đi tới resource khác | Thường dùng GET/HEAD để theo đích |
-| `307 Temporary Redirect` | Redirect tạm giữ method | Không được đổi method khi follow |
-| `308 Permanent Redirect` | Redirect lâu dài giữ method | Không được đổi method khi follow |
+| `301 Moved Permanently` | Permanent redirect | User agents may rewrite POST to GET per compatibility rules |
+| `302 Found` | Temporary redirect | May rewrite POST to GET per historical implementations |
+| `303 See Other` | Point to another resource | Typically uses GET/HEAD for the target |
+| `307 Temporary Redirect` | Temporary redirect preserving method | Must not change method when following |
+| `308 Permanent Redirect` | Permanent redirect preserving method | Must not change method when following |
 
-### Với một GET thông thường
+### For a Typical GET
 
-`301` hoặc `308` tới HTTPS đều có thể hợp lý tùy chiến lược canonicalization/cache.
+`301` or `308` to HTTPS can both be reasonable depending on canonicalization/caching strategy.
 
-### Với POST có body nhạy cảm
+### For a POST with a Sensitive Body
 
-Không dựa vào redirect để bảo vệ body đã gửi ban đầu qua HTTP. Hãy:
+Do not rely on redirects to protect a body initially sent over HTTP. Instead:
 
-- Đảm bảo client bắt đầu với `https://`.
-- Không cho gửi token/credential qua HTTP.
-- Kiểm soát HTTP client khi follow redirect.
-- Không tự gửi lại body không replayable hoặc operation không lũy đẳng.
+- Ensure the client starts with `https://`.
+- Disallow sending tokens/credentials over HTTP.
+- Control HTTP clients when following redirects.
+- Do not automatically resend non-replayable bodies or non-idempotent operations.
 
-**HSTS áp dụng cho bước nâng scheme ở user agent; redirect là response HTTP do server gửi.** Hai hoạt động không có ngữ nghĩa hoàn toàn giống nhau.
+**HSTS applies to scheme upgrading at the user agent; redirects are HTTP responses sent by the server.** The two mechanisms do not share identical semantics.
 
-## 22. Không gửi credential trước khi redirect xảy ra
+## 22. Do Not Send Credentials Before a Redirect Happens
 
-Một request HTTP sai cách:
+An improper HTTP request:
 
 ```http
 POST /login HTTP/1.1
@@ -675,208 +675,208 @@ Content-Type: application/json
 {"username":"demo","password":"sensitive-example"}
 ```
 
-Ngay cả khi server lập tức trả `308` tới HTTPS, **body đã có thể đi qua kênh HTTP không mã hóa**.
+Even if the server immediately returns `308` to HTTPS, **the body has already traveled over an unencrypted HTTP channel**.
 
-### Cách thiết kế an toàn
+### Safe Design
 
-- Form action và API URL phải là HTTPS ngay từ nguồn.
-- Fetch/AJAX endpoint dùng HTTPS.
-- Mobile/Java backend client kiểm tra URI scheme trước khi gửi token/body.
-- Session cookies gắn `Secure` phù hợp.
-- Không để HTTP listener xử lý request nhạy cảm thay vì chỉ redirect/từ chối.
-- HSTS bổ sung bảo vệ cho browser đã biết policy.
+- Form actions and API URLs must use HTTPS directly at the source.
+- Fetch/AJAX endpoints use HTTPS.
+- Mobile/Java backend clients validate the URI scheme before sending tokens/bodies.
+- Session cookies carry `Secure` appropriately.
+- Do not have HTTP listeners process sensitive requests instead of strictly redirecting/rejecting.
+- HSTS adds protection for policy-aware browsers.
 
-### Không tuyệt đối hóa browser HSTS
+### Do Not Assume Every Client Behaves Like an HSTS Browser
 
-Một Java client không có cơ chế HSTS tự động vẫn có thể gửi `http://` nếu code cho phép. Server-side redirect không thể mã hóa hồi tố request đã đi cleartext.
+A Java client lacking automatic HSTS support can still send `http://` if code allows it. A server-side redirect cannot retroactively encrypt a request already sent in cleartext.
 
-## 23. HSTS không tự bật `Secure` cho cookie
+## 23. HSTS Does Not Automatically Enable `Secure` on Cookies
 
-Server có thể gửi:
+A server may send:
 
 ```http
 Set-Cookie: session=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Ba thuộc tính:
+Three attributes:
 
-- `Secure`: giới hạn cookie theo secure transport.
-- `HttpOnly`: hạn chế JavaScript truy cập cookie qua API như `document.cookie`.
-- `SameSite`: điều chỉnh phạm vi gửi cookie ở ngữ cảnh site/cross-site.
+- `Secure`: restricts cookie to secure transport.
+- `HttpOnly`: restricts JavaScript from accessing the cookie via APIs like `document.cookie`.
+- `SameSite`: governs cookie sending across same-site/cross-site contexts.
 
-HSTS hoạt động trên **scheme của URL khi truy cập host**. Nó không thay thế các thuộc tính cookie trên.
+HSTS operates on **the URL scheme when accessing a host**. It does not replace these cookie attributes.
 
-### Vì sao vẫn cần `Secure`?
+### Why Is `Secure` Still Needed?
 
-- Cookie policy có ngữ nghĩa riêng.
-- HSTS có thể chưa được ghi trên browser mới.
-- Một số clients không hỗ trợ HSTS.
-- Cấu hình site có thể thay đổi hoặc subdomain có policy khác.
-- Defense in depth giúp giảm rủi ro lộ session qua transport không mong muốn.
+- Cookie policies have their own semantics.
+- HSTS may not yet be recorded on a new browser.
+- Some clients do not support HSTS.
+- Site configuration may change, or subdomains may have different policies.
+- Defense in depth reduces the risk of leaking sessions over unintended transports.
 
-### HSTS không chữa XSS hoặc CSRF
+### HSTS Does Not Fix XSS or CSRF
 
-Một trang HTTPS với HSTS vẫn có thể có XSS, CSRF hoặc authorization bug. `HttpOnly` cũng không ngăn toàn bộ tác dụng của XSS; chống CSRF cần chiến lược riêng.
+An HTTPS page with HSTS can still have XSS, CSRF, or authorization bugs. `HttpOnly` also does not stop all XSS impacts; CSRF defense requires its own strategy.
 
-## 24. HSTS, mixed content và CSP
+## 24. HSTS, Mixed Content, and CSP
 
-Một trang an toàn:
+A secure page:
 
 ```text
 https://app.example.test/dashboard
 ```
 
-có thể chứa tài nguyên HTTP:
+might contain an HTTP resource:
 
 ```html
 <script src="http://cdn.example.test/widget.js"></script>
 ```
 
-Đây là vấn đề **mixed content**: một tài nguyên được yêu cầu qua scheme không bảo mật từ một ngữ cảnh bảo mật.
+This is a **mixed content** issue: a resource requested over an insecure scheme from a secure context.
 
-### HSTS giúp trong một số trường hợp
+### HSTS Helps in Some Cases
 
-Nếu `cdn.example.test` cũng đã nằm trong HSTS policy phù hợp, user agent có thể tự nâng cấp URL HTTP của tài nguyên đó trước khi gửi request.
+If `cdn.example.test` is also under an active HSTS policy, the user agent may automatically upgrade that resource's HTTP URL before sending the request.
 
-### Nhưng HSTS không đủ cho mọi nguồn
+### However, HSTS Is Not Enough for Every Source
 
-Nếu script đến từ **third-party domain** không có HSTS hoặc browser không thể nâng cấp an toàn, mixed content vẫn là vấn đề. Browser hiện đại còn có chính sách mixed-content blocking/upgrading tùy loại nội dung.
+If the script comes from a **third-party domain** without HSTS or the browser cannot safely upgrade it, mixed content remains an issue. Modern browsers also apply mixed-content blocking/upgrading policies depending on content type.
 
 ### CSP `upgrade-insecure-requests`
 
-Một response có thể dùng:
+A response can use:
 
 ```http
 Content-Security-Policy: upgrade-insecure-requests
 ```
 
-Đây là chính sách **nội dung/browser** để nâng cấp một số URL insecure trong ngữ cảnh trang, khác với HSTS:
+This is a **document/browser policy** to upgrade certain insecure URLs within the page context, distinct from HSTS:
 
-| Cơ chế | Phạm vi chính |
+| Mechanism | Primary Scope |
 | --- | --- |
-| HSTS | Gắn yêu cầu HTTPS với một DNS host/subdomain trong thời hạn |
-| CSP `upgrade-insecure-requests` | Điều chỉnh URL tài nguyên/điều hướng trong ngữ cảnh document theo CSP |
-| Mixed content policy | Browser chặn/nâng cấp những insecure subresources nhất định |
-| HTTP redirect | Server chỉ đích chuyển sau khi nhận request |
+| HSTS | Binds HTTPS requirement to a DNS host/subdomain for a duration |
+| CSP `upgrade-insecure-requests` | Adjusts resource/navigation URLs within a document context per CSP |
+| Mixed content policy | Browser blocks/upgrades specific insecure subresources |
+| HTTP redirect | Server specifies redirect target after receiving a request |
 
-Không dùng CSP thay cho HSTS hoặc bỏ sửa các URL `http://` hardcode trong ứng dụng.
+Do not use CSP as a substitute for HSTS or skip fixing hardcoded `http://` URLs in your application.
 
-## 25. HSTS và DNS/SNI/IP metadata
+## 25. HSTS and DNS/SNI/IP Metadata
 
-HSTS không mã hóa DNS query hay mọi metadata mạng. Nó chỉ hướng user agent dùng HTTPS cho host áp dụng.
+HSTS does not encrypt DNS queries or network metadata. It only directs the user agent to use HTTPS for the applicable host.
 
-Khi một request đi qua HTTPS, thông thường:
+When a request travels over HTTPS, typically:
 
-- HTTP method, path, query, headers và body được bảo vệ trên chặng TLS.
-- IP đích/port và kích thước/timing traffic vẫn có thể quan sát.
-- DNS có thể không được mã hóa nếu dùng DNS truyền thống.
-- Tên host trong SNI có thể lộ nếu không dùng cơ chế phù hợp như ECH.
-- TLS endpoint hợp lệ vẫn đọc được plaintext sau giải mã.
+- HTTP method, path, query, headers, and body are protected on the TLS hop.
+- Destination IP/port and traffic size/timing remain observable.
+- DNS may be unencrypted if using traditional DNS.
+- The hostname in SNI may be exposed unless using an appropriate mechanism like ECH.
+- Valid TLS endpoints still read plaintext after decryption.
 
-### Phân biệt hai câu hỏi
+### Distinguishing Two Questions
 
-**HSTS:** “Có gửi request qua HTTP cleartext đến host này không?”
+**HSTS:** "Should a cleartext HTTP request be sent to this host?"
 
-**DNS privacy/ECH:** “Tôi có lộ những metadata nào khi tìm đường hoặc tạo kết nối?”
+**DNS privacy/ECH:** "What metadata do I expose when resolving routes or opening connections?"
 
-HSTS **không tự** giải quyết câu hỏi thứ hai.
+HSTS **does not answer** the second question on its own.
 
-## 26. HSTS không chứng minh website đáng tin hoặc user được phép
+## 26. HSTS Does Not Prove a Website Is Trustworthy or a User Is Authorized
 
-Một trang phishing có thể có:
+A phishing site can have:
 
 ```text
 https://login-brand-fake.example.test
 ```
 
-với chứng chỉ TLS hợp lệ cho **đúng tên miền giả** và có HSTS. Điều này không chứng minh đó là website của thương hiệu thật.
+with a valid TLS certificate for **that exact fake domain** and HSTS enabled. This does not prove it is the real brand's website.
 
-### HSTS không thay thế
+### HSTS Does Not Replace
 
-- Authentication và authorization của ứng dụng.
-- Kiểm tra quyền truy cập tài nguyên theo tenant/user.
-- Validation và chống SQL injection.
-- Output encoding/CSP chống XSS.
+- Application authentication and authorization.
+- Resource access checks per tenant/user.
+- Input validation and SQL injection prevention.
+- Output encoding/CSP against XSS.
 - CSRF defenses.
 - Rate limiting.
-- Secret management và log redaction.
-- Bảo vệ dữ liệu lưu trữ.
-- Idempotency của các thao tác ghi sau timeout.
+- Secret management and log redaction.
+- Encryption at rest.
+- Idempotency for write operations after timeouts.
 
-**HTTPS + HSTS là hai lớp bảo vệ đường truyền/định hướng kết nối**, không phải chứng nhận tính an toàn tổng thể của ứng dụng.
+**HTTPS + HSTS are two transport/connection-routing protection layers**, not a certification of overall application security.
 
-## 27. TLS termination tại CDN hoặc reverse proxy
+## 27. TLS Termination at a CDN or Reverse Proxy
 
-Một kiến trúc thực tế:
+A realistic architecture:
 
 ```mermaid
 flowchart LR
-    B[Browser] -- "HTTPS / HSTS áp cho tên công khai" --> C[CDN hoặc Edge]
-    C -- "TLS riêng hoặc HTTP nội bộ" --> G[Gateway]
-    G -- "TLS/mTLS hoặc hop nội bộ" --> A[Application]
+    B[Browser] -- "HTTPS / HSTS applies to public name" --> C[CDN or Edge]
+    C -- "Separate TLS or internal HTTP" --> G[Gateway]
+    G -- "TLS/mTLS or internal hop" --> A[Application]
 ```
 
-### HSTS được nhìn từ browser
+### HSTS as Seen by the Browser
 
-Browser nhận response qua **kết nối HTTPS phía public edge**. Header `Strict-Transport-Security` có thể do application tạo rồi được proxy chuyển tiếp, hoặc edge tự thêm.
+The browser receives the response over **the public-edge HTTPS connection**. The `Strict-Transport-Security` header may be generated by the application and forwarded by the proxy, or added by the edge itself.
 
-Điều quan trọng là **response cuối tới browser qua kết nối bảo mật hợp lệ và có header đúng cho host public**.
+What matters is that **the final response reaches the browser over a valid secure connection with the right header for the public host**.
 
-### HSTS không mã hóa hop tiếp theo
+### HSTS Does Not Encrypt the Next Hop
 
-Nếu edge gọi origin bằng HTTP cleartext:
+If the edge calls the origin over cleartext HTTP:
 
 ```text
 Browser --HTTPS--> CDN --HTTP--> Origin
 ```
 
-HSTS không tự biến chặng CDN → origin thành HTTPS. Muốn bảo vệ hop đó phải cấu hình TLS/mTLS và xác thực origin riêng theo threat model.
+HSTS does not turn the CDN → origin hop into HTTPS. Securing that hop requires configuring TLS/mTLS and origin verification separately per your threat model.
 
-### Những lỗi triển khai thường gặp
+### Common Deployment Mistakes
 
-- Edge thêm HSTS ở một route nhưng không ở error responses.
-- Origin chỉ thêm HSTS khi trực tiếp nhận HTTPS; khi sau proxy nhận HTTP thì vô tình bỏ header.
-- Proxy thay đổi `Host` hoặc URL scheme không đúng.
-- Edge trả certificate không bao phủ custom domain.
-- Một số CDN POP dùng config cũ.
-- HTTP → HTTPS redirect thành vòng lặp do ứng dụng tin sai proxy headers.
+- Edge adds HSTS on normal routes, but omits it on error responses.
+- Origin only emits HSTS when receiving HTTPS directly; behind a proxy sending HTTP, it accidentally omits the header.
+- Proxy alters `Host` or URL scheme improperly.
+- Edge returns a certificate not covering the custom domain.
+- Some CDN POPs run stale config.
+- HTTP → HTTPS redirects loop because the app misreads proxy headers.
 
-## 28. `X-Forwarded-Proto` và nhận biết scheme sau proxy
+## 28. `X-Forwarded-Proto` and Recognizing the Scheme Behind a Proxy
 
-Ứng dụng đằng sau reverse proxy có thể nhận HTTP nội bộ trong khi user đã kết nối HTTPS với edge.
+An application behind a reverse proxy may receive internal HTTP while the user connected via HTTPS to the edge.
 
-Proxy có thể thêm:
+The proxy may add:
 
 ```http
 Forwarded: proto=https;host=app.example.test
 X-Forwarded-Proto: https
 ```
 
-Các header này giúp server suy ra scheme **tại ranh giới public**, nhưng chỉ được tin khi đến từ **proxy tin cậy có chính sách lọc/ghi đè**.
+These headers help the server infer the scheme **at the public boundary**, but must only be trusted when arriving from **a trusted proxy with a strip/overwrite policy**.
 
-### Kịch bản redirect loop
+### Redirect Loop Scenario
 
 ```text
 Browser: HTTPS -> Edge
 Edge: HTTP -> Application
-Application thấy HTTP -> redirect sang HTTPS
+Application sees HTTP -> redirects to HTTPS
 Browser: HTTPS -> Edge -> HTTP -> Application
-Application lại redirect ...
+Application redirects again ...
 ```
 
-### Khắc phục
+### Remediation
 
-1. Quy định **một nơi sở hữu** HTTP → HTTPS redirect ở public edge.
-2. Nếu application phải biết scheme bên ngoài, chỉ tin forwarded headers từ proxy được cấu hình.
-3. Strip/overwrite những forwarded headers do client ngoài Internet tự gửi.
-4. Không dùng giá trị `X-Forwarded-Proto: https` của client làm bằng chứng rằng kết nối đã được TLS xác thực.
-5. Test redirect, HSTS và absolute URL generation theo đường đi thực tế.
+1. Assign **one owner** for HTTP → HTTPS redirects at the public edge.
+2. If the app must know the external scheme, trust forwarded headers only from configured proxies.
+3. Strip/overwrite forwarded headers sent directly by external Internet clients.
+4. Never treat a client-supplied `X-Forwarded-Proto: https` as proof that the connection was TLS-authenticated.
+5. Test redirects, HSTS, and absolute URL generation along the actual request path.
 
-## 29. Header HSTS cần xuất hiện ở những response nào?
+## 29. Which Responses Should Include the HSTS Header?
 
-Một browser học HSTS qua HTTPS response hợp lệ; không nhất thiết phải là `200 OK` duy nhất.
+A browser learns HSTS from any valid HTTPS response; it does not have to be `200 OK` exclusively.
 
-Ví dụ các response HTTPS có thể phát HSTS:
+Examples of HTTPS responses that can emit HSTS:
 
 ```http
 HTTP/1.1 200 OK
@@ -893,62 +893,62 @@ HTTP/1.1 503 Service Unavailable
 Strict-Transport-Security: max-age=86400
 ```
 
-### Lợi ích của cấu hình nhất quán
+### Benefits of Consistent Configuration
 
-- Trang/endpoint nào user truy cập qua HTTPS cũng có thể giúp ghi/làm mới policy.
-- Một response lỗi không vô tình thiếu policy trong quá trình học HSTS.
-- Security headers dễ được kiểm tra tập trung.
+- Any page/endpoint a user visits over HTTPS can record/refresh the policy.
+- Error responses do not accidentally omit the policy during HSTS learning.
+- Security headers are easier to audit centrally.
 
-### Nhưng không có nghĩa tất cả response phải có body
+### Not Every Response Needs a Body
 
-Ví dụ `204 No Content` hoặc `HEAD` có thể có headers mà không có response body. HSTS là **response header**, không phụ thuộc body JSON/HTML cụ thể.
+For instance, `204 No Content` or `HEAD` can carry headers without a response body. HSTS is a **response header**, independent of a specific JSON/HTML body.
 
-### Phạm vi
+### Scope
 
-Mỗi host phát header phải có policy riêng phù hợp; không thể dùng HSTS từ một host để đặt chính sách trực tiếp cho các sibling domain.
+Each host emitting the header must have its own appropriate policy; you cannot use HSTS from one host to directly configure sibling domains.
 
-## 30. Nhiều HSTS headers hoặc header sai cú pháp
+## 30. Multiple HSTS Headers or Malformed Headers
 
-Các response có thể bị cấu hình trùng:
+Responses can be misconfigured with duplicates:
 
 ```http
 Strict-Transport-Security: max-age=300
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Điều này gây **mơ hồ và phụ thuộc quy tắc xử lý của user agent**; không nên chủ ý gửi nhiều chính sách xung đột.
+This creates **ambiguity dependent on user-agent handling rules**; never intentionally emit conflicting policies.
 
-### Một số trường hợp sai
+### Invalid Examples
 
 ```http
 Strict-Transport-Security: includeSubDomains
 ```
 
-thiếu `max-age`.
+missing `max-age`.
 
 ```http
 Strict-Transport-Security: max-age=-1
 ```
 
-giá trị âm không hợp lệ.
+invalid negative value.
 
 ```http
 Strict-Transport-Security: max-age=tomorrow
 ```
 
-không phải số giây.
+not a number of seconds.
 
-### Nguyên tắc vận hành
+### Operational Principles
 
-- Phát **một** policy nhất quán trên public HTTPS response.
-- Để một tầng được giao trách nhiệm phát/ghi đè policy.
-- Kiểm tra header có bị proxy/CDN nhân đôi hoặc gộp sai không.
-- Không kỳ vọng browser đoán đúng ý định khi header không hợp lệ.
-- Kiểm tra response ở nhiều route, status và POP.
+- Emit **one** consistent policy on public HTTPS responses.
+- Designate a single layer responsible for setting/overwriting the policy.
+- Check whether proxies/CDNs duplicate or improperly merge headers.
+- Do not expect browsers to guess your intent when headers are invalid.
+- Verify responses across multiple routes, statuses, and POPs.
 
-## 31. HSTS khác HTTP `301` được cache
+## 31. HSTS Differs from Cached HTTP `301` Redirects
 
-Một redirect lâu dài có thể được cache theo HTTP caching rules:
+A permanent redirect can be cached per HTTP caching rules:
 
 ```http
 HTTP/1.1 301 Moved Permanently
@@ -956,63 +956,63 @@ Location: https://app.example.test/
 Cache-Control: max-age=86400
 ```
 
-HSTS cũng có thời hạn `max-age`, nhưng **không dùng cùng cơ chế freshness của HTTP cache**.
+HSTS also has a `max-age` lifetime, but **does not use HTTP cache freshness mechanisms**.
 
-| Thuộc tính | Cache của 301 | HSTS |
+| Property | Cached 301 | HSTS |
 | --- | --- | --- |
-| Dữ liệu được nhớ | Redirect response/đích Location | Yêu cầu dùng HTTPS cho host |
-| Phạm vi | URI/cache key theo quy tắc HTTP | Host và subdomains theo policy |
-| Thời hạn | `Cache-Control`/HTTP cache semantics | `Strict-Transport-Security: max-age` |
-| Gắn với một path | Có thể | Không |
-| Chống HTTP request trước khi tới server | Có thể giúp với URI đã cache nhưng không tạo host-wide HSTS guarantee | Nâng cấp theo Known HSTS Host |
-| Chặn bỏ qua lỗi certificate | Không phải mục tiêu của 301 cache | Là một phần bảo vệ HSTS |
+| Stored data | Redirect response / `Location` target | Requirement to use HTTPS for host |
+| Scope | URI/cache key per HTTP rules | Host and subdomains per policy |
+| Lifetime | `Cache-Control`/HTTP cache semantics | `Strict-Transport-Security: max-age` |
+| Bound to a path | Possible | No |
+| Prevents HTTP request before hitting server | Can help for a cached URI, but provides no host-wide HSTS guarantee | Upgrades per Known HSTS Host |
+| Blocks certificate error bypass | Not a goal of 301 caching | Part of HSTS protection |
 
-### Xóa browser cache không nhất thiết xóa HSTS state
+### Clearing Browser Cache Does Not Necessarily Clear HSTS State
 
-HSTS có thể được browser lưu như một loại security state riêng. Cách xóa/quan sát phụ thuộc sản phẩm/browser version; không dựa vào “clear cache” để bảo đảm mọi HSTS policy đã biến mất.
+Browsers may store HSTS as separate security state. How to clear/inspect it varies by browser/version; do not rely on "clear cache" to guarantee every HSTS policy has vanished.
 
-## 32. HSTS, browser profiles và privacy
+## 32. HSTS, Browser Profiles, and Privacy
 
-HSTS state thuộc **user agent/profile**, và việc lưu trữ/đồng bộ/xóa có thể khác nhau giữa browser, chế độ riêng tư và cấu hình.
+HSTS state belongs to the **user agent/profile**, and storage/syncing/clearing may vary across browsers, private modes, and configurations.
 
-### Điều nên biết khi test
+### Things to Know When Testing
 
-- Test với một profile mới và một profile đã từng vào site có thể cho kết quả khác.
-- Một browser có preload list tích hợp có thể nâng cấp URL dù profile mới.
-- Browser có HTTPS-Only mode có thể nâng cấp request ngay cả khi **không có HSTS**.
-- Developer tools có thể hiển thị một redirect “nội bộ” do HSTS hoặc tính năng browser, không phải redirect response server.
-- Xóa cookies không nhất thiết reset mọi chính sách security được browser lưu.
+- Testing with a fresh profile vs. a previously used profile can yield different results.
+- A browser with a built-in preload list may upgrade URLs even in a fresh profile.
+- A browser in HTTPS-Only mode may upgrade requests even **without HSTS**.
+- Developer tools may show an "internal" redirect caused by HSTS or a browser feature, rather than a server redirect response.
+- Clearing cookies does not necessarily reset all browser-stored security policies.
 
-### Phân biệt “được browser tự nâng cấp” và “server trả 301”
+### Distinguishing "Browser Auto-Upgraded" from "Server Returned 301"
 
-Kiểm tra Network panel, URL ban đầu, request thực sự tới HTTP endpoint và server access log. Đừng kết luận HSTS đã hoạt động chỉ vì address bar cuối cùng có `https://`.
+Check the Network panel, initial URL, actual requests hitting the HTTP endpoint, and server access logs. Do not conclude HSTS worked solely because the final address bar shows `https://`.
 
-## 33. HSTS với Java `HttpClient` và các client không phải browser
+## 33. HSTS with Java `HttpClient` and Non-Browser Clients
 
-Một **Java `HttpClient`** thông thường không tự có chính sách lưu HSTS như web browser. Việc một HTTPS response gửi header:
+A standard **Java `HttpClient`** does not automatically maintain browser-like HSTS storage policies. An HTTPS response returning:
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-không làm một Java client bất kỳ tự động nâng tất cả URI `http://` ở lần sau.
+does not cause an arbitrary Java client to automatically upgrade all `http://` URIs next time.
 
-### Nguyên tắc cho API client
+### Principles for API Clients
 
-- Cấu hình URL endpoint bắt đầu bằng `https://`.
-- Từ chối URL `http://` khi gửi token, credential hoặc dữ liệu nhạy cảm.
-- Không trông cậy server redirect để “sửa” request ban đầu.
-- Không tắt certificate/hostname verification.
-- Kiểm soát redirect tới hostname/scheme khác.
-- Nếu muốn HSTS semantics cho client tùy biến, phải triển khai đúng cơ chế policy storage, matching và expiry, nhưng thường **HTTPS-only endpoint policy** đơn giản hơn cho API client.
+- Configure endpoint URLs starting with `https://`.
+- Reject `http://` URLs when sending tokens, credentials, or sensitive data.
+- Do not rely on server redirects to "fix" initial requests.
+- Do not disable certificate/hostname verification.
+- Control redirects to different hostnames/schemes.
+- If HSTS semantics are desired in a custom client, you must properly implement policy storage, matching, and expiry—though an **HTTPS-only endpoint policy** is usually simpler for API clients.
 
-### Không nhầm hai chức năng
+### Do Not Confuse Two Functions
 
-**TLS validation mặc định của Java** giúp xác thực server khi đã dùng HTTPS. Nó **không tương đương tự lưu HSTS** từ `Strict-Transport-Security`.
+**Java's default TLS validation** authenticates the server once HTTPS is used. It **is not equivalent to automatically storing HSTS** from `Strict-Transport-Security`.
 
-## 34. Java: chặn URI HTTP trước khi gửi request
+## 34. Java: Blocking HTTP URIs Before Sending Requests
 
-Ví dụ Java 11+ sau minh họa một API client chỉ cho phép HTTPS.
+The following Java 11+ example demonstrates an API client allowing HTTPS only.
 
 ```java
 import java.io.IOException;
@@ -1046,8 +1046,8 @@ public class HttpsOnlyApiClient {
         HttpResponse<String> response = client.send(
             request, HttpResponse.BodyHandlers.ofString());
 
-        // Nếu API trả redirect, caller cần đánh giá Location riêng.
-        // Không chuyển token/body tự động sang host khác.
+        // If the API returns a redirect, the caller must evaluate Location separately.
+        // Do not automatically forward tokens/body to another host.
         return response;
     }
 
@@ -1071,8 +1071,8 @@ public class HttpsOnlyApiClient {
     public static void main(String[] args) throws Exception {
         HttpsOnlyApiClient client = new HttpsOnlyApiClient();
 
-        // URI sau chỉ là hostname minh họa,
-        // không được giả định là endpoint thực.
+        // The following URI uses an illustrative hostname only,
+        // and must not be assumed to be a live endpoint.
         URI uri = URI.create(
             "https://api.learning.example.test/lessons/42");
 
@@ -1082,34 +1082,34 @@ public class HttpsOnlyApiClient {
 }
 ```
 
-### Điểm cần đọc đúng
+### Reading the Code Accurately
 
-1. `validateTarget` chặn `http://` **trước khi mở kết nối**, tương tự mục tiêu tránh gửi cleartext nhưng **không phải HSTS cache implementation**.
-2. Host allowlist là **chính sách ứng dụng**, không thay certificate validation.
-3. `HttpClient` không bật `trustAll` hoặc tắt hostname verification.
-4. `Redirect.NEVER` để code không âm thầm chuyển sang host/scheme ngoài phạm vi.
-5. Trong production, nếu có credentials, vẫn cần auth lifecycle, log redaction, timeout/retry budget.
-6. URI ví dụ dùng `.test` và không nhằm chạy tới một server cụ thể.
+1. `validateTarget` blocks `http://` **before opening a connection**, serving a goal similar to avoiding cleartext transmission, **not an HSTS cache implementation**.
+2. The host allowlist is an **application policy**, not a substitute for certificate validation.
+3. `HttpClient` does not enable `trustAll` or disable hostname verification.
+4. `Redirect.NEVER` prevents code from silently transitioning to out-of-scope hosts/schemes.
+5. In production, if credentials are used, auth lifecycles, log redaction, and timeout/retry budgets are still required.
+6. Example URIs use `.test` and are not meant to hit a live server.
 
-### Không tự biến redirect thành retry POST
+### Do Not Turn Redirects into POST Retries
 
-Với một `POST` thanh toán, response `307`/`308` giữ method/body khi follow; client vẫn phải kiểm tra khả năng replay, idempotency và danh tính đích. HSTS không cung cấp chống lặp nghiệp vụ.
+For a payment `POST`, `307`/`308` responses preserve method/body when followed; the client must still verify replayability, idempotency, and target identity. HSTS provides no business deduplication.
 
-## 35. Ví dụ cấu hình reverse proxy: HTTP redirect và HTTPS HSTS
+## 35. Reverse Proxy Configuration Example: HTTP Redirect and HTTPS HSTS
 
-Mẫu **NGINX minh họa** (không phải cấu hình đã được kiểm thử cho một hệ thống thật):
+Illustrative **NGINX sample** (not a tested configuration for a real production system):
 
 ```nginx
-# Listener HTTP chỉ chuyển về HTTPS.
+# HTTP listener only redirects to HTTPS.
 server {
     listen 80;
     server_name app.example.test;
 
-    # Canonical host cố định để tránh dựa vào Host không tin cậy.
+    # Fixed canonical host to avoid relying on untrusted Host headers.
     return 308 https://app.example.test$request_uri;
 }
 
-# Listener HTTPS: chứng chỉ và private key cần được quản lý thật.
+# HTTPS listener: certificates and private keys must be properly managed.
 server {
     listen 443 ssl;
     server_name app.example.test;
@@ -1117,7 +1117,7 @@ server {
     ssl_certificate     /secure/certs/app-fullchain.pem;
     ssl_certificate_key /secure/keys/app-privkey.pem;
 
-    # Bắt đầu thử nghiệm với thời hạn ngắn.
+    # Start testing with a short duration.
     add_header Strict-Transport-Security "max-age=300" always;
 
     location / {
@@ -1128,71 +1128,71 @@ server {
 }
 ```
 
-### Giải thích
+### Explanation
 
-- Redirect `308` chỉ có tác dụng khi client vẫn gửi HTTP.
-- HSTS được thêm trên **HTTPS response**, không phải chỉ trên response từ listener 80.
-- `always` ở ví dụ giúp header được thêm rộng hơn trên các status, tùy logic cấu hình NGINX hiện hành.
-- `max-age=300` phù hợp cho giai đoạn thử nghiệm ban đầu.
-- `proxy_pass http://127.0.0.1:8080` chỉ là ví dụ loopback; với network hop thực phải đánh giá TLS/mTLS cho upstream theo threat model.
-- `server_name`/canonical redirect cần được thiết kế để tránh các host không mong muốn.
-- Cấu hình cần được kiểm tra cùng các `location`, `add_header` khác, vì cơ chế inheritance có thể làm header không xuất hiện ở route cụ thể.
+- The `308` redirect only helps when clients still send HTTP.
+- HSTS is added on **HTTPS responses**, not just on port 80 listener responses.
+- `always` in the example applies the header more broadly across status codes, per current NGINX configuration logic.
+- `max-age=300` fits an initial testing phase.
+- `proxy_pass http://127.0.0.1:8080` is a loopback example only; for real network hops, evaluate TLS/mTLS for upstreams per your threat model.
+- `server_name`/canonical redirects must be designed to exclude unwanted hosts.
+- Configuration must be checked alongside other `location` and `add_header` blocks, as inheritance rules can cause headers to disappear on specific routes.
 
-### Đừng copy nguyên lên production
+### Do Not Copy Straight to Production
 
-Bạn cần kiểm tra certificate chain, DNS, port, redirect, security headers, proxy trust, deployment topology và syntax theo phiên bản NGINX của môi trường.
+Verify certificate chains, DNS, ports, redirects, security headers, proxy trust, deployment topology, and syntax for your specific NGINX version.
 
-## 36. Quy trình rollout HSTS theo giai đoạn
+## 36. Staged HSTS Rollout Procedure
 
-Một cách thận trọng:
+A cautious approach:
 
-### Giai đoạn 0 — Sẵn sàng HTTPS
+### Stage 0 — HTTPS Readiness
 
-- Toàn bộ host mục tiêu có HTTPS với certificate hợp lệ.
-- HTTP → HTTPS redirect hoạt động.
-- Không còn form/API gửi credential qua HTTP.
-- Mixed content chính yếu đã được sửa.
-- Certificate renewal/monitoring đã sẵn sàng.
-- CDN và origin đã được đánh giá trust boundary.
+- All target hosts support HTTPS with valid certificates.
+- HTTP → HTTPS redirects work.
+- No remaining forms/APIs send credentials over HTTP.
+- Major mixed content is fixed.
+- Certificate renewal/monitoring is ready.
+- CDN and origin trust boundaries are evaluated.
 
-### Giai đoạn 1 — `max-age` ngắn trên một host
+### Stage 1 — Short `max-age` on a Single Host
 
 ```http
 Strict-Transport-Security: max-age=300
 ```
 
-Kiểm tra trên nhiều browser/OS/mạng/proxy, kể cả phản hồi lỗi.
+Test across multiple browsers/OSes/networks/proxies, including error responses.
 
-### Giai đoạn 2 — Tăng thời hạn
+### Stage 2 — Increase Duration
 
-Ví dụ quy trình nội bộ:
+Example internal progression:
 
 ```text
-5 phút -> 1 ngày -> 1 tuần -> một thời hạn dài
+5 minutes -> 1 day -> 1 week -> a long-term duration
 ```
 
-Đây là **lộ trình minh họa**, không phải yêu cầu cứng từ RFC. Chọn theo độ tin cậy vận hành, mức độ rủi ro và nhu cầu bảo mật.
+This is an **illustrative roadmap**, not a hard RFC requirement. Choose based on operational confidence, risk level, and security needs.
 
-### Giai đoạn 3 — Xem xét `includeSubDomains`
+### Stage 3 — Evaluate `includeSubDomains`
 
-Chỉ bật khi đã kiểm kê **mọi subdomain liên quan** và xác nhận chúng có đường HTTPS đúng trong mọi tình huống.
+Enable only after inventorying **every relevant subdomain** and confirming they all have proper HTTPS paths in all scenarios.
 
-### Giai đoạn 4 — Cân nhắc preload
+### Stage 4 — Consider Preload
 
-Đánh giá:
+Evaluate:
 
-- Lợi ích bảo vệ lần truy cập đầu tiên.
-- Toàn bộ subdomain và owner.
-- Năng lực rotation certificate.
-- Khả năng phục hồi khi có lỗi.
-- Quy trình đăng ký và gỡ preload.
-- Rủi ro browser update chậm.
+- First-visit protection benefits.
+- All subdomains and their owners.
+- Certificate rotation capability.
+- Incident recovery readiness.
+- Preload submission and removal processes.
+- Slow browser update risks.
 
-**Không bật preload theo thói quen chỉ vì nhìn thấy một mẫu cấu hình trên mạng.**
+**Do not enable preload out of habit just because you saw it in an online config snippet.**
 
-## 37. Kịch bản rollout sai: một subdomain cũ bị khóa
+## 37. Misconfigured Rollout Scenario: An Old Subdomain Gets Locked Out
 
-Giả sử:
+Suppose:
 
 ```text
 example.test             HTTPS OK
@@ -1201,87 +1201,87 @@ api.example.test         HTTPS OK
 legacy.example.test      HTTP only
 ```
 
-Một kỹ sư bật tại root:
+An engineer enables at the root:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Browser đã nhận policy này sẽ cố dùng HTTPS với `legacy.example.test`. Nếu legacy host không hỗ trợ TLS/certificate hợp lệ, user không thể truy cập như trước.
+Browsers receiving this policy will attempt HTTPS for `legacy.example.test`. Because the legacy host lacks TLS/valid certificates, users can no longer access it as before.
 
-### Không thể sửa hoàn toàn chỉ trên legacy
+### Cannot Be Fully Fixed on Legacy Alone
 
-Đặt `max-age=0` tại legacy không ghi đè parent policy còn hiệu lực. Nếu legacy chỉ HTTP, browser còn không thể tin một HSTS response cleartext từ nó.
+Setting `max-age=0` on legacy does not override an active parent policy. Moreover, if legacy is HTTP-only, browsers cannot trust a cleartext HSTS response from it anyway.
 
-### Phương án đúng
+### Proper Options
 
-- Tốt nhất: cung cấp HTTPS hợp lệ cho legacy host.
-- Nếu chưa sẵn sàng: **không bật `includeSubDomains` ở root**.
-- Với policy đã ghi: giảm/gỡ policy của parent qua HTTPS hợp lệ và xét thời hạn/thiết bị có preload.
-- Có kế hoạch truyền thông và xử lý các browser đã ghi chính sách dài hạn.
+- Best: provision valid HTTPS for the legacy host.
+- If unready: **do not enable `includeSubDomains` at the root**.
+- For an already-recorded policy: reduce/remove the parent policy over valid HTTPS and account for remaining lifetimes/preloaded devices.
+- Plan communications and support for browsers holding long-lived cached policies.
 
-## 38. Các dấu hiệu cấu hình HSTS đang có vấn đề
+## 38. Symptoms of HSTS Configuration Issues
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 | --- | --- | --- |
-| Browser tự vào HTTPS dù server port 80 không thấy request | HSTS, preload hoặc HTTPS-only browser mode | Xem browser security state và server logs |
-| Browser báo certificate lỗi, không có tùy chọn bỏ qua | Known HSTS Host | Sửa chain/SAN/expiry/trust |
-| `curl` vào HTTP nhưng browser vào HTTPS | curl không áp policy HSTS giống browser | Kiểm tra `curl --hsts`/browser state |
-| Header chỉ xuất hiện ở `200` | Reverse proxy thiếu `always` hoặc override | Kiểm tra `404`/`503` |
-| Root HTTPS được nhưng subdomain hỏng | `includeSubDomains` quá rộng hoặc certificate không đủ | Kiểm tra từng subdomain |
-| Gỡ header mà browser vẫn cưỡng bức HTTPS | Policy đã ghi chưa hết hạn hoặc preload | Kiểm tra `max-age` và preload |
-| Browser mới cũng tự nâng cấp domain | Có thể preload hoặc HTTPS-first mode | Phân biệt nguồn nâng cấp |
-| Client Java vẫn gọi HTTP | Java không tự áp HSTS browser | Ép HTTPS trong code/config |
-| HTTPS redirect loop qua proxy | App nhận sai scheme bên ngoài | Kiểm tra trusted forwarded headers |
-| Một vùng CDN không có HSTS header | Config chưa đồng bộ, cache/edge behavior | Test theo POP/region |
-| Nâng cấp `:8080` sang HTTPS thất bại | Port tùy biến không hỗ trợ TLS | Kiểm tra quy tắc HSTS port |
-| HSTS trên response HTTP không có tác dụng | Header cleartext bị bỏ qua | Phát từ HTTPS response |
+| Browser goes straight to HTTPS though server port 80 sees no request | HSTS, preload, or HTTPS-only browser mode | Inspect browser security state and server logs |
+| Browser reports certificate error with no bypass option | Known HSTS Host | Fix chain/SAN/expiry/trust |
+| `curl` hits HTTP while browser hits HTTPS | curl does not enforce browser HSTS cache by default | Check `curl --hsts`/browser state |
+| Header appears only on `200` | Reverse proxy missing `always` or overriding | Check `404`/`503` |
+| Root HTTPS works, subdomain breaks | `includeSubDomains` too broad or missing cert SAN | Check each subdomain |
+| Removed header, yet browser still forces HTTPS | Stored policy hasn't expired or preloaded | Check `max-age` and preload |
+| Fresh browser also auto-upgrades domain | Possibly preloaded or HTTPS-first mode | Distinguish upgrade source |
+| Java client still calls HTTP | Java doesn't apply browser HSTS automatically | Enforce HTTPS in code/config |
+| HTTPS redirect loop through proxy | App detects wrong external scheme | Check trusted forwarded headers |
+| One CDN region lacks HSTS header | Out-of-sync config, cache/edge behavior | Test per POP/region |
+| Upgrading `:8080` to HTTPS fails | Custom port lacks TLS support | Check HSTS port rules |
+| HSTS on HTTP response has no effect | Cleartext header ignored | Emit from HTTPS responses |
 
-Không kết luận nguyên nhân chỉ từ thanh địa chỉ hiển thị `https://`. Cần phân biệt **HSTS, preload, browser feature, redirect và canonicalization**.
+Do not jump to conclusions solely because the address bar displays `https://`. Distinguish **HSTS, preload, browser features, redirects, and canonicalization**.
 
-## 39. Thực hành `curl`: kiểm tra header và redirect
+## 39. Practicing `curl`: Checking Headers and Redirects
 
-Các lệnh dùng `app.example.test` làm **placeholder**. Cần thay bằng endpoint được phép thử nghiệm với certificate hợp lệ.
+Commands use `app.example.test` as a **placeholder**. Replace with an authorized test endpoint with a valid certificate.
 
-### 39.1. Xem header HTTPS
+### 39.1. Inspecting HTTPS Headers
 
 ```bash
 curl -I \
   https://app.example.test/
 ```
 
-Quan sát:
+Observe:
 
 ```http
 Strict-Transport-Security: max-age=300
 ```
 
-Dùng `-I` gửi HEAD; một số backend có chính sách method khác GET. Để xem response GET đầy đủ header, dùng:
+`-I` sends HEAD; some backends treat HEAD differently from GET. To view full GET response headers, use:
 
 ```bash
 curl -i \
   https://app.example.test/
 ```
 
-### 39.2. Xem HTTP redirect mà không gửi credential
+### 39.2. Inspecting HTTP Redirects Without Sending Credentials
 
 ```bash
 curl -I \
   http://app.example.test/
 ```
 
-Dự kiến:
+Expected:
 
 ```http
 HTTP/1.1 301 Moved Permanently
 Location: https://app.example.test/
 ```
 
-hoặc status redirect phù hợp khác đã được cấu hình.
+or another configured redirect status.
 
-**Không gửi bearer token, cookie hoặc body nhạy cảm qua lệnh HTTP này.**
+**Do not send bearer tokens, cookies, or sensitive bodies via this HTTP command.**
 
-### 39.3. Kiểm tra HTTPS và redirect cùng scheme
+### 39.3. Checking HTTPS and Same-Scheme Redirects
 
 ```bash
 curl -v \
@@ -1292,11 +1292,11 @@ curl -v \
   https://app.example.test/
 ```
 
-Lệnh chỉ cho HTTPS trong tập protocol được phép; nó không tự kiểm tra host allowlist cho toàn bộ redirect.
+This restricts allowed protocols to HTTPS; it does not enforce a full host allowlist across redirects.
 
-### 39.4. Thử chế độ HSTS của curl khi có hỗ trợ
+### 39.4. Testing curl's HSTS Mode When Supported
 
-Một số phiên bản/build curl hỗ trợ:
+Some versions/builds of curl support:
 
 ```bash
 curl -v \
@@ -1304,40 +1304,40 @@ curl -v \
   https://app.example.test/
 ```
 
-Sau khi được tiếp xúc với một HTTPS response có HSTS hợp lệ, bạn có thể dùng cùng HSTS cache file ở lần gọi sau để quan sát cách curl xử lý host policy, **nếu phiên bản/build đang dùng hỗ trợ chức năng ấy**.
+After encountering a valid HTTPS response with HSTS, you can reuse the same HSTS cache file on subsequent calls to observe how curl applies the host policy, **if your version/build supports this feature**.
 
-### Giới hạn thử nghiệm với curl
+### Limitations of Testing with curl
 
-- Không mặc định `curl` ghi nhớ HSTS như browser giữa mọi lần chạy.
-- Tùy phiên bản, hỗ trợ `--hsts` và cách lưu trạng thái có thể khác.
-- Không dùng `--insecure` để tạo “HSTS thành công” trên certificate giả.
-- Việc có header không chứng minh HSTS đã được mọi browser ghi nhớ.
-- Test với hostname/port thật và data test, không suy hoạt động chỉ từ placeholder.
+- Do not assume `curl` persists HSTS across runs like a browser.
+- Support for `--hsts` and state storage varies by version.
+- Never use `--insecure` to simulate "successful HSTS" against a fake certificate.
+- Seeing the header does not prove every browser has recorded the policy.
+- Test with real hostnames/ports and test data, never inferring live behavior from placeholders.
 
-## 40. Kiểm thử trong browser: phân biệt nâng cấp nội bộ và redirect thật
+## 40. Testing in the Browser: Distinguishing Internal Upgrades from Real Redirects
 
-Một cách kiểm thử:
+A testing workflow:
 
-1. Dùng endpoint HTTPS test có HSTS `max-age` ngắn, certificate hợp lệ.
-2. Mở trang HTTPS để browser có cơ hội ghi policy.
-3. Dùng Network panel/DevTools kiểm tra response HTTPS thực sự có header.
-4. Sau đó điều hướng tới `http://app.example.test/path`.
-5. Quan sát browser có gửi HTTP request tới port 80 hay tự nâng cấp trước network.
-6. So sánh với server access log của HTTP listener.
-7. Dùng profile mới hoặc một hostname khác được kiểm soát để đối chứng.
-8. Kiểm tra browser có **HTTPS-Only/HTTPS-First** hoặc preload policy riêng không.
+1. Use a test HTTPS endpoint with a short HSTS `max-age` and valid certificate.
+2. Open the HTTPS page so the browser has a chance to record the policy.
+3. Use DevTools Network panel to verify the HTTPS response actually contains the header.
+4. Then navigate to `http://app.example.test/path`.
+5. Observe whether the browser sends an HTTP request to port 80 or upgrades before hitting the network.
+6. Cross-check against the HTTP listener's server access logs.
+7. Use a fresh profile or another controlled hostname as a baseline control.
+8. Check whether the browser has its own **HTTPS-Only/HTTPS-First** or preload policy.
 
-### Đừng phụ thuộc vào một giao diện cụ thể
+### Do Not Depend on One Specific UI
 
-Tên menu để xem HSTS state và cách DevTools thể hiện “internal redirect” thay đổi theo browser/version. Đừng diễn giải một screenshot là bằng chứng duy nhất.
+Menu names for viewing HSTS state and how DevTools labels an "internal redirect" vary by browser/version. Do not treat one screenshot as sole proof.
 
-### Quan trọng khi đánh giá SSL-stripping risk
+### Important When Assessing SSL-Stripping Risk
 
-Nếu bạn chỉ kiểm tra **sau khi browser đã học HSTS**, bạn không kiểm tra được first-use problem. Để đánh giá lần đầu, cần xem **preload status và hành vi browser/profile chưa có policy**, trong môi trường thử nghiệm hợp pháp.
+If you only test **after the browser already learned HSTS**, you are not testing the first-use problem. To evaluate first visits, check **preload status and fresh-profile/unprimed browser behavior** in a legitimate test environment.
 
-## 41. HSTS preload và quyền quản trị tên miền
+## 41. HSTS Preload and Domain Governance
 
-Một đơn vị có thể dùng nhiều nhóm quản trị DNS:
+An organization may split DNS ownership across multiple teams:
 
 ```text
 example.test
@@ -1348,41 +1348,41 @@ example.test
 └── vendor.example.test    (External vendor)
 ```
 
-Nếu root được preload với toàn subdomain, quyết định ảnh hưởng tới **tất cả nhóm**.
+If the root is preloaded across all subdomains, the decision impacts **every team**.
 
-### Một checklist quản trị
+### A Governance Checklist
 
-- Ai có quyền thay đổi HSTS tại root?
-- Ai sở hữu mỗi subdomain?
-- Có host nào trả HTTP vì nhu cầu tương thích cũ không?
-- Có thiết bị/agent không thể cập nhật certificate không?
-- Có subdomain trỏ tới vendor CDN với certificate cần cấp riêng không?
-- Có private network name dùng chung domain public không?
-- Có quy trình backup, certificate rotation và cảnh báo trước hạn không?
-- Có chính sách domain lifecycle để tránh hostname bị bỏ quên/tái sử dụng không?
-- Có kế hoạch rollback và truyền thông nếu preload gây gián đoạn không?
+- Who has authority to change HSTS at the root?
+- Who owns each subdomain?
+- Are any hosts serving HTTP for legacy compatibility?
+- Are there devices/agents incapable of updating certificates?
+- Are subdomains CNAMEd to vendor CDNs needing separate certificates?
+- Are private network names sharing the public domain?
+- Are backups, certificate rotation, and expiry alerts in place?
+- Is there a domain lifecycle policy to avoid abandoned/reused hostnames?
+- Is there a rollback and communication plan if preloading causes disruption?
 
-**Bật preload toàn miền là quyết định về khả năng vận hành của domain**, không chỉ là một dòng header.
+**Enabling domain-wide preload is an operational domain governance decision**, not just adding one header line.
 
-## 42. Không nhầm HSTS với các HTTP status, header và chức năng khác
+## 42. Do Not Confuse HSTS with Other HTTP Statuses, Headers, and Features
 
-| Tình huống | HSTS có liên quan thế nào? |
+| Situation | How Does HSTS Relate? |
 | --- | --- |
-| `404 Not Found` qua HTTPS | Vẫn có thể gửi HSTS để duy trì policy |
-| `401 Unauthorized` | Đây là auth ứng dụng, không phải lỗi HSTS |
-| `403 Forbidden` | Đây là authorization, không phải lỗi TLS |
-| `429 Too Many Requests` | Rate limiting, không được HSTS giải quyết |
-| `503 Service Unavailable` | Server overload/bảo trì, có thể vẫn phát HSTS |
-| `Retry-After` | Định thời điểm retry, không phải thời hạn HSTS |
-| `ETag` / `If-None-Match` | Cache validation, không phải chính sách HTTPS |
-| `Vary` | Ảnh hưởng cache key, không quyết định HSTS host policy |
-| `Set-Cookie` | Session/auth data, có chính sách Secure riêng |
-| `Location` | Đích redirect khi status hỗ trợ |
-| `Content-Type` / `Accept` | Media type/negotiation, độc lập transport |
-| `Alt-Svc` | Alternative service/giao thức, không tự cưỡng bức HTTPS |
-| HTTP/2 hoặc HTTP/3 | Framing/transport khác; phải có security policy phù hợp |
+| `404 Not Found` over HTTPS | Can still send HSTS to maintain policy |
+| `401 Unauthorized` | Application auth, not an HSTS error |
+| `403 Forbidden` | Authorization, not a TLS error |
+| `429 Too Many Requests` | Rate limiting, not solved by HSTS |
+| `503 Service Unavailable` | Server overload/maintenance; can still emit HSTS |
+| `Retry-After` | Retry timing, not HSTS duration |
+| `ETag` / `If-None-Match` | Cache validation, not HTTPS policy |
+| `Vary` | Affects cache key, not HSTS host policy |
+| `Set-Cookie` | Session/auth data, has its own `Secure` policy |
+| `Location` | Redirect destination when status supports it |
+| `Content-Type` / `Accept` | Media type/negotiation, transport-independent |
+| `Alt-Svc` | Alternative service/protocol; does not force HTTPS on its own |
+| HTTP/2 or HTTP/3 | Different framing/transport; still requires proper security policies |
 
-### Một ví dụ
+### An Example
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -1393,15 +1393,15 @@ Content-Type: application/problem+json
 {"title":"Service Unavailable","status":503}
 ```
 
-- `503`: dịch vụ tạm không phục vụ.
-- `Retry-After: 30`: thời gian nên đợi trước khi cân nhắc attempt mới.
-- `Strict-Transport-Security`: browser ghi nhớ dùng HTTPS cho host.
+- `503`: service temporarily unavailable.
+- `Retry-After: 30`: how long to wait before considering a new attempt.
+- `Strict-Transport-Security`: browser remembers to use HTTPS for the host.
 
-Ba thông tin **không mâu thuẫn**, cũng không thay thế lẫn nhau.
+These three pieces of information **neither conflict with nor replace one another**.
 
-## 43. HSTS và timeout/retry: kết nối bảo mật không làm operation idempotent
+## 43. HSTS and Timeouts/Retries: A Secure Connection Does Not Make Operations Idempotent
 
-Một client có thể gửi:
+A client may send:
 
 ```http
 POST /payments HTTP/1.1
@@ -1412,73 +1412,73 @@ Idempotency-Key: payment-op-101
 {"amount":100000,"currency":"VND"}
 ```
 
-qua HTTPS, trong browser đã biết HSTS.
+over HTTPS, in a browser aware of HSTS.
 
-Sau đó client gặp **read timeout**.
+Then the client encounters a **read timeout**.
 
-### Những gì HSTS đã giúp
+### What HSTS Helped With
 
-- Không cho browser gửi request này qua HTTP cleartext do URL ban đầu là HTTP trong phạm vi áp dụng.
-- Buộc kết nối HTTPS và không bypass lỗi certificate theo policy.
+- Prevented the browser from sending this request over cleartext HTTP if the initial URL was HTTP within scope.
+- Enforced HTTPS and blocked bypassing certificate errors per policy.
 
-### Những gì HSTS không bảo đảm
+### What HSTS Does Not Guarantee
 
-- Payment chưa được xử lý.
-- Body đã được nhận đầy đủ hay chưa.
-- Payment chỉ được tạo một lần.
-- Retry `POST` sẽ an toàn.
-- Response sẽ thành công lần sau.
+- That the payment was not processed.
+- Whether the body was fully received.
+- That the payment was created only once.
+- That retrying `POST` is safe.
+- That the next response will succeed.
 
-### Cách xử lý
+### Proper Handling
 
-Nếu outcome không rõ, cần idempotency key/operation reference có hợp đồng server-side, truy vấn trạng thái và retry có giới hạn khi an toàn. **HSTS không thay thế thiết kế nghiệp vụ chống trùng.**
+If the outcome is unknown, you need a server-side idempotency key/operation reference contract, status lookup, and bounded safe retries. **HSTS does not replace business deduplication design.**
 
-## 44. Ma trận kiểm thử 40 trường hợp
+## 44. 40-Case Test Matrix
 
-| Ca | Tình huống | Kết quả cần kiểm tra |
+| Case | Scenario | Result to Verify |
 | --- | --- | --- |
-| T1 | HTTPS response có `max-age=300` | Browser có thể ghi HSTS 300 giây |
-| T2 | HTTP response có HSTS header | Không học HSTS từ cleartext |
-| T3 | HTTPS response certificate lỗi | Không ghi policy từ kết nối không xác thực |
-| T4 | Host chưa biết HSTS, browser không HTTPS-first | Có thể có first HTTP request |
-| T5 | Host đã biết HSTS | Nâng cấp trước HTTP network request |
-| T6 | Host có preload trong browser | HSTS có thể áp ngay lần đầu |
-| T7 | Chỉ có token `preload` trên header | Không giả định đã được preload |
-| T8 | `max-age=0` từ HTTPS hợp lệ | Xóa policy động của host theo quy tắc |
-| T9 | `max-age=0` từ HTTP cleartext | Không được tin để gỡ HSTS |
-| T10 | Parent có `includeSubDomains`, child `max-age=0` | Child vẫn chịu parent HSTS |
-| T11 | `www.example.test` tự có HSTS | Root/sibling không tự có chính sách đó |
-| T12 | `example.test` có `includeSubDomains` | Host con phù hợp được nâng cấp |
-| T13 | Host `badexample.test` | Không bị match nhầm vì chứa chuỗi `example.test` |
-| T14 | HSTS cho `/login` | Chính sách áp host, không riêng path |
-| T15 | URL `http://host:80` | Đổi sang HTTPS với port 443 |
-| T16 | URL `http://host:8080` | Scheme đổi; port 8080 giữ lại |
-| T17 | URL dùng IP literal | Không áp HSTS host policy như DNS name |
-| T18 | Certificate hết hạn trên HSTS host | Không fallback HTTP |
-| T19 | Certificate SAN sai hostname | Chặn kết nối |
-| T20 | Root preload nhưng legacy subdomain chỉ HTTP | Nhận diện rủi ro trước rollout |
-| T21 | Gỡ `includeSubDomains` ở parent nhưng max-age dài cũ | Browser đã ghi vẫn còn policy đến khi update/expiry |
-| T22 | Xóa header hoàn toàn | Không giả định browser quên ngay |
-| T23 | Preloaded domain phát `max-age=0` | Không giả định preload list đã gỡ |
-| T24 | `301`/`308` từ HTTP | Không coi header HSTS từ HTTP là trusted |
-| T25 | HTTP POST chứa credential rồi redirect | Kiểm tra secret đã bị gửi cleartext |
-| T26 | Cookie thiếu `Secure` | Không coi HSTS là thay thế cookie policy |
-| T27 | Trang HTTPS có insecure script | Mixed content/CSP được xử lý riêng |
-| T28 | Java HttpClient nhận HSTS | Không tự giả định Java lưu policy như browser |
-| T29 | curl không bật HSTS cache | Không tự coi nó là browser |
-| T30 | Edge thêm HSTS chỉ trên `200` | Test `404`/`503` cũng có policy khi dự kiến |
-| T31 | CDN POP A/B khác cấu hình HSTS | Phát hiện rollout không đồng nhất |
-| T32 | Proxy gửi forwarded headers sai | Không xảy ra redirect loop/scheme spoof |
-| T33 | HTTP/2 hoặc HTTP/3 | HSTS dựa HTTP/TLS semantics chứ không phải framing riêng |
-| T34 | Server phát trùng HSTS headers xung đột | Sửa thành một policy nhất quán |
-| T35 | HSTS `max-age=-1` | Không coi là delay hợp lệ |
-| T36 | `Retry-After: 30` cùng HSTS | Hai header được xử lý độc lập |
-| T37 | Browser đã học HSTS, clear cache thường | Không mặc định HSTS state bị xóa |
-| T38 | Browser bật HTTPS-Only mode | Phân biệt nâng cấp browser mode với HSTS |
-| T39 | Route HTTPS `404` có HSTS | Có thể học/làm mới policy trên response hợp lệ |
-| T40 | API client follow HTTPS → HTTP redirect | Không gửi credential/body nhạy cảm qua HTTP |
+| T1 | HTTPS response has `max-age=300` | Browser can record 300-second HSTS |
+| T2 | HTTP response has HSTS header | Must not learn HSTS from cleartext |
+| T3 | HTTPS response with certificate error | Must not record policy from unauthenticated connection |
+| T4 | Host unknown to HSTS, non-HTTPS-first browser | Initial HTTP request may occur |
+| T5 | Known HSTS host | Upgrades before HTTP network request |
+| T6 | Host in browser preload list | HSTS applies even on first visit |
+| T7 | Only `preload` token in header | Do not assume already preloaded |
+| T8 | `max-age=0` over valid HTTPS | Clears host's dynamic policy per rules |
+| T9 | `max-age=0` over cleartext HTTP | Not trusted to remove HSTS |
+| T10 | Parent has `includeSubDomains`, child sends `max-age=0` | Child remains under parent HSTS |
+| T11 | `www.example.test` sets HSTS | Root/sibling do not inherit that policy |
+| T12 | `example.test` has `includeSubDomains` | Matching subhosts are upgraded |
+| T13 | Host `badexample.test` | Not falsely matched due to containing `example.test` |
+| T14 | HSTS on `/login` | Policy applies host-wide, not per path |
+| T15 | URL `http://host:80` | Changes to HTTPS on port 443 |
+| T16 | URL `http://host:8080` | Scheme changes; port 8080 preserved |
+| T17 | URL uses IP literal | HSTS host policy not applied like DNS name |
+| T18 | Expired certificate on HSTS host | No HTTP fallback |
+| T19 | Certificate SAN wrong hostname | Connection blocked |
+| T20 | Root preloaded while legacy subdomain is HTTP-only | Risk identified prior to rollout |
+| T21 | Removed `includeSubDomains` on parent with old long max-age | Browsers holding old policy keep it until update/expiry |
+| T22 | Deleted header completely | Do not assume browsers forget immediately |
+| T23 | Preloaded domain sends `max-age=0` | Do not assume preload list is cleared |
+| T24 | `301`/`308` from HTTP | Do not treat HSTS header from HTTP as trusted |
+| T25 | HTTP POST with credentials before redirect | Detect secret already sent in cleartext |
+| T26 | Cookie missing `Secure` | Do not treat HSTS as cookie policy replacement |
+| T27 | HTTPS page has insecure script | Mixed content/CSP handled separately |
+| T28 | Java HttpClient receives HSTS | Do not assume Java caches policy like browsers |
+| T29 | curl without HSTS cache enabled | Do not treat it as a browser |
+| T30 | Edge adds HSTS only on `200` | Test `404`/`503` also emit policy as expected |
+| T31 | CDN POP A/B have different HSTS config | Detect inconsistent rollout |
+| T32 | Proxy sends wrong forwarded headers | Prevent redirect loops/scheme spoofing |
+| T33 | HTTP/2 or HTTP/3 | HSTS relies on HTTP/TLS semantics, not specific framing |
+| T34 | Server emits conflicting duplicate HSTS headers | Fix to one consistent policy |
+| T35 | HSTS `max-age=-1` | Do not treat as valid duration |
+| T36 | `Retry-After: 30` alongside HSTS | Both headers processed independently |
+| T37 | Browser learned HSTS, normal cache cleared | Do not assume HSTS state was deleted |
+| T38 | Browser enables HTTPS-Only mode | Distinguish browser-mode upgrade from HSTS |
+| T39 | HTTPS `404` route has HSTS | Can learn/refresh policy on valid responses |
+| T40 | API client follows HTTPS → HTTP redirect | Never send credentials/sensitive bodies over HTTP |
 
-### Các assert mô tả
+### Descriptive Assertions
 
 ```text
 doesNotLearnHstsFromHttpResponse()
@@ -1493,179 +1493,179 @@ doesNotAssumePreloadOnHeaderTokenAlone()
 doesNotLeakTokensBeforeHttpRedirect()
 ```
 
-Đây là **giả mã mô tả hành vi**, không phải tên hàm test sẵn của Java/browser.
+These are **behavioral pseudocode descriptions**, not built-in Java/browser test function names.
 
-## 45. Checklist triển khai và rà soát HSTS
+## 45. HSTS Deployment and Review Checklist
 
-### Trước khi bật
+### Before Enabling
 
-- [ ] Scheme HTTPS đã hỗ trợ ổn định trên host mục tiêu.
-- [ ] Certificate chain, SAN và hostname validation đạt.
-- [ ] Có kế hoạch tự động gia hạn/rotation certificate.
-- [ ] HTTP redirect không chấp nhận/xử lý credential nhạy cảm bằng cleartext.
-- [ ] Tất cả URL application/form/API chính dùng HTTPS trực tiếp.
-- [ ] Mixed content đã được rà soát.
-- [ ] Cookie nhạy cảm có `Secure`, `HttpOnly`/`SameSite` theo nhu cầu.
-- [ ] CDN/gateway/public edge rõ nơi terminate TLS.
-- [ ] Header HSTS chỉ được tin khi nhận qua HTTPS hợp lệ.
+- [ ] HTTPS scheme is stably supported on target hosts.
+- [ ] Certificate chain, SAN, and hostname validation pass.
+- [ ] Automated certificate renewal/rotation plan exists.
+- [ ] HTTP redirects do not accept/process sensitive credentials in cleartext.
+- [ ] All main app/form/API URLs use HTTPS directly.
+- [ ] Mixed content has been audited.
+- [ ] Sensitive cookies have `Secure`, and `HttpOnly`/`SameSite` as needed.
+- [ ] CDN/gateway/public edge TLS termination points are clear.
+- [ ] HSTS header is trusted only when received over valid HTTPS.
 
-### Trong giai đoạn tăng thời hạn
+### While Increasing Duration
 
-- [ ] `max-age` ban đầu đủ ngắn để rollback thận trọng.
-- [ ] Header xuất hiện ở các status/route HTTPS thích hợp.
-- [ ] Không có nhiều header HSTS xung đột.
-- [ ] Browser test phân biệt HSTS với HTTPS-first và 301.
-- [ ] Java/mobile clients cũng được cấu hình HTTPS-only riêng.
-- [ ] Đã kiểm tra domain cha/con, path và explicit ports.
-- [ ] Có log và metrics về TLS failures, redirects, HSTS header coverage.
+- [ ] Initial `max-age` is short enough for cautious rollback.
+- [ ] Header appears on appropriate HTTPS statuses/routes.
+- [ ] No conflicting duplicate HSTS headers exist.
+- [ ] Browser tests distinguish HSTS from HTTPS-first and 301.
+- [ ] Java/mobile clients enforce their own HTTPS-only rules.
+- [ ] Parent/child domains, paths, and explicit ports are tested.
+- [ ] Logs and metrics track TLS failures, redirects, and HSTS header coverage.
 
-### Trước `includeSubDomains`/preload
+### Before `includeSubDomains`/Preload
 
-- [ ] Kiểm kê toàn bộ subdomain theo DNS/owner.
-- [ ] Mọi subdomain cần truy cập bằng browser đều có HTTPS phù hợp.
-- [ ] Đánh giá legacy/intranet/device/vendor subdomains.
-- [ ] Kiểm tra certificate/SAN ở nhiều regions/CDN POPs.
-- [ ] Có quyền quản trị root domain và kế hoạch gỡ.
-- [ ] Hiểu preload không được kích hoạt ngay chỉ bằng header token.
-- [ ] Chấp nhận thời gian gỡ preload không tức thì.
+- [ ] Full inventory of all subdomains by DNS/owner completed.
+- [ ] All browser-accessible subdomains support proper HTTPS.
+- [ ] Legacy/intranet/device/vendor subdomains evaluated.
+- [ ] Certificates/SANs checked across multiple regions/CDN POPs.
+- [ ] Root domain governance and removal plan established.
+- [ ] Understood that preload is not activated immediately by the header token alone.
+- [ ] Accepted that preload removal is not instantaneous.
 
-### Sau triển khai
+### After Deployment
 
-- [ ] Monitoring certificate expiry và HSTS policy vẫn hoạt động.
-- [ ] Không bỏ certificate validation khi xảy ra lỗi.
-- [ ] Rollback dùng HTTPS hợp lệ và xử lý parent/preload đúng cách.
-- [ ] Không tin forwarded headers giả mạo.
-- [ ] Kiểm tra lại khi thêm subdomain, đổi CDN hay thay port.
-- [ ] Duy trì hướng dẫn hỗ trợ người dùng khi gặp HSTS certificate errors.
+- [ ] Certificate expiry and HSTS policy monitoring stay active.
+- [ ] Certificate validation is never bypassed on error.
+- [ ] Rollback uses valid HTTPS and properly handles parent/preload policies.
+- [ ] Spoofed forwarded headers are never trusted.
+- [ ] Re-test whenever adding subdomains, changing CDNs, or changing ports.
+- [ ] Maintain user support guidance for HSTS certificate errors.
 
-## 46. Những hiểu nhầm thường gặp
+## 46. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Có HTTPS là tự động có HSTS.” | HTTPS và HSTS là hai cơ chế khác nhau |
-| “Có 301 HTTP → HTTPS thì lần đầu đã an toàn tuyệt đối.” | Hop HTTP đầu có thể bị can thiệp |
-| “HSTS chỉ là một dạng 301.” | HSTS nâng scheme nội bộ trước network |
-| “HSTS tự làm TLS certificate hợp lệ.” | Certificate validation vẫn bắt buộc |
-| “Chỉ cần trả HSTS trên HTTP port 80.” | User agent không học HSTS từ HTTP cleartext |
-| “`max-age` tính bằng mili-giây.” | Đơn vị là giây |
-| “HSTS max-age là HTTP cache max-age.” | Hai trạng thái khác nhau |
-| “HSTS chỉ áp cho trang `/login`.” | HSTS có phạm vi host, không theo path |
-| “`includeSubDomains` chỉ áp con trực tiếp.” | Áp cho các cấp con phù hợp theo DNS |
-| “Policy ở `www` tự áp cho root.” | Subdomain không đặt policy lên parent |
-| “Child max-age=0 vô hiệu parent includeSubDomains.” | Parent vẫn áp dụng |
-| “HSTS luôn đổi mọi port sang 443.” | Port khác 80 được giữ theo quy tắc |
-| “Dùng URL IP literal được HSTS như hostname.” | HSTS không dùng IP literal làm Known HSTS Host theo RFC |
-| “Có token `preload` thì browser đã preload.” | Cần chương trình chấp nhận và browser phân phối |
-| “Chỉ xóa HSTS header là mọi client quên ngay.” | Policy động có thể chưa hết hạn |
-| “`max-age=0` gỡ được preload ở mọi browser ngay.” | Preload là dữ liệu phân phối riêng |
-| “HSTS cho phép bỏ qua lỗi certificate.” | Known HSTS Host yêu cầu xử lý lỗi TLS chặt |
-| “Java HttpClient mặc định nhớ HSTS từ response.” | Không có browser-style HSTS cache mặc định |
-| “Cookie Secure không cần nếu đã có HSTS.” | Cookie policy độc lập |
-| “HSTS tự sửa mixed content mọi third-party domain.” | Phụ thuộc host/các chính sách browser khác |
-| “HSTS mã hóa DNS hoặc ẩn IP.” | Không |
-| “HSTS bảo vệ mọi chặng CDN → origin.” | Chỉ là chính sách user agent với public host |
-| “HSTS ngăn phishing domain có certificate hợp lệ.” | Không đánh giá danh tính thương hiệu |
-| “HSTS giải quyết CSRF, XSS và authorization.” | Không |
-| “HSTS ngăn POST bị tạo trùng sau timeout.” | Không |
-| “Browser chuyển HTTPS là bằng chứng HSTS đã chạy.” | Có thể do redirect, HTTPS-only mode hoặc preload |
-| “Đặt HSTS trong response 503 là sai.” | Có thể phát qua HTTPS response lỗi hợp lệ |
-| “Bật includeSubDomains/preload không cần kiểm kê.” | Có thể gây outage cho host cũ |
-| “HSTS rollback hoàn toàn tức thì.” | Browser state và preload có thể tồn tại lâu |
+| "Having HTTPS automatically means having HSTS." | HTTPS and HSTS are two distinct mechanisms |
+| "Having a 301 HTTP → HTTPS makes the first visit totally safe." | The initial HTTP hop can still be intercepted |
+| "HSTS is just another form of 301." | HSTS upgrades scheme internally before hitting the network |
+| "HSTS makes TLS certificates valid automatically." | Certificate validation remains mandatory |
+| "Just return HSTS on HTTP port 80." | User agents do not learn HSTS from cleartext HTTP |
+| "`max-age` is measured in milliseconds." | The unit is seconds |
+| "HSTS max-age is HTTP cache max-age." | Two separate pieces of state |
+| "HSTS only applies to `/login`." | HSTS is host-scoped, not path-scoped |
+| "`includeSubDomains` only covers direct children." | Applies to matching descendant levels per DNS |
+| "Policy on `www` automatically covers the root." | Subdomains cannot set policies on parents |
+| "Child max-age=0 disables parent includeSubDomains." | Parent policy still applies |
+| "HSTS always rewrites every port to 443." | Ports other than 80 are preserved per rules |
+| "IP-literal URLs get HSTS like hostnames." | HSTS does not use IP literals as Known HSTS Hosts per RFC |
+| "Having the `preload` token means browsers preloaded it." | Requires program acceptance and browser distribution |
+| "Deleting the HSTS header makes all clients forget immediately." | Dynamic policies may not have expired yet |
+| "`max-age=0` removes preload from all browsers right away." | Preload is separately distributed data |
+| "HSTS allows clicking through certificate errors." | Known HSTS Hosts enforce strict TLS error handling |
+| "Java HttpClient remembers HSTS from responses by default." | No default browser-style HSTS cache |
+| "Cookie Secure isn't needed if HSTS is present." | Cookie policies are independent |
+| "HSTS fixes mixed content across all third-party domains." | Depends on each host and browser policies |
+| "HSTS encrypts DNS or hides IPs." | No |
+| "HSTS protects every CDN → origin hop." | Only a user-agent policy for the public host |
+| "HSTS stops phishing domains with valid certificates." | Does not evaluate brand legitimacy |
+| "HSTS solves CSRF, XSS, and authorization." | No |
+| "HSTS prevents duplicate POST creation after timeouts." | No |
+| "Browser switching to HTTPS proves HSTS ran." | Could be redirect, HTTPS-only mode, or preload |
+| "Sending HSTS on a 503 response is wrong." | Can be emitted on valid HTTPS error responses |
+| "Turning on includeSubDomains/preload needs no inventory." | Can cause outages on legacy hosts |
+| "HSTS rollback is completely instantaneous." | Browser state and preload data can persist long-term |
 
-## 47. Câu hỏi và bài tập tự kiểm tra
+## 47. Self-Check Questions and Exercises
 
-**Câu 1.** HSTS giải quyết rủi ro nào mà HTTPS redirect đơn thuần chưa giải quyết đầy đủ?
+**Question 1.** What risk does HSTS solve that plain HTTPS redirects fail to fully address?
 
-**Câu 2.** Một HTTP response trên port 80 có `Strict-Transport-Security: max-age=86400`. Browser có nên học HSTS từ nó không?
+**Question 2.** An HTTP response on port 80 contains `Strict-Transport-Security: max-age=86400`. Should the browser learn HSTS from it?
 
-**Câu 3.** `max-age=31536000` nghĩa là bao nhiêu đơn vị thời gian?
+**Question 3.** What duration and unit does `max-age=31536000` represent?
 
-**Câu 4.** Browser nhận HSTS qua HTTPS hợp lệ. Khi user sau đó gõ `http://app.example.test`, hoạt động nào diễn ra trước khi gửi HTTP network request?
+**Question 4.** A browser received HSTS over valid HTTPS. When the user later types `http://app.example.test`, what action occurs before sending an HTTP network request?
 
-**Câu 5.** Vì sao browser chưa từng truy cập site có thể vẫn gửi HTTP ban đầu?
+**Question 5.** Why might a browser that has never visited a site still send an initial HTTP request?
 
-**Câu 6.** Preload có thể giúp gì cho lần truy cập đầu và vì sao chỉ thêm `preload` vào header chưa đủ?
+**Question 6.** How can preload help first visits, and why is merely adding `preload` to the header insufficient?
 
-**Câu 7.** `includeSubDomains` ở `example.test` có áp tới `a.b.example.test` không?
+**Question 7.** Does `includeSubDomains` on `example.test` apply to `a.b.example.test`?
 
-**Câu 8.** Header HSTS của `www.example.test` có tự áp cho `api.example.test` không?
+**Question 8.** Does an HSTS header on `www.example.test` automatically apply to `api.example.test`?
 
-**Câu 9.** Nếu parent có `includeSubDomains`, child trả `max-age=0` thì còn phải dùng HTTPS không?
+**Question 9.** If a parent has `includeSubDomains` and a child returns `max-age=0`, is HTTPS still required for the child?
 
-**Câu 10.** HSTS có thể được cấu hình cho riêng path `/login` không?
+**Question 10.** Can HSTS be configured exclusively for `/login`?
 
-**Câu 11.** URL `http://app.example.test:8080` đổi ra sao khi HSTS có hiệu lực?
+**Question 11.** How does URL `http://app.example.test:8080` change when HSTS is active?
 
-**Câu 12.** HSTS có dùng IP literal làm known host giống DNS hostname không?
+**Question 12.** Does HSTS treat IP literals as known hosts like DNS hostnames?
 
-**Câu 13.** Nếu certificate của HSTS host hết hạn, có nên fallback HTTP hoặc tắt verification để truy cập không?
+**Question 13.** If an HSTS host's certificate expires, should you fall back to HTTP or disable verification to access it?
 
-**Câu 14.** Vì sao `max-age=0` phải được gửi qua HTTPS hợp lệ?
+**Question 14.** Why must `max-age=0` be sent over valid HTTPS?
 
-**Câu 15.** Vì sao xóa HSTS header không làm mọi browser quên chính sách ngay?
+**Question 15.** Why doesn't removing the HSTS header make every browser forget the policy immediately?
 
-**Câu 16.** Sự khác nhau giữa `301`, `307`, `308` ảnh hưởng thế nào đến POST khi redirect?
+**Question 16.** How does the difference among `301`, `307`, and `308` affect POSTs on redirect?
 
-**Câu 17.** Vì sao không nên gửi password tới `http://.../login` với hy vọng server redirect?
+**Question 17.** Why should you not send a password to `http://.../login` expecting the server to redirect?
 
-**Câu 18.** HSTS có tự bật `Secure` cho session cookie không?
+**Question 18.** Does HSTS automatically enable `Secure` on session cookies?
 
-**Câu 19.** HSTS có thể sửa được mixed content cho mọi hostname trên Internet không?
+**Question 19.** Can HSTS fix mixed content for every hostname on the Internet?
 
-**Câu 20.** Java `HttpClient` thường có tự lưu HSTS như browser không?
+**Question 20.** Does Java `HttpClient` normally store HSTS like a browser?
 
-**Câu 21.** Một CDN trả HTTPS/HSTS cho browser nhưng gọi origin qua HTTP. Chặng nào chưa được TLS bảo vệ?
+**Question 21.** A CDN returns HTTPS/HSTS to the browser but calls the origin over HTTP. Which hop lacks TLS protection?
 
-**Câu 22.** `X-Forwarded-Proto: https` có phải bằng chứng xác thực rằng client bên ngoài đã kết nối TLS không?
+**Question 22.** Is `X-Forwarded-Proto: https` authenticated proof that the external client connected over TLS?
 
-**Câu 23.** Nếu browser tự nâng cấp HTTP thành HTTPS, nêu ba nguyên nhân khác nhau có thể giải thích hiện tượng.
+**Question 23.** If a browser upgrades HTTP to HTTPS automatically, name three distinct causes that could explain it.
 
-**Câu 24.** HSTS có làm `POST` sau read timeout an toàn khi retry không?
+**Question 24.** Does HSTS make retrying a `POST` after a read timeout safe?
 
-**Câu 25.** Một công ty có `legacy.example.test` HTTP-only, nên làm gì trước khi bật `includeSubDomains` ở root?
+**Question 25.** A company has an HTTP-only `legacy.example.test`; what should it do before enabling `includeSubDomains` on the root?
 
-**Câu 26.** Nêu ít nhất sáu điểm cần kiểm tra khi rollout HSTS có preload.
+**Question 26.** Name at least six things to check when rolling out HSTS with preload.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. HSTS giúp browser đã biết chính sách không cần bắt đầu request HTTP cleartext; redirect HTTP đầu tiên có thể bị can thiệp.
-2. Không; HSTS policy phải được học qua HTTPS kết nối được xác thực hợp lệ.
-3. **Giây**, khoảng một năm 365 ngày.
-4. Browser tự đổi scheme thành HTTPS (và xử lý port) trước khi phát request.
-5. Vì site chưa được browser ghi nhớ HSTS và có thể không có preload; hành vi còn tùy browser HTTPS-first.
-6. Preload có thể áp chính sách từ lần đầu; phải qua điều kiện/đăng ký/phân phối trong browser.
-7. Có, theo phạm vi host con phù hợp và policy còn hiệu lực.
-8. Không. `www` không áp lên root/sibling `api`.
-9. Có, nếu parent vẫn có policy hiệu lực; child không ghi đè parent.
-10. Không, HSTS là host-wide policy, không có `Path`.
-11. `https://app.example.test:8080`; port tùy biến được giữ.
-12. Không theo mô hình Known HSTS Host của RFC 6797.
-13. Không; sửa certificate/chain/SAN/trust và giữ bảo vệ TLS.
-14. Vì header cleartext có thể bị giả mạo trên đường HTTP, không đáng tin.
-15. Browser đã lưu policy đến khi expiry hoặc nhận chỉ thị gỡ hợp lệ; preload là câu chuyện riêng.
-16. `307`/`308` giữ method/body; `301` có thể đổi POST→GET theo quy tắc tương thích, tùy client.
-17. Body/credential đã có thể đi cleartext trước khi redirect.
-18. Không; cookie phải được cấu hình `Secure` riêng theo policy.
-19. Không; HSTS chỉ áp cho host có policy phù hợp, còn mixed content có quy tắc riêng.
-20. Không mặc định; Java cần HTTPS-only endpoint policy nếu muốn từ chối URL HTTP.
-21. CDN → origin là hop HTTP cleartext trong ví dụ.
-22. Không; header có thể bị client giả, cần trusted proxy strip/overwrite.
-23. HSTS đã ghi, preload list, browser HTTPS-only/first mode (hoặc redirect nếu thật sự gửi HTTP).
-24. Không; cần idempotency và đối soát trạng thái nghiệp vụ.
-25. Trang bị HTTPS hợp lệ cho legacy hoặc chưa bật `includeSubDomains`; kiểm kê tất cả host.
-26. Ví dụ: mọi subdomain HTTPS, certificate rotation, redirect đúng, header consistency, preload eligibility, rollback ownership, CDN POPs và browser behavior.
+1. HSTS prevents policy-aware browsers from initiating a cleartext HTTP request; an initial HTTP redirect can be tampered with.
+2. No; HSTS policies must be learned over validly authenticated HTTPS connections.
+3. **Seconds**, roughly one year (365 days).
+4. The browser internally switches the scheme to HTTPS (and adjusts port) before issuing the request.
+5. Because the site hasn't been recorded by the browser yet and may not be preloaded; behavior also depends on browser HTTPS-first settings.
+6. Preload can enforce the policy from the first visit; it requires meeting eligibility, submission, and browser distribution.
+7. Yes, for matching descendant hosts while the policy is active.
+8. No. `www` does not apply upward to root or laterally to sibling `api`.
+9. Yes, if the parent still has an active policy; the child cannot override the parent.
+10. No, HSTS is a host-wide policy, with no `Path` directive.
+11. `https://app.example.test:8080`; custom ports are preserved.
+12. Not under RFC 6797's Known HSTS Host model.
+13. No; fix the certificate/chain/SAN/trust and preserve TLS protection.
+14. Because cleartext headers can be forged on the HTTP path and are untrustworthy.
+15. Browsers store the policy until expiry or a valid removal directive; preload is a separate mechanism.
+16. `307`/`308` preserve method/body; `301` may rewrite POST→GET under compatibility rules, depending on the client.
+17. The body/credentials may have already traveled in cleartext before the redirect.
+18. No; cookies must be explicitly configured with `Secure` per policy.
+19. No; HSTS applies only to hosts with active policies, while mixed content has its own rules.
+20. Not by default; Java requires an explicit HTTPS-only endpoint policy to reject HTTP URLs.
+21. CDN → origin is the cleartext HTTP hop in the example.
+22. No; headers can be forged by clients, requiring a trusted proxy strip/overwrite policy.
+23. Recorded HSTS, preload list, or browser HTTPS-only/first mode (or a server redirect if HTTP was actually sent).
+24. No; business idempotency and state reconciliation are required.
+25. Provision valid HTTPS for legacy or hold off on `includeSubDomains`; inventory all hosts.
+26. For example: all subdomains HTTPS-ready, certificate rotation, proper redirects, header consistency, preload eligibility, rollback ownership, CDN POPs, and browser behavior.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **HSTS yêu cầu browser dùng HTTPS cho một host đã biết**, thay vì chỉ dựa vào redirect sau khi gửi request HTTP cleartext.
-- Browser chỉ học HSTS từ **HTTPS response qua kết nối TLS được xác thực hợp lệ**. `Strict-Transport-Security` trên HTTP response không phải chính sách đáng tin.
-- `max-age` tính bằng **giây**; `includeSubDomains` mở phạm vi xuống các host con; `preload` chỉ là một phần của quy trình preload, không tự đăng ký.
-- **HSTS có phạm vi host, không phải path**. Port HTTP 80 đổi sang HTTPS 443 khi nâng cấp; các port tùy biến khác được giữ theo quy tắc.
-- HSTS được ghi cho domain cha với `includeSubDomains` có thể tiếp tục bảo vệ host con dù host con gửi `max-age=0`.
-- **First-use risk** tồn tại khi browser chưa có HSTS; preload có thể giảm rủi ro nhưng đòi cam kết vận hành và không gỡ ngay tức thì.
-- Nếu certificate của Known HSTS Host không hợp lệ, **không fallback HTTP hoặc bypass xác minh**.
-- **HSTS không thay cookie Secure, authorization, CSP, XSS/CSRF defense, TLS trên hop CDN→origin, mã hóa DNS hay idempotency của POST**.
-- Java/mobile/API clients không nên trông chờ cơ chế HSTS như browser; hãy **cấu hình endpoint HTTPS và fail closed cho HTTP nhạy cảm**.
-- Triển khai theo từng bước: HTTPS đúng → `max-age` ngắn → tăng thời hạn → kiểm kê subdomain → cân nhắc `includeSubDomains`/preload → giám sát và chuẩn bị rollback.
+- **HSTS instructs browsers to use HTTPS for a known host**, rather than relying solely on redirects after sending a cleartext HTTP request.
+- Browsers only learn HSTS from **HTTPS responses over validly authenticated TLS connections**. `Strict-Transport-Security` on an HTTP response is untrusted.
+- `max-age` is in **seconds**; `includeSubDomains` extends scope downward to subhosts; `preload` is only part of the preload process, not self-registration.
+- **HSTS is host-scoped, not path-scoped.** HTTP port 80 changes to HTTPS port 443 on upgrade; other custom ports are preserved per rules.
+- HSTS recorded on a parent domain with `includeSubDomains` continues protecting child hosts even if a child sends `max-age=0`.
+- **First-use risk** exists before a browser learns HSTS; preloading mitigates it but demands long-term operational commitment and cannot be undone instantaneously.
+- If a Known HSTS Host has an invalid certificate, **do not fall back to HTTP or bypass verification**.
+- **HSTS does not replace `Secure` cookies, authorization, CSP, XSS/CSRF defenses, TLS on CDN→origin hops, DNS encryption, or `POST` idempotency.**
+- Java/mobile/API clients should not rely on browser-style HSTS; **configure HTTPS endpoints and fail closed on sensitive HTTP URLs**.
+- Roll out step-by-step: valid HTTPS → short `max-age` → increase duration → inventory subdomains → evaluate `includeSubDomains`/preload → monitor and prepare rollback.
 
-Khi thiết kế một HTTP API hoặc website có dữ liệu nhạy cảm, hãy hỏi: **Browser có thể gửi request cleartext trước khi redirect không? Host và các subdomain đã sẵn sàng HTTPS chưa? HSTS được phát trên đúng public HTTPS response không? Chính sách còn hiệu lực bao lâu và gỡ bằng cách nào?**. Trả lời được các câu hỏi này sẽ giúp HSTS thực sự giảm nguy cơ hạ cấp kết nối thay vì trở thành một cấu hình bảo mật gây gián đoạn dịch vụ.
+When designing an HTTP API or website handling sensitive data, ask: **Can a browser send a cleartext request before redirecting? Are the host and all subdomains HTTPS-ready? Is HSTS emitted on the right public HTTPS responses? How long does the policy remain active and how do we roll back?** Answering these ensures HSTS genuinely reduces downgrade risk rather than causing a self-inflicted outage.

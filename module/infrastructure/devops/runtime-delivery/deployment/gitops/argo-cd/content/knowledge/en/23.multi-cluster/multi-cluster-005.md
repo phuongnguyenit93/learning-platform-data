@@ -1,62 +1,62 @@
-# Triển khai cùng ứng dụng tới nhiều cluster bằng ApplicationSet
+# Deploying the Same Application to Multiple Clusters with ApplicationSet
 
-ApplicationSet cho phép mô tả một mẫu Application và sinh nhiều Application từ danh sách cluster được chọn. Mỗi Application có nguồn Git, project và destination rõ ràng; Application controller tiếp tục đồng bộ từng ứng dụng với cluster đích tương ứng.
+ApplicationSet lets you describe one Application template and generate multiple Applications from a selected list of clusters. Each Application has an explicit Git source, project, and destination; the Application controller continues to synchronize each application with its corresponding target cluster.
 
-Cách làm này giảm việc sao chép manifest Application, nhưng không biến nhiều cluster thành một giao dịch triển khai duy nhất. Một cluster có thể Synced và Healthy trong khi cluster khác thiếu quyền, không tải được image hoặc chưa có phiên bản API cần thiết. Người vận hành phải kiểm soát cả tập cluster được chọn lẫn bằng chứng triển khai ở từng cluster.
+This approach avoids duplicating Application manifests, but does not turn multiple clusters into a single deployment transaction. One cluster can be `Synced` and `Healthy` while another cluster lacks permissions, fails to pull images, or does not have a required API version yet. Operators must control both the selected cluster set and deployment evidence on each cluster.
 
-Bài này dùng Cluster generator để triển khai một ứng dụng từ cùng một Git commit tới hai cluster lab, kiểm tra rollout từng nơi, rồi mở rộng sang cấu hình theo môi trường và vòng đời thêm/bớt cluster.
+This lesson uses the Cluster generator to deploy an application from the same Git commit to two lab clusters, verify rollout at each site, and then extend to per-environment configuration and cluster add/remove lifecycles.
 
-## 1. Mô hình: một ApplicationSet, nhiều Application, nhiều trạng thái độc lập
+## 1. Model: one ApplicationSet, multiple Applications, multiple independent states
 
 ~~~mermaid
 flowchart TD
-    R["Cluster registration và label được quản lý"] --> G["Cluster generator + selector"]
-    T["Template Application + Git commit đã chọn"] --> S["ApplicationSet controller"]
+    R["Managed cluster registrations and labels"] --> G["Cluster generator + selector"]
+    T["Application template + selected Git commit"] --> S["ApplicationSet controller"]
     G --> S
     S --> A["Application fleet-demo-west"]
     S --> B["Application fleet-demo-east"]
-    A --> C["Cluster west / namespace fleet-demo"]
-    B --> D["Cluster east / namespace fleet-demo"]
-    C --> E["Sync và health của west"]
-    D --> F["Sync và health của east"]
+    A --> C["Cluster west / fleet-demo namespace"]
+    B --> D["Cluster east / fleet-demo namespace"]
+    C --> E["Sync and health of west"]
+    D --> F["Sync and health of east"]
 ~~~
 
-Ví dụ đầu ra:
+Example output:
 
-| Application | Nguồn | Destination | Namespace |
+| Application | Source | Destination | Namespace |
 |---|---|---|---|
-| `fleet-demo-west` | Cùng repo, path và Git SHA | API server west | `fleet-demo` |
-| `fleet-demo-east` | Cùng repo, path và Git SHA | API server east | `fleet-demo` |
+| `fleet-demo-west` | Same repo, path, and Git SHA | West API server | `fleet-demo` |
+| `fleet-demo-east` | Same repo, path, and Git SHA | East API server | `fleet-demo` |
 
-Hai Deployment tại hai cluster có thể cùng tên `fleet-demo`. Chúng ở hai Kubernetes API khác nhau. Hai Application trong namespace quản lý Argo CD phải có tên khác nhau.
+Two Deployments across two clusters can share the name `fleet-demo`. They live in two different Kubernetes APIs. Two Applications in the Argo CD management namespace must have different names.
 
-Các lớp cần phân biệt:
+Layers to distinguish:
 
-- **ApplicationSet:** chọn cluster và sinh/cập nhật Application.
-- **Application:** đại diện một lần triển khai của ứng dụng tại một destination.
-- **Workload:** Deployment, Service, ConfigMap và resource khác trên cluster đích.
-- **Traffic/data:** cân bằng tải liên cluster, DNS toàn cục và sao chép dữ liệu cần thiết kế riêng.
+- **ApplicationSet:** selects clusters and generates/updates Applications.
+- **Application:** represents one deployment of the application at one destination.
+- **Workload:** Deployment, Service, ConfigMap, and other resources on the target cluster.
+- **Traffic/data:** cross-cluster load balancing, global DNS, and data replication require separate design.
 
-ApplicationSet không tự thiết lập kết nối mạng giữa cluster, không đồng bộ database và không tự chuyển traffic khi một vùng lỗi.
+ApplicationSet does not automatically establish inter-cluster networking, replicate databases, or shift traffic when a region fails.
 
-## 2. Chọn generator phù hợp
+## 2. Choosing the right generator
 
-| Nguồn danh sách cluster | Lựa chọn phù hợp | Đặc điểm |
+| Source of cluster list | Suitable choice | Characteristics |
 |---|---|---|
-| Cluster đã đăng ký trong Argo CD với metadata rõ ràng | Cluster generator | Dùng inventory đăng ký và selector |
-| Danh sách ngắn, cố định được review trực tiếp | List generator | Ghi tường minh tên/server và tham số |
-| Inventory trong repository riêng | Git generator hoặc kết hợp phù hợp | Cần nối inventory với registration và policy |
-| Nhiều ứng dụng nhân với nhiều cluster | Matrix của nguồn ứng dụng và Cluster generator | Cần kiểm soát tích số lượng và tên không trùng |
+| Clusters registered in Argo CD with clear metadata | Cluster generator | Uses registration inventory and selectors |
+| Short, fixed list reviewed directly | List generator | Explicitly states names/servers and parameters |
+| Inventory in a separate repository | Git generator or appropriate combination | Must tie inventory to registration and policy |
+| Many applications multiplied by many clusters | Matrix of app source and Cluster generator | Must control product count and avoid name collisions |
 
-Với một ứng dụng và các cluster đã đăng ký, Cluster generator thường là điểm bắt đầu rõ ràng nhất. Không cần Matrix chỉ để tạo hai Application của cùng một ứng dụng.
+For a single application and already-registered clusters, the Cluster generator is usually the clearest starting point. There is no need for Matrix just to generate two Applications for one application.
 
-Cluster generator dùng thông tin đăng ký cluster của Argo CD, thường được lưu trong Secret ở namespace Argo CD. Nó cung cấp các tham số như `name`, `nameNormalized`, `server` và metadata để template sử dụng. [Cluster generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/).
+The Cluster generator reads Argo CD cluster registration data, typically stored in Secrets in the Argo CD namespace. It provides parameters such as `name`, `nameNormalized`, `server`, and metadata for templates. [Cluster generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/).
 
-Một cluster không tự trở thành destination hợp lệ chỉ vì có một dòng tên trong Git. Argo CD vẫn phải có kết nối, credential, quyền target và chính sách project phù hợp.
+A cluster does not automatically become a valid destination merely by having a name entry in Git. Argo CD still needs connectivity, credentials, target permissions, and matching project policies.
 
-## 3. Hợp đồng metadata của fleet
+## 3. Fleet metadata contract
 
-Trước khi viết ApplicationSet, định nghĩa metadata có ý nghĩa vận hành:
+Before writing the ApplicationSet, define operationally meaningful metadata:
 
 ~~~yaml
 metadata:
@@ -69,38 +69,38 @@ metadata:
     fleet.example.com/rollout-ring: canary
 ~~~
 
-Các label này nằm trên **Secret đăng ký cluster**, không phải trên Node hoặc Namespace của target.
+These labels reside on the **cluster registration Secret**, not on target Nodes or Namespaces.
 
-| Label | Ý nghĩa | Ai nên thay |
+| Label | Meaning | Who should modify it |
 |---|---|---|
-| `fleet.example.com/name` | Fleet ứng dụng được tham gia | Platform hoặc chủ sở hữu inventory |
-| `fleet.example.com/enabled` | Có được chọn cho lần sinh hiện tại không | Luồng onboarding/offboarding |
-| `fleet.example.com/id` | ID ngắn, ổn định, duy nhất cho công thức tên | Luồng đăng ký cluster |
-| `fleet.example.com/environment` | Chọn cấu hình môi trường khi cần | Luồng cấu hình được review |
-| `fleet.example.com/rollout-ring` | Metadata phục vụ phân nhóm rollout | Luồng release |
+| `fleet.example.com/name` | Application fleet participated in | Platform or inventory owner |
+| `fleet.example.com/enabled` | Whether selected for current generation | Onboarding/offboarding flow |
+| `fleet.example.com/id` | Short, stable, unique ID for naming formula | Cluster registration flow |
+| `fleet.example.com/environment` | Select environment configuration when needed | Reviewed configuration flow |
+| `fleet.example.com/rollout-ring` | Metadata for grouping rollouts | Release flow |
 
-Đổi label membership có thể làm xuất hiện hoặc biến mất Application. Đổi ID có thể tương đương xóa Application tên cũ và tạo tên mới. Những thay đổi này cần được review như thay đổi triển khai, không chỉ như thao tác trang trí metadata.
+Changing membership labels can make Applications appear or disappear. Changing IDs can equate to deleting the old-named Application and creating a new name. These changes must be reviewed as deployment changes, not merely metadata decoration.
 
-Label ID nên:
+The ID label should be:
 
-- Ngắn và phù hợp với tên Kubernetes khi ghép vào công thức.
-- Không chứa thông tin có thể đổi như địa chỉ IP hay tên hiển thị của nhân viên.
-- Duy nhất trong phạm vi ApplicationSet.
-- Được giữ ổn định suốt vòng đời cluster registration dự kiến.
+- Short and valid as part of a Kubernetes name when interpolated into the naming formula.
+- Free of mutable info like IP addresses or employee display names.
+- Unique within the scope of the ApplicationSet.
+- Kept stable across the expected lifetime of the cluster registration.
 
-`nameNormalized` giúp chuẩn hóa tên cluster nhưng không bảo đảm tính duy nhất sau chuẩn hóa hoặc chiều dài sau khi ghép hậu tố. Hai chuỗi khác nhau có thể trở thành cùng một tên. Nếu dùng ID riêng, vẫn phải kiểm tra trùng và độ dài.
+`nameNormalized` normalizes cluster names, but does not guarantee uniqueness after normalization or length after suffixing. Two different strings can normalize to the same name. If using a separate ID, still validate uniqueness and length.
 
-Với key label có dấu `/` hoặc `.`, Go Template thường truy cập bằng `index`:
+For label keys containing `/` or `.`, Go Template typically accesses them with `index`:
 
 ~~~gotemplate
 {{ index .metadata.labels "fleet.example.com/id" }}
 ~~~
 
-`missingkey=error` có ích nhưng không thay thế kiểm tra dữ liệu: truy cập map qua `index` không nên được coi là đã kiểm tra đủ mọi key rỗng hoặc mọi giá trị sai nghiệp vụ. Trong lab, selector cho phép tường minh hai ID `west` và `east` để làm rõ phạm vi.
+`missingkey=error` helps, though it does not replace data validation: map access via `index` should not be treated as checking all empty keys or invalid business values. In the lab, the selector explicitly allows two IDs, `west` and `east`, to clarify scope.
 
-## 4. Chọn cluster phải tường minh
+## 4. Cluster selection must be explicit
 
-Một selector có thể kết hợp điều kiện nhãn:
+A selector can combine label conditions:
 
 ~~~yaml
 generators:
@@ -116,67 +116,67 @@ generators:
             values: ["west", "east"]
 ~~~
 
-Các điều kiện `matchLabels` và các biểu thức phải cùng thỏa mãn. Hai giá trị trong `In` thể hiện lựa chọn một trong hai ID.
+`matchLabels` conditions and expressions must all be satisfied together. Two values in `In` represent matching either of those two IDs.
 
-Cách này có hai lớp chọn:
+This gives two layers of selection:
 
-1. Cluster phải chủ động thuộc fleet và được bật.
-2. Cluster ID phải nằm trong allowlist của lab.
+1. The cluster must actively belong to the fleet and be enabled.
+2. The cluster ID must be in the lab allowlist.
 
-Cluster mới có label fleet đúng nhưng ID `north` chưa tự được triển khai. Cần review và thêm ID vào manifest ApplicationSet. Với một fleet lớn, có thể thay allowlist bằng hợp đồng inventory khác, chẳng hạn ID tồn tại và membership được platform kiểm soát; khi đó việc sửa label trở thành một đường cấp triển khai trực tiếp và phải được quản trị tương ứng.
+A new cluster with matching fleet labels but ID `north` will not be deployed automatically. It requires reviewing and adding the ID to the ApplicationSet manifest. For a large fleet, the allowlist can be replaced by another inventory contract, such as ID existence and platform-controlled membership; in that case, editing labels becomes a direct deployment-granting path and must be governed accordingly.
 
 ### Local cluster
 
-Cluster mặc định nơi Argo CD đang chạy có thể không có Secret đăng ký tường minh. Một selector dựa trên label Secret có thể không chọn local cluster mặc định này.
+The default cluster where Argo CD runs may not have an explicit registration Secret. A selector based on Secret labels may not select this default local cluster.
 
-Tuy nhiên, nếu local cluster đã có registration Secret và các label khớp, nó có thể được chọn. Không coi `secret-type: cluster` là bảo đảm “chỉ remote trong mọi cấu hình”. Kiểm tra tập endpoint thực tế trước apply.
+However, if the local cluster already has a registration Secret and matching labels, it can be selected. Do not treat `secret-type: cluster` as a "remote-only in every setup" guarantee. Verify the actual endpoint set before applying.
 
-### Một endpoint không phải hai cluster độc lập
+### One endpoint is not two independent clusters
 
-Không tạo hai Secret cùng trỏ một API endpoint rồi gọi đó là hai target vật lý độc lập. Việc đó có thể tạo hai Application quản lý cùng namespace/resource và dẫn đến tranh chấp ownership.
+Do not create two Secrets pointing to the same API endpoint and treat them as two independent physical targets. Doing so can create two Applications managing the same namespace/resources and lead to ownership conflicts.
 
-Trước khi sinh, kiểm tra:
+Before generating, verify:
 
 ~~~text
-mỗi cluster ID → đúng một registration dự kiến
-mỗi registration → đúng endpoint dự kiến
-mỗi Application → một destination không chồng lấn ngoài ý muốn
+each cluster ID → exactly one intended registration
+each registration → exact intended endpoint
+each Application → one non-overlapping destination
 ~~~
 
-## 5. Điều kiện trước khi triển khai
+## 5. Prerequisites before deployment
 
-Đối với từng target, chuẩn bị độc lập:
+For each target, prepare independently:
 
-| Nhóm | Kiểm tra |
+| Area | Check |
 |---|---|
-| Đăng ký | Name/server đúng; credential không hết hạn và có đường rotation |
-| Mạng | Pod Argo CD truy cập được API endpoint; private route/proxy đúng |
-| TLS | CA và hostname hợp lệ |
-| Quyền | Đọc trạng thái và tạo/sửa/xóa các kind ứng dụng cần trong namespace |
-| Namespace | `fleet-demo` đã tồn tại, có quota và policy phù hợp |
-| API | Các kind/API version trong output render được hỗ trợ |
-| Runtime | Image kéo được; registry credential và admission phù hợp |
-| Project | Cho phép đúng repo, server/namespace và kind |
-| Tải | Cluster có tài nguyên cho rollout và số replica cần thiết |
+| Registration | Name/server right; credential unexpired with a rotation path |
+| Network | Argo CD Pods reach API endpoint; private routes/proxies right |
+| TLS | Valid CA and hostname |
+| Permissions | Read state and create/update/delete required app kinds in namespace |
+| Namespace | `fleet-demo` exists with matching quota and policies |
+| API | Kinds/API versions in rendered output are supported |
+| Runtime | Images pullable; registry credentials and admission aligned |
+| Project | Permits right repo, server/namespace, and kinds |
+| Capacity | Cluster has resources for rollout and required replicas |
 
-Không mặc định credential của hai cluster có cùng quyền chỉ vì đều mang tên service account `argocd-manager`. Cũng không mặc định một chart render được ở west sẽ được admission của east chấp nhận.
+Do not assume two clusters' credentials have identical permissions just because both use a service account named `argocd-manager`. Nor should you assume a chart rendering on `west` will pass admission on `east`.
 
-Trong lab dưới, namespace được platform tạo trước để tránh cấp quyền tạo Namespace cho danh tính triển khai. Nếu chọn `CreateNamespace=true` ở hệ thống khác, phải cấp và kiểm chứng quyền cấp cluster tương ứng; destination namespace không tự cấp quyền đó.
+In the lab below, the namespace is pre-created by the platform to avoid granting Namespace creation permissions to the deployment identity. If `CreateNamespace=true` is used elsewhere, corresponding cluster-scoped permissions must be granted and verified; `destination.namespace` does not grant those permissions by itself.
 
-## 6. Lab: chuẩn bị nguồn ứng dụng chung
+## 6. Lab: preparing the shared application source
 
-Lab dùng:
+The lab uses:
 
-- Một instance Argo CD có ApplicationSet controller.
-- Hai cluster thật sự độc lập, đã đăng ký là west và east.
-- Namespace `fleet-demo` đã được bootstrap trên mỗi target.
-- Một Git repository thử nghiệm mà Argo CD đọc được.
-- Đồng bộ thủ công, chưa bật autosync.
-- Policy `create-update` của ApplicationSet đã được xác nhận có hiệu lực.
+- One Argo CD instance with the ApplicationSet controller.
+- Two truly independent clusters, registered as `west` and `east`.
+- The `fleet-demo` namespace already bootstrapped on each target.
+- One test Git repository readable by Argo CD.
+- Manual sync, without autosync enabled yet.
+- ApplicationSet `create-update` policy confirmed effective.
 
-Nếu controller không cho override policy theo ApplicationSet, manifest per-set không tự quyết định policy hiệu lực. Quản trị viên phải chuẩn bị môi trường lab theo cấu hình controller thực tế. Không tự đổi policy dùng chung để phục vụ một lab chưa được đánh giá.
+If the controller does not allow per-ApplicationSet policy overrides, the per-set manifest alone does not dictate the effective policy. Administrators must prepare the lab environment per actual controller configuration. Do not alter a shared policy solely for an unassessed lab.
 
-### 6.1. Cấu trúc repository
+### 6.1. Repository structure
 
 ~~~text
 apps/
@@ -268,27 +268,27 @@ spec:
       targetPort: http
 ~~~
 
-Image là ví dụ cho lab. Trước sync, chọn image/tag hoặc digest được chấp thuận và có thể kéo ở cả hai cluster; nếu admission yêu cầu non-root hoặc chính sách khác, chuẩn bị image và manifest đáp ứng chính sách đó. Khi cần tái lập chính xác artifact, pin digest thay vì chỉ dựa vào một tag có thể thay đổi.
+The image is an example for the lab. Before syncing, choose an approved image/tag or digest pullable from both clusters; if admission requires non-root or other policies, prepare an image and manifest meeting those policies. When exact artifact reproducibility is needed, pin a digest rather than relying on a mutable tag.
 
-Kustomize đổi tên ConfigMap được sinh bằng hậu tố hash và viết lại reference tương ứng trong Deployment. Thay nội dung trang làm thay đổi tham chiếu trong Pod template, giúp có rollout để quan sát. Kiểm tra output:
+Kustomize renames the generated ConfigMap with a hash suffix and rewrites the matching reference in the Deployment. Changing the page content changes the reference in the Pod template, providing an observable rollout. Inspect the output:
 
 ~~~bash
 kubectl kustomize apps/fleet-demo/base
 ~~~
 
-Commit toàn bộ nguồn và ghi lại SHA thực tế:
+Commit the source and record the actual SHA:
 
 ~~~bash
 git rev-parse HEAD
 ~~~
 
-Dùng SHA đó cho `targetRevision` của ApplicationSet. Placeholder `<APP_COMMIT_SHA>` trong ví dụ tiếp theo phải được thay trước apply. Pin Git commit ổn định nội dung Git; artifact bên ngoài Git như image tag vẫn có vòng đời riêng.
+Use that SHA for the ApplicationSet's `targetRevision`. The placeholder `<APP_COMMIT_SHA>` in the next example must be replaced before applying. Pinning a Git commit stabilizes Git content; external artifacts such as image tags still have their own lifecycle.
 
-## 7. Chuẩn bị registration metadata và AppProject
+## 7. Preparing registration metadata and AppProject
 
-### 7.1. Kiểm kê registration mà không in credential
+### 7.1. Inventorying registrations without printing credentials
 
-Trong Bash, dùng context của cluster quản lý:
+In Bash, use the management cluster context:
 
 ~~~bash
 management_context=argocd-lab
@@ -303,9 +303,9 @@ kubectl --context="$management_context" -n argocd get secrets \
   }'
 ~~~
 
-Lệnh chọn tên, endpoint và labels; không dump `config` chứa credential. Xác định đúng Secret west/east trước khi ghi label.
+The command selects names, endpoints, and labels; it does not dump `config` containing credentials. Identify the exact west/east Secrets before adding labels.
 
-Ví dụ sau giả sử hai Secret tên `cluster-west` và `cluster-east`; thay bằng tên thật:
+The example below assumes two Secrets named `cluster-west` and `cluster-east`; replace with actual names:
 
 ~~~bash
 kubectl --context="$management_context" -n argocd label secret cluster-west \
@@ -323,9 +323,9 @@ kubectl --context="$management_context" -n argocd label secret cluster-east \
   fleet.example.com/rollout-ring=stable --overwrite
 ~~~
 
-Nếu một controller hoặc Git đã quản lý metadata Secret, cập nhật nguồn đó theo quy trình lab để thay đổi không bị đối soát ngược. Không tạo Secret mới chỉ để thêm label cho một registration đã tồn tại.
+If a controller or Git already manages Secret metadata, update that source per the lab workflow so changes are not reconciled back. Do not create new Secrets merely to add labels to an existing registration.
 
-### 7.2. AppProject giới hạn đúng hai target
+### 7.2. AppProject scoped to the two targets
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -352,13 +352,13 @@ spec:
       kind: ConfigMap
 ~~~
 
-Thay repo và endpoint bằng giá trị registration thực tế. Đừng lấy URL API của west điền cho east vì tên hiển thị trông giống nhau.
+Replace repo and endpoints with actual registration values. Do not accidentally put west's API URL for east because display names look similar.
 
-Project cố định trong template giúp tập quyền không phụ thuộc vào label do cluster inventory cung cấp. Policy của project là lớp Argo CD; target principal vẫn phải có quyền Kubernetes phù hợp. Nếu đang dùng project-scoped registration hoặc tính năng bổ sung destination hiệu lực, kiểm tra toàn bộ chính sách thực tế thay vì chỉ một manifest project.
+A fixed project in the template ensures permission scope does not depend on labels provided by cluster inventory. Project policy is the Argo CD layer; the target principal still needs matching Kubernetes permissions. If using project-scoped registrations or features that extend effective destinations, inspect the full active policy rather than just a single project manifest.
 
-## 8. ApplicationSet triển khai cùng nguồn tới hai cluster
+## 8. ApplicationSet deploying the same source to two clusters
 
-Lưu manifest đã thay placeholder thành `fleet-demo-appset.yaml`:
+Save the manifest with placeholders replaced as `fleet-demo-appset.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -402,46 +402,46 @@ spec:
         namespace: fleet-demo
 ~~~
 
-Các quyết định của lab:
+Lab design decisions:
 
-- **Cùng repo/path/SHA:** cùng đầu vào Git cho hai Application.
-- **Server từ registration:** dùng endpoint của cluster đã chọn.
-- **Namespace cố định:** tránh inventory tự chuyển namespace ngoài phạm vi.
-- **Project cố định:** không cho label tùy ý chọn project.
-- **Tên theo ID:** mỗi Application có danh tính riêng.
-- **Không automated sync:** chọn thứ tự triển khai chủ động.
-- **create-update:** giữ Application khi membership bị co lại, nếu policy đó có hiệu lực.
-- **preserveResourcesOnDeletion:** chọn hành vi giữ resource theo cơ chế finalizer của ApplicationSet; phải kiểm tra live state.
+- **Same repo/path/SHA:** identical Git input for both Applications.
+- **Server from registration:** uses the selected cluster's endpoint.
+- **Fixed namespace:** prevents inventory from shifting namespaces out of scope.
+- **Fixed project:** prevents arbitrary labels from picking a project.
+- **Name by ID:** each Application gets a distinct identity.
+- **No automated sync:** deliberate rollout ordering.
+- **`create-update`:** preserves Applications if membership shrinks, assuming that policy is active.
+- **`preserveResourcesOnDeletion`:** selects resource-preservation behavior via ApplicationSet finalizer mechanics; must be verified on live state.
 
-Label ở `template.metadata` nằm trên **Application**. Nó không tự sao chép vào tất cả resource workload. Workload labels được định nghĩa trong source hoặc công cụ render.
+Labels in `template.metadata` live on the **Application**. They are not automatically copied to all workload resources. Workload labels are defined in the source or rendering tool.
 
-`preserveResourcesOnDeletion` không phải cơ chế bảo vệ không cho xóa Application. Nó liên quan tới resources finalizer và việc giữ resource khi Application bị xóa. Còn `create-update` không dừng cập nhật spec hay tự dừng autosync của Application đã có. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/), [Application deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+`preserveResourcesOnDeletion` is not a mechanism preventing Application deletion. It relates to the resources finalizer and preserving resources when an Application is deleted. Likewise, `create-update` does not stop spec updates or stop autosync on existing Applications. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/), [Application deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-### 8.1. Preview trước apply
+### 8.1. Preview before applying
 
 ~~~bash
 argocd appset generate fleet-demo-appset.yaml -o yaml
 ~~~
 
-Kết quả kỳ vọng là đúng hai Application:
+Expected output is exactly two Applications:
 
 ~~~text
-fleet-demo-west → đúng API west / fleet-demo
-fleet-demo-east → đúng API east / fleet-demo
+fleet-demo-west → right west API / fleet-demo
+fleet-demo-east → right east API / fleet-demo
 ~~~
 
-Kiểm tra toàn bộ source, project, destination và labels. Không chỉ đếm hai tên. Nếu số lượng khác dự kiến, dừng apply và điều tra selector/registration.
+Inspect all sources, projects, destinations, and labels. Do not merely count two names. If the count differs from expected, stop applying and investigate selectors/registrations.
 
-Preview vẫn phụ thuộc server Argo CD, quyền gọi API và dữ liệu registration tại thời điểm chạy. Một preview thành công không khóa metadata khỏi bị thay ngay sau đó.
+Preview still depends on the Argo CD server, API permissions, and registration data at execution time. A successful preview does not lock metadata against changes right afterward.
 
-Áp dụng AppProject đã chuẩn bị và ApplicationSet:
+Apply the prepared AppProject and ApplicationSet:
 
 ~~~bash
 kubectl --context="$management_context" apply -f fleet-demo-project.yaml
 kubectl --context="$management_context" apply -f fleet-demo-appset.yaml
 ~~~
 
-### 8.2. Kiểm chứng Application sinh ra
+### 8.2. Verifying generated Applications
 
 ~~~bash
 kubectl --context="$management_context" -n argocd get applications \
@@ -459,9 +459,9 @@ kubectl --context="$management_context" -n argocd get applications \
   }'
 ~~~
 
-So sánh owner UID với UID của đúng ApplicationSet `fleet-demo`. Label tiện cho truy vấn, nhưng không thay thế bằng chứng sở hữu.
+Compare the owner UID against the UID of ApplicationSet `fleet-demo`. Labels help querying, but do not replace ownership evidence.
 
-Khi chưa sync, Application có thể OutOfSync vì workload chưa tồn tại; đây không đồng nghĩa ApplicationSet không sinh được Application. Kiểm tra riêng:
+Before syncing, Applications may show `OutOfSync` because workloads do not yet exist; this does not mean ApplicationSet failed to generate Applications. Check separately:
 
 ~~~bash
 kubectl --context="$management_context" -n argocd \
@@ -469,11 +469,11 @@ kubectl --context="$management_context" -n argocd \
   jq '.status.conditions // []'
 ~~~
 
-Một condition thành công ở parent không chứng minh Pod đã Ready ở cả hai cluster.
+A successful condition on the parent does not prove Pods are Ready on both clusters.
 
-## 9. Sync canary rồi sync cluster còn lại
+## 9. Syncing the canary first, then the remaining cluster
 
-Bắt đầu bằng west:
+Start with `west`:
 
 ~~~bash
 argocd app get fleet-demo-west
@@ -482,9 +482,9 @@ argocd app sync fleet-demo-west
 argocd app wait fleet-demo-west --sync --health --timeout 180
 ~~~
 
-`app diff` có thể dùng mã thoát biểu thị có khác biệt; đọc nội dung và stderr, không nhầm mọi mã khác 0 với lỗi credential.
+`app diff` can use exit codes to signal differences; read stdout and stderr rather than mistaking every non-zero code for a credential error.
 
-Kiểm tra target độc lập bằng context west đã được xác nhận:
+Verify the target independently using the confirmed `west` context:
 
 ~~~bash
 kubectl --context=target-west -n fleet-demo \
@@ -494,16 +494,16 @@ kubectl --context=target-west -n fleet-demo \
   get deployment,pods,service,configmap
 ~~~
 
-Có thể kiểm tra HTTP bằng port-forward trong terminal riêng:
+You can check HTTP via port-forward in a separate terminal:
 
 ~~~bash
 kubectl --context=target-west -n fleet-demo \
   port-forward service/fleet-demo 18080:80
 ~~~
 
-Từ terminal khác, gọi `http://127.0.0.1:18080` và xác nhận nội dung `release one`, sau đó kết thúc port-forward. Với môi trường có monitoring hoặc test dịch vụ, dùng kiểm tra phù hợp thay cho chỉ nhìn Pod Ready.
+From another terminal, call `http://127.0.0.1:18080` and verify `release one`, then stop port-forward. In environments with monitoring or service tests, use proper checks instead of relying solely on Pod Ready.
 
-Khi west đạt yêu cầu:
+Once `west` meets requirements:
 
 ~~~bash
 argocd app get fleet-demo-east
@@ -512,31 +512,31 @@ argocd app sync fleet-demo-east
 argocd app wait fleet-demo-east --sync --health --timeout 180
 ~~~
 
-Lặp lại kiểm tra trên `target-east`. Có thể dùng cổng local khác nếu còn port-forward trước đó.
+Repeat checks on `target-east`. Use a different local port if the previous port-forward is still running.
 
-Lưu bằng chứng:
+Record evidence:
 
-| Cluster | Application | Git SHA thực tế | Sync | Health | Kiểm tra dịch vụ |
+| Cluster | Application | Actual Git SHA | Sync | Health | Service check |
 |---|---|---|---|---|---|
-| west | fleet-demo-west | SHA đã chọn | Synced | Healthy | Nội dung đúng |
-| east | fleet-demo-east | Cùng SHA | Synced | Healthy | Nội dung đúng |
+| west | fleet-demo-west | Selected SHA | Synced | Healthy | Expected content |
+| east | fleet-demo-east | Same SHA | Synced | Healthy | Expected content |
 
-Trạng thái nguồn có thể xem bằng:
+Source status can be inspected with:
 
 ~~~bash
 argocd app get fleet-demo-west -o json
 argocd app get fleet-demo-east -o json
 ~~~
 
-Với Application single-source của lab, đối chiếu `spec.source.targetRevision` và `status.sync.revision` sau sync. Nguồn desired đã đổi không chứng minh runtime đã ở revision đó.
+For the lab's single-source Applications, compare `spec.source.targetRevision` and `status.sync.revision` after sync. A changed desired source does not prove runtime is already on that revision.
 
-Nếu east thất bại, west không tự rollback chỉ vì cả hai cùng một ApplicationSet. Xác định lỗi chung của release hay lỗi riêng target trước khi quyết định tiếp tục, dừng hoặc phục hồi.
+If `east` fails, `west` does not automatically roll back just because both share one ApplicationSet. Determine whether the failure is a release-wide bug or a target-specific error before deciding to continue, pause, or recover.
 
-## 10. Phát hành phiên bản mới mà không cập nhật mù cả fleet
+## 10. Releasing a new version without blindly updating the entire fleet
 
-### 10.1. Pin một revision mới
+### 10.1. Pinning a new revision
 
-Trong source Git, đổi nội dung trang:
+In the Git source, change the page content:
 
 ~~~yaml
 configMapGenerator:
@@ -545,11 +545,11 @@ configMapGenerator:
       - 'index.html=<h1>fleet-demo release two</h1>'
 ~~~
 
-Commit, ghi SHA mới và render lại để xem tên ConfigMap/reference thay đổi. Sau đó cập nhật `template.spec.source.targetRevision` của ApplicationSet sang SHA mới bằng nguồn quản lý manifest của nó.
+Commit, record the new SHA, and re-render to see the ConfigMap name/reference change. Then update `template.spec.source.targetRevision` on the ApplicationSet to the new SHA via the source managing its manifest.
 
-Nếu ApplicationSet và ứng dụng ở cùng repository, không cố viết một commit tự tham chiếu SHA của chính nó. Có thể publish commit ứng dụng trước, rồi commit cập nhật pin trong cấu hình triển khai, hoặc dùng repository cấu hình riêng.
+If the ApplicationSet and application live in the same repository, do not try to write a commit referencing its own SHA. You can publish the application commit first and then commit the pin update in the deployment config, or use a separate config repository.
 
-ApplicationSet có thể cập nhật desired source của cả hai Application. Vì lab chưa có autosync, việc này không tự đồng bộ workload ở cả hai nơi. Kiểm tra cả hai Application vẫn đúng destination rồi phát hành theo thứ tự:
+The ApplicationSet can update the desired source of both Applications. Because the lab has no autosync, this does not automatically synchronize workloads in both places. Verify both Applications still point to the right destinations, then release sequentially:
 
 ~~~bash
 argocd app diff fleet-demo-west
@@ -557,9 +557,9 @@ argocd app sync fleet-demo-west --prune
 argocd app wait fleet-demo-west --sync --health --timeout 180
 ~~~
 
-Xem diff trước prune để chỉ xóa resource cũ thuộc ứng dụng, chẳng hạn ConfigMap hash cũ. Kiểm tra HTTP của west hiển thị `release two`; kiểm tra east còn ở phiên bản trước cho đến khi được sync.
+Review the diff before pruning so only stale application resources—such as the old hashed ConfigMap—are deleted. Check `west` HTTP shows `release two`; verify `east` stays on the previous version until synced.
 
-Sau canary và khoảng quan sát đã định:
+After canary verification and the planned soak period:
 
 ~~~bash
 argocd app diff fleet-demo-east
@@ -567,9 +567,9 @@ argocd app sync fleet-demo-east --prune
 argocd app wait fleet-demo-east --sync --health --timeout 180
 ~~~
 
-### 10.2. Cùng desired revision không phải cùng thời điểm runtime
+### 10.2. Same desired revision does not mean simultaneous runtime update
 
-Trong một khoảng rollout hợp lệ:
+During a valid rollout window:
 
 ~~~text
 Desired:
@@ -577,33 +577,33 @@ Desired:
   east = SHA2
 
 Runtime:
-  west = SHA2, đã kiểm tra
-  east = SHA1, đang chờ quyết định sync
+  west = SHA2, verified
+  east = SHA1, awaiting sync decision
 ~~~
 
-Dashboard nên thể hiện đây là trạng thái chuyển tiếp có chủ đích. Nếu chỉ dùng một ô “fleet đang ở SHA2” dựa trên template, báo cáo sẽ sai.
+Dashboards should reflect this as an intentional transition state. A single cell saying "fleet is on SHA2" derived from the template will be inaccurate.
 
-Nếu cần mỗi nhóm giữ desired revision khác nhau trong thời gian dài, dùng mô hình promotion tường minh, chẳng hạn generator branches có selector không chồng lấn và `values.revision` riêng. Khi đó “cùng ứng dụng” vẫn có thể có release khác nhau được kiểm soát; phải ghi rõ đây là chủ đích chứ không gọi là tất cả đã đồng nhất.
+If different groups must hold different desired revisions over longer periods, use an explicit promotion model such as non-overlapping generator branches with separate `values.revision` entries. Even "the same application" can intentionally run different controlled releases; record this as deliberate rather than calling everything uniform.
 
-### 10.3. Không dùng sync waves như bộ điều phối liên cluster
+### 10.3. Do not use sync waves as a cross-cluster orchestrator
 
-Sync waves sắp thứ tự resource trong một Application. Gắn wave cho resource của west và east không tự tạo một hàng đợi liên cluster trong mô hình hai Application độc lập.
+Sync waves order resources within a single Application. Putting waves on resources in `west` and `east` does not create a cross-cluster queue in a two-independent-Application model.
 
-Nếu muốn tự động triển khai theo nhóm cluster:
+To automate rollouts across cluster groups:
 
-- Có thể dùng pipeline điều phối các Application và giữ bằng chứng.
-- Có thể đánh giá Progressive Syncs/RollingSync của ApplicationSet nếu phiên bản và feature flag phù hợp.
-- Cần định nghĩa gate theo health, metric và kiểm thử nghiệp vụ.
+- A pipeline can orchestrate Applications and retain evidence.
+- ApplicationSet Progressive Syncs / RollingSync can be evaluated if your version and feature flags support it.
+- Define gates using health, metrics, and business checks.
 
-Tài liệu Progressive Syncs mô tả cách nhóm Application theo label và điều khiển mức cập nhật. Tính năng cần bật tường minh theo release; RollingSync có tương tác riêng với autosync. Không thêm một đoạn `strategy` vào production rồi mặc định hành vi giống lab manual. [Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/), [Sync waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Progressive Syncs documentation describes grouping Applications by labels and controlling update pacing. The feature must be explicitly enabled per release; RollingSync has specific interactions with autosync. Do not add a `strategy` block into production and assume behavior matches a manual lab. [Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/), [Sync waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-## 11. Cùng ứng dụng nhưng cấu hình khác nhau giữa môi trường
+## 11. Same application with different per-environment configurations
 
-Điểm chung cần giữ có thể là cùng artifact ứng dụng, còn replica, domain, storage hoặc resource request khác theo môi trường.
+What stays common may be the application artifact, while replicas, domains, storage, or resource requests vary by environment.
 
 ### 11.1. Kustomize overlays
 
-Ví dụ mở rộng source:
+Example source layout extension:
 
 ~~~text
 apps/fleet-demo/
@@ -615,7 +615,7 @@ apps/fleet-demo/
         └── kustomization.yaml
 ~~~
 
-Overlay `prod/kustomization.yaml`:
+`prod/kustomization.yaml` overlay:
 
 ~~~yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -627,7 +627,7 @@ replicas:
     count: 3
 ~~~
 
-Sau khi bổ sung hợp đồng label environment chỉ nhận `dev` hoặc `prod`, có thể chọn path:
+After adding a label contract restricting `environment` to `dev` or `prod`, you can select the path:
 
 ~~~yaml
 source:
@@ -636,15 +636,15 @@ source:
   path: 'apps/fleet-demo/overlays/{{ index .metadata.labels "fleet.example.com/environment" }}'
 ~~~
 
-Đồng thời thêm selector allowlist environment và preview toàn bộ tập. Không áp đoạn này lên lab đang dùng `environment=lab` khi chưa có overlay tương ứng.
+At the same time, add an environment allowlist selector and preview the entire set. Do not apply this snippet to a lab using `environment=lab` without a matching overlay.
 
-Đổi environment label có thể đổi render và số replica dù Git SHA không đổi. Vì vậy label phục vụ lựa chọn overlay là đầu vào cấu hình triển khai có quyền lực, cần audit và review.
+Changing the `environment` label can alter rendering and replica count even when the Git SHA stays constant. Therefore, labels driving overlay selection are high-impact deployment inputs requiring audit and review.
 
-Đừng giả định destination namespace tự ghi đè mọi `metadata.namespace` đã được source render ra. Kiểm tra manifest để tránh overlay hardcode namespace khác ngoài dự kiến.
+Do not assume `destination.namespace` overrides every `metadata.namespace` rendered by the source. Inspect manifests to avoid overlays hardcoding an unintended namespace.
 
 ### 11.2. Helm values
 
-Với chart trong Git, có thể giữ chart/revision chung và chọn values theo môi trường:
+With a chart in Git, you can keep a shared chart/revision and select per-environment values:
 
 ~~~yaml
 source:
@@ -657,13 +657,13 @@ source:
       - 'values-{{ index .metadata.labels "fleet.example.com/environment" }}.yaml'
 ~~~
 
-Các file phải tồn tại theo đúng path và semantics nguồn của cấu hình. Nếu dùng external values repository, quản lý thêm revision nguồn values; “cùng chart version” chưa chứng minh toàn bộ input giống nhau.
+Files must exist at the exact paths per configuration source semantics. When using an external values repository, manage the revision of the values source as well; "same chart version" does not prove all inputs match.
 
-Không đưa secret thật vào cluster labels hoặc Helm values công khai để phân biệt môi trường. Cần cơ chế quản lý Secret phù hợp trên từng target.
+Do not put real secrets into cluster labels or public Helm values to differentiate environments. Use an appropriate secret management mechanism on each target.
 
-### 11.3. Dùng values của Cluster generator
+### 11.3. Using Cluster generator values
 
-Có thể thêm string values vào generator để dùng tại template:
+You can attach string `values` to generators for template use:
 
 ~~~yaml
 generators:
@@ -685,163 +685,163 @@ template:
       targetRevision: '{{.values.revision}}'
 ~~~
 
-Đây là đoạn minh họa, cần ghép lại đầy đủ các điều kiện fleet, ID và project của cấu hình thực tế. Các selector phải tránh chồng lấn sinh cùng tên Application. Values của generator xuất hiện dưới tiền tố `values.`, không phải trực tiếp `revision`.
+This is an illustrative snippet; combine it with full fleet, ID, and project constraints in a real config. Selectors must avoid overlap producing the same Application name. Generator values appear under the `values.` prefix, not directly as `revision`.
 
-Không dùng nhiều generator như một cơ chế fallback ngầm. Nếu cả hai cùng chọn một cluster và công thức tên giống nhau, cần xử lý lỗi trùng hoặc thiết kế tập rời nhau; không mặc định “nhánh sau thắng”.
+Do not use multiple generators as an implicit fallback mechanism. If two generators match the same cluster with the same naming formula, resolve duplicate errors or design disjoint sets; do not assume "last branch wins".
 
-## 12. Thêm, tạm giữ và loại cluster khỏi fleet
+## 12. Adding, pausing, and removing clusters from a fleet
 
-### 12.1. Onboarding một cluster mới
+### 12.1. Onboarding a new cluster
 
-Một quy trình có thể gồm:
+A workflow can follow:
 
-1. Đăng ký cluster với credential và scope đã kiểm chứng.
-2. Bootstrap namespace, quota, policy và dependency.
-3. Gắn ID ổn định, environment và rollout ring.
-4. Giữ membership chưa bật trong lúc kiểm tra.
-5. Review thay đổi selector/allowlist theo mô hình fleet.
-6. Preview danh sách Application và destination.
-7. Bật membership theo luồng đã duyệt.
-8. Sync canary và thu bằng chứng target mới.
+1. Register the cluster with verified credentials and scope.
+2. Bootstrap namespaces, quotas, policies, and dependencies.
+3. Attach stable ID, environment, and rollout ring.
+4. Keep membership disabled while checking readiness.
+5. Review selector/allowlist changes per the fleet model.
+6. Preview generated Applications and destinations.
+7. Enable membership through the approved flow.
+8. Sync canary and collect target evidence.
 
-Trong lab, cluster ID `north` chỉ được triển khai khi thêm vào allowlist ngoài việc gắn label. Số Application mong muốn sẽ tăng từ hai lên ba. Kiểm tra tên mới không trùng và không làm thay đổi tên cũ.
+In the lab, cluster ID `north` only deploys once added to the allowlist in addition to labeling. Expected Application count grows from two to three. Verify the new name does not collide and existing names do not change.
 
-ApplicationSet không thay thế bootstrap target. Nếu cluster mới chưa có CRD hoặc namespace cần thiết, sinh được Application vẫn chưa đủ để workload chạy.
+ApplicationSet does not replace target bootstrapping. If a new cluster lacks required CRDs or namespaces, generating the Application is not enough for the workload to run.
 
-### 12.2. Tạm ngừng rollout
+### 12.2. Pausing rollouts
 
-Đổi `enabled=false` làm cluster không còn thuộc tập sinh, nhưng không phải cơ chế pause Application đang tồn tại.
+Switching `enabled=false` removes the cluster from the generation set, but is not a pause mechanism for existing Applications.
 
-Nếu `create-update` có hiệu lực, Application cũ có thể còn lại và tiếp tục dùng spec cũ. Nếu nó có autosync, nó vẫn có thể đối soát workload theo nguồn riêng. Nếu policy cho phép xóa, việc bỏ membership có thể xóa Application.
+If `create-update` is in effect, the old Application remains and keeps its existing spec. If it has autosync, it can still reconcile workloads from its own source. If policy permits deletion, dropping membership can delete the Application.
 
-Muốn tạm giữ một cluster đang có sự cố, chọn cách kiểm soát nguồn/revision, auto-sync, operations hoặc nhóm rollout phù hợp, rồi kiểm chứng live state. Ghi rõ thời hạn và cách đưa cluster trở lại.
+To pause an incident-affected cluster, choose appropriate controls over source/revision, auto-sync, operations, or rollout groups, then verify live state. Record the time limit and return-to-service plan.
 
-### 12.3. Offboarding có kiểm soát
+### 12.3. Controlled offboarding
 
-Không xóa cluster Secret đầu tiên. Mất credential hoặc registration trong khi resource đang cần cleanup có thể làm quá trình xóa/finalizer thất bại.
+Do not delete the cluster Secret first. Losing credentials or registration while resources still need cleanup can cause deletion/finalizers to fail.
 
-Trình tự cần được thiết kế theo hệ thống:
+The sequence must fit the system:
 
 ~~~text
-Xác định workload/traffic/data cần chuyển
-    → ngừng cấp thay đổi mới và giữ chính sách phù hợp
-    → loại cluster khỏi tập sinh bằng thay đổi có review
-    → xử lý Application/resource theo quyết định giữ hoặc xóa
-    → kiểm chứng cleanup khi còn kết nối và quyền
-    → gỡ registration và thu hồi credential
+Identify workloads/traffic/data to migrate
+    → stop issuing new changes and hold appropriate policies
+    → remove cluster from generation set via reviewed change
+    → handle Application/resources per keep or delete decision
+    → verify cleanup while connectivity and permissions remain
+    → remove registration and revoke credentials
 ~~~
 
-Với `create-update`, có thể giữ Application để điều tra nhưng phải ghi nhận nó không còn được cập nhật từ tập sinh hiện tại. Với `preserveResourcesOnDeletion: true`, xóa Application có thể để workload lại. Kiểm kê đúng các resource đó trước khi tuyên bố đã offboard.
+With `create-update`, you can keep the Application for investigation while noting it is no longer updated by the current generation set. With `preserveResourcesOnDeletion: true`, deleting the Application can leave workloads behind. Inventory those resources before declaring offboarding complete.
 
-Xóa Application khi cluster vẫn còn khớp selector có thể khiến controller sinh lại nó. Ngược lại, bỏ selector khi policy cho xóa có thể kích hoạt cleanup ngay. Cần kiểm soát thứ tự và policy hiệu lực.
+Deleting an Application while the cluster still matches the selector can cause the controller to recreate it. Conversely, removing the selector when policy permits deletion can trigger immediate cleanup. Control the ordering and effective policy.
 
-## 13. Điều tra khi chỉ một số cluster thành công
+## 13. Investigating when only some clusters succeed
 
-| Triệu chứng | Kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Không có Application cho east | Registration, label đúng Secret, selector, local cluster semantics, tên trùng |
-| Có hai Application nhưng cùng server | Inventory/registration endpoint và template destination |
-| Parent báo lỗi template | Key thiếu, Go Template, công thức tên, giá trị label |
-| Application bị project từ chối | Repo, server, namespace và resource whitelist hiệu lực |
-| Sync Forbidden ở một cluster | Target principal, RBAC/cloud authorization và admission |
-| Deployment không Ready | Image pull, quota, scheduling, probe, policy, runtime |
-| Cùng SHA nhưng output khác | Helm/Kustomize version/options, values, cluster API, live mutation |
-| East không đổi khi Git có commit mới | Pin SHA chưa được cập nhật, manual sync, desired/runtime khác nhau |
-| Bỏ label rồi Application mất | Policy cho phép xóa; kiểm tra finalizer và resource ngay |
-| Bỏ label nhưng Application còn và vẫn sync | Policy giữ Application; autosync là vòng riêng |
-| Một cluster không quan sát được | Network, credential expiry, discovery/cache quyền |
+| No Application for `east` | Registration, labels on right Secret, selector, local cluster semantics, duplicate names |
+| Two Applications but same server | Inventory/registration endpoints and template destination |
+| Parent reports template error | Missing key, Go Template syntax, naming formula, label value |
+| Application rejected by project | Effective repo, server, namespace, and resource whitelist |
+| Sync Forbidden on one cluster | Target principal, RBAC/cloud authorization, and admission |
+| Deployment not Ready | Image pull, quota, scheduling, probes, policies, runtime |
+| Same SHA yet different output | Helm/Kustomize versions/options, values, cluster API, live mutation |
+| `east` unchanged after new Git commit | Pin SHA not updated, manual sync, desired vs. runtime gap |
+| Label removed and Application vanished | Policy allows deletion; inspect finalizers and resources immediately |
+| Label removed yet Application stays and syncs | Policy retains Application; autosync runs independently |
+| One cluster unobservable | Network, credential expiry, discovery/cache permissions |
 
-Theo dõi theo một chuỗi rõ ràng:
+Follow a clear diagnostic chain:
 
 ~~~text
-Cluster có thuộc tập chọn không?
+Is the cluster in the selected set?
     ↓
-Application đúng tên và destination đã được sinh chưa?
+Was the Application generated with the right name and destination?
     ↓
-Source render được và project cho phép chưa?
+Does the source render and does the project permit it?
     ↓
-Operation sync có thành công chưa?
+Did the sync operation succeed?
     ↓
-Workload có Healthy và phục vụ đúng chưa?
+Is the workload Healthy and serving properly?
 ~~~
 
-Đừng sửa đồng loạt template cả fleet chỉ vì một target có lỗi quota hoặc registry credential. Cũng đừng coi lỗi ở một cluster luôn là cục bộ: một API deprecated hoặc image không hỗ trợ kiến trúc có thể báo trước lỗi sẽ xảy ra ở các cluster còn lại.
+Do not alter fleet-wide templates just because one target has a quota or registry credential failure. Equally, do not assume a failure on one cluster is always isolated: a deprecated API or unsupported image architecture can foreshadow failures on remaining clusters.
 
-## 14. Drift, rollback và tính đúng đắn của fleet
+## 14. Drift, rollback, and fleet accuracy
 
 ### Drift
 
-Drift ở west không tự có nghĩa east cũng drift. Mỗi Application so sánh desired với live target của nó. Ghi rõ cluster, Application, resource và field thay đổi.
+Drift on `west` does not automatically mean `east` has drifted. Each Application compares desired state against its own live target. Record the exact cluster, Application, resource, and changed fields.
 
-Nếu đã bật self-heal, thay đổi thủ công có thể bị đưa về Git. Nếu cần hotfix, chọn luồng có kiểm soát và cập nhật nguồn tương ứng; patch một Application được sinh có thể bị ApplicationSet ghi lại spec.
+With self-heal enabled, manual changes may be reverted to Git. For a hotfix, use a controlled flow and update the corresponding source; patching a generated Application can be overwritten by the ApplicationSet.
 
 ### Rollback
 
-Với GitOps, một hướng phục hồi thường là cập nhật pin hoặc revert source về revision tốt rồi sync các target theo kế hoạch. Không chỉ rollback runtime của một cluster trong khi template vẫn yêu cầu revision lỗi và automation vẫn có thể áp lại.
+With GitOps, a common recovery path is updating the pin or reverting the source to a known good revision and syncing targets as planned. Do not only roll back runtime on one cluster while the template still demands the broken revision and automation can re-apply it.
 
-Trước rollback, xác định:
+Before rolling back, verify:
 
-- Release có thay đổi schema/data không?
-- Cluster nào đã nhận revision mới?
-- Cluster nào mới đổi desired nhưng chưa sync?
-- Tác động có yêu cầu dừng traffic hoặc migration ngược không?
-- Automation nào có thể tiếp tục rollout trong lúc phục hồi?
+- Did the release alter schemas/data?
+- Which clusters already received the new revision?
+- Which clusters only changed desired state without syncing yet?
+- Does impact require stopping traffic or running reverse migrations?
+- What automation could keep rolling out during recovery?
 
-Một cluster rollback thành công không chứng minh dữ liệu liên vùng đã đồng nhất. ApplicationSet quản lý cấu hình triển khai, không cung cấp giao dịch rollback database nhiều cluster.
+Rolling back one cluster successfully does not prove cross-region data is consistent. ApplicationSet manages deployment configuration; it does not provide multi-cluster database rollback transactions.
 
-### Báo cáo đúng trạng thái
+### Reporting accurate state
 
-Với mỗi target, báo ít nhất:
+For each target, report at least:
 
 ~~~text
-cluster ID / API endpoint dự kiến
+cluster ID / expected API endpoint
 Application / owner ApplicationSet
 desired Git revision
-revision được ghi nhận sau sync
-sync status / health / operation mới nhất
-kiểm tra dịch vụ
-ngoại lệ và hành động còn lại
+revision recorded after sync
+latest sync status / health / operation
+service verification
+exceptions and remaining actions
 ~~~
 
-Khi có overlay hoặc values riêng, thêm định danh cấu hình đầu vào. Dùng cùng image artifact không đồng nghĩa mọi cấu hình runtime giống nhau.
+When per-cluster overlays or values exist, include the input configuration identifier. Using the same image artifact does not mean every runtime configuration matches.
 
-## 15. Tiêu chí hoàn tất bài thực hành
+## 15. Lab completion criteria
 
-Lab được xem là đạt khi người học có bằng chứng:
+The lab is complete when the learner has evidence that:
 
-1. Đúng hai registration độc lập được chọn và không có target ngoài dự kiến.
-2. Hai Application có tên ổn định, owner đúng, project và destination đúng.
-3. Cả hai dùng cùng Git SHA đầu vào đã chọn.
-4. West được sync và kiểm tra trước east.
-5. Cả hai target chạy ứng dụng và trả nội dung mong muốn.
-6. Release mới được promotion có kiểm chứng; desired/runtime không bị báo lẫn.
-7. Hành vi bỏ membership và cleanup đã được giải thích theo policy/finalizer.
-8. Credential, namespace và quyền target được giữ riêng khỏi source ứng dụng.
-9. Không có bản sao Application khác cùng quản lý chồng lấn resource ngoài ý muốn.
-10. Mọi resource lab cần dọn được kiểm kê theo cluster trước khi gỡ kết nối.
+1. Exactly two independent registrations are selected with no unintended targets.
+2. Two Applications have stable names, right owners, projects, and destinations.
+3. Both use the chosen input Git SHA.
+4. `west` is synced and verified before `east`.
+5. Both targets run the application and return expected content.
+6. The new release is promoted with verification; desired and runtime are not conflated in reporting.
+7. Membership removal and cleanup behavior are explained via policy/finalizers.
+8. Credentials, namespaces, and target permissions remain separate from application source.
+9. No duplicate Applications overlap management of the same resources unintentionally.
+10. All lab resources requiring cleanup are inventoried per cluster before disconnecting.
 
-Để dọn lab, quyết định giữ hay xóa workload trước, thực hiện khi kết nối target còn hoạt động, chờ thao tác hoàn tất rồi mới gỡ AppProject/registration riêng nếu không còn consumer. Không xóa hàng loạt namespace Argo CD hoặc các Secret cluster chỉ vì có cùng tiền tố.
+To clean up the lab, decide whether to keep or delete workloads first, execute while target connections remain active, wait for operations to finish, and only then remove the dedicated AppProject/registrations if no consumers remain. Do not bulk-delete Argo CD namespaces or cluster Secrets solely because they share a prefix.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao cùng một Git commit chưa bảo đảm hai cluster rollout cùng lúc hoặc cùng thành công?
-2. Label trên Node có được Cluster generator dùng như label trên registration Secret không?
-3. Vì sao đổi cluster ID có thể tạo ra một thao tác xóa và tạo Application?
-4. Điều kiện nào khiến local cluster có thể bị chọn vào một selector tưởng chỉ dành cho remote?
-5. Vì sao cần kiểm tra server/namespace chứ không chỉ số Application sinh ra?
-6. Tại sao `create-update` không phải cơ chế pause autosync?
-7. Khi nào cần Matrix, và tại sao một ứng dụng nhân nhiều cluster chưa nhất thiết cần nó?
-8. Sync waves trong một Application khác điều phối rollout giữa cluster như thế nào?
-9. Vì sao không nên gỡ credential target trước khi cleanup?
-10. Cần báo cáo thêm gì khi cùng artifact nhưng mỗi cluster dùng overlay khác nhau?
+1. Why does the same Git commit not guarantee two clusters roll out simultaneously or both succeed?
+2. Are Node labels used by the Cluster generator in the same way as labels on a registration Secret?
+3. Why can changing a cluster ID trigger an Application deletion and creation?
+4. Under what condition can the local cluster be selected by a selector meant only for remote clusters?
+5. Why is inspecting server/namespace necessary rather than only counting generated Applications?
+6. Why is `create-update` not a mechanism for pausing autosync?
+7. When is Matrix needed, and why does deploying one application across many clusters not automatically require it?
+8. How do sync waves inside one Application differ from orchestrating rollouts across clusters?
+9. Why should target credentials not be removed before cleanup?
+10. What extra information must be reported when clusters share an artifact but use different overlays?
 
-## Tài liệu tham khảo
+## References
 
-- [Cluster Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/): registration parameters, selectors và local cluster.
-- [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/): truy cập metadata và giới hạn template theo field.
-- [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/): policy tạo/cập nhật/xóa Application.
-- [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/): owner reference, finalizer và giữ resource.
-- [Kustomize với Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/): source Kustomize và tùy chọn render.
-- [Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/): lựa chọn điều phối Application theo nhóm khi đã đánh giá tính năng.
-- [Sync phases and waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/): thứ tự resource trong một Application.
-- [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rollout và trạng thái Deployment trên từng cluster.
+- [Cluster Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/): registration parameters, selectors, and local cluster.
+- [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/): accessing metadata and field-level template constraints.
+- [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/): Application create/update/delete policies.
+- [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/): owner references, finalizers, and preserving resources.
+- [Kustomize with Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/): Kustomize source and render options.
+- [Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/): option to orchestrate Applications by group once evaluated.
+- [Sync phases and waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/): resource ordering within one Application.
+- [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): Deployment rollout and status on each cluster.

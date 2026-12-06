@@ -1,83 +1,83 @@
-# Tách tiếp nhận yêu cầu khỏi worker thực thi có quyền hạn chế
+# Separating Request Intake from Least-Privilege Execution Workers
 
-Trong **Internal Developer Platform (IDP)**, lập trình viên kỳ vọng có thể tự tạo dịch vụ, yêu cầu tài nguyên và triển khai phần mềm qua các lộ trình chuẩn mà không cần mở ticket cho đội vận hành. Một nút **Deploy** có vẻ đơn giản, nhưng phía sau nó có thể phải kiểm tra chính sách, đọc service catalog, cập nhật Deployment trên Kubernetes, chờ rollout và ghi nhật ký kiểm toán. Một số bước mất hàng phút, có thể thất bại tạm thời hoặc cần thử lại.
+In an **Internal Developer Platform (IDP)**, developers expect to create services, request resources, and deploy software through golden paths without opening tickets for the operations team. A **Deploy** button looks simple, but behind it the platform may need to check policies, read the service catalog, update a Kubernetes Deployment, wait for the rollout, and write audit logs. Some steps take minutes, can fail transiently, or need retries.
 
-Đối với học phần **`DEVOPS_INTERNAL_DEVELOPER_PLATFORM`**, bài này tập trung vào một nguyên tắc thiết kế quan trọng của nền tảng như một sản phẩm nội bộ: **thành phần tiếp nhận yêu cầu chỉ xác thực, quyết định có tiếp nhận và ghi nhận công việc; worker riêng biệt mới thực hiện tác vụ với quyền tối thiểu cần thiết**. Hai thành phần có vòng đời, tài khoản dịch vụ, khả năng mở rộng và phạm vi tin cậy khác nhau.
+For the **`DEVOPS_INTERNAL_DEVELOPER_PLATFORM`** module, this lesson focuses on a key design principle of treating the platform as an internal product: **the request-intake component only authenticates, decides whether to accept, and records the job; a separate worker executes the task with the minimum required privileges**. The two components have different lifecycles, service accounts, scaling characteristics, and trust boundaries.
 
-## 1. Vì sao phải tách hai trách nhiệm?
+## 1. Why separate these two responsibilities?
 
-Giả sử lập trình viên yêu cầu triển khai image mới của `orders-api` lên môi trường `dev`. Nếu HTTP handler trực tiếp sử dụng một tài khoản có quyền sửa nhiều namespace rồi chờ Kubernetes rollout hoàn tất, hệ thống gặp nhiều vấn đề cùng lúc:
+Suppose a developer requests a new image deployment of `orders-api` to the `dev` environment. If the HTTP handler directly uses an account with permission to modify multiple namespaces and then waits for the Kubernetes rollout to complete, the system faces several problems at once:
 
-- **Độ trễ và độ bền:** request có thể hết thời gian chờ dù việc triển khai vẫn chạy; mất kết nối khiến người dùng không biết có nên bấm lại hay không.
-- **Ranh giới bảo mật:** API công khai với nhiều người dùng đồng thời nắm thông tin xác thực hạ tầng. Lỗi xử lý đầu vào hoặc lộ bí mật tại tầng API có thể mở rộng thành quyền sửa tài nguyên.
-- **Khả năng phục hồi:** khi API pod bị khởi động lại, việc đang xử lý trong bộ nhớ có thể mất trạng thái; retry ở phía client dễ gây tác vụ trùng.
-- **Khả năng vận hành:** tác vụ triển khai chậm giữ tài nguyên HTTP, khó đặt giới hạn đồng thời theo nhóm, môi trường hoặc loại yêu cầu.
+- **Latency and durability:** the request may time out even though the deployment is still running; a dropped connection leaves the user unsure whether to click again.
+- **Security boundary:** an API exposed to many users simultaneously holds infrastructure credentials. An input-handling bug or secret leak at the API layer can escalate into resource-modification access.
+- **Resilience:** when an API pod restarts, in-memory processing can lose state; client-side retries easily cause duplicate operations.
+- **Operability:** slow deployment tasks tie up HTTP resources, making it hard to enforce concurrency limits per team, environment, or request type.
 
-Một API trả về `202 Accepted` chỉ giải quyết **cách phản hồi HTTP**. Muốn xử lý bất đồng bộ đáng tin cậy còn cần bản ghi công việc bền vững, cơ chế chuyển giao, worker có giới hạn quyền, trạng thái quan sát được và quy tắc retry rõ ràng. Việc đưa code hiện tại vào một thread chạy nền trong tiến trình API cũng chưa tạo ra những đảm bảo này.
+An API returning `202 Accepted` only solves **how HTTP responds**. Reliable asynchronous execution also requires a durable job record, a handoff mechanism, least-privilege workers, observable status, and clear retry rules. Moving existing code into a background thread inside the API process still does not provide these guarantees.
 
-### Ranh giới trách nhiệm
+### Responsibility boundaries
 
-| Thành phần | Được làm | Không nên được làm |
+| Component | Allowed to do | Should not do |
 | --- | --- | --- |
-| API tiếp nhận (request API) | Xác thực người gọi, kiểm tra quyền yêu cầu, chuẩn hóa dữ liệu, áp quota, tạo job và trả mã theo dõi | Giữ kubeconfig quyền cao, chạy `kubectl` hoặc chờ rollout trong luồng HTTP |
-| Job store và transactional outbox | Lưu yêu cầu, trạng thái, khóa chống trùng, sự kiện cần gửi hàng đợi | Tự quyết định thay người gọi một thay đổi hạ tầng có được phép hay không |
-| Broker / queue | Phân phối tín hiệu có job cần xử lý; hỗ trợ giao lại khi worker lỗi | Trở thành nguồn chân lý của danh tính, quyền hay nội dung cấu hình tài nguyên |
-| Worker thực thi | Nhận job đã lưu, xác minh lại điều kiện, dùng danh tính workload riêng để thực hiện một loại thao tác được cho phép, cập nhật kết quả | Tin tuyệt đối nội dung message; dùng tài khoản quản trị chung cho mọi thao tác |
-| Policy engine / service catalog | Cung cấp quy tắc phê duyệt, ánh xạ dịch vụ → đích triển khai và cấu hình được quản trị | Chấp nhận namespace, cluster hoặc quyền đích tùy ý chỉ vì client đưa vào payload |
+| Intake API (request API) | Authenticate caller, check request authorization, normalize data, apply quotas, create job, and return tracking ID | Hold high-privilege kubeconfig, run `kubectl`, or wait for rollout in the HTTP flow |
+| Job store and transactional outbox | Store requests, status, deduplication keys, and events to publish to the queue | Decide on behalf of the caller whether an infrastructure change is permitted |
+| Broker / queue | Deliver signals that a job needs processing; support redelivery when a worker fails | Become the source of truth for identity, permissions, or resource configuration content |
+| Execution worker | Claim a stored job, re-verify conditions, use a dedicated workload identity to perform one permitted operation type, and update results | Trust message contents implicitly; use a shared admin account for all operations |
+| Policy engine / service catalog | Provide approval rules, service → deployment target mappings, and governed configurations | Accept arbitrary target namespaces, clusters, or permissions just because the client put them in the payload |
 
-## 2. Kiến trúc tham chiếu
+## 2. Reference architecture
 
 ```mermaid
 flowchart LR
-    D["Developer / CI"] -->|POST yêu cầu| A
-    D -->|GET trạng thái| A
+    D["Developer / CI"] -->|POST request| A
+    D -->|GET status| A
 
-    subgraph CP["Control plane: tiếp nhận"]
+    subgraph CP["Control plane: intake"]
         A["API: authn, authz, validation, quota"]
         J[("Job store")]
         O[("Transactional outbox")]
         R["Outbox relay"]
-        A -->|Một transaction| J
-        A -->|Một transaction| O
+        A -->|Single transaction| J
+        A -->|Single transaction| O
         O --> R
-        A -->|Đọc trạng thái| J
+        A -->|Read status| J
     end
 
     R --> Q[("Queue / broker")]
 
-    subgraph EP["Execution plane: quyền giới hạn"]
+    subgraph EP["Execution plane: limited privilege"]
         W["Worker: claim, recheck, execute"]
         P["Policy + service catalog"]
-        T["Tài nguyên đích: namespace dev"]
-        W -->|Kiểm tra mục tiêu và chính sách| P
+        T["Target resource: dev namespace"]
+        W -->|Verify target and policy| P
         W -->|Workload identity / RBAC| T
     end
 
     Q -->|job_id| W
-    W -->|Trạng thái, kết quả, audit| J
+    W -->|Status, result, audit| J
 ```
 
-Đường biên quan trọng nằm giữa **nhận yêu cầu từ người dùng** và **thực hiện tác động lên hạ tầng**. Dù hàng đợi nằm trong mạng nội bộ, worker vẫn phải coi message là dữ liệu chưa đáng tin và phải kiểm tra một lần nữa trước khi sử dụng quyền thực thi.
+The critical boundary lies between **receiving requests from users** and **applying changes to infrastructure**. Even when the queue lives on an internal network, the worker must still treat messages as untrusted data and verify everything again before exercising execution privileges.
 
-Không phải tất cả job đều cần cùng một worker. Có thể tách worker triển khai lên `dev`, worker tạo repository, worker cấp database và worker xử lý yêu cầu đặc quyền cao. Mỗi loại được cấp quyền theo đúng API, môi trường và phạm vi tài nguyên của nó.
+Not all jobs need the same worker. You can separate workers that deploy to `dev`, workers that create repositories, workers that provision databases, and workers that handle high-privilege requests. Each type is granted permissions tailored strictly to its API, environment, and resource scope.
 
-## 3. Một yêu cầu đi qua hệ thống như thế nào?
+## 3. How does a request flow through the system?
 
-Ví dụ người dùng muốn triển khai phiên bản mới của `orders-api`:
+Suppose a user wants to deploy a new version of `orders-api`:
 
-1. **Người dùng gọi API.** Gateway/API xác thực token người dùng hoặc CI; lấy `subject`, `team` và tổ chức từ nguồn danh tính đã kiểm chứng, không lấy từ các trường tự khai trong JSON.
-2. **Tiếp nhận có điều kiện.** API kiểm tra người gọi có quyền yêu cầu deploy `orders-api` lên `dev`; xác thực image digest, hạn mức, quy trình chuẩn và policy hiện tại. Nếu cần phê duyệt, job ở trạng thái chờ phê duyệt và chưa được cấp quyền thực thi.
-3. **Ghi bền vững.** Trong cùng một transaction, API tạo job kèm dữ liệu đã chuẩn hóa và ghi một outbox event `JobRequested`. Đây là ranh giới cam kết nhận việc.
-4. **Trả phản hồi nhanh.** API trả `202 Accepted`, `job_id` và địa chỉ đọc trạng thái. `Accepted` không có nghĩa là đã deploy thành công.
-5. **Phát tín hiệu.** Outbox relay chuyển event lên queue; có thể gửi lặp khi relay lỗi sau khi gửi nhưng trước khi đánh dấu đã gửi.
-6. **Worker giành quyền xử lý (claim).** Worker đọc `job_id`, giành lease bằng cập nhật có điều kiện và tải job từ job store. Message không mang kubeconfig, access token của người dùng hoặc mệnh lệnh shell.
-7. **Worker kiểm tra trước thực thi.** Worker xác minh loại job, trạng thái phê duyệt, policy hiện hành, mapping từ catalog và quyền trên đích. Nếu quyền người dùng đã bị thu hồi lúc chờ queue, job có thể bị từ chối theo chính sách của nền tảng.
-8. **Thực hiện và xác nhận.** Worker dùng workload identity và quyền Kubernetes giới hạn để patch image cho Deployment đã được xác định; theo dõi rollout với deadline rõ ràng, rồi lưu trạng thái và kết quả.
-9. **Người dùng theo dõi.** Portal hoặc CLI đọc trạng thái, mốc thời gian, lỗi an toàn và đường dẫn log/audit đã được phân quyền; có thể hiển thị thông báo sau cùng mà không giữ kết nối HTTP ban đầu.
+1. **The user calls the API.** The gateway/API authenticates the user or CI token and extracts `subject`, `team`, and organization from verified identity sources—not from self-declared fields in JSON.
+2. **Conditional intake.** The API checks whether the caller is permitted to request a deploy of `orders-api` to `dev`, and validates the image digest, quotas, golden path, and current policies. If approval is needed, the job remains in an awaiting-approval state and is not yet granted execution permission.
+3. **Durable persistence.** In a single transaction, the API creates the job with normalized data and writes a `JobRequested` outbox event. This is the intake commit boundary.
+4. **Fast response.** The API returns `202 Accepted`, `job_id`, and the status endpoint URL. `Accepted` does not mean the deployment has succeeded.
+5. **Signal dispatch.** The outbox relay publishes the event to the queue; it may send duplicates if the relay fails after publishing but before marking the event as sent.
+6. **Worker claims execution.** The worker reads `job_id`, acquires a lease via a conditional update, and loads the job from the job store. The message carries no kubeconfig, user access token, or shell commands.
+7. **Worker pre-execution checks.** The worker verifies the job type, approval state, current policies, catalog mapping, and target permissions. If the user's permissions were revoked while waiting in the queue, the job can be rejected according to platform policy.
+8. **Execute and confirm.** The worker uses its workload identity and scoped Kubernetes permissions to patch the image on the resolved Deployment, monitors the rollout with an explicit deadline, and persists the status and result.
+9. **User tracking.** The portal or CLI reads the status, timestamps, safe error messages, and authorized log/audit links; it can display the final notification without holding open the initial HTTP connection.
 
-### Hợp đồng API nhỏ và rõ
+### A small, clear API contract
 
-Ví dụ request do người dùng gửi:
+Example request sent by a user:
 
 ```http
 POST /v1/deployments HTTP/1.1
@@ -92,9 +92,9 @@ Content-Type: application/json
 }
 ```
 
-`<digest>` tượng trưng cho mã băm image hợp lệ; API thực tế phải kiểm tra đầy đủ định dạng digest và chính sách registry. Người gọi **không** được tự quyết `cluster_admin`, `service_account`, `namespace` hay lệnh shell trong request. IDP tra các giá trị này từ catalog và cấu hình đã được quản trị.
+`<digest>` stands for a valid image hash; the real API must validate the full digest format and registry policy. Callers **must not** specify `cluster_admin`, `service_account`, `namespace`, or shell commands in the request. The IDP resolves these values from the catalog and governed configuration.
 
-Phản hồi khi job được ghi thành công:
+Response when the job is recorded successfully:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -109,7 +109,7 @@ Content-Type: application/json
 }
 ```
 
-Theo dõi tiến trình:
+Tracking progress:
 
 ```http
 GET /v1/jobs/job_8f2c HTTP/1.1
@@ -129,11 +129,11 @@ Authorization: Bearer <user-access-token>
 }
 ```
 
-API đọc job phải kiểm tra **quyền xem từng job**. Việc biết một `jobId` không cho phép đọc thông tin công việc của tenant khác. Với cùng `Idempotency-Key` trong cùng phạm vi người gọi và cùng nội dung, API trả về cùng job; nếu tái sử dụng key cho payload khác, trả lỗi xung đột (chẳng hạn `409 Conflict`).
+The job-read API must enforce **per-job view authorization**. Knowing a `jobId` must not grant read access to another tenant's job details. With the same `Idempotency-Key` within the same caller scope and payload, the API returns the same job; if the key is reused for a different payload, it returns a conflict error (such as `409 Conflict`).
 
-## 4. Lưu job và chuyển giao không làm mất yêu cầu
+## 4. Storing jobs and handing off without losing requests
 
-Nếu API ghi database xong rồi tiến trình chết ngay trước khi publish message, job sẽ bị kẹt nếu không có cách khôi phục. Ngược lại, publish trước rồi ghi database thất bại có thể khiến worker nhận một job không tồn tại. **Transactional outbox** giải quyết khoảng trống này khi job store và outbox cùng nằm trong một cơ sở dữ liệu giao dịch:
+If the API writes to the database and the process crashes right before publishing the message, the job gets stuck unless there is a recovery mechanism. Conversely, publishing first and then failing the database write can cause a worker to receive a job that does not exist. The **transactional outbox** closes this gap when the job store and outbox reside in the same transactional database:
 
 ```sql
 BEGIN;
@@ -151,27 +151,27 @@ VALUES (:event_id, :job_id, 'JobRequested', :event_payload);
 COMMIT;
 ```
 
-Đây là SQL minh họa luồng giao dịch, giả định bảng và ràng buộc đã được thiết kế. Triển khai thực tế cần thêm khóa duy nhất cho phạm vi idempotency, index theo trạng thái/deadline, transaction isolation phù hợp và policy truy cập dữ liệu. Relay đọc các outbox event chưa gửi, publish rồi đánh dấu; job bị bỏ sót hoặc outbox event chưa phát có thể được phát hiện và xử lý lại.
+This SQL illustrates the transactional flow, assuming tables and constraints are already designed. A production implementation also needs a unique key for the idempotency scope, indexes on status/deadline, appropriate transaction isolation, and data access policies. The relay reads unpublished outbox events, publishes them, and marks them sent; missed jobs or unpublished outbox events can be detected and reprocessed.
 
-**Chọn nguồn chân lý:** job store quản lý trạng thái và ý định đã tiếp nhận; queue chỉ chuyển **tín hiệu** như `{ "jobId": "job_8f2c", "schemaVersion": 1 }`. Nếu queue bị xóa, có thể dựng lại tín hiệu từ job/outbox. Không đặt token, mật khẩu, kubeconfig hay cả nội dung cấu hình nhạy cảm vào queue; giảm dữ liệu trong message cũng giúp quản lý phiên bản schema dễ hơn.
+**Choosing the source of truth:** the job store manages accepted intent and state; the queue only transports a **signal** such as `{ "jobId": "job_8f2c", "schemaVersion": 1 }`. If the queue is wiped, signals can be reconstructed from jobs/outbox. Do not put tokens, passwords, kubeconfigs, or sensitive configuration payloads into the queue; keeping messages minimal also makes schema versioning easier.
 
-Nếu dùng dịch vụ queue có tính năng transaction kết hợp với storage riêng, cần kiểm tra đúng đảm bảo giao dịch của từng hệ thống. Không được mặc định rằng hai lệnh ghi trên hai hệ thống độc lập sẽ luôn cùng thành công.
+If using a queue service with transactions alongside separate storage, verify the exact transactional guarantees of each system. Never assume two writes across two independent systems will always succeed together.
 
-## 5. Worker có quyền tối thiểu được thiết kế ra sao?
+## 5. How is a least-privilege worker designed?
 
-### Tách ba danh tính
+### Separating three identities
 
-| Danh tính | Vai trò | Quyền phù hợp |
+| Identity | Role | Appropriate permissions |
 | --- | --- | --- |
-| **Người gọi** (`developer`/CI) | Đề xuất ý định; được xét quyền trên service và môi trường | Quyền `request deploy` theo nhóm và service, không có quyền hạ tầng trực tiếp |
-| **API service identity** | Ghi job, outbox và đọc policy phục vụ tiếp nhận | Quyền đọc/ghi dữ liệu control plane cần thiết, không có quyền patch Kubernetes Deployment |
-| **Worker workload identity** | Thực hiện một loại thao tác cụ thể | Chỉ quyền thao tác trên đích đã được giới hạn, token ngắn hạn; không nhận token người gọi để tái sử dụng |
+| **Caller** (`developer`/CI) | Proposes intent; authorized per service and environment | `request deploy` permission scoped by team and service; no direct infrastructure access |
+| **API service identity** | Writes jobs, outbox, and reads policies for intake | Read/write access to required control-plane data; no permission to patch Kubernetes Deployments |
+| **Worker workload identity** | Executes one specific operation type | Only permissions on the scoped target, short-lived tokens; does not receive caller tokens for reuse |
 
-Worker nên được tổ chức theo **lớp quyền**. Chẳng hạn worker deploy lên một namespace `dev` chỉ cần `get` và `patch` một Deployment; worker cấp database có cơ chế cấp quyền riêng; tác vụ tạo namespace mới cần một luồng quản trị được kiểm soát khác. Gộp tất cả vào một worker `platform-admin` làm mất phần lớn giá trị của việc tách execution plane.
+Workers should be organized by **privilege tier**. For example, a worker deploying to a `dev` namespace only needs `get` and `patch` on a single Deployment; a database provisioning worker has its own credential-granting mechanism; creating a new namespace requires a separate governed administrative flow. Combining everything into a `platform-admin` worker defeats most of the value of separating the execution plane.
 
-### Ví dụ RBAC cho Deployment cụ thể
+### RBAC example for a specific Deployment
 
-Giả sử worker chỉ sửa Deployment `orders-api` trong namespace đã tồn tại `team-orders-dev`. Role dưới đây là một lớp giới hạn quyền ở phía Kubernetes:
+Suppose a worker only updates the `orders-api` Deployment in the existing `team-orders-dev` namespace. The Role below provides one layer of privilege restriction on the Kubernetes side:
 
 ```yaml
 apiVersion: v1
@@ -206,29 +206,29 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Role này **không** cho phép tạo namespace, đọc Secret, sửa Deployment khác hoặc làm việc trên toàn cluster. Đây là ví dụ quyền hạ tầng, chưa đủ thay thế authorization nghiệp vụ: worker vẫn cần xác minh `orders-api` và `dev` là mục tiêu được duyệt, còn tài khoản của worker chỉ nên được dùng trong workload cụ thể của nhóm/môi trường tương ứng.
+This Role does **not** allow creating namespaces, reading Secrets, modifying other Deployments, or acting cluster-wide. This is an infrastructure permission example and cannot replace business-level authorization: the worker must still verify that `orders-api` and `dev` are approved targets, and the worker's account should only be used by the workload for the corresponding team/environment.
 
-Tùy kiến trúc, có thể dùng Kubernetes ServiceAccount token được chiếu vào Pod với thời hạn/audience phù hợp hoặc workload identity của hạ tầng đám mây. Cần kiểm soát việc gắn ServiceAccount vào Pod, giới hạn network egress, cô lập tenant, tránh image không được tin cậy và không mount host socket hay cluster credential dùng chung. RBAC không hạn chế được mọi hành vi mạng, container hoặc ứng dụng; nó chỉ giới hạn lệnh gọi API Kubernetes theo cấu hình quyền hiện có.
+Depending on the architecture, you can use Kubernetes ServiceAccount tokens projected into the Pod with appropriate expiration/audience or cloud workload identity. You must control Pod-to-ServiceAccount binding, restrict network egress, isolate tenants, avoid untrusted images, and avoid mounting host sockets or shared cluster credentials. RBAC does not restrict all network, container, or application behavior; it only constrains Kubernetes API calls according to the configured permissions.
 
-### Những ranh giới phải kiểm tra hai lần
+### Boundaries that must be checked twice
 
-**Lúc tiếp nhận** API kiểm tra người dùng có thể *yêu cầu* thao tác nào. **Lúc thực thi** worker kiểm tra công việc còn *được phép thực hiện* hay không. Việc kiểm tra lại đặc biệt cần khi job có thể chờ hàng phút hoặc hàng giờ: quyền của nhóm có thể bị thu hồi, môi trường bị khóa hoặc phê duyệt hết hiệu lực.
+**At intake**, the API checks what operations the user can *request*. **At execution**, the worker checks whether the job is still *permitted to execute*. Rechecking is especially important when a job can wait for minutes or hours: team permissions may be revoked, environments locked, or approvals expired.
 
-Worker phải dùng dữ liệu kiểu rõ ràng và danh sách thao tác cho phép (`DEPLOY_IMAGE`, `PROVISION_DEV_DB`, ...), tra mục tiêu thực tế từ catalog tin cậy. Không chuyển trực tiếp payload từ queue thành shell command hoặc Kubernetes manifest có thể sửa trường tùy ý. Với triển khai image, worker có thể chỉ được phép patch đúng `spec.template.spec.containers[name].image`, và cần kiểm tra image digest, registry được phép và chính sách nguồn cung ứng.
+Workers must use strongly typed inputs and an allowlist of operations (`DEPLOY_IMAGE`, `PROVISION_DEV_DB`, ...), resolving actual targets from a trusted catalog. Never translate queue payloads directly into shell commands or arbitrary-field Kubernetes manifests. For image deployments, the worker may only be allowed to patch `spec.template.spec.containers[name].image`, and must verify the image digest, allowed registry, and provenance policies.
 
-## 6. Logic xử lý: claim, kiểm tra, thực hiện, xác nhận
+## 6. Processing logic: claim, verify, execute, confirm
 
-Mã giả dưới đây diễn đạt ranh giới trách nhiệm; các hàm `store`, `catalog`, `policy` và `k8s` là các adapter của nền tảng, không phải thư viện có sẵn:
+The pseudocode below expresses the responsibility boundaries; `store`, `catalog`, `policy`, and `k8s` are platform adapters, not off-the-shelf libraries:
 
 ```python
 async def handle_message(message):
-    # Queue chứa tham chiếu, không chứa chứng thực hay manifest tùy ý.
+    # Queue contains references, not credentials or arbitrary manifests.
     job_id = parse_job_reference(message)
 
-    # Claim bằng cập nhật có điều kiện; một worker nhận lease/fencing token.
+    # Claim via conditional update; one worker receives a lease/fencing token.
     claim = await store.claim_if_runnable(job_id, lease_seconds=120)
     if claim is None:
-        return  # Job đã hoàn tất, đang được xử lý, hoặc không còn hợp lệ.
+        return  # Job already finished, currently running, or no longer valid.
 
     job = claim.job
     try:
@@ -250,8 +250,8 @@ async def handle_message(message):
         )
         validate_immutable_image(intent.image, target.allowed_registries)
 
-        # Kubernetes client sử dụng workload identity của worker.
-        # Adapter chỉ hỗ trợ cập nhật image của Deployment được cho phép.
+        # Kubernetes client uses the worker's workload identity.
+        # Adapter only supports updating the image of an allowed Deployment.
         await k8s.deploy_approved_image(
             namespace=target.namespace,
             deployment=target.deployment,
@@ -267,120 +267,120 @@ async def handle_message(message):
         await store.fail_if_lease_owner(job_id, claim.fencing_token, exc.safe_code)
 ```
 
-Trong hệ thống thực, cần cơ chế **gia hạn lease** cho công việc kéo dài, hoặc chia thành các bước có checkpoint, để worker khác không chiếm việc khi worker cũ vẫn đang thực hiện. `fencing_token` giúp ngăn worker sở hữu lease cũ ghi đè trạng thái; với tác động ra bên ngoài database vẫn phải có biện pháp chống thao tác lỗi thời (ví dụ kiểm tra thế hệ triển khai, `resourceVersion`, hoặc tuần tự hóa theo service/môi trường).
+In a real system, long-running work needs **lease renewal** or checkpointed steps so another worker does not hijack the job while the first worker is still executing. `fencing_token` prevents a worker with an expired lease from overwriting state; for effects outside the database, you still need stale-operation guards (such as checking deployment generation, `resourceVersion`, or serializing per service/environment).
 
-Worker chỉ xác nhận (ack) message sau khi kết quả hoặc quyết định retry đã được lưu bền vững. Nếu worker chết sau khi Kubernetes đã nhận patch nhưng trước khi cập nhật job, queue có thể giao lại; thiết kế phải cho phép **kiểm tra trạng thái đích và lặp lại an toàn**.
+The worker acknowledges (acks) a message only after the outcome or retry decision has been durably persisted. If the worker crashes after Kubernetes accepted the patch but before updating the job, the queue may redeliver; the design must allow **inspecting target state and retrying safely**.
 
-## 7. Idempotency, giao lại và điều phối đồng thời
+## 7. Idempotency, redelivery, and concurrency coordination
 
-Phần lớn queue thực tế được thiết kế theo kiểu **at-least-once delivery**: message có thể đến nhiều lần. Vì vậy **không suy ra** “một message = một lần thực thi”. Cần phân biệt ba lớp chống trùng:
+Most real-world queues provide **at-least-once delivery**: messages may arrive multiple times. Therefore **do not assume** "one message = one execution". Distinguish three deduplication layers:
 
-1. **Request idempotency:** khóa `Idempotency-Key`, phạm vi gắn với tenant/chủ thể và hash nội dung giúp request lặp từ browser/CLI nhận lại cùng một job.
-2. **Job claim:** chỉ một worker được quyền sở hữu lease hợp lệ tại một thời điểm; cập nhật trạng thái cần điều kiện trên version hoặc fencing token.
-3. **Side-effect idempotency:** thao tác đích có thể làm lại an toàn, ví dụ cùng một image digest được áp lên cùng Deployment. Trước khi retry, worker đối chiếu trạng thái thực tế thay vì mặc định bước trước chưa xảy ra.
+1. **Request idempotency:** an `Idempotency-Key` scoped to tenant/subject and payload hash ensures repeated browser/CLI requests return the same job.
+2. **Job claim:** only one worker holds a valid lease at a time; state updates require conditions on version or fencing token.
+3. **Side-effect idempotency:** the target operation can be safely repeated, such as applying the same image digest to the same Deployment. Before retrying, the worker reconciles against actual state rather than assuming the prior step did not occur.
 
-Các thao tác như “cấp thêm một database”, “gửi thông báo” hoặc “tạo repository” có thể **không tự idempotent**. Khi đó cần external idempotency key, khóa tài nguyên cố định, bước tra cứu tài nguyên đã tồn tại hoặc cơ chế bù trừ phù hợp. Đối với hai job deploy khác image lên cùng service/môi trường, cần quy tắc thứ tự: khóa theo `(service, environment)`, version mong muốn hoặc kiểm tra cạnh tranh; nếu không, job cũ có thể ghi đè phiên bản mới.
+Operations like "provision an additional database", "send notification", or "create repository" may **not be naturally idempotent**. In those cases, you need external idempotency keys, fixed resource keys, lookup-existing-resource steps, or appropriate compensation mechanisms. For two deploy jobs with different images targeting the same service/environment, you need ordering rules: locking by `(service, environment)`, desired version, or contention checks; otherwise, an older job can overwrite a newer version.
 
-Ví dụ trạng thái:
+Example state machine:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> QUEUED: Tiếp nhận hợp lệ
+    [*] --> QUEUED: Valid intake
     QUEUED --> RUNNING: Worker claim
-    RUNNING --> SUCCEEDED: Đã xác minh kết quả
-    RUNNING --> RETRY_WAIT: Lỗi tạm thời
-    RETRY_WAIT --> RUNNING: Hết backoff, claim lại
-    RUNNING --> FAILED: Lỗi không thể phục hồi
-    RETRY_WAIT --> FAILED: Vượt retry/deadline
-    QUEUED --> CANCELED: Chưa bắt đầu, hủy được
-    RUNNING --> CANCEL_REQUESTED: Yêu cầu hủy
-    CANCEL_REQUESTED --> CANCELED: Đã dừng/thu hồi an toàn
-    CANCEL_REQUESTED --> SUCCEEDED: Tác động đã hoàn thành
+    RUNNING --> SUCCEEDED: Result verified
+    RUNNING --> RETRY_WAIT: Transient error
+    RETRY_WAIT --> RUNNING: Backoff elapsed, re-claim
+    RUNNING --> FAILED: Unrecoverable error
+    RETRY_WAIT --> FAILED: Retry/deadline exceeded
+    QUEUED --> CANCELED: Not started, cancelable
+    RUNNING --> CANCEL_REQUESTED: Cancel requested
+    CANCEL_REQUESTED --> CANCELED: Safely stopped/reclaimed
+    CANCEL_REQUESTED --> SUCCEEDED: Effect already completed
     SUCCEEDED --> [*]
     FAILED --> [*]
     CANCELED --> [*]
 ```
 
-Tên trạng thái có thể khác theo nền tảng. Điều cốt lõi là transition có điều kiện, lịch sử audit giữ được và trạng thái **hủy** không được ngầm khẳng định đã hoàn tác tác động hạ tầng. Nếu Kubernetes đã triển khai thành công trước lúc hủy, IDP cần phản ánh đúng kết quả hoặc thực hiện một yêu cầu rollback riêng có kiểm soát.
+State names may vary by platform. The core principles are conditional transitions, preserved audit history, and ensuring a **canceled** state does not implicitly claim infrastructure effects were undone. If Kubernetes already completed the deployment before cancellation, the IDP must reflect the true outcome or run a separate controlled rollback request.
 
-## 8. Lỗi nào nên retry, lỗi nào nên dừng?
+## 8. Which errors should retry, and which should stop?
 
-| Tình huống | Quyết định gợi ý | Lý do |
+| Situation | Recommended decision | Reason |
 | --- | --- | --- |
-| Broker giao lại cùng message | Kiểm tra job/lease rồi bỏ qua nếu đã xong | Tránh chạy lần hai vô điều kiện |
-| Kết nối API server Kubernetes gián đoạn ngắn | Retry với exponential backoff + jitter | Lỗi có khả năng phục hồi; tránh đồng loạt tạo tải |
-| `403 Forbidden` từ Kubernetes RBAC | Dừng và báo lỗi quyền, cảnh báo vận hành | Retry không tự bổ sung quyền; cần sửa cấu hình hoặc policy |
-| Người gọi bị thu hồi quyền hoặc phê duyệt hết hạn | Dừng `POLICY_DENIED` | Trạng thái policy ở thời điểm thực thi không còn đáp ứng |
-| Image digest không tồn tại hoặc registry không được duyệt | Dừng `INVALID_ARTIFACT` | Thử lại cùng payload không giải quyết sai dữ liệu |
-| Worker hết thời gian rollout | Kiểm tra lại Deployment trước khi quyết định retry | Lệnh patch có thể đã thành công; rollout có thể tiếp tục sau timeout |
-| Vượt số lần thử hoặc deadline | Đưa vào trạng thái thất bại cuối / dead-letter có giám sát | Tránh vòng lặp vô hạn, giữ dữ liệu điều tra |
+| Broker redelivers the same message | Check job/lease and ignore if already completed | Avoid unconditionally running twice |
+| Brief Kubernetes API server connection drop | Retry with exponential backoff + jitter | Recoverable error; avoid synchronized load spikes |
+| `403 Forbidden` from Kubernetes RBAC | Stop and report permission error, alert ops | Retrying does not grant missing permissions; configuration or policy fix required |
+| Caller permissions revoked or approval expired | Stop with `POLICY_DENIED` | Policy state at execution time is no longer satisfied |
+| Image digest does not exist or unapproved registry | Stop with `INVALID_ARTIFACT` | Retrying the same payload will not fix bad input |
+| Worker hits rollout timeout | Inspect Deployment before deciding to retry | The patch may have succeeded; rollout may continue after timeout |
+| Retries or deadline exceeded | Move to terminal failure / monitored dead-letter | Avoid infinite loops while preserving investigation data |
 
-Đặt **giới hạn retry, tổng deadline, concurrency và quota** theo loại tác vụ. Cần giới hạn riêng cho tenant hoặc môi trường để một nhóm gửi nhiều yêu cầu không làm nghẽn toàn bộ nền tảng. Có thể áp dụng rate limit lúc tiếp nhận và bulkhead tại worker. Dead-letter queue không phải “thùng rác”: phải có người sở hữu, cảnh báo, công cụ xem nguyên nhân và quy trình re-drive có kiểm tra idempotency.
+Set **retry limits, total deadlines, concurrency caps, and quotas** per operation type. Separate limits per tenant or environment are required so one team sending many requests does not starve the entire platform. You can apply rate limiting at intake and bulkheads at workers. A dead-letter queue is not a "trash bin": it must have an owner, alerts, root-cause inspection tools, and an idempotency-checked re-drive process.
 
-## 9. Bảo vệ đường đi của dữ liệu và quyền
+## 9. Protecting data paths and privileges
 
-Một số sai lầm thường xuất hiện dù kiến trúc đã có API và queue riêng:
+Several common mistakes appear even when an architecture already separates the API and queue:
 
-| Sai lầm | Hậu quả | Cách thiết kế |
+| Mistake | Consequence | Design fix |
 | --- | --- | --- |
-| Nhét token người dùng hoặc kubeconfig vào job payload | Bí mật nằm lâu trong database, broker và log | Lưu ý định và tham chiếu; worker lấy credential ngắn hạn bằng workload identity |
-| Tin `namespace`, `cluster` do client gửi | Người dùng có thể trỏ job sang tài nguyên ngoài phạm vi | Catalog ánh xạ từ service và môi trường được phép; worker xác minh mapping |
-| Một worker dùng quyền cluster-admin cho mọi job | Một lỗi worker có thể ảnh hưởng toàn cluster | Worker theo loại tác vụ/tenant hoặc môi trường; Kubernetes RBAC và policy riêng |
-| Chỉ kiểm tra quyền lúc `POST` | Công việc trong queue vẫn chạy dù quyền đã thay đổi | Recheck policy, approval và trạng thái khóa môi trường ngay trước tác động |
-| Cho phép tùy ý `command` hoặc manifest | Biến self-service API thành công cụ thực thi mã tùy ý | API nghiệp vụ theo schema chặt, allowlist thao tác và trường được sửa |
-| Trả toàn bộ exception, stdout/stderr cho mọi người gọi | Lộ đường dẫn nội bộ, tên tài nguyên hoặc secret | Error code ổn định, message an toàn; log chi tiết có kiểm soát truy cập |
+| Putting user tokens or kubeconfigs in job payloads | Secrets linger in databases, brokers, and logs | Store intent and references; workers obtain short-lived credentials via workload identity |
+| Trusting client-supplied `namespace`, `cluster` | Users can point jobs at out-of-scope resources | Catalog maps from allowed service and environment; worker verifies mapping |
+| One worker using cluster-admin for all jobs | A single worker bug can impact the entire cluster | Split workers by operation type/tenant or environment; dedicated Kubernetes RBAC and policies |
+| Checking permissions only on `POST` | Queued jobs still execute even after permissions change | Recheck policy, approval, and environment lock status right before applying effects |
+| Allowing arbitrary `command` or manifests | Turns the self-service API into arbitrary code execution | Strict business-schema API, allowlisted operations and editable fields |
+| Returning full exceptions and stdout/stderr to all callers | Leaks internal paths, resource names, or secrets | Stable error codes, safe messages; detailed logs with access control |
 
-Không coi broker là điểm bảo vệ cuối cùng. Message có thể bị gửi nhầm, sửa schema sai hoặc phát lại. Worker phải xác thực kết nối broker, kiểm tra schema/version, nạp job từ nguồn tin cậy, kiểm tra quyền tenant và bác bỏ trạng thái không hợp lệ. Nếu hỗ trợ webhook/callback do người dùng nhập, phải kiểm tra endpoint được phép và chống SSRF; nhiều hệ thống an toàn hơn khi chỉ gửi event đến các đích đã đăng ký qua cấu hình nền tảng.
+Never treat the broker as the final line of defense. Messages can be misrouted, malformed, or replayed. Workers must authenticate broker connections, validate schema/version, load jobs from a trusted source, check tenant permissions, and reject invalid states. If supporting user-supplied webhooks/callbacks, validate allowed endpoints and protect against SSRF; many systems are safer when sending events only to destinations registered through platform configuration.
 
-## 10. Trải nghiệm lập trình viên và khả năng quan sát
+## 10. Developer experience and observability
 
-Tách worker không nên biến quy trình thành “bấm nút rồi không biết chuyện gì xảy ra”. IDP cần cung cấp cho developer:
+Separating workers must not turn workflows into "click a button and wonder what happened". The IDP should provide developers with:
 
-- **Mã công việc và tiến trình rõ ràng:** `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`; lúc chạy có thể hiện bước `policy-check`, `patch`, `rollout`.
-- **Thông báo lỗi có hành động tiếp theo:** chẳng hạn `IMAGE_NOT_APPROVED` kèm hướng dẫn dùng registry được hỗ trợ, thay vì stack trace.
-- **Lịch sử và audit có thể truy vết:** ai yêu cầu, tenant/team, service, environment, image digest, policy/approval được áp dụng, worker identity, kết quả, thời điểm; không ghi secret.
-- **Khả năng tự xử lý:** nút thử lại chỉ xuất hiện khi an toàn, liên kết tới log đã phân quyền, hướng dẫn rollback hoặc tạo yêu cầu mới nếu cần.
+- **Clear job ID and progress:** `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`; while running, show steps like `policy-check`, `patch`, `rollout`.
+- **Actionable error messages:** e.g., `IMAGE_NOT_APPROVED` with guidance to use a supported registry, instead of a stack trace.
+- **Traceable history and audit:** who requested, tenant/team, service, environment, image digest, applied policy/approval, worker identity, outcome, timestamp; without logging secrets.
+- **Self-service recovery:** retry button shown only when safe, links to authorized logs, rollback instructions, or creating a new request if needed.
 
-Truyền `correlation_id` / `trace_id` từ request đến job, outbox, message, worker và hệ thống đích. Trong log và metric, dùng job ID làm khóa truy vết; không gắn token hoặc dữ liệu nhạy cảm vào span. Để đo cả độ ổn định nền tảng lẫn trải nghiệm người dùng, theo dõi các chỉ số:
+Propagate `correlation_id` / `trace_id` from the request through the job, outbox, message, worker, and target system. In logs and metrics, use job ID as a trace correlation key; never attach tokens or sensitive data to spans. To measure both platform stability and user experience, track these metrics:
 
-| Chỉ số | Câu hỏi trả lời |
+| Metric | Question answered |
 | --- | --- |
-| `queue_wait_seconds` (p50/p95/p99) | Người dùng chờ bao lâu trước khi worker bắt đầu? |
-| `job_duration_seconds` theo operation/environment | Thực hiện thao tác mất bao lâu? |
-| Tỷ lệ job thành công, thất bại, timeout | Lộ trình chuẩn có đáng tin cậy không? |
-| Số retry, job trong DLQ, tuổi job cũ nhất | Hàng đợi có đang bị kẹt hoặc lỗi lặp không? |
-| Số lần `POLICY_DENIED` / `RBAC_FORBIDDEN` | Quyền và policy có bị lệch cấu hình hoặc bị lạm dụng không? |
-| Thời gian từ `request deploy` đến `ready` | Developer thực sự có được giá trị nhanh hơn không? |
+| `queue_wait_seconds` (p50/p95/p99) | How long do users wait before a worker starts? |
+| `job_duration_seconds` by operation/environment | How long does executing the operation take? |
+| Job success, failure, and timeout rates | Is the golden path reliable? |
+| Retry count, DLQ depth, oldest job age | Is the queue stuck or repeatedly failing? |
+| `POLICY_DENIED` / `RBAC_FORBIDDEN` counts | Are permissions and policies misconfigured or being abused? |
+| Time from `request deploy` to `ready` | Are developers actually getting value faster? |
 
-Ví dụ một SLO *minh họa*: “95% deploy lên `dev` được tiếp nhận trong 2 giây; 95% job hợp lệ bắt đầu xử lý trong 30 giây”. Đây là con số để thảo luận, **không phải tiêu chuẩn bắt buộc**; cần chọn ngưỡng từ năng lực hệ thống, mức ưu tiên và kỳ vọng của người dùng. Nên tách rõ thời gian hàng đợi, thời gian worker thực thi và thời gian rollout của ứng dụng khi phân tích chậm.
+An *illustrative* SLO example: "95% of `dev` deploys are accepted within 2 seconds; 95% of valid jobs start processing within 30 seconds." These numbers are for discussion, **not mandatory standards**; thresholds must be chosen based on system capacity, priorities, and user expectations. Queue wait time, worker execution time, and application rollout time should be broken out separately when analyzing slowness.
 
-## 11. Lộ trình triển khai từng bước
+## 11. Step-by-step implementation roadmap
 
-1. **Chọn một thao tác self-service cụ thể.** Ví dụ deploy image có digest vào một Deployment trong namespace `dev` đã có; định nghĩa API schema, quyền nghiệp vụ và nguồn ánh xạ catalog.
-2. **Thiết lập job state machine và idempotency.** Định nghĩa trạng thái, ràng buộc DB, API đọc trạng thái, thời gian sống job, quyền xem và mã lỗi công khai.
-3. **Tách lưu job khỏi HTTP execution.** Ghi job/outbox cùng transaction, vận hành relay, queue và worker; kiểm tra kịch bản API crash sau commit.
-4. **Giới hạn quyền worker trước khi mở self-service.** Cấp ServiceAccount theo loại tác vụ và môi trường; xác minh Role bằng thử nghiệm các thao tác được phép và bị cấm; cấu hình network, workload identity và secret handling.
-5. **Thêm kiểm soát độ bền.** Lease, timeout, retry phân loại, reconciliation, idempotency của side effect, dead-letter và điều phối nhiều job cùng đích.
-6. **Hoàn thiện sản phẩm cho developer.** Hiển thị tiến trình, lỗi dễ hiểu, audit, quyền hủy/thử lại an toàn và dashboard theo dõi thời gian từ yêu cầu đến kết quả.
+1. **Pick one concrete self-service operation.** For example, deploying an image by digest to a Deployment in an existing `dev` namespace; define the API schema, business permissions, and catalog mapping source.
+2. **Build the job state machine and idempotency.** Define states, DB constraints, status read API, job retention/TTL, view permissions, and public error codes.
+3. **Decouple job persistence from HTTP execution.** Write job/outbox in one transaction, run the relay, queue, and worker; test API crashes right after commit.
+4. **Restrict worker privileges before opening self-service.** Provision ServiceAccounts by operation type and environment; verify Roles by testing both allowed and forbidden actions; configure network, workload identity, and secret handling.
+5. **Add durability controls.** Leases, timeouts, categorized retries, reconciliation, side-effect idempotency, dead-lettering, and multi-job target coordination.
+6. **Polish the product for developers.** Show progress, understandable errors, audit trails, safe cancel/retry actions, and dashboards tracking request-to-outcome time.
 
-### Tình huống kiểm chứng bắt buộc
+### Mandatory verification scenarios
 
-Trước khi mở rộng sang tạo service, cấp tài nguyên hay triển khai production, hãy thử tối thiểu các kịch bản: gửi lặp cùng idempotency key; gửi cùng key nhưng đổi image; API chết sau commit; relay publish trùng; worker chết sau khi patch nhưng trước khi ack; mất lease giữa rollout; hai deploy cạnh tranh trên cùng môi trường; thu hồi quyền trong lúc chờ; job của tenant A cố truy cập tenant B; worker thử sửa một Deployment khác tên. Kết quả mong đợi là **không tăng quyền, không ghi đè trái phép, không mất khả năng tra cứu trạng thái và không tạo side effect trùng ngoài kiểm soát**.
+Before expanding to service creation, resource provisioning, or production deployments, test at least these scenarios: resending with the same idempotency key; reusing the same key with a different image; API crash after commit; duplicate relay publish; worker crash after patching but before ack; lease loss mid-rollout; two competing deploys on the same environment; permission revocation while queued; tenant A's job attempting to access tenant B; worker attempting to modify a differently named Deployment. The expected outcome is **no privilege escalation, no unauthorized overwrite, no loss of status visibility, and no uncontrolled duplicate side effects**.
 
-## 12. Tự đánh giá thiết kế
+## 12. Design self-assessment
 
-**Câu hỏi 1.** Nếu queue chuyển cùng một message ba lần, phần nào bảo đảm không tạo ba lần thay đổi hạ tầng?  
-**Gợi ý:** request idempotency chưa đủ; cần claim/lease cùng kiểm tra kết quả đích và side-effect idempotency.
+**Question 1.** If the queue delivers the same message three times, what guarantees that three infrastructure changes are not made?  
+**Hint:** request idempotency is not enough; you need claim/lease combined with target state inspection and side-effect idempotency.
 
-**Câu hỏi 2.** Nếu người dùng có quyền deploy lúc 09:00 nhưng bị thu hồi lúc 09:05, job bắt đầu lúc 09:10 nên làm gì?  
-**Gợi ý:** quyết định theo policy của nền tảng tại thời điểm thực thi; mặc định an toàn là kiểm tra lại và từ chối khi quyền/approval không còn hiệu lực.
+**Question 2.** If a user had deploy permission at 09:00 but it was revoked at 09:05, what should a job starting at 09:10 do?  
+**Hint:** decide according to platform policy at execution time; the safe default is to recheck and deny when permissions/approvals are no longer valid.
 
-**Câu hỏi 3.** Worker chỉ có quyền patch một Deployment nhưng code cho phép client nhập tên Deployment bất kỳ. Điều gì ngăn lỗi và phần nào vẫn cần sửa?  
-**Gợi ý:** RBAC giúp chặn tác động ngoài resource cho phép; code vẫn phải tra đích từ catalog, xác minh tenant, service và policy để tránh xử lý sai ý định, kể cả trong phạm vi Role.
+**Question 3.** A worker only has permission to patch one Deployment, yet the code allows the client to pass any Deployment name. What stops the bug and what still needs fixing?  
+**Hint:** RBAC blocks effects outside the allowed resource; the code must still resolve targets from the catalog and verify tenant, service, and policy to prevent processing unintended requests even within the Role's scope.
 
-**Câu hỏi 4.** Vì sao `202 Accepted` và một queue chưa đủ để bảo đảm một thao tác đã được tiếp nhận an toàn?  
-**Gợi ý:** phải chứng minh job đã được ghi bền vững, có đường phát lại tín hiệu, cách đọc trạng thái, xử lý lỗi/trùng và ranh giới quyền khi worker thực thi.
+**Question 4.** Why are `202 Accepted` and a queue not enough to guarantee an operation has been safely accepted?  
+**Hint:** you must prove the job was durably persisted, has a signal-replay path, status retrieval, error/duplication handling, and privilege boundaries when the worker executes.
 
-### Ghi nhớ
+### Key takeaways
 
-Một Internal Developer Platform tốt cung cấp **lộ trình tự phục vụ có thể dự đoán và được quản trị**. API diễn đạt ý định của người dùng và cam kết theo dõi công việc; worker biến ý định hợp lệ thành hành động trong phạm vi quyền tối thiểu. Transactional outbox, job state machine, idempotency và audit bảo đảm tác vụ bất đồng bộ có thể phục hồi và quan sát được, còn policy kiểm tra lại cùng workload identity hạn chế tác động khi có lỗi hoặc bị khai thác.
+A good Internal Developer Platform delivers **predictable and governed golden paths**. The API captures user intent and commits to tracking the work; workers turn valid intent into action within least-privilege bounds. Transactional outbox, a job state machine, idempotency, and auditing ensure asynchronous tasks are recoverable and observable, while policy rechecks and workload identity limit blast radius when failures or exploits occur.

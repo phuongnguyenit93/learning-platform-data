@@ -1,12 +1,12 @@
-# Thực thi insert, update và delete qua API phiên
+# Executing insert, update, and delete via the Session API
 
-Ngoài cách gọi Mapper interface, MyBatis cho phép thực thi statement ghi dữ liệu trực tiếp qua `SqlSession`. Ba phương thức `insert`, `update` và `delete` nhận định danh statement đã đăng ký cùng một object tham số, rồi trả số hàng tác động trong chế độ thực thi thông thường.
+In addition to calling a Mapper interface, MyBatis allows executing write statements directly through `SqlSession`. The three methods `insert`, `update`, and `delete` take a registered statement identifier and a parameter object, and return the affected row count in normal execution mode.
 
-Cách gọi này hữu ích khi cần làm việc trực tiếp với API MyBatis, tích hợp một lớp truy cập dữ liệu hiện có hoặc tìm hiểu cơ chế nằm dưới mapper proxy. Đổi lại, statement ID là chuỗi và nhiều lỗi chỉ được phát hiện lúc chạy, nên cần quản lý namespace, tham số và giao dịch rõ ràng.
+This approach is useful when working directly with the MyBatis API, integrating an existing data access layer, or understanding the mechanism underlying mapper proxies. In return, statement IDs are strings and many errors are only detected at runtime, so namespaces, parameters, and transactions must be managed explicitly.
 
-## 1. Chữ ký và hợp đồng cơ bản
+## 1. Signatures and basic contract
 
-Các overload thường dùng:
+Commonly used overloads:
 
 ```java
 int insert(String statement);
@@ -19,15 +19,15 @@ int delete(String statement);
 int delete(String statement, Object parameter);
 ```
 
-Đây là chữ ký API, không phải các phương thức ứng dụng phải tự cài đặt.
+These are API signatures, not methods the application must implement itself.
 
-| Đối số hoặc kết quả | Ý nghĩa |
+| Argument or result | Meaning |
 | --- | --- |
-| `statement` | ID đầy đủ của mapped statement, thường là `namespace.id` |
-| `parameter` | Một object gốc để MyBatis đọc giá trị bind |
-| Giá trị `int` | Số hàng tác động với executor thực thi trực tiếp; batch có hợp đồng khác |
+| `statement` | Full ID of the mapped statement, usually `namespace.id` |
+| `parameter` | A root object for MyBatis to read bind values from |
+| `int` value | Affected row count with a direct execution executor; batch has a different contract |
 
-Ví dụ:
+Example:
 
 ```java
 int rows = session.delete(
@@ -35,20 +35,20 @@ int rows = session.delete(
         Map.of("id", 10L));
 ```
 
-Chuỗi đầu tiên không phải SQL thô. MyBatis tìm một statement đã được đăng ký dưới ID `account.commands.deleteById`. Nếu chưa có định nghĩa, câu lệnh không được tự suy ra từ tên đó.
+The first string is not raw SQL. MyBatis looks up a statement registered under ID `account.commands.deleteById`. If no definition exists, the statement is not inferred from that name.
 
 ```mermaid
 flowchart LR
-    A[session.insert/update/delete] --> B[Tra mapped statement theo ID]
-    B --> C[Giải quyết object tham số]
-    C --> D[Bind qua JDBC]
-    D --> E[Số hàng tác động]
-    E --> F[Ứng dụng quyết định commit hoặc rollback]
+    A[session.insert/update/delete] --> B[Look up mapped statement by ID]
+    B --> C[Resolve parameter object]
+    C --> D[Bind via JDBC]
+    D --> E[Affected row count]
+    E --> F[Application decides commit or rollback]
 ```
 
-## 2. Chuẩn bị statement trong XML
+## 2. Preparing statements in XML
 
-Giả sử bảng có cấu trúc minh họa sử dụng cú pháp identity như PostgreSQL:
+Assume an illustrative table using identity syntax such as PostgreSQL:
 
 ```sql
 CREATE TABLE app_account (
@@ -58,9 +58,9 @@ CREATE TABLE app_account (
 );
 ```
 
-Với hệ quản trị khác, điều chỉnh cách sinh khóa và kiểu cột cho phù hợp.
+For other DBMSs, adjust key generation and column types accordingly.
 
-Mapper XML:
+XML Mapper:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -90,7 +90,7 @@ Mapper XML:
 </mapper>
 ```
 
-Các ID đầy đủ là:
+The full IDs are:
 
 ```text
 account.commands.insert
@@ -98,9 +98,9 @@ account.commands.updateDisplayName
 account.commands.deleteById
 ```
 
-Để gọi trực tiếp qua session, namespace không bắt buộc phải là tên một interface Java. Tuy nhiên, trong dự án sử dụng Mapper interface, dùng namespace trùng tên interface là quy ước giúp ánh xạ phương thức và statement.
+For direct calls through the session, the namespace does not have to be the name of a Java interface. However, in projects using Mapper interfaces, using a namespace matching the interface name is the convention that maps methods to statements.
 
-XML phải được factory tải. Ví dụ một phần cấu hình:
+The XML must be loaded by the factory. Example configuration snippet:
 
 ```xml
 <mappers>
@@ -108,11 +108,11 @@ XML phải được factory tải. Ví dụ một phần cấu hình:
 </mappers>
 ```
 
-Tài nguyên này phải có mặt trên classpath của ứng dụng đóng gói. Việc file tồn tại trong thư mục source chưa chứng minh nó đã được build và tải đúng.
+This resource must be present on the packaged application's classpath. Having the file exist in the source directory does not prove it was built and loaded properly.
 
-## 3. Tham số JavaBean cho INSERT
+## 3. JavaBean parameter for INSERT
 
-Một command có ID ghi được để nhận khóa:
+A command with a writable ID to receive the generated key:
 
 ```java
 package com.example.account;
@@ -145,42 +145,42 @@ public class NewAccount {
 }
 ```
 
-Lời gọi:
+Call:
 
 ```java
 NewAccount account = new NewAccount("an@example.com", "An");
 int insertedRows = session.insert("account.commands.insert", account);
 ```
 
-Object `account` là tham số gốc. Vì vậy, `#{email}` đọc từ `getEmail()` và `#{displayName}` đọc từ `getDisplayName()`.
+The `account` object is the root parameter. Therefore, `#{email}` reads from `getEmail()` and `#{displayName}` reads from `getDisplayName()`.
 
-Không viết `#{account.email}` chỉ vì tên biến Java trong caller là `account`. Tên biến cục bộ không tạo wrapper tham số khi gọi API session trực tiếp.
+Do not write `#{account.email}` just because the Java variable in the caller is named `account`. Local variable names do not create a parameter wrapper when calling the direct session API.
 
-Nếu muốn có wrapper, caller phải cung cấp cấu trúc đó thật sự, chẳng hạn `Map.of("account", account)`. Khi ấy placeholder và `keyProperty` cũng cần đổi theo đường dẫn `account.email`, `account.id`.
+If you want a wrapper, the caller must actually provide that structure, such as `Map.of("account", account)`. Then placeholders and `keyProperty` also need to change to the paths `account.email` and `account.id`.
 
-## 4. Phân biệt số hàng INSERT với khóa được sinh
+## 4. Distinguishing INSERT row count from the generated key
 
-Sau khi INSERT thành công ở chế độ thực thi thông thường:
+After a successful INSERT in normal execution mode:
 
 ```java
 int rows = session.insert("account.commands.insert", account);
 Long generatedId = account.getId();
 ```
 
-Hai giá trị khác nhau:
+These are two different values:
 
-- `rows` là số hàng tác động từ việc thực thi statement.
-- `generatedId` là khóa mà MyBatis ghi ngược theo `keyProperty`.
+- `rows` is the affected row count from executing the statement.
+- `generatedId` is the key MyBatis writes back according to `keyProperty`.
 
-Không coi `rows` là ID và không suy ra ID tiếp theo bằng cách cộng số hàng INSERT. Sequence hoặc identity có thể không liên tiếp, nhất là khi có rollback hoặc nhiều giao dịch đồng thời.
+Do not treat `rows` as the ID and do not deduce the next ID by adding inserted row counts. Sequences or identities may not be contiguous, especially when rollbacks or concurrent transactions occur.
 
-Generated keys phụ thuộc schema, JDBC driver và cấu hình statement. Cần xác nhận khóa được gán đúng thuộc tính trên môi trường triển khai. Một ID đã được ghi vào object không chứng minh giao dịch đã commit; object vẫn có thể giữ ID sau rollback.
+Generated keys depend on schema, JDBC driver, and statement configuration. Verify that the key is assigned to the right property in the deployment environment. An ID written to the object does not prove the transaction committed; the object can still retain the ID after a rollback.
 
-Với đối tượng bất biến, không mặc định MyBatis có thể ghi vào một trường final. Có thể dùng command mutable riêng như ví dụ, sinh ID trước hoặc chọn cơ chế lấy kết quả phù hợp với hệ quản trị.
+With immutable objects, do not assume MyBatis can write to a final field. You can use a separate mutable command as in the example, generate the ID beforehand, or choose a result-retrieval mechanism suited to the DBMS.
 
-## 5. Tham số Map cho UPDATE và DELETE
+## 5. Map parameters for UPDATE and DELETE
 
-API session chỉ có một vị trí `Object parameter`. Muốn truyền nhiều giá trị, dùng một command hoặc map:
+The session API only has a single `Object parameter` slot. To pass multiple values, use a command object or a map:
 
 ```java
 Map<String, Object> values = Map.of(
@@ -191,9 +191,9 @@ int updatedRows = session.update(
         "account.commands.updateDisplayName", values);
 ```
 
-Placeholder `#{id}` và `#{displayName}` đọc từ các khóa map đó. Không có bước mapper proxy tự tạo `@Param` ở đây; chính caller tạo object tham số.
+The placeholders `#{id}` and `#{displayName}` read from those map keys. There is no mapper proxy step creating `@Param` wrappers here; the caller constructs the parameter object.
 
-Xóa theo ID:
+Delete by ID:
 
 ```java
 int deletedRows = session.delete(
@@ -201,11 +201,11 @@ int deletedRows = session.delete(
         Map.of("id", 10L));
 ```
 
-Một giá trị đơn giản như ID cũng có thể được truyền trực tiếp trong các mapping phù hợp. Dùng map trong ví dụ giúp hợp đồng tên rõ ràng và dễ mở rộng khi cần thêm điều kiện.
+A simple value like an ID can also be passed directly in suitable mappings. Using a map in the example keeps the key contract explicit and easy to extend when more conditions are needed.
 
-### Lưu ý với Map.of và null
+### Note on Map.of and null
 
-`Map.of` không cho phép key hoặc value là `null`. Nếu một cột cho phép gán NULL và hợp đồng cần truyền giá trị đó, hãy dùng command hoặc một map có thể chứa null:
+`Map.of` does not allow `null` keys or values. If a column allows NULL assignment and the contract requires passing that value, use a command object or a map that allows nulls:
 
 ```java
 Map<String, Object> values = new HashMap<>();
@@ -213,11 +213,11 @@ values.put("id", 10L);
 values.put("optionalValue", null);
 ```
 
-Statement tương ứng có thể cần `jdbcType` tại placeholder theo yêu cầu driver. Null trong Java vẫn phải được hiểu theo SQL và ràng buộc schema, không tự đồng nghĩa bỏ trường hoặc bỏ điều kiện.
+The corresponding statement may need `jdbcType` on the placeholder as required by the driver. Null in Java must still be interpreted according to SQL and schema constraints—it does not automatically mean omitting a field or condition.
 
-## 6. Một đơn vị công việc có commit và rollback rõ ràng
+## 6. A unit of work with explicit commit and rollback
 
-Ví dụ MyBatis thuần với transaction JDBC, không auto-commit:
+Plain MyBatis example with JDBC transaction, non-auto-commit:
 
 ```java
 import java.util.Map;
@@ -250,36 +250,36 @@ public Long createAndSetDisplayName(
 }
 ```
 
-Đây là ví dụ minh họa hai statement cùng một đơn vị công việc. Trong nghiệp vụ thật, nếu đã biết ngay tên cuối cùng và không cần bước trung gian, có thể ghi đúng dữ liệu ngay từ INSERT thay vì thêm một UPDATE không cần thiết.
+This example illustrates two statements in the same unit of work. In real business logic, if the final name is already known and no intermediate step is needed, write the right data directly in the INSERT instead of adding an unnecessary UPDATE.
 
-Các điểm chính của phạm vi trên:
+Key points of the scope above:
 
-1. Phiên mở với auto-commit false.
-2. Cả hai statement dùng cùng phiên và transaction tương ứng.
-3. Ứng dụng kiểm tra hợp đồng số hàng tác động.
-4. Commit chỉ xảy ra sau khi các bước thành công.
-5. Runtime exception dẫn tới rollback rõ ràng.
-6. Phiên được đóng bằng `try-with-resources`.
+1. The session is opened with auto-commit false.
+2. Both statements use the same session and its transaction.
+3. The application checks the affected row count contract.
+4. Commit occurs only after all steps succeed.
+5. A runtime exception leads to an explicit rollback.
+6. The session is closed via `try-with-resources`.
 
-Đóng phiên không thay thế quyết định commit của nghiệp vụ. Với MyBatis JDBC thông thường, thay đổi chưa commit được xử lý theo cơ chế rollback khi đóng, nhưng ứng dụng nên thể hiện đường hoàn thành và đường thất bại rõ ràng.
+Closing the session does not replace the business commit decision. In standard JDBC MyBatis, uncommitted changes are handled by rollback on close, but the application should make both completion and failure paths explicit.
 
-## 7. Diễn giải kết quả UPDATE và DELETE
+## 7. Interpreting UPDATE and DELETE results
 
-Một statement có điều kiện khóa chính thường tác động tối đa một hàng. Ứng dụng có thể coi:
+A statement with a primary key condition normally affects at most one row. The application can treat:
 
-- 1 là thành công theo hợp đồng.
-- 0 là không có hàng phù hợp hoặc một trạng thái cần xử lý riêng.
-- Nhiều hơn 1 là vi phạm giả định nếu câu lệnh được thiết kế cho một bản ghi.
+- 1 as success per contract.
+- 0 as no matching row or a state requiring special handling.
+- Greater than 1 as a violated assumption if the command was designed for a single record.
 
-Tuy nhiên, với UPDATE, cách đếm hàng phù hợp hay hàng thực sự thay đổi có thể phụ thuộc hệ quản trị và cấu hình driver. Cập nhật một giá trị bằng chính giá trị hiện tại cần được kiểm chứng trước khi suy ra `0` luôn là ID không tồn tại.
+However, with UPDATE, whether matched rows or actually changed rows are counted can depend on the DBMS and driver configuration. Updating a value to the exact same current value must be verified before concluding `0` always means a non-existent ID.
 
-Với DELETE, không có hàng phù hợp có thể được API coi là thành công idempotent hoặc là không tìm thấy. MyBatis chỉ trả kết quả thực thi; cách diễn giải thuộc hợp đồng của ứng dụng.
+With DELETE, having no matching row may be treated by the API as idempotent success or as not found. MyBatis only returns the execution result; interpretation belongs to the application contract.
 
-Lỗi ràng buộc như trùng email thường gây exception, không phải trả về số hàng bằng 0. Phân biệt statement không thể hoàn thành với statement hoàn thành nhưng không có hàng phù hợp.
+Constraint errors such as duplicate email usually throw an exception rather than returning 0 rows. Distinguish a statement that could not complete from a statement that completed with no matching rows.
 
-## 8. Cập nhật có expected version qua API phiên
+## 8. Updating with an expected version via the session API
 
-API trực tiếp vẫn dùng được optimistic locking nếu SQL có điều kiện cần thiết. Giả sử schema đã bổ sung cột `version` với giá trị hợp lệ:
+The direct API still supports optimistic locking if SQL has the required condition. Assume the schema has added a `version` column with valid values:
 
 ```xml
 <update id="updateWithVersion">
@@ -291,7 +291,7 @@ API trực tiếp vẫn dùng được optimistic locking nếu SQL có điều 
 </update>
 ```
 
-Lời gọi:
+Call:
 
 ```java
 int rows = session.update(
@@ -306,21 +306,21 @@ if (rows != 1) {
 }
 ```
 
-MyBatis không tự thêm điều kiện version từ tên key trong map. Nó cũng không tự cập nhật một object Java đang giữ snapshot version cũ.
+MyBatis does not automatically add a version condition from a map key name. Nor does it automatically update a Java object holding an old version snapshot.
 
-Khi dùng chính sách version, các đường ghi khác cũng phải tuân thủ việc tăng hoặc kiểm tra version phù hợp. Phương thức `updateDisplayName` cơ bản ở phần trước chỉ minh họa API; không giữ một đường ghi bỏ qua version nếu nó phá hợp đồng đồng thời của mô hình.
+When using a versioning policy, other write paths must also follow proper version incrementing or checking. The basic `updateDisplayName` method in the earlier section only illustrates the API; do not keep a write path that bypasses version if it breaks the model's concurrency contract.
 
-## 9. Statement ID là hợp đồng lúc chạy
+## 9. Statement IDs are a runtime contract
 
-Cách gọi trực tiếp dùng chuỗi:
+Direct calls use strings:
 
 ```java
 session.update("account.commands.updateDisplayName", values);
 ```
 
-Nếu đổi namespace hoặc ID trong XML nhưng không sửa caller, compiler Java có thể vẫn thành công. Lỗi chỉ xuất hiện khi MyBatis tìm statement.
+If you rename the namespace or ID in XML without updating the caller, the Java compiler will still succeed. The error only surfaces when MyBatis looks up the statement.
 
-Có thể tập trung các ID thường dùng vào hằng số:
+Commonly used IDs can be centralized into constants:
 
 ```java
 private static final String INSERT_ACCOUNT = "account.commands.insert";
@@ -328,15 +328,15 @@ private static final String UPDATE_NAME = "account.commands.updateDisplayName";
 private static final String DELETE_ACCOUNT = "account.commands.deleteById";
 ```
 
-Hằng số giảm lỗi gõ lặp lại, nhưng không tự kiểm chứng XML. Kiểm thử tích hợp hoặc kiểm tra cấu hình vẫn cần thiết.
+Constants reduce typo repetition, but they do not verify XML on their own. Integration tests or configuration checks remain necessary.
 
-Nếu dự án có nhiều nơi gọi cùng các statement và cần hợp đồng có kiểu tốt hơn, Mapper interface thường dễ refactor hơn. Direct API và Mapper interface đều dùng mapped statement bên dưới; không có ưu thế hiệu năng tự động chỉ từ việc gọi qua chuỗi.
+If a project has many callers for the same statements and needs a stronger typed contract, a Mapper interface is usually easier to refactor. Both the direct API and Mapper interfaces use mapped statements underneath; there is no automatic performance advantage merely from calling via strings.
 
-Luôn chọn phương thức API phù hợp với loại statement để người đọc hiểu ý định. Không dựa vào chi tiết triển khai nội bộ để gọi nhầm `delete` cho một statement INSERT rồi coi đó là một hợp đồng thiết kế.
+Always choose the API method matching the statement type so readers understand the intent. Do not rely on internal implementation details to call `delete` for an INSERT statement and treat that as a design contract.
 
-## 10. Batch executor thay đổi cách đọc giá trị trả về
+## 10. Batch executor changes how return values are read
 
-Với `ExecutorType.BATCH`, các lời gọi ghi có thể chỉ đưa statement vào batch:
+With `ExecutorType.BATCH`, write calls may only queue statements into a batch:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(
@@ -347,7 +347,7 @@ try (SqlSession session = sqlSessionFactory.openSession(
         }
 
         List<BatchResult> results = session.flushStatements();
-        // Kiểm tra kết quả batch theo hợp đồng JDBC và ứng dụng.
+        // Check batch results per JDBC and application contract.
         session.commit();
     } catch (RuntimeException failure) {
         session.rollback();
@@ -356,7 +356,7 @@ try (SqlSession session = sqlSessionFactory.openSession(
 }
 ```
 
-Các import liên quan:
+Relevant imports:
 
 ```java
 import java.util.List;
@@ -364,63 +364,63 @@ import org.apache.ibatis.executor.BatchResult;
 import org.apache.ibatis.session.ExecutorType;
 ```
 
-Không viết kiểm tra `session.insert(...) == 1` ngay ở từng vòng lặp trong batch rồi coi đó là kết quả cuối cùng. Giá trị trả ngay có thể là một giá trị nội bộ thể hiện statement đã được xếp vào batch.
+Do not write a check like `session.insert(...) == 1` inside each loop iteration in batch mode and treat it as the final result. The immediate return value can be an internal sentinel indicating the statement was queued into the batch.
 
-Khi flush:
+On flush:
 
-- Statement đang chờ được gửi đi theo cơ chế batch.
-- Có thể xuất hiện lỗi ràng buộc hoặc lỗi JDBC tại thời điểm này.
-- `BatchResult.getUpdateCounts()` cung cấp các kết quả đếm do driver trả về.
-- Một số phần tử có thể là mã JDBC như `Statement.SUCCESS_NO_INFO`, không phải số đếm cụ thể.
-- Generated keys có thể được gán sau khi batch thực thi.
+- Queued statements are sent according to the batch mechanism.
+- Constraint errors or JDBC errors may appear at this time.
+- `BatchResult.getUpdateCounts()` provides the counts returned by the driver.
+- Some elements may be JDBC codes such as `Statement.SUCCESS_NO_INFO`, not specific counts.
+- Generated keys may be assigned after the batch executes.
 
-Flush không đồng nghĩa commit. Các statement đã flush vẫn thuộc giao dịch chưa commit nếu session đang quản lý transaction JDBC không auto-commit.
+Flush does not mean commit. Flushed statements still belong to an uncommitted transaction if the session is managing a non-auto-commit JDBC transaction.
 
-## 11. Cache và trạng thái phiên sau câu ghi
+## 11. Cache and session state after a write statement
 
-Các thao tác ghi làm sạch local cache theo cơ chế executor của MyBatis. Chính sách flush cache của mapped statement còn ảnh hưởng cache theo phạm vi cấu hình.
+Write operations clear the local cache per MyBatis's executor mechanism. The flush cache policy of a mapped statement also affects caches according to configured scope.
 
-Không suy ra mọi cache trong ứng dụng đều được xóa. Nếu statement ghi nằm ở namespace `account.commands`, còn statement đọc có second-level cache ở một namespace khác, cần thiết kế việc chia sẻ hoặc làm mất hiệu lực cache phù hợp. Cache ở Redis hoặc ở tầng service cũng không tự đồng bộ chỉ vì gọi `session.update`.
+Do not infer that every cache in the application is cleared. If write statements are in namespace `account.commands` while read statements have a second-level cache in another namespace, design appropriate cache sharing or invalidation. Caches in Redis or at the service layer are not automatically synchronized just by calling `session.update`.
 
-Commit và rollback hoàn thành trạng thái giao dịch, nhưng không tự phục hồi object Java:
+Commit and rollback finalize transaction state, but they do not automatically revert Java objects:
 
 ```text
-INSERT gán account.id
-sau đó transaction rollback
-account.id trong bộ nhớ vẫn có thể giữ giá trị đã gán
+INSERT assigns account.id
+then the transaction rolls back
+account.id in memory may still retain the assigned value
 ```
 
-Sau thất bại, không dùng object đó như bằng chứng hàng đã tồn tại. Có thể cần tạo command mới hoặc đọc lại dữ liệu theo nghiệp vụ.
+After a failure, do not use that object as proof that the row exists. You may need to create a new command or re-read data according to business logic.
 
-## 12. Khi dùng MyBatis-Spring
+## 12. When using MyBatis-Spring
 
-Nếu ứng dụng dùng mapper được inject hoặc `SqlSessionTemplate`, giao dịch thường do Spring điều phối. Service dùng `@Transactional` và để hạ tầng quản lý session.
+If the application uses injected mappers or `SqlSessionTemplate`, transactions are typically coordinated by Spring. Services use `@Transactional` and let the infrastructure manage sessions.
 
-`SqlSessionTemplate` có các phương thức của API session để thực thi statement, nhưng không nên tự gọi `commit`, `rollback` hoặc `close` như với raw session do ứng dụng mở. Đây là khác biệt về quyền sở hữu tài nguyên và giao dịch, không phải khác biệt về nội dung SQL.
+`SqlSessionTemplate` exposes the session API methods for executing statements, but you should not manually call `commit`, `rollback`, or `close` as with an application-opened raw session. This is a difference in resource and transaction ownership, not a difference in SQL content.
 
-Không mở raw `SqlSession` trong một service rồi mặc định nó tham gia transaction Spring hiện tại chỉ vì dùng chung DataSource. Chọn một cơ chế quản lý nhất quán cho đơn vị công việc và kiểm thử rollback qua đường gọi thật.
+Do not open a raw `SqlSession` inside a service and assume it joins the current Spring transaction just because it shares the same `DataSource`. Choose a consistent management mechanism for the unit of work and test rollback through the real call path.
 
-## 13. Kiểm thử trực tiếp các ranh giới API
+## 13. Directly testing API boundaries
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| Statement ID đúng | Factory đã tải đúng namespace và ID |
-| ID sai hoặc tài nguyên thiếu | Lỗi cấu hình được phát hiện trong kiểm thử |
-| INSERT hợp lệ | Có đúng hàng, thuộc tính đúng và generated key được gán |
-| INSERT trùng email | Có exception và giao dịch không lưu một phần ngoài hợp đồng |
-| UPDATE đúng ID | Chỉ hàng mục tiêu thay đổi |
-| UPDATE giá trị không đổi | Diễn giải số hàng tác động đúng với driver |
-| DELETE không có hàng | Kết quả phù hợp quy tắc idempotency hoặc không tìm thấy |
-| Hai thao tác, thao tác sau lỗi | Thao tác trước được rollback |
-| Expected version cũ | Không ghi đè dữ liệu mới |
-| Batch | Lỗi và kết quả được kiểm tra tại flush hoặc commit |
+| Valid statement ID | Factory loaded the right namespace and ID |
+| Wrong ID or missing resource | Configuration errors are caught in tests |
+| Valid INSERT | Correct row exists, properties match, and generated key is assigned |
+| Duplicate email INSERT | Exception is thrown and transaction saves no partial data outside the contract |
+| UPDATE valid ID | Only the target row changes |
+| UPDATE unchanged value | Row count interpretation matches the driver |
+| DELETE missing row | Result matches idempotency or not-found rules |
+| Two operations, second fails | First operation is rolled back |
+| Stale expected version | Does not overwrite newer data |
+| Batch | Errors and results are checked at flush or commit |
 
-Kiểm tra commit từ một connection hoặc transaction quan sát độc lập khi phù hợp. Đọc lại bằng chính session chưa commit không chứng minh thay đổi đã được lưu bền theo hợp đồng giao dịch.
+Verify commits from an independent observing connection or transaction where appropriate. Re-reading from the same uncommitted session does not prove changes were persisted per the transaction contract.
 
-Các kiểm thử cần dùng statement thật. Mock `SqlSession` trả 1 có thể kiểm tra nhánh service nhưng không xác nhận XML bind được, generated keys hoạt động hoặc câu UPDATE có điều kiện đúng.
+Tests should use real statements. Mocking `SqlSession` to return 1 can test service branches, but cannot verify that XML binds properly, generated keys work, or conditional UPDATE SQL is correct.
 
-## 14. Những điểm cần nhớ
+## 14. Key takeaways
 
-Direct API của `SqlSession` thực thi mapped statement qua ID và một object tham số gốc. Với JavaBean, placeholder đi theo thuộc tính; với map, placeholder đi theo khóa. Tên biến ở caller không tự tạo wrapper như `@Param` trên Mapper interface.
+The `SqlSession` direct API executes mapped statements by ID and a root parameter object. For JavaBeans, placeholders follow properties; for maps, placeholders follow keys. Caller variable names do not automatically create wrappers like `@Param` on Mapper interfaces.
 
-Phân biệt số hàng tác động với generated key, đặt commit và rollback theo đơn vị công việc và xử lý batch theo thời điểm flush. Giữ statement ID, cấu trúc tham số, cache và vòng đời session trong cùng một hợp đồng được kiểm thử sẽ giúp cách gọi trực tiếp vừa rõ ràng vừa đáng tin cậy.
+Distinguish affected row count from generated keys, place commit and rollback around the unit of work, and handle batch results at flush time. Keeping statement IDs, parameter structures, caches, and session lifecycles within a single tested contract keeps direct calls both clear and reliable.

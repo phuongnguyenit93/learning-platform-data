@@ -1,12 +1,12 @@
-# Đăng ký thực thể, package và các nguồn siêu dữ liệu trong JPA/Hibernate
+# Entity Registration, Packages, and Metadata Sources in JPA/Hibernate
 
-Khi khởi động ứng dụng dùng JPA/Hibernate, việc có các lớp Java gắn `@Entity` mới chỉ là một phần của cấu hình. Bộ quản lý persistence cần **biết những lớp nào tham gia mô hình dữ liệu**, đọc **siêu dữ liệu ánh xạ** từ annotation hoặc XML, xác định quan hệ giữa các lớp rồi xây dựng bộ máy làm việc với cơ sở dữ liệu.
+When starting an application that uses JPA/Hibernate, having Java classes annotated with `@Entity` is only part of the configuration. The persistence layer needs to **know which classes participate in the data model**, read **mapping metadata** from annotations or XML, resolve associations between classes, and then build the machinery to interact with the database.
 
-Bài học này tập trung vào ba câu hỏi: **đăng ký thực thể bằng cách nào**, **package có vai trò gì trong việc tìm và tổ chức thực thể**, và **Hibernate/JPA lấy siêu dữ liệu ánh xạ từ những nguồn nào**. Ví dụ dùng Jakarta Persistence cùng Hibernate ORM, phù hợp các dự án Java hiện đại sử dụng namespace `jakarta.persistence`; những dự án cũ có thể vẫn dùng `javax.persistence`.
+This lesson focuses on three questions: **how entities are registered**, **what role packages play in finding and organizing entities**, and **from which sources Hibernate/JPA obtains mapping metadata**. The examples use Jakarta Persistence with Hibernate ORM, suitable for modern Java projects using the `jakarta.persistence` namespace; older projects may still use `javax.persistence`.
 
-## 1. Đăng ký thực thể nghĩa là gì?
+## 1. What Does Entity Registration Mean?
 
-Một **thực thể (entity)** là lớp có định danh và được persistence provider quản lý theo ánh xạ quan hệ. Chẳng hạn:
+An **entity** is a class with an identifier that is managed by a persistence provider according to a relational mapping. For example:
 
 ~~~java
 package com.example.shop.domain;
@@ -27,7 +27,7 @@ public class Customer {
     private String name;
 
     protected Customer() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public Customer(String name) {
@@ -44,47 +44,47 @@ public class Customer {
 }
 ~~~
 
-Các annotation mô tả rằng `Customer` là một entity, bảng tương ứng là `customers`, trường `id` làm khóa chính và dùng cơ chế sinh khóa identity. Tuy nhiên, **có annotation không đồng nghĩa lớp đã được đưa vào persistence unit**. Hibernate chỉ quản lý entity khi nó được tìm thấy qua cách đăng ký hoặc cơ chế khám phá lớp phù hợp với môi trường khởi động.
+The annotations declare that `Customer` is an entity, its corresponding table is `customers`, the `id` field is the primary key, and it uses identity key generation. However, **having annotations does not mean the class is included in the persistence unit**. Hibernate only manages an entity when it is located through registration or a class-discovery mechanism appropriate to the bootstrap environment.
 
-Có thể tách hai thao tác:
+We can separate two steps:
 
-1. **Khai báo ánh xạ:** xác định `Customer` là entity, tên bảng, khóa chính, cột, quan hệ… thông qua annotation, XML hoặc API metadata.
-2. **Đưa ánh xạ vào cấu hình chạy:** khai báo rõ lớp hoặc cho phép framework/provider khám phá, để nó tham gia mô hình persistence được xây dựng khi khởi động.
+1. **Declaring the mapping:** specifying that `Customer` is an entity, its table name, primary key, columns, associations, and so on via annotations, XML, or metadata APIs.
+2. **Including the mapping in the runtime configuration:** explicitly listing the class or enabling framework/provider discovery so it participates in the persistence model built at startup.
 
-Nếu thiếu bước hai, thao tác như `entityManager.persist(customer)` có thể thất bại với lỗi entity không được quản lý, dù trên lớp vẫn có `@Entity`.
+If step two is missing, operations like `entityManager.persist(customer)` can fail with an unmanaged entity error, even though `@Entity` is on the class.
 
-## 2. Từ mã nguồn đến mô hình metadata lúc khởi động
+## 2. From Source Code to the Metadata Model at Startup
 
-Hibernate không phân tích lại mọi annotation mỗi lần chạy SQL. Khi tạo `EntityManagerFactory` hoặc `SessionFactory`, nó thu thập cấu hình và metadata, giải quyết các ánh xạ liên quan, kiểm tra các điều kiện cần thiết rồi dựng mô hình dùng chung.
+Hibernate does not re-parse every annotation each time it runs SQL. When creating an `EntityManagerFactory` or `SessionFactory`, it gathers configuration and metadata, resolves related mappings, validates required constraints, and builds a shared model.
 
 ~~~mermaid
 flowchart TD
-    A["Các lớp Java và annotation"] --> D["Thu thập nguồn metadata"]
-    B["XML: orm.xml hoặc mapping của Hibernate"] --> D
-    C["Khai báo lớp, package và cấu hình bootstrap"] --> D
-    D --> E["Xây dựng mô hình entity và quan hệ"]
+    A["Java classes and annotations"] --> D["Gather metadata sources"]
+    B["XML: orm.xml or Hibernate mappings"] --> D
+    C["Class declarations, packages, and bootstrap config"] --> D
+    D --> E["Build entity and relationship model"]
     E --> F["EntityManagerFactory / SessionFactory"]
-    F --> G["EntityManager / Session xử lý dữ liệu"]
+    F --> G["EntityManager / Session handles data"]
 ~~~
 
-Cần phân biệt:
+Important distinctions:
 
-| Thuật ngữ | Vai trò |
+| Term | Role |
 | --- | --- |
-| `@Entity`, `@Id`, `@Column`, `@ManyToOne` | Mô tả ánh xạ trong mã Java |
-| `persistence.xml` | Định nghĩa persistence unit JPA, có thể liệt kê lớp, file mapping và cấu hình provider |
-| `orm.xml` | Nguồn ánh xạ XML chuẩn Jakarta Persistence |
-| `hibernate.cfg.xml` | Cấu hình bootstrap Hibernate native; có thể khai báo các nguồn mapping |
-| `*.hbm.xml` | Định dạng XML mapping riêng của Hibernate, thường gặp trong dự án cũ |
-| `MetadataSources` | API Hibernate gom các nguồn metadata khi bootstrap native |
-| `Metadata` | Mô hình ánh xạ đã tổng hợp trong cơ chế bootstrap Hibernate |
-| `EntityManagerFactory` / `SessionFactory` | Factory được tạo từ cấu hình và metadata, phục vụ nhiều phiên làm việc |
+| `@Entity`, `@Id`, `@Column`, `@ManyToOne` | Describe mappings in Java code |
+| `persistence.xml` | Defines a JPA persistence unit; can list classes, mapping files, and provider config |
+| `orm.xml` | Standard Jakarta Persistence XML mapping source |
+| `hibernate.cfg.xml` | Native Hibernate bootstrap config; can declare mapping sources |
+| `*.hbm.xml` | Hibernate-specific XML mapping format, common in legacy projects |
+| `MetadataSources` | Hibernate API collecting metadata sources during native bootstrap |
+| `Metadata` | Aggregated mapping model in Hibernate's bootstrap mechanism |
+| `EntityManagerFactory` / `SessionFactory` | Factory built from config and metadata, serving many sessions |
 
-**Metadata không phải dữ liệu nghiệp vụ.** Nó là phần mô tả cách lớp Java liên hệ với bảng/cột/khóa/quan hệ SQL. Ví dụ, “`Customer` dùng bảng `customers`” là metadata; “khách hàng có `id=12`, `name='An'`” là dữ liệu.
+**Metadata is not business data.** It describes how Java classes relate to SQL tables/columns/keys/relationships. For instance, "`Customer` maps to table `customers`" is metadata; "customer with `id=12`, `name='An'`" is data.
 
-## 3. Ví dụ xuyên suốt và cấu trúc package
+## 3. Running Example and Package Structure
 
-Giả sử dự án lưu khách hàng và đơn đặt hàng:
+Suppose a project stores customers and purchase orders:
 
 ~~~text
 src/
@@ -105,7 +105,7 @@ src/
         legacy-orm.xml
 ~~~
 
-Lớp đơn hàng tham chiếu `Customer`:
+The purchase order class references `Customer`:
 
 ~~~java
 package com.example.shop.domain;
@@ -139,21 +139,21 @@ public class PurchaseOrder {
 }
 ~~~
 
-Để một `PurchaseOrder` hoạt động đúng, mô hình metadata cũng cần biết `Customer` là kiểu entity được tham chiếu. Nếu chỉ đăng ký một phía mà bỏ lớp entity phía còn lại, quá trình xây dựng metadata có thể báo lỗi ánh xạ quan hệ.
+For `PurchaseOrder` to work properly, the metadata model must also know that `Customer` is a referenced entity type. If only one side is registered while the other entity class is omitted, building metadata can fail with an association mapping error.
 
-Trong Java, **package** như `com.example.shop.domain` có nhiệm vụ tổ chức tên lớp, tránh đụng tên và định vị class trên classpath. Package tự nó **không phải bảng**, không phải entity và không nhất thiết là “đơn vị quét” của mọi cấu hình ORM. Cách ứng dụng xử lý package phụ thuộc cơ chế bootstrap.
+In Java, a **package** such as `com.example.shop.domain` serves to organize class names, avoid name collisions, and locate classes on the classpath. A package itself **is not a table**, is not an entity, and is not necessarily a "unit of scanning" across every ORM configuration. How the application treats packages depends on the bootstrap mechanism.
 
-## 4. Đăng ký tường minh qua `persistence.xml` của JPA
+## 4. Explicit Registration via JPA `persistence.xml`
 
-Với cấu hình Jakarta Persistence truyền thống, file `META-INF/persistence.xml` chứa một hoặc nhiều **persistence unit**. Mỗi unit là một cấu hình độc lập gồm provider, các lớp được quản lý, nguồn mapping và thuộc tính kết nối hoặc hành vi.
+In traditional Jakarta Persistence configuration, `META-INF/persistence.xml` contains one or more **persistence units**. Each unit is an independent configuration specifying the provider, managed classes, mapping sources, and connection or behavior properties.
 
-Đường dẫn trong dự án Maven/Gradle thông thường:
+Typical path in a Maven/Gradle project:
 
 ~~~text
 src/main/resources/META-INF/persistence.xml
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -192,21 +192,21 @@ Ví dụ:
 </persistence>
 ~~~
 
-Ví dụ cố ý không đặt mật khẩu trong XML: khi triển khai thực tế, giá trị nhạy cảm nên lấy từ môi trường hoặc hệ thống quản lý bí mật và truyền qua cấu hình runtime. `validate` yêu cầu bảng đã tồn tại với cấu trúc phù hợp; nếu chưa có schema, cần tạo bằng migration hoặc công cụ quản lý lược đồ trước khi chạy ví dụ.
+The example intentionally omits a password in XML: in real deployments, sensitive values should come from the environment or a secret manager and be passed through runtime configuration. `validate` requires the tables to already exist with matching structure; if the schema is not present yet, create it via migrations or a schema management tool before running the example.
 
-Ý nghĩa các thành phần:
+Meaning of the elements:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| `name="shopPU"` | Tên để ứng dụng chọn persistence unit lúc bootstrap |
-| `transaction-type="RESOURCE_LOCAL"` | Transaction do ứng dụng quản lý bằng `EntityTransaction` trong ví dụ Java SE |
-| `<provider>` | Chọn Hibernate làm triển khai Jakarta Persistence |
-| `<class>...Customer</class>` | Đăng ký tường minh lớp `Customer` |
-| `<class>...PurchaseOrder</class>` | Đăng ký tường minh lớp `PurchaseOrder` |
-| `<exclude-unlisted-classes>true</exclude-unlisted-classes>` | Không đưa các lớp chưa liệt kê vào unit chỉ vì chúng được tìm thấy qua cơ chế scan của unit |
-| `<properties>` | Thuộc tính JDBC và cấu hình riêng của provider |
+| `name="shopPU"` | Name used by the application to select the persistence unit at bootstrap |
+| `transaction-type="RESOURCE_LOCAL"` | Transactions managed by the application using `EntityTransaction` in Java SE examples |
+| `<provider>` | Selects Hibernate as the Jakarta Persistence implementation |
+| `<class>...Customer</class>` | Explicitly registers the `Customer` class |
+| `<class>...PurchaseOrder</class>` | Explicitly registers the `PurchaseOrder` class |
+| `<exclude-unlisted-classes>true</exclude-unlisted-classes>` | Prevents unlisted classes from being added to the unit merely because unit scanning finds them |
+| `<properties>` | JDBC properties and provider-specific configuration |
 
-Để mở unit này:
+To open this unit:
 
 ~~~java
 import jakarta.persistence.EntityManagerFactory;
@@ -218,7 +218,7 @@ public class Main {
             Persistence.createEntityManagerFactory("shopPU");
 
         try {
-            // Tạo EntityManager và thao tác với entity ở đây.
+            // Create EntityManager and work with entities here.
         } finally {
             emf.close();
         }
@@ -226,43 +226,43 @@ public class Main {
 }
 ~~~
 
-Lời gọi `createEntityManagerFactory("shopPU")` tìm unit theo **tên**, đọc cấu hình và dùng provider phù hợp để dựng factory. Tên không khớp, file không nằm trên classpath hoặc thiếu provider đều có thể khiến bootstrap thất bại.
+Calling `createEntityManagerFactory("shopPU")` looks up the unit by **name**, reads its configuration, and uses the matching provider to build the factory. Mismatched names, a file missing from the classpath, or a missing provider can cause bootstrap to fail.
 
-### Khi nào nên liệt kê `<class>`?
+### When Should `<class>` Be Listed Explicitly?
 
-Liệt kê tường minh giúp:
+Explicit listing helps to:
 
-- Kiểm soát chính xác lớp tham gia một persistence unit.
-- Tránh phụ thuộc vào việc ứng dụng có hỗ trợ quét classpath hay không.
-- Phù hợp chương trình Java SE nhỏ, công cụ dòng lệnh và các unit cần tách rõ phạm vi.
-- Dễ nhận ra lớp nào bị thiếu khi đổi module hoặc package.
+- Control precisely which classes participate in a persistence unit.
+- Avoid depending on whether the runtime environment supports classpath scanning.
+- Fit small Java SE programs, CLI tools, and units needing strict boundaries.
+- Spot missing classes easily when refactoring modules or packages.
 
-Đổi lại, mỗi khi thêm entity mới, người phát triển phải cập nhật danh sách. Nếu có nhiều module hoặc hàng trăm entity, framework có thể hỗ trợ cơ chế khám phá thuận tiện hơn.
+On the other hand, whenever a new entity is added, developers must update the list. In projects with many modules or hundreds of entities, frameworks can provide more convenient discovery mechanisms.
 
-## 5. Khám phá entity bằng package: đừng nhầm các cơ chế
+## 5. Package-Based Entity Discovery: Do Not Confuse the Mechanisms
 
-Có ba cách thường bị gọi chung là “quét package”, nhưng chúng khác nhau.
+Three different mechanisms are often lumped together as "package scanning", yet they work differently.
 
-### 5.1. Quét lớp do môi trường JPA hoặc provider hỗ trợ
+### 5.1. Class Scanning Supported by the JPA Environment or Provider
 
-Một persistence provider có thể tìm các lớp được đánh dấu `@Entity`, `@Embeddable`, `@MappedSuperclass` và những thành phần mapping liên quan trong phạm vi deployment/persistence unit được quy định. Mức độ khám phá tự động phụ thuộc môi trường, cấu trúc archive và cấu hình.
+A persistence provider can discover classes annotated with `@Entity`, `@Embeddable`, `@MappedSuperclass`, and related mapping annotations within the defined deployment/persistence unit scope. The degree of automatic discovery depends on the environment, archive packaging, and configuration.
 
-Trong Java SE, **đăng ký tường minh các lớp bằng `<class>` là lựa chọn dễ dự đoán và có tính di động tốt**. Không nên mặc định rằng bất cứ entity nào nằm trên toàn bộ classpath cũng sẽ được Hibernate tự động tìm thấy.
+In Java SE, **explicitly listing classes with `<class>` is predictable and highly portable**. Do not assume that every entity anywhere on the classpath will automatically be discovered by Hibernate.
 
-Một vài thành phần của `persistence.xml` ảnh hưởng phạm vi này:
+Several `persistence.xml` elements affect this scope:
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 | --- | --- |
-| `<class>com.example.shop.domain.Customer</class>` | Chỉ định một managed persistence class |
-| `<mapping-file>META-INF/legacy-orm.xml</mapping-file>` | Thêm file ánh xạ XML chuẩn JPA |
-| `<jar-file>...jar</jar-file>` | Tham chiếu archive chứa các lớp persistent theo quy tắc đường dẫn của persistence unit |
-| `<exclude-unlisted-classes>true</exclude-unlisted-classes>` | Ngăn đưa các lớp chưa liệt kê vào unit chỉ do khám phá tự động trong phạm vi tương ứng |
+| `<class>com.example.shop.domain.Customer</class>` | Specifies a managed persistence class |
+| `<mapping-file>META-INF/legacy-orm.xml</mapping-file>` | Adds a standard JPA XML mapping file |
+| `<jar-file>...jar</jar-file>` | References an archive containing persistent classes per persistence unit path rules |
+| `<exclude-unlisted-classes>true</exclude-unlisted-classes>` | Prevents unlisted classes from being included via automatic scanning within that scope |
 
-Khi chia ứng dụng thành nhiều JAR, cần kiểm tra vị trí persistence unit và cách các JAR được đóng gói; không thể chỉ nhìn package name rồi kết luận provider đã tìm thấy lớp.
+When splitting an application across multiple JARs, verify the persistence unit location and how JARs are packaged; you cannot look at a package name alone and conclude the provider found the class.
 
-### 5.2. Quét entity trong Spring Boot
+### 5.2. Entity Scanning in Spring Boot
 
-Spring Boot thường tự cấu hình JPA và tìm entity trong package của ứng dụng cùng các package con. Ví dụ nếu lớp chính nằm tại `com.example.shop`, các entity trong `com.example.shop.domain` thường được phát hiện theo quy ước.
+Spring Boot normally auto-configures JPA and scans for entities in the application's package and its subpackages. For example, if the main class is in `com.example.shop`, entities in `com.example.shop.domain` are typically discovered by convention.
 
 ~~~java
 package com.example.shop;
@@ -278,7 +278,7 @@ public class ShopApplication {
 }
 ~~~
 
-Nếu entity nằm ngoài phạm vi mặc định, khai báo `@EntityScan`:
+If entities live outside the default scope, declare `@EntityScan`:
 
 ~~~java
 package com.example.shop;
@@ -297,41 +297,41 @@ public class ShopApplication {
 }
 ~~~
 
-`basePackageClasses = Customer.class` cho phép xác định package theo kiểu Java thay vì chuỗi đường dẫn dễ sai khi refactor. Nếu entity nằm ở nhiều package độc lập, có thể cung cấp nhiều marker classes hoặc khai báo `basePackages` phù hợp.
+`basePackageClasses = Customer.class` specifies the package in a type-safe Java way rather than fragile string paths during refactoring. If entities reside in multiple independent packages, you can supply multiple marker classes or declare `basePackages` as appropriate.
 
-Lưu ý phạm vi của các công cụ Spring:
+Note the scopes of Spring annotations:
 
-- `@EntityScan` kiểm soát vùng tìm **entity** cho cấu hình tự động của Spring Boot.
-- `@ComponentScan` hoặc `scanBasePackages` của `@SpringBootApplication` kiểm soát vùng tìm **Spring bean**.
-- `@EnableJpaRepositories`, khi cần dùng, kiểm soát vùng tìm **Spring Data repository**.
+- `@EntityScan` controls the **entity** scan scope for Spring Boot auto-configuration.
+- `@ComponentScan` or `@SpringBootApplication(scanBasePackages = ...)` controls the **Spring bean** scan scope.
+- `@EnableJpaRepositories`, when needed, controls the **Spring Data repository** scan scope.
 
-Ba loại tìm kiếm này có mục tiêu riêng. Đặt một bean trong component scan không làm lớp đó tự động trở thành JPA entity.
+These three scans serve distinct purposes. Placing a bean under component scan does not automatically make that class a JPA entity.
 
-### 5.3. `MetadataSources.addPackage(...)` trong Hibernate native
+### 5.3. `MetadataSources.addPackage(...)` in Native Hibernate
 
-Hibernate có API:
+Hibernate has the API:
 
 ~~~java
 sources.addPackage("com.example.shop.domain");
 ~~~
 
-Tên phương thức dễ khiến người mới hiểu rằng Hibernate sẽ tìm và đăng ký toàn bộ entity trong package. **Đó không phải mục đích chính của `addPackage`.** Phương thức này bổ sung metadata khai báo ở **mức package**, chẳng hạn annotation trong `package-info.java` được Hibernate hỗ trợ. Nó **không thay thế việc đăng ký class bằng `addAnnotatedClass`** và không hàm ý quét đệ quy mọi class con.
+The method name often misleads newcomers into thinking Hibernate will find and register every entity in the package. **That is not the primary purpose of `addPackage`.** This method adds metadata declared at the **package level**, such as annotations in `package-info.java` supported by Hibernate. It **does not replace registering classes via `addAnnotatedClass`** and does not imply recursive scanning of classes underneath.
 
-Vì vậy, với bootstrap native, một cách chỉ định rõ ràng là:
+Therefore, in native bootstrap, an explicit approach is:
 
 ~~~java
 sources.addAnnotatedClass(Customer.class);
 sources.addAnnotatedClass(PurchaseOrder.class);
 
-// Chỉ bổ sung khi thực sự dùng metadata ở mức package:
+// Only add when actually using package-level metadata:
 sources.addPackage("com.example.shop.domain");
 ~~~
 
-Phần sau sẽ minh họa cách tạo `sources` và factory đầy đủ.
+The next section shows how to build `sources` and a complete factory.
 
-## 6. Bootstrap Hibernate native bằng `MetadataSources`
+## 6. Native Hibernate Bootstrap with `MetadataSources`
 
-Ngoài `persistence.xml` và API JPA, Hibernate cung cấp API khởi tạo riêng. Đây là lựa chọn khi ứng dụng dùng `SessionFactory` trực tiếp hoặc cần kiểm soát danh sách nguồn mapping.
+Beyond `persistence.xml` and JPA APIs, Hibernate provides its own initialization API. This is the choice when an application uses `SessionFactory` directly or needs full control over the list of mapping sources.
 
 ~~~java
 import com.example.shop.domain.Customer;
@@ -364,26 +364,26 @@ public class HibernateBootstrap {
 }
 ~~~
 
-Đoạn mã giả định `hibernate.cfg.xml` là resource cấu hình hợp lệ có các thuộc tính cần thiết để kết nối database. Phía gọi chịu trách nhiệm **đóng `SessionFactory`** khi ứng dụng kết thúc. Nếu bootstrap lỗi, ví dụ đã hủy registry; khi đóng factory thành công, Hibernate quản lý vòng đời tài nguyên nó sở hữu.
+This snippet assumes `hibernate.cfg.xml` is a valid configuration resource containing required database connection properties. The caller is responsible for **closing `SessionFactory`** when the application stops. On bootstrap failure, the example destroys the registry; once the factory builds successfully, Hibernate manages the lifecycle of resources it owns.
 
-Diễn tiến bootstrap:
+Bootstrap progression:
 
-1. `StandardServiceRegistryBuilder` thiết lập dịch vụ cấu hình của Hibernate: kết nối, dialect, transaction và các dịch vụ khác.
-2. `MetadataSources` thu thập các lớp có annotation và các nguồn ánh xạ khác.
-3. `buildMetadata()` tổng hợp chúng thành mô hình entity, thuộc tính và quan hệ.
-4. `buildSessionFactory()` tạo factory dùng chung, từ đó có thể mở `Session` để thao tác dữ liệu.
+1. `StandardServiceRegistryBuilder` sets up Hibernate's configured services: connection, dialect, transactions, and others.
+2. `MetadataSources` collects annotated classes and other mapping sources.
+3. `buildMetadata()` synthesizes them into a model of entities, attributes, and relationships.
+4. `buildSessionFactory()` builds the shared factory, from which `Session` instances can be opened for data operations.
 
-Các phương thức đăng ký tiêu biểu:
+Typical registration methods:
 
-| Phương thức | Đăng ký gì? | Ghi chú |
+| Method | What It Registers | Notes |
 | --- | --- | --- |
-| `addAnnotatedClass(Customer.class)` | Một lớp Java có annotation mapping | Cách rõ nhất để thêm từng entity |
-| `addAnnotatedClassName("com.example.shop.domain.Customer")` | Lớp thông qua tên đầy đủ | Cần tên class chính xác trên classpath |
-| `addPackage("com.example.shop.domain")` | Metadata annotation ở mức package | Không tự quét tất cả entity trong package |
-| `addResource("mappings/legacy.hbm.xml")` | Một resource XML mapping trên classpath | Định dạng cần được Hibernate hỗ trợ |
-| `addFile(...)` | Mapping XML từ tệp trên hệ thống | Khác resource tải bằng classloader |
+| `addAnnotatedClass(Customer.class)` | A Java class with mapping annotations | Clearest way to add individual entities |
+| `addAnnotatedClassName("com.example.shop.domain.Customer")` | A class via its fully qualified name | Requires exact class name on classpath |
+| `addPackage("com.example.shop.domain")` | Package-level annotation metadata | Does not scan all entities in the package |
+| `addResource("mappings/legacy.hbm.xml")` | An XML mapping resource on the classpath | Format must be supported by Hibernate |
+| `addFile(...)` | XML mapping from a filesystem file | Different from classloader resource loading |
 
-Trong bootstrap native, có thể thêm nhiều nguồn trước khi gọi `buildMetadata()`:
+In native bootstrap, multiple sources can be added before calling `buildMetadata()`:
 
 ~~~java
 MetadataSources sources = new MetadataSources(registry);
@@ -391,22 +391,22 @@ MetadataSources sources = new MetadataSources(registry);
 sources.addAnnotatedClass(Customer.class);
 sources.addAnnotatedClass(PurchaseOrder.class);
 
-// Nếu dự án có mapping XML Hibernate phù hợp:
+// If the project has compatible Hibernate XML mappings:
 // sources.addResource("mappings/legacy.hbm.xml");
 
-// Nếu có annotation hợp lệ trong package-info.java:
+// If valid annotations exist in package-info.java:
 // sources.addPackage("com.example.shop.domain");
 
 Metadata metadata = sources.buildMetadata();
 ~~~
 
-Các API Hibernate native và các thuộc tính cấu hình riêng của Hibernate có thể thay đổi giữa các phiên bản lớn. Chúng là phần mở rộng của Hibernate; mã ứng dụng cần di động giữa các JPA provider nên ưu tiên API và cấu hình Jakarta Persistence.
+Native Hibernate APIs and Hibernate-specific configuration properties may change across major versions. They are Hibernate extensions; application code needing portability across JPA providers should prefer Jakarta Persistence APIs and configuration.
 
-## 7. Những nguồn siêu dữ liệu ánh xạ chủ yếu
+## 7. Primary Mapping Metadata Sources
 
-### 7.1. Annotation trên entity và thành phần liên quan
+### 7.1. Annotations on Entities and Related Types
 
-Nguồn phổ biến nhất là annotation ngay trong mã Java:
+The most common source is annotations directly in Java code:
 
 ~~~java
 @Entity
@@ -423,25 +423,25 @@ public class Customer {
 }
 ~~~
 
-Các annotation thường gặp:
+Common annotations:
 
-| Nhóm | Annotation tiêu biểu | Ý nghĩa |
+| Group | Typical Annotations | Meaning |
 | --- | --- | --- |
-| Loại đối tượng | `@Entity`, `@MappedSuperclass`, `@Embeddable` | Vai trò của kiểu Java trong mô hình persistence |
-| Định danh | `@Id`, `@EmbeddedId`, `@GeneratedValue` | Khóa chính và cơ chế sinh khóa |
-| Bảng, cột | `@Table`, `@Column`, `@AttributeOverride` | Tên và đặc điểm ánh xạ |
-| Quan hệ | `@ManyToOne`, `@OneToMany`, `@OneToOne`, `@ManyToMany`, `@JoinColumn` | Liên kết thực thể |
-| Chuyển đổi | `@Convert`, `@Converter`, `@Enumerated` | Chuyển đổi giá trị Java với cột SQL |
-| Truy vấn có tên | `@NamedQuery` | Định nghĩa truy vấn reusable |
-| Đặc thù Hibernate | Các annotation trong `org.hibernate.annotations` | Bổ sung khả năng ngoài chuẩn JPA |
+| Object kind | `@Entity`, `@MappedSuperclass`, `@Embeddable` | Role of the Java type in the persistence model |
+| Identifier | `@Id`, `@EmbeddedId`, `@GeneratedValue` | Primary key and key generation strategy |
+| Tables, columns | `@Table`, `@Column`, `@AttributeOverride` | Names and mapping attributes |
+| Associations | `@ManyToOne`, `@OneToMany`, `@OneToOne`, `@ManyToMany`, `@JoinColumn` | Entity relationships |
+| Conversion | `@Convert`, `@Converter`, `@Enumerated` | Converting between Java values and SQL columns |
+| Named queries | `@NamedQuery` | Defines reusable queries |
+| Hibernate-specific | Annotations in `org.hibernate.annotations` | Extends capabilities beyond the JPA standard |
 
-Không phải mọi lớp có annotation persistence đều tạo một bảng độc lập. `@Embeddable` mô tả giá trị nhúng; `@MappedSuperclass` chia sẻ ánh xạ cho lớp con; `@Converter` hỗ trợ chuyển đổi thuộc tính. Các loại này có thể được khám phá hoặc đăng ký theo ngữ cảnh, nhưng **không nên nhầm chúng với entity độc lập có `@Id` và vòng đời riêng**.
+Not every persistence-annotated class creates an independent table. `@Embeddable` describes embedded value objects; `@MappedSuperclass` shares mappings with subclasses; `@Converter` handles attribute conversion. These types may be discovered or registered in context, but **do not confuse them with standalone entities having an `@Id` and independent lifecycle**.
 
-### 7.2. XML chuẩn Jakarta Persistence: `orm.xml`
+### 7.2. Standard Jakarta Persistence XML: `orm.xml`
 
-Có thể mô tả ánh xạ bằng XML, hữu ích khi cần cấu hình ngoài mã nguồn Java hoặc giữ một mô hình domain ít phụ thuộc annotation JPA.
+Mappings can be described in XML, which is useful when externalizing configuration from Java source or keeping a domain model with minimal JPA annotation coupling.
 
-Ví dụ lớp Java chưa gắn `@Entity`:
+Example Java class without `@Entity`:
 
 ~~~java
 package com.example.shop.legacy;
@@ -486,71 +486,71 @@ File `src/main/resources/META-INF/legacy-orm.xml`:
 </entity-mappings>
 ~~~
 
-Đăng ký file từ `persistence.xml` bên trong `<persistence-unit>`:
+Register the file in `persistence.xml` inside `<persistence-unit>`:
 
 ~~~xml
 <mapping-file>META-INF/legacy-orm.xml</mapping-file>
 ~~~
 
-Khi ánh xạ XML đúng và file được load, provider có thể xem `LegacyProduct` là entity dù lớp không khai báo `@Entity`. Đây là ví dụ về **đăng ký ánh xạ thông qua nguồn metadata XML**.
+When the XML mapping is valid and loaded, the provider treats `LegacyProduct` as an entity even though the class does not declare `@Entity`. This is an example of **registering mappings via an XML metadata source**.
 
-Nếu sử dụng đồng thời annotation và `orm.xml`, quy tắc hợp nhất và ghi đè metadata do chuẩn Jakarta Persistence xác định. XML có thể được dùng để thay thế hoặc ghi đè một phần thông tin annotation; chế độ `metadata-complete` cho phép bỏ qua annotation trong phạm vi áp dụng theo quy tắc của descriptor. Việc thay đổi một ánh xạ phải xét **kết quả metadata cuối cùng**, không chỉ đọc riêng Java hay XML.
+When using annotations and `orm.xml` together, metadata merging and overriding rules are defined by the Jakarta Persistence specification. XML can replace or partially override annotations; `metadata-complete` mode ignores annotations within its scope according to descriptor rules. When changing a mapping, evaluate the **final merged metadata**, not just Java or XML in isolation.
 
-### 7.3. Hibernate XML mapping: `*.hbm.xml`
+### 7.3. Hibernate XML Mapping: `*.hbm.xml`
 
-Hibernate có định dạng mapping XML lịch sử, thường gặp trong ứng dụng dùng Hibernate trước khi JPA annotation phổ biến. Nó biểu diễn entity, thuộc tính và quan hệ theo cú pháp **riêng của Hibernate**. Một resource mapping dạng này có thể được đăng ký qua `MetadataSources.addResource(...)` hoặc khai báo trong cấu hình native tương ứng.
+Hibernate has a historical XML mapping format commonly seen in applications built before JPA annotations became standard. It expresses entities, properties, and associations using **Hibernate-specific** syntax. Such a mapping resource can be registered via `MetadataSources.addResource(...)` or declared in native configuration.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 MetadataSources sources = new MetadataSources(registry);
 sources.addResource("mappings/legacy.hbm.xml");
 ~~~
 
-File cần tồn tại trên classpath và có nội dung mapping hợp lệ với phiên bản Hibernate đang dùng. **`hbm.xml` và `orm.xml` không phải cùng định dạng**: không thể đổi tên file rồi giả định parser và quy tắc ánh xạ sẽ giống nhau. Khi nâng cấp Hibernate lớn, mapping legacy có thể cần điều chỉnh hoặc chuyển dần sang annotation/`orm.xml`.
+The file must exist on the classpath and contain valid mapping markup for the Hibernate version in use. **`hbm.xml` and `orm.xml` are not the same format**: you cannot rename the file and assume the parser and mapping rules match. During major Hibernate upgrades, legacy mappings may need adjustments or gradual migration to annotations/`orm.xml`.
 
-### 7.4. Metadata khai báo ở mức package
+### 7.4. Package-Level Metadata Declarations
 
-Java cho phép tạo file `package-info.java` để chứa annotation có đích áp dụng là `PACKAGE`, ví dụ:
+Java allows creating `package-info.java` to hold annotations targeting `PACKAGE`, for example:
 
 ~~~java
 @SomePackageLevelAnnotation
 package com.example.shop.domain;
 ~~~
 
-Đoạn trên chỉ minh họa cú pháp: `SomePackageLevelAnnotation` đại diện một annotation thực sự được định nghĩa và hỗ trợ ở cấp package, **không phải một annotation có sẵn của JPA/Hibernate**.
+The snippet above only illustrates syntax: `SomePackageLevelAnnotation` represents an actual annotation defined and supported at package level, **not a built-in JPA/Hibernate annotation**.
 
-Trong Hibernate, một số annotation đặc thù có thể được phép khai báo ở cấp package. Nếu dùng chúng với bootstrap native, `sources.addPackage("com.example.shop.domain")` bổ sung nguồn metadata package. Đây là lý do tên `addPackage` có mặt trong API.
+In Hibernate, certain Hibernate-specific annotations are permitted at package level. When using them with native bootstrap, `sources.addPackage("com.example.shop.domain")` adds the package metadata source. That is why `addPackage` exists in the API.
 
-Ba thao tác dễ nhầm:
+Three easily confused operations:
 
-- `@Entity` trên `Customer`: tuyên bố lớp là entity ở mức Java.
-- `addAnnotatedClass(Customer.class)`: đưa ánh xạ lớp đó vào quá trình bootstrap Hibernate native.
-- `addPackage("com.example.shop.domain")`: đưa **annotation ở cấp package** vào nguồn metadata; không phải lệnh tìm tất cả entity bên trong.
+- `@Entity` on `Customer`: declares the class as an entity at the Java level.
+- `addAnnotatedClass(Customer.class)`: brings that class's mapping into Hibernate native bootstrap.
+- `addPackage("com.example.shop.domain")`: brings **package-level annotations** into metadata sources; it is not a command to scan every entity inside.
 
-Không phải annotation nào cũng dùng được trong `package-info.java`: Java kiểm tra `@Target` của annotation khi biên dịch.
+Not every annotation can be placed in `package-info.java`: Java checks the annotation's `@Target` at compile time.
 
-## 8. `persistence.xml` và `hibernate.cfg.xml` khác nhau thế nào?
+## 8. How Do `persistence.xml` and `hibernate.cfg.xml` Differ?
 
-Cả hai có thể xuất hiện trong dự án Hibernate, nhưng thuộc **hai lối bootstrap**:
+Both can appear in Hibernate projects, yet they belong to **two different bootstrap paths**:
 
-| Khía cạnh | JPA với `persistence.xml` | Hibernate native với `hibernate.cfg.xml` |
+| Aspect | JPA with `persistence.xml` | Native Hibernate with `hibernate.cfg.xml` |
 | --- | --- | --- |
-| API khởi tạo | `Persistence.createEntityManagerFactory("shopPU")` | `StandardServiceRegistryBuilder` + `MetadataSources` + `buildSessionFactory()` |
-| Đơn vị cấu hình | `<persistence-unit>` | Cấu hình các dịch vụ Hibernate và mapping |
-| Đăng ký entity | `<class>`, `<mapping-file>`, khám phá theo môi trường | `addAnnotatedClass`, `addResource`, `<mapping ...>` trong cấu hình native |
-| Factory thường dùng | `EntityManagerFactory` | `SessionFactory` |
-| Mức phụ thuộc provider | API chuẩn JPA, có thể dùng thuộc tính riêng Hibernate | API trực tiếp của Hibernate |
+| Bootstrap API | `Persistence.createEntityManagerFactory("shopPU")` | `StandardServiceRegistryBuilder` + `MetadataSources` + `buildSessionFactory()` |
+| Configuration unit | `<persistence-unit>` | Configuration of Hibernate services and mappings |
+| Entity registration | `<class>`, `<mapping-file>`, environment scanning | `addAnnotatedClass`, `addResource`, `<mapping ...>` in native config |
+| Typical factory | `EntityManagerFactory` | `SessionFactory` |
+| Provider coupling | Standard JPA API, optional Hibernate properties | Direct Hibernate API |
 
-Một dự án Spring Boot dùng auto-configuration thường không cần tự tạo `persistence.xml` hoặc tự gọi `StandardServiceRegistryBuilder`. Cấu hình datasource, JPA và entity scan được Spring Boot xây dựng cho `EntityManagerFactory` theo quy ước/khai báo ứng dụng.
+A Spring Boot project using auto-configuration normally does not need `persistence.xml` or manual `StandardServiceRegistryBuilder` calls. Datasource, JPA, and entity scanning are assembled by Spring Boot for the `EntityManagerFactory` based on conventions/application configuration.
 
-Nên chọn **một đường bootstrap chủ đạo** cho một tập entity và datasource. Nếu vừa để framework tạo factory vừa tự tạo thêm một `SessionFactory` khác, ứng dụng có thể phát sinh hai ngữ cảnh metadata, hai pool hoặc cách quản lý transaction khác nhau nếu cấu hình thiếu nhất quán.
+Choose **one primary bootstrap path** for a given set of entities and datasource. If you both let a framework build a factory and manually create another `SessionFactory`, the application can end up with two metadata contexts, two pools, or inconsistent transaction handling.
 
-## 9. Phạm vi của persistence unit, module và package
+## 9. Scope of Persistence Units, Modules, and Packages
 
-Một persistence unit có tên, tập lớp được quản lý, mapping files và thuộc tính cấu hình riêng. Trong một ứng dụng, có thể có nhiều persistence unit để làm việc với các datasource hoặc mô hình độc lập. Cùng một class có thể xuất hiện trong nhiều unit với bối cảnh quản lý khác nhau, nhưng mỗi factory hoạt động theo metadata của unit mà nó được tạo từ đó.
+A persistence unit has its own name, managed classes, mapping files, and configuration properties. Within one application, there can be multiple persistence units to work with independent datasources or models. The same class can appear in multiple units under different management contexts, though each factory operates solely on the metadata of the unit from which it was created.
 
-Ví dụ:
+Example:
 
 ~~~text
 com.example.shop.customer.Customer
@@ -558,15 +558,15 @@ com.example.shop.order.PurchaseOrder
 com.example.shared.audit.AuditRecord
 ~~~
 
-Nếu chỉ quét `com.example.shop`, `AuditRecord` nằm ở nhánh `com.example.shared` có thể không được tìm thấy. Các cách xử lý tùy môi trường:
+If scanning only `com.example.shop`, `AuditRecord` under `com.example.shared` may not be found. Approaches depend on the environment:
 
-- Với JPA XML, liệt kê `com.example.shared.audit.AuditRecord` trong `<class>` hoặc cấu hình archive/mapping phù hợp.
-- Với Spring Boot, cấu hình `@EntityScan` bao gồm package tương ứng.
-- Với Hibernate native, gọi `addAnnotatedClass(AuditRecord.class)`.
+- In JPA XML, list `com.example.shared.audit.AuditRecord` in `<class>` or configure the appropriate archive/mapping.
+- In Spring Boot, configure `@EntityScan` to include the corresponding package.
+- In native Hibernate, call `addAnnotatedClass(AuditRecord.class)`.
 
-Ngược lại, đừng mở rộng phạm vi quét tới toàn bộ ứng dụng chỉ vì có một entity nằm ngoài vị trí ban đầu. Phạm vi entity rõ ràng giúp tránh đăng ký nhầm các lớp chỉ dành cho một module, tạo tên entity trùng hoặc kéo thêm bảng không mong muốn vào persistence unit.
+Conversely, do not broaden scanning to the entire application just because one entity sits outside the original location. Clear entity boundaries prevent accidentally registering classes meant for another module, causing duplicate entity names, or pulling unintended tables into a persistence unit.
 
-### Tên entity và tên bảng là hai khái niệm riêng
+### Entity Name and Table Name Are Two Distinct Concepts
 
 ~~~java
 @Entity(name = "CustomerRecord")
@@ -576,33 +576,33 @@ public class Customer {
 }
 ~~~
 
-- `CustomerRecord` là **tên entity** dùng trong JPQL, ví dụ `SELECT c FROM CustomerRecord c`.
-- `customers` là **tên bảng SQL**.
-- `com.example.shop.domain.Customer` là **tên class đầy đủ** để đăng ký bằng `<class>` hoặc `addAnnotatedClass`.
+- `CustomerRecord` is the **entity name** used in JPQL, e.g., `SELECT c FROM CustomerRecord c`.
+- `customers` is the **SQL table name**.
+- `com.example.shop.domain.Customer` is the **fully qualified class name** registered via `<class>` or `addAnnotatedClass`.
 
-Nếu có hai entity trùng tên entity trong một persistence unit, có thể xảy ra xung đột mapping. Chúng cũng có thể trùng tên class đơn giản nhưng khác package; khi ấy tên đầy đủ ở đăng ký class vẫn khác nhau, còn tên entity mặc định có thể vẫn va chạm.
+If two entities share the same entity name within one persistence unit, mapping conflicts can occur. Two classes can also share the same simple class name across different packages; their fully qualified class names differ during class registration, yet their default entity names can still collide.
 
-## 10. Từ đăng ký đến truy vấn: khi nào phát hiện sai cấu hình?
+## 10. From Registration to Querying: When Are Misconfigurations Detected?
 
-Quá trình khởi động có thể gặp lỗi ở những điểm khác nhau:
+Startup can fail at different points:
 
 ~~~text
-1. Nạp file cấu hình và classpath
+1. Load configuration files and classpath
        ↓
-2. Thu thập entity classes và mapping files
+2. Collect entity classes and mapping files
        ↓
-3. Đọc annotation/XML, tạo metadata
+3. Parse annotations/XML, build metadata
        ↓
-4. Kiểm tra liên kết và thông tin khóa/quan hệ
+4. Validate associations and key/relationship info
        ↓
-5. Tạo EntityManagerFactory / SessionFactory
+5. Build EntityManagerFactory / SessionFactory
        ↓
-6. Mở phiên làm việc, thực thi query/SQL
+6. Open session, execute queries/SQL
 ~~~
 
-Ví dụ `PurchaseOrder` tham chiếu `Customer` qua `@ManyToOne`. Nếu `PurchaseOrder` được đưa vào metadata nhưng `Customer` không phải entity đã đăng ký, Hibernate có thể phát hiện vấn đề ngay ở bước xây dựng metadata. Nếu entity đăng ký đầy đủ nhưng tên bảng thực tế sai, vấn đề có thể bộc lộ ở bước xác thực schema (nếu bật) hoặc khi truy vấn/ghi dữ liệu.
+For instance, `PurchaseOrder` references `Customer` via `@ManyToOne`. If `PurchaseOrder` is added to metadata while `Customer` is not a registered entity, Hibernate can catch the issue right at the metadata-building stage. If entities are fully registered but the actual table name is wrong, the problem may surface during schema validation (if enabled) or when querying/writing data.
 
-Để xem danh sách entity đã thực sự nằm trong factory JPA, dùng **JPA Metamodel**:
+To inspect which entities are actually registered in a JPA factory, use the **JPA Metamodel**:
 
 ~~~java
 import jakarta.persistence.EntityManagerFactory;
@@ -628,57 +628,57 @@ public class InspectEntities {
 }
 ~~~
 
-Đầu ra kỳ vọng nếu unit đã đăng ký hai entity trong ví dụ:
+Expected output if the unit registered the two example entities:
 
 ~~~text
 Customer => com.example.shop.domain.Customer
 PurchaseOrder => com.example.shop.domain.PurchaseOrder
 ~~~
 
-Thứ tự in ra không được đảm bảo. Nếu `LegacyProduct` được đưa vào cùng unit thông qua `legacy-orm.xml`, nó cũng có thể xuất hiện trong tập này.
+Print order is not guaranteed. If `LegacyProduct` is included in the same unit via `legacy-orm.xml`, it can appear in this set as well.
 
-`getMetamodel().getEntities()` phản ánh **các entity thực sự được quản lý bởi factory hiện tại**. Nó hữu ích để phân biệt “file Java có annotation” với “entity có mặt trong runtime”.
+`getMetamodel().getEntities()` reflects **the entities actually managed by the current factory**. It helps distinguish "Java file has an annotation" from "entity is present at runtime".
 
-## 11. Lỗi phổ biến và cách định vị nguyên nhân
+## 11. Common Errors and Locating Their Root Causes
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution Path |
 | --- | --- | --- |
-| `Not a managed type` ở Spring Data JPA | Entity chưa được tìm qua entity scan, thiếu `@Entity` hoặc dùng nhầm namespace | Kiểm tra `@EntityScan`, package của class chính, import `jakarta.persistence` |
-| `Unknown entity` / không tìm thấy entity mapping | Class chưa được đăng ký trong unit hoặc `MetadataSources` | Kiểm tra `<class>`, `addAnnotatedClass`, file mapping XML |
-| `No Persistence provider for EntityManager named ...` | Sai tên unit, thiếu `META-INF/persistence.xml` trên classpath hoặc thiếu provider | Kiểm tra tên `shopPU`, đường dẫn resource, dependency runtime |
-| Có `@Entity` nhưng truy vấn JPQL báo tên entity không tồn tại | Dùng tên bảng thay vì tên entity, hoặc entity chưa đăng ký | Kiểm tra `@Entity(name = ...)` và metamodel |
-| Báo mapping resource không tìm thấy | Sai đường dẫn classpath hoặc resource không được đóng gói | Kiểm tra vị trí trong `src/main/resources` và tên `<mapping-file>`/`addResource` |
-| Lỗi quan hệ tham chiếu entity chưa xác định | Lớp đầu kia của `@ManyToOne`/`@OneToMany` chưa có trong mô hình | Đưa đủ những lớp entity liên quan vào unit |
-| Lỗi XML namespace/phiên bản | Trộn `javax.persistence` cũ với `jakarta.persistence` mới hoặc dùng descriptor sai schema | Đồng bộ API, phiên bản provider và namespace XML |
-| Trùng entity name hoặc duplicate mapping | Một tên entity bị dùng lại, hoặc một class được định nghĩa mâu thuẫn qua nhiều nguồn | Kiểm tra tên entity và toàn bộ annotation/XML đang được load |
-| Startup thành công nhưng báo không tồn tại bảng | Metadata trỏ tới tên bảng/schema khác database đang có | Kiểm tra `@Table`, naming strategy, schema và migration |
+| `Not a managed type` in Spring Data JPA | Entity missed by entity scan, missing `@Entity`, or wrong namespace | Check `@EntityScan`, main class package, `jakarta.persistence` imports |
+| `Unknown entity` / entity mapping not found | Class not registered in unit or `MetadataSources` | Check `<class>`, `addAnnotatedClass`, XML mapping files |
+| `No Persistence provider for EntityManager named ...` | Wrong unit name, missing `META-INF/persistence.xml` on classpath, or missing provider | Check `shopPU` name, resource path, runtime dependencies |
+| `@Entity` present but JPQL reports unknown entity name | Used table name instead of entity name, or entity unregistered | Check `@Entity(name = ...)` and metamodel |
+| Mapping resource not found | Wrong classpath path or resource not packaged | Check location in `src/main/resources` and `<mapping-file>`/`addResource` name |
+| Association references unknown entity | Target class of `@ManyToOne`/`@OneToMany` missing from model | Include all related entity classes in the unit |
+| XML namespace/version error | Mixing legacy `javax.persistence` with `jakarta.persistence` or wrong descriptor schema | Align API, provider version, and XML namespace |
+| Duplicate entity name or duplicate mapping | Reused entity name, or one class defined conflictingly across multiple sources | Check entity names and all loaded annotations/XML |
+| Startup succeeds but table does not exist | Metadata points to a different table/schema than the actual database | Check `@Table`, naming strategy, schema, and migrations |
 
-### Mối liên hệ giữa package và classpath
+### Relationship Between Packages and the Classpath
 
-Một package đúng tên chỉ giúp giải quyết địa chỉ logic của class. Để bootstrap load được class hay XML, **class/resource thực sự phải có trong classpath runtime**. Ví dụ file `src/main/resources/META-INF/persistence.xml` thường được build tool chép vào đầu ra resources; đặt nhầm nó dưới một thư mục không được đóng gói sẽ khiến tên unit không thể tìm thấy.
+A correctly named package only resolves the logical address of a class. For bootstrap to load a class or XML file, **the class/resource must actually exist on the runtime classpath**. For example, `src/main/resources/META-INF/persistence.xml` is normally copied into the resources output by the build tool; placing it in an unpackaged directory makes the unit name unfindable.
 
-Nếu mô hình entity ở module JAR khác, ứng dụng cần dependency tới JAR đó. Sau khi thêm dependency, vẫn phải đảm bảo cơ chế đăng ký hoặc quét entity bao phủ các lớp cần thiết.
+If the entity model resides in another JAR module, the application needs a dependency on that JAR. After adding the dependency, you must still ensure entity registration or scanning covers the required classes.
 
-### Đừng phụ thuộc vào tự sinh bảng để xác nhận cấu hình
+### Do Not Rely on Auto-Generating Tables to Validate Configuration
 
-`hibernate.hbm2ddl.auto` có các chế độ như `validate`, `update`, `create`. Việc Hibernate cố tạo bảng có thể giúp quan sát mapping trong môi trường thực hành, nhưng **không phải là bằng chứng rằng cấu hình đúng với nghiệp vụ**. Ở môi trường có dữ liệu thật, nên quản lý lược đồ bằng migration rõ ràng. Tránh dùng `create`/`create-drop` trên database cần giữ dữ liệu.
+`hibernate.hbm2ddl.auto` supports modes like `validate`, `update`, and `create`. Having Hibernate attempt to create tables helps inspect mappings during practice, but **is not proof that the configuration is right for production**. In environments with real data, manage schemas via explicit migrations. Avoid `create`/`create-drop` on databases where data must be preserved.
 
-## 12. Chọn phương thức đăng ký phù hợp
+## 12. Choosing an Appropriate Registration Method
 
-| Tình huống | Cách thường phù hợp | Lý do |
+| Scenario | Typically Appropriate Method | Reason |
 | --- | --- | --- |
-| Java SE nhỏ, cần portable JPA | `persistence.xml` với `<class>` | Rõ tập entity và ranh giới persistence unit |
-| Spring Boot thông dụng | Entity scan theo quy ước hoặc `@EntityScan` | Tích hợp với cấu hình factory của Spring |
-| Hibernate standalone/native | `MetadataSources.addAnnotatedClass` | Chủ động thu thập metadata trước khi tạo `SessionFactory` |
-| Mapping ngoài annotation | `orm.xml` + `<mapping-file>` | Mô tả hoặc điều chỉnh mapping chuẩn JPA bằng XML |
-| Dự án Hibernate legacy | `hbm.xml` + nguồn mapping tương ứng | Duy trì mapping sẵn có khi công nghệ hỗ trợ |
-| Có annotation package-level của Hibernate | `package-info.java` + cơ chế đọc metadata package tương ứng | Cung cấp metadata cấp package, khác đăng ký entity |
+| Small Java SE app needing portable JPA | `persistence.xml` with `<class>` | Clear entity set and persistence unit boundaries |
+| Standard Spring Boot app | Convention-based entity scan or `@EntityScan` | Integrates with Spring's factory configuration |
+| Standalone/native Hibernate | `MetadataSources.addAnnotatedClass` | Actively collects metadata before creating `SessionFactory` |
+| Externalized mapping outside annotations | `orm.xml` + `<mapping-file>` | Standard JPA XML mapping description or override |
+| Legacy Hibernate project | `hbm.xml` + corresponding mapping source | Preserves existing mappings when supported |
+| Hibernate package-level annotations | `package-info.java` + matching package metadata loading | Provides package-level metadata, distinct from entity registration |
 
-Không có một công thức “quét package” áp dụng giống hệt cho mọi dự án. Hãy xác định trước dự án dùng **JPA thuần, Spring Boot hay Hibernate native**, rồi mới chọn cách đưa class, XML và package metadata vào bootstrap.
+There is no single "package scanning" recipe identical across every project. First determine whether the project uses **plain JPA, Spring Boot, or native Hibernate**, then choose how to feed classes, XML, and package metadata into bootstrap.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercise
 
-Cho cấu trúc:
+Given the structure:
 
 ~~~text
 com.acme.sales.domain.Invoice
@@ -687,11 +687,11 @@ com.acme.identity.domain.Account
 com.acme.sales.SalesApplication
 ~~~
 
-Giả sử cả ba lớp đều là `@Entity` và `Invoice` có quan hệ `@ManyToOne` tới `Account`.
+Assume all three classes are `@Entity` and `Invoice` has a `@ManyToOne` association to `Account`.
 
-**Yêu cầu 1 — JPA thuần:** Tạo persistence unit `salesPU` có ba entity và không phụ thuộc scan tự động.
+**Task 1 — Plain JPA:** Create persistence unit `salesPU` containing all three entities without relying on automatic scanning.
 
-Gợi ý phần khai báo:
+Suggested declaration:
 
 ~~~xml
 <persistence-unit name="salesPU" transaction-type="RESOURCE_LOCAL">
@@ -699,11 +699,11 @@ Gợi ý phần khai báo:
     <class>com.acme.sales.domain.InvoiceLine</class>
     <class>com.acme.identity.domain.Account</class>
     <exclude-unlisted-classes>true</exclude-unlisted-classes>
-    <!-- Thêm cấu hình provider và datasource phù hợp. -->
+    <!-- Add appropriate provider and datasource configuration. -->
 </persistence-unit>
 ~~~
 
-**Yêu cầu 2 — Spring Boot:** Vì `Account` nằm ngoài package `com.acme.sales`, hãy mở rộng entity scan:
+**Task 2 — Spring Boot:** Because `Account` is outside package `com.acme.sales`, widen the entity scan:
 
 ~~~java
 @SpringBootApplication
@@ -715,17 +715,17 @@ public class SalesApplication {
 }
 ~~~
 
-Ví dụ trên giả định các import và ứng dụng Spring Boot đã được cấu hình; `InvoiceLine` nằm cùng package với `Invoice` nên thuộc phạm vi quét đó.
+This example assumes imports and Spring Boot configuration are in place; `InvoiceLine` shares the same package as `Invoice`, so it is covered by that scan.
 
-**Yêu cầu 3 — Hibernate native:** Nếu code chỉ có:
+**Task 3 — Native Hibernate:** If code only executes:
 
 ~~~java
 sources.addPackage("com.acme.sales.domain");
 ~~~
 
-thì có thể kết luận `Invoice` và `InvoiceLine` đều đã được đăng ký chưa?
+can you conclude that `Invoice` and `InvoiceLine` are both registered?
 
-**Đáp án:** Chưa. `addPackage` không có nghĩa quét toàn bộ entity của package. Hãy đăng ký lớp tương ứng, ví dụ:
+**Answer:** No. `addPackage` does not scan all entities in a package. Register each class explicitly, for example:
 
 ~~~java
 sources.addAnnotatedClass(Invoice.class);
@@ -733,14 +733,14 @@ sources.addAnnotatedClass(InvoiceLine.class);
 sources.addAnnotatedClass(Account.class);
 ~~~
 
-**Yêu cầu 4 — Quan sát runtime:** Sau khi factory khởi tạo, liệt kê `emf.getMetamodel().getEntities()`. Từ kết quả, xác định lớp nào thực sự được quản lý. Nếu thiếu `Account`, quay lại kiểm tra phạm vi đăng ký trước khi tìm lỗi ở lệnh SQL.
+**Task 4 — Runtime Observation:** After the factory initializes, list `emf.getMetamodel().getEntities()`. From the output, identify which classes are actually managed. If `Account` is missing, revisit registration scope before looking for SQL errors.
 
-## 14. Ghi nhớ các ranh giới quan trọng
+## 14. Key Boundaries to Remember
 
-- **Annotation định nghĩa mapping**; **đăng ký/khám phá đưa mapping vào factory**. Hai việc liên quan nhưng không giống nhau.
-- **Package name tổ chức lớp**; cơ chế scan package phụ thuộc môi trường; **`MetadataSources.addPackage` là đường thu thập metadata cấp package**, không tự động tương đương với entity scanning.
-- **Nguồn metadata** có thể là annotation Java, XML Jakarta Persistence, XML riêng Hibernate hoặc đăng ký programmatic. `persistence.xml` và `hibernate.cfg.xml` chủ yếu điều phối quá trình bootstrap và tham chiếu các nguồn đó.
-- **`EntityManagerFactory`/`SessionFactory` là kết quả bootstrap** chứa mô hình metadata dùng khi làm việc với các entity. Mọi truy vấn và quan hệ chỉ hoạt động theo những entity và mapping mà factory đó biết.
-- Khi gặp “unknown entity”, “not a managed type” hoặc lỗi ánh xạ, hãy đi theo chuỗi: **classpath → cấu hình bootstrap → danh sách class/scan/XML → metadata của factory → tên bảng và schema**.
+- **Annotations define mappings**; **registration/discovery feeds mappings into the factory**. The two are related, not identical.
+- **Package names organize classes**; package scanning depends on the environment; **`MetadataSources.addPackage` collects package-level metadata**, and is not automatically equivalent to entity scanning.
+- **Metadata sources** can be Java annotations, Jakarta Persistence XML, Hibernate XML, or programmatic registration. `persistence.xml` and `hibernate.cfg.xml` mainly orchestrate bootstrap and reference those sources.
+- **`EntityManagerFactory`/`SessionFactory` is the bootstrap output** holding the metadata model used when working with entities. Every query and association operates only on entities and mappings known to that factory.
+- When encountering "unknown entity", "not a managed type", or mapping errors, trace the chain: **classpath → bootstrap config → class list/scan/XML → factory metadata → table names and schema**.
 
-Hiểu đúng chuỗi này giúp tổ chức package hợp lý, thêm entity mới có chủ đích, phối hợp annotation với XML an toàn và chẩn đoán lỗi cấu hình Hibernate ngay từ lúc ứng dụng khởi động.
+Understanding this chain helps you organize packages sensibly, add new entities intentionally, safely combine annotations with XML, and diagnose Hibernate configuration errors right at application startup.

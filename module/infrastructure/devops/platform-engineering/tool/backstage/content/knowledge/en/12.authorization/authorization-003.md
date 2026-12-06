@@ -1,112 +1,112 @@
-# Khai báo permission, loại tài nguyên và hành động
+# Declaring Permissions, Resource Types, and Actions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Phân quyền**, bạn có thể:
+After completing this lesson in the **Authorization** chapter, you will be able to:
 
-1. Giải thích vai trò của permission, resource type, resource reference và action trong Backstage Permission Framework.
-2. Phân biệt basic permission với resource permission và chọn loại phù hợp cho từng thao tác.
-3. Khai báo permission bằng createPermission với tên ổn định, action rõ nghĩa và resource type phù hợp.
-4. Đăng ký permission và resource type qua PermissionsRegistryService.
-5. Mô tả cách policy trả về quyết định ALLOW, DENY hoặc CONDITIONAL.
-6. Kết nối policy với backend enforcement và frontend UX mà không bỏ sót kiểm tra ở API.
+1. Explain the roles of permission, resource type, resource reference, and action in the Backstage Permission Framework.
+2. Distinguish basic permissions from resource permissions and choose the appropriate kind for each operation.
+3. Declare permissions using `createPermission` with stable names, meaningful actions, and appropriate resource types.
+4. Register permissions and resource types via `PermissionsRegistryService`.
+5. Describe how a policy returns `ALLOW`, `DENY`, or `CONDITIONAL` decisions.
+6. Connect policy with backend enforcement and frontend UX without missing API checks.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, Backstage kết hợp Software Catalog, Software Templates và các plugin DevOps thành trải nghiệm tự phục vụ. Các thao tác như đọc entity, tạo repository, chạy template, cập nhật cấu hình hoặc triển khai service đều cần được kiểm soát theo danh tính và phạm vi tài nguyên. Bài học này tập trung vào cách **khai báo permission, loại tài nguyên và hành động** để các plugin có thể hỏi policy một cách nhất quán.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines Software Catalog, Software Templates, and DevOps plugins into a self-service experience. Operations such as reading entities, creating repositories, running templates, updating configuration, or deploying services all need to be controlled by identity and resource scope. This lesson focuses on how to **declare permissions, resource types, and actions** so plugins can query policies consistently.
 
-## 1. Permission Framework giải quyết điều gì?
+## 1. What Does the Permission Framework Solve?
 
-Authentication trả lời câu hỏi **người dùng là ai**. Authorization trả lời câu hỏi **người dùng đó được phép làm gì, trên tài nguyên nào và trong điều kiện nào**.
+Authentication answers **who the user is**. Authorization answers **what that user is allowed to do, on which resource, and under what conditions**.
 
-Backstage Permission Framework cung cấp một cơ chế chung để plugin khai báo các hành động cần bảo vệ, gửi yêu cầu tới policy tập trung và thực thi quyết định. Policy có thể được xây dựng theo RBAC, ABAC, quy tắc riêng hoặc kết nối hệ thống authorization bên ngoài.
+The Backstage Permission Framework provides a shared mechanism for plugins to declare actions that need protection, send requests to a central policy, and enforce decisions. Policies can be built using RBAC, ABAC, custom rules, or connected to an external authorization system.
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 sequenceDiagram
-  actor User as Người dùng
+  actor User as User
   participant UI as Backstage UI
   participant Plugin as Plugin Backend
   participant Perm as Permission Backend
   participant Policy as Permission Policy
-  participant Data as Dịch vụ dữ liệu
+  participant Data as Data Service
 
-  User->>UI: Thực hiện thao tác
-  UI->>Plugin: Gửi API request
-  Plugin->>Plugin: Xác định permission và resource
-  Plugin->>Perm: Yêu cầu authorization
-  Perm->>Policy: Gửi permission + user identity
+  User->>UI: Perform action
+  UI->>Plugin: Send API request
+  Plugin->>Plugin: Identify permission and resource
+  Plugin->>Perm: Request authorization
+  Perm->>Policy: Send permission + user identity
   Policy-->>Perm: ALLOW / DENY / CONDITIONAL
-  Perm-->>Plugin: Quyết định
-  Plugin->>Plugin: Enforce quyết định
-  Plugin->>Data: Thực hiện nếu được phép
-  Data-->>Plugin: Kết quả
+  Perm-->>Plugin: Decision
+  Plugin->>Plugin: Enforce decision
+  Plugin->>Data: Execute if allowed
+  Data-->>Plugin: Result
   Plugin-->>UI: Response
 ```
 
-Ba vai trò cần phân biệt:
+Three roles to distinguish:
 
-- **Plugin author** khai báo permission và tích hợp kiểm tra ở backend.
-- **Policy author/integrator** quyết định người dùng nào được phép thực hiện hành động nào.
-- **Plugin backend** thực thi quyết định trên request và dữ liệu thực tế.
+- **Plugin author** declares permissions and integrates backend checks.
+- **Policy author/integrator** decides which users are allowed to perform which actions.
+- **Plugin backend** enforces decisions on requests and actual data.
 
-Permission framework không tự suy ra quy tắc từ tên Group, owner hoặc route. Plugin phải khai báo permission và thực sự gọi cơ chế authorization tại điểm thực thi.
+The permission framework does not automatically infer rules from Group names, owners, or routes. Plugins must declare permissions and actually invoke the authorization mechanism at the point of execution.
 
-## 2. Bốn khái niệm cần phân biệt
+## 2. Four Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Permission** | Một quyền có tên duy nhất biểu diễn hành động được yêu cầu | invoice.read, invoice.create |
-| **Action** | Thuộc tính mô tả loại thao tác mà permission đại diện | read, create, update, delete, use |
-| **Resource type** | Loại đối tượng mà resource permission áp dụng | invoice-record, catalog-entity |
-| **Resource reference** | Định danh của một đối tượng cụ thể thuộc resource type | inv-2026-0042 |
+| **Permission** | A uniquely named permission representing a requested action | `invoice.read`, `invoice.create` |
+| **Action** | Attribute describing the type of operation the permission represents | `read`, `create`, `update`, `delete`, `use` |
+| **Resource type** | The category of object a resource permission applies to | `invoice-record`, `catalog-entity` |
+| **Resource reference** | Identifier of a specific object belonging to a resource type | `inv-2026-0042` |
 
-Ví dụ: invoice.read là permission; read là action; invoice-record là resource type; inv-2026-0042 là resource reference của một hóa đơn cụ thể.
+For example: `invoice.read` is the permission; `read` is the action; `invoice-record` is the resource type; `inv-2026-0042` is the resource reference of a specific invoice.
 
-**Resource trong Permission Framework không đồng nghĩa với kind Resource của Software Catalog.** Permission resource là đối tượng mà một plugin muốn bảo vệ. Nó có thể là Catalog entity, bản ghi hóa đơn, một template, một deployment hoặc một tài nguyên nghiệp vụ riêng. Resource trong Catalog là một loại entity mô tả hạ tầng như database hoặc queue.
+**A resource in the Permission Framework is not synonymous with the `Resource` kind in Software Catalog.** A permission resource is an object that a plugin wants to protect. It can be a Catalog entity, an invoice record, a template, a deployment, or a custom business resource. A Catalog `Resource` is an entity kind describing infrastructure such as a database or queue.
 
-Một permission có thể không gắn với một resource cụ thể. Ví dụ, quyền tạo hóa đơn mới có thể được quyết định dựa trên danh tính và vai trò của người dùng mà chưa cần biết bản ghi hóa đơn nào sẽ được tạo. Trường hợp đó thường là **basic permission**.
+A permission may not be tied to a specific resource. For example, permission to create a new invoice can be decided based on the user's identity and role without needing to know which invoice record will be created. That case is usually a **basic permission**.
 
-## 3. Basic permission và resource permission
+## 3. Basic Permissions and Resource Permissions
 
-Backstage phân biệt hai loại permission theo việc quyết định có phụ thuộc vào một tài nguyên cụ thể hay không.
+Backstage distinguishes two types of permissions depending on whether the decision depends on a specific resource.
 
-| Đặc điểm | Basic permission | Resource permission |
+| Characteristic | Basic permission | Resource permission |
 | --- | --- | --- |
-| Có resourceType? | Không | Có |
-| Có thể gắn resourceRef cho từng đối tượng? | Không | Có |
-| Quyết định dựa trên đặc điểm của tài nguyên? | Không | Có thể |
-| Kết quả policy | ALLOW hoặc DENY | ALLOW, DENY hoặc CONDITIONAL |
-| Ví dụ | Cho phép tạo service mới | Cho phép đọc hoặc sửa một service cụ thể |
+| Has `resourceType`? | No | Yes |
+| Can attach `resourceRef` per object? | No | Yes |
+| Decision based on resource characteristics? | No | Possible |
+| Policy result | ALLOW or DENY | ALLOW, DENY, or CONDITIONAL |
+| Example | Allow creating a new service | Allow reading or editing a specific service |
 
 ### Basic permission
 
-Basic permission phù hợp khi quyền không phụ thuộc vào một đối tượng đã tồn tại:
+Basic permissions fit when authorization does not depend on an existing object:
 
-- Tạo một bản ghi mới.
-- Mở một chức năng quản trị.
-- Chạy một thao tác toàn cục.
-- Truy cập một endpoint không đại diện cho một resource instance cụ thể.
+- Creating a new record.
+- Opening an administrative feature.
+- Running a global operation.
+- Accessing an endpoint that does not represent a specific resource instance.
 
-Ví dụ invoice.create: policy có thể cho phép thành viên nhóm Billing tạo hóa đơn, bất kể ID của hóa đơn mới là gì.
+For example, `invoice.create`: the policy can allow members of the Billing group to create invoices regardless of what the new invoice ID will be.
 
 ### Resource permission
 
-Resource permission phù hợp khi quyền phụ thuộc vào thuộc tính của tài nguyên:
+Resource permissions fit when authorization depends on resource attributes:
 
-- Chỉ owner mới được sửa một service.
-- Chỉ nhóm được giao quản lý mới được đọc một bản ghi.
-- Người dùng được xem những entity thuộc System mà họ phụ trách.
-- Chỉ một nhóm được phép xóa deployment trong namespace nhất định.
+- Only the owner may edit a service.
+- Only the assigned management group may read a record.
+- Users can view entities belonging to Systems they are responsible for.
+- Only a specific group may delete deployments in a given namespace.
 
-Ví dụ invoice.update có thể được quyết định dựa trên owner, status hoặc tenantId của bản ghi hóa đơn. Policy không cần tự tải mọi bản ghi; plugin có thể cung cấp điều kiện để backend lọc dữ liệu hiệu quả.
+For example, `invoice.update` can be decided based on the `owner`, `status`, or `tenantId` of the invoice record. The policy does not need to load all records itself; the plugin can provide conditions so the backend filters data efficiently.
 
-Không nên gắn resourceType vào permission chỉ vì thao tác có tạo ra dữ liệu. Hãy hỏi liệu quyết định có cần kiểm tra đặc điểm của một resource cụ thể hay không.
+Do not attach `resourceType` to a permission simply because the operation produces data. Ask whether the decision needs to inspect characteristics of a specific resource.
 
-## 4. Khai báo permission bằng createPermission
+## 4. Declaring Permissions with `createPermission`
 
-Permission nên được định nghĩa ở package dùng chung của plugin (ví dụ một package common) để backend, frontend và policy module có thể cùng import. Không nên buộc policy module phải import code nội bộ của backend plugin chỉ để lấy permission constant.
+Permissions should be defined in a plugin's shared package (such as a `common` package) so the backend, frontend, and policy module can all import them. Avoid forcing the policy module to import internal backend plugin code just to get permission constants.
 
-Ví dụ plugin quản lý hóa đơn:
+Example of an invoice management plugin:
 
 ```ts
 // plugins/invoice-common/src/permissions.ts
@@ -114,13 +114,13 @@ import { createPermission } from '@backstage/plugin-permission-common';
 
 export const INVOICE_RESOURCE_TYPE = 'invoice-record';
 
-// Basic permission: tạo một hóa đơn mới.
+// Basic permission: create a new invoice.
 export const invoiceCreatePermission = createPermission({
   name: 'invoice.create',
   attributes: { action: 'create' },
 });
 
-// Resource permissions: quyết định theo từng hóa đơn.
+// Resource permissions: decided per invoice.
 export const invoiceReadPermission = createPermission({
   name: 'invoice.read',
   attributes: { action: 'read' },
@@ -147,62 +147,62 @@ export const invoicePermissions = [
 ];
 ```
 
-Trong ví dụ:
+In this example:
 
-- name là định danh permission duy nhất; nên dùng quy ước tên có namespace plugin để tránh trùng.
-- attributes.action mô tả hành động mà permission đại diện.
-- resourceType cho biết permission áp dụng trên loại resource nào. Hằng số được export giúp tránh viết lệch chuỗi giữa permission, rule và registry.
-- invoiceCreatePermission không có resourceType, vì lúc tạo chưa có hóa đơn cụ thể để kiểm tra.
-- invoiceReadPermission, invoiceUpdatePermission và invoiceDeletePermission gắn với invoice-record, vì policy có thể cần xét từng hóa đơn.
+- `name` is the unique permission identifier; use a naming convention with the plugin namespace to avoid collisions.
+- `attributes.action` describes the action the permission represents.
+- `resourceType` indicates which resource type the permission applies to. Exporting a constant avoids string mismatches between permissions, rules, and the registry.
+- `invoiceCreatePermission` has no `resourceType` because at creation time there is no specific invoice to inspect yet.
+- `invoiceReadPermission`, `invoiceUpdatePermission`, and `invoiceDeletePermission` are tied to `invoice-record` because the policy may need to evaluate each invoice.
 
-Các action như read, create, update, delete và use là những giá trị thường gặp. Action là metadata mô tả permission; nó không tự bảo vệ endpoint và cũng không tự sinh ra quy tắc truy cập. Plugin phải gọi permission framework và enforce quyết định.
+Actions such as `read`, `create`, `update`, `delete`, and `use` are common values. Action is metadata describing the permission; it neither protects endpoints nor generates access rules on its own. The plugin must invoke the permission framework and enforce decisions.
 
-### Quy tắc đặt tên
+### Naming Conventions
 
-1. Tên permission phải ổn định giữa các phiên bản plugin.
-2. Dùng namespace theo plugin hoặc domain, ví dụ invoice.read, catalog.entity.delete.
-3. Một permission nên đại diện cho một ý nghĩa hành động rõ ràng.
-4. Tránh tên chung chung như admin, allowed hoặc access nếu không thể xác định chính xác hành động và phạm vi.
-5. Không dùng tên permission làm nơi nhúng user, group hoặc resource ID; những dữ liệu đó thuộc identity, resource reference hoặc condition.
+1. Permission names must remain stable across plugin versions.
+2. Namespace by plugin or domain, e.g., `invoice.read`, `catalog.entity.delete`.
+3. One permission should represent one clear action semantics.
+4. Avoid generic names like `admin`, `allowed`, or `access` if the exact action and scope cannot be determined.
+5. Do not embed user, group, or resource IDs into permission names; those belong to identity, resource references, or conditions.
 
-## 5. Chọn action phù hợp
+## 5. Choosing an Appropriate Action
 
-Action diễn tả ý định của thao tác, không phải vai trò người dùng. Cùng một action read có thể được cấp cho nhóm khác nhau tùy resource; một người có thể được phép read nhưng không được update.
+Action expresses the intent of the operation, not the user's role. The same `read` action can be granted to different groups depending on the resource; a person may be allowed to `read` but not `update`.
 
-| Action | Cách hiểu thường dùng | Ví dụ |
+| Action | Common interpretation | Example |
 | --- | --- | --- |
-| read | Xem hoặc lấy dữ liệu | Xem chi tiết invoice |
-| create | Tạo đối tượng mới | Tạo invoice hoặc service |
-| update | Thay đổi đối tượng hiện có | Sửa metadata service |
-| delete | Xóa hoặc hủy đối tượng | Xóa một resource đã được phê duyệt |
-| use | Sử dụng một capability hoặc tài nguyên | Chạy template hoặc dùng integration |
+| `read` | View or retrieve data | View invoice details |
+| `create` | Create a new object | Create an invoice or service |
+| `update` | Modify an existing object | Edit service metadata |
+| `delete` | Delete or remove an object | Delete an approved resource |
+| `use` | Use a capability or resource | Run a template or use an integration |
 
-Đây là quy ước ngữ nghĩa để thiết kế permission. Plugin có thể định nghĩa permission cụ thể phù hợp với hành vi của nó. Chẳng hạn, thao tác deploy có thể được biểu diễn bằng permission deployment.execute hoặc một tên hành động riêng theo thiết kế plugin; điều quan trọng là tên và policy phải nhất quán.
+These are semantic conventions for designing permissions. A plugin can define specific permissions suited to its behavior. For instance, a deploy operation might be represented by `deployment.execute` or a custom action name according to the plugin's design; what matters is consistency between naming and policy.
 
-### Tránh gộp nhiều hành động vào một permission
+### Avoid Combining Multiple Actions into One Permission
 
-Nếu một permission invoice.manage vừa cho phép đọc, sửa, vừa xóa hóa đơn, policy sẽ khó thể hiện quyền tối thiểu. Khi có sự cố, cũng khó biết hành động nào đã được cấp. Nên tách permission theo hành vi cần bảo vệ, sau đó có thể nhóm chúng trong một policy hoặc role.
+If a single `invoice.manage` permission allows reading, editing, and deleting invoices, policies will struggle to express least privilege. During an incident, it is also hard to tell which action was granted. Separate permissions by the behavior needing protection; they can always be grouped later in a policy or role.
 
-### Không nhầm action với role
+### Do Not Confuse Action with Role
 
-read là action; team-billing là Group; billing-admin có thể là role/nhóm do tổ chức quy định. Policy kết hợp identity, group/role và permission để quyết định quyền. Permission definition không tự định nghĩa ai thuộc role nào.
+`read` is an action; `team-billing` is a Group; `billing-admin` can be an organization-defined role/group. The policy combines identity, group/role, and permission to decide access. A permission definition does not itself define who belongs to which role.
 
-## 6. Khai báo resource type và resource reference
+## 6. Declaring Resource Type and Resource Reference
 
-Resource type là tên loại đối tượng được bảo vệ, không phải tên của một bản ghi cụ thể. Ví dụ invoice-record đại diện cho mọi hóa đơn mà plugin quản lý. Resource reference xác định một hóa đơn cụ thể, chẳng hạn inv-2026-0042.
+Resource type is the name of the protected object category, not the name of a specific record. For example, `invoice-record` represents all invoices managed by the plugin. Resource reference identifies a specific invoice, such as `inv-2026-0042`.
 
-Một resource type nên được định nghĩa khi:
+A resource type should be defined when:
 
-- Plugin có tập đối tượng với cấu trúc và vòng đời rõ.
-- Nhiều permission cần quyết định dựa trên cùng loại đối tượng.
-- Policy cần kiểm tra thuộc tính của resource như owner, trạng thái, tenant hoặc namespace.
-- Plugin có thể tải resource và áp dụng điều kiện một cách nhất quán.
+- The plugin manages a set of objects with a clear structure and lifecycle.
+- Multiple permissions need decisions based on the same object type.
+- The policy needs to inspect resource attributes such as owner, status, tenant, or namespace.
+- The plugin can load resources and apply conditions consistently.
 
-Resource type không nên đổi tên tùy tiện sau khi plugin được sử dụng. Nó là một phần của hợp đồng giữa permission definition, registry, policy và backend.
+Resource types should not be renamed arbitrarily once a plugin is in use. They are part of the contract between permission definitions, the registry, policies, and the backend.
 
-### Khai báo resource reference có kiểu
+### Declaring a Typed Resource Reference
 
-Backend plugin có thể tạo resource reference để liên kết loại resource với dữ liệu nội bộ:
+A backend plugin can create a resource reference to bind the resource type to internal data:
 
 ```ts
 // plugins/invoice-backend/src/permissions/resourceRef.ts
@@ -219,13 +219,13 @@ export const invoiceResourceRef = createPermissionResourceRef<
 });
 ```
 
-pluginId xác định plugin sở hữu resource; resourceType phải trùng với giá trị dùng trong createPermission. TypeScript generic mô tả resource và cấu trúc filter mà backend có thể chuyển thành truy vấn dữ liệu.
+`pluginId` identifies the plugin owning the resource; `resourceType` must match the value used in `createPermission`. The TypeScript generics describe the resource and the filter structure the backend can translate into data queries.
 
-## 7. Định nghĩa rule cho resource permission
+## 7. Defining Rules for Resource Permissions
 
-Resource permission có thể cần policy quyết định dựa trên thuộc tính của từng đối tượng. Rule mô tả cách kiểm tra điều kiện đó.
+Resource permissions may require the policy to decide based on attributes of each object. A rule describes how to check that condition.
 
-Ví dụ, chỉ cho phép đọc hóa đơn khi người dùng là owner:
+For example, allow reading an invoice only when the user is the owner:
 
 ```ts
 // plugins/invoice-backend/src/permissions/rules.ts
@@ -236,7 +236,7 @@ import type { Invoice } from '../service/InvoiceService';
 
 export const isInvoiceOwnerRule = createPermissionRule({
   name: 'IS_INVOICE_OWNER',
-  description: 'Cho phép nếu người dùng sở hữu hóa đơn',
+  description: 'Allow if the user owns the invoice',
   resourceRef: invoiceResourceRef,
   paramsSchema: z.object({
     ownerRefs: z.array(z.string()),
@@ -259,22 +259,22 @@ export const invoiceConditions = conditions;
 export const createInvoiceConditionalDecision = createConditionalDecision;
 ```
 
-Rule có hai phần:
+A rule has two parts:
 
-- apply kiểm tra điều kiện trên một resource đã được tải vào bộ nhớ.
-- toQuery chuyển điều kiện thành filter để data layer có thể thực hiện truy vấn hiệu quả.
+- `apply` checks the condition against a resource already loaded into memory.
+- `toQuery` translates the condition into a filter so the data layer can execute queries efficiently.
 
-Hai phần phải có **cùng ngữ nghĩa**. Nếu apply cho phép một hóa đơn nhưng toQuery lọc bỏ nó (hoặc ngược lại), kết quả có thể khác nhau giữa endpoint trả một đối tượng và endpoint liệt kê nhiều đối tượng. Cấu trúc key trong ví dụ phụ thuộc data layer của plugin; plugin thật cần chuyển filter thành truy vấn tương ứng.
+Both parts must have the **same semantics**. If `apply` permits an invoice but `toQuery` filters it out (or vice versa), results will differ between an endpoint returning one object and an endpoint listing multiple objects. The key structure in the example depends on the plugin's data layer; a real plugin must translate the filter into the corresponding query.
 
-Rule có thể được kết hợp thành condition. Policy dùng condition để yêu cầu plugin đánh giá quyền trên resource thực tế, thay vì phải biết cấu trúc dữ liệu nội bộ của plugin.
+Rules can be combined into conditions. Policies use conditions to ask the plugin to evaluate permissions on real resources rather than needing to know the plugin's internal data structures.
 
-## 8. Đăng ký basic permission và resource type
+## 8. Registering Basic Permissions and Resource Types
 
-Permission definition cần được plugin đăng ký để framework biết plugin hỗ trợ quyền nào và loại resource nào. Với backend system hiện đại, plugin nhận coreServices.permissionsRegistry.
+Permission definitions must be registered by the plugin so the framework knows which permissions and resource types the plugin supports. With the modern backend system, plugins receive `coreServices.permissionsRegistry`.
 
-### Đăng ký basic permission
+### Registering basic permissions
 
-Basic permission không gắn resource type nên được đăng ký bằng addPermissions:
+Basic permissions have no resource type and are registered with `addPermissions`:
 
 ```ts
 permissionsRegistry.addPermissions([
@@ -282,9 +282,9 @@ permissionsRegistry.addPermissions([
 ]);
 ```
 
-### Đăng ký resource type
+### Registering resource types
 
-Resource type được đăng ký cùng danh sách permission, rules và hàm tải resource:
+Resource types are registered along with their list of permissions, rules, and resource loader function:
 
 ```ts
 permissionsRegistry.addResourceType({
@@ -305,33 +305,33 @@ permissionsRegistry.addResourceType({
 });
 ```
 
-getResources nhận danh sách resource reference và trả về resource tương ứng theo cùng thứ tự. Nếu một resource không tồn tại, service có thể trả undefined cho vị trí đó. Không được biến lỗi kết nối hoặc lỗi truy vấn thành undefined; chỉ biểu diễn là không tồn tại khi đã xác định đúng trường hợp đó.
+`getResources` accepts a list of resource references and returns the corresponding resources in the same order. If a resource does not exist, the service can return `undefined` at that position. Do not turn connection errors or query failures into `undefined`; represent a resource as non-existent only when that case has been definitively confirmed.
 
-Đoạn code trên minh họa phần đăng ký trong quá trình khởi tạo plugin; invoiceService là service nội bộ được inject từ backend plugin. Cách tạo invoiceResourceRef, đăng ký permission và cung cấp rule phải khớp cùng một resourceType.
+The snippet above illustrates registration during plugin initialization; `invoiceService` is an internal service injected from the backend plugin. Creating `invoiceResourceRef`, registering permissions, and supplying rules must match the same `resourceType`.
 
-### Kiểm tra các giá trị có khớp nhau
+### Checking That Values Match
 
-| Thành phần | Giá trị phải thống nhất |
+| Component | Value that must align |
 | --- | --- |
-| createPermission.resourceType | INVOICE_RESOURCE_TYPE |
-| createPermissionResourceRef().with() | pluginId: invoice, resourceType: invoice-record |
-| createPermissionRule.resourceRef | invoiceResourceRef |
-| permissionsRegistry.addResourceType() | resourceRef: invoiceResourceRef |
-| Request resourceRef | ID của hóa đơn cụ thể |
+| `createPermission.resourceType` | `INVOICE_RESOURCE_TYPE` |
+| `createPermissionResourceRef().with()` | `pluginId: invoice`, `resourceType: invoice-record` |
+| `createPermissionRule.resourceRef` | `invoiceResourceRef` |
+| `permissionsRegistry.addResourceType()` | `resourceRef: invoiceResourceRef` |
+| Request `resourceRef` | ID of the specific invoice |
 
-Nếu resource type không khớp, framework không thể liên kết permission, condition và resource adapter đúng cách.
+If resource types do not match, the framework cannot properly associate permissions, conditions, and resource adapters.
 
-## 9. Policy trả về quyết định nào?
+## 9. Which Decisions Does a Policy Return?
 
-Permission policy là nơi tập trung logic authorization. Policy nhận permission request và thông tin người dùng, sau đó trả một trong các loại quyết định:
+The permission policy is where authorization logic is centralized. The policy receives a permission request and user information, then returns one of these decision types:
 
-| Kết quả | Ý nghĩa | Khi dùng |
+| Result | Meaning | When used |
 | --- | --- | --- |
-| AuthorizeResult.ALLOW | Cho phép hành động | Policy đủ dữ liệu để xác định được phép |
-| AuthorizeResult.DENY | Từ chối hành động | Người dùng không đủ điều kiện |
-| CONDITIONAL | Chuyển điều kiện cho plugin đánh giá trên resource | Quyết định phụ thuộc vào thuộc tính từng resource |
+| `AuthorizeResult.ALLOW` | Allow the action | Policy has sufficient data to confirm access |
+| `AuthorizeResult.DENY` | Deny the action | User does not meet criteria |
+| `CONDITIONAL` | Pass conditions to the plugin to evaluate on resources | Decision depends on attributes of each resource |
 
-Ví dụ policy đơn giản:
+Example of a simple policy:
 
 ```ts
 import {
@@ -371,9 +371,9 @@ export class InvoicePermissionPolicy implements PermissionPolicy {
 }
 ```
 
-Đây là ví dụ minh họa cho basic permission invoice.create; policy production cần xác định cách lấy ownership claims phù hợp với phiên bản Backstage và identity resolver đang dùng. Nhánh mặc định DENY thể hiện cách tiếp cận fail-closed: permission chưa được policy xử lý sẽ bị từ chối cho tới khi có quy tắc rõ ràng.
+This example illustrates the basic permission `invoice.create`; production policies must determine how to retrieve ownership claims matching the Backstage version and identity resolver in use. The default `DENY` branch reflects a fail-closed approach: permissions not yet handled by the policy are denied until explicit rules are added.
 
-Với resource permission, policy có thể trả condition đã export từ backend plugin:
+For resource permissions, the policy can return conditions exported from the backend plugin:
 
 ```ts
 import type { UserInfoService } from '@backstage/backend-plugin-api';
@@ -416,17 +416,17 @@ export class InvoiceResourcePolicy implements PermissionPolicy {
 }
 ```
 
-Đoạn code minh họa phần policy dành cho resource permission. Trong ứng dụng thực tế, cần kết hợp các permission/action cụ thể và các điều kiện bổ sung như trạng thái hóa đơn, tenant hoặc vai trò quản lý. Không nên áp dụng cùng một điều kiện owner cho mọi hành động nếu quyền đọc, sửa và xóa có yêu cầu khác nhau.
+This snippet illustrates the policy portion for resource permissions. In a real application, combine specific permissions/actions with additional conditions such as invoice status, tenant, or manager roles. Avoid applying the exact same owner condition to every action if read, edit, and delete permissions have different requirements.
 
-Hai class policy phía trên được tách riêng để làm rõ basic và resource permission. Trong ứng dụng thật, thường kết hợp các nhánh xử lý vào một PermissionPolicy duy nhất được đăng ký với Permission Backend.
+The two policy classes above are separated to clarify basic vs. resource permissions. In real applications, branches are typically combined into a single `PermissionPolicy` registered with the Permission Backend.
 
-Không nên sao chép ví dụ allow-all trong bước thử nghiệm Getting Started thành policy production. Backstage có thể được cấu hình với policy mặc định cho phép mọi request để kiểm tra tích hợp; cần thay thế bằng policy thật và bật Permission Framework theo cấu hình triển khai.
+Do not copy the allow-all example from the Getting Started trial step into a production policy. Backstage may be configured with a default policy allowing all requests to verify integration; replace it with a real policy and enable the Permission Framework per deployment configuration.
 
-## 10. Conditional decision cho Catalog entity
+## 10. Conditional Decisions for Catalog Entities
 
-Một ví dụ có sẵn trong Backstage là quyền xóa entity Catalog. Policy có thể cho phép người dùng xóa entity mà họ sở hữu. Catalog đã định nghĩa resource type catalog-entity và các rule như isEntityOwner.
+A built-in example in Backstage is permission to delete Catalog entities. A policy can allow users to delete entities they own. Catalog already defines the `catalog-entity` resource type and rules such as `isEntityOwner`.
 
-Ví dụ policy:
+Example policy:
 
 ```ts
 import { UserInfoService } from '@backstage/backend-plugin-api';
@@ -472,17 +472,17 @@ export class CatalogPolicy implements PermissionPolicy {
 }
 ```
 
-Policy không cần tự tải từng Catalog entity. Nó trả về condition isEntityOwner; Catalog backend biết cách áp dụng điều kiện lên entity. Cách này giúp policy tách khỏi cấu trúc dữ liệu của plugin và cho phép Catalog tối ưu việc lọc. Một số API của Catalog permission vẫn nằm dưới đường dẫn alpha; hãy kiểm tra trạng thái API theo phiên bản đang dùng.
+The policy does not need to load every Catalog entity itself. It returns the `isEntityOwner` condition; the Catalog backend knows how to apply the condition to entities. This decouples the policy from plugin data structures and allows Catalog to optimize filtering. Some Catalog permission APIs still reside under `alpha` paths; check API status for your version.
 
-Nếu policy áp dụng cho mọi permission có resource type catalog-entity, có thể dùng isResourcePermission(request.permission, 'catalog-entity') để thu hẹp kiểu permission. Tuy nhiên, không phải mọi Catalog permission đều là resource permission. Quyền tạo entity không thể kiểm tra ownership trên entity chưa tồn tại; trường hợp đó cần quyết định ALLOW hoặc DENY trực tiếp.
+If a policy applies to every permission with the `catalog-entity` resource type, you can use `isResourcePermission(request.permission, 'catalog-entity')` to narrow the permission type. However, not all Catalog permissions are resource permissions. Entity creation permissions cannot check ownership on an entity that does not exist yet; that case requires a direct `ALLOW` or `DENY` decision.
 
-## 11. Enforce quyết định trong backend
+## 11. Enforcing Decisions in the Backend
 
-Định nghĩa permission và policy chưa đủ. Plugin backend phải gọi Permission Service tại route hoặc service thực hiện thao tác.
+Defining permissions and policies is not enough. The plugin backend must call the Permission Service at the route or service performing the operation.
 
-### Với basic permission
+### For basic permissions
 
-Dùng permissions.authorize khi cần quyết định dứt khoát:
+Use `permissions.authorize` when a definitive decision is needed:
 
 ```ts
 const credentials = await httpAuth.credentials(request, {
@@ -495,17 +495,17 @@ const [decision] = await permissions.authorize(
 );
 
 if (decision.result !== AuthorizeResult.ALLOW) {
-  throw new NotAllowedError('Bạn không được phép tạo hóa đơn');
+  throw new NotAllowedError('You are not allowed to create invoices');
 }
 
 const invoice = await invoiceService.create(input);
 ```
 
-Plugin lấy credentials từ request, hỏi Permission Service, kiểm tra kết quả và chỉ thực hiện business operation khi được phép. Kiểm tra quyền nên diễn ra trước khi tạo side effect.
+The plugin extracts credentials from the request, asks the Permission Service, checks the result, and performs the business operation only when allowed. Permission checks should run before creating side effects.
 
-### Với resource permission và conditional decision
+### For resource permissions and conditional decisions
 
-Khi endpoint liệt kê dữ liệu, policy có thể trả điều kiện cần được chuyển thành filter của data layer:
+When an endpoint lists data, the policy can return conditions that need to be translated into a data-layer filter:
 
 ```ts
 const credentials = await httpAuth.credentials(request, {
@@ -518,7 +518,7 @@ const [decision] = await permissions.authorizeConditional(
 );
 
 if (decision.result === AuthorizeResult.DENY) {
-  throw new NotAllowedError('Bạn không được phép đọc hóa đơn');
+  throw new NotAllowedError('You are not allowed to read invoices');
 }
 
 const filter =
@@ -530,13 +530,13 @@ const invoices = await invoiceService.list({ permissionFilter: filter });
 response.json(invoices);
 ```
 
-Ví dụ này minh họa endpoint liệt kê resource. invoiceService.list phải biết cách chuyển condition thành truy vấn dữ liệu; không được bỏ qua filter khi policy trả CONDITIONAL. Với một resource cụ thể, request authorization cần gắn resource reference đúng ID và plugin phải xử lý quyết định theo API phù hợp.
+This example illustrates a resource-listing endpoint. `invoiceService.list` must know how to translate conditions into data queries; never ignore filters when the policy returns `CONDITIONAL`. For a specific resource, the authorization request must include the exact ID's resource reference, and the plugin must handle the decision using the appropriate API.
 
-Không được lấy toàn bộ dữ liệu rồi trả về cho client trong khi chỉ ẩn một số dòng bằng frontend. Điều kiện phải được áp dụng ở backend/data layer trước khi dữ liệu được trả ra ngoài.
+Never fetch all data and return it to the client while merely hiding rows on the frontend. Conditions must be applied at the backend/data layer before data is returned externally.
 
-## 12. Frontend chỉ hỗ trợ trải nghiệm người dùng
+## 12. Frontend Only Supports User Experience
 
-Frontend có thể dùng permission để ẩn, hiện hoặc disable nút thao tác. Ví dụ, nút tạo invoice có thể được disable nếu người dùng không có invoiceCreatePermission.
+The frontend can use permissions to show, hide, or disable action buttons. For example, an invoice creation button can be disabled if the user lacks `invoiceCreatePermission`.
 
 ```tsx
 import { usePermission } from '@backstage/plugin-permission-react';
@@ -549,26 +549,26 @@ export function CreateInvoiceButton() {
 
   return (
     <Button disabled={loading || !allowed}>
-      Tạo hóa đơn
+      Create Invoice
     </Button>
   );
 }
 ```
 
-Với route cấp ứng dụng, có thể dùng RequirePermission để chặn người dùng không đủ quyền mở một trang. Với component hoặc hành động, usePermission giúp hiển thị trạng thái phù hợp.
+For application-level routes, `RequirePermission` can block unauthorized users from opening a page. For components or actions, `usePermission` helps display appropriate state.
 
-Frontend authorization chỉ cải thiện trải nghiệm. Người dùng vẫn có thể gọi trực tiếp backend API hoặc sửa request bằng công cụ khác. Vì vậy backend route phải enforce cùng permission; không dựa vào việc ẩn nút để bảo vệ dữ liệu hoặc hành động.
+Frontend authorization only improves UX. Users can still call backend APIs directly or modify requests with other tools. Therefore, backend routes must enforce the same permissions; do not rely on hiding buttons to protect data or actions.
 
-## 13. Bật và cấu hình Permission Framework
+## 13. Enabling and Configuring the Permission Framework
 
-Trong app-config.yaml, bật permission framework:
+In `app-config.yaml`, enable the permission framework:
 
 ```yaml
 permission:
   enabled: true
 ```
 
-Backend cần đăng ký Permission Backend và policy module. Ví dụ với backend system mới:
+The backend needs to register the Permission Backend and policy module. Example with the new backend system:
 
 ```ts
 backend.add(import('@backstage/plugin-permission-backend'));
@@ -577,130 +577,130 @@ backend.add(
 );
 ```
 
-Nếu scaffold ứng dụng đang đăng ký module allow-all để thử nghiệm, hãy thay nó bằng policy module của tổ chức trước khi triển khai. Kiểm tra packages/backend/src/index.ts để bảo đảm policy mong muốn thực sự được nạp.
+If the application scaffold registers the allow-all module for testing, replace it with the organization's policy module before deployment. Check `packages/backend/src/index.ts` to ensure the intended policy is actually loaded.
 
-Một số điểm cần xác minh:
+Items to verify:
 
-- permission.enabled được bật trong môi trường cần enforce.
-- Permission backend đã được đăng ký.
-- Chỉ một policy có thẩm quyền được cấu hình theo thiết kế của ứng dụng.
-- Plugin đã đăng ký các permission/resource type mà nó sử dụng.
-- Backend route thực sự gọi Permission Service.
-- Sign-in resolver cung cấp identity và ownership claims phù hợp.
-- Frontend permission checks không thay thế backend checks.
+- `permission.enabled` is enabled in environments requiring enforcement.
+- Permission backend is registered.
+- Only one authoritative policy is configured per application design.
+- Plugins have registered the permissions/resource types they use.
+- Backend routes actually call the Permission Service.
+- Sign-in resolver provides appropriate identity and ownership claims.
+- Frontend permission checks do not replace backend checks.
 
-Tên package, module và cơ chế đăng ký có thể khác giữa backend legacy và backend system mới. Dùng đúng cách tích hợp của phiên bản ứng dụng.
+Package names, modules, and registration mechanisms may differ between legacy backend and the new backend system. Use the integration approach matching your application version.
 
-## 14. Ma trận permission cho một developer portal
+## 14. Permission Matrix for a Developer Portal
 
-Ví dụ một portal có Catalog, Scaffolder và deployment plugin:
+Example of a portal with Catalog, Scaffolder, and a deployment plugin:
 
-| Permission | Loại | Action | Quy tắc có thể áp dụng |
+| Permission | Type | Action | Applicable rule |
 | --- | --- | --- | --- |
-| catalog.entity.read | Resource: catalog-entity | read | Thành viên tổ chức được đọc entity trong phạm vi |
-| catalog.entity.delete | Resource: catalog-entity | delete | Owner hoặc platform admin được unregister entity |
-| scaffolder.template.execute | Có thể là basic hoặc resource tùy cách plugin định nghĩa | use | Chỉ nhóm được phép chạy template đã chọn |
-| scaffolder.task.read | Resource nếu quyết định theo task cụ thể | read | Người tạo task hoặc operator được xem |
-| invoice.create | Basic | create | Thành viên Team Billing được tạo hóa đơn |
-| invoice.update | Resource: invoice-record | update | Owner hoặc nhóm quản lý được sửa hóa đơn |
-| deployment.execute | Có thể là resource permission nếu phụ thuộc môi trường/service | use | Chỉ release manager được deploy production |
+| `catalog.entity.read` | Resource: `catalog-entity` | `read` | Organization members can read entities within scope |
+| `catalog.entity.delete` | Resource: `catalog-entity` | `delete` | Owner or platform admin can unregister entity |
+| `scaffolder.template.execute` | Can be basic or resource depending on plugin definition | `use` | Only authorized groups can run the selected template |
+| `scaffolder.task.read` | Resource if decided per specific task | `read` | Task creator or operator can view |
+| `invoice.create` | Basic | `create` | Team Billing members can create invoices |
+| `invoice.update` | Resource: `invoice-record` | `update` | Owner or management group can edit invoices |
+| `deployment.execute` | Can be a resource permission if dependent on environment/service | `use` | Only release managers can deploy to production |
 
-Đây là ma trận thiết kế minh họa, không phải danh sách permission mặc định có sẵn cho mọi plugin. Hãy dùng permission constant do plugin thực tế export; không tự đoán tên permission của plugin khác.
+This is an illustrative design matrix, not a default list of built-in permissions for every plugin. Use the actual permission constants exported by each plugin; do not guess permission names for other plugins.
 
-### Mô hình theo vai trò
+### Role-Based Model
 
-| Nhóm người dùng | Catalog read | Tạo service | Cập nhật service sở hữu | Deploy production |
+| User group | Catalog read | Create service | Update owned service | Deploy production |
 | --- | --- | --- | --- | --- |
-| Developer | Cho phép theo policy | Theo golden path | Chỉ entity thuộc phạm vi sở hữu | Từ chối |
-| Team Lead | Cho phép | Cho phép trong phạm vi nhóm | Entity thuộc nhóm | Theo quy trình phê duyệt |
-| Platform Engineer | Cho phép | Quản lý template/nền tảng | Theo trách nhiệm nền tảng | Theo quyền vận hành |
-| Release Manager | Cho phép | Theo policy | Theo phạm vi được giao | Cho phép theo policy |
+| Developer | Allowed per policy | Per golden path | Only entities within owned scope | Denied |
+| Team Lead | Allowed | Allowed within team scope | Entities belonging to team | Per approval workflow |
+| Platform Engineer | Allowed | Manage templates/platform | Per platform responsibility | Per operational permissions |
+| Release Manager | Allowed | Per policy | Per assigned scope | Allowed per policy |
 
-Role là cách tổ chức policy. Permission vẫn là đơn vị kỹ thuật mà plugin yêu cầu khi thực hiện hành động. Một người có thể có nhiều vai trò và ownership references; policy cần định nghĩa rõ cách kết hợp chúng.
+Roles are a way to organize policies. Permissions remain the technical unit a plugin requests when performing an action. A person can have multiple roles and ownership references; policies must clearly define how they combine.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ khai báo permission nhưng không enforce ở backend | API vẫn thực hiện hành động | Gọi Permission Service trong route/service thực thi |
-| Dùng basic permission cho hành động cần xét owner của từng resource | Không thể lọc quyền theo từng đối tượng | Chuyển thành resource permission và định nghĩa rule |
-| Nhầm resourceType với resource ID | Permission bị gắn sai phạm vi | Dùng resourceType cho loại; resourceRef cho instance |
-| Policy trả CONDITIONAL nhưng backend bỏ qua conditions | Dữ liệu ngoài phạm vi vẫn được trả về | Chuyển condition thành filter ở data layer |
-| apply và toQuery khác ngữ nghĩa | Endpoint list và detail cho kết quả quyền khác nhau | Kiểm thử hai cách đánh giá trên cùng tập dữ liệu |
-| Frontend chỉ ẩn nút | API có thể bị gọi trực tiếp | Enforce ở backend, frontend chỉ bổ sung UX |
-| Policy mặc định ALLOW | Permission mới có thể được mở ngoài dự kiến | Thiết kế default DENY hoặc quy tắc rõ cho từng permission |
-| Owner Catalog bị coi là quyền hệ thống | Metadata ownership bị dùng để cấp quyền quá rộng | Kiểm tra authorization ở backend và hệ thống đích |
-| Đổi tên permission/resource type không có kế hoạch | Plugin, policy và registry không còn khớp | Quản lý như thay đổi hợp đồng, cập nhật đồng bộ và kiểm thử |
+| Declaring permissions without enforcing them on the backend | API still executes the action | Call Permission Service in executing routes/services |
+| Using basic permission for actions requiring per-resource owner checks | Cannot filter permissions per object | Switch to resource permission and define rules |
+| Confusing `resourceType` with resource ID | Permission bound to wrong scope | Use `resourceType` for the category; `resourceRef` for the instance |
+| Policy returns CONDITIONAL but backend ignores conditions | Out-of-scope data is still returned | Translate conditions into data-layer filters |
+| `apply` and `toQuery` have different semantics | List and detail endpoints produce different authorization results | Test both evaluation paths on the same dataset |
+| Frontend only hides buttons | API can be called directly | Enforce on the backend; frontend only improves UX |
+| Policy defaults to ALLOW | New permissions may open unexpectedly | Design default DENY or explicit rules per permission |
+| Treating Catalog owner as system privilege | Ownership metadata used to grant overly broad access | Check authorization at the backend and target systems |
+| Unplanned renaming of permissions/resource types | Plugin, policy, and registry fall out of sync | Manage as a contract change, update in sync, and test |
 
-## 16. Quy trình thiết kế và kiểm tra
+## 16. Design and Verification Workflow
 
-Khi thêm một hành động mới vào plugin:
+When adding a new action to a plugin:
 
-1. Mô tả chính xác hành động cần bảo vệ.
-2. Xác định quyết định có phụ thuộc vào một resource instance hay không.
-3. Chọn basic permission hoặc resource permission.
-4. Đặt tên permission và action ổn định.
-5. Nếu là resource permission, xác định resourceType, resourceRef và các rule cần thiết.
-6. Đăng ký permission/resource type qua PermissionsRegistryService.
-7. Viết policy cho ALLOW, DENY và CONDITIONAL theo nhu cầu.
-8. Enforce tại backend route và chuyển conditions vào data layer khi cần.
-9. Bổ sung frontend checks để người dùng hiểu hành động có sẵn hay không.
-10. Kiểm thử bằng nhiều identity, resource owner và trạng thái resource khác nhau.
+1. Describe the exact action needing protection.
+2. Determine whether the decision depends on a resource instance.
+3. Choose basic permission or resource permission.
+4. Pick stable permission and action names.
+5. If a resource permission, define `resourceType`, `resourceRef`, and necessary rules.
+6. Register permissions/resource types via `PermissionsRegistryService`.
+7. Write policies for ALLOW, DENY, and CONDITIONAL as needed.
+8. Enforce at backend routes and pass conditions to the data layer when required.
+9. Add frontend checks so users know whether an action is available.
+10. Test with multiple identities, resource owners, and resource states.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Người dùng | Resource | Hành động | Kết quả mong đợi |
+| User | Resource | Action | Expected result |
 | --- | --- | --- | --- |
-| Owner | Invoice thuộc mình | read | ALLOW |
-| Owner | Invoice thuộc mình | update | ALLOW |
-| Developer khác | Invoice của người khác | read | DENY hoặc bị lọc khỏi danh sách |
-| Developer khác | Invoice của người khác | update | DENY |
-| Billing member | Tạo invoice mới | create | ALLOW |
-| Người chưa đăng nhập | Invoice riêng tư | read | DENY |
-| Release Manager | Production deployment | use | ALLOW theo policy |
-| Developer | Production deployment | use | DENY |
+| Owner | Own invoice | `read` | ALLOW |
+| Owner | Own invoice | `update` | ALLOW |
+| Other developer | Someone else's invoice | `read` | DENY or filtered out of list |
+| Other developer | Someone else's invoice | `update` | DENY |
+| Billing member | Create new invoice | `create` | ALLOW |
+| Unauthenticated user | Private invoice | `read` | DENY |
+| Release Manager | Production deployment | `use` | ALLOW per policy |
+| Developer | Production deployment | `use` | DENY |
 
-Kiểm thử cả trường hợp API được gọi trực tiếp, không chỉ nhấn nút trên giao diện. Với resource permission, kiểm tra cả detail endpoint và list endpoint để xác nhận condition được áp dụng đúng.
+Test calling the API directly, not just clicking buttons in the UI. For resource permissions, test both detail endpoints and list endpoints to confirm conditions are applied correctly.
 
-## 17. Bài thực hành
+## 17. Hands-On Exercise
 
-**Bối cảnh:** nhóm Billing xây dựng plugin quản lý hóa đơn trong Backstage. Thành viên Team Billing được tạo hóa đơn; chỉ owner hoặc người được ủy quyền mới được đọc/sửa hóa đơn; thao tác xóa cần quyền riêng.
+**Context:** the Billing team is building an invoice management plugin in Backstage. Members of Team Billing can create invoices; only the owner or authorized personnel can read/edit invoices; deletion requires a separate permission.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Khai báo invoice.create dưới dạng basic permission.
-2. Khai báo invoice.read, invoice.update, invoice.delete với resource type invoice-record.
-3. Tạo invoiceResourceRef và rule isInvoiceOwner.
-4. Đăng ký basic permission bằng addPermissions và resource type bằng addResourceType.
-5. Viết policy quyết định invoice.create dựa trên membership Team Billing và trả conditional decision cho resource permissions.
-6. Tích hợp permissions.authorize hoặc authorizeConditional vào backend route tương ứng.
-7. Dùng usePermission để disable nút tạo hóa đơn khi người dùng không đủ quyền.
-8. Viết ma trận kiểm thử cho owner, non-owner, Billing member và anonymous user.
+1. Declare `invoice.create` as a basic permission.
+2. Declare `invoice.read`, `invoice.update`, and `invoice.delete` with resource type `invoice-record`.
+3. Create `invoiceResourceRef` and rule `isInvoiceOwner`.
+4. Register the basic permission using `addPermissions` and the resource type using `addResourceType`.
+5. Write a policy deciding `invoice.create` based on Team Billing membership and returning conditional decisions for resource permissions.
+6. Integrate `permissions.authorize` or `authorizeConditional` into the corresponding backend routes.
+7. Use `usePermission` to disable the create-invoice button when the user lacks permission.
+8. Write a test matrix for owner, non-owner, Billing member, and anonymous user.
 
-**Tiêu chí hoàn thành:** permission name, action, resource type và resource reference nhất quán; policy có quyết định rõ ràng; backend enforce mọi thao tác; điều kiện được áp dụng trước khi trả dữ liệu; frontend phản ánh quyền mà backend thực thi.
+**Completion criteria:** permission name, action, resource type, and resource reference are consistent; policy produces clear decisions; backend enforces every operation; conditions are applied before returning data; frontend reflects permissions enforced by the backend.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Permission khác action ở điểm nào?
-2. Khi nào nên chọn basic permission thay vì resource permission?
-3. resourceType khác resourceRef như thế nào?
-4. Vì sao invoice.create thường có thể là basic permission?
-5. CONDITIONAL có nghĩa plugin backend phải làm gì tiếp theo?
-6. Vì sao apply và toQuery phải có cùng ngữ nghĩa?
-7. Vì sao ẩn nút ở frontend không đủ để bảo vệ API?
-8. Permission definition có tự tạo ra quyền cho một Group không?
+1. How does a permission differ from an action?
+2. When should you choose a basic permission instead of a resource permission?
+3. How does `resourceType` differ from `resourceRef`?
+4. Why can `invoice.create` usually be a basic permission?
+5. What must the plugin backend do next upon receiving `CONDITIONAL`?
+6. Why must `apply` and `toQuery` share the same semantics?
+7. Why is hiding a button on the frontend not enough to protect an API?
+8. Does a permission definition automatically grant permissions to a Group?
 
-**Gợi ý:** permission là quyền có tên; action mô tả thao tác; basic permission không phụ thuộc resource instance; resource permission gắn với loại tài nguyên và có thể xét từng instance; resourceType là loại còn resourceRef là ID cụ thể; CONDITIONAL yêu cầu plugin áp dụng condition; frontend chỉ cải thiện UX; policy quyết định quyền dựa trên identity và quy tắc.
+**Hints:** a permission is a named right; an action describes the operation; basic permissions do not depend on a resource instance; resource permissions are tied to a resource category and can inspect instances; `resourceType` is the category while `resourceRef` is the specific ID; `CONDITIONAL` requires the plugin to apply conditions; the frontend only improves UX; policies decide access based on identity and rules.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Permissions Overview](https://backstage.io/docs/permissions/overview/) — kiến trúc Permission Framework và luồng authorization.
-- [Backstage – Permission Concepts](https://backstage.io/docs/permissions/concepts/) — permission, policy, resource, rule và conditional decision.
-- [Backstage – Getting Started](https://backstage.io/docs/permissions/getting-started/) — bật framework và scaffold permission policy.
-- [Backstage – Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/) — policy, ownership condition và resource type.
-- [Backstage – Defining Custom Permission Rules](https://backstage.io/docs/permissions/custom-rules/) — tạo rule và condition cho resource.
-- [Backstage – Permissions Service](https://backstage.io/docs/backend-system/core-services/permissions/) — dùng Permission Service trong backend plugin.
-- [Backstage – Frontend Integration](https://backstage.io/docs/permissions/frontend-integration/) — bảo vệ route và UI bằng permission.
-- [Backstage – Plugin Permission Integration](https://backstage.io/docs/next/golden-path/plugins/integrations/permissions/) — basic/resource permission, registry, rule và backend enforcement; cần kiểm tra phiên bản hỗ trợ.
+- [Backstage – Permissions Overview](https://backstage.io/docs/permissions/overview/) — Permission Framework architecture and authorization flow.
+- [Backstage – Permission Concepts](https://backstage.io/docs/permissions/concepts/) — permissions, policies, resources, rules, and conditional decisions.
+- [Backstage – Getting Started](https://backstage.io/docs/permissions/getting-started/) — enabling the framework and scaffolding a permission policy.
+- [Backstage – Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/) — policies, ownership conditions, and resource types.
+- [Backstage – Defining Custom Permission Rules](https://backstage.io/docs/permissions/custom-rules/) — creating rules and conditions for resources.
+- [Backstage – Permissions Service](https://backstage.io/docs/backend-system/core-services/permissions/) — using the Permission Service in backend plugins.
+- [Backstage – Frontend Integration](https://backstage.io/docs/permissions/frontend-integration/) — protecting routes and UI with permissions.
+- [Backstage – Plugin Permission Integration](https://backstage.io/docs/next/golden-path/plugins/integrations/permissions/) — basic/resource permissions, registry, rules, and backend enforcement; verify supported version.
 
-Ví dụ trong bài là khung thiết kế để học tập. Permission constants, package export, API alpha và cách đăng ký resource type cần được đối chiếu với phiên bản Backstage cùng plugin thực tế trước khi triển khai.
+Examples in this lesson are design skeletons for learning. Permission constants, package exports, alpha APIs, and resource type registration must be verified against your actual Backstage version and plugins before implementation.

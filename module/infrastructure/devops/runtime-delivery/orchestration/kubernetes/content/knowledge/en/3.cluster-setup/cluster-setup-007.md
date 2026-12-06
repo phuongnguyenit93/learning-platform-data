@@ -1,29 +1,29 @@
-# Thiết lập tiện ích cần thiết và phân biệt thành phần lõi với add-on
+# Setting Up Essential Utilities and Distinguishing Core Components from Add-ons
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Để triển khai được một workload Kubernetes, bạn thường cần nhiều hơn một lệnh `kubectl apply`. Cluster phải có các thành phần điều khiển và thực thi Pod, đường mạng giữa các Pod, công cụ quản trị, và đôi khi thêm DNS, thu thập metric, lưu trữ, Ingress/Gateway hoặc giám sát. Nếu không phân biệt những nhóm này, người mới dễ gặp hai sai lầm: **cài quá nhiều thứ trước khi có nhu cầu** và **cho rằng tạo cluster thành công nghĩa là mọi khả năng vận hành đều sẵn sàng**.
+To deploy a Kubernetes workload, you usually need more than a single `kubectl apply` command. A cluster needs components to control and run Pods, network paths between Pods, management tools, and sometimes DNS, metrics collection, storage, Ingress/Gateway, or monitoring. Without distinguishing these groups, beginners often make two mistakes: **installing too many things before there is a need** and **assuming that successfully creating a cluster means every operational capability is ready**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **thành phần lõi của control plane**, **thành phần trên Node**, **add-on**, **công cụ phía máy quản trị** và **ứng dụng chạy trên cluster**.
-- Lý giải tại sao CNI, CoreDNS, kube-proxy hoặc thành phần thay thế, Metrics Server, CSI driver và Ingress controller có vai trò khác nhau.
-- Chọn nhóm công cụ phù hợp để học với `kind`/`kubectl` hoặc xây dựng cluster bằng `kubeadm`, và hiểu ranh giới trách nhiệm ở managed Kubernetes.
-- Kiểm tra điều kiện máy, quyền truy cập, ngữ cảnh `kubectl`, phiên bản công cụ, tài nguyên Node, DNS và khả năng liên lạc Pod/Service.
-- Quan sát thành phần nào được cung cấp sẵn và cân nhắc một add-on theo **nhu cầu → phụ thuộc → phạm vi quyền → cách xác minh → cách gỡ**.
-- Thực hành tạo cluster lab, triển khai một workload mẫu, xác minh DNS/Service và khảo sát việc cài add-on Metrics Server qua Helm.
-- Chẩn đoán các tình huống thường gặp như Node `NotReady` do mạng Pod, `kubectl top` không có dữ liệu, Ingress không được xử lý hoặc PVC mãi `Pending`.
+- Distinguish **core control-plane components**, **Node components**, **add-ons**, **admin workstation tools**, and **applications running on the cluster**.
+- Explain why CNI, CoreDNS, kube-proxy or alternatives, Metrics Server, CSI drivers, and Ingress controllers serve different roles.
+- Choose an appropriate toolset for learning with `kind`/`kubectl` or building a cluster with `kubeadm`, and understand responsibility boundaries in managed Kubernetes.
+- Check host prerequisites, access permissions, `kubectl` contexts, tool versions, Node resources, DNS, and Pod/Service connectivity.
+- Observe which components come pre-installed and evaluate an add-on by **need → dependencies → permission scope → verification method → removal method**.
+- Practice creating a lab cluster, deploying a sample workload, verifying DNS/Services, and exploring Metrics Server installation via Helm.
+- Diagnose common scenarios such as Nodes `NotReady` due to Pod networking, `kubectl top` returning no data, Ingress not routing, or PVCs stuck `Pending`.
 
-**Phạm vi:** Đây là bài trong chương *Thiết lập cụm* thuộc module Kubernetes về điều phối từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling. Nội dung dùng nguyên tắc trạng thái mong muốn và vận hành an toàn; không giả định mọi cluster đều có cùng add-on hoặc cùng cách bootstrap. Các lệnh cài mới trong phần thực hành chỉ dành cho **cluster lab do bạn sở hữu**.
+**Scope:** This lesson is in the *Cluster Setup* chapter of the Kubernetes module covering orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling. Content uses desired-state and safe operational principles; it does not assume every cluster shares the same add-ons or bootstrap method. New installation commands in the hands-on sections are strictly for a **lab cluster you own**.
 
-## 1. Câu hỏi đầu tiên: “cần cài gì” là cài ở đâu?
+## 1. First Question: "What Needs to Be Installed" Means Installed Where?
 
-Hãy xét một kỹ sư muốn phát hành ứng dụng HTTP có ba bản sao lên Kubernetes. Có ít nhất bốn nơi cần phân biệt:
+Consider an engineer wanting to release a three-replica HTTP application onto Kubernetes. There are at least four distinct locations to separate:
 
-1. **Máy quản trị (workstation/CI runner):** nơi chạy `kubectl`, Helm hoặc công cụ GitOps/CI. Máy này thường không chạy Pod của cluster.
-2. **Control plane:** nơi Kubernetes API tiếp nhận thay đổi, lưu cấu hình và đưa ra các quyết định điều khiển.
-3. **Worker Node:** nơi kubelet phối hợp container runtime chạy container của các Pod được gán.
-4. **Các dịch vụ/add-on của cluster:** cung cấp mạng Pod, DNS, metric, khả năng lưu trữ hoặc định tuyến theo nhu cầu ứng dụng.
+1. **Admin machine (workstation/CI runner):** runs `kubectl`, Helm, or GitOps/CI tools. This machine usually does not run cluster Pods.
+2. **Control plane:** where the Kubernetes API receives changes, stores configuration, and makes control decisions.
+3. **Worker Node:** where kubelet coordinates with the container runtime to run containers of assigned Pods.
+4. **Cluster services/add-ons:** provide Pod networking, DNS, metrics, storage capabilities, or routing as required by applications.
 
 ```mermaid
 flowchart TB
@@ -39,202 +39,202 @@ flowchart TB
     subgraph N1["Worker Node A"]
        K1["kubelet"]
        CRI1["Container runtime"]
-       P1["Pod ứng dụng"]
+       P1["Application Pod"]
        K1 --> CRI1 --> P1
     end
     API -->|"PodSpec, status"| N2
     subgraph N2["Worker Node B"]
        K2["kubelet"]
        CRI2["Container runtime"]
-       P2["Pod ứng dụng"]
+       P2["Application Pod"]
        K2 --> CRI2 --> P2
     end
-    subgraph ADD["Các dịch vụ / add-on tùy cấu hình"]
+    subgraph ADD["Optional services / add-ons per configuration"]
        CNI["Pod networking / CNI"]
        DNS["CoreDNS"]
        MET["Metrics Server"]
        CSI["CSI / storage"]
        ING["Ingress / Gateway controller"]
     end
-    N1 -. "Mạng và dịch vụ" .-> ADD
-    N2 -. "Mạng và dịch vụ" .-> ADD
+    N1 -. "Networking and services" .-> ADD
+    N2 -. "Networking and services" .-> ADD
 ```
 
-Sơ đồ mô tả chức năng, không phải cấu trúc tiến trình cố định. Một cluster một Node có thể đặt control plane và workload trên cùng máy; các dịch vụ add-on có thể là Pod trong cluster, DaemonSet trên các Node hoặc do nhà cung cấp vận hành bên ngoài.
+This diagram illustrates functions, not a fixed process layout. A single-Node cluster may place control plane and workloads on the same machine; add-on services may run as Pods inside the cluster, DaemonSets across Nodes, or externally managed by a provider.
 
-**Phân loại theo vai trò, không theo tên lệnh:** `kubectl` là client chạy trên máy quản trị; `kubelet` là agent trên Node; `kubeadm` là công cụ bootstrap; `CoreDNS` là dịch vụ DNS; `Metrics Server` là add-on nguồn metric. Cài được công cụ client chưa đồng nghĩa đã tạo được cluster.
+**Classify by role, not command name:** `kubectl` is a client running on the admin machine; `kubelet` is an agent on Nodes; `kubeadm` is a bootstrap tool; `CoreDNS` is a DNS service; `Metrics Server` is a metrics source add-on. Having the client CLI installed does not mean a cluster has been built.
 
-## 2. Phân biệt “lõi”, “Node”, “add-on” và “tiện ích”
+## 2. Distinguishing "Core", "Node", "Add-on", and "Utility"
 
-### 2.1. Thành phần lõi của control plane
+### 2.1. Core Control-Plane Components
 
-| Thành phần | Trách nhiệm | Vai trò khi cluster hoạt động |
+| Component | Responsibility | Role During Cluster Operation |
 |---|---|---|
-| `kube-apiserver` | Cung cấp Kubernetes API; xác thực, phân quyền, admission và đọc/ghi trạng thái qua kho dữ liệu | Điểm truy cập trung tâm của các lệnh quản trị và controller |
-| `etcd` | Kho key-value lưu dữ liệu trạng thái cluster | Cần được bảo vệ, sao lưu và quản lý tính sẵn sàng |
-| `kube-scheduler` | Lựa chọn Node phù hợp cho các Pod chưa được gán | Quyết định nơi đặt Pod dựa trên requests và ràng buộc |
-| `kube-controller-manager` | Chạy nhiều controller đối soát trạng thái (Deployment, ReplicaSet, Node, Job...) | Liên tục cố đưa trạng thái quan sát về mục tiêu |
-| `cloud-controller-manager` (nếu dùng tích hợp cloud) | Kết nối một số chức năng Kubernetes với API hạ tầng đám mây | Có thể là thành phần cần thiết theo môi trường; không phải mọi cluster tự quản lý đều có |
+| `kube-apiserver` | Serves the Kubernetes API; handles authn, authz, admission, and reading/writing state via the datastore | Central entry point for admin commands and controllers |
+| `etcd` | Key-value store holding cluster state data | Must be protected, backed up, and managed for availability |
+| `kube-scheduler` | Selects suitable Nodes for unassigned Pods | Decides Pod placement based on requests and constraints |
+| `kube-controller-manager` | Runs multiple state-reconciliation controllers (Deployment, ReplicaSet, Node, Job, etc.) | Continuously works to drive observed state toward target |
+| `cloud-controller-manager` (if cloud-integrated) | Connects certain Kubernetes features to cloud infrastructure APIs | May be essential per environment; not present in every self-managed cluster |
 
-Các thành phần này thực hiện điều khiển, lưu trữ và scheduling; chúng **không thay container runtime để chạy ứng dụng**.
+These components handle control, state storage, and scheduling; they **do not replace the container runtime for running applications**.
 
-### 2.2. Thành phần tại Node
+### 2.2. Node Components
 
-| Thành phần | Chức năng |
+| Component | Function |
 |---|---|
-| `kubelet` | Theo dõi Pod được gán cho Node, yêu cầu runtime chạy container, thực hiện probe và báo trạng thái |
-| Container runtime tương thích CRI | Kéo image, quản lý Pod sandbox và vòng đời container (ví dụ containerd, CRI-O) |
-| Triển khai networking của Node | Kết nối Pod vào mạng, cấp phát/định tuyến IP theo giải pháp đã chọn; thường thông qua CNI |
-| `kube-proxy` hoặc dataplane thay thế | Chuyển tiếp lưu lượng Service theo cách triển khai cluster |
+| `kubelet` | Watches Pods assigned to the Node, instructs the runtime to run containers, executes probes, and reports status |
+| CRI-compatible container runtime | Pulls images, manages Pod sandboxes and container lifecycles (e.g., containerd, CRI-O) |
+| Node networking implementation | Connects Pods to the network, allocates/routes IPs per the chosen solution; usually via CNI |
+| `kube-proxy` or alternative dataplane | Forwards Service traffic according to the cluster's deployment model |
 
-**Kube-proxy cần phân biệt cẩn thận:** nó thường được liệt kê là một thành phần Node trong kiến trúc Kubernetes và được các công cụ bootstrap cài mặc định, nhưng một số giải pháp mạng có thể thay thế chức năng chuyển tiếp Service của kube-proxy. Vì vậy không nên khẳng định “mọi cluster hợp lệ đều phải có Pod kube-proxy”.
+**Distinguish `kube-proxy` carefully:** it is commonly listed as a Node component in Kubernetes architecture and installed by default by bootstrap tools, yet some networking solutions can replace kube-proxy's Service forwarding function. Therefore do not assert that "every valid cluster must have kube-proxy Pods."
 
-### 2.3. Add-on là gì?
+### 2.3. What Is an Add-on?
 
-**Add-on** là thành phần bổ sung chức năng cụ thể cho cluster, thường được triển khai và nâng cấp độc lập với Kubernetes control plane. Ví dụ quen thuộc gồm CoreDNS, Metrics Server, driver CSI, Ingress controller, dashboard hoặc giải pháp quan sát.
+An **add-on** is a component adding specific functionality to a cluster, usually deployed and upgraded independently of the Kubernetes control plane. Familiar examples include CoreDNS, Metrics Server, CSI drivers, Ingress controllers, dashboards, or observability agents.
 
-Điểm quan trọng: **“add-on” không đồng nghĩa với “không cần thiết”.** Một cluster Linux được tạo bằng kubeadm thông thường cần cài giải pháp mạng Pod (thường là CNI plugin) để các Pod có mạng hoạt động đầy đủ. Dù triển khai mạng được phân phối dạng add-on, nó vẫn là **phụ thuộc thiết yếu về mặt chức năng** cho phần lớn workload.
+Key point: **"add-on" does not mean "optional/unnecessary."** A Linux cluster created with kubeadm normally needs a Pod network solution (typically a CNI plugin) for Pods to have full network connectivity. Even if networking is distributed as an add-on, it remains a **critical functional dependency** for most workloads.
 
-Phân biệt theo ba câu hỏi:
+Classify using three questions:
 
-1. **Nó có phải một thành phần của control plane hoặc cơ chế chạy Pod cơ bản?** Nếu có, xếp nhóm lõi/Node theo chức năng.
-2. **Nó bổ sung một khả năng mà ứng dụng hoặc cách triển khai cluster cần?** Nếu có, xem như add-on/phần tích hợp.
-3. **Nó chỉ là CLI dùng để thao tác, cài chart hoặc quan sát hệ thống?** Nếu có, đó là công cụ phía người vận hành, dù nó có thể tạo các đối tượng trên cluster.
+1. **Is it a control-plane component or basic Pod execution mechanism?** If yes, group it as core/Node by function.
+2. **Does it add a capability needed by applications or the cluster deployment?** If yes, treat it as an add-on/integration.
+3. **Is it purely a CLI used to operate, install charts, or inspect the system?** If yes, it is an operator-side tool, even if it creates objects inside the cluster.
 
-### 2.4. Bảng phân loại tổng hợp
+### 2.4. Summary Classification Table
 
-| Tên | Nhóm chính | Có phải mặc định ở mọi cluster? | Khi nào thực sự cần? |
+| Name | Primary Category | Present by Default in Every Cluster? | When Actually Needed? |
 |---|---|---|---|
-| `kube-apiserver`, `etcd`, scheduler, controller-manager | Control plane lõi | Kiến trúc quản lý có thể khác khi dùng dịch vụ managed; các chức năng là nền tảng | Để vận hành Kubernetes API và điều khiển cluster |
-| `kubelet`, CRI runtime | Thành phần chạy Pod ở Node | Cần cơ chế tương đương trên Node vận hành workload | Để thực thi Pod |
-| `kube-proxy` | Thành phần Node/dataplane Service thông dụng | Có thể được thay bởi dataplane khác | Khi triển khai Service forwarding theo kube-proxy |
-| CNI/network implementation | Phần tích hợp mạng Pod, thường đóng gói dạng add-on | Không có một lựa chọn bắt buộc cho mọi bản phân phối | Để Pod có kết nối mạng theo mô hình cluster |
-| CoreDNS | DNS add-on | Phổ biến, có thể đã được bootstrap mặc định | Khi workload cần khám phá Service và DNS trong cluster |
-| Metrics Server | Resource metrics add-on | Không mặc định ở tất cả cluster | `kubectl top`; HPA dùng CPU/memory metric |
-| CSI driver / StorageClass | Storage integration | Tùy hạ tầng hoặc bản phân phối | PVC, persistent storage, cấp volume động khi cần |
-| Ingress controller | Edge HTTP routing add-on | Không mặc định | Khi dùng tài nguyên Ingress để định tuyến HTTP(S) vào cluster |
-| Gateway API controller | Edge/network controller bổ sung | Không mặc định | Khi dùng Gateway API và cần implementation xử lý |
-| cert-manager | Add-on tự động hóa chứng chỉ | Không mặc định | Khi có nhu cầu quản lý vòng đời chứng chỉ qua Kubernetes |
-| Prometheus/agent log/OTel collector | Observability add-on | Không mặc định | Giám sát, log và trace theo yêu cầu vận hành |
-| `kubectl` | CLI máy quản trị | Phải cài ở nơi cần thao tác, hoặc có trong môi trường cung cấp sẵn | Gửi truy vấn và thay đổi qua Kubernetes API |
-| `kubeadm` | Công cụ bootstrap và nâng cấp cụm tự quản lý | Không cần trên workstation khi dùng managed hoặc kind | Dùng khi xây cluster bằng kubeadm |
-| `kind`/Minikube | Công cụ tạo cluster học tập cục bộ | Không phải thành phần chạy trong mọi cluster | Tạo môi trường thử nghiệm |
-| Helm | CLI quản lý ứng dụng/chart | Không bắt buộc | Đóng gói/cài/upgrade/rollback ứng dụng hoặc add-on qua chart |
-| Kustomize | Công cụ biến đổi manifest; tích hợp vào `kubectl -k` | Tùy quy trình | Tạo biến thể cấu hình theo môi trường |
+| `kube-apiserver`, `etcd`, scheduler, controller-manager | Core control plane | Management architecture differs in managed services; functions are foundational | To operate the Kubernetes API and control the cluster |
+| `kubelet`, CRI runtime | Node Pod-execution components | Equivalent mechanism needed on Nodes running workloads | To execute Pods |
+| `kube-proxy` | Common Node/Service dataplane component | May be replaced by another dataplane | When implementing Service forwarding via kube-proxy |
+| CNI/network implementation | Pod network integration, often packaged as an add-on | No single mandatory choice across all distributions | So Pods have cluster-model network connectivity |
+| CoreDNS | DNS add-on | Common, may be bootstrapped by default | When workloads need Service discovery and cluster DNS |
+| Metrics Server | Resource metrics add-on | Not default in every cluster | `kubectl top`; HPA using CPU/memory metrics |
+| CSI driver / StorageClass | Storage integration | Depends on infrastructure or distribution | PVCs, persistent storage, dynamic volume provisioning when needed |
+| Ingress controller | Edge HTTP routing add-on | Not default | When using Ingress resources to route HTTP(S) into the cluster |
+| Gateway API controller | Additional edge/network controller | Not default | When using Gateway API and needing an implementation |
+| cert-manager | Certificate automation add-on | Not default | When managing certificate lifecycles through Kubernetes |
+| Prometheus/log agents/OTel collector | Observability add-ons | Not default | Monitoring, logs, and traces per operational requirements |
+| `kubectl` | Admin machine CLI | Must be installed where used, or pre-provided in an environment | Sending queries and changes via the Kubernetes API |
+| `kubeadm` | Self-managed cluster bootstrap and upgrade tool | Not needed on workstation when using managed or kind | Used when building clusters with kubeadm |
+| `kind`/Minikube | Local learning cluster tools | Not components running inside clusters | Creating test environments |
+| Helm | Application/chart management CLI | Optional | Packaging/installing/upgrading/rolling back apps or add-ons via charts |
+| Kustomize | Manifest transformation tool; built into `kubectl -k` | Workflow-dependent | Producing config variants across environments |
 
-Phân loại “lõi so với add-on” mang tính **vai trò và trách nhiệm vận hành**; cách gói cài đặt thay đổi giữa kubeadm, kind, cloud managed và các bản phân phối khác.
+The "core vs. add-on" classification reflects **roles and operational responsibilities**; installation packaging differs across kubeadm, kind, cloud managed services, and other distributions.
 
-## 3. Xác định nhu cầu trước khi cài tiện ích
+## 3. Identifying Requirements Before Installing Utilities
 
-Một nhóm vận hành API stateless, API có database và hệ thống nhiều dịch vụ công khai có nhu cầu khác nhau. Dùng ma trận sau để tránh cài mọi add-on chỉ vì “Kubernetes thường có”.
+Teams running a stateless API, a stateful database API, and a multi-service public platform have different needs. Use this matrix to avoid installing every add-on just because "Kubernetes usually has it."
 
-| Nhu cầu | Thành phần/khả năng cần xem xét | Dấu hiệu cần kiểm chứng |
+| Requirement | Components/Capabilities to Consider | Evidence to Verify |
 |---|---|---|
-| Cluster nhận manifest và Pod chạy | API/control plane, scheduler, kubelet, runtime, Pod network | Node `Ready`, Pod được gán Node và `Ready` |
-| Pod gọi Service bằng tên | CoreDNS hoặc DNS tương đương, Service dataplane, Pod network | DNS resolution thành công và kết nối tới Service được |
-| Theo dõi CPU/RAM bằng `kubectl top` | Metrics Server và API metrics tương thích | `kubectl top nodes/pods` trả dữ liệu |
-| HPA theo CPU/RAM | Metrics API, HPA, requests phù hợp, capacity Node | HPA nhận metric và Pod có thể được scheduling |
-| PVC có dữ liệu bền | CSI/in-tree integration tương ứng, StorageClass, backend lưu trữ | PVC `Bound`, Pod mount volume thành công, có backup |
-| HTTP công khai theo hostname/path | Ingress/Gateway controller, DNS ngoài, TLS, load balancer/đường vào | Request đi qua entrypoint tới Service/Pod |
-| Phân quyền quản trị | RBAC, ServiceAccount, identity integration, admission policy | Chỉ danh tính có quyền mới sửa được tài nguyên |
-| Log/metric/trace và cảnh báo | Nền tảng quan sát theo tiêu chuẩn của tổ chức | Dữ liệu, dashboard và cảnh báo được kiểm chứng |
-| Phát hành qua chart | Helm, chart được review, cơ chế quản lý phiên bản | Có thể xem diff, history, rollback theo phạm vi |
+| Cluster accepts manifests and runs Pods | API/control plane, scheduler, kubelet, runtime, Pod network | Nodes `Ready`, Pods scheduled to Nodes and `Ready` |
+| Pods call Services by name | CoreDNS or equivalent DNS, Service dataplane, Pod network | DNS resolution succeeds and Service connection works |
+| Monitor CPU/RAM via `kubectl top` | Metrics Server and compatible metrics API | `kubectl top nodes/pods` returns data |
+| HPA on CPU/RAM | Metrics API, HPA, proper requests, Node capacity | HPA receives metrics and Pods can be scheduled |
+| PVCs with durable data | Corresponding CSI/in-tree integration, StorageClass, storage backend | PVC `Bound`, Pod mounts volume cleanly, backups exist |
+| Public HTTP by hostname/path | Ingress/Gateway controller, external DNS, TLS, load balancer/entrypoint | Requests traverse entrypoint to Service/Pods |
+| Administrative authorization | RBAC, ServiceAccount, identity integration, admission policies | Only authorized identities can modify resources |
+| Logs/metrics/traces and alerts | Observability platform per organizational standards | Data, dashboards, and alerts verified |
+| Chart-based releases | Helm, reviewed charts, version management | Can inspect diff, history, and scoped rollbacks |
 
-Một khả năng có thể cần **nhiều mảnh ghép**. Ví dụ Ingress object được API chấp nhận không có nghĩa ngoài Internet đã truy cập được: còn cần Ingress controller, cách đưa lưu lượng đến controller, DNS và TLS. Tương tự, PVC được tạo không có nghĩa đã có driver và storage backend có thể cấp đĩa.
+One capability can require **multiple pieces**. For example, an Ingress object accepted by the API does not mean the Internet can reach it: you still need an Ingress controller, a path bringing external traffic to the controller, DNS, and TLS. Likewise, creating a PVC does not mean a driver and storage backend exist to provision disks.
 
-## 4. Ba cách thiết lập cluster và điều gì đã được cài sẵn?
+## 4. Three Ways to Set Up a Cluster and What Comes Pre-Installed
 
-### 4.1. Cluster cục bộ để học: kind hoặc Minikube
+### 4.1. Local Learning Clusters: kind or Minikube
 
-`kind` chạy Kubernetes Node dưới dạng container trên máy phát triển, hữu ích để học manifest, Pod, Deployment, Service và một số đặc tính mạng/điều khiển. Minikube là lựa chọn khác cung cấp môi trường local với driver phù hợp.
+`kind` runs Kubernetes Nodes as containers on a development machine, useful for learning manifests, Pods, Deployments, Services, and basic networking/control behaviors. Minikube is another option providing a local environment with an appropriate driver.
 
-Ưu điểm: tạo/xóa nhanh, dễ tái tạo, phạm vi ảnh hưởng hẹp. Hạn chế: mạng và lưu trữ không giống hệt production, một số tích hợp LoadBalancer/CSI/cloud controller có thể vắng mặt, tính HA và fault domain không phản ánh hạ tầng thật.
+Pros: fast creation/deletion, reproducible, narrow blast radius. Limitations: networking and storage differ from production, certain LoadBalancer/CSI/cloud-controller integrations may be absent, and HA or fault domains do not reflect real infrastructure.
 
-### 4.2. Cluster tự quản lý với kubeadm
+### 4.2. Self-Managed Clusters with kubeadm
 
-`kubeadm` hỗ trợ tạo control plane và kết nạp Node. Nó **không thay thế** kubelet, container runtime hay việc lựa chọn giải pháp mạng Pod.
+`kubeadm` helps create the control plane and join Nodes. It **does not replace** kubelet, the container runtime, or choosing a Pod networking solution.
 
-Thông thường trước khi chạy bootstrap cần chuẩn bị:
+Usually before bootstrapping you must prepare:
 
-- Máy Linux, địa chỉ và kết nối Node ổn định, DNS/hostname hợp lệ.
-- Container runtime tương thích CRI, cấu hình cgroup phù hợp và các yêu cầu kernel/network/port theo bản Kubernetes.
-- `kubelet` và `kubeadm` có phiên bản tương thích; quy trình nâng cấp theo thứ tự được hỗ trợ.
-- Chiến lược control plane endpoint, chứng chỉ, PKI, etcd, backup, phân quyền và khả năng phục hồi phù hợp môi trường.
-- Phương án mạng Pod và dải CIDR không chồng lấn mạng hạ tầng; dải cụ thể phụ thuộc CNI và kiến trúc.
+- Linux machines, stable Node addresses and connectivity, valid DNS/hostnames.
+- A CRI-compatible container runtime, matching cgroup config, and kernel/network/port prerequisites for the Kubernetes version.
+- Compatible `kubelet` and `kubeadm` versions; a supported sequential upgrade plan.
+- Strategy for control-plane endpoint, certificates, PKI, etcd, backups, authorization, and resilience suited to the environment.
+- Pod networking design and CIDR ranges not overlapping infrastructure networks; exact ranges depend on the CNI and architecture.
 
-Khi chạy `kubeadm init`, các thành phần control plane và một số add-on mặc định như CoreDNS/kube-proxy có thể được cài vào cluster; **cần cài Pod network add-on phù hợp** theo tài liệu giải pháp bạn chọn. Tùy bản phân phối, CoreDNS có thể `Pending` trước khi mạng Pod hoạt động. Không nên lấy Pod `Pending` này làm bằng chứng “kubeadm init thất bại hoàn toàn” khi các điều kiện mạng chưa hoàn tất.
+When running `kubeadm init`, control-plane components and some default add-ons like CoreDNS/kube-proxy may be installed; **you must install an appropriate Pod network add-on** per your chosen solution's docs. Depending on distribution, CoreDNS may remain `Pending` until Pod networking works. Do not treat that `Pending` Pod as proof that "`kubeadm init` failed completely" while network prerequisites are incomplete.
 
-**Không chạy lệnh `kubeadm init/reset/join` trên máy đang phục vụ production chỉ để thử bài học.** Các lệnh đó tác động đến trạng thái cluster/Node và cần runbook riêng. Bài này dùng kind làm lab an toàn.
+**Never run `kubeadm init/reset/join` on a machine serving production just to try a lesson.** Those commands alter cluster/Node state and belong in dedicated runbooks. This lesson uses kind as a safe lab.
 
-### 4.3. Managed Kubernetes (dịch vụ cloud/enterprise)
+### 4.3. Managed Kubernetes (Cloud/Enterprise Services)
 
-Nhà cung cấp có thể vận hành control plane, tự cài mạng Pod, DNS, một số CSI driver, load balancer integration hoặc cơ chế thu metric. Bạn thường chịu trách nhiệm với Node pool hoặc cấu hình compute, namespace, quyền, manifest ứng dụng và các add-on bổ sung do mình tự cài.
+Providers may operate the control plane and pre-install Pod networking, DNS, certain CSI drivers, load balancer integrations, or metrics collection. You generally manage Node pools or compute settings, namespaces, permissions, app manifests, and any extra add-ons you install yourself.
 
-Không áp dụng cứng hướng dẫn cài CNI hay kube-proxy từ một cluster kubeadm vào managed cluster: chúng có thể bị nhà cung cấp quản lý hoặc dùng implementation khác. Trước khi cài add-on, kiểm tra tài liệu của **đúng bản phân phối và phiên bản cluster**.
+Do not blindly apply CNI or kube-proxy installation guides from a kubeadm cluster onto a managed cluster: they may be provider-managed or use different implementations. Before installing an add-on, consult documentation for the **exact distribution and cluster version**.
 
-| Câu hỏi | kind | kubeadm | Managed Kubernetes |
+| Question | kind | kubeadm | Managed Kubernetes |
 |---|---|---|---|
-| Ai tạo và vận hành control plane? | Công cụ kind tạo Node mô phỏng qua container | Nhóm tự quản trị | Nhà cung cấp chịu phần lớn trách nhiệm |
-| Ai cung cấp runtime/Node? | Image Node của kind và container engine của máy host | Nhóm cấu hình | Nhà cung cấp và/hoặc nhóm theo mô hình Node pool |
-| Ai thiết lập Pod network? | kind cung cấp cơ chế mạng mặc định theo cấu hình | Nhóm chọn và cài giải pháp phù hợp | Thường theo integration/cấu hình nhà cung cấp |
-| CoreDNS/Service dataplane có sẵn? | Thường có mặc định trong cluster kind cơ bản | Tùy bước bootstrap và add-on network | Phụ thuộc dịch vụ; cần kiểm tra |
-| Metrics Server/CSI/Ingress mặc định? | Không nên mặc định tất cả đều có | Nhóm quyết định từng nhu cầu | Khác nhau theo nhà cung cấp/gói cấu hình |
-| Phù hợp bài lab này? | **Có**, vì dễ tạo/xóa | Chỉ khi có lab Node riêng | Có thể, nếu được cấp môi trường thử nghiệm và quyền phù hợp |
+| Who creates and runs the control plane? | kind creates simulated Nodes via containers | Self-managed by your team | Provider handles most responsibilities |
+| Who provides runtime/Nodes? | kind Node image and host container engine | Configured by your team | Provider and/or team per Node pool model |
+| Who sets up the Pod network? | kind provides a default network per config | Team selects and installs suitable solution | Usually provider integration/configuration |
+| CoreDNS/Service dataplane built in? | Usually present by default in basic kind clusters | Depends on bootstrap steps and network add-on | Service-dependent; verify |
+| Metrics Server/CSI/Ingress by default? | Do not assume all are present | Team decides per requirement | Varies by provider/plan configuration |
+| Suitable for this lab? | **Yes**, easy to create/delete | Only with dedicated lab Nodes | Possible, if granted an isolated test environment and proper permissions |
 
-## 5. Thiết lập công cụ trên máy quản trị
+## 5. Setting Up Tools on the Admin Machine
 
-### 5.1. Bộ công cụ tối thiểu
+### 5.1. Minimal Toolset
 
-Tùy mục tiêu, bạn có thể chuẩn bị:
+Depending on goals, you can prepare:
 
-| Công cụ | Cần ở đâu? | Khi nào dùng? | Kiểm tra đã có |
+| Tool | Where Needed? | When Used? | Check Presence |
 |---|---|---|---|
-| `kubectl` | Workstation hoặc CI runner | Quản trị/truy vấn Kubernetes API | `kubectl version --client` |
-| `kind` | Máy học có container engine | Tạo cluster lab cục bộ | `kind version` |
-| Docker hoặc container engine được kind hỗ trợ | Máy chạy kind | Làm nền tảng chạy các Node container của kind | `docker info` hoặc lệnh phù hợp engine |
-| Helm | Máy phát hành ứng dụng/add-on qua chart | Template, install/upgrade, rollback | `helm version` |
-| `kubeadm` | Các Node của cluster kubeadm | Khởi tạo/join/nâng cấp theo quy trình | `kubeadm version` |
-| `kubelet` | Node chạy Pod | Duy trì container và báo Pod status | Thường quản trị qua dịch vụ Node |
-| `crictl` (cri-tools) | Node hoặc môi trường debug có CRI access | Xem trạng thái runtime khi `kubectl` không đủ thông tin | `crictl --version` |
+| `kubectl` | Workstation or CI runner | Querying/administering Kubernetes API | `kubectl version --client` |
+| `kind` | Learning machine with container engine | Creating local lab clusters | `kind version` |
+| Docker or kind-supported container engine | Machine running kind | Base platform running kind Node containers | `docker info` or engine-specific command |
+| Helm | Machine releasing apps/add-ons via charts | Templating, install/upgrade, rollback | `helm version` |
+| `kubeadm` | Nodes of a kubeadm cluster | Init/join/upgrade per workflow | `kubeadm version` |
+| `kubelet` | Nodes running Pods | Maintaining containers and reporting Pod status | Usually managed via Node system service |
+| `crictl` (cri-tools) | Node or debug environment with CRI access | Inspecting runtime state when `kubectl` is insufficient | `crictl --version` |
 
-**Không cần cài `kubeadm`, `kubelet` hoặc containerd lên workstation chỉ để gửi `kubectl` tới cluster đã có.** Ngược lại, có `kubectl` trên máy không đồng nghĩa cluster đã tồn tại hay bạn có quyền quản trị.
+**You do not need `kubeadm`, `kubelet`, or containerd on a workstation just to send `kubectl` requests to an existing cluster.** Conversely, having `kubectl` installed does not mean a cluster exists or that you hold admin rights.
 
-### 5.2. Lấy gói cài từ đâu?
+### 5.2. Where to Get Packages?
 
-Vì cách cài và version thay đổi theo hệ điều hành, hãy chọn gói theo hướng dẫn chính thức của phiên bản bạn dùng thay vì sao chép một lệnh tải binary không kiểm chứng:
+Because installation steps and versions vary by OS, follow official instructions for your version rather than copying unverified binary download commands:
 
-- `kubectl`: [Hướng dẫn cài đặt kubectl](https://kubernetes.io/docs/tasks/tools/) — hỗ trợ các nền tảng thông dụng.
+- `kubectl`: [Install Tools](https://kubernetes.io/docs/tasks/tools/) — supports common platforms.
 - `kind`: [kind – Quick Start](https://kind.sigs.k8s.io/docs/user/quick-start/).
 - Helm: [Helm – Installing Helm](https://helm.sh/docs/intro/install/).
 - `kubeadm`/`kubelet`: [Installing kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/install-kubeadm/).
-- Công cụ runtime/CRI: chọn theo hướng dẫn của Kubernetes và bản phân phối Node; tránh cài nhiều runtime/sockets không chủ đích.
+- Runtime/CRI tools: follow Kubernetes and Node distribution guides; avoid unintentionally installing multiple runtimes/sockets.
 
-Trên Windows có thể dùng PowerShell và một trình quản lý gói phù hợp; trên macOS/Linux có thể dùng package manager hệ thống. Đối với doanh nghiệp, cần tuân thủ mirror/proxy, checksum/signature và chính sách nguồn gói của tổ chức.
+On Windows you can use PowerShell and an appropriate package manager; on macOS/Linux you can use system package managers. In enterprises, follow mirror/proxy, checksum/signature, and approved package source policies.
 
-### 5.3. Kiểm tra công cụ và version
+### 5.3. Checking Tools and Versions
 
 ```bash
 kubectl version --client
 kubectl config get-contexts
 kubectl config current-context
 
-# Khi sử dụng kind cho môi trường lab
+# When using kind for lab environments
 kind version
 docker info
 
-# Nếu cần triển khai chart
+# When deploying charts
 helm version
 ```
 
-Không phải mọi máy đều cài toàn bộ công cụ. Nếu `kind version` hoặc `helm version` báo “command not found”, chỉ cần cài khi bài học hoặc công việc của bạn thực sự dùng chúng.
+Not every machine needs all tools installed. If `kind version` or `helm version` prints "command not found", install them only when your lesson or work actually requires them.
 
-**Tương thích phiên bản:** phiên bản `kubectl` và API server phải nằm trong khoảng tương thích được Kubernetes hỗ trợ; `kubeadm`, `kubelet`, runtime và add-on cũng có version matrix riêng. Không coi “CLI chạy được” là bằng chứng về tính tương thích khi nâng cấp cluster. Với cluster hiện có, đọc phiên bản server và tra chính sách version skew trước khi cập nhật công cụ.
+**Version compatibility:** `kubectl` and the API server must fall within Kubernetes' supported skew range; `kubeadm`, `kubelet`, runtimes, and add-ons also have their own version matrices. Do not treat "the CLI runs" as proof of compatibility when upgrading a cluster. For existing clusters, read the server version and consult the version skew policy before updating tools.
 
-### 5.4. kubeconfig: kết nối và quyền
+### 5.4. kubeconfig: Connectivity and Permissions
 
-`kubectl` dùng **kubeconfig** để biết API endpoint, CA/trust material, thông tin xác thực và context gồm cluster + user + namespace mặc định. File kubeconfig có thể chứa token hoặc tham chiếu credential; phải được xử lý như dữ liệu nhạy cảm.
+`kubectl` uses **kubeconfig** to locate the API endpoint, CA/trust material, authentication credentials, and contexts combining cluster + user + default namespace. A kubeconfig file can contain tokens or credential references; treat it as sensitive data.
 
-Các lệnh kiểm tra:
+Verification commands:
 
 ```bash
 kubectl config get-contexts
@@ -244,22 +244,22 @@ kubectl get nodes -o wide
 kubectl auth can-i list pods --all-namespaces
 ```
 
-Nếu `cluster-info` không kết nối được, có thể do thiếu kubeconfig, sai API endpoint, DNS/VPN, chứng chỉ hoặc credential. Nếu có kết nối nhưng `auth can-i` trả `no`, đó là vấn đề quyền theo RBAC/admission, không đồng nghĩa cluster đã chết.
+If `cluster-info` fails to connect, check missing kubeconfig, wrong API endpoint, DNS/VPN, certificates, or credentials. If connectivity succeeds yet `auth can-i` returns `no`, that is an RBAC/admission permission issue, not a dead cluster.
 
-**Thói quen bắt buộc trước khi thay đổi:** xem context, chọn namespace chính xác và chỉ tác động tới cluster bạn được phép vận hành. Khi sử dụng nhiều môi trường, thêm `--context <ten-context>` vào lệnh `kubectl` là cách giảm nguy cơ thao tác nhầm.
+**Mandatory habit before making changes:** inspect the context, target the exact namespace, and act only on clusters you are permitted to operate. When working across multiple environments, passing `--context <context-name>` to `kubectl` reduces the risk of acting on the wrong cluster.
 
-## 6. Thực hành phần A: tạo cluster lab với kind
+## 6. Practice Part A: Creating a Lab Cluster with kind
 
-Lab sử dụng tên cố định `addons-lab`; kind thường tạo context tương ứng là `kind-addons-lab`. Trước khi tạo, bảo đảm:
+The lab uses the fixed name `addons-lab`; kind usually creates the corresponding context `kind-addons-lab`. Before creating, ensure:
 
-- Máy có đủ CPU/RAM/đĩa và container engine đang chạy. Nếu máy đang chạy nhiều workload, giảm tài nguyên lab hoặc dùng cấu hình một Node.
-- Bạn có quyền tạo/xóa cluster local. Không dùng lệnh này để quản trị Node production.
-- Registry cần thiết có thể truy cập; mạng proxy/firewall có thể gây lỗi tải image.
-- Chưa có cluster kind cùng tên `addons-lab` mà người khác đang dùng.
+- The machine has sufficient CPU/RAM/disk and the container engine is running. If the machine runs many workloads, reduce lab resources or use a single-Node config.
+- You are allowed to create/delete local clusters. Never use these commands to manage production Nodes.
+- Needed registries are reachable; network proxies/firewalls can cause image pull errors.
+- No existing kind cluster named `addons-lab` is already being used by someone else.
 
-### 6.1. Tạo cấu hình hai Node
+### 6.1. Creating a Two-Node Configuration
 
-Lưu file `kind-config.yaml`:
+Save `kind-config.yaml`:
 
 ```yaml
 kind: Cluster
@@ -269,64 +269,64 @@ nodes:
   - role: worker
 ```
 
-Cấu hình này tạo một control-plane Node và một worker Node. Đây là cluster lab tối giản để quan sát scheduling; **không phải mô hình control plane HA production**.
+This creates one control-plane Node and one worker Node. It is a minimal lab cluster for observing scheduling; **it is not a production HA control-plane model**.
 
-### 6.2. Tạo và kiểm tra cluster
+### 6.2. Creating and Inspecting the Cluster
 
 ```bash
 kind create cluster --name addons-lab --config kind-config.yaml --wait 180s
 
-# Dùng context cụ thể để tránh tác động cluster khác
+# Use explicit context to avoid impacting other clusters
 kubectl --context kind-addons-lab cluster-info
 kubectl --context kind-addons-lab get nodes -o wide
 kubectl --context kind-addons-lab get pods -A -o wide
 ```
 
-Nếu tạo thành công, bạn sẽ thấy Node của kind ở trạng thái `Ready` khi các thành phần cần thiết đã sẵn sàng. Trường hợp image registry không truy cập được hoặc container engine thiếu tài nguyên, `kind create cluster` có thể thất bại; cần xem lỗi thực tế, không cố tạo liên tục mà không khắc phục nguyên nhân.
+If creation succeeds, you will see kind Nodes reach `Ready` status once required components come up. If image registries are unreachable or the container engine lacks resources, `kind create cluster` may fail; read the actual error instead of retrying blindly without fixing the cause.
 
-### 6.3. Xem thành phần lõi và add-on hiện có
+### 6.3. Viewing Existing Core Components and Add-ons
 
 ```bash
-# Liệt kê tài nguyên hệ thống trên cluster lab
+# List system resources on the lab cluster
 kubectl --context kind-addons-lab -n kube-system get pods -o wide
 kubectl --context kind-addons-lab -n kube-system get deployments,daemonsets,services
 
-# Xem Node và khả năng phân bổ
+# View Nodes and allocatable capacity
 kubectl --context kind-addons-lab describe nodes
 
-# Xem loại driver lưu trữ đã đăng ký (nếu có)
+# View registered storage drivers (if any)
 kubectl --context kind-addons-lab get storageclasses
 kubectl --context kind-addons-lab get csidrivers
 ```
 
-Ở cluster kind thông dụng, bạn có thể thấy Pod cho `kube-apiserver`, `etcd`, scheduler, controller-manager, CoreDNS và kube-proxy, bên cạnh thành phần networking của cluster. Một số thành phần control plane chạy dưới dạng **static Pod**, được kubelet duy trì từ manifest cục bộ. Danh sách chính xác phụ thuộc phiên bản/cấu hình kind; **không suy ra mọi cluster production đều phải có cùng tên Pod và DaemonSet**.
+In a typical kind cluster, you may see Pods for `kube-apiserver`, `etcd`, scheduler, controller-manager, CoreDNS, and kube-proxy, alongside the cluster's networking component. Some control-plane components run as **static Pods**, maintained by kubelet from local manifests. The exact list depends on the kind version/configuration; **do not infer that every production cluster must have identical Pod and DaemonSet names**.
 
-Lưu ý: `kubectl get storageclasses` có thể trả về không có StorageClass; điều đó không ảnh hưởng việc chạy một ứng dụng stateless, nhưng sẽ quan trọng khi cần PVC. `get csidrivers` chỉ cho biết các CSI driver được đăng ký theo API, chưa chứng minh backend thật có thể cấp volume.
+Note: `kubectl get storageclasses` may return no StorageClass; that does not affect running a stateless app, though it matters when PVCs are needed. `get csidrivers` only shows CSI drivers registered in the API; it does not prove a real backend can provision volumes.
 
-### 6.4. Diễn giải output thay vì học thuộc tên
+### 6.4. Interpreting Output Rather Than Memorizing Names
 
-Hãy tự đặt câu hỏi:
+Ask yourself:
 
-| Tài nguyên nhìn thấy | Câu hỏi cần trả lời |
+| Resource Observed | Question to Answer |
 |---|---|
-| Pod `kube-apiserver` trên control-plane Node | Thành phần nào nhận request từ `kubectl`? |
-| Pod `kube-scheduler` | Ai quyết định nơi đặt Pod chưa được gán? |
-| `kubelet` không xuất hiện như một Pod thông thường | Vì sao kubelet là agent chạy trên Node chứ không phải workload Deployment? |
-| Deployment `coredns` | Vì sao DNS hoạt động như dịch vụ trong cluster và có thể được cập nhật riêng? |
-| DaemonSet `kube-proxy` (nếu có) | Nó hỗ trợ Service forwarding theo cách nào, có dataplane thay thế không? |
-| Không thấy Metrics Server | `kubectl top` có chắc hoạt động không? |
-| Có StorageClass | Có chứng cứ nào PVC sẽ `Bound` và volume mount thành công không? |
+| Pod `kube-apiserver` on control-plane Node | Which component receives requests from `kubectl`? |
+| Pod `kube-scheduler` | What decides where to place unassigned Pods? |
+| `kubelet` does not appear as a regular Pod | Why is kubelet a Node agent rather than a Deployment workload? |
+| Deployment `coredns` | Why does DNS run as an in-cluster service that can be updated independently? |
+| DaemonSet `kube-proxy` (if present) | How does it support Service forwarding, and can another dataplane replace it? |
+| No Metrics Server visible | Is `kubectl top` guaranteed to work? |
+| StorageClass present | Is there evidence that a PVC will become `Bound` and mount cleanly? |
 
-Trong cluster managed, một số mục không hiển thị vì nhà cung cấp không expose chi tiết control plane. Điều đó không chứng minh thành phần tương ứng thiếu; hãy đọc cách nhà cung cấp triển khai.
+In managed clusters, some items do not appear because the provider does not expose control-plane internals. That does not prove those components are missing; read how the provider implements them.
 
-## 7. Thực hành phần B: kiểm tra Pod networking, DNS và Service
+## 7. Practice Part B: Verifying Pod Networking, DNS, and Services
 
-Để xác minh cluster chạy workload chứ không chỉ API lên được, ta tạo một namespace, Deployment NGINX, Service nội bộ và Pod test DNS/HTTP. Không cần cài add-on ngoài ở bước này: mục tiêu là **đo xem những khả năng mặc định hoạt động ra sao**.
+To verify the cluster runs workloads rather than just bringing up the API, create a namespace, an NGINX Deployment, an internal Service, and a DNS/HTTP test Pod. No external add-ons are needed yet: the goal is **measuring how default capabilities behave**.
 
-### 7.1. Tạo workload thử nghiệm
+### 7.1. Creating the Test Workload
 
 ```bash
-# Chỉ trên cluster lab vừa tạo
+# Only on the lab cluster just created
 kubectl --context kind-addons-lab create namespace addon-check
 
 kubectl --context kind-addons-lab -n addon-check \
@@ -341,15 +341,15 @@ kubectl --context kind-addons-lab -n addon-check \
 kubectl --context kind-addons-lab -n addon-check get pods,deployments,services -o wide
 ```
 
-Đọc kết quả:
+Reading the results:
 
-- Deployment quản lý Pod theo trạng thái mong muốn.
-- Scheduler gán Node cho Pod; kubelet và runtime chạy NGINX.
-- Service `web` loại `ClusterIP` có địa chỉ logic nội bộ. IP Pod có thể thay đổi mà tên Service vẫn ổn định.
+- Deployment manages Pods according to desired state.
+- Scheduler assigns a Node to the Pod; kubelet and the runtime run NGINX.
+- Service `web` of type `ClusterIP` provides a stable internal logical address. Pod IPs may change while the Service name remains stable.
 
-Nếu Pod vẫn `Pending`, xem scheduling và Node trước; nếu `ImagePullBackOff`, kiểm tra image/registry; nếu `Running` nhưng không Ready, kiểm tra ứng dụng/probe. **Không quy mọi lỗi startup thành lỗi CNI hay CoreDNS.**
+If a Pod stays `Pending`, check scheduling and Nodes first; if `ImagePullBackOff`, check image/registry; if `Running` yet not Ready, check app/probes. **Do not blame every startup failure on CNI or CoreDNS.**
 
-### 7.2. Kiểm tra DNS và HTTP từ bên trong cluster
+### 7.2. Testing DNS and HTTP from Inside the Cluster
 
 ```bash
 kubectl --context kind-addons-lab -n addon-check run dns-check \
@@ -359,19 +359,19 @@ kubectl --context kind-addons-lab -n addon-check run dns-check \
 
 kubectl --context kind-addons-lab -n addon-check get pod dns-check -w
 
-# Khi Pod đã chạy xong, ngừng lệnh watch bằng Ctrl+C và đọc log
+# Once the Pod has finished, stop the watch with Ctrl+C and read logs
 kubectl --context kind-addons-lab -n addon-check logs pod/dns-check
 ```
 
-Kết quả mong đợi khi thành công:
+Expected results on success:
 
-1. `nslookup` phân giải tên `web.addon-check.svc.cluster.local` thành địa chỉ Service.
-2. `wget` gửi HTTP đến Service và nhận nội dung trang mặc định NGINX.
-3. Pod kiểm tra hoàn thành với phase `Succeeded` và không cần chạy liên tục.
+1. `nslookup` resolves `web.addon-check.svc.cluster.local` to the Service address.
+2. `wget` sends an HTTP request to the Service and receives the default NGINX page.
+3. The test Pod finishes in phase `Succeeded` and does not need to keep running.
 
-**Những gì thí nghiệm xác minh được:** có Pod networking đủ để liên lạc giữa các Pod, có cơ chế DNS Service hoạt động và dataplane Service chuyển được lưu lượng tới Pod backend. Nó **chưa** kiểm chứng Ingress public, TLS, lưu trữ lâu dài, khả năng HA hay HPA.
+**What this experiment verifies:** Pod networking supports Pod-to-Pod communication, cluster DNS Service resolution works, and the Service dataplane forwards traffic to backend Pods. It **does not yet** verify public Ingress, TLS, persistent storage, HA, or HPA.
 
-Nếu thất bại, đọc:
+If it fails, inspect:
 
 ```bash
 kubectl --context kind-addons-lab -n addon-check describe pod dns-check
@@ -381,68 +381,68 @@ kubectl --context kind-addons-lab -n kube-system get pods -o wide
 kubectl --context kind-addons-lab -n kube-system get services
 ```
 
-Phân biệt ba trường hợp:
+Distinguish three cases:
 
-- DNS không phân giải tên: kiểm tra CoreDNS, network và cấu hình DNS của Pod.
-- DNS phân giải nhưng HTTP không kết nối: kiểm tra Service selector, EndpointSlice, cổng NGINX, readiness và dataplane/network policy.
-- Pod `dns-check` còn chưa chạy: kiểm tra scheduling, image, runtime và CNI trước khi xem kết quả DNS.
+- DNS fails to resolve the name: check CoreDNS, networking, and Pod DNS settings.
+- DNS resolves yet HTTP fails to connect: check Service selector, EndpointSlice, NGINX port, readiness, and dataplane/network policies.
+- Pod `dns-check` has not even run: check scheduling, image, runtime, and CNI before evaluating DNS output.
 
-### 7.3. Kiểm tra đường truy cập từ máy host
+### 7.3. Testing Access from the Host Machine
 
-Bạn có thể dùng port-forward để kiểm tra trực tiếp một Service lab mà không cần Ingress/LoadBalancer:
+You can use port-forward to directly test a lab Service without Ingress/LoadBalancer:
 
 ```bash
 kubectl --context kind-addons-lab -n addon-check port-forward service/web 8080:80
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
 curl -i http://localhost:8080/
 ```
 
-Nhấn `Ctrl+C` để đóng port-forward. Đây là đường hầm phục vụ kiểm tra và gỡ lỗi; nó **không phải cấu hình phát hành Internet hoặc production**.
+Press `Ctrl+C` to close port-forward. This is a tunnel for testing and debugging; it **is not a configuration for Internet or production exposure**.
 
-## 8. CNI và kube-proxy: nền tảng networking, không phải một gói duy nhất
+## 8. CNI and kube-proxy: Networking Foundation, Not a Single Package
 
-### 8.1. CNI giúp giải quyết điều gì?
+### 8.1. What Does CNI Solve?
 
-Trong Kubernetes, các Pod thông thường cần có IP và kết nối với Pod khác theo mô hình mạng cluster. CNI là giao diện/chuẩn tích hợp plugin mạng container; các giải pháp CNI có thể thực thi cấp phát IP, route, overlay hoặc dataplane mạng bằng những công nghệ khác nhau.
+In Kubernetes, regular Pods need IP addresses and connectivity to other Pods per the cluster network model. CNI is the interface/standard for integrating container network plugins; CNI solutions implement IP allocation, routing, overlays, or network dataplanes using various technologies.
 
-Khi cluster kubeadm chưa cài Pod network implementation phù hợp, Node có thể `NotReady` hoặc Pod bị kẹt khi tạo sandbox; CoreDNS có thể chưa hoạt động dù Deployment của nó đã tồn tại. Một số giải pháp mạng sử dụng DaemonSet agent và các CRD/controller riêng.
+When a kubeadm cluster lacks an appropriate Pod network implementation, Nodes may stay `NotReady` or Pods may stall at sandbox creation; CoreDNS may remain inactive even though its Deployment exists. Some network solutions use agent DaemonSets alongside custom CRDs/controllers.
 
-Trước khi chọn mạng Pod, cần xem:
+Before choosing Pod networking, examine:
 
-- Dải Pod CIDR, Service CIDR và mạng Node có chồng lấn nhau không?
-- Triển khai on-prem hay cloud, cần overlay/routing trực tiếp hay công nghệ khác?
-- Có yêu cầu NetworkPolicy, egress, IPv6, dual-stack hoặc encryption không?
-- CNI hỗ trợ phiên bản Kubernetes, kernel và môi trường Node của bạn không?
-- Có giải pháp quản lý iptables/nftables/eBPF hoặc thay thế kube-proxy không?
+- Do Pod CIDR, Service CIDR, and the Node network overlap?
+- On-prem or cloud deployment—does it need overlay, direct routing, or another technology?
+- Are NetworkPolicy, egress, IPv6, dual-stack, or encryption required?
+- Does the CNI support your Kubernetes version, kernel, and Node environment?
+- How does it handle iptables/nftables/eBPF or replacing kube-proxy?
 
-**Không cài hai CNI chính đồng thời trên một cluster chỉ để “bổ sung tính năng”.** Việc chuyển giải pháp mạng đòi hỏi quy trình migration được thiết kế riêng vì có thể cắt kết nối Pod và Service.
+**Never install two primary CNIs simultaneously on one cluster just to "add features."** Switching networking implementations requires a dedicated migration procedure because it can sever Pod and Service connectivity.
 
-### 8.2. Kube-proxy và Service dataplane
+### 8.2. Kube-proxy and the Service Dataplane
 
-Kube-proxy thường triển khai quy tắc chuyển tiếp Service trên các Node. Một số CNI hoặc dataplane có thể thay thế chức năng này. Vì vậy hãy xác minh **Service truy cập được từ Pod** thay vì chỉ suy ra từ sự hiện diện của DaemonSet kube-proxy.
+Kube-proxy typically configures Service forwarding rules on Nodes. Some CNIs or dataplanes replace this function. Therefore verify **Services are reachable from Pods** rather than merely inferring from the presence of a kube-proxy DaemonSet.
 
-Một cluster với mạng Pod hoạt động nhưng Service forwarding lỗi có thể có các triệu chứng: Pod A gọi IP Pod B thành công, nhưng gọi ClusterIP Service lại không kết nối. Ngược lại, nếu Pod sandbox không tạo được, cần kiểm tra CNI/runtime trước cả bước thử Service.
+A cluster with working Pod networking yet broken Service forwarding can show these symptoms: Pod A calls Pod B's IP successfully, yet calling the Service ClusterIP fails. Conversely, if Pod sandboxes cannot even be created, inspect CNI/runtime before testing Services.
 
-### 8.3. NetworkPolicy không mặc định được thực thi
+### 8.3. NetworkPolicy Is Not Enforced by Default
 
-Kubernetes API cho phép khai báo NetworkPolicy, nhưng chính plugin/dataplane mạng phải hỗ trợ và **thực thi** chính sách. Việc tạo đối tượng NetworkPolicy thành công không chứng minh lưu lượng đã bị chặn. Cần thử nghiệm luồng ingress/egress cụ thể và xem tài liệu giải pháp CNI.
+The Kubernetes API lets you declare NetworkPolicies, yet the network plugin/dataplane must support and **enforce** policies. Creating a NetworkPolicy object successfully does not prove traffic is blocked. Test specific ingress/egress flows and review the CNI solution's documentation.
 
-## 9. CoreDNS: add-on nhỏ nhưng thường là phụ thuộc của ứng dụng
+## 9. CoreDNS: A Small Add-on That Is Often an Application Dependency
 
-CoreDNS thường cung cấp DNS trong cluster, bao gồm tên Service và các tên khác theo quy tắc Kubernetes DNS. Pod thường được cấu hình DNS để gọi tên như:
+CoreDNS generally provides in-cluster DNS, including Service names and other names following Kubernetes DNS rules. Pods are typically configured to query names like:
 
 ```text
 web.addon-check.svc.cluster.local
 orders-api.production.svc.cluster.local
 ```
 
-Hậu tố `cluster.local` là giá trị thường gặp, **có thể thay đổi** theo cấu hình `clusterDomain`. Cùng namespace, Pod thường có thể truy cập Service bằng tên ngắn `web`.
+The `cluster.local` suffix is a common default that **can be changed** via `clusterDomain`. Within the same namespace, Pods can usually reach a Service via its short name `web`.
 
-### Cần kiểm tra gì khi DNS không hoạt động?
+### What to Check When DNS Does Not Work?
 
 ```bash
 kubectl --context kind-addons-lab -n kube-system get deployment coredns
@@ -451,22 +451,22 @@ kubectl --context kind-addons-lab -n kube-system get service kube-dns
 kubectl --context kind-addons-lab -n kube-system logs deployment/coredns --tail=100
 ```
 
-Đây là các tên thường có trong cluster kind thông dụng; với bản phân phối khác có thể khác label/tên, nên cần kiểm tra bằng `get deployments,pods,services` trước.
+These are common names in standard kind clusters; other distributions may use different labels/names, so check with `get deployments,pods,services` first.
 
-Đừng mặc định “CoreDNS Pod Running = DNS chắc chắn đúng”. Còn có các phụ thuộc như mạng Pod, đường truy cập đến Service `kube-dns`, cấu hình `resolv.conf` của Pod, CoreDNS Corefile và khả năng truy vấn upstream DNS.
+Do not assume "CoreDNS Pod Running = DNS definitely works." Other dependencies include Pod networking, reachability to the `kube-dns` Service, the Pod's `resolv.conf` config, CoreDNS Corefile, and upstream DNS queries.
 
-## 10. Metrics Server: add-on để lấy resource metrics
+## 10. Metrics Server: Add-on for Resource Metrics
 
-Metrics Server tổng hợp metric sử dụng CPU/memory ở mức Node/Pod từ các nguồn phù hợp với kiến trúc Kubernetes và cung cấp chúng qua **Metrics API** (thường nhóm `metrics.k8s.io`). Các công cụ sử dụng:
+Metrics Server aggregates Node/Pod CPU/memory usage metrics from architecture-appropriate sources and exposes them via the **Metrics API** (typically group `metrics.k8s.io`). Tools using it include:
 
-- `kubectl top nodes` và `kubectl top pods`.
-- Horizontal Pod Autoscaler (HPA) khi dùng resource metrics như CPU/memory, với điều kiện workload và HPA được cấu hình đúng.
+- `kubectl top nodes` and `kubectl top pods`.
+- Horizontal Pod Autoscaler (HPA) when scaling on resource metrics such as CPU/memory, provided workloads and HPA are configured correctly.
 
-**Metrics Server không phải hệ thống lưu lịch sử metric dài hạn, dashboard quan sát toàn diện hay tracing.** Để lưu và phân tích lịch sử, cảnh báo và SLI/SLO, cần hệ thống observability phù hợp.
+**Metrics Server is not a long-term metrics history store, comprehensive observability dashboard, or tracing system.** Storing and analyzing history, alerting, and SLIs/SLOs require an appropriate observability stack.
 
-### 10.1. Đầu tiên hãy kiểm tra, chưa vội cài
+### 10.1. Check First, Do Not Rush to Install
 
-Trên cluster lab:
+On the lab cluster:
 
 ```bash
 kubectl --context kind-addons-lab get apiservices | grep metrics.k8s.io
@@ -474,27 +474,27 @@ kubectl --context kind-addons-lab -n kube-system get deployments
 kubectl --context kind-addons-lab top nodes
 ```
 
-`grep` là tiện ích dòng lệnh thường có trên Linux/macOS; trong PowerShell có thể dùng `Select-String 'metrics.k8s.io'` thay thế. Nếu `top` báo Metrics API không sẵn sàng, kiểm tra xem Metrics Server đã được cài và khỏe chưa. Đừng nhầm tình huống thiếu add-on với lỗi kubelet; kubelet vẫn có thể chạy workload bình thường.
+`grep` is a standard CLI utility on Linux/macOS; in PowerShell, use `Select-String 'metrics.k8s.io'` instead. If `top` reports the Metrics API is unavailable, check whether Metrics Server is installed and healthy. Do not mistake a missing add-on for a kubelet failure; kubelet can still run workloads normally.
 
-### 10.2. Quy trình cân nhắc cài bằng Helm (lab hoặc môi trường được duyệt)
+### 10.2. Workflow for Evaluating Installation via Helm (Lab or Approved Environment)
 
-Helm là **CLI/package manager cho chart Kubernetes**. Helm 3 không cần một tiến trình Tiller chạy thường trực trong cluster. Trước khi cài chart, xem chart tạo những đối tượng nào, quyền RBAC/ClusterRole, các APIService và yêu cầu tương thích.
+Helm is a **CLI/package manager for Kubernetes charts**. Helm 3 does not require an in-cluster Tiller process. Before installing a chart, review what objects it creates, RBAC/ClusterRole permissions, APIServices, and compatibility requirements.
 
-Ví dụ truy vấn chart chính thức của dự án Metrics Server:
+Example querying the official Metrics Server project chart:
 
 ```bash
 helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
 helm repo update
 helm show chart metrics-server/metrics-server
 
-# Chỉ render manifest, chưa gửi thay đổi đến cluster
+# Render manifests only, without applying changes to the cluster
 helm template metrics-server metrics-server/metrics-server \
   --namespace kube-system
 ```
 
-Ở bước này, bạn nên đọc nguồn chart, phiên bản app/chart và manifest được render. Khi làm việc theo quy trình production, **pin chart version**, lưu cấu hình values vào quản lý phiên bản và kiểm tra signature/provenance nếu nhà cung cấp hỗ trợ. Lệnh `helm repo update` có thể làm kết quả phụ thuộc repo mới nhất, nên không dùng nó như cơ chế cố định phiên bản triển khai.
+At this step, review the chart source, app/chart version, and rendered manifests. In production workflows, **pin the chart version**, store values configs in version control, and verify signatures/provenance if supported. `helm repo update` can make outputs depend on the latest repo state, so never rely on it to pin deployment versions.
 
-**Chỉ khi đã quyết định cài add-on trong cluster lab riêng và chắc chắn chưa có release Metrics Server do hệ thống khác quản lý**, bạn mới chạy lệnh sau:
+**Only after deciding to install the add-on in your own lab cluster and confirming no existing Metrics Server release is managed by another system**, run:
 
 ```bash
 helm --kube-context kind-addons-lab upgrade --install metrics-server \
@@ -508,9 +508,9 @@ kubectl --context kind-addons-lab top nodes
 kubectl --context kind-addons-lab -n addon-check top pods
 ```
 
-**Giới hạn cần biết về kind:** trong một số cấu hình local, chứng chỉ TLS mà kubelet trình bày hoặc địa chỉ/kết nối mạng giữa Metrics Server và kubelet không phù hợp mặc định của add-on. Khi đó Helm có thể cài tài nguyên nhưng Metrics API vẫn chưa hoạt động. Hãy đọc log của Metrics Server và sửa chuỗi tin cậy/chứng chỉ hoặc cấu hình kết nối theo tài liệu của phiên bản đang dùng; **không tắt xác minh TLS trên cluster thật để lách lỗi cho nhanh**.
+**Known limitation with kind:** in some local setups, the TLS certificates presented by kubelet or the network address/connectivity between Metrics Server and kubelet do not match the add-on's defaults. Helm may create the resources yet the Metrics API still fails to serve data. Read Metrics Server logs and fix the trust chain/certificates or connection settings per the version's documentation; **never disable TLS verification on a real cluster just to bypass an error quickly**.
 
-Lệnh chẩn đoán:
+Diagnostic commands:
 
 ```bash
 kubectl --context kind-addons-lab -n kube-system describe deployment metrics-server
@@ -520,17 +520,17 @@ kubectl --context kind-addons-lab -n kube-system get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu `kubectl top` chưa hoạt động sau khi cài, chưa thể coi bước này thành công; phải xác minh APIService và dữ liệu thật. Đây là ví dụ cho nguyên tắc **đã tạo đối tượng ≠ add-on đã cung cấp chức năng**.
+If `kubectl top` does not work after installation, do not mark this step successful; verify the APIService and actual metrics data. This illustrates the rule **object created ≠ add-on providing functionality**.
 
-### 10.3. Vì sao HPA còn cần hơn một Metrics Server?
+### 10.3. Why Does HPA Need More Than Just Metrics Server?
 
-HPA có thể tăng/giảm số Pod theo metric, nhưng số Pod yêu cầu có chạy được hay không còn do scheduler, Node capacity, quota, Pod requests, image và network. CPU utilization-based HPA cần những CPU requests phù hợp và dữ liệu metric tương ứng. Nếu Node hết chỗ, HPA có thể tăng desired replica nhưng Pod mới vẫn `Pending`; autoscaling Node là cơ chế độc lập.
+HPA can increase/decrease Pod counts based on metrics, yet whether requested Pods actually run depends on the scheduler, Node capacity, quotas, Pod requests, images, and networking. CPU utilization-based HPA requires valid CPU requests and matching metric data. If Nodes run out of room, HPA can raise desired replicas while new Pods stay `Pending`; Node autoscaling is an independent mechanism.
 
-## 11. CSI, Ingress/Gateway và các add-on khác: chọn theo chức năng
+## 11. CSI, Ingress/Gateway, and Other Add-ons: Selecting by Function
 
-### 11.1. Lưu trữ và CSI
+### 11.1. Storage and CSI
 
-Container thường có filesystem không phù hợp để lưu dữ liệu cần sống sót khi Pod bị thay thế. Kubernetes dùng PV/PVC/StorageClass để biểu đạt yêu cầu và quản lý volume; **CSI driver** tích hợp với backend lưu trữ cụ thể.
+Containers normally have ephemeral filesystems unsuitable for data that must survive Pod replacement. Kubernetes uses PV/PVC/StorageClass to express requests and manage volumes; **CSI drivers** integrate with specific storage backends.
 
 ```bash
 kubectl --context kind-addons-lab get storageclasses
@@ -538,17 +538,17 @@ kubectl --context kind-addons-lab get csidrivers
 kubectl --context kind-addons-lab get persistentvolumes
 ```
 
-Khi PVC `Pending`, có thể do không có StorageClass mặc định, không có dynamic provisioner, thông số truy cập/size không phù hợp hoặc backend đang lỗi. Một CSI driver tồn tại không tự bảo đảm backup/snapshot hay khả năng chuyển volume sang Node khác. Với dữ liệu quan trọng phải thiết kế replication, backup, khôi phục, quyền và kiểm thử RPO/RTO.
+When a PVC is `Pending`, causes may include no default StorageClass, no dynamic provisioner, mismatched access/size parameters, or a failing backend. Having a CSI driver present does not guarantee backups/snapshots or volume portability across Nodes. For critical data, design replication, backups, restores, permissions, and RPO/RTO testing.
 
-### 11.2. Ingress và Gateway API
+### 11.2. Ingress and Gateway API
 
-Một Service `ClusterIP` thường chỉ phục vụ bên trong cluster. Để client bên ngoài truy cập HTTP(S), có thể dùng:
+A `ClusterIP` Service normally serves traffic only inside the cluster. To let external clients reach HTTP(S), you can use:
 
-- **Ingress + Ingress controller** phù hợp.
-- **Gateway API + Gateway controller/implementation** phù hợp.
-- Hạ tầng LoadBalancer/NodePort và chính sách mạng theo môi trường.
+- **Ingress + an appropriate Ingress controller**.
+- **Gateway API + an appropriate Gateway controller/implementation**.
+- LoadBalancer/NodePort infrastructure and environment-specific network policies.
 
-Đối tượng Ingress hoặc Gateway được API chấp nhận **không tự tạo bộ điều khiển**. Nếu cluster thiếu controller hoặc không có đường mạng từ bên ngoài đến nó, hostname/path rule sẽ không mang lại truy cập thực tế.
+An Ingress or Gateway object accepted by the API **does not create a controller by itself**. If the cluster lacks a controller or has no external network path to it, hostname/path rules will not yield real external access.
 
 ```bash
 kubectl --context kind-addons-lab get ingressclasses
@@ -556,60 +556,60 @@ kubectl --context kind-addons-lab get gatewayclasses
 kubectl --context kind-addons-lab get services -A
 ```
 
-Lệnh `get gatewayclasses` có thể báo máy chủ không nhận ra loại tài nguyên nếu Gateway API CRD chưa được cài. Đây là tín hiệu API bổ sung chưa tồn tại, không có nghĩa control plane lõi hỏng. Việc cài Gateway API CRD/controller cần xét version tương thích và quyền cluster-wide.
+`get gatewayclasses` may report the server does not recognize the resource type if Gateway API CRDs are not installed. That indicates an optional API is absent, not that the core control plane is broken. Installing Gateway API CRDs/controllers requires checking version compatibility and cluster-wide permissions.
 
-### 11.3. cert-manager, quan sát và bảo mật
+### 11.3. cert-manager, Observability, and Security
 
-cert-manager hỗ trợ tự động hóa vòng đời chứng chỉ khi đã có issuer phù hợp, nhưng không tự bảo đảm bạn sở hữu DNS hay có quyền cấp chứng chỉ. Prometheus, OpenTelemetry Collector và giải pháp log giúp thu thập tín hiệu; chúng không thay logic ứng dụng và thường cần lưu trữ/quản lý quyền riêng.
+cert-manager automates certificate lifecycles when configured with a valid issuer, yet it does not guarantee you own the DNS or hold issuance permissions. Prometheus, OpenTelemetry Collector, and logging solutions collect signals; they do not replace application logic and usually require dedicated storage/access management.
 
-RBAC, ServiceAccount và API admission là **các cơ chế Kubernetes**, không mặc định là add-on. Một số policy engine, scanner hoặc workload identity integration lại là phần mở rộng/add-on được cài theo nhu cầu. Tương tự, đối tượng NetworkPolicy nằm trong Kubernetes API nhưng hiệu lực phụ thuộc implementation mạng.
+RBAC, ServiceAccounts, and API admission are **built-in Kubernetes mechanisms**, not add-ons by default. Certain policy engines, scanners, or workload identity integrations are extensions/add-ons installed as needed. Similarly, the NetworkPolicy object exists in the Kubernetes API, yet enforcement depends on the networking implementation.
 
-## 12. Quy trình chọn và cài một add-on theo trạng thái mong muốn
+## 12. Process for Choosing and Installing an Add-on by Desired State
 
-Đối với một add-on, đừng bắt đầu bằng lệnh `helm install`. Hãy diễn đạt rõ **mục tiêu** và **cách kiểm tra sau cài**.
+For an add-on, do not start with `helm install`. First state the **goal** and **post-install verification**.
 
 ```mermaid
 flowchart TD
-    Need["Nhu cầu cụ thể<br/>Ví dụ: HPA CPU cần Metrics API"] --> Existing{"Cluster đã có<br/>chức năng phù hợp?"}
-    Existing -->|Có| Verify["Đo/kiểm tra chức năng hiện tại"]
-    Existing -->|Chưa| Compatibility["Kiểm tra distro, version,<br/>phụ thuộc, RBAC, network, storage"]
-    Compatibility --> Source["Chọn nguồn và phiên bản add-on<br/>Review chart/manifests"]
-    Source --> Plan["Render/diff, review phạm vi thay đổi"]
-    Plan --> Install["Áp dụng có kiểm soát vào cluster phù hợp"]
-    Install --> Health{"Pod/controller/API<br/>và use case đã hoạt động?"}
-    Health -->|Chưa| Diagnose["Xem Events, logs, status,<br/>sửa nguyên nhân"]
+    Need["Specific need<br/>e.g., CPU HPA needs Metrics API"] --> Existing{"Does cluster already have<br/>a suitable capability?"}
+    Existing -->|Yes| Verify["Measure/verify existing capability"]
+    Existing -->|No| Compatibility["Check distro, version,<br/>dependencies, RBAC, network, storage"]
+    Compatibility --> Source["Choose add-on source and version<br/>Review chart/manifests"]
+    Source --> Plan["Render/diff, review scope of changes"]
+    Plan --> Install["Apply carefully to the right cluster"]
+    Install --> Health{"Pods/controller/API<br/>and use case working?"}
+    Health -->|No| Diagnose["Inspect Events, logs, status,<br/>fix root cause"]
     Diagnose --> Health
-    Health -->|Rồi| Operate["Ghi nhận owner, cấu hình,<br/>giám sát, backup/upgrade/rollback"]
+    Health -->|Yes| Operate["Record owner, config,<br/>monitoring, backup/upgrade/rollback"]
     Verify --> Operate
 ```
 
-### Checklist trước khi cài
+### Pre-Install Checklist
 
-1. **Vì sao cần?** Ví dụ “đọc CPU/RAM từ `kubectl top`” khác “lưu metric lịch sử 30 ngày”.
-2. **Ai quản lý?** Có phải cluster managed đã cài hoặc sở hữu add-on đó chưa? Có xung đột release/CRD/DaemonSet không?
-3. **Tương thích ra sao?** Kiểm tra version Kubernetes, kernel, architecture, container runtime, CNI, TLS, StorageClass và API phiên bản.
-4. **Phạm vi quyền gì?** Xem ClusterRole, ServiceAccount, quyền hostNetwork/privileged, volume hostPath, APIService hoặc CRD mà chart tạo.
-5. **Cấu hình có được review không?** Pin phiên bản, lưu values/manifest, xem diff và tác động tới namespace khác.
-6. **Tiêu chí thành công?** Không chỉ Pod Running; phải có bài kiểm tra chức năng, chẳng hạn Metrics API trả metric hoặc PVC thực sự Bound.
-7. **Ai chịu vận hành sau cài?** Xác định log, metric, cảnh báo, nâng cấp, rollback, backup và cách gỡ an toàn.
+1. **Why is it needed?** E.g., "reading CPU/RAM from `kubectl top`" differs from "retaining 30 days of historical metrics."
+2. **Who manages it?** Has a managed cluster already installed or claimed ownership of that add-on? Are there release/CRD/DaemonSet conflicts?
+3. **What is the compatibility?** Check Kubernetes version, kernel, architecture, container runtime, CNI, TLS, StorageClass, and API versions.
+4. **What is the permission scope?** Review ClusterRoles, ServiceAccounts, hostNetwork/privileged rights, hostPath volumes, APIServices, or CRDs created by the chart.
+5. **Is the configuration reviewed?** Pin versions, store values/manifests, review diffs, and check cross-namespace impact.
+6. **What are the success criteria?** Not merely Pods Running; require a functional test, such as Metrics API returning metrics or a PVC actually becoming Bound.
+7. **Who operates it post-install?** Define logs, metrics, alerts, upgrades, rollbacks, backups, and safe removal steps.
 
-### Helm và Kustomize khác nhau như thế nào?
+### How Do Helm and Kustomize Differ?
 
-| Công cụ | Mục đích | Điều cần lưu ý |
+| Tool | Purpose | Things to Keep in Mind |
 |---|---|---|
-| Helm | Cài/upgrade/release/chart, quản lý tham số values và lịch sử release | Chart có thể tạo tài nguyên phạm vi cluster; cần review template và hook |
-| Kustomize | Tổ hợp và biến đổi manifest YAML, ví dụ khác replica/image/namespace giữa các môi trường | Được tích hợp qua `kubectl apply -k`, không tự đảm bảo quy trình rollback hoặc cập nhật add-on |
-| `kubectl apply` | Gửi cấu hình Kubernetes API theo khai báo | Chưa đảm bảo controller đã hội tụ hoặc add-on chạy đúng |
-| GitOps controller (nếu cài) | Theo dõi nguồn Git và đồng bộ trạng thái mong muốn theo chính sách | Không có sẵn chỉ vì cluster chạy được; phải phân định quyền sở hữu với thao tác thủ công |
+| Helm | Install/upgrade/release/charts, managing values parameters and release history | Charts can create cluster-scoped resources; review templates and hooks |
+| Kustomize | Composing and transforming YAML manifests, e.g., varying replicas/images/namespaces across environments | Integrated via `kubectl apply -k`, does not inherently manage rollbacks or add-on upgrades |
+| `kubectl apply` | Submits declarative configs to the Kubernetes API | Does not guarantee controllers have converged or add-ons work properly |
+| GitOps controller (if installed) | Watches Git sources and syncs desired state per policy | Not built-in just because a cluster runs; clarify ownership against manual changes |
 
-Ví dụ, Helm không phải một “thành phần lõi” của Kubernetes dù nhiều đội dùng Helm để cài chính các add-on thiết yếu.
+For example, Helm is not a Kubernetes "core component" even though many teams use Helm to install essential add-ons.
 
-## 13. Xử lý sự cố: thiếu lõi, thiếu add-on hay thiếu quyền?
+## 13. Troubleshooting: Missing Core, Missing Add-on, or Missing Permissions?
 
-### 13.1. Bắt đầu từ API, Node, rồi mới đến add-on
+### 13.1. Start from API, then Nodes, Then Add-ons
 
 ```bash
-# Thay kind-addons-lab bằng context thực của bạn nếu kiểm tra môi trường khác
+# Replace kind-addons-lab with your real context if checking another environment
 kubectl --context kind-addons-lab cluster-info
 kubectl --context kind-addons-lab get nodes -o wide
 kubectl --context kind-addons-lab get pods -A -o wide
@@ -617,179 +617,179 @@ kubectl --context kind-addons-lab -n kube-system get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Thứ tự tư duy:
+Reasoning order:
 
-1. **Không kết nối được API:** kiểm tra kubeconfig, VPN/network, endpoint, TLS, credential và tình trạng control plane.
-2. **API trả được nhưng Node không Ready:** xem condition Node, kubelet/runtime, mạng Pod và tài nguyên; không vội cài thêm add-on tùy ý.
-3. **Node Ready nhưng Pod Pending/ContainerCreating:** xem scheduling, image, volume, network sandbox hoặc chính sách.
-4. **Pod Running nhưng dịch vụ không truy cập được:** xem readiness, Service selector, EndpointSlice, DNS, dataplane và NetworkPolicy.
-5. **Workload cơ bản chạy nhưng tính năng nâng cao không có:** xác định add-on tương ứng, API/CRD và khả năng tích hợp thực tế.
+1. **Cannot reach the API:** check kubeconfig, VPN/network, endpoint, TLS, credentials, and control-plane status.
+2. **API responds yet Nodes are not Ready:** inspect Node conditions, kubelet/runtime, Pod networking, and resources; do not rush to install random add-ons.
+3. **Nodes Ready yet Pods Pending/ContainerCreating:** inspect scheduling, images, volumes, network sandbox, or policies.
+4. **Pods Running yet Services unreachable:** inspect readiness, Service selector, EndpointSlice, DNS, dataplane, and NetworkPolicy.
+5. **Basic workloads run yet advanced features are missing:** identify the matching add-on, API/CRD, and real integration capability.
 
-### 13.2. Bảng triệu chứng điển hình
+### 13.2. Typical Symptom Table
 
-| Triệu chứng | Thành phần cần kiểm tra | Hành động xác minh hợp lý |
+| Symptom | Component to Inspect | Reasonable Verification Action |
 |---|---|---|
-| `kubectl get nodes` báo không kết nối server | API endpoint, kubeconfig, mạng, chứng chỉ | `kubectl config current-context`, `kubectl cluster-info`, connectivity |
-| Có API nhưng báo `Forbidden` | RBAC/admission/danh tính | `kubectl auth can-i ...`, thông tin role/binding theo quyền |
-| CoreDNS ở `Pending` sau kubeadm bootstrap | Pod network, Node readiness, scheduling | `describe pod`, Node conditions, cài CNI đúng tài liệu |
-| Pod lỗi `FailedCreatePodSandBox` | Runtime/CNI | Events Pod, log kubelet/CNI có quyền tương ứng |
-| Pod gọi IP Pod khác được nhưng gọi ClusterIP lỗi | Service dataplane, EndpointSlice | Kiểm tra Service selector, endpoint, kube-proxy/thay thế |
-| `nslookup` tên Service thất bại | CoreDNS/cluster DNS, networking | CoreDNS health/log, Service `kube-dns`, DNS config của Pod |
-| `kubectl top nodes` báo Metrics API not available | Metrics Server/APIService | Kiểm tra deployment, `apiservice` và log Metrics Server |
-| HPA báo không lấy được CPU utilization | Metrics API và resource requests | `kubectl describe hpa`, Metrics API, CPU requests |
+| `kubectl get nodes` fails to connect to server | API endpoint, kubeconfig, network, certificates | `kubectl config current-context`, `kubectl cluster-info`, connectivity |
+| API reachable yet returns `Forbidden` | RBAC/admission/identity | `kubectl auth can-i ...`, inspect roles/bindings per permission |
+| CoreDNS `Pending` after kubeadm bootstrap | Pod network, Node readiness, scheduling | `describe pod`, Node conditions, install CNI per docs |
+| Pod fails with `FailedCreatePodSandBox` | Runtime/CNI | Pod events, kubelet/CNI logs with proper access |
+| Pod reaches another Pod IP yet ClusterIP fails | Service dataplane, EndpointSlice | Check Service selector, endpoints, kube-proxy/alternative |
+| `nslookup` for Service name fails | CoreDNS/cluster DNS, networking | CoreDNS health/logs, `kube-dns` Service, Pod DNS config |
+| `kubectl top nodes` reports Metrics API not available | Metrics Server/APIService | Check deployment, `apiservice`, and Metrics Server logs |
+| HPA reports unable to get CPU utilization | Metrics API and resource requests | `kubectl describe hpa`, Metrics API, CPU requests |
 | PVC `Pending` | StorageClass, CSI, provisioner/backend | `describe pvc`, `get sc/csidrivers`, Events |
-| Ingress đã tạo nhưng không có routing | Ingress controller, IngressClass, entrypoint | `get ingressclasses`, log controller, DNS/TLS/load balancer |
-| Service LoadBalancer `EXTERNAL-IP <pending>` trên lab local | Tích hợp LoadBalancer không có | Xem loại Service và giải pháp LB phù hợp môi trường |
-| Node có `MemoryPressure` hoặc `DiskPressure` | Tài nguyên Node/kubelet | `describe node`, resource requests, image/log storage |
+| Ingress created yet no routing happens | Ingress controller, IngressClass, entrypoint | `get ingressclasses`, controller logs, DNS/TLS/load balancer |
+| `LoadBalancer` Service `EXTERNAL-IP <pending>` in local lab | No LoadBalancer integration | Check Service type and environment-appropriate LB solution |
+| Node has `MemoryPressure` or `DiskPressure` | Node/kubelet resources | `describe node`, resource requests, image/log storage |
 
-### 13.3. Những suy luận sai cần tránh
+### 13.3. Wrong Inferences to Avoid
 
-**Sai:** “Tạo cluster xong, mọi add-on cần thiết chắc chắn có sẵn.”  
-**Đúng:** xác minh từng khả năng theo bản phân phối, đặc biệt DNS, Pod networking, Metrics API, CSI và Ingress.
+**Wrong:** "Once the cluster is created, all needed add-ons are definitely available."  
+**Right:** verify each capability by distribution, especially DNS, Pod networking, Metrics API, CSI, and Ingress.
 
-**Sai:** “CNI là add-on, vậy có thể bỏ qua mạng Pod.”  
-**Đúng:** add-on là cách phân phối/tích hợp; một giải pháp mạng hoạt động là phụ thuộc thiết yếu cho phần lớn workload Kubernetes.
+**Wrong:** "CNI is an add-on, so Pod networking can be skipped."  
+**Right:** add-on describes packaging/integration; a working network solution is an essential dependency for most Kubernetes workloads.
 
-**Sai:** “`kubectl top` lỗi chứng minh kubelet chết.”  
-**Đúng:** Metrics API/Metrics Server có thể chưa được cài hoặc chưa hoạt động; kubelet vẫn có thể đang chạy Pod.
+**Wrong:** "`kubectl top` failing proves kubelet is dead."  
+**Right:** Metrics API/Metrics Server may not be installed or healthy yet; kubelet can still be running Pods.
 
-**Sai:** “Cài Metrics Server là đủ để có tự mở rộng Node.”  
-**Đúng:** resource metrics phục vụ quan sát/HPA; mở rộng Node cần giải pháp riêng và tích hợp hạ tầng.
+**Wrong:** "Installing Metrics Server is enough to enable Node autoscaling."  
+**Right:** resource metrics serve monitoring/HPA; Node scaling requires its own solution and infrastructure integration.
 
-**Sai:** “Tạo Ingress là internet truy cập được.”  
-**Đúng:** cần controller cùng đường mạng, DNS, TLS và quyền/chính sách phù hợp.
+**Wrong:** "Creating an Ingress makes it accessible from the Internet."  
+**Right:** you need a controller along with network path, DNS, TLS, and proper permissions/policies.
 
-**Sai:** “Cài chart Helm thành công là add-on khỏe.”  
-**Đúng:** phải quan sát rollout, APIService/CRD/driver và chạy test chức năng thực tế.
+**Wrong:** "Installing a Helm chart successfully means the add-on is healthy."  
+**Right:** watch the rollout, check APIService/CRD/driver state, and run real functional tests.
 
-## 14. Vận hành và bảo mật khi thêm thành phần vào cluster
+## 14. Operations and Security When Adding Components to a Cluster
 
-Một add-on có thể có quyền cao hơn ứng dụng bình thường: chạy DaemonSet trên mọi Node, xem metadata nhiều namespace, gắn hostPath hoặc đăng ký APIService/CRD phạm vi cluster. Vì vậy, tác động của add-on không chỉ nằm ở namespace cài đặt.
+An add-on often holds higher privileges than regular applications: running DaemonSets across every Node, reading metadata across namespaces, mounting hostPath, or registering cluster-wide APIServices/CRDs. Thus, an add-on's impact extends beyond its installation namespace.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-1. **Ưu tiên thành phần do nền tảng quản lý khi phù hợp.** Tránh cài đè CoreDNS/CNI/CSI/Ingress có sẵn trên managed Kubernetes mà chưa hiểu trách nhiệm ownership.
-2. **Phân quyền tối thiểu.** Review ClusterRole/RoleBinding, ServiceAccount, admission, Pod Security và các quyền truy cập Node/host.
-3. **Chọn nguồn và phiên bản đáng tin cậy.** Dùng tài liệu chính thức, kiểm tra version compatibility, provenance/checksum khi có; pin chart và image phù hợp quy trình.
-4. **Phân tách lab/staging/production.** Thử nâng cấp, rollback và cấu hình mạng/lưu trữ trên môi trường không phục vụ người dùng trước khi áp dụng.
-5. **Giữ cấu hình có thể tái tạo.** Lưu manifest/Helm values/Kustomize trong nguồn version control với review; tránh thay đổi tay không được ghi nhận.
-6. **Thiết kế giám sát và cập nhật.** Theo dõi trạng thái Pod, APIService, log, latency, resource usage, CVE và vòng đời chứng chỉ của add-on.
-7. **Bảo vệ dữ liệu và chứng chỉ.** PVC/CSI, etcd, Secret và công cụ cấp chứng chỉ có yêu cầu backup/trust riêng; base64 trong Secret không phải mã hóa bảo mật.
-8. **Chuẩn bị cách gỡ an toàn.** Gỡ CNI/CSI/Ingress không giống xóa ứng dụng thông thường; có thể làm gián đoạn hàng loạt workload, đường mạng hoặc volume. Xác định phụ thuộc trước khi tháo.
+1. **Prefer platform-managed components when appropriate.** Avoid overwriting pre-installed CoreDNS/CNI/CSI/Ingress on managed Kubernetes without understanding ownership.
+2. **Enforce least privilege.** Review ClusterRoles/RoleBindings, ServiceAccounts, admission, Pod Security, and Node/host permissions.
+3. **Choose trusted sources and versions.** Use official docs, verify version compatibility and provenance/checksums when available; pin charts and images per workflow.
+4. **Separate lab/staging/production.** Test upgrades, rollbacks, and networking/storage configs in non-user-facing environments before rollout.
+5. **Keep configs reproducible.** Store manifests/Helm values/Kustomize in version control with reviews; avoid untracked manual edits.
+6. **Plan monitoring and updates.** Track Pod status, APIServices, logs, latency, resource usage, CVEs, and add-on certificate lifecycles.
+7. **Protect data and certificates.** PVCs/CSI, etcd, Secrets, and certificate issuers have separate backup/trust requirements; base64 in Secrets is not encryption.
+8. **Prepare safe removal procedures.** Removing CNI/CSI/Ingress is unlike deleting a normal app; it can disrupt workloads, network paths, or volumes en masse. Map dependencies before uninstalling.
 
-Với Helm, `helm uninstall` xóa nhiều tài nguyên do release quản lý, nhưng **không bảo đảm** xóa mọi CRD, dữ liệu lưu trữ hoặc tài nguyên được tạo độc lập. Không gỡ add-on cốt yếu khỏi một cluster đang chạy chỉ vì muốn “dọn dẹp”.
+With Helm, `helm uninstall` removes many release-managed resources, yet **does not guarantee** removal of all CRDs, stored data, or independently created resources. Never remove core add-ons from a live cluster just to "clean up."
 
-## 15. Dọn dẹp lab và kiểm tra kết quả
+## 15. Cleaning Up the Lab and Verifying Results
 
-Phần này chỉ áp dụng nếu bạn đã tạo **cluster kind riêng tên `addons-lab`** cho bài học.
+This section applies only if you created a **dedicated kind cluster named `addons-lab`** for this lesson.
 
-### 15.1. Dọn workload thử nghiệm
+### 15.1. Cleaning Up Test Workloads
 
 ```bash
 kubectl --context kind-addons-lab -n addon-check get all
 kubectl --context kind-addons-lab delete namespace addon-check
 ```
 
-Xóa Namespace sẽ xóa mọi tài nguyên trong Namespace đó theo cơ chế Kubernetes. Chỉ làm khi bạn chắc chắn namespace này dành riêng cho bài học.
+Deleting a Namespace removes all resources inside that Namespace per Kubernetes mechanics. Do this only when certain the namespace belongs exclusively to this lesson.
 
-### 15.2. Nếu đã cài Metrics Server bằng Helm trong lab
+### 15.2. If Metrics Server Was Installed via Helm in the Lab
 
-Chỉ gỡ release `metrics-server` nếu **chính bạn đã cài release đó trong cluster lab** và không có thành phần khác phụ thuộc vào nó:
+Only uninstall the `metrics-server` release if **you installed that release yourself in the lab cluster** and nothing else depends on it:
 
 ```bash
 helm --kube-context kind-addons-lab list --namespace kube-system
 helm --kube-context kind-addons-lab uninstall metrics-server --namespace kube-system
 ```
 
-Nếu không cài Metrics Server ở phần tùy chọn, bỏ qua bước này.
+If you skipped the optional Metrics Server installation, skip this step.
 
-### 15.3. Xóa toàn bộ cluster kind riêng
+### 15.3. Deleting the Entire Dedicated kind Cluster
 
 ```bash
 kind get clusters
 kind delete cluster --name addons-lab
 ```
 
-Lệnh `kind delete cluster` xóa **toàn bộ cluster local** có tên tương ứng, không chỉ Pod ví dụ. Chỉ dùng khi đây là cluster do bạn tạo và không có workload/dữ liệu nào cần giữ. Việc xóa cluster không tự xóa mọi file manifest bạn đã lưu trên máy quản trị.
+`kind delete cluster` deletes **the entire local cluster** with that name, not just the sample Pods. Only run this when it is your cluster and no workloads/data need to be kept. Deleting the cluster does not delete manifest files saved on your admin machine.
 
-## 16. Tình huống tổng hợp: thiết lập để chạy API có HPA và lưu trữ
+## 16. Synthesis Scenario: Setting Up to Run an API with HPA and Storage
 
-Giả sử nhóm cần triển khai dịch vụ `inventory-api` gồm ba Pod, đọc cấu hình và gọi một backend có trạng thái. Người dùng bên ngoài gọi API qua HTTPS, hệ thống cần tự thay đổi số bản sao theo CPU.
+Suppose a team needs to deploy an `inventory-api` service with three Pods, reading config and calling a stateful backend. External users call the API over HTTPS, and the system must automatically scale replicas by CPU.
 
-Thứ tự phân tích:
+Analysis order:
 
-1. **Cluster hoạt động:** API/control plane, Node, kubelet, runtime, Pod networking và Service dataplane đáp ứng. Nếu chưa có, chưa bàn đến HPA.
-2. **Tên dịch vụ nội bộ:** kiểm tra CoreDNS/tương đương, Service và kết nối từ Pod; không phụ thuộc IP Pod.
-3. **Khả năng HTTP(S) từ bên ngoài:** xem Ingress/Gateway controller, đường vào, DNS, TLS và NetworkPolicy. Nếu cluster managed có giải pháp tích hợp, ưu tiên dùng đúng cơ chế đó.
-4. **Metric để autoscale:** cài/kích hoạt Metrics API nếu chưa có, cấu hình requests phù hợp và HPA. Đồng thời xem Node pool có capacity hay giải pháp mở rộng Node không.
-5. **Lưu trữ:** chỉ khi workload cần volume bền mới cần đánh giá StorageClass/CSI và backend, đồng thời chuẩn bị backup. Nếu database là dịch vụ được quản lý ngoài cluster, không nhất thiết cài CSI chỉ để truy cập database qua mạng.
-6. **Bảo mật và giám sát:** ServiceAccount/RBAC phù hợp, Secret theo chính sách, giới hạn mạng và log/metric/trace; kiểm thử rollout, rollback và lỗi phụ thuộc.
+1. **Cluster functioning:** API/control plane, Nodes, kubelet, runtime, Pod networking, and Service dataplane work. Until these work, do not discuss HPA.
+2. **Internal service naming:** verify CoreDNS/equivalent, Services, and Pod connectivity; never rely on Pod IPs.
+3. **External HTTP(S) reachability:** inspect Ingress/Gateway controller, entrypoint, DNS, TLS, and NetworkPolicy. If a managed cluster provides an integrated mechanism, prefer that mechanism.
+4. **Metrics for autoscaling:** install/enable Metrics API if absent, configure proper requests and HPA. Also check whether the Node pool has capacity or a Node scaling mechanism.
+5. **Storage:** only if the workload needs persistent volumes should you evaluate StorageClass/CSI and backend alongside backups. If the database is an externally managed service outside the cluster, installing CSI just to connect to the database over the network is unnecessary.
+6. **Security and monitoring:** proper ServiceAccounts/RBAC, Secrets per policy, network restrictions, and logs/metrics/traces; test rollouts, rollbacks, and dependency failures.
 
-Hãy coi đây là **đồ thị phụ thuộc** thay vì một danh sách lệnh cài độc lập:
+Treat this as a **dependency graph** rather than an independent list of install commands:
 
 ```mermaid
 flowchart TD
-    A["Control plane + Node + runtime"] --> B["Pod networking / Service dataplane"]
-    B --> C["Pod ứng dụng Ready"]
+    A["Control plane + Nodes + runtime"] --> B["Pod networking / Service dataplane"]
+    B --> C["Application Pods Ready"]
     B --> D["CoreDNS / DNS Service"]
-    C --> S["Service backend"]
+    C --> S["Backend Service"]
     D --> S
     S --> E["Ingress / Gateway + TLS + entrypoint"]
     C --> F["Resource requests + Metrics API"]
-    F --> G["HPA tăng / giảm replica"]
-    G --> H["Scheduler + capacity Node"]
-    C --> I["PVC/CSI nếu workload cần volume"]
-    I --> J["Backend storage + backup"]
+    F --> G["HPA scales replicas up / down"]
+    G --> H["Scheduler + Node capacity"]
+    C --> I["PVC/CSI if workload needs volumes"]
+    I --> J["Storage backend + backups"]
 ```
 
-Thứ tự có thể thay đổi theo môi trường, nhưng một hệ thống chỉ “đủ thành phần” khi **từng nhu cầu chức năng đã được kiểm chứng**. Việc nhìn thấy tên một add-on trong namespace hệ thống là bằng chứng chưa đủ.
+Order can vary by environment, yet a system only has "enough components" when **each functional need has been verified**. Seeing an add-on name in a system namespace is insufficient evidence.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Bài 1: phân loại theo vai trò
+### Exercise 1: Classify by Role
 
-Xếp các mục sau vào nhóm **control plane**, **Node**, **add-on/tích hợp**, **CLI quản trị** hoặc **ứng dụng**: `kube-apiserver`, `containerd`, `kubelet`, `Helm`, `CoreDNS`, `Metrics Server`, `kubeadm`, `CNI`, `kube-controller-manager`, `kubectl`, `ingress-nginx`, `orders-api`.
+Place each item into **control plane**, **Node**, **add-on/integration**, **admin CLI**, or **application**: `kube-apiserver`, `containerd`, `kubelet`, `Helm`, `CoreDNS`, `Metrics Server`, `kubeadm`, `CNI`, `kube-controller-manager`, `kubectl`, `ingress-nginx`, `orders-api`.
 
-**Gợi ý:** một số mục như CNI hay kube-proxy có thể xuất hiện trong nhóm “thành phần mạng Node” hoặc “add-on” tùy cách mô tả cơ chế và bản phân phối. Hãy nêu rõ tiêu chí phân loại của mình.
+**Hint:** items like CNI or kube-proxy can appear under "Node networking components" or "add-ons" depending on how the mechanism and distribution are described. State your classification criteria clearly.
 
-### Bài 2: đánh giá một cluster mới tạo
+### Exercise 2: Evaluating a Newly Created Cluster
 
-Một kỹ sư đã chạy kubeadm init. API hoạt động nhưng Node `NotReady`, CoreDNS `Pending`, ứng dụng cũng không lên. Hãy viết ba bước kiểm tra **theo thứ tự** và giải thích tại sao cần xác minh Pod networking/CNI trước khi cài Metrics Server hoặc Ingress.
+An engineer ran `kubeadm init`. The API works, yet Nodes are `NotReady`, CoreDNS is `Pending`, and applications do not come up. Write three verification steps **in order** and explain why Pod networking/CNI must be verified before installing Metrics Server or Ingress.
 
-### Bài 3: kiểm tra kết quả thay vì kiểm tra tên
+### Exercise 3: Checking Outcomes Instead of Names
 
-Một managed cluster hiển thị một Deployment `metrics-server` ở trạng thái `Running`, nhưng `kubectl top nodes` trả lỗi. Bạn sẽ kiểm tra những thành phần nào? Vì sao không đủ để kết luận “Metrics Server cài thành công” chỉ từ trạng thái Pod?
+A managed cluster shows a `metrics-server` Deployment in `Running` state, yet `kubectl top nodes` returns an error. Which components will you inspect? Why is Pod status alone insufficient to conclude "Metrics Server is installed successfully"?
 
-### Bài 4: lựa chọn add-on tối thiểu
+### Exercise 4: Choosing Minimal Add-ons
 
-Với từng nhu cầu dưới đây, chọn thành phần tương ứng:
+For each need below, choose the corresponding component:
 
-| Nhu cầu | Gợi ý |
+| Need | Hint |
 |---|---|
-| Pod gọi `http://payments` bằng tên ngắn trong cùng namespace | DNS Service và Service dataplane |
-| Tăng Pod API khi CPU utilization vượt ngưỡng | Metrics API, HPA, requests/capacity |
-| PV/PVC cho database chạy trong cluster | StorageClass/CSI/backend và backup |
-| Phục vụ hostname `shop.example.com` bên ngoài | Ingress/Gateway controller, DNS, TLS, đường vào |
-| Triển khai nhiều manifest với cấu hình dev/staging | Kustomize hoặc Helm theo quy trình |
-| Kiểm tra phân quyền một kỹ sư có được tạo Deployment không | RBAC và `kubectl auth can-i` |
+| Pod calls `http://payments` by short name in the same namespace | DNS Service and Service dataplane |
+| Scale API Pods when CPU utilization exceeds threshold | Metrics API, HPA, requests/capacity |
+| PV/PVC for a database running inside the cluster | StorageClass/CSI/backend and backups |
+| Serve hostname `shop.example.com` externally | Ingress/Gateway controller, DNS, TLS, entrypoint |
+| Deploy multiple manifests with dev/staging configs | Kustomize or Helm per workflow |
+| Check whether an engineer is allowed to create Deployments | RBAC and `kubectl auth can-i` |
 
-### Câu hỏi ghi nhớ
+### Review Questions
 
-1. Vì sao `kubectl` là công cụ quản trị chứ không phải thành phần control plane?
-2. `kubeadm` tạo cluster khác gì với `kubelet` duy trì Pod?
-3. Vì sao CNI có thể là add-on nhưng lại thiết yếu cho networking?
-4. Kube-proxy có bắt buộc tồn tại dưới dạng DaemonSet ở mọi cluster không?
-5. `kubectl top` và HPA CPU thường phụ thuộc vào hệ thống metric nào?
-6. Vì sao tạo một Ingress mà không có Ingress controller thường chưa tạo được đường truy cập?
-7. Tại sao PVC `Pending` chưa đủ để khẳng định lỗi nằm ở Pod image?
-8. Cài chart Helm đã trả về thành công có đồng nghĩa add-on đáp ứng bài kiểm tra chức năng không?
-9. Vì sao trước khi gỡ CNI, CSI hoặc một add-on cluster-wide phải kiểm tra phụ thuộc của workload?
-10. Sau khi cluster mới tạo, bạn sẽ kiểm chứng khả năng Pod-to-Pod, DNS và Service như thế nào?
+1. Why is `kubectl` an admin tool rather than a control-plane component?
+2. How does `kubeadm` creating a cluster differ from `kubelet` maintaining Pods?
+3. Why can CNI be an add-on yet essential for networking?
+4. Must `kube-proxy` exist as a DaemonSet in every cluster?
+5. Which metrics system do `kubectl top` and CPU HPA typically rely on?
+6. Why does creating an Ingress without an Ingress controller usually not provide external access?
+7. Why is a `Pending` PVC insufficient to conclude the problem is the Pod image?
+8. Does a Helm chart installation returning success mean the add-on passes functional checks?
+9. Why must workload dependencies be checked before uninstalling CNI, CSI, or a cluster-wide add-on?
+10. After creating a new cluster, how do you verify Pod-to-Pod, DNS, and Service capabilities?
 
-## 18. Tổng kết
+## 18. Summary
 
-Muốn thiết lập một cụm Kubernetes có thể vận hành an toàn, hãy phân biệt rõ **thành phần lõi điều khiển**, **thành phần thực thi trên Node**, **add-on cung cấp chức năng** và **công cụ phía người vận hành**. API server, etcd, scheduler, controller-manager điều khiển trạng thái; kubelet và container runtime thực thi Pod; triển khai networking hỗ trợ kết nối; các add-on như CoreDNS, Metrics Server, CSI và Ingress/Gateway bổ sung những khả năng cụ thể.
+To set up a Kubernetes cluster that can be operated safely, clearly distinguish **core control components**, **Node execution components**, **functional add-ons**, and **operator-side tools**. API server, etcd, scheduler, and controller-manager control state; kubelet and the container runtime execute Pods; networking implementations provide connectivity; add-ons such as CoreDNS, Metrics Server, CSI, and Ingress/Gateway supply specific capabilities.
 
-**“Đã cài” khác “đã hoạt động đúng”.** Với mỗi tính năng, cần kiểm tra bằng hành vi thực tế: Pod Ready, Service kết nối được, DNS phân giải được, Metrics API có dữ liệu, PVC Bound và mount được, hoặc request HTTPS vào đúng backend. Dùng `kind` và `kubectl` cho lab giúp nhận diện từng tầng; dùng Helm/Kustomize và quy trình review giúp triển khai lặp lại có kiểm soát.
+**"Installed" differs from "working properly."** For each capability, verify actual behavior: Pods Ready, Services reachable, DNS resolving, Metrics API returning data, PVCs Bound and mountable, or HTTPS requests reaching the right backend. Using `kind` and `kubectl` for labs helps identify each layer; using Helm/Kustomize and review workflows enables repeatable, controlled deployments.
 
-Nắm được ranh giới giữa lõi và add-on là bước chuẩn bị quan trọng trước khi học sâu hơn về Kubernetes networking, lưu trữ, scheduling, RBAC, autoscaling, rollout, giám sát và khắc phục sự cố workload theo trạng thái mong muốn.
+Understanding the boundary between core and add-ons is essential preparation before diving deeper into Kubernetes networking, storage, scheduling, RBAC, autoscaling, rollouts, monitoring, and desired-state workload troubleshooting.

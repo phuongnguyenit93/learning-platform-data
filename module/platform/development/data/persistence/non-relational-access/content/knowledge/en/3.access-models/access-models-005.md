@@ -1,147 +1,147 @@
-# Nhân bản dữ liệu có chủ đích và xác định nguồn chịu trách nhiệm
+# Intentional Data Duplication and Defining Authoritative Sources
 
-## 1. Bài toán: một dữ liệu, nhiều cách truy cập
+## 1. The Problem: One Piece of Data, Many Ways to Access It
 
-Trong hệ thống Java, một đối tượng nghiệp vụ có thể cần xuất hiện ở nhiều nơi. Đơn hàng được lưu để phục vụ giao dịch, một bản tóm tắt được đưa vào Redis nhằm trả lời trang chủ nhanh hơn, lịch sử thay đổi được tổ chức theo thời gian trong Cassandra, còn quan hệ khách hàng–sản phẩm có thể được biểu diễn trong Neo4j để phân tích tương tác. Tất cả đều nói về cùng một thế giới nghiệp vụ, nhưng phục vụ **những kiểu truy cập khác nhau**.
+In a Java system, a business object often needs to appear in multiple places. Orders are stored to serve transactions, a summary is placed in Redis to render the home page faster, change history is organized chronologically in Cassandra, while customer–product relationships may be modeled in Neo4j for interaction analysis. All of them describe the same business reality, yet serve **different access patterns**.
 
-Việc chủ động giữ thêm biểu diễn của dữ liệu được gọi ở đây là **nhân bản dữ liệu có chủ đích** (*intentional data duplication / denormalization*). Quyết định này có thể giúp giảm số lượt truy vấn, tránh phép nối đắt đỏ và thiết kế mô hình đọc phù hợp với từng kho dữ liệu. Đổi lại, hệ thống phải trả lời được:
+Deliberately maintaining extra representations of data is referred to here as **intentional data duplication** (*denormalization*). This decision can cut query round trips, avoid expensive joins, and tailor read models to each datastore. In return, the system must answer:
 
-1. **Ai có quyền quyết định giá trị đúng?** Khi dữ liệu mâu thuẫn, bản nào có thẩm quyền?
-2. **Ai được ghi?** Lệnh nghiệp vụ sẽ cập nhật nguồn nào trước?
-3. **Bản sao được tạo và đồng bộ bằng cách nào?** Hành vi khi đồng bộ bị trễ hay lỗi là gì?
-4. **Người đọc chấp nhận dữ liệu cũ đến mức nào?** Cần tính nhất quán nào cho từng thao tác?
-5. **Làm sao sửa sai, xóa dữ liệu và xây dựng lại bản sao?**
+1. **Who decides the true value?** When copies conflict, which one is authoritative?
+2. **Who is allowed to write?** Which source does a business command update first?
+3. **How are copies created and synchronized?** What happens when sync lags or fails?
+4. **How stale can readers tolerate?** What consistency is needed for each operation?
+5. **How are errors corrected, data deleted, and copies rebuilt?**
 
-Trong chương **Mô hình truy cập** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, đây là quyết định nền tảng trước khi tích hợp driver, repository hoặc các thư viện Java truy cập MongoDB, Redis, Cassandra và Neo4j. Nó liên quan trực tiếp đến chỉ mục, giao dịch, nhất quán, mở rộng, xử lý lỗi và chi phí vận hành.
+In the **Access Models** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, this is a foundational decision prior to integrating drivers, repositories, or Java libraries for MongoDB, Redis, Cassandra, and Neo4j. It directly affects indexing, transactions, consistency, scalability, error handling, and operational cost.
 
-## 2. Phân biệt các loại “bản sao”
+## 2. Distinguishing Types of "Copies"
 
-Thuật ngữ *replication* thường được dùng rộng, nhưng cần tách các khái niệm để chọn đúng cơ chế.
+The term *replication* is used broadly, so separate these concepts to choose the right mechanism.
 
-| Loại bản sao | Mục đích chính | Ví dụ | Ai chịu trách nhiệm giữ đúng? |
+| Copy Type | Primary Purpose | Example | Who Is Responsible for Correctness? |
 |---|---|---|---|
-| **Replica hạ tầng** | Chịu lỗi, tăng độ sẵn sàng, có thể mở rộng đọc | Các replica của MongoDB replica set | Database và chính sách replication/consistency |
-| **Cache** | Giảm độ trễ và số lần đọc nguồn | Redis lưu tóm tắt đơn hàng với TTL | Ứng dụng và chính sách cache invalidation/refresh |
-| **Read model / projection** | Tối ưu một mẫu truy vấn cụ thể | Cassandra lưu lịch sử hoạt động theo người dùng–thời gian | Pipeline xây dựng projection từ thay đổi của nguồn |
-| **Bản sao trong cùng kho** | Tránh join hoặc tối ưu tra cứu | Tên sản phẩm được lưu trong từng dòng đơn hàng | Quy tắc cập nhật của domain và thiết kế lưu trữ |
-| **Bản sao tích hợp** | Phục vụ khả năng tìm kiếm hoặc quan hệ ở hệ khác | Neo4j lưu các quan hệ từ sự kiện nghiệp vụ | Chủ dữ liệu gốc và cơ chế đồng bộ sang graph |
+| **Infrastructure replica** | Fault tolerance, high availability, optional read scaling | Members of a MongoDB replica set | Database engine and replication/consistency policies |
+| **Cache** | Reduce latency and source read load | Redis storing order summaries with TTL | Application and cache invalidation/refresh policy |
+| **Read model / projection** | Optimize a specific query pattern | Cassandra storing user activity history by time | Pipeline building projections from source changes |
+| **Same-store copy** | Avoid joins or optimize lookups | Product name saved inside each order line item | Domain update rules and storage design |
+| **Integration copy** | Serve search or relationship queries in another system | Neo4j storing relationships from business events | Original data owner and graph sync mechanism |
 
-**Replica của database không đồng nghĩa với read model độc lập.** Replica thường được đồng bộ bởi chính hệ quản trị lưu trữ. Với Redis cache hoặc projection Cassandra/Neo4j, ứng dụng cần tự xác định sự kiện, phiên bản, thời điểm đồng bộ và cách phục hồi.
+**A database replica is not an independent read model.** Replicas are typically synchronized by the storage engine itself. For Redis caches or Cassandra/Neo4j projections, the application must define events, versions, sync timing, and recovery paths itself.
 
-Hai khái niệm liên quan:
+Two related concepts:
 
-- **Denormalization:** chấp nhận lưu lặp thông tin để truy cập hiệu quả; có thể ngay trong một MongoDB collection.
-- **Polyglot persistence:** dùng nhiều loại kho dữ liệu cho các yêu cầu khác nhau. Có thể áp dụng mà không phải nhân bản mọi dữ liệu, và có thể dùng denormalization ngay cả khi chỉ có một database.
+- **Denormalization:** accepting duplicated data for efficient access; can occur inside a single MongoDB collection.
+- **Polyglot persistence:** using multiple datastore types for differing needs. Can be applied without duplicating all data, and denormalization can be used even with a single database.
 
-Không nên mặc định một bản sao nằm ở nhiều kho là nhiều “nguồn chân lý” ngang nhau. Khi cùng một thuộc tính được ghi độc lập ở nhiều nơi mà không có quy tắc hòa giải, mâu thuẫn trở thành đặc tính của thiết kế.
+Never treat copies across multiple stores as equal "sources of truth." When the same attribute is written independently in multiple places without reconciliation rules, inconsistency becomes a built-in trait of the design.
 
-## 3. “Nguồn chịu trách nhiệm” nghĩa là gì?
+## 3. What Does "Authoritative Source" Mean?
 
-**Nguồn chịu trách nhiệm** (*authoritative source*, thường gọi là *system of record* hoặc *source of truth*) là thành phần có quyền xác nhận trạng thái có hiệu lực của một dữ liệu nghiệp vụ. Nguồn này trả lời các câu hỏi: dữ liệu nào đúng, thay đổi nào hợp lệ, ai được thay đổi và bản sao nào cần sửa khi lệch.
+An **authoritative source** (often called *system of record* or *source of truth*) is the component authorized to confirm the valid state of business data. It answers: which data is right, which changes are valid, who can mutate it, and which copies must be repaired upon drift.
 
-Ví dụ, trong một hệ thống bán hàng:
+For example, in a sales system:
 
-| Dữ liệu / trường | Nguồn chịu trách nhiệm | Bản sao có thể có | Quy tắc khi mâu thuẫn |
+| Data / Field | Authoritative Source | Possible Copies | Rule on Conflict |
 |---|---|---|---|
-| Trạng thái đơn hàng | **Order Service**, lưu bền trong kho đơn hàng | Redis cache đơn, Cassandra order timeline | Trạng thái từ Order Service có hiệu lực |
-| Giá niêm yết hiện tại | **Catalog/Pricing Service** | Cache tra cứu giá, index tìm kiếm | Dùng giá hiện tại từ chủ sở hữu cho chức năng báo giá |
-| Giá đã chốt khi đặt đơn | **Order Service** (snapshot trong đơn) | Read model của trang lịch sử | Giữ giá tại thời điểm chốt; không ghi đè theo giá danh mục mới |
-| Số lượng tồn có thể bán | **Inventory Service** | Cache tồn kho hiển thị | Lệnh đặt hàng phải theo quy tắc xác nhận tồn của Inventory Service |
-| Quan hệ “đang theo dõi” | **Social/Relationship Service** | Neo4j hoặc mô hình gợi ý | Chủ quan hệ quyết định tạo/hủy quan hệ |
+| Order status | **Order Service**, durably stored in the order store | Redis order cache, Cassandra order timeline | Status from Order Service prevails |
+| Current list price | **Catalog/Pricing Service** | Price lookup cache, search index | Use current price from owner for quoting |
+| Price locked at checkout | **Order Service** (snapshot in order) | History page read model | Keep checkout-time price; do not overwrite with new catalog prices |
+| Sellable stock count | **Inventory Service** | Display stock cache | Order placement must obey Inventory Service's reservation rules |
+| "Following" relationship | **Social/Relationship Service** | Neo4j or recommendation model | Relationship owner decides creation/removal |
 
-Điểm tinh tế: **quyền sở hữu được xác định theo ý nghĩa nghiệp vụ**, có thể ở cấp aggregate hoặc từng trường, chứ không thể máy móc gán “MongoDB là nguồn chân lý cho mọi thứ”. “Giá hiện tại” và “giá đã chốt” là hai sự kiện nghiệp vụ khác nhau dù cùng mang tên “giá”.
+Subtle point: **ownership is determined by business meaning**, potentially at the aggregate or per-field level, rather than mechanically assigning "MongoDB is the truth for everything." "Current price" and "locked-in price" are two distinct business facts even though both are called "price."
 
-Một **bản sao đọc** có thể chịu trách nhiệm phục vụ truy vấn nhanh, đồng thời **không có quyền tự ý thay đổi dữ liệu gốc**. Ví dụ Redis trả lời “đơn hiện hiển thị trạng thái gì”, nhưng lệnh “hủy đơn” phải đi về Order Service để kiểm tra điều kiện hủy và lưu thay đổi hợp lệ.
+A **read copy** can be responsible for serving fast queries while **lacking authority to alter original data unilaterally**. For instance, Redis answers "what status does this order currently show," whereas a "cancel order" command must go to Order Service to verify cancellation rules and persist valid changes.
 
-### 3.1. Domain ownership khác physical storage
+### 3.1. Domain Ownership vs. Physical Storage
 
-Nên tách ba lớp trách nhiệm:
+Separate three layers of responsibility:
 
-1. **Chủ nghiệp vụ:** dịch vụ/use case quyết định trạng thái hợp lệ theo quy tắc domain.
-2. **Nguồn lưu bền có thẩm quyền:** database/collection/table nơi chủ nghiệp vụ cam kết ghi trạng thái.
-3. **Chủ projection:** thành phần tạo, cập nhật, theo dõi và tái tạo bản sao phục vụ đọc.
+1. **Business owner:** the service/use case deciding valid state per domain rules.
+2. **Authoritative durable store:** the database/collection/table where the business owner commits state.
+3. **Projection owner:** the component creating, updating, monitoring, and rebuilding read copies.
 
-Trong hệ thống nhỏ, cả ba có thể cùng nằm trong một ứng dụng Java. Trong microservices, chúng có thể nằm ở các dịch vụ riêng. Dù kiến trúc nào, mỗi thao tác ghi nghiệp vụ vẫn cần có **một đường ghi được định nghĩa rõ ràng**.
+In small systems, all three may live in one Java application. In microservices, they may live in separate services. Regardless of architecture, each business write still needs **one clearly defined write path**.
 
-### 3.2. Bản mô tả quyền sở hữu tối thiểu
+### 3.2. Minimal Ownership Specification
 
-Đối với mỗi bản sao, cần ghi thành hợp đồng:
+For every copy, write down a contract:
 
-| Thuộc tính | Nội dung ví dụ |
+| Attribute | Example Content |
 |---|---|
-| Tên dữ liệu và key | \`OrderSummary\` theo \`orderId\` |
-| Chủ nghiệp vụ | Order Service |
-| Nguồn có thẩm quyền | MongoDB \`orders\` |
-| Bản sao | Redis \`order:summary:{orderId}\` |
-| Chủ đường ghi | API command của Order Service |
-| Cơ chế đồng bộ | Outbox event → consumer cập nhật Redis |
-| Chính sách nhất quán | Chấp nhận trạng thái trễ tối đa theo SLO của màn hình; lệnh sửa/hủy luôn kiểm tra nguồn |
-| Cách giải quyết xung đột | Chỉ áp dụng thay đổi có \`version\` mới hơn |
-| Cách phục hồi | Xóa hoặc xây lại cache từ nguồn MongoDB |
-| Xóa/retention | Xóa cache khi đơn bị xóa theo chính sách; giới hạn lưu sự kiện/bản sao |
+| Data name and key | \`OrderSummary\` by \`orderId\` |
+| Business owner | Order Service |
+| Authoritative source | MongoDB \`orders\` |
+| Copy | Redis \`order:summary:{orderId}\` |
+| Write-path owner | Order Service command API |
+| Sync mechanism | Outbox event → consumer updates Redis |
+| Consistency policy | Accepts status lag up to screen SLO; edit/cancel commands always check source |
+| Conflict resolution | Apply only changes with a newer \`version\` |
+| Recovery method | Delete or rebuild cache from MongoDB source |
+| Deletion/retention | Delete cache when order is deleted per policy; bound event/copy storage |
 
-Ghi rõ nguồn chịu trách nhiệm ngay từ thiết kế tránh việc một nhóm mới đọc cache, tưởng đó là nguồn chuẩn rồi bổ sung chức năng ghi trực tiếp vào Redis.
+Documenting the authoritative source early prevents a new team from reading the cache, mistaking it for the truth, and adding direct writes to Redis.
 
-## 4. Khi nào nên cố ý nhân bản dữ liệu?
+## 4. When Should Data Be Intentionally Duplicated?
 
-### 4.1. Truy vấn cần cách sắp xếp hoặc khóa khác
+### 4.1. Queries Need Different Sort Orders or Keys
 
-Ví dụ bản ghi đơn hàng được tối ưu cho \`orderId\`, trong khi trang lịch sử cần danh sách đơn theo \`customerId\`, sắp xếp giảm dần theo thời gian. Bạn có thể thêm index phù hợp ngay trong MongoDB. Nếu đường đọc có nhu cầu lưu lượng, retention hoặc mô hình truy vấn khác biệt lớn, có thể xây một read model riêng.
+For example, order records are optimized for \`orderId\`, while the history page needs orders by \`customerId\` sorted descending by time. You can add an appropriate index directly in MongoDB. Only if the read path has vastly different traffic, retention, or query shapes should you build a separate read model.
 
-**Quyết định đầu tiên là tối ưu đường truy cập ngay trong hệ đang dùng** (index, projection, phân trang, materialized view khi phù hợp), rồi mới đánh giá lợi ích và chi phí của bản sao độc lập.
+**The first decision is optimizing the access path inside the existing store** (indexes, projections, pagination, materialized views where appropriate) before weighing the benefits and costs of an independent copy.
 
-### 4.2. Chức năng cần cấu trúc lưu trữ khác
+### 4.2. Features Need a Different Storage Structure
 
-- **MongoDB/document:** lưu tổng thể nghiệp vụ đọc cùng nhau, chẳng hạn đơn hàng và dòng hàng.
-- **Redis/key–value:** trả nhanh kết quả theo một key hoặc giữ trạng thái tạm với TTL.
-- **Cassandra/wide-column:** tổ chức sự kiện theo partition key và clustering key cho truy vấn theo thời gian.
-- **Neo4j/graph:** biểu diễn cạnh giữa thực thể để duyệt quan hệ.
+- **MongoDB/document:** store whole business aggregates read together, such as orders and line items.
+- **Redis/key–value:** return fast results by key or hold temporary state with TTL.
+- **Cassandra/wide-column:** organize events by partition key and clustering key for time-based queries.
+- **Neo4j/graph:** represent edges between entities for relationship traversal.
 
-Việc đưa dữ liệu gốc sang một kho chuyên biệt là hợp lý khi phép truy vấn đó thật sự quan trọng. Nhưng mỗi read model riêng phải có chủ sở hữu, cách cập nhật và tiêu chí đo hiệu quả.
+Copying source data to a specialized store makes sense when that query truly matters. Every separate read model must have an owner, update strategy, and effectiveness metric.
 
-### 4.3. Giảm phụ thuộc trên đường đọc
+### 4.3. Reducing Dependencies on the Read Path
 
-Ví dụ trang chi tiết đơn hàng cần hiển thị tên sản phẩm đã mua. Nếu lưu **tên tại thời điểm mua** trong đơn, API không cần gọi Catalog Service mỗi lần đọc và cũng không bị đổi lịch sử khi sản phẩm được đổi tên.
+For example, an order detail page needs to display purchased product names. Storing the **name at purchase time** inside the order removes the need to call Catalog Service on every read and prevents historical orders from mutating when a product is renamed.
 
-Đây không đơn thuần là “cache tên sản phẩm”. Tên tại thời điểm mua có thể là **dữ liệu lịch sử có thẩm quyền trong chính đơn hàng**, còn tên sản phẩm hiện tại thuộc Catalog. Phải phân biệt hai ý nghĩa trước khi thiết kế đồng bộ.
+This is not merely "caching the product name." The purchase-time name can be **authoritative historical data inside the order itself**, whereas the current product name belongs to Catalog. Distinguish both meanings before designing synchronization.
 
-## 5. Mẫu kiến trúc: một đường ghi, nhiều đường đọc
+## 5. Architecture Pattern: One Write Path, Multiple Read Paths
 
-Một kiến trúc phổ biến là giữ đường ghi có chủ sở hữu rõ ràng, sau đó tạo các projection được tối ưu cho truy vấn.
+A common pattern keeps a clearly owned write path and derives query-optimized projections.
 
 ~~~mermaid
 flowchart TD
-    W["Client: lệnh thay đổi đơn"] --> A["Order Application Service"]
-    A --> T["Giao dịch tại nguồn"]
-    T --> O[("MongoDB: orders có thẩm quyền")]
+    W["Client: order mutation command"] --> A["Order Application Service"]
+    A --> T["Source transaction"]
+    T --> O[("MongoDB: authoritative orders")]
     T --> X[("MongoDB: outbox")]
     X --> P["Outbox relay / CDC"]
     P --> E[("Message broker / event log")]
     E --> C1["Redis projection consumer"]
     E --> C2["Cassandra timeline consumer"]
     E --> C3["Neo4j relationship consumer"]
-    C1 --> R[("Redis: cache tóm tắt")]
-    C2 --> D[("Cassandra: dòng thời gian")]
-    C3 --> G[("Neo4j: quan hệ")]
-    Q["Client: truy vấn đọc"] --> B["Query service / API"]
+    C1 --> R[("Redis: summary cache")]
+    C2 --> D[("Cassandra: timeline")]
+    C3 --> G[("Neo4j: relationships")]
+    Q["Client: read query"] --> B["Query service / API"]
     B --> R
     B --> D
     B --> G
-    B -. "Đọc nguồn khi cần trạng thái có thẩm quyền" .-> O
+    B -. "Read source when authoritative state needed" .-> O
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- **Application service** xử lý lệnh và quy tắc nghiệp vụ.
-- **Nguồn MongoDB** lưu trạng thái đơn đã chấp nhận.
-- **Outbox** ghi ý định xuất bản sự kiện trong cùng giao dịch với thay đổi nguồn, khi nền tảng và cấu hình hỗ trợ giao dịch đó.
-- **Relay/broker** chuyển sự kiện cho consumer; consumer không được giả định sự kiện chỉ đến đúng một lần.
-- **Redis/Cassandra/Neo4j** nhận dữ liệu cần thiết cho các truy vấn của riêng chúng.
-- **Query service** phải biết giới hạn độ mới của bản sao và chọn đọc nguồn khi tính đúng yêu cầu.
+- **Application service** enforces commands and business rules.
+- **MongoDB source** persists accepted order state.
+- **Outbox** records the intent to publish an event in the same transaction as the source change, when platform and config support it.
+- **Relay/broker** delivers events to consumers; consumers must not assume exactly-once delivery.
+- **Redis/Cassandra/Neo4j** receive the data tailored to their respective queries.
+- **Query service** must understand copy freshness bounds and fall back to the source when correctness demands it.
 
-Đây là ví dụ có nhiều kho để minh họa cơ chế. Ứng dụng thực tế có thể chỉ cần MongoDB và Redis, hoặc một database với vài index. Không nên tạo ba projection chỉ vì có ba loại database.
+This example shows multiple stores to illustrate the pattern. A real application might only need MongoDB and Redis, or one database with a couple of indexes. Do not build three projections simply because three databases exist.
 
-### 5.1. Luồng ghi và đồng bộ theo thời gian
+### 5.1. Write and Sync Flow Over Time
 
 ~~~mermaid
 sequenceDiagram
@@ -155,59 +155,59 @@ sequenceDiagram
 
     UI->>S: UpdateOrderStatus(orderId, expectedVersion)
     S->>DB: Transaction: update orders + insert outbox event
-    DB-->>S: Commit thành công
-    S-->>UI: Xác nhận lệnh đã ghi vào nguồn
-    Note over UI,P: Projection có thể chưa theo kịp tại thời điểm trả lời
-    R->>DB: Đọc các event chưa chuyển
+    DB-->>S: Commit succeeded
+    S-->>UI: Confirm command persisted to source
+    Note over UI,P: Projections may lag behind at response time
+    R->>DB: Read unpublished events
     R->>MQ: Publish OrderStatusChanged
     MQ-->>R: Acknowledgment
-    MQ->>C: Deliver event (có thể lặp)
+    MQ->>C: Deliver event (may repeat)
     C->>P: UpsertIfNewer(orderId, version, payload)
-    P-->>C: Đã áp dụng hoặc bỏ qua bản cũ
-    C-->>MQ: Acknowledge sau khi xử lý an toàn
+    P-->>C: Applied or skipped stale version
+    C-->>MQ: Acknowledge after safe processing
 ~~~
 
-Nếu API trả “thành công” ngay khi MongoDB commit, kết quả đó **không đồng nghĩa** tất cả projection đã cập nhật. Tính nhất quán sau ghi cần được định nghĩa như một phần của hợp đồng API và trải nghiệm người dùng.
+If the API returns "success" immediately when MongoDB commits, that result **does not mean** every projection is already updated. Post-write consistency must be defined as part of the API contract and user experience.
 
-## 6. Các cơ chế đồng bộ và đánh đổi
+## 6. Sync Mechanisms and Trade-offs
 
-| Cơ chế | Cách vận hành | Điểm mạnh | Rủi ro / phạm vi phù hợp |
+| Mechanism | How It Works | Strengths | Risks / Best Fit |
 |---|---|---|---|
-| **Cache-aside** | Đọc cache; miss thì đọc nguồn và điền cache | Đơn giản, cache chỉ cần dữ liệu truy cập | Cache cũ, stampede, race giữa miss và update |
-| **Write-through qua một thành phần** | Lệnh ghi đi qua một lớp quản lý nguồn và cache | Đường ghi có điểm kiểm soát tập trung | Không tự tạo giao dịch nguyên tử giữa hai kho; phải xử lý lỗi từng bước |
-| **Dual write trực tiếp** | Ghi nguồn rồi ghi bản sao trong một request | Dễ hình dung khi mới triển khai | Crash giữa hai lần ghi khiến lệch; retry và xác nhận rất phức tạp |
-| **Transactional outbox** | Ghi thay đổi nguồn và event vào cùng giao dịch, chuyển event sau | Tránh mất ý định phát event khi process chết sau commit | Relay, duplicate, backlog và trạng thái consumer cần được xử lý |
-| **Change Data Capture (CDC)** | Đọc thay đổi từ log/change stream của nguồn | Không cần mọi caller tự phát event; bắt được thay đổi dữ liệu | Cần quản lý vị trí đọc, retention, schema, snapshot; thay đổi DB không tự có ngữ nghĩa domain |
-| **Snapshot/backfill** | Quét nguồn để xây mới projection | Dùng khi khởi tạo hoặc khắc phục lệch dữ liệu | Dữ liệu nguồn vẫn có thể thay đổi khi backfill; cần điểm bắt đầu, watermark và đồng bộ chuyển tiếp |
-| **Periodic reconciliation** | So sánh trạng thái nguồn và bản sao, rồi sửa sai | Phát hiện sự cố lặng lẽ, hỗ trợ phục hồi | Có chi phí quét, độ trễ phát hiện và cần quy tắc so khớp |
+| **Cache-aside** | Read cache; on miss, read source and populate cache | Simple, cache holds only accessed data | Stale cache, stampede, race between miss and update |
+| **Single-component write-through** | Writes pass through one layer managing source and cache | Centralized write control | Does not create atomic transactions across two stores; must handle step-by-step errors |
+| **Direct dual write** | Write source then write copy within one request | Easy to picture initially | Crash between writes causes drift; retries and verification are very complex |
+| **Transactional outbox** | Write source change and event in same transaction, relay event later | Prevents losing event-publish intent if process dies post-commit | Relay, duplicates, backlog, and consumer state must be handled |
+| **Change Data Capture (CDC)** | Read changes from source log/change stream | Callers don't need to emit events manually; captures data mutations | Must manage read positions, retention, schemas, snapshots; raw DB changes lack domain semantics |
+| **Snapshot/backfill** | Scan source to build fresh projections | Used for initialization or fixing data drift | Source keeps changing during backfill; needs start point, watermark, and forward sync |
+| **Periodic reconciliation** | Compare source and copy state, then repair mismatches | Catches silent bugs, aids recovery | Scan cost, detection delay, requires matching rules |
 
-**Outbox** và **CDC** có thể được kết hợp: ứng dụng ghi outbox cùng thay đổi nguồn, rồi CDC đọc collection outbox để phát sự kiện. Lợi ích là event phản ánh một quyết định nghiệp vụ đã commit; tuy nhiên pipeline vẫn cần khả năng retry và kiểm tra tiến độ.
+**Outbox** and **CDC** can be combined: the app writes to an outbox alongside the source mutation, and CDC tails the outbox collection to publish events. The benefit is that events reflect committed business decisions; still, the pipeline needs retries and progress monitoring.
 
-### 6.1. Tại sao dual write đơn giản dễ hỏng?
+### 6.1. Why Naive Dual Writes Break Easily
 
-Giả sử một handler Java thực hiện:
+Suppose a Java handler runs:
 
 ~~~text
-1. MongoDB.updateOrderStatus("PAID")        -> thành công
+1. MongoDB.updateOrderStatus("PAID")        -> succeeds
 2. Redis.setOrderSummary(status="PAID")      -> timeout
-3. API trả lỗi hoặc retry toàn bộ lệnh
+3. API returns error or retries the whole command
 ~~~
 
-Tại bước 2, Redis có thể chưa cập nhật **hoặc đã cập nhật nhưng client không nhận được phản hồi**. Nếu retry toàn bộ lệnh mà không có idempotency, nghiệp vụ có thể bị xử lý lại, như tính tiền hoặc phát thông báo hai lần. Nếu không retry thì cache có thể giữ giá trị cũ.
+At step 2, Redis might not have updated **or might have updated while the client missed the response**. Retrying the entire command without idempotency can double-execute business logic, such as charging twice or sending duplicate notifications. Not retrying leaves the cache stale.
 
-Ngay cả khi cả hai lệnh thành công trong trường hợp bình thường, sự cố process chết giữa bước 1 và 2 vẫn làm lệch. Đây là lý do không thể coi hai lời gọi driver là giao dịch phân tán nguyên tử.
+Even if both succeed in the happy path, a process crash between steps 1 and 2 still causes drift. That is why two driver calls cannot be treated as a distributed atomic transaction.
 
-### 6.2. Outbox giải quyết phần nào?
+### 6.2. What Does Outbox Solve?
 
-Với **transactional outbox**, thay đổi đơn và bản ghi sự kiện được commit **trong cùng ranh giới giao dịch của nguồn**. Nếu giao dịch rollback, cả hai cùng không có hiệu lực. Nếu commit, bản ghi outbox tồn tại để relay tiếp tục ngay cả khi application process chết.
+With **transactional outbox**, the order mutation and the event record commit **within the same source transaction boundary**. If the transaction rolls back, neither takes effect. If it commits, the outbox record survives for the relay to pick up even if the app process dies.
 
-Outbox **không** làm event và projection hoàn tất đồng thời; event có thể được gửi nhiều lần khi relay/broker retry. Đúng mô hình cần kết hợp **at-least-once delivery**, **idempotent consumers**, theo dõi backlog và reconciliation.
+Outbox **does not** make events and projections complete simultaneously; events can be delivered multiple times on relay/broker retries. A sound model pairs **at-least-once delivery**, **idempotent consumers**, backlog monitoring, and reconciliation.
 
-Với MongoDB, giao dịch nhiều document yêu cầu cấu hình triển khai hỗ trợ transaction (ví dụ replica set hoặc sharded cluster phù hợp), và các thao tác phải tham gia cùng MongoDB session/transaction. Chú thích \`@Transactional\` không tự khiến ghi Redis, broker và MongoDB trở thành một giao dịch.
+With MongoDB, multi-document transactions require a deployment supporting transactions (e.g., an appropriate replica set or sharded cluster), and operations must share the same MongoDB session/transaction. An \`@Transactional\` annotation does not magically turn Redis, broker, and MongoDB writes into one transaction.
 
-## 7. Ví dụ Java: tách lệnh nghiệp vụ khỏi projection
+## 7. Java Example: Decoupling Business Commands from Projections
 
-Đoạn mã sau minh họa hợp đồng ghi dùng **Spring transaction** với nguồn MongoDB. Phần hiện thực \`OrderStore\` và \`OutboxStore\` do tầng infrastructure đảm nhiệm; cả hai phải ghi vào **cùng MongoDB transaction**. Ví dụ giả định trạng thái mới đã được kiểm tra theo luật nghiệp vụ trước khi gọi.
+The snippet below shows a write contract using a **Spring transaction** with a MongoDB source. Implementations of \`OrderStore\` and \`OutboxStore\` belong to infrastructure; both must write inside **the same MongoDB transaction**. The example assumes the target status has already passed business rules prior to invocation.
 
 ~~~java
 import java.time.Instant;
@@ -224,7 +224,7 @@ record OrderStatusChanged(
 ) {}
 
 interface OrderStore {
-    // Một thao tác ghi nguyên tử tại DB: chỉ cập nhật nếu version khớp.
+    // One atomic DB write: update only if version matches.
     boolean changeStatusIfVersion(
         String orderId, long expectedVersion, String nextStatus
     );
@@ -274,33 +274,33 @@ final class ChangeOrderStatus {
 }
 ~~~
 
-Các điều kiện quan trọng để ví dụ an toàn:
+Key conditions keeping this example safe:
 
-1. \`TransactionTemplate\` phải dùng **MongoTransactionManager** đã cấu hình đúng; hai adapter sử dụng cùng MongoDB resource và tham gia transaction do Spring quản lý.
-2. \`changeStatusIfVersion\` phải thực hiện **compare-and-set ở database** (ví dụ filter theo \`_id\` và \`version\`, cập nhật và tăng version trong cùng thao tác), thay vì đọc version rồi ghi không điều kiện.
-3. \`outbox.append\` ghi event vào collection của cùng giao dịch, với định danh event duy nhất; không publish trực tiếp sang broker trong transaction này.
-4. \`expectedVersion + 1\` chỉ minh họa một chính sách tăng phiên bản cho aggregate. Hệ thống thật phải bảo đảm mọi đường ghi có thẩm quyền tuân theo cùng quy tắc.
-5. Ví dụ chưa cài logic phân quyền, state transition, validation, idempotency key của **command** hoặc cấu hình driver. Đây là các yêu cầu của use case thực tế, độc lập với việc projection có lặp hay không.
+1. \`TransactionTemplate\` must use a properly configured **MongoTransactionManager**; both adapters must share the same MongoDB resource and participate in the Spring-managed transaction.
+2. \`changeStatusIfVersion\` must perform a **database compare-and-set** (e.g., filtering by \`_id\` and \`version\`, updating and incrementing version in one operation), rather than reading version then writing unconditionally.
+3. \`outbox.append\` writes the event into a collection within the same transaction with a unique event ID; do not publish directly to the broker inside this transaction.
+4. \`expectedVersion + 1\` merely illustrates one version-increment policy for an aggregate. Production systems must ensure all authoritative write paths obey the same rule.
+5. The example omits authorization, state transition checks, validation, **command** idempotency keys, and driver config. Those belong to the real use case regardless of whether projections exist.
 
-Điểm đạt được: sau khi commit thành công, nguồn và bản ghi **ý định đồng bộ** đã được lưu cùng nhau. Sự kiện tiếp tục được chuyển đi bởi relay riêng.
+The payoff: upon successful commit, both the source and the **sync intent** record are saved together. Events are then forwarded by a separate relay.
 
-### 7.1. Consumer phải chấp nhận sự kiện đến lặp và sai thứ tự
+### 7.1. Consumers Must Tolerate Duplicates and Out-of-Order Events
 
-Nếu consumer nhận:
+If a consumer receives:
 
 ~~~text
 Order-42, version=17, status="PAID"
-Order-42, version=17, status="PAID"      <- gửi lại
-Order-42, version=16, status="CREATED"   <- đến trễ
+Order-42, version=17, status="PAID"      <- redelivered
+Order-42, version=16, status="CREATED"   <- arrived late
 Order-42, version=18, status="SHIPPED"
 ~~~
 
-Áp dụng tất cả theo thứ tự nhận sẽ khiến projection bị “quay ngược” từ \`PAID\` về \`CREATED\`. Cần quy tắc **chỉ nhận phiên bản mới hơn**:
+Applying everything in arrival order would "regress" the projection from \`PAID\` back to \`CREATED\`. Enforce a rule to **accept only newer versions**:
 
 ~~~java
 interface OrderSummaryProjection {
-    // Adapter phải so sánh version và cập nhật một cách nguyên tử.
-    // Trả true nếu đã áp dụng; false nếu sự kiện cũ hoặc trùng.
+    // Adapter must compare version and update atomically.
+    // Returns true if applied; false if stale or duplicate.
     boolean applyIfNewer(
         String orderId, long incomingVersion, String incomingStatus
     );
@@ -319,38 +319,38 @@ final class OrderSummaryConsumer {
             event.orderVersion(),
             event.status()
         );
-        // Ack chỉ sau khi cập nhật/bỏ qua bản cũ thành công.
+        // Ack only after updating or safely skipping stale event.
     }
 }
 ~~~
 
-**Quan trọng:** không triển khai \`applyIfNewer\` bằng chuỗi “GET version → so sánh trong Java → SET giá trị” khi có nhiều consumer song song, vì hai consumer có thể cùng đọc version cũ rồi ghi sai thứ tự. Tính so sánh và cập nhật phải được bảo đảm nguyên tử bằng cơ chế của kho đích: chẳng hạn thao tác có điều kiện hoặc script Redis cho đúng key, CAS/LWT khi phù hợp, hoặc transaction/conditional update theo công nghệ.
+**Important:** do not implement \`applyIfNewer\` as "GET version → compare in Java → SET value" when multiple consumers run concurrently, as two consumers may read the old version and overwrite out of order. Comparison and update must be atomic via the target store's primitives: conditional commands or Redis scripts per key, CAS/LWT where appropriate, or store-specific transactions/conditional updates.
 
-Các trường hợp bổ sung:
+Additional cases:
 
-- **Event ID** giúp ghi nhận sự kiện đã xử lý khi chỉ phiên bản aggregate là chưa đủ (chẳng hạn sự kiện tác động tới nhiều projection).
-- **Version tăng đơn điệu theo aggregate** phân biệt cập nhật mới/cũ; không giả định thứ tự toàn cục giữa các aggregate.
-- **Schema version** của event hỗ trợ consumer đọc định dạng cũ/mới khi triển khai lệch thời điểm.
-- **Thứ tự trong một aggregate** có thể cần được giữ ở producer/partition hoặc xử lý sự kiện đến trước bằng queue/retry nếu projection yêu cầu đủ chuỗi chuyển trạng thái.
-- **Trạng thái bị xóa:** version vẫn cần được kiểm soát qua tombstone hoặc watermark thích hợp. Khi cache hết TTL và quên phiên bản mới nhất, một event cũ đến muộn có thể tái tạo dữ liệu lỗi thời.
+- **Event ID** tracks processed events when aggregate version alone is insufficient (e.g., events affecting multiple projections).
+- **Monotonically increasing aggregate version** distinguishes newer vs. older updates; do not assume global ordering across aggregates.
+- **Event schema version** helps consumers read old/new formats during staggered deployments.
+- **Per-aggregate ordering** may need producer/partition pinning or queuing/retrying early arrivals if a projection requires the complete transition sequence.
+- **Deleted state:** versions must still be tracked via tombstones or suitable watermarks. Once a cache key expires by TTL and forgets its latest version, a late-arriving stale event could resurrect outdated data.
 
-Một projection chỉ cần **trạng thái mới nhất** có thể bỏ qua phiên bản trung gian nếu cập nhật mới mang đầy đủ trạng thái cần thiết. Projection **tính doanh thu cộng dồn** hoặc **lịch sử chuyển trạng thái** không thể tùy ý bỏ sự kiện; phải áp dụng chính sách idempotency và phát hiện thiếu phiên bản theo ngữ nghĩa của phép tính.
+A projection tracking only **latest state** can skip intermediate versions if newer updates carry full needed state. Projections **accumulating revenue** or storing **full state transition history** cannot arbitrarily drop events; they must enforce idempotency and gap detection per calculation semantics.
 
-## 8. Đọc dữ liệu cũ: bảo đảm nhất quán và trải nghiệm người dùng
+## 8. Reading Stale Data: Consistency Guarantees and User Experience
 
-Khi tách nguồn và read model, hệ thống thường chấp nhận **eventual consistency** đối với một số đường đọc. Cần nói chính xác “eventually” nghĩa là gì với người dùng, thay vì mặc định mọi màn hình đều có thể đọc giá trị cũ.
+When separating source and read models, systems commonly accept **eventual consistency** on certain read paths. Define precisely what "eventually" means for users instead of assuming every screen tolerates stale values.
 
-| Tình huống | Yêu cầu thường gặp | Hướng thiết kế |
+| Scenario | Typical Requirement | Design Direction |
 |---|---|---|
-| Vừa đổi trạng thái đơn và xem lại | Người ra lệnh mong thấy trạng thái vừa ghi | Trả trạng thái mới trong response, đọc nguồn theo ID, hoặc wait-for-version có timeout |
-| Trang gợi ý sản phẩm | Có thể chấp nhận dữ liệu trễ | Projection Neo4j/Redis cập nhật bất đồng bộ |
-| Kiểm tra tồn kho trước thanh toán | Cần quyết định chính xác theo quy tắc giữ hàng | Yêu cầu xác nhận từ Inventory Service nguồn |
-| Thống kê hoạt động gần đây | Có thể chấp nhận độ trễ được công bố | Cassandra read model kèm thời điểm cập nhật/watermark |
-| Hủy quyền truy cập | Cần thu hồi hiệu lực theo chính sách bảo mật | Kiểm tra nguồn/phiên bản quyền, hoặc cơ chế thu hồi có bảo đảm; tránh dựa vào cache cũ không kiểm soát |
+| Just updated order status and viewed it | Caller expects to see the newly written status | Return new status in response, read source by ID, or bounded wait-for-version |
+| Product recommendation page | Can tolerate lagged data | Asynchronously updated Neo4j/Redis projection |
+| Pre-checkout inventory check | Needs accurate decision per reservation rules | Request confirmation from authoritative Inventory Service |
+| Recent activity statistics | Can tolerate published lag | Cassandra read model with update timestamp/watermark |
+| Revoking access permissions | Must take effect per security policy | Check authoritative source/permission version, or guaranteed revocation mechanism; avoid unchecked stale caches |
 
-### 8.1. Read-your-writes và phiên bản
+### 8.1. Read-Your-Writes and Versioning
 
-Giả sử API cập nhật trả:
+Suppose an update API returns:
 
 ~~~json
 {
@@ -360,128 +360,128 @@ Giả sử API cập nhật trả:
 }
 ~~~
 
-Ngay sau đó, client có thể truy vấn read model với yêu cầu \`minVersion=17\`. Nếu bản sao chỉ có version 16, API có thể:
+Immediately afterward, the client can query the read model with \`minVersion=17\`. If the copy only has version 16, the API can:
 
-1. Đợi projection bắt kịp đến version 17, trong **timeout có giới hạn**.
-2. Đọc trực tiếp nguồn có thẩm quyền khi nghiệp vụ cho phép.
-3. Trả thông tin \`202 Accepted\` hoặc trạng thái “đang đồng bộ” nếu đó là hợp đồng rõ ràng của API.
+1. Wait for the projection to catch up to version 17 within a **bounded timeout**.
+2. Read directly from the authoritative source when business rules allow.
+3. Return \`202 Accepted\` or a "syncing" state if explicitly part of the API contract.
 
-Không được tự nhận một mô hình “read-your-writes” nếu ứng dụng chỉ đọc cache và không so phiên bản. Đọc nguồn chỉ có ý nghĩa khi lựa chọn read concern/đường truy cập đáp ứng mức nhất quán ứng dụng cần.
+Never claim "read-your-writes" if the application simply reads cache without checking versions. Reading the source only delivers the guarantee when read concerns/access paths match the consistency level required.
 
-### 8.2. Đo độ trễ đồng bộ
+### 8.2. Measuring Sync Lag
 
-Các metrics hữu ích:
+Useful metrics:
 
-- **Projection lag (thời gian):** khoảng cách giữa lúc nguồn đã xác nhận thay đổi và lúc projection áp dụng; dùng clock đồng bộ tương đối và định nghĩa phép đo nhất quán.
-- **Event backlog:** lượng bản ghi/sự kiện chưa xử lý; theo dõi cả tuổi bản ghi cũ nhất.
-- **Applied version / checkpoint:** mức phiên bản hoặc vị trí log đã được xử lý an toàn.
-- **Dead-letter / retry count:** số sự kiện lỗi, số lần thử lại và thời gian trì hoãn.
-- **Reconciliation mismatch rate:** tỷ lệ bản sao được kiểm tra có giá trị khác nguồn.
+- **Projection lag (time):** gap between source confirmation and projection application; use reasonably synchronized clocks and consistent measurement definitions.
+- **Event backlog:** volume of unprocessed records/events; also track the age of the oldest pending record.
+- **Applied version / checkpoint:** version or log position safely processed.
+- **Dead-letter / retry count:** failed event count, retry counts, and backoff delays.
+- **Reconciliation mismatch rate:** fraction of sampled copies differing from the source.
 
-Không phải mọi event stream đều có một con số \`lastAppliedVersion\` toàn cục; version thường là theo aggregate, còn checkpoint của consumer có thể là offset hoặc resume token theo partition/stream.
+Not every event stream has one global \`lastAppliedVersion\`; versions are usually per aggregate, while consumer checkpoints may be per-partition/stream offsets or resume tokens.
 
-## 9. Lỗi, xóa và phục hồi: phần thường bị quên
+## 9. Failures, Deletions, and Recovery: The Often-Forgotten Parts
 
-### 9.1. Thất bại sau khi nguồn đã commit
+### 9.1. Failure After Source Commit
 
-Giả sử MongoDB commit thành công, nhưng process Java chết trước khi trả HTTP. Client có thể không biết lệnh đã thành công và gửi lại. Vì vậy cần **idempotency key cho command** hoặc phép ghi điều kiện có kết quả được diễn giải rõ. Việc consumer idempotent **không tự** ngăn xử lý lặp nghiệp vụ tại nguồn.
+Suppose MongoDB commits successfully, yet the Java process dies before returning HTTP. The client may not know the command succeeded and resend it. Therefore, **command idempotency keys** or clearly interpreted conditional writes are required. Idempotent consumers **do not by themselves** prevent duplicate business execution at the source.
 
-### 9.2. Broker hoặc projection ngừng hoạt động
+### 9.2. Broker or Projection Outage
 
-Nguồn vẫn có thể nhận lệnh nếu hợp đồng nghiệp vụ cho phép, còn outbox tích lũy. Hệ thống cần:
+The source can continue accepting commands if business contracts permit, while the outbox accumulates. The system needs:
 
-- Giới hạn và giám sát kích thước outbox, backlog, thời gian trễ.
-- Retry có backoff cho lỗi tạm; phân biệt dữ liệu không hợp lệ, schema không tương thích và lỗi kết nối.
-- Không xóa event khỏi outbox trước khi đạt điều kiện xác nhận chuyển giao thích hợp.
-- Có quy trình replay và reconciliation; tránh rơi vào vòng retry vô hạn với một *poison message*.
-- Đánh giá khi nào phải giảm tải hoặc từ chối lệnh vì độ trễ đồng bộ vượt cam kết.
+- Bounded and monitored outbox size, backlog, and lag duration.
+- Backoff retries for transient errors; distinguishing invalid payloads, incompatible schemas, and connection errors.
+- Not deleting outbox events before meeting delivery confirmation requirements.
+- Replay and reconciliation workflows; avoiding infinite retry loops on a *poison message*.
+- Criteria for shedding load or rejecting commands when sync lag breaches commitments.
 
-Những quyết định này nằm ở ranh giới application–infrastructure, không thể giải quyết chỉ bằng tăng timeout của driver.
+These decisions sit at the application–infrastructure boundary and cannot be solved merely by raising driver timeouts.
 
-### 9.3. Xóa có quyền và dữ liệu nhạy cảm
+### 9.3. Authorized Deletion and Sensitive Data
 
-Khi người dùng yêu cầu xóa dữ liệu theo chính sách áp dụng, việc xóa ở nguồn **chưa đủ** nếu bản sao tồn tại trong cache, index, graph, backup và log sự kiện. Cần lập bản đồ vị trí dữ liệu, phát tín hiệu xóa hoặc che danh tính ở các bản sao, theo dõi trạng thái xóa và chính sách retention.
+When a user requests data deletion under applicable policy, deleting at the source **is not enough** if copies reside in caches, indexes, graphs, backups, and event logs. Map all data locations, propagate deletion or anonymization signals to copies, and track deletion status alongside retention policies.
 
-Đối với projection bất đồng bộ, sự kiện \`Deleted(version=20)\` phải thắng bản cập nhật cũ \`Updated(version=19)\` đến sau. Nếu dữ liệu xóa được biểu diễn bằng **tombstone**, phải duy trì thông tin đủ lâu để tránh sự kiện cũ phục hồi bản ghi. Dữ liệu backup cần được xử lý theo quy trình retention/khôi phục đã thiết kế.
+For asynchronous projections, \`Deleted(version=20)\` must defeat a late-arriving \`Updated(version=19)\`. If deletions are represented by **tombstones**, keep them long enough to prevent old events from resurrecting records. Backups must be handled per designed retention/restore procedures.
 
-### 9.4. Rebuild projection đúng trong khi nguồn vẫn đổi
+### 9.4. Safely Rebuilding Projections While the Source Mutates
 
-Xây lại projection từ toàn bộ nguồn không nên bắt đầu bằng cách quét một bảng đang được ghi rồi giả định mọi dữ liệu đều nhất quán theo thời điểm.
+Rebuilding a projection from the entire source should not start by scanning an actively written table while assuming point-in-time consistency.
 
-Một quy trình thường gặp:
+A typical procedure:
 
-1. Xác định **mốc đồng bộ (checkpoint/watermark)** hoặc snapshot nhất quán phù hợp với nguồn.
-2. Tạo projection mới từ snapshot/backfill, không phá projection đang phục vụ đọc.
-3. Nhận và áp dụng những thay đổi phát sinh sau mốc đã chọn; xử lý trùng lặp và thứ tự.
-4. So sánh số lượng, checksum hoặc các bất biến nghiệp vụ giữa nguồn và projection ở những phạm vi có thể kiểm chứng.
-5. Chuyển đường đọc sang projection mới, theo dõi lỗi và giữ khả năng rollback.
+1. Establish a **sync point (checkpoint/watermark)** or consistent snapshot matching the source engine.
+2. Build the new projection from snapshot/backfill without disrupting the live read projection.
+3. Consume and apply mutations occurring after the chosen mark; handle duplicates and ordering.
+4. Compare counts, checksums, or business invariants between source and projection where verifiable.
+5. Switch read traffic to the new projection, monitor errors, and keep rollback capability.
 
-Tính khả thi của snapshot + change stream phụ thuộc khả năng của từng hệ, retention log và ngữ nghĩa ghi; cần thiết kế và kiểm thử với công nghệ thực tế. Không thể lấy thời gian trên đồng hồ máy ứng dụng làm checkpoint đáng tin cậy nếu không có ràng buộc đồng bộ tương ứng.
+Feasibility of snapshot + change stream depends on engine capabilities, log retention, and write semantics; design and test against the real technology. Application wall-clock time cannot serve as a reliable checkpoint without corresponding synchronization guarantees.
 
-## 10. Chỉ mục, mô hình dữ liệu và chi phí của bản sao
+## 10. Indexes, Data Models, and Copy Costs
 
-Nhân bản có mục đích vì **đường truy cập cụ thể**. Hãy xác định cần truy vấn gì trước khi sao dữ liệu.
+Duplication exists for **specific access paths**. Define what will be queried before copying data.
 
-| Kho đích | Ví dụ biểu diễn | Đường đọc được tối ưu | Chi phí cần tính |
+| Target Store | Representation Example | Optimized Read Path | Costs to Account For |
 |---|---|---|---|
-| **Redis** | \`order:summary:{id}\` với TTL | Truy cập nhanh theo order ID | RAM, chính sách eviction, đồng bộ/xóa cache, cache miss |
-| **MongoDB** | Document lưu snapshot dòng đơn và địa chỉ lúc mua | Đọc đơn nguyên khối qua \`_id\` | Kích thước document, cập nhật lặp, index và giới hạn document |
-| **Cassandra** | Timeline phân vùng theo \`(customerId, timeBucket)\` | Đọc sự kiện của khách theo khoảng thời gian | Phân vùng quá rộng/nóng, tombstone, compaction, replica |
-| **Neo4j** | Quan hệ \`(:User)-[:BOUGHT]->(:Product)\` | Duyệt người dùng–sản phẩm và quan hệ liên quan | Nút có bậc lớn, chỉ mục điểm bắt đầu, chi phí cập nhật cạnh |
+| **Redis** | \`order:summary:{id}\` with TTL | Fast access by order ID | RAM, eviction policy, cache sync/invalidation, cache misses |
+| **MongoDB** | Document storing purchase-time line item and address snapshots | Whole-order read by \`_id\` | Document size, repeated updates, indexes, document size limits |
+| **Cassandra** | Timeline partitioned by \`(customerId, timeBucket)\` | Customer events over a time range | Wide/hot partitions, tombstones, compaction, replicas |
+| **Neo4j** | Relationship \`(:User)-[:BOUGHT]->(:Product)\` | User–product and related-item traversal | High-degree nodes, start-node indexes, edge update costs |
 
-Ví dụ event \`OrderPaid\` được chuyển đến Cassandra để xây timeline. Consumer cần xác định **partition key, clustering key và chính sách chống ghi lặp** trước khi triển khai. Chọn một partition cho toàn bộ đơn của mọi người dùng sẽ khiến truy cập lệch; còn chia theo \`customerId\` và time bucket có thể hợp lý khi truy vấn phục vụ chính là xem lịch sử của một khách trong khoảng thời gian.
+For example, an \`OrderPaid\` event goes to Cassandra to build a timeline. The consumer must establish **partition key, clustering key, and duplicate-write protection** beforehand. Picking one partition for all users' orders skews access; splitting by \`customerId\` and time bucket makes sense when the primary query views one customer's history over a time window.
 
-Nhân bản cũng làm tăng:
+Duplication also increases:
 
-- **Write amplification:** một thay đổi nghiệp vụ gây nhiều thao tác ghi, index update và network transfer.
-- **Storage amplification:** nhiều phiên bản dữ liệu, replica, cache, log và backup.
-- **Operational complexity:** job đồng bộ, observability, versioning, xử lý sự cố và on-call.
-- **Schema evolution cost:** khi tên hoặc ý nghĩa trường thay đổi, nhiều consumer phải được nâng cấp theo lịch phù hợp.
+- **Write amplification:** one business change triggers multiple writes, index updates, and network transfers.
+- **Storage amplification:** multiple data versions, replicas, caches, logs, and backups.
+- **Operational complexity:** sync jobs, observability, versioning, incident response, and on-call burden.
+- **Schema evolution cost:** when field names or semantics change, multiple consumers must upgrade in coordination.
 
-Lợi ích cần được chứng minh bằng **độ trễ đọc, thông lượng, khả năng mở rộng hoặc sự đơn giản của truy vấn**, so với các khoản tăng chi phí này.
+Benefits must be proven via **read latency, throughput, scalability, or query simplicity**, weighed against these added costs.
 
-## 11. Những câu hỏi ra quyết định
+## 11. Decision Checklist Questions
 
-Trước khi xây thêm một bản sao, hãy hoàn thành bảng sau cho use case của mình:
+Before adding another copy, complete this table for your use case:
 
-| Câu hỏi | Trả lời tối thiểu cần có |
+| Question | Minimum Answer Required |
 |---|---|
-| Bản sao phục vụ **truy vấn nào**? | Đầu vào, điều kiện lọc, sắp xếp, số kết quả và SLO |
-| Có thể dùng index/projection ngay tại nguồn không? | Giải pháp đơn giản đã thử và kết quả đo |
-| **Ai sở hữu** dữ liệu và từng thuộc tính? | Tên service/use case, nguồn có thẩm quyền, owner |
-| Có bao nhiêu nơi được nhận **command ghi**? | Một đường ghi rõ ràng; ngoại lệ có quy tắc hòa giải cụ thể |
-| Đồng bộ theo cách nào? | Outbox, CDC, cache-aside, batch/snapshot hoặc kết hợp |
-| Mất, lặp, đảo thứ tự event xử lý thế nào? | Version, idempotency, checkpoint, retry và replay |
-| Người đọc chấp nhận bản sao cũ tới đâu? | Staleness SLO, fallback, read-your-writes khi cần |
-| Làm sao **xóa và xây lại** dữ liệu? | Quy trình rebuild, so khớp, retention/tombstone |
-| Chi phí tăng là bao nhiêu? | Dung lượng, replica, write load, network, nhân lực |
-| Làm sao biết đang sai? | Lag metrics, đối soát và cảnh báo cụ thể |
+| **Which query** does the copy serve? | Inputs, filters, sorting, result count, and SLO |
+| Can an index/projection at the source suffice? | Simpler options tried and measured results |
+| **Who owns** the data and each attribute? | Service/use case name, authoritative source, owner |
+| How many places accept **write commands**? | One clear write path; exceptions have concrete reconciliation rules |
+| How is it synchronized? | Outbox, CDC, cache-aside, batch/snapshot, or combination |
+| How are lost, duplicate, out-of-order events handled? | Versions, idempotency, checkpoints, retries, and replay |
+| How stale can readers tolerate? | Staleness SLO, fallback, read-your-writes when needed |
+| How to **delete and rebuild** data? | Rebuild procedure, verification, retention/tombstones |
+| What are the added costs? | Storage, replicas, write load, network, staffing |
+| How do you detect drift? | Lag metrics, reconciliation, and concrete alerts |
 
-Nếu chưa xác định rõ chủ sở hữu và cơ chế phục hồi, tốt nhất chưa nên mở thêm đường ghi vào bản sao. Dù vậy, có thể dùng một cache đơn giản khi có TTL, nguồn rõ ràng và khả năng xóa/xây lại phù hợp.
+If owners and recovery paths are not yet clear, avoid opening extra write paths into copies. Still, a simple cache can be used safely when backed by TTLs, a clear source, and proper invalidation/rebuild paths.
 
-## 12. Bài tập ứng dụng
+## 12. Application Exercise
 
-**Bối cảnh:** một nền tảng bán hàng dùng Java, MongoDB chứa đơn hàng, Redis phục vụ trang lịch sử nhanh, Cassandra lưu dòng thời gian các thay đổi trạng thái và Neo4j quản lý quan hệ sản phẩm–nhóm khách hàng. Trước đây, controller đã ghi đồng thời MongoDB và Redis, thỉnh thoảng xảy ra trạng thái đơn hiển thị sai.
+**Context:** a Java sales platform stores orders in MongoDB, serves fast history pages from Redis, records status change timelines in Cassandra, and manages product–customer-group relationships in Neo4j. Previously, controllers wrote simultaneously to MongoDB and Redis, occasionally leaving order status displayed inaccurately.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra nguồn chịu trách nhiệm của \`Order.status\`, giá lúc đặt hàng và quan hệ nhóm khách hàng. Nêu rõ quyền sở hữu có thể khác nhau theo thuộc tính.
-2. Vẽ đường ghi \`PAID\` từ application service đến nguồn, outbox và các projection. Xác định lúc nào API được phép báo đã ghi thành công.
-3. Thiết kế event mang \`eventId\`, \`orderId\`, \`aggregateVersion\`, \`status\`, \`occurredAt\`, \`schemaVersion\`. Giải thích ý nghĩa từng trường.
-4. Consumer nhận version 8, rồi 7, rồi 8 lặp, rồi 9: state của projection sau từng lần nên là gì? Với timeline dạng append, cách xử lý có giống cache trạng thái mới nhất không?
-5. Lập cách xử lý khi Redis không truy cập được 15 phút, Cassandra consumer chết sau khi ghi nhưng trước ack, và khi một đơn bị xóa theo chính sách.
-6. Đề xuất hai chỉ số vận hành đo **độ mới và độ đúng** của projection, cùng một quy trình đối soát định kỳ.
+1. Identify the authoritative source of \`Order.status\`, purchase-time price, and customer-group relationships. Note how ownership can vary by attribute.
+2. Diagram the \`PAID\` write path from application service to source, outbox, and projections. Define when the API is allowed to report write success.
+3. Design an event carrying \`eventId\`, \`orderId\`, \`aggregateVersion\`, \`status\`, \`occurredAt\`, \`schemaVersion\`. Explain each field's role.
+4. A consumer receives version 8, then 7, then duplicate 8, then 9: what should the projection state be after each? For an append-only timeline, is the handling identical to a latest-state cache?
+5. Specify handling when Redis is unreachable for 15 minutes, a Cassandra consumer crashes after writing but before ack, and an order is deleted by policy.
+6. Propose two operational metrics measuring projection **freshness and correctness**, plus a periodic reconciliation workflow.
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- \`Order.status\` được xác nhận bởi Order Service và kho đơn có thẩm quyền; cache Redis chỉ phục vụ đọc. Giá lúc mua là snapshot trong đơn; giá niêm yết hiện tại thuộc chủ Catalog/Pricing. Quan hệ nhóm khách có thể thuộc Relationship Service nếu nó là chủ nghiệp vụ của quan hệ.
-- Command ghi tại MongoDB và outbox trong cùng giao dịch nguồn; API có thể xác nhận **đã ghi vào nguồn** sau commit. Redis/Cassandra/Neo4j đồng bộ sau bằng consumer theo hợp đồng nhất quán được công bố.
-- Với **projection trạng thái mới nhất**, version 8 được áp dụng, version 7 và version 8 trùng bị bỏ qua, version 9 thay thế version 8. Điều kiện so phiên bản phải nguyên tử. Với **event timeline**, cần lưu từng event một lần dựa trên event ID hoặc khóa sự kiện duy nhất, không tự bỏ version 7 chỉ vì version 8 đã đến nếu lịch sử đầy đủ là yêu cầu.
-- Redis lỗi có thể khiến API đọc nguồn hoặc trả thông tin tạm thời theo SLO; consumer tiếp tục xử lý có giới hạn và replay. Cassandra đã ghi nhưng chưa ack phải xử lý lặp an toàn. Xóa dữ liệu cần lan truyền tới các bản sao và kiểm soát sự kiện cũ.
-- Theo dõi **event age/lag** và **mismatch rate** khi đối soát một tập order ID từ projection với nguồn. Khi lag tăng, cần tìm xem nghẽn ở outbox, broker, consumer hay kho đích.
+- \`Order.status\` is confirmed by Order Service and the authoritative order store; Redis cache is read-only. Purchase-time price is an order snapshot; current list price belongs to Catalog/Pricing. Customer-group relationships may belong to Relationship Service if it owns that business domain.
+- Commands write to MongoDB and the outbox in the same source transaction; the API may confirm **persisted to source** after commit. Redis/Cassandra/Neo4j sync asynchronously via consumers under the published consistency contract.
+- For a **latest-state projection**, version 8 applies, version 7 and duplicate version 8 are ignored, and version 9 replaces version 8. Version checks must be atomic. For an **event timeline**, each event must be stored once by event ID or unique event key—do not discard version 7 just because version 8 arrived if full history is required.
+- Redis outages can route API reads to the source or return fallback data per SLO; consumers continue bounded processing and replay. Cassandra writes completed prior to ack must be safely idempotent. Deletions must propagate to copies while guarding against stale events.
+- Track **event age/lag** and **mismatch rate** by reconciling sampled order IDs between projections and source. When lag rises, diagnose whether bottlenecks sit in outbox, broker, consumer, or target store.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Nhân bản dữ liệu có chủ đích là cách **đổi chi phí ghi, dung lượng và đồng bộ lấy đường đọc phù hợp hơn**. Nó hiệu quả khi hệ thống xác định rõ dữ liệu nào có thẩm quyền, ai được sửa, bản sao được làm mới ra sao và làm gì khi các bản không khớp.
+Intentional data duplication means **trading write load, storage, and sync complexity for better read paths**. It succeeds when the system defines clearly which data is authoritative, who may mutate it, how copies refresh, and what happens when copies disagree.
 
-Trong ứng dụng Java truy cập MongoDB, Redis, Cassandra và Neo4j, hãy đặt **quy tắc nghiệp vụ và nguồn chịu trách nhiệm ở đường ghi**, còn adapter, driver và các projection hiện thực cách đọc phù hợp. Outbox/CDC, idempotency, version và reconciliation giúp chuyển dữ liệu có thể phục hồi; nhưng không thay thế quyết định ban đầu về ownership, độ mới chấp nhận được và tính đúng cần bảo đảm.
+In Java applications accessing MongoDB, Redis, Cassandra, and Neo4j, keep **business rules and authoritative sources on the write path**, while adapters, drivers, and projections implement tailored read paths. Outbox/CDC, idempotency, versioning, and reconciliation make data movement recoverable—but never replace upfront decisions on ownership, acceptable freshness, and required correctness.

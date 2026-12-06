@@ -1,35 +1,35 @@
-# Giả lập mất mạng, dừng consumer và khởi động lại broker
+# Simulating Network Drops, Consumer Shutdowns, and Broker Restarts
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong một hệ thống RabbitMQ ổn định, publisher gửi sự kiện qua exchange, broker định tuyến vào queue và consumer xử lý rồi ACK. Nhưng khi hệ thống gặp lỗi mạng, consumer dừng đột ngột hoặc broker khởi động lại, **message nào còn trong queue, message nào được phát lại, và publish nào có kết quả chưa chắc chắn?** Những câu hỏi này không thể được kiểm chứng đầy đủ chỉ bằng mock `RabbitTemplate` hoặc gọi `basicAck` trong unit test.
+In a healthy RabbitMQ system, a publisher sends events through an exchange, the broker routes them to a queue, and a consumer processes and ACKs them. Yet when the system hits network drops, sudden consumer exits, or broker restarts, **which messages remain in the queue, which are redelivered, and which publishes have uncertain outcomes?** These questions cannot be thoroughly verified merely by mocking `RabbitTemplate` or calling `basicAck` in unit tests.
 
-Bài thuộc chương **Kiểm thử** của module RabbitMQ, hướng dẫn kiểm thử sự cố có kiểm soát bằng **Java, Spring Boot, Testcontainers và Toxiproxy**. Nội dung nối kết topology (exchange, queue, binding), publisher confirms, consumer acknowledgements, retry, dead-letter, queue bền vững, giới hạn tải và vận hành khi một thành phần tạm ngừng hoạt động.
+This lesson belongs to the **Testing** chapter of the RabbitMQ module, guiding controlled failure testing with **Java, Spring Boot, Testcontainers, and Toxiproxy**. It ties together topology (exchanges, queues, bindings), publisher confirms, consumer acknowledgements, retries, dead-lettering, durable queues, load limits, and operation when a component temporarily goes offline.
 
-Kết thúc bài, bạn có thể:
+By the end, you will be able to:
 
-1. Phân biệt **mất mạng phía ứng dụng**, **dừng listener có kiểm soát**, **consumer crash**, **dừng ứng dụng RabbitMQ** và **tạo lại container**.
-2. Dựng RabbitMQ test broker bằng Testcontainers và chạy test Java/JUnit 5 trên cổng động.
-3. Chủ động `stop()` / `start()` một `@RabbitListener` thông qua `RabbitListenerEndpointRegistry`.
-4. Chứng minh delivery **chưa ACK** có thể được redeliver sau khi channel/connection đóng.
-5. Dùng Toxiproxy tạo gián đoạn đường TCP và kiểm tra ứng dụng phục hồi kết nối, không nhầm timeout với message đã mất.
-6. Dùng `rabbitmqctl stop_app` / `start_app` để kiểm thử khởi động lại ứng dụng RabbitMQ **trong cùng container**, xác nhận message persistent đã được broker confirm trước đó.
-7. Viết test có deadline, cleanup, idempotency và dữ liệu độc lập để chạy ổn định trong CI.
+1. Distinguish **application-side network loss**, **controlled listener stop**, **consumer crash**, **stopping the RabbitMQ application**, and **container recreation**.
+2. Spin up a RabbitMQ test broker with Testcontainers and run Java/JUnit 5 tests on dynamic ports.
+3. Explicitly `stop()` / `start()` a `@RabbitListener` via `RabbitListenerEndpointRegistry`.
+4. Prove that **unacked** deliveries can be redelivered after a channel/connection closes.
+5. Use Toxiproxy to disrupt TCP connections and verify connection recovery without mistaking timeouts for lost messages.
+6. Use `rabbitmqctl stop_app` / `start_app` to test restarting the RabbitMQ application **inside the same container**, verifying previously broker-confirmed persistent messages survive.
+7. Write tests with deadlines, cleanup, idempotency, and isolated data so they run stably in CI.
 
-> **Phạm vi:** RabbitMQ **AMQP 0-9-1**, Java Client và Spring AMQP. Trên Spring Boot 3.x/4.0–4.1, dùng `spring-boot-starter-amqp`; từ Spring Boot 4.2, dùng `spring-boot-starter-rabbitmq` cho `RabbitTemplate` / `@RabbitListener` classic. Những phép thử một node không chứng minh được failover của cụm quorum nhiều node.
+> **Scope:** RabbitMQ **AMQP 0-9-1**, Java Client, and Spring AMQP. On Spring Boot 3.x/4.0–4.1, use `spring-boot-starter-amqp`; starting in Spring Boot 4.2, use `spring-boot-starter-rabbitmq` for classic `RabbitTemplate` / `@RabbitListener`. Single-node tests do not prove multi-node quorum cluster failover.
 
-## 1. Phân loại các sự cố trước khi viết test
+## 1. Classify Failures Before Writing Tests
 
-| Phép thử | Điều bị ảnh hưởng | Điều cần quan sát | Không được suy diễn |
+| Test | What is affected | What to observe | What not to extrapolate |
 | --- | --- | --- | --- |
-| Chặn đường TCP client ↔ RabbitMQ | Publisher/consumer mất kết nối hoặc I/O đình trệ | Timeout, shutdown/recovery, confirm chưa nhận, redelivery | Timeout nghĩa là broker chắc chắn chưa nhận message |
-| `RabbitListenerEndpointRegistry` dừng một listener | Ngừng tiêu thụ từ **một container listener** | Consumer count giảm, backlog tăng, tiếp tục sau `start()` | Dừng có kiểm soát giống process crash |
-| Channel đóng khi còn delivery unacked | Broker không còn consumer/channel sở hữu delivery | Message có thể quay về queue và được giao lại | Redelivery đồng nghĩa nghiệp vụ chưa commit |
-| `rabbitmqctl stop_app` → `start_app` | Ứng dụng RabbitMQ dừng/khởi động trong **cùng Erlang VM và container** | Mất kết nối, reconnect, dữ liệu durable/persistent | Đã kiểm tra full Docker container recreation/volume disaster |
-| Docker container bị xóa/tạo lại | Process, filesystem, network identity có thể thay | Tính đúng đắn của provisioning/volume, khởi tạo topology | Dữ liệu tự động tồn tại nếu không giữ volume |
-| Dừng một node trong cluster | Khả năng bầu leader/quorum và định tuyến tới node khác | Replication, availability, reconnect | Một broker Testcontainer đơn node đủ để chứng minh HA |
+| Cut TCP path client ↔ RabbitMQ | Publisher/consumer loses connection or stalls on I/O | Timeouts, shutdown/recovery, unreceived confirms, redelivery | Timeout means the broker definitely never received the message |
+| `RabbitListenerEndpointRegistry` stops a listener | Stops consuming from **one listener container** | Consumer count drops, backlog grows, resumes after `start()` | Controlled stop equals a process crash |
+| Channel closes with unacked deliveries | Broker loses owning consumer/channel | Messages return to queue and can be redelivered | Redelivery means business state didn't commit |
+| `rabbitmqctl stop_app` → `start_app` | RabbitMQ application stops/restarts in **same Erlang VM and container** | Connection loss, reconnect, durable/persistent data | Full Docker container recreation/volume disaster was tested |
+| Docker container deleted/recreated | Process, filesystem, network identity may change | Provisioning/volume correctness, topology initialization | Data automatically survives without persistent volumes |
+| Stop one node in a cluster | Leader election/quorum and routing to other nodes | Replication, availability, reconnect | A single-node Testcontainers broker suffices to prove HA |
 
-Sơ đồ luồng tình huống:
+Scenario flow diagram:
 
 ```mermaid
 flowchart TD
@@ -37,30 +37,30 @@ flowchart TD
     X --> Q[("Durable queue")]
     Q --> C["Consumer / @RabbitListener"]
     C --> DB[("Database")]
-    C -.->|"basic.ack sau commit"| Q
-    N["Lỗi mạng"] -.-> P
+    C -.->|"basic.ack after commit"| Q
+    N["Network fault"] -.-> P
     N -.-> C
     S["Stop listener / crash"] -.-> C
     R["Stop/start broker app"] -.-> X
     R -.-> Q
 ```
 
-**Nguyên tắc an toàn dữ liệu:** broker có thể **redeliver** những delivery chưa ACK khi channel/connection đóng. Nếu publisher mất kết nối trước confirm, kết quả publish có thể **UNKNOWN** vì broker đã nhận nhưng confirm chưa tới publisher. Bởi vậy kiểm thử phải có **event ID**, **publisher confirms** và **consumer idempotency**, không chỉ kiểm tra số message còn lại.
+**Data safety principle:** the broker can **redeliver** unacked deliveries when a channel/connection closes. If a publisher loses connection before confirm, the publish outcome may be **UNKNOWN** because the broker accepted it yet the confirm never reached the publisher. Hence tests must include **event IDs**, **publisher confirms**, and **consumer idempotency**, rather than merely checking remaining queue counts.
 
-## 2. Chuẩn bị môi trường Testcontainers và dependency
+## 2. Preparing Testcontainers Environment and Dependencies
 
-Yêu cầu:
+Requirements:
 
-- JDK phù hợp với Spring Boot, Maven hoặc Gradle, JUnit Jupiter.
-- Docker Engine hoặc container runtime được Testcontainers hỗ trợ, với quyền truy cập từ tiến trình test và CI.
-- Khả năng pull image RabbitMQ/Toxiproxy từ registry được phép.
-- Dùng **host và mapped AMQP port** do Testcontainers trả về; không hardcode `localhost:5672`.
+- JDK compatible with Spring Boot, Maven or Gradle, JUnit Jupiter.
+- Docker Engine or a container runtime supported by Testcontainers, accessible from test processes and CI.
+- Ability to pull RabbitMQ/Toxiproxy images from an allowed registry.
+- Use **host and mapped AMQP port** returned by Testcontainers; never hardcode `localhost:5672`.
 
-Ví dụ dưới đây minh họa **Spring Boot 4.2.0, Testcontainers Java 2.0.5, Java 17**. Đây là một bộ version để người học nhận biết API; dự án thật cần chọn phiên bản đã được tổ chức phê duyệt và kiểm tra compatibility.
+The examples below illustrate **Spring Boot 4.2.0, Testcontainers Java 2.0.5, Java 17**. This is a reference version set for recognizing the APIs; real projects must choose versions approved by their organization and verify compatibility.
 
-### Maven: những dependency cần thêm
+### Maven: Dependencies to Add
 
-Giả sử project đã dùng `spring-boot-starter-parent` phiên bản `4.2.0`:
+Assuming the project already uses `spring-boot-starter-parent` version `4.2.0`:
 
 ```xml
 <dependencyManagement>
@@ -108,7 +108,7 @@ Giả sử project đã dùng `spring-boot-starter-parent` phiên bản `4.2.0`:
         <scope>test</scope>
     </dependency>
 
-    <!-- Chờ điều kiện trong integration test thay cho sleep cố định. -->
+    <!-- Wait for conditions in integration tests instead of fixed sleeps. -->
     <dependency>
         <groupId>org.awaitility</groupId>
         <artifactId>awaitility</artifactId>
@@ -117,7 +117,7 @@ Giả sử project đã dùng `spring-boot-starter-parent` phiên bản `4.2.0`:
 </dependencies>
 ```
 
-Đoạn trên là **phần cần chèn vào một POM hợp lệ**, không phải cả `pom.xml`. Nếu Spring Boot BOM đã quản lý đúng Testcontainers version mà dự án chọn, có thể dùng BOM đó; hãy kiểm tra dependency tree. **Không trộn module 1.x với 2.x**:
+The snippet above shows **parts to insert into a valid POM**, not a complete `pom.xml`. If the Spring Boot BOM already manages the exact Testcontainers version your project uses, you can use that BOM; verify the dependency tree. **Do not mix 1.x and 2.x modules**:
 
 | Testcontainers 1.x | Testcontainers 2.x |
 | --- | --- |
@@ -127,9 +127,9 @@ Giả sử project đã dùng `spring-boot-starter-parent` phiên bản `4.2.0`:
 | `org.testcontainers.containers.RabbitMQContainer` | `org.testcontainers.rabbitmq.RabbitMQContainer` |
 | `org.testcontainers.containers.ToxiproxyContainer` | `org.testcontainers.toxiproxy.ToxiproxyContainer` |
 
-Spring Boot 3.x/4.0–4.1 sử dụng `spring-boot-starter-amqp` cho RabbitMQ AMQP 0-9-1. Các import Testcontainers phải theo **version Testcontainers thực tế được resolve**, không theo version Spring Boot đoán từ tên starter.
+Spring Boot 3.x/4.0–4.1 uses `spring-boot-starter-amqp` for RabbitMQ AMQP 0-9-1. Testcontainers imports must follow **the resolved Testcontainers version**, not a guess from the Spring Boot starter name.
 
-### Cấu hình Gradle tương đương
+### Equivalent Gradle Configuration
 
 ```groovy
 dependencies {
@@ -150,7 +150,7 @@ tasks.named('test') {
 }
 ```
 
-Cấu hình `plugins` của Gradle phải sử dụng Spring Boot plugin tương thích; đoạn trích chỉ tập trung dependencies. Khi dùng Spring Boot dependency-management plugin, cần tránh BOM Testcontainers khác version cạnh tranh không chủ đích. Xác minh:
+Gradle's `plugins` block must use a compatible Spring Boot plugin; the excerpt focuses on dependencies. When using the Spring Boot dependency-management plugin, avoid unintentionally conflicting Testcontainers BOM versions. Verify with:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.testcontainers
@@ -158,22 +158,22 @@ Cấu hình `plugins` của Gradle phải sử dụng Spring Boot plugin tương
     --configuration testRuntimeClasspath
 ```
 
-Chạy lệnh phù hợp với build tool của project, không cần chạy đồng thời cả Maven và Gradle. Trên Windows PowerShell, wrapper thường là `.\mvnw.cmd` hoặc `.\gradlew.bat`.
+Run the command matching your build tool; no need to run both Maven and Gradle. On Windows PowerShell, wrappers are usually `.\mvnw.cmd` or `.\gradlew.bat`.
 
-## 3. Chuẩn chung cho một bài test lỗi
+## 3. Common Standard for a Failure Test
 
-Mỗi test nên định nghĩa:
+Each test should define:
 
-1. **Điểm bắt đầu:** topology tồn tại, queue sạch, kết nối đã sẵn sàng và consumer thuộc đúng test.
-2. **Dữ liệu duy nhất:** `eventId` ổn định, queue/test namespace riêng hoặc purge có chủ đích.
-3. **Fault injection:** stop listener, đóng channel, chặn proxy hoặc stop_app; xác định **thời điểm** tạo lỗi.
-4. **Quan sát:** queue depth, `unacked`, ACK/NACK, confirm, listener callback, DB/inbox; dùng polling có deadline.
-5. **Kỳ vọng:** không mất event đã confirmed theo điều kiện bền vững; redelivery có thể xảy ra; side effect không bị lặp.
-6. **Khôi phục:** `finally` mở lại proxy/listener/broker, hủy tài nguyên test và ghi log khi assertion thất bại.
+1. **Starting point:** topology exists, queues are clean, connections are ready, and consumers belong strictly to the test.
+2. **Unique data:** stable `eventId`, dedicated queue/test namespace, or intentional purge.
+3. **Fault injection:** stop listener, close channel, disable proxy, or `stop_app`; specify **when** the fault is injected.
+4. **Observation:** queue depth, `unacked`, ACK/NACK, confirm, listener callback, DB/inbox; use bounded polling.
+5. **Expectation:** no loss of confirmed events under durability guarantees; redelivery may occur; side effects are not duplicated.
+6. **Recovery:** `finally` reopens proxy/listener/broker, deletes test resources, and logs context on assertion failures.
 
-Không sử dụng `Thread.sleep(5000)` làm điều kiện khẳng định thành công. Với hệ thống bất đồng bộ, cần **bounded wait** (ví dụ Awaitility hoặc `BlockingQueue.poll(timeout)`) và điều kiện kiểm tra rõ ràng. Chờ đến khi condition đúng, hoặc fail có deadline và message đủ thông tin.
+Never use `Thread.sleep(5000)` to assert success. In asynchronous systems, use **bounded waits** (such as Awaitility or `BlockingQueue.poll(timeout)`) with explicit conditions. Wait until the condition holds, or fail cleanly at the deadline with informative messages.
 
-### Ví dụ topology trong các bài lab
+### Sample Topology in the Labs
 
 ```text
 Exchange:   it.failure.orders.events         (direct)
@@ -186,20 +186,20 @@ Producer:
   publisher confirm -> ACK/NACK/UNKNOWN
 
 Consumer:
-  database/inbox idempotent
-  ACK sau khi commit
-  khi connection mất trước ACK -> có thể redeliver
+  idempotent database/inbox
+  ACK after commit
+  if connection drops before ACK -> redelivery may occur
 ```
 
-**Durable queue** không tự làm mọi message bền vững. Muốn kiểm thử survive restart đúng nghĩa cần xét cả **message delivery mode persistent** và **publisher confirm**, sau đó xác minh bằng consumer/broker. Không coi publisher ACK là bằng chứng consumer đã xử lý.
+A **durable queue** does not automatically make every message durable. Testing restart survival properly requires considering both **persistent message delivery mode** and **publisher confirms**, then verifying via consumer/broker. Never treat publisher ACK as proof the consumer processed the message.
 
-## 4. Test 1: Dừng và khởi động lại @RabbitListener
+## 4. Test 1: Stopping and Restarting `@RabbitListener`
 
-Đây là kiểm thử **graceful stop**, không phải crash. Trong Spring AMQP, listener khai báo bằng `@RabbitListener` được quản lý qua `RabbitListenerEndpointRegistry`; từng endpoint có `id` để truy xuất và gọi `stop()`/`start()`.
+This tests a **graceful stop**, not a crash. In Spring AMQP, listeners declared with `@RabbitListener` are managed by `RabbitListenerEndpointRegistry`; each endpoint has an `id` to look up and invoke `stop()`/`start()`.
 
-### Spring Boot integration test có listener riêng
+### Spring Boot Integration Test with Dedicated Listener
 
-Ví dụ trong một test source độc lập, với Testcontainers Java 2.x:
+Example in an isolated test source, using Testcontainers Java 2.x:
 
 ```java
 package com.example.rabbit.testing;
@@ -295,29 +295,29 @@ class ListenerPauseTest {
     void queuedMessageIsConsumedAfterListenerRestarts()
             throws Exception {
 
-        // Đảm bảo queue đã tồn tại; test chỉ dùng một method.
+        // Ensure queue exists; test uses a single method.
         admin.declareQueue(QueueBuilder.durable(QUEUE).build());
 
         var listener = registry.getListenerContainer(
                 "pause-test-listener");
         assertNotNull(listener);
 
-        listener.stop(); // chờ graceful stop hoàn tất
+        listener.stop(); // waits for graceful stop to complete
         try {
             String eventId = "event-" + UUID.randomUUID();
 
-            // Default exchange route bằng tên queue.
+            // Default exchange routes by queue name.
             template.convertAndSend("", QUEUE, eventId);
 
-            // Trong thời gian listener dừng, probe không nhận.
+            // While listener is stopped, probe receives nothing.
             assertNull(probe.poll(300));
 
-            // Queue giữ delivery cho đến khi có consumer trở lại.
+            // Queue retains delivery until a consumer returns.
             listener.start();
             assertEquals(eventId, probe.poll(10_000));
         }
         finally {
-            // Không để listener ngừng chạy nếu assertion thất bại.
+            // Do not leave the listener stopped if assertions fail.
             if (!listener.isRunning()) {
                 listener.start();
             }
@@ -326,26 +326,26 @@ class ListenerPauseTest {
 }
 ```
 
-**Đọc đúng kết quả:**
+**Reading the results properly:**
 
-- Khi listener đã `stop()`, broker vẫn giữ message trong queue (nếu queue và message còn tồn tại), không có consumer từ listener này nhận thêm.
-- Khi `start()`, consumer đăng ký lại và xử lý message đang chờ.
-- Test kiểm chứng **khả năng pause/resume và backlog**, không chứng minh ACK/requeue khi consumer crash.
+- When the listener is stopped (`stop()`), the broker retains messages in the queue (while the queue and messages persist), and no consumer from this listener receives more.
+- When `start()` runs, the consumer re-registers and processes queued messages.
+- The test proves **pause/resume and backlog behavior**, not ACK/requeue on consumer crash.
 
-**Chú ý:** graceful stop thường cho phép listener xử lý xong các delivery đã prefetch trước khi dừng. Không nên gọi `stop()` rồi giả định mọi message unacked lập tức requeue. `forceStop=true` của một số listener container có thể thay đổi hành vi đối với những delivery prefetched, nhưng vẫn không tương đương việc kill process. <https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html>
+**Attention:** graceful stop normally allows the listener to finish already-prefetched deliveries before stopping. Do not call `stop()` and assume all unacked messages immediately requeue. `forceStop=true` on some listener containers can change behavior for prefetched deliveries, yet still is not equivalent to killing the process. <https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html>
 
-Trong hệ thống thật có nhiều replica, dừng **một** listener không ngăn replica khác tiêu thụ từ cùng queue. Muốn chứng minh backlog không được consume, test phải đảm bảo **không có consumer khác** trên queue đó.
+In real multi-replica systems, stopping **one** listener does not stop other replicas from consuming the same queue. To prove backlog is not consumed, the test must ensure **no other consumers exist** on that queue.
 
-## 5. Test 2: Consumer nhận rồi đóng channel trước ACK
+## 5. Test 2: Consumer Receives Then Closes Channel Before ACK
 
-Một phép thử **redelivery** rõ hơn graceful stop là dùng RabbitMQ Java Client thuần:
+A clearer **redelivery** test than graceful stop uses pure RabbitMQ Java Client:
 
-1. Publish message persistent lên queue durable.
-2. Consumer lấy message với `autoAck=false` nhưng **chưa gọi `basicAck`**.
-3. Đóng channel nhận; broker phát hiện delivery chưa được ACK.
-4. Mở channel mới, nhận lại message và ACK trên channel mới.
+1. Publish a persistent message to a durable queue.
+2. Consumer fetches the message with `autoAck=false` and **does not call `basicAck`**.
+3. Close the receiving channel; the broker detects the unacked delivery.
+4. Open a new channel, receive the message again, and ACK on the new channel.
 
-### JUnit 5 Testcontainers với Java Client
+### JUnit 5 Testcontainers with Java Client
 
 ```java
 package com.example.rabbit.testing;
@@ -403,7 +403,7 @@ class UnackedRedeliveryTest {
                 producer.waitForConfirmsOrDie(10_000);
             }
 
-            // Nhận lần 1 nhưng không ACK.
+            // Receive attempt 1 without ACKing.
             try (Channel firstConsumer = conn.createChannel()) {
                 GetResponse first = firstConsumer.basicGet(queue, false);
                 assertNotNull(first);
@@ -411,14 +411,14 @@ class UnackedRedeliveryTest {
                         eventId,
                         new String(first.getBody(),
                                 StandardCharsets.UTF_8));
-                // Không gọi basicAck: try-with-resources đóng channel.
+                // Do not call basicAck: try-with-resources closes channel.
             }
 
             try (Channel secondConsumer = conn.createChannel()) {
                 AtomicReference<GetResponse> redelivered =
                         new AtomicReference<>();
 
-                // Tránh sleep cố định; chờ broker requeue delivery.
+                // Avoid fixed sleep; wait for broker to requeue delivery.
                 await().atMost(Duration.ofSeconds(10))
                         .pollInterval(Duration.ofMillis(100))
                         .until(() -> {
@@ -439,7 +439,7 @@ class UnackedRedeliveryTest {
                         new String(second.getBody(),
                                 StandardCharsets.UTF_8));
 
-                // Delivery tag của lần 2 thuộc channel thứ 2.
+                // Delivery tag of attempt 2 belongs to the second channel.
                 secondConsumer.basicAck(
                         second.getEnvelope().getDeliveryTag(), false);
             }
@@ -448,24 +448,24 @@ class UnackedRedeliveryTest {
 }
 ```
 
-**Điều đã chứng minh:** một delivery chưa ACK được RabbitMQ requeue khi channel đóng và có thể được giao lại. Cờ `redelivered` thường là `true` trong kịch bản này; đây chỉ là tín hiệu của broker, **không cho biết database đã commit hay chưa**. Khi consumer xử lý cùng business event ID lần thứ hai, ứng dụng phải có **idempotency**.
+**What was proved:** an unacked delivery is requeued by RabbitMQ upon channel close and can be redelivered. The `redelivered` flag is normally `true` in this scenario; it is solely a broker hint, **not an indicator of whether the database committed**. When the consumer handles the same business event ID a second time, the application must implement **idempotency**.
 
-**Không dùng delivery tag cũ để ACK lần nhận mới:** delivery tag thuộc **channel**. `basicAck` trên sai channel hoặc ACK hai lần có thể khiến broker đóng channel với `unknown delivery tag`.
+**Never reuse an old delivery tag to ACK a new delivery:** delivery tags belong to a **channel**. Calling `basicAck` on the wrong channel or ACKing twice can cause the broker to close the channel with `unknown delivery tag`.
 
-## 6. Test 3: Giả lập mất mạng bằng Toxiproxy
+## 6. Test 3: Simulating Network Drops with Toxiproxy
 
-Để thử riêng sự cố **network giữa client và broker**, không cần tắt RabbitMQ. Một TCP proxy được đặt ở giữa cho phép ngắt/chậm kết nối có kiểm soát.
+To test **network failures between client and broker** specifically, you do not need to stop RabbitMQ. Placing a TCP proxy in the middle allows controlled connection cuts and latency.
 
 ```mermaid
 flowchart LR
-    J["Java/Spring client"] -->|"Mapped host:port"| P["Toxiproxy<br/>bật/tắt đường truyền"]
+    J["Java/Spring client"] -->|"Mapped host:port"| P["Toxiproxy<br/>toggle/impair link"]
     P -->|"Docker network"| R[("RabbitMQ broker")]
     T["JUnit test"] -. "fault injection" .-> P
 ```
 
-**Testcontainers Java 2.x** cung cấp `org.testcontainers.toxiproxy.ToxiproxyContainer`. Để tránh nhầm phiên bản, dùng artifact `org.testcontainers:testcontainers-toxiproxy` cùng BOM Testcontainers 2.x. Library `eu.rekawek.toxiproxy` cung cấp control client và `Proxy`.
+**Testcontainers Java 2.x** provides `org.testcontainers.toxiproxy.ToxiproxyContainer`. To avoid version mismatches, use `org.testcontainers:testcontainers-toxiproxy` with the Testcontainers 2.x BOM. The `eu.rekawek.toxiproxy` library provides the control client and `Proxy`.
 
-### Thiết lập hai container trong cùng Docker network
+### Setting Up Both Containers on the Same Docker Network
 
 ```java
 import eu.rekawek.toxiproxy.ToxiproxyClient;
@@ -474,8 +474,8 @@ import org.testcontainers.containers.Network;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.toxiproxy.ToxiproxyContainer;
 
-// Mẫu setup/cleanup; đặt trong @BeforeAll/@AfterAll
-// hoặc helper quản lý lifecycle riêng, không chép vào production.
+// Setup/cleanup pattern; place in @BeforeAll/@AfterAll
+// or dedicated lifecycle helper, never copy into production.
 Network network = Network.newNetwork();
 
 RabbitMQContainer rabbit = new RabbitMQContainer(
@@ -502,16 +502,16 @@ try {
     String proxiedHost = toxiproxy.getHost();
     int proxiedPort = toxiproxy.getMappedPort(8666);
 
-    // CẤU HÌNH client dùng proxiedHost/proxiedPort,
-    // KHÔNG kết nối trực tiếp rabbit.getAmqpPort().
+    // CONFIGURE client to use proxiedHost/proxiedPort,
+    // DO NOT connect directly to rabbit.getAmqpPort().
 
-    // Sau khi client đã kết nối:
-    amqpProxy.setEnabled(false); // cắt đường TCP qua proxy
+    // After client connects:
+    amqpProxy.setEnabled(false); // cut TCP path through proxy
 
-    // Test quan sát timeout/disconnect/recovery...
-    // (điều kiện kiểm tra có deadline riêng).
+    // Test observes timeouts/disconnects/recovery...
+    // (assertions use their own deadlines).
 
-    amqpProxy.setEnabled(true);  // mở lại đường truyền
+    amqpProxy.setEnabled(true);  // restore link
 }
 finally {
     toxiproxy.stop();
@@ -520,21 +520,21 @@ finally {
 }
 ```
 
-Đây là **đoạn minh họa setup/fault injection**, không phải một JUnit class đầy đủ. Việc tái dùng container và lỗi xảy ra sau lệnh `setEnabled(false)` phải được xử lý tại cấu trúc test riêng. Trong JUnit, đặt **lệnh mở lại proxy** ở `finally` bên trong phần test trước khi dừng container để các test sau không thừa hưởng trạng thái bị chặn.
+This is a **setup/fault-injection snippet**, not a complete JUnit class. Container reuse and errors occurring after `setEnabled(false)` must be handled inside your test structure. In JUnit, place the **re-enable proxy command** inside `finally` within the test before stopping containers so subsequent tests do not inherit a blocked state.
 
-### Điều cần kiểm chứng khi đường TCP bị cắt
+### What to Verify When the TCP Link Is Cut
 
-1. **Consumer đang kết nối:** connection/channel có thể báo lỗi sau khi TCP bị cắt hoặc heartbeat timeout; listener container tự khôi phục khi đường truyền mở lại nếu Spring được cấu hình phù hợp.
-2. **Publisher gửi trong lúc lỗi:** lời gọi có thể ném exception, bị block hoặc timeout tùy thời điểm và cấu hình socket; không giả định một kết quả cố định cho mọi lần chạy.
-3. **Publisher confirm đang chờ:** nếu chưa nhận ACK, ghi trạng thái `UNKNOWN`; broker có thể đã lưu message nhưng confirm bị mất.
-4. **Message unacked:** khi broker phát hiện connection cũ không còn, delivery có thể được requeue và redeliver; thử nghiệm phải chờ cả phía broker phát hiện sự cố.
-5. **Sau phục hồi:** xác nhận ứng dụng xử lý được **message mới** và các event chưa hoàn tất; không suy rằng auto-recovery tự retry tất cả publish đang dở.
+1. **Connected consumer:** the connection/channel may report errors after TCP drops or heartbeat timeouts; listener containers recover automatically when connectivity returns if Spring is configured accordingly.
+2. **Publisher sending during fault:** calls may throw exceptions, block, or time out depending on timing and socket settings; do not assume one fixed result across every run.
+3. **In-flight publisher confirms:** if ACK was not received, record `UNKNOWN`; the broker may have saved the message while the confirm was lost.
+4. **Unacked messages:** once the broker detects the old connection is gone, deliveries can be requeued and redelivered; tests must allow time for the broker to detect the drop.
+5. **After recovery:** confirm the application processes **new messages** and unfinished events; do not assume auto-recovery automatically retries all interrupted publishes.
 
-**Không dùng `setEnabled(false)` để chứng minh lập tức tất cả connection đã đóng:** tùy loại fault và phiên bản proxy, có thể cần thời gian để client/broker phát hiện lỗi. Để thử network blackhole hoặc latency tinh vi hơn, dùng `Toxics` (`timeout`, `latency`, `bandwidth`...) và kiểm soát thời hạn riêng. Tham khảo [Testcontainers Toxiproxy module](https://java.testcontainers.org/modules/toxiproxy/).
+**Do not assume `setEnabled(false)` instantly closes every connection:** depending on fault type and proxy behavior, it may take time for client/broker to detect the failure. For more nuanced blackholes or latencies, use `Toxics` (`timeout`, `latency`, `bandwidth`, etc.) and control deadlines separately. See [Testcontainers Toxiproxy module](https://java.testcontainers.org/modules/toxiproxy/).
 
-### Cấu hình Spring Boot để đi qua proxy
+### Configuring Spring Boot to Route Through the Proxy
 
-Với `@DynamicPropertySource`, không cần thay file production:
+With `@DynamicPropertySource`, no production files need edits:
 
 ```java
 @DynamicPropertySource
@@ -549,26 +549,26 @@ static void rabbitProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Đoạn này **giả định** `rabbit` và `toxiproxy` là các static test fields đã tạo và proxy `8666` được thiết lập **trước khi Spring ApplicationContext kết nối**. Nếu chỉ gắn `@ServiceConnection` lên RabbitMQContainer, Spring Boot có thể đi **thẳng tới RabbitMQ**, bỏ qua Toxiproxy, khiến việc ngắt proxy không có tác dụng. Với test network fault, phải xác minh thực tế endpoint mà client dùng là **proxied endpoint**.
+This snippet **assumes** `rabbit` and `toxiproxy` are initialized static test fields and proxy `8666` is created **before the Spring `ApplicationContext` connects**. If you merely attach `@ServiceConnection` to `RabbitMQContainer`, Spring Boot may connect **directly to RabbitMQ**, bypassing Toxiproxy and rendering proxy cuts ineffective. For network fault tests, always verify the client actually uses the **proxied endpoint**.
 
-**Không thử network fault với broker production**. Toxiproxy chỉ phục vụ một đường kết nối được kiểm soát trong test; các trường hợp partition cluster nhiều node cần môi trường chuyên biệt.
+**Never test network faults against a production broker**. Toxiproxy is strictly for a controlled test connection; multi-node cluster partitions require specialized environments.
 
-## 7. Test 4: Dừng rồi khởi động ứng dụng RabbitMQ trong cùng container
+## 7. Test 4: Stopping and Starting the RabbitMQ Application Inside the Same Container
 
-Để mô phỏng broker tạm thời không phục vụ AMQP mà vẫn **giữ data directory và container**, dùng:
+To simulate the broker temporarily stopping AMQP service while **preserving the data directory and container**, use:
 
 ```bash
 rabbitmqctl stop_app
 rabbitmqctl start_app
 ```
 
-Theo tài liệu RabbitMQ:
+Per RabbitMQ documentation:
 
-- `stop_app` dừng **RabbitMQ application**, giữ Erlang VM chạy.
-- `start_app` khởi động lại RabbitMQ application.
-- `stop` hoặc `shutdown` lại có thể kết thúc cả Erlang node, vì vậy **không thay chúng cho `stop_app`** trong test muốn chạy `start_app` bằng `execInContainer` sau đó.
+- `stop_app` stops the **RabbitMQ application**, keeping the Erlang VM running.
+- `start_app` restarts the RabbitMQ application.
+- `stop` or `shutdown` terminates the entire Erlang node, so **do not substitute them for `stop_app`** in tests that subsequently invoke `start_app` via `execInContainer`.
 
-### Bài test kiểm chứng message persistent đã được confirm
+### Test Verifying Confirmed Persistent Messages Survive
 
 ```java
 package com.example.rabbit.testing;
@@ -629,8 +629,8 @@ class BrokerApplicationRestartTest {
         assertEquals(0, stopped.getExitCode(), stopped.getStderr());
 
         try {
-            // Broker đang không phục vụ AMQP; không publish thêm
-            // trên đường nối cũ rồi suy diễn kết quả đã thành công.
+            // Broker is not serving AMQP; do not publish further
+            // over the old connection and infer success.
         }
         finally {
             org.testcontainers.containers.Container.ExecResult started =
@@ -651,10 +651,10 @@ class BrokerApplicationRestartTest {
 
         try (Connection conn = factory().newConnection();
              Channel ch = conn.createChannel()) {
-            // Không declare lại queue để che giấu mất topology.
+            // Do not redeclare the queue and mask topology loss.
             GetResponse received = ch.basicGet(queue, false);
             assertNotNull(received,
-                    "Message đã confirm phải còn sau stop/start_app");
+                    "Confirmed message must remain after stop/start_app");
             assertEquals(
                     eventId,
                     new String(received.getBody(),
@@ -666,22 +666,22 @@ class BrokerApplicationRestartTest {
 }
 ```
 
-**Chú ý khi copy ví dụ:** `org.testcontainers.junit.jupiter.Container` là annotation quản lý lifecycle trong JUnit, còn `org.testcontainers.containers.Container` là **interface** chứa `ExecResult`. Đoạn Java trên cố ý dùng tên đầy đủ `org.testcontainers.containers.Container.ExecResult` để tránh xung đột khi import hai kiểu cùng tên. Không cần import interface đó nếu chỉ sử dụng `ExecResult` theo tên đầy đủ.
+**Note when copying the example:** `org.testcontainers.junit.jupiter.Container` is the JUnit lifecycle annotation, whereas `org.testcontainers.containers.Container` is the **interface** containing `ExecResult`. The Java code above intentionally uses the fully qualified `org.testcontainers.containers.Container.ExecResult` to avoid import collisions between identically named types. You do not need to import that interface if referencing `ExecResult` by full name.
 
-**Phân biệt các mức thử nghiệm:**
+**Distinguishing test levels:**
 
-- Bài test này **dừng và khởi động ứng dụng RabbitMQ bên trong cùng container**; nó xác minh behavior qua một đợt broker app outage. Nó **không** thử việc thay container/volume hoặc node identity mới.
-- `rabbit.stop(); rabbit.start();` trong Testcontainers có thể tạo lại Docker container và volume/cấu hình khác. **Không coi việc mất dữ liệu trong container mới là lỗi độ bền RabbitMQ**, trừ khi test có chủ đích gắn persistent volume với cùng node identity và quy trình phục hồi.
-- Message durable/persistent đã được confirm trước lỗi là điều kiện phù hợp để thử survive restart. Message **chưa confirm** vẫn cần được publisher coi là chưa chắc chắn.
-- Nếu muốn kiểm thử full process crash/reschedule hoặc failover cụm, cần test hạ tầng riêng với persistent storage, các node và readiness phù hợp.
+- This test **stops and restarts the RabbitMQ application inside the same container**; it verifies behavior across a broker app outage. It **does not** test replacing containers/volumes or changing node identity.
+- `rabbit.stop(); rabbit.start();` in Testcontainers may recreate the Docker container with a different volume/configuration. **Do not treat data loss in a brand-new container as a RabbitMQ durability bug**, unless the test intentionally mounts a persistent volume with the same node identity and recovery procedure.
+- Durable/persistent messages confirmed before the fault are the proper prerequisite for testing restart survival. **Unconfirmed** messages must still be treated as uncertain by the publisher.
+- To test full process crashes/rescheduling or cluster failover, dedicated infrastructure tests with persistent storage, multiple nodes, and readiness checks are required.
 
-### Kiểm tra broker đã sẵn sàng sau khi restart
+### Checking Broker Readiness After Restart
 
-Chỉ thấy container `isRunning()` không đủ: Erlang VM có thể đang chạy nhưng RabbitMQ application chưa phục vụ kết nối. Phép thử nên chờ bằng cách **mở một AMQP connection mới và xác nhận thành công** như ví dụ, hoặc dùng health check sẵn có.
+Seeing container `isRunning()` is not enough: the Erlang VM may be up while the RabbitMQ application is not yet serving AMQP connections. Tests should wait by **opening a new AMQP connection and confirming it succeeds** as in the example, or via an appropriate health check.
 
-## 8. Đo redelivery và độ tin cậy bằng idempotency
+## 8. Measuring Redelivery and Reliability via Idempotency
 
-Giả sử consumer xử lý `OrderCreated(eventId=E1001)`, ghi database thành công nhưng kết nối chết trước ACK. Sau recovery, RabbitMQ có thể gửi lại **cùng event ID** với **delivery tag mới**.
+Suppose the consumer processes `OrderCreated(eventId=E1001)`, commits to the database, and loses the connection before ACKing. After recovery, RabbitMQ may resend **the same event ID** with a **new delivery tag**.
 
 ```mermaid
 sequenceDiagram
@@ -690,14 +690,14 @@ sequenceDiagram
     participant L as Billing Listener
     participant DB as Billing DB + Inbox
     R->>L: Deliver eventId=E1001 / tag=5
-    L->>DB: Commit invoice và inbox(E1001)
-    L--xR: ACK bị mất do disconnect
-    R->>L: Redelivery E1001 / tag=1 trên channel mới
-    L->>DB: Đã có inbox(E1001), không tạo hóa đơn mới
+    L->>DB: Commit invoice and inbox(E1001)
+    L--xR: ACK lost on disconnect
+    R->>L: Redelivery E1001 / tag=1 on new channel
+    L->>DB: inbox(E1001) already exists, skip creating new invoice
     L->>R: ACK tag=1
 ```
 
-**Một mô hình dữ liệu có thể kiểm thử**:
+**A testable data model**:
 
 ```sql
 CREATE TABLE processed_events (
@@ -712,20 +712,20 @@ CREATE TABLE invoices (
 );
 ```
 
-Trong **cùng DB transaction**, claim `eventId` bằng unique constraint và tạo invoice nếu chưa xử lý; nếu đã tồn tại, xem delivery là trùng và ACK an toàn. Không dùng `SELECT` rồi `INSERT` tách biệt mà thiếu unique constraint, vì hai consumer có thể đồng thời đọc “chưa có”.
+Inside the **same DB transaction**, claim `eventId` via unique constraint and insert the invoice if not yet processed; if it already exists, treat the delivery as a duplicate and ACK safely. Never perform a separate `SELECT` then `INSERT` without a unique constraint, because two consumers can both read "not present".
 
-| Tình huống | Điều test cần assert | Không được dùng làm bằng chứng |
+| Scenario | What tests must assert | Must not be used as proof |
 | --- | --- | --- |
-| Consumer nhận và ACK bình thường | Invoices có một record, queue không còn delivery | Chỉ một dòng log `received` |
-| Consumer đã DB commit nhưng ACK chưa tới | Invoices vẫn một record sau redelivery | `redelivered=true` tự bảo đảm DB trạng thái gì |
-| Publisher confirm thất lạc | Event có thể được gửi lại, consumer không tạo duplicate | Publisher timeout nghĩa là publish thất bại chắc chắn |
-| Replay sau restart | Từng eventId được xử lý tối đa một lần về **side effect** | Tổng số delivery RabbitMQ đúng bằng số event |
+| Consumer receives and ACKs normally | Invoices has one record, queue has no remaining delivery | A single `received` log line |
+| Consumer committed DB yet ACK never arrived | Invoices still has one record after redelivery | `redelivered=true` guaranteeing any DB state |
+| Publisher confirm lost | Event may be resent, consumer creates no duplicate | Publisher timeout meaning publish definitely failed |
+| Replay after restart | Each eventId processed at most once in **side effects** | Total RabbitMQ deliveries equaling event count |
 
-Với consumer dùng `@RabbitListener`, đừng ACK trước DB commit. Nếu dùng Spring `AcknowledgeMode.AUTO`, container xác nhận theo kết quả listener; nếu dùng `MANUAL`, ứng dụng phải ACK/NACK bằng **đúng delivery tag/channel** sau khi xử lý. Test cần xác định chính xác mô hình acknowledgement đang áp dụng.
+With consumers using `@RabbitListener`, never ACK before DB commit. With Spring `AcknowledgeMode.AUTO`, the container acknowledges based on listener return; with `MANUAL`, the application must ACK/NACK with the **exact delivery tag/channel** after processing. Tests must specify clearly which acknowledgement mode is active.
 
-## 9. Kiểm thử publisher confirms khi mất kết nối
+## 9. Testing Publisher Confirms on Connection Loss
 
-Nếu producer gửi `E1002` rồi đường TCP bị cắt trước khi nhận confirm:
+If a producer sends `E1002` and the TCP link is cut before receiving confirm:
 
 ```mermaid
 sequenceDiagram
@@ -733,15 +733,15 @@ sequenceDiagram
     participant P as Publisher
     participant R as RabbitMQ
     P->>R: basic.publish(E1002)
-    R->>R: Có thể đã ghi persistent message
-    R--xP: confirm ACK thất lạc khi lỗi mạng
-    Note over P: Hết deadline: UNKNOWN
-    P->>P: Giữ eventId trong outbox
-    P->>R: Retry E1002 sau recovery
-    Note over R: Có thể có hai delivery vật lý
+    R->>R: May have written persistent message
+    R--xP: confirm ACK lost during network fault
+    Note over P: Deadline expires: UNKNOWN
+    P->>P: Keep eventId in outbox
+    P->>R: Retry E1002 after recovery
+    Note over R: Two physical deliveries may exist
 ```
 
-Ở Spring Boot, cần cấu hình:
+In Spring Boot, configure:
 
 ```yaml
 spring:
@@ -752,124 +752,124 @@ spring:
       mandatory: true
 ```
 
-Tạo một `CorrelationData` **riêng cho mỗi attempt**, chờ `getFuture()` với deadline, xem `getReturn()` nếu confirm ACK, đồng thời ghi `eventId` bền vững trong outbox. Trong test inject lỗi:
+Create a **dedicated `CorrelationData` per attempt**, await `getFuture()` with a deadline, check `getReturn()` if confirm ACKs, and persist `eventId` durably in an outbox. In fault-injection tests:
 
-1. Gửi một event trong lúc kết nối đang hoạt động.
-2. Ngắt đường truyền bằng Toxiproxy tại cửa sổ trước confirm (khó điều khiển chính xác trong test đơn giản; có thể lặp dưới điều kiện latency được kiểm soát).
-3. Nếu không nhận confirm trước deadline, đánh dấu `UNKNOWN`; **không xóa bản ghi outbox**.
-4. Sau recovery, retry cùng `eventId` với `attemptId` mới.
-5. Assert logic consumer idempotent không tạo side effect hai lần dù RabbitMQ có thể giao trùng.
+1. Send an event while the connection is active.
+2. Cut the link with Toxiproxy in the pre-confirm window (hard to time precisely in a simple test; can be repeated under controlled latency conditions).
+3. If no confirm arrives by the deadline, mark `UNKNOWN`; **do not delete the outbox row**.
+4. After recovery, retry the same `eventId` with a new `attemptId`.
+5. Assert idempotent consumer logic produces no duplicate side effects even if RabbitMQ delivers twice.
 
-**Không viết một test flaky đòi “phải mất đúng ACK” trong mọi lần chạy.** Lỗi mạng ở mức socket có nhiều race condition. Muốn test deterministically “confirm bị mất” cho state machine publisher, dùng một **stub/fake confirm future** trong unit test; dành broker integration test cho các property thực tế như reconnect, routing, returns và recovery sau lỗi.
+**Never write a flaky test demanding "the confirm ACK must always be lost" on every run.** Socket-level network faults involve race conditions. To deterministically test "confirm lost" in a publisher state machine, use a **stub/fake confirm future** in unit tests; save broker integration tests for real properties like reconnects, routing, returns, and post-fault recovery.
 
-## 10. Ma trận kiểm thử lỗi cần có trong dự án
+## 10. Failure Test Matrix Needed in Projects
 
-| Sự cố | Cách đưa lỗi vào | Kỳ vọng phù hợp | Kiểm tra thêm |
+| Failure | How to inject fault | Appropriate expectation | Additional checks |
 | --- | --- | --- | --- |
-| Listener dừng có kiểm soát | `registry.getListenerContainer(id).stop()` | Message mới được lưu trong queue; listener nhận sau `start()` | Không còn consumer khác; queue depth |
-| Channel đóng khi unacked | `basicGet(..., false)` rồi `channel.close()` | Message redeliver ở channel khác | Tag mới, ACK đúng channel |
-| Process consumer chết giữa DB và ACK | Kill process thử nghiệm hoặc mô phỏng ở tầng service | Có thể redelivery và duplicate physical delivery | DB inbox/unique event ID |
-| Client mất TCP | Toxiproxy disable proxy/timeout toxic | Connection lỗi, phục hồi sau mở lại | Recovery latency, unacked, in-flight |
-| Publisher confirm mất | Cắt đường truyền lúc publish hoặc fake confirm | Timeout **UNKNOWN**, event còn trong outbox | Retry cùng event ID |
-| Broker app ngừng rồi bật | `stop_app`/`start_app` | Client reconnect; message persistent confirmed còn nếu broker data được giữ | Health check, topology, consumer |
-| Container bị xóa/tạo lại | Testcontainer lifecycle có volume cấu hình riêng | Phụ thuộc storage/provisioning của test | Node identity và persistence |
-| Quorum queue mất leader | Cluster test nhiều node, dừng leader | Chỉ còn phục vụ khi đủ majority/leader có thể được bầu | Không kết luận từ một RabbitMQContainer |
-| Queue không có DLX nhưng NACK false | `basicNack(tag, false, false)` | Message có thể bị loại, không tự sang DLQ | Cấu hình DLX, routing, alerts |
-| Retry liên tục khi broker lỗi | Worker cố gửi lại không backoff | Nguy cơ tăng tải và nhiều bản trùng | Backoff, jitter, rate limit, circuit breaker |
+| Controlled listener stop | `registry.getListenerContainer(id).stop()` | New messages stay in queue; listener receives after `start()` | No other consumers; queue depth |
+| Channel closed while unacked | `basicGet(..., false)` then `channel.close()` | Message redelivered on another channel | New tag, ACK on right channel |
+| Consumer process dies between DB and ACK | Kill test process or simulate at service layer | Redelivery and duplicate physical deliveries possible | DB inbox/unique event ID |
+| Client loses TCP | Toxiproxy disable proxy/timeout toxic | Connection errors, recovers after re-enable | Recovery latency, unacked, in-flight |
+| Publisher confirm lost | Cut link during publish or fake confirm | Timeout **UNKNOWN**, event stays in outbox | Retry same event ID |
+| Broker app stops then starts | `stop_app`/`start_app` | Client reconnects; confirmed persistent messages survive if broker data preserved | Health check, topology, consumers |
+| Container deleted/recreated | Testcontainer lifecycle with explicit volume config | Depends on test storage/provisioning | Node identity and persistence |
+| Quorum queue loses leader | Multi-node cluster test, stop leader | Continues serving only while majority/leader can be elected | Cannot conclude from one `RabbitMQContainer` |
+| Queue has no DLX on NACK false | `basicNack(tag, false, false)` | Message may be dropped, does not auto-enter DLQ | DLX config, routing, alerts |
+| Unbounded retries on broker outage | Worker retries without backoff | Risk of overload and many duplicates | Backoff, jitter, rate limit, circuit breaker |
 
-### Metric và log cần thu thập
+### Metrics and Logs to Collect
 
-- Số lần mất kết nối, thời gian reconnect/recovery, heartbeat timeout.
-- Số message `ready`, `unacked`, publish/confirm/return rates, nack, redelivery.
-- Độ trễ publisher confirms, số outbox record `UNKNOWN` và tuổi lâu nhất.
-- Consumer processing latency, số lần nhận duplicate business event ID và tỷ lệ DLQ.
-- Queue depth trước/sau listener stop, broker restart và thời gian drain backlog.
+- Disconnect counts, reconnect/recovery duration, heartbeat timeouts.
+- `ready` and `unacked` message counts, publish/confirm/return rates, NACKs, redeliveries.
+- Publisher confirm latency, count and oldest age of `UNKNOWN` outbox records.
+- Consumer processing latency, duplicate business event ID hits, and DLQ rate.
+- Queue depth before/after listener stop, broker restart, and backlog drain time.
 
-Log nên gắn `eventId`, `attemptId`, tên queue/exchange, timestamp, loại fault, trạng thái confirm và kết quả xử lý. Không đưa payload nhạy cảm vào logs và không dùng event ID làm **metric label** gây cardinality quá cao.
+Logs should include `eventId`, `attemptId`, queue/exchange names, timestamp, fault type, confirm status, and processing outcome. Never place sensitive payloads in logs and never use event ID as a **metric label** causing high cardinality.
 
-## 11. Nguyên tắc tránh kiểm thử flaky trong CI
+## 11. Principles to Avoid Flaky CI Tests
 
-1. **Tạo queue/tên event riêng:** dùng `UUID` hoặc namespace per test. Không purge queue có consumer test khác đang chạy.
-2. **Giữ lifecycle nhất quán:** Testcontainers `@Container static` chia sẻ container trong một test class; Spring ApplicationContext cache có thể sống lâu hơn container nếu cấu hình không thống nhất.
-3. **Không trộn host/port trực tiếp và qua Toxiproxy:** mọi connection của ứng dụng đang kiểm thử fault phải đi qua **một proxy đã cấu hình**.
-4. **Wait bằng điều kiện:** kiểm tra AMQP connection mới thành công, event xuất hiện trong queue hoặc probe nhận event; đừng dựa vào một lệnh `sleep` duy nhất.
-5. **Có timeout tối đa:** nếu broker không phục hồi, test fail với thông tin chẩn đoán thay vì treo vô hạn.
-6. **Khôi phục trong `finally`:** bật lại proxy và start listener/broker để giảm ảnh hưởng đến test khác.
-7. **Không chạy song song phép thử thay đổi cùng broker:** `stop_app` ảnh hưởng tất cả client trong container; phải cách ly container hoặc chạy tuần tự.
-8. **Giới hạn fault injection:** chỉ bật network fault/broker outage ở môi trường Testcontainers/lab riêng. Không chạy lệnh `stop_app` trên broker production.
-9. **Thu test artifacts:** broker logs, test reports, thời điểm fault, snapshot queue metrics và trạng thái recovery.
-10. **Tách cấp kiểm thử:** test logic state machine/UNKNOWN bằng fake deterministic; test tích hợp broker dùng faults thật nhưng chấp nhận outcome nondeterministic trong phạm vi đã định nghĩa.
+1. **Use unique queue/event names:** use `UUID` or per-test namespaces. Never purge queues with active consumers from other tests.
+2. **Keep lifecycles aligned:** Testcontainers `@Container static` shares a container across a test class; Spring `ApplicationContext` caching can outlive a container if configuration is inconsistent.
+3. **Never mix direct and Toxiproxy host/ports:** every connection of the application under fault test must traverse the **configured proxy**.
+4. **Wait on conditions:** verify a new AMQP connection succeeds, the event appears in a queue, or a probe receives the event; do not rely on a single `sleep`.
+5. **Enforce maximum timeouts:** if the broker fails to recover, tests fail with diagnostic details instead of hanging forever.
+6. **Restore inside `finally`:** re-enable proxies and restart listeners/brokers to minimize spillover to other tests.
+7. **Do not parallelize tests mutating the same broker:** `stop_app` affects all clients in the container; isolate containers or run sequentially.
+8. **Scope fault injection:** run network faults/broker outages strictly in isolated Testcontainers/lab environments. Never run `stop_app` on a production broker.
+9. **Collect test artifacts:** broker logs, test reports, fault timestamps, queue metric snapshots, and recovery state.
+10. **Separate testing tiers:** test state machine/UNKNOWN logic with deterministic fakes; broker integration tests use real faults while accepting non-deterministic outcomes within defined bounds.
 
-### Chạy integration test
+### Running Integration Tests
 
 ```bash
-# Maven: những class đặt hậu tố Test.java (Surefire mặc định)
+# Maven: classes suffixed with Test.java (Surefire default)
 ./mvnw test
 ./mvnw -Dtest=ListenerPauseTest test
 ./mvnw -Dtest=UnackedRedeliveryTest test
 ./mvnw -Dtest=BrokerApplicationRestartTest test
 
-# Gradle: nếu project dùng Gradle thay Maven
+# Gradle: if the project uses Gradle instead of Maven
 ./gradlew test --tests '*ListenerPauseTest'
 ```
 
-Trên Windows PowerShell, dùng `.\mvnw.cmd` và `.\gradlew.bat`. Testcontainers cần Docker/container runtime hoạt động; không cần dùng RabbitMQ broker bên ngoài đang chạy ở port cố định.
+On Windows PowerShell, use `.\mvnw.cmd` and `.\gradlew.bat`. Testcontainers requires a running Docker/container runtime; no external RabbitMQ broker running on a fixed port is required.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-**Bài 1 — Dừng listener:** chạy test `ListenerPauseTest`, ghi lại `consumer count` và số message `ready` khi listener dừng, sau đó kiểm tra event được tiêu thụ khi start lại.
+**Exercise 1 — Stop listener:** run `ListenerPauseTest`, record `consumer count` and `ready` message count while the listener is stopped, then verify the event is consumed after restarting.
 
-**Bài 2 — Unacked redelivery:** chạy `UnackedRedeliveryTest`, xem tag của lần giao đầu và lần giao sau; giải thích vì sao không được ACK tag cũ trên channel mới.
+**Exercise 2 — Unacked redelivery:** run `UnackedRedeliveryTest`, inspect the tag of the first and second deliveries; explain why the old tag cannot be ACKed on the new channel.
 
-**Bài 3 — Đường TCP gián đoạn:** đặt Toxiproxy giữa Java Client và RabbitMQ; ngắt proxy, ghi nhận lỗi hoặc timeout, mở lại và kiểm tra connection mới có thể publish/consume.
+**Exercise 3 — Interrupted TCP link:** place Toxiproxy between Java Client and RabbitMQ; disable the proxy, record errors or timeouts, re-enable it, and verify a new connection can publish/consume.
 
-**Bài 4 — Latency/toxics:** thêm latency và jitter ở Toxiproxy rồi đo độ trễ publisher confirm; chứng minh timeout cần chọn theo SLA và không đồng nghĩa message bị mất.
+**Exercise 4 — Latency/toxics:** add latency and jitter in Toxiproxy and measure publisher confirm latency; demonstrate that timeouts must reflect SLAs and do not imply lost messages.
 
-**Bài 5 — Broker app restart:** chạy test `BrokerApplicationRestartTest`, xác minh broker application dừng, start và message persistent confirmed còn tồn tại.
+**Exercise 5 — Broker app restart:** run `BrokerApplicationRestartTest`, verify the broker application stops, starts, and confirmed persistent messages persist.
 
-**Bài 6 — Container recreation:** dùng test container riêng có/không có volume bền vững để phân biệt dữ liệu mất vì lifecycle test với dữ liệu mất vì RabbitMQ; không được coi đây là thử nghiệm thay thế cluster failover.
+**Exercise 6 — Container recreation:** use dedicated test containers with and without persistent volumes to distinguish data loss caused by test lifecycle from data loss caused by RabbitMQ; never treat this as a replacement for cluster failover testing.
 
-**Bài 7 — Crash sau DB commit:** thêm DB lab và inbox `eventId` unique, mô phỏng consumer mất kết nối trước ACK, xác minh side effect vẫn chỉ xuất hiện một lần sau redelivery.
+**Exercise 7 — Crash after DB commit:** add a lab DB and unique `eventId` inbox, simulate consumer disconnect before ACK, and verify the side effect still occurs only once after redelivery.
 
-**Bài 8 — Confirms UNKNOWN:** tạo unit test với fake confirm future hết hạn, xác minh event còn trong outbox; integration test cắt mạng để ghi nhận các outcome thực tế mà không assert một race outcome duy nhất.
+**Exercise 8 — UNKNOWN confirms:** write a unit test with a fake expired confirm future verifying the event remains in the outbox; run an integration test cutting the network to record actual outcomes without asserting a single race outcome.
 
-**Bài 9 — DLQ:** tạo queue có dead-letter exchange, consumer `basicNack(tag, false, false)` và assert message vào DLQ; lặp lại khi không có DLX để phân biệt lỗi cấu hình.
+**Exercise 9 — DLQ:** create a queue with a dead-letter exchange, have the consumer call `basicNack(tag, false, false)`, and assert the message enters the DLQ; repeat without a DLX to distinguish configuration errors.
 
-**Bài 10 — Kịch bản CI:** chạy hai test class riêng và bật parallel execution có chủ đích; sửa queue namespace, test isolation và Spring context lifecycle để cả hai ổn định.
+**Exercise 10 — CI scenario:** run two separate test classes with intentional parallel execution enabled; fix queue namespaces, test isolation, and Spring context lifecycles so both remain stable.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] Phân biệt graceful listener stop, channel close, TCP failure, RabbitMQ stop_app và container recreation.
-- [ ] Dựng RabbitMQ Testcontainers, dùng host/mapped port động.
-- [ ] Pause/resume `@RabbitListener` qua `RabbitListenerEndpointRegistry`.
-- [ ] Kiểm tra message chưa ACK có thể redeliver sau khi channel đóng.
-- [ ] Thử lỗi mạng bằng Toxiproxy với endpoint Spring/Java thật sự đi qua proxy.
-- [ ] Thử `stop_app/start_app` và message persistent **đã confirm** trong cùng container.
-- [ ] Không suy timeout publisher nghĩa là broker chắc chắn chưa nhận message.
-- [ ] Kiểm tra side effect idempotent bằng event ID và unique constraint.
-- [ ] Sử dụng deadline, assertions trên state thực và cleanup `finally`.
-- [ ] Không tác động broker production hoặc shared CI broker ngoài phạm vi test.
+- [ ] Distinguish graceful listener stop, channel close, TCP failure, RabbitMQ `stop_app`, and container recreation.
+- [ ] Spin up RabbitMQ Testcontainers using dynamic host/mapped port.
+- [ ] Pause/resume `@RabbitListener` via `RabbitListenerEndpointRegistry`.
+- [ ] Verify unacked messages can redeliver after channel closure.
+- [ ] Test network faults with Toxiproxy ensuring Spring/Java endpoints truly traverse the proxy.
+- [ ] Test `stop_app/start_app` and **confirmed** persistent messages inside the same container.
+- [ ] Never infer from publisher timeout that the broker definitely did not receive the message.
+- [ ] Verify idempotent side effects using event IDs and unique constraints.
+- [ ] Use deadlines, assertions on real state, and `finally` cleanup.
+- [ ] Never affect production brokers or shared CI brokers outside test scope.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao `RabbitListenerEndpointRegistry.stop()` không tương đương với kill consumer process?
-2. Nếu dừng một listener trong lúc còn replica khác cùng queue, message mới sẽ đi đâu?
-3. Tại sao message chưa ACK có thể redeliver sau khi channel đóng?
-4. Delivery tag trước và sau reconnect có còn cùng ý nghĩa không?
-5. Vì sao phải đặt Toxiproxy **giữa** Java/Spring client và RabbitMQ, thay vì chỉ chạy proxy container mà client vẫn kết nối broker trực tiếp?
-6. Khi mất mạng sau publish nhưng trước confirm, vì sao state đúng thường là `UNKNOWN`?
-7. `rabbitmqctl stop_app` khác `rabbitmqctl stop` và `Docker container stop/start` như thế nào?
-8. Durable queue, persistent message và publisher confirm có vai trò gì khi thử broker restart?
-9. Làm sao kiểm chứng rằng một sự kiện có thể redeliver nhiều lần nhưng hóa đơn chỉ được tạo một lần?
-10. Tại sao một RabbitMQContainer đơn node không kiểm chứng được Raft quorum failover?
-11. Vì sao integration test không nên bắt buộc “confirm ACK phải mất” ở một thời điểm race không điều khiển chính xác?
-12. Những gì phải được cleanup trong `finally` của bài test fault injection?
+1. Why isn't `RabbitListenerEndpointRegistry.stop()` equivalent to killing the consumer process?
+2. If you stop one listener while another replica shares the same queue, where do new messages go?
+3. Why can unacked messages redeliver after a channel closes?
+4. Do delivery tags before and after reconnect retain the same meaning?
+5. Why must Toxiproxy sit **between** the Java/Spring client and RabbitMQ instead of merely running a proxy container while the client connects straight to the broker?
+6. When network drops after publish but before confirm, why is the right state usually `UNKNOWN`?
+7. How does `rabbitmqctl stop_app` differ from `rabbitmqctl stop` and `Docker container stop/start`?
+8. What roles do durable queues, persistent messages, and publisher confirms play when testing broker restarts?
+9. How do you prove an event can redeliver multiple times yet an invoice is created only once?
+10. Why can't a single-node `RabbitMQContainer` verify Raft quorum failover?
+11. Why shouldn't an integration test mandate "confirm ACK must be lost" at an imprecisely controlled race moment?
+12. What must be cleaned up inside `finally` in a fault-injection test?
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Reliability Guide: network, confirms và redelivery](https://www.rabbitmq.com/docs/reliability)
+- [RabbitMQ — Reliability Guide: network, confirms and redelivery](https://www.rabbitmq.com/docs/reliability)
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)
-- [RabbitMQ — rabbitmqctl: stop_app, start_app và stop](https://www.rabbitmq.com/docs/man/rabbitmqctl.8)
+- [RabbitMQ — rabbitmqctl: stop_app, start_app and stop](https://www.rabbitmq.com/docs/man/rabbitmqctl.8)
 - [Spring AMQP — Container Management: start/stop listener](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html)
 - [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html)
 - [Testcontainers for Java — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/)

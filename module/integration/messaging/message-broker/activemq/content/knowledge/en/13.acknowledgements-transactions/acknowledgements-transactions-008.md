@@ -1,19 +1,19 @@
-# XA/JTA, giao dịch phân tán và chi phí phối hợp tài nguyên
+# XA/JTA, Distributed Transactions, and Resource Coordination Overhead
 
-> **Chương:** Xác nhận và giao dịch  
-> **Phạm vi:** Giao dịch phân tán giữa database và Apache ActiveMQ Artemis/Classic qua XA, Jakarta Transactions (JTA) và two-phase commit (2PC); tập trung vào sự phối hợp, khôi phục lỗi, chi phí và cách lựa chọn kiến trúc.
+> **Chapter:** Acknowledgments and Transactions  
+> **Scope:** Distributed transactions between a database and Apache ActiveMQ Artemis/Classic via XA, Jakarta Transactions (JTA), and two-phase commit (2PC); focuses on coordination, failure recovery, overhead, and architectural trade-offs.
 
-## 1. Khi DB commit nhưng JMS send thất bại
+## 1. When the DB Commits but JMS Send Fails
 
-Dịch vụ Order thực hiện hai thao tác: ghi `Order(O-1001)` vào database và gửi `OrderCreated(O-1001)` tới queue Artemis để Inventory xử lý. Nếu mỗi thao tác có một transaction riêng, các thứ tự thực thi đều có cửa sổ lỗi:
+The Order service performs two actions: writing `Order(O-1001)` to the database and sending `OrderCreated(O-1001)` to an Artemis queue for Inventory to process. If each operation has its own transaction, every execution order has a failure window:
 
-| Trình tự | Lỗi có thể xảy ra | Hậu quả |
+| Sequence | Possible Failure | Consequence |
 |---|---|---|
-| DB commit rồi gửi JMS | Service chết trước khi broker chấp nhận message | DB có đơn nhưng không có event |
-| Gửi JMS rồi DB commit | DB từ chối commit | Event đề cập đơn không tồn tại |
-| DB commit, gửi JMS, mất phản hồi broker | Broker có thể đã nhận nhưng producer không biết | Retry có thể tạo message trùng |
+| DB commit then JMS send | Service dies before broker accepts message | DB has the order, but no event exists |
+| JMS send then DB commit | DB rejects commit | Event references a nonexistent order |
+| DB commit, JMS send, broker response lost | Broker may have accepted it while producer does not know | Retry may create a duplicate message |
 
-Nếu **cả database và message broker là các XA-capable resource managers** và ứng dụng được quản lý bởi một **JTA transaction manager**, ta có thể phối hợp hai tài nguyên trong cùng một **global transaction**. Mục tiêu của 2PC là không báo commit thành công trong trạng thái một nhánh commit còn nhánh khác rollback theo luồng bình thường; nếu xảy ra sự cố giữa các pha, transaction manager (TM) phải khôi phục quyết định cuối.
+If **both the database and message broker are XA-capable resource managers** and the application is managed by a **JTA transaction manager**, both resources can be coordinated within a single **global transaction**. The goal of 2PC is never reporting a successful commit in a state where one branch committed while the other rolled back on the normal path; if a failure happens between phases, the transaction manager (TM) must recover the final decision.
 
 ```mermaid
 flowchart TB
@@ -24,23 +24,23 @@ flowchart TB
     MQ --> Q["orders.created queue"]
 ```
 
-**Phạm vi của bảo đảm:** XA chỉ phối hợp các tài nguyên thực sự tham gia **cùng global transaction**. Email, HTTP call tới payment gateway, filesystem hay database ở một service consumer khác không tự trở thành participant. XA cũng không tự giải quyết duplicate delivery sau crash ở một consumer bên ngoài transaction.
+**Scope of the guarantee:** XA only coordinates resources actually participating in **the same global transaction**. Emails, HTTP calls to payment gateways, filesystems, or databases in another consumer service do not automatically become participants. XA also does not solve duplicate delivery after a crash in a consumer outside the transaction.
 
-## 2. Phân biệt XA, JTA, 2PC và transaction cục bộ
+## 2. Distinguishing XA, JTA, 2PC, and Local Transactions
 
-| Thành phần | Vai trò | Ứng dụng thực tế |
+| Component | Role | Practical Application |
 |---|---|---|
-| **Local JDBC transaction** | `commit`/`rollback` trên một DB connection | Chỉ quản lý transaction database |
-| **Local JMS transaction** | `Session.commit()`/`rollback()` trong JMS session transacted | Chỉ quản lý các lần gửi/nhận JMS của session |
-| **XA** | Protocol/API để resource manager tham gia global transaction: `start`, `end`, `prepare`, `commit`, `rollback`, `recover` | DB driver XA và client/adapter XA của Artemis |
-| **JTA/Jakarta Transactions** | API cho global transaction và việc transaction manager điều phối resource: `UserTransaction`, `@Transactional` | App server/TM quản lý ranh giới và enlistment |
-| **2PC** | Thuật toán hai pha: chuẩn bị rồi thống nhất commit/rollback | Phối hợp database với message broker |
-| **TM** | Coordinator giữ định danh transaction, quyết định chung và durable recovery log | Narayana, Atomikos, TM của app server |
-| **RM** | Resource manager bảo vệ dữ liệu và quyết định ở nhánh tham gia transaction | DB engine và ActiveMQ broker |
+| **Local JDBC transaction** | `commit`/`rollback` on a single DB connection | Manages only database transactions |
+| **Local JMS transaction** | `Session.commit()`/`rollback()` in a transacted JMS session | Manages only JMS sends/receives of that session |
+| **XA** | Protocol/API for a resource manager to join a global transaction: `start`, `end`, `prepare`, `commit`, `rollback`, `recover` | XA DB drivers and Artemis XA client/adapter |
+| **JTA/Jakarta Transactions** | API for global transactions and TM resource coordination: `UserTransaction`, `@Transactional` | App server/TM managing boundaries and enlistment |
+| **2PC** | Two-phase algorithm: prepare, then uniformly commit/roll back | Coordinating a database with a message broker |
+| **TM** | Coordinator holding transaction identity, global decision, and durable recovery log | Narayana, Atomikos, app server TM |
+| **RM** | Resource manager protecting data and branch decisions in a transaction | DB engine and ActiveMQ broker |
 
-### 2.1. API Java và namespace
+### 2.1. Java APIs and Namespaces
 
-Trong Jakarta EE hiện đại, API quản lý transaction thuộc `jakarta.transaction`, JMS thuộc `jakarta.jms`. Tuy nhiên XAResource/Xid/XAException vẫn thuộc Java SE `javax.transaction.xa`:
+In modern Jakarta EE, transaction management APIs live in `jakarta.transaction`, and JMS lives in `jakarta.jms`. However, XAResource/Xid/XAException still belong to Java SE `javax.transaction.xa`:
 
 ```java
 import jakarta.transaction.Transactional;
@@ -52,17 +52,17 @@ import javax.transaction.xa.Xid;
 import javax.transaction.xa.XAException;
 ```
 
-`XAResource` là giao diện mà **TM và resource adapter** dùng để phối hợp; code nghiệp vụ thường làm việc với `@Transactional` hoặc `UserTransaction`, không cần tự gọi prepare/commit cho từng nhánh.
+`XAResource` is the interface **TM and resource adapters** use to coordinate; business code typically uses `@Transactional` or `UserTransaction`, without manually invoking prepare/commit on each branch.
 
-## 3. Two-phase commit: vì sao có prepare?
+## 3. Two-Phase Commit: Why Does Prepare Exist?
 
-JTA transaction manager gán một `Xid` cho global transaction và những branch tham gia. `Xid` mang global transaction identifier cùng branch qualifier, giúp khớp trạng thái các resource managers khi recovery. Trình tự điển hình:
+The JTA transaction manager assigns an `Xid` to the global transaction and participating branches. `Xid` carries the global transaction identifier and branch qualifier, matching resource manager states during recovery. Typical sequence:
 
-1. Bắt đầu global transaction.
-2. Khi ứng dụng lấy JDBC connection qua **XA-enabled managed DataSource**, TM enlist DB.
-3. Khi ứng dụng dùng **XA-enabled managed JMS connection factory**, TM enlist Artemis.
-4. Ứng dụng gọi `INSERT` và `send`. Cả hai thao tác thuộc transaction toàn cục, chưa phải commit cuối.
-5. Khi ứng dụng kết thúc thành công, TM bắt đầu 2PC; khi có lỗi, TM rollback theo policy.
+1. Start global transaction.
+2. When the application obtains a JDBC connection via an **XA-enabled managed DataSource**, TM enlists the DB.
+3. When the application uses an **XA-enabled managed JMS connection factory**, TM enlists Artemis.
+4. The application executes `INSERT` and `send`. Both belong to the global transaction and are not final commits yet.
+5. When the application finishes successfully, TM begins 2PC; on error, TM rolls back per policy.
 
 ```mermaid
 sequenceDiagram
@@ -86,11 +86,11 @@ sequenceDiagram
     TM-->>APP: Commit completed
 ```
 
-Trong pha **prepare**, mỗi RM kiểm tra có thể cam kết hay không và ghi lại thông tin cần thiết để hoàn thành quyết định về sau. `XA_OK` báo prepared; `XA_RDONLY` nghĩa là branch chỉ đọc, thường không cần commit pha 2. Nếu một resource không prepare được, TM điều phối rollback các branch liên quan. Nếu các resource sẵn sàng, TM phải lưu quyết định commit đủ bền vững rồi yêu cầu từng RM commit.
+In the **prepare** phase, each RM checks whether it can commit and persists the state needed to fulfill the decision later. `XA_OK` reports prepared; `XA_RDONLY` means a read-only branch, typically needing no phase-2 commit. If any resource fails to prepare, TM coordinates rolling back the involved branches. If all resources are ready, TM must durably persist the commit decision and then instruct each RM to commit.
 
-Một số trường hợp TM nhận diện chỉ có **một resource manager** cần commit, có thể tối ưu one-phase commit `commit(xid, true)`, không thực hiện đủ hai pha. TM có thể dùng `XAResource.isSameRM` để nhận diện các connection thực chất cùng một RM; không đếm số connection như số participant độc lập.
+In some cases when TM detects only **one resource manager** needing commit, it may apply the one-phase commit optimization `commit(xid, true)`, skipping full two phases. TM can use `XAResource.isSameRM` to recognize connections belonging to the same RM; do not count connections as independent participants.
 
-### 3.1. Prepared nhưng chưa committed: trạng thái in-doubt
+### 3.1. Prepared but Not Yet Committed: In-Doubt State
 
 ```text
            TM crashes after both resources PREPARED
@@ -105,23 +105,23 @@ Một số trường hợp TM nhận diện chỉ có **một resource manager**
        -> restore decision -> commit/rollback
 ```
 
-Đây là điểm khó của XA. **2PC là blocking protocol** trong một số sự cố: resource đã prepared không được tự ý rollback hoặc commit nếu không biết quyết định của coordinator. Trong thời gian chờ, database có thể còn giữ khóa hoặc broker còn lưu prepared transaction. XA cần khả năng **transaction recovery** của TM và RM, không đơn thuần chỉ có rollback trong `catch`.
+This is the hard part of XA. **2PC is a blocking protocol** under certain failures: a prepared resource must not unilaterally roll back or commit without knowing the coordinator's decision. While waiting, the database may hold locks or the broker may hold prepared transactions. XA requires **transaction recovery** capabilities in both TM and RMs, not just rollback in a `catch` block.
 
-Nếu coordinator đã ghi quyết định commit, rồi chỉ DB nhận commit trước khi kết nối broker mất, broker có thể giữ branch prepared cho tới khi TM recovery gửi lại lệnh commit. Điều cần tránh là operator tự rollback broker chỉ vì “queue chưa thấy message”; khi đó có thể làm hai tài nguyên lệch nhau.
+If the coordinator recorded a commit decision and only the DB received commit before broker connectivity dropped, the broker may hold its prepared branch until TM recovery resends the commit command. What must be avoided is an operator manually rolling back the broker just because “the queue doesn't show the message yet”; doing so can leave the two resources inconsistent.
 
-## 4. Tích hợp Artemis, XA-aware JDBC và JTA transaction manager
+## 4. Integrating Artemis, XA-Aware JDBC, and a JTA Transaction Manager
 
-Broker hỗ trợ XA **không** đủ để tạo một global transaction. Ba lớp phải khớp:
+Broker XA support **alone** is not enough to build a global transaction. Three layers must align:
 
-| Lớp | Điều kiện phải có | Lỗi nếu thiếu |
+| Layer | Required Conditions | Failure If Missing |
 |---|---|---|
-| **Broker Artemis** | Address/queue đúng, persistence và journal đủ bền vững, quyền gửi/nhận, storage phù hợp | Message không route, preparedness/recovery bị ảnh hưởng |
-| **JMS client/resource adapter** | XA-capable client và adapter/pool thực sự được TM quản lý | JMS send có thể nằm ngoài JTA transaction |
-| **Transaction manager** | XA-aware DB pool và JMS resource, durable recovery log, node identity, timeout, recovery credentials | Không có 2PC đúng nghĩa hoặc không thể recover in-doubt transaction |
+| **Artemis broker** | Proper address/queue, durable persistence and journal, send/receive permissions, suitable storage | Message misrouted, preparedness/recovery compromised |
+| **JMS client/resource adapter** | XA-capable client and adapter/pool genuinely managed by TM | JMS send may execute outside the JTA transaction |
+| **Transaction manager** | XA-aware DB pool and JMS resource, durable recovery log, node identity, timeout, recovery credentials | No true 2PC or unable to recover in-doubt transactions |
 
-### 4.1. Queue và journal trong Artemis
+### 4.1. Queues and Journal in Artemis
 
-Đây là phần tử để chèn vào **`<addresses>` hiện có** trong `broker.xml`, không phải file XML hoàn chỉnh:
+This element is inserted under the **existing `<addresses>`** in `broker.xml`, not a complete XML file:
 
 ```xml
 <address name="orders.created">
@@ -131,41 +131,41 @@ Broker hỗ trợ XA **không** đủ để tạo một global transaction. Ba l
 </address>
 ```
 
-Nếu môi trường bật auto-create có kiểm soát, queue có thể được tạo động. Với một lab XA, khai báo trước giúp tránh nhầm lỗi authorization/provisioning thành lỗi distributed transaction.
+If controlled auto-create is enabled, queues can be created dynamically. For an XA lab, predeclaring avoids mistaking authorization/provisioning errors for distributed transaction errors.
 
-Các lựa chọn đồng bộ journal liên quan tới độ bền của transaction đã được ghi trong broker (đặt dưới phần `<core>` của `broker.xml` nếu bản Artemis hỗ trợ cấu hình tương ứng):
+Journal sync options relating to transaction durability recorded on the broker (placed under `<core>` of `broker.xml` if your Artemis version supports the corresponding settings):
 
 ```xml
 <journal-sync-transactional>true</journal-sync-transactional>
 <journal-sync-non-transactional>true</journal-sync-non-transactional>
 ```
 
-**Journal của broker khác recovery log của TM.** Nếu mất log quyết định 2PC của TM, broker có thể còn branch prepared nhưng không biết nên commit hay rollback. Không xóa journal để “giải phóng” prepared transaction.
+**The broker's journal is distinct from the TM's recovery log.** If the TM's 2PC decision log is lost, the broker may still hold prepared branches without knowing whether to commit or roll back. Never delete the journal to “clear” a prepared transaction.
 
-### 4.2. Hai XA resources được container quản lý
+### 4.2. Two Container-Managed XA Resources
 
-Ví dụ tên JNDI dưới đây do **app server/TM** provision:
+Example JNDI names provisioned by the **app server/TM**:
 
 ```text
 java:app/jdbc/OrdersXA  -> JDBC XADataSource in TM-managed pool
 java:app/jms/EventsXA   -> XA-enabled, JTA-managed JMS ConnectionFactory
 ```
 
-Checklist trước khi chạy:
+Pre-run checklist:
 
-1. JDBC driver có `XADataSource`, XA pool được enlist bởi TM, user DB đủ quyền và có recovery credentials.
-2. Artemis XA connection factory / JCA resource adapter tương thích `jakarta.jms` với runtime. Một số client Artemis cung cấp `org.apache.activemq.artemis.jms.client.ActiveMQXAConnectionFactory`, nhưng **tự tạo class này trong Java không đồng nghĩa đã enlist vào JTA**.
-3. Server cấu hình adapter ở chế độ **XA transaction support**, broker URL/protocol, username/password/TLS và pool/recovery tương thích; tên config cụ thể phụ thuộc server.
-4. Recovery log của TM lưu trên storage bền vững, **node identity** ổn định qua restart, recovery worker có thể kết nối cả database và broker.
-5. Kích hoạt transaction timeout và theo dõi prepared/in-doubt branches; không để một request treo vô hạn.
+1. JDBC driver provides `XADataSource`, the XA pool is enlisted by TM, and the DB user has sufficient permissions and recovery credentials.
+2. Artemis XA connection factory / JCA resource adapter matches `jakarta.jms` in the runtime. Some Artemis clients expose `org.apache.activemq.artemis.jms.client.ActiveMQXAConnectionFactory`, but **instantiating this class directly in Java does not enlist it in JTA**.
+3. Server configures the adapter in **XA transaction support** mode with matching broker URL/protocol, username/password/TLS, and pool/recovery; exact config names depend on the server.
+4. TM recovery log resides on durable storage, **node identity** stays stable across restarts, and the recovery worker can connect to both database and broker.
+5. Transaction timeout is enabled and prepared/in-doubt branches are monitored; never allow a request to hang indefinitely.
 
-Không có một đoạn cấu hình XML/YAML XA chung cho mọi Jakarta EE server. Ví dụ ứng dụng phía dưới giả định server đã cung cấp tài nguyên XA theo hai tên JNDI trên. Nếu chỉ dùng `new ActiveMQConnectionFactory(url)` và một JDBC connection thông thường, hai thao tác có thể là **hai local transactions** dù method có annotation `@Transactional`.
+There is no universal XA XML/YAML config snippet across all Jakarta EE servers. The application example below assumes the server already provides XA resources at the two JNDI names above. If you simply use `new ActiveMQConnectionFactory(url)` and a plain JDBC connection, both operations may remain **two local transactions** even if the method carries `@Transactional`.
 
-## 5. Code Jakarta EE: ghi DB và gửi JMS trong một transaction
+## 5. Jakarta EE Code: Writing DB and Sending JMS in One Transaction
 
-Đây là ví dụ **Jakarta EE managed transaction**, không phải ứng dụng Java `main()` chỉ cần một broker client JAR. Sử dụng JDK phù hợp với Jakarta EE runtime, app server có CDI/JTA và hai JNDI XA resources đã provision.
+This is a **Jakarta EE managed transaction** example, not a standalone Java `main()` needing only a broker client JAR. Use a JDK compatible with your Jakarta EE runtime, an app server with CDI/JTA, and the two provisioned JNDI XA resources.
 
-Tạo bảng:
+Create the table:
 
 ```sql
 CREATE TABLE orders (
@@ -174,7 +174,7 @@ CREATE TABLE orders (
 );
 ```
 
-Class service:
+Service class:
 
 ```java
 package lab.orders;
@@ -237,23 +237,23 @@ public class OrderCommandService {
 }
 ```
 
-**Những điều phải hiểu trước khi dùng code:**
+**What Must Be Understood Before Using This Code:**
 
-- `@Transactional(REQUIRED)` được áp dụng khi container/CDI interceptor thực sự chặn lời gọi method. Tự `new OrderCommandService()` hoặc self-invocation không qua proxy sẽ không tự tạo JTA transaction.
-- `rollbackOn = SQLException.class` yêu cầu rollback cho checked `SQLException`; runtime exceptions thông thường cũng dẫn đến rollback theo Jakarta Transactions. Nếu code bắt lỗi rồi nuốt exception, cần đánh dấu rollback-only phù hợp.
-- Type Java `DataSource` và `ConnectionFactory` **không tự chứng minh XA**: app server phải cung cấp XA-aware managed resources, TM phải enlist thực tế cả DB và JMS.
-- Không gọi `Connection.commit()` của JDBC hoặc JMS `Session.commit()` trong global transaction. TM nắm quyền quyết định 2PC.
-- `try-with-resources` đóng các handle do ứng dụng tạo; transaction vẫn được quản lý bởi TM/interceptor. Quy tắc đóng resource và pooling phải theo runtime thực tế.
-- `eventId` được đặt ổn định cho consumer deduplication; XA không tự xử lý side effect lặp của một consumer ở hệ thống khác.
+- `@Transactional(REQUIRED)` applies only when the container/CDI interceptor actually intercepts the method call. Direct `new OrderCommandService()` or self-invocation bypassing the proxy will not start a JTA transaction.
+- `rollbackOn = SQLException.class` triggers rollback on checked `SQLException`; runtime exceptions also trigger rollback per Jakarta Transactions. If code catches and swallows an exception, it must mark the transaction rollback-only appropriately.
+- The Java types `DataSource` and `ConnectionFactory` **do not prove XA by themselves**: the app server must supply XA-aware managed resources, and TM must actually enlist both DB and JMS.
+- Do not call JDBC `Connection.commit()` or JMS `Session.commit()` inside a global transaction. TM holds authority over the 2PC decision.
+- `try-with-resources` closes application handles; the transaction continues to be managed by TM/interceptor. Resource closing and pooling rules follow your runtime.
+- `eventId` is set stably for consumer deduplication; XA does not handle duplicate side effects in a consumer on another system.
 
-Khi hai XA resources prepare/commit thành công, row DB có mặt và message được commit ở broker. Nếu một trong hai gặp lỗi **trước** quyết định commit, TM có thể rollback cả hai. Nếu lỗi **sau prepare**, kết quả cần được TM recovery giải quyết; không suy trạng thái chỉ từ exception phía HTTP.
+When both XA resources prepare/commit successfully, the DB row exists and the message is committed on the broker. If either fails **before** the commit decision, TM can roll back both. If failure occurs **after prepare**, the outcome must be resolved by TM recovery; do not infer state solely from an HTTP-side exception.
 
-### 5.1. Một lỗi nhỏ khiến cơ chế XA âm thầm bị bỏ qua
+### 5.1. A Subtle Bug That Silently Bypasses XA
 
-Giả sử developer đổi resource `java:app/jms/EventsXA` thành một factory tự tạo:
+Suppose a developer replaces `java:app/jms/EventsXA` with a manually constructed factory:
 
 ```java
-// SAI cho muc tieu 2PC: client duoc tao ngoai JTA-managed resource.
+// WRONG for 2PC goals: client created outside JTA-managed resources.
 ConnectionFactory standalone =
         new org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory(
                 "tcp://localhost:61616");
@@ -265,13 +265,13 @@ try (JMSContext jms = standalone.createContext("lab", "secret")) {
 }
 ```
 
-Dù method bên ngoài được `@Transactional` quản lý, đoạn send này **không được phép mặc nhiên coi là đã enlist** vào global transaction. Nếu DB rollback mà send đã hoàn tất ngoài XA, event vẫn có thể có mặt ở broker. Vì vậy kiểm thử quan trọng nhất không phải “gửi được message”, mà là **tiêm lỗi sau send rồi chứng minh DB và JMS cùng rollback** đồng thời xem log enlistment của TM.
+Even though the outer method is managed by `@Transactional`, this send **must not be assumed enlisted** in the global transaction. If the DB rolls back after the send already completed outside XA, the event can still appear on the broker. Therefore, the most important test is not “can it send a message”, but **injecting a failure after send and proving both DB and JMS roll back together** while checking TM enlistment logs.
 
-## 6. XA khi consumer nhận JMS và ghi database
+## 6. XA When a Consumer Receives JMS and Writes to a Database
 
-Chiều ngược lại cũng cần atomicity: broker chỉ xác nhận việc tiêu thụ message khi database ghi kết quả thành công. Một ứng dụng Jakarta EE dùng **Message-Driven Bean (MDB)** với **container-managed transaction** có thể để JTA phối hợp JMS delivery và JDBC resource, nếu resource adapter của broker thực sự hỗ trợ XA.
+The reverse direction also needs atomicity: the broker acknowledges message consumption only when the database write succeeds. A Jakarta EE application using a **Message-Driven Bean (MDB)** with **container-managed transactions** can let JTA coordinate JMS delivery and the JDBC resource, provided the broker's resource adapter genuinely supports XA.
 
-Ví dụ phần logic MDB (destination, activation và adapter phải được cấu hình đúng tại application server; annotation này **chưa** chỉ định một queue cụ thể):
+Example MDB logic (destination, activation, and adapter must be configured on the application server; these annotations **do not** specify a concrete queue yet):
 
 ```java
 package lab.orders;
@@ -309,7 +309,7 @@ public class OrderProjectionConsumer implements MessageListener {
                 ps.setString(1, eventId);
                 ps.executeUpdate();
             }
-            // Container va JTA xu ly message delivery ack/commit.
+            // Container and JTA handle message delivery ack/commit.
         } catch (JMSException | SQLException error) {
             throw new IllegalStateException("Processing failed", error);
         }
@@ -317,102 +317,102 @@ public class OrderProjectionConsumer implements MessageListener {
 }
 ```
 
-Điều kiện:
+Prerequisites:
 
-1. Có bảng `processed_events(event_id PRIMARY KEY)`.
-2. MDB được gắn vào đúng `orders.created` bằng activation configuration của app server/JCA adapter và JMS delivery **được enlist trong cùng JTA transaction**. Nếu MDB resource adapter là non-XA, ví dụ không có bảo đảm hai pha.
-3. DB được cấp `OrdersXA` có XA driver/managed connection pool.
-4. Lỗi runtime khiến CMT transaction rollback; broker có thể redeliver message theo chính sách. Đừng tự gọi `message.acknowledge()` trong mô hình này.
-5. Nếu `eventId` đã tồn tại, cần **quy tắc idempotent**: một unique-key violation không được xử lý đơn giản bằng cách rollback vô hạn, vì message có thể redeliver rồi vào DLQ. Có thể nhận biết event đã hoàn tất và commit transaction không tạo tác dụng mới.
+1. Table `processed_events(event_id PRIMARY KEY)` exists.
+2. The MDB is bound to `orders.created` via app server/JCA adapter activation configuration, and JMS delivery **is enlisted in the same JTA transaction**. If the MDB resource adapter is non-XA, this example has no two-phase guarantee.
+3. DB is provided via `OrdersXA` with an XA driver/managed connection pool.
+4. Runtime errors roll back the CMT transaction; the broker may redeliver the message per policy. Do not call `message.acknowledge()` manually in this model.
+5. If `eventId` already exists, an **idempotency rule** is required: a unique-key violation must not simply trigger infinite rollbacks, or the message will redeliver into the DLQ. Detect already-completed events and commit the transaction without creating a new side effect.
 
-**Giới hạn của ví dụ:** nếu MDB gọi payment gateway HTTP trước DB commit, XA không thể rollback lệnh HTTP đó. Global transaction bao trùm JMS delivery và DB participant, **không** biến HTTP/payment gateway thành RM; vẫn cần idempotency key phía dịch vụ ngoài.
+**Limitation of this example:** if the MDB calls an HTTP payment gateway before DB commit, XA cannot roll back that HTTP call. The global transaction covers JMS delivery and the DB participant, **not** external HTTP/payment gateways; you still need an idempotency key on the external service.
 
-## 7. Lỗi xảy ra ở pha nào? Failure matrix
+## 7. At Which Phase Did the Failure Occur? Failure Matrix
 
-| Mốc lỗi | Trạng thái các participant | Điều cần làm |
+| Failure Point | Participant State | Required Action |
 |---|---|---|
-| Ứng dụng ném exception trước prepare | Có thay đổi chưa commit | TM rollback các branch đã enlist |
-| Một RM từ chối prepare | Có branch chưa chuẩn bị và branch có thể đã prepared | TM ra quyết định rollback và yêu cầu mọi nhánh liên quan rollback |
-| **TM chết sau khi hai RM prepared**, trước khi hoàn tất quyết định | DB và broker có thể có branch **in-doubt** | Khởi động TM recovery, đọc transaction log để quyết định |
-| TM đã ghi quyết định commit, mới commit DB rồi ngắt kết nối broker | DB committed, broker có thể vẫn prepared | TM recovery phải gửi tiếp `commit` cho Artemis |
-| Broker đã commit nhưng TM mất phản hồi | Producer/app có thể thấy lỗi hoặc timeout | TM retry/resolve theo Xid, không vội phát lại sự kiện theo ID mới |
-| TM recovery log bị mất vĩnh viễn | RM còn prepared nhưng thiếu quyết định chung | Cần điều tra từ durable logs/backup và quản trị; có rủi ro không thể quyết định tự động |
-| Operator tự rollback một nhánh prepared dù bên kia committed | Hai RM có thể bất nhất | **Heuristic mixed outcome**, cần xử lý sự cố dữ liệu thủ công |
+| Application throws exception before prepare | Uncommitted changes | TM rolls back enlisted branches |
+| One RM refuses prepare | Unprepared and possibly prepared branches | TM decides rollback and instructs all involved branches to roll back |
+| **TM dies after both RMs prepared**, before completing decision | DB and broker may hold **in-doubt** branches | Start TM recovery, read transaction log to resolve decision |
+| TM persisted commit decision, committed DB, then lost broker connection | DB committed, broker may remain prepared | TM recovery must resend `commit` to Artemis |
+| Broker committed but TM lost response | Producer/app may see error or timeout | TM retries/resolves by Xid; do not hastily republish event with a new ID |
+| TM recovery log permanently lost | RMs remain prepared lacking global decision | Investigate durable logs/backups and admin tools; risk of needing manual resolution |
+| Operator manually rolls back a prepared branch while the other committed | Two RMs may become inconsistent | **Heuristic mixed outcome**, requires manual data incident remediation |
 
-### 7.1. In-doubt và heuristic outcome
+### 7.1. In-Doubt and Heuristic Outcomes
 
-Một nhánh **in-doubt** đã chuẩn bị nhưng vẫn đợi kết quả commit/rollback; resource manager có thể giữ transaction records, locks hoặc tài nguyên liên quan. Nếu broker không khả dụng, TM có thể không hoàn tất commit; nếu TM không khả dụng, broker và DB đã prepare có thể tiếp tục chờ.
+An **in-doubt** branch is prepared and awaiting a commit/rollback decision; resource managers may retain transaction records, locks, or related resources. If the broker is unavailable, TM cannot finish commit; if TM is unavailable, prepared broker and DB branches continue waiting.
 
-**Heuristic completion** là trường hợp RM/operator ra quyết định riêng không còn thống nhất với TM. Chẳng hạn DB đã commit, operator nhìn thấy prepared XA transaction ở Artemis rồi xóa/rollback nhánh đó để “dọn dẹp”, dẫn đến DB có đơn nhưng broker không có event. Đây là lỗi atomicity cần nghiệp vụ đối soát, có thể phải phát lại event hoặc bù trừ theo quy trình.
+**Heuristic completion** occurs when an RM/operator makes an independent decision no longer consistent with TM. For instance, the DB committed, and an operator sees a prepared XA transaction in Artemis and deletes/rolls back that branch to “clean up”, leaving the DB with an order while the broker has no event. This is an atomicity breach requiring business reconciliation, possibly replaying the event or compensating per procedure.
 
-### 7.2. Khôi phục prepared transaction trên Artemis
+### 7.2. Recovering Prepared Transactions on Artemis
 
-Artemis có khả năng quan sát và quản trị các prepared XA transactions qua management interfaces/JMX, tùy phiên bản. Một số API quản trị cung cấp thao tác liệt kê prepared transactions và xác nhận commit/rollback theo định danh transaction. Những lệnh này dành cho **quản trị có kiểm soát**, không dùng như routine thay thế transaction manager recovery.
+Artemis supports inspecting and managing prepared XA transactions via management interfaces/JMX, depending on version. Some management APIs provide operations to list prepared transactions and force commit/rollback by transaction identifier. These commands are for **controlled administration**, not a routine substitute for transaction manager recovery.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Xác minh TM nào sở hữu transaction, node identity, Xid và thời điểm giao dịch.
-2. Đọc recovery log của TM để biết quyết định đã được lưu bền vững; kiểm tra còn recovery worker hoạt động hay không.
-3. So sánh Xid/branch ở database và broker Artemis; xác nhận cả hai đang ở trạng thái gì, tránh nhầm prepared với transaction mới.
-4. Khôi phục kết nối, credentials và resource adapter để TM tự hoàn tất trước.
-5. Chỉ khi có căn cứ về quyết định cuối mới thực hiện thao tác thủ công, kèm audit và kế hoạch đối soát dữ liệu.
-6. Xác minh DB rows, message queues, consumer ack và không còn prepared branch bất thường.
+1. Identify which TM owns the transaction, its node identity, Xid, and transaction timestamp.
+2. Read the TM recovery log to see whether a decision was durably persisted; check whether an active recovery worker exists.
+3. Compare Xids/branches on both the database and Artemis broker; confirm both states to avoid mistaking an active transaction for a stuck prepared one.
+4. Restore connectivity, credentials, and resource adapters so TM can finish recovery autonomously first.
+5. Only when backed by evidence of the final decision should manual operations be executed, accompanied by audit logs and a data reconciliation plan.
+6. Verify DB rows, message queues, consumer acks, and that no abnormal prepared branches remain.
 
-**Không xóa journal, data directory hoặc broker volume để phá lock của XA.** Hành vi đó có thể làm mất trạng thái cần thiết cho recovery. Khi TM chạy nhiều node/pod, đảm bảo recovery node/transaction identity và quyền đọc log được thiết kế theo cơ chế của framework; TM mới không mặc nhiên biết quyết định của TM cũ nếu thiếu log.
+**Never delete journals, data directories, or broker volumes to break an XA lock.** Doing so destroys state needed for recovery. When TM runs across multiple nodes/pods, ensure recovery node/transaction identity and log access follow your framework's design; a new TM instance will not automatically know an old TM's decisions without its logs.
 
-## 8. Chi phí phối hợp XA/2PC
+## 8. XA/2PC Coordination Overhead
 
-| Khoản chi phí | Cơ chế | Chỉ số đo |
+| Cost Area | Mechanism | Metrics to Measure |
 |---|---|---|
-| **Network round-trips** | TM chuẩn bị, nhận vote, ra quyết định rồi chờ xác nhận từ nhiều RMs | P50/P95/P99 thời gian `prepare` và `commit` |
-| **Disk I/O** | TM và RMs phải duy trì durable logs để recovery | fsync latency, disk pressure, throughput |
-| **Locks/in-doubt** | Resource prepared phải giữ trạng thái an toàn đến khi có quyết định | Lock wait, prepared transaction count, age |
-| **Availability coupling** | Global commit cần nhiều participant hợp tác và có recovery | Timeout rate khi broker/DB lỗi |
-| **Pools và threads** | Chờ xa giữ DB XA connection, JMS XA session và request threads | Pool saturation, request latency |
-| **Operational recovery** | Cần quản lý Xid, node IDs, recovery credentials, orphan detection | Số nhánh in-doubt, recovery backlog |
-| **Tính phức tạp** | Cấu hình JTA, resource adapter, TM log, security và deployment | Số lỗi enlistment, runbook, thời gian phục hồi |
+| **Network round-trips** | TM prepares, collects votes, persists decision, and awaits confirmations from multiple RMs | P50/P95/P99 `prepare` and `commit` duration |
+| **Disk I/O** | TM and RMs must persist durable logs for recovery | fsync latency, disk pressure, throughput |
+| **Locks/in-doubt** | Prepared resources must hold safe state until decision arrives | Lock waits, prepared transaction count, age |
+| **Availability coupling** | Global commit requires multiple participants cooperating and recoverable | Timeout rate when broker/DB degrades |
+| **Pools and threads** | Waiting on XA holds DB XA connections, JMS XA sessions, and request threads | Pool saturation, request latency |
+| **Operational recovery** | Must manage Xids, node IDs, recovery credentials, orphan detection | In-doubt branch count, recovery backlog |
+| **Complexity** | Configuring JTA, resource adapters, TM logs, security, and deployment | Enlistment bugs, runbooks, recovery time |
 
-Không có quy tắc “XA luôn chậm đúng gấp đôi”. Chi phí thực tế phụ thuộc số RMs, vị trí mạng, driver, journal sync, lock contention và các tối ưu như one-phase commit khi chỉ có một RM. Tuy nhiên, 2PC thường làm tăng **thời gian transaction giữ tài nguyên** và nguy cơ block khi một participant gặp lỗi.
+There is no rule that “XA is always twice as slow”. Actual cost depends on RM count, network proximity, drivers, journal sync, lock contention, and optimizations like one-phase commit when only one RM participates. However, 2PC generally increases **how long transactions hold resources** and the risk of blocking when a participant degrades.
 
-### 8.1. Timeout không phải một nút duy nhất
+### 8.1. Timeouts Are Not a Single Knob
 
-- **JTA transaction timeout:** giới hạn thời gian global transaction; TM có thể đánh dấu rollback-only khi hết hạn.
-- **XA resource timeout:** TM có thể dùng `XAResource.setTransactionTimeout` với driver hỗ trợ, nhưng semantics phải kiểm tra.
-- **JDBC statement/lock/socket timeout:** điều khiển database query và tình huống chờ khóa.
-- **JMS transport/reconnect timeout:** điều khiển kết nối broker; không tự giải quyết branch in-doubt.
-- **Recovery retry interval:** TM chạy lại quyết định đã lưu sau lỗi, có thể vượt quá thời gian tồn tại của request HTTP.
+- **JTA transaction timeout:** limits global transaction duration; TM may mark rollback-only on expiry.
+- **XA resource timeout:** TM may invoke `XAResource.setTransactionTimeout` where supported by drivers, though semantics must be verified.
+- **JDBC statement/lock/socket timeout:** governs database queries and lock waits.
+- **JMS transport/reconnect timeout:** governs broker connectivity; does not resolve in-doubt branches on its own.
+- **Recovery retry interval:** TM replays persisted decisions after failure, which can outlive an HTTP request's lifetime.
 
-Khi một HTTP request hết thời gian chờ, không được tự kết luận global transaction đã rollback. Nếu TM đã ghi commit decision rồi cần recover broker, client có thể đã nhận timeout trong khi trạng thái cuối sẽ là commit.
+When an HTTP request times out, never assume the global transaction rolled back. If TM already persisted a commit decision and needs to recover the broker, the client may have received a timeout while the final outcome will be commit.
 
-### 8.2. Giữ global transaction càng ngắn càng tốt
+### 8.2. Keep Global Transactions as Short as Possible
 
-**Không đặt các việc chậm bên trong transaction XA:** gọi HTTP service, đợi user confirmation, upload file lớn, xử lý ảnh hoặc chạy batch phân tích kéo dài. Một phương án đúng hơn là kiểm tra và chuẩn bị dữ liệu trước, mở global transaction chỉ cho JDBC + JMS cần atomic commit, sau đó trả kết quả và tiếp tục các bước ngoài transaction theo kiến trúc phù hợp.
+**Do not put slow operations inside an XA transaction:** calling HTTP services, waiting for user confirmation, uploading large files, image processing, or long analytics batches. A better approach is validating and preparing data beforehand, opening the global transaction only for the JDBC + JMS work needing atomic commit, then returning and continuing non-transactional steps per architecture.
 
-## 9. Bốn lỗi cấu hình thường gây “XA giả”
+## 9. Four Configuration Mistakes That Cause “Fake XA”
 
-**Lỗi 1 — Chỉ DataSource XA, JMS vẫn non-XA.** Dịch vụ được gắn `@Transactional`, JDBC được enlist, còn JMS gửi bằng client tự tạo hoặc unmanaged connection factory. DB rollback **không** kéo theo JMS rollback.
+**Mistake 1 — XA DataSource only, JMS stays non-XA.** The service has `@Transactional`, JDBC is enlisted, while JMS sends through a manually constructed or unmanaged connection factory. A DB rollback **does not** roll back JMS.
 
-**Lỗi 2 — Có XA client nhưng thiếu TM quản lý.** `XAConnectionFactory` cung cấp khả năng truy cập XA resource; nó không tự tạo global transaction, không có durable coordinator log và không tự enlist database.
+**Mistake 2 — XA client present without TM management.** `XAConnectionFactory` exposes XA resource access; it does not create a global transaction by itself, maintains no durable coordinator log, and does not enlist the database.
 
-**Lỗi 3 — Exception bị nuốt.** Ứng dụng bắt `SQLException` rồi log và return; TM có thể thấy method thành công và commit. Chỉ định `rollbackOn` hoặc chủ động báo rollback-only và truyền lỗi theo quy tắc framework.
+**Mistake 3 — Swallowing exceptions.** Code catches `SQLException`, logs it, and returns; TM may see the method succeed and commit. Specify `rollbackOn` or explicitly mark rollback-only and propagate errors per framework rules.
 
-**Lỗi 4 — Recovery logs nằm trên ephemeral volume.** Pod bị thay thế, TM node identity và transaction log mất trong khi database/broker vẫn giữ prepared Xid. Transaction có thể bị in-doubt rất lâu; cần lưu TM logs đúng chỗ và có recovery strategy được kiểm thử.
+**Mistake 4 — Recovery logs on ephemeral volumes.** A pod is replaced, losing the TM node identity and transaction log while the database/broker still hold prepared Xids. Transactions can stay in-doubt for a long time; store TM logs durably and test recovery strategies.
 
-Đặc biệt cẩn thận với **last-resource commit optimization (LRCO)**: một số TM cho phép đưa **một non-XA resource** vào global transaction bằng cơ chế last resource. Đây không phải 2PC đầy đủ và có một cửa sổ lỗi có thể tạo kết quả không nhất quán. Không quảng bá LRCO như tương đương atomic XA giữa hai RMs.
+Be especially cautious with **last-resource commit optimization (LRCO)**: some TMs allow **one non-XA resource** to join a global transaction via last-resource handling. This is not full 2PC and carries a failure window that can produce inconsistent results. Do not advertise LRCO as equivalent to atomic XA between two RMs.
 
-## 10. Khi nào chọn XA, khi nào chọn transactional outbox?
+## 10. When to Choose XA vs. Transactional Outbox
 
-| Quyết định | XA/JTA + 2PC | Local DB transaction + outbox |
+| Decision | XA/JTA + 2PC | Local DB Transaction + Outbox |
 |---|---|---|
-| Cách xử lý DB + message | TM điều phối cả hai XA RMs | Ghi order và bản ghi outbox trong **một** DB transaction; worker gửi JMS sau |
-| Khi broker mất kết nối | Global transaction có thể timeout/rollback/in-doubt | DB + outbox vẫn commit; publication bị hoãn, cần outbox capacity |
-| Thời điểm message có trên broker | Sau global commit | Eventual publication sau DB commit |
-| Đòi hỏi tích hợp | XA driver/adapter, TM, durable recovery logs | Bảng outbox, polling/CDC, retry publisher |
-| Duplicate messages | Vẫn cần chống lặp ở consumer/ngoài transaction | Retry publisher có thể gửi trùng; bắt buộc event ID/idempotency |
-| Chi phí | Round-trips, locks, 2PC logs và recovery | Lag, backlog, claim/retry, cleanup outbox |
-| Hợp khi | Cần atomic coordination giữa XA-capable RMs, tổ chức vận hành 2PC | Chấp nhận eventual delivery và muốn tránh phụ thuộc availability của hai RMs tại cùng lúc |
+| How DB + message are handled | TM coordinates both XA RMs | Write order and outbox record in **one** DB transaction; worker sends JMS later |
+| When broker is disconnected | Global transaction may time out/roll back/go in-doubt | DB + outbox still commit; publication is deferred, requires outbox capacity |
+| When message appears on broker | After global commit | Eventual publication after DB commit |
+| Integration requirements | XA driver/adapter, TM, durable recovery logs | Outbox table, polling/CDC, retry publisher |
+| Duplicate messages | Still need consumer/external deduplication | Retry publisher may send duplicates; requires event ID/idempotency |
+| Cost | Round-trips, locks, 2PC logs, and recovery | Lag, backlog, claim/retry, outbox cleanup |
+| Fits best when | Atomic coordination across XA-capable RMs is required and team can operate 2PC | Eventual delivery is acceptable and coupling availability of both RMs simultaneously is undesirable |
 
-Ví dụ ý tưởng outbox:
+Outbox concept example:
 
 ```sql
 BEGIN;
@@ -423,13 +423,13 @@ VALUES ('E-1001', 'O-1001', 'OrderCreated:O-1001', 'NEW');
 COMMIT;
 ```
 
-Sau DB commit, một publisher lấy outbox row, gửi message persistent qua JMS và đánh dấu kết quả khi provider báo hoàn tất. Nếu mất response, publisher có thể retry **cùng event ID**. Consumer phải idempotent; outbox không tự đảm bảo không gửi trùng. Cần quản lý claim/lease, thứ tự event, retry, DLQ hoặc trạng thái thất bại, cleanup và quan sát backlog.
+After DB commit, a publisher reads the outbox row, sends a persistent message via JMS, and marks the result once the provider confirms completion. If the response is lost, the publisher can retry **the same event ID**. Consumers must be idempotent; outbox alone does not prevent duplicate sends. Claim/lease management, event ordering, retries, DLQ or failed states, cleanup, and backlog observability are required.
 
-## 11. Thực hành kiểm chứng global transaction và recovery
+## 11. Hands-On Verification of Global Transactions and Recovery
 
-### 11.1. Kiểm tra cấu hình trước test
+### 11.1. Pre-Test Configuration Check
 
-Chuẩn bị một môi trường lab độc lập gồm app server/TM, database hỗ trợ XA và ActiveMQ Artemis có queue `orders.created`. Ghi lại:
+Prepare an isolated lab environment consisting of an app server/TM, an XA-capable database, and ActiveMQ Artemis with queue `orders.created`. Record:
 
 ```text
 TM provider/version, node identity, durable log location:
@@ -441,42 +441,42 @@ Global Xid / correlation ID:
 Event ID / order ID:
 ```
 
-Không chỉ kiểm tra việc code khởi tạo connection thành công. Phải xem TM logs cho thấy **cả hai resources đã enlist trong cùng global transaction**.
+Do not check merely that code opens connections successfully. Inspect TM logs to confirm **both resources enlisted in the same global transaction**.
 
-### 11.2. Ma trận kiểm thử
+### 11.2. Test Matrix
 
-| Kịch bản | Cách thực hiện | Kết quả/bằng chứng mong đợi |
+| Scenario | How to Execute | Expected Result/Evidence |
 |---|---|---|
-| **Happy path** | Gọi `createOrder("O-1001", 5000)` | DB có order, queue có event nếu chưa tiêu thụ, TM báo commit hoàn tất |
-| **DB constraint error** | Gửi lại `order_id` trùng | DB rollback; không sinh message đã commit từ lần gọi lỗi |
-| **JMS failure before prepare** | Ngắt broker trước khi method gửi, đặt connection timeout hữu hạn | Global transaction rollback, DB không commit order |
-| **TM crash after prepare** | Dùng fault injection có checkpoint chính xác ở môi trường cô lập | Prepared branches được nhận diện và phục hồi theo TM log |
-| **TM recovery credential lỗi** | Làm sai credentials trong lab riêng | Recovery fail được báo rõ; sửa credential rồi TM tiếp tục hoàn tất |
-| **Consumer XA rollback** | MDB ghi DB rồi ném runtime exception trước transaction completion | JDBC update rollback và JMS delivery có thể redeliver |
-| **Broker outage kéo dài** | Ngắt broker khi app vẫn phục vụ requests | Đo transaction/pool timeout, tỉ lệ rollback và thời gian phục hồi |
+| **Happy path** | Call `createOrder("O-1001", 5000)` | DB has order, queue has event if unconsumed, TM reports commit complete |
+| **DB constraint error** | Resubmit duplicate `order_id` | DB rolls back; no committed message emitted from failed call |
+| **JMS failure before prepare** | Stop broker before method sends, set finite connection timeout | Global transaction rolls back, DB does not commit order |
+| **TM crash after prepare** | Use fault injection with exact checkpoint in isolated environment | Prepared branches are identified and recovered per TM log |
+| **TM recovery credential failure** | Misconfigure credentials in isolated lab | Recovery failure is clearly logged; fixing credentials lets TM complete |
+| **Consumer XA rollback** | MDB writes DB then throws runtime exception before transaction completion | JDBC update rolls back and JMS delivery is eligible for redelivery |
+| **Extended broker outage** | Stop broker while app continues serving requests | Measure transaction/pool timeouts, rollback rate, and recovery time |
 
-Việc tắt broker ngẫu nhiên **không** chứng minh đã tạo sự cố “sau prepare”. Muốn kiểm tra giai đoạn đó cần fault injection/test harness thực sự xác định được checkpoint. Đừng tạo lỗi cưỡng bức lên broker hoặc database dùng chung.
+Randomly killing the broker **does not** prove you triggered an “after prepare” failure. Testing that phase requires a fault-injection/test harness able to hit that exact checkpoint. Never inject forced failures into shared brokers or databases.
 
-### 11.3. Ba nguồn bằng chứng bắt buộc
+### 11.3. Three Mandatory Sources of Evidence
 
-1. **TM:** enlistment, global transaction status, prepare/commit/rollback, recovery log và prepared Xid đã xử lý.
-2. **Database:** row tồn tại/không tồn tại, lock đang giữ, unique key của event, kết quả commit.
-3. **Artemis:** queue messages added/ready/delivering, prepared XA branches, DLQ/expiry và consumer ack.
+1. **TM:** enlistment, global transaction status, prepare/commit/rollback, recovery log, and resolved prepared Xids.
+2. **Database:** row presence/absence, held locks, event unique keys, commit outcome.
+3. **Artemis:** queue messages added/ready/delivering, prepared XA branches, DLQ/expiry, and consumer acks.
 
-Một queue trống có thể là do consumer đã nhận và ack rất nhanh. Khi kiểm tra đường gửi, hãy tạm dừng consumer hoặc dùng công cụ management thích hợp; đối chiếu `eventId` và message added thay vì chỉ nhìn queue depth.
+An empty queue may simply mean a consumer already received and acked rapidly. When verifying the send path, pause consumers or use appropriate management tools; verify `eventId` and messages added rather than relying solely on queue depth.
 
-## 12. Bài tập và câu hỏi phân tích
+## 12. Exercises and Analysis Questions
 
-**Bài 1 — Pha prepare:** DB và Artemis đều trả `XA_OK` rồi coordinator chết. Vì sao không thể tự động rollback cả hai? Cần những durable logs, Xid và dữ liệu recovery nào?
+**Exercise 1 — Prepare phase:** Both DB and Artemis return `XA_OK`, then the coordinator dies. Why can't both automatically roll back? What durable logs, Xids, and recovery data are needed?
 
-**Bài 2 — Lỗi annotation:** Code bắt `SQLException` rồi chỉ in log, method trở về bình thường. TM có thể commit không? Chỉ ra cách sửa bằng `rollbackOn` hoặc đánh dấu rollback-only theo container.
+**Exercise 2 — Annotation bug:** Code catches `SQLException`, only logs it, and returns normally. Could the TM commit? Show how to fix using `rollbackOn` or marking rollback-only per container.
 
-**Bài 3 — XA giả:** Application có `@Transactional` và DB XA, nhưng JMS dùng `new ActiveMQConnectionFactory(...)`. Hãy đưa ra timeline gây sai lệch, cách quan sát TM enlistment và cách sửa configuration.
+**Exercise 3 — Fake XA:** An application has `@Transactional` and an XA DB, but JMS uses `new ActiveMQConnectionFactory(...)`. Provide a timeline showing inconsistency, how to inspect TM enlistment, and how to fix the configuration.
 
-**Bài 4 — Prepared transaction:** Artemis hiển thị prepared XA branch sau khi TM pod crash, database còn lock. Viết runbook xác minh quyết định, phục hồi coordinator và kiểm tra dữ liệu trước khi định ép commit/rollback.
+**Exercise 4 — Prepared transaction:** Artemis shows a prepared XA branch after a TM pod crash, while the database still holds locks. Write a runbook to verify the decision, recover the coordinator, and inspect data before considering forcing commit/rollback.
 
-**Bài 5 — Latency:** Đo p50/p95/p99 cho local JDBC, XA JDBC+JMS, và outbox với cùng workload. Tách DB lock time, TM prepare/commit, journal I/O, outbox publish lag; giải thích sự khác nhau về availability.
+**Exercise 5 — Latency:** Measure p50/p95/p99 for local JDBC, XA JDBC+JMS, and outbox under the same workload. Break down DB lock time, TM prepare/commit, journal I/O, and outbox publish lag; explain differences in availability.
 
-**Bài 6 — Giới hạn nghiệp vụ:** XA bao trùm Order DB và JMS gửi event; consumer gọi HTTP payment gateway rồi crash trước ack. Vì sao charge có thể lặp? Đề xuất idempotency key, inbox và quy trình reconciliation.
+**Exercise 6 — Business boundary:** XA covers Order DB and JMS event send; the consumer calls an HTTP payment gateway and crashes before ack. Why can the charge repeat? Propose an idempotency key, inbox, and reconciliation workflow.
 
-**Tiêu chí hoàn thành:** phân biệt được JTA transaction boundary với XA protocol và 2PC; mô tả chính xác prepare/commit/recovery; cấu hình được **hai XA-aware managed resources** thay vì hai local clients; đối soát kết quả DB/JMS trong ca success, rollback và in-doubt; giải thích được chi phí locks, latency, recovery và biết khi nào transactional outbox là lựa chọn hợp lý.
+**Completion criteria:** distinguish JTA transaction boundaries from the XA protocol and 2PC; accurately describe prepare/commit/recovery; configure **two XA-aware managed resources** instead of two local clients; reconcile DB/JMS outcomes in success, rollback, and in-doubt cases; explain lock, latency, and recovery costs; and know when transactional outbox is the right choice.

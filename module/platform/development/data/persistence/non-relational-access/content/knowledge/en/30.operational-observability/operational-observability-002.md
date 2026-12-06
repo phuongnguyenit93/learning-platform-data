@@ -1,24 +1,24 @@
-# Theo dõi số kết nối, yêu cầu đang xử lý, timeout và retry
+# Tracking Connection Counts, In-Flight Requests, Timeouts, and Retries
 
-Một ứng dụng Java đọc khóa học từ MongoDB, lấy cache ở Redis, tra dữ liệu phân tích theo khóa tại Cassandra và đi qua Neo4j để đọc quan hệ khóa học. Bình thường, API trả về trong 80 ms. Đến giờ cao điểm, **p99 tăng tới vài giây**; đội vận hành thấy số kết nối MongoDB không tăng thêm nên kết luận rằng database vẫn ổn. Nhưng sự thật có thể là **pool đã đạt giới hạn, các request đang đợi lấy kết nối**, rồi timeout và retry khiến số thao tác thực tế tăng gấp nhiều lần so với lưu lượng HTTP ban đầu.
+A Java application reads courses from MongoDB, fetches cache from Redis, looks up keyed analytics in Cassandra, and traverses Neo4j for course relationships. Normally, the API responds in 80 ms. During peak hours, **p99 climbs to several seconds**; the operations team sees MongoDB connection counts not increasing and concludes the database is fine. Yet the truth may be that **the pool has reached its limit, requests are waiting for a connection**, and timeouts plus retries multiply actual operations many times over the original HTTP traffic.
 
-Một hệ thống NoSQL quan sát được phải trả lời bằng số liệu: **có bao nhiêu kết nối vật lý**, **bao nhiêu kết nối đang được sử dụng hoặc chờ cấp phát**, **bao nhiêu yêu cầu logic và bao nhiêu lần thử thực đang tiến hành**, **timeout xảy ra ở tầng nào**, và **retry đang phục hồi lỗi hay khuếch đại tải**. Chỉ đo thời gian HTTP, một biến đếm số connection hoặc một số lượng lỗi tổng là chưa đủ.
+An observable NoSQL system must answer with numbers: **how many physical connections exist**, **how many connections are in use or waiting for allocation**, **how many logical requests and how many physical attempts are in progress**, **at which layer timeouts occur**, and **whether retries are recovering from errors or amplifying load**. Measuring only HTTP duration, a single connection counter, or a total error count is insufficient.
 
-Bài thuộc chương **Quan sát vận hành** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Trong bối cảnh Java dùng driver/SDK truy cập NoSQL dạng document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra, Neo4j, chúng ta sẽ thiết kế metrics, logs, traces, dashboards, alerts và quy trình điều tra. Các phương pháp áp dụng cả synchronous lẫn asynchronous/reactive driver, với điều chỉnh theo khả năng quan sát thực tế của từng phiên bản.
+This lesson belongs to the **Operational Observability** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. In a Java context using drivers/SDKs to access document, key-value, wide-column, and graph NoSQL stores via MongoDB, Redis, Cassandra, and Neo4j, we will design metrics, logs, traces, dashboards, alerts, and investigation workflows. The practices apply to both synchronous and asynchronous/reactive drivers, adjusted to the actual observability capabilities of each version.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **open/idle/checked-out connections**, **pending acquires**, **in-flight logical operations**, **driver requests** và **retry attempts**.
-- Đo **pool utilization, queue time, request latency, timeout rate, retry amplification** mà không trộn đơn vị hoặc tầng đo.
-- Xác định **connect timeout, pool checkout timeout, socket/read timeout, command timeout, server timeout, application deadline** và ranh giới hủy.
-- Thiết kế instrumentation Java với **Micrometer**, Spring Boot Actuator, OpenTelemetry và các hooks driver, không làm tăng cardinality hay lộ dữ liệu nhạy cảm.
-- Đọc đúng tín hiệu của MongoDB, Redis Lettuce/Jedis, Cassandra Java Driver và Neo4j Java Driver.
-- Tạo dashboard kết hợp **RED/USE**, biểu thức PromQL, ngưỡng cảnh báo, SLO, runbook và bài tập fault injection.
-- Chứng minh bằng kiểm thử rằng timeout/retry/cancellation được đếm đúng, không gây retry storm hoặc làm đầy thread/connection pools.
+- Distinguish **open/idle/checked-out connections**, **pending acquires**, **in-flight logical operations**, **driver requests**, and **retry attempts**.
+- Measure **pool utilization, queue time, request latency, timeout rate, and retry amplification** without mixing units or measurement layers.
+- Identify **connect timeout, pool checkout timeout, socket/read timeout, command timeout, server timeout, application deadline**, and cancellation boundaries.
+- Design Java instrumentation with **Micrometer**, Spring Boot Actuator, OpenTelemetry, and driver hooks without inflating cardinality or exposing sensitive data.
+- Read signals accurately from MongoDB, Redis Lettuce/Jedis, Cassandra Java Driver, and Neo4j Java Driver.
+- Build dashboards combining **RED/USE**, PromQL expressions, alert thresholds, SLOs, runbooks, and fault-injection exercises.
+- Prove via tests that timeouts/retries/cancellations are counted accurately without causing retry storms or exhausting thread/connection pools.
 
-## 1. Những câu hỏi vận hành phải trả lời được
+## 1. Operational Questions You Must Be Able to Answer
 
-Đặt giả thuyết cho một API:
+Consider a hypothetical API:
 
 ~~~text
 HTTP client request
@@ -31,76 +31,76 @@ HTTP client request
     +--> MongoDB find
     |       pool checkout / driver command / retry
     |
-    +--> Cassandra query (nếu cần)
+    +--> Cassandra query (if needed)
     |       node connection / in-flight requests / paging
     |
-    +--> Neo4j traversal (nếu cần)
+    +--> Neo4j traversal (if needed)
     |       session / acquire / transaction / result consumption
     |
     +--> map DTO / respond
 ~~~
 
-Nếu HTTP 5xx tăng, tối thiểu cần phân biệt:
+If HTTP 5xx increases, you must at minimum distinguish:
 
-1. **Chưa lấy được kết nối:** pool bão hòa, đang chờ acquire/checkout.
-2. **Đã có kết nối nhưng command chậm:** network, DB query plan, hot partition, lock/transaction, server overload.
-3. **Request bị ứng dụng timeout trước driver:** client thấy lỗi, nhưng driver work có thể còn chạy.
-4. **Driver hoặc SDK tự retry:** một HTTP request tạo nhiều network attempts.
-5. **Application tự retry trên tầng driver:** có thể nhân số attempts lên nữa.
-6. **Consumer/caller hủy subscription:** logical operation đã kết thúc nhưng I/O nguồn chưa chắc dừng.
-7. **Connection chập chờn hoặc failover:** số reconnect, lỗi chọn node và retry tăng, dù số open sockets không đổi nhiều.
+1. **Failed to acquire a connection yet:** pool saturated, waiting in acquire/checkout.
+2. **Acquired connection, but command is slow:** network, DB query plan, hot partition, locks/transactions, server overload.
+3. **Request timed out by application before driver:** client sees an error, but driver work may still be running.
+4. **Driver or SDK retried automatically:** one HTTP request generates multiple network attempts.
+5. **Application retried above the driver layer:** can multiply attempts even further.
+6. **Consumer/caller canceled subscription:** logical operation ended, yet underlying I/O may not have stopped.
+7. **Flapping connections or failover:** reconnects, node-selection errors, and retries increase even if open socket count barely changes.
 
-Không chọn một metric duy nhất làm “sức khỏe database”. **Số kết nối thấp** có thể là tốt do multiplexing, hoặc xấu do không cấp được kết nối. **Số kết nối cao** có thể là bình thường nếu pool được cấu hình phù hợp, hoặc là rò rỉ khi connections không trả về.
+Never pick a single metric as "database health". **Low connection count** can be good due to multiplexing, or bad due to inability to allocate connections. **High connection count** can be normal for a properly sized pool, or a leak when connections are not returned.
 
-## 2. Bốn tầng đo: từ request nghiệp vụ tới socket
+## 2. Four Measurement Layers: From Business Request to Socket
 
-Một request của người dùng không tương đương một truy vấn database:
+One user request does not equal one database query:
 
 ~~~mermaid
 flowchart TD
     A["HTTP request / logical operation"] --> B["Application retry policy"]
-    B --> C["Một hoặc nhiều logical DB invocations"]
+    B --> C["One or more logical DB invocations"]
     C --> D["Driver retry / speculative execution / routing"]
-    D --> E["Một hoặc nhiều physical attempts"]
+    D --> E["One or more physical attempts"]
     E --> F["Connection acquire / checkout"]
     F --> G["Socket / network command"]
-    G --> H["NoSQL server xử lý"]
+    G --> H["NoSQL server processing"]
     H --> I["Response / error / timeout"]
 ~~~
 
-### 2.1. Định nghĩa và đơn vị
+### 2.1. Definitions and Units
 
-| Metric/khái niệm | Đếm cái gì? | Đơn vị | Điều không nên suy ra |
+| Metric/Concept | What Does It Count? | Unit | What Not to Infer |
 | --- | --- | --- | --- |
-| **Logical HTTP requests** | Một request HTTP vào API | requests | Số DB commands |
-| **Logical DB operations** | Một lần xử lý ý định đọc/ghi ở app repository | operations | Số network attempts |
-| **Driver command attempts** | Mỗi lần driver/SDK thử gửi command | attempts | Số request HTTP |
-| **Open connections** | Sockets/connections đang tồn tại trong pool | connections | Đều đang bận |
-| **Idle connections** | Kết nối sẵn có nhưng chưa được cấp phát | connections | Tất cả connections khác đều quá tải |
-| **Checked-out/in-use connections** | Connections được mượn hoặc dùng theo pool semantics | connections | Đúng bằng số requests đang chạy |
-| **Pending acquires** | Tasks đang đợi lấy connection | waiters | Mọi request đều đang chờ pool |
-| **In-flight operations** | Operations bắt đầu nhưng chưa terminal theo một ranh giới | operations | Số physical sockets |
-| **Queue/acquire duration** | Thời gian chờ kết nối | milliseconds/seconds | Thời gian server chạy query |
-| **Command duration** | Từ lúc driver gửi/bắt đầu tới kết quả/error theo hook | milliseconds/seconds | Toàn bộ HTTP latency |
-| **Retries** | Lần thử bổ sung sau lần đầu | retry attempts | Số logical requests lỗi |
-| **Timeouts** | Sự kiện quá deadline ở một tầng | events | Server chắc chắn hủy work |
+| **Logical HTTP requests** | One incoming HTTP request to the API | requests | Number of DB commands |
+| **Logical DB operations** | One read/write intent handled at the app repository | operations | Number of network attempts |
+| **Driver command attempts** | Each time the driver/SDK attempts to send a command | attempts | Number of HTTP requests |
+| **Open connections** | Sockets/connections currently open in the pool | connections | That all of them are busy |
+| **Idle connections** | Available connections not currently allocated | connections | That all other connections are overloaded |
+| **Checked-out/in-use connections** | Connections borrowed or in use per pool semantics | connections | Equal to number of running requests |
+| **Pending acquires** | Tasks currently waiting to acquire a connection | waiters | That every request is waiting on the pool |
+| **In-flight operations** | Operations started but not yet terminal under a boundary | operations | Number of physical sockets |
+| **Queue/acquire duration** | Time spent waiting for a connection | milliseconds/seconds | Time server spent running the query |
+| **Command duration** | From driver send/start to result/error per hook | milliseconds/seconds | Entire HTTP latency |
+| **Retries** | Additional attempts after the first attempt | retry attempts | Number of failed logical requests |
+| **Timeouts** | Deadline exceeded events at a given layer | events | That the server definitely canceled work |
 
-**Chú ý:** các driver dùng khái niệm và tên metric khác nhau. Một connection có thể phục vụ nhiều commands đồng thời nhờ multiplexing/pipelining; một operation có thể mượn nhiều connection theo retry/failover. Định nghĩa của **in-use**, **pending** và **active requests** cần đọc theo đúng driver/version.
+**Note:** drivers use different concepts and metric names. A single connection can serve multiple concurrent commands via multiplexing/pipelining; a single operation can borrow multiple connections across retries/failovers. Definitions of **in-use**, **pending**, and **active requests** must be read against the specific driver/version.
 
-### 2.2. Metrics có hai dạng: gauge và counter/histogram
+### 2.2. Metrics Have Two Forms: Gauge vs. Counter/Histogram
 
-- **Gauge** biểu diễn trạng thái tại thời điểm đo: open connections, checked-out, pending acquires, in-flight.
-- **Counter** tăng theo sự kiện: operations started, completed, timed out, retry attempts, connection failures.
-- **Timer/histogram** biểu diễn phân phối thời gian: acquire wait, command latency, logical operation latency, backoff, end-to-end request.
-- **Long-task timer** hoặc active request gauge có thể quan sát công việc chạy lâu, tùy nhu cầu và instrumentation.
+- **Gauge** represents point-in-time state: open connections, checked-out, pending acquires, in-flight.
+- **Counter** increments monotonically per event: operations started, completed, timed out, retry attempts, connection failures.
+- **Timer/histogram** represents duration distributions: acquire wait, command latency, logical operation latency, backoff, end-to-end request.
+- **Long-task timer** or active request gauge can observe long-running work depending on needs and instrumentation.
 
-Không cộng các gauge đo ở những thời điểm khác nhau như một tổng số sự kiện; không lấy counter tích lũy từ lúc app khởi động để so với một giới hạn “trong 5 phút”. Dùng **rate/increase** theo cửa sổ cho counter; dùng gauge hiện tại hoặc max_over_time khi cần quan sát cực đại.
+Do not sum gauges sampled at different timestamps as an event total; do not compare a cumulative counter since app startup against a "per 5 minutes" limit. Use **rate/increase** over a window for counters; use current gauge values or `max_over_time` when inspecting peaks.
 
-## 3. Các connection metrics quan trọng nhất
+## 3. The Most Important Connection Metrics
 
-### 3.1. Open, idle, checked-out, pending khác nhau
+### 3.1. Open, Idle, Checked-Out, and Pending Are Distinct
 
-Ví dụ pool ở một instance Java:
+Example pool on one Java instance:
 
 ~~~text
 configured max connections       = 50
@@ -112,9 +112,9 @@ checkout wait p95                 = 450 ms
 DB command p95                    = 30 ms
 ~~~
 
-Database xử lý command tương đối nhanh, nhưng **request đợi connection lâu hơn nhiều so với query**. Nếu chỉ nhìn command latency 30 ms và open sockets 50, có thể kết luận sai. Điểm nghẽn ở **pool acquisition hoặc số công việc đồng thời**.
+The database processes commands relatively quickly, yet **requests wait far longer for a connection than for the query itself**. Looking only at 30 ms command latency and 50 open sockets leads to the wrong conclusion. The bottleneck is in **pool acquisition or concurrency volume**.
 
-Một ví dụ ngược:
+An opposite example:
 
 ~~~text
 configured max connections       = 50
@@ -124,54 +124,54 @@ pending checkout                  = 0
 DB command p95                    = 3.2 s
 ~~~
 
-Ở trường hợp này, tăng max connections khó chữa một truy vấn chậm. Cần kiểm tra **query plan, index, lock/transaction, partition, server CPU, disk I/O hoặc network**.
+Here, raising max connections will not cure a slow query. Inspect **query plans, indexes, locks/transactions, partitions, server CPU, disk I/O, or network**.
 
-### 3.2. Công thức utilization có giới hạn
+### 3.2. Utilization Formula Has Limits
 
-Với pool có max cố định:
+For a pool with a fixed maximum:
 
 \[
 \text{pool utilization}=\frac{\text{checked-out connections}}{\text{max configured connections}}
 \]
 
-Nếu 48/50 = 96%, pool gần bão hòa. Tuy nhiên:
+At 48/50 = 96%, the pool is near saturation. However:
 
-- Một số driver gọi **active** là borrowed connections; số khác đếm request slots hoặc channels.
-- Có thể có **min/max per host/node**, không phải một pool toàn cluster.
-- Trong Redis multiplexed connections, “checked-out” không ánh xạ 1:1 tới commands in-flight.
-- Pool có thể tự tăng số connections; so với max là **headroom capacity**, so với open hiện tại là **độ sử dụng tập kết nối đang mở** — hai tỷ lệ khác nhau.
+- Some drivers call **active** borrowed connections; others count request slots or channels.
+- Limits may be **min/max per host/node**, rather than one cluster-wide pool.
+- In Redis multiplexed connections, "checked-out" does not map 1:1 to in-flight commands.
+- Pools can scale connections dynamically; comparing against max reflects **headroom capacity**, whereas comparing against currently open reflects **utilization of currently open connections**—two distinct ratios.
 
-Vì vậy, hiển thị utilization cùng **pending acquires, acquire wait, command latency, error/timeout rate**.
+Therefore, display utilization alongside **pending acquires, acquire wait, command latency, and error/timeout rates**.
 
-### 3.3. Không nhầm connection với session, cursor hoặc transaction
+### 3.3. Do Not Confuse Connections with Sessions, Cursors, or Transactions
 
-MongoDB **cursor** có thể giữ trạng thái server và tiếp tục gọi getMore; Neo4j **session/transaction** có lifecycle riêng; Cassandra **CqlSession** thường quản lý nhiều connections; Redis StatefulRedisConnection có thể multiplex commands. Một session đang mở không nhất thiết giữ một physical socket độc quyền suốt vòng đời, và một socket đang mở không chứng minh đang có query.
+A MongoDB **cursor** can hold server state and continue issuing `getMore`; a Neo4j **session/transaction** has its own lifecycle; a Cassandra **CqlSession** typically manages multiple connections; a Redis `StatefulRedisConnection` can multiplex commands. An open session does not necessarily hold an exclusive physical socket for its entire lifetime, and an open socket does not prove a query is running.
 
-Để điều tra rò tài nguyên cần đo thêm:
+To investigate resource leaks, also measure:
 
-- Active cursors, số lần đóng và cursor tồn tại quá lâu.
-- Session/transaction lifetime và tình trạng close/rollback.
-- Pool checked-out không về mức nền sau tải.
-- Số in-flight operations sau khi client cancel hoặc timeout.
-- Kết nối được tạo mới và đóng mỗi giây; reconnect churn.
+- Active cursors, close counts, and overly long-lived cursors.
+- Session/transaction lifetimes and close/rollback status.
+- Pool checked-out counts failing to return to baseline after load drops.
+- In-flight operations remaining after client cancel or timeout.
+- Connections created and closed per second; reconnect churn.
 
-### 3.4. Pool saturation: không chỉ tăng kích thước pool
+### 3.4. Pool Saturation: Do Not Just Increase Pool Size
 
-Khi pending checkout tăng:
+When pending checkouts rise:
 
-1. Có query nào đột nhiên chậm, giữ kết nối lâu hơn?
-2. Có retries/speculative executions làm số attempts tăng?
-3. Có bị N+1 queries hoặc fan-out quá mức?
-4. Pool có đang kết nối sai host/region/cluster topology?
-5. Có rò cursor/transaction hoặc thiếu close?
-6. DB đã đạt CPU/IOPS/request limit chưa?
-7. Timeout/acquire queue có đang quá dài?
+1. Did a query suddenly slow down and hold connections longer?
+2. Are retries/speculative executions multiplying attempt counts?
+3. Are there N+1 queries or excessive fan-out?
+4. Is the pool connecting to the wrong host/region/cluster topology?
+5. Are cursors/transactions leaking or missing `close()`?
+6. Has the DB hit CPU/IOPS/request limits?
+7. Are timeout/acquire queues growing too deep?
 
-Tăng max pool khi database đã quá tải có thể làm **độ trễ và lỗi tăng thêm**. Cần ưu tiên giảm query cost, đặt concurrency limits, thời hạn chờ, chọn đúng index/partition và kiểm soát retry.
+Raising max pool size when the database is already overloaded can make **latency and errors worse**. Prioritize lowering query cost, setting concurrency limits, bounding waits, fixing indexes/partitions, and controlling retries.
 
-## 4. In-flight requests: số việc chưa xong ở ranh giới nào?
+## 4. In-Flight Requests: Unfinished Work at Which Boundary?
 
-**In-flight** là số công việc bắt đầu nhưng chưa kết thúc theo một định nghĩa. Đừng hiển thị “in-flight: 100” mà không nêu rõ:
+**In-flight** means work started but not yet finished under a specific definition. Never display `"in-flight: 100"` without specifying the layer:
 
 ~~~text
 HTTP in-flight                 100
@@ -181,9 +181,9 @@ Redis commands pending          65
 Neo4j transactions active        5
 ~~~
 
-Các số này có thể đều đúng. Một HTTP request có thể đọc Redis trước, fallback MongoDB sau, rồi một retry làm physical commands tăng. Một pipeline reactive có thể có operations đã bị downstream cancel nhưng driver/network chưa dừng, gây chênh lệch giữa **logical in-flight** và **physical active**.
+All of these numbers can be simultaneously true. One HTTP request may read Redis first, fall back to MongoDB, and trigger a retry that increases physical commands. A reactive pipeline may have operations canceled downstream whose driver/network I/O has not stopped yet, creating a gap between **logical in-flight** and **physical active**.
 
-### 4.1. Trạng thái một logical operation
+### 4.1. Lifecycle States of a Logical Operation
 
 ~~~mermaid
 flowchart TD
@@ -198,155 +198,155 @@ flowchart TD
     G --> H
 ~~~
 
-Trong Reactor, callback **doFinally** cho biết completion/error/cancel theo signal type, phù hợp để giảm gauge **logical**. Tuy nhiên, một synchronous driver đang chạy trên boundedElastic có thể tiếp tục I/O sau khi subscription đã cancel; gauge này **không phải** số câu lệnh còn chạy tại server. Muốn đo physical work, cần driver hook/server-side metrics.
+In Reactor, the `doFinally` callback reports completion/error/cancel via signal type, making it suitable for decrementing a **logical** gauge. However, a synchronous driver running on `boundedElastic` may continue socket I/O after subscription cancellation; this gauge is **not** the number of queries still running on the server. Measuring physical work requires driver hooks and server-side metrics.
 
-### 4.2. Little's Law như một phép kiểm tra
+### 4.2. Little's Law as a Sanity Check
 
-Khi hệ tương đối ổn định:
+When a system is relatively stable:
 
 \[
 L \approx \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số operations in-flight trung bình.
-- \(\lambda\): tốc độ hoàn thành/đến ổn định, operations/giây.
-- \(W\): thời gian nằm trong hệ, giây.
+- \(L\): average number of in-flight operations.
+- \(\lambda\): steady arrival/completion rate, operations/second.
+- \(W\): time spent in the system, seconds.
 
-Nếu API có 200 logical DB operations/s và W trung bình 0,1 s, in-flight trung bình ước lượng khoảng 20. Nếu timeout làm W tăng tới 1 s ở cùng throughput, in-flight có thể tăng khoảng 200. Đây là một **heuristic quan sát**, không thay đo thực tế khi hệ chưa ổn định, có queue bỏ yêu cầu, hoặc sampling khác phạm vi.
+If an API handles 200 logical DB operations/s and average `W` is 0.1 s, average in-flight is roughly 20. If timeouts push `W` up to 1 s at the same throughput, in-flight can rise toward 200. This is an **observational heuristic**, not a substitute for real measurements when the system is unstable, dropping queued requests, or sampled at a different scope.
 
-### 4.3. Đừng nhầm active HTTP với pending driver work
+### 4.3. Do Not Confuse Active HTTP with Pending Driver Work
 
-Nếu Redis client timeout sau 500 ms rồi fallback sang MongoDB, **logical Redis operation** có thể đã kết thúc ở tầng ứng dụng, nhưng command đã gửi có thể còn tồn tại trong client/server queue tùy cancellation semantics. Khi điều tra overload, cần metrics tại **application, driver và server** để biết việc nào thật sự đã được hủy.
+If a Redis client times out after 500 ms and falls back to MongoDB, the **logical Redis operation** may have terminated at the application layer, yet the dispatched command may remain in client/server queues depending on cancellation semantics. When investigating overload, use metrics across **application, driver, and server** to see which work was actually aborted.
 
-## 5. Timeout: phải gắn tên tầng và deadline
+## 5. Timeouts: Must Specify Layer and Deadline
 
-“Timeout tăng” chưa đủ để kết luận database lỗi. Các tầng có thể có thời hạn độc lập:
+"Timeouts increased" is not enough to blame the database. Each layer can enforce independent deadlines:
 
-| Timeout | Bắt đầu đếm từ đâu? | Điều được báo | Có dừng server query không? |
+| Timeout | Where Does It Start Counting? | What It Reports | Does It Stop the Server Query? |
 | --- | --- | --- | --- |
-| **DNS/connect timeout** | Thiết lập kết nối/host | Không kết nối kịp | Chưa chắc đã có query |
-| **TLS/auth handshake timeout** | Khởi tạo transport/auth | Không hoàn tất kết nối | Thường chưa chạy query |
-| **Pool checkout/acquire timeout** | Bắt đầu chờ connection | Không lấy được connection | Thường chưa gửi command |
-| **Socket/read timeout** | Chờ dữ liệu trên socket theo driver semantics | Không nhận kết quả kịp | Tùy driver/protocol |
-| **Driver command/request timeout** | Driver gửi/schedule operation | Operation vượt timeout | Không tự là rollback |
-| **Server execution limit** | Server xử lý query | Query vượt giới hạn server | Phụ thuộc engine/method và tính năng |
-| **Application/Reactive timeout** | Subscription hoặc logical operation | Caller ngừng chờ tín hiệu | Cancel upstream không bảo đảm server ngừng |
-| **Gateway/HTTP deadline** | Request từ người dùng | Gateway trả 504/đóng kết nối | Work backend có thể tiếp tục |
+| **DNS/connect timeout** | Establishing connection/host | Unable to connect in time | Query likely never started |
+| **TLS/auth handshake timeout** | Initializing transport/auth | Connection setup incomplete | Usually no query executed yet |
+| **Pool checkout/acquire timeout** | Starting to wait for connection | Failed to obtain connection | Usually no command sent |
+| **Socket/read timeout** | Waiting for data on socket per driver semantics | Did not receive response in time | Depends on driver/protocol |
+| **Driver command/request timeout** | Driver dispatches/schedules operation | Operation exceeded timeout | Does not automatically roll back |
+| **Server execution limit** | Server executes query | Query exceeded server limit | Depends on engine/method/feature |
+| **Application/Reactive timeout** | Subscription or logical operation | Caller stopped waiting for signal | Upstream cancel does not guarantee server stops |
+| **Gateway/HTTP deadline** | Incoming user request | Gateway returns 504/closes socket | Backend work may continue |
 
-### 5.1. Deadline budget: đặt theo thứ tự hợp lý
+### 5.1. Deadline Budgets: Ordering Deadlines Sensibly
 
-Ví dụ cho một request đọc:
+Example for a read request:
 
 ~~~text
 HTTP end-to-end deadline       2.0 s
 MongoDB logical operation      1.2 s
 MongoDB pool acquisition       0.2 s
 MongoDB server query target    <= 0.7 s
-Budget cho serialization,
-fallback, network và cleanup   phần thời gian còn lại
+Budget for serialization,
+fallback, network, and cleanup remaining time
 ~~~
 
-Những con số này là **giả định minh họa**; không thể cộng cứng mọi timeout nếu các bước chồng lấp nhau. Nên dùng một **deadline tuyệt đối hoặc remaining-time budget** ở mỗi tầng để tránh:
+These figures are **illustrative assumptions**; you cannot rigidly sum every timeout when steps overlap. Use an **absolute deadline or remaining-time budget** at each layer to avoid:
 
 ~~~text
 Gateway 2 s
-  -> App retry 3 attempts
-       -> mỗi DB attempt timeout 2 s
-=> API đã trả timeout, nhưng backend còn cố làm việc.
+  -> App retries 3 attempts
+       -> each DB attempt timeout 2 s
+=> API already returned timeout, yet backend keeps trying to work.
 ~~~
 
-### 5.2. Phân loại timeout thay vì gộp tất cả vào “DB timeout”
+### 5.2. Categorizing Timeouts Instead of Lumping Everything into "DB Timeout"
 
-Một pool checkout timeout là **thiếu slot connection**; một query execution timeout có thể là **truy vấn tốn tài nguyên**; một application timeout là **deadline logic**. Cần tag **timeout_stage** hoặc **error_kind** hữu hạn, ví dụ:
+A pool checkout timeout means **insufficient connection slots**; a query execution timeout may mean an **expensive query**; an application timeout means a **logical deadline**. Tag bounded `timeout_stage` or `error_kind` values, for example:
 
 ~~~text
 stage = connect | acquire | command | server | application | gateway
 kind  = timeout | unavailable | throttled | auth | validation | conflict
 ~~~
 
-Không để mọi exception có chữ “timeout” trở thành **retryable**. Phân loại theo exception types/codes của driver, operation semantics, idempotency và khả năng backend đã commit.
+Do not treat every exception containing the word `"timeout"` as **retryable**. Classify by driver exception types/codes, operation semantics, idempotency, and whether the backend may have committed.
 
-### 5.3. Timeout trên write có kết quả không xác định
+### 5.3. Timeouts on Writes Have Unknown Outcomes
 
-Một update đã được MongoDB/Neo4j/Cassandra hoặc Redis xử lý nhưng response bị mất. Khi caller thấy timeout, **không thể mặc định kết luận write chưa xảy ra**. Nếu retry lệnh như INCR hoặc tạo đơn hàng không có idempotency key, có thể nhân side effect. Metrics nên phân biệt **known failure**, **timeout/unknown outcome**, **confirmed success** ở đúng tầng.
+An update may have been processed by MongoDB/Neo4j/Cassandra or Redis while the response was lost. When the caller sees a timeout, **you cannot assume the write did not happen**. Retrying commands like `INCR` or creating an order without an idempotency key can duplicate side effects. Metrics must distinguish **known failure**, **timeout/unknown outcome**, and **confirmed success** at the proper layer.
 
-**Timeout không phải rollback.** Trước khi retry một write, phải dùng idempotent operation ID, conditional update/version hoặc quy trình reconciliation phù hợp engine.
+**A timeout is not a rollback.** Before retrying a write, use an idempotent operation ID, conditional update/version, or engine-appropriate reconciliation process.
 
-## 6. Retry: đo cả lần thử đầu tiên và số lần thử bổ sung
+## 6. Retries: Measuring Both First Attempts and Extra Attempts
 
-Một hệ thống có thể retry tại nhiều tầng:
+A system can retry at multiple layers:
 
 ~~~mermaid
 flowchart TD
-    A["Một logical HTTP request"] --> B["Application retry: tối đa 3 attempts"]
+    A["One logical HTTP request"] --> B["Application retry: max 3 attempts"]
     B --> C["Driver request attempt"]
-    C --> D{"Driver có retry/failover?"}
-    D -- "Có" --> E["Thêm physical attempt"]
-    D -- "Không" --> F["Một physical attempt"]
+    C --> D{"Does driver retry/failover?"}
+    D -- "Yes" --> E["Extra physical attempt"]
+    D -- "No" --> F["One physical attempt"]
     E --> G["DB server"]
     F --> G
 ~~~
 
-Nếu application cho phép **3 attempts tổng**, và driver có thể tạo **2 physical attempts cho mỗi app attempt**, một logical request **có thể** tạo tới 6 physical attempts trong tình huống giả định này. Không nhất thiết lúc nào cũng như vậy; còn phụ thuộc điều kiện retry, driver/server topology và cancellation. Chính vì thế, metrics ở **mỗi tầng** là điều kiện để hiểu retry amplification.
+If the application permits **3 total attempts**, and the driver can issue **2 physical attempts per app attempt**, one logical request **could** generate up to 6 physical attempts in this hypothetical scenario. It is not always that exact; it depends on retry conditions, driver/server topology, and cancellation. That is why metrics at **each layer** are essential to understand retry amplification.
 
-### 6.1. Ba số đo không thể thay thế nhau
+### 6.1. Three Non-Interchangeable Metrics
 
-| Metric | Khi tăng | Câu hỏi |
+| Metric | When It Increments | Question |
 | --- | --- | --- |
-| **logical_operations_total** | Khi bắt đầu một thao tác nghiệp vụ | Có bao nhiêu thao tác người dùng yêu cầu? |
-| **db_attempts_total** | Mỗi lần driver/application thật sự thử một request theo hook đã chọn | Hệ tạo bao nhiêu lần thử? |
-| **retry_attempts_total** | Từ lần thử thứ hai trở đi tại một tầng cụ thể | Tầng nào đang retry? |
+| **logical_operations_total** | When starting a business operation | How many operations did users request? |
+| **db_attempts_total** | Each time driver/app actually attempts a request per chosen hook | How many attempts did the system generate? |
+| **retry_attempts_total** | From the second attempt onward at a specific layer | Which layer is retrying? |
 
-Tỷ lệ tham khảo:
+Reference ratio:
 
 \[
 \text{attempt amplification} =
 \frac{\text{physical attempts}}{\text{logical operations}}
 \]
 
-Nếu một logical operation thường chỉ cần một physical command, tỷ lệ nền gần 1. Nhưng với một operation thiết kế đọc nhiều pages, chạy nhiều queries hoặc scatter/gather theo nhiều nodes, **amplification lớn hơn 1 là bình thường**; không dùng công thức ấy để gọi mọi attempt bổ sung là retry. Nên đo thêm **attempts per driver command**, **retry attempts by reason** và **command count per logical request**.
+When a logical operation normally needs one physical command, the baseline ratio is near 1. However, for an operation designed to read multiple pages, execute multiple queries, or scatter/gather across nodes, **amplification above 1 is normal**; do not use that formula to label every extra attempt a retry. Also measure **attempts per driver command**, **retry attempts by reason**, and **command count per logical request**.
 
-### 6.2. Retry rate phải có mẫu số chính xác
+### 6.2. Retry Rate Needs an Accurate Denominator
 
 ~~~text
 100 logical reads
-  90 đọc thành công trong 1 attempt
-   8 đọc thành công trong 2 attempts
-   2 thất bại sau 3 attempts
+  90 succeed on attempt 1
+   8 succeed on attempt 2
+   2 fail after 3 attempts
 
 Logical operations:         100
 Physical attempts:         90 + 16 + 6 = 112
-Retry attempts bổ sung:    12
+Extra retry attempts:      12
 Logical failures:           2
 ~~~
 
-Ở đây:
+Here:
 
 - **Logical error rate** = 2/100 = 2%.
-- **Extra retry attempts per logical operation** = 12/100 = 0,12.
-- **Attempts per logical operation** = 112/100 = 1,12.
-- **Tỷ lệ attempts là retry** = 12/112 ≈ 10,7%.
+- **Extra retry attempts per logical operation** = 12/100 = 0.12.
+- **Attempts per logical operation** = 112/100 = 1.12.
+- **Share of attempts that are retries** = 12/112 ≈ 10.7%.
 
-Các tỷ lệ nói về các hiện tượng khác nhau. Nếu dashboard chỉ hiển thị **2% HTTP error**, bạn có thể bỏ qua sự gia tăng 12% physical load ở database và retry latency làm chậm phần còn lại.
+These ratios describe different phenomena. If the dashboard shows only **2% HTTP errors**, you may miss a 12% physical load increase on the database and retry latency slowing down the remaining traffic.
 
-### 6.3. Chính sách retry cần giới hạn
+### 6.3. Retry Policies Must Be Bounded
 
-Cho các operations phù hợp, cân nhắc:
+For eligible operations, consider:
 
-- **Max attempts**, không retry vô hạn.
-- **Exponential backoff** và jitter để tránh các instances retry đồng loạt.
-- **Deadline tổng**; không để retry tràn quá thời gian người dùng chờ.
-- **Retry budget** hoặc rate limit riêng để giảm storm khi backend down.
-- Chỉ retry các **transient errors** được driver/operation contract cho phép.
-- **Idempotency** cho writes, đặc biệt khi timeout có unknown outcome.
-- Tránh retry lồng nhau mà không biết driver/SDK đã tự retry.
-- Khi bị throttling, tôn trọng rate-limit feedback và circuit breaker/admission control.
+- **Max attempts**—never retry infinitely.
+- **Exponential backoff** and jitter so instances do not retry in lockstep.
+- **Total deadline**—do not let retries spill past the user's wait budget.
+- **Retry budget** or separate rate limit to curb storms when the backend is down.
+- Retry only **transient errors** allowed by the driver/operation contract.
+- **Idempotency** for writes, especially when timeouts produce unknown outcomes.
+- Avoid nested retries without knowing whether the driver/SDK already retries underneath.
+- Under throttling, respect rate-limit feedback alongside circuit breakers/admission control.
 
-### 6.4. Metrics retry cần có lý do, nhưng không chứa secrets
+### 6.4. Retry Metrics Need Reasons, Never Secrets
 
-Tags hữu hạn có thể dùng:
+Bounded tags you can use:
 
 ~~~text
 db_system      mongodb | redis | cassandra | neo4j
@@ -356,47 +356,47 @@ retry_reason   timeout | unavailable | throttled | topology | transient
 outcome        success | error | cancel
 ~~~
 
-Không tạo tag **exception_message**, **raw_cql**, **collection per tenant**, **redis_key**, **courseId**, **userId**, **traceId** hoặc **full URL** cho counters/histograms: cardinality có thể tăng không giới hạn và làm lộ dữ liệu. Những chi tiết cần điều tra có thể nằm ở **traces/logs có quyền truy cập và sampling** thích hợp.
+Never attach `exception_message`, `raw_cql`, per-tenant collection names, `redis_key`, `courseId`, `userId`, `traceId`, or full URLs to counters/histograms: cardinality can grow unbounded and leak data. Investigation details belong in **access-controlled, appropriately sampled traces/logs**.
 
-### 6.5. Retry storm: vòng phản hồi dương
+### 6.5. Retry Storms: A Positive Feedback Loop
 
 ~~~mermaid
 flowchart LR
-    A["DB latency cao"] --> B["Timeout nhiều hơn"]
-    B --> C["App/driver retry tăng"]
-    C --> D["Operations in-flight tăng"]
-    D --> E["Pool/DB queue tăng"]
+    A["High DB latency"] --> B["More timeouts"]
+    B --> C["App/driver retries rise"]
+    C --> D["In-flight operations rise"]
+    D --> E["Pool/DB queues grow"]
     E --> A
 ~~~
 
-Một hệ thống chịu tải không thể tự chữa chỉ bằng tăng maxAttempts. Khi backend đã bão hòa, retry làm **lưu lượng thực tăng**. Giảm số attempts, áp budget, giãn backoff, giới hạn concurrency và phát hiện chính xác nguyên nhân gốc có thể hiệu quả hơn.
+An overloaded system cannot heal itself by raising `maxAttempts`. When the backend is already saturated, retries **increase actual traffic**. Cutting attempt counts, enforcing budgets, widening backoff, capping concurrency, and fixing the root cause are far more effective.
 
-## 7. Metric inventory: đặt tên, đơn vị và trách nhiệm
+## 7. Metric Inventory: Naming, Units, and Ownership
 
-Trước khi thêm dashboard, định nghĩa một **metric contract** để tránh mỗi service hiểu một từ theo cách khác nhau.
+Before building dashboards, define a **metric contract** so every service shares the same terminology.
 
-| Metric đề xuất (tên khái niệm) | Loại | Unit | Ghi khi nào / nguồn |
+| Proposed Metric (Conceptual Name) | Type | Unit | When Recorded / Source |
 | --- | --- | --- | --- |
-| **app.db.operations** | Counter | operations | Một logical DB operation bắt đầu |
-| **app.db.operation.duration** | Timer | seconds | Từ subscribe/start tới terminal |
-| **app.db.operations.inflight** | Gauge | operations | Logical operations chưa terminal |
-| **app.db.operation.errors** | Counter | errors | Logical operation kết thúc lỗi |
+| **app.db.operations** | Counter | operations | A logical DB operation starts |
+| **app.db.operation.duration** | Timer | seconds | From subscribe/start to terminal |
+| **app.db.operations.inflight** | Gauge | operations | Non-terminal logical operations |
+| **app.db.operation.errors** | Counter | errors | Logical operation ends in error |
 | **app.db.operation.canceled** | Counter | cancellations | Downstream cancel |
-| **app.db.operation.timeouts** | Counter | timeouts | Timeout xác định theo tầng |
-| **app.db.attempts** | Counter | attempts | Mỗi attempt tại tầng đã định nghĩa |
-| **app.db.retry.attempts** | Counter | retries | Retry attempts thực sự khởi chạy |
-| **app.db.retry.backoff** | Timer | seconds | Thời gian chờ giữa attempts |
-| **app.db.pool.connections** | Gauge | connections | Open/idle/in-use theo driver |
-| **app.db.pool.pending** | Gauge | waiters | Acquire/checkout pending |
-| **app.db.pool.acquire.duration** | Timer | seconds | Checkout wait của pool |
-| **app.db.command.duration** | Timer | seconds | Command duration ở driver hook |
-| **app.db.connection.failures** | Counter | failures | Thiết lập/acquire connection lỗi |
+| **app.db.operation.timeouts** | Counter | timeouts | Timeout identified by layer |
+| **app.db.attempts** | Counter | attempts | Each attempt at the defined layer |
+| **app.db.retry.attempts** | Counter | retries | Retry attempts actually launched |
+| **app.db.retry.backoff** | Timer | seconds | Wait duration between attempts |
+| **app.db.pool.connections** | Gauge | connections | Open/idle/in-use per driver |
+| **app.db.pool.pending** | Gauge | waiters | Pending pool acquire/checkout |
+| **app.db.pool.acquire.duration** | Timer | seconds | Pool checkout wait |
+| **app.db.command.duration** | Timer | seconds | Command duration in driver hook |
+| **app.db.connection.failures** | Counter | failures | Connection establish/acquire failures |
 
-**Đây là tên chuẩn hóa ở application layer**, không khẳng định driver MongoDB/Redis/Cassandra/Neo4j tự xuất ra đúng tên như vậy. Có thể giữ native driver metrics và ánh xạ sang dashboard chung bằng recording rules. Luôn ghi rõ nguồn nào là **real driver hook**, nguồn nào là **ước lượng tại application**; không dựng một gauge “active connections” bằng số HTTP requests.
+**These are standardized application-layer names**, not claims that MongoDB/Redis/Cassandra/Neo4j drivers emit these exact names natively. You can keep native driver metrics and map them onto a common dashboard via recording rules. Always document which sources are **real driver hooks** and which are **application-side estimates**; never build an `"active connections"` gauge from HTTP request counts.
 
-### 7.1. Labels ở mức nào?
+### 7.1. At What Level Should Labels Be Kept?
 
-Mẫu nhãn hữu hạn:
+Bounded label template:
 
 ~~~text
 service      course-api | recommendation-worker
@@ -408,13 +408,13 @@ outcome      success | error | cancel
 timeout_stage acquire | command | application
 ~~~
 
-Labels **pool** và **operation** phải đến từ một allowlist do backend định nghĩa, không sinh tự động từ connection IDs hoặc query text. Theo dõi per-node/host cần cân nhắc cardinality của topology labels; IP/node IDs có thể thay đổi trong Kubernetes và gây churn. Không dùng raw tenant ID làm metric label trừ khi có quyết định quản trị cardinality và quyền dữ liệu rất rõ.
+`pool` and `operation` labels must come from a backend-defined allowlist, never generated dynamically from connection IDs or query text. Per-node/host tracking must weigh topology label cardinality; IPs/node IDs shift in Kubernetes and cause churn. Do not use raw tenant IDs as metric labels unless cardinality governance and data-access policies explicitly justify it.
 
-### 7.2. Tổng quan metric pipeline
+### 7.2. Metric Pipeline Overview
 
 ~~~mermaid
 flowchart LR
-    A["Java app: Micrometer / Actuator"] --> E["Prometheus hoặc metric backend"]
+    A["Java app: Micrometer / Actuator"] --> E["Prometheus or metric backend"]
     B["Driver hooks / connection pool"] --> A
     C["DB server metrics/JMX/INFO"] --> E
     D["OpenTelemetry traces/logs"] --> F["Trace/log backend"]
@@ -422,11 +422,11 @@ flowchart LR
     F --> G
 ~~~
 
-**Không nhất thiết phải dùng đúng Prometheus/Grafana/OpenTelemetry**: bài áp dụng cho các hệ metrics/tracing khác, miễn là có semantic contract tương đương. Ở môi trường managed database, một số chỉ số server chỉ có qua cloud monitoring; ở môi trường on-prem có thể thu từ exporter/JMX/INFO.
+**You do not strictly have to use Prometheus/Grafana/OpenTelemetry**: this lesson applies to other metrics/tracing systems as long as an equivalent semantic contract is preserved. In managed databases, some server metrics are available only via cloud monitoring; on-prem setups can collect via exporters/JMX/`INFO`.
 
-## 8. Java Micrometer: đếm logical in-flight đúng lifecycle
+## 8. Java Micrometer: Counting Logical In-Flight Correctly Across Lifecycle
 
-Ví dụ dưới dùng **Micrometer MeterRegistry** và **Project Reactor**, minh họa một scope có thể đưa vào repository adapter. Mục tiêu không phải “đếm connection” mà là đếm **logical DB operations đang sống** đúng thời điểm subscription/terminal.
+The example below uses **Micrometer `MeterRegistry`** and **Project Reactor**, illustrating a scope suitable for a repository adapter. The goal is not "counting connections" but counting **live logical DB operations** accurately at subscription and termination.
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -454,7 +454,7 @@ public final class DbOperationObserver {
             String dbSystem,
             String operation) {
 
-        // dbSystem và operation phải đến từ allowlist do code định nghĩa.
+        // dbSystem and operation must come from a code-defined allowlist.
         started = Counter.builder("app.db.operations")
             .tags("db_system", dbSystem,
                   "operation", operation)
@@ -525,11 +525,11 @@ public final class DbOperationObserver {
 }
 ~~~
 
-### 8.1. Vì sao dùng Mono.defer?
+### 8.1. Why Use `Mono.defer`?
 
-**Mono** có thể được tạo sớm nhưng chỉ được subscribe về sau. Đếm in-flight ở lúc assembly sẽ làm gauge tăng mà không giảm nếu không có subscription. **Mono.defer** đưa sự kiện *start* tới lúc subscribe, gọi **sourceFactory** khi cần và phát tín hiệu đúng lifecycle. Nếu sourceFactory ném lỗi đồng bộ, ví dụ chuyển nó thành Mono.error để **doFinally** vẫn giảm gauge.
+A `Mono` can be constructed early and subscribed to only later. Incrementing in-flight at assembly time raises the gauge without decrementing if nobody subscribes. `Mono.defer` moves the *start* event to subscription time, invokes `sourceFactory` lazily, and tracks lifecycle signals cleanly. If `sourceFactory` throws synchronously, the snippet converts it to `Mono.error` so `doFinally` still decrements the gauge.
 
-Ví dụ sử dụng với native async Mongo/Redis:
+Usage example with native async Mongo/Redis:
 
 ~~~java
 Mono<Course> observed = courseObserver.observe(
@@ -537,15 +537,15 @@ Mono<Course> observed = courseObserver.observe(
 );
 ~~~
 
-**courseObserver** là singleton/app-scoped instrument tương ứng operation allowlisted; không khởi tạo Counter/Gauge mới theo từng request. **ReactiveCourseRepository.find** phải thật sự non-blocking hoặc có cách offload đúng; instrumentation **không sửa lời gọi blocking**.
+`courseObserver` is a singleton/app-scoped instrument matching an allowlisted operation; never instantiate new `Counter`/`Gauge` instances per request. `ReactiveCourseRepository.find` must be genuinely non-blocking or properly offloaded; instrumentation **does not fix blocking calls**.
 
-### 8.2. Cần cảnh giác về ý nghĩa của cancel
+### 8.2. Be Careful What Cancel Means
 
-**doFinally(CANCEL)** làm logical in-flight giảm theo Reactor signal, nhưng nếu nó bọc **Mono.fromCallable(syncMongoCall).subscribeOn(boundedElastic)** thì worker có thể vẫn chờ socket, hoặc server query vẫn chạy. Một gauge app-level không thể thay driver-level active commands và server execution metrics.
+`doFinally(CANCEL)` decrements logical in-flight on the Reactor signal, yet if it wraps `Mono.fromCallable(syncMongoCall).subscribeOn(boundedElastic)`, the worker may still wait on a socket or the server query may keep running. An app-level gauge cannot replace driver-level active commands and server execution metrics.
 
-### 8.3. Tránh đếm hai lần
+### 8.3. Avoiding Double Counting
 
-Giả sử:
+Suppose:
 
 ~~~java
 Mono<Course> result = observer.observe(
@@ -554,13 +554,13 @@ Mono<Course> result = observer.observe(
 );
 ~~~
 
-**observer** nằm ngoài retry policy nên một subscription của logical operation được đếm một lần, dù retry thực hiện nhiều subscriptions của nguồn bên trong. Nếu đặt observer **bên trong nguồn được retry**, counter started có thể tăng mỗi attempt — vẫn có thể hợp lý nếu tên metric là **attempts**, nhưng không còn là logical operations.
+`observer` sits outside the retry policy, so one logical operation subscription is counted once even when retries re-subscribe the inner source multiple times. Placing `observer` **inside the retried source** causes `started` to increment per attempt—valid if named `attempts`, but no longer logical operations.
 
-**Không dùng app.db.operations để đại diện đồng thời cho cả logical calls và driver physical attempts**. Định nghĩa riêng để dashboard không tự mâu thuẫn.
+**Never use `app.db.operations` to represent both logical calls and physical driver attempts.** Define them separately so dashboards do not contradict themselves.
 
-### 8.4. Không tạo metric series theo mọi course ID
+### 8.4. Do Not Create Metric Series Per Course ID
 
-Sai:
+Wrong:
 
 ~~~java
 Counter.builder("app.db.reads")
@@ -569,13 +569,13 @@ Counter.builder("app.db.reads")
     .increment();
 ~~~
 
-Một triệu khóa học có thể tạo hàng triệu time series, gây tốn memory ở Java/metric backend và lộ metadata. Thay **courseId** bằng **operation="course_read"** có cardinality thấp; giữ courseId ở trace/log đã sanitize và có quyền truy cập phù hợp, nếu cần.
+One million courses create millions of time series, bloating memory in Java/the metrics backend and leaking metadata. Replace `courseId` with low-cardinality `operation="course_read"`; keep `courseId` in sanitized, access-controlled traces/logs if needed.
 
-## 9. Java Reactor: đếm attempt, timeout và retry ở đúng vị trí
+## 9. Java Reactor: Counting Attempts, Timeouts, and Retries in the Right Place
 
-Nếu dùng Spring WebFlux và Reactor, cần chú ý sự khác nhau giữa **Publisher assembly** và **subscription**. Một câu lệnh MongoDB/Redis có thể chỉ được gửi khi subscribe; **retryWhen** thường resubscribe nguồn khi có lỗi. Đếm đúng tầng là một vấn đề thiết kế.
+When using Spring WebFlux and Reactor, watch the difference between **Publisher assembly** and **subscription**. A MongoDB/Redis command may only dispatch on subscribe; `retryWhen` typically resubscribes the source on error. Counting at the right layer is a design problem.
 
-### 9.1. Một pipeline có logical metric và attempt metric tách biệt
+### 9.1. A Pipeline Separating Logical Metrics and Attempt Metrics
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -620,37 +620,37 @@ public final class ObservedCourseReader {
     }
 
     private boolean isRetryableReadError(Throwable error) {
-        // Minh họa: production phải phân loại theo driver/version.
+        // Illustrative: production must classify per driver/version.
         return error instanceof TransientStorageFailure;
     }
 }
 ~~~
 
-Các kiểu **Course, ReactiveCourseRepository, TransientStorageFailure** là abstractions do ứng dụng định nghĩa. **applicationAttempts** đếm subscription tới lời gọi repository trong phạm vi retry ở đây, còn **applicationRetries** đếm retry decision. Nếu factory có side effects eager hoặc driver tự retry ở dưới, **đó vẫn chưa phải số physical attempts**. Cần driver hooks để đếm physical command attempts. Timeout đặt sau retry áp một deadline cho **logical chain** theo semantics Reactor; phải phối hợp với driver timeout và remaining deadline.
+`Course`, `ReactiveCourseRepository`, and `TransientStorageFailure` are application-defined abstractions. `applicationAttempts` counts subscriptions to the repository call within this retry scope, while `applicationRetries` counts retry decisions. If the factory has eager side effects or the driver retries underneath, **that is still not the physical attempt count**. Driver hooks are required to count physical command attempts. Placing `.timeout` after `.retryWhen` enforces a deadline over the **logical chain** per Reactor semantics; coordinate it with driver timeouts and remaining deadlines.
 
-**Chú ý:** **doBeforeRetry** đếm quyết định chuẩn bị retry, không phải chứng cứ network attempt mới đã được thực thi. Nếu cancel trong backoff, số retries dự định và số attempts thực tế có thể lệch. Vì vậy tên metric và định nghĩa ranh giới phải phản ánh chính xác điều được đo.
+**Note:** `doBeforeRetry` counts decisions preparing to retry, not proof that a new network attempt executed. If canceled during backoff, scheduled retries and actual attempts can diverge. Metric names and boundary definitions must reflect exactly what is measured.
 
-### 9.2. Attempt khác retry event
+### 9.2. Attempt vs. Retry Event
 
-Nếu source được subscribe một lần thành công:
+If the source succeeds on the first subscription:
 
 ~~~text
 applicationAttempts = 1
 applicationRetries  = 0
 ~~~
 
-Nếu lỗi transient sau lần đầu và được thử lại thành công:
+If a transient error happens on the first attempt and the retry succeeds:
 
 ~~~text
 applicationAttempts = 2
 applicationRetries  = 1
 ~~~
 
-Nhưng driver có thể tự retry bên dưới, hoặc một read có nhiều network requests để fetch pages. Không lấy applicationAttempts làm số MongoDB commands thật nếu chưa đo ở driver layer.
+However, the driver may retry underneath, or a single read may issue multiple network requests to fetch pages. Never treat `applicationAttempts` as the true count of MongoDB commands unless measured at the driver layer.
 
-### 9.3. Mono.fromFuture cần được tạo lazy
+### 9.3. `Mono.fromFuture` Must Be Created Lazily
 
-Ví dụ Java async client:
+Java async client example:
 
 ~~~java
 Mono<String> readAsync() {
@@ -660,11 +660,11 @@ Mono<String> readAsync() {
 }
 ~~~
 
-Đây là fragment giả định **redisAsyncCommands** đã được khởi tạo. Tạo future trước Mono.defer có thể **gửi lệnh trước subscription**; instrumentation ngoài chain khi đó không bao phủ toàn bộ thời gian thực hiện. Với **cold reactive API** nhận Publisher, xác minh lệnh thật được gửi ở subscribe hay ngay khi gọi method. **Đừng gọi Future.join()/get()** trên event loop để “đo duration” của future.
+This fragment assumes `redisAsyncCommands` is already initialized. Creating the future outside `Mono.defer` can **dispatch the command before subscription**; instrumentation outside the chain then fails to cover the full execution time. For a **cold reactive API** returning a `Publisher`, verify whether the command dispatches on subscribe or immediately upon method invocation. **Never call `Future.join()`/`get()`** on the event loop just to "measure duration" of a future.
 
-### 9.4. Phân loại lỗi bằng API thực của driver
+### 9.4. Classifying Errors Using Real Driver APIs
 
-Không dùng:
+Do not use:
 
 ~~~java
 boolean retryable(Throwable error) {
@@ -672,36 +672,36 @@ boolean retryable(Throwable error) {
 }
 ~~~
 
-Exception message có thể đổi ngôn ngữ/version, chứa thông tin nhạy cảm hoặc không phản ánh commit outcome. Thay bằng một **error taxonomy layer** dùng exception type/code, operation semantics và idempotency:
+Exception messages can vary by locale/version, expose sensitive details, or fail to indicate commit outcome. Replace with an **error taxonomy layer** using exception types/codes, operation semantics, and idempotency:
 
 ~~~text
-NOT_FOUND         -> không retry
-VALIDATION        -> không retry
-UNAUTHORIZED      -> không retry; điều tra security
-CONFLICT          -> application policy; không mù quáng retry
-POOL_ACQUIRE      -> kiểm tra queue/capacity, retry có giới hạn
-CONNECTION_LOST   -> transient có điều kiện
-DRIVER_TIMEOUT    -> read có thể retry, write cần unknown outcome handling
-SERVER_THROTTLED  -> backoff + budget + hạn mức
+NOT_FOUND         -> do not retry
+VALIDATION        -> do not retry
+UNAUTHORIZED      -> do not retry; investigate security
+CONFLICT          -> application policy; do not blindly retry
+POOL_ACQUIRE      -> check queue/capacity, bounded retry
+CONNECTION_LOST   -> conditionally transient
+DRIVER_TIMEOUT    -> reads may retry, writes need unknown-outcome handling
+SERVER_THROTTLED  -> backoff + budget + quotas
 UNKNOWN_COMMIT    -> reconcile / idempotency key
 ~~~
 
-Không phải mọi **read** đều retry-safe: một read có side effect phụ hoặc không idempotent access logging bên trong cũng cần được xem lại.
+Not every **read** is retry-safe either: a read with side effects or non-idempotent access logging inside also requires review.
 
-## 10. MongoDB Java Driver: command events và connection-pool events
+## 10. MongoDB Java Driver: Command Events and Connection-Pool Events
 
-MongoDB Java Driver cung cấp các hooks theo dõi **commands** và **connection pool**; API cụ thể có thể khác theo driver major version. Chọn driver synchronous hoặc Reactive Streams phù hợp ứng dụng và kiểm tra instrumentation có được đăng ký cho **client thực đang dùng**.
+The MongoDB Java Driver exposes hooks to monitor **commands** and the **connection pool**; exact APIs can vary by driver major version. Pick the synchronous or Reactive Streams driver matching your application and verify instrumentation is registered on the **actual client instance in use**.
 
-### 10.1. Hai loại listener phục vụ hai câu hỏi khác nhau
+### 10.1. Two Listener Types Answer Different Questions
 
-| Hook/nguồn | Dùng để đo | Không dùng để đo |
+| Hook/Source | Use to Measure | Do Not Use to Measure |
 | --- | --- | --- |
-| **CommandListener** | Command started/succeeded/failed, name, duration từ driver event | Số logical HTTP requests |
-| **ConnectionPoolListener** | Connection created/ready/closed/checked-out/checked-in, checkout failure và wait theo events | Thời gian chạy server query |
-| **MongoDB serverStatus/metrics** | Server connections, opcounters, cursors, waits, query behavior theo quyền/config | Callbacks Java nào đã timeout |
-| **Slow query/profiler/explain** | Query plan và command tốn tài nguyên | Toàn bộ load nếu chỉ xem mẫu slow |
+| **CommandListener** | Command started/succeeded/failed, name, duration from driver events | Count of logical HTTP requests |
+| **ConnectionPoolListener** | Connection created/ready/closed/checked-out/checked-in, checkout failures and wait per events | Server query execution time |
+| **MongoDB serverStatus/metrics** | Server connections, opcounters, cursors, waits, query behavior per permissions/config | Which Java callbacks timed out |
+| **Slow query/profiler/explain** | Query plans and expensive commands | Overall load if viewing only slow samples |
 
-Ví dụ wiring tổng quát:
+General wiring example:
 
 ~~~java
 import com.mongodb.ConnectionString;
@@ -718,9 +718,9 @@ MongoClientSettings settings =
         .build();
 ~~~
 
-**mongoUri**, **commandListener** và **poolListener** là các đối tượng được cấu hình trước. Chỉ minh họa cách cài hooks; cần đảm bảo đúng overload và phiên bản driver đang dùng. Không tạo một MongoClient mới cho mỗi HTTP request.
+`mongoUri`, `commandListener`, and `poolListener` are preconfigured objects. This illustrates how hooks are attached; verify exact overloads and your driver version. Never instantiate a new `MongoClient` per HTTP request.
 
-### 10.2. Ví dụ CommandListener đo duration theo loại command
+### 10.2. Example `CommandListener` Measuring Duration by Command Type
 
 ~~~java
 import com.mongodb.event.CommandListener;
@@ -741,7 +741,7 @@ final class MongoCommandMetrics implements CommandListener {
 
     @Override
     public void commandStarted(CommandStartedEvent event) {
-        // Đếm command attempts nếu đúng semantics của hook.
+        // Count command attempts when matching the hook's semantics.
         registry.counter(
             "app.db.command.attempts",
             "db_system", "mongodb",
@@ -784,11 +784,11 @@ final class MongoCommandMetrics implements CommandListener {
 }
 ~~~
 
-**Tính chính xác cần kiểm thử theo driver version:** callback command events có thể bao gồm lệnh phụ/metadata, và retryable write/read có thể tạo thêm command attempt. **getMore** là command riêng cho cursor. Đếm commandStarted không bằng HTTP request count hoặc số documents đã đọc. Không log **event.getCommand()** vì command có thể chứa filters, access tokens, PII, BSON lớn hoặc dữ liệu nhiều tenant. **Timer creation/registration trong callback** phải có tag cardinality thấp và chi phí thấp; tốt hơn có thể cache các meters cho tập command names hữu hạn ở startup.
+**Accuracy must be verified per driver version:** command event callbacks may include auxiliary/metadata commands, and retryable writes/reads may emit extra command attempts. `getMore` is a separate command for cursors. Counting `commandStarted` does not equal HTTP request count or documents read. Never log `event.getCommand()` because commands can hold filters, access tokens, PII, large BSON, or multi-tenant data. **Timer creation/registration inside callbacks** must keep tag cardinality and overhead low; pre-caching meters for the finite command set at startup is even better.
 
-### 10.3. Pool events: đo cả acquire wait, không chỉ connection count
+### 10.3. Pool Events: Measure Acquire Wait, Not Just Connection Counts
 
-Các sự kiện cần quan sát (tên chính xác và khả năng API tùy phiên bản):
+Events to observe (exact names and API availability vary by version):
 
 ~~~text
 connectionPoolCreated/Ready/Closed
@@ -799,45 +799,45 @@ connectionCheckedIn
 connectionCheckOutFailed
 ~~~
 
-Thiết kế metrics:
+Metric design:
 
-- **open connections**: điều chỉnh khi connection thực sự sẵn sàng/đóng, xét trạng thái pools.
-- **checked-out connections**: tăng khi checkout thành công, giảm khi checkin; reset khi pool bị cleared/closed theo semantics.
-- **checkout wait**: thời gian từ bắt đầu xin connection đến checked-out hoặc thất bại; cần correlation phù hợp và tránh memory leak khi checkout không hoàn tất.
-- **pending checkout**: số lượt đang chờ, có thể ước lượng từ checkout started/terminal events nếu thiếu native gauge, nhưng phải cân bằng callbacks và pool reset.
-- **connection churn**: số connections created/closed mỗi phút, tách idle expiry khỏi failures.
-- **per-server pool**: pool có thể tồn tại theo host/node; không gộp sai thành số tổng toàn cluster.
+- **open connections**: adjust when connections actually become ready/close, accounting for pool state.
+- **checked-out connections**: increment on checkout success, decrement on checkin; reset when the pool is cleared/closed per semantics.
+- **checkout wait**: time from checkout start to checked-out or failed; requires proper correlation and leak avoidance if checkout never finishes.
+- **pending checkout**: waiting count, estimable from checkout started/terminal events if native gauges are missing, while carefully balancing callbacks and pool resets.
+- **connection churn**: connections created/closed per minute, separating idle expiry from failures.
+- **per-server pool**: pools may exist per host/node; do not misaggregate into a single cluster-wide number.
 
-**Không dùng listener event counts làm một snapshot pool tuyệt đối nếu đã bỏ lỡ events, listener đăng ký muộn, pool reset hoặc metric bị restart**. Khi có native pool gauges đáng tin, ưu tiên; còn event-derived gauges cần reset/reconciliation đúng.
+**Do not treat listener event counts as an absolute pool snapshot if events were missed, listeners registered late, pools reset, or metrics restarted.** Prefer reliable native pool gauges when available; event-derived gauges need proper reset/reconciliation.
 
-### 10.4. Khi nào nghi Mongo pool bão hòa?
+### 10.4. When to Suspect Mongo Pool Saturation?
 
 ~~~text
 Mongo p95 command duration:       25 ms
 Mongo p95 checkout wait:        500 ms
-Mongo pending checkout:        tăng liên tục
+Mongo pending checkout:        rising continuously
 Mongo checked-out/max:         95-100%
-HTTP p99:                      tăng
+HTTP p99:                      rising
 ~~~
 
-Khả năng cao vấn đề nằm ở connection pool contention, quá nhiều concurrency, cursor/transaction lâu hoặc pool sizing — **không tự kết luận query không có index**. Ngược lại, nếu checkout 2 ms nhưng command 3 s, hãy xem query plan/index, aggregation cardinality, disk I/O, lock, shard hot spots và server load.
+The issue is very likely connection pool contention, excessive concurrency, long-lived cursors/transactions, or pool sizing—**do not jump to "missing index"**. Conversely, if checkout takes 2 ms while commands take 3 s, examine query plans/indexes, aggregation cardinality, disk I/O, locks, shard hot spots, and server load.
 
-### 10.5. MongoDB đặc điểm cần thêm dashboard
+### 10.5. MongoDB-Specific Dashboard Additions
 
-- **getMore/cursor**: batch size, số active cursors, cursor lifetime và số getMore mỗi logical query.
-- **Transaction**: duration, retries/commit unknown outcome và checked-out duration.
-- **Server selection**: topology/failover, lỗi chọn host, latency tới primary/secondary.
-- **Write concern/read concern**: thay đổi consistency requirement có thể làm command latency khác.
-- **Sharded cluster**: đo per-router/per-shard khi hợp lý, tránh chỉ nhìn một average.
-- **Slow commands**: xem query shape đã redacted, explain plan, index usage và scanned/returned ratio.
+- **getMore/cursors**: batch size, active cursors, cursor lifetime, and `getMore` count per logical query.
+- **Transactions**: duration, retries/unknown commit outcomes, and checked-out hold time.
+- **Server selection**: topology/failover, host selection errors, latency to primary/secondaries.
+- **Write concern/read concern**: changes in consistency requirements alter command latency.
+- **Sharded clusters**: measure per-router/per-shard where sensible rather than relying on one average.
+- **Slow commands**: inspect redacted query shapes, explain plans, index usage, and scanned/returned ratios.
 
-## 11. Redis: một connection có thể mang rất nhiều lệnh
+## 11. Redis: One Connection Can Carry Many Commands
 
-**Redis** có hai cách triển khai Java phổ biến: **Jedis** với nhiều API synchronous và **Lettuce** hỗ trợ sync/async/reactive interfaces. Cùng là Redis, việc đo connections phải phản ánh client implementation.
+**Redis** has two common Java implementations: **Jedis** with largely synchronous APIs and **Lettuce** supporting sync/async/reactive interfaces. Even for the same Redis server, connection measurement must match the client implementation.
 
-### 11.1. Lettuce multiplexing/pipelining
+### 11.1. Lettuce Multiplexing/Pipelining
 
-Một **StatefulRedisConnection** của Lettuce có thể phối hợp nhiều commands mà không mượn một socket riêng cho mỗi GET. Ví dụ:
+A Lettuce `StatefulRedisConnection` can coordinate many commands without borrowing a dedicated socket per `GET`. For example:
 
 ~~~text
 Open Redis connections:        2
@@ -846,24 +846,24 @@ Command latency p99:         900 ms
 Timeouts/s:                  60
 ~~~
 
-Hai connections không chứng minh Redis client ít tải. Phải đo **command pending/queue depth, command throughput, latency percentiles, timeouts và reconnect**. Đừng áp công thức “active connections ≈ active requests” của blocking JDBC pool cho một async Redis transport có multiplexing.
+Two connections do not prove the Redis client is lightly loaded. Measure **pending commands/queue depth, command throughput, latency percentiles, timeouts, and reconnects**. Do not apply the `"active connections ≈ active requests"` intuition of a blocking JDBC pool to a multiplexed async Redis transport.
 
-### 11.2. Lettuce metrics theo phiên bản
+### 11.2. Lettuce Metrics by Version
 
-Lettuce có cơ chế command latency collection/metrics và ClientResources integration tùy version. Khi triển khai, kiểm tra:
+Lettuce provides command latency collection/metrics and `ClientResources` integration depending on version. When configuring, verify:
 
-- Có bật command latency collector không, độ phân giải và overhead?
-- Metrics được xuất theo command type/node hay đang bị trộn?
-- Có đo queue/pending commands riêng không?
-- Có timeout của client, latency trên socket và reconnect counters không?
-- Auto-reconnect có làm lệnh tồn đọng/đợi lâu hơn deadline logic không?
-- Tác vụ callback/JSON decoding có chặn Netty event loop của client không?
+- Is the command latency collector enabled, at what resolution and overhead?
+- Are metrics broken down by command type/node or aggregated together?
+- Are queue/pending commands measured separately?
+- Are client timeouts, socket latencies, and reconnect counters captured?
+- Does auto-reconnect cause queued commands to linger past logical deadlines?
+- Are callbacks/JSON decoding blocking the client's Netty event loop?
 
-**Async RedisFuture hoàn thành không có nghĩa cùng một Redis connection đã idle**, vì các commands khác có thể đang in-flight. Không dùng **Future.join()** trên event loop để tính duration: như vậy tự tạo blocking và làm phép đo sai.
+**An async `RedisFuture` completing does not mean that Redis connection is now idle**, because other commands may still be in flight. Never call `Future.join()` on the event loop to time a future: that creates blocking and invalidates the measurement.
 
-### 11.3. Jedis pool
+### 11.3. Jedis Pool
 
-Với Jedis dùng connection pool, nên lấy các chỉ số từ underlying pool abstraction:
+With Jedis using a connection pool, read metrics from the underlying pool abstraction:
 
 ~~~text
 maxTotal
@@ -875,75 +875,75 @@ borrow timeout/failure
 returned/destroyed objects
 ~~~
 
-Tên accessor và integration khác theo Jedis/Commons Pool version. Một **Jedis connection được mượn** cho lời gọi blocking thường có semantics khác Lettuce async commands multiplexed. Nếu ứng dụng tạo Jedis client trực tiếp theo mỗi request, xem thêm **TCP churn**, handshake và số connections trên Redis server.
+Exact accessor names and integrations vary by Jedis/Commons Pool version. A **borrowed Jedis connection** for a blocking call differs semantically from multiplexed Lettuce async commands. If the application creates Jedis clients directly per request, watch **TCP churn**, handshakes, and connection counts on the Redis server.
 
-### 11.4. Redis server-side INFO và slow operations
+### 11.4. Redis Server-Side `INFO` and Slow Operations
 
-Công cụ quan sát Redis theo quyền/cấu hình:
+Redis observability tools per permissions/config:
 
 ~~~text
 INFO clients        connected_clients, blocked_clients, ...
 INFO stats          instantaneous_ops_per_sec, rejected_connections, ...
 INFO memory         used_memory, evictions, ...
-INFO commandstats   calls và thời gian theo lệnh
-SLOWLOG GET         các command vượt ngưỡng slowlog
-LATENCY LATEST      các latency spikes được theo dõi
+INFO commandstats   calls and time per command
+SLOWLOG GET         commands exceeding slowlog threshold
+LATENCY LATEST      tracked latency spikes
 ~~~
 
-Các tên fields/chỉ số có thể khác theo Redis version. **blocked_clients** trên Redis server thường chỉ những clients đang chờ **blocking Redis commands** như BLPOP/XREAD BLOCK theo semantics, **không phải số Java threads đang block do GET**. **SLOWLOG** chủ yếu đo thời gian thực thi lệnh trên server theo ngưỡng cấu hình, không trực tiếp bao gồm toàn bộ network time/pool queue/client serialization.
+Field/metric names may vary by Redis version. `blocked_clients` on the Redis server typically counts clients waiting on **blocking Redis commands** like `BLPOP`/`XREAD BLOCK` per Redis semantics—**not Java threads blocked on `GET`**. `SLOWLOG` primarily measures server-side command execution exceeding the configured threshold and directly excludes network transit, pool queuing, and client serialization.
 
-**Tránh dùng Redis MONITOR trong production như một metric source liên tục**: nó có overhead lớn và có thể lộ commands/keys/values. Sử dụng INFO, metrics collectors và sampling có kiểm soát thay thế.
+**Avoid running Redis `MONITOR` in production as a continuous metric source**: it incurs heavy overhead and can expose commands/keys/values. Use `INFO`, metrics collectors, and controlled sampling instead.
 
-### 11.5. Redis Cluster: node-level và hot keys
+### 11.5. Redis Cluster: Node-Level Metrics and Hot Keys
 
-Nếu chỉ có average Redis latency toàn cluster, một hash slot hoặc node quá tải có thể bị che. Xem:
+Showing only cluster-wide average Redis latency can hide an overloaded hash slot or node. Inspect:
 
-- Latency/timeout per node và command type (khống chế cardinality).
-- MOVED/ASK redirects, topology refresh/reconnect khi liên quan.
-- Hot keys, payload size, Lua script duration, transaction/pipeline queue.
-- Memory pressure, eviction, persistence/failover events.
-- Retry amplification khi cluster chuyển vai hoặc network chập chờn.
+- Latency/timeouts per node and command type (keeping cardinality bounded).
+- `MOVED`/`ASK` redirects, topology refreshes/reconnects where relevant.
+- Hot keys, payload sizes, Lua script durations, transaction/pipeline queues.
+- Memory pressure, evictions, persistence/failover events.
+- Retry amplification during cluster role changes or network flaps.
 
-Không lưu Redis key raw vào metric label. Với multi-tenant keyspace, quan sát per-tenant usage cần cơ chế bảo vệ cardinality và quyền dữ liệu.
+Never store raw Redis keys in metric labels. In multi-tenant keyspaces, per-tenant observability requires cardinality protection and data-access governance.
 
-## 12. Cassandra Java Driver: đo theo node, streams và trang dữ liệu
+## 12. Cassandra Java Driver: Measuring Per Node, Streams, and Data Pages
 
-Trong Cassandra Java Driver 4.x, một **CqlSession** là entrypoint quản lý kết nối tới nhiều nodes. Mỗi connection có thể gửi nhiều concurrent CQL requests bằng protocol stream IDs. Vì vậy:
+In Cassandra Java Driver 4.x, a `CqlSession` is the entrypoint managing connections to multiple nodes. Each connection can send many concurrent CQL requests using protocol stream IDs. Therefore:
 
 ~~~text
-open connections per node       không bằng in-flight CQL requests
-client request started          có thể tạo thêm speculative execution
-executeAsync first page         chưa phải toàn bộ rows của query
-timeout at client               không xác nhận write chưa thành công
+open connections per node       does not equal in-flight CQL requests
+client request started          may spawn extra speculative executions
+executeAsync first page         is not all rows of the query
+timeout at client               does not confirm the write failed
 ~~~
 
-### 12.1. Các lớp metric cần phân biệt
+### 12.1. Metric Layers to Distinguish
 
-| Lớp | Quan sát | Ý nghĩa |
+| Layer | What to Observe | Meaning |
 | --- | --- | --- |
-| **Session/topology** | connected/available nodes, node status | Khả năng chọn coordinator |
-| **Pool per node** | open connections, available request slots/streams, in-flight | Năng lực thực thi song song theo host |
-| **CQL request** | started/completed, p95/p99, client timeout | Request logic ở driver |
-| **Retries/speculative execution** | attempts, retries by reason, speculative attempts | Load phát sinh thêm |
-| **Paging** | first-page latency, next-page fetches, page size | Thực tế đọc bao nhiêu trang |
-| **Server** | read/write latency, dropped messages, pending tasks, compactions | Nút thắt server |
-| **Query/data model** | partition hotness, tombstones, coordinator timeouts | Cost/query path sai |
+| **Session/topology** | connected/available nodes, node status | Ability to select coordinators |
+| **Pool per node** | open connections, available request slots/streams, in-flight | Parallel execution capacity per host |
+| **CQL request** | started/completed, p95/p99, client timeouts | Logical request at the driver |
+| **Retries/speculative execution** | attempts, retries by reason, speculative attempts | Additional generated load |
+| **Paging** | first-page latency, next-page fetches, page size | How many pages are actually read |
+| **Server** | read/write latency, dropped messages, pending tasks, compactions | Server bottlenecks |
+| **Query/data model** | partition hotness, tombstones, coordinator timeouts | Bad query cost/path |
 
-**Tên native metrics và cách bật** phụ thuộc driver 4.x version, metric provider được đăng ký (Micrometer/Dropwizard/JMX tùy tích hợp) và cấu hình. Không sao chép nguyên một tên metric từ phiên bản khác rồi mặc định tồn tại.
+**Native metric names and enablement** depend on the driver 4.x version, registered metric provider (Micrometer/Dropwizard/JMX depending on integration), and configuration. Never copy a metric name from another version and assume it exists.
 
-### 12.2. Phân biệt client timeout và server timeout
+### 12.2. Distinguishing Client Timeouts from Server Timeouts
 
-Một request có thể:
+A request may:
 
-- Bị **client request timeout** do thời gian tổng vượt driver deadline.
-- Nhận **read timeout** hoặc **write timeout** từ coordinator Cassandra.
-- Bị **overloaded/unavailable** khi replica/coordinator không đáp ứng consistency requirement.
-- Trễ vì **pool request queue** hoặc **throttling/limiter** ở client.
-- Thất bại ở một attempt, rồi driver retry sang coordinator khác.
+- Hit a **client request timeout** when total elapsed time exceeds the driver deadline.
+- Receive a **read timeout** or **write timeout** from the Cassandra coordinator.
+- Fail with **overloaded/unavailable** when replicas/coordinator cannot satisfy the consistency requirement.
+- Stall in a **pool request queue** or client **throttling/limiter**.
+- Fail on one attempt, after which the driver retries another coordinator.
 
-Những trường hợp này cần error_kind riêng. Với **write timeout**, dữ liệu có thể đã đến một số replicas hoặc đã được thực hiện ở mức nào đó; retry tùy theo idempotence/consistency và driver retry policy, không coi timeout là một rollback toàn cluster.
+Each case needs its own `error_kind`. On a **write timeout**, data may already have reached some replicas or been applied to some extent; whether to retry depends on idempotency/consistency and driver retry policy—never treat a timeout as a cluster-wide rollback.
 
-### 12.3. Paging và đo độ trễ theo từng trang
+### 12.3. Paging and Measuring Per-Page Latency
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -967,38 +967,38 @@ public Mono<AsyncResultSet> readFirstPage(
 }
 ~~~
 
-Đây là **method fragment** giả định bảng/partition phù hợp, session khởi tạo sẵn và tenant đã được authorize. **First-page latency** không bằng thời gian hoàn tất quét toàn bộ dataset. Nếu application tiếp tục gọi **AsyncResultSet.fetchNextPage()**, hãy đo **page count, bytes, fetch latency, cancellation, pending pages**. Một report chỉ đo executeAsync rồi báo “query 20 ms” trong khi export đọc 1.000 pages suốt 60 giây là sai phạm vi.
+This is a **method fragment** assuming a suitable table/partition, initialized session, and already-authorized tenant. **First-page latency** is not the time to scan the entire dataset. If the application continues calling `AsyncResultSet.fetchNextPage()`, measure **page count, bytes, fetch latency, cancellations, and pending pages**. Reporting `"query 20 ms"` by timing only `executeAsync` while an export reads 1,000 pages over 60 seconds misrepresents the scope.
 
-### 12.4. Speculative execution ảnh hưởng tải thực
+### 12.4. Speculative Execution Impacts Actual Load
 
-Một số Cassandra driver configurations có thể thử gửi request tới coordinator khác khi lần đầu chậm nhằm giảm tail latency. Tính năng này **khác retry sau lỗi** và có thể tạo nhiều physical attempts đồng thời. Cần đo:
+Some Cassandra driver configurations can dispatch the request to another coordinator when the first is slow in order to curb tail latency. This feature **differs from retrying after an error** and can produce multiple concurrent physical attempts. Measure:
 
 - Logical CQL request count.
-- Retry attempts do lỗi và speculative execution attempts do chậm.
-- Per-node in-flight/timeout/latency.
-- Ảnh hưởng lên capacity và hot partitions.
+- Retry attempts from errors and speculative execution attempts from slowness.
+- Per-node in-flight/timeouts/latency.
+- Impact on capacity and hot partitions.
 
-Không bật speculative execution bừa bãi cho write không idempotent hoặc các thao tác không phù hợp. Kiểm tra chính xác driver behavior theo policy/statement idempotence và benchmark toàn cluster.
+Do not enable speculative execution indiscriminately for non-idempotent writes or unsuitable operations. Verify exact driver behavior against policy/statement idempotence and benchmark cluster-wide impact.
 
-### 12.5. Server-side Cassandra metrics
+### 12.5. Server-Side Cassandra Metrics
 
-Nguồn dữ liệu có thể là driver metrics, JMX/Prometheus exporter, hệ quản trị cluster hoặc công cụ chẩn đoán theo quyền:
+Data sources include driver metrics, JMX/Prometheus exporters, cluster management tools, or authorized diagnostics:
 
 ~~~text
 Client CQL request latency p95/p99
 Coordinator read/write latency
 Pending tasks / dropped messages
 Compaction backlog, disk I/O, GC
-Tombstones và large partitions
+Tombstones and large partitions
 Connection errors / node unavailability
 Consistency-related timeouts
 ~~~
 
-**Client latency và coordinator/server latency có thể khác rất nhiều** vì pool wait, network, driver scheduling, serialization và paging. Đừng gộp một p99 theo nhiều loại CQL có chi phí rất khác nhau; phân theo các **query shapes allowlisted**, không theo full CQL string có biến tenant/user.
+**Client latency and coordinator/server latency can differ widely** due to pool waits, networking, driver scheduling, serialization, and paging. Never combine vastly different CQL query costs into one p99; group by **allowlisted query shapes**, never full CQL strings carrying tenant/user variables.
 
-## 13. Neo4j Java Driver: pool acquisition và query/transaction lifetime
+## 13. Neo4j Java Driver: Pool Acquisition and Query/Transaction Lifetime
 
-Neo4j cho phép truy vấn graph, nơi query time có thể bị chi phối bởi traversal depth, fan-out, cardinality và transaction lifecycle. Cần tách:
+Neo4j executes graph queries where query time can be dominated by traversal depth, fan-out, cardinality, and transaction lifecycle. Separate:
 
 ~~~text
 Driver connection acquisition
@@ -1009,25 +1009,25 @@ Driver connection acquisition
   -> session/transaction cleanup
 ~~~
 
-Một Cypher query có thể trả first record nhanh nhưng **toàn bộ result streaming** kéo dài, làm connection/transaction tiếp tục bị giữ theo semantics driver. Chỉ đo thời gian method **run()** có thể bỏ sót phần tiêu thụ result.
+A Cypher query can return its first record quickly while **full result streaming** drags on, keeping the connection/transaction held per driver semantics. Timing only `run()` can miss the result-consumption phase.
 
-### 13.1. Các chỉ số quan trọng
+### 13.1. Key Indicators
 
-| Metric | Cần nêu ranh giới |
+| Metric | Boundary to Clarify |
 | --- | --- |
-| **Pool acquired/in-use** | Connection đang được mượn theo Neo4j driver |
-| **Pool acquisition wait** | Chờ tìm connection phù hợp với server/role |
+| **Pool acquired/in-use** | Connections currently borrowed per Neo4j driver |
+| **Pool acquisition wait** | Waiting for a connection matching target server/role |
 | **Connection creation/failure** | Network/auth/TLS/routing issues |
-| **Session active** | Sessions đang mở (không tự bằng socket count) |
-| **Transaction active/duration** | Từ bắt đầu tới commit/rollback/close |
-| **Cypher run latency** | Gửi query tới lúc có kết quả ban đầu theo API |
-| **Result consumption duration** | Từ kết quả đầu tới tiêu thụ hoàn tất |
-| **Retries/transient failures** | Driver-managed transaction retries và attempts |
-| **Timeout/cancel/rollback** | Kết quả logic và trạng thái transaction |
+| **Session active** | Open sessions (does not automatically equal socket count) |
+| **Transaction active/duration** | From start through commit/rollback/close |
+| **Cypher run latency** | Sending query until initial result per API |
+| **Result consumption duration** | From initial result until fully consumed |
+| **Retries/transient failures** | Driver-managed transaction retries and attempts |
+| **Timeout/cancel/rollback** | Logical outcome and transaction state |
 
-**Neo4j Java Driver có metrics/config API phụ thuộc major version.** Kiểm tra options và integration do bản driver đang dùng hỗ trợ; không giả định một API tên **driver.metrics()** tồn tại trên mọi phiên bản.
+**The Neo4j Java Driver's metrics/config API varies by major version.** Verify options and integrations supported by your driver version; do not assume a `driver.metrics()` API exists in every release.
 
-### 13.2. Ví dụ sync transaction: cần đo cả scope
+### 13.2. Synchronous Transaction Example: Measure the Full Scope
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -1066,47 +1066,47 @@ public final class GraphCourseLookup {
 }
 ~~~
 
-**Đây là synchronous Neo4j API.** Timer bao gồm thời gian tạo session, acquisition, transaction execution, lấy single result và cleanup trong code scope; kết quả null/not-found và exception handling cần thiết kế theo contract thực tế. **Tenant phải được authorize từ security boundary** trước khi gọi adapter. Trong WebFlux event loop, sync API phải được offload hoặc dùng native reactive/async API tương ứng.
+**This uses the synchronous Neo4j API.** The timer spans session creation, acquisition, transaction execution, retrieving the single result, and cleanup within the code scope; null/not-found results and exception handling must match your real contract. **Tenant authorization must occur at the security boundary** before calling the adapter. On a WebFlux event loop, offload sync APIs or use the corresponding native reactive/async API.
 
-### 13.3. Phân biệt retry của managed transaction
+### 13.3. Distinguishing Managed Transaction Retries
 
-Neo4j managed transaction functions có thể được driver chạy lại khi gặp transient errors theo policy. Nếu callback chứa side effect bên ngoài Neo4j (gửi email, Redis INCR, publish event), callback có thể thực hiện nhiều lần. Metrics nên đếm:
+Neo4j managed transaction functions can be re-executed by the driver on transient errors per policy. If the callback has side effects outside Neo4j (sending email, Redis `INCR`, publishing events), those side effects can execute multiple times. Metrics should count:
 
-- Logical application transaction.
-- Driver transaction attempts (khi instrumentation hỗ trợ).
-- Retry reason và attempt duration.
-- Commit/rollback outcome.
+- Logical application transactions.
+- Driver transaction attempts (when supported by instrumentation).
+- Retry reasons and attempt durations.
+- Commit/rollback outcomes.
 
-Giữ callback transaction idempotent cho các side effects được phép hoặc chuyển external effects sang outbox/saga. **Một transaction timeout không chứng minh những external side effects trước đó chưa xảy ra.**
+Keep transaction callbacks idempotent for permitted side effects or move external effects to an outbox/saga. **A transaction timeout does not prove prior external side effects did not occur.**
 
-### 13.4. Khi pool thấp nhưng graph query chậm
+### 13.4. When Pool Usage Is Low Yet Graph Queries Are Slow
 
-Nếu acquisition wait thấp, open connections ổn định nhưng graph p99 rất cao, xem:
+If acquisition wait is low and open connections are stable while graph p99 is very high, check:
 
-- Cypher **EXPLAIN/PROFILE** trên dữ liệu thử/production có kiểm soát.
-- Index/constraints theo node lookup.
-- Traversal depth, variable-length paths, cartesian products, fan-out.
-- Result cardinality/streaming và transaction lifetime.
-- CPU, heap/page cache, disk I/O và cluster leader routing.
+- Cypher `EXPLAIN`/`PROFILE` on test data or safely in production.
+- Indexes/constraints on starting node lookups.
+- Traversal depth, variable-length paths, Cartesian products, fan-out.
+- Result cardinality/streaming and transaction lifetimes.
+- CPU, heap/page cache, disk I/O, and cluster leader routing.
 
-Không mở rộng pool vô hạn để chữa query tự tạo hàng triệu paths.
+Do not scale the pool endlessly to fix a query generating millions of paths.
 
-## 14. Các kho khác: cùng metric contract, khác source
+## 14. Other Stores: Same Metric Contract, Different Sources
 
-Module tập trung MongoDB, Redis, Cassandra và Neo4j, nhưng các tích hợp NoSQL khác có cấu trúc tương tự:
+The module focuses on MongoDB, Redis, Cassandra, and Neo4j, yet other NoSQL integrations follow the same structure:
 
-| Hệ | Quan sát quan trọng | Điểm khác biệt |
+| Store | Important Observations | Key Differences |
 | --- | --- | --- |
-| **DynamoDB AsyncClient** | SDK API latency, retry count, throttling, HTTP connection pools, capacity | Service-managed capacity/throttling, không quan sát pool server |
-| **Elasticsearch/OpenSearch** | Client HTTP pool, in-flight searches, 429/rejections, search latency, shards, refresh lag | Query cost, search thread pools, aggregations, pagination |
-| **MongoDB Atlas/managed** | Client pool + service metrics + server-side profiling khi được cấp | Quyền metrics server và tên chỉ số có thể phụ thuộc provider |
-| **Redis managed** | Client-side command metrics, service CPU/memory/connections, evictions | Một số INFO/slowlog quyền bị giới hạn |
+| **DynamoDB AsyncClient** | SDK API latency, retry counts, throttling, HTTP connection pools, capacity | Service-managed capacity/throttling; no server pool visibility |
+| **Elasticsearch/OpenSearch** | HTTP client pool, in-flight searches, 429/rejections, search latency, shards, refresh lag | Query cost, search thread pools, aggregations, pagination |
+| **MongoDB Atlas/managed** | Client pool + service metrics + server-side profiling when permitted | Server metric access and exact names vary by provider |
+| **Managed Redis** | Client-side command metrics, service CPU/memory/connections, evictions | Some `INFO`/`SLOWLOG` privileges may be restricted |
 
-**Nếu không có quyền xem server metrics**, đừng bịa số pool/server utilization từ latency của client. Ghi rõ **observability gap** và bổ sung client-side signals, cloud provider metrics hoặc request instrumentation phù hợp.
+**If you lack access to server metrics**, never fabricate pool/server utilization numbers from client latency. Document the **observability gap** and supplement with client-side signals, cloud provider metrics, or request instrumentation.
 
-## 15. Tracing: tách acquire, execute và retry trong một trace
+## 15. Tracing: Separating Acquire, Execute, and Retry in One Trace
 
-Metrics cho biết **có vấn đề ở đâu trên diện rộng**; traces giúp đi theo **một request mẫu**:
+Metrics show **broadly where problems exist**; traces walk through **one sample request**:
 
 ~~~text
 HTTP GET /courses/{id}                 1.6 s
@@ -1121,44 +1121,44 @@ HTTP GET /courses/{id}                 1.6 s
   response.encode                       15 ms
 ~~~
 
-Đây là **minh họa**; các durations không cần cộng thành đúng HTTP duration vì có thể có operations chồng lấp, span gaps và thời gian chờ/callback. Trace cho thấy lỗi có thể là **Redis timeout cộng Mongo pool wait và backoff**, không phải Mongo query chạy 900 ms.
+This is **illustrative**; durations do not have to sum exactly to the HTTP duration because of overlapping operations, span gaps, and scheduling/callbacks. The trace reveals the slowdown came from **a Redis timeout plus Mongo pool wait and backoff**, not a 900 ms Mongo query.
 
-### 15.1. Gắn thuộc tính tracing theo semantic conventions
+### 15.1. Attaching Tracing Attributes per Semantic Conventions
 
-Khi dùng OpenTelemetry (phiên bản semantic conventions phụ thuộc instrumentation), các attributes có thể gồm:
+When using OpenTelemetry (semantic convention versions depend on instrumentation), attributes may include:
 
 ~~~text
 service.name
-db.system.name             (hoặc tên tương ứng theo semantic version)
+db.system.name             (or equivalent per semantic version)
 db.operation.name
 db.namespace
-server.address             (có kiểm soát)
+server.address             (controlled)
 error.type
-retry.attempt              (chỉ trong span/log, không thành metric label)
+retry.attempt              (in spans/logs only, not as a metric label)
 timeout.stage
-trace_id / span_id         (trong context/log liên kết)
+trace_id / span_id         (in context/correlated logs)
 ~~~
 
-Không khẳng định mọi driver tự phát đúng tập attributes. Các conventions và built-in instrumentation có thể thay đổi theo phiên bản. Dùng **Micrometer Observation/OpenTelemetry bridge** hoặc javaagent theo stack đang sử dụng, đảm bảo không instrument trùng một operation rồi đếm latency hai lần.
+Do not assume every driver natively emits the exact same attribute set. Conventions and built-in instrumentation evolve across versions. Use **Micrometer Observation/OpenTelemetry bridge** or the Java agent matching your stack, ensuring you do not double-instrument one operation and count latency twice.
 
-### 15.2. Không ghi raw query/command payload
+### 15.2. Never Record Raw Query/Command Payloads
 
-Một Mongo command có thể chứa email/tenantId; Redis key có thể để lộ user/session; Cypher parameters có thể chứa dữ liệu tài khoản. Trong traces/logs:
+A Mongo command can contain emails/`tenantId`; a Redis key can leak users/sessions; Cypher parameters can hold account data. In traces/logs:
 
-- Ghi **query shape/name** đã allowlist: read_course_by_id, courses_by_tenant.
-- Có thể ghi **parameter count/size bucket** thay vì raw values.
-- Mask/redact secrets, access tokens, user email, full document, PII.
-- Hạn chế sampling/log volume và quyền xem traces.
-- Không đưa **traceId/spanId/requestId** vào metric labels có cardinality cao.
-- Nếu buộc log tenant để điều tra, dùng hashed/pseudonymized ID theo chính sách quyền.
+- Record allowlisted **query shape/name**: `read_course_by_id`, `courses_by_tenant`.
+- Optionally record **parameter count/size buckets** instead of raw values.
+- Mask/redact secrets, access tokens, user emails, full documents, and PII.
+- Restrict sampling/log volume and trace viewing permissions.
+- Never put `traceId`/`spanId`/`requestId` into high-cardinality metric labels.
+- If logging tenant for investigation is unavoidable, use policy-compliant hashed/pseudonymized IDs.
 
-### 15.3. Asynchronous spans và propagation
+### 15.3. Asynchronous Spans and Propagation
 
-Trong Reactor/CompletableFuture, method có thể trả về trước khi I/O hoàn tất. Nếu tạo span rồi đóng ngay lúc trả **Mono**, duration sẽ đo **assembly** thay vì execution. Cần tạo/đóng span theo **subscription và terminal signal**, truyền context đúng qua scheduler, driver callbacks và cancellation. Dùng instrumentation có hỗ trợ async khi khả thi; với custom spans phải test no-leak và double-close.
+In Reactor/`CompletableFuture`, a method can return before I/O completes. Creating a span and closing it immediately when returning a `Mono` measures **assembly** rather than execution. Open and close spans around **subscription and terminal signals**, propagating context across schedulers, driver callbacks, and cancellation. Use async-aware instrumentation when possible; for custom spans, test for no leaks and no double-closes.
 
-### 15.4. Logs phải nêu rõ outcome
+### 15.4. Logs Must State Outcomes Clearly
 
-Một structured log:
+A structured log:
 
 ~~~json
 {
@@ -1174,11 +1174,11 @@ Một structured log:
 }
 ~~~
 
-Nội dung minh họa. TraceId thường là identifier ngẫu nhiên kỹ thuật và có thể được giữ trong hệ log có kiểm soát; ví dụ dùng chuỗi giả để tránh nhầm với một trace thực. Đừng log raw credentials, business IDs hoặc payload. Phân biệt **outcome của attempt** với **outcome cuối của logical request**.
+Illustrative content. `TraceId` is typically a random technical identifier kept in controlled log stores; the example uses a placeholder string to avoid confusion with a real trace. Never log raw credentials, business IDs, or payloads. Distinguish **attempt outcome** from **final logical request outcome**.
 
-## 16. Spring Boot Actuator và Prometheus: xuất số đo có kiểm soát
+## 16. Spring Boot Actuator and Prometheus: Controlled Metric Export
 
-Trong một ứng dụng Spring Boot dùng Micrometer, tùy phiên bản/dependencies, Actuator và Prometheus registry có thể xuất các meters Java đã đăng ký. Một cấu hình minh họa:
+In a Spring Boot application using Micrometer, depending on versions/dependencies, Actuator and Prometheus registries can expose registered Java meters. Illustrative configuration:
 
 ~~~yaml
 management:
@@ -1194,36 +1194,36 @@ management:
         app.db.pool.acquire.duration: true
 ~~~
 
-Đây là **cấu hình tham khảo**, cần xác minh property names, registry, exporter và permission với Spring Boot/Micrometer version của dự án. Histograms cần được bật cho những timer phù hợp; nếu chỉ xuất **count/sum** mà không có bucket, không thể áp trực tiếp **histogram_quantile** trên bucket không tồn tại.
+This is a **reference configuration**; verify property names, registries, exporters, and permissions against your project's Spring Boot/Micrometer version. Histograms must be enabled for relevant timers; if only `count`/`sum` are exported without buckets, `histogram_quantile` cannot be computed over non-existent buckets.
 
-### 16.1. Bảo vệ metrics endpoint
+### 16.1. Securing the Metrics Endpoint
 
-Endpoint metrics có thể tiết lộ topology, service versions, hostnames, database pool names và tình trạng sự cố. Không mở **/actuator/prometheus** công khai trên Internet chỉ để tiện scrape. Cần:
+Metrics endpoints can reveal topology, service versions, hostnames, database pool names, and incident status. Never expose `/actuator/prometheus` publicly on the Internet just for convenient scraping. Enforce:
 
-- Network policy/ingress ACL/mTLS hoặc authentication phù hợp môi trường.
-- Chỉ expose những Actuator endpoints cần thiết.
-- Không xuất secrets trong tags/description/custom metrics.
-- Giới hạn scrape interval và retention phù hợp.
-- Kiểm tra số time series, heap usage và exporter overhead.
-- Xác nhận metrics xuất đúng từ **mọi application instances**, không chỉ một pod.
+- Network policies/ingress ACLs/mTLS or authentication suitable for the environment.
+- Exposing only needed Actuator endpoints.
+- Keeping secrets out of tags/descriptions/custom metrics.
+- Sensible scrape intervals and retention.
+- Monitoring time-series counts, heap usage, and exporter overhead.
+- Verifying metrics are exported from **all application instances**, not just one Pod.
 
-### 16.2. Phân biệt rate, increase và gauge
+### 16.2. Distinguishing `rate`, `increase`, and `gauge`
 
-Với counter **app_db_operations_total**:
+For the `app_db_operations_total` counter:
 
 ~~~promql
 sum(rate(app_db_operations_total[5m]))
 ~~~
 
-Đây là tốc độ logical DB operations/giây tính từ các counters, theo khoảng 5 phút. **rate** thường được dùng khi instance restart làm counter reset; không lấy số counter hiện tại để gọi là requests per minute.
+This gives logical DB operations/second computed from counters over a 5-minute window. `rate` handles counter resets on instance restarts; never read a raw counter value and call it requests per minute.
 
-Để đếm số logical operations trong khoảng:
+To count logical operations within a window:
 
 ~~~promql
 sum(increase(app_db_operations_total[5m]))
 ~~~
 
-Để xem current in-flight theo service và database:
+To view current in-flight counts by service and datastore:
 
 ~~~promql
 sum by (service, db_system) (
@@ -1231,11 +1231,11 @@ sum by (service, db_system) (
 )
 ~~~
 
-Đây là **PromQL minh họa dựa trên tên metric chuẩn hóa ở bài**. Tên/labels được Prometheus client thực sự xuất có thể khác tùy phiên bản/registry, và labels như service chỉ xuất hiện khi đã được cấu hình common tags.
+These are **illustrative PromQL queries based on the lesson's standardized names**. Actual exported Prometheus names/labels depend on library/registry versions, and labels like `service` appear only when configured as common tags.
 
-### 16.3. p95/p99 logical DB latency
+### 16.3. p95/p99 Logical DB Latency
 
-Với histogram buckets đã được bật:
+With histogram buckets enabled:
 
 ~~~promql
 histogram_quantile(
@@ -1246,13 +1246,13 @@ histogram_quantile(
 )
 ~~~
 
-Đối với p99 thay **0.95** bằng **0.99**. Khi nhiều instances, phải cộng theo **le + labels phân nhóm**, không trung bình cộng các p95 từ từng pod — trung bình của percentiles không bằng percentile của phân phối gộp.
+For p99, replace `0.95` with `0.99`. Across multiple instances, aggregate by `le` + grouping labels rather than averaging per-Pod p95 values—the mean of percentiles does not equal the percentile of the combined distribution.
 
-**Timer của bài đo logical operation duration**, nên nó có thể bao gồm pool wait, driver command, retry và backoff. Để tách nguyên nhân, cần các histogram khác cho **acquire duration** và **command duration**.
+**The lesson's timer measures logical operation duration**, so it includes pool wait, driver commands, retries, and backoff. To isolate root causes, create separate histograms for **acquire duration** and **command duration**.
 
-### 16.4. Timeout rate và error rate
+### 16.4. Timeout Rate and Error Rate
 
-Ví dụ logical timeout rate:
+Example logical timeout rate:
 
 ~~~promql
 sum by (db_system, operation) (
@@ -1267,9 +1267,9 @@ clamp_min(
 )
 ~~~
 
-**app_db_operation_timeouts_total** là counter bổ sung phải được instrument khi error classifier xác nhận timeout. Mẫu **DbOperationObserver** ở phần trước chỉ đếm error/cancel/completion, **chưa tự tạo counter timeout**; cần bổ sung logic phân loại hoặc metric adapter theo đúng timeout_stage.
+`app_db_operation_timeouts_total` is an additional counter that must be instrumented when the error classifier confirms a timeout. The earlier `DbOperationObserver` sample counts errors/cancellations/completions only and **does not automatically emit a timeout counter**; add classification logic or a metric adapter tagged with `timeout_stage`.
 
-Logic tương tự cho logical error rate:
+Similar logic for logical error rate:
 
 ~~~promql
 sum by (db_system, operation) (
@@ -1284,11 +1284,11 @@ clamp_min(
 )
 ~~~
 
-**Cẩn thận khi denominator gần 0:** clamp_min ngăn chia cho zero, nhưng tại lưu lượng rất thấp kết quả có thể dao động mạnh. Alerts nên có thêm **minimum traffic/count gate** và nhiều cửa sổ quan sát, không page cả đội vì một lỗi duy nhất trên endpoint có 2 calls/ngày nếu SLO không yêu cầu.
+**Watch out when the denominator nears 0:** `clamp_min` prevents division by zero, yet at very low traffic the ratio swings wildly. Alerts should include a **minimum traffic/count gate** and multiple evaluation windows so the team is not paged over one error on a 2-calls/day endpoint unless the SLO requires it.
 
-### 16.5. Retry rate và attempt amplification
+### 16.5. Retry Rate and Attempt Amplification
 
-Nếu có đồng nhất instrument:
+When consistently instrumented:
 
 ~~~promql
 sum by (db_system) (
@@ -1303,7 +1303,7 @@ clamp_min(
 )
 ~~~
 
-Counter **app_db_retry_attempts_total** phải nói rõ retry ở **application hay driver**, không cộng chung rồi diễn giải một cách mơ hồ. Nếu hệ đo cả hai tầng, có thể một retry application chứa hai driver attempts; khi tổng hợp, giải thích rằng đó là hai loại sự kiện khác nhau.
+`app_db_retry_attempts_total` must specify whether retries are **application-layer or driver-layer**, rather than summing both ambiguously. If both layers are measured, one application retry can contain two driver attempts; when aggregating, clarify that these are two distinct event types.
 
 ~~~promql
 sum by (db_system) (
@@ -1318,11 +1318,11 @@ clamp_min(
 )
 ~~~
 
-Tỷ số này là **commands per logical operation**, không phải “retry factor” thuần túy nếu một logical call bình thường gồm nhiều commands hoặc pagination getMore. Đo tách theo **query shape** và baseline để không báo động giả.
+This ratio is **commands per logical operation**, not a pure "retry factor" if a logical call normally runs multiple commands or `getMore` pagination. Measure per **query shape** against baseline to avoid false alarms.
 
-### 16.6. Pool saturation và pending acquire
+### 16.6. Pool Saturation and Pending Acquires
 
-Giả sử hệ đã chuẩn hóa gauges:
+Assuming standardized gauges:
 
 ~~~promql
 app_db_pool_checked_out
@@ -1336,9 +1336,9 @@ sum by (db_system, pool) (
 )
 ~~~
 
-Những metric tên **app_db_pool_checked_out, app_db_pool_max_connections** là ví dụ normalization; chưa có ở mẫu Java. Với Redis Lettuce multiplexing hoặc Cassandra request streams, thay định nghĩa pool ratio cho đúng **driver capacity model**, không giả gauge socket checkout tồn tại giống JDBC.
+`app_db_pool_checked_out` and `app_db_pool_max_connections` are normalized example names not yet present in the Java snippets. For Redis Lettuce multiplexing or Cassandra request streams, adapt the pool ratio to the **driver's capacity model** rather than pretending JDBC-style socket checkout gauges exist.
 
-### 16.7. Kết hợp những tín hiệu để xác định điểm nghẽn
+### 16.7. Combining Signals to Pinpoint Bottlenecks
 
 ~~~text
 HIGH pool utilization + pending high + checkout wait high
@@ -1349,84 +1349,84 @@ LOW checkout wait + HIGH command latency
     -> DB query/host/network/server load.
 
 HIGH retry attempts + HIGH timeout + LOW throughput growth
-    -> retry amplification/storm, cần giảm retry budget.
+    -> retry amplification/storm, need to reduce retry budget.
 
 LOW connections + HIGH Redis command queue
     -> multiplexed client, command backlog/hot Redis.
 ~~~
 
-Đừng đặt alert chỉ trên **connections > 80%**. Cần nhìn xu thế và **pending queue, acquire p95, logical latency/error** để tránh alert noise.
+Do not alert solely on `connections > 80%`. Inspect trends alongside **pending queues, acquire p95, and logical latency/errors** to eliminate alert noise.
 
-## 17. Dashboard đề xuất: bốn tầng từ người dùng đến server
+## 17. Recommended Dashboard: Four Tiers from User to Server
 
-Một dashboard đủ điều tra thường có các panels sau:
+A diagnostic dashboard typically contains these rows:
 
-| Hàng | Panel | Mục tiêu |
+| Row | Panels | Purpose |
 | --- | --- | --- |
-| **1 — User impact** | HTTP RPS, p50/p95/p99, error rate, canceled requests | Xác nhận triệu chứng người dùng |
-| **2 — Logical DB** | Operation rate/in-flight, logical latency, timeout by stage | Khoanh vùng service/operation |
-| **3 — Driver/Pool** | Open/checked-out/idle, pending, acquire wait p95, command p95, retries | Định vị queue, socket hay retry |
-| **4 — Server/Resources** | CPU, disk, memory, network, slow queries, hot partitions, Redis evictions, cluster events | Xác minh nguyên nhân ở storage |
+| **1 — User impact** | HTTP RPS, p50/p95/p99, error rate, canceled requests | Confirm user-facing symptoms |
+| **2 — Logical DB** | Operation rate/in-flight, logical latency, timeouts by stage | Isolate service/operation |
+| **3 — Driver/Pool** | Open/checked-out/idle, pending, acquire wait p95, command p95, retries | Locate queues, sockets, or retries |
+| **4 — Server/Resources** | CPU, disk, memory, network, slow queries, hot partitions, Redis evictions, cluster events | Confirm root cause in storage |
 
-### 17.1. Panel riêng cho từng driver
+### 17.1. Driver-Specific Panels
 
-| Driver | Connection/pool panel | In-flight panel | Timeout/retry panel |
+| Driver | Connection/Pool Panel | In-Flight Panel | Timeout/Retry Panel |
 | --- | --- | --- | --- |
-| **MongoDB** | Checked-out/idle, checkout wait, per host | Command in-flight, cursors/transactions | Checkout fail, command timeout, retryable read/write |
-| **Redis** | Client connections, Jedis borrowed, Lettuce command queue | Pending/pipelined commands | Command timeout, reconnect, redirects/retries |
-| **Cassandra** | Per-node connections và available protocol streams | CQL in-flight, active/pending page fetches | Client/server timeout, retry, speculative attempts |
-| **Neo4j** | Pool acquired/idle/acquire wait | Sessions/transactions/result consumption | Transaction timeout, transient retries, rollback |
+| **MongoDB** | Checked-out/idle, checkout wait, per host | In-flight commands, cursors/transactions | Checkout failures, command timeouts, retryable reads/writes |
+| **Redis** | Client connections, Jedis borrowed, Lettuce command queue | Pending/pipelined commands | Command timeouts, reconnects, redirects/retries |
+| **Cassandra** | Per-node connections and available protocol streams | In-flight CQL, active/pending page fetches | Client/server timeouts, retries, speculative attempts |
+| **Neo4j** | Pool acquired/idle/acquire wait | Active sessions/transactions/result consumption | Transaction timeouts, transient retries, rollbacks |
 
-**Bảng là bản thiết kế khái niệm**, không yêu cầu mỗi driver xuất sẵn mọi gauge. Nếu không có native metric, hiển thị rõ **“chưa đo”** và xây adapter được kiểm chứng; không vẽ số 0 giả cho mục không có dữ liệu.
+**This table is a conceptual blueprint** and does not claim every driver exposes every gauge natively. Where a native metric is absent, clearly display **"not measured"** or build a tested adapter; never plot fake zeros for uninstrumented items.
 
-### 17.2. Vì sao cần service dashboard và database dashboard?
+### 17.2. Why Both a Service Dashboard and a Database Dashboard Are Needed
 
-**Service view** giúp người phát triển biết endpoint/read path nào lỗi; **database view** giúp đội hạ tầng biết host/partition/pool nào quá tải. Khi MongoDB được chia sẻ bởi nhiều Java services, server CPU tăng không nói ngay service nào gây tăng requests. Dùng tag service/operation và tracing/query shape để kết nối hai góc nhìn, tránh đưa raw tenant/user IDs vào public dashboard.
+A **service view** tells developers which endpoint/read path is failing; a **database view** tells infrastructure teams which host/partition/pool is overloaded. When MongoDB is shared by multiple Java services, rising server CPU does not immediately identify which service caused the spike. Use service/operation tags plus tracing/query shapes to bridge both views without exposing raw tenant/user IDs on public dashboards.
 
-### 17.3. Units và aggregation
+### 17.3. Units and Aggregation
 
-Timer được xuất thành **seconds** theo Prometheus conventions thường gặp. Nếu nhóm hiển thị **milliseconds**, cần đổi đơn vị/label chính xác, tránh sai số gấp 1.000 lần. **Average duration** có thể che tail latency: p99 quan trọng khi một phần nhỏ người dùng timeout trong khi p50 ổn định.
+Timers export in **seconds** under common Prometheus conventions. If dashboards display **milliseconds**, convert units and labels accurately to avoid 1,000× errors. **Average duration** hides tail latency: p99 matters when a slice of users time out while p50 stays flat.
 
-Không lấy **average của p95 trên nhiều instances** làm p95 toàn service; dùng histogram buckets gộp đúng hoặc backend hỗ trợ quantile aggregation phù hợp. Histogram buckets cần có cùng ranh giới (le) trên các instances khi cộng.
+Never compute service-wide p95 by taking the **average of per-Pod p95s**; aggregate histogram buckets properly or use a backend supporting valid quantile aggregation. Aggregated histogram buckets must share identical bucket boundaries (`le`) across instances.
 
-## 18. Cảnh báo: gắn triệu chứng với hành động
+## 18. Alerting: Tying Symptoms to Action
 
-Thiết kế alert theo **ảnh hưởng người dùng + khả năng xử lý**, tránh page vì một số đẹp:
+Design alerts around **user impact + actionability**, avoiding paging on vanity metrics:
 
-| Alert | Điều kiện minh họa | Hành động đầu tiên |
+| Alert | Illustrative Condition | First Action |
 | --- | --- | --- |
-| **DB logical p99 vượt SLO** | p99 cao bền vững, traffic đủ | So acquire và command latency |
-| **Pool gần bão hòa** | Utilization cao + pending/acquire wait tăng | Kiểm tra long transactions, concurrency, leaks |
-| **Timeout tăng** | Timeout rate/age vượt ngưỡng và user impact | Phân loại timeout stage/driver |
-| **Retry amplification** | Retry/operation tăng nhiều lần baseline | Kiểm tra backoff, nested retries, budget |
-| **Redis reconnect storm** | Reconnect + command timeout + cache miss tăng | Kiểm tra network/cluster/failover và fallback |
-| **Cassandra node saturation** | Per-node in-flight cao + timeout/dropped tăng | Kiểm tra hot partition/coordinator |
-| **Neo4j transaction stuck** | Transaction duration cao + pool pending | Kiểm tra Cypher/result consumption/cleanup |
-| **Monitoring blind spot** | Không scrape/no data/collector lỗi | Xác minh telemetry trước khi kết luận hệ ổn |
+| **DB logical p99 breaches SLO** | Sustained high p99 with sufficient traffic | Compare acquire vs. command latency |
+| **Pool near saturation** | High utilization + rising pending/acquire wait | Inspect long transactions, concurrency, leaks |
+| **Rising timeouts** | Timeout rate/age above threshold with user impact | Classify timeout stage/driver |
+| **Retry amplification** | Retries/operation far above baseline | Check backoff, nested retries, budget |
+| **Redis reconnect storm** | Reconnects + command timeouts + cache misses rising | Check network/cluster/failover and fallback |
+| **Cassandra node saturation** | High per-node in-flight + rising timeouts/drops | Inspect hot partitions/coordinators |
+| **Neo4j transactions stuck** | High transaction duration + pool pending | Check Cypher/result consumption/cleanup |
+| **Monitoring blind spot** | Scrape failure / no data / collector errors | Verify telemetry before assuming system is healthy |
 
-### 18.1. Ngưỡng số liệu chỉ là ví dụ
+### 18.1. Numeric Thresholds Are Examples Only
 
 ~~~text
-Logical DB timeout rate > 2% trong 10 phút và đủ số requests
-Pool checked-out/max > 90% + pending > 0 trong 5 phút
-Acquire wait p95 > 200 ms trong 10 phút
-Retry attempts / logical operation > 0.25 so với baseline gần 0.02
-DB operation p99 > 1.5 s khi SLO chỉ cho phép 1.0 s
+Logical DB timeout rate > 2% over 10 min with sufficient request volume
+Pool checked-out/max > 90% + pending > 0 for 5 min
+Acquire wait p95 > 200 ms over 10 min
+Retry attempts / logical operation > 0.25 vs. baseline near 0.02
+DB operation p99 > 1.5 s when SLO allows 1.0 s
 ~~~
 
-Các ngưỡng **không phải cấu hình mặc định cho mọi hệ**. Chọn theo SLO, traffic, driver behavior, baseline, giờ cao điểm và khả năng vận hành. Kết hợp **multi-window burn-rate** cho SLO quan trọng; hạn chế nhiều alerts trùng về cùng một sự cố database.
+Thresholds **are not universal defaults**. Choose them based on SLOs, traffic, driver behavior, baselines, peak hours, and operational capacity. Pair with **multi-window burn-rate** alerts for critical SLOs; avoid firing multiple duplicate alerts for the same database incident.
 
-### 18.2. Retry tăng không phải lúc nào cũng cần page
+### 18.2. Rising Retries Do Not Always Warrant Paging
 
-Một đợt failover ngắn có thể làm retry count tăng nhưng giữ error rate gần 0 và latency vẫn trong SLO. Đó là một **tín hiệu cần ghi nhận**, không nhất thiết phải đánh thức on-call giữa đêm. Ngược lại, retry tăng bền vững gây pool saturation dù HTTP success còn cao là dấu hiệu cần điều tra sớm.
+A brief failover can bump retry counts while keeping error rates near 0 and latency inside the SLO. That is a **signal to log and review**, not necessarily a reason to wake on-call at midnight. By contrast, sustained retry growth causing pool saturation—even while HTTP success remains high—warrants prompt investigation.
 
-### 18.3. Alert khi metrics mất
+### 18.3. Alert When Metrics Disappear
 
-Nếu dashboard hiển thị zeros do scraper không lấy được metrics, đội vận hành có thể tưởng hệ “không có lỗi”. Giám sát **scrape health**, missing series, exporter restarts và data freshness; phân biệt **giá trị 0 thật** với **chưa đo/không có dữ liệu**.
+If dashboards show zeros because the scraper stopped collecting metrics, operators might assume "no errors". Monitor **scrape health**, missing series, exporter restarts, and data freshness; distinguish **genuine zeros** from **missing/unmeasured data**.
 
-## 19. Runbook điều tra: từ HTTP p99 tới nguyên nhân
+## 19. Investigation Runbook: From HTTP p99 to Root Cause
 
-Giả sử cảnh báo:
+Suppose an alert fires:
 
 ~~~text
 SERVICE=course-api
@@ -1435,56 +1435,56 @@ logical Mongo read p99=2.9 s
 Mongo error rate=3%
 ~~~
 
-### Bước 1 — Xác định ảnh hưởng
+### Step 1 — Determine Blast Radius
 
-Kiểm tra service/endpoint, môi trường, traffic, tenants/regions chịu ảnh hưởng (theo dashboard có quyền), tỷ lệ thành công và thay đổi gần nhất: deploy, config pool, driver version, index migration, failover. Đừng kết luận bằng dữ liệu của một instance.
+Check affected services/endpoints, environment, traffic, impacted tenants/regions (via authorized dashboards), success rate, and recent changes: deployments, pool config, driver versions, index migrations, failovers. Never conclude from a single instance's metrics.
 
-### Bước 2 — Tách thời gian ở ứng dụng
+### Step 2 — Break Down Application-Side Time
 
-So sánh **HTTP total**, **logical DB duration**, **pool acquire wait**, **driver command duration**, **retry backoff** và **serialization** qua tracing. Nếu p99 logical DB cao nhưng command p99 thấp, phần chênh có thể nằm ở **queue/acquisition/retry**.
+Compare **HTTP total**, **logical DB duration**, **pool acquire wait**, **driver command duration**, **retry backoff**, and **serialization** via tracing. If logical DB p99 is high while command p99 is low, the gap likely sits in **queueing/acquisition/retries**.
 
-### Bước 3 — Xem pool và in-flight
+### Step 3 — Inspect Pool and In-Flight
 
 ~~~text
 checked-out/max ≈ 100%
-pending acquire tăng
-acquire p95 tăng
-active cursors/transactions tăng
+pending acquire rising
+acquire p95 rising
+active cursors/transactions rising
 ~~~
 
-Điều tra leaks, long-lived sessions, query fan-out, async cancellation không giải phóng resources, limit concurrency và pool topology. Không tăng max pool ngay khi DB server đang saturated.
+Investigate leaks, long-lived sessions, query fan-out, async cancellations failing to free resources, concurrency limits, and pool topology. Do not raise max pool size immediately if the DB server is already saturated.
 
-### Bước 4 — Xem timeout stage và retry
+### Step 4 — Inspect Timeout Stage and Retries
 
-Nếu timeout chủ yếu ở **pool acquire**, ưu tiên giảm chờ, chỉnh admission control, giới hạn in-flight và giải phóng connections. Nếu timeout ở **command/server**, xem truy vấn và hạ tầng. Nếu **retry attempts** tăng nhanh, kiểm tra driver/application retry policies và tổng deadline.
+If timeouts cluster at **pool acquire**, prioritize reducing wait, tuning admission control, capping in-flight, and releasing connections. If timeouts hit **command/server**, examine queries and infrastructure. If **retry attempts** surge, review driver/application retry policies and overall deadlines.
 
-### Bước 5 — Xem server
+### Step 5 — Inspect the Server
 
-MongoDB explain/index/slow commands, Redis commandstats/latency, Cassandra per-node/hot partitions, Neo4j Cypher PROFILE và transaction metrics. Xem server CPU, memory, disk, network và cluster health, đối chiếu với client-side timings.
+MongoDB explain/indexes/slow commands, Redis `commandstats`/latency, Cassandra per-node/hot partitions, Neo4j Cypher `PROFILE` and transaction metrics. Check server CPU, memory, disk, network, and cluster health against client-side timings.
 
-### Bước 6 — Khắc phục có ưu tiên
+### Step 6 — Remediate in Priority Order
 
-Một số lựa chọn:
+Options include:
 
-- Tạm giới hạn concurrency/rate để giảm bão hòa.
-- Giảm/bật circuit breaker cho retries không hiệu quả.
-- Khôi phục cấu hình/index vừa thay đổi nếu có bằng chứng.
-- Sửa query/filter, batch/pagination, pool leaks và transaction lifetime.
-- Điều chỉnh pool/timeout chỉ sau khi xác định bottleneck và capacity.
-- Scale service/DB khi workload cần, nhưng kiểm soát tổng connections toàn fleet.
+- Temporarily cap concurrency/rate to ease saturation.
+- Dial back or trip a circuit breaker on ineffective retries.
+- Roll back recently changed config/indexes if supported by evidence.
+- Fix queries/filters, batching/pagination, pool leaks, and transaction lifetimes.
+- Tune pool/timeouts only after confirming bottleneck and DB capacity headroom.
+- Scale service/DB when workload demands it, while controlling total fleet connections.
 
-**Không làm thay đổi phá hoại database hoặc bỏ authorization/data-consistency để “cứu” latency.** Với thao tác ghi có unknown outcome, đánh giá idempotency trước khi retry lại bằng tay.
+**Never apply destructive database changes or bypass authorization/data-consistency just to "rescue" latency.** For writes with unknown outcomes, evaluate idempotency before manually retrying.
 
-### Bước 7 — Xác minh và ghi nhận
+### Step 7 — Verify and Document
 
-Sau mitigations, theo dõi p95/p99, timeout by stage, pool pending, retry amplification và data correctness. Cập nhật dashboard, test regression và runbook, không chỉ đóng alert vì metric vừa xuống dưới threshold một lần.
+After mitigations, watch p95/p99, timeouts by stage, pool pending, retry amplification, and data correctness. Update dashboards, regression tests, and runbooks rather than closing the alert merely because a metric dipped below threshold once.
 
-## 20. Bốn tình huống đối chiếu trong vận hành
+## 20. Four Operational Reference Cases
 
-### 20.1. Trường hợp A: pool checkout timeout
+### 20.1. Case A: Pool Checkout Timeout
 
 ~~~text
-HTTP RPS:                 không đổi
+HTTP RPS:                 unchanged
 Mongo checked-out/max:    99%
 Mongo pending acquire:    200
 Acquire p95:              800 ms
@@ -1493,9 +1493,9 @@ Logical operation p95:     900 ms
 Timeouts stage:           acquire
 ~~~
 
-**Chẩn đoán ưu tiên:** connection pool contention, long-lived operations hoặc N+1 fan-out. Query server tương đối nhanh, nên thêm index không chắc chữa ngay. Dùng tracing và cursor/transaction metrics để tìm operations giữ connections lâu; giảm in-flight/retry, điều chỉnh pool nếu DB có headroom.
+**Primary diagnosis:** connection pool contention, long-lived operations, or N+1 fan-out. Server queries are relatively fast, so adding indexes is unlikely to help immediately. Use traces and cursor/transaction metrics to find operations holding connections; reduce in-flight/retries, and adjust pool size only if the DB has headroom.
 
-### 20.2. Trường hợp B: query/DB server chậm
+### 20.2. Case B: Slow Query/DB Server
 
 ~~~text
 Checked-out/max:           35%
@@ -1503,54 +1503,54 @@ Pending acquire:            0
 Acquire p95:                3 ms
 Command p95:             2.5 s
 Timeouts stage:         command/server
-Server CPU/IOPS:         cao
+Server CPU/IOPS:         high
 ~~~
 
-**Chẩn đoán ưu tiên:** server query plan/hot partition, disk, lock hoặc cluster overload. Nếu một MongoDB query COLLSCAN nhiều documents, tăng app threads hoặc pool size không sửa chi phí query.
+**Primary diagnosis:** server query plan/hot partition, disk, locks, or cluster overload. If a MongoDB query `COLLSCAN`s many documents, adding app threads or pool connections will not reduce query cost.
 
-### 20.3. Trường hợp C: retry storm
+### 20.3. Case C: Retry Storm
 
 ~~~text
 Logical reads/s:           200
 Physical attempts/s:      800
 Logical error rate:       1%
-Retry rate:               tăng mạnh
+Retry rate:               surging
 DB CPU:                   100%
-Latency p99:              tăng
+Latency p99:              rising
 ~~~
 
-Một phần requests cuối cùng vẫn thành công nhưng cost/attempt tăng gấp bốn. **Giảm retry budgets**, áp jitter/backoff, admission control/circuit breaker, điều tra transient cause trước khi tăng tải backend.
+Some requests eventually succeed, yet attempt cost quadrupled. **Lower retry budgets**, apply jitter/backoff, admission control/circuit breakers, and fix the transient cause before increasing backend load.
 
-### 20.4. Trường hợp D: Redis queue cao dù connection thấp
+### 20.4. Case D: High Redis Queue Despite Low Connections
 
 ~~~text
 Redis open connections:       2
 Lettuce pending commands:  3,000
 Redis command p99:          1.4 s
-Redis timeouts/s:            tăng
-Mongo fallback/s:           tăng
+Redis timeouts/s:            rising
+Mongo fallback/s:           rising
 ~~~
 
-Đây có thể là async command backlog, Redis server overload, hot key hoặc network stalls. **Không dùng ít connections để kết luận Redis còn dư capacity**. Giới hạn fallback MongoDB để tránh cache failure lan sang primary DB; kiểm tra command queue, Redis latency, memory/evictions và failover events.
+This points to an async command backlog, Redis server overload, hot keys, or network stalls. **Never infer spare Redis capacity from a low connection count.** Rate-limit MongoDB fallback so cache failures do not cascade to the primary DB; inspect command queues, Redis latency, memory/evictions, and failover events.
 
-## 21. Kiểm thử instrumentation: bộ đếm phải nhất quán
+## 21. Testing Instrumentation: Counters Must Be Consistent
 
-Instrument một metric rồi thấy con số trên dashboard **không chứng minh nó được đếm đúng**. Hãy kiểm thử các lifecycle scenarios:
+Instrumenting a metric and seeing numbers on a dashboard **does not prove it counts accurately**. Test lifecycle scenarios:
 
-| Tình huống | Logical operations | In-flight sau khi kết thúc | Attempts/retry |
+| Scenario | Logical Operations | In-Flight After Completion | Attempts/Retries |
 | --- | --- | --- | --- |
-| Thành công ngay | +1 | Trở về 0 | 1 attempt, 0 retry |
-| Lỗi không retry | +1 | Trở về 0 | 1 attempt |
-| Lỗi tạm thời, thành công lần hai | +1 | Trở về 0 | 2 attempts, 1 retry |
-| 3 attempts đều lỗi | +1 | Trở về 0 | 3 attempts, 2 retries |
-| Subscriber cancel trước khi complete | +1 nếu đã subscribe | Trở về 0 theo logical signal | Physical work có thể vẫn chạy |
-| Publisher được tạo nhưng không subscribe | 0 | Không thay đổi | 0 attempts |
-| Nhiều subscribers cùng cold Mono | Mỗi subscription là một operation theo contract hiện tại | Không âm sau completion/cancel | Tùy nguồn/retry |
-| SourceFactory ném exception ngay | +1 rồi error | Trở về 0 | Không nhất thiết đã gửi network command |
+| Immediate success | +1 | Returns to 0 | 1 attempt, 0 retries |
+| Non-retryable error | +1 | Returns to 0 | 1 attempt |
+| Transient error, succeeds on 2nd try | +1 | Returns to 0 | 2 attempts, 1 retry |
+| All 3 attempts fail | +1 | Returns to 0 | 3 attempts, 2 retries |
+| Subscriber cancels before completion | +1 if subscribed | Returns to 0 on logical signal | Physical work may still run |
+| Publisher created but never subscribed | 0 | Unchanged | 0 attempts |
+| Multiple subscribers on same cold `Mono` | Each subscription counts as one operation per current contract | Non-negative after completion/cancel | Depends on source/retry |
+| `SourceFactory` throws immediately | +1 then error | Returns to 0 | Network command may not have run |
 
-**Định nghĩa rất quan trọng:** mẫu DbOperationObserver đếm **mỗi subscription** là một logical operation. Nếu một caller share/caches cùng Publisher cho nhiều subscribers, semantic “mỗi subscription là một logical operation” có thể không tương đương “một HTTP request” hoặc “một DB invocation”. Đặt observer ở đúng boundary nghiệp vụ để tránh đếm quá hoặc đếm thiếu.
+**Crucial definition:** the `DbOperationObserver` pattern counts **each subscription** as one logical operation. If a caller shares/caches a `Publisher` across subscribers, "one subscription = one logical operation" may diverge from "one HTTP request" or "one DB invocation". Place the observer at the right business boundary to prevent over- or under-counting.
 
-### 21.1. JUnit + StepVerifier kiểm tra cancellation gauge
+### 21.1. JUnit + `StepVerifier` Testing Cancellation Gauge
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -1596,9 +1596,9 @@ class DbOperationObserverTest {
 }
 ~~~
 
-**Điều test này xác minh:** tại subscription logical in-flight tăng, khi cancel giảm. **Điều nó không xác minh:** MongoDB server đã hủy query hoặc connection đã được trả về pool. Cần integration tests với driver/DB để kiểm tra những tầng đó. Test dùng reactor-test và micrometer-core ở dependency test.
+**What this test verifies:** logical in-flight increments on subscription and decrements on cancellation. **What it does not verify:** that the MongoDB server aborted the query or returned the connection to the pool. Integration tests with the real driver/DB are required for those layers. The test uses `reactor-test` and `micrometer-core` in test scope.
 
-### 21.2. JUnit + StepVerifier đếm retry thực
+### 21.2. JUnit + `StepVerifier` Counting Actual Retries
 
 ~~~java
 import java.io.IOException;
@@ -1641,9 +1641,9 @@ class RetryAttemptTest {
 }
 ~~~
 
-Test này minh họa **application attempts** trên cold source. Driver có thể có retries riêng mà test không thấy. Dưới cancellation trong backoff, số retry decisions và attempts thật có thể khác; xây test riêng nếu metric contract cần độ chính xác đó.
+This test demonstrates **application attempts** on a cold source. Drivers may have internal retries invisible to this test. Under cancellation during backoff, retry decisions and real attempts can diverge; write dedicated tests if the metric contract demands exact alignment.
 
-### 21.3. Virtual time test logical timeout
+### 21.3. Virtual Time Testing Logical Timeouts
 
 ~~~java
 import java.time.Duration;
@@ -1665,11 +1665,11 @@ class LogicalTimeoutTest {
 }
 ~~~
 
-**Virtual time** kiểm tra timer/reactive operator mà không phải đợi 3 giây thật; nó không giả lập socket timeouts, pool acquisition, database execution hoặc cancellation of physical work. Dùng **controlled live dependencies/network proxy** trong integration test để kiểm tra driver timeout.
+**Virtual time** tests reactive timers/operators without waiting 3 real seconds; it does not simulate socket timeouts, pool acquisition, database execution, or physical work cancellation. Use **controlled live dependencies/network proxies** in integration tests to verify driver timeouts.
 
-### 21.4. Kiểm thử semantic lỗi
+### 21.4. Testing Error Semantics
 
-Tạo adapter phát từng loại lỗi được định nghĩa:
+Build an adapter emitting each defined failure type:
 
 ~~~text
 PoolAcquireTimeout
@@ -1682,88 +1682,88 @@ ValidationFailure
 UnknownCommitOutcome
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-- **timeout counter** chỉ tăng nếu event thực sự là timeout theo taxonomy.
-- **retryable read** và **non-retryable auth/validation** được phân biệt.
-- Logical error được đếm **một lần**, dù các attempts có lỗi trung gian.
-- Retry counter không bị đếm hai lần bởi app wrapper và driver listener.
-- Một lỗi của cache bị fallback không tự tính là logical HTTP error nếu fallback thành công; vẫn được ghi ở metric của cache attempt/operation.
-- Trace/span được đóng khi complete/error/cancel, không để gauge âm hoặc span leak.
+- **timeout counter** increments only when the event is genuinely a timeout per taxonomy.
+- **retryable reads** and **non-retryable auth/validation** errors are distinguished.
+- Logical errors are counted **once**, despite intermediate failing attempts.
+- Retry counters are not double-counted by both an app wrapper and a driver listener.
+- A cache error covered by fallback does not count as a logical HTTP error when fallback succeeds, while still recording on cache attempt/operation metrics.
+- Traces/spans close on complete/error/cancel without negative gauges or span leaks.
 
-### 21.5. Metrics phải có test cardinality
+### 21.5. Metrics Must Have Cardinality Tests
 
-Với 10.000 course IDs khác nhau và 100 tenant IDs khác nhau, số meter series **không được tăng tuyến tính với ID** nếu chỉ đo operations theo allowlisted names. Kiểm tra MeterRegistry có số lượng series bounded theo service, dbSystem, operation, outcome/pool; dùng test/metric filter để từ chối high-cardinality tags ngoài allowlist.
+With 10,000 distinct course IDs and 100 distinct tenant IDs, meter series counts **must not scale linearly with IDs** when measuring allowlisted operations. Inspect `MeterRegistry` to confirm series remain bounded by `service`, `dbSystem`, `operation`, and `outcome`/`pool`; add tests or meter filters rejecting unapproved high-cardinality tags.
 
-## 22. Integration test: gây sự cố đúng ở tầng cần đo
+## 22. Integration Testing: Injecting Faults at the Exact Layer to Measure
 
-Một test chỉ dùng Mono.just hoặc mock driver khó phát hiện pool contention. Dùng môi trường thử chuyên dụng với MongoDB replica set, Redis, Cassandra, Neo4j hoặc các test dependencies mô phỏng hợp đồng đủ mức để tái hiện fault.
+Tests using only `Mono.just` or mocked drivers rarely surface pool contention. Use dedicated test environments with MongoDB replica sets, Redis, Cassandra, Neo4j, or test containers/dependencies faithful enough to reproduce faults.
 
-### 22.1. Test MongoDB pool exhaustion
+### 22.1. Testing MongoDB Pool Exhaustion
 
-Thiết lập pool max nhỏ **chỉ trong môi trường test**, tạo đồng thời nhiều requests giữ connection hợp lệ trong thời gian đủ đo. Kiểm tra:
+Configure a small max pool **in the test environment only**, and launch enough concurrent requests holding valid connections long enough to observe. Verify:
 
-1. Open và checked-out đạt giới hạn theo driver.
-2. Pending checkout tăng, acquire latency tăng.
-3. Acquire timeout được phân loại **pool/acquire**, không gắn nhầm server query.
-4. Sau khi tasks hoàn tất, checked-out/pending trở lại baseline.
-5. Cursor/transaction close và listener gauges không bị âm.
-6. Nếu client retry, retry count đúng và không tự tạo unbounded tasks.
+1. Open and checked-out connections hit the driver limit.
+2. Pending checkouts and acquire latency climb.
+3. Acquire timeouts classify under **pool/acquire**, not misattributed to server queries.
+4. Once tasks finish, checked-out and pending return to baseline.
+5. Cursor/transaction closes and listener gauges never go negative.
+6. If the client retries, retry counts are accurate and do not spawn unbounded tasks.
 
-Tránh dùng lock/blocking commands có thể gây ảnh hưởng lên cluster dùng chung. Không thử tạo pool exhaustion trên production.
+Avoid locking/blocking commands that could disrupt shared clusters. Never induce pool exhaustion in production.
 
-### 22.2. Test Redis slow command/network outage
+### 22.2. Testing Redis Slow Commands / Network Outages
 
-Các lỗi cần tái hiện riêng:
+Reproduce each fault separately:
 
-- Redis server xử lý một command lâu.
-- Network latency cao nhưng server command execution nhanh.
-- Kết nối bị đóng hoặc TLS handshake thất bại.
-- Lệnh chờ trong Lettuce command queue; client command timeout.
-- Redis Cluster failover/redirect.
-- Cache outage gây fallback sang MongoDB, có giới hạn.
+- Redis server takes a long time to execute one command.
+- High network latency while server command execution stays fast.
+- Connection drops or TLS handshake failures.
+- Commands queued in Lettuce's command queue; client command timeouts.
+- Redis Cluster failovers/redirects.
+- Cache outages triggering bounded fallback to MongoDB.
 
-Kiểm tra dashboard **command latency**, **connection/reconnect**, **in-flight queue** và **fallback rate** không bị gộp thành một số lỗi chung. Chú ý Redis server-side **SLOWLOG** không nhất thiết phản ánh network latency ở client.
+Verify dashboards keep **command latency**, **connections/reconnects**, **in-flight queues**, and **fallback rates** distinct rather than collapsing them into one generic error count. Remember Redis server `SLOWLOG` does not reflect client-side network latency.
 
-### 22.3. Test Cassandra coordinator timeout
+### 22.3. Testing Cassandra Coordinator Timeouts
 
-Tạo query/hot partition trong test data có kiểm soát và cấu hình driver retries/speculative execution theo test scenario. Kiểm tra:
+Create controlled test data with a hot partition and configure driver retries/speculative execution per test scenario. Verify:
 
-- Client timeout và server timeout được phân biệt bằng exception types.
-- Per-node metrics cho thấy coordinator nào gặp vấn đề.
-- Retry/speculative attempts được đếm riêng nếu instrumentation hỗ trợ.
-- Query paging phát sinh nhiều physical requests, không bị hiểu là retry.
-- Khi timeout write, test idempotency/consistency thay vì tự giả định rollback.
+- Client timeouts and server timeouts are distinguished by exception types.
+- Per-node metrics pinpoint the troubled coordinator.
+- Retry/speculative attempts are counted separately when supported by instrumentation.
+- Paged queries issuing multiple physical requests are not misclassified as retries.
+- On write timeouts, test idempotency/consistency instead of assuming rollback.
 
-### 22.4. Test Neo4j long-running transaction
+### 22.4. Testing Neo4j Long-Running Transactions
 
-Trong test environment, giữ transaction/result stream lâu hơn baseline và tạo nhiều session requests. Kiểm tra **pool acquire wait**, **transaction duration**, **session cleanup**, **rollback**, **retry callbacks** và resources sau cancellation. Không đưa HTTP/email side effect thật vào callback transaction có thể retry.
+In a test environment, hold transactions/result streams longer than baseline while issuing concurrent session requests. Verify **pool acquire wait**, **transaction duration**, **session cleanup**, **rollbacks**, **retry callbacks**, and resource cleanup after cancellation. Never place real HTTP/email side effects inside retryable transaction callbacks.
 
-### 22.5. Dùng fault injection có giới hạn
+### 22.5. Using Bounded Fault Injection
 
-Công cụ test network proxy, containers hoặc controlled test service cho phép tạo latency/disconnect/throttling. Quy tắc:
+Network proxies, containers, or controlled test services can inject latency, disconnects, or throttling. Rules:
 
-- Mỗi lần chỉ thay đổi **một yếu tố** nếu muốn xác định nguyên nhân.
-- Có **baseline trước**, **so sánh sau**, một số mức concurrency khác nhau.
-- Ghi rõ phiên bản driver/server, connection pool settings, timeouts/retry config.
-- Làm sạch test data, không làm lộ keys/tokens.
-- Không chạy gây overload/phá mạng trên production.
-- Phân biệt **giá trị metric không có** với **metric bằng 0**.
+- Change **one factor** at a time when isolating cause.
+- Record **baseline before**, **comparison after**, across multiple concurrency levels.
+- Document driver/server versions, connection pool settings, and timeout/retry configs.
+- Clean up test data without exposing keys/tokens.
+- Never run destructive overload/network chaos on production.
+- Distinguish **missing metric** from **zero metric**.
 
-## 23. Load test và mô hình năng lực: tránh tự đánh lừa bởi pool max
+## 23. Load Testing and Capacity Modeling: Don't Be Fooled by Pool Max
 
-Một service chạy **10 pods**, mỗi pod có MongoDB max pool **50 connections**:
+A service runs **10 Pods**, each with a MongoDB max pool of **50 connections**:
 
 \[
-\text{max connections theo cấu hình ở fleet}
+\text{configured fleet max connections}
 = 10 \times 50 = 500
 \]
 
-Nếu HPA scale lên 40 pods, fleet có thể cho phép tới **2.000 configured connection slots**, chưa tính nhiều MongoDB servers, connection loại khác, mongos/replica topology hoặc overhead. Đây không phải số sockets thực tế mở, nhưng **capacity envelope** có thể tăng 4 lần khi app scale. Database server có thể hết khả năng tiếp nhận connections hoặc throughput dù từng pod nhìn ổn.
+If HPA scales to 40 Pods, the fleet can permit up to **2,000 configured connection slots**—before counting multiple MongoDB servers, other connection types, `mongos`/replica topologies, or overhead. That is not the number of sockets open right now, yet the **capacity envelope** grows 4× as the app scales. The database server can run out of connection capacity or throughput even while each Pod looks fine.
 
-### 23.1. Connection budget toàn đội
+### 23.1. Fleet-Wide Connection Budget
 
-Đừng tối ưu một instance riêng lẻ:
+Never tune one instance in isolation:
 
 ~~~text
 service A: 20 pods × max 50 connections = 1,000 potential slots
@@ -1773,325 +1773,325 @@ workers:    5 pods × max 30 connections =   150 potential slots
 configured fleet envelope = 1,550 slots
 ~~~
 
-Đối với MongoDB, per-host pools làm phép tính fleet phức tạp hơn; đối với Redis Lettuce và Cassandra, một connection có thể multiplex nhiều operations. **Cách tính trên chỉ là bước capacity planning**, không thay metrics active/open/in-flight thật.
+For MongoDB, per-host pools complicate fleet math further; for Redis Lettuce and Cassandra, one connection can multiplex many operations. **This calculation is only a capacity-planning step**, not a substitute for real active/open/in-flight metrics.
 
-### 23.2. Thử các mức tải có cùng dữ liệu và SLO
+### 23.2. Testing Load Levels with Identical Data and SLOs
 
-| Giai đoạn | Workload | Ghi nhận |
+| Phase | Workload | What to Record |
 | --- | --- | --- |
 | Baseline | 10 concurrent requests | p50/p95, sockets, attempts |
-| Tăng vừa | 50 concurrent requests | In-flight, acquire wait, command latency |
-| Gần capacity | 200 concurrent requests | Pending, timeouts, retries, saturation |
-| Degraded backend | Latency nhân 5 | Backoff, retry amplification, queues |
-| Recovery | Backend bình thường lại | Queue drain, gauges baseline, error recovery |
+| Moderate load | 50 concurrent requests | In-flight, acquire wait, command latency |
+| Near capacity | 200 concurrent requests | Pending, timeouts, retries, saturation |
+| Degraded backend | Latency × 5 | Backoff, retry amplification, queues |
+| Recovery | Backend returns to normal | Queue drain, baseline gauges, error recovery |
 
-Con số là minh họa; workload hợp lý phải bao gồm đúng **read/write mix, payload sizes, tenant distribution, cache hit ratio, query patterns và request deadlines**. Không chỉ thử cùng một hot key rồi kết luận cho toàn bộ NoSQL module.
+Numbers are illustrative; realistic workloads must match **read/write mix, payload sizes, tenant distribution, cache hit ratio, query patterns, and request deadlines**. Never test only a single hot key and generalize to the entire NoSQL module.
 
-### 23.3. Throughput tăng nhưng tail latency xấu hơn
+### 23.3. Higher Throughput with Worse Tail Latency
 
-Một app có thể tăng completed RPS bằng cách mở thêm concurrency, nhưng p99 vượt SLO, pool wait tăng và retries bùng lên. Trong trường hợp đó, throughput cao hơn **không nhất thiết là cải tiến**. Đánh giá trên **goodput**: số requests hoàn tất đúng hạn, đúng dữ liệu, đúng mức lỗi/consistency cho phép.
+An app can raise completed RPS by allowing more concurrency, yet p99 breaches the SLO, pool waits grow, and retries explode. In that case, higher throughput **is not an improvement**. Evaluate on **goodput**: requests completing on time, with valid data, within acceptable error and consistency limits.
 
-### 23.4. Đánh giá sau một đợt tải
+### 23.4. Post-Load Evaluation
 
-Khi dừng load generator:
+Once the load generator stops:
 
-- Logical in-flight phải về baseline.
-- Pending pool acquire/driver commands phải giảm.
-- Connections idle có thể còn do pool giữ, **không cần về 0**.
-- Traces không có spans chưa terminal theo contract.
-- Cursors/transactions không rò.
-- Timeout/retry rates trở về nền.
-- Không có writes trùng/unknown outcome chưa được đối soát.
+- Logical in-flight must return to baseline.
+- Pending pool acquires and driver commands must drop.
+- Idle connections may remain open as retained by the pool—**they do not need to drop to 0**.
+- Traces have no non-terminal dangling spans per contract.
+- Cursors/transactions do not leak.
+- Timeout/retry rates return to baseline.
+- No duplicate writes or unresolved unknown outcomes remain.
 
-Nếu in-flight logical về 0 nhưng driver work không giảm, có thể cancellation/timeout không giải phóng physical operations như kỳ vọng.
+If logical in-flight drops to 0 while driver work stays elevated, cancellation/timeout may not be releasing physical operations as expected.
 
-## 24. Bảo mật của hệ thống quan sát và chi phí instrumentation
+## 24. Observability Security and Instrumentation Cost
 
-Observability có thể trở thành **đường rò thông tin** nếu tự động đưa queries, values, tenant IDs hoặc tokens vào telemetry. Trường hợp tệ hơn: một dashboard dùng chung xuất các metric labels theo customer ID và cho phép mọi người xem quy mô/trạng thái hoạt động của các tổ chức khác.
+Observability can become a **data leak vector** if queries, values, tenant IDs, or tokens are automatically copied into telemetry. Worse still: a shared dashboard exporting per-customer metric labels lets unauthorized viewers infer other organizations' scale and status.
 
-### 24.1. Phân loại dữ liệu telemetry
+### 24.1. Telemetry Data Classification
 
-| Dữ liệu | Cách dùng an toàn hơn |
+| Data | Safer Usage |
 | --- | --- |
-| **dbSystem/operationName/outcome** | Tags hữu hạn do code định nghĩa |
-| **Pool name/node role/region** | Tags có giới hạn và quyền xem phù hợp |
-| **Tenant/user/course ID** | Không làm labels; chỉ log trace có pseudonymization và access control nếu thật sự cần |
-| **Query parameters/Redis key/Neo4j Cypher values** | Không log raw; dùng query shape/template hoặc hashed identifiers khi policy cho phép |
-| **Access token, connection string, password** | Không log/tracing/metric; redact/mask |
-| **Exception message/stack trace** | Traces/logs có sampling và redaction; metric label dùng error type chuẩn hóa |
-| **Server topology/IP/host** | Giới hạn quyền dashboard/metrics endpoint, xem xét network metadata |
+| **dbSystem/operationName/outcome** | Bounded code-defined tags |
+| **Pool name/node role/region** | Bounded tags with appropriate viewer permissions |
+| **Tenant/user/course ID** | Never as metric labels; only in pseudonymized, access-controlled traces/logs if genuinely needed |
+| **Query parameters/Redis keys/Neo4j Cypher values** | Never log raw; use query shapes/templates or hashed identifiers where policy permits |
+| **Access tokens, connection strings, passwords** | Never in logs/traces/metrics; redact/mask |
+| **Exception messages/stack traces** | Sampled and redacted in traces/logs; normalized error types in metric labels |
+| **Server topology/IP/host** | Restrict dashboard/metrics endpoint access; review network metadata exposure |
 
-### 24.2. Cardinality là một loại resource exhaustion
+### 24.2. Cardinality Is a Form of Resource Exhaustion
 
-Nếu mỗi request sinh một metric series cho courseId, tenantId, userId và traceId, số time series có thể tăng tới hàng triệu. Điều này gây:
+Generating a metric series per `courseId`, `tenantId`, `userId`, and `traceId` can explode time series into the millions, causing:
 
-- Heap cao ở Java process/registry.
-- Quá tải collector/scrape và metrics backend.
-- Truy vấn dashboard chậm hoặc không còn dữ liệu.
-- Chi phí lưu trữ lớn, metadata nhạy cảm bị lộ.
+- High heap usage in the Java process/registry.
+- Overload on collectors/scrapers and the metrics backend.
+- Slow dashboard queries or dropped data.
+- High storage costs and leaked sensitive metadata.
 
-Giải pháp: **allowlisted tags**, bounded outcome/error categories, tên operation cố định, kiểm tra metric count khi load test và governance với mọi custom metric mới. Với cardinality cao, dùng **traces/logs có sampling và truy cập phân quyền**.
+Mitigations: **allowlisted tags**, bounded outcome/error categories, fixed operation names, cardinality checks during load tests, and governance on every new custom metric. For high-cardinality diagnostics, use **sampled, access-controlled traces/logs**.
 
-### 24.3. Sampling có thể làm tỷ lệ lỗi bị sai nếu dùng thiếu phân biệt
+### 24.3. Sampling Can Skew Error Rates If Misused
 
-Metrics dạng counters nên được thu đủ tin cậy để đo **error budget**. Traces có thể sample 1% requests. Nếu chỉ lấy 1% traces rồi đếm errors để suy ra toàn bộ timeout rate mà không dùng sampling math/weighting phù hợp, tỷ lệ có thể sai lệch lớn, đặc biệt nếu sampling ưu tiên lỗi. Đừng dùng **trace sample count** thay thế logical operation counters.
+Counter metrics must be collected reliably enough to measure **error budgets**. Traces might sample 1% of requests. Taking 1% of traces and counting errors to estimate total timeout rates without proper sampling math/weighting produces severe bias—especially when error-biased tail sampling is active. Never substitute **sampled trace counts** for logical operation counters.
 
-### 24.4. Instrumentation cũng có latency
+### 24.4. Instrumentation Has Its Own Latency
 
-Một CommandListener callback không nên:
+A `CommandListener` callback must never:
 
-- Ghi file đồng bộ hoặc gọi remote metrics service cho mỗi command.
-- Serialize toàn bộ command BSON để ghi log.
-- Register metric mới với tags không giới hạn trên mỗi request.
-- Giữ lock toàn cục lâu hoặc block driver event-loop thread.
-- Gọi database khác để “báo lỗi” khi command fail.
+- Perform synchronous file I/O or call a remote metrics service per command.
+- Serialize full BSON commands just to log them.
+- Register new meters with unbounded tags on every request.
+- Hold global locks for long periods or block driver event-loop threads.
+- Call another database to "log an error" when a command fails.
 
-Ưu tiên counters/timers chi phí thấp, exporter bất đồng bộ hoặc scrape-based, buffered logging có chính sách drop phù hợp và benchmark overhead. **Không hy sinh data correctness để giảm overhead**; những audit events bắt buộc phải có đường lưu bền riêng thay vì bị drop như debug logs.
+Prefer low-cost counters/timers, asynchronous or scrape-based exporters, buffered logging with explicit drop policies, and overhead benchmarks. **Never sacrifice data correctness to cut overhead**; mandatory audit events need a dedicated durable path rather than being dropped like debug logs.
 
-### 24.5. Telemetry không thay thế backup/audit
+### 24.5. Telemetry Does Not Replace Backups or Audits
 
-Metrics với retention 15 ngày không phải một audit log bất biến cho lịch sử giao dịch. Traces có sampling không bảo đảm đủ record phục vụ pháp lý. Với nghiệp vụ cần kiểm toán, dùng **audit/outbox/log có durability, integrity và retention riêng**; observability chủ yếu dùng để phát hiện và điều tra hoạt động.
+Metrics with 15-day retention are not an immutable transaction audit log. Sampled traces do not guarantee complete records for legal compliance. For auditable business records, use **durable, integrity-protected audit logs/outboxes with dedicated retention**; observability exists primarily to detect and investigate operational behavior.
 
-## 25. Checklist triển khai theo từng tầng
+## 25. Layer-by-Layer Implementation Checklist
 
-### 25.1. Hợp đồng và phạm vi
+### 25.1. Contracts and Scope
 
-- Có định nghĩa thống nhất **logical operation**, **driver attempt**, **physical command**?
-- Một HTTP request có thể tạo bao nhiêu DB operations? Có query N+1 hoặc fan-out không?
-- Mỗi metric có **type/unit/tags/source/owner** rõ?
-- Counter được dùng cho sự kiện, gauge cho trạng thái và histogram cho phân phối thời gian?
-- Biết metric được đo ở **subscribe**, **driver command**, **pool event**, hay **server**?
-- Không đếm logical successes bằng số attempts thành công khi đã retry?
-- Có phân biệt **complete, error, cancel**, và **unknown write outcome**?
+- Are **logical operation**, **driver attempt**, and **physical command** consistently defined?
+- How many DB operations can one HTTP request generate? Are there N+1 queries or fan-out?
+- Does each metric have a clear **type/unit/tags/source/owner**?
+- Are counters used for events, gauges for state, and histograms for duration distributions?
+- Is it clear whether a metric is measured at **subscribe**, **driver command**, **pool event**, or **server**?
+- Are logical successes kept separate from attempt successes across retries?
+- Are **complete, error, cancel**, and **unknown write outcomes** distinguished?
 
-### 25.2. Kết nối và tài nguyên
+### 25.2. Connections and Resources
 
-- Pool open/idle/checked-out/max và pending được đo đúng theo driver?
-- Đo checkout/acquire p95/p99, timeout và failed acquire?
-- Có per-host metrics khi driver dùng pool theo node?
-- Redis Lettuce multiplexing được đo command queue/in-flight, không nhầm với borrowed connections?
-- Cassandra per-node available streams/in-flight, retries/speculative attempts được xem riêng?
-- Neo4j transaction/result consumption lifetime có đo tới cleanup?
-- Mongod cursor/getMore/long-lived transaction có được quan sát?
-- Khi tải dừng, pool checked-out/cursors/transactions có trở lại baseline?
-- Đã tính **tổng configured connection budget toàn fleet** khi HPA scale?
+- Are pool open/idle/checked-out/max and pending measured accurately per driver?
+- Are checkout/acquire p95/p99, timeouts, and failed acquires tracked?
+- Are per-host metrics available when drivers use per-node pools?
+- Is Redis Lettuce multiplexing measured via command queue/in-flight rather than confused with borrowed connections?
+- Are Cassandra per-node available streams/in-flight, retries, and speculative attempts tracked separately?
+- Is Neo4j transaction/result consumption lifetime measured through cleanup?
+- Are MongoDB cursors/`getMore`/long-lived transactions observed?
+- Do pool checked-out counts, cursors, and transactions return to baseline when load stops?
+- Has the **fleet-wide configured connection budget** under HPA scaling been calculated?
 
-### 25.3. Timeout và retry
+### 25.3. Timeouts and Retries
 
-- Connect/TLS/acquire/command/server/app/gateway timeouts có định nghĩa riêng?
-- Timeout classifier dùng exception types/codes, không regex message tùy ý?
-- Logical deadline có bao trùm attempts/backoff không?
-- Driver có retry mặc định? App retry thêm bao nhiêu?
-- Retry có max attempts/backoff/jitter/budget và có bị chồng nhiều tầng?
-- Có phân biệt retry reason như transient, throttled, topology?
-- Với writes, có idempotency/conditional version/unknown outcome reconciliation?
-- Tỷ lệ timeout/retry được so với đúng mẫu số và baseline?
-- Có kiểm tra cancellation không tự bảo đảm dừng server-side work?
+- Are connect/TLS/acquire/command/server/app/gateway timeouts separately defined?
+- Does the timeout classifier use exception types/codes rather than ad-hoc message regexes?
+- Does the logical deadline encompass attempts and backoff?
+- Does the driver have default retries? How much more does the app retry?
+- Do retries enforce max attempts/backoff/jitter/budgets without unintended multi-layer stacking?
+- Are retry reasons classified (transient, throttled, topology)?
+- For writes, are idempotency/conditional versions/unknown-outcome reconciliation in place?
+- Are timeout/retry rates compared against the proper denominator and baseline?
+- Have you verified cancellation does not automatically halt server-side work?
 
-### 25.4. Telemetry và bảo mật
+### 25.4. Telemetry and Security
 
-- Micrometer/Actuator/Prometheus/OTel dependencies và versions tương thích?
-- Histogram bucket đã được bật trước khi vẽ percentile?
-- Các dashboards hiển thị đúng đơn vị seconds/milliseconds?
-- Không dùng raw tenant/user/resource IDs, query text, secrets làm metric labels?
-- Traces có propagation qua Reactor/CompletionStage/callbacks đúng?
-- Metrics endpoint có bảo vệ network/auth và quyền dashboard?
-- Có test cardinality và instrumentation overhead?
-- Có scrape health/no data alert, không biến missing thành zero?
-- Có logs/traces đủ điều tra nhưng được redact và retention phù hợp?
+- Are Micrometer/Actuator/Prometheus/OTel dependencies and versions compatible?
+- Are histogram buckets enabled before plotting percentiles?
+- Do dashboards display consistent seconds/milliseconds units?
+- Are raw tenant/user/resource IDs, query text, and secrets excluded from metric labels?
+- Does trace context propagate properly across Reactor/`CompletionStage`/callbacks?
+- Are metrics endpoints secured with network/auth controls and dashboard permissions?
+- Have cardinality and instrumentation overhead been tested?
+- Are scrape health/no-data alerts configured so missing data is not mistaken for zero?
+- Are logs/traces diagnostic enough while properly redacted with bounded retention?
 
-### 25.5. Kiểm thử và vận hành
+### 25.5. Testing and Operations
 
-- Có JUnit/StepVerifier cho no subscription, success/error/cancel/retry?
-- Có driver integration test phân biệt pool acquire timeout với command timeout?
-- Có test backend slow, network disconnect, failover, cluster throttle?
-- Có kiểm tra driver active work sau logical timeout/cancel?
-- Có load test nhiều mức concurrency, read/write/cache mix và p99?
-- Có alert gắn user impact, không chỉ connections > threshold?
-- Có runbook phân biệt pool bottleneck, query bottleneck và retry storm?
-- Có kiểm chứng data correctness/idempotency sau sự cố, không chỉ metric trở về bình thường?
+- Are there JUnit/`StepVerifier` tests for unsubscribed publishers, success/error/cancel/retry?
+- Do driver integration tests separate pool acquire timeouts from command timeouts?
+- Have slow backends, network disconnects, failovers, and cluster throttling been tested?
+- Has active driver work after logical timeout/cancel been verified?
+- Do load tests cover varied concurrency, read/write/cache mixes, and p99?
+- Are alerts tied to user impact rather than just `connections > threshold`?
+- Do runbooks distinguish pool bottlenecks, query bottlenecks, and retry storms?
+- Is data correctness/idempotency verified after incidents rather than checking only that metrics returned to normal?
 
-## 26. Những hiểu lầm cần loại bỏ
+## 26. Misconceptions to Eliminate
 
-**“Số open connections thấp thì database đang dư tải.”** Không chắc. Redis async có thể multiplex hàng nghìn commands trên vài connections; server query cũng có thể chậm dù pool chưa bão hòa.
+**"Low open connection count means the database has plenty of spare capacity."** Not necessarily. Async Redis can multiplex thousands of commands over a few connections; server queries can also be slow even while pools are unsaturated.
 
-**“Số open connections bằng số requests đang chạy.”** Sai trong nhiều driver: pool reuse, multiplexing, multiple attempts, sessions và cursors làm hai số khác nhau.
+**"Open connection count equals currently running requests."** False across many drivers: pool reuse, multiplexing, multiple attempts, sessions, and cursors separate the two numbers.
 
-**“Connection được mở nhưng không dùng là leak.”** Không nhất thiết. Pool thường giữ idle connections để tái sử dụng; leak thể hiện ở resource không được trả/cleanup theo semantics khi hết tải.
+**"An open but unused connection is a leak."** Not necessarily. Pools intentionally retain idle connections for reuse; leaks show up as resources not released/cleaned up after work completes.
 
-**“Connection pool max=50 nghĩa service không quá 50 logical requests in-flight.”** Sai. Request có thể chờ pool, một connection có thể multiplex requests và app vẫn nhận rất nhiều HTTP requests.
+**"Connection pool max=50 means the service has at most 50 logical requests in flight."** False. Requests may queue on the pool, a single connection may multiplex commands, and the app can still hold many concurrent HTTP requests.
 
-**“Pool utilization 100% nghĩa phải tăng max ngay.”** Không. Phải xem pending/acquire wait, query latency, cursor/transaction lifecycle và DB capacity trước.
+**"100% pool utilization means increase max immediately."** No. Inspect pending/acquire wait, query latency, cursor/transaction lifetimes, and DB capacity first.
 
-**“MongoDB CommandListener thấy 10 find là có 10 HTTP requests.”** Không. Một logical request có thể tạo nhiều commands; retry, getMore, transaction và nhiều endpoints làm lệch.
+**"MongoDB `CommandListener` saw 10 `find` calls, so there were 10 HTTP requests."** False. One logical request can issue multiple commands; retries, `getMore`, transactions, and other endpoints skew the count.
 
-**“Một Cassandra CqlSession là một TCP connection.”** Không. Session quản lý connections tới nhiều nodes; protocol streams cho phép nhiều CQL operations.
+**"One Cassandra `CqlSession` is one TCP connection."** False. A session manages connections across multiple nodes; protocol streams carry many concurrent CQL operations.
 
-**“Redis blocked_clients bằng số Java threads đang bị chặn khi gọi GET.”** Sai. Đây là metric server về clients đang chờ blocking Redis commands theo semantics.
+**"Redis `blocked_clients` equals the number of Java threads blocked calling `GET`."** False. It is a server-side metric for clients waiting on blocking Redis commands per Redis semantics.
 
-**“Neo4j tx.run trả về nhanh nên query toàn bộ đã chạy xong.”** Không. Result consumption/streaming và transaction close có thể tiếp tục chiếm thời gian/tài nguyên.
+**"Neo4j `tx.run` returned fast, so the full query finished."** False. Result consumption/streaming and transaction closing can still hold time and resources.
 
-**“Time đo ở HTTP handler chính là DB command duration.”** Sai. HTTP gồm auth, queue, acquire, retry, serialization và network.
+**"Time measured in the HTTP handler is DB command duration."** False. HTTP includes auth, queues, acquisition, retries, serialization, and networking.
 
-**“Logical in-flight giảm về 0 sau cancel nghĩa server query đã dừng.”** Không. Physical I/O có thể còn đang chạy.
+**"Logical in-flight dropping to 0 on cancel means the server query stopped."** False. Physical I/O may still be executing.
 
-**“Timeout của Reactor luôn ngắt synchronous driver đang chờ.”** Không bảo đảm interruption/driver cancellation.
+**"Reactor's timeout always interrupts a waiting synchronous driver."** Interruption and driver cancellation are not guaranteed.
 
-**“Nếu client timeout, write chắc chắn chưa commit.”** Sai. Có thể là unknown outcome; cần idempotency/verify.
+**"If the client timed out, the write definitely did not commit."** False. It may be an unknown outcome requiring idempotency/verification.
 
-**“Tăng timeout sẽ chữa DB slow.”** Không. Có thể chỉ làm requests giữ tài nguyên lâu hơn, tăng in-flight và queue.
+**"Increasing timeouts fixes a slow DB."** No. It often just holds resources longer, increasing in-flight operations and queues.
 
-**“Retry giảm error nên cứ tăng maxAttempts.”** Không. Retry storm có thể làm DB quá tải, tăng tail latency và thậm chí gây thêm lỗi.
+**"Retries reduce errors, so raise `maxAttempts`."** No. Retry storms overload the DB, worsen tail latency, and can cause even more errors.
 
-**“Retry attempt count bằng logical error count.”** Sai. Một logical success có thể trải qua nhiều failed attempts.
+**"Retry attempt count equals logical error count."** False. One logical success can undergo several failed attempts.
 
-**“Kafka/CDC consumer retry có cùng ngữ nghĩa với driver request retry.”** Không. Đây là tầng vận hành khác; không gộp counters khi chưa định nghĩa.
+**"Kafka/CDC consumer retries have the same semantics as driver request retries."** No. They operate at different layers; do not merge counters without defining semantics.
 
-**“Metric counter hiện tại 1000 nghĩa 1000 requests trong 5 phút.”** Sai. Counter tích lũy từ khi process khởi động; dùng rate/increase.
+**"A metric counter reading 1000 means 1000 requests in the last 5 minutes."** False. Counters accumulate from process start; use `rate`/`increase`.
 
-**“Average latency của nhiều nodes là đủ phát hiện p99.”** Không. Tail latency bị che khi trộn workload và lấy average.
+**"Cluster average latency across nodes is enough to catch p99."** No. Tail latency is masked by mixing workloads and averaging.
 
-**“Lấy average p95 của các pods sẽ cho p95 toàn dịch vụ.”** Sai. Phải gộp histograms phù hợp.
+**"Averaging Pod p95s gives the service-wide p95."** False. Aggregate histogram buckets properly instead.
 
-**“Có timer Micrometer là histogram_quantile luôn hoạt động.”** Sai. Phải xuất histogram buckets hoặc backend hỗ trợ quantile đúng semantics.
+**"Having a Micrometer Timer means `histogram_quantile` always works."** No. Histogram buckets or backend quantile support must be enabled.
 
-**“Một exception chứa chuỗi timeout là lỗi retryable.”** Không. Dựa trên exception type, stage, operation idempotency và deadline.
+**"An exception containing the word `timeout` is retryable."** False. Decide by exception type, stage, operation idempotency, and deadline.
 
-**“Label Redis key/tenantId giúp debug tốt hơn nên không có hại.”** Sai. Có thể gây cardinality explosion và lộ dữ liệu.
+**"Tagging Redis key/`tenantId` helps debugging and causes no harm."** False. It causes cardinality explosions and data exposure.
 
-**“Nếu BlockHound không báo lỗi thì event loop không bị chặn.”** Không đủ. Driver/native calls, queue saturation và tooling limitations vẫn tồn tại.
+**"If BlockHound reports no errors, the event loop is never blocked."** Insufficient. Driver/native calls, queue saturation, and tooling limits still apply.
 
-**“Scrape không có data nghĩa không có lỗi.”** Sai. Monitoring cũng có thể lỗi; cần no-data/scrape-health alerts.
+**"No scrape data means no errors."** False. Monitoring itself can break; alert on no-data/scrape-health.
 
-**“Đã hết timeout thì mọi writes đều thành công duy nhất một lần.”** Không chắc. Unknown outcomes và retries có thể tạo duplicate hoặc mất consistency.
+**"Once timeouts are gone, all writes succeeded exactly once."** Not guaranteed. Unknown outcomes and retries can create duplicates or break consistency.
 
-**“Chỉ cần tăng pods là tăng throughput vô hạn.”** Sai. Tổng connection envelope và DB capacity có thể gây nghẽn mạnh hơn khi autoscale.
+**"Just adding Pods scales throughput infinitely."** False. Total connection envelopes and DB capacity can cause sharper bottlenecks when autoscaling.
 
-## 27. Bài tập tình huống
+## 27. Scenario Exercises
 
-**Câu 1 — Open vs in-flight.** Một service Redis dùng Lettuce có 2 connections, 1.000 async GET chưa hoàn tất và 200 command timeouts/phút. Có được kết luận số connections thấp nghĩa Redis chưa quá tải không?
+**Q1 — Open vs. in-flight.** A Redis service using Lettuce shows 2 connections, 1,000 unfinished async `GET`s, and 200 command timeouts/minute. Can you conclude low connection count means Redis is not overloaded?
 
-**Câu 2 — Connection pool.** MongoDB pool max=40, open=40, checked-out=39, idle=1, pending=120, acquire p95=600 ms nhưng command p95=20 ms. Nút thắt nào nên điều tra trước?
+**Q2 — Connection pool.** MongoDB pool max=40, open=40, checked-out=39, idle=1, pending=120, acquire p95=600 ms, while command p95=20 ms. Which bottleneck should you investigate first?
 
-**Câu 3 — DB query chậm.** MongoDB checked-out/max=30%, pending=0, acquire p95=3 ms, command p95=2 giây. Nên tăng pool max hay xem query plan?
+**Q3 — Slow DB query.** MongoDB checked-out/max=30%, pending=0, acquire p95=3 ms, command p95=2 s. Should you raise pool max or inspect the query plan?
 
-**Câu 4 — Gauge vs counter.** Số operations in-flight=15 được thu thập mỗi 15 giây. Có nên cộng 4 giá trị trong một phút rồi gọi là 60 operations đã chạy?
+**Q4 — Gauge vs. counter.** In-flight operations=15 is sampled every 15 seconds. Should you add the 4 samples in one minute and report 60 operations executed?
 
-**Câu 5 — Counter semantics.** Counter logical_operations_total tăng từ 10.000 lên 10.600 trong 5 phút. Có bao nhiêu logical operations trong khoảng, giả sử không có reset?
+**Q5 — Counter semantics.** Counter `logical_operations_total` rises from 10,000 to 10,600 over 5 minutes. How many logical operations occurred in that window, assuming no reset?
 
-**Câu 6 — Attempts.** 100 logical reads: 90 thành công ngay, 8 thành công ở attempt thứ hai, 2 lỗi sau attempt thứ ba. Tổng physical attempts và số retry attempts bổ sung là bao nhiêu nếu mỗi app attempt tương ứng một physical command?
+**Q6 — Attempts.** 100 logical reads: 90 succeed immediately, 8 succeed on attempt 2, 2 fail after attempt 3. What are total physical attempts and extra retry attempts if each app attempt corresponds to one physical command?
 
-**Câu 7 — Multiple retry layers.** Application tối đa 3 attempts, driver có tối đa 2 physical attempts cho mỗi app attempt. Trong giả định không có cancellation và mỗi attempt bị retry tối đa, một logical request có thể gửi bao nhiêu physical attempts?
+**Q7 — Multiple retry layers.** Application allows max 3 attempts; driver allows max 2 physical attempts per app attempt. Assuming no cancellation and every attempt retries maximally, how many physical attempts can one logical request send?
 
-**Câu 8 — Retry storm.** Trong 10 phút, logical RPS không đổi nhưng physical DB attempts tăng gấp bốn, timeout và p99 đều tăng. Nên tăng maxAttempts hay giảm retry budget và điều tra database?
+**Q8 — Retry storm.** Over 10 minutes, logical RPS stays flat while physical DB attempts quadruple, and timeouts plus p99 rise. Should you raise `maxAttempts` or shrink the retry budget and investigate the database?
 
-**Câu 9 — Unknown outcome.** Một Redis INCR gửi tới server nhưng client nhận timeout. Có được retry vô điều kiện để tăng đủ một lần không?
+**Q9 — Unknown outcome.** A Redis `INCR` was sent to the server and the client timed out. Is it safe to retry unconditionally so it increments once?
 
-**Câu 10 — Timeout stage.** Ứng dụng báo timeout trước khi có connection; MongoDB command listener không thấy find được gửi. Đây có thể là timeout tầng nào?
+**Q10 — Timeout stage.** The application times out before obtaining a connection; MongoDB's command listener sees no `find` dispatched. Which layer could this timeout be?
 
-**Câu 11 — Deadline.** Gateway giới hạn 2 giây, app retry ba lần với driver timeout 2 giây mỗi attempt. Vấn đề gì ở cấu hình deadline?
+**Q11 — Deadlines.** Gateway timeout is 2 seconds; the app retries three times with a 2-second driver timeout per attempt. What is wrong with this deadline configuration?
 
-**Câu 12 — Reactor cancellation.** StepVerifier cho thấy Mono bị cancel và app in-flight giảm về 0. Điều đó có chứng minh MongoDB query đang chạy đã dừng không?
+**Q12 — Reactor cancellation.** `StepVerifier` shows a `Mono` canceled and app in-flight drops to 0. Does that prove the running MongoDB query stopped?
 
-**Câu 13 — Jedis và Lettuce.** Vì sao cùng có 20 Redis commands đang xử lý nhưng hai client có thể báo số connections rất khác?
+**Q13 — Jedis and Lettuce.** Why can two clients handling 20 concurrent Redis commands report vastly different connection counts?
 
-**Câu 14 — Redis blocked_clients.** INFO clients cho thấy blocked_clients=2. Có thể suy ra chỉ có 2 Java threads block trên Redis GET không?
+**Q14 — Redis `blocked_clients`.** `INFO clients` shows `blocked_clients=2`. Does that mean only 2 Java threads are blocked on Redis `GET`?
 
-**Câu 15 — Redis SLOWLOG.** Client GET p99=1 giây nhưng Redis SLOWLOG không có GET chậm. Có thể là những nguyên nhân nào?
+**Q15 — Redis `SLOWLOG`.** Client `GET` p99=1 s while Redis `SLOWLOG` shows no slow `GET`s. What could the causes be?
 
-**Câu 16 — Cassandra.** Cassandra CqlSession có 4 connections tới một node và 200 in-flight requests. Đây có phải lỗi metric không?
+**Q16 — Cassandra.** Cassandra `CqlSession` has 4 connections to a node and 200 in-flight requests. Is this a metric bug?
 
-**Câu 17 — Cassandra paging.** executeAsync first page hoàn tất trong 15 ms; worker đọc thêm 100 pages trong 2 phút. Có nên báo query end-to-end chỉ mất 15 ms không?
+**Q17 — Cassandra paging.** `executeAsync` first page finishes in 15 ms; a worker fetches 100 more pages over 2 minutes. Should you report end-to-end query latency as 15 ms?
 
-**Câu 18 — Speculative execution.** Cassandra bật speculative execution và báo physical attempts cao dù logical CQL requests không tăng. Nó có tương đương retry sau lỗi không?
+**Q18 — Speculative execution.** Cassandra enables speculative execution and reports high physical attempts even though logical CQL requests did not grow. Is this equivalent to retrying after errors?
 
-**Câu 19 — Neo4j.** Cypher run() trả result sau 10 ms nhưng consumer duyệt hàng trăm nghìn records trong 25 giây. Metric nào phải được đo thêm?
+**Q19 — Neo4j.** Cypher `run()` returns a result in 10 ms, then the consumer iterates hundreds of thousands of records over 25 seconds. What additional metric must be measured?
 
-**Câu 20 — Neo4j managed transaction.** Callback transaction được driver thử lại do transient error và đã gửi một HTTP notification bên trong. Rủi ro gì?
+**Q20 — Neo4j managed transaction.** A transaction callback is retried by the driver on a transient error and sends an HTTP notification inside. What is the risk?
 
-**Câu 21 — Command listener.** MongoDB CommandListener ghi nhận 1 find và 5 getMore. Có thể gọi đó là 6 logical HTTP requests không?
+**Q21 — Command listener.** MongoDB `CommandListener` records 1 `find` and 5 `getMore` events. Can that be called 6 logical HTTP requests?
 
-**Câu 22 — Metrics placement.** DbOperationObserver được đặt bên trong một nguồn Mono bị retry. Counter started tăng ba lần cho một HTTP request. Sửa như thế nào nếu muốn đếm logical operations?
+**Q22 — Metrics placement.** `DbOperationObserver` is placed inside a retried `Mono` source. Counter `started` increments three times for one HTTP request. How do you fix it to count logical operations?
 
-**Câu 23 — Mono assembly.** Code tăng in-flight trong method trả Mono trước khi có subscription. Nếu client không subscribe, điều gì xảy ra?
+**Q23 — `Mono` assembly.** Code increments in-flight in a method returning `Mono` before subscription. What happens if the client never subscribes?
 
-**Câu 24 — Cold publisher.** Cùng một Mono cold được subscribe hai lần. Nếu mỗi subscription chạy lại query, instrumentation đúng nên đếm bao nhiêu DB invocations?
+**Q24 — Cold publisher.** The same cold `Mono` is subscribed to twice. If each subscription re-runs the query, how many DB invocations should proper instrumentation count?
 
-**Câu 25 — Micrometer histograms.** Dashboard dùng histogram_quantile nhưng exporter chỉ có count và sum. Điều gì thiếu?
+**Q25 — Micrometer histograms.** A dashboard uses `histogram_quantile` while the exporter emits only `count` and `sum`. What is missing?
 
-**Câu 26 — Aggregated p95.** Hai pods có p95 riêng 10 ms và 1 giây. Lấy trung bình 505 ms có là p95 toàn service không?
+**Q26 — Aggregated p95.** Two Pods have individual p95s of 10 ms and 1 s. Is their average 505 ms the service-wide p95?
 
-**Câu 27 — PromQL rate.** Vì sao phải dùng rate/increase trên counter thay vì lấy giá trị hiện tại để gọi là “requests mỗi 5 phút”?
+**Q27 — PromQL `rate`.** Why use `rate`/`increase` on a counter instead of taking its current value as "requests per 5 minutes"?
 
-**Câu 28 — Metric labels.** Một developer tag courseId, tenantId, userId và traceId cho từng DB operation. Rủi ro gì?
+**Q28 — Metric labels.** A developer tags `courseId`, `tenantId`, `userId`, and `traceId` on every DB operation. What are the risks?
 
-**Câu 29 — Trace duration.** Một WebFlux method tạo Mono, tạo span rồi đóng ngay trước khi return Mono. Duration đo được có đúng thời gian database không?
+**Q29 — Trace duration.** A WebFlux method builds a `Mono`, creates a span, and closes it right before returning the `Mono`. Does the measured duration reflect database time?
 
-**Câu 30 — Retry classification.** Một query thất bại do authentication denied. Có nên đánh dấu transient và retry theo exponential backoff?
+**Q30 — Retry classification.** A query fails due to authentication denied. Should it be marked transient and retried with exponential backoff?
 
-**Câu 31 — Driver timeout vs application timeout.** App timeout sau 1 giây, driver timeout sau 5 giây. Request người dùng đã hủy nhưng DB pool vẫn bận. Vì sao?
+**Q31 — Driver timeout vs. application timeout.** App times out after 1 s, driver times out after 5 s. User request canceled, yet the DB pool stays busy. Why?
 
-**Câu 32 — Horizontal scaling.** 10 pods mỗi pod max 50 Mongo connections. HPA tăng lên 30 pods. Configured connection slot envelope tăng từ bao nhiêu lên bao nhiêu, trước khi xét topology?
+**Q32 — Horizontal scaling.** 10 Pods with max 50 Mongo connections each. HPA scales to 30 Pods. From what to what does the configured connection slot envelope grow before topology considerations?
 
-**Câu 33 — No-data dashboard.** Prometheus không scrape được app trong 10 phút, chart timeout rate hiện 0. Có nên báo dịch vụ đã khỏe lại không?
+**Q33 — No-data dashboard.** Prometheus fails to scrape the app for 10 minutes, and the timeout rate chart shows 0. Should you report the service has recovered?
 
-**Câu 34 — Metrics và PII.** MongoDB command listener log raw BSON filter chứa email và token. Đây là lỗi gì và nên đo gì thay thế?
+**Q34 — Metrics and PII.** A MongoDB command listener logs raw BSON filters containing emails and tokens. What kind of bug is this and what should be measured instead?
 
-**Câu 35 — Pool leak.** Sau khi load test ngừng, open connections vẫn giữ ở max nhưng checked-out=0, idle=max và pending=0. Có chắc bị leak không?
+**Q35 — Pool leak.** After a load test stops, open connections stay at max with checked-out=0, idle=max, and pending=0. Is there definitely a leak?
 
-**Câu 36 — Pool leak thật.** Sau khi traffic ngừng, checked-out không giảm, transactions/cursors còn sống và pending requests vẫn cao. Cần xem gì?
+**Q36 — Real pool leak.** After traffic stops, checked-out fails to drop, transactions/cursors stay alive, and pending requests stay high. Where do you look?
 
-**Câu 37 — Test retry.** Retry.max(2) nghĩa tối đa hai attempts tổng hay hai lần retry bổ sung? Một nguồn lỗi hai lần rồi thành công sẽ có bao nhiêu attempts?
+**Q37 — Retry test.** Does `Retry.max(2)` mean max two total attempts or two extra retries? How many attempts occur for a source that fails twice then succeeds?
 
-**Câu 38 — Fault injection.** Muốn chứng minh pool acquire timeout metrics là đúng, nên làm chậm query server hay tạo contention ở pool trong môi trường test?
+**Q38 — Fault injection.** To prove pool acquire timeout metrics work properly, should you slow down server queries or create pool contention in the test environment?
 
-**Câu 39 — Alerts.** Pool utilization 90% trong 5 giây nhưng pending=0, p99 tốt, throughput ổn định. Có cần page on-call ngay không?
+**Q39 — Alerts.** Pool utilization hits 90% for 5 seconds with pending=0, good p99, and steady throughput. Should you page on-call immediately?
 
-**Câu 40 — Incident.** HTTP p99=4 giây, Mongo command p95=25 ms, checkout wait p95=900 ms, attempts per logical read=3. Hãy xếp ba bước điều tra đầu tiên.
+**Q40 — Incident.** HTTP p99=4 s, Mongo command p95=25 ms, checkout wait p95=900 ms, attempts per logical read=3. Order the first three investigation steps.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. **Không.** Lettuce có thể multiplex nhiều commands trên ít connections; xem command queue, latency, timeouts, Redis server load và network.
-2. **Pool saturation/checkout wait**. Điều tra long-lived cursors/transactions, fan-out/concurrency, connection leaks, pool sizing và tổng DB capacity.
-3. **Query plan/server**. Acquire nhanh và pool còn headroom, command chậm mới là tín hiệu nổi bật; xem index, scans, locks, disk, CPU và topology.
-4. **Không.** Gauge là snapshot, cộng các samples không cho số events; dùng counter started/completed hoặc rate/increase.
-5. **600 logical operations** trong 5 phút theo giả định không có reset hoặc dữ liệu thiếu.
-6. **112 physical attempts** và **12 extra retry attempts**; số logical failures là 2.
-7. Tối đa giả định **6 physical attempts** nếu app có 3 attempts và driver tối đa 2 mỗi lần, chưa kể paging/multi-command.
-8. **Giảm retry amplification** bằng budget/backoff/jitter/concurrency và điều tra root cause; tăng maxAttempts có thể làm storm nặng hơn.
-9. **Không.** INCR có thể đã được áp; cần idempotent operation ID/script/ledger hoặc đối soát trước khi retry.
-10. Có thể là **pool checkout/acquire**, connection establishment hoặc server selection tùy timeline và driver; đo đúng stage.
-11. **Deadline không nhất quán**: app/backend có thể tiếp tục retries sau khi gateway đã trả timeout; cần tổng remaining-time budget.
-12. **Không.** Logical cancellation không bảo đảm physical socket command hoặc server operation đã dừng; cần driver/server metrics và integration test.
-13. Jedis borrowed synchronous connections thường gắn worker; Lettuce có thể multiplex async commands trên cùng connection. Phân biệt pool và command metrics.
-14. **Không.** Redis blocked_clients là server-side metric cho clients bị chặn bởi blocking Redis commands, không phản ánh threads chờ GET bên Java.
-15. Network latency, client queue/backpressure, pool wait, GC, reconnect, command transmission/response decoding hoặc backend khác; SLOWLOG không gồm mọi thời gian client.
-16. **Không nhất thiết.** Cassandra protocol cho phép nhiều streams/in-flight requests mỗi connection, nên đo available streams và request counts.
-17. **Không.** 15 ms chỉ first-page latency; đo số trang, từng fetch và duration từ bắt đầu tới tiêu thụ hết kết quả.
-18. **Không.** Speculative execution có thể khởi động attempt song song do chậm, khác retry sau lỗi; cần đo riêng để đánh giá load.
-19. **Result consumption/transaction duration**, session/connection hold time và số records/pages, không chỉ time tới first result.
-20. Callback có thể gửi notification **trùng**, dù transaction ở Neo4j retry hợp lệ; tách side effects qua outbox/idempotency.
-21. **Không.** Find/getMore là physical commands; một cursor logic có thể dùng nhiều commands cho một HTTP request.
-22. Đặt **logical observer ngoài retryWhen**, tạo riêng **attempt counters** bên trong cold source và driver hooks cho physical calls.
-23. Gauge bị tăng khi không có operation chạy và có thể **không bao giờ giảm**; đo ở subscription và doFinally.
-24. Nếu mỗi subscription kích hoạt một database query, đếm **2 invocations**; đặt observer tại boundary phù hợp với định nghĩa metric.
-25. Thiếu **histogram buckets hoặc quantile support**. Bật histogram phù hợp trong Micrometer/backend, xác minh series rồi mới vẽ.
-26. **Không.** Percentiles của các pods không cộng/trung bình trực tiếp; gộp histograms và tính quantile theo toàn phân phối.
-27. Counter tích lũy từ startup và reset khi process restart; **rate/increase** theo cửa sổ cho tốc độ và số lượng khoảng thời gian.
-28. **Cardinality explosion**, overhead cao, chi phí lưu trữ và rò thông tin tenant/user/trace. Dùng tag allowlist, logs/traces đã bảo vệ.
-29. **Không.** Span chỉ đo thời gian assembly; phải bao phủ subscription tới terminal signal, propagate context xuyên async.
-30. **Không.** Authentication/authorization failures không phải transient DB errors; điều tra credentials/permission thay vì retry.
-31. App ngừng chờ sớm hơn, nhưng driver/network/server có thể tiếp tục tới timeout riêng; cancellation không tự ngắt mọi I/O.
-32. **500 → 1.500 configured slots** theo phép nhân pods × max; sockets thực tế và per-host pools có thể khác.
-33. **Không.** Không có telemetry không bằng không có lỗi; alert scrape/no-data và xác minh health từ nguồn khác.
-34. Lỗi **lộ dữ liệu nhạy cảm/telemetry governance**. Ghi command type/query shape, duration, error type và trace ID có kiểm soát; redact values.
-35. **Không.** Pool có thể giữ các idle connections để tái sử dụng. Leak thường thể hiện ở checked-out/resource không được trả về sau work hoàn tất.
-36. Xem code path không close cursor/session/transaction, cancellation behavior, async work leak, pool events/trace, thử integration regression.
-37. **Hai lần retry bổ sung**, nên tối đa **3 attempts** tổng; nguồn lỗi hai lần rồi thành công sẽ được subscribe ba lần.
-38. **Tạo contention ở pool** với max nhỏ trong test và operations giữ connections có kiểm soát; đo acquire wait/pending/timeout, không chỉ làm query chậm chung.
-39. **Chưa chắc.** Ưu tiên đánh giá user impact, pending/acquire wait, SLO và thời lượng. Một snapshot utilization cao không đủ cho paging.
-40. **(1)** kiểm tra checkout pending/checked-out, long cursors/transactions; **(2)** phân tích retry layers, max attempts, timeout stage và backoff; **(3)** so sánh server capacity/query, giảm concurrency/retry nếu quá tải rồi xác minh p99.
+1. **No.** Lettuce can multiplex many commands over few connections; inspect command queues, latency, timeouts, Redis server load, and network.
+2. **Pool saturation/checkout wait.** Investigate long-lived cursors/transactions, fan-out/concurrency, connection leaks, pool sizing, and overall DB capacity.
+3. **Query plan/server.** Acquisition is fast and the pool has headroom, so slow commands are the primary signal; check indexes, scans, locks, disk, CPU, and topology.
+4. **No.** Gauges are point-in-time snapshots; summing samples does not yield event counts. Use `started`/`completed` counters or `rate`/`increase`.
+5. **600 logical operations** in 5 minutes assuming no counter resets or missing data.
+6. **112 physical attempts** and **12 extra retry attempts**; logical failures = 2.
+7. Hypothetical maximum of **6 physical attempts** with 3 app attempts and up to 2 driver attempts each, excluding paging/multi-command operations.
+8. **Reduce retry amplification** via budgets/backoff/jitter/concurrency limits and investigate root cause; raising `maxAttempts` can worsen the storm.
+9. **No.** `INCR` may already have executed; use an idempotent operation ID/script/ledger or reconcile before retrying.
+10. Likely **pool checkout/acquire**, connection establishment, or server selection depending on timeline and driver; instrument the exact stage.
+11. **Inconsistent deadlines:** the app/backend can keep retrying after the gateway already timed out; use an overall remaining-time budget.
+12. **No.** Logical cancellation does not guarantee physical socket commands or server operations stopped; verify via driver/server metrics and integration tests.
+13. Jedis borrowed synchronous connections typically tie to a worker; Lettuce can multiplex async commands on one connection. Distinguish pool vs. command metrics.
+14. **No.** Redis `blocked_clients` is a server-side metric for clients waiting on blocking Redis commands, not Java threads waiting on `GET`.
+15. Network latency, client queue/backpressure, pool wait, GC, reconnects, command transmission/response decoding, or another backend; `SLOWLOG` excludes client-side time.
+16. **Not necessarily.** The Cassandra protocol allows multiple concurrent streams/in-flight requests per connection, so measure available streams and request counts.
+17. **No.** 15 ms is first-page latency only; measure page count, each fetch, and duration from start through full result consumption.
+18. **No.** Speculative execution launches parallel attempts due to slowness, unlike retrying after errors; measure separately to assess load.
+19. **Result consumption/transaction duration**, session/connection hold time, and record/page counts—not just time to first record.
+20. The callback can send **duplicate** notifications even when Neo4j retries validly; isolate side effects via outbox/idempotency.
+21. **No.** `find`/`getMore` are physical commands; one logical cursor can issue multiple commands for a single HTTP request.
+22. Place the **logical observer outside `retryWhen`**, keep separate **attempt counters** inside the cold source, and use driver hooks for physical calls.
+23. The gauge increments even when no operation runs and may **never decrement**; instrument on subscription and `doFinally`.
+24. If each subscription triggers a database query, count **2 invocations**; place the observer at the boundary matching your metric definition.
+25. Missing **histogram buckets or quantile support**. Enable histograms in Micrometer/backend, verify exported series, then plot.
+26. **No.** Per-Pod percentiles cannot be summed or averaged directly; aggregate histograms and compute quantiles over the combined distribution.
+27. Counters accumulate from startup and reset on process restarts; windowed **rate/increase** gives rates and counts over intervals.
+28. **Cardinality explosion**, high overhead, storage cost, and leaking tenant/user/trace details. Use tag allowlists and protected logs/traces.
+29. **No.** The span measures assembly time only; span from subscription through terminal signal and propagate context across async boundaries.
+30. **No.** Authentication/authorization failures are not transient DB errors; fix credentials/permissions instead of retrying.
+31. The app stops waiting earlier, yet driver/network/server work can continue up to its own timeout; cancellation does not interrupt all I/O.
+32. **500 → 1,500 configured slots** (`pods × max`); actual open sockets and per-host pools may differ.
+33. **No.** Missing telemetry does not mean zero errors; alert on scrape/no-data and check health from independent signals.
+34. **Sensitive data exposure / telemetry governance bug**. Record command type/query shape, duration, error type, and controlled trace IDs; redact values.
+35. **No.** Pools retain idle connections for reuse. Leaks appear as checked-out/held resources not released after work finishes.
+36. Check code paths failing to close cursors/sessions/transactions, cancellation handling, leaked async work, pool events/traces, and add integration regression tests.
+37. **Two extra retries**, meaning **3 total attempts** max; a source failing twice then succeeding is subscribed three times.
+38. **Create pool contention** with a small test max pool and controlled connection-holding operations; verify acquire wait/pending/timeouts rather than only slowing server queries.
+39. **Not necessarily.** Evaluate user impact, pending/acquire wait, SLOs, and duration first. A brief high-utilization snapshot alone does not warrant paging.
+40. **(1)** inspect checkout pending/checked-out and long cursors/transactions; **(2)** inspect retry layers, max attempts, timeout stage, and backoff; **(3)** compare server capacity/queries, throttle concurrency/retries if overloaded, then verify p99.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Quan sát NoSQL hiệu quả phải tách số kết nối khỏi số công việc, và tách logical request khỏi physical attempt.** Với Java, đo **open/idle/checked-out connections, pending acquisition, in-flight operations, checkout wait, command latency, timeout theo tầng và retry attempts** qua kết hợp Micrometer, driver listeners, server metrics và distributed tracing. **MongoDB** cần theo dõi pool/command/getMore; **Redis** cần xem queue/latency/reconnect và multiplexing; **Cassandra** cần in-flight theo node/stream, paging và speculative attempts; **Neo4j** cần đo connection acquisition, transaction và result consumption. Khi timeout tăng, hỏi **chờ connection hay chờ server?** Khi retry tăng, hỏi **có đang khuếch đại tải không?** Khi request bị cancel, đừng mặc định server work đã dừng. Cuối cùng, xây dashboard có units/labels đúng, alert gắn SLO và kiểm thử crash, pool exhaustion, failover, cancel và unknown write outcomes; đo đúng và an toàn quan trọng hơn việc tạo thật nhiều biểu đồ.
+**Effective NoSQL observability separates connection counts from work counts, and logical requests from physical attempts.** In Java, measure **open/idle/checked-out connections, pending acquisitions, in-flight operations, checkout wait, command latency, layered timeouts, and retry attempts** by combining Micrometer, driver listeners, server metrics, and distributed tracing. **MongoDB** needs pool/command/`getMore` tracking; **Redis** needs queue/latency/reconnect and multiplexing awareness; **Cassandra** needs per-node/stream in-flight, paging, and speculative attempts; **Neo4j** needs connection acquisition, transaction, and result consumption tracking. When timeouts climb, ask **waiting on connections or waiting on the server?** When retries climb, ask **are they amplifying load?** When requests cancel, never assume server work stopped. Finally, build dashboards with accurate units and labels, SLO-tied alerts, and test crashes, pool exhaustion, failovers, cancellations, and unknown write outcomes; measuring accurately and safely matters far more than building lots of charts.

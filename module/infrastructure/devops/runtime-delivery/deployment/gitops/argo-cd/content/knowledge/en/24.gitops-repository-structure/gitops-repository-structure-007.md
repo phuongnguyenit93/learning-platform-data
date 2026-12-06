@@ -1,28 +1,28 @@
-# Giới hạn phạm vi thay đổi và tránh một Application chứa tài nguyên không liên quan
+# Limiting Change Scope and Avoiding Applications Containing Unrelated Resources
 
-Một Application nên có phạm vi đủ rõ để người vận hành trả lời được: thay đổi này tác động thành phần nào, ai chịu trách nhiệm và khi rollback hoặc xóa thì những gì đi cùng nhau? Nếu một Application gom API đặt hàng, bộ gửi email, ingress controller và chính sách toàn cluster chỉ vì chúng nằm cùng repository, một lần sync có thể tác động nhiều vòng đời vốn độc lập.
+An Application should have a clear enough scope for operators to answer: which components does this change affect, who is responsible, and what travels together during rollback or deletion? If one Application bundles an order API, an email sender, an ingress controller, and cluster-wide policies merely because they share a repository, a single sync can affect multiple otherwise independent lifecycles.
 
-Giới hạn phạm vi thay đổi cần được thể hiện ở đầu ra manifest, quyền project, nguồn cấu hình và cách vận hành. Chia thư mục hoặc đặt tên Application nhỏ hơn chỉ có ích khi các tài nguyên thực tế cũng được phân công đúng chủ sở hữu.
+Limiting change scope must be reflected in rendered manifest output, project permissions, configuration sources, and operational practices. Splitting folders or naming smaller Applications only helps when the underlying resources are also assigned to the right owners.
 
-## 1. Application là một đơn vị quản lý vòng đời
+## 1. An Application Is a Lifecycle Management Unit
 
-Một Application có nguồn để render manifest, destination, project, trạng thái sync/health và các operation riêng. Các tài nguyên thuộc nó cùng chịu ảnh hưởng của các quyết định như sync, prune, chọn revision hoặc xóa Application có cascade.
+An Application has its own manifest rendering source, destination, project, sync/health status, and operations. Resources belonging to it share the impact of decisions such as sync, prune, revision selection, or cascading Application deletion.
 
-Vì vậy, câu hỏi thiết kế không phải “tối đa bao nhiêu YAML trong một app?” mà là:
+Therefore, the design question is not "what is the maximum number of YAMLs in one app?" but:
 
-- Các tài nguyên này có cùng người sở hữu và quy trình review không?
-- Chúng có thường được phát hành, kiểm tra và rollback cùng nhau không?
-- Chúng có cùng mức quyền, môi trường và destination phù hợp không?
-- Khi một thành phần lỗi, có cần triển khai phần còn lại độc lập không?
-- Khi retire dịch vụ này, tài nguyên nào thực sự phải đi theo nó?
+- Do these resources share the same owner and review workflow?
+- Are they typically released, tested, and rolled back together?
+- Do they share the same permission level, environment, and destination?
+- If one component fails, do the remaining parts need to deploy independently?
+- When retiring this service, which resources must genuinely go with it?
 
-Một Deployment, Service, ConfigMap và Job migration phục vụ cùng một dịch vụ có thể thuộc cùng Application nếu vòng đời và quy trình yêu cầu như vậy. Không cần tách mỗi object Kubernetes thành một Application.
+A Deployment, Service, ConfigMap, and migration Job serving the same service can belong to the same Application if lifecycle and workflow call for it. There is no need to split every Kubernetes object into its own Application.
 
-Ngược lại, một ingress controller dùng chung và một dịch vụ kinh doanh có thể chạy trong cùng cluster nhưng khác người sở hữu, quyền và vòng đời. Vị trí cùng cluster hoặc cùng Git repository không đủ lý do để gộp chúng.
+Conversely, a shared ingress controller and a business service may run in the same cluster yet have different owners, permissions, and lifecycles. Sharing a cluster or Git repository is not sufficient reason to merge them.
 
-## 2. Tác hại của một Application quá rộng
+## 2. Harm of an Overly Broad Application
 
-Giả sử có cấu trúc:
+Suppose you have this structure:
 
 ```text
 all-production/
@@ -33,58 +33,58 @@ all-production/
 └── cluster-policy/
 ```
 
-Một Application trỏ vào `all-production` với quét đệ quy có thể thu tất cả tài nguyên vào một đơn vị quản lý.
+An Application pointing at `all-production` with recursive scanning pulls all of these resources into one management unit.
 
-| Tình huống | Khó khăn do phạm vi gộp |
+| Scenario | Difficulty caused by bundled scope |
 | --- | --- |
-| Chỉ cần sửa timeout của orders | Reviewer phải loại trừ ảnh hưởng ở nhiều dịch vụ/thành phần khác |
-| Notification đang lỗi | Trạng thái tổng hợp khó nói rõ orders có đủ điều kiện phát hành hay không |
-| Rollback orders | Revision cũ của cả app có thể mang theo cấu hình cũ của thành phần không liên quan |
-| Bỏ một thư mục khỏi nguồn | Prune có thể xóa tài nguyên nằm ngoài ý định của người sửa |
-| Cấp quyền sync cho nhóm ứng dụng | Operation thuộc Application rộng có thể tác động cả thành phần nền tảng |
-| Xóa Application có cascade | Phạm vi dọn tài nguyên vượt quá một dịch vụ |
-| Thêm file YAML vào cây được quét | File mới có thể tự trở thành desired resource của app |
+| Need only to change orders timeout | Reviewers must rule out impacts across many unrelated services/components |
+| Notification is failing | Aggregate status obscures whether orders is healthy enough to release |
+| Roll back orders | Reverting the whole app's revision may revert unrelated components' configs |
+| Remove a directory from source | Prune can delete resources outside the editor's intent |
+| Grant sync access to an app team | Operations on the broad Application can affect platform components |
+| Cascading deletion of Application | Cleanup blast radius exceeds a single service |
+| Add a YAML file to the scanned tree | The new file automatically becomes a desired resource of the app |
 
-Một sync không nên được xem là giao dịch nguyên tử bảo đảm mọi resource cùng thành công hoặc tự hoàn tác toàn bộ. Có thể có tài nguyên đã được áp dụng trước khi operation gặp lỗi ở tài nguyên khác. Càng nhiều phần không liên quan trong cùng operation, càng khó đánh giá trạng thái trung gian.
+A sync should not be treated as an atomic transaction guaranteeing all resources succeed together or roll back entirely. Some resources may already be applied before the operation fails on another resource. The more unrelated parts inside one operation, the harder it is to evaluate intermediate states.
 
-## 3. Chọn ranh giới theo đơn vị thay đổi có ý nghĩa
+## 3. Choosing Boundaries by Meaningful Units of Change
 
-### 3.1. Ma trận quyết định
+### 3.1. Decision Matrix
 
-| Đặc điểm | Thường nên cùng Application | Thường nên tách Application |
+| Characteristic | Usually belongs in the same Application | Usually belongs in separate Applications |
 | --- | --- | --- |
-| Ownership | Cùng nhóm chịu trách nhiệm vận hành | Khác nhóm/quyền phê duyệt |
-| Phát hành | Cần thay đổi và xác nhận cùng một đơn vị | Có thể phát hành độc lập |
-| Rollback | Cần quay lại cùng cấu hình để tương thích | Một bên cần rollback mà bên kia phải giữ nguyên |
-| Quyền | Cùng mức quyền workload | Một bên cần cluster-wide/admin, bên kia chỉ namespaced |
-| Destination | Phù hợp cùng đích và phạm vi namespace | Khác cluster hoặc miền quản lý rõ rệt |
-| Retire | Có thể dọn cùng một vòng đời | Một bên là hạ tầng/dữ liệu dùng chung cần tiếp tục tồn tại |
-| Chính sách sync | Cùng window/gate và mức tự động hóa | Cần lịch triển khai hoặc quy trình riêng |
+| Ownership | Same team owns operations | Different teams/approval authorities |
+| Release | Must change and be verified as one unit | Can be released independently |
+| Rollback | Must revert together for compatibility | One side needs rollback while the other must stay unchanged |
+| Permissions | Same workload privilege level | One needs cluster-wide/admin, the other is namespaced only |
+| Destination | Fits same target and namespace scope | Distinct clusters or administrative domains |
+| Retirement | Can be cleaned up on the same lifecycle | One side is shared infrastructure/data that must persist |
+| Sync policy | Same windows/gates and automation level | Needs separate deployment schedule or process |
 
-Đây là tiêu chí để đánh giá, không phải một hàm tự động. Hai microservice tương thích phiên bản chặt chẽ có thể được phát hành theo một kế hoạch chung nhưng vẫn dùng hai Application. Ngược lại, tách các object cần kiểm tra chung thành quá nhiều Application có thể tạo thêm dependency và công việc điều phối.
+These are criteria for evaluation, not an automated formula. Two tightly version-coupled microservices may release on a coordinated plan while still using two Applications. Conversely, splitting tightly co-tested objects into too many Applications can introduce extra dependencies and orchestration overhead.
 
-### 3.2. Ví dụ ranh giới hợp lý
+### 3.2. Example of Reasonable Boundaries
 
 ```mermaid
 flowchart TD
-    P[Nhóm nền tảng] --> I[App ingress controller]
+    P[Platform team] --> I[App ingress controller]
     P --> O[App database operator]
     P --> C[App cluster policy]
-    A[Nhóm orders] --> R[App orders prod]
-    B[Nhóm notifications] --> N[App notifications prod]
-    R --> R1[Deployment Service ConfigMap của orders]
-    N --> N1[Deployment ConfigMap của notifications]
+    A[Orders team] --> R[App orders prod]
+    B[Notifications team] --> N[App notifications prod]
+    R --> R1[Orders Deployment Service ConfigMap]
+    N --> N1[Notifications Deployment ConfigMap]
 ```
 
-Operator database và Custom Resource của một database cần quan hệ phụ thuộc, nhưng không vì thế bắt buộc thuộc một Application. Có thể giao operator cho nhóm nền tảng, còn tài nguyên của dịch vụ cho nhóm sở hữu dịch vụ, với điều kiện đã thiết kế cách xác nhận dependency sẵn sàng.
+A database operator and a database Custom Resource have a dependency relationship, yet that does not require putting them in one Application. You can assign the operator to the platform team and service resources to the service-owning team, provided you have designed how dependency readiness is confirmed.
 
-App of Apps hoặc ApplicationSet có thể giúp quản lý tập Application. Chúng không yêu cầu đưa toàn bộ workload của tập đó vào một Application duy nhất. Cần giữ rõ tầng quản lý Application và tầng quản lý workload.
+App of Apps or ApplicationSet can help manage sets of Applications. They do not require putting all workloads of that set into a single Application. Keep the Application-management layer distinct from the workload-management layer.
 
-## 4. Phạm vi render phải khớp phạm vi đã quyết định
+## 4. Render Scope Must Match the Decided Scope
 
-### 4.1. Thu hẹp path thay vì quét root
+### 4.1. Narrow the Path Instead of Scanning Root
 
-Một cấu trúc rõ ràng:
+A clear structure:
 
 ```text
 config-repo/
@@ -101,49 +101,49 @@ config-repo/
     └── applications/
 ```
 
-Application orders trỏ vào `apps/orders/prod`, thay vì `apps` hoặc root repository. Với directory source, `recurse` mặc định không quét thư mục con; bật nó sẽ mở rộng tập file được nạp dưới path đã chọn. Directory source chỉ dùng cho plain manifest. Xem [Directory](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/).
+The orders Application points to `apps/orders/prod`, rather than `apps` or the repository root. With directory sources, `recurse` does not scan subdirectories by default; enabling it expands the set of files loaded under the chosen path. Directory sources are only for plain manifests. See [Directory](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/).
 
-Include/exclude có thể lọc file, nhưng cây thư mục hẹp và dễ review thường thể hiện phạm vi rõ hơn một pattern phức tạp. Mọi file khớp pattern đều cần được xét như đầu vào triển khai, kể cả file vừa được thêm sau này.
+Include/exclude rules can filter files, but narrow, easy-to-review directory trees typically express scope more clearly than complex patterns. Every file matching the pattern must be treated as deployment input, including files added later.
 
-### 4.2. Path nhỏ vẫn có thể render phạm vi lớn
+### 4.2. A Small Path Can Still Render a Broad Scope
 
-Với Kustomize, một overlay nhỏ có thể kéo nhiều resource từ base. Với Helm, một chart có thể tạo cả ClusterRole, CRD hoặc thành phần tùy chọn. Phải xem đầu ra render tại revision và values thực tế, không chỉ đếm file ở thư mục Application.
+With Kustomize, a small overlay can pull in many resources from a base. With Helm, a single chart can create ClusterRoles, CRDs, or optional components. You must inspect rendered output at the actual revision and values, not just count files in the Application directory.
 
-Một thay đổi base dùng chung có thể ảnh hưởng nhiều overlay. Nhiều Application cùng theo một branch không có nghĩa mỗi PR chỉ tác động một app. Để giới hạn đúng một đợt phát hành, cần kiểm tra các app bị ảnh hưởng hoặc dùng revision được chọn độc lập theo chính sách promotion.
+A change to a shared base can affect multiple overlays. Multiple Applications tracking the same branch does not mean each PR affects only one app. To limit impact to a single release, inspect affected apps or use revisions selected independently per promotion policy.
 
-### 4.3. Nhiều source không phải cách gom mọi ứng dụng
+### 4.3. Multiple Sources Are Not for Bundling All Applications
 
-`spec.sources` có ích khi các nguồn cùng tạo nên một Application, ví dụ chart và values của chính chart đó. Tài liệu Argo CD nêu rõ tính năng này không dành cho việc gom các ứng dụng không liên quan; nếu nguồn lặp cùng resource identity, nguồn sau có thể thắng và xuất hiện `RepeatedResourceWarning`. Xem [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+`spec.sources` is useful when multiple sources together produce a single Application, such as a chart and values for that exact chart. Argo CD documentation states explicitly that this feature is not meant for combining unrelated applications; if sources repeat the same resource identity, a later source can win and emit `RepeatedResourceWarning`. See [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-Nếu mục tiêu là “một nơi nhìn được toàn bộ dịch vụ”, dùng cách tổ chức tập Application phù hợp. Đừng đổi nhu cầu tổng hợp dashboard thành một đơn vị prune/rollback quá rộng.
+If the goal is "one place to view all services," organize the set of Applications appropriately. Do not trade a dashboard aggregation need for an overly broad prune/rollback unit.
 
-## 5. Giới hạn quyền và loại tài nguyên đi cùng thiết kế
+## 5. Permission and Resource Type Limits Go Hand in Hand with Design
 
-### 5.1. AppProject kiểm soát nguồn, đích và kind
+### 5.1. AppProject Controls Sources, Destinations, and Kinds
 
-Tách Application có thể giúp cấp quyền vận hành theo app/project rõ hơn, nhưng cần thực thi bằng chính sách. AppProject hỗ trợ hạn chế repository nguồn, destination và loại tài nguyên. Xem [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+Splitting Applications helps grant clearer per-app/project operational permissions, but it must be enforced by policy. AppProject supports restricting source repositories, destinations, and resource kinds. See [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Một workload project không cần quyền quản lý ClusterRole hoặc namespace cài Argo CD chỉ để tạo Deployment của dịch vụ. Quyền rộng làm một lỗi render có thể vượt qua ranh giới dự kiến.
+A workload project does not need permission to manage ClusterRoles or the Argo CD namespace just to create a service's Deployment. Overly broad permissions allow a rendering mistake to cross intended boundaries.
 
-`sourceRepos` là allow-list repository, không phải ACL theo `source.path` trong repository. Khi nhiều nhóm dùng cùng config monorepo, cần kiểm soát quyền ghi/review và cấu hình Application; việc đặt mỗi nhóm vào một thư mục không tự cách ly quyền.
+`sourceRepos` is a repository allow-list, not an ACL by `source.path` within a repository. When multiple teams share a config monorepo, control write/review permissions and Application configs; placing each team in its own folder does not isolate permissions by itself.
 
-### 5.2. Tài nguyên dùng chung cần chủ sở hữu riêng
+### 5.2. Shared Resources Need a Dedicated Owner
 
-| Tài nguyên | Cách sở hữu thường phù hợp |
+| Resource | Typically appropriate ownership |
 | --- | --- |
-| Deployment/Service riêng của orders | Application orders |
-| ConfigMap riêng của notifications | Application notifications |
-| Namespace dùng chung | Nhóm nền tảng hoặc luồng quản lý namespace đã thống nhất |
-| Ingress controller, CRD, cluster policy | Application/luồng nền tảng có quyền tương ứng |
-| Database dùng chung nhiều dịch vụ | Chủ sở hữu dữ liệu/hạ tầng và vòng đời riêng |
+| Orders-specific Deployment/Service | Orders Application |
+| Notifications-specific ConfigMap | Notifications Application |
+| Shared Namespace | Platform team or agreed namespace management flow |
+| Ingress controller, CRDs, cluster policies | Platform Application/flow with corresponding permissions |
+| Database shared across multiple services | Data/infrastructure owner with separate lifecycle |
 
-Không để hai Application cùng khai báo một Namespace chung rồi cho rằng chỉ metadata của riêng mình sẽ được quản lý. Namespace là một đối tượng cluster-scoped, còn nhiều tài nguyên bên trong có thể thuộc app khác. Xóa namespace có thể tác động tài nguyên trong đó. Xem [Namespaces của Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+Do not have two Applications both declare a shared Namespace and assume each will manage only its own metadata. A Namespace is a cluster-scoped object, while resources inside it may belong to other apps. Deleting a namespace can affect all resources inside it. See [Kubernetes Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
 
-Tách namespace có thể giảm nhầm lẫn và hỗ trợ phân quyền, nhưng không tự tạo cách ly mạng, tài nguyên hoặc tin cậy hoàn chỉnh. Các chính sách tương ứng phải được thiết kế riêng.
+Separating namespaces reduces confusion and supports authorization, but does not automatically provide complete network, resource, or trust isolation. Those policies must be designed separately.
 
-### 5.3. Phát hiện xung đột ownership
+### 5.3. Detecting Ownership Conflicts
 
-Bật tùy chọn sau cho các app cần dừng khi gặp resource đã do Application khác quản lý:
+Enable the following option for apps that must halt if they encounter a resource already managed by another Application:
 
 ```yaml
 spec:
@@ -152,30 +152,30 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Tùy chọn này dựa trên việc nhận diện resource được app khác quản lý. Nó không phải khóa phân tán cho mọi công cụ ghi vào cluster và không thay thế quyền Kubernetes. Nếu guard phát hiện xung đột, kiểm tra nguồn, destination và ownership trước khi quyết định chuyển chủ sở hữu.
+This option relies on recognizing resources managed by another app. It is not a distributed lock across every tool writing to the cluster and does not replace Kubernetes permissions. If the guard detects a conflict, check sources, destinations, and ownership before deciding to transfer ownership.
 
-Không mặc định tắt guard khi chia app cũ; xung đột có thể là bằng chứng cùng resource đang bị hai nguồn đối soát.
+Do not disable this guard by default when splitting an old app; conflicts may be evidence that the same resource is being reconciled by two sources.
 
-## 6. Lab: hai đơn vị thay đổi độc lập trong cùng repository
+## 6. Lab: Two Independent Units of Change in the Same Repository
 
-### 6.1. Mục tiêu và điều kiện
+### 6.1. Goal and Prerequisites
 
-Lab dùng hai Application, hai project và hai namespace. Mỗi app chỉ có một ConfigMap để quan sát phạm vi; trong hệ thống thật một Application có thể chứa nhiều object liên quan.
+The lab uses two Applications, two projects, and two namespaces. Each app has only one ConfigMap to observe scope; in real systems an Application can contain many related objects.
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative value |
 | --- | --- |
 | Repository | `https://git.example.com/platform/scope-demo.git` |
 | Kubernetes context | `gitops-lab` |
-| Namespace Argo CD | `argocd` |
+| Argo CD namespace | `argocd` |
 | Argo CD CLI context | `lab-control` |
-| Application orders | `scope-orders-lab` |
-| Application notifications | `scope-notifications-lab` |
-| Namespace orders | `scope-orders-lab` |
-| Namespace notifications | `scope-notifications-lab` |
+| Orders Application | `scope-orders-lab` |
+| Notifications Application | `scope-notifications-lab` |
+| Orders namespace | `scope-orders-lab` |
+| Notifications namespace | `scope-notifications-lab` |
 
-Cần Argo CD đã hoạt động, repository đọc được và quyền quản trị để seed hai project/Application. Thay URL/context bằng giá trị thực. Các namespace/tài nguyên phải là tài nguyên lab riêng, chưa thuộc app khác. Bài không triển khai Pod và không kiểm tra độ sẵn sàng của dịch vụ thật.
+You need a running Argo CD, a readable repository, and admin privileges to seed two projects/Applications. Replace URLs/contexts with real values. Namespaces/resources must be dedicated lab resources not belonging to other apps. This exercise does not deploy Pods or verify real service readiness.
 
-Cấu trúc repository:
+Repository structure:
 
 ```text
 scope-demo/
@@ -190,9 +190,9 @@ scope-demo/
     └── notifications-app.yaml
 ```
 
-`control/` được quản trị qua luồng seed riêng. Không có Application nào trỏ root repository hoặc quét `control/`.
+`control/` is governed through a separate seed workflow. No Application points to the repository root or scans `control/`.
 
-### 6.2. Tạo hai workload nhỏ
+### 6.2. Create Two Small Workloads
 
 `apps/orders/configmap.yaml`:
 
@@ -225,18 +225,18 @@ data:
   retryDelay: "5s"
 ```
 
-Commit, review và push hai manifest. Lấy SHA đầy đủ trên remote, gọi là `C1`:
+Commit, review, and push both manifests. Retrieve the full SHA on remote, call it `C1`:
 
 ```powershell
 git fetch origin
 git rev-parse origin/main
 ```
 
-Các Application ở bước sau ghim SHA này. Ký hiệu `C1` chỉ dùng để diễn giải; thay placeholder bằng commit thật có thể fetch được.
+Applications in the next step pin this SHA. The symbol `C1` is for explanation only; replace placeholders with a real fetchable commit.
 
-### 6.3. Project theo destination cụ thể
+### 6.3. Projects Scoped to Specific Destinations
 
-Tạo `control/projects.yaml`:
+Create `control/projects.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -274,11 +274,11 @@ spec:
       kind: ConfigMap
 ```
 
-Hai project cùng cho phép một repository, nhưng destination khác nhau và chỉ cho ConfigMap. Vì vậy đây không phải cách ly người ghi từng path trong Git; quyền Git/review vẫn phải được quản trị. Namespace được chuẩn bị ngoài Application vì các project không cho tạo Namespace.
+Both projects allow the same repository, but have different destinations and permit only ConfigMaps. Therefore, this does not isolate Git writers per path; Git permissions/reviews must still be governed. Namespaces are prepared outside the Applications because the projects do not permit creating Namespaces.
 
-`https://kubernetes.default.svc` trong lab chọn cluster cài Argo CD. Nếu dùng cluster khác, cần thay server và kiểm tra đăng ký/kết nối tương ứng.
+`https://kubernetes.default.svc` in the lab selects the cluster hosting Argo CD. If using another cluster, change the server and verify registration/connectivity accordingly.
 
-### 6.4. Application chỉ đọc đúng thư mục workload
+### 6.4. Applications Read Only Their Exact Workload Directories
 
 `control/orders-app.yaml`:
 
@@ -332,29 +332,29 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Thay URL và hai placeholder bằng giá trị thật `C1`. Hai app không bật automated sync/prune để có thể quan sát từng lần thay đổi. Không đặt finalizer trong mẫu; hành vi xóa vẫn phải xét lại theo live state và cách gọi thao tác.
+Replace the URL and both placeholders with the real value `C1`. Neither app enables automated sync/prune so each change can be observed. No finalizer is set in the samples; deletion behavior must still be checked against live state and how deletion is invoked.
 
-Commit chứa file control có thể nằm sau `C1`: app chỉ đọc workload tại snapshot `C1`, nên không có vấn đề phải chèn SHA của một commit vào chính nó. Với hệ thống đã có App of Apps/ApplicationSet sở hữu các app này, đưa manifest vào luồng đó thay vì apply thêm một bản cấu hình cạnh tranh.
+The commit containing control files can come after `C1`: the apps read workloads at snapshot `C1`, so there is no issue of having to embed a commit's own SHA inside itself. In systems where App of Apps/ApplicationSet already owns these apps, put manifests into that flow rather than applying a competing copy.
 
-## 7. Kiểm tra inventory trước khi triển khai
+## 7. Inspect Inventory Before Deploying
 
-### 7.1. Tạo phạm vi lab
+### 7.1. Create the Lab Scope
 
-Xác nhận context và các tên tài nguyên trước:
+Confirm context and resource names first:
 
 ```powershell
 kubectl --context gitops-lab get namespaces
 kubectl --context gitops-lab -n argocd get applications.argoproj.io
 ```
 
-Chỉ tạo namespace khi đã chắc chắn đó là phạm vi lab chưa được sử dụng:
+Only create namespaces once you are sure they belong to an unused lab scope:
 
 ```powershell
 kubectl --context gitops-lab create namespace scope-orders-lab
 kubectl --context gitops-lab create namespace scope-notifications-lab
 ```
 
-Nếu namespace đã có, kiểm tra ownership/nội dung thay vì xóa để chạy lại lệnh. Từ thư mục repository, review rồi áp dụng cấu hình control:
+If namespaces already exist, verify ownership/contents instead of deleting them just to rerun commands. From the repository directory, review and apply the control configuration:
 
 ```powershell
 kubectl --context gitops-lab -n argocd apply -f control/projects.yaml
@@ -362,11 +362,11 @@ kubectl --context gitops-lab -n argocd apply -f control/orders-app.yaml
 kubectl --context gitops-lab -n argocd apply -f control/notifications-app.yaml
 ```
 
-Với repository riêng tư, Argo CD cần cấu hình quyền đọc phù hợp; không đưa token vào manifest mẫu. Cờ `kubectl --context` và `argocd --argocd-context` chọn hai loại kết nối khác nhau.
+For private repositories, Argo CD needs appropriate read credentials configured; do not place tokens in sample manifests. `kubectl --context` and `argocd --argocd-context` select two different connection types.
 
-### 7.2. Đối chiếu spec và manifest được render
+### 7.2. Cross-Check Specs and Rendered Manifests
 
-Làm mới, xem manifest và diff từng app:
+Refresh, inspect manifests, and diff each app:
 
 ```powershell
 argocd app get scope-orders-lab --refresh --argocd-context lab-control
@@ -377,16 +377,16 @@ argocd app manifests scope-notifications-lab --argocd-context lab-control
 argocd app diff scope-notifications-lab --argocd-context lab-control
 ```
 
-Bảng inventory mong đợi:
+Expected inventory table:
 
-| Application | Group/kind | Tên resource | Namespace đích | Không được chứa |
+| Application | Group/kind | Resource name | Target namespace | Must not contain |
 | --- | --- | --- | --- | --- |
-| Orders | core/ConfigMap | `orders-settings` | `scope-orders-lab` | Notification, Application, Namespace, tài nguyên platform |
-| Notifications | core/ConfigMap | `notification-settings` | `scope-notifications-lab` | Orders, Application, Namespace, tài nguyên platform |
+| Orders | core/ConfigMap | `orders-settings` | `scope-orders-lab` | Notification, Application, Namespace, platform resources |
+| Notifications | core/ConfigMap | `notification-settings` | `scope-notifications-lab` | Orders, Application, Namespace, platform resources |
 
-Đầu ra manifest chưa có `metadata.namespace` trong ví dụ; namespace hiệu lực cần được đối chiếu với Application destination và trạng thái tài nguyên. Không chỉ nhìn tên ConfigMap rồi bỏ qua namespace/server.
+Manifest output lacks `metadata.namespace` in the example; the effective namespace must be verified against the Application destination and resource status. Do not look only at the ConfigMap name while ignoring namespace/server.
 
-Có thể xem inventory mà Argo CD đang đánh giá bằng PowerShell:
+You can inspect the inventory Argo CD evaluates using PowerShell:
 
 ```powershell
 $ordersApp = argocd app get scope-orders-lab --refresh --argocd-context lab-control -o json | ConvertFrom-Json
@@ -395,13 +395,13 @@ $notifyApp = argocd app get scope-notifications-lab --refresh --argocd-context l
 $notifyApp.status.resources | Select-Object group, kind, namespace, name, status
 ```
 
-Mỗi app phải có đúng resource của mình. Spec live phải dùng đúng project, path, SHA `C1` và destination. Với namespace mới, diff chỉ được tạo ConfigMap tương ứng; nếu thấy xóa hoặc nhận quản lý tài nguyên cũ thì dừng để kiểm tra ownership.
+Each app must have only its own resource. Live specs must use the exact project, path, SHA `C1`, and destination. With new namespaces, the diff should only create the corresponding ConfigMap; if you see deletions or adoption of existing resources, stop to verify ownership.
 
-Lệnh diff có thể trả exit code khác 0 khi có khác biệt; đọc nội dung để phân biệt với lỗi render/kết nối. Một output manifest hợp lệ về cú pháp vẫn có thể sai phạm vi nghiệp vụ.
+The diff command may return a non-zero exit code when differences exist; read the message to distinguish that from render/connection errors. Syntactically valid manifest output can still violate business scope.
 
-## 8. Sync ban đầu và ghi nhận đường cơ sở
+## 8. Initial Sync and Recording Baseline
 
-Đặt SHA `C1` thật rồi sync đích danh:
+Set the real SHA `C1`, then sync explicitly:
 
 ```powershell
 $configC1 = 'REPLACE_WITH_CONFIG_COMMIT_C1'
@@ -411,18 +411,18 @@ argocd app sync scope-notifications-lab --revision $configC1 --argocd-context la
 argocd app wait scope-notifications-lab --sync --timeout 120 --argocd-context lab-control
 ```
 
-Không chạy khi còn placeholder. Nếu timeout, đọc condition/operation thay vì lặp sync tự động.
+Do not run while placeholders remain. If a timeout occurs, read conditions/operations rather than blindly retrying sync.
 
-Đọc dữ liệu thực tế:
+Read live data:
 
 ```powershell
 kubectl --context gitops-lab -n scope-orders-lab get configmap orders-settings -o jsonpath='{.data}'
 kubectl --context gitops-lab -n scope-notifications-lab get configmap notification-settings -o jsonpath='{.data}'
 ```
 
-Mong đợi orders `release=v1, requestTimeout=3s`; notifications `release=v1, batchSize=20, retryDelay=5s`. Sau refresh, cả hai app cần `Synced` với revision đang ghim.
+Expect orders `release=v1, requestTimeout=3s`; notifications `release=v1, batchSize=20, retryDelay=5s`. After refreshing, both apps should be `Synced` at the pinned revision.
 
-Lưu trạng thái notification trong phiên PowerShell để so sánh sau:
+Save notification state in your PowerShell session for later comparison:
 
 ```powershell
 $notifyBefore = kubectl --context gitops-lab -n scope-notifications-lab get configmap notification-settings -o json | ConvertFrom-Json
@@ -430,13 +430,13 @@ $notifyBefore.metadata.uid
 $notifyBefore.data
 ```
 
-UID giúp nhận ra resource có bị tạo lại hay không, còn dữ liệu giúp nhận ra cấu hình có đổi không. Không dùng một mình `resourceVersion` làm bằng chứng nội dung nghiệp vụ không đổi, vì metadata hoặc thao tác khác cũng có thể làm phiên bản tài nguyên thay đổi.
+UID helps detect whether the resource was recreated, while data detects whether configuration changed. Do not rely on `resourceVersion` alone as evidence that business content is unchanged, because metadata or other operations can also increment resourceVersion.
 
-## 9. Thay đổi orders và chứng minh notifications không bị kéo theo
+## 9. Modify Orders and Prove Notifications Is Untouched
 
-### 9.1. Chỉ đổi nguồn của orders
+### 9.1. Modify Only Orders' Source
 
-Sửa `apps/orders/configmap.yaml`:
+Edit `apps/orders/configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -451,7 +451,7 @@ data:
   requestTimeout: "5s"
 ```
 
-Giữ nguyên file notifications. Review diff Git, commit và push; gọi SHA workload/config mới là `C2`.
+Keep the notifications file unchanged. Review the Git diff, commit, and push; call the new workload/config SHA `C2`.
 
 ```powershell
 git diff -- apps
@@ -459,19 +459,19 @@ git fetch origin
 git rev-parse origin/main
 ```
 
-Ở thời điểm app vẫn ghim `C1`, việc xuất bản `C2` chưa làm desired revision của app nào thay đổi. Tiếp theo chỉ sửa `control/orders-app.yaml` để `spec.source.targetRevision` trỏ SHA `C2`, review rồi áp dụng đúng nguồn đang sở hữu Application orders.
+While apps still pin `C1`, publishing `C2` does not change either app's desired revision yet. Next, edit only `control/orders-app.yaml` so `spec.source.targetRevision` points to SHA `C2`, review, and apply via the exact source owning the orders Application.
 
-Với lab seed độc lập:
+For the standalone seeded lab:
 
 ```powershell
 kubectl --context gitops-lab -n argocd apply -f control/orders-app.yaml
 ```
 
-Không đổi notifications app, project hoặc destination. Nếu Application do cha/ApplicationSet quản lý, phải sửa nguồn của cha/set; không dùng apply tay để tạo một thay đổi tạm sẽ bị ghi đè.
+Do not change the notifications app, project, or destination. If the Application is managed by a parent/ApplicationSet, update the parent/set source instead; do not use manual apply to create a temporary change that will be overwritten.
 
-### 9.2. Kiểm tra cả hai phía trước sync
+### 9.2. Check Both Sides Before Syncing
 
-Refresh/diff orders phải chỉ có hai trường dữ liệu mong muốn; notifications không có diff:
+Refresh/diff for orders must show only the two intended data fields; notifications must have no diff:
 
 ```powershell
 argocd app get scope-orders-lab --refresh --argocd-context lab-control
@@ -480,16 +480,16 @@ argocd app get scope-notifications-lab --refresh --argocd-context lab-control
 argocd app diff scope-notifications-lab --argocd-context lab-control
 ```
 
-Ngoài dữ liệu, đối chiếu source/path/destination và inventory live:
+Beyond data, cross-check source/path/destination and live inventory:
 
-| App | Desired revision | Resource inventory | Hành vi dự kiến |
+| App | Desired revision | Resource inventory | Expected behavior |
 | --- | --- | --- | --- |
-| Orders | `C2` | Chỉ `orders-settings` tại namespace orders | OutOfSync trước sync |
-| Notifications | `C1` | Chỉ `notification-settings` tại namespace notifications | Tiếp tục Synced |
+| Orders | `C2` | Only `orders-settings` in orders namespace | OutOfSync before sync |
+| Notifications | `C1` | Only `notification-settings` in notifications namespace | Remains Synced |
 
-Nếu orders xuất hiện notification, resource cluster-scoped hoặc một tên mới ngoài kế hoạch, đừng sync chỉ vì thay đổi ở file orders trông nhỏ. Đầu ra render và inventory mới là tập tài nguyên mà operation có thể tác động.
+If orders shows notification, a cluster-scoped resource, or an unexpected new name, do not sync just because the edit to the orders file looked small. Rendered output and inventory are the actual set of resources the operation can touch.
 
-### 9.3. Sync riêng orders rồi kiểm chứng
+### 9.3. Sync Only Orders and Verify
 
 ```powershell
 $configC2 = 'REPLACE_WITH_CONFIG_COMMIT_C2'
@@ -501,71 +501,71 @@ $notifyAfter.metadata.uid -eq $notifyBefore.metadata.uid
 $notifyAfter.data
 ```
 
-Orders phải là `v2`/`5s`. UID notification phải giữ nguyên trong lab không có tác động ngoài, và dữ liệu vẫn `v1`/`20`/`5s`. Sau refresh, notifications vẫn theo SHA `C1`, orders theo `C2`.
+Orders must show `v2`/`5s`. Notification's UID must remain identical in a lab with no external interference, and data remains `v1`/`20`/`5s`. After refreshing, notifications stays on SHA `C1`, and orders is on `C2`.
 
-Đây là bằng chứng thay đổi có phạm vi đúng ở lớp Kubernetes lab. Với ứng dụng thật, còn cần kiểm tra rollout và chức năng tương ứng; ConfigMap đã cập nhật không chứng minh chương trình đã nạp cấu hình hoặc dịch vụ không bị ảnh hưởng gián tiếp.
+This is evidence of a properly scoped change at the lab Kubernetes layer. For real applications, rollout and functional checks are still required; an updated ConfigMap does not prove the program reloaded the config or that other services were unaffected indirectly.
 
-Nếu hai app cùng theo branch `main` thay vì SHA riêng, observed Git revision của notifications có thể tiến lên `C2` dù manifest notification không đổi. Khi đó cần đối chiếu cả manifest/live data, không kết luận từ SHA chung rằng notifications đã được phát hành phiên bản mới.
+If two apps both track the `main` branch instead of separate SHAs, notifications' observed Git revision may advance to `C2` even though notification manifests did not change. In that case, inspect manifests/live data; do not conclude from a shared SHA that notifications released a new version.
 
-## 10. Tách Application không xóa mọi quan hệ phụ thuộc
+## 10. Splitting Applications Does Not Remove All Dependencies
 
-Orders có thể gọi API của notifications hoặc dùng chung database. Hai Application độc lập giúp kiểm soát operation và quyền tốt hơn, nhưng thay đổi một dịch vụ vẫn có thể ảnh hưởng dịch vụ khác qua giao thức, dữ liệu, network policy hoặc hạ tầng dùng chung.
+Orders may call notifications' API or share a database. Two independent Applications provide better operational and permission control, yet changing one service can still affect another through protocols, data, network policies, or shared infrastructure.
 
-Nên phân biệt:
+Distinguish:
 
-| Phạm vi | Ví dụ | Bằng chứng cần xem |
+| Scope | Example | Evidence to inspect |
 | --- | --- | --- |
-| Phạm vi Git | Một file hoặc một overlay được sửa | Diff Git và dependency của nguồn |
-| Phạm vi render | Tài nguyên mà thay đổi làm đầu ra khác đi | Manifest theo app/revision thực tế |
-| Phạm vi quản lý | Tập tài nguyên thuộc Application | Inventory và resource tracking |
-| Phạm vi runtime | Thành phần có thể bị ảnh hưởng bởi hành vi mới | Contract, dependency, rollout và kiểm tra nghiệp vụ |
+| Git scope | A file or overlay modified | Git diff and source dependencies |
+| Render scope | Resources whose output changes due to the edit | Manifests at actual app/revision |
+| Management scope | Set of resources belonging to an Application | Inventory and resource tracking |
+| Runtime scope | Components affected by new behavior | Contracts, dependencies, rollouts, and business checks |
 
-Một PR một dòng đổi ConfigMap dùng chung có thể ảnh hưởng nhiều consumer. Ngược lại, một PR cập nhật nhiều file của cùng dịch vụ có thể vẫn là một thay đổi có phạm vi rõ.
+A one-line PR changing a shared ConfigMap can affect multiple consumers. Conversely, a PR updating many files of the same service can still be a cleanly scoped change.
 
-Các dependency cần được mô tả và xác nhận riêng. Sync waves sắp thứ tự tài nguyên trong operation của một Application; chúng không tự tạo dependency graph đầy đủ giữa mọi Application độc lập. Xem [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Dependencies must be documented and verified separately. Sync waves order resources within one Application's operation; they do not automatically form a complete dependency graph across independent Applications. See [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-Nếu cần triển khai CRD/operator trước Custom Resource, có kế hoạch xác nhận controller/CRD sẵn sàng. Nếu cần API tương thích giữa hai dịch vụ, dùng cách thay đổi contract và rollout phù hợp; việc gộp chúng vào một Application không làm hai rollout trở nên nguyên tử.
+If CRDs/operators must deploy before Custom Resources, plan how to confirm controller/CRD readiness. If API compatibility is needed between two services, use appropriate contract evolution and rollout practices; merging them into one Application does not make two rollouts atomic.
 
-## 11. Không dùng sync chọn lọc để che một ranh giới sai
+## 11. Do Not Use Selective Sync to Paper Over a Bad Boundary
 
-| Cơ chế | Mục đích | Giới hạn cần nhớ |
+| Mechanism | Purpose | Limitation to remember |
 | --- | --- | --- |
-| Tách Application | Tách ownership, policy, operation và vòng đời | Vẫn phải quản lý dependency/runtime |
-| Chọn một số resource để sync | Thao tác có phạm vi tài nguyên trong một app | Không tạo quyền/vòng đời riêng cho mỗi nhóm tài nguyên |
-| `ApplyOutOfSyncOnly=true` | Chỉ apply tài nguyên OutOfSync khi sync app | Không thay đổi tập tài nguyên thuộc app hoặc phạm vi prune |
-| Include/exclude nguồn | Chọn file được render | Không tự kiểm tra quan hệ nghiệp vụ hay quyền Git |
+| Splitting Applications | Separates ownership, policies, operations, and lifecycles | Still must manage runtime/dependencies |
+| Selecting specific resources to sync | Resource-scoped operation within one app | Does not create separate permissions/lifecycles per resource group |
+| `ApplyOutOfSyncOnly=true` | Applies only OutOfSync resources when syncing an app | Does not alter app resource membership or prune scope |
+| Source include/exclude | Selects files to render | Does not check business relationships or Git permissions |
 
-Selective sync bằng cách chọn resource trong UI/CLI không chạy hooks và không được ghi như một lần sync trong history để rollback bằng lịch sử ấy. Vì vậy, một quy trình triển khai luôn phải nhớ “chỉ chọn đúng ba object, bỏ qua tất cả phần còn lại” là dấu hiệu nên xem lại cấu trúc Application. Xem [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
+Selective sync by picking resources in the UI/CLI does not run hooks and is not recorded as a full sync in history for rollback via that history. Therefore, a deployment workflow that constantly relies on remembering "pick only these three objects, skip all the rest" is a sign to revisit Application structure. See [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
 
-`ApplyOutOfSyncOnly` là tùy chọn khác. Theo tài liệu hiện tại, hooks của sync vẫn chạy và operation được ghi history. Nó giúp giảm số lần apply, nhưng không làm một Application rộng trở thành nhiều đơn vị phát hành độc lập. `FailOnSharedResource` cũng chỉ là guard phát hiện resource do app khác quản lý. Xem [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+`ApplyOutOfSyncOnly` is a different option. Per current documentation, sync hooks still run and the operation is recorded in history. It helps reduce unnecessary applies, but does not turn a broad Application into independent release units. `FailOnSharedResource` is likewise only a guard detecting resources managed by another app. See [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-Không đặt ignore differences cho cả thư mục/tập dữ liệu rộng để app luôn hiển thị Synced. Nếu một trường do controller khác quản lý, mô tả quyền sở hữu trường đó và cấu hình phạm vi ignore chính xác. Nếu tài nguyên không thuộc dịch vụ này, xem lại nguồn và ownership của nó.
+Do not set ignore differences across entire directories/broad datasets just to keep an app displaying Synced. If a field is managed by another controller, document field ownership and configure a precise ignore scope. If a resource does not belong to this service, revisit its source and ownership.
 
-## 12. Tách một Application lớn đã tồn tại
+## 12. Splitting an Existing Large Application
 
-Lab tạo hai app mới nên không có chuyển ownership. Với hệ thống đang chạy, việc chuyển file giữa thư mục hoặc đổi tên Application có thể làm app cũ muốn prune resource, trong khi app mới muốn nhận cùng resource. Cần một kế hoạch bàn giao riêng.
+The lab created two new apps, so there was no ownership transfer. In running systems, moving files between folders or renaming an Application can make the old app want to prune resources while the new app wants to adopt the same resources. A dedicated handover plan is required.
 
-### 12.1. Kiểm kê trước khi di chuyển
+### 12.1. Inventory Before Migrating
 
-Với mỗi resource, ghi ít nhất:
+For each resource, record at least:
 
 ```text
 cluster, group, kind, namespace, name, UID
-Application hiện sở hữu
-Application dự kiến nhận
-nguồn/revision hiện tại và nguồn/revision đích
-vòng đời dữ liệu, ownerReferences, finalizer liên quan
+Currently owning Application
+Intended receiving Application
+Current source/revision and target source/revision
+Data lifecycle, ownerReferences, relevant finalizers
 ```
 
-Không dump giá trị Secret để lập inventory. Phân loại tài nguyên riêng của từng dịch vụ, tài nguyên dùng chung và tài nguyên do controller sinh ra. Các resource sinh ra từ Deployment/operator không nhất thiết là manifest cần chuyển trực tiếp sang app mới.
+Do not dump Secret values to build the inventory. Classify per-service resources, shared resources, and controller-generated resources. Resources generated by a Deployment/operator are not necessarily manifests to copy directly into the new app.
 
-Render app mới và so sánh identity/spec với live state. Nếu mục tiêu chỉ bàn giao quyền quản lý, tránh đồng thời đổi tên, namespace, image và schema trong cùng đợt. Giữ thay đổi ownership tách khỏi thay đổi hành vi giúp xác định nguyên nhân khi có sự cố.
+Render the new app and compare identities/specs against live state. If the goal is solely handing over management ownership, avoid changing names, namespaces, images, and schemas in the same batch. Separating ownership changes from behavioral changes helps isolate root causes when issues occur.
 
-### 12.2. Kiểm tra cơ chế resource tracking đang dùng
+### 12.2. Check the Active Resource Tracking Mechanism
 
-Argo CD hỗ trợ tracking bằng annotation, label hoặc annotation kết hợp label; cấu hình thực tế có thể khác giữa môi trường. Với annotation tracking, `argocd.argoproj.io/tracking-id` chứa thông tin app và identity resource. Khi dùng tracking label, phải biết đúng label key được cấu hình. Xem [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Argo CD supports tracking by annotation, label, or annotation+label; actual configuration may vary by environment. With annotation tracking, `argocd.argoproj.io/tracking-id` holds app info and resource identity. When using tracking labels, you must know the exact configured label key. See [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Đọc các khóa cấu hình liên quan, không thay cả ConfigMap Argo CD để làm migration:
+Read the relevant configuration keys rather than altering the entire Argo CD ConfigMap for a migration:
 
 ```powershell
 $argoConfig = kubectl --context gitops-lab -n argocd get configmap argocd-cm -o json | ConvertFrom-Json
@@ -574,87 +574,87 @@ $argoConfig.data.'application.instanceLabelKey'
 $argoConfig.data.installationID
 ```
 
-Nếu khóa không được đặt, đối chiếu mặc định của phiên bản đang cài và metadata live; không suy ra từ một bài hướng dẫn cho phiên bản khác. Tên label ứng dụng thông thường chưa chắc là trường tracking đang có hiệu lực.
+If keys are unset, verify your installed version's defaults and live metadata; do not infer from a guide for another version. Ordinary application label names are not necessarily the active tracking field.
 
-### 12.3. Các điều kiện cho một lần bàn giao có kiểm soát
+### 12.3. Conditions for a Controlled Handover
 
-Một trình tự cần được cụ thể hóa theo phiên bản và công cụ sở hữu Application:
+A sequence must be tailored to your version and Application-owning tool:
 
-1. Duyệt danh sách resource sẽ chuyển và cách khôi phục nếu bàn giao không hoàn tất.
-2. Tạm dừng các nguồn có thể kích hoạt sync/prune của app cũ, app mới và cha/ApplicationSet liên quan; kiểm tra operation đang chạy đã kết thúc.
-3. Chuẩn bị nguồn app mới với cùng identity/spec, chưa bật tự động hóa.
-4. Loại resource khỏi desired state app cũ theo kế hoạch, giữ app cũ không được sync/prune trong cửa sổ bàn giao.
-5. Chuyển tracking/ownership đúng các resource được duyệt bằng thủ tục phù hợp của môi trường, rồi sync app mới và kiểm chứng.
-6. Refresh inventory của cả hai phía, xác nhận app cũ không còn coi resource là tài nguyên cần prune và app mới quản lý đúng.
-7. Chỉ bật lại tự động hóa sau khi đã kiểm tra UID, dữ liệu, health và đường rollback.
+1. Approve the list of resources to transfer and how to recover if handover does not complete.
+2. Pause sources capable of triggering sync/prune on the old app, new app, and parent/ApplicationSet; confirm active operations have finished.
+3. Prepare the new app's source with identical identities/specs, with automation still disabled.
+4. Remove resources from the old app's desired state per plan, keeping the old app blocked from syncing/pruning during the handover window.
+5. Transfer tracking/ownership of only approved resources using your environment's procedure, then sync the new app and verify.
+6. Refresh both sides' inventories, confirming the old app no longer marks resources for pruning and the new app manages them cleanly.
+7. Re-enable automation only after checking UIDs, data, health, and rollback path.
 
-Bước 5 không phải một lệnh xóa mọi label/annotation. Chẳng hạn trong môi trường đã xác minh dùng annotation tracking, thủ tục có thể yêu cầu loại tracking annotation cũ ở đúng resource trong lúc app cũ đã bị chặn đối soát, để app mới thiết lập tracking của nó. Với tracking label/custom key hoặc nhiều Argo CD instance, cần thủ tục tương ứng. Không xóa selector label, ownerReferences hay managedFields để “làm sạch” hàng loạt.
+Step 5 is not a command deleting all labels/annotations. For instance, in an environment verified to use annotation tracking, the procedure may require removing the old tracking annotation on specific resources while the old app is blocked from reconciling, so the new app establishes its tracking. With tracking labels/custom keys or multiple Argo CD instances, follow the corresponding procedure. Do not strip selector labels, ownerReferences, or managedFields to "clean up" in bulk.
 
-Nếu `FailOnSharedResource` chặn app mới, đó là điểm dừng để kiểm chứng tracking cũ và trạng thái freeze. Không mặc định tắt guard toàn hệ thống rồi để hai app cùng viết resource. App cũ dù đã bị xóa vẫn có thể để lại metadata tracking trên resource; tên Application không còn trong danh sách không tự chứng minh ownership đã bàn giao xong.
+If `FailOnSharedResource` blocks the new app, that is a checkpoint to verify old tracking and the freeze state. Do not disable the system-wide guard by default and let two apps write the same resource. Even a deleted old app can leave tracking metadata on resources; an Application name disappearing from the list does not by itself prove ownership handover succeeded.
 
-Với resource có dữ liệu hoặc controller phức tạp, diễn tập trên môi trường tương đương trước. Nếu không đủ khả năng bảo đảm cửa sổ bàn giao, chọn phương án migration có kế hoạch downtime/khôi phục được chấp nhận thay vì hy vọng thao tác đổi thư mục là vô hại.
+For stateful resources or complex controllers, rehearse in an equivalent environment first. If you cannot guarantee the handover window, choose a migration plan with an acceptable downtime/recovery window rather than hoping a folder move is harmless.
 
-### 12.4. Prune và cascade cần được xem riêng
+### 12.4. Prune and Cascade Must Be Evaluated Separately
 
-Tắt automated prune không ngăn một người gọi manual sync có prune hoặc xóa Application theo kiểu cascade. Nếu thêm cơ chế `Prune=false`/confirmation trong quá trình migration, phải xác nhận nó đã có hiệu lực ở resource/tầng đúng trước khi thay nguồn.
+Disabling automated prune does not prevent someone from invoking a manual sync with prune or a cascading Application deletion. If adding `Prune=false`/confirmation safeguards during migration, confirm they are active on the right resource/layer before changing sources.
 
-Theo Argo CD, xóa app bằng CLI mặc định có cascade; chế độ `--cascade=false` dùng để giữ tài nguyên. Finalizer xóa tài nguyên và metadata tracking là hai khái niệm khác nhau: giữ workload sau khi xóa app chưa đồng nghĩa app mới đã nhận quản lý workload. Xem [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+Per Argo CD documentation, deleting an app via CLI cascades by default; `--cascade=false` preserves resources. Resource deletion finalizers and tracking metadata are two different concepts: keeping workloads after deleting an app does not mean the new app has taken over managing them. See [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-Khi rollback migration, trước hết ngăn app mới tiếp tục đối soát rồi mới trả nguồn/tracking cho app cũ theo kế hoạch. Không bật cả hai phía và để chúng tranh nhau đưa tài nguyên về hai desired state khác nhau.
+When rolling back a migration, first stop the new app from reconciling before restoring sources/tracking to the old app per plan. Do not turn both sides on and let them fight to push resources toward two different desired states.
 
-## 13. Kiểm tra phạm vi trong quy trình review và CI
+## 13. Scope Checks in Review and CI Workflows
 
-Một review cấu hình nên trả lời được:
+A configuration review should be able to answer:
 
-- Những Application nào bị ảnh hưởng trực tiếp hoặc qua base/chart/values dùng chung?
-- Tập resource render thêm, sửa, xóa là gì, có đúng destination không?
-- Có resource cluster-scoped, Namespace, CRD hay quyền RBAC mới không?
-- Có identity trùng giữa các Application không?
-- Có đổi source path/pattern làm mở rộng inventory không?
-- Khi rollback, tài nguyên nào sẽ thay đổi và phần nào phải giữ nguyên?
+- Which Applications are affected directly or via shared bases/charts/values?
+- Which resources are added, modified, or deleted in rendered output, and are destinations right?
+- Are there new cluster-scoped resources, Namespaces, CRDs, or RBAC permissions?
+- Are there duplicate identities across Applications?
+- Does a source path/pattern change expand inventory?
+- On rollback, which resources will change and which must remain intact?
 
-Một pipeline có thể render các app bị ảnh hưởng và đối chiếu danh sách identity theo cluster/group/kind/namespace/name. Nếu manifest không có namespace, phải tính namespace hiệu lực dựa trên destination và đặc tính kind; đừng xem hai resource khác namespace là trùng chỉ vì cùng tên.
+A pipeline can render affected Applications and compare identity lists by cluster/group/kind/namespace/name. If a manifest lacks a namespace, compute the effective namespace from destination and kind characteristics; do not treat two resources in different namespaces as duplicates just because they share a name.
 
-Kiểm tra path thay đổi là đầu vào để chọn phạm vi render, không phải bằng chứng cuối cùng. Sửa một base hoặc chart library có thể ảnh hưởng nhiều app; sửa policy hoặc bootstrap có thể ảnh hưởng cả quyền quản lý. Ghi nhận tập app bị ảnh hưởng để reviewer thấy rõ mức lan truyền.
+Checking modified paths is an input for selecting render scope, not final proof. Editing a base or library chart can affect many apps; editing policies or bootstrap can affect management privileges. Record the set of affected apps so reviewers see propagation clearly.
 
-Một PR tốt có thể mô tả cụ thể:
+A good PR might explicitly state:
 
 ```text
 Application: scope-orders-lab
-Nguồn: C1 -> C2, path apps/orders
-Resource dự kiến đổi: ConfigMap orders-settings trong namespace orders
-Dữ liệu: release v1 -> v2, timeout 3s -> 5s
-Không có thay đổi identity hoặc resource thêm/xóa
-Bằng chứng quan sát: notifications giữ UID và dữ liệu cũ trong lab
-Rollback: trả orders về revision đã duyệt, kiểm tra diff trước sync
+Source: C1 -> C2, path apps/orders
+Expected resource changed: ConfigMap orders-settings in orders namespace
+Data: release v1 -> v2, timeout 3s -> 5s
+No identity changes or added/deleted resources
+Observed evidence: notifications retained UID and prior data in lab
+Rollback: return orders to approved revision, check diff before sync
 ```
 
-Trong hệ thống thật, bổ sung kiểm tra runtime thích hợp. Đừng biến biểu mẫu này thành cam kết rằng một thay đổi ứng dụng không thể ảnh hưởng consumer của nó.
+In real systems, supplement with appropriate runtime checks. Do not turn this template into a promise that an application change cannot affect its consumers.
 
-## 14. Dấu hiệu cần xem lại cấu trúc Application
+## 14. Signs You Should Revisit Application Structure
 
-| Dấu hiệu | Câu hỏi cần giải quyết |
+| Sign | Question to resolve |
 | --- | --- |
-| Một app có nhiều đội phải phối hợp mọi lần sync | Các tài nguyên có thật sự cần cùng vòng đời không? |
-| Luôn phải selective sync để né phần không liên quan | Có nên tách đơn vị phát hành? |
-| Một app cần quyền cluster-wide vì một object duy nhất | Object đó có thuộc luồng nền tảng riêng không? |
-| Xóa một dịch vụ có nguy cơ xóa tài nguyên dùng chung | Ownership và chính sách retire đã đúng chưa? |
-| Bất kỳ thay đổi base nào cũng tạo diff ở mọi sản phẩm | Phần dùng chung có được phiên bản hóa/triển khai theo phạm vi không? |
-| Nhiều app cùng khai báo một resource | Ai là chủ sở hữu duy nhất và consumer sử dụng nó thế nào? |
-| Dashboard chỉ báo một app lớn Degraded | Có cần trạng thái/operation riêng cho từng thành phần độc lập? |
-| Tách quá nhiều app chỉ để mỗi file có một app | Các thành phần cùng vòng đời có bị phân mảnh quá mức không? |
+| Multiple teams must coordinate every sync of one app | Do these resources genuinely need the same lifecycle? |
+| Constantly using selective sync to avoid unrelated parts | Should release units be split? |
+| An app needs cluster-wide permissions for a single object | Does that object belong to a separate platform flow? |
+| Deleting one service risks deleting shared resources | Are ownership and retirement policies right? |
+| Any base change creates diffs across every product | Are shared parts versioned/rolled out with proper scope? |
+| Multiple apps declare the same resource | Who is the sole owner and how do consumers use it? |
+| Dashboard shows one giant app as Degraded | Are separate status/operations needed for independent parts? |
+| Splitting so many apps that every file is one app | Are co-lifecycle components overly fragmented? |
 
-Số lượng resource chỉ là tín hiệu vận hành. Một app nhiều tài nguyên nhưng cùng trách nhiệm/vòng đời có thể hợp lý hơn một app vài tài nguyên nhưng trộn cả quyền nền tảng và workload kinh doanh.
+Resource count is only an operational signal. An app with many resources sharing one responsibility and lifecycle can make more sense than an app with a few resources mixing platform privileges and business workloads.
 
-## 15. Hoàn thành và dọn lab
+## 15. Completion and Lab Cleanup
 
-Bạn đạt mục tiêu khi chứng minh được:
+You reach the goal when you demonstrate:
 
-- Mỗi Application chỉ render và quản lý đúng ConfigMap của nó tại destination đã duyệt.
-- Hai project không cho workload tạo tài nguyên ngoài kind/namespace được cấp.
-- Orders chuyển từ `C1` sang `C2`; notifications vẫn theo `C1` và giữ dữ liệu/UID trong lab.
-- Có thể giải thích vì sao thu hẹp path, tách Application và giới hạn project là những lớp bổ sung cho nhau.
-- Phân biệt selective sync với `ApplyOutOfSyncOnly` và với việc thiết kế đơn vị vòng đời.
-- Khi tách app đang chạy, có kế hoạch cho prune, tracking và chuyển ownership.
+- Each Application renders and manages only its own ConfigMap at the approved destination.
+- Both projects prevent workloads from creating resources outside granted kinds/namespaces.
+- Orders moves from `C1` to `C2`; notifications stays on `C1` and keeps its data/UID in the lab.
+- You can explain why narrowing paths, splitting Applications, and restricting projects are complementary layers.
+- You distinguish selective sync from `ApplyOutOfSyncOnly` and from lifecycle-unit design.
+- When splitting a running app, you have a plan for prune, tracking, and ownership transfer.
 
-Nếu dọn lab, kiểm tra nguồn sở hữu Application để tránh bị tạo lại. Chọn rõ giữ hay xóa workload, đọc finalizer live và dùng chế độ xóa phù hợp. Sau khi hai app đã ngừng quản lý và không còn nguồn tạo lại, chỉ dọn đúng hai ConfigMap có ownership của lab. Không xóa namespace có tài nguyên khác hoặc credential Git/cluster dùng chung. Project chỉ được bỏ khi không còn app sử dụng.
+When cleaning up the lab, check what owns the Applications to avoid recreation. Decide explicitly whether to keep or delete workloads, inspect live finalizers, and use the matching deletion mode. Once both apps have stopped managing them and no source recreates them, clean up only the two lab-owned ConfigMaps. Do not delete namespaces containing other resources or shared Git/cluster credentials. Projects should only be removed when no apps still use them.

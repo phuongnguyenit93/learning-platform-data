@@ -1,44 +1,44 @@
-# Cursor hoặc quan hệ tải lười được dùng sau khi đóng tài nguyên
+# Cursor or Lazy-Loaded Relation Used After Resource Closure
 
-Một method mapper trả về được đối tượng không có nghĩa là mọi dữ liệu bên trong đã được đọc xong. `Cursor` còn đọc các hàng tiếp theo từ JDBC; một quan hệ lazy có thể chưa chạy truy vấn phụ cho đến khi getter được gọi. Nếu tài nguyên hoặc ngữ cảnh giao dịch đã kết thúc, việc sử dụng chúng ở tầng gọi bên ngoài có thể thất bại hoặc thực hiện truy vấn trong một ngữ cảnh khác với dự kiến.
+A mapper method returning an object does not mean all underlying data has been read. A `Cursor` still reads subsequent rows from JDBC; a lazy relation may not have run its secondary query until a getter is invoked. If resources or transaction context have already ended, using them in an outer caller can fail or execute queries in an unintended context.
 
-Bài học thuộc chương **Chẩn đoán lỗi** của module **MYBATIS**. Mục tiêu là phân biệt vòng đời cursor với cơ chế lazy loading, nhận diện điểm đóng `SqlSession`, và thiết kế việc đọc dữ liệu sao cho SQL, ánh xạ kết quả và giao dịch có phạm vi rõ ràng trong Java và Spring Boot.
+This lesson belongs to the **Error Diagnostics** chapter of the **MYBATIS** module. The goal is to distinguish cursor lifecycle from lazy-loading mechanics, identify where `SqlSession` closes, and design data reading so SQL, result mapping, and transactions have clear scopes in Java and Spring Boot.
 
-## 1. Không phải mọi kết quả mapper có cùng vòng đời
+## 1. Not all mapper results share the same lifecycle
 
-| Kết quả | Điều gì thường đã xảy ra khi method trả về? | Điều gì có thể còn chờ? |
+| Result | What has usually happened when method returns? | What may still be pending? |
 | --- | --- | --- |
-| `List<UserRow>` với mapping không lazy | Các hàng của truy vấn đã được đọc và ánh xạ | Công việc của ứng dụng trên dữ liệu đã có |
-| `Cursor<UserRow>` | Có một cursor để duyệt kết quả | Đọc thêm hàng từ ResultSet |
-| Đối tượng có nested select lazy | Đối tượng gốc đã được tạo | Truy vấn quan hệ khi bị kích hoạt |
-| DTO đã được tạo đầy đủ | Dữ liệu cần cho DTO đã được sao chép | Không cần tải quan hệ nếu DTO không giữ proxy/cursor |
+| `List<UserRow>` without lazy mapping | Query rows have been read and mapped | Application processing on already-loaded data |
+| `Cursor<UserRow>` | A cursor handle exists to iterate results | Reading further rows from the ResultSet |
+| Object with lazy nested select | Root object has been constructed | Relation query when triggered |
+| Fully constructed DTO | Needed values have been copied into DTO | No relation loading needed if DTO holds no proxy/cursor |
 
-Một `List` vẫn có thể chứa đối tượng có quan hệ lazy. Việc materialize danh sách ngoài không tự materialize mọi quan hệ bên trong.
+A `List` can still hold objects with lazy relations. Materializing the outer list does not automatically materialize every nested relation inside.
 
-Cũng cần tách hai vấn đề:
+Also separate two mechanisms:
 
-- **Cursor** phụ thuộc trực tiếp tài nguyên JDBC còn sống để tiếp tục duyệt.
-- **Lazy relation** phụ thuộc bộ nạp dữ liệu trì hoãn. Trong một số điều kiện, MyBatis có thể mở executor và giao dịch mới để tải sau khi executor ban đầu đóng; điều đó không bảo đảm giữ nguyên ngữ cảnh cũ.
+- **Cursor** depends directly on live JDBC resources to continue iteration.
+- **Lazy relation** depends on a deferred loader. Under certain conditions, MyBatis can open a new executor and transaction to load after the original executor closed; that does not guarantee keeping the original context.
 
-Do đó, không áp dụng máy móc kết luận “đóng session thì mọi getter lazy chắc chắn ném lỗi”. Với lazy loading, có cả trường hợp lỗi lẫn trường hợp truy vấn âm thầm chạy ở ngữ cảnh khác.
+Therefore, do not mechanically conclude "closing the session guarantees every lazy getter throws". With lazy loading, both failures and silent queries running in a different context can happen.
 
-## 2. Vòng đời của Cursor
+## 2. Lifecycle of a Cursor
 
-Cursor MyBatis triển khai `Iterable` và có thể đóng qua `close()`. Nó cho phép ứng dụng tiêu thụ kết quả theo tiến độ duyệt thay vì nhận toàn bộ thành một danh sách ngay từ đầu.
+MyBatis `Cursor` implements `Iterable` and can be closed via `close()`. It lets applications consume results progressively rather than loading everything into a list upfront.
 
-Các tài nguyên liên quan thường gồm:
+Involved resources normally include:
 
 ```text
 SqlSession
   -> Executor
      -> JDBC Connection / Statement
         -> ResultSet
-           -> Cursor đang duyệt
+           -> Cursor iterating
 ```
 
-Đóng session hoặc tài nguyên bên dưới có thể làm cursor không thể đọc tiếp. Đóng cursor cũng giải phóng các tài nguyên đọc gắn với nó theo cơ chế của implementation.
+Closing the session or underlying resources can prevent the cursor from reading further. Closing the cursor also releases reading resources tied to it per the implementation.
 
-Các thông báo có thể gặp, tùy phiên bản và driver:
+Messages you may see, depending on version and driver:
 
 ```text
 A Cursor is already closed.
@@ -52,17 +52,17 @@ ResultSet is closed
 Statement is closed
 ```
 
-Nếu toàn bộ dữ liệu đã được sao chép thành DTO độc lập trước khi đóng tài nguyên, việc dùng các DTO đó không còn là duyệt cursor. Hai trường hợp cần được phân biệt khi đọc code.
+If all data has been copied into standalone DTOs before resource closure, using those DTOs is no longer cursor iteration. Distinguish the two cases when reading code.
 
-### Trạng thái cursor không thay cho thiết kế vòng đời
+### Cursor state flags do not replace lifecycle design
 
-`Cursor` có các phương thức `isOpen()`, `isConsumed()` và `getCurrentIndex()`. Chúng hữu ích để quan sát nhưng không phải cách “giữ sống” tài nguyên.
+`Cursor` exposes `isOpen()`, `isConsumed()`, and `getCurrentIndex()`. They are useful for observation, not for "keeping resources alive".
 
-Đặc biệt, với implementation mặc định, cursor mới tạo có thể chưa ở trạng thái đang mở đọc cho đến khi bắt đầu duyệt. Vì vậy, `isOpen() == false` ngay sau khi tạo không tự chứng minh session đã bị đóng. Cần xét cả thời điểm và trạng thái tiêu thụ.
+In particular, in the default implementation, a newly created cursor may not yet be in the open-reading state until iteration begins. Thus, `isOpen() == false` right after creation does not by itself prove the session was already closed. Consider both timing and consumption state.
 
-Cursor cũng không phải collection có thể lặp lại tùy ý. Một số implementation chỉ cho một iterator; lỗi “không thể mở nhiều iterator” là vấn đề sử dụng cursor, khác với lỗi tài nguyên bị đóng.
+Nor is a cursor an arbitrarily repeatable collection. Some implementations allow only a single iterator; errors about not opening multiple iterators are cursor-usage bugs, distinct from closed-resource errors.
 
-## 3. Mẫu sai: trả cursor ra ngoài try-with-resources
+## 3. Anti-pattern: returning a cursor out of try-with-resources
 
 ```java
 public Cursor<UserRow> openUsers(long tenantId) {
@@ -72,7 +72,7 @@ public Cursor<UserRow> openUsers(long tenantId) {
 }
 ```
 
-Dù câu lệnh `return` nằm trong block, Java vẫn thực thi việc đóng `session` trước khi trả quyền điều khiển cho caller. Caller nhận một cursor nhưng không còn được bảo đảm có tài nguyên để duyệt.
+Even though `return` sits inside the block, Java executes closing `session` before returning control to the caller. The caller receives a cursor with no guaranteed live resources left to iterate.
 
 ```java
 try (Cursor<UserRow> users = service.openUsers(tenantId)) {
@@ -82,11 +82,11 @@ try (Cursor<UserRow> users = service.openUsers(tenantId)) {
 }
 ```
 
-Đặt `try` quanh cursor ở caller chỉ giúp đóng cursor. Nó không mở lại session đã đóng trong `openUsers`.
+Wrapping the cursor in `try` at the caller only closes the cursor. It does not reopen the session already closed inside `openUsers`.
 
-Quy tắc cần nhớ là **phạm vi tạo tài nguyên phải bao trùm toàn bộ quá trình tiêu thụ phụ thuộc tài nguyên đó**.
+The rule to remember is that **the scope creating the resource must enclose the entire consumption process depending on that resource**.
 
-## 4. Cách đúng với MyBatis thuần: tạo và duyệt trong cùng phạm vi
+## 4. Plain MyBatis right way: create and iterate in the same scope
 
 Mapper:
 
@@ -101,7 +101,7 @@ public interface UserMapper {
 }
 ```
 
-XML minh họa:
+Illustrative XML:
 
 ```xml
 <select id="scan"
@@ -115,9 +115,9 @@ XML minh họa:
 </select>
 ```
 
-Giả định `UserRow` có thuộc tính `id`, `displayName` cùng đường ánh xạ phù hợp. `fetchSize` là gợi ý cho driver; nó không tự bảo đảm driver truyền từng nhóm hàng hay bộ nhớ luôn bị chặn ở đúng 200 hàng. Cách streaming thực tế phụ thuộc database, JDBC driver và cấu hình kết nối/giao dịch.
+Assume `UserRow` has `id` and `displayName` properties with matching mapping paths. `fetchSize` is a driver hint; it does not guarantee the driver streams batches or caps memory at exactly 200 rows. Actual streaming behavior depends on the database, JDBC driver, and connection/transaction configuration.
 
-Tiêu thụ:
+Consumption:
 
 ```java
 public long processUsers(long tenantId, Consumer<UserRow> consumer) {
@@ -136,17 +136,17 @@ public long processUsers(long tenantId, Consumer<UserRow> consumer) {
 }
 ```
 
-Ví dụ dùng `java.util.function.Consumer`, `org.apache.ibatis.session.SqlSession` và `org.apache.ibatis.cursor.Cursor`. `sqlSessionFactory` là dependency đã được cung cấp cho lớp.
+The example uses `java.util.function.Consumer`, `org.apache.ibatis.session.SqlSession`, and `org.apache.ibatis.cursor.Cursor`. `sqlSessionFactory` is a dependency provided to the class.
 
-Các resource được đóng theo thứ tự ngược: cursor trước, session sau. Khi consumer ném lỗi hoặc vòng lặp kết thúc sớm, block vẫn đóng tài nguyên.
+Resources close in reverse order: cursor first, session second. If the consumer throws or the loop exits early, the block still closes resources.
 
-Consumer được gọi ngay trong phạm vi đó. Nếu consumer chỉ đẩy đối tượng có lazy relation vào một hàng đợi để xử lý sau, phần việc trì hoãn vẫn có thể vượt khỏi vòng đời dự kiến; khi cần chuyển dữ liệu, hãy chuyển DTO đã có đủ giá trị.
+The consumer is invoked directly within that scope. If the consumer pushes an object with lazy relations into a queue for later processing, deferred work can still escape the intended lifecycle; when passing data onward, pass DTOs that already contain all needed values.
 
-## 5. Spring Boot: giao dịch phải bao trùm cả vòng lặp
+## 5. Spring Boot: the transaction must enclose the entire loop
 
-Khi mapper chạy qua MyBatis-Spring mà không có giao dịch bao ngoài phù hợp, session cho lời gọi mapper có thể được đóng sau khi lời gọi hoàn tất. Trả `Cursor` về rồi mới duyệt ở service hoặc controller là một nguồn lỗi phổ biến.
+When a mapper runs through MyBatis-Spring without an enclosing transaction, the session for the mapper call can close as soon as the call finishes. Returning a `Cursor` and iterating it later in a caller service or controller is a common bug source.
 
-Một mẫu phù hợp là đặt toàn bộ việc duyệt trong method service có giao dịch:
+A suitable pattern keeps the entire iteration inside a transactional service method:
 
 ```java
 @Service
@@ -171,19 +171,19 @@ public class UserExportService {
 }
 ```
 
-Các annotation thuộc Spring; các kiểu còn lại tương ứng ví dụ trước. Mẫu này giả định mapper, `SqlSessionFactory`, datasource và transaction manager được nối đúng với nhau theo cấu hình MyBatis-Spring.
+Annotations belong to Spring; remaining types match the prior example. This pattern assumes the mapper, `SqlSessionFactory`, datasource, and transaction manager are properly wired under MyBatis-Spring configuration.
 
-Ba điều kiện cần kiểm tra:
+Three conditions to verify:
 
-1. Method thực sự chạy qua cơ chế quản lý giao dịch của Spring, thường là lời gọi qua bean proxy.
-2. Việc duyệt diễn ra cùng luồng và trước khi method giao dịch kết thúc.
-3. Transaction manager quản lý đúng datasource mà factory của mapper sử dụng.
+1. The method actually executes through Spring's transaction management, typically via a bean proxy call.
+2. Iteration occurs on the same thread and before the transactional method exits.
+3. The transaction manager manages the exact datasource used by the mapper's factory.
 
-Trong cơ chế proxy thông thường, tự gọi một method `@Transactional` từ method khác trên cùng instance không kích hoạt advice giao dịch như lời gọi từ ngoài proxy. Không chỉ nhìn annotation để kết luận giao dịch đã có hiệu lực.
+Under standard proxy behavior, calling a `@Transactional` method from another method on the same instance does not trigger transaction advice the way an external call through the proxy does. Never judge solely by the presence of the annotation whether a transaction is active.
 
-Không tự đóng `SqlSessionTemplate` hoặc tự quản lý commit của session do Spring quản lý. Nếu đang dùng cấu hình chuẩn MyBatis-Spring, để transaction manager quản lý session/giao dịch và chỉ đóng cursor theo phạm vi tiêu thụ.
+Do not manually close `SqlSessionTemplate` or manage commits on a Spring-managed session yourself. Under standard MyBatis-Spring configuration, let the transaction manager govern the session/transaction and close only the cursor within the consumption scope.
 
-### Gắn @Transactional vào method trả cursor vẫn chưa đủ
+### Putting @Transactional on a method returning a cursor is still insufficient
 
 ```java
 @Transactional(readOnly = true)
@@ -192,33 +192,33 @@ public Cursor<UserRow> openUsers(long tenantId) {
 }
 ```
 
-Nếu chính method này là ranh giới giao dịch và caller chỉ bắt đầu duyệt sau khi method trả về, giao dịch đã kết thúc. Annotation giữ tài nguyên cho phần thực thi trong method, không kéo dài tự động đến hết vòng lặp của caller.
+If this method itself is the transaction boundary and the caller begins iterating only after it returns, the transaction has already ended. The annotation holds resources open for execution inside the method, not automatically through the end of the caller's loop.
 
-Nếu có một giao dịch bao ngoài thực sự đang hoạt động và bao trùm caller, hành vi có thể khác. Cần đọc toàn bộ ranh giới giao dịch thực tế thay vì kết luận từ riêng một method.
+If a real outer transaction is active and encloses the caller, behavior may differ. Inspect the actual end-to-end transaction boundaries rather than drawing conclusions from one method alone.
 
-## 6. Stream, HTTP streaming và tác vụ bất đồng bộ
+## 6. Streams, HTTP streaming, and async tasks
 
-Các API trì hoãn thường che thời điểm dữ liệu thực sự được đọc:
+Deferred APIs often hide when data is actually read:
 
 ```java
 @Transactional(readOnly = true)
 public Stream<UserRow> streamUsers(long tenantId) {
-    // Trả về stream trì hoãn dựa trên cursor.
+    // Returns a lazy stream backed by a cursor.
     return createStreamFromCursor(userMapper.scan(tenantId));
 }
 ```
 
-`createStreamFromCursor` chỉ là tên minh họa cho code chuyển đổi, không phải API có sẵn của MyBatis. Terminal operation của stream có thể chạy sau khi method đã trả về. Tài nguyên chưa được bảo vệ chỉ vì code tạo stream nằm trong giao dịch.
+`createStreamFromCursor` is merely an illustrative name for conversion code, not a built-in MyBatis API. The stream's terminal operation can execute after the method has returned. Resources are not protected just because stream creation occurred inside a transaction.
 
-Tương tự, callback xuất HTTP có thể chạy ở luồng khác hoặc sau khi controller/service trả về. Trong Spring với transaction manager dựa trên luồng, giao dịch không tự đi theo đối tượng được chuyển sang luồng mới.
+Likewise, HTTP streaming callbacks may run on another thread or after the controller/service returns. In Spring with thread-bound transaction managers, transactions do not follow objects handed off to a new thread.
 
-Thiết kế cần đặt việc mở session/giao dịch và tiêu thụ cursor bên trong tác vụ thực sự đọc dữ liệu. Với tác vụ bất đồng bộ, tác vụ đó phải có phạm vi tài nguyên riêng; không chia sẻ một `SqlSession` thuần hoặc một cursor đang duyệt giữa các luồng.
+Design resource acquisition and cursor consumption inside the task that actually reads data. For async tasks, that task must own its own resource scope; never share a plain `SqlSession` or active cursor across threads.
 
-Cũng không nên giữ kết nối database mở chỉ để chờ client tải chậm trong thời gian dài. Với xuất dữ liệu lớn, có thể đọc theo trang hoặc keyset, tạo tệp theo tác vụ nền rồi phục vụ tệp, tùy yêu cầu nhất quán và kích thước dữ liệu.
+Nor should you keep database connections open while waiting indefinitely for slow clients to download. For large exports, consider paged or keyset reading, generating a file in a background job and then serving the file, depending on consistency requirements and data volume.
 
-## 7. Lazy loading: truy vấn quan hệ được trì hoãn
+## 7. Lazy loading: deferred relation queries
 
-Ví dụ nested select:
+Nested select example:
 
 ```xml
 <resultMap id="userWithOrders" type="com.example.user.User">
@@ -232,45 +232,45 @@ Ví dụ nested select:
 </resultMap>
 ```
 
-Trong ví dụ, lớp `User` có thuộc tính `orders` phù hợp. Khi MyBatis dùng lazy loading cho mapping này, danh sách đơn hàng có thể chưa được tải ngay cùng truy vấn người dùng.
+In this example, `User` has a compatible `orders` property. When MyBatis uses lazy loading for this mapping, the order list may not be loaded together with the initial user query.
 
 ```java
 User user = userMapper.findWithOrders(id);
-// Một lần truy cập phù hợp có thể kích hoạt nested select.
+// An eligible access can trigger the nested select.
 List<Order> orders = user.getOrders();
 ```
 
-Việc truy vấn bị kích hoạt còn phụ thuộc cấu hình proxy, `lazyLoadingEnabled`, `aggressiveLazyLoading`, `lazyLoadTriggerMethods` và mapping cụ thể. Không giả định chỉ duy nhất `getOrders()` có thể kích hoạt tải. Serializer, debugger, `toString()`, `equals()` hoặc code logging cũng có thể chạm vào cơ chế proxy tùy cấu hình.
+Triggering the query also depends on proxy configuration, `lazyLoadingEnabled`, `aggressiveLazyLoading`, `lazyLoadTriggerMethods`, and the specific mapping. Do not assume only `getOrders()` triggers loading. Serializers, debuggers, `toString()`, `equals()`, or logging code can also touch the proxy depending on configuration.
 
-Do đó, thời điểm getter được gọi trong mã nghiệp vụ chưa chắc là thời điểm đầu tiên quan hệ được tải.
+Thus, the point where a getter appears in business code may not be the first moment the relation actually loads.
 
-## 8. Lazy loading sau khi đóng session: có thể lỗi hoặc mở ngữ cảnh mới
+## 8. Lazy loading after session closure: may fail or open a new context
 
-MyBatis có cơ chế bộ nạp kết quả trì hoãn. Khi executor ban đầu đã đóng, hoặc việc tải diễn ra ở luồng khác trong những điều kiện liên quan, bộ nạp có thể tạo executor mới dựa trên cấu hình environment, datasource và transaction factory để chạy truy vấn.
+MyBatis includes a deferred result-loader mechanism. When the original executor is closed, or loading happens on another thread under relevant conditions, the loader may construct a new executor from the configured environment, datasource, and transaction factory to run the query.
 
-Hệ quả quan trọng:
+Important consequences:
 
-- Không phải mọi lần truy cập lazy ngoài session đều ném lỗi đóng kết nối.
-- Một lần truy cập thành công không chứng minh nó nằm trong giao dịch ban đầu.
-- Kết nối, snapshot dữ liệu, cache và ngữ cảnh định tuyến datasource có thể khác.
-- Việc tải có thể thất bại nếu không có môi trường/datasource thích hợp hoặc ngữ cảnh cần thiết không còn.
+- Not every lazy access outside a session throws a closed-connection error.
+- One successful access does not prove it ran inside the original transaction.
+- Connections, data snapshots, caches, and datasource routing context may differ.
+- Loading may fail if no suitable environment/datasource exists or required context is gone.
 
-Ví dụ nghiệp vụ:
+Business example:
 
-1. Trong giao dịch A, đọc thông tin người dùng.
-2. Giao dịch A kết thúc.
-3. Một giao dịch khác thay đổi đơn hàng.
-4. Khi serialize phản hồi, truy vấn lazy mới đọc danh sách đơn hàng.
+1. In transaction A, read user details.
+2. Transaction A finishes.
+3. Another transaction modifies orders.
+4. During response serialization, the lazy query reads the orders list.
 
-Phản hồi có thể kết hợp thông tin người dùng từ thời điểm trước và đơn hàng từ thời điểm sau. Không có exception vẫn có thể có vấn đề nhất quán.
+The response can combine user info from an earlier point in time with orders from a later point. Having zero exceptions does not rule out consistency bugs.
 
-Nếu datasource được định tuyến theo tenant hoặc thông tin gắn với request/luồng, việc tải muộn còn cần được kiểm tra đặc biệt về ngữ cảnh thực tế. Không dựa vào proxy để ngầm tái tạo mọi thông tin của lần đọc đầu.
+If datasources are routed by tenant or request/thread-bound metadata, delayed loading requires extra scrutiny of the active context. Never rely on proxies to implicitly reconstruct all context from the initial read.
 
-Hãy coi lazy loading là cơ chế có truy vấn trì hoãn cần quản lý, không phải bảo đảm dữ liệu đã được đóng gói độc lập trong một POJO.
+Treat lazy loading as a mechanism that executes deferred queries requiring explicit management, not a guarantee that data is already self-contained inside a POJO.
 
-## 9. Chuẩn bị dữ liệu trước khi rời phạm vi truy cập
+## 9. Preparing data before leaving the access scope
 
-### 9.1. Tạo DTO đầy đủ trong service
+### 9.1. Build complete DTOs in the service
 
 ```java
 @Transactional(readOnly = true)
@@ -290,96 +290,96 @@ public UserDetailsDto getDetails(long id) {
 }
 ```
 
-Các DTO và ngoại lệ ở đây là kiểu của ứng dụng. Giả định mapping trả collection không null theo hợp đồng hoặc ứng dụng đã xử lý trường hợp null phù hợp.
+The DTOs and exception here are application types. The example assumes the mapping returns a non-null collection per contract or the application handles null explicitly.
 
-Việc tạo DTO xảy ra trong phạm vi giao dịch và sao chép các giá trị cần thiết. DTO không giữ `Cursor`, proxy lazy hoặc đối tượng con còn quan hệ trì hoãn mà phản hồi sẽ dùng sau.
+DTO construction happens inside the transaction and copies required values. The DTO retains no `Cursor`, lazy proxy, or child objects carrying deferred relations that the response layer might trigger later.
 
-Đừng chỉ gọi một getter để “khởi tạo” rồi trả cả đồ thị đối tượng nếu serializer còn duyệt thêm nhiều quan hệ chưa được tải.
+Do not simply call one getter to "initialize" and return the whole entity graph if a serializer traverses additional unloaded relations.
 
-### 9.2. Chọn chiến lược truy vấn theo use case
+### 9.2. Choose query strategy per use case
 
-| Nhu cầu | Lựa chọn có thể phù hợp |
+| Need | Suitable option |
 | --- | --- |
-| Một đối tượng nhỏ cần đủ quan hệ | Tải quan hệ có chủ đích trong service |
-| Danh sách cần cùng một quan hệ cho nhiều phần tử | Truy vấn gom theo tập id hoặc JOIN phù hợp |
-| Chỉ cần một vài cột cho API | Mapper trả DTO trực tiếp |
-| Duyệt tập dữ liệu lớn | Cursor trong phạm vi tài nguyên, hoặc đọc theo trang/keyset |
-| Phản hồi không cần quan hệ | DTO bỏ quan hệ đó |
+| Single small entity needing relations | Load needed relations intentionally inside service |
+| List needing the same relation for many items | Batch query by id set or appropriate JOIN |
+| API needing only a few columns | Mapper returns DTO projection directly |
+| Scanning large datasets | Cursor within resource scope, or paged/keyset reads |
+| Response not needing relations | DTO omits those relations |
 
-Đổi mọi quan hệ sang eager có thể làm hết truy vấn muộn nhưng tạo N+1, tăng số hàng JOIN hoặc tăng bộ nhớ. Cần chọn theo hợp đồng dữ liệu và số lượng truy vấn thực tế.
+Switching every relation to eager loading can stop late queries while introducing N+1 queries, row multiplication in JOINs, or memory bloat. Choose based on data contracts and actual query counts.
 
-Với cursor chứa đối tượng có lazy relation, truy cập quan hệ trong vòng lặp có thể phát sinh truy vấn phụ khi ResultSet chính còn mở. Khả năng thực thi nhiều statement trên cùng kết nối trong tình huống đó phụ thuộc driver/database; đồng thời dễ tạo N+1. Ưu tiên projection, truy vấn gom hoặc thiết kế luồng đọc phù hợp thay vì mặc định mô hình này luôn hoạt động tốt.
+With a cursor yielding objects that have lazy relations, accessing relations inside the loop can fire secondary queries while the main ResultSet is still open. Whether a connection supports concurrent statements in that setup depends on the driver/database, and it easily causes N+1 queries. Prefer projections, batched lookups, or suited read flows instead of assuming that combination always behaves well.
 
-## 10. Cách chẩn đoán một lỗi sau khi method trả về
+## 10. Diagnosing an error occurring after a method returns
 
-### Bước 1: Xác định đối tượng nào còn trì hoãn công việc
+### Step 1: Identify which object holds deferred work
 
-Đó là cursor, stream bọc cursor, bean có lazy relation hay callback? Đừng chỉ nhìn kiểu trả về là `List` hoặc một class DTO có tên quen thuộc; kiểm tra nội dung và mapping.
+Is it a cursor, a stream wrapping a cursor, a bean with lazy relations, or a callback? Do not judge merely from a `List` return type or familiar DTO class name; inspect contents and mappings.
 
-### Bước 2: Vẽ mốc tạo, đóng và sử dụng
+### Step 2: Plot creation, closure, and usage points
 
 ```text
-t0: mở session / bắt đầu giao dịch
- t1: gọi mapper, nhận cursor hoặc đối tượng có lazy relation
- t2: method trả về, tài nguyên/giao dịch kết thúc
- t3: caller duyệt cursor hoặc serializer gọi getter
+t0: open session / begin transaction
+ t1: call mapper, receive cursor or object with lazy relations
+ t2: method returns, resource/transaction ends
+ t3: caller iterates cursor or serializer invokes getter
 ```
 
-Nếu công việc phụ thuộc tài nguyên xảy ra ở `t3`, cần xác định cách nó còn truy cập dữ liệu. Với cursor, session cũ thường không còn sử dụng được. Với lazy relation, kiểm tra có truy vấn mới ở ngữ cảnh khác hay không.
+If resource-dependent work happens at `t3`, determine how it accesses data. For cursors, the old session is generally unusable. For lazy relations, check whether a new query fires in a different context.
 
-### Bước 3: Đọc chuỗi nguyên nhân
+### Step 3: Read the cause chain
 
-Phân biệt:
+Distinguish:
 
-- Cursor đã đóng.
-- ResultSet/statement/connection đã đóng.
-- Lỗi tạo executor hoặc lấy kết nối cho lazy load.
-- Lỗi SQL của nested select, dù vòng đời tài nguyên vẫn đúng.
-- Lỗi mapping khi đọc hàng, không phải lỗi session.
+- Cursor already closed.
+- ResultSet/statement/connection already closed.
+- Failure creating executor or acquiring connection for lazy load.
+- SQL error inside the nested select even though resource lifecycle was intact.
+- Mapping error while reading rows, not a session error.
 
-Không quy mọi ngoại lệ xuất hiện lúc `getOrders()` thành lỗi đóng session. Getter có thể chỉ là nơi một câu SQL sai được kích hoạt.
+Do not blame every exception thrown inside `getOrders()` on session closure. The getter may simply be where a broken SQL query gets triggered.
 
-### Bước 4: Xác nhận giao dịch và luồng thực tế
+### Step 4: Verify actual transaction and thread
 
-Ghi nhận trace id, tên tác vụ, tên luồng, datasource/factory và mốc begin/end ở mức log phù hợp. Kiểm tra lời gọi có qua proxy và callback có bị trì hoãn hoặc chuyển luồng hay không.
+Record trace ID, task name, thread name, datasource/factory, and begin/end points at appropriate log levels. Check whether calls crossed a proxy and whether callbacks were deferred or moved across threads.
 
-Có thể quan sát trạng thái giao dịch Spring qua API hỗ trợ chẩn đoán, nhưng một cờ “có giao dịch” chưa đủ chứng minh đúng datasource. Cần đối chiếu cấu hình nhiều datasource nếu ứng dụng sử dụng chúng.
+Spring transaction diagnostic APIs can inspect status, yet a "transaction active" flag alone does not prove the right datasource participated. Check multi-datasource configuration if the app uses multiple datasources.
 
-### Bước 5: Sửa phạm vi rồi xác minh dữ liệu
+### Step 5: Fix the scope and verify data
 
-Di chuyển phần tiêu thụ vào phạm vi tài nguyên, hoặc materialize dữ liệu cần thiết trước khi ra ngoài. Sau đó kiểm tra số truy vấn, số hàng, dữ liệu và thời gian giữ kết nối. Việc không còn exception chưa đủ nếu bản sửa tạo N+1 hoặc giữ kết nối quá lâu.
+Move consumption inside the resource scope, or materialize required data before exiting. Then inspect query count, row count, data consistency, and connection hold times. Absence of exceptions is insufficient if the fix introduces N+1 queries or holds connections too long.
 
-## 11. Kiểm thử vòng đời một cách có ý nghĩa
+## 11. Testing lifecycles meaningfully
 
-Một bộ kiểm thử phù hợp nên bao phủ các trường hợp sau:
+A solid test suite should cover these cases:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to confirm |
 | --- | --- |
-| Duyệt cursor trong session | Đọc đủ dữ liệu và đóng tài nguyên |
-| Dừng vòng lặp sớm | Cursor và session vẫn được đóng |
-| Consumer ném lỗi | Không rò kết nối, lỗi được truyền đúng |
-| Method Spring bao cả vòng lặp | Giao dịch tồn tại trong lúc duyệt |
-| Method chỉ trả cursor | Phát hiện thiết kế vượt ranh giới tài nguyên |
-| Serialize DTO ngoài service | Không phát sinh truy vấn lazy ngoài ý muốn |
-| Chuyển tác vụ sang luồng khác | Tác vụ tự có phạm vi tài nguyên đúng |
-| Dữ liệu lớn | Bộ nhớ và thời gian giữ kết nối phù hợp với driver thực tế |
+| Iterating cursor inside session | Reads all rows and closes resources |
+| Stopping loop early | Cursor and session still close |
+| Consumer throws error | No connection leak, error propagates cleanly |
+| Spring method enclosing full loop | Transaction remains active throughout iteration |
+| Method merely returning cursor | Catches designs crossing resource boundaries |
+| Serializing DTO outside service | Zero unexpected lazy queries triggered |
+| Handing off task to another thread | Task establishes its own valid resource scope |
+| Large dataset | Memory and connection duration suit the real driver |
 
-Với lazy loading, kiểm thử nên quan sát SQL hoặc bộ đếm truy vấn để biết lúc nào truy vấn quan hệ chạy. Không chỉ kiểm tra “getter không ném lỗi”, vì nó có thể đã mở một truy vấn mới ngoài giao dịch mong muốn.
+For lazy loading, tests should observe SQL or query counters to see when relation queries execute. Do not assert only "getter does not throw", as it may have opened a fresh query outside the intended transaction.
 
-Cẩn thận với test được bọc sẵn trong `@Transactional`: giao dịch của test có thể sống đến sau lời gọi service, che mất lỗi mà production gặp khi service trả về. Thiết kế test phải tái hiện đúng thời điểm kết thúc giao dịch trước khi caller hoặc serializer sử dụng kết quả.
+Beware tests wrapped in `@Transactional`: the test transaction can stay alive past the service call, hiding bugs production hits when the service returns. Design tests that reproduce transaction termination before callers or serializers use the result.
 
-Tương tự, debugger có thể vô tình kích hoạt lazy load khi hiển thị đối tượng. Khi kiểm chứng thời điểm tải, dựa vào quan sát SQL và code kiểm thử có kiểm soát thay vì chỉ nhìn cửa sổ biến.
+Similarly, debuggers can accidentally trigger lazy loads while inspecting variables. Verify loading timing using SQL observation and controlled test code rather than variable watches alone.
 
-## 12. Những cách sửa thường làm lệch vấn đề
+## 12. Fixes that usually miss the real issue
 
-- Giữ session mở tùy ý đến cuối request mà không xác định ai đóng và lúc nào.
-- Trả cursor từ method giao dịch rồi giả định annotation đi theo cursor.
-- Chuyển cursor hoặc session thuần sang executor khác để duyệt.
-- Gọi `toString()` để hy vọng mọi quan hệ lazy đều đã được tải.
-- Chuyển tất cả quan hệ sang eager mà không kiểm tra số truy vấn và kích thước kết quả.
-- Materialize toàn bộ dữ liệu lớn thành list chỉ để tránh lỗi vòng đời, vượt quá ngân sách bộ nhớ.
-- Dựa vào khả năng MyBatis mở executor mới để mặc định dữ liệu vẫn cùng snapshot/giao dịch.
+- Keeping sessions open arbitrarily until request end without clear ownership of when and who closes them.
+- Returning a cursor from a transactional method and assuming the annotation stays active with the cursor.
+- Passing a cursor or plain session to another executor thread for iteration.
+- Calling `toString()` hoping all lazy relations got loaded.
+- Switching all relations to eager without checking query counts or result sizes.
+- Materializing huge datasets into a list solely to avoid lifecycle errors, blowing memory budgets.
+- Relying on MyBatis opening a new executor while assuming data stays in the same snapshot/transaction.
 
-Cách sửa tốt bắt đầu từ hợp đồng use case: dữ liệu nào cần sẵn trước khi method kết thúc, công việc nào cần streaming, tài nguyên nào phải bao trùm công việc đó và ai chịu trách nhiệm đóng.
+Good fixes start from the use-case contract: which data must be ready before the method exits, which work needs streaming, which resource must enclose that work, and who owns closing it.
 
-Cursor nên được tiêu thụ trong phạm vi có tài nguyên đọc còn sống. Quan hệ lazy cần được tải có chủ đích trước ranh giới yêu cầu nhất quán, hoặc được thay bằng truy vấn/DTO rõ ràng. Hai quy tắc này giúp tránh cả lỗi đóng tài nguyên lẫn những truy vấn muộn khó nhìn thấy trong ứng dụng MyBatis.
+Cursors must be consumed while reading resources remain live. Lazy relations must be intentionally loaded prior to consistency boundaries, or replaced by explicit queries/DTOs. Both rules prevent closed-resource failures and hidden late queries in MyBatis applications.

@@ -1,57 +1,57 @@
-# Giữ logic nghiệp vụ độc lập với vòng đời tài nguyên kỹ thuật khi thiết kế Repository JPA
+# Keeping Business Logic Independent of Technical Resource Lifecycles When Designing JPA Repositories
 
-Một ứng dụng dùng Jakarta Persistence (JPA) không chỉ cần ghi và đọc entity đúng. Nó còn phải bảo đảm những **quy tắc nghiệp vụ** vẫn đúng khi thay đổi cấu hình transaction, JPA provider, cách quản lý `EntityManager`, cơ chế retry, chiến lược tải dữ liệu hoặc thậm chí chuyển một tác vụ sang background worker.
+An application using Jakarta Persistence (JPA) needs more than just reading and writing entities properly. It must also ensure that **business rules** remain accurate when changing transaction configuration, JPA provider, `EntityManager` management strategy, retry mechanisms, data loading strategies, or even moving a task into a background worker.
 
-Ví dụ, quy tắc:
+For example, the rule:
 
-> “Chỉ có thể xác nhận một lượt đặt chỗ đang ở trạng thái DRAFT, có số lượng hợp lệ và thuộc về đúng khách hàng/tổ chức được phép.”
+> "A reservation can only be confirmed while in DRAFT status, with a valid quantity, and belonging to an authorized customer/organization."
 
-là một quy tắc của **nghiệp vụ**. Quy tắc ấy không nên nằm trong một chuỗi thao tác phụ thuộc vào:
+is a **business** rule. That rule should not live inside a sequence of operations tied to:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
 EntityTransaction tx = em.getTransaction();
 tx.begin();
 
-// Nghiệp vụ trộn lẫn với persistence.
+// Business logic mixed with persistence.
 
 em.flush();
 tx.commit();
 em.close();
 ~~~
 
-Khi business decisions và thao tác kỹ thuật bị trộn vào cùng phương thức, mỗi lần chuyển từ `RESOURCE_LOCAL` sang JTA/Spring, thay fetch strategy, thêm audit hoặc xử lý lỗi database có thể kéo theo thay đổi những quy tắc vốn không liên quan database.
+When business decisions and technical operations are mixed into the same method, every switch from `RESOURCE_LOCAL` to JTA/Spring, fetch strategy change, audit addition, or database error handling adjustment can force edits to rules unrelated to the database.
 
-Bài học này giải thích cách thiết kế **Repository như ranh giới giữa mô hình nghiệp vụ và cơ chế lưu trữ**, để:
+This lesson explains how to design **the Repository as a boundary between the domain model and storage mechanisms**, so that:
 
-- Domain quyết định **điều gì được phép xảy ra**.
-- Application service điều phối **một trường hợp sử dụng và ranh giới giao dịch**.
-- Repository abstraction cung cấp **ngôn ngữ truy cập aggregate**.
-- JPA adapter quản lý **entity state, flush, khóa, query và technical exceptions**.
-- Infrastructure/container quản lý **connection, persistence context, transaction manager và cleanup**.
+- The domain decides **what is permitted to happen**.
+- The application service coordinates **a use case and transaction boundary**.
+- The repository abstraction provides **an aggregate-oriented access language**.
+- The JPA adapter manages **entity state, flushing, locking, queries, and technical exceptions**.
+- Infrastructure/containers manage **connections, persistence contexts, transaction managers, and cleanup**.
 
-Điều đó **không có nghĩa phải loại bỏ JPA hoàn toàn khỏi mọi domain class** trong mọi dự án. Có nhiều mức đánh đổi. Mục tiêu thực tế là không để nghiệp vụ phụ thuộc vào **thời điểm mở/đóng tài nguyên, provider-specific API hoặc đường đi ngẫu nhiên của SQL**.
+This **does not mean eliminating JPA from every domain class** in every project. There are many trade-offs. The practical goal is preventing business logic from depending on **when resources open/close, provider-specific APIs, or accidental SQL paths**.
 
 ---
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **business invariants**, **use-case orchestration**, **repository contracts** và **technical resource lifecycle**.
-2. Giải thích tại sao `EntityManager`, persistence context, JDBC connection và transaction không cùng một khái niệm.
-3. Xác định nơi nên đặt `@Transactional`, `flush()`, `clear()` và `close()`.
-4. Viết domain model có thể kiểm thử mà không cần JPA runtime.
-5. Thiết kế repository port trả về aggregate hoặc domain-oriented result thay vì rò rỉ JPA Query/EntityManager.
-6. Viết JPA adapter dùng managed entities/DTO mapping theo scope transaction.
-7. Xử lý optimistic locking, rollback, validation và external side effects mà không nhúng chi tiết hạ tầng vào domain.
-8. Nhận diện các lỗi lazy loading, detached entities, N+1 và OSIV do boundary đặt sai.
-9. Phân biệt unit test nghiệp vụ với integration test persistence/transaction.
-10. Cân nhắc kiến trúc JPA entities trực tiếp trong domain so với tách persistence model.
+1. Distinguish **business invariants**, **use-case orchestration**, **repository contracts**, and **technical resource lifecycles**.
+2. Explain why `EntityManager`, persistence context, JDBC connection, and transaction are distinct concepts.
+3. Determine where `@Transactional`, `flush()`, `clear()`, and `close()` belong.
+4. Write a domain model testable without a JPA runtime.
+5. Design repository ports returning aggregates or domain-oriented results rather than leaking JPA `Query`/`EntityManager`.
+6. Write JPA adapters using managed entities/DTO mappings within transaction scope.
+7. Handle optimistic locking, rollbacks, validation, and external side effects without embedding infrastructure details in the domain.
+8. Identify lazy loading, detached entity, N+1, and OSIV bugs caused by misplaced boundaries.
+9. Distinguish domain unit tests from persistence/transaction integration tests.
+10. Weigh using JPA entities directly in the domain against separating a dedicated persistence model.
 
-## 2. Hai loại vòng đời không nên trộn
+## 2. Two Lifecycles That Should Not Be Mixed
 
-**Vòng đời nghiệp vụ** mô tả trạng thái có ý nghĩa với domain:
+**The business lifecycle** describes states meaningful to the domain:
 
 ~~~text
 Reservation:
@@ -61,7 +61,7 @@ Reservation:
         ---> CANCELED
 ~~~
 
-**Vòng đời kỹ thuật** của một lần lưu trữ có thể là:
+**The technical lifecycle** of a persistence operation might be:
 
 ~~~text
 Acquire EntityManager / persistence context
@@ -82,19 +82,19 @@ Commit or rollback
 Release resources
 ~~~
 
-Hai vòng đời tương tác với nhau, nhưng không đồng nhất.
+These two lifecycles interact, yet are not identical.
 
-Một Reservation đã **CONFIRMED về mặt Java object** không có nghĩa transaction đã commit. Ngược lại, một transaction commit thành công không tự bảo đảm domain operation đã kiểm tra đúng mọi invariant nếu code bỏ qua domain method.
+A Reservation marked **CONFIRMED on a Java object** does not mean the transaction has committed. Conversely, a committed transaction does not guarantee domain operations verified all invariants if code bypassed domain methods.
 
-### Bài học
+### Takeaway
 
-Domain state transition là **quy tắc nghiệp vụ**; transaction commit là **đảm bảo kỹ thuật về atomicity và durability**. Thiết kế tốt kết hợp chúng, nhưng không để domain method tự quản lý tài nguyên lưu trữ.
+A domain state transition is a **business rule**; a transaction commit is a **technical guarantee of atomicity and durability**. Good design combines them without letting domain methods manage storage resources directly.
 
-## 3. EntityManager không phải “database connection” đơn thuần
+## 3. EntityManager Is Not Simply a "Database Connection"
 
-`EntityManager` là API JPA để làm việc với persistence context, entity state và queries.
+`EntityManager` is the JPA API for interacting with a persistence context, entity state, and queries.
 
-Một cách hiểu:
+A mental model:
 
 ~~~text
 Application service
@@ -113,34 +113,34 @@ JPA provider / JDBC
 Database connection / transaction resources
 ~~~
 
-Các scope có thể khác nhau:
+Scopes can vary:
 
-- Một transaction-scoped persistence context có thể gắn với transaction.
-- Application-managed EntityManager có lifecycle do ứng dụng quyết định.
-- Trong JTA/container-managed environment, connection acquisition/release có thể lazy và do framework/provider điều phối.
-- Database transaction, persistence context và JDBC connection có những mốc bắt đầu/kết thúc không nhất thiết trùng nhau trong mọi provider.
+- A transaction-scoped persistence context binds to the transaction.
+- An application-managed `EntityManager` has a lifecycle governed by the application.
+- In JTA/container-managed environments, connection acquisition/release can be lazy and coordinated by the framework/provider.
+- Database transactions, persistence contexts, and JDBC connections do not necessarily start and end at identical moments across providers.
 
-**Không dùng `EntityManager` như một global singleton hoặc truyền nó khắp domain** với giả định “chỉ là một connection”.
+**Never treat `EntityManager` as a global singleton or pass it throughout the domain** assuming it is "just a connection."
 
-## 4. Vòng đời tài nguyên kỹ thuật gồm những gì?
+## 4. What Does the Technical Resource Lifecycle Include?
 
-| Tài nguyên | Trách nhiệm | Vì sao không thuộc domain rule |
+| Resource | Responsibility | Why it does not belong in domain rules |
 | --- | --- | --- |
-| `EntityManager` | Quản lý persistence context/query operations | Domain không nên biết lúc mở/đóng |
-| Persistence context | Identity map, dirty tracking, lifecycle | Domain logic không nên dựa vào L1 cache |
-| `EntityTransaction` | Begin/commit/rollback RESOURCE_LOCAL | Quy tắc xác nhận không đồng nghĩa commit |
-| JTA/Spring transaction manager | Ranh giới giao dịch/container | Độc lập với trạng thái domain |
-| JDBC Connection | Tương tác database | Domain không nên yêu cầu connection |
-| PreparedStatement/ResultSet | SQL execution, result iteration | Domain không nên đóng cursor |
-| Lock/timeout | Concurrency/resource protection | Policy nghiệp vụ tách implementation |
-| Second-level cache | Cache shared theo provider | Tối ưu hạ tầng |
-| Messaging client | Gửi sự kiện ngoài DB | Không gọi mạng trong domain method |
+| `EntityManager` | Manages persistence context/query operations | Domain should not know open/close timing |
+| Persistence context | Identity map, dirty tracking, lifecycle | Domain logic should not rely on L1 cache |
+| `EntityTransaction` | Begin/commit/rollback `RESOURCE_LOCAL` | Confirm rule does not equal commit |
+| JTA/Spring transaction manager | Transaction/container boundary | Independent of domain state |
+| JDBC Connection | Database communication | Domain should not request connections |
+| PreparedStatement/ResultSet | SQL execution, result iteration | Domain should not close cursors |
+| Lock/timeout | Concurrency/resource protection | Business policy separated from implementation |
+| Second-level cache | Provider-shared caching | Infrastructure optimization |
+| Messaging client | Sending events outside DB | Never make network calls in domain methods |
 
-Domain có thể diễn đạt ý định như “xác nhận lượt đặt chỗ”, “thất bại vì đã hủy”, nhưng không nên trực tiếp gọi `commit()` hoặc đọc Hibernate `Session` để quyết định trạng thái.
+The domain can express intent such as "confirm reservation" or "fail because canceled," without calling `commit()` or inspecting Hibernate `Session` to decide state.
 
-## 5. Ranh giới các tầng
+## 5. Layer Boundaries
 
-Một cấu trúc điển hình:
+A typical structure:
 
 ~~~text
 HTTP / CLI / Scheduler
@@ -174,7 +174,7 @@ JPA repository adapter
 JPA provider + database
 ~~~
 
-Phụ thuộc theo mã nguồn thường hướng vào domain/application contracts:
+Source-code dependencies normally point inward toward domain/application contracts:
 
 ~~~text
 Application -> Domain
@@ -182,39 +182,39 @@ Infrastructure -> Repository port + Domain
 Domain -X-> Infrastructure
 ~~~
 
-Không phải mọi dự án bắt buộc có từng module JAR riêng. Sự phân tách có thể bắt đầu bằng packages và API boundaries rõ ràng.
+Not every project requires separate JAR modules. Separation can start with clean packages and explicit API boundaries.
 
-## 6. Quy tắc đặt trách nhiệm
+## 6. Rule for Assigning Responsibility
 
-Hỏi một câu trước khi thêm logic:
+Ask one question before adding logic:
 
-> “Nếu ngày mai đổi Hibernate thành provider khác hoặc đổi transaction manager, quy tắc này có còn nguyên không?”
+> "If tomorrow we swap Hibernate for another provider or switch transaction managers, would this rule remain intact?"
 
-Nếu **có**, nó có khả năng là logic domain/application độc lập hạ tầng.
+If **yes**, it is likely infrastructure-independent domain or application logic.
 
-Nếu logic liên quan:
+If the logic involves:
 
 - JPQL syntax.
 - `em.find()`.
 - `flush()/clear()`.
-- JDBC cursor/stream.
-- Retry vì SQL state.
-- Connection/transaction manager.
+- JDBC cursors/streams.
+- Retrying due to SQL state.
+- Connections or transaction managers.
 
-thì đó là chi tiết persistence/application infrastructure.
+then it is a persistence or application infrastructure detail.
 
-### Không đồng nghĩa mọi validation đều ở domain
+### Not every validation belongs in the domain
 
-- Input format/HTTP DTO validation thuộc boundary.
-- User permission và tenant scope thường thuộc application/security.
-- “Không thể CONFIRM một Reservation đã CANCELED” là domain invariant.
-- SQL UNIQUE/FK/CHECK là database constraints và defense-in-depth.
+- Input format and HTTP DTO validation belong at the boundary.
+- User permissions and tenant scope belong in application/security layers.
+- "Cannot CONFIRM a CANCELED Reservation" is a domain invariant.
+- SQL `UNIQUE`/`FK`/`CHECK` are database constraints and defense-in-depth.
 
-Những tầng này bổ sung nhau, không thay thế nhau.
+These layers complement rather than replace each other.
 
-## 7. Anti-pattern: EntityManager nằm trong domain entity
+## 7. Anti-Pattern: EntityManager Inside a Domain Entity
 
-Ví dụ không nên thiết kế:
+Design to avoid:
 
 ~~~java
 public class Reservation {
@@ -222,7 +222,7 @@ public class Reservation {
     public void confirm(EntityManager em) {
         if (status != Status.DRAFT) {
             throw new IllegalStateException(
-                "Không thể xác nhận");
+                "Cannot confirm");
         }
 
         status = Status.CONFIRMED;
@@ -232,33 +232,33 @@ public class Reservation {
 }
 ~~~
 
-Các vấn đề:
+Problems:
 
-- Domain method yêu cầu JPA runtime để kiểm thử.
-- Không rõ ai sở hữu transaction và rollback.
-- `merge(this)` có semantics khác việc sửa managed instance.
-- `flush()` có thể phát SQL trước thời điểm caller muốn.
-- Domain không còn dùng được trong một batch memory-only simulation.
-- Khi đổi persistence strategy, business method phải thay.
+- The domain method requires a JPA runtime to test.
+- Ownership of transactions and rollbacks is unclear.
+- `merge(this)` behaves differently from mutating a managed instance.
+- `flush()` may emit SQL earlier than the caller intends.
+- The domain cannot run in a memory-only batch simulation.
+- Changing persistence strategies forces changes to business methods.
 
-### Hướng thay thế
+### Alternative
 
 ~~~java
 public void confirm() {
     if (status != Status.DRAFT) {
         throw new InvalidReservationTransition(
-            "Chỉ DRAFT mới được xác nhận");
+            "Only DRAFT can be confirmed");
     }
 
     status = Status.CONFIRMED;
 }
 ~~~
 
-Domain chỉ thực hiện hợp lệ hóa và transition. Application service chịu trách nhiệm load/save và transaction boundary.
+The domain only performs validation and state transitions. The application service handles loading/saving and transaction boundaries.
 
-## 8. Anti-pattern: Repository tự quyết định nghiệp vụ
+## 8. Anti-Pattern: Repository Making Business Decisions
 
-Ví dụ:
+Example:
 
 ~~~java
 public void confirm(UUID reservationId) {
@@ -271,62 +271,62 @@ public void confirm(UUID reservationId) {
 }
 ~~~
 
-Ở đây repository tự thay trạng thái mà không đảm bảo:
+Here the repository alters state without guaranteeing:
 
-- Đang ở DRAFT hay đã CANCELED.
-- Tenant/authorization phù hợp.
-- Có đủ dữ liệu và business preconditions.
-- Có domain event cần phát.
-- Có optimistic version check.
+- Whether status is DRAFT or CANCELED.
+- Proper tenant/authorization scope.
+- Sufficient data and business preconditions.
+- Required domain events.
+- Optimistic version checks.
 
-### Có phải bulk update luôn sai?
+### Are bulk updates always wrong?
 
-Không. Nếu use case thật sự là “expire tất cả DRAFT quá hạn”, một bulk update có điều kiện, version/tenant policy và side effects được thiết kế phù hợp có thể hợp lệ. Nhưng nó phải là **quyết định kiến trúc/ứng dụng có cân nhắc**, không phải repository tự âm thầm bỏ invariants để tối ưu SQL.
+No. If a genuine use case is "expire all overdue DRAFT reservations," a conditional bulk update with an explicit version/tenant policy and side-effect design can be valid. Yet it must be a **deliberate architectural/application decision**, not a repository silently bypassing invariants to optimize SQL.
 
-## 9. Domain API nên nói bằng ngôn ngữ nghiệp vụ
+## 9. Domain APIs Should Speak Business Language
 
-So sánh:
+Compare:
 
 ~~~java
 reservation.setStatus(Status.CONFIRMED);
 ~~~
 
-và:
+with:
 
 ~~~java
 reservation.confirm();
 ~~~
 
-Phương thức `confirm()` có thể bảo đảm:
+`confirm()` can enforce:
 
-- Chỉ từ DRAFT.
-- Số lượng > 0.
-- Thời hạn chưa hết.
-- Giữ nguyên identity và owner.
-- Tạo domain event để application sử dụng.
+- Only from DRAFT.
+- Quantity > 0.
+- Not yet expired.
+- Preserving identity and owner.
+- Recording a domain event for the application.
 
-Với setter public, mọi caller có thể đưa aggregate vào trạng thái bất hợp lệ.
+With a public setter, any caller can put the aggregate into an invalid state.
 
-### Không biến domain thành một tập getters/setters
+### Do not turn the domain into a bag of getters and setters
 
-Một domain model có hành vi giúp bảo vệ invariants kể cả khi code không chạy trong persistence context.
+A behavioral domain model protects invariants even when running outside a persistence context.
 
-## 10. Ví dụ xuyên suốt: Reservation
+## 10. Running Example: Reservation
 
-Giả sử hệ thống cho đặt chỗ trước một số lượng sản phẩm.
+Suppose a system lets users reserve a quantity of product units in advance.
 
-Quy tắc:
+Rules:
 
-1. Reservation được tạo với số lượng nguyên dương.
-2. Mỗi Reservation thuộc một tenant/customer.
-3. DRAFT có thể được xác nhận.
-4. CANCELED không thể được xác nhận lại.
-5. CONFIRMED không được “xác nhận thêm lần nữa” nếu API contract không idempotent.
-6. Khi confirm thành công, hệ thống ghi một sự kiện để các hệ thống khác biết.
+1. Reservations are created with a positive integer quantity.
+2. Each Reservation belongs to a tenant and customer.
+3. DRAFT can be confirmed.
+4. CANCELED cannot be re-confirmed.
+5. CONFIRMED cannot be "confirmed again" unless the API contract is explicitly idempotent.
+6. Upon successful confirmation, the system records an event for downstream systems.
 
-Không phải mọi quy tắc này được bảo đảm bằng `@Column(nullable=false)`. Mapping chỉ giúp database giữ một phần constraints; domain quyết định transition hợp lệ.
+Not all of these rules can be enforced by `@Column(nullable=false)`. Mapping helps the database enforce structural constraints; the domain governs valid transitions.
 
-## 11. Domain state và domain exception
+## 11. Domain State and Domain Exception
 
 ~~~java
 package com.example.reservation.domain;
@@ -338,7 +338,7 @@ public enum ReservationStatus {
 }
 ~~~
 
-Exception domain:
+Domain exception:
 
 ~~~java
 package com.example.reservation.domain;
@@ -352,9 +352,9 @@ public final class InvalidReservationTransition
 }
 ~~~
 
-`InvalidReservationTransition` không kế thừa `PersistenceException` vì lỗi này là lỗi trạng thái nghiệp vụ, không phải vấn đề ORM.
+`InvalidReservationTransition` does not extend `PersistenceException` because this failure is a business state error, not an ORM problem.
 
-## 12. Domain entity không phụ thuộc JPA
+## 12. Domain Entity Without JPA Dependencies
 
 ~~~java
 package com.example.reservation.domain;
@@ -383,12 +383,12 @@ public final class Reservation {
                 || customerId == null || expiresAt == null
                 || status == null) {
             throw new IllegalArgumentException(
-                "Các trường bắt buộc không được null");
+                "Required fields must not be null");
         }
 
         if (units <= 0) {
             throw new IllegalArgumentException(
-                "Số lượng phải dương");
+                "Units must be positive");
         }
 
         this.id = id;
@@ -402,17 +402,17 @@ public final class Reservation {
     public void confirm(Instant now) {
         if (now == null) {
             throw new IllegalArgumentException(
-                "now không được null");
+                "now must not be null");
         }
 
         if (status != ReservationStatus.DRAFT) {
             throw new InvalidReservationTransition(
-                "Chỉ DRAFT mới được xác nhận");
+                "Only DRAFT can be confirmed");
         }
 
         if (!now.isBefore(expiresAt)) {
             throw new InvalidReservationTransition(
-                "Reservation đã hết hạn");
+                "Reservation has expired");
         }
 
         status = ReservationStatus.CONFIRMED;
@@ -421,7 +421,7 @@ public final class Reservation {
     public void cancel() {
         if (status != ReservationStatus.DRAFT) {
             throw new InvalidReservationTransition(
-                "Chỉ DRAFT mới được hủy");
+                "Only DRAFT can be canceled");
         }
         status = ReservationStatus.CANCELED;
     }
@@ -435,17 +435,17 @@ public final class Reservation {
 }
 ~~~
 
-### Vì sao truyền `Instant now`?
+### Why pass `Instant now`?
 
-Domain không cần tự đọc static `Instant.now()` hoặc phụ thuộc vào một infrastructure clock. Application service có thể truyền thời điểm từ `Clock` được inject.
+The domain does not need to read static `Instant.now()` or depend on an infrastructure clock. The application service can pass timestamps from an injected `Clock`.
 
-Điều này giúp test những trường hợp “trước hạn”, “đúng hạn” và “sau hạn” một cách deterministic.
+This makes testing "before expiry," "exact expiry," and "after expiry" completely deterministic.
 
-### Có nên đưa `Clock` vào domain?
+### Should `Clock` be passed into the domain?
 
-Domain có thể nhận `Clock` abstraction hoặc `Instant`. Với transition đơn giản, truyền thời điểm rõ ràng giúp method thuần về mặt tài nguyên. Lựa chọn cụ thể phụ thuộc complexity.
+The domain can accept a `Clock` abstraction or an `Instant`. For simple transitions, passing explicit timestamps keeps the method resource-pure. The choice depends on complexity.
 
-## 13. Unit test domain không cần database
+## 13. Unit-Testing the Domain Without a Database
 
 ~~~java
 @Test
@@ -473,9 +473,9 @@ void draftCanBeConfirmedBeforeExpiry() {
 }
 ~~~
 
-Không có `EntityManagerFactory`, database, `@Transactional` hoặc container start-up.
+No `EntityManagerFactory`, database, `@Transactional`, or container startup needed.
 
-### Test trạng thái không hợp lệ
+### Testing invalid state transitions
 
 ~~~java
 @Test
@@ -498,11 +498,11 @@ void canceledReservationCannotBeConfirmed() {
 }
 ~~~
 
-Những test nhanh này kiểm tra **business invariant**, không kiểm tra transaction hoặc SQL.
+These fast tests verify **business invariants**, not transactions or SQL.
 
-## 14. Repository port diễn đạt khả năng cần thiết
+## 14. Repository Port Expressing Required Capabilities
 
-Interface trong domain/application boundary:
+Interface at the domain/application boundary:
 
 ~~~java
 package com.example.reservation.domain;
@@ -521,20 +521,20 @@ public interface ReservationRepository {
 }
 ~~~
 
-Interface:
+The interface:
 
-- Không lộ `EntityManager`.
-- Không trả `TypedQuery` hoặc `Session`.
-- Không yêu cầu caller quyết định `flush()`.
-- Nêu phương thức nghiệp vụ cần: tìm trong tenant, lưu aggregate.
+- Does not expose `EntityManager`.
+- Does not return `TypedQuery` or `Session`.
+- Does not force callers to decide when to `flush()`.
+- Declares required business operations: find within tenant, save aggregate.
 
-### Repository không phải generic CRUD bắt buộc
+### Repositories do not have to be generic CRUD interfaces
 
-Một port với hàng chục generic methods `findAll()`, `merge()`, `detach()`, `flush()` có thể lộ chính những chi tiết muốn che. Thiết kế API theo use cases và aggregate boundaries.
+A port exposing dozens of generic methods like `findAll()`, `merge()`, `detach()`, and `flush()` leaks the exact details you want to hide. Design APIs around use cases and aggregate boundaries.
 
-## 15. Application service điều phối use case
+## 15. Application Service Orchestrating the Use Case
 
-Application service thực hiện:
+The application service executes:
 
 ~~~text
 Input command
@@ -558,17 +558,17 @@ Repository.save
 Commit transaction / outbox effects
 ~~~
 
-### Vai trò
+### Responsibilities
 
-- Xác định use-case transaction boundary.
-- Đưa dependencies như repository, Clock, authorization vào workflow.
-- Gọi domain methods, không thay domain rules bằng setter/SQL.
-- Điều phối events và external effects theo consistency protocol.
-- Trả kết quả DTO đơn giản, không trả JPA-managed graph tùy ý.
+- Define the use-case transaction boundary.
+- Supply dependencies such as repository, `Clock`, and authorization into the workflow.
+- Invoke domain methods instead of replacing domain rules with setters or SQL.
+- Coordinate events and external effects per consistency protocol.
+- Return simple result DTOs rather than arbitrary JPA-managed graphs.
 
-Domain không cần biết service dùng Spring, Jakarta Transactions hay manual resource-local transactions.
+The domain does not need to know whether the service uses Spring, Jakarta Transactions, or manual resource-local transactions.
 
-## 16. Application service với Spring @Transactional
+## 16. Application Service with Spring `@Transactional`
 
 ~~~java
 package com.example.reservation.application;
@@ -614,7 +614,7 @@ public class ConfirmReservationService {
 }
 ~~~
 
-`AuthorizationService` và `ReservationNotFound` là application-level contracts/types, không phải JPA APIs. Có thể định nghĩa:
+`AuthorizationService` and `ReservationNotFound` are application-level contracts/types, not JPA APIs. One definition might be:
 
 ~~~java
 public interface AuthorizationService {
@@ -622,30 +622,30 @@ public interface AuthorizationService {
 }
 ~~~
 
-### Vì sao @Transactional ở service?
+### Why `@Transactional` on the service?
 
-Đây là ranh giới của một **use case**, gồm load, kiểm tra transition, save và các thay đổi transactional khác. Nếu mỗi repository method tự mở và commit một transaction riêng, một use case có nhiều repositories có thể không còn atomic.
+This marks the boundary of a **use case**, spanning loading, transition validation, saving, and other transactional writes. If each repository method opened and committed its own transaction, a multi-repository use case would lose atomicity.
 
-### Lưu ý Spring proxy
+### Spring proxy note
 
-`@Transactional` chỉ có hiệu lực khi Spring transaction infrastructure thực sự intercept invocation. Self-invocation trong cùng bean, private methods hoặc tạo service bằng `new` bên ngoài container có thể không kích hoạt transactional behavior như mong đợi.
+`@Transactional` takes effect only when Spring's transaction infrastructure actually intercepts the invocation. Self-invocation inside the same bean, `private` methods, or instantiating the service via `new` outside the container may fail to activate transactional behavior.
 
-## 17. Application service vẫn có thể dùng framework annotations
+## 17. Application Services May Still Use Framework Annotations
 
-Một câu hỏi thường gặp:
+A frequent question:
 
-> “Nếu application service có `@Transactional` thì đã vi phạm độc lập với hạ tầng chưa?”
+> "If an application service uses `@Transactional`, hasn't it violated infrastructure independence?"
 
-Cần phân biệt **hai mức độ độc lập**:
+Distinguish **two levels of independence**:
 
-1. **Domain logic thuần**: `Reservation.confirm()` không phụ thuộc framework hay database.
-2. **Application orchestration**: trong một ứng dụng Spring, dùng `@Transactional` ở service boundary có thể là đánh đổi thực dụng; business rule vẫn có thể test riêng.
+1. **Pure domain logic:** `Reservation.confirm()` depends on neither framework nor database.
+2. **Application orchestration:** in a Spring application, placing `@Transactional` at the service boundary can be a pragmatic trade-off; business rules remain independently testable.
 
-Nếu muốn application layer cũng framework-agnostic, có thể đặt giao dịch trong decorator/interceptor ở adapter ngoài, hoặc dùng một transaction runner port. Không có quy tắc bắt buộc mọi application service đều không được import Spring; điều quan trọng là dependency và trách nhiệm **có chủ đích**.
+If you want the application layer framework-agnostic as well, put transactions in an outer decorator/interceptor adapter or use a transaction-runner port. No rule forbids application services from importing Spring; what matters is making dependencies and responsibilities **intentional**.
 
-## 18. JPA persistence model có thể tách domain model
+## 18. A JPA Persistence Model Can Be Separated from the Domain Model
 
-Để domain class không mang JPA annotations và không phụ thuộc provider, ta dùng một persistence entity:
+To keep JPA annotations and provider dependencies out of domain classes, use a dedicated persistence entity:
 
 ~~~java
 package com.example.reservation.persistence;
@@ -700,13 +700,13 @@ public class JpaReservationEntity {
 }
 ~~~
 
-Đây là một *persistence representation*, không phải nơi diễn giải business invariant. Chuyển trạng thái hợp lệ phải đi qua domain method; adapter chỉ đồng bộ trạng thái đã được domain quyết định.
+This is a *persistence representation*, not the place to enforce business invariants. Valid state transitions must flow through domain methods; the adapter simply synchronizes the domain-decided state.
 
-### @Version thuộc nhóm nào?
+### Where does `@Version` belong?
 
-`@Version` là cơ chế kỹ thuật bảo vệ concurrent writes bằng optimistic locking. Khái niệm phiên bản có thể có ý nghĩa cho nghiệp vụ (ví dụ expectedVersion ở API), nhưng chi tiết annotation và SQL WHERE version thuộc adapter/persistence.
+`@Version` is a technical mechanism protecting concurrent writes via optimistic locking. The concept of version may carry business meaning (e.g., `expectedVersion` in an API), while annotation details and SQL `WHERE version` belong to persistence/adapters.
 
-## 19. Mapper từ persistence entity sang domain
+## 19. Mapping from Persistence Entity to Domain
 
 ~~~java
 package com.example.reservation.persistence;
@@ -732,17 +732,17 @@ final class ReservationMapper {
 }
 ~~~
 
-Domain không cần import `jakarta.persistence.Entity` hay `EntityManager` để được load từ database.
+The domain does not need to import `jakarta.persistence.Entity` or `EntityManager` to be loaded from the database.
 
-### Mapper có phải luôn cần?
+### Is a mapper always necessary?
 
-Không. Với domain đơn giản, nhiều ứng dụng dùng cùng một JPA entity làm domain entity, giữ business methods trong class ấy. Tách model là lựa chọn phù hợp khi cần domain độc lập framework, test cực nhanh, API boundary ổn định hoặc hệ lưu trữ phức tạp.
+No. For simple domains, many applications use the same JPA entity as the domain entity while keeping business methods inside it. Separating models fits when you need a framework-independent domain, ultra-fast unit tests, stable API boundaries, or complex storage layouts.
 
-### Giá phải trả
+### The cost
 
-Hai representations cần mapping, kiểm soát stale state và tránh sao chép toàn graph không cần thiết. Đừng tách chỉ để “đủ tầng kiến trúc” nếu lợi ích không tương xứng.
+Two representations require mapping, managing stale state, and avoiding unnecessary full-graph copying. Never split models purely to "check all architectural boxes" when the payoff does not justify it.
 
-## 20. JPA Repository adapter hiện thực port
+## 20. JPA Repository Adapter Implementing the Port
 
 ~~~java
 package com.example.reservation.persistence;
@@ -790,43 +790,43 @@ public class JpaReservationRepository
                 || !row.tenantId().equals(
                     reservation.tenantId())) {
             throw new IllegalStateException(
-                "Reservation không thuộc scope hiện tại");
+                "Reservation does not belong to current scope");
         }
 
         row.applyStatus(reservation.status());
-        // Managed row được provider dirty-check ở flush.
+        // Managed row is dirty-checked by provider on flush.
     }
 }
 ~~~
 
-### Những giả định của adapter
+### Assumptions of this adapter
 
-- `ConfirmReservationService.confirm()` được gọi trong **một active transaction**.
-- Cùng transactional persistence context được dùng xuyên suốt load + save.
-- `findInTenant()` load `JpaReservationEntity` managed rồi mapper tạo domain object; `em.find()` khi save thường trả lại managed instance cùng identity từ L1.
-- Adapter này chỉ phục vụ **cập nhật Reservation đã tồn tại**. Create/upsert cần API và semantics riêng.
-- Domain chỉ cho phép sửa status trong use case này; adapter không sao chép ID/tenant/customer/units từ client tùy ý.
-- Optimistic version được provider quản lý trên `JpaReservationEntity` đã load, không phải tự do bỏ qua bằng bulk SQL.
+- `ConfirmReservationService.confirm()` is called inside an **active transaction**.
+- The same transactional persistence context spans both load and save.
+- `findInTenant()` loads a managed `JpaReservationEntity` and the mapper constructs a domain object; `em.find()` during `save` normally returns the same managed instance from the L1 identity map.
+- This adapter serves **updating an existing Reservation** only. Creation or upsert requires dedicated APIs and semantics.
+- The domain only allows modifying `status` in this use case; the adapter does not arbitrarily copy ID/tenant/customer/units from client input.
+- Optimistic versioning is managed by the provider on the loaded `JpaReservationEntity`, not bypassed via bulk SQL.
 
-### Cẩn trọng với stream
+### Caution with streams
 
-`getResultStream().findFirst()` ở query tối đa một row theo unique ID và tenant có thể được provider thực hiện thông thường, nhưng với streaming ResultSet/long-lived cursors cần quản lý đóng stream và resource theo provider semantics. Có thể dùng `getResultList()` trong ví dụ đơn giản nếu muốn tránh vấn đề stream lifecycle.
+`getResultStream().findFirst()` on a query returning at most one row by unique ID and tenant can work normally, yet with streaming `ResultSet`s and long-lived cursors you must manage stream closing and resources per provider semantics. Using `getResultList()` in simple examples avoids stream-lifecycle concerns.
 
-## 21. Vì sao adapter không tự commit?
+## 21. Why Does the Adapter Not Self-Commit?
 
-Vì commit trong mỗi repository method sẽ phá ranh giới của use case:
+Committing inside every repository method breaks use-case boundaries:
 
 ~~~text
 ConfirmReservationService:
   repository.load()
   domain.confirm()
-  repository.save()      <-- commit tại đây?
-  outbox.save()          <-- lỗi sau commit!
+  repository.save()      <-- commit here?
+  outbox.save()          <-- fails after commit!
 ~~~
 
-Nếu repository.save commit ngay, Reservation đã CONFIRMED nhưng outbox event không được ghi. Hai thao tác không còn atomic.
+If `repository.save` commits immediately, the Reservation becomes CONFIRMED while the outbox event is missing. The two operations are no longer atomic.
 
-Đúng hơn:
+Better:
 
 ~~~text
 BEGIN (application use case)
@@ -837,11 +837,11 @@ BEGIN (application use case)
 COMMIT
 ~~~
 
-Repository có thể dùng `EntityManager` nhưng **không sở hữu commit boundary** nếu transaction owner là application service.
+A repository may use `EntityManager`, yet **does not own the commit boundary** when the application service owns the transaction.
 
-## 22. Dirty checking là một kỹ thuật, không phải business rule
+## 22. Dirty Checking Is a Mechanism, Not a Business Rule
 
-Trong Spring/JPA transaction:
+Inside a Spring/JPA transaction:
 
 ~~~java
 @Transactional
@@ -850,21 +850,21 @@ public void changeStatus(UUID id) {
         em.find(JpaReservationEntity.class, id);
 
     row.applyStatus(ReservationStatus.CONFIRMED);
-    // Không cần em.merge(row) nếu row vẫn managed.
+    // No em.merge(row) needed if row remains managed.
 }
 ~~~
 
-Về mặt kỹ thuật, provider có thể nhận diện thay đổi và flush ở commit.
+Technically, the provider detects the change and flushes at commit.
 
-Nhưng về mặt nghiệp vụ, trực tiếp gọi `applyStatus(CONFIRMED)` bên ngoài domain transition có thể bỏ qua invariants. Đây là lý do adapter phải được dùng thông qua use case đúng, và method thay state nên có giới hạn visibility/API phù hợp.
+Business-wise, calling `applyStatus(CONFIRMED)` directly outside a domain transition bypasses invariants. That is why the adapter should only be invoked through proper use cases, and state-mutating methods should have restricted visibility/APIs.
 
-### Domain method không được phụ thuộc dirty checking
+### Domain methods must not rely on dirty checking
 
-`Reservation.confirm()` nên xác định đúng state ngay cả khi object hoàn toàn detached, không còn trong context hoặc chưa từng được persist.
+`Reservation.confirm()` must evaluate state accurately even when the object is completely detached, outside any context, or never persisted.
 
-## 23. Khi dùng cùng JPA entity làm domain model
+## 23. When Using the Same JPA Entity as the Domain Model
 
-Một lựa chọn thực dụng:
+A pragmatic alternative:
 
 ~~~java
 @Entity
@@ -898,43 +898,43 @@ public void confirm(UUID id) {
         .orElseThrow(NotFoundException::new);
 
     reservation.confirm(clock.instant());
-    // Managed instance được dirty-check.
+    // Managed instance is dirty-checked.
 }
 ~~~
 
-### Ưu điểm
+### Advantages
 
-- Ít mapping/copies.
-- Dễ dùng dirty checking và associations.
-- Có thể phù hợp CRUD/medium-complexity domain.
+- Less mapping and fewer copies.
+- Easy access to dirty checking and associations.
+- Fits CRUD and medium-complexity domains well.
 
-### Nhược điểm
+### Disadvantages
 
-- Domain class phải tương thích JPA constructors, field access/mapping/lazy proxies.
-- Fetch boundary ảnh hưởng cách method được gọi.
-- Entity relationships và persistence-specific annotations có thể tràn vào domain design.
-- Domain objects bị serialize qua HTTP hoặc dùng ngoài transaction dễ dẫn đến LAZY/N+1/detached pitfalls.
+- Domain classes must conform to JPA constructors, field access, mapping rules, and lazy proxies.
+- Fetch boundaries affect how methods can be called.
+- Entity relationships and persistence annotations can leak into domain design.
+- Serializing domain objects over HTTP or using them outside transactions invites LAZY/N+1/detached pitfalls.
 
-**Độc lập với lifecycle tài nguyên không nhất thiết đòi không có `@Entity`**. Một JPA entity có thể chứa business methods, miễn chúng không tự mở/đóng EM, commit, gọi SQL hoặc giả định dữ liệu lazy luôn có sẵn ngoài use-case fetch plan.
+**Resource-lifecycle independence does not strictly require avoiding `@Entity`.** A JPA entity can hold business methods as long as those methods never open/close an EM, commit, run SQL, or assume lazy data is always available outside the use case's fetch plan.
 
-## 24. Hai chiến lược mapping và lựa chọn
+## 24. Two Mapping Strategies and Choosing Between Them
 
-| Tiêu chí | Cùng entity cho domain và JPA | Tách domain model/JPA model |
+| Criterion | Shared entity for domain and JPA | Separate domain model / JPA model |
 | --- | --- | --- |
-| Số classes/mappers | Ít hơn | Nhiều hơn |
-| Dependency JPA trong domain | Có annotation/mapping | Có thể không |
-| Dirty checking trên aggregate | Trực tiếp | Qua managed JPA row |
-| Unit test domain | Dễ nếu methods không cần EM; vẫn có annotations | Hoàn toàn POJO |
-| Lazy association | Cần quản lý fetch scope | Chuyển dữ liệu khi mapping |
-| Mapping costs | Thấp | Có copy/translation |
-| Portability persistence | Có giới hạn | Cao hơn |
-| Rich aggregate/complex domain | Có thể được, nhưng cần kỷ luật | Thường giúp ranh giới rõ |
+| Number of classes/mappers | Fewer | More |
+| JPA dependency in domain | Annotations/mappings present | Can be zero |
+| Dirty checking on aggregate | Direct | Via managed JPA row |
+| Domain unit tests | Easy if methods avoid EM; annotations remain | Pure POJO |
+| Lazy associations | Requires managing fetch scope | Data copied during mapping |
+| Mapping cost | Low | Copy/translation overhead |
+| Persistence portability | Limited | Higher |
+| Rich aggregates / complex domains | Possible with discipline | Often clarifies boundaries |
 
-Không chọn bằng slogan “domain tuyệt đối không được import JPA” hoặc “mọi thứ phải là @Entity”. Cân nhắc business complexity, team, testability và nhu cầu thay đổi hạ tầng.
+Do not choose based on slogans like "the domain must never import JPA" or "everything must be `@Entity`." Weigh business complexity, team habits, testability, and infrastructure-swap needs.
 
-## 25. Repository contract nên che chi tiết của provider
+## 25. Repository Contracts Should Hide Provider Details
 
-Không nên phơi:
+Avoid exposing:
 
 ~~~java
 interface ReservationRepository {
@@ -946,14 +946,14 @@ interface ReservationRepository {
 }
 ~~~
 
-Khi đó application/service bị buộc:
+This forces the application/service to:
 
-- Biết JPA provider API.
-- Điều khiển context lifecycle.
-- Viết arbitrary queries.
-- Đưa decisions hạ tầng vào business flow.
+- Know JPA provider APIs.
+- Manage persistence context lifecycles.
+- Write arbitrary queries.
+- Embed infrastructure decisions in business flows.
 
-Tốt hơn:
+Better:
 
 ~~~java
 interface ReservationRepository {
@@ -964,11 +964,11 @@ interface ReservationRepository {
 }
 ~~~
 
-Những operations diễn đạt nhu cầu domain. Technical implementations có thể đổi cách query/index mà caller không cần sửa.
+These operations express domain needs. Technical implementations can swap queries or indexes without altering callers.
 
-## 26. Repository cho aggregate, không nhất thiết cho mọi table
+## 26. Repositories Serve Aggregates, Not Every Table
 
-DDD-style Repository thường đại diện **aggregate root**:
+DDD-style Repositories typically correspond to **aggregate roots**:
 
 ~~~text
 Reservation (aggregate root)
@@ -977,7 +977,7 @@ Reservation (aggregate root)
   +-- ReservedSchedule (value object)
 ~~~
 
-Thay vì để controller/service tự update từng child table qua nhiều repositories độc lập, dùng aggregate methods để bảo vệ invariants:
+Instead of letting controllers or services update child tables independently via multiple repositories, use aggregate methods to enforce invariants:
 
 ~~~java
 reservation.changeUnits(...);
@@ -985,32 +985,32 @@ reservation.confirm(...);
 repository.save(reservation);
 ~~~
 
-### Tại sao hữu ích?
+### Why is this helpful?
 
-Một bất biến như “tổng units không vượt quota đã dành” có thể phụ thuộc nhiều child rows. Nếu mỗi bảng được sửa trong transaction riêng hoặc mỗi layer tự quyết, invariants dễ bị phá.
+An invariant like "total units must not exceed reserved quota" may span multiple child rows. Allowing each table to be modified in separate transactions or layers easily breaks invariants.
 
-### Không phải mọi database row đều cần repository riêng
+### Not every database row needs its own repository
 
-Với read-only reporting, projection/query service có thể truy vấn DTO trực tiếp mà không materialize aggregate, miễn quyền và data consistency được bảo đảm.
+For read-only reporting, projections or query services can fetch DTOs directly without materializing aggregates, as long as authorization and data consistency are maintained.
 
-## 27. Command và Query có nhu cầu lưu trữ khác nhau
+## 27. Commands and Queries Have Different Persistence Needs
 
-Một **command** thường:
+A **command** typically follows:
 
 ~~~text
 Load aggregate -> evaluate business rules
 -> mutate aggregate -> persist within transaction
 ~~~
 
-Một **query** chỉ đọc:
+A read-only **query**:
 
 ~~~text
 Select a few scalar columns -> map to DTO -> return
 ~~~
 
-Nếu list endpoint chỉ hiển thị Reservation ID, status, expiration, không nhất thiết phải load toàn aggregate và mọi child entity để tạo managed graph.
+If a list endpoint only displays Reservation ID, status, and expiration, loading the whole aggregate and every child entity into a managed graph is unnecessary.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record ReservationSummary(
@@ -1020,7 +1020,7 @@ public record ReservationSummary(
 ) {}
 ~~~
 
-Và JPQL DTO projection trong adapter:
+And JPQL DTO projection inside the adapter:
 
 ~~~java
 List<ReservationSummary> rows = em.createQuery(
@@ -1034,9 +1034,9 @@ List<ReservationSummary> rows = em.createQuery(
     .getResultList();
 ~~~
 
-Command/query separation ở mức **use-case contract** không yêu cầu phải áp dụng một hệ CQRS phức tạp với hai databases. Bắt đầu bằng khác biệt đơn giản giữa aggregate write port và DTO read port đã có ích.
+Command/query separation at the **use-case contract** level does not require heavy CQRS with two databases. Simply distinguishing aggregate write ports from DTO read ports already delivers value.
 
-## 28. Đừng để Query/Stream vượt khỏi vòng đời tài nguyên
+## 28. Never Let Query/Stream Outlive Resource Lifecycles
 
 Anti-pattern:
 
@@ -1049,7 +1049,7 @@ public Stream<JpaReservationEntity> streamAll() {
 }
 ~~~
 
-Caller có thể sử dụng stream khi EntityManager/transaction đã kết thúc:
+Callers may consume the stream after the `EntityManager`/transaction has closed:
 
 ~~~text
 Repository returns Stream
@@ -1058,18 +1058,18 @@ Repository returns Stream
   -> cursor/connection closed, lazy loads fail
 ~~~
 
-### Thiết kế thay thế
+### Alternative designs
 
-- Repository/service **consume stream trong transaction/lifecycle scope** và trả DTOs/chunk result.
-- Với export lớn, application coordinator xử lý từng page/chunk trong scope rõ.
-- Dùng callback/iterator abstraction có quy định ownership, cancellation và close nếu thực sự phải stream.
-- Không đưa `ResultSet` hoặc `TypedQuery` ra ngoài repository API thông thường.
+- Repository/service **consumes the stream within transaction/lifecycle scope** and returns DTOs or chunked results.
+- For large exports, an application coordinator processes pages/chunks within explicit scopes.
+- If streaming is truly required, use a callback/iterator abstraction defining ownership, cancellation, and closing.
+- Never leak `ResultSet` or `TypedQuery` out of standard repository APIs.
 
-Quy tắc: **đối tượng chứa tài nguyên kỹ thuật phải có owner và lifetime rõ ràng**.
+Rule: **objects holding technical resources must have an explicit owner and lifetime.**
 
-## 29. Lazy loading và vòng đời persistence context
+## 29. Lazy Loading and Persistence Context Lifetimes
 
-Ví dụ:
+Example:
 
 ~~~java
 PurchaseOrder order =
@@ -1081,35 +1081,35 @@ return new OrderResponse(
 );
 ~~~
 
-Nếu `customer` lazy và mapping DTO xảy ra **sau khi context đóng**, Hibernate có thể ném `LazyInitializationException`.
+If `customer` is lazy and DTO mapping runs **after the context closes**, Hibernate can throw `LazyInitializationException`.
 
-Nếu context vẫn mở qua OSIV, mapping có thể gây N+1 secondary SELECTs.
+If the context stays open via OSIV, mapping can cause N+1 secondary `SELECT`s.
 
-### Kết luận kiến trúc
+### Architectural takeaway
 
-Đừng buộc domain method hoặc controller tự “chăm lo” mở EntityManager để chạy. Thay vào đó:
+Never force domain methods or controllers to "keep an `EntityManager` open" just to run. Instead:
 
-- Định nghĩa dữ liệu use case cần.
-- Chọn fetch plan/DTO projection trong adapter.
-- Dựng response DTO ở application boundary thích hợp.
-- Chấm dứt transaction/context sau khi có kết quả đã materialize.
+- Define what data the use case needs.
+- Choose the fetch plan or DTO projection in the adapter.
+- Construct response DTOs at the appropriate application boundary.
+- Close transactions and contexts once results are materialized.
 
-### Domain operation có thể cần association
+### Domain operations may require associations
 
-Nếu `Reservation.confirm()` cần thông tin từ các items/quotas, repository phải load **đủ business state** trước khi gọi domain logic, hoặc dùng domain service phối hợp dữ liệu cần thiết. Không chuyển trách nhiệm “nếu LAZY không chạy thì mở thêm EM” vào domain.
+If `Reservation.confirm()` needs data from items or quotas, the repository must load **sufficient business state** before invoking domain logic, or a domain service must coordinate required inputs. Never push "if LAZY fails, open another EM" into the domain.
 
-## 30. Fetch plan thuộc adapter, không thuộc business rule
+## 30. Fetch Plans Belong in Adapters, Not Business Rules
 
-Một use case:
+One use case:
 
 ~~~text
 Confirm Reservation:
   needs status, expiration, tenant, units
 ~~~
 
-Nếu mapping chỉ cần các scalar fields, adapter có thể load một JPA entity.
+When only scalar fields are needed, the adapter loads a single JPA entity.
 
-Một use case khác:
+Another use case:
 
 ~~~text
 Confirm PurchaseOrder:
@@ -1117,11 +1117,11 @@ Confirm PurchaseOrder:
   applied discount policy
 ~~~
 
-Adapter cần bảo đảm những dữ liệu domain operation cần đã được tải đúng scope.
+The adapter ensures all data required by the domain operation is loaded in the right scope.
 
-### Không viết domain phụ thuộc Hibernate proxy
+### Do not couple the domain to Hibernate proxies
 
-Không nên để domain method:
+Never write inside a domain method:
 
 ~~~java
 if (!Hibernate.isInitialized(lines)) {
@@ -1129,18 +1129,18 @@ if (!Hibernate.isInitialized(lines)) {
 }
 ~~~
 
-để “tự cứu” khi dữ liệu chưa sẵn sàng. Đó là coupling với Hibernate và resource scope.
+to "rescue" unready data. That couples the domain to Hibernate and resource lifetimes.
 
-Thay vào đó:
+Instead:
 
-- Repository query với `JOIN FETCH` hoặc `EntityGraph` khi phù hợp.
-- Load DTO/domain snapshot đầy đủ trước domain method.
-- Dùng domain service được cấp dữ liệu đã truy xuất.
-- Test cả business correctness và SQL count để tránh N+1.
+- Use repository queries with `JOIN FETCH` or `EntityGraph` when appropriate.
+- Load full DTOs or domain snapshots prior to invoking domain methods.
+- Pass fetched inputs into domain services.
+- Test both business correctness and SQL statement counts to catch N+1.
 
-## 31. Transaction boundary là một phần của application workflow
+## 31. Transaction Boundaries Are Part of Application Workflows
 
-Một use case:
+A use case:
 
 ~~~text
 BEGIN
@@ -1152,9 +1152,9 @@ BEGIN
 COMMIT
 ~~~
 
-Transaction owner phải bao phủ toàn bộ những writes cần atomic.
+The transaction owner must enclose all writes that must be atomic.
 
-### Sai: từng repository tự commit
+### Wrong: each repository commits independently
 
 ~~~text
 Repo A.save()  -> COMMIT
@@ -1162,9 +1162,9 @@ Repo B.save()  -> COMMIT
 Repo C.save()  -> FAIL
 ~~~
 
-Lúc đó trạng thái hệ thống có thể dở dang.
+The system ends up partially updated.
 
-### Đúng: use case xác định atomicity
+### Right: use case defines atomicity
 
 ~~~text
 ApplicationService @Transactional
@@ -1177,25 +1177,25 @@ ApplicationService @Transactional
 Single transaction commit/rollback
 ~~~
 
-Việc implement bằng Spring, JTA hay RESOURCE_LOCAL là chuyện adapter/infrastructure. Domain không trực tiếp gọi `begin()` hoặc `commit()`.
+Whether implemented via Spring, JTA, or `RESOURCE_LOCAL` is an adapter/infrastructure detail. The domain never calls `begin()` or `commit()`.
 
-## 32. RESOURCE_LOCAL, JTA và Spring khác gì?
+## 32. How Do RESOURCE_LOCAL, JTA, and Spring Differ?
 
-| Môi trường | Ai mở/đóng transaction? | Ai đóng EntityManager? |
+| Environment | Who begins/ends transactions? | Who closes the EntityManager? |
 | --- | --- | --- |
-| Java SE RESOURCE_LOCAL | Application/infrastructure sử dụng `EntityTransaction` | Application-managed EM owner |
-| Jakarta EE/JTA | Container/JTA transaction manager hoặc application boundary theo contract | Container/owner tương ứng |
-| Spring với JPA | Spring transaction interceptor/manager | Framework proxy và EM lifecycle |
+| Java SE `RESOURCE_LOCAL` | Application/infrastructure using `EntityTransaction` | Application-managed EM owner |
+| Jakarta EE/JTA | Container/JTA transaction manager or application boundary per contract | Container / respective owner |
+| Spring with JPA | Spring transaction interceptor/manager | Framework proxy and EM lifecycle |
 
-Trong JTA context, không dùng `em.getTransaction().begin()` như RESOURCE_LOCAL. `EntityManager.getTransaction()` cho RESOURCE_LOCAL entity managers; JTA transactions do cơ chế khác quản lý.
+In a JTA context, never call `em.getTransaction().begin()` as in `RESOURCE_LOCAL`. `EntityManager.getTransaction()` applies to `RESOURCE_LOCAL` entity managers; JTA transactions are managed separately.
 
-### Điều domain cần biết là gì?
+### What must the domain know?
 
-Thông thường **không cần biết**. Domain nhận aggregate state và thực hiện transition. Application biết use case cần atomicity, còn hạ tầng chọn implementation.
+Usually **nothing**. The domain receives aggregate state and performs transitions. The application knows which use cases require atomicity, while infrastructure picks the mechanism.
 
-## 33. RESOURCE_LOCAL: ví dụ quản lý tài nguyên ở ngoài domain
+## 33. RESOURCE_LOCAL: Example Managing Resources Outside the Domain
 
-Một entrypoint Java SE có thể tổ chức:
+A Java SE entry point can be structured as:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -1236,19 +1236,19 @@ try {
 }
 ~~~
 
-Ở đây `JpaScopedReservationRepository` đại diện một adapter cùng logic như `JpaReservationRepository` nhưng nhận `EntityManager` qua constructor; không phải class thuộc JPA API. Code là minh họa **infrastructure entrypoint**; domain class vẫn không phụ thuộc EM.
+Here `JpaScopedReservationRepository` represents an adapter with the same logic as `JpaReservationRepository`, accepting `EntityManager` via constructor; it is not a built-in JPA API class. This illustrates an **infrastructure entry point** while keeping domain classes independent of `EntityManager`.
 
-### Vì sao đóng trong finally?
+### Why close in `finally`?
 
-Để tài nguyên được giải phóng cả khi `find`, domain transition, `flush` hoặc `commit` ném exception.
+So resources are released even when `find`, domain transitions, `flush`, or `commit` throw exceptions.
 
-### Vì sao rollback trong catch?
+### Why roll back in `catch`?
 
-Một exception trước commit không nên để transaction tiếp tục mở. Khi commit outcome không rõ do kết nối lỗi, không tự kết luận thao tác chưa được ghi; với operations có thể retry, dùng idempotency/outcome verification.
+An exception before commit must not leave the transaction open. When commit outcome is unknown due to a connection drop, do not assume the operation was not persisted; for retryable operations, use idempotency or outcome verification.
 
-## 34. Có thể trừu tượng hóa Unit of Work
+## 34. Abstracting a Unit of Work
 
-Nếu application layer không muốn biết Spring annotation nhưng vẫn cần biểu đạt atomicity:
+When the application layer avoids Spring annotations yet still needs to express atomicity:
 
 ~~~java
 public interface ReservationUnitOfWork
@@ -1285,15 +1285,15 @@ try (ReservationUnitOfWork uow =
 }
 ~~~
 
-Implementation của `close()` trong resource-local adapter phải rollback nếu transaction còn active và chưa commit, rồi đóng EntityManager. Khi không có active transaction, nó chỉ cleanup tương ứng.
+In a resource-local adapter, `close()` must roll back if the transaction is still active and uncommitted, then close the `EntityManager`. When no transaction is active, it cleans up accordingly.
 
-### Unit of Work abstraction có đáng dùng không?
+### Is a Unit of Work abstraction worth it?
 
-Có thể hữu ích khi có nhiều entrypoints/transaction managers, hoặc muốn application framework-neutral. Nhưng với một ứng dụng Spring đơn giản, `@Transactional` trên service đã đủ rõ và bớt boilerplate. Không bọc mọi `EntityManager` operation trong lớp trừu tượng không có giá trị.
+It can help with multiple entry points or transaction managers, or when keeping the application framework-neutral. Yet for a straightforward Spring application, `@Transactional` on services is clear enough with less boilerplate. Never wrap every `EntityManager` operation in an abstraction that adds no value.
 
-## 35. Unit of Work không phải luôn đồng nghĩa một Repository
+## 35. Unit of Work Does Not Always Equal a Single Repository
 
-Một transaction có thể chứa nhiều repository ports:
+One transaction can span multiple repository ports:
 
 ~~~text
 UoW / Transaction
@@ -1303,18 +1303,18 @@ UoW / Transaction
    +-- OutboxRepository
    |
    v
-Commit atomically (nếu cùng DB/transaction resource)
+Commit atomically (if sharing DB/transaction resource)
 ~~~
 
-### Khi có nhiều databases?
+### What if there are multiple databases?
 
-Một `@Transactional` mặc định chỉ áp dụng theo transaction manager cụ thể. Nếu các repositories dùng nhiều DB/data sources/transaction managers độc lập, không tự có distributed atomic commit.
+A default `@Transactional` applies to a specific transaction manager. If repositories target independent DBs, datasources, or transaction managers, distributed atomic commit does not happen automatically.
 
-Khi cần phối hợp nhiều systems, cân nhắc JTA/XA nếu thực sự phù hợp hoặc saga/outbox/inbox và compensations, theo yêu cầu consistency của nghiệp vụ.
+When coordinating multiple systems, evaluate JTA/XA where truly appropriate or sagas/outbox/inbox and compensations according to business consistency needs.
 
-## 36. @Transactional(readOnly = true) cho query use case
+## 36. `@Transactional(readOnly = true)` for Query Use Cases
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1330,143 +1330,143 @@ public ReservationSummary findSummary(UUID id) {
 }
 ~~~
 
-Read-only là policy/hint transaction và provider optimization tùy configuration, **không tự biến entity queries thành DTOs** và không thay quyền truy cập.
+Read-only is a transaction policy hint and potential provider optimization depending on configuration; it **does not automatically convert entity queries into DTOs** and does not replace access control.
 
-### Vì sao không trả managed JPA entity?
+### Why not return a managed JPA entity?
 
-Để tránh:
+To prevent:
 
-- Lazy access ngoài transaction.
-- Serialization kéo theo extra SQL.
-- API vô tình expose persistence fields.
-- Caller tiếp tục mutate managed entity ở layer không có quyền.
+- Lazy access outside transactions.
+- Serialization triggering extra SQL.
+- APIs accidentally exposing persistence fields.
+- Callers mutating managed entities in layers lacking authority.
 
-Với read use cases, DTO projection là cách rõ ràng để giữ output độc lập resource lifecycle.
+For read use cases, DTO projections keep outputs cleanly independent of resource lifecycles.
 
-## 37. Flush thuộc persistence, không phải business transition
+## 37. Flush Belongs to Persistence, Not Business Transitions
 
-`flush()` yêu cầu provider đồng bộ pending changes xuống database trong transaction thích hợp.
+`flush()` instructs the provider to synchronize pending changes to the database within an active transaction.
 
 ~~~java
 Reservation reservation = ...;
 reservation.confirm(now);
 repository.save(reservation);
-// Flush thường xảy ra do transaction manager/provider.
+// Flushing normally happens via transaction manager/provider.
 ~~~
 
-### Không gọi flush vô điều kiện sau từng domain operation
+### Do not call flush unconditionally after every domain operation
 
-Nếu mỗi entity update gọi `em.flush()`, có thể:
+Calling `em.flush()` on every entity update can:
 
-- Phát JDBC quá thường xuyên.
-- Mất lợi ích JDBC batching.
-- Thay thời điểm phát hiện constraint violation.
-- Làm use case khó phối hợp nhiều writes.
+- Issue JDBC calls too frequently.
+- Lose JDBC batching benefits.
+- Shift when constraint violations surface.
+- Complicate multi-write coordination in a use case.
 
-### Khi nào explicit flush hữu ích?
+### When is an explicit flush useful?
 
-- Muốn phát hiện constraint violation trước bước tiếp theo **trong cùng transaction**.
-- Cần SQL được đồng bộ trước một operation phụ thuộc DB state.
-- Batch processing flush theo chunks.
+- Detecting constraint violations before the next step **within the same transaction**.
+- Ensuring SQL is synchronized before an operation depending on DB state.
+- Batch processing flushing per chunk.
 
-Nhưng explicit flush vẫn **không phải commit**; domain method không được tự quyết định flush chỉ vì nó chuyển trạng thái.
+Still, an explicit flush **is not a commit**; domain methods must never trigger flush simply because they change state.
 
-## 38. Clear và detach là kỹ thuật có hậu quả lớn
+## 38. Clear and Detach Have Major Consequences
 
-`em.clear()` detach mọi managed entities trong persistence context.
+`em.clear()` detaches all managed entities in the persistence context.
 
-Nếu repository tự gọi:
+If a repository quietly calls:
 
 ~~~java
 em.clear();
 ~~~
 
-sau một method mà caller không biết, những JPA entities khác caller đang giữ cũng có thể detached. Sửa chúng sau đó không còn tự được dirty checking.
+after a method without the caller knowing, other JPA entities held by the caller also become detached. Modifying them afterward will no longer be dirty-checked automatically.
 
-### Trong batch
+### In batches
 
-Pattern:
+The pattern:
 
 ~~~java
 em.flush();
 em.clear();
 ~~~
 
-có thể giúp giới hạn context growth khi xử lý hàng nghìn entities. Nhưng đó là quyết định của **batch/transaction coordinator**, không nên là side effect bí mật của generic repository method.
+bounds persistence context memory growth when processing thousands of entities. Yet that belongs to the **batch or transaction coordinator**, never as a hidden side effect of a generic repository method.
 
-### Với separate domain POJO model
+### With a separate domain POJO model
 
-Domain aggregate vốn không phải managed JPA entity, nên `clear()` không trực tiếp đổi trạng thái domain object. Tuy nhiên, adapter đang giữ JPA managed rows/snapshots sẽ bị detach và phải hiểu context boundary nếu tiếp tục save.
+Since domain aggregates are not managed JPA entities, `clear()` does not directly alter domain objects. However, an adapter holding managed JPA rows or snapshots will detach them and must honor context boundaries when saving later.
 
-## 39. Merge và detached state
+## 39. Merge and Detached State
 
-JPA `merge(detachedEntity)` không đơn giản “đưa object gốc trở lại managed”. Nó sao chép state vào một managed instance rồi trả về managed instance đó.
+JPA `merge(detachedEntity)` does not simply "reattach the original object." It copies state into a managed instance and returns that managed instance.
 
-Sai dễ gặp:
+Common mistake:
 
 ~~~java
 Product managed = em.merge(detachedProduct);
-// Code tiếp tục sửa detachedProduct và nghĩ được theo dõi:
+// Code keeps editing detachedProduct expecting it to be tracked:
 detachedProduct.setName("New name");
 ~~~
 
-Sửa object detached sau merge có thể không được flush vì managed instance là `managed` được trả về.
+Edits to the detached object after `merge` may not flush because `managed` is the tracked instance.
 
-### Thiết kế tránh lộ merge lên domain API
+### Keep `merge` off the domain API
 
-Repository port nên cung cấp thao tác lưu aggregate phù hợp use case, còn JPA adapter quyết định dùng `persist`, managed dirty checking, `merge` hay query update.
+Repository ports should expose use-case-appropriate aggregate save operations, while JPA adapters choose `persist`, managed dirty checking, `merge`, or query updates.
 
-### Đừng merge nguyên entity từ request JSON
+### Never merge a raw entity from request JSON
 
-Client có thể gửi stale state, tenantId khác, foreign key hoặc fields không được phép sửa. Dùng command DTO, authorization và domain transition trước khi ghi.
+Clients could submit stale state, another `tenantId`, foreign keys, or restricted fields. Use command DTOs, authorization, and domain transitions before persisting.
 
-## 40. Không tự động lưu thay đổi nếu aggregate chưa thuộc managed context
+## 40. Do Not Assume Automatic Persistence for Unmanaged Aggregates
 
-Khi tách domain và persistence model:
+When separating domain and persistence models:
 
 ~~~java
 Reservation reservation = repository.findInTenant(...);
 reservation.confirm(now);
 ~~~
 
-Domain Reservation không phải managed JPA entity. **Không có dirty checking tự động cho domain POJO**.
+The domain `Reservation` is not a managed JPA entity. **There is no automatic dirty checking on domain POJOs.**
 
-Phải gọi:
+You must call:
 
 ~~~java
 repository.save(reservation);
 ~~~
 
-để adapter cập nhật một managed `JpaReservationEntity`.
+so the adapter updates a managed `JpaReservationEntity`.
 
-### Khi dùng cùng JPA entity trong domain?
+### When sharing the JPA entity in the domain
 
-Nếu entity còn managed, thay đổi trong transactional scope có thể được dirty-checked dù không gọi `save` tường minh. Nhưng gọi repository.save có thể vẫn hữu ích để thể hiện intent theo team contract.
+If the entity remains managed, changes inside a transaction can be dirty-checked even without calling `save` explicitly. Calling `repository.save` can still remain useful to express intent under team conventions.
 
-**Đừng pha hai mô hình mà không hiểu ownership**. Một port dùng detached domain POJO không thể dựa vào JPA dirty checking trên chính object ấy.
+**Never mix both models without clear ownership.** A port returning detached domain POJOs cannot rely on JPA dirty checking on those objects.
 
-## 41. Exception nghiệp vụ khác lỗi hạ tầng
+## 41. Business Exceptions Differ from Infrastructure Failures
 
-| Loại lỗi | Ví dụ | Layer xử lý chính |
+| Failure category | Example | Primary handling layer |
 | --- | --- | --- |
-| Business invariant | CONFIRM Reservation đã CANCELED | Domain |
-| Not found trong scope | ID không tồn tại hoặc không thuộc tenant | Application/repository policy |
-| Authorization | User thiếu quyền confirm | Application/security |
-| Optimistic conflict | @Version mismatch | JPA/infrastructure → application policy |
-| Unique/FK constraint | Database từ chối write | Infrastructure/DB → application policy |
-| Query timeout | SQL quá lâu | Infra/runtime → use-case error |
-| Connection failure | DB unavailable | Infra/ops → retry/circuit breaker |
-| Serialization failure | Response mapping sai | API/application |
+| Business invariant | Confirming a CANCELED Reservation | Domain |
+| Not found in scope | Missing ID or wrong tenant | Application/repository policy |
+| Authorization | User lacks confirm permission | Application/security |
+| Optimistic conflict | `@Version` mismatch | JPA/infrastructure → application policy |
+| Unique/FK constraint | Database rejects write | Infrastructure/DB → application policy |
+| Query timeout | SQL runs too long | Infra/runtime → use-case error |
+| Connection failure | DB unavailable | Infra/ops → retry / circuit breaker |
+| Serialization failure | Response mapping bug | API/application |
 
-Một `InvalidReservationTransition` không nên được bọc thành “database unavailable”; một `OptimisticLockException` cũng không nên mặc định biến thành business invariant lỗi.
+An `InvalidReservationTransition` must not be wrapped into "database unavailable"; likewise, an `OptimisticLockException` should not blindly turn into a domain validation error.
 
-### Đổi kỹ thuật không đổi ngôn ngữ business
+### Changing technology should not alter business language
 
-Use case có thể đưa những exception hạ tầng sang application-level errors như `ConcurrencyConflict` nếu cần giữ API contract ổn định, nhưng vẫn lưu cause cho diagnostic, không giấu root cause.
+Use cases may translate infrastructure exceptions into application-level errors such as `ConcurrencyConflict` to keep API contracts stable, preserving causes for diagnostics rather than hiding root causes.
 
-## 42. Transaction rollback khi domain method thất bại
+## 42. Transaction Rollback When a Domain Method Fails
 
-Trong Spring:
+In Spring:
 
 ~~~java
 @Transactional
@@ -1480,21 +1480,21 @@ public void confirm(UUID id) {
 }
 ~~~
 
-Nếu `confirm()` ném unchecked domain exception, Spring mặc định đánh dấu rollback đối với unchecked exceptions theo transaction semantics.
+If `confirm()` throws an unchecked domain exception, Spring marks the transaction for rollback by default under standard transaction rules.
 
-### Nhưng Java object vẫn có thể đã đổi state
+### Yet Java objects may already have mutated
 
-Nếu domain method mutate một vài fields rồi ném exception ở cuối, **database rollback không tua ngược Java object state**. Domain methods nên kiểm tra các preconditions trước rồi mới mutation, hoặc bảo đảm một transition nhất quán.
+If a domain method mutates several fields before throwing at the end, **database rollback does not rewind in-memory Java object state**. Domain methods should validate preconditions first before mutating, or guarantee consistent transitions.
 
 ### Checked exceptions
 
-Spring mặc định khác với unchecked trong rollback rules; nếu application dùng checked business exception, cần cấu hình `rollbackFor` hoặc error strategy có chủ đích.
+Spring's default rollback rules treat checked exceptions differently from unchecked ones; if the application uses checked business exceptions, configure `rollbackFor` or an explicit error strategy.
 
-Không viết domain method dựa vào ý nghĩ “mọi exception đều tự rollback theo mọi transaction framework”.
+Never write domain methods assuming "every exception automatically rolls back in every transaction framework."
 
-## 43. Optimistic locking khi hai requests cùng confirm
+## 43. Optimistic Locking When Two Requests Confirm Simultaneously
 
-Giả sử:
+Suppose:
 
 ~~~text
 DB Reservation DRAFT, version=7
@@ -1509,22 +1509,22 @@ TX B confirms -> UPDATE ... WHERE version=7
              -> conflict
 ~~~
 
-`@Version` giúp phát hiện lost updates trong các managed JPA entity writes được versioned provider processing thực thi.
+`@Version` detects lost updates on managed JPA entity writes processed by version-aware providers.
 
-### Domain không cần thấy SQL version predicate
+### The domain need not see SQL version predicates
 
-Domain chỉ biết “transition từ DRAFT sang CONFIRMED hợp lệ trên state tôi đang xử lý”. Database/JPA báo xung đột khi state đó đã lỗi thời.
+The domain simply checks "transitioning from DRAFT to CONFIRMED is valid for the state I hold." The database/JPA raises a conflict when that state is stale.
 
-### Kết hợp hai lớp
+### Combining both layers
 
-- Domain invariant bảo đảm logic đúng trên snapshot đã tải.
-- Optimistic version bảo đảm update không âm thầm ghi đè concurrent update.
+- Domain invariants ensure logic holds on the loaded snapshot.
+- Optimistic versioning ensures updates never silently overwrite concurrent writes.
 
-Chỉ dùng một trong hai không giải quyết đủ mọi tình huống.
+Relying on only one is insufficient for all scenarios.
 
-## 44. Retry phải mở transaction và persistence context mới
+## 44. Retries Must Open a Fresh Transaction and Persistence Context
 
-Nếu một transaction đã lỗi optimistic locking:
+When a transaction fails with an optimistic lock conflict:
 
 ~~~text
 Attempt 1:
@@ -1536,42 +1536,42 @@ Attempt 2:
   New transaction/context
   Reload version 8
   Re-evaluate business rule
-  Commit hoặc trả conflict
+  Commit or return conflict
 ~~~
 
-Không retry bằng cách gọi `flush()` lần nữa trên cùng EntityManager bị lỗi rồi giả định trạng thái được sửa.
+Never retry by calling `flush()` again on the same broken `EntityManager` assuming state heals itself.
 
-### Không phải xung đột nào cũng retry tự động
+### Not every conflict should retry automatically
 
-Nếu request B đã CONFIRM từ trước, domain rule có thể yêu cầu báo conflict hoặc idempotent success tùy API contract. Retry có thể phát hiện trạng thái đã CONFIRMED và phải quyết định theo business semantics, không do Hibernate tự chọn.
+If request B finds the reservation already CONFIRMED, domain rules may require returning a conflict or idempotent success depending on API contract. A retry observes the CONFIRMED state and decides per business semantics, not automatically inside Hibernate.
 
 ### Retry bounds
 
-Với transient conflicts được phép retry: giới hạn attempts, backoff/jitter và kiểm tra idempotency. Với payment/order creation, không retry bừa khi outcome commit không rõ.
+For retryable transient conflicts: cap attempts, use backoff/jitter, and verify idempotency. For payments or order creation, never retry blindly when commit outcome is uncertain.
 
-## 45. Khi business rule cần đồng bộ giữa nhiều aggregates
+## 45. When Business Rules Require Synchronization Across Multiple Aggregates
 
-Ví dụ:
+For example:
 
-> “Mỗi ghế trong một suất chiếu chỉ được đặt cho tối đa một Reservation đang hoạt động.”
+> "Each seat in a screening can be booked by at most one active Reservation."
 
-Một domain method thuần:
+A pure domain method:
 
 ~~~java
 reservation.confirm(now);
 ~~~
 
-không thể tự ngăn hai transactions khác nhau đồng thời xác nhận cùng ghế nếu mỗi transaction chỉ thấy snapshot riêng.
+cannot prevent two concurrent transactions from confirming the same seat when each sees its own snapshot.
 
-### Cần nhiều tầng bảo vệ
+### Multiple layers of protection are needed
 
-- Domain rule kiểm tra điều kiện của aggregate.
-- Application điều phối thao tác kiểm tra và ghi trong transaction.
-- Repository có thể dùng pessimistic lock/optimistic concurrency khi cần.
-- Database UNIQUE/EXCLUSION constraints hoặc một model giữ chỗ atomic nếu phù hợp.
-- Business-specific retry/conflict handling.
+- Domain rules validate aggregate conditions.
+- The application coordinates checks and writes inside transactions.
+- Repositories can use pessimistic locking or optimistic concurrency where needed.
+- Database `UNIQUE`/`EXCLUSION` constraints or an atomic seat-allocation model enforce uniqueness.
+- Business-specific retry and conflict handling.
 
-### Check-then-act có race
+### Check-then-act races
 
 ~~~text
 TX A: seatAvailable = true
@@ -1580,13 +1580,13 @@ TX A: insert Reservation
 TX B: insert Reservation
 ~~~
 
-Nếu chỉ đọc availability rồi ghi, hai transactions có thể tranh chấp. Database constraint hoặc atomic locking/version protocol là ranh giới concurrency thực.
+Simply reading availability and then writing lets two transactions collide. Database constraints or atomic locking/versioning protocols establish the real concurrency boundary.
 
-**Độc lập với tài nguyên không có nghĩa bỏ qua cơ chế nhất quán database**. Nó có nghĩa domain mô tả rule, còn application/infrastructure triển khai atomic enforcement.
+**Resource independence does not mean ignoring database consistency mechanisms.** It means the domain states the rule while application and infrastructure enforce atomicity.
 
-## 46. Domain event không nên tự gửi message
+## 46. Domain Events Should Not Send Messages Directly
 
-Ví dụ không nên:
+Avoid:
 
 ~~~java
 public void confirm() {
@@ -1598,25 +1598,25 @@ public void confirm() {
 }
 ~~~
 
-Rủi ro:
+Risks:
 
-- Domain phụ thuộc Kafka client.
-- Unit test cần mạng/broker.
-- Message có thể gửi trước DB commit, trong khi transaction sau đó rollback.
-- Retry domain method có thể gửi trùng.
-- Broker failure có thể làm domain object thay state nhưng persistence chưa nhất quán.
+- The domain couples to the Kafka client.
+- Unit tests require a network or broker.
+- Messages can fire before DB commit while the transaction subsequently rolls back.
+- Retrying the domain method duplicates messages.
+- Broker failures can leave domain objects mutated while persistence is inconsistent.
 
-### Phân biệt event
+### Distinguishing event types
 
-**Domain event** thể hiện sự kiện đã xảy ra trong aggregate theo mô hình nghiệp vụ.
+**A domain event** represents an occurrence within an aggregate in domain terms.
 
-**Integration event** là thông điệp gửi sang hệ thống ngoài, cần serialization, schema version, delivery và retry policy.
+**An integration event** is a message sent to external systems requiring serialization, schema versioning, delivery, and retry policies.
 
-Domain có thể ghi nhận event data, nhưng không tự điều khiển producer và network lifecycle.
+The domain can record event data, but must never drive message producers or network lifecycles.
 
-## 47. Tạo domain event như dữ liệu
+## 47. Creating Domain Events as Data
 
-Ví dụ:
+Example:
 
 ~~~java
 public record ReservationConfirmed(
@@ -1626,7 +1626,7 @@ public record ReservationConfirmed(
 ) {}
 ~~~
 
-Một aggregate có thể tập hợp pending domain events:
+An aggregate can accumulate pending domain events:
 
 ~~~java
 private final List<ReservationConfirmed> events =
@@ -1642,17 +1642,17 @@ public void confirm(Instant now) {
 }
 ~~~
 
-Đoạn thứ hai minh họa **một biến thể mở rộng** của Reservation domain model trước đó: `requireDraftAndNotExpired()` tách logic validation đã có trong `confirm()` ra helper, và `events` được quản lý bởi aggregate.
+The second snippet illustrates **an extended variant** of the earlier `Reservation` domain model: `requireDraftAndNotExpired()` extracts the validation from `confirm()` into a helper, and `events` are accumulated by the aggregate.
 
-### Ai xử lý events?
+### Who processes events?
 
-Application service có thể lấy các events sau transition, ghi outbox hoặc dispatch theo workflow. Cần thiết kế lúc “đánh dấu events đã lấy” để không mất/sinh trùng khi transaction fail hoặc retry.
+The application service collects events after the transition and writes them to an outbox or dispatches them per workflow. Design event draining carefully so events are neither lost nor duplicated when transactions fail or retry.
 
-Không để domain tự gọi `em.persist(outboxRow)`.
+Never let the domain call `em.persist(outboxRow)` directly.
 
-## 48. Transactional outbox
+## 48. Transactional Outbox
 
-Nếu confirmation phải báo cho hệ thống vận chuyển hoặc thông báo email, một outbox là giải pháp phổ biến:
+When confirmation must notify shipping or send email, an outbox is a common solution:
 
 ~~~text
 BEGIN DB TRANSACTION
@@ -1668,19 +1668,19 @@ Background Publisher
   Mark delivered/retry
 ~~~
 
-Điểm quan trọng: **Reservation update và outbox insert dùng cùng DB transaction**, khi cùng resource/transaction manager. Nếu transaction rollback, cả hai bị rollback.
+Key point: **Reservation update and outbox insert share the same DB transaction** (using the same resource and transaction manager). If the transaction rolls back, both roll back.
 
 ### Delivery semantics
 
-Outbox publisher có thể crash sau khi publish nhưng trước khi mark delivered, vì vậy thường cần **at-least-once delivery** và idempotent consumers. Không tuyên bố outbox tự bảo đảm exactly-once end-to-end.
+An outbox publisher can crash after publishing and before marking the row delivered, so design for **at-least-once delivery** and idempotent consumers. Never claim outbox alone guarantees end-to-end exactly-once delivery.
 
 ### Business independence
 
-Domain chỉ phát biểu “Reservation đã được xác nhận”; application/infrastructure quyết định khi nào lưu/sent event, retry bao nhiêu lần, và quản lý broker connection.
+The domain simply states "Reservation was confirmed"; application/infrastructure decides when to store/publish the event, how many times to retry, and how to manage broker connections.
 
-## 49. @TransactionalEventListener và after-commit side effects
+## 49. `@TransactionalEventListener` and After-Commit Side Effects
 
-Trong Spring, một listener có thể chạy:
+In Spring, a listener can execute:
 
 ~~~java
 @TransactionalEventListener(
@@ -1692,17 +1692,17 @@ public void onReservationConfirmed(
 }
 ~~~
 
-Điều này giúp tránh gửi notification trước khi transaction commit trong một số workflows.
+This avoids sending notifications before transaction commit in certain workflows.
 
-### Nhưng có giới hạn
+### However, it has limits
 
-Nếu process crash ngay sau DB commit và trước khi listener gửi thành công, sự kiện có thể bị mất. Listener after-commit không tự tạo durability/retry.
+If the process crashes right after DB commit and before the listener finishes sending, the event is lost. After-commit listeners do not provide durability or retries by themselves.
 
-Khi requirement là **không được mất event**, cần outbox hoặc cơ chế durable messaging tương đương. Domain vẫn không điều khiển network connection.
+When the requirement is **never lose events**, use an outbox or equivalent durable messaging mechanism. The domain still never touches network connections.
 
-## 50. Không gọi API bên ngoài trong transaction dài
+## 50. Avoid Calling External APIs Inside Long Transactions
 
-Ví dụ rủi ro:
+Risky example:
 
 ~~~java
 @Transactional
@@ -1715,22 +1715,22 @@ public void confirm(UUID id) {
 }
 ~~~
 
-Nếu network call treo vài giây:
+If the network call stalls for several seconds:
 
-- Transaction/connection resources có thể bị giữ lâu.
-- Locks giữ thêm thời gian.
-- Timeout từ remote service ảnh hưởng DB transaction.
-- Nếu email gửi thành công rồi DB rollback, side effect không thể rollback.
+- Transactions and connections remain tied up.
+- Locks are held longer.
+- Remote timeouts threaten DB transactions.
+- If the email sends and the DB then rolls back, the side effect cannot be rolled back.
 
-### Thiết kế thay thế
+### Alternative design
 
-Trong transaction, ghi một durable intent (outbox). Sau commit, process riêng gửi email và retry idempotently.
+Inside the transaction, record a durable intent (outbox). After commit, a separate worker sends the email and retries idempotently.
 
-Không phải mọi external call đều cấm tuyệt đối trong transaction; nhưng phải hiểu atomicity, timeout, resource ownership và failure modes, không viết mặc định rồi hy vọng rollback hủy được network side effect.
+Not every external call inside a transaction is strictly forbidden everywhere, yet you must understand atomicity, timeouts, resource ownership, and failure modes rather than hoping DB rollback undoes network side effects.
 
-## 51. Domain logic trong background worker
+## 51. Domain Logic in Background Workers
 
-Một command có thể được kích hoạt từ:
+A command can be triggered from:
 
 ~~~text
 HTTP controller
@@ -1740,13 +1740,13 @@ Message consumer
 Workflow worker
 ~~~
 
-Nếu domain method độc lập EM, cùng `Reservation.confirm(now)` có thể được dùng từ nhiều entrypoints.
+When domain methods are independent of `EntityManager`, the same `Reservation.confirm(now)` works across all entry points.
 
-### Nhưng transaction vẫn cần ở mỗi entrypoint
+### Yet every entry point still needs its own transaction
 
-Một worker chạy trên thread khác không được giả định thừa hưởng EntityManager/transaction ThreadLocal của HTTP thread trước.
+A worker running on another thread must never assume it inherits the `EntityManager` or `ThreadLocal` transaction from a prior HTTP thread.
 
-Thiết kế:
+Design:
 
 ~~~text
 Worker receives command
@@ -1757,11 +1757,11 @@ Worker receives command
   -> commit/rollback
 ~~~
 
-Không truyền managed entity/proxy qua message queue hoặc thread boundary để worker sử dụng như vẫn còn trong same persistence context.
+Never pass managed entities or proxies across a message queue or thread boundary expecting the worker to reuse the same persistence context.
 
-## 52. @Async và @Transactional không tự chia sẻ context
+## 52. `@Async` and `@Transactional` Do Not Share Context Automatically
 
-Trong Spring:
+In Spring:
 
 ~~~java
 @Async
@@ -1770,9 +1770,9 @@ public void sendNotification(...) {
 }
 ~~~
 
-Một async invocation có thể chạy với transaction/EntityManager context khác, không có active transaction nếu không được thiết lập cho method đó.
+An async invocation runs with a different thread and `EntityManager` context, and has no active transaction unless explicitly configured for that method.
 
-### Rủi ro
+### Risks
 
 ~~~text
 Service loads managed Order
@@ -1782,13 +1782,13 @@ Service loads managed Order
   -> LazyInitializationException or unexpected behavior
 ~~~
 
-### Tốt hơn
+### Better
 
-Gửi **ID hoặc immutable DTO** qua async boundary. Worker tự bắt đầu use case/transaction, load dữ liệu cần bằng repository trong scope mới.
+Pass **IDs or immutable DTOs** across async boundaries. The worker starts its own use case and transaction, loading needed data through the repository in its own scope.
 
-Độc lập với lifecycle tài nguyên giúp code không dựa vào việc một entity proxy “sống mãi” giữa threads.
+Resource-lifecycle independence prevents code from assuming entity proxies stay alive across threads.
 
-## 53. HTTP request và transaction không nên là một
+## 53. HTTP Requests and Transactions Should Not Be One and the Same
 
 Controller:
 
@@ -1802,30 +1802,30 @@ public ResponseEntity<Void> confirm(
 }
 ~~~
 
-Controller xử lý HTTP input/output, còn service thực hiện use case. Không cần đặt `EntityManager` vào controller.
+The controller handles HTTP input/output, while the service executes the use case. The controller needs no `EntityManager`.
 
-### Vì sao không luôn @Transactional ở controller?
+### Why not put `@Transactional` on the controller?
 
-Đặt transaction trùm cả HTTP serialization, network calls, upload parsing hoặc response streaming có thể giữ tài nguyên lâu và làm boundary quá rộng.
+Wrapping HTTP serialization, network calls, upload parsing, or response streaming in a transaction holds resources too long and widens the boundary needlessly.
 
-Transaction thường nên bao quanh phần application operation thực sự cần atomicity.
+Transactions should normally enclose only the application operations needing atomicity.
 
 ### HTTP status mapping
 
-Application exception có thể map sang:
+Application exceptions can map to:
 
-| Tình huống | Kết quả API thường phù hợp |
+| Scenario | Typical API status |
 | --- | --- |
-| Reservation không tồn tại trong tenant | 404 |
-| User thiếu quyền | 403 |
-| Transition không hợp lệ | 409 hoặc 422 tùy contract |
+| Reservation absent in tenant | 404 |
+| User lacks permission | 403 |
+| Invalid transition | 409 or 422 per contract |
 | Optimistic version conflict | 409 |
-| DB tạm unavailable | 503 |
-| Validation request malformed | 400 |
+| DB temporarily unavailable | 503 |
+| Malformed request validation | 400 |
 
-Đây là lựa chọn API contract, không phải mapping bắt buộc của Jakarta Persistence.
+These are API contract choices, not mandatory Jakarta Persistence mappings.
 
-## 54. Độc lập kỹ thuật không có nghĩa bỏ authorization
+## 54. Technical Independence Does Not Mean Skipping Authorization
 
 Application service:
 
@@ -1839,32 +1839,32 @@ Reservation reservation = repository
     .orElseThrow(...);
 ~~~
 
-Repository adapter bảo đảm query có:
+The repository adapter enforces:
 
 ~~~sql
 WHERE id = ? AND tenant_id = ?
 ~~~
 
-### Không tin tenant ID từ client
+### Never trust client-supplied tenant IDs
 
-Nếu API nhận `tenantId` do người dùng tự gửi mà không kiểm tra quyền, một repository port “thuần domain” vẫn có thể bị dùng để đọc sai dữ liệu.
+If an API accepts a user-provided `tenantId` without verifying permissions, even a "pure domain" repository port can be abused to read unauthorized data.
 
 ### Defense-in-depth
 
-Sử dụng auth policy ở application, tenant predicates trong repository và database RLS/constraints khi phù hợp. Một business operation độc lập resource lifecycle vẫn phải có **trusted authorization context**.
+Combine application authorization policies, tenant predicates in repositories, and database RLS/constraints where appropriate. A resource-independent business operation still requires a **trusted authorization context**.
 
-## 55. Database constraints bổ sung domain invariants
+## 55. Database Constraints Complement Domain Invariants
 
 Domain:
 
 ~~~java
 if (units <= 0) {
     throw new IllegalArgumentException(
-        "Số lượng phải dương");
+        "Units must be positive");
 }
 ~~~
 
-Database có thể bảo vệ:
+The database can reinforce:
 
 ~~~sql
 CHECK (units > 0)
@@ -1872,17 +1872,17 @@ UNIQUE (tenant_id, business_reference)
 FOREIGN KEY (customer_id) REFERENCES customers(id)
 ~~~
 
-### Vì sao cần cả hai?
+### Why both?
 
-- Domain cho lỗi sớm, rõ ngữ nghĩa với người dùng.
-- Database constraints bảo vệ dữ liệu khi có nhiều writers, scripts, migrations hoặc concurrency.
-- Provider flush/commit có thể ném constraint exceptions, application cần xử lý mà không expose SQL internals.
+- Domain validation gives fast, user-friendly errors.
+- Database constraints protect data across multiple writers, scripts, migrations, and concurrent races.
+- Provider flush/commit may raise constraint exceptions, which the application must handle without leaking SQL internals.
 
-Domain không nên đọc vendor SQLSTATE để quyết định quy tắc “units phải dương”; nhưng hạ tầng nên nhận diện constraint violation để cung cấp lỗi ứng dụng phù hợp.
+The domain should never inspect vendor `SQLState` to enforce "units must be positive"; infrastructure should recognize constraint violations to raise suitable application errors.
 
-## 56. Mapping database exceptions ra application errors
+## 56. Mapping Database Exceptions to Application Errors
 
-Một adapter có thể bắt provider-specific exception ở boundary và chuyển sang error contract ổn định nếu giúp ích:
+An adapter can catch provider-specific exceptions at the boundary and translate them to a stable error contract when helpful:
 
 ~~~text
 SQLException / JDBC ConstraintViolation
@@ -1897,21 +1897,21 @@ Application conflict/unavailable error
 Controller maps to HTTP response
 ~~~
 
-### Không che mọi lỗi thành “not found”
+### Never disguise every error as "not found"
 
-Một query timeout không phải database không có Reservation.
+A query timeout does not mean the database lacks the Reservation.
 
-Một optimistic conflict không phải quyền truy cập bị từ chối.
+An optimistic conflict does not mean access was denied.
 
-Một connectivity failure không phải domain validation failure.
+A connectivity failure is not a domain validation failure.
 
-### Giữ cause
+### Preserve causes
 
-Log lỗi kỹ thuật đúng phạm vi, có correlation ID, nhưng không trả stack trace, DB schema, raw bind parameters hoặc bí mật kết nối cho client.
+Log technical errors within proper diagnostic scope using correlation IDs, while never returning stack traces, DB schemas, raw bind parameters, or connection secrets to clients.
 
-## 57. Timeouts thuộc infrastructure policy
+## 57. Timeouts Belong to Infrastructure Policy
 
-Một Repository adapter có thể đặt:
+A repository adapter can configure:
 
 ~~~java
 query.setHint(
@@ -1920,7 +1920,7 @@ query.setHint(
 );
 ~~~
 
-Đây là JPA query timeout hint, thường theo milliseconds; hiệu lực thực tùy provider/driver/database.
+This is a JPA query timeout hint, normally in milliseconds; actual enforcement depends on provider, driver, and database.
 
 Spring service:
 
@@ -1931,29 +1931,29 @@ public void confirm(UUID id) {
 }
 ~~~
 
-`timeout=5` ở đây theo seconds trong Spring transaction annotation, liên quan transaction policy chứ không tự bảo đảm hard deadline cho toàn HTTP request.
+`timeout=5` here is in seconds on Spring's transaction annotation, governing transaction policy rather than guaranteeing a hard deadline for the entire HTTP request.
 
-### Domain cần gì?
+### What does the domain need?
 
-Nghiệp vụ có thể định nghĩa **thời hạn hiệu lực của reservation** bằng `expiresAt`, hoàn toàn khác query execution timeout.
+The business may define a **reservation expiration** via `expiresAt`, which is completely distinct from a query execution timeout.
 
-Không nhầm:
+Never confuse:
 
 ~~~text
 Reservation expires in 15 minutes
 ~~~
 
-với:
+with:
 
 ~~~text
 SQL query timeout = 2 seconds
 ~~~
 
-Một là **quy tắc nghiệp vụ**, một là **giới hạn tài nguyên kỹ thuật**.
+One is a **business rule**; the other is a **technical resource limit**.
 
-## 58. Không dùng JPA provider API trong domain service
+## 58. Never Use JPA Provider APIs in Domain Services
 
-Một domain service có thể cần tính quyết định từ nhiều entities hoặc value objects:
+A domain service may compute decisions across multiple entities or value objects:
 
 ~~~java
 public final class ReservationPolicy {
@@ -1969,9 +1969,9 @@ public final class ReservationPolicy {
 }
 ~~~
 
-Trong ví dụ, `InventoryAvailability` là một immutable domain value chứa số lượng có sẵn tại thời điểm đã kiểm tra.
+Here `InventoryAvailability` is an immutable domain value containing available units observed at check time.
 
-Domain service không tự gọi:
+The domain service never invokes:
 
 ~~~java
 em.createQuery("SELECT ...");
@@ -1979,15 +1979,15 @@ session.lock(...);
 jdbcTemplate.query(...);
 ~~~
 
-Application/repository chuẩn bị dữ liệu cần cho policy, rồi bảo đảm invariant còn đúng tại commit bằng version/lock/constraint strategy.
+The application and repositories prepare inputs for the policy, then enforce that invariants still hold at commit via versioning, locking, or constraints.
 
-### Quan trọng với concurrency
+### Crucial for concurrency
 
-Một availability snapshot có thể lỗi thời ngay sau khi đọc. Domain policy cho quyết định đúng với snapshot, còn infrastructure cần atomic enforcement (inventory row version, decrement-if-available SQL có điều kiện, locking hoặc constraint) để tránh overselling.
+An availability snapshot can go stale immediately after being read. The domain policy evaluates the snapshot cleanly, while infrastructure applies atomic enforcement (inventory row versioning, conditional decrement-if-available SQL, locking, or constraints) to prevent overselling.
 
-## 59. Domain model không cần biết entity đang managed hay detached
+## 59. Domain Models Need Not Know Whether Entities Are Managed or Detached
 
-Trong thiết kế tách domain POJO:
+In a separated domain POJO design:
 
 ~~~text
 JPA Entity managed in persistence context
@@ -2002,51 +2002,51 @@ Domain transition
 Repository save -> apply state to managed JPA row
 ~~~
 
-Domain không hỏi `em.contains(reservation)` vì Reservation không được JPA quản lý.
+The domain never asks `em.contains(reservation)` because `Reservation` is not managed by JPA.
 
-### Khi dùng chung JPA entity
+### When sharing a JPA entity
 
-Vẫn nên viết business method sao cho transition đúng dù object ở trạng thái managed hoặc detached, nhưng **người gọi phải biết** thay đổi trên detached object không tự được flush.
+Write business methods so transitions remain valid whether managed or detached, while **callers understand** that mutating a detached object will not flush automatically.
 
-Vì thế method:
+Thus:
 
 ~~~java
 reservation.confirm(now);
 ~~~
 
-có **business semantics** ổn định, trong khi **persistence semantics** phụ thuộc cách repository/application quản lý object.
+has stable **business semantics**, while **persistence semantics** depend on how repositories and applications manage the object.
 
-## 60. Test domain bằng JUnit thuần
+## 60. Testing the Domain with Plain JUnit
 
-Một bảng kiểm thử state transitions:
+A state-transition test matrix:
 
 | Initial state | Operation | Expected |
 | --- | --- | --- |
-| DRAFT, còn hạn | confirm | CONFIRMED |
-| DRAFT, đúng hạn hết | confirm | Exception, DRAFT |
-| DRAFT, quá hạn | confirm | Exception, DRAFT |
+| DRAFT, before expiry | confirm | CONFIRMED |
+| DRAFT, exact expiry | confirm | Exception, DRAFT |
+| DRAFT, expired | confirm | Exception, DRAFT |
 | CONFIRMED | confirm | Exception, CONFIRMED |
 | CANCELED | confirm | Exception, CANCELED |
 | DRAFT | cancel | CANCELED |
 | CONFIRMED | cancel | Exception, CONFIRMED |
 | units <= 0 | construct | Exception |
 
-### Tính độc lập được thể hiện ở đâu?
+### Where does independence show?
 
-Các test này **không cần**:
+These tests **do not require**:
 
 - Spring context.
 - `EntityManagerFactory`.
 - Hibernate Session.
 - Testcontainers.
-- Database fixture.
-- Transaction rollback.
+- Database fixtures.
+- Transaction rollbacks.
 
-Chúng xác minh quy tắc nghiệp vụ một cách nhanh chóng và deterministic.
+They verify business rules rapidly and deterministically.
 
-## 61. Unit test application service bằng fake repository
+## 61. Unit-Testing Application Services with Fake Repositories
 
-Fake repository có thể lưu trạng thái trong memory:
+A fake repository can store state in memory:
 
 ~~~java
 final class InMemoryReservationRepository
@@ -2091,25 +2091,25 @@ final class InMemoryReservationRepository
 }
 ~~~
 
-### Vì sao fake tạo copies?
+### Why does the fake create copies?
 
-Nếu fake trả nguyên reference object trong map, application có thể đổi object đó bằng `reservation.confirm()` mà quên `repository.save()`, nhưng test vẫn pass vì map giữ cùng reference. Copy-on-read và copy-on-save làm fake gần với contract domain snapshot hơn.
+If the fake returned the raw reference stored in the map, the application could call `reservation.confirm()` and forget `repository.save()`, yet tests would still pass because the map holds the same reference. Copy-on-read and copy-on-save keep the fake faithful to detached domain snapshot semantics.
 
-### Giới hạn của fake
+### Limitations of fakes
 
-Nó không mô phỏng:
+Fakes do not simulate:
 
-- DB transaction rollback.
-- @Version conflicts.
+- DB transaction rollbacks.
+- `@Version` conflicts.
 - JDBC constraints.
-- Isolation/locking.
+- Isolation and locking.
 - JPA lazy loading.
 
-Những điều ấy cần integration tests riêng. Fake chỉ hỗ trợ unit test orchestration.
+Those require dedicated integration tests. Fakes support unit-testing orchestration only.
 
-## 62. Unit test service orchestration
+## 62. Unit-Testing Service Orchestration
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -2154,11 +2154,11 @@ void serviceConfirmsUsingRepositoryAndClock() {
 }
 ~~~
 
-Test không cần inject EntityManager. `@Transactional` trên class sẽ không có interceptor khi khởi tạo thủ công, nhưng **mục tiêu test này là orchestration/domain**, không xác minh transactional integration. Transaction test phải chạy qua Spring-managed service.
+The test injects no `EntityManager`. `@Transactional` on the class has no interceptor under manual instantiation, yet **this test targets orchestration and domain logic**, not transactional integration. Transaction tests must run through Spring-managed beans.
 
-## 63. Contract test cho Repository port
+## 63. Contract Tests for the Repository Port
 
-Vì domain/application chỉ biết `ReservationRepository`, một tập contract tests hữu ích:
+Since domain/application layers only see `ReservationRepository`, a shared contract test suite is valuable:
 
 ~~~text
 findInTenant(existing ID, correct tenant)
@@ -2177,15 +2177,15 @@ save(stale version)
     -> concurrency conflict, not silent overwrite
 ~~~
 
-Fake repository có thể chạy phần hành vi in-memory; JPA adapter phải chạy contract tests với database thật, đặc biệt cho tenant scope, version và commit/rollback.
+The fake repository can pass the in-memory behavioral subset; the JPA adapter must run contract tests against a real database, especially for tenant scoping, versioning, and commit/rollback.
 
-### Không bắt buộc fake giống mọi chi tiết hạ tầng
+### Fakes need not mimic every infrastructure detail
 
-Fake không cần mô phỏng provider exception class, flush timing hoặc SQL count. Nó chỉ cần thực hiện contract quan trọng ở application boundary.
+Fakes do not need to simulate provider exception classes, flush timing, or SQL counts. They only need to uphold key application-boundary contracts.
 
-## 64. Integration test JPA adapter
+## 64. Integration Testing the JPA Adapter
 
-Một test với Spring-managed transaction:
+A test with a Spring-managed transaction:
 
 ~~~text
 Arrange:
@@ -2202,17 +2202,17 @@ Assert:
   No cross-tenant data read
 ~~~
 
-### Vì sao đọc lại bằng context khác?
+### Why re-read using a fresh context?
 
-Nếu test đọc lại bằng cùng EntityManager đang giữ managed state, có thể chỉ thấy L1 identity map thay vì giá trị DB đã commit. Dùng transaction/EntityManager mới để xác nhận persistence thực.
+Re-reading from the same `EntityManager` holding managed state may read the L1 identity map rather than committed DB values. Open a fresh transaction/`EntityManager` to prove real persistence.
 
-### Không chỉ assert mock interactions
+### Do not assert only mock interactions
 
-Kiểm thử transactional JPA path cần xác nhận **database state**, không chỉ `verify(repository).save(...)`.
+Testing transactional JPA paths must verify **database state**, not just `verify(repository).save(...)`.
 
-## 65. Integration test rollback
+## 65. Integration Testing Rollbacks
 
-Kịch bản:
+Scenario:
 
 ~~~text
 BEGIN
@@ -2226,20 +2226,20 @@ New transaction:
   Outbox has no corresponding event
 ~~~
 
-### Điều cần kiểm tra
+### What to verify
 
-- Error xảy ra **trước commit**.
-- Transaction manager thật đã rollback.
-- Không có partial write được commit.
-- Exception không bị catch và nuốt rồi vẫn commit.
+- The error happens **before commit**.
+- The real transaction manager rolls back.
+- No partial writes commit.
+- Exceptions are not caught, swallowed, and committed anyway.
 
-### Chú ý Spring test default rollback
+### Mind Spring Test's default rollback
 
-Một `@Transactional` test method mặc định rollback khi kết thúc có thể che việc application service commit/rollback không như production. Nếu kiểm tra commit boundary, dùng transaction orchestration trong test phù hợp, ví dụ `TransactionTemplate`, sau đó mở read transaction/context mới.
+A `@Transactional` test method rolls back by default at test end, which can mask whether the application service commits or rolls back like production. When testing commit boundaries, use explicit transaction orchestration such as `TransactionTemplate`, then inspect state in a fresh read transaction/context.
 
-## 66. Integration test optimistic concurrency
+## 66. Integration Testing Optimistic Concurrency
 
-Sử dụng hai EntityManagers/transactions độc lập:
+Use two independent `EntityManager`s/transactions:
 
 ~~~text
 TX A loads Reservation version=3, DRAFT
@@ -2253,19 +2253,19 @@ Expect:
   DB state remains valid
 ~~~
 
-### Test không nên dùng cùng EntityManager
+### Never use the same `EntityManager` in tests
 
-Hai references trong cùng persistence context thường trỏ tới một managed instance, không tái hiện concurrent version conflict.
+Two references inside one persistence context usually point to the same managed instance, failing to reproduce concurrent version conflicts.
 
 ### Provider behavior
 
-Exception có thể xuất hiện ở `flush()` hoặc `commit()`; Spring/JPA có thể bọc nó. Test nên assert conflict semantics/type thích hợp với stack đang chạy thay vì giả định luôn tại cùng source line.
+Exceptions can surface at `flush()` or `commit()`, and Spring/JPA may wrap them. Assert conflict semantics/types fitting your stack rather than assuming the exact throwing line.
 
-## 67. Integration test domain + database constraint
+## 67. Integration Testing Domain + Database Constraints
 
-Domain constructor từ chối units <= 0, nhưng database cũng cần constraint phù hợp nếu dữ liệu có thể được ghi qua nhiều đường.
+The domain constructor rejects `units <= 0`, yet the database also needs constraints when data can arrive via multiple paths.
 
-Test:
+Tests:
 
 ~~~text
 1. Domain unit test rejects invalid units.
@@ -2274,38 +2274,38 @@ Test:
 4. Concurrent test verifies uniqueness/locking behavior.
 ~~~
 
-Không dùng JPA `@Column(nullable=false)` như bằng chứng database thực sự đã triển khai mọi constraint; cần migration/schema verification trong test environment.
+Do not treat JPA `@Column(nullable=false)` as proof the database actually enforces every constraint; verify migrations and schemas in the test environment.
 
-## 68. Test query boundary và lazy loading
+## 68. Testing Query Boundaries and Lazy Loading
 
-Một service trả:
+A service returning:
 
 ~~~java
 List<ReservationSummary>
 ~~~
 
-thay vì:
+instead of:
 
 ~~~java
 List<JpaReservationEntity>
 ~~~
 
-có thể được kiểm tra:
+can be verified for:
 
-- Serialization sau service transaction không cần EM.
-- Không sinh thêm SQL từ JSON serializer.
-- Không lộ tenant/customer/internal fields ngoài DTO contract.
-- Pagination/SQL count có giới hạn.
+- Serialization after the service transaction without needing an `EntityManager`.
+- Zero extra SQL emitted by the JSON serializer.
+- No tenant, customer, or internal fields leaked beyond the DTO contract.
+- Bounded pagination and SQL counts.
 
-### Khi business cần collection
+### When business logic needs a collection
 
-Adapter load/fetch graph hoặc projection cần thiết, rồi application tạo DTO trong đúng transaction scope. Sau đó controller chỉ serialize value objects.
+The adapter loads the required fetch graph or projection, and the application builds DTOs within transaction scope. Afterward, the controller merely serializes value objects.
 
-Đừng chữa LazyInitializationException bằng việc cho phép controller tự mở EntityManager với ID không kiểm tra quyền.
+Never fix `LazyInitializationException` by letting controllers open `EntityManager`s on unchecked IDs.
 
-## 69. Test outbox durability
+## 69. Testing Outbox Durability
 
-Kịch bản:
+Scenario:
 
 ~~~text
 TX A:
@@ -2321,20 +2321,20 @@ Expect:
   neither update nor outbox event committed
 ~~~
 
-Test publisher:
+Publisher tests:
 
-- Event được publish sau commit.
-- Crash/retry có thể publish trùng.
-- Consumer idempotently handles duplicates.
-- Outbox status/attempt counters và cleanup có giới hạn.
+- Events publish after commit.
+- Crashes/retries may publish duplicates.
+- Consumers handle duplicates idempotently.
+- Outbox status, attempt counters, and cleanup remain bounded.
 
-**Domain unit test không cần broker**; integration test messaging mới cần mô phỏng/khởi tạo broker hoặc một durable transport phù hợp.
+**Domain unit tests need no broker**; messaging integration tests are where brokers or durable transports are tested.
 
-## 70. Không dùng TransactionRequiredException để kiểm tra nghiệp vụ
+## 70. Do Not Use `TransactionRequiredException` for Business Checks
 
-`TransactionRequiredException` có nghĩa một operation cần active transaction phù hợp nhưng không có. Nó không có nghĩa Reservation đã hết hạn hoặc business rule không hợp lệ.
+`TransactionRequiredException` indicates an operation needed an active transaction and lacked one. It does not mean the Reservation expired or a business rule failed.
 
-Ví dụ:
+Example:
 
 ~~~java
 em.createQuery(
@@ -2345,13 +2345,13 @@ em.createQuery(
   .executeUpdate();
 ~~~
 
-Bulk DML yêu cầu transaction; nếu không có, đó là lỗi **application/infrastructure wiring** chứ không phải domain logic.
+Bulk DML requires a transaction; missing one is an **application/infrastructure wiring bug**, not domain logic.
 
-### Xử lý đúng
+### Proper fix
 
-Sửa transaction boundary/manager configuration, không catch rồi chuyển thành “Reservation not found” hoặc “cannot confirm”.
+Fix transaction boundaries or manager configuration rather than catching and turning it into "Reservation not found" or "cannot confirm."
 
-## 71. Repository generic quá rộng có thể làm lộ lifecycle
+## 71. Overly Broad Generic Repositories Leak Lifecycles
 
 Interface:
 
@@ -2366,17 +2366,17 @@ interface GenericRepository<T> {
 }
 ~~~
 
-có thể hữu ích như tiện ích kỹ thuật nội bộ, nhưng không nên mặc định là **domain repository port**.
+may help as an internal technical utility, yet should not serve as the default **domain repository port**.
 
-### Vì sao?
+### Why?
 
-- Caller phải hiểu khi nào entity managed.
-- Không rõ aggregate ownership.
-- Dễ dùng `findAll()` load toàn bộ bảng.
-- Merge/flush/clear điều khiển persistence context từ layer nghiệp vụ.
-- Interface không diễn đạt những use cases cụ thể.
+- Callers must track when entities are managed.
+- Aggregate ownership is obscured.
+- `findAll()` invites loading entire tables.
+- `merge`/`flush`/`clear` let business layers manipulate persistence contexts.
+- The interface fails to express concrete use cases.
 
-Domain-oriented port:
+A domain-oriented port:
 
 ~~~java
 interface ReservationRepository {
@@ -2385,11 +2385,11 @@ interface ReservationRepository {
 }
 ~~~
 
-giúp thực thi ranh giới rõ hơn. Không cấm generic technical repositories trong infrastructure nếu chúng thực sự có ích và không chảy lên domain API.
+enforces cleaner boundaries. Generic technical repositories in infrastructure are fine if genuinely useful and kept from leaking into domain APIs.
 
-## 72. Các câu lệnh bulk DML cần một policy riêng
+## 72. Bulk DML Statements Need an Explicit Policy
 
-Ví dụ:
+Example:
 
 ~~~java
 int updated = em.createQuery(
@@ -2407,30 +2407,30 @@ int updated = em.createQuery(
     .executeUpdate();
 ~~~
 
-Đây là một cách thực hiện job expire rows hiệu quả hơn load từng aggregate, nếu nghiệp vụ cho phép.
+This executes an expiration job far more efficiently than loading each aggregate, provided business rules permit it.
 
-### Nhưng bulk DML thường bypass
+### However, bulk DML typically bypasses
 
 - Per-entity business methods.
-- JPA entity lifecycle callbacks tương ứng.
-- Automatic optimistic @Version handling theo managed update.
-- Synchronization với managed entity state đã tồn tại trong L1.
-- Một số auditing/event hooks.
+- Corresponding JPA entity lifecycle callbacks.
+- Automatic optimistic `@Version` checks/increments of managed updates.
+- Synchronization with managed entities already in L1 cache.
+- Certain auditing and event hooks.
 
-### Thiết kế rõ quyết định
+### Make the decision explicit
 
-Application use case “Expire reservations” cần tuyên bố:
+An "Expire reservations" use case must specify:
 
-- Những rule nào có thể biểu diễn trong SQL WHERE.
-- Events/audit có cần tạo cho từng reservation không.
-- Concurrent CONFIRM/EXPIRE được giải quyết bằng điều kiện/version/locks nào.
-- L1/L2 caches được invalidate/refresh như thế nào.
+- Which rules can be expressed in the SQL `WHERE` clause.
+- Whether per-reservation events or audits are required.
+- How concurrent `CONFIRM`/`EXPIRE` races are resolved via predicates, versions, or locks.
+- How L1/L2 caches are invalidated or refreshed.
 
-Không biến repository generic thành nơi âm thầm đổi status hàng loạt và bỏ business invariants.
+Never turn a generic repository into a place that silently bulk-updates statuses while skipping business invariants.
 
-## 73. Cân nhắc transaction khi xử lý batch lớn
+## 73. Transaction Considerations in Large Batch Jobs
 
-Một job:
+A job:
 
 ~~~text
 For each Reservation:
@@ -2439,29 +2439,29 @@ For each Reservation:
   Save
 ~~~
 
-nếu đặt trong một transaction và một EntityManager rất dài có thể giữ quá nhiều managed entities, tăng heap/dirty checking time.
+inside one massive transaction and one `EntityManager` retains too many managed entities, inflating heap and dirty-checking time.
 
-### Giải pháp
+### Solutions
 
-- Query theo chunks/keyset khi phù hợp.
-- Load đúng graph cần thiết.
-- Flush/clear ở batch coordinator khi có ghi.
-- Dùng transaction per chunk khi business cho phép partial commit.
-- Checkpoint và idempotency cho restart.
+- Query in chunks/keyset pages where appropriate.
+- Load only the required graph.
+- `flush`/`clear` in the batch coordinator during writes.
+- Use transaction-per-chunk when business rules allow partial commits.
+- Track checkpoints and idempotency for restarts.
 
-### Không đem flush/clear vào domain method
+### Keep `flush`/`clear` out of domain methods
 
-Mọi `reservation.confirm()` phải giữ semantics như nhau dù nằm trong HTTP request, batch job hoặc simulation. Batch coordinator mới có quyền quyết định khi nào giải phóng persistence resources.
+Every `reservation.confirm()` must retain identical semantics across HTTP requests, batch jobs, or simulations. Only the batch coordinator decides when to release persistence resources.
 
-### Chia transaction thay đổi atomicity
+### Splitting transactions changes atomicity
 
-Một job commit 1000 rows mỗi lần có thể để trạng thái nửa chừng khi lỗi; phải xác định đây có hợp lệ với nghiệp vụ không, thay vì chỉ tối ưu memory.
+A job committing 1,000 rows per batch can leave partial progress on failure; verify business acceptance rather than optimizing memory blindly.
 
-## 74. Transaction và thread confinement
+## 74. Transactions and Thread Confinement
 
-`EntityManager` thông thường không được chia sẻ giữa threads theo cách tùy tiện. Trong Spring, injected shared EM proxy có thể route đến transaction-specific EM tương ứng, nhưng điều đó **không làm một actual persistence context trở thành thread-safe**.
+A standard `EntityManager` must not be shared across threads arbitrarily. In Spring, an injected shared `EntityManager` proxy routes to the current transaction's `EntityManager`, yet that **does not make an actual persistence context thread-safe**.
 
-### Đừng đưa managed entity vào thread pool
+### Never pass managed entities to a thread pool
 
 ~~~java
 executor.submit(
@@ -2469,9 +2469,9 @@ executor.submit(
 );
 ~~~
 
-Nếu `reservation` là managed JPA entity hoặc chứa lazy associations từ context thread khác, code có thể gây lỗi lifecycle/threading hoặc kết quả không được bảo đảm.
+If `reservation` is a managed JPA entity or holds lazy associations from another thread's context, this risks lifecycle/threading failures or undefined results.
 
-Hướng:
+Better:
 
 ~~~text
 Main thread:
@@ -2483,11 +2483,11 @@ Worker thread:
   process/commit
 ~~~
 
-Nếu chuyển một POJO detached qua threads, vẫn cần bảo đảm immutability/thread-safety của chính model và consistency của data snapshot, không chỉ vì nó không còn JPA managed.
+Even when passing a detached POJO across threads, ensure immutability/thread-safety of the model and snapshot consistency—lack of JPA management alone does not guarantee thread safety.
 
-## 75. Domain constructors và lifecycle callbacks
+## 75. Domain Constructors and Lifecycle Callbacks
 
-JPA cần một no-arg constructor có khả năng truy cập phù hợp cho entity. Lifecycle callbacks như `@PrePersist`, `@PreUpdate` có thể hỗ trợ metadata kỹ thuật:
+JPA requires an accessible no-arg constructor on entities. Lifecycle callbacks such as `@PrePersist` and `@PreUpdate` can assist technical metadata:
 
 ~~~java
 @PrePersist
@@ -2498,9 +2498,9 @@ void assignCreatedAt() {
 }
 ~~~
 
-### Không đặt toàn bộ business workflow vào callbacks
+### Never put whole business workflows in callbacks
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ~~~java
 @PreUpdate
@@ -2510,15 +2510,15 @@ void onConfirm() {
 }
 ~~~
 
-Callbacks chạy theo JPA lifecycle/flush timing, có thể bị kích hoạt khi caller không mong đợi hoặc không chạy với bulk DML. External side effects trong callback khó bảo đảm transaction consistency, retry và testability.
+Callbacks fire according to JPA lifecycle/flush timing, may run unexpectedly, and are skipped by bulk DML. External side effects inside callbacks complicate transaction consistency, retries, and testing.
 
-### Domain rule cần được gọi tường minh
+### Invoke domain rules explicitly
 
-Method như `reservation.confirm(now)` truyền tải intent tốt hơn callback tự suy ra một change từ field status rồi cố thực hiện toàn workflow.
+Methods like `reservation.confirm(now)` communicate intent far better than callbacks inferring transitions from a status field and driving workflows behind the scenes.
 
-## 76. Domain events không nên phụ thuộc onFlush
+## 76. Domain Events Should Not Depend on `onFlush`
 
-Nếu event chỉ được tạo khi JPA flush:
+If events are only generated when JPA flushes:
 
 ~~~text
 Domain transition
@@ -2533,19 +2533,19 @@ Lifecycle listener inspects changes
 Generate event
 ~~~
 
-thì use case có thể bị phụ thuộc provider timing, @PreUpdate behavior và enhancement.
+then use cases become dependent on provider flush timing, `@PreUpdate` behavior, and bytecode enhancement.
 
-### Lựa chọn minh bạch
+### Transparent alternative
 
-Domain method ghi nhận event **khi transition xảy ra**, application lưu outbox row **trong transaction**, outbox publisher gửi sau commit.
+Domain methods record events **when the transition happens**, the application stores outbox rows **inside the transaction**, and the outbox publisher delivers post-commit.
 
-### Khi nào listener phù hợp?
+### When are listeners appropriate?
 
-Audit các metadata đơn giản hoặc integration với provider listener có thể phù hợp nếu behavior được hiểu rõ và test đầy đủ. Nhưng không nên dùng listener để che giấu business command cần authorization và domain validation.
+Simple metadata auditing or well-tested provider listeners can fit when behavior is well understood. Never use listeners to hide business commands needing authorization and domain validation.
 
-## 77. Unit test domain không cần biết @Version
+## 77. Domain Unit Tests Need Not Know About `@Version`
 
-Một test:
+A test:
 
 ~~~java
 reservation.confirm(now);
@@ -2555,18 +2555,18 @@ assertEquals(
 );
 ~~~
 
-không cần assert `@Version` tăng từ 5 lên 6. Version thuộc persistence consistency test.
+does not need to assert `@Version` incremented from 5 to 6. Versioning belongs to persistence consistency tests.
 
-### Hai câu hỏi riêng
+### Two separate questions
 
-1. **Nghiệp vụ:** trạng thái chuyển có hợp lệ không?
-2. **Lưu trữ:** concurrent updates có được phát hiện, commit/rollback có đúng không?
+1. **Business:** Is the state transition valid?
+2. **Persistence:** Are concurrent updates detected, and do commits/rollbacks work?
 
-Đưa cả hai vào một test với full Spring/DB startup làm test domain chậm và khó chẩn đoán, trong khi chỉ unit test domain thì không kiểm được optimistic locking.
+Mixing both into one full-Spring/DB test makes domain tests slow and harder to diagnose, whereas pure domain unit tests alone fail to verify optimistic locking.
 
-## 78. Observability không nên xâm nhập domain
+## 78. Observability Should Not Invade the Domain
 
-Thông tin kỹ thuật:
+Technical telemetry:
 
 ~~~text
 operation=reservation.confirm
@@ -2577,21 +2577,21 @@ optimisticConflicts=...
 outboxPending=...
 ~~~
 
-nên được ghi bởi application/infrastructure tracing, metrics và logging layers.
+belongs in application/infrastructure tracing, metrics, and logging layers.
 
-Domain có thể tạo business event hoặc chứa state transition reason, nhưng không nên import SQL tracer/connection-pool metrics vào `Reservation.confirm()`.
+The domain can produce business events or transition reasons, without importing SQL tracers or connection-pool metrics into `Reservation.confirm()`.
 
-### Correlation ID
+### Correlation IDs
 
-Request/command ID có thể được truyền qua application context để liên kết logs, outbox và retries, nhưng không nhất thiết phải là field bắt buộc của mọi domain entity.
+Request/command IDs can pass through application context to link logs, outbox rows, and retries, without becoming mandatory fields on every domain entity.
 
-### Cẩn trọng dữ liệu nhạy cảm
+### Watch sensitive data
 
-Không log raw customer PII, tenant secrets hoặc full SQL bind values chỉ để debug transaction timing.
+Never log raw customer PII, tenant secrets, or full SQL bind values just to debug transaction timing.
 
-## 79. Refactor từ service trộn lẫn kỹ thuật
+## 79. Refactoring from a Service Mixing Technical Concerns
 
-Giả sử code ban đầu:
+Suppose initial code looks like:
 
 ~~~java
 public void confirm(UUID id) {
@@ -2621,46 +2621,46 @@ public void confirm(UUID id) {
 }
 ~~~
 
-Code vừa quản lý EM, transaction, query và domain transition. Nó còn thiếu tenant/expiration checks.
+This code mixes EM management, transactions, querying, and domain transitions, while omitting tenant and expiration checks.
 
-### Lộ trình refactor từng bước
+### Step-by-step refactoring roadmap
 
-1. **Viết test domain invariant** cho DRAFT/CONFIRMED/CANCELED và expiration.
-2. **Trích domain method `confirm(now)`** xử lý transition độc lập EM.
-3. **Tạo Repository port** diễn đạt find trong tenant + save.
-4. **Đưa JPQL/JPA mapping** vào adapter.
-5. **Đưa transaction boundary** lên application service hoặc transaction decorator.
-6. **Dùng trusted tenant/Clock** thay request-supplied tenant hoặc static time.
-7. **Đưa external side effects** qua outbox/after-commit policy nếu cần.
-8. **Viết integration tests** xác nhận commit/rollback, version và tenant scope.
+1. **Write domain invariant tests** for DRAFT/CONFIRMED/CANCELED and expiration.
+2. **Extract domain method `confirm(now)`** handling transitions independently of EM.
+3. **Create a Repository port** expressing tenant-scoped find + save.
+4. **Move JPQL/JPA mappings** into the adapter.
+5. **Lift the transaction boundary** to the application service or transaction decorator.
+6. **Use trusted tenant and `Clock`** instead of request-supplied tenants or static time.
+7. **Route external side effects** via outbox/after-commit policies if needed.
+8. **Write integration tests** verifying commit/rollback, versioning, and tenant scope.
 
-### Không cần thay toàn bộ architecture cùng một lúc
+### You do not need to rewrite the whole architecture at once
 
-Chỉ trích business transition ra khỏi class quản lý EM đã đem lại khả năng unit test độc lập. Sau đó có thể lần lượt tách repository port, DTOs, outbox và transaction policy tùy rủi ro.
+Simply extracting business transitions from the EM-managing class unlocks standalone unit testing. Afterward, extract repository ports, DTOs, outbox, and transaction policies incrementally based on risk.
 
-## 80. Bảng quyết định: logic đặt ở đâu?
+## 80. Decision Table: Where Does Logic Belong?
 
-| Logic | Vị trí gợi ý | Lý do |
+| Logic | Suggested home | Reason |
 | --- | --- | --- |
-| “DRAFT mới được confirm” | Domain entity | Business invariant |
-| “Units phải > 0” | Domain/value object | Business validation |
-| “Người dùng có quyền confirm” | Application/security | Trusted identity/permission |
-| “Tìm Reservation trong tenant” | Repository port + adapter | Business-oriented query, enforced scope |
-| “Transaction bao gồm reservation và outbox” | Application service/tx boundary | Use-case atomicity |
-| “JPQL query/Criteria” | JPA adapter | Persistence implementation |
-| “EntityManager.close()” | Resource owner/infrastructure | Technical lifecycle |
-| “Flush theo 100 rows” | Batch infrastructure coordinator | Performance/resources |
-| “ORDER BY + fetch plan” | Query adapter | SQL/data access efficiency |
-| “Không để lộ customer PII” | Application API/authorization/DTO | Data protection |
-| “Tăng version khi update” | JPA @Version/DB | Concurrency enforcement |
-| “Outbox publish retry” | Messaging infrastructure | Delivery lifecycle |
-| “Reservation đã hết hạn” | Domain rule dùng injected time | Business temporal rule |
-| “Query timeout 2s” | Infrastructure policy | Operational guardrail |
-| “Retry optimistic conflict” | Application orchestrator | Fresh transaction + domain re-evaluation |
-| “HTTP 409 khi conflict” | API adapter/controller | Protocol mapping |
-| “DB CHECK/UNIQUE” | Schema migrations | Defense-in-depth |
+| "Only DRAFT can be confirmed" | Domain entity | Business invariant |
+| "Units must be > 0" | Domain / value object | Business validation |
+| "User has permission to confirm" | Application / security | Trusted identity/permissions |
+| "Find Reservation within tenant" | Repository port + adapter | Business-oriented query, enforced scope |
+| "Transaction spans reservation and outbox" | Application service / tx boundary | Use-case atomicity |
+| "JPQL query / Criteria" | JPA adapter | Persistence implementation |
+| "`EntityManager.close()`" | Resource owner / infrastructure | Technical lifecycle |
+| "Flush every 100 rows" | Batch infrastructure coordinator | Performance and resources |
+| "`ORDER BY` + fetch plan" | Query adapter | SQL and data-access efficiency |
+| "Prevent leaking customer PII" | Application API / authorization / DTO | Data protection |
+| "Increment version on update" | JPA `@Version` / DB | Concurrency enforcement |
+| "Outbox publish retries" | Messaging infrastructure | Delivery lifecycle |
+| "Reservation expired" | Domain rule using injected time | Business temporal rule |
+| "Query timeout 2s" | Infrastructure policy | Operational guardrail |
+| "Retry optimistic conflict" | Application orchestrator | Fresh transaction + domain re-evaluation |
+| "HTTP 409 on conflict" | API adapter / controller | Protocol mapping |
+| "DB CHECK/UNIQUE" | Schema migrations | Defense-in-depth |
 
-## 81. Sơ đồ tổng hợp: ai sở hữu vòng đời gì?
+## 81. Synthesis Diagram: Who Owns Which Lifecycle?
 
 ~~~text
 Client/Worker
@@ -2695,322 +2695,315 @@ Background publisher
 Broker / external system
 ~~~
 
-Ranh giới quan trọng:
+Key boundaries:
 
-- **Domain** quyết định state transition.
-- **Application service** xác định một unit of work.
-- **Repository adapter** biết cách đọc/ghi bằng JPA.
-- **Transaction/infrastructure** bảo đảm commit, rollback và resource cleanup.
-- **Publisher** chịu trách nhiệm external delivery sau commit theo durability policy.
+- **Domain** decides state transitions.
+- **Application service** defines a unit of work.
+- **Repository adapter** knows how to read/write via JPA.
+- **Transaction/infrastructure** guarantees commit, rollback, and resource cleanup.
+- **Publisher** handles external delivery post-commit per durability policy.
 
-## 82. Bài tập thực hành
+## 82. Practice Exercises
 
-### Bài 1 — Hai vòng đời
+### Exercise 1 — Two lifecycles
 
-Phân biệt “Reservation đã CONFIRMED” với “transaction đã COMMIT”. Một trong hai có tự bảo đảm điều kia không?
+Distinguish "Reservation is CONFIRMED" from "transaction is COMMITTED." Does either automatically guarantee the other?
 
-**Gợi ý:** Không. State in-memory và database durability là những khái niệm khác.
+**Hint:** No. In-memory state and database durability are distinct concepts.
 
-### Bài 2 — EntityManager trong domain
+### Exercise 2 — EntityManager in the domain
 
-Điều gì không ổn khi định nghĩa `reservation.confirm(EntityManager em)`?
+What is wrong with defining `reservation.confirm(EntityManager em)`?
 
-**Gợi ý:** Domain phụ thuộc JPA, flush/transaction timing, resource ownership và test runtime.
+**Hint:** Couples domain to JPA, flush/transaction timing, resource ownership, and test runtimes.
 
-### Bài 3 — Phân tầng
+### Exercise 3 — Layering
 
-Quy tắc “Chỉ DRAFT mới được confirm” thuộc domain, application service hay repository adapter?
+Does the rule "Only DRAFT can be confirmed" belong to the domain, application service, or repository adapter?
 
-**Gợi ý:** Domain invariant.
+**Hint:** Domain invariant.
 
-### Bài 4 — Transaction
+### Exercise 4 — Transactions
 
-Một use case cần cập nhật Reservation và Outbox. Tầng nào nên quyết định cả hai nằm cùng transaction?
+A use case updates Reservation and Outbox. Which layer decides both belong in the same transaction?
 
-**Gợi ý:** Application/use-case boundary; adapter thực hiện lưu trữ.
+**Hint:** Application/use-case boundary; adapters perform persistence.
 
-### Bài 5 — Repository port
+### Exercise 5 — Repository port
 
-Vì sao `Repository.getEntityManager()` thường là API không phù hợp để cho domain/application sử dụng?
+Why is `Repository.getEntityManager()` usually an unsuitable API for domain or application code?
 
-**Gợi ý:** Rò rỉ chi tiết technical persistence lifecycle.
+**Hint:** Leaks technical persistence lifecycle details.
 
-### Bài 6 — @Version
+### Exercise 6 — `@Version`
 
-Domain method `confirm()` có cần biết Hibernate version predicate SQL không?
+Does domain method `confirm()` need to know about Hibernate's SQL version predicate?
 
-**Gợi ý:** Không; provider/adapter xử lý optimistic locking, domain xử lý transition.
+**Hint:** No; provider/adapter handles optimistic locking while domain handles transitions.
 
-### Bài 7 — Tách model
+### Exercise 7 — Separating models
 
-Nêu hai lợi ích và hai chi phí khi dùng `Reservation` POJO riêng với `JpaReservationEntity`.
+Give two benefits and two costs of using a separate `Reservation` POJO alongside `JpaReservationEntity`.
 
-**Gợi ý:** Independent tests/portability, nhưng cần mapper và stale-state policy.
+**Hint:** Independent tests/portability vs. mapper maintenance and stale-state policies.
 
-### Bài 8 — Dùng chung model
+### Exercise 8 — Shared model
 
-Dùng cùng JPA entity làm domain model có bắt buộc là sai không?
+Is sharing one JPA entity as the domain model always wrong?
 
-**Gợi ý:** Không; giữ business methods độc lập EM/resource operations vẫn có thể hợp lý.
+**Hint:** No; keeping business methods free of EM and resource operations can be completely sensible.
 
-### Bài 9 — Managed vs detached
+### Exercise 9 — Managed vs. detached
 
-Sửa một detached JPA entity rồi commit một transaction không quản lý object ấy, điều gì xảy ra?
+You mutate a detached JPA entity and commit a transaction that does not manage it; what happens?
 
-**Gợi ý:** Không tự được dirty checking; cần persistence flow đúng.
+**Hint:** Not dirty-checked automatically; requires proper persistence flow.
 
-### Bài 10 — Domain POJO
+### Exercise 10 — Domain POJO
 
-Với mô hình domain tách JPA entity, vì sao service cần gọi `repository.save(reservation)` sau `reservation.confirm()`?
+When domain models are separate from JPA entities, why must the service call `repository.save(reservation)` after `reservation.confirm()`?
 
-**Gợi ý:** Domain object không phải managed JPA entity.
+**Hint:** Domain objects are not managed JPA entities.
 
-### Bài 11 — Merge
+### Exercise 11 — Merge
 
-`em.merge(detached)` trả về managed instance mới/hiện có. Sau đó sửa tiếp `detached` có được provider theo dõi tự động không?
+`em.merge(detached)` returns a managed instance. Are further edits to `detached` tracked automatically by the provider?
 
-**Gợi ý:** Không, phải xử lý returned managed instance hoặc use-case-specific mapping.
+**Hint:** No; operate on the returned managed instance or use use-case-specific mappings.
 
-### Bài 12 — Flush
+### Exercise 12 — Flush
 
-Tại sao không gọi `em.flush()` bên trong mỗi domain method?
+Why avoid calling `em.flush()` inside every domain method?
 
-**Gợi ý:** Đây là persistence timing, có thể gây DB IO quá sớm và tăng coupling.
+**Hint:** It is a persistence timing concern that triggers premature DB I/O and increases coupling.
 
-### Bài 13 — Clear
+### Exercise 13 — Clear
 
-Một generic repository gọi `em.clear()` trước khi trả kết quả. Nó có thể gây tác dụng phụ gì?
+A generic repository calls `em.clear()` before returning. What side effect can this cause?
 
-**Gợi ý:** Detach cả các managed entities khác mà caller đang dùng.
+**Hint:** Detaches other managed entities currently held by the caller.
 
-### Bài 14 — RESOURCE_LOCAL
+### Exercise 14 — `RESOURCE_LOCAL`
 
-Trong Java SE RESOURCE_LOCAL, ai nên bảo đảm `EntityManager.close()` xảy ra ở finally?
+In Java SE `RESOURCE_LOCAL`, who ensures `EntityManager.close()` runs in `finally`?
 
-**Gợi ý:** Infrastructure/application-managed EM resource owner.
+**Hint:** Infrastructure / the application-managed EM resource owner.
 
-### Bài 15 — JTA
+### Exercise 15 — JTA
 
-Có nên gọi `em.getTransaction().begin()` cho JTA-managed EntityManager không?
+Should you call `em.getTransaction().begin()` on a JTA-managed `EntityManager`?
 
-**Gợi ý:** Không; JTA/container transaction manager có cơ chế riêng.
+**Hint:** No; JTA/container transaction managers govern transactions separately.
 
-### Bài 16 — Spring @Transactional
+### Exercise 16 — Spring `@Transactional`
 
-Nếu service dùng `@Transactional` nhưng được tạo bằng `new` rồi gọi method, annotation có chắc được Spring intercept không?
+If a service uses `@Transactional` yet is instantiated via `new`, will Spring intercept the method?
 
-**Gợi ý:** Không; cần managed proxy/instrumentation phù hợp.
+**Hint:** No; managed proxies or instrumentation are required.
 
-### Bài 17 — Thread
+### Exercise 17 — Threads
 
-Vì sao không gửi managed `PurchaseOrder` có LAZY Lines qua `@Async` rồi mong worker tiếp tục sử dụng cùng context?
+Why should you not pass a managed `PurchaseOrder` with LAZY Lines into `@Async` expecting the worker to reuse the context?
 
-**Gợi ý:** Transaction/EM thường thread-bound và không được chia sẻ tùy tiện.
+**Hint:** Transactions and EMs are normally thread-bound and not thread-safe to share.
 
-### Bài 18 — DTO
+### Exercise 18 — DTO
 
-Một endpoint chỉ hiển thị ID/status/expiresAt. Vì sao Repository trả `ReservationSummary` tốt hơn trả toàn JPA entity graph?
+An endpoint only displays ID/status/expiresAt. Why is returning `ReservationSummary` from the Repository better than returning the full JPA entity graph?
 
-**Gợi ý:** Bounded fields, không phụ thuộc lazy resource state và dễ kiểm soát serialization.
+**Hint:** Bounded fields, no reliance on lazy resource lifecycles, and controllable serialization.
 
-### Bài 19 — Lazy exception
+### Exercise 19 — Lazy exceptions
 
-Service trả entity rồi controller gọi `getCustomer().getName()` sau khi transaction đóng. Lỗi gì có thể xảy ra?
+A service returns an entity and the controller calls `getCustomer().getName()` after the transaction closes. What fails?
 
-**Gợi ý:** LazyInitializationException hoặc provider-specific lifecycle failure.
+**Hint:** `LazyInitializationException` or provider-specific lifecycle errors.
 
-### Bài 20 — OSIV
+### Exercise 20 — OSIV
 
-Bật OSIV có chắc loại bỏ vấn đề hiệu năng/lazy loading không?
+Does enabling OSIV eliminate lazy-loading performance issues?
 
-**Gợi ý:** Không; có thể gây N+1 trong serialization.
+**Hint:** No; it can cause N+1 queries during serialization.
 
-### Bài 21 — Tenant
+### Exercise 21 — Tenants
 
-Người dùng gửi `tenantId` trong body; repository dùng giá trị đó để query dữ liệu. Đây là boundary an toàn chưa?
+A user passes `tenantId` in the request body; the repository queries using that value. Is this a safe boundary?
 
-**Gợi ý:** Chưa; cần lấy scope từ trusted identity/authorization.
+**Hint:** Not yet; resolve scope from trusted identity/authorization.
 
-### Bài 22 — Constraint
+### Exercise 22 — Constraints
 
-Domain từ chối units âm. Database còn cần CHECK constraint không?
+The domain rejects negative units. Does the database still need a `CHECK` constraint?
 
-**Gợi ý:** Thường nên có defense-in-depth vì có writers/concurrency khác.
+**Hint:** Usually yes, as defense-in-depth for other writers and concurrency.
 
-### Bài 23 — Concurrent booking
+### Exercise 23 — Concurrent booking
 
-Hai transactions cùng thấy một ghế còn trống. Tại sao domain `canReserve()` không đủ?
+Two transactions both see a seat available. Why is domain `canReserve()` insufficient?
 
-**Gợi ý:** Snapshot race, cần atomic DB constraint/locking/version strategy.
+**Hint:** Snapshot race; atomic DB constraints, locking, or versioning are required.
 
-### Bài 24 — Optimistic conflict
+### Exercise 24 — Optimistic conflict
 
-TX A và B cùng load version 3 rồi update. Sau khi A commit, B được phép silently overwrite không?
+TX A and B both load version 3 and update. After A commits, should B silently overwrite?
 
-**Gợi ý:** Không nếu @Version được dùng đúng; cần conflict handling.
+**Hint:** No when `@Version` is used properly; handle the conflict explicitly.
 
-### Bài 25 — Retry
+### Exercise 25 — Retries
 
-Sau `OptimisticLockException`, có nên gọi lại `flush()` trên cùng EntityManager không?
+After `OptimisticLockException`, should you call `flush()` again on the same `EntityManager`?
 
-**Gợi ý:** Không; rollback rồi mở transaction/context mới, reload và re-evaluate.
+**Hint:** No; roll back, open a fresh transaction/context, reload, and re-evaluate.
 
-### Bài 26 — Domain event
+### Exercise 26 — Domain events
 
-Vì sao `reservation.confirm()` không nên trực tiếp gọi Kafka producer?
+Why should `reservation.confirm()` not invoke a Kafka producer directly?
 
-**Gợi ý:** Side effect có thể xảy ra trước commit và không rollback được.
+**Hint:** Side effects may fire before commit and cannot be rolled back.
 
-### Bài 27 — Outbox
+### Exercise 27 — Outbox
 
-Outbox row và Reservation status phải được ghi trong một transaction để đảm bảo điều gì?
+What does writing the Outbox row and Reservation status in the same transaction guarantee?
 
-**Gợi ý:** Atomicity của state change và durable event intent.
+**Hint:** Atomicity between the state change and durable event intent.
 
-### Bài 28 — Exactly once
+### Exercise 28 — Exactly-once
 
-Transactional outbox có tự bảo đảm consumer xử lý event đúng một lần không?
+Does transactional outbox automatically guarantee consumers process events once?
 
-**Gợi ý:** Không; thường có duplicate delivery, cần idempotent consumer.
+**Hint:** No; duplicate delivery is normal, requiring idempotent consumers.
 
-### Bài 29 — After commit
+### Exercise 29 — After commit
 
-Spring listener chạy sau commit nhưng process crash trước khi gửi email. Có thể mất notification không?
+A Spring listener runs after commit, yet the process crashes before sending the email. Can the notification be lost?
 
-**Gợi ý:** Có; durable outbox/queue giải quyết yêu cầu reliability cao hơn.
+**Hint:** Yes; durable outboxes/queues address higher reliability needs.
 
-### Bài 30 — Batch
+### Exercise 30 — Batching
 
-Một job xử lý 2 triệu rows mà không clear context. Nên tối ưu ở domain method hay batch coordinator?
+A job processes 2 million rows without clearing the context. Should optimization live in the domain method or the batch coordinator?
 
-**Gợi ý:** Batch coordinator quyết định chunks, transaction boundaries và flush/clear.
+**Hint:** The batch coordinator owns chunks, transaction boundaries, and flush/clear.
 
-### Bài 31 — Bulk DML
+### Exercise 31 — Bulk DML
 
-Bulk JPQL UPDATE trực tiếp trạng thái Reservation có chạy domain method `confirm()` và callbacks tương ứng như managed updates không?
+Does a bulk JPQL `UPDATE` on Reservation status invoke `confirm()` and entity callbacks like managed updates?
 
-**Gợi ý:** Không; phải xét invariants, version và events riêng.
+**Hint:** No; invariants, versioning, and events must be handled separately.
 
-### Bài 32 — Read-only
+### Exercise 32 — Read-only
 
-`@Transactional(readOnly=true)` có chắc biến entity query thành DTO query không?
+Does `@Transactional(readOnly=true)` turn an entity query into a DTO query?
 
-**Gợi ý:** Không.
+**Hint:** No.
 
-### Bài 33 — Fake repository
+### Exercise 33 — Fake repositories
 
-Vì sao fake repository nên copy-on-read khi test một model detached domain?
+Why should a fake repository copy-on-read when testing a detached domain model?
 
-**Gợi ý:** Tránh test pass dù service quên save vì chia sẻ cùng Java reference.
+**Hint:** Prevents tests from passing via shared Java references when the service forgets `save`.
 
-### Bài 34 — Integration test
+### Exercise 34 — Integration tests
 
-Vì sao cần mở EntityManager/transaction mới để kiểm tra state sau commit?
+Why open a fresh `EntityManager`/transaction to verify state after commit?
 
-**Gợi ý:** Tránh L1 cache che giá trị thực trong DB.
+**Hint:** Prevents L1 cache from hiding actual database values.
 
-### Bài 35 — Rollback
+### Exercise 35 — Rollbacks
 
-Một transaction update Reservation rồi outbox save fail. Test nên assert điều gì?
+A transaction updates Reservation and then the outbox save fails. What should the test assert?
 
-**Gợi ý:** Cả status update và outbox insert đều không commit.
+**Hint:** Neither the status update nor the outbox insert committed.
 
-### Bài 36 — Error mapping
+### Exercise 36 — Error mapping
 
-Một database timeout có nên được chuyển thành `InvalidReservationTransition` không?
+Should a database timeout be mapped to `InvalidReservationTransition`?
 
-**Gợi ý:** Không; lỗi technical availability khác business invariant.
+**Hint:** No; technical availability errors differ from business invariants.
 
-### Bài 37 — Query timeout
+### Exercise 37 — Query timeouts
 
-Reservation expiry 15 phút có phải cùng loại giới hạn với query timeout 2 giây không?
+Is a 15-minute reservation expiry the same kind of limit as a 2-second query timeout?
 
-**Gợi ý:** Không; business temporal rule khác operational timeout.
+**Hint:** No; business temporal rules differ from operational timeouts.
 
-### Bài 38 — Refactor
+### Exercise 38 — Refactoring
 
-Hệ thống legacy có service trực tiếp gọi `EntityManager`, kiểm tra trạng thái rồi `em.flush()`. Nêu ba bước tách mà không cần viết lại toàn ứng dụng.
+A legacy service calls `EntityManager` directly, checks status, and calls `em.flush()`. Name three incremental steps to decouple without rewriting the whole app.
 
-**Gợi ý:** Trích domain transition, Repository port/adapter và use-case transaction boundary.
+**Hint:** Extract domain transitions, Repository port/adapter, and use-case transaction boundaries.
 
-### Bài 39 — Multiple databases
+### Exercise 39 — Multiple databases
 
-Một Spring `@Transactional` bao phủ hai repositories ở hai databases độc lập có tự atomic toàn bộ không?
+Does a single Spring `@Transactional` wrapping two repositories on two independent databases automatically provide full atomicity?
 
-**Gợi ý:** Không mặc định; xem transaction manager, XA/JTA hoặc eventual consistency/saga.
+**Hint:** Not by default; inspect transaction managers, XA/JTA, or eventual consistency/sagas.
 
-### Bài 40 — Thiết kế tổng hợp
+### Exercise 40 — Synthesis design
 
-Thiết kế use case **Confirm Reservation** cho hệ thống đa tenant, cập nhật inventory và gửi notification. Hãy chỉ rõ:
+Design the **Confirm Reservation** use case for a multi-tenant system updating inventory and sending notifications. Specify:
 
-1. Domain invariants và state transitions.
-2. Repository ports cần có.
-3. Trusted authorization/tenant scope.
+1. Domain invariants and state transitions.
+2. Required repository ports.
+3. Trusted authorization and tenant scope.
 4. Transaction boundary.
-5. Optimistic locking hoặc atomic inventory reservation.
-6. Outbox/integration event.
-7. Unit tests không cần database.
-8. Integration tests cho commit, rollback và conflicts.
-9. Retry/idempotency policy.
-10. Resource owner và cleanup.
+5. Optimistic locking or atomic inventory reservation.
+6. Outbox/integration events.
+7. Database-free unit tests.
+8. Integration tests for commits, rollbacks, and conflicts.
+9. Retry and idempotency policies.
+10. Resource ownership and cleanup.
 
-**Gợi ý:** Đừng cho domain gọi EntityManager hoặc broker. Application xác định unit of work, adapters quản lý JPA/DB, publisher xử lý integration delivery sau commit.
+**Hint:** Never let the domain invoke `EntityManager` or brokers. Application owns units of work, adapters manage JPA/DB, and publishers handle post-commit integration delivery.
 
-## 83. Bảng ghi nhớ nhanh
+## 83. Quick Reference Table
 
-| Khái niệm | Nguyên tắc |
+| Concept | Principle |
 | --- | --- |
-| Domain invariant | Đúng độc lập trạng thái JPA context |
-| Domain entity | Methods biểu đạt hành vi nghiệp vụ |
-| Application service | Orchestrate use case và transaction |
+| Domain invariant | Holds independently of JPA context state |
+| Domain entity | Methods express business behavior |
+| Application service | Orchestrates use cases and transactions |
 | Repository port | Business-oriented data access contract |
-| JPA adapter | JPQL/Criteria, entity mapping, managed state |
-| EntityManager | Technical persistence context API |
+| JPA adapter | JPQL/Criteria, entity mappings, managed state |
+| `EntityManager` | Technical persistence context API |
 | Transaction manager | Begin/commit/rollback lifecycle |
 | JDBC Connection | Infrastructure resource |
-| `@Transactional` | Đặt ở use-case boundary phù hợp |
-| RESOURCE_LOCAL | EntityTransaction do resource owner quản lý |
-| JTA | Không dùng EntityTransaction theo kiểu RESOURCE_LOCAL |
-| Managed JPA entity | Provider có thể dirty track |
-| Detached JPA entity | Không tự flush changes |
-| Detached domain POJO | Cần adapter save để persistence |
-| `merge()` | Copy state vào managed instance, không “reattach” object gốc |
-| `flush()` | Đồng bộ SQL, không phải commit |
-| `clear()` | Detach toàn context, có thể mất unflushed state |
-| Fetch plan | Quyết định trong query adapter |
-| Lazy loading | Phụ thuộc context lifetime, cần xử lý ở boundary |
-| DTO projection | Output độc lập managed graph |
-| Aggregate root | Bảo vệ invariants của unit nghiệp vụ |
-| @Version | Optimistic concurrency control |
-| DB constraints | Defense-in-depth và atomic enforcement |
+| `@Transactional` | Placed at the appropriate use-case boundary |
+| `RESOURCE_LOCAL` | `EntityTransaction` managed by resource owner |
+| JTA | Never use `EntityTransaction` as in `RESOURCE_LOCAL` |
+| Managed JPA entity | Eligible for provider dirty tracking |
+| Detached JPA entity | Changes do not flush automatically |
+| Detached domain POJO | Requires adapter `save` for persistence |
+| `merge()` | Copies state into a managed instance; does not "reattach" original object |
+| `flush()` | Synchronizes SQL; not a commit |
+| `clear()` | Detaches whole context; can drop unflushed state |
+| Fetch plan | Decided inside query adapter |
+| Lazy loading | Depends on context lifetime; handle at boundaries |
+| DTO projection | Output independent of managed graphs |
+| Aggregate root | Protects invariants of a business unit |
+| `@Version` | Optimistic concurrency control |
+| DB constraints | Defense-in-depth and atomic enforcement |
 | Authorization | Application/security, trusted scope |
-| Domain event | Sự kiện nghiệp vụ, không phải network request |
-| Outbox | Durable event intent cùng DB transaction |
-| Event consumer | Idempotent với at-least-once delivery |
-| Retry | Transaction mới, reload/re-evaluate |
-| @Async/background | Không mặc định chia sẻ EM/transaction |
-| Batch processing | Flush/clear và chunk ở coordinator |
-| Bulk JPQL | Có thể bypass domain lifecycle và @Version policy |
-| Unit test domain | Không cần JPA/DB |
-| Fake repository | Test orchestration, không thay DB tests |
-| Integration test | Commit/rollback/SQL/version/tenant |
-| Thiết kế tốt | Business logic ổn định dù tài nguyên thay đổi |
+| Domain event | Business occurrence, not a network request |
+| Outbox | Durable event intent in the same DB transaction |
+| Event consumer | Idempotent under at-least-once delivery |
+| Retry | Fresh transaction, reload and re-evaluate |
+| `@Async`/background | Never shares EM/transaction by default |
+| Batch processing | Flush/clear and chunking in coordinator |
+| Bulk JPQL | Can bypass domain lifecycle and `@Version` policy |
+| Domain unit tests | No JPA or DB required |
+| Fake repository | Tests orchestration; does not replace DB tests |
+| Integration tests | Verify commit/rollback/SQL/version/tenant |
+| Good design | Business logic stays stable even as resources change |
 
-## Kết luận
+## Conclusion
 
-**Giữ logic nghiệp vụ độc lập với vòng đời tài nguyên kỹ thuật là trọng tâm của một thiết kế Repository JPA bền vững.** Quy tắc “Reservation nào được xác nhận”, “trạng thái nào hợp lệ” hay “số lượng phải dương” cần được diễn đạt rõ trong domain. Chúng không nên phụ thuộc vào việc Hibernate Session còn mở, `EntityManager` đang managed hay detached, flush chạy lúc nào, hoặc JDBC connection được giải phóng ra sao.
+**Keeping business logic independent of technical resource lifecycles is central to resilient JPA Repository design.** Rules such as "which Reservation can be confirmed," "which transitions are valid," or "units must be positive" belong clearly in the domain. They must never depend on whether a Hibernate Session is open, whether an `EntityManager` is managed or detached, when flush runs, or how JDBC connections are released.
 
-Application service điều phối **một use case**: kiểm tra danh tính/quyền, truy cập repository, gọi domain methods, xác định atomic transaction boundary và ghi outbox khi cần. Repository port diễn đạt những thao tác có ý nghĩa với nghiệp vụ, trong khi JPA adapter quyết định JPQL/Criteria, entity mapping, loaded state và cách ghi vào database. Resource owner/framework quản lý open/close, flush, rollback, timeouts và cleanup.
+The application service orchestrates **a use case**: verifying identity/permissions, calling repositories, invoking domain methods, setting atomic transaction boundaries, and recording outbox events where needed. The repository port expresses business-meaningful operations, while the JPA adapter handles JPQL/Criteria, entity mappings, loaded state, and database persistence. The resource owner or framework handles open/close, flushing, rollbacks, timeouts, and cleanup.
 
-Tách domain model khỏi JPA entities giúp domain độc lập hơn nhưng phát sinh mapper và state-copy costs; sử dụng chung JPA entity có thể hợp lý khi business methods vẫn không tự điều khiển persistence lifecycle. Không cần áp dụng một sơ đồ tầng phức tạp chỉ vì phong cách kiến trúc. Thước đo quan trọng là **quy tắc nghiệp vụ có thể được hiểu, thử và thay đổi mà không phải sửa logic quản lý tài nguyên**, còn persistence/transaction behavior có thể được kiểm chứng qua integration tests riêng.
+Separating domain models from JPA entities increases domain independence at the cost of mappers and state copying; sharing a JPA entity can remain sensible as long as business methods do not manage persistence lifecycles. Do not adopt complex layer diagrams purely for architectural style. The real measure is whether **business rules can be understood, tested, and changed without altering resource-management logic**, while persistence and transaction behavior are verified via dedicated integration tests.
 
-Khi xử lý concurrency và external side effects, không được hiểu “domain thuần” là bỏ qua database. `@Version`, database constraints, locks và transaction boundaries vẫn cần bảo vệ correctness khi nhiều writers cùng thao tác; transactional outbox và idempotency giúp giữ nhất quán giữa dữ liệu trong DB và các thông báo ra bên ngoài. Những cơ chế kỹ thuật này **hỗ trợ domain invariants**, chứ không nên lẫn vào API của domain method.
+When handling concurrency and external side effects, "pure domain" never means ignoring the database. `@Version`, database constraints, locks, and transaction boundaries remain essential to preserve correctness under concurrent writers; transactional outbox and idempotency keep DB state and external notifications consistent. These technical mechanisms **support domain invariants** rather than leaking into domain method signatures.
 
-Nguyên tắc thực hành: **Domain quyết định điều gì đúng; application quyết định một công việc cần thực hiện; repository chuyển ý định đó thành truy cập dữ liệu; infrastructure sở hữu vòng đời tài nguyên và đảm bảo nhất quán tại ranh giới kỹ thuật.** Khi các trách nhiệm ấy rõ ràng, ứng dụng có thể đổi provider, transaction model, fetch plan hoặc cách triển khai batch/async mà không phải viết lại các quy tắc nghiệp vụ cốt lõi.
-
-
-
-
-
-
-
+Practical rule: **Domain decides what is valid; application defines the unit of work; repository translates intent into data access; infrastructure owns resource lifecycles and technical consistency boundaries.** With those responsibilities clear, applications can swap providers, transaction models, fetch plans, or batch/async execution without rewriting core business rules.

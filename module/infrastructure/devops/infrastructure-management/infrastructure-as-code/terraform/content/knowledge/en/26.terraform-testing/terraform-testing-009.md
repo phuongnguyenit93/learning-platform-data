@@ -1,18 +1,18 @@
-# Kiểm tra kết quả cleanup và phát hiện tài nguyên kiểm thử còn sót
+# Verifying Cleanup Results and Detecting Leftover Test Resources
 
-## Vì sao cần xác minh cleanup sau mỗi lần kiểm thử?
+## Why Verify Cleanup After Every Test Run?
 
-Kiểm thử Terraform có thể tạo tài nguyên thật trên cloud. Một bài test dùng `command = apply` có thể tạo VPC, subnet, security group, máy ảo, database hoặc bucket để xác minh cấu hình. Sau khi kiểm thử, các tài nguyên tạm cần được hủy đúng cách để tránh phát sinh chi phí, giữ lại quyền truy cập không cần thiết hoặc làm nhiễu các lần kiểm thử tiếp theo.
+Terraform tests can provision real cloud resources. A test using `command = apply` may create a VPC, subnet, security group, virtual machine, database, or bucket to verify configuration. Once testing finishes, temporary resources must be destroyed properly to prevent ongoing costs, lingering unnecessary access permissions, or interference with subsequent test runs.
 
-Cleanup là một phần của kết quả kiểm thử. Một bài test chỉ được xem là hoàn tất về mặt vận hành khi cả hai việc đều đạt: assertion xác nhận hành vi mong muốn và tài nguyên tạm đã được xử lý theo chính sách. Test báo PASS nhưng để lại một database có chi phí cao vẫn là một quy trình chưa đạt.
+Cleanup is part of the test outcome. Operationally, a test is complete only when both conditions succeed: assertions confirm the expected behavior and temporary resources have been handled per policy. A test reporting PASS while leaving behind an expensive database is still a broken workflow.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, cần biết Terraform test tự dọn những tài nguyên nào, cách nhận biết cleanup thất bại và cách tìm tài nguyên còn sót sau khi state tạm đã biến mất. Việc xác minh phải dựa trên danh tính của từng lần chạy, inventory từ nền tảng và quy tắc retention đã thống nhất.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, you need to know which resources Terraform test cleans up automatically, how to detect cleanup failures, and how to find leftover resources after temporary state is gone. Verification must rely on per-run identities, platform inventory, and agreed retention rules.
 
-## Terraform test quản lý vòng đời tài nguyên kiểm thử như thế nào?
+## How Does Terraform Test Manage Test Resource Lifecycles?
 
-Terraform có framework kiểm thử tích hợp qua lệnh `terraform test` và các tệp `.tftest.hcl`. Một `run` block có thể dùng `command = plan` để kiểm tra kế hoạch hoặc `command = apply` để tạo tài nguyên thật và xác minh kết quả.
+Terraform has a built-in testing framework via `terraform test` and `.tftest.hcl` files. A `run` block can use `command = plan` to inspect a plan or `command = apply` to create real resources and verify results.
 
-Ví dụ một bài test tạo network:
+Example test creating a network:
 
 ```hcl
 # tests/network.tftest.hcl
@@ -26,48 +26,48 @@ run "create_test_network" {
 
   assert {
     condition     = output.vpc_id != ""
-    error_message = "Module phải công bố VPC ID sau khi tạo network kiểm thử."
+    error_message = "Module must publish a VPC ID after creating the test network."
   }
 }
 ```
 
-`command = plan` không apply thay đổi lên hạ tầng; `command = apply` thực hiện apply trong môi trường test. Terraform test tạo state riêng cho quá trình kiểm thử và cố gắng hủy các tài nguyên do các run tạo ra khi quá trình kiểm thử kết thúc. Cleanup cũng được thực hiện khi test thất bại, nhưng bản thân thao tác destroy có thể gặp lỗi, ví dụ do quyền bị thu hồi, dependency chưa được xóa, resource có deletion protection hoặc dịch vụ cloud chưa hoàn tất thao tác bất đồng bộ.
+`command = plan` does not apply changes to infrastructure; `command = apply` applies changes in the test environment. Terraform test creates dedicated state for testing and attempts to destroy resources created by runs when testing finishes. Cleanup also runs when tests fail, though the destroy operation itself can error out—for example, due to revoked permissions, undeleted dependencies, deletion protection on resources, or incomplete asynchronous cloud operations.
 
-Vì vậy, hãy đọc kết quả cuối của `terraform test` và diagnostic liên quan đến cleanup. Không suy ra rằng tất cả tài nguyên đã biến mất chỉ từ việc assertion trước đó thành công. Nếu cleanup báo lỗi hoặc kết quả không rõ ràng, cần thực hiện bước xác minh inventory độc lập.
+Therefore, inspect the final output of `terraform test` and cleanup-related diagnostics. Never deduce that all resources are gone solely because earlier assertions passed. If cleanup reports errors or unclear outcomes, run an independent inventory verification step.
 
-Terraform CLI có tùy chọn `-no-cleanup` để giữ lại tài nguyên được tạo trong quá trình test, thường dùng khi cần điều tra lỗi:
+The Terraform CLI provides `-no-cleanup` to retain resources created during testing, typically used when investigating failures:
 
 ```bash
 terraform test -verbose
 terraform test -no-cleanup -verbose
 ```
 
-Lệnh thứ hai cố ý không dọn tài nguyên sau test. Chỉ dùng khi đã có người chịu trách nhiệm, mã nhận diện lần chạy và kế hoạch cleanup tiếp theo. Không bật `-no-cleanup` mặc định trong pipeline thường xuyên.
+The second command intentionally skips cleaning up resources after testing. Use it only when an owner, run identifier, and follow-up cleanup plan are assigned. Never enable `-no-cleanup` by default in regular pipelines.
 
-`terraform test` chỉ có thể dọn những tài nguyên thuộc state và vòng đời mà test framework quản lý. Tác dụng phụ bên ngoài Terraform, tài nguyên được tạo bởi một công cụ khác hoặc dữ liệu ghi vào dịch vụ bên ngoài có thể cần quy trình dọn riêng.
+`terraform test` can only clean up resources within the state and lifecycle managed by the test framework. External side effects outside Terraform, resources created by other tools, or data written to external services may require separate cleanup procedures.
 
-## Phân biệt test PASS với cleanup PASS
+## Distinguishing Test PASS from Cleanup PASS
 
-Kết quả kiểm thử nên được đánh giá theo hai nhóm độc lập:
+Test results should be evaluated across two independent dimensions:
 
-| Kết quả assertion/test | Kết quả cleanup | Cách hiểu |
+| Assertion/test result | Cleanup result | Interpretation |
 |---|---|---|
-| PASS | PASS | Hành vi đạt yêu cầu và tài nguyên tạm đã được xử lý |
-| FAIL | PASS | Test phát hiện lỗi; cleanup đã dọn tài nguyên được quản lý |
-| PASS | FAIL | Hành vi được kiểm tra đạt nhưng còn tài nguyên hoặc cleanup gặp lỗi; phải xử lý trước khi đóng job |
-| FAIL | FAIL | Có lỗi chức năng và rủi ro tài nguyên còn sót; cần giữ log, định danh tài nguyên và chuyển sang quy trình khôi phục |
+| PASS | PASS | Behavior meets requirements and temporary resources were handled |
+| FAIL | PASS | Test caught a bug; cleanup removed managed resources |
+| PASS | FAIL | Tested behavior passed, yet resources remain or cleanup errored; must resolve before closing job |
+| FAIL | FAIL | Functional failure plus risk of leftover resources; retain logs, resource IDs, and escalate to recovery workflow |
 
-Một pipeline có thể hiển thị test run thành công nhưng vẫn có bước inventory hậu kiểm riêng. Nên lưu kết quả assertion, thông tin cleanup và kết quả truy vấn tài nguyên còn tồn tại như các bằng chứng khác nhau. Không gộp chúng thành một trạng thái “test passed” duy nhất.
+A pipeline may report a passing test run while still executing a separate post-test inventory check. Store assertion results, cleanup status, and remaining-resource query results as distinct pieces of evidence rather than collapsing them into a single "test passed" status.
 
-## Gắn định danh duy nhất cho tài nguyên kiểm thử
+## Attaching Unique Identifiers to Test Resources
 
-Để phát hiện tài nguyên còn sót, cần nhận diện được tài nguyên nào thuộc một lần test cụ thể. Tên chung như `test-vpc` hoặc `temp-db` không đủ nếu nhiều pipeline có thể chạy đồng thời.
+To detect leftover resources, you must be able to identify which resources belong to a specific test run. Generic names like `test-vpc` or `temp-db` are insufficient when multiple pipelines run concurrently.
 
-Nên truyền một mã lần chạy ổn định từ CI hoặc người chạy test, ví dụ `ci-8421`, rồi gắn tag vào các tài nguyên hỗ trợ tagging:
+Pass a stable run identifier from CI or the test operator—such as `ci-8421`—and attach tags to taggable resources:
 
 ```hcl
 variable "test_run_id" {
-  description = "Mã duy nhất của lần kiểm thử, do pipeline cấp."
+  description = "Unique identifier for the test run, supplied by the pipeline."
   type        = string
 }
 
@@ -88,38 +88,38 @@ resource "aws_vpc" "test" {
 }
 ```
 
-Các resource con như subnet, security group, instance và log group cũng nên mang cùng mã `TestRun` nếu provider hỗ trợ tag. Khi đó, nhóm có thể truy vấn đúng tài nguyên của một lần chạy mà không đụng đến tài nguyên của pipeline khác.
+Child resources such as subnets, security groups, instances, and log groups should carry the same `TestRun` tag where the provider supports tagging. This lets teams query the exact resources of one run without touching other pipelines' resources.
 
-Nếu dịch vụ không hỗ trợ tag, dùng tên có prefix hoặc suffix riêng theo run ID, hoặc ghi lại ID/ARN sau khi tạo. Không dùng tag `Environment=test` làm tiêu chí xóa duy nhất vì có thể có nhiều hệ thống test cùng chia sẻ account.
+If a service does not support tags, name resources with a run-ID prefix or suffix, or record created IDs/ARNs. Never use `Environment=test` as the sole deletion filter because multiple test suites may share an account.
 
-Không nên tự tạo mã ngẫu nhiên trong từng resource nếu các tài nguyên cần được gom thành một nhóm cleanup. Hãy tạo mã run ở pipeline hoặc lớp gọi root module rồi truyền xuống để mọi resource dùng cùng một giá trị.
+Avoid generating random IDs independently inside individual resources if those resources must be grouped together for cleanup. Generate the run ID in the pipeline or root caller and pass it down so every resource shares the same value.
 
-## Tạo inventory kỳ vọng trước khi chạy test
+## Building an Expected Inventory Before Running Tests
 
-Một quy trình cleanup có thể xác minh được cần biết test dự kiến tạo những gì. Trước khi chạy, xác định:
+A verifiable cleanup process requires knowing what the test expects to create. Before running, determine:
 
-- Danh sách resource type mà test có thể tạo.
-- Các ID/ARN hoặc tên tài nguyên sau khi apply.
-- Tag và naming convention dùng để nhận diện.
-- Những resource có retention hoặc deletion protection.
-- Các tài nguyên phụ thuộc và thứ tự cần xóa.
-- Những dữ liệu bên ngoài state cần cleanup riêng.
+- List of resource types the test can create.
+- IDs/ARNs or resource names after apply.
+- Tags and naming conventions used for identification.
+- Resources with retention or deletion protection.
+- Dependent resources and required deletion order.
+- Out-of-state data requiring separate cleanup.
 
-Ví dụ inventory cho một test network và application:
+Example inventory for a network and application test:
 
-| Nhóm | Tài nguyên dự kiến | Khóa nhận diện |
+| Group | Expected resource | Identifying key |
 |---|---|---|
 | Network | VPC | `TestRun=ci-8421` |
-| Network | Subnet, route table, security group | Cùng `TestRun=ci-8421` |
-| Compute | EC2 instance | Cùng `TestRun=ci-8421` |
-| Logging | Log group | Prefix `/terraform-test/ci-8421/` |
-| Storage | S3 bucket | Tên chứa `ci-8421` và tag tương ứng |
+| Network | Subnets, route tables, security groups | Same `TestRun=ci-8421` |
+| Compute | EC2 instances | Same `TestRun=ci-8421` |
+| Logging | Log groups | Prefix `/terraform-test/ci-8421/` |
+| Storage | S3 buckets | Name containing `ci-8421` and matching tags |
 
-Inventory kỳ vọng là cơ sở để so sánh sau cleanup. Nếu một resource không hỗ trợ tag hoặc không thể liệt kê bằng API chung, hãy ghi lại ID/ARN từ output hoặc log của test. Không chờ đến khi cleanup thất bại mới tìm cách suy đoán tài nguyên thuộc lần chạy nào.
+The expected inventory serves as the baseline for post-cleanup comparison. If a resource does not support tags or cannot be listed via a general API, capture its ID/ARN from test outputs or logs. Do not wait until cleanup fails to guess which resources belonged to a run.
 
-## Xác minh tài nguyên còn sót bằng inventory của cloud
+## Verifying Leftover Resources via Cloud Inventory
 
-Sau khi `terraform test` kết thúc, truy vấn nền tảng theo tag hoặc tên của lần chạy. Ví dụ với AWS Resource Groups Tagging API:
+After `terraform test` completes, query the platform by the run's tag or name. Example with the AWS Resource Groups Tagging API:
 
 ```bash
 aws resourcegroupstaggingapi get-resources \
@@ -128,9 +128,9 @@ aws resourcegroupstaggingapi get-resources \
   --output text
 ```
 
-Nếu kết quả còn ARN, đối chiếu với inventory kỳ vọng và xác định đó là tài nguyên còn sót hay tài nguyên được giữ lại có chủ đích. API tagging chỉ tìm được những resource được hỗ trợ và có tag phù hợp; một kết quả rỗng không chứng minh mọi dịch vụ trong account đều không còn tài nguyên liên quan.
+If ARNs are returned, compare them against the expected inventory to determine whether they are leftover orphans or resources retained intentionally. The tagging API only discovers supported resource types carrying matching tags; an empty result does not prove zero related resources remain across every service in the account.
 
-Có thể kiểm tra thêm bằng API chuyên biệt của từng dịch vụ. Ví dụ, liệt kê EC2 instance theo tag lần chạy:
+Supplement with service-specific APIs. For example, list EC2 instances by run tag:
 
 ```bash
 aws ec2 describe-instances \
@@ -139,92 +139,92 @@ aws ec2 describe-instances \
   --output table
 ```
 
-Với resource quan trọng như database, bucket hoặc load balancer, hãy dùng API inventory tương ứng để xác minh trạng thái và thuộc tính retention. Kết quả truy vấn cần được giới hạn đúng account, region và run ID; không chạy lệnh xóa trên toàn bộ tài nguyên có tag chung.
+For critical resources such as databases, buckets, or load balancers, use the corresponding service inventory APIs to check status and retention settings. Scope queries to the exact account, region, and run ID; never run deletion commands broadly across all resources with a shared tag.
 
-Một số API inventory có độ trễ nhất quán hoặc cập nhật trạng thái bất đồng bộ. Nếu vừa destroy xong mà resource vẫn xuất hiện trong truy vấn, kiểm tra trạng thái dịch vụ và thử lại theo khoảng thời gian có giới hạn. Phân biệt resource đã ở trạng thái deleting với resource vẫn active; không kết luận cleanup thất bại chỉ từ một kết quả tức thời.
+Some inventory APIs exhibit eventual consistency or asynchronous state transitions. If a resource still appears right after destroy, inspect the service state and retry within a bounded window. Distinguish resources already in `deleting` state from resources still `active`; do not declare cleanup failed from a single instantaneous query.
 
-## Đối chiếu Terraform state với tài nguyên thực tế
+## Cross-Checking Terraform State Against Real Resources
 
-Terraform state giúp biết những địa chỉ mà một state đang quản lý:
+Terraform state reveals the addresses managed by a given state:
 
 ```bash
 terraform workspace show
 terraform state list
 ```
 
-Với resource còn trong state, có thể đọc thuộc tính bằng `terraform state show`. Tuy nhiên, state list rỗng không có nghĩa account cloud không còn tài nguyên kiểm thử. Test framework có thể đã dọn hoặc xóa state tạm trong khi một resource bị bỏ sót vẫn còn trên nền tảng; resource tạo thủ công hoặc bởi provider phụ trợ cũng có thể không nằm trong state đó.
+For resources still in state, inspect attributes with `terraform state show`. However, an empty state list does not mean the cloud account contains zero test resources. The test framework may have cleared or deleted temporary state while an orphaned resource remains on the platform; resources created manually or by auxiliary providers may also sit outside that state.
 
-Normal plan và refresh-only plan chỉ refresh các resource mà state hiện tại đã biết. Chúng không tự động quét toàn bộ account để tìm remote object không có binding. Do đó, cần kết hợp:
+Normal plans and refresh-only plans refresh only resources known to the current state. They do not scan an entire account for unbound remote objects. Therefore, combine:
 
-- **State inspection** để tìm binding còn tồn tại trong state.
-- **Cloud inventory** để tìm remote object mang tag hoặc tên của test run.
-- **Test logs/outputs** để đối chiếu ID/ARN đã tạo.
-- **Cleanup diagnostics** để biết resource nào destroy thất bại và vì sao.
+- **State inspection** to locate bindings still present in state.
+- **Cloud inventory** to locate remote objects bearing the test run's tag or name.
+- **Test logs/outputs** to cross-reference created IDs/ARNs.
+- **Cleanup diagnostics** to learn which resources failed to destroy and why.
 
-Nếu test dùng `-no-cleanup`, cần lưu lại trạng thái và thông tin định danh đủ để chạy cleanup sau đó. Nếu state tạm không còn sẵn, không thể dùng `terraform state list` từ root configuration khác để suy ra những tài nguyên đã tạo. Dùng inventory và ID đã ghi nhận để xác định đối tượng trước khi chọn cách dọn.
+If a test used `-no-cleanup`, preserve the state and identifying information needed to run cleanup afterward. If temporary state is no longer available, you cannot use `terraform state list` from a different root configuration to infer created resources. Use inventory and logged IDs to pinpoint objects before choosing how to clean them up.
 
-## Phân loại tài nguyên còn sót
+## Classifying Leftover Resources
 
-Không phải mọi tài nguyên xuất hiện sau test đều là orphan cần xóa. Phân loại trước khi hành động:
+Not every resource found after testing is an orphan that should be deleted immediately. Classify before acting:
 
-| Loại | Dấu hiệu | Cách xử lý |
+| Category | Indicator | Action |
 |---|---|---|
-| Cleanup thất bại | Log destroy báo lỗi; resource vẫn active | Xác định lỗi quyền, dependency, retention hoặc API rồi cleanup lại |
-| Đang xóa | API trả trạng thái `deleting` hoặc tương đương | Chờ trong thời hạn quy định và xác minh lại |
-| Giữ lại có chủ đích | Có retention policy, snapshot hoặc artifact phục vụ điều tra | Đối chiếu ticket/policy và ghi nhận owner, thời hạn giữ |
-| Resource không được quản lý | Có tag/name của test run nhưng không còn trong state | Xác minh ID/ARN, owner và nguồn tạo trước khi dọn |
-| Resource thuộc test run khác | Tag `TestRun` hoặc owner khác | Không xóa; chuyển kết quả cho đúng pipeline/owner |
-| False positive | API inventory trả dữ liệu cũ hoặc resource đã được tái sử dụng hợp lệ | Xác minh trạng thái hiện tại và lịch sử trước khi đóng cảnh báo |
+| Cleanup failure | Destroy log reports error; resource remains active | Identify permission, dependency, retention, or API error and re-run cleanup |
+| Deleting | API returns `deleting` or equivalent state | Wait within defined window and re-verify |
+| Retained intentionally | Retention policy, snapshot, or artifact kept for investigation | Verify ticket/policy and record owner and expiration date |
+| Unmanaged resource | Carries test run tag/name but absent from state | Verify ID/ARN, owner, and creation source before cleanup |
+| Belongs to another run | Different `TestRun` tag or owner | Do not delete; route alert to the matching pipeline/owner |
+| False positive | Inventory API returned stale data or resource was legitimately reused | Verify current status and history before closing alert |
 
-Chỉ cleanup khi có đủ bằng chứng tài nguyên thuộc đúng test run và không có yêu cầu giữ lại. Tag là tín hiệu nhận diện, không phải quyền tự động xóa. Một tag có thể bị gắn sai hoặc tồn tại trên tài nguyên dùng chung.
+Clean up only when you have sufficient evidence the resource belongs to the right test run and has no retention requirement. Tags are identification signals, not automatic authorization to delete. A tag can be misapplied or exist on a shared resource.
 
-## Dọn tài nguyên còn sót an toàn
+## Cleaning Up Leftover Resources Safely
 
-Ưu tiên dọn bằng state và cấu hình đã tạo ra tài nguyên. Nếu state của test còn tồn tại, xác nhận backend/workspace, xem `terraform state list`, kiểm tra các resource cần xóa rồi dùng quy trình destroy trên đúng state cô lập. Không chạy `terraform destroy` từ root module production hoặc từ một state khác chỉ vì tên resource giống nhau.
+Prefer cleaning up using the state and configuration that created the resource. If test state still exists, confirm the backend/workspace, inspect `terraform state list`, review resources slated for deletion, and run destroy on that exact isolated state. Never run `terraform destroy` from a production root module or another state merely because resource names match.
 
-Nếu state tạm không còn, có thể cần một root configuration cleanup riêng hoặc công cụ/API của nhà cung cấp cloud. Trước khi xóa, xác minh chính xác ID/ARN, account, region, dependency và dữ liệu cần giữ. Với resource chưa được Terraform quản lý, có thể nhập nó vào một state cleanup tạm theo quy trình ownership phù hợp rồi destroy; chỉ làm khi đã xác nhận không có hệ thống khác đang quản lý cùng đối tượng.
+If temporary state is gone, you may need a dedicated cleanup configuration or cloud provider CLI/API. Before deleting, verify exact ID/ARN, account, region, dependencies, and data retention. For unmanaged resources, you can import them into a temporary cleanup state per ownership procedures and destroy; do so only after confirming no other system manages those objects.
 
-Không dùng một lệnh xóa rộng theo tag `Environment=test` hoặc `ManagedBy=terraform-test` nếu chưa lọc theo `TestRun` và kiểm tra từng đối tượng. Pipeline chạy đồng thời có thể đang dùng tài nguyên có cùng tag chung.
+Never run a broad delete filtered only by `Environment=test` or `ManagedBy=terraform-test` without filtering by `TestRun` and inspecting individual targets. Concurrent pipelines may be using resources sharing those generic tags.
 
-### Thứ tự dependency khi cleanup
+### Dependency Order During Cleanup
 
-Các resource phụ thuộc thường cần được xóa theo thứ tự ngược với thứ tự tạo. Ví dụ, xóa instance và load balancer trước, sau đó security group/subnet, cuối cùng mới xóa VPC. Terraform graph xử lý thứ tự khi destroy các resource cùng state; nếu cleanup thủ công hoặc chia nhiều state, nhóm phải xác định thứ tự đó trong runbook.
+Dependent resources typically need deletion in reverse creation order. For instance, delete instances and load balancers first, then security groups/subnets, and finally the VPC. Terraform's dependency graph handles ordering when destroying resources in the same state; for manual cleanup or multi-state setups, teams must document that ordering in runbooks.
 
-### Những resource có retention hoặc deletion protection
+### Resources with Retention or Deletion Protection
 
-Một số resource không thể xóa ngay:
+Some resources cannot be deleted immediately:
 
-- S3 bucket phải rỗng; bucket versioning có thể còn object version và delete marker.
-- Database có thể bật deletion protection hoặc yêu cầu final snapshot.
-- Load balancer có thể bật thuộc tính deletion protection.
-- Log group hoặc snapshot có thể có retention policy.
-- Tài nguyên dùng chung có thể được cố ý giữ lại sau test.
+- S3 buckets must be empty; versioned buckets may retain object versions and delete markers.
+- Databases may have deletion protection enabled or require a final snapshot.
+- Load balancers may have deletion protection enabled.
+- Log groups or snapshots may carry retention policies.
+- Shared resources may be intentionally kept after tests.
 
-Đừng vô hiệu hóa retention hoặc deletion protection chỉ để làm pipeline xanh. Xác định chính sách test: resource nào được phép xóa, resource nào phải tạo snapshot, và artifact nào được giữ trong thời hạn cụ thể. Ghi nhận owner và thời điểm hết hạn cho tài nguyên được giữ lại.
+Never disable retention or deletion protection just to turn a pipeline green. Define test policies clearly: which resources may be deleted, which require snapshots, and which artifacts are kept for a fixed period. Record an owner and expiration timestamp for retained resources.
 
-## Thiết kế cleanup ngay từ lúc viết test
+## Designing Cleanup When Writing Tests
 
-Cleanup dễ xác minh hơn nếu được thiết kế cùng test, thay vì bổ sung sau khi đã có orphan.
+Cleanup is easier to verify when built alongside the test rather than bolted on after orphans accumulate.
 
-### Dùng phạm vi cô lập
+### Use Isolated Scopes
 
-Chạy test trong account/project hoặc subscription dành cho thử nghiệm nếu có thể. Dùng backend/state riêng, credential tối thiểu và quota giới hạn. Không chạy test tạo/xóa tài nguyên trên state production.
+Run tests in a dedicated test account/project or subscription whenever possible. Use separate backends/states, least-privilege credentials, and bounded quotas. Never run resource-creating/deleting tests against production state.
 
-### Dùng naming và tagging nhất quán
+### Use Consistent Naming and Tagging
 
-Gắn `ManagedBy`, `TestRun`, `Environment` và owner vào resource hỗ trợ tag. Với tài nguyên không hỗ trợ tag, ghi ID/ARN hoặc đặt tên theo prefix có thể truy vấn. Không đưa secret vào tag vì tag có thể xuất hiện trong log và inventory API.
+Attach `ManagedBy`, `TestRun`, `Environment`, and owner tags to taggable resources. For untaggable resources, record IDs/ARNs or use queryable name prefixes. Never place secrets in tags because tags appear in logs and inventory APIs.
 
-### Đặt timeout và chính sách retention
+### Set Timeouts and Retention Policies
 
-Xác định thời gian tối đa cho test và cleanup. Resource giữ lại để debug phải có người chịu trách nhiệm và thời hạn hết hạn. Tránh giữ vô thời hạn chỉ vì một lần test thất bại.
+Define maximum durations for tests and cleanup. Resources retained for debugging must have an assigned owner and expiration deadline. Avoid keeping resources indefinitely just because one test run failed.
 
-### Tách cleanup khỏi assertion chức năng
+### Separate Cleanup from Functional Assertions
 
-Giữ kết quả test assertion và cleanup verification riêng. Nếu assertion thất bại nhưng cleanup thành công, báo lỗi chức năng. Nếu assertion thành công nhưng cleanup thất bại, báo lỗi vận hành và không đánh dấu pipeline hoàn tất.
+Keep test assertion outcomes and cleanup verification separate. If assertions fail yet cleanup succeeds, report a functional failure. If assertions pass yet cleanup fails, report an operational failure and do not mark the pipeline complete.
 
-## Tích hợp kiểm tra cleanup trong CI/CD
+## Integrating Cleanup Verification into CI/CD
 
-Một pipeline có thể triển khai theo trình tự:
+A pipeline can follow this sequence:
 
 ```mermaid
 flowchart TD
@@ -239,67 +239,67 @@ flowchart TD
   I --> J[Record final result]
 ```
 
-Các bước CI nên:
+CI steps should:
 
-1. Tạo run ID duy nhất và truyền vào Terraform variables.
-2. Chạy `terraform test` với cleanup mặc định; chỉ dùng `-no-cleanup` trong job debug có kiểm soát.
-3. Thu thập log, test result và thông tin ID/ARN của resource.
-4. Truy vấn inventory theo `TestRun` trong đúng account và region.
-5. So sánh với danh sách resource được phép giữ lại.
-6. Nếu còn tài nguyên ngoài dự kiến, xác định owner và nguyên nhân trước khi cleanup.
-7. Truy vấn lại sau cleanup để xác nhận resource đã biến mất hoặc chuyển sang trạng thái retention đã được phê duyệt.
-8. Lưu kết quả cleanup, thời gian xử lý và các resource được giữ lại vào artifact/log được bảo vệ.
+1. Generate a unique run ID and pass it into Terraform variables.
+2. Run `terraform test` with default cleanup; reserve `-no-cleanup` for controlled debug jobs.
+3. Collect logs, test results, and resource IDs/ARNs.
+4. Query inventory by `TestRun` in the right account and region.
+5. Compare against the list of resources permitted to remain.
+6. If unexpected resources exist, verify owner and cause before cleaning up.
+7. Re-query inventory after cleanup to confirm resources are gone or in approved retention states.
+8. Save cleanup results, duration, and retained resources in protected artifacts/logs.
 
-Job cleanup cần có quyền tối thiểu đủ để đọc inventory và xóa đúng loại tài nguyên của test. Không cấp quyền xóa toàn bộ account chỉ để đơn giản hóa cleanup. Nếu cần quyền cao hơn để xử lý một resource đặc biệt, tách bước đó thành quy trình có phê duyệt.
+Cleanup jobs need least-privilege permissions to read inventory and delete only the test's resource types. Never grant account-wide delete permissions just to simplify cleanup. If elevated permissions are required for a special resource, isolate that step behind an approval workflow.
 
-## Theo dõi chi phí và tài nguyên tồn đọng
+## Tracking Costs and Lingering Resources
 
-Tài nguyên còn sót có thể phát sinh chi phí ngay cả khi test job đã kết thúc. Một quy trình trưởng thành nên theo dõi:
+Leftover resources keep incurring charges long after the test job finishes. A mature workflow tracks:
 
-- Số lượng resource còn tồn tại sau mỗi test run.
-- Số lần cleanup thất bại theo resource type.
-- Thời gian từ khi test kết thúc đến khi tài nguyên được xác nhận đã xóa.
-- Chi phí ước tính hoặc nhóm dịch vụ có chi phí cao.
-- Số resource được giữ lại có chủ đích và ngày hết hạn.
-- Tỷ lệ false positive từ inventory API.
+- Number of resources remaining after each test run.
+- Cleanup failure counts by resource type.
+- Time from test completion until resources are confirmed deleted.
+- Estimated cost or high-cost service groups.
+- Number of intentionally retained resources and their expiration dates.
+- False positive rate from inventory APIs.
 
-Có thể đặt ngưỡng cảnh báo khi tài nguyên thử nghiệm tồn tại quá thời hạn. Với môi trường nhiều nhóm, báo cáo cần chứa owner và TestRun để người nhận biết ai chịu trách nhiệm. Không tự động xóa tài nguyên chỉ vì đã quá hạn nếu chưa xác minh owner, retention và tác động của việc xóa.
+Set alert thresholds when test resources outlive their allowed TTL. In multi-team environments, reports must include owner and `TestRun` so recipients know who is responsible. Never auto-delete resources solely for exceeding TTL without verifying owner, retention, and deletion impact.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-**Cho rằng `terraform test` luôn dọn sạch mọi thứ.** Test framework cố gắng destroy tài nguyên thuộc test state, nhưng destroy có thể thất bại hoặc tác dụng phụ ngoài state không được quản lý. Đọc cleanup diagnostics và kiểm tra inventory.
+**Assuming `terraform test` always cleans up everything.** The test framework attempts to destroy resources in test state, yet destroy can fail and out-of-state side effects are unmanaged. Read cleanup diagnostics and inspect inventory.
 
-**Dùng `-no-cleanup` trong pipeline thông thường.** Tùy chọn này cố ý giữ tài nguyên. Chỉ dùng cho điều tra và phải ghi nhận run ID, owner, ID/ARN cùng thời hạn cleanup.
+**Using `-no-cleanup` in routine pipelines.** This flag intentionally retains resources. Reserve it for investigations and record run ID, owner, IDs/ARNs, and a cleanup deadline.
 
-**Dựa vào `terraform state list` để tìm mọi tài nguyên còn sót.** State chỉ liệt kê binding đã biết; resource ngoài state cần được tìm qua inventory của nền tảng hoặc ID từ log.
+**Relying on `terraform state list` to find every leftover resource.** State lists only known bindings; out-of-state resources must be found via platform inventory or IDs from logs.
 
-**Dùng tag chung để xóa toàn bộ tài nguyên test.** Có thể xóa nhầm tài nguyên của pipeline khác hoặc tài nguyên dùng chung. Lọc theo run ID và xác minh từng đối tượng.
+**Using generic tags to wipe all test resources.** This can delete resources belonging to other pipelines or shared fixtures. Filter by run ID and verify each target.
 
-**Coi resource đang deleting là orphan.** API có thể cập nhật chậm. Kiểm tra trạng thái dịch vụ và thử lại trong khoảng thời gian giới hạn.
+**Treating `deleting` resources as orphans.** APIs may update slowly. Check service status and retry within a bounded window.
 
-**Bỏ qua bucket không rỗng hoặc deletion protection.** Cleanup cần xử lý object version, snapshot, retention và protection theo chính sách; không tắt bảo vệ tùy tiện.
+**Ignoring non-empty buckets or deletion protection.** Cleanup must handle object versions, snapshots, retention, and protection per policy rather than disabling safeguards casually.
 
-**Chỉ kiểm tra cleanup khi test PASS.** Test FAIL vẫn có thể đã tạo một phần tài nguyên. Cleanup verification phải chạy sau mọi kết quả, kể cả khi assertion hoặc apply thất bại.
+**Checking cleanup only when tests PASS.** A failing test can still leave partially created resources. Cleanup verification must run after every outcome, including failed assertions or applies.
 
-**Dùng state production để dọn tài nguyên test.** Điều này có thể ảnh hưởng tài nguyên thật. Luôn xác minh state, backend, workspace, account và region trước thao tác phá hủy.
+**Using production state to clean up test resources.** This risks impacting live resources. Always verify state, backend, workspace, account, and region before destructive actions.
 
-## Checklist xác minh cleanup
+## Cleanup Verification Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass criteria |
 |---|---|
-| Run identity | Mỗi lần test có mã nhận diện duy nhất |
-| Expected inventory | Đã biết resource type, ID/ARN hoặc quy tắc tag/name |
-| Test result | Assertion result được ghi nhận riêng với cleanup result |
-| Terraform cleanup | Log xác nhận destroy đã chạy hoặc ghi rõ lý do không chạy |
-| Inventory check | Truy vấn đúng account, region và TestRun sau khi test kết thúc |
-| State check | Đã đối chiếu state nếu state test còn sẵn; không coi state rỗng là bằng chứng duy nhất |
-| Leftover classification | Phân biệt resource active, đang xóa, retention và false positive |
-| Safe deletion | Đã xác minh owner, ID/ARN, dependency và dữ liệu trước khi xóa |
-| Retention | Resource được giữ lại có lý do, owner và thời hạn |
-| Recheck | Inventory được truy vấn lại sau cleanup bổ sung |
-| CI result | Job chỉ hoàn tất khi cleanup đạt hoặc ngoại lệ đã được phê duyệt |
-| Audit/cost | Có log, thời gian cleanup và số resource còn tồn tại |
+| Run identity | Each test run has a unique identifier |
+| Expected inventory | Resource types, IDs/ARNs, or tag/name rules are known |
+| Test result | Assertion result recorded separately from cleanup result |
+| Terraform cleanup | Logs confirm destroy ran or document why it did not |
+| Inventory check | Queried right account, region, and `TestRun` after test completion |
+| State check | State inspected if test state remains; empty state is not sole proof |
+| Leftover classification | Distinguished active, deleting, retained, and false-positive resources |
+| Safe deletion | Verified owner, ID/ARN, dependencies, and data before deleting |
+| Retention | Retained resources have justification, owner, and expiration |
+| Recheck | Inventory re-queried after supplemental cleanup |
+| CI result | Job completes only when cleanup passes or an exception is approved |
+| Audit/cost | Logs, cleanup duration, and leftover counts recorded |
 
-## Kết luận
+## Conclusion
 
-Kiểm tra cleanup cần xác minh cả kết quả test lẫn trạng thái tài nguyên sau khi test kết thúc. Terraform test cố gắng hủy các resource được tạo bởi run có apply, nhưng cleanup có thể thất bại và `-no-cleanup` cố ý giữ lại tài nguyên. Hãy gắn mã duy nhất cho từng lần chạy, lập inventory kỳ vọng, đọc cleanup diagnostics, đối chiếu state với inventory cloud và phân loại resource còn lại trước khi xóa. Dọn theo đúng state hoặc ID/ARN đã xác minh, tôn trọng dependency và retention, rồi truy vấn lại để xác nhận. Khi cleanup verification được tích hợp vào CI/CD, nhóm có thể phát hiện tài nguyên kiểm thử còn sót, kiểm soát chi phí và tránh xóa nhầm hạ tầng dùng chung hoặc production.
+Cleanup verification checks both test outcomes and post-test resource state. Terraform test attempts to destroy resources created by apply runs, yet cleanup can fail and `-no-cleanup` intentionally keeps resources. Assign a unique ID to every run, build an expected inventory, inspect cleanup diagnostics, cross-check state with cloud inventory, and classify remaining resources before deleting. Clean up using the exact verified state or IDs/ARNs, respect dependencies and retention policies, and re-query to confirm. Integrating cleanup verification into CI/CD lets teams catch leftover test resources, control costs, and avoid accidentally deleting shared or production infrastructure.

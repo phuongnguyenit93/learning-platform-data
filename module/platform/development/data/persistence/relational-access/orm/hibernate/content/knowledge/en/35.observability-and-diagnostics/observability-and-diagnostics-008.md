@@ -1,8 +1,8 @@
-# Phát hiện flush ngoài dự kiến, truy vấn trong vòng lặp và tải trì hoãn
+# Detecting Unexpected Flushes, Queries in Loops, and Lazy Loading
 
-## 1. Vì sao một endpoint chỉ đọc dữ liệu lại có thể chạy rất nhiều SQL?
+## 1. Why Can a Read-Only Endpoint Execute So Much SQL?
 
-Một endpoint trả danh sách đơn hàng thường trông rất đơn giản:
+An endpoint returning a list of orders often looks deceptively simple:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -22,48 +22,48 @@ public List<OrderSummary> listOrders() {
 }
 ~~~
 
-Developer có thể tưởng một truy vấn `select o from PurchaseOrder` sẽ tạo ra một lượt đọc. Nhưng với các association được tải trì hoãn, Hibernate có thể thực thi:
+A developer might expect `select o from PurchaseOrder` to perform a single read. Yet with lazily loaded associations, Hibernate may execute:
 
 ~~~sql
 SELECT ... FROM purchase_orders ORDER BY id;
 
--- Khi vòng lặp đọc o.getCustomer().getName():
+-- When the loop reads o.getCustomer().getName():
 SELECT ... FROM customers WHERE id = ?;
 SELECT ... FROM customers WHERE id = ?;
 ...
 
--- Khi vòng lặp đọc o.getItems().size():
+-- When the loop reads o.getItems().size():
 SELECT ... FROM order_items WHERE order_id = ?;
 SELECT ... FROM order_items WHERE order_id = ?;
 ...
 ~~~
 
-Một endpoint khác có thể làm tình huống khó hiểu hơn: code vừa thay managed entity rồi chạy một query đếm số đơn hàng; Hibernate tự `flush` các thay đổi đang chờ trước query đó. SQL UPDATE xuất hiện “ở giữa hàm đọc”, không phải ở cuối transaction như developer dự đoán.
+Another endpoint can look even more puzzling: code mutates a managed entity and then runs a query counting orders; Hibernate automatically `flush`es pending changes before that query. An SQL UPDATE appears "in the middle of a read function," rather than at the end of the transaction as expected.
 
-Ba triệu chứng cần phân biệt:
+Three distinct symptoms must be separated:
 
-1. **Flush ngoài dự kiến:** SQL INSERT/UPDATE/DELETE được phát ở thời điểm không mong đợi vì dirty checking, auto-flush, explicit flush hoặc transaction boundary.
-2. **Truy vấn trong vòng lặp / N+1:** số SELECT tăng theo số entity/row được duyệt thay vì theo số truy vấn được thiết kế.
-3. **Tải trì hoãn (lazy loading):** truy cập một proxy hoặc collection khiến Hibernate truy vấn DB về sau, hoặc ném `LazyInitializationException` khi context đã đóng.
+1. **Unexpected flushes:** SQL INSERT/UPDATE/DELETE statements emitted at unexpected points due to dirty checking, auto-flush, explicit flush, or transaction boundaries.
+2. **Queries in loops / N+1:** SELECT count scales with the number of iterated entities/rows rather than the number of designed queries.
+3. **Lazy loading:** accessing a proxy or collection forces Hibernate to query the DB later, or throws `LazyInitializationException` once the context closes.
 
-Ba vấn đề có thể cùng xảy ra, nhưng cách đo và cách chữa **không giống nhau**. Bài học thuộc chương **Quan sát và chẩn đoán** trong module *Data Persistence Relational Access ORM Hibernate* và tập trung vào phương pháp từ triệu chứng đến bằng chứng.
+All three can co-occur, yet how you measure and fix them **differs**. This lesson belongs to the **Observability and Diagnostics** chapter in the *Data Persistence Relational Access ORM Hibernate* module and focuses on moving systematically from symptom to evidence.
 
-### 1.1. Mục tiêu
+### 1.1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Biết flush khác commit, dirty checking và JDBC batch.
-- Phân biệt auto-flush trước query với flush ở cuối transaction.
-- Quan sát SQL, bound parameters, flushes, entity loads, collection fetches, query counts và thời gian DB theo đúng phạm vi.
-- Tìm điểm gọi gây N+1 ngay cả khi SQL log không ghi rõ tên Java method.
-- Kiểm tra một association/proxy có được initialize chưa, tránh vô tình kích hoạt SQL khi debug/serialize.
-- Chọn fetch join, entity graph, DTO projection, batch fetching hoặc explicit query thay vì “đổi tất cả sang EAGER”.
-- Xử lý transaction scope, OSIV, `@Transactional(readOnly = true)`, pagination và hiệu năng.
-- Viết integration tests có ngưỡng query budget hoặc kiểm tra flush trong điều kiện có kiểm soát.
+- Distinguish flush from commit, dirty checking, and JDBC batching.
+- Separate auto-flush before a query from end-of-transaction flush.
+- Observe SQL, bound parameters, flushes, entity loads, collection fetches, query counts, and DB timings at the right scope.
+- Locate call sites causing N+1 even when SQL logs do not print Java method names.
+- Check whether an association/proxy is initialized without accidentally triggering SQL while debugging or serializing.
+- Choose fetch joins, entity graphs, DTO projections, batch fetching, or explicit queries instead of "changing everything to EAGER."
+- Handle transaction scope, OSIV, `@Transactional(readOnly = true)`, pagination, and performance.
+- Write integration tests enforcing query budgets or checking flushes under controlled conditions.
 
-## 2. Mô hình ví dụ: đơn hàng, khách hàng và dòng hàng
+## 2. Example Model: Orders, Customers, and Order Items
 
-Giả sử database có ba bảng:
+Suppose the database has three tables:
 
 ~~~sql
 CREATE TABLE customers (
@@ -90,7 +90,7 @@ CREATE TABLE order_items (
 );
 ~~~
 
-### 2.1. JPA entities minh họa
+### 2.1. Illustrative JPA Entities
 
 ~~~java
 import jakarta.persistence.*;
@@ -162,21 +162,21 @@ public class OrderItem {
 }
 ~~~
 
-Đây là các class rút gọn; trong dự án thật bổ sung constructor, validation, identifier generator, schema migration và business methods phù hợp. Điểm quan trọng của ví dụ:
+These are abbreviated classes; real projects add constructors, validation, identifier generators, schema migrations, and domain methods. Key points in this example:
 
-- Một `PurchaseOrder` có một `Customer`, quan hệ to-one được chỉ định `LAZY`.
-- Một `PurchaseOrder` có nhiều `OrderItem`, collection mặc định lazy và cũng được khai báo rõ.
-- `@Version` cho optimistic locking trong entity-level UPDATE.
-- `status` là state được Hibernate dirty-check khi entity còn managed.
+- Each `PurchaseOrder` has one `Customer`, explicitly mapped `LAZY`.
+- Each `PurchaseOrder` has many `OrderItem`s; collections default to lazy and are also declared explicitly.
+- `@Version` enables optimistic locking on entity-level UPDATEs.
+- `status` is dirty-checked by Hibernate while the entity remains managed.
 
-### 2.2. Dữ liệu để quan sát
+### 2.2. Data for Observation
 
-Giả sử có:
-- 30 PurchaseOrders.
-- 30 Customers khác nhau (mỗi order thuộc một customer).
-- 4 OrderItems mỗi order.
+Suppose we have:
+- 30 `PurchaseOrder`s.
+- 30 distinct `Customer`s (one customer per order).
+- 4 `OrderItem`s per order.
 
-Nếu code load 30 orders rồi đọc customer + items của từng order, một pattern thiếu fetch plan có thể sinh:
+If code loads 30 orders and reads both customer and items for each, a pattern lacking a fetch plan can generate:
 
 ~~~text
 1 SELECT orders
@@ -186,21 +186,21 @@ Nếu code load 30 orders rồi đọc customer + items của từng order, mộ
 61 SELECT statements
 ~~~
 
-**61 chỉ là mô hình minh họa**, không phải số Hibernate luôn phát. Identity map, second-level cache, batch fetching, association sharing, fetch mapping và query plan có thể làm số SELECT giảm hoặc đổi. Việc quan sát thực tế mới quyết định kết luận.
+**61 is only an illustrative model**, not a fixed number Hibernate always emits. Identity maps, second-level cache, batch fetching, shared associations, fetch mappings, and query plans can reduce or alter the SELECT count. Actual observation determines conclusions.
 
-### 2.3. Vì sao cần dataset có nhiều chủ thể khác nhau?
+### 2.3. Why Do Datasets Need Distinct Subjects?
 
-Nếu 30 orders cùng tham chiếu **một Customer**, persistence context có thể load Customer đó một lần và tái sử dụng cho 29 orders còn lại. Test kiểu này dễ bỏ sót N+1 to-one.
+If all 30 orders reference **one Customer**, the persistence context loads that Customer once and reuses it for the other 29 orders. Such a test easily misses to-one N+1.
 
-Muốn phát hiện N+1:
-- Dùng đủ nhiều distinct customer IDs.
-- Mỗi order có items cần truy cập.
-- Đảm bảo cache warm/cold scenario được mô tả.
-- Tách việc tạo fixture ra ngoài khoảng đang đo query count.
+To expose N+1:
+- Use enough distinct customer IDs.
+- Ensure every order has items that get accessed.
+- Specify cold vs warm cache scenarios clearly.
+- Separate fixture creation from query-count measurement.
 
-## 3. Nền tảng: persistence context, SQL timing và flush
+## 3. Foundations: Persistence Context, SQL Timing, and Flush
 
-### 3.1. Một setter không tương đương một UPDATE ngay lập tức
+### 3.1. A Setter Does Not Equal an Immediate UPDATE
 
 ~~~java
 @Transactional
@@ -210,14 +210,14 @@ public void changeStatus(Long id) {
 
     order.markProcessing();
 
-    // Không có gọi repository.update(...).
-    // Hibernate có thể chờ tới flush/commit mới gửi SQL.
+    // No repository.update(...) call.
+    // Hibernate may wait until flush/commit to send SQL.
 }
 ~~~
 
-`order` đang managed. Hibernate ghi nhận snapshot/state và khi flush sẽ xác định có cần một UPDATE hay không. Một lần gọi setter không nhất thiết tạo SQL ngay thời điểm setter chạy.
+`order` is managed. Hibernate tracks snapshots/state and decides at flush whether an UPDATE is needed. Calling a setter does not necessarily generate SQL at the exact moment the setter runs.
 
-### 3.2. Flush đưa SQL đang chờ xuống transaction
+### 3.2. Flush Pushes Pending SQL to the Transaction
 
 ~~~text
 Java managed entity
@@ -236,30 +236,30 @@ JDBC SQL INSERT / UPDATE / DELETE
      v
 Database transaction
      |
-     +-- COMMIT: thay đổi được xác nhận
+     +-- COMMIT: changes confirmed
      |
-     +-- ROLLBACK: thay đổi SQL được hoàn tác
+     +-- ROLLBACK: SQL changes undone
 ~~~
 
-`flush()` **không phải `commit()`**. Khi `flush` trả về thành công, SQL có thể đã được thực thi nhưng transaction khác chưa nhìn thấy dữ liệu theo isolation semantics; rollback sau đó vẫn có thể hủy các thay đổi.
+`flush()` **is not `commit()`**. When `flush` returns, SQL may have executed, yet other transactions still cannot see uncommitted data under normal isolation; a subsequent rollback still discards the changes.
 
-### 3.3. Nhiều nguyên nhân dẫn tới flush
+### 3.3. Many Triggers Lead to Flush
 
-| Tình huống | Có thể kích hoạt flush? | Điểm cần chú ý |
+| Situation | Can trigger flush? | Key caveat |
 |---|---|---|
-| `entityManager.flush()` | Có, tường minh | Có thể flush **toàn bộ** pending changes trong context |
-| `repository.saveAndFlush(entity)` | Có, theo Spring Data contract | Không tương đương commit |
-| Transaction commit | Thường có khi flush mode cho phép | JPA provider xử lý pending DML |
-| HQL/JPQL SELECT khi có pending changes liên quan | Có thể, theo AUTO flush semantics | Query và pending DML liên quan cùng query spaces |
-| Native SQL qua EntityManager | Có thể, tùy API/provider version và synchronization | Không suy diễn từ HQL behavior |
-| Query không liên quan table đã sửa | Có thể không flush trong Hibernate AUTO | Phụ thuộc flush mode/query spaces |
-| `entityManager.clear()` | **Không tự flush** | Pending changes chưa flush có thể bị mất |
-| `entityManager.refresh(entity)` | Không nên coi là cách flush | Reload state và có thể ghi đè local changes |
-| Gọi `toString()` của một entity | Không phải flush trigger mặc định | Nhưng có thể kích hoạt **lazy SELECT** |
+| `entityManager.flush()` | Yes, explicitly | Flushes **all** pending changes in context |
+| `repository.saveAndFlush(entity)` | Yes, per Spring Data contract | Not equivalent to commit |
+| Transaction commit | Usually yes when flush mode permits | JPA provider handles pending DML |
+| HQL/JPQL SELECT with overlapping pending changes | Potentially, per `AUTO` flush semantics | Query and pending DML touch overlapping query spaces |
+| Native SQL via `EntityManager` | Possibly, depending on API/provider version and synchronization | Do not extrapolate from HQL behavior |
+| Query unrelated to modified tables | May skip flush under Hibernate `AUTO` | Depends on flush mode/query spaces |
+| `entityManager.clear()` | **Does not flush automatically** | Unflushed pending changes may be lost |
+| `entityManager.refresh(entity)` | Should not be used as a flush mechanism | Reloads state and may overwrite local changes |
+| Calling `toString()` on an entity | Not a default flush trigger | Can trigger **lazy SELECTs** |
 
-### 3.4. Auto-flush không phải bug
+### 3.4. Auto-Flush Is Not a Bug
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -282,9 +282,9 @@ public long countProcessingOrders(Long id) {
 }
 ~~~
 
-Trong `FlushModeType.AUTO`, Hibernate/JPA cần bảo đảm query nhìn thấy pending changes theo contract và có thể gửi UPDATE trước khi thực thi SELECT COUNT.
+In `FlushModeType.AUTO`, Hibernate/JPA must ensure queries see pending changes per contract and may send UPDATE before executing `SELECT COUNT`.
 
-Log có thể xuất hiện:
+Logs may show:
 
 ~~~text
 SELECT ... FROM purchase_orders WHERE id=?
@@ -292,52 +292,52 @@ UPDATE purchase_orders SET status=?, version=? WHERE id=? AND version=?
 SELECT COUNT(...) FROM purchase_orders WHERE status='PROCESSING'
 ~~~
 
-Developer tưởng “method chỉ query count rồi commit” nhưng update xảy ra trước count vì **auto-flush có chủ đích để query nhất quán**.
+A developer might think "the method just queries count and commits," yet the update fires before the count because **auto-flush intentionally keeps the query consistent**.
 
-### 3.5. Khi query không liên quan, Hibernate có thể hoãn flush
+### 3.5. When Queries Are Unrelated, Hibernate Can Defer Flush
 
-Nếu một managed `PurchaseOrder` được sửa nhưng ngay sau đó truy vấn bảng `customers` không phụ thuộc `purchase_orders`, Hibernate Session với `FlushMode.AUTO` có thể không cần flush trước query.
+If a managed `PurchaseOrder` is modified and code immediately queries `customers` (which does not depend on `purchase_orders`), a Hibernate Session in `FlushMode.AUTO` may skip flushing before that query.
 
-Tuy nhiên chi tiết còn phụ thuộc:
-- Hibernate vs `EntityManager` query API.
-- Query spaces và mapping nhiều bảng.
+Exact details still depend on:
+- Hibernate vs `EntityManager` query APIs.
+- Query spaces and multi-table mappings.
 - Transaction/flush mode.
-- Native SQL và query synchronization.
+- Native SQL and query synchronization.
 - Hibernate version/dialect.
 
-**Không xây quy tắc tuyệt đối “mọi SELECT đều flush” hoặc “SELECT không bao giờ flush”.** Quan sát actual SQL và query boundaries.
+**Never establish an absolute rule that "every SELECT flushes" or "SELECT never flushes."** Observe actual SQL and query boundaries.
 
-## 4. Flush modes: khi nào auto-flush được phép?
+## 4. Flush Modes: When Is Auto-Flush Permitted?
 
-### 4.1. JPA FlushModeType.AUTO và COMMIT
+### 4.1. JPA `FlushModeType.AUTO` and `COMMIT`
 
-JPA định nghĩa:
+JPA defines:
 
 ~~~java
 entityManager.setFlushMode(FlushModeType.AUTO);
 entityManager.setFlushMode(FlushModeType.COMMIT);
 ~~~
 
-- `AUTO`: provider phải làm cho những pending entity changes có khả năng ảnh hưởng query được phản ánh trong query results theo contract; thường bằng flush trước query.
-- `COMMIT`: flush được dời tới commit theo policy; hiệu ứng của pending changes lên query results trước commit có thể không được bảo đảm như AUTO.
+- `AUTO`: provider must ensure pending entity changes potentially affecting a query are reflected in query results per contract, usually by flushing before the query.
+- `COMMIT`: flush is deferred until commit per policy; visibility of pending changes in queries prior to commit is not guaranteed as in `AUTO`.
 
-Không đổi sang COMMIT chỉ để “ẩn” auto-flush khi query cần nhìn thay đổi vừa thực hiện.
+Never switch to `COMMIT` merely to "hide" auto-flush when queries need to see recent changes.
 
-### 4.2. Hibernate flush modes
+### 4.2. Hibernate Flush Modes
 
-Hibernate có flush modes riêng (tên API đúng tùy version), thường gặp:
+Hibernate has its own flush modes (exact API names vary by version), commonly:
 
-| Hibernate flush mode | Ý tưởng | Cảnh báo |
+| Hibernate flush mode | Concept | Warning |
 |---|---|---|
-| `AUTO` | Flush khi cần, nhất là trước query liên quan và transaction completion | Mặc định thường dùng |
-| `COMMIT` | Cố gắng dời flush tới transaction commit | Query trước commit có thể không thấy pending state như mong đợi |
-| `ALWAYS` | Flush trước queries nhiều hơn | Dễ tạo overhead nếu ứng dụng query trong vòng lặp |
-| `MANUAL` | Chỉ flush khi được yêu cầu tường minh theo contract | Dễ mất pending updates nếu quên flush |
-| `PERSISTENCE_CONTEXT` hoặc mode/version-specific khác | Xem Javadoc của Hibernate version đang dùng | Không đoán enum giữa phiên bản |
+| `AUTO` | Flushes when needed, especially before overlapping queries and transaction completion | Common default |
+| `COMMIT` | Attempts to defer flush until transaction commit | Queries before commit may miss pending state |
+| `ALWAYS` | Flushes before more queries | Easily causes overhead in query loops |
+| `MANUAL` | Flushes only when explicitly requested per contract | Easy to lose pending updates if flush is forgotten |
+| `PERSISTENCE_CONTEXT` or version-specific modes | Consult Javadoc for your Hibernate version | Do not guess enums across versions |
 
-Ở Hibernate 6.x phổ biến có `ALWAYS`, `AUTO`, `COMMIT` và `MANUAL`; dùng Javadoc đúng dependency.
+In Hibernate 6.x, `ALWAYS`, `AUTO`, `COMMIT`, and `MANUAL` are standard; check the Javadoc for your dependency.
 
-Ví dụ chỉ khi hiểu rõ:
+Example only when well understood:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -345,33 +345,33 @@ FlushMode previous = session.getHibernateFlushMode();
 
 try {
     session.setHibernateFlushMode(FlushMode.MANUAL);
-    // Những query/operations có chủ đích...
-    session.flush(); // Chỉ khi cần và đảm bảo transaction.
+    // Intentional queries/operations...
+    session.flush(); // Only when needed and transaction-safe.
 } finally {
     session.setHibernateFlushMode(previous);
 }
 ~~~
 
-**Đổi flush mode trên Session hiện hành có thể ảnh hưởng code khác** dùng cùng persistence context trong transaction. Restore trong `finally` không thay thế thiết kế transaction đúng; một exception trước flush vẫn có thể khiến pending writes không được gửi.
+**Changing the flush mode on the current Session can affect other code** sharing the persistence context in that transaction. Restoring in `finally` does not substitute for proper transaction design; an exception before flush can still leave pending writes unsent.
 
-### 4.3. @Transactional(readOnly = true)
+### 4.3. `@Transactional(readOnly = true)`
 
-Trong Spring + Hibernate, `@Transactional(readOnly = true)` thường được dùng cho read use cases và có thể ảnh hưởng flush mode/default read-only handling tùy Spring/Hibernate version:
+In Spring + Hibernate, `@Transactional(readOnly = true)` marks read use cases and can influence flush mode and read-only optimizations depending on Spring/Hibernate version:
 
 ~~~java
 @Transactional(readOnly = true)
 public List<OrderSummary> listOrders() {
-    // Read operations, DTO projection...
+    // Read operations, DTO projections...
 }
 ~~~
 
-Đừng nghĩ annotation này là một database-level security rule luôn cấm DML. Nó là read-only transaction hint và integration optimization; DB/provider vẫn có khác biệt. Ngược lại, nếu code thực sự sửa entity trong readOnly transaction, không nên mặc định dirty checking/auto-flush sẽ phát UPDATE.
+Never assume this annotation is a database-level security rule forbidding all DML. It is a read-only transaction hint and integration optimization; DBs and providers behave differently. Conversely, if code mutates entities inside a read-only transaction, do not assume dirty checking/auto-flush will emit UPDATEs.
 
-**Tắt auto-flush để che log không phải giải quyết N+1.** N+1 chủ yếu là số lần tải association; flush chủ yếu là đồng bộ pending writes.
+**Disabling auto-flush to clean up logs does not solve N+1.** N+1 is primarily about association loading frequency; flush is about synchronizing pending writes.
 
-## 5. Phát hiện flush ngoài dự kiến: từ log tới nguyên nhân
+## 5. Detecting Unexpected Flushes: From Logs to Cause
 
-### 5.1. Ví dụ tình huống
+### 5.1. Example Scenario
 
 ~~~java
 @Transactional
@@ -393,17 +393,17 @@ public OrderSummary updateAndRead(Long id) {
 }
 ~~~
 
-Ba điểm cần quan sát:
+Three things to watch:
 
-1. `find` có thể thực hiện SELECT order.
-2. Query `count` có thể kích hoạt **auto-flush** UPDATE vì nó phụ thuộc bảng orders mà context có pending change.
-3. `order.getCustomer().getName()` có thể kích hoạt **lazy SELECT** nếu Customer chưa initialized.
+1. `find` may execute SELECT order.
+2. Query `count` may trigger **auto-flush** UPDATE because it touches `purchase_orders` while pending changes exist.
+3. `order.getCustomer().getName()` may trigger a **lazy SELECT** if Customer is uninitialized.
 
-Nhìn log thấy UPDATE trước COUNT rồi SELECT Customer không đủ để kết luận “Hibernate random SQL”. Phải gán mỗi statement vào một trong ba cơ chế.
+Seeing UPDATE before COUNT followed by SELECT Customer in logs is no reason to think "Hibernate emits random SQL." Attribute each statement to one of these three mechanisms.
 
-### 5.2. Vì sao flush nhiều lần gây vấn đề?
+### 5.2. Why Frequent Flushes Hurt
 
-Một loop:
+A loop:
 
 ~~~java
 @Transactional
@@ -411,14 +411,14 @@ public void updateMany(List<Long> orderIds) {
     for (Long id : orderIds) {
         PurchaseOrder o = entityManager.find(PurchaseOrder.class, id);
         o.markProcessing();
-        entityManager.flush();  // Flush mỗi iteration.
+        entityManager.flush();  // Flushes every iteration.
     }
 }
 ~~~
 
-Khi có 1.000 orders, code có thể tạo nhiều vòng flush/dirty checking và phá cơ hội gom UPDATE vào JDBC batches hiệu quả.
+Across 1,000 orders, this triggers 1,000 flush/dirty-checking cycles and breaks Hibernate's opportunity to batch UPDATEs into JDBC batches.
 
-Nó khác với:
+Compare with:
 
 ~~~java
 @Transactional
@@ -439,9 +439,9 @@ public void updateManyBetter(List<Long> orderIds) {
 }
 ~~~
 
-Ví dụ thứ hai dùng flush/clear theo chunk để giới hạn persistence context, nhưng **không bảo đảm hiệu quả tối ưu**: mỗi `find` vẫn có thể gây SELECT, `clear` detach mọi entity trong context, và transaction vẫn có thể dài. Nó chỉ minh họa khác biệt giữa flush mỗi row và flush có chủ đích theo khoảng.
+The second example flushes/clears in chunks to bound the persistence context, yet **does not guarantee optimal performance**: each `find` can still run a SELECT, `clear` detaches all context entities, and the transaction stays open. It merely contrasts flushing per row against intentional periodic flushing.
 
-### 5.3. Auto-flush do query trong loop
+### 5.3. Auto-Flush Triggered by Queries in Loops
 
 ~~~java
 @Transactional
@@ -450,7 +450,7 @@ public void processBad(List<Long> ids) {
         PurchaseOrder o = entityManager.find(PurchaseOrder.class, id);
         o.markProcessing();
 
-        // Truy vấn liên quan purchase_orders:
+        // Query touching purchase_orders:
         entityManager.createQuery(
             "select count(o) from PurchaseOrder o",
             Long.class
@@ -459,60 +459,60 @@ public void processBad(List<Long> ids) {
 }
 ~~~
 
-Ngoài `N` SELECT COUNT, flush có thể được kích hoạt lặp lại trước các query này. Đây là **hai vấn đề cộng hưởng**:
+Beyond `N` `SELECT COUNT`s, flush can trigger repeatedly before each query. That compounds **two issues**:
 
-- Query-in-loop: N lần `COUNT`.
-- Auto-flush: nhiều lần đồng bộ pending changes hơn dự kiến.
+- Query-in-loop: N `COUNT` calls.
+- Auto-flush: far more pending-change synchronizations than intended.
 
-Giải pháp không phải chỉ `setHibernateFlushMode(MANUAL)`; hãy xem **tại sao phải count trong từng iteration** và có thể chuyển sang aggregate query hoặc tính toán ngoài loop không.
+The fix is not just `setHibernateFlushMode(MANUAL)`; ask **why counting inside every iteration is happening** and move to an aggregate query or compute outside the loop.
 
-### 5.4. Queries và dirty checking có thể không phát UPDATE
+### 5.4. Queries and Dirty Checking Can Run Without Emitting UPDATEs
 
-Một lần auto-flush vẫn có thể tiêu tốn overhead để kiểm tra dirty entities nhưng không phát SQL nếu không có persistent changes. Ngược lại, SQL UPDATE có thể được phát dù developer không gọi `flush()` tường minh do query/commit boundary.
+An auto-flush check can still spend dirty-checking overhead without emitting SQL if nothing changed. Conversely, an SQL UPDATE can fire even without an explicit `flush()` due to query or commit boundaries.
 
-Vì vậy đo riêng:
-- Số lần flush và thời gian flush.
-- Số entity updates/inserts/deletes.
-- Số SQL statements và JDBC batches.
+Measure separately:
+- Flush count and flush duration.
+- Entity update/insert/delete counts.
+- SQL statement and JDBC batch counts.
 - Wall-clock latency.
-- Kích thước persistence context và memory pressure.
+- Persistence context size and memory pressure.
 
-Chỉ đếm UPDATE lines không đủ để suy ra toàn bộ flush overhead.
+Counting UPDATE log lines alone misses overall flush overhead.
 +
-## 6. Quan sát SQL bằng log đúng tầng
+## 6. Observing SQL via the Right Logging Layer
 
-### 6.1. Bật Hibernate SQL logger
+### 6.1. Enabling Hibernate SQL Loggers
 
-Trong Spring Boot/Hibernate 6.x:
+In Spring Boot / Hibernate 6.x:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-- `org.hibernate.SQL` ghi SQL statement template (thường có placeholders `?`).
-- `org.hibernate.orm.jdbc.bind` ghi chi tiết bind parameters ở Hibernate 6.x, tùy patch version và logging integration.
+- `org.hibernate.SQL` logs SQL statement templates (typically with `?` placeholders).
+- `org.hibernate.orm.jdbc.bind` logs bind parameter details in Hibernate 6.x, depending on patch version and logging integration.
 
-Khi debug query shape trong môi trường local/staging, có thể bổ sung:
+When debugging query shapes in local/staging environments, you can add:
 
 ~~~properties
 spring.jpa.properties.hibernate.format_sql=true
 ~~~
 
-Trong code cấu hình Hibernate thuần:
+In plain Hibernate config:
 
 ~~~properties
 hibernate.show_sql=false
 hibernate.format_sql=true
 ~~~
 
-Thường ưu tiên **logger** thay vì `show_sql=true` vì logger dễ cấu hình level, sink, correlation và không ghi thẳng console bằng đường riêng.
+Prefer the **logger** over `show_sql=true` because loggers cleanly support levels, sinks, correlation, and do not bypass directly to stdout.
 
-**Cẩn trọng:** bind logging có thể lộ email, token, địa chỉ, dữ liệu bệnh nhân hoặc bí mật trong WHERE/INSERT. Không bật TRACE bind values ở production nếu chưa có chính sách masking, access control và retention. Có thể chỉ bật SQL shape/slow-query metrics.
+**Caution:** bind logging can expose emails, tokens, addresses, patient records, or secrets in WHERE/INSERTs. Do not enable bind TRACE in production without masking, access controls, and retention policies. Consider enabling only SQL shapes and slow-query metrics.
 
-### 6.2. Đọc SQL log như một chuỗi sự kiện
+### 6.2. Reading SQL Logs as an Event Sequence
 
-Một request có thể tạo log:
+A request might log:
 
 ~~~text
 [request=abc] select ... from purchase_orders where id=?
@@ -521,73 +521,73 @@ Một request có thể tạo log:
 [request=abc] select ... from customers where id=?
 ~~~
 
-Có thể suy luận bước đầu:
-1. Entity được tìm.
-2. Một UPDATE xảy ra trước query COUNT → có thể là auto-flush.
-3. Customer được tải sau COUNT → có thể là lazy initialization.
+Initial deduction:
+1. Entity was fetched.
+2. An UPDATE occurred right before COUNT → likely auto-flush.
+3. Customer was loaded after COUNT → likely lazy initialization.
 
-Nhưng SQL logger **không ghi “đây là flush vì method X” một cách mặc định**. Cần kết hợp:
-- Correlation/request ID.
-- Method tracing hoặc instrumentation.
-- Hibernate statistics/session metrics.
+Still, SQL loggers **do not print "this flushed because of method X" by default**. Combine with:
+- Correlation/request IDs.
+- Method tracing or instrumentation.
+- Hibernate statistics / session metrics.
 - JDBC-level statement counts.
-- Application code path.
+- Application code paths.
 
-Không kết luận theo thứ tự log khi nhiều requests/threads cùng ghi và không có correlation.
+Never draw conclusions from log order when concurrent threads/requests interleave without correlation.
 
-### 6.3. Vì sao nhiều dòng SQL không đồng nghĩa nhiều network round trips?
+### 6.3. Why Many SQL Lines Do Not Mean Many Network Round-Trips
 
-Khi Hibernate dùng JDBC batching cho INSERT/UPDATE, SQL logger vẫn có thể ghi nhiều **logical SQL executions**. Driver có thể gom chúng thông qua `addBatch()/executeBatch()` hoặc rewrite statements.
+When Hibernate batches INSERT/UPDATEs via JDBC, the SQL logger can still log multiple **logical SQL executions**. The driver may group them via `addBatch()/executeBatch()` or rewrite statements.
 
-Để phân biệt:
-- Số entity actions.
-- Số JDBC prepared statements/execute calls.
-- Số `executeBatch`.
-- Số DB round trips/protocol messages nếu driver/database expose.
+Separate:
+- Entity action counts.
+- JDBC prepared statement/execute counts.
+- `executeBatch` counts.
+- DB round-trips/protocol messages when exposed by driver/DB.
 - End-to-end latency.
 
-Ngược lại, một SQL statement với JOIN phức tạp có thể trả hàng trăm nghìn rows và chậm hơn 10 SELECT được index tốt. **Query count là một chỉ báo, không phải mục tiêu tối ưu duy nhất.**
+Conversely, a single SQL statement with a complex JOIN can return hundreds of thousands of rows and run slower than 10 well-indexed SELECTs. **Query count is one indicator, never the sole optimization goal.**
 
-### 6.4. Hibernate slow query logging
+### 6.4. Hibernate Slow-Query Logging
 
-Hibernate cung cấp cấu hình/metrics slow query tùy phiên bản và logging integration. Ví dụ thường gặp trong Hibernate 6.x:
+Hibernate offers slow-query logging/metrics depending on version and logging integration. Common in Hibernate 6.x:
 
 ~~~properties
 hibernate.log_slow_query=100
 ~~~
 
-Giá trị được diễn giải là ngưỡng thời gian theo contract phiên bản (trong Hibernate 6.x thường là milliseconds). Phải kiểm tra Javadocs/config version dự án nếu dùng vào production.
+The value sets a time threshold per version contract (in Hibernate 6.x, typically milliseconds). Check project Javadocs/docs before production deployment.
 
-Slow SQL logging hữu ích để phát hiện một truy vấn nặng; nhưng **N+1 có thể gồm 100 truy vấn, mỗi truy vấn chỉ 2 ms**, nên không truy vấn nào vượt ngưỡng slow query dù request mất hơn 200 ms. Vì thế vẫn phải đếm statements.
+Slow SQL logging catches heavy individual queries; however, **N+1 of 100 queries at 2 ms each** makes a request >200 ms without triggering any single slow-query threshold. Count statements too.
 
-### 6.5. Tách log query và log DML
+### 6.5. Grouping Query Logs vs DML Logs
 
-Khi xem log, nhóm các SQL thành:
-- SELECT root entities.
-- SELECT associations.
+When reviewing logs, categorize SQL into:
+- Root entity SELECTs.
+- Association SELECTs.
 - Count/exists queries.
-- INSERT/UPDATE/DELETE do flush.
+- Flush-driven INSERT/UPDATE/DELETEs.
 - Bulk HQL/native DML.
-- SQL do schema/metadata/health checks.
-- Các câu JDBC từ thư viện khác.
+- Schema/metadata/health checks.
+- JDBC queries from other libraries.
 
-Một SQL SELECT lặp lại cùng shape với các bind IDs khác nhau là dấu hiệu N+1 mạnh hơn một SQL SELECT xuất hiện nhiều lần ở nhiều requests khác nhau.
+An SQL SELECT repeating the same shape with varying bound IDs is a far stronger N+1 signal than the same SELECT appearing across separate requests.
 
-## 7. Hibernate Statistics: đo flush, fetch, entity load và query cache
+## 7. Hibernate Statistics: Measuring Flushes, Fetches, Entity Loads, and Query Caches
 
-### 7.1. Bật statistics có chủ đích
+### 7.1. Enabling Statistics Intentionally
 
 ~~~properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ~~~
 
-Hoặc Hibernate configuration:
+Or in Hibernate config:
 
 ~~~properties
 hibernate.generate_statistics=true
 ~~~
 
-Hibernate `SessionFactory.getStatistics()` cho các counters tổng hợp liên quan entity/query/collection/flush/cache. Ví dụ:
+`SessionFactory.getStatistics()` exposes aggregate entity/query/collection/flush/cache counters. Example:
 
 ~~~java
 import org.hibernate.SessionFactory;
@@ -611,87 +611,89 @@ System.out.println("collectionFetches = " + collectionFetches);
 System.out.println("queryExecutions = " + queryExecutions);
 ~~~
 
-Ý nghĩa cần phân biệt:
+Meanings to distinguish:
 
-| Metric | Diễn giải hướng tới | Không phải |
+| Metric | Intended interpretation | What it is NOT |
 |---|---|---|
-| `getFlushCount()` | Số flush events được thống kê | Số SQL UPDATE |
-| `getEntityLoadCount()` | Số entity instances được load | Số SELECT network calls |
-| `getEntityFetchCount()` | Entity fetch events (thường liên quan fetch ngoài load ban đầu) | Số entity trong root result |
-| `getCollectionFetchCount()` | Collection fetch events | Số rows trong collections |
-| `getQueryExecutionCount()` | Query executions được Hibernate thống kê | Mọi SQL statement qua mọi JDBC clients |
-| `getPrepareStatementCount()` | Prepared statement count theo Hibernate statistics | Chính xác số network round trips |
-| `getSecondLevelCacheHitCount()` | Shared cache hit events | Bằng chứng DB không có query từ code khác |
+| `getFlushCount()` | Recorded flush events | SQL UPDATE count |
+| `getEntityLoadCount()` | Loaded entity instances | Network SELECT calls |
+| `getEntityFetchCount()` | Entity fetch events (typically secondary fetches beyond initial load) | Root result entity count |
+| `getCollectionFetchCount()` | Collection fetch events | Rows inside collections |
+| `getQueryExecutionCount()` | Query executions tracked by Hibernate statistics | All SQL across all JDBC clients |
+| `getPrepareStatementCount()` | Prepared statement count per Hibernate statistics | Exact network round-trips |
+| `getSecondLevelCacheHitCount()` | Shared cache hit events | Proof no other code queried DB |
 
-Mỗi counter theo Hibernate `Statistics` contract và có thể thay đổi chi tiết giữa versions. Đừng thiết kế assertion sai vì coi `entityLoads == SELECT count` hay `queryExecutions == tất cả JDBC SELECT`.
+Each counter follows Hibernate's `Statistics` contract and can vary slightly across versions. Avoid brittle test assertions equating `entityLoads == SELECT count` or `queryExecutions == total JDBC SELECTs`.
 
-### 7.2. Statistics thường gắn với SessionFactory, không riêng request
+### 7.2. Statistics Normally Scope to SessionFactory, Not Requests
 
-Một đoạn đo thiếu kiểm soát:
+An unguarded measurement:
 
 ~~~java
-long before = stats.getQueryExecutionCount();
+long before =
+    stats.getQueryExecutionCount();
 callEndpoint();
-long after = stats.getQueryExecutionCount();
+long after =
+    stats.getQueryExecutionCount();
 System.out.println(after - before);
 ~~~
 
-chỉ đáng tin khi **không có traffic khác** dùng cùng SessionFactory giữa hai lần đọc. Trong production đa luồng, counters tổng hợp có thể chứa hoạt động của requests khác.
+is trustworthy only when **no other traffic** touches the same `SessionFactory` between reads. In multi-threaded production, aggregate counters include concurrent requests.
 
-Với integration test chạy tuần tự, delta có thể hữu ích nếu:
-- Reset/clear counters trước đoạn test theo test isolation.
-- Tách setup fixtures khỏi đoạn đo.
-- Không chạy tests song song trên cùng SessionFactory.
-- Nêu rõ L2/query cache warm hay cold.
-- Không coi một số counter là số statements nếu provider không bảo đảm.
+In sequential integration tests, deltas work when:
+- Counters are reset/captured per test isolation.
+- Fixture setup is separated from the measured step.
+- Tests do not run concurrently against the same `SessionFactory`.
+- L2/query cache warm/cold state is explicit.
+- Counters are not treated as exact statement counts when provider semantics differ.
 
-Khi cần **theo request**, dùng JDBC proxy/APM spans với request correlation hoặc session metrics có scope rõ.
+For **per-request** measurement in concurrency, use a JDBC proxy / APM spans with request correlation, or scoped session metrics.
 
-### 7.3. Session metrics logging
+### 7.3. Session Metrics Logging
 
-Hibernate có các log thống kê theo Session được ghi qua event listener/stats integration ở những versions/cấu hình phù hợp. Một log session có thể chứa:
-- Thời gian acquire/release JDBC connection.
-- Số prepared statements.
-- Số JDBC batches.
-- Số flushes và entities/collections processed.
-- Thời gian JDBC execution.
+Hibernate supports per-Session statistics logging via event listeners/stats integration in supporting versions/configs. A session metrics log can report:
+- Time acquiring/releasing JDBC connections.
+- Prepared statement count.
+- JDBC batch count.
+- Flush count and entities/collections processed.
+- JDBC execution time.
 
-Tên class/log category và đơn vị đo khác theo Hibernate version. Đừng copy y nguyên category của Hibernate 5 vào Hibernate 6 rồi kết luận “không có flush” khi log trống.
+Class/logger names and units vary by Hibernate version. Never copy Hibernate 5 categories verbatim into Hibernate 6 and conclude "no flush happened" from empty logs.
 
-Nếu log chỉ xuất hiện lúc Session đóng, với OSIV Session có thể đóng **sau** service transaction; phải liên hệ log với request/session scope thật.
+If metrics log only upon Session close, under OSIV the Session closes **after** the service transaction; correlate logs with actual request/session scope.
 
-### 7.4. Những statistic không đủ để quy ra N+1
+### 7.4. Why Statistics Alone Cannot Pinpoint N+1 Call Sites
 
-Một request có:
-- 30 entities loaded từ root query.
-- 30 entity fetches cho 30 customers.
+A request shows:
+- 30 entities loaded from the root query.
+- 30 entity fetches for 30 customers.
 - 30 collection fetches.
 
-Đây là dấu hiệu đáng chú ý. Nhưng Hibernate statistics tự nó chưa xác định:
-- Java method đã gọi getter nào.
-- Một query chạy trong loop nào.
-- Bind IDs.
-- SQL timing/network latency.
-- N+1 có bị che bởi cache hay không.
+That is a strong warning sign. Yet Hibernate statistics alone do not tell you:
+- Which Java method called which getter.
+- Which loop executed which query.
+- Which bind IDs were used.
+- SQL timing or network latency.
+- Whether caches masked part of the N+1.
 
-Kết hợp statistics với SQL shape + trace để khoanh đúng call site.
+Combine statistics with SQL shapes and traces to isolate exact call sites.
 
-## 8. JDBC instrumentation và APM: đếm statement thực thi
+## 8. JDBC Instrumentation and APM: Counting Statement Executions
 
-### 8.1. Vì sao cần đo ở JDBC layer?
+### 8.1. Why Measure at the JDBC Layer?
 
-Hibernate SQL logger có thể cho thấy SQL templates, nhưng một workload có:
-- Một SELECT từ JPA.
-- N SELECT từ lazy associations.
-- JDBC direct query qua `Session.doWork()`.
-- Query từ `JdbcTemplate`.
+Hibernate's SQL logger shows SQL templates, yet a single workload may combine:
+- One JPA SELECT.
+- N lazy association SELECTs.
+- Direct JDBC via `Session.doWork()`.
+- `JdbcTemplate` queries.
 - JDBC batches.
 
-Nếu cần số thực thi SQL thực tế **từ cùng DataSource**, một datasource proxy/instrumentation phù hợp có thể đếm `executeQuery`, `executeUpdate` và `executeBatch`.
+When you need actual SQL execution counts **on the shared DataSource**, a datasource proxy/instrumentation counts `executeQuery`, `executeUpdate`, and `executeBatch`.
 
-Các thư viện thường được dùng gồm datasource-proxy hoặc P6Spy; chọn phiên bản phù hợp Spring Boot/JDBC driver và cấu hình bảo vệ dữ liệu. Chúng là **một lựa chọn instrumentation**, không phải một chức năng bắt buộc của Hibernate.
+Common libraries include `datasource-proxy` and P6Spy; pick versions compatible with your Spring Boot/JDBC driver and configure data protection. They are an **instrumentation choice**, not a mandatory Hibernate built-in.
 
-### 8.2. Mô hình đếm theo request
+### 8.2. Per-Request Counting Model
 
 ~~~text
 HTTP request (correlationId=abc)
@@ -710,36 +712,36 @@ HTTP request (correlationId=abc)
          correlationId=abc
 ~~~
 
-Khi dùng tracing:
-- Gắn span/trace ID ở ingress.
-- Dùng propagation thích hợp qua service calls.
-- Ghi SQL **shape hoặc normalized operation name**, tránh bind values nhạy cảm.
-- Thu duration, statement count, transaction time.
-- Liên kết JDBC spans với endpoint/method và DB server metrics.
+When tracing:
+- Attach span/trace IDs at ingress.
+- Propagate context across service calls.
+- Record SQL **shapes or normalized operation names**, avoiding sensitive bind values.
+- Collect duration, statement count, and transaction time.
+- Link JDBC spans with endpoints/methods and DB server metrics.
 
-### 8.3. Phân biệt prepared statement và execution
+### 8.3. Distinguishing Prepared Statements from Executions
 
-Một `PreparedStatement` có thể được prepare một lần rồi execute 100 lần với 100 parameter sets. Count `prepareStatement` khác count `execute`.
+One `PreparedStatement` can be prepared once and executed 100 times with 100 parameter sets. `prepareStatement` count differs from `execute` count.
 
-Một JDBC batch có thể gọi:
-- `addBatch` 25 lần.
-- `executeBatch` một lần.
+A JDBC batch may invoke:
+- `addBatch` 25 times.
+- `executeBatch` once.
 
-Vậy metrics nên phân biệt:
-- Statement preparation.
-- Logical executions/batch elements.
-- `executeBatch` invocations.
-- Driver/server protocol round trips nếu đo được.
+Metrics should distinguish:
+- Statement preparations.
+- Logical executions / batch elements.
+- `executeBatch` calls.
+- Driver/server protocol round-trips when measurable.
 
-Nếu chỉ đếm `prepareStatement`, bạn có thể bỏ sót một pattern query-in-loop tái sử dụng cùng statement.
+Counting only `prepareStatement` can miss a query-in-loop reusing the same statement.
 
-### 8.4. Slow request ≠ một slow SQL
+### 8.4. Slow Request ≠ One Slow SQL
 
-Một request có 50 SELECT, mỗi SELECT 4 ms, tổng DB latency có thể lớn dù không query nào vượt slow query threshold. Cần request-wide count + cumulative DB time, kết hợp p95/p99 latency.
+A request issuing 50 SELECTs of 4 ms each incurs heavy total DB latency even though no statement trips a slow-query threshold. Track per-request counts + cumulative DB time alongside p95/p99 latency.
 
-Mẫu telemetry hữu ích:
+Helpful telemetry template:
 
-| Trường | Ví dụ minh họa |
+| Field | Illustrative example |
 |---|---|
 | Endpoint | `GET /orders` |
 | Request trace ID | `abc123` |
@@ -752,11 +754,11 @@ Mẫu telemetry hữu ích:
 | Collection fetch events | 30 |
 | Response elapsed | 270 ms |
 
-Đây là **mẫu quan sát**, không phải số thực nghiệm. Đếm collection fetches không tự đồng nghĩa số statements khi có batch fetching.
+This is an **observational template**, not measured experimental data. Collection fetch counts do not automatically equal statement counts when batch fetching is active.
 
-## 9. Hibernate StatementInspector: thấy SQL nhưng không phải mọi sự kiện
+## 9. Hibernate `StatementInspector`: Seeing SQL Without All Events
 
-Hibernate có SPI `org.hibernate.resource.jdbc.spi.StatementInspector` để inspect SQL string Hibernate chuẩn bị. Ví dụ:
+Hibernate provides SPI `org.hibernate.resource.jdbc.spi.StatementInspector` to inspect SQL strings Hibernate prepares. Example:
 
 ~~~java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -765,67 +767,67 @@ public class SqlLoggingInspector implements StatementInspector {
 
     @Override
     public String inspect(String sql) {
-        // Dùng logger/metrics trong implementation thực.
-        // Đừng in bind parameters hoặc SQL động thiếu masking.
+        // Use a logger/metrics in a real implementation.
+        // Never print unmasked bind parameters or dynamic SQL.
         return sql;
     }
 }
 ~~~
 
-Có thể cấu hình inspector theo `hibernate.session_factory.statement_inspector` hoặc integration programmatic tương ứng Hibernate version:
+Configure via `hibernate.session_factory.statement_inspector` or programmatic integration matching your Hibernate version:
 
 ~~~properties
 hibernate.session_factory.statement_inspector=com.example.SqlLoggingInspector
 ~~~
 
-### 9.1. Inspector dùng để làm gì?
+### 9.1. What Is the Inspector Good For?
 
-- Quan sát SQL shape do Hibernate tạo.
-- Thêm comment/tag có chủ đích khi provider cho phép.
-- Thu fingerprint hoặc phát hiện nhiều SQL giống nhau.
-- Đối chiếu query generation trong test.
+- Observing SQL shapes emitted by Hibernate.
+- Adding controlled comments/tags when supported.
+- Collecting fingerprints or spotting repeated identical SQL.
+- Asserting query generation in tests.
 
-### 9.2. Inspector không chứng minh số round trips
+### 9.2. The Inspector Does Not Prove Round-Trip Counts
 
-`inspect(String sql)` được gọi ở tầng SQL preparation/inspection, không nhất thiết một lần cho mỗi network execution, không biết đầy đủ bound values hoặc số row trả về.
+`inspect(String sql)` runs at SQL preparation/inspection time, not necessarily once per network execution, and lacks full bound values or returned row counts.
 
-Nó không nhận SQL từ:
-- JDBC client khác không qua Hibernate inspector.
-- Một process khác.
-- DB triggers/stored procedures nội bộ.
-- Một số direct JDBC trong `doWork` nếu không đi qua SQL generation của Hibernate.
+It does not see SQL from:
+- Non-Hibernate JDBC clients.
+- Other processes.
+- Internal DB triggers/stored procedures.
+- Direct JDBC inside `doWork` bypassing Hibernate SQL generation.
 
-Nếu yêu cầu đếm thực thi SQL chính xác, dùng JDBC instrumentation hoặc DB/tracing tương ứng.
+For exact SQL execution counts, use JDBC instrumentation or DB/tracing metrics.
 
-### 9.3. Không đặt SQL parsing nghiệp vụ trong inspector
+### 9.3. Never Put Business SQL Parsing in an Inspector
 
-Đừng phân tích SQL string bằng regex để quyết định authorization, soft-delete, tenant isolation hoặc audit nghiệp vụ. SQL có aliases, CTE, dialect-specific syntax, comment, quoted identifiers, schema prefixes và prepared params.
+Do not regex-parse SQL strings to enforce authorization, soft-delete, tenant isolation, or business audits. SQL contains aliases, CTEs, dialect-specific syntax, comments, quoted identifiers, schema prefixes, and prepared params.
 
-`StatementInspector` là extension phục vụ quan sát/điều chỉnh SQL có giới hạn; không phải database firewall hay row-level audit mechanism.
+`StatementInspector` is a limited SQL inspection/modification hook—not a database firewall or row-level audit engine.
 
-## 10. Gắn nguyên nhân flush với điểm gọi trong Java
+## 10. Linking Flush Causes to Java Call Sites
 
-### 10.1. Phân biệt triệu chứng và call site
+### 10.1. Separating Symptom from Call Site
 
-Bạn nhìn thấy:
+You see:
 
 ~~~sql
 UPDATE purchase_orders SET status=?, version=? WHERE id=? AND version=?;
 SELECT COUNT(*) FROM purchase_orders;
 ~~~
 
-Cần trả lời:
-1. Ai đã thay `status`?
-2. Query nào khiến pending change phải được đồng bộ?
-3. Có `flush()` tường minh không?
-4. Có `saveAndFlush()`/`saveAllAndFlush()` không?
-5. Có method `@Transactional` nào đang ở chế độ read-only/khác flush mode không?
-6. Có lifecycle callbacks chạm entity khác trước flush không?
-7. SQL là Hibernate entity dirty checking hay JDBC/native UPDATE trực tiếp?
+Answer:
+1. Who mutated `status`?
+2. Which query forced pending changes to synchronize?
+3. Was there an explicit `flush()`?
+4. Was there a `saveAndFlush()`/`saveAllAndFlush()`?
+5. Is a `@Transactional` method using read-only or a custom flush mode?
+6. Did lifecycle callbacks touch another entity prior to flush?
+7. Was the SQL from Hibernate dirty checking or direct JDBC/native UPDATE?
 
-### 10.2. Dùng instrumentation ở các ranh giới quan trọng
+### 10.2. Instrumenting Key Milestones
 
-Một kỹ thuật thực tế là log mốc thời gian (không log data nhạy cảm):
+A practical technique is logging milestone markers (without sensitive data):
 
 ~~~java
 @Transactional
@@ -848,13 +850,13 @@ public long countAfterChange(Long id) {
 }
 ~~~
 
-Khi SQL UPDATE xuất hiện giữa “before count query” và “after count query”, đó là dấu hiệu query boundary đã kích hoạt auto-flush, nếu không có một thao tác SQL explicit khác trong khoảng.
+When SQL UPDATE appears between `"before count query"` and `"after count query"`, that query boundary triggered auto-flush (assuming no other explicit SQL operation ran in between).
 
-Không biến debugging markers thành logging vĩnh viễn quá nhiều; sử dụng log levels/traces có thể bật theo môi trường.
+Do not turn debugging markers into permanent verbose logs; control them via environment-appropriate levels/traces.
 
-### 10.3. Pending dirty entities có thể đến từ repository khác
+### 10.3. Pending Dirty Entities Can Originate from Another Repository
 
-Trong một transaction:
+Inside a transaction:
 
 ~~~java
 @Transactional
@@ -864,41 +866,41 @@ public long useCase(Long id) {
 }
 ~~~
 
-`changeStatus` có thể chỉ sửa managed entity, chưa flush. `countAll` chạy query liên quan orders và trigger flush. Developer nhìn vào `orderReader` thấy SQL UPDATE, tưởng reader đang ghi.
+`changeStatus` may only mutate a managed entity without flushing. `countAll` then runs a query overlapping `purchase_orders` and triggers flush. Seeing an SQL UPDATE during `orderReader`, a developer mistakenly thinks the reader wrote data.
 
-**Nguyên nhân gốc nằm ở state đã sửa trước đó trong cùng persistence context**, còn query hiện tại chỉ là thời điểm flush được phát.
+**The root cause was earlier state mutation in the same persistence context**; the current query merely triggered when flush ran.
 
-### 10.4. Tránh thay đổi flush mode khi chưa biết invariant
+### 10.4. Avoid Changing Flush Modes Before Understanding Invariants
 
-Nếu query COUNT phải phản ánh trạng thái sau update, auto-flush có thể là hành vi đúng. Đổi sang `COMMIT`/`MANUAL` mà không thay query/transaction semantics có thể trả count sai.
+If `COUNT` must reflect the updated status, auto-flush is the right behavior. Switching to `COMMIT`/`MANUAL` without revising query/transaction semantics can return stale counts.
 
-Cách tối ưu thường là:
-- Không query lại DB nếu đã có đủ state để tính.
-- Dời aggregate query tới sau một explicit flush có chủ đích.
-- Gom nhiều thay đổi rồi query một lần.
-- Tách các use cases đọc/ghi bằng transaction boundaries rõ ràng.
-- Dùng SQL set-based khi thao tác nghiệp vụ cho phép.
+Typical optimizations:
+- Avoid re-querying the DB if state is already available in memory.
+- Move aggregate queries after an intentional explicit flush.
+- Batch mutations before querying once.
+- Separate read and write use cases with clear transaction boundaries.
+- Use set-based SQL where domain semantics permit.
 +
-## 11. N+1 queries: một truy vấn gốc và N truy vấn phụ
+## 11. N+1 Queries: One Root Query Plus N Secondary Queries
 
-### 11.1. Định nghĩa
+### 11.1. Definition
 
-N+1 thường xuất hiện khi một SELECT lấy N root entities, rồi code duyệt N entities và lần lượt tải association chưa được fetch:
+N+1 typically arises when one SELECT fetches N root entities, and code iterates those N entities loading an unfetched association one by one:
 
 ~~~text
 SELECT 1: PurchaseOrder #1 ... #30
              |
-             +--> SELECT Customer của Order#1
-             +--> SELECT Customer của Order#2
+             +--> SELECT Customer of Order#1
+             +--> SELECT Customer of Order#2
              +--> ...
-             +--> SELECT Customer của Order#30
+             +--> SELECT Customer of Order#30
 
-Tổng có thể gần 1 + N = 31 SELECT.
+Total can approach 1 + N = 31 SELECTs.
 ~~~
 
-Nếu code đọc thêm `items` của mỗi order, có thể có thêm N collection SELECTs, tổng gần `1 + N + N`. **Đây chỉ là mô hình:** identity map, cache, batch fetching, associations trùng customer và fetch plans có thể làm số queries khác.
+If code also reads each order's `items`, N more collection SELECTs can fire, approaching `1 + N + N`. **This is only a conceptual model:** identity map, caches, batch fetching, shared customers, and fetch plans can change exact counts.
 
-### 11.2. N+1 từ lazy to-one
+### 11.2. N+1 from Lazy To-One
 
 ~~~java
 @Transactional(readOnly = true)
@@ -916,11 +918,11 @@ public List<String> customerNames() {
 }
 ~~~
 
-Khi `customer` là lazy proxy chưa initialize và mỗi order tham chiếu customer khác, `getName()` có thể gây N SELECTs.
+When `customer` is an uninitialized lazy proxy and each order points to a distinct customer, `getName()` can trigger N SELECTs.
 
-Một số mapping/proxy có thể truy cập identifier bằng `order.getCustomer().getId()` mà không cần initialize toàn bộ Customer; điều này phụ thuộc proxy/enhancement/id mapping. **Đừng đoán có SQL hay không chỉ từ tên getter**.
+Some mappings/proxies allow reading `order.getCustomer().getId()` without initializing the full Customer; this depends on proxy/enhancement/ID mapping details. **Never guess whether SQL runs solely from a getter name.**
 
-### 11.3. N+1 từ lazy collection
+### 11.3. N+1 from Lazy Collections
 
 ~~~java
 @Transactional(readOnly = true)
@@ -936,9 +938,9 @@ public List<Integer> sizes() {
 }
 ~~~
 
-`size()` thường initialize lazy collection. Nếu dùng mapping extra-lazy, Hibernate có thể chạy COUNT thay vì load toàn bộ collection; nhưng nếu vẫn chạy COUNT cho từng order thì N+1 **chưa mất**.
+`size()` usually initializes lazy collections. With extra-lazy mappings, Hibernate may emit `COUNT` instead of loading all elements, yet running `COUNT` once per order **is still N+1**.
 
-### 11.4. Truy vấn trong loop không cần lazy association
+### 11.4. Queries in Loops Without Lazy Associations
 
 ~~~java
 for (PurchaseOrder o : orders) {
@@ -948,29 +950,29 @@ for (PurchaseOrder o : orders) {
 }
 ~~~
 
-Đây là hai queries explicit **cho mỗi root row**. Thêm fetch join vào `PurchaseOrder.customer` sẽ không chữa `countByOrderId`/`existsByOrderId` trong vòng lặp.
+These are two explicit queries **per root row**. Adding a fetch join to `PurchaseOrder.customer` will not fix `countByOrderId`/`existsByOrderId` inside the loop.
 
-Cách tối ưu là gom IDs và chạy aggregate/set-based query, hoặc projection gồm giá trị cần thiết ngay từ root query.
+Instead, gather IDs and run set-based aggregate queries, or project needed values directly in the root query.
 
-### 11.5. N+1 dù association EAGER
+### 11.5. N+1 Despite `EAGER` Associations
 
-Đổi `@ManyToOne(fetch = FetchType.EAGER)` không đảm bảo JPQL root query dùng JOIN. Hibernate có thể dùng secondary SELECTs để thỏa eager loading, tùy query/fetch plan. EAGER còn làm các use cases **không cần Customer** cũng phải tải nó.
+Switching `@ManyToOne(fetch = FetchType.EAGER)` does not ensure JPQL root queries use a JOIN. Hibernate may issue secondary SELECTs to satisfy eager loading depending on query/fetch plan. `EAGER` also forces other use cases **not needing Customer** to load it anyway.
 
-Nguyên tắc thực dụng: định nghĩa mapping LAZY có chủ đích, sau đó quyết định fetch plan **theo use case** thay vì biến mọi relation thành EAGER.
+Practical rule: keep mappings `LAZY` intentionally, then tailor fetch plans **per use case** rather than flipping everything to `EAGER`.
 
-### 11.6. N+1 lồng nhau
+### 11.6. Nested N+1
 
-Một endpoint có thể:
+An endpoint might:
 1. Load 50 orders.
-2. Đọc Customer của mỗi order → tối đa 50 SELECTs.
-3. Đọc Items của mỗi order → tối đa 50 SELECTs.
-4. Với mỗi Item, đọc Product hay TaxRule → thêm nhiều SELECTs.
+2. Read each order's Customer → up to 50 SELECTs.
+3. Read each order's Items → up to 50 SELECTs.
+4. For each Item, read Product or TaxRule → many more SELECTs.
 
-Query explosion có thể tăng rất nhanh khi serializer hoặc DTO mapper duyệt một graph sâu. Vì vậy chỉ sửa cấp đầu của N+1 chưa chắc giải quyết toàn bộ endpoint.
+Query explosion multiplies rapidly when serializers or DTO mappers traverse deep graphs. Fixing only the top level of N+1 may leave the endpoint slow.
 
-## 12. Tìm N+1 bằng fingerprints và query budgets
+## 12. Finding N+1 via Fingerprints and Query Budgets
 
-### 12.1. Tín hiệu trong JDBC trace
+### 12.1. Signals in JDBC Traces
 
 ~~~text
 SELECT ... FROM purchase_orders ORDER BY id
@@ -981,37 +983,37 @@ SELECT c.id, c.name FROM customers c WHERE c.id = ?
 ...
 ~~~
 
-Cùng SQL shape lặp với bind IDs khác nhau là dấu hiệu:
+The same SQL shape repeating with different bound IDs indicates:
 - Lazy to-one initialization.
-- Repository lookup trong loop.
-- Secondary SELECTs do eager fetching.
+- Repository lookup in a loop.
+- Secondary SELECTs from eager fetching.
 
-Để quy về Java method, kết hợp SQL fingerprint với request trace/stack instrumentation thay vì chỉ đọc một danh sách SQL trộn nhiều requests.
+To attribute it to a Java method, combine SQL fingerprints with request traces/stack instrumentation rather than reading a mixed log file across concurrent requests.
 
-### 12.2. Query budget không nên phụ thuộc cứng vào một con số
+### 12.2. Query Budgets Should Not Hardcode One Fragile Number
 
-Với endpoint trả 30 orders, một thiết kế có thể dùng:
-- Một SELECT root orders.
-- Một query gom Customers.
-- Một query gom Items.
+For an endpoint returning 30 orders, a clean design might use:
+- One SELECT for root orders.
+- One batched query for Customers.
+- One batched query for Items.
 
-Số query mục tiêu có thể là 2–3 hoặc số nhỏ hơn N tùy fetch strategy. Trong integration test, nên kiểm tra:
-- Không tăng gần tuyến tính từ 10 → 50 orders.
-- Một SQL fingerprint không lặp theo số order.
-- Query count và cumulative JDBC time dưới ngưỡng phù hợp.
-- Đáp ứng đúng dữ liệu, không duplicate/missing rows.
+The target might be 2–3 queries or some constant independent of N depending on fetch strategy. In integration tests, check that:
+- Query count does not grow linearly from 10 → 50 orders.
+- No SQL fingerprint repeats proportional to order count.
+- Query count and cumulative JDBC time stay under an appropriate budget.
+- Returned data is complete and accurate, with no duplicate or missing rows.
 
-Đừng đếm query của fixture creation hoặc migration làm một phần của endpoint query budget.
+Never include fixture creation or migration queries in the endpoint query budget.
 
-### 12.3. Query count khác latency
+### 12.3. Query Count Differs from Latency
 
-50 SELECTs mỗi query 2 ms có thể làm request chậm đáng kể dù chẳng có slow query riêng lẻ. Ngược lại, một JOIN FETCH trả 100.000 rows có thể chậm hơn một vài indexed SELECTs.
+50 SELECTs taking 2 ms each can slow a request considerably even with zero slow individual queries. Conversely, one `JOIN FETCH` returning 100,000 rows can run slower than a handful of indexed SELECTs.
 
-Tối ưu có hai chiều: **round trips** và **row/result volume**. Cần xem execution plan, DB CPU/IO, network bytes, JVM heap và latency p95/p99 trước khi kết luận.
+Optimization balances two axes: **round-trips** and **row/result volume**. Check execution plans, DB CPU/IO, network bytes, JVM heap, and p95/p99 latency before concluding.
 
-## 13. Lazy loading, proxies và collections
+## 13. Lazy Loading, Proxies, and Collections
 
-### 13.1. Đọc reference không nhất thiết tải state
+### 13.1. Reading a Reference Does Not Always Load State
 
 ~~~java
 PurchaseOrder order =
@@ -1020,14 +1022,14 @@ PurchaseOrder order =
 Customer customer = order.getCustomer();
 List<OrderItem> items = order.getItems();
 
-// Những access sau có thể kích hoạt SQL:
+// Subsequent accesses may trigger SQL:
 String name = customer.getName();
 int count = items.size();
 ~~~
 
-Hibernate có thể dùng proxies, persistent collection wrappers hoặc bytecode enhancement. To-one LAZY behavior có giới hạn phụ thuộc mapping, especially inverse one-to-one và enhancement; không coi mọi association LAZY đều trì hoãn thành công theo cùng cách.
+Hibernate uses proxies, persistent collection wrappers, or bytecode enhancement. To-one `LAZY` behavior has limitations depending on mapping—especially inverse one-to-one and enhancement settings; never assume every `LAZY` association defers loading identically.
 
-### 13.2. Kiểm tra tình trạng initialized mà không tải dữ liệu
+### 13.2. Checking Initialization State Without Loading Data
 
 Hibernate:
 
@@ -1052,7 +1054,7 @@ PersistenceUtil util = Persistence.getPersistenceUtil();
 boolean itemsLoaded = util.isLoaded(order, "items");
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 PersistenceUnitUtil util =
@@ -1062,11 +1064,11 @@ boolean customerLoaded =
     util.isLoaded(order, "customer");
 ~~~
 
-`isInitialized` và `isLoaded` quan sát mức độ load theo contract provider; nó không đảm bảo **mọi nested relation** cũng đã initialized. Kiểm tra trước khi gọi getter sâu, logger/debugger có thể đã làm thay đổi trạng thái.
+`isInitialized` and `isLoaded` inspect load state per provider contract; they do not guarantee **nested relations** are also initialized. Check before calling deep getters, since loggers or debuggers may have already altered state.
 
-### 13.3. Logger hoặc debugger có thể gây lazy SQL
+### 13.3. Loggers or Debuggers Can Trigger Lazy SQL
 
-Một `toString()` bất cẩn:
+A careless `toString()`:
 
 ~~~java
 @Override
@@ -1077,26 +1079,26 @@ public String toString() {
 }
 ~~~
 
-Khi code:
+When code logs:
 
 ~~~java
 log.debug("order={}", order);
 ~~~
 
-logger có thể invoke `toString()`, từ đó initialize lazy associations và gây N+1 hoặc recursion trong bidirectional graph.
+the logger invokes `toString()`, initializing lazy associations and triggering N+1 or infinite recursion across bidirectional graphs.
 
-Tốt hơn:
+Better:
 
 ~~~java
 log.debug("orderId={} status={}",
     order.getId(), order.getStatus());
 ~~~
 
-Debugger watches có biểu thức `getCustomer().getName()` hoặc `getItems().size()` cũng có thể truy vấn SQL, khiến người debug vô tình tạo workload không có trong đường request bình thường.
+Debugger watches evaluating `getCustomer().getName()` or `getItems().size()` also execute SQL, causing developers to see queries absent from normal request execution.
 
-### 13.4. Serializer cũng là một consumer của lazy associations
+### 13.4. Serializers Also Consume Lazy Associations
 
-Controller trả entity trực tiếp:
+Controller returning entities directly:
 
 ~~~java
 @GetMapping("/orders")
@@ -1105,17 +1107,17 @@ public List<PurchaseOrder> orders() {
 }
 ~~~
 
-Jackson có thể gọi getters khi serialize, kéo theo:
-- N+1 sau service method.
-- `LazyInitializationException` nếu context đã đóng.
-- SQL ở web layer nếu OSIV bật.
-- Infinite recursion hoặc lộ fields không mong muốn.
+Jackson calls getters while serializing, causing:
+- N+1 after the service method returns.
+- `LazyInitializationException` if the context closed.
+- SQL running in the web layer if OSIV is active.
+- Infinite recursion or unintended field leaks.
 
-Nên trả DTO/record được materialize trong service transaction, với fetch plan rõ.
+Return DTOs/records materialized inside the service transaction under an explicit fetch plan.
 
-## 14. LazyInitializationException và ranh giới Session
+## 14. `LazyInitializationException` and Session Boundaries
 
-### 14.1. Ví dụ
+### 14.1. Example
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1124,7 +1126,7 @@ public PurchaseOrder load(Long id) {
 }
 ~~~
 
-Sau khi transaction/context kết thúc, caller:
+After the transaction/context ends, the caller runs:
 
 ~~~java
 PurchaseOrder order = service.load(42L);
@@ -1132,38 +1134,38 @@ String customerName =
     order.getCustomer().getName();
 ~~~
 
-có thể gặp `org.hibernate.LazyInitializationException` vì Customer chưa loaded và không còn Session để initialize.
+and hits `org.hibernate.LazyInitializationException` because `Customer` was unloaded and no Session remains to initialize it.
 
-### 14.2. OSIV làm lazy loading xuất hiện ở nơi khó kiểm soát
+### 14.2. OSIV Makes Lazy Loading Surface in Uncontrolled Places
 
-Spring **Open EntityManager in View (OSIV)** có thể giữ EntityManager mở trong suốt HTTP request, vượt khỏi transaction service. Khi OSIV bật, JSON serializer có thể lazy-load associations và khiến endpoint chạy nhiều SQL mà service trace không bao phủ rõ.
+Spring's **Open EntityManager in View (OSIV)** keeps the `EntityManager` open throughout the HTTP request beyond the service transaction. With OSIV active, JSON serializers lazy-load associations, generating SQL outside clear service traces.
 
-Cấu hình Spring Boot minh họa:
+Illustrative Spring Boot setting:
 
 ~~~properties
 spring.jpa.open-in-view=false
 ~~~
 
-Khi OSIV tắt, cần fetch dữ liệu đủ trong transaction và trả DTO; không chữa bằng việc bật EAGER cho mọi relation. Khi OSIV bật, Session còn mở **không** đồng nghĩa cùng business transaction vẫn active trong view phase.
+With OSIV off, fetch required data inside the transaction and return DTOs—do not "fix" errors by turning all associations `EAGER`. Even when OSIV is on, an open Session **does not** mean the same business transaction remains active during view rendering.
 
-### 14.3. Hibernate.initialize có phạm vi giới hạn
+### 14.3. `Hibernate.initialize` Has Limited Scope
 
 ~~~java
 Hibernate.initialize(order.getCustomer());
 Hibernate.initialize(order.getItems());
 ~~~
 
-Có thể chủ động initialize trong Session phù hợp, nhưng gọi trong vòng lặp vẫn tạo N+1 nếu chưa có batching/fetch plan. Nó không thay thế giải pháp “fetch đúng dữ liệu cần” khi query nhiều orders.
+Explicitly initializes proxies/collections inside an active Session, yet calling it in a loop still causes N+1 unless batching/fetch plans exist. It does not replace fetching required data cleanly when querying many orders.
 
-### 14.4. Không chuyển Session/entity proxy qua async thread
+### 14.4. Never Pass Sessions or Entity Proxies to Async Threads
 
-`Session`/`EntityManager` không thread-safe và transaction của Spring imperative thường thread-bound. Đừng truyền managed PurchaseOrder có lazy fields tới `@Async` hoặc `parallelStream()` rồi sử dụng sau. Hãy truyền IDs/DTO và tạo transaction/context ở worker.
+`Session`/`EntityManager` are not thread-safe, and imperative Spring transactions are thread-bound. Never pass a managed `PurchaseOrder` with lazy fields to `@Async` or `parallelStream()`. Pass IDs/DTOs and open a transaction/context on the worker thread.
 +
-## 15. Giải pháp 1: fetch join đúng association cần dùng
+## 15. Solution 1: Fetch-Join Only Required Associations
 
-### 15.1. Fetch join to-one cho danh sách orders
+### 15.1. To-One Fetch Join for Order Lists
 
-Nếu endpoint trả order ID và customer name, một fetch join có thể loại các SELECT phụ cho Customer:
+If an endpoint returns order IDs and customer names, a fetch join eliminates secondary Customer SELECTs:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1180,17 +1182,17 @@ public List<PurchaseOrder> loadWithCustomers() {
 }
 ~~~
 
-Một SQL có JOIN có thể tải `PurchaseOrder` cùng `Customer`, thay vì 1 root SELECT + N SELECT Customers. `join fetch` trong HQL/JPQL yêu cầu association mapping tồn tại và có ý nghĩa fetch data ngay trong query.
+A single JOIN SQL query loads `PurchaseOrder` with `Customer`, replacing `1 root SELECT + N Customer SELECTs`. `join fetch` in HQL/JPQL requires the association mapping to exist and loads it eagerly for that query.
 
-Khi relationship optional, dùng `left join fetch` để không làm mất orders thiếu Customer (nếu schema/constraint cho phép):
+For optional relationships, use `left join fetch` so orders lacking a Customer are not dropped (when schema/constraints allow nulls):
 
 ~~~java
 "select o from PurchaseOrder o left join fetch o.customer"
 ~~~
 
-**Không biến mọi query thành fetch tất cả associations.** Chỉ fetch những gì application cần dùng ở unit of work đó.
+**Never make every query fetch-join all associations.** Fetch only what that unit of work needs.
 
-### 15.2. Fetch join to-many: ít round trips nhưng có row multiplication
+### 15.2. To-Many Fetch Join: Fewer Round-Trips, Yet Row Multiplication
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1207,19 +1209,19 @@ public List<PurchaseOrder> loadWithItems() {
 }
 ~~~
 
-Nếu một order có 100 items, SQL result có thể chứa 100 rows của cùng order, mỗi row lặp order columns. Hibernate dựng entity/collection graph và có thể de-duplicate root entities theo Hibernate version (Hibernate 6 làm việc này cho những fetch-join duplicates), nhưng **database/network vẫn xử lý row multiplication**.
+If an order has 100 items, the SQL result contains 100 rows for that single order, repeating order columns on every row. Hibernate builds the entity/collection graph and deduplicates root entities per Hibernate version (Hibernate 6 automatically deduplicates fetch-join root duplicates), yet **the database and network still process row multiplication**.
 
-Vì vậy một query không đồng nghĩa tối ưu:
-- Nhiều child rows có thể làm result cực lớn.
-- Multiple to-many fetch joins có thể tạo Cartesian product.
-- Fetch nhiều bag collections đồng thời có thể gặp `MultipleBagFetchException` trong những mapping Hibernate.
-- Pagination trên collection fetch join có thể bị thực hiện ở memory hoặc cảnh báo/exception tùy config/version.
+Thus fewer queries is not automatically optimal:
+- Large child counts inflate result sizes.
+- Multiple to-many fetch joins create Cartesian products.
+- Fetching multiple bag collections concurrently can throw `MultipleBagFetchException` in Hibernate mappings.
+- Paginating collection fetch joins can execute in memory or log warnings/throw exceptions depending on config/version.
 
-### 15.3. Pagination với to-one khác pagination với collection fetch
+### 15.3. To-One Pagination Differs from Collection Fetch Pagination
 
-To-one fetch join thường có thể dùng cùng database pagination trên root rows nếu query shape phù hợp. Collection fetch join khó hơn vì một order có thể tạo nhiều joined rows, làm giới hạn SQL rows không tương ứng số parent orders cần trả.
+To-one fetch joins normally work cleanly with database-level pagination on root rows when query shapes align. Collection fetch joins are trickier because one order spans multiple joined rows, so SQL row limits do not match parent order counts.
 
-Không làm tùy tiện:
+Avoid doing this carelessly:
 
 ~~~java
 entityManager.createQuery(
@@ -1231,21 +1233,21 @@ entityManager.createQuery(
 .getResultList();
 ~~~
 
-Hibernate có thể cảnh báo và áp dụng limit ở memory thay vì database, rất nguy hiểm với bảng lớn. Trong môi trường Hibernate có thể bật fail-fast setting để phát hiện kiểu pagination này, ví dụ:
+Hibernate may warn and apply limits in memory instead of SQL—dangerous on large tables. In Hibernate you can enable a fail-fast guard to catch such pagination:
 
 ~~~properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ~~~
 
-Hãy kiểm tra option và cách Spring Boot chuyển property trên version đang dùng.
+Verify this option and Spring Boot property mapping on your version.
 
-## 16. Giải pháp 2: DTO projection và set-based aggregate
+## 16. Solution 2: DTO Projections and Set-Based Aggregates
 
-### 16.1. Chỉ cần DTO, không cần entity graph
+### 16.1. Need Only a DTO, Not an Entity Graph
 
-Nếu endpoint chỉ cần order ID, customer name và số items, việc load toàn bộ `PurchaseOrder.items` thường không cần thiết.
+If an endpoint needs only order ID, customer name, and item count, loading full `PurchaseOrder.items` is unnecessary.
 
-Định nghĩa DTO:
+Define a DTO:
 
 ~~~java
 package com.example.order;
@@ -1257,7 +1259,7 @@ public record OrderSummary(
 ) {}
 ~~~
 
-Query HQL/JPQL:
+HQL/JPQL query:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1280,21 +1282,21 @@ public List<OrderSummary> summaries() {
 }
 ~~~
 
-Ứng dụng nhận các DTO có đúng những fields cần hiển thị. Hibernate không cần initialize Customer proxy hay Items collection cho từng order để code sau gọi getter.
+The application receives DTOs holding the exact display fields. Hibernate never needs to initialize `Customer` proxies or `Items` collections for downstream getters.
 
-Điểm cần chú ý:
-- `count(...)` trong JPQL/HQL trả giá trị kiểu `Long` theo contract phù hợp; record `long` dùng primitive unboxing được constructor resolution hỗ trợ trong Hibernate version tương ứng.
-- Nếu sau đó join thêm một collection khác, COUNT có thể bị nhân bởi row multiplication, cần `count(distinct ...)` hoặc query riêng.
-- GROUP BY, ORDER BY và aggregates có thể tốn DB resources; đo execution plan.
-- DTO không managed, nên đổi field của DTO không làm Hibernate dirty-check/update DB.
+Things to watch:
+- `count(...)` in JPQL/HQL returns `Long` per spec; primitive `long` record components rely on constructor unboxing supported by the corresponding Hibernate version.
+- Joining another collection later multiplies rows and inflates `COUNT`, requiring `count(distinct ...)` or a separate query.
+- `GROUP BY`, `ORDER BY`, and aggregates consume DB resources; check the execution plan.
+- DTOs are unmanaged, so mutating DTO fields does not trigger Hibernate dirty checking/updates.
 
-### 16.2. Dùng hai query thay vì N queries
+### 16.2. Two Queries Instead of N Queries
 
-Một thiết kế khác, đặc biệt khi cần pagination:
+Another design, especially with pagination:
 
-1. Query page orders (hoặc DTO root).
-2. Query item counts cho **toàn bộ IDs của page** bằng GROUP BY.
-3. Merge kết quả vào DTO trong memory.
+1. Query a page of orders (or root DTOs).
+2. Query item counts for **all page IDs** via `GROUP BY`.
+3. Merge results into DTOs in memory.
 
 ~~~java
 List<Long> orderIds = page.stream()
@@ -1314,19 +1316,19 @@ List<Object[]> counts = entityManager.createQuery(
 .getResultList();
 ~~~
 
-Trước query, xử lý trường hợp `orderIds.isEmpty()` để tránh `IN ()` không portable. Dựng `Map<Long, Long>` từ result và dùng `getOrDefault(id, 0L)` cho orders chưa có items.
+Before running, guard `orderIds.isEmpty()` to avoid non-portable `IN ()`. Build a `Map<Long, Long>` and use `getOrDefault(id, 0L)` for orders without items.
 
-Một query aggregate cho 20 IDs tốt hơn 20 `countByOrderId` calls nếu workload/DB plan phù hợp. Tuy nhiên DB giới hạn số bind parameters và size của IN list; với pages rất lớn, chia chunks hoặc dùng strategy khác.
+One aggregate query for 20 IDs beats 20 `countByOrderId` calls when workload/DB plans match. Still, databases cap bind parameters and `IN`-list sizes; chunk very large pages or pick another strategy.
 
-### 16.3. Root page trước, children sau
+### 16.3. Root Page First, Children Second
 
-Khi endpoint cần thực sự trả items:
-1. Page parent IDs theo một thứ tự ổn định.
-2. Query parent + to-one associations cho IDs đó.
-3. Query child rows hoặc fetch collection cho tập parents đã chọn.
-4. Sắp xếp output theo thứ tự IDs của page gốc.
+When the endpoint actually needs full items:
+1. Paginate parent IDs in deterministic order.
+2. Fetch parents + to-one associations for those IDs.
+3. Fetch child rows/collections for the selected parents.
+4. Re-order output to match the original page IDs.
 
-Ví dụ bước chọn IDs:
+Step 1 (IDs):
 
 ~~~java
 List<Long> ids = entityManager.createQuery(
@@ -1343,7 +1345,7 @@ List<Long> ids = entityManager.createQuery(
 .getResultList();
 ~~~
 
-Bước load:
+Step 2 (load):
 
 ~~~java
 List<PurchaseOrder> orders = ids.isEmpty()
@@ -1362,15 +1364,15 @@ List<PurchaseOrder> orders = ids.isEmpty()
     .getResultList();
 ~~~
 
-Kết quả bước hai có thể không giữ ordering giống `ids`; cần reorder trong memory. Truy vấn trong cùng transaction cũng phải chấp nhận isolation/concurrent change semantics, ví dụ một row bị xóa hoặc item được thêm giữa hai SELECTs.
+The second query may not preserve `ids` order; re-order in memory. Querying across two SELECTs within a transaction must also account for concurrent modifications/isolation (e.g., rows deleted or items inserted between SELECTs).
 
-Đây là **two-step pagination**, không phải giải pháp mặc định cho mọi API. Nếu chỉ cần summary, DTO projection thường đơn giản hơn.
+This is **two-step pagination**, not a blanket default for every API. When summaries suffice, DTO projections are usually simpler.
 
-## 17. Giải pháp 3: EntityGraph cho fetch plan tùy use case
+## 17. Solution 3: `EntityGraph` for Per-Use-Case Fetch Plans
 
-### 17.1. Dynamic entity graph
+### 17.1. Dynamic Entity Graph
 
-JPA EntityGraph có thể được dùng để yêu cầu fetch những associations cụ thể.
+JPA `EntityGraph` lets you request specific associations to fetch.
 
 ~~~java
 import jakarta.persistence.EntityGraph;
@@ -1388,17 +1390,17 @@ List<PurchaseOrder> orders = entityManager.createQuery(
 .getResultList();
 ~~~
 
-Intent: khi truy vấn PurchaseOrder, Customer là association thuộc fetch graph cho use case này.
+Intent: when querying `PurchaseOrder`, `Customer` is part of the fetch graph for this use case.
 
-Tuy nhiên:
-- Provider có quyền chọn SQL execution strategy phù hợp.
-- EntityGraph không bảo đảm mọi quan hệ được fetch bằng đúng một JOIN.
-- Nếu graph chứa collection lớn, có thể gặp row multiplication/pagination vấn đề tương tự fetch joins.
-- Một entity đã tồn tại trong persistence context có loaded state riêng; đừng coi graph hint là phép `refresh` mọi object.
+However:
+- The provider chooses the SQL execution strategy.
+- `EntityGraph` does not guarantee every relation loads in a single JOIN.
+- Large collections in the graph still cause row multiplication/pagination issues like fetch joins.
+- Entities already in the persistence context keep their loaded state; do not treat graph hints as a `refresh`.
 
-### 17.2. @EntityGraph trong Spring Data JPA
+### 17.2. `@EntityGraph` in Spring Data JPA
 
-Một repository:
+Repository:
 
 ~~~java
 public interface PurchaseOrderRepository
@@ -1409,43 +1411,43 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Spring Data JPA có thể chuyển annotation này thành JPA entity graph/fetch plan. Nhưng nếu service sau đó vẫn lặp `order.getItems().size()`, N+1 collection **vẫn còn** vì graph chỉ chứa Customer.
+Spring Data JPA translates this into a JPA entity graph/fetch plan. Yet if the service subsequently iterates `order.getItems().size()`, collection N+1 **persists** because the graph covers only `Customer`.
 
-### 17.3. Fetchgraph vs loadgraph
+### 17.3. `fetchgraph` vs `loadgraph`
 
-JPA có hints:
-- `jakarta.persistence.fetchgraph`: chỉ định attributes cần eager trong graph theo graph semantics; những attributes ngoài graph có default lazy treatment theo specification/provider behavior.
-- `jakarta.persistence.loadgraph`: chỉ định attributes cần eager, còn những attributes ngoài graph tuân theo mapping fetch defaults.
+JPA hints:
+- `jakarta.persistence.fetchgraph`: specified attributes are treated as eager per graph semantics; omitted attributes follow lazy defaults per spec/provider behavior.
+- `jakarta.persistence.loadgraph`: specified attributes are treated as eager, while omitted attributes keep their mapping fetch defaults.
 
-Chi tiết provider/version cần kiểm tra. Không dùng graph như “tắt mọi eager/association fetch” mà không xác minh SQL.
+Verify exact provider/version behavior. Never treat a graph as "disabling all eager/association fetching" without inspecting generated SQL.
 
-### 17.4. Đặt fetch plan ở boundary
+### 17.4. Place Fetch Plans at the Boundary
 
-Cùng một entity:
-- Order list page cần Customer name và status.
-- Order detail page cần Items.
-- Reporting cần SUM/COUNT.
-- Update status cần Order row và version.
+For the same entity:
+- Order list page needs Customer name and status.
+- Order detail page needs Items.
+- Reporting needs `SUM`/`COUNT`.
+- Status update needs only the Order row and version.
 
-Không một fetch plan EAGER toàn cục nào tối ưu cho cả bốn. EntityGraph/DTO/fetch joins nên được chọn ở repository/query phục vụ use case.
+No single global `EAGER` fetch plan fits all four. Choose `EntityGraph`/DTOs/fetch joins on the query/repository serving each use case.
 
-## 18. Giải pháp 4: batch fetching cho lazy associations
+## 18. Solution 4: Batch Fetching for Lazy Associations
 
-### 18.1. Hibernate default batch fetch size
+### 18.1. Hibernate Default Batch Fetch Size
 
-Hibernate có thể gom nhiều lazy entity/collection initializations thành một query với nhiều IDs:
+Hibernate can combine multiple lazy entity/collection initializations into one multi-ID query:
 
 ~~~properties
 hibernate.default_batch_fetch_size=16
 ~~~
 
-Với Spring Boot:
+In Spring Boot:
 
 ~~~properties
 spring.jpa.properties.hibernate.default_batch_fetch_size=16
 ~~~
 
-Thay vì:
+Instead of:
 
 ~~~sql
 SELECT ... FROM customers WHERE id = ?;
@@ -1453,15 +1455,15 @@ SELECT ... FROM customers WHERE id = ?;
 SELECT ... FROM customers WHERE id = ?;
 ~~~
 
-có thể có dạng:
+it can emit:
 
 ~~~sql
 SELECT ... FROM customers WHERE id IN (?, ?, ?, ...);
 ~~~
 
-Batch fetching **không bắt buộc** Hibernate gửi một query có chính xác 16 IDs mọi lần; nó phụ thuộc số proxies đang chờ initialize, cache, dialect/parameter padding, Hibernate version và fetching context.
+Batch fetching **does not force** Hibernate to always send exactly 16 IDs; it depends on queued uninitialized proxies, caches, dialect/parameter padding, Hibernate version, and fetching context.
 
-### 18.2. @BatchSize cho một entity hoặc collection
+### 18.2. `@BatchSize` on an Entity or Collection
 
 ~~~java
 @Entity
@@ -1471,7 +1473,7 @@ public class Customer {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -1479,17 +1481,17 @@ Hoặc:
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-Khi access một lazy association, Hibernate có thể gom thêm những associations chưa initialize trong cùng Session thành batch fetch.
+When one lazy association is accessed, Hibernate batches other uninitialized associations of the same type in the Session.
 
-Không nhầm:
-- `hibernate.jdbc.batch_size`: gom INSERT/UPDATE/DELETE ở JDBC write side.
-- `hibernate.default_batch_fetch_size` hoặc `@BatchSize`: gom **lazy SELECT fetches**.
+Do not confuse:
+- `hibernate.jdbc.batch_size`: batches DML writes (`INSERT`/`UPDATE`/`DELETE`).
+- `hibernate.default_batch_fetch_size` or `@BatchSize`: batches **lazy SELECT fetches**.
 
-Cả hai cùng có chữ “batch” nhưng giải quyết hai vấn đề khác nhau.
+Both contain "batch," yet solve completely different problems.
 
-### 18.3. SUBSELECT fetching
+### 18.3. SUBSELECT Fetching
 
-Hibernate có `@Fetch(FetchMode.SUBSELECT)` ở collection mapping trong những điều kiện phù hợp:
+Hibernate supports `@Fetch(FetchMode.SUBSELECT)` on collection mappings under suitable conditions:
 
 ~~~java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -1497,154 +1499,154 @@ Hibernate có `@Fetch(FetchMode.SUBSELECT)` ở collection mapping trong những
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-Khi initialize một collection trong tập parents được nạp từ một query, Hibernate có thể load nhiều collections theo subselect liên quan tới câu parent query, thay vì một SELECT riêng cho mỗi order.
+When initializing one collection across parents loaded by a query, Hibernate loads collections for all those parents via a subselect derived from the parent query rather than one SELECT per order.
 
 Trade-offs:
-- Có thể kéo **nhiều collections hơn nhu cầu** nếu parent query trả nhiều rows.
-- Tương tác với pagination/filter/transaction phải được kiểm tra.
-- Có thể tăng memory/DB rows.
-- Tùy Hibernate version và mapping, SQL strategy khác.
+- Can load **more collections than needed** if the parent query returned many rows.
+- Interaction with pagination/filters/transactions must be tested.
+- Can increase memory/DB row volume.
+- Exact SQL strategy depends on Hibernate version and mappings.
 
-Dùng batch fetch hoặc subselect khi phù hợp với actual workload, không xem chúng là luôn tốt hơn query-specific fetch join.
+Use batch fetch or subselect when matched to actual workload; do not assume they always beat query-specific fetch joins.
 
-### 18.4. So sánh các lựa chọn
+### 18.4. Comparing Options
 
-| Kỹ thuật | Điểm mạnh | Cần thận trọng |
+| Technique | Strengths | Cautions |
 |---|---|---|
-| To-one fetch join | Thường loại N+1 to-one cho query cụ thể | Không fetch graph không cần |
-| To-many fetch join | Có thể loại N+1 collection | Row multiplication, pagination, multiple bags |
-| EntityGraph | Fetch plan theo use case, JPA-centric | SQL strategy tùy provider |
-| DTO constructor projection | Chỉ đọc fields cần; ít managed entities | Không phù hợp khi cần update entity |
-| GROUP BY aggregate | Trả counts/sums theo tập hợp | Query plan, join fanout |
-| Batch fetching | Giảm round trips cho lazy SELECTs | Vẫn lazy, có thể nhiều queries, memory |
-| SUBSELECT fetching | Một query cho nhiều collections | Có thể load dư |
-| Hibernate.initialize trong loop | Chủ động load một lazy object | Dễ giữ nguyên N+1 |
-| Chuyển mọi quan hệ thành EAGER | Dễ nghĩ tới nhưng hiếm khi đúng toàn cục | Thường tăng SQL/memory ở use cases khác |
+| To-one fetch join | Eliminates to-one N+1 for a specific query | Avoid fetching unneeded graphs |
+| To-many fetch join | Eliminates collection N+1 | Row multiplication, pagination, multiple bags |
+| `EntityGraph` | Per-use-case fetch plan, JPA-standard | SQL strategy depends on provider |
+| DTO constructor projection | Reads only needed fields; no managed entity bloat | Unsuitable when entity updates are required |
+| `GROUP BY` aggregate | Computes counts/sums set-wise | Check query plan and join fanout |
+| Batch fetching | Reduces round-trips for lazy SELECTs | Still lazy; multiple queries; memory use |
+| `SUBSELECT` fetching | Single query for multiple collections | Can over-fetch |
+| `Hibernate.initialize` in loop | Explicitly initializes one lazy proxy/collection | Easily leaves N+1 intact |
+| Flipping all relations to `EAGER` | Tempting quick fix, rarely globally sound | Often inflates SQL/memory elsewhere |
 
-## 19. Vì sao “chỉ thêm cache” không chữa gốc N+1?
+## 19. Why "Just Add Caching" Does Not Cure N+1
 
-L2 cache có thể khiến lần chạy thứ hai không cần SELECT Customer đã cache. Nhưng:
-- Cold cache/first request vẫn N+1.
-- Data mutable có thể invalidation thường xuyên.
-- Collection/query caches có phạm vi và coherence riêng.
-- Khi query IDs chưa từng xuất hiện, DB vẫn bị truy vấn.
-- Không giải quyết repository COUNT/EXISTS trong loop nếu query không cacheable/phù hợp.
-- Không làm SQL plan/row multiplication trở nên tốt hơn.
+L2 cache can skip SELECTs for already-cached Customers on subsequent runs. However:
+- Cold cache / first request still hits N+1.
+- Mutable data triggers frequent invalidation.
+- Collection/query caches have separate scopes and coherence rules.
+- Unseen IDs still query the DB.
+- Does not solve repository `COUNT`/`EXISTS` calls in loops unless suitably cached.
+- Does not improve SQL plans or row multiplication.
 
-**Cache là một lớp tối ưu có điều kiện**, không phải thay thế fetch-plan design.
+**Caching is a conditional optimization layer**, not a substitute for fetch-plan design.
 
-Khi benchmark:
-1. Đo cold-cache scenario.
-2. Đo warm-cache scenario.
-3. Đo sau invalidation/TTL.
-4. So sánh query count + latency.
-5. Kiểm tra stale data policy.
+When benchmarking:
+1. Measure cold-cache scenarios.
+2. Measure warm-cache scenarios.
+3. Measure post-invalidation/TTL expiry.
+4. Compare query counts + latency.
+5. Check stale-data policies.
 
-Nếu chỉ benchmark sau khi làm nóng cache, bạn có thể bỏ sót N+1 gây hại ở traffic thực tế.
+Benchmarking only after warming caches hides N+1 issues that still hurt production traffic.
 +
-## 20. Quy trình chẩn đoán có thể lặp lại
+## 20. Repeatable Diagnostic Workflow
 
-Một quy trình hiệu quả không bắt đầu bằng “thử thêm EAGER”, mà bắt đầu bằng **khoanh phạm vi và thu bằng chứng**.
+An effective workflow does not start with "try adding EAGER," but with **scoping and gathering evidence**.
 
-### 20.1. Bước 1 — Xác định endpoint/use case và dataset
+### 20.1. Step 1 — Identify the Endpoint/Use Case and Dataset
 
-Ghi nhận:
-- Endpoint hoặc job bị chậm.
-- Kích thước result: 10, 100 hay 10.000 entities?
-- Use case chỉ đọc, chỉ ghi hay trộn đọc/ghi?
-- Cần fields/associations nào?
-- Cache cold/warm?
-- Có OSIV, `@Async`, scheduler hoặc transaction propagation khác?
+Record:
+- Which endpoint or job is slow.
+- Result size: 10, 100, or 10,000 entities?
+- Read-only, write-only, or mixed?
+- Which fields/associations are actually needed?
+- Cold or warm cache?
+- OSIV, `@Async`, schedulers, or custom transaction propagation?
 - Hibernate/JPA/Spring/driver/DB versions.
 
-Nếu latency chỉ tăng theo kích thước danh sách, ưu tiên điều tra N+1 và kết quả JOIN lớn. Nếu UPDATE xuất hiện ngay trước SELECT, điều tra flush. Nếu lỗi chỉ xuất hiện sau khi service trả về, điều tra lazy loading/transaction scope.
+If latency scales with list size, prioritize investigating N+1 and large JOINs. If UPDATEs appear right before SELECTs, investigate flushes. If errors occur after the service returns, investigate lazy loading/transaction scope.
 
-### 20.2. Bước 2 — Thu SQL count và SQL fingerprints
+### 20.2. Step 2 — Collect SQL Counts and SQL Fingerprints
 
-Dùng Hibernate SQL logger, JDBC instrumentation hoặc APM với request correlation.
+Use Hibernate SQL loggers, JDBC instrumentation, or APM with request correlation.
 
-Đặt câu hỏi:
+Map observations:
 
-| Quan sát | Giả thuyết đầu tiên |
+| Observation | First hypothesis |
 |---|---|
-| Một SELECT root + nhiều SELECT by ID cùng table | N+1 to-one hoặc repository find trong loop |
-| Một SELECT root + nhiều SELECT by parent FK | N+1 collection |
-| N câu COUNT/EXISTS khác ID | Repository call trong loop |
-| UPDATE xuất hiện ngay trước HQL COUNT | Auto-flush do pending dirty state |
-| N lần flush nhưng ít UPDATE | Flush/dirty checking overhead |
-| Không có SQL nhưng object vẫn cũ | L1/L2 cache hoặc transaction visibility |
-| SQL sau service method khi serialize | OSIV/lazy loading ở web layer |
-| `LazyInitializationException` | Access proxy/collection ngoài Session phù hợp |
-| Một JOIN SQL trả cực nhiều rows | Collection fetch row multiplication |
-| Query count thấp nhưng latency cao | Slow query, lock, I/O, network hoặc large result |
+| 1 root SELECT + N by-ID SELECTs on same table | To-one N+1 or repository `find` in loop |
+| 1 root SELECT + N by-parent-FK SELECTs | Collection N+1 |
+| N `COUNT`/`EXISTS` queries with varying IDs | Repository call in loop |
+| UPDATE appears right before HQL `COUNT` | Auto-flush from pending dirty state |
+| Many flushes yet few UPDATEs | Flush/dirty-checking overhead |
+| No SQL emitted yet stale object returned | L1/L2 cache or transaction visibility |
+| SQL runs after service method during serialization | OSIV / web-layer lazy loading |
+| `LazyInitializationException` | Proxy/collection accessed outside an active Session |
+| Single JOIN SQL returns huge row count | Collection fetch row multiplication |
+| Low query count yet high latency | Slow query, locks, I/O, network, or large result |
 
-Đây là điểm khởi đầu, không phải phép chẩn đoán chắc chắn từ một dấu hiệu.
+This is a starting point, never a definitive diagnosis from one signal alone.
 
-### 20.3. Bước 3 — Tìm Java call sites
+### 20.3. Step 3 — Locate Java Call Sites
 
-- Tìm loops gọi repository/EntityManager.
-- Tìm DTO mapper gọi `getCustomer().getName()`, `getItems().size()`.
-- Kiểm tra `toString`, logging, serialization.
-- Kiểm tra explicit `flush()`, `saveAndFlush()`, `saveAllAndFlush()`.
-- Kiểm tra queries chạy sau entity setters trong cùng transaction.
-- Kiểm tra eager mappings và query-specific graphs.
-- Kiểm tra `@Transactional(readOnly = true)`, OSIV, flush modes.
-- Kiểm tra listener/callback có làm thay đổi state trước flush không.
+- Find loops calling repositories/`EntityManager`.
+- Find DTO mappers calling `getCustomer().getName()` or `getItems().size()`.
+- Inspect `toString`, logging, and serialization.
+- Inspect explicit `flush()`, `saveAndFlush()`, `saveAllAndFlush()`.
+- Check queries executed after entity setters within the same transaction.
+- Check eager mappings and query-specific graphs.
+- Check `@Transactional(readOnly = true)`, OSIV, and flush modes.
+- Check listeners/callbacks mutating state before flush.
 
-Nên xác định **một path cụ thể** trước khi thay đổi global settings.
+Identify **one concrete code path** before changing global settings.
 
-### 20.4. Bước 4 — Thử giả thuyết với thay đổi nhỏ
+### 20.4. Step 4 — Test a Hypothesis with a Small Change
 
-Ví dụ:
-- Thay N calls `countByOrderId` bằng một aggregate query.
-- Thêm `join fetch o.customer` ở đúng list query.
-- Dùng DTO projection nếu chỉ cần scalars.
-- Đo batch fetching size 16 trong cùng dataset.
-- Chuyển một COUNT query ra ngoài loop.
-- Bỏ explicit flush per row, thay bằng transaction/chunk boundary có chủ đích.
-- Tắt/đánh giá OSIV và trả DTO thay entity.
+For example:
+- Replace N `countByOrderId` calls with one aggregate query.
+- Add `join fetch o.customer` on the specific list query.
+- Use DTO projection when only scalars are needed.
+- Measure batch fetching size 16 on the same dataset.
+- Move a `COUNT` query outside a loop.
+- Remove per-row explicit flushes in favor of intentional transaction/chunk boundaries.
+- Disable/evaluate OSIV and return DTOs instead of entities.
 
-Không thay đồng thời năm yếu tố rồi khẳng định biết yếu tố nào cải thiện.
+Never change five variables simultaneously and claim you know which one helped.
 
-### 20.5. Bước 5 — Xác nhận correctness và performance
+### 20.5. Step 5 — Verify Correctness and Performance
 
-Cần kiểm tra:
-- Trả đủ root rows, không trùng/mất parents vì JOIN.
-- Pagination đúng thứ tự/size.
-- Count/SUM đúng khi joins có fanout.
-- Không có LazyInitializationException.
-- UPDATE/INSERT/DELETE vẫn được commit/rollback đúng.
-- Không làm mất pending dirty changes do `clear()` hoặc MANUAL flush.
-- Optimistic locking/`@Version` vẫn đúng.
-- Query count, total JDBC time và response latency cải thiện thực tế.
-- Cache cold/warm và production-sized dataset.
+Check:
+- All root rows returned, no duplicates/missing parents from JOINs.
+- Pagination order and page sizes are exact.
+- `COUNT`/`SUM` accuracy when joins have fanout.
+- Zero `LazyInitializationException`s.
+- UPDATE/INSERT/DELETE still commit/roll back properly.
+- No pending dirty changes lost to `clear()` or `MANUAL` flush.
+- Optimistic locking / `@Version` still works properly.
+- Real improvements in query count, total JDBC time, and response latency.
+- Cold/warm cache and production-sized datasets.
 
-### 20.6. Sơ đồ quyết định
+### 20.6. Decision Diagram
 
 ~~~text
-Có SQL quá nhiều hoặc sai thời điểm?
+Too much SQL or wrong SQL timing?
                    |
                    v
-        SQL loại gì là chủ yếu?
+        Primary SQL type observed?
          /           |           \
-      SELECT       UPDATE      Không SQL nhưng lỗi
+      SELECT       UPDATE      No SQL, yet error
         |            |                |
         v            v                v
-  SELECT lặp ID?   Trước query?     LazyInitialization?
+  Repeated by ID?  Before query?   LazyInitialization?
    /       \        /      \           /     \
- Có        Không   Có      Không      Có     Không
-  |          |      |        |         |        |
-  v          v      v        v         v        v
-N+1 / loop  DB plan  AUTO    Explicit  Scope/  Cache/
-fetch plan  /results FLUSH   flush/    fetch   snapshot/
-                     query   commit    plan    other
+ Yes        No    Yes      No        Yes     No
+  |          |     |        |         |        |
+  v          v     v        v         v        v
+N+1 / loop DB plan AUTO    Explicit  Scope/  Cache/
+fetch plan /results FLUSH  flush/    fetch   snapshot/
+                   query   commit    plan    other
 ~~~
 
-Một request có thể cùng lúc rơi vào **hai nhánh**: loop chạy N COUNT queries và mỗi COUNT lại kích hoạt flush pending state.
+A single request can hit **both branches** simultaneously: a loop runs N `COUNT` queries, and each `COUNT` triggers auto-flush of pending state.
 
-## 21. Spring Data JPA và các nguồn query phát sinh gián tiếp
+## 21. Spring Data JPA and Indirect Query Sources
 
-### 21.1. Repository method trong vòng lặp
+### 21.1. Repository Methods in Loops
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1657,9 +1659,9 @@ public List<Long> countsBad() {
 }
 ~~~
 
-Nếu 100 orders, có thể chạy 1 root SELECT + 100 COUNT statements. `@Transactional(readOnly=true)` không tự gom 100 repository calls thành một SQL.
+With 100 orders, this runs 1 root SELECT + 100 `COUNT` statements. `@Transactional(readOnly=true)` does not coalesce 100 repository calls into one SQL statement.
 
-Để tối ưu, thêm một query aggregate:
+To optimize, add an aggregate query:
 
 ~~~java
 public interface OrderItemRepository
@@ -1680,7 +1682,7 @@ public interface OrderItemRepository
 }
 ~~~
 
-Projection interface minh họa:
+Illustrative projection interface:
 
 ~~~java
 public interface OrderCountProjection {
@@ -1689,9 +1691,9 @@ public interface OrderCountProjection {
 }
 ~~~
 
-Spring Data projection alias/constructor resolution và type coercion phụ thuộc mapping/version; một DTO constructor projection tường minh là lựa chọn khác. Khi `ids` rỗng, xử lý ở service trước khi gọi query.
+Spring Data projection alias/constructor resolution and type coercion depend on mapping/version; an explicit DTO constructor projection is an alternative. Guard empty `ids` in the service before invoking the query.
 
-### 21.2. @EntityGraph trong repository
+### 21.2. `@EntityGraph` in Repositories
 
 ~~~java
 public interface PurchaseOrderRepository
@@ -1702,9 +1704,9 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Điều này có thể giảm lazy Customer SELECTs của use case đó. Nó **không** sửa các repository COUNT calls trong loop và không bảo đảm Items được fetch.
+This reduces lazy Customer SELECTs for that use case. It **does not** fix repository `COUNT` calls in loops nor fetch `Items`.
 
-### 21.3. @Transactional(readOnly=true) không bảo đảm lazy graph đầy đủ
+### 21.3. `@Transactional(readOnly=true)` Does Not Guarantee Full Lazy Graphs
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1713,9 +1715,9 @@ public List<PurchaseOrder> findAll() {
 }
 ~~~
 
-Transaction read-only cho phép làm việc trong persistence context bên trong method, nhưng nếu caller gọi getters sau khi EntityManager đóng thì lazy loading vẫn có thể lỗi. Chuyển entity sang DTO **trong method** hoặc dùng query trả projection.
+The read-only transaction keeps the persistence context alive inside the method, yet if callers invoke getters after the `EntityManager` closes, lazy loading still fails. Map entities to DTOs **inside the method** or return projections directly.
 
-### 21.4. saveAndFlush trong vòng lặp
+### 21.4. `saveAndFlush` in Loops
 
 ~~~java
 @Transactional
@@ -1727,11 +1729,11 @@ public void processBad(List<PurchaseOrder> orders) {
 }
 ~~~
 
-Nếu orders đã managed, gọi `save` thường không cần thiết để dirty checking; `saveAndFlush` mỗi iteration buộc flush thường xuyên. Thay bằng một use case chỉnh managed entities, flush khi cần hoặc commit ở boundary.
+When orders are already managed, calling `save` is unnecessary for dirty checking; `saveAndFlush` every iteration forces repeated flushes. Instead, mutate managed entities and flush only as needed or at commit.
 
-Với detached entities, `save` có thể dùng `merge`; phải hiểu entity state và kết quả managed return value. Không xóa `save` bừa bãi khi inputs là detached objects mà không thiết kế lại attach/merge behavior.
+With detached entities, `save` calls `merge`; understand entity state and use the returned managed instance. Do not delete `save` blindly when inputs are detached without redesigning attach/merge behavior.
 
-### 21.5. @Modifying và bulk SQL
+### 21.5. `@Modifying` and Bulk SQL
 
 ~~~java
 @Modifying(flushAutomatically = true, clearAutomatically = true)
@@ -1745,31 +1747,31 @@ int bulkUpdateStatus(
 ~~~
 
 Spring Data `@Modifying` flags:
-- `flushAutomatically` yêu cầu flush trước modifying query.
-- `clearAutomatically` clear persistence context sau.
+- `flushAutomatically` flushes before the modifying query.
+- `clearAutomatically` clears the persistence context afterward.
 
-Điều đó có thể tạo một flush “không mong đợi” trong service caller. Nhưng nó phục vụ semantics đã cấu hình; đừng bỏ flag chỉ vì thấy SQL trước query mà không đánh giá pending changes.
+This can create an "unexpected" flush in the caller service, yet it fulfills configured semantics; never drop flags solely because SQL appears before the query without evaluating pending changes.
 
-Bulk UPDATE bỏ qua per-entity dirty checking/`@Version` tự động và không đồng bộ managed instances; dùng strategy riêng cho business invariants, version, cache và callbacks.
+Bulk UPDATEs bypass automatic per-entity dirty checking/`@Version` and leave existing managed instances out of sync; manage business invariants, versions, caches, and callbacks explicitly.
 
-## 22. Integration tests để khóa chặt query behavior
+## 22. Integration Tests to Lock Down Query Behavior
 
-### 22.1. Test cần DB/provider thật
+### 22.1. Tests Need a Real DB/Provider
 
-Các lỗi N+1, auto-flush và lazy loading thuộc Hibernate runtime behavior. Unit test mock repository thường **không** phát SQL, không tạo Session real và không kiểm tra fetch plans.
+N+1, auto-flush, and lazy loading belong to Hibernate runtime behavior. Unit tests mocking repositories **do not** emit SQL, create real Sessions, or exercise fetch plans.
 
-Một integration test phù hợp dùng:
-- Spring context/EntityManagerFactory/Hibernate version thật.
-- PostgreSQL/MySQL/H2 theo mục tiêu; nếu kiểm tra dialect/SQL shape production, ưu tiên DB engine tương ứng.
-- Fixtures có N orders và distinct customers.
-- Cache policy được xác định.
-- Transaction boundary như service production.
-- Query counter/instrumentation cho đoạn đo.
-- Assertions về dữ liệu và execution budget.
+An effective integration test uses:
+- Real Spring context / `EntityManagerFactory` / target Hibernate version.
+- PostgreSQL/MySQL/H2 per goal; to validate production dialects/SQL shapes, prefer the matching DB engine.
+- Fixtures with N orders and distinct customers.
+- Explicit cache state.
+- Transaction boundaries matching production services.
+- Query counters/instrumentation scoped to the measured block.
+- Assertions on both data correctness and execution budget.
 
-### 22.2. Đo Hibernate statistics với test được cô lập
+### 22.2. Measuring Hibernate Statistics in Isolated Tests
 
-Ví dụ:
+Example:
 
 ~~~java
 @SpringBootTest
@@ -1806,25 +1808,25 @@ class OrderDiagnosticsIT {
 }
 ~~~
 
-Giả định `OrderQueryService`/fixtures/DTO được triển khai tương ứng. Đo delta kiểu này chỉ đáng tin **khi không có traffic/tests song song** dùng cùng SessionFactory. Đối với test assertion query count nghiêm ngặt, JDBC proxy được reset theo test/connection/request thường phù hợp hơn global statistics.
+Assumes `OrderQueryService`/fixtures/DTOs are implemented accordingly. Measuring deltas this way is reliable **only without concurrent traffic/parallel tests** sharing the `SessionFactory`. For strict per-test query-count assertions, a JDBC proxy reset per test/connection/request is often cleaner than global statistics.
 
-### 22.3. Cách tránh false negatives
+### 22.3. Avoiding False Negatives
 
-Các lỗi test phổ biến:
-- Fixture setup tạo entities trong cùng L1 rồi không clear trước đo, nên root/associations đã managed.
-- L2 cache warm từ test trước khiến N+1 biến mất.
-- Chỉ có một Customer dùng chung cho 50 orders.
-- Test method bao quanh transaction nhưng production service không có transaction tương tự.
-- Đếm query bao gồm schema validation/fixture INSERTs.
-- Assert exact Hibernate statistics count khi Hibernate version đổi strategy.
-- Không thực sự truy cập lazy field trong test, nên không thấy SQL.
-- Test chạy song song trên cùng SessionFactory global counters.
+Common testing mistakes:
+- Creating fixture entities in the same L1 without clearing before measurement, leaving root/associations managed.
+- Warm L2 cache from a prior test hiding N+1.
+- Sharing a single Customer across 50 orders.
+- Wrapping the test method in `@Transactional` when the production endpoint runs differently.
+- Counting schema validation or fixture INSERTs in the endpoint query budget.
+- Asserting brittle exact Hibernate statistics numbers when a Hibernate upgrade shifts strategy.
+- Never touching lazy fields in tests, so lazy SQL never fires.
+- Running parallel tests against shared global `SessionFactory` counters.
 
-Tạo data trong transaction setup riêng, commit, dùng EntityManager mới (và evict cache có chủ đích nếu đo cold) trước khi thực thi subject method.
+Seed data in a separate setup transaction, commit, open a new `EntityManager` (and evict caches intentionally when measuring cold), then invoke the target method.
 
-### 22.4. Test so sánh query growth
+### 22.4. Testing Query Growth Comparison
 
-Ví dụ kiểm chứng không tăng tuyến tính:
+Verifying non-linear growth:
 
 ~~~text
 Dataset A: 10 orders / 10 distinct customers
@@ -1839,29 +1841,29 @@ Better plan:
   count(B) ~ 1..few
 ~~~
 
-Con số minh họa, không phải requirement cứng. Điều cần chứng minh là query count không tăng theo từng parent do lazy loading ở cùng path.
+Illustrative figures, not rigid quotas. The goal is proving query counts do not scale per parent via lazy loading along the same path.
 
-### 22.5. Test LazyInitializationException
+### 22.5. Testing `LazyInitializationException`
 
-Một test có thể gọi service transactional từ bên ngoài transaction test, nhận entity rồi truy cập lazy Customer sau khi context đóng; tùy OSIV/testing config, có thể xảy ra `LazyInitializationException`.
+A test can call a transactional service outside a test transaction, receive an entity, and touch lazy Customer after context closes; depending on OSIV/test config, `LazyInitializationException` triggers.
 
-Tốt hơn kiểm thử **public contract**: service trả DTO có đầy đủ customer name/items count và không cần lazy SQL sau khi transaction kết thúc. Không buộc production phải xuất entity để test được một lỗi có thể tránh bằng thiết kế.
+Better yet, test the **public contract**: the service returns DTOs populated with customer names and item counts requiring zero lazy SQL after the transaction finishes. Do not force production to return entities just to test an anti-pattern avoidable by design.
 
-### 22.6. Test unexpected flush
+### 22.6. Testing Unexpected Flushes
 
-Một test chuyên biệt:
-1. Nạp managed PurchaseOrder.
-2. Thay `status`.
-3. Thực hiện query liên quan purchase_orders.
-4. Đo flush events/JDBC UPDATE timing.
-5. So sánh với query không liên quan (trong cùng controlled setup).
-6. Xác nhận transaction rollback/commit semantics.
+Dedicated test:
+1. Load a managed `PurchaseOrder`.
+2. Mutate `status`.
+3. Run a query overlapping `purchase_orders`.
+4. Measure flush events / JDBC UPDATE timing.
+5. Contrast with an unrelated query (in the same controlled setup).
+6. Verify transaction rollback/commit semantics.
 
-Nếu dùng `Statistics.getFlushCount()`, nhớ đó là counter tổng hợp; cần test isolation. Khi muốn xác định statement order, JDBC trace/SQL logger với correlation giúp hơn một counter đơn lẻ.
+If using `Statistics.getFlushCount()`, remember it is global; isolate the test. To verify exact statement ordering, correlated JDBC traces/SQL logs work better than a single counter.
 
-## 23. Một case study: từ 61 SELECTs về truy vấn theo nhu cầu
+## 23. Case Study: From 61 SELECTs to On-Demand Queries
 
-### 23.1. Endpoint ban đầu
+### 23.1. Initial Endpoint
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1881,9 +1883,9 @@ public List<OrderSummary> listBad() {
 }
 ~~~
 
-Với 30 orders, 30 distinct customers và 4 items/order, nếu không batch/cache, có thể gần 61 SELECTs.
+With 30 orders, 30 distinct customers, and 4 items/order, without batching/caching this can issue ~61 SELECTs.
 
-### 23.2. Bản tối ưu nếu chỉ cần summary
+### 23.2. Optimized Version When Only Summaries Are Needed
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1904,20 +1906,20 @@ public List<OrderSummary> listBetter() {
 }
 ~~~
 
-Trong trường hợp mapping/schema/DB tương ứng, query này có thể lấy đủ information trong một aggregate query; không cần initialize từng Customer proxy/Items collection trong Java.
+Under matching mappings/schema/DB, this retrieves all required information in one aggregate query without initializing individual Customer proxies or Items collections in Java.
 
-**Đừng chỉ đếm query:** với bảng items rất lớn, GROUP BY có thể phải sort/hash nhiều rows. Cần EXPLAIN/Analyze, indexes, row counts và page size.
+**Do not count queries alone:** on massive `order_items` tables, `GROUP BY` can incur heavy sorting/hashing. Check `EXPLAIN ANALYZE`, indexes, row counts, and page sizes.
 
-### 23.3. Bản tối ưu nếu cần cả items
+### 23.3. Optimized Version When Items Are Needed Too
 
-Nếu cần danh sách Item DTO cho từng Order:
-- Page root orders trước.
-- Fetch Customers theo to-one.
-- Query Items theo page order IDs.
-- Group Items trong memory theo `orderId`.
-- Trả DTO, không trả entities có lazy graph.
+If a list of Item DTOs per Order is required:
+- Paginate root orders first.
+- Fetch Customers to-one.
+- Query Items by the page's order IDs.
+- Group Items in memory by `orderId`.
+- Return DTOs rather than entities with lazy graphs.
 
-Mô hình:
+Model:
 
 ~~~text
 Query 1: page 30 orders + customers
@@ -1932,53 +1934,53 @@ Map<OrderId, List<ItemDTO>>
 30 OrderDetails DTOs, no lazy SQL in serializer
 ~~~
 
-### 23.4. Bảng đối chiếu trước/sau
+### 23.4. Before/After Comparison Table
 
-| Tiêu chí | Cách cũ | Cách mới |
+| Criterion | Old approach | New approach |
 |---|---|---|
-| Root SELECT | Một query | Một query/projection |
-| Customer fetch | Có thể N SELECT | JOIN/projection theo use case |
-| Item count fetch | Có thể N SELECT | Aggregate GROUP BY |
-| Managed entities | N orders, có thể N customers + items | Có thể chỉ DTO |
-| SQL trong serializer | Có thể nếu trả entity/OSIV | Không cần cho DTO đã materialize |
-| Query count tăng theo N | Có thể | Thiết kế để tránh tuyến tính |
-| DB result volume | Nhiều round trips | Có thể nhiều join rows; phải đo |
-| Tính đúng | Phụ thuộc lazy scope | Phụ thuộc GROUP BY/DTO mapping |
+| Root SELECT | One query | One query/projection |
+| Customer fetch | Up to N SELECTs | JOIN/projection per use case |
+| Item count fetch | Up to N SELECTs | `GROUP BY` aggregate |
+| Managed entities | N orders, up to N customers + items | Potentially DTOs only |
+| SQL in serializer | Possible if returning entity/OSIV | None for materialized DTOs |
+| Query count scales with N | Possible | Designed to avoid linear growth |
+| DB result volume | Many round-trips | Potentially more join rows; must measure |
+| Correctness | Depends on lazy scope | Depends on `GROUP BY`/DTO mapping |
 | Performance validation | SQL traces | SQL traces + DB plan + latency |
 
-Không tự báo “đã giảm 61 xuống 1” nếu chưa thực nghiệm trên mapping/database thật. Bảng là phân tích khả năng, không phải kết quả benchmark.
+Never claim "cut from 61 down to 1" without verifying empirically on your actual mappings and database. This table analyzes possibilities, not benchmark outcomes.
 +
-## 24. Những quan sát bổ sung trong production
+## 24. Additional Production Observations
 
-### 24.1. Đếm truy vấn theo endpoint, không chỉ toàn ứng dụng
+### 24.1. Count Queries per Endpoint, Not Just Globally
 
-Một dashboard tổng số JDBC statements/giây không trả lời “endpoint nào tạo N+1”. Cần liên kết số queries với:
-- Endpoint/route hoặc scheduled job.
+A global dashboard of JDBC statements/second cannot answer "which endpoint causes N+1?" Correlate query counts with:
+- Endpoint/route or scheduled job.
 - Trace/request ID.
 - Transaction/Session boundary.
 - SQL fingerprint.
-- Số rows trả về.
-- Tổng thời gian JDBC và p95/p99 latency.
+- Returned row count.
+- Total JDBC time and p95/p99 latency.
 
-Nếu request thực hiện 100 queries nhưng cả application đang có 10.000 queries/giây, aggregate metrics có thể che vấn đề. Trace cấp request giúp tìm “100 SELECTs tới customers” xuất hiện trong một call path.
+If one request runs 100 queries while the whole app runs 10,000 queries/second, aggregate metrics hide it. Request-level traces expose "100 SELECTs to `customers` inside one call path."
 
-### 24.2. Query count phải đi cùng database metrics
+### 24.2. Query Counts Must Accompany Database Metrics
 
-Những câu SQL lặp không phải lúc nào cũng là bottleneck duy nhất. Khi điều tra, cũng xem:
-- PostgreSQL `pg_stat_statements`/slow query telemetry nếu có.
-- MySQL Performance Schema/slow query log nếu phù hợp.
-- SQL Server Query Store hoặc DMVs.
-- DB CPU, I/O, cache hit, locks và waits.
-- Connection pool wait/connection hold time.
-- Network latency và payload.
-- JVM heap/GC, số managed entities.
-- Query execution plan và index usage.
+Repeated SQL statements are not always the sole bottleneck. Also inspect:
+- PostgreSQL `pg_stat_statements`/slow query telemetry where available.
+- MySQL Performance Schema / slow query log where applicable.
+- SQL Server Query Store or DMVs.
+- DB CPU, I/O, cache hits, locks, and waits.
+- Connection pool wait / hold times.
+- Network latency and payload size.
+- JVM heap/GC and managed entity counts.
+- Query execution plans and index usage.
 
-Những công cụ này có permissions/overhead/version-specific configuration. Cần tránh bật tracing quá chi tiết trên production traffic lớn nếu chưa đánh giá chi phí.
+These tools have specific privileges, overhead, and version configs. Avoid enabling heavy per-statement tracing on high-volume production traffic without evaluating cost.
 
-### 24.3. SQL comment để liên kết query với use case
+### 24.3. SQL Comments to Link Queries to Use Cases
 
-Hibernate/JPA có cơ chế query comments theo version, ví dụ với Hibernate Query API có thể đặt comment cho SQL generated:
+Hibernate/JPA supports query comments depending on version—e.g., Hibernate's Query API attaches comments to generated SQL:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -1992,76 +1994,76 @@ List<PurchaseOrder> orders =
     .getResultList();
 ~~~
 
-Nếu SQL comments được bật theo cấu hình phù hợp, comment có thể xuất hiện trong generated SQL và hỗ trợ truy tìm use case.
+When SQL comments are enabled appropriately, the comment appears in generated SQL, aiding use-case attribution.
 
-Không đặt request ID đầy đủ, email, token hay input người dùng không được kiểm soát vào SQL comment. Nếu comment khác nhau trên mỗi request, có thể ảnh hưởng SQL fingerprint/statement cache/DB query grouping tùy driver và DB.
+Never put full request IDs, emails, tokens, or unvalidated user input in SQL comments. Per-request varying comments can fragment SQL fingerprints, statement caches, and DB query digests depending on driver and DB.
 
-### 24.4. Tránh đo query count sai phạm vi
+### 24.4. Avoid Measuring Query Counts at the Wrong Scope
 
-Một request có thể dùng:
-- Hibernate JPA DataSource.
-- `JdbcTemplate` qua DataSource thứ hai.
-- REST/gRPC call tới service khác, nơi lại thực hiện SQL.
-- Read replica/primary routing.
-- Background events sau commit.
+One request may use:
+- Hibernate's JPA DataSource.
+- `JdbcTemplate` on a second DataSource.
+- REST/gRPC calls to another service running its own SQL.
+- Read-replica vs primary routing.
+- Post-commit background events.
 
-Một Hibernate `SessionFactory Statistics` chỉ phản ánh provider/factory của nó, **không thể tự đếm SQL từ mọi service hoặc DB connection**.
+`SessionFactory` Statistics cover only their own provider/factory and **cannot count SQL from every service or DB connection**.
 
-Để có performance profile end-to-end, kết hợp distributed tracing + JDBC metrics + server metrics. Trong test cô lập Hibernate module, chỉ cần instrumentation tới DataSource mục tiêu cũng có thể đủ.
+For end-to-end profiles, combine distributed tracing + JDBC metrics + server metrics. In isolated Hibernate module tests, instrumenting the target DataSource alone may suffice.
 
-### 24.5. Đặt ngưỡng cảnh báo có ngữ cảnh
+### 24.5. Set Context-Aware Alert Thresholds
 
-Một dashboard có thể theo dõi:
-- p95 SQL count per request của route.
+A dashboard can track:
+- p95 SQL count per request per route.
 - p95 cumulative JDBC time.
 - Distribution of repeated SQL fingerprints.
-- Flush count/session.
-- Entity/collection fetch count.
-- LazyInitializationException occurrences.
-- Connection pool wait.
-- Number of DB queries during JSON serialization.
+- Flushes per session.
+- Entity/collection fetch counts.
+- `LazyInitializationException` occurrences.
+- Connection pool waits.
+- DB queries executed during JSON serialization.
 
-Ngưỡng phù hợp khác nhau giữa một report tải 10.000 rows và một API đọc single order. Alert nên gắn vào user impact và baseline, tránh bắn cảnh báo vì mỗi lần query count tăng một chút.
+Appropriate thresholds differ between a report exporting 10,000 rows and a single-order read API. Tie alerts to user impact and baselines rather than firing on minor query count bumps.
 
-## 25. Bảng lỗi và hiểu lầm thường gặp
+## 25. Common Errors and Misconceptions Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra / hướng xử lý |
+| Symptom | Possible cause | Check / resolution |
 |---|---|---|
-| UPDATE xuất hiện trước COUNT query | Hibernate AUTO flush pending changes | Tìm managed mutations trước query, kiểm tra query spaces |
-| UPDATE không xuất hiện ngay sau setter | Dirty checking chờ flush | Phân biệt Java state, flush và commit |
-| `flush()` chạy nhưng transaction khác không thấy update | Chưa commit, isolation | Kiểm tra transaction boundaries/snapshot |
-| `saveAndFlush` trong loop chậm | Flush mỗi entity, overhead và giảm JDBC batching | Gom operations; flush theo boundary có chủ đích |
-| Query trong loop gây N COUNT statements | Repository count/exists trong iteration | GROUP BY/IN aggregate query |
-| Một SELECT root + N SELECT Customers | Lazy to-one hoặc eager secondary selects | Fetch join, EntityGraph, DTO projection |
-| Một SELECT root + N SELECT Items | Lazy collection | Batch fetch, subselect, query items theo IDs |
-| Chuyển EAGER nhưng SELECT vẫn nhiều | JPQL fetch plan/secondary selects | Query-specific fetch plan, log SQL |
-| Một JOIN FETCH trả rất nhiều rows | To-many row multiplication | Projection/two-step page/batch fetching |
-| Pagination collection fetch bị cảnh báo | JOIN FETCH to-many với limit | Page IDs trước rồi load children |
-| `MultipleBagFetchException` | Fetch nhiều bag collections đồng thời | Tách queries/fetch strategies, đổi mapping đúng |
-| Debugger mở entity làm SQL tăng | Watch/toString/equals truy cập lazy fields | Debug scalars, tránh deep getter |
-| JSON serialization gọi SQL | OSIV, entity được trả trực tiếp | DTO trong service, fetch đủ |
-| `LazyInitializationException` | Proxy/collection chưa load, context đóng | Transaction fetch plan/DTO; không bật EAGER toàn cục |
-| `Hibernate.initialize` trong loop không giúp | Vẫn initialize một collection mỗi iteration | Batch fetch hoặc load theo tập |
-| Local nhanh, production N+1 | N nhỏ, cache warm, DB gần | Test data đại diện, cold cache và network latency |
-| Hibernate statistics query count không khớp JDBC log | Counters đo tầng khác nhau | JDBC instrumentation khi cần count statements |
-| Statistics thay đổi do tests khác | SessionFactory-wide counters | Isolate tests/measure per request |
-| SQL logger nhiều UPDATE dù dùng JDBC batch | Logical SQL executions khác driver batches | Đo `executeBatch()` |
-| SQL log trống nhưng SQL từ JdbcTemplate | Logger chỉ Hibernate | Instrument DataSource hoặc Spring JDBC |
-| Query lặp hình dạng nhưng bind IDs bị ẩn | Prepared statements | Fingerprint + safe bind metadata trong test |
-| Một slow endpoint không có slow SQL | N truy vấn nhanh cộng lại | Đếm toàn request và cumulative JDBC time |
-| `@Transactional(readOnly=true)` vẫn có SQL SELECT lặp | Read-only không chữa fetch plan | DTO/joins/batch fetch |
-| `MANUAL` “chữa” SQL log nhưng mất update | Flush mode đổi behavior ghi | Restore AUTO/use case transaction đúng |
-| `clear()` khiến thay đổi mất | Clear trước flush | Flush pending changes nếu cần, không clear tùy tiện |
-| Cached entity đã load nên test không thấy N+1 | L1/L2 warm | Tách fixture, context mới/cold cache |
-| 30 orders chỉ 1 Customer SELECT | Nhiều orders cùng một Customer | Test distinct customer IDs |
-| Eager graph làm heap tăng | Fetch dư/large result | Giới hạn projection, paginate/two-query |
-| Query result đúng nhưng request chậm | Lock/DB execution/row volume | EXPLAIN/DB waits/cumulative timings |
-| Lazy proxy giữ qua async job | Session/thread scope sai | Truyền ID/DTO, mở transaction trong worker |
-| Auto-flush bị quy sai cho reader | Writer trước đó sửa managed entity trong cùng context | Trace toàn unit of work, không chỉ query method |
+| UPDATE appears before COUNT query | Hibernate `AUTO` flushes pending changes | Find prior managed mutations; check query spaces |
+| UPDATE does not appear right after setter | Dirty checking waits for flush | Separate Java state, flush, and commit |
+| `flush()` runs yet other tx doesn't see update | Uncommitted; isolation | Check transaction boundaries/snapshots |
+| `saveAndFlush` in loop is slow | Flushes per entity, hurts JDBC batching | Batch operations; flush at intentional boundaries |
+| Query in loop emits N `COUNT` statements | Repository count/exists in iteration | `GROUP BY`/`IN` aggregate query |
+| 1 root SELECT + N Customer SELECTs | Lazy to-one or eager secondary selects | Fetch join, `EntityGraph`, DTO projection |
+| 1 root SELECT + N Item SELECTs | Lazy collection | Batch fetch, subselect, query items by IDs |
+| Switched to `EAGER`, SELECTs still high | JPQL fetch plan / secondary selects | Query-specific fetch plan, inspect SQL logs |
+| One `JOIN FETCH` returns huge rows | To-many row multiplication | Projection / two-step page / batch fetching |
+| Pagination over collection fetch warns | To-many `JOIN FETCH` with limit | Page IDs first, then load children |
+| `MultipleBagFetchException` | Fetching multiple bag collections at once | Split queries/fetch strategies or fix mappings |
+| Debugger inspecting entity fires SQL | Watch/`toString`/`equals` touches lazy fields | Inspect scalars; avoid deep getters |
+| JSON serialization runs SQL | OSIV, entity returned directly | Map to DTO in service; fetch required data |
+| `LazyInitializationException` | Unloaded proxy/collection outside Session | Fetch plan/DTO in tx; avoid global `EAGER` |
+| `Hibernate.initialize` in loop didn't help | Still initializes one collection per iteration | Batch fetch or set-based load |
+| Fast locally, N+1 in production | Small N, warm cache, low-latency DB | Test representative data, cold cache, realistic RTT |
+| Hibernate statistics query count ≠ JDBC log | Counters measure different layers | Use JDBC instrumentation for statement counts |
+| Statistics fluctuate due to other tests | `SessionFactory`-wide counters | Isolate tests / measure per request |
+| SQL logger prints many UPDATEs despite JDBC batch | Logical SQL executions differ from driver batches | Measure `executeBatch()` |
+| SQL log empty yet `JdbcTemplate` runs SQL | Logger only covers Hibernate | Instrument DataSource or Spring JDBC |
+| Repeated query shape hides bound IDs | Prepared statements | Fingerprints + safe bind metadata in tests |
+| Slow endpoint has zero slow SQL | N fast queries summing up | Count per request and sum JDBC time |
+| `@Transactional(readOnly=true)` still repeats SELECTs | Read-only does not fix fetch plans | DTOs/joins/batch fetch |
+| `MANUAL` "cleaned" SQL logs yet lost updates | Flush mode altered write behavior | Restore `AUTO` / fix use-case transactions |
+| `clear()` dropped changes | Cleared before flush | Flush pending changes when needed; avoid careless clear |
+| Cached entity already loaded hid N+1 in test | Warm L1/L2 | Separate fixture setup, fresh context / cold cache |
+| 30 orders emitted only 1 Customer SELECT | Multiple orders share one Customer | Test with distinct customer IDs |
+| Eager graph spikes heap | Over-fetching / large results | Narrow projections, paginate / two-step query |
+| Right query result yet request is slow | Locks / DB execution / row volume | `EXPLAIN` / DB waits / cumulative timings |
+| Lazy proxy passed into async job | Wrong Session/thread scope | Pass IDs/DTOs; open tx in worker |
+| Auto-flush blamed on reader | Prior writer mutated managed entity in same context | Trace whole unit of work, not just query method |
 
-## 26. Bài tập thực hành
+## 26. Hands-On Exercises
 
-### Bài 1 — Flush hay commit?
+### Exercise 1 — Flush or Commit?
 
 ~~~java
 order.markProcessing();
@@ -2069,51 +2071,51 @@ entityManager.flush();
 throw new IllegalStateException("rollback");
 ~~~
 
-**Hỏi:** `flush` đã gửi UPDATE thì row có chắc được commit không?
+**Question:** Since `flush` sent the UPDATE, is the row definitely committed?
 
-**Đáp án:** Không. Flush gửi pending SQL trong transaction; exception có thể khiến transaction rollback.
+**Answer:** No. Flush sends pending SQL inside the transaction; the exception can roll the transaction back.
 
-### Bài 2 — Auto-flush trước query
+### Exercise 2 — Auto-Flush Before Query
 
-Managed Order#42 được đổi status thành PROCESSING, sau đó JPQL COUNT từ `PurchaseOrder` chạy trong `AUTO` mode.
+Managed Order#42 changes status to `PROCESSING`, then JPQL `COUNT` over `PurchaseOrder` runs in `AUTO` mode.
 
-**Hỏi:** Vì sao có UPDATE trước COUNT?
+**Question:** Why does an UPDATE appear before `COUNT`?
 
-**Đáp án:** Query liên quan table/entity có pending changes; provider có thể flush để query phản ánh state vừa thay đổi theo AUTO semantics.
+**Answer:** The query touches a table/entity with pending changes; the provider flushes so the query sees updated state per `AUTO` semantics.
 
-### Bài 3 — Query không liên quan
+### Exercise 3 — Unrelated Query
 
-Sau khi đổi PurchaseOrder, service query `Customer` độc lập.
+After mutating `PurchaseOrder`, the service queries `Customer` independently.
 
-**Hỏi:** Hibernate AUTO có bắt buộc flush trước mọi SELECT không?
+**Question:** Must Hibernate `AUTO` flush before every SELECT?
 
-**Đáp án:** Không. Với query spaces không liên quan, Hibernate có thể trì hoãn flush; behavior còn phụ thuộc API/path/version.
+**Answer:** No. For unrelated query spaces, Hibernate may defer flush; exact behavior depends on API/path/version.
 
-### Bài 4 — Đếm flush bằng SQL UPDATE count
+### Exercise 4 — Counting Flushes via SQL UPDATE Count
 
-Một request có 4 flush events nhưng chỉ 1 UPDATE.
+One request has 4 flush events yet only 1 UPDATE.
 
-**Hỏi:** Có mâu thuẫn không?
+**Question:** Is this contradictory?
 
-**Đáp án:** Không. Flush có thể kiểm tra context nhưng không có dirty SQL cần gửi. `getFlushCount()` không bằng UPDATE count.
+**Answer:** No. Flushes can inspect the context without finding dirty SQL to emit. `getFlushCount()` does not equal UPDATE count.
 
-### Bài 5 — N+1 Customer
+### Exercise 5 — Customer N+1
 
-Một query lấy 50 orders có 50 distinct Customers. Vòng lặp gọi `getCustomer().getName()`.
+A query fetches 50 orders with 50 distinct Customers. A loop calls `getCustomer().getName()`.
 
-**Hỏi:** Có thể xảy ra bao nhiêu SELECT nếu không cache/batch fetching?
+**Question:** How many SELECTs can run without caching/batch fetching?
 
-**Đáp án:** Mô hình tối đa gần 1 root + 50 customer = 51 SELECTs, nhưng actual counts phụ thuộc mappings/cache.
+**Answer:** Up to roughly 1 root + 50 customer = 51 SELECTs, though actual counts depend on mappings and caching.
 
-### Bài 6 — Orders cùng Customer
+### Exercise 6 — Orders Sharing a Customer
 
-50 orders đều tham chiếu cùng Customer#1, trong một persistence context.
+All 50 orders reference the same Customer#1 inside one persistence context.
 
-**Hỏi:** Có chắc chạy 50 Customer SELECTs không?
+**Question:** Will 50 Customer SELECTs definitely run?
 
-**Đáp án:** Không. Identity map có thể reuse Customer, nên dataset này dễ bỏ sót N+1.
+**Answer:** No. The identity map reuses the Customer, which is why such datasets miss N+1.
 
-### Bài 7 — COUNT trong loop
+### Exercise 7 — COUNT in Loop
 
 ~~~java
 for (PurchaseOrder o : orders) {
@@ -2121,246 +2123,241 @@ for (PurchaseOrder o : orders) {
 }
 ~~~
 
-**Hỏi:** Đây có phải lazy loading không?
+**Question:** Is this lazy loading?
 
-**Đáp án:** Không nhất thiết. Đây là N explicit repository queries, dù association không được truy cập. Thay bằng aggregate query theo danh sách IDs.
+**Answer:** Not necessarily. These are N explicit repository queries, even with no association traversed. Replace with an aggregate query over the ID list.
 
-### Bài 8 — EAGER có đủ không?
+### Exercise 8 — Is EAGER Enough?
 
-Developer đổi `@ManyToOne` thành `EAGER`.
+A developer switches `@ManyToOne` to `EAGER`.
 
-**Hỏi:** Query gốc chắc chỉ còn một SQL không?
+**Question:** Will the root query definitely emit only one SQL statement?
 
-**Đáp án:** Không. EAGER có thể dùng secondary selects, và làm các queries khác tải dư data. Dùng fetch plan theo use case.
+**Answer:** No. `EAGER` can issue secondary selects and forces unrelated queries to load extra data. Use per-use-case fetch plans.
 
-### Bài 9 — Fetch join to-one
+### Exercise 9 — To-One Fetch Join
 
-**Hỏi:** HQL nào có thể nạp Order cùng Customer để vòng lặp không phải lazy-load Customer?
+**Question:** Which HQL loads Orders with Customers so looping avoids lazy-loading Customers?
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 "select o from PurchaseOrder o join fetch o.customer"
 ~~~
 
-### Bài 10 — Fetch join collection và pagination
+### Exercise 10 — Collection Fetch Join and Pagination
 
-Query có `left join fetch o.items` kết hợp `setMaxResults(20)`.
+A query combines `left join fetch o.items` with `setMaxResults(20)`.
 
-**Hỏi:** Rủi ro gì?
+**Question:** What is the risk?
 
-**Đáp án:** Row multiplication và pagination ở memory/cảnh báo/exception tùy provider config. Có thể page parent IDs trước rồi query items cho page.
+**Answer:** Row multiplication and in-memory pagination/warnings/exceptions depending on provider config. Page parent IDs first, then query items for the page.
 
-### Bài 11 — Multiple bag collections
+### Exercise 11 — Multiple Bag Collections
 
-Entity có hai `List` collection dạng bags, query fetch join cả hai.
+An entity has two `List` bag collections, and a query fetch-joins both.
 
-**Hỏi:** Lỗi nào có thể gặp?
+**Question:** Which error can occur?
 
-**Đáp án:** `MultipleBagFetchException` trong Hibernate khi fetch đồng thời những bag mappings không được hỗ trợ. Tách query hoặc đổi fetch strategy/mapping theo semantics thật.
+**Answer:** `MultipleBagFetchException` in Hibernate when simultaneously fetch-joining unsupported bag mappings. Split queries or change fetch strategy/mappings to match true semantics.
 
-### Bài 12 — DTO projection
+### Exercise 12 — DTO Projection
 
-Endpoint chỉ cần OrderId, CustomerName, ItemCount.
+An endpoint needs only `OrderId`, `CustomerName`, and `ItemCount`.
 
-**Hỏi:** Có cần load `order.getItems()` không?
+**Question:** Do you need to load `order.getItems()`?
 
-**Đáp án:** Không. Dùng DTO constructor projection với JOIN/GROUP BY hoặc aggregate query riêng.
+**Answer:** No. Use a DTO constructor projection with JOIN/`GROUP BY` or a separate aggregate query.
 
-### Bài 13 — BatchSize
+### Exercise 13 — BatchSize
 
 `hibernate.default_batch_fetch_size=16`.
 
-**Hỏi:** Nó điều khiển JDBC UPDATE batching hay lazy SELECT fetching?
+**Question:** Does this control JDBC UPDATE batching or lazy SELECT fetching?
 
-**Đáp án:** Lazy SELECT fetching. `hibernate.jdbc.batch_size` là setting khác cho JDBC DML batching.
+**Answer:** Lazy SELECT fetching. `hibernate.jdbc.batch_size` is the separate setting for JDBC DML batching.
 
-### Bài 14 — SUBSELECT
+### Exercise 14 — SUBSELECT
 
-**Hỏi:** `@Fetch(FetchMode.SUBSELECT)` có thể giảm N collection SELECTs nhưng có tác dụng phụ gì?
+**Question:** `@Fetch(FetchMode.SUBSELECT)` can cut N collection SELECTs, yet what side effect can it have?
 
-**Đáp án:** Nó có thể nạp nhiều collections hơn caller cần và làm tăng row/memory volume; kiểm thử với parent query và pagination thực tế.
+**Answer:** It can load more collections than the caller needs, inflating row counts and memory; test against real parent queries and pagination.
 
-### Bài 15 — isInitialized
+### Exercise 15 — isInitialized
 
 ~~~java
 Hibernate.isInitialized(order.getItems());
 ~~~
 
-**Hỏi:** Có chủ đích initialize collection không?
+**Question:** Does this intentionally initialize the collection?
 
-**Đáp án:** Không. Nó kiểm tra trạng thái initialized. `Hibernate.initialize(...)` mới chủ động initialize.
+**Answer:** No. It checks initialization state. `Hibernate.initialize(...)` performs active initialization.
 
-### Bài 16 — toString
+### Exercise 16 — toString
 
-Entity `toString()` duyệt `items` và `customer`.
+An entity's `toString()` traverses `items` and `customer`.
 
-**Hỏi:** Gọi log.debug có thể làm thay đổi SQL workload không?
+**Question:** Can calling `log.debug` change SQL workload?
 
-**Đáp án:** Có. Logger có thể gọi toString, kích hoạt lazy loading; log scalar IDs/status thay vì cả graph.
+**Answer:** Yes. The logger may invoke `toString`, triggering lazy loading; log scalar IDs/statuses rather than whole graphs.
 
-### Bài 17 — OSIV
+### Exercise 17 — OSIV
 
-OSIV bật, service read-only trả entity và JSON serializer lazy-load items.
+OSIV is enabled; a read-only service returns entities and Jackson lazy-loads items.
 
-**Hỏi:** Có phải các SELECT serializer luôn nằm trong service transaction không?
+**Question:** Do serializer SELECTs always run inside the service transaction?
 
-**Đáp án:** Không. Session/context có thể còn mở sau transaction service kết thúc; SQL có thể chạy ở web layer.
+**Answer:** No. The Session/context stays open after the service transaction closes; SQL can run in the web layer.
 
-### Bài 18 — Lỗi LazyInitializationException
+### Exercise 18 — `LazyInitializationException`
 
-**Hỏi:** Cách sửa nên ưu tiên điều gì thay vì EAGER toàn cục?
+**Question:** What fix should be preferred over global `EAGER`?
 
-**Đáp án:** Query/fetch graph đủ dữ liệu trong transaction và chuyển sang DTO; không dựa vào proxy sau khi context đóng.
+**Answer:** Query/fetch all needed data inside the transaction and map to DTOs; never rely on proxies after context closure.
 
-### Bài 19 — Stats scope
+### Exercise 19 — Stats Scope
 
-Service đang chạy dưới traffic production, developer lấy delta `Statistics.getQueryExecutionCount()` quanh một request.
+Under production traffic, a developer computes a delta of `Statistics.getQueryExecutionCount()` around one request.
 
-**Hỏi:** Delta có chắc chỉ thuộc request đó không?
+**Question:** Does that delta belong exclusively to that request?
 
-**Đáp án:** Không. Statistics thường gắn SessionFactory và traffic đồng thời có thể làm số đo nhiễu. Dùng request-scoped JDBC tracing/proxy.
+**Answer:** No. Statistics are `SessionFactory`-scoped, so concurrent traffic pollutes the delta. Use request-scoped JDBC tracing/proxies.
 
-### Bài 20 — SQL logging và batching
+### Exercise 20 — SQL Logging and Batching
 
-Hibernate SQL logger cho 100 dòng INSERT cùng shape.
+Hibernate SQL logger prints 100 INSERT lines of the same shape.
 
-**Hỏi:** Có chắc driver gửi 100 network round trips không?
+**Question:** Did the driver definitely send 100 network round-trips?
 
-**Đáp án:** Không. JDBC batching/rewrite có thể gom executions. Đo addBatch/executeBatch và DB metrics.
+**Answer:** No. JDBC batching/rewrites may group executions. Measure `addBatch`/`executeBatch` and DB metrics.
 
-### Bài 21 — Test không tìm thấy N+1
+### Exercise 21 — Test Missing N+1
 
-Test tạo orders rồi query bằng cùng EntityManager, tất cả Customers đã managed.
+A test creates orders and queries them in the same `EntityManager`, where all Customers are already managed.
 
-**Hỏi:** Nên làm gì?
+**Question:** What should be changed?
 
-**Đáp án:** Tách fixture setup, flush/clear hoặc transaction/context mới, kiểm soát cache state và dùng distinct customer IDs.
+**Answer:** Separate fixture setup, flush/clear or use a fresh transaction/context, control cache state, and use distinct customer IDs.
 
-### Bài 22 — Read-only và writes
+### Exercise 22 — Read-Only and Writes
 
-Method `@Transactional(readOnly=true)` đổi managed status rồi không thấy UPDATE.
+A `@Transactional(readOnly=true)` method mutates a managed status, yet no UPDATE appears.
 
-**Hỏi:** Có nên kết luận Hibernate mất dữ liệu?
+**Question:** Should you conclude Hibernate lost data?
 
-**Đáp án:** Trước hết kiểm tra read-only/flush mode settings. Use case ghi phải dùng transaction ghi phù hợp; đừng dựa dirty checking dưới read-only optimization.
+**Answer:** First inspect read-only/flush mode settings. Write use cases must use proper writable transactions; never rely on dirty checking under read-only optimizations.
 
-### Bài 23 — @Modifying(clearAutomatically)
+### Exercise 23 — `@Modifying(clearAutomatically)`
 
-Spring Data repository chạy bulk UPDATE có `clearAutomatically=true`.
+A Spring Data repository runs a bulk UPDATE with `clearAutomatically=true`.
 
-**Hỏi:** Điều này có thể ảnh hưởng caller thế nào?
+**Question:** How can this affect the caller?
 
-**Đáp án:** Clear detach toàn bộ managed entities trong context; nếu caller còn pending changes hoặc giữ Java references, phải có quy tắc flush/context rõ ràng.
+**Answer:** Clearing detaches all managed entities in the context; if the caller holds pending changes or Java references, explicit flush/context rules are required.
 
-### Bài 24 — Cải thiện nhưng vẫn chậm
+### Exercise 24 — Fewer Queries Yet Still Slow
 
-Sau khi giảm từ 51 SELECTs về 1 JOIN FETCH, endpoint vẫn chậm vì JOIN trả 250.000 rows.
+After cutting from 51 SELECTs to 1 `JOIN FETCH`, the endpoint remains slow because the JOIN returns 250,000 rows.
 
-**Hỏi:** Bước tiếp theo?
+**Question:** What is the next step?
 
-**Đáp án:** Đo execution plan, result volume, pagination, index và memory. Cân nhắc projection/two-step page/aggregate thay vì chỉ tối thiểu hóa SQL count.
+**Answer:** Inspect the execution plan, result volume, pagination, indexes, and memory. Consider projections, two-step pagination, or aggregates instead of minimizing SQL count alone.
 
-### Bài 25 — Một query trong loop vừa tạo N+1 vừa auto-flush
+### Exercise 25 — Loop Query Causing Both N+1 and Auto-Flush
 
-Loop sửa Order status rồi chạy COUNT orders trong mỗi iteration.
+A loop updates Order status and runs `COUNT` orders in every iteration.
 
-**Hỏi:** Có hai vấn đề nào?
+**Question:** Which two issues occur?
 
-**Đáp án:** N lần COUNT (query-in-loop) và các auto-flush trước query liên quan; giải pháp thường là gom state changes và query aggregate một lần theo business semantics.
+**Answer:** N `COUNT` calls (query-in-loop) and repeated auto-flushes before overlapping queries; batch state changes and run the aggregate once per business semantics.
 
-### Bài 26 — Metric nào đáng theo dõi?
+### Exercise 26 — Which Metric to Monitor?
 
-**Hỏi:** Chỉ đo `getEntityLoadCount()` đã đủ phân biệt root SELECT với lazy loads chưa?
+**Question:** Does measuring `getEntityLoadCount()` alone distinguish root SELECTs from lazy loads?
 
-**Đáp án:** Chưa. Kết hợp entity/collection fetch counters, SQL/JDBC statement count, fingerprints, request trace và timings.
+**Answer:** No. Combine entity/collection fetch counters, SQL/JDBC statement counts, fingerprints, request traces, and timings.
 
-### Bài 27 — Transaction/Session và @Async
+### Exercise 27 — Transaction/Session and `@Async`
 
-Một worker async dùng Hibernate proxy từ request transaction ban đầu.
+An async worker uses a Hibernate proxy from the original request transaction.
 
-**Hỏi:** Vì sao nguy hiểm?
+**Question:** Why is this dangerous?
 
-**Đáp án:** Hibernate Session không thread-safe, transaction context không tự truyền giữa threads; worker nên nhận ID/DTO rồi tự load trong transaction mới.
+**Answer:** Hibernate `Session` is not thread-safe and transaction context does not transfer automatically across threads; pass IDs/DTOs and open a fresh transaction in the worker.
 
-### Bài 28 — Thiết kế test tăng dữ liệu
+### Exercise 28 — Designing Scale Tests
 
-Khi tăng orders từ N=10 lên N=100, SQL count tăng gần 10 lần.
+Growing orders from N=10 to N=100 increases SQL count nearly 10x.
 
-**Hỏi:** Có phải N+1 chắc chắn không?
+**Question:** Is N+1 guaranteed?
 
-**Đáp án:** Đây là dấu hiệu mạnh nếu cùng SQL fingerprints lặp theo IDs, nhưng cần kiểm tra root pagination, query design, cache và các repository calls trước khi kết luận chính xác nguồn.
+**Answer:** It is a strong signal if the same SQL fingerprints repeat by ID, though you should still inspect root pagination, query design, caches, and repository calls to pinpoint the exact source.
 
-## 27. Tổng kết
+## 27. Summary
 
-### 27.1. Đừng trộn lẫn ba nguyên nhân
+### 27.1. Never Conflate These Three Causes
 
-| Vấn đề | Tín hiệu nổi bật | Tư duy khắc phục |
+| Issue | Prominent signal | Diagnostic mindset |
 |---|---|---|
-| **Flush ngoài dự kiến** | UPDATE/INSERT/DELETE xuất hiện trước query hoặc nhiều flushes | Xác định dirty state, flush mode, query spaces, transaction boundaries |
-| **Truy vấn trong vòng lặp / N+1** | N câu SELECT/COUNT/EXISTS cùng shape theo N entities | Query theo tập hợp, fetch plan, projection, batch fetching |
-| **Tải trì hoãn** | Getter/serializer kích hoạt SELECT hoặc LazyInitializationException | Materialize dữ liệu cần trong Session; trả DTO, kiểm soát OSIV |
+| **Unexpected flush** | UPDATE/INSERT/DELETE appears before queries or many flushes | Identify dirty state, flush mode, query spaces, transaction boundaries |
+| **Query in loop / N+1** | N SELECT/`COUNT`/`EXISTS` of same shape across N entities | Set-based queries, fetch plans, projections, batch fetching |
+| **Lazy loading** | Getters/serializers trigger SELECTs or `LazyInitializationException` | Materialize needed data inside Session; return DTOs, control OSIV |
 
-### 27.2. Các quy tắc quan trọng
+### 27.2. Essential Rules
 
-1. Một setter trên managed entity không nhất thiết phát UPDATE ngay: Hibernate có write-behind và dirty checking.
-2. `flush` khác `commit`. Auto-flush trước JPQL/HQL query liên quan có thể hoàn toàn đúng để bảo đảm kết quả.
-3. Đừng tắt flush mode để che dấu SQL khi chưa hiểu tính nhất quán cần thiết.
-4. N+1 không chỉ do LAZY: repository call trong loop và EAGER secondary SELECTs cũng là nguồn phổ biến.
-5. `FetchType.EAGER` toàn cục không phải công thức chữa N+1.
-6. Fetch join/EntityGraph/batch fetching/projection có trade-offs về rows, memory, pagination và portability.
-7. Logger, debugger, `toString` hoặc JSON serializer có thể là nơi lazy loading thực sự xảy ra.
-8. `LazyInitializationException` báo rằng dữ liệu cần chưa được initialize trước khi Session/context thích hợp kết thúc.
-9. Hibernate Statistics, SQL logger, StatementInspector và JDBC proxy nhìn vào **các tầng khác nhau**; không coi counter của tầng này đồng nghĩa counter tầng kia.
-10. Kết luận performance cần query count **và** cumulative DB time, row volume, end-to-end latency và integration tests với dữ liệu đại diện.
+1. Calling a setter on a managed entity does not necessarily emit an immediate UPDATE: Hibernate uses write-behind and dirty checking.
+2. `flush` differs from `commit`. Auto-flush before an overlapping JPQL/HQL query may be completely right to preserve consistency.
+3. Never change flush modes to hide SQL logs without understanding required consistency.
+4. N+1 comes not only from `LAZY`: repository calls in loops and `EAGER` secondary SELECTs are common culprits.
+5. Global `FetchType.EAGER` is not a cure for N+1.
+6. Fetch joins, `EntityGraph`, batch fetching, and projections all carry trade-offs in row counts, memory, pagination, and portability.
+7. Loggers, debuggers, `toString`, and JSON serializers can be where lazy loading actually occurs.
+8. `LazyInitializationException` reports that required data was not initialized before the Session/context closed.
+9. Hibernate Statistics, SQL loggers, `StatementInspector`, and JDBC proxies inspect **different layers**; never equate one layer's counters with another's.
+10. Performance conclusions require query counts **plus** cumulative DB time, row volume, end-to-end latency, and integration tests on representative datasets.
 
-### 27.3. Quy trình ghi nhớ
+### 27.3. Workflow to Remember
 
 ~~~text
-1. Xác định use case chậm/sai SQL timing
+1. Identify slow use case / wrong SQL timing
               |
               v
-2. Correlate request -> SQL fingerprints/count/timings
+2. Correlate request -> SQL fingerprints / counts / timings
               |
               v
-3. Phân loại: AUTO FLUSH / N+1 / LAZY / SLOW QUERY
+3. Classify: AUTO FLUSH / N+1 / LAZY / SLOW QUERY
               |
               v
-4. Tìm Java caller + transaction/fetch scope
+4. Locate Java caller + transaction/fetch scope
               |
               v
-5. Chọn thay đổi nhỏ, đúng nguyên nhân
+5. Apply small, root-cause-aligned change
               |
               v
-6. Integration test + cold/warm + DB execution metrics
+6. Integration tests + cold/warm + DB execution metrics
               |
               v
-7. Giữ query budget/regression guard phù hợp
+7. Enforce appropriate query budget / regression guard
 ~~~
 
-Một câu hỏi chẩn đoán rất hữu ích:
+A sharp diagnostic question to keep in mind:
 
-> “Dữ liệu này thực sự cần được load và đồng bộ **khi nào**, do **code path nào**, và đã có **bằng chứng SQL/transaction** cho giả thuyết đó chưa?”
+> "When does this data actually need to be loaded and synchronized, via **which code path**, and do we have **SQL/transaction evidence** backing that hypothesis?"
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — chọn User Guide/Javadocs theo version của dự án.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — flushing, batch fetching, fetching strategies, statistics, query plan.
-- [Hibernate ORM 6.6 Introduction](https://docs.hibernate.org/orm/6.6/introduction/html_single/) — Sessions, fetching và persistence context.
+- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — select the User Guide/Javadocs matching your project version.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — flushing, batch fetching, fetching strategies, statistics, query plans.
+- [Hibernate ORM 6.6 Introduction](https://docs.hibernate.org/orm/6.6/introduction/html_single/) — Sessions, fetching, and persistence context.
 - [Hibernate ORM 6.6 FlushMode Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/FlushMode.html) — `AUTO`, `COMMIT`, `ALWAYS`, `MANUAL`.
 - [Hibernate ORM 6.6 Hibernate class Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Hibernate.html) — `isInitialized`/`initialize`.
-- [Hibernate ORM 6.6 Statistics Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html) — counters và measurement semantics.
+- [Hibernate ORM 6.6 Statistics Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html) — counters and measurement semantics.
 - [Hibernate ORM 6.6 StatementInspector Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/resource/jdbc/spi/StatementInspector.html) — SQL inspection.
 - [Hibernate ORM 6.6 @BatchSize Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/BatchSize.html) — Hibernate batch fetching.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — EntityManager, fetch types, flush modes, entity graphs.
-- [Spring Framework — Declarative Transactions](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html) — transaction boundaries/proxy.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — `EntityManager`, fetch types, flush modes, entity graphs.
+- [Spring Framework — Declarative Transactions](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html) — transaction boundaries and proxies.
 - [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — repositories, projections, entity graphs, modifying queries.
-- [Spring Boot Data SQL / JPA](https://docs.spring.io/spring-boot/reference/data/sql.html#data.sql.jpa-and-spring-data) — JPA integration và OSIV.
-- [PostgreSQL EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html) — đọc execution plans và row estimates.
+- [Spring Boot Data SQL / JPA](https://docs.spring.io/spring-boot/reference/data/sql.html#data.sql.jpa-and-spring-data) — JPA integration and OSIV.
+- [PostgreSQL EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html) — reading execution plans and row estimates.
 
-> Ví dụ và log trong bài là mô hình hướng dẫn cho Hibernate ORM 6.x, Jakarta Persistence và Spring. Hành vi flush/fetch, logger categories, statistics và SQL generation phụ thuộc Hibernate version, cache, JDBC driver, database dialect, query shape và transaction scope. Mọi giả thuyết hiệu năng cần được xác nhận trên stack và dataset phù hợp; SQL ít hơn không tự động có nghĩa query nhanh hơn hoặc đúng hơn.
-
-
-
-
-
+> Examples and logs in this lesson serve as instructional models for Hibernate ORM 6.x, Jakarta Persistence, and Spring. Flush/fetch behavior, logger categories, statistics, and SQL generation depend on Hibernate version, caching, JDBC driver, database dialect, query shape, and transaction scope. Verify every performance hypothesis on your actual stack and dataset; fewer SQL statements does not automatically mean faster or more accurate queries.

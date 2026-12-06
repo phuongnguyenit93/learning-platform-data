@@ -1,98 +1,98 @@
-# Rà soát quyền, quản lý truy cập khẩn cấp và lưu bằng chứng thay đổi
+# Access Reviews, Break-Glass Emergency Access, and Change Evidence Preservation
 
-> **Chương: Phân quyền RBAC.** Bài học thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, hướng đến việc nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và **vận hành an toàn**. Chủ đề ở đây là **rà soát quyền Kubernetes có chứng cứ**, tổ chức **truy cập khẩn cấp (break-glass)** không biến thành quyền vĩnh viễn, và **lưu bằng chứng trước–trong–sau thay đổi** để có thể kiểm toán, khôi phục và phòng ngừa leo thang đặc quyền.
+> **Chapter: RBAC Authorization.** This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, focused on mastering Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; and practicing deploying, updating, monitoring, and troubleshooting cluster workloads according to **desired state** and **safe operations**. The topic here is **evidence-backed Kubernetes access reviews**, organizing **emergency access (break-glass)** so it never becomes permanent privilege, and **preserving pre-, during-, and post-change evidence** for auditing, recovery, and privilege-escalation prevention.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **danh tính**, **nguồn cấp quyền**, **quyền hiệu lực** và **bằng chứng sử dụng quyền** trong Kubernetes.
-2. Đọc Role, ClusterRole, RoleBinding, ClusterRoleBinding, subject User/Group/ServiceAccount và cách namespace quyết định phạm vi.
-3. Kiểm kê các nguồn quyền trực tiếp và gián tiếp; nhận diện các quyền rủi ro như `cluster-admin`, `secrets`, `pods/exec`, `escalate`, `bind`, `impersonate` và quyền tạo Pod chạy ServiceAccount đặc quyền.
-4. Dùng `kubectl auth can-i`, `kubectl auth whoami`, mô tả RBAC và Kubernetes API audit để kiểm chứng **đúng hành động, đúng danh tính, đúng namespace**.
-5. Thiết kế bảng rà soát theo owner, lý do nghiệp vụ, mức độ rủi ro, thời hạn, nguồn cấp quyền và kế hoạch thu hồi.
-6. Thiết kế break-glass có **kích hoạt theo sự cố, phê duyệt, giới hạn thời gian/phạm vi, giám sát và hậu kiểm**, không mặc định bật quyền admin vô thời hạn.
-7. Phân biệt **annotation ghi thời hạn** với **cơ chế thực thi thu hồi thật**; hiểu RBAC tiêu chuẩn không tự hết hạn theo annotation.
-8. Ghi bằng chứng thay đổi: phiếu phê duyệt, manifest/diff được duyệt, kết quả kiểm chứng, audit trail, thời điểm thu hồi và trạng thái cuối cùng, **không chứa token/private key hoặc dữ liệu nhạy cảm**.
-9. Thực hành lab tạo Role/RoleBinding chỉ đọc Pod, cấp thêm một quyền tạm thời có phạm vi hẹp, thu hồi quyền đó rồi xác minh sự khác biệt.
-10. Xây dựng runbook khi một quyền vẫn hiệu lực sau khi xóa binding, hệ thống GitOps tự tạo lại quyền, hoặc credential đặc quyền bị lộ.
+1. Distinguish **identity**, **grant source**, **effective permissions**, and **evidence of permission usage** in Kubernetes.
+2. Read Roles, ClusterRoles, RoleBindings, ClusterRoleBindings, User/Group/ServiceAccount subjects, and how namespaces determine scope.
+3. Inventory direct and indirect permission sources; identify risky permissions such as `cluster-admin`, `secrets`, `pods/exec`, `escalate`, `bind`, `impersonate`, and Pod creation running privileged ServiceAccounts.
+4. Use `kubectl auth can-i`, `kubectl auth whoami`, RBAC descriptions, and Kubernetes API audits to verify **exact action, exact identity, exact namespace**.
+5. Design an access review table tracking owner, business justification, risk level, expiration, grant source, and revocation plan.
+6. Design break-glass access with **incident-based activation, approval, time/scope bounds, monitoring, and post-incident review**, never leaving admin access enabled indefinitely.
+7. Distinguish **expiration annotations** from **actual revocation enforcement mechanisms**; understand standard RBAC does not auto-expire by annotation.
+8. Record change evidence: approval ticket, approved manifest/diff, verification results, audit trail, revocation timestamp, and final state, **excluding tokens, private keys, or sensitive data**.
+9. Practice a lab creating a Pod-read-only Role/RoleBinding, granting a narrow temporary permission, revoking it, and verifying the difference.
+10. Build runbooks for when permissions remain active after deleting a binding, when GitOps recreates permissions, or when privileged credentials are exposed.
 
-## 1. Vì sao RBAC không thể “cấp một lần rồi quên”?
+## 1. Why can RBAC never be "grant once and forget"?
 
-RBAC kiểm soát **ai được thực hiện hành động nào trên tài nguyên nào**, nhưng hệ thống Kubernetes thay đổi liên tục:
+RBAC controls **who can perform which action on which resource**, yet Kubernetes systems change continuously:
 
-- Nhân viên chuyển nhóm, nghỉ việc hoặc nhận công việc mới.
-- Controller được cập nhật và chỉ còn cần ít quyền hơn trước.
-- CI/CD, GitOps và operator được gắn thêm ClusterRoleBinding để chữa một lỗi tạm thời.
-- Namespace bị tạo thêm, ServiceAccount được dùng lại cho nhiều Pod.
-- Một nhóm trong IdP được thêm thành viên mà RoleBinding Kubernetes không hề đổi.
-- Một sự cố tạo ra quyền quản trị khẩn cấp, nhưng quyền đó không được thu hồi sau khi hệ thống khỏe trở lại.
-- Một binding xóa bằng tay được GitOps/Helm khôi phục vì Git vẫn giữ phiên bản cũ.
+- Staff switch teams, leave the company, or take on new roles.
+- Controllers are updated and require fewer permissions than before.
+- CI/CD, GitOps, and operators have ClusterRoleBindings added as a quick fix for a temporary error.
+- New namespaces are created, and ServiceAccounts are reused across multiple Pods.
+- A group in the IdP gains new members while Kubernetes RoleBindings do not change at all.
+- An incident creates emergency administrative permissions that are never revoked after the system recovers.
+- A manually deleted binding is restored by GitOps/Helm because Git still holds the old version.
 
-Vì thế, **an toàn RBAC là một quy trình liên tục**, không chỉ là file Role/RoleBinding hợp lệ về cú pháp.
+Therefore, **RBAC security is a continuous process**, not just a syntactically valid Role/RoleBinding file.
 
-**Ba yêu cầu vận hành đi cùng nhau:**
+**Three operational requirements go together:**
 
-| Yêu cầu | Câu hỏi thực tế | Kết quả cần tạo |
+| Requirement | Practical question | Artifact to produce |
 |---|---|---|
-| **Rà soát quyền** | Tại sao principal này còn cần quyền này? | Danh sách grant có owner, rủi ro, quyết định giữ/giảm/xóa. |
-| **Truy cập khẩn cấp** | Khi production hỏng, ai có quyền vượt mức thông thường, trong bao lâu? | Quy trình kích hoạt tạm thời, audit, phê duyệt và kết thúc rõ ràng. |
-| **Bằng chứng thay đổi** | Ai phê duyệt, thực hiện và xác minh? Quyền đã được thu hồi thật chưa? | Change record/ticket, Git diff, API audit và kết quả kiểm thử trước–sau. |
+| **Access review** | Why does this principal still need this permission? | Grant list with owner, risk, keep/reduce/delete decision. |
+| **Emergency access** | When production breaks, who gets elevated access, and for how long? | Temporary activation workflow, auditing, approval, and clear termination. |
+| **Change evidence** | Who approved, executed, and verified? Was the permission actually revoked? | Change record/ticket, Git diff, API audits, and before/after test results. |
 
-### 1.1 Sơ đồ vòng đời một quyền
+### 1.1 Lifecycle diagram of a permission
 
 ```mermaid
 flowchart LR
-    NEED["Nhu cầu nghiệp vụ<br/>verb/resource/namespace"] --> REVIEW["Rà soát & phê duyệt"]
-    REVIEW --> GRANT["Cấp RoleBinding/ClusterRoleBinding<br/>theo GitOps/điều khiển"]
-    GRANT --> VERIFY["Kiểm chứng hiệu lực<br/>đúng subject/action/scope"]
-    VERIFY --> MONITOR["Theo dõi audit & định kỳ rà soát"]
-    MONITOR --> DECIDE{"Còn cần quyền?"}
-    DECIDE -->|"Có, đúng phạm vi"| MONITOR
-    DECIDE -->|"Không / quá rộng"| REVOKE["Giảm hoặc thu hồi grant"]
-    REVOKE --> AFTER["Kiểm chứng sau thu hồi<br/>và lưu bằng chứng"]
+    NEED["Business need<br/>verb/resource/namespace"] --> REVIEW["Review & approval"]
+    REVIEW --> GRANT["Grant RoleBinding/ClusterRoleBinding<br/>via GitOps/control"]
+    GRANT --> VERIFY["Verify effective access<br/>exact subject/action/scope"]
+    VERIFY --> MONITOR["Monitor audits & periodic reviews"]
+    MONITOR --> DECIDE{"Still needed?"}
+    DECIDE -->|"Yes, right scope"| MONITOR
+    DECIDE -->|"No / too broad"| REVOKE["Reduce or revoke grant"]
+    REVOKE --> AFTER["Post-revocation verification<br/>and preserve evidence"]
 ```
 
-**Tình huống khẩn cấp** có thể rút ngắn thời gian phê duyệt bình thường theo một quy trình đã được ủy quyền, nhưng **không bỏ** yêu cầu có owner, phạm vi, log, thời hạn và hậu kiểm.
+**Emergency situations** can shorten normal approval lead times under an authorized workflow, yet **never drop** the requirement for an owner, scope, logging, expiration, and post-incident review.
 
-## 2. Mô hình quyền: danh tính → authorization → hành động
+## 2. Permission model: identity → authorization → action
 
-Khi client gửi yêu cầu đến Kubernetes API server, nó thường đi qua:
+When a client sends a request to the Kubernetes API server, it typically goes through:
 
-1. **Authentication**: xác định username, groups, ServiceAccount và các thuộc tính danh tính.
-2. **Authorization**: dùng các authorizer được cấu hình, trong đó có RBAC, để cho phép/từ chối hành động.
-3. **Admission**: kiểm tra hoặc điều chỉnh yêu cầu tạo/sửa tài nguyên, khi áp dụng.
-4. **Controller/runtime**: sau khi API chấp nhận thay đổi, các controller đối soát trạng thái mong muốn.
+1. **Authentication**: determines username, groups, ServiceAccount, and identity attributes.
+2. **Authorization**: uses configured authorizers, including RBAC, to allow/deny the action.
+3. **Admission**: validates or mutates resource creation/modification requests, where applicable.
+4. **Controller/runtime**: after the API accepts the change, controllers reconcile desired state.
 
 ```mermaid
 flowchart TD
-    U["Human qua SSO/kubeconfig<br/>hoặc Pod qua ServiceAccount"] --> APIS["Kubernetes API server"]
-    APIS --> AUTHN["Authentication<br/>username/groups"]
-    AUTHN --> AUTHZ["Authorization<br/>RBAC + authorizer khác nếu có"]
-    RB["Roles / ClusterRoles<br/>RoleBindings / ClusterRoleBindings"] -.-> AUTHZ
-    AUTHZ -->|"Forbidden"| NO["403, action bị từ chối"]
-    AUTHZ -->|"Allowed"| AD["Admission khi áp dụng"]
-    AD --> OK["Thay đổi API object<br/>và controller reconcile"]
-    AUD["API audit policy/backend"] -. "Ghi nhận request phù hợp policy" .-> APIS
+    U["Human via SSO/kubeconfig<br/>or Pod via ServiceAccount"] --> APIS["Kubernetes API server"]
+    APIS --> AUTHN["Authentication\nusername/groups"]
+    AUTHN --> AUTHZ["Authorization\nRBAC + other authorizers if any"]
+    RB["Roles / ClusterRoles\nRoleBindings / ClusterRoleBindings"] -.-> AUTHZ
+    AUTHZ -->|"Forbidden"| NO["403, action denied"]
+    AUTHZ -->|"Allowed"| AD["Admission when applicable"]
+    AD --> OK["API object updated\nand controller reconciles"]
+    AUD["API audit policy/backend"] -. "Records requests matching policy" .-> APIS
 ```
 
-**Không đánh đồng:**
+**Do not equate:**
 
-- `403 Forbidden` thường là thiếu quyền authorization, không tự động là lỗi token.
-- `401 Unauthorized` thường liên quan authentication, nhưng proxy/cấu hình anonymous có thể khiến biểu hiện khác.
-- Quyền `create pods` được cho phép không chứng minh PodSpec vượt qua Pod Security Admission, ResourceQuota hoặc policy khác.
-- RBAC không thay NetworkPolicy, TLS, cloud IAM hoặc quyền đăng nhập database.
-- API audit có thể ghi metadata/yêu cầu theo cấu hình, nhưng **không tự tạo một access review hay tự thu hồi quyền**.
+- `403 Forbidden` usually means lacking authorization permission, not automatically a token error.
+- `401 Unauthorized` usually relates to authentication, though proxies/anonymous settings can alter how it manifests.
+- `create pods` permission being allowed does not prove a PodSpec passes Pod Security Admission, ResourceQuota, or other policies.
+- RBAC does not replace NetworkPolicy, TLS, cloud IAM, or database login permissions.
+- API auditing can record metadata/requests per policy, yet **does not automatically produce an access review or revoke permissions**.
 
-### 2.1 Định danh subject thật, không chỉ alias trong kubeconfig
+### 2.1 Identify the real subject, not just kubeconfig aliases
 
-Một người dùng có thể đăng nhập bằng OIDC/client certificate/credential helper; kubeconfig chỉ chỉ cách client lấy credential, không tự tạo API user. Một Pod thường dùng requester dạng:
+A user may log in via OIDC/client certificate/credential helper; kubeconfig only tells the client how to obtain credentials, without creating an API user itself. A Pod typically uses a requester formatted as:
 
 ```text
 system:serviceaccount:<namespace>:<serviceaccount-name>
 ```
 
-Các group hệ thống có thể gồm:
+System groups can include:
 
 ```text
 system:authenticated
@@ -100,20 +100,20 @@ system:serviceaccounts
 system:serviceaccounts:<namespace>
 ```
 
-Trên các hệ thống dùng IdP, username/groups phải được xác nhận từ thông tin API server thực nhận, không suy từ email, tên kubeconfig context hoặc Cloud IAM role theo cảm tính.
+On IdP-integrated systems, username/groups must be confirmed from what the API server actually receives, not guessed from email addresses, kubeconfig context names, or Cloud IAM roles.
 
-**Rà soát một RoleBinding cho group** đồng nghĩa phải xem cả **thành viên group trong IdP**, không chỉ file YAML trên cluster. Nếu nhân viên mới gia nhập group đã có quyền admin, quyền Kubernetes có thể tăng mà không có commit thay đổi RoleBinding.
+**Reviewing a RoleBinding for a group** means also inspecting **group membership in the IdP**, not just YAML files on the cluster. If a new employee joins a group that already holds admin rights, Kubernetes permissions increase without any commit changing a RoleBinding.
 
-## 3. Bốn đối tượng RBAC cần rà soát cùng nhau
+## 3. Four RBAC objects to review together
 
-| Đối tượng | Phạm vi tồn tại | Tác động |
+| Object | Existence scope | Impact |
 |---|---|---|
-| **Role** | Namespaced | Quy tắc trên tài nguyên namespaced trong namespace; không cấp quyền cho tài nguyên cluster-scoped hoặc non-resource URL. |
-| **RoleBinding** | Namespaced | Gắn Role hoặc ClusterRole cho các subject; cấp quyền **trong namespace chứa RoleBinding** đối với tài nguyên namespaced phù hợp. |
-| **ClusterRole** | Cluster-scoped | Tập quy tắc có thể áp cho cluster-scoped resources, non-resource URLs hoặc tài nguyên namespaced qua binding. |
-| **ClusterRoleBinding** | Cluster-scoped | Gắn ClusterRole cho subject với phạm vi tương ứng trên cluster; có thể có tác động toàn bộ namespace. |
+| **Role** | Namespaced | Rules on namespaced resources in the namespace; grants no permissions for cluster-scoped resources or non-resource URLs. |
+| **RoleBinding** | Namespaced | Attaches a Role or ClusterRole to subjects; grants permissions **in the RoleBinding's namespace** for applicable namespaced resources. |
+| **ClusterRole** | Cluster-scoped | Rule set applicable to cluster-scoped resources, non-resource URLs, or namespaced resources via bindings. |
+| **ClusterRoleBinding** | Cluster-scoped | Attaches a ClusterRole to subjects at matching cluster scope; can impact all namespaces. |
 
-Một ví dụ đọc Pod tối thiểu:
+Minimal Pod-reading example:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -141,36 +141,36 @@ roleRef:
   name: list-pods
 ```
 
-**Đọc đúng từng trường:**
+**Read every field accurately:**
 
-- `apiGroups: [""]` là **core API group**, không phải mọi group.
-- `resources: ["pods"]` không mặc nhiên gồm `pods/log`, `pods/exec` hoặc `secrets`.
-- `verbs: ["get", "list"]` không cho `create/update/patch/delete/watch`.
-- `subjects[].namespace` của ServiceAccount là nơi SA **tồn tại**, khác với namespace chứa RoleBinding nếu tham chiếu cross-namespace.
-- `roleRef` trỏ đến Role/ClusterRole chứa quy tắc; **roleRef là bất biến sau khi RoleBinding được tạo** theo semantics RBAC, nếu cần đổi phải dùng quy trình thay binding đúng cách.
-- Một RoleBinding tham chiếu ClusterRole không vì thế thành ClusterRoleBinding; phạm vi cấp quyền namespaced vẫn thuộc namespace binding.
+- `apiGroups: [""]` is the **core API group**, not all groups.
+- `resources: ["pods"]` does not automatically include `pods/log`, `pods/exec`, or `secrets`.
+- `verbs: ["get", "list"]` does not allow `create/update/patch/delete/watch`.
+- A ServiceAccount's `subjects[].namespace` is where the SA **exists**, distinct from the RoleBinding's namespace if referenced cross-namespace.
+- `roleRef` points to the Role/ClusterRole holding rules; **`roleRef` is immutable after the RoleBinding is created** per RBAC semantics, so changing it requires a proper binding-replacement process.
+- A RoleBinding referencing a ClusterRole does not thereby become a ClusterRoleBinding; namespaced grant scope remains within the binding's namespace.
 
-### 3.1 Một principal có thể nhận quyền từ nhiều binding
+### 3.1 A principal can receive permissions from multiple bindings
 
-Giả sử một ServiceAccount `review-lab/review-reader` đồng thời có:
+Suppose ServiceAccount `review-lab/review-reader` simultaneously has:
 
-- RoleBinding A → Role `get/list pods` trong `review-lab`.
-- RoleBinding B → ClusterRole `view` trong `review-lab`.
+- RoleBinding A → Role `get/list pods` in `review-lab`.
+- RoleBinding B → ClusterRole `view` in `review-lab`.
 - ClusterRoleBinding C → ClusterRole `some-cross-namespace-reader`.
 
-Xóa A **không bảo đảm** hành động `list pods` trở thành `no`, vì B hoặc C vẫn có thể cấp quyền tương đương. RBAC là mô hình **cộng quyền từ các binding phù hợp**, không có một RoleBinding “deny” ưu tiên cao để phủ định allow khác.
+Deleting A **does not guarantee** `list pods` turns into `no`, because B or C may still grant equivalent permissions. RBAC is an model of **adding permissions across matching bindings**, with no high-priority "deny" RoleBinding to override another allow.
 
-**Vì thế, review phải phân biệt:**
+**Therefore, reviews must distinguish:**
 
-- **Grant cụ thể**: quyền do một binding đang cấp.
-- **Effective authorization**: cuối cùng API server có cho phép verb/resource/namespace này không.
+- **Specific grant**: permissions granted by one particular binding.
+- **Effective authorization**: whether the API server ultimately allows this verb/resource/namespace.
 
-Khi thu hồi, phải chứng minh **quyền hiệu lực đã mất**, không chỉ là đối tượng binding A không còn.
+When revoking, you must prove **effective permissions are gone**, not merely that binding object A is gone.
 
-### 3.2 Subject User, Group và ServiceAccount
+### 3.2 User, Group, and ServiceAccount subjects
 
 ```yaml
-# Trích đoạn subjects trong RoleBinding; chỉ minh họa.
+# Excerpt of subjects in a RoleBinding; illustrative only.
 subjects:
   - kind: User
     name: engineer@example.test
@@ -183,78 +183,78 @@ subjects:
     namespace: monitoring
 ```
 
-Các subject mang tính OR: principal khớp **một** subject được binding cấp role. Với user/group từ IdP, username và group claim mapping phụ thuộc cấu hình API server. Với ServiceAccount, namespace/name phải khớp thật. Không dùng email trong mẫu để cấp quyền nếu chưa xác định danh tính thực sau authentication.
+Subjects act as an OR: a principal matching **one** subject receives the binding's role. For IdP users/groups, username and group claim mapping depend on API server configuration. For ServiceAccounts, namespace/name must actually match. Do not use sample email addresses to grant permissions before verifying the real post-authentication identity.
 
-### 3.3 ClusterRole aggregation có thể khiến quyền thay đổi gián tiếp
+### 3.3 ClusterRole aggregation can cause permissions to change indirectly
 
-Một số ClusterRole được tổng hợp bởi **ClusterRole aggregation** dựa trên labels của những ClusterRole khác. Một thay đổi nhãn/ClusterRole thành viên có thể tác động nội dung quyền được tổng hợp cho `admin`, `edit`, `view` hoặc role tùy chỉnh.
+Some ClusterRoles are assembled by **ClusterRole aggregation** based on labels on other ClusterRoles. Changing a label/member ClusterRole can affect the aggregated rule contents of `admin`, `edit`, `view`, or custom roles.
 
-Do đó khi rà soát:
+Therefore, when reviewing:
 
-1. Đọc `aggregationRule` của ClusterRole, nếu có.
-2. Kiểm tra chính sách ai được tạo/sửa ClusterRole có nhãn aggregation.
-3. Đánh giá tập quyền sau tổng hợp, không chỉ tên role.
-4. Đối chiếu lịch sử Git, audit của việc tạo/sửa role thành viên.
-5. Không tự chỉnh `rules` của role do aggregation controller quản lý rồi nghĩ thay đổi sẽ giữ nguyên.
+1. Read the ClusterRole's `aggregationRule`, if present.
+2. Check policies governing who can create/modify ClusterRoles with aggregation labels.
+3. Evaluate the post-aggregation rule set, not just the role name.
+4. Cross-check Git history and audits for creation/edits of member roles.
+5. Never manually edit `rules` on a role managed by the aggregation controller expecting changes to stick.
 
-Đây là một đường **thay đổi quyền gián tiếp** dễ bị bỏ sót trong checklist chỉ tìm `ClusterRoleBinding`.
+This is an **indirect permission-change path** easily overlooked by checklists that only look for `ClusterRoleBindings`.
 
-## 4. Kiểm kê quyền: ai, làm gì, ở đâu, vì sao, đến khi nào?
+## 4. Permission inventory: who, what, where, why, until when?
 
-Một bảng rà soát tối thiểu cần nhiều hơn tên tài nguyên:
+A minimal review table needs more than resource names:
 
-| Trường bằng chứng | Ví dụ minh họa | Tại sao cần |
+| Evidence field | Illustrative example | Why it is needed |
 |---|---|---|
-| Cluster/environment | `k8s-staging-east` | Tránh nhầm môi trường; production cần kiểm soát riêng. |
-| Identity source | OIDC group / ServiceAccount / client cert | Biết phải xử lý quyền và credential ở đâu. |
-| Principal thực | `system:serviceaccount:review-lab:review-reader` | Không chỉ alias kubeconfig. |
-| Grant source | `RoleBinding review-lab/bind-list-pods` | Truy nguyên quyền cụ thể. |
-| RoleRef/rules | `get/list pods`, core API | Định lượng quyền, tránh xét tên role mang tính quảng cáo. |
-| Scope | Namespace `review-lab` | Biết resource/namespace nào chịu tác động. |
-| Mục đích | Báo cáo trạng thái Pod | Kiểm tra least privilege so với nhu cầu. |
-| Data sensitivity | Metadata Pod thấp hơn secrets, nhưng vẫn có thể nhạy cảm | Đánh giá risk và hạn chế chia sẻ output. |
-| Owner | Nhóm vận hành đã được xác định | Có người duyệt và chịu trách nhiệm. |
-| Approval/change | Ticket được duyệt hoặc Git PR | Biết ai yêu cầu/cấp quyền. |
-| Expected expiry/review date | Thời điểm UTC/RFC3339 đã được phê duyệt | Ngăn “quyền tạm” thành thường trực. |
-| Verification | Kết quả can-i/audit kiểm tra có thời điểm | Chứng minh quyền hiệu lực trước/sau thay đổi. |
-| Decision | Giữ, giảm, thay, xóa, điều tra | Hành động cụ thể và người chịu trách nhiệm. |
+| Cluster/environment | `k8s-staging-east` | Avoid mixing environments; production requires separate controls. |
+| Identity source | OIDC group / ServiceAccount / client cert | Know where to manage permissions and credentials. |
+| Real principal | `system:serviceaccount:review-lab:review-reader` | Not just a kubeconfig alias. |
+| Grant source | `RoleBinding review-lab/bind-list-pods` | Trace exact permission origin. |
+| RoleRef/rules | `get/list pods`, core API | Quantify privileges; avoid relying on promotional role names. |
+| Scope | Namespace `review-lab` | Know which resources/namespaces are affected. |
+| Purpose | Pod status reporting | Verify least privilege against actual need. |
+| Data sensitivity | Pod metadata lower than secrets, yet can still be sensitive | Assess risk and restrict output sharing. |
+| Owner | Identified operations team | Ensures someone approves and holds accountability. |
+| Approval/change | Approved ticket or Git PR | Know who requested/granted the permission. |
+| Expected expiry/review date | Approved UTC/RFC3339 timestamp | Prevent "temporary access" from becoming permanent. |
+| Verification | Timestamped `can-i`/audit check results | Prove effective permissions before/after change. |
+| Decision | Keep, reduce, replace, delete, investigate | Concrete action and accountable person. |
 
-**Giữ metadata phục vụ kiểm toán, không ghi token, khóa riêng, raw kubeconfig hoặc nội dung Secret** vào bảng access review. Nếu cần thông tin chứng cứ bảo mật cao, đặt tại kho lưu có kiểm soát truy cập/retention, chỉ lưu tham chiếu trong ticket.
+**Keep metadata for auditing; never record tokens, private keys, raw kubeconfigs, or Secret contents** in an access review table. If high-sensitivity evidence is needed, store it in an access-controlled/retention-managed vault and put only a reference in the ticket.
 
-### 4.1 Phân loại rủi ro theo loại quyền
+### 4.1 Risk classification by permission type
 
-| Mức rủi ro tương đối | Ví dụ quyền | Cần hỏi |
+| Relative risk level | Example permissions | Questions to ask |
 |---|---|---|
-| Thấp–trung bình tùy dữ liệu | `get/list/watch pods` trong một namespace | Có lộ tên, image, annotations, topology hoặc thông tin hệ thống nội bộ? |
-| Trung bình–cao | `get pods/log`, `get configmaps`, `get events` | Logs/config/event có chứa dữ liệu người dùng hoặc bí mật do ứng dụng ghi không? |
-| Cao | `get/list/watch secrets` | Có thể đọc credential, token, config nhạy cảm ở phạm vi nào? |
-| Cao | `create/update/patch deployments` hoặc `create pods` | Có thể chạy code trong Pod dùng SA hoặc volume nhạy cảm không? |
-| Cao | `pods/exec`, `pods/attach`, `pods/portforward` | Có thể tiếp cận tiến trình, filesystem, mạng và dữ liệu runtime? |
-| Rất cao | `escalate`, `bind`, `impersonate` | Có thể cấp quyền lớn hơn hiện có hoặc đóng vai subject khác? |
-| Rất cao | `update rolebindings/clusterrolebindings`, `update clusterroles` | Có thể thay đổi quyền của toàn bộ team/cluster? |
-| Rất cao | `cluster-admin`, client cert thuộc `system:masters` | Mức tác động toàn cluster/control plane, thậm chí không khống chế bằng RBAC thông thường. |
+| Low–medium depending on data | `get/list/watch pods` in one namespace | Does it expose names, images, annotations, topology, or internal system details? |
+| Medium–high | `get pods/log`, `get configmaps`, `get events` | Do logs/configs/events hold user data or app-logged secrets? |
+| High | `get/list/watch secrets` | At what scope can credentials, tokens, or sensitive configs be read? |
+| High | `create/update/patch deployments` or `create pods` | Can code run inside Pods using sensitive SAs or volumes? |
+| High | `pods/exec`, `pods/attach`, `pods/portforward` | Can processes, filesystems, networks, and runtime data be accessed? |
+| Very high | `escalate`, `bind`, `impersonate` | Can higher privileges be granted or other subjects impersonated? |
+| Very high | `update rolebindings/clusterrolebindings`, `update clusterroles` | Can permissions for an entire team/cluster be altered? |
+| Very high | `cluster-admin`, client certs in `system:masters` | Cluster/control-plane wide impact, even bypassing normal RBAC. |
 
-Đây là **khung đánh giá**, không phải chính sách mặc định của mọi doanh nghiệp. Một Role chỉ `get pods` vẫn có thể nguy hiểm trong namespace nhạy cảm nếu Pod metadata chứa dữ liệu nội bộ.
+This is an **assessment framework**, not every enterprise's default policy. A Role with only `get pods` can still be risky in a sensitive namespace if Pod metadata holds internal data.
 
-### 4.2 Những quyền leo thang gián tiếp quan trọng
+### 4.2 Important indirect escalation permissions
 
-Ngoài các role mang tên `admin`, cần tìm:
+Beyond roles named `admin`, look for:
 
-- `create pods`: trong một số thiết kế, người tạo Pod có thể dùng ServiceAccount hiện hữu trong namespace, mount Secrets, chạy image tùy chọn và gián tiếp thực hiện hành động dưới credential của Pod. Admission và RBAC phải được thiết kế cùng nhau.
-- `create/update/patch deployments` và workload templates: có thể triển khai code/Pod mới, ảnh hưởng quyền chạy.
-- `get/list secrets`: có thể lấy credential để tiếp cận hệ thống khác.
-- `pods/exec` hoặc các subresource tương tự: có thể truy cập container đã chạy và nội dung volume.
-- `escalate` và `bind`: kiểm soát đặc biệt của RBAC để ngăn tạo/ủy quyền role cao hơn quyền hiện có; nếu cấp không kiểm soát có thể vượt rào chắn ấy.
-- `impersonate`: có thể gửi yêu cầu với danh tính khác khi được cấp quyền.
-- `serviceaccounts/token`: có thể mint token ServiceAccount theo phạm vi quyền; cần xem subject nào được phép.
-- wildcard `verbs: ["*"]`, `resources: ["*"]`, `apiGroups: ["*"]`: dễ vô tình bao gồm API mới trong tương lai.
-- quyền với CSR, admission webhooks, RBAC/cert config và một số resource cluster-scoped: thay đổi được ranh giới tin cậy của API/cluster.
+- `create pods`: in some designs, Pod creators can use existing ServiceAccounts in the namespace, mount Secrets, run arbitrary images, and indirectly act under the Pod's credentials. Admission and RBAC must be designed together.
+- `create/update/patch deployments` and workload templates: can deploy new code/Pods, affecting execution privileges.
+- `get/list secrets`: can retrieve credentials to access other systems.
+- `pods/exec` or similar subresources: can access running containers and volume contents.
+- `escalate` and `bind`: special RBAC controls preventing creating/delegating roles above current permissions; if granted loosely, can bypass those barriers.
+- `impersonate`: can send requests under another identity when authorized.
+- `serviceaccounts/token`: can mint ServiceAccount tokens within permission scope; check which target subjects are permitted.
+- wildcards `verbs: ["*"]`, `resources: ["*"]`, `apiGroups: ["*"]`: easily encompass future APIs unintentionally.
+- permissions on CSRs, admission webhooks, RBAC/cert configs, and certain cluster-scoped resources: can shift API/cluster trust boundaries.
 
-**Review dựa trên khả năng thực hiện tác động**, không chỉ tên resource. Người có quyền chạy Pod với ServiceAccount đặc quyền có thể đạt hiệu lực gần giống người có RoleBinding trực tiếp với SA đó.
+**Review based on practical impact**, not just resource names. Someone allowed to run Pods with a privileged ServiceAccount can achieve nearly the same effect as someone with a direct RoleBinding to that SA.
 
-## 5. Đánh giá quyền hiệu lực: công cụ nào, giới hạn nào?
+## 5. Evaluating effective permissions: which tools, which limitations?
 
-### 5.1 Lệnh chỉ đọc cơ bản
+### 5.1 Basic read-only commands
 
 ```bash
 kubectl config current-context
@@ -268,11 +268,11 @@ kubectl get clusterrolebindings
 kubectl get clusterroles
 ```
 
-**Lưu ý quyền:** các lệnh `get clusterrolebindings/clusterroles` là cluster-scoped, có thể bị RBAC từ chối. Không nâng quyền bản thân chỉ để “xem tất cả”; nhờ đội platform chạy access review phù hợp.
+**Permission note:** `get clusterrolebindings/clusterroles` are cluster-scoped and may be denied by RBAC. Do not elevate your own permissions just to "see everything"; ask the platform team to run an appropriate access review.
 
-`kubectl auth whoami` cần phiên bản/kết nối tương thích; nếu không hỗ trợ, kiểm tra thông tin danh tính qua IdP/audit theo quyền. Không suy identity từ tên entry `users:` ở kubeconfig.
+`kubectl auth whoami` requires a compatible version/connection; if unsupported, check identity via IdP/audit within your permissions. Never infer identity from `users:` entry names in kubeconfig.
 
-### 5.2 Kiểm tra một hành động, không chỉ “role name”
+### 5.2 Check a specific action, not just "role name"
 
 ```bash
 kubectl auth can-i get pods -n review-lab
@@ -284,16 +284,16 @@ kubectl auth can-i update rolebindings.rbac.authorization.k8s.io \
   -n review-lab
 ```
 
-Hai lệnh `get pods` và `get pods --subresource=log` không hỏi cùng quyền. Và `get pods` không tự cấp `list pods`.
+`get pods` and `get pods --subresource=log` do not query the same permission. And `get pods` does not grant `list pods`.
 
-**Kết quả `yes`** nghĩa là API server/authorizer cho phép hành động được hỏi tại thời điểm kiểm tra; nó **không** bảo đảm workload có network, Secret đã tồn tại, resource quota cho phép hay admission không từ chối thao tác ghi.
+**A `yes` result** means the API server/authorizer allows the queried action at check time; it **does not** guarantee the workload has network connectivity, the Secret exists, resource quotas permit it, or admission will not reject the write.
 
-### 5.3 Quyền impersonation phải được cấp riêng
+### 5.3 Impersonation permission must be granted separately
 
-Khi người vận hành có quyền thích hợp, có thể hỏi authorizer về subject khác:
+When an operator holds appropriate permission, they can query the authorizer about another subject:
 
 ```bash
-# CHỈ khi caller được cấp quyền impersonate theo chính sách.
+# ONLY when caller is granted impersonate permission per policy.
 kubectl auth can-i list pods \
   --as=system:serviceaccount:review-lab:review-reader \
   -n review-lab
@@ -303,110 +303,110 @@ kubectl auth can-i get pods --subresource=log \
   -n review-lab
 ```
 
-Nếu lệnh trả `Forbidden` do **caller không được phép impersonate**, không thể kết luận ServiceAccount đích có hay không có quyền. Không yêu cầu `cluster-admin` hoặc mint token chỉ để làm lab.
+If the command returns `Forbidden` because **the caller cannot impersonate**, you cannot conclude whether the target ServiceAccount does or does not have permission. Never request `cluster-admin` or mint tokens just to do a lab.
 
-Với human identity, `--as=<username>` **không tự dựng chính xác mọi group/extra claim** mà IdP cung cấp. Thử quyền của human user qua impersonation cần hiểu `--as-group` và cơ chế authorization của cluster; kết luận phải ghi rõ giả định. Tránh diễn giải một lần `can-i --as` là mô phỏng hoàn chỉnh SSO của người khác.
+For human identities, `--as=<username>` **does not automatically reconstruct all group/extra claims** supplied by an IdP. Testing a human user's permissions via impersonation requires understanding `--as-group` and cluster authorization mechanics; document assumptions explicitly. Avoid treating a single `can-i --as` as a full simulation of someone else's SSO session.
 
-### 5.4 `kubectl auth can-i --list` không phải chân lý tuyệt đối
+### 5.4 `kubectl auth can-i --list` is not absolute truth
 
 ```bash
 kubectl auth can-i --list -n review-lab
 ```
 
-Lệnh trên giúp nhìn tổng quan những quyền được mô tả/giải quyết, nhưng:
+helps provide an overview of described/resolved permissions, yet:
 
-- với nhiều authorizer (ví dụ RBAC kết hợp webhook), không phải mọi tác động đều được liệt kê hoàn hảo;
-- group/identity có thể đổi sau lần đăng nhập;
-- có quyền **gián tiếp** qua tạo workload, secrets, pods/exec, binding hoặc admission cấu hình;
-- thông tin thiếu do permission constraints và cách review engine diễn giải;
-- một quyền có thể được cấp bởi nhiều bindings.
+- with multiple authorizers (e.g., RBAC plus webhook), not every effect is listed completely;
+- groups/identities can change after login;
+- **indirect** permissions exist via workload creation, secrets, `pods/exec`, bindings, or admission configs;
+- information can be incomplete due to permission limits and review engine evaluation;
+- a permission can be granted by multiple bindings.
 
-Vì vậy cần ghép **đọc manifest RBAC, kiểm tra cụ thể bằng can-i/SubjectAccessReview theo quyền, kiểm tra IdP groups và audit**, thay vì chỉ chụp một output `--list`.
+Therefore, combine **reading RBAC manifests, targeted `can-i`/SubjectAccessReview checks, checking IdP groups, and auditing**, instead of merely screenshotting `--list` output.
 
-### 5.5 SubjectAccessReview và bằng chứng kết quả
+### 5.5 SubjectAccessReview and result evidence
 
-Kubernetes cung cấp API authorization reviews, chẳng hạn:
+Kubernetes provides authorization review APIs, such as:
 
-- `SelfSubjectAccessReview`: kiểm tra request của chính caller.
-- `SubjectAccessReview`: kiểm tra một user/group theo thông tin chỉ định; chỉ dùng khi có quyền và hiểu cách biểu diễn group/extra.
-- `SelfSubjectRulesReview`: liệt kê quy tắc có thể áp dụng, nhưng có trường hợp chưa đầy đủ khi authorizer không thể diễn giải toàn bộ.
+- `SelfSubjectAccessReview`: checks the caller's own request.
+- `SubjectAccessReview`: checks a specified user/group; use only when authorized and when group/extra representation is understood.
+- `SelfSubjectRulesReview`: lists applicable rules, though it may be incomplete when an authorizer cannot fully resolve everything.
 
-Các API này phục vụ đánh giá authorization, **không cấp quyền**. Đừng tạo SubjectAccessReview cho username chưa được xác minh rồi dùng nó làm bằng chứng một người hiện tại không còn truy cập: quyền thực còn phụ thuộc credential, groups, authenticator và các hệ thống ngoài RBAC.
+These APIs serve for evaluating authorization, **not granting permissions**. Do not issue a SubjectAccessReview for an unverified username and use it as proof someone currently lacks access: actual access also depends on credentials, groups, authenticators, and systems outside RBAC.
 
-## 6. Rà soát định kỳ: từ danh sách binding đến quyết định
+## 6. Periodic reviews: from binding lists to decisions
 
-### 6.1 Các bước review được khuyến nghị
+### 6.1 Recommended review steps
 
-1. **Xác định phạm vi:** cluster, namespace, các nhóm chủ thể, environment, khoảng thời gian.
-2. **Kiểm tra nguồn chân lý:** GitOps/Helm/Terraform, RBAC objects trong API, IdP/cloud IAM mappings.
-3. **Kiểm kê grantee:** Users/Groups/ServiceAccounts và thành viên nhóm thực.
-4. **Mở rộng RoleRef:** đọc quy tắc Role/ClusterRole, cả aggregation và wildcard.
-5. **Đánh giá rủi ro:** có secrets, create pods, exec, RBAC, impersonation, token mint, admission/control-plane?
-6. **So với nhu cầu:** tài nguyên/verbs nào ứng dụng/người dùng thật sự cần? Có thể thu hẹp?
-7. **Kiểm tra owner, expiry và hoạt động:** role nào không có owner, quyền khẩn cấp quá hạn, tài khoản rời team?
-8. **Quyết định:** giữ có lý do, giảm quyền, chuyển identity, thu hồi hoặc điều tra thêm.
-9. **Triển khai qua change review:** Git PR/approval, dry-run, diff và áp thay đổi an toàn.
-10. **Xác minh và lưu chứng cứ:** trạng thái trước/sau, effective authorization, audit, rollback.
-11. **Lập kỳ review tiếp theo:** theo phân loại rủi ro và chính sách tổ chức.
+1. **Define scope:** cluster, namespace, subject groups, environment, time window.
+2. **Inspect source of truth:** GitOps/Helm/Terraform, live RBAC objects in API, IdP/cloud IAM mappings.
+3. **Inventory grantees:** Users/Groups/ServiceAccounts and real group members.
+4. **Expand RoleRefs:** read Role/ClusterRole rules, including aggregation and wildcards.
+5. **Assess risk:** any secrets, `create pods`, exec, RBAC, impersonation, token minting, admission/control-plane?
+6. **Compare against need:** which resources/verbs does the app/user actually need? Can they be narrowed?
+7. **Check owner, expiry, and activity:** which roles lack owners, have expired emergency grants, or belong to departed members?
+8. **Decide:** keep with justification, narrow permissions, switch identity, revoke, or investigate further.
+9. **Implement via change review:** Git PR/approval, dry-run, diff, and safe rollout.
+10. **Verify and preserve evidence:** before/after state, effective authorization, audits, rollback.
+11. **Schedule next review:** based on risk tier and organizational policy.
 
-**Gợi ý tần suất có điều kiện:** các quyền đặc biệt/cấp khẩn cấp cần review **ngay khi phiên kết thúc**; quyền admin và quyền đọc secrets có thể cần chu kỳ ngắn hơn quyền đọc metadata. Không gán một con số ngày cố định làm tiêu chuẩn chung nếu chính sách tổ chức khác.
+**Conditional cadence guidance:** special/emergency grants should be reviewed **immediately when the session ends**; admin and secret-reading privileges may require shorter cycles than metadata-read permissions. Do not impose a single fixed day count universally if organizational policy specifies otherwise.
 
-### 6.2 Bảng quyết định minh họa
+### 6.2 Illustrative decision table
 
-| Principal | Grant | Nhu cầu hiện tại | Quyết định | Việc kiểm chứng |
+| Principal | Grant | Current need | Decision | Verification |
 |---|---|---|---|---|
-| SA ứng dụng web | `get/list secrets` namespace | Ứng dụng chỉ cần một Secret đã mount trong Pod | Đánh giá gỡ quyền API đọc Secret, giữ mount nếu hợp lệ | Xem Role/Binding, test app, can-i secrets sau thu hồi |
-| CI service identity | `create/patch deployments` trong một namespace | Deploy chính namespace đó | Giữ có thời hạn/review, không cấp cluster-admin | Scope và audit pipeline |
-| Nhân viên rời nhóm platform | ClusterRoleBinding admin | Không còn cần | Thu quyền + cập nhật IdP/cloud identity | Kiểm tra grants khác, token/cert còn hạn, audit |
-| SA monitoring | `get/list/watch pods` nhiều namespace | Discovery workload cụ thể | Rà lại cần cluster-scope hay từng namespace | Cân nhắc labels/namespace scope và kiểm thử discovery |
-| Break-glass principal | Quyền admin toàn cluster | Chỉ dùng lúc sự cố đặc biệt | Giữ dormant, bảo vệ vault, cấp phiên có log và hậu kiểm | Audit truy cập vault/API, drill được duyệt |
+| Web app SA | Namespace `get/list secrets` | App only needs one Secret already mounted in Pod | Evaluate removing API Secret read, keep valid mount | Inspect Role/Binding, test app, `can-i secrets` after revoke |
+| CI service identity | `create/patch deployments` in one namespace | Deploy that exact namespace | Keep with time-bound/review, never grant `cluster-admin` | Scope and pipeline audit |
+| Employee left platform team | Admin ClusterRoleBinding | No longer needed | Revoke + update IdP/cloud identity | Check other grants, active tokens/certs, audit |
+| Monitoring SA | `get/list/watch pods` multiple namespaces | Specific workload discovery | Re-evaluate cluster-scope vs. per-namespace | Review labels/namespace scope and test discovery |
+| Break-glass principal | Cluster-wide admin permissions | Only during extraordinary incidents | Keep dormant, vault-protected, logged & post-reviewed sessions | Audit vault/API access, approved drills |
 
-### 6.3 Thiết kế Role theo nhu cầu thay vì sửa một role chung
+### 6.3 Design Roles by need instead of editing a shared role
 
-Nếu team A cần `get pods/log`, tránh thêm verb/resource này vào một ClusterRole dùng chung cho toàn doanh nghiệp. Tốt hơn thường là:
+If Team A needs `get pods/log`, avoid adding that verb/resource into an enterprise-wide shared ClusterRole. Usually it is better to:
 
-- tạo Role theo namespace/workload;
-- chỉ bind Role đến subject cần quyền;
-- review các namespace chứa dữ liệu nhạy cảm;
-- giới hạn thời gian nếu là nhu cầu tạm;
-- ghi evidence và owner;
-- cân nhắc read-only log access vẫn có thể làm lộ dữ liệu cá nhân hoặc token trong ứng dụng lỗi.
+- create a Role scoped to the namespace/workload;
+- bind the Role only to the subject needing access;
+- review namespaces containing sensitive data;
+- set a time limit if the need is temporary;
+- record evidence and owner;
+- consider that read-only log access can still leak personal data or tokens from buggy apps.
 
-Không dùng một role “troubleshooter” với `resources: ["*"]` cho mọi nhóm chỉ vì dễ quản trị.
+Do not use a single "troubleshooter" role with `resources: ["*"]` for all teams just for administrative convenience.
 
-## 7. Thiết kế truy cập khẩn cấp (break-glass)
+## 7. Designing emergency access (break-glass)
 
-**Break-glass** là cơ chế cho phép người được chỉ định thực hiện thay đổi rủi ro cao **khi quy trình bình thường không đáp ứng kịp**, ví dụ mất truy cập SSO, lỗi phân quyền khiến không thể sửa cluster, API/control plane cần khôi phục, hoặc một sự cố nghiêm trọng đã được xác nhận.
+**Break-glass** is a mechanism allowing designated personnel to perform high-risk changes **when normal workflows cannot respond in time**, such as SSO outages, permission errors blocking cluster recovery, API/control-plane restoration, or a confirmed severe incident.
 
-Một phiên break-glass **không** đồng nghĩa “mọi kỹ sư được cấp cluster-admin vô thời hạn”.
+A break-glass session **does not** mean "all engineers hold `cluster-admin` indefinitely".
 
-### 7.1 Nguyên tắc thiết kế
+### 7.1 Design principles
 
-| Nguyên tắc | Biện pháp |
+| Principle | Control |
 |---|---|
-| **Need-to-use** | Chỉ kích hoạt khi có incident/change với mức khẩn xác định. |
-| **Least privilege khả thi** | Ưu tiên namespace/verb/resource cần chữa; toàn cluster chỉ khi thực sự cần. |
-| **Two-person control khi khả thi** | Người thực hiện và người phê duyệt khác nhau; khi sự cố quá cấp bách, có cơ chế emergency approval/hậu kiểm đã quy định. |
-| **Time-bounded** | Phiên có thời điểm bắt đầu và hết hạn; cơ chế **thực thi** thu hồi chứ không chỉ nhãn trên object. |
-| **Credential isolation** | Break-glass identity/credential riêng khỏi user hằng ngày và CI/CD, đặt trong vault có audit. |
-| **Strong authentication** | MFA/hardware-backed factor theo khả năng môi trường, cùng bảo vệ credential offline nếu cần khôi phục IdP. |
-| **Observable** | Ghi access vault, API audit, change ticket, bắt các thao tác quan trọng. |
-| **Review and rotate** | Thu hồi/đóng phiên, đối chiếu kết quả, rotate credential theo mô hình, post-incident review. |
-| **Tested recovery** | Diễn tập trong môi trường được duyệt, đảm bảo không tự khóa toàn bộ quyền quản trị. |
+| **Need-to-use** | Activate only for an incident/change with defined urgency. |
+| **Least privilege feasible** | Prefer exact needed namespace/verb/resource; cluster-wide only when truly required. |
+| **Two-person control where feasible** | Executor and approver differ; during extreme urgency, use defined emergency approval/post-review. |
+| **Time-bounded** | Sessions have start and expiry times; an **enforcing** revocation mechanism, not just labels on objects. |
+| **Credential isolation** | Break-glass identity/credentials separate from daily users and CI/CD, stored in an audited vault. |
+| **Strong authentication** | MFA/hardware-backed factors per environment capabilities, plus offline credential protection if IdP recovery is needed. |
+| **Observable** | Log vault access, API audits, change tickets, capturing critical actions. |
+| **Review and rotate** | Revoke/close session, reconcile outcomes, rotate credentials per model, post-incident review. |
+| **Tested recovery** | Rehearse in approved environments to ensure you never lock out all admin access. |
 
-### 7.2 Những đường truy cập khẩn cấp thường gặp
+### 7.2 Common emergency access paths
 
-1. **Nâng quyền tạm qua IdP/SSO group:** user được thêm vào nhóm có quyền phù hợp, sau đó bị gỡ, có approvals/audit. Token đã phát hành có thể giữ group claim cũ đến expiry tùy cấu hình; cần xét TTL và cách revoke.
-2. **RoleBinding tạm cho subject riêng:** cấp một Role/ClusterRole đã được duyệt vào namespace cụ thể rồi xóa sau thời hạn. Dùng GitOps/automation để bảo đảm hồi phục desired state.
-3. **Privileged access management (PAM):** hệ thống cấp session/credential có thời hạn, ghi lại truy cập và thu hồi khi hết hạn.
-4. **Credential break-glass dùng khi identity provider mất:** ví dụ một cert quản trị được niêm phong; mức rủi ro cao, phải có vault, quy trình cấp phát và rotation sau khi dùng.
-5. **Khôi phục control plane qua kênh hạ tầng:** thao tác cloud/host/bootstrap có quy trình riêng, không tự cho rằng RBAC giải quyết được mọi trường hợp.
+1. **Temporary elevation via IdP/SSO group:** user is added to an appropriately privileged group, then removed later, with approvals/audits. Issued tokens may retain old group claims until expiry depending on configuration; consider TTL and revocation methods.
+2. **Temporary RoleBinding for a dedicated subject:** grant an approved Role/ClusterRole in a specific namespace, then delete after expiry. Use GitOps/automation to ensure desired state restoration.
+3. **Privileged access management (PAM):** system issuing time-bounded sessions/credentials, recording access, and revoking upon expiration.
+4. **Break-glass credential for identity provider outages:** e.g., a sealed admin cert; high risk, requiring vaulting, checkout workflows, and post-use rotation.
+5. **Control-plane recovery via infrastructure channels:** cloud/host/bootstrap operations have separate runbooks; do not assume RBAC handles all scenarios.
 
-**Ưu tiên quyền hẹp trước, quyền rộng sau theo mức độ sự cố**. Khi chỉ cần xem Pod events ở một namespace, không có lý do cấp `cluster-admin`.
+**Prefer narrow permissions first, escalating only as incident severity dictates.** When you only need to inspect Pod events in one namespace, there is no reason to grant `cluster-admin`.
 
-### 7.3 Một annotation hết hạn **không tự thu hồi RBAC**
+### 7.3 An expiration annotation **does not auto-revoke RBAC**
 
-Ví dụ RoleBinding được gắn metadata:
+Example RoleBinding with metadata:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -427,119 +427,119 @@ roleRef:
   name: pod-diagnostics
 ```
 
-**Annotation chỉ là chuỗi metadata.** Kubernetes RBAC chuẩn **không** tự nhìn vào `access.example.test/expires-at` để xóa binding hoặc từ chối request sau giờ đó. Chỉ có chính sách/controller/automation được triển khai riêng, hoặc **người vận hành thực hiện thủ tục thu hồi**, mới làm nó có hiệu lực.
+**Annotations are just metadata strings.** Standard Kubernetes RBAC **does not** inspect `access.example.test/expires-at` to delete the binding or deny requests after that time. Only a separately deployed policy/controller/automation, or **an operator executing revocation steps**, enforces it.
 
-Muốn break-glass có thời hạn thật, quy trình phải nêu rõ:
+For break-glass to be genuinely time-bounded, the procedure must specify:
 
-- **Ai/cái gì** chịu trách nhiệm thu hồi?
-- Trigger nào bảo đảm thu hồi, kể cả người thực hiện đang bận incident?
-- Nếu GitOps áp lại binding sau khi xóa thủ công thì xử lý thế nào?
-- Ai kiểm tra **effective authorization** sau thu hồi?
-- Nếu credential dùng cert đặc quyền `system:masters`, có thể thu hồi bằng RBAC không?
-- Có alert/escalation nếu phiên vượt thời hạn?
+- **Who/what** is responsible for revoking?
+- Which trigger guarantees revocation, even if the executor is busy with the incident?
+- If GitOps re-applies the binding after manual deletion, how is that handled?
+- Who checks **effective authorization** after revocation?
+- If the credential uses a privileged `system:masters` cert, can RBAC revoke it?
+- Is there alerting/escalation if a session overruns its expiration?
 
-**Không tuyên bố “TTL được cưỡng chế” chỉ vì có label/annotation chứa ngày hết hạn.**
+**Never claim "TTL is enforced" just because a label/annotation holds an expiration timestamp.**
 
-### 7.4 Quy trình trước–trong–sau một phiên break-glass
+### 7.4 Pre-, during-, and post-break-glass workflow
 
 ```mermaid
 flowchart TD
-    INC["Incident/điều kiện khẩn cấp"] --> QUAL{"Đủ tiêu chí kích hoạt?"}
-    QUAL -->|"Không"| NORMAL["Dùng change/approval bình thường"]
-    QUAL -->|"Có"| REQUEST["Ghi ID, owner, scope, duration, lý do"]
-    REQUEST --> APPROVE["Phê duyệt theo mức sự cố"]
-    APPROVE --> GRANT["Cấp identity/RoleBinding/PAM session tạm"]
-    GRANT --> BASE["Kiểm chứng quyền cần dùng; bật audit"]
-    BASE --> OPERATE["Thao tác khôi phục tối thiểu<br/>ghi mốc hành động"]
-    OPERATE --> REVOKE["Hết nhu cầu hoặc đến expiry:<br/>thu hồi quyền/credential"]
-    REVOKE --> VERIFY["Đối soát effective access<br/>và GitOps desired state"]
-    VERIFY --> CLOSE["Postmortem, evidence, rotation nếu cần"]
+    INC["Incident/emergency condition"] --> QUAL{"Meets activation criteria?"}
+    QUAL -->|"No"| NORMAL["Use normal change/approval"]
+    QUAL -->|"Yes"| REQUEST["Record ID, owner, scope, duration, reason"]
+    REQUEST --> APPROVE["Approve per incident severity"]
+    APPROVE --> GRANT["Grant temporary identity/RoleBinding/PAM session"]
+    GRANT --> BASE["Verify needed access; enable auditing"]
+    BASE --> OPERATE["Minimal recovery actions<br/>log action milestones"]
+    OPERATE --> REVOKE["Need ends or expiry reached:<br/>revoke permission/credential"]
+    REVOKE --> VERIFY["Verify effective access<br/>and GitOps desired state"]
+    VERIFY --> CLOSE["Postmortem, evidence, rotation if needed"]
 ```
 
-**Không chờ đến hết thời hạn nếu sự cố đã được khắc phục.** Thu hồi ngay sau khi quyền không còn cần, rồi xác nhận workload vẫn hoạt động và quyền truy cập còn lại phù hợp.
+**Do not wait for the timer to expire if the incident is already resolved.** Revoke immediately once the permission is no longer needed, then confirm workloads still function and remaining access is appropriate.
 
-## 8. Trường hợp khẩn cấp cực kỳ đặc biệt: quyền ngoài RBAC thông thường
+## 8. Extraordinary emergencies: privileges outside standard RBAC
 
-Một số danh tính/quy trình quản trị có tính chất khác RoleBinding thông thường.
+Certain administrative identities/processes behave differently from ordinary RoleBindings.
 
-### 8.1 Client certificate với group `system:masters`
+### 8.1 Client certificates with the `system:masters` group
 
-Trong cấu hình xác thực/ủy quyền phổ biến của Kubernetes, client certificate được nhận diện vào group đặc biệt `system:masters` có quyền siêu đặc biệt **không bị giới hạn theo RBAC như user bình thường**.
+In common Kubernetes authentication/authorization setups, a client certificate mapped into the special `system:masters` group holds superuser privileges **bypassing normal RBAC checks applied to regular users**.
 
-Hệ quả khi credential này rò hoặc cần thu hồi:
+Consequences when such a credential leaks or needs revocation:
 
-- Xóa một RoleBinding/ClusterRoleBinding **không** nhất thiết chặn được cert.
-- Xóa kubeconfig local hoặc CSR object không tự làm client certificate đã cấp mất hiệu lực.
-- Có thể cần **rotation client CA/trust**, thay certificate, cập nhật các thành phần control plane và kế hoạch không mất khả năng quản trị.
-- Có thể dùng network containment để giảm rủi ro khẩn cấp nhưng **không** thay việc xử lý credential.
-- Đổi CA sai quy trình có thể khiến kubelet/controller/admin không kết nối được API server, gây outage nghiêm trọng.
+- Deleting a RoleBinding/ClusterRoleBinding **does not** necessarily block the cert.
+- Deleting a local kubeconfig or CSR object does not invalidate an already-issued client certificate.
+- You may need **client CA/trust rotation**, replacing certificates, updating control-plane components, and planning without losing cluster administration.
+- Network containment can reduce emergency exposure, yet **does not** replace credential remediation.
+- Rotating CAs improperly can prevent kubelets/controllers/admins from connecting to the API server, causing severe outages.
 
-**Bài học không cung cấp lệnh tạo hoặc thay client CA/system:masters credential**, vì việc đó cần runbook riêng của đội sở hữu cluster và không thuộc một lab RBAC namespaced.
+**This lesson does not provide commands to create or rotate client CA/`system:masters` credentials**, as those require dedicated runbooks from the cluster-owning team and fall outside a namespaced RBAC lab.
 
-### 8.2 External authorizer, cloud IAM và API authentication
+### 8.2 External authorizers, cloud IAM, and API authentication
 
-Kubernetes có thể dùng authorizer khác ngoài RBAC, và managed cluster có cloud access mapping riêng. Quyền hiệu lực đôi khi được xác định bởi **nhiều hệ thống**.
+Kubernetes may use authorizers beyond RBAC, and managed clusters have their own cloud access mappings. Effective access is sometimes governed by **multiple systems**.
 
-Vì vậy, incident thu hồi quyền cần kiểm tra:
+Therefore, a revocation incident must check:
 
-- IdP/SSO account, groups, refresh/session tokens;
-- cloud IAM principal và cluster access mapping;
-- RoleBinding/ClusterRoleBinding;
-- client cert/key được trust bởi API server;
-- ServiceAccount/projected/legacy token nếu liên quan;
-- quyền GitOps/CI/CD gián tiếp;
-- quyền vault/break-glass lấy credential khác.
+- IdP/SSO accounts, groups, refresh/session tokens;
+- cloud IAM principals and cluster access mappings;
+- RoleBindings/ClusterRoleBindings;
+- client certs/keys trusted by the API server;
+- ServiceAccount/projected/legacy tokens if relevant;
+- indirect GitOps/CI/CD permissions;
+- vault/break-glass access to other credentials.
 
-**RBAC review không tương đương tất cả lớp thu hồi quyền truy cập**. Nếu token IdP đã phát hành vẫn còn hạn, có thể phải chờ expiry hoặc dùng cơ chế issuer/provider phù hợp trong khi đã gỡ quyền tại API authorizer.
+**An RBAC review does not cover every access-revocation layer.** If an issued IdP token remains valid until expiry, you may have to wait out expiry or use issuer/provider revocation while removing authorization at the API authorizer.
 
-## 9. Bằng chứng thay đổi: cần ghi gì trước, trong và sau?
+## 9. Change evidence: what to record before, during, and after?
 
-Một quyền được cấp rồi thu hồi đúng kỹ thuật nhưng không có log/bằng chứng khiến việc kiểm toán sau này khó trả lời ai đã làm gì, có phê duyệt không, và quyền đã hết chưa.
+Technically granting and revoking a permission without logs/evidence makes later audits unable to answer who did what, whether it was approved, and whether access actually ended.
 
-### 9.1 Tối thiểu cần ghi lại
+### 9.1 Minimum items to record
 
-**Trước thay đổi:**
+**Before the change:**
 
-- Change/incident ID, mục tiêu, owner, người phê duyệt, người thực hiện.
-- Cluster/context/namespace (metadata không bí mật theo chính sách).
-- Principal thực và nguồn identity, group membership liên quan.
-- Manifest RBAC hiện tại, grant đang cấp, kết quả kiểm tra action trước thay đổi.
-- Scope/verb/resource/subresource, mức rủi ro và lý do cần quyền.
-- Rollback/revocation plan, thời hạn và người chịu trách nhiệm.
+- Change/incident ID, objective, owner, approver, executor.
+- Cluster/context/namespace (non-secret metadata per policy).
+- Real principal and identity source, relevant group memberships.
+- Current RBAC manifests, existing grants, pre-change action check results.
+- Scope/verb/resource/subresource, risk level, and justification.
+- Rollback/revocation plan, expiry, and accountable owner.
 
-**Trong thay đổi:**
+**During the change:**
 
-- Git PR/commit hoặc change record được duyệt, diff manifest đã scrub.
-- Thời điểm bắt đầu/kết thúc, phiên đặc quyền/PAM/vault access.
-- Kết quả áp thay đổi, events/audit records phù hợp.
-- Các thao tác quan trọng và lý do, kể cả extension/đổi phạm vi nếu có.
-- Tín hiệu sức khỏe hệ thống trước/sau (Pod Ready, API availability) khi liên quan incident.
+- Approved Git PR/commit or change record, scrubbed manifest diff.
+- Start/end timestamps, privileged/PAM/vault session references.
+- Apply results, relevant events/audit records.
+- Key actions taken and reasons, including any extensions/scope changes.
+- System health signals before/after (Pod Ready, API availability) when incident-related.
 
-**Sau thay đổi:**
+**After the change:**
 
-- Thao tác thu hồi, ai làm, thời điểm UTC.
-- Kết quả xác minh RBAC/identity hiệu lực đã giảm.
-- Xác nhận GitOps/Helm không tạo lại binding cũ.
-- Credential/session rotation hoặc offboarding tại issuer (nếu cần).
-- Kết quả kiểm tra dịch vụ không bị ảnh hưởng, rollback/chốt risk.
-- Link đến audit evidence và thời hạn lưu theo chính sách tổ chức.
+- Revocation action, who performed it, UTC timestamp.
+- Verification results showing effective RBAC/identity access decreased.
+- Confirmation GitOps/Helm did not recreate the old binding.
+- Credential/session rotation or issuer offboarding (if required).
+- Verification that services are unaffected, rollback/risk closure.
+- Links to audit evidence and retention period per organizational policy.
 
-### 9.2 Bằng chứng nào có giá trị, bằng chứng nào chưa đủ?
+### 9.2 Which evidence is strong, and what does it leave unproven?
 
-| Bằng chứng | Chứng minh được | Chưa chứng minh |
+| Evidence | Proves | Does not prove |
 |---|---|---|
-| Git PR có reviewer và commit hash | Một bản manifest/ý định thay đổi được review. | Cluster đã áp đúng, không có drift. |
-| `kubectl diff` trước apply | Khác biệt dự kiến giữa manifest và API object trong một số phạm vi. | Authorization effective đã thay hay controller đã reconcile. |
-| `kubectl get rolebinding -o yaml` | Binding hiện tại tồn tại/có subject và roleRef nào. | Đây là nguồn grant duy nhất hoặc token đã revoke. |
-| `kubectl auth can-i ...` | Quyết định authorizer cho action/scope/caller tại một thời điểm. | Toàn bộ quyền trong mọi scope, hoặc không thể leo thang gián tiếp. |
-| Audit event request/change | Requester, verb/resource, thời gian và response theo audit policy. | Không có request ngoài khoảng log hoặc ngoài pipeline audit. |
-| IdP session revoke record | Nguồn danh tính đã thực hiện thao tác revoke phù hợp. | Mọi token đã phát hành tức thì không còn hợp lệ. |
-| RoleBinding không còn trong API | Object grant cụ thể đã xóa. | Không còn binding/authorizer khác cấp cùng quyền. |
-| Bằng chứng can-i sau revoke = no | Action đã hỏi không được phép ở thời điểm test. | Tất cả access của principal ở mọi cluster đã thu hồi. |
+| Git PR with reviewer and commit hash | A manifest/change intent was reviewed. | Cluster applied it accurately with no drift. |
+| `kubectl diff` before apply | Expected difference between manifest and API object within scope. | Effective authorization changed or controllers reconciled. |
+| `kubectl get rolebinding -o yaml` | Current binding exists with specific subjects and `roleRef`. | That it is the sole grant source or tokens were revoked. |
+| `kubectl auth can-i ...` | Authorizer decision for that action/scope/caller at a point in time. | All permissions across all scopes, or absence of indirect escalation. |
+| Audit request/change event | Requester, verb/resource, timestamp, and response per audit policy. | Absence of requests outside the log window or audit pipeline. |
+| IdP session revoke record | Identity source executed an appropriate revoke operation. | That all already-issued tokens instantly became invalid. |
+| RoleBinding absent from API | Specific grant object was deleted. | That no other binding/authorizer grants the same permission. |
+| Post-revoke `can-i` = `no` | Queried action was denied at test time. | All access of the principal across all clusters is revoked. |
 
-**Quy tắc:** không ghi bằng chứng ở mức độ mạnh hơn phép kiểm chứng thực tế. Nếu chỉ kiểm tra namespace `review-lab`, không ghi “principal đã bị thu hồi toàn cluster”.
+**Rule:** never claim evidence stronger than what was actually verified. If you only checked namespace `review-lab`, do not write "principal revoked cluster-wide".
 
-### 9.3 Mẫu bản ghi thay đổi đã khử bí mật
+### 9.3 Sanitized change record template
 
 ```yaml
 changeId: CHG-EXAMPLE-ONLY
@@ -576,89 +576,89 @@ closure:
   reviewerRef: REVIEWER_ID_PLACEHOLDER
 ```
 
-Đây là **mẫu học tập**, không phải hệ thống evidence storage tự động. Các trường `verification` chỉ là **kết quả ví dụ có điều kiện**, phải thay bằng kết quả thật đã được kiểm chứng, và nếu không có quyền kiểm chứng thì ghi `not-verified` chứ không điền “no” cho đẹp.
+This is a **learning template**, not an automated evidence storage system. The `verification` fields are **conditional example outcomes**; replace them with real verified results, and if you lacked permission to verify, record `not-verified` rather than writing `no` to look tidy.
 
-### 9.4 Nguồn audit và mức độ nhạy cảm
+### 9.4 Audit sources and sensitivity levels
 
-Kubernetes audit policy có các mức như:
+Kubernetes audit policies include levels such as:
 
-- `None`: không ghi audit cho request phù hợp rule.
-- `Metadata`: ghi metadata request (requester, verb, resource, timestamp...) theo cấu hình.
-- `Request`: có thể bao gồm **request body**.
-- `RequestResponse`: có thể bao gồm request và response body.
+- `None`: do not record audits for requests matching the rule.
+- `Metadata`: record request metadata (requester, verb, resource, timestamp...) per config.
+- `Request`: may include **request bodies**.
+- `RequestResponse`: may include request and response bodies.
 
-**Không tự bật audit `RequestResponse` trên toàn cluster để điều tra một RoleBinding**: dữ liệu trả về có thể bao gồm Secrets, token, cấu hình nhạy cảm, log hoặc PII, làm tăng rủi ro và chi phí lưu trữ. Audit policy phải do đội security/platform thiết kế với redaction, RBAC, retention và bảo vệ sink.
+**Do not enable `RequestResponse` auditing cluster-wide just to investigate one RoleBinding**: returned payloads can include Secrets, tokens, sensitive configs, logs, or PII, increasing exposure risk and storage costs. Audit policies must be designed by security/platform teams with redaction, RBAC, retention, and sink protection.
 
-Không khẳng định mọi API request đều chắc chắn được ghi: phụ thuộc audit policy, backend, pipeline health, retention và clock synchronization.
+Never assume every API request is guaranteed to be logged: it depends on audit policy, backend, pipeline health, retention, and clock synchronization.
 
-### 9.5 Tính nguyên vẹn, thời gian và chain of custody
+### 9.5 Integrity, timestamps, and chain of custody
 
-Một bản evidence tốt cần:
+A solid evidence record requires:
 
-1. Timestamp UTC nhất quán, xác định được cluster và actor.
-2. Request/incident ID để liên kết ticket, PR, vault session và audit events.
-3. Giới hạn quyền đọc/chỉnh sửa evidence, có audit người truy cập evidence.
-4. Retention/archival và deletion theo chính sách pháp lý/tổ chức.
-5. Chống sửa đổi tùy tiện hoặc cơ chế phát hiện sửa đổi (immutable storage, hash/signature nơi phù hợp).
-6. Redact Secrets/JWT/private key; lưu tham chiếu chứ không lưu giá trị bí mật.
-7. Phân biệt **evidence trực tiếp** (API audit/RBAC status) với **giải thích của người thực hiện**.
-8. Sau hậu kiểm, đánh dấu kết quả còn thiếu thay vì ghi “thành công toàn diện” khi chưa đủ quan sát.
+1. Consistent UTC timestamps, clearly identifying cluster and actor.
+2. Request/incident IDs linking tickets, PRs, vault sessions, and audit events.
+3. Restricted read/write permissions on evidence, with audits of who accesses evidence.
+4. Retention/archival and deletion per legal/organizational policies.
+5. Tamper resistance or tamper detection (immutable storage, hashes/signatures where suitable).
+6. Redacted Secrets/JWTs/private keys; store references rather than secret values.
+7. Clear distinction between **direct evidence** (API audits/RBAC status) and **executor commentary**.
+8. Post-review marking of missing checks rather than writing "fully successful" without full observation.
 
-**Không tự tạo fake audit evidence từ YAML ví dụ.** Manifest ở phần 9 là cấu trúc học tập, không phải chứng cứ đã xảy ra một thay đổi.
+**Never fabricate fake audit evidence from example YAML.** The manifest in Section 9 is a learning template, not proof an actual change occurred.
 
-## 10. Phân biệt nguồn chân lý GitOps với tình trạng hiện tại trong cluster
+## 10. Distinguishing GitOps source of truth from live cluster state
 
-Một team dùng Argo CD, Flux, Helm hoặc Terraform có thể có hai “sự thật” khác nhau:
+A team using Argo CD, Flux, Helm, or Terraform can have two differing "truths":
 
-- **Desired state ở Git/IaC:** manifest RoleBinding/ClusterRoleBinding mà controller dự kiến sẽ áp.
-- **Live state trong Kubernetes API:** object hiện tại mà authorizer đang sử dụng.
+- **Desired state in Git/IaC:** the RoleBinding/ClusterRoleBinding manifest the controller intends to apply.
+- **Live state in Kubernetes API:** the current object evaluated by the authorizer.
 
-Và có lớp thứ ba:
+And there is a third layer:
 
-- **Authorization decision thực tế:** bao gồm tất cả binding, group identity, authorizers, cache/cấu hình đang có hiệu lực.
+- **Actual authorization decision:** encompassing all active bindings, group identities, authorizers, and caches/configs.
 
-### 10.1 Khi xóa binding thủ công mà quyền quay trở lại
+### 10.1 When manually deleting a binding causes permissions to return
 
-Ví dụ:
+Example:
 
-1. Git còn `RoleBinding emergency-access`.
-2. SRE dùng `kubectl delete rolebinding emergency-access`.
-3. GitOps controller phát hiện drift và **recreate binding**.
-4. Principal lại có quyền cũ.
+1. Git still holds `RoleBinding emergency-access`.
+2. SRE runs `kubectl delete rolebinding emergency-access`.
+3. GitOps controller detects drift and **recreates the binding**.
+4. The principal regains the old permissions.
 
-Do đó quy trình thu hồi phải:
+Therefore, revocation procedures must:
 
-- thay đổi **nguồn chân lý** hoặc dùng cơ chế break-glass override được chính GitOps policy cho phép;
-- kiểm tra sync status, audit và manifest mới;
-- xác minh lại quyền sau một khoảng reconcile phù hợp;
-- lưu evidence về việc quyền đã không bị khôi phục;
-- tránh tắt toàn bộ GitOps controller trừ khi runbook incident cho phép và hiểu tác động.
+- update the **source of truth** or use a break-glass override mechanism permitted by the GitOps policy itself;
+- inspect sync status, audits, and the new manifest;
+- re-verify permissions after an appropriate reconciliation interval;
+- save evidence confirming permissions did not reappear;
+- avoid disabling the entire GitOps controller unless allowed by the incident runbook with full impact awareness.
 
-### 10.2 Quy trình thay đổi chuẩn
+### 10.2 Standard change workflow
 
 ```mermaid
 flowchart LR
-    P["Đề xuất PR/ticket<br/>subject + quyền + lý do"] --> D["Diff + review + policy check"]
-    D --> A["Approval theo mức rủi ro"]
-    A --> APPLY["Áp qua GitOps/approved path"]
+    P["PR/ticket proposal<br/>subject + permissions + reason"] --> D["Diff + review + policy check"]
+    D --> A["Approval by risk level"]
+    A --> APPLY["Apply via GitOps/approved path"]
     APPLY --> V["Live RBAC + can-i/audit"]
-    V --> CLOSE["Record bằng chứng / owner / next review"]
-    CLOSE --> EXP["Đến hạn hoặc hết nhu cầu:<br/>PR revoke + verify"]
+    V --> CLOSE["Record evidence / owner / next review"]
+    CLOSE --> EXP["At expiry or end of need:<br/>revoke PR + verify"]
 ```
 
-Ở môi trường có áp chế GitOps, một thao tác khẩn cấp bằng `kubectl` có thể được phép tạm thời theo break-glass; nhưng ngay sau đó phải cập nhật/ghi nhận nguồn mong muốn để tránh drift kéo dài.
+In GitOps-enforced environments, an emergency `kubectl` action may be temporarily permitted under break-glass; however, the desired source must be updated/recorded immediately afterward to avoid prolonged drift.
 
-### 10.3 `roleRef` bất biến và rủi ro sửa role dùng chung
+### 10.3 Immutable `roleRef` and risks of editing shared roles
 
-Không thể coi thay đổi `RoleBinding.roleRef` như một `patch` tùy tiện trên live object: trường này **bất biến** trong API RBAC. Nếu muốn chuyển RoleBinding sang Role khác, có thể phải xóa và tạo lại binding mới theo change procedure.
+Do not treat changing `RoleBinding.roleRef` as an arbitrary `patch` on a live object: this field is **immutable** in the RBAC API. Switching a RoleBinding to another Role may require deleting and recreating a new binding under change procedures.
 
-Còn khi sửa **Role/ClusterRole được nhiều binding tham chiếu**, quyền của **mọi subject được gắn** có thể thay đổi đồng thời. Rà soát blast radius bằng cách tìm tất cả bindings dùng role đó, không chỉ ticket yêu cầu một team.
+Furthermore, when editing a **Role/ClusterRole referenced by multiple bindings**, permissions for **every bound subject** can change simultaneously. Assess blast radius by finding all bindings using that role, not just the requesting team's ticket.
 
-## 11. Lab: rà soát, cấp quyền tạm và thu hồi trong namespace riêng
+## 11. Lab: reviewing, temporarily granting, and revoking in a dedicated namespace
 
-> **Giới hạn an toàn:** chỉ chạy trên cluster lab được phép, namespace `review-lab` riêng. Lab tạo đúng **1 ServiceAccount, 2 Role và 2 RoleBinding**; không tạo token/Pod, không yêu cầu `cluster-admin` và không đọc Secret. Tài nguyên khẩn cấp chỉ cấp thêm `get pods/log` trong namespace lab, để minh họa bước cấp–thu. **Không cần đọc log của ứng dụng thật**, vì log có thể chứa thông tin nhạy cảm.
+> **Safety boundaries:** run only on an authorized lab cluster in a dedicated `review-lab` namespace. The lab creates exactly **1 ServiceAccount, 2 Roles, and 2 RoleBindings**; it mints no tokens, deploys no Pods, requires no `cluster-admin`, and reads no Secrets. The emergency resource only adds `get pods/log` in the lab namespace to illustrate grant–revoke steps. **You do not need to read real application logs**, as logs may contain sensitive info.
 
-### 11.1 Bước 1 — Kiểm tra context và quyền ghi
+### 11.1 Step 1 — Check context and write permissions
 
 ```bash
 kubectl config current-context
@@ -672,18 +672,18 @@ kubectl auth can-i create rolebindings -n review-lab
 kubectl auth can-i delete rolebindings -n review-lab
 ```
 
-Nếu namespace chưa tồn tại và bạn có quyền tạo **trên cluster lab**:
+If the namespace does not exist yet and you have creation rights **on a lab cluster**:
 
 ```bash
-# LỆNH GHI; chỉ khi cluster đã được xác nhận là lab.
+# WRITE COMMAND; only when cluster is confirmed to be lab.
 kubectl create namespace review-lab
 ```
 
-Nếu thiếu quyền tạo namespace, dùng namespace lab do platform cấp, không mượn `kube-system` hay namespace production. Trước khi áp, kiểm tra các RoleBindings đã tồn tại để tránh trùng tên/subject.
+If lacking namespace creation rights, use a platform-assigned lab namespace, never borrowing `kube-system` or production namespaces. Before applying, inspect existing RoleBindings to avoid name/subject collisions.
 
-### 11.2 Bước 2 — Quyền nền: ServiceAccount chỉ được đọc metadata Pod
+### 11.2 Step 2 — Baseline permissions: ServiceAccount can only read Pod metadata
 
-Lưu tệp `review-baseline.yaml`:
+Save file `review-baseline.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -719,21 +719,21 @@ roleRef:
   name: pod-metadata-reader
 ```
 
-Quan sát:
+Observe:
 
-- `get/list pods` cho metadata, **không** `get pods/log`.
-- `RoleBinding` chỉ trong `review-lab`.
-- Pod/ServiceAccount khác không được gắn chủ động bởi manifest này.
-- Không cấp quyền `get/list secrets` hoặc ClusterRoleBinding.
-- Không có một token được mint trong bài; chính sách cấp quyền độc lập với việc có token.
+- `get/list pods` covers metadata, **not** `get pods/log`.
+- `RoleBinding` is strictly inside `review-lab`.
+- No other Pods/ServiceAccounts are actively attached by this manifest.
+- No `get/list secrets` or ClusterRoleBindings granted.
+- No token is minted in this lesson; permission policy is independent of holding a token.
 
-Kiểm tra trước khi tạo:
+Check before creating:
 
 ```bash
 kubectl apply --dry-run=server -f review-baseline.yaml
 kubectl diff -f review-baseline.yaml
 
-# LỆNH GHI, trong namespace lab đã được duyệt.
+# WRITE COMMAND, in an approved lab namespace.
 kubectl apply -f review-baseline.yaml
 
 kubectl get serviceaccount review-reader -n review-lab
@@ -741,11 +741,11 @@ kubectl get role pod-metadata-reader -n review-lab
 kubectl get rolebinding review-reader-baseline -n review-lab
 ```
 
-Lệnh `kubectl diff` có thể trả exit code 1 nếu có thay đổi dự kiến. Server dry-run **không kiểm tra toàn bộ grant hiệu lực** hay quyền GitOps sẽ áp lại sau đó.
+`kubectl diff` may exit with code 1 when changes are expected. Server dry-run **does not check all effective grants** or whether GitOps will overwrite later.
 
-### 11.3 Bước 3 — Ghi nhận trạng thái quyền trước khi cấp tạm
+### 11.3 Step 3 — Record permission state before the temporary grant
 
-Khi được quyền **impersonate** ServiceAccount trong lab:
+When authorized to **impersonate** the ServiceAccount in the lab:
 
 ```bash
 kubectl auth can-i list pods \
@@ -761,20 +761,20 @@ kubectl auth can-i get secrets \
   -n review-lab
 ```
 
-**Kỳ vọng trong lab không có grant khác:** `yes` cho list pods, `no` cho get pods/log, `no` cho get secrets.
+**Expected in a lab with no other grants:** `yes` for `list pods`, `no` for `get pods/log`, `no` for `get secrets`.
 
-Nhưng nếu caller không được phép impersonate, kết quả có thể là `Forbidden` do **caller** bị chặn. Trong trường hợp này:
+However, if the caller lacks impersonation permission, the result may be `Forbidden` because the **caller** was blocked. In that case:
 
-- ghi `VALIDATION_NOT_PERMITTED: impersonation denied` vào bản ghi lab;
-- đọc Role/RoleBinding và giải thích phạm vi **theo manifest**, không tuyên bố đã kiểm chứng quyền hiệu lực;
-- không xin thêm quyền `impersonate`/`cluster-admin` và không dùng token thật chỉ để làm lab;
-- owner/platform có thể thực hiện kiểm thử authorization bằng công cụ được cấp phép.
+- record `VALIDATION_NOT_PERMITTED: impersonation denied` in the lab record;
+- read the Role/RoleBinding and explain scope **per manifest**, without claiming you verified effective permissions;
+- do not request `impersonate`/`cluster-admin` or use real tokens just for the lab;
+- an owner/platform team can run authorization tests using authorized tools.
 
-Ngoài ra, các binding khác trong cluster có thể cấp cùng quyền; không tự kết luận `no` là kết quả bắt buộc trên mọi cluster.
+Also, other bindings in the cluster may grant the same permissions; never assume `no` is guaranteed on every cluster.
 
-### 11.4 Bước 4 — Chuẩn bị Role cho nhu cầu chẩn đoán tạm thời
+### 11.4 Step 4 — Prepare a Role for temporary diagnostics
 
-Lưu `review-emergency-role.yaml`:
+Save `review-emergency-role.yaml`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -790,25 +790,25 @@ rules:
     verbs: ["get"]
 ```
 
-**Ý nghĩa:** cho phép truy vấn subresource log của Pod trong **namespace review-lab**; không tự cấp `exec`, `get secrets`, `create pods` hay quyền toàn cluster.
+**Meaning:** allows querying the Pod log subresource in **namespace `review-lab`**; does not automatically grant `exec`, `get secrets`, `create pods`, or cluster-wide rights.
 
-**Nhắc lại rủi ro:** log có thể chứa token/PII trong môi trường thật; chỉ cấp quyền này cho đúng owner/scope, và không dùng Role rộng hơn khi mục tiêu chỉ là mô phỏng một emergency grant.
+**Risk reminder:** logs can contain tokens/PII in real environments; grant this only to the right owner/scope, and avoid broader Roles when the goal is simply simulating an emergency grant.
 
-Kiểm tra và tạo Role:
+Validate and create the Role:
 
 ```bash
 kubectl apply --dry-run=server -f review-emergency-role.yaml
 
-# LỆNH GHI trong lab.
+# WRITE COMMAND in lab.
 kubectl apply -f review-emergency-role.yaml
 kubectl get role pod-diagnostics -n review-lab -o yaml
 ```
 
-Tại bước này chưa có RoleBinding gắn Role, nên bản thân Role **chưa cấp quyền** cho SA.
+At this step no RoleBinding attaches the Role yet, so the Role **grants no permissions** to the SA on its own.
 
-### 11.5 Bước 5 — Cấp tạm qua RoleBinding có ID/expiry metadata
+### 11.5 Step 5 — Temporarily grant via a RoleBinding with ID/expiry metadata
 
-Trước khi tạo binding, giả định đã có ticket và phê duyệt cho lab. Lưu `review-emergency-binding.yaml`:
+Before creating the binding, assume a ticket and approval exist for the lab. Save `review-emergency-binding.yaml`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -833,24 +833,24 @@ roleRef:
   name: pod-diagnostics
 ```
 
-**Phải thay** các giá trị `REPLACE_WITH_...` bằng metadata của phiên lab/ticket đã phê duyệt trước khi apply.
+**You must replace** the `REPLACE_WITH_...` values with approved lab session/ticket metadata before applying.
 
-**Quan trọng hơn cả:** annotation `expires-at` **không tự xóa binding**. Lab này có bước thu hồi **thủ công có xác minh**. Trong production, cần controller/PAM/automation đã được tổ chức duyệt để bảo đảm thu hồi đúng giờ, kể cả khi người trực quên. Nếu chưa có cơ chế đó, ghi nhận rõ rằng hạn chỉ là **cam kết quy trình**, không phải bảo đảm kỹ thuật.
+**Above all:** the `expires-at` annotation **does not auto-delete the binding**. This lab includes a **manual verified revocation** step. In production, organization-approved controllers/PAM/automation must guarantee timely revocation even if the on-call engineer forgets. Lacking such enforcement, explicitly record that the expiry is a **procedural commitment**, not a technical guarantee.
 
 ```bash
 kubectl apply --dry-run=server -f review-emergency-binding.yaml
 kubectl diff -f review-emergency-binding.yaml
 
-# LỆNH GHI trong namespace lab đã được phê duyệt.
+# WRITE COMMAND in an approved lab namespace.
 kubectl apply -f review-emergency-binding.yaml
 
 kubectl get rolebinding temporary-pod-diagnostics -n review-lab
 kubectl describe rolebinding temporary-pod-diagnostics -n review-lab
 ```
 
-### 11.6 Bước 6 — Kiểm chứng quyền trong phiên, không đọc log thật
+### 11.6 Step 6 — Verify permissions during the session without reading real logs
 
-Nếu được phép impersonate:
+If permitted to impersonate:
 
 ```bash
 kubectl auth can-i get pods --subresource=log \
@@ -866,35 +866,35 @@ kubectl auth can-i get pods --subresource=log \
   -n default
 ```
 
-**Kỳ vọng khi không có grant khác:** `yes` cho logs của `review-lab`, `no` cho secrets và `no` cho logs ở `default`. Đây là **kiểm tra authorization**, không cần tạo Pod hoặc thực sự đọc nội dung log.
+**Expected when no other grants exist:** `yes` for logs in `review-lab`, `no` for secrets, and `no` for logs in `default`. This is an **authorization check**; there is no need to create Pods or actually read log contents.
 
-Lưu evidence có thời điểm:
+Save timestamped evidence:
 
-- tài nguyên RoleBinding và namespace;
-- subject danh tính được kiểm thử;
+- RoleBinding resource and namespace;
+- tested subject identity;
 - verb/resource/subresource;
-- kết quả `yes/no` hoặc ghi rõ `not verified (impersonation denied)`;
-- change ID và reviewer;
-- không ghi token, raw kubeconfig hay thông tin application logs.
+- `yes/no` results or explicit `not verified (impersonation denied)`;
+- change ID and reviewer;
+- no tokens, raw kubeconfigs, or application log contents.
 
-### 11.7 Bước 7 — Thu hồi grant tạm ngay khi hết nhu cầu
+### 11.7 Step 7 — Revoke the temporary grant immediately once no longer needed
 
-**Đây là bước bắt buộc trong lab.** Sau khi xác nhận binding do bạn tạo, xóa đúng nó:
+**This is a mandatory step in the lab.** After confirming the binding you created, delete that exact one:
 
 ```bash
-# LỆNH GHI: thu hồi riêng RoleBinding tạm, không đụng Role nền.
+# WRITE COMMAND: revoke only the temporary RoleBinding, leaving baseline Role intact.
 kubectl delete rolebinding temporary-pod-diagnostics \
   -n review-lab
 
-# Xác nhận binding không còn trong live state:
+# Confirm the binding is gone from live state:
 kubectl get rolebinding temporary-pod-diagnostics -n review-lab
 
-# ServiceAccount và quyền nền vẫn tồn tại:
+# ServiceAccount and baseline permissions remain:
 kubectl get serviceaccount review-reader -n review-lab
 kubectl get rolebinding review-reader-baseline -n review-lab
 ```
 
-Nếu có quyền impersonate, kiểm tra lại:
+If holding impersonate permission, check again:
 
 ```bash
 kubectl auth can-i get pods --subresource=log \
@@ -906,13 +906,13 @@ kubectl auth can-i list pods \
   -n review-lab
 ```
 
-**Kỳ vọng khi không có grant khác:** `no` cho logs, `yes` cho list pods. Không coi việc Role `pod-diagnostics` vẫn còn là quyền được cấp: **Role chỉ mô tả rules, cần binding tới subject để tạo grant**.
+**Expected when no other grants exist:** `no` for logs, `yes` for `list pods`. Do not treat the continued existence of Role `pod-diagnostics` as granted access: **a Role only describes rules; it needs a binding to a subject to create a grant**.
 
-**Cảnh báo GitOps:** nếu tệp binding vẫn nằm trong đường được GitOps reconcile thì nó có thể xuất hiện trở lại. Với môi trường GitOps, cần **gỡ binding khỏi nguồn chân lý** theo thủ tục đã phê duyệt và xác nhận sync trạng thái; không dùng một lần `kubectl delete` làm bằng chứng kết thúc phiên.
+**GitOps warning:** if the binding file still sits in a GitOps-reconciled path, it can reappear. In GitOps environments, **remove the binding from the source of truth** per approved procedure and verify sync state; never treat a single `kubectl delete` as proof of session termination.
 
-### 11.8 Bước 8 — Dọn lab có kiểm soát
+### 11.8 Step 8 — Controlled lab cleanup
 
-Chỉ xóa các tài nguyên bạn đã tạo trong namespace lab:
+Delete only the resources you created in the lab namespace:
 
 ```bash
 kubectl delete rolebinding temporary-pod-diagnostics \
@@ -929,325 +929,325 @@ kubectl delete serviceaccount review-reader \
   -n review-lab --ignore-not-found
 ```
 
-Không xóa namespace nếu được chia sẻ, không xóa `default` ServiceAccount, không tạo/xóa ClusterRoleBinding hoặc sửa binding production. Nếu lab được quản lý GitOps, dọn tại nguồn manifests trước.
+Do not delete shared namespaces, do not delete the `default` ServiceAccount, and never create/delete ClusterRoleBindings or touch production bindings. If the lab is GitOps-managed, clean up the source manifests first.
 
-### 11.9 Ma trận kết quả kiểm thử kỳ vọng
+### 11.9 Expected test results matrix
 
-| Giai đoạn | Có RoleBinding nền? | Có RoleBinding tạm? | `list pods` | `get pods/log` |
+| Phase | Baseline RoleBinding present? | Temporary RoleBinding present? | `list pods` | `get pods/log` |
 |---|---|---|---|---|
-| Sau khi tạo nền | Có | Không | Yes | No |
-| Sau khi cấp tạm | Có | Có | Yes | Yes |
-| Sau khi thu hồi tạm | Có | Không | Yes | No |
-| Sau khi dọn hoàn toàn | Không | Không | Không còn grant từ lab | Không còn grant từ lab |
+| After creating baseline | Yes | No | Yes | No |
+| After temporary grant | Yes | Yes | Yes | Yes |
+| After temporary revocation | Yes | No | Yes | No |
+| After full cleanup | No | No | No lab grant left | No lab grant left |
 
-Bảng giả định **không có binding/authorizer khác** cho subject. Nếu kết quả thực tế khác, **điều tra** nguồn quyền thay vì sửa bảng evidence để khớp lý thuyết.
+This table assumes **no other bindings/authorizers** exist for the subject. If live results differ, **investigate** the permission source rather than altering the evidence table to fit theory.
 
-## 12. Thu hồi quyền khẩn cấp và kiểm chứng thật sự
+## 12. Revoking emergency permissions and verifying truly
 
-### 12.1 Thu hồi grant khác thu hồi credential
+### 12.1 Revoking a grant differs from revoking a credential
 
-Khi xóa RoleBinding cấp quyền `pods/log`:
+When deleting a RoleBinding granting `pods/log`:
 
-- Subject ServiceAccount/human vẫn có thể **authentication** thành công.
-- Quyền `pods/log` do binding đó cấp không còn.
-- Một RoleBinding/ClusterRoleBinding khác vẫn có thể cấp cùng hành động.
-- Các request đã thực hiện trước đó không thể “hoàn tác” chỉ bằng xóa binding.
-- API authorization có thể có cache/propagation delay; không bảo đảm tuyệt đối kết quả chuyển ngay tại cùng một mili giây.
-- Nếu IdP access token hoặc client certificate đã bị lộ, phải xử lý **credential tại issuer/CA** riêng.
+- The human/ServiceAccount subject can still **authenticate** successfully.
+- The `pods/log` permission granted by that binding is gone.
+- Another RoleBinding/ClusterRoleBinding may still grant the same action.
+- Previously executed requests cannot be "undone" merely by deleting the binding.
+- API authorization may have cache/propagation delays; transition at the exact same millisecond is not guaranteed.
+- If an IdP access token or client certificate was exposed, handle **the credential at the issuer/CA** separately.
 
-**Mục tiêu kiểm chứng sau revoke** là: “Với danh tính/nhóm này, ở cluster/namespace này, hành động X hiện bị từ chối và những quyền nền Y còn hoạt động.” Không tuyên bố rộng hơn bằng chứng.
+**The goal of post-revoke verification** is: "For this identity/group, in this cluster/namespace, action X is now denied and baseline permissions Y still work." Do not make claims broader than your evidence.
 
-### 12.2 Checklist kết thúc break-glass
+### 12.2 Break-glass closure checklist
 
-1. Incident đã ổn định; quyền khẩn cấp không còn cần.
-2. Người chịu trách nhiệm/approver được thông báo phiên đang đóng.
-3. Thu hồi RoleBinding/temporary group/PAM session theo cơ chế thực.
-4. Credential được rotate/revoke nếu phiên đã cấp/tiết lộ credential tĩnh hoặc theo policy.
-5. So Git/IaC với API, bảo đảm binding không xuất hiện lại.
-6. Đọc audit xác định những thao tác đặc quyền trong phiên.
-7. Kiểm chứng quyền vừa cấp không còn cho action/scope đã cam kết.
-8. Kiểm chứng quyền nền phục vụ ứng dụng/đội vận hành không bị mất ngoài ý muốn.
-9. Ghi thời điểm đóng, người xác minh độc lập và link evidence.
-10. Đánh giá có sự cố cấp quyền quá rộng hoặc hành động ngoài phạm vi không.
-11. Nếu không thể thu hồi đúng hạn, kích hoạt escalation và ghi ngoại lệ rủi ro có owner/expiry mới.
-12. Hoàn thành post-incident review và cập nhật runbook.
+1. Incident is stabilized; emergency access is no longer needed.
+2. Accountable owner/approver is notified that the session is closing.
+3. Revoke the RoleBinding/temporary group/PAM session using the actual enforcement mechanism.
+4. Rotate/revoke credentials if static credentials were issued/exposed during the session or per policy.
+5. Reconcile Git/IaC with the API so the binding cannot reappear.
+6. Review audit logs to identify privileged actions performed during the session.
+7. Verify the newly granted permission is gone for the committed actions/scope.
+8. Verify baseline permissions serving applications/ops teams were not accidentally lost.
+9. Record closing timestamp, independent verifier, and evidence links.
+10. Assess whether over-permissioning or out-of-scope actions occurred.
+11. If timely revocation fails, trigger escalation and log a risk exception with a new owner/expiry.
+12. Complete the post-incident review and update runbooks.
 
-### 12.3 Khi quyền vẫn hoạt động sau khi xóa binding
+### 12.3 When permissions still work after deleting a binding
 
-Đừng vội tạo một role “deny all” vì Kubernetes RBAC tiêu chuẩn **không có deny rule precedence**. Điều tra:
+Do not rush to create a "deny all" role because standard Kubernetes RBAC **has no deny rule precedence**. Investigate:
 
-- Có RoleBinding khác gắn trực tiếp User/SA?
-- Có binding cho Group của requester, nhất là group IdP?
-- Có ClusterRoleBinding cấp cùng verb/resource?
-- Role được aggregate từ ClusterRole khác?
-- Có cloud access mapping/authorizer bổ sung?
-- Có một kubeconfig/credential khác được dùng khi test?
-- Subject giả lập thiếu group hay impersonation khác identity thật?
-- GitOps/controller có recreate binding?
-- Có caching/propagation delay khiến kiểm tra ngay một lần không đại diện trạng thái ổn định?
-- Với cert `system:masters`, RBAC có phải tầng có thể thu hồi không?
+- Is there another RoleBinding directly targeting the User/SA?
+- Is there a binding for a Group the requester belongs to, especially an IdP group?
+- Is there a ClusterRoleBinding granting the same verb/resource?
+- Is the Role aggregated from another ClusterRole?
+- Is there a cloud access mapping/additional authorizer?
+- Was a different kubeconfig/credential used during testing?
+- Did impersonation omit groups or differ from the real identity?
+- Did GitOps/a controller recreate the binding?
+- Is caching/propagation delay causing an immediate single check not to reflect steady state?
+- For `system:masters` certs, is RBAC even the layer that can revoke them?
 
-**Không sửa trực tiếp tài nguyên cluster-scoped rủi ro cao khi chưa biết nguồn grant**.
+**Never edit high-risk cluster-scoped resources directly before identifying the grant source.**
 
-## 13. Sự cố RBAC và bằng chứng chẩn đoán
+## 13. RBAC incidents and diagnostic evidence
 
-### 13.1 Ma trận triệu chứng
+### 13.1 Symptom matrix
 
-| Hiện tượng | Nguyên nhân khả dĩ | Kiểm chứng an toàn |
+| Symptom | Possible cause | Safe verification |
 |---|---|---|
-| RoleBinding tồn tại nhưng user bị 403 | Subject username/group/namespace không khớp, roleRef sai hoặc verb/resource thiếu. | `auth whoami`, RoleBinding YAML, can-i đúng action. |
-| User được 403 trước khi impersonate | Caller thiếu quyền impersonate. | RBAC của caller, không kết luận quyền subject đích. |
-| Quyền quay lại sau khi delete | GitOps/Helm/controller reconcile từ nguồn cũ. | Live binding sau reconcile, Git PR/sync status/audit. |
-| Đã revoke một binding nhưng user còn yes | Binding khác, group, ClusterRoleBinding hoặc authorizer khác. | Kiểm kê toàn bộ grants/effective access. |
-| Token bị disable tại IdP mà user vẫn truy cập | JWT đã phát hành còn TTL, cache/mapping hoặc credential khác. | Token lifetime/issuer, audit, authn config. |
-| Pod cần watch nhưng Role chỉ có get/list | Thiếu verb `watch` hoặc resource/subresource khác. | can-i watch resource, code/client behavior. |
-| Controller cần patch status nhưng Role patch resource chính | Thiếu quyền subresource `*/status`. | Review exact API verb/resource/subresource. |
-| Xóa RoleBinding làm ứng dụng mất chức năng | Binding đang dùng thật hoặc cùng role/SA dùng chung. | App telemetry, owner, rollback, scope. |
-| Log access được mở khẩn cấp lộ dữ liệu | Quá rộng hoặc log có PII/tokens. | Audit reads, DLP/scrubbing, incident process. |
-| Break-glass annotation hết hạn nhưng binding còn | Không có TTL enforcement controller/automation. | RoleBinding live, owner/revoke process. |
-| Client cert `system:masters` tiếp tục truy cập | Quyền vượt RBAC thông thường, cert vẫn trusted. | Platform incident runbook, CA/cert lifecycle. |
-| Git PR đã merge nhưng API chưa thay | Sync chưa chạy, lỗi reconcile/admission/permissions. | GitOps health/drift và API audit/events. |
-| `kubectl diff` khác dự kiến | Object bị controller chỉnh, default/admission hoặc live drift. | Diff với owner, source of truth, admission. |
-| Audit thiếu sự kiện | Audit policy/sink/retention, log pipeline hỏng hoặc request không phát sinh. | Audit configuration/health, không suy không có truy cập. |
-| Access review chỉ xem RoleBinding local | Bỏ sót ClusterRoleBindings và IdP group. | Scope toàn cluster + identity source. |
+| RoleBinding exists yet user gets 403 | Mismatched subject username/group/namespace, wrong `roleRef`, or missing verb/resource. | `auth whoami`, RoleBinding YAML, `can-i` for exact action. |
+| User gets 403 before impersonating | Caller lacks impersonate permission. | Caller's RBAC; do not draw conclusions about target subject's rights. |
+| Permission returns after delete | GitOps/Helm/controller reconciled from old source. | Live binding post-reconcile, Git PR/sync status/audit. |
+| Revoked one binding yet user still gets `yes` | Another binding, group, ClusterRoleBinding, or other authorizer. | Inventory all grants/effective access. |
+| Token disabled in IdP yet user still accesses | Already-issued JWT still within TTL, cache/mapping, or alternate credential. | Token lifetime/issuer, audits, authn config. |
+| Pod needs `watch` yet Role only has `get/list` | Missing `watch` verb or different resource/subresource. | `can-i watch` resource, code/client behavior. |
+| Controller needs to patch status yet Role patches root resource | Missing `*/status` subresource permission. | Review exact API verb/resource/subresource. |
+| Deleting RoleBinding breaks app functionality | Binding was genuinely used or role/SA was shared. | App telemetry, owner, rollback, scope. |
+| Emergency log access exposes data | Too broad or logs hold PII/tokens. | Audit reads, DLP/scrubbing, incident process. |
+| Break-glass annotation expired yet binding remains | No TTL enforcement controller/automation. | Live RoleBinding, owner/revoke workflow. |
+| Client cert `system:masters` keeps accessing | Privilege bypasses normal RBAC; cert remains trusted. | Platform incident runbook, CA/cert lifecycle. |
+| Git PR merged yet API unchanged | Sync hasn't run, reconcile/admission/permission error. | GitOps health/drift and API audits/events. |
+| `kubectl diff` differs from expected | Object modified by controller, defaults/admission, or live drift. | Diff with owner, source of truth, admission. |
+| Missing audit events | Audit policy/sink/retention, broken log pipeline, or request never happened. | Audit config/health; do not assume zero access. |
+| Access review checked only local RoleBindings | Missed ClusterRoleBindings and IdP groups. | Full cluster scope + identity source. |
 
-### 13.2 Runbook chỉ đọc khi cần rà soát quyền
+### 13.2 Read-only runbook for reviewing permissions
 
 ```bash
 kubectl config current-context
 kubectl auth whoami
 
-# Quyền hiện tại của caller:
+# Current caller's permissions:
 kubectl auth can-i list pods -n review-lab
 kubectl auth can-i get secrets -n review-lab
 kubectl auth can-i get pods --subresource=log -n review-lab
 
-# Grants namespace đang kiểm tra:
+# Namespace grants under review:
 kubectl get roles,rolebindings -n review-lab
 kubectl get rolebindings -n review-lab -o yaml
 
-# Cluster-scope, chỉ chạy nếu có quyền:
+# Cluster-scope, run only if permitted:
 kubectl get clusterroles
 kubectl get clusterrolebindings
 
-# Xem chi tiết RoleBinding cụ thể:
+# Inspect specific RoleBinding details:
 kubectl describe rolebinding review-reader-baseline -n review-lab
 ```
 
-Nếu output YAML chứa annotation/subject nhạy cảm, **không gửi nguyên file ra ticket công khai**. Nếu `get clusterrolebindings` bị 403, dùng quy trình yêu cầu platform review thay vì tự xin quyền.
+If YAML output contains sensitive annotations/subjects, **never post raw files into public tickets**. If `get clusterrolebindings` returns 403, use the platform review request process rather than requesting elevated access yourself.
 
-### 13.3 Giới hạn của lệnh trong việc chứng minh thu hồi
+### 13.3 Command limitations in proving revocation
 
-- `kubectl get rolebinding NAME` trả NotFound: binding **đó** đã mất, không nói gì về quyền khác.
-- `kubectl auth can-i ...` trả `no`: action cụ thể bị từ chối **cho danh tính và request thực được kiểm tra** tại thời điểm đó.
-- `kubectl auth can-i --list`: cho thông tin hữu ích nhưng không thể coi là mô hình hoàn chỉnh của mọi authorizer trong mọi cluster.
-- API audit không thể chứng minh “không còn credential có thể sử dụng” nếu không có kiểm tra issuer/CA/session tương ứng.
-- Trạng thái GitOps synced không chứng minh mọi admission/authorization effect tức thời nếu có các provider/caches ngoài.
-- Không một lệnh riêng lẻ nào thay được access review tổng hợp theo owner, groups, cluster, credentials và threat model.
+- `kubectl get rolebinding NAME` returning `NotFound`: **that** binding is gone; says nothing about other permissions.
+- `kubectl auth can-i ...` returning `no`: specific action is denied **for the tested identity and exact request** at that timestamp.
+- `kubectl auth can-i --list`: helpful info yet cannot serve as a complete model of every authorizer across every cluster.
+- API audits cannot prove "no usable credentials remain" without checking the corresponding issuer/CA/sessions.
+- GitOps `Synced` status does not prove every admission/authorization effect is instantaneous when external providers/caches exist.
+- No single command replaces a holistic access review across owners, groups, clusters, credentials, and threat models.
 
-## 14. Tình huống thực tế và cách xử lý
+## 14. Practical scenarios and how to handle them
 
-### Tình huống A — “Cho quyền admin 15 phút” nhưng quên thu hồi
+### Scenario A — "Grant admin for 15 minutes" and forgot to revoke
 
-Incident kết thúc sau 12 phút, RoleBinding cấp `cluster-admin` vẫn tồn tại hai ngày vì chỉ có annotation `expires-at`.
+The incident ended after 12 minutes, yet the `cluster-admin` RoleBinding stayed active for two days because it only had an `expires-at` annotation.
 
-**Phân tích:** annotation không cưỡng chế TTL; quy trình thiếu actor/automation revoke và alert quá hạn. Hành động: thu quyền ngay theo phê duyệt, kiểm tra hiệu lực, audit những thao tác trong khoảng quá hạn và cập nhật PAM/controller hoặc runbook.
+**Analysis:** annotations do not enforce TTL; the process lacked an assigned revoking actor/automation and overdue alerts. Action: revoke immediately with approval, verify effective access, audit actions taken during the overdue window, and adopt PAM/controllers or update runbooks.
 
-### Tình huống B — Xóa RoleBinding mà quyền không mất
+### Scenario B — Deleted RoleBinding yet permission stays
 
-SA `team-a/reconciler` có một RoleBinding `read-pods` và một ClusterRoleBinding `cluster-reader`. Đội vận hành xóa RoleBinding `read-pods`, sau đó vẫn `list pods` được.
+SA `team-a/reconciler` had a RoleBinding `read-pods` and a ClusterRoleBinding `cluster-reader`. Ops deleted `read-pods`, yet it could still `list pods`.
 
-**Phân tích:** quyền từ ClusterRoleBinding vẫn tồn tại. Cần review toàn bộ nguồn grant; không kết luận API cache sai khi chưa kiểm tra.
+**Analysis:** permissions from the ClusterRoleBinding still exist. Review all grant sources; never blame an API cache before checking.
 
-### Tình huống C — Rò certificate quản trị cao nhất
+### Scenario C — Highest-privilege admin certificate leaked
 
-Một private key thuộc client certificate `system:masters` bị gửi vào ticket. Người trực xóa một ClusterRoleBinding rồi báo đã revoke.
+A private key for a `system:masters` client certificate was pasted into a ticket. The on-call deleted one ClusterRoleBinding and reported it revoked.
 
-**Phân tích:** việc xóa binding không chắc hạn chế quyền của cert loại này. Kích hoạt incident response với platform/security, kiểm tra CA trust và kế hoạch rotate/containment có kiểm soát; không đổi CA bừa vì có thể làm cluster mất quản trị.
+**Analysis:** deleting bindings does not reliably restrict certificates of this type. Trigger incident response with platform/security, review CA trust, and execute controlled rotation/containment; never rotate CAs recklessly or you may lock out cluster administration.
 
-### Tình huống D — GitOps tạo lại quyền đã thu hồi
+### Scenario D — GitOps recreates revoked permissions
 
-SRE xóa RoleBinding khẩn cấp, GitOps controller thấy drift và áp lại sau vài phút.
+An SRE deleted an emergency RoleBinding; the GitOps controller saw drift and reapplied it minutes later.
 
-**Phân tích:** live state và desired state không đồng nhất. Thu hồi phải cập nhật Git/approved override rồi kiểm tra sync và kiểm chứng access sau reconciliation.
+**Analysis:** live state and desired state diverged. Revocation must update Git/approved overrides, verify sync, and re-test access after reconciliation.
 
-### Tình huống E — Nhóm IdP được mở rộng
+### Scenario E — IdP group expanded
 
-Một RoleBinding cấp quyền namespace production cho group `release-engineers`. Một nhân viên mới được thêm vào group tại IdP nhưng RBAC YAML không thay.
+A RoleBinding grants production namespace permissions to group `release-engineers`. A new hire is added to that group in the IdP while RBAC YAML does not change.
 
-**Phân tích:** quyền hiệu lực của nhân viên đã thay. Access review cần xem IdP group membership, approvals và audit, không chỉ Git diff trên cluster.
+**Analysis:** the employee's effective permissions changed. Access reviews must inspect IdP group memberships, approvals, and audits, not just cluster Git diffs.
 
-### Tình huống F — Đọc Pod log để chữa sự cố nhưng lộ token
+### Scenario F — Reading Pod logs during an incident leaks a token
 
-Một người được cấp `get pods/log` trong namespace chứa app có logging header Authorization sai quy trình.
+Someone was granted `get pods/log` in a namespace running an app that improperly logged `Authorization` headers.
 
-**Phân tích:** RBAC cho phép đọc log, nhưng dữ liệu trong log có thể nhạy cảm. Chỉ cấp quyền vừa đủ, scrub token trên app logging, giới hạn nơi lưu bằng chứng, đánh giá credential exposure theo incident policy.
+**Analysis:** RBAC permitted reading logs, yet the log contents were sensitive. Grant only minimum needed access, scrub tokens in app logging, restrict evidence storage, and assess credential exposure per incident policy.
 
-### Tình huống G — Người tạo Pod không có RoleBinding admin
+### Scenario G — Pod creator has no admin RoleBinding
 
-User chỉ có `create pods` trong namespace chứa ServiceAccount đặc quyền; có khả năng khởi chạy workload dùng SA đó.
+A user only holds `create pods` in a namespace containing a privileged ServiceAccount and can launch workloads using that SA.
 
-**Phân tích:** quyền gián tiếp có thể cho phép sử dụng token của Pod và thực hiện hành động rộng hơn. Review cả admission, quyền tạo workload, SA binding và mount Secret, không chỉ Roles trực tiếp của User.
+**Analysis:** indirect permissions can allow using the Pod's token and acting more broadly. Review admission, workload creation rights, SA bindings, and Secret mounts, not just the user's direct Roles.
 
-### Tình huống H — Thu hồi quyền làm mất chức năng controller
+### Scenario H — Revoking permissions breaks a controller
 
-Đội security xóa RoleBinding `watch leases` của một controller; ứng dụng mất leader election và xảy ra gián đoạn.
+Security deleted a controller's `watch leases` RoleBinding; the app lost leader election and suffered an outage.
 
-**Phân tích:** grant có dependency thực. Trước revoke cần owner, hành vi controller, thử staging/canary, rollback và kế hoạch đổi sang Role hẹp chứ không xóa mù quáng.
+**Analysis:** the grant had a real dependency. Before revoking, verify owners, controller behavior, staging/canary tests, rollback, and plan to switch to a narrow Role rather than deleting blindly.
 
-### Tình huống I — Có Git commit nhưng không có audit
+### Scenario I — Git commit exists without audit proof
 
-Team gửi PR approved nhưng không có event chứng minh cluster đã nhận thay đổi. API object vẫn khác source.
+A team points to an approved PR, yet no event proves the cluster received the change. The live API object still differs from source.
 
-**Phân tích:** PR là bằng chứng phê duyệt/ý định, không chứng minh triển khai. Kiểm tra GitOps sync, API status và audit pipeline, ghi rõ gap nếu không thể xác minh.
+**Analysis:** a PR is evidence of approval/intent, not deployment. Check GitOps sync, API status, and the audit pipeline, noting gaps if verification is impossible.
 
-### Tình huống J — Break-glass SSO bị lỗi
+### Scenario J — Break-glass SSO fails
 
-Sự cố IdP khiến SRE không thể đăng nhập; công ty có credential offline trong vault, nhưng không ai biết quy trình và người sở hữu CA.
+An IdP outage prevents SREs from logging in; the company has an offline vault credential, yet nobody knows the workflow or CA owner.
 
-**Phân tích:** break-glass phải được diễn tập trước, có owner/approver/escrow/rotation và rollback. Không tự tạo một admin token tĩnh mới khi đang mất quyền bình thường nếu không có chính sách và khả năng kiểm soát.
+**Analysis:** break-glass must be rehearsed in advance with owners/approvers/escrow/rotation and rollback. Never mint a new static admin token during normal access loss without policy and controls.
 
-### Tình huống K — Tất cả RoleBindings được xóa, user vẫn có quyền
+### Scenario K — All RoleBindings deleted yet user retains access
 
-Một người dùng đang có ClusterRoleBinding theo group hoặc quyền đặc biệt do client cert. Chỉ kiểm kê RoleBinding namespace sẽ bỏ sót.
+A user has a group-based ClusterRoleBinding or special client-cert rights. Inventorying only namespaced RoleBindings misses it.
 
-**Phân tích:** quyền hiệu lực là kết quả tổng hợp từ tất cả authorizers/subjects. Cần mở rộng review ra cluster-scope, identity mapping và credentials độc lập.
+**Analysis:** effective permissions are the aggregate across all authorizers/subjects. Broaden reviews to cluster scope, identity mappings, and independent credentials.
 
-### Tình huống L — Kiểm thử giả lập user trả `Forbidden`
+### Scenario L — Impersonating user check returns `Forbidden`
 
-SRE chạy `kubectl auth can-i list pods --as=staff@example.test` nhưng không có quyền impersonate.
+An SRE runs `kubectl auth can-i list pods --as=staff@example.test` without impersonation permission.
 
-**Phân tích:** kết quả có thể chỉ phản ánh caller không được phép impersonate; không được ghi bằng chứng “staff không còn quyền”. Nhờ chủ thể phù hợp hoặc đội có quyền xác minh.
+**Analysis:** the result may simply reflect the caller lacking impersonate permission; never record evidence claiming "staff no longer has access". Have the right principal or authorized team verify.
 
-### Tình huống M — Role aggregate bị thay từ CRD operator
+### Scenario M — Aggregated role changed by a CRD operator
 
-Một operator thêm ClusterRole có nhãn aggregation vào role được dùng cho nhiều team; quyền mới xuất hiện dù RoleBindings không đổi.
+An operator adds a ClusterRole carrying an aggregation label into a role shared across teams; new permissions appear without RoleBinding changes.
 
-**Phân tích:** review rules sau aggregation và policy cho người được sửa ClusterRole/labels; giám sát change audit của role nguồn.
+**Analysis:** review post-aggregation rules and policies governing who can edit ClusterRoles/labels; monitor change audits on source roles.
 
-### Tình huống N — Credential đã bị revoke nhưng còn quyền GitOps
+### Scenario N — Credentials revoked yet GitOps rights remain
 
-Nhân viên rời tổ chức không đăng nhập Kubernetes API trực tiếp được nữa, nhưng vẫn có quyền merge manifest làm GitOps controller cấp RoleBinding mới.
+A departed employee can no longer log directly into the Kubernetes API, yet still has merge permissions allowing the GitOps controller to grant new RoleBindings.
 
-**Phân tích:** thu hồi trực tiếp chưa loại bỏ đường tác động gián tiếp. Access review cần cả quyền repo/CI/approval, secret store, deployment service identities.
+**Analysis:** direct revocation failed to close indirect paths. Access reviews must also cover repo/CI/approval rights, secret stores, and deployment service identities.
 
-## 15. Quy trình mẫu cho production
+## 15. Sample production workflows
 
-### 15.1 Trước khi cấp một quyền mới
+### 15.1 Before granting a new permission
 
-1. Xác nhận cluster/context và namespace.
-2. Xác định principal từ IdP/ServiceAccount, các group thực.
-3. Xác định action/verb/resource/subresource/API group chính xác.
-4. Chọn phạm vi hẹp nhất: RoleBinding namespaced nếu đủ.
-5. Phân tích quyền gián tiếp và data sensitivity.
-6. Đánh giá có cần admin/bind/escalate/impersonate không; nếu có, nâng mức phê duyệt.
-7. Review manifest/diff/owner/expiry/revoke.
-8. Kiểm tra RBAC/binding hiện có, tránh cấp trùng/quá rộng.
-9. Test trên staging hoặc isolated lab nếu khả thi.
-10. Triển khai theo GitOps/approved change path.
-11. Xác minh hành động cần thiết được phép và hành động ngoài phạm vi bị từ chối.
-12. Lưu evidence và lên lịch review/thu hồi.
+1. Confirm cluster/context and namespace.
+2. Identify principal from IdP/ServiceAccount and real groups.
+3. Identify exact action/verb/resource/subresource/API group.
+4. Pick the narrowest scope: namespaced RoleBinding if sufficient.
+5. Analyze indirect permissions and data sensitivity.
+6. Assess whether `admin`/`bind`/`escalate`/`impersonate` are involved; if so, escalate approval level.
+7. Review manifest/diff/owner/expiry/revocation.
+8. Check existing RBAC/bindings to avoid duplicate or overly broad grants.
+9. Test on staging or an isolated lab when feasible.
+10. Deploy via GitOps/approved change path.
+11. Verify required actions succeed and out-of-scope actions are denied.
+12. Preserve evidence and schedule review/revocation.
 
-### 15.2 Khi bắt buộc break-glass
+### 15.2 When break-glass is mandatory
 
-1. Kích hoạt incident ID và mức độ.
-2. Ghi lí do quyền thường không đủ và phạm vi cần sửa.
-3. Xác định actor/approver, account riêng, thời hạn thực.
-4. Chọn phương án privilege tối thiểu có thể chữa lỗi.
-5. Kích hoạt telemetry/audit; giới hạn nguồn credential theo chính sách.
-6. Áp grant/session đã được duyệt, test action hợp lệ.
-7. Thực hiện đúng thao tác phục hồi cần thiết, tránh khám phá ngoài phạm vi.
-8. Thu hồi ngay khi xong hoặc khi hết hạn, theo cơ chế đã định.
-9. Kiểm chứng không có quyền dư, không bị GitOps tái tạo.
-10. Rotate/revoke credential nếu cần; hậu kiểm và lưu chứng cứ.
+1. Open an incident ID and severity classification.
+2. Record why normal permissions are insufficient and exact needed scope.
+3. Identify actor/approver, dedicated account, and actual time limit.
+4. Choose the least-privileged option capable of fixing the issue.
+5. Enable telemetry/audits; restrict credential source per policy.
+6. Apply the approved grant/session and verify valid actions.
+7. Perform only the required recovery actions, avoiding out-of-scope exploration.
+8. Revoke immediately upon completion or expiration via the established mechanism.
+9. Verify zero leftover privileges and no GitOps recreation.
+10. Rotate/revoke credentials if needed; conduct post-review and store evidence.
 
-### 15.3 Sau thay đổi hoặc khi đóng sự cố
+### 15.3 After a change or incident closure
 
-1. So kết quả thực với change ticket.
-2. Thu hồi mọi quyền tạm, ghi actor/time.
-3. Kiểm tra actions nhạy cảm cụ thể sau revoke.
-4. Kiểm tra các nguồn grant khác và IdP/cloud group.
-5. Xác nhận workload không bị lỗi do thu quyền.
-6. So desired Git state với live state.
-7. Bảo đảm audit evidence không chứa token/Secret.
-8. Ghi exceptions chưa giải quyết với owner/risk/next action.
-9. Đóng incident/change có reviewer độc lập.
-10. Cập nhật mẫu role/runbook để giảm nhu cầu break-glass trong tương lai.
+1. Reconcile actual outcomes against the change ticket.
+2. Revoke all temporary permissions, recording actor/timestamps.
+3. Verify sensitive actions explicitly post-revocation.
+4. Check other grant sources and IdP/cloud groups.
+5. Confirm workloads suffered no errors from revocation.
+6. Reconcile desired Git state with live state.
+7. Ensure audit evidence contains no tokens/Secrets.
+8. Document unresolved exceptions with owners/risks/next actions.
+9. Close the incident/change with an independent reviewer.
+10. Update role templates/runbooks to reduce future need for break-glass.
 
-## 16. Câu hỏi ôn tập và bài tập áp dụng
+## 16. Review questions and applied exercises
 
-### 16.1 Câu hỏi
+### 16.1 Questions
 
-1. Vai trò của authentication khác authorization thế nào?
-2. Role, ClusterRole, RoleBinding và ClusterRoleBinding khác nhau ở điểm nào?
-3. Vì sao một RoleBinding tham chiếu ClusterRole không đồng nghĩa quyền toàn cluster?
-4. Một ServiceAccount ở namespace A có thể được RoleBinding namespace B tham chiếu không?
-5. `apiGroups: [""]` nghĩa là gì?
-6. Quyền `get pods` có tự bao gồm `get pods/log` không?
-7. Vì sao `RoleBinding` không có một rule deny ưu tiên?
-8. Xóa một RoleBinding có chắc làm `kubectl auth can-i` chuyển từ yes sang no không?
-9. User nhận quyền từ group IdP, làm thế nào nhận ra quyền vừa tăng dù YAML cluster không đổi?
-10. `kubectl auth whoami` cung cấp thông tin gì?
-11. `kubectl auth can-i --as` có thể báo Forbidden vì lý do gì?
-12. Vì sao một lần `kubectl auth can-i --list` chưa phải kiểm toán quyền hoàn chỉnh?
-13. `SelfSubjectAccessReview` khác `SubjectAccessReview` ra sao?
-14. `RoleBinding.roleRef` có cập nhật tùy ý sau khi tạo không?
-15. Nguy cơ từ wildcard `resources/verbs/apiGroups: ["*"]` là gì?
-16. Quyền `create pods` có thể tạo rủi ro leo thang gián tiếp nào?
-17. Vì sao quyền `get/list secrets` phải được phân loại cao?
-18. Các verbs `escalate`, `bind`, `impersonate` nhạy cảm ở đâu?
-19. Ai cần review quyền mint `serviceaccounts/token`?
-20. ClusterRole aggregation có thể thay đổi quyền mà RoleBinding không đổi không?
-21. Break-glass phù hợp cho loại sự cố nào?
-22. Vì sao không nên dùng một admin kubeconfig chung cho người và CI?
-23. Một annotation `expires-at` có tự thu hồi quyền không?
-24. Nếu team không có automation TTL, cần thực hiện điều gì để bảo đảm phiên kết thúc?
-25. Phải ghi bằng chứng gì trước khi cấp quyền khẩn cấp?
-26. Sau khi cấp, cần kiểm chứng những hành động nào ngoài action mong muốn?
-27. Sau revoke, vì sao cần kiểm tra GitOps sync?
-28. Nếu break-glass credential là client cert `system:masters`, có thể chỉ xóa RoleBinding để thu hồi không?
-29. Rủi ro khi tự đổi CA client production là gì?
-30. Xóa RoleBinding có vô hiệu hóa OIDC token đã cấp không?
-31. Một token IdP đã bị disable account có thể vẫn hợp lệ đến khi hết hạn không?
-32. Audit mức `RequestResponse` có thể làm lộ loại dữ liệu nào?
-33. Vì sao không dùng bằng chứng từ ticket thay cho API trạng thái thực?
-34. `kubectl diff` chứng minh điều gì, chưa chứng minh điều gì?
-35. Kết quả `can-i no` cho một namespace có chứng minh mất quyền mọi cluster không?
-36. Trong lab, quyền nền và quyền tạm khác nhau ở resource/subresource nào?
-37. Vì sao Role `pod-diagnostics` tự nó chưa cấp quyền cho ServiceAccount?
-38. Nếu can-i cho `pods/log` vẫn yes sau xóa binding tạm, nên điều tra gì?
-39. Khi xóa binding, quyền `list pods` nền có cần tiếp tục tồn tại không?
-40. Vì sao không cần mint token ServiceAccount trong lab rà soát?
-41. Bản ghi evidence nên có những định danh nào?
-42. Bằng chứng không chứa secret cần được bảo vệ/retention ra sao?
-43. Tại sao thiếu audit event không chắc chắn đồng nghĩa không có request?
-44. Làm sao xử lý nếu người trực không có quyền `get clusterrolebindings`?
-45. Reviewer nên xem cả quyền Git repo/CI ở điểm nào?
-46. Có thể xảy ra RoleBinding bị tạo lại sau khi `kubectl delete` không?
-47. Cần xử lý thế nào nếu quyền khẩn cấp không thể thu hồi đúng giờ?
-48. Vì sao bảo vệ credential khác với thu quyền RBAC?
-49. Vì sao chọn chỉ đọc log không có nghĩa dữ liệu hoàn toàn không nhạy cảm?
-50. Các bước xác minh cuối cùng trước khi đóng một phiên break-glass?
+1. How does the role of authentication differ from authorization?
+2. How do Role, ClusterRole, RoleBinding, and ClusterRoleBinding differ?
+3. Why does a RoleBinding referencing a ClusterRole not mean cluster-wide permissions?
+4. Can a ServiceAccount in namespace A be referenced by a RoleBinding in namespace B?
+5. What does `apiGroups: [""]` mean?
+6. Does `get pods` permission automatically include `get pods/log`?
+7. Why does `RoleBinding` not have a priority deny rule?
+8. Does deleting one RoleBinding guarantee `kubectl auth can-i` flips from `yes` to `no`?
+9. A user gets permissions from an IdP group; how can you detect permissions just increased even though cluster YAML did not change?
+10. What information does `kubectl auth whoami` provide?
+11. Why can `kubectl auth can-i --as` report Forbidden?
+12. Why is a single `kubectl auth can-i --list` not a complete permission audit?
+13. How does `SelfSubjectAccessReview` differ from `SubjectAccessReview`?
+14. Can `RoleBinding.roleRef` be freely updated after creation?
+15. What are the risks of wildcard `resources/verbs/apiGroups: ["*"]`?
+16. What indirect privilege-escalation risk can `create pods` introduce?
+17. Why must `get/list secrets` permissions be classified as high risk?
+18. Why are the verbs `escalate`, `bind`, and `impersonate` sensitive?
+19. Who should review permissions to mint `serviceaccounts/token`?
+20. Can ClusterRole aggregation change permissions without RoleBindings changing?
+21. Which types of incidents suit break-glass access?
+22. Why avoid sharing one admin kubeconfig between humans and CI?
+23. Does an `expires-at` annotation automatically revoke permissions?
+24. If a team lacks TTL automation, what must be done to ensure sessions end?
+25. What evidence must be recorded before granting emergency permissions?
+26. After granting, which actions should be verified beyond the desired action?
+27. After revocation, why check GitOps sync?
+28. If a break-glass credential is a `system:masters` client cert, can deleting a RoleBinding alone revoke it?
+29. What is the risk of arbitrarily rotating a production client CA?
+30. Does deleting a RoleBinding invalidate an already-issued OIDC token?
+31. Can an IdP token for a disabled account stay valid until expiration?
+32. Which data types can `RequestResponse`-level auditing expose?
+33. Why not use ticket statements instead of live API state as evidence?
+34. What does `kubectl diff` prove, and what does it leave unproven?
+35. Does `can-i no` for one namespace prove loss of access across all clusters?
+36. In the lab, on which resource/subresource do baseline and temporary permissions differ?
+37. Why does Role `pod-diagnostics` by itself grant no permissions to the ServiceAccount?
+38. If `can-i` for `pods/log` still returns `yes` after deleting the temporary binding, what should you investigate?
+39. When deleting the temporary binding, should baseline `list pods` permission remain?
+40. Why is minting a ServiceAccount token unnecessary in the review lab?
+41. Which identifiers should an evidence record include?
+42. How should secret-free evidence be protected and retained?
+43. Why does a missing audit event not guarantee zero requests occurred?
+44. How should an on-call engineer proceed if lacking `get clusterrolebindings` permission?
+45. At what point should reviewers also inspect Git repo/CI permissions?
+46. Can a RoleBinding reappear after `kubectl delete`?
+47. What should be done if emergency access cannot be revoked on schedule?
+48. Why does protecting credentials differ from revoking RBAC permissions?
+49. Why does choosing log-only read access not mean the data is completely non-sensitive?
+50. What are the final verification steps before closing a break-glass session?
 
-**Đáp án tóm tắt:**
+**Summary answers:**
 
-1. Authentication xác định identity; authorization quyết định hành động được phép. 2. Role/RoleBinding namespaced, ClusterRole/ClusterRoleBinding cluster-scoped; scope cấp quyền phụ thuộc binding. 3. RoleBinding giữ phạm vi namespace. 4. Có, subject ghi namespace của SA. 5. Core API group. 6. Không, `pods/log` là subresource. 7. RBAC chuẩn cộng các grants phù hợp, không có deny precedence. 8. Không, có thể còn grant khác. 9. Kiểm tra group membership/IdP và subject mappings. 10. UserInfo hiện tại khi được hỗ trợ. 11. Caller thiếu impersonate. 12. Không bao quát mọi authorizer/đường quyền gián tiếp. 13. Chính caller vs subject giả định có quyền review phù hợp. 14. Không, cần quy trình thay binding. 15. Quyền rộng, có thể gồm API mới. 16. Chạy Pod dùng SA/Secret đặc quyền. 17. Đọc credentials nhạy cảm. 18. Có thể vượt/cấp/giả danh quyền cao. 19. Đội security/platform, theo scope subject. 20. Có. 21. Sự cố nghiêm trọng khi quyền thường không đủ. 22. Khó audit/revoke, blast radius lớn. 23. Không. 24. Người/automation được phân công thu hồi thật và xác minh. 25. Incident ID, owner, approver, scope, baseline, rollback/expiry. 26. Các hành động ngoài scope phải từ chối. 27. GitOps có thể tái tạo binding. 28. Không đáng tin; phải xử lý cert/CA. 29. Mất truy cập control plane, ảnh hưởng clients. 30. Không, chỉ authz grant. 31. Có tùy token/issuer. 32. Request/response bodies gồm Secrets/PII/token. 33. Ticket chỉ phản ánh ý định/approval. 34. Diff dự kiến, không chứng minh effective authz. 35. Không. 36. Nền `pods get/list`, tạm `pods/log get`. 37. Thiếu RoleBinding. 38. Các binding/authorizer khác, GitOps, impersonation assumptions. 39. Có, nếu chỉ revoke phần tạm. 40. Vì chỉ cần kiểm tra RBAC theo quyền impersonation đã được phép hoặc đọc manifest. 41. Change ID, principal, grant, verb, namespace, timestamps, reviewer. 42. Kho bảo vệ, retention và integrity theo chính sách. 43. Audit policy/backend thiếu hoặc request không phát sinh. 44. Nhờ platform review, không tự nâng quyền. 45. Khi kiểm kê các đường ảnh hưởng gián tiếp tới production. 46. Có. 47. Escalate và ghi ngoại lệ có owner/thời hạn thật. 48. Credential có thể còn xác thực sau khi RBAC grant mất. 49. Logs có thể chứa secrets/PII. 50. Revoke, verify effective access, source Git, credential nếu cần, audit và owner closure.
+1. Authentication establishes identity; authorization decides allowed actions. 2. Role/RoleBinding are namespaced, ClusterRole/ClusterRoleBinding are cluster-scoped; grant scope depends on the binding. 3. RoleBinding maintains namespace scope. 4. Yes, the subject specifies the SA's namespace. 5. Core API group. 6. No, `pods/log` is a subresource. 7. Standard RBAC adds matching grants together with no deny precedence. 8. No, other grants may remain. 9. Check IdP/group memberships and subject mappings. 10. Current `UserInfo` where supported. 11. Caller lacks impersonate. 12. Does not cover all authorizers/indirect paths. 13. Caller's own vs. hypothetical subject given appropriate review rights. 14. No, requires a binding-replacement process. 15. Broad permissions, potentially covering future APIs. 16. Running Pods with privileged SAs/Secrets. 17. Reading sensitive credentials. 18. Can bypass/grant/impersonate high privileges. 19. Security/platform teams, scoped by target subject. 20. Yes. 21. Severe incidents when normal privileges are insufficient. 22. Hard to audit/revoke, huge blast radius. 23. No. 24. Assigned human/automation performs actual revocation and verification. 25. Incident ID, owner, approver, scope, baseline, rollback/expiry. 26. Out-of-scope actions must be denied. 27. GitOps can recreate the binding. 28. Unreliable; handle cert/CA. 29. Loss of control-plane access affecting clients. 30. No, only the authz grant. 31. Yes, depending on token/issuer. 32. Request/response bodies including Secrets/PII/tokens. 33. Tickets reflect only intent/approval. 34. Expected diff, does not prove effective authz. 35. No. 36. Baseline `pods get/list`, temporary `pods/log get`. 37. Missing RoleBinding. 38. Other bindings/authorizers, GitOps, impersonation assumptions. 39. Yes, if revoking only the temporary part. 40. Because checking RBAC requires only authorized impersonation or reading manifests. 41. Change ID, principal, grant, verb, namespace, timestamps, reviewer. 42. Protected store, retention, and integrity per policy. 43. Audit policy/backend gaps or no request occurred. 44. Ask platform review; do not self-elevate. 45. When inventorying indirect paths into production. 46. Yes. 47. Escalate and log an exception with real owner/deadline. 48. Credentials can still authenticate after RBAC grants are removed. 49. Logs can hold secrets/PII. 50. Revoke, verify effective access, Git source, credentials if needed, audit, and owner closure.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Kubernetes: RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Roles, ClusterRoles, Bindings, quyền đặc biệt, tổng hợp ClusterRole và ràng buộc cấp quyền.
-- [Kubernetes: RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/) — least privilege, service accounts, escalation và giới hạn việc cấp quyền.
-- [Kubernetes: Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/) — user identity, OIDC, client cert, ServiceAccount và group đặc biệt.
-- [Kubernetes: Authorization Overview](https://kubernetes.io/docs/reference/access-authn-authz/authorization/) — quy trình authorization, authorizers và SubjectAccessReview.
-- [Kubernetes: Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) — audit policy, mức độ metadata/request/response và backend lưu dấu vết.
-- [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) — workload identity và projected token.
-- [Kubernetes: Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/) — cách workload sử dụng danh tính và token.
-- [Kubectl: kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/) — xác minh authorization theo verb/resource/namespace.
-- [Kubectl: kubectl auth whoami](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_whoami/) — danh tính được nhận ở request hiện tại.
-- [Kubernetes: kubeconfig](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/) — cách client cấu hình credential và context.
-- [Kubernetes: Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) — cơ chế admission sau authorization trong các tình huống tạo/sửa workload.
-- [Kubernetes: API Access Control Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/) — nguyên tắc quản trị RBAC theo rủi ro.
+- [Kubernetes: RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Roles, ClusterRoles, Bindings, special privileges, ClusterRole aggregation, and grant constraints.
+- [Kubernetes: RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/) — least privilege, service accounts, escalation, and restricting privilege grants.
+- [Kubernetes: Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/) — user identities, OIDC, client certs, ServiceAccounts, and special groups.
+- [Kubernetes: Authorization Overview](https://kubernetes.io/docs/reference/access-authn-authz/authorization/) — authorization flow, authorizers, and SubjectAccessReview.
+- [Kubernetes: Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) — audit policies, metadata/request/response levels, and audit backends.
+- [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) — workload identities and projected tokens.
+- [Kubernetes: Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/) — how workloads use identities and tokens.
+- [Kubectl: kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/) — verifying authorization by verb/resource/namespace.
+- [Kubectl: kubectl auth whoami](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_whoami/) — identity recognized for the current request.
+- [Kubernetes: kubeconfig](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/) — how clients configure credentials and contexts.
+- [Kubernetes: Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) — post-authorization admission checks in workload creation/editing scenarios.
+- [Kubernetes: API Access Control Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/) — risk-based RBAC governance principles.
 
-## Kết luận
+## Conclusion
 
-**Rà soát RBAC hiệu quả không dừng ở việc liệt kê RoleBinding: phải xác định quyền hiệu lực của đúng danh tính, đúng action/resource/subresource/namespace, kể cả group IdP, ClusterRoleBinding, aggregation và quyền gián tiếp.** Break-glass chỉ an toàn khi có **nhiệm vụ khẩn cụ thể, approver/owner, phạm vi tối thiểu, cơ chế thực thi thời hạn, audit và bước thu hồi được kiểm chứng**; annotation `expires-at` tự nó không làm quyền hết hiệu lực. **Bằng chứng** cần chứng minh cả **phê duyệt/ý định**, **trạng thái live**, **kết quả authorization** và **đóng phiên/thu hồi**, lưu có kiểm soát và không chứa Secret, token hay private key. Trong cluster quản lý bằng GitOps, phải sửa **nguồn trạng thái mong muốn** nếu không binding có thể quay lại. Với credential quản trị nhóm `system:masters` hoặc các phương thức xác thực đặc biệt, **RBAC revoke có thể không đủ**; cần runbook identity/CA/control plane và incident response phù hợp. Kết hợp nguyên tắc least privilege, thực hành lab có giới hạn, kiểm tra trước–sau và hậu kiểm sẽ giúp triển khai, giám sát và khắc phục sự cố Kubernetes an toàn, có khả năng giải trình và bám sát trạng thái mong muốn.
+**Effective RBAC reviews do not stop at listing RoleBindings: you must determine the effective permissions of the exact identity, exact action/resource/subresource/namespace, including IdP groups, ClusterRoleBindings, aggregation, and indirect privileges.** Break-glass access is only safe when it has a **specific emergency mission, approver/owner, minimal scope, enforced time-limit mechanism, auditing, and verified revocation**; an `expires-at` annotation alone never expires permissions. **Evidence** must prove **approval/intent**, **live state**, **authorization outcomes**, and **session closure/revocation**, stored under access control without Secrets, tokens, or private keys. In GitOps-managed clusters, you must update the **desired-state source** or bindings will return. For `system:masters` administrative credentials or special authentication methods, **RBAC revocation may not suffice**; appropriate identity/CA/control-plane runbooks and incident response are required. Combining least privilege, bounded lab practice, before/after checks, and post-incident reviews keeps Kubernetes deployment, monitoring, and troubleshooting safe, accountable, and aligned with desired state.

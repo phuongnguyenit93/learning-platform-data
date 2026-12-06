@@ -1,37 +1,37 @@
-# Xuất bản thư viện bằng Gradle cùng POM, sources và Javadoc
+# Publishing a Library with Gradle Including POM, Sources, and Javadoc
 
-Trong bài thực hành này, bạn sẽ đóng gói một thư viện Java bằng Gradle và xuất bản lên Maven hosted repository của Sonatype Nexus Repository. Một lần publish sẽ đưa lên repository file JAR chính, POM mô tả tọa độ và metadata của thư viện, JAR chứa mã nguồn và JAR chứa tài liệu Javadoc. Sau đó, bạn kiểm tra các file đã xuất hiện trong Nexus và dùng một dự án Gradle khác để tải thư viện về.
+In this hands-on lab, you will package a Java library using Gradle and publish it to a Maven hosted repository in Sonatype Nexus Repository. A single publish operation will upload the main JAR, the POM describing the library's coordinates and metadata, a sources JAR, and a Javadoc JAR. You will then verify the uploaded files in Nexus and use another Gradle project to download the library.
 
-Bài tập mô phỏng một bước trong chuỗi build và phát hành artifact: nhóm phát triển tạo một phiên bản thư viện có thể tái sử dụng, còn Nexus quản lý nơi lưu trữ và phân phối phiên bản đó cho các ứng dụng.
+This exercise simulates a step in the artifact build and release pipeline: the development team creates a reusable library version, while Nexus manages storage and distribution of that version to downstream applications.
 
-## Kết quả cần đạt
+## Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Tạo Maven hosted repository phù hợp với phiên bản release.
-- Cấu hình Gradle `maven-publish` để tạo một Maven publication từ Java component.
-- Đưa POM, JAR chính, sources JAR và Javadoc JAR vào cùng publication.
-- Cấp thông tin xác thực cho Gradle qua biến môi trường hoặc secret store.
-- Publish đúng endpoint của Nexus, kiểm tra tọa độ Maven và xác minh khả năng tiêu thụ artifact.
-- Nhận biết các lỗi thường gặp về URL, quyền, chính sách release/snapshot và nội dung publication.
+- Create a Maven hosted repository suitable for release versions.
+- Configure Gradle `maven-publish` to create a Maven publication from a Java component.
+- Include the POM, main JAR, sources JAR, and Javadoc JAR in the same publication.
+- Supply credentials to Gradle via environment variables or a secret store.
+- Publish to the right Nexus endpoint, inspect Maven coordinates, and verify artifact consumption.
+- Recognize common errors involving URLs, permissions, release/snapshot policies, and publication contents.
 
-## Chuẩn bị
+## Prerequisites
 
-Bạn cần có:
+You need:
 
-- Một máy phát triển có JDK 17 và Gradle Wrapper được sử dụng bởi dự án. Có thể dùng phiên bản Gradle được nhóm dự án phê duyệt và tương thích với JDK.
-- Một Nexus Repository 3 có thể truy cập qua HTTPS.
-- Quyền quản trị Nexus để tạo repository, hoặc nhờ quản trị viên chuẩn bị repository trước.
-- Một tài khoản publish được cấp quyền trên đúng Maven hosted repository.
-- Một tài khoản hoặc quyền đọc để kiểm tra artifact sau khi publish.
+- A development machine with JDK 17 and the Gradle Wrapper used by the project. You may use a Gradle version approved by your project team and compatible with the JDK.
+- A Nexus Repository 3 instance accessible over HTTPS.
+- Nexus administrative privileges to create repositories, or have an administrator prepare the repository beforehand.
+- A publishing account granted permissions on the target Maven hosted repository.
+- An account or read permissions to inspect artifacts after publishing.
 
-Trong ví dụ, thay `nexus.example.com` bằng hostname Nexus thực tế. Không sử dụng mật khẩu thật trong file build, `gradle.properties` được commit, câu lệnh có secret trên command line hoặc log CI.
+In the examples, replace `nexus.example.com` with your actual Nexus hostname. Never put real passwords in build files, committed `gradle.properties`, command-line arguments containing secrets, or CI logs.
 
-## Phần 1. Chuẩn bị Maven hosted repository trong Nexus
+## Part 1. Prepare a Maven Hosted Repository in Nexus
 
-Đăng nhập giao diện quản trị Nexus và mở **Administration → Repository → Repositories**, sau đó tạo một repository mới với các thuộc tính sau:
+Sign in to the Nexus admin UI, open **Administration → Repository → Repositories**, and create a new repository with the following properties:
 
-| Thuộc tính | Giá trị thực hành |
+| Property | Lab value |
 |---|---|
 | Recipe/Format | Maven2 |
 | Type | Hosted |
@@ -39,25 +39,25 @@ Trong ví dụ, thay `nexus.example.com` bằng hostname Nexus thực tế. Khô
 | Version policy | Release |
 | Layout policy | Strict |
 | Deployment policy | Disable redeploy |
-| Blob store | Blob store được quản trị viên chỉ định, ví dụ `default` |
+| Blob store | Blob store designated by the administrator, e.g. `default` |
 
-Lưu repository. Endpoint dùng để publish có dạng:
+Save the repository. The publish endpoint will look like:
 
 ```text
 https://nexus.example.com/repository/maven-releases/
 ```
 
-Repository hosted là đích nhận artifact do nhóm của bạn phát hành. Maven group repository thường được cấu hình cho client tải dependency; proxy repository dùng để cache artifact từ remote repository. Trong bài này, Gradle publish trực tiếp vào hosted repository.
+A hosted repository is the destination for artifacts published by your team. A Maven group repository is typically configured for clients downloading dependencies; a proxy repository caches artifacts from remote repositories. In this lab, Gradle publishes directly to the hosted repository.
 
-### Kiểm tra quyền publish
+### Check publish permissions
 
-Tài khoản thực hành cần được cấp quyền phù hợp trên repository `maven-releases`. Trong Nexus Repository 3, quyền thường được cấu hình bằng repository view privileges theo format và tên repository. Với thao tác deploy, quản trị viên thường xem xét các quyền `add` và `edit` trên đúng repository; quyền đọc hoặc browse có thể cần cho bước kiểm tra. Tên privilege cụ thể có dạng `nx-repository-view-maven2-maven-releases-...`.
+The lab account needs appropriate permissions on the `maven-releases` repository. In Nexus Repository 3, permissions are typically configured using repository view privileges scoped by format and repository name. For deploy operations, administrators typically review `add` and `edit` permissions on the specific repository; read or browse permissions may be needed for verification. Specific privilege names follow the pattern `nx-repository-view-maven2-maven-releases-...`.
 
-Chỉ cấp quyền trên repository cần dùng và theo chính sách phân quyền của tổ chức. Không dùng tài khoản admin để chạy pipeline. Nếu người học không có quyền tạo repository hoặc role, hãy nhờ quản trị viên chuẩn bị repository và tài khoản publish trước khi tiếp tục.
+Grant permissions only on the required repository in accordance with your organization's authorization policy. Do not use an admin account to run pipelines. If you do not have permission to create repositories or roles, ask an administrator to prepare the repository and publishing account before proceeding.
 
-## Phần 2. Tạo dự án thư viện Java
+## Part 2. Create the Java Library Project
 
-Tạo một thư mục dự án có tên `sample-library`. Bên trong, tạo cấu trúc sau:
+Create a project directory named `sample-library`. Inside it, create the following structure:
 
 ```text
 sample-library/
@@ -71,13 +71,13 @@ sample-library/
             Greeter.java
 ```
 
-Trong `settings.gradle`, đặt tên dự án:
+In `settings.gradle`, set the project name:
 
 ```groovy
 rootProject.name = 'sample-library'
 ```
 
-Tạo `src/main/java/com/example/Greeter.java`:
+Create `src/main/java/com/example/Greeter.java`:
 
 ```java
 package com.example;
@@ -99,11 +99,11 @@ public final class Greeter {
 }
 ```
 
-Javadoc ở lớp và phương thức giúp phần Javadoc JAR có nội dung có ý nghĩa. Trong dự án thật, hãy viết tài liệu cho API công khai, tham số, giá trị trả về và ngoại lệ theo quy ước của nhóm.
+Javadoc on the class and method gives the Javadoc JAR meaningful content. In real projects, document public APIs, parameters, return values, and exceptions according to your team's conventions.
 
-## Phần 3. Cấu hình Gradle publication
+## Part 3. Configure the Gradle Publication
 
-Tạo `build.gradle` với nội dung sau:
+Create `build.gradle` with the following contents:
 
 ```groovy
 import org.gradle.api.credentials.PasswordCredentials
@@ -171,44 +171,44 @@ publishing {
 }
 ```
 
-Các phần quan trọng trong cấu hình:
+Key parts of the configuration:
 
-- `java-library` tạo Java component có thể được publish.
-- `maven-publish` cung cấp publication và task publish tới Maven repository.
-- `group`, `artifactId` và `version` xác định tọa độ Maven của thư viện.
-- `from components.java` đưa Java component vào publication.
-- `withSourcesJar()` và `withJavadocJar()` tạo các artifact mã nguồn và tài liệu, đồng thời gắn chúng vào Java component để publication có thể xuất bản cùng JAR chính.
-- `pom { ... }` khai báo metadata bổ sung cho POM. Hãy thay URL, license, developer và SCM bằng thông tin thực của thư viện trước khi phát hành chính thức.
-- Repository tên `nexus` dùng `PasswordCredentials`. Gradle có thể nhận `nexusUsername` và `nexusPassword` từ project properties; bài thực hành truyền chúng qua các biến môi trường `ORG_GRADLE_PROJECT_...`.
+- `java-library` creates a publishable Java component.
+- `maven-publish` provides publications and tasks to publish to a Maven repository.
+- `group`, `artifactId`, and `version` define the library's Maven coordinates.
+- `from components.java` includes the Java component in the publication.
+- `withSourcesJar()` and `withJavadocJar()` produce source and documentation artifacts and attach them to the Java component so the publication publishes them alongside the main JAR.
+- `pom { ... }` declares additional metadata for the POM. Replace the URL, license, developer, and SCM fields with real library details before any official release.
+- The `nexus` repository uses `PasswordCredentials`. Gradle can read `nexusUsername` and `nexusPassword` from project properties; this lab passes them via `ORG_GRADLE_PROJECT_...` environment variables.
 
-Tọa độ Maven của publication là:
+The publication's Maven coordinates are:
 
-| Thành phần | Giá trị |
+| Element | Value |
 |---|---|
 | Group | `com.example` |
 | Artifact | `sample-library` |
 | Version | `1.0.0` |
 | Coordinates | `com.example:sample-library:1.0.0` |
 
-Khi xuất bản Maven, đường dẫn lưu trữ được tạo từ groupId, artifactId và version. Vì vậy artifact này sẽ nằm dưới `com/example/sample-library/1.0.0/` trong Maven repository.
+When publishing to Maven, the storage path is derived from groupId, artifactId, and version. Thus, this artifact will reside under `com/example/sample-library/1.0.0/` in the Maven repository.
 
-## Phần 4. Build và kiểm tra artifact tại máy
+## Part 4. Build and Inspect Artifacts Locally
 
-Chạy Gradle Wrapper từ thư mục `sample-library`.
+Run the Gradle Wrapper from the `sample-library` directory.
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 ./gradlew clean build generatePomFileForMavenJavaPublication
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat clean build generatePomFileForMavenJavaPublication
 ```
 
-Build phải hoàn tất thành công. Kiểm tra các file được tạo trong `build/libs/`:
+The build must complete successfully. Check the generated files in `build/libs/`:
 
 ```text
 sample-library-1.0.0.jar
@@ -216,7 +216,7 @@ sample-library-1.0.0-sources.jar
 sample-library-1.0.0-javadoc.jar
 ```
 
-Kiểm tra nội dung JAR bằng công cụ `jar` của JDK:
+Inspect the JAR contents using the JDK `jar` tool:
 
 ```bash
 jar tf build/libs/sample-library-1.0.0.jar
@@ -224,33 +224,33 @@ jar tf build/libs/sample-library-1.0.0-sources.jar
 jar tf build/libs/sample-library-1.0.0-javadoc.jar
 ```
 
-Kết quả cần quan sát:
+Expected observations:
 
-- JAR chính có `com/example/Greeter.class`.
-- Sources JAR có `com/example/Greeter.java`.
-- Javadoc JAR có nội dung tài liệu được sinh từ Javadoc, thường gồm `index.html` và các trang API.
+- The main JAR contains `com/example/Greeter.class`.
+- The sources JAR contains `com/example/Greeter.java`.
+- The Javadoc JAR contains documentation generated from Javadoc, typically including `index.html` and API pages.
 
-Gradle cũng sinh POM tại:
+Gradle also generates the POM at:
 
 ```text
 build/publications/mavenJava/pom-default.xml
 ```
 
-Mở file này và kiểm tra `groupId`, `artifactId`, `version`, `packaging` cùng các trường metadata đã khai báo. POM là mô tả publication mà client Maven và Gradle sử dụng khi resolve dependency.
+Open this file and verify `groupId`, `artifactId`, `version`, `packaging`, and the declared metadata fields. The POM is the publication descriptor used by Maven and Gradle clients when resolving dependencies.
 
-Nếu không thấy sources hoặc Javadoc JAR, kiểm tra hai lời gọi `withSourcesJar()` và `withJavadocJar()` trong khối `java`, đồng thời xác nhận publication được tạo từ `components.java`.
+If the sources or Javadoc JAR is missing, check the `withSourcesJar()` and `withJavadocJar()` calls inside the `java` block, and confirm the publication is built from `components.java`.
 
-## Phần 5. Cấp thông tin xác thực an toàn và publish
+## Part 5. Supply Credentials Securely and Publish
 
-Gradle lấy thông tin xác thực theo tên repository `nexus`. Tạo các biến môi trường sau trong phiên terminal hoặc cấu hình chúng từ secret store của CI:
+Gradle retrieves credentials matching the repository name `nexus`. Set the following environment variables in your terminal session or configure them from your CI secret store:
 
-| Biến môi trường | Giá trị |
+| Environment variable | Value |
 |---|---|
 | `ORG_GRADLE_PROJECT_nexusUrl` | `https://nexus.example.com/repository/maven-releases/` |
-| `ORG_GRADLE_PROJECT_nexusUsername` | Tên tài khoản publish |
-| `ORG_GRADLE_PROJECT_nexusPassword` | Mật khẩu hoặc token được Nexus chấp nhận |
+| `ORG_GRADLE_PROJECT_nexusUsername` | Publishing account username |
+| `ORG_GRADLE_PROJECT_nexusPassword` | Password or token accepted by Nexus |
 
-Trên Bash (Linux/macOS nếu dùng Bash), có thể nhập thông tin đăng nhập tương tác để tránh ghi mật khẩu trực tiếp vào câu lệnh:
+On Bash (Linux/macOS if using Bash), you can enter credentials interactively to avoid recording passwords directly in commands:
 
 ```bash
 export ORG_GRADLE_PROJECT_nexusUrl='https://nexus.example.com/repository/maven-releases/'
@@ -264,7 +264,7 @@ export ORG_GRADLE_PROJECT_nexusUsername ORG_GRADLE_PROJECT_nexusPassword
 unset ORG_GRADLE_PROJECT_nexusUsername ORG_GRADLE_PROJECT_nexusPassword ORG_GRADLE_PROJECT_nexusUrl
 ```
 
-Trên Windows PowerShell, có thể nhập mật khẩu dưới dạng SecureString rồi đưa vào biến môi trường của tiến trình Gradle:
+On Windows PowerShell, you can read the password as a SecureString and pass it into the Gradle process environment variables:
 
 ```powershell
 $env:ORG_GRADLE_PROJECT_nexusUrl = 'https://nexus.example.com/repository/maven-releases/'
@@ -283,17 +283,17 @@ finally {
 }
 ```
 
-Trong pipeline, cấu hình ba biến này bằng cơ chế secret/environment variable được CI cung cấp. Không bật chế độ debug có thể in thông tin xác thực, không lưu chúng trong repository và không đưa token vào URL.
+In pipelines, configure these three variables using the secret/environment variable mechanism provided by your CI platform. Do not enable debug modes that could print credentials, do not store them in the repository, and do not embed tokens in URLs.
 
-Task `publishMavenJavaPublicationToNexusRepository` được tạo từ tên publication `mavenJava` và repository `nexus`. Nếu task không tồn tại, kiểm tra plugin `maven-publish`, tên publication, tên repository và danh sách task bằng `./gradlew tasks --all` hoặc `.\gradlew.bat tasks --all`.
+The `publishMavenJavaPublicationToNexusRepository` task is generated from the publication name `mavenJava` and repository `nexus`. If the task does not exist, check the `maven-publish` plugin, publication name, repository name, and task list via `./gradlew tasks --all` or `.\gradlew.bat tasks --all`.
 
-Khi publish thành công, Gradle kết thúc task mà không báo lỗi upload. Điều này mới xác nhận client đã hoàn tất request publish; tiếp tục kiểm tra nội dung trên Nexus ở phần sau.
+When publishing succeeds, Gradle finishes the task without upload errors. This only confirms the client completed the publish request; proceed to inspect the contents in Nexus in the next section.
 
-Ngoài POM và các JAR, các phiên bản Gradle hiện đại có thể publish thêm file Gradle Module Metadata với phần mở rộng `.module`. Đây là metadata bổ sung để Gradle mô tả các variant của component; sự xuất hiện của file này không thay thế POM hoặc ba JAR cần kiểm tra trong bài.
+In addition to the POM and JARs, modern Gradle versions may publish a Gradle Module Metadata file with the `.module` extension. This is supplemental metadata Gradle uses to describe component variants; its presence does not replace the POM or the three JARs verified in this lab.
 
-## Phần 6. Xác minh publication trong Nexus
+## Part 6. Verify the Publication in Nexus
 
-Đăng nhập Nexus với tài khoản có quyền đọc, mở repository `maven-releases` và duyệt theo đường dẫn Maven:
+Sign in to Nexus with an account that has read access, open the `maven-releases` repository, and browse along the Maven path:
 
 ```text
 com/
@@ -306,17 +306,17 @@ com/
         sample-library-1.0.0-javadoc.jar
 ```
 
-Kiểm tra component và xác nhận đủ bốn file. Mở hoặc tải POM để đối chiếu tọa độ và metadata với `pom-default.xml` đã kiểm tra tại máy. Có thể tải từng JAR và dùng `jar tf` để xác nhận nội dung.
+Inspect the component and confirm all four files are present. Open or download the POM to compare coordinates and metadata against the `pom-default.xml` verified locally. You can download each JAR and use `jar tf` to confirm its contents.
 
-Nếu giao diện Search chưa hiển thị kết quả ngay, hãy kiểm tra trực tiếp đường dẫn trong Browse hoặc đợi tác vụ lập chỉ mục theo cấu hình Nexus. Không publish lặp lại cùng một release version chỉ để làm kết quả Search xuất hiện. Repository release thường tắt redeploy để bảo vệ tính bất biến của phiên bản đã phát hành.
+If the Search UI does not show results immediately, check the path directly in Browse or wait for the indexing task according to your Nexus configuration. Do not repeatedly publish the same release version just to make Search results appear. Release repositories usually disable redeploy to protect the immutability of published versions.
 
-## Phần 7. Kiểm tra khả năng sử dụng từ dự án khác
+## Part 7. Verify Consumption from Another Project
 
-Tạo một dự án Gradle riêng tên `sample-consumer`. Cấu hình repository và dependency trong `build.gradle` của dự án tiêu thụ:
+Create a separate Gradle project named `sample-consumer`. Configure the repository and dependency in the consumer project's `build.gradle`:
 
-Khởi tạo Gradle Wrapper cho dự án tiêu thụ bằng lệnh `gradle wrapper` nếu máy đã cài Gradle, hoặc sao chép các file wrapper (`gradlew`, `gradlew.bat` và `gradle/wrapper/`) từ dự án `sample-library`.
+Initialize the Gradle Wrapper for the consumer project by running `gradle wrapper` if Gradle is installed locally, or copy the wrapper files (`gradlew`, `gradlew.bat`, and `gradle/wrapper/`) from the `sample-library` project.
 
-Trong `settings.gradle` của dự án này, đặt tên:
+In `settings.gradle` for this project, set the name:
 
 ```groovy
 rootProject.name = 'sample-consumer'
@@ -348,7 +348,7 @@ application {
 }
 ```
 
-Tạo `src/main/java/com/example/app/App.java`:
+Create `src/main/java/com/example/app/App.java`:
 
 ```java
 package com.example.app;
@@ -362,78 +362,78 @@ public class App {
 }
 ```
 
-Cấp biến môi trường `ORG_GRADLE_PROJECT_nexusUrl`, `ORG_GRADLE_PROJECT_nexusUsername` và `ORG_GRADLE_PROJECT_nexusPassword` như phần publish, sau đó chạy:
+Supply the `ORG_GRADLE_PROJECT_nexusUrl`, `ORG_GRADLE_PROJECT_nexusUsername`, and `ORG_GRADLE_PROJECT_nexusPassword` environment variables as in the publish step, then run:
 
 ```bash
 ./gradlew run
 ```
 
-Hoặc trên Windows:
+Or on Windows:
 
 ```powershell
 .\gradlew.bat run
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Hello, Nexus!
 ```
 
-Lần chạy đầu tiên có thể tải artifact từ Nexus và lưu vào cache dependency của Gradle. Để xác minh lại khả năng tải từ repository, có thể dùng một Gradle user home/cache riêng cho lần chạy kiểm thử hoặc xóa đúng cache của dependency trong môi trường thực hành. Không xóa cache dùng chung trên máy phát triển hoặc runner production chỉ để làm bài kiểm tra.
+The first run downloads the artifact from Nexus and stores it in Gradle's dependency cache. To re-verify downloading from the repository, you can use a separate Gradle user home/cache for the test run or delete only that dependency's cache in the lab environment. Never wipe a shared cache on a developer machine or production runner just to run a test.
 
-## Phần 8. Thử nghiệm với snapshot
+## Part 8. Experiment with Snapshots
 
-Release `1.0.0` được publish vào repository có version policy `Release`. Khi phát triển phiên bản tiếp theo, có thể dùng version `1.1.0-SNAPSHOT` và một Maven hosted repository riêng có version policy `Snapshot`, ví dụ `maven-snapshots`.
+Release `1.0.0` was published to a repository with version policy `Release`. When developing the next version, you can use version `1.1.0-SNAPSHOT` and a separate Maven hosted repository with version policy `Snapshot`, such as `maven-snapshots`.
 
-Để thử nghiệm, đổi:
+To test this, change:
 
 ```groovy
 version = '1.1.0-SNAPSHOT'
 ```
 
-và cấp URL repository snapshot:
+and provide the snapshot repository URL:
 
 ```text
 https://nexus.example.com/repository/maven-snapshots/
 ```
 
-Có thể truyền URL này qua `ORG_GRADLE_PROJECT_nexusUrl` khi chạy publish. Đảm bảo repository đích được cấu hình version policy `Snapshot` và tài khoản có quyền deploy vào repository đó. Không publish snapshot vào repository release hoặc release vào repository snapshot. Giữ release version bất biến; khi cần phát hành sửa đổi, tăng version mới thay vì bật redeploy cho release đã phát hành.
+You can pass this URL via `ORG_GRADLE_PROJECT_nexusUrl` when running publish. Ensure the target repository is configured with version policy `Snapshot` and the account has deploy permissions on that repository. Do not publish snapshots to a release repository or releases to a snapshot repository. Keep release versions immutable; when you need to release changes, increment to a new version rather than enabling redeploy for published releases.
 
-## Phần 9. Xử lý lỗi trong bài thực hành
+## Part 9. Lab Troubleshooting
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | What to check |
 |---|---|
-| HTTP 401 Unauthorized | Xác nhận username/token, thời hạn token, realm xác thực và biến môi trường `ORG_GRADLE_PROJECT_nexusUsername`/`nexusPassword`. Kiểm tra Gradle có nhận đúng project properties hay không. |
-| HTTP 403 Forbidden | Kiểm tra role và privilege trên đúng repository, đặc biệt quyền thêm/cập nhật component; kiểm tra content selector hoặc chính sách truy cập có giới hạn đường dẫn không. |
-| HTTP 404 Not Found | Kiểm tra hostname, context path và URL `/repository/<repository-name>/`; xác nhận repository tồn tại và tên trong URL khớp với Nexus. |
-| Không publish được do version policy | Đối chiếu hậu tố `-SNAPSHOT` với version policy của repository đích. Release và snapshot cần đúng repository tương ứng. |
-| Không thể ghi đè artifact đã tồn tại | Kiểm tra deployment policy. Với release, tăng version mới để phát hành lại; chỉ thay đổi chính sách redeploy khi có phê duyệt vận hành rõ ràng. |
-| Thiếu `-sources.jar` hoặc `-javadoc.jar` | Xác nhận `withSourcesJar()`, `withJavadocJar()` và `from components.java`; kiểm tra các file trong `build/libs/` trước khi publish. |
-| Javadoc task thất bại | Đọc lỗi Javadoc, kiểm tra JDK/toolchain và tài liệu của API công khai; chạy riêng `./gradlew javadoc` để xác định lỗi sinh tài liệu. |
-| Publish báo thành công nhưng không tìm thấy component | Kiểm tra đúng hosted repository và tọa độ Maven; duyệt đường dẫn trong Browse, kiểm tra request log và thời điểm lập chỉ mục. |
-| HTTP 5xx hoặc timeout | Đối chiếu `request.log`, `nexus.log` và log reverse proxy; kiểm tra dung lượng blob store, trạng thái Nexus, kết nối mạng và giới hạn timeout của proxy. |
+| HTTP 401 Unauthorized | Verify username/token, token expiration, authentication realm, and `ORG_GRADLE_PROJECT_nexusUsername`/`nexusPassword` environment variables. Check whether Gradle is receiving the project properties properly. |
+| HTTP 403 Forbidden | Check roles and privileges on the exact repository, especially add/update component privileges; check whether a content selector or access policy restricts the path. |
+| HTTP 404 Not Found | Check hostname, context path, and `/repository/<repository-name>/` URL; confirm the repository exists and the name in the URL matches Nexus. |
+| Publish rejected due to version policy | Match the `-SNAPSHOT` suffix against the target repository's version policy. Releases and snapshots must go to their respective repositories. |
+| Cannot overwrite existing artifact | Check deployment policy. For releases, increment to a new version to republish; change redeploy policy only with explicit operational approval. |
+| Missing `-sources.jar` or `-javadoc.jar` | Confirm `withSourcesJar()`, `withJavadocJar()`, and `from components.java`; inspect files in `build/libs/` before publishing. |
+| Javadoc task fails | Read Javadoc error messages, check JDK/toolchain and public API documentation; run `./gradlew javadoc` separately to isolate documentation generation issues. |
+| Publish reports success but component not found | Verify the exact hosted repository and Maven coordinates; browse the path in Browse, check request logs, and check indexing timing. |
+| HTTP 5xx or timeout | Correlate `request.log`, `nexus.log`, and reverse proxy logs; check blob store capacity, Nexus health, network connectivity, and proxy timeout limits. |
 
-Khi cần điều tra, ghi lại thời điểm, node Nexus, task Gradle, tọa độ Maven và status code. Đối chiếu request với `request.log` và `nexus.log` trong cùng khoảng thời gian. Không bật log debug hoặc chia sẻ output chứa token, header Authorization hay dữ liệu nội bộ chưa được làm sạch.
+When investigating, record the timestamp, Nexus node, Gradle task, Maven coordinates, and status code. Correlate the request with `request.log` and `nexus.log` during the same time window. Do not enable debug logging or share output containing tokens, Authorization headers, or unsanitized internal data.
 
-## Bài nộp và tiêu chí hoàn thành
+## Deliverables and Completion Criteria
 
-Lưu lại các bằng chứng sau để bàn giao kết quả thực hành:
+Save the following evidence to hand over lab results:
 
-1. Cấu hình repository `maven-releases` trong Nexus: Maven2, Hosted, Release và deployment policy phù hợp.
-2. File `build.gradle`, `settings.gradle` và mã nguồn `Greeter.java` của dự án thư viện.
-3. Kết quả `clean build` cùng danh sách ba JAR đã tạo.
-4. POM được sinh tại `build/publications/mavenJava/pom-default.xml` với tọa độ và metadata chính xác.
-5. Kết quả task publish thành công và ảnh chụp hoặc đường dẫn component trong Nexus có đủ POM, JAR chính, sources JAR và Javadoc JAR.
-6. Kết quả chạy dự án `sample-consumer` và thông báo `Hello, Nexus!`.
+1. Configuration of `maven-releases` in Nexus: Maven2, Hosted, Release, and appropriate deployment policy.
+2. `build.gradle`, `settings.gradle`, and `Greeter.java` source code of the library project.
+3. `clean build` output along with the list of three generated JARs.
+4. Generated POM at `build/publications/mavenJava/pom-default.xml` with accurate coordinates and metadata.
+5. Output of the successful publish task and a screenshot or path of the component in Nexus showing the POM, main JAR, sources JAR, and Javadoc JAR.
+6. Execution output of the `sample-consumer` project showing `Hello, Nexus!`.
 
-Đánh dấu hoàn thành khi tất cả tiêu chí sau đạt:
+Mark complete when all of the following criteria are met:
 
-- [ ] Publication dùng đúng tọa độ `com.example:sample-library:1.0.0`.
-- [ ] POM có groupId, artifactId, version và metadata mong muốn.
-- [ ] Có đủ JAR chính, `-sources.jar` và `-javadoc.jar` tại máy.
-- [ ] Bốn file publication đã xuất hiện trong đúng Maven hosted repository trên Nexus.
-- [ ] Dự án tiêu thụ tải được dependency từ Nexus và chạy thành công.
-- [ ] Thông tin xác thực không nằm trong mã nguồn, file build được commit hoặc log bàn giao.
+- [ ] Publication uses the exact coordinates `com.example:sample-library:1.0.0`.
+- [ ] POM contains the expected groupId, artifactId, version, and metadata.
+- [ ] Main JAR, `-sources.jar`, and `-javadoc.jar` are all generated locally.
+- [ ] All four publication files appear in the correct Maven hosted repository on Nexus.
+- [ ] The consumer project downloads the dependency from Nexus and runs successfully.
+- [ ] Credentials are absent from source code, committed build files, and handover logs.
 
-Qua bài thực hành, bạn đã cấu hình Gradle để đóng gói và phát hành một thư viện Java có đủ metadata, mã nguồn và tài liệu API. Quy trình này giúp nhóm phát triển tạo artifact nhất quán để Nexus lưu trữ và phân phối cho các dự án downstream trong chuỗi build và phát hành.
+Through this lab, you configured Gradle to package and publish a Java library complete with metadata, source code, and API documentation. This workflow enables development teams to produce consistent artifacts for Nexus to store and distribute to downstream projects in the build and release pipeline.

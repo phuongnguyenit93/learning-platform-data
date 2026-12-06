@@ -1,54 +1,54 @@
-# Phân biệt lỗi 4xx dự kiến với lỗi ảnh hưởng chất lượng dịch vụ
+# Distinguishing Expected 4xx Errors from Service-Quality-Impacting Failures
 
-## 1. Vì sao “tỷ lệ lỗi HTTP” có thể khiến đội vận hành hiểu sai?
+## 1. Why Can "HTTP Error Rate" Mislead Operations Teams?
 
-Một REST API nhận ba loại request:
+A REST API receives three kinds of requests:
 
-1. Khách hàng gọi `GET /api/orders/not-exist` với một ID không tồn tại. API xác thực thành công, truy vấn đúng và trả **404 Not Found** theo hợp đồng.
-2. Người dùng gửi `PATCH /api/orders/101` với ETag cũ, trong lúc đơn đã bị cập nhật bởi request khác. API chặn ghi đè và trả **412 Precondition Failed** đúng quy tắc concurrency.
-3. Nhiều người dùng đang có phiên hợp lệ gọi `GET /api/orders`, nhưng database connection pool cạn; API trả **503 Service Unavailable** hoặc timeout.
+1. A client calls `GET /api/orders/not-exist` with a nonexistent ID. The API authenticates the caller, queries properly, and returns **404 Not Found** per contract.
+2. A user sends `PATCH /api/orders/101` with a stale ETag after another request updated the order. The API blocks the overwrite and returns **412 Precondition Failed** per concurrency rules.
+3. Many users with valid sessions call `GET /api/orders`, yet the database connection pool is exhausted; the API returns **503 Service Unavailable** or times out.
 
-Nếu dashboard chỉ tô đỏ toàn bộ response từ **400 trở lên**, nhóm vận hành có thể bị đánh thức vì những lần 404/412 hoàn toàn hợp lệ. Nhưng nếu hệ thống gạt **mọi 4xx** khỏi chỉ số chất lượng, sẽ bỏ qua sự cố thực tế: một deploy sai scope khiến tất cả người dùng nhận 403, một cấu hình quota nhầm khiến 429 tăng đột biến, hoặc một router mới trả 404 cho endpoint vốn hoạt động hôm qua.
+If dashboards turn red for every response from **400 upward**, on-call engineers get paged for completely legitimate 404s and 412s. Yet if the system excludes **all 4xx** from quality metrics, real outages slip by: a misconfigured scope deploy rejects all users with 403, a broken quota setting spikes 429s, or a new router returns 404 for an endpoint that worked yesterday.
 
-**HTTP status mô tả kết quả của một request. Chất lượng dịch vụ phải được đánh giá bằng việc hệ thống có thực hiện đúng hợp đồng đối với lưu lượng hợp lệ và trải nghiệm người dùng hay không.** Hai lớp thông tin này liên quan chặt chẽ nhưng không trùng khít.
+**An HTTP status describes the outcome of a single request. Service quality must be judged by whether the system fulfills its contract for valid traffic and user experience.** These two layers relate closely but do not coincide.
 
-Trong module **INTEGRATION_API_REST**, người học đã thiết kế resource/URI, phương thức HTTP, hợp đồng lỗi, phân trang, cache, idempotency, OpenAPI, authentication và authorization. Bài này biến chính những hợp đồng đó thành **tín hiệu quan sát** để phân biệt yêu cầu bị từ chối đúng đắn với lỗi ảnh hưởng availability, latency, correctness và tiến trình nghiệp vụ.
+Within the **INTEGRATION_API_REST** module, you have designed resources/URIs, HTTP methods, error contracts, pagination, caching, idempotency, OpenAPI, authentication, and authorization. This lesson turns those contracts into **observability signals** to separate valid rejections from failures harming availability, latency, correctness, and business progress.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you can:
 
-- Phân loại 400/401/403/404/409/412/422/429, 5xx và timeout dựa trên **nguồn gốc, tính dự kiến và tác động**, thay vì chỉ dựa vào chữ số đầu.
-- Thiết kế taxonomy mã lỗi ổn định với `application/problem+json`, logging có cấu trúc và correlation ID.
-- Xác định **SLI/SLO/error budget** với tập request đủ điều kiện, tiêu chí “good event” rõ ràng và chỉ số chất lượng nghiệp vụ.
-- Triển khai quan sát HTTP trong Java/Spring Boot bằng Actuator, Micrometer, tracing và metric nghiệp vụ có cardinality kiểm soát.
-- Xây dashboard, cảnh báo, runbook và kiểm thử phát hiện 4xx do hồi quy hoặc 5xx bị che trong phản hồi 2xx.
-- Bảo vệ token, thông tin cá nhân và tenant khi thu thập dữ liệu quan sát.
+- Classify 400/401/403/404/409/412/422/429, 5xx, and timeouts by **origin, expectedness, and impact** rather than by leading digit alone.
+- Design a stable error-code taxonomy with `application/problem+json`, structured logging, and correlation IDs.
+- Define **SLIs/SLOs/error budgets** with explicit eligible populations, clear "good event" rules, and business-quality metrics.
+- Implement HTTP observability in Java/Spring Boot using Actuator, Micrometer, tracing, and cardinality-bounded business metrics.
+- Build dashboards, alerts, runbooks, and tests that catch 4xx regressions as well as 5xx failures masked inside 2xx responses.
+- Protect tokens, personal data, and tenant boundaries across telemetry collection.
 
-## 2. HTTP 4xx thường là từ chối đúng, nhưng không phải lúc nào cũng vô hại
+## 2. HTTP 4xx Are Usually Valid Rejections, Yet Not Always Harmless
 
-### 2.1. Ma trận phân loại ban đầu
+### 2.1. Initial Classification Matrix
 
-| HTTP | Tình huống 4xx **dự kiến** | Khi nào có thể là sự cố chất lượng |
+| HTTP | **Expected** 4xx Scenario | When It May Indicate a Quality Incident |
 |---|---|---|
-| **400 Bad Request** | JSON sai cú pháp, tham số thiếu, định dạng không hợp lệ | SDK vừa phát hành tạo payload sai cho phần lớn người dùng; API đổi schema không tương thích |
-| **401 Unauthorized** | Thiếu access token, token hết hạn hoặc sai chữ ký/audience | Cấu hình JWKS/issuer sai sau deploy khiến mọi token hợp lệ bị từ chối; backend định danh bị lỗi được ánh xạ nhầm thành 401 |
-| **403 Forbidden** | Principal hợp lệ nhưng thiếu scope hoặc quyền đối tượng | Chính sách phân quyền mới vô tình cấm mọi chủ sở hữu hợp lệ; role/tenant mapping sai |
-| **404 Not Found** | Resource thật sự không tồn tại hoặc được che giấu vì BOLA | Router/proxy đổi prefix khiến endpoint hợp lệ đồng loạt trả 404; dữ liệu bị mất hoặc ánh xạ tenant sai |
-| **405 Method Not Allowed** | Client gọi phương thức không được API hỗ trợ | Bản phát hành thay route/method trái OpenAPI contract |
-| **408 Request Timeout** | Server không nhận đủ request từ client đúng hạn | Lỗi kết nối, áp lực mạng hoặc hành vi proxy gây timeout hàng loạt |
-| **409 Conflict** | Cùng `Idempotency-Key` nhưng payload khác; trạng thái đơn không cho thao tác | Race trong DB/service khiến request hợp lệ bị conflict hàng loạt |
-| **412 Precondition Failed** | `If-Match`/ETag cũ khi cập nhật đồng thời | Client/edge giữ ETag sai hoặc triển khai ETag thay đổi bất thường |
-| **413 Content Too Large** | Upload vượt kích thước đã công bố | Gateway hạ ngưỡng đột ngột khiến upload hợp lệ bị chặn |
-| **422 Unprocessable Content** | JSON hợp lệ nhưng không đạt semantic validation theo contract | Luật validation triển khai sai, chặn dữ liệu nghiệp vụ hợp lệ |
-| **429 Too Many Requests** | Một API key/tenant vượt quota đã công bố | Quota key bị gộp sai, limiter lỗi hoặc ngưỡng bị giảm khiến người dùng hợp lệ bị 429 |
-| **499 (không chuẩn HTTP)** | Một số proxy như NGINX dùng để ghi nhận client đóng kết nối | Người dùng hủy do server chậm; phải điều tra latency và timeout trước khi xem là “lỗi của client” |
+| **400 Bad Request** | Malformed JSON, missing params, invalid format | A newly shipped SDK generates invalid payloads for most users; an API changed schema breakingly |
+| **401 Unauthorized** | Missing access token, expired token, wrong signature/audience | Broken JWKS/issuer config after deploy rejects all valid tokens; identity backend outages wrongly map to 401 |
+| **403 Forbidden** | Valid principal lacking required scope or object permission | New authorization policy accidentally locks out legitimate owners; broken role/tenant mapping |
+| **404 Not Found** | Resource genuinely absent or hidden to prevent BOLA | Router/proxy prefix change breaks valid endpoints with 404; lost data or wrong tenant mapping |
+| **405 Method Not Allowed** | Client calls an unsupported HTTP method | Release altered routes/methods in violation of the OpenAPI contract |
+| **408 Request Timeout** | Server did not receive the full request from the client in time | Connection faults, network pressure, or proxy behavior causing widespread timeouts |
+| **409 Conflict** | Same `Idempotency-Key` with different payload; order state forbids transition | DB/service race causing legitimate requests to conflict en masse |
+| **412 Precondition Failed** | Stale `If-Match`/ETag during concurrent update | Client/edge caching wrong ETags or abnormal ETag generation changes |
+| **413 Content Too Large** | Upload exceeds documented size limit | Gateway abruptly lowered limits, blocking valid uploads |
+| **422 Unprocessable Content** | Valid JSON failing semantic contract validation | Broken validation rules rejecting valid business data |
+| **429 Too Many Requests** | API key/tenant exceeded documented quota | Mis-scoped quota bucket, broken limiter, or lowered limit blocking legitimate users with 429 |
+| **499 (non-standard HTTP)** | Used by some proxies like NGINX when the client closes the connection | Users cancel because the server is slow; investigate latency and timeouts before blaming "the client" |
 
-Bảng là **điểm khởi đầu để đặt câu hỏi**, không phải quy tắc phân loại tự động bất biến. Một 404 do URI sai của bot có thể không ảnh hưởng sản phẩm; cùng 404 trên endpoint checkout sau deploy có thể là outage. 401 hoặc 403 có thể là kiểm soát bảo mật đã hoạt động đúng; nhưng tăng đột biến trên lưu lượng chính đáng vẫn có thể là sự cố.
+This table is a **starting point for asking questions**, not a rigid automatic classifier. A 404 from a bot probing bogus URIs has no product impact; the same 404 on checkout after a deploy is an outage. A 401 or 403 may show security controls working properly, yet a sudden spike on legitimate traffic remains an incident.
 
-### 2.2. Không gộp 429 với 503
+### 2.2. Do Not Conflate 429 with 503
 
-**429 Too Many Requests** thường nói rằng một caller/khóa quota đã vượt chính sách sử dụng. Server có thể vẫn phục vụ tốt các consumer khác. **503 Service Unavailable** nói rằng service tạm không thể xử lý do overload hoặc maintenance; kể cả caller chưa vượt quota vẫn bị ảnh hưởng.
+**429 Too Many Requests** usually signals that one caller or quota key exceeded its usage policy—the server can still serve other consumers normally. **503 Service Unavailable** signals that the service temporarily cannot process requests due to overload or maintenance, affecting callers even below quota.
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -77,80 +77,80 @@ Cache-Control: no-store
 }
 ~~~
 
-Cả hai **có thể** có `Retry-After`, nhưng không nên tự bịa thời gian khôi phục cho 503 chưa biết khi nào phục hồi. Không dùng 429 để che việc Redis quota store hỏng nếu không có bằng chứng caller vượt quota. Đối với 429 đúng hợp đồng, client cần throttle theo quota key; đối với 503, client cần backoff+jitter, retry budget và có thể degrade/failover khi an toàn.
+Both **may** carry `Retry-After`, though you should never fabricate a recovery time on a 503 when recovery is unknown. Never mask a broken Redis quota store with 429 without evidence the caller exceeded quota. For contract-valid 429s, clients should throttle per quota key; for 503s, clients need backoff+jitter, retry budgets, and safe degradation/failover.
 
-Một 429 tăng cao **không tự động** là SLO violation: chiến dịch tải kiểm thử vượt quota có thể hoạt động đúng. Nhưng một 429 phát cho các request nằm dưới giới hạn đã công bố là sự cố trải nghiệm dù status vẫn thuộc nhóm 4xx. Metric 429 và điều tra theo policy/consumer cohort cần được giữ độc lập với 503.
+A rise in 429s is **not automatically** an SLO violation: load tests intentionally exceeding quotas should trigger 429s. However, issuing 429s to requests below published limits is an experience incident despite carrying a 4xx status. Keep 429 metrics and policy/cohort diagnostics independent from 503.
 
-### 2.3. 5xx thường là tín hiệu server, nhưng cũng cần bối cảnh
+### 2.3. 5xx Usually Signals Server Faults, Yet Still Needs Context
 
-| HTTP / tín hiệu | Ý nghĩa chính | Ví dụ ảnh hưởng chất lượng |
+| HTTP / Signal | Primary Meaning | Quality Impact Examples |
 |---|---|---|
-| **500 Internal Server Error** | Lỗi ngoài dự kiến ở ứng dụng | Null pointer, transaction lỗi, bug mapping |
-| **502 Bad Gateway** | Gateway nhận response không hợp lệ từ upstream | Kết nối upstream bị đóng, protocol sai |
-| **503 Service Unavailable** | Service tạm không đáp ứng | DB pool cạn, overload, maintenance không có capacity thay thế |
-| **504 Gateway Timeout** | Gateway không nhận phản hồi kịp thời | Downstream quá chậm, timeout budget sai |
-| **Lỗi transport không có status** | Không nhận được HTTP response | TCP reset, TLS handshake fail, network timeout |
-| **2xx nhưng kết quả sai** | HTTP báo thành công nhưng contract nghiệp vụ bị vi phạm | Trả nhầm tenant, 200 chứa dữ liệu cũ, 202 nhưng job không bao giờ xong |
+| **500 Internal Server Error** | Unexpected application failure | Null pointer, failed transaction, mapping bug |
+| **502 Bad Gateway** | Gateway received an invalid upstream response | Upstream closed connection, protocol mismatch |
+| **503 Service Unavailable** | Service temporarily unable to respond | Exhausted DB pool, overload, maintenance lacking fallback capacity |
+| **504 Gateway Timeout** | Gateway did not receive a timely response | Slow downstream, mismatched timeout budgets |
+| **Statusless transport error** | No HTTP response received | TCP reset, TLS handshake failure, network timeout |
+| **2xx with wrong result** | HTTP reports success while violating the business contract | Wrong tenant data, stale 200 payload, 202 job that never finishes |
 
-Đừng xem mọi 5xx là cùng một nguyên nhân hoặc đếm 502 ở CDN cùng một lần 500 ở service như **hai request độc lập** trong cùng SLI. Phải biết tầng nào quan sát request và denominator đến từ đâu. Một số lỗi HTTP không tới ứng dụng (gateway từ chối trước hoặc mạng thất bại), nên chỉ dùng metric `http.server.requests` từ Spring sẽ bỏ sót sự cố người dùng thực sự gặp.
+Never treat all 5xx codes as the same root cause, and never count a CDN 502 alongside a service 500 for the same call as **two independent requests** in one SLI. Know which layer observes each request and where the denominator comes from. Because some failures never reach the app (gateway rejections or network drops), relying solely on Spring's `http.server.requests` hides real user impact.
 
-## 3. Bốn chiều để phân loại sự kiện lỗi
+## 3. Four Dimensions for Classifying Failure Events
 
-Nên phân tách bốn chiều, thay vì lưu mỗi `status=404`:
+Separate four dimensions instead of recording only `status=404`:
 
-| Chiều | Câu hỏi | Giá trị gợi ý |
+| Dimension | Question | Suggested Values |
 |---|---|---|
-| **HTTP outcome** | API trả gì? | `2xx`, `4xx`, `5xx`, `transport_error` |
-| **Nguyên nhân** | Quy tắc hoặc component nào tạo kết quả? | `VALIDATION`, `AUTHENTICATION`, `POLICY_DENY`, `CLIENT_QUOTA`, `DEPENDENCY`, `OVERLOAD`, `BUG` |
-| **Kỳ vọng theo hợp đồng** | Với request này, từ chối có phải hành vi đúng? | `EXPECTED_REJECTION`, `UNEXPECTED`, `UNKNOWN` |
-| **Tác động chất lượng** | Người dùng hợp lệ có bị mất chức năng, sai kết quả hoặc quá chậm? | `GOOD`, `IMPACTING`, `NEEDS_REVIEW` |
+| **HTTP outcome** | What did the API return? | `2xx`, `4xx`, `5xx`, `transport_error` |
+| **Cause** | Which rule or component produced the outcome? | `VALIDATION`, `AUTHENTICATION`, `POLICY_DENY`, `CLIENT_QUOTA`, `DEPENDENCY`, `OVERLOAD`, `BUG` |
+| **Contract expectation** | For this request, was rejection right? | `EXPECTED_REJECTION`, `UNEXPECTED`, `UNKNOWN` |
+| **Quality impact** | Did valid users suffer lost functionality, wrong data, or excessive latency? | `GOOD`, `IMPACTING`, `NEEDS_REVIEW` |
 
-**Expected rejection** là phản hồi API bảo vệ đúng hợp đồng: dữ liệu sai, quyền thiếu, resource không tồn tại, ETag không khớp. Nó không nhất thiết là “thành công nghiệp vụ” từ phía người dùng, nhưng **không phải lỗi availability của server** nếu API đã đáp ứng đúng và đúng hạn.
+An **Expected rejection** protects the contract: bad input, insufficient permissions, missing resource, or stale ETag. It may not be "commercial success" for the caller, yet it is **not a server availability failure** when answered accurately and on time.
 
-**Impacting failure** là khi người dùng gửi request hợp lệ mà service không thực hiện được cam kết: 5xx, timeout, 4xx do cấu hình sai, dữ liệu không đúng tenant, hoặc 202 đã nhận công việc nhưng xử lý bị treo. **NEEDS_REVIEW** dành cho trường hợp chưa đủ thông tin; không mặc nhiên gán mọi code 4xx là expected.
+An **Impacting failure** occurs when valid user requests do not receive the promised service: 5xx, timeouts, misconfigured 4xx, cross-tenant leaks, or 202 jobs stuck indefinitely. **`NEEDS_REVIEW`** covers ambiguous cases—never label all 4xx codes expected by default.
 
-### 3.1. Các trường hợp đối chiếu
+### 3.1. Comparison Cases
 
-| Request | Phản hồi | Kết luận quan sát |
+| Request | Response | Observability Conclusion |
 |---|---|---|
-| `GET /orders/123`, ID không tồn tại | 404 | Expected rejection nếu contract che giấu/không tồn tại |
-| `GET /orders/123`, order có tồn tại và chủ sở hữu có quyền, nhưng route bị sai sau deploy | 404 | Impacting failure vì hợp đồng bị vi phạm |
-| `POST /orders` thiếu `cartId` bắt buộc | 400 | Expected rejection |
-| `POST /orders` từ phiên hợp lệ, SDK mới bỏ nhầm `cartId` | 400 | API validation đúng, nhưng **chất lượng sản phẩm/tích hợp** bị ảnh hưởng; phải cảnh báo spike |
-| `PATCH /orders/123` với ETag cũ | 412 | Expected concurrency rejection |
-| `GET /orders` nhận 401 khi user thật sự hết hạn token | 401 | Expected authentication rejection |
-| `GET /orders` nhận 401 vì JWKS cache sai sau key rotation | 401 | Impacting failure / auth incident |
-| Tenant A vượt quota 100 req/min đã công bố | 429 | Expected quota enforcement |
-| Mọi tenant đột ngột nhận 429 vì khóa quota bị gộp | 429 | Impacting failure |
-| Gateway timeout trong lúc provider đã xử lý POST | 504 hoặc transport timeout | Impacting; kết quả nghiệp vụ có thể UNKNOWN, phải đối soát |
-| API trả 200 với danh sách thuộc tenant khác | 200 | **Sự cố bảo mật/correctness nghiêm trọng**, không được coi là GOOD |
+| `GET /orders/123`, nonexistent ID | 404 | Expected rejection if contract hides/denotes absence |
+| `GET /orders/123`, order exists and owner is authorized, yet deploy broke routing | 404 | Impacting failure because contract was violated |
+| `POST /orders` missing required `cartId` | 400 | Expected rejection |
+| `POST /orders` from valid session, new SDK omitted `cartId` | 400 | API validation worked, yet **product/integration quality** is impaired; alert on spike |
+| `PATCH /orders/123` with stale ETag | 412 | Expected concurrency rejection |
+| `GET /orders` gets 401 when user's token genuinely expired | 401 | Expected authentication rejection |
+| `GET /orders` gets 401 due to stale JWKS cache after key rotation | 401 | Impacting failure / auth incident |
+| Tenant A exceeds published 100 req/min quota | 429 | Expected quota enforcement |
+| All tenants suddenly get 429 because quota bucket key was shared | 429 | Impacting failure |
+| Gateway times out while provider already processed POST | 504 or transport timeout | Impacting; business outcome may be UNKNOWN and require reconciliation |
+| API returns 200 with another tenant's list | 200 | **Severe security/correctness incident**, never counted as GOOD |
 
-Không yêu cầu service phải suy đoán “ý định thật” của user từ mỗi request. Hãy định nghĩa **rule theo route + phương thức + error code + policy outcome**, rồi dùng tín hiệu về release, tỷ lệ người dùng chịu ảnh hưởng và hành vi client để phát hiện hồi quy. Phân loại động để điều tra không nên âm thầm thay đổi định nghĩa SLI đã cam kết sau sự cố.
+Do not force the service to guess each user's "true intent" per request. Define **deterministic rules by route + method + error code + policy outcome**, then monitor releases, affected user ratios, and client cohorts to spot regressions. Investigative reclassification must never quietly rewrite committed SLI definitions after an incident.
 
-### 3.2. Phân biệt nguồn phát lỗi
+### 3.2. Distinguishing Error Origin
 
-Một request có thể đi qua:
+A request can traverse:
 
 ~~~mermaid
 flowchart LR
-    B[Browser hoặc Java client] --> C[CDN/WAF]
+    B[Browser or Java client] --> C[CDN/WAF]
     C --> G[API Gateway]
     G --> S[Spring REST API]
     S --> D[(PostgreSQL)]
     S --> P[Payment/Inventory API]
 
-    C -. 4xx / 5xx .-> O[Quan sát tại edge]
+    C -. 4xx / 5xx .-> O[Edge observation]
     G -. 401 / 429 / 502 / 504 .-> O
-    S -. 4xx / 5xx / 2xx .-> M[Quan sát ứng dụng]
+    S -. 4xx / 5xx / 2xx .-> M[App observation]
     D -. timeout / error .-> M
     P -. timeout / 5xx .-> M
 ~~~
 
-Nếu gateway trả 504 vì Orders API không phản hồi, Spring có thể chưa ghi được request hoàn chỉnh hoặc trả 200 **sau khi** gateway đã timeout. Khi xem chất lượng cho người dùng, cần metric tại edge/gateway hoặc synthetic client. Khi tìm nguyên nhân, dùng telemetry theo hop với trace/correlation ID; tránh cộng tất cả metric ở các tầng rồi tuyên bố có nhiều request lỗi hơn thực tế.
+When the gateway returns 504 because Orders API was unresponsive, Spring may not record a finished request or may log 200 **after** the gateway already timed out. User-facing quality needs edge/gateway metrics or synthetic clients. Root-cause analysis uses per-hop telemetry correlated by trace/correlation ID—avoid summing metrics across every hop and claiming more failed requests than occurred.
 
-## 4. Thiết kế mã lỗi ứng dụng ổn định
+## 4. Designing Stable Application Error Codes
 
-HTTP status giúp client hiểu lớp hành vi; **mã lỗi máy đọc được** giúp biết rule cụ thể mà không phải parse câu chữ. Có thể dùng `application/problem+json` theo RFC 9457:
+HTTP statuses tell clients the behavioral class; **machine-readable error codes** identify the exact rule without parsing prose. Use `application/problem+json` per RFC 9457:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -162,31 +162,31 @@ X-Request-Id: req-7b21
   "type": "https://api.example.test/problems/order-version-conflict",
   "title": "Conflict",
   "status": 409,
-  "detail": "Đơn hàng đã được cập nhật; vui lòng tải lại trước khi sửa.",
+  "detail": "The order was updated; please reload before modifying.",
   "code": "ORDER_VERSION_CONFLICT",
   "requestId": "req-7b21"
 }
 ~~~
 
-`code` và `requestId` là extension do API định nghĩa, không phải thành phần bắt buộc của RFC. `status` trong body phải nhất quán với HTTP status. `detail` có thể được dịch cho người dùng; **không sử dụng câu `detail` làm khóa phân loại metric**. `type` nên ổn định và có tài liệu hành vi. Ví dụ bộ code:
+`code` and `requestId` are API-defined extensions, not mandatory RFC fields. `status` in the body must match the HTTP status. `detail` may be localized for users; **never group metrics by the `detail` string**. `type` should stay stable and document expected handling. Example code catalog:
 
-| Code | HTTP | Nhóm | Hành vi client |
+| Code | HTTP | Group | Client Behavior |
 |---|---|---|---|
-| `INVALID_REQUEST` | 400 | Validation dự kiến | Sửa request |
-| `TOKEN_INVALID` | 401 | Authentication | Lấy/refresh token có kiểm soát |
-| `FORBIDDEN` | 403 | Policy denial | Không retry nguyên trạng |
-| `ORDER_NOT_FOUND` | 404 | Resource access | Dừng hoặc kiểm lại ID |
-| `ORDER_VERSION_CONFLICT` | 412 | Concurrency | GET lại representation/ETag, yêu cầu xác nhận nếu cần |
-| `IDEMPOTENCY_KEY_CONFLICT` | 409 | Command conflict | Không đổi payload rồi retry cùng key |
-| `CLIENT_RATE_LIMITED` | 429 | Quota | Đợi `Retry-After`, throttle |
-| `DEPENDENCY_UNAVAILABLE` | 503 | Service health | Retry an toàn với backoff, theo deadline |
-| `INTERNAL_ERROR` | 500 | Không xác định | Báo support kèm request ID, không lộ stack trace |
+| `INVALID_REQUEST` | 400 | Expected validation | Fix request |
+| `TOKEN_INVALID` | 401 | Authentication | Acquire/refresh token safely |
+| `FORBIDDEN` | 403 | Policy denial | Do not retry unchanged |
+| `ORDER_NOT_FOUND` | 404 | Resource access | Stop or re-check ID |
+| `ORDER_VERSION_CONFLICT` | 412 | Concurrency | Re-GET representation/ETag; confirm if needed |
+| `IDEMPOTENCY_KEY_CONFLICT` | 409 | Command conflict | Do not alter payload and reuse key |
+| `CLIENT_RATE_LIMITED` | 429 | Quota | Wait `Retry-After` and throttle |
+| `DEPENDENCY_UNAVAILABLE` | 503 | Service health | Retry safely with backoff within deadline |
+| `INTERNAL_ERROR` | 500 | Unclassified | Report to support with request ID; never expose stack trace |
 
-**Không ánh xạ bừa tất cả `DataIntegrityViolationException` thành 409.** Chỉ map conflict khi biết đúng constraint nghiệp vụ (ví dụ unique idempotency key) và xử lý transaction boundary an toàn. FK hỏng do bug hoặc schema mismatch là lỗi server cần điều tra. Tương tự, không bắt mọi `RuntimeException` rồi trả 400 để giữ dashboard “xanh”.
+**Never blindly map every `DataIntegrityViolationException` to 409.** Map conflicts only for known business constraints (such as unique idempotency keys) with clean transaction boundaries. Broken foreign keys from bugs or schema drift are server bugs to investigate. Likewise, never catch all `RuntimeException`s and return 400 just to keep dashboards "green."
 
-### 4.1. Bảng phân loại lỗi để dùng chung
+### 4.1. Shared Error Classification Table
 
-Có thể định nghĩa một bảng cấu hình/enum được review cùng OpenAPI:
+Maintain a config/enum table reviewed alongside OpenAPI:
 
 ~~~text
 status | app_code                  | class                  | owner
@@ -200,95 +200,95 @@ status | app_code                  | class                  | owner
 500    | INTERNAL_ERROR            | IMPACTING              | application
 503    | DEPENDENCY_UNAVAILABLE    | IMPACTING              | infrastructure
 
-* 429 được xem là expected khi chính sách quota thực thi đúng.
-  Phát hiện quota cấu hình sai cần tín hiệu và cảnh báo riêng.
+* 429 is treated as expected when quota policy is enforced properly.
+  Misconfigured quotas require dedicated signals and alerts.
 ~~~
 
-Bảng thể hiện **mặc định cho từng error code**, không thay thế giám sát hồi quy. Mọi 4xx chưa được tài liệu hóa/không biết nguồn phải vào `NEEDS_REVIEW` hoặc nhóm phân tích riêng, không cho phép “unknown 4xx = good” vô điều kiện. Khi đổi error code hoặc policy, cập nhật hợp đồng, dashboard và test cùng nhau.
+This table sets **defaults per error code**, not a substitute for regression monitoring. Any undocumented or unknown-origin 4xx must route to `NEEDS_REVIEW` or a separate analysis group—never assume "unknown 4xx = good." Whenever codes or policies change, update contracts, dashboards, and tests together.
 
-## 5. SLI, SLO và error budget: chọn “good event” trước khi tính tỷ lệ
+## 5. SLIs, SLOs, and Error Budgets: Define "Good Events" Before Dividing
 
-**SLI (Service Level Indicator)** là phép đo trải nghiệm/chất lượng thực tế. **SLO (Service Level Objective)** là mục tiêu cho SLI trong một khoảng thời gian. **Error budget** là mức độ không đáp ứng được phép trước khi vượt mục tiêu. Không nên bắt đầu bằng biểu đồ “tổng 4xx + 5xx” rồi gọi đó là availability SLI.
+An **SLI (Service Level Indicator)** measures real user-facing quality. An **SLO (Service Level Objective)** sets a target over a time window. An **Error budget** is the permissible shortfall before missing the objective. Never start with a "total 4xx + 5xx" chart and call it an availability SLI.
 
-### 5.1. Availability SLI theo hợp đồng
+### 5.1. Contract-Based Availability SLI
 
-Một định nghĩa khả thi cho REST API:
+One workable definition for a REST API:
 
 \[
 \text{Availability SLI} =
-\frac{\text{Số request đủ điều kiện được xử lý đúng hợp đồng}}
-{\text{Tổng request đủ điều kiện}}.
+\frac{\text{Eligible requests handled per contract}}
+{\text{Total eligible requests}}.
 \]
 
-Định nghĩa *request đủ điều kiện* phải được viết **trước sự cố** và dựa trên route/client/loại traffic đã công bố. Ví dụ: các request sản phẩm tới `/api/orders/**` tại public gateway; loại health probes nội bộ, load tests đã nhận diện, bot không nằm trong hợp đồng và các request do hệ thống giám sát tạo ra. Không được loại mọi 5xx hoặc mọi request chậm khỏi mẫu số, vì như vậy làm đẹp SLI giả tạo.
+Define *eligible requests* **before an incident**, grounded in documented routes, clients, and traffic classes—for example, production calls to `/api/orders/**` at the public gateway, excluding internal health probes, tagged load tests, out-of-contract bots, and synthetic monitoring probes. Never exclude 5xx or slow requests from the denominator just to inflate the SLI artificially.
 
-Định nghĩa “xử lý đúng hợp đồng” có thể gồm:
+"Handled per contract" can include:
 
-- **2xx/3xx thích hợp** với dữ liệu đúng, latency trong phạm vi và quyền tài nguyên được đảm bảo.
-- **4xx dự kiến** do request không hợp lệ, không có quyền, ETag cũ hoặc vượt quota **đúng chính sách**, khi API phản hồi đúng và trong thời gian cam kết.
-- **Không gồm** 5xx, lỗi transport/timeout ở biên người dùng, phản hồi bất ngờ, 4xx do hồi quy và 2xx sai dữ liệu.
+- **Appropriate 2xx/3xx** with accurate data, within latency bounds, and enforcing resource authorization.
+- **Expected 4xx** for invalid input, missing permissions, stale ETags, or **legitimate quota** enforcement, provided the API responds accurately and on time.
+- **Excluding** 5xx, client-edge transport/timeout errors, unexpected responses, regression-induced 4xx, and wrong-data 2xx.
 
-Không phải mọi SLI đều cần tính expected 4xx vào good events. Một SLI khác chỉ đánh giá **request hợp lệ đã qua admission/authentication** có thể đặt tập đủ điều kiện hẹp hơn. Điều quan trọng là định nghĩa minh bạch, nhất quán và không thay tiêu chí theo hướng thuận lợi sau khi có sự cố.
+Not every SLI must count expected 4xx as good events. A narrower SLI evaluating only **valid requests passing admission and auth** uses a smaller eligible set. What matters is transparent, consistent rules that never shift opportunistically after an outage.
 
-### 5.2. Ví dụ số học
+### 5.2. Numerical Example
 
-Giả sử có **10.000 request sản phẩm đủ điều kiện** trong một cửa sổ quan sát, được phân loại theo chính sách đã công bố:
+Suppose **10,000 eligible production requests** arrive in one window and are classified under published policy:
 
-| Nhóm | Số request | Được tính tốt cho availability? |
+| Group | Requests | Counted Good for Availability? |
 |---|---:|---|
-| 2xx đúng hợp đồng và đúng hạn | 9.100 | Có |
-| 4xx dự kiến, trả đúng rule và đúng hạn | 700 | Có |
-| 5xx và transport timeout | 150 | Không |
-| 4xx do lỗi route/quota/security policy | 50 | Không |
-| **Tổng** | **10.000** | |
+| Contract-compliant, timely 2xx | 9,100 | Yes |
+| Expected 4xx, accurate rule and timely | 700 | Yes |
+| 5xx and transport timeouts | 150 | No |
+| 4xx from routing/quota/security regression | 50 | No |
+| **Total** | **10,000** | |
 
-Số good events là **9.800**, số impacting là **200**; availability SLI = **98%**. Nếu dashboard chỉ lấy `1 - 5xx_rate`, kết quả có thể lạc quan vì bỏ qua 50 trường hợp 4xx tác động thật. Nếu dashboard coi tất cả 700 expected 4xx là failure, lại bi quan không phản ánh đúng server.
+Good events = **9,800**, impacting events = **200**; availability SLI = **98%**. A dashboard computing `1 - 5xx_rate` looks overly optimistic by ignoring the 50 impacting 4xx responses. Conversely, treating all 700 expected 4xx responses as failures paints an inaccurately bleak view of server health.
 
-Giả sử SLO **99,9%** trên 100.000 request đủ điều kiện, ngân sách tương đương **100 bad events** trong cửa sổ đó. Đây là minh họa tính theo số request; trong thực tế cần xác định cửa sổ thời gian, cách xử lý traffic thấp, latency, business operation và quy tắc cửa sổ rolling.
+Given a **99.9%** SLO across 100,000 eligible requests, the error budget equals **100 bad events** in that window. That illustrates request-count budgeting; production specs must also pin down rolling windows, low-traffic behavior, latency, business operations, and rollover rules.
 
-### 5.3. Không chỉ đo availability
+### 5.3. Availability Is Not the Only Dimension
 
-| SLI | Đơn vị | 4xx liên quan thế nào? |
+| SLI | Unit | How 4xx Relates |
 |---|---|---|
-| **Availability** | Tỷ lệ request được đáp ứng đúng contract | Expected 4xx có thể good; unexpected 4xx là bad |
-| **Latency** | Tỷ lệ request dưới ngưỡng, ví dụ GET order nhanh hơn ngưỡng SLO | Expected 404 quá chậm vẫn có thể vi phạm latency |
-| **Correctness** | Tỷ lệ kết quả đúng tenant, giá, trạng thái và nghiệp vụ | 200 sai JSON/dữ liệu là bad; không thể suy từ status |
-| **Async completion** | Tỷ lệ operation `202 Accepted` kết thúc trong SLA | 202 không tự tương đương SUCCEEDED |
-| **Freshness** | Tuổi dữ liệu trong cache/projection | 200 với dữ liệu quá cũ có thể là lỗi chất lượng |
-| **Security policy** | Tỷ lệ quyết định kiểm soát quyền đúng | 403 chặn truy cập trái phép là tốt; 200 lộ tenant là sự cố |
-| **Client integration health** | Tỷ lệ 400/401/403/404/409 theo SDK/version/cohort | Spike có thể là lỗi tích hợp dù server trả status đúng |
+| **Availability** | Share of requests served per contract | Expected 4xx can be good; unexpected 4xx are bad |
+| **Latency** | Share of requests under threshold (e.g., GET order within SLO) | Slow expected 404s can still breach latency |
+| **Correctness** | Share returning accurate tenant, price, state, and semantics | 200 with wrong JSON/data is bad; cannot infer from status |
+| **Async completion** | Share of `202 Accepted` operations finishing within SLA | 202 does not automatically equal SUCCEEDED |
+| **Freshness** | Age of cached/projected data | 200 serving excessively stale data can be a quality bug |
+| **Security policy** | Share of accurate access-control decisions | 403 blocking unauthorized access is good; 200 leaking tenant data is an incident |
+| **Client integration health** | 400/401/403/404/409 ratios by SDK/version/cohort | Spikes signal integration regressions even when server status codes are technically valid |
 
-Đối với một REST API vận hành được, cần kết hợp **technical SLI** (availability/latency) với **business SLI** (đơn hàng hoàn thành, không trùng payment, không lộ tenant). Không thể chỉ dựa vào response 200 hoặc số lượng request để kết luận hệ thống khỏe.
+Production REST APIs combine **technical SLIs** (availability/latency) with **business SLIs** (orders completed, zero duplicate charges, zero tenant leaks). Never equate HTTP 200 counts with overall system health.
 
-### 5.4. Cửa sổ và error budget burn
+### 5.4. Windows and Error-Budget Burn
 
-**Burn rate** đo tốc độ tiêu thụ error budget so với tốc độ được phép của SLO. Ví dụ SLO 99,9% cho phép tỷ lệ bad events 0,1%. Nếu cửa sổ ngắn có tỷ lệ bad events 1%, đó là mức burn khoảng **10 lần** tỷ lệ cho phép. Trong vận hành, cảnh báo đa cửa sổ (ngắn để bắt sự cố nhanh, dài để tránh nhiễu) thường hữu ích hơn một ngưỡng “5xx lớn hơn 1 lần”. Với route ít request, tỷ lệ có thể biến động mạnh: cần ngưỡng số lượng tối thiểu, mức độ quan trọng và synthetic check để giảm báo động giả.
+**Burn rate** measures how quickly the error budget is being consumed relative to the sustainable SLO rate. For a 99.9% SLO (0.1% bad-event allowance), a 1% bad-event rate in a short window equals roughly a **10×** burn rate. Multi-window alerting (short window for fast detection, longer window to suppress noise) beats naive "5xx > 1" thresholds. On low-volume routes, ratios swing wildly: enforce minimum volume gates, criticality tiers, and synthetic probes to curb false pages.
 
-Định nghĩa alert nên có **người chịu trách nhiệm và hướng xử lý**. Nếu không ai biết phải làm gì khi 404 tăng, một cảnh báo 404 ngưỡng cố định có thể tạo quá nhiều tiếng ồn. Nhưng một tăng đột biến 404 ở route `/api/checkout` ngay sau deploy cần được điều tra nhanh.
+Every alert needs an **owner and response procedure**. If nobody knows what to do when 404s climb, a static 404 threshold only creates noise; yet a sudden 404 spike on `/api/checkout` right after deploy demands rapid triage.
 
-## 6. Phân lớp telemetry: metrics, logs và traces
+## 6. Layering Telemetry: Metrics, Logs, and Traces
 
-### 6.1. Metrics trả lời “bao nhiêu, ở đâu, xu hướng thế nào?”
+### 6.1. Metrics Answer "How Much, Where, and What Trend?"
 
-Các phép đo quan trọng (theo route template và method):
+Essential measurements (sliced by route template and method):
 
-| Nhóm | Metric/đặc trưng | Câu hỏi |
+| Category | Metric / Feature | Question |
 |---|---|---|
-| Traffic | requests/sec, concurrent requests, active connections | Lưu lượng có đổi bất thường? |
-| HTTP status | count/rate theo `status`, `method`, `uri` | 401/403/404/429/5xx đang tăng ở endpoint nào? |
-| Latency | duration histogram và p50/p95/p99 | Người dùng có chờ lâu trước khi lỗi? |
-| Quality classification | bad/good/expected/needs-review theo rule **cố định** | Lỗi có ảnh hưởng hợp đồng? |
-| Dependency | DB pool usage, queue depth, outbound timeout, upstream 5xx | Nguồn gốc 503/504 là gì? |
-| Rate limiting | `CLIENT_RATE_LIMITED` theo policy/plan/route | Có client vượt quota hay cấu hình bị sai? |
-| Authentication/authorization | invalid JWT, forbidden theo loại rule | Có deployment sai issuer/JWKS hoặc policy? |
-| Business workflow | `operations_pending`, `reconciliation_age`, duplicate attempts | 202 có hoàn tất đúng thời gian? |
-| Cache | hit/miss, stale/eviction, cache errors | API trả dữ liệu cũ hoặc rò tenant không? |
+| Traffic | requests/sec, concurrent requests, active connections | Did demand shift abnormally? |
+| HTTP status | count/rate by `status`, `method`, `uri` | On which endpoint are 401/403/404/429/5xx rising? |
+| Latency | duration histograms and p50/p95/p99 | Are users waiting long before failing? |
+| Quality classification | bad/good/expected/needs-review via **fixed** rules | Are errors violating the contract? |
+| Dependency | DB pool usage, queue depth, outbound timeouts, upstream 5xx | What caused 503/504? |
+| Rate limiting | `CLIENT_RATE_LIMITED` by policy/plan/route | Are callers hitting quotas or is the limiter broken? |
+| Authentication / authorization | invalid JWT, forbidden by rule class | Did a deploy break issuer/JWKS or policies? |
+| Business workflow | `operations_pending`, `reconciliation_age`, duplicate attempts | Are `202` jobs finishing on time? |
+| Cache | hit/miss, stale/eviction, cache errors | Is the API serving stale data or leaking tenants? |
 
-Không gắn `userId`, raw `orderId`, `access_token`, URI động `/orders/123` hay payload JSON vào label metric: chúng tạo **high cardinality**, tăng chi phí và có thể lộ dữ liệu. Dùng `uri="/api/orders/{id}"`, `status="404"`, `error_code="ORDER_NOT_FOUND"`, `policy="tenant-owner-read"` từ tập giá trị được kiểm soát. Thông tin chi tiết của một giao dịch thuộc **trace/log có phân quyền**, không phải label của time series.
+Never put `userId`, raw `orderId`, `access_token`, dynamic URIs `/orders/123`, or JSON payloads into metric labels: they trigger **high cardinality**, inflate cost, and leak data. Stick to controlled tags like `uri="/api/orders/{id}"`, `status="404"`, `error_code="ORDER_NOT_FOUND"`, and `policy="tenant-owner-read"`. Transaction-specific details belong in **access-controlled traces/logs**, never time-series labels.
 
-### 6.2. Logs trả lời “điều gì đã xảy ra?”
+### 6.2. Logs Answer "What Exactly Happened?"
 
-Một bản ghi cấu trúc có thể gồm:
+A structured record might look like:
 
 ~~~json
 {
@@ -307,37 +307,37 @@ Một bản ghi cấu trúc có thể gồm:
 }
 ~~~
 
-Expected 400/404 có thể ghi `INFO` hoặc theo sampling, **không cần stack trace `ERROR` cho từng request sai**. Lỗi server không mong đợi nên có log `ERROR`, exception chain và trace ID, nhưng tránh nhân đôi log ở controller, service, exception handler và gateway cho cùng một vấn đề. Lựa chọn log level phụ thuộc mức độ đe dọa/bảo mật: nhiều 401 sai token có thể là brute-force cần security event/alert, dù từng response 401 là expected.
+Expected 400/404s can log at `INFO` or be sampled—**no `ERROR` stack trace for every invalid request**. Unexpected server errors warrant `ERROR` logs, sanitized exception chains, and trace IDs, without repeating the same stack across controller, service, exception handler, and gateway. Choose log levels with security in mind: a flood of invalid-token 401s may signal brute-forcing requiring a security event/alert even though each 401 is contractually expected.
 
-Đối với lỗi từ chối quyền, giữ audit ở nơi phù hợp: actor đã xác thực, tenant, loại thao tác, policy decision, thời gian. Không đưa raw access token, cookie, Authorization header, số thẻ, secret, full body chứa PII hoặc thông tin owner của tenant khác vào log. Có thể dùng ID nội bộ đã băm hoặc kho log có quyền đặc biệt khi điều tra.
+For permission denials, record audits where appropriate: authenticated actor, tenant, action, policy decision, and timestamp. Never log raw access tokens, cookies, `Authorization` headers, card numbers, secrets, PII-heavy bodies, or foreign tenant owner metadata. Use hashed internal IDs or restricted-access audit stores during investigations.
 
-### 6.3. Traces trả lời “tại hop nào phát sinh lỗi?”
+### 6.3. Traces Answer "At Which Hop Did the Error Originate?"
 
-W3C Trace Context dùng `traceparent` để truyền ngữ cảnh truy vết qua gateway → Orders API → Inventory/Payment API. Một trace hữu ích:
+W3C Trace Context propagates `traceparent` from gateway → Orders API → Inventory/Payment API. A helpful trace:
 
 ~~~text
 trace 7b21...
-  gateway: GET /api/orders       1.5 s (504 trả cho client)
+  gateway: GET /api/orders       1.5 s (504 returned to client)
     orders-api: GET /api/orders   1.8 s
       postgres query             1.6 s (pool wait)
       mapper                     0.01 s
 ~~~
 
-Từ đó thấy gateway hết hạn trước khi ứng dụng hoàn thành. Nếu chỉ xem log cuối ở Spring, bạn có thể thấy 200 sau 1,8 giây, trong khi client đã nhận 504 ở 1,5 giây. Cần liên kết **edge request ID**, trace ID, dependency spans và status cuối người dùng nhìn thấy.
+This reveals the gateway timed out before the app finished. Checking only Spring logs might show 200 after 1.8 s while the client actually saw 504 at 1.5 s. Correlate **edge request IDs**, trace IDs, dependency spans, and the client-observed final status.
 
-Trace sampling có thể làm mất các trường hợp ít gặp; nếu yêu cầu điều tra lỗi hiếm, cân nhắc sampling theo policy/collector phù hợp, vẫn tôn trọng dữ liệu nhạy cảm và ngân sách. **Baggage** được lan truyền qua service nên tránh chứa PII hoặc token; người dùng cũng có thể tự gửi trace headers vào gateway, vì thế không coi trace ID là bằng chứng danh tính hay quyền.
+Trace sampling can miss rare cases; if rare errors need capture, tune collector/policy sampling while respecting budgets and data sensitivity. Avoid placing PII or tokens into **baggage** since it propagates across services; callers can also inject arbitrary trace headers at gateways, so never treat a trace ID as proof of identity or permission.
 
-### 6.4. 4xx do CORS có thể bị nhìn thành lỗi mạng ở browser
+### 6.4. CORS 4xx Errors Can Look Like Network Failures in Browsers
 
-Browser có thể báo `TypeError: Failed to fetch` vì CORS/preflight sai, dù backend trả 200 ở actual request hoặc 403 ở OPTIONS. Server-only metrics không nói đầy đủ trải nghiệm browser. Khi quan sát ứng dụng web, cần correlation với **client-side errors**, CORS response headers (`Access-Control-Allow-Origin`, `Vary: Origin`), OPTIONS preflight, edge cache và route. CORS không thay authentication/authorization; 403 từ preflight sai cấu hình có thể là regression dù HTTP là 4xx.
+Browsers report `TypeError: Failed to fetch` on broken CORS/preflight even when the backend returns 200 on the actual request or 403 on `OPTIONS`. Server-only metrics miss that browser experience. Correlate **client-side errors**, CORS response headers (`Access-Control-Allow-Origin`, `Vary: Origin`), `OPTIONS` preflights, edge caches, and routes. CORS never replaces authN/authZ; a 403 from a misconfigured preflight is a regression despite being 4xx.
 
-## 7. Java/Spring Boot: thu thập HTTP metrics và traces
+## 7. Java/Spring Boot: Collecting HTTP Metrics and Traces
 
-Ví dụ dùng Java 17+, Spring Boot 3.x, Spring MVC và Micrometer. Các version Boot/Actuator có thể khác cách đặt tên metric/exporter; kiểm cấu hình đang dùng thay vì ép ví dụ vào mọi bản phát hành.
+Examples use Java 17+, Spring Boot 3.x, Spring MVC, and Micrometer. Metric and exporter names vary across Boot/Actuator versions; verify against your running setup rather than assuming every release matches verbatim.
 
 ### 7.1. Dependencies
 
-Ví dụ `build.gradle` (dự án dùng BOM của Spring Boot để chọn version tương thích):
+Example `build.gradle` (Spring Boot BOM manages compatible versions):
 
 ~~~groovy
 dependencies {
@@ -348,7 +348,7 @@ dependencies {
 
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 
-    // Nếu hệ thống export distributed traces qua OpenTelemetry:
+    // If exporting distributed traces via OpenTelemetry:
     implementation 'io.micrometer:micrometer-tracing-bridge-otel'
     runtimeOnly 'io.opentelemetry:opentelemetry-exporter-otlp'
 
@@ -357,9 +357,9 @@ dependencies {
 }
 ~~~
 
-Khi bật Spring Boot Actuator/Observability, Spring MVC thường có metric/timer cho request server và tracing nếu bridge/exporter được cấu hình. **Không tự đếm request lần nữa bằng Counter trùng với metric HTTP mặc định**. Dùng metric tùy chỉnh cho ý nghĩa nghiệp vụ mà HTTP timer không thể nói, chẳng hạn `idempotency_conflict`, `reconciliation_due_age` hoặc `policy_expected_rejection`.
+With Actuator/Observability active, Spring MVC emits server request timers/metrics and traces when bridges/exporters are configured. **Do not add duplicate Counters reproducing default HTTP metrics.** Reserve custom metrics for domain semantics invisible to HTTP timers, such as `idempotency_conflict`, `reconciliation_due_age`, or `policy_expected_rejection`.
 
-### 7.2. Cấu hình actuator và phân phối thời gian
+### 7.2. Configuring Actuator and Duration Distributions
 
 ~~~yaml
 management:
@@ -376,13 +376,13 @@ management:
       probability: 0.1
 ~~~
 
-Cấu hình histogram giúp tính percentile từ distribution phù hợp ở Prometheus khi registry/exporter hỗ trợ. `sampling.probability: 0.1` là ví dụ tỷ lệ trace sampling, không phải yêu cầu cho mọi môi trường. Các đường `/actuator/**` cần quyền/khả năng truy cập được giới hạn theo hạ tầng; **không mở endpoint metrics công khai** cho Internet. Health liveness/readiness cũng phải có ý nghĩa đúng và tránh lộ chi tiết phụ thuộc nhạy cảm.
+Enabling histograms lets Prometheus compute quantiles from distributions when supported by your registry/exporter. `sampling.probability: 0.1` is an illustrative sample rate, not a universal mandate. Restrict `/actuator/**` access via infrastructure and security controls; **never expose metrics endpoints publicly** on the Internet. Liveness/readiness health probes must likewise avoid exposing sensitive dependency details.
 
-Ví dụ metric sau khi export sang Prometheus có thể xuất hiện dưới dạng `http_server_requests_seconds_count` hoặc các series histogram liên quan, tùy phiên bản/registry. Label thường bao gồm `method`, `uri` theo template, `status`, `outcome` và các chiều được cấu hình. **Không giả định cố định tên/tag ở mọi Spring Boot version**; xem `/actuator/prometheus` trên môi trường thử nghiệm để xác nhận.
+Exported Prometheus metrics may appear as `http_server_requests_seconds_count` and related histogram series depending on version/registry, typically labeled with `method`, templated `uri`, `status`, `outcome`, and configured dimensions. **Never assume identical names/tags across all Spring Boot versions**; inspect `/actuator/prometheus` in your test environment.
 
-### 7.3. ProblemDetail từ domain exception
+### 7.3. `ProblemDetail` from Domain Exceptions
 
-Thay vì trả một JSON chuỗi tự viết trong mọi controller, map lỗi dự kiến sang code/HTTP có cấu trúc. Ví dụ domain exception:
+Instead of assembling JSON strings inside controllers, map expected errors to structured HTTP codes and bodies. Example domain exceptions:
 
 ~~~java
 final class OrderVersionConflictException extends RuntimeException {}
@@ -390,7 +390,7 @@ final class OrderVersionConflictException extends RuntimeException {}
 final class DependencyUnavailableException extends RuntimeException {}
 ~~~
 
-Handler của Spring MVC:
+Spring MVC handler:
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -408,7 +408,7 @@ class ApiProblemHandler {
             OrderVersionConflictException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.PRECONDITION_FAILED,
-            "Dữ liệu đã được cập nhật; hãy tải lại bản mới nhất.");
+            "The data has been updated; please reload the latest version.");
         problem.setTitle("Precondition Failed");
         problem.setProperty("code", "ORDER_VERSION_CONFLICT");
 
@@ -422,7 +422,7 @@ class ApiProblemHandler {
             DependencyUnavailableException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.SERVICE_UNAVAILABLE,
-            "Dịch vụ phụ thuộc tạm thời không sẵn sàng.");
+            "Dependent service is temporarily unavailable.");
         problem.setTitle("Service Unavailable");
         problem.setProperty("code", "DEPENDENCY_UNAVAILABLE");
 
@@ -433,24 +433,24 @@ class ApiProblemHandler {
 }
 ~~~
 
-Ví dụ này **chỉ** xử lý hai ngoại lệ miền, để những exception khác được Spring xử lý theo cơ chế tương ứng. Nếu thêm handler 500 mặc định, phải giữ logging/tracing nguyên nhân và không lộ stack trace cho caller. Khi có trace/request ID ở MDC, có thể thêm **ID an toàn** vào ProblemDetail; không chép nguyên thông tin đầu vào thiếu tin cậy, Authorization header hoặc exception message chứa SQL vào body.
+This handles **only** two domain exceptions, leaving others to Spring's appropriate handlers. If you add a fallback 500 handler, preserve internal logging/tracing of root causes while keeping stack traces out of client responses. If MDC holds a safe trace/request ID, attach it to `ProblemDetail`; never echo untrusted inputs, `Authorization` headers, or SQL-bearing exception messages.
 
-**Lưu ý ETag:** `412` chỉ chính xác khi một HTTP precondition (ví dụ `If-Match`) không thỏa; nếu xung đột nghiệp vụ thuần không liên quan precondition, có thể chọn `409 Conflict`. Đặt exception/code theo hợp đồng thật, tránh đổi status tùy tiện làm hỏng client.
+**ETag note:** `412` applies specifically when an HTTP precondition (like `If-Match`) fails; pure domain state conflicts unrelated to preconditions often use `409 Conflict`. Choose codes per your actual contract instead of switching status codes arbitrarily and breaking clients.
 
-### 7.4. 401/403 được xử lý ở SecurityFilterChain
+### 7.4. 401/403 Are Handled in `SecurityFilterChain`
 
-Lỗi authentication và access denied thường xảy ra trong **Spring Security filter chain** trước khi tới controller; `@RestControllerAdvice` không tự bắt toàn bộ các trường hợp ấy. Cấu hình `AuthenticationEntryPoint` và `AccessDeniedHandler` phù hợp nếu muốn Problem Details/mã lỗi nhất quán, đồng thời giữ semantics `WWW-Authenticate` của Bearer token khi cần. Resource Server phải xác minh issuer, audience, expiry, chữ ký hoặc introspection và scope; log không được in raw token.
+Authentication and access-denied failures typically happen in the **Spring Security filter chain** before reaching controllers; `@RestControllerAdvice` does not intercept all of them. Configure custom `AuthenticationEntryPoint` and `AccessDeniedHandler` beans for consistent Problem Details and codes while preserving Bearer `WWW-Authenticate` semantics. The Resource Server must validate issuer, audience, expiration, signature/introspection, and scopes—and never log raw tokens.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **401 token thiếu/hết hạn/sai issuer**: thường là request bị từ chối đúng. Nếu validator/JWKS hỏng làm token hợp lệ bị chặn, cảnh báo theo thay đổi đột ngột ở người dùng hợp lệ và dependency health.
-- **403 thiếu scope**: kiểm soát quyền đúng; nếu role mapping sai sau deploy, đó là regression.
-- **404 che giấu tài nguyên**: phù hợp chống BOLA, không được ghi chi tiết owner/tenant vào response để giải thích lý do.
-- **503 khi service định danh tạm không thể xác minh**: cần quyết định fail-closed an toàn và mapping theo nguyên nhân hạ tầng, không mặc định trả 401 để làm đẹp SLI.
+- **401 missing/expired/invalid-issuer token**: normally a valid rejection. If a broken validator/JWKS blocks valid tokens, alert on sudden drops in valid-user success and IdP dependency health.
+- **403 missing scope**: valid authorization control; if role mappings broke after a deploy, it is a regression.
+- **404 hiding resources**: valid BOLA defense; never disclose owner/tenant details in error bodies.
+- **503 when identity service cannot verify**: fail closed safely and map to infrastructure fault codes rather than returning fake 401s to flatter SLIs.
 
-### 7.5. Metric nghiệp vụ với tập label giới hạn
+### 7.5. Domain Metrics with Bounded Label Sets
 
-Micrometer `MeterRegistry` có thể đếm một số **biến cố domain** không thể phân biệt từ status HTTP, ví dụ conflict idempotency hoặc request bị từ chối bởi một policy cụ thể:
+Micrometer `MeterRegistry` can count **domain events** indistinguishable by HTTP status alone—such as idempotency conflicts or specific policy rejections:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -481,45 +481,45 @@ class BusinessRejectionMetrics {
 }
 ~~~
 
-Với enum có số giá trị hữu hạn, metric có cardinality kiểm soát. Không tạo metric name hoặc tag theo `error.getMessage()`, `userId`, URL chứa ID, tenant UUID hay API key. Việc dùng `register(registry)` nhiều lần với cùng name/tags thường trả meter đã tồn tại; nếu dùng trong đường request rất nóng, có thể cache Counter theo enum để giảm overhead. Chỉ gọi `record` tại **một điểm** phát sinh decision, tránh ghi hai lần khi exception được bắt ở nhiều tầng.
+Because the enum has a small fixed set, cardinality remains bounded. Never use `error.getMessage()`, `userId`, raw ID-bearing URLs, tenant UUIDs, or API keys as metric names or tags. Calling `register(registry)` repeatedly with identical name/tags returns the existing meter; on ultra-hot paths, cache Counters per enum to avoid lookup overhead. Call `record` at **one authoritative decision point** so multi-layer exception handling never double-counts.
 
-Mỗi request vẫn được theo dõi qua HTTP metrics mặc định. Metric domain này **không trực tiếp thay thế availability SLI**, vì một 409 expected không phải lỗi server và một 200 sai dữ liệu có thể không sinh event rejection nào.
+Every request is still tracked by default HTTP metrics. This domain metric **does not replace your availability SLI** directly: an expected 409 is not a server outage, while a wrong-data 200 triggers no rejection event at all.
 
-### 7.6. Ghi log mức độ phù hợp
+### 7.6. Proportionate Log Levels
 
-Một chính sách đơn giản:
+A straightforward policy:
 
-| Nhóm sự kiện | Log level thường phù hợp | Ghi chú |
+| Event Group | Typical Log Level | Notes |
 |---|---|---|
-| 400/404/409 expected | INFO/DEBUG, có sampling | Không spam ERROR mỗi request |
-| 401/403 dự kiến | INFO/security audit tùy chính sách | Phân biệt đăng nhập sai thông thường với tấn công |
-| 429 quota dự kiến | INFO/WARN theo ngưỡng, metric cho policy | Không ghi một stack trace cho từng request |
-| 500 do bug | ERROR | Cần exception/trace, không lộ secret |
-| 503/504 do dependency | WARN/ERROR theo mức độ và vị trí | Nêu dependency, timeout/deadline, circuit state |
-| 4xx spike do regression | Alert/dashboard độc lập | Không chỉ đổi log level của từng request |
+| Expected 400/404/409 | INFO/DEBUG, sampled | Avoid ERROR spam on every request |
+| Expected 401/403 | INFO / security audit per policy | Distinguish normal auth mistakes from attacks |
+| Expected quota 429 | INFO/WARN throttled, policy metric | Do not log a stack trace per request |
+| 500 from bug | ERROR | Needs exception/trace without leaking secrets |
+| 503/504 from dependency | WARN/ERROR by severity and layer | Record dependency, timeout/deadline, circuit state |
+| Regression-induced 4xx spike | Independent alert/dashboard | Do not merely tweak per-request log levels |
 
-Không sử dụng log message làm “cơ sở dữ liệu” để tính SLI khi metric counter trực tiếp đáng tin hơn. Logs thích hợp để điều tra case cụ thể và lưu audit với retention/access controls.
+Never treat log text as a "database" for SLI math when direct metric counters are far more reliable. Use logs for per-case investigation and access-controlled, retention-governed audits.
 
-## 8. Xây dashboard không đếm sai lỗi
+## 8. Building Dashboards That Don't Miscount Errors
 
-Một dashboard hữu ích có nhiều hàng đo thay vì một biểu đồ “Error rate 4xx+5xx”:
+Useful dashboards separate multiple rows instead of one "4xx+5xx Error Rate" panel:
 
-| Panel | Trục chính | Điều tra được |
+| Panel | Primary Axes | Diagnoses |
 |---|---|---|
-| **Requests & SLI** | Good/bad eligible requests theo time/route | Chất lượng người dùng và SLO burn |
-| **5xx/transport** | 500/502/503/504, timeout ở edge và app | Sự cố service/dependency |
-| **4xx expected** | 400/401/403/404/409/412/429 theo code, route | Hành vi caller và chính sách |
-| **4xx anomalies** | So sánh baseline, release, SDK/client cohort, quota plan | 4xx do regression |
-| **Latency** | p50/p95/p99, queue/waiting time | Response vẫn 2xx nhưng quá chậm |
-| **Dependencies** | DB pool, broker lag, upstream errors | Nguyên nhân gián tiếp |
-| **Business correctness** | 202 pending quá SLA, duplicate effect, reconciliation lag | Tác động nằm ngoài HTTP |
-| **Security** | Deny spikes, cross-tenant attempts, invalid token trends | Chống lạm dụng, kiểm policy |
+| **Requests & SLI** | Good/bad eligible requests over time/route | User quality and SLO burn |
+| **5xx / transport** | 500/502/503/504, edge & app timeouts | Service/dependency outages |
+| **Expected 4xx** | 400/401/403/404/409/412/429 by code, route | Caller behavior and policies |
+| **4xx anomalies** | Baseline comparison by release, SDK/client cohort, quota plan | Regression-driven 4xx |
+| **Latency** | p50/p95/p99, queue/wait times | Slow 2xx responses |
+| **Dependencies** | DB pool, broker lag, upstream errors | Indirect root causes |
+| **Business correctness** | 202 pending past SLA, duplicate effects, reconciliation lag | Off-HTTP impact |
+| **Security** | Deny spikes, cross-tenant attempts, invalid token trends | Abuse defense and policy verification |
 
-Phân tầng route: `GET /api/catalog`, `POST /api/orders`, `POST /api/payments` có yêu cầu SLO khác nhau. Không để hàng triệu 404 từ một bot dò URI lấn át thành công của checkout; ngược lại, không loại mọi traffic “xấu” theo suy đoán chỉ vì sẽ làm số liệu đẹp hơn. Định nghĩa traffic đủ điều kiện dựa trên hợp đồng/edge classification có kiểm toán được.
+Stratify by route: `GET /api/catalog`, `POST /api/orders`, and `POST /api/payments` carry different SLOs. Never let millions of bot-driven 404s drown out checkout performance; conversely, never arbitrarily drop "bad-looking" traffic to make charts prettier. Define eligible traffic via auditable contract and edge classification rules.
 
-### 8.1. Ví dụ truy vấn PromQL như tín hiệu ban đầu
+### 8.1. Sample PromQL Queries as Initial Signals
 
-Giả sử exporter cung cấp `http_server_requests_seconds_count` và tag `status`, `uri`, `job` như đã quan sát trong môi trường. Tỷ lệ **5xx tại Spring application**:
+Assuming the exporter emits `http_server_requests_seconds_count` with `status`, `uri`, and `job` as verified in your environment, the **Spring application 5xx ratio** is:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{
@@ -534,9 +534,9 @@ sum(rate(http_server_requests_seconds_count{
 }[5m]))
 ~~~
 
-Đây là **tín hiệu kỹ thuật 5xx**, không phải availability SLI hoàn chỉnh: nó bỏ lỡ timeout tại CDN, các 4xx gây tác động và 2xx sai nghiệp vụ. Với traffic bằng 0, mẫu số bằng 0 cần xử lý “không có dữ liệu” riêng; đừng tự giả định đó là 100% khỏe. Khi cần SLO chất lượng đúng hợp đồng, thiết kế telemetry **good/bad theo criteria cố định** ở biên đo thích hợp (edge/gateway và business outcome) rồi tính trên **cùng tập eligible events**.
+This is a **technical 5xx signal**, not a complete availability SLI: it misses CDN timeouts, impacting 4xxs, and wrong-data 2xxs. Handle zero-denominator no-traffic windows explicitly rather than assuming 100% health. For true contract-quality SLOs, emit explicit **good/bad telemetry under fixed criteria** at the proper boundary (edge/gateway plus business outcomes) over the **same eligible event set**.
 
-Một truy vấn để theo dõi 429 (tín hiệu tách riêng):
+Query to watch 429s separately:
 
 ~~~promql
 sum by (uri) (
@@ -546,62 +546,62 @@ sum by (uri) (
 )
 ~~~
 
-Truy vấn này cho biết **429 đến đâu**, chưa cho biết đúng quota hay do sự cố limiter. Cần thêm policy ID có cardinality thấp, số client/cohort chịu ảnh hưởng, rate-limit store health và thay đổi cấu hình. Khi dashboard không quan sát được 429 do gateway phát, cần bổ sung số liệu ở gateway thay vì tin một con số Spring là toàn bộ sự thật.
+This shows **which routes return 429**, not whether limits were enforced accurately or misconfigured. Pair it with low-cardinality policy IDs, affected client cohorts, rate-limit store health, and recent config changes. When gateways issue 429s before reaching Spring, include gateway metrics rather than mistaking Spring's count for the whole picture.
 
-### 8.2. Cohort và đường cơ sở
+### 8.2. Cohorts and Baselines
 
-Theo dõi error code theo:
+Track error codes sliced by:
 
-- Phiên bản API (`/v1`, `/v2`) và route template.
-- Release/version của ứng dụng và SDK nếu được client khai báo đáng tin ở mức thống kê.
-- Phương thức, trạng thái auth tổng quát, nhóm tenant plan (không dùng tenant ID thô làm metric label).
-- Vùng/khu vực, gateway instance hoặc nhà cung cấp dependency.
-- Thời điểm deploy/config change so với baseline trước đó.
+- API version (`/v1`, `/v2`) and route template.
+- Application release version and client SDK version when reliably self-reported for aggregates.
+- Method, broad auth state, and tenant plan tier (never raw tenant IDs as metric labels).
+- Region/zone, gateway instance, or dependency provider.
+- Deploy/config-change timestamps relative to prior baselines.
 
-Ví dụ 403 tăng 20 lần sau deploy nhưng 5xx bằng 0 có thể là authorization regression. Nếu chỉ mở incident khi có 5xx, hệ thống sẽ bỏ lỡ mất chức năng ở người dùng hợp lệ. Ngược lại, một 404 ổn định từ crawler không cần paging đội trực đêm; có thể dùng thống kê bot/route và review định kỳ.
+A 20× jump in 403s right after deploy with zero 5xx often indicates an authorization regression. Paging only on 5xx leaves legitimate users locked out. Conversely, steady crawler 404s do not need middle-of-the-night pages—track them via bot/route reports and periodic reviews.
 
-## 9. Thiết kế cảnh báo và runbook theo tác động
+## 9. Impact-Driven Alerts and Runbooks
 
-Không phải mọi metric lớn cần pager. Một cấu trúc tốt phân biệt:
+Not every elevated metric warrants paging. Tier responses cleanly:
 
-1. **Page ngay:** availability SLO burn quá mức ở hành trình quan trọng, 5xx/timeout diện rộng, sai dữ liệu cross-tenant, charge trùng, 202 backlog ảnh hưởng đơn hàng.
-2. **Ticket/triage sớm:** 401/403/404/429 tăng bất thường trên cohort hợp lệ, p95 latency tăng, SDK mới phát nhiều 400/422, cache invalidation chậm.
-3. **Dashboard/phân tích sản phẩm:** expected 400 validation ở form, 404 do ID không tồn tại, 409 business conflict ổn định, 429 của client ngoài quota.
+1. **Page immediately:** rapid availability SLO burn on critical journeys, widespread 5xx/timeouts, cross-tenant data exposure, duplicate charges, or 202 backlogs breaking order SLAs.
+2. **Ticket / prompt triage:** abnormal 401/403/404/429 jumps on valid cohorts, rising p95 latency, new SDK spikes in 400/422, or delayed cache invalidation.
+3. **Dashboards / product analytics:** expected form validation 400s, missing-ID 404s, steady 409 business conflicts, and out-of-quota client 429s.
 
-### 9.1. Runbook gợi ý
+### 9.1. Suggested Runbook
 
 ~~~text
-Tín hiệu: 403 tăng mạnh trên POST /api/orders sau deploy.
+Signal: Sharp 403 spike on POST /api/orders right after deploy.
 
-1. Xác nhận phân bố theo route, API version, release, client cohort.
-2. So với 2xx và traffic: có nhiều người dùng hợp lệ bị chặn không?
-3. Kiểm trace/log policy decision và mapping scope/role/tenant.
-4. Kiểm cấu hình issuer/JWKS, token audience, key rotation nếu có 401 kèm theo.
-5. Dùng tài khoản test có quyền phù hợp tái hiện trên staging/canary.
-6. Nếu là regression, rollback/disable thay đổi có kiểm soát.
-7. Không mở quyền wildcard hoặc bỏ authorization để “chữa” 403.
-8. Xác minh 403 giảm và business SLI phục hồi; bổ sung regression test.
+1. Confirm breakdown by route, API version, release, and client cohort.
+2. Compare against 2xx and total traffic: are legitimate users blocked?
+3. Inspect policy-decision traces/logs and scope/role/tenant mappings.
+4. Check issuer/JWKS config, token audience, and key rotation if 401s also rose.
+5. Reproduce on staging/canary using an appropriately scoped test account.
+6. If a regression is confirmed, roll back or disable the change safely.
+7. Never add wildcard permissions or disable authorization to "fix" 403s.
+8. Verify 403 drops and business SLIs recover; add a regression test.
 ~~~
 
-Tương tự với 429: kiểm chính sách quota, khóa theo tenant/API key, redis limiter và `Retry-After`; nếu limiter chung làm mọi khách hàng bị chặn, sửa nguyên nhân trước khi tăng quota bừa bãi. Với 503: kiểm pool/queue, dependency health, load shedding, circuit breaker và retry storm. Có thể đặt ngân sách paging khác nhau theo giờ cao điểm/cửa sổ SLO, nhưng không để chính sách giờ hành chính che outage nghiêm trọng.
+Similarly for 429: inspect quota policies, tenant/API-key partitioning, Redis limiters, and `Retry-After`; if a shared limiter blocks everyone, fix the bug rather than blindly raising quotas. For 503: check pools/queues, dependency health, load shedding, circuit breakers, and retry storms. You may adjust paging sensitivity between peak hours and SLO windows, yet never let business-hours rules suppress severe outages.
 
-### 9.2. Tại sao một nhóm 4xx vẫn có thể cần báo động khẩn cấp?
+### 9.2. Why Can Certain 4xx Spikes Still Demand Urgent Escalation?
 
-Bảo mật và tính đúng đắn tạo ra ngoại lệ quan trọng. Ví dụ:
+Security and correctness create vital exceptions:
 
-- Một regression trả **200** kèm order của tenant khác là sự cố nghiêm trọng dù metric error HTTP bằng 0.
-- Một bùng nổ **401** do login service không xác minh JWT sau key rotation làm mọi người mất truy cập; có tác động availability.
-- Một loạt **403** vì policy sai khiến người dùng không thể thanh toán.
-- Một loạt **404** do route của phiên bản API mới bị thay thế gây mất chức năng.
-- Một quota **429** sai khiến một khách hàng lớn không thể thực hiện giao dịch theo hợp đồng.
+- A regression returning **200** with another tenant's order is a critical incident even with zero HTTP errors.
+- A **401** surge from broken JWT validation after key rotation locks everyone out—directly hurting availability.
+- Widespread **403**s from a bad policy change block users from checking out.
+- Widespread **404**s from broken routing in a new API version break core functionality.
+- Broken **429** quotas blocking a major customer violate contractual service expectations.
 
-Vì vậy, cần các **canary/synthetic transactions với danh tính và quyền hợp lệ**, kiểm cả status và nội dung thực tế. Chúng bù những góc khuất mà status metrics không thể mô tả.
+Maintain **canary/synthetic transactions with valid identities and permissions** checking both HTTP statuses and response contents to catch blind spots invisible to raw status counts.
 
-## 10. Kiểm thử API error contract và observability
+## 10. Testing API Error Contracts and Observability
 
-### 10.1. Kiểm HTTP response trước
+### 10.1. Test HTTP Responses First
 
-Có thể dùng `MockMvc` trong Spring để kiểm validation/domain error được ánh xạ ổn định. Ví dụ giả sử `OrderController` gọi service có thể ném `OrderVersionConflictException` và hệ thống bật Security MockMvc support. Bộ test cần thiết kế fixture rõ, ví dụ:
+Use `MockMvc` in Spring to verify validation and domain errors map stably. Assuming `OrderController` calls a service that throws `OrderVersionConflictException` with Security MockMvc configured and explicit fixtures:
 
 ~~~java
 import static org.springframework.test.web.servlet.request
@@ -624,9 +624,9 @@ class ApiProblemIT {
 
     @Test
     void staleEtagReturns412WithStableCode() throws Exception {
-        // Fixture phải tạo order, caller có quyền và ETag hiện tại.
-        // Tại đây dùng URI minh họa; security/fixture được cấu hình
-        // trong test thực tế để dẫn đến nhánh If-Match sai.
+        // Fixture must seed the order, authorized caller, and current ETag.
+        // Illustrative URI here; configure security/fixtures in real tests
+        // to reach the stale If-Match branch.
         mvc.perform(patch("/api/orders/{id}", "order-101")
                 .header("If-Match", "\"stale-version\"")
                 .contentType("application/json")
@@ -638,200 +638,200 @@ class ApiProblemIT {
 }
 ~~~
 
-Đây là **khung test cần fixture/authentication cụ thể**, không tự chạy độc lập chỉ với đoạn handler ở mục 7. Bảo đảm kiểm 412 với `If-Match` thật; nếu endpoint chưa hỗ trợ ETag thì phải triển khai contract trước khi kỳ vọng test xanh. Các test bổ sung nên kiểm body không chứa exception class, SQL hoặc token; `Content-Type: application/problem+json` và `Cache-Control` phù hợp.
+This is a **test skeleton requiring concrete fixtures and auth**, not runnable standalone with only Section 7's handler. Test 412 with real `If-Match` handling; implement ETag support before expecting the test to pass. Additional assertions should verify responses omit exception classes, SQL, and tokens, and include `Content-Type: application/problem+json` and proper `Cache-Control`.
 
-### 10.2. Security test và lỗi 401/403
+### 10.2. Security Tests and 401/403 Errors
 
-Với Spring Security:
+With Spring Security:
 
-- Không token hoặc JWT sai issuer/audience/chữ ký → 401.
-- JWT hợp lệ thiếu scope → 403.
-- JWT đúng scope nhưng không có quyền đọc order của tenant khác → 403 hoặc 404 theo policy.
-- `jwt()` trong `spring-security-test` tạo principal giả cho authorization tests; **không chứng minh JwtDecoder xác minh chữ ký/audience thật**.
-- Thêm integration test bằng access token JWT ký bởi test key/JWKS hoặc introspection fake có kiểm soát, đảm bảo Resource Server từ chối token không dành cho API.
+- Missing token or wrong issuer/audience/signature → 401.
+- Valid JWT missing required scope → 403.
+- Valid scope lacking cross-tenant object permission → 403 or 404 per policy.
+- `jwt()` from `spring-security-test` injects a mock principal for authorization tests; it **does not verify real `JwtDecoder` signature/audience validation**.
+- Add integration tests using real signed test-key/JWKS JWTs or controlled fake introspection to prove the Resource Server rejects tokens meant for other audiences.
 
-Những 401/403/404 được từ chối đúng phải được gắn code ổn định; khi chúng bất ngờ tăng trên request có quyền, phải có alert riêng. Không bao giờ sửa SLO bằng cách mở rộng quyền truy cập.
+Legitimate `401/403/404` rejections must carry stable error codes; when they jump on authorized callers, fire dedicated alerts. Never "fix" an SLO by loosening access controls.
 
-### 10.3. Kiểm metric và trace thực sự tồn tại
+### 10.3. Verifying Metrics and Traces Actually Exist
 
-Một test gọi endpoint và assert HTTP 409 **chưa** chứng minh exporter có tag đúng. Với Spring Boot 3.x, nhiều auto-observations có thể bị điều chỉnh trong test context; khi cần kiểm Actuator/observability, cấu hình test để bật instrumentation phù hợp (ví dụ `@AutoConfigureObservability` theo phiên bản), rồi quan sát `MeterRegistry` hoặc endpoint Prometheus của môi trường test. Không khẳng định một metric đã được ghi nếu test đang tắt exporter/observations.
+Calling an endpoint and asserting HTTP 409 **does not prove** the exporter emits proper tags. In Spring Boot 3.x, test contexts may tweak auto-observations; enable observability in tests (e.g., `@AutoConfigureObservability` per version) and inspect `MeterRegistry` or the test Prometheus endpoint. Never claim a metric was recorded if the test disabled exporters or observations.
 
-Kiểm tra:
+Verify:
 
-1. `GET /api/orders/{id}` bị 404 → metric HTTP có `uri` **templated**, `status=404`; không sinh label `id=...`.
-2. `POST /api/orders` trả 409 expected → metric domain `api.business.rejections` tăng **một lần** với reason đã định nghĩa.
-3. Lỗi dependency tạo 503 → metric/tracing cho thấy route và dependency, body không lộ stack trace.
-4. Gateway 504 nhưng backend trả 200 trễ → telemetry edge/trace cho biết client thấy 504, không chỉ Spring 200.
-5. `X-Request-Id`/trace IDs được truyền qua hop theo chính sách và không được tin như credential.
-6. Lỗi có token/PII → log/traces/metrics đã che dữ liệu, không chứa header Authorization hoặc SQL chứa thông tin cá nhân.
+1. `GET /api/orders/{id}` returning 404 → HTTP metric has **templated** `uri` and `status=404`, with no `id=...` label.
+2. `POST /api/orders` returning expected 409 → domain metric `api.business.rejections` increments **once** with the defined reason.
+3. Dependency failure returning 503 → metrics/traces identify route and dependency without exposing stack traces in the body.
+4. Gateway 504 with late backend 200 → edge telemetry/traces capture the client-facing 504 rather than showing only Spring's 200.
+5. `X-Request-Id` and trace IDs propagate per policy without acting as credentials.
+6. Error paths carrying tokens/PII → logs, traces, and metrics scrub them—no `Authorization` headers or PII-bearing SQL.
 
-### 10.4. Kiểm 4xx spike như một regression
+### 10.4. Testing 4xx Spikes as Regressions
 
-Dựng một kiểm thử tích hợp/canary:
+Write integration/canary checks:
 
 ~~~text
-Given:  người dùng "alice" có scope orders.read và membership tenant A
-When:   GET /api/tenants/A/orders/A101 bằng access token hợp lệ
-Then:   200 + order đúng owner
+Given:  user "alice" with orders.read scope and tenant A membership
+When:   GET /api/tenants/A/orders/A101 with valid access token
+Then:   200 + owner's order
 
-When:   GET cùng order với user thuộc tenant B
-Then:   404 theo chính sách che giấu
+When:   GET same order as a tenant B user
+Then:   404 per resource-hiding policy
 
-When:   client hợp lệ gửi If-Match mới nhất để PATCH
-Then:   2xx và version tăng
+When:   valid client PATCHes with latest If-Match
+Then:   2xx and version increments
 
-When:   cùng PATCH với If-Match cũ
+When:   same PATCH with stale If-Match
 Then:   412 ORDER_VERSION_CONFLICT
 
-When:   fake dependency mất kết nối
-Then:   503 DEPENDENCY_UNAVAILABLE; trace có thông tin dependency
+When:   fake dependency disconnects
+Then:   503 DEPENDENCY_UNAVAILABLE; trace records dependency details
 ~~~
 
-Khi deploy làm user Alice nhận 403/404, test canary thất bại dù response là 4xx. Đó chính là khác biệt giữa **từ chối có chủ đích** và **mất chức năng**. Test should check business state, not only status: một 200 nhưng trả dữ liệu của user khác là lỗi cần bắt.
+If a deploy breaks authorization so Alice gets 403/404, the canary fails despite being a 4xx—separating **intentional rejections** from **lost functionality**. Tests must assert business state too, not just status codes: a 200 leaking another user's data must fail.
 
-### 10.5. Ma trận test lỗi và tín hiệu mong đợi
+### 10.5. Error Test and Expected Signal Matrix
 
-| Tình huống | HTTP | Classification mặc định | SLI/alert cần xem |
+| Scenario | HTTP | Default Classification | SLI / Alert to Check |
 |---|---|---|---|
-| JSON sai do người dùng nhập | 400 | EXPECTED_REJECTION | Tỷ lệ 400 theo SDK/form |
-| JWT hết hạn thật | 401 | EXPECTED_REJECTION | Auth UX/refresh success |
-| JWT hợp lệ bị lỗi JWKS validator | 401 hoặc lỗi hạ tầng tùy implementation | IMPACTING | Token hợp lệ bị chặn, synthetic auth |
-| Scope không đủ | 403 | EXPECTED_REJECTION | Policy deny trend |
-| User hợp lệ bị policy mới chặn | 403 | IMPACTING | Canary + regression |
-| Order không tồn tại | 404 | EXPECTED_REJECTION | 404 theo route |
-| Router mới trả 404 cho endpoint hợp lệ | 404 | IMPACTING | Route probe/SDK cohort |
-| ETag cũ | 412 | EXPECTED_REJECTION | Optimistic locking conflict rate |
-| Client vượt quota đúng hợp đồng | 429 | EXPECTED_REJECTION | Quota policy và Retry-After |
-| Hệ thống quota cấu hình sai | 429 | IMPACTING | Consumer dưới ngưỡng vẫn bị chặn |
-| DB connection pool hết | 503 | IMPACTING | DB pool, error budget burn |
-| Gateway chờ upstream quá lâu | 504 | IMPACTING | Gateway latency/timeout |
-| Endpoint trả 202 nhưng job kẹt | 202 | IMPACTING theo business SLA | Async completion age |
-| API trả 200 dữ liệu tenant khác | 200 | IMPACTING/SECURITY | Data isolation invariant |
+| User-supplied invalid JSON | 400 | EXPECTED_REJECTION | 400 rate by SDK/form |
+| Genuinely expired JWT | 401 | EXPECTED_REJECTION | Auth UX / refresh success |
+| Valid JWT rejected by broken JWKS validator | 401 or infra error per impl | IMPACTING | Valid-token rejection, synthetic auth |
+| Insufficient scope | 403 | EXPECTED_REJECTION | Policy deny trend |
+| Valid user blocked by new policy | 403 | IMPACTING | Canary + regression |
+| Order does not exist | 404 | EXPECTED_REJECTION | 404 by route |
+| New router returns 404 for valid endpoint | 404 | IMPACTING | Route probes / SDK cohorts |
+| Stale ETag | 412 | EXPECTED_REJECTION | Optimistic-locking conflict rate |
+| Client exceeds contract quota | 429 | EXPECTED_REJECTION | Quota policy and `Retry-After` |
+| Misconfigured quota system | 429 | IMPACTING | Sub-threshold callers blocked |
+| Exhausted DB connection pool | 503 | IMPACTING | DB pool, error-budget burn |
+| Gateway wait exceeds upstream timeout | 504 | IMPACTING | Gateway latency / timeouts |
+| Endpoint returns 202 while job stalls | 202 | IMPACTING per business SLA | Async completion age |
+| API returns 200 with another tenant's data | 200 | IMPACTING / SECURITY | Data-isolation invariant |
 
-Phân loại `EXPECTED_REJECTION` ở bảng là **giả định rule được thực thi đúng**. Khi bằng chứng thay đổi, điều tra và cập nhật rule/test/hệ thống đo theo quy trình có review; không dùng từng request từ client tự gắn nhãn “expected”.
+`EXPECTED_REJECTION` in this table **assumes rules are enforced correctly**. When evidence points otherwise, investigate and update rules, tests, and measurements through review—never let callers self-tag requests as "expected."
 
-## 11. Những sai lầm phổ biến trong thiết kế quan sát
+## 11. Common Mistakes in Observability Design
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đếm mọi 4xx như lỗi server | SLO xấu giả, cảnh báo ồn | Phân loại expected rejection theo contract; theo dõi 4xx riêng |
-| Loại mọi 4xx khỏi giám sát | Bỏ lỡ auth/route/quota regression | Alert theo baseline/cohort/canary cho 401/403/404/429 |
-| Chỉ đo 5xx trong ứng dụng | Bỏ timeout/TLS/gateway error | Lấy thêm telemetry edge và synthetic clients |
-| Coi mọi 2xx là thành công nghiệp vụ | Không thấy sai dữ liệu, 202 job treo | Business correctness/completion SLIs |
-| Mọi exception đều map 400 | Che bug và làm client hiểu sai | Chỉ map lỗi dự kiến bằng code cụ thể; 5xx cho lỗi server |
-| Dùng exception message làm error code | Metric cardinality cao, lộ dữ liệu, dashboard không ổn định | Stable enum/code, message chỉ để người dùng đọc |
-| Ghi stack trace cho mỗi 404 | Tốn chi phí, log noise | Sampling/INFO cho expected, ERROR cho unexpected |
-| Dùng `userId`/`orderId` làm metric label | Nổ cardinality, rò PII | Route template, enum reason, cohort nhỏ |
-| Nối số lỗi ở CDN và API rồi cộng | Đếm một request hai lần | Chọn SLI measurement boundary; trace để tìm root cause |
-| Đọc CORS error chỉ từ 200 backend | Không thấy browser bị chặn | RUM/frontend errors và preflight/edge headers |
-| Báo 503 vì một client vượt quota | Client retry sai, mất tín hiệu fairness | 429 cho client quota, 503 cho service overload |
-| Đặt ngưỡng alert không có runbook | Pager fatigue | Alert gắn user impact, owner, bước xử lý |
-| Expose Actuator/Prometheus công khai | Rò thông tin hạ tầng | Chặn bằng network/auth và cấu hình endpoint |
-| Ghi Authorization header vào trace/log | Lộ token | Redaction và allowlist field cho telemetry |
+| Counting all 4xx as server errors | Artificially bad SLO, noisy alerts | Classify expected rejections per contract; track 4xx separately |
+| Excluding all 4xx from monitoring | Misses auth, routing, and quota regressions | Alert on baselines, cohorts, and canaries for 401/403/404/429 |
+| Measuring only app 5xx | Misses timeouts, TLS, and gateway errors | Add edge telemetry and synthetic clients |
+| Treating all 2xx as business success | Blind to wrong data and stuck 202 jobs | Track business correctness and completion SLIs |
+| Mapping all exceptions to 400 | Hides bugs and misleads callers | Map only expected errors to explicit codes; 5xx for server faults |
+| Using exception messages as error codes | High cardinality, data leaks, unstable charts | Use stable enums/codes; keep messages for humans |
+| Logging stack traces on every 404 | Wasted cost and noisy logs | Sample/INFO for expected, ERROR for unexpected |
+| Using `userId`/`orderId` as metric labels | Cardinality explosion, PII leaks | Route templates, reason enums, small cohorts |
+| Summing errors from CDN and API | Double-counts single requests | Pick one SLI measurement boundary; use traces for root cause |
+| Reading CORS errors only from backend 200s | Misses browser blocks | Track RUM/frontend errors alongside preflight/edge headers |
+| Returning 503 when a client hits quota | Misguided client retries, hides fairness | Use 429 for client quota, 503 for service overload |
+| Alert thresholds without runbooks | Pager fatigue | Tie alerts to user impact, owners, and action steps |
+| Exposing Actuator/Prometheus publicly | Leaks infra details | Enforce network/auth restrictions and endpoint filtering |
+| Logging `Authorization` headers in traces/logs | Token compromise | Redaction and allowlisted telemetry fields |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài tập 1 — Phân loại 4xx dự kiến và ảnh hưởng chất lượng
+### Exercise 1 — Classifying Expected 4xx vs. Quality-Impacting Failures
 
-Cho các quan sát sau:
+Given these observations:
 
-1. 10.000 request GET; 200 response 404 cho ID do bot dò tìm.
-2. 300 request checkout đúng token/scope; sau deploy đều nhận 403.
-3. Một người dùng gửi PATCH với ETag cũ và nhận 412.
-4. Tenant có quota 100/phút gửi 120 request/phút và nhận 20 lần 429.
-5. Redis limiter gộp mọi API key thành một bucket, làm các tenant dưới quota cũng nhận 429.
-6. API trả 200 nhưng body chứa đơn hàng của tenant khác.
+1. 10,000 GET requests; 200 responses are 404 for IDs probed by bots.
+2. 300 checkout requests with valid tokens/scopes all receive 403 after a deploy.
+3. One user sends PATCH with an old ETag and receives 412.
+4. A tenant with a 100/min quota sends 120 req/min and receives twenty 429 responses.
+5. A Redis limiter merges all API keys into one bucket, causing sub-quota tenants to get 429.
+6. The API returns 200 with another tenant's order in the body.
 
-Yêu cầu: chọn `EXPECTED_REJECTION`, `IMPACTING` hoặc `NEEDS_REVIEW`; đề xuất metric, log, alert tương ứng. Giải thích vì sao status 4xx/2xx không đủ.
+Task: label each `EXPECTED_REJECTION`, `IMPACTING`, or `NEEDS_REVIEW`, and propose corresponding metrics, logs, and alerts. Explain why HTTP 4xx/2xx status alone is insufficient.
 
-**Gợi ý:** (1) thường expected theo hợp đồng và traffic classification; (2) impacting; (3) expected; (4) expected nếu policy đúng; (5) impacting; (6) impacting nghiêm trọng. Khi không có bằng chứng bot hay policy đúng, giữ NEEDS_REVIEW trước khi kết luận.
+*Hints:* (1) usually expected per contract and traffic classification; (2) impacting; (3) expected; (4) expected if policy holds; (5) impacting; (6) severe impacting. Without evidence proving bot traffic or valid policy behavior, keep `NEEDS_REVIEW` until verified.
 
-### Bài tập 2 — Viết SLI cho Orders API
+### Exercise 2 — Writing SLIs for the Orders API
 
-Cho một tháng có 100.000 request đủ điều kiện, gồm 96.000 2xx đúng hạn/đúng dữ liệu, 2.500 expected 4xx, 1.000 5xx/transport timeout và 500 4xx do route regression.
+In one month with 100,000 eligible requests: 96,000 are timely, accurate 2xx; 2,500 are expected 4xx; 1,000 are 5xx/transport timeouts; and 500 are 4xx from a route regression.
 
-Hãy tính availability SLI khi expected 4xx được tính good; so với SLO 99,9%; tính error budget tương đương số request và xác định đã vượt bao nhiêu. Sau đó thiết kế một SLI khác cho `POST /orders` trả 202 nhưng operation cần hoàn tất trong 10 phút.
+Compute the availability SLI when expected 4xx count as good; compare against a 99.9% SLO; compute the request error budget and by how much it was exceeded. Then design a second SLI for `POST /orders` returning 202 where operations must finish within 10 minutes.
 
-**Đáp án kiểm tra:** Good = 98.500; bad = 1.500; SLI = **98,5%**. Với 100.000 request và mục tiêu 99,9%, budget là **100 bad events**; vượt **1.400** event. Async SLI phải đo operation kết thúc đúng SLA, không chỉ status 202.
+*Check answer:* Good = 98,500; bad = 1,500; SLI = **98.5%**. On 100,000 requests with a 99.9% target, budget = **100 bad events**, exceeded by **1,400** events. The async SLI must measure operations completing within the SLA, not just HTTP 202 acceptance.
 
-### Bài tập 3 — Mở rộng Problem Details và metric trong Spring
+### Exercise 3 — Extending `ProblemDetail` and Metrics in Spring
 
-Viết Spring `@RestControllerAdvice` cho `InvalidCartException → 422 INVALID_CART`, `OrderVersionConflictException → 412 ORDER_VERSION_CONFLICT` khi dùng `If-Match`, `DependencyUnavailableException → 503 DEPENDENCY_UNAVAILABLE`. Trả `application/problem+json`, không lộ SQL/stack trace, bổ sung correlation ID an toàn. Dùng Micrometer đếm `api.business.rejections` theo một enum có tập giá trị hữu hạn.
+Implement Spring `@RestControllerAdvice` for `InvalidCartException → 422 INVALID_CART`, `OrderVersionConflictException → 412 ORDER_VERSION_CONFLICT` with `If-Match`, and `DependencyUnavailableException → 503 DEPENDENCY_UNAVAILABLE`. Return `application/problem+json` without SQL or stack traces, adding a safe correlation ID. Use Micrometer to count `api.business.rejections` over a bounded enum.
 
-**Tiêu chí đạt:** Expected 4xx và impacting 503 có HTTP status/code nhất quán; metric không chứa raw path/user ID và không double count.
+*Acceptance criteria:* expected 4xx and impacting 503 return consistent HTTP statuses and codes; metrics carry no raw paths or user IDs and never double-count.
 
-### Bài tập 4 — Kiểm 401/403 regression sau key rotation
+### Exercise 4 — Checking 401/403 Regressions After Key Rotation
 
-Một deploy thay JWKS cache hoặc audience validator, sau đó 401 tăng lên 80% trên request của người dùng đã đăng nhập. Hãy đưa ra runbook: nguồn log/trace/metric cần xem, cách phân biệt token hết hạn thật với validator lỗi, canary bằng access token test hợp lệ, cách rollback an toàn và regression tests.
+A deploy alters JWKS caching or audience validation, spiking 401s to 80% for signed-in users. Write a runbook covering logs/traces/metrics to inspect, how to distinguish real expired tokens from validator bugs, valid-token canary checks, safe rollback, and regression tests.
 
-**Tiêu chí đạt:** Không mở bỏ kiểm chữ ký/audience; xem 401 tăng là sự cố chất lượng khi request hợp lệ bị chặn; có xác thực trở lại sau sửa.
+*Acceptance criteria:* never disable signature/audience checks; treat rising 401s blocking valid requests as a quality incident; re-verify auth after fixing.
 
-### Bài tập 5 — Thiết kế dashboard cho 429 và 503
+### Exercise 5 — Designing a Dashboard for 429 and 503
 
-Một đối tác vượt quota 100/phút nên nhận 429, trong khi một sự cố DB khiến nhiều tenant nhận 503. Hãy thiết kế dashboard tách quota key/policy, per-route 429, `Retry-After`, DB pool, queue, 503, p99 và error budget burn. Xác định chính sách client retry phù hợp cho từng lỗi.
+One partner exceeds 100/min and should see 429, while a DB incident triggers 503 across tenants. Design a dashboard separating quota keys/policies, per-route 429s, `Retry-After`, DB pool, queues, 503s, p99, and error-budget burn. Specify proper client retry behavior for each.
 
-**Tiêu chí đạt:** Không coi 429 của client vượt quota là server outage; không coi 503 là do client sử dụng quá mức; retry/backoff có giới hạn, POST cần idempotency.
+*Acceptance criteria:* never treat client-quota 429s as a server outage or 503s as client overuse; enforce bounded retry/backoff and idempotency on POSTs.
 
-### Bài tập 6 — Không tin HTTP 200/202
+### Exercise 6 — Not Trusting HTTP 200/202
 
-Orders API trả 202 cho 1.000 operation; 950 hoàn tất trong 5 phút, 30 hoàn tất sau 20 phút và 20 không hoàn tất. SLO nghiệp vụ là 99% hoàn tất trong 10 phút. Hãy tính completion SLI, xác định nhóm vi phạm, thiết kế metric `operation_completion_age`/backlog và cảnh báo cho `RECONCILING` quá SLA.
+Orders API returns 202 for 1,000 operations; 950 finish within 5 minutes, 30 finish after 20 minutes, and 20 never finish. The business SLO is 99% completion within 10 minutes. Compute the completion SLI, identify breaching cohorts, design `operation_completion_age`/backlog metrics, and add alerts for `RECONCILING` beyond SLA.
 
-**Đáp án kiểm tra:** 950/1.000 = **95%**, thấp hơn SLO 99%; có 50 operation vi phạm ngưỡng 10 phút, dù HTTP ban đầu đều có thể là 202 hợp lệ.
+*Check answer:* 950/1,000 = **95%**, below the 99% SLO; 50 operations breached the 10-minute threshold despite all initially receiving valid HTTP 202 responses.
 
-### Bài tập 7 — Viết integration tests cho observability
+### Exercise 7 — Writing Integration Tests for Observability
 
-Tạo test dùng Spring Security và PostgreSQL Testcontainers để xác minh:
+Create tests using Spring Security and PostgreSQL Testcontainers verifying:
 
-- Request malformed trả 400, Problem Details code ổn định, không ghi stack trace.
-- Người dùng thuộc tenant A đọc order B nhận 404/403 theo policy và không lộ dữ liệu.
-- Token sai audience bị `JwtDecoder` thật từ chối 401.
-- Quota theo tenant đúng trả 429; DB mất kết nối trả 503.
-- `MeterRegistry` ghi HTTP request theo URI template; metric domain chỉ tăng một lần.
-- Trace ID có thể liên hệ với log request, không có raw token.
+- Malformed requests return 400 with a stable Problem Details code and no stack trace.
+- Tenant A reading Tenant B's order gets 404/403 per policy without leaking data.
+- Wrong-audience tokens are rejected with 401 by the real `JwtDecoder`.
+- Exceeded tenant quotas return 429; disconnected DB returns 503.
+- `MeterRegistry` records HTTP requests under URI templates; domain metrics increment once.
+- Trace IDs correlate with request logs without raw tokens.
 
-**Tiêu chí đạt:** Tách `jwt()` mock authorization tests với JWT/JWKS thật; có kiểm dữ liệu, metrics và logs/trace theo khả năng test infrastructure. Testcontainers không tự thay thế việc kiểm bảo mật.
+*Acceptance criteria:* separate mock `jwt()` authorization tests from real JWT/JWKS verification; assert data, metrics, and logs/traces within your test infrastructure's capabilities. Testcontainers alone does not guarantee security validation.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. **404 có luôn làm availability SLI xấu không?** Không. Nếu resource không tồn tại và server xử lý đúng contract, đó có thể là expected rejection.
-2. **Tất cả 4xx đều vô hại?** Không. Regression router/authorization/quota có thể làm mất chức năng dù trả 4xx.
-3. **Một 429 có đồng nghĩa quá tải server?** Không. Thường là quota consumer; kiểm tính đúng đắn của limiter.
-4. **503 khác 429 thế nào?** 503 mô tả service tạm không sẵn sàng; 429 thường từ chối vì caller vượt giới hạn sử dụng.
-5. **Nếu API trả 200 nhưng dữ liệu sai tenant, SLI có nên xem tốt không?** Không; đó là lỗi correctness/security nghiêm trọng.
-6. **SLI có nên chỉ tính request mà server trả status?** Không nếu cần phản ánh người dùng; gateway/transport timeout cũng có thể làm request thất bại.
-7. **Có nên gắn `userId` làm Prometheus label?** Không; nguy cơ cardinality cao và rò thông tin.
-8. **Tại sao cần app error code ngoài HTTP status?** Để phân biệt nguyên nhân và tạo tín hiệu ổn định cho client/telemetry.
-9. **`jwt()` trong MockMvc chứng minh chữ ký JWT thật?** Không; nó bypass decoder. Cần test bearer/JWKS thật.
-10. **202 Accepted chứng minh job đã hoàn tất chưa?** Chưa; cần business completion SLI và trạng thái operation.
-11. **Alert nào có thể bắt 403 regression dù 5xx = 0?** Canary request có quyền hợp lệ, cohort baseline và policy deny anomaly.
-12. **Expected 4xx có thể vẫn cần log bảo mật?** Có, nhất là tấn công dò quét hoặc brute-force; bảo vệ PII/token.
+1. **Does a 404 always hurt the availability SLI?** No. When the resource does not exist and the server enforces the contract properly, it can be an expected rejection.
+2. **Are all 4xx responses harmless?** No. Routing, authorization, or quota regressions break functionality even while returning 4xx.
+3. **Does 429 mean server overload?** No. It usually signals consumer quota enforcement; verify limiter accuracy.
+4. **How does 503 differ from 429?** 503 indicates temporary service unavailability; 429 rejects callers exceeding usage limits.
+5. **If the API returns 200 with another tenant's data, should the SLI treat it as good?** No; that is a severe correctness/security failure.
+6. **Should an SLI count only requests where the server emitted a status?** Not if representing user experience; gateway and transport timeouts also fail user requests.
+7. **Should `userId` be a Prometheus label?** No; it risks cardinality explosion and data exposure.
+8. **Why add application error codes beyond HTTP status?** To distinguish specific causes and emit stable signals for clients and telemetry.
+9. **Does `jwt()` in MockMvc prove real JWT signature checking?** No; it bypasses the decoder. Test real bearer tokens/JWKS separately.
+10. **Does `202 Accepted` prove a job completed?** No; track a business completion SLI and operation state.
+11. **What alerts catch a 403 regression when 5xx = 0?** Authorized canary transactions, cohort baselines, and policy-deny anomaly detection.
+12. **Can expected 4xx still require security logging?** Yes, especially scanning or brute-force probes—while protecting PII and tokens.
 
-## 14. Tài liệu chuẩn và checklist
+## 14. Authoritative References and Checklist
 
-Tài liệu đối chiếu:
+References:
 
-- **RFC 9110 — HTTP Semantics:** ý nghĩa nhóm 4xx, 5xx và từng status — https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 6585 — Additional HTTP Status Codes:** 429 và quy tắc liên quan — https://www.rfc-editor.org/rfc/rfc6585
-- **RFC 9457 — Problem Details for HTTP APIs:** định dạng lỗi có cấu trúc — https://www.rfc-editor.org/rfc/rfc9457
-- **RFC 9111 — HTTP Caching:** tránh cache sai response riêng/có lỗi — https://www.rfc-editor.org/rfc/rfc9111
-- **W3C Trace Context:** `traceparent`/`tracestate` để liên kết trace — https://www.w3.org/TR/trace-context/
+- **RFC 9110 — HTTP Semantics:** semantics of 4xx, 5xx, and individual statuses — https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 6585 — Additional HTTP Status Codes:** 429 and related rules — https://www.rfc-editor.org/rfc/rfc6585
+- **RFC 9457 — Problem Details for HTTP APIs:** structured error format — https://www.rfc-editor.org/rfc/rfc9457
+- **RFC 9111 — HTTP Caching:** avoiding mis-cached private/error responses — https://www.rfc-editor.org/rfc/rfc9111
+- **W3C Trace Context:** `traceparent`/`tracestate` for trace linkage — https://www.w3.org/TR/trace-context/
 - **OpenTelemetry — Concepts and semantic conventions:** metrics, logs, traces — https://opentelemetry.io/docs/concepts/
 - **Spring Boot Actuator/Metrics:** https://docs.spring.io/spring-boot/reference/actuator/metrics.html
 - **Spring Boot Tracing:** https://docs.spring.io/spring-boot/reference/actuator/tracing.html
 - **Spring Security Resource Server:** https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html
 - **Google SRE Workbook — Alerting on SLOs:** https://sre.google/workbook/alerting-on-slos/
 
-Trước khi công bố dashboard và alert cho REST API, hãy xác nhận:
+Before publishing REST API dashboards and alerts, verify:
 
-- Định nghĩa **eligible traffic**, **good event** và SLO có được ghi rõ, ổn định trước khi có sự cố?
-- 400/401/403/404/409/412/422/429 có error code ổn định, phân loại theo contract và có theo dõi spike?
-- 5xx/transport timeout ở edge và ở application có được phân biệt nguồn, tránh đếm trùng?
-- Có **latency** và **business correctness/completion** SLI để phát hiện 200/202 không đúng chất lượng?
-- Metric dùng route template và enum có cardinality thấp, không gắn user/token/ID động?
-- Log/trace có correlation ID, nguyên nhân, policy decision và đã loại secret/PII?
-- `@RestControllerAdvice`, security filters và gateway trả lỗi nhất quán, không che bug bằng 4xx tùy tiện?
-- Có canary cho request hợp lệ với JWT/scope/tenant, phát hiện 401/403/404 regression?
-- Alert gắn **tác động người dùng, error budget burn và runbook**, không chỉ số lần exception?
-- Test chứng minh HTTP, metric, trace và dữ liệu nghiệp vụ; CI chạy kiểm thử thích hợp trước deploy?
+- Are **eligible traffic**, **good events**, and SLOs documented and frozen before incidents?
+- Do 400/401/403/404/409/412/422/429 responses carry stable error codes classified per contract with spike monitoring?
+- Are edge and application 5xx/transport timeouts distinguished by source without double-counting?
+- Are **latency** and **business correctness/completion** SLIs tracking quality issues hidden behind 200/202?
+- Do metrics use low-cardinality route templates and enums without dynamic user/token/ID labels?
+- Do logs and traces include correlation IDs, causes, and policy decisions while excluding secrets/PII?
+- Do `@RestControllerAdvice`, security filters, and gateways emit consistent errors without masking bugs as 4xx?
+- Do authorized JWT/scope/tenant canaries catch 401/403/404 regressions?
+- Are alerts tied to **user impact, error-budget burn, and runbooks** rather than raw exception counts?
+- Do tests verify HTTP, metrics, traces, and domain state, running appropriately in CI before deploy?
 
-**Điểm cốt lõi:** Trong REST API, **4xx có thể là kết quả dự kiến của hợp đồng**: từ chối request sai, thiếu quyền, conflict hoặc vượt quota đúng chính sách. Nhưng **chất lượng dịch vụ** phải được đo qua những request và nghiệp vụ mà hệ thống cam kết phục vụ: 4xx do regression, 5xx, timeout và cả 2xx sai kết quả đều có thể là sự cố. Phân loại đúng nguyên nhân, gắn metric/log/trace và định nghĩa SLI minh bạch giúp vận hành phản ứng trước tác động thật thay vì chạy theo màu đỏ của status.
+**Core takeaway:** In REST APIs, **4xx can be an expected contract outcome**: rejecting malformed input, unauthorized access, conflicts, or quota overages. Yet **service quality** must be measured across the requests and workflows the system promises to serve: regression 4xxs, 5xxs, timeouts, and wrong-result 2xxs can all constitute incidents. Accurate root-cause classification, correlated metrics/logs/traces, and transparent SLI definitions keep operations focused on real user impact rather than chasing red status digits.

@@ -1,51 +1,51 @@
-# Tránh biến siêu dữ liệu thành giả định tuyệt đối về hành vi thực thi trong JDBC
+# Avoiding Turning Metadata into Absolute Assumptions About Execution Behavior in JDBC
 
-Trong **JDBC**, siêu dữ liệu (*metadata*) giúp ứng dụng Java hỏi driver và cơ sở dữ liệu về cấu trúc bảng, kiểu cột, tên sản phẩm, phiên bản, mức cô lập và những tính năng được công bố là có hỗ trợ. Nhờ `DatabaseMetaData`, `ResultSetMetaData` và `ParameterMetaData`, ứng dụng có thể kiểm tra thông tin lúc chạy mà không phải viết cố định mọi đặc điểm của database vào mã nguồn.
+In **JDBC**, *metadata* lets a Java application query the driver and database about table structures, column types, product names, versions, isolation levels, and advertised features. Using `DatabaseMetaData`, `ResultSetMetaData`, and `ParameterMetaData`, an application can inspect details at runtime instead of hardcoding every database characteristic in source code.
 
-Tuy vậy, có một ranh giới quan trọng: **siêu dữ liệu mô tả cấu trúc hoặc khả năng được công bố, không phải lời bảo đảm tuyệt đối về cách mọi câu SQL sẽ thực thi trong mọi điều kiện**. Ví dụ, `supportsBatchUpdates() == true` không đồng nghĩa mọi batch đều nguyên tử; `supportsGetGeneratedKeys() == true` không đảm bảo driver trả đúng một khóa theo đúng thứ tự cho từng phần tử batch; còn `supportsTransactionIsolationLevel(...) == true` không mô tả toàn bộ cơ chế khóa, snapshot và xung đột của hệ quản trị.
+However, there is an important boundary: **metadata describes structure or advertised capabilities, not an absolute guarantee of how every SQL statement will execute under all conditions**. For instance, `supportsBatchUpdates() == true` does not mean every batch is atomic; `supportsGetGeneratedKeys() == true` does not guarantee the driver returns one key in exact order for each batch item; and `supportsTransactionIsolationLevel(...) == true` does not describe the DBMS's full locking, snapshot, and conflict mechanics.
 
-Bài học thuộc chương **Siêu dữ liệu** của module **JDBC**. Ta sẽ phân biệt thông tin metadata với hành vi thực thi, học cách quan sát cấu trúc bảng và kết quả truy vấn bằng các API chuẩn, đánh giá các giới hạn của metadata, rồi thiết kế quy trình kiểm chứng trên cơ sở dữ liệu thật. Nội dung gắn với `DataSource`, `PreparedStatement`, `ResultSet`, CRUD, transaction, batching, xử lý lỗi và hiệu năng.
+This lesson belongs to the **Metadata** chapter of the **JDBC** module. We will distinguish metadata from execution behavior, learn to inspect table structure and query results using standard APIs, evaluate metadata limitations, and design a verification workflow against a real database. The content ties into `DataSource`, `PreparedStatement`, `ResultSet`, CRUD, transactions, batching, error handling, and performance.
 
-## 1. Metadata trả lời câu hỏi nào?
+## 1. Which Questions Does Metadata Answer?
 
-JDBC có ba nhóm metadata quan trọng:
+JDBC provides three key metadata groups:
 
-| API | Nguồn lấy | Câu hỏi thích hợp |
+| API | Obtained From | Appropriate Questions |
 | --- | --- | --- |
-| `DatabaseMetaData` | `connection.getMetaData()` | Database và driver tên gì, phiên bản nào? Những tính năng nào được công bố hỗ trợ? Bảng, cột, khóa và chỉ mục nào được nhìn thấy? |
-| `ResultSetMetaData` | `resultSet.getMetaData()` | Kết quả của câu truy vấn này có bao nhiêu cột, tên nhãn cột là gì, kiểu SQL và đặc tính được báo cáo là gì? |
-| `ParameterMetaData` | `preparedStatement.getParameterMetaData()` | Statement có bao nhiêu tham số `?`, kiểu SQL hay chế độ tham số nào được driver mô tả? |
+| `DatabaseMetaData` | `connection.getMetaData()` | What are the database and driver names and versions? Which features are advertised as supported? Which tables, columns, keys, and indexes are visible? |
+| `ResultSetMetaData` | `resultSet.getMetaData()` | How many columns does this query result have, what are their column labels, and what SQL types and properties are reported? |
+| `ParameterMetaData` | `preparedStatement.getParameterMetaData()` | How many `?` parameters does the statement have, and what SQL types or parameter modes are described by the driver? |
 
-Một số ví dụ về câu hỏi mà metadata **không tự trả lời đầy đủ**:
+Examples of questions metadata **cannot fully answer on its own**:
 
-- Một `INSERT` cụ thể có thành công dưới quyền của tài khoản hiện tại và trigger hiện có không?
-- Một `UPDATE` đang cạnh tranh có bị chặn, deadlock hoặc hủy do serialization không?
-- `executeBatch()` có đảm bảo tất cả phần tử cùng thành công hoặc rollback khi gặp lỗi không?
-- Với câu lệnh `INSERT` nhiều hàng, khóa sinh ra có được trả đầy đủ và đúng thứ tự tương ứng đầu vào không?
-- Một `SELECT` nhất định có thực sự dùng chỉ mục, streaming hay cursor trên server không?
-- Giá trị SQL `NULL` hay dữ liệu Unicode/decimal cụ thể có được chuyển thành kiểu Java như dự tính không?
-- Nếu schema vừa được migrate, thông tin metadata đã phản ánh tất cả thay đổi trên kết nối đang dùng chưa?
+- Will a specific `INSERT` succeed under the current account's privileges and existing triggers?
+- Will a concurrent `UPDATE` block, deadlock, or abort due to serialization failure?
+- Does `executeBatch()` guarantee all items succeed together or roll back together on failure?
+- With a multi-row `INSERT`, are generated keys returned completely and in exact input order?
+- Will a given `SELECT` actually use an index, streaming, or a server-side cursor?
+- Will SQL `NULL` or specific Unicode/decimal data convert to Java types as expected?
+- If the schema was recently migrated, does metadata already reflect all changes on the active connection?
 
-Đó là các câu hỏi về **quyền truy cập, dữ liệu, kế hoạch thực thi, trạng thái transaction, cấu hình server và hành vi của driver**. Cần kiểm tra tại đúng tầng liên quan.
+Those are questions about **access privileges, data, execution plans, transaction state, server configuration, and driver behavior**. They must be verified at the appropriate layer.
 
-### Ba mức độ chắc chắn
+### Three Levels of Certainty
 
 ```text
-Metadata / hợp đồng JDBC
-       │  Cho biết thông tin hoặc tính năng được công bố
+Metadata / JDBC contract
+       │  Reports advertised info or capabilities
        ▼
-Tài liệu driver + hệ quản trị + cấu hình
-       │  Giải thích điều kiện hỗ trợ, ngoại lệ và ngữ nghĩa
+Driver docs + DBMS docs + configuration
+       │  Explains support conditions, exceptions, and semantics
        ▼
-Thực thi và kiểm thử với SQL, schema, dữ liệu thực
-          Xác nhận hành vi trong môi trường sẽ triển khai
+Execution and testing with real SQL, schema, and data
+          Confirms behavior in the target deployment environment
 ```
 
-Ba mức độ bổ sung cho nhau. Metadata rất hữu ích để **phát hiện khả năng**, tài liệu giúp hiểu **điều kiện sử dụng**, còn kiểm thử và quan sát runtime xác nhận **hành vi cho trường hợp cụ thể**.
+These three levels complement one another. Metadata is valuable for **discovering capabilities**, documentation explains **usage conditions**, and runtime testing and observation confirm **behavior for concrete cases**.
 
-## 2. Đọc `DatabaseMetaData`: một bản khảo sát, chưa phải chứng nhận
+## 2. Reading `DatabaseMetaData`: A Survey, Not a Certification
 
-Ví dụ sau sử dụng `DataSource` và một `Connection` để in thông tin cơ sở dữ liệu cùng các khả năng JDBC công bố:
+The example below uses `DataSource` and a `Connection` to print database info along with advertised JDBC capabilities:
 
 ```java
 import javax.sql.DataSource;
@@ -90,35 +90,35 @@ public final class MetadataInspector {
 }
 ```
 
-Điểm quan trọng trong cách đọc kết quả:
+Key points when reading the output:
 
-1. `getDatabaseProductName()` và `getDriverVersion()` giúp nhận diện môi trường, nhưng một phiên bản driver có thể kết nối với nhiều phiên bản server hoặc chạy dưới cấu hình khác nhau.
-2. Các phương thức `supports...()` mô tả **khả năng hỗ trợ được công bố**. Giá trị `true` không chứng minh mọi cú pháp, kiểu cột hoặc tình huống đồng thời đều hoạt động giống nhau. `false` là tín hiệu không nên thiết kế chức năng dựa vào tính năng đó theo cách đang yêu cầu.
-3. `getDefaultTransactionIsolation()` là thông tin mặc định được metadata báo cáo; `connection.getTransactionIsolation()` là giá trị **hiện được kết nối báo về**. Với connection pool, trạng thái hiện tại có thể đã được cấu hình khác mặc định.
-4. `getAutoCommit()` cung cấp **trạng thái kết nối**, không phải năng lực database. Ngay cả cùng một mức cô lập, `autoCommit=true` và một transaction nhiều câu lệnh có thể cho kết quả quan sát khác nhau.
-5. Lấy metadata tự nó cũng có thể liên quan giao tiếp với driver/server và ném `SQLException`. Không nên giả định mọi lần introspection là miễn phí.
+1. `getDatabaseProductName()` and `getDriverVersion()` identify the environment, but one driver version can connect to multiple server versions or run under different settings.
+2. `supports...()` methods describe **advertised support**. A `true` value does not prove every syntax variant, column type, or concurrency scenario works identically. `false` signals not to design features assuming that capability works in the requested manner.
+3. `getDefaultTransactionIsolation()` is the default reported by metadata; `connection.getTransactionIsolation()` is the value **currently reported by the connection**. With a connection pool, the active state may be configured differently from the default.
+4. `getAutoCommit()` gives **connection state**, not database capability. Even at the same isolation level, `autoCommit=true` versus a multi-statement transaction can yield different observed behavior.
+5. Reading metadata itself can involve driver/server communication and throw `SQLException`. Do not assume introspection calls are free.
 
-Khi kết quả khảo sát được dùng để chọn tính năng quan trọng, hãy ghi nhận **database, phiên bản, driver, cấu hình pool và câu SQL thực tế** trong tài liệu triển khai. Một `boolean` đơn lẻ không thể thay thế những thông tin này.
+When survey results drive critical feature choices, document the **database, version, driver, pool configuration, and actual SQL** in deployment notes. A single `boolean` cannot replace those details.
 
-## 3. Những suy diễn sai phổ biến từ metadata
+## 3. Common False Inferences from Metadata
 
-| Tín hiệu metadata | Suy diễn hấp tấp | Cách hiểu và kiểm chứng |
+| Metadata Signal | Hasty Inference | Proper Understanding and Verification |
 | --- | --- | --- |
-| `supportsTransactions() == true` | Mọi câu SQL và mọi bảng đều có thể rollback | Kiểm tra storage engine, loại DDL, tính chất transaction của câu lệnh và cách driver/server xử lý commit. |
-| `supportsBatchUpdates() == true` | Batch luôn nhanh, nguyên tử và trả số hàng đầy đủ | Thử `executeBatch()`, `getUpdateCounts()`, lỗi giữa batch, `autoCommit` và transaction. |
-| `supportsGetGeneratedKeys() == true` | Luôn có một khóa cho mỗi `INSERT`, kể cả batch, theo đúng thứ tự | Yêu cầu khóa đúng cách, kiểm tra `getGeneratedKeys()` với câu SQL và driver cụ thể; kiểm tra số lượng/thứ tự. |
-| `supportsTransactionIsolationLevel(REPEATABLE_READ)` | Không có phantom, write skew hay lỗi cạnh tranh | Thử với nhiều `Connection` độc lập; xem ngữ nghĩa snapshot/locking của sản phẩm. |
-| `supportsResultSetType(TYPE_SCROLL_INSENSITIVE)` | Mọi câu query đều cho `ResultSet` cuộn tự do | Thử request cụ thể khi `prepareStatement(...)`, kiểm tra type thực tế và trường hợp driver hạ cấp. |
-| `getColumns(...)` trả `IS_NULLABLE = NO` | Ứng dụng chẳng cần kiểm tra giá trị | Bản ghi vẫn có thể bị chặn bởi các ràng buộc hoặc chuyển kiểu khác; metadata có thể phản ánh schema khác thời điểm thực thi. |
-| `getTables(...)` không có bảng đang tìm | Bảng chắc chắn không tồn tại | Xem catalog/schema, chữ hoa-thường, pattern, quyền truy cập, loại đối tượng và schema hiện hành. |
-| `getColumnClassName(...)` trả `java.lang.Integer` | Mọi giá trị phải được ánh xạ bằng `getInt()` và không thể `NULL` | Đọc đúng kiểu SQL/Java, xử lý `NULL`; class name là thông tin driver báo cho `getObject()`, không là bảo đảm cho mọi mapper. |
-| `supportsStoredProcedures() == true` | `CallableStatement` gọi được mọi function/procedure không cần điều chỉnh | Kiểm tra cú pháp `CALL`/function, tham số `OUT`, cursor và quy tắc transaction riêng hệ quản trị. |
+| `supportsTransactions() == true` | Every SQL statement and table can roll back | Check storage engine, DDL rules, transactional behavior of statements, and how driver/server handle commits. |
+| `supportsBatchUpdates() == true` | Batches are always fast, atomic, and return full row counts | Test `executeBatch()`, `getUpdateCounts()`, mid-batch errors, `autoCommit`, and transactions. |
+| `supportsGetGeneratedKeys() == true` | Always yields one key per `INSERT`, even in batches, in exact order | Request keys properly, test `getGeneratedKeys()` with the exact SQL and driver; verify count and ordering. |
+| `supportsTransactionIsolationLevel(REPEATABLE_READ)` | No phantoms, write skew, or concurrency errors | Test with multiple independent `Connection`s; read the product's snapshot/locking semantics. |
+| `supportsResultSetType(TYPE_SCROLL_INSENSITIVE)` | Every query produces a freely scrollable `ResultSet` | Request specifically in `prepareStatement(...)`, inspect actual type, and handle driver downgrades. |
+| `getColumns(...)` returns `IS_NULLABLE = NO` | Application needs no value validation | Rows can still fail other constraints or type conversions; metadata may reflect a schema from a different point in time. |
+| `getTables(...)` omits the searched table | The table definitely does not exist | Check catalog/schema, casing, patterns, privileges, object types, and active schema. |
+| `getColumnClassName(...)` returns `java.lang.Integer` | Every value must map via `getInt()` and cannot be `NULL` | Read appropriate SQL/Java types, handle `NULL`; class name is driver info for `getObject()`, not a guarantee for every mapper. |
+| `supportsStoredProcedures() == true` | `CallableStatement` invokes any function/procedure without adjustments | Verify `CALL`/function syntax, `OUT` parameters, cursors, and DBMS-specific transaction rules. |
 
-Đây là khác biệt giữa **có tính năng** và **đáp ứng một yêu cầu nghiệp vụ cụ thể**. Đặc biệt, dữ liệu không được ghi đúng hoặc transaction bị bỏ dở không thể được “sửa” bằng việc metadata báo `true`.
+This is the difference between **having a feature** and **meeting a concrete business requirement**. In particular, miswritten data or broken transactions cannot be "fixed" because metadata reported `true`.
 
-## 4. `ResultSetMetaData` cho biết hình dạng kết quả, không chứng minh giá trị thực
+## 4. `ResultSetMetaData` Describes Result Shape, Not Actual Values
 
-Khi mapper xây dựng đối tượng Java từ `ResultSet`, `ResultSetMetaData` giúp phân tích số cột, nhãn, kiểu SQL và các thuộc tính do driver báo cáo. Giả sử có bảng:
+When a mapper builds Java objects from a `ResultSet`, `ResultSetMetaData` helps inspect column counts, labels, SQL types, and driver-reported attributes. Suppose we have table:
 
 ```sql
 CREATE TABLE accounts (
@@ -128,7 +128,7 @@ CREATE TABLE accounts (
 );
 ```
 
-Ví dụ sau truy vấn tập rỗng để xem **hình dạng kết quả**. Cú pháp `WHERE 1 = 0` được nhiều hệ quản trị SQL hỗ trợ; không nên cho rằng mọi hệ có cùng cú pháp cho mọi truy vấn phức tạp.
+The following example queries an empty set to inspect the **result shape**. The `WHERE 1 = 0` syntax is supported by many SQL DBMSs; do not assume every system handles it identically across all complex queries.
 
 ```java
 import javax.sql.DataSource;
@@ -168,30 +168,30 @@ public final class ResultShapeInspector {
 }
 ```
 
-**Những giới hạn cần ghi nhớ:**
+**Limitations to remember:**
 
-- `getColumnLabel(i)` là **nhãn hiển thị của cột kết quả**, có thể là alias sau `AS`; `getColumnName(i)` có thể khác. Khi ánh xạ `ResultSet` theo tên, dùng alias ổn định và không mặc định cả hai là một.
-- `getColumnType(i)` trả mã kiểu từ `java.sql.Types`; `getColumnTypeName(i)` trả tên kiểu do driver báo. Với kiểu đặc thù như JSON, enum, UUID hoặc array, ánh xạ sang Java có thể khác nhau theo driver.
-- `getColumnClassName(i)` mô tả lớp Java mà driver dự kiến sử dụng khi gọi `getObject(i)`. Nó **không phải hợp đồng rằng mọi phương thức `getXxx()`, mọi conversion và mọi giá trị đều tương đương**.
-- `ResultSetMetaData.isNullable(i)` trả một trong `columnNoNulls`, `columnNullable` hoặc `columnNullableUnknown`. Kết quả `columnNullableUnknown` không chứng minh cột có hoặc không cho `NULL`. Với expression, phép tính, join hoặc view, tính nullable còn phức tạp hơn mô tả bảng gốc.
-- `getPrecision()`/`getScale()` giúp hiểu giới hạn được báo, nhưng không thay thế việc thử với `BigDecimal` cụ thể, quy tắc làm tròn hoặc ép kiểu của server.
-- Với phép nối nhiều bảng, `getTableName()` hay `getSchemaName()` có thể rỗng hoặc không đủ để truy nguồn dữ liệu của một biểu thức; không suy từ đó ra tính toàn vẹn của nghiệp vụ.
-- Một truy vấn trả `0` hàng vẫn có metadata của các cột kết quả, nhưng không chứng minh truy vấn thật với dữ liệu đầu vào khác sẽ không phát sinh lỗi runtime.
+- `getColumnLabel(i)` is the **display label of the result column**, such as an `AS` alias; `getColumnName(i)` may differ. When mapping a `ResultSet` by name, use stable aliases and do not assume both are identical.
+- `getColumnType(i)` returns a code from `java.sql.Types`; `getColumnTypeName(i)` returns the type name reported by the driver. For specialized types like JSON, enum, UUID, or arrays, Java mappings can differ by driver.
+- `getColumnClassName(i)` describes the Java class the driver expects to use when `getObject(i)` is called. It is **not a contract that every `getXxx()`, every conversion, and every value behaves equivalently**.
+- `ResultSetMetaData.isNullable(i)` returns one of `columnNoNulls`, `columnNullable`, or `columnNullableUnknown`. `columnNullableUnknown` proves neither that the column allows nor forbids `NULL`. With expressions, arithmetic, joins, or views, nullability is more complex than the base table definition.
+- `getPrecision()`/`getScale()` help understand reported limits, but do not replace testing with concrete `BigDecimal` values, rounding rules, or server casts.
+- With multi-table joins, `getTableName()` or `getSchemaName()` can be empty or insufficient to trace an expression's origin; never infer business integrity from them.
+- A query returning `0` rows still exposes result column metadata, but does not prove the real query with other inputs will never raise runtime errors.
 
-### Ví dụ: metadata kiểu số và giá trị `NULL`
+### Example: Numeric Metadata and `NULL` Values
 
 ```java
-// Giả sử đã có ResultSet rs ở dòng hiện tại:
+// Suppose ResultSet rs is positioned at the current row:
 long id = rs.getLong("account_id");
 BigDecimal balance = rs.getBigDecimal("available_balance");
 String note = rs.getString("note");
 
-// getBigDecimal/getString trả null cho SQL NULL.
-// getLong trả 0 cho SQL NULL, nên phải kiểm tra khi cột có thể NULL:
-boolean idWasNull = rs.wasNull(); // Chú ý: đã đọc cột khác nên SAI.
+// getBigDecimal/getString return null for SQL NULL.
+// getLong returns 0 for SQL NULL, so check when the column can be NULL:
+boolean idWasNull = rs.wasNull(); // Note: another column was already read, so WRONG.
 ```
 
-Đoạn trên minh họa **một lỗi có chủ đích**: `wasNull()` chỉ mô tả **cột vừa được đọc gần nhất** (trong trường hợp này là `note`), không mô tả lại `id`. Nếu cần xác định `id` có `NULL`, phải gọi ngay sau `getLong(...)`:
+The snippet illustrates an **intentional bug**: `wasNull()` applies only to **the most recently read column** (here `note`), not `id`. To determine whether `id` was `NULL`, call it immediately after `getLong(...)`:
 
 ```java
 long id = rs.getLong("account_id");
@@ -203,11 +203,11 @@ BigDecimal balance = rs.getBigDecimal("available_balance");
 String note = rs.getString("note");
 ```
 
-Metadata khai báo khóa chính `NOT NULL` hữu ích nhưng mapper vẫn cần đọc dữ liệu đúng hợp đồng, nhất là khi kết quả là expression, join hoặc cột có thể null. Và đừng bao giờ dựa vào `getColumnClassName()` để bỏ các phép kiểm tra giá trị thực.
+Metadata declaring a primary key `NOT NULL` is helpful, yet mappers still need to read data per contract, especially when results include expressions, joins, or nullable columns. And never rely on `getColumnClassName()` to skip real value checks.
 
-## 5. `ParameterMetaData`: hữu ích để thăm dò, không phải bộ xác thực phổ quát
+## 5. `ParameterMetaData`: Useful for Probing, Not a Universal Validator
 
-`PreparedStatement.getParameterMetaData()` có thể báo số lượng và kiểu tham số `?` được driver suy ra. Tuy nhiên không phải driver nào cũng cung cấp thông tin đầy đủ trước khi thực thi, nhất là với SQL phức tạp, biểu thức chưa rõ kiểu hoặc cú pháp riêng.
+`PreparedStatement.getParameterMetaData()` can report the count and types of `?` parameters inferred by the driver. However, not all drivers provide complete details before execution, especially for complex SQL, untyped expressions, or custom syntax.
 
 ```java
 import java.sql.Connection;
@@ -216,7 +216,7 @@ import java.sql.PreparedStatement;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.SQLException;
 
-// Đoạn mã nằm trong scope đã sở hữu Connection connection.
+// Snippet inside a scope already owning Connection connection.
 String sql = "SELECT id FROM accounts WHERE id = ?";
 
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
@@ -235,18 +235,18 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Không thể suy từ `getParameterType(1)` rằng giá trị người dùng truyền luôn hợp lệ. Một số driver trả kiểu tổng quát hoặc không xác định, và việc database chấp nhận phép chuyển kiểu còn phụ thuộc ngữ cảnh dữ liệu thực tế. Ứng dụng vẫn cần:
+You cannot conclude from `getParameterType(1)` that a user-supplied value is always valid. Some drivers return generic or unknown types, and whether the database accepts a conversion depends on actual data context. The application still must:
 
-- Chọn setter rõ ràng như `setLong()`, `setBigDecimal()`, `setString()`, `setObject()` theo hợp đồng schema.
-- Gán tham số hóa bằng `?` để tránh ghép trực tiếp dữ liệu người dùng vào SQL.
-- Kiểm tra dữ liệu đầu vào và các ràng buộc ở tầng phù hợp.
-- Bắt và xử lý `SQLException` khi `executeQuery()` hoặc `executeUpdate()` thực sự chạy.
+- Choose explicit setters such as `setLong()`, `setBigDecimal()`, `setString()`, `setObject()` per the schema contract.
+- Bind parameters via `?` to avoid concatenating user input directly into SQL.
+- Validate inputs and constraints at the appropriate layers.
+- Catch and handle `SQLException` when `executeQuery()` or `executeUpdate()` actually runs.
 
-Lưu ý `getParameterMetaData()` hoặc getter của đối tượng đó có thể ném các `SQLException` khác ngoài `SQLFeatureNotSupportedException`. Nếu báo lỗi bất thường, cần điều tra; không nên bắt mọi `SQLException` rồi bỏ qua như thể đó chỉ là “không hỗ trợ”.
+Note that `getParameterMetaData()` or its getters can throw other `SQLException`s besides `SQLFeatureNotSupportedException`. Unexpected errors must be investigated; do not catch every `SQLException` and ignore it as merely "unsupported".
 
-## 6. Batch updates: `supportsBatchUpdates()` không có nghĩa “all or nothing”
+## 6. Batch Updates: `supportsBatchUpdates()` Does Not Mean "All or Nothing"
 
-Ví dụ ghi một nhóm đơn hàng bằng `PreparedStatement`:
+Example inserting a group of order lines using `PreparedStatement`:
 
 ```java
 String sql =
@@ -262,23 +262,23 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
     }
 
     int[] counts = statement.executeBatch();
-    // Chỉ diễn giải counts theo hợp đồng JDBC và driver thực tế.
+    // Interpret counts strictly per JDBC contract and actual driver.
 }
 ```
 
-Đây là đoạn lõi giả định `connection` và các đối tượng `OrderLine`/`lines` đã tồn tại, không phải một chương trình độc lập. `DatabaseMetaData.supportsBatchUpdates()` cho biết driver/database công bố hỗ trợ API batch, nhưng:
+This core snippet assumes `connection` and `OrderLine`/`lines` already exist, not a standalone program. `DatabaseMetaData.supportsBatchUpdates()` indicates the driver/database advertises batch API support, yet:
 
-1. **Nguyên tử hay không** phụ thuộc transaction, storage engine và cách batch được xử lý; `executeBatch()` không tự định nghĩa một transaction nguyên tử cho mọi sản phẩm.
-2. `executeBatch()` có thể ném `BatchUpdateException`. `getUpdateCounts()` chứa kết quả theo quy tắc JDBC; driver có thể dừng ngay khi lỗi hoặc tiếp tục các phần tử sau lỗi.
-3. `Statement.SUCCESS_NO_INFO` nghĩa là thành công nhưng không biết số hàng tác động; `Statement.EXECUTE_FAILED` biểu thị phần tử thất bại khi driver tiếp tục xử lý và có thông tin tương ứng.
-4. Driver có thể tối ưu hoặc viết lại batch thành SQL khác theo cấu hình. Khả năng hỗ trợ batch không chứng minh độ trễ thấp hơn từng câu SQL trong mọi workload.
-5. Khi dùng `autoCommit=false`, tầng sở hữu transaction cần quyết định `commit()`/`rollback()`. Với batch một phần thất bại, hãy kiểm tra tác động của transaction, không chỉ số phần tử đã được báo thành công.
+1. **Atomicity** depends on transactions, storage engines, and how the batch is processed; `executeBatch()` does not define an atomic transaction across all products by itself.
+2. `executeBatch()` can throw `BatchUpdateException`. `getUpdateCounts()` holds results per JDBC rules; drivers may halt on the first error or continue processing subsequent items.
+3. `Statement.SUCCESS_NO_INFO` means succeeded with unknown affected row count; `Statement.EXECUTE_FAILED` indicates an item failed when the driver continued execution and recorded it.
+4. Drivers may optimize or rewrite batches into different SQL based on configuration. Batch support does not prove lower latency than individual statements for every workload.
+5. When `autoCommit=false`, the transaction-owning layer decides `commit()`/`rollback()`. On partial batch failure, inspect transaction effects rather than only the items reported successful.
 
-**Không tự fallback bằng cách gửi lại tất cả lệnh nếu chưa biết các phần tử trước đó đã chạy hay chưa.** Re-execution có thể chèn trùng, ghi đè dữ liệu hoặc tạo tác dụng phụ từ trigger.
+**Never fall back by re-sending all statements without knowing whether earlier items already ran.** Re-execution can insert duplicates, overwrite data, or fire triggers twice.
 
-## 7. Generated keys: có hỗ trợ API không đồng nghĩa có ánh xạ chính xác
+## 7. Generated Keys: API Support Does Not Guarantee Exact Mapping
 
-`supportsGetGeneratedKeys() == true` thường được dùng để quyết định có gọi `getGeneratedKeys()` sau `INSERT`. Nhưng cần phân biệt:
+`supportsGetGeneratedKeys() == true` is often checked before calling `getGeneratedKeys()` after an `INSERT`. Still, distinguish carefully:
 
 ```java
 String sql = "INSERT INTO customers (name) VALUES (?)";
@@ -304,48 +304,48 @@ try (PreparedStatement statement = connection.prepareStatement(
             throw new SQLException("Generated customer ID is NULL");
         }
 
-        // Sử dụng id trong hợp đồng của một INSERT thành công.
+        // Use id within the contract of a successful INSERT.
     }
 }
 ```
 
-Trong ví dụ, `connection` được tạo và quản lý ở tầng bên ngoài. Bảng `customers` cần có cột khóa do database sinh và driver phải hỗ trợ đọc khóa dạng `long`; với khóa chuỗi/UUID, thay getter phù hợp. Ngay cả khi `supportsGetGeneratedKeys()` trả `true`:
+In the example, `connection` is created and managed in an outer layer. Table `customers` needs a DB-generated key column and the driver must support reading it as `long`; for string/UUID keys, use an appropriate getter. Even when `supportsGetGeneratedKeys()` returns `true`:
 
-- Statement vẫn phải được chuẩn bị **yêu cầu trả khóa**, chẳng hạn với `RETURN_GENERATED_KEYS` hoặc tên cột cụ thể.
-- `getGeneratedKeys()` có thể không trả dòng nào với một kiểu SQL, driver hoặc bảng nhất định.
-- Nhãn, kiểu và số cột trong `ResultSet` khóa sinh có thể khác giữa driver.
-- Sau `INSERT` nhiều hàng hoặc `executeBatch()`, không mặc định **một khóa trên mỗi phần tử theo đúng thứ tự** khi tài liệu driver chưa cam kết.
-- Có thể cần cú pháp riêng của database như `RETURNING` và chiến lược ánh xạ khác; khi chuyển sang cú pháp riêng, tính khả chuyển SQL giảm.
+- The statement must still be prepared **requesting keys**, such as with `RETURN_GENERATED_KEYS` or explicit column names.
+- `getGeneratedKeys()` may return no rows for certain SQL forms, drivers, or tables.
+- Column labels, types, and column counts in the generated keys `ResultSet` vary across drivers.
+- After multi-row `INSERT` or `executeBatch()`, never assume **one key per input item in exact order** unless driver documentation commits to it.
+- Database-specific syntax like `RETURNING` and custom mapping strategies may be needed; adopting vendor syntax reduces SQL portability.
 
-Nếu `INSERT` đã thực thi nhưng việc đọc khóa thất bại, **không tự chạy lại `INSERT`** để “lấy ID lần nữa”: có thể tạo bản ghi thứ hai. Cần thiết kế transaction và cơ chế truy xuất/đối soát khóa an toàn.
+If the `INSERT` executed but key retrieval failed, **never re-run the `INSERT`** to "get the ID again": that can create a duplicate row. Design transactions and safe key lookup/reconciliation mechanisms instead.
 
-## 8. Mức cô lập: metadata hỗ trợ mức nào vẫn cần thử nghiệm đồng thời
+## 8. Isolation Levels: Supported Level Metadata Still Needs Concurrency Tests
 
-`DatabaseMetaData.supportsTransactionIsolationLevel(...)` và `getDefaultTransactionIsolation()` hữu ích cho cấu hình. Tuy nhiên, hai hệ quản trị cùng quảng bá `REPEATABLE READ` vẫn có thể khác ở cách đọc snapshot, mức khóa và lỗi xung đột.
+`DatabaseMetaData.supportsTransactionIsolationLevel(...)` and `getDefaultTransactionIsolation()` are useful for configuration. However, two DBMSs both advertising `REPEATABLE READ` can still differ in snapshot behavior, lock granularity, and conflict errors.
 
-| Metadata | Điều được biết | Điều cần kiểm chứng thêm |
+| Metadata | What Is Known | What Still Needs Verification |
 | --- | --- | --- |
-| `supportsTransactions()` | Database/driver công bố hỗ trợ transaction | Những bảng và câu SQL cụ thể có rollback đúng không? |
-| `supportsTransactionIsolationLevel(REPEATABLE_READ)` | Mức cô lập này được công bố là hỗ trợ | Phantom, lost update, write skew, blocking, serialization failure như thế nào? |
-| `getDefaultTransactionIsolation()` | Mức mặc định được báo cáo | Kết nối hiện tại/pool có đặt mức khác không? |
-| `connection.getTransactionIsolation()` | Mức kết nối hiện báo về | Server triển khai mức này qua snapshot, khóa hay chính sách khác? |
-| `connection.isReadOnly()` | Trạng thái read-only của kết nối theo API | Server thực sự từ chối các lệnh ghi nào? |
+| `supportsTransactions()` | Database/driver advertises transaction support | Do the specific tables, statement types, and storage engine roll back cleanly? |
+| `supportsTransactionIsolationLevel(REPEATABLE_READ)` | This isolation level is advertised as supported | How do phantoms, lost updates, write skew, blocking, and serialization failures behave? |
+| `getDefaultTransactionIsolation()` | Reported default level | Does the active connection/pool override it? |
+| `connection.getTransactionIsolation()` | Level currently reported by connection | Does the server implement it via snapshots, locking, or another policy? |
+| `connection.isReadOnly()` | API read-only state of connection | Which write statements does the server actually reject? |
 
-Cách tự xác minh ở môi trường thử nghiệm:
+How to verify in a test environment:
 
-1. Tạo hai `Connection` **độc lập**, đều đặt `autoCommit=false` và mức cô lập cần thử **trước khi bắt đầu transaction**.
-2. Cho kết nối A đọc một hàng; kết nối B thay đổi hàng và thử `commit()`.
-3. Kết nối A đọc lại trong cùng transaction; ghi nhận giá trị, blocking, timeout hoặc lỗi.
-4. Thử một truy vấn theo điều kiện (`WHERE status = 'PENDING'`), cho B thêm hàng khớp điều kiện rồi commit, xem A có quan sát phantom không.
-5. Thử bất biến liên hàng (ví dụ hai bác sĩ trực, mỗi transaction cho một người nghỉ) để phát hiện kiểu xung đột không thể suy từ bảng dirty/non-repeatable/phantom truyền thống.
+1. Open two **independent** `Connection`s, setting `autoCommit=false` and the target isolation level on both **before starting transactions**.
+2. Have connection A read a row; have connection B modify that row and attempt `commit()`.
+3. Have connection A read again in the same transaction; record values, blocking, timeouts, or errors.
+4. Run a predicate query (`WHERE status = 'PENDING'`), have B insert a matching row and commit, and observe whether A sees phantoms.
+5. Test multi-row invariants (e.g., two doctors on call, each transaction putting one on leave) to uncover anomalies beyond the classic dirty/non-repeatable/phantom table.
 
-Phân biệt kết quả `supports...()` với thử nghiệm: **không thấy phantom trong một lần chạy** có thể do snapshot cố định, do B chưa commit hoặc do B đang bị khóa chặn. Cần ghi lại lịch chạy và mã lỗi để diễn giải đúng.
+Distinguish `supports...()` results from test observations: **seeing no phantom in one run** may happen because of a fixed snapshot, because B has not committed yet, or because B is blocked by a lock. Record execution schedules and error codes to interpret correctly.
 
-Trong ứng dụng JDBC sử dụng pool, sau khi transaction kết thúc phải phục hồi mức cô lập nếu phương thức đã thay đổi trước khi trả quyền sử dụng. Không thay mức isolation giữa transaction và không dùng `setAutoCommit(true)` để “dọn dẹp” khi rollback chưa thành công: thao tác thay đổi auto-commit có thể commit transaction đang mở.
+In pooled JDBC apps, restore the isolation level after a transaction ends if a method altered it before returning the connection to use. Do not change isolation mid-transaction, and never call `setAutoCommit(true)` to "clean up" when a rollback failed: toggling auto-commit can commit an open transaction.
 
-## 9. Thông tin về `ResultSet` và hành vi cursor
+## 9. `ResultSet` Info and Cursor Behavior
 
-`DatabaseMetaData` còn có các phương thức như:
+`DatabaseMetaData` also includes methods like:
 
 ```java
 boolean scrollable = md.supportsResultSetType(
@@ -356,9 +356,9 @@ boolean updatable = md.supportsResultSetConcurrency(
         ResultSet.CONCUR_UPDATABLE);
 ```
 
-Các lời gọi trên hỏi khả năng hỗ trợ chung của driver/database. Không có nghĩa mọi câu `SELECT` cụ thể đều cung cấp cursor cuộn hoặc cập nhật theo yêu cầu. Một truy vấn JOIN nhiều bảng, tổng hợp dữ liệu hoặc thiếu khóa định danh có thể không phù hợp với `CONCUR_UPDATABLE`.
+These calls ask about general driver/database capability. They do not mean every concrete `SELECT` query provides a scrollable or updatable cursor as requested. A multi-table join, aggregation, or query missing identifying keys may be ineligible for `CONCUR_UPDATABLE`.
 
-Khi thực sự cần loại `ResultSet` cụ thể, phải yêu cầu lúc tạo statement và kiểm tra kết quả:
+When a specific `ResultSet` type is genuinely required, request it when creating the statement and verify the result:
 
 ```java
 String sql = "SELECT id, balance FROM accounts ORDER BY id";
@@ -373,22 +373,22 @@ try (PreparedStatement statement = connection.prepareStatement(
     int actualConcurrency = result.getConcurrency();
 
     if (actualType != ResultSet.TYPE_SCROLL_INSENSITIVE) {
-        // Không dùng previous(), absolute() hoặc last()
-        // với giả định cursor chắc chắn scrollable.
+        // Do not call previous(), absolute(), or last()
+        // assuming the cursor is guaranteed scrollable.
         throw new SQLException("Scrollable ResultSet was not provided");
     }
 
-    // Có thể đọc và sử dụng cursor theo hợp đồng hiện được báo.
+    // Safe to read and use cursor under the reported contract.
 }
 ```
 
-Đoạn minh họa giả định `connection` đang mở. `PreparedStatement` và `ResultSet` được đóng bằng `try-with-resources`. Một số driver có thể cảnh báo/hạ cấp yêu cầu type/concurrency hoặc ném ngoại lệ khi không hỗ trợ; cần đọc cả `SQLWarning` nếu ứng dụng quan tâm đến việc driver điều chỉnh cấu hình.
+The snippet assumes `connection` is open. `PreparedStatement` and `ResultSet` are closed with `try-with-resources`. Some drivers warn/downgrade type or concurrency requests or throw exceptions when unsupported; inspect `SQLWarning` too if the application cares about driver adjustments.
 
-**Metadata không thay thế đo đạc hiệu năng cursor.** Một `ResultSet` được báo là `TYPE_FORWARD_ONLY` không tự chứng minh toàn bộ dữ liệu được streaming; fetch size, cấu hình auto-commit, khả năng server cursor và cách driver tải dữ liệu còn ảnh hưởng bộ nhớ, số round trip và độ trễ. Cần kiểm tra tài liệu driver và đo workload thật.
+**Metadata does not replace measuring cursor performance.** A `ResultSet` reported as `TYPE_FORWARD_ONLY` does not by itself prove all data is streamed; fetch size, auto-commit settings, server cursor capability, and driver buffering also affect memory, round trips, and latency. Check driver documentation and measure real workloads.
 
-## 10. Metadata schema: dữ liệu có thể thiếu do phạm vi, quyền và cách đặt tên
+## 10. Schema Metadata: Data May Be Missing Due to Scope, Privileges, and Naming
 
-`DatabaseMetaData.getTables()`, `getColumns()`, `getPrimaryKeys()`, `getImportedKeys()` hay `getIndexInfo()` là những công cụ hữu ích khi xây dựng hệ thống migration, explorer hoặc kiểm tra cấu hình schema. Ví dụ:
+`DatabaseMetaData.getTables()`, `getColumns()`, `getPrimaryKeys()`, `getImportedKeys()`, and `getIndexInfo()` are useful tools when building migrations, explorers, or schema checks. Example:
 
 ```java
 import java.sql.Connection;
@@ -402,7 +402,7 @@ public static void printCustomerColumns(Connection connection)
     DatabaseMetaData md = connection.getMetaData();
 
     try (ResultSet columns = md.getColumns(
-            null,        // catalog: theo quy ước của driver
+            null,        // catalog: per driver convention
             null,        // schema pattern
             "customers", // tableNamePattern
             "%")) {     // columnNamePattern
@@ -419,109 +419,109 @@ public static void printCustomerColumns(Connection connection)
 }
 ```
 
-Cách diễn giải cần thận trọng:
+Interpret carefully:
 
-- `tableNamePattern` và `columnNamePattern` có quy tắc pattern kiểu SQL; `%` và `_` có ý nghĩa đặc biệt. Không truyền tên bảng chứa ký tự đặc biệt như thể nó luôn được hiểu là chuỗi khớp chính xác. `getSearchStringEscape()` giúp biết ký tự thoát pattern của driver.
-- `null` cho catalog/schema có ý nghĩa theo hợp đồng JDBC và cách driver xử lý; không mặc định chỉ tìm trong **schema hiện hành**. Trên một số database, cần truyền schema/catalog cụ thể và xem trường hợp tên có chữ hoa/thường hoặc quoted identifier.
-- `getTables()` có thể phân biệt `TABLE`, `VIEW` và loại đối tượng khác; đừng chỉ tìm `TABLE` rồi kết luận view không tồn tại.
-- **Quyền truy cập** có thể giới hạn những bảng và cột được lộ ra qua metadata. Không trả về một hàng không chứng minh tài nguyên không tồn tại trên server.
-- Schema có thể thay đổi giữa lúc introspection và thực thi SQL do migration hoặc thay đổi quyền. Tránh xem metadata là một snapshot cấu trúc vĩnh viễn.
-- `getColumns().getInt("NULLABLE")` có giá trị kiểu `DatabaseMetaData.columnNoNulls`, `columnNullable` hoặc `columnNullableUnknown`. Nếu cần phân biệt chính xác, đừng coi giá trị `0` của cột kết quả là “unknown”.
-- Metadata của view, expression, cột sinh tự động và khóa liên quan các bảng có thể phụ thuộc khả năng phản ánh catalog của driver; kiểm tra từ schema thật và trường hợp dữ liệu thực.
+- `tableNamePattern` and `columnNamePattern` follow SQL pattern rules; `%` and `_` have special meaning. Never pass table names with special characters as though they are always matched literally. `getSearchStringEscape()` reveals the driver's pattern escape string.
+- `null` for catalog/schema follows the JDBC contract and driver behavior; do not assume it searches only the **current schema**. On some databases, pass explicit schema/catalog and account for uppercase/lowercase or quoted identifiers.
+- `getTables()` can distinguish `TABLE`, `VIEW`, and other object types; do not search only `TABLE` and conclude a view does not exist.
+- **Access privileges** can limit which tables and columns are visible in metadata. Returning zero rows does not prove a resource does not exist on the server.
+- Schemas can change between introspection and SQL execution due to migrations or privilege updates. Avoid treating metadata as a permanent structural snapshot.
+- `getColumns().getInt("NULLABLE")` has values `DatabaseMetaData.columnNoNulls`, `columnNullable`, or `columnNullableUnknown`. When distinguishing accurately, do not treat `0` in that result column as "unknown".
+- Metadata for views, expressions, generated columns, and table keys can depend on driver catalog reflection; verify against real schemas and real data cases.
 
-Nếu ứng dụng tạo SQL động từ metadata, **không dùng giá trị metadata như giấy phép nối trực tiếp tên bảng do người dùng nhập vào SQL**. Placeholder `?` áp dụng cho **giá trị**, không thay thế được identifier. Với tên bảng/cột động, chỉ chọn từ danh sách cho phép do hệ thống kiểm soát và quote theo cú pháp database đã xác minh.
+If an application constructs dynamic SQL from metadata, **never treat metadata values as permission to concatenate user-entered table names directly into SQL**. `?` placeholders apply to **values**, not identifiers. For dynamic table/column names, select only from system-controlled allowlists and quote according to verified database syntax.
 
-## 11. Metadata có thể trở nên cũ hoặc tạo thêm tải
+## 11. Metadata Can Become Stale or Add Load
 
-Metadata thường được coi như “một cú gọi getter”, nhưng mức chi phí thực tế phụ thuộc driver:
+Metadata is often thought of as "a cheap getter call", yet real costs depend on the driver:
 
-- Driver có thể truy vấn catalog hệ thống qua mạng hoặc lấy thêm thông tin từ server.
-- Introspection schema lặp lại trên mỗi request có thể làm tăng latency và tải vào catalog.
-- Driver/pool hoặc chính ứng dụng có thể lưu cache; cache giúp giảm chi phí nhưng làm tăng rủi ro dữ liệu cũ sau migration.
-- Sau khi thay đổi schema, một statement đã chuẩn bị trước và metadata đã lấy trước đó có thể không còn mô tả đúng giả định của thao tác mới.
-- Quyền xem metadata và đường dẫn tìm schema có thể khác nhau giữa các role, môi trường và tenant.
+- The driver may query system catalogs over the network or fetch extra details from the server.
+- Repeated schema introspection on every request can increase latency and load system catalogs.
+- The driver/pool or application itself may cache metadata; caching cuts cost but raises the risk of stale data after migrations.
+- After a schema change, previously prepared statements and previously fetched metadata may no longer match the assumptions of new operations.
+- Metadata visibility and schema search paths can vary across roles, environments, and tenants.
 
-Vì vậy, nên phân biệt:
+Therefore, distinguish clearly:
 
-**Khám phá khả năng ở thời điểm khởi động hoặc cấu hình:** khảo sát database/driver, bật chức năng tương ứng và xác thực bằng kiểm thử tích hợp.
+**Discover capabilities at startup or configuration time:** inspect database/driver, enable corresponding features, and validate with integration tests.
 
-**Ánh xạ kết quả trong một truy vấn:** dùng `ResultSetMetaData` ngay trong phạm vi truy vấn nếu cần xử lý cấu trúc động; tránh gọi lại introspection không cần thiết cho mỗi dòng `ResultSet`.
+**Map results within a single query:** use `ResultSetMetaData` within the query scope if dynamic structure handling is needed; avoid re-running introspection unnecessarily per `ResultSet` row.
 
-**Kiểm tra schema sau migration:** chạy kiểm tra trong quy trình deploy hoặc điểm kiểm soát đã định nghĩa, thay vì để metadata cũ tồn tại vô thời hạn.
+**Verify schema after migrations:** run checks in deployment pipelines or defined checkpoints rather than letting stale metadata persist indefinitely.
 
-**Đánh giá hiệu năng:** đo chi phí của metadata khi chạy thực tế, nhất là nếu thông tin catalog được đọc hàng nghìn lần trong giây.
+**Evaluate performance:** measure metadata overhead under realistic runs, especially if catalog data would be read thousands of times per second.
 
-Dù metadata được cache, ứng dụng vẫn phải xử lý `SQLException` khi chạy SQL vì quyền, schema, dữ liệu hoặc kết nối có thể thay đổi.
+Even when metadata is cached, the application must still handle `SQLException` when running SQL because privileges, schemas, data, or connections can change.
 
-## 12. Dùng metadata để quyết định có kiểm soát
+## 12. Using Metadata for Controlled Decision-Making
 
-Một cách triển khai an toàn là tách **thăm dò → lựa chọn → thực thi → xác minh → xử lý lỗi**:
+A safe implementation separates **probe → select → execute → verify → handle errors**:
 
 ```text
 DatabaseMetaData
     │
     ▼
-Tính năng được công bố hỗ trợ?
-    ├── Không → chọn phương án đã kiểm thử khác
-    └── Có
+Feature advertised as supported?
+    ├── No → choose another tested approach
+    └── Yes
          │
          ▼
-      Chọn SQL / API phù hợp driver + database
+      Select SQL / API matching driver + database
          │
          ▼
-      Thực thi và kiểm tra kết quả thật
-         ├── Thành công → xác minh số hàng, khóa, dữ liệu
-         └── Lỗi → rollback/đối soát theo hợp đồng
-                    trước khi xét retry hoặc fallback
+      Execute and inspect real outcome
+         ├── Succeeded → verify row count, keys, data
+         └── Failed → roll back/reconcile per contract
+                      before considering retry or fallback
 ```
 
-Không phải tính năng nào cũng phù hợp với fallback tự động. Ví dụ, nếu `INSERT` đã thành công trên server rồi kết nối lỗi lúc lấy generated key, chạy lại `INSERT` bằng một chiến lược khác có thể tạo bản ghi trùng. Nếu `executeBatch()` đã chạy một phần, gửi lại toàn bộ batch có thể gây hiệu ứng lặp. Quyết định retry cần dựa trên **kết quả transaction, idempotency và khả năng xác định thao tác đã xảy ra chưa**, không chỉ giá trị `supports...()`.
+Not every feature suits automatic fallback. For example, if an `INSERT` succeeded on the server and the connection failed while fetching the generated key, re-running the `INSERT` with a different strategy can create a duplicate record. If `executeBatch()` ran partially, re-sending the entire batch can cause duplicate side effects. Retry decisions must rest on **transaction outcome, idempotency, and ability to verify whether the operation already occurred**, not solely on `supports...()` values.
 
-### Bảng phương án xác minh theo tính năng
+### Verification Matrix by Feature
 
-| Tính năng cần dùng | Metadata khởi đầu | Kiểm chứng thực tế |
+| Needed Feature | Initial Metadata | Real-World Verification |
 | --- | --- | --- |
-| Transaction | `supportsTransactions()` | Commit/rollback trên các bảng, loại lệnh và storage engine đang dùng |
-| Isolation | `supportsTransactionIsolationLevel(level)` | Hai connection, snapshot, blocking, lỗi serialization, bất biến nhiều hàng |
-| Batch | `supportsBatchUpdates()` | `executeBatch()` thành công/thất bại, `BatchUpdateException`, transaction |
-| Generated keys | `supportsGetGeneratedKeys()` | `RETURN_GENERATED_KEYS`, số/type/thứ tự khóa trả về, batch/multirow |
-| Scrollable cursor | `supportsResultSetType(type)` | `getType()` trên `ResultSet` thật, hành vi `previous()`/`absolute()` khi được hỗ trợ |
-| Kiểu dữ liệu | `getTypeInfo()`/`ResultSetMetaData` | Chèn/đọc round-trip giá trị đại diện, `NULL`, Unicode, decimal, timezone |
-| Stored procedures | `supportsStoredProcedures()` | `CallableStatement` với tham số `IN`/`OUT`, cursor, transaction, quyền và driver |
-| Schema | `getTables()`/`getColumns()` | Truy vấn với đúng user/schema, tên quote, quyền và phiên bản migration |
+| Transactions | `supportsTransactions()` | Commit/rollback on target tables, statement types, and storage engine |
+| Isolation | `supportsTransactionIsolationLevel(level)` | Two connections, snapshots, blocking, serialization errors, multi-row invariants |
+| Batching | `supportsBatchUpdates()` | `executeBatch()` success/failure, `BatchUpdateException`, transactions |
+| Generated keys | `supportsGetGeneratedKeys()` | `RETURN_GENERATED_KEYS`, key count/type/order, batch/multi-row inserts |
+| Scrollable cursor | `supportsResultSetType(type)` | `getType()` on real `ResultSet`, `previous()`/`absolute()` behavior when supported |
+| Data types | `getTypeInfo()`/`ResultSetMetaData` | Round-trip insert/read of representative values, `NULL`, Unicode, decimal, timezone |
+| Stored procedures | `supportsStoredProcedures()` | `CallableStatement` with `IN`/`OUT` params, cursors, transactions, privileges, driver |
+| Schema | `getTables()`/`getColumns()` | Queries under exact user/schema, quoted names, privileges, and migration version |
 
-## 13. Bài thực hành: một báo cáo metadata đi kèm bằng chứng thực thi
+## 13. Practice Lab: A Metadata Report Backed by Execution Evidence
 
-Giả sử bạn được giao xây dựng tính năng import nhiều khách hàng và trả về ID vừa tạo. Hãy thực hiện theo thứ tự:
+Suppose you are tasked with building a feature to import multiple customers and return their newly generated IDs. Proceed in order:
 
-1. Tạo bảng `customers` có khóa `id` tự sinh và cột `name`, dùng database/driver thật của môi trường học.
-2. Viết `MetadataInspector` để ghi `getDatabaseProductName()`, `getDriverVersion()`, `supportsBatchUpdates()` và `supportsGetGeneratedKeys()`.
-3. Dùng `PreparedStatement` với `RETURN_GENERATED_KEYS` để chèn một hàng, gọi `getGeneratedKeys()` và xác minh kết quả. Kiểm tra kiểu khóa và `keys.next()` thay vì tin metadata hoàn toàn.
-4. Thử một batch gồm ba khách hàng. Kiểm tra `executeBatch()`, các update counts và số khóa sinh trả về; ghi rõ driver có cam kết ánh xạ thứ tự khóa với đầu vào không.
-5. Cố ý tạo một phần tử lỗi, chẳng hạn tên vượt giới hạn cột. Quan sát `BatchUpdateException`, giao dịch ở chế độ `autoCommit=false`, rollback và tình trạng dữ liệu sau lỗi.
-6. Đọc `ResultSetMetaData` từ câu `SELECT id AS customer_id, name FROM customers`; so sánh nhãn và tên cột, kiểu SQL/Java được báo và giá trị thật.
-7. Chạy `getColumns()` bằng schema/user khác hoặc thử mẫu tên có chữ hoa, chữ thường, dấu gạch dưới; giải thích tại sao kết quả có thể khác nhau.
-8. Lập bảng kết luận riêng cho **metadata công bố**, **hành vi quan sát**, **tài liệu driver** và **rủi ro còn lại**. Không ghi “hỗ trợ tuyệt đối” chỉ vì một lần thử thành công.
+1. Create a `customers` table with an auto-generated `id` key and a `name` column, using the real database/driver in your learning environment.
+2. Write `MetadataInspector` to record `getDatabaseProductName()`, `getDriverVersion()`, `supportsBatchUpdates()`, and `supportsGetGeneratedKeys()`.
+3. Use `PreparedStatement` with `RETURN_GENERATED_KEYS` to insert one row, call `getGeneratedKeys()`, and verify the result. Check key type and `keys.next()` instead of trusting metadata unconditionally.
+4. Try a batch of three customers. Inspect `executeBatch()`, update counts, and returned generated keys; note whether the driver guarantees key order matches input order.
+5. Intentionally include one failing item, such as a name exceeding column length. Observe `BatchUpdateException`, transaction behavior with `autoCommit=false`, rollback, and database state after failure.
+6. Read `ResultSetMetaData` from `SELECT id AS customer_id, name FROM customers`; compare column labels and names, reported SQL/Java types, and actual values.
+7. Call `getColumns()` with a different schema/user or test names containing uppercase, lowercase, and underscores; explain why results can differ.
+8. Build a table separating **advertised metadata**, **observed behavior**, **driver documentation**, and **remaining risks**. Never write "unconditionally supported" based on a single successful run.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- `supportsGetGeneratedKeys() == true` có bảo đảm `executeBatch()` trả một khóa cho mỗi phần tử theo cùng thứ tự không? Vì sao?
-- Tại sao `getColumnClassName()` không thay thế việc kiểm tra `NULL`, kiểu SQL và giá trị trả về từ `ResultSet`?
-- `getDefaultTransactionIsolation()` và `getTransactionIsolation()` có thể khác nhau trong hoàn cảnh nào?
-- Nếu `getTables()` trả tập rỗng, bạn cần kiểm tra những yếu tố gì trước khi kết luận bảng không tồn tại?
-- `supportsBatchUpdates()` có bảo đảm batch được commit nguyên tử không?
-- Metadata báo `TYPE_SCROLL_INSENSITIVE` được hỗ trợ, nhưng statement không cung cấp cursor như yêu cầu. Mã Java cần làm gì?
-- Khi schema migration vừa xảy ra, có thể có vấn đề gì nếu cache metadata không được làm mới?
-- Vì sao không nên thực thi lại `INSERT` chỉ vì `getGeneratedKeys()` gặp lỗi sau khi SQL đã chạy?
+- Does `supportsGetGeneratedKeys() == true` guarantee `executeBatch()` returns one key per item in matching order? Why or why not?
+- Why does `getColumnClassName()` not replace checking `NULL`, SQL types, and values returned from `ResultSet`?
+- Under what circumstances can `getDefaultTransactionIsolation()` and `getTransactionIsolation()` differ?
+- If `getTables()` returns an empty set, what factors must you check before concluding the table does not exist?
+- Does `supportsBatchUpdates()` guarantee a batch commits atomically?
+- Metadata reports `TYPE_SCROLL_INSENSITIVE` is supported, yet the statement does not provide the requested cursor. What should Java code do?
+- When a schema migration just occurred, what problems can happen if metadata caches are not refreshed?
+- Why should you not re-execute an `INSERT` simply because `getGeneratedKeys()` failed after the SQL ran?
 
-## 14. Nguyên tắc cần ghi nhớ
+## 14. Principles to Remember
 
-1. **Đọc metadata đúng mục đích:** `DatabaseMetaData` là khả năng và catalog, `ResultSetMetaData` là hình dạng kết quả, `ParameterMetaData` là thông tin về placeholder.
-2. **Phân biệt công bố hỗ trợ với hành vi thật:** giá trị `true` không thay thế điều kiện theo driver, kiểu SQL, transaction và dữ liệu.
-3. **Giữ ranh giới hợp đồng rõ ràng:** xác định kết quả bằng số hàng, dòng `ResultSet`, mã lỗi và ràng buộc, thay vì suy từ metadata.
-4. **Thử nghiệm các trường hợp cạnh tranh và thất bại:** isolation, batching, generated keys và rollback chỉ có thể đánh giá đủ khi chạy nhiều kịch bản thật.
-5. **Không tự fallback hoặc retry thao tác ghi khi kết quả chưa rõ:** lỗi kết nối, timeout hoặc kết quả từng phần cần cơ chế đối soát và idempotency.
-6. **Theo dõi quyền, schema và chi phí introspection:** metadata có thể bị giới hạn, trở nên cũ hoặc phát sinh nhiều lượt mạng; cache phải có chính sách làm mới.
-7. **Ghi lại bằng chứng triển khai:** database, driver, phiên bản, cấu hình, SQL, dữ liệu thử và hành vi quan sát là phần quan trọng của quyết định kỹ thuật.
+1. **Read metadata for its intended purpose:** `DatabaseMetaData` covers capabilities and catalog, `ResultSetMetaData` covers result shape, and `ParameterMetaData` covers placeholder info.
+2. **Separate advertised support from real behavior:** a `true` value does not override driver, SQL type, transaction, and data conditions.
+3. **Keep contracts explicit:** determine outcomes via row counts, `ResultSet` rows, error codes, and constraints, rather than inferring from metadata.
+4. **Test concurrency and failure paths:** isolation, batching, generated keys, and rollbacks can only be evaluated properly by running real scenarios.
+5. **Never blindly fall back or retry writes when outcomes are uncertain:** connection errors, timeouts, or partial results require reconciliation and idempotency.
+6. **Track privileges, schemas, and introspection costs:** metadata can be restricted, go stale, or trigger network round trips; caches need refresh policies.
+7. **Record deployment evidence:** database, driver, versions, configuration, SQL, test data, and observed behavior are essential parts of engineering decisions.
 
-**Kết luận:** metadata là công cụ giúp ứng dụng JDBC thích ứng và tự quan sát tốt hơn. Dùng nó để đặt câu hỏi đúng, chọn chiến lược và tạo kiểm tra ban đầu; để quyết định **một thao tác có thực sự đúng và an toàn hay không**, vẫn phải đối chiếu tài liệu driver với SQL, dữ liệu, transaction và kết quả thực tế trên hệ quản trị được triển khai.
+**Conclusion:** metadata is a tool that makes JDBC applications more adaptable and observable. Use it to ask the right questions, pick strategies, and run initial checks; to decide **whether an operation is truly correct and safe**, always cross-reference driver documentation against real SQL, data, transactions, and observed outcomes on the deployed database system.

@@ -1,25 +1,25 @@
-# Constructor, tính khả kiến và tác động của lớp hoặc phương thức `final` trong Hibernate ORM
+# Constructors, Visibility, and the Impact of `final` Classes or Methods in Hibernate ORM
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goals and Context
 
-Khi ánh xạ một lớp Java thành entity của Hibernate, không thể chỉ nhìn vào `@Entity`, `@Id` và quan hệ giữa các bảng. **Cách khai báo constructor, mức truy cập của lớp/trường/phương thức và từ khóa `final` ảnh hưởng trực tiếp đến khả năng Hibernate tạo đối tượng, nạp dữ liệu, theo dõi thay đổi và thực hiện lazy loading.**
+When mapping a Java class as a Hibernate entity, you cannot look only at `@Entity`, `@Id`, and table relationships. **How constructors, class/field/method visibility, and the `final` keyword are declared directly affects Hibernate's ability to instantiate objects, load data, track changes, and perform lazy loading.**
 
-Bài học sử dụng Jakarta Persistence (JPA) với Hibernate ORM làm persistence provider, Java 17+ và một ứng dụng đặt hàng nhỏ gồm `Customer`, `PurchaseOrder` và `Product`. Các ví dụ dùng `jakarta.persistence.*` và phong cách Hibernate 6.x/Spring Boot 3.x, nhưng nguyên lý constructor, property/field access và proxy cũng hữu ích với các dự án Hibernate khác.
+This lesson uses Jakarta Persistence (JPA) with Hibernate ORM as the persistence provider, Java 17+, and a small ordering application consisting of `Customer`, `PurchaseOrder`, and `Product`. Examples use `jakarta.persistence.*` and Hibernate 6.x/Spring Boot 3.x conventions, though the principles of constructors, property/field access, and proxies apply to other Hibernate versions as well.
 
-Sau bài này, bạn cần hiểu và vận dụng được:
+After this lesson, you should understand and apply:
 
-- Vì sao một entity cần constructor không tham số; vì sao `protected` thường là lựa chọn phù hợp.
-- Khi nào được giữ field `private`, không viết public setter và vẫn để Hibernate nạp/lưu dữ liệu.
-- Sự khác nhau giữa **field access** và **property access**, nhất là vị trí đặt `@Id`.
-- Tại sao `final class`, `final` getter hoặc `final` persistent field gây trở ngại cho Hibernate, đặc biệt với proxy và lazy loading.
-- Cách bảo vệ bất biến nghiệp vụ bằng factory/method thay vì làm entity bất biến theo kiểu Java record.
-- Cách nhận diện và sửa các lỗi constructor, visibility, proxy trong ứng dụng thực tế.
+- Why an entity requires a no-argument constructor, and why `protected` is usually the appropriate choice.
+- When fields can remain `private` without public setters while Hibernate still loads and saves data.
+- The difference between **field access** and **property access**, especially regarding `@Id` placement.
+- Why `final class`, `final` getters, or `final` persistent fields hinder Hibernate, particularly with proxies and lazy loading.
+- How to protect business invariants with factories/methods instead of making entities immutable like Java records.
+- How to identify and fix constructor, visibility, and proxy errors in real applications.
 
-> Ý chính: entity là một đối tượng nghiệp vụ do **cả ứng dụng lẫn Hibernate** quản lý. Ứng dụng muốn khởi tạo object hợp lệ; Hibernate cần đường khởi tạo và cơ chế tiếp cận trạng thái của object khi đọc bản ghi từ database. Thiết kế entity tốt phải phục vụ được cả hai.
+> Key idea: an entity is a business object managed by **both the application and Hibernate**. The application wants to construct valid objects; Hibernate needs an instantiation path and state access mechanism when reading records from the database. Good entity design must serve both.
 
-## 2. Vì sao Hibernate cần tạo entity thay cho ứng dụng?
+## 2. Why Does Hibernate Need to Instantiate Entities on the Application's Behalf?
 
-Giả sử ứng dụng có bảng `customers`:
+Suppose the application has a `customers` table:
 
 ```sql
 CREATE TABLE customers (
@@ -29,33 +29,33 @@ CREATE TABLE customers (
 );
 ```
 
-Khi bạn gọi:
+When you call:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 10L);
 ```
 
-Hibernate cần tìm hàng trong database, **tạo một instance của `Customer`**, đưa giá trị cột vào field hoặc property, gắn object vào persistence context và trả về cho ứng dụng. Trong tình huống khác, Hibernate có thể tạo một **proxy** đại diện cho entity chưa được nạp đầy đủ, rồi truy vấn khi ứng dụng chạm tới dữ liệu cần thiết.
+Hibernate needs to locate the row in the database, **instantiate a `Customer`**, populate column values into fields or properties, attach the object to the persistence context, and return it to the application. In other situations, Hibernate may create a **proxy** representing an entity that is not yet fully loaded, and then issue a query when the application touches the needed data.
 
 ```mermaid
 flowchart TD
-    A[entityManager.find / JPQL] --> B[Hibernate tạo instance entity]
-    B --> C[Đọc hàng từ ResultSet]
-    C --> D[Gán field hoặc property]
-    D --> E[Entity managed trong persistence context]
-    F[Quan hệ LAZY / getReference] --> G[Proxy có thể được tạo]
-    G --> H[Truy cập thuộc tính cần nạp]
-    H --> I[Khởi tạo entity từ database]
+    A[entityManager.find / JPQL] --> B[Hibernate instantiates entity]
+    B --> C[Reads row from ResultSet]
+    C --> D[Populates fields or properties]
+    D --> E[Managed entity in persistence context]
+    F[LAZY association / getReference] --> G[Proxy may be created]
+    G --> H[Accesses attribute needing load]
+    H --> I[Initializes entity from database]
     I --> E
 ```
 
-Chính bước **tạo instance** giải thích yêu cầu về constructor. Bước **gán dữ liệu** giải thích vì sao Hibernate cần quyền truy cập field hoặc setter. Bước **proxy** giải thích ràng buộc với `final`.
+The **instantiate entity** step explains the constructor requirement. The **populate data** step explains why Hibernate needs access to fields or setters. The **proxy** step explains the constraints around `final`.
 
-## 3. Constructor không tham số: yêu cầu cốt lõi của entity
+## 3. No-Argument Constructor: A Core Entity Requirement
 
-### 3.1. Thiết kế chuẩn nên sử dụng
+### 3.1. Standard Design to Use
 
-Một entity JPA portable phải có constructor **không tham số** với mức truy cập `public` hoặc `protected`. Hibernate có thể hỗ trợ một số trường hợp mức truy cập rộng/hẹp khác thông qua cơ chế riêng, nhưng dùng `protected` là lựa chọn cân bằng: framework có thể tạo instance, còn code nghiệp vụ thông thường không dễ gọi constructor trống từ bên ngoài.
+A portable JPA entity must have a **no-argument** constructor with `public` or `protected` visibility. Hibernate may support broader or narrower visibility in some cases through internal mechanisms, but using `protected` strikes a balance: the framework can instantiate the class, while regular business code cannot easily invoke an empty constructor externally.
 
 ```java
 import jakarta.persistence.*;
@@ -76,7 +76,7 @@ public class Customer {
     private String fullName;
 
     protected Customer() {
-        // Dành cho JPA/Hibernate.
+        // For JPA/Hibernate.
     }
 
     public Customer(String email, String fullName) {
@@ -90,26 +90,26 @@ public class Customer {
 
     public void changeEmail(String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Email không được để trống");
+            throw new IllegalArgumentException("Email must not be blank");
         }
         this.email = value.trim();
     }
 
     public void changeFullName(String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Tên không được để trống");
+            throw new IllegalArgumentException("Name must not be blank");
         }
         this.fullName = value.trim();
     }
 }
 ```
 
-Ở đây có hai đường tạo đối tượng khác nhau:
+Here there are two distinct object-creation paths:
 
-1. **Code ứng dụng:** `new Customer("an@example.com", "An")` chạy constructor nhận tham số, qua đó thiết lập dữ liệu cần thiết.
-2. **Hibernate đọc database:** tạo instance qua constructor không tham số và phục hồi các persistent field từ hàng dữ liệu. Hibernate không bắt buộc chạy constructor nghiệp vụ có tham số.
+1. **Application code:** `new Customer("an@example.com", "An")` executes the parameterized constructor, setting required data.
+2. **Hibernate reading the database:** creates an instance via the no-argument constructor and restores persistent fields from the data row. Hibernate does not necessarily run the parameterized business constructor.
 
-Việc chỉ viết constructor có tham số sẽ làm Java **không còn tự sinh default constructor**. Ví dụ sau có thể biên dịch nhưng không phải một entity JPA portable hợp lệ:
+Writing only a parameterized constructor causes Java **to stop generating a default constructor**. The following compiles, yet is not a valid portable JPA entity:
 
 ```java
 @Entity
@@ -119,32 +119,32 @@ public class Customer {
 
     private String email;
 
-    // Không có constructor không tham số.
+    // No no-argument constructor.
     public Customer(String email) {
         this.email = email;
     }
 }
 ```
 
-Tùy hoàn cảnh, lỗi xuất hiện khi Hibernate kiểm tra mapping hoặc khi cố tạo instance: các thông báo kiểu *no default constructor* hoặc *could not instantiate entity*. Cách sửa là thêm constructor không tham số `protected` (hoặc `public`) chứ không nên bỏ constructor nghiệp vụ.
+Depending on context, errors surface when Hibernate validates mappings or attempts instantiation: messages such as *no default constructor* or *could not instantiate entity*. The fix is to add a `protected` (or `public`) no-argument constructor rather than removing the business constructor.
 
-### 3.2. Chọn mức truy cập nào cho constructor?
+### 3.2. Which Visibility Should the Constructor Have?
 
-| Constructor không tham số | Với JPA portable | Nhận xét |
+| No-argument constructor | Portable JPA compliance | Notes |
 |---|---|---|
-| `public Customer() {}` | Phù hợp | Framework và mọi caller đều có thể tạo object chưa đủ thông tin. |
-| `protected Customer() {}` | **Khuyến nghị** | Đúng yêu cầu JPA và hạn chế việc tạo object thiếu dữ liệu từ code thông thường. |
-| `Customer() {}` (package-private) | Không bảo đảm portable theo yêu cầu JPA | Hibernate có thể chấp nhận trong một số cấu hình; ảnh hưởng còn phụ thuộc proxy, module và reflection. |
-| `private Customer() {}` | Không đáp ứng yêu cầu JPA portable | Một số cơ chế riêng có thể dựng object, nhưng proxy/subclass khó truy cập; tránh dùng cho entity. |
-| Không khai báo constructor nào | Java tạo constructor không tham số với mức truy cập tương ứng lớp | Với `public class`, default constructor ngầm định là public; thêm constructor có tham số làm constructor này biến mất. |
+| `public Customer() {}` | Compliant | Framework and any caller can instantiate an incomplete object. |
+| `protected Customer() {}` | **Recommended** | Meets JPA requirements while discouraging creation of incomplete objects from normal code. |
+| `Customer() {}` (package-private) | Not guaranteed portable under JPA rules | Hibernate may accept it in some configurations; impact depends on proxies, modules, and reflection. |
+| `private Customer() {}` | Does not meet portable JPA requirements | Certain internal mechanisms may instantiate it, but proxies/subclasses cannot easily access it; avoid for entities. |
+| No constructor declared | Java generates a no-arg constructor matching class visibility | With `public class`, the implicit default constructor is public; adding a parameterized constructor removes it. |
 
-**Không nên đặt logic nghiệp vụ nặng trong constructor không tham số.** Khi Hibernate gọi nó, các field như `email`, `customer`, `items` có thể chưa được nạp. Không truy vấn repository, không gọi dịch vụ, không đòi `id != null`, không phát sự kiện hoặc gửi thông báo ở đây.
+**Do not put heavy business logic in the no-argument constructor.** When Hibernate calls it, fields like `email`, `customer`, and `items` are not populated yet. Do not query repositories, call services, assert `id != null`, emit events, or send notifications here.
 
-### 3.3. Constructor với tham số không bị cấm
+### 3.3. Parameterized Constructors Are Not Forbidden
 
-JPA không ngăn bạn thiết kế constructor nhận dữ liệu nghiệp vụ, private constructor hỗ trợ static factory hoặc overload để tạo đối tượng theo nhiều use case. Yêu cầu thiết yếu là **vẫn tồn tại một constructor không tham số phù hợp** cho provider.
+JPA does not prevent you from designing constructors taking business data, private constructors backing static factories, or overloads for different use cases. The essential requirement is that **an appropriate no-argument constructor still exists** for the provider.
 
-Ví dụ sử dụng static factory để diễn đạt mục đích:
+Example using a static factory to express intent:
 
 ```java
 @Entity
@@ -160,7 +160,7 @@ public class Product {
 
     private Product(String sku, String name) {
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         this.sku = sku;
         this.name = Objects.requireNonNull(name);
@@ -176,73 +176,73 @@ public class Product {
 }
 ```
 
-`Product.register("KB-01", "Bàn phím")` tạo object mới theo API nghiệp vụ; Hibernate vẫn có thể gọi `protected Product()` khi đọc bản ghi. `id` để Hibernate/database sinh ra, không truyền `id` của entity mới nếu đang dùng `@GeneratedValue`.
+`Product.register("KB-01", "Keyboard")` creates a new object through the business API; Hibernate can still invoke `protected Product()` when reading records. Let Hibernate/the database generate `id` rather than passing an `id` for new entities when `@GeneratedValue` is used.
 
-## 4. Constructor, nạp dữ liệu và bất biến nghiệp vụ
+## 4. Constructors, Data Loading, and Business Invariants
 
-Một ngộ nhận thường gặp là *constructor có validate thì dữ liệu nạp từ database chắc chắn đã đi qua validate đó*. Khi đọc entity, Hibernate dùng đường khởi tạo riêng và nạp field/property; nó không bắt buộc chạy constructor nhận tham số của ứng dụng.
+A common misconception is that *if a constructor validates input, data loaded from the database must have passed that validation*. When reading an entity, Hibernate uses its own instantiation path and populates fields/properties; it does not necessarily execute the application's parameterized constructor.
 
-Điều này dẫn đến ba tầng bảo vệ khác nhau:
+This leads to three distinct layers of protection:
 
-| Tầng | Vai trò | Ví dụ |
+| Layer | Role | Example |
 |---|---|---|
-| Constructor/factory và business method | Ngăn code ứng dụng tạo/chỉnh trạng thái không hợp lệ. | Không cho tạo `Customer` với email trống. |
-| Bean Validation hoặc kiểm tra tại service | Kiểm tra dữ liệu và yêu cầu use case trước khi lưu. | `@NotBlank`, kiểm tra định dạng, chính sách đăng ký. |
-| Constraint tại database | Giữ tính toàn vẹn kể cả khi có nhiều transaction hay client khác ghi DB. | `NOT NULL`, `UNIQUE`, `CHECK`, `FOREIGN KEY`. |
+| Constructors/factories and business methods | Prevent application code from creating/modifying invalid state. | Disallow creating `Customer` with blank email. |
+| Bean Validation or service-layer checks | Validate data and use-case rules before saving. | `@NotBlank`, format checks, registration policies. |
+| Database constraints | Preserve integrity even when multiple transactions or external clients write to the DB. | `NOT NULL`, `UNIQUE`, `CHECK`, `FOREIGN KEY`. |
 
-Chẳng hạn `@Column(nullable = false)` giúp mô tả mapping và tạo constraint khi Hibernate sinh schema, nhưng bản thân nó **không thay thế** validation nghiệp vụ. Với email duy nhất, `UNIQUE` trong DB vẫn cần thiết ngay cả khi ứng dụng kiểm tra trùng trước khi insert, vì hai request có thể đồng thời vượt qua phép kiểm tra ở service.
+For example, `@Column(nullable = false)` helps describe the mapping and create constraints when Hibernate generates schema, but by itself it **does not replace** business validation. For unique emails, a `UNIQUE` constraint in the DB is still required even if the application checks for duplicates before inserting, because two requests can pass the service check concurrently.
 
-Nếu cần một điều kiện phụ thuộc trạng thái đã nạp, có thể xác minh sau khi load trong service hoặc dùng lifecycle callback phù hợp. Tuy nhiên `@PostLoad` không nên tự ý gọi repository, khởi tạo quan hệ lazy hàng loạt hoặc gây side effect. Lỗi dữ liệu cũ nên được xử lý bằng migration/chiến lược làm sạch dữ liệu rõ ràng.
+If a condition depends on loaded state, verify it after loading in a service or use an appropriate lifecycle callback. However, `@PostLoad` should not arbitrarily call repositories, eagerly initialize collections en masse, or trigger side effects. Legacy data issues should be addressed through explicit data-cleaning migrations/strategies.
 
-## 5. Tính khả kiến của class, field và method
+## 5. Visibility of Classes, Fields, and Methods
 
-Java phân biệt `public`, `protected`, package-private (không ghi modifier) và `private`. Các mức truy cập này có vai trò khác nhau với entity:
+Java distinguishes `public`, `protected`, package-private (no modifier), and `private`. These visibility levels play different roles in entities:
 
-| Thành phần | Thiết kế thông dụng | Lý do |
+| Member | Typical design | Reason |
 |---|---|---|
-| Lớp entity | `public`, không `final` | Dễ sử dụng xuyên package và cho phép Hibernate tạo proxy dạng subclass khi cần. |
-| Constructor không tham số | `protected` | Phù hợp JPA và giới hạn việc tạo entity thiếu dữ liệu. |
-| Persistent field | `private`, không `final` | Giữ đóng gói; Hibernate truy cập qua field access. |
-| Constructor/factory nghiệp vụ | `public`/`private` tùy API | Bắt caller cung cấp thông tin hợp lệ. |
-| Getter được công bố | `public`, không `final` | API đọc dữ liệu; proxy có thể intercept khi cần. |
-| Setter cho mọi field | **Không bắt buộc** nếu dùng field access | Tránh cho code bất kỳ thay đổi trạng thái tùy ý. |
-| Method đổi trạng thái | `public` theo use case, không `final` khi liên quan entity proxy | Thể hiện rõ hành động như `changeEmail`, `confirm`. |
-| Hằng số class | `private static final` | Hợp lệ; không phải persistent instance field. |
+| Entity class | `public`, non-`final` | Easy to use across packages and allows Hibernate to generate subclass proxies when needed. |
+| No-arg constructor | `protected` | JPA-compliant and limits creating incomplete entities. |
+| Persistent field | `private`, non-`final` | Maintains encapsulation; Hibernate accesses via field access. |
+| Business constructor/factory | `public`/`private` depending on API | Forces callers to supply valid information. |
+| Exposed getter | `public`, non-`final` | Read API; proxies can intercept when needed. |
+| Setter for every field | **Not mandatory** when using field access | Prevents arbitrary external code from mutating state. |
+| State-mutation method | `public` per use case, non-`final` when entity proxies apply | Clearly expresses actions like `changeEmail`, `confirm`. |
+| Class constant | `private static final` | Valid; not a persistent instance field. |
 
-Thông thường không cần public field và cũng không cần public setter chỉ để “cho Hibernate truy cập”. Quyết định thực tế nằm ở **chiến lược ánh xạ field access hay property access**.
+Usually neither public fields nor public setters are needed just to "let Hibernate access the data." The practical decision lies in the **field access vs. property access mapping strategy**.
 
-Lớp entity package-private có thể được Hibernate hỗ trợ, nhưng dễ làm API, repository, proxy và module Java khó sử dụng hơn. Với tài liệu/ứng dụng hướng JPA portable, `public class` không `final` là cách an toàn và rõ ràng.
+Package-private entity classes can be supported by Hibernate, yet make APIs, repositories, proxies, and Java modules harder to work with. For portable JPA applications and documentation, non-`final` `public class` is safe and clear.
 
-### 5.1. Vì sao `private` field vẫn làm ORM hoạt động?
+### 5.1. Why Do `private` Fields Still Work with the ORM?
 
-Trong Java, code bên ngoài không được gọi trực tiếp `customer.email`. Nhưng ORM có thể sử dụng reflection, method handle hoặc bytecode enhancement để đọc/gán field theo mapping và quyền truy cập runtime thích hợp. Với cấu hình **field access**, Hibernate không cần caller công khai setter chỉ vì field là persistent.
+In Java, external code cannot access `customer.email` directly. However, the ORM can use reflection, method handles, or bytecode enhancement to read/assign fields according to the mapping and appropriate runtime permissions. With **field access**, Hibernate does not require callers to expose public setters simply because fields are persistent.
 
-Vì vậy không có mâu thuẫn giữa:
+Thus there is no contradiction between:
 
 ```java
 @Column(nullable = false)
 private String email;
 ```
 
-và việc Hibernate lưu/đọc cột `email`. Mục tiêu là **đóng gói dữ liệu đối với code ứng dụng**, trong khi provider vẫn thao tác với state theo metadata mapping.
+and Hibernate saving/reading the `email` column. The goal is **data encapsulation from application code**, while the provider operates on state according to mapping metadata.
 
-Trong dự án Java dùng JPMS (`module-info.java`), reflective access đến private member có thể cần mở package cho Hibernate, ví dụ:
+In Java projects using JPMS (`module-info.java`), reflective access to private members may require opening the package to Hibernate, for example:
 
 ```java
 module com.example.shop {
     requires jakarta.persistence;
-    // Các requires khác tùy dự án.
+    // Other requires depending on project.
     opens com.example.shop.domain to org.hibernate.orm.core;
 }
 ```
 
-Ví dụ module trên chỉ minh họa ý tưởng `opens`; tên module và các `requires` cần phù hợp với phiên bản thư viện và cách đóng gói thực tế. Trong ứng dụng Spring Boot chạy classpath thông thường, bạn thường không cần tự khai báo `module-info.java`.
+The module snippet above only illustrates the `opens` concept; module names and `requires` clauses must match actual library versions and packaging. In standard Spring Boot classpath applications, you typically do not need to declare `module-info.java`.
 
-## 6. `FIELD` access và `PROPERTY` access: nơi annotation quyết định cách đọc/ghi
+## 6. `FIELD` Access vs. `PROPERTY` Access: Where Annotations Determine Read/Write Behavior
 
-Jakarta Persistence hỗ trợ hai chiến lược truy cập state. Điều quan trọng là vị trí `@Id`/`@EmbeddedId` thường quyết định access type mặc định của một entity hierarchy nếu không cấu hình `@Access` tường minh.
+Jakarta Persistence supports two state access strategies. Importantly, the placement of `@Id`/`@EmbeddedId` generally determines the default access type of an entity hierarchy unless `@Access` is configured explicitly.
 
-### 6.1. Field access: đặt `@Id` trên field
+### 6.1. Field Access: `@Id` on Field
 
 ```java
 import jakarta.persistence.*;
@@ -268,24 +268,24 @@ public class Customer {
 
     public void changeEmail(String email) {
         if (email == null || email.isBlank()) {
-            throw new IllegalArgumentException("Email trống");
+            throw new IllegalArgumentException("Blank email");
         }
         this.email = email;
     }
 }
 ```
 
-Hibernate đọc/gán trực tiếp các field persistent, bất kể `getEmail()` có tồn tại hay không. Việc không có `setEmail(String)` vẫn ổn. Nếu `Customer` đang **managed** trong transaction và `changeEmail()` đổi field, Hibernate có thể phát hiện thay đổi qua dirty checking và tạo `UPDATE` lúc flush/commit.
+Hibernate reads and assigns persistent fields directly, regardless of whether `getEmail()` exists. Having no `setEmail(String)` is completely fine. If `Customer` is **managed** within a transaction and `changeEmail()` modifies the field, Hibernate can detect the change via dirty checking and issue an `UPDATE` on flush/commit.
 
-Ưu điểm thiết kế:
+Design advantages:
 
-- State được đóng gói trong `private` field.
-- Phương thức thay đổi (`changeEmail`) có thể kiểm soát bất biến thay vì tạo setter công khai hàng loạt.
-- Getter có thể chỉ phục vụ giao diện đọc của ứng dụng; Hibernate không cần gọi getter để lấy persistent state theo đường property access.
+- State stays encapsulated in `private` fields.
+- Mutation methods (`changeEmail`) can enforce invariants instead of exposing blanket public setters.
+- Getters can serve solely as the application's read interface; Hibernate does not need to invoke getters to fetch persistent state via property access.
 
-Lưu ý: một field không muốn lưu cần đánh dấu `@Transient` hoặc là `transient` theo quy tắc mapping, thay vì giả định `private` sẽ khiến Hibernate bỏ qua.
+Note: a field you do not want persisted must be marked `@Transient` or `transient` according to mapping rules, rather than assuming `private` causes Hibernate to ignore it.
 
-### 6.2. Property access: đặt `@Id` trên getter
+### 6.2. Property Access: `@Id` on Getter
 
 ```java
 import jakarta.persistence.*;
@@ -315,35 +315,35 @@ public class Product {
 }
 ```
 
-Ở đây Hibernate ánh xạ **property** qua cặp getter/setter theo quy ước JavaBeans. Để portable, nên có accessor phù hợp và tránh `final` getter/setter persistent. `protected` setter có thể phục vụ provider mà không mở toàn bộ quyền sửa state cho caller ngoài package, nhưng quyết định mức truy cập cụ thể cần đáp ứng quy định phiên bản JPA đang dùng.
+Here Hibernate maps **properties** through JavaBeans getter/setter pairs. For portability, provide appropriate accessors and avoid `final` persistent getters/setters. `protected` setters can serve the provider without exposing full state mutation to callers outside the package, though exact visibility choices must meet the requirements of the JPA version in use.
 
-Điểm phân biệt: cùng là field `private String sku`, nhưng trong ví dụ property access, annotation `@Column` được đặt trên **getter**. Việc đặt nhầm metadata chỉ lên field trong class đang dùng property access có thể khiến mapping bị bỏ qua hoặc hành vi không như mong muốn.
+Key distinction: the field is still `private String sku`, yet in the property access example `@Column` sits on the **getter**. Accidentally placing metadata only on fields in a class using property access can cause mappings to be ignored or behave unexpectedly.
 
-### 6.3. Nếu muốn trộn hai kiểu access?
+### 6.3. What If You Want to Mix Both Access Modes?
 
-Nên khai báo `@Access(...)` **rõ ràng** tại class hoặc thuộc tính cần ngoại lệ, đặc biệt khi có entity kế thừa `@MappedSuperclass`. Không đặt `@Id` trên getter rồi vô tình để nhiều annotation mapping khác trên field mà không hiểu access type. Quy tắc xác định access giữa các class trong hierarchy có thể phức tạp, nên chọn một chiến lược chủ đạo để giảm lỗi.
+Declare `@Access(...)` **explicitly** on the class or specific exception attributes, especially when entities inherit from a `@MappedSuperclass`. Never put `@Id` on a getter and inadvertently leave other mapping annotations on fields without understanding the access type. Access resolution rules across classes in a hierarchy can be complex, so choose one primary strategy to reduce errors.
 
-| So sánh | Field access | Property access |
+| Comparison | Field access | Property access |
 |---|---|---|
-| Metadata thông thường | Trên field | Trên getter |
-| Hibernate đọc/ghi state | Field persistent | Getter/setter property |
-| Setter công khai | Không cần | Có setter thích hợp để provider ghi property; không nhất thiết public trong mọi cấu hình |
-| Dễ bảo vệ state bằng business method | Có | Vẫn được, nhưng cần thiết kế setter cẩn thận |
-| Rủi ro final | Persistent field `final` không portable | Persistent getter/setter `final` gây vấn đề, đặc biệt với proxy |
+| Typical metadata placement | On fields | On getters |
+| How Hibernate reads/writes state | Persistent fields | Property getters/setters |
+| Public setters | Not needed | Appropriate setters for provider to write properties; not necessarily public in every setup |
+| Easy to protect state via business methods | Yes | Still possible, but setters must be designed carefully |
+| `final` risks | `final` persistent fields are not portable | `final` persistent getters/setters cause issues, especially with proxies |
 
-**Nguyên tắc:** private field + protected no-arg constructor + field access + phương thức nghiệp vụ tường minh là một mẫu thiết kế dễ kiểm soát đối với phần lớn entity thông thường.
+**Guideline:** private fields + protected no-arg constructor + field access + explicit business methods is an easy-to-control pattern for most ordinary entities.
 
-## 7. `final class` và cơ chế proxy của Hibernate
+## 7. `final class` and Hibernate's Proxy Mechanism
 
-Trong Java, lớp đánh dấu `final` **không được kế thừa**:
+In Java, a class marked `final` **cannot be subclassed**:
 
 ```java
 public final class Customer {
-    // Không thể khai báo: class CustomerProxy extends Customer
+    // Cannot declare: class CustomerProxy extends Customer
 }
 ```
 
-Proxy Hibernate truyền thống thường là **subclass** của entity, được tạo động để trì hoãn việc tải dữ liệu khi code tham chiếu tới entity khác. Chẳng hạn `PurchaseOrder` có quan hệ khách hàng:
+Traditional Hibernate proxies are typically **subclasses** of the entity, dynamically generated to defer loading data when code references another entity. For example, `PurchaseOrder` has a customer association:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -351,21 +351,21 @@ Proxy Hibernate truyền thống thường là **subclass** của entity, đư�
 private Customer customer;
 ```
 
-Nếu `Customer` không `final`, Hibernate có thể dùng proxy mang thông tin định danh của khách hàng và chưa load các cột còn lại. Khi ứng dụng gọi một phương thức cần dữ liệu như `customer.getEmail()`, proxy có thể kích hoạt truy vấn SQL để nạp entity.
+If `Customer` is not `final`, Hibernate can use a proxy holding the customer's identifier without loading the remaining columns yet. When the application calls a method needing data such as `customer.getEmail()`, the proxy can trigger a SQL query to load the entity.
 
 ```mermaid
 flowchart TD
-    A[PurchaseOrder được nạp] --> B[customer có thể là proxy]
-    B --> C{Ứng dụng đọc email?}
-    C -->|Chưa| D[Chưa nhất thiết SELECT khách hàng]
-    C -->|Có| E[Proxy gọi Hibernate Session]
-    E --> F[SELECT Customer nếu chưa có trong context]
-    F --> G[Đọc dữ liệu khách hàng]
+    A[PurchaseOrder is loaded] --> B[customer may be a proxy]
+    B --> C{Application reads email?}
+    C -->|Not yet| D[No need to SELECT customer yet]
+    C -->|Yes| E[Proxy calls Hibernate Session]
+    E --> F[SELECT Customer if not yet in context]
+    F --> G[Reads customer data]
 ```
 
-Nếu entity `Customer` là `final`, Hibernate không thể tạo subclass proxy theo cơ chế đó. Một số đường ORM hoặc cấu hình tăng cường bytecode có thể hỗ trợ tình huống đặc biệt, và Hibernate có thể vẫn persist/load trực tiếp một final class trong một số trường hợp. Tuy nhiên **không nên dựa vào đó nếu cần tương thích JPA và lazy loading dựa trên proxy**. Theo quy tắc thiết kế JPA portable, entity nên không `final`.
+If `Customer` is `final`, Hibernate cannot create a subclass proxy using that mechanism. Certain ORM paths or bytecode enhancement setups can handle special cases, and Hibernate may still persist/load a final class directly in some scenarios. However, **do not rely on that if you need JPA compatibility and proxy-based lazy loading**. Under portable JPA design rules, entities should be non-`final`.
 
-### 7.1. Ví dụ gây rắc rối
+### 7.1. Problematic Example
 
 ```java
 import jakarta.persistence.*;
@@ -381,7 +381,7 @@ public final class Customer {
 }
 ```
 
-Lớp trên có no-arg constructor nhưng vẫn có vấn đề: `final` ngăn Hibernate tạo subclass proxy của `Customer`. Khi `@ManyToOne(fetch = LAZY)` trỏ đến nó, chiến lược nạp dữ liệu có thể không còn đúng kỳ vọng, phải nạp sớm hoặc gây lỗi phụ thuộc mapping/provider/phiên bản. Sửa bằng cách bỏ `final` ở class:
+This class has a no-arg constructor yet still has a problem: `final` prevents Hibernate from generating a subclass proxy for `Customer`. When `@ManyToOne(fetch = LAZY)` points to it, the loading strategy may fail to behave as expected, fall back to eager loading, or throw errors depending on mapping/provider/version. Fix by removing `final` from the class:
 
 ```java
 @Entity
@@ -395,17 +395,17 @@ public class Customer {
 }
 ```
 
-Không nên kết luận rằng mọi trường hợp `final entity` đều lỗi biên dịch hoặc luôn xuất hiện exception ngay khi khởi động. Java có thể biên dịch bình thường; giới hạn thường chỉ lộ ra khi provider tạo proxy, đọc quan hệ, hoặc khởi tạo mapping cụ thể.
+Do not conclude that every `final entity` causes a compile error or always throws an exception immediately at startup. Java compiles normally; limitations often surface only when the provider generates proxies, reads associations, or initializes specific mappings.
 
-### 7.2. `LAZY` không đồng nghĩa chắc chắn không có SELECT
+### 7.2. `LAZY` Does Not Guarantee No `SELECT` Will Run
 
-`FetchType.LAZY` là yêu cầu trì hoãn tải dữ liệu theo cơ chế provider hỗ trợ, **không phải lời hứa rằng một quan hệ bất kỳ luôn chỉ dùng proxy**. Truy vấn SQL thực tế phụ thuộc kiểu quan hệ, trạng thái persistence context, mapping, enhancement và Hibernate version.
+`FetchType.LAZY` is a request to defer loading via mechanisms supported by the provider, **not a guarantee that any given association always uses only a proxy**. Actual SQL queries depend on association type, persistence context state, mapping, enhancement, and Hibernate version.
 
-Đặc biệt với entity `final`, câu SQL có thể chạy sớm hơn dự kiến. Khi chẩn đoán, hãy xem SQL log hoặc đo Statistics và kiểm tra dữ liệu đã khởi tạo, thay vì chỉ dựa vào annotation.
+With a `final` entity in particular, SQL may execute earlier than expected. When diagnosing, inspect SQL logs or Statistics and check initialized state rather than relying solely on annotations.
 
-## 8. `final` method: vì sao getter và nghiệp vụ có thể bị ảnh hưởng?
+## 8. `final` Methods: Why Can Getters and Business Methods Be Affected?
 
-Một lớp không `final` vẫn có thể khai báo phương thức `final`:
+A non-`final` class can still declare `final` methods:
 
 ```java
 @Entity
@@ -422,21 +422,21 @@ public class Customer {
 }
 ```
 
-Vì `getEmail()` là `final`, subclass proxy không thể override phương thức này để thực hiện logic khởi tạo lazy hoặc chuyển lời gọi đến entity thật theo cơ chế proxy. Với một proxy chưa được khởi tạo, gọi phương thức `final` có thể bypass interception và dẫn đến hành vi không mong muốn; trong một số cách hoạt động, field ở proxy chưa chứa giá trị được mong đợi. Không nên dùng final getter như trên đối với persistent state của entity.
+Because `getEmail()` is `final`, a proxy subclass cannot override this method to run lazy initialization logic or delegate the call to the real entity via proxy interception. On an uninitialized proxy, calling a `final` method can bypass interception and cause unintended behavior; in certain setups, fields on the proxy itself do not yet hold expected values. Avoid `final` getters like this for persistent entity state.
 
-### 8.1. Có phải *mọi* phương thức `final` đều bị cấm như nhau?
+### 8.1. Are *All* `final` Methods Equally Forbidden?
 
-Cần phân biệt ba trường hợp:
+Distinguish three cases:
 
-| Trường hợp | Tác động |
+| Case | Impact |
 |---|---|
-| `final class` của entity | Ngăn subclass proxy, không portable theo yêu cầu thông thường của JPA. |
-| `final` getter/setter của persistent property | Ngăn proxy override/intercept, đặc biệt đáng ngại khi dùng property access hoặc lazy proxy. |
-| `final` method không liên quan đến persistent state | Có thể không ảnh hưởng trong một tình huống cụ thể, nhưng Hibernate không thể intercept phương thức đó nếu được gọi trên proxy. |
+| `final class` on an entity | Prevents subclass proxies; not portable under typical JPA requirements. |
+| `final` getter/setter on a persistent property | Prevents proxy overriding/interception; particularly problematic with property access or lazy proxies. |
+| `final` method unrelated to persistent state | May have no impact in a specific scenario, yet Hibernate cannot intercept it if invoked on a proxy. |
 
-Thực tế nên để các **instance method mà ứng dụng có thể gọi thông qua tham chiếu entity/proxy** là non-final, trừ khi bạn hiểu rõ mapping và cơ chế Hibernate hiện tại. Một phương thức `private` vốn không được override, nên đừng dựa vào nó làm API để kích hoạt lazy loading từ proxy.
+In practice, keep **instance methods that application code may invoke via an entity/proxy reference** non-final unless you thoroughly understand the mapping and current Hibernate mechanics. A `private` method is never overridden anyway, so do not rely on it as an API to trigger lazy loading from a proxy.
 
-Ví dụ không nên làm:
+Example to avoid:
 
 ```java
 public final String customerSummary() {
@@ -444,7 +444,7 @@ public final String customerSummary() {
 }
 ```
 
-Nếu `customerSummary()` chạy trực tiếp trên một proxy chưa được khởi tạo, nó không có cơ hội được proxy override để nạp entity trước khi dùng field. Phương thức business bình thường nên là:
+If `customerSummary()` executes directly on an uninitialized proxy, it cannot be overridden by the proxy to initialize the entity before accessing fields. A normal business method should be:
 
 ```java
 public String customerSummary() {
@@ -452,31 +452,31 @@ public String customerSummary() {
 }
 ```
 
-Với thực thể dùng proxy, vẫn cần gọi trong phạm vi session/transaction hợp lệ nếu phải nạp liên kết lazy. Bỏ `final` không tự giải quyết `LazyInitializationException` sau khi persistence context đã đóng.
+For entities using proxies, calls must still occur within a valid session/transaction scope if lazy associations need loading. Removing `final` alone does not prevent `LazyInitializationException` after the persistence context closes.
 
-### 8.2. Tác động đến `equals`, `hashCode`, `toString`
+### 8.2. Impact on `equals`, `hashCode`, and `toString`
 
-Proxy có kiểu runtime khác với entity thật vì nó có thể là subclass. Bởi vậy:
+A proxy has a different runtime class than the real entity because it may be a subclass. Therefore:
 
-- Không mặc định so sánh entity bằng `getClass()` một cách ngây thơ rồi coi proxy và entity thật là hai domain type khác nhau.
-- Không cho IDE/Lombok tự sinh `equals`, `hashCode` hoặc `toString` đi xuyên các quan hệ `@OneToMany`, `@ManyToOne` vì có thể gây truy vấn lazy ngoài ý muốn, vòng lặp hoặc `StackOverflowError`.
-- Nếu dùng ID sinh bởi database để xác định equality, phải tính đến entity transient có `id == null` và việc ID xuất hiện sau khi persist; cách hiện thực `equals/hashCode` cần ổn định khi entity đặt trong `Set`/`Map`.
-- Không đánh dấu `equals`/`hashCode` là `final` chỉ để “đảm bảo bất biến”, vì proxy behavior và cơ chế intercept cần được cân nhắc.
+- Do not naively compare entities using `getClass()` and treat a proxy and real entity as two different domain types.
+- Do not let an IDE or Lombok auto-generate `equals`, `hashCode`, or `toString` traversing `@OneToMany` or `@ManyToOne` associations, as it can trigger unintended lazy queries, cycles, or `StackOverflowError`.
+- If using a database-generated ID for equality, account for transient entities having `id == null` and the ID appearing after persist; `equals/hashCode` implementations must remain stable when entities are placed in a `Set`/`Map`.
+- Do not mark `equals`/`hashCode` as `final` just to "guarantee immutability," because proxy behavior and interception mechanics must be accounted for.
 
-Không có một `equals/hashCode` duy nhất phù hợp mọi domain model. Với entity có natural key bất biến thật sự, có thể chọn chiến lược khác với entity dùng surrogate ID. Quan trọng là test với **managed entity, detached entity và proxy**, không chỉ với object tạo bằng `new`.
+There is no single `equals/hashCode` implementation suitable for every domain model. Entities with truly immutable natural keys may use a different strategy than entities using surrogate IDs. What matters is testing with **managed entities, detached entities, and proxies**, not only objects created via `new`.
 
-## 9. `final` persistent field khác với `private` field
+## 9. `final` Persistent Fields vs. `private` Fields
 
-Hai đoạn code dưới đây có ý nghĩa rất khác nhau:
+These two lines of code mean very different things:
 
 ```java
-private String email;       // Đóng gói nhưng có thể được Hibernate gán dữ liệu.
-private final String email; // Chỉ được gán khi khởi tạo theo quy tắc Java.
+private String email;       // Encapsulated, yet Hibernate can populate data.
+private final String email; // Assigned only at initialization per Java rules.
 ```
 
-Persistent instance field `final` **không phù hợp yêu cầu portable của entity JPA thông thường**. Hibernate cần phục hồi trạng thái từ database; nhiều cơ chế thay đổi trạng thái, dirty checking, bytecode enhancement và proxy dựa trên field có thể gán/thay đổi được. Dù một số runtime dùng reflection hoặc cơ chế đặc biệt để tác động final field, đó không phải hợp đồng thiết kế nên dựa vào.
+`final` persistent instance fields **do not satisfy standard portable JPA entity requirements**. Hibernate must restore state from the database; many mechanisms for state mutation, dirty checking, bytecode enhancement, and proxying rely on assignable/mutable fields. Even if some runtimes use reflection or special mechanisms to modify final fields, that is not a design contract to rely upon.
 
-Ví dụ dễ gây vấn đề:
+Problematic example:
 
 ```java
 @Entity
@@ -488,7 +488,7 @@ public class Customer {
     private final String email;
 
     protected Customer() {
-        this.email = null; // Chỉ để thỏa compiler, không giải quyết mapping.
+        this.email = null; // Only satisfies the compiler, does not fix mapping.
     }
 
     public Customer(String email) {
@@ -497,9 +497,9 @@ public class Customer {
 }
 ```
 
-**Không nên dùng cách gán `null` cho final field trong no-arg constructor** để biến entity thành “immutable”. Khi Hibernate nạp dữ liệu, field đã bị ràng buộc final về mặt ngôn ngữ và có thể không được gán/hydrate đúng trên mọi môi trường. Cũng khó hỗ trợ thay đổi giá trị qua nghiệp vụ về sau.
+**Do not assign `null` to a final field in a no-arg constructor** just to make an entity "immutable." When Hibernate loads data, the field is already constrained as final at the language level and may not be assigned/hydrated reliably across all environments. It also makes supporting business updates later difficult.
 
-Thiết kế thay thế:
+Alternative design:
 
 ```java
 private String email; // Non-final field.
@@ -513,35 +513,35 @@ public Customer(String email) {
 public String getEmail() { return email; }
 
 public void changeEmail(String email) {
-    // Kiểm tra rồi cập nhật theo quy tắc nghiệp vụ.
+    // Validate and update according to business rules.
     this.email = email;
 }
 ```
 
-Ứng dụng vẫn có **API được kiểm soát**: code ngoài class không trực tiếp gán field; chỉ các business method hợp lệ mới sửa state. `private` cung cấp đóng gói, còn `final` là ràng buộc ngôn ngữ khác hẳn và không phải lựa chọn mặc định cho persistent state.
+The application still maintains a **controlled API**: code outside the class cannot assign the field directly; only valid business methods modify state. `private` provides encapsulation, whereas `final` is an entirely different language constraint and not the default choice for persistent state.
 
-Các hằng số tĩnh vẫn có thể là `static final`:
+Static constants can still be `static final`:
 
 ```java
 private static final int MAX_EMAIL_LENGTH = 255;
 ```
 
-Chúng không đại diện cột persistent và không cần Hibernate hydrate.
+They do not represent persistent columns and do not need Hibernate hydration.
 
-## 10. `record`, Lombok và các annotation dễ vô tình tạo `final`
+## 10. `record`, Lombok, and Annotations That Accidentally Introduce `final`
 
-### 10.1. Java record phù hợp DTO hơn entity
+### 10.1. Java Records Fit DTOs Better Than Entities
 
-Java `record` có class `final`, thành phần lưu trong các field `final` và constructor theo cấu trúc component. Vì vậy một record thông thường **không đáp ứng mẫu entity JPA portable** cần no-arg constructor, persistent state có thể hydrate và khả năng proxy.
+A Java `record` has a `final` class, stores components in `final` fields, and has a constructor matching its component structure. Therefore, an ordinary record **does not meet the portable JPA entity pattern** requiring a no-arg constructor, hydratable persistent state, and proxyability.
 
-Không nên viết:
+Avoid writing:
 
 ```java
 @Entity
 public record Customer(Long id, String email) {}
 ```
 
-Hãy giữ entity là class thông thường và dùng record làm dữ liệu truyền qua tầng API/service:
+Keep entities as regular classes and use records for data transferred across API/service layers:
 
 ```java
 public record CustomerView(Long id, String email) {}
@@ -551,23 +551,23 @@ public CustomerView toView(Customer customer) {
 }
 ```
 
-Hibernate/JPA ở một số phiên bản có cơ chế đặc biệt để dùng record cho **DTO projection hoặc embeddable**, nhưng đó là câu chuyện khác với entity chính có định danh, vòng đời managed và lazy proxy. Không suy ra “record dùng được cho một số mapping” đồng nghĩa “mọi record đều dùng được làm `@Entity`”.
+In certain versions, Hibernate/JPA has special support for using records in **DTO projections or embeddables**, which is a separate matter from primary entities with identity, managed lifecycles, and lazy proxies. Do not infer from "records work in some mappings" that "any record can be used as an `@Entity`."
 
-### 10.2. Những bẫy thường gặp khi dùng Lombok
+### 10.2. Common Pitfalls When Using Lombok
 
-Lombok giúp giảm boilerplate nhưng cần biết annotation sẽ sinh code gì:
+Lombok reduces boilerplate, yet you must know what code each annotation generates:
 
-| Annotation | Điều cần lưu ý với entity |
+| Annotation | Consideration for entities |
 |---|---|
-| `@NoArgsConstructor(access = AccessLevel.PROTECTED)` | Thường phù hợp để tạo no-arg constructor cho JPA. |
-| `@AllArgsConstructor` | Sinh constructor có tham số; không tự đảm bảo no-arg constructor cần thiết. |
-| `@RequiredArgsConstructor` | Constructor dựa trên field `final`/`@NonNull`, không thay thế no-arg của JPA. |
-| `@Value` | Thường khiến class và field thành `final`, không hợp với entity JPA/proxy thông thường. |
-| `@Data` | Sinh setter, `equals`, `hashCode`, `toString`; có thể phá đóng gói, đi qua quan hệ lazy hoặc tạo vòng lặp. |
-| `@Builder` | Không tự cung cấp no-arg constructor cho JPA và có thể bỏ qua invariants nếu builder mở mọi field. |
-| `@NoArgsConstructor(force = true)` | Có thể ép gán giá trị mặc định cho final field, khiến invariant bị vi phạm; tránh dùng để “chữa” thiết kế persistent field final. |
+| `@NoArgsConstructor(access = AccessLevel.PROTECTED)` | Usually appropriate for generating the JPA no-arg constructor. |
+| `@AllArgsConstructor` | Generates a parameterized constructor; does not guarantee the required no-arg constructor. |
+| `@RequiredArgsConstructor` | Generates a constructor based on `final`/`@NonNull` fields; does not replace JPA's no-arg constructor. |
+| `@Value` | Typically makes the class and fields `final`, unsuitable for ordinary JPA entities/proxies. |
+| `@Data` | Generates setters, `equals`, `hashCode`, `toString`; can break encapsulation, traverse lazy associations, or create cycles. |
+| `@Builder` | Does not automatically supply a JPA no-arg constructor and can bypass invariants if the builder exposes every field. |
+| `@NoArgsConstructor(force = true)` | Can force default values into final fields, violating invariants; avoid using it to "patch" final persistent fields. |
 
-Nếu dùng Lombok, một pattern thận trọng là:
+If using Lombok, a cautious pattern is:
 
 ```java
 import lombok.AccessLevel;
@@ -588,18 +588,18 @@ public class Customer {
 
     public Customer(String email) {
         if (email == null || email.isBlank()) {
-            throw new IllegalArgumentException("Email trống");
+            throw new IllegalArgumentException("Blank email");
         }
         this.email = email;
     }
 }
 ```
 
-Không cần tự động thêm `@Setter` lên toàn bộ class. Nếu có quan hệ hai chiều, nên cung cấp helper method cập nhật đồng thời hai phía của quan hệ thay vì cho caller sửa tùy ý collection hoặc foreign-key reference.
+There is no need to automatically slap `@Setter` on the entire class. For bidirectional associations, provide helper methods that synchronize both sides of the relationship rather than letting callers mutate collections or foreign-key references arbitrarily.
 
-## 11. Ví dụ tích hợp: constructor, encapsulation và quan hệ LAZY
+## 11. Integrated Example: Constructors, Encapsulation, and LAZY Associations
 
-Thiết kế hai entity sau để thấy cách các quy tắc phối hợp trong một nghiệp vụ tạo đơn hàng. Chúng sử dụng field access, constructor không tham số `protected`, field `private` và class/method **không** `final`.
+Design the following two entities to see how the rules work together in an order-placement flow. They use field access, `protected` no-arg constructors, `private` fields, and **non**-`final` classes and methods.
 
 ### 11.1. `Customer`
 
@@ -623,7 +623,7 @@ public class Customer {
 
     public Customer(String email) {
         if (email == null || email.isBlank()) {
-            throw new IllegalArgumentException("Email không hợp lệ");
+            throw new IllegalArgumentException("Invalid email");
         }
         this.email = email;
     }
@@ -633,7 +633,7 @@ public class Customer {
 
     public void changeEmail(String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Email không hợp lệ");
+            throw new IllegalArgumentException("Invalid email");
         }
         this.email = value;
     }
@@ -681,9 +681,9 @@ public class PurchaseOrder {
 }
 ```
 
-Ở `PurchaseOrder`, `customer` là một persistent field `private` và quan hệ LAZY. Không cần public `setCustomer()` vì nghiệp vụ đặt đơn chọn khách ngay ở factory `placeFor`. Khi đọc đơn từ database, Hibernate có thể gán association qua field access; khi cần, nó tạo proxy cho `Customer` vì class đó không `final` và có constructor thích hợp.
+In `PurchaseOrder`, `customer` is a `private` persistent field with a LAZY association. No public `setCustomer()` is needed because placing an order picks the customer in the `placeFor` factory. When reading an order from the database, Hibernate can populate the association via field access; when needed, it creates a proxy for `Customer` because that class is non-`final` and has a proper constructor.
 
-### 11.3. Dùng trong service
+### 11.3. Usage in a Service
 
 ```java
 package com.example.shop.application;
@@ -705,7 +705,7 @@ public class OrderService {
     public Long placeOrder(Long customerId) {
         Customer customer = em.find(Customer.class, customerId);
         if (customer == null) {
-            throw new IllegalArgumentException("Khách hàng không tồn tại");
+            throw new IllegalArgumentException("Customer does not exist");
         }
         PurchaseOrder order = PurchaseOrder.placeFor(customer, Instant.now());
         em.persist(order);
@@ -716,34 +716,34 @@ public class OrderService {
     public String getCustomerEmailForOrder(Long orderId) {
         PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
         if (order == null) {
-            throw new IllegalArgumentException("Đơn hàng không tồn tại");
+            throw new IllegalArgumentException("Order does not exist");
         }
         return order.getCustomer().getEmail();
     }
 }
 ```
 
-Ở phương thức đọc, việc truy cập `order.getCustomer().getEmail()` diễn ra **trong transaction**, khi persistence context vẫn hoạt động. Hibernate có thể nạp customer qua lazy proxy ở thời điểm cần đọc email. Phương thức service trả `String` đơn giản thay vì trả entity/proxy trực tiếp ra HTTP layer.
+In the read method, `order.getCustomer().getEmail()` is accessed **inside a transaction**, while the persistence context is still active. Hibernate can load the customer through the lazy proxy when reading the email. The service method returns a simple `String` rather than returning an entity/proxy directly to the HTTP layer.
 
-Điểm cần nhớ trong ví dụ:
+Key points in this example:
 
-- Constructor nghiệp vụ `private PurchaseOrder(Customer, Instant)` không ngăn Hibernate instantiate entity vì đã có `protected PurchaseOrder()`.
-- `Customer` và `PurchaseOrder` đều không `final` để có đường proxy/subclass khi cần.
-- Persistent field đều non-final; không có public setter tùy ý.
-- `@Access(FIELD)` thống nhất cách Hibernate hydrate state.
-- Truy cập LAZY được xử lý trong transaction service.
+- The private business constructor `private PurchaseOrder(Customer, Instant)` does not prevent Hibernate from instantiating the entity because `protected PurchaseOrder()` exists.
+- Both `Customer` and `PurchaseOrder` are non-`final`, enabling subclass proxying when needed.
+- Persistent fields are non-final; there are no arbitrary public setters.
+- `@Access(FIELD)` standardizes how Hibernate hydrates state.
+- LAZY access is handled inside the service transaction.
 
-## 12. Kiểm chứng bằng một thực nghiệm với Hibernate
+## 12. Verifying Behavior with a Hibernate Experiment
 
-Tại môi trường học tập có database và `EntityManager`, thử theo thứ tự sau:
+In a learning environment with a database and `EntityManager`, try the following steps in order:
 
-1. **Constructor:** tạo `Customer` qua `new Customer("an@example.com")`, persist, `flush()` và `clear()`; gọi `find()` để đọc lại. Việc đọc lại phải không phụ thuộc constructor nghiệp vụ có tham số.
-2. **Field access:** không thêm setter cho ID/email; đổi email qua `changeEmail()` trên entity managed, flush/commit rồi đọc từ persistence context mới. Quan sát câu `UPDATE` do dirty checking.
-3. **Lazy proxy:** tạo đơn hàng, `flush()`/`clear()`, sau đó `find(PurchaseOrder.class, orderId)` và lấy `order.getCustomer()`. Với proxy setup hỗ trợ, kiểm tra trạng thái trước/sau `getEmail()`.
-4. **Final class:** ở một nhánh thực hành tách biệt, thử đánh dấu `Customer` là `final` và quan sát sự khác biệt trong lazy association hoặc proxy. Hoàn nguyên sau thử nghiệm.
-5. **Final getter:** đánh dấu `getEmail()` là `final` ở nhánh thử nghiệm riêng; kiểm tra khả năng proxy intercept trên chính phiên bản Hibernate đang dùng. Hoàn nguyên sau thử nghiệm.
+1. **Constructor:** create a `Customer` via `new Customer("an@example.com")`, persist, `flush()`, and `clear()`; call `find()` to read it back. Reloading must not depend on the parameterized business constructor.
+2. **Field access:** omit setters for ID/email; update email via `changeEmail()` on a managed entity, flush/commit, then read from a new persistence context. Observe the `UPDATE` emitted by dirty checking.
+3. **Lazy proxy:** create an order, `flush()`/`clear()`, then `find(PurchaseOrder.class, orderId)` and retrieve `order.getCustomer()`. With a proxy-supporting setup, check initialization state before/after `getEmail()`.
+4. **Final class:** in a separate practice branch, mark `Customer` as `final` and observe differences in lazy association loading or proxying. Revert after testing.
+5. **Final getter:** mark `getEmail()` as `final` in a separate test branch; inspect proxy interception behavior on your exact Hibernate version. Revert after testing.
 
-Đoạn kiểm tra trạng thái proxy minh họa:
+Illustrative proxy-status check:
 
 ```java
 import org.hibernate.Hibernate;
@@ -756,19 +756,19 @@ String email = customerRef.getEmail();
 System.out.println(Hibernate.isInitialized(customerRef));
 ```
 
-Chạy các thao tác trên **trong persistence context còn mở**, sau khi đã `clear()` để tránh dùng lại `Customer` managed từ bước setup. Kết quả `isInitialized` trước truy cập phụ thuộc provider, mapping, caching và chiến lược tải dữ liệu; mục đích là quan sát thực tế, không ép kết quả phải là `false` trong mọi hoàn cảnh.
+Run the operations above **within an open persistence context**, after calling `clear()` to avoid reusing the managed `Customer` from the setup step. Whether `isInitialized` returns `false` before access depends on the provider, mapping, caching, and loading strategy; the goal is to observe actual runtime behavior rather than assuming `false` in all circumstances.
 
-Nếu muốn lấy proxy tường minh, có thể dùng:
+To obtain a proxy explicitly, you can use:
 
 ```java
 Customer ref = em.getReference(Customer.class, customerId);
 ```
 
-`getReference` có thể trả proxy chưa nạp, hoặc hoạt động theo cơ chế khác của provider. Thời điểm kiểm tra tồn tại của entity và exception khi ID không có có thể khác nhau; không dùng `getReference` như một cách chắc chắn kiểm tra khách có tồn tại hay không. Khi cần xác thực tồn tại, dùng `find` hoặc query thích hợp.
+`getReference` may return an uninitialized proxy or behave according to another provider mechanism. When entity existence is checked and when exceptions occur for missing IDs may differ; do not use `getReference` as a guaranteed existence check. When you need to verify existence, use `find` or an appropriate query.
 
-### 12.1. Kiểm tra thông qua SQL log
+### 12.1. Checking via SQL Logs
 
-Trong Spring Boot/Hibernate 6, có thể bật ở local:
+In Spring Boot/Hibernate 6, you can enable locally:
 
 ```yaml
 spring:
@@ -785,9 +785,9 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Quan sát thời điểm `SELECT customers ...` xuất hiện: khi đọc đơn, khi lấy `customer` reference hay khi gọi `getEmail()`? Câu trả lời là bằng chứng cụ thể về chiến lược lazy trên mapping và phiên bản hiện tại. Chỉ bật bind logger ở môi trường phù hợp, vì nó có thể in dữ liệu người dùng.
+Observe when `SELECT customers ...` appears: when loading the order, when getting the `customer` reference, or when calling `getEmail()`? The answer provides concrete evidence of the lazy strategy for the current mapping and version. Only enable bind logging in appropriate environments, as it can print user data.
 
-### 12.2. Tham khảo skeleton integration test
+### 12.2. Reference Integration Test Skeleton
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -818,23 +818,23 @@ class EntityConstructionTest {
 }
 ```
 
-Ví dụ đặt `Customer` trong package/import phù hợp với dự án. Test này minh họa constructor và field access; test proxy nên được viết riêng với entity association, cùng database/dialect mà ứng dụng sử dụng. Không suy ra hành vi của proxy chỉ từ test `find()` đơn giản.
+Place `Customer` in the package/imports matching your project. This test demonstrates constructor and field access; proxy tests should be written separately using entity associations and the same database/dialect your application uses. Do not infer proxy behavior solely from a simple `find()` test.
 
-## 13. Hibernate bytecode enhancement có thay đổi quy tắc không?
+## 13. Does Hibernate Bytecode Enhancement Change the Rules?
 
-Hibernate có thể dùng **bytecode enhancement** để thêm khả năng theo dõi dirty state, quản lý một số kiểu lazy loading và cải thiện quá trình truy cập state. Điều đó có thể làm một số use case ít phụ thuộc vào proxy subclass truyền thống hơn.
+Hibernate can use **bytecode enhancement** to add dirty-state tracking, manage certain forms of lazy loading, and optimize state access. That can make certain use cases less reliant on traditional subclass proxies.
 
-Tuy vậy cần phân biệt:
+Still, distinguish three things:
 
-1. **Yêu cầu portable của Jakarta Persistence:** constructor không tham số phù hợp; thiết kế entity tránh lớp/method/field persistent `final` theo các ràng buộc của mô hình entity.
-2. **Khả năng mở rộng của Hibernate:** trong một cấu hình nhất định, Hibernate có thể hỗ trợ những mô hình không hoàn toàn portable hoặc dùng enhancement để thực hiện một số tính năng lazy theo cách khác.
-3. **Hành vi được kiểm chứng của ứng dụng:** bản Hibernate, mapping, cách build enhancement, kiểu association và test thực tế quyết định kết quả.
+1. **Portable Jakarta Persistence requirements:** appropriate no-arg constructor; entity design avoiding `final` classes, methods, and persistent fields per entity model constraints.
+2. **Hibernate extensions:** in specific configurations, Hibernate may support patterns that are not strictly portable or use enhancement to implement certain lazy features differently.
+3. **Verified application behavior:** the Hibernate version, mapping, build-time enhancement setup, association types, and actual tests determine the result.
 
-Không nên chọn `final entity` rồi mặc định “Hibernate mới sẽ tự giải quyết bằng bytecode enhancement”. Enhancement không phải giấy phép chung để bỏ toàn bộ yêu cầu của JPA, và không làm Java cho phép subclass một final class. Nếu có nhu cầu đặc biệt, phải đọc tài liệu đúng phiên bản và kiểm thử việc nạp dữ liệu/lazy/dirty checking trên cấu hình triển khai.
+Do not pick a `final entity` and assume "newer Hibernate will automatically solve it with bytecode enhancement." Enhancement is not a blanket license to ignore JPA requirements, nor does it allow Java to subclass a final class. If you have special needs, consult documentation for your exact version and test loading/lazy/dirty-checking behavior under the deployment configuration.
 
-## 14. Kế thừa entity và lớp cha
+## 14. Entity Inheritance and Superclasses
 
-Khi một entity kế thừa từ `@MappedSuperclass` hoặc entity khác, constructor của lớp con có thể cần gọi constructor không tham số của lớp cha theo quy tắc Java:
+When an entity inherits from a `@MappedSuperclass` or another entity, the subclass constructor may need to call the superclass no-argument constructor according to Java rules:
 
 ```java
 import jakarta.persistence.*;
@@ -870,35 +870,35 @@ public class Invoice extends AuditedEntity {
 }
 ```
 
-`AuditedEntity` có constructor `protected` để lớp con gọi được. Nếu superclass chỉ có constructor nhận tham số mà entity không gọi `super(...)` thích hợp, code có thể lỗi ngay ở bước biên dịch Java. Nếu lớp cha `final`, Java không cho kế thừa; nếu method mà proxy cần override là `final`, ràng buộc proxy vẫn tồn tại.
+`AuditedEntity` has a `protected` constructor so subclasses can call it. If the superclass only has a parameterized constructor and the entity fails to call `super(...)` properly, code may fail right at Java compilation. If the parent class is `final`, Java forbids inheritance; if methods that proxies need to override are `final`, proxy restrictions still apply.
 
-Một số kiểu kế thừa JPA có thêm yêu cầu mapping khác (single-table, joined, table-per-class); nội dung này chỉ nhấn mạnh rằng **constructor và tính kế thừa Java vẫn áp dụng** khi Hibernate dựng instance.
+Some JPA inheritance strategies carry additional mapping requirements (single-table, joined, table-per-class); this section only emphasizes that **Java constructors and inheritance rules still apply** when Hibernate constructs instances.
 
-## 15. Các lỗi phổ biến và cách sửa
+## 15. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| `No default constructor for entity` hoặc lỗi instantiate | Chỉ có constructor với tham số; không có no-arg phù hợp. | Thêm `protected EntityName() {}`. |
-| Entity compile nhưng Hibernate khó tạo proxy | Lớp `final`, constructor không cho subclass truy cập hoặc cấu trúc kế thừa không phù hợp. | Dùng class non-final, protected no-arg và xác nhận mapping lazy. |
-| Quan hệ ghi `LAZY` nhưng xuất hiện SELECT sớm | Target entity final, getter final, provider không dùng proxy, fetch plan hoặc query đã chủ động fetch. | Xem SQL thực tế; sửa ràng buộc proxy/mapping khi cần. |
-| Getter trên proxy trả kết quả sai hoặc không kích hoạt load | Method `final`/không intercept được hoặc truy cập state trực tiếp không phù hợp. | Giữ persistent getter/business method non-final, dùng session hợp lệ. |
-| Dùng `@Id` trên getter nhưng annotation field không tác dụng | Trộn property access và field access thiếu `@Access`. | Chọn access strategy rõ ràng, thống nhất vị trí annotation. |
-| Nghĩ rằng muốn Hibernate ghi field phải có public setter | Nhầm field access với property access. | Đặt `@Id` trên field hoặc `@Access(FIELD)`; dùng business method cập nhật. |
-| Entity dùng `record` hoặc Lombok `@Value` | Class/field final, thiếu no-arg constructor, không hợp mô hình entity portable. | Dùng class thường cho entity, record cho DTO. |
-| `@Builder`/`@AllArgsConstructor` làm entity không thể instantiate | Constructor không tham số bị thiếu hoặc sinh không đúng access. | Tạo `protected` no-arg, giữ factory/builder hợp lệ. |
-| `@Data` khiến API chậm hoặc lặp vô hạn khi log | `toString`/equality chạm quan hệ lazy hoặc vòng tham chiếu. | Viết rõ getter, `toString` và chiến lược equality; không tự động đưa association vào. |
-| `LazyInitializationException` sau khi trả entity ra controller | Proxy/collection được truy cập ngoài persistence context. | Fetch đúng dữ liệu trong service rồi trả DTO; giữ ranh giới transaction hợp lý. |
-| Dữ liệu đọc từ DB không đi qua validation ở constructor nghiệp vụ | Hibernate hydrate bằng no-arg và field/property. | Kết hợp business method, Bean Validation, DB constraint và migration. |
-| Private field không thể được reflection truy cập trong modular Java | Package chưa `opens` cho module ORM cần dùng. | Khai báo `opens` phù hợp với module thực tế. |
+| `No default constructor for entity` or instantiation error | Only parameterized constructor exists; no suitable no-arg constructor. | Add `protected EntityName() {}`. |
+| Entity compiles but Hibernate struggles to create proxies | `final` class, constructor inaccessible to subclass, or incompatible inheritance structure. | Use non-final class, protected no-arg constructor, and verify lazy mappings. |
+| Association marked `LAZY` yet eager SELECT executes | Target entity is final, final getter, provider does not use proxy, fetch plan, or query explicitly fetches it. | Inspect actual SQL; fix proxy/mapping constraints if needed. |
+| Getter on proxy returns wrong result or fails to trigger load | `final`/non-interceptable method or improper direct state access. | Keep persistent getters/business methods non-final; use a valid session. |
+| `@Id` placed on getter yet field annotations are ignored | Mixing property access and field access without `@Access`. | Pick a clear access strategy and align annotation placement. |
+| Assuming Hibernate requires public setters to write fields | Confusing field access with property access. | Place `@Id` on fields or use `@Access(FIELD)`; use business methods for updates. |
+| Entity uses `record` or Lombok `@Value` | Final class/fields, no no-arg constructor, incompatible with portable entity model. | Use regular classes for entities and records for DTOs. |
+| `@Builder`/`@AllArgsConstructor` prevents entity instantiation | Missing no-arg constructor or generated with wrong visibility. | Add `protected` no-arg constructor while keeping valid factories/builders. |
+| `@Data` slows down API or causes infinite loops when logging | `toString`/equality touches lazy associations or cyclic references. | Write explicit getters, `toString`, and equality strategy; do not auto-include associations. |
+| `LazyInitializationException` after returning entity to controller | Proxy/collection accessed outside persistence context. | Fetch required data in service and return DTOs; maintain clean transaction boundaries. |
+| Data read from DB bypasses validation in business constructor | Hibernate hydrates via no-arg constructor and field/property access. | Combine business methods, Bean Validation, DB constraints, and migrations. |
+| Private fields inaccessible via reflection in modular Java | Package not `opens` to required ORM module. | Declare `opens` for the actual module in use. |
 
-## 16. Những lựa chọn thiết kế nên ưu tiên
+## 16. Preferred Design Choices
 
-Với entity nghiệp vụ thông thường có lazy association, cấu trúc dưới đây là một **mẫu xuất phát** đáng tin cậy:
+For standard business entities with lazy associations, the structure below is a reliable **starting template**:
 
 ```java
 @Entity
 @Access(AccessType.FIELD)
-public class ExampleEntity {                  // Không final.
+public class ExampleEntity {                  // Non-final.
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;                         // Private, non-final.
@@ -906,13 +906,13 @@ public class ExampleEntity {                  // Không final.
     @Column(nullable = false)
     private String businessValue;            // Private, non-final.
 
-    protected ExampleEntity() {}             // No-arg cho JPA.
+    protected ExampleEntity() {}             // No-arg for JPA.
 
-    public ExampleEntity(String value) {     // Constructor nghiệp vụ.
+    public ExampleEntity(String value) {     // Business constructor.
         changeBusinessValue(value);
     }
 
-    public Long getId() { return id; }       // Getter non-final.
+    public Long getId() { return id; }       // Non-final getter.
 
     public String getBusinessValue() {
         return businessValue;
@@ -920,29 +920,29 @@ public class ExampleEntity {                  // Không final.
 
     public void changeBusinessValue(String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Dữ liệu không hợp lệ");
+            throw new IllegalArgumentException("Invalid data");
         }
         businessValue = value;
     }
 }
 ```
 
-Mẫu này giải quyết đồng thời bốn yêu cầu: Hibernate có thể dựng instance, code ngoài class không sửa state tùy ý, các field được hydrate qua field access và proxy có thể override method cần thiết khi cơ chế nạp lazy yêu cầu.
+This template satisfies four requirements simultaneously: Hibernate can instantiate objects, external code cannot mutate state arbitrarily, fields are hydrated via field access, and proxies can override required methods when lazy loading demands it.
 
-Khi có trường hợp khác biệt (immutable read model, hierarchy phức tạp, bytecode enhancement, tối ưu đặc thù), nên giải thích rõ lý do và kiểm thử trên đúng provider/phiên bản, thay vì áp dụng mặc định các quy tắc thiết kế class Java thuần cho entity ORM.
+When special cases arise (immutable read models, complex hierarchies, bytecode enhancement, specialized optimizations), document the rationale clearly and test against the exact provider/version, rather than blindly applying plain Java class design rules to ORM entities.
 
-## 17. Câu hỏi tự kiểm tra và bài tập cuối bài
+## 17. Self-Check Questions and End-of-Lesson Exercise
 
-**Câu hỏi 1.** Vì sao `new Customer(email)` chạy được nhưng `entityManager.find(Customer.class, id)` có thể lỗi nếu class chỉ có constructor đó? Hãy giải thích ai chịu trách nhiệm tạo instance ở từng trường hợp.
+**Question 1.** Why does `new Customer(email)` work while `entityManager.find(Customer.class, id)` may fail if the class only has that constructor? Explain who is responsible for instantiating objects in each case.
 
-**Câu hỏi 2.** Có cần `public setId(Long id)` và `public setEmail(String email)` để Hibernate ghi dữ liệu không? So sánh khi `@Id` đặt trên field với khi `@Id` đặt trên getter.
+**Question 2.** Are `public setId(Long id)` and `public setEmail(String email)` required for Hibernate to write data? Compare when `@Id` is placed on a field versus on a getter.
 
-**Câu hỏi 3.** Một quan hệ `@ManyToOne(fetch = FetchType.LAZY)` tham chiếu `public final class Customer`. Vì sao class này làm proxy subclass khó hoặc không thể được tạo? Những hành vi thực tế nào cần quan sát bằng SQL log?
+**Question 3.** A `@ManyToOne(fetch = FetchType.LAZY)` association references `public final class Customer`. Why does this class make subclass proxying difficult or impossible? What actual runtime behaviors should be observed via SQL logs?
 
-**Câu hỏi 4.** Nếu class không `final` nhưng `getEmail()` là `final`, proxy có override được getter không? Điều gì có thể xảy ra khi ứng dụng gọi getter trước khi object được nạp?
+**Question 4.** If the class is not `final` yet `getEmail()` is `final`, can a proxy override the getter? What can happen when the application invokes the getter before the object is loaded?
 
-**Câu hỏi 5.** Tại sao đổi `private final String email` thành `private String email` **không nhất thiết làm mất đóng gói**? Hãy thiết kế `changeEmail(...)` giữ ràng buộc hợp lệ.
+**Question 5.** Why does changing `private final String email` to `private String email` **not necessarily break encapsulation**? Design `changeEmail(...)` to enforce valid constraints.
 
-**Bài tập thực hành:** tạo một entity `Customer` với protected no-arg constructor, private non-final fields, constructor nghiệp vụ và getter không final; tạo `PurchaseOrder` có LAZY reference đến `Customer`. Persist dữ liệu, `flush`/`clear`, nạp đơn từ DB và quan sát query khi đọc email khách. Sau đó lần lượt thử `final Customer`, `final getEmail()` trong nhánh riêng; ghi lại thời điểm SQL xuất hiện, loại proxy/giá trị được đọc và cấu hình Hibernate tương ứng. Kết thúc bằng cách khôi phục mẫu entity portable ban đầu.
+**Practice Exercise:** Create a `Customer` entity with a protected no-arg constructor, private non-final fields, a business constructor, and non-final getters; create `PurchaseOrder` with a LAZY reference to `Customer`. Persist data, `flush`/`clear`, load the order from the DB, and observe the queries when reading the customer's email. Then test `final Customer` and `final getEmail()` one by one on a separate branch; record when SQL executes, the proxy/value observed, and the Hibernate configuration used. Finish by restoring the original portable entity template.
 
-**Kết quả cần đạt:** bạn giải thích được **constructor không tham số phục vụ việc Hibernate dựng entity**, **field/property visibility quyết định cách ORM truy cập state**, và **`final` có thể chặn proxy hoặc cơ chế hydrate/intercept cần thiết**. Từ đó có thể thiết kế entity vừa bảo vệ nghiệp vụ vừa tương thích với vòng đời managed, lazy loading và dirty checking của Hibernate.
+**Expected learning outcome:** You can explain that **the no-argument constructor enables Hibernate to instantiate entities**, **field/property visibility dictates how the ORM accesses state**, and **`final` can block proxies or required hydration/interception mechanisms**. From there, you can design entities that both enforce business rules and work seamlessly with Hibernate's managed lifecycle, lazy loading, and dirty checking.

@@ -1,91 +1,91 @@
-# Kiểm soát N+1, số lượt mạng và kích thước kết quả
+# Controlling N+1, Network Round Trips, and Result Size
 
-Một trang dữ liệu nhỏ có thể gây hàng chục truy vấn nếu mỗi đối tượng tự tải thêm quan hệ. Ngược lại, ghép mọi quan hệ vào một câu SQL có thể làm số hàng và dữ liệu lặp tăng mạnh. Tối ưu truy cập dữ liệu với MyBatis cần kiểm soát đồng thời số lần truy vấn, công việc mạng và kích thước kết quả.
+A small page of data can trigger dozens of queries if each object loads its own associations. Conversely, folding every relation into a single SQL query can sharply increase row counts and duplicated data. Optimizing data access with MyBatis requires controlling query count, network work, and result size simultaneously.
 
-Bài học thuộc chương **Hiệu năng** của module **MYBATIS**. Mục tiêu là nhận diện N+1 từ SQL thực tế, chọn giữa JOIN và truy vấn gom, giữ phân trang đúng, và kiểm chứng rằng bản sửa giảm tổng chi phí của yêu cầu thay vì chỉ giảm một bộ đếm.
+This lesson belongs to the **Performance** chapter of the **MYBATIS** module. The goal is to spot N+1 from actual SQL, choose between JOINs and batched queries, preserve accurate pagination, and verify that a fix lowers total request cost rather than only reducing a single counter.
 
-## 1. N+1 là hình dạng truy cập dữ liệu
+## 1. N+1 Is a Data-Access Pattern
 
-Ví dụ một API lấy 50 đơn hàng:
-
-```text
-1 truy vấn lấy danh sách đơn hàng
-50 truy vấn lấy khách hàng của từng đơn
-```
-
-Nếu mỗi đơn còn tải danh sách dòng hàng riêng, tổng có thể thành:
+Example of an API fetching 50 orders:
 
 ```text
-1 truy vấn đơn hàng
-50 truy vấn khách hàng
-50 truy vấn dòng hàng
+1 query fetching the order list
+50 queries fetching the customer for each order
 ```
 
-Số `N` là số phần tử hoặc số quan hệ cần tải theo một đường xử lý, không nhất thiết luôn đúng bằng kích thước trang. Nếu nhiều đơn cùng khách hàng và cache cục bộ tái sử dụng được truy vấn, số lần JDBC thực tế có thể nhỏ hơn số lần truy cập getter.
+If each order also loads its own line items separately, the total can become:
 
-Điều quan trọng là nhận ra mẫu: số thao tác truy cập dữ liệu tăng theo số đối tượng theo cách có thể gom lại, thay vì chỉ đếm đúng công thức `1 + N` trong mọi trường hợp.
+```text
+1 order query
+50 customer queries
+50 line-item queries
+```
 
-N+1 có thể đến từ:
+`N` is the number of items or relations loaded along a processing path, not necessarily equal to the page size. If many orders share a customer and local cache reuses the query, actual JDBC executions may be fewer than getter accesses.
 
-- Nested select trong `association` hoặc `collection`.
-- Code service gọi mapper trong vòng lặp.
-- Lazy loading khi mapper object được chuyển thành DTO.
-- Serializer hoặc code logging truy cập quan hệ.
-- Một TypeHandler hoặc tiện ích tùy chỉnh thực hiện thêm truy cập dữ liệu ngoài mong đợi.
+What matters is recognizing the pattern: data-access operations grow with the number of objects in a way that could be batched, rather than counting the exact `1 + N` formula in every case.
 
-Nó là vấn đề của đường thực thi toàn yêu cầu, không chỉ của một file XML.
+N+1 can come from:
 
-## 2. Ba đại lượng cần tách biệt
+- Nested selects in `association` or `collection`.
+- Service code calling mappers inside a loop.
+- Lazy loading when mapped objects are converted into DTOs.
+- Serializers or logging code accessing associations.
+- A custom TypeHandler or helper performing unexpected extra data access.
 
-| Đại lượng | Ý nghĩa | Ví dụ điều làm nó tăng |
+It is an issue of the full request execution path, not just one XML file.
+
+## 2. Three Quantities to Separate
+
+| Quantity | Meaning | Example Cause of Increase |
 | --- | --- | --- |
-| Số lần thực thi SQL | Số statement thực sự được gửi thực thi | Gọi mapper trong vòng lặp |
-| Lượt trao đổi mạng | Trao đổi giữa client/driver và server | Prepare, execute, fetch nhiều đợt, commit |
-| Kích thước kết quả | Hàng, cột và dữ liệu được truyền/đọc | JOIN collection, SELECT nhiều cột lớn |
+| SQL executions | Statements actually sent for execution | Calling a mapper inside a loop |
+| Network round trips | Exchanges between client/driver and server | Prepare, execute, multi-batch fetch, commit |
+| Result size | Rows, columns, and data transferred/read | Collection JOINs, SELECTing many wide columns |
 
-Một câu SQL không luôn tương ứng đúng một lượt mạng. Driver có thể cần prepare hoặc fetch nhiều đợt. Batch có thể giảm một số trao đổi nhưng không biến mọi thao tác thành một gói tin duy nhất.
+One SQL statement does not always correspond to one network round trip. The driver may need to prepare or fetch in multiple batches. Batching can reduce some exchanges, yet it does not turn every operation into a single packet.
 
-Tương tự, giảm từ 51 SQL xuống một SQL chưa chắc giảm tổng dữ liệu. Một JOIN rộng có thể trả hàng nghìn hàng lặp để MyBatis gom thành 50 đối tượng.
+Likewise, dropping from 51 SQL statements to 1 SQL statement does not guarantee less total data. A wide JOIN may return thousands of repeated rows for MyBatis to collapse into 50 objects.
 
-Có thể dùng mô hình định tính:
-
-```text
-Chi phí truy cập dữ liệu
-  chịu ảnh hưởng bởi độ trễ trao đổi,
-  công việc database,
-  lượng dữ liệu truyền,
-  fetch và ánh xạ trong Java.
-```
-
-Các thành phần có thể xen kẽ; không cộng các timer lồng nhau như thể chúng độc lập. Mô hình giúp chọn phép đo, không phải công thức tính chính xác từ số query.
-
-## 3. Nhận diện N+1 bằng bằng chứng
-
-Với một request có mã tương quan, thu thập:
-
-- Statement id và số lần xuất hiện.
-- Số lần JDBC thực thi nếu cơ chế quan sát cho phép.
-- Thời điểm truy vấn so với lúc service trả về và serialize.
-- Kích thước trang đầu vào, số đối tượng gốc và số quan hệ con.
-- Số hàng và dữ liệu trả về nếu có thể đo phù hợp.
-
-Ví dụ minh họa:
+You can use a qualitative model:
 
 ```text
-OrderMapper.findPage             1 lần
-CustomerMapper.findById         50 lần
-OrderLineMapper.findByOrderId   50 lần
+Data-access cost
+  is driven by exchange latency,
+  database work,
+  data volume transferred,
+  fetching, and Java mapping.
 ```
 
-Khi tăng trang từ 10 lên 50 và các statement con tăng tương ứng, đây là bằng chứng mạnh về hình dạng N+1.
+Components can interleave; do not sum nested timers as if they were independent. The model helps choose measurements, not serve as an exact formula computed from query count.
 
-Tuy nhiên, số lời gọi mapper không nhất thiết bằng số SQL thực thi vì cache. Cần đặt tên metric đúng với điểm quan sát. Nếu chỉ đo `List.size()`, bạn cũng chưa biết có bao nhiêu hàng JOIN đã được JDBC đọc.
+## 3. Identifying N+1 With Evidence
 
-Không chỉ nhìn từng truy vấn trong log rồi thấy “mỗi truy vấn có vài mili giây”. Nhiều thao tác nhỏ vẫn tích lũy độ trễ mạng, chi phí bind, statement, fetch và ánh xạ.
+For a request with a correlation ID, collect:
 
-## 4. Nested select trong MyBatis làm N+1 xuất hiện như thế nào?
+- Statement IDs and occurrence counts.
+- Actual JDBC execution counts if observation tooling allows.
+- Query timing relative to when the service returns and serializes.
+- Input page size, root object count, and child relation count.
+- Row counts and returned data volume if measurable appropriately.
 
-Ví dụ:
+Illustrative example:
+
+```text
+OrderMapper.findPage             1 time
+CustomerMapper.findById         50 times
+OrderLineMapper.findByOrderId   50 times
+```
+
+When increasing page size from 10 to 50 causes child statements to scale accordingly, that is strong evidence of an N+1 pattern.
+
+However, mapper call count does not necessarily equal SQL execution count due to caching. Name metrics accurately for the observation point. If you only check `List.size()`, you also do not know how many JOIN rows JDBC actually read.
+
+Do not inspect individual queries in logs and conclude “each query is only a few milliseconds”. Many small operations still accumulate network latency, binding cost, statement handling, fetching, and mapping.
+
+## 4. How Nested Selects in MyBatis Produce N+1
+
+For example:
 
 ```xml
 <resultMap id="orderWithCustomer" type="com.example.order.Order">
@@ -98,17 +98,17 @@ Ví dụ:
 </resultMap>
 ```
 
-MyBatis có thể trì hoãn nested select cho đến khi quan hệ được sử dụng. Nếu API cần khách hàng cho mọi đơn, truy vấn cuối cùng vẫn có thể chạy cho từng khách hàng cần tải.
+MyBatis can defer the nested select until the association is used. If the API needs the customer for every order, the queries may still end up running for each customer that needs loading.
 
-Chuyển eager sang lazy có thể giảm truy vấn khi quan hệ thực sự không được dùng. Nếu serializer đọc toàn bộ quan hệ, lazy chủ yếu thay đổi thời điểm chạy SQL và có thể làm truy vấn xuất hiện ngoài vùng mà bạn đang đo.
+Switching from eager to lazy can reduce queries when the association genuinely goes unused. If the serializer reads every association, lazy mainly shifts when SQL runs and can push queries outside the region you are measuring.
 
-Ngược lại, chuyển mọi quan hệ sang eager không tự gom các nested select thành một SQL. `fetchType` chọn thời điểm tải theo cơ chế mapping, không phải bộ tối ưu tự động đổi nested select thành JOIN.
+Conversely, switching every association to eager does not automatically merge nested selects into one SQL query. `fetchType` picks loading timing under the mapping mechanism; it is not an optimizer that automatically rewrites nested selects into JOINs.
 
-Muốn giảm N+1 phải thay đổi chiến lược lấy dữ liệu hoặc phạm vi dữ liệu được yêu cầu.
+To reduce N+1, you must change the data-fetching strategy or the scope of data requested.
 
-## 5. JOIN phù hợp khi nào?
+## 5. When Is a JOIN Appropriate?
 
-Một quan hệ nhiều-một được bảo đảm bởi khóa phù hợp thường dễ JOIN mà không làm số hàng gốc tăng:
+A many-to-one relationship backed by an appropriate key is often easy to JOIN without multiplying root rows:
 
 ```sql
 SELECT o.id AS order_id,
@@ -124,46 +124,46 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT ?
 ```
 
-Ví dụ PostgreSQL, giả định một đơn khớp tối đa một khách hàng theo điều kiện JOIN và schema bảo đảm tính duy nhất tương ứng. Điều kiện tenant cần nhất quán với mô hình phân quyền dữ liệu của ứng dụng.
+PostgreSQL example, assuming an order matches at most one customer under the JOIN predicate and the schema enforces corresponding uniqueness. The tenant condition must align with the application's data authorization model.
 
-JOIN có thể hợp lý khi:
+A JOIN can make sense when:
 
-- Use case luôn cần dữ liệu quan hệ.
-- Cardinality không làm số hàng tăng đáng kể.
-- Chỉ lấy các cột cần dùng.
-- Điều kiện JOIN có chỉ mục và kế hoạch phù hợp.
+- The use case always needs the related data.
+- Cardinality does not significantly increase row counts.
+- Only needed columns are selected.
+- The JOIN predicate has suitable indexes and an appropriate plan.
 
-Nếu một điều kiện JOIN thiếu làm một đơn khớp nhiều khách hàng, truy vấn sẽ nhân hàng và có thể phá cả phân trang. Không xem cardinality là điều mặc định chỉ từ tên quan hệ trong Java.
+If an omitted JOIN condition lets one order match multiple customers, the query multiplies rows and can even break pagination. Do not assume cardinality from Java relation names alone.
 
-## 6. JOIN nhiều collection có thể nhân số hàng
+## 6. Joining Multiple Collections Can Multiply Rows
 
-Giả sử mỗi đơn có 4 dòng hàng và 3 sự kiện. JOIN đồng thời cả hai collection có thể tạo:
-
-```text
-4 dòng hàng × 3 sự kiện = 12 hàng cho một đơn
-```
-
-Với 50 đơn có phân bố giống ví dụ:
+Suppose each order has 4 line items and 3 events. Joining both collections simultaneously can produce:
 
 ```text
-JOIN hai collection: 50 × 4 × 3 = 600 hàng
+4 line items × 3 events = 12 rows per order
 ```
 
-Nếu tách thành các truy vấn theo tập:
+For 50 orders with the example distribution:
 
 ```text
-50 hàng đơn + 200 hàng dòng hàng + 150 hàng sự kiện = 400 hàng
+JOIN two collections: 50 × 4 × 3 = 600 rows
 ```
 
-Đây là minh họa về số hàng, không phải cam kết phương án tách luôn nhanh hơn. Ba truy vấn có thêm overhead và yêu cầu xem xét nhất quán giao dịch. Nhưng chúng có thể tránh lặp các cột đơn, dòng hàng và sự kiện qua tích Descartes của hai collection.
+If split into set-based queries:
 
-MyBatis có thể dùng `resultMap` để gom các hàng lặp thành đồ thị đối tượng. Việc gom không làm dữ liệu đã truyền qua mạng biến mất và không miễn phí về CPU/bộ nhớ.
+```text
+50 order rows + 200 line-item rows + 150 event rows = 400 rows
+```
 
-Với JOIN mapping, khai báo `<id>` phù hợp ở đối tượng gốc và đối tượng con để MyBatis nhận diện danh tính. Alias cột phải rõ để `id` của bảng này không bị nhầm với bảng khác. Với LEFT JOIN, xử lý sự vắng mặt của đối tượng con theo mapping thích hợp; không tạo đối tượng con rỗng chỉ vì tên cột trùng hoặc mapping sai.
+This illustrates row counts, not a guarantee that splitting is always faster. Three queries add overhead and require reviewing transactional consistency. Yet they can avoid repeating order, line-item, and event columns across the Cartesian product of two collections.
 
-## 7. Phân trang gốc trước khi tải collection
+MyBatis can use `resultMap` to collapse repeated rows into an object graph. Grouping does not erase the data already sent over the network, nor is it free in CPU/memory.
 
-Một bẫy phổ biến:
+With JOIN mapping, declare appropriate `<id>` elements on root and child objects so MyBatis identifies instances. Column aliases must be unambiguous so one table's `id` is not confused with another's. For LEFT JOINs, handle absent child objects through appropriate mapping; do not instantiate empty child objects due to colliding column names or misconfigured mappings.
+
+## 7. Paginate the Root Before Loading Collections
+
+A common trap:
 
 ```sql
 SELECT o.id, l.id, l.product_name
@@ -173,30 +173,30 @@ ORDER BY o.id
 LIMIT 20
 ```
 
-`LIMIT 20` áp dụng lên hàng SQL, không phải “20 đối tượng đơn hàng hoàn chỉnh”. Kết quả có thể chỉ chứa một số đơn và collection của đơn cuối bị cắt.
+`LIMIT 20` applies to SQL rows, not “20 complete order objects”. The result may contain only a few orders with the last order's collection cut off.
 
-Các hướng thiết kế cần đánh giá:
+Design directions to evaluate:
 
-1. Lấy trang đơn hàng trước, rồi lấy collection theo tập id của trang.
-2. Dùng truy vấn con/CTE lấy tập đơn đã phân trang rồi JOIN quan hệ, với SQL phù hợp database.
-3. Chỉ trả projection cần cho danh sách, tải chi tiết ở use case riêng.
+1. Fetch the page of orders first, then fetch collections for the page's set of IDs.
+2. Use a subquery/CTE to get the paginated order set before joining relations, using SQL appropriate for the database.
+3. Return only the projection needed for the list, loading details in a separate use case.
 
-`RowBounds` trong MyBatis mặc định không đồng nghĩa database tự có `LIMIT/OFFSET`. Không dựa vào tên tham số để kết luận dữ liệu đã được phân trang ở server; kiểm tra SQL và plugin thực tế của dự án.
+Default `RowBounds` in MyBatis does not automatically mean the database executes `LIMIT/OFFSET`. Do not infer server-side pagination from parameter names; inspect the actual SQL and plugins used by the project.
 
-Một trang gốc cần thứ tự ổn định, chẳng hạn `created_at DESC, id DESC` với khóa phân biệt hàng khi thời gian bằng nhau. Truy vấn gom quan hệ sau đó không được tự làm thay đổi thứ tự trang gốc.
+A root page requires stable ordering, such as `created_at DESC, id DESC` with a tie-breaker key when timestamps match. Subsequent batch queries for relations must not inadvertently alter the root page's order.
 
-## 8. Truy vấn gom: biến nhiều lookup thành truy vấn theo tập
+## 8. Batched Queries: Turning Many Lookups Into Set Queries
 
-Một chiến lược thường phù hợp cho trang đơn hàng:
+A commonly fitting strategy for an order page:
 
 ```text
-1. Lấy trang đơn.
-2. Lấy các khách hàng khác nhau mà trang tham chiếu.
-3. Lấy dòng hàng của các đơn trong trang.
-4. Ghép thành DTO trong Java.
+1. Fetch the order page.
+2. Fetch distinct customers referenced by the page.
+3. Fetch line items for orders on the page.
+4. Assemble into DTOs in Java.
 ```
 
-Mapper minh họa:
+Illustrative mapper:
 
 ```java
 List<OrderRow> findPage(
@@ -215,7 +215,7 @@ List<OrderLineRow> findLinesByOrderIds(
 );
 ```
 
-SQL lấy khách hàng:
+SQL to fetch customers:
 
 ```xml
 <select id="findCustomersByIds" resultMap="customerRowResult">
@@ -230,7 +230,7 @@ SQL lấy khách hàng:
 </select>
 ```
 
-SQL lấy dòng hàng:
+SQL to fetch line items:
 
 ```xml
 <select id="findLinesByOrderIds" resultMap="orderLineRowResult">
@@ -246,13 +246,13 @@ SQL lấy dòng hàng:
 </select>
 ```
 
-Các result map được giả định ánh xạ vào row DTO không có lazy relation. Hai method theo tập chỉ được gọi khi collection không rỗng. Nếu mapper được dùng ở nhiều nơi, cần bảo vệ hợp đồng rỗng trong service hoặc XML theo ý nghĩa đã chọn; không để sinh `IN` thiếu danh sách.
+The result maps are assumed to map into row DTOs without lazy relations. Both set-based methods are called only when the collection is non-empty. If a mapper is reused across callers, protect the empty-collection contract in the service or XML per the chosen semantics; never generate `IN` with an empty list.
 
-Dùng `#{...}` cho phần tử. Không nối chuỗi id bằng `${...}` để tạo danh sách, vì vừa làm mất hợp đồng bind vừa mở rủi ro chèn SQL.
+Use `#{...}` for elements. Do not concatenate IDs with `${...}` to build the list, as that both breaks binding contracts and opens SQL injection risks.
 
-## 9. Ghép dữ liệu trong Java mà không quay lại gọi mapper từng phần tử
+## 9. Assembling Data in Java Without Calling Mappers per Item
 
-Ví dụ Java 17, giả định trang đã được giới hạn để các danh sách không vượt giới hạn tham số của database/driver:
+Java 17 example, assuming the page size is bounded so lists do not exceed database/driver parameter limits:
 
 ```java
 @Transactional(readOnly = true)
@@ -299,7 +299,7 @@ public List<OrderPageDto> findOrderPage(long tenantId, int limit) {
 }
 ```
 
-DTO minh họa:
+Illustrative DTO:
 
 ```java
 public record OrderPageDto(
@@ -310,115 +310,115 @@ public record OrderPageDto(
 }
 ```
 
-Ví dụ dùng các kiểu collection trong `java.util`, `Collectors` trong `java.util.stream` và transaction annotation của Spring. Các mapper, DTO hàng và method `validatePageLimit` là thành phần ứng dụng cần cung cấp.
+The example uses collection types from `java.util`, `Collectors` from `java.util.stream`, and Spring's transaction annotation. The mappers, row DTOs, and `validatePageLimit` are application-provided components.
 
-Các điểm cần chú ý:
+Points to note:
 
-- `customerIds` được loại trùng trước khi query.
-- Kết quả được tạo theo thứ tự `orders`, không theo thứ tự ngẫu nhiên của map hay `IN`.
-- Không có mapper call bên trong vòng lặp ghép DTO.
-- Khách hàng vắng mặt được biểu diễn null trong ví dụ; ứng dụng phải quy định trường hợp đó được phép hay là lỗi dữ liệu.
-- Danh tính được ghép theo id trong một tenant đã cố định. Nếu một lần gom nhiều tenant, khóa ghép phải phản ánh đầy đủ danh tính và ranh giới phân quyền.
-- Row DTO không giữ proxy lazy, để serialize không phát sinh truy vấn ngoài dự kiến.
+- `customerIds` are deduplicated before querying.
+- Results are constructed in `orders` order, not arbitrary map or `IN` order.
+- There are no mapper calls inside the DTO assembly loop.
+- A missing customer is represented as null in the example; the application must define whether that is allowed or a data error.
+- Identities are joined by ID within one fixed tenant. If a batch aggregates across tenants, the join key must reflect full identity and authorization boundaries.
+- Row DTOs hold no lazy proxies, so serialization cannot emit unexpected queries.
 
-## 10. Chia nhóm IN khi cần
+## 10. Chunking IN Lists When Needed
 
-Gom toàn bộ id vào một query không có nghĩa là danh sách luôn có thể lớn tùy ý. Database và driver có giới hạn số bind parameter, độ dài câu SQL hoặc chi phí lập kế hoạch/thực thi.
+Batching all IDs into one query does not mean the list can grow arbitrarily large. Databases and drivers have limits on bind parameters, SQL string length, or planning/execution cost.
 
-Gọi:
+Let:
 
-- `P`: số đơn trong trang.
-- `U`: số khách hàng khác nhau cần lấy.
-- `Bc`: kích thước nhóm id khách hàng.
-- `Bl`: kích thước nhóm id đơn khi tải dòng hàng.
+- `P`: orders on the page.
+- `U`: distinct customers to fetch.
+- `Bc`: customer ID chunk size.
+- `Bl`: order ID chunk size when loading line items.
 
-Số query của chiến lược trên, chưa tính count hoặc truy vấn phụ khác, có thể là:
+The query count for the strategy above, excluding count or auxiliary queries, can be:
 
 ```text
 1 + ceil(U / Bc) + ceil(P / Bl)
 ```
 
-Khi `U = 0`, phần truy vấn khách hàng bằng 0 theo hợp đồng không gọi query rỗng.
+When `U = 0`, the customer query term is 0 under the contract that avoids querying empty lists.
 
-Chọn kích thước nhóm bằng giới hạn thực tế và đo đạc, không sao chép một con số chung cho mọi hệ quản trị. Mỗi nhóm vẫn cần điều kiện tenant và cùng hợp đồng lọc.
+Choose chunk sizes based on actual limits and measurements, rather than copying a single number across all database engines. Each chunk must still include the tenant filter and the same filter contract.
 
-Các phương án khác như bảng tạm, array parameter hoặc cơ chế truyền tập của database có thể phù hợp với tập lớn. Chúng có chi phí và yêu cầu TypeHandler/cấu hình riêng, nên cần phân tích như một thiết kế khác thay vì chỉ tăng kích thước foreach.
+Other options such as temporary tables, array parameters, or database set-passing mechanisms may suit large sets. They carry their own costs and TypeHandler/configuration requirements, so analyze them as a distinct design rather than just bumping `<foreach>` size.
 
-## 11. Tính nhất quán khi tách query
+## 11. Consistency When Splitting Queries
 
-Một JOIN và nhiều query liên tiếp không luôn có cùng góc nhìn dữ liệu nếu dữ liệu thay đổi giữa các lần đọc. Giao dịch có thể giúp tổ chức phạm vi truy cập, nhưng snapshot cụ thể còn phụ thuộc mức cô lập và database.
+A JOIN and multiple consecutive queries do not always see the same view of data if updates happen between reads. Transactions help organize access scope, yet the exact snapshot still depends on isolation level and the database.
 
-Ví dụ:
+For example:
 
-1. Query đầu lấy trang đơn.
-2. Giao dịch khác thêm hoặc xóa dòng hàng.
-3. Query thứ hai đọc collection.
+1. First query fetches the order page.
+2. Another transaction inserts or deletes line items.
+3. Second query reads the collection.
 
-Kết quả có thể hợp lệ với hợp đồng “đọc gần thời điểm hiện tại”, nhưng có thể không đáp ứng yêu cầu snapshot nhất quán. Không mặc định `@Transactional(readOnly = true)` luôn tạo cùng snapshot cho mọi SELECT ở mọi database.
+The result may fit a “near-current read” contract, yet fail a consistent-snapshot requirement. Do not assume `@Transactional(readOnly = true)` always establishes the same snapshot across all SELECTs in every database.
 
-Cần chọn mức nhất quán phù hợp, giữ thời gian giao dịch hợp lý và kiểm thử tình huống cập nhật đồng thời nếu use case phụ thuộc điều đó.
+Choose an appropriate consistency level, keep transaction duration reasonable, and test concurrent update scenarios if the use case depends on it.
 
-Ngoài ra, các query gom phải lặp lại đầy đủ điều kiện dữ liệu: tenant, trạng thái xóa mềm hoặc phạm vi quyền phù hợp. Giảm N+1 không được làm rộng phạm vi dữ liệu.
+Additionally, batched queries must repeat all data predicates: tenant, soft-delete status, or relevant permission scopes. Eliminating N+1 must never widen data visibility.
 
-## 12. Cache có thể hỗ trợ nhưng không thay chiến lược lấy dữ liệu
+## 12. Cache Can Assist, Not Replace a Loading Strategy
 
-Cache cục bộ trong session có thể giảm lookup lặp cùng statement và tham số. Cache cấp hai hoặc cache ứng dụng có thể giảm tải cho dữ liệu dùng chung trong điều kiện phù hợp.
+Session-local cache can cut repeated lookups for the exact same statement and parameters. Second-level or application caches can reduce load for shared data under the right conditions.
 
-Tuy nhiên:
+However:
 
-- Dữ liệu có nhiều id khác nhau vẫn tạo nhiều lookup khi cache chưa có.
-- Mức hiệu quả thay đổi giữa cache lạnh và ấm.
-- Invalidation và độ mới dữ liệu phải được thiết kế.
-- Bộ nhớ và kích thước đồ thị đối tượng vẫn có chi phí.
-- Cache không sửa một truy vấn JOIN trả dữ liệu thừa.
+- Data with many distinct IDs still triggers many lookups on cache misses.
+- Effectiveness varies between cold and warm caches.
+- Invalidation and data freshness must be designed.
+- Memory and object graph size still carry costs.
+- Caching does not fix a JOIN query that returns excess data.
 
-Đừng đánh giá bản sửa N+1 chỉ bằng một lần chạy đã nóng cache. Cần biết hành vi ở cả các trạng thái quan trọng của workload.
+Do not evaluate an N+1 fix solely from a warm-cache run. Know behavior across the critical states of the workload.
 
-Một cache hit cũng không đồng nghĩa mọi chi phí bằng không: truy cập cache, sao chép hoặc deserialize dữ liệu và xử lý đồ thị có thể vẫn cần thời gian.
+A cache hit also does not mean every remaining cost is zero: cache lookup, copying or deserializing data, and graph processing may still take time.
 
-## 13. Giảm dữ liệu đọc và dữ liệu trả về
+## 13. Reduce Data Read and Data Returned
 
-Sau khi số query đã hợp lý, kiểm tra lượng dữ liệu:
+Once query counts are sensible, inspect data volume:
 
-- Thay `SELECT *` bằng các cột use case cần.
-- Tách cột văn bản/nhị phân lớn khỏi màn hình danh sách nếu không dùng.
-- Trả số lượng hoặc dữ liệu tổng hợp khi UI không cần toàn bộ collection.
-- Giới hạn kích thước trang và collection theo hợp đồng API.
-- Dùng truy vấn chi tiết riêng cho quan hệ lớn khi trải nghiệm cho phép.
-- Tránh tải một đồ thị lớn rồi bỏ phần lớn khi tạo DTO.
+- Replace `SELECT *` with the columns the use case needs.
+- Split large text/binary columns out of list screens if unused.
+- Return counts or aggregated data when the UI does not need full collections.
+- Bound page sizes and collection sizes per the API contract.
+- Use a separate detail query for large relations when UX permits.
+- Avoid loading a large graph only to discard most of it when building DTOs.
 
-Ví dụ, trang đơn chỉ hiển thị số dòng hàng có thể dùng kết quả tổng hợp phù hợp thay vì tải tất cả dòng hàng. Nhưng cần xem kế hoạch và cách tổng hợp theo tập; gọi một query COUNT cho từng đơn lại tạo hình dạng N+1 mới.
+For example, an order page displaying only item counts can use an appropriate aggregate result rather than loading all line items. Still inspect the plan and batch aggregation; firing one COUNT query per order just creates a new N+1 shape.
 
-Với xuất dữ liệu lớn, cursor có thể giảm mức materialize trong Java, nhưng không tự giảm số hàng phải đọc, băng thông hoặc số query nested. Fetch size cũng là một cấu hình driver cần kiểm chứng, không phải giới hạn số kết quả của nghiệp vụ.
+For large exports, cursors can reduce heap materialization in Java, yet they do not automatically cut rows read, bandwidth, or nested queries. Fetch size is likewise a driver setting to verify, not a business limit on result counts.
 
-## 14. Kiểm chứng bằng cùng workload
+## 14. Verify Under the Same Workload
 
-So sánh trước và sau trên cùng đầu vào, dữ liệu và tải đại diện:
+Compare before and after on identical inputs, data, and representative load:
 
-| Nhóm số đo | Điều cần xem |
+| Metric Group | What to Inspect |
 | --- | --- |
-| Query | Số lần thực thi, statement lặp, truy vấn muộn |
-| Mạng/dữ liệu | Số hàng, độ rộng hàng, fetch và kích thước phản hồi |
-| Database | Kế hoạch, CPU/I/O, lock/wait và số hàng trung gian |
-| Java | Thời gian đọc/ánh xạ, allocations, GC và tạo DTO |
-| Yêu cầu | p50/p95, throughput, tỷ lệ lỗi |
-| Tính đúng | Đủ quan hệ, thứ tự trang, phạm vi tenant và snapshot theo hợp đồng |
+| Queries | Execution count, repeated statements, late queries |
+| Network/data | Row count, row width, fetches, and response size |
+| Database | Plans, CPU/I/O, locks/waits, and intermediate rows |
+| Java | Read/mapping duration, allocations, GC, and DTO creation |
+| Request | p50/p95, throughput, error rate |
+| Correctness | Complete relations, page order, tenant scope, and snapshot per contract |
 
-Bao phủ trang rỗng, một phần tử, trang đầy, nhiều đơn cùng khách hàng, đơn không có dòng hàng và collection lớn. Với JOIN nhiều collection, dùng dữ liệu có nhiều phần tử ở cả hai phía để phát hiện nhân hàng.
+Cover empty pages, single-item pages, full pages, multiple orders sharing a customer, orders without line items, and large collections. For multi-collection JOINs, use data with multiple elements on both sides to catch row multiplication.
 
-Test chỉ kiểm tra số query có thể bỏ sót dữ liệu thiếu hoặc collection bị cắt. Test chỉ kiểm tra dữ liệu với một đơn có thể bỏ sót N+1. Cần kết hợp dữ liệu đúng và hình dạng truy cập đúng.
+Tests checking only query count can miss missing data or truncated collections. Tests checking data on only one order can miss N+1. Combine data correctness with access-pattern verification.
 
-Cũng không cần đặt một số query cứng cho mọi use case nếu count, phân quyền hoặc chia nhóm có biến thể hợp lệ. Hãy khẳng định ngân sách và quy luật tăng phù hợp với thiết kế.
+You also do not need to enforce a rigid query count across every use case if counting, authorization, or chunking introduces valid variations. Verify the budget and scaling behavior appropriate to the design.
 
-## 15. Cách chọn chiến lược thực tế
+## 15. Practical Strategy Selection
 
-| Hình dạng nhu cầu | Điểm khởi đầu để đánh giá |
+| Need Shape | Starting Point to Evaluate |
 | --- | --- |
-| Danh sách cần quan hệ nhiều-một nhỏ | JOIN/projection với cardinality rõ |
-| Trang gốc có một/nhiều collection | Phân trang gốc rồi query gom collection |
-| Quan hệ hiếm khi được dùng | Lazy có kiểm soát hoặc endpoint chi tiết |
-| Chỉ cần vài giá trị tổng hợp | Query tổng hợp theo tập |
-| Danh sách id lớn | Chia nhóm hoặc cơ chế truyền tập của database |
-| Xuất tập dữ liệu lớn | Luồng đọc có phạm vi tài nguyên và projection phù hợp |
+| List needing small many-to-one relations | JOIN/projection with clear cardinality |
+| Root page with one or more collections | Paginate root then batch-query collections |
+| Relation rarely used | Controlled lazy loading or detail endpoint |
+| Only a few aggregate values needed | Set-based aggregate query |
+| Large ID list | Chunking or database set-passing mechanisms |
+| Large dataset export | Bounded-resource streaming with tight projection |
 
-Mục tiêu không phải giảm mọi API về đúng một query. Mục tiêu là dùng số lượt truy cập hợp lý để đọc đúng lượng dữ liệu cần thiết, rồi ánh xạ thành kết quả đúng với chi phí ổn định khi số phần tử tăng.
+The goal is not forcing every API down to a single query. The goal is using a reasonable number of round trips to read only the data needed, then mapping it into correct results with stable cost as item counts grow.

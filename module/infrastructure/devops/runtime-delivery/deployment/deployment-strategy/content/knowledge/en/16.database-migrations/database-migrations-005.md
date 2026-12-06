@@ -1,136 +1,136 @@
-# Phân biệt đọc kép, ghi kép và rủi ro không nhất quán dữ liệu
+# Distinguishing Dual Read, Dual Write, and Data Inconsistency Risks
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, di chuyển cơ sở dữ liệu thường diễn ra song song với việc thay phiên bản ứng dụng. Khi cần chuyển từ database cũ sang database mới, nhóm có thể dùng **đọc kép (dual read)** để đọc từ cả hai nơi và so sánh kết quả, hoặc **ghi kép (dual write)** để cập nhật cả hai nơi trong một giai đoạn chuyển tiếp. Hai kỹ thuật giúp giảm rủi ro cutover, nhưng cũng tạo ra những dạng không nhất quán riêng nếu thứ tự, transaction, retry và nguồn dữ liệu chuẩn không được thiết kế rõ ràng.
+Within the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, database migrations often occur alongside application version updates. When migrating from an old database to a new database, teams may use **dual read** to read from both places and compare results, or **dual write** to update both places during a transition period. These two techniques reduce cutover risk, yet also introduce distinct forms of inconsistency if ordering, transactions, retries, and the canonical source of truth are not clearly designed.
 
-Đọc kép trả lời câu hỏi “hai hệ thống có trả về cùng dữ liệu không?”; ghi kép trả lời câu hỏi “một thay đổi có được lưu nhất quán ở cả hai hệ thống không?”. Chúng không tự bảo đảm dữ liệu đồng nhất. Một lần ghi có thể thành công ở database cũ nhưng thất bại ở database mới; một lần đọc song song có thể nhìn thấy hai snapshot ở thời điểm khác nhau; retry có thể ghi trùng; và một bản ghi bị xóa ở nơi này có thể xuất hiện trở lại khi đồng bộ từ nơi kia.
+Dual read answers "do the two systems return the same data?"; dual write answers "is a change persisted consistently in both systems?". Neither guarantees consistent data on its own. A write can succeed on the old database and fail on the new database; parallel reads can observe two snapshots at different points in time; retries can produce duplicate writes; and a record deleted in one place can reappear when synced from the other.
 
-Trong bốn chiến lược triển khai của module, Recreate có thể tạo một khoảng chuyển phiên bản, Rolling Update cho phép phiên bản cũ và mới cùng tồn tại, Blue-Green chuyển traffic giữa hai môi trường, còn Canary mở rộng dần phạm vi request đến phiên bản mới. Dù chọn cách nào, migration database vẫn cần bảo đảm dữ liệu mà mỗi phiên bản đọc/ghi có cùng ý nghĩa và có thể phục hồi khi rollback. Dual read và dual write là kỹ thuật hỗ trợ chuyển dữ liệu; chúng không thay thế việc chọn chiến lược rollout hoặc thiết kế tương thích schema.
+Across the module's four deployment strategies, Recreate may introduce a version transition gap, Rolling Update allows old and new versions to coexist, Blue-Green shifts traffic between two environments, and Canary gradually expands request scope to the new version. Regardless of the strategy chosen, database migrations must ensure data read/written by each version retains consistent meaning and remains recoverable on rollback. Dual read and dual write are techniques to assist data migration; they do not replace selecting a rollout strategy or designing schema compatibility.
 
-Bài học này phân biệt hai kỹ thuật, xác định nguồn dữ liệu chuẩn theo từng giai đoạn, phân tích partial failure và eventual consistency, lựa chọn transaction/outbox/CDC, thiết kế idempotency và thứ tự cập nhật, rồi xây dựng quy trình kiểm chứng, cutover và rollback an toàn.
+This lesson distinguishes the two techniques, establishes the source of truth by phase, analyzes partial failures and eventual consistency, selects between transactions/outbox/CDC, designs idempotency and update ordering, and builds safe verification, cutover, and rollback procedures.
 
-## 1. Bối cảnh migration có hai hệ thống dữ liệu
+## 1. Migration Context with Two Data Systems
 
-Giả sử dịch vụ `orders` đang sử dụng database `DB-old`. Nhóm muốn chuyển sang `DB-new` để thay đổi engine, schema hoặc topology mà không dừng dịch vụ lâu. Trong giai đoạn chuyển tiếp, cả hai database có thể cùng tồn tại:
+Suppose the `orders` service uses database `DB-old`. The team wants to move to `DB-new` to change engine, schema, or topology without extended service downtime. During transition, both databases may coexist:
 
-- `DB-old`: hệ thống hiện tại, thường là nguồn dữ liệu chuẩn ban đầu (source of truth).
-- `DB-new`: hệ thống đích, đang được nạp dữ liệu lịch sử và nhận cập nhật để chuẩn bị cutover.
-- Ứng dụng `v1`/`v2`: các phiên bản có thể đọc/ghi theo những quy tắc khác nhau trong lúc rollout.
-- Replication pipeline: cơ chế đồng bộ dữ liệu như outbox, CDC hoặc job migration.
+- `DB-old`: the current system, typically the initial source of truth.
+- `DB-new`: the target system, being populated with historical data and receiving updates ahead of cutover.
+- Applications `v1`/`v2`: versions that may read/write under different rules during rollout.
+- Replication pipeline: data sync mechanism such as outbox, CDC, or migration jobs.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng] --> O[(DB-old)]
+    A[Application] --> O[(DB-old)]
     A -. dual read .-> N[(DB-new)]
     O -->|Backfill / CDC / Outbox| N
-    A -. đối chiếu .-> C[Consistency checker]
+    A -. reconcile .-> C[Consistency checker]
     O --> C
     N --> C
 ```
 
-Sơ đồ chỉ minh họa một giai đoạn migration. Đường đọc/ghi thực tế thay đổi theo từng checkpoint. Điều quan trọng là luôn biết database nào là nguồn chuẩn, dữ liệu nào đã được đồng bộ đến đâu và hành động nào được phép khi hai bên khác nhau.
+This diagram illustrates only one migration phase. Actual read/write paths shift at each checkpoint. What matters is always knowing which database is canonical, how far data has synchronized, and what actions are permitted when the two diverge.
 
-## 2. Đọc kép (Dual Read) là gì?
+## 2. What Is Dual Read?
 
-Đọc kép là kỹ thuật ứng dụng đọc cùng một đối tượng hoặc cùng một truy vấn từ hai nguồn dữ liệu trong một khoảng thời gian. Kết quả được dùng để so sánh tính đúng đắn, đo hiệu năng hoặc xác minh database mới trước khi chuyển nguồn đọc chính.
+Dual read is a technique where the application reads the same object or query from two data sources over a period of time. Results are used to compare correctness, measure performance, or verify the new database before switching the primary read source.
 
-Có ba kiểu triển khai thường gặp:
+Three common implementation styles exist:
 
-1. **Primary read + shadow read:** đọc từ nguồn chuẩn để trả response; đồng thời đọc nguồn còn lại ở chế độ nền để so sánh. Kết quả shadow không ảnh hưởng người dùng.
-2. **Parallel read + compare:** gửi truy vấn đến hai nguồn gần như đồng thời, đợi cả hai rồi so sánh. Chỉ dùng khi chấp nhận độ trễ tăng và hai truy vấn có ngữ nghĩa tương đương.
-3. **Primary read + fallback read:** đọc nguồn ưu tiên trước; chỉ đọc nguồn còn lại nếu nguồn đầu lỗi hoặc thiếu dữ liệu. Đây là fallback, không nhất thiết là dual read để so sánh mọi request.
+1. **Primary read + shadow read:** read from the canonical source to return the response; simultaneously read the other source in the background for comparison. Shadow results do not affect users.
+2. **Parallel read + compare:** send queries to both sources nearly simultaneously, wait for both, and compare. Use only when increased latency is acceptable and both queries are semantically equivalent.
+3. **Primary read + fallback read:** read the preferred source first; read the secondary source only if the first errors or lacks data. This is fallback, not necessarily dual read for comparing every request.
 
-Trong giai đoạn xác minh migration, primary read + shadow read thường an toàn hơn vì response người dùng vẫn lấy từ nguồn chuẩn. Không nên để dữ liệu chưa được xác minh từ DB-new ghi đè kết quả DB-old chỉ vì DB-new phản hồi nhanh hơn.
+During migration verification, primary read + shadow read is usually safer because user responses still come from the canonical source. Do not let unverified data from DB-new override DB-old results merely because DB-new responds faster.
 
-### 2.1. Đối chiếu kết quả đọc
+### 2.1. Reconciling Read Results
 
-So sánh cần dựa trên ngữ nghĩa dữ liệu, không chỉ so sánh byte hoặc JSON thô. Hai database có thể khác thứ tự field, format timestamp, collation, cách biểu diễn decimal hoặc giá trị mặc định nhưng vẫn tương đương về nghiệp vụ.
+Comparisons must rely on data semantics, not raw byte or JSON equality. Two databases can differ in field ordering, timestamp formatting, collation, decimal representation, or defaults while remaining business-equivalent.
 
-Các lớp so sánh có thể gồm:
+Comparison layers may include:
 
-- Bản ghi có tồn tại ở cả hai nơi không?
-- Primary key, tenant ID và quan hệ khóa ngoại có khớp không?
-- Giá trị field quan trọng có tương đương sau chuẩn hóa không?
-- Trạng thái, số lượng, tổng tiền và version có khớp không?
-- Thứ tự kết quả có được đảm bảo bởi cùng `ORDER BY` không?
-- Kết quả aggregate, pagination và filter có cùng ngữ nghĩa không?
-- Dữ liệu có cùng snapshot hoặc cùng watermark replication không?
+- Does the record exist in both places?
+- Do primary keys, tenant IDs, and foreign-key relationships match?
+- Are key field values equivalent after normalization?
+- Do statuses, quantities, totals, and versions match?
+- Is result ordering guaranteed by matching `ORDER BY` clauses?
+- Do aggregates, pagination, and filters share identical semantics?
+- Is the data from the same snapshot or replication watermark?
 
-Ví dụ, `created_at` ở DB-old lưu UTC với độ chính xác giây, còn DB-new lưu timestamp có microsecond. So sánh chuỗi trực tiếp có thể báo mismatch giả. Cần chuẩn hóa về cùng timezone và độ chính xác trước khi so sánh.
+For example, `created_at` in DB-old stores UTC at second precision, whereas DB-new stores timestamps with microseconds. Direct string comparison can report false mismatches. Normalize to the same timezone and precision before comparing.
 
-### 2.2. Đọc shadow không làm ảnh hưởng response
+### 2.2. Shadow Reads Without Impacting Responses
 
-Shadow read nên được chạy bất đồng bộ hoặc qua worker riêng nếu mục tiêu chỉ là kiểm tra. Không để truy vấn phụ làm tăng latency của request chính hoặc chiếm hết connection pool của DB-new.
+Shadow reads should run asynchronously or via separate workers if the sole goal is verification. Do not let secondary queries increase primary request latency or exhaust DB-new's connection pool.
 
-Các biện pháp:
+Safeguards:
 
-- Sampling một tỷ lệ request phù hợp thay vì mirror toàn bộ ngay từ đầu.
-- Đặt timeout ngắn, concurrency limit và rate limit cho shadow query.
-- Dùng read replica hoặc workload riêng nếu truy vấn đối chiếu có thể gây tải.
-- Bỏ qua kết quả shadow khi timeout; không làm request production thất bại chỉ vì DB-new chậm.
-- Theo dõi số lần shadow query, mismatch, timeout, queue lag và tài nguyên.
+- Sample an appropriate percentage of requests rather than mirroring 100% upfront.
+- Set short timeouts, concurrency limits, and rate limits for shadow queries.
+- Use read replicas or isolated workloads if comparison queries add load.
+- Discard shadow results on timeout; never fail production requests merely because DB-new is slow.
+- Track shadow query counts, mismatches, timeouts, queue lag, and resource usage.
 
-### 2.3. Giới hạn của dual read
+### 2.3. Limitations of Dual Read
 
-Hai truy vấn song song có thể đọc ở hai thời điểm khác nhau. Nếu một đơn hàng vừa được cập nhật, DB-old có thể trả version 10 trong khi DB-new mới đồng bộ đến version 9. Đây có thể là replication lag chứ chưa chắc là lỗi mapping.
+Two parallel queries can read at different points in time. If an order was just updated, DB-old may return version 10 while DB-new has only synced through version 9. This may be replication lag rather than a mapping bug.
 
-Để phân biệt, cần ghi nhận:
+To distinguish them, record:
 
-- Thời điểm đọc và replication watermark/offset.
-- Version hoặc sequence number của bản ghi.
-- Transaction ID hoặc commit position nếu nền tảng cung cấp.
-- Trạng thái backfill và CDC tại thời điểm so sánh.
+- Read timestamp and replication watermark/offset.
+- Record version or sequence number.
+- Transaction ID or commit position if provided by the platform.
+- Backfill and CDC status at comparison time.
 
-Không tự động “sửa” dữ liệu bằng cách chép kết quả của một bên sang bên kia khi chưa xác định nguồn chuẩn và nguyên nhân mismatch. Read-repair sai chiều có thể ghi đè dữ liệu mới hơn bằng dữ liệu cũ.
+Do not automatically "fix" data by copying one side's result to the other before determining the canonical source and mismatch cause. Wrong-direction read-repair can overwrite newer data with stale data.
 
-## 3. Ghi kép (Dual Write) là gì?
+## 3. What Is Dual Write?
 
-Ghi kép là kỹ thuật một thay đổi nghiệp vụ được ghi vào cả database cũ và database mới trong giai đoạn migration. Mục tiêu là giữ DB-new được cập nhật gần với DB-old để có thể chuyển nguồn đọc hoặc rollback.
+Dual write is a technique where a business change is written to both the old database and the new database during migration. The goal is keeping DB-new closely synchronized with DB-old to enable switching read sources or rolling back.
 
-Ví dụ, khi tạo đơn hàng, ứng dụng ghi cùng order vào `DB-old` và `DB-new`. Có hai cách thực hiện phổ biến:
+For example, when creating an order, the application writes the same order to `DB-old` and `DB-new`. Two common patterns exist:
 
-- **Synchronous dual write:** ứng dụng gọi ghi ở cả hai database trong luồng request và quyết định response dựa trên kết quả của hai thao tác.
-- **Asynchronous dual write:** ghi vào nguồn chuẩn trước, sau đó phát event hoặc ghi outbox để đồng bộ sang database còn lại ở nền.
+- **Synchronous dual write:** the application issues writes to both databases in the request path and determines the response from both outcomes.
+- **Asynchronous dual write:** write to the canonical source first, then emit an event or write an outbox record to sync to the other database in the background.
 
-Ghi kép trực tiếp có vẻ đơn giản nhưng hai database thường không nằm trong cùng một transaction ACID. Vì vậy, một lần ghi có thể thành công ở DB-old nhưng thất bại ở DB-new hoặc ngược lại. Đây là partial failure.
+Direct dual writes appear simple, yet two databases typically do not share an ACID transaction. Therefore, a write can succeed on DB-old and fail on DB-new, or vice versa. This is a partial failure.
 
-## 4. Rủi ro không nhất quán khi ghi kép
+## 4. Inconsistency Risks with Dual Write
 
-### 4.1. Ghi thành công một bên, thất bại bên còn lại
+### 4.1. Write Succeeds on One Side, Fails on the Other
 
-Giả sử ứng dụng thực hiện:
+Suppose the application executes:
 
-1. Ghi order vào DB-old thành công.
-2. Ghi order vào DB-new bị timeout.
-3. Request trả lỗi cho client.
+1. Writing the order to DB-old succeeds.
+2. Writing the order to DB-new times out.
+3. The request returns an error to the client.
 
-Client có thể retry và tạo thêm một order nếu thao tác không idempotent. Hoặc request được trả thành công vì DB-old đã ghi, nhưng DB-new vẫn thiếu bản ghi. Hai trường hợp đều tạo trạng thái khác nhau.
+The client may retry and create a duplicate order if the operation is not idempotent. Or, if the request returns success because DB-old succeeded, DB-new remains missing the record. Both cases produce divergent states.
 
-### 4.2. Kết quả timeout không cho biết transaction đã thất bại
+### 4.2. Timeout Outcomes Do Not Tell Whether a Transaction Failed
 
-Timeout có thể xảy ra sau khi database đã commit nhưng response bị mất trên mạng. Ứng dụng không biết thao tác đã được thực hiện hay chưa. Nếu retry mù quáng, có thể ghi trùng hoặc tăng version nhiều lần.
+A timeout can occur after the database committed while the response was lost on the network. The application does not know whether the operation succeeded. Blind retries can duplicate writes or increment versions multiple times.
 
-### 4.3. Thứ tự ghi không đồng nhất
+### 4.3. Inconsistent Write Ordering
 
-Một bản ghi có thể nhận hai cập nhật liên tiếp:
+A record may receive two consecutive updates:
 
 - Event E1: `status = PAID`.
 - Event E2: `status = SHIPPED`.
 
-Nếu E2 đến DB-new trước E1 do retry hoặc xử lý song song, DB-new có thể bị ghi lùi về `PAID`. Cần đảm bảo ordering theo aggregate/key hoặc dùng version để từ chối sự kiện cũ.
+If E2 arrives at DB-new before E1 due to retries or parallel processing, DB-new can regress to `PAID`. Enforce ordering by aggregate/key or use versions to reject stale events.
 
-### 4.4. Xóa và tombstone
+### 4.4. Deletes and Tombstones
 
-Nếu một bản ghi bị xóa ở DB-old nhưng pipeline chỉ đồng bộ các bản ghi còn tồn tại, DB-new có thể giữ lại bản ghi cũ. Khi chuyển nguồn đọc sang DB-new, bản ghi “đã xóa” xuất hiện trở lại.
+If a record is deleted in DB-old while the pipeline only syncs existing records, DB-new may retain the stale record. Once reads switch to DB-new, "deleted" records reappear.
 
-Nên biểu diễn thao tác xóa bằng tombstone hoặc event xóa có version/timestamp để downstream biết bản ghi phải được loại bỏ. Tombstone chỉ được dọn sau khi mọi consumer và replica đã đi qua watermark phù hợp.
+Represent deletions via tombstones or versioned/timestamped delete events so downstream knows to remove the record. Tombstones should only be purged after all consumers and replicas pass the appropriate watermark.
 
-### 4.5. Hai bên cùng nhận ghi độc lập
+### 4.5. Both Sides Receiving Independent Writes
 
-Nếu ứng dụng hoặc một job khác có thể ghi trực tiếp vào cả hai database, hai bên có thể tạo giá trị khác nhau. Nếu không có quy tắc phân xử, dữ liệu sẽ drift lâu dài. Trong giai đoạn migration, nên chỉ định một writer authority cho mỗi entity hoặc partition; các nguồn khác gửi thay đổi qua cơ chế đồng bộ đã kiểm soát.
+If applications or other jobs can write directly to both databases, each side may produce conflicting values. Without arbitration rules, data will drift indefinitely. During migration, designate one writer authority per entity or partition; other sources must route changes through controlled synchronization.
 
-## 5. Vì sao hai lệnh ghi liên tiếp không phải một transaction nguyên tử?
+## 5. Why Two Consecutive Writes Are Not an Atomic Transaction
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```typescript
 async function createOrder(order: Order) {
@@ -139,17 +139,17 @@ async function createOrder(order: Order) {
 }
 ```
 
-Nếu lệnh đầu commit nhưng lệnh thứ hai lỗi, ứng dụng không thể rollback lệnh đầu bằng một transaction local thông thường. Bao hai lệnh trong một transaction của DB-old cũng không làm DB-new tham gia transaction đó.
+If the first statement commits and the second fails, the application cannot roll back the first via a normal local transaction. Wrapping both calls inside a DB-old transaction does not enroll DB-new in that transaction either.
 
-Có thể dùng distributed transaction/2PC trong một số hệ thống, nhưng nó yêu cầu hỗ trợ từ các participant, coordinator và vận hành phức tạp; không phải lựa chọn mặc định cho mọi migration. Nhiều hệ thống chọn một nguồn ghi chuẩn kết hợp transactional outbox hoặc CDC để đồng bộ có thể retry.
+Distributed transactions/2PC can be used in some systems, yet they require support from participants and a coordinator and add operational complexity; they are not the default choice for every migration. Many systems choose one canonical write source combined with a transactional outbox or CDC for retryable synchronization.
 
-## 6. Transactional Outbox và CDC
+## 6. Transactional Outbox and CDC
 
 ### 6.1. Transactional Outbox
 
-Transactional outbox giải quyết khoảng trống giữa việc commit dữ liệu nghiệp vụ và phát sự kiện đồng bộ. Ứng dụng ghi bản ghi nghiệp vụ cùng một outbox event trong cùng transaction của database nguồn chuẩn.
+A transactional outbox bridges the gap between committing business data and publishing a sync event. The application writes the business record and an outbox event within the same transaction on the canonical database.
 
-Ví dụ:
+Example:
 
 ```sql
 BEGIN;
@@ -167,51 +167,51 @@ VALUES (
 COMMIT;
 ```
 
-Một relay đọc outbox và gửi event đến worker/queue. Worker cập nhật DB-new rồi đánh dấu event đã xử lý hoặc lưu checkpoint. Nếu relay gửi lặp, consumer phải idempotent.
+A relay reads the outbox and dispatches events to workers/queues. Workers update DB-new and mark events processed or advance a checkpoint. If the relay delivers duplicates, consumers must be idempotent.
 
-Ưu điểm:
+Advantages:
 
-- Bản ghi nghiệp vụ và event được commit cùng nhau trong một transaction local.
-- Nếu transaction rollback, cả dữ liệu nghiệp vụ và outbox event đều không tồn tại.
-- Nếu relay ngừng hoạt động, event vẫn còn trong outbox để xử lý sau.
-- Có thể retry và quan sát lag theo event ID/sequence.
+- Business records and events commit together in one local transaction.
+- If the transaction rolls back, neither business data nor the outbox event exists.
+- If the relay stops, events remain safely in the outbox for later processing.
+- Retries and lag observation by event ID/sequence are straightforward.
 
-Giới hạn:
+Limitations:
 
-- Thường là at-least-once delivery, không tự bảo đảm exactly-once end-to-end.
-- Cần xử lý event trùng, ordering, poison message và outbox cleanup.
-- DB-new có thể trễ so với DB-old trong một khoảng thời gian.
+- Typically at-least-once delivery, not automatic end-to-end exactly-once.
+- Requires handling duplicate events, ordering, poison messages, and outbox cleanup.
+- DB-new can lag behind DB-old temporarily.
 
 ### 6.2. Change Data Capture (CDC)
 
-CDC đọc thay đổi từ transaction log/binlog/WAL của database nguồn và phát chúng đến downstream. Cách này giảm việc ứng dụng phải tự phát event cho mọi thao tác ghi, nhưng cần hiểu semantics của log, schema evolution, snapshot và thứ tự commit.
+CDC reads changes from the source database's transaction log/binlog/WAL and streams them downstream. This reduces the burden of applications manually emitting events on every write, though you must understand log semantics, schema evolution, snapshots, and commit ordering.
 
-CDC thường phù hợp khi cần đồng bộ dữ liệu hiện có và thay đổi liên tục. Cần xác minh:
+CDC fits well when syncing both existing data and continuous changes. Verify:
 
-- Snapshot ban đầu và stream thay đổi có không bị mất khoảng dữ liệu giữa hai giai đoạn.
-- Offset/checkpoint được lưu bền vững và có thể resume.
-- Schema change được truyền và xử lý đúng.
-- Delete được thể hiện bằng tombstone hoặc event tương đương.
-- Consumer xử lý duplicate và event đến trễ.
-- Replication lag được đo và có ngưỡng dừng cutover.
+- Initial snapshot and change stream leave no gap between stages.
+- Offsets/checkpoints are stored durably and are resumable.
+- Schema changes propagate and are handled correctly.
+- Deletes are represented via tombstones or equivalent events.
+- Consumers handle duplicates and out-of-order/late events.
+- Replication lag is measured with a cutover pause threshold.
 
-Outbox và CDC có thể được kết hợp: CDC đọc bảng outbox để phát event. Chọn công cụ dựa trên khả năng của database, throughput, độ trễ mục tiêu và mức kiểm soát cần thiết.
+Outbox and CDC can also be combined: CDC reads the outbox table to emit events. Choose tools based on database capabilities, throughput, target latency, and required control.
 
-## 7. Idempotency, ordering và conflict resolution
+## 7. Idempotency, Ordering, and Conflict Resolution
 
 ### 7.1. Idempotency
 
-Một thao tác idempotent có thể được thực hiện nhiều lần mà kết quả cuối không bị nhân đôi. Trong migration, event hoặc write có thể được gửi lại sau timeout, crash hoặc retry nên consumer cần phát hiện thao tác đã xử lý.
+An idempotent operation can execute multiple times without duplicating the final outcome. During migrations, events or writes may be redelivered after timeouts, crashes, or retries, so consumers must detect already-processed operations.
 
-Các cách thường dùng:
+Common techniques:
 
-- Mỗi event có `event_id` duy nhất; consumer lưu ID đã xử lý.
-- Dùng unique constraint trên business key hoặc event ID.
-- Ghi nhận `aggregate_version` và chỉ áp dụng version mới hơn.
-- Upsert theo khóa ổn định thay vì insert không kiểm soát.
-- Với thao tác tăng/giảm số dư, dùng event ledger hoặc transaction có khóa chống trùng; không chỉ retry phép cộng trừ.
+- Each event carries a unique `event_id`; consumers store processed IDs.
+- Enforce unique constraints on business keys or event IDs.
+- Track `aggregate_version` and apply only newer versions.
+- Upsert by stable key rather than uncontrolled inserts.
+- For balance increments/decrements, use an event ledger or deduplicated transactions rather than blindly retrying arithmetic updates.
 
-Ví dụ consumer:
+Consumer example:
 
 ```sql
 BEGIN;
@@ -220,19 +220,19 @@ INSERT INTO processed_events (event_id)
 VALUES ('evt-9001')
 ON CONFLICT DO NOTHING;
 
--- Chỉ áp dụng thay đổi nếu event_id vừa được ghi nhận mới.
--- Thực hiện kiểm tra version và cập nhật bản ghi trong cùng transaction.
+-- Apply the change only if event_id was newly inserted.
+-- Perform version checks and record updates in the same transaction.
 
 COMMIT;
 ```
 
-Pseudo SQL cần được điều chỉnh theo database để biết thao tác insert có thực sự tạo row mới hay không. Việc ghi dấu event đã xử lý và cập nhật dữ liệu phải nằm trong cùng transaction để tránh trường hợp đánh dấu xong nhưng cập nhật thất bại.
+Pseudo-SQL must be adapted to your database to check whether the insert actually created a new row. Recording the processed event and updating business data must happen in the same transaction to prevent marking an event done when the update fails.
 
 ### 7.2. Ordering
 
-Nếu nhiều event của cùng một entity có thứ tự nghiệp vụ, cần giữ thứ tự theo entity hoặc kiểm tra version. Không nhất thiết phải tuần tự hóa toàn bộ hệ thống; có thể partition theo `aggregate_id` để event của cùng một order luôn đến cùng luồng xử lý.
+If multiple events for the same entity have business ordering, preserve per-entity order or check versions. Serializing the entire system is unnecessary; partitioning by `aggregate_id` ensures events for the same order hit the same processing stream.
 
-Một phép cập nhật có điều kiện:
+A conditional update:
 
 ```sql
 UPDATE orders
@@ -241,127 +241,127 @@ WHERE order_id = 'order-1001'
   AND version = 2;
 ```
 
-Nếu số row được cập nhật bằng 0, có thể dữ liệu đã ở version khác hoặc event đến sai thứ tự. Consumer cần đọc lại, phân loại duplicate/stale/conflict và đưa trường hợp không thể tự xử lý vào hàng đợi điều tra.
+If 0 rows are updated, data may already be at another version or the event arrived out of order. The consumer should re-read, classify duplicate/stale/conflict, and route unresolvable cases to an investigation queue.
 
-### 7.3. Conflict resolution
+### 7.3. Conflict Resolution
 
-Nếu hai bên có thể ghi độc lập, phải có quy tắc xác định giá trị thắng. Các cách như last-write-wins dựa trên timestamp có thể sai khi clock lệch hoặc hai thay đổi có ý nghĩa nghiệp vụ khác nhau. Với dữ liệu quan trọng như số dư, trạng thái đơn hàng hoặc quyền truy cập, nên có một writer authority và quy tắc nghiệp vụ rõ ràng thay vì chọn bản ghi mới nhất theo thời gian.
+If both sides can accept independent writes, rules must determine the winning value. Approaches like timestamp-based last-write-wins can fail under clock skew or when two changes carry distinct business meanings. For critical data like balances, order statuses, or permissions, enforce a single writer authority and clear business rules rather than picking the latest timestamp.
 
-## 8. Nguồn dữ liệu chuẩn (Source of Truth) theo từng giai đoạn
+## 8. Source of Truth by Phase
 
-Không để hai database cùng được coi là nguồn chuẩn cho cùng một trường dữ liệu nếu chưa có cơ chế phân xử rõ ràng. Một kế hoạch migration có thể chia giai đoạn:
+Never treat two databases as canonical for the same data field simultaneously without explicit arbitration. A migration plan can divide into phases:
 
-| Giai đoạn | Nguồn đọc chuẩn | Nguồn ghi chuẩn | Mục tiêu |
+| Phase | Canonical read source | Canonical write source | Goal |
 |---|---|---|---|
-| 1. Backfill | DB-old | DB-old | Nạp lịch sử sang DB-new |
-| 2. Sync | DB-old | DB-old, đồng bộ sang DB-new qua outbox/CDC | Đưa DB-new theo kịp thay đổi |
-| 3. Shadow read | DB-old trả response; DB-new chỉ đối chiếu | DB-old | Xác minh dữ liệu và truy vấn mới |
-| 4. Read cutover | DB-new sau khi đạt điều kiện; có thể giữ đối chiếu DB-old | Vẫn có thể DB-old hoặc chuyển theo kế hoạch | Chuyển dần nguồn đọc |
-| 5. Write cutover | DB-new | DB-new; đồng bộ ngược chỉ khi cần rollback và được thiết kế rõ | Chuyển quyền ghi chính |
-| 6. Contract | DB-new | DB-new | Ngừng đường cũ sau khi hết cửa sổ rollback |
+| 1. Backfill | DB-old | DB-old | Load history into DB-new |
+| 2. Sync | DB-old | DB-old, synced to DB-new via outbox/CDC | Bring DB-new up to date with changes |
+| 3. Shadow read | DB-old serves responses; DB-new compares only | DB-old | Verify data and new queries |
+| 4. Read cutover | DB-new once conditions pass; optional DB-old compare | Still DB-old or shifted per plan | Gradually shift read traffic |
+| 5. Write cutover | DB-new | DB-new; reverse sync only if needed for rollback and explicitly designed | Transfer primary write authority |
+| 6. Contract | DB-new | DB-new | Retire old paths after rollback window closes |
 
-Các giai đoạn có thể được điều chỉnh theo hệ thống. Điểm bắt buộc là mỗi thời điểm phải ghi rõ ai là writer authority, reader authority và hướng đồng bộ. Nếu cần rollback sau write cutover, phải có kế hoạch dữ liệu riêng; không thể mặc định đổi connection string về DB-old là an toàn.
+Phases can be adjusted per system. What is mandatory is explicitly specifying at every moment who has writer authority, reader authority, and sync direction. If rollback is needed after write cutover, a dedicated data plan is required; switching the connection string back to DB-old cannot be assumed safe.
 
-## 9. Quy trình migration an toàn theo từng bước
+## 9. Safe Step-by-Step Migration Process
 
-1. **Khảo sát:** xác định schema, volume, write rate, read pattern, index, constraint, trigger, stored procedure và consumer phụ thuộc.
-2. **Mở rộng schema:** thêm cấu trúc mới theo hướng tương thích; chưa xóa hoặc đổi tên field mà ứng dụng cũ đang dùng.
-3. **Backfill:** sao chép dữ liệu lịch sử theo batch có checkpoint, giới hạn tải và khả năng resume.
-4. **CDC/outbox sync:** đồng bộ các thay đổi phát sinh trong lúc backfill để DB-new không bị tụt lại.
-5. **Đối chiếu:** dual read hoặc consistency checker so sánh key, count, checksum, version và giá trị nghiệp vụ.
-6. **Shadow read:** đọc DB-new ở chế độ không ảnh hưởng response; xử lý mismatch và hiệu năng.
-7. **Read cutover:** chuyển một phần rồi toàn bộ read traffic khi replication lag và kết quả đối chiếu đạt ngưỡng.
-8. **Write cutover:** chuyển writer authority theo quy trình có kiểm soát, tránh hai bên ghi độc lập.
-9. **Quan sát:** theo dõi error, latency, lag, conflict, duplicate và chỉ số nghiệp vụ qua cửa sổ đủ dài.
-10. **Contract:** chỉ loại schema, pipeline và DB-old khi hết cửa sổ rollback và dữ liệu cần thiết đã được lưu trữ/đối chiếu.
+1. **Survey:** identify schemas, volume, write rates, read patterns, indexes, constraints, triggers, stored procedures, and dependent consumers.
+2. **Expand schema:** add new structures compatibly; do not drop or rename fields still used by old code.
+3. **Backfill:** copy historical data in checkpointed batches with load limits and resumability.
+4. **CDC/outbox sync:** synchronize changes occurring during backfill so DB-new does not fall behind.
+5. **Reconcile:** dual reads or consistency checkers compare keys, counts, checksums, versions, and business values.
+6. **Shadow read:** read DB-new without impacting responses; resolve mismatches and performance issues.
+7. **Read cutover:** shift partial then full read traffic once replication lag and reconciliation meet thresholds.
+8. **Write cutover:** transfer writer authority via a controlled process, avoiding concurrent independent writes.
+9. **Observe:** monitor errors, latency, lag, conflicts, duplicates, and business metrics over a sufficient window.
+10. **Contract:** retire old schemas, pipelines, and DB-old only after the rollback window closes and needed data is archived/reconciled.
 
-## 10. Điều kiện cutover và rollback
+## 10. Cutover and Rollback Conditions
 
-### 10.1. Điều kiện trước cutover
+### 10.1. Pre-Cutover Conditions
 
-- Backfill hoàn tất và có checkpoint cuối.
-- CDC/outbox không có gap; lag thấp hơn ngưỡng đã thống nhất.
-- Count/checksum/row-level comparison không có mismatch chưa giải thích.
-- Index, constraint và query plan của DB-new đạt yêu cầu.
-- Ứng dụng mới và cũ tương thích schema trong giai đoạn mixed-version.
-- Connection pool, permission, backup và restore của DB-new đã kiểm tra.
-- Có người phê duyệt, cửa sổ triển khai và runbook chuyển traffic.
+- Backfill is complete with a final checkpoint.
+- CDC/outbox has no gaps; lag is below the agreed threshold.
+- Count/checksum/row-level comparisons show no unexplained mismatches.
+- DB-new indexes, constraints, and query plans meet requirements.
+- New and old applications are schema-compatible during mixed-version operation.
+- DB-new connection pools, permissions, backups, and restores are verified.
+- Approvers, deployment window, and traffic-shift runbook are ready.
 
-### 10.2. Rollback trước và sau write cutover
+### 10.2. Rollback Before and After Write Cutover
 
-Rollback trước write cutover thường đơn giản hơn: DB-old vẫn là nguồn ghi chuẩn, DB-new có thể bỏ qua hoặc làm lại từ DB-old.
+Rollback before write cutover is simpler: DB-old remains the canonical write source, so DB-new can be bypassed or rebuilt from DB-old.
 
-Sau write cutover, nếu DB-new đã nhận các thay đổi mà DB-old không có, chuyển ứng dụng về DB-old có thể làm mất các giao dịch mới. Cần một trong các phương án được thiết kế trước:
+After write cutover, if DB-new has accepted changes absent from DB-old, reverting the application to DB-old can lose new transactions. One of these pre-designed options is required:
 
-- Reverse replication/CDC từ DB-new về DB-old đã chạy và được xác minh.
-- Chặn ghi trong cửa sổ cutover, đồng bộ delta cuối rồi mới đổi writer.
-- Có log nghiệp vụ/outbox đủ để replay các thay đổi sang DB-old.
-- Chấp nhận một quy trình phục hồi riêng có kiểm soát nếu không thể đảo chiều đồng bộ.
+- Verified reverse replication/CDC running from DB-new back to DB-old.
+- Write freeze during cutover, syncing the final delta before switching writers.
+- Business/outbox logs sufficient to replay changes to DB-old.
+- Accepting a controlled custom recovery procedure if reverse sync is impossible.
 
-Không bật reverse replication một cách tùy tiện nếu hai database đã có thay đổi độc lập. Trước khi rollback, xác định hướng dữ liệu, watermark, conflict và tính tương thích schema. Nếu chưa thể bảo đảm, có thể cần tạm dừng ghi hoặc chuyển hệ thống sang chế độ chỉ đọc theo runbook để tránh mất dữ liệu.
+Do not enable reverse replication casually if both databases accepted independent changes. Before rolling back, verify data direction, watermarks, conflicts, and schema compatibility. If safety cannot be assured, pause writes or switch to read-only mode per runbook to prevent data loss.
 
-## 11. Quan sát và phát hiện drift
+## 11. Observing and Detecting Drift
 
-Đừng chỉ kiểm tra tổng số row. Hai database có thể có cùng count nhưng nội dung khác nhau. Cần nhiều lớp quan sát:
+Do not check total row counts alone. Two databases can share identical counts yet contain differing content. Multiple observation layers are needed:
 
-| Chỉ số/kiểm tra | Phát hiện |
+| Metric/check | Detects |
 |---|---|
-| Replication lag / CDC offset | DB-new có theo kịp DB-old không |
-| Row count theo partition/time range | Thiếu hoặc thừa bản ghi theo vùng dữ liệu |
-| Checksum/hash theo chunk | Khác nội dung trong một tập bản ghi |
-| Version mismatch | Event cũ ghi đè dữ liệu mới hoặc pipeline bỏ sót update |
-| Duplicate key / unique conflict | Retry hoặc replay tạo dữ liệu trùng |
-| Missing tombstone / delete lag | Bản ghi đã xóa xuất hiện lại |
-| Dual-read mismatch rate | Hai nguồn trả kết quả nghiệp vụ khác nhau |
-| Write success theo từng DB | Một bên ghi lỗi hoặc timeout |
-| Outbox age / queue lag / dead-letter count | Event chưa được chuyển hoặc không thể xử lý |
-| Query latency và pool saturation | Shadow read hoặc sync gây quá tải |
+| Replication lag / CDC offset | Whether DB-new is keeping up with DB-old |
+| Row count by partition/time range | Missing or extra records in data slices |
+| Checksum/hash by chunk | Content divergence within record sets |
+| Version mismatch | Stale events overwriting newer data or dropped updates |
+| Duplicate key / unique conflict | Retries or replays producing duplicates |
+| Missing tombstone / delete lag | Deleted records reappearing |
+| Dual-read mismatch rate | Two sources returning different business results |
+| Per-DB write success | Single-sided write failures or timeouts |
+| Outbox age / queue lag / dead-letter count | Undelivered or unprocessable events |
+| Query latency and pool saturation | Shadow reads or sync causing overload |
 
-Phân loại mismatch thành nhóm: replication lag tạm thời, mapping/transform lỗi, schema không tương thích, ordering, duplicate, delete bị mất hoặc dữ liệu đã thay đổi độc lập. Mỗi loại có hướng xử lý khác nhau; không tự động sửa tất cả bằng cách ghi đè một chiều.
+Classify mismatches into categories: transient replication lag, mapping/transform bugs, schema incompatibility, ordering issues, duplicates, lost deletes, or independent divergence. Each category requires a different fix; never auto-overwrite blindly in one direction.
 
-## 12. Ví dụ thực hành: chuyển bảng orders từ DB-old sang DB-new
+## 12. Practical Example: Migrating `orders` from DB-old to DB-new
 
-Giả sử `orders` có `order_id`, `status`, `total`, `updated_at` và `version`. DB-old đang phục vụ production; DB-new đã được tạo schema và cần đồng bộ.
+Suppose `orders` has `order_id`, `status`, `total`, `updated_at`, and `version`. DB-old serves production; DB-new has its schema created and needs synchronization.
 
-**Bước 1 — Backfill.** Copy dữ liệu lịch sử theo dải `order_id`, ghi checkpoint sau mỗi batch. Không chạy một transaction khổng lồ làm khóa bảng hoặc tăng replication lag.
+**Step 1 — Backfill.** Copy historical data by `order_id` ranges, saving a checkpoint after every batch. Avoid one giant transaction that locks the table or spikes replication lag.
 
-**Bước 2 — Bắt thay đổi mới.** Bật CDC từ transaction log hoặc dùng outbox để ghi nhận mọi insert/update/delete phát sinh sau thời điểm snapshot. Lưu offset để có thể resume sau sự cố.
+**Step 2 — Capture new changes.** Enable CDC from transaction logs or use an outbox to capture every insert/update/delete after the snapshot timestamp. Save offsets to resume after failures.
 
-**Bước 3 — Kiểm tra dual read.** Request production vẫn trả dữ liệu từ DB-old. Một tỷ lệ request được đọc thêm từ DB-new; checker chuẩn hóa timestamp/decimal và so sánh `status`, `total`, `version`. Mismatch được ghi metric và đưa vào danh sách điều tra, không tự ghi đè.
+**Step 3 — Validate with dual read.** Production requests still serve data from DB-old. A sample of requests also reads DB-new; the checker normalizes timestamps/decimals and compares `status`, `total`, and `version`. Mismatches emit metrics and queue for investigation without overwriting.
 
-**Bước 4 — Kiểm tra dual write nếu kiến trúc yêu cầu.** Nếu ứng dụng phải ghi đồng thời, ưu tiên transaction ghi DB-old cùng outbox event; worker cập nhật DB-new theo event ID và version. Retry event không tạo bản ghi trùng. Theo dõi outbox age, queue lag và dead-letter.
+**Step 4 — Validate dual write if required by architecture.** If the app must write concurrently, prefer transactional writes to DB-old plus an outbox event; workers update DB-new by event ID and version. Event retries create no duplicates. Monitor outbox age, queue lag, and dead-letters.
 
-**Bước 5 — Read cutover.** Khi lag bằng hoặc dưới ngưỡng, mismatch được giải thích và query test đạt, chuyển một phần read traffic sang DB-new. Tiếp tục so sánh với DB-old trong cửa sổ quan sát.
+**Step 5 — Read cutover.** Once lag is at or below threshold, mismatches are explained, and query tests pass, shift partial read traffic to DB-new. Continue comparing against DB-old during the observation window.
 
-**Bước 6 — Write cutover.** Chọn thời điểm có thể kiểm soát, xác nhận delta cuối và chuyển writer authority sang DB-new. Nếu vẫn cần rollback, duy trì đường đồng bộ ngược đã được kiểm thử hoặc giữ khả năng replay event.
+**Step 6 — Write cutover.** Pick a controlled window, verify the final delta, and transfer writer authority to DB-new. If rollback capability is still needed, maintain tested reverse sync or event replay capability.
 
-**Bước 7 — Hoàn tất hoặc rollback.** Nếu DB-new ổn định, tiếp tục theo dõi rồi mới contract. Nếu cần quay lại DB-old, xác minh mọi write mới ở DB-new đã được đồng bộ/replay về DB-old trước khi chuyển writer; nếu chưa, dừng ghi theo runbook và xử lý delta.
+**Step 7 — Complete or roll back.** If DB-new is stable, keep monitoring before contracting. If reverting to DB-old is necessary, verify all new writes on DB-new have synced/replayed to DB-old before switching writers; otherwise, halt writes per runbook and reconcile deltas.
 
-## 13. Checklist phân biệt và kiểm soát dual read/dual write
+## 13. Checklist for Distinguishing and Controlling Dual Read / Dual Write
 
-### Dual read
+### Dual Read
 
-- [ ] Đã xác định nguồn trả response và nguồn chỉ dùng shadow compare.
-- [ ] Có chuẩn hóa dữ liệu trước khi so sánh timestamp, decimal, collation và thứ tự.
-- [ ] Ghi nhận version, timestamp và replication watermark để phân biệt lag với mismatch thật.
-- [ ] Shadow query có sampling, timeout, rate limit và không làm chậm request chính.
-- [ ] Mismatch được phân loại và điều tra; không read-repair mù quáng.
+- [ ] Defined which source serves responses and which is shadow-compare only.
+- [ ] Data normalization applied before comparing timestamps, decimals, collation, and ordering.
+- [ ] Version, timestamp, and replication watermark logged to distinguish lag from true mismatches.
+- [ ] Shadow queries have sampling, timeouts, and rate limits, and do not slow primary requests.
+- [ ] Mismatches are classified and investigated; no blind read-repair.
 
-### Dual write và đồng bộ
+### Dual Write and Synchronization
 
-- [ ] Có writer authority rõ ràng; không để hai DB cùng ghi độc lập ngoài thiết kế.
-- [ ] Đã xử lý partial failure và timeout không rõ commit.
-- [ ] Có event ID/idempotency, version và ordering theo entity.
-- [ ] Delete/tombstone được đồng bộ; retry không làm bản ghi xuất hiện lại.
-- [ ] Outbox/CDC có checkpoint, retry, dead-letter và theo dõi lag.
-- [ ] Việc ghi dữ liệu nghiệp vụ và outbox event nằm trong cùng transaction nguồn.
+- [ ] Clear writer authority defined; no unintended independent writes to both DBs.
+- [ ] Partial failures and ambiguous commit timeouts handled.
+- [ ] Event IDs/idempotency, versions, and per-entity ordering in place.
+- [ ] Deletes/tombstones synced; retries do not resurrect deleted records.
+- [ ] Outbox/CDC has checkpoints, retries, dead-letters, and lag monitoring.
+- [ ] Business data and outbox events share the same source transaction.
 
-### Cutover và rollback
+### Cutover and Rollback
 
-- [ ] Backfill, CDC và đối chiếu đã đạt điều kiện.
-- [ ] Read cutover và write cutover được quản lý như hai bước riêng.
-- [ ] Đã xác định khả năng reverse sync hoặc replay sau write cutover.
-- [ ] Có runbook dừng ghi, chuyển reader/writer và xử lý delta.
-- [ ] Chỉ xóa DB/schema cũ sau khi hết cửa sổ rollback và xác minh dữ liệu.
+- [ ] Backfill, CDC, and reconciliation criteria met.
+- [ ] Read cutover and write cutover managed as separate steps.
+- [ ] Reverse sync or replay strategy after write cutover defined.
+- [ ] Runbook exists for halting writes, switching readers/writers, and reconciling deltas.
+- [ ] Old DB/schema removed only after rollback window closes and data is verified.
 
-Đọc kép giúp quan sát và so sánh hai nguồn; ghi kép giúp chuyển thay đổi giữa hai nguồn trong giai đoạn migration. Cả hai đều có thể tạo tải và trạng thái không nhất quán nếu thiếu nguồn chuẩn, version, idempotency, ordering và cơ chế phục hồi. Hãy tách read cutover khỏi write cutover, kiểm chứng dữ liệu bằng nhiều lớp và chỉ chuyển quyền ghi khi đã chứng minh được cách xử lý mọi thay đổi phát sinh trong thời gian chuyển tiếp.
+Dual read lets you observe and compare two sources; dual write transfers changes between two sources during migration. Both can create load and inconsistent states without a canonical source, versioning, idempotency, ordering, and recovery mechanisms. Separate read cutover from write cutover, verify data across multiple layers, and transfer write authority only after proving how every change occurring during transition is handled.

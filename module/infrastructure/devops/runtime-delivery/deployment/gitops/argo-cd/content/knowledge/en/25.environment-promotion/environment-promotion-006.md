@@ -1,112 +1,112 @@
-# Phối hợp Argo Rollouts cho canary hoặc blue-green khi có yêu cầu
+# Integrating Argo Rollouts for Canary or Blue-Green When Required
 
-Argo CD đưa cấu hình đã được chấp nhận trong Git tới Kubernetes. Khi cần kiểm soát cách phiên bản mới nhận traffic, dừng để quan sát hoặc tự đánh giá trước khi tiếp tục, có thể phối hợp Argo Rollouts. Hai công cụ đảm nhiệm hai vòng đối soát khác nhau: Argo CD quản lý desired manifest, còn Rollouts thực hiện chiến lược phát hành của workload.
+Argo CD brings Git-approved configurations to Kubernetes. When you need to control how a new version receives traffic, pause for observation, or automatically evaluate before continuing, you can pair it with Argo Rollouts. The two tools handle two distinct reconciliation loops: Argo CD manages desired manifests, while Rollouts executes the workload's release strategy.
 
-Không phải mọi dịch vụ đều cần thêm controller và chiến lược progressive delivery. Bài này giúp xác định khi nào đáng dùng, thực hành canary có điểm dừng qua Argo CD, rồi đối chiếu với blue-green và các yêu cầu traffic/analysis khi triển khai thực tế.
+Not every service needs an extra controller and progressive delivery strategy. This lesson helps you decide when it is worth using, practice a gated canary through Argo CD, and compare it with blue-green alongside real-world traffic and analysis requirements.
 
-## 1. Chọn chiến lược từ yêu cầu cụ thể
+## 1. Choose a strategy from concrete requirements
 
-| Nhu cầu | Cách tiếp cận có thể phù hợp | Điều kiện cần xét |
-| --- | --- | --- |
-| Thay Pod dần, không cần gate/traffic shaping đặc biệt | Deployment RollingUpdate | Readiness, capacity và tiêu chí rollout cơ bản |
-| Đưa phiên bản mới tới một phần traffic rồi tăng dần | Rollouts canary | Đo lường theo phiên bản, khả năng dừng/abort, router nếu cần tỷ lệ traffic chính xác |
-| Chuẩn bị stack mới qua đường preview rồi chuyển Service active | Rollouts blue-green | Capacity đồng thời, kiểm tra preview, hành vi chuyển route và dữ liệu tương thích |
-| Chỉ chuyển artifact từ staging sang production | PR/GitOps promotion | Không mặc nhiên cần canary hoặc blue-green |
+| Need | Potentially Suitable Approach | Conditions to Evaluate |
+|---|---|---|
+| Gradually replace Pods without special gates/traffic shaping | Deployment RollingUpdate | Readiness, capacity, and basic rollout criteria |
+| Expose new version to a portion of traffic and ramp up | Rollouts canary | Per-version telemetry, pause/abort capability, router if exact traffic splits are needed |
+| Prepare new stack via preview route then switch active Service | Rollouts blue-green | Concurrent capacity, preview checks, route-switching behavior, compatible data |
+| Simply promote an artifact from staging to production | PR/GitOps promotion | Does not inherently require canary or blue-green |
 
-Thêm Rollouts khi có yêu cầu có thể kiểm chứng: ai quyết định tiếp tục, quan sát chỉ số nào, bao lâu đủ mẫu và làm gì khi tín hiệu không đạt. Một chuỗi pause không có tiêu chí quyết định chỉ kéo dài deployment mà chưa tạo thêm bằng chứng.
+Add Rollouts when you have verifiable criteria: who decides to proceed, which metrics to observe, how long suffices for samples, and what to do when signals fail. A chain of pauses without decision criteria merely prolongs deployments without adding evidence.
 
-Canary và blue-green cũng không tự giải quyết migration dữ liệu không tương thích, side effect của message consumer hoặc quan hệ giữa nhiều dịch vụ. Cần thiết kế tương thích trước/sau phiên bản và cách phục hồi riêng.
+Canary and blue-green also do not automatically solve incompatible data migrations, message consumer side effects, or multi-service dependencies. You must design forward/backward compatibility and recovery mechanisms separately.
 
-## 2. Phân công Argo CD, Rollouts và hạ tầng traffic
+## 2. Divide responsibilities across Argo CD, Rollouts, and traffic infrastructure
 
-| Thành phần | Trách nhiệm chính | Không tự thay thế |
-| --- | --- | --- |
-| Git/PR | Nguồn manifest, lựa chọn image/strategy và lịch sử phê duyệt | Kết quả runtime |
-| Argo CD | Render và sync manifest như Rollout, Service, AnalysisTemplate khi được cấp quyền | Thuật toán canary/blue-green |
-| Rollouts controller | Theo dõi Rollout, quản lý ReplicaSet/Pod, bước phát hành, Service/router liên quan | Review/ghi thay đổi Git |
-| Traffic provider | Thực thi route/weight theo tích hợp | Chất lượng của phiên bản ứng dụng |
-| Metric provider/analysis | Cung cấp và đánh giá tín hiệu theo cấu hình | Chính sách tốt nếu query/threshold sai |
-| Người/automation vận hành | Quyết định promote/abort theo quyền và quy trình | Desired state bền vững trong Git |
+| Component | Primary Responsibility | Does Not Replace |
+|---|---|---|
+| Git/PR | Source of manifests, image/strategy selection, approval history | Runtime results |
+| Argo CD | Render and sync manifests like Rollout, Service, AnalysisTemplate when authorized | Canary/blue-green algorithms |
+| Rollouts controller | Watch Rollout, manage ReplicaSets/Pods, release steps, related Services/routers | Reviewing/committing Git changes |
+| Traffic provider | Enforce routes/weights per integration | Application version quality |
+| Metric provider/analysis | Supply and evaluate configured signals | Sound policy if queries/thresholds are wrong |
+| Operators/automation | Decide promote/abort per permissions and workflow | Durable desired state in Git |
 
-Rollouts là controller độc lập, có thể dùng cùng Argo CD nhưng không tự được cài vì Argo CD đã có mặt. Mỗi cluster dùng workload Rollout cần CRD và controller phù hợp trong cluster đó. Xem [Argo Rollouts FAQ](https://argo-rollouts.readthedocs.io/en/stable/FAQ/).
+Rollouts is an independent controller; it works alongside Argo CD but is not installed automatically just because Argo CD is present. Every cluster running Rollout workloads needs compatible CRDs and controller in that cluster. See [Argo Rollouts FAQ](https://argo-rollouts.readthedocs.io/en/stable/FAQ/).
 
 ```mermaid
 flowchart LR
-    G[Git: image và strategy] --> A[Argo CD]
+    G[Git: image and strategy] --> A[Argo CD]
     A --> R[Rollout resource]
     R --> C[Rollouts controller]
-    C --> S[Stable và canary hoặc preview ReplicaSet]
-    C --> T[Service hoặc traffic router]
+    C --> S[Stable and canary or preview ReplicaSets]
+    C --> T[Service or traffic router]
     M[Metric provider] --> N[AnalysisRun]
     N --> C
-    O[Promote hoặc abort được phép] --> C
+    O[Authorized promote or abort] --> C
 ```
 
-Một lần `argocd app sync` áp dụng cấu hình Rollout. Nó không đồng nghĩa bước canary đã hoàn tất, cũng không thay cho một lệnh promote ở điểm dừng của Rollouts.
+Running `argocd app sync` applies the Rollout configuration. It does not mean the canary steps finished, nor does it substitute for a promote command at a Rollouts pause point.
 
-## 3. Canary và blue-green khác nhau thế nào?
+## 3. How do canary and blue-green differ?
 
 ### 3.1. Canary
 
-Canary đưa phiên bản mới vào theo các bước. Một thiết kế có thể là 25%, dừng quan sát, 50%, dừng quan sát, rồi hoàn tất. `pause: {}` chờ tiếp tục thủ công; pause có duration sẽ chờ khoảng thời gian cấu hình rồi tiếp tục nếu các điều kiện khác cho phép.
+Canary introduces the new version in steps. One design might be 25%, pause to observe, 50%, pause to observe, then complete. `pause: {}` waits for manual continuation; a pause with a duration waits the configured interval and continues if other conditions allow.
 
-Không có traffic router, Rollouts dùng số replica stable/canary để xấp xỉ trọng số. Với ít replica, tỷ lệ biểu diễn bị làm tròn; tỷ lệ Pod cũng không bảo đảm tỷ lệ request đo được. Kết nối dài, session affinity và phân phối traffic có thể làm kết quả khác. Xem [Canary](https://argo-rollouts.readthedocs.io/en/stable/features/canary/).
+Without a traffic router, Rollouts uses stable/canary replica counts to approximate weights. With few replicas, percentages get rounded; Pod ratios also do not guarantee measured request ratios. Long-lived connections, session affinity, and traffic distribution can skew results. See [Canary](https://argo-rollouts.readthedocs.io/en/stable/features/canary/).
 
-Nếu yêu cầu “1% request tới phiên bản mới”, cần chọn và kiểm thử traffic routing được hỗ trợ thay vì chỉ đặt `setWeight: 1` với bốn Pod. Replica capacity và traffic weight cần được thiết kế cùng nhau.
+If you require "1% of requests to the new version," select and test a supported traffic routing integration instead of setting `setWeight: 1` with four Pods. Replica capacity and traffic weights must be designed together.
 
 ### 3.2. Blue-green
 
-Blue-green giữ phiên bản đang phục vụ qua active Service và cho phép truy cập phiên bản mới qua preview Service. Khi được promote, controller chuyển active Service tới phiên bản mới. Có thể giữ ReplicaSet cũ một khoảng thời gian trước khi scale down.
+Blue-green keeps the serving version behind an active Service and exposes the new version through a preview Service. When promoted, the controller switches the active Service to the new version. The old ReplicaSet can be kept for a period before scaling down.
 
-Preview giúp kiểm tra trước khi chuyển active, nhưng không mô phỏng hoàn toàn traffic production. Chuyển selector/route có thời gian lan truyền, và đặc tính ingress/load balancer cụ thể cần được kiểm chứng. Xem [BlueGreen](https://argo-rollouts.readthedocs.io/en/stable/features/bluegreen/).
+Preview lets you test before switching active, though it does not fully simulate production traffic. Switching selectors/routes takes propagation time, and specific ingress/load balancer behaviors must be verified. See [BlueGreen](https://argo-rollouts.readthedocs.io/en/stable/features/bluegreen/).
 
-Tên blue/green không phải hai môi trường GitOps như staging/production. Chúng là hai phiên bản trong chiến lược phát hành tại một môi trường đích.
+The names blue and green are not two GitOps environments like staging and production. They represent two versions within a release strategy inside a single target environment.
 
-## 4. Đọc trạng thái ở cả hai công cụ
+## 4. Read status in both tools
 
-| Trạng thái ví dụ | Ý nghĩa cần hiểu |
-| --- | --- |
-| Argo CD OutOfSync | Manifest live chưa khớp desired state được so sánh |
-| Argo CD Synced, Rollout Paused | Spec đã được áp dụng, rollout đang chờ gate có chủ ý |
-| Rollout Progressing | Controller còn đang thay đổi hoặc chờ tài nguyên/điều kiện |
-| Rollout Healthy | Rollout đạt tiêu chí health mà controller/health check đánh giá |
-| Rollout Degraded sau abort | Bản mong muốn chưa được chấp nhận, dù stable có thể đang phục vụ tốt |
+| Example Status | Meaning to Understand |
+|---|---|
+| Argo CD OutOfSync | Live manifest does not match compared desired state |
+| Argo CD Synced, Rollout Paused | Spec was applied, rollout intentionally waiting at a gate |
+| Rollout Progressing | Controller is still making changes or waiting on resources/conditions |
+| Rollout Healthy | Rollout met health criteria evaluated by controller/health check |
+| Rollout Degraded after abort | Desired version was not accepted, even though stable may still serve fine |
 
-Argo CD có health customization cho Rollout và có thể hiển thị trạng thái paused là `Suspended`. Kiểm tra hành vi của phiên bản/cấu hình đang cài; không đổi health check thành luôn Healthy để một pipeline đi qua pause. Có thể tham khảo [health check Rollout trong Argo CD](https://github.com/argoproj/argo-cd/blob/master/resource_customizations/argoproj.io/Rollout/health.lua).
+Argo CD includes health customizations for Rollout and may show paused status as `Suspended`. Verify the behavior of your installed version/configuration; never modify the health check to always return Healthy just so a pipeline passes pauses. See [Rollout health check in Argo CD](https://github.com/argoproj/argo-cd/blob/master/resource_customizations/argoproj.io/Rollout/health.lua).
 
-Một lệnh chờ `--health` có thể chờ mãi hoặc timeout khi rollout đang pause đúng kế hoạch. Ở gate, hãy kiểm tra pause reason, revision và tín hiệu cần quan sát; sau promote mới chờ health hoàn tất.
+A wait command with `--health` can wait indefinitely or time out while a rollout is intentionally paused. At a gate, inspect pause reasons, revisions, and observed signals; wait for full health only after promoting.
 
-## 5. Lab canary cơ bản qua Git và Argo CD
+## 5. Basic canary lab via Git and Argo CD
 
-### 5.1. Điều kiện
+### 5.1. Prerequisites
 
-Lab không dùng ingress/service mesh và không chứng minh tỷ lệ request chính xác. Nó quan sát các bước của Rollout bằng replica, pause và promote/abort trong một namespace thử nghiệm.
+The lab uses no ingress or service mesh and does not prove exact request ratios. It observes Rollout steps via replicas, pauses, and promote/abort in a test namespace.
 
-Cần chuẩn bị:
+Preparation needed:
 
-- Argo CD đang hoạt động và đọc được config repository.
-- CRD/controller Argo Rollouts đã được nhóm nền tảng cài ở cluster lab với phiên bản tương thích.
-- Kubectl plugin `argo rollouts` tương thích đã có trên máy vận hành.
-- Cluster pull được image demo, đủ capacity cho bốn replica cùng phần surge trong cập nhật.
-- Quyền được phép xem, promote và abort Rollout trong namespace lab.
+- Working Argo CD able to read the config repository.
+- Argo Rollouts CRDs and controller installed on the lab cluster by the platform team at a compatible version.
+- Compatible `argo rollouts` kubectl plugin installed on the operator's machine.
+- Cluster can pull demo images and has capacity for four replicas plus update surge.
+- Permissions to view, promote, and abort Rollouts in the lab namespace.
 
-Nếu chưa có Rollouts, chuẩn bị theo [Installation](https://argo-rollouts.readthedocs.io/en/stable/installation/) bằng release đã được chọn/ghim và quy trình nền tảng. Không đặt CRD/controller cluster-wide vào Application workload chỉ để lab tự có đủ quyền.
+If Rollouts is not installed yet, prepare it per [Installation](https://argo-rollouts.readthedocs.io/en/stable/installation/) using a selected/pinned release and platform workflow. Do not place cluster-wide CRDs/controller manifests into a workload Application just to grant the lab permissions.
 
-Các giá trị minh họa:
+Illustrative values:
 
-| Thành phần | Giá trị |
-| --- | --- |
+| Component | Value |
+|---|---|
 | Config repository | `https://git.example.com/platform/rollout-gitops-demo.git` |
 | Kubernetes context | `gitops-lab` |
-| Namespace Argo CD | `argocd` |
+| Argo CD namespace | `argocd` |
 | Argo CD CLI context | `lab-control` |
-| Namespace workload | `rollout-gitops-lab` |
+| Workload namespace | `rollout-gitops-lab` |
 | Application/project | `rollout-gitops-lab` |
 | Rollout/Service | `canary-demo` |
 
-Thay URL/context bằng giá trị thật, dùng namespace riêng chưa thuộc ứng dụng khác. `https://kubernetes.default.svc` trong Application chọn cluster chứa Argo CD của lab.
+Replace URLs/contexts with real values and use a dedicated namespace not belonging to another application. `https://kubernetes.default.svc` in the Application selects the cluster hosting the lab Argo CD.
 
-Kiểm tra các thành phần đã cài:
+Verify installed components:
 
 ```powershell
 kubectl --context gitops-lab get crd rollouts.argoproj.io
@@ -114,9 +114,9 @@ kubectl --context gitops-lab -n argo-rollouts get deployment argo-rollouts
 kubectl argo rollouts version --context gitops-lab
 ```
 
-Tên namespace/deployment controller có thể khác nếu nền tảng cài tùy biến; dùng tên thực tế đã được cung cấp. Chỉ có CRD mà controller không hoạt động thì Rollout có thể tồn tại nhưng không tạo tiến triển phát hành.
+Controller namespace/deployment names may differ if customized by the platform; use the actual names provided. Having only the CRD without a running controller lets Rollout objects exist without making release progress.
 
-### 5.2. Tổ chức nguồn lab
+### 5.2. Lab source structure
 
 ```text
 rollout-gitops-demo/
@@ -128,11 +128,11 @@ rollout-gitops-demo/
     └── application.yaml
 ```
 
-Application chỉ đọc `apps/canary-demo`, không đọc `control/` hoặc tài nguyên cài controller. Bài tạo Rollout mới, không đổi trực tiếp một Deployment đang chạy thành Rollout cùng selector.
+The Application reads only `apps/canary-demo`, not `control/` or controller install resources. This lesson creates a new Rollout rather than converting a live Deployment with the same selector into a Rollout in place.
 
-Các image màu `argoproj/rollouts-demo:blue`, `:yellow`, `:red` là image demo được tài liệu dùng để quan sát. Với phát hành thực tế, chọn artifact đã kiểm thử và pin digest theo chính sách; không xem tag demo là bảo đảm bất biến hoặc chất lượng production.
+The colored images `argoproj/rollouts-demo:blue`, `:yellow`, `:red` are demo images used in official docs for visualization. For real releases, select verified artifacts and pin digests per policy; do not treat demo tags as immutability or production quality guarantees.
 
-### 5.3. Rollout có hai điểm dừng thủ công
+### 5.3. Rollout with two manual pause points
 
 `apps/canary-demo/rollout.yaml`:
 
@@ -203,11 +203,11 @@ spec:
       targetPort: http
 ```
 
-Service chọn các Pod sẵn sàng phù hợp selector của cả stable/canary. Không có `trafficRouting`, `stableService` hoặc `canaryService` riêng trong lab basic canary này. Các bước điều khiển việc thay replica; không có bộ định tuyến áp đúng 25% HTTP request.
+The Service selects ready Pods matching the selector for both stable and canary. There is no `trafficRouting`, `stableService`, or separate `canaryService` in this basic canary lab. Steps control replica replacement; there is no router enforcing an exact 25% HTTP request split.
 
-Các bước canary được dùng khi cập nhật; lần tạo Rollout đầu tiên thiết lập phiên bản ban đầu làm stable mà không chạy chuỗi canary như một lần nâng cấp đã có stable. Tham khảo [Rollout Spec](https://argo-rollouts.readthedocs.io/en/stable/features/specification/).
+Canary steps run on updates; initial creation of the Rollout establishes the initial version as stable without stepping through canary like an upgrade over an existing stable. Refer to [Rollout Spec](https://argo-rollouts.readthedocs.io/en/stable/features/specification/).
 
-### 5.4. Project/Application workload
+### 5.4. Workload Project/Application
 
 `control/project.yaml`:
 
@@ -256,20 +256,20 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Thay repository URL thật. Application không bật automated sync để quan sát rõ việc Git thay đổi, Argo CD sync và Rollouts tiến qua gate. Project chỉ cho manifest Rollout/Service của lab; quyền của Rollouts controller để tạo ReplicaSet/Pod là lớp Kubernetes RBAC riêng do nền tảng cấp.
+Substitute the real repository URL. The Application omits automated sync so you can clearly observe Git changes, Argo CD syncs, and Rollouts advancing through gates. The Project allows only the lab's Rollout and Service manifests; the Rollouts controller's permissions to create ReplicaSets and Pods are a separate Kubernetes RBAC layer granted by the platform.
 
-Không thêm ReplicaSet/Pod do controller sinh ra vào Git để quản lý cạnh tranh. Không để Deployment và Rollout có selector chồng nhau trong cùng namespace.
+Do not add controller-generated ReplicaSets or Pods into Git for competing management. Never let a Deployment and a Rollout have overlapping selectors in the same namespace.
 
-## 6. Thiết lập blue làm stable
+## 6. Establish blue as stable
 
-Review/commit/push đầy đủ nguồn, rồi kiểm tra context/tên trước khi tạo namespace:
+Review, commit, and push all sources, then verify context and names before creating the namespace:
 
 ```powershell
 kubectl --context gitops-lab get namespaces
 kubectl --context gitops-lab create namespace rollout-gitops-lab
 ```
 
-Nếu namespace đã tồn tại, kiểm tra ownership và nội dung trước khi dùng lại, không xóa để chạy lại mẫu. Với lab seed độc lập:
+If the namespace already exists, verify ownership and contents before reusing it rather than deleting it to rerun the sample. For a standalone seeded lab:
 
 ```powershell
 kubectl --context gitops-lab -n argocd apply -f control/project.yaml
@@ -279,9 +279,9 @@ argocd app manifests rollout-gitops-lab --argocd-context lab-control
 argocd app diff rollout-gitops-lab --argocd-context lab-control
 ```
 
-Nếu Application đã do App of Apps/ApplicationSet sở hữu, đưa thay đổi qua nguồn đó thay cho apply tay. Desired manifest chỉ có Rollout/Service đúng tên và destination namespace lab. Dừng nếu diff cho thấy tài nguyên không liên quan hoặc xung đột ownership.
+If the Application is owned by App of Apps or ApplicationSet, route changes through that source instead of manual applies. Desired manifests must show only the lab Rollout and Service with matching names and destination namespace. Stop if the diff reveals unrelated resources or ownership conflicts.
 
-Lấy config commit đã review và push, giữ nguồn ổn định trong lúc quan sát:
+Retrieve the reviewed and pushed config commit, keep the source steady during observation:
 
 ```powershell
 git fetch origin
@@ -289,7 +289,7 @@ $blueConfigCommit = git rev-parse origin/main
 argocd app sync rollout-gitops-lab --revision $blueConfigCommit --async --argocd-context lab-control
 ```
 
-`--async` chỉ gửi operation; cần kiểm tra kết quả riêng:
+`--async` only submits the operation; verify results separately:
 
 ```powershell
 kubectl argo rollouts get rollout canary-demo --context gitops-lab -n rollout-gitops-lab
@@ -297,21 +297,21 @@ kubectl argo rollouts status canary-demo --context gitops-lab -n rollout-gitops-
 argocd app get rollout-gitops-lab --refresh --argocd-context lab-control
 ```
 
-Khi đường cơ sở sẵn sàng, Rollout cần có stable blue, replica sẵn sàng và app đã sync đúng cấu hình. Nếu image pull/readiness/scheduling lỗi, xử lý trước khi thử cập nhật. Đừng bắt đầu canary khi chưa có stable hoạt động.
+Once the baseline is ready, the Rollout should have stable blue, ready replicas, and the app synced to the right config. If image pull, readiness, or scheduling errors occur, resolve them before trying an update. Never begin a canary without a working stable baseline.
 
-## 7. Cập nhật yellow qua Git và quan sát pause
+## 7. Update to yellow via Git and observe the pause
 
-### 7.1. Đổi đúng Pod template
+### 7.1. Update only the Pod template
 
-Tạo branch/PR cấu hình, chỉ đổi image container `demo` trong `apps/canary-demo/rollout.yaml`:
+Create a config branch/PR modifying only container `demo`'s image in `apps/canary-demo/rollout.yaml`:
 
 ```yaml
 image: argoproj/rollouts-demo:yellow
 ```
 
-Review diff, merge và push theo quy trình repository. Không dùng `kubectl argo rollouts set image` để tạo thay đổi bền vững trong lab GitOps này; image mong muốn phải được phản ánh trong nguồn Argo CD quản lý.
+Review the diff, merge, and push per repository workflow. Do not use `kubectl argo rollouts set image` for persistent changes in this GitOps lab; the desired image must be reflected in the source managed by Argo CD.
 
-Sau merge, lấy đúng config commit chứa yellow và đối chiếu App/revision/path:
+After merging, retrieve the exact config commit containing yellow and check App, revision, and path:
 
 ```powershell
 git fetch origin
@@ -320,18 +320,18 @@ argocd app get rollout-gitops-lab --refresh --argocd-context lab-control
 argocd app diff rollout-gitops-lab --argocd-context lab-control
 ```
 
-Nếu branch có thay đổi đồng thời, xác định snapshot được phép triển khai, không mặc định đầu branch hiện tại là PR vừa review. Diff của lab chỉ được đổi image, không đổi selector, Service, destination hoặc strategy ngoài kế hoạch.
+If the branch has concurrent changes, identify the authorized deployment snapshot instead of assuming current branch head is the PR you just reviewed. The lab diff must change only the image—not selectors, Service, destination, or strategy unexpectedly.
 
-Sync cấu hình mới:
+Sync the new configuration:
 
 ```powershell
 argocd app sync rollout-gitops-lab --revision $yellowConfigCommit --async --argocd-context lab-control
 kubectl argo rollouts get rollout canary-demo --context gitops-lab -n rollout-gitops-lab
 ```
 
-### 7.2. Điểm dừng 25%
+### 7.2. The 25% pause point
 
-Chờ Rollout tới pause đầu tiên, rồi đọc:
+Wait for the Rollout to reach the first pause, then inspect:
 
 ```powershell
 kubectl argo rollouts get rollout canary-demo --context gitops-lab -n rollout-gitops-lab
@@ -340,11 +340,11 @@ kubectl --context gitops-lab -n rollout-gitops-lab get pods -l app=canary-demo
 argocd app get rollout-gitops-lab --refresh --argocd-context lab-control
 ```
 
-Cần thấy stable blue và canary yellow, current step tại pause sau mức 25%. Replica thực tế có thể trải qua trạng thái surge/scale/readiness trước khi ổn định; dùng output controller thay vì suy từ tổng số Pod ở một thời điểm bất kỳ.
+You should see stable blue and canary yellow, with the current step paused after 25%. Actual replicas may pass through surge/scale/readiness states before stabilizing; rely on controller output rather than inferring from total Pod counts at an arbitrary instant.
 
-Argo CD có thể đã Synced trong khi health hiển thị Suspended vì gate có chủ ý. Đây không phải yêu cầu sync đi sync lại hoặc sửa Git để bỏ pause. Đọc current step, stable/current hash và điều kiện Rollout để xác nhận đúng revision đang được đánh giá.
+Argo CD may show Synced while health displays Suspended due to the intentional gate. This is not a prompt to repeatedly re-sync or edit Git to remove pauses. Inspect the current step, stable/current hashes, and Rollout conditions to confirm the exact revision under evaluation.
 
-Có thể xem selected status mà không dump toàn bộ tài nguyên:
+You can inspect selected status fields without dumping the entire resource:
 
 ```powershell
 $rollout = kubectl --context gitops-lab -n rollout-gitops-lab get rollout canary-demo -o json | ConvertFrom-Json
@@ -358,43 +358,43 @@ $rollout = kubectl --context gitops-lab -n rollout-gitops-lab get rollout canary
 $rollout.status.pauseConditions
 ```
 
-`currentStepIndex` cần được đối chiếu với mảng steps của revision thực tế, không chỉ đọc con số rồi suy ra tỷ lệ traffic.
+`currentStepIndex` must be cross-checked against the steps array of the actual revision rather than guessing traffic ratios from the index number alone.
 
-### 7.3. Quan sát ứng dụng trong lab
+### 7.3. Observe the app in the lab
 
-Mở port-forward ở terminal riêng:
+Open port-forward in a separate terminal:
 
 ```powershell
 kubectl --context gitops-lab -n rollout-gitops-lab port-forward service/canary-demo 18080:80
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```powershell
 Invoke-WebRequest -Uri 'http://127.0.0.1:18080/'
 ```
 
-Đây là kiểm tra truy cập HTTP cơ bản. Port-forward tới Service chọn đường tới một Pod; không dùng nó để đo phân phối request giữa stable/canary. Lab cũng chưa có traffic router nên không có bằng chứng “đúng 25% request” chỉ từ `setWeight: 25`.
+This is a basic HTTP connectivity check. Port-forwarding to a Service picks a path to one Pod; do not use it to measure request distribution between stable and canary. The lab also lacks a traffic router, so `setWeight: 25` alone does not prove "exactly 25% of requests."
 
-Trong hệ thống thật, tại gate phải có tiêu chí đo được: số mẫu tối thiểu, error/latency theo phiên bản, thời gian quan sát, cảnh báo và người quyết định. So sánh đúng revision canary với stable, tránh gom hai nhóm vào một metric làm lỗi canary bị che lấp.
+In real systems, gates require measurable criteria: minimum sample counts, per-version error/latency, observation windows, alerts, and decision-makers. Compare the exact canary revision against stable; avoid aggregating both groups into one metric that hides canary errors.
 
-## 8. Promote từng gate rồi xác nhận stable mới
+## 8. Promote through each gate and confirm the new stable
 
-Sau khi kiểm tra đạt tiêu chí của gate 25%, người có quyền tiếp tục:
+Once checks pass the 25% gate criteria, an authorized operator advances:
 
 ```powershell
 kubectl argo rollouts promote canary-demo --context gitops-lab -n rollout-gitops-lab
 kubectl argo rollouts get rollout canary-demo --context gitops-lab -n rollout-gitops-lab
 ```
 
-Controller tiến tới mức 50% và pause thứ hai. Đợi các điều kiện replica/readiness ổn định, xác nhận đúng stable/canary và đánh giá lại trước khi promote lần nữa:
+The controller advances to 50% and the second pause. Wait for replica/readiness conditions to stabilize, confirm stable/canary, and re-evaluate before promoting again:
 
 ```powershell
 kubectl argo rollouts promote canary-demo --context gitops-lab -n rollout-gitops-lab
 kubectl argo rollouts status canary-demo --context gitops-lab -n rollout-gitops-lab --timeout 180s
 ```
 
-Sau khi hoàn tất, yellow phải trở thành stable mới. Kiểm tra Rollout và app:
+Upon completion, yellow must become the new stable. Inspect the Rollout and app:
 
 ```powershell
 kubectl argo rollouts get rollout canary-demo --context gitops-lab -n rollout-gitops-lab
@@ -402,64 +402,64 @@ argocd app get rollout-gitops-lab --refresh --argocd-context lab-control
 argocd app wait rollout-gitops-lab --sync --health --timeout 180 --argocd-context lab-control
 ```
 
-Không dùng `promote --full` trong luồng gate bình thường: tùy chọn đó có thể bỏ qua các bước/analysis còn lại. Nó cần được xem như thao tác vượt quy trình, chỉ dùng khi có tình huống và quyền phù hợp. Các lệnh promote/abort được mô tả trong [Basic Usage](https://argo-rollouts.readthedocs.io/en/stable/getting-started/).
+Never use `promote --full` in normal gated workflows: that option can skip remaining steps and analyses. Treat it as an out-of-process bypass reserved only for justified situations with appropriate authorization. Promote/abort commands are documented in [Basic Usage](https://argo-rollouts.readthedocs.io/en/stable/getting-started/).
 
-Promote ở đây là quyết định runtime cho revision Rollout hiện tại. Nó không chuyển artifact sang một namespace production khác hoặc tạo PR promotion môi trường. Hai loại chuyển tiếp này cần được ghi nhận riêng.
+Promoting here is a runtime decision for the current Rollout revision. It does not promote the artifact to another production namespace or open an environment promotion PR. These two transitions must be tracked separately.
 
-## 9. Thử abort và hiểu quan hệ với Git
+## 9. Practice abort and understand its relationship with Git
 
-### 9.1. Tạo cập nhật red để luyện thao tác
+### 9.1. Create a red update to practice the operation
 
-Khi yellow đã stable, tạo PR mới đổi image thành:
+Once yellow is stable, open a new PR changing the image to:
 
 ```yaml
 image: argoproj/rollouts-demo:red
 ```
 
-Image màu red trong bài chỉ là một phiên bản demo để tập abort, không có nghĩa nó tự có lỗi. Sau review/merge, xác định config commit, xem diff rồi sync app như bước yellow.
+The red image in this lesson is simply a demo version for practicing aborts, not inherently broken. After review and merge, identify the config commit, inspect the diff, and sync the app just as with yellow.
 
-Chờ canary red tới pause đầu tiên, rồi thực hiện quyết định abort giả lập:
+Wait for the red canary to reach the first pause, then execute a simulated abort decision:
 
 ```powershell
 kubectl argo rollouts abort canary-demo --context gitops-lab -n rollout-gitops-lab
 kubectl argo rollouts get rollout canary-demo --context gitops-lab -n rollout-gitops-lab
 ```
 
-Controller phục hồi việc phục vụ bằng stable yellow theo chiến lược/capacity, còn red không được promote. Quan sát replica và readiness tới khi ổn định; không giả định lệnh đã trả về là traffic khôi phục tức thì trong mọi hạ tầng.
+The controller restores serving with stable yellow per strategy/capacity, while red is not promoted. Observe replicas and readiness until settled; do not assume command return means traffic restored instantaneously across every infrastructure layer.
 
-### 9.2. Vì sao có thể Synced và Degraded cùng lúc?
+### 9.2. Why can Synced and Degraded appear simultaneously?
 
-Sau abort, trạng thái điển hình:
+After abort, typical state:
 
-| Lớp | Giá trị |
-| --- | --- |
-| Image trong Git | Red |
-| `Rollout.spec.template` live | Red |
-| Stable đang phục vụ | Yellow |
-| Argo CD sync | Có thể vẫn Synced vì desired/live spec khớp |
-| Rollout health | Degraded vì bản mong muốn chưa hoàn tất |
+| Layer | Value |
+|---|---|
+| Image in Git | Red |
+| Live `Rollout.spec.template` | Red |
+| Currently serving stable | Yellow |
+| Argo CD sync | May remain Synced since desired/live specs match |
+| Rollout health | Degraded because desired version did not complete |
 
-Rollouts không ghi lại Git khi abort/rollback. Nó quản lý runtime và status, không tự sửa desired image trong repository. Argo CD cũng không nhất thiết tạo vòng lặp áp red mãi chỉ vì stable đang phục vụ yellow: spec live vẫn là red như Git, còn trạng thái abort thuộc Rollouts. Xem [Rollbacks FAQ](https://argo-rollouts.readthedocs.io/en/stable/FAQ/#rollbacks).
+Rollouts does not rewrite Git on abort/rollback. It manages runtime and status, not desired images in your repository. Nor does Argo CD necessarily loop applying red forever just because stable serves yellow: the live spec still shows red matching Git, while the abort status belongs to Rollouts. See [Rollbacks FAQ](https://argo-rollouts.readthedocs.io/en/stable/FAQ/#rollbacks).
 
-Đừng sửa trực tiếp ReplicaSet hoặc ép một status Healthy để xóa dấu hiệu bản phát hành không đạt. Cần giữ bằng chứng revision nào đã bị abort và vì sao.
+Do not manually edit ReplicaSets or force a Healthy status to erase evidence of a failed release. Retain evidence of which revision was aborted and why.
 
-### 9.3. Chọn cách tiếp tục sau abort
+### 9.3. Choose how to proceed after an abort
 
-Có ba hướng cần quyết định rõ:
+Three paths require a clear decision:
 
-- Giữ trạng thái abort trong khi điều tra, với stable phục vụ và cảnh báo phù hợp.
-- Sửa nguyên nhân rồi phát hành một revision mới qua Git.
-- Tạo PR đưa desired image về stable yellow đã biết hoạt động, review và sync để thống nhất lại ý định cấu hình.
+- Hold the aborted state during investigation, with stable serving and appropriate alerts.
+- Fix the root cause and ship a new revision through Git.
+- Open a PR restoring the desired image to known-good stable yellow, review, and sync to realign configuration intent.
 
-Trong lab, dùng hướng thứ ba để hoàn tất: trả image về yellow trong Git, merge, kiểm tra diff rồi sync đúng commit. Rollouts có thể nhận diện việc quay về stable và xử lý nhanh theo trạng thái/history hiện có; vẫn kiểm tra kết quả thực tế.
+In the lab, use the third path to conclude: revert the image to yellow in Git, merge, check diff, and sync that commit. Rollouts can recognize returning to stable and settle quickly per current state/history; still verify actual outcomes.
 
-Retry một rollout bị abort là một quyết định riêng, cần xác nhận nguyên nhân đã được xử lý. Không cấu hình pipeline tự retry liên tục hoặc dùng full promote để che một analysis không đạt. Quay image về trước cũng không hoàn tác dữ liệu hay side effect đã phát sinh.
+Retrying an aborted rollout is a separate decision requiring confirmation that the root cause was addressed. Never configure pipelines to auto-retry indefinitely or use full promote to mask a failed analysis. Reverting the image also does not undo data changes or side effects already produced.
 
-## 10. Mẫu blue-green độc lập
+## 10. Standalone blue-green example
 
-Phần này minh họa chiến lược khác, không yêu cầu thêm vào app canary đang chạy. Nếu muốn thực hành, dùng path/Application riêng và capacity đã chuẩn bị; giữ resource/selector khác để hai chiến lược không quản lý cùng workload.
+This section illustrates another strategy and is not meant to be added onto the running canary app. To practice it, use a separate path/Application and prepared capacity; keep distinct resource names and selectors so the two strategies never manage the same workload.
 
-Cây nguồn tham khảo:
+Reference source tree:
 
 ```text
 apps/bluegreen-demo/
@@ -468,7 +468,7 @@ apps/bluegreen-demo/
 └── preview-service.yaml
 ```
 
-### 10.1. Rollout và hai Service
+### 10.1. Rollout and two Services
 
 `rollout.yaml`:
 
@@ -540,15 +540,15 @@ spec:
       targetPort: http
 ```
 
-`activeService` là đường phục vụ chính, còn `previewService` hỗ trợ kiểm tra stack mới trước promotion. Rollouts bổ sung/chuyển selector hash để trỏ tới ReplicaSet tương ứng. Không điền hash của một ReplicaSet cũ vào manifest Git.
+`activeService` is the primary serving route, while `previewService` supports validating the new stack before promotion. Rollouts injects/switches selector hashes to target the corresponding ReplicaSets. Do not hardcode an old ReplicaSet hash into Git manifests.
 
-`autoPromotionEnabled: false` tạo gate trước chuyển active trong cập nhật. Khoảng giữ stack cũ giúp các thay đổi Service/route lan truyền; nó không phải bảo đảm không gián đoạn cho mọi load balancer hoặc kết nối dài. Với hạ tầng cụ thể, phải kiểm chứng đường traffic và hành vi scale down.
+`autoPromotionEnabled: false` creates a gate before switching active during updates. Retaining the old stack gives Service/route changes time to propagate; it is not a zero-disruption guarantee for every load balancer or long-lived connection. On specific infrastructure, verify traffic paths and scale-down behavior.
 
-### 10.2. Quyền sở hữu trường Service
+### 10.2. Service field ownership
 
-Git giữ selector ứng dụng nền tảng `app: bluegreen-demo`; controller quản lý khóa hash thay đổi theo revision. Khi cấu hình Argo CD gây diff hoặc ghi đè trường do Rollouts điều khiển, cần giới hạn ignore đúng trường thay vì bỏ qua cả Service.
+Git owns the foundational application selector `app: bluegreen-demo`; the controller manages the revision-specific hash key. When Argo CD comparison causes diffs or overwrites fields managed by Rollouts, scope ignores strictly to those fields instead of ignoring the entire Service.
 
-Ví dụ một Application blue-green độc lập, dùng cùng namespace/project lab đã chuẩn bị:
+Example standalone blue-green Application using the same prepared lab namespace/project:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -586,22 +586,22 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Thay Git URL trước khi dùng. Xác minh với phiên bản/controller/metadata thực tế; chỉ ignore đúng trường controller sở hữu. Giữ label `app`, ports, resource identity và các trường khác trong phạm vi review/diff.
+Replace the Git URL before use. Verify against your actual version, controller, and metadata; ignore only controller-owned fields. Keep `app` labels, ports, resource identity, and other fields under review and diff visibility.
 
-`ignoreDifferences` tác động so sánh, còn `RespectIgnoreDifferences=true` giúp tôn trọng phần ignore khi sync tài nguyên đã tồn tại. Không dùng một rule bỏ qua toàn bộ `spec.selector` hoặc toàn bộ routing để làm app luôn Synced.
+`ignoreDifferences` affects comparison, while `RespectIgnoreDifferences=true` respects ignored fields when syncing existing resources. Do not write a rule ignoring the entire `spec.selector` or entire routing configuration just to keep the app Synced.
 
-### 10.3. Chuỗi kiểm chứng blue-green
+### 10.3. Blue-green verification sequence
 
-Đưa blue thành stable và xác nhận active Service đang phục vụ đúng trước lần cập nhật. Sau đó qua Git đổi image yellow, review/sync Application blue-green, rồi:
+Establish blue as stable and confirm the active Service serves properly before updating. Then change the image to yellow via Git, review/sync the blue-green Application, and:
 
-1. Xác nhận preview Service trỏ tới ReplicaSet yellow sẵn sàng.
-2. Xác nhận active Service vẫn trỏ stable blue trước gate.
-3. Kiểm tra preview qua đường được phép và các tiêu chí đã quy định.
-4. Promote `bluegreen-demo` bằng plugin với context/namespace đúng.
-5. Kiểm tra active Service chuyển tới yellow và các endpoint/traffic thực tế đúng.
-6. Quan sát stack cũ được giữ/scale down theo cấu hình và điều kiện controller.
+1. Confirm the preview Service points to the ready yellow ReplicaSet.
+2. Confirm the active Service still points to stable blue prior to the gate.
+3. Validate preview through authorized paths and defined criteria.
+4. Promote `bluegreen-demo` using the plugin with exact context and namespace.
+5. Verify the active Service switches to yellow and actual endpoints/traffic are correct.
+6. Observe the old stack being retained and scaled down per configuration and controller conditions.
 
-Lệnh vận hành sau khi đã xác nhận đúng gate:
+Operational commands once the gate is confirmed:
 
 ```powershell
 kubectl argo rollouts get rollout bluegreen-demo --context gitops-lab -n rollout-gitops-lab
@@ -609,79 +609,79 @@ kubectl argo rollouts promote bluegreen-demo --context gitops-lab -n rollout-git
 kubectl argo rollouts status bluegreen-demo --context gitops-lab -n rollout-gitops-lab --timeout 180s
 ```
 
-Không tự đổi DNS/Service selector bằng tay để giả lập promotion song song với controller. Preview có thể cần kiểm soát truy cập riêng; đừng để việc tạo preview vô tình mở một đường public chưa được phê duyệt.
+Do not manually edit DNS or Service selectors to mimic promotion alongside the controller. Previews may require separate access controls; avoid inadvertently exposing an unapproved public route via preview creation.
 
-## 11. Khi cần tỷ lệ traffic chính xác
+## 11. When exact traffic percentages are required
 
-Rollouts có các tích hợp traffic management như ingress/service mesh/provider được hỗ trợ. Chọn tích hợp dựa trên hạ tầng thực tế, phiên bản, quyền và kiểu traffic; không chỉ thêm tên provider vào Rollout rồi kỳ vọng cluster tự có router.
+Rollouts provides traffic management integrations for supported ingresses, service meshes, and providers. Choose an integration based on actual infrastructure, versions, permissions, and traffic types; do not just add a provider name to a Rollout and expect the cluster to magically gain a router.
 
-Với canary có traffic routing, thường có stable Service, canary Service và cấu hình route/weight tương ứng. Controller điều chỉnh selector và một số trường của router. Cần xác định rành mạch Git quản lý phần cấu trúc nào, Rollouts quản lý phần trọng số nào. Xem [Traffic Management](https://argo-rollouts.readthedocs.io/en/stable/features/traffic-management/).
+Canaries with traffic routing typically involve a stable Service, canary Service, and corresponding route/weight configs. The controller adjusts selectors and specific router fields. Clearly delineate which structural parts Git owns versus which weight fields Rollouts owns. See [Traffic Management](https://argo-rollouts.readthedocs.io/en/stable/features/traffic-management/).
 
-Ví dụ với Istio, Rollouts có thể cập nhật weight của route; nếu GitOps áp lại weight tĩnh trong khi rollout đang chạy có thể gây đổi traffic tạm thời rồi controller sửa lại. Tài liệu tích hợp mô tả ignore differences cùng các sync option phù hợp; xem [Integrating with GitOps](https://argo-rollouts.readthedocs.io/en/stable/features/traffic-management/istio/#integrating-with-gitops).
+For example with Istio, Rollouts can update route weights; if GitOps reapplies static weights mid-rollout, traffic may briefly shift until the controller corrects it. Integration docs specify `ignoreDifferences` alongside appropriate sync options; see [Integrating with GitOps](https://argo-rollouts.readthedocs.io/en/stable/features/traffic-management/istio/#integrating-with-gitops).
 
-Giới hạn rule ở đúng resource/route/field controller sở hữu. Không ignore toàn bộ VirtualService vì có thể che sai destination, host hoặc chính sách route. `ApplyOutOfSyncOnly` có thể giảm việc apply tài nguyên không cần đổi, nhưng không thay cho việc phân công quyền sở hữu trường.
+Restrict rules strictly to controller-owned resources, routes, and fields. Never ignore an entire VirtualService, as doing so can mask bad destinations, hosts, or routing policies. `ApplyOutOfSyncOnly` can reduce redundant applies for unchanged resources, but does not substitute for assigning field ownership.
 
-Ngay cả khi router có weight, tiêu chí kiểm chứng còn gồm traffic thực tế, readiness và session/connection behavior. Đừng đồng nhất cấu hình weight với bằng chứng người dùng đã nhận đúng tỷ lệ trong một khoảng mẫu ngắn.
+Even with router weights, verification criteria include actual traffic, readiness, and session/connection behavior. Never equate configured weights with proof that users received exact ratios over a short sample window.
 
-## 12. Thêm AnalysisTemplate khi đã có tín hiệu đáng tin
+## 12. Add AnalysisTemplate once reliable signals exist
 
-Rollouts có thể tạo AnalysisRun từ AnalysisTemplate để đánh giá metric, HTTP/job hoặc provider khác. Analysis có thể chạy theo bước, chạy nền hoặc trước/sau promotion blue-green theo cấu hình. Xem [Analysis Overview](https://argo-rollouts.readthedocs.io/en/stable/features/analysis/).
+Rollouts can instantiate an AnalysisRun from an AnalysisTemplate to evaluate metrics, HTTP/Jobs, or other providers. Analyses can run per step, in the background, or before/after blue-green promotion as configured. See [Analysis Overview](https://argo-rollouts.readthedocs.io/en/stable/features/analysis/).
 
-Một kế hoạch analysis cần trả lời:
+An analysis plan should answer:
 
-| Nội dung | Câu hỏi thiết kế |
-| --- | --- |
-| Đối tượng đo | Có tách đúng canary/stable và revision hiện tại không? |
-| Lượng dữ liệu | Có đủ request/mẫu để kết luận không? |
-| Cửa sổ quan sát | Đủ để phản ánh vấn đề cần phát hiện chưa? |
-| Ngưỡng | Thành công/thất bại/inconclusive được xác định thế nào? |
-| Provider lỗi | Query timeout, auth error, dữ liệu rỗng/NaN xử lý ra sao? |
-| Quyết định | Khi nào pause, abort hoặc cần người can thiệp? |
-| Quyền | Ai được sửa query/template và ai được vượt gate? |
+| Element | Design Question |
+|---|---|
+| Measurement target | Does it isolate canary vs. stable and the current revision accurately? |
+| Data volume | Are there enough requests/samples to draw conclusions? |
+| Observation window | Is it long enough to catch the issues of interest? |
+| Thresholds | How are success, failure, and inconclusive defined? |
+| Provider failures | How are query timeouts, auth errors, empty data, or NaNs handled? |
+| Decision | When to pause, abort, or require human intervention? |
+| Permissions | Who can edit queries/templates and who can override gates? |
 
-Không sao chép một query Prometheus và ngưỡng từ ví dụ rồi xem như tiêu chuẩn cho mọi dịch vụ. Query không khớp label, mẫu quá ít hoặc xử lý dữ liệu rỗng như thành công có thể tạo cảm giác an toàn sai.
+Do not copy a Prometheus query and threshold from an example and treat it as a standard for every service. Queries with mismatched labels, insufficient samples, or empty results treated as success create false safety.
 
-Git lưu AnalysisTemplate và tham số được phép; Rollouts tạo AnalysisRun runtime. Chỉ cấp thêm kind/credential cần thiết theo phạm vi, không mở AppProject tất cả tài nguyên vì một metric provider cần truy cập. Credential query/provider cần theo cơ chế secret của nền tảng.
+Git stores AnalysisTemplates and permitted parameters; Rollouts creates runtime AnalysisRuns. Grant only necessary additional kinds/credentials within scope rather than opening an AppProject to all resources because a metric provider needs access. Provider query credentials must follow platform secrets practices.
 
-Khi AnalysisRun không đạt, đọc từng metric và trạng thái measurement trước khi quyết định retry. Một gate không xác định kết quả khác với một gate đã chứng minh thành công. Nếu policy cho phép can thiệp thủ công, phải lưu lý do và revision liên quan.
+When an AnalysisRun fails, inspect individual metrics and measurement states before retrying. An inconclusive gate is not a passing gate. If policy permits manual intervention, record the rationale and exact revision.
 
-## 13. Kế hoạch đưa vào môi trường thật
+## 13. Planning for real environments
 
-Trước khi thay Deployment đang phục vụ bằng Rollout, kiểm kê selector, Service, HPA, PodDisruptionBudget, owner/controller hiện tại và đường traffic. Không chỉ đổi `kind: Deployment` thành `kind: Rollout` rồi để cả hai cùng quản lý replica có selector chồng nhau.
+Before replacing a live Deployment with a Rollout, inventory selectors, Services, HPAs, PodDisruptionBudgets, current owners/controllers, and traffic paths. Never simply change `kind: Deployment` to `kind: Rollout` and leave both managing replicas with overlapping selectors.
 
-Một kế hoạch tối thiểu cần có:
+A minimum plan requires:
 
-- Phiên bản controller/CRD/plugin phù hợp, cùng chủ sở hữu nâng cấp và quyền cluster.
-- Nguồn Git chọn image/strategy, quy trình PR và người được promote/abort/retry.
-- Capacity cho stable/canary hoặc active/preview, kể cả surge và tình huống abort.
-- Cơ chế traffic phù hợp loại request, kết nối và yêu cầu phân phối.
-- Health/readiness/analysis có ý nghĩa với dịch vụ, cùng bằng chứng kết thúc rollout.
-- Tính tương thích dữ liệu và cách phục hồi khi phiên bản mới đã tạo side effect.
-- Cách xử lý phiên bản mới tới trong lúc phiên bản cũ đang pause/analysis.
-- Phân công rõ các trường Service/router giữa Git và controller.
+- Compatible controller/CRD/plugin versions, upgrade owner, and cluster permissions.
+- Git source selecting images/strategies, PR process, and authorized promote/abort/retry operators.
+- Capacity for stable/canary or active/preview, including surge and abort scenarios.
+- Traffic mechanisms matched to request types, connections, and distribution needs.
+- Meaningful health/readiness/analysis for the service, plus rollout completion evidence.
+- Data compatibility and recovery methods if the new version causes side effects.
+- Handling a new version arriving while an old version is paused or under analysis.
+- Clear ownership of Service/router fields between Git and the controller.
 
-Một Rollout quản lý vòng đời của một workload, không tự điều phối rollback có hiểu dependency của toàn bộ sản phẩm nhiều dịch vụ. Cần thiết kế tương thích và phối hợp phát hành ở lớp cao hơn nếu có yêu cầu đó.
+A Rollout manages the lifecycle of a single workload; it does not orchestrate dependency-aware rollbacks across a multi-service product. Compatibility design and higher-level release coordination are required if needed.
 
-## 14. Chẩn đoán theo tầng
+## 14. Layered troubleshooting
 
-| Hiện tượng | Kiểm tra | Hướng hiểu/xử lý |
-| --- | --- | --- |
-| Không nhận kind Rollout | CRD ở cluster đích và phiên bản manifest | Chuẩn bị CRD đúng quy trình nền tảng trước workload |
-| Rollout tồn tại nhưng không có tiến triển | Controller chạy/phạm vi watch/RBAC và condition | Argo CD đã apply CR không chứng minh controller đang xử lý |
-| Argo CD Synced nhưng app Suspended | PauseConditions, current step/revision | Có thể đúng gate; kiểm tra tiêu chí rồi promote nếu được phép |
-| Chờ health bị timeout ở pause | Gate có chủ ý hoặc chưa đủ điều kiện | Không bỏ pause chỉ để lệnh wait thành công |
-| Đặt 1% nhưng thấy nhiều request tới canary | Có router không, replica rounding, connection/session | Phân biệt basic replica canary với traffic weight |
-| Promote nhưng chưa thấy stable mới | Readiness, replica/analysis/route đang chờ | Đọc Rollout tree/status và điều kiện thực tế |
-| Abort rồi vẫn Degraded | Desired revision khác stable đang phục vụ | Đây có thể là trạng thái đúng, chọn cách tiếp tục qua Git/quy trình |
-| Service/router liên tục đổi qua lại | Git sync và Rollouts cùng quản lý trường động | Thu hẹp ownership/ignore và kiểm tra sync option |
-| Blue-green preview tốt nhưng active lỗi | Route/ingress/credential/domain hoặc session khác nhau | Kiểm tra đường active thực tế và điều kiện switch |
-| Analysis thất bại hoặc inconclusive | Query, label revision, lượng mẫu, provider error | Điều tra metric và chính sách, không full promote mặc định |
-| Rollout kẹt vì capacity | Quota, scheduling, surge, số stable/canary/preview | Bổ sung/điều chỉnh capacity theo kế hoạch, không đánh đồng với lỗi image |
+| Symptom | Checks | Diagnosis / Resolution |
+|---|---|---|
+| Kind Rollout unrecognized | CRDs in target cluster and manifest version | Provision CRDs via platform workflow before workloads |
+| Rollout exists with no progress | Controller running, watch scope, RBAC, conditions | Argo CD applying the CR does not prove the controller is reconciling it |
+| Argo CD Synced but app Suspended | PauseConditions, current step/revision | Likely at an intentional gate; verify criteria then promote if permitted |
+| Health wait times out at pause | Intentional gate or unmet condition | Do not remove pauses just to make `wait` succeed |
+| Set 1% yet many requests hit canary | Router presence, replica rounding, connections/sessions | Distinguish basic replica canary from traffic weighting |
+| Promoted but new stable not seen | Readiness, replicas/analysis/routes pending | Inspect Rollout tree/status and actual conditions |
+| Still Degraded after abort | Desired revision differs from serving stable | May be expected state; choose next step via Git/workflow |
+| Service/router flaps back and forth | Git sync and Rollouts both managing dynamic fields | Narrow ownership/ignore rules and check sync options |
+| Blue-green preview works, active fails | Different routes/ingress/credentials/domains or sessions | Check actual active path and switch conditions |
+| Analysis fails or inconclusive | Query, revision labels, sample size, provider errors | Investigate metrics and policy; do not full-promote by default |
+| Rollout stuck on capacity | Quotas, scheduling, surge, stable+canary/preview counts | Add/adjust capacity per plan; do not confuse with image errors |
 
-## 15. Hoàn thành và dọn lab
+## 15. Lab completion and cleanup
 
-Bài canary đạt mục tiêu khi bạn chứng minh được blue stable ban đầu, yellow đi qua hai gate bằng thay đổi Git và promote có chủ ý, rồi trở thành stable. Bài tập abort cần chỉ ra red là desired spec nhưng yellow vẫn stable sau abort, và giải thích vì sao sync/health khác nhau.
+The canary exercise succeeds when you demonstrate blue initially stable, yellow advancing through both gates via Git changes and deliberate promotes to become stable. The abort exercise must show red in the desired spec while yellow remains stable after abort, and explain why sync and health statuses differ.
 
-Với blue-green, cần phân biệt active/preview, kiểm tra selector/runtime trước và sau promotion, đồng thời không để Git ghi đè trường động mà controller sở hữu. Với cả hai chiến lược, nêu rõ giới hạn của kiểm tra lab và các yêu cầu traffic/analysis còn thiếu trước triển khai thật.
+For blue-green, distinguish active/preview, inspect selectors/runtime before and after promotion, and avoid Git overwriting controller-owned dynamic fields. For both strategies, document the limits of lab verification and missing traffic/analysis requirements before real deployment.
 
-Nếu dọn, dừng port-forward, kiểm tra nguồn sở hữu Application và ngăn vòng tạo lại qua nguồn đó. Chọn rõ giữ hay xóa workload, đọc finalizer và resource inventory thực tế, rồi dọn đúng Application/Rollout/Service của lab theo chính sách cascade. Xác minh ReplicaSet/Pod và tài nguyên route liên quan đã được xử lý. Không xóa CRD, Rollouts controller hoặc credential dùng chung chỉ để dọn bài thực hành.
+When cleaning up, stop port-forwarding, check the Application ownership source, and prevent recreation loops through that source. Explicitly choose whether to keep or delete workloads, check finalizers and actual resource inventory, then clean up only the lab Application/Rollout/Services per cascade policy. Confirm related ReplicaSets, Pods, and routing resources are handled. Never delete CRDs, the Rollouts controller, or shared credentials just to clean up a lab.

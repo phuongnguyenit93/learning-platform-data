@@ -1,140 +1,140 @@
-# Kết thúc êm khi nhận SIGTERM và quản lý kết nối đang xử lý
+# Graceful Shutdown on SIGTERM and Managing In-Flight Connections
 
-> **Chương:** Ứng dụng Java
+> **Chapter:** Java Applications
 >
-> **Phạm vi:** Vận hành ứng dụng Java/Spring Boot trên Kubernetes theo trạng thái mong muốn, đặc biệt khi Deployment rolling update, Pod bị eviction để bảo trì node hoặc được scale down. Trọng tâm là cách nhận và xử lý SIGTERM, ngừng nhận request mới, hoàn tất công việc đang chạy, giải phóng kết nối và kiểm chứng khả dụng thực tế.
+> **Scope:** Operating Java/Spring Boot applications on Kubernetes according to desired state—especially during Deployment rolling updates, Pod evictions for node maintenance, and scale-downs. Focuses on receiving and handling SIGTERM, stopping new request intake, draining in-flight work, releasing connections, and verifying real availability.
 
-## 1. Vì sao Pod bị dừng không đồng nghĩa với ứng dụng đã kết thúc an toàn?
+## 1. Why Stopping a Pod Does Not Automatically Mean Clean Shutdown
 
-Giả sử `checkout-api` là dịch vụ Java nhận request thanh toán. Một phiên bản mới được triển khai và Deployment cần thay Pod cũ. Nếu container bị dừng khi vẫn xử lý giao dịch:
+Suppose `checkout-api` is a Java service processing payments. A new version is deployed and the Deployment must replace old Pods. If a container is killed while still handling transactions:
 
-- Client có thể nhận `connection reset`, `502`, `503` hoặc timeout.
-- Transaction đã ghi vào database nhưng phản hồi chưa gửi tới client, khiến client retry và tạo giao dịch trùng nếu thiếu idempotency.
-- Message consumer có thể xử lý một message nhưng chưa commit offset/acknowledgment.
-- WebSocket, gRPC stream hoặc SSE bị ngắt không có tín hiệu để client reconnect.
-- File tạm, buffer telemetry, trace và log chưa flush hết.
-- Database connection, thread pool hoặc executor bị đóng trước khi request hoàn tất.
+- Clients may receive `connection reset`, `502`, `503`, or timeouts.
+- A transaction may commit to the database before the response reaches the client, causing client retries and duplicate charges if idempotency is missing.
+- Message consumers may process a record without committing the offset/acknowledgment.
+- WebSockets, gRPC streams, or SSE connections drop abruptly without clean reconnect signaling.
+- Temp files, telemetry buffers, traces, and logs fail to flush.
+- Database connections, thread pools, or executors close before active requests finish.
 
-Kubernetes có cơ chế **graceful termination** để cho tiến trình thời gian tự kết thúc, nhưng **không tự bảo đảm logic nghiệp vụ Java hoàn thành**. Kubelet có thể gửi tín hiệu đúng thứ tự, trong khi ứng dụng vẫn xử lý SIGTERM sai hoặc Pod hết thời gian grace.
+Kubernetes provides **graceful termination** to give processes time to exit cleanly, yet it **does not automatically guarantee Java business logic completes**. Kubelet may send signals in the right order while the application still mishandles SIGTERM or exhausts its grace period.
 
-Bài toán phải được giải quyết đồng thời ở ba tầng:
+The problem must be solved across three layers simultaneously:
 
-1. **Kubernetes:** đánh dấu Pod đang kết thúc, cập nhật endpoint, chạy preStop nếu có, gửi SIGTERM và sau đó cưỡng bức dừng khi quá hạn.
-2. **Java/application server:** nhận tín hiệu, dừng nhận công việc mới, chờ request đang chạy, xử lý tài nguyên và shutdown hook.
-3. **Client/traffic/data:** tránh gửi request mới vào Pod đang kết thúc, hỗ trợ timeout/retry/reconnect và đảm bảo tác dụng phụ nghiệp vụ an toàn.
+1. **Kubernetes:** marks the Pod terminating, updates endpoints, runs `preStop` if configured, sends SIGTERM, and force-kills after the deadline.
+2. **Java / application server:** catches the signal, stops accepting new work, waits for active requests, and closes resources/shutdown hooks.
+3. **Client / traffic / data:** stops routing new requests to terminating Pods, handles timeouts/retries/reconnects, and keeps business side effects safe.
 
-### Mục tiêu bài học
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả chính xác vòng đời Pod termination, `terminationGracePeriodSeconds`, `preStop`, SIGTERM và SIGKILL.
-- Phân biệt **readiness**, loại Pod khỏi endpoint và thực tế những connection đã được thiết lập.
-- Cấu hình graceful shutdown của Spring Boot và JVM theo container/PID 1.
-- Thiết kế thời gian shutdown cho HTTP, gRPC, WebSocket, message consumer, job dài và connection pool.
-- Viết manifest Deployment với probes, preStop, termination grace period và rolling update có kiểm soát.
-- Kiểm thử bằng request đang chạy, quan sát log, Events, EndpointSlice và SLI.
-- Hiểu giới hạn: node chết đột ngột, SIGKILL, force delete hay network partition không bảo đảm shutdown hook sẽ chạy.
+- Describe Pod termination lifecycles, `terminationGracePeriodSeconds`, `preStop`, SIGTERM, and SIGKILL accurately.
+- Distinguish **readiness**, endpoint removal, and active persistent TCP connections.
+- Configure Spring Boot graceful shutdown and JVM signal handling for container PID 1.
+- Design shutdown budgets for HTTP, gRPC, WebSockets, message consumers, long-running jobs, and connection pools.
+- Write Deployment manifests combining probes, `preStop`, termination grace periods, and controlled rolling updates.
+- Test shutdown under active in-flight traffic and inspect logs, Events, EndpointSlices, and SLIs.
+- Recognize hard boundaries: sudden node power loss, SIGKILL, force deletion, or network partitions will not run shutdown hooks.
 
-## 2. Các trường hợp khiến Kubernetes kết thúc một Pod
+## 2. Scenarios Where Kubernetes Terminates a Pod
 
-| Nguyên nhân | Có thể lên kế hoạch? | Pod có cơ hội nhận SIGTERM? | Điểm cần lưu ý |
+| Trigger | Planned? | Can the Pod receive SIGTERM? | Key caveats |
 |---|---|---|---|
-| Deployment rolling update | Có | Thường có với termination bình thường | Readiness, chiến lược rollout, connection draining |
-| Scale down Deployment/ReplicaSet | Có | Thường có | Pod bị chọn để giảm replica có thể còn in-flight requests |
-| `kubectl delete pod` thông thường | Có | Thường có | Grace period có thể bị override theo lệnh/chính sách |
-| `kubectl drain` và eviction | Có | Thường có nếu node còn hoạt động | PDB có thể chặn eviction; sau đó Pod termination bắt đầu |
-| Liveness failure | Không mong muốn | Thường kubelet cố chấm dứt container theo termination flow | Container-level grace và restart; không coi là rollout có kiểm soát |
-| OOMKilled / SIGKILL | Không | Không bảo đảm | Không có thời gian chạy cleanup |
-| Node mất điện, kernel panic | Không | Không | Kubelet/JVM không thể chạy shutdown hook |
-| Node/network partition | Không | Không thể giả định | API object có thể không phản ánh tiến trình còn chạy trên node |
-| `delete --force --grace-period=0` | Có nhưng cưỡng bức | Không thể tin cậy vào graceful cleanup | API xóa object mà không chờ kubelet xác nhận; cần tránh với stateful data |
+| Deployment rolling update | Yes | Normally yes under standard termination | Readiness, rollout strategy, connection draining |
+| Deployment/ReplicaSet scale-down | Yes | Normally yes | Pods selected for removal may still hold in-flight requests |
+| Normal `kubectl delete pod` | Yes | Normally yes | Grace period can be overridden by flags or policy |
+| `kubectl drain` and eviction | Yes | Normally yes while node is healthy | PDB can block eviction; afterward Pod termination runs |
+| Liveness failure | Unplanned | Kubelet normally attempts container termination flow | Container-level grace and restart; not a controlled rollout |
+| OOMKilled / SIGKILL | No | Not guaranteed | No time to run cleanup |
+| Node power loss, kernel panic | No | No | Kubelet/JVM cannot execute shutdown hooks |
+| Node/network partition | No | Cannot be assumed | API object state may not reflect processes still running on the node |
+| `delete --force --grace-period=0` | Manual, forced | Cannot rely on graceful cleanup | API removes object without waiting for kubelet confirmation; avoid on stateful workloads |
 
-**Quan trọng:** kết thúc êm là cơ chế **best effort** trong những điều kiện cho phép. Nó giúp giảm gián đoạn khi thay đổi có chủ đích, nhưng ứng dụng vẫn phải có idempotency, transaction, retry hợp lý và khả năng phục hồi khỏi crash.
+**Important:** graceful termination is **best-effort** under cooperative conditions. It minimizes disruption during planned changes, yet applications still require idempotency, proper transactions, bounded retries, and crash recovery.
 
-## 3. Chuỗi sự kiện khi Pod bị termination
+## 3. Sequence of Events During Pod Termination
 
 ~~~mermaid
 sequenceDiagram
     participant C as Controller/API
     participant E as EndpointSlice/traffic
-    participant K as Kubelet trên node
+    participant K as Kubelet on node
     participant J as Java process
     participant U as Client
-    C->>C: Pod được yêu cầu xóa/evict
-    C->>K: Pod có deletionTimestamp + grace period
-    C->>E: Endpoint được đánh dấu terminating
-    Note over E: ready=false cho terminating endpoint
-    K->>K: Bắt đầu đếm termination grace
-    opt Có preStop hook
-        K->>J: Chạy preStop trong container
-        Note over J: Hook nằm trong ngân sách grace
+    C->>C: Pod deletion/eviction requested
+    C->>K: Pod gets deletionTimestamp + grace period
+    C->>E: Endpoint marked terminating
+    Note over E: ready=false for terminating endpoint
+    K->>K: Starts termination grace countdown
+    opt preStop hook configured
+        K->>J: Runs preStop inside container
+        Note over J: Hook runs inside grace budget
     end
-    K->>J: Gửi SIGTERM tới tiến trình PID 1
-    J->>J: Dừng nhận request mới
-    J->>J: Chờ in-flight; flush và cleanup
-    E-->>U: Dần ngừng định tuyến connection mới
-    U->>J: Request/connection cũ có thể đang chạy
-    alt Hoàn thành trước deadline
-        J-->>K: Process exit bình thường
-    else Quá grace period
-        K->>J: SIGKILL / cưỡng bức dừng
+    K->>J: Sends SIGTERM to PID 1
+    J->>J: Stops accepting new requests
+    J->>J: Drains in-flight work; flushes and cleans up
+    E-->>U: Gradually stops routing new connections
+    U->>J: Existing requests/connections may still run
+    alt Finishes before deadline
+        J-->>K: Process exits normally
+    else Exceeds grace period
+        K->>J: SIGKILL / forced termination
     end
-    K->>C: Cập nhật trạng thái khi có thể
+    K->>C: Reports final status when possible
 ~~~
 
-Sơ đồ nêu các bước chính, không khẳng định cập nhật EndpointSlice và xử lý preStop/SIGTERM có thời điểm đồng bộ tuyệt đối trên mọi node hoặc mọi proxy. API, kubelet, EndpointSlice controller, kube-proxy, service mesh và load balancer có các độ trễ khác nhau.
+This diagram shows the primary steps without implying that EndpointSlice updates and preStop/SIGTERM execution occur in lockstep across all nodes or proxies. The API server, kubelet, EndpointSlice controller, kube-proxy, service meshes, and load balancers each introduce independent propagation delays.
 
-### 3.1. deletionTimestamp và EndpointSlice
+### 3.1. `deletionTimestamp` and EndpointSlice
 
-Khi một Pod được yêu cầu xóa theo cách bình thường:
+When a Pod undergoes normal deletion:
 
-- API server ghi nhận Pod đang bị xóa bằng `metadata.deletionTimestamp` và grace period.
-- EndpointSlice controller phản ánh endpoint đang kết thúc qua các điều kiện liên quan.
-- Với endpoint `terminating=true`, điều kiện `ready` được đặt `false` theo cách biểu diễn thông thường nhằm ngăn traffic mới; trường `serving` có thể giúp consumer biết endpoint đang kết thúc nhưng vẫn xử lý traffic cũ.
-- Các proxy/load balancer theo dõi endpoint thay đổi và **dần** cập nhật routing.
+- The API server marks the Pod with `metadata.deletionTimestamp` and a grace period.
+- The EndpointSlice controller reflects the terminating endpoint via endpoint conditions.
+- For an endpoint with `terminating=true`, `ready` is normally set to `false` to prevent new traffic; `serving` may indicate to consumers that the endpoint is terminating while still handling existing traffic.
+- Proxies and load balancers watch endpoint updates and **gradually** update routing tables.
 
-**Không giả định tất cả client ngừng gửi lưu lượng ngay thời điểm deletionTimestamp xuất hiện.** Những kết nối TCP đã thiết lập, client keep-alive, HTTP/2 multiplexing, HTTP/gRPC connection pool, DNS cache và external load balancer có thể còn hướng traffic vào Pod cũ.
+**Do not assume all clients stop sending traffic the instant `deletionTimestamp` appears.** Established TCP sockets, HTTP keep-alive, HTTP/2 multiplexing, HTTP/gRPC connection pools, DNS caches, and external load balancers can keep sending traffic to the old Pod.
 
-Đối với Service có selector, kiểm tra EndpointSlice:
+For selector-backed Services, inspect EndpointSlices:
 
 ~~~bash
 kubectl -n orders get endpointslices \
   -l kubernetes.io/service-name=checkout-api -o yaml
-kubectl -n orders get pod <TEN_POD> \
+kubectl -n orders get pod <POD_NAME> \
   -o jsonpath='{.metadata.deletionTimestamp}{"\n"}'
 ~~~
 
-Xem `endpoints[].conditions.ready`, `serving` và `terminating` nếu được công bố. Phiên bản Kubernetes và loại EndpointSlice có thể làm cách diễn giải/khả dụng của trường khác nhau; kiểm tra giá trị thực của cluster.
+Check `endpoints[].conditions.ready`, `serving`, and `terminating` if exposed. Field availability and semantics vary by Kubernetes version and EndpointSlice type; verify on your actual cluster.
 
-### 3.2. Grace period bắt đầu khi nào?
+### 3.2. When Does the Grace Period Start?
 
-`terminationGracePeriodSeconds` đặt ngân sách thời gian Pod được phép hoàn tất chấm dứt, mặc định thường là **30 giây** nếu không thay đổi. Khi kubelet bắt đầu trình tự chấm dứt sau khi nhận thông tin Pod termination, đồng hồ grace được tính; **thời gian chạy preStop được tính vào cùng ngân sách**, chứ không phải thời gian cộng thêm miễn phí.
+`terminationGracePeriodSeconds` defines the Pod's total shutdown budget, defaulting to **30 seconds** if unset. Once kubelet begins terminating the Pod, the grace clock starts; **`preStop` execution time counts inside that same budget**, not as extra bonus time.
 
-Trình tự khái quát:
+Overview sequence:
 
 ~~~text
-Pod termination được bắt đầu
+Pod termination begins
     |
-    +-- Countdown grace bắt đầu
+    +-- Grace countdown starts
     |
-    +-- preStop hook chạy, nếu cấu hình
+    +-- preStop hook runs, if configured
     |
-    +-- kubelet gửi SIGTERM tới PID 1 của container
+    +-- kubelet sends SIGTERM to container PID 1
     |
-    +-- Java/Spring bắt đầu graceful shutdown
+    +-- Java/Spring begins graceful shutdown
     |
-    +-- process thoát trước deadline?
-          | Có   → container kết thúc bình thường
-          | Không → SIGKILL / force termination
+    +-- process exits before deadline?
+          | Yes  -> container terminates cleanly
+          | No   -> SIGKILL / forced termination
 ~~~
 
-Nếu preStop còn chạy đúng lúc grace hết, kubelet có thể xin thêm một khoảng gia hạn nhỏ theo cơ chế triển khai, nhưng **không được thiết kế dựa vào khoảng gia hạn đó**. Hãy dành buffer trong thời gian cấu hình.
+If `preStop` is still running when grace expires, kubelet may grant a tiny runtime-specific extension, yet **never design around that extension**. Leave a clear buffer in your configured grace period.
 
-### 3.3. preStop không phải SIGTERM
+### 3.3. `preStop` Is Not SIGTERM
 
-`preStop` là lifecycle hook được kubelet thực thi **trước khi gửi TERM** trong trình tự chấm dứt bình thường. Nó có thể là lệnh chạy trong container hoặc HTTP request tới container theo cấu hình.
+`preStop` is a lifecycle hook executed by kubelet **before sending SIGTERM** during normal termination. It can run a command inside the container or send an HTTP request to the container per spec.
 
-Ví dụ một khoảng trễ ngắn:
+Example short delay:
 
 ~~~yaml
 lifecycle:
@@ -143,32 +143,32 @@ lifecycle:
       command: ["/bin/sh", "-c", "sleep 8"]
 ~~~
 
-Đây là một kỹ thuật để dành thời gian cho thay đổi routing lan truyền, **không phải cấu hình cần dùng mặc định cho mọi dịch vụ**:
+This technique buys time for routing updates to propagate, though it is **not mandatory for every service**:
 
-- Hook chạy khi grace countdown đã bắt đầu.
-- Trong thời gian `sleep`, ứng dụng **chưa nhận SIGTERM** từ kubelet theo thứ tự thông thường và vẫn có thể nhận request; phải kiểm tra tương tác với proxy.
-- Image phải có shell và lệnh `sleep`; distroless image thường không có `/bin/sh`.
-- Nếu hook bị kẹt, nó tiêu hết thời gian dành cho Java shutdown.
-- Hook không bảo đảm chạy trong node crash, SIGKILL hoặc xóa cưỡng bức.
-- Hook không thay thế việc server chủ động ngừng nhận request mới sau SIGTERM.
+- The hook runs while the grace countdown is already ticking.
+- During `sleep`, the app **has not yet received SIGTERM** from kubelet under normal flow and can still accept requests; verify proxy behavior.
+- The image must include a shell and `sleep`; distroless images typically lack `/bin/sh`.
+- If the hook hangs, it burns the time needed for Java shutdown.
+- Hooks are not guaranteed to run on node crashes, SIGKILL, or forced deletion.
+- Hooks do not replace the server refusing new requests after receiving SIGTERM.
 
-Nếu dùng preStop để gọi endpoint chuyển ứng dụng sang chế độ draining, endpoint đó phải được thiết kế idempotent, có kiểm soát truy cập và không vô tình cho người dùng ngoài cluster kích hoạt shutdown. Kiểu `httpGet` dùng GET theo định nghĩa hook, do đó cân nhắc semantics và bề mặt tấn công trước khi triển khai endpoint đặc quyền.
+If `preStop` calls an endpoint to put the app into draining mode, make that endpoint idempotent, access-controlled, and unreachable from outside callers so nobody externally triggers shutdown. `httpGet` hooks issue GET requests by definition, so weigh HTTP semantics and attack surface carefully before exposing privileged endpoints.
 
-## 4. SIGTERM, SIGKILL và PID 1 trong container Java
+## 4. SIGTERM, SIGKILL, and PID 1 in Java Containers
 
-### 4.1. SIGTERM cho JVM biết đã đến lúc dừng
+### 4.1. SIGTERM Tells the JVM It Is Time to Stop
 
-Trên Linux, `SIGTERM` là tín hiệu yêu cầu tiến trình kết thúc. JVM thông thường sẽ kích hoạt trình tự shutdown khi nhận SIGTERM, bao gồm các shutdown hook được đăng ký và cơ chế lifecycle của framework.
+On Linux, `SIGTERM` requests clean process termination. The JVM normally runs registered shutdown hooks and framework lifecycle shutdown upon receiving SIGTERM.
 
-`SIGKILL` thì khác: kernel cưỡng bức kết thúc process, JVM không thể xử lý bằng shutdown hook. Nếu ứng dụng không thoát trước grace deadline, kubelet/container runtime có thể phải dùng SIGKILL.
+`SIGKILL` is different: the kernel kills the process immediately, bypassing JVM shutdown hooks. If the app fails to exit before the grace deadline, kubelet/container runtime sends SIGKILL.
 
-Đừng coi `SIGTERM` là lệnh bảo đảm hoàn tất request; JVM chỉ có thể làm những gì code và framework đã hỗ trợ, trong ngân sách thời gian còn lại.
+Do not treat `SIGTERM` as a guarantee that requests finish; the JVM can only execute whatever shutdown logic the code and framework support within the remaining grace budget.
 
-### 4.2. Tại sao PID 1 quan trọng?
+### 4.2. Why Does PID 1 Matter?
 
-Một image có thể chạy theo nhiều cách.
+Container entrypoints can be defined in multiple ways.
 
-**Khuyến nghị: exec-form ENTRYPOINT để Java là process chính**
+**Recommended: exec-form ENTRYPOINT so Java is the main process**
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -178,9 +178,9 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Trong mô hình này, JVM thường là PID 1 trong PID namespace của container và nhận tín hiệu từ runtime trực tiếp.
+Here, the JVM usually runs as PID 1 in the container's PID namespace and receives runtime signals directly.
 
-**Cẩn trọng với shell-form ENTRYPOINT:**
+**Be cautious with shell-form ENTRYPOINT:**
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -188,7 +188,7 @@ COPY target/checkout-api.jar /app/app.jar
 ENTRYPOINT java -jar /app/app.jar
 ~~~
 
-Shell-form có thể tạo shell trung gian; nếu shell PID 1 không forward TERM đúng, Java không nhận SIGTERM như mong đợi. Với script khởi động, nên thực thi:
+Shell form spawns an intermediate shell; if that PID 1 shell fails to forward SIGTERM, Java never receives the shutdown signal as expected. When using a startup script, run:
 
 ~~~sh
 #!/bin/sh
@@ -196,35 +196,35 @@ set -eu
 exec java -jar /app/app.jar
 ~~~
 
-`exec` thay shell bằng Java, giúp tín hiệu được chuyển tới JVM trực tiếp. Nếu image cần quản lý nhiều process, cần thiết kế signal forwarding và reaping thích hợp, chẳng hạn init process hỗ trợ; không chạy nhiều daemon tự phát trong một container rồi giả định chúng tự xử lý SIGTERM.
+`exec` replaces the shell process with Java so signals reach the JVM directly. If a container must manage multiple processes, use proper signal forwarding and zombie reaping (such as a minimal init process); never launch ad-hoc background daemons expecting them to receive SIGTERM automatically.
 
-### 4.3. Java shutdown hooks
+### 4.3. Java Shutdown Hooks
 
-Có thể dùng shutdown hook cho tác vụ nhẹ như ghi log, báo ngừng xử lý, đóng tài nguyên do ứng dụng tự quản:
+Shutdown hooks suit lightweight actions such as logging, flagging shutdown, or closing app-owned resources:
 
 ~~~java
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
     System.out.println("SIGTERM/shutdown: cleanup requested");
-    // Thông báo dừng nhận việc, đóng resource sở hữu riêng.
-    // Tránh chờ vô hạn hoặc gọi network không có timeout.
+    // Signal stop intake, close self-owned resources.
+    // Avoid unbounded waits or network calls without timeouts.
 }, "application-shutdown-hook"));
 ~~~
 
-Lưu ý:
+Keep in mind:
 
-- Hook chạy khi JVM shutdown theo các con đường thích hợp, không phải chỉ duy nhất SIGTERM.
-- Không chạy khi `SIGKILL`, mất điện, container bị OOMKilled hoặc runtime chết đột ngột.
-- Thứ tự chạy của nhiều shutdown hook không được dùng làm cơ chế điều phối nghiệp vụ; thiết kế phụ thuộc thứ tự phải có lifecycle riêng.
-- Hook có thể bị cắt giữa chừng khi kubelet hết grace period.
-- Framework Spring Boot đã quản lý lifecycle; đừng tự gắn nhiều hook cạnh tranh đóng cùng connection pool.
+- Hooks run on normal JVM shutdown paths, not exclusively SIGTERM.
+- Hooks do not run on `SIGKILL`, power loss, container `OOMKilled`, or sudden runtime crashes.
+- Execution order across multiple shutdown hooks must not be relied upon for business orchestration; ordered dependencies belong in managed lifecycles.
+- Hooks can be cut off mid-execution if kubelet's grace period expires.
+- Spring Boot already manages lifecycle shutdown; avoid adding competing hooks that close the same connection pools prematurely.
 
-**Thực hành tốt:** dùng lifecycle chuẩn của framework cho HTTP server, executor và bean resources. Chỉ thêm hook riêng khi thật sự có tài nguyên ngoài cơ chế đó và phải kiểm soát thời gian thực thi.
+**Best practice:** rely on standard framework lifecycle management for HTTP servers, executors, and bean resources. Add custom hooks only for resources outside framework control, and bound their execution time.
 
-## 5. Spring Boot graceful shutdown
+## 5. Spring Boot Graceful Shutdown
 
-### 5.1. Cấu hình ứng dụng web
+### 5.1. Web Application Configuration
 
-Với Spring Boot phiên bản hỗ trợ graceful shutdown và embedded web server phù hợp, thiết lập:
+For Spring Boot versions supporting graceful shutdown with a compatible embedded web server:
 
 ~~~yaml
 server:
@@ -246,48 +246,48 @@ management:
         include: health,info
 ~~~
 
-Các điểm chính:
+Key points:
 
-- `server.shutdown: graceful` yêu cầu web server cố gắng không nhận request mới trong khi hoàn tất request đang xử lý theo khả năng của server.
-- `spring.lifecycle.timeout-per-shutdown-phase` đặt thời gian tối đa **cho mỗi pha shutdown lifecycle**; nó không đồng nghĩa thời gian chấm dứt toàn bộ tiến trình chắc chắn là đúng 40 giây.
-- `management.endpoint.health.probes.enabled` giúp dùng các probe chuyên cho Kubernetes khi Actuator được cấu hình và có mặt trong ứng dụng.
-- Spring Boot embedded Tomcat, Jetty, Reactor Netty hoặc Undertow có hành vi cụ thể khác nhau khi graceful shutdown; cần kiểm tra server đang dùng và thử trên phiên bản thực tế.
-- Nếu management endpoint chạy trên cổng riêng, probe thành công trên management port **không nhất thiết chứng minh application port còn phục vụ**. Khi có thể, đặt probe qua cùng đường listener với traffic thực.
+- `server.shutdown: graceful` instructs the web server to stop accepting new requests while allowing active ones to finish per server capability.
+- `spring.lifecycle.timeout-per-shutdown-phase` bounds **each shutdown lifecycle phase**; it does not mean total process shutdown is guaranteed to stay within 40 seconds.
+- `management.endpoint.health.probes.enabled` enables Kubernetes probe endpoints when Actuator is present and configured.
+- Embedded Tomcat, Jetty, Reactor Netty, and Undertow differ in exact graceful shutdown behavior; verify your server implementation on your target version.
+- If management endpoints run on a separate port, passing probes on the management port **does not prove the main application port is still serving**. When feasible, probe the same listener handling real traffic.
 
-Đây là cấu hình minh họa cho ứng dụng web Spring Boot có dependency Spring Web hoặc WebFlux và Spring Boot Actuator tương ứng. Nó không tự áp dụng cho ứng dụng Java thuần, Quarkus, Micronaut hoặc một Netty server tự viết.
+This configuration applies to Spring Boot web apps using Spring Web or WebFlux with Spring Boot Actuator. It does not automatically apply to plain Java, Quarkus, Micronaut, or custom Netty servers.
 
-### 5.2. Readiness và liveness không cùng mục đích
+### 5.2. Readiness and Liveness Have Distinct Goals
 
-- **Readiness probe:** Pod có đang sẵn sàng nhận request mới không? Khi fail, Pod thường bị loại khỏi endpoint Ready của Service.
-- **Liveness probe:** process có còn có thể phục hồi bằng restart không? Liveness quá nhạy có thể gây restart dưới tải.
-- **Startup probe:** ứng dụng đã khởi động xong chưa? Giúp bảo vệ ứng dụng khởi động chậm khỏi bị liveness giết quá sớm.
+- **Readiness probe:** Can this Pod accept new requests? When it fails, the Pod is typically removed from the Service's ready endpoints.
+- **Liveness probe:** Can the process still recover only via restart? Overly sensitive liveness checks can trigger restarts under load.
+- **Startup probe:** Has the app finished initializing? Protects slow-booting apps from premature liveness kills.
 
-Đối với Spring Boot Actuator, endpoint thường dùng:
+Common Spring Boot Actuator probe endpoints:
 
 ~~~text
 /actuator/health/liveness
 /actuator/health/readiness
 ~~~
 
-Readiness cần phản ánh khả năng phục vụ yêu cầu của ứng dụng, tránh đánh dấu Ready khi vẫn khởi tạo connection pool hoặc nạp cache bắt buộc. Đồng thời không nên đưa mọi dependency tạm thời vào liveness: database bị nghẽn có thể cần giảm traffic/chuyển sang degraded mode thay vì restart mọi JVM.
+Readiness should reflect true serving readiness rather than turning Ready while pools initialize or essential caches load. Meanwhile, avoid putting transient external dependencies into liveness: a brief database slowdown should trigger traffic reduction or degraded mode, not fleet-wide JVM restarts.
 
-Spring Boot có mô hình `ApplicationAvailability` với các trạng thái như `ReadinessState.ACCEPTING_TRAFFIC` và `ReadinessState.REFUSING_TRAFFIC`. Hành vi readiness trong startup/shutdown phụ thuộc framework version và application lifecycle. **Đừng giả định readiness đổi ngay và endpoint removal được áp dụng đồng thời** khi TERM đến.
+Spring Boot exposes `ApplicationAvailability` with states such as `ReadinessState.ACCEPTING_TRAFFIC` and `ReadinessState.REFUSING_TRAFFIC`. Exact startup/shutdown readiness transitions depend on framework version and application lifecycle. **Never assume readiness flips and endpoint removal takes effect atomically** when SIGTERM arrives.
 
-### 5.3. Graceful shutdown thực sự làm gì với request?
+### 5.3. What Graceful Shutdown Actually Does to Requests
 
-Với embedded server hỗ trợ:
+With a supported embedded server:
 
-1. Khi Spring context bắt đầu đóng, web server vào cơ chế graceful stop.
-2. Server cố từ chối/ngừng tiếp nhận request mới theo hành vi triển khai.
-3. Những request đã được chấp nhận được phép hoàn thành trong giới hạn.
-4. Khi đạt trạng thái dừng hoặc hết timeout lifecycle, framework tiếp tục đóng các thành phần khác.
-5. JVM kết thúc khi không còn công việc giữ process sống và các cơ chế shutdown hoàn tất.
+1. When the Spring context begins closing, the web server enters graceful stop.
+2. The server refuses/stops accepting new requests per its implementation.
+3. Requests already accepted are allowed to finish within the phase timeout.
+4. Once drained or upon phase timeout, the framework closes remaining lifecycle beans.
+5. The JVM exits once no non-daemon work keeps it alive and shutdown hooks finish.
 
-**Điểm cần phân biệt:** Spring Boot có thể dừng nhận request mới, nhưng gateway/service mesh/client keep-alive vẫn có thể còn connection tới Pod. Vì vậy cần phối hợp endpoint draining, connection retry và giới hạn thời gian in-flight.
+**Key distinction:** Spring Boot stops accepting new requests, yet gateways, service meshes, or HTTP keep-alive clients may still hold open sockets to the Pod. Combine endpoint draining, safe client retries, and bounded in-flight execution.
 
-### 5.4. Dùng @PreDestroy đúng cách
+### 5.4. Using `@PreDestroy` Properly
 
-Ví dụ Spring bean ghi nhận một resource riêng cần đóng:
+Example Spring bean closing an owned external client:
 
 ~~~java
 import jakarta.annotation.PreDestroy;
@@ -303,27 +303,27 @@ public class ResourceCleanup {
 
     @PreDestroy
     public void close() {
-        client.close();  // Có timeout bên trong implementation
+        client.close();  // Bounded timeout inside implementation
     }
 }
 ~~~
 
-`ExternalClient` là interface/đối tượng minh họa của ứng dụng; cần thay bằng client thực. Không đặt `Thread.sleep(60000)` trong `@PreDestroy` để “chờ request” nếu framework đã có graceful server lifecycle. Cần biết bean nào sở hữu client và thứ tự đóng, đặc biệt khi request còn dùng resource đó.
+`ExternalClient` is an illustrative interface/class; substitute your real client. Never call `Thread.sleep(60000)` inside `@PreDestroy` to "wait for requests" when the framework already manages graceful server shutdown. Understand bean ownership and close order, especially while active requests might still use that resource.
 
-Nếu client.close() có thể đợi vô hạn khi network lỗi, cần đặt timeout và phương án cắt ngắn. Kubelet không quan tâm bean nào chưa cleanup khi deadline hết; Pod sẽ bị dừng cưỡng bức.
+If `client.close()` could hang indefinitely during network failures, enforce a timeout and forced-close fallback. Kubelet will not wait for hung bean cleanup once the grace deadline expires.
 
-## 6. Khác biệt giữa request mới và công việc đang xử lý
+## 6. Separating New Requests from In-Flight Work
 
-Phải thiết kế hai hành động riêng:
+Design two distinct behaviors:
 
-- **Ngừng nhận việc mới (stop admission):** server/router không tiếp nhận request hoặc message mới vào Pod đang kết thúc.
-- **Hoàn tất việc cũ (drain in-flight):** request/transaction đã bắt đầu có một khoảng thời gian hợp lý để kết thúc, trả kết quả, commit trạng thái hoặc bàn giao một cách an toàn.
+- **Stop admission:** servers/routers stop accepting new requests or messages into a terminating Pod.
+- **Drain in-flight:** already-started requests/transactions get a bounded window to complete, respond, commit state, or hand off cleanly.
 
-### 6.1. HTTP request đồng bộ
+### 6.1. Synchronous HTTP Requests
 
-Một request ngắn có thể xử lý xong vài chục mili giây, nhưng một request upload hoặc gọi dependency chậm có thể kéo dài hàng chục giây.
+Short requests finish in tens of milliseconds, while uploads or slow downstream calls can take tens of seconds.
 
-Ví dụ endpoint thử nghiệm:
+Illustrative test endpoint:
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -338,86 +338,86 @@ public class SlowEndpoint {
         @RequestParam(defaultValue = "1500") long ms
     ) throws InterruptedException {
         long boundedMs = Math.max(0, Math.min(ms, 20000));
-        Thread.sleep(boundedMs); // Chỉ mô phỏng in-flight request
+        Thread.sleep(boundedMs); // Simulates in-flight request only
         return ResponseEntity.ok("finished after " + boundedMs + "ms");
     }
 }
 ~~~
 
-Đoạn trên chỉ dành cho lab Spring MVC; **không dùng blocking sleep trong request handler production** nếu không có lý do cụ thể, và tránh đặc biệt trong reactive/event-loop server.
+This snippet is strictly for Spring MVC labs; **do not use blocking sleeps inside production handlers** without clear reason, and never inside reactive/event-loop servers.
 
-Khi request được chấp nhận trước lúc server bắt đầu shutdown, ta mong nó hoàn tất nếu ngân sách cho phép. Tuy nhiên không được hứa rằng mọi request sẽ kết thúc thành công: socket có thể lỗi, client có thể tự timeout hoặc backend có thể chết.
+Requests accepted before server shutdown starts should finish if budget permits. Still, never promise 100% completion: sockets drop, clients time out, or backends crash.
 
-### 6.2. HTTP keep-alive và HTTP/2
+### 6.2. HTTP Keep-Alive and HTTP/2
 
-Kết nối TCP có thể phục vụ nhiều HTTP requests theo keep-alive. HTTP/2 còn có nhiều streams trên cùng một connection. Một request đã hoàn thành không có nghĩa connection đã đóng; client/proxy có thể muốn gửi request tiếp trên connection cũ.
+A TCP connection can serve many HTTP requests over keep-alive. HTTP/2 multiplexes multiple streams over one connection. Completing one request does not close the socket; clients or proxies may send follow-up requests on the same connection.
 
-Các biện pháp:
+Mitigations:
 
-- Server/graceful protocol handler cần ngừng nhận request/stream mới.
-- Gateway/ingress/service mesh phải loại backend khỏi routing và có chính sách drain.
-- Client cần retry an toàn khi nhận lỗi kết nối bị đóng, không retry vô hạn.
-- Keep-alive/max connection age và idle timeout cần phù hợp với rollout.
-- Với HTTP/2, cần cơ chế ngừng stream mới/GOAWAY ở mức protocol nếu thư viện/server hỗ trợ.
+- Graceful server protocol handlers should stop accepting new requests/streams.
+- Gateways/ingresses/service meshes must remove terminating backends and drain pools.
+- Clients should perform safe retries on closed-connection errors without retrying endlessly.
+- Tune keep-alive/max connection age and idle timeouts to align with rollouts.
+- For HTTP/2, ensure protocol-level `GOAWAY` / new-stream refusal is supported by your server/library.
 
-**Readiness False không tự ngắt mọi kết nối đang tồn tại.** Network dataplane thường xử lý endpoint mới khác với kết nối đã được thiết lập qua connection tracking hoặc pool phía client.
+**Readiness False does not sever existing connections.** Network dataplanes often treat established connections (via conntrack or client pools) differently from new endpoint selection.
 
-### 6.3. WebSocket và Server-Sent Events (SSE)
+### 6.3. WebSockets and Server-Sent Events (SSE)
 
-WebSocket/SSE có thể sống hàng phút hoặc hàng giờ, lâu hơn nhiều so với grace period. Không hợp lý đặt `terminationGracePeriodSeconds` thành vài giờ để chờ hết mọi connection.
+WebSockets and SSE streams can stay open for minutes or hours—far longer than a Pod grace period. Setting `terminationGracePeriodSeconds` to hours to wait them out is impractical.
 
-Thiết kế phù hợp:
+Proper design:
 
-1. Khi drain, ngừng tạo session/stream mới.
-2. Chủ động thông báo client sắp ngắt kết nối (WebSocket close handshake với mã phù hợp như `1001 Going Away` khi có thể; SSE có thể gửi event thông báo).
-3. Ghi checkpoint hoặc lưu session state cần thiết ở storage chung.
-4. Client tự reconnect sang Pod khác, dùng resume token/last-event-id nếu protocol hỗ trợ.
-5. Đặt giới hạn tối đa cho thời gian đóng connection; không giữ JVM sống vô hạn.
+1. When draining, stop accepting new sessions/streams.
+2. Proactively notify clients of impending disconnect (e.g., WebSocket close frame `1001 Going Away` when possible; SSE shutdown event).
+3. Checkpoint or persist required session state in shared storage.
+4. Clients reconnect automatically to another Pod using a resume token or `Last-Event-ID` where supported.
+5. Cap connection-close wait times rather than keeping the JVM alive indefinitely.
 
-Một hệ thống stateful giữ session trong bộ nhớ Pod mà không có cơ chế chuyển tiếp/khôi phục sẽ khó đạt zero interruption chỉ bằng cách tăng grace period.
+Stateful designs storing session state solely in Pod RAM without handoff/recovery cannot achieve seamless failover simply by extending grace periods.
 
 ### 6.4. gRPC
 
-Với gRPC Java server, cơ chế graceful stop thường là:
+For a gRPC Java server, graceful shutdown typically follows:
 
 ~~~java
 import io.grpc.Server;
 import java.util.concurrent.TimeUnit;
 
 public void stopGrpcServer(Server server) throws InterruptedException {
-    server.shutdown(); // Ngừng nhận RPC mới theo graceful semantics
+    server.shutdown(); // Stops accepting new RPCs gracefully
     if (!server.awaitTermination(25, TimeUnit.SECONDS)) {
-        server.shutdownNow(); // Cắt các RPC còn lại sau deadline
+        server.shutdownNow(); // Terminates remaining RPCs after deadline
         server.awaitTermination(5, TimeUnit.SECONDS);
     }
 }
 ~~~
 
-Đây là đoạn minh họa cho **gRPC Java server** đã được tạo ở nơi khác. Không gọi phương thức này từ một lifecycle hook mà không cân đối với shutdown của framework và Kubernetes. Phải kiểm tra deadline/cancellation của RPC, streaming kéo dài, GOAWAY/protocol behavior và client retry.
+This illustrates an externally managed **gRPC Java server**. Do not wire this into a lifecycle hook without coordinating with framework and Kubernetes shutdown budgets. Account for RPC deadlines/cancellations, long-lived streams, `GOAWAY` behavior, and client retries.
 
-Đối với gRPC streams dài, không thể giả định tất cả hoàn tất trong vài chục giây; thiết kế stream reconnect và xử lý lặp lại dữ liệu cần thiết.
+For long-lived gRPC streams, do not assume every stream finishes in tens of seconds; design stream reconnection and idempotent resumption.
 
-## 7. Công việc bất đồng bộ, background jobs và message consumers
+## 7. Async Work, Background Jobs, and Message Consumers
 
-### 7.1. HTTP 202 không đồng nghĩa job đã hoàn thành
+### 7.1. HTTP 202 Does Not Mean the Job Finished
 
-Ví dụ `POST /export` trả HTTP 202 ngay, rồi chạy job trong một `ExecutorService` local. Khi Pod nhận TERM:
+Suppose `POST /export` immediately returns HTTP 202 and submits work to a local `ExecutorService`. When the Pod gets SIGTERM:
 
-- HTTP request đã kết thúc, nên graceful web-server shutdown không nhất thiết biết job vẫn chạy.
-- Nếu executor bị tắt đột ngột, job dở dang mất mà client vẫn tưởng đã được nhận.
-- Nếu job chỉ nằm trong bộ nhớ, Pod chết bất ngờ là mất công việc.
+- The HTTP request already returned, so web-server graceful shutdown may not wait for the background job.
+- If the executor is killed abruptly, in-progress jobs vanish even though the client received 202.
+- If job state lived only in RAM, an unexpected Pod crash loses the work.
 
-Thiết kế an toàn hơn:
+Safer design:
 
-- Ghi job request vào hàng đợi hoặc database **trước khi** trả 202 nếu cần độ bền.
-- Worker xử lý từ queue, có idempotent job ID và timeout.
-- Khi shutdown, dừng lấy job mới và hoàn tất/rollback job đang xử lý trong ngân sách.
-- Job chưa hoàn tất phải có khả năng được giao lại cho Pod khác.
-- Không lưu trạng thái duy nhất của job vào `emptyDir` nếu mất sẽ gây mất dữ liệu nghiệp vụ.
+- Persist job requests to a durable queue or database **before** returning 202 when durability is required.
+- Have workers pull from the queue with idempotent job IDs and timeouts.
+- On shutdown, stop taking new jobs and finish or roll back active jobs within budget.
+- Ensure incomplete jobs can be picked up by another Pod.
+- Never store sole job state in `emptyDir` if losing it causes business data loss.
 
-### 7.2. ExecutorService shutdown
+### 7.2. `ExecutorService` Shutdown
 
-Ý tưởng cho một executor do ứng dụng sở hữu:
+Pattern for an app-owned executor:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -428,35 +428,35 @@ public final class WorkerDrain {
         ExecutorService executor,
         long timeoutSeconds
     ) throws InterruptedException {
-        executor.shutdown(); // Không nhận tác vụ mới
+        executor.shutdown(); // Stops accepting new tasks
         if (executor.awaitTermination(timeoutSeconds, TimeUnit.SECONDS)) {
             return true;
         }
-        executor.shutdownNow(); // Yêu cầu interrupt tác vụ còn chạy
+        executor.shutdownNow(); // Attempts to interrupt active tasks
         return false;
     }
 }
 ~~~
 
-Cần hiểu:
+Understand that:
 
-- `shutdown()` không tự hủy task đang chạy, nhưng cũng không tự bảo đảm task sẽ hoàn thành trước deadline.
-- `shutdownNow()` cố interrupt; code không hỗ trợ interrupt có thể vẫn chưa dừng.
-- `awaitTermination` là thao tác blocking và thời gian của nó phải nằm trong grace budget.
-- Tác vụ dài cần checkpoint/lease/idempotency để có thể chạy lại sau crash.
-- Với Spring, nên quản lý executor qua bean/lifecycle và tránh đóng lại executor đã được framework quản lý.
+- `shutdown()` neither cancels running tasks nor guarantees they finish before the deadline.
+- `shutdownNow()` sends interrupts; code that ignores interruption may still keep running.
+- `awaitTermination` blocks, so its timeout must fit inside the grace budget.
+- Long-running tasks need checkpoints, leases, or idempotency to resume after crashes.
+- In Spring, let framework beans/lifecycles manage executors instead of manually shutting down framework-owned pools twice.
 
-Một `ExecutorService` được tạo thủ công mà không được đóng có thể giữ non-daemon threads sống, khiến process chưa thoát sau khi server dừng. Đây là nguồn gốc phổ biến của Pod bị SIGKILL khi hết grace.
+An unmanaged `ExecutorService` left open keeps non-daemon threads alive, preventing the JVM from exiting after the web server stops—a frequent cause of Pods hitting SIGKILL at the end of the grace period.
 
-### 7.3. Kafka consumer và offset commit
+### 7.3. Kafka Consumers and Offset Commits
 
-Với Kafka consumer Java, việc shutdown đúng khác với chỉ đợi web requests:
+Clean Kafka consumer shutdown differs from HTTP draining:
 
-1. Đánh dấu consumer không nhận batch mới.
-2. Ngắt vòng `poll` bằng cơ chế phù hợp, ví dụ `KafkaConsumer.wakeup()` từ thread khác.
-3. Hoàn tất hoặc ghi nhận trạng thái của records đang xử lý.
-4. Commit offset/ack sau khi công việc được xử lý thành công theo semantics đã chọn.
-5. Đóng consumer an toàn, phối hợp consumer group rebalance.
+1. Mark the consumer to stop fetching new batches.
+2. Break out of the `poll` loop safely, e.g., via `KafkaConsumer.wakeup()` from another thread.
+3. Finish or record state for records currently being processed.
+4. Commit offsets/acks after processing succeeds per chosen delivery semantics.
+5. Close the consumer cleanly so consumer group rebalancing proceeds smoothly.
 
 Pseudocode:
 
@@ -478,45 +478,45 @@ poll_loop:
         consumer.close(bounded_timeout)
 ~~~
 
-**Không hứa exactly-once chỉ từ graceful shutdown.** Ví dụ record đã ghi database xong nhưng chưa commit offset, sau restart có thể được giao lại. Cần idempotency/deduplication hoặc transaction semantics phù hợp với Kafka và hệ thống dữ liệu bên ngoài.
+**Never promise exactly-once purely from graceful shutdown.** If a record commits to the DB before offset commit completes, a restart can redeliver it. Build idempotency, deduplication, or transactional semantics matched to Kafka and your datastore.
 
-### 7.4. JMS, RabbitMQ, scheduled jobs và leader election
+### 7.4. JMS, RabbitMQ, Scheduled Jobs, and Leader Election
 
-Các hệ thống khác có quy tắc riêng:
+Different workloads follow different shutdown rules:
 
-| Kiểu công việc | Khi bắt đầu shutdown | Điều cần bảo vệ |
+| Workload type | On shutdown start | What to protect |
 |---|---|---|
-| RabbitMQ manual acknowledgment | Dừng nhận delivery mới, xử lý hoặc requeue | Chỉ ACK sau khi side effect thành công; duplicate-safe |
-| JMS listener | Stop listener container, hoàn tất transaction | Session/transaction rollback và redelivery |
-| Scheduled task chạy trong Pod | Dừng lịch mới, kiểm tra job đang chạy | Chống thực thi trùng nhiều replica |
-| CronJob Kubernetes | Pod/Job có vòng đời riêng, cần completion/termination policy | Job idempotency, checkpoint và deadline |
-| Leader-elected worker | Ngừng giữ lease, không xử lý công việc mới | Bàn giao leader, fencing nếu stateful |
-| File-processing worker | Flush output/rename atomically khi có thể | Không để file dở thành output hợp lệ |
-| Telemetry exporter | Flush batch và đóng exporter có timeout | Không trì hoãn shutdown quá mức vì monitoring |
+| RabbitMQ manual ack | Stop accepting new deliveries, finish or requeue | ACK only after side effects succeed; keep duplicate-safe |
+| JMS listener | Stop listener container, complete active transactions | Session/transaction rollback and redelivery |
+| In-Pod scheduled tasks | Stop new triggers, check running job | Prevent duplicate execution across replicas |
+| Kubernetes CronJob | Pod/Job has its own lifecycle, completion/termination policy | Job idempotency, checkpoints, deadlines |
+| Leader-elected worker | Release/stop renewing lease, stop new work | Clean leader handoff, fencing if stateful |
+| File-processing worker | Flush output and rename atomically when possible | Prevent partial files from appearing as valid output |
+| Telemetry exporter | Flush batches and close exporter with timeout | Do not stall shutdown indefinitely for monitoring |
 
-Khi tiến trình nhận TERM, “đóng mọi connection ngay” có thể làm mất ACK, transaction hoặc trace. Cần định nghĩa thứ tự: **stop admission → finish/mark work → flush/commit → close resources → exit**.
+On SIGTERM, "closing all connections immediately" drops ACKs, transactions, and traces. Follow a clear sequence: **stop admission -> finish/mark work -> flush/commit -> close resources -> exit**.
 
-## 8. Tính toán ngân sách thời gian shutdown
+## 8. Calculating the Shutdown Time Budget
 
-### 8.1. Một nguyên tắc bảo thủ
+### 8.1. A Conservative Budgeting Rule
 
-Gọi:
+Let:
 
 - `G`: `terminationGracePeriodSeconds`.
-- `P`: thời gian preStop dự kiến.
-- `D`: ngân sách chờ request/job đang chạy và graceful server shutdown.
-- `C`: thời gian cleanup/flush/close cần thiết ngoài `D`.
-- `M`: biên dự phòng cho scheduling delay, latency, GC pauses hoặc biến động thực thi.
+- `P`: expected `preStop` duration.
+- `D`: budget for draining active requests/jobs and graceful server shutdown.
+- `C`: cleanup/flush/close time needed beyond `D`.
+- `M`: margin for scheduling delays, latency spikes, GC pauses, or variance.
 
-Một bất đẳng thức thiết kế đơn giản:
+A simple design inequality:
 
 ~~~text
 G >= P + D + C + M
 ~~~
 
-Đây là cách lập **ngân sách bảo thủ**, không phải bảo đảm thời gian tuyệt đối. Một số giai đoạn có thể trùng nhau; trong Spring, `timeout-per-shutdown-phase` có thể áp dụng cho nhiều pha khác nhau. Nếu có nhiều SmartLifecycle phases, tổng shutdown vượt timeout của một pha. Cần đo thời gian thực thay vì chỉ dùng công thức.
+This is a **conservative budget**, not a hard real-time guarantee. Phases may overlap; in Spring, `timeout-per-shutdown-phase` applies per phase, so multiple `SmartLifecycle` phases can exceed a single phase's timeout. Measure real elapsed timings instead of relying solely on formulas.
 
-Ví dụ lựa chọn:
+Example allocation:
 
 ~~~text
 preStop / routing buffer:          8 s
@@ -527,40 +527,40 @@ margin:                           14 s
 terminationGracePeriodSeconds:    70 s
 ~~~
 
-Không sao chép các con số trên cho mọi ứng dụng. Nếu p99 request là 2 giây và không có stream dài, có thể cần ít hơn. Nếu có export job 15 phút, nên thiết kế checkpoint/redelivery thay vì giữ Pod chờ suốt 15 phút.
+Do not copy these numbers blindly across every app. If p99 requests take 2 seconds with no long streams, a smaller budget suffices. For 15-minute export jobs, use checkpoints and redelivery rather than keeping Pods terminating for 15 minutes.
 
-### 8.2. Đối chiếu timeout giữa các tầng
+### 8.2. Aligning Timeouts Across Layers
 
-| Timeout/giới hạn | Mục đích | Quan hệ với shutdown |
+| Timeout / Limit | Purpose | Relationship to shutdown |
 |---|---|---|
-| `terminationGracePeriodSeconds` | Thời gian Pod được phép shutdown trước SIGKILL | Trần cuối cùng của quy trình bình thường |
-| `preStop` duration | Đệm routing/chuẩn bị drain | Nằm **bên trong** grace period |
-| `spring.lifecycle.timeout-per-shutdown-phase` | Ngân sách cho từng pha Spring lifecycle | Cần tính nhiều phase và cleanup |
-| Ingress/LB connection draining timeout | Cho phép kết nối đang hoạt động kết thúc khi backend rút | Cần phù hợp với server deadline |
-| Client request timeout/deadline | Thời gian client chấp nhận chờ kết quả | Nếu ngắn hơn request thực, client có thể retry dù server vẫn xử lý |
-| DB/socket timeout | Giới hạn các cuộc gọi dependency | Không để dependency treo vô hạn khi đang shutdown |
-| gRPC deadline | Giới hạn thời gian RPC | Phải hỗ trợ cancellation/retry hợp lệ |
-| Worker lease/visibility timeout | Khi job được phép chuyển cho worker khác | Cần tránh hai worker đồng thời ghi không an toàn |
-| Deployment `progressDeadlineSeconds` | Báo rollout không có tiến triển đủ lâu | Không trực tiếp thay grace period |
-| PDB | Kiểm soát một số voluntary evictions | Không điều chỉnh thời gian Java shutdown |
+| `terminationGracePeriodSeconds` | Max time Pod gets before SIGKILL | Final ceiling for normal termination |
+| `preStop` duration | Routing buffer / drain preparation | Counts **inside** grace period |
+| `spring.lifecycle.timeout-per-shutdown-phase` | Budget per Spring lifecycle phase | Account for multiple phases plus cleanup |
+| Ingress/LB connection draining timeout | Lets active connections finish during backend removal | Align with server drain deadline |
+| Client request timeout/deadline | Max time client waits for a response | If shorter than server work, client retries while server still runs |
+| DB/socket timeouts | Bounds downstream dependency calls | Prevents hung dependencies from blocking shutdown |
+| gRPC deadline | Bounds RPC duration | Must support cancellation and safe retries |
+| Worker lease/visibility timeout | When another worker can claim an unfinished job | Prevents two workers writing unsafely simultaneously |
+| Deployment `progressDeadlineSeconds` | Flags stalled rollouts | Does not directly alter Pod grace period |
+| PDB | Regulates voluntary evictions | Does not tune Java shutdown duration |
 
-### 8.3. Thời gian long tail phải được đo
+### 8.3. Measure the Long Tail
 
-Nếu 99% HTTP requests hoàn tất dưới 500 ms nhưng 1% mất 45 giây, cấu hình grace 20 giây có thể cắt đứt những request chậm hơn.
+If 99% of HTTP requests finish in 500 ms yet 1% take 45 seconds, a 20-second grace period clips the slower requests.
 
-Có thể chọn một trong các cách:
+Options include:
 
-1. Tăng grace period vừa đủ nếu workload và rollout cho phép.
-2. Thiết kế endpoint bất đồng bộ có durable queue, client polling trạng thái theo job ID.
-3. Tách background processing sang worker/Job độc lập.
-4. Dùng checkpoint/resume cho upload/stream/job.
-5. Giới hạn request deadline từ đầu để không có in-flight vô hạn.
+1. Increasing grace slightly if workload and rollout impact allow.
+2. Converting long requests to async endpoints backed by a durable queue and job-ID polling.
+3. Offloading background work to dedicated workers/Jobs.
+4. Adding checkpoints/resume for uploads, streams, and batch jobs.
+5. Enforcing request deadlines upfront so in-flight work cannot run unbounded.
 
-Không tăng grace quá lớn mà không xem tác động đến rollout, drain node, thời gian bảo trì và khả năng xử lý sự cố hạ tầng.
+Avoid inflating grace periods excessively without considering rollout speed, node drains, maintenance windows, and recovery times.
 
-## 9. Manifest Deployment mẫu cho Spring Boot
+## 9. Sample Deployment Manifest for Spring Boot
 
-Ví dụ dưới đây giả định bạn đã xây dựng image Java/Spring Boot có Actuator và cấu hình ở mục 5. **`registry.example.invalid` chỉ là placeholder**; phải thay bằng image thật đã được kiểm thử. Các giá trị tài nguyên và timeout dùng để minh họa quan hệ giữa các tầng.
+The example below assumes a Java/Spring Boot image built with Actuator and the settings from Section 5. **`registry.example.invalid` is only a placeholder**; replace it with a real tested image. Resource and timeout values illustrate how layers align.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -636,281 +636,281 @@ spec:
       targetPort: http
 ~~~
 
-### 9.1. Vì sao cấu hình như vậy?
+### 9.1. Why These Settings?
 
-- `replicas: 3` tạo sự dự phòng; không đủ nếu cả ba Pod ở cùng một node hoặc zone và node đó hỏng. Cần cân nhắc topology spread/anti-affinity.
-- `maxSurge: 1` cho phép tạo thêm một Pod trong rollout nếu cluster đủ capacity.
-- `maxUnavailable: 0` yêu cầu controller cố giữ mức available mong muốn theo strategy khi thay Pod.
-- `minReadySeconds: 5` chỉ tính Pod available khi đã Ready ổn định đủ thời gian.
-- `startupProbe` cho JVM thời gian warm-up, ngăn liveness can thiệp trước khi startup hoàn tất.
-- `readinessProbe` quyết định nhận traffic mới qua Service endpoint; endpoint phải thật sự đo khả năng phục vụ.
-- `livenessProbe` không nên kiểm tra dependency tạm thời khiến mọi replica bị restart đồng loạt.
-- `preStop sleep 8` tạo đệm trước TERM, nhưng đòi hỏi image có `/bin/sh` và `sleep`.
-- `terminationGracePeriodSeconds: 70` dành thời gian cho preStop, Spring graceful shutdown và cleanup.
-- Request/limit cần được benchmark theo tải thực; cấu hình JVM heap và native memory phải phù hợp memory limit để tránh OOMKilled.
+- `replicas: 3` adds redundancy; still insufficient if all three Pods land on one failing node/zone. Consider topology spread or anti-affinity.
+- `maxSurge: 1` lets the rollout start one extra Pod when cluster capacity allows.
+- `maxUnavailable: 0` instructs the controller to preserve desired availability during Pod replacement.
+- `minReadySeconds: 5` counts a Pod Available only after remaining Ready continuously.
+- `startupProbe` gives the JVM warm-up room, keeping liveness from interfering mid-boot.
+- `readinessProbe` gates new Service traffic; the endpoint must reflect actual serving ability.
+- `livenessProbe` avoids transient external dependencies that could restart every replica simultaneously.
+- `preStop sleep 8` creates a propagation buffer before SIGTERM, requiring `/bin/sh` and `sleep` in the image.
+- `terminationGracePeriodSeconds: 70` budgets time for `preStop`, Spring graceful shutdown, and cleanup.
+- Requests/limits must be benchmarked under load; size JVM heap and native headroom within the memory limit to avoid OOMKilled.
 
-**Lưu ý về image:** nếu dùng distroless hoặc image chỉ chứa JRE không có shell, thay preStop bằng cơ chế phù hợp, chẳng hạn HTTP hook được bảo vệ hoặc thực thi một binary sẵn có. Không thêm shell chỉ để có `sleep` nếu chính sách hardening không cho phép.
+**Image note:** for distroless or shell-less JRE images, replace `preStop` with a suitable mechanism such as a secured HTTP hook or an existing binary. Never inject a shell solely for `sleep` if hardening policies prohibit it.
 
-### 9.2. Probes không thay server.shutdown
+### 9.2. Probes Do Not Replace `server.shutdown`
 
-Một Pod có thể bị loại khỏi EndpointSlice khi readiness fail, nhưng JVM vẫn nhận request qua connection cũ hoặc trực tiếp qua Pod IP. Ngược lại, Spring graceful shutdown có thể ngừng nhận request mới sau TERM nhưng proxy chưa cập nhật endpoint.
+A Pod may leave EndpointSlice on readiness failure while the JVM still receives requests over open connections or direct Pod IP calls. Conversely, Spring graceful shutdown stops new requests on SIGTERM before proxies finish updating endpoints.
 
-Do vậy **phải phối hợp** cả readiness/endpoint transition và server shutdown. Chỉ dựa vào một trong hai có thể gây lỗi ở cửa sổ chuyển tiếp.
+Therefore, **combine both** readiness/endpoint draining and server graceful shutdown. Relying on only one leaves a gap during handoff.
 
-### 9.3. Điều gì xảy ra khi maxUnavailable=0?
+### 9.3. What Happens with `maxUnavailable=0`?
 
-Với ba replica và `maxUnavailable: 0`, Deployment controller cố giữ đủ ba replica available trong rolling update. Nhưng đây **không phải cam kết tuyệt đối zero downtime**:
+With three replicas and `maxUnavailable: 0`, the Deployment controller keeps three replicas available throughout a rolling update. Yet this is **not an absolute zero-downtime guarantee**:
 
-- Node/capacity có thể thiếu và Pod mới Pending.
-- Readiness báo Ready quá sớm trước khi dependency hoạt động.
-- Client giữ connection cũ tới Pod đang terminating.
-- Lỗi ứng dụng hoặc dependency có thể xảy ra ngoài cơ chế rollout.
-- Khi request có side effect, retry không idempotent có thể tạo lỗi nghiệp vụ ngay cả khi available replicas đầy đủ.
+- Node capacity may be exhausted, leaving new Pods Pending.
+- Readiness may turn green before dependencies are warm.
+- Clients may hold stale connections to terminating Pods.
+- Application or dependency bugs can happen independently of rollouts.
+- For requests with side effects, non-idempotent retries can corrupt business state even with all replicas available.
 
-Với bảo trì node qua Eviction API, **PodDisruptionBudget (PDB)** có vai trò riêng. Deployment rollout không bị PDB làm giới hạn trực tiếp theo cùng cơ chế eviction; không nhầm PDB với `maxUnavailable` của rolling strategy.
+For node maintenance via the Eviction API, **PodDisruptionBudget (PDB)** plays a distinct role. Deployment rollouts are not governed directly by PDB eviction limits; do not confuse PDB with rolling update `maxUnavailable`.
 
-## 10. Readiness, termination và routing ở nhiều tầng
+## 10. Readiness, Termination, and Multi-Layer Routing
 
-### 10.1. Service không phải router duy nhất
+### 10.1. Service Is Not the Only Router
 
-Đường request thực tế có thể là:
+A real request path may look like:
 
 ~~~mermaid
 flowchart LR
     U["Client"] --> L["External Load Balancer"]
     L --> I["Ingress / Gateway"]
-    I --> M["Service mesh proxy<br/>nếu có"]
+    I --> M["Service mesh proxy<br/>if present"]
     M --> S["Service / Endpoints"]
     S --> P["Java Pod"]
     P --> D["DB / queue / dependencies"]
 ~~~
 
-Mỗi tầng có thể giữ connection pool, cache endpoint hoặc có chính sách riêng khi backend rút khỏi lưu lượng. Trong một số kiến trúc, ingress/gateway theo dõi EndpointSlice trực tiếp; trong kiến trúc khác traffic qua kube-proxy/Service VIP. Không áp dụng một giả định duy nhất về connection draining cho mọi mô hình.
+Each hop may maintain connection pools, endpoint caches, and distinct drain rules. Some architectures have ingresses/gateways watch EndpointSlices directly; others route through kube-proxy or Service VIPs. Never apply a single assumption about connection draining across every stack.
 
-### 10.2. Readiness False không hủy request cũ
+### 10.2. Readiness False Does Not Cancel Active Requests
 
-Khi một Pod bị đánh dấu không Ready, Kubernetes thường ngừng chọn nó làm endpoint nhận connection mới sau khi routing cập nhật. Tuy nhiên:
+Once marked unready, a Pod generally stops receiving new connections once routing tables converge. However:
 
-- Request đã tới process vẫn phải được application xử lý hoặc trả lỗi có chủ đích.
-- Connection TCP cũ không biến mất tức thì.
-- HTTP keep-alive và HTTP/2 multiplexing có thể tiếp tục gửi dữ liệu theo cùng connection.
-- Service mesh có thể có drain duration riêng.
-- Client ngoài cluster có thể đang kết nối trực tiếp Pod hoặc dùng discovery/cache riêng.
+- Requests already inside the process still must complete or fail cleanly.
+- Existing TCP sockets do not close automatically.
+- HTTP keep-alive and HTTP/2 multiplexing can keep sending traffic over open sockets.
+- Service meshes may enforce independent drain timers.
+- External or direct-Pod callers may cache discovery entries longer.
 
-Vì vậy cần định nghĩa lúc nào ứng dụng **dừng nhận việc mới** và lúc nào **đóng connection cũ**, không chỉ “readiness chuyển đỏ”.
+Explicitly define when the app **stops admitting new work** and when it **closes old sockets** rather than expecting "red readiness" to solve everything.
 
-### 10.3. Kịch bản dễ xảy ra lỗi 502/503
-
-~~~text
-t0  Pod được yêu cầu terminate.
-t1  EndpointSlice đánh dấu terminating/ready=false.
-t2  Một ingress/proxy vẫn giữ kết nối cũ tới Pod.
-t3  preStop hoàn tất, kubelet gửi SIGTERM.
-t4  Spring Boot ngừng nhận request mới.
-t5  Proxy tái sử dụng kết nối cũ gửi thêm request.
-t6  Proxy nhận connection close/refusal hoặc timeout.
-t7  Client nhìn thấy 502/503 nếu proxy không retry an toàn.
-~~~
-
-Có thể giảm cửa sổ lỗi bằng cấu hình server/grace, readiness, proxy drain, retry có giới hạn và quan sát connection reuse. Không bảo đảm chèn `sleep` cố định sẽ giải quyết mọi trường hợp, vì độ trễ đồng bộ và hành vi proxy phụ thuộc nền tảng.
-
-### 10.4. Retry chỉ an toàn khi nghiệp vụ cho phép
-
-Với `GET` thông thường, retry có thể chấp nhận nếu hệ thống đảm bảo semantics phù hợp. Với `POST /payments`, server có thể đã ghi transaction nhưng response bị ngắt trong lúc shutdown.
-
-Một thiết kế an toàn có thể dùng:
-
-- Idempotency key do client tạo, được server ghi nhận bền vững.
-- Unique constraint/transaction để không ghi trùng.
-- Outbox/inbox pattern cho message và side effects.
-- Client retry với exponential backoff + jitter và deadline hữu hạn.
-- Log correlation ID/trace ID để xác định request gốc và retry.
-- Giao thức trả trạng thái giao dịch rõ ràng khi client không biết request đã commit chưa.
-
-**Graceful shutdown làm giảm xác suất mất kết nối, không thay thế tính đúng đắn của giao dịch.**
-
-## 11. Tài nguyên đóng đúng thứ tự trong ứng dụng Java
-
-Một thứ tự logic hữu ích:
+### 10.3. Common 502/503 Failure Window
 
 ~~~text
-1. Nhận thông báo shutdown / bắt đầu drain
-2. Ngừng tạo request, stream, poll hoặc scheduled task mới
-3. Chờ in-flight request/job có giới hạn
-4. Commit/ack/chuyển giao việc đang dở theo policy
-5. Flush telemetry, output và buffer có giới hạn
-6. Đóng DB/HTTP client, message consumer, thread pool
-7. Hoàn tất application context và exit
+t0  Pod deletion requested.
+t1  EndpointSlice marks endpoint terminating/ready=false.
+t2  An ingress/proxy still holds an open connection to the Pod.
+t3  preStop finishes; kubelet sends SIGTERM.
+t4  Spring Boot stops accepting new requests.
+t5  Proxy reuses the open connection for a new request.
+t6  Proxy hits connection close/refusal or timeout.
+t7  Client sees 502/503 if proxy does not safely retry.
 ~~~
 
-Đây là trình tự nghiệp vụ, không phải thứ tự chính xác của từng Spring bean lifecycle. Spring Boot có nhiều pha shutdown, tài nguyên có thể được đóng theo dependency ordering và `SmartLifecycle` phases. Phải kiểm chứng bằng log và thử tải thực.
+Shrink this failure window via coordinated server/grace settings, readiness, proxy drain timers, bounded retries, and connection reuse tuning. Never assume a fixed `sleep` solves all cases, as sync delays and proxy behaviors vary by platform.
 
-### 11.1. Connection pool database
+### 10.4. Retries Are Safe Only When Business Semantics Allow
 
-Với HikariCP hoặc pool tương đương:
+For normal `GET` requests, retries are usually safe if read semantics hold. For `POST /payments`, the server may have committed a transaction right before the socket closed during shutdown.
 
-- Đừng đóng pool trong `preStop` khi HTTP request vẫn có thể vào Pod.
-- Đừng đóng pool trước khi request/job đang chạy xong transaction.
-- Cấu hình connect/read/query timeout để dependency bị lỗi không treo mãi.
-- Khi shutdown quá hạn, cần chắc chắn DB transaction đang dang dở được rollback bởi DB/driver theo semantics của hệ thống.
-- Không kéo dài grace period vô hạn chỉ để chờ một connection bị mất mạng.
+Safe patterns include:
 
-### 11.2. Outbound HTTP client và downstream dependency
+- Client-generated idempotency keys persisted atomically by the server.
+- Unique database constraints/transactions preventing duplicate writes.
+- Outbox/inbox patterns for messages and external side effects.
+- Client retries with exponential backoff, jitter, and finite deadlines.
+- Correlation/trace IDs logged end-to-end to trace original requests and retries.
+- Status-query protocols letting clients check whether an ambiguous request committed.
 
-Một Java API có thể nhận request nhanh nhưng gọi nhiều downstream services. Khi shutdown:
+**Graceful shutdown reduces dropped connections; it never replaces transactional correctness.**
 
-- Stop admission cho request mới.
-- Cho phép các call in-flight kết thúc trong deadline chung.
-- Nếu client HTTP pool bị đóng quá sớm, request đang xử lý có thể thất bại.
-- Nếu downstream chậm hơn thời gian grace còn lại, cần deadline/circuit breaker và ứng xử phục hồi.
-- Log nguyên nhân dừng và correlation ID thay vì chỉ ghi “shutdown completed”.
+## 11. Closing Resources in the Right Order in Java
 
-Một request chain có nhiều tầng đều đang rolling update có thể gặp nhiều lần disconnect; cần kiểm thử tương tác giữa cả client và server, không chỉ một JVM.
+A logical shutdown order:
 
-### 11.3. Telemetry và logging
+~~~text
+1. Receive shutdown signal / start draining
+2. Stop new request, stream, poll, or scheduled intake
+3. Wait for in-flight requests/jobs with a deadline
+4. Commit/ack/hand off active work per policy
+5. Flush telemetry, outputs, and buffers with timeouts
+6. Close DB/HTTP clients, message consumers, thread pools
+7. Close application context and exit
+~~~
 
-Log/trace/metrics thường dùng batching và exporter bất đồng bộ. Khi shutdown:
+This is a business ordering guide, not the literal order of every Spring bean lifecycle phase. Spring Boot runs multiple shutdown phases with dependency ordering and `SmartLifecycle` stages. Verify exact behavior via logs and realistic load tests.
 
-- Flush có timeout hợp lý.
-- Không để exporter gọi network vô hạn vì backend quan sát đang lỗi.
-- Xác minh log tập trung ghi được marker bắt đầu/kết thúc shutdown.
-- Nếu log collector là DaemonSet cũng bị reboot, có thể có khoảng trống telemetry.
-- Không coi thiếu log “shutdown completed” là bằng chứng tuyệt đối rằng SIGTERM không được gửi; log buffer có thể bị mất.
+### 11.1. Database Connection Pools
 
-## 12. Phân biệt graceful termination với restart do lỗi
+With HikariCP or similar pools:
 
-### 12.1. SIGTERM bình thường
+- Do not close the pool inside `preStop` while HTTP requests may still hit the Pod.
+- Do not close the pool before active requests/jobs finish their transactions.
+- Configure connect/read/query timeouts so failing dependencies cannot hang forever.
+- When shutdown hits its deadline, rely on DB/driver rollback semantics for incomplete transactions.
+- Never extend grace indefinitely just to wait on a dead socket.
 
-Trong rolling update hoặc eviction có điều phối, bạn có thể thấy:
+### 11.2. Outbound HTTP Clients and Downstream Dependencies
 
-- Pod chuyển sang `Terminating`.
-- `deletionTimestamp` xuất hiện.
-- EndpointSlice phản ánh terminating endpoint.
-- Java log ghi nhận application context shutdown.
-- Process thoát bình thường trước deadline.
-- Pod mới được tạo, Ready và nhận traffic.
+A Java API may accept fast inbound requests while calling slow downstream services. During shutdown:
 
-### 12.2. OOMKilled, CrashLoopBackOff và liveness restart
+- Stop admitting new inbound requests.
+- Let in-flight outbound calls complete within the shared deadline.
+- Closing outbound HTTP pools prematurely breaks active inbound requests.
+- If a downstream hangs longer than remaining grace, enforce deadlines, circuit breakers, and fallback recovery.
+- Log the shutdown cause and correlation IDs rather than only "shutdown completed".
 
-Nếu container bị OOMKilled:
+Multi-tier service chains rolling simultaneously can hit cascading disconnects; test client-server interactions end-to-end rather than a single JVM in isolation.
 
-- Kernel/cgroup có thể cưỡng bức dừng tiến trình.
-- Shutdown hook không có cơ hội chạy.
-- `kubectl describe pod` có thể hiện `Last State: Terminated` và `Reason: OOMKilled`.
-- Cần xem JVM heap, direct buffers, thread stacks, metaspace, native memory và memory limit.
-- Graceful shutdown không sửa được memory leak hoặc sizing không phù hợp.
+### 11.3. Telemetry and Logging
 
-Nếu liveness probe liên tục thất bại:
+Logs, traces, and metrics typically batch asynchronously. On shutdown:
 
-- Kubelet có thể restart container theo policy.
-- Container có thể được cho grace time theo cấu hình lifecycle/probe của phiên bản Kubernetes.
-- Thao tác restart liveness có thể tạo churn và gián đoạn nếu liveness phụ thuộc dịch vụ ngoài.
-- Cần sửa nguyên nhân, tránh tăng ngưỡng chỉ để che lỗi.
+- Flush with bounded timeouts.
+- Prevent exporters from blocking forever when observability backends are down.
+- Confirm centralized logging captures shutdown start/finish markers.
+- If the log collector DaemonSet restarts concurrently, expect potential telemetry gaps.
+- Never treat missing "shutdown completed" logs as proof SIGTERM wasn't sent; log buffers may have been lost.
 
-### 12.3. Node outage
+## 12. Distinguishing Graceful Termination from Error Restarts
 
-Khi node mất điện hoặc bị network partition, JVM không thể trông chờ SIGTERM từ kubelet. Các Pod có thể được đánh dấu NotReady/Unknown sau khi control plane phát hiện node lỗi, nhưng tiến trình trên node cũ có thể vẫn chạy nếu chỉ là network partition.
+### 12.1. Normal SIGTERM
 
-Với worker stateless, controller có thể tạo Pod thay thế khi điều kiện cho phép. Với database/leader-elected workload, cần fencing/lease/ownership để tránh hai writer đồng thời. **Không dùng force deletion để “bảo đảm shutdown hook chạy”**; force deletion không mang lại bảo đảm đó.
+During controlled rolling updates or planned evictions, expect:
 
-## 13. Quan sát và xử lý sự cố Pod không kết thúc êm
+- Pod transitions to `Terminating`.
+- `deletionTimestamp` is populated.
+- EndpointSlice marks the endpoint terminating.
+- Java logs show application context shutdown.
+- Process exits cleanly before the deadline.
+- Replacement Pod starts, passes Ready, and serves traffic.
 
-### 13.1. Những lệnh Kubernetes cần biết
+### 12.2. OOMKilled, CrashLoopBackOff, and Liveness Restarts
+
+When a container is OOMKilled:
+
+- Kernel/cgroup forcibly kills the process.
+- Shutdown hooks never run.
+- `kubectl describe pod` shows `Last State: Terminated` with `Reason: OOMKilled`.
+- Inspect JVM heap, direct buffers, thread stacks, metaspace, native memory, and memory limits.
+- Graceful shutdown cannot fix memory leaks or bad sizing.
+
+When a liveness probe fails repeatedly:
+
+- Kubelet restarts the container per policy.
+- The container receives grace time per Kubernetes lifecycle/probe settings.
+- Liveness restarts create churn and outages if wired to external dependencies.
+- Fix the root cause instead of raising thresholds to mask failures.
+
+### 12.3. Node Outage
+
+On node power loss or network partition, the JVM receives no SIGTERM from kubelet. Pods may transition to NotReady/Unknown once the control plane detects node loss, though processes on a partitioned node can keep running.
+
+For stateless workers, controllers schedule replacements when allowed. For databases or leader-elected workloads, use fencing/leases/ownership locks to prevent split-brain dual writers. **Never use force deletion to "ensure shutdown hooks run"**; force deletion provides no such guarantee.
+
+## 13. Observing and Troubleshooting Pods That Fail to Terminate Cleanly
+
+### 13.1. Essential Kubernetes Commands
 
 ~~~bash
 kubectl -n orders get deployments checkout-api
 kubectl -n orders get pods -l app=checkout-api -o wide
-kubectl -n orders describe pod <TEN_POD>
-kubectl -n orders get pod <TEN_POD> -o yaml
+kubectl -n orders describe pod <POD_NAME>
+kubectl -n orders get pod <POD_NAME> -o yaml
 kubectl -n orders get events --sort-by=.lastTimestamp
 kubectl -n orders get endpointslices \
   -l kubernetes.io/service-name=checkout-api -o yaml
 ~~~
 
-Tín hiệu quan trọng:
+Key signals:
 
-| Tín hiệu | Cách diễn giải |
+| Signal | Interpretation |
 |---|---|
-| `metadata.deletionTimestamp` | Pod đã được yêu cầu xóa/terminate |
-| `metadata.deletionGracePeriodSeconds` | Grace period áp dụng khi xóa, nếu được thể hiện |
-| `spec.terminationGracePeriodSeconds` | Giá trị grace cấu hình trong Pod spec |
-| `status.containerStatuses[].lastState` | Termination reason/exit code của container trước đó khi có |
-| `conditions.Ready` | Trạng thái sẵn sàng hiện tại theo Kubernetes |
-| EndpointSlice `ready/serving/terminating` | Service routing có thể đã nhận biết Pod đang kết thúc |
-| Deployment `availableReplicas` | Số Pod available theo controller, không phải số request thành công |
-| Events | FailedScheduling, probe failure, termination hoặc runtime errors |
-| App logs | Marker SIGTERM/lifecycle, in-flight request count, timeout và cleanup |
+| `metadata.deletionTimestamp` | Pod deletion/termination was requested |
+| `metadata.deletionGracePeriodSeconds` | Effective grace period applied to deletion, if present |
+| `spec.terminationGracePeriodSeconds` | Configured grace period in the Pod spec |
+| `status.containerStatuses[].lastState` | Prior container termination reason and exit code, if available |
+| `conditions.Ready` | Current Pod readiness reported by Kubernetes |
+| EndpointSlice `ready/serving/terminating` | Indicates whether Service routing reflects terminating status |
+| Deployment `availableReplicas` | Controller-reported available Pods, not request success rate |
+| Events | FailedScheduling, probe failures, termination, or runtime errors |
+| App logs | SIGTERM/lifecycle markers, in-flight counts, timeouts, cleanup |
 
-Dữ liệu của Pod đã bị xóa có thể không còn qua API. Đừng phụ thuộc vào việc chạy `kubectl logs` sau khi container/POD bị xóa; hệ thống log tập trung nên lưu dấu vết.
+Once a Pod is deleted, its logs may vanish from the API. Do not rely on running `kubectl logs` post-deletion; ship logs to centralized storage.
 
-### 13.2. Kiểm tra PID 1
+### 13.2. Checking PID 1
 
-Nếu container còn chạy và tài khoản có quyền:
+If the container is still running and you have permission:
 
 ~~~bash
-kubectl -n orders exec <TEN_POD> -c app -- ps -o pid,ppid,args
+kubectl -n orders exec <POD_NAME> -c app -- ps -o pid,ppid,args
 ~~~
 
-Trong minimal/distroless image có thể không có `ps` hoặc shell. Không thay image production chỉ để có công cụ; sử dụng ephemeral debug container nếu tổ chức cho phép, hoặc kiểm tra Dockerfile/image build và log process.
+Minimal/distroless images may lack `ps` or a shell. Never alter production images just to bundle tools; use an approved ephemeral debug container or verify the Dockerfile/build and startup logs.
 
-Kỳ vọng với exec-form Java ENTRYPOINT: tiến trình Java là PID 1 trong container; một shell PID 1 không forward signal là điểm cần điều tra.
+With an exec-form Java ENTRYPOINT, expect Java as PID 1; a shell PID 1 failing to forward signals is an immediate red flag.
 
-### 13.3. Phân biệt các nguyên nhân timeout shutdown
+### 13.3. Isolating Shutdown Timeout Causes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Likely Cause | Investigation Path |
 |---|---|---|
-| Pod gần hết grace mới biến mất | preStop chờ lâu, lifecycle phase bị kẹt, thread không thoát | Log timeline, thời gian preStop và Spring shutdown |
-| Không có log SIGTERM | Java không nhận tín hiệu, hook không có, log bị mất | PID 1, entrypoint, node status, runtime, log exporter |
-| Request 502/503 tăng lúc rollout | Routing lag hoặc connection reuse tới terminating Pod | EndpointSlice, ingress/mesh drain, keep-alive, retry |
-| In-flight request bị cắt | Grace quá ngắn, server không graceful, client timeout | So sánh p99 request, server timeout, grace và termination logs |
-| Pod thoát rồi job nền mất | HTTP server drain nhưng executor local không durable | Queue/checkpoint/idempotency, executor lifecycle |
-| Kafka duplicate sau restart | Xử lý xong nhưng offset chưa commit | Idempotency, commit policy, visibility/rebalance |
-| `Terminating` kéo dài khác thường | Finalizer, kubelet/node không phản hồi, volume unmount | Pod metadata, node condition, volume, controller |
-| Có SIGKILL/OOMKilled | Quá grace hoặc memory pressure | Exit reason, memory, preStop, resource limits |
-| Spring không dừng JVM | Non-daemon thread, custom executor hoặc hook treo | Thread dump trước termination, executor shutdown |
-| Readiness báo OK khi backend lỗi | Probe đo quá ít chức năng | Readiness semantics và SLI; tách liveness |
+| Pod vanishes right at grace expiry | Long `preStop`, hung lifecycle phase, non-exiting threads | Timeline logs, `preStop` duration, Spring shutdown phases |
+| No SIGTERM log | Java never received signal, no hook, lost logs | PID 1, entrypoint, node state, runtime, log exporter |
+| 502/503 spikes during rollout | Routing lag or connection reuse to terminating Pod | EndpointSlice, ingress/mesh drain, keep-alive, retries |
+| In-flight requests severed | Too short grace, non-graceful server, client timeout | Compare p99 duration, server timeouts, grace, termination logs |
+| Background jobs lost on Pod exit | HTTP drained but local executor lacked durability | Queues/checkpoints/idempotency, executor lifecycle |
+| Kafka duplicates after restart | Processed record before offset commit | Idempotency, commit policy, rebalance/session timeouts |
+| Unusually long `Terminating` | Finalizers, unresponsive kubelet/node, volume unmount | Pod metadata, node conditions, volumes, controllers |
+| SIGKILL/OOMKilled seen | Exceeded grace or memory pressure | Exit reason, memory, `preStop`, resource limits |
+| Spring never exits JVM | Non-daemon threads, custom executors, hung hooks | Thread dump pre-termination, executor shutdown |
+| Readiness OK while backend broken | Probe checks too little functionality | Readiness semantics and SLIs; decouple liveness |
 
-### 13.4. Đọc exit code không theo kiểu một-một
+### 13.4. Do Not Interpret Exit Codes 143/137 Simplistically
 
-Một container có exit code `143` thường phù hợp với quy ước `128+15` (SIGTERM) trong nhiều môi trường Linux; `137` thường phù hợp với `128+9` (SIGKILL). Tuy nhiên exit code có thể bị wrapper/shell/process tự trả về và **không đủ để kết luận nguyên nhân duy nhất**.
+Exit code `143` commonly matches `128+15` (SIGTERM) on Linux, and `137` matches `128+9` (SIGKILL). Still, wrappers, shells, or apps can emit custom codes, so **exit codes alone never prove root cause**.
 
-Đối chiếu `Reason`, Events, container logs, Pod deletion timestamp và rollout history. `137` có thể liên quan OOMKilled hoặc bị kill sau timeout; đừng chỉ dựa vào một số duy nhất.
+Always cross-check `Reason`, Events, container logs, Pod deletion timestamps, and rollout history. `137` can stem from OOMKilled or post-grace timeout kill; never jump to conclusions from one number.
 
-## 14. Runbook chuẩn bị rolling update cho Java service
+## 14. Rolling Update Preparation Runbook for Java Services
 
-### Bước 1 — Định nghĩa SLO và request classes
+### Step 1 — Define SLOs and Request Classes
 
-Liệt kê:
+Catalog:
 
-- HTTP/gRPC request thường, p50/p95/p99 thời gian xử lý.
-- Upload, export, stream, WebSocket, SSE và batch lâu.
-- Side effects: payment, DB write, queue publish, consumer ack.
-- Client timeout/deadline, retry và idempotency policy.
-- Phụ thuộc của từng request và thời gian cleanup cần thiết.
+- Standard HTTP/gRPC requests and p50/p95/p99 durations.
+- Uploads, exports, streams, WebSockets, SSE, and long batches.
+- Side effects: payments, DB writes, queue publishes, consumer ACKs.
+- Client timeouts/deadlines, retries, and idempotency policies.
+- Per-request dependencies and cleanup durations.
 
-Nếu ứng dụng có job dài hơn grace budget, cần chuyển sang durable processing hoặc checkpoint thay vì coi mọi công việc là HTTP in-flight.
+Any job outliving your grace budget belongs in durable async processing with checkpoints rather than open HTTP requests.
 
-### Bước 2 — Xác minh Java nhận SIGTERM
+### Step 2 — Verify Java Receives SIGTERM
 
-Kiểm tra Dockerfile/ENTRYPOINT, process PID 1 và lifecycle logs. Trong môi trường lab, gửi yêu cầu termination qua Kubernetes và xem:
+Check Dockerfile/ENTRYPOINT, PID 1, and lifecycle logs. In lab, trigger Kubernetes termination and verify:
 
-- Có marker “shutdown started” không?
-- Spring web server có ngừng nhận request mới không?
-- Có hoàn tất request đang chạy trước deadline không?
-- Executor, consumer, connection pool và telemetry có đóng đúng không?
+- Does a "shutdown started" log appear?
+- Does the Spring web server stop taking new requests?
+- Do active requests complete before the deadline?
+- Do executors, consumers, connection pools, and telemetry close cleanly?
 
-Không thử `kill -9` hoặc `kubectl delete --force` trên production để “kiểm tra shutdown”; đó là lỗi cưỡng bức, không phải phép thử graceful.
+Never run `kill -9` or `kubectl delete --force` in production to "test shutdown"—those bypass graceful handling entirely.
 
-### Bước 3 — Cấu hình probe và timeout
+### Step 3 — Configure Probes and Timeouts
 
-- Có startup probe cho JVM warm-up nếu cần.
-- Readiness phản ánh nhận traffic, không nhầm lẫn với liveness.
-- `server.shutdown=graceful` và lifecycle timeout có ngân sách phù hợp.
-- `terminationGracePeriodSeconds` đủ cho preStop, in-flight và cleanup có margin.
-- Ingress/service mesh/client timeout và connection drain phù hợp.
-- Không có thread pool hoặc shutdown hook có thể chờ vô hạn.
+- Add a `startupProbe` if JVM warm-up needs protection.
+- Align readiness with traffic-serving ability, separate from liveness.
+- Enable `server.shutdown=graceful` with a well-budgeted lifecycle timeout.
+- Size `terminationGracePeriodSeconds` for `preStop`, in-flight drain, and cleanup with margin.
+- Align ingress/service mesh/client timeouts and connection draining.
+- Eliminate unbounded waits in thread pools and shutdown hooks.
 
-### Bước 4 — Chuẩn bị rollout
+### Step 4 — Prepare the Rollout
 
 ~~~bash
 kubectl -n orders get deployment checkout-api -o yaml
@@ -920,43 +920,43 @@ kubectl -n orders get endpointslices \
   -l kubernetes.io/service-name=checkout-api
 ~~~
 
-Đảm bảo đủ replica Ready và capacity cho `maxSurge`; xác minh Pod phân bố failure domain khi cần HA. PDB liên quan các eviction có chủ đích như drain node, nhưng không thay thế rolling strategy.
+Verify enough Ready replicas and spare capacity for `maxSurge`; confirm failure-domain spread for HA. Remember PDBs govern voluntary evictions like node drains, not rolling update strategies.
 
-### Bước 5 — Theo dõi trong lúc rollout
+### Step 5 — Monitor During Rollout
 
-Khi triển khai image mới qua pipeline/GitOps được phê duyệt:
+When rolling out a new image via an approved pipeline/GitOps flow:
 
 ~~~bash
 kubectl -n orders rollout status deployment/checkout-api --timeout=300s
 kubectl -n orders get pods -l app=checkout-api -w
 ~~~
 
-Quan sát đồng thời dashboard 5xx/connection reset/timeout, latency p95/p99, request đang xử lý, consumer lag, DB pool usage và telemetry.
+Watch dashboards simultaneously for 5xx/connection resets/timeouts, p95/p99 latency, active requests, consumer lag, DB pool usage, and telemetry.
 
-**Không quyết định thành công chỉ dựa vào `rollout status`.** Controller có thể báo đủ Available trong khi client reuse connection tới Pod cũ hoặc một endpoint nghiệp vụ đặc thù đang lỗi.
+**Never declare success solely from `rollout status`.** Controllers may report full availability while clients still reuse connections to terminating Pods or a business endpoint fails.
 
-### Bước 6 — Sau rollout
+### Step 6 — Post-Rollout Verification
 
-- Mọi Pod mong muốn Ready, image đúng revision.
-- Không còn Pod cũ treo bất thường.
-- EndpointSlice không chứa các backend không mong đợi.
-- Graceful shutdown logs xuất hiện với thời gian thực tế.
-- Không có tăng bất thường 5xx, timeout, duplicate business operations.
-- Không còn message/job dở không được redeliver.
-- Có thể rollback ứng dụng và cấu hình nhưng phải xét database migration tương thích.
+- All desired Pods are Ready on the target revision image.
+- No old Pods remain stuck terminating.
+- EndpointSlice lists only expected healthy backends.
+- Graceful shutdown logs appear with expected drain durations.
+- No abnormal spikes in 5xx, timeouts, or duplicate business operations.
+- No orphaned messages/jobs missing redelivery.
+- Rollback readiness verified, including database schema compatibility.
 
-## 15. Bài thực hành: kiểm chứng một Java Pod đang xử lý request
+## 15. Hands-On Lab: Verifying a Java Pod Under In-Flight Load
 
-Bài lab cần **namespace thử nghiệm** và một image Spring Boot do người học build, không thao tác vào workload sản xuất. Các image `registry.example.invalid/...` là placeholder. Không cần đặc quyền cluster-admin.
+This lab requires a **test namespace** and a student-built Spring Boot image; never touch production workloads. `registry.example.invalid/...` is a placeholder. `cluster-admin` privileges are not needed.
 
-### 15.1. Chuẩn bị ứng dụng lab
+### 15.1. Prepare the Lab Application
 
-Tạo một dự án Spring Boot tương thích với JDK đang sử dụng, có dependencies:
+Create a Spring Boot project matching your JDK with:
 
-- Spring Web (MVC) để tạo endpoint `/work`.
-- Spring Boot Actuator để cung cấp `/actuator/health/liveness` và `/actuator/health/readiness`.
+- Spring Web (MVC) for the `/work` endpoint.
+- Spring Boot Actuator for `/actuator/health/liveness` and `/actuator/health/readiness`.
 
-Dùng controller `SlowEndpoint` ở mục 6.1. Đặt `application.yaml`:
+Use the `SlowEndpoint` controller from Section 6.1 and configure `application.yaml`:
 
 ~~~yaml
 server:
@@ -972,7 +972,7 @@ management:
         enabled: true
 ~~~
 
-Thêm log lifecycle để dễ đối chiếu thời gian:
+Add a lifecycle logger for timeline correlation:
 
 ~~~java
 import org.slf4j.Logger;
@@ -993,9 +993,9 @@ public class ShutdownLogger {
 }
 ~~~
 
-Event này cho biết Spring context bắt đầu đóng, **không phải bằng chứng mọi request đã drain xong**. Kết hợp log request start/end, request metrics và thời điểm container exit để kiểm tra.
+This event marks when the Spring context starts closing—**not proof that all requests finished draining**. Correlate request start/end logs, metrics, and container exit timestamps.
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -1005,11 +1005,11 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Tên JAR là giả định. Build từ dự án thực tế, bảo đảm file đúng tên và version image được pin/bảo vệ theo quy trình. Push image tới registry mà cluster lab có quyền pull. Không để image production chưa kiểm thử trong manifest thử nghiệm.
+The JAR name is illustrative. Build from your real project, verify the filename, and pin/protect image versions per workflow. Push to a registry accessible by your lab cluster rather than referencing untested images.
 
-### 15.2. Tạo Deployment và Service lab
+### 15.2. Create the Lab Deployment and Service
 
-Lưu manifest `lab-java-grace.yaml` sau khi thay `image` bằng image thật:
+Save as `lab-java-grace.yaml` after substituting a real `image`:
 
 ~~~yaml
 apiVersion: v1
@@ -1073,7 +1073,7 @@ spec:
       targetPort: http
 ~~~
 
-**Trước khi áp dụng:** xác minh image có shell cho preStop, có Actuator endpoint và không sử dụng cổng management tách biệt. Nếu không có shell, loại bỏ `preStop` và điều chỉnh ngân sách theo mục tiêu lab, hoặc dùng image test có binary phù hợp.
+**Before applying:** confirm the image contains a shell for `preStop`, exposes Actuator endpoints, and does not isolate management onto a separate port. If there is no shell, remove `preStop` and adjust budgets or use a test image with an appropriate binary.
 
 ~~~bash
 kubectl apply -f lab-java-grace.yaml
@@ -1082,11 +1082,11 @@ kubectl -n lab-java-grace get pods -l app=grace-demo -o wide
 kubectl -n lab-java-grace get service grace-demo
 ~~~
 
-Kỳ vọng hai Pod Ready, Service có endpoint. Nếu Pod `Pending` hoặc `ImagePullBackOff`, xử lý image/capacity trước khi thử shutdown.
+Expect two Ready Pods and populated Service endpoints. If Pods stay `Pending` or `ImagePullBackOff`, resolve image or capacity issues before testing shutdown.
 
-### 15.3. Tạo request đang chạy
+### 15.3. Generate In-Flight Requests
 
-Dùng một client có quyền vào Service trong namespace lab, chẳng hạn một Pod test với image curl được cho phép:
+Run an authorized client Pod in the lab namespace, such as an approved curl test Pod:
 
 ~~~bash
 kubectl -n lab-java-grace run client \
@@ -1096,20 +1096,20 @@ kubectl -n lab-java-grace run client \
   'while true; do curl -sS --max-time 25 -o /dev/null -w "%{http_code} %{time_total}\n" "http://grace-demo/work?ms=10000"; sleep 1; done'
 ~~~
 
-Shell quoting trên dành cho Bash/sh; trên PowerShell hoặc CMD có thể cần cách quote khác. Image tag là ví dụ, kiểm tra registry policy và image availability của môi trường. Dừng client khi hoàn tất lab để tránh request liên tục.
+This quoting targets Bash/sh; PowerShell or CMD require adjusted quoting. The image tag is an example—check registry policy and availability. Stop the client when finished so requests do not run indefinitely.
 
-Đọc kết quả:
+Inspect output:
 
 ~~~bash
 kubectl -n lab-java-grace logs pod/client --tail=30
 kubectl -n lab-java-grace get pods -o wide
 ~~~
 
-Vì mỗi request mẫu mất khoảng 10 giây, nhiều request có cơ hội đang chạy khi Pod bị thay thế. Để có phép đo ổn định hơn, nên chạy nhiều request có correlation ID và timestamp bằng một load generator nhẹ đã được phê duyệt **chỉ trong namespace lab**. Không cần bắn tải cao.
+Since each sample request takes ~10 seconds, requests will reliably be in flight during Pod replacement. For steadier measurements, run requests tagged with correlation IDs and timestamps from a lightweight approved load generator **within the lab namespace only**. High load is unnecessary.
 
-### 15.4. Chủ động rollout restart
+### 15.4. Trigger a Rollout Restart
 
-Sau khi client đã gửi request:
+While the client is sending requests:
 
 ~~~bash
 kubectl -n lab-java-grace rollout restart deployment/grace-demo
@@ -1117,179 +1117,179 @@ kubectl -n lab-java-grace rollout status deployment/grace-demo --timeout=180s
 kubectl -n lab-java-grace get pods -l app=grace-demo -w
 ~~~
 
-Quan sát:
+Observe:
 
-- Pod mới được tạo và Ready trước khi giảm Pod cũ theo strategy.
-- Pod cũ chuyển sang `Terminating`; preStop chạy.
-- Java bắt đầu shutdown sau TERM; framework cố hoàn thành request đã nhận.
-- Tỷ lệ HTTP 200 so với timeout/connection error của client.
-- Sự xuất hiện của log `JAVA_SHUTDOWN_START` và thời gian process thoát.
+- New Pods start and turn Ready before old Pods scale down per strategy.
+- Old Pods enter `Terminating`; `preStop` runs.
+- Java starts shutting down on SIGTERM; the framework drains accepted requests.
+- Client ratio of HTTP 200 vs. timeouts/connection errors.
+- Appearance of `JAVA_SHUTDOWN_START` logs and process exit timing.
 
-Khi Pod đã bị xóa, log của nó có thể không truy cập được bằng `kubectl logs`. Nếu muốn đọc lifecycle log đầy đủ, dùng hệ thống log tập trung của lab hoặc theo dõi log Pod trước khi xóa. `kubectl logs --previous` chủ yếu giúp xem container instance trước trong Pod còn tồn tại, **không bảo đảm truy xuất được Pod đã bị xóa**.
+Once a Pod is deleted, its logs may become inaccessible via `kubectl logs`. Use centralized lab logging or stream logs prior to deletion. `kubectl logs --previous` helps view prior containers in an existing Pod, **not deleted Pods**.
 
-### 15.5. Đọc EndpointSlice trong lúc Pod đang kết thúc
+### 15.5. Watch EndpointSlice During Termination
 
-Ở một terminal khác:
+In another terminal:
 
 ~~~bash
 kubectl -n lab-java-grace get endpointslices \
   -l kubernetes.io/service-name=grace-demo -o yaml
 ~~~
 
-Kiểm tra các endpoint với `conditions.terminating`, `ready` và `serving` nếu xuất hiện trong khoảng quan sát. Vì quá trình termination có thể ngắn, không thấy một endpoint terminating trong snapshot đơn lẻ **không có nghĩa Kubernetes không cập nhật trạng thái**.
+Look for `conditions.terminating`, `ready`, and `serving` during the transition. Because termination windows can be brief, missing a terminating entry in a single snapshot **does not mean Kubernetes skipped updating state**.
 
-Lưu ý: request từ một Pod client qua Service thường giúp quan sát kết quả routing; dùng `kubectl port-forward` tới một Pod cụ thể có thể bỏ qua hoặc không đại diện cho cơ chế cân bằng tới nhiều endpoint, nên không dùng duy nhất port-forward để chứng minh không có lỗi rollout.
+Note: sending requests from a client Pod through the Service tests real routing; `kubectl port-forward` targets one Pod and skips load balancing across endpoints, so never rely solely on port-forward to prove rollout safety.
 
-### 15.6. Thử nghiệm đối chứng trong lab
+### 15.6. Controlled Lab Comparisons
 
-Để hiểu tại sao graceful quan trọng, có thể **trên môi trường lab độc lập** điều chỉnh lần lượt:
+To see why graceful configuration matters, **in an isolated lab environment**, vary one variable at a time:
 
-- Giảm `terminationGracePeriodSeconds` xuống rất thấp so với request 10 giây.
-- Tắt `server.shutdown=graceful` ở một phiên bản ứng dụng kiểm thử.
-- Bỏ preStop delay rồi quan sát cửa sổ routing.
-- Đổi request thành stream dài và thiết kế reconnect.
+- Lower `terminationGracePeriodSeconds` far below the 10-second request duration.
+- Disable `server.shutdown=graceful` in a test build.
+- Remove the `preStop` delay and watch the routing handoff window.
+- Switch requests to long streams and implement reconnect handling.
 
-Không chạy các đối chứng phá gián đoạn trên production. Khi so sánh, giữ tải, số replica, client timeout và phiên bản proxy càng giống nhau càng tốt, bởi nếu nhiều biến cùng thay sẽ khó kết luận nguyên nhân.
+Never run disruptive comparison tests in production. Hold load, replica count, client timeouts, and proxy versions constant across runs so multiple changing variables do not muddy conclusions.
 
-**Kết quả kỳ vọng:** cấu hình hợp lý làm giảm số request bị cắt giữa chừng khi Pod thay thế; không cam kết kết quả “0 lỗi” trên mọi môi trường nếu chưa kiểm chứng client, proxy và dependency.
+**Expected outcome:** well-tuned configuration slashes mid-flight request drops during Pod replacement; still, never promise "zero errors" anywhere without validating client, proxy, and dependency behavior end-to-end.
 
-### 15.7. Dọn dẹp
+### 15.7. Cleanup
 
-Dừng client lab và xóa namespace sau khi chắc chắn nó được tạo riêng:
+Stop the lab client and delete the namespace once confirmed it was created solely for this exercise:
 
 ~~~bash
 kubectl -n lab-java-grace delete pod client --ignore-not-found
 kubectl delete namespace lab-java-grace
 ~~~
 
-Không xóa namespace nếu có người khác sử dụng hoặc chứa tài nguyên cần giữ.
+Never delete a namespace shared with others or holding retained data.
 
-## 16. Tình huống chuyên sâu
+## 16. Deep-Dive Scenarios
 
-### Tình huống A — Server đã shutdown nhưng Ingress còn gửi traffic
+### Scenario A — Server Already Shut Down While Ingress Still Sends Traffic
 
-**Dấu hiệu:** app log bắt đầu shutdown lúc 10:00:00, sau đó Ingress tăng `502` trong 2–3 giây, Pod đã có `deletionTimestamp`.
+**Symptom:** app logs shutdown start at 10:00:00, followed by a 2-3 second spike of Ingress `502` errors while the Pod already has a `deletionTimestamp`.
 
-**Phân tích:** có thể có độ trễ endpoint propagation hoặc connection reuse trong proxy. Kiểm tra EndpointSlice, ingress/service mesh drain, keep-alive/HTTP2 và request IDs. preStop buffer có thể giúp nhưng không thay client retry hay cấu hình router.
+**Analysis:** endpoint propagation lag or proxy connection reuse. Inspect EndpointSlices, ingress/mesh drain timers, keep-alive/HTTP2 settings, and request IDs. A `preStop` buffer can help, though it does not replace client retries or router tuning.
 
-### Tình huống B — SIGTERM tới JVM nhưng Pod vẫn bị SIGKILL
+### Scenario B — JVM Receives SIGTERM Yet Pod Still Hits SIGKILL
 
-**Dấu hiệu:** log thấy `JAVA_SHUTDOWN_START`, sau đó Pod chờ gần hết grace period và bị cưỡng bức dừng.
+**Symptom:** logs show `JAVA_SHUTDOWN_START`, then the Pod stalls near the grace limit before being forcibly killed.
 
-**Phân tích:** có thể shutdown phase hoặc hook kẹt, executor non-daemon thread chưa tắt, DB client close không timeout hoặc nhiều Spring lifecycle phases vượt ngân sách. Đo timeline, thread dump khi có thể và kiểm tra timeout của từng resource.
+**Analysis:** a hung shutdown phase or hook, non-daemon executor threads refusing to stop, un-timed DB client closes, or multiple Spring phases exceeding budget. Measure timelines, capture a thread dump if possible, and verify timeouts on every resource.
 
-### Tình huống C — JVM không thấy SIGTERM
+### Scenario C — JVM Never Sees SIGTERM
 
-**Dấu hiệu:** Pod được terminate bình thường nhưng không có log shutdown hook; process bị kill cuối grace.
+**Symptom:** Pod terminates normally yet logs show no shutdown hook output; process is killed at grace expiry.
 
-**Phân tích:** kiểm tra ENTRYPOINT/shell PID 1, node/kubelet state và hệ thống thu log. Nếu shell không forward signal, chuyển sang exec-form hoặc `exec java ...`. Không kết luận duy nhất từ việc thiếu một dòng log.
+**Analysis:** inspect ENTRYPOINT/PID 1 shell, node/kubelet state, and log collection. If a shell fails to forward signals, switch to exec-form or `exec java ...`. Never rely solely on one missing log line to conclude what happened.
 
-### Tình huống D — Payment POST bị retry hai lần
+### Scenario D — Payment POST Retried Twice
 
-**Dấu hiệu:** một request tạo giao dịch thành công trong database nhưng kết nối bị ngắt khi Pod shutdown. Client retry và sinh thêm giao dịch.
+**Symptom:** a request commits a database transaction right before its socket drops during Pod shutdown; the client retries and creates a second transaction.
 
-**Phân tích:** graceful shutdown chưa đủ để bảo đảm exactly-once. Cần idempotency key, transaction/unique constraint và cơ chế trả trạng thái giao dịch khi client không nhận response.
+**Analysis:** graceful shutdown alone cannot ensure exactly-once semantics. Implement idempotency keys, DB transactions/unique constraints, and status lookup APIs when clients miss responses.
 
-### Tình huống E — Kafka consumer bị rebalance khi drain
+### Scenario E — Kafka Consumer Rebalances During Drain
 
-**Dấu hiệu:** Pod nhận TERM, đóng consumer, message đang xử lý bị giao lại Pod khác.
+**Symptom:** Pod gets SIGTERM, closes its consumer, and in-flight messages get reassigned to another Pod.
 
-**Phân tích:** thiết kế shutdown stop polling, complete/commit có hạn, idempotency ở phía business write; kiểm tra consumer group rebalancing và thời hạn session. Không cố giữ Pod sống vô hạn để hoàn tất toàn bộ backlog.
+**Analysis:** stop polling on shutdown, bound completion/commits, enforce idempotency on business writes, and align consumer group rebalance/session timeouts. Never try to keep a Pod alive indefinitely to finish an unbounded backlog.
 
-### Tình huống F — WebSocket ngắt mỗi lần deploy
+### Scenario F — WebSockets Drop on Every Deploy
 
-**Dấu hiệu:** người dùng bị reconnect hàng loạt dù Pod khác vẫn Ready.
+**Symptom:** users reconnect en masse even while other Pods are Ready.
 
-**Phân tích:** connection sống lâu hơn grace; phải có protocol close/reconnect, session state bên ngoài Pod, resume token và điều phối client connection. Tăng grace lên hàng giờ không phải giải pháp vận hành bền vững.
+**Analysis:** connections outlive grace periods; implement protocol close/reconnect handshakes, externalize session state, and use resume tokens. Raising grace to hours is unsustainable operationally.
 
-### Tình huống G — Readiness fail do database overload
+### Scenario G — Readiness Fails Due to Database Overload
 
-**Dấu hiệu:** tất cả Pod trở thành NotReady khi database chậm, Service không có endpoint Ready.
+**Symptom:** all Pods turn NotReady when the DB slows down, leaving the Service with zero Ready endpoints.
 
-**Phân tích:** readiness dependency cần được thiết kế với mục tiêu khả dụng thực, tránh loại mọi Pod khi hệ thống vẫn có thể phục vụ degraded mode. Liveness không nên restart toàn bộ JVM vì database gặp lỗi tạm thời.
+**Analysis:** design readiness around real availability goals, keeping Pods serving in degraded mode when viable. Never tie liveness to transient DB health and restart all JVMs.
 
-### Tình huống H — Rollout status thành công nhưng SLI tăng lỗi
+### Scenario H — `rollout status` Succeeds Yet SLIs Show Rising Errors
 
-**Dấu hiệu:** Deployment báo đủ Available replicas, nhưng client p99 và 503 tăng.
+**Symptom:** Deployment reports full Available replicas while client p99 and 503s spike.
 
-**Phân tích:** rollout là một tầng. Cần xem ingress/gateway connection draining, readiness, client pools, ứng dụng mới, dependency latency và metrics người dùng để xác nhận nguyên nhân.
+**Analysis:** rollouts are only one layer. Check ingress/gateway draining, readiness, client pools, new app regressions, dependency latency, and user-facing metrics to find the real cause.
 
-### Tình huống I — Pod chết vì node mất điện
+### Scenario I — Pod Dies From Node Power Loss
 
-**Dấu hiệu:** không có log TERM/preStop, node NotReady và Pod cũ không phục vụ.
+**Symptom:** no TERM/preStop logs, node turns NotReady, and the old Pod stops serving.
 
-**Phân tích:** không có cơ hội graceful shutdown. Phải dựa vào HA replicas, failure-domain spread, durable queues, transactional semantics và recovery, không phải chỉ tăng grace period.
+**Analysis:** zero opportunity for graceful shutdown. Rely on HA replicas, failure-domain spread, durable queues, transactional semantics, and crash recovery—not longer grace periods.
 
-## 17. Anti-pattern thường gặp
+## 17. Common Anti-Patterns
 
-| Sai lầm | Vì sao gây hại | Thay bằng |
+| Mistake | Why it causes harm | Replace with |
 |---|---|---|
-| `ENTRYPOINT java -jar ...` qua shell không forward signal | JVM có thể không nhận TERM | Exec-form ENTRYPOINT hoặc shell script `exec` |
-| Chỉ tăng `terminationGracePeriodSeconds` | Không sửa logic server/job hoặc connection draining | Graceful shutdown, stop admission, đo in-flight, deadline |
-| preStop `sleep 60` khi grace cũng 60 giây | Không còn ngân sách cho Java shutdown | Chia thời gian rõ ràng, dùng buffer vừa đủ |
-| Chỉ dựa vào readiness false | Connection cũ vẫn có thể gửi request | Server/proxy drain, retry và deadline |
-| Chỉ dựa vào Spring graceful server | Background task và consumer có lifecycle khác | Stop intake, commit/checkpoint, executor shutdown |
-| Đóng Hikari pool ngay lúc SIGTERM | Request đang xử lý không còn DB connection | Chờ in-flight theo lifecycle rồi mới đóng pool |
-| Shutdown hook thực hiện network call không timeout | JVM có thể treo tới SIGKILL | Timeout, fallback và telemetry best-effort |
-| Force delete Pod để hoàn tất rollout | Bỏ qua cơ hội graceful, nguy cơ stateful data | Điều tra termination chậm, dùng runbook và budget |
-| Cho `POST` retry không idempotent | Có thể tạo tác dụng phụ trùng | Idempotency key và transaction |
-| Dùng liveness để kiểm tra mọi dependency | Phụ thuộc lỗi dẫn tới restart toàn bộ replicas | Readiness/degraded mode và liveness nội tại |
-| Xem `Running` là đang nhận traffic | Pod có thể NotReady hoặc đang terminating | Ready/EndpointSlice/SLI |
-| Chỉ kiểm tra exit code 143/137 | Không đủ để phân biệt nguyên nhân | Reason, logs, Events, node, timeline |
-| Cho background job chạy trong Pod không lưu trạng thái | Mất job nếu Pod bị restart | Durable queue, checkpoint, redelivery |
+| `ENTRYPOINT java -jar ...` via shell without signal forwarding | JVM may never receive SIGTERM | Exec-form ENTRYPOINT or shell script using `exec` |
+| Only raising `terminationGracePeriodSeconds` | Does not fix server/job drain logic or proxy draining | Graceful shutdown, stop admission, measured in-flight drain, deadlines |
+| `preStop sleep 60` when grace is also 60s | Leaves zero budget for Java shutdown | Split budget clearly with a sensible buffer |
+| Relying solely on readiness false | Existing connections can still send requests | Server/proxy drain, retries, deadlines |
+| Relying solely on Spring graceful HTTP server | Background tasks and consumers follow separate lifecycles | Stop intake, commit/checkpoint, executor shutdown |
+| Closing Hikari pool immediately on SIGTERM | Active requests lose DB connections mid-flight | Drain dependent work via lifecycle before closing pool |
+| Shutdown hooks making un-timed network calls | JVM can hang until SIGKILL | Bounded timeouts, fallbacks, best-effort telemetry |
+| Force-deleting Pods to finish rollouts | Bypasses graceful shutdown, risks stateful data | Diagnose slow termination using runbooks and budgets |
+| Retrying non-idempotent `POST` blindly | Can create duplicate business side effects | Idempotency keys and transactions |
+| Checking every dependency in liveness | Dependency blips restart all replicas | Readiness/degraded modes and process-internal liveness |
+| Equating `Running` with serving traffic | Pod may be NotReady or terminating | Ready/EndpointSlice/SLIs |
+| Diagnosing solely from exit code 143/137 | Insufficient to separate root causes | Reason, logs, Events, node state, timelines |
+| Running stateless-less background jobs solely in Pod RAM | Jobs vanish on Pod restarts | Durable queues, checkpoints, redelivery |
 
-## 18. Checklist triển khai production
+## 18. Production Readiness Checklist
 
-### A. JVM và application lifecycle
+### A. JVM and Application Lifecycle
 
-- [ ] JVM nhận SIGTERM trực tiếp hoặc qua init/signal-forwarding đúng.
-- [ ] Framework đã bật và thử graceful shutdown với embedded server đang dùng.
-- [ ] Có cơ chế dừng nhận request mới khi terminate.
-- [ ] Đo được in-flight requests và có deadline xử lý.
-- [ ] Async task, executor, scheduler và message consumers có shutdown có giới hạn.
-- [ ] DB pool và outbound clients được đóng sau công việc phụ thuộc.
-- [ ] Log/trace/metrics flush có timeout, không cản shutdown vô hạn.
-- [ ] Request side effects quan trọng có idempotency và transaction semantics.
+- [ ] JVM receives SIGTERM directly or via proper init/signal forwarding.
+- [ ] Framework graceful shutdown enabled and tested with the actual embedded server.
+- [ ] New request admission stops cleanly during termination.
+- [ ] In-flight requests measured and bounded by deadlines.
+- [ ] Async tasks, executors, schedulers, and message consumers shut down within bounded windows.
+- [ ] DB pools and outbound clients close only after dependent work drains.
+- [ ] Log/trace/metric flushes use bounded timeouts and cannot hang shutdown.
+- [ ] Critical side effects enforce idempotency and proper transaction semantics.
 
-### B. Kubernetes workload
+### B. Kubernetes Workload
 
-- [ ] `readinessProbe` thể hiện khả năng phục vụ đúng; không Ready quá sớm.
-- [ ] `startupProbe` bảo vệ JVM warm-up khi cần.
-- [ ] `livenessProbe` không gây restart loop vì dependency tạm thời.
-- [ ] `preStop` chỉ dùng khi hiểu lý do, cách chạy và thời lượng thực tế.
-- [ ] `terminationGracePeriodSeconds` đủ ngân sách và margin.
-- [ ] Deployment rollout strategy, capacity và topology phân bố hợp lý.
-- [ ] PDB phục vụ bảo vệ voluntary eviction khi phù hợp; không nhầm với rollout.
-- [ ] Có cách thu log trước/sau Pod termination từ hệ thống quan sát.
+- [ ] `readinessProbe` accurately reflects serving readiness; does not turn Ready prematurely.
+- [ ] `startupProbe` protects JVM warm-up where needed.
+- [ ] `livenessProbe` avoids restart loops on transient dependency issues.
+- [ ] `preStop` is used only with clear rationale, verified binaries, and measured duration.
+- [ ] `terminationGracePeriodSeconds` covers the full budget plus margin.
+- [ ] Deployment rollout strategy, capacity headroom, and failure-domain spread are appropriate.
+- [ ] PDB protects voluntary evictions where applicable without being confused with rollout controls.
+- [ ] Logs before and after Pod termination are captured by centralized observability.
 
-### C. Networking và clients
+### C. Networking and Clients
 
-- [ ] Đã thử routing update qua EndpointSlice và Ingress/service mesh.
-- [ ] Client keep-alive, HTTP/2/gRPC stream và connection pooling được xem xét.
-- [ ] WebSocket/SSE có tín hiệu đóng và reconnect/resume.
-- [ ] Client timeout, retry/backoff và idempotency được thống nhất.
-- [ ] Không có session/job state chỉ nằm trong RAM Pod nếu không thể mất.
-- [ ] Có SLI lỗi/timeout/latency và công cụ đối soát giao dịch.
+- [ ] Routing updates tested via EndpointSlice and Ingress/service mesh.
+- [ ] Client keep-alive, HTTP/2/gRPC streams, and connection pooling accounted for.
+- [ ] WebSocket/SSE clients handle close frames and reconnect/resume cleanly.
+- [ ] Client timeouts, backoff retries, and idempotency aligned end-to-end.
+- [ ] No unrecoverable session or job state stored solely in Pod RAM.
+- [ ] Error/timeout/latency SLIs and transaction reconciliation tooling in place.
 
-### D. Kiểm thử và vận hành
+### D. Testing and Operations
 
-- [ ] Đã chạy rollout restart trong lab dưới in-flight load.
-- [ ] Đã so sánh graceful và non-graceful trong môi trường tách biệt.
-- [ ] Đã đo timeline preStop → TERM → shutdown → process exit.
-- [ ] Đã theo dõi `Terminating`, EndpointSlice và client errors.
-- [ ] Đã thử tình huống node failure/abrupt loss bằng kỹ thuật an toàn phù hợp.
-- [ ] Có runbook rollback và xử lý request/job bị cắt giữa chừng.
+- [ ] Rollout restart tested in lab under active in-flight load.
+- [ ] Graceful vs. non-graceful shutdown compared in an isolated environment.
+- [ ] Full timeline measured: `preStop` -> SIGTERM -> shutdown -> process exit.
+- [ ] `Terminating` states, EndpointSlices, and client errors monitored during tests.
+- [ ] Node failure/abrupt termination tested safely via appropriate fault techniques.
+- [ ] Runbooks exist for rollbacks and interrupted requests/jobs.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-1. **SIGTERM là yêu cầu dừng, không phải bảo đảm hoàn tất.** Java phải tiếp nhận tín hiệu và có logic lifecycle đúng; SIGKILL/node outage không cho cơ hội cleanup.
-2. **preStop chạy trước SIGTERM và nằm trong cùng grace budget.** Sleep quá dài có thể làm hại nhiều hơn lợi.
-3. **Readiness, EndpointSlice và application graceful shutdown giải quyết các phần khác nhau.** Một Pod ngừng nhận traffic mới không đồng nghĩa mọi connection cũ đã hoàn tất.
-4. **Spring Boot hỗ trợ graceful shutdown**, nhưng `timeout-per-shutdown-phase` là theo pha; HTTP server không tự bảo vệ background worker hoặc dữ liệu giao dịch.
-5. **Quản lý in-flight cần deadline.** HTTP, gRPC, WebSocket, SSE, consumer và job dài có chiến lược khác nhau.
-6. **Đúng đắn nghiệp vụ cần idempotency và durable state.** Một response bị mất sau commit có thể khiến client retry; graceful shutdown chỉ giảm xác suất.
-7. **Deployment strategy và số replica chỉ là một phần HA.** Cần đủ capacity, readiness tốt, phân bố failure domain và quan sát SLI.
-8. **Đo bằng hành vi thực tế dưới tải**, không chỉ bằng `kubectl rollout status` hoặc một exit code. Sử dụng logs, EndpointSlice, in-flight metrics và tỷ lệ lỗi người dùng.
-9. **Không có cấu hình zero-downtime duy nhất cho mọi ứng dụng.** Thiết kế phải theo request duration, transport, proxy, transaction và failure scenarios.
+1. **SIGTERM is a stop request, not a completion guarantee.** Java must catch the signal and run proper lifecycle logic; SIGKILL and node outages skip cleanup completely.
+2. **`preStop` runs before SIGTERM inside the same grace budget.** Excessive sleeping hurts more than it helps.
+3. **Readiness, EndpointSlice, and application graceful shutdown solve different pieces.** Stopping new traffic does not automatically finish old open connections.
+4. **Spring Boot supports graceful shutdown**, yet `timeout-per-shutdown-phase` applies per phase; the HTTP server alone does not protect background workers or transaction integrity.
+5. **In-flight draining needs deadlines.** HTTP, gRPC, WebSockets, SSE, consumers, and long jobs each require tailored strategies.
+6. **Business correctness requires idempotency and durable state.** Responses lost after commit trigger retries; graceful shutdown only lowers the odds.
+7. **Deployment strategy and replica counts are only part of HA.** You also need headroom, accurate readiness, failure-domain spread, and SLI monitoring.
+8. **Validate under real load**, not just via `kubectl rollout status` or exit codes. Inspect logs, EndpointSlices, in-flight metrics, and user error rates.
+9. **No single zero-downtime template fits every app.** Tailor choices to request durations, protocols, proxies, transactions, and failure modes.
 
-Chuỗi tư duy vận hành: **Pod được yêu cầu kết thúc → routing dần ngừng nhận việc mới → JVM nhận SIGTERM → ứng dụng hoàn tất hoặc bàn giao công việc đang xử lý → đóng tài nguyên → process thoát trong grace period → kiểm chứng SLI và dữ liệu**. Khi các tầng Kubernetes, Java và client được thiết kế đồng bộ, rolling update và bảo trì node sẽ an toàn hơn mà không phải phụ thuộc vào việc kéo dài thời gian chờ một cách mù quáng.
+Operational mental model: **Pod termination requested -> routing gradually stops new intake -> JVM receives SIGTERM -> application completes or hands off active work -> resources close -> process exits within grace -> SLIs and data integrity verified**. When Kubernetes, Java, and clients are engineered together, rolling updates and node maintenance stay safe without blindly inflating wait timers.

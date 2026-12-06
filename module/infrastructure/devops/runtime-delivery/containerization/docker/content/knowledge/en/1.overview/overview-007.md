@@ -1,52 +1,52 @@
-# Docker trong môi trường phát triển, kiểm thử và triển khai
+# Docker Across Development, Testing, and Deployment Environments
 
-Docker giúp đóng gói ứng dụng cùng runtime, thư viện và cấu hình mặc định thành **image**, rồi tạo **container** từ image đó ở các môi trường khác nhau. Trong quy trình DevOps, giá trị lớn nhất của Docker là xây dựng một đơn vị triển khai có thể kiểm thử, phân phối và truy vết. Để đạt được tính nhất quán, nhóm phát triển cần quản lý cả image, cấu hình chạy, dữ liệu, mạng, tài nguyên và quy trình phát hành.
+Docker packages an application along with its runtime, libraries, and default configuration into an **image**, and then creates **containers** from that image across different environments. In a DevOps workflow, Docker's greatest value is building a single deployment unit that can be tested, distributed, and traced. To achieve consistency, the team must manage the image, runtime configuration, data, networking, resources, and the release process together.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của Docker Engine, image, container và registry trong vòng đời ứng dụng.
-- Thiết kế môi trường phát triển thuận tiện sửa mã, môi trường kiểm thử có thể lặp lại và môi trường triển khai có kiểm soát.
-- Sử dụng Dockerfile nhiều giai đoạn, BuildKit và Docker Compose để tạo, chạy và kiểm thử một ứng dụng mẫu.
-- Xây dựng luồng CI/CD phát hành cùng một image đã kiểm thử, có khả năng truy vết về phiên bản mã nguồn.
-- Nhận biết các lỗi phổ biến về mạng, volume, cấu hình, tài nguyên và bảo mật khi chuyển môi trường.
+- Distinguish the roles of Docker Engine, images, containers, and registries in the application lifecycle.
+- Design a development environment convenient for editing code, a repeatable testing environment, and a controlled deployment environment.
+- Use multi-stage Dockerfiles, BuildKit, and Docker Compose to build, run, and test a sample application.
+- Build a CI/CD flow that releases the exact tested image with traceability back to the source code version.
+- Recognize common pitfalls in networking, volumes, configuration, resources, and security when promoting across environments.
 
-## 1. Mô hình chung: một image, nhiều môi trường chạy
+## 1. General Model: One Image, Multiple Runtime Environments
 
-Docker Engine nhận lệnh build, pull, create, run, stop; quản lý container, image, network và volume trên máy chạy Docker. Dockerfile mô tả cách tạo image; BuildKit thực thi quá trình build và tối ưu cache; Docker Compose mô tả cách chạy một hoặc nhiều dịch vụ; registry lưu và phân phối image giữa máy phát triển, CI và máy triển khai.
+Docker Engine accepts build, pull, create, run, and stop commands; it manages containers, images, networks, and volumes on the Docker host. A Dockerfile describes how to build an image; BuildKit executes the build and optimizes caching; Docker Compose declares how to run one or more services; a registry stores and distributes images among developer machines, CI, and deployment hosts.
 
 ~~~mermaid
 flowchart LR
-    A["Mã nguồn + Dockerfile"] --> B["BuildKit tạo image"]
+    A["Source code + Dockerfile"] --> B["BuildKit builds image"]
     B --> C["Image registry"]
     B --> D["Dev: container + bind mount"]
-    B --> E["Test: container tạm thời"]
-    C --> F["Staging: image theo digest"]
-    C --> G["Production: cùng image digest"]
-    D --> H["Phản hồi sửa mã"]
-    E --> I["Kết quả kiểm thử"]
-    F --> J["Kiểm tra trước phát hành"]
+    B --> E["Test: ephemeral container"]
+    C --> F["Staging: image by digest"]
+    C --> G["Production: same image digest"]
+    D --> H["Code edit feedback"]
+    E --> I["Test results"]
+    F --> J["Pre-release verification"]
 ~~~
 
-**Image** là mẫu chỉ đọc gồm các layer và metadata; **container** là một phiên chạy có lớp ghi riêng, trạng thái tiến trình và cấu hình mạng/tài nguyên. Một image có thể tạo nhiều container độc lập. Khi container bị xóa, dữ liệu chỉ nằm trong lớp ghi của nó cũng mất; dữ liệu cần giữ lâu phải nằm ở volume, hệ thống lưu trữ ngoài hoặc dịch vụ chuyên trách.
+An **image** is a read-only template consisting of layers and metadata; a **container** is a running or stopped instance with its own writable layer, process state, and network/resource settings. One image can spawn multiple independent containers. When a container is deleted, data stored only in its writable layer is lost too; data that must persist belongs in a volume, external storage, or a dedicated service.
 
-| Khía cạnh | Phát triển (dev) | Kiểm thử (test/CI) | Triển khai (staging/production) |
+| Aspect | Development (dev) | Testing (test/CI) | Deployment (staging/production) |
 | --- | --- | --- | --- |
-| Mục tiêu | Sửa mã và phản hồi nhanh | Kết quả lặp lại, phát hiện lỗi | Ổn định, bảo mật, quan sát và phục hồi |
-| Mã nguồn | Có thể bind mount mã từ máy lập trình | Đóng gói vào image, không sửa khi chạy | Dùng image đã phát hành, không bind mount mã |
-| Tag/digest | Tag cục bộ có thể thay đổi | Gắn build với commit | Khóa phiên bản bằng digest hoặc tag được quản trị chặt |
-| Cấu hình | Biến môi trường dành cho dev | Biến môi trường và dữ liệu kiểm thử riêng | Cấu hình và secret từ hệ thống vận hành |
-| Phụ thuộc | Dịch vụ giả lập hoặc database cục bộ | Dịch vụ tạm thời, dữ liệu tạo mới | Dịch vụ bền vững và có kế hoạch backup |
-| Vòng đời | Dễ khởi động, dừng, xóa, tạo lại | Tự động dựng và dọn sau mỗi lần chạy | Health check, giới hạn tài nguyên, rollout và rollback |
+| Goal | Fast code edits and feedback | Repeatable results, catching bugs | Stability, security, observability, and recovery |
+| Source code | Can bind-mount code from developer machine | Packaged inside image, unchanged at runtime | Uses released image, no source bind mounts |
+| Tag/digest | Local mutable tags | Build tied to commit | Locked by digest or tightly governed tag |
+| Configuration | Dev-specific environment variables | Isolated test env vars and test data | Config and secrets from operations systems |
+| Dependencies | Mock services or local database | Ephemeral services, freshly initialized data | Durable services with a backup plan |
+| Lifecycle | Easy to start, stop, delete, recreate | Automated spin-up and teardown per run | Health checks, resource limits, rollout, and rollback |
 
-Nguyên tắc cốt lõi là **build một lần, kiểm thử artifact đó, rồi triển khai chính artifact đã kiểm thử**. Mỗi môi trường có thể cấp biến môi trường, secret, endpoint và tài nguyên khác nhau; các thay đổi này không đòi hỏi sửa hay build lại mã nguồn trong image.
+The core principle is **build once, test that artifact, and deploy the exact tested artifact**. Each environment can supply different environment variables, secrets, endpoints, and resources; those changes do not require editing or rebuilding the source code inside the image.
 
-Docker không tự bảo đảm các môi trường giống hệt nhau. Kernel, kiến trúc CPU (`amd64`/`arm64`), cấu hình mạng, mount, thời gian hệ thống và dịch vụ bên ngoài vẫn có thể khác. Container Linux dùng kernel Linux của máy chủ; trên Docker Desktop, Docker chạy thông qua một môi trường Linux được quản lý bên dưới hệ điều hành máy cá nhân.
+Docker does not automatically guarantee identical environments. The kernel, CPU architecture (`amd64`/`arm64`), network configuration, mounts, system time, and external services can still differ. Linux containers use the host's Linux kernel; on Docker Desktop, Docker runs inside a Linux environment managed underneath the personal OS.
 
-## 2. Ví dụ xuyên suốt: đóng gói một API Node.js
+## 2. End-to-End Example: Packaging a Node.js API
 
-Ta dùng một API HTTP nhỏ có endpoint `GET /healthz` để thấy rõ cách sử dụng cùng mã nguồn qua ba môi trường. Ví dụ này không cần database; ở hệ thống thực, có thể thêm PostgreSQL, Redis hoặc dịch vụ khác qua Compose và kiểm thử tích hợp.
+We will use a small HTTP API with a `GET /healthz` endpoint to see clearly how the same source code moves across all three environments. This example requires no database; in real systems, you can add PostgreSQL, Redis, or other services via Compose for integration testing.
 
-Cấu trúc dự án:
+Project structure:
 
 ~~~text
 demo-api/
@@ -77,7 +77,7 @@ demo-api/
 }
 ~~~
 
-Tạo `package-lock.json` bằng `npm install --package-lock-only` rồi commit lockfile vào Git. `npm ci` trong Dockerfile yêu cầu lockfile khớp với `package.json`; đây là cơ chế giúp cài dependency theo phiên bản đã khóa.
+Generate `package-lock.json` via `npm install --package-lock-only` and commit the lockfile to Git. `npm ci` inside the Dockerfile requires the lockfile to match `package.json`; this ensures dependencies are installed at pinned versions.
 
 `src/server.js`:
 
@@ -108,7 +108,7 @@ if (require.main === module) {
 module.exports = { createServer };
 ~~~
 
-Ứng dụng lắng nghe trên `0.0.0.0` để container khác hoặc cổng đã publish có thể kết nối; nếu chỉ lắng nghe `127.0.0.1` bên trong container, truy cập từ bên ngoài container thường sẽ thất bại.
+The application listens on `0.0.0.0` so sibling containers or published ports can connect; if it listens only on `127.0.0.1` inside the container, external connections to the container will generally fail.
 
 `test/health.test.js`:
 
@@ -132,9 +132,9 @@ test('GET /healthz returns HTTP 200', async () => {
 });
 ~~~
 
-Bài kiểm thử dùng bộ `node:test` có sẵn trong Node.js. API mẫu không ghi dữ liệu; ứng dụng thật cần kiểm thử cả thao tác với database, timeout, lỗi dependency và cách đóng tiến trình.
+The test uses Node.js's built-in `node:test` runner. The sample API writes no data; real applications must also test database interactions, timeouts, dependency errors, and graceful shutdown.
 
-## 3. Dockerfile nhiều giai đoạn và BuildKit
+## 3. Multi-Stage Dockerfiles and BuildKit
 
 `Dockerfile`:
 
@@ -170,14 +170,14 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 CMD node 
 CMD ["node", "src/server.js"]
 ~~~
 
-Các giai đoạn có mục đích khác nhau:
+Each stage serves a distinct purpose:
 
-1. `deps` cài dependency theo lockfile. Lệnh `COPY` chỉ sao chép manifest trước nên thay mã nguồn không tự động làm mất cache của bước cài đặt.
-2. `dev` giữ công cụ cần cho phát triển và cho phép chạy chế độ watch.
-3. `test` chạy unit test ngay trong quá trình build; khi stage này lỗi, build tiếp sang `runtime` cũng thất bại vì `runtime` sao chép mã từ `test`.
-4. `prod-deps` bỏ dependency chỉ phục vụ phát triển; `runtime` chỉ nhận phần cần để chạy, không mang theo cây test hoặc mã công cụ build.
+1. `deps` installs dependencies from the lockfile. Copying only the manifests first ensures source code edits do not automatically bust the install cache.
+2. `dev` retains development tooling and allows running in watch mode.
+3. `test` runs unit tests during the build; if this stage fails, building `runtime` also fails because `runtime` copies code from `test`.
+4. `prod-deps` strips dev-only dependencies; `runtime` receives only what is needed to run, omitting test suites and build tooling.
 
-Các lệnh thường dùng:
+Common commands:
 
 ~~~bash
 docker build --target dev -t demo-api:dev .
@@ -186,15 +186,15 @@ docker build --target runtime -t demo-api:local .
 docker run --rm -p 127.0.0.1:3000:3000 demo-api:local
 ~~~
 
-Kiểm tra từ một terminal khác:
+Verify from another terminal:
 
 ~~~bash
 curl --fail http://127.0.0.1:3000/healthz
 ~~~
 
-`EXPOSE 3000` chỉ ghi metadata về cổng; tùy chọn `-p` mới publish cổng từ host sang container. Ví dụ bind cổng host vào `127.0.0.1` để chỉ máy cục bộ truy cập. Với dịch vụ production public, thường đặt reverse proxy hoặc load balancer ở phía trước.
+`EXPOSE 3000` only records port metadata; `-p` publishes the port from the host to the container. Here the host port is bound to `127.0.0.1` so only the local machine can reach it. For public production services, a reverse proxy or load balancer typically sits in front.
 
-Tạo `.dockerignore` để tránh đưa file thừa và thông tin nhạy cảm vào build context:
+Create `.dockerignore` to keep unnecessary files and sensitive data out of the build context:
 
 ~~~dockerignore
 .git
@@ -207,10 +207,10 @@ npm-debug.log*
 !.env.example
 ~~~
 
-BuildKit hỗ trợ cache mount như `RUN --mount=type=cache` ở trên. Cache giúp tải dependency nhanh hơn qua các lần build, nhưng **không phải thành phần của image cuối**. Khi build cần token truy cập repository riêng, dùng secret mount thay vì `ARG` hay `ENV`:
+BuildKit supports cache mounts like `RUN --mount=type=cache` above. The cache speeds up dependency downloads across builds, yet **does not become part of the final image**. When a build needs tokens to access a private repository, use a secret mount instead of `ARG` or `ENV`:
 
 ~~~dockerfile
-# Ví dụ riêng cho dự án dùng private npm registry:
+# Separate example for a project using a private npm registry:
 RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
     --mount=type=cache,target=/root/.npm npm ci
 ~~~
@@ -219,13 +219,13 @@ RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
 docker build --secret id=npmrc,src=.npmrc --target runtime .
 ~~~
 
-Đoạn minh họa secret mount là biến thể thay thế lệnh `npm ci` trong stage `deps` khi cần registry riêng; không thêm hai lệnh cài đặt song song. File `.npmrc` chứa thông tin bí mật cần nằm ngoài Git và được chặn khỏi build context. Secret mount chỉ tồn tại trong bước `RUN` tương ứng, không nên ghi giá trị secret ra layer hoặc log.
+The secret mount snippet is a replacement variant for the `npm ci` command in the `deps` stage when a private registry is required; do not add two parallel install commands. The `.npmrc` file containing secrets must stay out of Git and be excluded from the build context. The secret mount exists only during that `RUN` step; do not print secret values to layers or logs.
 
-Trong môi trường nghiêm ngặt, khóa base image theo digest sau khi đánh giá phiên bản và lỗ hổng. Tag như `node:24-bookworm-slim` thuận tiện cho bài thực hành nhưng tag có thể trỏ tới nội dung mới theo thời gian.
+In strict environments, pin the base image by digest after evaluating version and vulnerabilities. A tag like `node:24-bookworm-slim` is convenient for exercises, yet tags can point to updated content over time.
 
-## 4. Môi trường phát triển: thay mã nhanh, phụ thuộc rõ ràng
+## 4. Development Environment: Fast Edits, Explicit Dependencies
 
-`compose.yaml` dùng cho máy phát triển:
+`compose.yaml` for a developer workstation:
 
 ~~~yaml
 services:
@@ -248,7 +248,7 @@ volumes:
   node_modules:
 ~~~
 
-Chạy tại thư mục `demo-api`:
+Run inside the `demo-api` directory:
 
 ~~~bash
 docker compose up --build
@@ -257,34 +257,34 @@ docker compose logs --tail=100 api
 docker compose down
 ~~~
 
-Bind mount `.:/app` giúp mã sửa trên máy lập trình được nhìn thấy trong container. Volume `node_modules:/app/node_modules` giữ dependency theo môi trường Linux của container, tránh dùng nhầm `node_modules` được cài trên máy host; Docker có thể khởi tạo volume mới bằng nội dung đã có trong image. Nếu lockfile hoặc dependency thay đổi, hãy chạy lại `npm ci` trong container và kiểm tra dữ liệu volume.
+The bind mount `.:/app` makes source edits on the developer's host immediately visible inside the container. The `node_modules:/app/node_modules` volume keeps dependencies tailored to the container's Linux environment, avoiding collisions with a host-installed `node_modules`; Docker initializes a fresh volume from the contents already present in the image. If the lockfile or dependencies change, re-run `npm ci` inside the container and verify the volume state.
 
-Docker Compose tự tạo network cho project; các service trong cùng network có thể dùng tên service làm hostname (ví dụ `postgres:5432`). Từ bên trong container `api`, `localhost` là chính container `api`, không phải host và cũng không phải container database. Biến môi trường nên mang endpoint thực của môi trường tương ứng.
+Docker Compose automatically creates a network for the project; services on the same network can reach each other by service name as hostname (e.g., `postgres:5432`). Inside the `api` container, `localhost` refers to the `api` container itself, not the host and not the database container. Environment variables should carry the actual endpoints for each target environment.
 
-Một số lưu ý khi phát triển:
+Development notes:
 
-- Không đưa mật khẩu thực vào `compose.yaml` hoặc commit `.env`; `environment`/`env_file` phù hợp cho cấu hình không bí mật hoặc môi trường dev đã được kiểm soát.
-- File watcher qua bind mount có thể hoạt động khác nhau giữa Linux và Docker Desktop; kiểm tra cơ chế watch/polling của công cụ khi sửa file nhưng ứng dụng không tải lại.
-- Volume phục vụ phát triển là trạng thái tạm có thể tái tạo. Dùng `docker compose down --volumes` chỉ khi chủ động muốn xóa cả dữ liệu volume của project.
-- Chạy ứng dụng bằng `CMD` dạng mảng/exec form để tiến trình nhận tín hiệu dừng; `init: true` giúp thu gom tiến trình con trong môi trường dev.
+- Do not place real passwords in `compose.yaml` or commit `.env`; `environment`/`env_file` are suitable for non-secret settings or controlled dev environments.
+- File watchers over bind mounts can behave differently between Linux and Docker Desktop; check your tool's watch/polling options if file edits fail to trigger reloads.
+- Dev volumes hold ephemeral state that can be recreated. Use `docker compose down --volumes` only when you intentionally want to wipe project volume data.
+- Run applications with exec-form `CMD` (JSON array) so processes receive stop signals; `init: true` helps reap child processes in dev.
 
-## 5. Môi trường kiểm thử: dựng được, chạy được, xóa được
+## 5. Testing Environment: Build It, Run It, Tear It Down
 
-Kiểm thử bằng container gồm nhiều lớp. Unit test xác minh hàm hoặc module; integration test xác minh kết nối với dịch vụ phụ thuộc; smoke test xác minh image cuối có thể khởi động và trả kết quả tối thiểu; kiểm thử tải và bảo mật đánh giá ứng dụng dưới những điều kiện khác. Chạy `npm test` trên máy host chưa đủ để bảo đảm image production hoạt động.
+Container testing spans multiple layers. Unit tests verify functions or modules; integration tests verify connections to dependent services; smoke tests verify that the final image starts and returns minimal expected responses; load and security tests evaluate the app under other conditions. Running `npm test` on the host is not enough to prove the production image works.
 
-Đầu tiên, CI build target `test` để chạy unit test:
+First, CI builds the `test` target to run unit tests:
 
 ~~~bash
 docker build --target test -t demo-api:test .
 ~~~
 
-Tiếp theo, build **một image ứng viên** từ target `runtime` rồi chạy smoke test trên chính image đó trong network nội bộ:
+Next, build a **candidate image** from the `runtime` target and run a smoke test against that exact image on an internal network:
 
 ~~~bash
 docker build --target runtime -t demo-api:candidate .
 ~~~
 
-Tạo `compose.test.yaml`:
+Create `compose.test.yaml`:
 
 ~~~yaml
 services:
@@ -310,39 +310,39 @@ docker compose -f compose.test.yaml up --no-build --abort-on-container-exit --ex
 docker compose -f compose.test.yaml down --volumes
 ~~~
 
-Dockerfile đã khai báo `HEALTHCHECK` cho image `runtime`. Compose đợi `api` được báo healthy rồi mới chạy `smoke`; `smoke` truy cập bằng hostname `api` trong network Compose, không cần publish cổng ra host. Cờ `--no-build` tránh tạo lại image ứng viên; `--exit-code-from smoke` trả trạng thái của bước kiểm thử làm mã thoát lệnh, giúp CI xác định pass/fail. Khi dùng runner CI khác máy, có thể push image ứng viên vào registry tạm, chạy smoke test bằng digest đó, rồi promote đúng digest sau khi đạt yêu cầu.
+The Dockerfile defines a `HEALTHCHECK` on the `runtime` image. Compose waits until `api` reports healthy before starting `smoke`; `smoke` reaches `api` by service hostname on the Compose network, without publishing ports to the host. `--no-build` prevents rebuilding the candidate image; `--exit-code-from smoke` propagates the test runner's exit status so CI can determine pass/fail. When CI runners span different machines, you can push the candidate image to a staging registry, run smoke tests by digest, and promote that exact digest once checks pass.
 
-Health check không đồng nghĩa ứng dụng đã sẵn sàng phục vụ mọi loại yêu cầu. Ví dụ, `/healthz` ở đây chỉ xác minh HTTP server còn phản hồi; ứng dụng thật có thể cần endpoint readiness kiểm tra những dependency bắt buộc. `depends_on` hỗ trợ thứ tự khởi động và điều kiện ban đầu, không tự xử lý mọi tình huống dịch vụ phía sau bị lỗi sau khi đã khởi động.
+A passing health check does not prove the app is ready for every request type. Here `/healthz` only checks that the HTTP server responds; real applications may need a readiness endpoint verifying required dependencies. `depends_on` manages startup ordering and initial readiness, not every downstream failure after startup.
 
-Với kiểm thử tích hợp có database, thêm service database tạm, health check của database và dữ liệu fixture trong project Compose dành cho test. Mỗi lần chạy nên dùng database hoặc schema riêng; không trỏ CI tới database production, không phụ thuộc dữ liệu được giữ lại từ lượt trước.
+For integration tests with a database, add an ephemeral database service, a database health check, and test fixtures in the test Compose project. Each run should use a fresh database or schema; never point CI at a production database or depend on leftover state from prior runs.
 
-## 6. Từ CI tới staging và production: giữ nguyên artifact
+## 6. From CI to Staging and Production: Keeping the Same Artifact
 
-Một pipeline phát hành thực tế có thể diễn ra như sau:
+A real-world release pipeline might look like this:
 
 ~~~mermaid
 flowchart LR
-    A["Commit mã + lockfile"] --> B["Unit test + build"]
+    A["Commit code + lockfile"] --> B["Unit test + build"]
     B --> C["Smoke/integration test"]
-    C --> D["Quét image + SBOM"]
-    D --> E["Push lên registry"]
-    E --> F["Lấy digest + ghi release"]
+    C --> D["Scan image + SBOM"]
+    D --> E["Push to registry"]
+    E --> F["Capture digest + record release"]
     F --> G["Deploy staging"]
-    G --> H["Kiểm tra và phê duyệt"]
+    G --> H["Verify and approve"]
     H --> I["Deploy production"]
-    I --> J["Quan sát + rollback nếu cần"]
+    I --> J["Observe + rollback if needed"]
 ~~~
 
-| Cổng kiểm soát | Nội dung xác minh | Khi thất bại |
+| Control gate | What is verified | On failure |
 | --- | --- | --- |
-| Build | Dockerfile chạy được, dependency theo lockfile | Dừng pipeline |
-| Test | Unit, integration, smoke test và hợp đồng API thiết yếu | Không phát hành image |
-| Security | Quét CVE, kiểm tra secret, cấu hình và chính sách image | Chặn hoặc yêu cầu xử lý theo mức rủi ro |
-| Publish | Image có tag gắn với commit; lưu digest và metadata | Không chuyển sang deploy |
-| Staging | Kết nối dịch vụ, migration, health/readiness, log và metric | Không promote lên production |
-| Production | Triển khai theo đợt, kiểm tra lỗi và hiệu năng | Rollback về digest đã biết tốt |
+| Build | Dockerfile builds cleanly, dependencies match lockfile | Stop pipeline |
+| Test | Unit, integration, smoke tests, and key API contracts | Do not release image |
+| Security | CVE scan, secret scan, configuration and image policy checks | Block or require remediation by risk level |
+| Publish | Image tagged with commit; digest and metadata recorded | Do not proceed to deploy |
+| Staging | Service connectivity, migrations, health/readiness, logs, metrics | Do not promote to production |
+| Production | Phased rollout, error rate and performance verification | Roll back to known-good digest |
 
-Ví dụ CI gắn **image ứng viên đã qua smoke test** với commit `abc1234` rồi push, không build lại:
+Example CI tagging and pushing a **candidate image that passed smoke tests** for commit `abc1234` without rebuilding:
 
 ~~~bash
 docker tag demo-api:candidate registry.example.com/team/demo-api:abc1234
@@ -350,9 +350,9 @@ docker push registry.example.com/team/demo-api:abc1234
 docker buildx imagetools inspect registry.example.com/team/demo-api:abc1234
 ~~~
 
-Registry trả về digest dạng `sha256:...`. Lưu digest của image hoặc manifest tương ứng với nền tảng triển khai vào bản ghi release. Dùng tham chiếu `registry.example.com/team/demo-api@sha256:...` để triển khai ở staging và production; thay phần `...` bằng digest thực lấy từ registry. Tag có thể bị gắn lại vào nội dung khác, còn digest xác định nội dung artifact.
+The registry returns a digest formatted as `sha256:...`. Record the image or platform-specific manifest digest in the release record. Use `registry.example.com/team/demo-api@sha256:...` when deploying to staging and production; replace `...` with the real digest from the registry. Tags can be reassigned to different content, whereas a digest pins the artifact content.
 
-Một cấu hình Compose tối giản cho **máy triển khai đơn lẻ**, ví dụ `compose.prod.yaml`:
+A minimal Compose setup for a **single deployment host**, e.g., `compose.prod.yaml`:
 
 ~~~yaml
 services:
@@ -376,9 +376,9 @@ services:
       - "127.0.0.1:3000:3000"
 ~~~
 
-Đây là mẫu minh họa: digest và tài nguyên phải được điều chỉnh theo artifact, tải thực tế và hệ thống triển khai. File `runtime.env` là cấu hình riêng của máy triển khai, không commit cùng mã nguồn; bí mật production nên lấy từ secret manager hoặc file được cấp quyền truy cập chặt chẽ. Biến môi trường có thể bị người có quyền quản trị container đọc được, nên không xem chúng là cơ chế bảo vệ secret tuyệt đối.
+This is an illustrative template: digest and resource limits must be tuned to your artifact, actual workload, and target host. `runtime.env` holds host-specific config and is not committed with source code; production secrets should come from a secret manager or tightly permissioned files. Environment variables can be read by anyone with container admin access, so do not treat them as absolute secret protection.
 
-Quy trình vận hành trên host mẫu:
+Operational workflow on the sample host:
 
 ~~~bash
 docker compose -f compose.prod.yaml config
@@ -388,63 +388,63 @@ docker compose -f compose.prod.yaml ps
 docker compose -f compose.prod.yaml logs --tail=100 api
 ~~~
 
-`docker compose config` giúp kiểm tra Compose file sau khi nội suy cấu hình. Không chia sẻ đầu ra lệnh này nếu có dữ liệu nhạy cảm. Với dịch vụ public, nên đặt reverse proxy hoặc load balancer phía trước cổng loopback của API và cấu hình TLS, domain, timeout, giới hạn lưu lượng ở tầng phù hợp.
+`docker compose config` validates the Compose file after interpolation. Never share its output if it contains sensitive values. For public production services, place a reverse proxy or load balancer in front of the API's loopback port and configure TLS, domain routing, timeouts, and rate limiting at the appropriate layer.
 
-**Rollback** nghĩa là đổi tham chiếu image về digest đã được kiểm thử trước đó rồi triển khai lại. Nếu có database migration không tương thích ngược, rollback image có thể không đủ; cần thiết kế chiến lược migration tương thích và kế hoạch phục hồi dữ liệu.
+**Rollback** means switching the image reference back to a previously tested digest and redeploying. If a release included backward-incompatible database migrations, rolling back the image alone may not suffice; design backward-compatible migrations and a data recovery plan.
 
-Docker Compose phù hợp cho local development, test và nhiều triển khai đơn host. Khi cần scheduling nhiều node, tự phục hồi theo cluster, phân phối tải và rollout nâng cao, cần giải pháp điều phối đáp ứng các yêu cầu đó; Compose tự nó không cung cấp đầy đủ các chức năng điều phối đa host.
+Docker Compose fits local development, testing, and many single-host deployments. When you need multi-node scheduling, cluster-level self-healing, load distribution, and advanced rollouts, adopt an orchestrator matching those needs; Compose alone does not provide full multi-host orchestration.
 
-## 7. Những khác biệt môi trường phải thiết kế rõ
+## 7. Environment Differences You Must Design Explicitly
 
-### Mạng và service discovery
+### Networking and Service Discovery
 
-- `docker run -p 8080:3000` nghĩa là cổng 8080 của host chuyển tới cổng 3000 trong container; `EXPOSE` không tự tạo ánh xạ này.
-- Container trong cùng network Compose kết nối qua tên service và cổng container, chẳng hạn `http://api:3000`, không dùng cổng publish trên host.
-- `localhost` trong một container chỉ container đó. Kết nối từ container sang host cần địa chỉ hoặc cơ chế host gateway phù hợp nền tảng.
-- Không publish database hoặc service quản trị ra toàn bộ interface nếu chỉ các container nội bộ cần dùng.
+- `docker run -p 8080:3000` routes host port 8080 to container port 3000; `EXPOSE` does not create this mapping.
+- Containers on the same Compose network connect using service name and container port, such as `http://api:3000`, not the host-published port.
+- `localhost` inside a container means that container itself. Connecting from a container to the host requires the platform-appropriate host gateway address or mechanism.
+- Do not publish databases or admin services on all interfaces if only internal containers need access.
 
-### Dữ liệu và volume
+### Data and Volumes
 
-- **Bind mount** phù hợp với source code khi phát triển; nội dung và quyền file chịu ảnh hưởng của host.
-- **Named volume** phù hợp dữ liệu cần bền qua việc xóa/tạo container, ví dụ dữ liệu database đơn host; backup và restore vẫn cần kế hoạch riêng.
-- **Lớp ghi của container** phù hợp dữ liệu tạm. Thay container có thể làm mất dữ liệu này; volume cũng không mặc nhiên được backup khi backup image.
-- Production nên coi filesystem ứng dụng là bất biến; file upload, log và dữ liệu nghiệp vụ cần được chuyển tới hệ thống lưu trữ phù hợp.
+- **Bind mounts** fit source code during development; file contents and permissions are affected by the host.
+- **Named volumes** fit data that must survive container deletion/recreation, such as single-host database storage; backups and restores still need a dedicated plan.
+- **Container writable layers** fit transient data. Replacing a container discards this data; backing up an image does not back up volumes.
+- Production should treat the application filesystem as immutable; uploads, logs, and business data belong in appropriate storage systems.
 
-### Tài nguyên và tín hiệu hệ thống
+### Resources and System Signals
 
-- Giới hạn CPU, memory, số tiến trình và số file handle theo nhu cầu thực tế. Không có giới hạn có thể khiến một workload gây ảnh hưởng workload khác trên cùng host.
-- Khi chạm giới hạn memory, tiến trình có thể bị OOM kill; theo dõi `docker stats`, mã thoát container và metric từ host.
-- Ứng dụng cần xử lý `SIGTERM` để ngừng nhận việc mới và hoàn tất tác vụ đang chạy trong khoảng thời gian cho phép. Trong Dockerfile, ưu tiên `CMD ["node", "..."]` thay cho shell form khó chuyển tiếp tín hiệu.
-- `HEALTHCHECK` giúp báo trạng thái healthy/unhealthy. Docker Engine không mặc nhiên restart container chỉ vì trạng thái unhealthy; cơ chế phục hồi phải được thiết kế ở lớp triển khai.
+- Cap CPU, memory, PIDs, and open file descriptors according to real needs. Uncapped workloads can starve sibling workloads on the same host.
+- Hitting a memory limit can trigger an OOM kill; monitor `docker stats`, container exit codes, and host metrics.
+- Applications must handle `SIGTERM` to stop accepting new work and drain active tasks within the grace window. In Dockerfiles, prefer `CMD ["node", "..."]` over shell form, which often fails to forward signals.
+- `HEALTHCHECK` reports `healthy`/`unhealthy` status. Docker Engine does not restart a container by default merely because it becomes unhealthy; recovery must be handled at the deployment/orchestration layer.
 
-## 8. Bảo mật image và chuỗi cung ứng
+## 8. Image and Supply Chain Security
 
-Việc container hóa không làm ứng dụng tự động an toàn. Cần kiểm soát từ nguồn phụ thuộc đến runtime:
+Containerization does not automatically make an application secure. Enforce controls from dependency sources through runtime:
 
-1. **Nguồn image:** dùng image chính thống/được thẩm định, quản lý cập nhật bản vá và cân nhắc khóa base image bằng digest.
-2. **Dependency:** commit lockfile, sử dụng `npm ci` và quét package; không tải phụ thuộc tùy ý tại thời điểm container khởi động.
-3. **Build:** giới hạn build context với `.dockerignore`; cấp secret bằng BuildKit secret mount; không ghi token vào `ARG`, layer, artifact hay log.
-4. **Artifact:** quét lỗ hổng, tạo danh mục thành phần phần mềm (SBOM), ghi lại commit, digest, kết quả CI và provenance; ký image hoặc xác minh nguồn gốc khi chính sách yêu cầu.
-5. **Runtime:** chạy bằng người dùng không phải root, bỏ Linux capabilities không cần, ưu tiên filesystem chỉ đọc, cấp giới hạn tài nguyên và chỉ mở cổng cần thiết.
-6. **Quyền truy cập:** không mount `/var/run/docker.sock` cho ứng dụng thông thường, tránh `--privileged` và hạn chế quyền đối với registry, secret, host và pipeline.
+1. **Image provenance:** use official/vetted images, manage patch updates, and consider pinning base images by digest.
+2. **Dependencies:** commit lockfiles, run `npm ci`, and scan packages; never download arbitrary dependencies at container startup.
+3. **Build:** narrow build context with `.dockerignore`; inject build secrets via BuildKit secret mounts; never leak tokens into `ARG`, layers, artifacts, or logs.
+4. **Artifacts:** scan for vulnerabilities, generate a Software Bill of Materials (SBOM), record commit, digest, CI results, and provenance; sign images or verify provenance when required by policy.
+5. **Runtime:** run as non-root, drop unnecessary Linux capabilities, prefer read-only filesystems, set resource limits, and expose only required ports.
+6. **Access privileges:** do not mount `/var/run/docker.sock` for ordinary apps, avoid `--privileged`, and enforce least privilege on registries, secrets, hosts, and pipelines.
 
-Không phải cờ hardening nào cũng phù hợp mọi ứng dụng: ví dụ `read_only: true` sẽ gây lỗi nếu ứng dụng ghi file vào thư mục chưa được gắn volume hoặc tmpfs. Phải xác định trước nhu cầu ghi file, quyền user và các thư mục cần mount, sau đó thử nghiệm trong staging.
+Not every hardening flag fits every app out of the box: for example, `read_only: true` breaks applications that write to directories lacking a volume or tmpfs mount. Identify write paths, user permissions, and mount targets up front, then validate in staging.
 
-## 9. Chẩn đoán các lỗi thường gặp
+## 9. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xác minh và xử lý |
+| Symptom | Common cause | Verification and resolution |
 | --- | --- | --- |
-| Build lỗi ở `npm ci` | Thiếu hoặc lệch `package-lock.json`; dependency không tương thích nền tảng | Đồng bộ lockfile; kiểm tra log build và phiên bản Node/base image |
-| Dev sửa code nhưng container không cập nhật | Bind mount sai đường dẫn, watcher không nhận sự kiện, image cũ | `docker compose config`, kiểm tra mount bằng `docker compose exec`, kiểm tra watch/polling |
-| API không truy cập được từ host | Thiếu `-p`, process chỉ listen `127.0.0.1` trong container hoặc sai cổng | Kiểm tra `docker compose ps`, port mapping và địa chỉ bind của app |
-| API không nối tới database | Dùng `localhost` thay cho tên service; DB chưa sẵn sàng | Dùng hostname của service, kiểm tra network, log, health và retry có giới hạn |
-| Container chạy dev nhưng lỗi production | Dev bind mount che file bị thiếu trong image; thiếu env hoặc quyền ghi | Chạy thử target `runtime` không mount mã và với cấu hình gần production |
-| Container liên tục khởi động lại | Tiến trình chính thoát; lỗi cấu hình, thiếu secret, không đủ tài nguyên | `docker compose logs`, `docker inspect`, exit code và `docker stats` |
-| Image chạy trên máy này nhưng lỗi máy khác | Khác kiến trúc CPU, thư viện native hoặc dependency hệ điều hành | Xác định platform, build/test đúng `linux/amd64` hoặc `linux/arm64` cần hỗ trợ |
-| Dữ liệu biến mất sau khi tái tạo container | Dữ liệu nằm ở lớp ghi thay vì volume hoặc external storage | Kiểm tra mount, backup và quy trình restore trước khi thay container |
-| Health check báo unhealthy | Endpoint sai, app chưa sẵn sàng, timeout quá ngắn | Kiểm tra `docker inspect` và gọi endpoint ngay trong container |
+| Build fails at `npm ci` | Missing or out-of-sync `package-lock.json`; platform-incompatible dependency | Sync lockfile; inspect build logs and Node/base image versions |
+| Code changes in dev don't reflect in container | Wrong bind mount path, file watcher missing events, stale image | Run `docker compose config`, inspect mounts with `docker compose exec`, check watch/polling |
+| API unreachable from host | Missing `-p`, process binds `127.0.0.1` inside container, or wrong port | Check `docker compose ps`, port mappings, and app bind address |
+| API cannot reach database | Used `localhost` instead of service name; DB not ready | Use service hostname, inspect network, logs, health, and bounded retries |
+| Container works in dev but fails in prod | Dev bind mount masked missing image files; missing env var or write permissions | Test `runtime` target without code bind mounts and with prod-like config |
+| Container restarts continuously | Main process exits; config error, missing secret, insufficient resources | Check `docker compose logs`, `docker inspect`, exit code, and `docker stats` |
+| Image runs on one machine but fails on another | Different CPU architecture, native libraries, or OS dependencies | Verify target platform; build/test explicitly for `linux/amd64` or `linux/arm64` |
+| Data disappears after container recreation | Data written to writable layer instead of volume or external storage | Inspect mounts, backups, and restore procedures before replacing containers |
+| Health check reports unhealthy | Wrong endpoint, app not ready, timeout too short | Inspect via `docker inspect` and query endpoint directly inside container |
 
-Các lệnh quan sát cơ bản:
+Basic inspection commands:
 
 ~~~bash
 docker compose ps
@@ -455,21 +455,21 @@ docker inspect --format='{{.State.ExitCode}}' demo-api
 docker inspect --format='{{json .State.Health}}' demo-api
 ~~~
 
-Hai lệnh `docker inspect` cuối cần tên hoặc ID container thật. Nếu chạy bằng Compose, xem tên/ID bằng `docker compose ps` hoặc dùng `docker compose ps -q api`; không mặc định container tên `demo-api`. Log ứng dụng nên ghi ra stdout/stderr và được thu thập tập trung; tránh phụ thuộc việc SSH vào container để xem file log nội bộ.
+The last two `docker inspect` commands require the actual container name or ID. With Compose, find the name/ID via `docker compose ps` or use `docker compose ps -q api`; do not assume the container is named `demo-api`. Application logs should write to stdout/stderr for centralized collection rather than relying on SSHing into containers to read log files.
 
-## 10. Bài thực hành và tiêu chí hoàn thành
+## 10. Hands-On Exercise and Completion Criteria
 
-Thực hiện theo thứ tự:
+Follow these steps in order:
 
-1. Tạo dự án mẫu gồm các file ở phần 2, 3 và 4; tạo lockfile. Chạy `docker compose up --build`, gọi `/healthz` rồi sửa thông điệp trả về để xác nhận chế độ dev tự cập nhật.
-2. Chạy unit test bằng `docker build --target test .`. Chủ động làm test thất bại một lần để quan sát pipeline build dừng đúng chỗ.
-3. Chạy smoke test bằng `compose.test.yaml`; kiểm tra rằng container `smoke` gọi `api` qua network nội bộ và trả mã thoát phù hợp.
-4. Build target `runtime` và chạy không bind mount mã nguồn. Xác minh tiến trình dùng user không phải root, endpoint phản hồi, health check hoạt động và ứng dụng vẫn chạy khi filesystem ở chế độ chỉ đọc với vùng `/tmp` phù hợp.
-5. Đánh tag gắn với một commit, push image lên registry thử nghiệm có quyền truy cập, lấy digest rồi dùng **cùng digest** ở staging và một môi trường mô phỏng production. Ghi lại cách rollback về digest trước.
+1. Create the sample project using the files in Sections 2, 3, and 4; generate the lockfile. Run `docker compose up --build`, call `/healthz`, then edit the response message to confirm dev auto-reload works.
+2. Run unit tests via `docker build --target test .`. Intentionally break a test once to observe the build pipeline halt at the right stage.
+3. Run the smoke test using `compose.test.yaml`; verify that the `smoke` container calls `api` over the internal network and returns the expected exit code.
+4. Build the `runtime` target and run it without bind-mounting source code. Verify the process runs as non-root, the endpoint responds, the health check passes, and the app runs cleanly with a read-only filesystem plus an appropriate `/tmp` mount.
+5. Tag with a commit identifier, push the image to an accessible test registry, capture the digest, and deploy the **exact same digest** to staging and a simulated production environment. Document how to roll back to a prior digest.
 
-Một triển khai đạt mục tiêu bài học khi người khác có thể lấy mã và lockfile để dựng được môi trường dev; CI kiểm thử image mà không dựa vào trạng thái máy lập trình; staging và production dùng artifact xác định bằng digest; cấu hình, secret, dữ liệu và tài nguyên được cấp từ bên ngoài image; đồng thời có log, health check và phương án rollback rõ ràng.
+A setup meets the lesson criteria when anyone can check out the code and lockfile to spin up dev; CI tests the image independently of developer workstation state; staging and production run an artifact pinned by digest; configuration, secrets, data, and resource limits are injected externally; and logs, health checks, and a clear rollback path are in place.
 
-### Tài liệu tham khảo
+### References
 
 - [Docker: Multi-stage builds](https://docs.docker.com/build/building/multi-stage/)
 - [Docker: Optimize build cache](https://docs.docker.com/build/cache/optimize/)

@@ -1,46 +1,46 @@
-# MimeMessage, Attachment và truy cập tệp đính kèm
+# MimeMessage, Attachment, and Accessing Attachments
 
-Trong nhiều dịch vụ SOAP doanh nghiệp, dữ liệu trao đổi không chỉ là các trường văn bản trong XML. Hệ thống có thể cần gửi **hóa đơn PDF**, ảnh chứng từ, tệp scan, dữ liệu ký số hoặc một tài liệu nhị phân lớn kèm theo yêu cầu. Nếu chuyển toàn bộ byte sang Base64 rồi nhúng trực tiếp vào SOAP Body, nội dung XML phình ra, khó quan sát, có thể tốn bộ nhớ và thời gian mã hóa/giải mã. Một phương án khác là đóng gói **SOAP message cùng các MIME attachment**, để phần XML mô tả yêu cầu còn dữ liệu nhị phân đi trong những phần riêng của cùng một thông điệp.
+In many enterprise SOAP services, exchanged data goes beyond plain text fields in XML. Systems often need to transmit **PDF invoices**, supporting document images, scanned files, digital signature blobs, or large binary documents alongside a request. Converting every byte to Base64 and embedding it directly in the SOAP Body bloats the XML, hurts readability, and can consume extra memory and encoding/decoding CPU time. An alternative is packaging the **SOAP message with MIME attachments**, keeping XML for the request metadata while carrying binary data in separate parts of the same message.
 
-Spring Web Services (Spring-WS) biểu diễn một message có thể chứa tệp đính kèm qua **`org.springframework.ws.mime.MimeMessage`** và từng tệp qua **`org.springframework.ws.mime.Attachment`**. Hiểu hai API này giúp SOAP client và endpoint thêm, liệt kê, tìm và đọc attachment mà không phải tự parse ranh giới `multipart/related`.
+Spring Web Services (Spring-WS) models a message capable of carrying attachments via **`org.springframework.ws.mime.MimeMessage`** and each individual part via **`org.springframework.ws.mime.Attachment`**. Understanding these two APIs allows SOAP clients and endpoints to add, list, find, and read attachments without manually parsing `multipart/related` boundaries.
 
-Bài thuộc chương **Tệp đính kèm** của module **SPRING_WEB_SERVICES**, trong bối cảnh phát triển SOAP **contract-first** với XSD/WSDL, JAXB/Spring OXM, endpoint, SOAP client, interceptor, SOAP Fault, XML security, WS-Security, chứng chỉ và kiểm thử tương thích khi tích hợp hệ thống doanh nghiệp. Trọng tâm là **`MimeMessage`, `Attachment` và truy cập nội dung đính kèm**; đồng thời phân biệt chúng với MTOM/XOP, quản lý vòng đời stream và bảo vệ dữ liệu nhị phân.
+This lesson belongs to the **Attachments** chapter of the **SPRING_WEB_SERVICES** module, within the context of **contract-first** SOAP development using XSD/WSDL, JAXB/Spring OXM, endpoints, SOAP clients, interceptors, SOAP Faults, XML security, WS-Security, certificates, and enterprise interoperability testing. The focus is **`MimeMessage`, `Attachment`, and accessing attachment content**, while distinguishing them from MTOM/XOP, managing stream lifecycles, and securing binary data.
 
-Ví dụ sử dụng Java 17+, Spring-WS theo hệ Jakarta và SOAP 1.1 qua HTTP. Các URI, mã tài liệu và chính sách file chỉ mang tính minh họa; cần đối chiếu với XSD/WSDL và hợp đồng của đối tác khi triển khai.
+Examples use Java 17+, Jakarta-based Spring-WS, and SOAP 1.1 over HTTP. URIs, document IDs, and file policies are illustrative; always align with your partner's XSD/WSDL and integration contract.
 
-## 1. Vì sao SOAP cần một cơ chế cho attachment?
+## 1. Why Does SOAP Need an Attachment Mechanism?
 
-Hãy xét operation `UploadDocument`:
+Consider an `UploadDocument` operation:
 
 ```text
-Ứng dụng A                                      Dịch vụ B
-──────────                                      ─────────
+Application A                                   Service B
+─────────────                                   ─────────
 UploadDocumentRequest
   documentId = DOC-1001
   contentType = application/pdf
   attachmentRef = cid:doc-...@files.example.org
        │
-       └─ MIME attachment: actual PDF bytes ──► Lưu tài liệu
+       └─ MIME attachment: actual PDF bytes ──► Store document
                                                  │
-UploadDocumentResponse  ◄───────────────────────┘
+UploadDocumentResponse  ◄────────────────────────┘
   accepted = true
 ```
 
-SOAP Body mô tả **tài liệu nào**, kiểu nội dung, mối liên hệ tới tệp; attachment chứa **byte thực tế**. Điều đó cho phép metadata tiếp tục tuân thủ XSD, trong khi file không phải được chèn thành một chuỗi XML khổng lồ.
+The SOAP Body describes **which document**, its content type, and how it links to the file; the attachment holds the **actual bytes**. This keeps metadata XSD-compliant without turning the file into a gigantic XML text node.
 
-Ba phương án thường gặp:
+Three common approaches:
 
-| Phương án | Dữ liệu nhị phân ở đâu? | Điểm mạnh | Lưu ý |
+| Approach | Where is binary data located? | Strengths | Notes |
 | --- | --- | --- | --- |
-| Base64 nhúng trực tiếp | Text `xs:base64Binary` bên trong SOAP Body | Dễ đóng gói thành một XML document | Base64 tăng dung lượng khoảng 1/3, phải decode/encode; có thể tốn bộ nhớ |
-| **SOAP with Attachments (SwA)** | MIME parts độc lập; Body có thể tham chiếu bằng `cid:` | Phân tách metadata và file, hỗ trợ truyền nhiều phần | Phải thống nhất cách liên kết Content-ID, kiểu MIME và xử lý lỗi |
-| **MTOM/XOP** | Binary được tối ưu hóa thành MIME parts, trong XOP có `xop:Include` | Giữ mô hình XML Infoset của `base64Binary` nhưng truyền binary hiệu quả hơn | Cần marshaller/message factory và hai phía hỗ trợ đúng MTOM |
+| Inline Base64 | `xs:base64Binary` text inside the SOAP Body | Easy to package as a single XML document | Base64 expands size by ~1/3, requires encoding/decoding, and may increase memory usage |
+| **SOAP with Attachments (SwA)** | Independent MIME parts; Body can reference them via `cid:` | Separates metadata and file; supports multi-part transfers | Requires agreement on Content-ID linking, MIME types, and error handling |
+| **MTOM/XOP** | Binary optimized into MIME parts; XOP uses `xop:Include` | Preserves the `base64Binary` XML Infoset while transmitting binary more efficiently | Requires marshaller/message factory and proper MTOM support on both sides |
 
-**SwA và MTOM không đồng nghĩa.** Cả hai có thể sử dụng MIME multipart nhưng cách liên hệ với XML, quy tắc đóng gói và hỗ trợ JAXB khác nhau. Một service hỗ trợ SwA không mặc nhiên hỗ trợ MTOM.
+**SwA and MTOM are not synonymous.** Both can use MIME multipart, but their XML relationship, packaging rules, and JAXB support differ. A service supporting SwA does not automatically support MTOM.
 
-## 2. Thông điệp MIME thực tế có cấu trúc thế nào?
+## 2. What Does an Actual MIME Message Look Like?
 
-Với HTTP, một SOAP message mang attachment có thể sử dụng `multipart/related`. Phần đầu là SOAP Envelope (root part), các phần sau là tài liệu nhị phân.
+Over HTTP, a SOAP message carrying attachments typically uses `multipart/related`. One part is the SOAP Envelope (root part), and subsequent parts carry binary documents.
 
 ```text
 HTTP POST /soap/documents
@@ -67,27 +67,27 @@ Content-Type: application/pdf
 Content-ID: <doc-1001@files.example.org>
 Content-Transfer-Encoding: binary
 
-%PDF-... [các byte nhị phân thực tế]
+%PDF-... [actual binary bytes]
 --MIME_BOUNDARY_42--
 ```
 
-**Đây là bản minh họa dạng text, không phải HTTP wire dump byte-for-byte:** trong thông điệp thật, MIME boundary dùng CRLF và phần PDF chứa byte nhị phân. Một MIME parser phải xử lý encoding, MIME headers, ranh giới và thứ tự parts đúng chuẩn; không được cắt chuỗi bằng cách tìm dấu `--MIME_BOUNDARY_42` trong body.
+**This is a text illustration, not a byte-for-byte HTTP wire dump:** in a real message, MIME boundaries use CRLF and the PDF section holds raw binary bytes. A compliant MIME parser must handle encodings, MIME headers, boundaries, and part ordering; never split bodies manually by searching for `--MIME_BOUNDARY_42`.
 
-Các thành phần:
+Components:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| `multipart/related` | Gói nhiều MIME parts thành một đơn vị liên quan |
-| Root MIME part | Mang SOAP Envelope và thông tin về XML message |
-| Attachment MIME part | Mang tài liệu nhị phân hoặc media khác |
-| `Content-ID` | Định danh một MIME part trong gói |
-| `cid:...` | URI tham chiếu đến MIME part bằng Content-ID |
-| `Content-Type` của part | Khai báo loại nội dung, ví dụ `application/pdf` |
-| MIME boundary | Phân tách parts ở tầng MIME/transport |
+| `multipart/related` | Packages multiple MIME parts into one related unit |
+| Root MIME part | Carries the SOAP Envelope and XML message metadata |
+| Attachment MIME part | Carries binary documents or other media |
+| `Content-ID` | Identifies a MIME part inside the package |
+| `cid:...` | URI referencing a MIME part by its Content-ID |
+| Part `Content-Type` | Declares the content type, e.g., `application/pdf` |
+| MIME boundary | Separates parts at the MIME/transport layer |
 
-Chú ý **`Content-ID: <doc-1001@files.example.org>`** trong MIME header thường có dấu ngoặc nhọn `<...>`, trong khi URI `cid:doc-1001@files.example.org` không có dấu đó. Khi đối chiếu ID cần hiểu cách thư viện chuẩn hóa, URL escaping và cú pháp hợp đồng; không so sánh bằng một phép nối chuỗi thiếu kiểm soát.
+Notice that **`Content-ID: <doc-1001@files.example.org>`** in the MIME header usually has angle brackets `<...>`, whereas the URI `cid:doc-1001@files.example.org` omits them. When matching IDs, know how your library normalizes brackets, URL escaping, and contract syntax; never compare via brittle string concatenation.
 
-### 2.1. SOAP Header không phải MIME Header
+### 2.1. SOAP Headers Are Not MIME Headers
 
 ```mermaid
 flowchart TB
@@ -96,16 +96,16 @@ flowchart TB
   M --> P["Attachment part: PDF bytes"]
   R --> SH["SOAP Header: WS-Security, metadata..."]
   R --> SB["SOAP Body: UploadDocumentRequest + cid reference"]
-  P --> CI["Content-ID + Content-Type của MIME part"]
+  P --> CI["Content-ID + Content-Type of the MIME part"]
 ```
 
-Một `Content-ID` của MIME part **không phải** một element `<Content-ID>` trong SOAP Header. Ngược lại, `wsse:Security` nằm trong SOAP Header của Envelope, không phải file attachment. Việc phân biệt ba tầng **HTTP → MIME → SOAP** rất quan trọng khi debug wire format.
+A MIME part's `Content-ID` is **not** a `<Content-ID>` element inside the SOAP Header. Conversely, `wsse:Security` lives in the Envelope's SOAP Header, not as a file attachment. Keeping the three layers **HTTP → MIME → SOAP** distinct is vital when debugging wire formats.
 
-## 3. `MimeMessage` của Spring-WS là gì?
+## 3. What Is Spring-WS's `MimeMessage`?
 
-Trong Spring-WS, `org.springframework.ws.mime.MimeMessage` là interface của **web-service message có hỗ trợ MIME attachment**. Nó mở rộng `org.springframework.ws.WebServiceMessage`; interface `org.springframework.ws.soap.SoapMessage` cũng hỗ trợ năng lực MIME message. Các implementation có thể là SAAJ hoặc message factory khác do ứng dụng chọn.
+In Spring-WS, `org.springframework.ws.mime.MimeMessage` is the interface for a **web-service message supporting MIME attachments**. It extends `org.springframework.ws.WebServiceMessage`, and `org.springframework.ws.soap.SoapMessage` also inherits MIME message capabilities. Concrete implementations can be SAAJ or another message factory configured by the application.
 
-Các API nổi bật trong Spring-WS hiện đại:
+Key APIs in modern Spring-WS:
 
 ```java
 import java.io.File;
@@ -115,7 +115,7 @@ import org.springframework.core.io.InputStreamSource;
 import org.springframework.ws.mime.Attachment;
 import org.springframework.ws.mime.MimeMessage;
 
-// Những chữ ký đại diện, để học API; không khai báo lại interface:
+// Representative signatures for learning the API; do not redeclare the interface:
 Attachment addAttachment(String contentId, File file);
 Attachment addAttachment(
         String contentId,
@@ -131,22 +131,22 @@ boolean isXopPackage();
 boolean convertToXopPackage();
 ```
 
-**Lưu ý quan trọng:** overload thứ hai nhận **`InputStreamSource`**, **không nhận `InputStream` trực tiếp**. Với `InputStreamSource`, có implementation có thể gọi `getInputStream()` nhiều lần. Một nguồn chỉ có thể đọc một lần không đáp ứng giả định đó và dễ dẫn tới EOF khi framework serialize message.
+**Important note:** the second overload accepts **`InputStreamSource`**, **not a raw `InputStream`**. With `InputStreamSource`, implementations may call `getInputStream()` multiple times. A single-use source violates that contract and leads to EOF errors when the framework serializes the message.
 
-### 3.1. Hai loại `MimeMessage` dễ nhầm tên
+### 3.1. Two `MimeMessage` Types Easily Confused by Name
 
-| Class/interface | Package | Ý nghĩa |
+| Class/Interface | Package | Meaning |
 | --- | --- | --- |
-| **`MimeMessage`** | `org.springframework.ws.mime` | Spring-WS web-service message có attachment |
-| `MimeMessage` | `jakarta.mail.internet` | MIME email message, thuộc Jakarta Mail |
-| `Attachment` | `org.springframework.ws.mime` | Một attachment của Spring-WS MIME message |
-| `DataHandler` | `jakarta.activation` | Abstraction dữ liệu/media, có thể dùng làm nguồn attachment |
+| **`MimeMessage`** | `org.springframework.ws.mime` | Spring-WS web-service message with attachments |
+| `MimeMessage` | `jakarta.mail.internet` | MIME email message from Jakarta Mail |
+| `Attachment` | `org.springframework.ws.mime` | An attachment on a Spring-WS MIME message |
+| `DataHandler` | `jakarta.activation` | Data/media abstraction usable as an attachment source |
 
-Không import `jakarta.mail.internet.MimeMessage` vào callback của `WebServiceTemplate` rồi cast SOAP message sang email message. Hai API dùng một thuật ngữ MIME nhưng khác vai trò.
+Do not import `jakarta.mail.internet.MimeMessage` inside a `WebServiceTemplate` callback and cast the SOAP message to an email message. Both share the MIME term but serve different roles.
 
-### 3.2. `WebServiceMessage` và `MimeMessage`
+### 3.2. `WebServiceMessage` and `MimeMessage`
 
-Ở client callback hoặc endpoint có thể nhận `WebServiceMessage`:
+In a client callback or endpoint you may receive a `WebServiceMessage`:
 
 ```java
 import org.springframework.ws.WebServiceMessage;
@@ -157,48 +157,48 @@ void inspect(WebServiceMessage message) {
         throw new IllegalStateException(
                 "Configured message does not support MIME attachments");
     }
-    // Có thể dùng mime.getAttachments()...
+    // Can now call mime.getAttachments()...
 }
 ```
 
-Không phụ thuộc vào một concrete class như `SaajSoapMessage` nếu chỉ cần thao tác attachment; kiểm tra interface giúp dễ thay message factory. Tuy nhiên, **khả năng hỗ trợ một định dạng attachment cụ thể** vẫn phụ thuộc message factory, SOAP version, MTOM/SwA và transport của hệ thống thực.
+Avoid coupling to a concrete class like `SaajSoapMessage` when you only need attachment APIs; checking the interface makes swapping message factories easier. However, **support for a given attachment format** still depends on the actual message factory, SOAP version, MTOM/SwA setup, and transport.
 
-## 4. `Attachment` biểu diễn điều gì?
+## 4. What Does `Attachment` Represent?
 
-Một phần MIME được Spring-WS cung cấp dưới dạng `org.springframework.ws.mime.Attachment`, có những method:
+A MIME part is exposed by Spring-WS as `org.springframework.ws.mime.Attachment`, with these methods:
 
 ```java
 import java.io.InputStream;
 import jakarta.activation.DataHandler;
 import org.springframework.ws.mime.Attachment;
 
-// Các method đại diện, không khai báo lại interface:
+// Representative methods; do not redeclare the interface:
 String getContentId();
 String getContentType();
-InputStream getInputStream();    // IOException khi đọc có vấn đề
+InputStream getInputStream();    // IOException if reading fails
 DataHandler getDataHandler();
 long getSize();
 ```
 
-| Method | Ý nghĩa | Cảnh báo |
+| Method | Meaning | Caveat |
 | --- | --- | --- |
-| `getContentId()` | ID của MIME part | Có thể `null`; định dạng/bao ngoặc tùy provider |
-| `getContentType()` | MIME media type | Khai báo từ phía gửi có thể bị giả mạo |
-| `getSize()` | Kích thước nếu xác định được | Có thể trả **`-1`**, không dùng như cơ chế chặn dung lượng duy nhất |
-| `getInputStream()` | Mở stream để đọc byte | **Caller chịu trách nhiệm đóng stream** khi đọc xong |
-| `getDataHandler()` | Nguồn dữ liệu qua Jakarta Activation | Quản lý lifecycle của dữ liệu nguồn, không giữ vô hạn |
+| `getContentId()` | ID of the MIME part | May be `null`; formatting/brackets depend on provider |
+| `getContentType()` | MIME media type | Sender-declared value can be spoofed |
+| `getSize()` | Size if known | May return **`-1`**; never use as the sole size gate |
+| `getInputStream()` | Opens stream to read bytes | **Caller is responsible for closing the stream** when done |
+| `getDataHandler()` | Data source via Jakarta Activation | Manage source data lifecycle; do not retain indefinitely |
 
-**`Attachment#getSize()` không chứng minh attachment an toàn hoặc có kích thước thực như khai báo.** Phải giới hạn **số byte đọc thực tế**. Đối với file lớn, không nên gọi `readAllBytes()` rồi giữ toàn bộ trong RAM.
+**`Attachment#getSize()` does not prove the attachment is safe or matches its declared size.** Always cap the **actual bytes read**. For large files, never call `readAllBytes()` and hold everything in RAM.
 
-### 4.1. `DataHandler` dùng làm gì?
+### 4.1. What Is `DataHandler` Used For?
 
-`jakarta.activation.DataHandler` có thể bọc một `DataSource` chứa tên, MIME type, input/output streams. Nó giúp truyền dữ liệu theo mô hình activation/JAXB và có thể liên kết với MTOM. Nhưng **`DataHandler` không tự mã hóa bảo mật, xác thực nội dung, quét virus hay áp giới hạn size**.
+`jakarta.activation.DataHandler` wraps a `DataSource` exposing name, MIME type, and input/output streams. It integrates with activation/JAXB models and MTOM. However, **`DataHandler` does not automatically encrypt, validate content, scan for viruses, or enforce size limits**.
 
-Trong ứng dụng Spring Boot 3+/Jakarta, tránh trộn `javax.activation.DataHandler` (thế hệ cũ) và `jakarta.activation.DataHandler` trong cùng đường xử lý. Kiểm tra JAXB runtime, SAAJ/activation provider và versions từ dependency management.
+In Spring Boot 3+/Jakarta applications, avoid mixing legacy `javax.activation.DataHandler` with `jakarta.activation.DataHandler` in the same pipeline. Check JAXB runtime, SAAJ/activation providers, and versions via dependency management.
 
-## 5. Hợp đồng SOAP cho ví dụ `UploadDocument`
+## 5. SOAP Contract for the `UploadDocument` Example
 
-Trong mô hình **SwA với tham chiếu `cid:` thủ công**, có thể quy định Body chứa ID file, loại MIME và URI của attachment:
+In a **manual `cid:` SwA model**, the Body can carry the document ID, MIME type, and attachment URI:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -240,11 +240,11 @@ SOAP Body:
 </d:UploadDocumentRequest>
 ```
 
-Trong XSD này, `xs:anyURI` kiểm tra **kiểu cú pháp XML**, không đảm bảo URI thực sự trỏ đến một MIME part tồn tại, không đảm bảo Content-ID duy nhất, cũng không xác thực file là PDF. Những điều đó là kiểm tra **ràng buộc liên phần và nghiệp vụ**.
+In this XSD, `xs:anyURI` checks **XML syntactic validity**, not whether the URI points to an existing MIME part, whether Content-IDs are unique, or whether the file is a real PDF. Those are **cross-part and business validations**.
 
-**WSDL 1.1** vẫn cần khai báo operation input/output, `wsdl:message`, `soap:binding` và endpoint; nếu đính kèm file là phần bắt buộc của hợp đồng, cần nêu rõ **chế độ SwA/MTOM, liên hệ CID, số lượng parts, media types, kích thước và xử lý lỗi** trong WSDL extensions/profile/policy hoặc tài liệu tích hợp. Một WSDL chỉ mô tả XSD Body chưa đủ để consumer tự hiểu attachment.
+**WSDL 1.1** must still declare operation input/output, `wsdl:message`, `soap:binding`, and endpoints; if attaching files is part of the contract, specify **SwA/MTOM mode, CID conventions, part counts, media types, size limits, and error handling** in WSDL extensions/profiles/policies or integration docs. A WSDL describing only the Body XSD is insufficient for consumers to know how attachments work.
 
-### 5.1. Luồng xử lý contract-first
+### 5.1. Contract-First Processing Flow
 
 ```mermaid
 flowchart LR
@@ -252,20 +252,20 @@ flowchart LR
   M --> S["MIME multipart/related"]
   S --> R["Spring-WS SOAP endpoint"]
   R --> V["XSD Body + CID/media checks"]
-  V --> D["Stream attachment với giới hạn"]
-  D --> B["Lưu file/quét malware + business rules"]
-  B --> O["UploadDocumentResponse hoặc SOAP Fault"]
+  V --> D["Stream attachment with limits"]
+  D --> B["Store file/malware scan + business rules"]
+  B --> O["UploadDocumentResponse or SOAP Fault"]
 ```
 
-Kết quả cần nhất quán: không nên trả `accepted=true` nếu Body đã được xử lý nhưng file chưa được lưu thành công theo chính sách. Với dịch vụ lưu file, phải thiết kế rollback, trạng thái tạm hoặc cơ chế bù trừ nếu lưu metadata/database và lưu blob không thể nằm trong một transaction nguyên tử.
+Outcomes must stay consistent: never return `accepted=true` if the Body parsed cleanly while file persistence failed under policy. For file-storing services, design rollbacks, staging states, or compensating actions when database metadata and blob storage cannot share an atomic transaction.
 
-## 6. Thêm attachment vào SOAP request ở client
+## 6. Adding Attachments to a Client SOAP Request
 
-`WebServiceTemplate` gửi request theo message factory và marshaller đã cấu hình. Với `marshalSendAndReceive`, JAXB tạo **SOAP Body** và một `WebServiceMessageCallback` bổ sung MIME attachment.
+`WebServiceTemplate` sends requests using its configured message factory and marshaller. With `marshalSendAndReceive`, JAXB writes the **SOAP Body** and a `WebServiceMessageCallback` adds the MIME attachment.
 
-### 6.1. Ví dụ gửi PDF nhỏ bằng `ByteArrayResource`
+### 6.1. Example Sending a Small PDF with `ByteArrayResource`
 
-Đây là ví dụ cho file **đã nằm trong memory và có size được giới hạn trước**. `ByteArrayResource` cung cấp một `InputStream` mới mỗi lần được đọc, phù hợp hơn một stream đã tiêu thụ.
+This example targets a file **already in memory with a strictly bounded size**. `ByteArrayResource` opens a fresh `InputStream` on each read, making it safer than a pre-consumed stream.
 
 ```java
 import java.util.UUID;
@@ -332,20 +332,20 @@ public final class DocumentSoapClient {
 }
 ```
 
-Các lớp `UploadDocumentRequest`/`UploadDocumentResponse` giả định được sinh từ XSD và có root JAXB phù hợp. Nếu JAXB tạo `JAXBElement<?>`, cần wrapper/unwrapper qua `ObjectFactory` theo binding. Marshaller/unmarshaller của `WebServiceTemplate` và SOAP message factory phải được cấu hình trước; SOAPAction phải lấy từ **WSDL SOAP 1.1 binding thực tế**.
+`UploadDocumentRequest` and `UploadDocumentResponse` are assumed to be generated from XSD with matching JAXB roots. If JAXB emits `JAXBElement<?>`, wrap/unwrap via `ObjectFactory` per binding. `WebServiceTemplate`'s marshaller/unmarshaller and SOAP message factory must be preconfigured; `SOAPAction` must match the **actual WSDL SOAP 1.1 binding**.
 
-**Chỉ vì callback đã gọi `addAttachment` không chứng minh request gửi đi là SwA mà đối tác chấp nhận.** Cần kiểm tra `multipart/related`, Content-ID, media type, SOAPAction, WSDL profile và security trên wire.
+**Calling `addAttachment` inside the callback does not by itself prove the partner accepts the resulting SwA message.** Verify `multipart/related`, Content-ID, media type, SOAPAction, WSDL profile, and security on the wire.
 
-### 6.2. Sai lầm: truyền một `InputStream` đã đọc trước
+### 6.2. Mistake: Passing a Pre-Opened `InputStream`
 
-Đoạn sau **không phải API được `MimeMessage` hỗ trợ**:
+The following **is not a supported `MimeMessage` API**:
 
 ```java
 InputStream input = fileResource.getInputStream();
-// mime.addAttachment(contentId, input, "application/pdf"); // Sai overload.
+// mime.addAttachment(contentId, input, "application/pdf"); // Wrong overload.
 ```
 
-Thay bằng `InputStreamSource` có khả năng mở stream mới:
+Use an `InputStreamSource` capable of opening a fresh stream:
 
 ```java
 import org.springframework.core.io.FileSystemResource;
@@ -356,36 +356,36 @@ mime.addAttachment(
         "application/pdf");
 ```
 
-`trustedPdfFile` là file do ứng dụng kiểm soát; ví dụ này là fragment trong callback đã có biến `mime` và `contentId`. **File phải còn tồn tại/đọc được cho tới khi framework hoàn tất serialize/gửi**. Đừng tạo file tạm, đăng ký attachment rồi xóa file ngay trước khi request được ghi ra transport.
+`trustedPdfFile` is an application-controlled file; this snippet sits inside a callback where `mime` and `contentId` are in scope. **The file must remain present and readable until the framework finishes serializing and sending.** Never create a temp file, register the attachment, and delete the file before the request hits the wire.
 
-### 6.3. `addAttachment(File)` và nhận diện MIME type
+### 6.3. `addAttachment(File)` and MIME Type Detection
 
-Spring-WS còn có overload:
+Spring-WS also provides this overload:
 
 ```java
 mime.addAttachment(contentId, trustedPdfFile);
 ```
 
-API này có thể suy luận `Content-Type` dựa trên tên file. Khi file tạm có tên `blob-123.tmp` hoặc extension không đáng tin, kết quả media type có thể không khớp hợp đồng. Đối với hợp đồng yêu cầu `application/pdf`, ưu tiên overload có **`contentType` tường minh** và xác minh loại file bằng kiểm tra thực tế.
+This overload may infer `Content-Type` from the filename. When temp files are named `blob-123.tmp` or carry unreliable extensions, the inferred media type may violate the contract. When a contract mandates `application/pdf`, prefer the overload taking an **explicit `contentType`**, and verify actual content separately.
 
-### 6.4. Gửi bằng `DataHandler`
+### 6.4. Sending with `DataHandler`
 
-Nếu nguồn dữ liệu được cung cấp dưới dạng Jakarta Activation:
+If data is supplied via Jakarta Activation:
 
 ```java
 import jakarta.activation.DataHandler;
 import jakarta.activation.DataSource;
 
-DataSource source = /* DataSource được kiểm soát từ ứng dụng */;
+DataSource source = /* Application-controlled DataSource */;
 DataHandler handler = new DataHandler(source);
 mime.addAttachment(contentId, handler);
 ```
 
-`DataSource` phải có vòng đời và khả năng mở stream phù hợp. Không sử dụng `DataHandler` như cách bỏ qua size limit; serializer vẫn phải đọc các byte thực tế.
+The `DataSource` must have an appropriate lifecycle and stream-opening behavior. Do not treat `DataHandler` as a way to bypass size limits; the serializer still reads the actual bytes.
 
-## 7. Truy cập attachment ở Spring-WS endpoint
+## 7. Accessing Attachments in a Spring-WS Endpoint
 
-Một `@Endpoint` có thể nhận JAXB Body cùng `MessageContext`. Từ đó lấy `WebServiceMessage` và yêu cầu nó hỗ trợ `MimeMessage`:
+An `@Endpoint` method can receive both the JAXB Body and `MessageContext`. From there, retrieve `WebServiceMessage` and require `MimeMessage` support:
 
 ```java
 import org.springframework.ws.context.MessageContext;
@@ -402,11 +402,11 @@ MimeMessage requireMimeMessage(MessageContext context) {
 }
 ```
 
-Đoạn này là helper minh họa; `InvalidAttachmentException` là exception nghiệp vụ được định nghĩa ở phần sau. **Không nhầm `MessageContext#getRequest()` với `@RequestPayload`**: một bên lấy toàn message, bên kia ánh xạ phần tử SOAP Body theo JAXB/XSD.
+This snippet is an illustrative helper; `InvalidAttachmentException` is a domain exception defined later. **Do not confuse `MessageContext#getRequest()` with `@RequestPayload`**: the former retrieves the whole message, while the latter maps the SOAP Body element via JAXB/XSD.
 
-### 7.1. Duyệt danh sách attachment
+### 7.1. Iterating Over Attachments
 
-`MimeMessage#getAttachments()` trả `Iterator<Attachment>`:
+`MimeMessage#getAttachments()` returns an `Iterator<Attachment>`:
 
 ```java
 import java.util.Iterator;
@@ -421,17 +421,17 @@ void inspectAttachments(MimeMessage mime) {
         String contentType = item.getContentType();
         long size = item.getSize();
 
-        // Log metadata đã chuẩn hóa và giới hạn, không log byte file.
-        // size có thể là -1 nếu không xác định được.
+        // Log normalized, bounded metadata only; never log file bytes.
+        // size may be -1 if unknown.
     }
 }
 ```
 
-Không có lý do phải đọc toàn bộ file chỉ để biết có attachment hay không. Nếu chỉ cần kiểm tra phần tử tham chiếu một CID cụ thể, có thể sử dụng `getAttachment(contentId)` hoặc duyệt để kiểm tra **trùng Content-ID, media type và số lượng parts** theo hợp đồng.
+There is no reason to read the whole file just to inspect attachment presence. If you only need the part referenced by a specific CID, call `getAttachment(contentId)` or iterate to verify **duplicate Content-IDs, media types, and part counts** per contract.
 
-### 7.2. Tìm theo `Content-ID`
+### 7.2. Looking Up by `Content-ID`
 
-API trực tiếp:
+Direct API:
 
 ```java
 Attachment item = mime.getAttachment("doc-1001@files.example.org");
@@ -441,24 +441,24 @@ if (item == null) {
 }
 ```
 
-Giá trị cần truyền là **Content-ID phù hợp**, không phải nguyên chuỗi `cid:...` từ Body nếu provider không quy định nhận URI dạng ấy. Giữa các implementation có thể khác nhau về dấu ngoặc nhọn quanh Content-ID; phải kiểm tra kết quả serialize/readback.
+Pass the **appropriate Content-ID**, not the raw `cid:...` URI from the Body unless the provider explicitly accepts it. Implementations can differ on angle brackets around Content-ID; test serialization and readback behavior.
 
-Trong hợp đồng có yêu cầu **một CID chỉ xuất hiện đúng một lần**, nên kiểm tra duplicate khi duyệt attachments, vì một `getAttachment` thành công không chứng minh các part còn lại đều hợp lệ.
+If the contract requires **each CID to appear at most once**, check for duplicates while iterating attachments, because a successful `getAttachment` call does not prove there aren't extra conflicting parts.
 
-### 7.3. Không xử lý attachment sau khi request đã kết thúc
+### 7.3. Never Process Attachments After the Request Ends
 
-Không làm:
+Do not do this:
 
 ```java
-// Anti-pattern: giữ attachment/stream vào task chạy nền.
+// Anti-pattern: passing attachment/stream into a background task.
 queue.submit(() -> processLater(item.getInputStream()));
 ```
 
-`MimeMessage` và `Attachment` gắn với vòng đời request/message factory. Stream có thể đã bị đóng, xóa hoặc chỉ đọc được khi message còn sống. Muốn xử lý async, hãy **đọc và chuyển dữ liệu vào vùng lưu trữ do ứng dụng sở hữu** với size limit và policy bảo mật trước khi trả response, rồi queue một **object immutable hoặc storage key**. Không queue nguyên `MessageContext`/SOAP message.
+`MimeMessage` and `Attachment` are tied to the request/message factory lifecycle. Streams may be closed, deleted, or readable only while the message is active. For async processing, **read and copy data into application-owned storage** under size limits and security policies before returning the response, then enqueue an **immutable object or storage key**. Never enqueue the raw `MessageContext` or SOAP message.
 
-## 8. Đọc byte attachment một cách có giới hạn
+## 8. Reading Attachment Bytes with Bounded Limits
 
-Một phương pháp an toàn cho tài liệu nhỏ: giới hạn số byte trước khi lưu vào memory và **đếm thực tế trong vòng lặp**, không chỉ tin `getSize()`.
+A safe technique for small documents: cap byte count before buffering in memory and **count actual bytes in the read loop**, rather than trusting `getSize()` alone.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -495,9 +495,9 @@ public final class AttachmentBytes {
 }
 ```
 
-Giá trị `maxBytes` phải đủ nhỏ cho bộ nhớ và response workload, vì `ByteArrayOutputStream` vẫn **giữ toàn bộ file đã đọc**. Đây là ví dụ cho file nhỏ (như giới hạn 2 MiB trong bài). Với PDF hàng trăm MiB, nên **stream vào file tạm hoặc object storage bằng cơ chế chunk/bounded copy**, rồi quét malware và chuyển trạng thái lưu trữ khi thành công.
+`maxBytes` must be small enough for heap and concurrent workload limits, since `ByteArrayOutputStream` still **holds the entire file in memory**. This works for small files (like this lesson's 2 MiB limit). For PDFs of hundreds of MiB, **stream into a temp file or object storage using bounded chunk copies**, then run malware scans and transition storage states upon success.
 
-Sử dụng:
+Usage:
 
 ```java
 final long MAX_PDF_BYTES = 2L * 1024 * 1024;
@@ -516,13 +516,13 @@ if (pdf.length == 0) {
 }
 ```
 
-Ở đây `attachment` là `org.springframework.ws.mime.Attachment` đã chọn. Spring-WS quy định caller đóng `InputStream` lấy từ `getInputStream()` khi dùng xong. Giá trị `getSize()==-1` có nghĩa kích thước chưa xác định: vòng lặp `readAtMost` vẫn giới hạn byte thực tế.
+Here `attachment` is the selected `org.springframework.ws.mime.Attachment`. Spring-WS requires the caller to close the `InputStream` obtained from `getInputStream()`. When `getSize() == -1`, the size is unknown; the `readAtMost` loop still caps actual bytes read.
 
-**Không kiểm tra PDF chỉ bằng ba ký tự `%PDF` rồi tin rằng file an toàn.** Content-Type, magic bytes, PDF parser, active content, antivirus/CDR và quy tắc lưu trữ là các lớp kiểm tra khác nhau. Chỉ cấp quyền mở/xem file sau khi thỏa chính sách sản phẩm và bảo mật.
+**Do not validate a PDF solely by checking the leading `%PDF` bytes and assume it is safe.** Content-Type, magic bytes, PDF parsing, active content inspection, antivirus/CDR, and storage isolation are distinct defense layers. Only grant view/download access after satisfying product and security policies.
 
-## 9. Endpoint nhận một file được tham chiếu bằng CID
+## 9. Endpoint Receiving a File Referenced by CID
 
-Ví dụ xử lý nghiệp vụ `UploadDocument`:
+Example `UploadDocument` business handler:
 
 ```java
 import java.io.IOException;
@@ -585,7 +585,7 @@ public final class DocumentEndpoint {
             throw new InvalidAttachmentException("Empty attachment");
         }
 
-        // Store phải kiểm tra quyền, scan nội dung và lưu an toàn.
+        // Store must check authorization, scan content, and persist safely.
         store.save(request.getDocumentId(), bytes);
 
         UploadDocumentResponse response = new UploadDocumentResponse();
@@ -640,9 +640,9 @@ public final class DocumentEndpoint {
 }
 ```
 
-Ví dụ **giới hạn quy ước CID vào một dạng đơn giản** do hệ thống kiểm soát, đủ cho client minh họa ở mục 6. Không coi regex đó là parser `cid:` tổng quát: RFC 2392 cho phép biểu diễn URI escaping và các trường hợp phức tạp hơn; khi tích hợp các đối tác khác phải dùng thư viện/quy tắc canonicalization phù hợp, tránh tự decode hai lần hoặc so sánh ID lệch.
+This example **restricts the CID convention to a simple application-controlled format**, matching the sample client in section 6. Do not treat that regex as a general-purpose `cid:` parser: RFC 2392 allows URI escaping and richer forms; when integrating external partners, use a compliant library/canonicalization rule without double-decoding or miscomparing IDs.
 
-Những thành phần dự án cần có:
+Additional project types needed:
 
 ```java
 public interface DocumentStore {
@@ -657,40 +657,40 @@ public final class InvalidAttachmentException
 }
 ```
 
-Hai kiểu `public` là **hai file Java riêng**. `DocumentStore` là port nghiệp vụ cần implementation thực; ví dụ endpoint không phải một dịch vụ lưu trữ hoàn chỉnh. Trong hệ thống thật, phải xác minh caller được phép gửi tài liệu cho `documentId`, quét file, ngăn path traversal, xử lý transaction metadata–blob và quyết định phản hồi khi file bị từ chối.
+These two `public` types belong in **two separate Java files**. `DocumentStore` is a business port requiring a real implementation; the endpoint example is not a complete storage service. In production, verify the caller is authorized for `documentId`, scan the file, prevent path traversal, coordinate metadata–blob transactions, and define rejection responses.
 
-### 9.1. Vì sao phải kiểm tra cả Body và MIME?
+### 9.1. Why Check Both Body and MIME?
 
-Một đối tượng gửi có thể:
+A sender might:
 
-- Khai báo `declaredContentType=application/pdf` nhưng MIME part thực tế là `text/html`.
-- Khai báo `cid:doc-A` nhưng attachment có Content-ID `doc-B`.
-- Gửi **hai** MIME parts cùng Content-ID khiến consumer không biết lấy part nào.
-- Gửi thêm các part không được tham chiếu hoặc số lượng vượt quota.
-- Gửi file có Content-Type đúng nhưng byte là một chương trình độc hại.
+- Declare `declaredContentType=application/pdf` while the MIME part is `text/html`.
+- Declare `cid:doc-A` while the attachment carries Content-ID `doc-B`.
+- Send **two** MIME parts with the same Content-ID, creating ambiguity.
+- Include extra unreferenced parts or exceed part quotas.
+- Send a valid `Content-Type` with malicious executable bytes.
 
-XSD của Body **không giải quyết các sai lệch liên phần này**. Phải có **MIME validation + content validation + authorization** riêng. Chính sách có thể yêu cầu đúng một attachment và không có part thừa; ví dụ trên mới kiểm tra “tham chiếu đúng một part”, chưa chặn các part lạ. Muốn áp chính sách nghiêm ngặt, đếm mọi attachment và từ chối phần không nằm trong allowlist.
+The Body's XSD **does not catch these cross-part discrepancies**. Dedicated **MIME validation + content validation + authorization** are mandatory. Policy may require exactly one attachment with zero extra parts; the snippet above verifies "exactly one referenced match", not rejecting unrelated extra parts. For strict policies, count all attachments and reject unexpected ones.
 
-### 9.2. Không dùng `getContentId()` như tên file
+### 9.2. Never Use `getContentId()` as a Filename
 
-`Content-ID` là định danh MIME, không phải đường dẫn lưu trữ và không phải `filename` được phê duyệt. Không làm:
+`Content-ID` is a MIME identifier, not a storage path and not an approved `filename`. Never do:
 
 ```java
-// Nguy hiểm nếu Content-ID do client tùy ý cung cấp.
+// Dangerous if Content-ID is client-controlled.
 Path destination = uploadDirectory.resolve(
         attachment.getContentId());
 ```
 
-Nếu cần tạo tên file, sinh tên ngẫu nhiên ở server, lưu metadata riêng và kiểm tra canonical path/authorization. Không để CID, MIME filename, document ID hoặc SOAP Header do client gửi quyết định trực tiếp đường dẫn filesystem.
+Generate random server-side storage names, store metadata separately, and enforce canonical path and authorization checks. Never let client-supplied CIDs, MIME filenames, document IDs, or SOAP Headers directly dictate filesystem paths.
 
-## 10. Đọc attachment từ SOAP response ở client
+## 10. Reading Attachments from a SOAP Response on the Client
 
-Khi server gửi file đính kèm trong response, `marshalSendAndReceive` thường trả JAXB object của **SOAP Body**; việc tự động trả `Attachment` cùng object phụ thuộc thiết kế JAXB/MTOM. Nếu ứng dụng muốn **chủ động truy cập MIME parts**, có thể sử dụng `WebServiceTemplate#sendAndReceive` với:
+When a server returns a file attachment in the response, `marshalSendAndReceive` typically returns only the **SOAP Body** JAXB object; whether an `Attachment` is mapped automatically into that object depends on JAXB/MTOM design. If the application needs **direct access to MIME parts**, use `WebServiceTemplate#sendAndReceive` with:
 
-1. `WebServiceMessageCallback` tạo outbound SOAP Body.
-2. `WebServiceMessageExtractor<T>` đọc **inbound SOAP message** trước khi vòng đời kết thúc.
+1. A `WebServiceMessageCallback` building the outbound SOAP Body.
+2. A `WebServiceMessageExtractor<T>` reading the **inbound SOAP message** before its lifecycle ends.
 
-Ví dụ một client nhận Body `DownloadDocumentResponse` và file PDF:
+Example client receiving `DownloadDocumentResponse` and a PDF attachment:
 
 ```java
 import java.io.IOException;
@@ -777,7 +777,7 @@ public final class DocumentDownloadClient {
 }
 ```
 
-Result là một record của ứng dụng. Vì mảng `byte[]` có thể bị thay đổi sau khi trả về, nên sử dụng **defensive copy** ở constructor và accessor nếu muốn kết quả thực sự không cho caller sửa dữ liệu bên trong:
+The result is an application record. Since `byte[]` is mutable once returned, apply **defensive copying** in the compact constructor and accessor if callers must not mutate internal bytes:
 
 ```java
 public record DownloadedDocument(
@@ -799,24 +799,24 @@ public record DownloadedDocument(
 }
 ```
 
-Đoạn code minh họa **truy cập inbound message trong extractor** và đọc stream khi nó còn sống. Các kiểu `DownloadDocumentRequest`/`DownloadDocumentResponse` là JAXB model giả định từ một XSD download tương ứng, không phải hai kiểu đã có trong XSD upload ở mục 5; response cần có `documentId` và `attachmentRef`. Khi dùng JAXB generated model không có `@XmlRootElement`, phải xử lý `JAXBElement<?>`. Mẫu trên chỉ phù hợp file nhỏ và giả định **một attachment duy nhất**; trong production còn phải kiểm tra MIME type, nội dung file, filename policy và checksum/chữ ký.
+This snippet illustrates **reading the inbound message inside the extractor** while its stream is alive. `DownloadDocumentRequest` and `DownloadDocumentResponse` are hypothetical JAXB models from a corresponding download XSD, not types present in the upload XSD in section 5; the response needs `documentId` and `attachmentRef`. When generated JAXB types lack `@XmlRootElement`, handle `JAXBElement<?>`. This pattern suits small files and assumes **a single attachment**; production code should also verify MIME type, actual file content, filename policy, and checksums/signatures.
 
-**Không trả trực tiếp `Attachment` hoặc `InputStream` từ extractor ra tầng nghiệp vụ để đọc sau**. Khi method `sendAndReceive` kết thúc, message/transport có thể đã dọn resource. Với file lớn, streaming vào vùng storage do client sở hữu **ngay trong extractor**, trả storage key/path đã kiểm soát thay vì byte array.
+**Never return `Attachment` or `InputStream` directly from the extractor to business layers for deferred reading.** Once `sendAndReceive` finishes, the message and transport may release resources. For large files, stream into client-owned storage **inside the extractor** and return a controlled storage key/path instead of a byte array.
 
-### 10.1. Khi response là SOAP Fault
+### 10.1. When the Response Is a SOAP Fault
 
-Một SOAP Fault thông thường được `WebServiceTemplate` xử lý theo **fault resolver** trước khi application extractor nhận response thành công. Đừng giả định response Fault luôn mang MIME attachment hoặc một `DownloadDocumentResponse` hợp lệ. Client phải phân loại:
+A standard SOAP Fault is handled by `WebServiceTemplate`'s **fault resolver** before the extractor runs on a successful response. Do not assume Fault responses always carry MIME attachments or a valid `DownloadDocumentResponse`. Clients must distinguish:
 
-- **SOAP Fault:** lỗi hợp đồng/nghiệp vụ/protocol, đọc Fault code/detail theo WSDL.
-- **HTTP/transport error:** không nhất thiết có SOAP body (timeout, mTLS, gateway 502).
-- **MIME decode error:** thiếu part, Content-ID sai, kích thước vượt hạn, parser lỗi.
-- **Security error:** chữ ký, token, chứng chỉ hoặc signed attachment không đạt chính sách.
+- **SOAP Fault:** contract/business/protocol error; inspect Fault code and detail per WSDL.
+- **HTTP/transport error:** may lack a SOAP body altogether (timeouts, mTLS failures, gateway 502).
+- **MIME decode error:** missing part, wrong Content-ID, size limit exceeded, parser error.
+- **Security error:** failed signature, token, certificate, or signed attachment policy.
 
-Không convert mọi lỗi thành “không tìm thấy tệp”, vì điều đó che mất sự cố bảo mật hoặc lỗi tích hợp.
+Never convert every failure into "file not found", as that hides security incidents and integration bugs.
 
-### 10.2. Server thêm attachment vào SOAP response
+### 10.2. Server Adding Attachments to a SOAP Response
 
-Chiều ngược lại cũng sử dụng `MimeMessage`. Một `@Endpoint` có thể lấy response message từ `MessageContext#getResponse()` — Spring-WS sẽ tạo response nếu chưa có, tùy implementation — rồi thêm MIME part trước khi return JAXB response Body:
+The reverse direction also uses `MimeMessage`. An `@Endpoint` can call `MessageContext#getResponse()`—Spring-WS creates the response lazily if absent, depending on implementation—and add a MIME part before returning the JAXB response Body:
 
 ```java
 import java.util.UUID;
@@ -846,7 +846,7 @@ public final class DocumentDownloadEndpoint {
             @RequestPayload DownloadDocumentRequest request,
             MessageContext context) {
 
-        // DocumentLookup phải kiểm tra quyền xem file trước khi trả bytes.
+        // DocumentLookup must authorize file access before returning bytes.
         byte[] data = lookup.readAuthorized(request.getDocumentId());
         if (data == null || data.length == 0
                 || data.length > MAX_BYTES) {
@@ -877,15 +877,15 @@ public interface DocumentLookup {
 }
 ```
 
-Hai kiểu `public` trong ví dụ phải nằm ở **hai file Java riêng**. Các class JAXB `DownloadDocumentRequest`/`DownloadDocumentResponse` phải được sinh từ hợp đồng download có trường `attachmentRef`; không dùng nguyên XSD `UploadDocument` ở mục 5 để suy chúng tự tồn tại. `DocumentLookup` minh họa việc ủy quyền cho service đã kiểm tra quyền truy cập. Với file lớn, thay `byte[]` bằng tài nguyên có thể đọc lại, quản lý lifecycle rõ và không load hết vào heap.
+These two `public` types must live in **two separate Java files**. `DownloadDocumentRequest`/`DownloadDocumentResponse` must be generated from a download contract containing `attachmentRef`; do not assume they exist from the upload XSD in section 5. `DocumentLookup` illustrates delegating to an authorization-enforcing service. For large files, replace `byte[]` with a repeatable resource with explicit lifecycle management instead of loading everything onto the heap.
 
-**Lưu ý vòng đời:** `getResponse()` có thể khởi tạo response lazily, còn adapter xử lý `@ResponsePayload` sau khi method trả về. Cần test với endpoint adapter/message factory thực tế để bảo đảm JAXB Body được ghi vào **cùng response message** đã chứa attachment. Không tự gọi `setResponse(...)` tạo message khác rồi làm mất MIME parts đã thêm.
+**Lifecycle note:** `getResponse()` may initialize the response lazily, and the adapter marshals `@ResponsePayload` after the method returns. Test against your actual endpoint adapter and message factory to confirm the JAXB Body writes into **the same response message** holding the attachment. Do not call `setResponse(...)` with a new message and accidentally discard added MIME parts.
 
-## 11. MTOM/XOP và JAXB: liên quan nhưng không phải thao tác `Attachment` thủ công
+## 11. MTOM/XOP and JAXB: Related, Not Manual `Attachment` Calls
 
-**MTOM (Message Transmission Optimization Mechanism)** là cách tối ưu hóa truyền nội dung nhị phân được nhìn nhận trong XML Infoset như `xs:base64Binary`. XOP package dùng `xop:Include` để tham chiếu phần MIME chứa byte thực tế.
+**MTOM (Message Transmission Optimization Mechanism)** optimizes transmitting binary content viewed in the XML Infoset as `xs:base64Binary`. An XOP package uses `xop:Include` to point to the MIME part holding raw bytes.
 
-Ví dụ biểu diễn XML của một MIME/XOP message:
+Example XML view of a MIME/XOP message:
 
 ```xml
 <d:UploadDocumentRequest
@@ -898,11 +898,11 @@ Ví dụ biểu diễn XML của một MIME/XOP message:
 </d:UploadDocumentRequest>
 ```
 
-Trong mô hình MTOM, `d:content` có thể được khai báo `xs:base64Binary` trong XSD; `xop:Include` là **biểu diễn tối ưu hóa trên wire**, không phải bạn tùy ý thêm `xop:Include` vào một element XSD `xs:anyURI` rồi coi đó là cùng hợp đồng.
+In the MTOM model, `d:content` is declared as `xs:base64Binary` in the XSD; `xop:Include` is the **wire optimization representation**, not something you arbitrarily insert into an `xs:anyURI` element and treat as the same contract.
 
-### 11.1. Cấu hình JAXB MTOM
+### 11.1. Configuring JAXB MTOM
 
-Spring OXM có thể bật hỗ trợ MTOM:
+Spring OXM enables MTOM support via:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -925,16 +925,16 @@ public class DocumentMtomConfiguration {
 }
 ```
 
-`MtomUploadRequest`/`MtomUploadResponse` là JAXB types minh họa cho **một hợp đồng XSD MTOM khác** (có binary element), không phải những class bắt buộc đã sinh từ XSD SwA ở mục 5.
+`MtomUploadRequest`/`MtomUploadResponse` are illustrative JAXB types for **a separate MTOM XSD contract** (carrying a binary element), not classes generated from the SwA XSD in section 5.
 
-Ví dụ JAXB field:
+Example JAXB field:
 
 ```java
 import jakarta.activation.DataHandler;
 import jakarta.xml.bind.annotation.XmlElement;
 import jakarta.xml.bind.annotation.XmlMimeType;
 
-// Bên trong JAXB request class:
+// Inside a JAXB request class:
 @XmlElement(
     name = "content",
     namespace = "https://example.org/documents/v1")
@@ -942,122 +942,122 @@ import jakarta.xml.bind.annotation.XmlMimeType;
 private DataHandler content;
 ```
 
-Nội dung nhị phân có thể được JAXB/MTOM provider ánh xạ bằng `DataHandler` thay vì byte array, tùy generated binding và schema annotations. Có thể bổ sung `xmime:expectedContentTypes` trong XSD theo profile để ảnh hưởng JAXB binding; phải kiểm chứng codegen và runtime provider thực tế.
+Binary content can be mapped by JAXB/MTOM providers as `DataHandler` instead of `byte[]`, depending on generated bindings and schema annotations. You may add `xmime:expectedContentTypes` in the XSD per profile to influence JAXB bindings; verify with actual codegen and runtime providers.
 
-**Bật `setMtomEnabled(true)` không phải bằng chứng mọi binary element sẽ nằm trong part riêng.** Quyết định tối ưu hóa phụ thuộc giá trị, threshold/provider, message factory, khả năng JAXB và contract. Hãy kiểm tra MIME `Content-Type` của root part, `xop:Include`, actual parts và khả năng round-trip với đối tác.
+**Enabling `setMtomEnabled(true)` does not prove every binary element will travel in a separate part.** Optimization depends on payload value, provider thresholds, message factory, JAXB support, and contract. Inspect the root part's MIME `Content-Type`, `xop:Include`, actual parts, and partner round-trip behavior.
 
-### 11.2. SwA và MTOM: cách chọn
+### 11.2. SwA vs. MTOM: Choosing Between Them
 
-| Vấn đề | SwA / `MimeMessage.addAttachment` | MTOM / JAXB `DataHandler` |
+| Concern | SwA / `MimeMessage.addAttachment` | MTOM / JAXB `DataHandler` |
 | --- | --- | --- |
-| Cách gắn tệp với Body | Thường tự định nghĩa CID/reference trong hợp đồng | Binary trong XML Infoset, XOP tối ưu hóa truyền |
-| Chỗ xử lý | Chủ động dùng `MimeMessage`/`Attachment` | JAXB/OXM và MTOM-aware message factory |
-| Trường XSD tiêu biểu | `xs:anyURI` hoặc element tham chiếu riêng | `xs:base64Binary`, có thể kèm xmime annotation |
-| Thích hợp khi | Đối tác công bố profile MIME parts và CID rõ | Đối tác yêu cầu MTOM/XOP, muốn mapping theo binary field |
-| Lỗi hay gặp | CID mismatch, part thiếu/trùng | XOP không bật, fallback Base64, provider không tương thích |
-| Xác thực | Contract + MIME/header/content rules | Contract XML Infoset + MTOM package/security policy |
+| How file links to Body | Typically contract-defined CID/reference | Binary inside XML Infoset; XOP optimizes wire transfer |
+| Where it is handled | Explicitly via `MimeMessage`/`Attachment` | JAXB/OXM and MTOM-aware message factory |
+| Typical XSD field | `xs:anyURI` or dedicated reference element | `xs:base64Binary`, optionally with `xmime` annotations |
+| Best suited when | Partner publishes explicit MIME parts and CID profile | Partner requires MTOM/XOP and binary-field mapping |
+| Common pitfalls | CID mismatches, missing/duplicate parts | XOP not engaged, inline Base64 fallback, provider mismatch |
+| Validation | Contract + MIME/header/content rules | XML Infoset contract + MTOM package/security policy |
 
-**Không thêm cùng một file bằng `addAttachment` và đồng thời JAXB marshalling MTOM mà không có thiết kế rõ.** Hệ thống có thể gửi file hai lần, tạo CID khác nhau hoặc khiến consumer nhận sai part.
+**Never add the same file via `addAttachment` while simultaneously marshalling it via JAXB MTOM without an explicit design.** You may send the file twice, generate conflicting CIDs, or cause consumers to read the wrong part.
 
-## 12. Quản lý bộ nhớ, stream và trách nhiệm đóng tài nguyên
+## 12. Memory Management, Streams, and Resource Closing Responsibilities
 
-Attachment có thể được lưu trong RAM, file tạm hoặc stream tùy message factory/provider. Đừng giả định chỉ vì API có chữ “stream” mà toàn pipeline không buffer.
+Attachments may be backed by RAM, temp files, or streams depending on the message factory/provider. Never assume the entire pipeline is unbuffered just because an API includes the word "stream".
 
-### 12.1. Ba vòng đời cần hiểu
+### 12.1. Three Lifecycles to Understand
 
-| Vòng đời | Đối tượng | Quy tắc |
+| Lifecycle | Object | Rule |
 | --- | --- | --- |
-| Tạo outbound request | `InputStreamSource`, `DataHandler`, file source | Nguồn phải còn đọc được cho tới khi serializer gửi xong |
-| Đọc inbound attachment | `Attachment#getInputStream()` | Đọc trong callback/endpoint/extractor rồi **đóng stream** |
-| Lưu file hoặc xử lý async | Storage do ứng dụng quản lý | Copy/spool trong request với quota, sau đó truyền key cho worker |
+| Building outbound request | `InputStreamSource`, `DataHandler`, file source | Source must remain readable until the serializer finishes sending |
+| Reading inbound attachment | `Attachment#getInputStream()` | Read inside callback/endpoint/extractor and **close the stream** |
+| Saving files or async processing | Application-managed storage | Copy/spool during request with quotas, then pass storage key to worker |
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
-// SAI: tài nguyên đã đóng trước khi SOAP serializer đọc.
+// WRONG: resource is closed before the SOAP serializer reads it.
 try (InputStream stream = Files.newInputStream(file)) {
-    // Tự bọc một InputStreamSource chỉ trả cùng stream ở đây...
+    // Wrapping a custom InputStreamSource returning this same stream...
 }
-// callback sau đó cố serialize từ stream đã bị đóng.
+// Subsequent callback attempts to serialize from a closed stream.
 ```
 
-Đúng hơn, dùng `FileSystemResource` hoặc `InputStreamSource` mở được stream **mới** mỗi khi framework yêu cầu, và giữ tài nguyên nguồn còn hiệu lực.
+Instead, use `FileSystemResource` or an `InputStreamSource` that opens a **fresh** stream whenever the framework asks, and keep the backing resource valid.
 
-### 12.2. Size limit áp ở nhiều tầng
+### 12.2. Enforce Size Limits at Multiple Layers
 
-Không chỉ kiểm tra `getSize()` trong endpoint:
+Do not rely solely on `getSize()` inside the endpoint:
 
-1. **Reverse proxy/gateway:** giới hạn tổng request body và timeout.
-2. **Transport/HTTP message sender:** kiểm soát streaming/buffering, connection và read timeout.
-3. **MIME parser/message factory:** giới hạn tổng parts, kích thước header và bộ nhớ/temp files nếu có cấu hình hỗ trợ.
-4. **Application endpoint:** kiểm tra từng part, đếm **actual bytes**, MIME type và số lượng parts.
-5. **Storage/processing:** quota, antivirus, decompression limits và retention.
+1. **Reverse proxy/gateway:** cap total request body size and timeouts.
+2. **Transport/HTTP message sender:** control streaming/buffering, connection, and read timeouts.
+3. **MIME parser/message factory:** cap part count, header size, and memory/temp-file thresholds if configurable.
+4. **Application endpoint:** inspect each part, count **actual bytes**, check MIME type, and cap part counts.
+5. **Storage/processing:** quotas, antivirus, decompression caps, and retention.
 
-`getSize()==-1` là tình huống hợp lệ; không thể áp dụng chính sách bằng điều kiện `getSize()>MAX` duy nhất. Kiểm tra size ngay khi đọc byte luôn cần thiết.
+`getSize() == -1` is completely valid; you cannot enforce policy using `getSize() > MAX` alone. Counting bytes during streaming reads is always mandatory.
 
-### 12.3. Attachment và transaction
+### 12.3. Attachments and Transactions
 
-Một yêu cầu tải tài liệu có thể lưu DB metadata và object storage:
+A document upload often persists DB metadata and object storage:
 
 ```text
 1. Parse SOAP Body + MIME
-2. Validate size/type/security và authorization
-3. Stream file tới vùng tạm cách ly
+2. Validate size/type/security and authorization
+3. Stream file to isolated staging area
 4. Scan + verify checksum/signature
-5. Ghi metadata và chuyển file sang vùng chính thức
-6. Trả SOAP Response
+5. Write metadata and promote file to final storage
+6. Return SOAP Response
 ```
 
-Nếu bước 5 thất bại, phải có cơ chế xóa file tạm/ghi trạng thái lỗi. **Transaction database không tự rollback object storage**. Để tránh dữ liệu mồ côi, dùng storage keys, cleanup job, idempotency và reconciliation theo thiết kế nghiệp vụ.
+If step 5 fails, delete the staging file or record failure state. **Database transactions do not roll back object storage automatically.** Use storage keys, cleanup jobs, idempotency, and reconciliation per business design to prevent orphaned blobs.
 
-## 13. XML security, WS-Security và MIME attachment
+## 13. XML Security, WS-Security, and MIME Attachments
 
-Thêm file vào SOAP message tạo thêm **bề mặt tấn công ngoài XML**:
+Adding files to SOAP messages expands the **attack surface beyond XML**:
 
-| Rủi ro | Cách phòng ngừa |
+| Risk | Mitigation |
 | --- | --- |
-| File chứa mã độc hoặc nội dung không đúng MIME | Sniffing, antivirus/CDR, sandbox parser, không tin `Content-Type` |
-| File quá lớn hoặc nhiều parts | Limit tổng bytes/parts, bounded streaming, quota và timeout |
-| ZIP/PDF bomb hoặc parser exploit | Giới hạn giải nén/độ sâu, sandbox và resource policy |
-| MIME header/Content-ID độc hại | Kiểm tra cú pháp, độ dài, uniqueness, tránh log/HTTP header injection |
-| Path traversal qua tên file | Sinh tên lưu trữ ở server; không dùng CID/filename làm path |
-| Dữ liệu khách hàng khác tenant | Authentication, authorization theo document/tenant |
-| SOAP Body đúng nhưng attachment bị thay | Bảo vệ **attachment content** theo signed/encrypted attachment policy khi cần |
-| WS-Security ký XML nhưng bỏ file | Không mặc định file cũng được ký; kiểm tra signed parts và attachment signature support |
-| XML External Entity qua Body/XML attachment | Cấu hình JAXP/JAXB/SAAJ parser an toàn, chặn DTD/external entities |
-| Lộ dữ liệu qua logging/Fault | Không log raw attachment, token, path nội bộ hoặc stack trace |
+| Malware or files mismatching MIME type | Content sniffing, antivirus/CDR, sandboxed parsers; never trust `Content-Type` |
+| Oversized files or excessive parts | Cap total bytes/parts, bounded streaming, quotas, and timeouts |
+| ZIP/PDF bombs or parser exploits | Decompression/depth limits, sandboxing, resource policies |
+| Malicious MIME headers / Content-IDs | Syntax/length/uniqueness checks; prevent log/HTTP header injection |
+| Path traversal via filename | Server-generated storage names; never use CID/filename as path |
+| Cross-tenant data access | Authentication and per-document/tenant authorization |
+| Valid SOAP Body with tampered attachment | Protect **attachment content** under signed/encrypted attachment policies when needed |
+| WS-Security signs XML but skips files | Never assume files are signed; verify signed parts and attachment signature support |
+| XXE via Body or XML attachments | Harden JAXP/JAXB/SAAJ parsers; disable DTDs and external entities |
+| Data leakage in logs or Faults | Never log raw attachments, tokens, internal paths, or stack traces |
 
-### 13.1. WS-Security ký những gì?
+### 13.1. What Does WS-Security Sign?
 
-Một XML Signature trên SOAP Body **không mặc nhiên bảo vệ mọi MIME part**. Nếu tệp là dữ liệu có giá trị pháp lý hoặc cần chống sửa đổi giữa các node, hợp đồng phải yêu cầu **chữ ký/kiểm tra toàn vẹn của attachment** bằng cơ chế và profile mà cả client lẫn server hỗ trợ. WS-Security có các profile cho attachment; cấu hình WSS4J/security interceptor thực tế quyết định phần nào được ký, mã hóa và xác minh.
+An XML Signature over the SOAP Body **does not automatically protect every MIME part**. If files carry legal weight or require tamper resistance across intermediaries, the contract must mandate **attachment integrity/signatures** using profiles supported by both client and server. WS-Security defines attachment profiles; actual WSS4J/security interceptor settings determine which parts are signed, encrypted, and verified.
 
-Nếu sử dụng MTOM, phải hiểu mối quan hệ giữa XML Infoset, XOP optimization và canonicalization; **không tự tách/ghép lại MIME parts sau khi ký** mà không đánh giá kết quả signature. Test phải thay đổi một byte attachment rồi xác minh policy phát hiện; chỉ test sai SOAP Body là chưa đủ.
+With MTOM, understand how XML Infosets, XOP optimization, and canonicalization interact; **never split or reassemble MIME parts after signing** without verifying signature impact. Tests must flip a byte in the attachment and confirm rejection—testing only a tampered SOAP Body is insufficient.
 
-### 13.2. TLS và chứng chỉ
+### 13.2. TLS and Certificates
 
-**TLS/mTLS** bảo vệ kết nối/đối tác transport và hostname/trust chain. Khi SOAP qua gateway hay intermediary, chính sách **end-to-end message/attachment integrity** có thể cần WS-Security hoặc chữ ký tài liệu riêng. Một kết nối TLS thành công không chứng minh file chưa bị thay đổi ở từng hop khi các node trung gian có quyền giải mã.
+**TLS/mTLS** protects the transport connection, peer identity, and hostname/trust chain. When SOAP traverses gateways or intermediaries, **end-to-end message/attachment integrity** may still require WS-Security or separate document signatures. A valid TLS connection does not prove a file wasn't modified at an intermediate node holding decryption keys.
 
-Không tắt certificate verification, không gửi file tới endpoint URL tùy ý do client cung cấp, không đưa private key/truststore password vào SOAP Fault hoặc log.
+Never disable certificate verification, send files to arbitrary client-supplied endpoint URLs, or leak private keys/truststore passwords in SOAP Faults or logs.
 
-### 13.3. SOAP Fault an toàn khi attachment sai
+### 13.3. Safe SOAP Faults When Attachments Fail
 
-| Lỗi | Phân loại thường dùng | Điều không nên công bố |
+| Failure | Typical classification | What NOT to disclose |
 | --- | --- | --- |
-| Thiếu part được Body tham chiếu | Request/contract fault | Stack trace của MIME parser |
-| CID trùng hoặc không hợp lệ | Request/contract fault | Raw MIME headers/bytes dài |
-| Media type không được hỗ trợ | Request/policy fault | Đường dẫn lưu trữ, parser internals |
-| Vượt quota/file quá lớn | Request/policy fault hoặc HTTP 413 trước SOAP | Dung lượng/giới hạn nội bộ nhạy cảm nếu policy không công bố |
-| Quét malware không đạt | Security/business policy fault | Chẩn đoán scanner/engine nội bộ |
-| Lưu object storage thất bại | Server-side fault | Access key, bucket nội bộ, connection string |
-| SOAP WS-Security verification thất bại | Security fault | Key alias, certificate secret, signature bytes |
+| Missing Body-referenced part | Request/contract fault | MIME parser stack trace |
+| Duplicate or invalid CID | Request/contract fault | Raw MIME headers or long byte dumps |
+| Unsupported media type | Request/policy fault | Storage paths, parser internals |
+| Quota/size exceeded | Request/policy fault or pre-SOAP HTTP 413 | Sensitive internal thresholds if unpublished |
+| Malware scan failure | Security/business policy fault | Internal scanner/engine diagnostics |
+| Object storage write failure | Server-side fault | Access keys, internal buckets, connection strings |
+| WS-Security verification failure | Security fault | Key aliases, certificate secrets, signature bytes |
 
-Một lỗi ở HTTP proxy trước khi SOAP message được parse có thể trả **HTTP error không chứa SOAP Fault**. Vì vậy client phải phân biệt Fault theo SOAP version với lỗi transport và xử lý retry/idempotency theo chính sách.
+An error at an HTTP proxy prior to SOAP parsing may return an **HTTP error without a SOAP Fault**. Clients must separate SOAP Faults from transport errors and apply retries/idempotency per policy.
 
-## 14. Kiểm thử MIME message và attachment
+## 14. Testing MIME Messages and Attachments
 
-Kiểm thử tốt phải bao phủ **XML Body**, **MIME parts thực tế** và **bảo mật của file**, không chỉ gọi `addAttachment` mà không inspect kết quả.
+Good tests cover **the XML Body**, **actual MIME parts**, and **file security**, rather than calling `addAttachment` without inspecting the outcome.
 
-### 14.1. Unit test `MimeMessage` và `Attachment` bằng SAAJ
+### 14.1. Unit Testing `MimeMessage` and `Attachment` with SAAJ
 
 ```java
 import java.io.InputStream;
@@ -1099,162 +1099,162 @@ class AttachmentApiTest {
 }
 ```
 
-Test này chứng minh các API nội bộ với message factory đang dùng; `test-pdf-bytes` cố ý **không phải PDF thật**, vì bài test đang kiểm tra cơ chế MIME chứ không kiểm tra nhận diện file. Khi thử upload endpoint, phải dùng fixture PDF hợp lệ, có size limit và policy quét phù hợp.
+This test exercises the internal APIs on the configured message factory; `test-pdf-bytes` is intentionally **not a real PDF**, since the test verifies MIME mechanics rather than file-type detection. When testing upload endpoints, use valid PDF fixtures alongside size caps and scanning policies.
 
-### 14.2. Test request SOAP client bằng `MockWebServiceServer`
+### 14.2. Testing Client SOAP Requests with `MockWebServiceServer`
 
-Với `MockWebServiceServer`, tạo một `WebServiceTemplate` có JAXB marshaller và message factory. Gateway gọi `marshalSendAndReceive`; test có thể:
+With `MockWebServiceServer`, create a `WebServiceTemplate` wired with a JAXB marshaller and message factory. Your gateway invokes `marshalSendAndReceive`; tests can:
 
-- Assert payload `UploadDocumentRequest` có `documentId` và `attachmentRef` đúng XSD.
-- Inspect `MimeMessage#getAttachments()` trên outbound message trong một request matcher/callback phù hợp với Spring-WS Test version.
-- Assert **Content-ID** trùng giá trị trong `cid:`, media type và byte được gửi.
-- Assert SOAPAction và SOAP Header WS-Security (nếu có).
-- Mock response JAXB hợp lệ; assert gateway trả đúng result.
+- Assert `UploadDocumentRequest` payload has schema-valid `documentId` and `attachmentRef`.
+- Inspect `MimeMessage#getAttachments()` on the outbound message inside a request matcher/callback compatible with your Spring-WS Test version.
+- Assert **Content-ID** matches the `cid:` URI, along with media type and sent bytes.
+- Assert `SOAPAction` and WS-Security SOAP Headers (if applicable).
+- Mock a valid JAXB response and assert the gateway returns the expected result.
 
-Một matcher chỉ so `payload(...)` không chứng minh đã có attachment. Hãy capture/inspect MIME message hoặc thực hiện integration test transport để xác nhận multipart serialization.
+A matcher checking only `payload(...)` does not prove an attachment was sent. Inspect the `MimeMessage` or run transport integration tests to verify multipart serialization.
 
-### 14.3. Test inbound endpoint bằng `MockWebServiceClient`
+### 14.3. Testing Inbound Endpoints with `MockWebServiceClient`
 
-Với `MockWebServiceClient`:
+With `MockWebServiceClient`:
 
-1. Gửi Body hợp lệ nhưng **thiếu attachment** → phải bị từ chối.
-2. Gửi Body tham chiếu CID A nhưng MIME chỉ có CID B → fault.
-3. Gửi hai attachments cùng CID → fault nếu contract chỉ cho phép một.
-4. Gửi media type sai hoặc size vượt hạn → fault.
-5. Gửi file hợp lệ → lưu đúng bytes, trả `accepted=true`.
-6. Gửi SOAP Header WS-Security sai → security layer từ chối trước khi lưu file.
+1. Send a valid Body **without the attachment** → must reject.
+2. Send a Body referencing CID A while MIME carries CID B → fault.
+3. Send two attachments with the same CID → fault if the contract permits only one.
+4. Send an invalid media type or oversized payload → fault.
+5. Send a valid file → persists exact bytes, returns `accepted=true`.
+6. Send an invalid WS-Security SOAP Header → security layer rejects before storing the file.
 
-Không phải mọi phiên bản mock test tool đều cung cấp API tiện lợi tạo multipart attachment; nếu không thể dựng attachment qua request creator một cách đúng, dùng test message factory/callback hoặc HTTP integration test được kiểm soát, không bỏ các ca kiểm thử.
+Not every mock test helper exposes a convenient builder for multipart attachments; if a request creator cannot construct attachments cleanly, use a test message factory/callback or a controlled HTTP integration test rather than skipping these test cases.
 
-### 14.4. Ma trận negative và security tests
+### 14.4. Negative and Security Test Matrix
 
-| Trường hợp | Điều cần chứng minh |
+| Scenario | What to prove |
 | --- | --- |
-| Body không well-formed | SOAP parser chặn đúng |
-| Body đúng XML nhưng sai namespace/XSD | XSD validation chặn |
-| Body tham chiếu `cid:` không tồn tại | Không lưu file, Fault ổn định |
-| Content-ID trùng | Không nhận file mơ hồ |
-| `getSize() == -1` | Vẫn áp **byte-count limit** |
-| MIME `Content-Type` sai | Bị từ chối theo contract |
-| Header nói PDF, byte thực tế không phải PDF | Content validation/phân tích file từ chối |
-| Tệp rỗng | Không coi là upload thành công nếu policy cấm |
-| File nhiều MiB vượt quota | Không đọc hết vào RAM rồi mới kiểm tra |
-| Nhiều attachment phần thừa | Áp giới hạn số parts và policy unused parts |
-| `cid:` có ký tự lạ/percent encoding | Parser/canonicalization đúng hoặc từ chối theo profile |
-| MIME header có CRLF injection | Không ảnh hưởng response/log/headers |
-| InputStream bị đóng sớm | Client fail rõ; tránh sai lifecycle |
-| InputStreamSource trả cùng stream đã EOF | Test phát hiện data corruption/missing bytes |
-| Concurrent requests | Không trộn CID/file giữa các request |
-| File chứa malware/test signature | Quarantine/scanner policy hoạt động |
-| XML body được ký nhưng MIME part bị sửa | Attachment integrity policy phát hiện khi bắt buộc |
-| MTOM/XOP với JAXB DataHandler | Round-trip đúng binary content, không nhân đôi file |
-| Proxy HTTP 413 | Client xử lý transport error, không ép parse SOAP Fault |
-| TLS/mTLS certificate sai | Không bypass verification |
-| Fault từ server khi lưu thất bại | Không lộ bucket/path/token/stack trace |
+| Malformed XML Body | SOAP parser rejects properly |
+| Well-formed XML with wrong namespace/XSD | XSD validation rejects |
+| Body references nonexistent `cid:` | File not stored; stable Fault returned |
+| Duplicate Content-ID | Ambiguous file rejected |
+| `getSize() == -1` | **Byte-count limit** still enforced |
+| Wrong MIME `Content-Type` | Rejected per contract |
+| Header claims PDF, actual bytes are not PDF | Content validation/inspection rejects |
+| Empty file | Not treated as successful upload if policy forbids |
+| Multi-MiB file exceeding quota | Aborted without buffering wholly in RAM first |
+| Multiple unreferenced attachments | Part-count limits and unused-part policies enforced |
+| `cid:` with special chars / percent-encoding | Properly parsed/canonicalized or rejected per profile |
+| MIME header containing CRLF injection | Does not corrupt responses, logs, or headers |
+| Early-closed `InputStream` | Client fails clearly; avoids lifecycle bugs |
+| `InputStreamSource` returning same exhausted stream | Test catches data corruption / missing bytes |
+| Concurrent requests | CIDs/files never cross between requests |
+| File containing malware / EICAR test signature | Quarantine/scanner policy triggers |
+| Signed XML Body with altered MIME part | Attachment integrity policy catches when required |
+| MTOM/XOP with JAXB `DataHandler` | Binary round-trips accurately without duplication |
+| Proxy HTTP 413 | Client handles transport error without forcing SOAP Fault parsing |
+| Invalid TLS/mTLS certificate | Verification is never bypassed |
+| Server Fault on storage failure | Never leaks bucket, path, token, or stack trace |
 
-### 14.5. Kiểm thử wire-format thật
+### 14.5. Testing Real Wire Format
 
-Mock unit test chỉ chứng minh một phần. End-to-end test nên capture **MIME structure đã được redaction** ở môi trường test:
+Mock unit tests prove only part of the system. End-to-end tests should capture **redacted MIME structures** in a test environment:
 
 ```text
 HTTP Content-Type: multipart/related; boundary=...
   root part Content-ID: ...
-  SOAP Envelope: đúng version
-  SOAP Body QName: đúng XSD
-  cid reference: trùng attachment Content-ID
+  SOAP Envelope: matching version
+  SOAP Body QName: XSD-valid
+  cid reference: matches attachment Content-ID
   attachment part Content-Type: application/pdf
-  attachment bytes: đúng checksum/size
-  WS-Security: signed parts/policy đúng (nếu bắt buộc)
+  attachment bytes: matching checksum/size
+  WS-Security: signed parts/policy valid (if required)
 ```
 
-Đừng đưa private key, token, PDF thật của khách hàng hoặc raw SOAP message nhạy cảm vào CI artifacts. Test nên dùng dữ liệu giả, giá trị Content-ID được kiểm tra định dạng và file nhỏ có checksum xác định.
+Never store private keys, tokens, real customer PDFs, or sensitive raw SOAP messages in CI artifacts. Tests should use synthetic data, format-checked Content-IDs, and small files with deterministic checksums.
 
-## 15. Chẩn đoán lỗi thường gặp
+## 15. Troubleshooting Common Failures
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common root cause | What to inspect |
 | --- | --- | --- |
-| `ClassCastException` sang `jakarta.mail.internet.MimeMessage` | Import nhầm email MIME class | Dùng `org.springframework.ws.mime.MimeMessage` |
-| `addAttachment` không nhận `InputStream` | API đòi `InputStreamSource`/`DataHandler`/`File` | Dùng `ByteArrayResource`/`FileSystemResource` |
-| Attachment trong request có 0 byte | Stream đã đóng/EOF hoặc bị đọc hai lần | Sử dụng source mở được stream mới, kiểm tra lifecycle |
-| SOAP Body đúng nhưng server bảo thiếu file | CID không trùng Content-ID hoặc không gửi multipart | Capture MIME headers và `cid:` thực |
-| `getAttachment` trả `null` | Truyền nguyên `cid:`, ID khác casing/bao ngoặc hoặc thật sự không có part | Kiểm tra ID/normalization/provider |
-| Server đọc nhầm file | CID trùng hoặc chọn attachment đầu tiên tùy ý | Liên kết Body→CID, từ chối duplicate |
-| MIME type thành `application/octet-stream` | `addAttachment(File)` suy type không đúng | Dùng overload có Content-Type tường minh |
-| `getSize() == -1` | Provider chưa biết kích thước | Đếm byte thực trong stream |
-| OutOfMemoryError khi upload lớn | `readAllBytes()`/buffer toàn file hoặc provider materialize | Áp quota, spool/stream giới hạn, profiling message factory |
-| MTOM gửi Base64 inline | MTOM chưa bật/provider không tối ưu/threshold | Kiểm tra `setMtomEnabled`, XOP package, JAXB mapping |
-| Dữ liệu xuất hiện hai MIME parts | Vừa add thủ công vừa tạo MTOM cho cùng field | Chọn một mô hình truyền |
-| Chữ ký WS-Security không hợp lệ | Attachment không được ký đúng hoặc message biến đổi sau ký | Xác nhận signature/attachment transform policy |
-| SOAP Fault khi gửi file nhưng Body JAXB đúng | MIME/WS-Security/size policy khác XSD | Phân tầng SOAP, MIME, security và business |
-| HTTP 415/VersionMismatch | Multipart root content-type/SOAP version sai | Đối chiếu WSDL binding và message factory |
-| HTTP 413 trước endpoint | Gateway/HTTP container từ chối size | Kiểm tra transport limit và client handling |
-| Temporary files còn sau request | Cleanup không bao phủ Fault/crash | try/finally, retention janitor, quota |
-| SOAP client không đọc được response attachment | Chỉ unmarshal JAXB Body, không trích MIME parts | Dùng response extractor/MTOM-aware OXM |
+| `ClassCastException` to `jakarta.mail.internet.MimeMessage` | Imported email MIME class by mistake | Use `org.springframework.ws.mime.MimeMessage` |
+| `addAttachment` rejects `InputStream` | API expects `InputStreamSource`/`DataHandler`/`File` | Use `ByteArrayResource`/`FileSystemResource` |
+| Outbound attachment has 0 bytes | Stream closed/EOF or read twice | Use repeatable source; check lifecycle |
+| SOAP Body valid yet server reports missing file | CID mismatches Content-ID or multipart not sent | Capture MIME headers and actual `cid:` |
+| `getAttachment` returns `null` | Passed `cid:` prefix, bracket/case mismatch, or missing part | Check ID normalization and provider behavior |
+| Server reads wrong file | Duplicate CID or blindly picking first attachment | Match Body → CID; reject duplicates |
+| MIME type becomes `application/octet-stream` | `addAttachment(File)` misguessed type | Use overload with explicit `Content-Type` |
+| `getSize() == -1` | Provider does not know length upfront | Count actual bytes while reading stream |
+| `OutOfMemoryError` on large upload | `readAllBytes()`/full buffering or provider materialization | Enforce quotas, bounded spool/streaming, profile factory |
+| MTOM sends inline Base64 | MTOM disabled, provider skipped optimization, or threshold | Check `setMtomEnabled`, XOP package, JAXB mapping |
+| Same data sent as two MIME parts | Manual `addAttachment` combined with MTOM on same field | Pick one transmission model |
+| Invalid WS-Security signature | Attachment unsigned or message altered after signing | Check signature/attachment transform policy |
+| SOAP Fault on valid JAXB Body | MIME/WS-Security/size policy differs from XSD | Separate SOAP, MIME, security, and business layers |
+| HTTP 415/VersionMismatch | Wrong multipart root content-type or SOAP version | Align WSDL binding and message factory |
+| HTTP 413 before endpoint | Gateway/HTTP container rejected size | Check transport limits and client error handling |
+| Temp files remain after requests | Cleanup misses Faults/crashes | Use try/finally, janitor jobs, quotas |
+| Client misses response attachment | Only unmarshalled JAXB Body without extracting MIME parts | Use response extractor or MTOM-aware OXM |
 
-**Quy trình chẩn đoán:** kiểm tra transport Content-Type → MIME root/parts → SOAP Envelope version → Body QName/XSD → CID và media type → byte-count → WS-Security → nghiệp vụ. Không sửa JAXB model trước khi xác nhận vấn đề có thật nằm ở XML; attachment là một tầng dữ liệu riêng.
+**Diagnostic sequence:** check transport `Content-Type` → MIME root/parts → SOAP Envelope version → Body QName/XSD → CID and media type → byte count → WS-Security → business logic. Do not edit JAXB models before confirming the issue actually lies in XML; attachments form a distinct layer.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** `MimeMessage` trong Spring-WS có phải `jakarta.mail.internet.MimeMessage` không?
+**Question 1.** Is Spring-WS's `MimeMessage` the same as `jakarta.mail.internet.MimeMessage`?
 
-**Đáp án:** Không. Spring-WS sử dụng `org.springframework.ws.mime.MimeMessage` để thao tác SOAP message và MIME attachments; Jakarta Mail `MimeMessage` chủ yếu là email.
+**Answer:** No. Spring-WS uses `org.springframework.ws.mime.MimeMessage` for SOAP messages and MIME attachments; Jakarta Mail's `MimeMessage` is for email.
 
-**Câu 2.** Vì sao `mime.addAttachment(contentId, inputStream, "application/pdf")` không phải ví dụ API đúng trong Spring-WS hiện đại?
+**Question 2.** Why is `mime.addAttachment(contentId, inputStream, "application/pdf")` not a valid API call in modern Spring-WS?
 
-**Đáp án:** Overload cần `InputStreamSource` (hoặc `File`/`DataHandler` trong overload khác), không trực tiếp `InputStream`. `InputStreamSource` phải cung cấp stream đọc được cho các lượt mà serializer cần.
+**Answer:** The overload requires `InputStreamSource` (or `File`/`DataHandler` in sibling overloads), not raw `InputStream`. `InputStreamSource` must supply a readable stream across multiple serializer passes if needed.
 
-**Câu 3.** Body chứa `cid:doc-1@files.example.org` nhưng MIME part có `Content-ID: <doc-2@files.example.org>`. Có được chọn part đầu tiên để lưu không?
+**Question 3.** The Body contains `cid:doc-1@files.example.org`, while the MIME part has `Content-ID: <doc-2@files.example.org>`. Can the server pick the first part and save it?
 
-**Đáp án:** Không. Phải kiểm tra tham chiếu CID và định danh MIME part theo hợp đồng, từ chối thiếu/mismatch hoặc duplicate; không lấy file chỉ theo thứ tự MIME.
+**Answer:** No. Always match the CID reference to the MIME part identifier per contract and reject missing, mismatched, or duplicate IDs—never pick by MIME position.
 
-**Câu 4.** `Attachment#getSize()` trả `-1`. Có nghĩa file trống không?
+**Question 4.** `Attachment#getSize()` returns `-1`. Does that mean the file is empty?
 
-**Đáp án:** Không. `-1` nghĩa là kích thước **không xác định được**. Phải đọc stream với byte-count limit và kiểm tra file rỗng theo policy.
+**Answer:** No. `-1` means the size is **unknown**. Read the stream under a byte-count cap and check for empty files per policy.
 
-**Câu 5.** Vì sao `Attachment#getInputStream()` nên dùng trong `try-with-resources`?
+**Question 5.** Why should `Attachment#getInputStream()` be wrapped in `try-with-resources`?
 
-**Đáp án:** Người gọi có trách nhiệm đóng stream sau khi đọc. Nếu không đóng, resource có thể bị giữ; cũng không nên giữ stream sau khi SOAP request/response kết thúc.
+**Answer:** The caller is responsible for closing the stream after reading. Failing to close leaks resources; likewise, never hold the stream past the end of the SOAP request/response.
 
-**Câu 6.** Gửi attachment có `Content-Type: application/pdf` có chứng minh dữ liệu là PDF an toàn không?
+**Question 6.** Does receiving an attachment with `Content-Type: application/pdf` prove the data is a safe PDF?
 
-**Đáp án:** Không. MIME type là metadata có thể giả mạo; cần content sniffing, parser an toàn, kiểm tra định dạng/virus và policy lưu trữ.
+**Answer:** No. MIME types can be spoofed; use content sniffing, hardened parsers, format/virus checks, and safe storage policies.
 
-**Câu 7.** SwA và MTOM có dùng cùng một XSD model bắt buộc không?
+**Question 7.** Do SwA and MTOM require the exact same XSD model?
 
-**Đáp án:** Không. SwA có thể tham chiếu CID qua `xs:anyURI` theo hợp đồng riêng, còn MTOM tối ưu hóa nội dung `base64Binary`/XOP và thường đi cùng JAXB `DataHandler`. Hai phía phải thống nhất profile.
+**Answer:** No. SwA can reference CIDs via `xs:anyURI` under a custom contract, whereas MTOM optimizes `base64Binary`/XOP content and commonly pairs with JAXB `DataHandler`. Both sides must agree on the profile.
 
-**Câu 8.** `setMtomEnabled(true)` có chắc chắn mọi binary field trở thành MIME part không?
+**Question 8.** Does `setMtomEnabled(true)` guarantee every binary field becomes a separate MIME part?
 
-**Đáp án:** Không. Phụ thuộc JAXB binding, provider, threshold, message factory và giá trị thực. Cần inspect message trên wire và kiểm thử round-trip.
+**Answer:** No. Behavior depends on JAXB bindings, providers, thresholds, message factories, and actual values. Inspect messages on the wire and run round-trip tests.
 
-**Câu 9.** Một SOAP Body được ký WS-Security, tệp PDF trong MIME part bị thay một byte. Body signature có tự phát hiện không?
+**Question 9.** A SOAP Body is signed with WS-Security, and one byte of the PDF in the MIME part is modified. Does the Body signature automatically catch it?
 
-**Đáp án:** Không mặc định. Phải yêu cầu và kiểm tra attachment integrity/signature theo profile phù hợp nếu attachment cần bảo vệ end-to-end.
+**Answer:** Not by default. You must require and verify attachment integrity/signatures under an appropriate profile whenever attachments need end-to-end protection.
 
-**Câu 10.** Vì sao không trả `Attachment` từ client response extractor rồi đọc nó ở luồng khác sau vài phút?
+**Question 10.** Why shouldn't a client response extractor return an `Attachment` and read it minutes later on another thread?
 
-**Đáp án:** Attachment thuộc vòng đời SOAP message/transport và có thể đã được dọn. Phải copy/spool dữ liệu an toàn trong extractor, trả storage key hoặc immutable result được ứng dụng sở hữu.
+**Answer:** `Attachment` is bound to the SOAP message/transport lifecycle and may already be disposed. Copy/spool safely inside the extractor and return a storage key or immutable application-owned result.
 
-**Câu 11.** Một request bị gateway từ chối HTTP 413. Có chắc sẽ có SOAP Fault không?
+**Question 11.** A request is rejected by a gateway with HTTP 413. Will there always be a SOAP Fault?
 
-**Đáp án:** Không. Gateway có thể từ chối trước khi Spring-WS parse SOAP message; client phải xử lý HTTP/transport error riêng.
+**Answer:** No. The gateway may reject before Spring-WS ever parses the SOAP message; clients must handle HTTP/transport errors separately.
 
-**Câu 12.** Có thể dùng `attachment.getContentId()` trực tiếp làm tên file trên server không?
+**Question 12.** Can `attachment.getContentId()` be used directly as a server filename?
 
-**Đáp án:** Không. Content-ID là dữ liệu do đối tác có thể kiểm soát, không phải đường dẫn an toàn. Dùng tên lưu trữ do server sinh, giới hạn quyền và quản lý metadata độc lập.
+**Answer:** No. Content-ID can be partner-controlled and is not a safe filesystem path. Generate server-side storage names, enforce permissions, and track metadata separately.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`org.springframework.ws.mime.MimeMessage`** là Spring-WS message có MIME attachment; **`org.springframework.ws.mime.Attachment`** đại diện từng part. Đừng nhầm `MimeMessage` SOAP với class email Jakarta Mail.
-- **`addAttachment` nhận `InputStreamSource`, `DataHandler` hoặc `File`**, không trực tiếp `InputStream`. Nguồn outbound phải sống đủ lâu và có thể mở stream mới theo yêu cầu serializer.
-- **`getAttachments()`/`getAttachment()` truy cập parts; `getInputStream()` phải được đóng**. Kích thước `getSize() == -1` là chưa xác định, cần chặn kích thước theo số byte thực đọc.
-- **Liên kết `cid:` ở SOAP Body với MIME `Content-ID`** là một quy tắc ngoài XSD đơn thuần; kiểm tra trùng/missing parts, media type và nội dung thực.
-- **SwA khác MTOM/XOP** dù đều có thể đóng gói MIME. MTOM thường gắn với `xs:base64Binary`/JAXB `DataHandler` và cần hỗ trợ đúng ở cả hai phía.
-- **Không coi tệp đính kèm là an toàn vì SOAP Body hợp lệ.** Áp quota, scanner, storage policy, authorization, TLS và WS-Security attachment integrity khi cần.
-- **Kiểm thử cả SOAP Body lẫn MIME wire format và Fault/transport errors**, đặc biệt CID, Content-Type, byte count, file lifecycle và xử lý file lớn.
+- **`org.springframework.ws.mime.MimeMessage`** is Spring-WS's attachment-capable message, and **`org.springframework.ws.mime.Attachment`** represents each part. Never confuse SOAP `MimeMessage` with Jakarta Mail's email class.
+- **`addAttachment` takes `InputStreamSource`, `DataHandler`, or `File`**, never a raw `InputStream`. Outbound sources must stay valid long enough and open fresh streams as required by the serializer.
+- **`getAttachments()`/`getAttachment()` access parts; `getInputStream()` must be closed.** `getSize() == -1` means unknown—always enforce size limits by counting actual bytes read.
+- **Linking `cid:` in the SOAP Body to MIME `Content-ID`** goes beyond plain XSD validation; check for duplicate/missing parts, media types, and actual content.
+- **SwA differs from MTOM/XOP** even though both use MIME packaging. MTOM ties to `xs:base64Binary`/JAXB `DataHandler` and requires support on both sides.
+- **Never assume attachments are safe because the SOAP Body is valid.** Enforce quotas, scanning, storage policies, authorization, TLS, and WS-Security attachment integrity where needed.
+- **Test both the SOAP Body and real MIME wire format plus Fault/transport errors**, especially CIDs, `Content-Type`, byte counts, file lifecycles, and large-file behavior.
 
-## Tham khảo API chính thức
+## Official API References
 
 - Spring-WS `MimeMessage`: https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/mime/MimeMessage.html
 - Spring-WS `Attachment`: https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/mime/Attachment.html
-- Spring Framework `Jaxb2Marshaller` (có cấu hình MTOM): https://docs.spring.io/spring-framework/docs/6.0.23/javadoc-api/org/springframework/oxm/jaxb/Jaxb2Marshaller.html
+- Spring Framework `Jaxb2Marshaller` (with MTOM config): https://docs.spring.io/spring-framework/docs/6.0.23/javadoc-api/org/springframework/oxm/jaxb/Jaxb2Marshaller.html

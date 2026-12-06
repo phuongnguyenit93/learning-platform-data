@@ -1,39 +1,39 @@
-# Chẩn đoán đăng nhập thất bại, callback lỗi hoặc sign-in resolver không tìm thấy user
+# Diagnosing Sign-In Failures, Callback Errors, or Sign-In Resolvers Not Finding Users
 
-Đăng nhập Backstage là một chuỗi bước phối hợp giữa trình duyệt, identity provider (IdP), auth backend, cấu hình ứng dụng và Software Catalog. Người dùng có thể xác thực thành công ở IdP nhưng vẫn không vào được portal; callback có thể bị từ chối vì redirect URI hoặc cookie; token có thể hợp lệ nhưng sign-in resolver không ánh xạ được danh tính thành một User entity trong Catalog. Vì vậy, thông báo “login failed” chưa đủ để kết luận lỗi nằm ở IdP hay Backstage.
+Backstage sign-in is a coordinated chain spanning the browser, identity provider (IdP), auth backend, application configuration, and Software Catalog. A user may authenticate successfully at the IdP and still fail to enter the portal; the callback may be rejected due to redirect URI or cookie issues; a token may be valid while the sign-in resolver fails to map the identity to a User entity in the Catalog. Consequently, a "login failed" message is not enough to conclude whether the fault lies with the IdP or Backstage.
 
-Bài học này thuộc chương **Xử lý sự cố** của module **DEVOPS_BACKSTAGE**. Module xây dựng cổng thông tin lập trình viên với Software Catalog, metadata sở hữu, Software Templates, TechDocs, plugin và tích hợp công cụ DevOps; đồng thời quản lý danh tính và triển khai portal an toàn. Bài này tập trung chẩn đoán luồng sign-in, callback, session và identity resolution, sau đó phục hồi đúng cấu hình hoặc dữ liệu danh tính mà không mở quyền quá rộng hay làm lộ credential.
+This lesson belongs to the **Troubleshooting** chapter of the **DEVOPS_BACKSTAGE** module. The module covers building a developer portal with the Software Catalog, ownership metadata, Software Templates, TechDocs, plugins, and DevOps tool integrations, alongside identity management and secure portal deployment. This lesson focuses on diagnosing sign-in flows, callbacks, sessions, and identity resolution, then restoring the proper configuration or identity data without over-granting permissions or exposing credentials.
 
-## 1. Mục tiêu và nguyên tắc chẩn đoán
+## 1. Objectives and Diagnostic Principles
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả luồng đăng nhập từ browser qua Backstage auth backend tới IdP và quay lại callback.
-2. Phân biệt authentication, sign-in resolution, identity mapping và authorization.
-3. Chẩn đoán lỗi redirect URI, callback URL, state/nonce, PKCE, cookie, session và proxy headers.
-4. Kiểm tra issuer, audience, signature, JWKS, token expiry, scope và clock skew.
-5. Phân tích lỗi sign-in resolver khi không tìm thấy User entity hoặc ánh xạ sai user/group.
-6. Thu thập log và trace có ích nhưng không làm lộ access token, refresh token, authorization code, cookie hoặc client secret.
-7. Thực hiện thay đổi nhỏ, kiểm thử bằng tài khoản đại diện và xác minh cả login lẫn quyền sau đăng nhập.
+1. Describe the sign-in flow from the browser through the Backstage auth backend to the IdP and back to the callback.
+2. Distinguish authentication, sign-in resolution, identity mapping, and authorization.
+3. Diagnose redirect URI, callback URL, state/nonce, PKCE, cookie, session, and proxy header errors.
+4. Inspect issuer, audience, signature, JWKS, token expiry, scope, and clock skew.
+5. Analyze sign-in resolver errors when a User entity is not found or mapped to the wrong user/group.
+6. Collect useful logs and traces without leaking access tokens, refresh tokens, authorization codes, cookies, or client secrets.
+7. Apply minimal changes, test with representative accounts, and verify both login and post-login permissions.
 
-**Nguyên tắc:** tách từng giai đoạn và xác định chặng đầu tiên có bằng chứng thất bại. IdP trả về thành công không có nghĩa Backstage đã tạo được session. Backstage tạo được identity không có nghĩa user có quyền với mọi plugin. Một user có thể tồn tại trong Catalog nhưng resolver vẫn chọn sai entity do email, namespace, case hoặc nguồn identity không khớp.
+**Principle:** separate each stage and identify the first hop with evidence of failure. The IdP returning success does not mean Backstage created a session. Backstage creating an identity does not mean the user has permission in every plugin. A user may exist in the Catalog while the resolver still selects the wrong entity due to mismatched email, namespace, case, or identity source.
 
-Không giải quyết lỗi đăng nhập bằng cách tắt kiểm tra state/nonce, bỏ xác minh chữ ký token, cho phép mọi user đăng nhập không cần ánh xạ, hoặc cấp quyền admin toàn cục. Những thay đổi đó che lỗi và có thể mở lỗ hổng xác thực/phân quyền.
+Do not solve login errors by disabling state/nonce checks, skipping token signature verification, allowing unmapped users to sign in, or granting global admin permissions. Those workarounds mask bugs and can open authentication/authorization vulnerabilities.
 
-## 2. Bản đồ luồng sign-in
+## 2. Sign-In Flow Map
 
-Một luồng OIDC Authorization Code thường có các bước:
+A typical OIDC Authorization Code flow involves these steps:
 
-1. Người dùng chọn Sign in tại Backstage.
-2. Frontend yêu cầu auth backend bắt đầu đăng nhập với provider đã cấu hình.
-3. Backstage tạo state, nonce và PKCE challenge nếu provider/flow hỗ trợ.
-4. Browser được chuyển tới authorization endpoint của IdP.
-5. Người dùng xác thực và IdP chuyển browser về redirect/callback URI đã đăng ký, kèm authorization code và state.
-6. Auth backend xác minh state, đổi code lấy token tại token endpoint.
-7. Với OIDC, backend xác minh ID token, issuer, audience, chữ ký, thời hạn và nonce; có thể lấy profile/user claims theo provider.
-8. Sign-in resolver ánh xạ danh tính từ provider sang user identity của Backstage.
-9. Backend tạo hoặc làm mới session/token của Backstage và browser lưu cookie theo cơ chế cấu hình.
-10. Frontend dùng session để gọi API plugin và permission policy quyết định quyền truy cập.
+1. User clicks Sign in on Backstage.
+2. Frontend asks the auth backend to initiate sign-in with a configured provider.
+3. Backstage generates state, nonce, and a PKCE challenge if supported by the provider/flow.
+4. Browser is redirected to the IdP authorization endpoint.
+5. User authenticates and the IdP redirects the browser back to the registered redirect/callback URI with an authorization code and state.
+6. Auth backend verifies state and exchanges the code for tokens at the token endpoint.
+7. For OIDC, the backend verifies the ID token's issuer, audience, signature, expiration, and nonce; it may also fetch profile/user claims depending on the provider.
+8. The sign-in resolver maps the provider identity to a Backstage user identity.
+9. Backend creates or refreshes a Backstage session/token and the browser stores cookies per configuration.
+10. Frontend uses the session to call plugin APIs, and the permission policy determines access rights.
 
 ~~~mermaid
 sequenceDiagram
@@ -42,143 +42,143 @@ sequenceDiagram
     participant B as Backstage Auth Backend
     participant I as Identity Provider
     participant C as Software Catalog
-    U->>F: Chọn Sign in
-    F->>B: Bắt đầu auth provider
-    B-->>U: Redirect tới authorization endpoint
+    U->>F: Select Sign in
+    F->>B: Start auth provider
+    B-->>U: Redirect to authorization endpoint
     U->>I: Login / consent
     I-->>U: Redirect callback + code + state
     U->>B: Callback
-    B->>I: Đổi code lấy token
+    B->>I: Exchange code for token
     I-->>B: ID token / access token
     B->>B: Verify token, state, nonce
-    B->>C: Resolve external identity → User entity
+    B->>C: Resolve external identity -> User entity
     C-->>B: User entity / ownership refs
-    B-->>U: Session hoặc auth response
-    U->>F: Gọi API với session
+    B-->>U: Session or auth response
+    U->>F: Call API with session
 ~~~
 
-Không phải mọi provider dùng cùng giao thức hoặc cùng callback path. OAuth 2.0 thuần có thể không cung cấp ID token; SAML có assertion và Assertion Consumer Service (ACS); provider plugin có thể bọc callback trong route riêng. Dùng Network tab và cấu hình provider thực tế để xác định route, đừng suy luận callback chỉ từ một ví dụ.
+Not all providers use the same protocol or callback path. Plain OAuth 2.0 may not provide an ID token; SAML uses assertions and an Assertion Consumer Service (ACS); provider plugins may wrap callbacks in custom routes. Use the Network tab and actual provider config to identify the route instead of assuming the callback from a single example.
 
-## 3. Phân biệt authentication, identity resolution và authorization
+## 3. Distinguishing Authentication, Identity Resolution, and Authorization
 
-| Giai đoạn | Câu hỏi | Ví dụ lỗi |
+| Stage | Question | Example Failure |
 |---|---|---|
-| Authentication | Người dùng có chứng minh được danh tính với IdP không? | Sai password, MFA thất bại, callback/PKCE lỗi, token không hợp lệ |
-| Sign-in resolution | Danh tính bên ngoài tương ứng với User entity nào trong Backstage? | Email không khớp, không tìm thấy entity, nhiều entity cùng email |
-| Authorization | User đã đăng nhập được phép làm hành động nào? | 403 khi tạo component, đọc TechDocs riêng tư hoặc chạy template |
+| Authentication | Did the user prove their identity to the IdP? | Wrong password, failed MFA, callback/PKCE error, invalid token |
+| Sign-in resolution | Which User entity in Backstage corresponds to the external identity? | Email mismatch, entity not found, multiple entities with same email |
+| Authorization | What actions is the signed-in user allowed to perform? | 403 when creating a component, reading private TechDocs, or running a template |
 
-Dấu hiệu thường gặp:
+Common indicators:
 
-- **401 hoặc login loop:** kiểm tra authentication, callback, session và token.
-- **Sign-in resolver error:** IdP có thể đã xác thực user nhưng Backstage không thể ánh xạ identity.
-- **Đăng nhập được nhưng 403:** kiểm tra authorization, permission policy, group membership và quyền trên resource.
-- **Đăng nhập được nhưng owner/group trống:** kiểm tra identity resolver và Catalog relationships; không nhất thiết là authentication thất bại.
+- **401 or login loop:** inspect authentication, callback, session, and token.
+- **Sign-in resolver error:** the IdP may have authenticated the user, but Backstage cannot map the identity.
+- **Login succeeds, then 403:** inspect authorization, permission policy, group membership, and resource permissions.
+- **Login succeeds, but owner/group is empty:** inspect the identity resolver and Catalog relationships; not necessarily an authentication failure.
 
-Không thay đổi permission policy để chữa lỗi resolver. Resolver cần xác định đúng danh tính; permission cần đánh giá quyền của danh tính đó ở bước sau.
+Do not alter permission policies to fix a resolver bug. The resolver must establish the right identity; permissions evaluate that identity's rights in the subsequent step.
 
-## 4. Triage: thu thập thông tin trước khi sửa
+## 4. Triage: Gather Information Before Making Changes
 
-Với mỗi báo cáo, ghi lại:
+For every report, record:
 
-- Thời điểm xảy ra và múi giờ.
-- Môi trường, portal URL, provider và phương thức đăng nhập.
-- Người dùng/nhóm bị ảnh hưởng; một user hay tất cả user?
-- Browser, network/VPN và region nếu có liên quan.
-- Redirect chain, callback URL, HTTP status và request/correlation ID.
-- Giai đoạn cuối cùng thành công: mở trang login, IdP login, callback, token exchange, resolver hay gọi API sau login.
-- Thay đổi gần nhất: domain, Ingress, base URL, IdP app registration, certificate, secret, resolver, Catalog user entity hoặc group provider.
+- Timestamp and timezone.
+- Environment, portal URL, provider, and sign-in method.
+- Affected users/groups; one user or all users?
+- Browser, network/VPN, and region if relevant.
+- Redirect chain, callback URL, HTTP status, and request/correlation ID.
+- Last successful stage: login page load, IdP login, callback, token exchange, resolver, or post-login API call.
+- Recent changes: domain, Ingress, base URL, IdP app registration, certificate, secret, resolver, Catalog user entity, or group provider.
 
-Không yêu cầu người dùng gửi password, OTP, authorization code, cookie, raw token, refresh token, private key hoặc client secret. HAR và screenshot phải được redaction trước khi đưa vào ticket.
+Do not ask users to send passwords, OTPs, authorization codes, cookies, raw tokens, refresh tokens, private keys, or client secrets. HAR files and screenshots must be redacted before adding them to tickets.
 
-### 4.1. Xác định phạm vi
+### 4.1. Determine Scope
 
-| Phạm vi | Hướng ưu tiên |
+| Scope | Priority Area |
 |---|---|
-| Tất cả user, tất cả provider | Backend auth plugin, portal base URL, proxy, cookie/session hoặc database dùng chung |
-| Tất cả user, một provider | Provider config, IdP app, issuer, certificate, callback registration |
-| Một nhóm user | Group/claim mapping, tenant, conditional access hoặc resolver rule |
-| Một user | User entity, email/username claim, account linking, duplicate identity |
-| Login thành công, API bị 403 | Permission policy và group/ownership sau sign-in |
-| Chỉ một browser/network | Cookie policy, third-party cookie, proxy, DNS hoặc clock/client state |
+| All users, all providers | Backend auth plugin, portal base URL, proxy, cookies/sessions, or shared database |
+| All users, one provider | Provider config, IdP app, issuer, certificate, callback registration |
+| One group of users | Group/claim mapping, tenant, conditional access, or resolver rule |
+| One user | User entity, email/username claim, account linking, duplicate identity |
+| Login succeeds, API returns 403 | Permission policy and post-sign-in group/ownership |
+| Only one browser/network | Cookie policy, third-party cookies, proxy, DNS, or client clock/state |
 
-### 4.2. Lập timeline của một lần đăng nhập
+### 4.2. Build a Timeline of a Single Sign-In
 
-Ghi các mốc theo thứ tự:
+Record milestones in sequence:
 
 1. Click Sign in.
-2. Browser nhận redirect tới IdP.
-3. IdP hoàn tất authentication.
-4. Browser nhận callback redirect.
-5. Auth backend nhận callback.
-6. Token exchange/validation hoàn tất.
-7. Resolver chọn User entity.
-8. Session được tạo.
-9. Frontend gọi API đầu tiên.
+2. Browser receives redirect to IdP.
+3. IdP completes authentication.
+4. Browser receives callback redirect.
+5. Auth backend receives callback.
+6. Token exchange/validation completes.
+7. Resolver selects User entity.
+8. Session is created.
+9. Frontend makes first API request.
 
-Nếu IdP ghi nhận login success nhưng không có callback request tới Backstage, tập trung vào redirect URI, DNS/TLS, browser policy hoặc proxy. Nếu callback tới backend nhưng token exchange lỗi, kiểm tra code, client authentication, PKCE, token endpoint và thời gian. Nếu token hợp lệ nhưng resolver lỗi, chuyển sang Catalog/claim mapping.
+If the IdP logs login success but no callback request reaches Backstage, focus on the redirect URI, DNS/TLS, browser policy, or proxy. If the callback reaches the backend but token exchange fails, inspect code, client authentication, PKCE, token endpoint, and system clocks. If the token is valid but the resolver fails, move to Catalog/claim mapping.
 
-## 5. Browser DevTools: kiểm tra redirect và cookie
+## 5. Browser DevTools: Inspecting Redirects and Cookies
 
-### 5.1. Network tab
+### 5.1. Network Tab
 
-Bật Preserve log, thực hiện một lần đăng nhập và kiểm tra:
+Enable Preserve log, perform one login attempt, and check:
 
-- Request bắt đầu auth provider.
-- URL authorization endpoint và các query parameter không nhạy cảm.
-- Redirect chain và hostname ở từng bước.
-- Callback URL, method và HTTP status.
-- Request token exchange nếu được log ở backend; browser thường không trực tiếp thực hiện bước này trong server-side flow.
-- Response headers Location, Set-Cookie và request cookie có được gửi lại không.
-- CORS, CSP hoặc mixed-content error nếu frontend gọi backend khác origin.
+- The request initiating the auth provider.
+- The authorization endpoint URL and non-sensitive query parameters.
+- The redirect chain and hostname at each step.
+- The callback URL, method, and HTTP status.
+- The token exchange request if logged on the backend; browsers normally do not perform this step directly in a server-side flow.
+- `Location` and `Set-Cookie` response headers, and whether request cookies are sent back.
+- CORS, CSP, or mixed-content errors if the frontend calls a cross-origin backend.
 
-Không copy nguyên URL callback có authorization code hoặc state vào ticket. Chỉ lưu hostname, path, status và tên parameter; che giá trị nhạy cảm.
+Do not copy raw callback URLs containing authorization codes or states into tickets. Record only hostnames, paths, statuses, and parameter names; redact sensitive values.
 
-### 5.2. Cookie và session
+### 5.2. Cookies and Sessions
 
-Sau callback, xem browser có nhận cookie session hay không và request API tiếp theo có gửi cookie đúng không. Kiểm tra thuộc tính:
+After the callback, check whether the browser receives a session cookie and whether subsequent API requests include it properly. Check attributes:
 
-- **Secure:** cookie chỉ được gửi qua HTTPS.
-- **HttpOnly:** JavaScript không đọc được cookie; đây thường là hành vi bảo vệ mong muốn.
-- **SameSite:** ảnh hưởng việc cookie được gửi trong ngữ cảnh điều hướng cross-site; cần phù hợp với flow và browser.
-- **Domain:** cookie có phạm vi hostname đúng không.
-- **Path:** cookie có áp dụng cho API route không.
-- **Expiry/Max-Age:** session có hết hạn ngay hoặc clock sai không.
+- **Secure:** cookie is sent only over HTTPS.
+- **HttpOnly:** JavaScript cannot read the cookie; this is usually intended protection.
+- **SameSite:** affects whether cookies are sent during cross-site navigation; must fit the flow and browser.
+- **Domain:** verify the cookie's hostname scope.
+- **Path:** verify the cookie applies to API routes.
+- **Expiry/Max-Age:** check for immediate expiration or clock skew.
 
-Không hạ SameSite hoặc bỏ Secure theo phản xạ. Trước tiên xác định callback là top-level navigation hay flow khác, hostname frontend/backend có cùng site không, và browser có chặn cookie do policy hay không. Chọn thuộc tính cookie theo kiến trúc và hướng dẫn bảo mật của phiên bản Backstage/provider đang dùng.
+Do not reflexively downgrade `SameSite` or remove `Secure`. First determine whether the callback is a top-level navigation or another flow, whether frontend/backend hostnames are same-site, and whether the browser blocks cookies due to policy. Choose cookie attributes according to the architecture and security guidelines of your Backstage/provider version.
 
-### 5.3. Phân biệt cookie không được đặt và cookie không được gửi
+### 5.3. Distinguishing Cookie Not Set from Cookie Not Sent
 
-- Không có Set-Cookie ở response callback: backend có thể không tạo session, callback lỗi trước bước session hoặc cookie bị cấu hình sai.
-- Có Set-Cookie nhưng browser đánh dấu blocked: xem lý do trong DevTools Issues/Network và thuộc tính cookie.
-- Cookie đã lưu nhưng request API không gửi: kiểm tra Domain, Path, Secure, SameSite, expiry, origin và browser privacy policy.
-- Cookie được gửi nhưng API trả 401: kiểm tra session validation, signing/encryption key, backend replicas có dùng cùng key/config và session store nếu triển khai có dùng.
+- No `Set-Cookie` on callback response: backend may have failed to create a session, callback errored before session creation, or cookie config is wrong.
+- `Set-Cookie` present, but browser marks it blocked: inspect DevTools Issues/Network for the reason and check cookie attributes.
+- Cookie saved, but API requests omit it: inspect Domain, Path, Secure, SameSite, expiry, origin, and browser privacy policies.
+- Cookie sent, yet API returns 401: inspect session validation, whether backend replicas share signing/encryption keys/config, and session store if deployed.
 
-Đừng yêu cầu người dùng paste giá trị cookie. Chỉ cần trạng thái có/không, thuộc tính và lý do browser block.
+Do not ask users to paste raw cookie values. You only need present/absent status, attributes, and the browser block reason.
 
-## 6. Callback URL, redirect URI và reverse proxy
+## 6. Callback URLs, Redirect URIs, and Reverse Proxies
 
-Một lỗi phổ biến là portal được truy cập bằng HTTPS nhưng backend tự tạo callback URL theo HTTP hoặc hostname nội bộ. IdP so sánh redirect URI với giá trị đã đăng ký và từ chối nếu không khớp theo quy tắc của provider.
+A common failure occurs when the portal is accessed over HTTPS, yet the backend constructs a callback URL using HTTP or an internal hostname. The IdP compares the redirect URI against its registered value and rejects mismatches per provider rules.
 
-### 6.1. So sánh chính xác redirect URI
+### 6.1. Exact Redirect URI Comparison
 
-Đối chiếu bốn giá trị:
+Compare four values:
 
-1. Public portal origin/path mà browser truy cập.
-2. Callback URL mà Backstage auth backend thực sự tạo.
-3. Redirect URI được đăng ký trong IdP application.
-4. Host/scheme/path mà Ingress/proxy chuyển tới backend.
+1. Public portal origin/path accessed by the browser.
+2. Callback URL actually generated by the Backstage auth backend.
+3. Redirect URI registered in the IdP application.
+4. Host/scheme/path forwarded by Ingress/proxy to the backend.
 
-Các khác biệt dễ gây lỗi:
+Discrepancies that frequently break flows:
 
-- http và https.
-- Host public và host nội bộ.
-- Port mặc định và port tường minh.
-- Path prefix hoặc trailing slash.
-- Callback path của provider khác nhau.
-- Environment staging/prod dùng nhầm client registration.
-- URL do proxy tạo từ forwarded headers không đáng tin cậy.
+- `http` vs. `https`.
+- Public host vs. internal host.
+- Implicit default port vs. explicit port.
+- Path prefix or trailing slash.
+- Different callback paths across providers.
+- Staging/prod environments using the wrong client registration.
+- URLs built by the proxy from untrusted forwarded headers.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Public portal:      https://portal.example.internal
@@ -187,11 +187,11 @@ Registered URI:     https://portal.example.internal/api/auth/oidc/handler/frame
 Actual callback:    http://backstage:7007/api/auth/oidc/handler/frame
 ~~~
 
-Ở ví dụ này, backend tạo URL nội bộ HTTP thay vì URL công khai HTTPS. Kiểm tra cấu hình base URL và proxy forwarded headers trước khi sửa IdP registration. Đừng đăng ký thêm mọi biến thể URL để “cho chạy”; chỉ giữ URI cần thiết và chính xác.
+In this example, the backend generates an internal HTTP URL instead of the public HTTPS URL. Inspect base URL configuration and proxy forwarded headers before changing the IdP registration. Do not register every possible URL variant just to "make it work"; keep only the exact required URI.
 
-### 6.2. Backstage base URL và proxy
+### 6.2. Backstage Base URL and Proxy
 
-Cấu hình dưới đây chỉ minh họa trường hợp frontend và backend được công bố cùng origin:
+The configuration below illustrates only the case where frontend and backend are exposed on the same origin:
 
 ~~~yaml
 app:
@@ -201,135 +201,135 @@ backend:
   baseUrl: https://portal.example.internal
 ~~~
 
-Nếu frontend/backend dùng hostname khác nhau, hoặc backend nằm sau path prefix, hãy cấu hình theo topology thực tế và phiên bản Backstage. Các biến thể cấu hình có thể khác giữa các thế hệ backend.
+If frontend/backend use separate hostnames, or the backend sits behind a path prefix, configure according to actual topology and Backstage version. Configuration details vary across backend generations.
 
-Kiểm tra Ingress/proxy:
+Check Ingress/proxy:
 
-- TLS termination và scheme gửi tới backend.
-- Host header và forwarded host/proto.
-- Path rewrite có làm thay đổi callback route không.
-- Backend chỉ tin forwarded headers từ proxy tin cậy.
-- Không cho client trực tiếp giả mạo X-Forwarded-Host hoặc X-Forwarded-Proto.
-- Callback URI ở IdP trùng với URL public mà backend sử dụng.
+- TLS termination and scheme sent to the backend.
+- `Host` header and forwarded host/proto.
+- Whether path rewrites alter the callback route.
+- Backend trusts forwarded headers only from trusted proxies.
+- Direct clients cannot spoof `X-Forwarded-Host` or `X-Forwarded-Proto`.
+- Callback URI in the IdP matches the public URL used by the backend.
 
-Không cấu hình backend tin mọi forwarded header từ mọi nguồn. Nếu backend có thể bị truy cập trực tiếp từ mạng không tin cậy, header giả có thể ảnh hưởng URL/redirect được tạo.
+Do not configure the backend to trust forwarded headers from every source. If the backend can be reached directly from untrusted networks, forged headers can manipulate generated URLs/redirects.
 
-### 6.3. Callback route của provider
+### 6.3. Provider Callback Routes
 
-Provider có thể dùng callback path khác nhau tùy plugin và phiên bản. Lấy đường dẫn từ Network tab của flow, log auth backend đã redacted, tài liệu đúng phiên bản hoặc cấu hình app registration trong IdP.
+Providers may use different callback paths depending on the plugin and version. Obtain the exact path from the flow's Network tab, redacted auth backend logs, version-specific documentation, or the IdP app registration.
 
-Kiểm tra route có được mount ở backend và Ingress có chuyển đúng method/path không. 404 thường gợi ý route/path mismatch; 502/503 gợi ý upstream/service; 400 có thể liên quan state, code hoặc validation. Đọc response và backend log trước khi kết luận.
+Verify the route is mounted on the backend and Ingress forwards the right method/path. 404 usually points to route/path mismatch; 502/503 points to upstream/service issues; 400 may relate to state, code, or validation. Read responses and backend logs before concluding.
 
-## 7. State, nonce và PKCE
+## 7. State, Nonce, and PKCE
 
-Các tham số bảo vệ flow không phải chi tiết tùy chọn để bỏ qua khi gặp lỗi.
+Flow protection parameters are not optional details to strip out when errors happen.
 
-- **State:** liên kết request đăng nhập ban đầu với callback, giúp chống CSRF và callback giả.
-- **Nonce:** liên kết ID token với authentication request trong OIDC, giúp chống token replay.
-- **PKCE:** ràng buộc authorization code với verifier của client/backend flow, giảm nguy cơ code bị đánh cắp sử dụng lại.
-- **Authorization code:** thường ngắn hạn và dùng một lần; không thể giả định retry callback với cùng code sẽ thành công.
+- **State:** binds the initial login request to the callback, preventing CSRF and forged callbacks.
+- **Nonce:** binds the ID token to the authentication request in OIDC, preventing token replay.
+- **PKCE:** binds the authorization code to a client/backend flow verifier, reducing the risk of stolen code reuse.
+- **Authorization code:** typically short-lived and single-use; you cannot assume retrying a callback with the same code will succeed.
 
-### 7.1. Dấu hiệu và hướng kiểm tra
+### 7.1. Indicators and Checkpoints
 
-| Lỗi | Nguyên nhân cần kiểm tra |
+| Error | Causes to Check |
 |---|---|
-| State mismatch hoặc missing state | Cookie/session bị mất, nhiều tab, callback sai host, state store không dùng chung hoặc browser chặn cookie |
-| Nonce mismatch | ID token thuộc một flow khác, state/session bị lệch, token/provider response không đúng |
-| PKCE verifier mismatch | Flow bắt đầu và callback xử lý khác session/instance, code verifier không được giữ đúng |
-| Authorization code invalid/used | Callback bị gọi lặp, code hết hạn, code đã đổi thành công ở lần trước |
-| Callback replay/retry | Browser refresh callback hoặc proxy/client retry không phù hợp |
+| State mismatch or missing state | Lost cookie/session, multiple tabs, wrong callback host, unshared state store, or browser blocking cookies |
+| Nonce mismatch | ID token belongs to another flow, state/session skewed, invalid token/provider response |
+| PKCE verifier mismatch | Flow started and callback handled on different sessions/instances, code verifier not persisted properly |
+| Authorization code invalid/used | Callback invoked repeatedly, code expired, code already exchanged earlier |
+| Callback replay/retry | Browser refreshing callback or improper proxy/client retry |
 
-Không tắt state, nonce hoặc PKCE để “fix” login. Nếu có nhiều backend replica, xác minh session/state store hoặc cơ chế mã hóa/ký cookie được cấu hình nhất quán giữa các replica. Kiểm tra sticky session chỉ khi kiến trúc flow thực sự phụ thuộc local state; ưu tiên state store dùng chung hoặc cơ chế được provider hỗ trợ thay vì ép mọi request vào một Pod mà không có lý do.
+Do not disable state, nonce, or PKCE to "fix" login. If running multiple backend replicas, verify that session/state stores or cookie signing/encryption keys are configured consistently across all replicas. Consider sticky sessions only if the flow architecture truly depends on local state; prefer a shared state store or provider-supported mechanism rather than pinning all traffic to one Pod without reason.
 
-### 7.2. Browser refresh và nhiều tab
+### 7.2. Browser Refreshes and Multiple Tabs
 
-Người dùng có thể mở nhiều tab login, refresh callback hoặc quay lại trang callback bằng Back/Forward. Một authorization code dùng một lần có thể đã được đổi ở tab đầu tiên. Khi tái sử dụng, flow sau có thể báo invalid/used code.
+Users may open multiple login tabs, refresh the callback page, or navigate Back/Forward onto a callback URL. A single-use authorization code may already have been exchanged in the first tab. When reused, the subsequent flow reports an invalid/used code.
 
-Hướng dẫn người dùng đóng các tab login cũ và bắt đầu một flow mới chỉ sau khi đã xác định đây là trường hợp callback replay. Không yêu cầu người dùng xóa toàn bộ browser data nếu chỉ một session bị lỗi; thao tác đó có thể làm mất trạng thái làm việc khác.
+Instruct users to close old login tabs and start a fresh flow only after confirming it is a callback replay case. Do not tell users to clear all browser data if only one session failed; doing so can wipe unrelated work state.
 
-## 8. OIDC/OAuth: issuer, audience, chữ ký và JWKS
+## 8. OIDC/OAuth: Issuer, Audience, Signature, and JWKS
 
-Khi callback tới được backend nhưng token validation thất bại, kiểm tra token metadata và provider configuration. Không log hoặc gửi raw JWT vào ticket công khai; JWT có thể chứa thông tin nhận dạng và bearer capability.
+When the callback reaches the backend but token validation fails, inspect token metadata and provider configuration. Do not log or paste raw JWTs into public tickets; JWTs can carry identifying information and bearer capability.
 
 ### 8.1. Issuer
 
-Issuer trong token phải khớp issuer mà provider/backend tin cậy, theo quy tắc chuẩn hóa của IdP. Kiểm tra:
+The issuer in the token must match the issuer trusted by the provider/backend, following the IdP's normalization rules. Check:
 
-- Issuer URL trong discovery document.
-- iss claim của token.
-- Tenant/realm/organization đúng.
-- Environment không dùng nhầm IdP app hoặc tenant.
-- Discovery endpoint và TLS chain truy cập được từ backend.
+- Issuer URL in the discovery document.
+- Token `iss` claim.
+- Correct tenant/realm/organization.
+- Environment is not accidentally using the wrong IdP app or tenant.
+- Discovery endpoint and TLS chain are reachable from the backend.
 
-Một số IdP có issuer riêng cho từng tenant/realm. Không tự bỏ qua kiểm tra issuer vì hai URL “trông gần giống nhau”.
+Some IdPs issue distinct issuers per tenant/realm. Do not bypass issuer checks just because two URLs "look similar."
 
-### 8.2. Audience và authorized party
+### 8.2. Audience and Authorized Party
 
-- aud xác định client/resource mà token được phát hành cho.
-- azp có thể xác định authorized party trong một số ID token nhiều audience.
-- Access token audience có thể khác ID token audience.
+- `aud` identifies the client/resource the token was issued for.
+- `azp` may identify the authorized party in some multi-audience ID tokens.
+- Access token audience may differ from ID token audience.
 
-Kiểm tra token loại nào đang được dùng ở bước nào. Không dùng access token của API khác thay cho ID token chỉ vì token còn hạn. Đừng nới audience thành wildcard để xử lý mismatch.
+Verify which token type is used at each step. Do not substitute an API access token for an ID token just because it has not expired. Do not loosen audience to a wildcard to bypass mismatches.
 
-### 8.3. Signature, algorithm và JWKS
+### 8.3. Signature, Algorithm, and JWKS
 
-Backend xác minh chữ ký dựa trên key được công bố qua JWKS/discovery hoặc cấu hình tin cậy của provider. Khi lỗi:
+The backend verifies signatures using keys published via JWKS/discovery or provider trust configuration. When failing:
 
-- Kiểm tra kid trong header token có key tương ứng trong JWKS không.
-- Kiểm tra backend có truy cập được JWKS endpoint không.
-- Kiểm tra proxy/cache có giữ JWKS cũ sau key rotation không.
-- Kiểm tra thuật toán ký được cho phép và provider thực sự sử dụng.
-- Kiểm tra certificate/key rollover và thời gian hiệu lực.
-- Kiểm tra nhiều replica có cache key set khác nhau không.
+- Check whether the `kid` in the token header has a matching key in JWKS.
+- Check whether the backend can reach the JWKS endpoint.
+- Check whether a proxy/cache serves stale JWKS after key rotation.
+- Check allowed signing algorithms vs. what the provider actually uses.
+- Check certificate/key rollover and validity periods.
+- Check whether multiple replicas cache different key sets.
 
-Không tắt signature validation hoặc cho phép thuật toán yếu để khắc phục. Nếu IdP vừa rotate signing key, xác minh discovery/JWKS và refresh key cache theo cơ chế thư viện hỗ trợ; tránh flush mọi cache hoặc restart toàn bộ hệ thống khi chưa xác định phạm vi.
+Do not disable signature validation or permit weak algorithms as a fix. If the IdP recently rotated signing keys, verify discovery/JWKS and refresh the key cache through mechanisms supported by the library; avoid flushing all caches or restarting the entire system before scoping impact.
 
-### 8.4. Token expiry và clock skew
+### 8.4. Token Expiry and Clock Skew
 
-Kiểm tra exp, iat, nbf và clock của node/container/IdP. Clock lệch có thể làm token bị coi là chưa có hiệu lực hoặc đã hết hạn. Dùng NTP/time synchronization ở hạ tầng; chỉ cấu hình clock tolerance theo hướng dẫn bảo mật và mức lệch đã đo được.
+Check `exp`, `iat`, `nbf`, and node/container/IdP clocks. Clock drift can make tokens appear not yet valid or already expired. Use NTP/time synchronization at the infrastructure level; only configure clock tolerance within security guidelines and measured drift bounds.
 
-Không kéo dài token lifetime vô hạn hoặc bỏ kiểm tra expiry để giảm lỗi. Nếu token hết hạn do flow kéo dài, xử lý latency, user interaction hoặc refresh/session behavior.
+Do not extend token lifetimes indefinitely or skip expiry validation to reduce errors. If tokens expire due to prolonged flows, address latency, user interaction delays, or refresh/session behavior.
 
-### 8.5. OAuth 2.0 không đồng nghĩa OIDC
+### 8.5. OAuth 2.0 Is Not Synonymous with OIDC
 
-OAuth 2.0 tập trung vào authorization; không phải mọi OAuth provider đều cấp ID token hoặc đảm bảo profile claim theo chuẩn OIDC. Nếu cần xác định user, provider có thể cần userinfo endpoint hoặc API profile riêng và scope tương ứng.
+OAuth 2.0 focuses on authorization; not every OAuth provider issues ID tokens or guarantees OIDC-standard profile claims. To identify a user, a provider may require a userinfo endpoint or dedicated profile API and corresponding scopes.
 
-Kiểm tra provider thực tế cung cấp loại token và claim nào. Không giả định mọi access token là JWT hoặc có thể decode để tin cậy identity; opaque token cần introspection hoặc profile API theo provider contract.
+Verify what token types and claims your provider actually supplies. Do not assume every access token is a JWT or can be decoded to trust identity; opaque tokens require introspection or profile APIs per the provider contract.
 
-## 9. SAML: ACS, Entity ID và signing certificate
+## 9. SAML: ACS, Entity ID, and Signing Certificate
 
-Nếu Backstage dùng SAML provider hoặc một lớp broker chuyển SAML thành OIDC, các điểm kiểm tra khác với OIDC thuần:
+If Backstage uses a SAML provider or an identity broker converting SAML to OIDC, checkpoints differ from pure OIDC:
 
 - Service Provider Entity ID / Audience.
 - Assertion Consumer Service (ACS) URL.
-- IdP metadata và Single Sign-On URL.
-- Signing certificate và thời hạn.
-- Assertion signature và issuer.
-- NameID format và attribute mapping.
-- RelayState và request correlation.
-- Clock skew và assertion validity window.
-- Audience restriction và recipient/destination.
+- IdP metadata and Single Sign-On URL.
+- Signing certificate and expiration.
+- Assertion signature and issuer.
+- NameID format and attribute mapping.
+- RelayState and request correlation.
+- Clock skew and assertion validity window.
+- Audience restriction and recipient/destination.
 
-ACS URL phải trùng với endpoint mà IdP gửi assertion. Reverse proxy có thể khiến ứng dụng tạo ACS URL nội bộ sai host/scheme. Kiểm tra metadata thực tế, cấu hình SP/IdP và log đã redacted.
+The ACS URL must match the endpoint where the IdP posts assertions. A reverse proxy can cause the app to generate an internal ACS URL with the wrong host/scheme. Inspect actual metadata, SP/IdP configs, and redacted logs.
 
-Không chấp nhận assertion unsigned hoặc bỏ kiểm tra audience/recipient để chữa lỗi. Khi certificate sắp hết hạn, triển khai rollover theo overlap được IdP/SP hỗ trợ và xác minh cả hai phía đã tin key mới trước khi ngừng key cũ.
+Do not accept unsigned assertions or skip audience/recipient checks to fix errors. When certificates near expiration, perform rollover with overlap supported by the IdP/SP and verify both sides trust the new key before retiring the old key.
 
-Nếu SAML được chuyển đổi qua identity broker, cần xác định lỗi phát sinh ở SAML IdP, broker hay OIDC provider mà Backstage thực sự gọi.
+If SAML is translated via an identity broker, pinpoint whether the failure occurs in the SAML IdP, the broker, or the OIDC provider that Backstage calls.
 
-## 10. Sign-in resolver: từ external identity tới User entity
+## 10. Sign-In Resolver: From External Identity to User Entity
 
-Đây là điểm thường gây nhầm lẫn: IdP xác thực user thành công nhưng Backstage không tìm được danh tính nội bộ để tạo user identity.
+This is a frequent source of confusion: the IdP authenticates the user successfully, yet Backstage cannot find an internal identity to issue a user identity.
 
-Resolver thường đọc một hoặc nhiều claim từ provider, sau đó tìm hoặc xác định User entity trong Software Catalog. Các thuộc tính thường được dùng gồm:
+Resolvers usually read one or more claims from the provider, then locate or resolve a User entity in the Software Catalog. Commonly used attributes include:
 
-- Username hoặc immutable subject identifier.
+- Username or immutable subject identifier.
 - Email/profile email.
 - Display name.
 - Provider account ID.
 - Group/organization membership.
-- Claim riêng của tenant hoặc directory.
+- Tenant- or directory-specific claims.
 
-Một User entity trong Catalog có thể có dạng:
+A User entity in the Catalog might look like:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -344,97 +344,97 @@ spec:
     - platform-engineering
 ~~~
 
-Đây là ví dụ entity; schema và quy tắc định danh phải theo catalog model của portal. metadata.name thường được dùng trong entity reference, còn email/profile và group relationship có thể là thuộc tính dùng để tìm hoặc cấp ownership.
+This is an example entity; schema and naming conventions must follow your portal's catalog model. `metadata.name` is typically used in entity references, while email/profile and group relationships may serve as lookup or ownership attributes.
 
-### 10.1. Resolver theo username
+### 10.1. Resolver by Username
 
-Nếu resolver dùng username:
+If the resolver uses username:
 
-- Claim username có thực sự tồn tại không?
-- Claim có thay đổi theo tenant/domain không?
-- Case normalization có nhất quán không?
-- User entity name có đúng namespace không?
-- Username có thể tái sử dụng hoặc đổi theo thời gian không?
+- Does the username claim actually exist?
+- Does the claim format change across tenants/domains?
+- Is case normalization consistent?
+- Is the User entity name in the right namespace?
+- Can usernames be reused or renamed over time?
 
-Không giả định preferred_username, upn, login hoặc claim tương tự luôn có ở mọi IdP. Xem token/profile schema được provider trả về, nhưng chỉ ghi tên claim và giá trị đã pseudonymize.
+Do not assume `preferred_username`, `upn`, `login`, or similar claims exist on every IdP. Inspect the token/profile schema returned by the provider, logging only claim names and pseudonymized values.
 
-### 10.2. Resolver theo email
+### 10.2. Resolver by Email
 
-Nếu resolver tìm User entity theo email:
+If the resolver looks up User entities by email:
 
-- Claim email có được cấp không?
-- Scope/profile API có trả email không?
-- Email có được IdP đánh dấu verified không?
-- Catalog entity có email tương ứng không?
-- Email có khác chữ hoa/thường hoặc alias không?
-- User có nhiều địa chỉ hoặc email đã đổi không?
-- Có nhiều User entity cùng email không?
+- Is the email claim provided?
+- Do scopes/profile APIs return email?
+- Is the email marked verified by the IdP?
+- Does the Catalog entity have a matching email?
+- Does the email differ in case or use an alias?
+- Does the user have multiple addresses or did their email change?
+- Do multiple User entities share the same email?
 
-Không dùng email chưa xác minh làm bằng chứng duy nhất để tự động liên kết tài khoản nhạy cảm. Email có thể thay đổi hoặc được tái cấp. Với môi trường yêu cầu bảo đảm identity mạnh, ưu tiên immutable subject/provider ID hoặc mapping đã được quản trị và kiểm chứng.
+Do not rely on unverified emails as sole proof for automatically linking sensitive accounts. Emails can change or be reassigned. For environments needing strong identity assurance, prefer immutable subject/provider IDs or governed and verified mappings.
 
-### 10.3. Resolver không tìm thấy User entity
+### 10.3. Resolver Cannot Find User Entity
 
-Khi resolver báo không tìm thấy user:
+When the resolver reports user not found:
 
-1. Xác nhận authentication và token validation đã thành công.
-2. Xác định resolver thực tế được cấu hình cho provider/environment.
-3. Xác định claim đầu vào mà resolver sử dụng.
-4. Kiểm tra User entity có tồn tại trong Catalog không.
-5. Kiểm tra namespace, entity name, email và profile mapping.
-6. Kiểm tra catalog processing error hoặc entity bị loại khỏi catalog.
-7. Kiểm tra provider/user/group ingestion và thời điểm refresh.
-8. Sửa nguồn mapping hoặc entity theo quy trình quản trị danh tính, sau đó thử lại bằng tài khoản đại diện.
+1. Confirm authentication and token validation succeeded.
+2. Identify the actual resolver configured for the provider/environment.
+3. Identify the input claim used by the resolver.
+4. Check whether the User entity exists in the Catalog.
+5. Check namespace, entity name, email, and profile mapping.
+6. Check for catalog processing errors or entities dropped from the catalog.
+7. Check provider/user/group ingestion and refresh timing.
+8. Fix the mapping source or entity via identity governance workflows, then retest with a representative account.
 
-Không tạo User entity ngẫu nhiên chỉ để làm lỗi biến mất. Entity phải gắn với nguồn danh tính có thẩm quyền và owner phù hợp.
+Do not create ad-hoc User entities just to silence the error. Entities must tie to an authoritative identity source and appropriate owner.
 
-### 10.4. Nhiều entity cùng khớp
+### 10.4. Multiple Entities Match
 
-Nếu resolver tìm theo email hoặc thuộc tính không duy nhất, có thể gặp nhiều User entity cùng khớp. Chọn entity đầu tiên trong kết quả hoặc fallback tùy tiện có thể gắn sai ownership và quyền.
+If the resolver searches by email or non-unique attributes, multiple User entities may match. Picking the first result or falling back arbitrarily can assign wrong ownership and permissions.
 
-Cần:
+You should:
 
-- Xác định quy tắc uniqueness.
-- Dọn duplicate theo quy trình Catalog governance.
-- Chọn immutable provider subject hoặc mapping rõ ràng nếu có thể.
-- Kiểm thử tình huống không tìm thấy, một kết quả và nhiều kết quả.
-- Ghi audit cho thay đổi resolver/mapping.
+- Define uniqueness rules.
+- Clean up duplicates via Catalog governance processes.
+- Prefer immutable provider subjects or explicit mappings where possible.
+- Test zero-match, single-match, and multi-match cases.
+- Audit resolver/mapping changes.
 
-### 10.5. User entity tồn tại nhưng identity vẫn sai
+### 10.5. User Entity Exists, Yet Resolved Identity Is Wrong
 
-Có thể resolver trả về một entity hợp lệ nhưng không phải entity của người đang đăng nhập. Kiểm tra:
+A resolver might return a valid entity that belongs to someone other than the person signing in. Check:
 
-- Provider account ID được map tới user nào.
-- Username/email claim có collision không.
-- Namespace mặc định có đúng không.
-- Account linking có được cho phép và kiểm soát không.
-- Resolver có fallback sang một claim yếu hơn không.
-- Ownership entity refs có được tạo từ membership đúng không.
+- Which user a provider account ID maps to.
+- Whether username/email claims collide.
+- Whether the default namespace is right.
+- Whether account linking is permitted and controlled.
+- Whether the resolver falls back to a weaker claim.
+- Whether ownership entity refs are built from accurate memberships.
 
-Không tự động liên kết hai account chỉ vì display name giống nhau. Dùng nguồn định danh có thẩm quyền và quy trình xác minh phù hợp.
+Never automatically link two accounts merely because their display names match. Use authoritative identity sources and proper verification procedures.
 
-## 11. Group membership và ownership
+## 11. Group Membership and Ownership
 
-Sau khi user được resolve, Backstage có thể dùng group/ownership relationships để hiển thị owner, lọc dữ liệu hoặc đánh giá quyền. Đây là lớp dữ liệu riêng với xác thực.
+Once the user is resolved, Backstage may use group/ownership relationships to display owners, filter data, or evaluate permissions. This is a separate data layer from authentication.
 
-Kiểm tra:
+Check:
 
-- IdP có phát group claim không?
-- Group claim có bị giới hạn số lượng hoặc trả dạng overage/reference không?
-- Catalog có Group entity tương ứng không?
-- Group name/namespace có đúng không?
-- User entity có quan hệ memberOf phù hợp không?
-- Group provider có ingest và refresh thành công không?
-- Resolver có trả ownership entity refs đúng không?
+- Does the IdP emit group claims?
+- Are group claims capped or returned as overage/references?
+- Do corresponding Group entities exist in the Catalog?
+- Are group names/namespaces accurate?
+- Does the User entity have appropriate `memberOf` relations?
+- Does the group provider ingest and refresh successfully?
+- Does the resolver emit the expected ownership entity refs?
 
-Một số IdP không đưa toàn bộ group vào token khi user thuộc nhiều group; thay vào đó cần gọi API hoặc dùng group provider. Kiểm tra cách provider thực tế biểu diễn membership, không giả định token luôn có danh sách đầy đủ.
+Some IdPs omit full group lists from tokens when a user belongs to many groups; an API call or group provider is required instead. Verify how the actual provider represents memberships rather than assuming tokens always carry the complete list.
 
-Không lấy group name do client gửi làm quyền. Group membership phải đến từ IdP/catalog source đáng tin cậy, và authorization policy phải kiểm tra resource/action phù hợp.
+Never trust client-supplied group names for permissions. Group membership must originate from trusted IdP/catalog sources, and authorization policies must validate relevant resources/actions.
 
-## 12. Cấu hình provider và resolver trong Backstage
+## 12. Provider and Resolver Configuration in Backstage
 
-Cấu hình provider thay đổi theo loại IdP, plugin và thế hệ backend. Đọc tài liệu đúng phiên bản đang triển khai và so sánh cấu hình đã render với cấu hình mong muốn.
+Provider configuration varies by IdP type, plugin, and backend generation. Consult documentation for your exact deployed version and compare rendered config against intended config.
 
-Một cấu hình OIDC mang tính khái niệm có thể có các trường:
+A conceptual OIDC configuration might contain fields like:
 
 ~~~yaml
 auth:
@@ -451,95 +451,95 @@ auth:
             - resolver: emailMatchingUserEntityProfileEmail
 ~~~
 
-Tên provider, cấu trúc resolver, metadata field và callback route phải được xác minh theo package/version thực tế. Đoạn trên chỉ minh họa những thành phần thường cần đối chiếu, không phải file cấu hình có thể sao chép nguyên trạng cho mọi Backstage deployment.
+Provider names, resolver structures, metadata fields, and callback routes must be verified against the actual packages/versions. The snippet above illustrates common components to cross-check, not a drop-in configuration for every Backstage deployment.
 
-### 12.1. Kiểm tra cấu hình đã render
+### 12.1. Inspect Rendered Configuration
 
-Đối chiếu:
+Cross-check:
 
-- Provider key mà frontend chọn có trùng backend provider không?
-- Environment key có đúng môi trường không?
-- Client ID có khớp app registration không?
-- Secret reference có được resolve không, và Pod có quyền đọc không?
-- Metadata/discovery URL có truy cập được từ backend không?
-- Callback URL có đúng public host/scheme/path không?
-- Resolver được cấu hình ở đúng provider/environment không?
-- Catalog user/group entity đã được ingest trước khi mở sign-in chưa?
+- Does the provider key selected by the frontend match the backend provider?
+- Does the environment key match the running environment?
+- Does the Client ID match app registration?
+- Do secret references resolve, and can Pods read them?
+- Is the metadata/discovery URL reachable from the backend?
+- Does the Callback URL use the right public host/scheme/path?
+- Is the resolver configured under the right provider/environment?
+- Were Catalog user/group entities ingested before enabling sign-in?
 
-Không in toàn bộ config có chứa secret vào log hoặc terminal output. Dùng config validation/secret metadata và redacted diff.
+Do not print full configs containing secrets to logs or terminal outputs. Use config validation/secret metadata and redacted diffs.
 
-### 12.2. Không có resolver hoặc resolver fallback quá rộng
+### 12.2. Missing Resolver or Overly Permissive Fallback Resolver
 
-Nếu provider xác thực được user nhưng không có sign-in resolver phù hợp, Backstage có thể không tạo được user identity như mong muốn. Resolver fallback quá rộng cũng nguy hiểm nếu cho phép đăng nhập mà không ánh xạ user theo quy tắc rõ ràng.
+If the provider authenticates users but lacks an appropriate sign-in resolver, Backstage may fail to issue the expected user identity. An overly broad fallback resolver is also risky if it allows sign-in without deterministic user mapping rules.
 
-Cần quy định rõ:
+Clearly define:
 
-- Ai được phép sign-in.
-- Claim nào là nguồn identity có thẩm quyền.
-- User entity nào tương ứng với claim đó.
-- Hành vi khi user không tồn tại.
-- Hành vi khi có duplicate hoặc ambiguous match.
-- Cách xử lý user bị disable/offboard.
-- Cách đồng bộ group membership.
+- Who is permitted to sign in.
+- Which claim serves as the authoritative identity source.
+- Which User entity corresponds to that claim.
+- Behavior when a user does not exist.
+- Behavior on duplicate or ambiguous matches.
+- How disabled/offboarded users are handled.
+- How group memberships are synchronized.
 
-Không bật chế độ guest hoặc allow-all như cách chữa resolver production trừ khi portal được thiết kế công khai và rủi ro đã được phê duyệt. Guest identity không tương đương danh tính cá nhân và không nên nhận quyền theo user thật.
+Do not enable guest mode or allow-all as a fix for a production resolver unless the portal is intentionally designed for public access and the risk is approved. Guest identities do not equate to personal identities and must not inherit real user permissions.
 
-## 13. Kiểm tra IdP application và directory
+## 13. Checking the IdP Application and Directory
 
-### 13.1. App registration
+### 13.1. App Registration
 
-Kiểm tra ở IdP:
+Verify on the IdP:
 
-- Client/application ID đúng environment.
-- Redirect URI đúng tuyệt đối.
-- Grant/response type phù hợp với flow.
-- Client authentication method và secret/certificate còn hiệu lực.
-- Allowed scopes và consent.
-- Tenant/organization restriction.
-- Logout/callback URI nếu có sử dụng.
-- Conditional access/MFA policy.
+- Client/application ID matches the environment.
+- Redirect URI matches strictly.
+- Grant/response types suit the flow.
+- Client authentication method and secret/certificate are valid.
+- Allowed scopes and consent.
+- Tenant/organization restrictions.
+- Logout/callback URIs if used.
+- Conditional access/MFA policies.
 
-Không gửi client secret qua chat hoặc ticket. Nếu nghi secret bị lộ, rotate theo quy trình và cập nhật secret reference; không chỉ sửa config rồi để credential cũ tiếp tục có hiệu lực.
+Never send client secrets over chat or tickets. If a secret is suspected compromised, rotate it per procedure and update secret references; do not simply edit config while leaving the old credential active.
 
-### 13.2. Claims và scopes
+### 13.2. Claims and Scopes
 
-Một resolver có thể cần profile email, username hoặc group. Kiểm tra:
+A resolver may need profile email, username, or groups. Check:
 
-- Scope có được yêu cầu và IdP có cấp không?
-- Claim có nằm trong ID token, access token hay userinfo response?
-- Tên claim có khác giữa tenant/provider không?
-- Claim có bị optional hoặc không được phát khi thiếu consent?
-- Group overage hoặc pagination có làm thiếu membership không?
+- Are the scopes requested and granted by the IdP?
+- Are claims located in the ID token, access token, or userinfo response?
+- Do claim names differ across tenants/providers?
+- Are claims optional or omitted without consent?
+- Do group overages or pagination omit memberships?
 
-Không yêu cầu scope rộng hơn cần thiết. Chỉ thêm scope sau khi xác định trường dữ liệu cần lấy và xác minh chính sách của IdP.
+Do not request broader scopes than required. Add scopes only after identifying needed fields and verifying IdP policies.
 
-### 13.3. User/group provisioning
+### 13.3. User/Group Provisioning
 
-Nếu Catalog nhận User/Group từ LDAP, Git provider, directory provider hoặc nguồn khác, kiểm tra:
+If the Catalog ingests Users/Groups from LDAP, Git providers, directory providers, or other sources, check:
 
-- Provider job có chạy không?
-- Credential đọc directory có quyền cần thiết không?
-- Mapping user/group có thay đổi không?
-- Entity YAML có parse/validate thành công không?
-- Entity ref có đổi do namespace/name normalization không?
-- Refresh interval có phù hợp không?
-- Có duplicate entity hoặc orphan membership không?
+- Is the provider job running?
+- Does the directory credential hold needed read permissions?
+- Has user/group mapping changed?
+- Do entity YAMLs parse and validate cleanly?
+- Did entity refs change due to namespace/name normalization?
+- Is the refresh interval suitable?
+- Are there duplicate entities or orphaned memberships?
 
-Nếu resolver phụ thuộc Catalog mà provider ingestion đang lỗi, sửa ingestion trước hoặc dùng quy trình provisioning đã được quản trị. Không tự tạo bản sao User entity cho từng lần đăng nhập.
+If the resolver depends on the Catalog while provider ingestion is failing, fix ingestion first or use governed provisioning workflows. Do not manually create duplicate User entities per login.
 
-## 14. Kiểm tra backend và nhiều replica
+## 14. Checking Backend and Multiple Replicas
 
-Khi một số lần login thành công, một số lần thất bại, hãy xem xét sự khác biệt giữa backend replicas:
+When some login attempts succeed and others fail, examine differences across backend replicas:
 
-- Các replica có cùng image/version và provider config không?
-- Secret/key dùng để ký hoặc mã hóa session có đồng nhất không?
-- State/nonce/PKCE verifier có được lưu ở nơi mọi replica truy cập được không?
-- Có sticky session hoặc session store dùng chung theo thiết kế không?
-- Clock của node/container có đồng bộ không?
-- Có Pod nào chưa nhận config/secret revision mới không?
-- Load balancer có route callback tới một backend khác với backend khởi tạo flow không?
+- Do replicas run the same image/version and provider config?
+- Are session signing or encryption keys/secrets identical?
+- Are state/nonce/PKCE verifiers stored where all replicas can access them?
+- Are sticky sessions or a shared session store present as designed?
+- Are node/container clocks synchronized?
+- Have any Pods not received the latest config/secret revision?
+- Does the load balancer route callbacks to a different backend than the one initiating the flow?
 
-Lệnh đọc trạng thái Kubernetes minh họa:
+Illustrative Kubernetes status inspection commands:
 
 ~~~bash
 kubectl -n backstage get pods -l app=backstage -o wide
@@ -550,246 +550,246 @@ kubectl -n backstage get events --sort-by=.lastTimestamp
 kubectl -n backstage logs deployment/backstage --all-containers=true --since=20m --prefix
 ~~~
 
-Tên label, namespace và Deployment cần thay theo cluster thực tế. Trước khi restart hoặc rollout, lưu log, events, image digest, config revision và thời điểm lỗi.
+Substitute labels, namespaces, and Deployment names for your actual cluster. Before restarting or rolling out, save logs, events, image digests, config revisions, and error timestamps.
 
-Nếu backend dùng key mã hóa session/cookie, mọi replica cần cấu hình tương thích theo yêu cầu của phiên bản đang chạy. Không tạo key mới riêng cho từng Pod nếu session phải được xác thực ở bất kỳ replica nào. Việc rotate key cần có kế hoạch overlap/rollout để không vô hiệu hóa mọi session bất ngờ.
+If the backend uses session/cookie encryption keys, all replicas must be configured compatibly per the active version's requirements. Do not generate unique per-Pod keys if sessions must validate on any replica. Key rotation requires an overlap/rollout plan to avoid invalidating active sessions unexpectedly.
 
-## 15. Log và observability an toàn cho auth flow
+## 15. Safe Logging and Observability for Auth Flows
 
-Log hữu ích nên ghi metadata vừa đủ để ghép luồng:
+Useful logs should record just enough metadata to correlate the flow:
 
-- Provider và environment.
+- Provider and environment.
 - Request/correlation ID.
 - Auth phase: start, callback, token exchange, validation, resolver, session.
-- Error category/code và HTTP status.
-- Issuer/tenant identifier đã được phép ghi.
-- Claim name được dùng; giá trị có thể pseudonymize.
-- User entity ref sau khi đã xác định và được phép ghi.
-- Thời gian từng bước và dependency latency.
+- Error category/code and HTTP status.
+- Permitted issuer/tenant identifier.
+- Claim name used; values can be pseudonymized.
+- Resolved User entity ref when permitted to log.
+- Duration of each step and dependency latency.
 - Resolver outcome: matched, not found, ambiguous, disabled.
 
-Không ghi:
+Do NOT log:
 
-- Password, OTP, MFA recovery code.
-- Authorization code.
-- Raw ID/access/refresh token.
-- Session cookie hoặc CSRF/state secret.
-- Client secret/private key.
-- Full SAML assertion.
-- Raw profile/claim chứa PII không cần thiết.
+- Passwords, OTPs, MFA recovery codes.
+- Authorization codes.
+- Raw ID/access/refresh tokens.
+- Session cookies or CSRF/state secrets.
+- Client secrets/private keys.
+- Full SAML assertions.
+- Raw profiles/claims containing unnecessary PII.
 
-### 15.1. Metric đề xuất
+### 15.1. Recommended Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Sign-in attempts | Theo dõi số lần bắt đầu login |
-| Callback success/failure | Phát hiện lỗi callback |
-| Token exchange latency/error | Phân biệt IdP/network với resolver |
+| Sign-in attempts | Track login initiation rate |
+| Callback success/failure | Detect callback failures |
+| Token exchange latency/error | Separate IdP/network from resolver |
 | Token validation failure by category | Issuer/audience/signature/expiry |
-| Resolver matched/not-found/ambiguous | Phát hiện Catalog mapping |
-| Session creation/refresh failure | Cookie/session backend |
-| Login success by provider/environment | Phát hiện provider cụ thể |
-| 401/403 after sign-in | Phân biệt auth và permission |
-| IdP/JWKS/discovery availability | Theo dõi dependency auth |
+| Resolver matched/not-found/ambiguous | Detect Catalog mapping issues |
+| Session creation/refresh failure | Backend cookie/session health |
+| Login success by provider/environment | Isolate provider-specific issues |
+| 401/403 after sign-in | Separate auth from permissions |
+| IdP/JWKS/discovery availability | Track auth dependencies |
 
-Tránh metric label có user ID, email, token hoặc giá trị claim không giới hạn; chúng tạo rủi ro riêng tư và cardinality cao. Dùng provider, environment, error category và release version.
+Avoid metric labels with user IDs, emails, tokens, or unbounded claim values; they introduce privacy risks and high cardinality. Use provider, environment, error category, and release version.
 
-### 15.2. Trace một login
+### 15.2. Tracing a Single Login
 
-Một trace lý tưởng liên kết:
+An ideal trace links:
 
 - Browser start request.
 - Auth backend callback.
 - Token endpoint request.
-- JWKS/discovery fetch nếu xảy ra.
+- JWKS/discovery fetch if it occurs.
 - Resolver/catalog lookup.
 - Session creation.
-- API request đầu tiên.
+- First API request.
 
-Nếu IdP không hỗ trợ trace context, ghi request ID phía backend và timestamp/IdP event correlation ID theo cách an toàn. Không giả định mọi hệ thống ngoài chia sẻ cùng trace.
+If the IdP does not support trace context propagation, record backend request IDs and timestamps/IdP event correlation IDs safely. Do not assume all external systems share the same trace.
 
-## 16. Quy trình xử lý theo loại lỗi
+## 16. Remediation Workflows by Failure Type
 
-### Trường hợp A — Redirect URI mismatch
+### Case A — Redirect URI Mismatch
 
-1. Lấy callback URL thực tế từ browser/backend log đã redacted.
-2. So sánh với callback URI trong IdP app registration.
-3. Kiểm tra base URL và forwarded headers.
-4. Kiểm tra host/scheme/path rewrite tại Ingress.
-5. Sửa một phía có bằng chứng sai; không thêm wildcard redirect.
-6. Thử login từ browser mới và xác nhận callback thành công.
+1. Obtain the actual callback URL from redacted browser/backend logs.
+2. Compare it against the callback URI in the IdP app registration.
+3. Check base URL and forwarded headers.
+4. Check Ingress host/scheme/path rewrites.
+5. Fix the side evidenced to be wrong; do not add wildcard redirects.
+6. Test login in a fresh browser and confirm callback succeeds.
 
-### Trường hợp B — Callback tới backend nhưng state/nonce/PKCE lỗi
+### Case B — Callback Reaches Backend, but State/Nonce/PKCE Fails
 
-1. Xác định flow bắt đầu ở provider/environment nào.
-2. Kiểm tra cookie/session và browser có chặn cookie không.
-3. Kiểm tra nhiều replica có chia sẻ state/session/key theo thiết kế không.
-4. Kiểm tra callback bị gọi lại hoặc authorization code đã dùng chưa.
-5. Kiểm tra clock và proxy route.
-6. Khởi tạo flow mới sau khi đã loại bỏ nguyên nhân; không tắt state/nonce/PKCE.
+1. Identify which provider/environment started the flow.
+2. Check cookies/sessions and whether the browser blocks cookies.
+3. Verify multiple replicas share state/session/keys as designed.
+4. Check if the callback was replayed or the authorization code was already consumed.
+5. Check clocks and proxy routing.
+6. Initiate a new flow once the cause is cleared; never disable state/nonce/PKCE.
 
-### Trường hợp C — Token validation thất bại
+### Case C — Token Validation Fails
 
-1. Xác định token type: ID token, access token hay opaque token.
-2. Kiểm tra issuer, audience, expiry và authorized party.
-3. Kiểm tra JWKS/discovery reachability và key rotation.
-4. Kiểm tra thuật toán, signature và clock skew.
-5. Đối chiếu IdP app/tenant đúng environment.
-6. Chỉ điều chỉnh trust configuration sau khi xác minh metadata chính thức.
+1. Identify token type: ID token, access token, or opaque token.
+2. Check issuer, audience, expiry, and authorized party.
+3. Check JWKS/discovery reachability and key rotation.
+4. Check algorithm, signature, and clock skew.
+5. Cross-check IdP app/tenant against environment.
+6. Adjust trust configuration only after verifying official metadata.
 
-### Trường hợp D — Resolver không tìm thấy user
+### Case D — Resolver Cannot Find User
 
-1. Xác nhận token/profile validation pass.
-2. Xác định resolver và claim đầu vào.
-3. Kiểm tra claim có được cấp đúng scope.
-4. Tìm User entity theo nguồn dữ liệu có thẩm quyền.
-5. Kiểm tra entity ref, namespace, email/username và Catalog processing.
-6. Kiểm tra duplicate/ambiguous match.
-7. Sửa mapping hoặc ingestion, rồi thử bằng user đại diện.
+1. Confirm token/profile validation passed.
+2. Identify the resolver and input claim.
+3. Confirm the claim is granted under requested scopes.
+4. Locate the User entity via authoritative data sources.
+5. Check entity ref, namespace, email/username, and Catalog processing.
+6. Check for duplicate/ambiguous matches.
+7. Fix mapping or ingestion, then test with a representative user.
 
-### Trường hợp E — Login thành công nhưng 403
+### Case E — Login Succeeds, but API Returns 403
 
-1. Xác nhận user entity và identity refs.
-2. Kiểm tra permission decision của action/resource.
-3. Kiểm tra group membership và owner relationship.
-4. Kiểm tra policy rule và plugin resource reference.
-5. Sửa quyền tối thiểu; kiểm thử cả user được phép và không được phép.
+1. Confirm User entity and identity refs.
+2. Check the permission decision for the action/resource.
+3. Check group membership and ownership relationships.
+4. Check policy rules and plugin resource references.
+5. Grant minimal permissions; test both allowed and disallowed users.
 
-## 17. Phục hồi an toàn và thứ tự thay đổi
+## 17. Safe Recovery and Change Sequencing
 
-Một lần phục hồi nên có kế hoạch:
+A recovery plan should follow:
 
-1. **Contain:** nếu nhiều user không login được, xác định có thể dùng provider dự phòng đã được phê duyệt hay không; không mở guest/allow-all.
-2. **Preserve:** lưu log, request ID, IdP event ID, image digest và config revision.
-3. **Classify:** chọn lỗi redirect, callback/state, token validation, resolver, session hay authorization.
-4. **Change:** chỉ sửa cấu hình hoặc mapping đã có bằng chứng sai.
-5. **Test:** thử với một user đại diện, một user không thuộc nhóm được phép và một user có group membership cần thiết.
-6. **Verify:** kiểm tra session, API Catalog, trang plugin và quyền sau login.
-7. **Observe:** theo dõi tỷ lệ login, callback, resolver và 401/403.
-8. **Document:** ghi thay đổi, người thực hiện, thời điểm, kết quả và rủi ro còn lại.
+1. **Contain:** if many users cannot sign in, determine whether an approved fallback provider is available; do not enable guest/allow-all.
+2. **Preserve:** save logs, request IDs, IdP event IDs, image digests, and config revisions.
+3. **Classify:** distinguish redirect, callback/state, token validation, resolver, session, or authorization errors.
+4. **Change:** modify only configuration or mapping evidenced to be faulty.
+5. **Test:** test with one representative user, one user outside allowed groups, and one user with required group memberships.
+6. **Verify:** check session, Catalog API, plugin pages, and post-login permissions.
+7. **Observe:** monitor login, callback, resolver, and 401/403 rates.
+8. **Document:** record the change, operator, timestamp, outcome, and residual risks.
 
-### 17.1. Khi nào rollback cấu hình?
+### 17.1. When to Roll Back Config
 
-Rollback config phù hợp khi revision mới gây lỗi và revision cũ vẫn tương thích với IdP, domain, certificate, key và user mapping hiện tại. Nếu IdP đã rotate signing certificate hoặc secret cũ đã revoke, không khôi phục credential đã bị thu hồi chỉ để làm config cũ chạy lại. Tạo recovery revision dùng endpoint/key/secret đang active và tương thích với backend.
+Config rollback is appropriate when a new revision introduces errors and the prior revision remains compatible with the current IdP, domain, certificates, keys, and user mappings. If the IdP has already rotated signing certificates or revoked an old secret, never reinstate revoked credentials just to make an old config run. Create a recovery revision using active endpoints/keys/secrets compatible with the backend.
 
-### 17.2. Không rollback mọi thứ cùng lúc
+### 17.2. Do Not Roll Back Everything at Once
 
-Nếu đồng thời thay callback URL, cookie policy, resolver và group mapping, sẽ khó biết thay đổi nào giải quyết sự cố và có thể tạo lỗi quyền mới. Thực hiện từng thay đổi có thể quan sát, trừ khi có một recovery procedure đã được kiểm thử yêu cầu cập nhật nguyên tử.
+Simultaneously changing callback URLs, cookie policies, resolvers, and group mappings obscures which change resolved the incident and risks introducing new permission bugs. Make one observable change at a time unless a tested recovery procedure requires an atomic update.
 
-## 18. Kịch bản thực hành
+## 18. Practice Scenarios
 
-### Kịch bản A — IdP login thành công nhưng callback báo redirect mismatch
+### Scenario A — IdP Login Succeeds, Callback Reports Redirect Mismatch
 
-**Triệu chứng:** người dùng xác thực và hoàn thành MFA ở IdP; sau đó nhận thông báo redirect URI không hợp lệ.
+**Symptom:** users authenticate and complete MFA at the IdP, then receive an invalid redirect URI error.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Thu thập callback host/scheme/path đã redacted.
-2. So sánh callback thực tế, Backstage base URL và URI đăng ký.
-3. Kiểm tra forwarded host/proto và Ingress rewrite.
-4. Đề xuất thay đổi nhỏ nhất.
-5. Xác minh login sau thay đổi.
+1. Collect redacted callback host/scheme/path.
+2. Compare actual callback, Backstage base URL, and registered URI.
+3. Inspect forwarded host/proto and Ingress rewrites.
+4. Propose the minimal change.
+5. Verify sign-in after the change.
 
-**Kết quả cần có:** chỉ ra giá trị sai và bằng chứng callback URI đã khớp; không dùng wildcard redirect.
+**Expected deliverable:** pinpoint the wrong value and provide evidence that callback URIs match; no wildcard redirects used.
 
-### Kịch bản B — Chỉ một nhóm user bị resolver not found
+### Scenario B — Only One Group of Users Hits Resolver Not Found
 
-**Triệu chứng:** nhân viên Platform đăng nhập được; nhân viên một nhóm mới chuyển tenant thì resolver báo không tìm thấy User entity.
+**Symptom:** Platform staff can sign in; staff from a team recently migrated to a new tenant get "User entity not found" from the resolver.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Xác định claim username/email/subject của hai nhóm (chỉ dùng dữ liệu đã pseudonymized).
-2. Kiểm tra scope và profile response của IdP.
-3. Kiểm tra Catalog user entities và namespace.
-4. Kiểm tra provider ingestion/group sync.
-5. Xác định có duplicate email hoặc username collision không.
-6. Đề xuất mapping có nguồn định danh có thẩm quyền.
+1. Identify username/email/subject claims for both groups (using pseudonymized data only).
+2. Check IdP scopes and profile responses.
+3. Check Catalog User entities and namespaces.
+4. Check provider ingestion/group sync.
+5. Check for duplicate emails or username collisions.
+6. Propose mapping backed by an authoritative identity source.
 
-**Kết quả cần có:** resolver match đúng user, không liên kết theo display name và không tạo user trùng.
+**Expected deliverable:** resolver matches the right user without linking by display name or creating duplicate users.
 
-### Kịch bản C — Login được nhưng gọi Scaffolder trả 403
+### Scenario C — Login Succeeds, Scaffolder Returns 403
 
-**Triệu chứng:** người dùng đăng nhập và xem Catalog được, nhưng tạo component qua template bị từ chối.
+**Symptom:** users sign in and browse Catalog, yet creating a component via template is rejected.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Phân biệt authentication đã thành công hay chưa.
-2. Xác định API/action trả 403.
-3. Kiểm tra user entity, group membership, ownership và permission policy.
-4. So sánh user có quyền và user không có quyền.
-5. Sửa policy ở đúng resource/action và kiểm thử âm.
+1. Determine whether authentication succeeded.
+2. Identify the API/action returning 403.
+3. Inspect User entity, group membership, ownership, and permission policy.
+4. Compare an authorized user vs. an unauthorized user.
+5. Fix policy on the exact resource/action and run negative tests.
 
-**Kết quả cần có:** user được phép tạo component; user ngoài nhóm vẫn bị từ chối.
+**Expected deliverable:** authorized users can create components; users outside the group remain denied.
 
-### Kịch bản D — Một số Pod chấp nhận callback, một số Pod báo state mismatch
+### Scenario D — Some Pods Accept Callbacks, Others Report State Mismatch
 
-**Triệu chứng:** login không ổn định sau khi scale backend từ hai lên bốn replica.
+**Symptom:** login becomes intermittent after scaling the backend from two to four replicas.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. So sánh image/config/key revision của các Pod.
-2. Xác định state/nonce/PKCE verifier được lưu ở đâu.
-3. Kiểm tra session cookie signing/encryption key và session store.
-4. Đối chiếu callback request với Pod nhận callback.
-5. Đề xuất giải pháp state/session nhất quán.
+1. Compare image/config/key revisions across Pods.
+2. Identify where state/nonce/PKCE verifiers are stored.
+3. Check session cookie signing/encryption keys and session store.
+4. Correlate callback requests with the Pods handling callbacks.
+5. Propose a consistent state/session solution.
 
-**Kết quả cần có:** giải thích được sự khác nhau giữa replica và xác nhận flow hoạt động ổn định qua load balancer.
+**Expected deliverable:** explain differences across replicas and verify stable flow through the load balancer.
 
-### Kịch bản E — OIDC signing key được rotate
+### Scenario E — OIDC Signing Key Rotated
 
-**Triệu chứng:** sau khi IdP rotate signing key, một số backend replica báo không tìm thấy kid trong JWKS.
+**Symptom:** after the IdP rotates signing keys, some backend replicas report `kid` not found in JWKS.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Kiểm tra discovery/JWKS từ đúng network của backend.
-2. So sánh key set và cache giữa replica.
-3. Xác minh token issuer, kid và thuật toán.
-4. Làm mới key cache theo cơ chế thư viện hỗ trợ.
-5. Xác minh token mới được kiểm tra chữ ký thành công mà không tắt signature validation.
+1. Check discovery/JWKS from the backend's actual network.
+2. Compare key sets and caches across replicas.
+3. Verify token issuer, `kid`, and algorithm.
+4. Refresh the key cache via library-supported mechanisms.
+5. Verify new tokens validate signatures cleanly without disabling signature validation.
 
-**Kết quả cần có:** các replica nhận được key set hiện hành và không còn lỗi xác minh chữ ký.
+**Expected deliverable:** all replicas acquire the current key set and signature errors stop.
 
-## 19. Checklist nghiệm thu đăng nhập
+## 19. Sign-In Acceptance Checklist
 
-### Flow và callback
+### Flow and Callback
 
-- [ ] Provider/environment đúng.
-- [ ] Redirect URI thực tế khớp app registration.
-- [ ] Public base URL, scheme, host và path đúng.
-- [ ] Ingress forwarded headers chỉ được tin từ proxy phù hợp.
-- [ ] State, nonce và PKCE được giữ và xác minh.
-- [ ] Authorization code không bị retry/replay.
-- [ ] Callback route được mount và chuyển đúng backend.
+- [ ] Provider/environment is right.
+- [ ] Actual redirect URI matches app registration.
+- [ ] Public base URL, scheme, host, and path are accurate.
+- [ ] Ingress forwarded headers are trusted only from appropriate proxies.
+- [ ] State, nonce, and PKCE are persisted and verified.
+- [ ] Authorization codes are not retried/replayed.
+- [ ] Callback route is mounted and routed to the right backend.
 
-### Token và session
+### Token and Session
 
-- [ ] Issuer, audience/authorized party và token type đúng.
-- [ ] Signature, algorithm và JWKS được xác minh.
-- [ ] Token expiry và clock đồng bộ.
-- [ ] Cookie Secure/HttpOnly/SameSite/Domain/Path phù hợp.
-- [ ] Backend replicas có key/session state tương thích.
-- [ ] Không có raw token/cookie/secret trong log.
+- [ ] Issuer, audience/authorized party, and token type are right.
+- [ ] Signature, algorithm, and JWKS are verified.
+- [ ] Token expiry and clocks are synchronized.
+- [ ] Cookie Secure/HttpOnly/SameSite/Domain/Path attributes are appropriate.
+- [ ] Backend replicas have compatible keys/session state.
+- [ ] No raw tokens/cookies/secrets appear in logs.
 
-### Identity resolution
+### Identity Resolution
 
-- [ ] Resolver được cấu hình cho đúng provider/environment.
-- [ ] Claim đầu vào có thật và đúng scope.
-- [ ] User entity tồn tại trong Catalog.
-- [ ] Namespace/name/email/username mapping nhất quán.
-- [ ] Không có ambiguous hoặc duplicate identity.
-- [ ] Group membership và ownership refs đúng nguồn.
-- [ ] User không tồn tại bị từ chối theo policy đã định.
+- [ ] Resolver is configured for the right provider/environment.
+- [ ] Input claim actually exists with proper scopes.
+- [ ] User entity exists in the Catalog.
+- [ ] Namespace/name/email/username mapping is consistent.
+- [ ] No ambiguous or duplicate identities exist.
+- [ ] Group memberships and ownership refs come from the right source.
+- [ ] Non-existent users are denied per defined policy.
 
-### Authorization và vận hành
+### Authorization and Operations
 
-- [ ] Authentication và authorization được kiểm tra riêng.
-- [ ] User được phép và không được phép có kết quả đúng.
-- [ ] Permission không bị mở rộng quá mức để chữa lỗi login.
-- [ ] Dashboard có callback/resolver/session metrics.
-- [ ] Có runbook, owner và phương án recovery.
-- [ ] Có kiểm tra sau phục hồi qua các plugin đại diện.
+- [ ] Authentication and authorization are tested independently.
+- [ ] Authorized and unauthorized users produce expected outcomes.
+- [ ] Permissions were not overly broadened to work around login errors.
+- [ ] Dashboards track callback/resolver/session metrics.
+- [ ] Runbook, owner, and recovery plan exist.
+- [ ] Post-recovery verification ran across representative plugins.
 
-## 20. Mẫu ghi nhận incident auth
+## 20. Auth Incident Record Template
 
 ~~~text
 Incident ID:
@@ -822,24 +822,24 @@ Post-recovery verification:
 Residual risk / owner:
 ~~~
 
-Ghi rõ fact và hypothesis riêng. Ví dụ “IdP event báo authentication success” là fact; “proxy làm sai callback scheme” chỉ là hypothesis cho đến khi callback URL thực tế được xác minh. Không đưa raw token, assertion, cookie, authorization code hoặc client secret vào incident record.
+Keep facts and hypotheses clearly separated. For example, "IdP event reports authentication success" is a fact; "proxy alters callback scheme" remains a hypothesis until the actual callback URL is verified. Never include raw tokens, assertions, cookies, authorization codes, or client secrets in the incident record.
 
-## 21. Tiêu chí hoàn thành
+## 21. Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-- Vẽ và giải thích luồng sign-in từ browser đến IdP, callback, backend và resolver.
-- Chỉ ra giai đoạn cuối cùng thành công từ Network tab và log.
-- Chẩn đoán redirect URI/callback, state/nonce/PKCE, cookie/session và token validation.
-- Phân biệt OIDC, OAuth 2.0 và SAML ở các điểm cần thiết cho troubleshooting.
-- Ánh xạ external identity tới User entity bằng claim có thẩm quyền.
-- Xử lý trường hợp user không tồn tại, duplicate hoặc group mapping thiếu.
-- Phân biệt resolver failure với authorization 403.
-- Thực hiện phục hồi có kiểm soát, không tắt security validation và không làm lộ credential.
-- Lưu incident note có bằng chứng, recovery revision và kết quả xác minh.
+- Diagram and explain the sign-in flow from browser to IdP, callback, backend, and resolver.
+- Pinpoint the last successful stage from Network tab and logs.
+- Diagnose redirect URI/callback, state/nonce/PKCE, cookie/session, and token validation failures.
+- Distinguish OIDC, OAuth 2.0, and SAML at troubleshooting checkpoints.
+- Map external identities to User entities using authoritative claims.
+- Handle missing users, duplicates, or missing group mappings.
+- Distinguish resolver failures from authorization 403s.
+- Execute controlled recovery without disabling security checks or exposing credentials.
+- Document incident notes with evidence, recovery revisions, and verification results.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-Đăng nhập Backstage là một chuỗi gồm redirect, callback, token validation, sign-in resolver, session và authorization. Hãy xác định giai đoạn cuối cùng thành công, đối chiếu callback URL với proxy/base URL và IdP registration, kiểm tra state/nonce/PKCE, cookie, issuer/audience/signature/JWKS rồi mới điều tra resolver và Catalog identity.
+Backstage sign-in is a pipeline spanning redirect, callback, token validation, sign-in resolver, session, and authorization. Identify the last successful stage, reconcile callback URLs with proxy/base URLs and IdP registrations, verify state/nonce/PKCE, cookies, and issuer/audience/signature/JWKS, and only then investigate the resolver and Catalog identity.
 
-Nếu IdP xác thực thành công nhưng resolver không tìm thấy user, kiểm tra claim có thẩm quyền, User entity, namespace, email/username và group ingestion. Nếu login thành công nhưng API trả 403, điều tra permission policy riêng. Giữ nguyên các kiểm tra bảo mật, không dùng allow-all hoặc admin rộng làm giải pháp, và không ghi raw token/cookie/secret vào log. Chỉ kết luận phục hồi sau khi người dùng đăng nhập, được ánh xạ đúng identity và thực hiện được đúng các thao tác được phép.
+If the IdP authenticates the user yet the resolver cannot find them, check authoritative claims, User entities, namespaces, email/username, and group ingestion. If login succeeds yet APIs return 403, inspect the permission policy separately. Preserve security checks, never rely on allow-all or broad admin access as a fix, and never log raw tokens/cookies/secrets. Only conclude recovery once users sign in, resolve to the right identity, and can perform permitted operations accurately.

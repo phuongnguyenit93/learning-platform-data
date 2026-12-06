@@ -1,213 +1,213 @@
-# Làm rõ kỳ vọng nhất quán và thời điểm thay đổi có thể quan sát được
+# Clarifying Consistency Expectations and When Changes Become Observable
 
-> **Chương:** Xác định nhu cầu tích hợp và phạm vi hợp đồng  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Defining Integration Requirements and Contract Scope  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong một quy trình tích hợp, thay đổi đã xảy ra ở hệ thống A **không có nghĩa** hệ thống B, ứng dụng di động hoặc nhân viên hỗ trợ đã thấy thay đổi đó ngay lập tức. Sự khác biệt giữa thời điểm **tiếp nhận yêu cầu**, **hoàn thành thay đổi nghiệp vụ**, **đồng bộ dữ liệu** và **hiển thị cho người quan sát** là nguồn gây ra nhiều lỗi khó phát hiện: người dùng vừa cập nhật thông tin nhưng thấy giá trị cũ; hai ứng dụng cùng trả hai trạng thái; một thao tác bị gửi lại vì tưởng rằng chưa hoàn thành.
+In an integration workflow, a change occurring in System A **does not mean** System B, a mobile app, or a support agent sees that change immediately. Gaps between **request intake**, **business completion**, **data synchronization**, and **observer visibility** cause subtle bugs: users update details yet still see old values; two apps return conflicting statuses; an action gets resent because the caller assumes it failed.
 
-Trong học phần `INTEGRATION_API_FUNDAMENTALS`, API được xem là **hợp đồng giao tiếp giữa các hệ thống**. Bên cạnh request–response, dữ liệu, HTTP và mã lỗi, hợp đồng cần chỉ rõ **thay đổi nào được coi là đã có hiệu lực**, **ai có thể quan sát nó**, **qua kênh nào** và **sau bao lâu**. Đây là điểm xuất phát để cân bằng tính nhất quán, độ tin cậy, hiệu năng, bảo mật và khả năng tương thích với nhu cầu tích hợp.
+In `INTEGRATION_API_FUNDAMENTALS`, an API is treated as a **communication contract between systems**. Alongside request–response, data, HTTP, and error codes, the contract must specify **which changes count as committed**, **who can observe them**, **through which channel**, and **after how long**. This is the starting point for balancing consistency, reliability, performance, security, and compatibility with integration needs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tính nhất quán (consistency), độ mới dữ liệu (freshness), thời gian lan truyền (propagation delay) và khả năng quan sát thay đổi (visibility).
-2. Xác định hệ thống có thẩm quyền, những người đọc dữ liệu và điểm mà mỗi thay đổi trở nên có thể nhìn thấy.
-3. Diễn giải các mức bảo đảm như đọc sau khi ghi, đọc không lùi, nhất quán mạnh theo phạm vi xác định, giới hạn độ cũ và hội tụ cuối cùng.
-4. Biến các kỳ vọng mơ hồ như “cập nhật ngay” thành điều khoản API có thể đo lường và kiểm thử.
-5. Thiết kế trạng thái trung gian, thông báo, truy vấn, phục hồi và quan sát vận hành phù hợp khi dữ liệu chưa đồng bộ.
+1. Distinguish consistency, data freshness, propagation delay, and change visibility.
+2. Identify authoritative systems, data readers, and the exact point at which each change becomes visible.
+3. Interpret guarantees such as read-your-writes, monotonic reads, strong consistency within a scope, bounded staleness, and eventual consistency.
+4. Turn vague expectations like "must update immediately" into measurable, testable API contract terms.
+5. Design intermediate states, notifications, queries, recovery paths, and operational monitoring for unsynchronized windows.
 
-## 1. Một thay đổi có nhiều thời điểm khác nhau
+## 1. A Single Change Has Multiple Timestamps
 
-Xét một nền tảng bán hàng tích hợp hãng vận chuyển. Lúc 10:00, nhân viên giao hàng quét kiện với trạng thái “Đã giao”. Hệ thống hãng vận chuyển ghi nhận sự kiện, gửi webhook đến hệ thống bán hàng, dịch vụ đơn hàng cập nhật bản sao rồi giao diện của người mua mới hiển thị “Đã giao”.
+Consider an e-commerce platform integrated with a carrier. At 10:00, a courier scans a parcel as "Delivered." The carrier records the event, fires a webhook to the platform, the order service updates its copy, and finally the buyer's UI displays "Delivered."
 
-Nếu người mua mở ứng dụng lúc 10:00:05 và vẫn thấy “Đang giao”, liệu API đã sai? **Chưa thể kết luận**: cần biết hợp đồng đã cam kết trạng thái mới phải xuất hiện ở đâu, vào thời điểm nào và với mức bảo đảm gì.
+If the buyer opens the app at 10:00:05 and still sees "In Transit," is the API broken? **Not necessarily**: you must know what the contract promised about where the new status appears, by when, and under what guarantee.
 
-| Mốc | Điều xảy ra | Ai có thể biết chắc? |
+| Milestone | What Happened | Who Knows for Certain? |
 | --- | --- | --- |
-| **T0 – Sự kiện thực tế** | Nhân viên quét kiện; thiết bị có thể còn đang offline. | Thiết bị và người thao tác; hệ thống trung tâm chưa chắc đã nhận. |
-| **T1 – Nguồn ghi nhận** | Hệ thống hãng vận chuyển xác nhận trạng thái vào nguồn dữ liệu có thẩm quyền. | Hãng vận chuyển; một truy vấn được thiết kế phù hợp có thể thấy bản ghi mới. |
-| **T2 – Truyền thông tin** | Webhook hoặc thông điệp được gửi đến hệ thống bán hàng. | Hai phía có bằng chứng gửi/nhận; có thể vẫn chưa áp dụng nghiệp vụ. |
-| **T3 – Bên tích hợp áp dụng** | Dịch vụ đơn hàng kiểm tra sự kiện và cập nhật bản sao trạng thái. | Dịch vụ đơn hàng và các kênh đọc trực tiếp bản sao phù hợp. |
-| **T4 – Kênh hiển thị làm mới** | Cache, API đọc hoặc giao diện người mua tải được trạng thái mới. | Người dùng đang đọc qua kênh đó. |
+| **T0 – Real-world event** | Courier scans parcel; handheld device may still be offline. | Device and operator; central system may not have received it yet. |
+| **T1 – Source committed** | Carrier commits status to its authoritative data store. | Carrier; a suitably designed query there can read the new record. |
+| **T2 – Information transmitted** | Webhook or message is dispatched to the retail platform. | Both sides have send/receive logs; business logic may not have applied it yet. |
+| **T3 – Integrator applied** | Order service validates event and updates its status copy. | Order service and channels reading that copy directly. |
+| **T4 – Display channel refreshed** | Caches, read APIs, or buyer UI load the new status. | Users reading through that channel. |
 
-Để diễn đạt một kỳ vọng, phải nêu **mốc bắt đầu** và **mốc kết thúc**. “Cập nhật trong 30 giây” có thể có nghĩa từ T0 đến T1, T1 đến T3, hay T1 đến T4; đó là những cam kết rất khác nhau. Nếu thiết bị quét offline hàng giờ, không thể cam kết T0 → T4 trong vài giây chỉ bằng cách tối ưu webhook.
+To express an expectation, state both **start milestone** and **end milestone**. "Update within 30 seconds" could mean T0 to T1, T1 to T3, or T1 to T4—very different commitments. If handheld scanners stay offline for hours, optimizing webhooks cannot deliver T0 → T4 in seconds.
 
-### 1.1. Phân biệt các khái niệm
+### 1.1. Distinguishing Key Concepts
 
-| Khái niệm | Câu hỏi | Diễn giải |
+| Concept | Question | Interpretation |
 | --- | --- | --- |
-| **Consistency – tính nhất quán** | Khi nhiều lần đọc/ghi diễn ra, hệ thống được phép trả những giá trị nào? | Mô hình quy định quan hệ giữa kết quả đọc và lịch sử ghi, theo phạm vi đã cam kết. |
-| **Visibility – khả năng quan sát** | Thay đổi đã hiện ra với ai và qua giao diện nào? | Có thể thấy trên API nguồn nhưng chưa thấy ở bản sao, báo cáo hoặc UI. |
-| **Freshness – độ mới** | Dữ liệu được trình bày phản ánh nguồn tại thời điểm nào? | Một bản sao có thể phản ánh trạng thái nguồn trước đó; cần định nghĩa cách đo độ cũ. |
-| **Propagation delay – độ trễ lan truyền** | Từ khi nguồn ghi nhận tới khi bên nhận thấy thay đổi mất bao lâu? | Bao gồm truyền, queue, xử lý, ghi bản sao, cache và tải lại UI. |
-| **Durability – tính bền vững** | Sau khi báo đã ghi nhận, dữ liệu có được lưu qua sự cố theo cam kết không? | Khác với việc dữ liệu đã đọc được ở mọi kênh. |
-| **Availability – tính sẵn sàng** | Kênh có thể phục vụ yêu cầu khi có lỗi/chia cắt mạng không? | Có thể phải đánh đổi với bảo đảm nhất quán hoặc hành vi đọc cũ tùy thiết kế. |
+| **Consistency** | When concurrent reads/writes occur, which values may the system return? | Model governing read results relative to write history within committed bounds. |
+| **Visibility** | To whom and through which interface has the change appeared? | May be visible on the source API before appearing in replicas, reports, or UIs. |
+| **Freshness** | How recent a source state does the presented data reflect? | A copy may reflect an earlier source state; staleness measurement must be defined. |
+| **Propagation delay** | How long from source commit until the recipient observes the change? | Covers transmission, queuing, processing, replica writes, caches, and UI refresh. |
+| **Durability** | After acknowledging a write, does data survive failures as promised? | Distinct from whether every read channel sees it yet. |
+| **Availability** | Can a channel serve requests during errors/network partitions? | May trade off against consistency guarantees or stale-read behavior depending on design. |
 
-**Nhất quán không đồng nghĩa “mọi nơi luôn giống nhau tại mọi thời điểm”.** Mô hình nhất quán là lời cam kết cụ thể về hành vi quan sát được, ở phạm vi tài nguyên, người gọi, phiên làm việc hoặc hệ thống đã xác định.
+**Consistency does not mean "everywhere looks identical at every instant."** A consistency model is a concrete promise about observable behavior within a defined resource, caller, session, or system scope.
 
-## 2. Những mức bảo đảm nhất quán cần biết
+## 2. Consistency Guarantees Worth Knowing
 
-Các tên gọi dưới đây mô tả những loại bảo đảm; chúng **không mặc nhiên áp dụng cho toàn bộ một sản phẩm**. Chẳng hạn API tạo đơn có thể bảo đảm kết quả ghi ngay tại nguồn, trong khi API thống kê đọc từ kho dữ liệu chậm vài phút.
+The labels below describe types of guarantees; they **do not apply blanket-wide to an entire product**. An order creation API may guarantee immediate visibility of writes at the source, while an analytics API reads from a warehouse lagging by minutes.
 
-| Mức/thuộc tính | Bên gọi có thể mong đợi điều gì? | Ví dụ sử dụng và giới hạn |
+| Level / Property | What Can the Caller Expect? | Usage Examples and Limits |
 | --- | --- | --- |
-| **Nhất quán mạnh/linearizability** trong phạm vi một đối tượng hoặc tập thao tác xác định | Mỗi thao tác xuất hiện như có hiệu lực tại một điểm giữa lúc bắt đầu và kết thúc; lần đọc bắt đầu **sau khi** ghi hoàn tất sẽ thấy ghi đó hoặc ghi mới hơn, nếu cùng phạm vi bảo đảm. | Phù hợp quyết định giữ hàng chống bán vượt tồn; có thể tốn chi phí phối hợp và ảnh hưởng khả dụng trong một số lỗi mạng. |
-| **Read your writes** – đọc thấy thay đổi của chính mình | Sau khi một phiên/người gọi ghi thành công, các lần đọc tiếp theo trong phạm vi được bảo đảm sẽ thấy kết quả ghi hoặc mới hơn. | Người dùng sửa địa chỉ rồi tải lại trang; cần chỉ rõ phiên, định danh người gọi và đường đọc. |
-| **Monotonic reads** – đọc không lùi | Trong một phiên theo quy tắc đã xác định, lần đọc sau không trả trạng thái cũ hơn lần đọc trước. | Chuyển giữa các bản sao không làm trang trạng thái quay ngược từ phiên bản 18 về 16. |
-| **Causal consistency** – nhất quán nhân quả | Các thay đổi có quan hệ nhân quả được quan sát theo thứ tự phù hợp; các thay đổi độc lập có thể xuất hiện theo thứ tự khác nhau. | Thông báo “đã xác nhận đơn” không nên hiện ra trước thao tác tạo đơn mà nó phụ thuộc trong phạm vi đã định. |
-| **Bounded staleness** – độ cũ có giới hạn | Giá trị đọc có thể cũ, nhưng trong một giới hạn đã xác định theo thời gian hoặc số phiên bản, với các điều kiện đo cụ thể. | Dashboard được phép chậm so với nguồn tối đa một khoảng được thỏa thuận. |
-| **Eventual consistency** – nhất quán cuối cùng | Nếu không có cập nhật mới và quá trình truyền/hòa giải hoạt động theo giả định của hệ thống, các bản sao cuối cùng sẽ hội tụ. | Đồng bộ trạng thái giao hàng qua webhook và bản sao để tra cứu; **không tự đưa ra hạn chót thời gian**. |
+| **Strong consistency / linearizability** within a defined object or operation scope | Each operation appears to take effect at a single point between start and completion; a read starting **after** a write finishes sees that write or a newer one, within the same guarantee scope. | Fits stock-reservation decisions to prevent overselling; can add coordination cost and affect availability during certain network faults. |
+| **Read your writes** | After a session/caller writes successfully, subsequent reads within the guaranteed scope see that write or newer. | User edits address and reloads page; must specify session, caller identity, and read path. |
+| **Monotonic reads** | Within a defined session scope, later reads never return an older state than earlier reads. | Switching replicas does not make a status page regress from v18 back to v16. |
+| **Causal consistency** | Causally linked changes are observed in proper order; independent changes may appear in different orders. | "Order confirmed" notification should not appear ahead of the order creation it depends on within defined scope. |
+| **Bounded staleness** | Read values may lag, yet within a defined bound by time or versions under specific measurement conditions. | Dashboard allowed to lag source by at most an agreed interval. |
+| **Eventual consistency** | Absent new writes and assuming delivery/reconciliation operates per system assumptions, copies eventually converge. | Syncing delivery statuses via webhooks and read replicas; **does not imply a time deadline by itself**. |
 
-Các thuộc tính không nhất thiết tạo thành một danh sách chọn đúng một mục. Một hệ thống có thể bảo đảm *read your writes* trong phiên nhưng vẫn là *eventually consistent* giữa hai khu vực; một bản sao có thể hứa giới hạn độ cũ trong điều kiện bình thường và chuyển sang lỗi rõ ràng khi không còn đáp ứng được giới hạn.
+These properties are not mutually exclusive checkboxes. A system can guarantee *read your writes* within a session while remaining *eventually consistent* across regions; a replica can promise bounded staleness under normal conditions and switch to explicit errors when bounds break.
 
-### 2.1. Ba điều không được suy diễn
+### 2.1. Three Things You Must Never Infer
 
-**(1) Nhận HTTP 2xx không đồng nghĩa mọi nơi thấy dữ liệu mới.** `200 OK` hay `201 Created` mô tả kết quả của lời gọi theo hợp đồng; độ mới của những API đọc khác, cache và hệ thống thứ ba phải được nêu riêng. `202 Accepted` thường chỉ rằng yêu cầu đã được chấp nhận để xử lý, chưa bảo đảm tác vụ cuối cùng hoàn tất.
+**(1) Receiving HTTP 2xx does not mean everywhere sees the new data.** `200 OK` or `201 Created` describes the call's contract outcome; freshness of other read APIs, caches, and third-party systems must be stated separately. `202 Accepted` typically indicates only intake for processing, not final completion.
 
-**(2) Một transaction tại DB không tạo ra transaction xuyên các hệ thống.** Việc cập nhật thành công trong DB hãng vận chuyển không đồng nghĩa dịch vụ bán hàng đã áp dụng webhook. Muốn kết quả liên hệ nhiều hệ thống cần mô tả quá trình truyền, xác nhận, phục hồi và trạng thái trung gian.
+**(2) A single database transaction does not create a cross-system transaction.** Committing in the carrier's DB does not mean the retail service applied the webhook. Cross-system outcomes require specifying transport, acknowledgments, recovery, and intermediate states.
 
-**(3) Eventual consistency không phải cam kết “vài giây sẽ xong”.** Nếu nghiệp vụ có hạn chót, phải thêm mục tiêu định lượng có điều kiện và cơ chế phát hiện/xử lý khi vượt hạn. Không thể suy ra số giây từ tên mô hình nhất quán.
+**(3) Eventual consistency is not a promise of "done in a few seconds."** If the business needs a deadline, add a quantitative, conditional target and breach detection/handling. You cannot deduce seconds from the name of a consistency model.
 
-## 3. Vẽ hành trình quan sát thay đổi từ đầu tới cuối
+## 3. Mapping Change Visibility End to End
 
-Giả sử một sự kiện giao hàng được ghi nhận thành công ở hãng vận chuyển. Nền tảng bán hàng sử dụng webhook, bản sao trạng thái đơn hàng và cache cho ứng dụng khách. Sơ đồ sau thể hiện một phương án giả định:
+Suppose a delivery event commits at the carrier. The retail platform uses webhooks, an order-status copy, and caching for client apps. This diagram illustrates one hypothetical design:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Carrier as Hãng vận chuyển
-    participant Hook as Webhook của nền tảng bán hàng
-    participant Queue as Hàng đợi / xử lý sự kiện
-    participant Order as Dịch vụ đơn hàng
-    participant View as API đọc / cache
-    actor Customer as Người mua
-    Carrier->>Carrier: Ghi trạng thái DELIVERED (v17)
-    Carrier->>Hook: POST sự kiện shipment.delivered (v17)
-    Hook-->>Carrier: 202 Accepted - đã nhận để xử lý
-    Hook->>Queue: Lưu sự kiện có thể xử lý lại
-    Queue->>Order: Áp dụng sự kiện (id, version, trạng thái)
-    Order->>Order: Kiểm tra phiên bản và cập nhật bản sao
-    Order-->>View: Phát tín hiệu làm mới cache
-    Customer->>View: GET trạng thái giao hàng
-    View-->>Customer: DELIVERED, bản sao v17
+    participant Carrier as Carrier
+    participant Hook as Retail Platform Webhook
+    participant Queue as Queue / Event Processor
+    participant Order as Order Service
+    participant View as Read API / Cache
+    actor Customer as Buyer
+    Carrier->>Carrier: Commit status DELIVERED (v17)
+    Carrier->>Hook: POST shipment.delivered event (v17)
+    Hook-->>Carrier: 202 Accepted - received for processing
+    Hook->>Queue: Persist replayable event
+    Queue->>Order: Apply event (id, version, status)
+    Order->>Order: Check version and update copy
+    Order-->>View: Emit cache refresh signal
+    Customer->>View: GET delivery status
+    View-->>Customer: DELIVERED, copy v17
 ```
 
-Các điểm cần ghi vào hợp đồng:
+Points to record in the contract:
 
-- **Nguồn sự thật (source of truth):** hãng vận chuyển sở hữu trạng thái giao thực tế; hệ thống bán hàng sở hữu bản sao dùng hiển thị và nghiệp vụ riêng của mình.
-- **Phạm vi bảo đảm:** webhook trả `202` chỉ xác nhận một mức tiếp nhận đã được định nghĩa; việc cập nhật đơn hàng là kết quả riêng có thể xảy ra sau đó.
-- **Thứ tự:** `v17` chỉ có ý nghĩa khi hãng vận chuyển cam kết phiên bản tăng theo cùng một vận đơn; không tự so sánh phiên bản giữa hai vận đơn khác nhau.
-- **Cách đọc:** cache có thể còn `v16` khi bản sao đã lên `v17`; cần chính sách làm mới, độ mới cho phép và phương án khi cache không thể cập nhật.
-- **Bằng chứng:** mã sự kiện, mã vận đơn, phiên bản nguồn và ID tương quan giúp chứng minh thay đổi đã đi tới mốc nào.
+- **Source of truth:** carrier owns actual delivery state; retail platform owns its display and domain copy.
+- **Guarantee boundary:** webhook returning `202` confirms only a defined level of intake; updating the order is a separate downstream outcome.
+- **Ordering:** `v17` is meaningful only when the carrier guarantees monotonically increasing versions per shipment; never compare versions across different shipments.
+- **Read path:** cache may hold `v16` after the copy reaches `v17`; define refresh policies, tolerable lag, and behavior when cache invalidation fails.
+- **Evidence:** event IDs, tracking numbers, source versions, and correlation IDs prove how far a change has progressed.
 
-### 3.1. Một timeline có thể gây hiểu lầm
+### 3.1. A Timeline That Can Mislead
 
-Các thời điểm dưới đây **hoàn toàn giả định** và dùng để minh họa sự khác nhau giữa các mốc:
+The timestamps below are **purely hypothetical** to illustrate milestone differences:
 
-| Thời điểm | Sự kiện | Trạng thái người mua có thể thấy |
+| Time | Event | Status Buyer Might See |
 | --- | --- | --- |
-| `10:00:00` | Hãng vận chuyển ghi nhận `DELIVERED` ở nguồn. | Có thể vẫn là `IN_TRANSIT`. |
-| `10:00:02` | Webhook được nhận và đưa vào hàng đợi. | Vẫn có thể là `IN_TRANSIT`. |
-| `10:00:08` | Dịch vụ đơn hàng áp dụng sự kiện và ghi bản sao. | API đọc trực tiếp bản sao có thể thấy `DELIVERED`. |
-| `10:00:15` | Cache của ứng dụng được làm mới. | Lời gọi API đọc mới có thể thấy `DELIVERED`. |
-| `10:00:45` | Ứng dụng đang mở tự tải lại hoặc người mua làm mới. | Người mua thấy `DELIVERED`. |
+| `10:00:00` | Carrier commits `DELIVERED` at source. | Likely still `IN_TRANSIT`. |
+| `10:00:02` | Webhook received and enqueued. | Likely still `IN_TRANSIT`. |
+| `10:00:08` | Order service applies event and writes copy. | Direct replica read API may see `DELIVERED`. |
+| `10:00:15` | App cache refreshes. | Fresh read API calls may see `DELIVERED`. |
+| `10:00:45` | Open app polls or buyer refreshes manually. | Buyer sees `DELIVERED`. |
 
-Nếu yêu cầu là **“API trạng thái của đơn phải phản ánh nguồn trong vòng 30 giây kể từ khi hãng vận chuyển ghi nhận”**, ví dụ này có thể đạt ở mốc 15 giây. Nhưng nếu yêu cầu là **“người mua đang mở màn hình phải thấy trạng thái mới trong vòng 30 giây”**, ví dụ này **không đạt** vì giao diện đến giây 45 mới thay đổi. Cùng một luồng hệ thống, hai cam kết khác nhau dẫn tới kết quả nghiệm thu khác nhau.
+If the requirement states **"Order status API must reflect source within 30 seconds of carrier commit,"** this example passes at 15 seconds. Yet if the requirement states **"buyers with the screen open must see the new status within 30 seconds,"** this example **fails** because the UI updates at 45 seconds. The exact same pipeline yields opposite sign-off outcomes under two different commitments.
 
-### 3.2. Người quan sát và kênh đọc phải được nêu đích danh
+### 3.2. Observers and Read Channels Must Be Named Explicitly
 
-“Dữ liệu đã được cập nhật” cần gắn với **người quan sát** và **đường đọc**:
+"Data is updated" must bind to an **observer** and a **read path**:
 
-| Người quan sát | Kênh đọc | Độ mới mong đợi cần làm rõ |
+| Observer | Read Channel | Expected Freshness to Clarify |
 | --- | --- | --- |
-| Hãng vận chuyển | API nguồn hoặc nghiệp vụ nội bộ | Trạng thái đã được ghi nhận có thể đọc lại ở nguồn theo mức bảo đảm nào? |
-| Dịch vụ đơn hàng | Bản sao nội bộ | Bản sao được áp dụng trước/sau khi webhook trả HTTP 2xx? |
-| CSKH | Dashboard quản trị | Có dùng cache hoặc read replica? Khi dữ liệu cũ có hiển thị thời điểm đồng bộ không? |
-| Người mua | Web/mobile UI | Chỉ thay đổi khi tải lại, tự polling hay nhận push? Tần suất nào phù hợp? |
-| Hệ thống báo cáo | Kho dữ liệu phân tích | Có chấp nhận làm mới theo lô và nhìn dữ liệu ngày hôm trước không? |
+| Carrier | Source API or internal workflows | Once committed, under what guarantee can source reads see it? |
+| Order service | Internal copy | Is the copy applied before or after the webhook returns HTTP 2xx? |
+| Customer support | Admin dashboard | Does it use caches or read replicas? When stale, does it show sync timestamps? |
+| Buyer | Web/mobile UI | Updates only on manual reload, auto-polling, or push? What cadence? |
+| Reporting system | Analytics warehouse | Are batch refreshes and yesterday's numbers acceptable? |
 
-Một bên có thể cần phản hồi gần thời gian thực để hoàn tất quy trình; bên khác chỉ cần số liệu tổng hợp theo ngày. Không nên ép mọi kênh dùng cùng mức nhất quán nếu nghiệp vụ không yêu cầu.
+One party may need near-real-time updates to drive workflow steps; another needs only daily aggregates. Avoid forcing every channel onto the same consistency tier if the business does not require it.
 
-## 4. Chuyển câu “phải cập nhật ngay” thành yêu cầu kiểm thử được
+## 4. Turning "Must Update Immediately" into Testable Requirements
 
-Có thể dùng khuôn mẫu sau:
+Use this template:
 
-> **Khi** [sự kiện nguồn đã đạt điều kiện xác nhận], **thì** [người quan sát] **qua** [kênh cụ thể] **phải** [thấy giá trị/trạng thái và phiên bản nào] **trong** [giới hạn thời gian hoặc bảo đảm quan hệ đọc–ghi], **với** [điều kiện và cách xử lý ngoại lệ].
+> **When** [source event meets commit conditions], **then** [observer] **via** [specific channel] **must** [observe which value/status and version] **within** [time bound or read–write ordering guarantee], **subject to** [conditions and exception handling].
 
-Ví dụ:
+Example:
 
-> Khi hãng vận chuyển ghi nhận trạng thái cuối cùng của một vận đơn, API tra cứu đơn hàng của nền tảng bán hàng phải phản ánh trạng thái đó trong ngưỡng thời gian **được hai bên xác nhận**, tính từ mốc nguồn cam kết ghi nhận đến lần đọc thành công đầu tiên từ API tra cứu. Khi vượt ngưỡng, hệ thống phải ghi nhận tình trạng chậm đồng bộ và cung cấp đường đối soát cho vận hành.
+> When the carrier commits a final status for a shipment, the retail platform's order lookup API must reflect that status within a timeframe **confirmed by both parties**, measured from the source's committed milestone to the first successful read on the lookup API. When exceeded, the system must record sync lag and provide a reconciliation path for operations.
 
-Mẫu này tránh tự đưa một con số thiếu căn cứ vào hợp đồng. **Thời hạn**, **tỉ lệ đạt**, **ngoại lệ** và **điều kiện đo** phải được người sở hữu nghiệp vụ cùng nhóm vận hành xác nhận.
+This template avoids sneaking ungrounded numbers into contracts. **Deadlines**, **success ratios**, **exceptions**, and **measurement conditions** must be confirmed by business owners and operations.
 
-### 4.1. Bảy câu hỏi khi phân tích kỳ vọng
+### 4.1. Seven Questions for Analyzing Expectations
 
-1. **Thay đổi nào?** Tạo tài nguyên, sửa thuộc tính, đổi trạng thái, thu tiền, giữ hàng hay cập nhật dữ liệu báo cáo?
-2. **Hệ thống nào xác nhận trước tiên?** Ai là nguồn có thẩm quyền, và thế nào là “đã ghi nhận” tại nguồn?
-3. **Ai phải quan sát?** Chính người vừa ghi, người dùng khác, hệ thống đối tác, báo cáo hay người nhận webhook?
-4. **Đọc qua đâu?** API nguồn, API bản sao, read replica, cache, ứng dụng đang mở hay truy vấn báo cáo?
-5. **Tính nhất quán mong muốn là gì?** Đọc thấy ghi của mình, không đọc lùi, nhất quán mạnh, độ cũ giới hạn hoặc hội tụ cuối cùng?
-6. **Tại thời điểm nào?** Ngay sau response ghi, sau sự kiện hoàn tất, trong một ngưỡng được chốt, hay chỉ ở lần đồng bộ tiếp theo?
-7. **Nếu chưa thấy thay đổi?** Hiển thị “đang xử lý”, cho kiểm tra lại, thông báo chậm, đối soát, phục hồi hay cho phép thao tác tiếp?
+1. **Which change?** Resource creation, attribute edit, status change, payment capture, stock hold, or reporting update?
+2. **Which system commits first?** Who is the authoritative source, and what defines "committed" at source?
+3. **Who must observe it?** The writer themselves, other users, partner systems, reports, or webhook subscribers?
+4. **Through which read path?** Source API, replica API, read replica, cache, open UI, or reporting query?
+5. **What consistency guarantee is desired?** Read-your-writes, monotonic reads, strong consistency, bounded staleness, or eventual consistency?
+6. **By when?** Immediately in write response, after async completion, within an agreed bound, or at next sync cycle?
+7. **What if not yet visible?** Show "processing," allow re-checking, flag staleness, reconcile, recover, or permit proceeding?
 
-### 4.2. Mẫu phiếu yêu cầu nhất quán/quan sát
+### 4.2. Consistency / Visibility Requirement Worksheet
 
-| Trường cần chốt | Nội dung ví dụ cho trạng thái giao hàng |
+| Field to Lock Down | Example Content for Delivery Status |
 | --- | --- |
-| Mã và nguồn yêu cầu | `CONS-01`, phục vụ ca sử dụng “theo dõi đơn đang giao”. |
-| Đối tượng và khóa | Một vận đơn xác định bằng `shipmentId`, ánh xạ sang `orderId`. |
-| Thay đổi nguồn | Trạng thái và phiên bản được hãng vận chuyển ghi nhận. |
-| Mốc bắt đầu đo | Timestamps/sự kiện có ý nghĩa “nguồn đã ghi nhận”; cách đồng bộ đồng hồ cần được xác định. |
-| Người quan sát | Dịch vụ đơn hàng, CSKH và người mua, mỗi bên có kênh riêng. |
-| Điểm kết thúc đo | API đơn hàng trả phiên bản nguồn mới khi truy vấn; UI đã render trạng thái mới là một phép đo khác. |
-| Bảo đảm kỳ vọng | Bản sao hội tụ cuối cùng; chính sách độ cũ và cách thông báo chậm cần được chốt. |
-| Thời hạn / tỉ lệ đạt | **TBD**: nghiệp vụ và vận hành thống nhất ngưỡng, phân vị và điều kiện đo. |
-| Ngoại lệ | Mất kết nối đối tác, thiết bị offline, webhook thiếu, lịch sử trạng thái được sửa. |
-| Phục hồi | Retry, kiểm tra theo định danh, replay, đối soát, cảnh báo và xử lý thủ công. |
-| Người chịu trách nhiệm | Chủ API nguồn, chủ tích hợp, chủ UI và đầu mối vận hành. |
-| Phép thử | Gửi sự kiện, đo mốc nhận/áp dụng/đọc, kiểm tra vượt ngưỡng và tình huống lỗi. |
+| ID and requirement source | `CONS-01`, supporting the "track active delivery" use case. |
+| Object and key | One shipment identified by `shipmentId`, mapped to `orderId`. |
+| Source change | Status and version committed by carrier. |
+| Measurement start | Timestamps/events meaning "source committed"; clock sync approach defined. |
+| Observers | Order service, customer support, and buyer, each via its own channel. |
+| Measurement end | Order API returns new source version on query; UI rendering is a separate measurement. |
+| Expected guarantee | Copy converges eventually; staleness policy and lag alerting finalized. |
+| Deadline / attainment | **TBD**: business and operations align on thresholds, percentiles, and measurement rules. |
+| Exceptions | Partner disconnects, offline scanners, missing webhooks, retroactive status corrections. |
+| Recovery | Retries, lookup by ID, replay, reconciliation, alerts, and manual intervention. |
+| Accountable owners | Source API owner, integration owner, UI owner, operations lead. |
+| Verification test | Emit event, timestamp intake/apply/read milestones, test threshold breaches and failure modes. |
 
-**TBD (to be determined)** là một câu hỏi mở có người chốt, không phải một giá trị đủ để nghiệm thu. Nếu khả năng đáp ứng không được đo lường, phải ghi rõ giả định và thiết kế phép đo trước khi cam kết SLO.
+**TBD (to be determined)** is an open question with an owner—not an acceptance-ready value. Where metrics cannot yet be measured, document assumptions and design telemetry before committing to SLOs.
 
-## 5. Những nhu cầu nhất quán khác nhau đòi các thiết kế khác nhau
+## 5. Different Consistency Needs Demand Different Designs
 
-### 5.1. Cập nhật thông tin tài khoản: thường cần đọc thấy ghi của mình
+### 5.1. Account Profile Edits: Usually Need Read-Your-Writes
 
-Người dùng đổi tên hiển thị và nhận `200 OK`. Khi ngay lập tức mở lại hồ sơ, thấy tên cũ có thể làm họ tưởng thao tác thất bại.
+A user updates their display name and receives `200 OK`. Immediately reopening their profile and seeing the old name makes them think the save failed.
 
-Nếu chốt yêu cầu **read your writes**, cần xác định phạm vi: cùng tài khoản, cùng phiên hay mọi thiết bị? Có thể đáp ứng bằng đọc từ nguồn có thẩm quyền, phiên bản đọc tối thiểu, session token hoặc cập nhật giao diện một cách có kiểm soát. Chỉ cập nhật UI “lạc quan” (*optimistic UI*) mà không kiểm tra kết quả ở server **không chứng minh dữ liệu đã được ghi**.
+If committing to **read your writes**, define its scope: same account, same session, or all devices? Solutions include reading from the authoritative source, minimum read versions, session tokens, or controlled UI state updates. Using *optimistic UI* alone without verifying server writes **does not prove data was saved**.
 
-### 5.2. Giữ tồn kho: cần bảo vệ bất biến tại nguồn
+### 5.2. Stock Reservations: Must Protect Source Invariants
 
-Giả sử kho còn một sản phẩm và hai checkout đồng thời muốn giữ một đơn vị. Đọc số lượng tồn qua API có cache rồi mỗi consumer tự quyết định giữ hàng có thể dẫn đến bán vượt tồn. Yêu cầu phù hợp hơn là provider có thẩm quyền thực hiện **kiểm tra và giữ hàng như một thao tác bảo vệ bất biến**, sao cho không có hai lần giữ thành công cùng tiêu thụ một đơn vị cuối.
+Suppose one unit remains in stock and two concurrent checkouts try to reserve one unit. Reading cached stock and letting each consumer decide locally causes overselling. A better requirement has the authoritative provider perform **checking and reserving as an invariant-preserving operation**, so two successful reservations never consume the same last unit.
 
-Kết quả có thể được phản hồi đồng bộ hoặc qua quy trình bất đồng bộ, nhưng hợp đồng phải phân biệt **đã tiếp nhận**, **đã giữ thành công**, **không đủ hàng** và **chưa biết kết quả do lỗi mạng**. Đây là yêu cầu bảo đảm nghiệp vụ ở nguồn, khác với mức độ mới của dashboard hiển thị tồn kho.
+Outcomes may arrive synchronously or asynchronously, yet the contract must separate **accepted**, **reserved**, **insufficient stock**, and **unknown due to network error**. This is a source-level business guarantee, distinct from how fresh a stock-display dashboard is.
 
-### 5.3. Theo dõi vận chuyển: có thể chấp nhận hội tụ có kiểm soát
+### 5.3. Shipment Tracking: Tolerates Controlled Convergence
 
-Trạng thái giao hàng có thể đi qua webhook, queue, bản sao và cache. Nhiều hành trình chấp nhận độ trễ cập nhật có giới hạn vận hành nhưng không chấp nhận UI tự báo đã giao khi nguồn chưa xác nhận. Cần tách **độ mới cho phép** khỏi **tính đúng đắn**: chậm vài giây và hiển thị rõ “cập nhật lần cuối lúc…” có thể phù hợp; tự suy diễn trạng thái cuối không có bằng chứng là không phù hợp.
+Delivery statuses can pass through webhooks, queues, replicas, and caches. Many journeys accept operational update lag yet refuse to let the UI fabricate "Delivered" before source confirmation. Separate **acceptable staleness** from **correctness**: lagging a few seconds while showing "last updated at…" works fine; inferring final states without evidence does not.
 
-### 5.4. Dashboard doanh thu: ưu tiên ảnh chụp nhất quán theo kỳ
+### 5.4. Revenue Dashboards: Prioritize Period-Consistent Snapshots
 
-Một báo cáo doanh thu chốt theo ngày có thể không cần từng giao dịch xuất hiện ngay. Nhưng báo cáo phải rõ kỳ dữ liệu, thời điểm cắt và cách xử lý điều chỉnh đến muộn. **Snapshot nhất quán tại một mốc được công bố** có thể hữu ích hơn một số liệu thay đổi liên tục mà các thành phần tổng hợp không cùng thời điểm.
+A daily revenue report may not need every transaction the instant it happens. Yet it must clearly define reporting periods, cutoff times, and late adjustments. A **consistent snapshot at a published cutoff** beats a live ticker whose underlying components drift out of sync.
 
-| Ca sử dụng | Điều quan trọng nhất | Hướng bảo đảm thường cần xem xét |
+| Use Case | Highest Priority | Likely Guarantee Direction |
 | --- | --- | --- |
-| Sửa hồ sơ rồi đọc lại | Người dùng tin rằng thay đổi được lưu | Read your writes theo phạm vi đã chốt. |
-| Giữ hàng cuối cùng | Không vi phạm quy tắc số lượng | Thao tác quyết định có bảo đảm nhất quán phù hợp tại nguồn. |
-| Theo dõi giao hàng | Tiến độ đủ mới và không sai nguồn | Hội tụ cuối cùng, độ mới có chỉ tiêu, cách kiểm tra lại. |
-| Báo cáo định kỳ | Số liệu cùng thời điểm chốt, có thể đối chiếu | Snapshot/kỳ dữ liệu, quy tắc điều chỉnh và hạn làm mới. |
+| Edit profile then reload | User trusts the change saved | Read your writes within agreed scope. |
+| Reserve last stock unit | Never violate quantity rules | Decision operation with proper consistency guarantees at source. |
+| Track delivery | Progress reasonably fresh and never fabricated | Eventual convergence, freshness targets, re-check path. |
+| Periodic reports | Numbers aligned at one cutoff, reconcilable | Snapshots/periods, adjustment rules, refresh cadence. |
 
-## 6. Xác nhận HTTP, kết quả nghiệp vụ và khả năng đọc phải tách bạch
+## 6. HTTP Ack, Business Outcome, and Readability Must Be Separated
 
-Một trong những nguyên nhân phổ biến gây lỗi tích hợp là sử dụng từ **“thành công”** cho ba điều khác nhau:
+A frequent cause of integration bugs is overloading **"success"** across three distinct concepts:
 
-1. **Tiếp nhận thành công:** server nhận và chấp nhận xử lý một yêu cầu, ví dụ trả `202 Accepted`.
-2. **Xử lý nghiệp vụ hoàn tất:** trạng thái của đối tượng đã chuyển thành công hoặc thất bại theo quy tắc, không chỉ là “đã đưa vào queue”.
-3. **Kết quả đã quan sát được:** một API đọc, webhook hoặc giao diện cụ thể hiện có thể thấy kết quả cuối; thời gian có thể chậm hơn mốc (2).
+1. **Intake acknowledged:** server received and accepted a request for processing, e.g., returning `202 Accepted`.
+2. **Business processing completed:** object state transitioned to success or failure under rules, not merely "pushed to queue."
+3. **Outcome observable:** a specific read API, webhook, or UI now reflects the final state; this may lag behind step (2).
 
-Ví dụ một API tạo vận đơn bất đồng bộ:
+Example asynchronous shipment-creation API:
 
 ```http
 POST /v1/shipment-requests HTTP/1.1
@@ -234,7 +234,7 @@ Location: /v1/shipment-requests/order-248-shipment-1
 }
 ```
 
-Sau khi xử lý, một lần truy vấn có thể cho biết kết quả cuối:
+After processing, a query reveals the final result:
 
 ```http
 HTTP/1.1 200 OK
@@ -248,11 +248,11 @@ Content-Type: application/json
 }
 ```
 
-Các đường dẫn và giá trị trên là **minh họa**, không phải API chuẩn. Với `202 Accepted`, consumer cần biết **nơi tra cứu**, **điều kiện kết thúc**, **khoảng thời gian nên kiểm tra**, **cách nhận lỗi cuối** và **cách xử lý khi response mất**. `SUCCEEDED` phải được định nghĩa rõ tương ứng với “đã tạo vận đơn”, chứ không chỉ “đã gửi yêu cầu sang hệ thống khác”.
+Paths and values above are **illustrative**, not standard APIs. With `202 Accepted`, consumers need **where to query**, **terminal conditions**, **recommended polling cadence**, **how final errors surface**, and **recovery if the response is lost**. `SUCCEEDED` must clearly mean "shipment created," not merely "forwarded request downstream."
 
-### 6.1. Cần có phiên bản hoặc mốc dữ liệu khi đọc bản sao
+### 6.1. Include Versions or Watermarks When Reading Copies
 
-Một API đơn hàng có thể trả:
+An order API might return:
 
 ```http
 HTTP/1.1 200 OK
@@ -268,17 +268,17 @@ Content-Type: application/json
 }
 ```
 
-Những trường này giúp người đọc biết **bản sao đã áp dụng phiên bản nào và khi nào đồng bộ lần cuối**. Nhưng `lastSynchronizedAt` **không chứng minh** bản sao mới nhất nếu nguồn có sự kiện chưa gửi; `sourceUpdatedAt` chỉ đáng tin trong phạm vi đồng hồ và quy tắc timestamp nguồn. Nếu cần đưa ra cam kết “không cũ quá N giây”, phải có cách đo hoặc xác thực thích hợp, chứ không chỉ trừ thời gian hiện tại với timestamp của sự kiện cuối cùng đã nhận.
+These fields tell readers **which source version the copy applied and when it last synced**. Yet `lastSynchronizedAt` **does not prove** the copy is up to date if the source has unsent events; `sourceUpdatedAt` is only as trustworthy as source clocks and timestamp rules. Promising "stale by no more than N seconds" requires real lag measurement or verification—not just subtracting the last received event's timestamp from current wall-clock time.
 
-Có thể cân nhắc `ETag`/điều kiện đọc và ghi để kiểm soát phiên bản biểu diễn của một tài nguyên HTTP. Tuy nhiên, `ETag` phục vụ validator của biểu diễn theo hợp đồng HTTP, **không mặc nhiên bằng** phiên bản nghiệp vụ của vận đơn hay thứ tự sự kiện trên hệ thống khác. Không dùng lẫn hai định danh nếu chưa định nghĩa ánh xạ.
+`ETag` and conditional reads/writes can manage HTTP representation versioning. However, an `ETag` is an HTTP validator for a resource representation—**it does not automatically equal** a shipment's business version or cross-system event sequence. Never conflate the two without defining a mapping.
 
-## 7. Sự kiện đến muộn, đến trùng và sai thứ tự ảnh hưởng tính nhất quán
+## 7. Late, Duplicate, and Out-of-Order Events Affect Consistency
 
-Trong tích hợp bất đồng bộ, cơ chế truyền tin thường có nguy cơ giao lại thông điệp, trì hoãn hoặc đưa các sự kiện của những đối tượng khác nhau đến theo thứ tự không định trước. Vì vậy, kỳ vọng nhất quán phải có quy tắc xử lý cụ thể cho các tình huống này.
+In asynchronous integrations, messaging transports commonly redeliver messages, delay delivery, or deliver events for different objects out of order. Consistency expectations must specify explicit rules for these scenarios.
 
-### 7.1. Ví dụ: trạng thái bị quay lùi
+### 7.1. Example: Status Regression
 
-Hãng vận chuyển phát hai sự kiện của cùng vận đơn:
+The carrier emits two events for the same shipment:
 
 ```json
 {
@@ -300,232 +300,232 @@ Hãng vận chuyển phát hai sự kiện của cùng vận đơn:
 }
 ```
 
-Giả sử sự kiện `v17` đến trước và đã được áp dụng. Khi `v16` đến sau, consumer không nên **ghi đè** trạng thái mới thành `IN_TRANSIT`. Một chiến lược khả thi là kiểm tra `(shipmentId, sourceVersion)` và chỉ áp dụng nếu phiên bản mới hợp lệ theo hợp đồng nguồn. Hợp đồng cũng cần định nghĩa xử lý khi **thiếu phiên bản trung gian**, nếu có sự kiện sửa lịch sử hoặc nếu provider cho phép chuyển trạng thái như `DELIVERED → RETURNING`. Không thể chỉ so sánh thứ hạng tên trạng thái để quyết định đâu là mới hơn.
+Suppose `v17` arrives first and is applied. When `v16` arrives later, the consumer must not **overwrite** the newer state back to `IN_TRANSIT`. One viable strategy checks `(shipmentId, sourceVersion)` and applies updates only if the new version is valid under the source contract. The contract must also cover **missing intermediate versions**, history correction events, or valid provider transitions like `DELIVERED → RETURNING`. Never rely solely on string comparisons or status rankings to guess which event is newer.
 
-### 7.2. Bảng tình huống và yêu cầu tương ứng
+### 7.2. Scenarios and Corresponding Requirements
 
-| Tình huống | Dấu hiệu | Yêu cầu có thể đặt ra |
+| Scenario | Symptom | Possible Requirement |
 | --- | --- | --- |
-| **Trùng sự kiện** | Cùng `eventId` được gửi nhiều lần. | Consumer nhận biết lặp và không thực hiện tác động nghiệp vụ hai lần. |
-| **Sai thứ tự** | Phiên bản thấp đến sau phiên bản cao. | Có quy tắc phiên bản/thứ tự theo từng đối tượng, không cho dữ liệu cũ ghi đè vô điều kiện. |
-| **Mất sự kiện** | Đơn giữ `v14` trong khi nguồn đã lên `v17`. | Có đường tra cứu, replay hoặc đối soát; phát hiện chậm và có trách nhiệm xử lý. |
-| **Cập nhật đồng thời** | Nhiều bên sửa cùng trường gần cùng lúc. | Quy định nguồn có thẩm quyền, kiểm soát xung đột, phiên bản kỳ vọng hoặc quy tắc hòa giải. |
-| **Consumer tạm dừng** | Queue backlog tăng, bản sao chậm. | Ngưỡng cảnh báo, giới hạn tải, xử lý bù và hiển thị trạng thái độ mới. |
-| **Đồng hồ lệch** | `occurredAt` của sự kiện mới nhỏ hơn sự kiện cũ. | Không tự dùng timestamp giữa các máy làm thứ tự tuyệt đối; cần version/sequence hoặc quy tắc nguồn. |
-| **Sửa trạng thái đã công bố** | Có correction, hoàn hàng, hoàn tiền. | Mô hình vòng đời, lý do sửa và lịch sử/audit rõ ràng; không giả định trạng thái cuối là bất biến nếu nghiệp vụ cho phép thay đổi. |
+| **Duplicate event** | Same `eventId` delivered multiple times. | Consumer detects duplicates and skips repeat business side effects. |
+| **Out of order** | Lower version arrives after higher version. | Per-object version/sequence rules prevent old data from overwriting unconditionally. |
+| **Missing event** | Order stuck on `v14` while source reached `v17`. | Lookup, replay, or reconciliation paths exist; lag detected with clear ownership. |
+| **Concurrent edits** | Multiple parties edit the same field simultaneously. | Authoritative source, conflict detection, expected versions, or merge rules defined. |
+| **Consumer paused** | Queue backlog grows, copy lags. | Alert thresholds, load bounds, catch-up processing, and freshness status display. |
+| **Clock skew** | Newer event carries an earlier `occurredAt` than older event. | Never treat cross-host timestamps as absolute ordering; use versions/sequences or source rules. |
+| **Published status correction** | Corrections, returns, refunds occur. | Clear lifecycle model, correction reason, and audit trail; never assume terminal states never change if rules allow revisions. |
 
-Tính **idempotent** ở consumer nghĩa là áp dụng lại cùng một thông điệp không tạo thêm tác động không mong muốn. Nó **không tự bảo đảm tính mới**: consumer có thể xử lý trùng đúng cách nhưng vẫn bị thiếu sự kiện mới nhất. Vì vậy cần kết hợp deduplication, kiểm soát thứ tự và đối soát.
+**Idempotent** consumption means reapplying the same message causes no unwanted extra side effects. It **does not automatically ensure freshness**: a consumer can deduplicate cleanly while still missing the latest event. Combine deduplication, order control, and reconciliation.
 
-### 7.3. Phân biệt thời điểm xảy ra và thời điểm quan sát
+### 7.3. Distinguishing Event Time from Observation Time
 
-Trong một sự kiện tích hợp, nên phân biệt:
+In an integration event, separate:
 
-- `occurredAt`: thời điểm nghiệp vụ được nguồn ghi nhận là đã xảy ra, theo quy ước của nguồn.
-- `publishedAt`: thời điểm nguồn phát sự kiện, nếu có.
-- `receivedAt`: thời điểm hệ thống nhận ghi nhận sự kiện.
-- `appliedAt`: thời điểm consumer cập nhật trạng thái nghiệp vụ của nó.
-- `displayedAt`: thời điểm một giao diện thực sự hiển thị; có thể cần telemetry phía client để đo.
+- `occurredAt`: when the business event occurred at source, per source rules.
+- `publishedAt`: when the source emitted the event, if available.
+- `receivedAt`: when the receiving system ingested the event.
+- `appliedAt`: when the consumer updated its business state.
+- `displayedAt`: when a UI actually rendered it; may require client telemetry to measure.
 
-Các timestamp từ **nhiều máy** chịu ảnh hưởng sai lệch đồng hồ, trễ mạng, thiết bị offline và chất lượng đo. Khi đo độ trễ xuyên hệ thống, cần làm rõ đồng bộ thời gian, sai số chấp nhận được và điểm thu thập. **Thứ tự thay đổi theo một đối tượng nên dựa vào ngữ nghĩa/phiên bản nguồn khi có**, không chỉ dựa vào timestamp máy nhận.
+Timestamps across **multiple hosts** suffer clock skew, network delays, offline devices, and measurement variance. When measuring cross-system lag, clarify clock sync, error bounds, and collection points. **Ordering per object should rely on source semantics/versions when available**, never solely on receiver timestamps.
 
-## 8. Các chiến lược đáp ứng yêu cầu quan sát
+## 8. Strategies for Meeting Visibility Requirements
 
-Không có một cơ chế đồng bộ nào phù hợp mọi hành trình. Đưa ra lựa chọn sau khi xác định **ai cần thấy dữ liệu gì và khi nào**, thay vì bắt đầu bằng tên công nghệ.
+No single synchronization mechanism fits every journey. Choose after defining **who needs to see what and when**, rather than starting with technology buzzwords.
 
-| Chiến lược | Phù hợp khi | Đánh đổi cần cân nhắc |
+| Strategy | Best When | Trade-Offs to Weigh |
 | --- | --- | --- |
-| **Đọc trực tiếp từ nguồn có thẩm quyền** | Cần dữ liệu hiện hành hoặc kết quả quyết định nghiệp vụ. | Tăng phụ thuộc vào khả dụng, độ trễ, giới hạn tải và quyền truy cập của nguồn. |
-| **Read-your-writes routing/session token** | Chính consumer vừa ghi cần đọc lại kết quả mới trong phiên. | Cần định nghĩa phiên bản/phiên, điều kiện chuyển tuyến và xử lý khi nơi đọc chưa bắt kịp. |
-| **Polling API** | Consumer cần kết quả cuối sau `202`, chưa có kênh push thích hợp. | Tăng số lượt gọi và độ trễ phụ thuộc chu kỳ kiểm tra; cần backoff và timeout nghiệp vụ. |
-| **Webhook/event** | Nhiều consumer cần biết thay đổi khi nguồn phát sự kiện. | Gửi trùng, mất, trễ, bảo mật webhook và xử lý thứ tự/khôi phục. |
-| **Read model / projection** | Cần đọc nhanh, tổng hợp nhiều nguồn và chịu tải lớn. | Có độ trễ cập nhật; cần mốc dữ liệu, giám sát lag và nguồn đối soát. |
-| **Cache với chính sách làm mới** | Đọc nhiều, dữ liệu có thể cũ trong giới hạn chấp nhận được. | TTL không tự bảo đảm độ mới nguồn; invalidation có thể thất bại. |
-| **Truy vấn theo lô / snapshot báo cáo** | Nghiệp vụ cần số liệu theo kỳ thay vì gần thời gian thực. | Cần công bố kỳ chốt, thời điểm cập nhật và cách điều chỉnh bản ghi đến muộn. |
+| **Direct read from authoritative source** | Current data or authoritative business decisions are needed. | Increases coupling to source availability, latency, rate limits, and authz. |
+| **Read-your-writes routing / session token** | Same consumer that just wrote needs to read its own change in-session. | Requires session/version routing and fallback when read nodes lag. |
+| **Polling API** | Consumer needs final result after `202` without push channels. | Adds call load; lag depends on poll interval; needs backoff and business timeouts. |
+| **Webhooks / events** | Multiple consumers need prompt change notifications from source. | Duplicates, drops, delays, webhook security, ordering/recovery complexity. |
+| **Read model / projection** | Fast reads, multi-source aggregation, high read volume needed. | Update lag; needs watermarks, lag alerts, and reconciliation source. |
+| **Cache with refresh policy** | High read volume tolerating bounded staleness. | TTL alone does not guarantee source freshness; invalidation can fail. |
+| **Batch queries / report snapshots** | Business needs periodic numbers rather than near-real-time. | Must publish cutoff windows, refresh times, and late-record adjustments. |
 
-### 8.1. Tình huống mất kết nối: nên hiển thị gì?
+### 8.1. Disconnect Scenarios: What Should Be Displayed?
 
-Giả sử hệ thống bán hàng mất kết nối hãng vận chuyển. Có ba lựa chọn khác nhau về trải nghiệm, tất cả đều cần được xác nhận:
+Suppose the retail platform loses connectivity to the carrier. Three distinct UX choices exist, each requiring sign-off:
 
-1. **Hiển thị trạng thái cuối đã biết** kèm mốc “cập nhật lúc …” và thông báo dữ liệu có thể chưa mới.
-2. **Hiển thị đang cập nhật/không xác định** nếu dữ liệu cũ có thể khiến người dùng quyết định sai.
-3. **Tạm từ chối một thao tác nhạy cảm** nếu bắt buộc phải kiểm tra trạng thái hiện hành từ nguồn trước khi tiếp tục.
+1. **Show last known status** with "updated at…" and a warning that data may be stale.
+2. **Show updating / unknown** if stale data could mislead users into wrong actions.
+3. **Temporarily block sensitive actions** when live source verification is mandatory before proceeding.
 
-Ví dụ: chỉ hiển thị tiến độ giao hàng có thể chấp nhận dữ liệu cũ; tự động hoàn tiền hoặc hủy giao hàng dựa vào một bản sao quá hạn có thể gây hậu quả nghiệp vụ lớn. **Mức nhất quán cần xuất phát từ rủi ro của quyết định được đưa ra**, không chỉ từ mong muốn tăng tốc độ API.
+For example, showing delivery progress may tolerate stale data; auto-issuing refunds or canceling deliveries from an expired replica can cause major business damage. **Consistency levels should derive from decision risk**, not just desires for faster APIs.
 
-### 8.2. Đồng bộ qua sự kiện phải có khả năng khôi phục
+### 8.2. Event-Based Sync Must Be Recoverable
 
-Trong thiết kế dùng sự kiện, các thành phần thường cần:
+Event-driven designs commonly need:
 
-- Một cách ghi nhận thay đổi và tạo sự kiện tin cậy ở nguồn; có thể đánh giá outbox hoặc cơ chế phát sự kiện phù hợp để giảm nguy cơ “ghi DB thành công nhưng không phát được sự kiện”.
-- Một cơ chế nhận có thể xử lý an toàn sự kiện trùng và có mã sự kiện/đối tượng để truy vết.
-- Quy tắc thứ tự, phiên bản và trạng thái chuyển tiếp hợp lệ, theo phạm vi nghiệp vụ.
-- Đường tra cứu trạng thái nguồn, phát lại hoặc đối soát khi consumer bị mất sự kiện.
-- Cảnh báo backlog, lag, sự kiện lỗi không thể áp dụng và ngưỡng yêu cầu bị vượt.
+- Reliable change recording and event emission at source; consider outbox or suitable emission patterns to avoid "DB committed but event never published."
+- Safe consumer ingestion handling duplicates with event/object IDs for traceability.
+- Valid ordering, versioning, and state-transition rules scoped to business semantics.
+- Source status lookup, replay, or reconciliation paths when events are dropped.
+- Alerts on backlogs, lag, dead-lettered events, and threshold breaches.
 
-Outbox, queue hoặc event broker là **phương án kỹ thuật**, không phải mục tiêu nghiệp vụ. Điều được chốt trong hợp đồng là kết quả quan sát, độ tin cậy và cách phục hồi; công nghệ triển khai phải chứng minh đáp ứng các cam kết đó.
+Outboxes, queues, and event brokers are **technical mechanisms**, not business goals. What contracts lock down are visibility outcomes, reliability, and recovery; implementation tech must prove it meets those commitments.
 
-## 9. Đặt chỉ tiêu đo lường và tiêu chí chấp nhận
+## 9. Setting Measurable Targets and Acceptance Criteria
 
-Mục tiêu “dữ liệu phải mới” không thể kiểm thử. Một định nghĩa có thể dùng là **độ trễ quan sát** của một cập nhật:
+"Data must be fresh" is untestable. One usable definition is **visibility latency** for an update:
 
 \[
 L_{visibility}=T_{first\ visible\ read}-T_{source\ committed}
 \]
 
-Trong đó `T_source committed` là mốc nguồn đã xác nhận cập nhật theo định nghĩa đã chốt; `T_first visible read` là thời điểm lần đọc đầu tiên trên **kênh được đo** trả trạng thái/phiên bản cần có. Công thức này cần cách thu thập hai mốc và chính sách xử lý sai lệch đồng hồ. Nếu chỉ theo dõi `receivedAt` và `appliedAt` ở **cùng một tiến trình/đồng hồ đo đơn điệu**, có thể đo chính xác hơn độ trễ xử lý nội bộ nhưng **không thay thế** phép đo từ nguồn tới người dùng.
+Where `T_source committed` is the agreed source commit timestamp, and `T_first visible read` is when the first read on the **measured channel** returns the expected state/version. This formula requires capturing both timestamps and accounting for clock skew. Tracking `receivedAt` vs. `appliedAt` on a **single process/monotonic clock** measures internal processing lag accurately, yet **cannot substitute** for end-to-end source-to-user measurement.
 
-### 9.1. Phải chốt đơn vị đo và phân vị
+### 9.1. Lock Down Measurement Units and Percentiles
 
-| Thuộc tính | Câu hỏi cần quyết định |
+| Attribute | Question to Decide |
 | --- | --- |
-| Điểm bắt đầu | Sự kiện thực tế, nguồn ghi nhận, hay consumer nhận? |
-| Điểm kết thúc | API đọc bản sao, UI đang mở hay lần tải lại tiếp theo? |
-| Tập đối tượng | Toàn bộ giao dịch hay chỉ một khu vực, loại khách hàng, loại sự kiện? |
-| Thước đo | Thời gian tối đa, phần trăm hoàn thành trong ngưỡng, `p95`/`p99`, độ cũ tại lúc đọc? |
-| Điều kiện | Phụ thuộc provider hoạt động, thiết bị online, quyền truy cập, dữ liệu hợp lệ? |
-| Ngoại lệ và vi phạm | Khi vượt ngưỡng, bên nào phát hiện, cảnh báo và xử lý? |
-| Cửa sổ đánh giá | Theo ngày/tuần/tháng, thời gian hoạt động và giờ cao điểm? |
+| Start point | Real-world event, source commit, or consumer receipt? |
+| End point | Replica read API, open UI, or next page reload? |
+| Scope | All transactions, or a specific region, customer tier, or event type? |
+| Metric | Max duration, percentage within bound, `p95`/`p99`, age at read time? |
+| Conditions | Provider healthy, device online, authorized, valid data? |
+| Exceptions and breaches | When exceeded, who detects, alerts, and resolves? |
+| Evaluation window | Daily/weekly/monthly, operating hours vs. peaks? |
 
-Ví dụ **chỉ để minh họa cấu trúc**, không phải một SLO khuyến nghị: “Trong các sự kiện trạng thái đã được nguồn cam kết và gửi theo hợp đồng khi kết nối bình thường, **99%** phải được API đơn hàng quan sát ở phiên bản mới trong **60 giây** tính từ mốc nguồn ghi nhận; đo trên cửa sổ **7 ngày**. Các sự kiện vượt ngưỡng được ghi nhận và đối soát.” Trong triển khai thật, phải xác nhận con số 99%, 60 giây, 7 ngày bằng nhu cầu, dữ liệu nền, khả năng đối tác và chi phí vận hành; không dùng những con số ví dụ này làm cam kết mặc định.
+An example **purely to illustrate structure**, not a recommended SLO: "Among valid status events committed and dispatched per contract under normal connectivity, **99%** must be observable at the new version via the order API within **60 seconds** of source commit; measured over a **7-day** window. Breaching events are logged and reconciled." In real deployments, derive 99%, 60 seconds, and 7 days from needs, baselines, partner capacity, and operating cost—never use sample numbers as default promises.
 
-`p95` của độ trễ **không có nghĩa mọi yêu cầu đều đạt** ngưỡng; một tỉ lệ nhỏ vẫn có thể chậm rất lâu. Do đó, với quy trình có hậu quả lớn, cần thêm quy tắc phát hiện các trường hợp bị kẹt, giới hạn chờ nghiệp vụ và đường khôi phục, thay vì chỉ báo một phân vị đẹp.
+`p95` latency **does not mean every request meets the bound**; a small fraction can still stall far longer. Therefore, high-consequence workflows also need stuck-item detection, wait limits, and recovery paths rather than reporting only a flattering percentile.
 
-### 9.2. Tiêu chí chấp nhận Given–When–Then
+### 9.2. Given–When–Then Acceptance Criteria
 
-**AC-01 — Đọc thấy bản ghi vừa sửa trong phạm vi được bảo đảm**
-
-```gherkin
-Given người dùng được phép sửa địa chỉ và hệ thống trả xác nhận ghi thành công
-When chính người dùng đó tra cứu lại hồ sơ qua kênh thuộc phạm vi read-your-writes
-Then API trả địa chỉ vừa ghi hoặc phiên bản hợp lệ mới hơn
-And không trả bản cũ chỉ vì chuyển sang một read replica chậm
-```
-
-**AC-02 — Quan sát cập nhật vận chuyển đúng mốc**
+**AC-01 — Read Your Own Edit Within Guaranteed Scope**
 
 ```gherkin
-Given nguồn đã cam kết trạng thái DELIVERED của vận đơn ship-248 tại phiên bản 17
-And yêu cầu đã chốt ngưỡng lan truyền, tập quan sát và cách đo
-When sự kiện được chuyển qua hệ thống tích hợp theo điều kiện vận hành đã thống nhất
-Then API đọc đơn hàng trả trạng thái đúng theo phiên bản nguồn
-And phép đo ghi nhận có đạt ngưỡng đã chốt hay không
-And nếu vượt ngưỡng thì sự kiện chậm được cảnh báo và đưa vào đối soát
+Given an authorized user edits their address and the system confirms write success
+When that same user queries their profile again through a read-your-writes channel
+Then the API returns the newly written address or a valid newer version
+And does not return stale data merely due to routing to a lagging read replica
 ```
 
-**AC-03 — Nhận sự kiện cũ sau sự kiện mới**
+**AC-02 — Observe Shipment Update Within Milestone**
 
 ```gherkin
-Given bản sao vận đơn ship-248 đã áp dụng phiên bản nguồn 17
-When sự kiện hợp lệ nhưng cũ hơn với phiên bản 16 đến sau
-Then bản sao không bị ghi đè về phiên bản 16
-And hệ thống ghi nhận việc bỏ qua hoặc xử lý theo quy tắc đã chốt
+Given the source has committed status DELIVERED for shipment ship-248 at version 17
+And requirements finalized propagation bounds, observation set, and measurement method
+When the event traverses the integration under agreed operating conditions
+Then the order read API returns the status matching the source version
+And telemetry records whether the agreed bound was met
+And if breached, the delayed event triggers an alert and enters reconciliation
 ```
 
-**AC-04 — Không báo hoàn tất khi chỉ mới tiếp nhận**
+**AC-03 — Receive Older Event After Newer Event**
 
 ```gherkin
-Given yêu cầu tạo vận đơn được xử lý bất đồng bộ
-When API trả 202 Accepted với trạng thái PENDING
-Then consumer hiển thị trạng thái đang xử lý
-And chỉ hiển thị vận đơn đã tạo khi nhận hoặc tra cứu được kết quả SUCCEEDED
-And có cách xử lý kết quả FAILED hoặc quá hạn chờ
+Given the order copy of shipment ship-248 has already applied source version 17
+When a valid but older event with version 16 arrives afterward
+Then the copy is not rolled back to version 16
+And the system logs the skip or handles it per agreed rules
 ```
 
-**AC-05 — Mất webhook và khôi phục trạng thái**
+**AC-04 — Do Not Report Completion When Only Accepted**
 
 ```gherkin
-Given nguồn đã chuyển vận đơn sang phiên bản 18
-And hệ thống nhận bị mất sự kiện phiên bản 18
-When cơ chế đối soát phát hiện bản sao vẫn ở phiên bản 17
-Then hệ thống thực hiện quy trình phục hồi đã thống nhất
-And bản sao cuối cùng phản ánh phiên bản nguồn hợp lệ
-And có bằng chứng về thời điểm phát hiện và áp dụng thành công
+Given shipment creation requests are processed asynchronously
+When the API returns 202 Accepted with status PENDING
+Then the consumer displays a processing state
+And displays the created shipment only after receiving or querying a SUCCEEDED result
+And handles FAILED outcomes or wait timeouts properly
 ```
 
-### 9.3. Kiểm thử thời gian và thứ tự cần công cụ quan sát phù hợp
+**AC-05 — Lost Webhook and State Recovery**
 
-Một bài kiểm thử có thể tạo sự kiện ở nguồn, ghi ID/version, liên tục truy vấn kênh đọc mục tiêu, rồi tính độ trễ tới lần thấy phiên bản mới. Với giao diện đang mở, cần kiểm thử cơ chế polling/push và thời điểm UI render, không chỉ API trả dữ liệu.
+```gherkin
+Given the source advanced the shipment to version 18
+And the receiving system missed the version 18 event
+When the reconciliation job detects the copy is still at version 17
+Then the system executes the agreed recovery procedure
+And the copy eventually reflects the valid source version
+And evidence exists showing detection and successful application timestamps
+```
 
-Thử cả tải cao, phân vùng mạng, hàng đợi tồn đọng, cache cũ, sự kiện trùng/sai thứ tự, consumer khởi động lại và nguồn gửi correction. Khi đánh giá số liệu, phân biệt **không đo được** với **đã đạt**: sự kiện thiếu mốc đối chiếu không thể âm thầm loại khỏi mẫu để làm kết quả đẹp hơn.
+### 9.3. Testing Timing and Ordering Needs Suitable Observability
 
-## 10. Giám sát để chứng minh hợp đồng được duy trì
+A test can emit a source event, record ID/version, repeatedly query the target read channel, and measure lag until the new version appears. For open UIs, test polling/push mechanics and UI render times—not just API responses.
 
-Không thể xác nhận tính nhất quán qua một bài thử thành công rồi coi là hoàn tất. Một hệ thống tích hợp cần quan sát liên tục những gì đã được hợp đồng hứa:
+Test high load, network partitions, queue backlogs, stale caches, duplicate/out-of-order events, consumer restarts, and source corrections. When evaluating metrics, separate **unmeasurable** from **passed**: events missing correlation timestamps must not be quietly dropped from samples to inflate pass rates.
 
-| Tín hiệu | Ý nghĩa | Lưu ý khi sử dụng |
+## 10. Monitoring to Prove the Contract Holds
+
+Consistency cannot be verified once in staging and forgotten. Integrations need continuous visibility into contractual promises:
+
+| Signal | Meaning | Usage Notes |
 | --- | --- | --- |
-| `sourceVersion` và `appliedVersion` theo đối tượng | Biết bản sao đang ở phiên bản nào của nguồn. | Chỉ so sánh khi provider có quy tắc version ổn định trong cùng phạm vi. |
-| Độ trễ từ nhận đến áp dụng | Phát hiện consumer xử lý chậm, queue tắc. | Chỉ đo phần sau khi nhận; không chứng minh trễ toàn chuỗi. |
-| Backlog và tuổi thông điệp cũ nhất | Phát hiện cập nhật chưa xử lý. | Cần theo dõi retry và sự kiện không thể xử lý. |
-| Số sự kiện bỏ qua do trùng/cũ | Biết tỷ lệ gửi lại và sai thứ tự. | Tăng đột biến cần điều tra, không mặc định là lỗi nghiệp vụ. |
-| Tỷ lệ đối soát có sai khác | Phát hiện chênh giữa nguồn và bản sao. | Phải có đường tra cứu nguồn có thẩm quyền. |
-| Độ trễ hiển thị trên UI | Đo thời gian người dùng thực sự thấy thay đổi. | Cần telemetry và đồng bộ mốc đo phù hợp; chú ý quyền riêng tư. |
-| Tỷ lệ vượt SLO và thời gian phục hồi | Đánh giá cam kết và năng lực xử lý vi phạm. | Dùng đúng tập mẫu, mốc và điều kiện đã thỏa thuận. |
+| `sourceVersion` vs. `appliedVersion` per object | Shows which source version the copy currently holds. | Compare only when the provider maintains stable per-object versioning. |
+| Lag from receipt to application | Detects slow consumers or clogged queues. | Measures only post-receipt stages; does not prove end-to-end latency. |
+| Backlog and oldest message age | Reveals unprocessed updates. | Track retries and dead-lettered events too. |
+| Events skipped as duplicate/stale | Indicates redelivery and reordering rates. | Spikes warrant investigation rather than silent assumptions. |
+| Reconciliation mismatch rate | Exposes divergence between source and copy. | Requires an authoritative source lookup path. |
+| UI render lag | Measures when users actually see changes. | Needs client telemetry and aligned clocks; respect privacy. |
+| SLO breach rate and recovery time | Tracks commitment health and remediation speed. | Use exact agreed samples, milestones, and conditions. |
 
-Với thông tin cá nhân, tránh ghi nội dung nhạy cảm vào log chỉ để đo đồng bộ. Thường có thể dùng **mã tương quan, mã đối tượng được bảo vệ phù hợp, phiên bản và timestamp**; phân quyền rõ cho đội vận hành khi truy cập dữ liệu điều tra.
+For personal data, avoid logging sensitive payloads merely to measure sync. Use **correlation IDs, appropriately protected object IDs, versions, and timestamps**, with strict access control on troubleshooting tools.
 
-### 10.1. Xác định trách nhiệm khi có sai khác
+### 10.1. Assigning Accountability for Discrepancies
 
-Nếu hãng vận chuyển đã ghi sự kiện nhưng chưa phát webhook, ai phát hiện và phát lại? Nếu webhook đã tới nhưng dịch vụ đơn hàng chưa áp dụng, ai xử lý backlog? Nếu API đơn hàng có dữ liệu mới nhưng UI còn cache cũ, đội nào chịu trách nhiệm làm mới? Bảng phân công phải đi qua **từng mốc của hành trình quan sát**, không chỉ ghi một dòng “đội API chịu trách nhiệm”.
+If the carrier committed an event without sending the webhook, who detects and replays it? If the webhook arrived yet the order service has not applied it, who clears the backlog? If the order API has fresh data yet the UI holds stale cache, which team fixes refresh? Ownership matrices must cover **every milestone on the visibility journey**, rather than a vague "API team owns it."
 
-Mỗi bên cần thống nhất dữ liệu có thể dùng để điều tra, giới hạn thời gian lưu, đầu mối hỗ trợ, mức độ ưu tiên sự cố và kênh trao đổi khi yêu cầu về độ mới không được đáp ứng.
+Parties must agree on investigative data access, retention windows, support contacts, incident severity tiers, and communication channels whenever freshness expectations fail.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-| Hiểu lầm | Hậu quả | Cách làm rõ |
+| Misconception | Consequence | Clarification |
 | --- | --- | --- |
-| “API trả 200 là mọi nơi đã cập nhật.” | Người dùng thấy dữ liệu cũ và gửi lại thao tác. | Phân biệt kết quả ghi, bản sao và kênh quan sát. |
-| “Webhook trả 2xx nghĩa là consumer đã xử lý xong.” | Provider tưởng dữ liệu đã áp dụng. | Quy định 2xx xác nhận điều gì; có thể chỉ là nhận vào hàng đợi. |
-| “Eventual consistency nghĩa là dưới vài giây.” | Cam kết mơ hồ, không thể nghiệm thu. | Chốt SLO độ trễ riêng và các giả định khi đo. |
-| “Có timestamp là biết sự kiện nào mới nhất.” | Đồng hồ lệch hoặc dữ liệu đến muộn làm trạng thái lùi. | Dùng phiên bản/sequence và quy tắc nguồn trong phạm vi phù hợp. |
-| “Retry giúp dữ liệu nhất quán.” | Thao tác lặp gây tác dụng phụ trùng. | Thiết kế idempotency, tra cứu kết quả, dedup và đối soát. |
-| “TTL cache 30 giây bảo đảm chỉ cũ 30 giây.” | Nguồn có thể đã chậm trước khi cache nhận, hoặc cache bị kéo dài. | Định nghĩa toàn bộ đường lan truyền và cách đo độ mới. |
-| “Đọc từ một replica nhanh hơn thì đủ.” | Đọc ngay sau ghi có thể thấy bản cũ. | Chốt read-your-writes nếu ca sử dụng cần, chọn đường đọc đáp ứng. |
-| “Mọi API phải luôn nhất quán mạnh.” | Tăng độ phức tạp hoặc giảm khả dụng không cần thiết. | Chọn bảo đảm theo quyết định nghiệp vụ và phạm vi đối tượng. |
-| “UI hiển thị mới là server đã lưu.” | Trạng thái lạc quan có thể bị nhầm là dữ liệu xác nhận. | Phân biệt trạng thái tạm ở client và trạng thái đã xác nhận ở nguồn. |
-| “Chỉ cần đo p95 là đủ.” | Bỏ sót những trường hợp bị kẹt rất lâu. | Giám sát cả tỷ lệ vượt ngưỡng, trường hợp chưa xử lý và đường phục hồi. |
+| "API returned 200 so everywhere is updated." | Users see stale data and resubmit operations. | Separate write response, replicas, and observer channels. |
+| "Webhook returned 2xx so consumer finished processing." | Provider assumes data was applied. | Specify what 2xx confirms; often it means only queued. |
+| "Eventual consistency means a few seconds." | Vague commitment, impossible to sign off. | Set explicit latency SLOs and measurement assumptions. |
+| "Timestamps tell us which event is newest." | Clock skew or late delivery causes state regressions. | Use versions/sequences and source rules within proper scope. |
+| "Retries make data consistent." | Repeated ops cause duplicate side effects. | Design idempotency, result lookups, deduplication, and reconciliation. |
+| "A 30s cache TTL caps staleness at 30s." | Source may have lagged earlier, or caches may stack. | Define the full propagation path and freshness measurement. |
+| "Reading from a fast replica is enough." | Reads right after writes see stale data. | Require read-your-writes where needed; pick suitable read paths. |
+| "Every API must be strongly consistent." | Unnecessary complexity or reduced availability. | Match guarantees to business decision risk and object scope. |
+| "UI updated so server saved it." | Optimistic UI state gets mistaken for committed truth. | Separate temporary client state from source-confirmed state. |
+| "Measuring p95 is enough." | Misses items stuck indefinitely. | Monitor breach rates, stuck items, and recovery paths too. |
 
-## 12. Bài thực hành: đồng bộ trạng thái cấp chứng chỉ
+## 12. Practice Exercise: Syncing Certificate Issuance Status
 
-Một nền tảng học trực tuyến phát sự kiện `CourseCompleted` khi học viên hoàn thành khóa học. Dịch vụ chứng chỉ tiếp nhận để tạo chứng chỉ; khi tạo xong, hệ thống thông báo cho nền tảng học và người học thấy nút tải PDF. Việc tạo chứng chỉ có thể mất thời gian; webhook đôi khi gửi trùng, đến trễ hoặc bị mất. Nhân viên hỗ trợ cần tra cứu chính xác chứng chỉ đã phát hành hay chưa.
+An online learning platform emits `CourseCompleted` when a learner finishes a course. A certificate service accepts it to generate a certificate; once done, it notifies the platform and the learner sees a PDF download button. PDF generation takes time; webhooks sometimes duplicate, lag, or drop. Support staff must accurately look up whether a certificate was issued.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Xác định hệ thống nguồn cho **hoàn thành khóa học**, hệ thống nguồn cho **chứng chỉ đã phát hành**, và những người quan sát của mỗi trạng thái.
-2. Vẽ timeline gồm các mốc: hoàn thành khóa, tạo yêu cầu, dịch vụ chứng chỉ nhận, chứng chỉ được cấp, nền tảng học đồng bộ và nút tải hiển thị.
-3. Chọn loại bảo đảm phù hợp cho: (a) học viên vừa hoàn thành khóa nhìn thấy trạng thái xử lý; (b) dịch vụ chứng chỉ không cấp hai chứng chỉ cho cùng một lần học; (c) báo cáo tháng cập nhật theo kỳ.
-4. Viết hai yêu cầu đo được về thời điểm quan sát, dùng placeholder có chủ sở hữu xác nhận cho các số liệu chưa có.
-5. Viết ba tiêu chí chấp nhận: thao tác lặp, webhook đến sai thứ tự, và UI vẫn đang mở khi chứng chỉ được cấp.
-6. Nêu tín hiệu giám sát để phát hiện trường hợp chứng chỉ đã cấp ở nguồn nhưng người học chưa thấy nút tải.
+1. Identify the authoritative source for **course completion**, the authoritative source for **issued certificates**, and the observers of each state.
+2. Draw a timeline with milestones: course completion, request created, certificate service intake, certificate issued, learning platform synced, download button visible.
+3. Choose suitable guarantees for: (a) learner who just finished sees processing status; (b) certificate service never issues two certificates for one attempt; (c) monthly reports update periodically.
+4. Write two measurable visibility requirements using owner-confirmed placeholders for unknown numbers.
+5. Write three acceptance criteria: duplicate triggers, out-of-order webhooks, and UI still open when issued.
+6. List monitoring signals to catch cases where a certificate is issued at source yet the learner still sees no download button.
 
-### 12.1. Gợi ý đáp án
+### 12.1. Reference Answers
 
-| Thành phần | Cách phân tích có thể chấp nhận |
+| Element | Acceptable Analysis |
 | --- | --- |
-| Nguồn hoàn thành khóa | Hệ thống học tập theo quy tắc đánh giá của khóa; xác nhận học viên đã hoàn thành. |
-| Nguồn chứng chỉ | Dịch vụ chứng chỉ sở hữu quyết định phát hành, mã và tệp chứng chỉ. |
-| Trạng thái trung gian | `REQUESTED`, `PROCESSING`, `ISSUED`, `FAILED` là mô hình minh họa; cần định nghĩa chính xác mốc chuyển trạng thái. |
-| Chống cấp trùng | Định danh duy nhất theo `(learnerId, courseId, completionAttemptId)` **nếu nghiệp vụ xác nhận** một chứng chỉ cho một lần hoàn thành. |
-| Đồng bộ về ứng dụng học | Webhook hoặc truy vấn API chứng chỉ, có mã sự kiện/phiên bản và cơ chế đối soát. |
-| Quan sát từ UI | Chỉ hiển thị nút tải khi đã có bằng chứng `ISSUED` và URL hợp lệ; trong khi chờ hiển thị trạng thái xử lý. |
-| Theo dõi độ trễ | Mốc nguồn phát hành → API học tập cập nhật, và mốc API cập nhật → UI render là hai phép đo khác nhau. |
+| Source for course completion | Learning system per course grading rules; confirms learner met completion rules. |
+| Source for certificates | Certificate service owns issuance decisions, IDs, and PDF files. |
+| Intermediate states | `REQUESTED`, `PROCESSING`, `ISSUED`, `FAILED` as illustrative model; define exact transition points. |
+| Duplicate prevention | Unique key `(learnerId, courseId, completionAttemptId)` **if business rules confirm** one certificate per attempt. |
+| Syncing back to learning app | Webhooks or certificate API queries with event IDs/versions and reconciliation. |
+| UI observation | Display download button only with `ISSUED` proof and valid URL; show processing state meanwhile. |
+| Lag tracking | Source issuance → learning API update, and learning API update → UI render are two distinct metrics. |
 
-Một yêu cầu có thể viết: “Sau khi dịch vụ chứng chỉ ghi nhận `ISSUED`, API học tập phản ánh trạng thái đó trong **[ngưỡng T được chủ nghiệp vụ xác nhận]**, với **[tỉ lệ đạt P]**, qua **[kênh đọc cụ thể]**. Khi chưa nhận kết quả, API trả `PROCESSING`; khi vượt hạn, sự kiện được đưa vào hàng đợi đối soát.” Các placeholder phải được thay bằng số liệu, quy tắc đo và người phê duyệt trước khi nghiệm thu.
+A sample requirement: "After the certificate service commits `ISSUED`, the learning API reflects that status within **[threshold T confirmed by business owner]**, at **[attainment rate P]**, via **[specific read channel]**. Until received, the API returns `PROCESSING`; beyond the limit, events enter reconciliation." Placeholders must be replaced with real numbers, measurement rules, and approvers before sign-off.
 
-## 13. Checklist trước khi chốt phạm vi và hợp đồng
+## 13. Checklist Before Finalizing Scope and Contracts
 
-- [ ] Đã chỉ rõ ai sở hữu sự thật nghiệp vụ và hệ thống nào chỉ giữ bản sao.
-- [ ] Mỗi thay đổi có định nghĩa “đã tiếp nhận”, “đã hoàn tất nghiệp vụ” và “đã có thể đọc/hiển thị” khi các mốc này khác nhau.
-- [ ] Nêu rõ người quan sát, tài nguyên, kênh đọc, phạm vi phiên hoặc đối tượng của từng bảo đảm nhất quán.
-- [ ] Không nhầm nhất quán mạnh với độ trễ đồng bộ, hay nhầm hội tụ cuối cùng với một hạn chót thời gian.
-- [ ] Xác định các ca cần read-your-writes, đọc không lùi, bảo vệ bất biến, snapshot theo kỳ hoặc dữ liệu có thể cũ.
-- [ ] Cam kết thời điểm quan sát có mốc bắt đầu/kết thúc, tập mẫu, phương pháp đo và ngưỡng được xác nhận.
-- [ ] HTTP response, trạng thái xử lý nghiệp vụ và kết quả trên API đọc/UI có ngữ nghĩa tách bạch.
-- [ ] Có định danh sự kiện, khóa tương quan và quy tắc version/order cho từng đối tượng khi cần.
-- [ ] Đã xử lý yêu cầu lặp, thông điệp trễ/trùng, mất sự kiện, xung đột, cache cũ và nguồn tạm gián đoạn.
-- [ ] Có khả năng đọc lại/đối soát kết quả cuối; biết khi nào trả lỗi hoặc hiển thị dữ liệu cũ có cảnh báo.
-- [ ] Bảo mật, quyền đọc và việc ghi log không làm lộ thông tin không cần thiết.
-- [ ] Có tiêu chí kiểm thử xuyên hệ thống và tín hiệu giám sát để nhận biết vượt ngưỡng hoặc sai khác dữ liệu.
-- [ ] Những mốc thời gian, chỉ số và ngoại lệ chưa chốt được ghi thành câu hỏi mở với người chịu trách nhiệm xác nhận.
+- [ ] Clearly identified who owns business truth and which systems hold copies only.
+- [ ] Each mutation defines "accepted," "business-completed," and "readable/visible" where those milestones differ.
+- [ ] Observers, resources, read paths, and session/object scopes are named for every consistency guarantee.
+- [ ] Strong consistency is not confused with sync latency, nor eventual consistency with a time deadline.
+- [ ] Cases needing read-your-writes, monotonic reads, invariant protection, periodic snapshots, or tolerable staleness are identified.
+- [ ] Visibility commitments state start/end milestones, sample sets, measurement methods, and confirmed thresholds.
+- [ ] HTTP responses, business processing states, and read-API/UI views keep separate semantics.
+- [ ] Event IDs, correlation keys, and per-object version/order rules exist where needed.
+- [ ] Duplicate requests, delayed/duplicate messages, dropped events, conflicts, stale caches, and transient outages are handled.
+- [ ] Final outcomes can be re-read/reconciled; clear rules exist for errors vs. warning-flagged stale displays.
+- [ ] Security, read permissions, and logging avoid exposing unnecessary data.
+- [ ] Cross-system tests and monitoring signals detect threshold breaches or data divergence.
+- [ ] Unconfirmed timestamps, metrics, and exceptions are logged as open questions with assigned owners.
 
-**Ghi nhớ:** một hợp đồng API đáng tin cậy phải chỉ ra **thay đổi có hiệu lực ở đâu, ai được phép nhìn thấy nó, qua kênh nào, trong phạm vi bảo đảm nào và ở thời điểm nào**. Khi xác định rõ những điều đó, nhóm thiết kế mới có căn cứ chọn request–response hay sự kiện, cách đồng bộ dữ liệu, HTTP status, lỗi, retry, phiên bản và các cân nhắc về bảo mật, độ tin cậy, hiệu năng, tương thích phù hợp với nhu cầu tích hợp.
+**Takeaway:** A reliable API contract must state **where a change takes effect, who may observe it, via which channel, under what guarantee scope, and at what point in time**. Only once those are clear does the design team have solid grounds for picking request–response vs. events, sync methods, HTTP statuses, errors, retries, versioning, and balancing security, reliability, performance, and compatibility for the integration need.

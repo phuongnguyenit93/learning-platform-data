@@ -1,14 +1,14 @@
-# Khai báo resultMap và tái sử dụng bằng định danh
+# Declaring resultMap and Reusing It by Identifier
 
-Một ứng dụng thường có nhiều câu truy vấn cùng trả về một cấu trúc Java: tìm khách hàng theo ID, liệt kê khách hàng đang hoạt động và đọc toàn bộ khách hàng cho một tác vụ nội bộ. Điều kiện SQL khác nhau, nhưng quan hệ giữa cột kết quả và thuộc tính Java có thể giống nhau.
+An application often has multiple queries that return the same Java structure: finding a customer by ID, listing active customers, and reading all customers for an internal job. The SQL conditions differ, but the relationship between result columns and Java properties can be identical.
 
-Trong chương **resultMap** của MYBATIS, cách biểu đạt quan hệ đó là khai báo một `resultMap` có định danh rồi để các mapped statement tham chiếu đến nó. Ứng dụng vẫn chủ động viết SQL; MyBatis dùng cấu hình đã chọn để chuyển dữ liệu JDBC thành đối tượng Java một cách nhất quán.
+In the **resultMap** chapter of MYBATIS, the way to express that relationship is to declare a `resultMap` with an identifier and have mapped statements reference it. The application still writes SQL explicitly; MyBatis uses the selected configuration to convert JDBC data into Java objects consistently.
 
-Bài học xây dựng một mapping phẳng hoàn chỉnh, sử dụng lại trong cùng namespace và tham chiếu từ namespace khác. Các nội dung như quan hệ lồng nhau hoặc constructor mapping có thể được bổ sung vào một resultMap, nhưng ở đây trọng tâm là định danh, phạm vi và hợp đồng dùng chung.
+This lesson builds a complete flat mapping, reuses it within the same namespace, and references it from another namespace. Topics such as nested relationships or constructor mapping can be added to a resultMap, but the focus here is on identifiers, scope, and shared contracts.
 
-## 1. resultMap mô tả điều gì?
+## 1. What does a resultMap describe?
 
-Một khai báo đơn giản:
+A simple declaration:
 
 ```xml
 <resultMap id="customerSummaryMap"
@@ -19,29 +19,29 @@ Một khai báo đơn giản:
 </resultMap>
 ```
 
-mô tả:
+describes:
 
-- Tên để tham chiếu cấu hình là `customerSummaryMap` trong namespace hiện tại.
-- Kiểu đối tượng đích là `CustomerSummary`.
-- Cột kết quả `customer_id` được gán vào thuộc tính `id`.
-- Cột kết quả `customer_name` được gán vào thuộc tính `name`.
-- Các thuộc tính khác không được tự động bổ sung theo quy ước ở mapping này.
+- The name used to reference the configuration is `customerSummaryMap` in the current namespace.
+- The target object type is `CustomerSummary`.
+- The result column `customer_id` is assigned to the `id` property.
+- The result column `customer_name` is assigned to the `name` property.
+- Other properties are not automatically filled by convention in this mapping.
 
-Nó không chứa điều kiện truy vấn, không tự chạy `SELECT`, không sinh khóa và không tạo ràng buộc cho bảng. Một câu SQL chỉ sử dụng mapping này khi được cấu hình tham chiếu đến nó.
+It does not contain query conditions, does not execute `SELECT` by itself, does not generate keys, and does not create table constraints. A SQL statement only uses this mapping when configured to reference it.
 
 ```text
 Mapped statement
-    → thực hiện SQL
-    → nhận bộ kết quả JDBC
-    → tìm resultMap theo định danh
-    → ánh xạ các cột thành đối tượng đích
+    → executes SQL
+    → receives JDBC result set
+    → looks up resultMap by identifier
+    → maps columns to target object
 ```
 
-Trong thực tế MyBatis chuẩn bị cấu hình trước khi xử lý kết quả; sơ đồ trên biểu diễn vai trò dữ liệu, không yêu cầu ứng dụng tự thực hiện từng bước.
+In practice, MyBatis prepares the configuration before processing results; the diagram above represents data roles and does not require the application to perform each step manually.
 
-## 2. Phân biệt các loại tên trong mapper
+## 2. Distinguishing different kinds of names in a mapper
 
-Xét cấu trúc:
+Consider the structure:
 
 ```xml
 <mapper namespace="example.customers.CustomerMapper">
@@ -56,25 +56,25 @@ Xét cấu trúc:
 </mapper>
 ```
 
-Các tên có vai trò riêng:
+Each name has its own role:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `namespace="example.customers.CustomerMapper"` | Không gian định danh của mapper |
-| `resultMap id="customerSummaryMap"` | Tên của cấu hình ánh xạ kết quả |
-| `select id="findById"` | Tên mapped statement, thường trùng phương thức mapper |
-| `resultMap="customerSummaryMap"` trên select | Tham chiếu từ statement đến cấu hình kết quả |
-| `property="id"` | Thuộc tính của đối tượng Java |
-| `column="customer_id"` | Cột hoặc nhãn cột trong kết quả JDBC theo cấu hình đọc metadata |
-| `#{id}` | Giá trị tham số Java truyền vào điều kiện SQL |
+| `namespace="example.customers.CustomerMapper"` | Identifier namespace of the mapper |
+| `resultMap id="customerSummaryMap"` | Name of the result mapping configuration |
+| `select id="findById"` | Mapped statement name, usually matching a mapper method |
+| `resultMap="customerSummaryMap"` on select | Reference from the statement to the result configuration |
+| `property="id"` | Property of the Java object |
+| `column="customer_id"` | Column or column label in the JDBC result according to metadata reading configuration |
+| `#{id}` | Java parameter value passed into the SQL condition |
 
-Đặc biệt, thuộc tính `id` trên `<resultMap>` khác với phần tử `<id>` bên trong nó. Một cái đặt tên cấu hình; một cái đánh dấu một thuộc tính định danh trong mô hình ánh xạ.
+In particular, the `id` attribute on `<resultMap>` is different from the `<id>` element inside it. One names the configuration; the other marks an identifier property in the mapping model.
 
-## 3. Dữ liệu và lớp Java cho ví dụ
+## 3. Sample data and Java classes
 
-### 3.1. Bảng customer
+### 3.1. The customer table
 
-DDL sau dùng các kiểu SQL thông dụng, ví dụ có thể thực hành trên PostgreSQL:
+The following DDL uses standard SQL types; for example, it can be practiced on PostgreSQL:
 
 ```sql
 CREATE TABLE customer (
@@ -100,7 +100,7 @@ VALUES (
 );
 ```
 
-### 3.2. Lớp CustomerSummary
+### 3.2. The CustomerSummary class
 
 ```java
 package example.customers;
@@ -156,11 +156,11 @@ public class CustomerSummary {
 }
 ```
 
-Bean có constructor không tham số mặc định và setter rõ ràng. MyBatis có thể suy ra các kiểu đích như `Long`, `String`, `BigDecimal`, `Boolean` từ mô hình Java để dùng handler thích hợp.
+The bean has a default no-argument constructor and explicit setters. MyBatis can infer target types such as `Long`, `String`, `BigDecimal`, and `Boolean` from the Java model to use the appropriate handlers.
 
-Các tên `customer_name`, `contact_email` không trùng `name`, `email`. Vì vậy khai báo cặp cột–thuộc tính giúp hợp đồng không phụ thuộc vào việc suy đoán tên nghiệp vụ.
+The names `customer_name` and `contact_email` do not match `name` and `email`. Therefore, declaring column–property pairs keeps the contract independent of guessing domain names.
 
-### 3.3. Interface mapper
+### 3.3. Mapper interface
 
 ```java
 package example.customers;
@@ -179,11 +179,11 @@ public interface CustomerMapper {
 }
 ```
 
-Ba phương thức có điều kiện và số lượng kết quả khác nhau nhưng cùng dùng kiểu của một hàng là `CustomerSummary`.
+The three methods have different conditions and result counts, but all use `CustomerSummary` as the single-row type.
 
-## 4. Khai báo một lần và tham chiếu trong nhiều statement
+## 4. Declaring once and referencing across multiple statements
 
-XML mapper hoàn chỉnh:
+Complete mapper XML:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -238,96 +238,96 @@ XML mapper hoàn chỉnh:
 </mapper>
 ```
 
-Mỗi statement chỉ cần `resultMap="customerSummaryMap"`. Khi cần sửa tên thuộc tính `email` hoặc cách ánh xạ `creditLimit`, có một định nghĩa dùng chung để đối chiếu.
+Each statement only needs `resultMap="customerSummaryMap"`. When the `email` property name or `creditLimit` mapping needs to change, there is a single shared definition to check against.
 
-Việc dùng chung không làm các câu truy vấn trở thành cùng một câu SQL. `findById` vẫn có điều kiện theo ID; `findByEnabled` vẫn có điều kiện trạng thái; `findAll` vẫn đọc toàn bộ tập phù hợp với truy vấn của nó.
+Sharing does not turn the queries into the same SQL statement. `findById` still filters by ID; `findByEnabled` still filters by enabled status; `findAll` still reads the full set matching its query.
 
-### resultMap mô tả từng đối tượng, không mô tả List
+### resultMap describes each object, not the List
 
-`type="example.customers.CustomerSummary"` là kiểu của một đối tượng được ánh xạ. Interface quyết định mapper trả một đối tượng hay `List<CustomerSummary>`.
+`type="example.customers.CustomerSummary"` is the type of a single mapped object. The interface determines whether the mapper returns a single object or `List<CustomerSummary>`.
 
-Không đổi `type` thành `java.util.List` chỉ vì một statement được gọi qua phương thức trả danh sách. Cũng không cần tạo ba resultMap giống nhau chỉ vì ba phương thức có số lượng kết quả khác nhau.
+Do not change `type` to `java.util.List` just because a statement is called through a method returning a list. Nor is there any need to create three identical resultMaps simply because the three methods return different numbers of rows.
 
-## 5. Ý nghĩa của id, result và autoMapping
+## 5. Meaning of id, result, and autoMapping
 
-### 5.1. Phần tử id
+### 5.1. The id element
 
 ```xml
 <id property="id" column="customer_id"/>
 ```
 
-Đánh dấu thuộc tính định danh trong cấu hình kết quả. Thông tin định danh đặc biệt quan trọng khi mở rộng sang ánh xạ kết quả lồng nhau, nơi MyBatis cần phân biệt các đối tượng từ nhiều hàng SQL.
+Marks an identifier property in the result configuration. Identifier information is especially important when extending to nested result mappings, where MyBatis needs to distinguish objects across multiple SQL rows.
 
-Nó không:
+It does not:
 
-- Tạo `PRIMARY KEY` trong bảng.
-- Tạo ID mới khi insert.
-- Thay điều kiện `WHERE` bằng một truy vấn theo khóa.
-- Tự thêm `DISTINCT` vào câu SQL.
+- Create a `PRIMARY KEY` in the table.
+- Generate a new ID on insert.
+- Replace a `WHERE` clause with a lookup by key.
+- Automatically add `DISTINCT` to the SQL statement.
 
-### 5.2. Phần tử result
+### 5.2. The result element
 
 ```xml
 <result property="email" column="contact_email"/>
 ```
 
-Khai báo một cặp nguồn–đích cho giá trị thông thường. `property` là tên Java; `column` mô tả cột kết quả mà MyBatis đọc.
+Declares a source–target pair for a regular value. `property` is the Java name; `column` describes the result column that MyBatis reads.
 
-Trong cấu hình thông thường với `useColumnLabel=true`, alias của SQL là một phần của hợp đồng này. Nếu đổi truy vấn thành:
+Under the typical configuration with `useColumnLabel=true`, SQL aliases are part of this contract. If you change the query to:
 
 ```sql
 SELECT contact_email AS email_address
 FROM customer;
 ```
 
-mapping cần tương ứng với nhãn `email_address` nếu dùng kết quả đó.
+the mapping needs to match the `email_address` label if that result is used.
 
 ### 5.3. autoMapping=false
 
-Khai báo này tắt phần tự bổ sung mapping theo quy ước tại resultMap đó. Những thuộc tính cần điền phải được khai báo bằng cấu hình thích hợp.
+This declaration disables automatic mapping by convention on that resultMap. Properties that need to be populated must be declared with appropriate configuration.
 
-Nó không buộc SQL chỉ được trả đúng những cột đã liệt kê. Cột thừa có thể không được sử dụng. Nó cũng không tự chứng minh rằng mọi thuộc tính bắt buộc đã có dữ liệu.
+It does not force SQL to return only the listed columns. Extra columns may simply go unused. Nor does it prove on its own that every required property has received data.
 
-Một resultMap tường minh vẫn cần được đối chiếu với danh sách cột thực tế của mỗi truy vấn sử dụng nó.
+An explicit resultMap still needs to be checked against the actual column list of every query that uses it.
 
-## 6. Định danh đầy đủ gồm namespace và tên cục bộ
+## 6. Full identifier consists of namespace and local name
 
-Với mapper của ví dụ, tên đầy đủ là:
+For the example mapper, the full name is:
 
 ```text
 example.customers.CustomerMapper.customerSummaryMap
 ```
 
-Tên đầy đủ được tạo từ:
+The full name is formed from:
 
 ```text
-namespace + "." + id của resultMap
+namespace + "." + resultMap id
 ```
 
-Trong cùng namespace, tham chiếu ngắn là đủ:
+Within the same namespace, the short reference is sufficient:
 
 ```xml
 resultMap="customerSummaryMap"
 ```
 
-Cũng có thể viết tham chiếu đầy đủ:
+The full reference can also be written:
 
 ```xml
 resultMap="example.customers.CustomerMapper.customerSummaryMap"
 ```
 
-Quy tắc cần giữ:
+Rules to keep:
 
-- ID resultMap phải duy nhất trong namespace của nó.
-- Hai namespace khác nhau có thể có cùng một tên cục bộ.
-- Tham chiếu phải khớp đúng định danh đã khai báo.
-- Dùng tên cục bộ khi khai báo `id`; dùng tên đầy đủ khi tham chiếu sang namespace khác.
+- A resultMap ID must be unique within its namespace.
+- Two different namespaces can have the same local name.
+- References must match the declared identifier exactly.
+- Use the local name when declaring `id`; use the full name when referencing across namespaces.
 
-Tên file XML không phải namespace. Đổi tên file không tự đổi định danh mapping; đổi thuộc tính `namespace` thì ảnh hưởng đến những tham chiếu đầy đủ.
+The XML filename is not the namespace. Renaming the file does not automatically change the mapping identifier; changing the `namespace` attribute affects full references.
 
-## 7. Tham chiếu resultMap từ namespace khác
+## 7. Referencing a resultMap from another namespace
 
-Giả sử một mapper báo cáo cũng cần trả `CustomerSummary`.
+Suppose a report mapper also needs to return `CustomerSummary`.
 
 Interface:
 
@@ -342,7 +342,7 @@ public interface CustomerReportMapper {
 }
 ```
 
-XML của mapper báo cáo:
+Report mapper XML:
 
 ```xml
 <mapper namespace="example.reports.CustomerReportMapper">
@@ -361,25 +361,25 @@ XML của mapper báo cáo:
 </mapper>
 ```
 
-Ở đây cần tên đầy đủ vì `customerSummaryMap` được khai báo trong namespace khác.
+Here, the full name is required because `customerSummaryMap` is declared in another namespace.
 
-### Điều kiện để tái sử dụng được
+### Conditions for reuse to work
 
-Cả định nghĩa gốc và mapper tham chiếu cần được nạp vào cùng một cấu hình MyBatis. Đặt file XML trên đĩa không tự chứng minh nó đã được ứng dụng đăng ký hoặc tìm thấy.
+Both the original definition and the referencing mapper must be loaded into the same MyBatis configuration. Placing an XML file on disk does not automatically mean the application has registered or discovered it.
 
-Nếu ứng dụng có nhiều `SqlSessionFactory`, không mặc định rằng một mapping đã nạp vào factory này sẽ có mặt trong factory khác. Mỗi factory sử dụng cấu hình của nó.
+If the application has multiple `SqlSessionFactory` instances, do not assume a mapping loaded into one factory is present in another. Each factory uses its own configuration.
 
-Khi dùng Spring Boot, cần kiểm tra cơ chế đăng ký mapper và vị trí tài nguyên XML đang được cấu hình. Việc interface có mặt không tự chứng minh mọi tài nguyên chứa resultMap đã được nạp đúng nơi.
+When using Spring Boot, check the mapper registration mechanism and the configured XML resource locations. Having the interface present does not prove that every resource containing a resultMap has been loaded in the right place.
 
-### Tái sử dụng tạo một phụ thuộc có chủ đích
+### Reuse creates an intentional dependency
 
-Mapper báo cáo phụ thuộc vào cả định danh lẫn hợp đồng của `customerSummaryMap`. Nếu mapping gốc đổi kiểu `type`, đổi nhãn cột cần đọc hoặc đổi thuộc tính đích, mapper báo cáo cũng cần được xem xét.
+The report mapper depends on both the identifier and the contract of `customerSummaryMap`. If the original mapping changes `type`, changes the result column label it reads, or changes the target property, the report mapper must also be reviewed.
 
-Không dùng chung chỉ vì hai mapping hôm nay có vài trường giống nhau. Nên dùng chung khi chúng cùng đại diện một cấu trúc kết quả với ý nghĩa tương thích.
+Do not share a mapping just because two mappings happen to share a few fields today. Share when they represent the same result structure with compatible semantics.
 
-## 8. Tái sử dụng mapping khác với tái sử dụng danh sách cột
+## 8. Reusing a mapping vs. reusing a column list
 
-Trong ví dụ đầy đủ, danh sách cột được lặp ở ba truy vấn. Có thể tách phần SQL này bằng `<sql>` và `<include>`:
+In the full example, the column list is repeated across three queries. This SQL part can be extracted using `<sql>` and `<include>`:
 
 ```xml
 <sql id="customerSummaryColumns">
@@ -397,50 +397,50 @@ Trong ví dụ đầy đủ, danh sách cột được lặp ở ba truy vấn. 
 </select>
 ```
 
-Đây là phương án thay nội dung `findAll` trong ví dụ, không thêm một statement trùng ID.
+This replaces the body of `findAll` in the example rather than adding a statement with a duplicate ID.
 
-Hai dạng tái sử dụng độc lập:
+The two forms of reuse are independent:
 
-| Cơ chế | Nội dung dùng chung |
+| Mechanism | Shared content |
 |---|---|
-| `resultMap="customerSummaryMap"` | Quy tắc ánh xạ cột kết quả sang Java |
-| `<include refid="customerSummaryColumns"/>` | Đoạn văn bản SQL được chèn vào statement |
+| `resultMap="customerSummaryMap"` | Rules for mapping result columns to Java |
+| `<include refid="customerSummaryColumns"/>` | SQL text fragment inserted into the statement |
 
-Một resultMap không tự chọn cột cho SQL. Một fragment SQL không tự quyết định đối tượng Java nhận kết quả.
+A resultMap does not select columns for SQL on its own. A SQL fragment does not determine the Java object receiving the result.
 
-Nếu fragment dùng một alias bảng như `c.customer_id`, những statement tái sử dụng phải cung cấp alias phù hợp. Nếu resultMap kỳ vọng nhãn `customer_id`, fragment hoặc câu SQL cũng cần giữ hợp đồng nhãn đó.
+If a fragment uses a table alias such as `c.customer_id`, statements reusing it must provide that matching alias. If the resultMap expects the `customer_id` label, the fragment or SQL statement must preserve that label contract as well.
 
-## 9. Mỗi statement dùng chung phải cung cấp hợp đồng tương thích
+## 9. Every sharing statement must provide a compatible contract
 
-### 9.1. Cùng kiểu đối tượng
+### 9.1. Same object type
 
-`customerSummaryMap` có `type="CustomerSummary"`. Nó không tự trở thành một kiểu Java khác chỉ vì một interface khai báo phương thức trả kiểu khác.
+`customerSummaryMap` has `type="CustomerSummary"`. It does not turn into a different Java type just because an interface declares a method returning another type.
 
-Nếu hai API cần cấu trúc khác nhau, hãy khai báo mapping và DTO phù hợp. Việc cố dùng một mapping rồi dựa vào ép kiểu hoặc các trường tình cờ giống nhau làm hợp đồng khó kiểm soát.
+If two APIs need different structures, declare the appropriate mappings and DTOs. Trying to reuse one mapping and relying on casts or coincidental field names makes the contract hard to control.
 
-### 9.2. Cùng nhãn cột có ý nghĩa
+### 9.2. Same meaningful column labels
 
-Hai truy vấn có thể đọc từ bảng khác nhau hoặc từ view, nhưng vẫn tái sử dụng mapping nếu chúng trả các nhãn và kiểu dữ liệu tương thích.
+Two queries may read from different tables or views and still reuse a mapping if they return compatible labels and data types.
 
-Ngược lại, một truy vấn vẫn đọc bảng `customer` nhưng đổi `contact_email AS mail` thì không còn giữ nguyên nhãn mà mapping hiện tại kỳ vọng.
+Conversely, a query that still reads the `customer` table but changes `contact_email AS mail` no longer preserves the label expected by the current mapping.
 
-### 9.3. Không đánh đồng không chọn cột với cột NULL
+### 9.3. Do not equate an unselected column with a NULL column
 
-Nếu một truy vấn chỉ chọn `customer_id`, `customer_name` nhưng dùng mapping năm thuộc tính, các thuộc tính còn lại có thể không được điền. Việc đó không chứng minh những cột tương ứng trong cơ sở dữ liệu là NULL.
+If a query selects only `customer_id` and `customer_name` while using a five-property mapping, the remaining properties may remain unpopulated. That does not mean the corresponding columns in the database are NULL.
 
-Nếu đây là một truy vấn tóm tắt có chủ đích, một DTO hoặc resultMap phù hợp với dữ liệu được chọn sẽ diễn đạt rõ hơn việc dùng một đối tượng đầy đủ nhưng thiếu phần dữ liệu.
+If this is an intentional summary query, a DTO or resultMap tailored to the selected data expresses the contract more clearly than using a full object with missing fields.
 
-### 9.4. Tương thích kiểu dữ liệu
+### 9.4. Data type compatibility
 
-Một cột `credit_limit` đọc từ `DECIMAL` khác một biểu thức trả chuỗi đã định dạng như `'5.000.000 đ'`. Giữ cùng alias không làm hai kiểu trở nên tương đương.
+A `credit_limit` column read from `DECIMAL` is different from an expression returning a formatted string such as `'5.000.000 đ'`. Keeping the same alias does not make the two types equivalent.
 
-Các trường hợp đặc biệt có thể cần `javaType`, `jdbcType` hoặc `typeHandler` tương ứng, nhưng không nên thay đổi hợp đồng dùng chung mà bỏ qua những statement đang tham chiếu.
+Special cases may need the corresponding `javaType`, `jdbcType`, or `typeHandler`, but a shared contract should not be changed without considering all statements referencing it.
 
-## 10. Mở rộng một định nghĩa bằng extends
+## 10. Extending a definition with extends
 
-Ngoài việc nhiều statement dùng cùng một resultMap, có thể cho một resultMap kế thừa các mapping từ một định nghĩa khác.
+In addition to having multiple statements use the same resultMap, one resultMap can inherit mappings from another definition.
 
-Ví dụ bổ sung các định nghĩa có tên riêng:
+Example adding definitions with separate names:
 
 ```xml
 <resultMap id="customerBaseMap"
@@ -460,17 +460,17 @@ Ví dụ bổ sung các định nghĩa có tên riêng:
 </resultMap>
 ```
 
-`customerExpandedMap` kế thừa các mapping ID và tên, rồi bổ sung các mapping còn lại.
+`customerExpandedMap` inherits the ID and name mappings, then adds the remaining mappings.
 
-`extends` ở đây là quan hệ giữa các **cấu hình ánh xạ**. Nó không tự tạo quan hệ kế thừa giữa các lớp Java, không sao chép câu SQL và không sinh phương thức mapper.
+Here `extends` is a relationship between **mapping configurations**. It does not create Java class inheritance, does not copy SQL statements, and does not generate mapper methods.
 
-Dùng `extends` khi có một tập mapping nền có ý nghĩa dùng chung. Với một cấu trúc duy nhất được nhiều statement sử dụng, tham chiếu trực tiếp một resultMap thường đã đủ; không cần tạo một chuỗi kế thừa chỉ để giảm vài dòng XML.
+Use `extends` when there is a meaningful shared base set of mappings. For a single structure used by multiple statements, referencing one resultMap directly is usually enough; there is no need to create an inheritance chain just to save a few lines of XML.
 
-Cũng như tham chiếu từ statement, tham chiếu `extends` sang namespace khác cần định danh đầy đủ và định nghĩa gốc phải nằm trong cấu hình đang dùng.
+Just like statement references, an `extends` reference to another namespace requires the full identifier and the base definition must be in the active configuration.
 
-## 11. Gọi mapper và kiểm tra giá trị thực tế
+## 11. Calling the mapper and verifying actual values
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã cấu hình và đăng ký mapper XML:
+The following code assumes `SqlSessionFactory sqlSessionFactory` is configured and the mapper XML is registered:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -483,7 +483,7 @@ try (org.apache.ibatis.session.SqlSession session =
     java.util.List<CustomerSummary> allCustomers = mapper.findAll();
 
     if (customer == null) {
-        throw new IllegalStateException("Không tìm thấy khách hàng mẫu");
+        throw new IllegalStateException("Sample customer not found");
     }
 
     System.out.println(customer.getName());
@@ -493,41 +493,41 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Ba phương thức dùng cùng một cấu hình để đọc từng hàng. Điều cần đối chiếu là các trường như `name`, `email`, `creditLimit`, không chỉ việc mapper trả một đối tượng khác NULL.
+The three methods use the same configuration to read each row. What needs to be verified are fields such as `name`, `email`, and `creditLimit`, not just that the mapper returned a non-null object.
 
-Với phương thức trả một bean:
+For a method returning a single bean:
 
-- Không có hàng thì trả `null` trong trường hợp truy vấn thông thường này.
-- Một hàng thì ánh xạ một đối tượng.
-- Nhiều hơn một hàng là lỗi về số lượng kết quả, không tự chọn hàng đầu.
+- Zero rows return `null` in this standard query case.
+- One row maps to one object.
+- More than one row is a result-count error; MyBatis does not silently pick the first row.
 
-Với phương thức trả danh sách, mỗi hàng được ánh xạ theo cùng resultMap thành một phần tử. Việc tái sử dụng định danh không thay đổi các quy tắc số lượng này.
+For a method returning a list, each row is mapped using the same resultMap into an element. Reusing an identifier does not change these cardinality rules.
 
-## 12. Chẩn đoán lỗi định danh và lỗi dữ liệu
+## 12. Diagnosing identifier and data errors
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Không tìm thấy resultMap được tham chiếu | Tên cục bộ, namespace, tên đầy đủ và việc nạp XML |
-| Trùng định nghĩa khi khởi tạo | Có hai resultMap cùng ID trong cùng namespace hoặc cùng tài nguyên bị đăng ký không phù hợp không |
-| Tham chiếu chéo namespace không hoạt động | Định nghĩa gốc có ở cùng cấu hình/factory và tên tham chiếu có đầy đủ không |
-| Đối tượng có nhiều trường NULL | SQL có trả đủ cột với nhãn đúng không; `autoMapping` đang được cấu hình thế nào |
-| Cùng mapping nhưng một truy vấn sai dữ liệu | Truy vấn đó có đổi alias, kiểu biểu thức hoặc ý nghĩa cột không |
-| Kiểu trả về không tương thích | `type` của resultMap và kiểu đối tượng mà interface nhận có thống nhất không |
-| Sau khi đổi tên namespace, mapper báo cáo lỗi | Các tham chiếu đầy đủ có được cập nhật cùng thay đổi không |
+| Referenced resultMap not found | Local name, namespace, full name, and XML loading |
+| Duplicate definition on startup | Are there two resultMaps with the same ID in the same namespace, or is the same resource registered improperly |
+| Cross-namespace reference does not work | Is the base definition in the same configuration/factory and is the reference name fully qualified |
+| Object has many NULL fields | Does SQL return all required columns with matching labels; how is `autoMapping` configured |
+| Same mapping, but one query produces wrong data | Did that query change an alias, expression type, or column meaning |
+| Incompatible return type | Are the resultMap `type` and the object type expected by the interface aligned |
+| Mapper fails after renaming namespace | Were all full references updated alongside the change |
 
-Lỗi không tìm thấy định danh là vấn đề cấu hình. Thuộc tính `email` bị thiếu dù statement chạy là vấn đề hợp đồng kết quả. Cần phân biệt hai nhóm để tránh sửa namespace trong khi nguyên nhân thật là alias hoặc danh sách cột.
+An identifier-not-found error is a configuration issue. A missing `email` property while the statement executes is a result-contract issue. Distinguish the two groups to avoid editing namespaces when the real cause is an alias or column list.
 
-Tắt tự động ánh xạ không tự tạo cơ chế báo lỗi cho mọi cột thiếu. Một mapping có thể được nạp hợp lệ nhưng truy vấn vẫn không cung cấp đủ dữ liệu mà ứng dụng cần.
+Disabling automatic mapping does not create an error check for every missing column. A mapping can load validly while a query still fails to supply all the data the application needs.
 
-## 13. Thực hành tái sử dụng có kiểm soát
+## 13. Controlled reuse practice
 
-Với schema và mapper của bài:
+Using the schema and mapper in this lesson:
 
-1. Đọc khách hàng `101` bằng `findById`, rồi tìm cùng khách hàng trong `findAll`; đối chiếu năm thuộc tính.
-2. Gọi `findByEnabled(true)` và xác định phần nào thuộc SQL, phần nào thuộc resultMap dùng chung.
-3. Đọc khách hàng `102` để phân biệt email NULL với một mapping không nhận được cột email.
-4. Tách danh sách cột thành `<sql>` và giữ nguyên tham chiếu resultMap; giải thích hai cơ chế dùng chung khác nhau thế nào.
-5. Tạo mapper báo cáo tham chiếu định danh đầy đủ và bảo đảm cả hai XML được nạp vào cùng cấu hình thực hành.
-6. Trong một lượt thay đổi riêng, đổi alias `contact_email` thành `mail` ở một truy vấn; chỉ ra hợp đồng nào bị lệch trước khi sửa cấu hình cho nhất quán.
+1. Read customer `101` via `findById`, then find the same customer in `findAll`; compare all five properties.
+2. Call `findByEnabled(true)` and identify which parts belong to SQL and which belong to the shared resultMap.
+3. Read customer `102` to distinguish a NULL email from a mapping that fails to receive the email column.
+4. Extract the column list into `<sql>` while keeping the resultMap reference; explain how the two reuse mechanisms differ.
+5. Create the report mapper referencing the full identifier and ensure both XML files are loaded into the same practice configuration.
+6. In a separate change, alias `contact_email` to `mail` in one query; point out which contract is broken before fixing the configuration consistently.
 
-Một resultMap có thể tái sử dụng tốt khi định danh ổn định, kiểu đích rõ ràng và mọi statement tham chiếu cung cấp dữ liệu tương thích. Khi thay đổi SQL hoặc mô hình Java, cần nhìn lại toàn bộ những nơi sử dụng định nghĩa đó để giữ kết quả nhất quán.
+A resultMap reuses well when its identifier is stable, its target type is clear, and all referencing statements supply compatible data. When changing SQL or the Java model, review all places using that definition to keep results consistent.

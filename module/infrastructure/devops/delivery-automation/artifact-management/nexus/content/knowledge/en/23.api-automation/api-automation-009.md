@@ -1,74 +1,74 @@
-# Phân biệt REST API được hỗ trợ với Groovy scripting bị giới hạn
+# Distinguishing Supported REST APIs from Restricted Groovy Scripting
 
-> **Chương:** API và tự động hóa
-> **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
-> **Phạm vi:** Chọn đúng cơ chế tự động hóa cho Sonatype Nexus Repository: REST API công khai được tài liệu hóa, OpenAPI/Swagger theo instance, endpoint beta được hỗ trợ, và Groovy scripting legacy có giới hạn bảo mật/vòng đời.
+> **Chapter:** API and Automation  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS  
+> **Scope:** Choosing the right automation mechanism for Sonatype Nexus Repository: documented public REST APIs, per-instance OpenAPI/Swagger, supported beta endpoints, and legacy Groovy scripting with security/lifecycle restrictions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt REST API của Nexus với Script API dùng để quản lý/chạy Groovy script.
-2. Tìm OpenAPI contract của đúng Nexus instance/version.
-3. Xác định endpoint, HTTP method, request/response, quyền cần có và pagination.
-4. Viết automation idempotent, có kiểm tra lỗi, retry và audit.
-5. Nhận diện API thay đổi theo version, endpoint beta và các giới hạn tương thích.
-6. Giải thích vì sao Groovy scripting bị giới hạn và rủi ro của việc gọi internal APIs.
-7. Lập kế hoạch thay thế script cũ bằng REST API hoặc chức năng UI/task được hỗ trợ.
-8. Kiểm thử, giám sát và vận hành automation an toàn.
+After this lesson, you will be able to:
+1. Distinguish the Nexus REST API from the Script API used to manage/run Groovy scripts.
+2. Locate the OpenAPI contract for your exact Nexus instance/version.
+3. Identify endpoints, HTTP methods, request/response schemas, required permissions, and pagination.
+4. Write idempotent automation with error checking, retries, and auditing.
+5. Recognize version-dependent API changes, beta endpoints, and compatibility constraints.
+6. Explain why Groovy scripting is restricted and the risks of calling internal APIs.
+7. Plan migrations replacing legacy scripts with supported REST APIs or UI/task features.
+8. Test, monitor, and operate automation safely.
 
-**Thông điệp chính:** Ưu tiên public REST APIs được tài liệu hóa trên đúng instance. Groovy scripting là cơ chế legacy có khả năng thực thi mã trong tiến trình Nexus, bị tắt mặc định vì lý do bảo mật và đang đi đến cuối vòng đời. Các REST endpoints quản lý script không biến chính script engine thành API được khuyến nghị.
+**Key takeaway:** Prioritize documented public REST APIs on your exact instance. Groovy scripting is a legacy mechanism capable of executing code inside the Nexus process, is disabled by default for security reasons, and is reaching end of life. The REST endpoints that manage scripts do not make the script engine itself a recommended automation API.
 
-## 2. Phân biệt ba khái niệm API
+## 2. Distinguishing Three API Concepts
 
-Nexus có nhiều bề mặt HTTP dễ bị gọi chung là “API”, nhưng cần tách rõ:
+Nexus exposes several HTTP surfaces often loosely called "API," which must be kept distinct:
 
-| Khái niệm | Mục đích | Cách dùng | Mức ưu tiên |
+| Concept | Purpose | How It Works | Priority Level |
 | --- | --- | --- | --- |
-| **Public Nexus REST API** | Thao tác repository, components, assets, users, roles, status và các chức năng được công bố | Gọi HTTP method/path theo OpenAPI của instance | Ưu tiên cho automation mới |
-| **Beta REST endpoints** | Endpoint được gắn nhãn beta trong API docs | Dùng theo contract và compatibility notes của endpoint | Sonatype hiện ghi các beta endpoints của Nexus API là fully supported; vẫn phải kiểm tra thay đổi/version |
-| **Groovy Script API** | Upload/quản lý/chạy script trong application server Nexus | Lưu Groovy source rồi execute trong Nexus | Legacy, disabled by default, cần migration |
+| **Public Nexus REST API** | Manage repositories, components, assets, users, roles, status, and published features | Call HTTP method/path per instance OpenAPI | Preferred for new automation |
+| **Beta REST endpoints** | Endpoints labeled `beta` in API docs | Use per endpoint contract and compatibility notes | Sonatype currently states Nexus API beta endpoints are fully supported; still verify version/changes |
+| **Groovy Script API** | Upload/manage/run scripts inside the Nexus application server | Store Groovy source and execute inside Nexus | Legacy, disabled by default, requires migration |
 
-Script API có thể có các REST endpoints như list/create/read/update/delete/run script. Các endpoints này chỉ điều khiển script engine. Chúng không đồng nghĩa với các REST APIs domain-level đã được tài liệu hóa như repository, component hoặc role APIs.
+The Script API exposes REST endpoints to list/create/read/update/delete/run scripts. Those endpoints only control the script engine. They are not equivalent to documented domain-level REST APIs such as repositories, components, or roles APIs.
 
-### 2.1. REST API là contract HTTP
+### 2.1. The REST API Is an HTTP Contract
 
-Một REST operation thường gồm:
+A REST operation typically defines:
 
-- Method: GET, POST, PUT, PATCH hoặc DELETE;
-- Path: endpoint được công bố;
-- Authentication: credential/realm được cấu hình;
-- Authorization: privilege/permission cần thiết;
-- Request schema: query parameters, headers hoặc body;
-- Response schema: status code, JSON và pagination;
-- Version behavior: endpoint có mặt từ release nào, có tương thích ngược hay không.
+- Method: `GET`, `POST`, `PUT`, `PATCH`, or `DELETE`;
+- Path: published endpoint;
+- Authentication: configured credentials/realms;
+- Authorization: required privileges/permissions;
+- Request schema: query parameters, headers, or body;
+- Response schema: status codes, JSON, and pagination;
+- Version behavior: release introduced and backward compatibility.
 
-Automation dựa trên contract có thể chạy từ CI runner hoặc hệ thống ngoài mà không nhúng code tùy ý vào process Nexus.
+Contract-based automation runs from CI runners or external systems without injecting arbitrary code into the Nexus process.
 
-### 2.2. Groovy scripting là execution trong ứng dụng
+### 2.2. Groovy Scripting Is In-Application Execution
 
-Groovy script chạy phía server trong runtime Nexus và có thể sử dụng các object/service nội bộ. Điều đó làm nó mạnh nhưng cũng tạo rủi ro:
+Groovy scripts run server-side inside the Nexus runtime and can access internal objects/services. This makes them powerful, yet introduces risks:
 
-- Script có thể truy cập hoặc thay đổi nhiều thành phần bên trong process;
-- API nội bộ không công bố có thể thay đổi giữa các release;
-- Lỗi logic có thể làm hỏng dữ liệu, performance hoặc availability;
-- Script source và execution permission trở thành bề mặt tấn công quan trọng;
-- Khó kiểm thử, review và version hóa như một client API độc lập.
+- Scripts can access or mutate broad internals across the process;
+- Undocumented internal APIs may change across releases;
+- Logic bugs can corrupt data, degrade performance, or hurt availability;
+- Script source and execution permissions become a critical attack surface;
+- Harder to test, review, and version than an independent client API.
 
-Sonatype khuyến nghị sử dụng UI và REST APIs cho các tác vụ được hỗ trợ, đồng thời nêu việc scripting sử dụng internal objects chưa được công bố có thể bị thay đổi và làm script hỏng.
+Sonatype recommends using the UI and REST APIs for supported tasks, warning that scripts relying on unpublished internal objects can break when internals change.
 
-## 3. Tìm API contract chính xác trên instance
+## 3. Finding the Exact API Contract on Your Instance
 
-### 3.1. OpenAPI JSON theo từng Nexus instance
+### 3.1. Per-Instance OpenAPI JSON
 
-Nexus cung cấp OpenAPI specification trực tiếp tại:
+Nexus serves its OpenAPI specification directly at:
 
 ```text
 https://<nexus-host>/service/rest/swagger.json
 ```
 
-Endpoint này không yêu cầu privilege để tải tài liệu theo phần Automation của Sonatype. Dùng URL từ đúng instance vì API có thể khác theo version, edition, plugins và deployed capabilities.
+Downloading this specification requires no privileges per Sonatype's Automation documentation. Always use the URL from your exact instance because APIs vary by version, edition, plugins, and deployed capabilities.
 
-Ví dụ:
+Example:
 
 ```bash
 curl --fail --silent --show-error \
@@ -76,116 +76,116 @@ curl --fail --silent --show-error \
   -o nexus-openapi.json
 ```
 
-Không tải spec từ một instance khác rồi giả định endpoint tồn tại trên production. Lưu bản spec cùng ngày/version đã lấy vào nơi quản lý kỹ thuật nội bộ nếu policy cho phép; không xem file cũ là contract cập nhật mãi mãi.
+Do not download a spec from one instance and assume the endpoints exist in production. Archive the spec with retrieval date/version in internal engineering records if policy allows; do not treat an old file as permanently current.
 
-### 3.2. Swagger UI trong Nexus
+### 3.2. Swagger UI in Nexus
 
-Trong Classic UI, API view thường ở **Settings → System → API**; với Nexus One UI vị trí điều hướng có thể khác. Trang API cho phép:
+In Classic UI, the API view is typically at **Settings → System → API**; in Nexus One UI, navigation placement may differ. The API page lets you:
 
-- Xem endpoint và ví dụ request;
-- Đọc schema, query/path parameters và response;
-- Tìm hiểu permission cần thiết;
-- Thử request trực tiếp nếu identity có quyền;
-- Xác nhận endpoint/operation được expose trong instance.
+- Browse endpoints and sample requests;
+- Read schemas, query/path parameters, and responses;
+- Identify required permissions;
+- Test requests directly if your identity holds permissions;
+- Confirm which endpoints/operations are exposed on the instance.
 
-Sonatype ghi nhận privilege `nx-settings-read` được yêu cầu để truy cập API view trong UI. Quyền này mở nhiều view trong giao diện và hiện không có setting chỉ cho xem riêng API view; không cấp quyền này nếu user không cần và policy không cho phép.
+Sonatype notes the `nx-settings-read` privilege is required to access the API view in the UI. This privilege opens multiple UI views and currently has no setting to expose only the API view; do not grant it to users who do not need it or where policy forbids it.
 
-### 3.3. Đọc spec trước khi code
+### 3.3. Read the Spec Before Coding
 
-Với mỗi operation, ghi:
+For each operation, record:
 
-1. Operation ID và summary;
+1. Operation ID and summary;
 2. Method/path;
-3. API version hoặc beta marker;
+3. API version or beta marker;
 4. Required permissions;
 5. Query/path parameters;
-6. Request body schema và content type;
-7. Response schema/status;
+6. Request body schema and content type;
+7. Response schema/statuses;
 8. Pagination/continuation token;
-9. Idempotency và side effects;
+9. Idempotency and side effects;
 10. Version/deprecation notes.
 
-Đừng dựa trên tên endpoint hoặc ví dụ blog để đoán request body. API contract của instance là nguồn đối chiếu trước khi viết automation.
+Never guess request bodies from endpoint names or blog examples. The instance's API contract is the reference before writing automation.
 
-## 4. Public API, beta API và experimental API
+## 4. Public APIs, Beta APIs, and Experimental APIs
 
-### 4.1. Public REST endpoints
+### 4.1. Public REST Endpoints
 
-Đây là lựa chọn mặc định khi endpoint được document và đáp ứng use case. Ví dụ các nhóm API thường thấy trong Nexus:
+This is the default choice when documented endpoints satisfy the use case. Common API groups in Nexus include:
 
-| Nhóm | Ví dụ mục đích |
+| Group | Example Purpose |
 | --- | --- |
 | Status | Health/readiness/writability checks |
-| Repositories | Liệt kê, đọc hoặc quản lý repository theo quyền |
-| Components/assets | Tìm, liệt kê, tải hoặc xóa theo policy |
-| Search | Tìm component/version/asset |
-| Security | User, role và privilege management |
-| Tasks | Quản lý task được sản phẩm hỗ trợ |
-| Webhooks | Nhận sự kiện nếu feature được cấu hình |
+| Repositories | List, read, or manage repositories per permissions |
+| Components/assets | Search, list, download, or delete per policy |
+| Search | Find components/versions/assets |
+| Security | User, role, and privilege management |
+| Tasks | Manage product-supported tasks |
+| Webhooks | Receive events when feature is configured |
 
-Không phải mọi operation đều dành cho mọi edition hoặc mọi user. Authorization được kiểm tra ở operation cụ thể.
+Not every operation is available to every edition or every user. Authorization is checked per operation.
 
-### 4.2. Beta endpoints
+### 4.2. Beta Endpoints
 
-Trang Automation của Sonatype hiện nêu các API nằm dưới beta endpoints của Nexus Repository là **fully supported** và an toàn để dùng trong production. Tuy vậy, cần:
+Sonatype's Automation page currently states that APIs under Nexus Repository's beta endpoints are **fully supported** and safe for production use. Even so, you should:
 
-- Đọc mô tả/compatibility note của endpoint;
-- Kiểm tra availability trên bản Nexus thực tế;
-- Pin client behavior theo API contract;
-- Theo dõi release notes khi nâng cấp;
-- Giữ regression tests cho request/response quan trọng.
+- Read the endpoint's description/compatibility notes;
+- Verify availability on the actual Nexus build;
+- Pin client behavior to the API contract;
+- Monitor release notes during upgrades;
+- Maintain regression tests for critical requests/responses.
 
-“Fully supported” không có nghĩa endpoint sẽ không thay đổi hoặc có mặt ở mọi phiên bản cũ.
+"Fully supported" does not mean an endpoint will never evolve or exists on all older releases.
 
-### 4.3. Đừng nhầm với Experimental APIs của IQ Server
+### 4.3. Do Not Confuse with IQ Server's Experimental APIs
 
-Sonatype có nhiều sản phẩm và API references. Tài liệu REST APIs của **IQ Server** phân biệt Public và Experimental APIs; hướng dẫn đó áp dụng cho IQ Server. Không chuyển nhãn Public/Experimental của IQ API sang Nexus Repository API nếu trang docs của Nexus không nói như vậy.
+Sonatype offers multiple products and API references. **IQ Server** REST API documentation distinguishes Public and Experimental APIs; that classification applies to IQ Server. Never apply IQ API Public/Experimental labels to the Nexus Repository API unless Nexus documentation explicitly says so.
 
-Luôn chọn đúng API reference: Nexus Repository, IQ Server/Lifecycle hoặc sản phẩm khác.
+Always select the right API reference: Nexus Repository, IQ Server/Lifecycle, or another product.
 
-## 5. Thiết kế REST automation an toàn
+## 5. Designing Safe REST Automation
 
-### 5.1. Bắt đầu bằng tác vụ native
+### 5.1. Start with Native Features
 
-Trước khi gọi API, kiểm tra Nexus UI/task có chức năng native đáp ứng use case không. Sonatype khuyến nghị không dùng REST API khi chức năng có sẵn làm việc tốt hơn. Ví dụ cleanup policies thường phù hợp hơn việc tự tìm component rồi gọi delete API hàng loạt.
+Before calling an API, check whether the Nexus UI/tasks already offer a native capability for the use case. Sonatype recommends against using the REST API when built-in features do the job better. For example, cleanup policies are generally preferable to scripting component scans and bulk delete API calls.
 
-Ưu tiên theo thứ tự:
+Order of preference:
 
-1. Native repository feature/policy/task trong UI;
-2. Public REST API được tài liệu hóa;
-3. Integration/CLI chính thức hoặc webhook;
-4. Beta endpoint được support, sau khi review contract;
-5. Feature request nếu chức năng chưa có API/UI được hỗ trợ.
+1. Native repository feature/policy/task in the UI;
+2. Documented public REST API;
+3. Official integration/CLI or webhook;
+4. Supported beta endpoint after reviewing the contract;
+5. Feature request if no supported API/UI exists yet.
 
-Tránh Groovy chỉ để thay thế một thao tác native đã có.
+Avoid Groovy merely to duplicate an existing native operation.
 
-### 5.2. Authentication và permission
+### 5.2. Authentication and Permissions
 
-Automation nên dùng service identity riêng, không dùng admin account chung. Cấp đúng privilege cần thiết cho operation.
+Automation should use a dedicated service identity rather than a shared admin account. Grant only the privileges needed for the operation.
 
-| Automation | Quyền gợi ý |
+| Automation | Recommended Permissions |
 | --- | --- |
-| Health monitor | Status/read phù hợp |
+| Health monitor | Appropriate status/read |
 | Inventory/report | Read/search/browse |
-| Repository provisioning | Repository management được phê duyệt |
-| User/role provisioning | Security administration scope giới hạn |
-| Component cleanup | Cleanup policy/task hoặc delete privilege được kiểm soát |
-| Webhook receiver | Không cần Nexus admin; bảo vệ endpoint nhận sự kiện riêng |
+| Repository provisioning | Approved repository management |
+| User/role provisioning | Narrowly scoped security administration |
+| Component cleanup | Native cleanup policy/task or controlled delete privilege |
+| Webhook receiver | No Nexus admin needed; secure the receiving endpoint separately |
 
-Không suy từ HTTP method rằng operation an toàn. GET cũng có thể trả metadata nhạy cảm; POST/PUT/DELETE thường có side effects cần approval và audit.
+Never infer safety from HTTP methods alone. `GET` can still return sensitive metadata; `POST`/`PUT`/`DELETE` typically have side effects requiring approval and auditing.
 
 ### 5.3. Idempotency
 
-Automation cần an toàn khi retry hoặc chạy lại:
+Automation must be safe to retry or re-run:
 
-- Kiểm tra object đã tồn tại trước khi create;
-- Nếu tồn tại, so cấu hình thực tế với desired state;
-- Chỉ update field có chủ ý;
-- Không xóa/recreate repository chỉ để ép state khớp;
-- Dùng tên/ID ổn định;
-- Ghi before/after diff và kết quả.
+- Check whether the object already exists before creating;
+- If it exists, compare actual config against desired state;
+- Update only intentional fields;
+- Never delete/recreate a repository merely to force state convergence;
+- Use stable names/IDs;
+- Log before/after diffs and results.
 
-Ví dụ logic provisioning:
+Provisioning logic example:
 
 ```text
 desired = load_repository_definition()
@@ -202,44 +202,44 @@ else:
 GET again and verify the resulting configuration
 ```
 
-Đây là pseudocode, không phải API schema. Đọc OpenAPI của instance để chọn exact path, body và method.
+This is pseudocode, not an API schema. Read your instance's OpenAPI spec for exact paths, bodies, and methods.
 
-### 5.4. Retry và error handling
+### 5.4. Retries and Error Handling
 
-Phân nhóm lỗi:
+Error classification:
 
-| HTTP/response | Hướng xử lý |
+| HTTP/Response | Handling Approach |
 | --- | --- |
-| 400 | Request schema/parameter sai; sửa request, không retry mù |
-| 401 | Credential/authentication; kiểm tra secret, realm, expiry |
-| 403 | Identity thiếu privilege; review permission, không cấp admin ngay |
-| 404 | Path/ID/resource hoặc endpoint không có trên version; đối chiếu spec |
-| 409 | Conflict/state hiện tại; đọc lại resource trước retry |
-| 429 | Rate limit nếu được áp dụng; backoff và giảm concurrency |
-| 5xx | Server/proxy lỗi; retry có giới hạn và kiểm tra side effects trước retry write |
+| `400` | Invalid request schema/parameters; fix request, do not blindly retry |
+| `401` | Credentials/authentication; check secret, realm, expiry |
+| `403` | Identity lacks privilege; review permissions, do not immediately grant admin |
+| `404` | Path/ID/resource or endpoint absent on version; cross-check spec |
+| `409` | Conflict with current state; re-read resource before retrying |
+| `429` | Rate limit if enforced; back off and reduce concurrency |
+| `5xx` | Server/proxy error; bounded retry and inspect side effects before retrying writes |
 
-Với request ghi, timeout không có nghĩa server chưa thực hiện. Sau timeout, GET lại resource để xác định side effect trước khi gửi lại POST/DELETE.
+For write requests, a timeout does not mean the server failed to execute. After a timeout, re-`GET` the resource to check for side effects before resending `POST`/`DELETE`.
 
 ### 5.5. Pagination
 
-List endpoints có thể dùng continuation token hoặc cursor. Client cần:
+List endpoints may use continuation tokens or cursors. Clients should:
 
-1. Gửi page size trong giới hạn API cho phép;
-2. Đọc token tiếp theo từ response;
-3. Dừng khi token vắng mặt;
-4. Không tự tính offset nếu API dùng opaque cursor;
-5. Chịu được item trùng/biến động khi repository thay đổi trong lúc paging;
-6. Tránh tải toàn bộ inventory vào memory nếu repository lớn.
+1. Send page sizes within API-allowed limits;
+2. Read the next token from the response;
+3. Stop when the token is absent;
+4. Never calculate offsets manually when the API uses opaque cursors;
+5. Tolerate duplicate/shifting items if repositories mutate during paging;
+6. Avoid loading entire inventories into memory on large repositories.
 
-Không đoán tên field pagination. Xem response schema của operation.
+Never guess pagination field names. Inspect the operation's response schema.
 
-## 6. Ví dụ REST API thực tế
+## 6. Practical REST API Examples
 
-Các ví dụ dưới đây minh họa kỹ thuật HTTP phổ biến. Kiểm tra đúng method/path, authentication và schema trên instance trước khi chạy.
+The examples below illustrate common HTTP patterns. Verify exact methods/paths, authentication, and schemas on your instance before running.
 
-### 6.1. Health check
+### 6.1. Health Check
 
-Nexus công bố status endpoints trong API reference, ví dụ:
+Nexus publishes status endpoints in its API reference, e.g.:
 
 ```bash
 export NEXUS_URL='https://nexus.example.internal'
@@ -251,20 +251,20 @@ curl --fail --silent --show-error \
   "$NEXUS_URL/service/rest/v1/status/writable"
 ```
 
-`/status` kiểm tra khả năng phục vụ read request; `/status/writable` kiểm tra read/write theo API mô tả. Không nên gọi writable health check từ mọi client thường xuyên nếu nó tạo tải hoặc cần quyền cao; dùng health endpoint phù hợp monitoring design.
+`/status` checks read-request readiness; `/status/writable` checks read/write readiness per API docs. Avoid hitting writable health checks frequently from every client if it creates load or requires elevated permissions; choose health endpoints matching your monitoring design.
 
-### 6.2. Liệt kê repository
+### 6.2. Listing Repositories
 
-Endpoint thường gặp trong Nexus REST API:
+Common endpoint in the Nexus REST API:
 
 ```bash
 curl --fail --silent --show-error \
   "$NEXUS_URL/service/rest/v1/repositories"
 ```
 
-Response và permission phụ thuộc instance. Nếu identity không có quyền list, không giải quyết bằng admin token trong pipeline thông thường; yêu cầu đúng read permission.
+Responses and permissions depend on the instance. If an identity lacks list permission, do not work around it with an admin token in normal pipelines; request the proper read permission.
 
-### 6.3. Lấy OpenAPI và kiểm tra operation
+### 6.3. Fetching OpenAPI and Checking Operations
 
 ```bash
 curl --fail --silent --show-error \
@@ -272,13 +272,13 @@ curl --fail --silent --show-error \
   -o nexus-openapi.json
 ```
 
-Dùng Swagger UI hoặc OpenAPI tooling để tìm operation cần dùng. Khi generate client, kiểm tra quality của generated models, nullable fields, pagination và các schema đặc thù trước khi tích hợp production.
+Use Swagger UI or OpenAPI tooling to locate required operations. When generating clients, inspect generated models, nullable fields, pagination, and custom schemas before production integration.
 
 ### 6.4. Authentication
 
-Nexus có thể được cấu hình với nhiều cơ chế authentication. Một số endpoint dùng HTTP Basic theo user credential; cấu hình khác có thể cung cấp token hoặc integration-specific mechanism. Không mặc định tất cả instance chấp nhận Bearer token.
+Nexus supports multiple authentication mechanisms. Some endpoints use HTTP Basic with user credentials; other setups provide tokens or integration-specific mechanisms. Never assume every instance accepts Bearer tokens.
 
-Ví dụ minh họa Basic auth trong môi trường lab:
+Lab Basic auth example:
 
 ```bash
 curl --fail --silent --show-error \
@@ -286,202 +286,202 @@ curl --fail --silent --show-error \
   "$NEXUS_URL/service/rest/v1/repositories"
 ```
 
-Trong CI, inject secret từ credential store, mask variable và không bật shell tracing. Một số shell/process monitor có thể quan sát command arguments; với workload nhạy cảm hãy dùng credential helper/secret file có permission giới hạn hoặc auth mechanism mà tổ chức hỗ trợ. Không hard-code secret trong script.
+In CI, inject secrets from a credential store, mask variables, and disable shell tracing. Some shell/process monitors can observe command arguments; for sensitive workloads, use credential helpers, restricted-permission secret files, or organization-supported auth mechanisms. Never hardcode secrets in scripts.
 
-### 6.5. Delete component — operation có side effect
+### 6.5. Deleting a Component — Operation with Side Effects
 
-API reference có thể công bố endpoint xóa component theo ID. Dùng delete chỉ sau khi xác định policy, retention và impact. Sonatype khuyến nghị cleanup policies cho cleanup định kỳ quy mô lớn; đừng tự viết script quét rồi delete toàn repository nếu native cleanup đáp ứng.
+The API reference may expose a component-deletion endpoint by ID. Use delete only after verifying policy, retention, and impact. Sonatype recommends cleanup policies for large-scale periodic cleanup; do not write custom scripts to scan and delete entire repositories if native cleanup suffices.
 
-Trước delete:
+Before deleting:
 
-1. Xác định repository và component ID từ API response.
-2. Kiểm tra version/asset references và release policy.
-3. Chạy dry-run/report.
-4. Yêu cầu approval nếu tác động release/production.
-5. Ghi audit/change record.
-6. Xóa qua endpoint được document và verify trạng thái sau đó.
+1. Identify repository and component ID from an API response.
+2. Check version/asset references and release policy.
+3. Run a dry-run/report.
+4. Obtain approval if impacting releases/production.
+5. Record an audit/change entry.
+6. Delete via the documented endpoint and verify resulting state.
 
-Không đưa một DELETE request copy/paste vào pipeline chạy không kiểm soát.
+Never place a copy-pasted `DELETE` request into an uncontrolled pipeline.
 
-## 7. OpenAPI và client generation
+## 7. OpenAPI and Client Generation
 
-OpenAPI giúp client sử dụng đúng schema hơn khi gọi HTTP trực tiếp. Tuy nhiên spec không bảo đảm mọi generated client hoàn hảo.
+OpenAPI helps clients match schemas more reliably than raw HTTP construction. Still, specs do not guarantee every generated client is flawless.
 
-### 7.1. Quy trình
+### 7.1. Workflow
 
-1. Tải swagger.json từ đúng Nexus instance.
-2. Xác định Nexus version/build và thời điểm export.
-3. Review operation IDs, tags, schema, required fields và response types.
-4. Generate client bằng toolchain được tổ chức phê duyệt.
-5. Viết adapter mỏng cho auth, retries, pagination và error mapping.
-6. Test contract với Nexus test instance cùng version.
-7. Chạy regression trước khi nâng cấp Nexus/client.
+1. Download `swagger.json` from your exact Nexus instance.
+2. Record Nexus version/build and export timestamp.
+3. Review operation IDs, tags, schemas, required fields, and response types.
+4. Generate the client using an organization-approved toolchain.
+5. Write a thin adapter for auth, retries, pagination, and error mapping.
+6. Test the contract against a Nexus test instance on the same version.
+7. Run regression tests before upgrading Nexus or the client.
 
-### 7.2. Không pin duy nhất vào tài liệu latest
+### 7.2. Do Not Pin Exclusively to Latest Online Docs
 
-API reference online có thể phản ánh release mới hơn server đang chạy. Với production, lưu spec snapshot từ instance và kiểm tra diff khi upgrade. Nếu operation chỉ xuất hiện ở version mới hơn, client cần feature detection hoặc minimum version check.
+The online API reference may reflect a release newer than your running server. For production, archive spec snapshots from the instance and diff them on upgrades. If an operation exists only in newer versions, clients need feature detection or minimum version checks.
 
-### 7.3. URL encoding và request parsing
+### 7.3. URL Encoding and Request Parsing
 
-Sonatype nêu Nexus Repository 3.81.0 chuyển sang Jetty 12 với URL parsing nghiêm ngặt hơn. Request malformed có thể trả 404 dù trước đó từng được chấp nhận. Theo hướng dẫn:
+Sonatype notes Nexus Repository 3.81.0 migrated to Jetty 12 with stricter URL parsing. Malformed requests may return `404` even if previously accepted. Per guidance:
 
-- Tuân thủ RFC 3986;
-- Encode ký tự đặc biệt trong query parameters, ví dụ dấu nháy kép thành `%22` khi thực sự là dữ liệu;
-- Tránh gửi quote thừa trong repository parameter;
-- Không tự nối chuỗi URL có ký tự đặc biệt mà bỏ qua encoding.
+- Follow RFC 3986;
+- Encode special characters in query parameters, e.g., double quotes as `%22` when literally part of data;
+- Avoid sending extraneous quotes in repository parameters;
+- Never concatenate unencoded URL strings containing special characters.
 
-Ví dụ giá trị repository đúng thường là `repository=maven-releases`, không cần nhúng dấu quote. Nếu parameter thực sự có quote, encode theo contract.
+For example, valid repository values are usually `repository=maven-releases`, without wrapping quotes. If a parameter genuinely contains quotes, encode per contract.
 
-## 8. Groovy scripting: vì sao bị giới hạn?
+## 8. Groovy Scripting: Why Is It Restricted?
 
-### 8.1. Disabled by default
+### 8.1. Disabled by Default
 
-Sonatype thông báo từ Nexus Repository 3.21.2, Groovy scripting engine bị disabled by default như một biện pháp bảo mật. Điều này ảnh hưởng Groovy scripts được gọi qua REST API và scheduled tasks.
+Sonatype announced that starting in Nexus Repository 3.21.2, the Groovy scripting engine is disabled by default as a security measure. This affects Groovy scripts invoked via REST API and scheduled tasks.
 
-Script execution trong process Nexus có thể thực hiện hành động rộng hơn một API operation cụ thể. Nếu attacker có quyền tạo/chỉnh/chạy script, tác động có thể vượt xa quyền consumer thông thường.
+Script execution inside the Nexus process can perform actions far broader than a single API operation. If an attacker gains permission to create/edit/run scripts, the impact far exceeds typical consumer permissions.
 
-### 8.2. Script API không giống public repository API
+### 8.2. The Script API Is Not the Public Repository API
 
-Các endpoint script thường dùng để:
+Script endpoints typically exist to:
 
-- Liệt kê scripts đã lưu;
-- Tạo/upload Groovy source;
-- Đọc hoặc cập nhật script;
-- Xóa script;
-- Chạy script.
+- List stored scripts;
+- Create/upload Groovy source;
+- Read or update scripts;
+- Delete scripts;
+- Run scripts.
 
-Chúng là control surface cho code execution. Không nên chọn Script API chỉ vì endpoint thuận tiện hơn REST endpoint domain-level đã được công bố.
+They are a control surface for code execution. Never choose the Script API merely because an endpoint seems more convenient than documented domain-level REST endpoints.
 
-### 8.3. Internal APIs không ổn định
+### 8.3. Internal APIs Are Unstable
 
-Groovy scripts thường sử dụng object/service nội bộ của Nexus. Sonatype cảnh báo các API này không được công bố đầy đủ và có thể thay đổi, làm script lỗi sau upgrade. Script có thể gây performance issue hoặc làm hư hại server/data nếu thao tác sai.
+Groovy scripts commonly call internal Nexus objects/services. Sonatype warns these internal APIs are not fully documented and can change, breaking scripts on upgrades. Scripts can also cause performance problems or corrupt server/data state if misused.
 
-Do đó:
+Therefore:
 
-- Không dùng internal object để thay thế endpoint public;
-- Không copy Groovy script từ blog/forum mà không review;
-- Không chạy thử script chưa hiểu trên production;
-- Không cho phép developer hoặc CI consumer có quyền execute script;
-- Không giữ script chạy định kỳ nếu có cleanup/task native thay thế.
+- Never use internal objects to replace public endpoints;
+- Never copy Groovy scripts from blogs/forums without thorough review;
+- Never test unfamiliar scripts in production;
+- Never grant script execution privileges to developers or CI consumers;
+- Never keep recurring scripts when native cleanup/tasks can replace them.
 
-### 8.4. Trạng thái vòng đời Groovy scripting
+### 8.4. Groovy Scripting Lifecycle Status
 
-Tài liệu Sonatype hiện có mốc thời gian cần đọc cẩn thận:
+Current Sonatype documentation contains timelines that must be read carefully:
 
-- Trang **Script API** và **Managing and Running Scripts** ghi Groovy scripting support được lên kế hoạch đạt end of life vào **tháng 12/2026**.
-- Trang **Nexus Repository 3 Feature Status** hiện ghi Groovy scripting ở trạng thái **Sunset**, scheduled for **March 2027**.
+- The **Script API** and **Managing and Running Scripts** pages state Groovy scripting support is scheduled to reach end of life in **December 2026**.
+- The **Nexus Repository 3 Feature Status** page currently lists Groovy scripting as **Sunset**, scheduled for **March 2027**.
 
-Hai trang chính thức đang dùng cách diễn đạt/mốc khác nhau. Tại thời điểm biên soạn (30/11/2026), cần xem đây là tính năng ở giai đoạn kết thúc hỗ trợ và ưu tiên migration ngay; xác nhận mốc áp dụng cho subscription/release cụ thể với Sonatype. Không thiết kế automation mới dựa trên Groovy.
+Two official pages currently use different phrasing/dates. As of this writing (November 30, 2026), treat this as an end-of-support feature and prioritize migration immediately; confirm exact effective dates for your subscription/release with Sonatype. Do not design new automation on Groovy.
 
-## 9. Thay đổi bảo mật trong Nexus 3.98
+## 9. Security Changes in Nexus 3.98
 
-Release notes của Nexus Repository 3.98.0–3.98.3 nêu các kiểm soát riêng cho việc tạo và chạy Groovy scripts:
+Release notes for Nexus Repository 3.98.0–3.98.3 describe separate controls for creating and running Groovy scripts:
 
-| Property | Kiểm soát | Default được công bố |
+| Property | Controls | Documented Default |
 | --- | --- | --- |
-| `nexus.scripts.allowCreation` | Tạo/cập nhật script source | Disabled by default |
-| `nexus.scripts.allowExecution` | Thực thi script | `false` |
+| `nexus.scripts.allowCreation` | Creating/updating script source | Disabled by default |
+| `nexus.scripts.allowExecution` | Executing scripts | `false` |
 
-Đối với 3.98, việc execution được kiểm soát riêng. Nếu instance phụ thuộc script cũ hoặc scheduled `Admin - Execute script`, cần đọc hướng dẫn release và đánh giá property trước upgrade. Việc đặt `allowExecution=true` chỉ để duy trì script không làm giảm rủi ro hoặc kéo dài lifecycle support.
+In 3.98, execution is controlled separately. If an instance depends on legacy scripts or scheduled `Admin - Execute script` tasks, read the release guidance and evaluate these properties before upgrading. Setting `allowExecution=true` merely to keep legacy scripts alive does not reduce risk or extend lifecycle support.
 
-Không bật script execution trên production chỉ vì task cũ ngừng chạy. Trước tiên tìm chức năng UI/REST API thay thế và lập migration plan.
+Never enable script execution in production simply because an old task stopped running. First find UI/REST API replacements and build a migration plan.
 
-## 10. Chiến lược thay thế Groovy bằng REST API/UI
+## 10. Strategy for Replacing Groovy with REST API/UI
 
-### 10.1. Lập inventory script hiện có
+### 10.1. Inventory Existing Scripts
 
-Với từng script/task, ghi:
+For each script/task, record:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Script/task name | Tên hiện tại |
+| Script/task name | Current name |
 | Trigger | Manual/scheduled/REST invocation |
-| Purpose | Tác vụ nghiệp vụ |
-| Internal API used | Object/service hoặc JAR phụ thuộc |
-| Side effects | Repository, blob, user, role, database |
-| Frequency/runtime | Tần suất và thời gian chạy |
-| Owner | Team chịu trách nhiệm |
-| Failure impact | Ảnh hưởng khi lỗi |
+| Purpose | Business task |
+| Internal API used | Dependent objects/services or JARs |
+| Side effects | Repositories, blobs, users, roles, database |
+| Frequency/runtime | Schedule and execution duration |
+| Owner | Responsible team |
+| Failure impact | Impact on failure |
 | Replacement | UI task/REST endpoint/webhook/native feature |
 
-Không chỉ chuyển source Groovy sang client khác theo kiểu một-một. Hãy tách tác vụ nghiệp vụ và xác định API public hỗ trợ từng phần.
+Do not perform a naive one-to-one port of Groovy source to another client. Decompose the business task and identify supported public APIs for each part.
 
-### 10.2. Mapping mẫu
+### 10.2. Sample Mapping
 
-| Công việc Groovy cũ | Ưu tiên thay thế |
+| Legacy Groovy Task | Preferred Replacement |
 | --- | --- |
-| List repository | Repository REST API GET |
-| Read component/assets | Search/components/assets REST API |
+| List repositories | Repository REST API `GET` |
+| Read components/assets | Search/components/assets REST API |
 | Health checks | Status endpoints/monitoring |
-| Create/update repository | UI hoặc repository REST operation được hỗ trợ trên version |
-| Create/update user/role | Security REST API và approval workflow |
-| Cleanup artifact hàng loạt | Cleanup policy và scheduled cleanup task native |
-| Trigger native maintenance | Task API/UI được công bố nếu có; nếu không dùng vận hành được hỗ trợ |
-| Thao tác nội bộ không có API | Feature request hoặc quy trình hỗ trợ khác; không dựa vào internal API chưa công bố |
+| Create/update repositories | UI or version-supported repository REST operations |
+| Create/update users/roles | Security REST API and approval workflows |
+| Bulk artifact cleanup | Native cleanup policies and scheduled cleanup tasks |
+| Trigger native maintenance | Published Task API/UI if available; otherwise supported operations |
+| Internal actions with no API | Feature request or alternative supported process; avoid unpublished internals |
 
-Mapping phải xác nhận với API spec của instance. Không phải mọi thao tác từng làm được bằng Groovy đều có REST endpoint tương đương.
+Mappings must be verified against your instance's API spec. Not every operation once scripted in Groovy has a direct REST endpoint equivalent.
 
-### 10.3. Kế hoạch migration
+### 10.3. Migration Plan
 
-1. Inventory script và task đang chạy.
-2. Phân loại theo business outcome, side effect và criticality.
-3. Tìm native UI/task/API được support.
-4. Xác minh endpoint/schema/permissions trong swagger.json.
-5. Viết REST client có idempotency và dry-run.
-6. Test trên clone/QA instance cùng version.
-7. Chạy shadow mode để so sánh output với script hiện tại.
-8. Cut over từng tác vụ, tắt lịch chạy script cũ.
-9. Theo dõi error, duration và audit.
-10. Xóa script legacy sau khi xác nhận không còn caller và tuân thủ retention.
+1. Inventory running scripts and tasks.
+2. Classify by business outcome, side effects, and criticality.
+3. Locate supported native UI/task/API alternatives.
+4. Verify endpoints/schemas/permissions in `swagger.json`.
+5. Write an idempotent REST client with dry-run support.
+6. Test on a clone/QA instance on the same version.
+7. Run in shadow mode to compare output against the current script.
+8. Cut over task by task, disabling old script schedules.
+9. Monitor errors, duration, and audit logs.
+10. Delete legacy scripts once callers are gone and retention rules are satisfied.
 
-### 10.4. Khi không có API thay thế
+### 10.4. When No Replacement API Exists
 
-Sonatype khuyến nghị gửi feature request qua Ideas Portal nếu use case chưa được UI hoặc REST APIs hỗ trợ. Với tác vụ vận hành thiết yếu, đánh giá lựa chọn chính thức cùng Sonatype Support; không lén gọi Java/Groovy internals hoặc sửa database trực tiếp.
+Sonatype recommends submitting feature requests via the Ideas Portal when use cases lack UI or REST API support. For critical operational needs, evaluate official options with Sonatype Support; never bypass into Java/Groovy internals or edit the database directly.
 
-## 11. Kiểm thử REST automation
+## 11. Testing REST Automation
 
-### 11.1. Test matrix
+### 11.1. Test Matrix
 
-| Test | Mục tiêu | Kết quả mong muốn |
+| Test | Objective | Expected Result |
 | --- | --- | --- |
-| Connectivity/TLS | Đúng host và certificate | Handshake hợp lệ |
-| Authentication | Credential hợp lệ/không hợp lệ | Được xác thực hoặc 401 |
-| Authorization | Read identity gọi read/write operation | Read allow; write deny |
-| Schema validation | Body/parameter hợp lệ | Response đúng contract |
-| Pagination | Danh sách nhiều trang | Đọc đủ item, không loop vô hạn |
-| Idempotency | Chạy automation hai lần | Lần hai không tạo side effect thừa |
-| Retry | Timeout/5xx | Retry có giới hạn và kiểm tra trạng thái |
-| Version compatibility | Spec/client trên phiên bản mục tiêu | Operation tồn tại và behavior đúng |
-| Audit | Thay đổi repository/security | Ghi nhận actor và thời điểm |
+| Connectivity/TLS | Correct host and certificate | Valid handshake |
+| Authentication | Valid/invalid credentials | Authenticated or `401` |
+| Authorization | Read identity calls read/write operations | Read allowed; write denied |
+| Schema validation | Valid bodies/parameters | Responses match contract |
+| Pagination | Multi-page lists | All items read, no infinite loop |
+| Idempotency | Run automation twice | Second run causes no extra side effects |
+| Retry | Timeout/`5xx` | Bounded retry and state verification |
+| Version compatibility | Spec/client on target version | Operations exist and behave as expected |
+| Audit | Repository/security changes | Actor and timestamp recorded |
 
-### 11.2. Test trên instance không phải production
+### 11.2. Test on Non-Production Instances
 
-Sonatype khuyến nghị test scripts trên môi trường kiểm thử/backup thay vì production. Nguyên tắc này càng quan trọng với API write/delete:
+Sonatype recommends testing scripts on test/backup environments rather than production. This rule is doubly important for write/delete APIs:
 
-- Dùng Nexus QA/staging có cấu hình tương đương;
-- Dùng artifact/repository test riêng;
-- Backup trước thử nghiệm có side effect;
-- Không test delete bằng production component;
-- Giữ audit log và request ID;
-- Có rollback plan.
+- Use a similarly configured Nexus QA/staging instance;
+- Use dedicated test artifacts/repositories;
+- Back up before side-effecting experiments;
+- Never test deletes on production components;
+- Retain audit logs and request IDs;
+- Maintain a rollback plan.
 
-### 11.3. Quan sát và vận hành
+### 11.3. Observability and Operations
 
-Log automation nên ghi:
+Automation logs should record:
 
-- Run ID và correlation/request ID;
+- Run ID and correlation/request ID;
 - Nexus base URL/version;
-- Operation ID, method và path đã mask dữ liệu nhạy cảm;
+- Operation ID, method, and redacted path;
 - Identity/service account name;
 - HTTP status, duration, retry count;
-- Resource ID và before/after summary;
-- Final verdict và incident/change reference.
+- Resource ID and before/after summary;
+- Final verdict and incident/change reference.
 
-Không log Authorization header, password, token, cookie, private key hoặc nội dung component nhạy cảm.
+Never log `Authorization` headers, passwords, tokens, cookies, private keys, or sensitive component payloads.
 
-## 12. Ví dụ khung client có kiểm tra lỗi
+## 12. Sample Client Skeleton with Error Checking
 
-Ví dụ Python dưới đây là mẫu client HTTP tổng quát, không phụ thuộc SDK riêng. Cần cài `requests`, dùng secret injection của runner và thay path/query theo API spec thực tế. Với task trong worker module, đây chỉ là ví dụ học tập; không chạy script trên production.
+The Python example below is a generic HTTP client template with no dedicated SDK dependency. It requires `requests`, runner secret injection, and substituting paths/queries matching your real API spec. For worker module tasks, this is an educational example only; never run unvetted scripts in production.
 
 ```python
 import os
@@ -517,117 +517,117 @@ finally:
     session.close()
 ```
 
-Ví dụ chỉ minh họa GET health status. Khi mở rộng thành write client, cần schema validation, pagination, retry policy, idempotency và audit. Không hiển thị response body nếu có khả năng chứa thông tin nhạy cảm.
+This example only demonstrates a `GET` health check. Extending it into a write client requires schema validation, pagination, retry policies, idempotency, and auditing. Never print response bodies if they might contain sensitive data.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| API docs không mở trong UI | Thiếu `nx-settings-read` hoặc UI khác version | Xác minh privilege và vị trí API view |
-| `/service/rest/swagger.json` trả 404 | Sai context path/host, reverse proxy rewrite hoặc version | Kiểm tra base URL, path và request log |
-| Request trả 404 sau upgrade | URL encoding nghiêm ngặt hơn từ Jetty 12/Nexus 3.81+ | Kiểm tra RFC 3986 và percent-encoding |
-| 401 | Credential sai/expired/realm khác | Xác minh auth method, secret và realm |
-| 403 | Thiếu operation privilege | Đọc required permissions trong OpenAPI |
-| 400 | Body/schema/parameter không đúng | So request với OpenAPI schema |
-| 409 | Conflict với state hiện tại | GET resource và xử lý idempotently |
-| 5xx/timeout sau POST | Server có thể đã thực hiện side effect | GET lại resource trước retry |
-| Script list được nhưng run fail | Execution disabled hoặc version property | Kiểm tra 3.98 script properties và lifecycle status |
-| Scheduled script dừng sau upgrade 3.98 | `nexus.scripts.allowExecution` mặc định false | Migration sang UI/REST, không tự bật lại |
-| Script hoạt động ở bản cũ nhưng lỗi sau upgrade | Internal APIs/JAR thay đổi | Thay thế bằng public REST endpoint |
-| Automation lấy thiếu components | Bỏ qua continuation token | Theo pagination schema của endpoint |
+| API docs do not open in UI | Missing `nx-settings-read` or different UI version | Verify privilege and API view location |
+| `/service/rest/swagger.json` returns `404` | Wrong context path/host, reverse proxy rewrite, or version | Check base URL, path, and request logs |
+| Request returns `404` after upgrade | Stricter URL encoding in Jetty 12/Nexus 3.81+ | Check RFC 3986 and percent-encoding |
+| `401` | Wrong/expired credentials or different realm | Verify auth method, secret, and realm |
+| `403` | Missing operation privilege | Read required permissions in OpenAPI |
+| `400` | Invalid body/schema/parameter | Compare request against OpenAPI schema |
+| `409` | Conflict with current state | `GET` resource and handle idempotently |
+| `5xx`/timeout after `POST` | Server may have applied side effect | Re-`GET` resource before retrying |
+| Script can be listed, but run fails | Execution disabled or version property | Check 3.98 script properties and lifecycle status |
+| Scheduled script stops after 3.98 upgrade | `nexus.scripts.allowExecution` defaults to `false` | Migrate to UI/REST rather than blindly re-enabling |
+| Script worked previously, fails after upgrade | Internal APIs/JARs changed | Replace with public REST endpoints |
+| Automation misses components | Ignored continuation token | Follow endpoint pagination schema |
 
-## 14. Bài thực hành: thay một thao tác Groovy bằng REST API
+## 14. Lab: Replacing a Groovy Operation with the REST API
 
-### Điều kiện
+### Prerequisites
 
-- Nexus Repository lab hoặc staging;
-- Có quyền đọc API spec và một service identity read-only;
-- Có thể truy cập `/service/rest/swagger.json`;
-- Có Python/HTTP client trên máy lab;
-- Không cần bật Groovy script execution.
+- Lab or staging Nexus Repository instance;
+- Permission to read the API spec and a read-only service identity;
+- Reachable `/service/rest/swagger.json`;
+- Python/HTTP client on the lab machine;
+- No need to enable Groovy script execution.
 
-### Bước A — Lấy API spec
+### Step A — Fetch the API Spec
 
-1. Truy cập OpenAPI JSON của instance.
-2. Ghi Nexus version và thời điểm tải.
-3. Mở Swagger UI hoặc công cụ OpenAPI.
-4. Tìm operation health/status hoặc list repository.
+1. Access the instance's OpenAPI JSON.
+2. Record Nexus version and download timestamp.
+3. Open Swagger UI or an OpenAPI tool.
+4. Locate health/status or repository list operations.
 
-### Bước B — Thiết kế API client
+### Step B — Design the API Client
 
-1. Chọn GET operation chỉ đọc.
-2. Xác định permission và auth method.
-3. Viết client với timeout và xử lý 401/403.
-4. Gọi từ runner lab bằng service identity.
-5. Lưu status, duration và response đã lọc dữ liệu nhạy cảm.
+1. Choose a read-only `GET` operation.
+2. Identify required permissions and auth method.
+3. Write a client with timeouts and `401`/`403` handling.
+4. Invoke from the lab runner using the service identity.
+5. Save status, duration, and redacted response.
 
-### Bước C — Review một script legacy
+### Step C — Review a Legacy Script
 
-Chọn một Groovy script lab đã có và ghi purpose, trigger, internal APIs, side effects và owner. Không cần bật execution để đọc/review source nếu policy cho phép.
+Select an existing lab Groovy script and document its purpose, trigger, internal APIs, side effects, and owner. You do not need to enable execution just to read/review source if policy allows.
 
-### Bước D — Mapping sang REST/UI
+### Step D — Map to REST/UI
 
-Tìm UI/task/API được hỗ trợ để thực hiện cùng business outcome. Nếu không có endpoint, đánh dấu gap và chuẩn bị feature request; không tự gọi internal service.
+Find a supported UI/task/API achieving the same business outcome. If no endpoint exists, flag the gap and prepare a feature request; never call internal services.
 
-### Bước E — So sánh kết quả
+### Step E — Compare Results
 
-| Tiêu chí | Groovy legacy | REST/UI replacement |
+| Criterion | Legacy Groovy | REST/UI Replacement |
 | --- | --- | --- |
-| Business outcome | Ghi | Ghi |
-| Permission cần | Script creation/execution | Endpoint-level privileges |
-| API stability | Internal objects có thể đổi | Contract được công bố theo version |
-| Failure handling | Phụ thuộc script author | HTTP status/schema/retry rõ ràng |
+| Business outcome | Record | Record |
+| Required permissions | Script creation/execution | Endpoint-level privileges |
+| API stability | Internal objects may change | Versioned published contract |
+| Failure handling | Depends on script author | Clear HTTP status/schema/retry |
 | Audit | Script/task execution evidence | API actor/request/change evidence |
-| Security exposure | Code chạy trong server process | Client gọi operation được cấp |
-| Migration status | Retire theo plan | Owner và version support rõ |
+| Security exposure | Code runs inside server process | Client calls authorized operation |
+| Migration status | Retire per plan | Clear owner and version support |
 
-### Tiêu chí đạt
+### Pass Criteria
 
-- Lấy được OpenAPI spec từ đúng instance;
-- Xác định đúng endpoint, method, body và permission;
-- REST client chạy được với read-only/service identity phù hợp;
-- Có xử lý 401/403/timeout và không log secret;
-- Tác vụ legacy có mapping thay thế hoặc gap được ghi nhận;
-- Không phải bật Groovy execution để hoàn thành bài lab.
+- Downloaded OpenAPI spec from the exact instance;
+- Identified exact endpoint, method, body, and permissions;
+- REST client runs with an appropriate read-only/service identity;
+- Handles `401`/`403`/timeouts without logging secrets;
+- Legacy task has a replacement mapping or documented gap;
+- Completed the lab without enabling Groovy execution.
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- [ ] Đã kiểm tra UI/task native trước khi dùng API.
-- [ ] API contract lấy từ đúng Nexus instance/version.
-- [ ] Operation, method, request/response schema được review.
-- [ ] Beta endpoint được kiểm tra trong API docs/release notes.
-- [ ] Không nhầm Nexus API với IQ Server API.
-- [ ] Service identity có quyền tối thiểu.
-- [ ] Credential lấy từ secret manager và được mask.
-- [ ] Client có timeout, error mapping và bounded retry.
-- [ ] Write operations có idempotency, dry-run/approval khi cần.
-- [ ] Pagination dùng continuation token/cursor đúng schema.
-- [ ] Version compatibility được kiểm tra trong upgrade pipeline.
-- [ ] API response và generated models được validate.
-- [ ] Không gọi internal Nexus objects qua Groovy trong automation mới.
-- [ ] Groovy scripts/tasks hiện hữu có inventory và migration owner.
-- [ ] Không bật `nexus.scripts.allowExecution` nếu chưa có exception được duyệt.
-- [ ] Cleanup dùng native cleanup policy/task khi phù hợp.
-- [ ] Audit log ghi actor, operation, resource và request ID.
-- [ ] Test write/delete trên staging/backup, không khám phá trên production.
-- [ ] Có rollback, monitoring và runbook cho automation.
+- [ ] Checked native UI/tasks before writing API automation.
+- [ ] API contract pulled from exact Nexus instance/version.
+- [ ] Operations, methods, and request/response schemas reviewed.
+- [ ] Beta endpoints verified in API docs/release notes.
+- [ ] Nexus API not confused with IQ Server API.
+- [ ] Service identity holds least-privilege permissions.
+- [ ] Credentials pulled from secret manager and masked.
+- [ ] Client implements timeouts, error mapping, and bounded retries.
+- [ ] Write operations implement idempotency and dry-run/approval where needed.
+- [ ] Pagination follows schema continuation tokens/cursors.
+- [ ] Version compatibility verified in upgrade pipelines.
+- [ ] API responses and generated models validated.
+- [ ] No calls to internal Nexus objects via Groovy in new automation.
+- [ ] Existing Groovy scripts/tasks inventoried with migration owners.
+- [ ] `nexus.scripts.allowExecution` not enabled without an approved exception.
+- [ ] Cleanup uses native cleanup policies/tasks where appropriate.
+- [ ] Audit logs capture actor, operation, resource, and request ID.
+- [ ] Write/delete tested on staging/backup, never explored in production.
+- [ ] Rollback, monitoring, and runbook exist for automation.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-Đối chiếu tài liệu Sonatype theo Nexus release đang triển khai:
+Cross-reference Sonatype documentation for your deployed Nexus release:
 
-1. [Sonatype — Automation](https://help.sonatype.com/en/automation.html): REST API, OpenAPI JSON endpoint, Swagger UI và beta endpoint support.
-2. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): endpoint, method, request/response và permissions.
-3. [Sonatype — Script API](https://help.sonatype.com/en/script-api.html): Groovy script API, disabled-by-default và lifecycle notice.
-4. [Sonatype — Managing and Running Scripts](https://help.sonatype.com/en/managing-and-running-scripts.html): lưu, chạy script qua UI/task/API và EOL notice.
-5. [Sonatype — Writing Scripts](https://help.sonatype.com/en/writing-scripts.html): Groovy scripting environment và cảnh báo lifecycle.
-6. [Sonatype — Nexus Repository 3 Feature Status](https://help.sonatype.com/en/sonatype-nexus-repository-3-feature-status.html): trạng thái/sunset của scripting.
-7. [Sonatype — Nexus Repository 3.94.0–3.94.4 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-94-0-release-notes.html): thông báo lifecycle Groovy scripting.
-8. [Sonatype — Nexus Repository 3.98.0–3.98.3 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-98-0-release-notes.html): property tách quyền tạo và thực thi script.
-9. [Sonatype — Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html): sử dụng Swagger, tránh Groovy internals và test ngoài production.
+1. [Sonatype — Automation](https://help.sonatype.com/en/automation.html): REST API, OpenAPI JSON endpoint, Swagger UI, and beta endpoint support.
+2. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): endpoints, methods, requests/responses, and permissions.
+3. [Sonatype — Script API](https://help.sonatype.com/en/script-api.html): Groovy script API, disabled-by-default, and lifecycle notice.
+4. [Sonatype — Managing and Running Scripts](https://help.sonatype.com/en/managing-and-running-scripts.html): storing/running scripts via UI/task/API and EOL notice.
+5. [Sonatype — Writing Scripts](https://help.sonatype.com/en/writing-scripts.html): Groovy scripting environment and lifecycle warning.
+6. [Sonatype — Nexus Repository 3 Feature Status](https://help.sonatype.com/en/sonatype-nexus-repository-3-feature-status.html): scripting status/sunset.
+7. [Sonatype — Nexus Repository 3.94.0–3.94.4 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-94-0-release-notes.html): Groovy scripting lifecycle announcement.
+8. [Sonatype — Nexus Repository 3.98.0–3.98.3 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-98-0-release-notes.html): properties separating script creation and execution permissions.
+9. [Sonatype — Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html): using Swagger, avoiding Groovy internals, and non-production testing.
 
-## 17. Tổng kết
+## 17. Summary
 
-REST API công khai và Groovy Script API giải quyết hai nhu cầu khác nhau. REST API cung cấp contract HTTP/OpenAPI có thể kiểm tra theo đúng Nexus instance, permission và version. Groovy script chạy code trong process Nexus, thường dựa vào internal APIs chưa được công bố đầy đủ, bị disabled by default và có rủi ro về bảo mật, hiệu năng, dữ liệu cùng khả năng tương thích.
+The public REST API and the Groovy Script API solve two different needs. The REST API provides an HTTP/OpenAPI contract verifiable against your exact Nexus instance, permissions, and version. Groovy scripts execute code inside the Nexus process, often depend on undocumented internal APIs, are disabled by default, and introduce security, performance, data, and compatibility risks.
 
-Với automation mới, hãy tìm native UI/task hoặc public REST endpoint trước; tải OpenAPI từ `/service/rest/swagger.json`, kiểm tra permission, schema, pagination và version behavior, rồi xây client idempotent có secret management, retry và audit. Groovy scripting đang ở giai đoạn cuối vòng đời; các trang Sonatype hiện nêu mốc EOL December 2026 và sunset March 2027, vì vậy cần kiểm kê và chuyển đổi ngay, đồng thời xác nhận lịch áp dụng cụ thể với Sonatype.
+For new automation, look for native UI/tasks or public REST endpoints first; download OpenAPI from `/service/rest/swagger.json`, verify permissions, schemas, pagination, and version behavior, and build idempotent clients with secret management, retries, and auditing. Groovy scripting is nearing end of life—Sonatype pages currently list EOL December 2026 and sunset March 2027—so inventory and migrate now while confirming the exact schedule applicable to your organization with Sonatype.

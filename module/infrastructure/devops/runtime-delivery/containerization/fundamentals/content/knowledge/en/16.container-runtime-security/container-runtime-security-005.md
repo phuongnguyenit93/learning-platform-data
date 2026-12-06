@@ -1,18 +1,18 @@
-# Bảo mật runtime và giảm quyền của container
+# Container Runtime Security and Privilege Reduction
 
-## Phân biệt root bên trong container với quyền trên host
+## Distinguishing Root Inside a Container from Host Privileges
 
-Một tiến trình có thể hiển thị `uid=0(root)` khi chạy trong container, nhưng điều đó không có nghĩa nó có toàn bộ quyền quản trị trên Docker host. Container sử dụng chung kernel với host, đồng thời được giới hạn bởi user namespace (nếu được bật), các namespace khác, Linux capabilities, seccomp, AppArmor/SELinux và cấu hình runtime. Mức quyền thực tế phụ thuộc cách container được tạo và các tài nguyên host mà nó được phép truy cập.
+A process may display `uid=0(root)` when running inside a container, but that does not mean it holds full administrative privileges on the Docker host. Containers share the kernel with the host while being constrained by user namespaces (if enabled), other namespaces, Linux capabilities, seccomp, AppArmor/SELinux, and runtime configurations. The actual privilege level depends on how the container was created and which host resources it is permitted to access.
 
-Ở cấu hình Docker thông thường không bật user namespace, UID 0 trong container có thể ánh xạ trực tiếp tới UID 0 trên host. Tuy vậy, Docker thường loại bỏ nhiều Linux capabilities và áp dụng các lớp cô lập khác, nên root trong container không tự động có toàn bộ quyền của root host. Nếu bật userns-remap hoặc chạy Docker rootless, UID 0 trong container được ánh xạ sang một UID không đặc quyền trên host, tạo thêm một ranh giới bảo vệ quan trọng.
+In a standard Docker setup without user namespaces enabled, UID 0 inside a container can map directly to UID 0 on the host. However, Docker normally drops many Linux capabilities and applies other isolation layers, so root inside a container does not automatically possess all the privileges of host root. When `userns-remap` is enabled or rootless Docker is used, UID 0 inside the container is mapped to an unprivileged UID on the host, creating an important additional security boundary.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Phân biệt danh tính root bên trong container với quyền trên host giúp thiết kế user, capability, mount và runtime policy phù hợp, giảm tác động khi ứng dụng bị xâm nhập.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Distinguishing root identity inside a container from privileges on the host helps design appropriate users, capabilities, mounts, and runtime policies, reducing impact when an application is compromised.
 
-### 1. UID 0 chỉ có nghĩa là root trong phạm vi user namespace
+### 1. UID 0 Only Means Root Within the User Namespace Scope
 
-Trên Linux, danh tính tiến trình được biểu diễn bằng UID và GID. Trong một user namespace, UID 0 được xem là root đối với các thao tác mà namespace và kernel cho phép. Nhưng user namespace có thể ánh xạ UID bên trong sang UID khác ở namespace cha.
+On Linux, a process's identity is represented by UID and GID. Inside a user namespace, UID 0 is treated as root for operations permitted by the namespace and kernel. However, a user namespace can map internal UIDs to different UIDs in the parent namespace.
 
-Ví dụ, tiến trình trong container nhìn thấy:
+For example, a process inside a container sees:
 
 ```bash
 id
@@ -22,77 +22,77 @@ id
 uid=0(root) gid=0(root) groups=0(root)
 ```
 
-Kết quả này chỉ mô tả danh tính mà tiến trình nhìn thấy bên trong container. Muốn biết UID tương ứng trên host, cần xem UID mapping và cấu hình user namespace. Không thể suy ra quyền host chỉ từ dòng `uid=0(root)`.
+This output only describes the identity visible to the process inside the container. To know the corresponding UID on the host, you must check the UID mapping and user namespace configuration. You cannot infer host privileges solely from `uid=0(root)`.
 
-Linux có nhiều phạm vi cô lập khác nhau:
+Linux provides several distinct isolation scopes:
 
-- **User namespace:** cô lập và ánh xạ UID/GID, đồng thời xác định phạm vi của các capability.
-- **Mount namespace:** cung cấp góc nhìn riêng về cây mount và filesystem.
-- **PID namespace:** cung cấp không gian PID riêng cho tiến trình trong container.
-- **Network namespace:** cô lập interface, route, firewall và socket network.
-- **IPC namespace:** cô lập một số cơ chế giao tiếp liên tiến trình.
-- **UTS namespace:** cô lập hostname và domain name.
-- **Cgroup namespace:** cung cấp góc nhìn riêng về hierarchy cgroup.
+- **User namespace:** isolates and maps UIDs/GIDs, and defines the scope of capabilities.
+- **Mount namespace:** provides a separate view of the mount tree and filesystem.
+- **PID namespace:** provides an isolated PID space for processes inside the container.
+- **Network namespace:** isolates network interfaces, routes, firewalls, and sockets.
+- **IPC namespace:** isolates certain inter-process communication mechanisms.
+- **UTS namespace:** isolates hostname and domain name.
+- **Cgroup namespace:** provides an isolated view of the cgroup hierarchy.
 
-Các namespace tạo ra góc nhìn và phạm vi tài nguyên riêng, nhưng không tạo kernel riêng như máy ảo. Quyền truy cập cuối cùng vẫn do kernel host kiểm tra.
+Namespaces create isolated views and resource scopes, but do not create a separate kernel like virtual machines do. Final access checks are still performed by the host kernel.
 
-### 2. Root trong container mặc định và root trên host
+### 2. Default Container Root vs. Host Root
 
-Trong Docker rootful thông thường, nếu không bật user namespace remapping, UID 0 của container thường ánh xạ thành UID 0 trên host. Vì vậy, không nên diễn giải rằng root trong container luôn là một UID host không đặc quyền.
+In standard rootful Docker, if user namespace remapping is not enabled, container UID 0 typically maps to UID 0 on the host. Therefore, you should not interpret container root as always being an unprivileged host UID.
 
-Tuy nhiên, tiến trình container thường bị giới hạn bởi:
+However, container processes are typically constrained by:
 
-- Bộ Linux capabilities mặc định đã được giảm bớt.
-- Seccomp profile giới hạn một số system call.
-- AppArmor hoặc SELinux policy nếu host đã bật và runtime áp dụng.
-- Các namespace tách PID, mount, network, IPC và UTS.
-- Cgroup giới hạn tài nguyên CPU, memory, PID và các controller khác.
-- Filesystem, device và socket chỉ được truy cập nếu được mount/cấp quyền.
+- A reduced default set of Linux capabilities.
+- A seccomp profile restricting certain system calls.
+- AppArmor or SELinux policies if enabled on the host and applied by the runtime.
+- Namespaces separating PIDs, mounts, networking, IPC, and UTS.
+- Cgroups limiting CPU, memory, PIDs, and other controllers.
+- Filesystems, devices, and sockets accessible only if mounted or explicitly granted.
 
-Root trên host chạy trong initial user namespace và thường có quyền quản trị toàn hệ thống: quản lý process của host, mount filesystem, thay đổi network, nạp module kernel, quản lý thiết bị và cấu hình bảo mật. Root trong container không mặc nhiên có các quyền đó, dù UID số học có thể là 0 ở cả hai phía.
+Root on the host runs in the initial user namespace and normally holds system-wide administrative privileges: managing host processes, mounting filesystems, modifying networking, loading kernel modules, managing devices, and configuring security. Container root does not inherently possess those privileges, even though the numeric UID may be 0 on both sides.
 
-| Thuộc tính | Root trong container Docker mặc định | Root trên host |
+| Attribute | Default Docker Container Root | Host Root |
 |---|---|---|
-| UID hiển thị | Thường là `0` | `0` |
-| User namespace | Thường dùng initial user namespace nếu không bật remap/rootless | Initial user namespace |
-| Capabilities | Thường chỉ có tập mặc định đã giảm | Có thể có đầy đủ quyền quản trị |
-| PID visibility | Thường chỉ thấy PID trong PID namespace container | Có thể thấy process host theo quyền truy cập |
-| Mount view | Mount namespace riêng, với các mount được cấp | Quản lý mount namespace của host |
-| Network | Network namespace riêng theo mặc định | Quản lý network stack của host |
-| Device access | Chỉ thiết bị được runtime cho phép | Có thể quản lý thiết bị host |
-| Tác động | Thường giới hạn vào container và tài nguyên được cấp, nhưng vẫn có rủi ro host | Có thể tác động toàn hệ thống |
+| Displayed UID | Typically `0` | `0` |
+| User namespace | Usually uses initial user namespace if remap/rootless is not enabled | Initial user namespace |
+| Capabilities | Usually only a reduced default subset | Can hold full administrative privileges |
+| PID visibility | Usually sees only PIDs in the container's PID namespace | Can see host processes based on access privileges |
+| Mount view | Separate mount namespace, with granted mounts | Manages the host's mount namespace |
+| Network | Separate network namespace by default | Manages the host's network stack |
+| Device access | Only devices permitted by the runtime | Can manage host devices |
+| Impact | Usually limited to the container and granted resources, though host risk remains | Can affect the entire system |
 
-Đây là so sánh khái quát. Container dùng `--privileged`, host namespace, bind mount nhạy cảm hoặc Docker socket có thể làm ranh giới yếu đi đáng kể.
+This is a general comparison. Containers using `--privileged`, host namespaces, sensitive bind mounts, or the Docker socket can significantly weaken the boundary.
 
-### 3. User namespace và UID/GID mapping
+### 3. User Namespaces and UID/GID Mapping
 
-User namespace cho phép UID/GID bên trong namespace ánh xạ sang một dải ID khác ở namespace cha. Ví dụ mapping minh họa:
+User namespaces allow UIDs/GIDs inside a namespace to map to a different ID range in the parent namespace. Illustrative mapping:
 
-| UID trong container | UID trên host | Ý nghĩa |
+| UID in Container | UID on Host | Meaning |
 |---:|---:|---|
-| `0` | `231072` | Root trong container được ánh xạ thành UID không đặc quyền trên host |
-| `1` | `231073` | UID 1 trong container ánh xạ sang UID kế tiếp |
-| `2` | `231074` | UID 2 trong container ánh xạ sang UID kế tiếp |
+| `0` | `231072` | Root inside the container maps to an unprivileged UID on the host |
+| `1` | `231073` | UID 1 inside the container maps to the next UID |
+| `2` | `231074` | UID 2 inside the container maps to the next UID |
 | ... | ... | ... |
-| `65535` | `296607` | ID cuối trong dải minh họa 65.536 UID |
+| `65535` | `296607` | Last ID in the illustrative 65,536-UID range |
 
-Mapping thực tế do runtime và cấu hình subordinate UID/GID quyết định. Các số trên chỉ là ví dụ, không phải giá trị mặc định cố định cho mọi Docker host.
+The actual mapping is determined by the runtime and subordinate UID/GID configuration. The numbers above are examples only, not fixed defaults across all Docker hosts.
 
-Trong `/proc/self/uid_map`, mỗi dòng có ba cột:
+In `/proc/self/uid_map`, each line has three columns:
 
 ```text
          inside-UID   outside-UID   length
 ```
 
-Ví dụ:
+Example:
 
 ```text
 0 231072 65536
 ```
 
-Nghĩa là UID từ `0` đến `65535` trong user namespace được ánh xạ thành UID từ `231072` đến `296607` trong namespace cha. GID được ánh xạ tương tự qua `/proc/self/gid_map`.
+This means UIDs `0` through `65535` inside the user namespace map to UIDs `231072` through `296607` in the parent namespace. GIDs are mapped similarly via `/proc/self/gid_map`.
 
-Kiểm tra trong container:
+Checking inside the container:
 
 ```bash
 id
@@ -100,13 +100,13 @@ cat /proc/self/uid_map
 cat /proc/self/gid_map
 ```
 
-Khi user namespace mapping được bật, tiến trình có thể là root bên trong container nhưng không sở hữu quyền root tương ứng trên host. File bind mount có thể hiển thị UID/GID số khác với kỳ vọng; cần tính đến mapping khi thiết kế quyền sở hữu file và thư mục.
+When user namespace mapping is enabled, a process can be root inside the container without holding corresponding root privileges on the host. Bind-mounted files may display unexpected numeric UIDs/GIDs; account for the mapping when designing file and directory ownership.
 
 ### 4. Docker userns-remap
 
-Docker Engine rootful có thể dùng `userns-remap` để chạy container trong user namespace được ánh xạ sang subordinate UID/GID trên host. Cấu hình thường dùng tài khoản `dockremap` hoặc tài khoản được chỉ định, với dải ID khai báo trong `/etc/subuid` và `/etc/subgid`.
+Rootful Docker Engine can use `userns-remap` to run containers in a user namespace mapped to subordinate UIDs/GIDs on the host. The configuration typically uses the `dockremap` account or a specified account, with ID ranges declared in `/etc/subuid` and `/etc/subgid`.
 
-Ví dụ cấu hình minh họa trong `/etc/docker/daemon.json`:
+Illustrative configuration in `/etc/docker/daemon.json`:
 
 ```json
 {
@@ -114,129 +114,129 @@ Ví dụ cấu hình minh họa trong `/etc/docker/daemon.json`:
 }
 ```
 
-Docker dùng dải subordinate ID phù hợp với cấu hình hệ thống. Cần kiểm tra file `/etc/subuid`, `/etc/subgid` và tài liệu phiên bản Docker đang chạy để biết mapping thực tế.
+Docker uses subordinate ID ranges according to the system configuration. Check `/etc/subuid`, `/etc/subgid`, and the documentation for your Docker version to know the actual mapping.
 
-Một số hệ quả khi bật remapping:
+Consequences when remapping is enabled:
 
-- UID 0 trong container ánh xạ sang UID subordinate không đặc quyền trên host.
-- Container khó truy cập trực tiếp file host thuộc root hoặc user khác nếu mapping không có quyền.
-- Dữ liệu trong Docker data-root có thể được lưu với ownership đã remap.
-- Bind mount cần điều chỉnh owner/permission phù hợp với UID/GID sau mapping.
-- Một số workload cần truy cập thiết bị, filesystem đặc biệt hoặc mount host có thể cần cấu hình bổ sung hoặc không tương thích.
+- UID 0 in the container maps to an unprivileged subordinate UID on the host.
+- Containers cannot easily access host files owned by root or other users directly if the mapped identity lacks permission.
+- Data in Docker `data-root` may be stored with remapped ownership.
+- Bind mounts require owner/permission adjustments matching the mapped UID/GID.
+- Workloads needing device access, special filesystems, or host mounts may need additional configuration or be incompatible.
 
-Không nên tự `chown -R` toàn bộ thư mục Docker data-root để xử lý lỗi permission. Thay đổi ownership không đúng có thể làm Docker daemon không khởi động hoặc gây hỏng dữ liệu. Hãy xác định mapping, loại mount và đường dẫn cụ thể trước khi điều chỉnh.
+Do not run `chown -R` across the entire Docker `data-root` directory to fix permission errors. Incorrect ownership changes can prevent the Docker daemon from starting or corrupt data. Identify the mapping, mount type, and specific path before adjusting anything.
 
-### 5. Docker rootless khác với userns-remap
+### 5. How Rootless Docker Differs from userns-remap
 
-Hai chế độ đều sử dụng user namespace nhưng ranh giới bảo vệ khác nhau:
+Both modes use user namespaces, but their protection boundaries differ:
 
-| Đặc điểm | Userns-remap | Rootless Docker |
+| Characteristic | userns-remap | Rootless Docker |
 |---|---|---|
-| Docker daemon | Thường vẫn chạy với quyền root trên host | Chạy dưới tài khoản user không đặc quyền |
-| Container UID 0 | Ánh xạ sang subordinate UID/GID | Ánh xạ trong user namespace thuộc tiến trình rootless daemon |
-| Phạm vi giảm quyền | Giảm quyền container so với host | Giảm quyền cả daemon và container so với host |
-| Cấu hình | `userns-remap` và subordinate ID | Rootless setup, user namespace và runtime/network helper tương ứng |
-| Tác động khi daemon bị xâm nhập | Daemon root vẫn là rủi ro lớn trên host | Daemon bị giới hạn trong quyền của user chạy daemon, dù vẫn có thể gây thiệt hại cho dữ liệu user đó |
+| Docker daemon | Usually still runs with root privileges on the host | Runs under an unprivileged user account |
+| Container UID 0 | Maps to subordinate UID/GID | Maps inside a user namespace owned by the rootless daemon process |
+| Privilege-reduction scope | Reduces container privileges relative to the host | Reduces privileges of both the daemon and containers relative to the host |
+| Configuration | `userns-remap` and subordinate IDs | Rootless setup, user namespaces, and corresponding runtime/network helpers |
+| Impact if daemon is compromised | Root daemon remains a major risk on the host | Daemon is bounded by the privileges of the user running it, though it can still harm that user's data |
 
-Rootless không có nghĩa container không thể chạy tiến trình với UID 0 bên trong namespace. Nó có nghĩa UID 0 đó được ánh xạ sang danh tính không đặc quyền trên host, và Docker daemon cũng không cần quyền root toàn hệ thống.
+Rootless does not mean a container cannot run a process with UID 0 inside its namespace. It means that UID 0 is mapped to an unprivileged identity on the host, and the Docker daemon also does not require system-wide root privileges.
 
-Kiểm tra Docker rootless:
+Checking rootless Docker:
 
 ```bash
 docker info --format '{{json .SecurityOptions}}'
 docker info | grep -i rootless
 ```
 
-Rootless có một số giới hạn phụ thuộc kernel, cgroup delegation, network driver và cấu hình host. Ví dụ, việc bind port thấp hơn 1024, truy cập thiết bị hoặc quản lý một số loại network có thể cần cấu hình bổ sung. Cần đánh giá workload thực tế trước khi chuyển môi trường.
+Rootless has limitations depending on the kernel, cgroup delegation, network drivers, and host configuration. For example, binding ports below 1024, accessing devices, or managing certain network types may require extra setup. Evaluate actual workloads before migrating environments.
 
-### 6. Linux capabilities: root không đồng nghĩa có mọi quyền
+### 6. Linux Capabilities: Root Does Not Mean All Privileges
 
-Linux capabilities chia quyền quản trị truyền thống thành các nhóm nhỏ. Một tiến trình có UID 0 nhưng không có capability tương ứng vẫn có thể bị từ chối một thao tác. Docker mặc định thường loại bỏ nhiều capability nguy hiểm và giữ lại một tập giới hạn để ứng dụng thông thường hoạt động.
+Linux capabilities split traditional administrative privileges into smaller groups. A process with UID 0 that lacks a given capability can still be denied an operation. Docker by default drops many dangerous capabilities and retains a limited set so standard applications function.
 
-Một số capability đáng chú ý:
+Notable capabilities:
 
-| Capability | Khả năng tiêu biểu | Rủi ro nếu cấp rộng |
+| Capability | Typical Ability | Risk if Granted Broadly |
 |---|---|---|
-| `CAP_SYS_ADMIN` | Nhiều thao tác quản trị kernel, mount và namespace | Rất rộng, có thể làm suy yếu mạnh ranh giới container |
-| `CAP_SYS_MODULE` | Nạp/gỡ kernel module trong phạm vi được phép | Có thể tác động kernel host |
-| `CAP_SYS_PTRACE` | Trace/inspect process theo phạm vi quyền | Có thể đọc hoặc điều khiển process khác nếu các kiểm tra cho phép |
-| `CAP_NET_ADMIN` | Thay đổi cấu hình network | Có thể thay đổi network namespace hoặc cấu hình host nếu dùng chung namespace |
-| `CAP_NET_RAW` | Tạo raw/packet socket | Cho phép một số thao tác mạng mức thấp |
-| `CAP_DAC_OVERRIDE` | Bỏ qua một số kiểm tra quyền truy cập file DAC | Có thể đọc/ghi file mà UID/GID thông thường không được phép |
-| `CAP_CHOWN` | Thay đổi owner/group của file | Có thể thay ownership trên filesystem được mount và có quyền ghi |
-| `CAP_MKNOD` | Tạo special file | Kết hợp device access có thể mở rộng bề mặt tấn công |
-| `CAP_SYS_CHROOT` | Thay đổi root directory của process | Có thể hỗ trợ một số thao tác filesystem nhạy cảm |
+| `CAP_SYS_ADMIN` | Many kernel, mount, and namespace admin operations | Very broad; can severely weaken container boundaries |
+| `CAP_SYS_MODULE` | Loading/unloading kernel modules within allowed scope | Can affect the host kernel |
+| `CAP_SYS_PTRACE` | Tracing/inspecting processes within privilege scope | Can read or control other processes if other checks permit |
+| `CAP_NET_ADMIN` | Modifying network configurations | Can alter the network namespace or host config if sharing network namespace |
+| `CAP_NET_RAW` | Creating raw/packet sockets | Enables certain low-level network operations |
+| `CAP_DAC_OVERRIDE` | Bypassing certain DAC file permission checks | Can read/write files not permitted to normal UIDs/GIDs |
+| `CAP_CHOWN` | Changing file owner/group | Can alter ownership on mounted writable filesystems |
+| `CAP_MKNOD` | Creating special files | Combined with device access, can expand the attack surface |
+| `CAP_SYS_CHROOT` | Changing a process's root directory | Can assist certain sensitive filesystem operations |
 
-Kiểm tra capability của process:
+Inspecting a process's capabilities:
 
 ```bash
 grep '^Cap' /proc/self/status
 ```
 
-Các trường như `CapInh`, `CapPrm`, `CapEff`, `CapBnd` và `CapAmb` biểu diễn các tập capability theo trạng thái tiến trình. Có thể dùng `capsh --decode` trên hệ thống có cài công cụ để giải mã bitmask.
+Fields like `CapInh`, `CapPrm`, `CapEff`, `CapBnd`, and `CapAmb` represent capability sets by process state. Use `capsh --decode` on systems with the tool installed to decode bitmasks.
 
-Không nên cấp `CAP_SYS_ADMIN` chỉ để một lệnh trong container chạy được. Hãy xác định system call hoặc thao tác cụ thể cần quyền gì, rồi cấp capability hẹp nhất nếu thực sự cần.
+Do not grant `CAP_SYS_ADMIN` just to get a command inside a container running. Identify the specific system call or operation needing permission, then grant the narrowest capability if truly required.
 
-### 7. `--privileged` làm thay đổi ranh giới bảo mật
+### 7. `--privileged` Alters the Security Boundary
 
-Chạy container với:
+Running a container with:
 
 ```bash
 docker run --privileged image:tag
 ```
 
-trao cho container quyền rộng hơn nhiều so với cấu hình mặc định. Tùy runtime và nền tảng, chế độ privileged có thể cấp gần như toàn bộ Linux capabilities, nới lỏng device cgroup, cho phép truy cập nhiều thiết bị host và thay đổi một số ràng buộc bảo mật như seccomp hoặc LSM profile.
+grants the container far broader privileges than the default configuration. Depending on the runtime and platform, privileged mode can grant nearly all Linux capabilities, relax device cgroups, allow access to many host devices, and alter security constraints such as seccomp or LSM profiles.
 
-Container privileged vẫn chạy trong một số namespace riêng theo cấu hình, nhưng các giới hạn đã được nới đáng kể. Không nên coi nó là container “an toàn vì vẫn có container ID”. Một lỗ hổng trong tiến trình privileged có thể tạo đường tác động tới kernel, thiết bị hoặc tài nguyên host.
+A privileged container still runs within some separate namespaces depending on configuration, but constraints are substantially loosened. Do not treat it as "safe because it still has a container ID." A vulnerability in a privileged process can create a path to affect the kernel, devices, or host resources.
 
-Nếu workload cần một khả năng đặc biệt, hãy ưu tiên:
+If a workload requires a special ability, prefer:
 
-1. Xác định đúng thao tác cần thực hiện.
-2. Cấp capability cụ thể bằng `--cap-add` thay vì `--privileged`.
-3. Chỉ map đúng device cần dùng bằng `--device`.
-4. Giữ seccomp và AppArmor/SELinux policy nếu tương thích.
-5. Không dùng host PID/network namespace trừ khi có yêu cầu rõ ràng.
-6. Chạy với UID/GID không đặc quyền nếu ứng dụng hỗ trợ.
+1. Identifying the exact operation needed.
+2. Granting a specific capability with `--cap-add` instead of `--privileged`.
+3. Mapping only the exact device needed with `--device`.
+4. Keeping seccomp and AppArmor/SELinux policies if compatible.
+5. Avoiding host PID/network namespaces unless clearly required.
+6. Running with an unprivileged UID/GID if supported by the application.
 
-### 8. Namespace tách góc nhìn, không thay thế kiểm soát quyền
+### 8. Namespaces Isolate Views, Not Replace Access Controls
 
-Namespace làm cho process trong container có góc nhìn riêng về một số tài nguyên, nhưng không phải mọi thao tác trong namespace đều vô hại với host. Mức cô lập phụ thuộc namespace nào được tạo, capability nào được giữ và tài nguyên host nào được đưa vào container.
+Namespaces give container processes an isolated view of certain resources, but not every operation inside a namespace is harmless to the host. Isolation strength depends on which namespaces are created, which capabilities are retained, and which host resources are exposed into the container.
 
-Ví dụ:
+For example:
 
-- PID namespace riêng giúp process trong container không mặc định nhìn thấy toàn bộ process host.
-- `--pid=host` chia sẻ PID namespace host, làm container nhìn thấy process host theo quyền và các kiểm soát khác.
-- Network namespace riêng tách interface và route; `--network=host` dùng network namespace host, nên thao tác có capability network phù hợp có thể tác động network host.
-- Mount namespace riêng tách mount view; bind mount `/` của host vào container lại đưa cây filesystem host vào phạm vi truy cập.
-- IPC namespace riêng tách một số IPC object; `--ipc=host` chia sẻ IPC namespace host.
+- A separate PID namespace prevents container processes from seeing all host processes by default.
+- `--pid=host` shares the host PID namespace, letting the container see host processes subject to permissions and other controls.
+- A separate network namespace isolates interfaces and routes; `--network=host` uses the host network namespace, so operations with appropriate network capabilities can affect host networking.
+- A separate mount namespace isolates the mount view; bind mounting host `/` into the container brings the host filesystem tree back into reach.
+- A separate IPC namespace isolates certain IPC objects; `--ipc=host` shares the host IPC namespace.
 
-Các tùy chọn host namespace cần được xem là mở rộng quyền truy cập, không phải chỉ là tối ưu hiệu năng. Chỉ bật từng namespace sharing khi workload thực sự cần và đã đánh giá rủi ro.
+Host namespace options should be viewed as expanding access privileges, not merely as performance optimizations. Enable namespace sharing only when the workload genuinely needs it and risks have been assessed.
 
-### 9. Bind mount và Docker socket có thể trao quyền host rất lớn
+### 9. Bind Mounts and the Docker Socket Can Grant Extensive Host Privileges
 
-Ngay cả khi container chạy với UID không phải 0, một bind mount có quyền ghi vào thư mục nhạy cảm trên host có thể cho phép sửa dữ liệu host trong phạm vi quyền của mount. Ví dụ mount `/etc`, thư mục SSH, Docker data-root hoặc thư mục hệ thống vào container có thể làm lộ hoặc thay đổi cấu hình host.
+Even when a container runs with a non-zero UID, a writable bind mount to a sensitive host directory can allow modifying host data within the mount's permissions. For example, mounting `/etc`, an SSH directory, Docker `data-root`, or system directories into a container can expose or alter host configurations.
 
-Đặc biệt nguy hiểm là mount Docker socket:
+Mounting the Docker socket is especially dangerous:
 
 ```bash
 docker run -v /var/run/docker.sock:/var/run/docker.sock image:tag
 ```
 
-Docker daemon rootful thường có quyền rất cao trên host. Người có thể gọi API qua socket có thể tạo container mới với privileged mode, mount filesystem host hoặc điều khiển workload khác. Vì vậy, quyền truy cập Docker socket thường gần tương đương quyền quản trị host, dù process gọi socket không có UID 0.
+A rootful Docker daemon normally holds very high privileges on the host. Anyone able to call the API via the socket can create new containers in privileged mode, mount the host filesystem, or control other workloads. Therefore, Docker socket access is often nearly equivalent to host administrative privileges, even if the calling process does not have UID 0.
 
-Nguyên tắc:
+Principles:
 
-- Không mount Docker socket vào ứng dụng thông thường.
-- Nếu automation cần điều khiển Docker, dùng một cơ chế có authorization/proxy và scope hành động giới hạn; không giả định socket Unix tự cung cấp RBAC.
-- Không mount thư mục host nhạy cảm nếu chỉ cần một file cấu hình; mount read-only khi có thể.
-- Kiểm tra source và target của mọi bind mount trong Compose/`docker run`.
-- Tách quyền truy cập daemon khỏi quyền pull/push image trong registry.
+- Do not mount the Docker socket into regular applications.
+- If automation needs to control Docker, use a mechanism with authorization/proxying and restricted action scope; do not assume Unix sockets inherently provide RBAC.
+- Do not mount a sensitive host directory if only a single config file is needed; mount read-only whenever possible.
+- Inspect the source and target of every bind mount in Compose/`docker run`.
+- Separate daemon access permissions from registry image pull/push permissions.
 
-### 10. Device access và host filesystem
+### 10. Device Access and Host Filesystems
 
-Container không mặc định được phép truy cập mọi thiết bị host. Docker quản lý danh sách device và device cgroup policy. Tùy chọn `--device` cấp một thiết bị cụ thể vào container; `--privileged` có thể nới rộng quyền truy cập device đáng kể.
+Containers are not allowed to access all host devices by default. Docker manages the device list and device cgroup policy. The `--device` option exposes a specific device into the container; `--privileged` can expand device access significantly.
 
-Ví dụ cấp một thiết bị cụ thể:
+Example granting a specific device:
 
 ```bash
 docker run --rm \
@@ -244,21 +244,21 @@ docker run --rm \
   camera-app:1.0
 ```
 
-Chỉ cấp quyền đọc trong ví dụ nếu ứng dụng không cần ghi. Kiểm tra major/minor, permission và capability cần thiết. Không cấp toàn bộ `/dev` hoặc privileged chỉ vì một thiết bị không hoạt động.
+Grant only read permission in the example if the application does not need writes. Verify major/minor numbers, permissions, and required capabilities. Do not grant all of `/dev` or privileged mode just because one device fails to work.
 
-Tương tự, bind mount filesystem host có thể đưa file vào container nhưng không tự động thay đổi UID mapping. Quyền đọc/ghi vẫn chịu DAC permission, ACL, mount option, LSM policy và user namespace mapping.
+Similarly, bind mounting a host filesystem makes files available in the container but does not automatically change UID mapping. Read/write access remains governed by DAC permissions, ACLs, mount options, LSM policies, and user namespace mapping.
 
-### 11. Seccomp, AppArmor và SELinux bổ sung cho UID/capabilities
+### 11. Seccomp, AppArmor, and SELinux Complement UID/Capabilities
 
-Giảm UID và capabilities là một lớp bảo vệ; runtime còn có thể giới hạn system call và hành vi truy cập tài nguyên:
+Reducing UID and capabilities is one defense layer; the runtime can also restrict system calls and resource access behaviors:
 
-- **Seccomp:** lọc system call mà tiến trình được phép gọi. Docker thường áp dụng profile mặc định trên Linux nếu không bị vô hiệu hóa.
-- **AppArmor:** gán profile kiểm soát truy cập file, capability và một số hành vi của process.
-- **SELinux:** dùng label và policy mandatory access control để kiểm soát truy cập đối tượng.
-- **No-new-privileges:** ngăn process có thêm privilege qua một số cơ chế như setuid/setgid executable hoặc file capability khi exec.
-- **Read-only root filesystem:** giảm khả năng ghi thay đổi vào filesystem gốc của container.
+- **Seccomp:** filters system calls a process is allowed to make. Docker normally applies a default profile on Linux unless disabled.
+- **AppArmor:** assigns profiles controlling file access, capabilities, and certain process behaviors.
+- **SELinux:** uses labels and mandatory access control policies to govern object access.
+- **No-new-privileges:** prevents processes from gaining additional privileges via mechanisms such as setuid/setgid executables or file capabilities on exec.
+- **Read-only root filesystem:** reduces the ability to write modifications to the container's base filesystem.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run --rm \
@@ -270,13 +270,13 @@ docker run --rm \
   my-company/api:1.0
 ```
 
-Ứng dụng cần hỗ trợ chạy với UID/GID được chỉ định và không ghi vào các đường dẫn read-only. Nếu cần ghi log/cache, mount riêng các thư mục cần thiết với quyền tối thiểu. `--cap-drop ALL` có thể làm ứng dụng hoặc entrypoint không hoạt động nếu thực sự cần capability; chỉ bổ sung capability cụ thể sau khi xác định nhu cầu.
+The application must support running with the specified UID/GID and not writing to read-only paths. If writing logs/cache is needed, mount dedicated directories with minimal permissions. `--cap-drop ALL` can break an application or entrypoint if it genuinely needs a capability; add back only specific capabilities after confirming the need.
 
-Seccomp/LSM profile cụ thể phụ thuộc host. Không tắt tất cả lớp bảo vệ để sửa một lỗi permission mà chưa xác định nguyên nhân.
+Specific seccomp/LSM profiles depend on the host. Do not disable all protection layers to fix a permission error without identifying the root cause.
 
-### 12. Chạy ứng dụng bằng user không phải root
+### 12. Running Applications as a Non-Root User
 
-Nên tạo user riêng trong image và dùng user đó để chạy ứng dụng:
+Create a dedicated user in the image and use that user to run the application:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -291,60 +291,60 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Với base image Alpine, lệnh tạo user/group khác, ví dụ `addgroup -S` và `adduser -S`. Cần dùng đúng package/tool có trong base image.
+With an Alpine base image, commands for creating users/groups differ, such as `addgroup -S` and `adduser -S`. Use the exact packages/tools present in the base image.
 
-Chỉ thị `USER` đặt user mặc định cho các instruction `RUN` tiếp theo và process mặc định khi container chạy, trừ khi runtime override bằng `--user` hoặc cấu hình tương ứng. `USER 10001:10001` giảm quyền DAC của ứng dụng; nó không tự bật userns-remap và không thay thế capability/seccomp/LSM policy.
+The `USER` directive sets the default user for subsequent `RUN` instructions and the default process when the container runs, unless overridden at runtime by `--user` or equivalent settings. `USER 10001:10001` reduces the application's DAC privileges; it does not enable `userns-remap` on its own and does not replace capability/seccomp/LSM policies.
 
-Kiểm tra:
+Verification:
 
 ```bash
 docker run --rm my-company/api:1.0 id
 ```
 
-Nếu ứng dụng cần ghi thư mục dữ liệu, tạo thư mục và đặt owner trong lúc build hoặc mount volume với UID/GID phù hợp. Không chạy ứng dụng root chỉ để né lỗi ownership.
+If the application needs to write to a data directory, create the directory and set ownership at build time or mount a volume with matching UID/GID. Do not run the application as root just to bypass ownership errors.
 
-### 13. Ví dụ UID mapping và quyền file bind mount
+### 13. Example of UID Mapping and Bind Mount File Permissions
 
-Giả sử container chạy với UID `10001`, nhưng host bind mount thư mục `/srv/app-data` vào `/app/data`. Kernel kiểm tra quyền dựa trên danh tính đã ánh xạ và quyền file ở host.
+Suppose a container runs with UID `10001`, and the host bind-mounts `/srv/app-data` to `/app/data`. The kernel checks permissions based on the mapped identity and file permissions on the host.
 
-Trong cấu hình không remap, UID 10001 trong container thường tương ứng UID 10001 trên host. Với userns-remap, UID 10001 có thể ánh xạ sang một subordinate UID khác. Vì vậy, file có owner `10001:10001` trên host không nhất thiết được xem là thuộc user `10001` trong container khi mapping khác nhau.
+In an unremapped setup, UID 10001 in the container typically corresponds to UID 10001 on the host. With `userns-remap`, UID 10001 may map to a different subordinate UID. Thus, a file owned by `10001:10001` on the host is not necessarily treated as owned by user `10001` inside the container when mappings differ.
 
-Chẩn đoán permission:
+Diagnosing permissions:
 
 ```bash
-# Trong container
+# Inside the container
 id
 stat -c '%u:%g %a %n' /app/data
 cat /proc/self/uid_map
 cat /proc/self/gid_map
 
-# Trên host
+# On the host
 stat -c '%u:%g %a %n' /srv/app-data
 ```
 
-Đừng giải quyết mặc định bằng `chmod 777`. Xác định mapping, owner, group, ACL và quyền cần thiết; sau đó cấp quyền hẹp cho đúng UID/GID hoặc group. Với userns-remap, cần ánh xạ owner theo subordinate ID hoặc dùng volume do Docker quản lý phù hợp.
+Do not default to `chmod 777`. Identify the mapping, owner, group, ACLs, and required permissions; then grant narrow permissions to the exact UID/GID or group. With `userns-remap`, align ownership to the subordinate ID or use appropriately managed Docker volumes.
 
-### 14. Kiểm tra danh tính và security options của container
+### 14. Inspecting Container Identity and Security Options
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ```bash
-# User trong container
+# User inside the container
 docker exec app id
 
-# UID/GID mapping và capability của process
+# Process UID/GID mapping and capabilities
 docker exec app sh -c 'cat /proc/self/uid_map; cat /proc/self/gid_map; grep "^Cap" /proc/self/status'
 
-# Cấu hình user, privileged, capabilities và namespace mode
+# User, privileged, capabilities, and namespace mode configuration
 docker inspect --format \
   'User={{.Config.User}} Privileged={{.HostConfig.Privileged}} Userns={{.HostConfig.UsernsMode}} CapAdd={{json .HostConfig.CapAdd}} CapDrop={{json .HostConfig.CapDrop}} PidMode={{.HostConfig.PidMode}} NetworkMode={{.HostConfig.NetworkMode}}' \
   app
 
-# Security options daemon
+# Daemon security options
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-Trên host, lấy PID init của container và kiểm tra UID/capability của process:
+On the host, retrieve the container's init PID and inspect process UID/capabilities:
 
 ```bash
 PID=$(docker inspect --format '{{.State.Pid}}' app)
@@ -352,11 +352,11 @@ grep -E '^(Uid|Gid|Cap|NoNewPrivs):' "/proc/$PID/status"
 cat "/proc/$PID/uid_map"
 ```
 
-Các trường trong `/proc/<pid>/status` mô tả process cụ thể. `CapEff` là effective capability bitmask; cần giải mã đúng theo Linux capability definitions. Không nên chỉ xem cấu hình Compose mà bỏ qua trạng thái container đã tạo.
+Fields in `/proc/<pid>/status` describe that specific process. `CapEff` is the effective capability bitmask; decode it against Linux capability definitions. Do not only look at Compose configs while ignoring the state of the created container.
 
-### 15. Kubernetes: root trong container và securityContext
+### 15. Kubernetes: Root in Containers and securityContext
 
-Kubernetes cho phép khai báo UID/GID và các giới hạn bảo mật trong `securityContext`. Ví dụ:
+Kubernetes lets you declare UID/GID and security constraints in `securityContext`. Example:
 
 ```yaml
 apiVersion: v1
@@ -380,65 +380,65 @@ spec:
           drop: ["ALL"]
 ```
 
-`runAsNonRoot` yêu cầu runtime xác minh process không chạy UID 0. `runAsUser`/`runAsGroup` đặt danh tính process; `allowPrivilegeEscalation: false` hạn chế việc tăng privilege; `capabilities.drop: ["ALL"]` loại bỏ capabilities được cấp; `readOnlyRootFilesystem` làm root filesystem read-only; `RuntimeDefault` yêu cầu seccomp profile mặc định của runtime.
+`runAsNonRoot` requires the runtime to verify the process does not run as UID 0. `runAsUser`/`runAsGroup` set process identity; `allowPrivilegeEscalation: false` restricts privilege escalation; `capabilities.drop: ["ALL"]` removes granted capabilities; `readOnlyRootFilesystem` makes the root filesystem read-only; `RuntimeDefault` requests the runtime's default seccomp profile.
 
-Các trường này không tự động chứng minh user namespace đã được bật. User namespace support trong Kubernetes phụ thuộc phiên bản, runtime và cấu hình cluster. Cần phân biệt `runAsUser` (chọn UID trong container) với user namespace mapping (ánh xạ UID giữa namespace và host).
+These fields do not automatically prove user namespaces are enabled. User namespace support in Kubernetes depends on version, runtime, and cluster configuration. Distinguish `runAsUser` (choosing a UID inside the container) from user namespace mapping (mapping UIDs between namespaces and the host).
 
-### 16. Những cấu hình làm yếu ranh giới container
+### 16. Configurations That Weaken Container Boundaries
 
-| Cấu hình | Vì sao rủi ro | Hướng giảm thiểu |
+| Configuration | Why It Is Risky | Mitigation |
 |---|---|---|
-| `--privileged` | Cấp nhiều capability/device và nới policy | Tránh dùng; cấp capability/device cụ thể |
-| Mount Docker socket | Có thể điều khiển daemon rootful và tạo container quyền cao | Không mount; dùng API/proxy có authorization hẹp |
-| `--pid=host` | Nhìn thấy process host và mở rộng khả năng tương tác | Dùng PID namespace riêng |
-| `--network=host` | Chia sẻ network stack host | Dùng bridge hoặc network riêng |
-| Bind mount `/` hoặc `/etc` | Đưa filesystem nhạy cảm của host vào container | Chỉ mount đúng path cần thiết, read-only nếu có thể |
-| `CAP_SYS_ADMIN` | Capability rất rộng | Xác định thao tác cụ thể và tránh cấp nếu không bắt buộc |
-| `CAP_SYS_MODULE` | Có thể tác động kernel module | Không cấp cho workload ứng dụng |
-| `seccomp=unconfined` | Bỏ lọc system call mặc định | Giữ profile mặc định hoặc dùng profile tùy chỉnh tối thiểu |
-| Chạy UID 0 không cần thiết | Tăng tác động của lỗi ứng dụng và quyền file | Dùng UID/GID riêng, non-root |
+| `--privileged` | Grants many capabilities/devices and relaxes policies | Avoid; grant specific capabilities/devices instead |
+| Mounting Docker socket | Can control a rootful daemon and create high-privilege containers | Do not mount; use an API/proxy with narrow authorization |
+| `--pid=host` | Exposes host processes and expands interaction potential | Use a separate PID namespace |
+| `--network=host` | Shares the host network stack | Use bridge or isolated networks |
+| Bind mounting `/` or `/etc` | Exposes sensitive host filesystems into the container | Mount only the exact needed path, read-only if possible |
+| `CAP_SYS_ADMIN` | Very broad capability | Identify the exact operation and avoid granting unless mandatory |
+| `CAP_SYS_MODULE` | Can manipulate kernel modules | Do not grant to application workloads |
+| `seccomp=unconfined` | Disables default system call filtering | Keep the default profile or use a minimal custom profile |
+| Unnecessary UID 0 | Increases impact of application bugs and file permissions | Use a dedicated, non-root UID/GID |
 
-Một cấu hình riêng lẻ không phải lúc nào cũng tạo ra host compromise, nhưng kết hợp nhiều quyền rộng sẽ làm ranh giới khó bảo vệ hơn. Đánh giá cả capability, namespace, mount, device, daemon API và LSM policy như một tập hợp.
+An individual setting does not always lead to a host compromise, but combining multiple broad permissions makes boundaries harder to defend. Evaluate capabilities, namespaces, mounts, devices, daemon APIs, and LSM policies as a combined whole.
 
-### 17. Nguyên tắc thiết kế least privilege
+### 17. Least-Privilege Design Principles
 
-Khi triển khai container, áp dụng các nguyên tắc sau:
+When deploying containers, apply these principles:
 
-1. Chạy process bằng UID/GID không phải root nếu ứng dụng hỗ trợ.
-2. Bật userns-remap hoặc rootless mode khi phù hợp với yêu cầu vận hành.
-3. Giữ capability mặc định hoặc drop toàn bộ rồi chỉ add capability đã chứng minh cần thiết.
-4. Không dùng `--privileged` như cách xử lý permission nhanh.
-5. Giữ seccomp và AppArmor/SELinux policy; tránh `unconfined` nếu không có lý do.
-6. Bật `no-new-privileges` để hạn chế privilege escalation qua exec.
-7. Dùng read-only root filesystem và chỉ mount các thư mục ghi cần thiết.
-8. Không chia sẻ host PID/network/IPC namespace trừ khi cần rõ ràng.
-9. Không mount Docker socket, host root filesystem hoặc device không cần thiết.
-10. Kiểm tra UID mapping, ownership và security options của container sau deploy.
+1. Run processes under a non-root UID/GID if supported by the application.
+2. Enable `userns-remap` or rootless mode when suited to operational requirements.
+3. Keep default capabilities or drop all and add back only capabilities proven necessary.
+4. Do not use `--privileged` as a quick permission fix.
+5. Keep seccomp and AppArmor/SELinux policies; avoid `unconfined` without justification.
+6. Enable `no-new-privileges` to restrict privilege escalation via exec.
+7. Use a read-only root filesystem and mount only required writable directories.
+8. Do not share host PID/network/IPC namespaces unless explicitly required.
+9. Do not mount the Docker socket, host root filesystem, or unnecessary devices.
+10. Verify UID mapping, ownership, and container security options after deployment.
 
-### 18. Các hiểu nhầm thường gặp
+### 18. Common Misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| `id` hiển thị `uid=0` nghĩa là container có root host | Cần xem user namespace mapping, capability và tài nguyên được cấp |
-| Container mặc định luôn ánh xạ root sang UID không đặc quyền trên host | Docker rootful không bật userns-remap thường ánh xạ UID 0 trực tiếp; rootless/remap mới thay đổi mapping |
-| Chạy non-root là đủ bảo vệ container | Vẫn cần namespace, capability, seccomp, LSM, mount và daemon access policy |
-| `--privileged` chỉ cho phép thêm một vài device | Nó nới nhiều ràng buộc bảo mật và trao quyền rất rộng |
-| Container root có thể luôn mount host filesystem | Cần capability, namespace và các kiểm tra kernel phù hợp; policy có thể chặn |
-| Docker socket chỉ là một file Unix bình thường | Quyền gọi daemon API rootful thường tương đương quyền kiểm soát host rất lớn |
-| `runAsUser: 10001` bật user namespace | Đây chỉ đặt UID trong container; UID mapping là cơ chế khác |
-| `--read-only` làm mọi dữ liệu container bất biến | Các volume/tmpfs mount được cấp vẫn có thể ghi nếu cấu hình cho phép |
+| `id` showing `uid=0` means the container has host root | Must check user namespace mapping, capabilities, and granted resources |
+| Containers always map root to an unprivileged host UID by default | Rootful Docker without `userns-remap` typically maps UID 0 directly; rootless/remap changes the mapping |
+| Running non-root is enough to protect a container | Namespaces, capabilities, seccomp, LSMs, mounts, and daemon access policies are still required |
+| `--privileged` only allows adding a few devices | It relaxes many security constraints and grants very broad privileges |
+| Container root can always mount host filesystems | Requires appropriate capabilities, namespaces, and kernel checks; policies may block it |
+| The Docker socket is just an ordinary Unix file | Access to a rootful daemon API often equates to extensive host control |
+| `runAsUser: 10001` enables user namespaces | This only sets the UID inside the container; UID mapping is a separate mechanism |
+| `--read-only` makes all container data immutable | Granted volume/tmpfs mounts can still be written to if configured to allow writes |
 
-### 19. Checklist đánh giá quyền của một container
+### 19. Checklist for Evaluating a Container's Privileges
 
-- [ ] Xác định container chạy UID/GID nào bằng `id` và `docker inspect`.
-- [ ] Kiểm tra `/proc/self/uid_map` và `/proc/self/gid_map` để biết mapping.
-- [ ] Xác định Docker rootful, userns-remap hay rootless.
-- [ ] Kiểm tra `Privileged`, capabilities add/drop và `NoNewPrivs`.
-- [ ] Xác nhận PID, network, IPC và mount namespace có được chia sẻ với host không.
-- [ ] Rà soát bind mount, Docker socket và device được cấp.
-- [ ] Giữ seccomp, AppArmor/SELinux policy phù hợp.
-- [ ] Chạy non-root và read-only root filesystem nếu ứng dụng hỗ trợ.
-- [ ] Kiểm tra quyền sở hữu file host khi có user namespace mapping.
-- [ ] Đối chiếu cấu hình khai báo với container runtime thực tế sau deploy.
+- [ ] Identify which UID/GID the container runs as using `id` and `docker inspect`.
+- [ ] Check `/proc/self/uid_map` and `/proc/self/gid_map` to verify mappings.
+- [ ] Identify whether Docker is rootful, `userns-remap`, or rootless.
+- [ ] Check `Privileged`, added/dropped capabilities, and `NoNewPrivs`.
+- [ ] Confirm whether PID, network, IPC, and mount namespaces are shared with the host.
+- [ ] Review bind mounts, the Docker socket, and granted devices.
+- [ ] Retain appropriate seccomp and AppArmor/SELinux policies.
+- [ ] Run non-root and with a read-only root filesystem if supported by the application.
+- [ ] Verify host file ownership when user namespace mapping is active.
+- [ ] Cross-check declared configuration against the actual runtime container after deployment.
 
-Root trong container là danh tính được nhìn thấy bên trong container; quyền trên host phụ thuộc UID/GID mapping, user namespace, capability, namespace khác, security policy và tài nguyên host được mount/cấp. Với Docker rootful mặc định, UID 0 trong container có thể ánh xạ trực tiếp tới UID 0 trên host nhưng vẫn bị giới hạn bởi nhiều lớp bảo vệ. Userns-remap và rootless mode bổ sung ánh xạ sang UID không đặc quyền; chạy non-root, drop capability, giữ seccomp/LSM và tránh privileged, host namespace hoặc Docker socket giúp thu hẹp đáng kể tác động khi ứng dụng bị xâm nhập.
+Root inside a container is the identity seen inside the container; privileges on the host depend on UID/GID mapping, user namespaces, capabilities, other namespaces, security policies, and mounted/granted host resources. In default rootful Docker, UID 0 inside the container can map directly to UID 0 on the host while still being constrained by multiple protection layers. `userns-remap` and rootless mode add mapping to unprivileged UIDs; running non-root, dropping capabilities, keeping seccomp/LSMs, and avoiding privileged mode, host namespaces, or the Docker socket substantially narrow the impact when an application is compromised.

@@ -1,21 +1,21 @@
-# Phân biệt lỗi tiếp nhận với lỗi phát sinh trong lúc chạy
+# Distinguishing Acceptance Errors from Runtime Execution Errors
 
-## 1. Một HTTP request thành công chưa có nghĩa công việc đã thành công
+## 1. A Successful HTTP Request Does Not Mean the Work Succeeded
 
-Ứng dụng yêu cầu tạo báo cáo doanh thu gồm hàng triệu giao dịch. API xác thực người gọi, kiểm tra tham số, ghi một **job** vào database rồi trả **202 Accepted**. Mười phút sau, worker đọc dữ liệu và phát hiện tệp nguồn bị hỏng; báo cáo không thể hoàn tất.
+An application requests generating a revenue report covering millions of transactions. The API authenticates the caller, validates parameters, writes a **job** to the database, and returns **202 Accepted**. Ten minutes later, the worker reads the data and discovers the source file is corrupted; the report cannot finish.
 
-Nếu chỉ nhìn HTTP status của lần gọi đầu, client có thể nhầm **202** thành “đã tạo xong báo cáo”. Nếu backend cố trả **500** sau mười phút trên cùng request, nó cũng sai về mô hình giao tiếp: response HTTP ban đầu đã kết thúc. Lỗi phát sinh sau đó phải được thể hiện qua **trạng thái công việc**, API truy vấn trạng thái hoặc một kênh thông báo đã thỏa thuận.
+Looking only at the initial HTTP status, the client could mistake **202** for “report generated.” Conversely, if the backend tried to return **500** ten minutes later on that same request, it would violate the communication model: the initial HTTP response already ended. Errors occurring afterward must be surfaced through the **job state**, the status query API, or an agreed notification channel.
 
-Bài học trong chương **Xử lý bất đồng bộ** của module **INTEGRATION_API_REST** tập trung vào ranh giới này. Người học vận dụng thiết kế resource/URI, phương thức và mã trạng thái HTTP, hợp đồng JSON/Problem Details, idempotency, xác thực/phân quyền, OpenAPI và kiểm thử với Java/Spring.
+This lesson in the **Asynchronous Processing** chapter of the `INTEGRATION_API_REST` module focuses on this boundary. Learners apply resource/URI design, HTTP methods and status codes, JSON/Problem Details contracts, idempotency, authentication/authorization, OpenAPI, and testing with Java/Spring.
 
-Mục tiêu là thiết kế được một API trả lời chính xác hai câu hỏi **khác nhau**:
+The goal is designing an API that accurately answers two **distinct** questions:
 
-1. **Tiếp nhận:** “Hệ thống có chấp nhận chịu trách nhiệm xử lý yêu cầu này không?”
-2. **Thực thi:** “Công việc đã hoàn tất, thất bại, bị hủy hay vẫn đang chạy?”
+1. **Acceptance:** “Does the system accept responsibility for processing this request?”
+2. **Execution:** “Has the work completed, failed, been cancelled, or is it still running?”
 
-> **Nguyên tắc:** **Lỗi tiếp nhận** được trả trong response của request tạo job. **Lỗi thực thi** xảy ra sau khi job đã được nhận và phải trở thành **trạng thái/kết quả bền vững của job**. Đừng biến 202 thành lời hứa hoàn tất, cũng đừng biến mọi job FAILED thành HTTP 500 khi đọc trạng thái.
+> **Principle:** **Acceptance errors** are returned in the response to the job-creation request. **Execution errors** occur after the job has been accepted and must become **durable job state/outcome**. Never turn 202 into a promise of completion, and never turn every FAILED job into HTTP 500 when reading status.
 
-## 2. Hai đường thời gian và điểm cam kết tiếp nhận
+## 2. Two Timelines and the Acceptance Commitment Point
 
 ~~~mermaid
 sequenceDiagram
@@ -26,44 +26,44 @@ sequenceDiagram
     participant X as Data source
     C->>A: POST /api/exports + Idempotency-Key
     A->>A: Auth, quota, validate admission
-    A->>D: Ghi job + outbox trong transaction
+    A->>D: Persist job + outbox in transaction
     D-->>A: COMMIT
     A-->>C: 202 Accepted + Location: /api/export-jobs/J1
-    Note over C,A: HTTP request tạo job đã kết thúc
-    D-->>W: Event xử lý (có thể giao lại)
-    W->>X: Đọc dữ liệu, tạo báo cáo
-    X-->>W: Lỗi định dạng tệp nguồn
-    W->>D: Ghi FAILED + lỗi có cấu trúc
+    Note over C,A: Job-creation HTTP request has ended
+    D-->>W: Processing event (may redeliver)
+    W->>X: Read data, generate report
+    X-->>W: Source file format error
+    W->>D: Persist FAILED + structured error
     C->>A: GET /api/export-jobs/J1
-    A->>D: Đọc trạng thái theo quyền
+    A->>D: Read status with authorization
     D-->>A: FAILED
     A-->>C: 200 OK, body state=FAILED + error
 ~~~
 
-Trên đường thời gian này có **hai cam kết độc lập**:
+On this timeline, there are **two independent commitments**:
 
-- **Admission commitment:** sau khi trả 202 theo **hợp đồng ví dụ**, server đã ghi bền vững job và có cơ chế xử lý/khôi phục nó.
-- **Execution outcome:** chỉ khi state chuyển thành **SUCCEEDED** và kết quả dùng được, hệ thống mới nói công việc đã thành công.
+- **Admission commitment:** after returning 202 under the **illustrative contract**, the server has durably persisted the job and has a mechanism to process or recover it.
+- **Execution outcome:** only when state reaches **SUCCEEDED** with a usable result does the system claim the work succeeded.
 
-HTTP **202 Accepted theo RFC 9110** có ý nghĩa **đã được chấp nhận để xử lý nhưng chưa hoàn tất**; HTTP không tự yêu cầu mọi server phải lưu job vào một DB cụ thể. Tuy nhiên, để thiết kế API đáng tin cậy, bài này chọn hợp đồng **chỉ trả 202 sau khi lưu bền vững**. Nếu không tạo được cam kết đó, server phải báo lỗi tiếp nhận, không phát 202 giả.
+Under **RFC 9110, HTTP 202 Accepted** means **accepted for processing, not yet completed**; HTTP itself does not require every server to write jobs to a specific DB. However, to design a reliable API, this lesson chooses the contract **only return 202 after durable persistence**. If that commitment cannot be established, the server must return an acceptance error rather than issuing a false 202.
 
-### Hai loại lỗi nhìn giống nhau nhưng khác trách nhiệm
+### Two Types of Errors That Look Similar Yet Carry Different Responsibilities
 
-| Trường hợp | Giai đoạn | Nơi biểu diễn | Client cần làm |
+| Case | Stage | Where represented | What the client should do |
 |---|---|---|---|
-| JSON sai cú pháp | Trước tiếp nhận | **400 Bad Request** của POST | Sửa request |
-| Không có quyền tạo export | Trước tiếp nhận | **401/403** của POST | Xác thực hoặc xin quyền |
-| Tenant vượt hạn mức job | Trước tiếp nhận | **429** của POST, có thể Retry-After | Giảm tốc độ hoặc đợi theo policy |
-| Database không thể lưu job | Trước tiếp nhận | **503/500** tùy nguyên nhân; không trả 202 | Retry an toàn theo idempotency/tra trạng thái |
-| Tệp dữ liệu hỏng phát hiện ở phút thứ 3 | Sau tiếp nhận | **GET job: 200, state=FAILED, error=...** | Hiểu nguyên nhân, sửa nguồn và tạo intent mới nếu phù hợp |
-| Data provider 503 tạm thời khi worker chạy | Sau tiếp nhận | **RUNNING/RETRYING**, sau đó SUCCEEDED hoặc FAILED | Theo dõi job; không tự gửi lại POST |
-| Chính endpoint đọc status bị ngừng hoạt động | Trong request đọc status | **503 của GET status** | Retry GET có backoff; chưa được suy job FAILED |
+| Malformed JSON | Pre-acceptance | **400 Bad Request** on POST | Fix the request |
+| Lacks permission to create export | Pre-acceptance | **401/403** on POST | Authenticate or request permission |
+| Tenant exceeded job quota | Pre-acceptance | **429** on POST, optionally Retry-After | Slow down or wait per policy |
+| Database cannot save job | Pre-acceptance | **503/500** depending on cause; do not return 202 | Retry safely via idempotency/status check |
+| Corrupted data file detected at minute 3 | Post-acceptance | **GET job: 200, state=FAILED, error=...** | Understand cause, fix source, and submit a new intent if appropriate |
+| Temporary 503 from data provider while worker runs | Post-acceptance | **RUNNING/RETRYING**, then SUCCEEDED or FAILED | Monitor job; do not resend POST automatically |
+| Status endpoint itself goes down | During status read | **503 on GET status** | Retry GET with backoff; do not assume the job FAILED |
 
-**Điểm phân biệt:** Mã trạng thái của **GET status** mô tả **lần đọc status có thành công không**; trường **state** trong JSON mô tả **kết quả của công việc**. Hai tầng không được nhập làm một.
+**Key distinction:** The HTTP status code of **GET status** describes **whether reading status succeeded**; the **state** field in JSON describes **the job's outcome**. The two layers must never be collapsed into one.
 
-## 3. Thiết kế hợp đồng POST: từ chối trước khi nhận hay nhận để xử lý?
+## 3. Designing the POST Contract: Reject Before Accepting or Accept to Process?
 
-Ví dụ nghiệp vụ tạo báo cáo:
+Report creation business example:
 
 ~~~http
 POST /api/exports HTTP/1.1
@@ -80,33 +80,33 @@ Accept: application/json
 }
 ~~~
 
-Tầng tiếp nhận cần quyết định nhanh, trước khi cam kết:
+The intake layer must decide quickly, before committing:
 
-1. **Đọc request:** method, Content-Type, JSON, kích thước, các trường bắt buộc.
-2. **Authentication và authorization:** ai được tạo báo cáo, thuộc tenant/tập dữ liệu nào?
-3. **Validation tại thời điểm nhận:** khoảng ngày, loại báo cáo, quyền truy cập nguồn và quy tắc có thể kiểm tra với chi phí hợp lý.
-4. **Rate limit/admission control:** quota theo tenant, số job đang chạy/chờ, công suất lưu bền vững và mức backlog được phép.
-5. **Chống trùng intent:** cùng Idempotency-Key và fingerprint có operation cũ không?
-6. **Lưu trạng thái ban đầu:** job **PENDING/QUEUED** và dấu vết để worker nhận việc; commit xong mới trả nhận.
+1. **Read request:** method, Content-Type, JSON, size, required fields.
+2. **Authentication and authorization:** who may create reports, for which tenant/dataset?
+3. **Admission-time validation:** date range, report type, source access permissions, and rules verifiable at reasonable cost.
+4. **Rate limits/admission control:** per-tenant quotas, active/queued job limits, durable storage capacity, and permitted backlog depth.
+5. **Intent deduplication:** does an existing operation already match this Idempotency-Key and fingerprint?
+6. **Persist initial state:** **PENDING/QUEUED** job and dispatch trace; respond accepted only after commit.
 
-### Ma trận status của request tạo job
+### Status Matrix for Job Creation Requests
 
-| HTTP status của POST | Ví dụ | Ý nghĩa |
+| POST HTTP status | Example | Meaning |
 |---|---|---|
-| **400 Bad Request** | JSON sai cú pháp, parameter không đúng định dạng | Request chưa được chấp nhận |
-| **401 Unauthorized** | Thiếu credential hợp lệ | Chưa được chấp nhận |
-| **403 Forbidden** | Không có quyền trên dữ liệu/tenant | Chưa được chấp nhận |
-| **409 Conflict** | Cùng khóa idempotency nhưng operation đang tranh chấp theo policy; xung đột trạng thái nghiệp vụ | Chưa tạo job mới; cần hiểu contract |
-| **413 Content Too Large** | Upload/request body quá lớn | Chưa được chấp nhận |
-| **415 Unsupported Media Type** | Gửi XML khi endpoint chỉ nhận JSON | Chưa được chấp nhận |
-| **422 Unprocessable Content** | Request đúng cú pháp nhưng vi phạm quy tắc được kiểm tra ngay | Chưa được chấp nhận |
-| **429 Too Many Requests** | Vượt rate/quota của bên gọi | Không ghi job mới; có thể hướng dẫn chờ |
-| **503 Service Unavailable** | Hệ thống tạm không thể nhận bền vững công việc mới | Không hứa sẽ chạy |
-| **202 Accepted** | Job đã được ghi bền vững để xử lý sau | **Đã nhận**, không có nghĩa thành công |
+| **400 Bad Request** | Malformed JSON, improperly formatted parameter | Request not accepted |
+| **401 Unauthorized** | Missing valid credentials | Not accepted |
+| **403 Forbidden** | No permission on data/tenant | Not accepted |
+| **409 Conflict** | Same idempotency key with conflicting operation per policy; business state conflict | No new job created; consult contract |
+| **413 Content Too Large** | Upload/request body too large | Not accepted |
+| **415 Unsupported Media Type** | Sending XML when endpoint only accepts JSON | Not accepted |
+| **422 Unprocessable Content** | Syntactically valid request violating rules checked upfront | Not accepted |
+| **429 Too Many Requests** | Caller rate/quota exceeded | No new job saved; may instruct wait |
+| **503 Service Unavailable** | System temporarily unable to durably accept new work | Does not promise execution |
+| **202 Accepted** | Job durably recorded for later processing | **Accepted**, does not mean succeeded |
 
-Mã cụ thể của một lỗi validation hoặc xung đột vẫn là **quyết định có tài liệu hóa của API**; bảng không thay thế toàn bộ HTTP semantics. Với một service có tải cao, **quá tải toàn hệ thống** thường phù hợp với 503, trong khi **tenant vượt rate limit** thường là 429.
+The exact code for a given validation or conflict error remains a **documented API design choice**; the table does not replace all of HTTP semantics. In a heavily loaded service, **system-wide overload** typically fits 503, whereas **a tenant exceeding its rate limit** typically fits 429.
 
-### Phản hồi tiếp nhận
+### Acceptance Response
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -122,37 +122,37 @@ Cache-Control: no-store
 }
 ~~~
 
-**Location** trỏ tới resource theo dõi job. **pollAfterSeconds** là trường **do API này tự định nghĩa** để gợi ý nhịp polling; không phải trường bắt buộc của HTTP. Chỉ tiêu thụ **202** như một thông báo tiếp nhận, không tự động hiển thị “Đã xuất báo cáo thành công”.
+**Location** points to the job monitoring resource. **pollAfterSeconds** is a field **defined by this API** to suggest polling cadence; it is not a mandatory HTTP field. Consume **202** solely as an acceptance notice, never automatically displaying “Report exported successfully.”
 
-Nếu client timeout **ngay sau khi DB đã commit nhưng trước khi nhận 202**, kết quả là **không rõ đối với client**. Hãy retry cùng **Idempotency-Key** theo contract hoặc tra cứu operation, **không tạo key mới** để tránh hai job.
+If the client times out **right after the DB commits but before receiving 202**, the outcome is **unknown to the client**. Retry with the **same Idempotency-Key** per contract or look up the operation—**never generate a new key**—to avoid creating two jobs.
 
-## 4. Thiết kế resource trạng thái: lỗi thực thi đi đâu?
+## 4. Designing the Status Resource: Where Do Execution Errors Go?
 
-Server công bố **GET /api/export-jobs/{jobId}** để đọc trạng thái. Một mô hình nhỏ đủ dùng:
+The server exposes **GET /api/export-jobs/{jobId}** to read status. A compact, practical model:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PENDING: Admission commit
     PENDING --> RUNNING: Worker claim
-    RUNNING --> RETRYING: Lỗi tạm thời
-    RETRYING --> RUNNING: Backoff xong
+    RUNNING --> RETRYING: Transient error
+    RETRYING --> RUNNING: Backoff elapsed
     RUNNING --> SUCCEEDED: Result persisted
-    RUNNING --> FAILED: Lỗi terminal
-    RETRYING --> FAILED: Hết retry budget
-    PENDING --> CANCELLED: Hủy trước khi chạy
-    RUNNING --> CANCELLED: Hủy được xác nhận
+    RUNNING --> FAILED: Terminal error
+    RETRYING --> FAILED: Retry budget exhausted
+    PENDING --> CANCELLED: Cancelled before running
+    RUNNING --> CANCELLED: Cancellation confirmed
     SUCCEEDED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Mô hình trên là **hợp đồng minh họa**; hệ thống có thể bỏ state RETRYING nếu chỉ công bố PENDING/RUNNING/SUCCEEDED/FAILED/CANCELLED. Quy tắc cần công bố: **trạng thái terminal**, quy tắc chuyển state và cách client hành động.
+This model is an **illustrative contract**; a system may omit RETRYING if it only exposes PENDING/RUNNING/SUCCEEDED/FAILED/CANCELLED. Rules to publish: **terminal states**, transition rules, and how clients should react.
 
-### Khi job đang chạy
+### When the Job Is Running
 
-GET status thành công trả **200 OK** với **state=RUNNING**, tiến độ nếu có, **resultUrl=null** và **error=null**. Chưa được coi là kết quả cuối.
+A successful status GET returns **200 OK** with **state=RUNNING**, progress if available, **resultUrl=null**, and **error=null**. It must not be treated as final.
 
-### Job thất bại trong lúc chạy: GET vẫn có thể trả 200
+### Job Fails During Execution: GET Can Still Return 200
 
 ~~~http
 HTTP/1.1 200 OK
@@ -168,17 +168,17 @@ Cache-Control: no-store
     "type": "https://api.example.test/problems/source-schema-unsupported",
     "title": "Source data cannot be processed",
     "code": "SOURCE_SCHEMA_UNSUPPORTED",
-    "detail": "Một tệp đầu vào có phiên bản schema chưa được hỗ trợ.",
+    "detail": "An input file uses an unsupported schema version.",
     "clientAction": "CORRECT_SOURCE_AND_RESUBMIT"
   }
 }
 ~~~
 
-**Vì sao GET trả 200?** Request đọc trạng thái **thành công**. Field **FAILED** nói công việc trước đó thất bại. Nếu server trả 500 khi đọc một job FAILED, HTTP client có thể retry GET liên tục như thể endpoint status bị lỗi, trong khi trạng thái nghiệp vụ terminal đã biết.
+**Why does GET return 200?** The request to read status **succeeded**. The **FAILED** field states that the earlier background task failed. If the server returned 500 when reading a FAILED job, HTTP clients might keep retrying GET as if the status endpoint were broken, even though the terminal business outcome is already known.
 
-Trong ví dụ, **error** là **object lỗi lồng trong representation trạng thái**, lấy cảm hứng từ cấu trúc Problem Details. Vì response mang media type **application/json** cho job resource, nó **không phải một HTTP Problem Details response độc lập**. Nếu API muốn trả **application/problem+json**, phải gắn nó với status HTTP phù hợp của **request hiện tại**, chẳng hạn endpoint GET kết quả không khả dụng hoặc POST bị từ chối.
+In this example, **error** is an **error object nested inside the status representation**, inspired by the Problem Details structure. Because the response carries media type **application/json** for a job resource, it is **not a standalone HTTP Problem Details response**. When an API returns **application/problem+json**, it must pair it with the HTTP status of **the current request**, such as a GET result endpoint when unavailable or a rejected POST.
 
-### Job hoàn tất
+### Job Completed
 
 ~~~http
 HTTP/1.1 200 OK
@@ -194,15 +194,15 @@ Cache-Control: no-store
 }
 ~~~
 
-Chỉ đặt **SUCCEEDED** khi result đã được **ghi bền vững, kiểm tra và có thể truy xuất** theo contract. Việc worker tính xong trong RAM hoặc upload file chưa commit không đủ để client được hứa tải kết quả.
+Only set **SUCCEEDED** once the result has been **durably saved, verified, and made retrievable** per contract. Finishing calculations in worker RAM or uploading an uncommitted file is not enough to promise the client can download the result.
 
-Với **GET /api/export-results/{resultId}**, nếu file chưa sẵn sàng, API có thể trả **409 Conflict + Problem Details RESULT_NOT_READY** theo contract; khi tải file vẫn phải kiểm tra quyền. Điều đó không thay cách **GET job status** trả state trong JSON.
+On **GET /api/export-results/{resultId}**, if the file is not ready yet, the API can return **409 Conflict + Problem Details RESULT_NOT_READY** per contract; downloading the file must still enforce authorization. That does not change how **GET job status** returns state inside JSON.
 
-## 5. Các bất biến kiến trúc để không hứa thành công giả
+## 5. Architectural Invariants to Avoid False Promises of Success
 
-### Tiếp nhận bền vững trước 202
+### Durable Acceptance Before 202
 
-Một cách triển khai tin cậy là **database transaction + transactional outbox**:
+A reliable implementation uses **a database transaction + transactional outbox**:
 
 ~~~text
 POST /api/exports
@@ -216,43 +216,43 @@ POST /api/exports
 Outbox relay → durable queue → worker → update job state/result
 ~~~
 
-Nếu ứng dụng **ghi job xong nhưng crash trước khi gửi queue**, outbox giữ sự kiện để relay phát lại. Nếu relay phát trùng, worker phải chống lặp theo **jobId/eventId**. Nếu queue đang lỗi nhưng outbox đã commit, API **có thể** tiếp tục nhận và trả 202 miễn nó còn bảo đảm xử lý sau và có capacity/boundaries đã công bố. Khi backlog/storage vượt khả năng nhận an toàn, admission control phải **từ chối job mới** thay vì tiếp tục trả 202.
+If the app **persists the job and crashes before publishing to the queue**, the outbox retains the event for the relay to emit later. If the relay emits duplicates, the worker must deduplicate by **jobId/eventId**. If the queue is temporarily down after the outbox commits, the API **may** continue accepting requests and returning 202 provided it can guarantee later processing within published capacity and boundaries. Once backlog/storage exceeds safe intake capacity, admission control must **reject new jobs** instead of continuing to return 202.
 
-**202 không được dùng như cách “đẩy lỗi đi chỗ khác”** khi không có cơ chế bền vững, retry hoặc người chịu trách nhiệm xử lý. Một background task chỉ nằm trong memory của web process có thể biến mất khi deploy/restart.
+**202 must never be used to “push errors out of sight”** without durability, retries, or clear ownership of execution. A background task living solely in web-process memory vanishes on deploy/restart.
 
-### Cập nhật state có kiểm soát
+### Controlled State Updates
 
-- Chỉ worker/dispatcher có quyền được phép chuyển **PENDING → RUNNING**.
-- Các worker cạnh tranh phải có **atomic claim/lease/version** để không cùng hoàn tất một job theo hai kết quả trái nhau.
-- **SUCCEEDED/FAILED/CANCELLED** là terminal trong hợp đồng này; không âm thầm chuyển FAILED về RUNNING nếu chưa định nghĩa retry nghiệp vụ mới.
-- Việc ghi terminal state và metadata kết quả phải **nhất quán**: không công bố SUCCEEDED khi file chưa thể đọc; không báo FAILED khi downstream đã hoàn tất side effect nhưng server chưa đối soát.
-- Audit/metrics phản ánh chính xác stage, reason và số lần thử, tránh dùng HTTP status của polling để đếm job thành công.
+- Only authorized workers/dispatchers may transition **PENDING → RUNNING**.
+- Competing workers must use **atomic claim/lease/version** so two workers cannot finalize the same job with conflicting outcomes.
+- **SUCCEEDED/FAILED/CANCELLED** are terminal under this contract; never silently move FAILED back to RUNNING without defining a new business retry flow.
+- Writing terminal state and result metadata must be **consistent**: never publish SUCCEEDED while the file is unreadable; never report FAILED when downstream already committed a side effect without reconciliation.
+- Audit logs and metrics must accurately capture stage, reason, and attempt count, avoiding using polling HTTP status codes to count successful jobs.
 
-### Lỗi mạng sau khi đã tiếp nhận
+### Network Failure After Acceptance
 
-Giả sử DB commit thành công nhưng connection mất trước response. Client không biết có job hay không. Với endpoint có side effect hoặc chi phí lớn:
+Suppose DB commit succeeds, yet the connection drops before the response reaches the client. The client does not know whether a job exists. For endpoints with side effects or high cost:
 
 ~~~http
 Idempotency-Key: export-tenant27-20261118-01
 ~~~
 
-Server ràng buộc key với **tenant + loại operation + fingerprint request**, lưu kết quả admission và trả **cùng jobId** cho retry cùng intent. Cùng key nhưng payload khác phải bị từ chối theo hợp đồng. **Idempotency-Key không phải authorization**; mọi request mới và status lookup vẫn phải kiểm tra quyền.
+The server binds the key to **tenant + operation type + request fingerprint**, saves the admission outcome, and returns the **same jobId** on retries of the same intent. The same key with a different payload must be rejected per contract. **Idempotency-Key is not authorization**; every new request and status lookup must still verify permissions.
 
-## 6. Security: trạng thái job không phải dữ liệu công khai
+## 6. Security: Job Status Is Not Public Data
 
-Đường dẫn **/api/export-jobs/{jobId}** có thể chứa tiến độ, báo cáo, lỗi và đường dẫn tải dữ liệu nhạy cảm. **UUID khó đoán không thay authorization**.
+The path **/api/export-jobs/{jobId}** can expose progress, reports, errors, and links to sensitive data downloads. **An unguessable UUID does not replace authorization**.
 
-- **Quyền theo object:** mọi GET status/result, tải error report, cancel và retry kiểm tra **tenant/owner/role**; UUID khó đoán không thay authorization.
-- **Identity và khóa:** tenant được lấy từ security context, không tin body tự khai; Idempotency-Key có scope, không được dùng để xem response của người khác.
-- **Thông tin lỗi:** che stack trace, token, connection string và dữ liệu tenant khác; lưu chi tiết trong log phân quyền.
-- **Artifact:** result URL dùng HTTPS, không gắn bearer token vào query; signed URL phải có scope, TTL và quyền phù hợp.
-- **HTTP client:** với response riêng tư, dùng **Cache-Control: no-store** theo policy; CORS chỉ cho origin được phép đọc, không thay quyền truy cập.
+- **Object-level permissions:** every GET status/result, error report download, cancel, and retry checks **tenant/owner/role**; unguessable UUIDs do not replace authorization.
+- **Identity and keys:** derive tenant from the security context, never trusting a self-declared body field; scope Idempotency-Keys so they cannot be used to read someone else's response.
+- **Error details:** strip stack traces, tokens, connection strings, and other tenants' data; record full details in access-controlled internal logs.
+- **Artifacts:** result URLs use HTTPS without putting bearer tokens in query parameters; signed URLs must have tight scopes, TTLs, and permissions.
+- **HTTP clients:** for private responses, apply **Cache-Control: no-store** per policy; CORS only allows permitted origins to read and never replaces access control.
 
-Webhook là kênh thông báo tùy chọn; thông điệp có thể **đến trùng, muộn hoặc sai thứ tự**. Client phải xác minh chữ ký/timestamp/event ID và tra lại status khi cần; server phải kiểm soát callback URL, redirect/egress để tránh SSRF.
+Webhooks are an optional notification channel; messages can **arrive duplicated, late, or out of order**. Clients must verify signatures/timestamps/event IDs and re-query status when needed; servers must validate callback URLs, redirects, and egress to prevent SSRF.
 
-## 7. Java/Spring Boot: controller trả 202 và status endpoint
+## 7. Java/Spring Boot: Controller Returning 202 and Status Endpoint
 
-Ví dụ dùng Spring MVC/Spring Boot 3, tập trung vào HTTP contract. Lớp **ExportJobService** ở đây là interface của ứng dụng; implementation phải ghi job/outbox bền vững và kiểm tra quyền. Mã minh họa không bao gồm schema database, worker hay security configuration hoàn chỉnh.
+Spring MVC / Spring Boot 3 example focusing on the HTTP contract. **ExportJobService** here is an application interface; its implementation must durably write job/outbox records and check permissions. The snippet omits database schemas, workers, and full security configuration.
 
 ~~~java
 import java.net.URI;
@@ -323,31 +323,31 @@ class ExportJobController {
         ExportJobView body = jobs.findVisible(principal, jobId);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(body); // Kể cả body.state() == "FAILED"
+                .body(body); // Even when body.state() == "FAILED"
     }
 }
 ~~~
 
-**Điểm cần xem xét khi dùng thật:**
+**Considerations for real-world use:**
 
-1. **Authentication** đến từ Spring Security; **không** dùng name/tenantId client tự gửi mà không xác minh. **findVisible** phải bảo vệ quyền object-level ở mỗi request.
-2. **accept** phải từ chối dữ liệu sai ngay (400/422), kiểm tra hạn mức (429) và **commit job + outbox trước 202**. Method này không được làm công việc xuất báo cáo mất nhiều phút ngay trên request thread.
-3. Lần retry POST cùng key/fingerprint phải nhận lại **cùng jobId**; key mismatch cần lỗi riêng; ví dụ controller chưa thể hiện các exception handlers đó.
-4. **GET status** trả **200** khi tìm thấy job, kể cả state FAILED. Nếu status store bị lỗi, khi ấy mới có thể dùng **5xx** cho chính GET.
-5. Ví dụ chọn **202** khi operation còn xử lý và **200** khi POST trùng key tra lại được job terminal. Body được đọc từ nguồn trạng thái có thẩm quyền, không tự dựng tiến độ bằng 0 cho job đã hoàn tất.
+1. **Authentication** comes from Spring Security; **never** trust unverified caller-sent names or tenantIds. **findVisible** must enforce object-level authorization on every request.
+2. **accept** must reject invalid input immediately (400/422), enforce quotas (429), and **commit job + outbox before 202**. It must not run the multi-minute export on the request thread.
+3. POST retries with the same key/fingerprint must return the **same jobId**; key mismatches need dedicated errors; this controller snippet omits those exception handlers.
+4. **GET status** returns **200** when the job is found, even with state FAILED. Only if the status store fails should **5xx** be returned for the GET itself.
+5. The example chooses **202** while the operation is active and **200** when a duplicate-key POST finds a terminal job. The body is read from the authoritative state source rather than fabricating zero progress for an already-completed job.
 
-### Xử lý lỗi admission trong Spring
+### Handling Admission Errors in Spring
 
-Cấu hình **@RestControllerAdvice** để ánh xạ validation/quota/capacity thành **400/422/429/503 + Problem Details**. Khi trả 429, chỉ gửi **Retry-After** nếu có khoảng chờ hợp lý. Exception của worker chạy sau 202 **không đi qua handler của request POST**; worker phải ghi **job.state/error** và correlation ID.
+Configure **@RestControllerAdvice** to map validation/quota/capacity errors to **400/422/429/503 + Problem Details**. When returning 429, emit **Retry-After** only if a sensible wait interval exists. Worker exceptions occurring after 202 **do not pass through the POST request's handler**; the worker must record **job.state/error** and a correlation ID.
 
-## 8. State transition và xử lý lỗi của worker
+## 8. Worker State Transitions and Error Handling
 
-Pseudo-code worker để thấy chỗ quyết định lỗi:
+Worker pseudocode highlighting error decision points:
 
 ~~~text
 run(jobId):
     if !atomicClaimJob(jobId, workerLease):
-        return                     # Worker khác đang giữ quyền
+        return                     # Another worker holds the lease
     mark RUNNING
     try:
         input = loadAuthorizedSourceSnapshot(jobId)
@@ -368,15 +368,15 @@ run(jobId):
         releaseLeaseIfStillOwner(jobId)
 ~~~
 
-Trong triển khai thật, **chuyển state phải có điều kiện trên version/lease**, nếu không worker cũ có thể ghi đè trạng thái mới. **persistResultAndMetadata** và việc công bố SUCCEEDED phải được phối hợp để không có khoảng trống “SUCCEEDED nhưng file tải không được”.
+In production, **state transitions must be conditional on version/lease**, otherwise an old worker can overwrite newer state. **persistResultAndMetadata** and publishing SUCCEEDED must coordinate so there is never a gap of “SUCCEEDED yet file cannot be downloaded.”
 
-**Phân loại permanent/transient không chỉ dựa vào HTTP 4xx/5xx của downstream.** Một 404 từ nguồn dữ liệu có thể là permanent nếu object đã bị xóa; một 429 từ provider có thể retryable với hạn mức. Cần xét hợp đồng downstream, deadline và rủi ro side effect.
+**Classifying permanent vs. transient failures does not rely solely on downstream HTTP 4xx/5xx.** A 404 from a data source may be permanent if the object was deleted; a 429 from a provider can be retryable within a budget. Consider the downstream contract, deadlines, and side-effect risks.
 
-### Khi cần lưu kết quả lỗi
+### When Storing Error Results
 
-Lưu các trường tối thiểu như **jobId, state, error.code/type, thời điểm, số lần thử, correlationId**, và mã tham chiếu đến logs nội bộ. Giữ dữ liệu nhạy cảm theo retention và phân quyền. Nếu một job thất bại do bug không lường trước, body dành cho client chỉ nên có **INTERNAL_PROCESSING_ERROR**, không phơi stack trace hoặc SQL.
+Store minimal fields such as **jobId, state, error.code/type, timestamp, attempt count, correlationId**, and a reference to internal logs. Protect sensitive data with retention policies and access control. If a job fails due to an unexpected bug, the client-facing body should only contain **INTERNAL_PROCESSING_ERROR**, never exposing stack traces or SQL.
 
-## 9. OpenAPI 3.1: tách admission và execution state
+## 9. OpenAPI 3.1: Separating Admission and Execution State
 
 ~~~yaml
 openapi: 3.1.0
@@ -384,7 +384,7 @@ info: {title: Exports API, version: 1.0.0}
 paths:
   /api/exports:
     post:
-      summary: Tiếp nhận tạo báo cáo
+      summary: Accept report creation
       parameters:
         - name: Idempotency-Key
           in: header
@@ -403,27 +403,27 @@ paths:
                 to: {type: string, format: date}
       responses:
         '200':
-          description: Request trùng key của job đã ở trạng thái cuối
+          description: Duplicate-key request for a job already in a terminal state
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ExportJob'}
         '202':
-          description: Job đã được ghi nhận, chưa hoàn tất
+          description: Job recorded, not yet complete
           headers:
             Location:
               schema: {type: string}
-              description: URI resource theo dõi trạng thái
+              description: URI of the status tracking resource
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ExportJob'}
-        '400': {description: Request sai}
-        '403': {description: Không có quyền}
-        '422': {description: Validation ở thời điểm tiếp nhận thất bại}
-        '429': {description: Vượt quota tiếp nhận}
-        '503': {description: Không thể tiếp nhận an toàn}
+        '400': {description: Invalid request}
+        '403': {description: Forbidden}
+        '422': {description: Admission-time validation failed}
+        '429': {description: Acceptance quota exceeded}
+        '503': {description: Unable to accept safely}
   /api/export-jobs/{jobId}:
     get:
-      summary: Đọc state của job, kể cả FAILED
+      summary: Read job state, including FAILED
       parameters:
         - name: jobId
           in: path
@@ -431,12 +431,12 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         '200':
-          description: Đã đọc được trạng thái job
+          description: Job status retrieved
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ExportJob'}
-        '404': {description: Job không tồn tại hoặc không được tiết lộ}
-        '503': {description: Status service tạm không khả dụng}
+        '404': {description: Job does not exist or not disclosed}
+        '503': {description: Status service temporarily unavailable}
 components:
   schemas:
     ExportJob:
@@ -454,27 +454,27 @@ components:
         error: {type: [object, 'null']}
 ~~~
 
-Đây là **hợp đồng minh họa**: API thật cần định nghĩa đầy đủ **JobError**, security schemes, quyền theo tenant, TTL/retention, idempotency mismatch, điều kiện cancel và webhook nếu có. Quan trọng: **FAILED là giá trị của state trong response 200 của GET status**, không phải một status 500 của request đọc trạng thái.
+This is an **illustrative contract**: a real API needs full **JobError** definitions, security schemes, tenant permissions, TTL/retention, idempotency mismatches, cancellation conditions, and webhooks if applicable. Crucially, **FAILED is a value of state inside the 200 response of GET status**, not a 500 status on the status-reading request.
 
-## 10. Kiểm thử contract và fault injection
+## 10. Contract Testing and Fault Injection
 
-### Ma trận nên có
+### Recommended Matrix
 
-| Test | Request / tác động | Bất biến cần xác nhận |
+| Test | Request / fault | Invariant to verify |
 |---|---|---|
-| **Sai JSON / validation** | POST request sai | 400/422, **không có job/outbox** |
-| **Không có quyền** | POST bằng tenant khác | 403/404 theo policy, không tiếp nhận |
-| **Quota đầy** | POST vượt hạn mức | 429, không có job mới, Retry-After nếu tính được |
-| **DB rollback** | Lỗi khi ghi job/outbox | Không trả 202, không có job mồ côi |
-| **Commit thành công** | POST hợp lệ | 202 + Location, job PENDING đã lưu |
-| **Mất response sau commit** | Cắt kết nối sau COMMIT | Retry cùng Idempotency-Key trả **cùng jobId** |
-| **Queue/broker outage** | Dừng relay sau COMMIT | Outbox còn, job vẫn tra được; retry khi phục hồi |
-| **Worker thất bại vĩnh viễn** | Nguồn có schema sai | GET job **200 + FAILED**, error.code đúng |
-| **Status service lỗi** | DB đọc status không khả dụng | GET trả 503; **không thay state job thành FAILED** |
-| **Hai worker cùng nhận job** | Redelivery/lease race | Một terminal outcome, không nhân đôi side effect |
-| **Cross-tenant** | Đọc/cancel/tải job khác tenant | Không lộ metadata, body, result hay lỗi |
+| **Invalid JSON / validation** | POST invalid request | 400/422, **no job/outbox created** |
+| **Unauthorized** | POST from another tenant | 403/404 per policy, not accepted |
+| **Quota full** | POST exceeding limit | 429, no new job, Retry-After if computable |
+| **DB rollback** | Failure while writing job/outbox | Never return 202, no orphan job |
+| **Successful commit** | Valid POST | 202 + Location, PENDING job persisted |
+| **Lost response after commit** | Cut connection right after COMMIT | Retry with same Idempotency-Key returns **same jobId** |
+| **Queue/broker outage** | Stop relay after COMMIT | Outbox remains, job queryable; retries on recovery |
+| **Permanent worker failure** | Source has invalid schema | GET job **200 + FAILED**, accurate error.code |
+| **Status service error** | Status-read DB unavailable | GET returns 503; **does not mutate job state to FAILED** |
+| **Two workers claim same job** | Redelivery/lease race | Single terminal outcome, no duplicate side effects |
+| **Cross-tenant** | Read/cancel/download another tenant's job | Never leak metadata, body, result, or errors |
 
-### Ví dụ MockMvc kiểm tra lỗi thực thi không thành HTTP 500
+### MockMvc Example Verifying Execution Errors Do Not Become HTTP 500
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -492,8 +492,8 @@ class ExportJobContractTest {
 
     @Test
     void failedJobIsReadableStatusNotHttp500() throws Exception {
-        // Fixture: tạo job thuộc principal thử nghiệm, terminal FAILED,
-        // error.code=SOURCE_SCHEMA_UNSUPPORTED; cấu hình auth nếu cần.
+        // Fixture: create job owned by test principal, terminal FAILED,
+        // error.code=SOURCE_SCHEMA_UNSUPPORTED; configure auth as needed.
         String jobId = "6f71b7d0-38a4-4de6-9d97-1e87d02bb122";
 
         mvc.perform(get("/api/export-jobs/{jobId}", jobId))
@@ -506,50 +506,49 @@ class ExportJobContractTest {
 }
 ~~~
 
-Đây là **khung test phụ thuộc fixture**, không phải test đã chạy. Cần seed job, auth mock/token, error record và repository để test hoạt động. Bổ sung integration test thật qua database/broker và **test sau commit**; MockMvc đơn độc không thể chứng minh outbox/recovery.
+This is a **fixture-dependent test skeleton**, not an already-executed test. It needs seeded jobs, auth mocks/tokens, error records, and repositories to run. Add real integration tests through the database/broker and **post-commit fault tests**; MockMvc alone cannot prove outbox or recovery behavior.
 
-### Kiểm tra trải nghiệm client
+### Verifying Client Experience
 
-Client nên xem **202** là “Đang xử lý”, dùng **Location** để poll với giới hạn, hiển thị **SUCCEEDED + resultUrl** khi hoàn tất, hoặc **FAILED + message/clientAction** khi cần sửa. Nếu status GET trả **503**, chỉ tạm không đọc được trạng thái: UI nên giữ “Không thể cập nhật tiến độ”, không hiển thị “Job thất bại”.
+Clients should treat **202** as “Processing,” use **Location** for bounded polling, display **SUCCEEDED + resultUrl** on completion, or **FAILED + message/clientAction** when remediation is needed. When status GET returns **503**, status is merely temporarily unreadable: the UI should show “Unable to refresh progress,” never “Job failed.”
 
-## 11. Bài tập: batch nhập 1.000 đơn hàng
+## 11. Exercise: Batch Import of 1,000 Orders
 
-Một API **POST /api/import-jobs** nhận URL tới tệp CSV của tenant. API kiểm tra caller có quyền, cấu trúc request và quota trước khi ghi job. Worker sẽ tải tệp, validate từng dòng và tạo đơn hàng. Giả sử:
+An API **POST /api/import-jobs** accepts a URL to a tenant's CSV file. The API checks caller permissions, request structure, and quota before recording the job. A worker downloads the file, validates each row, and creates orders. Suppose:
 
-- Request A thiếu quyền đọc dữ liệu nguồn ngay ở bước tiếp nhận.
-- Request B hợp lệ, job J1 được commit và trả 202. Worker sau đó phát hiện 70/1.000 dòng có mã sản phẩm sai.
-- Request C hợp lệ, job J2 được nhận. Sau khi tạo 500 đơn, worker gọi downstream timeout; không chắc 500 đơn đã được xác nhận bởi đối tác.
-- Client gửi lại B cùng Idempotency-Key khi chưa thấy phản hồi của lần đầu.
-- Trong lúc tra J1, status database của API bị gián đoạn trong 10 giây.
+- Request A lacks permission to read the source data at acceptance time.
+- Request B is valid; job J1 commits and returns 202. Later, the worker discovers 70/1,000 rows have invalid product codes.
+- Request C is valid; job J2 is accepted. After creating 500 orders, the worker hits a downstream timeout; it is uncertain whether those 500 orders were confirmed by the partner.
+- The client resends B with the same Idempotency-Key after missing the first response.
+- While querying J1, the API's status database experiences a 10-second outage.
 
-**Câu hỏi:** (1) Chọn status cho A và B; (2) trình bày hai cách hợp đồng xử lý 70 dòng lỗi; (3) với J2, có được đánh FAILED rồi retry toàn bộ mà không có item-level dedupe không; (4) request retry của B tạo job nào; (5) GET J1 khi status DB lỗi có được trả 200/FAILED không; (6) đề xuất 5 test và 4 metrics để chứng minh đúng hợp đồng.
+**Questions:** (1) Choose status codes for A and B; (2) describe two contract options for handling the 70 invalid rows; (3) for J2, may you mark it FAILED and retry the entire job without item-level deduplication? (4) which job does B's retry create? (5) when the status DB fails during GET J1, may it return 200/FAILED? (6) propose 5 tests and 4 metrics proving contract compliance.
 
-### Đáp án định hướng
+### Reference Answers
 
-1. **A:** 403 nếu đã xác thực nhưng không có quyền; **B:** 202 sau commit, chưa khẳng định import xong.
-2. **70 dòng lỗi:** chọn all-or-nothing (FAILED, có transaction/compensation) hoặc PARTIALLY_SUCCEEDED với **930 thành công/70 lỗi**, báo cáo lỗi và cơ chế chạy lại an toàn.
-3. **J2:** không retry toàn bộ khi downstream timeout; cần item-level dedupe, business reference và đối soát. Nếu chưa rõ side effect, dùng trạng thái yêu cầu reconciliation.
-4. **Retry B:** cùng key/scope/fingerprint phải nhận lại **J1**, không tạo J3; payload khác bị từ chối.
-5. **Status DB lỗi:** GET status có thể trả **503**; không được tự chuyển J1 thành FAILED.
-6. **Kiểm thử:** 403 không tạo job; 202 sau commit; terminal/partial status; retry key cùng job; timeout sau side effect; status outage; cross-tenant. **Metrics:** admission rejects, queue age, job failure rate/code, outbox lag, reconciliation backlog, status GET 5xx.
+1. **A:** 403 if authenticated without permission; **B:** 202 after commit, without claiming the import finished.
+2. **70 invalid rows:** choose all-or-nothing (FAILED, using transactions/compensation) or PARTIALLY_SUCCEEDED with **930 succeeded / 70 failed**, an error report, and safe rerun support.
+3. **J2:** do not retry the whole batch on downstream timeout; item-level deduplication, business references, and reconciliation are needed. When side effects are unclear, use a state requiring reconciliation.
+4. **Retry B:** same key/scope/fingerprint must return **J1**, never creating J3; differing payloads are rejected.
+5. **Status DB outage:** GET status can return **503**; never automatically flip J1 to FAILED.
+6. **Tests:** 403 creates no job; 202 after commit; terminal/partial statuses; key retry returns same job; timeout mid-side-effects; status outage; cross-tenant. **Metrics:** admission rejects, queue age, job failure rate/code, outbox lag, reconciliation backlog, status GET 5xx.
 
-## 12. Checklist và kết luận
+## 12. Checklist and Conclusion
 
-- [ ] POST trả **202 chỉ sau commit** của job/outbox theo hợp đồng; không nhận được thì trả đúng lỗi admission (400/403/422/429/503).
-- [ ] Response 202 có **Location/status URL**, không tuyên bố kết quả đã hoàn tất; retry cùng Idempotency-Key trả cùng job.
-- [ ] GET status trả **200 với state FAILED** khi đọc job thành công; status storage lỗi thì GET mới có thể trả 5xx.
-- [ ] Error admission dùng HTTP status và Problem Details; error execution được lưu trong **job error code/detail** không lộ bí mật.
-- [ ] Worker có state transition có kiểm soát, bounded retry, outbox, dedupe/đối soát khi side effect không rõ; partial/cancel có hợp đồng riêng.
-- [ ] Mỗi endpoint tạo/đọc/hủy/tải kết quả kiểm tra tenant/owner; artifact, webhook và callback URL được bảo vệ.
-- [ ] OpenAPI và contract/failure tests kiểm tra cả admission, execution, broker outage, status outage, partial và cross-tenant.
-- [ ] Metrics tách **accepted/rejected**, queue age, job success/failure, retry, outbox lag, lỗi status GET và reconciliation.
+- [ ] POST returns **202 only after committing** job/outbox per contract; failure to accept returns proper admission errors (400/403/422/429/503).
+- [ ] 202 response includes **Location/status URL** without claiming completed outcomes; retries with the same Idempotency-Key return the same job.
+- [ ] GET status returns **200 with state FAILED** when reading the job succeeds; GET returns 5xx only when status storage itself fails.
+- [ ] Admission errors use HTTP status codes and Problem Details; execution errors reside in **job error code/detail** without leaking secrets.
+- [ ] Workers enforce controlled state transitions, bounded retries, outbox, deduplication/reconciliation when side effects are unclear, and explicit contracts for partial/cancel outcomes.
+- [ ] Every endpoint to create/read/cancel/download checks tenant/owner; artifacts, webhooks, and callback URLs are protected.
+- [ ] OpenAPI and contract/failure tests cover admission, execution, broker outages, status outages, partial results, and cross-tenant isolation.
+- [ ] Metrics separate **accepted/rejected**, queue age, job success/failure, retries, outbox lag, status GET errors, and reconciliation.
 
-**Kết luận:** Một REST API bất đồng bộ có **hai kết quả khác nhau**: tiếp nhận thành công nghĩa là đã nhận trách nhiệm theo cam kết; thực thi thành công chỉ được khẳng định khi job đạt trạng thái cuối có kết quả dùng được. **Lỗi sau 202** phải được ghi nhận trong job và truy vấn qua status resource, không thể hồi tố biến response POST thành 500.
+**Conclusion:** An asynchronous REST API has **two distinct outcomes**: successful acceptance means responsibility was durably recorded per commitment; successful execution is only asserted once the job reaches a terminal state with a usable result. **Errors after 202** must be persisted on the job and queried via the status resource—never retroactively turning the finished POST response into 500.
 
-### Tài liệu nền
+### Reference Materials
 
-- **RFC 9110 — HTTP Semantics:** 202 Accepted và cách diễn giải HTTP status.
-- **RFC 9457 — Problem Details:** biểu diễn lỗi của request hiện tại.
-- **OpenAPI 3.1:** response 202, Location, job state và lỗi admission.
-- **Spring Framework/Spring Boot:** MVC, ProblemDetail, transaction, validation và security.
-
+- **RFC 9110 — HTTP Semantics:** 202 Accepted and interpreting HTTP statuses.
+- **RFC 9457 — Problem Details:** representing errors of the current request.
+- **OpenAPI 3.1:** 202 responses, Location, job states, and admission errors.
+- **Spring Framework/Spring Boot:** MVC, ProblemDetail, transactions, validation, and security.

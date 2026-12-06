@@ -1,85 +1,85 @@
-# Kiểm soát quyền truy cập Docker daemon và thông tin đăng nhập registry
+# Controlling Access to the Docker Daemon and Registry Credentials
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Docker Compose có thể giúp nhóm phát triển dựng một stack nhiều container bằng một tập file cấu hình, nhưng **quyền chạy Compose không tự động an toàn chỉ vì file `compose.yaml` không chứa mật khẩu**. Một người hoặc một CI runner có thể không được phép pull image từ registry riêng tư, nhưng vẫn có quyền điều khiển Docker Engine cục bộ. Ngược lại, một token registry có quyền tải image **không** đồng nghĩa người giữ token có quyền khởi động hoặc xóa container trên daemon. Nếu hai miền quyền này bị trộn lẫn, việc vận hành ứng dụng Compose rất dễ tạo ra lỗ hổng nghiêm trọng.
+Docker Compose helps development teams launch multi-container stacks from one set of configuration files, yet **running Compose is not automatically safe just because `compose.yaml` contains no passwords**. A person or CI runner might lack permission to pull from a private registry while still holding control over the local Docker Engine. Conversely, a registry token permitted to pull images **does not** grant the token holder permission to start or delete containers on a daemon. Mixing those two privilege domains makes operating Compose applications prone to severe security gaps.
 
-Bài thuộc chương **Bảo mật ứng dụng Compose** của module `DEVOPS_DOCKER_COMPOSE`. Nội dung gắn với nhu cầu khai báo và vận hành ứng dụng nhiều container — service, network, volume, biến môi trường, healthcheck, secrets — trong môi trường phát triển, kiểm thử tích hợp và CI có thể tái tạo.
+This lesson belongs to the **Compose Application Security** chapter of the `DEVOPS_DOCKER_COMPOSE` module. Its scope covers declaring and running multi-container applications—services, networks, volumes, environment variables, healthchecks, and secrets—in reproducible development, integration testing, and CI environments.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **danh tính điều khiển Docker daemon**, **danh tính truy cập image registry** và **danh tính ứng dụng bên trong container**.
-2. Giải thích vì sao quyền truy cập Docker socket hoặc membership trong nhóm `docker` trên Linux thường mang đặc quyền **tương đương root đối với host Docker daemon chạy root**, không phải quyền quan sát read-only.
-3. Kiểm tra Docker context/endpoint đang sử dụng trước khi chạy `docker compose up`, `down`, `pull` hoặc thao tác dữ liệu.
-4. Đánh giá phương án local socket, Docker rootless, kết nối SSH và remote daemon với TLS; nhận biết rủi ro mở Docker API TCP không xác thực.
-5. Phân biệt registry authentication với authorization theo repository/tag và quyền `pull`/`push`; áp dụng token ngắn hạn, ít quyền và quy trình thu hồi.
-6. Sử dụng `docker login --password-stdin`, `DOCKER_CONFIG`, credential store/helper và `docker logout` đúng phạm vi, không làm rò token qua terminal, file Compose hoặc CI logs.
-7. Hiểu khi nào Compose dùng registry credentials của **Docker CLI** để pull image và vì sao không cần mount `~/.docker/config.json` vào container ứng dụng.
-8. Dựng lab Compose có gateway Nginx, API Python và smoke test; mở rộng bằng file Compose tùy chọn để pull một image riêng tư mà không yêu cầu credential đối với các service cơ bản.
-9. Xây dựng workflow CI phân quyền người/runner/registry, kiểm soát logs, tags/digests, secrets runtime và image provenance.
-10. Chẩn đoán lỗi `permission denied` với daemon, `unauthorized`/`denied` ở registry, sai Docker context, helper lỗi, image cache và artifact lộ credential.
-11. Thiết kế checklist kiểm soát truy cập, vận hành thay đổi quyền và ứng phó khi nghi Docker socket/token registry đã bị lộ.
+1. Distinguish the **identity controlling the Docker daemon**, the **identity accessing the image registry**, and the **application identity inside containers**.
+2. Explain why access to the Docker socket or Linux `docker` group membership typically confers **root-equivalent privileges on a host running a rootful Docker daemon**, not read-only observation rights.
+3. Verify the active Docker context/endpoint before running `docker compose up`, `down`, `pull`, or data operations.
+4. Evaluate local sockets, rootless Docker, SSH connections, and TLS remote daemons; recognize the danger of unauthenticated TCP Docker API endpoints.
+5. Distinguish registry authentication from per-repository/tag authorization and `pull`/`push` permissions; apply short-lived, least-privilege tokens and revocation workflows.
+6. Use `docker login --password-stdin`, `DOCKER_CONFIG`, credential stores/helpers, and `docker logout` safely without leaking tokens via terminals, Compose files, or CI logs.
+7. Understand when Compose uses **Docker CLI** registry credentials to pull images and why `~/.docker/config.json` does not need to be mounted into application containers.
+8. Build a Compose lab with an Nginx gateway, Python API, and smoke test; extend it with an optional Compose file to test pulling a private image without requiring credentials for base services.
+9. Design CI workflows separating human/runner/registry privileges, controlling logs, tags/digests, runtime secrets, and image provenance.
+10. Diagnose daemon `permission denied` errors, registry `unauthorized`/`denied` errors, wrong Docker contexts, broken helpers, image caches, and credential-leaking artifacts.
+11. Establish access-control checklists, privilege-change workflows, and incident response plans when Docker socket or registry token exposure is suspected.
 
-> Phạm vi: Docker Compose v2 với Docker Engine; ví dụ shell dùng Bash trên Linux/macOS/WSL. Các cơ chế Docker Desktop, rootless mode, credential helpers và registry/CI provider có thể khác nhau theo hệ điều hành, phiên bản và cấu hình tổ chức. Những lệnh kiểm tra trong bài **không có ý định cấp thêm quyền daemon** cho người dùng đang thiếu quyền.
+> Scope: Docker Compose v2 with Docker Engine; shell examples use Bash on Linux/macOS/WSL. Docker Desktop, rootless mode, credential helpers, and registry/CI providers vary across OSes, versions, and organizational policies. Diagnostic commands in this lesson **are not intended to grant extra daemon privileges** to users who lack them.
 
-## 1. Ba miền danh tính không được đánh đồng
+## 1. Three Identity Domains That Must Never Be Conflated
 
-Một ứng dụng Compose có thể liên quan tới ba danh tính độc lập:
+A Compose application typically involves three independent identities:
 
-| Danh tính | Nơi được kiểm tra | Quyền có thể phát sinh | Ví dụ |
+| Identity | Where Checked | Resulting Capabilities | Example |
 |---|---|---|---|
-| **Người/CI runner điều khiển Docker daemon** | OS permission trên local socket, SSH/TLS identity hoặc chính sách endpoint | Tạo/xóa container, mount dữ liệu, truy cập network, điều khiển image/volume trên daemon | Tài khoản `devops` được phép nói chuyện với Docker Engine của máy build |
-| **Người/robot truy cập image registry** | Registry authentication và authorization | `pull`/`push` image, xem metadata package, xóa tag theo scope và chính sách registry | Robot token chỉ có `read:packages` hoặc tương đương |
-| **Tiến trình bên trong container** | Linux user/capabilities, application auth, network ACL, runtime secrets | Gọi DB/API, đọc file được mount, thực thi logic ứng dụng | API nhận secret DB, chạy user không đặc quyền |
+| **User/CI runner controlling Docker daemon** | OS permissions on local socket, SSH/TLS identity, or endpoint policy | Create/delete containers, mount host data, access networks, control daemon images/volumes | Account `devops` permitted to talk to the build host's Docker Engine |
+| **User/robot accessing image registry** | Registry authentication and authorization | `pull`/`push` images, read package metadata, delete tags per scope and policy | Robot token limited to `read:packages` or equivalent |
+| **Process inside container** | Linux user/capabilities, app auth, network ACLs, runtime secrets | Call DB/APIs, read mounted files, execute application logic | API receiving DB secret and running unprivileged |
 
-Các quyền này không tự chuyển đổi cho nhau:
+These privileges do not automatically transfer across domains:
 
-- Đăng nhập thành công vào registry **không** làm tài khoản OS có quyền đọc `/var/run/docker.sock`.
-- Có quyền chạy `docker ps` hoặc `docker compose up` trên daemon **không** có nghĩa bạn được phép pull image từ repository riêng tư.
-- Cấp secret cho service `api` trong Compose **không** cần cấp registry credential cho process API khi image chỉ được pull trước khi container chạy.
-- Một container có `user: "10001:10001"` không làm quyền của người vận hành daemon giảm xuống; daemon và container có mô hình đặc quyền khác nhau.
-- `profiles: ["debug"]` chỉ lựa chọn service được khởi động theo lần gọi Compose; profile không xác thực ai được quyền nói chuyện với daemon hoặc registry.
+- Logging into a registry **does not** let an OS account read `/var/run/docker.sock`.
+- Having permission to run `docker ps` or `docker compose up` on a daemon **does not** authorize pulling images from a private repository.
+- Granting a runtime secret to `api` in Compose **does not** mean the API process needs registry credentials once the image is pulled before container launch.
+- Setting `user: "10001:10001"` on a container does not reduce the privileges of the operator controlling the daemon; daemon and container follow different privilege models.
+- `profiles: ["debug"]` merely selects which services launch on a Compose call; profiles never authenticate who can talk to the daemon or registry.
 
-### Luồng điều khiển và luồng kéo image
+### Control Flow vs. Image Pull Flow
 
 ~~~mermaid
 flowchart TD
     User["Developer / CI principal"]
     CLI["Docker CLI + Docker Compose"]
-    Context["Docker context / DOCKER_HOST<br/>socket, SSH hoặc TLS"]
+    Context["Docker context / DOCKER_HOST<br/>socket, SSH, or TLS"]
     Engine["Docker Engine daemon"]
-    Containers["Containers, networks,<br/>volumes và mounts"]
+    Containers["Containers, networks,<br/>volumes, and mounts"]
     DockerCfg["DOCKER_CONFIG / credential helper"]
     Registry["Private image registry"]
-    AppSecret["Ứng dụng trong container<br/>runtime secrets"]
+    AppSecret["App inside container<br/>runtime secrets"]
 
     User --> CLI
-    CLI -->|"điều khiển API daemon"| Context
+    CLI -->|"controls daemon API"| Context
     Context --> Engine
     Engine --> Containers
-    CLI -->|"lấy thông tin xác thực khi pull/push"| DockerCfg
-    CLI -->|"yêu cầu registry auth cho tác vụ image"| Registry
-    Engine -->|"truyền/tải image qua registry với auth phù hợp"| Registry
-    Containers -->|"chỉ mount secret được cấp cho service"| AppSecret
+    CLI -->|"reads credentials for pull/push"| DockerCfg
+    CLI -->|"requests registry auth for image ops"| Registry
+    Engine -->|"pulls/pushes image via registry with auth"| Registry
+    Containers -->|"mounts only secrets granted to service"| AppSecret
 ~~~
 
-Sơ đồ ở mức khái niệm. Việc truyền registry authentication trong một thao tác `pull` hoặc `build` phụ thuộc Docker CLI, daemon, builder và registry; **không suy ra rằng file credential phía client được tự động sao chép vào filesystem của container ứng dụng**.
+This diagram is conceptual. How registry authentication is passed during `pull` or `build` depends on Docker CLI, daemon, builder, and registry; **do not infer that client credential files are automatically copied into the application container's filesystem**.
 
-## 2. Quyền Docker daemon mạnh tới mức nào?
+## 2. How Powerful Is Docker Daemon Access?
 
-Docker Engine điều khiển những tài nguyên có ý nghĩa trên host: container runtime, network, image, volume và bind mounts. Trên một daemon Linux chạy quyền root theo cách thông thường, một principal được truy cập Docker API rộng có thể tạo container với nhiều quyền, mount đường dẫn host hoặc truy cập dữ liệu của các container khác.
+Docker Engine controls high-impact host resources: container runtimes, networks, images, volumes, and bind mounts. On a traditional rootful Linux daemon, a principal with broad Docker API access can spawn privileged containers, mount arbitrary host paths, or read data from sibling containers.
 
-Vì vậy, **quyền điều khiển Docker daemon thường được xem là quyền có mức tin cậy tương đương root trên host đó**, đặc biệt với daemon rootful và không có lớp chính sách hạn chế bổ sung.
+Therefore, **control over the Docker daemon is generally treated as root-equivalent trust on that host**, particularly for rootful daemons without additional authorization layers.
 
-### 2.1. Docker socket không chỉ là công cụ xem trạng thái
+### 2.1. The Docker Socket Is Not Merely a Status Viewer
 
-Trên Linux rootful, endpoint phổ biến là:
+On rootful Linux, the common endpoint is:
 
 ~~~text
 /var/run/docker.sock
 ~~~
 
-Ví dụ kiểm tra **chỉ đọc thông tin về quyền**, không thay đổi quyền:
+Read-only inspection commands **to check permissions without altering them**:
 
 ~~~bash
 id -nG
@@ -88,47 +88,47 @@ docker context show
 docker info --format 'ServerVersion={{.ServerVersion}}'
 ~~~
 
-Nếu một câu lệnh cần quyền daemon thất bại:
+If a daemon command fails with:
 
 ~~~text
 permission denied while trying to connect to the Docker daemon socket
 ~~~
 
-đó là dấu hiệu cần xác định **ai được phép sử dụng daemon**, không phải lỗi tự thân của `compose.yaml`. Đừng “sửa nhanh” bằng cách mở socket cho tất cả người dùng hoặc thêm mọi thành viên CI vào nhóm `docker`.
+that indicates **who is allowed to use the daemon** needs review, not a defect in `compose.yaml`. Never "quick-fix" it by opening the socket to all users or adding every CI runner/developer to the `docker` group.
 
-**Đừng dùng `chmod 666 /var/run/docker.sock` làm cách khắc phục thông thường.** Nó có thể cho nhiều process/người dùng trên máy quyền truy cập Docker API rộng hơn chính sách mong muốn.
+**Never run `chmod 666 /var/run/docker.sock` as a normal workaround.** It can grant unrelated local users and processes sweeping Docker API access beyond policy.
 
-### 2.2. Nhóm `docker` trên Linux cần được coi là nhóm đặc quyền
+### 2.2. The Linux `docker` Group Must Be Treated as Privileged
 
-Với cài đặt Docker Engine rootful thông thường, thành viên nhóm `docker` có thể giao tiếp với Docker socket mà không cần `sudo`. Điều này rất tiện cho `docker compose up` nhưng không có nghĩa đó là quyền tối thiểu.
+On standard rootful Docker Engine setups, members of the `docker` group communicate with the Docker socket without `sudo`. While convenient for `docker compose up`, that is not least privilege.
 
-Khi quyết định ai được vào nhóm, cần xem người đó có được phép:
+When deciding who joins the group, evaluate whether that principal may:
 
-- Chạy container có mount đường dẫn host hay không?
-- Đọc dữ liệu image/volume/container khác trên cùng daemon không?
-- Tạo container mới với user/capabilities/mounts khác cấu hình của ứng dụng?
-- Dừng/xóa một project đang chạy, hoặc ảnh hưởng network/port của các project khác?
-- Tiếp cận credentials hoặc build artifacts đang tồn tại trên host không?
+- Run containers mounting host paths?
+- Read images, volumes, or containers belonging to other projects on the same daemon?
+- Launch new containers with different users, capabilities, or mounts than production configs?
+- Stop/delete running projects or disrupt sibling projects' networks/ports?
+- Access credentials or build artifacts present on the host?
 
-**Không coi quyền `docker ps` là quyền read-only thực sự** khi nó được cấp thông qua cùng socket/API có khả năng thực hiện hành động thay đổi. Một số hệ thống có lớp proxy hoặc authorization plugin để giới hạn API, nhưng Docker Engine standalone thông thường không tự cung cấp RBAC chi tiết theo từng service Compose cho mọi thành viên nhóm `docker`.
+**Do not view `docker ps` access as truly read-only** when granted over the same socket/API capable of mutating resources. Some platforms add proxies or authorization plugins to restrict API endpoints, yet standalone Docker Engine does not provide per-service Compose RBAC to `docker` group members.
 
-### 2.3. `sudo docker` cũng không làm quyền nhỏ đi
+### 2.3. `sudo docker` Does Not Narrow Privileges Either
 
-Nếu user không có quyền socket, việc sử dụng `sudo docker compose ...` để chạy lệnh là **sử dụng quyền quản trị cao hơn**, không phải một lựa chọn “ít quyền” mặc định. Trong tổ chức, cần chính sách rõ về ai được sudo, ai được quản lý Docker, môi trường nào họ được phép thay đổi.
+If a user lacks socket access, running `sudo docker compose ...` **exercises elevated administrative privilege**, not a "low-privilege" default. Organizations need clear policies on who may use `sudo`, who manages Docker, and which environments they may modify.
 
-Không đưa `sudo` vào mọi script CI chỉ để vượt lỗi permission; một CI runner được cấp root-level daemon access nên được vận hành như một thành phần đặc quyền và cần tách biệt khỏi code không đáng tin.
+Avoid sprinkling `sudo` across CI scripts just to clear permission errors; a CI runner holding root-level daemon access should be treated as a privileged component and isolated from untrusted code.
 
-### 2.4. Rootless Docker và user namespace là hai điều khác nhau
+### 2.4. Rootless Docker and User Namespaces Are Different Things
 
-**Rootless mode** chạy daemon và container theo cơ chế không cần daemon chạy root hệ thống, giúp giảm một lớp rủi ro khi daemon bị lạm dụng. Nó có yêu cầu/giới hạn riêng về cgroup, network, storage và hệ điều hành; không mặc định phù hợp mọi workload.
+**Rootless mode** runs both the daemon and containers without system-root daemon privileges, reducing one class of risks if the daemon is abused. It carries its own constraints regarding cgroups, networking, storage, and OS support, and may not fit every workload.
 
-**`userns-remap`** chuyển ánh xạ UID/GID cho container nhưng có thể để daemon chạy quyền root. Vì vậy, `userns-remap` **không tương đương** Docker daemon rootless và không biến Docker socket rootful thành giao diện an toàn để cấp rộng rãi.
+**`userns-remap`** remaps container UID/GIDs while still allowing the daemon itself to run as root. Thus, `userns-remap` **is not equivalent** to a rootless Docker daemon and does not make a rootful Docker socket safe to hand out broadly.
 
-Rootless cũng không khiến người có toàn quyền với daemon rootless trở thành hoàn toàn vô hại: người đó vẫn có thể điều khiển các tài nguyên mà daemon/user ấy có quyền, truy cập dữ liệu của project cùng daemon và gây gián đoạn workload. Cần phân quyền theo **tài nguyên và mức tin cậy thực tế**, không chỉ theo tên chế độ.
+Nor does rootless make total control over a rootless daemon harmless: an authorized principal can still control resources managed by that daemon/user, access sibling project data on that daemon, and disrupt workloads. Scope access by **resources and trust**, not merely the mode's name.
 
-## 3. Nguy cơ mount Docker socket vào container
+## 3. Risks of Mounting the Docker Socket Into Containers
 
-Một cấu hình dễ gặp trong các tiện ích quản trị hoặc CI “chạy Docker trong container”:
+A pattern common in admin helpers or "Docker-in-Docker-like" CI utilities:
 
 ~~~yaml
 services:
@@ -138,30 +138,30 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ~~~
 
-Đây là **ví dụ cấu hình rủi ro**, không phải thành phần của lab chạy được. Nếu tiến trình `toolbox` có quyền giao tiếp socket, nó có thể có khả năng điều khiển Docker daemon host theo phạm vi quyền của daemon đó. Đặt công cụ trong profile `debug` hoặc chỉ chạy khi cần **không** làm quyền này biến mất khi container đã được khởi động.
+This is a **risk pattern**, not part of a runnable lab. Once `toolbox` can talk to the socket, it can potentially control the host Docker daemon within that daemon's privilege boundary. Putting the tool behind a `debug` profile or running it only occasionally **does not** remove that capability once started.
 
-Một biến thể thường gây hiểu nhầm:
+A common misleading variant:
 
 ~~~yaml
 volumes:
   - /var/run/docker.sock:/var/run/docker.sock:ro
 ~~~
 
-Hậu tố `:ro` áp dụng ý nghĩa read-only của mount filesystem, **không biến các request trên Docker API socket thành chỉ được gọi phương thức đọc**. Nói cách khác, quyền viết lên filesystem socket và quyền gửi lệnh API thay đổi tài nguyên là hai điều khác nhau.
+The `:ro` suffix applies filesystem mount read-only semantics; **it does not restrict Docker API socket requests to read-only operations**. Writing to the socket filesystem node and sending state-mutating API calls are completely different layers.
 
-### Hướng thay thế cần xem xét
+### Alternatives to Consider
 
-1. Nếu chỉ cần lấy log/trạng thái, thu từ **CI runner host** bằng quyền được quản lý, không mount socket cho app container.
-2. Nếu dùng builder, đánh giá builder riêng với ranh giới quyền phù hợp, thay vì cấp toàn bộ host daemon cho mọi job.
-3. Nếu tool cần API Docker thật, xem xét daemon cô lập, proxy API hạn chế endpoint, identity riêng và giám sát/audit; không tin vào “socket read-only” như một chính sách.
-4. Dùng CI runner **ephemeral** cho workload không tin cậy, giảm khả năng ảnh hưởng chéo giữa các job.
-5. Tránh `privileged: true`, mount host filesystem rộng và Docker socket cùng lúc nếu không có mô hình rủi ro/phê duyệt rõ ràng.
+1. If you only need logs/status, collect them from the **trusted CI runner host**, without mounting the socket into app containers.
+2. For builds, use dedicated builders with clear privilege boundaries instead of giving every job the entire host daemon.
+3. When a tool genuinely requires the Docker API, use an isolated daemon, an endpoint-filtering API proxy, dedicated identities, and auditing—never rely on a "read-only socket" as policy.
+4. Run untrusted CI workloads on **ephemeral** runners to limit cross-job contamination.
+5. Avoid combining `privileged: true`, broad host mounts, and the Docker socket without explicit risk approval.
 
-## 4. Chọn đúng Docker context trước khi thao tác
+## 4. Select the Right Docker Context Before Acting
 
-Một lệnh `docker compose down` có thể dừng stack trên **daemon khác** nếu shell đang hướng tới remote context. Đây vừa là lỗi vận hành vừa là vấn đề quyền truy cập.
+A single `docker compose down` can tear down stacks on **a completely different daemon** if your shell points at a remote context. That is both an operational hazard and an access-control issue.
 
-Các lệnh kiểm tra:
+Verification commands:
 
 ~~~bash
 docker context ls
@@ -170,106 +170,106 @@ docker version
 docker info --format 'Engine={{.ServerVersion}} Name={{.Name}}'
 ~~~
 
-**Lưu ý bảo mật:** Tên server/context có thể là thông tin hạ tầng nội bộ. Không đưa nguyên `docker context inspect` hoặc `docker info` vào artifact public nếu không có nhu cầu.
+**Security note:** server/context names may reveal internal infrastructure details. Do not publish raw `docker context inspect` or `docker info` output in public artifacts unnecessarily.
 
-Các yếu tố có thể ảnh hưởng đích:
+Factors affecting the target daemon:
 
-- Docker context đang được chọn.
-- Cờ `docker --context <name> ...` của invocation.
-- Biến như `DOCKER_HOST`, `DOCKER_CONTEXT` và cấu hình TLS/SSH tương ứng.
-- Shell hoặc runner đang gọi Docker CLI ở máy nào.
+- Active Docker context.
+- `--context <name>` flag on the `docker` invocation.
+- Variables such as `DOCKER_HOST`, `DOCKER_CONTEXT`, and corresponding TLS/SSH configs.
+- Which machine/runner invokes the Docker CLI.
 
-Để giảm sai sót, với tác vụ nhạy cảm nên **chỉ rõ context trong chính câu lệnh** và xác minh daemon nhận request:
+To prevent mistakes on sensitive operations, **explicitly specify the context in the command** and verify the responding daemon:
 
 ~~~bash
 docker --context team-dev info --format 'Server={{.ServerVersion}}'
 docker --context team-dev compose ps
 ~~~
 
-`team-dev` là tên context minh họa, chỉ chạy khi bạn đã có context này và có quyền truy cập phù hợp.
+`team-dev` is an illustrative context name; run it only if you have that context and authorization.
 
-### 4.1. Kết nối remote qua SSH
+### 4.1. Remote Connections Over SSH
 
-Ví dụ cấu hình context cho một máy **được tổ chức cho phép**:
+Example creating a context for an **organization-approved** host:
 
 ~~~bash
 docker context create team-dev \
   --docker "host=ssh://devops@build-host.example.com"
 ~~~
 
-Kết nối SSH xác thực bằng cơ chế SSH của host. User remote vẫn phải có quyền phù hợp để nói chuyện với Docker Engine trên máy đó. **SSH login được không có nghĩa quyền Docker daemon đã được cấp hợp lệ**; ngược lại, user remote có Docker socket access có thể có quyền đáng kể với host.
+SSH authenticates using the host's SSH configuration. The remote user still needs permission to talk to the Docker Engine on that machine. **Being able to SSH in does not imply Docker daemon access is properly scoped**; conversely, a remote user with Docker socket access can wield major privileges on that host.
 
-Quản lý SSH keys, account, bastion/allowlist và audit theo chính sách tổ chức. Không copy private SSH key hoặc `~/.ssh` toàn bộ vào container chỉ để chạy Compose.
+Manage SSH keys, accounts, bastions/allowlists, and audits per organizational policy. Never copy personal SSH keys or all of `~/.ssh` into a container just to run Compose.
 
-### 4.2. Remote Docker API qua TLS
+### 4.2. Remote Docker API Over TLS
 
-Docker Engine có thể được cấu hình để nhận kết nối TCP bảo vệ bằng TLS/mutual TLS. Khi triển khai đúng, client cần xác minh server và có chứng chỉ client phù hợp. Tuy nhiên, chứng chỉ client được phép điều khiển daemon có thể là một **credential đặc quyền cao**; không phải chỉ là “mã hóa đường truyền”.
+Docker Engine can accept TCP connections protected by TLS / mutual TLS. Properly configured, clients verify the server and present client certificates. However, a client certificate authorized to control the daemon is a **high-privilege credential**, not merely "encrypted transport."
 
-Tránh mở Docker API trên TCP không xác thực, đặc biệt không đưa endpoint quản trị ra Internet chỉ để CI tiện kết nối. Một endpoint plain TCP không có kiểm soát truy cập phù hợp có thể cho bên thứ ba khả năng điều khiển host.
+Never expose an unauthenticated plain-TCP Docker API, especially to the Internet just for convenient CI access. Unauthenticated plain TCP grants third parties direct host control.
 
-Với TLS, cần bảo vệ private keys, hạn chế đối tượng được cấp, vòng đời/rotation, giám sát và cập nhật chứng chỉ. Với SSH/TLS, **mức đặc quyền ở daemon vẫn là câu hỏi chính**, không chỉ kênh truyền đã mã hóa.
+With TLS, guard private keys, limit issuance, manage lifecycles/rotation, audit, and renew certificates. With both SSH and TLS, **daemon privilege scope remains the primary question**, not merely transport encryption.
 
-### 4.3. Remote daemon và bind mount
+### 4.3. Remote Daemons and Bind Mounts
 
-Một điểm dễ gây hiểu nhầm trong Compose: một bind mount trỏ tới filesystem **phía Docker daemon host**, không phải tự động trỏ đến laptop đang chạy CLI khi daemon ở máy khác. Vì vậy một `compose.yaml` sử dụng `./data:/data` có thể gặp khác biệt theo Docker context và cách Compose gửi path.
+A common Compose pitfall: bind mounts resolve against the **Docker daemon host's filesystem**, not automatically your local laptop when using a remote daemon. A `compose.yaml` with `./data:/data` can behave differently depending on context and path handling.
 
-Đừng giải quyết bằng cách mount rộng thư mục nhạy cảm hoặc thay đổi quyền thư mục tùy tiện. Khi triển khai remote, hãy xác định nguồn dữ liệu/volume thực sự nằm ở đâu và người vận hành có quyền truy cập hợp lệ hay không.
+Never resolve mismatches by broadly mounting sensitive directories or loosening permissions arbitrarily. On remote setups, verify where data/volumes physically live and whether the operator has legitimate access.
 
-## 5. Quyền registry là miền quyền riêng
+## 5. Registry Permissions Are a Separate Domain
 
-**Registry** lưu image và metadata liên quan. Một client Docker có thể cần đăng nhập để pull image private hoặc push image vào repository. Registry xác thực user/robot/token và áp dụng quyền theo namespace/repository, tùy provider.
+A **registry** stores images and metadata. Docker clients may need to authenticate to pull private images or push built images. Registries authenticate users/robots/tokens and enforce permissions per namespace/repository depending on the provider.
 
-### 5.1. Không phải token nào cũng có cùng quyền
+### 5.1. Not All Tokens Hold Equal Privileges
 
-| Quyền registry | Mục đích | Tác động nếu bị lộ |
+| Registry Permission | Purpose | Impact If Compromised |
 |---|---|---|
-| Pull/read-only | CI/dev tải image đã được phê duyệt. | Lộ image/private package, nội dung có trong layer; có thể vi phạm sở hữu trí tuệ. |
-| Push/write | Build pipeline phát hành image/tag. | Kẻ có token có thể thay image/tag hoặc đưa artifact độc hại nếu phạm vi cho phép. |
-| Delete/admin | Quản lý repository và package. | Có thể xóa tag/image hoặc thay chính sách theo provider. |
-| Token quản trị account rộng | Nhiều repository, workflow và settings. | Bề mặt ảnh hưởng vượt xa một project Compose. |
+| Pull / read-only | CI/dev pulls approved images. | Exposes private images/packages and layer contents; IP leakage. |
+| Push / write | Build pipeline publishes images/tags. | Attacker can overwrite images/tags or inject malicious artifacts within scope. |
+| Delete / admin | Manage repositories and packages. | Can delete tags/images or alter provider policies. |
+| Broad account admin token | Spans many repos, workflows, and settings. | Blast radius extends far beyond one Compose project. |
 
-**Nguyên tắc:** Job chỉ `docker compose pull` thì không cần token `push`. Job publish image nên có credential riêng, bị giới hạn đúng repository và chỉ cấp cho nhánh/workflow tin cậy.
+**Principle:** Jobs running only `docker compose pull` never need `push` tokens. Image-publishing jobs should hold separate credentials scoped to exact repositories on trusted branches/workflows.
 
-### 5.2. Registry authentication không phải xác minh image đáng tin
+### 5.2. Registry Authentication Does Not Prove Image Trust
 
-`docker login` thành công chứng minh client có khả năng xác thực với registry; nó **không chứng minh** image không có lỗ hổng hoặc không bị thay tag. Với môi trường kiểm thử/production, cần xem:
+A successful `docker login` proves the client authenticated to the registry; it **does not prove** images lack vulnerabilities or weren't retagged. For testing/production, check:
 
-- Pin image bằng **digest đã xác minh** nếu yêu cầu artifact bất biến.
-- Kiểm tra image provenance/signature theo hệ thống được sử dụng.
-- SBOM, vulnerability scanning và policy cập nhật dependency.
-- Quyền push, protected tags và kiểm soát release.
-- Kiến trúc `linux/amd64`/`linux/arm64` và image thực được chọn.
+- Pinning **verified digests** when immutable artifacts are required.
+- Checking image provenance/signatures per system policy.
+- SBOMs, vulnerability scans, and dependency update policies.
+- Push permissions, protected tags, and release controls.
+- Architecture (`linux/amd64`/`linux/arm64`) and exact selected image.
 
-Tag như `:latest` hoặc `:main` có thể thay đổi qua thời gian. Quyền pull hợp lệ không tự bảo đảm test đang chạy **đúng image đã phê duyệt**.
+Tags like `:latest` or `:main` shift over time. Valid pull credentials do not guarantee tests are running the **exact approved image**.
 
-### 5.3. Ai giữ credential: Docker CLI hay container?
+### 5.3. Who Holds Credentials: Docker CLI or Container?
 
-Khi bạn chạy:
+When running:
 
 ~~~bash
 docker compose pull
 docker compose up -d
 ~~~
 
-Docker Compose/Docker CLI có thể dùng registry credentials trong cấu hình client để thực hiện những bước cần kéo image. Container app đã chạy **không cần mặc định** mang username/password của registry.
+Docker Compose / Docker CLI uses client registry credentials to perform image-pulling steps. Running application containers **do not normally need** registry usernames or passwords.
 
-Không mount `~/.docker/config.json` vào API hoặc gateway chỉ vì image của các service là private. Credential registry liên quan tới **giai đoạn phân phối image**, không phải cơ chế ứng dụng truy cập database lúc runtime.
+Never mount `~/.docker/config.json` into your API or gateway simply because their images are private. Registry credentials belong to **image distribution**, not runtime database access.
 
-## 6. Cách lưu Docker registry credentials ở client
+## 6. How Docker Registry Credentials Are Stored on Clients
 
-Cấu hình Docker CLI thường nằm ở:
+Docker CLI config typically lives at:
 
 ~~~text
 ~/.docker/config.json
 ~~~
 
-và có thể thay bằng đường dẫn khác qua `DOCKER_CONFIG`. Nó có thể mô tả:
+and can be redirected via `DOCKER_CONFIG`. It may specify:
 
-- `auths`: thông tin xác thực theo registry.
-- `credsStore`: helper mặc định để lưu/lấy credential.
-- `credHelpers`: helper chỉ định theo từng registry.
+- `auths`: per-registry authentication data.
+- `credsStore`: default external credential helper.
+- `credHelpers`: per-registry credential helpers.
 
-Ví dụ cấu trúc **không chứa credential**:
+Illustrative structure **containing no credentials**:
 
 ~~~json
 {
@@ -281,23 +281,23 @@ Ví dụ cấu trúc **không chứa credential**:
 }
 ~~~
 
-Đây là **minh họa**, không phải file có thể copy nguyên sang mọi OS. Helper chỉ hoạt động khi binary/helper tương ứng được cài và cấu hình đúng. Trên hệ điều hành khác có thể dùng các backend khác.
+This is **illustrative only**, not portable verbatim across every OS. Helpers work only when the corresponding helper binary/backend is installed and configured. Different OSes use different backends.
 
-### 6.1. Base64 không phải mã hóa secret
+### 6.1. Base64 Is Not Secret Encryption
 
-Nếu Docker CLI không có credential store/helper phù hợp, phần `auth` trong `config.json` có thể chứa chuỗi base64 của cặp username/password hoặc token theo cách Docker lưu credential. **Base64 chỉ là mã hóa biểu diễn**, không phải mã hóa bảo mật.
+Without an active credential store/helper, `auth` entries inside `config.json` may store base64-encoded username/password or token strings as Docker records credentials. **Base64 is merely encoding**, not encryption.
 
-Không:
+Never:
 
-- Commit `~/.docker/config.json` hoặc copy nó vào repo CI.
-- Gắn file đó vào image Docker bằng `COPY`.
-- Attach file cấu hình chứa `auths` vào issue/slack để debug lỗi login.
-- In nội dung file vào CI artifacts mà không kiểm tra.
-- Đồng bộ thư mục Docker config sang máy chia sẻ như một shortcut.
+- Commit `~/.docker/config.json` or copy it into CI repos.
+- Bake it into a Docker image via `COPY`.
+- Attach a config file containing `auths` to issues or Slack when debugging login errors.
+- Print its contents into CI artifacts unredacted.
+- Sync Docker config directories onto shared machines as a shortcut.
 
-Ưu tiên credential store/helper được hỗ trợ và bảo vệ file/OS user phù hợp. Một thư mục `DOCKER_CONFIG` tạm giúp giảm rủi ro lưu credential lâu dài, nhưng **không thay token scope và quy trình revocation**.
+Prefer supported credential stores/helpers and protect OS user files appropriately. A temporary `DOCKER_CONFIG` directory reduces long-lived local credential persistence, yet **does not replace narrow token scopes and revocation workflows**.
 
-### 6.2. `DOCKER_CONFIG` chỉ đổi nơi Docker CLI tìm credential/config
+### 6.2. `DOCKER_CONFIG` Only Changes Where Docker CLI Looks for Config/Credentials
 
 ~~~bash
 export DOCKER_CONFIG="/path/to/approved/docker-config"
@@ -305,15 +305,15 @@ docker context show
 docker compose pull
 ~~~
 
-Đây là ví dụ **đường dẫn minh họa**. `DOCKER_CONFIG` không phải một credential; nó chỉ chọn nơi Docker CLI lấy thông tin cấu hình. Trỏ tới thư mục khác có thể làm thiếu credential helper/config/context và khiến lệnh thay đổi hành vi.
+The path above is **illustrative**. `DOCKER_CONFIG` is not itself a credential; it selects the config directory used by Docker CLI. Pointing elsewhere can hide existing credential helpers, configs, or contexts and alter command behavior.
 
-Trong CI, cần xác định lệnh login/pull/push có dùng **cùng `DOCKER_CONFIG`**, cùng Docker context, cùng registry host hay không. Không tự kết luận “docker login đã chạy ở bước trước” khi bước sau dùng user/home/config khác.
+In CI, ensure `login`, `pull`, and `push` steps share **the same `DOCKER_CONFIG`**, Docker context, and registry host. Never assume "docker login succeeded earlier" if a later step runs under a different user, `$HOME`, or config path.
 
-## 7. Đăng nhập registry an toàn
+## 7. Logging Into Registries Safely
 
-### 7.1. Ưu tiên token và `--password-stdin`
+### 7.1. Prefer Tokens and `--password-stdin`
 
-Dạng cú pháp được khuyến nghị:
+Recommended syntax:
 
 ~~~bash
 printf '%s' "$REGISTRY_TOKEN" |
@@ -322,53 +322,53 @@ printf '%s' "$REGISTRY_TOKEN" |
     --password-stdin
 ~~~
 
-`registry.example.com` là địa chỉ ví dụ; lệnh chỉ thành công nếu bạn có registry thực sự và token hợp lệ. Token nên được lấy từ secret manager hoặc hệ thống cấp quyền; không gõ literal token vào script Git.
+`registry.example.com` is an illustrative address; the command succeeds only with a real registry and valid token. Fetch tokens from a secret manager or CI credential provider; never embed literal tokens in Git scripts.
 
-**Vì sao không đưa password/token vào đối số lệnh?** Nếu dùng `docker login -p <token>`, credential có thể lộ qua shell history, process argument list, CI command echo hoặc logs. `--password-stdin` tránh đặt password trên command-line argument, nhưng **không bảo đảm** secret không lộ nếu shell bật tracing hoặc pipeline in biến môi trường.
+**Why avoid passing passwords/tokens as CLI arguments?** Using `docker login -p <token>` can expose the credential in shell history, process argument lists, CI command echoes, or logs. `--password-stdin` keeps the password off CLI arguments, though **it does not prevent leaks** if shell tracing is enabled or pipelines print environment variables.
 
-Trước thao tác chứa secret:
+Before handling secrets:
 
-- Không bật `set -x`/shell tracing.
-- Không dùng `echo "token=$REGISTRY_TOKEN"`.
-- Tránh đưa token vào URL query hoặc build args.
-- Chọn credential có quyền tối thiểu và thời hạn ngắn.
-- Không truyền token cho container app chỉ vì daemon cần pull image.
+- Disable `set -x` / shell tracing.
+- Never run `echo "token=$REGISTRY_TOKEN"`.
+- Avoid putting tokens in URL query strings or build args.
+- Use least-privilege, short-lived credentials.
+- Never pass registry tokens into app containers just because the daemon needs to pull images.
 
-### 7.2. `docker logout` không phải hành động thu hồi token trên server
+### 7.2. `docker logout` Does Not Revoke Tokens Server-Side
 
 ~~~bash
 docker logout registry.example.com
 ~~~
 
-Lệnh `logout` thường xóa hoặc gỡ thông tin đăng nhập mà Docker client lưu cho registry đó (có phụ thuộc credential store/helper). Nó **không nhất thiết vô hiệu hóa** token ở phía registry, và không xóa bản token đã bị sao chép vào nơi khác.
+`logout` removes locally stored client login details for that registry (depending on credential store/helper behavior). It **does not invalidate** the token on the registry server, nor erase copies leaked elsewhere.
 
-Khi nghi credential bị lộ, phải **revoke/rotate ở nhà cung cấp registry** và kiểm tra audit logs. Logout chỉ là một phần vệ sinh máy client.
+If credential exposure is suspected, **revoke/rotate the token at the registry provider** and review audit logs. `logout` is solely local client hygiene.
 
-### 7.3. Tên registry và quyền repository phải khớp
+### 7.3. Registry Hostname and Repository Permissions Must Match
 
-Đăng nhập vào `ghcr.io` không tự cấp quyền với mọi repository trên GitHub Container Registry. Đăng nhập vào registry A cũng không cấp quyền trên registry B. Khi pull image private, cần đồng thời:
+Logging into `ghcr.io` does not grant access to every GitHub Container Registry repository. Logging into registry A grants nothing on registry B. Pulling private images requires all of:
 
-1. Registry hostname đúng với image reference.
-2. Credential hợp lệ và chưa hết hạn.
-3. Principal có scope `pull`/read đối với đúng repository/package.
-4. Image reference, tag hoặc digest tồn tại và được cấp phép.
-5. Docker CLI/builder đang dùng đúng cấu hình credential và context.
+1. Exact registry hostname matching the image reference.
+2. Valid, unexpired credentials.
+3. `pull`/read scope on the specific repository/package.
+4. Existing, accessible image reference, tag, or digest.
+5. Docker CLI/builder reading the matching credential config and context.
 
-Một lỗi `denied` đôi khi là **authorization** chứ không phải password sai. Đừng “sửa nhanh” bằng cách cấp token admin cho toàn tổ chức trước khi biết thiếu quyền nào.
+A `denied` error is often **missing authorization**, not a wrong password. Never "fix" it by issuing organization-wide admin tokens before finding which permission is missing.
 
-## 8. Lab Compose cục bộ không cần registry credential thật
+## 8. Local Compose Lab Without Real Registry Credentials
 
-Để có phần thực hành tái tạo được, ta dựng một ứng dụng hai tầng:
+For reproducible hands-on practice, build a two-tier app:
 
-- `gateway`: Nginx phục vụ trang tĩnh tại `/` và proxy `/api/` tới API.
-- `api`: HTTP server Python, không tự publish cổng host; có healthcheck.
-- `smoke`: job thuộc profile `tests`, xác minh gateway/API từ Docker network.
-- `appnet`: network nội bộ; chỉ gateway publish host loopback.
-- **Không có mount Docker socket** cho bất kỳ service nào.
+- `gateway`: Nginx serving a static page at `/` and proxying `/api/` to the API.
+- `api`: Python HTTP server publishing no host port, with a healthcheck.
+- `smoke`: Job under profile `tests` verifying gateway/API over the Docker network.
+- `appnet`: Internal network; only `gateway` publishes host loopback.
+- **No Docker socket mounts** on any service.
 
-Lab cho thấy một `docker compose up` đòi quyền **daemon**, còn image public không yêu cầu credential private registry. Sau đó ta mở rộng bằng file Compose **tùy chọn** mô tả một private image để thử quyền registry của chính bạn.
+The lab illustrates that `docker compose up` requires **daemon permissions**, while public images require no private registry credentials. Afterward, an **optional** Compose override references a private image so you can test registry access separately.
 
-### 8.1. Cấu trúc
+### 8.1. Structure
 
 ~~~text
 daemon-registry-lab/
@@ -385,7 +385,7 @@ daemon-registry-lab/
     └── private-pull.sh
 ~~~
 
-Trong bài này, file `scripts/private-pull.sh` chỉ được chạy **nếu** bạn có một private registry/repository của tổ chức và được cấp quyền thử nghiệm. Không cần chạy nó để hoàn thành lab cơ bản.
+In this lesson, run `scripts/private-pull.sh` **only if** you have access to an organizational private registry/repository and test permissions. It is not required to complete the core lab.
 
 ### 8.2. Python API (`app/server.py`)
 
@@ -425,9 +425,9 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-API cố ý **không** chứa credential registry, không dùng Docker socket và không yêu cầu quyền root bên trong container để bind cổng 8000.
+The API intentionally holds **no** registry credentials, uses no Docker socket, and needs no container root privileges to bind port 8000.
 
-### 8.3. Nginx config (`nginx/default.conf`)
+### 8.3. Nginx Config (`nginx/default.conf`)
 
 ~~~nginx
 server {
@@ -448,19 +448,19 @@ server {
 }
 ~~~
 
-`/api/version` từ browser sẽ tới `http://api:8000/version` trên Docker network `appnet`. Host không cần publish port 8000 của API.
+`/api/version` from the browser reaches `http://api:8000/version` across `appnet`. The host needs no published port 8000 for the API.
 
-### 8.4. Trang tĩnh (`site/index.html`)
+### 8.4. Static Page (`site/index.html`)
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Daemon & registry security lab</title>
 </head>
 <body>
-  <h1>Docker Compose: daemon và registry là hai miền quyền khác nhau</h1>
+  <h1>Docker Compose: Daemon and Registry Are Two Separate Privilege Domains</h1>
   <pre id="result">Loading...</pre>
   <script>
     fetch("/api/version")
@@ -481,18 +481,18 @@ server {
 </html>
 ~~~
 
-Dùng `textContent` để hiển thị JSON, không nhét response vào HTML theo cách dễ tạo XSS.
+Uses `textContent` to display JSON rather than injecting responses into HTML in XSS-prone ways.
 
-### 8.5. File `.env`
+### 8.5. `.env` File
 
 ~~~dotenv
 WEB_PORT=8080
 APP_REVISION=demo-v1
 ~~~
 
-Đây là các giá trị **không nhạy cảm**. Không dùng `.env` làm nơi chứa mật khẩu registry, token quản trị Docker daemon hay SSH private key trong một repo dùng chung.
+These are **non-sensitive** values. Never use `.env` in a shared repo to store registry passwords, Docker daemon admin tokens, or SSH private keys.
 
-### 8.6. Compose nền (`compose.yaml`)
+### 8.6. Base Compose (`compose.yaml`)
 
 ~~~yaml
 name: daemon-registry-lab
@@ -577,19 +577,19 @@ networks:
   appnet:
 ~~~
 
-**Cấu hình này giúp phân biệt hai lớp quyền nhưng chưa bảo đảm an toàn production.**
+**This configuration separates the two privilege layers, though it is not production-complete:**
 
-- `user: "65534:65534"`, `read_only`, `cap_drop` và `no-new-privileges` giảm một số đặc quyền của process API; chúng **không** làm yếu đi quyền điều khiển Docker daemon của người chạy Compose.
-- Gateway không có Docker socket mount và không có registry token.
-- Chỉ gateway publish host port `127.0.0.1:8080`; API và tester giao tiếp qua network `appnet`.
-- `smoke` dùng profile `tests` để không tự chạy khi `up` mặc định, nhưng profile **không phải cơ chế phân quyền**.
-- `APP_REVISION` chỉ là nhãn demo, không phải version-signing. Với app thật nên xác định revision từ build artifact và image digest.
-- Lab **cố ý stateless**: không cần volume DB để kiểm chứng daemon/registry quyền. Stack thực tế dùng volume và runtime secrets phải tiếp tục áp dụng nguyên tắc phân quyền riêng.
-- Nginx image mặc định có thể yêu cầu quyền/mount ghi khác so với API; ví dụ không áp dụng `read_only: true` cho gateway nếu chưa kiểm tra các đường temp/cache của image.
+- `user: "65534:65534"`, `read_only`, `cap_drop`, and `no-new-privileges` restrict API process privileges; they **do not** weaken the Docker daemon privileges of whoever runs Compose.
+- Gateway has no Docker socket mount and no registry tokens.
+- Only gateway publishes host port `127.0.0.1:8080`; API and tester talk over `appnet`.
+- `smoke` uses profile `tests` so it stays inactive on default `up`, though profiles **are not an authorization mechanism**.
+- `APP_REVISION` is merely a demo label, not signed versioning. Real apps should derive revisions from build artifacts and image digests.
+- The lab is **intentionally stateless**: no DB volume is needed to demonstrate daemon/registry separation. Real stacks with volumes and runtime secrets must enforce separate access controls on both.
+- Default Nginx images may require different write/temp permissions than the API; for example, do not apply `read_only: true` to `gateway` without checking Nginx temp/cache paths.
 
-### 8.7. Kiểm tra quyền daemon và dựng stack
+### 8.7. Checking Daemon Access and Starting the Stack
 
-Từ thư mục `daemon-registry-lab`:
+From `daemon-registry-lab`:
 
 ~~~bash
 docker context show
@@ -600,34 +600,34 @@ docker compose ps -a
 docker compose port gateway 80
 ~~~
 
-Nếu `docker info` trả lỗi permission với socket, **dừng ở đây** và liên hệ người quản lý môi trường để xác nhận quyền. Việc registry token hợp lệ không giải quyết vấn đề này.
+If `docker info` fails with a socket permission error, **stop here** and contact your environment administrator to verify permissions. Valid registry tokens will not resolve daemon permissions.
 
-Trên môi trường đã được cấp quyền, kiểm tra từ host:
+In an authorized environment, test from the host:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/
 curl -i http://127.0.0.1:8080/api/version
 ~~~
 
-Kỳ vọng `/api/version` trả JSON chứa `"revision": "demo-v1"` nếu `.env` như mẫu và không có biến shell ghi đè.
+Expect `/api/version` to return JSON with `"revision": "demo-v1"` given the sample `.env` and no overriding shell vars.
 
-Chạy kiểm thử:
+Run the smoke test:
 
 ~~~bash
 docker compose --profile tests run --rm -T smoke
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 smoke passed
 ~~~
 
-Nếu test fail nhưng gateway healthy, xem `docker compose logs --tail=100 gateway api`, endpoint và `APP_REVISION` của mô hình hiệu lực. **Không cấp quyền Docker daemon rộng hơn chỉ để che một assertion fail**.
+If the test fails while `gateway` is healthy, inspect `docker compose logs --tail=100 gateway api`, endpoints, and `APP_REVISION` in the resolved model. **Never grant broader Docker daemon access just to paper over a failing assertion.**
 
-## 9. Thêm một service image private mà không làm hỏng lab public
+## 9. Adding a Private-Image Service Without Breaking the Public Lab
 
-Tạo file **`compose.private.yaml`**:
+Create **`compose.private.yaml`**:
 
 ~~~yaml
 services:
@@ -638,55 +638,55 @@ services:
       - appnet
 ~~~
 
-File này chỉ phục vụ **thử bước pull image**, không mặc định rằng một image private bất kỳ có lệnh chạy phù hợp để start container. Vì thế lab không yêu cầu `up private_probe`.
+This file serves solely to **test the image pull step**; do not assume an arbitrary private image has a suitable command to run as a container. Thus the lab does not instruct running `up private_probe`.
 
-**Vì sao tách file riêng?** Compose nội suy biến trong mô hình được nạp. Nếu đặt `image: "${PRIVATE_IMAGE:?…}"` trong `compose.yaml` nền rồi bỏ qua service bằng profile, lệnh `docker compose config -q` vẫn có thể thất bại khi biến bị thiếu, dù profile không bật. Tách file giúp lab public không cần `PRIVATE_IMAGE` hoặc credentials.
+**Why separate into another file?** Compose interpolates variables across the loaded model. Putting `image: "${PRIVATE_IMAGE:?…}"` into the base `compose.yaml`—even behind a profile—can cause `docker compose config -q` to fail whenever the variable is unset. Separating files keeps the public lab independent of `PRIVATE_IMAGE` and credentials.
 
-Một ví dụ giá trị image (chỉ là placeholder, **không phải một repository được xác nhận tồn tại**):
+Example image reference (a placeholder only, **not a confirmed existing repository**):
 
 ~~~text
 ghcr.io/your-org/your-private-probe@sha256:<verified-image-digest>
 ~~~
 
-Thay bằng image trong registry mà bạn thực sự có quyền `pull`; chú ý digest phải được xác minh đúng manifest/platform. Không tự đoán digest hoặc dùng token có quyền push nếu mục tiêu chỉ pull.
+Replace with an image in a registry where you genuinely hold `pull` permissions; verify the digest matches the right manifest/platform. Never guess digests or use a push-capable token when pulling is all you need.
 
-### 9.1. Lệnh kiểm tra mô hình bổ sung
+### 9.1. Validating the Extended Model
 
-Khi đã thiết lập biến `PRIVATE_IMAGE` hợp lệ:
+Once a valid `PRIVATE_IMAGE` variable is exported:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.private.yaml \
   --profile private config -q
 ~~~
 
-Lệnh chỉ kiểm tra mô hình, **không chứng minh credential registry hợp lệ** và không pull image.
+This validates the model only; **it does not prove registry credentials are valid** and pulls nothing.
 
-### 9.2. Lệnh kiểm tra quyền pull
+### 9.2. Testing Pull Permissions
 
 ~~~bash
 docker compose -f compose.yaml -f compose.private.yaml \
   --profile private pull private_probe
 ~~~
 
-Tác vụ này dùng Docker CLI/Compose và daemon đang chọn để lấy image, áp dụng registry authentication/authorization theo cấu hình client. Nếu thất bại, xem phần chẩn đoán `unauthorized`/`denied` thay vì thêm Docker socket mount cho `private_probe`.
+This invokes Docker CLI/Compose and the active daemon to pull the image using client registry auth/authz. On failure, consult the `unauthorized`/`denied` diagnostic table rather than mounting the Docker socket onto `private_probe`.
 
-**Không sử dụng `docker compose up -d` mặc định của lab public để “xác minh private registry”**: nó không cần pull service `private_probe` nằm ở file Compose không được nạp. Ngay cả khi một private image đã được cache, `up` vẫn không phải phép thử có giá trị đầy đủ về việc token hiện tại có quyền pull từ registry.
+**Never use default `docker compose up -d` from the public lab to "verify private registry access"**: it does not pull `private_probe` in the unloaded override file. Even if a private image is already cached locally, `up` is not valid proof that your current token still permits pulling from the registry.
 
-## 10. Quy trình login và pull bằng `DOCKER_CONFIG` tạm
+## 10. Logging In and Pulling with a Temporary `DOCKER_CONFIG`
 
-Trong một máy phát triển được phép truy cập registry, có thể thực hành đường đi **không hard-code token vào file**. Đặt script `scripts/private-pull.sh`:
+On an authorized workstation, you can practice pulling **without hardcoding tokens into files**. Create `scripts/private-pull.sh`:
 
 ~~~bash
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# REGISTRY_HOST, REGISTRY_USER, PRIVATE_IMAGE không phải secret.
+# REGISTRY_HOST, REGISTRY_USER, PRIVATE_IMAGE are not secrets.
 : "${REGISTRY_HOST:?Set REGISTRY_HOST (e.g. ghcr.io)}"
 : "${REGISTRY_USER:?Set REGISTRY_USER}"
 : "${PRIVATE_IMAGE:?Set PRIVATE_IMAGE}"
 
-# Chỉ dùng minh họa với default Docker context, không đổi daemon âm thầm.
-# DOCKER_CONFIG tạm sẽ không chứa các custom contexts của user hiện tại.
+# Demo assumes default Docker context so it does not switch daemons silently.
+# A temporary DOCKER_CONFIG will not contain the user's custom contexts.
 active_context="$(docker context show)"
 if [ "$active_context" != "default" ] ||
    [ -n "${DOCKER_HOST:-}" ] ||
@@ -695,7 +695,7 @@ if [ "$active_context" != "default" ] ||
   exit 2
 fi
 
-# Tạo Docker client config riêng cho đúng lần thử.
+# Create an isolated Docker client config directory for this run only.
 umask 077
 temp_config="$(mktemp -d)"
 chmod 700 "$temp_config"
@@ -705,10 +705,10 @@ cleanup() {
   local original_rc="$?"
   trap - EXIT
 
-  # Logout giảm credential còn lưu cục bộ; KHÔNG thu hồi token server-side.
+  # Logout clears local cached auth; it does NOT revoke the token server-side.
   docker logout "$REGISTRY_HOST" >/dev/null 2>&1 || true
 
-  # Chỉ xử lý file/thư mục temp_config do script tạo; không động đến HOME.
+  # Clean up only files/dir created by this script; never touch HOME.
   rm -f -- "$temp_config/config.json"
   rmdir -- "$temp_config" 2>/dev/null || true
 
@@ -716,11 +716,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Không bật shell tracing set -x trong lúc thao tác token.
+# Never enable shell tracing set -x while handling tokens.
 read -r -s -p "Registry read-only token: " REGISTRY_TOKEN
 printf '\n'
 
-# Bash builtin printf, token qua stdin; không đặt token trong CLI argument.
+# Bash builtin printf passes token on stdin; never via CLI arguments.
 printf '%s' "$REGISTRY_TOKEN" |
   docker login "$REGISTRY_HOST" \
     --username "$REGISTRY_USER" \
@@ -736,7 +736,7 @@ docker compose -f compose.yaml -f compose.private.yaml \
 echo "Private image pull passed with the provided registry identity."
 ~~~
 
-Đây là **script tương tác**, phù hợp terminal cá nhân; CI không được chờ prompt nhập token. Trước khi chạy, cấu hình những biến **không nhạy cảm** tương ứng, ví dụ:
+This is an **interactive script** for personal terminals; CI pipelines must never block on interactive prompts. Before running, export the **non-sensitive** variables, e.g.:
 
 ~~~bash
 export REGISTRY_HOST="ghcr.io"
@@ -746,24 +746,24 @@ export PRIVATE_IMAGE="ghcr.io/your-org/your-private-probe:approved-tag"
 bash scripts/private-pull.sh
 ~~~
 
-Các tên ở trên là placeholder. Phải sử dụng registry/image và tài khoản đã được tổ chức cấp quyền. Tốt nhất dùng **token chỉ có quyền read đối với repository test**.
+These names are placeholders. Use a registry/image and account authorized by your organization, ideally a **read-only token scoped to a test repository**.
 
-### Giới hạn của `DOCKER_CONFIG` tạm
+### Limitations of a Temporary `DOCKER_CONFIG`
 
-- Thư mục `temp_config` tách session login khỏi `~/.docker/config.json` thường dùng. Nó giảm khả năng tác động credential đang dùng cho các registry khác.
-- `DOCKER_CONFIG` tạm cũng có thể che mất **custom Docker contexts**. Vì vậy script chủ động từ chối context không phải `default` và các biến `DOCKER_HOST`/`DOCKER_CONTEXT` đã đặt. Nếu cần Docker Desktop/remote context riêng, phải thiết kế lại phần chọn endpoint và xác nhận daemon với quản trị viên; không được âm thầm chuyển context để chạy cho được.
-- Khi không có helper, Docker có thể ghi auth token vào `config.json` trong thư mục tạm dưới dạng base64, **không được xem là đã mã hóa**.
-- Script dùng `umask 077`, hạn quyền thư mục và cleanup; đó là vệ sinh cục bộ, **không phải cam kết xóa bí mật khỏi mọi bản sao, RAM, log, credential helper hay snapshot**.
-- `docker logout` không revoke token đã được cấp bởi registry. Muốn vô hiệu hóa phải tới hệ thống cấp token.
-- Nếu shell có tracing, process wrapper in input hoặc terminal bị compromise, token vẫn có thể lộ. Không lưu prompt/token vào screen recording.
-- Nếu `rmdir` không thể xóa thư mục vì còn file/helper metadata, đừng chạy lệnh xóa đệ quy tùy tiện; kiểm tra đường dẫn và nội dung bằng quyền phù hợp trước khi dọn.
-- Tài khoản có quyền daemon, **và** token có quyền pull private image, đều cần thiết để toàn bộ thao tác thành công. Một trong hai thiếu là đủ khiến lệnh fail.
+- `temp_config` isolates the login session from your usual `~/.docker/config.json`, reducing disruption to credentials used for other registries.
+- A temporary `DOCKER_CONFIG` can also hide **custom Docker contexts**. That is why the script explicitly refuses non-`default` contexts and preset `DOCKER_HOST`/`DOCKER_CONTEXT`. If you use Docker Desktop or remote contexts, adapt endpoint selection intentionally with admin alignment rather than switching contexts silently.
+- Without a credential helper, Docker may store base64-encoded auth in the temporary `config.json`, which **must not be considered encrypted**.
+- `umask 077`, directory permissions, and cleanup are local hygiene—**not a guarantee the secret is scrubbed from every copy, RAM, logs, credential helpers, or disk snapshots**.
+- `docker logout` does not revoke registry-issued tokens; revoke them at the issuer.
+- Shell tracing, process wrappers echoing input, or a compromised terminal can still leak the token. Never record prompts/tokens in screen recordings.
+- If `rmdir` fails because helper metadata remains, do not run blind recursive deletes; inspect the path and contents under appropriate permissions before cleaning up.
+- Both **daemon access** and a **token with pull permissions** are required for the operation to succeed. Missing either one causes failure.
 
-## 11. Những điều không nên làm với registry credentials
+## 11. What Not to Do with Registry Credentials
 
-### 11.1. Không đặt token vào YAML service environment
+### 11.1. Do Not Put Tokens in Service YAML `environment`
 
-Ví dụ **sai mục đích**:
+Misconfigured example:
 
 ~~~yaml
 services:
@@ -773,86 +773,86 @@ services:
       REGISTRY_PASSWORD: "copy-a-real-secret-here"
 ~~~
 
-Biến environment `REGISTRY_PASSWORD` được truyền vào **container API khi chạy**, không phải cơ chế tiêu chuẩn giúp Docker CLI pull image. Nó còn tạo nguy cơ lộ qua config, inspect, log hay crash dump.
+`REGISTRY_PASSWORD` enters the **running API container**, which is not how Docker CLI authenticates to pull the image. It also creates exposure risks via config dumps, `inspect`, logs, or crash dumps.
 
-Để pull private image, xử lý Docker CLI credentials trong quá trình `pull`/`up`. Để API truy cập DB/token nghiệp vụ, dùng **runtime secrets**/identity riêng, được cấp đúng service và đúng mục đích.
+To pull private images, manage Docker CLI credentials during `pull`/`up`. For the API to reach DBs or business APIs, use **runtime secrets**/dedicated identities scoped strictly per service and purpose.
 
-### 11.2. Không sử dụng build args để chuyển credential registry
+### 11.2. Do Not Pass Registry Credentials via Build Args
 
-Một mẫu sai:
+Anti-pattern:
 
 ~~~dockerfile
 ARG REGISTRY_TOKEN
 RUN some-command-using-token "$REGISTRY_TOKEN"
 ~~~
 
-Build args không phải kho secret đáng tin; chúng có thể lộ qua metadata, history, build logs hoặc cache tùy cách dùng. Với dependency private cần secret **bên trong bước build**, dùng BuildKit secret mount/SSH mount theo cơ chế được hỗ trợ và kiểm chứng phạm vi, khác với credential để pull base image từ registry.
+Build args are not a reliable secret store; they can leak via metadata, image history, build logs, or caches. When a build step needs secrets for private dependencies, use BuildKit secret mounts or SSH mounts with proper scoping—which are also distinct from credentials used by the daemon to pull base images.
 
-### 11.3. Không sao chép client config vào image
+### 11.3. Do Not Copy Client Config Into Images
 
 ~~~dockerfile
-# SAI: không copy Docker credentials vào image.
+# WRONG: never copy Docker credentials into an image.
 COPY .docker/config.json /root/.docker/config.json
 ~~~
 
-Image có thể được đẩy, chia sẻ hoặc cache; token nằm trong image layer là rủi ro nghiêm trọng. `.dockerignore` và code review nên ngăn các file credential vào build context, nhưng không coi ignore là biện pháp duy nhất nếu file đã xuất hiện trong layer trước đây.
+Images can be pushed, shared, or cached; tokens baked into image layers are a severe risk. `.dockerignore` and code reviews should block credential files from entering build contexts, though ignore rules alone cannot undo files already baked into older layers.
 
-### 11.4. Không dùng credential admin cho job read-only
+### 11.4. Do Not Use Admin Credentials for Read-Only Jobs
 
-Nếu một test chỉ cần:
+If a test job only runs:
 
 ~~~bash
 docker compose pull
 ~~~
 
-thì cấp quyền `pull` cho đúng image/repository là đủ về mặt registry. Job này không cần quyền `push`, `delete` hoặc admin account. Quyền Docker daemon của runner vẫn cần được xem xét **riêng**; một token read-only **không làm runner Docker trở thành read-only**.
+granting `pull` permission for the target image/repository is sufficient on the registry side. That job needs no `push`, `delete`, or account-admin privileges. Runner Docker daemon permissions still need **separate** evaluation; a read-only registry token **does not make the runner's Docker daemon read-only**.
 
-## 12. Phân quyền trong CI: pull, build, push và deploy là các nhiệm vụ khác nhau
+## 12. Separation of Privileges in CI: Pull, Build, Push, and Deploy Are Distinct Roles
 
-Một pipeline container thường có các giai đoạn riêng:
+A container pipeline typically splits into separate stages:
 
 ~~~mermaid
 flowchart LR
     Source["Source commit"]
-    Test["Test job<br/>Compose + daemon cô lập"]
+    Test["Test job<br/>Compose + isolated daemon"]
     Build["Build job<br/>image artifact"]
     Registry["Private registry"]
-    Deploy["Deploy job<br/>daemon môi trường đích"]
+    Deploy["Deploy job<br/>target environment daemon"]
     Runtime["App containers"]
 
     Source --> Test
     Test --> Build
-    Build -->|"push với token WRITE"| Registry
-    Registry -->|"pull với token READ"| Deploy
-    Deploy -->|"Docker API đã được cấp quyền"| Runtime
+    Build -->|"push with WRITE token"| Registry
+    Registry -->|"pull with READ token"| Deploy
+    Deploy -->|"authorized Docker API"| Runtime
 ~~~
 
-Hình này thể hiện luồng triển khai điển hình; không phải mọi dự án đều phải build/push/deploy trong cùng một workflow. Ý nghĩa bảo mật: **mỗi job chỉ nhận quyền cần cho công việc của chính nó**.
+This illustrates a typical pipeline; not every repo builds, pushes, and deploys in one workflow. The security principle: **each job receives only the privileges needed for its own task**.
 
-| Actor/job | Docker daemon | Registry | Secrets cần thiết | Không nên có |
+| Actor / Job | Docker Daemon | Registry | Needed Secrets | Should Never Hold |
 |---|---|---|---|---|
-| Developer dev | Daemon local/isolated phù hợp nhóm, ưu tiên hạn chế phạm vi | Pull repo dev được phép | Token dev thời hạn/scope hẹp nếu cần | Quyền deploy prod, token registry admin |
-| CI từ mã chưa tin cậy | Runner ephemeral, không chia daemon quan trọng | Không có private registry token nếu không cần | Fixture công khai/giả lập | Production secrets, long-lived robot token, Docker socket host dùng chung |
-| CI integration test tin cậy | Daemon runner riêng cho job | Pull read-only đúng repo | Test credential riêng | Push/delete quyền rộng |
-| CI publisher | Builder/runner dành cho publish | Push đúng repository, protected tag | Token ngắn hạn, khóa signing theo chính sách | Token admin của mọi repo, đồng thời deploy prod nếu không cần |
-| Deploy staging/prod | Context/daemon đích đã được phê duyệt | Pull read-only đúng artifact | Runtime secrets của môi trường đích | Credential push và Docker socket mở cho app |
-| Ứng dụng API runtime | **Không cần Docker daemon access** | **Không cần registry token** sau khi image được phân phối | DB/API secrets được grant cho service | `/var/run/docker.sock`, full Docker config, private registry PAT |
+| Dev developer | Local/isolated team daemon, preferably limited scope | Pull approved dev repos | Scoped, time-limited dev tokens if needed | Prod deploy rights, registry admin tokens |
+| CI on untrusted code | Ephemeral runner, no shared critical daemon | No private registry tokens unless strictly needed | Public/mock fixtures | Prod secrets, long-lived robot tokens, shared host Docker socket |
+| Trusted CI integration test | Job-isolated runner daemon | Read-only pull for target repo | Dedicated test credentials | Broad push/delete rights |
+| CI publisher | Dedicated build/publish runner | Push to specific repo, protected tags | Short-lived tokens, signing keys per policy | Admin across all repos, or direct prod deploy if unneeded |
+| Staging/prod deployer | Approved target context/daemon | Read-only pull of approved artifacts | Target environment runtime secrets | Push credentials or exposing Docker socket to apps |
+| Runtime API application | **No Docker daemon access needed** | **No registry token needed** post-distribution | Service-granted DB/API secrets | `/var/run/docker.sock`, full Docker config, private registry PATs |
 
-### 12.1. Đừng trộn quyền registry và quyền deploy
+### 12.1. Never Mix Registry Push Privileges with Deploy Privileges
 
-Một job build/publish image có thể có quyền push vào registry nhưng **không nên mặc định** có khả năng điều khiển production Docker Engine. Một job deploy có thể có quyền pull image đã được phê duyệt và thao tác trên daemon đích nhưng không cần quyền xóa/chỉnh sửa image ở registry.
+A build/publish job may hold push rights to a registry, yet **should not by default** control the production Docker Engine. Conversely, a deploy job needs read-only pull rights for approved images and target daemon control, without needing rights to overwrite or delete registry images.
 
-Nếu cùng một account/token được dùng cho mọi giai đoạn, một sự cố ở job yếu nhất có thể ảnh hưởng cả nguồn image và môi trường chạy. Tách identity/scope là cách giảm blast radius.
+If one account/token spans all stages, a compromise in the weakest job jeopardizes both image supply and runtime environments. Separating identities and scopes limits blast radius.
 
-### 12.2. Quyền Docker daemon của runner vẫn là vấn đề lớn
+### 12.2. Runner Docker Daemon Access Remains Critical
 
-Dù registry token chỉ có `pull`, một runner có quyền Docker API rootful rộng trên host chia sẻ vẫn có thể tạo container, mount dữ liệu và tác động project khác. Đây là hai bề mặt tấn công độc lập.
+Even when a registry token is strictly `pull`, a runner holding broad rootful Docker API access on a shared host can spawn containers, mount data, and impact sibling projects. These are two independent attack surfaces.
 
-Đối với code/PR không tin cậy, ưu tiên runner/VM được cấp riêng và hủy sau job, không có credentials production hoặc host mounts nhạy cảm. Việc dùng Docker CLI trong script không tự làm môi trường CI được sandbox an toàn.
+For untrusted PRs/code, prefer dedicated ephemeral runners/VMs torn down after each job, holding no production credentials or sensitive host mounts. Invoking Docker CLI inside scripts does not magically sandbox CI jobs.
 
-## 13. Ví dụ GitHub Actions: private pull bằng quyền read-only
+## 13. GitHub Actions Example: Private Pull with Read-Only Rights
 
-Dưới đây là ví dụ workflow **chỉ chạy khi được kích hoạt có chủ đích**. Nó sử dụng GitHub Container Registry (`ghcr.io`) và token do nền tảng cấp cho workflow, nếu token được cấp quyền đọc package tương ứng.
+Below is a workflow example **run only on intentional dispatch**. It uses GitHub Container Registry (`ghcr.io`) and the workflow-issued token if granted package read access.
 
 ~~~yaml
 name: Validate Compose and private image access
@@ -870,7 +870,7 @@ jobs:
     timeout-minutes: 20
 
     env:
-      # Placeholder: thay bằng image private hợp lệ trong tổ chức.
+      # Placeholder: replace with an approved private image in your org.
       PRIVATE_IMAGE: ghcr.io/your-org/your-private-probe:approved-tag
 
     steps:
@@ -909,43 +909,43 @@ jobs:
         run: docker compose --profile tests down || true
 ~~~
 
-**Điều kiện để ví dụ hoạt động:**
+**Conditions for this example to work:**
 
-- Repo workflow cần được cấp quyền truy cập package private tương ứng; `packages: read` **không tự cấp** quyền tới mọi package trong mọi org.
-- `PRIVATE_IMAGE` phải trỏ tới image/tag hoặc digest **thực sự tồn tại**. `ghcr.io/your-org/...` là placeholder; không thể copy nguyên rồi mong pull thành công.
-- Runner phải có Docker Engine/Compose được hỗ trợ và runner phải được phép sử dụng nó.
-- Bản ví dụ chỉ pull `private_probe`, **không chạy image chưa biết hành vi**. Kiểm tra image provenance/digest trước khi đưa vào build hoặc deploy thực.
-- `docker/login-action` xử lý đăng nhập ở workflow; vẫn phải xem chính sách cleanup, phiên bản action và quản lý credential trong runner theo yêu cầu tổ chức.
-- Khi cần bảo vệ supply chain chặt hơn, pin GitHub Actions theo commit SHA đã được xác minh và có chính sách cập nhật action; các tag `@v4`/`@v3` trong bài dùng để minh họa cú pháp dễ đọc.
-- Workflow đặt ở `workflow_dispatch` để tránh tự cấp private package credentials cho mọi sự kiện từ nhánh không tin cậy. Trong dự án thật vẫn phải kiểm tra quyền ai được kích hoạt workflow, repository settings và môi trường bảo vệ.
-- Nếu phần test local thất bại, job không tiến tới bước private pull. Bước chẩn đoán `if: failure()` vẫn chụp trạng thái có thể chụp trước cleanup.
+- The workflow's repository must have read access to the target private package; `packages: read` **does not automatically grant** access to every package across an org.
+- `PRIVATE_IMAGE` must point to an **actually existing** image/tag or digest. `ghcr.io/your-org/...` is a placeholder; copying it verbatim will not pull anything.
+- The runner must have a supported Docker Engine/Compose and permission to use it.
+- The example only pulls `private_probe`; **it never runs an unvetted image**. Check provenance/digests before building or deploying.
+- `docker/login-action` handles login within the workflow; review cleanup, pinned action versions, and runner credential policies per org rules.
+- For stricter supply-chain security, pin GitHub Actions to verified commit SHAs with an update policy; `@v4`/`@v3` tags are used here for readability.
+- Using `workflow_dispatch` prevents handing private package credentials to untrusted branch events automatically. In real projects, still govern who can trigger workflows, repository settings, and protected environments.
+- If local tests fail, the job does not reach the private pull step; the `if: failure()` diagnostic step still captures safe state before cleanup.
 
-### 13.1. Tại sao không in `GITHUB_TOKEN`?
+### 13.1. Why Never Print `GITHUB_TOKEN`?
 
-Token của GitHub Actions là secret. Không thêm dòng `echo${${ secrets.GITHUB_TOKEN }}`, không đưa nó vào URL và không cố tạo output debug bằng cách in toàn bộ environment. Cơ chế che secret trong CI có thể giúp giảm rủi ro nhưng **không bảo đảm** mọi biến thể/encoding của token đều được ẩn.
+The GitHub Actions token is a secret. Never run `echo ${{ secrets.GITHUB_TOKEN }}`, put it in URLs, or print full environment dumps for debugging. CI masking helps reduce exposure, yet **does not guarantee** all transformed or encoded variants of a secret stay hidden.
 
-### 13.2. Pull khác push
+### 13.2. Pull Differs from Push
 
-Nếu workflow chỉ xác minh quyền `pull`, nó không cần `packages: write`. Khi pipeline cần `push` image, phải thiết kế job publisher riêng, quyền chính xác, bảo vệ nhánh/tag, audit và chính sách xác minh artifact. Đừng thêm quyền ghi cho mọi job chỉ vì một job cuối pipeline cần publish.
+If a workflow only verifies `pull`, it does not need `packages: write`. When a pipeline needs `push`, create a separate publisher job with tight scopes, branch/tag protections, auditing, and artifact verification. Never grant write permissions across every job simply because the final job publishes.
 
-### 13.3. Không xem dấu `PASS` của image pull là dấu `PASS` ứng dụng
+### 13.3. Never Treat Image Pull `PASS` as Application `PASS`
 
-`docker compose ... pull private_probe` thành công chứng minh thao tác image distribution theo identity hiện tại. Nó chưa chạy container, chưa thử HTTP app, chưa xác minh API auth hay DB correctness. Ngược lại, smoke test lab cơ bản chỉ thử Nginx/API, **không** chứng minh token registry private còn hợp lệ.
+`docker compose ... pull private_probe` succeeding proves image distribution worked for the active identity. It neither ran containers, tested HTTP endpoints, nor verified API auth or DB correctness. Conversely, the core lab smoke test checks only Nginx/API and **does not** prove private registry tokens remain valid.
 
-Cần báo cáo hai kết quả riêng:
+Report the two outcomes separately:
 
 ~~~text
 Integration stack smoke: PASS / FAIL
 Private registry pull: PASS / FAIL / NOT-RUN
 ~~~
 
-Cách ghi này giúp người đọc không suy diễn sai phạm vi một bài test.
+This prevents readers from misinterpreting test scope.
 
-## 14. Runtime secrets không phải thông tin đăng nhập registry
+## 14. Runtime Secrets Are Not Registry Credentials
 
-Compose hỗ trợ `secrets` cho dữ liệu mà **container runtime** cần, ví dụ password DB hoặc API key nghiệp vụ.
+Compose supports `secrets` for data needed at **container runtime**, such as DB passwords or business API keys.
 
-Ví dụ khai báo bổ sung mang tính minh họa:
+Illustrative additional declaration:
 
 ~~~yaml
 services:
@@ -961,130 +961,130 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Image và file path ở ví dụ này không được tạo trong lab cơ bản. Ý nghĩa ở đây là:
+This example image and file path are not created in the basic lab. The key takeaways are:
 
-- Registry token dùng để **phân phối/pull image** trước khi app chạy.
-- `db_password` được cấp cho `api` vì app cần nói chuyện với database khi runtime.
-- `DB_PASSWORD_FILE` chỉ là **đường dẫn tới file secret**, app phải tự đọc file hoặc entrypoint có hỗ trợ biến `_FILE`.
-- Không có lý do cấp registry token cho app chỉ vì app dùng một image private.
-- Không có lý do cấp DB password cho gateway/tool test chỉ vì chúng cùng project Compose.
+- Registry tokens handle **distributing/pulling images** before the app starts.
+- `db_password` is granted to `api` so the app can talk to the database at runtime.
+- `DB_PASSWORD_FILE` is only the **path to the secret file**; the app or an `_FILE`-aware entrypoint reads it.
+- There is no reason to give the registry token to the app just because its image came from a private registry.
+- There is no reason to give the DB password to gateways or test tools merely because they share the Compose project.
 
-Trên Compose local, secret file có thể được mount từ file nguồn trên host; tính năng này không tự là vault mã hóa, rotation hoặc kiểm soát đầy đủ quyền truy cập host. Với app chạy non-root, phải **kiểm tra quyền đọc secret file thực tế** và cách implementation map ownership/mode; không mặc định mọi tùy chọn uid/gid/mode đều được hỗ trợ giống Swarm.
+In local Compose, secret files may be mounted from host sources; this feature does not automatically provide vault encryption, rotation, or full host access control. For non-root apps, **verify actual runtime readability of secret files** and how your implementation handles ownership/modes; never assume Swarm-like `uid`/`gid`/`mode` overrides work identically.
 
-### 14.1. Image build secret là một loại thứ ba
+### 14.1. Image Build Secrets Are a Third Category
 
-Nếu build cần fetch source/private package ở thời điểm `RUN`, có thể cần BuildKit secrets/SSH mount. Đó là **credential chỉ phục vụ một bước build**, khác với:
+If a build must fetch private sources/packages during `RUN`, it may use BuildKit secret/SSH mounts. That is a **credential solely for a build step**, distinct from:
 
-- CLI registry auth dùng cho `docker pull`/`docker compose pull`.
-- Runtime secret cấp vào container app sau khi chạy.
+- CLI registry auth used for `docker pull`/`docker compose pull`.
+- Runtime secrets mounted into running app containers.
 
-Cần thiết kế riêng từng loại, tránh dùng một token quyền rộng cho cả ba mục đích. Không dùng Dockerfile `ARG`, `ENV` hoặc `COPY` làm cách lưu token private trong image.
+Design each separately rather than sharing one broad token across all three. Never store private tokens inside images via Dockerfile `ARG`, `ENV`, or `COPY`.
 
-## 15. Kiểm tra bảo mật của daemon trước khi chạy Compose
+## 15. Pre-Flight Daemon Security Checks Before Running Compose
 
-Một quy trình không phá hoại trên máy của **người đã được cấp quyền**:
+A non-destructive sequence on an **authorized operator's machine**:
 
 ~~~bash
-# Đúng CLI và daemon nào?
+# Which CLI and daemon are active?
 docker version
 docker compose version
 docker context show
 
-# Daemon server có phản hồi không?
+# Is the daemon server responding?
 docker info --format 'ServerVersion={{.ServerVersion}}'
 
-# Project định thao tác có hợp lệ không?
+# Is the target project valid?
 docker compose config -q
 
-# Chỉ xem trạng thái project hiện tại.
+# Inspect only the current project's status.
 docker compose ps -a
 ~~~
 
-### 15.1. Diễn giải lỗi daemon
+### 15.1. Interpreting Daemon Errors
 
-| Thông báo/triệu chứng | Nhóm nguyên nhân | Hướng kiểm tra an toàn |
+| Message / Symptom | Cause Category | Safe Investigation |
 |---|---|---|
-| `permission denied ... docker.sock` | OS principal không được phép dùng socket/daemon hiện tại. | Xem user, socket permissions/ACL và chính sách cấp quyền; không chmod 666. |
-| `Cannot connect to the Docker daemon` | Daemon không chạy, sai context/endpoint, SSH/TLS/network lỗi. | Kiểm tra `docker context show`, endpoint đã được cấp, service Docker/SSH. |
-| `context deadline exceeded` | Endpoint remote chậm/mất kết nối hoặc daemon quá tải. | Kiểm tra reachability, timeout, logs của host/daemon đúng quyền. |
-| `error during connect: open ...` | Docker CLI đang trỏ tới socket/pipe không tồn tại. | Kiểm tra context, Docker Desktop/Engine và biến shell. |
-| `x509: certificate signed by unknown authority` | Trust chain TLS không được thiết lập đúng. | Kiểm tra certificate authority, endpoint và certificate rotation; **không tắt TLS verify** để vượt lỗi. |
-| SSH authentication denied | Identity/SSH account không có quyền đăng nhập endpoint. | Kiểm tra SSH principal, allowed keys, host policy; không copy key của người khác. |
-| SSH thành công nhưng Docker permission denied remote | User remote không được quyền Docker socket. | Quản trị viên remote phải xét cấp quyền, không cấp bừa nhóm docker. |
-| Lệnh Compose thao tác nhầm stack | Sai context, project name, Compose files/working directory. | Ghi rõ `-p`/`-f`/`--context`, xem daemon trước `down`. |
+| `permission denied ... docker.sock` | OS principal lacks access to current socket/daemon. | Check user, socket permissions/ACLs, and access policy; never `chmod 666`. |
+| `Cannot connect to the Docker daemon` | Daemon stopped, wrong context/endpoint, or SSH/TLS/network failure. | Check `docker context show`, assigned endpoint, Docker/SSH services. |
+| `context deadline exceeded` | Remote endpoint slow/unreachable or daemon overloaded. | Check reachability, timeouts, and authorized host/daemon logs. |
+| `error during connect: open ...` | Docker CLI points to nonexistent socket/pipe. | Check context, Docker Desktop/Engine, and shell variables. |
+| `x509: certificate signed by unknown authority` | TLS trust chain not configured properly. | Check CA, endpoint, and certificate rotation; **never disable TLS verify** to bypass. |
+| SSH authentication denied | Identity/SSH account lacks login rights on endpoint. | Check SSH principal, allowed keys, host policy; never copy others' keys. |
+| SSH works yet remote Docker permission denied | Remote user lacks Docker socket access. | Remote admin must evaluate access; never add to `docker` group indiscriminately. |
+| Compose command hit wrong stack | Wrong context, project name, Compose files, or working dir. | Pass explicit `-p`/`-f`/`--context` and inspect daemon before `down`. |
 
-Một lỗi quyền **không nên được “sửa” bằng cách thay đổi policy host mà không có phê duyệt**. Thay vì áp dụng mẹo trong một issue cũ, xác định principal nào cần quyền gì, ở môi trường nào và trong thời gian bao lâu.
+Permission errors **must not be "fixed" by altering host policies without approval**. Instead of pasting tricks from old threads, identify which principal needs what access, on which environment, and for how long.
 
-### 15.2. Đánh giá các biện pháp giảm rủi ro theo lớp
+### 15.2. Evaluating Layered Mitigations
 
-| Biện pháp | Nó giảm điều gì? | Không thay được gì? |
+| Mitigation | What It Reduces | What It Does Not Replace |
 |---|---|---|
-| Daemon rootless | Giảm một số tác động root-level của daemon bị lạm dụng. | Không phân quyền chi tiết mọi project giữa người cùng daemon. |
-| Runner/VM cô lập | Giảm ảnh hưởng chéo khi CI chạy code không tin cậy. | Không làm token registry được cấp tự thu hẹp scope. |
-| SSH/TLS cho remote Docker | Bảo vệ/xác thực kênh giao tiếp tới endpoint. | Không biến người có Docker API access thành read-only. |
-| OS ACL trên Docker socket | Quy định principal nào nói chuyện được với socket. | Không tạo RBAC per-container cho mọi principal đã được cấp socket rộng. |
-| Docker authorization layer/proxy chuyên dụng | Có thể hạn chế API khi được thiết kế đúng. | Không thay application auth hoặc registry permission. |
-| `user`, `cap_drop`, `read_only` trong service | Giảm đặc quyền của process container. | Không hạn chế người điều khiển daemon có thể sửa Compose/create container khác. |
-| Registry token chỉ read | Giảm khả năng sửa/xóa image tại registry. | Không giảm quyền quản trị host Docker của runner. |
-| Image pin digest/signature | Giảm rủi ro tag thay đổi và supply-chain khi policy xác minh. | Không xác thực HTTP user hoặc thay token management. |
+| Rootless daemon | Reduces some root-level impacts of daemon abuse. | Does not isolate per-project permissions among users sharing one daemon. |
+| Isolated runner/VM | Reduces cross-job impact when CI runs untrusted code. | Does not narrow the scope of issued registry tokens. |
+| SSH/TLS for remote Docker | Protects/authenticates transport to the endpoint. | Does not make a Docker API user read-only. |
+| OS ACLs on Docker socket | Governs which principals can talk to the socket. | Does not enforce per-container RBAC for principals holding full socket access. |
+| Dedicated Docker authz layer/proxy | Can restrict API calls when properly designed. | Does not replace application auth or registry permissions. |
+| Service `user`, `cap_drop`, `read_only` | Reduces container process privileges. | Does not constrain daemon operators who can edit Compose or spawn containers. |
+| Read-only registry token | Reduces ability to alter/delete registry images. | Does not reduce runner host Docker admin privileges. |
+| Image digest/signature pinning | Reduces tag-drift and supply-chain risks when verified by policy. | Does not authenticate HTTP users or manage app tokens. |
 
-## 16. Chẩn đoán lỗi registry theo đúng tầng
+## 16. Diagnosing Registry Errors at the Right Layer
 
-### 16.1. Bảng lỗi thường gặp
+### 16.1. Common Error Table
 
-| Triệu chứng | Có thể là gì? | Kiểm tra ưu tiên |
+| Symptom | Possible Cause | Priority Checks |
 |---|---|---|
-| `unauthorized: authentication required` | Chưa login, token hết hạn, sai registry host, không có credential đúng config. | Hostname image, `DOCKER_CONFIG`, login và token expiry. |
-| `denied: requested access to resource is denied` | Principal thiếu quyền repo/package, policy registry từ chối. | Scope read, repository path, package grants; không tự cấp admin. |
-| `manifest unknown` hoặc `not found` | Tag/digest không tồn tại hoặc registry che tài nguyên không được cấp quyền. | Xác minh reference từ nguồn có thẩm quyền, permissions phù hợp. |
-| `no basic auth credentials` | Client/builder không gửi được auth cho registry yêu cầu. | Cấu hình Docker CLI/helper, identity của user/CI, bước login. |
-| `error getting/storing credentials` | Credential helper thiếu, hỏng hoặc bị hạn chế quyền. | `credsStore`/`credHelpers` và binary helper trên đúng OS. |
-| `x509 certificate error` với registry | TLS trust chain hoặc endpoint sai. | Certificate/CA/registry hostname, proxy; không bỏ kiểm tra TLS. |
-| `i/o timeout` hoặc DNS fail | Registry hoặc network/proxy unreachable. | DNS, firewall, registry availability, runner egress. |
-| `pull` hoạt động thủ công nhưng fail trong CI | CI dùng identity/config/token/context khác, scope thiếu. | So pipeline permissions, `DOCKER_CONFIG`, job user và repository grant. |
-| `docker login` thành công nhưng `pull` bị denied | Credential đúng nhưng không được phép đọc image. | Authorization theo repository/package; phân biệt với auth. |
-| `docker compose up` chạy được từ image cache | Image đã có ở daemon, chưa chắc token hiện tại có pull permission. | Thử thao tác pull chủ động trên môi trường cô lập được phép. |
-| `sudo docker pull` fail dù user pull được | `sudo` có thể dùng Docker config/credential store của user khác. | Xem identity và config đang dùng; không copy credential bừa sang root. |
+| `unauthorized: authentication required` | Not logged in, expired token, wrong registry host, missing config credential. | Image hostname, `DOCKER_CONFIG`, login status, token expiry. |
+| `denied: requested access to resource is denied` | Principal lacks repo/package permission; registry policy denied. | Read scope, repository path, package grants; never self-grant admin. |
+| `manifest unknown` or `not found` | Nonexistent tag/digest, or registry hides unauthorized resources. | Confirm reference from authoritative source and check permissions. |
+| `no basic auth credentials` | Client/builder failed to send auth to registry. | Docker CLI/helper config, user/CI identity, login step. |
+| `error getting/storing credentials` | Missing, broken, or permission-blocked credential helper. | `credsStore`/`credHelpers` and helper binary on target OS. |
+| `x509 certificate error` with registry | Wrong TLS trust chain or endpoint. | Certificate/CA/registry hostname, proxy; never skip TLS verify. |
+| `i/o timeout` or DNS fail | Registry or network/proxy unreachable. | DNS, firewall, registry availability, runner egress. |
+| `pull` works manually yet fails in CI | CI uses different identity/config/token/context or lacks scope. | Compare pipeline permissions, `DOCKER_CONFIG`, job user, repo grants. |
+| `docker login` works yet `pull` denied | Valid credentials lacking repository read permission. | Per-repo/package authorization vs. authentication. |
+| `docker compose up` succeeds from cached image | Daemon already cached image; current token may still fail pull. | Test active pull in an authorized isolated environment. |
+| `sudo docker pull` fails when user pull works | `sudo` reads a different user's Docker config/credential store. | Check active identity/config; never copy credentials blindly to root. |
 
-### 16.2. Vì sao `docker login` thành công vẫn chưa đủ?
+### 16.2. Why `docker login` Succeeding Is Still Not Enough
 
-Registry có thể xác thực user nhưng **quyền truy cập package cụ thể** vẫn bị chặn. Ví dụ robot token có thể pull `org/dev-api` nhưng không được đọc `org/private-data-api`. Bởi vậy cần thử đúng **image reference**, không chỉ kiểm tra lệnh login.
+A registry can authenticate a user while still blocking **specific package access**. A robot token might pull `org/dev-api` yet be denied `org/private-data-api`. Always verify the exact **image reference**, not only `login`.
 
-Lưu ý: `docker login registry.example.com` không kéo một image nào. `docker compose config -q` cũng không chứng minh quyền pull. Muốn kiểm tra quyền distribution, dùng `docker compose ... pull <service>` hoặc lệnh tương đương trên registry đã được cấp quyền.
+Note: `docker login registry.example.com` pulls no images, and `docker compose config -q` proves no pull permissions. To verify distribution permissions, run `docker compose ... pull <service>` or equivalent against an authorized registry.
 
-### 16.3. Cache không phải authorization
+### 16.3. Cache Is Not Authorization
 
-Nếu image đã được lưu trong Docker Engine, một số thao tác Compose có thể chạy image đó mà không cần liên lạc registry ở invocation hiện tại. Điều này hữu ích cho offline development nhưng dễ gây ngộ nhận:
+If an image is already cached in Docker Engine, Compose operations can start it without contacting the registry on that run. While helpful offline, this breeds a false conclusion:
 
-> “Compose chạy bình thường, vậy token registry của tôi chắc chắn còn hiệu lực.”
+> "Compose started normally, so my registry token must still be valid."
 
-Kết luận ấy không có cơ sở. Muốn kiểm tra quyền pull, dùng lệnh pull thật trên môi trường được phê duyệt và kiểm tra kết quả/exit code. Không cần `docker system prune` hoặc xóa toàn bộ cache trên máy chia sẻ; những thao tác đó có thể ảnh hưởng image/container của người khác.
+That conclusion is unfounded. To verify pull access, run an actual `pull` in an authorized environment and inspect exit code/output. Do not run `docker system prune` or purge shared caches on multi-user hosts, which can disrupt teammates' images and containers.
 
-## 17. Chuỗi kiểm tra quyền cho một lần triển khai
+## 17. Pre-Deployment Access Verification Sequence
 
-Trước khi triển khai một Compose stack dùng private images, người vận hành có thể thực hiện **chuỗi kiểm tra có giới hạn tác động**:
+Before deploying a Compose stack using private images, operators can follow a **bounded verification sequence**:
 
 ~~~mermaid
 flowchart TD
-    A["Xác định người/CI principal<br/>và môi trường đích"]
-    B["Kiểm tra Docker context + quyền daemon"]
-    C{"Có quyền hợp lệ?"}
-    D["Kiểm tra image refs và digest đã duyệt"]
-    E["Kiểm tra registry principal / pull scope"]
-    F{"Pull đúng image thành công?"}
-    G["Kiểm tra Compose config/secret grants/networks"]
-    H["Up/deploy theo change approval"]
+    A["Identify human/CI principal<br/>and target environment"]
+    B["Verify Docker context + daemon permissions"]
+    C{"Valid access?"}
+    D["Verify approved image refs and digests"]
+    E["Verify registry principal / pull scope"]
+    F{"Pull exact image succeeds?"}
+    G["Verify Compose config/secret grants/networks"]
+    H["Up/deploy per change approval"]
     I["Healthcheck + smoke tests + logs"]
-    J["Ghi kết quả và quyền/audit"]
-    Block["Dừng và xin xử lý quyền<br/>không tự mở socket/token"]
+    J["Record results and access/audit"]
+    Block["Stop and request access fix<br/>never open socket/tokens unilaterally"]
     A --> B --> C
-    C -->|Không| Block
-    C -->|Có| D --> E --> F
-    F -->|Không| Block
-    F -->|Có| G --> H --> I --> J
+    C -->|No| Block
+    C -->|Yes| D --> E --> F
+    F -->|No| Block
+    F -->|Yes| G --> H --> I --> J
 ~~~
 
-Một ví dụ lệnh **kiểm tra** trên máy đã có image/token/context đúng:
+Example **verification** sequence on a host with proper images, tokens, and context:
 
 ~~~bash
 docker context show
@@ -1095,43 +1095,43 @@ docker compose -f compose.yaml -f compose.private.yaml \
   --profile private pull private_probe
 ~~~
 
-Để thao tác trên remote daemon, bổ sung context tường minh theo chính sách. Không chuyển ngay sang `up` hoặc `down` trên production chỉ vì lệnh pull đã trả 0; còn cần quyền/change approval và test nghiệp vụ.
+For remote daemons, specify the context explicitly per policy. Never jump straight to `up` or `down` in production merely because `pull` returned 0; change approvals and business tests are still required.
 
-## 18. Quyền registry và Docker daemon trong sự cố rò rỉ
+## 18. Registry and Docker Daemon Privileges During Leak Incidents
 
-### 18.1. Nghi lộ registry token
+### 18.1. Suspected Registry Token Exposure
 
-Một token registry bị đưa vào Git, log CI hoặc artifact download cần được xử lý **ở phía hệ thống cấp token**, không chỉ bằng `docker logout`.
+A registry token committed to Git, printed in CI logs, or downloaded in artifacts must be handled **at the token issuer**, not merely with `docker logout`.
 
-Quy trình định hướng:
+Response steps:
 
-1. **Khoanh phạm vi:** token thuộc principal nào, registry/repository nào, quyền read/push/delete nào, thời hạn bao lâu?
-2. **Hạn chế sử dụng:** revoke/rotate token qua provider, cập nhật secret store/CI theo luồng phê duyệt.
-3. **Xem audit:** ai đã pull/push/delete, tag/digest nào thay đổi trong khoảng nghi vấn?
-4. **Kiểm tra image trust:** nếu token có quyền write, xác minh image/digest/signature đã phát hành và xem xét tái build/redeploy artifact tin cậy.
-5. **Giảm khả năng lặp lại:** tránh in token, chuyển sang token ngắn hạn/ít quyền, cập nhật quyền package và review CI.
-6. **Thông báo và lưu bằng chứng** theo quy trình incident response của tổ chức.
+1. **Scope:** which principal, registry/repositories, read/push/delete permissions, and lifetime does the token have?
+2. **Contain:** revoke/rotate the token via the provider and update secret stores/CI through approved workflows.
+3. **Audit:** who pulled/pushed/deleted, and which tags/digests changed during the exposure window?
+4. **Verify image trust:** if the token had write access, verify published images/digests/signatures and rebuild/redeploy trusted artifacts if needed.
+5. **Prevent recurrence:** stop printing tokens, adopt short-lived least-privilege tokens, tighten package permissions, and review CI configs.
+6. **Notify and preserve evidence** per organizational incident response procedures.
 
-Một token chỉ đọc vẫn có thể để lộ image/private metadata, vì vậy không coi read-only là “không có tác hại nếu bị lộ”.
+Even a read-only token can expose private images and metadata, so never treat read-only leaks as harmless.
 
-### 18.2. Nghi Docker socket hoặc daemon access bị lạm dụng
+### 18.2. Suspected Docker Socket or Daemon Compromise
 
-Mức độ nghiêm trọng có thể cao hơn lộ read-only registry token, vì principal có quyền daemon rộng có thể tác động container, network, mounts, secrets và dữ liệu của nhiều project.
+Severity is often higher than a read-only registry token leak, since broad daemon access reaches containers, networks, mounts, secrets, and sibling project data.
 
-Quy trình nên do người có thẩm quyền thực hiện:
+Authorized responders should:
 
-1. Xác định daemon/host/context và principal có liên quan; hạn chế truy cập từ nguồn nghi vấn.
-2. Giữ bằng chứng/audit theo chính sách trước các thao tác phá hủy; tránh chạy `down -v`/prune làm mất dữ liệu điều tra.
-3. Đánh giá container/image/mount/network bất thường và credentials trên host có thể bị ảnh hưởng.
-4. Thu hồi/rotate SSH keys, TLS client certificates, CI runner credentials, registry tokens và application secrets theo phạm vi xác minh.
-5. Xem xét tái tạo host/runner từ trạng thái tin cậy nếu độ tin cậy của daemon/host không còn bảo đảm.
-6. Khắc phục phân quyền và quan sát; không chỉ xóa một container lạ rồi coi sự cố kết thúc.
+1. Identify affected daemons/hosts/contexts and principals; cut access from suspected sources.
+2. Preserve logs/evidence per policy before destructive steps; avoid `down -v` or `prune` that erases forensic artifacts.
+3. Inspect anomalous containers, images, mounts, networks, and potentially exposed host credentials.
+4. Revoke/rotate SSH keys, TLS client certificates, CI runner credentials, registry tokens, and app secrets within the verified blast radius.
+5. Rebuild compromised hosts/runners from trusted sources if daemon/host integrity is uncertain.
+6. Remediate access controls and monitoring; never simply delete one rogue container and call the incident closed.
 
-Nếu daemon/host bị compromise, output `docker ps` hoặc `docker inspect` từ chính host đó có thể không đủ tin cậy để kết luận không còn tác động. Cần tham chiếu nguồn log/bằng chứng độc lập khi quy trình incident response yêu cầu.
+If a daemon/host is compromised, `docker ps` or `docker inspect` from that same host may no longer be trustworthy. Consult independent external logs/evidence per incident response policy.
 
-## 19. Review một cấu hình Compose rủi ro
+## 19. Reviewing a Risky Compose Configuration
 
-Hãy xem cấu hình **cố ý sai** sau:
+Examine this **intentionally flawed** configuration:
 
 ~~~yaml
 services:
@@ -1149,145 +1149,142 @@ services:
       - "9000:9000"
 ~~~
 
-Đây là ví dụ để nhận diện rủi ro, **không phải lệnh/lab cần chạy**.
+This is an example for risk identification, **not a command/lab to run**.
 
-| Thành phần | Rủi ro | Cách sửa theo nguyên tắc |
+| Component | Risk | Principled Fix |
 |---|---|---|
-| `profiles: [debug]` | Chỉ điều khiển việc chọn service, không phải ACL. | Dùng CI/daemon permissions và authentication riêng. |
-| `privileged: true` | Mở rộng quyền process/container quá nhu cầu. | Bỏ hoặc cấp capability tối thiểu theo yêu cầu được review. |
-| Docker socket mount `:ro` | Vẫn có thể gửi API request thay đổi tài nguyên nếu socket accessible. | Không mount; dùng API/runner/daemon riêng được kiểm soát. |
-| Full `~/.docker` mount | Có thể lộ registry credentials và contexts. | Credential ở CLI/runner cho thao tác image; không đưa vào app. |
-| Full `~/.ssh` mount | Có thể lộ private keys và known hosts. | Dùng SSH identity ở client theo scope/approval; tránh mount full directory. |
-| Token literal trong environment | Dễ lộ qua source, Compose config, inspect, logs. | Dùng secret manager cho giai đoạn phù hợp; không dùng runtime env để pull. |
-| `ports: "9000:9000"` | Có thể publish admin UI ra nhiều interface host. | Chỉ publish khi cần, bind loopback/vpn, auth, network policy. |
-| Image `:dev` không pin | Tag có thể thay đổi hoặc image chưa được kiểm chứng. | Pin digest và quy trình review/provenance tương ứng. |
+| `profiles: [debug]` | Controls service selection only, not ACLs. | Enforce CI/daemon access controls and separate auth. |
+| `privileged: true` | Expands process/container privileges far beyond need. | Remove or grant minimal reviewed capabilities. |
+| Docker socket mount `:ro` | Can still send mutating API calls if socket is accessible. | Do not mount; use separate controlled APIs/runners/daemons. |
+| Full `~/.docker` mount | Exposes registry credentials and contexts. | Keep credentials on CLI/runner for image ops; never mount into apps. |
+| Full `~/.ssh` mount | Exposes private keys and known hosts. | Use scoped/approved client SSH identities; avoid full-dir mounts. |
+| Literal token in `environment` | Leaks via source, Compose config, inspect, logs. | Use secret manager at the right phase; never pull via runtime env. |
+| `ports: "9000:9000"` | Can expose admin UI across multiple host interfaces. | Publish only when needed; bind loopback/VPN, add auth and network policy. |
+| Unpinned `:dev` image | Mutable tag or unvetted image. | Pin digest and apply provenance/review workflows. |
 
-**Kết luận:** Một service debug có thể mang quyền daemon và registry credential rất lớn khi nó được khởi động. Tắt profile theo mặc định **không biến cấu hình đó thành an toàn**.
+**Conclusion:** A debug service can wield immense daemon and registry privileges once started. Leaving its profile disabled by default **does not make that configuration safe**.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-### Bài A — Phân biệt ba danh tính
+### Exercise A — Distinguishing Three Identities
 
-Một developer có quyền `docker compose up` trên host nhưng không pull được image private. Một CI robot có token pull image nhưng không có quyền Docker socket. Một service API có DB password từ runtime secret.
+A developer can run `docker compose up` on a host yet cannot pull a private image. A CI robot holds an image pull token yet lacks Docker socket access. An API service reads a DB password from a runtime secret.
 
-Hãy điền danh tính nào cần được cấp quyền ở đâu, và vì sao không thể dùng một credential để giải quyết cả ba nhu cầu.
+Map which identity needs permissions where, and explain why one credential cannot solve all three needs.
 
-**Tiêu chí đạt:** Phân biệt daemon authorization, registry authorization và application runtime auth.
+**Mastery criteria:** Distinguish daemon authorization, registry authorization, and application runtime auth.
 
-### Bài B — Đánh giá quyền nhóm `docker`
+### Exercise B — Evaluating `docker` Group Membership
 
-Tổ chức muốn cho toàn bộ thực tập sinh vào nhóm `docker` trên server đang chạy cả staging và jobs khác. Hãy mô tả bề mặt quyền mà quyết định này có thể cấp, các nguy cơ và một phương án khác an toàn hơn (runner/VM/daemon cô lập, least privilege).
+An organization wants to put all interns into the `docker` group on a server also running staging and other jobs. Describe the privilege surface granted, key risks, and a safer alternative (isolated runners/VMs/daemons, least privilege).
 
-**Tiêu chí đạt:** Không gọi membership nhóm docker là quyền chỉ đọc.
+**Mastery criteria:** Never describe `docker` group membership as read-only.
 
-### Bài C — Socket mount read-only
+### Exercise C — Read-Only Socket Mount
 
-Một Compose service gắn `/var/run/docker.sock:/var/run/docker.sock:ro` và nhóm nói “đã ngăn lệnh write”. Giải thích vì sao câu này có thể sai ở tầng Docker API, và đề xuất cách làm khác nếu chỉ cần service/container metrics.
+A Compose service mounts `/var/run/docker.sock:/var/run/docker.sock:ro` and the team says "write commands are blocked." Explain why that fails at the Docker API layer, and propose an alternative if only container/service metrics are needed.
 
-### Bài D — Xác minh context trước deploy
+### Exercise D — Checking Context Before Deploy
 
-Giả sử terminal có context `prod` được chọn từ lần trước. Viết checklist để tránh chạy `down` nhầm môi trường khi muốn debug trên dev. Nêu vai trò của `docker context show`, cờ `--context`, `-p` và lệnh `ps`.
+Suppose a terminal still has context `prod` selected from earlier. Write a checklist to prevent running `down` on the wrong environment while debugging dev. Note the roles of `docker context show`, `--context`, `-p`, and `ps`.
 
-**Tiêu chí đạt:** Không xem `compose.yaml` một mình quyết định daemon nào sẽ bị tác động.
+**Mastery criteria:** Never treat `compose.yaml` alone as determining which daemon is targeted.
 
-### Bài E — Chạy lab public
+### Exercise E — Running the Public Lab
 
-Dựng `daemon-registry-lab` với image public. Kiểm tra `config -q`, `up -d`, `ps -a`, `/api/version` và job `smoke`.
+Bring up `daemon-registry-lab` with public images. Verify `config -q`, `up -d`, `ps -a`, `/api/version`, and the `smoke` job.
 
-**Tiêu chí đạt:** Không cần private registry token cho lab nền, không mount Docker socket vào app.
+**Mastery criteria:** Public baseline needs no private registry token and mounts no Docker socket into apps.
 
-### Bài F — Kiểm tra private image pull
+### Exercise F — Testing a Private Image Pull
 
-Với registry/repository test mà bạn được cấp quyền, thiết lập `REGISTRY_HOST`, `REGISTRY_USER`, `PRIVATE_IMAGE` rồi chạy `private-pull.sh`. Phân biệt lỗi permission daemon và lỗi auth/permission registry.
+Using a test registry/repository where you hold permissions, set `REGISTRY_HOST`, `REGISTRY_USER`, and `PRIVATE_IMAGE`, then run `private-pull.sh`. Distinguish daemon permission errors from registry auth/permission errors.
 
-**Tiêu chí đạt:** Token không được in ra CLI args/log, lệnh `pull private_probe` được kiểm tra riêng với app smoke.
+**Mastery criteria:** Token never appears in CLI args or logs; `pull private_probe` is verified separately from app smoke tests.
 
-### Bài G — Thử token chỉ có quyền đọc
+### Exercise G — Testing a Read-Only Token
 
-Trên registry do nhóm kiểm soát, cấp token chỉ `pull` cho một image. Giải thích vì sao nó có thể dùng cho `docker compose pull` nhưng không nên dùng cho job `push`. **Không thử lệnh phá hoại hoặc xóa tag** để chứng minh quyền.
+On a team-controlled registry, issue a `pull`-only token for one image. Explain why it works for `docker compose pull` yet must not be used for `push` jobs. **Do not run destructive commands or delete tags** to prove permissions.
 
-### Bài H — Chẩn đoán credential helper
+### Exercise H — Diagnosing Credential Helpers
 
-Máy A login thành công, máy B báo thiếu `docker-credential-...`. Kiểm tra ý nghĩa của `credsStore`/`credHelpers`, OS backend và binary helper. Vì sao copy nguyên `config.json` từ máy A sang B không phải giải pháp chuẩn?
+Machine A logs in cleanly; Machine B complains `docker-credential-...` is missing. Explain `credsStore`/`credHelpers`, OS backends, and helper binaries. Why is copying `config.json` verbatim from A to B not a proper solution?
 
-### Bài I — Không nhầm Docker secret với registry token
+### Exercise I — Separating Docker Secrets from Registry Tokens
 
-Một service API chạy với private image, và cũng phải gọi private database. Nêu hai bước credential riêng: kéo image ở CLI/daemon và cấp runtime secret vào container cho SQL. Giải thích vì sao API không cần full `~/.docker/config.json`.
+An API runs from a private image and also calls a private database. Describe the two separate credential paths: CLI/daemon pulling the image, and runtime secrets passed to the container for SQL. Explain why the API needs no full `~/.docker/config.json`.
 
-### Bài J — CI từ pull request không tin cậy
+### Exercise J — CI from Untrusted Pull Requests
 
-Đánh giá việc cấp production Docker socket và registry write token cho job chạy code PR bên ngoài. Thiết kế tách runner, permissions và workflow publish tin cậy. Nêu cách giữ logs không chứa credential.
+Assess granting a production Docker socket and a write-capable registry token to jobs running external PR code. Design runner separation, scoped permissions, and trusted publish workflows while keeping credentials out of logs.
 
-### Bài K — Phản ứng token bị lộ
+### Exercise K — Responding to a Leaked Token
 
-Một token registry có quyền push xuất hiện trong artifact CI public. Lập checklist revoke, audit image history/digests, cập nhật runner secrets và đánh giá khả năng image bị thay thế.
+A push-capable registry token appeared in a public CI artifact. Write a checklist covering revocation, auditing image history/digests, updating runner secrets, and checking for tampered images.
 
-### Bài L — Phản ứng nghi Docker daemon compromise
+### Exercise L — Responding to Suspected Daemon Compromise
 
-Trong một runner dùng chung, xuất hiện container không thuộc job được phê duyệt và Docker API endpoint đang mở ra mạng. Nêu dữ liệu cần giữ, cách cô lập có kiểm soát và lý do không nên chỉ chạy `docker system prune -a` để “làm sạch”.
+On a shared runner, an unapproved container appears and a Docker API endpoint is exposed to the network. List evidence to preserve, controlled containment steps, and why running `docker system prune -a` alone is inadequate.
 
-### Bài M — Chính sách ít quyền cho bốn vai trò
+### Exercise M — Least-Privilege Matrix for Four Roles
 
-Thiết kế bảng quyền cho developer, CI test, CI publisher và deployer. Với mỗi vai trò, nêu daemon/host được phép truy cập, registry scope, token TTL, nơi lưu credential và cơ chế audit.
+Design a permission table for Developer, CI Test, CI Publisher, and Deployer. For each role, list permitted daemon/host, registry scope, token TTL, credential storage, and audit method.
 
-### Bài N — Pin digest và provenance
+### Exercise N — Digest Pinning and Provenance
 
-Vì sao token pull hợp lệ chưa chứng minh image đáng tin? Đề xuất cách pin digest và kiểm tra provenance/signature, lưu phiên bản image trong pipeline để nhận biết tag thay đổi.
+Why doesn't a valid pull token prove an image is trustworthy? Propose how to pin digests, verify provenance/signatures, and record image versions in pipelines to catch tag changes.
 
-## 21. Câu hỏi ôn tập
+## 21. Review Questions
 
-1. Ba miền danh tính nào thường xuất hiện trong một workflow Docker Compose?
-2. Vì sao quyền Docker daemon trên Linux rootful thường được xem là root-equivalent?
-3. Membership trong nhóm `docker` có chỉ cho phép `docker ps` hay không?
-4. Vì sao `chmod 666` cho Docker socket là cách khắc phục nguy hiểm?
-5. Docker rootless mode khác `userns-remap` về daemon privilege ở điểm nào?
-6. Vì sao mount Docker socket với `:ro` không đồng nghĩa API chỉ đọc?
-7. `docker context show` giúp tránh rủi ro nào trước khi `compose down`?
-8. SSH remote Docker đã mã hóa đường truyền có tự giới hạn quyền daemon không?
-9. Docker API TCP không xác thực gây rủi ro gì?
-10. Registry `pull` token khác `push` token ở phạm vi tác động nào?
-11. `docker login` thành công có chứng minh bạn có quyền pull mọi private image không?
-12. Registry token có được Compose tự cấp vào environment của service app không?
-13. Tại sao không nên đưa Docker registry credential vào `services.api.environment`?
-14. `--password-stdin` giải quyết vấn đề nào của việc truyền token qua CLI?
-15. Chuỗi base64 ở `auths` có phải mã hóa bí mật không?
-16. `credsStore` và `credHelpers` khác nhau ở ý nghĩa gì?
-17. `DOCKER_CONFIG` ảnh hưởng tới quy trình login/pull như thế nào?
-18. Vì sao `docker logout` không thay cho revoke token tại registry?
-19. Vì sao một private image đã cache có thể làm `up` thành công dù token hiện tại không hợp lệ?
-20. Trong lab, vì sao `PRIVATE_IMAGE` được đặt ở file Compose riêng thay vì file nền có profile?
-21. Vì sao một container chạy user non-root vẫn không làm principal điều khiển daemon thành ít quyền?
-22. Runtime secret cấp cho API khác credential dùng pull image như thế nào?
-23. Dùng Dockerfile `ARG` cho token có nguy cơ rò qua các nơi nào?
-24. Vì sao CI từ untrusted PR không nên nhận registry token có quyền push hoặc Docker socket của host quan trọng?
-25. Trong GitHub Actions, `packages: read` đã đủ để pull mọi private package chưa?
-26. Khi gặp `denied`, làm sao phân biệt lỗi xác thực với thiếu quyền repository?
-27. Exit code nào hoặc kết quả nào đủ chứng minh private image pull thành công?
-28. Token pull read-only có thể gây thiệt hại gì nếu bị lộ?
-29. Khi nghi token push bị lộ, tại sao cần kiểm tra cả image digest/provenance?
-30. Những kiểm soát nào cần nằm ở host/daemon, những kiểm soát nào ở registry, và những kiểm soát nào ở ứng dụng?
+1. Which three identity domains commonly appear in a Docker Compose workflow?
+2. Why is Docker daemon access on rootful Linux generally treated as root-equivalent?
+3. Does membership in the `docker` group limit users to `docker ps`?
+4. Why is `chmod 666` on the Docker socket a dangerous fix?
+5. How does Docker rootless mode differ from `userns-remap` regarding daemon privileges?
+6. Why does mounting the Docker socket with `:ro` not make the API read-only?
+7. What risk does `docker context show` prevent before running `compose down`?
+8. Does encrypting remote Docker transport with SSH automatically limit daemon privileges?
+9. What risk does an unauthenticated TCP Docker API create?
+10. How do a registry `pull` token and a `push` token differ in blast radius?
+11. Does a successful `docker login` prove you can pull every private image?
+12. Does Compose automatically inject registry tokens into an app service's environment?
+13. Why shouldn't Docker registry credentials be placed in `services.api.environment`?
+14. What problem with passing tokens on the CLI does `--password-stdin` solve?
+15. Is a base64 string inside `auths` secret encryption?
+16. How do `credsStore` and `credHelpers` differ?
+17. How does `DOCKER_CONFIG` affect login and pull workflows?
+18. Why doesn't `docker logout` replace revoking a token at the registry?
+19. Why can a cached private image let `up` succeed even when your current token is invalid?
+20. In the lab, why was `PRIVATE_IMAGE` placed in a separate Compose file rather than behind a profile in the base file?
+21. Why doesn't running a container as a non-root user reduce the privileges of the principal controlling the daemon?
+22. How does a runtime secret granted to an API differ from credentials used to pull its image?
+23. Where can Dockerfile `ARG` tokens leak?
+24. Why shouldn't untrusted PR CI jobs receive push-capable registry tokens or important host Docker sockets?
+25. In GitHub Actions, is `packages: read` enough to pull every private package?
+26. When getting `denied`, how do you distinguish authentication failures from missing repository authorization?
+27. What exit code or observation proves a private image pull succeeded?
+28. What harm can a leaked read-only pull token cause?
+29. When a push token leak is suspected, why audit image digests and provenance?
+30. Which controls belong on the host/daemon, which on the registry, and which inside the application?
 
-## 22. Checklist trước khi chấp thuận Compose workload có private registry
+## 22. Checklist Before Approving Compose Workloads Using Private Registries
 
-| Câu hỏi review | Trả lời cần được chứng minh |
+| Review Question | Evidence Required |
 |---|---|
-| Docker context/daemon đích đã xác định đúng? | Context, endpoint và môi trường được ghi rõ. |
-| Ai có thể nói chuyện với daemon? | OS/SSH/TLS principal, nhóm/ACL, phạm vi và approval. |
-| Daemon có đang chia sẻ với job/code không tin cậy? | Isolation/runner policy, không cấp root-equivalent bừa bãi. |
-| Có container mount Docker socket? | Không, trừ exception được thẩm định và kiểm soát. |
-| Có `privileged`/host mounts rộng không? | Chỉ khi thật cần và đã review bảo mật. |
-| Image đến từ đâu? | Registry/repository/authoritative digest đã xác minh. |
-| Pull và push credentials đã tách? | Token read-only cho deploy/test; writer riêng có hạn quyền. |
-| Token được lưu ở đâu? | Secret manager/credential helper, không ở Compose/Git/image. |
-| Cách login có lộ token ở CLI args/log không? | `--password-stdin` hoặc action/credential provider được kiểm soát. |
-| Token có thể rotate/revoke và audit? | Provider procedure, TTL và logs hiện có. |
-| Service app có nhận credential registry không cần thiết? | Không mount full Docker config hoặc truyền token vào app. |
-| Runtime secrets được grant đúng service? | Danh sách service→secret tối thiểu, không grant rộng. |
-| Registry auth có bị nhầm với image trust? | Có kiểm tra digest/provenance/vulnerability policy. |
-| CI run có đủ metadata để điều tra? | Commit, image digest, context, exit code, logs đã lọc. |
-| Quy trình ứng phó khi lộ socket/token đã rõ? | Chủ sở hữu, thu hồi, audit và phục hồi được chỉ định. |
+| Target Docker context/daemon confirmed? | Context, endpoint, and environment explicitly recorded. |
+| Who can communicate with the daemon? | OS/SSH/TLS principals, groups/ACLs, scope, approvals. |
+| Is the daemon shared with untrusted jobs/code? | Runner/isolation policy; no indiscriminate root-equivalent access. |
+| Does any container mount the Docker socket? | No, barring tightly controlled and approved exceptions. |
+| Are `privileged` or broad host mounts used? | Only when strictly justified and security-reviewed. |
+| Where do images originate? | Verified registry/repository/authoritative digests. |
+| Are pull and push credentials separated? | Read-only tokens for deploy/test; scoped writers isolated. |
+| Where are tokens stored? | Secret manager/credential helper; never in Compose/Git/images. |
+| Does login avoid leaking tokens in CLI args/logs? | `--password-stdin` or controlled action/credential provider. |
+| Can tokens be rotated, revoked, and audited? | Provider workflow, TTLs, and active audit logs exist. |
+| Do app services receive unneeded registry credentials? | No full Docker config mounts or tokens passed to apps. |
+| Are runtime secrets granted per service? | Minimal service-to-secret mapping, no broad grants. |
+| Is registry auth separated from image trust? | Digest/provenance/vulnerability policies enforced. |
+| Do CI runs record enough metadata for forensics? | Commit, image digest, context, exit codes, scrubbed logs. |
+| Is socket/token leak response documented? | Owners, revocation, auditing, and recovery steps defined. |
 
-**Ghi nhớ:** **Quyền Docker daemon và quyền đăng nhập registry là hai miền kiểm soát khác nhau.** Người có quyền Docker API rộng trên daemon rootful có thể tác động sâu tới host và những project khác; token registry chỉ xác định những image/repository principal được pull/push theo scope. Hãy kiểm tra Docker context trước mọi thao tác, không cấp Docker socket như quyền read-only, không đặt registry token trong Compose environment/Dockerfile hoặc container app, dùng credential helper/`--password-stdin` và token ngắn hạn ít quyền. Khi CI và production cần image private, hãy tách identity cho pull, publish và deploy, xác minh image digest/provenance, bảo vệ logs và chuẩn bị quy trình revoke/audit khi có sự cố.
-
-
-
+**Key takeaway:** **Docker daemon privileges and registry login credentials are two separate control domains.** Broad Docker API access on a rootful daemon deeply impacts the host and sibling projects; registry tokens govern only which images/repositories a principal may pull or push within scope. Always verify your Docker context before acting, never grant the Docker socket thinking `:ro` makes it read-only, never place registry tokens inside Compose environments/Dockerfiles/app containers, and rely on credential helpers, `--password-stdin`, and short-lived least-privilege tokens. In CI and production with private images, separate identities across pull, publish, and deploy, verify digests/provenance, protect logs, and maintain clear revocation and audit procedures.

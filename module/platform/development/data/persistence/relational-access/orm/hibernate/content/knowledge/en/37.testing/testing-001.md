@@ -1,80 +1,80 @@
-# Kiểm thử đơn vị quy tắc miền và kiểm thử tích hợp hành vi ORM
+# Unit Testing Domain Rules and Integration Testing ORM Behavior
 
-Một ứng dụng Hibernate có thể vượt qua nhiều unit tests nhưng vẫn lỗi với database thật: cột sai kiểu, cascade không lưu children, lazy association phát sinh truy vấn ngoài transaction, unique constraint chỉ được kiểm tra lúc flush, hoặc hai transaction ghi đè dữ liệu mà optimistic locking không phát hiện. Ngược lại, một dự án có nhiều integration tests vẫn có thể cho phép thanh toán đơn hàng đã hủy nếu domain rules không được kiểm tra.
+A Hibernate application can pass many unit tests and still fail against a real database: wrong column types, cascades that do not save children, lazy associations triggering queries outside a transaction, unique constraints only checked at flush time, or two transactions overwriting data without optimistic locking detecting it. Conversely, a project with many integration tests can still allow paying for a cancelled order if domain rules are not verified.
 
-Hai nhóm kiểm thử trả lời hai câu hỏi khác nhau:
+The two test groups answer two different questions:
 
-- **Unit test quy tắc miền:** logic nghiệp vụ có đúng với trạng thái và hành động cụ thể không?
-- **Integration test hành vi ORM:** Hibernate, mapping, transaction và database có phối hợp đúng để lưu, tải, truy vấn và bảo vệ dữ liệu theo contract không?
+- **Domain rule unit test:** is the business logic correct for a specific state and action?
+- **ORM behavior integration test:** do Hibernate, mappings, transactions, and the database work together properly to save, load, query, and protect data according to the contract?
 
-**Nguyên tắc:** kiểm thử quy tắc ở nơi quy tắc được thực thi; kiểm thử persistence bằng Hibernate và database. Mock repository không chứng minh query đúng, còn việc khởi động Spring context không thay unit tests cho domain logic.
+**Principle:** test rules where the rules are enforced; test persistence using Hibernate and a database. Mocking a repository does not prove a query is correct, and booting a Spring context does not replace unit tests for domain logic.
 
-> **Phạm vi phiên bản:** ví dụ dùng Java hiện đại, JUnit Jupiter 5, AssertJ, Jakarta Persistence và Hibernate ORM 6.x. Spring examples dùng `@DataJpaTest` và `TestEntityManager`. Hibernate 5.x dùng `javax.persistence` và có một số integration APIs khác. Đối chiếu version Hibernate, Spring Boot, JDBC driver và DB của dự án.
+> **Version scope:** examples use modern Java, JUnit Jupiter 5, AssertJ, Jakarta Persistence, and Hibernate ORM 6.x. Spring examples use `@DataJpaTest` and `TestEntityManager`. Hibernate 5.x uses `javax.persistence` and has some different integration APIs. Cross-check against the project's Hibernate, Spring Boot, JDBC driver, and DB versions.
 
 ---
 
-## 1. Hai loại test bảo vệ hai hợp đồng khác nhau
+## 1. Two Test Types Protect Two Different Contracts
 
-| Tiêu chí | Unit test quy tắc miền | Integration test ORM |
+| Criterion | Domain rule unit test | ORM integration test |
 | --- | --- | --- |
-| Đối tượng | Entity/domain service/value object | Hibernate + mapping + database |
-| Database | Không cần | Thường cần DB thật hoặc engine tương đương |
-| Spring context | Không cần | JPA slice hoặc context phù hợp |
-| Tốc độ | Rất nhanh | Chậm hơn, cần setup/cleanup |
-| Phát hiện tốt | Invariants, state transitions, calculations, validation | Mapping, SQL, constraints, cascade, lazy, transaction, dialect |
-| Test doubles | Có thể mock gateway/clock | Thường không mock EntityManager/Hibernate |
+| Target | Entity/domain service/value object | Hibernate + mapping + database |
+| Database | Not needed | Usually needs a real DB or equivalent engine |
+| Spring context | Not needed | JPA slice or appropriate context |
+| Speed | Very fast | Slower, requires setup/cleanup |
+| Best at detecting | Invariants, state transitions, calculations, validation | Mapping, SQL, constraints, cascade, lazy loading, transactions, dialect |
+| Test doubles | Can mock gateway/clock | Usually do not mock EntityManager/Hibernate |
 
-Ví dụ yêu cầu “không thể thanh toán đơn hàng đã hủy”:
+Example requirement "cannot pay a cancelled order":
 
-- Unit test gọi `order.markPaid()` trên Order CANCELLED và kiểm tra exception.
-- Integration test tải Order CANCELLED từ database, gọi service, flush và xác nhận transaction không ghi thay đổi trái phép.
+- Unit test calls `order.markPaid()` on a CANCELLED Order and verifies the exception.
+- Integration test loads a CANCELLED Order from the database, calls the service, flushes, and confirms the transaction does not write unauthorized changes.
 
-Một test bảo vệ domain invariant; test kia chứng minh invariant được áp dụng qua đường persistence.
+One test protects the domain invariant; the other proves the invariant is applied through the persistence path.
 
-## 2. Test pyramid cho ứng dụng Hibernate
+## 2. Test Pyramid for Hibernate Applications
 
 ```mermaid
 flowchart TB
-    E["End-to-end / system tests<br/>Ít, kiểm tra luồng quan trọng"]
+    E["End-to-end / system tests<br/>Few, verify critical flows"]
     I["ORM integration tests<br/>Hibernate + DB + migrations"]
     U["Domain unit tests<br/>Rules, state transitions, value objects"]
     E --> I
     I --> U
 ```
 
-Unit tests là lớp rộng và chạy thường xuyên. ORM integration tests tập trung vào mapping và behavior có rủi ro. End-to-end tests kiểm tra một số luồng xuyên nhiều thành phần. Đây không phải tỷ lệ cố định; mục tiêu là đặt test ở ranh giới phù hợp.
+Unit tests form a wide layer and run frequently. ORM integration tests focus on risky mappings and behavior. End-to-end tests verify a few flows spanning multiple components. This is not a fixed ratio; the goal is to place tests at the right boundary.
 
-## 3. Xác định domain rules trước khi viết test
+## 3. Identify Domain Rules Before Writing Tests
 
-Giả sử ứng dụng quản lý đơn hàng có các quy tắc:
+Suppose an order management application has the following rules:
 
-1. Order mới bắt đầu ở DRAFT.
-2. Chỉ Order DRAFT mới được thêm dòng hàng.
-3. Order phải có ít nhất một dòng hàng trước khi xác nhận.
-4. Chỉ Order CONFIRMED mới được thanh toán.
-5. Order CANCELLED không thể được thanh toán.
-6. Số lượng mỗi dòng phải lớn hơn 0.
-7. Các dòng trong một Order phải dùng cùng currency.
-8. Tổng tiền bằng tổng thành tiền của các dòng.
+1. A new Order starts in DRAFT.
+2. Only a DRAFT Order may have order lines added.
+3. An Order must have at least one line before confirmation.
+4. Only a CONFIRMED Order may be paid.
+5. A CANCELLED Order cannot be paid.
+6. The quantity of each line must be greater than 0.
+7. Lines in an Order must use the same currency.
+8. The total amount equals the sum of the line subtotals.
 
-| Rule | Trạng thái đầu vào | Hành động | Kết quả |
+| Rule | Input state | Action | Result |
 | --- | --- | --- | --- |
-| Default state | Order mới | Constructor | DRAFT |
-| Add line | DRAFT | Add quantity hợp lệ | Có dòng hàng |
+| Default state | New Order | Constructor | DRAFT |
+| Add line | DRAFT | Add valid quantity | Line added |
 | Add line invalid | DRAFT | Quantity = 0 | Rejected |
 | Add after confirm | CONFIRMED | Add line | Rejected |
-| Confirm empty | DRAFT, không có line | Confirm | Rejected |
-| Confirm valid | DRAFT, có line | Confirm | CONFIRMED |
+| Confirm empty | DRAFT, no lines | Confirm | Rejected |
+| Confirm valid | DRAFT, has lines | Confirm | CONFIRMED |
 | Pay valid | CONFIRMED | Pay | PAID |
 | Pay cancelled | CANCELLED | Pay | Rejected |
 | Currency invariant | DRAFT, USD | Add EUR line | Rejected |
-| Total | DRAFT, nhiều lines | Calculate | Sum chính xác |
+| Total | DRAFT, multiple lines | Calculate | Exact sum |
 
-Bảng này giúp test cases xuất phát từ domain contract thay vì cấu trúc bảng DB.
+This table helps derive test cases from the domain contract rather than from DB table structure.
 
-## 4. Viết domain model có thể kiểm thử độc lập
+## 4. Write a Domain Model That Can Be Tested Independently
 
-Một entity có thể vừa là JPA entity vừa chứa behavior nghiệp vụ. Unit test không cần khởi tạo Hibernate chỉ để gọi method thuần Java.
+An entity can be both a JPA entity and contain business behavior. Unit tests do not need to initialize Hibernate just to invoke plain Java methods.
 
 Value object:
 
@@ -125,9 +125,9 @@ public record Money(
 }
 ```
 
-`Money` là immutable value object, không có database ID và không phụ thuộc Session. Giới hạn scale trong ví dụ là policy minh họa; hệ thống thực cần quyết định rounding/precision theo currency và quy tắc tài chính.
+`Money` is an immutable value object with no database ID and no dependency on Session. The scale limit in the example is an illustrative policy; real systems must decide rounding/precision according to currency and financial rules.
 
-### Unit test cho Money
+### Unit Test for Money
 
 ```java
 import static org.assertj.core.api.Assertions.*;
@@ -185,11 +185,11 @@ class MoneyTest {
 }
 ```
 
-`isEqualByComparingTo` phù hợp với `BigDecimal` khi scale khác nhau nhưng giá trị số bằng nhau. `BigDecimal.equals` so cả scale, nên `15.0` và `15.00` không bằng nhau theo `equals`.
+`isEqualByComparingTo` is suitable for `BigDecimal` when scales differ but numerical values are equal. `BigDecimal.equals` compares scale as well, so `15.0` and `15.00` are not equal according to `equals`.
 
-## 5. Unit test state transitions của aggregate
+## 5. Unit Testing Aggregate State Transitions
 
-Một Order có thể kiểm soát trạng thái bằng các method nghiệp vụ:
+An Order can control its state through business methods:
 
 ```java
 import java.util.ArrayList;
@@ -313,9 +313,9 @@ public class Order {
 }
 ```
 
-Ví dụ dùng `List.get(0)` để tương thích Java 17+. Một số API collection mới hơn có thể dùng `getFirst()` nếu dự án chạy Java 21+.
+The example uses `List.get(0)` for Java 17+ compatibility. Newer collection APIs can use `getFirst()` if the project runs on Java 21+.
 
-### Unit test cho transitions
+### Unit Test for Transitions
 
 ```java
 import static org.assertj.core.api.Assertions.*;
@@ -410,18 +410,18 @@ class OrderTest {
 }
 ```
 
-Những tests này chạy nhanh và không cần database. Nếu `confirm()` bị sửa sai, test chỉ ra lỗi ngay tại domain boundary.
+These tests run fast and need no database. If `confirm()` is modified incorrectly, the test pinpoints the error right at the domain boundary.
 
-## 6. Kiểm tra invariant bằng nhiều input
+## 6. Verify Invariants with Multiple Inputs
 
-Các quy tắc số lượng, tiền, trạng thái và giới hạn thường có nhiều biên:
+Rules for quantity, money, status, and limits often have many boundaries:
 
-- Quantity: âm, 0, 1, giá trị lớn.
-- Amount: âm, 0, scale lớn, giá trị cực lớn.
-- Currency: cùng currency, khác currency, null.
-- Status: mọi trạng thái hợp lệ và không hợp lệ cho mỗi command.
-- Collection: rỗng, một phần tử, nhiều phần tử.
-- Text: null, blank, whitespace, Unicode, length vượt giới hạn.
+- Quantity: negative, 0, 1, large values.
+- Amount: negative, 0, large scale, extremely large values.
+- Currency: same currency, different currency, null.
+- Status: all valid and invalid states for each command.
+- Collection: empty, single element, multiple elements.
+- Text: null, blank, whitespace, Unicode, exceeding length limit.
 
 JUnit parameterized tests:
 
@@ -457,11 +457,11 @@ class OrderLineTest {
 }
 ```
 
-Dùng parameterized tests cho những input tương đương về rule. Không tạo hàng trăm cases trùng nhau chỉ để tăng số test.
+Use parameterized tests for inputs that are equivalent under a rule. Do not create hundreds of duplicate cases just to inflate test counts.
 
-## 7. Unit test không cần mock mọi dependency
+## 7. Unit Tests Do Not Need to Mock Every Dependency
 
-Một anti-pattern phổ biến:
+A common anti-pattern:
 
 ```java
 @Mock
@@ -470,17 +470,17 @@ Order order;
 when(order.getStatus()).thenReturn(Order.Status.DRAFT);
 ```
 
-Test này không kiểm tra logic của Order thật. Nó chỉ kiểm tra hành vi mock.
+This test does not verify real Order logic. It only verifies mock behavior.
 
-Đối với domain objects và value objects:
+For domain objects and value objects:
 
-- Tạo instance thật.
-- Gọi method thật.
-- Kiểm tra state/result/exception.
-- Dùng clock hoặc ID generator abstraction nếu cần tính xác định.
-- Mock các boundary bên ngoài như payment gateway, email sender hoặc external pricing service.
+- Create real instances.
+- Call real methods.
+- Check state/result/exception.
+- Use clock or ID generator abstractions if determinism is needed.
+- Mock external boundaries such as payment gateways, email senders, or external pricing services.
 
-Ví dụ application service:
+Application service example:
 
 ```java
 class CapturePaymentService {
@@ -505,11 +505,11 @@ class CapturePaymentService {
 }
 ```
 
-Unit test service có thể mock repository/gateway để kiểm tra orchestration, nhưng unit test domain Order vẫn phải test invariants độc lập. Payment workflow thực tế cần xử lý authorization, idempotency, timeout, compensation và transaction boundary; không gọi external gateway trong DB transaction một cách tùy tiện.
+Service unit tests can mock the repository/gateway to verify orchestration, while Order domain unit tests must still test invariants independently. Real payment workflows need to handle authorization, idempotency, timeouts, compensation, and transaction boundaries; do not arbitrarily call an external gateway inside a DB transaction.
 
-## 8. Inject Clock để test thời gian xác định
+## 8. Inject Clock for Deterministic Time Testing
 
-Không nên để domain service gọi trực tiếp `Instant.now()` nếu logic phụ thuộc thời gian và cần test ranh giới chính xác.
+Do not let a domain service call `Instant.now()` directly if logic depends on time and needs exact boundary testing.
 
 ```java
 public class SubscriptionPolicy {
@@ -544,11 +544,11 @@ void expiresAtBoundaryIsExpired() {
 }
 ```
 
-Không dùng `Thread.sleep` để test thời gian nếu có thể điều khiển Clock. Sleep làm test chậm và flaky do scheduler/CI load.
+Do not use `Thread.sleep` to test time when you can control Clock. Sleep makes tests slow and flaky due to scheduler/CI load.
 
-## 9. Inject ID generator khi domain cần ID xác định
+## 9. Inject ID Generator When Domain Needs Deterministic IDs
 
-Nếu domain service cần tạo ID trước khi lưu, có thể inject abstraction:
+If a domain service needs to generate an ID before saving, an abstraction can be injected:
 
 ```java
 public interface IdGenerator {
@@ -556,7 +556,7 @@ public interface IdGenerator {
 }
 ```
 
-Trong unit test, dùng deterministic implementation:
+In unit tests, use a deterministic implementation:
 
 ```java
 final class FixedIdGenerator implements IdGenerator {
@@ -574,13 +574,13 @@ final class FixedIdGenerator implements IdGenerator {
 }
 ```
 
-Không cần mock static `UUID.randomUUID()` trên mọi test. Một abstraction nhỏ làm rõ ai sở hữu việc cấp ID.
+No need to mock static `UUID.randomUUID()` across every test. A small abstraction clarifies who owns ID issuance.
 
-Nếu Hibernate là bên tạo ID bằng `@GeneratedValue`, domain unit test không cần kiểm tra DB ID generation; việc đó thuộc ORM integration test.
+If Hibernate is responsible for generating IDs via `@GeneratedValue`, domain unit tests do not need to verify DB ID generation; that belongs to ORM integration tests.
 
-## 10. Test domain events bằng state và facts
+## 10. Test Domain Events via State and Facts
 
-Nếu aggregate phát domain events, unit test nên xác nhận command hợp lệ tạo event đúng, command không hợp lệ không tạo event thành công, payload và thứ tự events phù hợp, replay/apply không thực hiện side effects ngoài domain.
+If an aggregate emits domain events, unit tests should confirm that valid commands produce the right events, invalid commands do not produce success events, payloads and event order match expectations, and replay/apply does not perform external side effects outside the domain.
 
 ```java
 @Test
@@ -595,34 +595,34 @@ void paymentCaptureProducesDomainEvent() {
 }
 ```
 
-`domainEvents()` là API minh họa do aggregate cung cấp. Không giả định Hibernate Envers hoặc JPA lifecycle callbacks tự sinh domain events đúng nghĩa.
+`domainEvents()` is an illustrative API provided by the aggregate. Do not assume Hibernate Envers or JPA lifecycle callbacks automatically emit true domain events.
 
-Unit test không kiểm tra outbox transaction. Chỉ integration test với transaction/database mới chứng minh entity update và outbox row được commit hoặc rollback cùng nhau.
+Unit tests do not verify outbox transactions. Only integration tests with a transaction/database prove that an entity update and an outbox row are committed or rolled back together.
 
 ---
 
-## 11. Khi nào cần integration test với Hibernate?
+## 11. When Is an Integration Test with Hibernate Needed?
 
-Bất cứ khi nào kết quả phụ thuộc mapping/provider/database, cần test trên persistence stack thật.
+Whenever the outcome depends on mappings/provider/database, testing against a real persistence stack is required.
 
-| Nhóm hành vi | Điều cần chứng minh |
+| Behavior group | What needs to be proven |
 | --- | --- |
-| Entity mapping | Cột, kiểu dữ liệu, nullability, enum, converter |
-| Identifier | IDENTITY/SEQUENCE/UUID được sinh đúng |
-| Associations | FK, owning side, join columns, composite keys |
-| Cascade/orphan removal | Entity graph được persist/remove đúng |
-| Lazy loading | Fetch behavior và Session boundary |
-| Queries | HQL/JPQL/Criteria/native SQL và pagination |
+| Entity mapping | Columns, data types, nullability, enums, converters |
+| Identifier | IDENTITY/SEQUENCE/UUID generated properly |
+| Associations | FKs, owning side, join columns, composite keys |
+| Cascade/orphan removal | Entity graph persisted/removed properly |
+| Lazy loading | Fetch behavior and Session boundaries |
+| Queries | HQL/JPQL/Criteria/native SQL and pagination |
 | Constraints | NOT NULL, UNIQUE, FK, CHECK |
 | Transactions | Commit, rollback, isolation |
-| Optimistic locking | Version conflict được phát hiện |
-| Generated values | Default, trigger, generated columns được hydrate |
-| Auditing | Envers callbacks/revisions nếu dự án sử dụng |
-| Schema migrations | Migration tạo schema tương thích với mapping |
+| Optimistic locking | Version conflict detected |
+| Generated values | Defaults, triggers, generated columns hydrated |
+| Auditing | Envers callbacks/revisions if used by the project |
+| Schema migrations | Migrations create a schema compatible with mappings |
 
-Không cần một integration test cho mọi getter/setter. Tập trung vào behavior phụ thuộc persistence.
+You do not need an integration test for every getter/setter. Focus on behavior that depends on persistence.
 
-## 12. Vì sao mock EntityManager không phải integration test ORM?
+## 12. Why Mocking EntityManager Is Not an ORM Integration Test
 
 ```java
 @Mock
@@ -632,15 +632,15 @@ when(entityManager.find(Order.class, 10L))
     .thenReturn(order);
 ```
 
-Mock này không chạy Hibernate mapping metadata, SQL generation, JDBC driver, database constraints, transaction synchronization, flush/dirty checking, cascade/lazy behavior, entity listeners hoặc dialect-specific SQL.
+This mock does not run Hibernate mapping metadata, SQL generation, the JDBC driver, database constraints, transaction synchronization, flush/dirty checking, cascade/lazy behavior, entity listeners, or dialect-specific SQL.
 
-Nó hữu ích cho unit test application service nếu service phụ thuộc trực tiếp EntityManager, nhưng không thể chứng minh persistence behavior.
+It is useful for unit testing an application service if the service depends directly on EntityManager, but it cannot prove persistence behavior.
 
-**Một test chỉ mock repository không chứng minh repository query đúng.** Muốn kiểm tra query, cần database.
+**A test that only mocks a repository does not prove the repository query is correct.** To verify queries, you need a database.
 
-## 13. Dùng JUnit Jupiter và Spring Data JPA slice test
+## 13. Using JUnit Jupiter and Spring Data JPA Slice Tests
 
-Nếu dự án Spring Boot, `@DataJpaTest` tạo một test slice tập trung vào JPA components.
+For Spring Boot projects, `@DataJpaTest` creates a test slice focused on JPA components.
 
 ```java
 import static org.assertj.core.api.Assertions.*;
@@ -677,19 +677,19 @@ class PurchaseOrderRepositoryTest {
 }
 ```
 
-Đây là ví dụ minh họa. Constructor và getters cần tồn tại trên entity thật của project.
+This is an illustrative example. Constructors and getters must exist on the project's actual entity.
 
-### Vì sao gọi `flush()`?
+### Why Call `flush()`?
 
-`persist()` thường chỉ đưa entity vào persistence context. Hibernate có thể trì hoãn SQL đến flush/commit. `flush()` buộc Hibernate đồng bộ pending changes xuống database, nhờ đó test có thể phát hiện constraint violations, SQL type/mapping errors, invalid associations và generated SQL failures.
+`persist()` typically only places the entity into the persistence context. Hibernate may defer SQL until flush/commit. `flush()` forces Hibernate to synchronize pending changes to the database, enabling the test to catch constraint violations, SQL type/mapping errors, invalid associations, and generated SQL failures.
 
-### Vì sao gọi `clear()`?
+### Why Call `clear()`?
 
-`clear()` detach toàn bộ entities khỏi persistence context hiện tại. Khi repository đọc lại, Hibernate phải tải dữ liệu từ database thay vì trả cùng managed instance từ L1 cache.
+`clear()` detaches all entities from the current persistence context. When the repository reads again, Hibernate must load data from the database instead of returning the same managed instance from the L1 cache.
 
-Không có `clear()`, test có thể pass vì object còn trong memory dù row trong DB chưa được đọc lại.
+Without `clear()`, a test may pass because the object is still in memory even if the row in the DB was never read back.
 
-## 14. Flush và reload: pattern rất quan trọng
+## 14. Flush and Reload: A Very Important Pattern
 
 ```java
 entityManager.persist(entity);
@@ -704,25 +704,25 @@ Entity loaded = entityManager.find(
 assertThat(loaded.getValue()).isEqualTo(expected);
 ```
 
-Ba bước có ý nghĩa:
+Meaning of the three steps:
 
-1. Persist: yêu cầu ORM quản lý entity.
-2. Flush: gửi SQL tới DB và surface lỗi.
-3. Clear/reload: xác nhận mapping có thể đọc dữ liệu đã lưu.
+1. Persist: asks the ORM to manage the entity.
+2. Flush: sends SQL to the DB and surfaces errors.
+3. Clear/reload: confirms mappings can read back the saved data.
 
-Nếu chỉ assert trên object gốc ngay sau `persist`, test có thể không kiểm tra database state.
+If you only assert on the original object immediately after `persist`, the test may fail to verify database state.
 
-### Khi cần test commit thật?
+### When Do You Need to Test an Actual Commit?
 
-`@DataJpaTest` thường chạy test trong transaction và rollback sau mỗi test. Flush + clear vẫn kiểm tra SQL và reload trong transaction đó, nhưng không chứng minh mọi behavior sau commit.
+`@DataJpaTest` typically runs tests inside a transaction and rolls back after each test. Flush + clear still tests SQL and reloads within that transaction, but does not prove all post-commit behavior.
 
-Các trường hợp cần transaction commit thật: `afterCommit` event listeners, transactional outbox relay chỉ đọc committed rows, transaction synchronization, isolation giữa hai transactions, visibility từ connection/session khác, deferred constraints hoặc DB-specific commit triggers.
+Cases requiring a real transaction commit: `afterCommit` event listeners, transactional outbox relays reading only committed rows, transaction synchronization, isolation between two transactions, visibility from another connection/session, deferred constraints, or DB-specific commit triggers.
 
-Dùng test riêng quản lý transactions rõ ràng, không dựa vào default rollback semantics.
+Use dedicated tests that manage transactions explicitly instead of relying on default rollback semantics.
 
-## 15. Test constraint bằng cách flush
+## 15. Testing Constraints by Flushing
 
-Ví dụ database có unique constraint:
+Suppose the database has a unique constraint:
 
 ```java
 @Entity
@@ -765,13 +765,13 @@ void databaseRejectsDuplicateEmail() {
 }
 ```
 
-Exception wrapper cụ thể có thể là Hibernate/JPA/Spring exception khác nhau tùy stack. Test có thể assert root cause/SQL state nếu cần, nhưng tránh phụ thuộc message text của DB driver nếu không phải contract.
+The specific exception wrapper can be a different Hibernate/JPA/Spring exception depending on the stack. Tests can assert root cause/SQL state if needed, but avoid depending on DB driver message text unless it is a contract.
 
-`@NotNull` hoặc validation annotations có thể bắt lỗi ở application/provider layer. Chúng không thay database NOT NULL constraint, vì external writers vẫn có thể bypass validation. Nếu toàn vẹn dữ liệu quan trọng, cần schema constraints và integration tests xác nhận.
+`@NotNull` or validation annotations may catch errors at the application/provider layer. They do not replace a database NOT NULL constraint, because external writers can still bypass validation. If data integrity is critical, schema constraints and integration tests confirming them are needed.
 
-## 16. Kiểm thử mapping enum, converter và embeddable
+## 16. Testing Enum, Converter, and Embeddable Mappings
 
-Ví dụ enum mapping:
+Enum mapping example:
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -779,7 +779,7 @@ Ví dụ enum mapping:
 private OrderStatus status;
 ```
 
-Integration test nên persist entity, flush, clear, reload và xác nhận enum được đọc đúng. Dùng `EnumType.STRING` tránh phụ thuộc vị trí ordinal khi enum được reorder, nhưng đổi tên enum constant vẫn có thể ảnh hưởng dữ liệu đã lưu; cần migration nếu contract database thay đổi.
+Integration tests should persist the entity, flush, clear, reload, and confirm the enum is read correctly. Using `EnumType.STRING` avoids ordinal-position dependency when enums are reordered, though renaming an enum constant can still affect stored data; a migration is needed if the database contract changes.
 
 ### AttributeConverter
 
@@ -800,9 +800,9 @@ public class CurrencyConverter
 }
 ```
 
-Test converter thuần Java có thể kiểm tra encode/decode. Integration test cần chứng minh Hibernate áp converter trên đúng field, column type và query parameter.
+Pure Java converter tests can verify encoding/decoding. Integration tests must prove Hibernate applies the converter to the right field, column type, and query parameter.
 
-### Embedded value object
+### Embedded Value Object
 
 ```java
 @Embeddable
@@ -825,11 +825,11 @@ public class Address {
 }
 ```
 
-Test mapping để xác nhận fields nằm đúng columns, null semantics và overrides nếu dùng `@AttributeOverride`.
+Test mappings to confirm fields sit in the right columns, null semantics, and overrides if `@AttributeOverride` is used.
 
-## 17. Test cascade và orphan removal bằng DB thật
+## 17. Testing Cascade and Orphan Removal with a Real DB
 
-Ví dụ Order chứa OrderLines:
+Example Order containing OrderLines:
 
 ```java
 @OneToMany(
@@ -840,7 +840,7 @@ Ví dụ Order chứa OrderLines:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Một unit test có thể xác nhận method `removeLine` thay đổi collection theo domain rule. Nhưng chỉ integration test chứng minh Hibernate thực hiện DELETE orphan như dự kiến.
+A unit test can confirm `removeLine` modifies the collection per domain rules. However, only an integration test proves Hibernate executes the orphan DELETE as expected.
 
 ```java
 @Test
@@ -869,9 +869,9 @@ void removingLineDeletesOrphanRow() {
 }
 ```
 
-Helper `createOrderWithTwoLines` cần tạo association hai chiều đúng, ví dụ `line.setOrder(order)` nếu mapping cần owning side.
+The helper `createOrderWithTwoLines` must establish bidirectional associations properly, e.g., `line.setOrder(order)` if the mapping requires the owning side.
 
-Trong bidirectional association, JPA dựa vào owning side để ghi FK. Nếu chỉ thêm line vào inverse collection mà không set owning side, collection trong memory có thể đúng nhưng FK không được lưu.
+In bidirectional associations, JPA relies on the owning side to write the FK. If you only add a line to the inverse collection without setting the owning side, the in-memory collection may look right, but the FK is not saved.
 
 ```java
 public void addLine(OrderLine line) {
@@ -880,18 +880,18 @@ public void addLine(OrderLine line) {
 }
 ```
 
-Integration test phải flush/clear/reload để phát hiện lỗi này.
+Integration tests must flush/clear/reload to catch this bug.
 
-## 18. Test lazy loading đúng ranh giới Session
+## 18. Testing Lazy Loading at the Proper Session Boundary
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ```
 
-Test trong transaction:
+Test inside a transaction:
 
 ```java
 @Test
@@ -908,15 +908,15 @@ void loadsCustomerWhenAssociationIsAccessed() {
 }
 ```
 
-Test này chỉ chứng minh association có thể được tải trong persistence context hiện tại. Nó không chứng minh API serialization an toàn sau khi Session đóng.
+This test only proves the association can be loaded within the current persistence context. It does not prove API serialization is safe after the Session closes.
 
-Để test lazy boundary sau detach, cần đảm bảo transaction/EntityManager thật sự đã đóng hoặc entity đã detach và association chưa được khởi tạo. Truy cập association sau đó có thể ném `LazyInitializationException`. Không truy cập association trước khi đóng Session.
+To test the lazy boundary after detachment, ensure the transaction/EntityManager is truly closed or the entity is detached and the association is uninitialized. Accessing the association afterward can throw `LazyInitializationException`. Do not access the association before closing the Session.
 
-Trong production, thường map DTO trong transaction thay vì trả detached entity để JSON serializer tự truy cập lazy fields.
+In production, DTOs are usually mapped inside the transaction rather than returning detached entities for a JSON serializer to trigger lazy fields.
 
-## 19. Test repository query với database
+## 19. Testing Repository Queries Against a Database
 
-Một repository query:
+A repository query:
 
 ```java
 @Query("""
@@ -932,13 +932,13 @@ List<PurchaseOrder> findRecent(
 );
 ```
 
-Integration test nên tạo dữ liệu phân biệt được: đơn có status khác, đơn trước mốc thời gian, đơn đúng mốc biên, hai đơn cùng timestamp để test tie-break sort và một số rows không liên quan.
+Integration tests should create distinguishable data: an order with a different status, an order before the timestamp, an order right on the boundary, two orders with the same timestamp to test tie-break sorting, and some unrelated rows.
 
-Sau đó assert IDs/thứ tự chính xác. Không chỉ assert số lượng bằng hai nếu query có thể trả nhầm hai rows khác.
+Then assert the exact IDs/order. Do not just assert size equals two if the query could return two wrong rows.
 
-## 20. Test pagination và count query
+## 20. Testing Pagination and Count Queries
 
-Một repository trả `Page<T>` thường thực hiện query nội dung và có thể query count.
+A repository returning `Page<T>` typically executes a content query and may execute a count query.
 
 ```java
 Page<PurchaseOrder> page =
@@ -957,19 +957,19 @@ assertThat(page.getTotalElements()).isEqualTo(expectedTotal);
 assertThat(page.getTotalPages()).isEqualTo(expectedPages);
 ```
 
-Dữ liệu fixture phải đủ lớn để test page boundary. Nếu dùng sort field không unique, thứ tự giữa rows có thể không ổn định; thêm tie-breaker unique như ID.
+Fixture data must be large enough to test page boundaries. If using a non-unique sort field, row ordering can be unstable; add a unique tie-breaker like ID.
 
-Với DTO projection, kiểm tra constructor/property binding, null handling, enum/converter, aliases của native projection, count query và việc Hibernate không hydrate toàn bộ entity graph ngoài nhu cầu.
+For DTO projections, verify constructor/property binding, null handling, enums/converters, native projection aliases, count queries, and that Hibernate does not unnecessarily hydrate the entire entity graph.
 
-## 21. Test native SQL và dialect
+## 21. Testing Native SQL and Dialect
 
-Native query có thể phụ thuộc tên bảng/cột, SQL dialect, JSON functions, window functions, CTE, RETURNING/generated keys, pagination syntax, collation và timezone behavior.
+Native queries can depend on table/column names, SQL dialect, JSON functions, window functions, CTEs, RETURNING/generated keys, pagination syntax, collation, and timezone behavior.
 
-Một native query chạy trên H2 không đảm bảo chạy trên PostgreSQL/MySQL/Oracle production. Nếu native SQL quan trọng, integration test nên chạy đúng DB engine/version tương thích hoặc engine được hỗ trợ có semantics đủ gần. H2 vẫn hữu ích cho logic đơn giản nhưng không phải oracle của mọi dialect.
+A native query running on H2 is not guaranteed to run on production PostgreSQL/MySQL/Oracle. If native SQL is critical, integration tests should run on the exact compatible DB engine/version or a supported engine with sufficiently close semantics. H2 remains useful for simple logic, but is not an oracle for every dialect.
 
-## 22. Test generated IDs và database defaults
+## 22. Testing Generated IDs and Database Defaults
 
-ID generation có thể phụ thuộc database: `IDENTITY`, `SEQUENCE`, UUID, custom generator hoặc database trigger/default.
+ID generation can depend on the database: `IDENTITY`, `SEQUENCE`, UUID, custom generators, or database triggers/defaults.
 
 ```java
 @Test
@@ -983,13 +983,13 @@ void generatesSequenceId() {
 }
 ```
 
-Nếu ID strategy lấy giá trị trước INSERT, ID có thể sẵn sàng sớm hơn flush. Với identity strategy, Hibernate có thể cần thực hiện INSERT để lấy generated key. Đừng viết unit test domain giả định mọi strategy đều cấp ID cùng thời điểm.
+If an ID strategy fetches a value before INSERT, the ID may be ready earlier than flush. With the identity strategy, Hibernate may need to execute INSERT to retrieve the generated key. Do not write domain unit tests assuming every strategy issues IDs at the same time.
 
-Nếu cột có `DEFAULT CURRENT_TIMESTAMP`, test không set field từ Java, flush và kiểm tra giá trị DB đã sinh được Hibernate đồng bộ theo mapping. Chạy trên DBMS mục tiêu vì generated-value retrieval khác nhau theo dialect/driver.
+If a column has `DEFAULT CURRENT_TIMESTAMP`, test without setting the field in Java, flush, and verify the DB-generated value is synchronized by Hibernate per the mapping. Run on the target DBMS because generated-value retrieval differs across dialects/drivers.
 
-## 23. Test transaction rollback
+## 23. Testing Transaction Rollback
 
-Ví dụ resource-local transaction:
+Resource-local transaction example:
 
 ```java
 EntityManager em =
@@ -1021,13 +1021,13 @@ try {
 }
 ```
 
-Không dùng `getTransaction()` với container-managed Spring EntityManager.
+Do not use `getTransaction()` with a container-managed Spring EntityManager.
 
-Trong Spring Boot test, `@DataJpaTest` thường tự mở transaction và rollback sau test. Để kiểm tra rollback ở giữa test, có thể dùng `TestTransaction` hoặc `TransactionTemplate` tùy test framework.
+In Spring Boot tests, `@DataJpaTest` usually opens a transaction and rolls back after the test. To test rollback mid-test, `TestTransaction` or `TransactionTemplate` can be used depending on the test framework.
 
-Xác nhận trạng thái bằng transaction/Session mới, tránh L1 cache còn giữ entity đã rollback.
+Verify state using a new transaction/Session, avoiding L1 cache still holding the rolled-back entity.
 
-## 24. Test optimistic locking bằng hai persistence contexts
+## 24. Testing Optimistic Locking with Two Persistence Contexts
 
 Entity:
 
@@ -1036,7 +1036,7 @@ Entity:
 private long version;
 ```
 
-Mục tiêu: hai transactions cùng load version 3; transaction A commit update, transaction B cố update stale version 3 và bị conflict.
+Goal: two transactions load version 3 together; transaction A commits an update, transaction B tries to update stale version 3 and hits a conflict.
 
 ```mermaid
 sequenceDiagram
@@ -1052,12 +1052,12 @@ sequenceDiagram
     B-->>B: OptimisticLockException
 ```
 
-Không test bằng hai references đến cùng managed entity trong một Session; cần hai EntityManagers/Sessions độc lập và transactions riêng.
+Do not test with two references to the same managed entity in one Session; two independent EntityManagers/Sessions and separate transactions are needed.
 
 Pseudocode:
 
 ```java
-// Mỗi callback chạy với EntityManager/transaction độc lập.
+// Each callback runs with an independent EntityManager/transaction.
 PurchaseOrder first = transactionA(() ->
     entityManagerA.find(PurchaseOrder.class, orderId)
 );
@@ -1083,46 +1083,46 @@ assertThatThrownBy(() ->
 ).hasRootCauseInstanceOf(OptimisticLockException.class);
 ```
 
-Đây là pseudocode cần điều chỉnh transaction/session lifecycle cụ thể: mỗi transaction có persistence context độc lập; entity detached từ B được merge vào B context; không dùng transaction đã đóng. Có thể viết integration test bằng hai EntityManagers mở thủ công để tránh Spring test transaction bao ngoài.
+This pseudocode must be adapted to concrete transaction/session lifecycles: each transaction has an independent persistence context; the detached entity from B is merged into B's context; do not use an already-closed transaction. Integration tests can be written with two manually opened EntityManagers to avoid an enclosing Spring test transaction.
 
-Dùng EntityManager thứ ba hoặc context mới để xác nhận giá trị A vẫn còn và version đã tăng. Không chỉ assert exception mà bỏ qua state cuối.
+Use a third EntityManager or a new context to confirm A's value persists and the version incremented. Do not only assert the exception while ignoring the final state.
 
-## 25. Test isolation và transaction semantics
+## 25. Testing Isolation and Transaction Semantics
 
-Isolation level, locking và visibility có thể khác giữa DBMS. Những câu hỏi cần test:
+Isolation levels, locking, and visibility can differ across DBMSs. Questions to test:
 
-- Transaction B có thấy uncommitted update của A không?
-- Khi A commit, B đọc lại có thấy state mới không?
-- Có lost update nếu không dùng `@Version`?
-- Pessimistic lock có block hoặc timeout như mong muốn?
-- Unique constraint được kiểm tra ngay hay deferred đến commit?
-- Deadlock có được báo và retry ở boundary nào?
-- Read-only transaction có thực sự chỉ đọc theo contract DB/provider không?
+- Does transaction B see A's uncommitted update?
+- When A commits, does B re-reading see the new state?
+- Are there lost updates if `@Version` is omitted?
+- Does a pessimistic lock block or time out as intended?
+- Are unique constraints checked immediately or deferred until commit?
+- Are deadlocks reported and retried at the proper boundary?
+- Is a read-only transaction actually read-only per the DB/provider contract?
 
-Không giả định behavior của H2 giống production database. Nếu semantics ảnh hưởng correctness, test trên engine mục tiêu.
+Do not assume H2 behavior matches the production database. If semantics affect correctness, test on the target engine.
 
 ---
 
-## 26. Chọn database cho integration tests
+## 26. Choosing a Database for Integration Tests
 
-| Môi trường | Ưu điểm | Giới hạn |
+| Environment | Pros | Limitations |
 | --- | --- | --- |
-| H2 in-memory | Setup nhanh, tiện cho test đơn giản | Khác dialect, types, locks, JSON, sequences và plans |
-| Testcontainers với PostgreSQL/MySQL/... | Gần DB production, test migration/SQL thật | Chậm hơn, cần Docker/runtime phù hợp |
-| Embedded database cùng engine family | Có thể đơn giản hóa setup | Không phải DBMS nào cũng có embedded mode tương đương |
-| Shared test DB | Có thể kiểm thử hạ tầng gần thật | Cần isolation, cleanup và tránh tests đụng dữ liệu nhau |
+| H2 in-memory | Fast setup, convenient for simple tests | Differs in dialect, types, locks, JSON, sequences, and plans |
+| Testcontainers with PostgreSQL/MySQL/... | Close to production DB, tests real migrations/SQL | Slower, requires suitable Docker/runtime |
+| Embedded database of same engine family | Can simplify setup | Not every DBMS has an equivalent embedded mode |
+| Shared test DB | Can test realistic infrastructure | Requires isolation, cleanup, and preventing test data collisions |
 
-**Chọn database theo rủi ro cần kiểm tra.** Một test converter thuần Java không cần Testcontainers; một native query PostgreSQL-specific nên chạy PostgreSQL thật.
+**Choose the database based on the risk being tested.** A pure Java converter test does not need Testcontainers; a PostgreSQL-specific native query should run on real PostgreSQL.
 
-### Vì sao H2 có thể tạo cảm giác an toàn giả?
+### Why Can H2 Create a False Sense of Security?
 
-H2 có thể chấp nhận cú pháp mà production DB từ chối hoặc ngược lại; type conversion/timestamp precision, JSON/array/collation, locking/isolation, identity/sequence, query optimizer và constraint deferral cũng khác.
+H2 may accept syntax that the production DB rejects or vice versa; type conversion/timestamp precision, JSON/array/collation, locking/isolation, identity/sequence, query optimizer, and constraint deferral also differ.
 
-Nếu project production chạy PostgreSQL, dùng PostgreSQL container cho các test mapping/query/constraint quan trọng.
+If the production project runs PostgreSQL, use a PostgreSQL container for critical mapping/query/constraint tests.
 
-## 27. Ví dụ Testcontainers với PostgreSQL
+## 27. Testcontainers Example with PostgreSQL
 
-Dependency minh họa, version được quản lý bằng BOM phù hợp:
+Illustrative dependencies, with versions managed by an appropriate BOM:
 
 ```kotlin
 dependencies {
@@ -1191,32 +1191,32 @@ class PurchaseOrderPostgresTest {
 }
 ```
 
-Imports của JUnit/Testcontainers/Spring Boot cần theo version project. `@DynamicPropertySource` là Spring Test support. Image tag nên được pin theo policy CI/security; không mặc định dùng `latest`.
+JUnit/Testcontainers/Spring Boot imports must match project versions. `@DynamicPropertySource` is Spring Test support. Image tags should be pinned according to CI/security policy; do not default to `latest`.
 
-Nếu build dùng Flyway/Liquibase, cấu hình test để chạy migrations thật và tránh schema auto-generation xung đột. Đừng để Hibernate tự tạo schema khác với migration production rồi kết luận mapping đã được kiểm chứng.
+If the build uses Flyway/Liquibase, configure tests to run real migrations and avoid conflicting schema auto-generation. Do not let Hibernate generate a schema different from production migrations and conclude that mappings are verified.
 
-## 28. Test migrations, không chỉ Hibernate DDL
+## 28. Testing Migrations, Not Just Hibernate DDL
 
-Trong production, schema thường được quản lý bởi Flyway hoặc Liquibase. Integration tests nên xác nhận migration tạo đúng schema mà Hibernate mapping mong đợi.
+In production, schemas are usually managed by Flyway or Liquibase. Integration tests should verify migrations create the exact schema expected by Hibernate mappings.
 
-1. Khởi tạo DB trống.
-2. Chạy migrations từ đầu.
-3. Khởi động Hibernate validate mapping.
-4. Persist/load một số entity quan trọng.
-5. Kiểm tra constraints/indexes cần thiết.
-6. Nếu có upgrade path, tạo schema ở version cũ, seed legacy data, chạy migration mới.
-7. Kiểm tra dữ liệu cũ vẫn đọc được và invariants mới được enforce.
+1. Initialize an empty DB.
+2. Run migrations from the beginning.
+3. Boot Hibernate to validate mappings.
+4. Persist/load several key entities.
+5. Check required constraints/indexes.
+6. If there is an upgrade path, create the schema at an old version, seed legacy data, and run new migrations.
+7. Verify old data is still readable and new invariants are enforced.
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 spring.flyway.enabled=true
 ```
 
-`validate` kiểm tra một số khác biệt mapping/schema mà Hibernate hỗ trợ; nó không chứng minh mọi index, trigger, RLS policy hoặc constraint nghiệp vụ đã có. Hãy kiểm tra chúng qua migration assertions/DB catalog queries nếu quan trọng.
+`validate` checks some mapping/schema differences supported by Hibernate; it does not prove every index, trigger, RLS policy, or business constraint is present. Verify those via migration assertions/DB catalog queries if important.
 
-## 29. Test repository bằng database có dữ liệu xác định
+## 29. Testing Repositories Against a Database with Deterministic Data
 
-Fixture nên có tên và IDs phân biệt, không dựa vào thứ tự INSERT.
+Fixtures should have distinct names and IDs, without relying on INSERT order.
 
 ```java
 @BeforeEach
@@ -1248,11 +1248,11 @@ void findsOnlyPaidOrders() {
 }
 ```
 
-Không assert một thứ tự nếu query không có ORDER BY. SQL row order không được đảm bảo nếu không yêu cầu.
+Do not assert a specific order if the query lacks ORDER BY. SQL row order is not guaranteed unless requested.
 
-Fixture cần độc lập theo test, không phụ thuộc ID sequence bắt đầu từ 1, execution order, cache warm từ test khác hoặc một shared DB row không cleanup.
+Fixtures must be independent per test, not relying on ID sequences starting at 1, execution order, warm cache from another test, or a shared DB row without cleanup.
 
-## 30. Test associations và foreign keys
+## 30. Testing Associations and Foreign Keys
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -1260,45 +1260,45 @@ Fixture cần độc lập theo test, không phụ thuộc ID sequence bắt đ�
 private Customer customer;
 ```
 
-Test Order không có Customer có bị từ chối không, FK thực tế có được tạo chưa, xóa Customer đang được tham chiếu bị chặn hay cascade theo policy, association reload có đúng Customer không, owning side được set đúng không và có N+1 khi đọc danh sách Order/Customer không.
+Test whether an Order without a Customer is rejected, whether the actual FK is created, whether deleting a referenced Customer is blocked or cascades per policy, whether reloading the association retrieves the right Customer, whether the owning side is set properly, and whether N+1 occurs when reading Order/Customer lists.
 
-Không dựa chỉ vào object graph trong memory. Flush/clear/reload mới chứng minh FK và association mapping.
+Do not rely solely on the in-memory object graph. Flush/clear/reload proves FK and association mappings.
 
-Với `@OneToMany`, test cascade persist/remove, orphan removal, owning side và collection ordering. Không dùng `CascadeType.ALL` chỉ để test pass; cascade phải phản ánh aggregate ownership.
+With `@OneToMany`, test cascade persist/remove, orphan removal, owning side, and collection ordering. Do not use `CascadeType.ALL` just to make a test pass; cascades must reflect aggregate ownership.
 
-## 31. Test optimistic/pessimistic locking
+## 31. Testing Optimistic/Pessimistic Locking
 
-`@Version` nên được kiểm thử với hai transaction độc lập. Assertions cần xác nhận version tăng, stale update bị từ chối, application translate conflict đúng và retry không thực hiện side effects hai lần.
+`@Version` should be tested with two independent transactions. Assertions should confirm version increments, stale updates are rejected, the application translates conflicts properly, and retries do not execute side effects twice.
 
-Nếu dùng `@Lock(LockModeType.PESSIMISTIC_WRITE)`, test cần hai transactions và timeout có kiểm soát. Kiểm tra DBMS hỗ trợ lock semantics tương ứng; timeout exception/SQL state có thể khác.
+If using `@Lock(LockModeType.PESSIMISTIC_WRITE)`, tests require two transactions and controlled timeouts. Verify the DBMS supports the corresponding lock semantics; timeout exceptions/SQL states can vary.
 
-Không dùng `Thread.sleep()` làm đồng bộ chính giữa transactions; dùng latches/barriers và giới hạn timeout. Chỉ test locking khi ứng dụng thật sự dựa vào nó để bảo vệ invariant.
+Do not use `Thread.sleep()` as primary synchronization between transactions; use latches/barriers and bounded timeouts. Only test locking when the application truly relies on it to protect invariants.
 
-## 32. Test transaction boundaries của service
+## 32. Testing Service Transaction Boundaries
 
-Một `@Transactional` service có thể có semantics quan trọng: nhiều repository calls cùng transaction, rollback khi exception, `REQUIRES_NEW`, `readOnly=true`, after-commit listeners, outbox row cùng commit với entity và lazy loading trong transaction.
+A `@Transactional` service can have important semantics: multiple repository calls in one transaction, rollback on exception, `REQUIRES_NEW`, `readOnly=true`, after-commit listeners, outbox rows committing alongside entities, and lazy loading within the transaction.
 
-Một unit test mock repository không chứng minh những điều này. Dùng Spring integration test hoặc `TransactionTemplate` để kiểm tra DB state qua transaction mới sau commit/rollback.
+A unit test mocking repositories does not prove any of these. Use Spring integration tests or `TransactionTemplate` to check DB state via a new transaction after commit/rollback.
 
-### Test outbox atomicity
+### Testing Outbox Atomicity
 
-Trong một transaction:
+Within one transaction:
 
 ```java
 orderRepository.save(order);
 outboxRepository.save(event);
 ```
 
-Test hai trường hợp:
+Test two cases:
 
-1. Commit: Order và Outbox row cùng tồn tại.
-2. Rollback: cả hai không tồn tại.
+1. Commit: Order and Outbox row coexist.
+2. Rollback: neither exists.
 
-Đây là integration test cho transaction atomicity. Consumer delivery/idempotency cần test riêng ở messaging layer.
+This is an integration test for transaction atomicity. Consumer delivery/idempotency needs separate tests at the messaging layer.
 
-## 33. Test Envers nếu ứng dụng bật auditing
+## 33. Testing Envers If the Application Enables Auditing
 
-Nếu entity có `@Audited`, integration tests nên chứng minh revision được tạo khi entity thay đổi qua ORM, revision type phù hợp ADD/MOD/DEL, actor metadata được gắn đúng, rollback không để lại revision cho thay đổi chưa commit, history query trả snapshot mong đợi và migration audit tables tương thích.
+If an entity has `@Audited`, integration tests should prove revisions are created when entities change via the ORM, revision types match ADD/MOD/DEL, actor metadata is attached properly, rollbacks leave no revisions for uncommitted changes, history queries return expected snapshots, and audit table migrations are compatible.
 
 ```java
 @Test
@@ -1326,11 +1326,11 @@ void recordsEntityRevision() {
 }
 ```
 
-Cần đảm bảo entity đã được `@Audited`, Envers dependency đúng version và transaction/session semantics phù hợp. Không phụ thuộc revision numbers tuyệt đối nếu fixture/bootstrapping có thể tạo revisions khác.
+Ensure the entity is `@Audited`, Envers dependency matches the version, and transaction/session semantics are appropriate. Do not depend on absolute revision numbers if fixtures/bootstrapping can generate other revisions.
 
-## 34. Test tenant isolation bằng hai tenant
+## 34. Testing Tenant Isolation Using Two Tenants
 
-Với Hibernate `@TenantId`, integration test nên có ít nhất hai tenants và dữ liệu dễ va chạm.
+With Hibernate `@TenantId`, integration tests should have at least two tenants and easily colliding data.
 
 ```text
 tenant alpha:
@@ -1340,27 +1340,27 @@ tenant beta:
   Order SO-001, id=102
 ```
 
-Test riêng Session alpha và beta, xác nhận mapped HQL/`find` chỉ thấy đúng phạm vi theo contract version. Bổ sung negative tests cho native SQL, tenant mismatch, composite FK, application cache key và background jobs.
+Test Sessions for alpha and beta separately, confirming mapped HQL/`find` only sees the proper scope per the version contract. Add negative tests for native SQL, tenant mismatch, composite FKs, application cache keys, and background jobs.
 
-Không chỉ test resolver trả đúng string; phải test database result thực tế.
+Do not only test that the resolver returns the right string; test actual database results.
 
-## 35. Test generated values và triggers
+## 35. Testing Generated Values and Triggers
 
-Nếu dùng DB default/trigger/generated column:
+If using DB defaults/triggers/generated columns:
 
-1. Chạy migration tạo default/trigger.
-2. Persist entity không set generated field.
+1. Run migrations creating the default/trigger.
+2. Persist entity without setting the generated field.
 3. Flush.
-4. Xác nhận Hibernate đồng bộ generated value hoặc reload theo mapping.
-5. Mở Session khác để kiểm tra persisted value.
-6. Test UPDATE event nếu trigger chạy khi update.
-7. Chạy trên DBMS mục tiêu.
+4. Confirm Hibernate synchronizes the generated value or reloads per mapping.
+5. Open another Session to verify the persisted value.
+6. Test UPDATE events if a trigger fires on update.
+7. Run against the target DBMS.
 
-H2 có thể không mô phỏng đúng trigger, RETURNING, precision hoặc generated keys của production engine.
+H2 may not faithfully emulate triggers, RETURNING, precision, or generated keys of the production engine.
 
-## 36. Test entity equality và collections
+## 36. Testing Entity Equality and Collections
 
-Entity equality có thể phụ thuộc ID được sinh sau persist:
+Entity equality can depend on an ID generated after persist:
 
 ```java
 Set<PurchaseOrder> orders = new HashSet<>();
@@ -1372,95 +1372,95 @@ entityManager.persist(order);
 assertThat(orders.contains(order)).isTrue();
 ```
 
-Nếu `hashCode()` dựa trên ID và ID thay đổi sau khi entity đã được đưa vào HashSet, lookup có thể thất bại.
+If `hashCode()` depends on the ID and the ID changes after the entity has been placed into a HashSet, lookup can fail.
 
-Không áp dụng một implementation `equals/hashCode` chung cho mọi entity. Xác định identity semantics, test transient/persistent, proxy/concrete class, same DB identity trong hai persistence contexts, HashSet trước/sau persist, composite IDs và detached/merged instances.
+Do not apply a single `equals/hashCode` implementation blindly to every entity. Define identity semantics and test transient/persistent states, proxy/concrete classes, same DB identity across two persistence contexts, HashSet before/after persist, composite IDs, and detached/merged instances.
 
-## 37. Phân biệt test slice và full application integration test
+## 37. Distinguishing Test Slices from Full Application Integration Tests
 
-| Loại test | Thành phần khởi động | Dùng khi |
+| Test type | Components started | When to use |
 | --- | --- | --- |
-| Pure unit | Domain class/service | Quy tắc nghiệp vụ |
+| Pure unit | Domain class/service | Business rules |
 | `@DataJpaTest` | JPA repositories, Hibernate, test DB | Mapping/query/ORM |
 | `@JdbcTest` | JDBC layer | SQL/JdbcTemplate |
-| `@SpringBootTest` | Gần toàn bộ application context | Transaction/security/event integration xuyên nhiều beans |
-| End-to-end | App + external dependencies/test environment | Luồng người dùng xuyên hệ thống |
+| `@SpringBootTest` | Nearly entire application context | Transaction/security/event integration across beans |
+| End-to-end | App + external dependencies/test environment | Cross-system user flows |
 
-Không dùng `@SpringBootTest` cho mọi repository query nếu `@DataJpaTest` đủ. Startup context dài làm feedback loop chậm và test khó cô lập.
+Do not use `@SpringBootTest` for every repository query if `@DataJpaTest` suffices. Long context startup slows the feedback loop and makes tests harder to isolate.
 
-Ngược lại, `@DataJpaTest` không chứng minh security filter thiết lập tenant context trước transaction; behavior ấy cần test với integration boundary rộng hơn.
+Conversely, `@DataJpaTest` does not prove security filters establish tenant context before a transaction; that behavior needs testing at a broader integration boundary.
 
-## 38. Test configuration không nên vô tình khác production
+## 38. Test Configuration Should Not Accidentally Differ from Production
 
-Những khác biệt nguy hiểm:
+Dangerous differences:
 
-- Production PostgreSQL nhưng test H2.
-- Production Flyway migrations nhưng test `ddl-auto=create-drop`.
-- Production `open-in-view=false` nhưng test giữ Session mở.
-- Production L2 cache bật nhưng test không có provider.
-- Production timezone UTC nhưng test dùng local timezone.
-- Production isolation level khác test.
-- Production naming strategy/dialect khác test.
-- Production Envers/RLS/tenant resolver không được bật trong test.
+- Production PostgreSQL vs. test H2.
+- Production Flyway migrations vs. test `ddl-auto=create-drop`.
+- Production `open-in-view=false` vs. test keeping Session open.
+- Production L2 cache enabled vs. test lacking provider.
+- Production UTC timezone vs. test using local timezone.
+- Production isolation level differing from test.
+- Production naming strategy/dialect differing from test.
+- Production Envers/RLS/tenant resolver disabled in test.
 
-Unit tests không cần Spring properties. ORM integration tests dùng DB engine tương thích và migrations thật khi cần. Một số tests có thể dùng H2 nếu behavior portable. Không cần clone toàn bộ production infrastructure cho mỗi unit test.
+Unit tests do not need Spring properties. ORM integration tests use compatible DB engines and real migrations when needed. Some tests can use H2 if behavior is portable. You do not need to clone the entire production infrastructure for every unit test.
 
-## 39. Transactional test mặc định rollback: lợi ích và giới hạn
+## 39. Default Rollback in Transactional Tests: Benefits and Limits
 
-Spring `@DataJpaTest` thường chạy mỗi test trong transaction và rollback sau đó.
+Spring `@DataJpaTest` typically runs each test inside a transaction and rolls it back afterward.
 
-Ưu điểm: test isolation dễ, không cần cleanup thủ công trong nhiều trường hợp, chạy nhanh hơn drop/create DB mỗi test.
+Benefits: easy test isolation, no manual cleanup needed in many cases, faster than dropping/creating the DB for each test.
 
-Giới hạn:
+Limits:
 
-- Không kiểm tra commit callbacks như transaction đã commit thật.
-- Có thể không thấy dữ liệu từ connection/transaction khác như production.
-- Deferred constraints có thể chỉ được kiểm tra khi commit.
-- Async consumer không tự thấy dữ liệu chưa commit.
-- Thread khác không tự tham gia test transaction.
+- Does not verify commit callbacks as a truly committed transaction would.
+- May not see visibility from another connection/transaction like production.
+- Deferred constraints may only be checked at commit.
+- Async consumers do not automatically see uncommitted data.
+- Other threads do not automatically join the test transaction.
 
-Khi test cần commit thật, thiết kế transaction boundary tường minh và cleanup riêng. Đừng mặc định `@Transactional` trên test method luôn mô phỏng application transaction.
+When a test needs a real commit, design explicit transaction boundaries and separate cleanup. Do not assume `@Transactional` on a test method always simulates an application transaction.
 
-## 40. Test cleanup và parallel execution
+## 40. Test Cleanup and Parallel Execution
 
-Các cách cô lập:
+Isolation approaches:
 
 - Transaction rollback per test.
-- Database/container riêng cho test suite.
-- Schema riêng cho worker/test.
-- Unique namespace cho test data.
-- Truncate/delete theo dependency order nếu dùng shared DB.
-- Testcontainers lifecycle phù hợp.
-- Không để test song song cùng ghi một row dùng chung.
+- Separate database/container per test suite.
+- Separate schema per worker/test.
+- Unique namespace for test data.
+- Truncate/delete in dependency order if sharing a DB.
+- Appropriate Testcontainers lifecycle.
+- Never let parallel tests write to the same shared row.
 
-Nếu tests chạy parallel, một `Statistics.clear()` hoặc reset shared DB/cache có thể ảnh hưởng tests khác. Hãy kiểm tra shared resources, không chỉ test source.
+If tests run in parallel, a `Statistics.clear()` or resetting a shared DB/cache can affect other tests. Inspect shared resources, not just test source code.
 
-## 41. Test migrations với dữ liệu legacy
+## 41. Testing Migrations with Legacy Data
 
-Migration có thể thành công trên database rỗng nhưng thất bại với dữ liệu thật.
+A migration can succeed on an empty database yet fail on real data.
 
-1. Tạo schema ở version cũ.
-2. Insert dữ liệu đại diện, gồm edge cases/nulls/duplicate candidates.
-3. Chạy migration lên version mới.
-4. Kiểm tra row counts và transformed values.
-5. Kiểm tra unique/FK/not-null constraints.
-6. Boot Hibernate validate mapping.
-7. Load entities cũ và thực hiện một write mới.
-8. Xác nhận không có dữ liệu bị gán sai tenant/currency/status.
+1. Create the schema at the old version.
+2. Insert representative data, including edge cases/nulls/duplicate candidates.
+3. Run the migration to the new version.
+4. Check row counts and transformed values.
+5. Check unique/FK/not-null constraints.
+6. Boot Hibernate to validate mappings.
+7. Load old entities and perform a new write.
+8. Confirm no data was assigned the wrong tenant/currency/status.
 
-Đây là integration test quan trọng khi thay đổi entity columns, enum values, ID type hoặc tenant model.
+This is a critical integration test when changing entity columns, enum values, ID types, or tenant models.
 
-## 42. Không assert SQL text quá chi tiết nếu không phải contract
+## 42. Do Not Assert Overly Detailed SQL Text Unless It Is a Contract
 
-Một test so sánh toàn bộ SQL string dễ vỡ khi Hibernate đổi alias, whitespace, parameter ordering hoặc dialect.
+A test comparing the full SQL string is brittle when Hibernate changes aliases, whitespace, parameter ordering, or dialects.
 
-Nên assert behavior: query trả đúng rows, constraint được enforce, số statements không vượt budget trong test phù hợp, query plan/index có kiểm tra riêng nếu performance contract yêu cầu, SQL shape/fingerprint chỉ assert khi có lý do rõ.
+Assert behavior instead: query returns the right rows, constraints are enforced, statement counts stay within budget in appropriate tests, query plans/indexes are verified separately if required by performance contracts, and SQL shape/fingerprint is asserted only with clear justification.
 
-Nếu native SQL là contract do ứng dụng tự sở hữu, test SQL behavior trên DB mục tiêu mà không phụ thuộc formatting không quan trọng.
+If native SQL is a contract owned by the application, test SQL behavior against the target DB without depending on unimportant formatting.
 
-## 43. Kiểm thử query count: tránh brittle tests
+## 43. Testing Query Counts: Avoiding Brittle Tests
 
-Một test đếm SQL có thể hữu ích để ngăn N+1:
+A SQL counting test can be useful to prevent N+1:
 
 ```java
 long before = statistics.getPrepareStatementCount();
@@ -1473,108 +1473,108 @@ long delta =
     statistics.getPrepareStatementCount() - before;
 ```
 
-`Statistics` thường là shared `SessionFactory` counter. Trong test cô lập, tuần tự, fixture/setup xong trước khi đọc `before`, delta có ý nghĩa hơn. Trong production concurrency, không dùng cách này để đo per-request.
+`Statistics` is typically a shared `SessionFactory` counter. In an isolated, sequential test where fixtures/setup finish before reading `before`, the delta is more meaningful. In production concurrency, do not use this approach to measure per-request counts.
 
-Có thể assert “không quá 3 SQL cho page size 20” nếu query ổn định và test cô lập. Tránh assert chính xác 1 statement nếu Hibernate/provider có thể thêm count/sequence/metadata statements hợp lệ. Assert query count theo kích thước page để phát hiện tuyến tính N+1; số SQL thấp không tự bảo đảm query nhanh.
+You can assert "no more than 3 SQL statements for page size 20" if the query is stable and the test is isolated. Avoid asserting exactly 1 statement if Hibernate/provider can validly issue count/sequence/metadata statements. Assert query counts across page sizes to catch linear N+1 growth; low SQL counts alone do not guarantee fast queries.
 
-## 44. Test timeouts và tránh flaky tests
+## 44. Test Timeouts and Avoiding Flaky Tests
 
-Không dùng sleep để chờ DB lock hoặc async job nếu có synchronization primitive tốt hơn.
+Do not use sleep to wait for a DB lock or async job when better synchronization primitives exist.
 
-Dùng `CountDownLatch` hoặc `CyclicBarrier` để đồng bộ threads, Awaitility/polling có timeout, transaction/lock timeout của DB, container health checks, Clock fixed và unique fixtures.
+Use `CountDownLatch` or `CyclicBarrier` to synchronize threads, Awaitility/polling with timeouts, DB transaction/lock timeouts, container health checks, fixed Clocks, and unique fixtures.
 
-Luôn có timeout tổng cho concurrency tests để CI không treo vô hạn. Không assert query phải dưới 5ms trên runner dùng chung; latency test cần môi trường ổn định và ngưỡng thực tế.
+Always put an overall timeout on concurrency tests so CI does not hang indefinitely. Do not assert a query finishes under 5ms on shared runners; latency tests need stable environments and realistic thresholds.
 
-## 45. Test exception translation
+## 45. Testing Exception Translation
 
-Hibernate/JDBC exceptions có thể được Spring translate thành `DataIntegrityViolationException`, `OptimisticLockingFailureException` hoặc exception khác tùy call path.
+Hibernate/JDBC exceptions can be translated by Spring into `DataIntegrityViolationException`, `OptimisticLockingFailureException`, or other exceptions depending on the call path.
 
-Nên test hai lớp:
+Test at two layers:
 
-- ORM/database integration test chứng minh constraint/conflict thật xảy ra.
-- Application service test chứng minh lỗi được chuyển thành domain/API response phù hợp.
+- ORM/database integration test proving the real constraint/conflict occurs.
+- Application service test proving the error is translated into an appropriate domain/API response.
 
-Không buộc domain model phụ thuộc Hibernate exception types. Domain exception mô tả business meaning; persistence exception được xử lý tại repository/application boundary.
+Do not force the domain model to depend on Hibernate exception types. Domain exceptions describe business meaning; persistence exceptions are handled at the repository/application boundary.
 
-## 46. Test security và tenant resolver ở đúng lớp
+## 46. Testing Security and Tenant Resolvers at the Right Layer
 
-Một `@DataJpaTest` có thể mở Session tenant thủ công và test `@TenantId` query scoping. Nhưng nó không tự kiểm tra HTTP header, principal membership, filter ordering, ThreadLocal cleanup, async propagation hoặc unauthorized tenant switch.
+A `@DataJpaTest` can manually open a tenant Session and test `@TenantId` query scoping. However, it does not automatically test HTTP headers, principal membership, filter ordering, ThreadLocal cleanup, async propagation, or unauthorized tenant switching.
 
-Tách rõ:
+Separate clearly:
 
-- ORM test: Session tenant A chỉ thấy dữ liệu A.
-- Security integration test: user không có membership A không thể tạo Session/request cho A.
-- Database security test: RLS/DB role không đọc được tenant khác nếu policy yêu cầu.
+- ORM test: tenant A Session only sees A's data.
+- Security integration test: a user without membership in A cannot create a Session/request for A.
+- Database security test: RLS/DB role cannot read another tenant if policy requires it.
 
-## 47. Kiểm thử timezone và precision
+## 47. Testing Timezones and Precision
 
-Các trường thời gian dễ khác nhau giữa JVM, JDBC và database: `Instant`, `OffsetDateTime`, `LocalDateTime`, timestamp with/without time zone, database precision, JVM timezone, DST và driver conversion.
+Temporal fields easily diverge across JVM, JDBC, and database: `Instant`, `OffsetDateTime`, `LocalDateTime`, timestamp with/without time zone, database precision, JVM timezone, DST, and driver conversions.
 
-Integration test nên set timezone rõ, dùng values có offset/precision xác định và so sánh theo contract thực tế. Một DB chỉ lưu microseconds có thể truncate nanoseconds; không assert round-trip giữ 9 chữ số nếu schema không thể làm vậy.
+Integration tests should set timezones explicitly, use values with definite offsets/precision, and compare according to the actual contract. A DB storing only microseconds may truncate nanoseconds; do not assert a round trip preserves 9 digits if the schema cannot do so.
 
-## 48. Kiểm thử decimal và numeric precision
+## 48. Testing Decimal and Numeric Precision
 
-Với `BigDecimal`:
+With `BigDecimal`:
 
-- `precision`/`scale` mapping phải phù hợp.
-- Rounding mode được quyết định ở domain/application, không phó mặc DB.
-- Test giá trị biên lớn nhất và scale tối đa.
-- Kiểm tra overflow/constraint behavior.
-- So sánh numeric bằng `isEqualByComparingTo` khi scale không phải contract.
+- `precision`/`scale` mappings must match.
+- Rounding mode is decided in the domain/application, not left to the DB.
+- Test maximum boundary values and maximum scale.
+- Check overflow/constraint behavior.
+- Compare numerically using `isEqualByComparingTo` when scale is not part of the contract.
 
 ```java
 @Column(precision = 19, scale = 2)
 private BigDecimal amount;
 ```
 
-Nếu database column thật có scale khác, round-trip có thể đổi giá trị. Integration test trên DB mục tiêu sẽ phát hiện.
+If the real database column has a different scale, round trips may alter the value. Integration tests on the target DB will catch this.
 
-## 49. Kiểm thử batch behavior và persistence context size
+## 49. Testing Batch Behavior and Persistence Context Size
 
-Một batch job xử lý hàng nghìn entities cần test SQL batching, flush/clear correctness, association sau detach, optimistic version, memory/GC, transaction atomicity và failure giữa batch.
+A batch job processing thousands of entities needs tests for SQL batching, flush/clear correctness, associations after detachment, optimistic versions, memory/GC, transaction atomicity, and mid-batch failures.
 
-Không cần test performance tuyệt đối trong mọi CI run. Có thể dùng integration correctness tests và benchmark suite riêng với dữ liệu lớn.
+You do not need absolute performance tests on every CI run. Use integration correctness tests and a separate benchmark suite with large datasets.
 
-## 50. Kiểm thử callback, listeners và lifecycle
+## 50. Testing Callbacks, Listeners, and Lifecycle
 
-Nếu dùng `@PrePersist` / `@PreUpdate`, Hibernate interceptors, event listeners, Envers revision listeners hoặc custom generators:
+If using `@PrePersist` / `@PreUpdate`, Hibernate interceptors, event listeners, Envers revision listeners, or custom generators:
 
-- Unit test có thể test helper logic thuần Java.
-- Integration test phải chứng minh callback thực sự được Hibernate gọi trong lifecycle phù hợp.
-- Kiểm tra thứ tự mong muốn và rollback semantics.
-- Không chỉ gọi `listener.onEvent(...)` trực tiếp rồi kết luận Hibernate wiring đúng; đó chỉ là unit test listener.
+- Unit tests can test pure Java helper logic.
+- Integration tests must prove the callback is actually invoked by Hibernate at the appropriate lifecycle phase.
+- Verify expected ordering and rollback semantics.
+- Do not just call `listener.onEvent(...)` directly and conclude Hibernate wiring works; that is only a listener unit test.
 
-## 51. Kiểm thử merge và detached entities
+## 51. Testing Merge and Detached Entities
 
-`merge()` có semantics khác `persist()`: entity truyền vào có thể detached; Hibernate copy state sang managed instance khác; caller object không nhất thiết trở thành managed; associations/cascade merge có thể ảnh hưởng graph; version conflict có thể phát sinh.
+`merge()` has different semantics from `persist()`: the passed entity may be detached; Hibernate copies state to another managed instance; the caller's object does not necessarily become managed; associations/cascade merge can affect the graph; version conflicts can arise.
 
 Integration test:
 
 1. Persist entity.
-2. Flush/clear để detach.
-3. Sửa detached instance theo use case.
-4. Merge trong transaction mới.
+2. Flush/clear to detach.
+3. Modify the detached instance per the use case.
+4. Merge in a new transaction.
 5. Flush/clear/reload.
-6. Assert state và version.
-7. Test stale version hoặc association invalid.
+6. Assert state and version.
+7. Test stale version or invalid association.
 
-Không chỉ assert object truyền vào `merge()` có field đúng; phải kiểm tra managed result và DB state.
+Do not only assert that the object passed to `merge()` has the right fields; check the managed result and DB state.
 
-## 52. Kiểm thử delete semantics
+## 52. Testing Delete Semantics
 
-Phân biệt `EntityManager.remove(entity)`, JPQL/HQL bulk delete, native SQL DELETE, database `ON DELETE CASCADE` và Hibernate `@OnDelete`/soft-delete mapping nếu dùng.
+Distinguish `EntityManager.remove(entity)`, JPQL/HQL bulk delete, native SQL DELETE, database `ON DELETE CASCADE`, and Hibernate `@OnDelete`/soft-delete mappings if used.
 
-Các đường này không có cùng callbacks, cascades, Envers behavior, cache invalidation hoặc version semantics. Test đúng đường application sử dụng. Nếu có nhiều đường, mỗi đường có contract riêng.
+These paths do not share the same callbacks, cascades, Envers behavior, cache invalidation, or version semantics. Test the exact path the application uses. If multiple paths exist, each has its own contract.
 
-## 53. Kiểm thử cache behavior và SQL ngoài ORM
+## 53. Testing Cache Behavior and Non-ORM SQL
 
-Nếu dùng L2/query cache, test cache hit/miss theo Session mới, invalidation khi update/delete, association cache, external SQL writers và multi-tenant isolation. Không dựa vào counter chính xác nếu provider/version có thể phát thêm lookups; tập trung vào behavior.
+If using L2/query cache, test cache hits/misses across new Sessions, invalidation on update/delete, association caches, external SQL writers, and multi-tenant isolation. Do not rely on exact counters if provider/version differences can issue extra lookups; focus on behavior.
 
-Nếu application dùng `JdbcTemplate`, stored procedure hoặc CDC, test SQL predicates/tenant filters, constraints, transaction sharing, cache invalidation, rollback và idempotency. JPA slice test có thể cấu hình JDBC template cùng transaction manager, nhưng phải xác nhận chúng dùng cùng resource semantics theo stack.
+If the application uses `JdbcTemplate`, stored procedures, or CDC, test SQL predicates/tenant filters, constraints, transaction sharing, cache invalidation, rollback, and idempotency. JPA slice tests can configure JdbcTemplate with the same transaction manager, but confirm they share the same resource semantics per the stack.
 
-## 54. Test data builders và Object Mother
+## 54. Test Data Builders and Object Mothers
 
-Fixtures dài làm test khó đọc:
+Long fixtures make tests hard to read:
 
 ```java
 PurchaseOrder order = new PurchaseOrder(
@@ -1588,7 +1588,7 @@ PurchaseOrder order = new PurchaseOrder(
 );
 ```
 
-Builder có thể giúp:
+Builders can help:
 
 ```java
 PurchaseOrder order = anOrder()
@@ -1599,11 +1599,11 @@ PurchaseOrder order = anOrder()
     .build();
 ```
 
-Defaults phải hợp lệ theo domain; override chỉ những field liên quan test; không che behavior quan trọng; có thể tạo invalid fixtures tường minh; không tái sử dụng mutable entity giữa tests.
+Defaults must be domain-valid; override only fields relevant to the test; do not hide important behavior; allow creating invalid fixtures explicitly; do not reuse mutable entities across tests.
 
-## 55. Dùng test names mô tả hành vi và Arrange–Act–Assert
+## 55. Use Behavior-Describing Test Names and Arrange–Act–Assert
 
-Tên rõ:
+Clear names:
 
 ```java
 @Test
@@ -1615,7 +1615,7 @@ void rejectsPaymentWhenOrderIsCancelled() {}
 void reloadsOrderLinesAfterCascadePersistAndFlush() {}
 ```
 
-Một unit test dễ đọc thường có ba phần:
+A readable unit test typically has three parts:
 
 ```java
 @Test
@@ -1630,58 +1630,58 @@ void cannotAddLineAfterConfirmation() {
 }
 ```
 
-Integration test cũng theo cấu trúc ấy, nhưng Arrange có thể gồm fixture persistence và flush; Act chạy repository/service; Assert thường clear/reload hoặc kiểm tra DB.
+Integration tests follow the same structure, though Arrange may include fixture persistence and flush; Act runs the repository/service; Assert typically clears/reloads or inspects the DB.
 
-## 56. Một test nên kiểm tra một behavior chính
+## 56. One Test Should Verify One Primary Behavior
 
-Không phải chỉ một assertion. Một test có thể xác nhận nhiều field của cùng behavior. Ví dụ `savesOrderWithLines` có thể kiểm tra order, lines và foreign keys sau reload.
+Not necessarily one assertion. A test can verify multiple fields of the same behavior. For instance, `savesOrderWithLines` can check the order, lines, and foreign keys after reload.
 
-Không ghép cascade persist, optimistic lock, Envers, pagination, rollback và tenant switching vào một test duy nhất. Khi fail, nguyên nhân khó định vị và setup phụ thuộc lẫn nhau.
+Do not combine cascade persist, optimistic locking, Envers, pagination, rollback, and tenant switching into a single test. When it fails, the root cause is hard to pinpoint and setups become interdependent.
 
-## 57. Tránh test phụ thuộc thứ tự chạy
+## 57. Avoid Test Execution Order Dependencies
 
-Anti-pattern:
+Anti-patterns:
 
-- Test A tạo singleton static data mà test B dùng.
-- ID sequence phải bắt đầu từ 1.
-- Test B giả định cache đã warm từ test A.
-- Dùng shared DB rows không cleanup.
-- Test gọi `Statistics.clear()` trong khi test khác đang chạy.
-- Cố định thứ tự method để “sửa” race.
+- Test A creates static singleton data that test B uses.
+- ID sequences must start at 1.
+- Test B assumes the cache is warmed by test A.
+- Using shared DB rows without cleanup.
+- A test calls `Statistics.clear()` while another test runs.
+- Pinning method order to "fix" a race.
 
-Mỗi test nên tự chuẩn bị state và có thể chạy độc lập. Nếu cần shared fixture lớn, quản lý lifecycle ở suite và bảo đảm tests không mutate state chung.
+Each test should prepare its own state and be able to run independently. If large shared fixtures are needed, manage lifecycle at the suite level and ensure tests do not mutate shared state.
 
-## 58. Test performance nên tách khỏi correctness suite
+## 58. Separate Performance Tests from Correctness Suites
 
-Không nên để assertion latency cực chặt chạy trên CI runner chia sẻ CPU:
+Do not run tight latency assertions on CPU-shared CI runners:
 
 ```java
 assertThat(duration.toMillis()).isLessThan(10);
 ```
 
-Thời gian phụ thuộc JVM warmup, CPU scheduling, container startup, disk/network và DB load.
+Timing depends on JVM warmup, CPU scheduling, container startup, disk/network, and DB load.
 
-Tách unit correctness, ORM integration correctness, performance benchmarks với môi trường/seed/concurrency được kiểm soát, load tests và regression guards như query count. Một test query count có thể bắt N+1 ổn định hơn test “API dưới 20ms”.
+Separate unit correctness, ORM integration correctness, performance benchmarks with controlled environments/seeds/concurrency, load tests, and regression guards like query counts. A query-count test catches N+1 more reliably than an "API under 20ms" test.
 
-## 59. Test failure modes của database
+## 59. Testing Database Failure Modes
 
-Tùy mức độ quan trọng, có thể kiểm tra connection bị mất, query timeout, deadlock, constraint violation, serialization failure, database unavailable lúc startup, pool exhausted, rollback, replica lag và migration failure.
+Depending on criticality, you may test lost connections, query timeouts, deadlocks, constraint violations, serialization failures, database unavailability at startup, pool exhaustion, rollbacks, replica lag, and migration failures.
 
-Không cần giả lập mọi lỗi trong mỗi repository test. Tạo failure-injection/integration suite riêng cho resilience và transaction policy.
+You do not need to simulate every failure in every repository test. Create a dedicated failure-injection/integration suite for resilience and transaction policies.
 
-## 60. Đánh giá mức test coverage đúng cách
+## 60. Evaluating Test Coverage Properly
 
-Code coverage cao không chứng minh behavior đúng. Một unit test có thể đi qua mọi dòng `markPaid()` nhưng không assert state/exception phù hợp. Một integration test có thể chạy query nhưng fixture không phân biệt cases.
+High code coverage does not prove behavior is correct. A unit test can execute every line of `markPaid()` without asserting the right state/exception. An integration test can run a query whose fixture fails to distinguish cases.
 
-Ưu tiên coverage theo business invariants, boundary cases, persistence mapping risks, transaction/concurrency, external SQL paths, migrations và security/tenant boundaries. Coverage tool là tín hiệu tìm code chưa chạy, không thay assertions có ý nghĩa.
+Prioritize coverage by business invariants, boundary cases, persistence mapping risks, transactions/concurrency, external SQL paths, migrations, and security/tenant boundaries. Coverage tools are signals for finding unexecuted code, not substitutes for meaningful assertions.
 
-## 61. Khi nào nên dùng property-based và mutation testing?
+## 61. When to Use Property-Based and Mutation Testing?
 
-Với domain calculations/state machine có nhiều input, property-based testing (ví dụ jqwik) có thể tìm edge cases. Property cho Money có thể gồm: cộng cùng currency giữ currency; cộng zero giữ giá trị; tính kết hợp phù hợp precision/rounding; currency mismatch luôn bị từ chối. Dùng `BigDecimal` và định nghĩa scale/rounding rõ.
+For domain calculations/state machines with many inputs, property-based testing (e.g., jqwik) can uncover edge cases. Properties for Money might include: adding the same currency preserves currency; adding zero preserves value; associativity holds within precision/rounding; currency mismatch is always rejected. Use `BigDecimal` and define scale/rounding explicitly.
 
-Mutation testing thay đổi nhỏ code, ví dụ bỏ một validation condition, để xem tests có fail không. Nếu xóa kiểm tra “chỉ CONFIRMED mới được PAID” mà tests vẫn pass, có thể thiếu unit test cho invariant. Dùng mutation testing cho domain rules quan trọng; không nhất thiết cho toàn integration suite.
+Mutation testing makes small code changes, such as removing a validation condition, to see if tests fail. If removing the check "only CONFIRMED can become PAID" still passes tests, a unit test for the invariant may be missing. Use mutation testing for critical domain rules; not necessarily for the entire integration suite.
 
-## 62. Một cấu trúc thư mục test dễ hiểu
+## 62. A Clear Test Directory Structure
 
 ```text
 src/
@@ -1709,247 +1709,247 @@ src/
       SchemaMigrationTest.java
 ```
 
-Tên package tùy dự án. Điều quan trọng là tách test theo hành vi cần bảo vệ, không nhất thiết mirror từng file production.
+Package names depend on the project. What matters is organizing tests by the behaviors they protect, not necessarily mirroring every production file.
 
 ---
 
-## 63. Các lỗi kiểm thử thường gặp
+## 63. Common Testing Mistakes
 
-1. **Mock domain entity để kiểm tra rule:** mock không chạy logic thật. Tạo domain object thật.
-2. **Chỉ test repository bằng mock:** không chạy Hibernate/SQL/database. Bổ sung integration tests.
-3. **Chỉ assert entity sau persist:** object có thể chỉ nằm trong L1 cache. Flush, clear và reload.
-4. **Không flush:** constraint có thể chưa phát sinh. Flush tại điểm muốn kiểm tra lỗi DB.
-5. **Không clear trước reload:** có thể chỉ đọc managed object. Clear hoặc mở EntityManager mới.
-6. **Nghĩ DataJpaTest chứng minh commit:** test transaction thường rollback cuối test. Test commit/after-commit riêng.
-7. **Dùng H2 để kết luận native SQL production đúng:** dialect/locking/types khác. Dùng Testcontainers với DB mục tiêu.
-8. **Dùng ddl-auto=create-drop thay migrations:** schema test khác production. Chạy Flyway/Liquibase và validate mapping.
-9. **Test lazy association khi Session vẫn mở:** không kiểm tra detached/serialization boundary. Test DTO mapping và lazy access sau close khi cần.
-10. **Chỉ set inverse side của bidirectional relation:** FK owning side có thể không được lưu. Duy trì cả hai phía và flush/reload.
-11. **Nghĩ cascade ALL luôn đúng:** có thể xóa nhầm entities dùng chung. Test lifecycle ownership.
-12. **Test optimistic locking trong cùng persistence context:** không có stale concurrent state. Dùng hai EntityManagers/transactions.
-13. **Dùng Thread.sleep để test locking:** flaky và chậm. Dùng barriers/latches và timeout.
-14. **Test ID luôn bằng 1:** sequence/container/test order có thể khác. Assert non-null/uniqueness.
-15. **Test BigDecimal bằng equals khi scale không phải contract:** 10.0 khác 10.00 theo equals. Dùng numeric comparison.
-16. **Test thời gian bằng sleep:** phụ thuộc scheduler. Inject Clock.fixed.
-17. **Mock static UUID khắp nơi:** coupling và phức tạp. Inject IdGenerator khi domain cần.
-18. **Unit test service bị biến thành test Hibernate:** mock sai tầng hoặc boot context quá rộng. Tách orchestration và ORM behavior.
-19. **DataJpaTest không kiểm tra security filters:** test security/tenant resolver ở request boundary.
-20. **Shared mutable fixtures:** tests phụ thuộc thứ tự. Setup/rollback/isolation độc lập.
-21. **Chỉ assert result size:** query có thể trả sai rows cùng số lượng. Assert IDs/fields.
-22. **Pagination không có tie-break sort:** thứ tự không ổn định. Thêm unique sort key.
-23. **Assert SQL string quá chi tiết:** Hibernate đổi aliases/whitespace. Assert DB behavior/query contract.
-24. **Không test migrations với legacy data:** seed dữ liệu cũ và upgrade thật.
-25. **Không test database-generated values:** chạy trên engine mục tiêu.
-26. **Test Envers chỉ gọi listener trực tiếp:** persist/update thật và query AuditReader.
-27. **Native SQL quên tenant predicate:** test SQL/RLS/constraints theo policy.
-28. **Performance assertion quá chặt trong CI:** benchmark riêng, dùng query-count guards.
-29. **Reset Statistics khi tests chạy song song:** cô lập shared resources.
-30. **Coverage cao nhưng không assert kết quả:** assertions phải gắn business/persistence contracts.
-
----
-
-## 64. Bài thực hành
-
-1. **Unit test Money:** cộng cùng currency, từ chối mismatch, quantity âm/0 và scale/rounding policy.
-2. **Unit test Order state machine:** DRAFT, CONFIRMED, PAID, CANCELLED; test mọi transition hợp lệ và invalid.
-3. **Inject Clock:** test expiration trước, đúng và sau boundary; không dùng sleep.
-4. **Inject ID generator:** fake deterministic implementation, không phụ thuộc UUID randomness.
-5. **Cascade persist:** tạo Order và hai OrderLines, persist parent, flush, clear, reload.
-6. **Orphan removal:** remove một line, flush, clear, xác nhận row đã xóa.
-7. **Lazy loading:** test association trong Session và sau detach; thiết kế DTO trước khi Session đóng.
-8. **Constraints:** duplicate business key và invalid FK; flush để chứng minh DB constraint.
-9. **Pagination:** seed status/time trùng nhau; test sort ổn định, page boundaries, count và projection.
-10. **Optimistic locking:** hai EntityManagers/transactions cùng load version; commit một bên, bên kia bị stale.
-11. **Rollback:** persist entity và outbox trong transaction rồi rollback; context mới xác nhận cả hai không tồn tại.
-12. **Migration upgrade:** tạo schema cũ, seed legacy data, chạy migrations và validate mapping.
-13. **Native query:** dùng Testcontainers PostgreSQL, test CTE/window function/JSON operator.
-14. **Envers:** persist/update/delete audited entity, dùng AuditReader kiểm tra revisions và rollback.
-15. **Phân loại suite:** xác định unit/integration/end-to-end cho domain invariant, FK, pagination, concurrency, tenant security, outbox atomicity và API serialization.
+1. **Mocking a domain entity to test a rule:** mocks do not run real logic. Instantiate real domain objects.
+2. **Only testing repositories with mocks:** does not run Hibernate/SQL/database. Add integration tests.
+3. **Only asserting entities after persist:** objects may only sit in L1 cache. Flush, clear, and reload.
+4. **Not flushing:** constraints may not have fired yet. Flush where DB errors should surface.
+5. **Not clearing before reload:** may just read the managed object. Clear or open a new EntityManager.
+6. **Assuming DataJpaTest proves commit:** test transactions normally roll back at test end. Test commit/after-commit separately.
+7. **Using H2 to conclude production native SQL is right:** dialects/locking/types differ. Use Testcontainers with the target DB.
+8. **Using ddl-auto=create-drop instead of migrations:** test schema differs from production. Run Flyway/Liquibase and validate mappings.
+9. **Testing lazy associations while Session remains open:** misses detached/serialization boundaries. Test DTO mapping and lazy access after close when needed.
+10. **Setting only the inverse side of a bidirectional relation:** the owning-side FK may not be saved. Maintain both sides and flush/reload.
+11. **Thinking cascade ALL is always right:** can accidentally delete shared entities. Test ownership lifecycles.
+12. **Testing optimistic locking in the same persistence context:** no stale concurrent state. Use two EntityManagers/transactions.
+13. **Using Thread.sleep to test locking:** flaky and slow. Use barriers/latches and timeouts.
+14. **Testing that ID always equals 1:** sequences/containers/test order can vary. Assert non-null/uniqueness.
+15. **Testing BigDecimal with equals when scale is not part of the contract:** 10.0 differs from 10.00 by equals. Use numeric comparison.
+16. **Testing time with sleep:** scheduler-dependent. Inject `Clock.fixed`.
+17. **Mocking static UUID everywhere:** coupling and complexity. Inject `IdGenerator` when the domain needs it.
+18. **Turning service unit tests into Hibernate tests:** wrong mocking layer or overly broad context boot. Separate orchestration and ORM behavior.
+19. **Assuming DataJpaTest tests security filters:** test security/tenant resolvers at the request boundary.
+20. **Shared mutable fixtures:** order-dependent tests. Use independent setup/rollback/isolation.
+21. **Asserting only result size:** a query can return the wrong rows of the same count. Assert IDs/fields.
+22. **Pagination without a tie-break sort:** unstable order. Add a unique sort key.
+23. **Asserting overly detailed SQL strings:** Hibernate changes aliases/whitespace. Assert DB behavior/query contracts.
+24. **Not testing migrations with legacy data:** seed old data and run real upgrades.
+25. **Not testing database-generated values:** run on the target engine.
+26. **Testing Envers only by calling listeners directly:** really persist/update and query `AuditReader`.
+27. **Native SQL forgetting tenant predicates:** test SQL/RLS/constraints per policy.
+28. **Overly tight performance assertions in CI:** benchmark separately, use query-count guards.
+29. **Resetting Statistics during parallel tests:** isolate shared resources.
+30. **High coverage without asserting outcomes:** assertions must tie to business/persistence contracts.
 
 ---
 
-## 65. Câu hỏi tự kiểm tra
+## 64. Hands-On Exercises
 
-**1. Unit test domain trả lời câu hỏi gì?**  
-Quy tắc nghiệp vụ và state transitions có đúng với input/state cụ thể không.
-
-**2. ORM integration test trả lời câu hỏi gì?**  
-Hibernate mapping, SQL, transaction và database có thực hiện đúng persistence contract không.
-
-**3. Có cần boot Spring/Hibernate để test Money không?**  
-Không.
-
-**4. Mock repository có chứng minh query SQL đúng không?**  
-Không.
-
-**5. Vì sao flush quan trọng?**  
-Buộc Hibernate đồng bộ pending changes xuống DB và phát hiện lỗi SQL/constraint sớm.
-
-**6. Vì sao clear trước reload?**  
-Loại managed entity khỏi L1 persistence context để xác nhận dữ liệu có thể đọc lại từ DB.
-
-**7. Persist luôn thực thi INSERT ngay không?**  
-Không; SQL có thể bị trì hoãn đến flush/commit tùy strategy.
-
-**8. DataJpaTest thường rollback sau test không?**  
-Có, mặc định Spring Boot JPA slice thường chạy test trong transaction và rollback.
-
-**9. Vì sao cần test commit thật?**  
-Để kiểm tra after-commit callbacks, visibility từ transaction khác, deferred constraints và outbox relay.
-
-**10. H2 có thay PostgreSQL trong mọi integration test được không?**  
-Không; dialect, types, locking và query behavior khác.
-
-**11. Khi nào nên dùng Testcontainers?**  
-Khi correctness phụ thuộc DB engine/version/driver, migrations, native SQL hoặc concurrency semantics.
-
-**12. Unit test entity có cần Hibernate annotations hoạt động không?**  
-Không, nếu chỉ test logic thuần Java.
-
-**13. Vì sao không mock domain entity trong unit test rule?**  
-Mock bỏ qua implementation thật đang cần kiểm tra.
-
-**14. Clock.fixed giúp gì?**  
-Tạo thời gian deterministic, tránh sleep/flaky boundary tests.
-
-**15. Khi nào inject ID generator?**  
-Khi domain/application logic cần ID và cần deterministic values trong test.
-
-**16. Integration test cascade nên kiểm tra gì?**  
-Persist/remove/orphan semantics và FK rows sau flush/clear/reload.
-
-**17. Owning side quan trọng vì sao?**  
-Nó quyết định mapping nào ghi FK vào database.
-
-**18. Làm sao test lazy loading?**  
-Đảm bảo association chưa được khởi tạo, truy cập trong/ngoài Session theo behavior mong muốn.
-
-**19. Vì sao cần hai EntityManagers cho optimistic lock test?**  
-Để có hai persistence contexts và stale versions độc lập.
-
-**20. Test optimistic locking cần kiểm tra gì ngoài exception?**  
-State/version cuối trong DB qua context mới.
-
-**21. Unique constraint chỉ test bằng Bean Validation đã đủ chưa?**  
-Không; database constraint cần integration test.
-
-**22. Vì sao không assert ID luôn bắt đầu từ 1?**  
-Sequence/identity và test environment không bảo đảm giá trị cố định.
-
-**23. BigDecimal nên so sánh thế nào khi scale không phải contract?**  
-So sánh numeric value, ví dụ AssertJ `isEqualByComparingTo`.
-
-**24. Test native SQL nên chạy trên DB nào?**  
-DBMS/dialect mục tiêu hoặc engine tương đương được xác nhận.
-
-**25. Test migration nên bắt đầu từ đâu?**  
-Schema version cũ cùng dữ liệu legacy đại diện, sau đó chạy upgrade thật.
-
-**26. Merge có làm object đầu vào thành managed không?**  
-Không nhất thiết; nó trả về managed instance nhận state copy.
-
-**27. Bulk delete có cùng callback/cascade semantics với remove(entity) không?**  
-Không; bulk DML bypass entity lifecycle theo cách khác.
-
-**28. Vì sao test query count có thể flaky?**  
-Global Statistics, concurrent tests, sequence/setup SQL và provider/version khác nhau.
-
-**29. Test performance có nên dùng ngưỡng 5ms trong CI dùng chung không?**  
-Thường không; latency bị ảnh hưởng bởi môi trường. Tách benchmark riêng.
-
-**30. Code coverage cao có bảo đảm rule đúng không?**  
-Không; cần assertions có ý nghĩa và test cases đúng boundary.
-
-**31. Property-based testing phù hợp khi nào?**  
-Khi có nhiều input combinations/invariants có thể biểu đạt thành properties.
-
-**32. Mutation testing giúp gì?**  
-Kiểm tra liệu test suite có phát hiện khi logic bị thay đổi sai hay không.
-
-**33. Test security tenant resolver có thể chỉ dùng DataJpaTest không?**  
-Không nếu cần kiểm tra HTTP/auth filters; cần test boundary rộng hơn.
-
-**34. Vì sao không dùng Thread.sleep để đồng bộ concurrency tests?**  
-Nó phụ thuộc scheduler và dễ flaky; dùng latches/barriers/timeouts.
-
-**35. Một integration test tốt nên kiểm tra điều gì?**  
-Behavior persistence thật qua Hibernate và DB, với fixture cô lập, flush/reload và assertions theo contract.
+1. **Unit test Money:** add same currency, reject mismatch, negative/0 quantity, and scale/rounding policy.
+2. **Unit test Order state machine:** DRAFT, CONFIRMED, PAID, CANCELLED; test every valid and invalid transition.
+3. **Inject Clock:** test expiration before, at, and after boundary; do not use sleep.
+4. **Inject ID generator:** fake deterministic implementation, independent of UUID randomness.
+5. **Cascade persist:** create Order and two OrderLines, persist parent, flush, clear, reload.
+6. **Orphan removal:** remove one line, flush, clear, verify row deleted.
+7. **Lazy loading:** test association inside Session and after detachment; design DTO before Session closes.
+8. **Constraints:** duplicate business key and invalid FK; flush to prove DB constraint.
+9. **Pagination:** seed identical statuses/timestamps; test stable sort, page boundaries, count, and projections.
+10. **Optimistic locking:** two EntityManagers/transactions load the same version; one commits, the other fails as stale.
+11. **Rollback:** persist entity and outbox in a transaction then roll back; new context confirms neither exists.
+12. **Migration upgrade:** create old schema, seed legacy data, run migrations, and validate mappings.
+13. **Native query:** use PostgreSQL Testcontainers, test CTE/window function/JSON operator.
+14. **Envers:** persist/update/delete audited entity, use AuditReader to inspect revisions and rollback.
+15. **Classify suites:** determine unit/integration/end-to-end for domain invariants, FKs, pagination, concurrency, tenant security, outbox atomicity, and API serialization.
 
 ---
 
-## 66. Checklist xây dựng test suite Hibernate
+## 65. Self-Check Questions
 
-### Unit tests cho domain
+**1. What question does a domain unit test answer?**  
+Whether business rules and state transitions are correct for specific inputs/states.
 
-1. [ ] Test invariants và state transitions quan trọng.
-2. [ ] Dùng domain objects thật, không mock logic cần kiểm tra.
+**2. What question does an ORM integration test answer?**  
+Whether Hibernate mappings, SQL, transactions, and the database fulfill the persistence contract.
+
+**3. Do you need to boot Spring/Hibernate to test Money?**  
+No.
+
+**4. Does mocking a repository prove the SQL query is correct?**  
+No.
+
+**5. Why is flush important?**  
+It forces Hibernate to sync pending changes to the DB and surfaces SQL/constraint errors early.
+
+**6. Why clear before reload?**  
+To remove managed entities from the L1 persistence context and confirm data can be read back from the DB.
+
+**7. Does persist always execute INSERT immediately?**  
+No; SQL may be deferred until flush/commit depending on the strategy.
+
+**8. Does DataJpaTest usually roll back after a test?**  
+Yes, by default Spring Boot JPA slices run tests in a transaction and roll back.
+
+**9. Why is testing a real commit necessary?**  
+To verify after-commit callbacks, visibility from other transactions, deferred constraints, and outbox relays.
+
+**10. Can H2 replace PostgreSQL in every integration test?**  
+No; dialects, types, locking, and query behavior differ.
+
+**11. When should Testcontainers be used?**  
+When correctness depends on DB engine/version/driver, migrations, native SQL, or concurrency semantics.
+
+**12. Do entity unit tests need Hibernate annotations to be active?**  
+No, if only testing pure Java logic.
+
+**13. Why not mock domain entities in rule unit tests?**  
+Mocking bypasses the real implementation under test.
+
+**14. What does Clock.fixed help with?**  
+It creates deterministic time, avoiding sleep/flaky boundary tests.
+
+**15. When should an ID generator be injected?**  
+When domain/application logic needs IDs and deterministic values in tests are required.
+
+**16. What should cascade integration tests verify?**  
+Persist/remove/orphan semantics and FK rows after flush/clear/reload.
+
+**17. Why is the owning side important?**  
+It determines which mapping writes the FK to the database.
+
+**18. How do you test lazy loading?**  
+Ensure the association is uninitialized, then access it inside/outside the Session per expected behavior.
+
+**19. Why are two EntityManagers needed for optimistic lock tests?**  
+To have two independent persistence contexts and stale versions.
+
+**20. What should optimistic locking tests check besides the exception?**  
+Final state/version in the DB via a new context.
+
+**21. Is testing a unique constraint only with Bean Validation enough?**  
+No; database constraints need integration tests.
+
+**22. Why not assert that IDs always start at 1?**  
+Sequences/identity and test environments do not guarantee fixed values.
+
+**23. How should BigDecimal be compared when scale is not part of the contract?**  
+Compare numeric values, e.g., AssertJ `isEqualByComparingTo`.
+
+**24. Which DB should native SQL tests run against?**  
+The target DBMS/dialect or a confirmed equivalent engine.
+
+**25. Where should migration tests start?**  
+An old schema version with representative legacy data, then running the actual upgrade.
+
+**26. Does merge turn the input object into a managed one?**  
+Not necessarily; it returns the managed instance that receives the copied state.
+
+**27. Does bulk delete share the same callback/cascade semantics as remove(entity)?**  
+No; bulk DML bypasses the entity lifecycle differently.
+
+**28. Why can query-count tests be flaky?**  
+Global Statistics, concurrent tests, sequence/setup SQL, and different providers/versions.
+
+**29. Should performance tests use a 5ms threshold in shared CI?**  
+Usually no; latency is affected by the environment. Separate benchmarks out.
+
+**30. Does high code coverage guarantee rules are correct?**  
+No; meaningful assertions and boundary test cases are required.
+
+**31. When is property-based testing suitable?**  
+When there are many input combinations/invariants expressible as properties.
+
+**32. What does mutation testing help with?**  
+Checking whether the test suite detects when logic is altered incorrectly.
+
+**33. Can security tenant resolver tests use only DataJpaTest?**  
+No, if HTTP/auth filters need testing; a broader test boundary is required.
+
+**34. Why avoid Thread.sleep to synchronize concurrency tests?**  
+It depends on the scheduler and easily flakes; use latches/barriers/timeouts.
+
+**35. What should a good integration test check?**  
+Real persistence behavior via Hibernate and DB, with isolated fixtures, flush/reload, and contract-based assertions.
+
+---
+
+## 66. Checklist for Building a Hibernate Test Suite
+
+### Domain Unit Tests
+
+1. [ ] Test critical invariants and state transitions.
+2. [ ] Use real domain objects; do not mock the logic under test.
 3. [ ] Test input boundaries: null, blank, zero, negative, maximum.
 4. [ ] Test calculations/rounding/currency semantics.
-5. [ ] Inject Clock/ID generator khi cần deterministic behavior.
-6. [ ] Mock external gateways tại application boundary.
-7. [ ] Không khởi động Hibernate/DB nếu không cần.
-8. [ ] Dùng test names mô tả hành vi.
-9. [ ] Cô lập fixtures, không chia sẻ mutable objects.
-10. [ ] Thêm parameterized/property tests khi hữu ích.
+5. [ ] Inject Clock/ID generator when deterministic behavior is needed.
+6. [ ] Mock external gateways at the application boundary.
+7. [ ] Do not start Hibernate/DB if unnecessary.
+8. [ ] Use behavior-describing test names.
+9. [ ] Isolate fixtures; do not share mutable objects.
+10. [ ] Add parameterized/property tests when helpful.
 
-### Integration tests cho ORM
+### ORM Integration Tests
 
-11. [ ] Dùng Hibernate và database thật hoặc engine tương thích với rủi ro cần kiểm tra.
-12. [ ] Test migrations/schema thực tế khi project dùng migration tool.
-13. [ ] Persist, flush, clear và reload cho behavior quan trọng.
-14. [ ] Test generated IDs, enum, converter, embeddable và column precision.
+11. [ ] Use Hibernate and a real database or engine compatible with the risks being tested.
+12. [ ] Test real migrations/schema when the project uses a migration tool.
+13. [ ] Persist, flush, clear, and reload for important behaviors.
+14. [ ] Test generated IDs, enums, converters, embeddables, and column precision.
 15. [ ] Test PK/FK/UNIQUE/CHECK/NOT NULL constraints.
-16. [ ] Test cascade, owning side và orphan removal.
-17. [ ] Test lazy boundaries và DTO mapping.
-18. [ ] Test repository queries, sorting, pagination và projections.
-19. [ ] Test transaction rollback/commit theo semantics cần thiết.
-20. [ ] Test optimistic/pessimistic locking khi ứng dụng dựa vào chúng.
-21. [ ] Test DB-generated values/triggers trên DB mục tiêu.
-22. [ ] Test native SQL/JDBC paths riêng.
-23. [ ] Test Envers/tenant/cache behavior nếu ứng dụng sử dụng.
-24. [ ] Test legacy migrations với dữ liệu cũ.
-25. [ ] Không mock EntityManager rồi gọi đó là ORM integration.
+16. [ ] Test cascade, owning side, and orphan removal.
+17. [ ] Test lazy boundaries and DTO mapping.
+18. [ ] Test repository queries, sorting, pagination, and projections.
+19. [ ] Test transaction rollback/commit per required semantics.
+20. [ ] Test optimistic/pessimistic locking when the application relies on them.
+21. [ ] Test DB-generated values/triggers on the target DB.
+22. [ ] Test native SQL/JDBC paths separately.
+23. [ ] Test Envers/tenant/cache behavior if used by the application.
+24. [ ] Test legacy migrations with old data.
+25. [ ] Do not mock EntityManager and call it ORM integration.
 
-### Test suite và vận hành
+### Test Suite and Operations
 
-26. [ ] Tách unit, ORM integration, system và performance suites.
-27. [ ] Không phụ thuộc test order hoặc sequence IDs cố định.
-28. [ ] Cô lập database/cache/Statistics khi chạy parallel.
-29. [ ] Dùng timeout/synchronization cho concurrency tests.
-30. [ ] Tránh assertion latency quá chặt trong CI dùng chung.
-31. [ ] Giữ test data không chứa secrets/PII thật.
-32. [ ] Ghi rõ DB engine/version và migration state trong test setup.
-33. [ ] Dọn Testcontainers/resources đúng lifecycle.
-34. [ ] Tạo regression tests cho các lỗi đã từng xảy ra.
-35. [ ] Review test coverage theo risk, không chỉ phần trăm dòng code.
+26. [ ] Separate unit, ORM integration, system, and performance suites.
+27. [ ] Do not depend on test order or fixed sequence IDs.
+28. [ ] Isolate databases/caches/Statistics when running in parallel.
+29. [ ] Use timeouts/synchronization for concurrency tests.
+30. [ ] Avoid tight latency assertions in shared CI.
+31. [ ] Keep test data free of real secrets/PII.
+32. [ ] Record DB engine/version and migration state explicitly in test setup.
+33. [ ] Clean up Testcontainers/resources properly per lifecycle.
+34. [ ] Create regression tests for previously occurring bugs.
+35. [ ] Review test coverage by risk, not just line percentage.
 
-## 67. Tổng kết
+## 67. Summary
 
-- **Unit tests** bảo vệ domain rules: invariants, calculations, state transitions và validation.
-- **ORM integration tests** bảo vệ behavior cần Hibernate/database: mapping, SQL, constraints, associations, flush, transaction, lazy loading và concurrency.
-- **Mock repository/EntityManager không kiểm tra Hibernate thật.**
-- **Flush + clear + reload** là pattern quan trọng để tránh chỉ assert state trong L1 cache.
-- **`@DataJpaTest`** hữu ích cho repository/JPA slice, nhưng mặc định transaction rollback và không bao phủ toàn bộ security/request lifecycle.
-- **Testcontainers** phù hợp khi DB dialect, migrations, constraints, native SQL hoặc locking ảnh hưởng correctness.
-- **Hai EntityManagers và transactions độc lập** cần thiết để kiểm tra optimistic locking thực tế.
-- **Unit test nhanh không thay integration test**, và integration test rộng không thay unit tests cho từng business invariant.
-- Test phải cô lập, deterministic, kiểm tra behavior thay vì implementation details không ổn định.
-- Test performance, security và migration có ranh giới riêng; không ép tất cả vào một repository test.
+- **Unit tests** protect domain rules: invariants, calculations, state transitions, and validation.
+- **ORM integration tests** protect behavior needing Hibernate/database: mapping, SQL, constraints, associations, flush, transactions, lazy loading, and concurrency.
+- **Mocking repositories/EntityManager does not test real Hibernate.**
+- **Flush + clear + reload** is an essential pattern to avoid asserting only L1 cache state.
+- **`@DataJpaTest`** is useful for repository/JPA slices, but defaults to transaction rollback and does not cover full security/request lifecycles.
+- **Testcontainers** fits when DB dialects, migrations, constraints, native SQL, or locking affect correctness.
+- **Two independent EntityManagers and transactions** are needed to test real optimistic locking.
+- **Fast unit tests do not replace integration tests**, and broad integration tests do not replace unit tests for individual business invariants.
+- Tests must be isolated, deterministic, and verify behavior rather than unstable implementation details.
+- Performance, security, and migration tests have their own boundaries; do not cram everything into one repository test.
 
-**Ghi nhớ cuối cùng:** hãy dùng unit test để chứng minh “quy tắc miền không cho phép điều sai”, và dùng integration test để chứng minh “Hibernate cùng database thực hiện đúng điều ứng dụng yêu cầu”. Khi hai lớp test cùng bảo vệ một contract từ hai phía, lỗi nghiệp vụ và lỗi persistence được phát hiện ở nơi dễ hiểu và dễ sửa nhất.
+**Final takeaway:** use unit tests to prove "domain rules do not allow invalid state," and use integration tests to prove "Hibernate and the database carry out what the application requests." When both test layers protect the same contract from two sides, business bugs and persistence bugs are caught where they are easiest to understand and fix.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-1. [Hibernate ORM User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): mapping, persistence context, flushing, transactions, locking và SQL behavior.
-2. [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): semantics của EntityManager, persist/merge, relationships, transactions và optimistic locking.
-3. [Spring Boot Reference — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html): test slices, `@DataJpaTest`, `@SpringBootTest` và test database configuration.
-4. [Spring Boot Data JPA Test API](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/DataJpaTest.html): phạm vi JPA slice test.
-5. [Testcontainers for Java](https://java.testcontainers.org/): chạy database services cô lập trong integration tests.
-6. [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): lifecycle, parameterized tests, assertions và test execution.
-7. [AssertJ Core](https://assertj.github.io/doc/): fluent assertions cho Java tests.
-8. [Flyway Documentation](https://documentation.red-gate.com/flyway): quản lý schema migrations.
-9. [Liquibase Documentation](https://docs.liquibase.com/): change logs và database migrations.
+1. [Hibernate ORM User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): mapping, persistence context, flushing, transactions, locking, and SQL behavior.
+2. [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): semantics of EntityManager, persist/merge, relationships, transactions, and optimistic locking.
+3. [Spring Boot Reference — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html): test slices, `@DataJpaTest`, `@SpringBootTest`, and test database configuration.
+4. [Spring Boot Data JPA Test API](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/DataJpaTest.html): scope of JPA slice tests.
+5. [Testcontainers for Java](https://java.testcontainers.org/): running isolated database services in integration tests.
+6. [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): lifecycle, parameterized tests, assertions, and test execution.
+7. [AssertJ Core](https://assertj.github.io/doc/): fluent assertions for Java tests.
+8. [Flyway Documentation](https://documentation.red-gate.com/flyway): managing schema migrations.
+9. [Liquibase Documentation](https://docs.liquibase.com/): change logs and database migrations.
 
-Các ví dụ là mẫu học tập; hãy điều chỉnh imports, constructors, transaction management và test configuration theo Java/Hibernate/Spring Boot/DB versions của dự án. Integration test chỉ chứng minh những đường thực thi mà nó thật sự chạy; hãy lập danh sách writers và database behaviors quan trọng để tránh bỏ sót các đường đi ngoài ORM.
+Examples are learning templates; adjust imports, constructors, transaction management, and test configuration according to your project's Java/Hibernate/Spring Boot/DB versions. Integration tests only prove the execution paths they actually run; list critical writers and database behaviors to avoid missing non-ORM paths.

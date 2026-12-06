@@ -1,64 +1,64 @@
-# Giới hạn đổi loại executor trong một giao dịch Spring
+# Limitations on Switching Executor Types Within a Spring Transaction
 
-Trong MyBatis-Spring, một `SqlSession` được gắn với giao dịch cùng loại `Executor` đã chọn khi mở phiên. Nếu cùng một giao dịch đang giữ phiên của một `SqlSessionFactory`, lời gọi tiếp theo qua factory đó không được yêu cầu đổi sang `ExecutorType` khác.
+In MyBatis-Spring, a `SqlSession` is bound to a transaction along with the `Executor` type selected when opening the session. If the same transaction already holds a session for a `SqlSessionFactory`, subsequent calls through that factory cannot request a different `ExecutorType`.
 
-Giới hạn này thường xuất hiện khi ứng dụng có một `SqlSessionTemplate` dùng `SIMPLE` và một template khác dùng `BATCH`. Chúng đều có thể tồn tại dưới dạng bean, nhưng không thể thay phiên nhau sử dụng cho cùng factory trong một phiên giao dịch đã được thiết lập.
+This restriction typically surfaces when an application has one `SqlSessionTemplate` using `SIMPLE` and another template using `BATCH`. Both can exist as beans, yet they cannot be used interchangeably for the same factory within an already established transactional session.
 
-## 1. Ba loại Executor và thời điểm lựa chọn
+## 1. The Three Executor Types and Selection Timing
 
-| Loại | Cách thực thi chính | Điểm cần nhớ |
+| Type | Primary Execution Mechanism | Key Note |
 |---|---|---|
-| `SIMPLE` | Tạo statement cho các lần thực thi theo cơ chế thông thường | Phù hợp với nhiều luồng truy cập dữ liệu thông dụng |
-| `REUSE` | Tái sử dụng statement phù hợp trong phiên | Là một loại khác, không thể đổi sang nó giữa phiên đã dùng loại khác |
-| `BATCH` | Gom các thao tác ghi và thực thi theo batch | Thời điểm gửi SQL và nhận lỗi có thể đến lúc flush hoặc commit |
+| `SIMPLE` | Creates statements per execution under the standard mechanism | Suits most everyday data access flows |
+| `REUSE` | Reuses compatible statements within the session | Counts as a distinct type; cannot switch to it mid-session from another type |
+| `BATCH` | Queues write operations and executes them in batch | SQL dispatch and error reporting may wait until flush or commit |
 
-Executor là thành phần bên trong phiên. Nó không phải thuộc tính được đổi tùy ý trên từng phương thức Mapper sau khi phiên đã mở.
-
-```text
-Chọn SqlSessionTemplate / ExecutorType
-    --> mở hoặc lấy SqlSession phù hợp
-    --> dùng Executor của phiên đó
-    --> hoàn tất giao dịch và giải phóng phiên
-```
-
-`BATCH` không có nghĩa mọi câu SQL đều được trì hoãn như nhau. Các truy vấn đọc có thể làm flush những thao tác batch đang chờ trước khi thực hiện việc đọc. Vì vậy, cách sắp xếp đọc và ghi trong một luồng batch vẫn ảnh hưởng hiệu năng.
-
-## 2. Giới hạn được kiểm tra ở đâu?
-
-Khi một Mapper gọi qua `SqlSessionTemplate`, MyBatis-Spring tìm phiên gắn với `SqlSessionFactory` trong ngữ cảnh giao dịch hiện tại.
-
-Nếu chưa có phiên phù hợp, hạ tầng có thể mở phiên với `ExecutorType` mà template yêu cầu rồi đăng ký phiên đó với giao dịch. Nếu đã có phiên được đồng bộ với giao dịch, loại yêu cầu phải khớp loại của phiên đang giữ.
+The executor is an internal component of the session. It is not a property that can be swapped arbitrarily per Mapper method once a session is open.
 
 ```text
-Giao dịch T đang hoạt động
-    |
-    +-- lời gọi đầu qua factory F yêu cầu SIMPLE
-    |       --> mở phiên S với SIMPLE
-    |       --> gắn S với T theo F
-    |
-    +-- lời gọi sau qua F yêu cầu SIMPLE
-    |       --> dùng lại S
-    |
-    +-- lời gọi sau qua F yêu cầu BATCH
-            --> không khớp loại Executor
-            --> báo lỗi thay vì thay Executor của S
+Choose SqlSessionTemplate / ExecutorType
+    --> open or obtain matching SqlSession
+    --> use that session's Executor
+    --> complete transaction and release session
 ```
 
-Một thông báo điển hình là:
+`BATCH` does not mean every SQL statement is deferred equally. Read queries can flush pending batch writes before executing the read. Thus, how reads and writes are ordered within a batch flow still affects performance.
+
+## 2. Where Is This Restriction Enforced?
+
+When a Mapper invokes through `SqlSessionTemplate`, MyBatis-Spring looks up a session bound to `SqlSessionFactory` in the current transaction context.
+
+If no matching session exists yet, the infrastructure opens one with the `ExecutorType` requested by the template and registers it with the transaction. If a session synchronized with the transaction already exists, the requested type must match the existing session's type.
+
+```text
+Transaction T is active
+    |
+    +-- first call via factory F requests SIMPLE
+    |       --> opens session S with SIMPLE
+    |       --> binds S to T under F
+    |
+    +-- later call via F requests SIMPLE
+    |       --> reuses S
+    |
+    +-- later call via F requests BATCH
+            --> Executor type mismatch
+            --> raises error instead of changing S's Executor
+```
+
+A typical message is:
 
 ```text
 Cannot change the ExecutorType when there is an existing transaction
 ```
 
-Trong đường thực thi chuẩn của MyBatis-Spring, lỗi kiểm tra này có thể được biểu diễn bằng `TransientDataAccessResourceException` của Spring. Tên lớp có chữ `Transient` không biến lỗi cấu hình luồng gọi này thành tình trạng nên retry nguyên trạng.
+Along the standard MyBatis-Spring execution path, this check failure may be represented by Spring's `TransientDataAccessResourceException`. Having `Transient` in the class name does not turn this call-flow configuration error into something to retry as-is.
 
-Giới hạn áp dụng cả `SIMPLE` sang `REUSE`, `REUSE` sang `BATCH` hoặc chiều ngược lại; không chỉ riêng `SIMPLE` sang `BATCH`.
+The restriction applies to `SIMPLE` to `REUSE`, `REUSE` to `BATCH`, and the reverse directions—not just `SIMPLE` to `BATCH`.
 
-## 3. Phạm vi là phiên gắn với factory, không phải một biến toàn cục
+## 3. Scope Is the Session Bound to a Factory, Not a Global Variable
 
-Cần diễn đạt chính xác: kiểm tra xảy ra khi lấy phiên đã gắn với **cùng `SqlSessionFactory`** trong ngữ cảnh giao dịch. Không phải ứng dụng chỉ được có một `ExecutorType` trên toàn bộ tiến trình.
+To state it precisely: the check occurs when retrieving a session already bound to the **same `SqlSessionFactory`** within a transaction context. It does not mean an application can only have one `ExecutorType` across the entire process.
 
-Hai template có thể dùng cùng factory nhưng mang loại Executor khác nhau:
+Two templates can share the same factory while carrying different Executor types:
 
 ```java
 @Bean("simpleSqlSessionTemplate")
@@ -74,13 +74,13 @@ public SqlSessionTemplate batchTemplate(
 }
 ```
 
-Các bean tồn tại hợp lệ. Vấn đề xuất hiện nếu cùng một giao dịch đã lấy phiên qua một template rồi tiếp tục dùng template có loại khác qua cùng factory.
+Both beans are valid. The issue arises when a single transaction acquires a session through one template and then tries to use a template with another type through the same factory.
 
-Nếu có nhiều factory, mỗi factory có thể có tài nguyên phiên riêng. Tuy nhiên, tạo thêm factory chỉ để né kiểm tra không phải cách bảo đảm thứ tự flush, cache và tính nguyên tử của luồng dữ liệu. Các factory có thể vẫn dùng cùng kết nối hoặc các tài nguyên khác nhau tùy cấu hình, nên phải được thiết kế có chủ đích.
+When multiple factories exist, each factory can have separate session resources. Still, creating extra factories merely to dodge this check does not guarantee flush ordering, cache consistency, or atomicity across the data flow. Factories may still use the same connection or different resources depending on configuration, so they must be designed intentionally.
 
-## 4. Ví dụ cấu hình gây ra sự chuyển loại
+## 4. Configuration Example That Triggers an Executor Switch
 
-Giả sử hai nhóm Mapper cùng dùng `appSqlSessionFactory` nhưng được gắn với hai template ở trên:
+Suppose two Mapper groups share `appSqlSessionFactory` but are bound to the two templates above:
 
 ```java
 @Configuration
@@ -98,9 +98,9 @@ public class MapperConfig {
 }
 ```
 
-Các annotation quét thuộc `org.mybatis.spring.annotation`; `SqlSessionTemplate` thuộc MyBatis-Spring và `ExecutorType` thuộc MyBatis. Ví dụ giả định factory cùng transaction manager đã được nối với đúng nguồn dữ liệu.
+The scan annotations belong to `org.mybatis.spring.annotation`; `SqlSessionTemplate` belongs to MyBatis-Spring and `ExecutorType` belongs to MyBatis. The example assumes the factory and transaction manager are already wired to the right data source.
 
-Mapper truy vấn:
+Query Mapper:
 
 ```java
 package example.catalog.query;
@@ -110,7 +110,7 @@ public interface ProductQueryMapper {
 }
 ```
 
-Mapper ghi batch:
+Batch write Mapper:
 
 ```java
 package example.catalog.batch;
@@ -121,65 +121,65 @@ public interface ProductBatchMapper {
 }
 ```
 
-Giả sử mỗi phương thức đã có SQL tương ứng trong XML hoặc annotation. Luồng dưới đây dễ gặp lỗi:
+Assume each method has corresponding SQL in XML or annotations. The following flow easily fails:
 
 ```java
 @Transactional(transactionManager = "appTransactionManager")
 public void importOne(String code, String name) {
-    productQueryMapper.countByCode(code); // Lấy phiên SIMPLE trước.
-    productBatchMapper.insert(code, name); // Yêu cầu BATCH qua cùng factory.
+    productQueryMapper.countByCode(code); // Acquires SIMPLE session first.
+    productBatchMapper.insert(code, name); // Requests BATCH via the same factory.
 }
 ```
 
-Việc câu đầu chỉ là `SELECT` không làm nó đứng ngoài giới hạn. Một truy vấn đọc cũng có thể thiết lập phiên được đồng bộ với giao dịch.
+The fact that the first statement is only a `SELECT` does not exempt it from the limit. A read query also establishes a session synchronized with the transaction.
 
-Đổi thứ tự lời gọi chỉ đổi loại nào được chọn đầu tiên. Nếu gọi BATCH trước rồi SIMPLE sau trong cùng điều kiện, vẫn có sự không khớp ở lời gọi thứ hai.
+Reversing the call order merely flips which type is locked in first. Calling BATCH first and SIMPLE second under the same conditions still produces a mismatch on the second call.
 
-## 5. Tách thành hai phương thức @Transactional chưa đủ
+## 5. Splitting Into Two @Transactional Methods Is Not Enough
 
-Giả sử service gọi một bean khác có phương thức `@Transactional` nhưng dùng propagation mặc định `REQUIRED`:
+Suppose a service invokes another bean whose method has `@Transactional` with default `REQUIRED` propagation:
 
 ```java
 @Transactional(transactionManager = "appTransactionManager")
 public void runImport(...) {
-    productQueryMapper.countByCode(...); // Phiên SIMPLE.
-    batchWriter.write(...);              // REQUIRED tham gia giao dịch hiện tại.
+    productQueryMapper.countByCode(...); // SIMPLE session.
+    batchWriter.write(...);              // REQUIRED joins active transaction.
 }
 ```
 
-Nếu `batchWriter.write` dùng Mapper BATCH qua cùng factory, nó vẫn tham gia giao dịch đang có. Một phương thức Java khác hoặc một bean khác không tự tạo phiên giao dịch mới chỉ vì có thêm annotation.
+If `batchWriter.write` uses a BATCH Mapper through the same factory, it still joins the active transaction. A different Java method or a different bean does not automatically create a fresh transactional session merely because it carries an annotation.
 
-Tương tự, propagation `NESTED` thường dựa trên savepoint trong giao dịch vật lý hiện tại khi được hỗ trợ. Nó không nên được xem là cách tạo một phiên độc lập để đổi ExecutorType.
+Likewise, `NESTED` propagation typically relies on savepoints inside the active physical transaction when supported. It should not be treated as a way to obtain an independent session to switch `ExecutorType`.
 
-Cũng không thể giải quyết bằng `clearCache()`: lệnh này làm sạch local cache, không thay Executor của phiên hoặc hủy liên kết phiên với giao dịch.
+Nor can `clearCache()` resolve this: it clears the local cache, without changing the session's Executor or unbinding the session from the transaction.
 
-## 6. Cách tổ chức thứ nhất: dùng một loại Executor cho cả đơn vị công việc
+## 6. First Approach: Use One Executor Type for the Entire Unit of Work
 
-Nếu các thao tác phải commit hoặc rollback cùng nhau và cần batch, cách dễ lý giải là để toàn bộ lời gọi MyBatis của factory đó trong đơn vị công việc dùng cùng loại `BATCH`.
+If operations must commit or roll back together and need batching, the clearest approach is having all MyBatis calls for that factory in the unit of work use `BATCH`.
 
-Mapper dùng BATCH vẫn có thể chứa statement đọc và ghi. Không cần quay sang một template SIMPLE chỉ vì sắp chạy `SELECT`.
+A Mapper backed by `BATCH` can still contain both read and write statements. There is no need to switch to a `SIMPLE` template just to run a `SELECT`.
 
 ```text
-Giao dịch nhập sản phẩm
+Product import transaction
     |
-    +-- đọc dữ liệu cần thiết bằng phiên BATCH
+    +-- read required data using BATCH session
     |
-    +-- ghi các sản phẩm bằng phiên BATCH
+    +-- write products using BATCH session
     |
-    +-- flush ở điểm phù hợp hoặc khi hoàn tất
+    +-- flush at appropriate checkpoints or at completion
     |
-    +-- commit / rollback toàn bộ đơn vị công việc
+    +-- commit / roll back entire unit of work
 ```
 
-Cần biết rằng đọc xen giữa các nhóm ghi có thể buộc flush batch, làm giảm khả năng gom lệnh. Nếu logic cho phép, tổ chức dữ liệu kiểm tra và dữ liệu ghi theo các giai đoạn rõ ràng; vẫn giữ ràng buộc cơ sở dữ liệu để bảo vệ tính đúng đắn khi có truy cập đồng thời.
+Be aware that interleaving reads between write batches can force batch flushes, reducing batching efficiency. When logic permits, organize lookup queries and write stages cleanly; still enforce database constraints to preserve correctness under concurrent access.
 
-Một cách triển khai là tạo nhóm Mapper dành cho luồng nhập, gồm cả các truy vấn mà luồng đó cần, và gắn nhóm này với batch template. Tránh để phương thức tiện ích ở tầng dưới vô tình gọi một Mapper SIMPLE sau khi giao dịch đã dùng BATCH.
+One implementation pattern is creating a dedicated Mapper group for the import flow—including the queries that flow needs—and binding that group to the batch template. Avoid letting low-level utility methods accidentally invoke a `SIMPLE` Mapper after the transaction has already entered `BATCH`.
 
-Không chọn BATCH cho toàn ứng dụng chỉ vì một tác vụ nhập cần nó. Phạm vi cấu hình nên phản ánh các luồng thực tế, đồng thời bảo đảm mỗi đơn vị giao dịch dùng nhất quán một loại đối với cùng factory.
+Do not switch the entire application to `BATCH` just because one import job needs it. Configuration scope should match actual workflows while ensuring each transaction unit uses one consistent type per factory.
 
-## 7. Cách tổ chức thứ hai: tách giao dịch batch độc lập
+## 7. Second Approach: Separate an Independent Batch Transaction
 
-Khi nghiệp vụ chấp nhận hoàn tất phần batch độc lập, có thể dùng `REQUIRES_NEW` để tạo ranh giới giao dịch mới thông qua một bean Spring riêng:
+When business rules accept completing the batch portion independently, `REQUIRES_NEW` can establish a new transaction boundary via a separate Spring bean:
 
 ```java
 @Service
@@ -202,103 +202,103 @@ public class BatchWriter {
 }
 ```
 
-`ProductInput` ở đây là model đầu vào có `getCode()` và `getName()`; `Propagation` thuộc hạ tầng giao dịch Spring. Giả định phương thức được gọi qua proxy và trong giao dịch mới không có lời gọi SIMPLE cùng factory trước Mapper BATCH.
+Here `ProductInput` is an input model exposing `getCode()` and `getName()`; `Propagation` belongs to Spring's transaction infrastructure. Assume the method is called through its proxy and no `SIMPLE` call on the same factory precedes the `BATCH` Mapper inside the new transaction.
 
-Giao dịch ngoài bị tạm ngưng; giao dịch mới có thể mở phiên phù hợp với BATCH. Nhưng lựa chọn này thay đổi ý nghĩa nghiệp vụ:
+The outer transaction is suspended; the new transaction can open a session matching `BATCH`. However, this choice changes business semantics:
 
-- Batch có thể đã commit dù giao dịch ngoài sau đó rollback.
-- Các thay đổi chưa commit của giao dịch ngoài không mặc nhiên là dữ liệu nhìn thấy của giao dịch mới.
-- Giao dịch ngoài có thể vẫn giữ tài nguyên trong lúc giao dịch trong cần thêm kết nối; cần tính kích thước pool và quan hệ khóa.
+- The batch may already commit even if the outer transaction later rolls back.
+- Uncommitted changes from the outer transaction are not automatically visible to the new transaction.
+- The outer transaction may still hold resources while the inner transaction needs another connection; size the pool and evaluate lock interactions carefully.
 
-Do đó, `REQUIRES_NEW` là một quyết định về ranh giới hoàn tất, không chỉ là một mẹo bỏ thông báo lỗi.
+Thus, `REQUIRES_NEW` is a decision about completion boundaries, not merely a trick to silence an error message.
 
-Nếu gọi `this.write(...)` trong cùng đối tượng theo cơ chế proxy thông thường, annotation không tạo ra cùng hiệu ứng như gọi qua bean proxy. Tách bean hoặc dùng cơ chế giao dịch lập trình phù hợp khi cần ranh giới thật.
+Calling `this.write(...)` within the same object under standard proxies does not produce the same effect as calling through a bean proxy. Split into a separate bean or use programmatic transaction mechanisms when a true boundary is needed.
 
-## 8. Cách tổ chức thứ ba: mỗi lô là một giao dịch riêng
+## 8. Third Approach: Make Each Chunk Its Own Transaction
 
-Với tác vụ nhập lớn, một bộ điều phối không giữ giao dịch MyBatis kéo dài có thể chia đầu vào thành các lô. Mỗi lô được chuyển tới một service BATCH có giao dịch riêng và nhất quán ExecutorType.
+For large import jobs, an orchestrator holding no long-lived MyBatis transaction can split inputs into chunks. Each chunk is passed to a `BATCH` service with its own transaction and consistent `ExecutorType`.
 
 ```text
-Bộ điều phối
-    +-- lô 1 --> giao dịch BATCH 1 --> commit
-    +-- lô 2 --> giao dịch BATCH 2 --> commit
-    +-- lô 3 --> giao dịch BATCH 3 --> rollback nếu lỗi
+Orchestrator
+    +-- chunk 1 --> BATCH transaction 1 --> commit
+    +-- chunk 2 --> BATCH transaction 2 --> commit
+    +-- chunk 3 --> BATCH transaction 3 --> roll back on error
 ```
 
-Cách này giới hạn dữ liệu giữ trong bộ nhớ và thời gian giữ giao dịch. Đổi lại, toàn bộ tệp nhập không còn là một giao dịch duy nhất. Cần thiết kế việc báo lỗi, chạy lại và tránh ghi trùng cho những lô đã thành công.
+This bounds in-memory state and transaction duration. In exchange, the whole import file is no longer a single transaction. Failure reporting, retries, and duplicate prevention for already-committed chunks must be designed explicitly.
 
-Nếu bộ điều phối thực sự không có giao dịch bao ngoài, một phương thức BATCH dùng `REQUIRED` có thể tự mở giao dịch cho mỗi lời gọi. Nếu bộ điều phối đã có giao dịch, phải đánh giá lại propagation thay vì giả định mỗi lời gọi vẫn tạo giao dịch mới.
+If the orchestrator truly has no enclosing transaction, a `BATCH` method using `REQUIRED` can open a fresh transaction per call. If the orchestrator already runs inside a transaction, re-evaluate propagation rather than assuming each call still starts a new transaction.
 
-Không chỉ bỏ `@Transactional` rồi gọi batch Mapper hàng nghìn lần và kỳ vọng template giữ một batch chung. Ngoài giao dịch Spring bao ngoài, template có thể hoàn tất từng lời gọi theo vòng đời riêng, làm mất mục tiêu gom nhiều thao tác trong cùng phiên.
+Do not simply omit `@Transactional`, call a batch Mapper thousands of times, and expect the template to retain a single shared batch. Outside an enclosing Spring transaction, the template can complete each call under its own lifecycle, defeating the goal of batching multiple operations in one session.
 
-## 9. Batch làm thay đổi thời điểm nhận kết quả và lỗi
+## 9. Batching Changes When Results and Errors Arrive
 
-Trong Executor BATCH, phương thức ghi có thể chỉ thêm lệnh vào batch. Giá trị `int` trả về ngay từ lời gọi Mapper không nên được hiểu như số hàng đã cập nhật thực sự của từng lệnh.
+With the `BATCH` Executor, write methods may merely add statements to the batch. An immediate `int` returned from a Mapper call should not be interpreted as the actual affected row count of each command.
 
 ```java
 int rows = batchMapper.updatePrice(id, price);
 if (rows != 1) {
-    // Không áp dụng suy luận này cho kết quả ngay lập tức của BATCH.
+    // Do not apply this inference to immediate BATCH return values.
 }
 ```
 
-Một Mapper `void insert(...)` như ví dụ giúp thể hiện rằng mã gọi không dùng số hàng tức thời. Nếu cần kết quả batch, phải xem dữ liệu trả về khi flush, gồm cả quy ước update count của JDBC driver.
+A `void insert(...)` Mapper as in the example signals that callers do not inspect immediate row counts. If batch counts are needed, inspect the data returned on flush, accounting for the JDBC driver's update count conventions.
 
-Có thể flush tường minh bằng đúng batch template đang tham gia giao dịch:
+You can flush explicitly through the batch template participating in the transaction:
 
 ```java
 List<BatchResult> results = batchSqlSessionTemplate.flushStatements();
 ```
 
-`BatchResult` thuộc `org.apache.ibatis.executor`. Flush gửi các lệnh đang chờ đến JDBC nhưng không đồng nghĩa giao dịch đã commit. Lỗi ràng buộc hoặc lỗi SQL có thể xuất hiện lúc flush hoặc khi hoàn tất giao dịch, thay vì ở từng lời gọi Mapper trước đó.
+`BatchResult` belongs to `org.apache.ibatis.executor`. Flushing dispatches pending statements to JDBC without committing the transaction. Constraint violations or SQL errors may surface at flush or transaction completion rather than during earlier individual Mapper calls.
 
-Không gọi `commit()` thủ công trên `SqlSessionTemplate` để ép batch hoàn tất. Trong tích hợp Spring, transaction manager vẫn quyết định commit hoặc rollback.
+Do not call `commit()` manually on `SqlSessionTemplate` to force a batch to finish. Under Spring integration, the transaction manager still controls commit or rollback.
 
-## 10. Vì sao một số cách sửa không có tác dụng?
+## 10. Why Do Certain Workarounds Fail?
 
-| Cách thử | Vấn đề |
+| Attempted Workaround | Problem |
 |---|---|
-| Gọi `clearCache()` trước khi chuyển sang BATCH | Cache được xóa nhưng ExecutorType và phiên giao dịch không đổi |
-| Đổi `defaultExecutorType` khi giao dịch đang chạy | Không thay Executor đã được tạo; cấu hình factory không nên bị sửa theo request |
-| Tách phương thức nhưng vẫn dùng `REQUIRED` | Các phương thức vẫn có thể dùng cùng phiên của giao dịch hiện tại |
-| Dùng `NESTED` để kỳ vọng phiên độc lập | Savepoint không đồng nghĩa một phiên mới có loại Executor khác |
-| Đảo thứ tự SIMPLE và BATCH | Lời gọi đầu chỉ đổi loại nào được giữ trước; vẫn có sự không khớp |
-| Tự mở phiên trực tiếp rồi commit trong service | Tạo một đường quản lý tài nguyên khác và có thể phá vỡ giao dịch nghiệp vụ mong muốn |
-| Retry lại cùng đường gọi sau lỗi đổi loại | Cấu trúc lời gọi vẫn giữ nguyên nên nguyên nhân chưa được sửa |
+| Calling `clearCache()` before switching to BATCH | Cache is cleared, yet `ExecutorType` and the transactional session stay unchanged |
+| Mutating `defaultExecutorType` during a running transaction | Does not alter an already created Executor; factory configuration must not be mutated per request |
+| Splitting methods while keeping `REQUIRED` | Methods can still share the active transaction's session |
+| Using `NESTED` expecting an independent session | Savepoints do not create a new session with a different Executor type |
+| Swapping order of SIMPLE and BATCH | The first call only changes which type locks in first; mismatch still occurs |
+| Manually opening a session and committing inside the service | Creates a separate resource path and can break intended business transactions |
+| Retrying the same call path after mismatch error | Call structure stays identical, so the cause remains unfixed |
 
-Để sửa đúng, cần chọn một trong hai hướng: giữ cùng loại trong đơn vị giao dịch hiện tại hoặc tạo ranh giới giao dịch mới có ý nghĩa nghiệp vụ phù hợp.
+To fix this properly, choose one of two paths: keep a single Executor type within the current transaction unit, or establish a new transaction boundary that makes business sense.
 
-## 11. Kiểm chứng cấu hình và luồng gọi
+## 11. Verifying Configuration and Call Flows
 
-Trước hết, lập danh sách các template và Mapper:
+First, inventory templates and Mappers:
 
-| Thông tin | Ví dụ cần xác định |
+| Information | What to Identify |
 |---|---|
-| Template | `simpleSqlSessionTemplate`, `batchSqlSessionTemplate` |
-| Factory phía sau | Cả hai có cùng `appSqlSessionFactory` không |
-| Loại Executor | Giá trị `getExecutorType()` của từng template |
-| Nhóm Mapper | Package nào được scan vào template nào |
-| Ranh giới giao dịch | Service nào mở giao dịch, propagation nào được áp dụng |
-| Lời gọi đầu tiên | Mapper nào thực sự lấy phiên trước trong giao dịch |
+| Templates | `simpleSqlSessionTemplate`, `batchSqlSessionTemplate` |
+| Underlying factory | Do both share `appSqlSessionFactory`? |
+| Executor type | Each template's `getExecutorType()` value |
+| Mapper groups | Which packages scan into which template |
+| Transaction boundaries | Which service opens the transaction, which propagation applies |
+| First call | Which Mapper actually acquires the session first in the transaction |
 
-Có thể kiểm tra loại của bean template:
+You can inspect template bean executor types:
 
 ```java
 System.out.println(simpleSqlSessionTemplate.getExecutorType());
 System.out.println(batchSqlSessionTemplate.getExecutorType());
 ```
 
-Sau đó dựng một kiểm thử tích hợp nhỏ dùng bean Spring thật:
+Then build a small integration test using real Spring beans:
 
-1. Bắt đầu một giao dịch, gọi Mapper SIMPLE rồi Mapper BATCH qua cùng factory và xác nhận hiện tượng không khớp.
-2. Chuyển luồng thử sang cùng một loại Executor, xác nhận nó hoàn tất và dữ liệu được commit đúng.
-3. Tạo lỗi ở cuối luồng và xác nhận các thay đổi thuộc cùng giao dịch được rollback.
-4. Nếu chọn `REQUIRES_NEW`, kiểm tra rõ trường hợp giao dịch trong thành công nhưng giao dịch ngoài thất bại.
+1. Start a transaction, call a SIMPLE Mapper then a BATCH Mapper via the same factory, and confirm the mismatch occurs.
+2. Switch the test flow to use a single Executor type, verify it completes, and confirm data commits properly.
+3. Inject an error at the end of the flow and verify changes within the same transaction roll back.
+4. If choosing `REQUIRES_NEW`, explicitly test the case where the inner transaction succeeds while the outer transaction fails.
 
-Không dùng mock Mapper để chứng minh giới hạn này: việc chọn và tái sử dụng phiên chỉ xảy ra khi đi qua MyBatis-Spring thật.
+Do not use mock Mappers to demonstrate this restriction: session lookup and reuse only happen through real MyBatis-Spring infrastructure.
 
-## 12. Nguyên tắc thiết kế
+## 12. Design Principles
 
-Chọn ExecutorType trước khi đơn vị công việc bắt đầu sử dụng phiên và giữ lựa chọn đó nhất quán đối với cùng factory trong giao dịch. Nếu cần BATCH, thiết kế cả phần đọc, ghi, flush và xử lý lỗi theo vòng đời của batch.
+Choose the `ExecutorType` before the unit of work starts using a session and keep that choice consistent for the same factory throughout the transaction. When `BATCH` is needed, design reads, writes, flushes, and error handling around the batch lifecycle.
 
-Chỉ tách giao dịch khi kết quả hoàn tất độc lập đáp ứng nghiệp vụ. Khi ranh giới giao dịch và liên kết Mapper–template được thể hiện rõ ràng, giới hạn đổi ExecutorType trở thành một quy tắc có thể kiểm soát thay vì một lỗi xuất hiện bất ngờ giữa các tầng service.
+Split transactions only when independent completion satisfies business requirements. When transaction boundaries and Mapper–template bindings are explicit, the `ExecutorType` switching restriction becomes a predictable rule rather than an unexpected runtime failure between service layers.

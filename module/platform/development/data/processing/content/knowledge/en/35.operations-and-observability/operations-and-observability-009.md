@@ -1,102 +1,102 @@
-# Điều chỉnh quy mô mà không làm mất tiến độ hoặc trùng kết quả
+# Scaling Without Losing Progress or Duplicating Results
 
-## 1. Khi thay đổi quy mô, điều gì phải giữ nguyên?
+## 1. When Scaling, What Must Remain Invariant?
 
-Trong chương **Quan sát và vận hành** của module **DATA_PROCESSING**, một pipeline có thể đọc dữ liệu, chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API. Để xử lý khối lượng tăng, hệ thống thường phải tăng/giảm số worker, thay đổi mức đồng thời, di chuyển partition hoặc phân phối lại trạng thái giữa các máy.
+In the **Operations and Observability** chapter of the **DATA_PROCESSING** module, a pipeline can read data, normalize, filter, transform, group, join, and aggregate using Java Collections and the Stream API. To handle rising volume, the system often scales worker counts up/down, adjusts concurrency, moves partitions, or redistributes state across machines.
 
-Mục tiêu không chỉ là tăng throughput. Sau một lần **scale-out** (tăng tài nguyên) hoặc **scale-in** (giảm tài nguyên), người vận hành cần chứng minh được:
+The goal is not merely higher throughput. After a **scale-out** (adding resources) or **scale-in** (removing resources), operators must be able to prove:
 
-1. Mọi đơn vị đầu vào đã tiếp nhận đều có đường đi tiếp: đã hoàn tất, được lưu cách ly/loại bỏ theo chính sách, hoặc còn tồn tại trong trạng thái có thể khôi phục.
-2. Không có khoảng trống tiến độ bị che giấu bởi offset/checkpoint tăng quá sớm.
-3. Một sự kiện được giao lại không tạo **kết quả nghiệp vụ hoặc tác dụng phụ trùng** ngoài hợp đồng.
-4. Worker cũ không thể ghi đè trạng thái của worker mới sau khi quyền sở hữu partition đã chuyển.
-5. Trạng thái tổng hợp, cửa sổ thời gian, khóa nhóm và dữ liệu tham chiếu được phục hồi nhất quán.
-6. Hệ thống có metric, log/audit và thủ tục kiểm chứng để phân biệt backlog tạm thời với mất dữ liệu thật.
+1. Every accepted input unit has an explicit fate: completed, quarantined/discarded per policy, or still present in a recoverable state.
+2. No progress gaps are masked by offsets/checkpoints advancing too early.
+3. A redelivered event does not produce **duplicate business results or side effects** beyond contract.
+4. Old workers cannot overwrite new workers' state once partition ownership has transferred.
+5. Aggregated state, time windows, group keys, and reference data restore consistently.
+6. The system has metrics, logs/audits, and verification procedures distinguishing temporary backlog from real data loss.
 
-Vì vậy, **“không mất tiến độ”** nghĩa là biết chắc phải tiếp tục từ đâu và những công việc nào đã kết thúc; **“không trùng kết quả”** nghĩa là cùng một đơn vị nghiệp vụ không bị công bố/tính toán hai lần do retry, rebalance hoặc chuyển worker. Hai yêu cầu có liên quan nhưng không đồng nhất.
+Thus, **"without losing progress"** means knowing exactly where to resume and which work finished; **"without duplicating results"** means the same business unit is not published/computed twice due to retries, rebalances, or worker handoffs. These two requirements are related yet distinct.
 
-Một pipeline chỉ có một JVM vẫn có thể gặp những lỗi này khi đổi kích thước thread pool hoặc chuyển việc sang `CompletableFuture`; trong xử lý phân tán, rủi ro tăng do có nhiều worker, bộ nhớ riêng và lỗi mạng.
+Even a single-JVM pipeline can hit these bugs when resizing thread pools or offloading work to `CompletableFuture`; in distributed processing, risks rise due to multiple workers, separate memories, and network failures.
 
-## 2. Phân biệt đầu vào, lần thử, kết quả và tiến độ
+## 2. Distinguishing Inputs, Attempts, Results, and Progress
 
-Trước khi thiết kế scale, xác định các **đơn vị đếm**:
+Before designing scaling, define **counting units**:
 
-| Khái niệm | Ví dụ | Điều quan trọng |
+| Concept | Example | Why it matters |
 | --- | --- | --- |
-| Đơn vị đầu vào logic | `source=orders, partition=2, offset=104` | Khóa ổn định để phát hiện replay và đối soát |
-| Lần thực thi (*attempt*) | Worker W1 thử lần 1, W2 thử lần 2 | Một đầu vào có thể có nhiều attempt |
-| Tác dụng phụ nghiệp vụ | Tạo hóa đơn, ghi bản tổng hợp, gửi event | Phải dùng khóa idempotency hoặc giao dịch thích hợp |
-| Kết quả đã công bố | Output được sink xác nhận | Không đồng nghĩa vừa mới gọi hàm gửi |
-| Tiến độ bền vững | Last committed offset/checkpoint ID | Cho biết mốc khôi phục an toàn sau restart |
-| Trạng thái chưa hoàn tất | Lô đang chạy, retry chờ, window chưa đóng | Không được xem là đã xong chỉ vì đã fetch |
+| Logical input unit | `source=orders, partition=2, offset=104` | Stable key for detecting replays and reconciling |
+| Execution attempt | Worker W1 tries attempt 1, W2 tries attempt 2 | One input may have multiple attempts |
+| Business side effect | Create invoice, write aggregate row, emit event | Requires an idempotency key or proper transaction |
+| Published output | Output acknowledged by sink | Not synonymous with merely calling send |
+| Durable progress | Last committed offset/checkpoint ID | Defines safe recovery point after restart |
+| Pending state | Running batch, waiting retry, open window | Cannot be deemed complete merely because it was fetched |
 
-**Lần nhận dữ liệu không phải số đầu ra duy nhất.** Với giao hàng *at-least-once*, cùng `eventId` có thể được đọc nhiều lần. Nếu mỗi lần đều gọi `sum += amount` rồi cộng dồn một tổng toàn cục, kết quả có thể bị nhân đôi. Nếu tăng offset trước khi sink xác nhận, một lần crash lại có thể khiến bản ghi bị bỏ qua hoàn toàn.
+**Data receipts do not equal unique outputs.** Under *at-least-once* delivery, the same `eventId` can be read multiple times. If every read executes `sum += amount` against a global total, results can double. If offsets advance before sink confirmation, a crash can skip records altogether.
 
-Có thể tách ba mốc:
+Separate these milestones:
 
 ```text
 FETCHED / RECEIVED  ->  PROCESSED  ->  OUTPUT COMMITTED  ->  PROGRESS COMMITTED
                           |               |
-                          |               +-- bằng chứng ghi ở sink
-                          +-- có thể chỉ mới ở RAM
+                          |               +-- sink write proof
+                          +-- may exist only in RAM
 ```
 
-Trong hệ thống có thể giao dịch **kết quả cùng tiến độ**, hai bước cuối được commit nguyên tử. Nếu không thể dùng cùng giao dịch, cần một cơ chế xử lý bất định khi crash, ví dụ idempotent sink, transactional outbox, log trạng thái bền vững và đối soát.
+In systems capable of committing **outputs and progress in one transaction**, the last two steps commit atomically. When a single transaction cannot span both, handle crash ambiguity explicitly via idempotent sinks, transactional outboxes, durable state logs, and reconciliation.
 
-## 3. Hai kiểu sự cố đối xứng: mất dữ liệu và xử lý lặp
+## 3. Two Symmetric Failures: Lost Data and Duplicate Processing
 
 ```mermaid
 flowchart TD
-    A["Đọc sự kiện E"] --> B["Biến đổi / join / tổng hợp"]
-    B --> C["Ghi kết quả tới sink"]
-    C --> D{"Sink đã xác nhận?"}
-    D -->|"Có"| E["Commit tiến độ có thể khôi phục"]
-    D -->|"Chưa / không rõ"| F["Giữ E chưa hoàn tất; điều tra hoặc retry an toàn"]
-    E --> G["Nhận sự kiện tiếp theo"]
+    A["Read event E"] --> B["Transform / join / aggregate"]
+    B --> C["Write result to sink"]
+    C --> D{"Sink acknowledged?"}
+    D -->|"Yes"| E["Commit recoverable progress"]
+    D -->|"No / unknown"| F["Keep E incomplete; investigate or safely retry"]
+    E --> G["Read next event"]
     F --> C
 ```
 
-### 3.1. Commit tiến độ quá sớm
+### 3.1. Committing Progress Too Early
 
-Giả sử consumer nhận offset 101, ghi `checkpoint=101` **trước khi** gửi kết quả. Tiến trình chết ngay sau khi ghi checkpoint. Khi restart, nó bắt đầu từ offset 102 và **bỏ mất tác dụng xử lý offset 101**. Đây là lỗi *at-most-once ngoài ý muốn*.
+Suppose a consumer receives offset 101 and writes `checkpoint=101` **before** sending output. The process crashes right after writing the checkpoint. On restart, it resumes at offset 102 and **loses the effect of processing offset 101**. This is *unintentional at-most-once*.
 
-### 3.2. Ghi thành công nhưng mất ACK
+### 3.2. Write Succeeded Yet ACK Lost
 
-Consumer xử lý offset 101, sink đã ghi kết quả, nhưng mạng đứt trước khi consumer nhận ACK. Consumer chưa thể xác nhận tiến độ nên đọc lại offset 101. Nếu sink chỉ hỗ trợ thao tác “cộng thêm 100” mà không có khóa idempotency, **100 có thể được cộng hai lần**.
+A consumer processes offset 101 and the sink writes the result, yet the network drops before the consumer receives the ACK. Unable to commit progress, the consumer re-reads offset 101. If the sink only supports "add 100" without an idempotency key, **100 gets added twice**.
 
-Thiết kế an toàn cần chấp nhận rằng retry và replay có thể xảy ra, sau đó làm cho tác dụng phụ của replay **không làm thay đổi kết quả logic đã xác nhận**.
+Safe design accepts that retries and replays will happen, and ensures replay side effects **do not alter confirmed logical results**.
 
-### 3.3. Worker cũ và worker mới cùng xử lý
+### 3.3. Old Worker and New Worker Process Concurrently
 
-Trong một lần rebalance, W1 xử lý partition P nhưng bị chậm hoặc mất liên lạc. Bộ điều phối chuyển P cho W2. W2 khôi phục checkpoint và bắt đầu xử lý. Nếu W1 bất ngờ chạy tiếp rồi ghi output hoặc checkpoint, kết quả có thể bị ghi đè, thứ tự thay đổi hoặc thông tin tiến độ lùi.
+During a rebalance, W1 handles partition P yet stalls or loses connectivity. The coordinator reassigns P to W2. W2 restores the checkpoint and begins processing. If W1 unexpectedly resumes and writes output or checkpoints, results can be overwritten, reordered, or progress regressed.
 
-Chỉ gửi lệnh hủy tới W1 là chưa đủ: yêu cầu hủy có thể đến muộn hoặc không đến. Cần **cơ chế fencing ở nơi commit**, để worker mang thế hệ quyền sở hữu cũ bị từ chối.
+Merely sending a cancel command to W1 is insufficient: the cancel request may arrive late or never arrive. You need **fencing at the commit target**, so writes carrying a stale ownership generation are rejected.
 
-## 4. Năm bất biến cho quá trình scale an toàn
+## 4. Five Invariants for Safe Scaling
 
-| Bất biến | Phát biểu kiểm chứng | Dấu hiệu vi phạm |
+| Invariant | Verifiable statement | Violation symptom |
 | --- | --- | --- |
-| **I1 — Bảo toàn đầu vào** | Mỗi bản ghi logic nằm trong tập đã hoàn tất, đang chờ hoặc đã kết thúc theo chính sách được ghi nhận | Mất offset, thiếu đầu vào sau rebalance |
-| **I2 — Checkpoint không vượt kết quả** | Không công bố tiến độ bền vững vượt qua những bản ghi chưa có trạng thái kết thúc bền vững | Checkpoint tăng nhưng sink thiếu output |
-| **I3 — Idempotency** | Replay cùng khóa nghiệp vụ không tạo thêm một tác dụng phụ có hiệu lực | Count/sum tăng khi gửi lại event |
-| **I4 — Một chủ sở hữu hợp lệ** | Tại thời điểm commit, chỉ owner có epoch/fencing token mới nhất được phép ghi | Worker W1 ghi sau khi P thuộc W2 |
-| **I5 — Khôi phục nhất quán** | State, window, offset và các phiên bản rule/reference được đồng bộ ở cùng ranh giới khôi phục | Tổng sau restart khác tổng trước restart |
+| **I1 — Input conservation** | Every logical record is accounted for as completed, pending, or terminated per logged policy | Missing offsets, lost inputs after rebalance |
+| **I2 — Checkpoints never lead results** | Durable progress never advances past records lacking durable terminal status | Checkpoint advances yet sink lacks output |
+| **I3 — Idempotency** | Replaying the same business key produces no second effective side effect | Counts/sums grow when resending events |
+| **I4 — Single valid owner** | At commit time, only the owner holding the latest epoch/fencing token may write | Worker W1 writes after P belongs to W2 |
+| **I5 — Consistent recovery** | State, windows, offsets, and rule/reference versions align at the same recovery boundary | Post-restart totals differ from pre-restart totals |
 
-Với pipeline có `groupingBy`, join một–nhiều hoặc tổng hợp theo cửa sổ, số bản ghi **đầu ra** không bằng số **đầu vào**. Khi đối soát I1/I2, phải dùng cùng đơn vị đo, hoặc lineage nối các bản ghi đầu vào với các đầu ra/tổng hợp có liên quan.
+In pipelines with `groupingBy`, one-to-many joins, or windowed aggregations, **output** record counts do not equal **input** counts. When verifying I1/I2, use uniform units or lineage connecting inputs to their derived outputs/aggregates.
 
-Không thể bảo đảm I3 chỉ bằng một `Set` các ID trong RAM nếu yêu cầu sống qua crash. Danh sách ID đã xử lý cần có vòng đời, phạm vi, retention và lưu trữ phù hợp; nếu trạng thái dedup bị mất hoặc hết hạn trước khi sự kiện có thể phát lại, kết quả vẫn có thể trùng.
+I3 cannot be guaranteed solely by an in-RAM `Set` of IDs if durability across crashes is required. Tracked processed IDs need proper lifecycle, scope, retention, and persistence; if dedup state is lost or expires while events can still replay, duplicates can occur.
 
-## 5. Checkpoint: ghi lại điểm khôi phục có ý nghĩa
+## 5. Checkpoints: Recording Meaningful Recovery Points
 
-Một checkpoint nên xác định **đơn vị tiến độ và trạng thái tương ứng**:
+A checkpoint should identify the **unit of progress and its matching state**:
 
-- `sourceId`, `partitionId` hoặc shard logic;
-- offset/cursor **đã hoàn tất bền vững**, không chỉ offset đã đọc;
-- phiên bản schema, ruleset và dữ liệu tham chiếu cần để tái tạo kết quả;
-- snapshot của trạng thái nhóm, window, dedup, timer và watermark khi có xử lý stateful;
-- `checkpointId` hoặc transaction ID, thời điểm hoàn tất và định danh lần chạy.
+- `sourceId`, `partitionId`, or logical shard;
+- offset/cursor **durably completed**, not merely read;
+- schema version, ruleset version, and reference data needed to reproduce outputs;
+- snapshot of group, window, dedup, timer, and watermark state when stateful;
+- `checkpointId` or transaction ID, completion timestamp, and run identifier.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -112,117 +112,117 @@ Ví dụ:
 }
 ```
 
-Đây là **schema minh họa**, không phải hợp đồng tự động của Kafka hoặc một engine cụ thể.
+This is an **illustrative schema**, not an automatic contract of Kafka or any specific engine.
 
-**Chú ý cách biểu diễn offset:** ví dụ trong bài dùng `lastCommittedOffset` là offset cuối cùng **đã xử lý thành công**, nên khi khôi phục sẽ thử offset kế tiếp. Với Kafka consumer API, giá trị offset được commit thông thường là **offset kế tiếp cần tiêu thụ**, tức `lastProcessedOffset + 1`. Trộn hai cách biểu diễn có thể gây lỗi lệch một bản ghi.
+**Watch offset representation:** this article uses `lastCommittedOffset` as the last **successfully processed** offset, so recovery tries the next offset. In the Kafka consumer API, committed offsets typically mean the **next offset to consume**, i.e., `lastProcessedOffset + 1`. Mixing the two conventions causes off-by-one bugs.
 
-### 5.1. Theo dõi tiến độ liên tục khi hoàn tất sai thứ tự
+### 5.1. Tracking Contiguous Progress Under Out-of-Order Completion
 
-Giả sử các task cho offset 11, 12, 13 chạy đồng thời. Task 13 có thể hoàn tất trước task 12. Không được commit mốc **13** nếu offset 12 chưa có trạng thái cuối, trừ khi hệ thống có hợp đồng ghi nhận khoảng trống riêng và khôi phục chúng chính xác.
+Suppose tasks for offsets 11, 12, and 13 run concurrently. Task 13 may finish before task 12. Do not commit milestone **13** while offset 12 lacks a terminal status, unless the system explicitly models and recovers out-of-order gaps.
 
-Một cách an toàn là chỉ đẩy mốc **liên tục** (*contiguous completed prefix*). Ví dụ đã hoàn tất 11 và 13 nhưng 12 còn chờ, mốc an toàn vẫn là 11. Sau khi 12 hoàn tất bền vững, mốc có thể tiến tới 13.
+A safe approach advances only the **contiguous completed prefix**. For example, if 11 and 13 finished while 12 is still running, the safe milestone stays 11. Once 12 finishes durably, the milestone advances to 13.
 
-Tác vụ song song theo offset trên cùng partition vì vậy cần bộ theo dõi hoàn tất theo thứ tự, hoặc thiết kế giữ thứ tự theo khóa/partition. Tăng concurrency không làm nghĩa vụ này biến mất.
+Concurrent offset processing within a partition thus requires an ordered completion tracker, or design preserving per-key/partition order. Adding concurrency never removes this obligation.
 
-### 5.2. State và checkpoint phải cùng thế hệ
+### 5.2. State and Checkpoints Must Share the Same Generation
 
-Với tổng theo customer/window, không đủ để lưu mỗi offset. Nếu lưu `checkpoint=100` nhưng snapshot của map tổng hợp chỉ chứa dữ liệu tới offset 97, các sự kiện 98–100 không còn được replay sau restart: tổng bị thiếu. Ngược lại, nếu snapshot đã chứa 100 nhưng checkpoint mới là 97, replay có thể **cộng lại** 98–100.
+For per-customer/window totals, storing only the offset is not enough. If `checkpoint=100` is saved while the aggregate map snapshot only contains data up to offset 97, events 98–100 will never replay after restart: totals are missing data. Conversely, if the snapshot already includes 100 while the checkpoint stays at 97, replay can **re-add** 98–100.
 
-Giải pháp tùy kiến trúc: snapshot state nhất quán với checkpoint; transactional state store; changelog có thể replay an toàn; hoặc cơ chế dedup/retraction được thiết kế rõ. Snapshot cần gắn ID, checksum và trạng thái hoàn tất; không đánh dấu checkpoint thành công khi một phần state tương ứng chưa được lưu đủ.
+Solutions depend on architecture: checkpoint-consistent state snapshots, transactional state stores, safely replayable changelogs, or explicit dedup/retraction logic. Snapshots need IDs, checksums, and completion markers; never mark a checkpoint successful while part of its matching state remains unsaved.
 
-## 6. Chuyển quyền sở hữu với lease, epoch và fencing
+## 6. Transferring Ownership with Leases, Epochs, and Fencing
 
-Một partition có thể được sở hữu bởi một worker trong một **thế hệ** (*generation/epoch*):
+A partition can be owned by one worker within a **generation/epoch**:
 
 ```text
 P2: (owner=W1, epoch=17)
          |
-         | rebalance hoặc scale-out
+         | rebalance or scale-out
          v
 P2: (owner=W2, epoch=18)
 ```
 
-Các lệnh ghi tới checkpoint hoặc sink cần mang fencing token tương ứng. Nếu W1 gửi lệnh commit với epoch 17 sau khi W2 nhận epoch 18, nơi lưu dữ liệu phải từ chối vì epoch cũ.
+Writes to checkpoints or sinks must carry the matching fencing token. If W1 sends a commit with epoch 17 after W2 receives epoch 18, the storage layer rejects it because the epoch is stale.
 
-Cần phân biệt:
+Distinguish:
 
-- **Lease/heartbeat:** giúp điều phối phát hiện worker có thể đã chết hoặc không còn quyền sở hữu.
-- **Epoch/fencing token:** giúp **nơi ghi dữ liệu** nhận ra lệnh muộn từ owner cũ, ngay cả khi worker chưa thực sự chết.
-- **Graceful drain:** cố gắng hoàn tất hoặc dừng nhận tác vụ trước khi chuyển quyền; giúp giảm replay nhưng không thể thay thế fencing khi có lỗi mạng.
+- **Lease/heartbeat:** helps the coordinator detect workers that may have died or lost ownership.
+- **Epoch/fencing token:** enables **the storage/write target** to reject late commands from an old owner, even if that worker never truly died.
+- **Graceful drain:** tries to finish or stop receiving tasks before handoff; reduces replays yet cannot replace fencing during network faults.
 
-Việc tăng một biến epoch trong ứng dụng **không tự bảo vệ sink ngoài**. Giao dịch hoặc API đích phải kiểm tra token/epoch, hoặc dùng một writer/proxy có trách nhiệm fencing đúng hợp đồng. Với hệ thống có nhiều tài nguyên đích, cần thiết kế phạm vi fencing cho từng tài nguyên và cơ chế đối soát riêng.
+Incrementing an in-app epoch variable **does not protect external sinks automatically**. Target transactions or APIs must enforce token/epoch checks, or route writes through a fencing-aware writer/proxy. Systems spanning multiple target resources need per-resource fencing scopes and reconciliation.
 
-## 7. Idempotency: trùng lần thử không đồng nghĩa trùng kết quả
+## 7. Idempotency: Duplicate Attempts Do Not Mean Duplicate Results
 
-Một thao tác `f` là idempotent khi áp dụng lại không làm đổi trạng thái cuối về mặt hợp đồng: `f(f(x)) = f(x)`. Cần áp dụng ý tưởng này vào **tác dụng phụ**.
+An operation `f` is idempotent when reapplying it leaves the contractual final state unchanged: `f(f(x)) = f(x)`. Apply this principle to **side effects**.
 
-| Tác vụ | Rủi ro khi replay | Thiết kế thường dùng |
+| Operation | Replay risk | Common design |
 | --- | --- | --- |
-| `INSERT` output có khóa nghiệp vụ ổn định | Tạo hai dòng | `UNIQUE` + upsert theo key và phiên bản |
-| Cộng vào số dư/tổng doanh thu | Cộng lặp | Sổ cái sự kiện đã áp dụng hoặc phép cập nhật có transaction/idempotency key |
-| Gửi sự kiện ra broker | Producer retry tạo hai message có thể quan sát | Khóa sự kiện ổn định, transaction/idempotent producer trong phạm vi hỗ trợ; consumer dedup |
-| Ghi file/batch | Sinh nhiều file kết quả cho một run | File tạm + publish manifest phiên bản/atomic rename nơi được hỗ trợ |
-| Gửi HTTP tới dịch vụ ngoài | Gọi hai lần | API nhận `Idempotency-Key` có hợp đồng retention/lookup kết quả |
-| Ghi tổng hợp theo window | Cộng nhiều lần cùng contribution | Contribution ID, version/window revision hoặc upsert giá trị tổng được xác định |
+| `INSERT` output with stable business key | Creates two rows | `UNIQUE` constraint + versioned upsert by key |
+| Add to balance/revenue total | Double counting | Ledger of applied events or updates with transaction/idempotency key |
+| Emit event to broker | Producer retry creates two observable messages | Stable event key, transactional/idempotent producer within scope; consumer dedup |
+| Write batch file | Produces multiple output files for one run | Temp files + versioned manifest publish / atomic rename where supported |
+| Call external HTTP service | Invoked twice | API accepting `Idempotency-Key` with retention/result lookup contract |
+| Write windowed aggregates | Double-adds same contribution | Contribution ID, window version/revision, or deterministic total upsert |
 
-**Khóa idempotency phải được định nghĩa theo tác dụng phụ**, không chỉ theo lần chạy. Nếu cùng `eventId` có thể phát sinh hai output hợp lệ ở hai loại báo cáo khác nhau, khóa có thể là `(eventId, outputType, ruleVersion)`. Nếu `tenantId` tham gia vào phạm vi duy nhất, phải đưa vào khóa từ nguồn đã xác thực. Không dùng `attemptId`, random UUID mới sinh khi retry hoặc timestamp hiện tại làm khóa duy nhất cho **cùng** tác dụng phụ cần chống trùng.
+**Idempotency keys must be defined per side effect**, not solely per run. If the same `eventId` validly produces two distinct outputs in two report types, the key can be `(eventId, outputType, ruleVersion)`. When `tenantId` scopes uniqueness, include it from an authenticated source. Never use `attemptId`, a fresh retry UUID, or current timestamp as the unique key for **the same** side effect being deduplicated.
 
-Với dữ liệu thay đổi và được xử lý lại có chủ đích, không dùng idempotency key khiến kết quả mới bị bỏ qua một cách âm thầm. Cần có phiên bản kết quả, revision, `supersedes` hoặc thao tác điều chỉnh minh bạch.
+When data changes and is intentionally reprocessed, avoid idempotency keys that silently ignore the new result. Use output versions, revisions, `supersedes` links, or explicit adjustment operations.
 
-### 7.1. At-least-once và exactly-once
+### 7.1. At-Least-Once and Exactly-Once
 
-Đối với nhiều nguồn dữ liệu, đảm bảo thực tế là **at-least-once**: nếu chưa chắc sự kiện đã hoàn tất, nguồn có thể giao lại. Idempotent sink giúp đạt hiệu ứng một lần về mặt nghiệp vụ đối với phạm vi được thiết kế.
+For many data sources, the real delivery guarantee is **at-least-once**: when completion is uncertain, the source redelivers. Idempotent sinks achieve effectively-once business semantics within their designed scope.
 
-Không nên tuyên bố “exactly-once cho mọi hệ thống” chỉ vì đang dùng Kafka transactions, Java `CompletableFuture` hoặc checkpoint của một streaming engine. Khả năng này phụ thuộc **biên giao dịch**: nguồn, state store, sink và các tác dụng phụ ngoài có tham gia cùng cơ chế hay không. Email, HTTP API hay DB ngoài phạm vi giao dịch vẫn có thể tạo side effect lặp khi replay.
+Never claim "exactly-once across the whole system" merely because you use Kafka transactions, Java `CompletableFuture`, or a streaming engine's checkpoints. End-to-end semantics depend on **transaction boundaries**: whether sources, state stores, sinks, and external side effects participate in the same mechanism. Emails, HTTP APIs, or external DBs outside the transaction boundary can still suffer duplicate side effects on replay.
 
-Một mô hình dễ hiểu nếu dùng một cơ sở dữ liệu có transaction:
+An understandable pattern when using one transactional database:
 
 ```text
 BEGIN TRANSACTION
-  IF event_id chưa có trong processed_events:
-      INSERT output với khóa xác định
+  IF event_id not yet in processed_events:
+      INSERT output with deterministic key
       INSERT processed_events(event_id)
-  UPDATE checkpoint cho partition (chỉ tiến qua mốc liên tục)
+  UPDATE partition checkpoint (advancing only contiguous prefix)
 COMMIT
 ```
 
-Đây là pseudocode, không phải SQL chạy được trên mọi hệ quản trị. Phải kết hợp kiểm tra owner/epoch, ràng buộc unique, xử lý xung đột transaction và thứ tự commit. Nếu checkpoint nguồn nằm ở hệ thống khác, không thể mặc định toàn bộ thao tác trên là atomic xuyên hệ thống; lúc đó dùng replay idempotent và reconciliation hoặc giao thức giao dịch thích hợp.
+This is pseudocode, not runnable SQL across every DBMS. Combine it with owner/epoch checks, unique constraints, transaction conflict handling, and proper commit ordering. When source checkpoints live in a separate system, do not assume cross-system atomicity; use idempotent replays plus reconciliation or appropriate distributed transaction protocols.
 
-## 8. Quy trình scale-out/scale-in an toàn
+## 8. Safe Scale-Out / Scale-In Procedures
 
-### 8.1. Tăng worker (scale-out)
+### 8.1. Adding Workers (Scale-Out)
 
-1. **Đo nút thắt:** throughput, backlog, consumer lag, CPU, connection và giới hạn sink. Tăng worker không giải quyết được mọi nghẽn.
-2. **Xác định đơn vị phân công:** partition, shard, key range hoặc tập task có trạng thái. Số partition hữu ích giới hạn mức song song theo partition trong nhiều hệ thống.
-3. **Chuẩn bị worker mới:** kiểm tra tương thích schema, ruleset, cấu hình, phân quyền và khả năng đọc snapshot/state.
-4. **Thỏa thuận chuyển giao:** worker cũ ngừng nhận thêm việc thuộc phạm vi chuyển đi, cố gắng drain hoặc hủy có kiểm soát, lưu tiến độ an toàn.
-5. **Tăng epoch / thu hồi quyền cũ:** bộ điều phối phát owner mới; sink/checkpoint chặn commit từ epoch cũ.
-6. **Khôi phục:** worker mới nạp state/checkpoint tương ứng và tiếp tục đọc từ mốc an toàn; chấp nhận replay hợp lệ.
-7. **Xác minh:** offset không lùi sai, không có mất/nhân đôi output; consumer lag rồi giảm ổn định, số lỗi và retry nằm trong giới hạn.
+1. **Measure the bottleneck:** throughput, backlog, consumer lag, CPU, connections, and sink limits. Adding workers does not solve every bottleneck.
+2. **Identify assignment units:** partitions, shards, key ranges, or stateful tasks. Partition count bounds useful partition-level parallelism in many systems.
+3. **Prepare new workers:** verify schema, ruleset, config, permissions, and state/snapshot readability.
+4. **Coordinate handoff:** old workers stop taking new work for transferred slices, drain or cancel cleanly, and persist safe progress.
+5. **Advance epoch / revoke old authority:** coordinator assigns new owner; sinks/checkpoints block commits from stale epochs.
+6. **Restore:** new worker loads matching state/checkpoints and resumes from the safe offset; accept valid replays.
+7. **Verify:** offsets never regress wrongly, zero lost/duplicated outputs; consumer lag drains steadily and errors/retries stay within bounds.
 
-Không được cho worker mới xử lý một partition stateful với state rỗng chỉ vì worker đó vừa khởi động thành công. Nếu state snapshot chưa khôi phục xong, partition vẫn ở trạng thái chưa sẵn sàng.
+Never let a new worker process a stateful partition with empty state merely because the worker booted cleanly. Until its state snapshot finishes restoring, that partition is not ready.
 
-### 8.2. Giảm worker (scale-in)
+### 8.2. Removing Workers (Scale-In)
 
-1. Đánh dấu worker dự kiến rời nhóm là **draining**; ngừng cấp công việc mới.
-2. Hoàn tất/ghi nhận các công việc đang chạy trong giới hạn thời gian shutdown; đối với tác vụ không kết thúc đúng hạn, bảo đảm chúng sẽ được replay hoặc có trạng thái bền vững.
-3. Lưu snapshot/checkpoint an toàn và commit tiến độ đúng giao thức.
-4. Thu hồi quyền bằng epoch/fencing, bàn giao partition cùng vị trí khôi phục, rồi mới giải phóng tài nguyên.
-5. Theo dõi worker còn lại: concurrency, queue, p95/p99, memory, lag và khả năng chịu tải sau khi giảm quy mô.
+1. Mark departing workers **draining**; stop assigning new work.
+2. Finish/persist running work within shutdown deadlines; for tasks unable to finish on time, ensure they remain replayable or durably tracked.
+3. Save snapshots/checkpoints cleanly and commit progress per protocol.
+4. Revoke authority via epoch/fencing, hand off partitions and recovery offsets, and only then release resources.
+5. Monitor remaining workers: concurrency, queues, p95/p99, memory, lag, and load tolerance after scaling down.
 
-Với `ExecutorService`, `shutdown()` ngừng nhận task mới nhưng không đợi tất cả task hoàn thành; `awaitTermination()` giúp đợi một thời hạn. `shutdownNow()` chỉ **cố gắng** ngắt các task. Nếu task đang thực hiện blocking I/O không hỗ trợ interrupt, hoặc đã gửi tác dụng phụ ngoài hệ thống, không thể suy ra dữ liệu đã được rollback. Graceful shutdown phải kết hợp cơ chế nguồn/sink và idempotency.
+With `ExecutorService`, `shutdown()` stops accepting new tasks without waiting for completion; `awaitTermination()` waits up to a timeout. `shutdownNow()` only **attempts** to interrupt tasks. If a task is in uninterruptible blocking I/O or already emitted external side effects, you cannot infer data rolled back. Graceful shutdown must pair with source/sink protocols and idempotency.
 
-## 9. Ví dụ Java 17: chuyển worker, replay và fencing
+## 9. Java 17 Example: Worker Handoff, Replay, and Fencing
 
-Ví dụ sau mô phỏng một nguồn có **hai partition**, offset liên tiếp bắt đầu từ 0. Các bản ghi hợp lệ được chuẩn hóa category và công bố thành `Output`. Hệ thống lần lượt:
+The example below models a source with **two partitions**, sequential offsets starting at 0. Valid records normalize `category` and publish as `Output`. The program sequentially:
 
-1. W1 sở hữu hai partition, xử lý offset đầu tiên của mỗi partition.
-2. Scale-out: chuyển partition 0 cho W2 và partition 1 cho W3 bằng cách tăng `epoch`.
-3. Cố ý cho W1 gửi lệnh muộn; nơi commit từ chối owner cũ.
-4. W2 ghi một bản ghi thành công nhưng mô phỏng việc **mất ACK**, nên thử lại chính bản ghi đó.
-5. Hai worker chạy đồng thời; cuối cùng kiểm tra offset, số output duy nhất và tổng theo danh mục.
+1. Gives W1 ownership of both partitions, committing offset 0 of each.
+2. Scales out: transfers partition 0 to W2 and partition 1 to W3 by advancing `epoch`.
+3. Intentionally has W1 submit a late commit; the store rejects the stale owner.
+4. Has W2 write a record successfully yet simulates a **lost ACK**, retrying that same record.
+5. Runs both workers concurrently; finally verifies offsets, unique output counts, and category totals.
 
-Chương trình **độc lập trên Java 17+**, dùng `synchronized` để mô phỏng một commit nguyên tử **trong một tiến trình JVM**. Đây **không phải ví dụ lưu bền sau crash**: mọi map nằm trong RAM. Trong production, thay `Store` bằng transaction/state store/sink có durability, kiểm tra fencing token tại nơi ghi và khôi phục checkpoint khi worker chết.
+The program is **standalone Java 17+**, using `synchronized` to simulate atomic commits **within one JVM**. It is **not durable across crashes**: all maps live in RAM. In production, replace `Store` with a durable transactional state store/sink verifying fencing tokens on write and restoring checkpoints on worker death.
 
 ```java
 import java.util.HashMap;
@@ -272,7 +272,7 @@ public class SafeRescaleDemo {
                 throw new IllegalArgumentException("Wrong partition");
             }
 
-            // Fencing phải diễn ra TRƯỚC cả kiểm tra replay.
+            // Fencing must happen BEFORE replay checks.
             if (!Objects.equals(owners.get(event.partition()), lease)) {
                 throw new StaleOwnerException(
                     "Old epoch cannot commit: " + lease);
@@ -299,15 +299,15 @@ public class SafeRescaleDemo {
             Output candidate = new Output(
                 event.eventId(), normalized, event.amountCents());
 
-            // Khóa sự kiện ổn định: retry không tạo output thứ hai.
+            // Stable event key: retries create no second output.
             Output existing = outputs.get(event.eventId());
             if (existing != null && !existing.equals(candidate)) {
                 throw new IllegalStateException(
                     "Conflicting eventId: " + event.eventId());
             }
 
-            // Trong ví dụ, cả output và offset nằm dưới cùng lock.
-            // Production cần transaction BỀN VỮNG phù hợp.
+            // In this example, output and offset share one lock.
+            // Production requires an appropriate DURABLE transaction.
             outputs.putIfAbsent(event.eventId(), candidate);
             lastCommitted.put(event.partition(), event.offset());
             return CommitResult.COMMITTED;
@@ -335,13 +335,13 @@ public class SafeRescaleDemo {
 
         Store store = new Store();
 
-        // Trước scale-out: W1 giữ cả hai partition.
+        // Before scale-out: W1 owns both partitions.
         Lease w1p0 = store.assign(0, "W1");
         Lease w1p1 = store.assign(1, "W1");
         store.commit(p0.get(0), w1p0);
         store.commit(p1.get(0), w1p1);
 
-        // Handoff: owner mới nhận epoch cao hơn.
+        // Handoff: new owners receive higher epochs.
         Lease w2p0 = store.assign(0, "W2");
         Lease w3p1 = store.assign(1, "W3");
 
@@ -356,9 +356,9 @@ public class SafeRescaleDemo {
         try {
             Future<?> worker2 = pool.submit(() -> {
                 Event e = p0.get(1);
-                store.commit(e, w2p0); // Đã ghi thành công.
+                store.commit(e, w2p0); // Write succeeded.
 
-                // Mô phỏng ACK thất lạc: caller phát lại E.
+                // Simulate lost ACK: caller replays E.
                 CommitResult replay = store.commit(e, w2p0);
                 if (replay != CommitResult.ALREADY_COMMITTED) {
                     throw new AssertionError("Replay duplicated output");
@@ -402,7 +402,7 @@ public class SafeRescaleDemo {
 }
 ```
 
-Kết quả kỳ vọng (hai worker có thể chạy xen kẽ; các dòng báo trạng thái vẫn xuất hiện trước bảng tổng):
+Expected output (workers may interleave, though status lines still appear before the summary totals):
 
 ```text
 stale owner rejected
@@ -413,19 +413,19 @@ outputs=5
 PASS: rescale, replay and dedup
 ```
 
-### 9.1. Vì sao mô hình này giữ được kết quả?
+### 9.1. Why Does This Model Preserve Results?
 
-- **Fencing:** `assign` tăng `epoch`; `commit` từ W1 bị từ chối sau handoff. Kiểm tra xảy ra trước cả nhánh “đã commit” để owner cũ không còn quyền tác động.
-- **Tiến độ liên tục:** mỗi partition chỉ chấp nhận offset kế tiếp so với `lastCommitted`; một khoảng trống bị phát hiện thay vì bỏ qua.
-- **Chống trùng:** `eventId` là khóa output ổn định. Sau khi `p0-1` đã commit, replay offset 1 được nhận diện là đã hoàn tất và không tạo output mới.
-- **Bảo toàn kết quả:** mỗi output duy nhất được chuẩn hóa, rồi dùng Java Stream API `groupingBy`/`summingLong` để tính `FOOD=80`, `BOOKS=70`; kết quả được so với oracle tính sẵn.
-- **Mức đồng thời:** hai partition được xử lý trên `ExecutorService` hai luồng. `Store` đồng bộ hóa thao tác commit, nhưng không dùng chung map để cập nhật từ ngoài lock.
+- **Fencing:** `assign` increments `epoch`; W1's `commit` is rejected after handoff. The check happens even before the "already committed" branch so old owners have zero effect.
+- **Contiguous progress:** each partition accepts only `lastCommitted + 1`; gaps are caught instead of skipped.
+- **Deduplication:** `eventId` is a stable output key. Once `p0-1` commits, replaying offset 1 is detected as already committed and emits no duplicate output.
+- **Result conservation:** each unique output is normalized, then aggregated via Java Stream API `groupingBy`/`summingLong` to yield `FOOD=80`, `BOOKS=70`, verified against a precomputed oracle.
+- **Concurrency:** two partitions run on a two-thread `ExecutorService`. `Store` synchronizes commits without exposing shared maps for unsynchronized mutation.
 
-**Giới hạn đặc biệt:** `synchronized` chỉ ngăn can thiệp đồng thời **trong cùng JVM**, không lưu dữ liệu sau sự cố mất điện và không phải fencing giữa nhiều process/máy. `Map.copyOf` và `List.copyOf` tạo snapshot bất biến trong bộ nhớ; chúng không phải checkpoint có durability. Ví dụ cũng giả định đầu vào có offset liên tiếp, event ID duy nhất và mỗi event tạo tối đa một output. Khi có bản ghi bị loại/cách ly, cần lưu trạng thái kết thúc tương ứng cùng tiến độ. Với pipeline có join và window, cần đồng bộ cả state và lineage.
+**Explicit limitations:** `synchronized` prevents concurrent interference only **within the same JVM**, does not survive power loss, and is not cross-process/cross-host fencing. `Map.copyOf` and `List.copyOf` create in-memory immutable snapshots; they are not durable checkpoints. The example also assumes contiguous offsets, unique event IDs, and at most one output per event. When records are rejected/quarantined, record their terminal disposition alongside progress. Pipelines with joins and windows must synchronize both state and lineage.
 
-### 9.2. Cách nâng cấp từ ví dụ sang dịch vụ thật
+### 9.2. Upgrading This Example to a Real Service
 
-Một phiên bản có cơ sở dữ liệu có thể duy trì bảng logic:
+A database-backed version can maintain logical tables:
 
 ```text
 partition_ownership(
@@ -445,129 +445,128 @@ published_output(
 )
 ```
 
-Trong một transaction, kiểm tra epoch hiện hành, điều kiện tăng offset và khóa unique trên `input_event_id`/`output_key`; ghi output, trạng thái xử lý và checkpoint. Cần xác định isolation/concurrency phù hợp để hai transaction từ hai worker không cùng qua kiểm tra rồi commit trái hợp đồng. Nếu dữ liệu được gửi sang một sink khác không thuộc transaction, dùng transactional outbox, dedup của consumer và đối soát trạng thái công bố.
+Inside one transaction, verify current epoch, offset progression, and unique constraints on `input_event_id`/`output_key`; write output, processing disposition, and checkpoint. Choose appropriate isolation/concurrency controls so two workers' transactions cannot both pass checks and commit invalidly. When publishing to a separate non-transactional sink, use transactional outboxes, consumer deduplication, and publication reconciliation.
 
-## 10. State khi scale: grouping, join, window và phân vùng theo khóa
+## 10. State During Scaling: Grouping, Joins, Windows, and Key Partitioning
 
-Trong module DATA_PROCESSING, thay đổi quy mô không chỉ chuyển việc đọc. Nó còn có thể chuyển **trạng thái** của pipeline.
+In DATA_PROCESSING, scaling moves not just reads—it can also move pipeline **state**.
 
-### 10.1. `groupingBy` và tổng hợp phân vùng
+### 10.1. `groupingBy` and Partitioned Aggregation
 
-Nếu một worker tính tổng cho một nhóm khách hàng, tách nhóm sang nhiều worker đòi hỏi trạng thái tổng hợp có phép merge hợp lệ. Với `sum` và `count`, có thể gộp các trạng thái cục bộ; với `average`, nên giữ `(sum,count)` rồi chia sau. Đếm distinct không được cộng các số distinct cục bộ khi khóa có thể xuất hiện ở nhiều shard.
+If one worker sums per customer, splitting customers across workers requires aggregators with valid merge operations. For `sum` and `count`, local states merge cleanly; for `average`, retain `(sum,count)` and divide later. Distinct counts cannot simply sum local distinct counts when keys can appear across multiple shards.
 
-Quy trình rebalance phải bảo đảm không có hai worker cùng áp dụng một contribution rồi hợp nhất đôi lần. Nếu tổng được cập nhật bởi message với cùng ID sau failover, hệ thống cần dedup contribution, checkpoint/transaction hoặc logic upsert giá trị tổng theo revision.
+Rebalances must ensure no two workers both apply and merge the same contribution twice. When totals update from messages with identical IDs after failover, enforce contribution dedup, checkpoints/transactions, or revision-based upserts.
 
-### 10.2. Join với dữ liệu tham chiếu
+### 10.2. Joins with Reference Data
 
-Khi repartition để join, hai phía phải dùng chiến lược khóa tương thích hoặc có cơ chế shuffle/broadcast. Ngoài offset, lời giải thích kết quả còn phụ thuộc snapshot tham chiếu đã đọc. Khi đổi worker, không được vô tình kết hợp phần đầu dùng snapshot C1 và phần sau dùng snapshot C2 mà không có quy tắc phiên bản.
+When repartitioning for joins, both sides must use compatible key strategies or shuffle/broadcast mechanisms. Beyond offsets, explaining outputs also depends on which reference snapshot was read. Across worker handoffs, never mix an early portion read under snapshot C1 with a later portion under snapshot C2 without versioning rules.
 
-Một phép join một–nhiều có thể tạo nhiều output. Khi replay, khóa idempotency phải phân biệt từng cặp output hợp lệ; chỉ dùng `inputEventId` cho mọi hàng kết quả sẽ làm mất bản ghi, còn dùng UUID mới cho mỗi attempt sẽ gây trùng.
+A one-to-many join can emit multiple outputs. On replay, idempotency keys must distinguish each valid output row; using only `inputEventId` drops rows, while issuing a new UUID per attempt causes duplicates.
 
-### 10.3. Streaming theo cửa sổ thời gian
+### 10.3. Time-Windowed Streaming
 
-Với window 5 phút, state cần mang `groupKey`, `windowId`, accumulator, watermark/timer và quy tắc xử lý late event. Khi scale, snapshot phải chứa đủ thông tin để worker mới biết cửa sổ nào còn mở, cửa sổ nào đã phát kết quả, và những update/retraction nào cần gửi.
+For 5-minute windows, state holds `groupKey`, `windowId`, accumulators, watermarks/timers, and late-event policies. When scaling, snapshots must give new workers enough information to know which windows remain open, which already emitted, and which updates/retractions to send.
 
-Không nên đợi window đóng rồi lưu một checkpoint offset xa hơn state. Nếu sau failover worker replay những sự kiện đã góp vào cửa sổ, phép cộng lần hai làm tổng sai trừ khi trạng thái/dedup được phục hồi nhất quán. Với event-time, cùng một sự kiện ở ranh giới cửa sổ phải thuộc cùng window sau đổi worker.
+Never checkpoint an offset ahead of window state just because a window hasn't closed yet. If failover replays events already added into an open window, re-adding skews totals unless state/dedup restores consistently. Under event time, an event near a window boundary must land in the exact same window after worker changes.
 
-### 10.4. Số partition, khóa nóng và backpressure
+### 10.4. Partition Counts, Hot Keys, and Backpressure
 
-Tăng worker vượt quá số partition độc lập có thể không tăng thông lượng. Một `hot key` cũng có thể khiến một partition chậm hơn phần còn lại. Không tùy tiện băm lại khóa stateful mà không có kế hoạch chuyển state và bảo toàn thứ tự. Nếu cần thay partition scheme, phải có thủ tục migration, mapping version và nghiệm thu dữ liệu.
+Adding workers beyond independent partition count may not raise throughput. A `hot key` can also overload one partition while others stay idle. Never rehash stateful keys casually without a state migration and ordering plan. Changing partitioning schemes requires migration procedures, mapping versions, and data acceptance checks.
 
-Backpressure và giới hạn `maxInFlight` giúp tránh đẩy vô hạn task vào queue khi worker mới chưa sẵn sàng hoặc sink chậm. Thời gian scale thường làm throughput giảm tạm thời; cần buffer hữu hạn, pause/resume nguồn, timeout và cơ chế không mất dữ liệu.
+Backpressure and `maxInFlight` bounds avoid stuffing unbounded tasks into queues while new workers warm up or sinks lag. Scaling transitions often dip throughput briefly; rely on bounded buffers, source pause/resume, timeouts, and lossless handoffs.
 
-## 11. Metric và tín hiệu vận hành để quan sát scale
+## 11. Metrics and Operational Signals for Observing Scaling
 
-Không chỉ dùng `worker_count` để kết luận scale thành công. Một bảng quan sát tối thiểu nên có:
+Do not rely solely on `worker_count` to declare scaling successful. A minimum dashboard should track:
 
-| Metric / sự kiện | Đơn vị | Ý nghĩa |
+| Metric / event | Unit | Meaning |
 | --- | --- | --- |
-| `input_received_total` | Lần nhận | Phát hiện replay; không dùng thay số bản ghi duy nhất |
-| `input_committed_total` | Đầu vào logic có trạng thái bền vững | Theo dõi tiến độ nghiệp vụ |
-| `output_published_total` | Output được đích xác nhận | Phân biệt với attempted sends |
-| `duplicate_attempt_total` | Số attempt bị nhận diện trùng | Tăng khi rebalance/retry, nhưng không được tạo output thứ hai |
-| `checkpoint_age_seconds` | Giây | Checkpoint đứng yên quá lâu có thể báo nghẽn |
-| `consumer_lag` / `backlog` | Message hoặc byte | Có theo kịp tốc độ nguồn không? |
-| `inflight_tasks`, `queue_depth` | Tác vụ | Điều tiết tải và phát hiện thiếu worker |
-| `rebalance_duration_seconds` | Giây | Thời gian ngừng nhận/khôi phục state |
-| `state_restore_duration_seconds` | Giây | Chi phí hồi phục state trước khi xử lý |
-| `stale_owner_rejected_total` | Lần bị từ chối | Fencing hoạt động, hoặc worker cũ chưa ngừng đúng hạn |
-| `sink_retry_total`, `sink_error_total` | Lần thử / lỗi | Nhận diện nút thắt phía đích |
-| `p95/p99_end_to_end_latency` | Thời gian mỗi đơn vị đầu vào | Tác động của pause, queue, batching và retry |
-| `worker_cpu`, `heap_used`, `connection_pool_wait` | Tài nguyên | Phân biệt CPU-bound, GC và I/O bottleneck |
+| `input_received_total` | Receipts | Detects replays; do not substitute for unique record count |
+| `input_committed_total` | Logical inputs with durable state | Tracks business progress |
+| `output_published_total` | Outputs confirmed by sink | Distinguishes from attempted sends |
+| `duplicate_attempt_total` | Attempts detected as duplicates | Rises during rebalance/retry, yet must produce zero second outputs |
+| `checkpoint_age_seconds` | Seconds | Stalled checkpoint indicates congestion |
+| `consumer_lag` / `backlog` | Messages or bytes | Keeping pace with source rate? |
+| `inflight_tasks`, `queue_depth` | Tasks | Throttles load and spots worker shortages |
+| `rebalance_duration_seconds` | Seconds | Time spent pausing intake/restoring state |
+| `state_restore_duration_seconds` | Seconds | Cost of recovering state before processing resumes |
+| `stale_owner_rejected_total` | Rejected commits | Proves fencing works, or warns old workers didn't stop promptly |
+| `sink_retry_total`, `sink_error_total` | Attempts / errors | Identifies downstream bottlenecks |
+| `p95/p99_end_to_end_latency` | Time per input unit | Impact of pauses, queues, batching, and retries |
+| `worker_cpu`, `heap_used`, `connection_pool_wait` | Resources | Distinguishes CPU-bound, GC, and I/O bottlenecks |
 
-Nên phân biệt **counter** (tăng theo sự kiện lịch sử) với **gauge** (trạng thái hiện thời). Một worker chết giữa lúc xử lý không nhất thiết làm counter tích lũy giảm; cần theo dõi metric offset/checkpoint và đối soát trên nguồn dữ liệu bền. Không gắn `eventId` hoặc `requestId` vào label metric có cardinality cao; dùng log/audit có tham chiếu và quyền truy cập phù hợp.
+Distinguish **counters** (monotonically growing historical events) from **gauges** (current snapshots). A worker dying mid-flight does not decrement cumulative counters; track offset/checkpoint metrics and reconcile against durable data stores. Avoid high-cardinality labels like `eventId` or `requestId`; keep details in access-controlled logs/audits.
 
-Để đánh giá kết quả sau scale, cần chốt phạm vi quan sát: khoảng offset đã xử lý, checkpoint cùng thế hệ, hoặc tập input theo một batch đóng. **Chỉ so hai số đếm tại hai thời điểm khác nhau** có thể tạo báo động sai do dữ liệu đang vào liên tục.
+To evaluate post-scale results, fix the comparison scope: processed offset ranges, same-generation checkpoints, or closed batch inputs. **Simply comparing two counter snapshots at arbitrary moments** triggers false alarms when live traffic continues flowing.
 
-Một vài cảnh báo nên dựa trên **xu hướng**, không chỉ một giá trị tức thời:
+Set **trend-based** alerts rather than instant thresholds alone:
 
-- Consumer lag tăng liên tục sau thời gian ổn định dự kiến.
-- Checkpoint age tăng trong khi nguồn vẫn có dữ liệu và worker báo “healthy”.
-- Tỷ lệ retry/duplicate attempt tăng mạnh sau rebalance.
-- `stale_owner_rejected_total` tăng kéo dài sau khi chuyển quyền.
-- Output thành công giảm, còn số lần nhận/attempt tăng.
-- Thời gian restore state kéo dài khiến worker mới chưa nhận việc đúng lịch.
+- Consumer lag rises continuously past expected stabilization windows.
+- Checkpoint age climbs while input exists and workers report "healthy."
+- Retry/duplicate attempt rates jump sharply after rebalance.
+- `stale_owner_rejected_total` keeps climbing long after handoff.
+- Succeeded outputs drop while attempts/receipts climb.
+- State restore drags out, delaying new workers from starting work on schedule.
 
-## 12. Runbook vận hành khi điều chỉnh quy mô
+## 12. Operational Runbook When Scaling
 
-### Trước khi thay đổi
+### Before Scaling
 
-1. Ghi nhận `runId`, tập partition, checkpoint và version cấu hình/snapshot hiện hành.
-2. Xác minh sink có cơ chế idempotency, checkpoint đủ bền, worker mới tương thích phiên bản.
-3. Đo baseline: throughput, lag, p95/p99, queue, retry, CPU, heap, trạng thái connection.
-4. Đặt mục tiêu và điều kiện rollback: ví dụ backlog không giảm, lỗi sink tăng, checkpoint không tiến hoặc invariant dữ liệu bị vi phạm.
-5. Chọn mức thay đổi từng bước, tránh đổi cùng lúc concurrency, partitioning, rule nghiệp vụ và schema.
+1. Record `runId`, partition sets, checkpoints, and active config/snapshot versions.
+2. Verify sink idempotency, durable checkpoints, and version compatibility of new workers.
+3. Capture baseline: throughput, lag, p95/p99, queues, retries, CPU, heap, connection status.
+4. Define goals and rollback triggers: e.g., backlog fails to shrink, sink errors rise, checkpoints stall, or data invariants break.
+5. Roll out changes incrementally—avoid changing concurrency, partitioning, business rules, and schemas simultaneously.
 
-### Trong lúc thay đổi
+### During Scaling
 
-1. Điều phối chuyển quyền theo partition; theo dõi `DRAINING -> REVOKED -> RESTORING -> ACTIVE`.
-2. Kiểm tra fencing token và việc từ chối epoch cũ ở nơi commit.
-3. Xác minh mỗi partition chỉ có một owner đang hoạt động theo hợp đồng.
-4. Theo dõi lag, queue depth, state restore và số attempt trùng.
-5. Nếu xảy ra lỗi, **ưu tiên bảo toàn trạng thái bền vững** hơn cố công bố tiến độ giả để dashboard đẹp.
+1. Coordinate per-partition handoff; track `DRAINING -> REVOKED -> RESTORING -> ACTIVE`.
+2. Verify fencing tokens and stale-epoch rejections at commit targets.
+3. Confirm each partition has at most one active owner per contract.
+4. Watch lag, queue depth, state restore, and duplicate attempts.
+5. On error, **prioritize durable state integrity** over faking progress to keep dashboards green.
 
-### Sau khi thay đổi
+### After Scaling
 
-1. Đối chiếu checkpoint nguồn, trạng thái đầu vào đã hoàn tất và output/quarantine thực tế.
-2. Chạy lại một tập input/offset cố định trong môi trường test, so kết quả logic với baseline trước scale.
-3. Kiểm tra duplicate output và tính ổn định theo idempotency key.
-4. So throughput, latency, lỗi và tài nguyên với baseline; chờ đủ thời gian để nhận biết tác động của rebalance.
-5. Ghi lại quyết định, thế hệ owner, mốc restore, bất thường và hành động khắc phục.
+1. Reconcile source checkpoints, completed input dispositions, and actual sink/quarantine outputs.
+2. Replay a fixed input/offset test set in staging and compare logical outputs against pre-scale baselines.
+3. Verify zero duplicate outputs and stable idempotency keys.
+4. Compare throughput, latency, errors, and resource usage against baseline, allowing enough time for rebalance effects to settle.
+5. Document decisions, owner epochs, restore points, anomalies, and remediations.
 
-**Rollback** không có nghĩa lùi offset tùy ý. Nếu version mới đã công bố output hợp lệ hoặc thay đổi state, việc quay lại code/worker cũ phải xem xét tương thích state, schema và trạng thái sink. Cần có cách replay được kiểm soát, migration ngược hoặc quy trình hiệu chỉnh, không đơn giản khởi động bản cũ từ checkpoint bất kỳ.
+**Rollback** never means arbitrarily rewinding offsets. If the new version already published valid outputs or altered state, reverting to old code/workers must respect state, schema, and sink compatibility. Use controlled replays, backward migrations, or compensating procedures rather than blindly restarting old binaries on arbitrary checkpoints.
 
-## 13. Kiểm thử tình huống lỗi trước khi tin vào cơ chế scale
+## 13. Fault-Injection Tests Before Trusting Scaling
 
-| Thử nghiệm | Đầu vào/tình huống | Kết quả mong đợi |
+| Test | Input / scenario | Expected outcome |
 | --- | --- | --- |
-| Handoff bình thường | W1 drain, W2 nhận partition | Không còn commit từ W1; W2 tiếp tục đúng checkpoint |
-| Crash trước khi ghi sink | Worker chết sau đọc nhưng chưa ghi | Input được replay, không mất kết quả |
-| Crash sau khi sink ghi nhưng trước ACK | Sink đã thành công, client không biết | Replay không tạo tác dụng phụ thứ hai |
-| Checkpoint đi trước state | Cố tình làm lệch snapshot và offset | Bị phát hiện hoặc ngăn không cho xác nhận |
-| Stale worker | W1 gửi commit sau epoch của W2 | Bị từ chối tại nơi ghi |
-| Xử lý sai thứ tự | Offset 13 xong trước 12 | Checkpoint không nhảy qua 12 |
-| Scale-in có lô đang chạy | Drain có timeout và lô chưa hoàn tất | Lô còn lại được replay/khôi phục an toàn |
-| Repartition có hot key | Chuyển owner và state của khóa nóng | Không mất state, không đảo thứ tự trái hợp đồng |
-| Window đóng và late event | Rebalance sát watermark | Output final/update đúng version, không cộng trùng |
-| Sink hoặc broker chậm | Queue đầy và retry tăng | Backpressure, không làm mất dữ liệu hoặc tăng RAM vô hạn |
-| Nhiều lần rebalance liên tục | Chuyển epoch nhiều lần | Chủ cũ không ghi được, trạng thái vẫn khôi phục |
-| Đổi số worker khi giữ cùng input | 1, 2, 4, 8 worker | Kết quả logic tương đương, số attempt có thể khác |
+| Normal handoff | W1 drains, W2 acquires partition | No more commits from W1; W2 resumes cleanly from checkpoint |
+| Crash before sink write | Worker dies after reading before writing | Input replays, zero lost output |
+| Crash after sink write before ACK | Sink succeeded, client unaware | Replay causes zero duplicate side effects |
+| Checkpoint ahead of state | Intentionally skew snapshot and offset | Detected or blocked from confirming |
+| Stale worker | W1 sends commit after W2's epoch | Rejected at write boundary |
+| Out-of-order completion | Offset 13 finishes before 12 | Checkpoint does not leap past 12 |
+| Scale-in with active batches | Drain times out with unfinished batch | Remaining work replays/recovers safely |
+| Repartition with hot key | Transfer owner and state of hot key | No lost state, no contract-violating reordering |
+| Window close & late events | Rebalance right around watermark | Final/update output keeps proper version, zero double-adding |
+| Slow sink or broker | Queues fill and retries climb | Backpressure engages without data loss or unbounded RAM |
+| Rapid repeated rebalances | Transfer epoch multiple times | Stale owners fenced, state still recovers |
+| Varying worker counts on same input | 1, 2, 4, 8 workers | Identical logical results; attempt counts may differ |
 
-Cần đo không chỉ `PASS/FAIL`, mà cả **mức lệch số lượng**, thời gian khôi phục, độ trễ tối đa, số lần replay, số commit bị từ chối và nguồn gây lỗi. Đối với bài test có stateful join/window, phải giữ nguyên tập input, event-time semantics, rule version và reference snapshot thì mới so sánh công bằng.
+Measure not just `PASS/FAIL`, but **count deltas**, recovery duration, max latency, replay counts, rejected commits, and error sources. For stateful joins/windows, keep input sets, event-time semantics, rule versions, and reference snapshots identical for fair comparison.
 
-Các bài kiểm thử fault injection có thể được thực hiện với dữ liệu giả và sink kiểm soát trong môi trường kiểm thử, không phải chủ động làm hỏng dữ liệu người dùng. Phân biệt lỗi được mô phỏng **sau commit** với lỗi **trước commit** để xác minh đúng hai phía của khoảng hở ACK.
+Run fault-injection tests against synthetic fixtures and controlled test sinks—never deliberately corrupt live user data. Separate faults injected **after commit** from faults **before commit** to validate both sides of the ACK gap.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-**Bài tập A — Thử mất ACK:** trong `SafeRescaleDemo`, phát lại cùng `Event` sau khi `Store.commit` trả về `COMMITTED`. Giải thích vì sao output không tăng và checkpoint không tiến thêm, nhưng một metric attempt vẫn có thể tăng.
+**Exercise A — Simulate lost ACK:** in `SafeRescaleDemo`, replay the same `Event` after `Store.commit` returns `COMMITTED`. Explain why outputs do not grow and checkpoints do not advance, yet an attempt metric may still increment.
 
-**Bài tập B — Phát hiện lỗi checkpoint:** sửa thứ tự mô phỏng thành tăng `lastCommitted` trước khi tạo output, rồi giả lập exception ở giữa. Trình bày cách một lần restart có thể bỏ mất đầu vào và vì sao cần transaction hoặc state bền tương đương.
+**Exercise B — Catch checkpoint bugs:** reorder the simulation so `lastCommitted` updates before creating output, then throw an exception in between. Show how restarting can lose input and why transactions or durable state are required.
 
-**Bài tập C — Chuyển partition có trạng thái:** bổ sung `Map<(customerId, windowId), (sum,count)>`. Thiết kế snapshot và checkpoint cùng version; sau rebalance, kiểm tra tổng theo cửa sổ không thay đổi khi replay.
+**Exercise C — Stateful partition handoff:** add `Map<(customerId, windowId), (sum,count)>`. Design versioned snapshots and checkpoints; after rebalance, verify windowed sums remain unchanged under replay.
 
-**Bài tập D — Join và dedup:** một sự kiện đơn hàng có thể join ra ba dòng. Thiết kế `outputKey=(orderId,lineId,reportVersion)` để cả ba dòng hợp lệ đều được công bố đúng một lần khi replay.
+**Exercise D — Joins and dedup:** one order event can join into three output rows. Design `outputKey=(orderId,lineId,reportVersion)` so all three valid rows publish once under replay.
 
-**Bài tập E — Quan sát scale:** lập runbook cho lần tăng worker từ 2 lên 4. Chọn các metric về lag, checkpoint age, rebalance duration, retry và duplicate output; xác định điều kiện dừng/rollback dựa trên độ đúng và tài nguyên.
+**Exercise E — Observe scaling:** draft a runbook for scaling workers from 2 to 4. Choose metrics for lag, checkpoint age, rebalance duration, retries, and duplicate outputs; define stop/rollback triggers based on correctness and resources.
 
-**Ghi nhớ:** điều chỉnh quy mô an toàn không phải chỉ tăng số luồng. Pipeline phải **giữ được mốc tiến độ có thể khôi phục, chuyển quyền sở hữu có fencing, chấp nhận replay nhưng ngăn side effect trùng, và đo để chứng minh kết quả vẫn đúng**. Khi kết hợp các bất biến đó với theo dõi backlog, trạng thái cửa sổ, backpressure, lỗi và latency, hệ thống DATA_PROCESSING có thể mở rộng hoặc thu hẹp tài nguyên mà không đánh đổi độ tin cậy của dữ liệu.
-
+**Takeaway:** safe scaling is not merely adding threads. Pipelines must **preserve recoverable progress checkpoints, transfer ownership with fencing, tolerate replays without duplicate side effects, and verify results remain accurate**. Pairing these invariants with backlog, window state, backpressure, error, and latency observability lets DATA_PROCESSING systems scale out or in without trading away data reliability.

@@ -1,26 +1,26 @@
-# Phân biệt tên mức cô lập và hành vi thực tế của hệ quản trị trong JDBC
+# Distinguishing Isolation Level Names from Actual DBMS Behavior in JDBC
 
-Khi lập trình **JDBC**, ta có thể gọi `Connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ)` và dễ nghĩ rằng mọi cơ sở dữ liệu sẽ bảo đảm chính xác cùng một kiểu đọc, cùng một loại khóa và cùng một kết quả khi hai giao dịch chạy đồng thời. Trên thực tế, **tên mức cô lập là một hợp đồng ở cấp khái niệm; cơ chế triển khai và hành vi quan sát được còn phụ thuộc hệ quản trị, phiên bản, cấu hình, kiểu câu SQL và JDBC driver**.
+When programming with **JDBC**, you can call `Connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ)` and easily assume that every database will guarantee the exact same read behavior, lock types, and outcomes when two transactions run concurrently. In reality, **an isolation level name is a conceptual contract; the implementation mechanism and observable behavior still depend on the DBMS, version, configuration, SQL statement type, and JDBC driver**.
 
-Bài học thuộc chương **Cô lập và khóa**, giúp đọc đúng ý nghĩa các mức cô lập JDBC, phân biệt ba hiện tượng đọc phổ biến với các bất thường ghi dữ liệu, tìm hiểu khác biệt giữa cơ chế khóa và *multiversion concurrency control* (MVCC), sau đó kiểm chứng bằng hai `Connection` độc lập. Các ví dụ dùng `DataSource`, `PreparedStatement`, `ResultSet` và các API chuẩn để hỗ trợ lựa chọn mức cô lập cho thao tác CRUD, transaction và xử lý lỗi.
+This lesson is part of the **Isolation and Locking** chapter and helps you interpret JDBC isolation levels accurately, distinguish the three common read phenomena from write anomalies, understand the differences between locking and *multiversion concurrency control* (MVCC), and verify behavior using two independent `Connection` instances. The examples use `DataSource`, `PreparedStatement`, `ResultSet`, and standard APIs to support choosing isolation levels for CRUD operations, transactions, and error handling.
 
-## 1. Mức cô lập là gì và vì sao tên gọi chưa đủ?
+## 1. What Is an Isolation Level and Why Is the Name Not Enough?
 
-Một transaction gồm một hay nhiều câu lệnh SQL cần được xử lý như một đơn vị công việc. **Isolation** trả lời câu hỏi: khi có những transaction khác cùng chạy, transaction hiện tại được phép nhìn thấy thay đổi nào và kết quả của các thao tác đồng thời có thể khác nhau đến đâu?
+A transaction consists of one or more SQL statements that must be processed as a single unit of work. **Isolation** answers the question: when other transactions run concurrently, which changes is the current transaction allowed to see, and how far can the results of concurrent operations diverge?
 
-Ba lớp cần phân biệt:
+Three layers must be distinguished:
 
-1. **Tên và mô hình chuẩn:** các mức `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ` và `SERIALIZABLE` gắn với những hiện tượng đọc được phép hoặc bị ngăn theo mô tả truyền thống của chuẩn SQL.
-2. **Hành vi triển khai của hệ quản trị:** PostgreSQL, MySQL/InnoDB, SQL Server, Oracle có thể dùng khóa, MVCC, snapshot, khóa khoảng hoặc phát hiện xung đột; một số mức được nâng lên mức mạnh hơn, không hỗ trợ hoặc có ngữ nghĩa riêng.
-3. **Môi trường và câu lệnh thực tế:** cấu hình phiên/cơ sở dữ liệu, `SELECT` thông thường hay `SELECT ... FOR UPDATE`, chỉ mục, thứ tự truy vấn, thao tác ghi và transaction khác đều ảnh hưởng điều người học quan sát.
+1. **Standard names and model:** the levels `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` are associated with read phenomena permitted or prevented under the traditional SQL standard description.
+2. **DBMS implementation behavior:** PostgreSQL, MySQL/InnoDB, SQL Server, and Oracle may use locks, MVCC, snapshots, range locks, or conflict detection; some levels are promoted to a stronger level, unsupported, or carry vendor-specific semantics.
+3. **Actual environment and statements:** session/database configuration, a plain `SELECT` versus `SELECT ... FOR UPDATE`, indexes, query ordering, write operations, and other transactions all affect what is observed.
 
-Ví dụ hai hệ quản trị cùng báo `REPEATABLE READ` có thể khác nhau: một hệ thống giữ khóa đọc cho đến hết transaction, một hệ thống cho đọc lại cùng snapshot. Cả hai đều có thể tránh đọc lại hai giá trị khác nhau của cùng bản ghi, nhưng khác biệt về **blocking**, lỗi xung đột và sự xuất hiện của hàng mới trong truy vấn theo điều kiện.
+For example, two DBMSs both reporting `REPEATABLE READ` may behave differently: one system holds read locks until the end of the transaction, while another reads from the same snapshot repeatedly. Both can avoid reading two different values for the same row, yet differ in **blocking**, conflict errors, and the appearance of new rows in conditional queries.
 
-> Đừng suy từ tên isolation rằng một `SELECT` cụ thể luôn khóa dòng, luôn không chặn writer, hay bảo đảm mọi quy tắc nghiệp vụ. Phải xác định hệ quản trị, phiên bản và kiểu truy vấn đang dùng.
+> Do not infer from an isolation level name that a specific `SELECT` always locks rows, never blocks writers, or guarantees every business rule. You must identify the DBMS, version, and query type in use.
 
-## 2. Năm hiện tượng cần phân biệt trước khi chọn isolation
+## 2. Five Phenomena to Distinguish Before Choosing Isolation
 
-Giả sử có bảng:
+Suppose there is a table:
 
 ```sql
 CREATE TABLE accounts (
@@ -31,25 +31,25 @@ CREATE TABLE accounts (
 INSERT INTO accounts (id, balance) VALUES (1, 100.00);
 ```
 
-Hai transaction `T1` và `T2` đang chạy trên **hai kết nối riêng**. Những kịch bản sau minh họa các bất thường có thể xảy ra tùy mức cô lập và cơ sở dữ liệu.
+Two transactions `T1` and `T2` are running on **two separate connections**. The following scenarios illustrate anomalies that may occur depending on the isolation level and database.
 
-### 2.1. Dirty read — đọc dữ liệu chưa commit
+### 2.1. Dirty Read — Reading Uncommitted Data
 
 ```text
 T2: BEGIN
 T2: UPDATE accounts SET balance = 40 WHERE id = 1
-    (chưa COMMIT)
+    (not yet COMMITted)
 
 T1: SELECT balance FROM accounts WHERE id = 1
-    → thấy 40 nếu dirty read được cho phép
+    → sees 40 if dirty read is allowed
 
 T2: ROLLBACK
-    → số dư đã commit vẫn là 100
+    → committed balance remains 100
 ```
 
-`T1` đã đọc giá trị của một thay đổi **chưa commit** và sau đó bị hủy. Mức `READ UNCOMMITTED` theo mô hình truyền thống có thể cho phép trường hợp này; một số hệ quản trị dùng cơ chế mạnh hơn ngay cả khi được yêu cầu `READ UNCOMMITTED`.
+`T1` read the value of an **uncommitted** change that was later aborted. Under the traditional model, `READ UNCOMMITTED` may permit this case; some DBMSs use a stronger mechanism even when `READ UNCOMMITTED` is requested.
 
-### 2.2. Non-repeatable read — đọc lại một hàng ra kết quả khác
+### 2.2. Non-Repeatable Read — Re-Reading a Row Produces a Different Result
 
 ```text
 T1: BEGIN
@@ -59,13 +59,13 @@ T2: BEGIN
 T2: UPDATE accounts SET balance = 80 WHERE id = 1
 T2: COMMIT
 
-T1: SELECT balance ... WHERE id = 1   → có thể là 80
+T1: SELECT balance ... WHERE id = 1   → may be 80
 T1: COMMIT
 ```
 
-Hai lần đọc của `T1` nhắm đến **cùng một bản ghi**, nhưng trả giá trị khác nhau. `READ COMMITTED` thường không ngăn hiện tượng này; `REPEATABLE READ` cần đáp ứng yêu cầu tránh non-repeatable read theo định nghĩa chuẩn, dù cách đạt được có thể khác nhau.
+`T1`'s two reads target the **same record**, yet return different values. `READ COMMITTED` generally does not prevent this phenomenon; `REPEATABLE READ` must satisfy the requirement to prevent non-repeatable reads under the standard definition, though how it achieves this can vary.
 
-### 2.3. Phantom read — tập hàng thỏa điều kiện thay đổi
+### 2.3. Phantom Read — The Set of Matching Rows Changes
 
 ```sql
 SELECT COUNT(*)
@@ -73,30 +73,30 @@ FROM orders
 WHERE status = 'PENDING';
 ```
 
-Nếu `T1` chạy câu trên được `5` hàng, còn `T2` chèn một đơn hàng `PENDING` rồi commit, lần đọc lại của `T1` có thể được `6`. Đây là **phantom**: sự thay đổi tập hàng đáp ứng **một điều kiện truy vấn**, không nhất thiết là sửa lại giá trị của một hàng vốn đã được đọc.
+If `T1` runs the query above and gets `5` rows, while `T2` inserts a `PENDING` order and commits, `T1`'s re-read may return `6`. This is a **phantom**: a change in the set of rows matching a **query condition**, not necessarily modifying the value of a row that was already read.
 
-Theo bảng hiện tượng SQL thường được dạy, `REPEATABLE READ` không bắt buộc ngăn phantom; `SERIALIZABLE` phải ngăn lịch thực thi không thể quy về một thứ tự transaction nối tiếp. Tuy nhiên, một triển khai `REPEATABLE READ` bằng snapshot có thể **không cho thấy phantom trong các lần đọc thông thường**.
+According to the commonly taught SQL phenomena table, `REPEATABLE READ` is not required to prevent phantoms; `SERIALIZABLE` must prevent execution schedules that cannot be reduced to a serial order of transactions. However, a snapshot-based `REPEATABLE READ` implementation may **not show phantoms in standard reads**.
 
-### 2.4. Lost update — một lần cập nhật ghi đè lần cập nhật khác
+### 2.4. Lost Update — One Update Overwrites Another
 
 ```text
-Số dư ban đầu: 100
+Initial balance: 100
 
 T1: SELECT balance → 100
 T2: SELECT balance → 100
-T1: tính 100 - 10 = 90
-T2: tính 100 + 20 = 120
+T1: computes 100 - 10 = 90
+T2: computes 100 + 20 = 120
 T1: UPDATE accounts SET balance = 90 WHERE id = 1
 T1: COMMIT
 T2: UPDATE accounts SET balance = 120 WHERE id = 1
-T2: COMMIT (nếu DB cho phép)
+T2: COMMIT (if DB allows)
 
-Kết quả cuối: 120; phép trừ 10 đã bị ghi đè.
+Final result: 120; the subtraction of 10 was overwritten.
 ```
 
-Đây là vấn đề **đọc–sửa–ghi**. Tùy cơ chế cập nhật và mức cô lập, hệ quản trị có thể chặn, phát hiện xung đột và hủy một transaction, hoặc cho phép ghi đè. Ba hiện tượng đọc kinh điển không mô tả đầy đủ vấn đề này.
+This is a **read–modify–write** problem. Depending on the update mechanism and isolation level, the DBMS may block, detect a conflict and abort one transaction, or allow the overwrite. The three classic read phenomena do not fully capture this issue.
 
-Với phép cộng/trừ trực tiếp lên một hàng, dùng phép cập nhật nguyên tử:
+For direct addition/subtraction on a single row, use an atomic update:
 
 ```sql
 UPDATE accounts
@@ -104,115 +104,115 @@ SET balance = balance - ?
 WHERE id = ? AND balance >= ?;
 ```
 
-Kết hợp `executeUpdate()` để xác nhận đúng số hàng cập nhật; nếu thao tác phụ thuộc vào nhiều hàng hoặc nhiều bảng, vẫn cần lựa chọn transaction, khóa, ràng buộc hoặc kiểm tra phiên bản thích hợp.
+Combine with `executeUpdate()` to confirm the exact number of updated rows; if the operation spans multiple rows or tables, appropriate transaction boundaries, locks, constraints, or version checks are still necessary.
 
-### 2.5. Write skew — hai transaction sửa hai hàng khác nhau
+### 2.5. Write Skew — Two Transactions Modify Different Rows
 
-Giả sử mỗi ca trực **phải có ít nhất một bác sĩ đang trực**. Hai bác sĩ An và Bình đều đang trực:
+Suppose each shift **must have at least one doctor on call**. Both doctors An and Binh are currently on call:
 
 ```text
-T1: đọc thấy An=true, Bình=true → quyết định cho An nghỉ
-T2: đọc thấy An=true, Bình=true → quyết định cho Bình nghỉ
+T1: reads An=true, Binh=true → decides to take An off call
+T2: reads An=true, Binh=true → decides to take Binh off call
 
 T1: UPDATE doctors SET on_call = false WHERE id = An
-T2: UPDATE doctors SET on_call = false WHERE id = Bình
+T2: UPDATE doctors SET on_call = false WHERE id = Binh
 
-Nếu cả hai COMMIT: không còn bác sĩ trực
+If both COMMIT: no doctor remains on call
 ```
 
-Hai transaction cập nhật **hai dòng khác nhau**, nên việc chỉ phát hiện xung đột ghi lên *cùng một dòng* chưa đủ. Một số triển khai snapshot isolation vẫn cho phép lịch chạy kiểu này. Đây là ví dụ quan trọng cho thấy **lặp lại cùng snapshot không đồng nghĩa với khả năng thực thi tuần tự đầy đủ**. Cần xác minh `SERIALIZABLE` của hệ quản trị, dùng khóa/phạm vi bảo vệ quy tắc nghiệp vụ phù hợp hoặc ràng buộc có thể thực thi tại cơ sở dữ liệu.
+The two transactions update **two different rows**, so merely detecting write conflicts on the *same row* is insufficient. Some snapshot isolation implementations still allow this execution schedule. This is an important example showing that **repeating the same snapshot is not equivalent to full serializability**. You must verify the DBMS's `SERIALIZABLE` level, use appropriate locks/scopes to protect the business rule, or enforce constraints in the database.
 
-## 3. Bảng mức cô lập JDBC và những điều bảng này không nói
+## 3. The JDBC Isolation Level Table and What It Leaves Out
 
-JDBC định nghĩa các hằng trong `java.sql.Connection`:
+JDBC defines constants in `java.sql.Connection`:
 
-| Hằng JDBC | Tên SQL | Dirty read | Non-repeatable read | Phantom read |
+| JDBC Constant | SQL Name | Dirty read | Non-repeatable read | Phantom read |
 | --- | --- | --- | --- | --- |
-| `TRANSACTION_READ_UNCOMMITTED` | `READ UNCOMMITTED` | Có thể | Có thể | Có thể |
-| `TRANSACTION_READ_COMMITTED` | `READ COMMITTED` | Ngăn | Có thể | Có thể |
-| `TRANSACTION_REPEATABLE_READ` | `REPEATABLE READ` | Ngăn | Ngăn | Có thể theo mô hình chuẩn truyền thống |
-| `TRANSACTION_SERIALIZABLE` | `SERIALIZABLE` | Ngăn | Ngăn | Ngăn |
+| `TRANSACTION_READ_UNCOMMITTED` | `READ UNCOMMITTED` | Possible | Possible | Possible |
+| `TRANSACTION_READ_COMMITTED` | `READ COMMITTED` | Prevented | Possible | Possible |
+| `TRANSACTION_REPEATABLE_READ` | `REPEATABLE READ` | Prevented | Prevented | Possible per traditional standard model |
+| `TRANSACTION_SERIALIZABLE` | `SERIALIZABLE` | Prevented | Prevented | Prevented |
 
-**“Có thể” là được phép xảy ra, không có nghĩa chắc chắn sẽ quan sát được**. Bảng mô tả các bảo đảm tối thiểu trên những hiện tượng đọc kinh điển, chứ không phải danh sách chính xác mọi bất thường, loại khóa hay lỗi mà mỗi sản phẩm cơ sở dữ liệu trả về. Đặc biệt:
+**"Possible" means permitted to happen, not guaranteed to be observed.** The table describes minimum guarantees for the classic read phenomena, not an exact list of every anomaly, lock type, or error each database product returns. Specifically:
 
-- `REPEATABLE READ` không có một cơ chế triển khai thống nhất trên mọi hệ quản trị. Phép đọc thông thường có thể dùng snapshot, còn phép đọc có khóa dùng quy tắc khác.
-- Bảng không đủ để suy ra việc **lost update** hoặc **write skew** có bị phát hiện hay không.
-- `SERIALIZABLE` theo nghĩa lý thuyết đòi hỏi kết quả tương đương một lịch chạy các transaction lần lượt; cách đạt được có thể là khóa, kiểm tra xung đột hoặc hủy và yêu cầu thử lại. Tên `SERIALIZABLE` được nhà cung cấp gắn cho một mức cần được đối chiếu với tài liệu và hành vi thực tế.
-- `Connection.TRANSACTION_NONE` biểu thị trường hợp không hỗ trợ transaction, **không phải một mức cô lập thứ năm** để chọn cho giao dịch.
+- `REPEATABLE READ` does not have a single uniform implementation across all DBMSs. Plain reads may use snapshots, whereas locking reads follow different rules.
+- The table is insufficient to deduce whether **lost updates** or **write skew** will be detected.
+- `SERIALIZABLE` in the theoretical sense requires results equivalent to a sequential schedule of transactions; it may be achieved via locking, conflict checking, or aborting and requiring retries. A vendor's `SERIALIZABLE` label must be checked against its documentation and actual behavior.
+- `Connection.TRANSACTION_NONE` indicates no transaction support, **not a fifth isolation level** to select for transactions.
 
-Ngay cả khi một mức bảo đảm “đọc lặp lại”, nó không bảo đảm transaction khác không phải chờ, không bị deadlock, hoặc mọi thao tác kinh doanh sẽ tự động đúng. **Isolation** chỉ là một phần của tính đúng đắn, cùng với tính nguyên tử, ràng buộc dữ liệu, thiết kế SQL và xử lý lỗi.
+Even if a level guarantees "repeatable reads", it does not guarantee that other transactions will not wait, that deadlocks cannot occur, or that all business operations are automatically correct. **Isolation** is only one part of correctness, alongside atomicity, data constraints, SQL design, and error handling.
 
-## 4. Khóa và MVCC có thể tạo hành vi khác nhau dưới cùng tên
+## 4. Locking and MVCC Can Produce Different Behavior Under the Same Name
 
-### 4.1. Cơ chế dựa trên khóa
+### 4.1. Lock-Based Mechanisms
 
-Hệ quản trị có thể dùng **shared/read lock** và **exclusive/write lock** để điều phối truy cập. Trong một cấu hình `REPEATABLE READ` theo kiểu khóa, các hàng đã đọc có thể giữ khóa đọc đến cuối transaction, làm writer muốn sửa chúng phải chờ. Nhưng nếu hệ thống không khóa **khoảng giá trị** của điều kiện truy vấn, một transaction khác vẫn có thể chèn hàng mới làm xuất hiện phantom.
+A DBMS may use **shared/read locks** and **exclusive/write locks** to coordinate access. In a lock-based `REPEATABLE READ` configuration, rows already read may hold read locks until the end of the transaction, forcing writers trying to modify them to wait. However, if the system does not lock the **value range** of the query predicate, another transaction can still insert new rows and introduce phantoms.
 
-Khóa khoảng (*range lock*, *gap lock*, *next-key lock*) hoặc những biện pháp đồng bộ tương đương có thể cần thiết để bảo vệ điều kiện như “không có booking nào trùng khoảng thời gian”. Các kỹ thuật khóa cụ thể phụ thuộc hệ quản trị, chỉ mục, câu SQL và chế độ transaction.
+Range locks (*range lock*, *gap lock*, *next-key lock*) or equivalent synchronization measures may be necessary to protect conditions such as "no overlapping bookings in this time range". Specific locking techniques depend on the DBMS, indexes, SQL statements, and transaction mode.
 
-### 4.2. MVCC và snapshot
+### 4.2. MVCC and Snapshots
 
-Với *multiversion concurrency control* (MVCC), cơ sở dữ liệu duy trì các phiên bản hàng để reader có thể đọc một **phiên bản nhất quán** thay vì luôn chờ writer. Tuy nhiên cần hỏi:
+With *multiversion concurrency control* (MVCC), the database maintains row versions so readers can read a **consistent version** without always waiting for writers. However, you must ask:
 
-- Snapshot được chốt ở **đầu câu lệnh** hay **trong phạm vi transaction**?
-- Các truy vấn `SELECT` có khóa, câu `UPDATE` và câu `DELETE` có dùng cùng góc nhìn với `SELECT` thông thường không?
-- Khi hai transaction ghi cạnh tranh, hệ thống bắt một bên chờ, cập nhật trên phiên bản mới, hay báo lỗi xung đột?
-- Với bất biến liên quan **nhiều hàng**, hệ thống có phát hiện các phụ thuộc đọc–ghi tạo write skew không?
+- Is the snapshot fixed at the **start of a statement** or **for the duration of the transaction**?
+- Do locking `SELECT` queries, `UPDATE` statements, and `DELETE` statements use the same view as plain `SELECT`s?
+- When two transactions write concurrently, does the system make one wait, update against the latest version, or raise a conflict error?
+- For invariants spanning **multiple rows**, does the system detect read–write dependencies that cause write skew?
 
-Hai hệ thống cùng dùng MVCC không nhất thiết trả lời các câu hỏi trên giống nhau.
+Two systems that both use MVCC do not necessarily answer these questions the same way.
 
-### 4.3. Snapshot isolation không tự động bằng serializability
+### 4.3. Snapshot Isolation Does Not Automatically Equal Serializability
 
-Ở snapshot isolation, các lần đọc của một transaction thường thấy một ảnh chụp nhất quán. Nếu hai transaction cùng thay đổi **cùng hàng**, có thể có quy tắc phát hiện xung đột ghi. Nhưng ví dụ hai bác sĩ trực ở phần 2.5 thay đổi **hai hàng khác nhau**: cả hai có thể quyết định dựa trên một snapshot hợp lệ riêng và cuối cùng vi phạm bất biến.
+Under snapshot isolation, a transaction's reads typically see a consistent snapshot. If two transactions modify the **same row**, there may be a write-conflict detection rule. However, in the two-on-call-doctors example in section 2.5, they modify **two different rows**: both can decide based on their own valid snapshot and ultimately violate the invariant.
 
-Một cơ chế `SERIALIZABLE` thực sự có thể phát hiện lịch này và buộc ít nhất một transaction bị hủy/thử lại. Vì vậy, kết quả “không thấy phantom trong một vài lần `SELECT`” là **bằng chứng quá yếu** để kết luận cơ sở dữ liệu đang bảo đảm serializability.
+A true `SERIALIZABLE` mechanism can detect this schedule and force at least one transaction to abort/retry. Therefore, observing "no phantoms in a few `SELECT`s" is **far too weak evidence** to conclude that the database guarantees serializability.
 
-## 5. Một số khác biệt tiêu biểu giữa các hệ quản trị
+## 5. Typical Differences Among DBMSs
 
-Đây là **ví dụ định hướng** về các triển khai thông dụng, không phải cam kết bất biến cho mọi phiên bản, chế độ và driver. Khi triển khai, phải xác minh tài liệu của **phiên bản thực tế**.
+These are **illustrative guidelines** for common implementations, not invariant commitments for every version, mode, and driver. When deploying, always verify the documentation for your **actual version**.
 
-| Hệ quản trị / cơ chế | Hành vi đáng chú ý khi so với tên mức cô lập |
+| DBMS / Mechanism | Notable behavior compared to isolation level name |
 | --- | --- |
-| **PostgreSQL** | `READ UNCOMMITTED` được xử lý như `READ COMMITTED`. `READ COMMITTED` có snapshot theo câu lệnh; `REPEATABLE READ` dùng snapshot transaction, tránh phantom trong đọc thông thường nhưng vẫn có thể gặp những bất thường không tuần tự hóa như write skew. `SERIALIZABLE` dùng kiểm tra phụ thuộc (SSI), có thể hủy transaction bằng lỗi serialization. |
-| **MySQL (InnoDB)** | Thường mặc định `REPEATABLE READ`. Các `SELECT` nhất quán thông thường có thể đọc snapshot được thiết lập trong transaction; `SELECT ... FOR UPDATE`, các thao tác ghi và các trường hợp locking read xử lý theo quy tắc khóa/phiên bản hiện hành. Gap/next-key locking và chỉ mục có thể làm thay đổi cách ngăn phantom hoặc mức độ chờ. |
-| **SQL Server** | `READ COMMITTED` có thể dùng shared locks hoặc row versioning theo cấu hình `READ_COMMITTED_SNAPSHOT` của cơ sở dữ liệu. `REPEATABLE READ` kiểu khóa bảo vệ các hàng đã đọc nhưng không nhất thiết ngăn hàng mới đáp ứng điều kiện; `SERIALIZABLE` có thể dùng khóa khoảng. `SNAPSHOT` là mức/cơ chế riêng của SQL Server, không phải hằng `TRANSACTION_REPEATABLE_READ` trong JDBC. |
-| **Oracle Database** | `READ COMMITTED` cung cấp nhất quán đọc ở mức câu lệnh; Oracle thường chỉ hỗ trợ những mức transaction được công bố như `READ COMMITTED` và `SERIALIZABLE`, không triển khai riêng `READ UNCOMMITTED` hay `REPEATABLE READ` như các mức JDBC độc lập. `SERIALIZABLE` dựa trên snapshot transaction và có thể báo `ORA-08177` khi xung đột; cần đánh giá bất biến liên hàng thay vì suy từ tên mức cô lập. |
+| **PostgreSQL** | `READ UNCOMMITTED` behaves like `READ COMMITTED`. `READ COMMITTED` uses per-statement snapshots; `REPEATABLE READ` uses transaction snapshots, avoiding phantoms in plain reads yet still allowing non-serializable anomalies like write skew. `SERIALIZABLE` uses dependency tracking (SSI) and may abort a transaction with a serialization error. |
+| **MySQL (InnoDB)** | Typically defaults to `REPEATABLE READ`. Plain consistent `SELECT`s generally read a snapshot established in the transaction; `SELECT ... FOR UPDATE`, writes, and locking reads follow current locking/versioning rules. Gap/next-key locking and indexes can alter phantom prevention and waiting behavior. |
+| **SQL Server** | `READ COMMITTED` may use shared locks or row versioning depending on the database's `READ_COMMITTED_SNAPSHOT` setting. Lock-based `REPEATABLE READ` protects rows read but does not necessarily prevent new rows matching a condition; `SERIALIZABLE` may use range locks. `SNAPSHOT` is a SQL Server-specific level/mechanism, not JDBC's `TRANSACTION_REPEATABLE_READ` constant. |
+| **Oracle Database** | `READ COMMITTED` provides statement-level read consistency; Oracle generally supports only advertised transaction levels such as `READ COMMITTED` and `SERIALIZABLE`, without implementing separate `READ UNCOMMITTED` or `REPEATABLE READ` as independent JDBC levels. `SERIALIZABLE` is based on transaction snapshots and may raise `ORA-08177` on conflict; multi-row invariants must be evaluated rather than inferred from the level name. |
 
-### PostgreSQL: cùng tên nhưng mạnh hơn bảng hiện tượng
+### PostgreSQL: Same Name, Stronger Than the Phenomena Table
 
-Ở PostgreSQL, yêu cầu `READ UNCOMMITTED` không khiến `SELECT` nhìn thấy thay đổi chưa commit như mô hình dirty read. Mức `REPEATABLE READ` trong PostgreSQL cũng không cho phantom xuất hiện ở các `SELECT` thông thường trong cùng snapshot. Tuy vậy, transaction vẫn có thể mắc write skew khi chỉ dựa vào snapshot và cập nhật những hàng khác nhau.
+In PostgreSQL, requesting `READ UNCOMMITTED` does not cause `SELECT` to see uncommitted changes as in the dirty read model. PostgreSQL's `REPEATABLE READ` also prevents phantoms in plain `SELECT`s within the same snapshot. Nevertheless, transactions can still suffer write skew when relying solely on snapshots and updating different rows.
 
-Để bảo đảm ngữ nghĩa tuần tự hóa mà PostgreSQL cung cấp ở mức `SERIALIZABLE`, ứng dụng cần **bắt lỗi serialization và chạy lại toàn bộ transaction từ đầu**; chỉ chạy lại câu SQL cuối cùng có thể lặp lại quyết định từ dữ liệu đọc cũ.
+To obtain the serializable semantics PostgreSQL offers at `SERIALIZABLE`, the application must **catch serialization errors and retry the entire transaction from the start**; retrying only the final SQL statement may repeat a decision made from stale reads.
 
-### InnoDB: phân biệt consistent read và locking read
+### InnoDB: Distinguishing Consistent Reads from Locking Reads
 
-Một `SELECT` bình thường dưới `REPEATABLE READ` của InnoDB thường đọc theo snapshot. Tuy nhiên, `SELECT ... FOR UPDATE` (nếu dùng và được hỗ trợ trong hệ quản trị) là một **locking read**: nó phục vụ nhu cầu khóa các hàng phù hợp và có quy tắc quan sát dữ liệu khác với lần đọc snapshot.
+A plain `SELECT` under InnoDB's `REPEATABLE READ` normally reads from a snapshot. However, `SELECT ... FOR UPDATE` (when used and supported in the DBMS) is a **locking read**: it locks matching rows and follows different visibility rules than a snapshot read.
 
-Không nên kiểm thử duy nhất bằng hai `SELECT COUNT(*)` rồi kết luận tất cả câu SQL trong cùng transaction sẽ thấy đúng tập hàng đó. Ví dụ, `UPDATE` có thể hành xử theo trạng thái mới của các hàng đang bị cạnh tranh. Gap/next-key locking có thể giúp tránh một số phantom ở locking read, nhưng phụ thuộc chỉ mục và điều kiện truy vấn.
+Do not test solely with two `SELECT COUNT(*)` queries and conclude that every SQL statement in the same transaction sees that exact set of rows. For example, an `UPDATE` may act on the latest state of contended rows. Gap/next-key locking can help avoid some phantoms in locking reads, but depends on indexes and query predicates.
 
-### SQL Server: một mức `READ COMMITTED`, nhiều chính sách đọc
+### SQL Server: One `READ COMMITTED` Level, Multiple Read Policies
 
-Nếu `READ_COMMITTED_SNAPSHOT` được bật, đọc `READ COMMITTED` có thể dùng phiên bản hàng theo **câu lệnh**. Nếu không, cơ chế đọc dùng khóa là một lựa chọn khác. Hai cấu hình có thể cùng được JDBC báo là `TRANSACTION_READ_COMMITTED`, nhưng khác nhau về chờ khóa và xung đột reader–writer.
+If `READ_COMMITTED_SNAPSHOT` is enabled, `READ COMMITTED` reads can use **statement-level** row versioning. Otherwise, lock-based reading is the alternative. Both configurations may be reported by JDBC as `TRANSACTION_READ_COMMITTED`, yet differ in lock waits and reader–writer contention.
 
-`SNAPSHOT` của SQL Server là một thiết lập riêng; không thể giả định gọi `setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ)` là đã bật `SNAPSHOT`. Khi cần thao tác đặc thù SQL Server, hãy đọc cấu hình cơ sở dữ liệu và cú pháp driver/hệ quản trị.
+SQL Server's `SNAPSHOT` is a separate setting; you cannot assume calling `setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ)` enables `SNAPSHOT`. When SQL Server-specific behavior is needed, consult the database configuration and driver/DBMS syntax.
 
-### Oracle: đọc nhất quán không có nghĩa không thể có xung đột
+### Oracle: Consistent Reads Do Not Mean No Conflicts
 
-Oracle `READ COMMITTED` có thể trả snapshot khác nhau giữa các câu lệnh, trong khi `SERIALIZABLE` có góc nhìn nhất quán hơn trong transaction. Tuy nhiên, người lập trình vẫn phải xử lý trường hợp transaction bị từ chối, chẳng hạn `ORA-08177`, và thiết kế đúng bất biến liên quan nhiều hàng. Không nên dùng nhãn `SERIALIZABLE` của một sản phẩm làm bằng chứng duy nhất rằng mọi loại xung đột nghiệp vụ sẽ được giải quyết tự động giống sản phẩm khác.
+Oracle `READ COMMITTED` may return different snapshots across statements, whereas `SERIALIZABLE` provides a transaction-wide consistent view. However, developers must still handle rejected transactions, such as `ORA-08177`, and properly design multi-row invariants. Do not treat one product's `SERIALIZABLE` label as proof that every kind of business conflict is resolved automatically in the same way as another product.
 
-## 6. JDBC cho biết được những gì về isolation?
+## 6. What Can JDBC Tell You About Isolation?
 
-JDBC cung cấp các phương thức để **yêu cầu**, **đọc** và **thăm dò khả năng hỗ trợ** mức cô lập:
+JDBC provides methods to **request**, **read**, and **probe support for** isolation levels:
 
-| API | Ý nghĩa | Giới hạn |
+| API | Meaning | Limitations |
 | --- | --- | --- |
-| `connection.getTransactionIsolation()` | Trả hằng isolation do kết nối/driver báo cáo. | Không cho biết cơ chế MVCC, khóa, các tùy chọn snapshot của server hoặc mọi bất thường có thể xảy ra. |
-| `connection.setTransactionIsolation(level)` | Yêu cầu mức cô lập phù hợp với JDBC driver. | Có thể ném `SQLException` nếu không hỗ trợ; kết quả khi thay đổi giữa transaction phụ thuộc triển khai. |
-| `metaData.supportsTransactionIsolationLevel(level)` | Cho biết driver/database có công bố hỗ trợ mức cụ thể. | Không thay thế thử nghiệm transaction đồng thời hay đối chiếu tài liệu sản phẩm. |
-| `metaData.getDefaultTransactionIsolation()` | Trả mức cô lập mặc định do driver/database báo cáo. | Kết nối hiện tại có thể đã bị pool hoặc bên gọi thay đổi so với mặc định. |
-| `metaData.supportsTransactions()` | Thăm dò hỗ trợ transaction. | Không bảo đảm mọi bảng/engine hoặc câu SQL đều có cùng hành vi transaction. |
+| `connection.getTransactionIsolation()` | Returns the isolation constant reported by the connection/driver. | Does not reveal MVCC, locks, server snapshot options, or all possible anomalies. |
+| `connection.setTransactionIsolation(level)` | Requests an isolation level supported by the JDBC driver. | May throw `SQLException` if unsupported; outcome when changed mid-transaction is implementation-defined. |
+| `metaData.supportsTransactionIsolationLevel(level)` | Indicates whether the driver/database advertises support for a given level. | Does not replace concurrent transaction testing or checking product documentation. |
+| `metaData.getDefaultTransactionIsolation()` | Returns the default isolation level reported by the driver/database. | The current connection may have been altered from the default by a pool or caller. |
+| `metaData.supportsTransactions()` | Probes transaction support. | Does not guarantee every table/engine or SQL statement has identical transaction behavior. |
 
-Ví dụ tự chứa để khảo sát qua `DataSource`:
+Self-contained example for inspecting via `DataSource`:
 
 ```java
 import javax.sql.DataSource;
@@ -269,21 +269,21 @@ public final class IsolationInspector {
 }
 ```
 
-Giá trị boolean từ `supportsTransactionIsolationLevel()` chỉ là **đầu mối điều tra**. Đặc biệt, `true` không có nghĩa mọi sản phẩm hỗ trợ hiện tượng, khóa và chiến lược xung đột giống nhau. Một số driver ánh xạ yêu cầu sang mức mạnh hơn, hoặc tên báo về không mô tả hết chế độ phiên thực tế.
+A boolean from `supportsTransactionIsolationLevel()` is only an **investigative lead**. Specifically, `true` does not mean every product shares the same phenomena, locking, and conflict strategy. Some drivers map requests to a stronger level, or the reported name does not fully describe the actual session mode.
 
-### Đặt isolation vào đúng thời điểm
+### Setting Isolation at the Right Time
 
-Khi tự quản lý transaction, thông thường cần:
+When managing transactions manually, you typically need to:
 
-1. Mượn `Connection` từ `DataSource` và biết **ai đang sở hữu transaction**.
-2. Ghi lại trạng thái gốc cần phục hồi, đặc biệt `getTransactionIsolation()` và `getAutoCommit()`.
-3. Yêu cầu isolation **trước khi transaction bắt đầu và trước các câu lệnh đọc/ghi**; không thay giữa chừng. Theo JDBC, kết quả gọi `setTransactionIsolation(...)` trong một transaction đang hoạt động là phụ thuộc triển khai.
-4. Chạy toàn bộ các câu lệnh cần được bảo vệ bằng **cùng `Connection`** với `autoCommit=false`, kết thúc bằng `commit()` hoặc `rollback()`.
-5. Chỉ sau khi transaction kết thúc mới phục hồi những thuộc tính đã thay đổi và `close()` để trả kết nối về pool. Nếu rollback hoặc phục hồi trạng thái thất bại, kết nối cần được coi là không an toàn để tái sử dụng theo chính sách của pool.
+1. Borrow a `Connection` from `DataSource` and know **who owns the transaction**.
+2. Record original state to restore, especially `getTransactionIsolation()` and `getAutoCommit()`.
+3. Request isolation **before the transaction begins and before read/write statements**; do not change it mid-way. According to JDBC, calling `setTransactionIsolation(...)` inside an active transaction has implementation-defined results.
+4. Run all statements needing protection on the **same `Connection`** with `autoCommit=false`, ending with `commit()` or `rollback()`.
+5. Only after the transaction finishes, restore modified attributes and call `close()` to return the connection to the pool. If rollback or state restoration fails, the connection should be treated as unsafe for reuse per pool policy.
 
-Không tự `commit()` hoặc đổi isolation trên kết nối đang thuộc transaction manager của framework: lúc đó ranh giới transaction phải được điều khiển bởi bên sở hữu.
+Do not call `commit()` or change isolation yourself on a connection owned by a framework's transaction manager: transaction boundaries there must be controlled by the owner.
 
-Đây là một ví dụ **sử dụng** các phương thức JDBC trong phạm vi kết nối và transaction mà tầng gọi đã thiết lập đúng:
+Here is an example **using** JDBC methods within a connection and transaction properly configured by the caller:
 
 ```java
 import java.sql.Connection;
@@ -291,7 +291,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
-// Hàm này chỉ thực thi SELECT; bên gọi sở hữu Connection và transaction.
+// This method only executes SELECT; the caller owns the Connection and transaction.
 public static long countPendingOrders(Connection connection)
         throws SQLException {
     String sql = "SELECT COUNT(*) FROM orders WHERE status = ?";
@@ -308,15 +308,15 @@ public static long countPendingOrders(Connection connection)
 }
 ```
 
-Tầng gọi có thể chạy `countPendingOrders(connection)` hai lần trong cùng transaction, xen vào giữa bằng việc transaction khác chèn đơn hàng `PENDING` rồi commit. Nếu hai lần đếm khác nhau, đã quan sát được một phantom. Nếu hai lần đếm bằng nhau, **chưa đủ kết luận** rằng isolation ngăn mọi phantom: cần biết transaction kia có thực sự chèn và commit đúng thời điểm không, hoặc liệu câu lệnh của nó bị chặn.
+The caller can run `countPendingOrders(connection)` twice within the same transaction, interleaved with another transaction inserting a `PENDING` order and committing. If the two counts differ, a phantom has been observed. If the two counts match, that is **not yet enough to conclude** that isolation prevents all phantoms: you need to verify whether the other transaction actually inserted and committed at the right moment, or whether its statement was blocked.
 
-## 7. Thiết kế thử nghiệm bằng hai kết nối độc lập
+## 7. Designing Experiments with Two Independent Connections
 
-Để kiểm chứng, dùng cơ sở dữ liệu thử nghiệm, hai kết nối `A` và `B` lấy độc lập từ `DataSource` (hoặc hai SQL client), và đảm bảo cả hai đều đã đặt `autoCommit=false`. Không chạy hai transaction trên cùng một `Connection`: khi đó không thể kiểm tra hành vi giữa các transaction độc lập.
+To verify behavior, use a test database, two independent connections `A` and `B` obtained from `DataSource` (or two SQL clients), and ensure both have `autoCommit=false`. Do not run two transactions on the same `Connection`: you cannot test behavior between independent transactions that way.
 
-### Thử nghiệm A: thay đổi giá trị trong lúc transaction đang đọc
+### Experiment A: Modifying a Value While a Transaction Is Reading
 
-Chuẩn bị:
+Setup:
 
 ```sql
 CREATE TABLE isolation_demo (
@@ -327,20 +327,20 @@ CREATE TABLE isolation_demo (
 INSERT INTO isolation_demo (id, amount) VALUES (1, 100);
 ```
 
-Lịch chạy mẫu:
+Sample execution schedule:
 
-| Bước | Kết nối A | Kết nối B |
+| Step | Connection A | Connection B |
 | ---: | --- | --- |
-| 1 | Đặt isolation cần thử **trước** transaction, rồi bắt đầu transaction | Chưa làm gì |
+| 1 | Set the isolation level to test **before** the transaction, then start the transaction | Idle |
 | 2 | `SELECT amount FROM isolation_demo WHERE id = 1` → 100 | |
-| 3 | | Bắt đầu transaction; `UPDATE isolation_demo SET amount = 200 WHERE id = 1` |
+| 3 | | Start transaction; `UPDATE isolation_demo SET amount = 200 WHERE id = 1` |
 | 4 | | `COMMIT` |
-| 5 | Chạy lại đúng `SELECT` ở bước 2, ghi giá trị hoặc ghi nhận việc bị chờ/lỗi | |
-| 6 | `COMMIT` hoặc `ROLLBACK`, đóng tài nguyên | |
+| 5 | Re-run the exact `SELECT` from step 2, record value or record wait/error | |
+| 6 | `COMMIT` or `ROLLBACK`, close resources | |
 
-Chạy lại với `READ COMMITTED`, `REPEATABLE READ` và `SERIALIZABLE`. Ghi nhận **giá trị quan sát được, việc B có phải chờ hay không, lỗi serialization/deadlock** và cách server cấu hình. Nếu `B` bị chặn, không ép bước 4 hoàn thành mà bỏ qua thứ tự sự kiện đã định; hãy ghi rõ tình huống blocking, rồi thay đổi phương án điều phối thử nghiệm.
+Re-run under `READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE`. Record **observed values, whether B had to wait, serialization/deadlock errors**, and server configuration. If `B` is blocked, do not force step 4 to complete while ignoring the planned event order; explicitly record the blocking situation and adjust the test coordination plan.
 
-### Thử nghiệm B: thêm một hàng thỏa điều kiện
+### Experiment B: Inserting a Row Matching a Condition
 
 ```sql
 CREATE TABLE isolation_orders (
@@ -351,47 +351,47 @@ CREATE TABLE isolation_orders (
 INSERT INTO isolation_orders (id, status) VALUES (1, 'PENDING');
 ```
 
-Trên kết nối A, đếm `WHERE status = 'PENDING'` trong transaction. Trên B, thử `INSERT INTO isolation_orders (id, status) VALUES (2, 'PENDING')` rồi commit. A đếm lần nữa trong **cùng transaction**. Với mức cách ly có cơ chế khóa phạm vi, B có thể phải chờ hoặc xảy ra deadlock; với một số MVCC, A tiếp tục thấy snapshot cũ.
+On connection A, count `WHERE status = 'PENDING'` inside a transaction. On B, try `INSERT INTO isolation_orders (id, status) VALUES (2, 'PENDING')` and commit. A counts again in the **same transaction**. With an isolation level using range locking, B may wait or deadlock; with some MVCC implementations, A continues seeing the old snapshot.
 
-**Không kiểm định chỉ bằng một con số cuối cùng.** Hãy lưu thêm: thời điểm snapshot được tạo, SQL thực thi, loại câu `SELECT`, việc chờ khóa, mã `SQLState`, thời gian chờ và kết quả commit/rollback.
+**Do not validate solely by a single final number.** Also record: when the snapshot was taken, SQL executed, type of `SELECT`, lock waits, `SQLState` codes, wait times, and commit/rollback outcomes.
 
-### Thử nghiệm C: bất biến liên hàng
+### Experiment C: Multi-Row Invariant
 
-Tạo hai hàng bác sĩ trực như phần 2.5. Trong hai transaction, cùng đọc số bác sĩ đang trực và cùng quyết định tắt trạng thái của **hai bác sĩ khác nhau**. Ghi nhận liệu cả hai transaction cùng commit, một bên bị chặn, hay có lỗi buộc retry. Đây là phép thử có giá trị hơn nhiều để phân biệt **snapshot ổn định** với **khả năng bảo vệ bất biến liên hàng**.
+Create two on-call doctor rows as in section 2.5. In two transactions, both read the count of on-call doctors and each decides to turn off the status of **two different doctors**. Record whether both transactions commit, one blocks, or an error forces a retry. This is a far more valuable test for distinguishing a **stable snapshot** from **multi-row invariant protection**.
 
-Chạy các thử nghiệm trên **cùng phiên bản driver, hệ quản trị và cấu hình** sẽ dùng khi triển khai. Nếu thử bằng H2 hay một DB nhúng khác, không suy kết quả sang PostgreSQL, Oracle, SQL Server hoặc MySQL. Isolation và cơ chế khóa là những phần có thể khác nhau đáng kể giữa các sản phẩm.
+Run experiments on the **same driver version, DBMS, and configuration** that will be used in deployment. If testing with H2 or another embedded DB, do not extrapolate results to PostgreSQL, Oracle, SQL Server, or MySQL. Isolation and locking mechanisms can differ significantly across products.
 
-## 8. Isolation liên quan thế nào đến khóa, hiệu năng và xử lý lỗi?
+## 8. How Isolation Relates to Locking, Performance, and Error Handling
 
-Mức cô lập mạnh hơn thường làm tăng chi phí **theo một cách nào đó**, nhưng không phải lúc nào cũng chỉ là giữ nhiều khóa hơn:
+Stronger isolation levels usually increase costs **in some way**, though not always simply by holding more locks:
 
-- Hệ khóa có thể tăng thời gian chờ, deadlock và khóa phạm vi.
-- Hệ MVCC có thể cần giữ nhiều phiên bản dữ liệu, quản lý snapshot và phát hiện xung đột.
-- Cơ chế serializable dựa trên kiểm tra phụ thuộc có thể cho nhiều transaction chạy song song nhưng **hủy một số transaction lúc kết thúc**.
-- Transaction mở quá lâu tăng khả năng xung đột, giữ tài nguyên và gây khó cho việc dọn các phiên bản cũ.
+- Lock-based systems may increase wait times, deadlocks, and range locks.
+- MVCC systems may need to retain multiple row versions, manage snapshots, and detect conflicts.
+- Dependency-checking serializable mechanisms may let many transactions run concurrently yet **abort some at the end**.
+- Long-running transactions increase conflict likelihood, hold resources longer, and hinder cleanup of old versions.
 
-### Khi transaction phải retry
+### When a Transaction Must Retry
 
-Nếu database báo lỗi serialization, deadlock hoặc xung đột có thể retry, quyết định retry phải dựa trên **mã lỗi và hợp đồng của driver/database**. Không bắt tất cả `SQLException` rồi lặp vô hạn.
+If the database reports a serialization error, deadlock, or retryable conflict, the decision to retry must be based on **error codes and the driver/database contract**. Do not catch every `SQLException` and loop infinitely.
 
 ```text
-Bắt đầu transaction mới
-  → đọc dữ liệu cần thiết
-  → tính quyết định nghiệp vụ
-  → thực thi cập nhật
+Start new transaction
+  → read required data
+  → compute business decision
+  → execute updates
   → COMMIT
-      ├─ Thành công: hoàn tất
-      └─ Lỗi retryable: ROLLBACK / giải phóng connection
-                         → tạo transaction mới
-                         → đọc lại dữ liệu và tính lại
-                         → thử lại có giới hạn
+      ├─ Success: done
+      └─ Retryable error: ROLLBACK / release connection
+                         → create new transaction
+                         → re-read data and recompute
+                         → retry with a limit
 ```
 
-Với PostgreSQL, lỗi serialization thường có SQLSTATE `40001`. Nhiều hệ quản trị cũng có mã riêng cho deadlock hoặc lock timeout; **không mặc định mọi mã đều có thể retry an toàn**. Retry phải bao trùm **toàn bộ phần đọc–quyết định–ghi** của transaction. Với tác động bên ngoài cơ sở dữ liệu (gửi email, gọi thanh toán, publish sự kiện), cần idempotency hoặc outbox; nếu không, chạy lại transaction có thể tạo tác động lặp.
+In PostgreSQL, serialization errors typically have SQLSTATE `40001`. Many DBMSs also have specific codes for deadlocks or lock timeouts; **do not assume every code is safe to retry**. A retry must cover the **entire read–decide–write** portion of the transaction. For external side effects (sending emails, calling payment gateways, publishing events), idempotency or an outbox is required; otherwise, re-running the transaction can cause duplicate effects.
 
-### Isolation không thay thế ràng buộc dữ liệu
+### Isolation Does Not Replace Data Constraints
 
-Giả sử hai người dùng cùng đặt cùng một ghế. Ngoài isolation phù hợp, một `UNIQUE` constraint hoặc thiết kế khóa tài nguyên có thể là lớp bảo vệ quyết định để tránh tạo hai bản ghi trùng. Khi cập nhật một phiên bản của hàng, có thể dùng optimistic locking:
+Suppose two users try to book the exact same seat. Beyond appropriate isolation, a `UNIQUE` constraint or resource locking design can be the decisive safeguard against creating two duplicate records. When updating a specific version of a row, optimistic locking can be used:
 
 ```sql
 UPDATE documents
@@ -399,39 +399,39 @@ SET content = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ```
 
-Nếu `executeUpdate()` trả `0`, dữ liệu đã thay đổi hoặc hàng không còn tồn tại; tầng nghiệp vụ phải quyết định tải lại, báo xung đột hay retry. Cần phân biệt rõ ràng **mức cô lập toàn transaction** với **cơ chế kiểm soát cạnh tranh cho một thao tác cụ thể**.
+If `executeUpdate()` returns `0`, the data has changed or the row no longer exists; the business layer must decide whether to reload, report a conflict, or retry. Clearly distinguish **transaction-wide isolation levels** from **concurrency control mechanisms for a specific operation**.
 
-## 9. Cách chọn mức cô lập trong ứng dụng JDBC
+## 9. How to Choose an Isolation Level in a JDBC Application
 
-Không có một mức cô lập duy nhất tối ưu cho mọi transaction. Một cách ra quyết định thực tế:
+No single isolation level is optimal for every transaction. A practical decision checklist:
 
-| Nhu cầu | Điều nên kiểm tra trước |
+| Requirement | What to check first |
 | --- | --- |
-| Đọc và ghi một hàng bằng điều kiện nguyên tử | Câu `UPDATE ... WHERE ...` và ràng buộc đã đủ bảo vệ bất biến chưa? |
-| Cần đọc lại cùng dữ liệu trong báo cáo | Snapshot kéo dài bao lâu, query được xem là consistent read hay locking read, dữ liệu thay đổi có cần hiển thị không? |
-| Đặt chỗ, cấp số lượng tồn kho, chống trùng lịch | Đang bảo vệ một khóa hàng hay một **tập hàng theo điều kiện**? Cần khóa phạm vi, ràng buộc hoặc serializable không? |
-| Nghiệp vụ có bất biến liên nhiều hàng | Snapshot alone có thể gặp write skew; thử nghiệm xung đột thực tế và kế hoạch retry. |
-| Hệ thống đọc nhiều, ghi liên tục | Đo blocking, throughput, chi phí MVCC và tần suất serialization failure trên dữ liệu thật. |
-| Transaction qua nhiều repository | Dùng cùng `Connection` và một chủ sở hữu transaction; nhất quán cấu hình isolation và logic rollback. |
+| Read and write one row with an atomic condition | Are `UPDATE ... WHERE ...` and constraints already sufficient to protect the invariant? |
+| Need to re-read the same data in a report | How long does the snapshot last, is the query a consistent read or locking read, and must concurrent updates be visible? |
+| Reservations, inventory allocation, preventing schedule overlaps | Are you protecting a single row key or a **conditional set of rows**? Are range locks, constraints, or serializable needed? |
+| Business logic has multi-row invariants | Snapshot alone may suffer write skew; test actual conflicts and plan retries. |
+| Read-heavy, continuous-write system | Measure blocking, throughput, MVCC overhead, and serialization failure frequency on realistic data. |
+| Transaction spanning multiple repositories | Use the same `Connection` and a single transaction owner; keep isolation configuration and rollback logic consistent. |
 
-Quy trình đề xuất:
+Recommended process:
 
-1. **Viết rõ bất biến cần bảo vệ**: “không bán quá tồn kho”, “ít nhất một người trực”, “không có hai booking trùng ghế”.
-2. **Xác định câu SQL thực tế**: các lệnh đọc, ghi, điều kiện, chỉ mục và phạm vi transaction.
-3. **Xác nhận hệ quản trị và chế độ phiên**: tên mức isolation, cách snapshot được chốt, tác động của read-only/locking reads.
-4. **Chạy kiểm thử với nhiều connection**: cả thành công, blocking, rollback, deadlock và retry.
-5. **Đo rồi chọn**: cân bằng tính đúng đắn với latency, throughput và chi phí giữ transaction.
-6. **Ghi lại quyết định**: driver/version, các thiết lập server có ảnh hưởng, mức cô lập được yêu cầu và hành vi đã kiểm chứng.
+1. **Write down the exact invariant to protect**: "never oversell inventory", "at least one person on call", "no two bookings for the same seat".
+2. **Identify the actual SQL statements**: reads, writes, predicates, indexes, and transaction scope.
+3. **Confirm the DBMS and session mode**: isolation level name, when snapshots are fixed, and effects of read-only/locking reads.
+4. **Run multi-connection tests**: covering success, blocking, rollback, deadlock, and retry cases.
+5. **Measure then choose**: balance correctness with latency, throughput, and transaction hold costs.
+6. **Document the decision**: driver/version, influential server settings, requested isolation level, and verified behavior.
 
-Nếu dùng connection pool, hãy khôi phục isolation về giá trị trước khi thay đổi **sau khi transaction đã kết thúc**. Không đổi isolation giữa transaction và không trả kết nối còn transaction dang dở. Đây cũng là yêu cầu quan trọng khi xử lý exception trong CRUD và batching.
+When using a connection pool, restore isolation to its prior value **after the transaction has ended**. Do not change isolation mid-transaction and do not return a connection with an unfinished transaction. This is also critical when handling exceptions in CRUD and batching.
 
-## 10. Bài thực hành và câu hỏi tự kiểm tra
+## 10. Exercises and Self-Check Questions
 
-1. Dùng `IsolationInspector.inspect(...)` để in driver, mức mặc định và các mức được báo là hỗ trợ. Giải thích vì sao kết quả `supportsTransactionIsolationLevel(...) = true` chưa đủ để kết luận có hay không có phantom.
-2. Dùng hai kết nối A/B chạy kịch bản cập nhật `isolation_demo`. So sánh `READ COMMITTED` với `REPEATABLE READ`. Khi B bị chặn, hãy ghi nhận blocking thay vì tự cho đó là một lần đọc không lặp.
-3. Chạy kịch bản đếm `isolation_orders` hai lần. Nếu kết quả không đổi, hãy nêu ít nhất **ba lý do khác nhau**: transaction snapshot cố định, B chưa commit, hoặc B đang chờ khóa.
-4. Thử tình huống hai bác sĩ trực; chỉ ra vì sao việc không thấy non-repeatable read chưa chứng minh bất biến liên hàng được bảo vệ.
-5. Tạo một lần xung đột phiên bản của câu `UPDATE ... WHERE version = ?`. Kiểm tra `executeUpdate() == 0` và mô tả chiến lược ứng dụng báo lỗi hoặc retry.
-6. Ghi ngắn gọn mức cô lập thực sự của hệ quản trị trong môi trường thử: loại `SELECT`, cấu hình liên quan, SQLSTATE nhận được và các khác biệt so với bảng JDBC.
+1. Use `IsolationInspector.inspect(...)` to print the driver, default level, and advertised supported levels. Explain why `supportsTransactionIsolationLevel(...) = true` is not enough to conclude whether phantoms can occur.
+2. Using two connections A/B, run the `isolation_demo` update scenario. Compare `READ COMMITTED` with `REPEATABLE READ`. When B is blocked, record blocking rather than treating it as a non-repeatable read.
+3. Run the scenario counting `isolation_orders` twice. If the count does not change, list at least **three different reasons**: a fixed transaction snapshot, B has not committed yet, or B is waiting on a lock.
+4. Test the two-on-call-doctors scenario; explain why observing no non-repeatable reads does not prove that a multi-row invariant is protected.
+5. Force a version conflict on `UPDATE ... WHERE version = ?`. Check `executeUpdate() == 0` and describe the application's error-reporting or retry strategy.
+6. Briefly record your DBMS's actual isolation behavior in the test environment: `SELECT` type, relevant settings, SQLSTATE codes observed, and differences from the JDBC table.
 
-**Ghi nhớ:** `Connection.TRANSACTION_READ_COMMITTED`, `TRANSACTION_REPEATABLE_READ` hay `TRANSACTION_SERIALIZABLE` là tên giao diện JDBC, không phải bản mô tả hoàn chỉnh về khóa, snapshot và lịch thực thi. Muốn bảo đảm đúng nghiệp vụ, phải hiểu **hiện tượng cần ngăn**, **cách hệ quản trị triển khai**, **cấu hình hiện tại** và **câu SQL thực tế**. Hãy kiểm chứng bằng các transaction đồng thời, ghi nhận blocking/lỗi và chuẩn bị cơ chế retry phù hợp.
+**Key Takeaway:** `Connection.TRANSACTION_READ_COMMITTED`, `TRANSACTION_REPEATABLE_READ`, or `TRANSACTION_SERIALIZABLE` are JDBC interface names, not complete descriptions of locks, snapshots, and execution schedules. To guarantee business correctness, you must understand **the phenomena to prevent**, **how the DBMS implements them**, **the current configuration**, and **the actual SQL**. Always verify with concurrent transactions, record blocking/errors, and prepare an appropriate retry mechanism.

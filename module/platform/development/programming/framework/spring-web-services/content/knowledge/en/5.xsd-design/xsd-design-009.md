@@ -1,20 +1,20 @@
-# xs:include, xs:import và phân chia schema theo namespace
+# xs:include, xs:import, and Splitting Schemas by Namespace
 
-Khi một dịch vụ SOAP lớn dần, việc đặt toàn bộ kiểu dữ liệu, request và response vào một tệp XSD duy nhất khiến hợp đồng khó bảo trì. Các hệ thống doanh nghiệp thường có những kiểu dùng chung như mã đơn hàng, số tiền và địa chỉ, nhưng mỗi nhóm dữ liệu có thể có **namespace riêng** và vòng đời phiên bản riêng. XML Schema cung cấp hai cơ chế quan trọng để tổ chức hợp đồng thành nhiều tệp: **`xs:include`** và **`xs:import`**.
+As a SOAP service grows, placing every data type, request, and response in a single XSD file makes the contract hard to maintain. Enterprise systems share common types like order IDs, monetary amounts, and addresses, yet each domain group may own its **own namespace** and independent release lifecycle. XML Schema provides two key mechanisms to modularize a contract across multiple files: **`xs:include`** and **`xs:import`**.
 
-Trong module **SPRING_WEB_SERVICES**, chúng ta xây dựng dịch vụ SOAP theo hướng **contract-first**: XSD xác định payload, WSDL mô tả operation và binding, JAXB ánh xạ XML sang Java, Spring-WS cung cấp endpoint/SOAP client. Các phần như SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích đều phụ thuộc vào việc các bên **hiểu cùng một hợp đồng XML**. Vì vậy, chia schema đúng namespace không chỉ để sắp xếp mã nguồn; nó trực tiếp ảnh hưởng đến QName, WSDL, JAXB và khả năng tích hợp.
+In the **SPRING_WEB_SERVICES** module, we build SOAP services **contract-first**: XSD defines payloads, WSDL describes operations and bindings, JAXB maps XML to Java, and Spring-WS provides endpoints and SOAP clients. Concerns like SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing all depend on every party **understanding the exact same XML contract**. Splitting schemas properly by namespace is therefore not just source-file organization; it directly affects QNames, WSDL, JAXB, and interoperability.
 
-## 1. Vì sao phải chia XSD thành nhiều tệp?
+## 1. Why Split an XSD Across Multiple Files?
 
-Giả sử một hệ thống xử lý đơn hàng có:
+Suppose an order-processing system has:
 
-- `GetOrderRequest` và `GetOrderResponse` dành cho SOAP operation truy vấn đơn hàng.
-- `OrderIdType`, `OrderStatusType` dùng lại bởi nhiều thông điệp trong miền đơn hàng.
-- `MoneyType` do miền tài chính quản lý, được sử dụng trong đơn hàng, hóa đơn và thanh toán.
+- `GetOrderRequest` and `GetOrderResponse` for the order-lookup SOAP operation.
+- `OrderIdType` and `OrderStatusType` reused across multiple messages in the orders domain.
+- `MoneyType` owned by the finance domain, reused across orders, invoices, and payments.
 
-Nếu sao chép `MoneyType` vào từng schema, mỗi nhóm có thể tự sửa danh sách đơn vị tiền tệ hoặc kiểu số theo cách khác nhau. Nếu gom mọi định nghĩa vào một tệp khổng lồ, những thay đổi nhỏ sẽ tạo xung đột biên tập và khó quản lý phiên bản.
+If `MoneyType` were duplicated into every schema, each team could alter currency lists or numeric types differently. If all definitions were dumped into one giant file, small edits would cause merge conflicts and hamper version management.
 
-Một cách chia có chủ đích:
+An intentional layout:
 
 ~~~text
 xsd/
@@ -25,45 +25,45 @@ xsd/
     └── money-types.xsd
 ~~~
 
-Ở cấu trúc này, `orders.xsd` là **schema gốc** để biên dịch/kiểm tra contract của payload đơn hàng. `order-types.xsd` cùng namespace với schema gốc và được đưa vào bằng `xs:include`; `money-types.xsd` có namespace khác và được tham chiếu bằng `xs:import`.
+In this structure, `orders.xsd` is the **root schema** used to compile/validate order payloads. `order-types.xsd` shares the root schema's namespace and is brought in via `xs:include`; `money-types.xsd` has a different namespace and is referenced via `xs:import`.
 
-Lưu ý: **tệp XSD và namespace không phải một-một**. Một namespace có thể được mô tả bởi nhiều tài liệu XSD. Ngược lại, một tài liệu XSD có một `targetNamespace` (hoặc không khai báo target namespace); nó có thể tham chiếu thành phần ở namespace khác qua import.
+Note: **XSD files and namespaces are not one-to-one.** One namespace can be described across multiple XSD documents. Conversely, an XSD document has one `targetNamespace` (or omits it) and can reference components from other namespaces via import.
 
-## 2. Hiểu đúng targetNamespace, QName và prefix
+## 2. Understanding targetNamespace, QNames, and Prefixes
 
-Trước khi phân biệt include/import, cần nắm ba khái niệm:
+Before contrasting include and import, master three concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **`targetNamespace`** | Namespace mà các **global declarations/definitions** trong tài liệu XSD thuộc về | `urn:example:orders:v1` |
-| **QName** | Danh tính một tên XML gồm **namespace URI + local name** | `{urn:example:orders:v1}GetOrderRequest` |
-| **Namespace prefix** | Bí danh ngắn trỏ đến namespace URI trong một tài liệu XML | `ord`, `fin`; có thể đổi tùy tài liệu |
+| **`targetNamespace`** | Namespace to which **global declarations/definitions** in this XSD belong | `urn:example:orders:v1` |
+| **QName** | Identity of an XML name: **namespace URI + local name** | `{urn:example:orders:v1}GetOrderRequest` |
+| **Namespace prefix** | Short alias pointing to a namespace URI inside one XML document | `ord`, `fin`; may vary per document |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1"/>
 <o:GetOrderRequest xmlns:o="urn:example:orders:v1"/>
 ~~~
 
-Hai phần tử trên có **cùng QName** dù prefix khác nhau. Trái lại, nếu đổi URI thành `urn:example:orders:v2` thì đã đổi QName, ngay cả khi local name vẫn là `GetOrderRequest`.
+The two elements share the **same QName** despite different prefixes. Conversely, changing the URI to `urn:example:orders:v2` changes the QName, even though the local name stays `GetOrderRequest`.
 
-Trong XSD, namespace mặc định dùng cho các phần tử cú pháp schema (ví dụ `xs:element`) không tự làm cho mọi giá trị thuộc tính như `type`, `ref` mang namespace mà bạn muốn. Khi tham chiếu global type/element, hãy dùng QName có prefix được khai báo rõ, ví dụ `type="ord:OrderIdType"` hoặc `type="fin:MoneyType"`. Những tên như `xs:string` là kiểu dựng sẵn trong namespace XML Schema.
+In an XSD, the default namespace used for schema syntax elements (e.g., `xs:element`) does not automatically place attribute values like `type` or `ref` into the namespace you want. When referencing a global type/element, use a QName with an explicitly declared prefix, such as `type="ord:OrderIdType"` or `type="fin:MoneyType"`. Names like `xs:string` are built-in types in the XML Schema namespace.
 
-### `elementFormDefault` không phải `targetNamespace`
+### `elementFormDefault` Is Not `targetNamespace`
 
-Hai thiết lập giải quyết hai việc khác nhau:
+These two settings solve different problems:
 
-- `targetNamespace` xác định namespace của **global element/type** được khai báo trong schema.
-- `elementFormDefault="qualified"` yêu cầu những **local element declarations** trong tài liệu XSD đó thuộc target namespace khi xuất hiện trong XML instance, trừ khi có `form` riêng. Nếu không, local elements có thể không thuộc namespace theo cấu hình mặc định.
+- `targetNamespace` establishes the namespace of **global elements/types** declared in the schema.
+- `elementFormDefault="qualified"` requires **local element declarations** in that XSD document to belong to the target namespace when appearing in XML instances, unless overridden by `form`. Otherwise, local elements default to having no namespace.
 
-Do mỗi tệp XSD có thể khai báo `elementFormDefault` khác nhau, nên khi chia schema cần kiểm tra thiết lập này **trong từng tệp**, không giả định nó được “kế thừa” đơn giản từ tệp gốc.
+Because each XSD file can declare a different `elementFormDefault`, check this setting **per file** when splitting schemas—do not assume it is blindly "inherited" from the root file.
 
-## 3. `xs:include`: ghép các schema cùng namespace
+## 3. `xs:include`: Combining Schemas in the Same Namespace
 
-**`xs:include`** cho phép một tài liệu XSD sử dụng các khai báo và định nghĩa từ một tài liệu schema khác có **cùng `targetNamespace`**. Nó phù hợp để chia một miền dữ liệu thành nhiều tệp mà vẫn giữ nguyên namespace.
+**`xs:include`** lets an XSD document incorporate declarations and definitions from another schema document sharing the **same `targetNamespace`**. It is suited for splitting one domain across multiple files while keeping a single namespace.
 
-Ví dụ `orders.xsd`:
+Example `orders.xsd`:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -71,11 +71,11 @@ Ví dụ `orders.xsd`:
            targetNamespace="urn:example:orders:v1"
            elementFormDefault="qualified">
     <xs:include schemaLocation="order/order-types.xsd"/>
-    <!-- Có thể tham chiếu ord:OrderIdType từ tệp được include. -->
+    <!-- Can reference ord:OrderIdType from the included file. -->
 </xs:schema>
 ~~~
 
-Tệp `order/order-types.xsd` được include cũng khai báo:
+The included file `order/order-types.xsd` also declares:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -89,23 +89,23 @@ Tệp `order/order-types.xsd` được include cũng khai báo:
 </xs:schema>
 ~~~
 
-Sau khi công cụ xử lý schema gốc cùng các tài liệu include, `OrderIdType` là một **global simple type** với QName `{urn:example:orders:v1}OrderIdType`, có thể được tham chiếu trong `orders.xsd` bằng `ord:OrderIdType`.
+After processing the root schema and its includes, `OrderIdType` becomes a **global simple type** with QName `{urn:example:orders:v1}OrderIdType`, referenceable in `orders.xsd` as `ord:OrderIdType`.
 
-### Quy tắc của `xs:include`
+### Rules for `xs:include`
 
-1. `schemaLocation` của `xs:include` là thuộc tính bắt buộc, chỉ ra vị trí tài liệu schema cần ghép. Đường dẫn tương đối được phân giải theo base URI của tài liệu chứa include.
-2. Tệp được include có `targetNamespace` **bằng** namespace của tệp chứa include, **hoặc không có `targetNamespace`** trong trường hợp chameleon schema sẽ giải thích ở phần sau.
-3. Một schema có namespace khác **không thể** được đưa vào bằng `xs:include`. Đổi prefix không giải quyết sai khác namespace.
-4. Các **global components** được ghép vào cùng tập định nghĩa của namespace. Hai khai báo toàn cục mâu thuẫn có cùng QName sẽ gây lỗi schema compilation; chia file không tạo ra các scope tên độc lập.
-5. Include là **quan hệ giữa tài liệu schema**, không phải lệnh copy chuỗi XML tại runtime. Một SOAP client thường không gửi các nội dung `xs:include` trong mỗi message.
+1. `schemaLocation` on `xs:include` is required and specifies the location of the schema document to incorporate. Relative paths resolve against the base URI of the document containing the include.
+2. The included file must have a `targetNamespace` **matching** the including file's namespace, **or have no `targetNamespace`** in the chameleon schema case explained later.
+3. A schema with a different namespace **cannot** be brought in via `xs:include`. Renaming prefixes does not resolve namespace mismatches.
+4. **Global components** merge into the same namespace definition set. Conflicting global declarations with the same QName cause schema compilation errors; splitting files does not create isolated name scopes.
+5. Include is a **compile-time schema document relationship**, not a runtime XML string copy. SOAP clients do not send `xs:include` contents inside every message.
 
-**Chọn include khi:** bạn đang chia cùng một domain/namespace thành `order-types.xsd`, `order-requests.xsd`, `order-responses.xsd`, hoặc tách kiểu dùng chung trong **chính namespace đó**.
+**Use include when:** splitting one domain/namespace into `order-types.xsd`, `order-requests.xsd`, `order-responses.xsd`, or extracting shared types within **that same namespace**.
 
-## 4. `xs:import`: tham chiếu thành phần ở namespace khác
+## 4. `xs:import`: Referencing Components from Another Namespace
 
-**`xs:import`** cho phép tài liệu XSD tham chiếu global components thuộc **namespace khác** (hoặc namespace rỗng theo cách import tương ứng).
+**`xs:import`** allows an XSD document to reference global components belonging to **another namespace** (or the empty namespace via the corresponding import syntax).
 
-Ví dụ đơn hàng sử dụng `MoneyType` do miền tài chính sở hữu:
+Example where orders uses `MoneyType` owned by the finance domain:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -120,7 +120,7 @@ Ví dụ đơn hàng sử dụng `MoneyType` do miền tài chính sở hữu:
 </xs:schema>
 ~~~
 
-Tệp `finance/money-types.xsd` phải mô tả `MoneyType` trong **`urn:example:finance:v1`**, ví dụ:
+`finance/money-types.xsd` must define `MoneyType` in **`urn:example:finance:v1`**, e.g.:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -135,36 +135,36 @@ Tệp `finance/money-types.xsd` phải mô tả `MoneyType` trong **`urn:example
 </xs:schema>
 ~~~
 
-Ở đây, phần tử toàn cục `OrderTotal` vẫn thuộc **namespace đơn hàng**. Chỉ **kiểu dữ liệu** của nó là `fin:MoneyType`. Với một XML instance sử dụng `MoneyType`, các phần tử cục bộ `amount` và `currency` thuộc namespace tài chính do `elementFormDefault="qualified"` trong `money-types.xsd`.
+Here, global element `OrderTotal` still belongs to the **orders namespace**. Only its **data type** is `fin:MoneyType`. In an XML instance using `MoneyType`, local elements `amount` and `currency` belong to the finance namespace because `elementFormDefault="qualified"` in `money-types.xsd`.
 
-### Các quy tắc đặc biệt của `xs:import`
+### Special Rules for `xs:import`
 
-- `namespace` khai báo **namespace sẽ được import**. Nếu import một namespace cụ thể, URI phải khác `targetNamespace` của tài liệu hiện tại.
-- `schemaLocation` của `xs:import` là **tùy chọn**: nó là một gợi ý vị trí để trình xử lý tìm schema. Công cụ có thể đã được cung cấp schema từ nơi khác hoặc dùng XML Catalog, resolver hay cấu hình riêng.
-- Import namespace **không tự bảo đảm** công cụ đã tìm được tất cả định nghĩa cần tham chiếu. Phải cung cấp/tải đúng schema dependencies và xác minh compile được.
-- Khi cần import các thành phần **không thuộc namespace nào**, `xs:import` được dùng **không có thuộc tính `namespace`** theo quy tắc tương ứng.
-- Việc khai báo `xmlns:fin="..."` **chỉ gán prefix**, chưa làm cho các kiểu ở namespace đó trở nên có sẵn. Cần import để công cụ schema hiểu quan hệ tham chiếu.
-- Namespace URI là **định danh**, không bắt buộc là URL tải tệp. `schemaLocation` mới là gợi ý vị trí tài nguyên; hai giá trị có vai trò khác nhau.
+- `namespace` declares the **namespace being imported**. When importing a specific namespace, its URI must differ from the current document's `targetNamespace`.
+- `schemaLocation` on `xs:import` is **optional**: it is a location hint for the processor to find the schema. Tools may already receive schemas elsewhere or resolve them via an XML Catalog, resolver, or custom configuration.
+- Importing a namespace **does not guarantee** the tool can locate all referenced definitions. You must supply/load the schema dependencies properly and verify compilation.
+- When importing components **with no namespace**, `xs:import` is written **without the `namespace` attribute** per spec.
+- Declaring `xmlns:fin="..."` **only binds a prefix**; it does not make that namespace's types available. `xs:import` is required for the schema processor to recognize the cross-namespace dependency.
+- Namespace URIs are **identifiers**, not necessarily downloadable URLs. `schemaLocation` is the resource location hint; the two attributes have different roles.
 
-**Chọn import khi:** schema đơn hàng dùng kiểu từ namespace tài chính, từ một hợp đồng chuẩn bên ngoài hoặc từ một phiên bản namespace riêng của đối tác.
+**Use import when:** the orders schema uses types from the finance namespace, an external standard contract, or a separately versioned partner namespace.
 
-## 5. So sánh nhanh `xs:include` và `xs:import`
+## 5. Quick Comparison: `xs:include` vs. `xs:import`
 
-| Tiêu chí | `xs:include` | `xs:import` |
+| Criterion | `xs:include` | `xs:import` |
 | --- | --- | --- |
-| Namespace của schema được tham chiếu | Cùng namespace; có thể không có targetNamespace ở chameleon schema | Namespace khác, hoặc không có targetNamespace khi import các thành phần không namespace |
-| Mục đích | Tách **một** namespace thành nhiều tệp | Dùng định nghĩa từ **namespace khác** |
-| Thuộc tính `schemaLocation` | Bắt buộc | Tùy chọn (gợi ý) |
-| Thuộc tính `namespace` | Không có | Tùy chọn trong cú pháp; dùng để xác định namespace được import |
-| Ví dụ | `orders.xsd` include `order-types.xsd` | `orders.xsd` import `money-types.xsd` |
-| Cách tham chiếu kiểu toàn cục | `type="ord:OrderIdType"` | `type="fin:MoneyType"` |
-| Lỗi phổ biến | Include schema khác namespace | Import đúng URI nhưng công cụ không resolve được schema |
+| Referenced schema's namespace | Same namespace; or no `targetNamespace` for chameleon schemas | Different namespace, or no `targetNamespace` when importing unnamespaced components |
+| Purpose | Split **one** namespace across multiple files | Use definitions from **another namespace** |
+| `schemaLocation` attribute | Required | Optional (hint) |
+| `namespace` attribute | Not allowed | Optional in syntax; specifies the imported namespace |
+| Example | `orders.xsd` includes `order-types.xsd` | `orders.xsd` imports `money-types.xsd` |
+| Referencing global types | `type="ord:OrderIdType"` | `type="fin:MoneyType"` |
+| Common mistake | Including a schema from a different namespace | Importing the right URI without giving the tool a way to resolve the schema |
 
-> **Quy tắc chọn nhanh:** trước hết so sánh **`targetNamespace`** của hai tài liệu. Cùng namespace thì thường dùng `xs:include`; khác namespace thì dùng `xs:import`. Không quyết định dựa trên tên file, số folder hoặc prefix XML.
+> **Quick rule of thumb:** first compare the **`targetNamespace`** of both documents. Same namespace usually means `xs:include`; different namespace means `xs:import`. Never decide based on filenames, folder counts, or XML prefixes.
 
-## 6. Ví dụ hoàn chỉnh: một schema gốc, hai dependency
+## 6. Complete Example: One Root Schema, Two Dependencies
 
-Để hiểu cách các tệp liên kết, hãy xây dựng bộ contract có thể dùng làm tài nguyên dự án Spring-WS:
+To see how the files link together, let us build a contract set suitable as Spring-WS project resources:
 
 ~~~text
 src/main/resources/
@@ -176,7 +176,7 @@ src/main/resources/
         └── money-types.xsd
 ~~~
 
-### 6.1. Tệp cùng namespace: `order/order-types.xsd`
+### 6.1. Same-Namespace File: `order/order-types.xsd`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -200,9 +200,9 @@ src/main/resources/
 </xs:schema>
 ~~~
 
-Hai kiểu toàn cục này đều thuộc `urn:example:orders:v1`. `ORD-1234` hợp lệ theo pattern; `1234` không hợp lệ. `OrderStatusType` chỉ có ba giá trị được khai báo.
+Both global types belong to `urn:example:orders:v1`. `ORD-1234` matches the pattern; `1234` does not. `OrderStatusType` permits only the three declared values.
 
-### 6.2. Tệp namespace tài chính: `finance/money-types.xsd`
+### 6.2. Finance-Namespace File: `finance/money-types.xsd`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -227,9 +227,9 @@ Hai kiểu toàn cục này đều thuộc `urn:example:orders:v1`. `ORD-1234` h
 </xs:schema>
 ~~~
 
-Prefix `fin` cần được khai báo **ngay trong tệp này** để `type="fin:CurrencyCodeType"` có thể resolve. Mỗi tài liệu XSD là một tài liệu XML độc lập: khai báo prefix ở `orders.xsd` **không được kế thừa** vào `money-types.xsd`. Đây là lỗi dễ mắc khi tách một schema lớn thành nhiều file.
+Prefix `fin` must be declared **inside this file itself** so `type="fin:CurrencyCodeType"` resolves. Each XSD document is an independent XML document: prefix bindings in `orders.xsd` are **not inherited** into `money-types.xsd`. This is an easy mistake when splitting a large schema into multiple files.
 
-### 6.3. Schema gốc: `orders.xsd`
+### 6.3. Root Schema: `orders.xsd`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -263,14 +263,14 @@ Prefix `fin` cần được khai báo **ngay trong tệp này** để `type="fin
 </xs:schema>
 ~~~
 
-Đọc phần đầu schema gốc theo thứ tự:
+Reading the root schema in order:
 
-1. `xs:include` đưa `OrderIdType` và `OrderStatusType` thuộc cùng namespace đơn hàng vào tập thành phần schema.
-2. `xs:import` cho phép tham chiếu `fin:MoneyType` từ namespace tài chính.
-3. `GetOrderRequest` và `GetOrderResponse` là **global elements trong namespace đơn hàng**; các local elements `orderId`, `status` và `total` cũng thuộc namespace đơn hàng nhờ `elementFormDefault="qualified"`.
-4. Bên trong phần tử `total`, dữ liệu tuân theo cấu trúc của kiểu `fin:MoneyType`. Hai local elements `amount` và `currency` được định nghĩa ở schema tài chính và thuộc namespace tài chính.
+1. `xs:include` brings `OrderIdType` and `OrderStatusType` from the same orders namespace into the schema component set.
+2. `xs:import` enables referencing `fin:MoneyType` from the finance namespace.
+3. `GetOrderRequest` and `GetOrderResponse` are **global elements in the orders namespace**; local elements `orderId`, `status`, and `total` also belong to the orders namespace thanks to `elementFormDefault="qualified"`.
+4. Inside `total`, child content follows `fin:MoneyType`. The two local elements `amount` and `currency` are defined in the finance schema and belong to the finance namespace.
 
-### 6.4. XML response hợp lệ cần dùng hai namespace
+### 6.4. Valid XML Response Requiring Two Namespaces
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -286,13 +286,13 @@ Prefix `fin` cần được khai báo **ngay trong tệp này** để `type="fin
 </ord:GetOrderResponse>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `ord:total` có namespace **đơn hàng**, dù kiểu Java/XML của nó được định nghĩa bởi miền tài chính.
-- `fin:amount` và `fin:currency` có namespace **tài chính**, do `MoneyType` định nghĩa các local elements thuộc namespace này.
-- Số tiền `125000.00` hợp lệ với `xs:decimal`; `VND` có trong `CurrencyCodeType`.
+- `ord:total` belongs to the **orders** namespace, even though its XML/Java type is defined by the finance domain.
+- `fin:amount` and `fin:currency` belong to the **finance** namespace, because `MoneyType` defines those local elements in that namespace.
+- Amount `125000.00` satisfies `xs:decimal`; `VND` is in `CurrencyCodeType`.
 
-XML dưới đây trông gần giống nhưng **sai schema** vì hai phần tử con của `total` dùng namespace đơn hàng thay vì tài chính:
+The XML below looks similar yet is **schema-invalid** because the two children of `total` use the orders namespace instead of finance:
 
 ~~~xml
 <ord:total xmlns:ord="urn:example:orders:v1">
@@ -301,11 +301,11 @@ XML dưới đây trông gần giống nhưng **sai schema** vì hai phần tử
 </ord:total>
 ~~~
 
-Việc cùng có tên `amount` không làm hai QName tương đương. Đây là tình huống thực tế mà JAXB, schema validator hoặc client .NET có thể không chấp nhận thông điệp do bên khác tạo ra.
+Sharing the local name `amount` does not make two QNames equivalent. This is a real-world failure where JAXB, a schema validator, or a .NET client rejects messages generated by another party.
 
-## 7. Luồng phụ thuộc và cách tổ chức namespace
+## 7. Dependency Flow and Namespace Organization
 
-Sơ đồ sau tách hai kiểu quan hệ:
+The diagram below separates the two relationship kinds:
 
 ~~~mermaid
 flowchart TD
@@ -313,33 +313,33 @@ flowchart TD
     T["order/order-types.xsd<br/>urn:example:orders:v1"]
     F["finance/money-types.xsd<br/>urn:example:finance:v1"]
     W["orders.wsdl<br/>SOAP service contract"]
-    O -->|"xs:include — cùng namespace"| T
-    O -->|"xs:import — khác namespace"| F
-    W -->|"WSDL types tham chiếu schema gốc"| O
+    O -->|"xs:include — same namespace"| T
+    O -->|"xs:import — different namespace"| F
+    W -->|"WSDL types reference root schema"| O
 ~~~
 
-Một số nguyên tắc chia schema:
+Schema-splitting guidelines:
 
-1. **Chia theo sở hữu dữ liệu và vòng đời thay đổi.** Kiểu đơn hàng nằm ở namespace đơn hàng, kiểu tiền tệ ở namespace tài chính nếu hai miền có hợp đồng riêng.
-2. **Không tạo namespace mới chỉ để tách file.** Nếu `order-types.xsd` và `orders.xsd` là cùng một hợp đồng dữ liệu, có thể giữ cùng namespace và dùng include.
-3. **Tránh dùng namespace làm tên package tùy tiện.** QName XML là hợp đồng công khai; Java package được sinh qua JAXB binding và có thể cấu hình riêng.
-4. **Hạn chế vòng phụ thuộc.** Một chuỗi import nhiều chiều khó triển khai, khó kiểm tra tương thích và dễ sinh cấu trúc type phụ thuộc chéo.
-5. **Chọn một điểm vào/schema gốc cho mỗi hợp đồng.** Client nên có khả năng biên dịch các global elements công khai từ một bộ tài liệu được phát hành nhất quán.
-6. **Không trộn nhiều phiên bản namespace một cách vô ý.** Việc import `urn:example:finance:v2` khi các client đang dùng v1 là thay đổi hợp đồng, không chỉ là đổi đường dẫn.
+1. **Split by data ownership and change lifecycle.** Order types live in the orders namespace; currency/money types live in the finance namespace when the two domains maintain separate contracts.
+2. **Do not invent a new namespace just to split a file.** If `order-types.xsd` and `orders.xsd` belong to the same data contract, keep one namespace and use `xs:include`.
+3. **Avoid treating namespaces as arbitrary Java package names.** XML QNames are the public contract; Java packages are generated via JAXB bindings and can be customized independently.
+4. **Avoid circular dependencies.** Mutual import cycles are hard to deploy, hard to test for compatibility, and create tangled type dependencies.
+5. **Choose one entry point/root schema per contract.** Clients should be able to compile all public global elements from one consistent published document set.
+6. **Do not accidentally mix namespace versions.** Importing `urn:example:finance:v2` while clients expect v1 is a contract change, not merely a path update.
 
-### Namespace theo miền và phiên bản
+### Domain Namespaces and Versioning
 
-Không có một quy tắc bắt buộc namespace phải chứa `v1`, nhưng việc dùng URI versioned như `urn:example:orders:v1` hoặc `https://example.org/schema/orders/v1` có thể giúp nhận diện thay đổi phá vỡ hợp đồng. Quan trọng nhất là:
+No rule forces namespaces to contain `v1`, yet versioned URIs like `urn:example:orders:v1` or `https://example.org/schema/orders/v1` help signal breaking contract changes. Most importantly:
 
-- Namespace ổn định trong suốt thời gian hợp đồng còn được hỗ trợ.
-- Khi đổi namespace, phải đánh giá lại **mọi QName** liên quan, WSDL, endpoint mapping và JAXB.
-- Mọi schema dependency của một bản phát hành phải tương thích với nhau; không nên công bố WSDL v1 nhưng import nhầm XSD v2.
+- Keep a namespace stable for the contract's supported lifetime.
+- When changing a namespace, re-evaluate **every affected QName**, WSDL, endpoint mapping, and JAXB binding.
+- All schema dependencies in a release must match coherently; never publish WSDL v1 accidentally importing XSD v2.
 
-## 8. Chameleon schema: include tài liệu không có targetNamespace
+## 8. Chameleon Schemas: Including Documents Without a targetNamespace
 
-Một ngoại lệ quan trọng của quy tắc include là **chameleon schema**: tệp được include **không khai báo `targetNamespace`**. Khi được include vào schema có namespace, những global components phù hợp từ tệp đó có thể được đưa vào namespace của schema đang include.
+An important exception to include rules is the **chameleon schema**: the included file **omits `targetNamespace`**. When included into a namespaced schema, eligible global components from that file adopt the including schema's namespace.
 
-Ví dụ một tệp `audit-types.xsd` độc lập:
+Example standalone `audit-types.xsd`:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -353,17 +353,17 @@ Ví dụ một tệp `audit-types.xsd` độc lập:
 </xs:schema>
 ~~~
 
-Nếu `orders.xsd` với `targetNamespace="urn:example:orders:v1"` include tài liệu này thì kiểu có thể được tham chiếu thành `ord:AuditInfoType`. Nếu một schema ở namespace `urn:example:customers:v1` include tài liệu tương tự, global type tương ứng sẽ thuộc **namespace khách hàng**.
+If `orders.xsd` with `targetNamespace="urn:example:orders:v1"` includes this file, the type becomes referenceable as `ord:AuditInfoType`. If a schema in `urn:example:customers:v1` includes the exact same file, the resulting global type belongs to the **customers namespace**.
 
-**Cạm bẫy:** một tệp chameleon không cung cấp “một kiểu toàn cục dùng chung qua nhiều namespace”. Nó tạo các schema components mang danh tính namespace khác nhau theo ngữ cảnh include. Nếu bạn muốn một **hợp đồng dùng chung có QName ổn định** được nhiều domain tham chiếu, hãy tạo **namespace độc lập** cho hợp đồng đó và cho các domain **import** namespace đó.
+**Pitfall:** a chameleon file does not create "one shared global type across namespaces." It stamps out schema components with different namespace identities depending on the including context. If you want a **shared contract with a single stable QName** referenced by multiple domains, give that shared contract its **own dedicated namespace** and let each domain **import** it.
 
-Chameleon cũng dễ gây nhầm khi có tham chiếu QName nội bộ, local elements có cấu hình `form` khác nhau hoặc khi các công cụ sinh mã xử lý binding theo package. Vì thế, với contract SOAP doanh nghiệp, chỉ dùng khi thật sự hiểu và kiểm thử được hành vi; đa số nhóm sẽ dễ bảo trì hơn khi khai báo `targetNamespace` tường minh.
+Chameleons also cause confusion with internal QName references, local element `form` settings, and package-based JAXB code generation. In enterprise SOAP contracts, use them only if you thoroughly understand and test their behavior; most teams find explicit `targetNamespace` declarations far easier to maintain.
 
-## 9. `schemaLocation`, base URI và tài nguyên khi đóng gói ứng dụng
+## 9. `schemaLocation`, Base URI, and Packaged Application Resources
 
-`xs:include` và `xs:import` không có nghĩa trình xử lý luôn tìm được dependency.
+Having `xs:include` and `xs:import` does not guarantee the processor can locate dependencies.
 
-Với `orders.xsd` ở `src/main/resources/xsd/`:
+In `orders.xsd` under `src/main/resources/xsd/`:
 
 ~~~xml
 <xs:include schemaLocation="order/order-types.xsd"/>
@@ -371,23 +371,23 @@ Với `orders.xsd` ở `src/main/resources/xsd/`:
            schemaLocation="finance/money-types.xsd"/>
 ~~~
 
-Các đường dẫn tương đối trên được giải theo **base URI của `orders.xsd`**. Nếu loader chỉ đưa một `InputStream` không có system ID/base URI vào validator, trình xử lý có thể không biết `order/order-types.xsd` nằm ở đâu.
+These relative paths resolve against the **base URI of `orders.xsd`**. If a loader passes a bare `InputStream` without a system ID/base URI into a validator, the processor may not know where `order/order-types.xsd` lives.
 
-### Những lựa chọn phân giải dependency
+### Dependency Resolution Options
 
-| Cách triển khai | Ưu điểm | Điều cần chú ý |
+| Deployment Approach | Advantage | What to Watch |
 | --- | --- | --- |
-| Schema files đặt cùng cấu trúc thư mục và nạp qua `File`/`URL` có base URI | Đơn giản khi làm việc với file thực | Cần đưa đúng cả thư mục lên môi trường chạy |
-| Schema files đóng trong JAR và nạp qua classpath | Gói chung với ứng dụng | Không giả định đường dẫn file system tồn tại bên trong JAR |
-| **`LSResourceResolver`** của JAXP | Kiểm soát import/include dựa trên namespace và system ID | Cần ánh xạ tài nguyên đáng tin cậy và trả base/system ID hợp lý |
-| XML Catalog | Ánh xạ URI/schema location ổn định sang bản local | Cấu hình resolver/toolchain có hỗ trợ catalog phù hợp |
-| Hợp đồng WSDL/XSD công bố cùng bộ artifact | Client đối tác tải về và sinh mã dễ hơn | Cần kiểm tra mọi đường dẫn import sau publish, proxy hoặc rewrite URL |
+| Schema files in matching folder tree loaded via `File`/`URL` with base URI | Simple on regular filesystems | Must ship the entire directory tree to runtime |
+| Schema files packaged inside a JAR loaded from classpath | Bundled with application | Do not assume filesystem `File` paths exist inside a JAR |
+| JAXP **`LSResourceResolver`** | Controls import/include resolution by namespace and system ID | Must map resources reliably and return proper base/system IDs |
+| XML Catalog | Maps URIs/schemaLocations deterministically to local copies | Configure resolver/toolchain with catalog support |
+| WSDL/XSD published together as a cohesive artifact bundle | Easy for partner clients to fetch and run codegen | Verify all import paths after publishing, proxying, or URL rewriting |
 
-**Không nên phụ thuộc vào URL namespace để tải XSD.** URI như `urn:example:finance:v1` không phải địa chỉ tải file. Nếu một hệ thống yêu cầu import từ URL bên ngoài, cần có chính sách mirror/catalog, giới hạn truy cập và khả năng hoạt động khi mạng không sẵn sàng.
+**Never rely on namespace URIs to download XSDs.** Identifiers like `urn:example:finance:v1` are not file URLs. If an environment requires external URL imports, establish mirroring/catalogs, access restrictions, and offline resilience.
 
-### Ví dụ thẩm định schema root bằng Java
+### Example: Validating the Root Schema in Java
 
-Mẫu dưới đây phù hợp với môi trường phát triển, khi ba tệp XSD nằm trong **thư mục file local tin cậy**. Nó cho thấy vì sao nạp `orders.xsd` với base URI hữu ích; khi chạy trong JAR hoặc cần chính sách bảo mật chặt hơn, thay bằng resolver/catalog được kiểm soát.
+The sample below suits development when all three XSD files reside in a **trusted local directory**. It shows why loading `orders.xsd` with a base URI matters; when running inside a JAR or requiring tighter security, swap in a controlled resolver or catalog.
 
 ~~~java
 import java.nio.file.Path;
@@ -399,7 +399,7 @@ import javax.xml.validation.Validator;
 
 public final class SchemaCheck {
     public static void validate(Path payloadXml) throws Exception {
-        // Thư mục schema của chính ứng dụng, không lấy từ đầu vào client.
+        // Application's own schema directory, never derived from client input.
         Path schemaRoot = Path.of("src/main/resources/xsd")
                               .toAbsolutePath().normalize();
 
@@ -407,7 +407,7 @@ public final class SchemaCheck {
                 XMLConstants.W3C_XML_SCHEMA_NS_URI);
         factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-        // Cho phép file local để resolve xs:include/xs:import trong ví dụ.
+        // Allow local files to resolve xs:include/xs:import in this example.
         factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "file");
 
         Schema schema = factory.newSchema(
@@ -421,13 +421,13 @@ public final class SchemaCheck {
 }
 ~~~
 
-Mẫu này **chưa phải cấu hình production**: `ACCESS_EXTERNAL_SCHEMA="file"` cho phép compiler schema đọc file local theo đường dẫn mà các tệp XSD tham chiếu; nó **không giới hạn** import ở thư mục `schemaRoot`. Chỉ dùng với **toàn bộ schema files do ứng dụng kiểm soát**. Với hợp đồng từ nguồn không tin cậy, phải dùng allowlist/catalog/`LSResourceResolver`, vô hiệu hóa truy cập tài nguyên ngoài không cần thiết, giới hạn kích thước XML và từ chối khi cấu hình bảo mật không được hỗ trợ.
+This sample is **not production configuration**: `ACCESS_EXTERNAL_SCHEMA="file"` allows the schema compiler to read local files referenced by the XSDs; it does **not restrict** imports strictly to `schemaRoot`. Use it only with **schema files fully controlled by the application**. For untrusted contracts, use an allowlist/catalog/`LSResourceResolver`, disable unnecessary external resource access, bound XML sizes, and fail closed if security properties are unsupported.
 
-`Schema` sau khi biên dịch thường có thể chia sẻ để tạo validator cho các request; **`Validator` không nên được chia sẻ giữa các thread**. Cần quản lý cache schema, nguồn dữ liệu và giới hạn kích thước payload; kiểm thử riêng trường hợp XML chứa DTD/XXE hoặc cấu trúc sâu bất thường.
+Once compiled, a `Schema` is generally thread-safe and shareable to create per-request validators; **`Validator` itself must not be shared across threads**. Manage schema caching, input sources, and payload size limits; separately test XML containing DTDs/XXE or excessive nesting depth.
 
-## 10. Kết nối bộ XSD đã chia với WSDL và Spring-WS
+## 10. Connecting Split XSDs to WSDL and Spring-WS
 
-Trong thiết kế **contract-first**, WSDL thường tham chiếu các global elements của schema gốc. Ví dụ một đoạn WSDL 1.1, được đặt trong `wsdl:definitions` có khai báo prefix tương ứng:
+In **contract-first** design, WSDL typically references the root schema's global elements. Example WSDL 1.1 fragment inside a `wsdl:definitions` declaring matching prefixes:
 
 ~~~xml
 <wsdl:types>
@@ -445,18 +445,18 @@ Trong thiết kế **contract-first**, WSDL thường tham chiếu các global e
 </wsdl:message>
 ~~~
 
-Trong ví dụ giả định:
+In this illustrative fragment:
 
-- `wsdl:definitions` đã khai báo `xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"`, `xmlns:xs="http://www.w3.org/2001/XMLSchema"` và `xmlns:ord="urn:example:orders:v1"`.
-- WSDL `types` import namespace **đơn hàng**, schema gốc `orders.xsd` tiếp tục include schema kiểu đơn hàng và import schema tài chính.
-- `wsdl:part` tham chiếu **global elements** `ord:GetOrderRequest` / `ord:GetOrderResponse`, không trỏ trực tiếp vào `fin:MoneyType`, bởi kiểu tài chính được dùng *bên trong* response.
-- WSDL vẫn cần các thành phần **`portType`, `binding`, `service/port`** để trở thành một mô tả dịch vụ có thể gọi; đoạn này chỉ minh họa quan hệ giữa WSDL và XSD.
+- `wsdl:definitions` declares `xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"`, `xmlns:xs="http://www.w3.org/2001/XMLSchema"`, and `xmlns:ord="urn:example:orders:v1"`.
+- WSDL `types` imports the **orders** namespace; the root schema `orders.xsd` in turn includes order types and imports finance schemas.
+- `wsdl:part` references **global elements** `ord:GetOrderRequest` / `ord:GetOrderResponse`, not `fin:MoneyType` directly, because the finance type is used *inside* the response.
+- WSDL still needs **`portType`, `binding`, and `service/port`** to form a callable service description; this snippet only illustrates the WSDL-to-XSD link.
 
-Không nhầm lẫn **`wsdl:import`** (import một tài liệu WSDL khác) với **`xs:import`** (tham chiếu XML Schema thuộc namespace khác). Cả hai dùng từ “import” nhưng hoạt động ở hai lớp hợp đồng.
+Do not confuse **`wsdl:import`** (importing another WSDL document) with **`xs:import`** (referencing an XML Schema in another namespace). Both use the word "import," yet operate at different contract layers.
 
-### Spring-WS và JAXB sử dụng tập schema này như thế nào?
+### How Spring-WS and JAXB Consume This Schema Set
 
-Một endpoint Spring-WS có thể định tuyến request theo QName root payload:
+A Spring-WS endpoint routes requests by the payload root QName:
 
 ~~~java
 @Endpoint
@@ -466,58 +466,58 @@ public class OrderEndpoint {
     @PayloadRoot(namespace = NS, localPart = "GetOrderRequest")
     @ResponsePayload
     public GetOrderResponse getOrder(@RequestPayload GetOrderRequest request) {
-        // Ánh xạ nghiệp vụ và tạo response JAXB theo contract.
+        // Business mapping and construct JAXB response per contract.
         return process(request);
     }
 }
 ~~~
 
-Đây chỉ là **mã minh họa**: lớp JAXB, phương thức `process`, imports, marshaller và cấu hình Spring-WS cần tồn tại trong ứng dụng thật.
+This is **illustrative code**: JAXB classes, `process`, imports, marshaler, and Spring-WS configuration must exist in a real application.
 
-Các lớp JAXB thường được sinh từ XSD root và dependency, hoặc sinh qua công cụ SOAP client từ WSDL. Công cụ phải resolve đúng **cả include và import**. Một số toolchain có thể sinh package Java khác nhau theo namespace; việc xử lý JAXB classes không được làm đổi QName của thông điệp bên ngoài.
+JAXB classes are normally generated from the root XSD and its dependencies, or via a SOAP client tool from WSDL. The tool must resolve **both includes and imports**. Toolchains may generate separate Java packages per namespace; working with JAXB classes must never alter external wire QNames.
 
-Khi công bố WSDL qua Spring-WS, cần lựa chọn rõ giữa **WSDL tĩnh đã rà soát** và **WSDL tạo động từ XSD**. Không mặc định một cấu hình chỉ nạp một XSD riêng lẻ sẽ tự công bố đầy đủ mọi dependency trong tất cả trường hợp. Nếu dùng bộ schema nhiều namespace, hãy kiểm tra bộ WSDL được xuất ra, import URL và khả năng code generation từ một client độc lập.
+When publishing WSDL through Spring-WS, choose intentionally between a **reviewed static WSDL** and **dynamic WSDL generated from XSD**. Never assume loading a single standalone XSD bean will automatically publish every transitive dependency in every setup. With multi-namespace schemas, inspect the emitted WSDL, import URLs, and codegen behavior from an independent client.
 
-## 11. Namespace ảnh hưởng tới SOAP Fault, WS-Security và khả năng tương thích
+## 11. How Namespaces Affect SOAP Faults, WS-Security, and Compatibility
 
-Chia XSD không chỉ tác động tới request/response thành công:
+Splitting XSDs affects more than happy-path requests/responses:
 
-**SOAP Fault detail:** Nếu dịch vụ định nghĩa kiểu lỗi nghiệp vụ trong namespace riêng, WSDL có thể tham chiếu phần tử lỗi từ schema đó. Client cần tải được XSD của fault và nhận dạng đúng QName, nếu không việc xử lý typed fault có thể thất bại.
+**SOAP Fault details:** If a service defines business error types in a dedicated namespace, WSDL may reference fault elements from that schema. Clients must be able to fetch the fault XSD and recognize its QNames, or typed fault handling will fail.
 
-**Schema validation interceptor:** Khi bật cơ chế kiểm tra payload theo XSD trong Spring-WS (ví dụ `PayloadValidatingInterceptor` được cấu hình phù hợp), phải bảo đảm validator biết đầy đủ các kiểu import/include mà endpoint thực sự sử dụng. Việc thiếu `money-types.xsd` có thể khiến schema compilation không hoàn thành, trước khi xử lý request nghiệp vụ.
+**Schema validation interceptors:** When enabling XSD payload validation in Spring-WS (such as a properly configured `PayloadValidatingInterceptor`), ensure the validator resolves every imported/included schema used by endpoints. Missing `money-types.xsd` prevents schema compilation before any business request can run.
 
-**WS-Security:** Chữ ký số có thể bảo vệ SOAP Body. Thay đổi tên phần tử, namespace hoặc cấu trúc XML sau khi ký có thể làm chữ ký không xác minh được. Các bước JAXB marshalling, XML transformation, ký và xác minh phải tuân theo pipeline rõ ràng. **`xs:include`/`xs:import` không thay thế WS-Security**; chúng chỉ tổ chức schema.
+**WS-Security:** Digital signatures often protect the SOAP Body. Changing element names, namespaces, or XML structure after signing breaks signature verification. JAXB marshaling, XML transformations, signing, and verification must follow a clear pipeline. **`xs:include`/`xs:import` do not replace WS-Security**; they solely organize schemas.
 
-**Chứng chỉ:** TLS/mTLS và chứng chỉ dùng để ký thông điệp là phần cấu hình bảo mật/vận hành, không do `schemaLocation` xác định. Không lấy các URI namespace hoặc đường dẫn XSD làm nguồn chứng chỉ.
+**Certificates:** TLS/mTLS and message-signing certificates belong to security/operational configuration, not `schemaLocation`. Never treat namespace URIs or XSD paths as certificate trust sources.
 
-**Tính tương thích Java–.NET/ESB:** Các bộ sinh mã có thể xử lý chameleon schema, import xuyên namespace, optional fields và enum khác nhau. Bởi vậy, hợp đồng cần được kiểm thử trên công cụ thực tế của đối tác, không chỉ bằng một bộ sinh JAXB trong dự án server.
+**Java–.NET/ESB interoperability:** Different code generators handle chameleon schemas, cross-namespace imports, optional fields, and enums differently. Contracts must therefore be tested with partners' actual toolchains, not just the server's JAXB generator.
 
-## 12. Lỗi điển hình và cách chẩn đoán
+## 12. Typical Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Common Cause | How to Verify |
 | --- | --- | --- |
-| Include báo “different targetNamespace” | Schema con có target namespace khác schema gốc | So sánh URI `targetNamespace`, chuyển sang import nếu khác |
-| Không resolve `fin:MoneyType` | Thiếu `xs:import`, sai URI, prefix hoặc tài nguyên import không nạp | Kiểm tra `xmlns:fin`, `namespace` và schema có định nghĩa global type |
-| Báo không tìm được `order-types.xsd` | `schemaLocation` tương đối bị resolve sai base URI | Nạp root bằng URL/File có system ID, kiểm tra cấu trúc artifact |
-| “Duplicate global type/element” | Các file cùng namespace khai báo trùng QName | Xác định một nguồn sở hữu cho global component |
-| JAXB sinh ra nhiều kiểu có tên giống nhau | Tổ chức namespace/package hoặc sinh mã lặp lại, binding conflict | Kiểm tra QName của XSD và cấu hình code generation |
-| SOAP payload có đủ field nhưng validator từ chối | Local element dùng sai namespace hoặc sai thứ tự `xs:sequence` | In QName thực tế và đối chiếu XSD |
-| WSDL tải được nhưng client sinh mã lỗi | Các XSD import/include phía WSDL không truy cập được | Tải WSDL và mọi dependency bằng đúng URL client nhìn thấy |
-| Sau nâng cấp finance v2, request cũ không map | Thay đổi namespace/QName so với v1 | So sánh contract public, JAXB classes và mapping endpoint |
-| Validate được trên máy dev nhưng lỗi trong JAR | Import đường dẫn local file không tồn tại hoặc không có base URI trong JAR | Dùng resolver/catalog/classpath strategy và test packaged artifact |
+| Include reports "different targetNamespace" | Child schema has a different target namespace from root | Compare `targetNamespace` URIs; switch to import if different |
+| Cannot resolve `fin:MoneyType` | Missing `xs:import`, wrong URI, prefix, or imported resource not loaded | Inspect `xmlns:fin`, `namespace`, and schema defining the global type |
+| Reports `order-types.xsd` not found | Relative `schemaLocation` resolved without proper base URI | Load root via URL/File with system ID; verify packaged artifact layout |
+| "Duplicate global type/element" | Multiple same-namespace files declare duplicate QNames | Assign one canonical owning file per global component |
+| JAXB generates multiple identically named classes | Namespace/package layout or repeated codegen binding collision | Check XSD QNames and codegen binding config |
+| SOAP payload has all fields yet validator rejects it | Local element uses wrong namespace or wrong `xs:sequence` order | Print actual QNames and compare against XSD |
+| WSDL loads yet client codegen fails | WSDL's imported/included XSDs are unreachable | Fetch WSDL and all dependencies using the exact URLs visible to clients |
+| After upgrading finance to v2, old requests fail to map | Namespace/QName changed relative to v1 | Diff public contract, JAXB classes, and endpoint mappings |
+| Validates on dev machine yet fails inside JAR | Importing local filesystem path missing or no base URI inside JAR | Use resolver/catalog/classpath strategy and test packaged artifact |
 
-### Ba ví dụ sai thường gặp
+### Three Common Mistakes
 
-**Sai 1 — Include schema khác namespace:**
+**Mistake 1 — Including a schema from a different namespace:**
 
 ~~~xml
 <!-- orders.xsd: targetNamespace="urn:example:orders:v1" -->
 <xs:include schemaLocation="finance/money-types.xsd"/>
 ~~~
 
-Tệp tài chính có namespace `urn:example:finance:v1` nên phải **import** với `namespace` thích hợp.
+The finance file uses `urn:example:finance:v1`, so it must be **imported** with an explicit `namespace` attribute.
 
-**Sai 2 — Khai báo prefix rồi nghĩ rằng đã import:**
+**Mistake 2 — Declaring a prefix and assuming it imports the schema:**
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -527,57 +527,57 @@ Tệp tài chính có namespace `urn:example:finance:v1` nên phải **import** 
 </xs:schema>
 ~~~
 
-Chưa có `xs:import` và chưa chắc schema compiler biết `MoneyType`. Prefix chỉ gắn URI với bí danh; nó **không nạp định nghĩa**.
+There is no `xs:import`, so the schema compiler may have no knowledge of `MoneyType`. A prefix only binds an alias to a URI; it **does not load definitions**.
 
-**Sai 3 — Đổi namespace để “sửa” lỗi đường dẫn:**
+**Mistake 3 — Changing a namespace to "fix" a path error:**
 
-Nếu import bị lỗi không tìm thấy file, đổi `urn:example:finance:v1` thành `urn:example:finance:v2` chỉ làm thay đổi danh tính QName và tạo rủi ro tương thích. Cần sửa cách resolve `schemaLocation`/resolver thay vì tùy tiện sửa hợp đồng.
+If an import fails to find a file, changing `urn:example:finance:v1` to `urn:example:finance:v2` alters QName identity and creates breaking compatibility risks. Fix `schemaLocation` or the resolver instead of arbitrarily altering contract URIs.
 
-## 13. Chiến lược kiểm thử schema đã chia nhỏ
+## 13. Testing Strategy for Modularized Schemas
 
-Để một bộ XSD có thể phát hành, nên kiểm tra từ cấu trúc file đến thông điệp SOAP hoàn chỉnh.
+Before releasing a split XSD set, test from raw file compilation through full SOAP messages.
 
-| Cấp kiểm thử | Input | Kỳ vọng |
+| Test Level | Input | Expectation |
 | --- | --- | --- |
-| **Biên dịch XSD root** | `orders.xsd` và tất cả include/import | Schema compile thành công, không duplicate/undefined QName |
-| **Validate XML instance** | `GetOrderResponse` chứa `ord:total` và `fin:amount` | PASS với schema hợp lệ |
-| **Sai namespace** | Đổi `fin:amount` thành `ord:amount` | FAIL validation |
-| **Sai dữ liệu** | `orderId=foo` hoặc `status=UNKNOWN` | FAIL theo pattern/enumeration |
-| **Sai cấu trúc** | Đảo thứ tự `status` và `total` | FAIL theo `xs:sequence` |
-| **Đóng gói JAR** | Tải contract từ artifact build | Resolve được dependency, không phụ thuộc path máy phát triển |
-| **WSDL/codegen** | Tải WSDL công bố và sinh Java/.NET client | Resolver thấy đủ schema, QName sinh đúng |
-| **Spring-WS endpoint** | SOAP Body chứa `GetOrderRequest` | Mapping QName, JAXB unmarshal và response đúng contract |
-| **SOAP Fault/security** | Payload lỗi hoặc chữ ký sai | Fault hoặc từ chối theo chính sách, không lộ thông tin nhạy cảm |
-| **Regression** | Client v1 với hợp đồng đã thay đổi | Không đứt tương thích nếu công bố là backward-compatible |
+| **Compile root XSD** | `orders.xsd` and all includes/imports | Compiles cleanly with no duplicate or undefined QNames |
+| **Validate XML instance** | `GetOrderResponse` with `ord:total` and `fin:amount` | PASS against valid schema |
+| **Wrong namespace** | Change `fin:amount` to `ord:amount` | FAIL validation |
+| **Invalid data** | `orderId=foo` or `status=UNKNOWN` | FAIL pattern/enumeration checks |
+| **Invalid structure** | Swap `status` and `total` order | FAIL `xs:sequence` check |
+| **Packaged JAR** | Load contract from built artifact | Dependencies resolve with no reliance on dev machine paths |
+| **WSDL/codegen** | Fetch published WSDL and generate Java/.NET client | Resolver finds every schema; QNames generate properly |
+| **Spring-WS endpoint** | SOAP Body carrying `GetOrderRequest` | QName routing, JAXB unmarshal, and response match contract |
+| **SOAP Fault/security** | Bad payload or invalid signature | Returns Fault or rejects per policy without leaking sensitive details |
+| **Regression** | v1 client against updated contract | Backward compatibility intact if declared non-breaking |
 
-Đặc biệt, cần phân biệt:
+In particular, distinguish:
 
-1. **XSD valid:** payload thỏa cấu trúc XML Schema.
-2. **SOAP valid:** Envelope, Header và version/binding phù hợp.
-3. **Service compatible:** WSDL, endpoint, operation và WS-Security khớp kỳ vọng client.
-4. **Business correct:** quy tắc nghiệp vụ đúng. Một `OrderStatusType` hợp enum vẫn có thể là trạng thái sai cho đơn hàng cụ thể.
+1. **XSD valid:** payload conforms to XML Schema structure.
+2. **SOAP valid:** Envelope, Header, and version/binding match.
+3. **Service compatible:** WSDL, endpoint, operation, and WS-Security match client expectations.
+4. **Business correct:** domain rules pass. An `OrderStatusType` valid by enum can still be illegal for a given order's state.
 
-Schema validation thành công **không chứng minh** SOAP Fault, TLS, authorization, WS-Security hoặc xử lý nghiệp vụ đã đúng.
+Passing schema validation **does not prove** SOAP Fault handling, TLS, authorization, WS-Security, or business logic are correct.
 
-## 14. Thực hành: mở rộng bộ schema
+## 14. Practice: Extending the Schema Set
 
-Dựa trên ba tệp ở phần 6, hãy thực hiện các yêu cầu sau:
+Starting from the three files in Section 6, perform these exercises:
 
-1. Thêm `order/addresses.xsd` chứa `DeliveryAddressType` thuộc `urn:example:orders:v1`. Quyết định schema gốc dùng `xs:include` hay `xs:import`, và giải thích.
-2. Tạo `customer/customer-types.xsd` có namespace `urn:example:customers:v1`, định nghĩa `CustomerIdType`. Thêm `customerId` vào `GetOrderResponse` và chỉ ra import/namespace đúng.
-3. Viết XML response có `ord:total` nhưng cố tình đặt `amount` và `currency` ở namespace sai. Dự đoán và xác minh kết quả XSD validation.
-4. Thử nạp `orders.xsd` bằng một `InputStream` không có system ID rồi quan sát khả năng resolve include/import; so sánh với cách nạp bằng URL có base URI.
-5. Đổi namespace tài chính từ v1 sang v2 nhưng không cập nhật `xs:import` và các QName. Liệt kê các lỗi bạn kỳ vọng ở schema compiler, JAXB, WSDL hoặc client.
-6. Tạo một tệp `shared-types.xsd` **không có `targetNamespace`**, include nó vào hai root schemas khác namespace và so sánh QName của global type sau khi biên dịch. Giải thích vì sao nó không phải một shared type có QName chung.
-7. Kiểm thử WSDL tham chiếu `orders.xsd` và yêu cầu một SOAP client độc lập sinh mã từ WSDL, bao gồm cả `MoneyType` và các kiểu đơn hàng.
+1. Add `order/addresses.xsd` containing `DeliveryAddressType` in `urn:example:orders:v1`. Decide whether the root schema should use `xs:include` or `xs:import`, and explain why.
+2. Create `customer/customer-types.xsd` with namespace `urn:example:customers:v1`, defining `CustomerIdType`. Add `customerId` to `GetOrderResponse` using the proper import and namespace.
+3. Write an XML response containing `ord:total` while intentionally placing `amount` and `currency` in the wrong namespace. Predict and verify the XSD validation outcome.
+4. Load `orders.xsd` via an `InputStream` without a system ID and observe include/import resolution; compare against loading via a URL with a base URI.
+5. Change the finance namespace from v1 to v2 without updating `xs:import` or QNames. List the errors you expect in the schema compiler, JAXB, WSDL, or clients.
+6. Create `shared-types.xsd` **without a `targetNamespace`**, include it in two root schemas with different namespaces, and compare the compiled global type QNames. Explain why it is not a single shared-QName type.
+7. Test a WSDL referencing `orders.xsd` and run an independent SOAP client code generator against it, verifying both `MoneyType` and order types.
 
-## 15. Nguyên tắc mang vào dự án thực tế
+## 15. Guidelines for Production Projects
 
-- **Dùng `xs:include`** khi phân chia tài liệu bên trong cùng một namespace và **`xs:import`** khi tham chiếu namespace khác.
-- **Thiết kế namespace trước khi chia file.** Namespace phản ánh danh tính contract, còn folder phản ánh cách lưu trữ và phát hành.
-- **Đảm bảo bộ contract tự chứa và phân giải được.** Phát hành WSDL/XSD cùng toàn bộ dependency, kiểm tra import URL với client ngoài hệ thống.
-- **Giữ kiểu dùng chung ổn định.** Thay đổi global type, enum, QName hoặc SOAP payload có thể ảnh hưởng đến JAXB, endpoint mapping, Fault và đối tác.
-- **Kiểm thử schema theo XML thực tế**, bao gồm namespace, thứ tự phần tử, dữ liệu không hợp lệ và sự khác nhau giữa môi trường phát triển và artifact đã đóng gói.
-- **Giữ ranh giới trách nhiệm:** XSD mô tả dữ liệu; WSDL mô tả giao diện dịch vụ; JAXB ánh xạ Java/XML; Spring-WS thực thi SOAP; WS-Security và chứng chỉ bảo vệ giao tiếp theo chính sách.
+- **Use `xs:include`** when splitting documents within the same namespace, and **`xs:import`** when referencing another namespace.
+- **Design namespaces before splitting files.** Namespaces define contract identity; folders define storage and packaging layout.
+- **Keep contract bundles self-contained and resolvable.** Publish WSDL/XSD together with all dependencies and verify import URLs from external clients.
+- **Keep shared types stable.** Editing global types, enums, QNames, or SOAP payloads impacts JAXB, endpoint routing, Faults, and partners.
+- **Test schemas against real XML**, covering namespaces, element order, invalid data, and differences between dev environments and packaged artifacts.
+- **Preserve separation of concerns:** XSD defines data; WSDL defines service interfaces; JAXB maps Java/XML; Spring-WS executes SOAP; WS-Security and certificates secure exchanges per policy.
 
-**Kết luận:** `xs:include` và `xs:import` là hai cơ chế bổ sung nhau để tạo một bộ XSD có cấu trúc: include **gom các tệp trong cùng namespace**, import **kết nối các namespace khác nhau**. Thiết kế đúng hai quan hệ này giúp hợp đồng SOAP contract-first dễ tái sử dụng, sinh mã được, kiểm thử được và có khả năng tương thích dài hạn khi tích hợp hệ thống doanh nghiệp.
+**Conclusion:** `xs:include` and `xs:import` are complementary tools for building structured XSD sets: include **merges files within the same namespace**, while import **connects distinct namespaces**. Modeling both relationships cleanly makes contract-first SOAP schemas reusable, codegen-friendly, testable, and resilient across enterprise integrations.

@@ -1,14 +1,14 @@
-# Hiểu Canary là đưa phiên bản mới tới một phần lưu lượng hoặc nhóm người dùng
+# Understanding Canary as Routing a New Version to a Portion of Traffic or a User Group
 
-**Canary deployment** là cách phát hành trong đó phiên bản mới chỉ nhận một phần lưu lượng hoặc một nhóm người dùng được chọn, trong khi phiên bản ổn định tiếp tục phục vụ phần còn lại. Đội vận hành quan sát hành vi của phiên bản mới dưới điều kiện sử dụng thực tế, so sánh với phiên bản ổn định và chỉ mở rộng phạm vi khi các tín hiệu đạt yêu cầu. Nếu xuất hiện vấn đề, nhóm có thể đưa lưu lượng Canary về 0 để giới hạn phạm vi ảnh hưởng.
+**Canary deployment** is a release method in which a new version receives only a portion of traffic or a selected group of users, while the stable version continues to serve the rest. The operations team observes the behavior of the new version under real usage conditions, compares it with the stable version, and expands the scope only when signals meet requirements. If issues arise, the team can reduce Canary traffic to 0 to limit the blast radius.
 
-Bài học này thuộc chương **Triển khai Canary** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Mục tiêu là hiểu đúng cách phân phối lưu lượng và chọn người dùng, phân biệt Canary với các chiến lược phát hành khác, biết các điều kiện cần có để thử nghiệm có ý nghĩa và thực hành đưa một phiên bản mới qua từng giai đoạn trên Kubernetes hoặc nền tảng cloud.
+This lesson belongs to the **Canary Deployment** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Its objective is to understand how traffic distribution and user selection work, distinguish Canary from other release strategies, know the prerequisites for a meaningful experiment, and practice rolling out a new version in stages on Kubernetes or a cloud platform.
 
-## 1. Canary giải quyết vấn đề gì?
+## 1. What problem does Canary solve?
 
-Một lần phát hành thông thường có thể đưa phiên bản mới tới toàn bộ người dùng ngay khi triển khai xong. Nếu phiên bản mới có lỗi, toàn bộ lưu lượng có thể chịu ảnh hưởng trước khi đội vận hành phát hiện và phản ứng. Canary thu hẹp phạm vi ban đầu: một phần nhỏ request hoặc một cohort người dùng được định tuyến tới bản mới, còn phần lớn tiếp tục dùng bản ổn định.
+A typical release may expose a new version to all users as soon as deployment finishes. If the new version has a bug, all traffic can be affected before the operations team detects it and responds. Canary narrows the initial scope: a small percentage of requests or a user cohort is routed to the new version, while the majority continues using the stable version.
 
-Ví dụ, `checkout-api:v1` đang phục vụ toàn bộ request. Nhóm triển khai `v2` và bắt đầu với 5% lưu lượng:
+For example, `checkout-api:v1` is currently serving all requests. The team deploys `v2` and starts with 5% of traffic:
 
 ```text
                          Router / Gateway
@@ -25,77 +25,77 @@ Ví dụ, `checkout-api:v1` đang phục vụ toàn bộ request. Nhóm triển 
                          Database / Queue
 ```
 
-Nếu các chỉ số của `v2` ổn định và các luồng nghiệp vụ thành công, nhóm có thể tăng tỷ lệ theo từng bước, chẳng hạn 5% → 10% → 25% → 50% → 100%. Nếu lỗi tăng, nhóm dừng mở rộng hoặc chuyển tỷ lệ Canary về 0%. Các tỷ lệ và thời gian quan sát chỉ là ví dụ; chúng phải dựa trên lưu lượng, mức độ quan trọng của dịch vụ và khả năng phát hiện lỗi.
+If `v2` metrics remain stable and business flows succeed, the team can increase the percentage in steps, such as 5% → 10% → 25% → 50% → 100%. If errors rise, the team halts expansion or sets the Canary percentage back to 0%. These percentages and observation windows are only examples; they must be based on traffic volume, service criticality, and error detection capability.
 
-Canary giúp giảm số người có thể bị ảnh hưởng trong giai đoạn đầu, đồng thời cung cấp dữ liệu từ production. Nó không đảm bảo bản mới không có lỗi: nhóm người dùng thử có thể không đại diện cho toàn bộ hành vi, lỗi hiếm có thể chưa xuất hiện và một số tác động dữ liệu có thể tồn tại sau khi đã đưa traffic về phiên bản ổn định.
+Canary helps reduce the number of users potentially affected in the early phase while providing data from production. It does not guarantee the new version is bug-free: the test user group may not represent all behaviors, rare bugs may not have surfaced yet, and some data side effects may persist after traffic has been routed back to the stable version.
 
-## 2. Hai cách chọn phạm vi Canary
+## 2. Two ways to select Canary scope
 
-Có hai cách chính để xác định ai hoặc request nào được đưa tới phiên bản mới. Chúng có thể kết hợp với nhau, nhưng cần hiểu rõ đơn vị đang được chia.
+There are two primary ways to determine who or which requests are routed to the new version. They can be combined, but it is essential to clearly understand the unit being split.
 
-### Chia theo tỷ lệ request hoặc kết nối
+### Splitting by request or connection percentage
 
-Router, load balancer, ingress controller hoặc service mesh phân phối một tỷ lệ request tới Canary. Ví dụ, weight 5 cho Canary và 95 cho stable biểu thị tỷ lệ phân phối mục tiêu 5:95 theo cách triển khai của bộ định tuyến.
+A router, load balancer, ingress controller, or service mesh distributes a percentage of requests to Canary. For example, a weight of 5 for Canary and 95 for stable expresses a target distribution ratio of 5:95 according to the router's implementation.
 
-Cách này hữu ích khi muốn đánh giá phiên bản mới dưới lưu lượng thực từ nhiều người dùng. Tuy nhiên, tỷ lệ request không đồng nghĩa với tỷ lệ người dùng duy nhất. Một người dùng gửi 100 request có thể tạo ra nhiều mẫu; một người dùng khác chỉ gửi một request. Với HTTP/2, WebSocket, gRPC hoặc kết nối keep-alive, bộ định tuyến có thể gắn nhiều request với cùng kết nối/backend.
+This approach is useful when you want to evaluate the new version under real traffic from many users. However, request percentage does not equate to unique user percentage. One user sending 100 requests can generate many samples; another user may send only one request. With HTTP/2, WebSocket, gRPC, or keep-alive connections, the router may pin multiple requests to the same connection/backend.
 
-### Chia theo cohort hoặc nhóm người dùng
+### Splitting by cohort or user group
 
-Hệ thống chọn một nhóm người dùng theo tiêu chí ổn định, ví dụ:
+The system selects a user group based on stable criteria, for example:
 
-- Một tập tenant hoặc tài khoản thử nghiệm được phê duyệt.
-- Người dùng nội bộ hoặc nhóm beta tester.
-- Một nhóm phần trăm được xác định bằng hash ổn định của user ID.
-- Request có header, cookie hoặc thuộc tính được xác thực để chọn phiên bản.
-- Một vùng, thiết bị hoặc loại client cụ thể nếu nhóm đó phù hợp với mục tiêu kiểm thử.
+- An approved set of tenants or test accounts.
+- Internal users or a beta tester group.
+- A percentage group determined by a consistent hash of user ID.
+- Requests carrying an authenticated header, cookie, or attribute to select the version.
+- A specific region, device, or client type if that group aligns with the testing goal.
 
-Ví dụ, 5% user ID được chọn bằng hashing ổn định sẽ tiếp tục vào Canary qua nhiều request, giúp quan sát cả một hành trình người dùng. Cần xử lý trường hợp người dùng chưa đăng nhập, thay đổi thiết bị, đổi tenant hoặc gửi request qua nhiều dịch vụ. Không nên dựa vào header do client tự đặt nếu header đó có thể bị giả mạo; việc chọn cohort phải dựa trên thuộc tính đã xác thực ở gateway hoặc ứng dụng.
+For example, 5% of user IDs selected via consistent hashing will continue going to Canary across multiple requests, allowing observation of an entire user journey. Cases where users are not logged in, switch devices, switch tenants, or send requests across multiple services must be handled. Do not rely on client-supplied headers if those headers can be spoofed; cohort selection must be based on attributes authenticated at the gateway or application.
 
-### So sánh hai cách chọn
+### Comparing the two selection methods
 
-| Cách chọn | Đơn vị được chia | Điểm mạnh | Điểm cần chú ý |
+| Selection method | Unit split | Strengths | Things to watch out for |
 | --- | --- | --- | --- |
-| Tỷ lệ request | Request hoặc kết nối theo bộ định tuyến | Dễ điều chỉnh weight; tiếp cận lưu lượng production đa dạng | Không bảo đảm tỷ lệ người dùng; request liên quan có thể đi vào hai phiên bản khác nhau |
-| Cohort người dùng | User, tenant hoặc nhóm đã xác định | Giữ hành trình của một nhóm nhất quán; dễ giới hạn beta | Cần identity đáng tin cậy; cohort có thể không đại diện traffic chung |
-| Kết hợp | Cohort được chọn và giới hạn thêm tỷ lệ | Kiểm soát chặt phạm vi thử nghiệm | Cần hiểu rõ quy tắc ưu tiên và tránh phân phối khó dự đoán |
+| Request percentage | Requests or connections per router | Easy to adjust weights; reaches diverse production traffic | Does not guarantee user percentage; related requests may hit two different versions |
+| User cohort | Identified user, tenant, or group | Keeps a group's journey consistent; easy to limit beta access | Requires reliable identity; cohort may not represent general traffic |
+| Combined | Selected cohort with an additional percentage cap | Tightly controls experiment scope | Requires clear precedence rules and avoiding unpredictable distribution |
 
-Khi mô tả một Canary, hãy nói rõ “5% request”, “5% kết nối” hay “5% người dùng được chọn”. Cách diễn đạt chỉ nói “5% traffic” có thể che giấu khác biệt quan trọng này.
+When describing a Canary, explicitly state whether it is "5% of requests", "5% of connections", or "5% of selected users". Simply saying "5% traffic" can obscure this critical distinction.
 
-## 3. Canary khác gì Rolling Update, Blue-Green và A/B testing?
+## 3. How does Canary differ from Rolling Update, Blue-Green, and A/B testing?
 
-Các kỹ thuật có thể được kết hợp, nhưng mục tiêu và cách điều khiển khác nhau.
+These techniques can be combined, but their goals and control mechanisms differ.
 
-| Kỹ thuật | Cách đưa phiên bản mới vào phục vụ | Mục tiêu chính | Phạm vi thử ban đầu |
+| Technique | How the new version enters service | Primary goal | Initial test scope |
 | --- | --- | --- | --- |
-| **Rolling Update** | Thay Pod cũ bằng Pod mới theo từng đợt | Cập nhật workload với số Pod được thay dần | Có thể đồng thời có Pod cũ và mới, nhưng không mặc định chia tỷ lệ request theo ý muốn |
-| **Blue-Green** | Chuẩn bị hai môi trường, sau đó chuyển tuyến từ Blue sang Green | Kiểm tra môi trường mới rồi chuyển phần lớn/toàn bộ lưu lượng | Thường chuyển gần như toàn bộ traffic tại một thời điểm |
-| **Canary** | Chuyển một phần request hoặc cohort tới bản mới rồi tăng dần theo tín hiệu | Giới hạn phạm vi ảnh hưởng và đánh giá bản mới trong production | Một tỷ lệ nhỏ hoặc nhóm người dùng được chọn |
-| **A/B testing** | Chia người dùng vào các biến thể trải nghiệm | So sánh kết quả sản phẩm hoặc hành vi người dùng | Các nhóm được phân chia theo thiết kế thử nghiệm |
+| **Rolling Update** | Replaces old Pods with new Pods in batches | Update workloads by gradually replacing Pods | Old and new Pods may coexist, but request percentages are not arbitrarily split by default |
+| **Blue-Green** | Prepares two environments, then switches routing from Blue to Green | Validate the new environment, then shift most/all traffic | Usually shifts nearly all traffic at a single point in time |
+| **Canary** | Shifts a portion of requests or a cohort to the new version, then increases gradually based on signals | Limit blast radius and evaluate the new version in production | A small percentage or selected user group |
+| **A/B testing** | Splits users into experience variants | Compare product outcomes or user behavior | Groups partitioned according to experiment design |
 
-Rolling Update mô tả cách Kubernetes thay Pod; nó không tự cung cấp bộ định tuyến theo trọng số. Blue-Green mô tả hai môi trường và một điểm cutover; có thể dùng Canary trước khi chuyển hoàn toàn nhưng lúc đó cần thêm cơ chế chia traffic. A/B testing đo tác động của biến thể trải nghiệm, thường cần giả thuyết và phân tích thống kê; Canary tập trung trước hết vào độ an toàn và chất lượng vận hành của bản phát hành.
+Rolling Update describes how Kubernetes replaces Pods; it does not inherently provide weighted routing. Blue-Green describes two environments and a cutover point; Canary can be used before a full cutover, though that requires an additional traffic-splitting mechanism. A/B testing measures the impact of experience variants and typically requires hypotheses and statistical analysis; Canary focuses first and foremost on release safety and operational quality.
 
-Canary cũng khác **traffic mirroring/shadowing**. Mirroring sao chép request tới bản thử nghiệm để quan sát mà thường không dùng phản hồi của bản thử cho người dùng. Canary thực sự gửi một phần request tới bản mới và phản hồi của bản mới có thể được trả về client. Vì vậy Canary có thể tạo side effect như ghi database, gửi email hoặc phát event; cần kiểm soát các tác động này.
+Canary also differs from **traffic mirroring/shadowing**. Mirroring duplicates requests to a test version for observation without typically returning the test version's responses to users. Canary actually sends a portion of requests to the new version, and responses from the new version may be returned to clients. Therefore, Canary can produce side effects such as database writes, sending emails, or emitting events; these impacts must be controlled.
 
-## 4. Các thành phần cần có để triển khai Canary
+## 4. Required components for Canary deployment
 
-Một quy trình Canary cần ít nhất bốn năng lực:
+A Canary workflow requires at least four capabilities:
 
-1. **Hai backend có thể phục vụ:** phiên bản stable và phiên bản Canary được triển khai, định danh và quan sát riêng.
-2. **Cơ chế chọn traffic:** gateway, load balancer, ingress controller, service mesh hoặc lớp ứng dụng có thể chọn backend theo weight hay cohort.
-3. **Telemetry phân biệt phiên bản:** request, lỗi, độ trễ, tài nguyên và kết quả nghiệp vụ phải gắn nhãn stable/Canary hoặc release ID.
-4. **Cơ chế dừng và quay lại:** có thể đưa tỷ lệ Canary về 0, ngừng cohort, drain kết nối và xử lý dữ liệu do Canary đã ghi.
+1. **Two servable backends:** the stable and Canary versions are deployed, identified, and observed separately.
+2. **Traffic selection mechanism:** a gateway, load balancer, ingress controller, service mesh, or application layer capable of selecting backends by weight or cohort.
+3. **Version-aware telemetry:** requests, errors, latency, resources, and business outcomes must be tagged with stable/Canary or release ID.
+4. **Stop and revert mechanism:** ability to set Canary share to 0, stop cohorts, drain connections, and handle data written by Canary.
 
-Ngoài ra, cần có readiness/health check đáng tin cậy, capacity cho hai phiên bản cùng chạy, schema dữ liệu tương thích, quyền truy cập và runbook xử lý sự cố.
+In addition, reliable readiness/health checks, capacity for running both versions concurrently, compatible data schemas, access permissions, and an incident response runbook are required.
 
-### Kubernetes cơ bản không tự chia traffic theo phần trăm
+### Standard Kubernetes does not split traffic by percentage on its own
 
-Kubernetes `Deployment` với `RollingUpdate` quản lý số Pod cũ/mới trong quá trình thay thế. Kubernetes `Service` thông thường chọn các endpoint khớp label selector; nó không cung cấp trường weight để gửi chính xác 5% request tới một nhóm Pod. Nếu một Service chọn cả Pod stable và Canary, phân phối cũng không mặc nhiên chính xác theo tỷ lệ mong muốn.
+A Kubernetes `Deployment` with `RollingUpdate` manages the count of old/new Pods during replacement. A standard Kubernetes `Service` selects endpoints matching a label selector; it does not provide a weight field to send exactly 5% of requests to a group of Pods. Even if one Service selects both stable and Canary Pods, distribution is not guaranteed to match the desired ratio.
 
-Để thực hiện Canary có trọng số, thường cần một thành phần định tuyến hỗ trợ như Gateway API controller, ingress controller có tính năng canary, cloud load balancer hoặc service mesh. Nếu chọn theo user/tenant, cần thêm cơ chế nhận diện cohort ổn định và đáng tin cậy.
+To perform weighted Canary, a routing component with support such as a Gateway API controller, a canary-capable ingress controller, a cloud load balancer, or a service mesh is usually needed. If selecting by user/tenant, a mechanism for stable and trustworthy cohort identification is also required.
 
-## 5. Ví dụ định tuyến Canary bằng Gateway API
+## 5. Canary routing example with Gateway API
 
-Giả sử đã có Gateway tên `edge-gateway` và hai Service riêng: `checkout-stable` phục vụ `v1`, `checkout-canary` phục vụ `v2`. `HTTPRoute` có thể đặt trọng số backend như sau:
+Assume there is an existing Gateway named `edge-gateway` and two separate Services: `checkout-stable` serving `v1`, and `checkout-canary` serving `v2`. An `HTTPRoute` can configure backend weights as follows:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -122,11 +122,11 @@ spec:
           weight: 5
 ```
 
-Trong ví dụ này, tỷ lệ mục tiêu là 95 phần stable và 5 phần Canary. Cần có Gateway, listener, controller hỗ trợ `HTTPRoute`, hai Service và các Pod tương ứng. Gateway API định nghĩa API chuẩn, nhưng khả năng và chi tiết phân phối phụ thuộc controller; hãy kiểm tra tài liệu implementation và trạng thái route trước khi dùng trong production.
+In this example, the target ratio is 95 parts stable and 5 parts Canary. A Gateway, listener, controller supporting `HTTPRoute`, two Services, and corresponding Pods are required. Gateway API defines the standard API, but capabilities and distribution details depend on the controller; check the implementation documentation and route status before using in production.
 
-Trọng số là tỷ lệ tương đối, không phải cam kết rằng chính xác 5% người dùng duy nhất sẽ vào Canary. Với lượng request nhỏ, tỷ lệ quan sát được có thể dao động. Với kết nối dài hoặc thuật toán phân phối theo connection, tỷ lệ request có thể khác tỷ lệ weight. Cần đo traffic thực tế theo backend để xác nhận hành vi.
+Weights are relative ratios, not a guarantee that exactly 5% of unique users will hit Canary. With low request volume, the observed ratio can fluctuate. With long-lived connections or connection-based distribution algorithms, the request ratio may differ from the weight ratio. Measure actual traffic per backend to confirm behavior.
 
-Sau khi thay đổi route, kiểm tra trạng thái và lưu lượng:
+After changing the route, inspect status and traffic:
 
 ```bash
 kubectl get httproute checkout-route -n checkout -o yaml
@@ -134,132 +134,132 @@ kubectl describe httproute checkout-route -n checkout
 kubectl get pods -n checkout -l app=checkout-api -L release
 ```
 
-Tên label, namespace và resource phải khớp môi trường. Nếu controller không hỗ trợ Gateway API hoặc tính năng weighted backend, cần dùng cơ chế phù hợp với nền tảng đang triển khai.
+Label names, namespaces, and resources must match the environment. If the controller does not support Gateway API or weighted backends, use a mechanism appropriate for your deployment platform.
 
-## 6. Lộ trình tăng tỷ lệ Canary
+## 6. Canary ramp-up progression
 
-Một đợt Canary nên chia thành các chặng. Mỗi chặng có tỷ lệ, thời gian quan sát, số mẫu tối thiểu và điều kiện quyết định rõ ràng.
+A Canary rollout should be divided into stages. Each stage has a clear traffic share, observation window, minimum sample size, and decision criteria.
 
-| Giai đoạn minh họa | Stable | Canary | Mục đích |
+| Illustrative stage | Stable | Canary | Purpose |
 | --- | ---: | ---: | --- |
-| Kiểm tra ban đầu | 99% | 1% | Xác nhận route, startup và lỗi nghiêm trọng |
-| Mở rộng nhỏ | 95% | 5% | Thu thập tín hiệu trên lưu lượng thật đa dạng hơn |
-| Đánh giá giữa chặng | 90% | 10% | Kiểm tra latency, lỗi và nghiệp vụ với nhiều mẫu hơn |
-| Mở rộng | 75% | 25% | Xác minh tải cao hơn và các nhóm request khác nhau |
-| Gần hoàn tất | 50% | 50% | Đánh giá năng lực và tính ổn định ở quy mô lớn |
-| Hoàn tất | 0% | 100% | Chuyển toàn bộ lưu lượng sang release mới |
+| Initial check | 99% | 1% | Verify routing, startup, and critical errors |
+| Small expansion | 95% | 5% | Collect signals across more diverse real traffic |
+| Mid-stage evaluation | 90% | 10% | Check latency, errors, and business logic with more samples |
+| Expansion | 75% | 25% | Verify higher load and different request classes |
+| Near completion | 50% | 50% | Evaluate capacity and stability at large scale |
+| Completion | 0% | 100% | Shift all traffic to the new release |
 
-Không bắt buộc phải đi qua mọi mức. Một dịch vụ có lưu lượng lớn có thể thu đủ mẫu ở 1% trong thời gian ngắn; dịch vụ ít request có thể cần thời gian dài hoặc một cohort cố định. Không nên tăng tỷ lệ chỉ vì đã hết một khoảng thời gian nếu số mẫu chưa đủ hoặc các luồng quan trọng chưa được kiểm tra.
+It is not mandatory to go through every single step. A high-traffic service may gather enough samples at 1% in a short time; a low-request service may need a longer window or a fixed cohort. Do not increase the percentage merely because a time interval has elapsed if the sample size is insufficient or critical flows have not been verified.
 
-Quy trình quyết định:
+Decision workflow:
 
 ```text
 Deploy Canary
      |
      v
-Route một tỷ lệ nhỏ / cohort
+Route a small percentage / cohort
      |
      v
-Đủ thời gian và số mẫu tối thiểu?
+Enough time and minimum samples?
      |                 \
-    Chưa                Rồi
+    No                  Yes
      |                   |
      v                   v
-Tiếp tục quan sát    So sánh với baseline và stable
+Continue observing   Compare with baseline and stable
                          |
                          v
-                Các ngưỡng đều đạt?
+                All thresholds met?
                     /          \
-                  Không         Có
+                  No            Yes
                    |             |
                    v             v
-             Dừng / route 0   Tăng tỷ lệ
-             Điều tra         và đánh giá lại
+             Stop / route 0   Increase share
+             Investigate      and re-evaluate
 ```
 
-Tại mỗi chặng, quyết định phải được ghi lại: ai xác nhận, dữ liệu nào được xem, ngưỡng nào được áp dụng và thời điểm mở rộng hoặc dừng.
+At each stage, the decision must be recorded: who approved it, what data was reviewed, what thresholds were applied, and when the expansion or stop occurred.
 
-## 7. Chọn chỉ số và ngưỡng quyết định
+## 7. Choosing metrics and decision thresholds
 
-Canary chỉ có ý nghĩa khi nhóm biết điều gì được xem là tốt hoặc xấu. Trước phát hành, xác định baseline từ phiên bản stable và chọn các chỉ số phản ánh trải nghiệm người dùng lẫn sức khỏe hệ thống.
+Canary is only meaningful when the team knows what counts as good or bad. Before releasing, establish a baseline from the stable version and select metrics reflecting both user experience and system health.
 
-| Nhóm chỉ số | Ví dụ | Điều cần phát hiện |
+| Metric group | Examples | What to detect |
 | --- | --- | --- |
-| Tỷ lệ lỗi | HTTP 5xx, timeout, exception, lỗi nghiệp vụ | Bản mới làm tăng lỗi so với stable hoặc ngưỡng SLO |
-| Độ trễ | p50, p95, p99, thời gian end-to-end | Request thành công nhưng chậm hơn đáng kể |
-| Lưu lượng | Request/s, request theo route, số mẫu theo release | Canary có nhận traffic đủ để đánh giá không |
-| Tài nguyên | CPU, RAM, restart, throttling, connection pool | Bản mới tiêu thụ tài nguyên bất thường |
-| Dữ liệu | Tỷ lệ ghi thành công, bản ghi trùng/mất, lỗi constraint | Tác động tới tính đúng đắn nghiệp vụ |
-| Tác vụ nền | Queue lag, retry, dead-letter, job thất bại | Worker hoặc event flow bị ảnh hưởng |
-| Kết quả sản phẩm | Tạo đơn thành công, thanh toán hoàn tất, tỷ lệ hoàn tất luồng | Chất lượng thực tế của hành trình người dùng |
+| Error rate | HTTP 5xx, timeouts, exceptions, business errors | New version increases errors compared to stable or SLO thresholds |
+| Latency | p50, p95, p99, end-to-end duration | Requests succeed but are noticeably slower |
+| Traffic | Requests/s, requests per route, samples per release | Whether Canary receives enough traffic to evaluate |
+| Resources | CPU, RAM, restarts, throttling, connection pool | New version consumes abnormal resources |
+| Data | Write success rate, duplicate/missing records, constraint errors | Impact on business correctness |
+| Background tasks | Queue lag, retries, dead-letter, failed jobs | Workers or event flows are affected |
+| Product outcomes | Successful order creation, completed payments, flow completion rate | Actual quality of the user journey |
 
-Metric phải được phân tách theo `release`, `version`, `backend` hoặc `cohort`. Nếu chỉ nhìn tỷ lệ lỗi toàn hệ thống, lỗi ở 5% Canary có thể bị che bởi 95% stable. Với từng chỉ số, xác định cửa sổ đo, số mẫu tối thiểu, mức chênh lệch cho phép và thời gian liên tiếp vi phạm trước khi dừng.
+Metrics must be segmented by `release`, `version`, `backend`, or `cohort`. If you only look at the system-wide error rate, errors in 5% Canary can be masked by 95% stable. For each metric, define the measurement window, minimum sample size, allowable variance, and consecutive breach duration before stopping.
 
-Ví dụ ngưỡng trong bài thực hành có thể là:
+Example thresholds in a lab exercise might be:
 
-- Tỷ lệ 5xx của Canary không vượt baseline stable quá một mức đã thống nhất.
-- p95 của Canary không tăng quá ngưỡng so với stable.
-- Không có lỗi thanh toán, mất đơn hoặc ghi trùng trong các luồng được kiểm tra.
-- Queue lag và số job thất bại không tăng bất thường.
-- Không có OOM/restart lặp lại hoặc thiếu capacity khi tăng tỷ lệ.
+- Canary 5xx rate does not exceed the stable baseline by more than an agreed margin.
+- Canary p95 does not increase beyond the threshold compared to stable.
+- No payment errors, lost orders, or duplicate writes in the tested flows.
+- Queue lag and failed job counts do not increase abnormally.
+- No repeated OOMs/restarts or capacity exhaustion as traffic share increases.
 
-Các ngưỡng phải được định nghĩa theo SLO và mức độ quan trọng của dịch vụ. Không dùng các con số ví dụ làm tiêu chuẩn chung. Với lỗi nghiêm trọng như sai số tiền, lộ dữ liệu hoặc mất giao dịch, một mẫu xác nhận cũng có thể đủ để dừng ngay; không cần chờ đủ cửa sổ thống kê.
+Thresholds must be defined according to the service's SLOs and criticality. Do not use example numbers as universal standards. For severe errors such as incorrect monetary amounts, data leaks, or lost transactions, a single confirmed occurrence may be enough to stop immediately without waiting for a statistical window.
 
-### Vì sao số mẫu quan trọng?
+### Why does sample size matter?
 
-Nếu Canary chỉ nhận 20 request và không có lỗi, điều đó không chứng minh xác suất lỗi thấp. Một lỗi chỉ xuất hiện ở luồng thanh toán hoặc tenant đặc biệt có thể chưa được kích hoạt. Nhóm cần xem xét:
+If Canary receives only 20 requests and has no errors, that does not prove a low error probability. A bug that only triggers in a checkout flow or for a specific tenant may not have been exercised yet. The team should examine:
 
-- Số request thực sự đã tới Canary và phân bố theo endpoint.
-- Số người dùng/tenant duy nhất nếu mục tiêu là cohort.
-- Các luồng hiếm nhưng quan trọng như thanh toán, hoàn tiền, upload hoặc xử lý webhook.
-- Mức độ đại diện của thời gian trong ngày, khu vực, thiết bị và kiểu dữ liệu.
-- Tỷ lệ lỗi nền và độ biến động tự nhiên của stable.
+- The actual number of requests reaching Canary and distribution by endpoint.
+- The number of unique users/tenants if targeting a cohort.
+- Rare but critical flows such as payments, refunds, uploads, or webhook processing.
+- Representativeness across time of day, region, device, and data patterns.
+- Baseline error rate and natural variance of stable.
 
-Nếu lưu lượng thấp, có thể tăng thời gian quan sát, chọn một cohort có hành vi phù hợp hoặc bổ sung synthetic test. Synthetic test hỗ trợ kiểm tra luồng quan trọng nhưng không thay thế hoàn toàn traffic thật.
+If traffic is low, you can extend the observation window, choose a cohort with relevant behavior, or add synthetic tests. Synthetic tests help verify critical paths but do not completely replace real traffic.
 
-## 8. Giữ session và hành trình người dùng nhất quán
+## 8. Keeping sessions and user journeys consistent
 
-Khi chia theo request, các request liên tiếp của cùng một người dùng có thể vào hai phiên bản. Điều này có thể gây lỗi nếu session nằm trong memory của Pod, giỏ hàng lưu cục bộ hoặc một bước của quy trình tạo trạng thái mà bước sau cần đọc từ cùng phiên bản.
+When splitting by request, consecutive requests from the same user may land on two different versions. This can cause errors if sessions live in Pod memory, carts are stored locally, or a workflow step creates state that the next step must read from the same version.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Dùng session store dùng chung hoặc token có thể xác minh bởi cả hai phiên bản.
-- Dùng consistent hashing hoặc cookie affinity nếu cần giữ người dùng ở một backend; xác minh cơ chế affinity có hoạt động cùng weight như mong muốn.
-- Chọn cohort theo user/tenant ổn định khi cần quan sát toàn bộ hành trình.
-- Gắn correlation ID và release ID vào log/trace để theo dõi request qua nhiều dịch vụ.
-- Kiểm tra các request callback, webhook, queue consumer và job nền có tuân theo lựa chọn phiên bản hay không.
+- Use a shared session store or tokens verifiable by both versions.
+- Use consistent hashing or cookie affinity if a user must stay on one backend; verify that affinity works together with weights as intended.
+- Select cohorts by stable user/tenant when observing an entire journey.
+- Attach correlation IDs and release IDs to logs/traces to follow requests across services.
+- Check whether callbacks, webhooks, queue consumers, and background jobs honor version selection.
 
-Sticky session có thể làm tỷ lệ request thực tế khác với tỷ lệ weight và gây khó khăn khi đưa người dùng ra khỏi Canary. Nếu Canary lỗi, cần có cách bỏ affinity, làm mới session hoặc định tuyến lại mà không làm mất trạng thái. Không nên bật sticky session chỉ để đạt tỷ lệ người dùng nếu chưa hiểu tác động tới rollback.
+Sticky sessions can cause the actual request ratio to diverge from the configured weight and make it harder to move users off Canary. If Canary fails, there must be a way to break affinity, refresh sessions, or reroute without losing state. Do not enable sticky sessions merely to approximate a user percentage without understanding the rollback impact.
 
-## 9. Tương thích dữ liệu và side effect trong Canary
+## 9. Data compatibility and side effects in Canary
 
-Canary thường chạy song song với stable và có thể ghi vào cùng database hoặc queue. Vì vậy, mọi thay đổi phải tương thích trong cửa sổ hai phiên bản cùng tồn tại.
+Canary usually runs alongside stable and may write to the same database or queue. Therefore, all changes must remain compatible during the coexistence window of both versions.
 
-- Dùng expand–migrate–contract cho thay đổi schema; giữ cấu trúc cũ cho tới khi hết cửa sổ rollback.
-- Bản mới phải đọc được dữ liệu cũ và tránh ghi giá trị mà stable không hiểu nếu vẫn có khả năng rollback.
-- Message mới cần tương thích với consumer cũ; cân nhắc nâng consumer trước producer.
-- Các thao tác tạo đơn, thanh toán, gửi thông báo và phát event cần idempotency hoặc cơ chế chống xử lý lặp.
-- Không để Canary gửi email, charge tiền, gọi webhook hoặc phát hành hành động bên ngoài chỉ vì synthetic test gửi request.
+- Use expand–migrate–contract for schema changes; keep old structures until the rollback window ends.
+- The new version must read old data and avoid writing values that stable cannot understand while rollback remains possible.
+- New messages must be compatible with old consumers; consider upgrading consumers before producers.
+- Operations like order creation, payment, notification sending, and event emission need idempotency or deduplication mechanisms.
+- Prevent Canary from sending emails, charging money, calling webhooks, or triggering external actions solely due to synthetic test requests.
 
-Nếu cần kiểm tra code mà không muốn tạo side effect production, có thể dùng traffic mirroring với bản sao dữ liệu đã khử nhạy cảm hoặc chế độ chỉ đọc. Cần phân biệt rõ shadow traffic với Canary thật: phản hồi của shadow không đi tới người dùng, trong khi Canary phục vụ một phần request thật.
+If you want to test code without creating production side effects, you can use traffic mirroring with sanitized data copies or a read-only mode. Clearly distinguish shadow traffic from a real Canary: shadow responses do not reach users, whereas Canary serves a portion of real requests.
 
-Đưa tỷ lệ Canary về 0 chỉ ngăn request mới được định tuyến tới bản đó theo cơ chế đang dùng. Nó không xóa dữ liệu đã ghi, thu hồi message đã phát, hủy tác vụ đang chạy hoặc tự đóng kết nối dài. Runbook phải nêu cách xử lý các tác động còn tồn tại.
+Setting Canary traffic to 0 only stops new requests from being routed to that version under the active mechanism. It does not delete already-written data, recall emitted messages, cancel running tasks, or automatically close long-lived connections. The runbook must state how to handle lingering effects.
 
-## 10. Dừng Canary và rollback
+## 10. Stopping Canary and rolling back
 
-Khi có tín hiệu không đạt, phản ứng cần nhanh và rõ. Thông thường, bước đầu là ngừng tăng tỷ lệ và đưa weight Canary về 0 hoặc loại cohort khỏi bản mới. Sau đó kiểm tra kết nối đang mở và tác vụ nền.
+When signals fail, the response must be fast and clear. Typically, the first step is to stop increasing the ratio and set Canary weight to 0 or remove the cohort from the new version. Then inspect open connections and background tasks.
 
-Một trình tự xử lý có thể gồm:
+A response sequence may include:
 
-1. Xác nhận tín hiệu vi phạm và phạm vi ảnh hưởng; với lỗi nghiêm trọng, dừng ngay theo tiêu chí đã định.
-2. Đưa weight Canary về 0 hoặc tắt rule/cohort chọn bản mới.
-3. Xác minh request mới không còn được gửi tới Canary từ các điểm vào và zone liên quan.
-4. Drain kết nối, request dài và job đang chạy theo timeout đã cấu hình.
-5. Giữ lại log, metric, trace, release ID và mẫu request để điều tra.
-6. Kiểm tra dữ liệu, queue, giao dịch và side effect mà Canary đã tạo.
-7. Chỉ gỡ Pod hoặc môi trường Canary sau khi đã xử lý các kết nối và tác vụ còn tồn tại.
+1. Confirm the breached signal and blast radius; for critical errors, stop immediately per predefined criteria.
+2. Set Canary weight to 0 or disable the rule/cohort selecting the new version.
+3. Verify new requests are no longer routed to Canary from relevant entry points and zones.
+4. Drain connections, long-lived requests, and running jobs according to configured timeouts.
+5. Preserve logs, metrics, traces, release IDs, and sample requests for investigation.
+6. Inspect data, queues, transactions, and side effects created by Canary.
+7. Remove Canary Pods or environment only after lingering connections and tasks have been handled.
 
-Ví dụ với Gateway API, đưa trọng số Canary về 0 và stable về 100:
+For example, with Gateway API, set Canary weight to 0 and stable to 100:
 
 ```yaml
 backendRefs:
@@ -271,66 +271,66 @@ backendRefs:
     weight: 0
 ```
 
-Đây là đoạn cấu hình minh họa; phải cập nhật đúng `HTTPRoute` và kiểm tra controller đã áp dụng route. Không kết luận rollback hoàn tất chỉ vì API server chấp nhận manifest. Xác minh traffic theo backend và request thực.
+This is an illustrative snippet; the exact `HTTPRoute` must be updated and verified to be applied by the controller. Do not conclude rollback is complete just because the API server accepted the manifest. Verify traffic per backend and real requests.
 
-Nếu dữ liệu do Canary ghi không tương thích với stable, không chuyển traffic về stable một cách máy móc. Có thể cần tắt feature flag, phát hành bản sửa tương thích (roll forward), chạy migration sửa dữ liệu hoặc phục hồi có kiểm soát. Rollback route và rollback dữ liệu là hai công việc khác nhau.
+If data written by Canary is incompatible with stable, do not blindly shift traffic back to stable. You may need to disable a feature flag, release a compatible fix (roll forward), run a data-fixing migration, or perform controlled recovery. Route rollback and data rollback are two distinct tasks.
 
-## 11. Thực hành: phát hành Canary cho checkout API
+## 11. Practice: Canary release for checkout API
 
-**Bối cảnh:** `checkout-api:v1` đang phục vụ production. Nhóm chuẩn bị `v2` với thay đổi cách tính phí vận chuyển. Hệ thống có Kubernetes, Gateway API controller hỗ trợ weighted backend, dashboard metric và database dùng chung. Mục tiêu là đưa `v2` tới một phần nhỏ request, kiểm tra kết quả tính phí rồi mới mở rộng.
+**Scenario:** `checkout-api:v1` is serving production. The team prepares `v2` with a change to shipping fee calculation. The system has Kubernetes, a Gateway API controller supporting weighted backends, a metrics dashboard, and a shared database. The goal is to route `v2` to a small fraction of requests, verify fee calculation results, and then expand.
 
-### Phần A — Chuẩn bị
+### Part A — Preparation
 
-1. Tạo Deployment/Service riêng cho stable và Canary, gắn label/release ID dễ phân biệt.
-2. Xác nhận Canary Ready, có đủ capacity và có thể kết nối các dependency cần thiết.
-3. Kiểm tra thay đổi schema và dữ liệu tương thích với `v1`; bảo đảm không ghi giá trị mới khiến `v1` không đọc được.
-4. Xác định luồng quan trọng: xem phí, tạo đơn, áp dụng mã giảm giá và xác nhận đơn.
-5. Ghi baseline của stable: request rate, 5xx, p95, lỗi nghiệp vụ và tài nguyên.
-6. Đặt tỷ lệ ban đầu, cửa sổ quan sát, số mẫu tối thiểu và ngưỡng dừng.
+1. Create separate Deployments/Services for stable and Canary with easily distinguishable labels/release IDs.
+2. Confirm Canary is Ready, has sufficient capacity, and can connect to required dependencies.
+3. Verify schema and data changes are compatible with `v1`; ensure no new values are written that `v1` cannot read.
+4. Identify critical flows: fee lookup, order creation, promo code application, and order confirmation.
+5. Record stable's baseline: request rate, 5xx, p95, business errors, and resources.
+6. Set initial ratio, observation window, minimum samples, and stop thresholds.
 
-### Phần B — Mở Canary ở tỷ lệ nhỏ
+### Part B — Open Canary at a small percentage
 
-1. Cập nhật route để chuyển một tỷ lệ nhỏ, ví dụ 5%, tới Service Canary.
-2. Xác minh route đã được controller áp dụng và request thực sự tới `v2`.
-3. Kiểm tra metric tách theo release; chạy các luồng nghiệp vụ đại diện.
-4. So sánh phí vận chuyển giữa stable và Canary trên cùng bộ dữ liệu thử; kiểm tra sai lệch làm tròn và điều kiện biên.
-5. Chờ đủ mẫu và ghi lại kết quả quyết định.
+1. Update the route to shift a small percentage, e.g., 5%, to the Canary Service.
+2. Verify the route has been applied by the controller and requests actually reach `v2`.
+3. Check metrics segmented by release; run representative business flows.
+4. Compare shipping fees between stable and Canary on the same test dataset; check rounding discrepancies and edge cases.
+5. Wait for sufficient samples and record the decision outcome.
 
-### Phần C — Tăng tỷ lệ theo từng chặng
+### Part C — Increase percentage in stages
 
-1. Nếu tất cả ngưỡng đạt, tăng tỷ lệ theo kế hoạch đã duyệt.
-2. Sau mỗi lần thay đổi, xác minh traffic distribution, error rate, p95, tài nguyên và kết quả tạo đơn.
-3. Nếu thiếu số mẫu, giữ nguyên tỷ lệ và tiếp tục quan sát.
-4. Nếu có vi phạm, dừng mở rộng và thực hiện quy trình route Canary về 0.
+1. If all thresholds pass, increase the percentage according to the approved plan.
+2. After each change, verify traffic distribution, error rate, p95, resources, and order creation outcomes.
+3. If samples are insufficient, hold the current percentage and continue observing.
+4. If a breach occurs, stop expansion and execute the procedure to route Canary to 0.
 
-### Phần D — Rollback và đối soát
+### Part D — Rollback and reconciliation
 
-Trong môi trường thực hành, tạo một lỗi có kiểm soát ở `v2`, chẳng hạn làm sai kết quả tính phí vượt ngưỡng đã đặt. Đưa tỷ lệ Canary về 0, xác minh request mới quay lại stable, kiểm tra kết nối/job còn chạy và đối soát các đơn đã được tạo bởi Canary. Ghi thời gian phát hiện, thời gian dừng traffic và thời gian hệ thống trở lại trạng thái ổn định.
+In the lab environment, inject a controlled bug into `v2`, such as miscalculating shipping fees beyond the set threshold. Set Canary percentage to 0, verify new requests return to stable, inspect active connections/jobs, and reconcile orders created by Canary. Record time to detect, time to stop traffic, and time for the system to return to a stable state.
 
-### Phiếu ghi kết quả
+### Result sheet
 
-| Hạng mục | Kết quả cần ghi |
+| Item | Required record |
 | --- | --- |
-| Đơn vị phân phối | Request, connection hay cohort user/tenant |
-| Tỷ lệ từng chặng | Stable/Canary và thời điểm thay đổi |
-| Số mẫu | Request, user/tenant và phân bố endpoint |
-| Chỉ số vận hành | 5xx, timeout, p95/p99, CPU/RAM, restart |
-| Chỉ số nghiệp vụ | Phí tính đúng, đơn tạo thành công, dữ liệu trùng/mất |
-| Quyết định | Giữ, tăng tỷ lệ, dừng hoặc rollback; người xác nhận và lý do |
-| Thời gian phục hồi | Từ lúc phát hiện tới khi traffic ổn định trên stable |
-| Side effect | Message, job hoặc giao dịch do Canary tạo và cách đối soát |
+| Distribution unit | Request, connection, or user/tenant cohort |
+| Stage percentages | Stable/Canary ratios and change timestamps |
+| Sample size | Requests, users/tenants, and endpoint distribution |
+| Operational metrics | 5xx, timeouts, p95/p99, CPU/RAM, restarts |
+| Business metrics | Accurate fee calculation, successful order creation, duplicate/missing data |
+| Decision | Hold, increase, stop, or rollback; approver and rationale |
+| Recovery time | From detection until traffic stabilizes on stable |
+| Side effects | Messages, jobs, or transactions created by Canary and reconciliation method |
 
-## 12. Tiêu chí hoàn thành bài thực hành
+## 12. Lab completion criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Giải thích Canary và mục tiêu giới hạn phạm vi ảnh hưởng của bản phát hành mới.
-2. Phân biệt tỷ lệ request/kết nối với tỷ lệ người dùng hoặc cohort.
-3. So sánh Canary với Rolling Update, Blue-Green, A/B testing và traffic mirroring.
-4. Xác định các thành phần cần có để chia traffic, quan sát theo phiên bản và dừng phát hành.
-5. Thiết kế lộ trình tăng tỷ lệ có thời gian, số mẫu và ngưỡng quyết định rõ ràng.
-6. Kiểm tra lỗi, latency, tài nguyên, dữ liệu và kết quả nghiệp vụ theo từng phiên bản.
-7. Giải thích ảnh hưởng của session, kết nối dài, queue và side effect khi đưa traffic về 0.
-8. Thực hành dừng Canary, xác minh stable nhận traffic và đối soát dữ liệu phát sinh.
+1. Explain Canary and its goal of limiting the blast radius of a new release.
+2. Distinguish request/connection percentage from user or cohort percentage.
+3. Compare Canary with Rolling Update, Blue-Green, A/B testing, and traffic mirroring.
+4. Identify required components to split traffic, observe by version, and halt a release.
+5. Design a ramp-up progression with clear duration, sample size, and decision thresholds.
+6. Inspect errors, latency, resources, data, and business outcomes per version.
+7. Explain the impact of sessions, long-lived connections, queues, and side effects when dropping traffic to 0.
+8. Practice stopping Canary, verifying stable receives traffic, and reconciling generated data.
 
-Canary là một quy trình phát hành dựa trên bằng chứng: bắt đầu với phạm vi nhỏ, quan sát đúng phiên bản và đúng hành trình, rồi mới mở rộng. Tỷ lệ traffic chỉ là nút điều khiển; quyết định an toàn phải dựa trên số mẫu đủ tin cậy, tín hiệu vận hành và kết quả nghiệp vụ.
+Canary is an evidence-based release process: start with a small scope, observe the right version and right journey, and only then expand. Traffic share is merely a control knob; safe decisions must rely on reliable sample sizes, operational signals, and business outcomes.

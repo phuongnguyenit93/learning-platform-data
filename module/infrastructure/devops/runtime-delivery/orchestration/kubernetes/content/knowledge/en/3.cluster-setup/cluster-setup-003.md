@@ -1,63 +1,63 @@
-# Tạo cụm Kubernetes cục bộ và kiểm tra node cùng các thành phần hệ thống
+# Creating a Local Kubernetes Cluster and Inspecting Nodes and System Components
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong Kubernetes, cụm (*cluster*) là tập hợp các máy chạy workload dưới sự điều phối của **control plane**. Trước khi triển khai ứng dụng, cần xác minh rằng Kubernetes API truy cập được, các node ở trạng thái sẵn sàng, các thành phần hệ thống hoạt động và mạng nội bộ đủ khả năng phục vụ Pod.
+In Kubernetes, a *cluster* is a set of machines running workloads under the coordination of a **control plane**. Before deploying applications, you need to verify that the Kubernetes API is reachable, nodes are ready, system components are healthy, and internal networking can serve Pods.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo cụm Kubernetes cục bộ gồm **1 control-plane node và 2 worker node** bằng **kind** (*Kubernetes IN Docker*).
-- Phân biệt vai trò của control plane, kubelet, container runtime và các thành phần mạng/DNS.
-- Dùng `kubectl` để xác nhận đúng context, trạng thái node, tình trạng control plane và workload trong namespace `kube-system`.
-- Triển khai workload nhỏ để kiểm chứng quá trình scheduling, phân giải DNS và kết nối qua Service.
-- Đọc triệu chứng lỗi ban đầu, thu thập bằng chứng bằng `describe`, `logs`, `events` và dọn dẹp tài nguyên thử nghiệm.
+- Create a local Kubernetes cluster consisting of **1 control-plane node and 2 worker nodes** using **kind** (*Kubernetes IN Docker*).
+- Distinguish the roles of the control plane, kubelet, container runtime, and networking/DNS components.
+- Use `kubectl` to verify the right context, node status, control plane health, and workloads in the `kube-system` namespace.
+- Deploy a small workload to verify scheduling, DNS resolution, and Service connectivity.
+- Read initial failure symptoms, gather evidence with `describe`, `logs`, and `events`, and clean up test resources.
 
-**Phạm vi:** Hướng dẫn này thiết lập cụm trên máy phát triển phục vụ học tập. Cụm có một control plane nên **không có tính sẵn sàng cao (HA)**, và không đại diện cho quy trình bảo mật, sao lưu, nâng cấp của production.
+**Scope:** This guide sets up a cluster on a development machine for learning. The cluster has a single control plane so it **does not have high availability (HA)**, and does not represent production security, backup, or upgrade procedures.
 
-## 2. Cụm Kubernetes cục bộ hoạt động như thế nào?
+## 2. How Does a Local Kubernetes Cluster Work?
 
-Với **kind**, mỗi node Kubernetes chạy trong một **container trên máy chủ có Docker**. Bên trong node container có `kubelet` và container runtime (thông thường là `containerd`); các Pod ứng dụng lại được runtime của node quản lý. Vì vậy, Docker trên máy cá nhân tạo môi trường chứa các node, còn Kubernetes điều phối Pod **bên trong cụm**.
+With **kind**, each Kubernetes node runs inside a **container on a Docker host**. Inside the node container are `kubelet` and a container runtime (typically `containerd`); application Pods are in turn managed by the node's runtime. Thus, Docker on your personal machine hosts the containers representing nodes, while Kubernetes orchestrates Pods **inside the cluster**.
 
 ```mermaid
 flowchart TB
-    user["Máy phát triển: kubectl, kind, Docker"] -->|"kubectl gọi HTTPS API"| api["kube-apiserver<br/>control-plane node"]
-    api <-->|"Đọc/ghi trạng thái"| etcd["etcd"]
-    sched["kube-scheduler"] -->|"Quan sát và gán Pod vào node qua API"| api
-    ctrl["kube-controller-manager"] -->|"Đối chiếu trạng thái mong muốn"| api
-    cpK["kubelet trên control-plane node"] -->|"Báo trạng thái, nhận PodSpec"| api
-    w1["kubelet trên worker 1"] -->|"Báo trạng thái, nhận PodSpec"| api
-    w2["kubelet trên worker 2"] -->|"Báo trạng thái, nhận PodSpec"| api
-    cpK --> sys["Pod hệ thống"]
-    w1 --> p1["Pod ứng dụng"]
-    w2 --> p2["Pod ứng dụng"]
+    user["Dev machine: kubectl, kind, Docker"] -->|"kubectl calls HTTPS API"| api["kube-apiserver<br/>control-plane node"]
+    api <-->|"Read/write state"| etcd["etcd"]
+    sched["kube-scheduler"] -->|"Watches and assigns Pods to nodes via API"| api
+    ctrl["kube-controller-manager"] -->|"Reconciles desired state"| api
+    cpK["kubelet on control-plane node"] -->|"Reports status, receives PodSpec"| api
+    w1["kubelet on worker 1"] -->|"Reports status, receives PodSpec"| api
+    w2["kubelet on worker 2"] -->|"Reports status, receives PodSpec"| api
+    cpK --> sys["System Pods"]
+    w1 --> p1["Application Pods"]
+    w2 --> p2["Application Pods"]
 ```
 
-| Thành phần | Chức năng cần hiểu | Dấu hiệu có thể kiểm tra |
+| Component | Function to Understand | Verifiable Evidence |
 | --- | --- | --- |
-| `kube-apiserver` | Điểm tiếp nhận lệnh và yêu cầu Kubernetes API | `kubectl cluster-info`, endpoint `/readyz` |
-| `etcd` | Lưu trạng thái cấu hình của cụm | Pod `etcd-...` trên control plane |
-| `kube-scheduler` | Chọn node phù hợp cho Pod chưa được gán node | Pod `kube-scheduler-...`, trường `NODE` của Pod |
-| `kube-controller-manager` | Duy trì trạng thái thực tế tiến về trạng thái mong muốn | Pod `kube-controller-manager-...` |
-| `kubelet` | Agent trên **mỗi node**, quản lý Pod qua container runtime và báo tình trạng node | `kubectl describe node`; không mặc định có Pod riêng mang tên `kubelet` |
-| `kube-proxy` | Thực thi cơ chế Service networking trong cấu hình kind mặc định | DaemonSet/Pod `kube-proxy` trong `kube-system` |
-| CNI, ví dụ `kindnet` | Thiết lập kết nối mạng cho Pod | DaemonSet/Pod `kindnet` trong cụm kind mặc định |
-| `CoreDNS` | Phân giải tên DNS cho Service và Pod | Deployment/Pod `coredns`, truy vấn `nslookup` |
+| `kube-apiserver` | Entry point for commands and Kubernetes API requests | `kubectl cluster-info`, `/readyz` endpoint |
+| `etcd` | Stores cluster configuration state | Pod `etcd-...` on the control plane |
+| `kube-scheduler` | Selects an appropriate node for unassigned Pods | Pod `kube-scheduler-...`, Pod's `NODE` field |
+| `kube-controller-manager` | Drives actual state toward desired state | Pod `kube-controller-manager-...` |
+| `kubelet` | Agent on **each node**, manages Pods via the container runtime and reports node status | `kubectl describe node`; does not run as a dedicated `kubelet` Pod by default |
+| `kube-proxy` | Implements Service networking in the default kind configuration | DaemonSet/Pod `kube-proxy` in `kube-system` |
+| CNI, e.g., `kindnet` | Establishes Pod network connectivity | DaemonSet/Pod `kindnet` in the default kind cluster |
+| `CoreDNS` | Resolves DNS names for Services and Pods | Deployment/Pod `coredns`, `nslookup` queries |
 
-**Nguyên tắc trạng thái mong muốn:** Khi tạo Deployment có một replica, Kubernetes ghi nhận yêu cầu đó qua API. Controller tạo/duy trì Pod tương ứng, scheduler chọn node và kubelet trên node đó làm cho Pod chạy. Quan sát bằng `kubectl` giúp xác minh từng mắt xích của quá trình điều phối.
+**Desired state principle:** When creating a Deployment with one replica, Kubernetes records that request via the API. Controllers create/maintain the corresponding Pod, the scheduler picks a node, and kubelet on that node makes the Pod run. Observing with `kubectl` verifies each link in the orchestration chain.
 
-> Không suy luận rằng Docker host, container node và Pod là cùng một lớp. Lệnh `docker ps` trên máy phát triển cho thấy **các node kind**; lệnh `kubectl get pods` cho thấy **Pod Kubernetes**.
+> Do not assume that the Docker host, node containers, and Pods are at the same layer. Running `docker ps` on the development machine shows **the kind nodes**; running `kubectl get pods` shows **Kubernetes Pods**.
 
-## 3. Chuẩn bị môi trường
+## 3. Environment Preparation
 
-Hướng dẫn sử dụng **Docker + kind + kubectl**. Cài đặt các công cụ theo hệ điều hành từ trang chính thức trước khi chạy. Ví dụ lệnh được viết để dùng được trong Bash và PowerShell, trừ thao tác tạo tệp cấu hình ở bước kế tiếp.
+This guide uses **Docker + kind + kubectl**. Install the tools for your OS from official sources before running commands. Command examples are written to work in both Bash and PowerShell, except for creating the config file in the next step.
 
-- **Docker Engine** đang chạy; trên Windows có thể dùng Docker Desktop với backend WSL 2 và chế độ Linux containers.
-- **kind** để tạo, liệt kê và xóa cụm cục bộ.
-- **kubectl** tương thích với phiên bản Kubernetes của cụm (nên chênh lệch tối đa một minor version so với API server).
-- Kết nối Internet để tải node image và container image trong lần chạy đầu.
-- Tài nguyên khuyến nghị cho ví dụ ba node: khoảng **4 CPU logic, 6–8 GiB RAM khả dụng** và đủ dung lượng đĩa cho image. Nhu cầu thực tế thay đổi theo hệ điều hành và image.
+- **Docker Engine** running; on Windows you can use Docker Desktop with the WSL 2 backend and Linux containers mode.
+- **kind** to create, list, and delete local clusters.
+- **kubectl** compatible with the cluster's Kubernetes version (ideally within one minor version skew of the API server).
+- Internet access to pull node images and container images on the first run.
+- Recommended resources for the three-node example: around **4 logical CPUs, 6–8 GiB available RAM**, and sufficient disk space for images. Actual needs vary by OS and images.
 
-Xác nhận công cụ:
+Verify tools:
 
 ```bash
 docker version
@@ -66,22 +66,22 @@ kind version
 kubectl version --client
 ```
 
-Kết quả `docker info` phải cho biết kiểu hệ điều hành container phù hợp, thông thường là `linux`; `docker version` cần truy cập được server. Nếu Docker chưa khởi động hoặc đang ở chế độ Windows containers, hãy sửa lỗi đó trước khi tạo cluster.
+`docker info` should report an appropriate container OS type, usually `linux`; `docker version` must reach the server. If Docker has not started or is in Windows containers mode, resolve that before creating the cluster.
 
-**Bảo vệ context hiện có:** Nếu máy bạn đã truy cập cụm khác, ghi nhớ context đang sử dụng trước khi làm bài:
+**Protecting your existing context:** If your machine already accesses other clusters, note the current context before doing the lab:
 
 ```bash
 kubectl config current-context
 kubectl config get-contexts
 ```
 
-Lệnh đầu có thể báo chưa có current context trên máy mới cài, và điều đó chưa phải lỗi. Khi kết thúc bài, bạn có thể chuyển lại context ban đầu.
+The first command may report no current context on a freshly installed machine, which is not an error. When finished with the lab, you can switch back to your original context.
 
-## 4. Tạo cụm gồm ba node với kind
+## 4. Creating a Three-Node Cluster with kind
 
-### 4.1. Viết cấu hình cụm
+### 4.1. Writing the Cluster Configuration
 
-Trong một thư mục thực hành trên máy, tạo tệp `kind-config.yaml` có nội dung chính xác:
+In a practice directory on your machine, create `kind-config.yaml` with the exact content:
 
 ```yaml
 kind: Cluster
@@ -92,21 +92,21 @@ nodes:
   - role: worker
 ```
 
-Cấu hình khai báo **một control plane** để quản lý trạng thái và **hai worker** để thực thi workload. kind tự lo các thành phần nền tảng mặc định cần thiết cho bài tập. Không cần cài kubeadm, etcd hoặc CNI riêng trên máy phát triển.
+This configuration declares **one control plane** to manage state and **two workers** to execute workloads. kind handles the default foundational components needed for the exercise. There is no need to install kubeadm, etcd, or a separate CNI on your development machine.
 
-### 4.2. Khởi tạo cluster
+### 4.2. Initializing the Cluster
 
-Chạy ở thư mục chứa `kind-config.yaml`:
+Run in the directory containing `kind-config.yaml`:
 
 ```bash
 kind create cluster --name lab-k8s --config kind-config.yaml --wait 5m
 ```
 
-- `--name lab-k8s`: đặt tên cụm để không nhầm với cụm khác.
-- `--config`: áp dụng cấu hình số lượng/vai trò node.
-- `--wait 5m`: yêu cầu kind chờ control plane đạt trạng thái sẵn sàng, tối đa năm phút. Việc trả về thành công **chưa thay thế** các kiểm tra end-to-end bên dưới.
+- `--name lab-k8s`: names the cluster to avoid confusion with other clusters.
+- `--config`: applies the node count/role configuration.
+- `--wait 5m`: tells kind to wait up to five minutes for the control plane to reach readiness. Returning successfully **does not replace** the end-to-end checks below.
 
-kind thường tạo context Kubernetes có tên **`kind-lab-k8s`** trong kubeconfig. Xác minh và chủ động chọn context trước mọi lệnh tiếp theo:
+kind usually creates a Kubernetes context named **`kind-lab-k8s`** in kubeconfig. Verify and explicitly select the context before any further commands:
 
 ```bash
 kind get clusters
@@ -116,16 +116,16 @@ kubectl config current-context
 kubectl cluster-info --context kind-lab-k8s
 ```
 
-Kỳ vọng `kind get clusters` liệt kê `lab-k8s`, `current-context` là `kind-lab-k8s` và `cluster-info` hiển thị Kubernetes control plane cùng địa chỉ API (thường là địa chỉ localhost với cổng được ánh xạ từ Docker). Không cố định cổng API vì kind có thể chọn cổng khác mỗi lần tạo cụm.
+Expect `kind get clusters` to list `lab-k8s`, `current-context` to be `kind-lab-k8s`, and `cluster-info` to display the Kubernetes control plane and API address (usually a localhost address with a port mapped from Docker). Do not hardcode the API port because kind may choose a different port each time a cluster is created.
 
-### 4.3. Kiểm tra các node
+### 4.3. Inspecting the Nodes
 
 ```bash
 kubectl get nodes -o wide
 kubectl wait --for=condition=Ready nodes --all --timeout=180s
 ```
 
-Ví dụ **minh họa** (phiên bản, IP, tuổi và thứ tự có thể khác):
+**Illustrative** example (version, IP, age, and order may differ):
 
 ```text
 NAME                    STATUS   ROLES           AGE   VERSION
@@ -134,29 +134,29 @@ lab-k8s-worker          Ready    <none>          ...   v1.x.y
 lab-k8s-worker2         Ready    <none>          ...   v1.x.y
 ```
 
-Tiêu chí đạt: **đủ ba node**, đều có `STATUS=Ready`. Cột `ROLES=<none>` của worker có thể là **bình thường** vì đây chỉ là nhãn hiển thị, không phải dấu hiệu node lỗi. Vai trò worker không bắt buộc có nhãn riêng; hãy dùng trạng thái, taint và Pod được đặt lên node để phân tích scheduling.
+Passing criteria: **all three nodes** present with `STATUS=Ready`. `ROLES=<none>` on workers can be **normal** since it is just a display label, not an error signal. Worker roles do not require a dedicated label; use status, taints, and scheduled Pods to analyze scheduling.
 
-Khảo sát một node, thay tên theo kết quả thực tế nếu cần:
+Inspect a node, replacing the name with the actual output if needed:
 
 ```bash
 kubectl describe node lab-k8s-worker
 ```
 
-Tập trung đọc các mục:
+Focus on these sections:
 
-| Mục từ `describe node` | Cách diễn giải |
+| Section from `describe node` | How to Interpret |
 | --- | --- |
-| `Conditions` | `Ready=True` là dấu hiệu node phục vụ workload; xem thêm `MemoryPressure`, `DiskPressure`, `PIDPressure`, `NetworkUnavailable` nếu hiện diện |
-| `Capacity` / `Allocatable` | Tài nguyên tổng và phần tài nguyên có thể dùng cho Pod |
-| `Taints` | Ràng buộc ảnh hưởng khả năng scheduler đặt Pod |
-| `Non-terminated Pods` | Danh sách Pod hiện có trên node |
-| `Events` | Các sự kiện liên quan đến vòng đời node, nếu còn trong thời hạn lưu sự kiện |
+| `Conditions` | `Ready=True` indicates the node serves workloads; also inspect `MemoryPressure`, `DiskPressure`, `PIDPressure`, `NetworkUnavailable` if present |
+| `Capacity` / `Allocatable` | Total resources and resources available for Pods |
+| `Taints` | Constraints affecting the scheduler's ability to place Pods |
+| `Non-terminated Pods` | List of Pods currently on the node |
+| `Events` | Events related to node lifecycle, if still within the event retention period |
 
-**Lưu ý:** `Ready=True` là điều kiện cần, chưa chứng minh ứng dụng có thể pull image, phân giải DNS hoặc truy cập Service. Vì vậy phải kiểm tra tiếp hệ thống và chạy smoke test.
+**Note:** `Ready=True` is a necessary condition, but it does not prove applications can pull images, resolve DNS, or reach Services. Therefore you must continue checking system components and running a smoke test.
 
-## 5. Kiểm tra control plane và các thành phần hệ thống
+## 5. Inspecting the Control Plane and System Components
 
-### 5.1. API server và trạng thái sẵn sàng
+### 5.1. API Server and Readiness Status
 
 ```bash
 kubectl cluster-info
@@ -164,9 +164,9 @@ kubectl get --raw='/readyz'
 kubectl get --raw='/readyz?verbose'
 ```
 
-Kỳ vọng `/readyz` trả `ok`; biến thể verbose liệt kê các bước kiểm tra readiness của API server. Endpoint này nói về **API server**, không phải phép kiểm tra toàn bộ node, DNS hoặc ứng dụng. Nếu API không truy cập được, kiểm tra context, trạng thái Docker và cụm kind trước.
+Expect `/readyz` to return `ok`; the verbose variant lists individual readiness checks of the API server. This endpoint checks the **API server**, not all nodes, DNS, or applications. If the API is unreachable, check the context, Docker status, and kind cluster first.
 
-### 5.2. Quan sát namespace kube-system
+### 5.2. Observing the kube-system Namespace
 
 ```bash
 kubectl get pods -n kube-system -o wide
@@ -175,43 +175,43 @@ kubectl rollout status deployment/coredns -n kube-system --timeout=180s
 kubectl get pods -A -o wide
 ```
 
-Thông thường ở cụm kind mặc định bạn sẽ thấy:
+Typically in a default kind cluster you will see:
 
-- Các **static Pod** của control plane: `kube-apiserver`, `etcd`, `kube-controller-manager`, `kube-scheduler` trên control-plane node. Những Pod này do kubelet quản lý từ manifest tĩnh và được biểu diễn trong API bằng *mirror Pod*.
-- Deployment `coredns`: cung cấp DNS nội bộ cụm; cần đủ replica sẵn sàng.
-- DaemonSet `kube-proxy`: chạy agent mạng Service trên các node theo cấu hình mặc định.
-- DaemonSet CNI `kindnet` trong các cụm kind dùng cấu hình mạng mặc định; số Pod thường theo số node thích hợp.
+- **Static Pods** of the control plane: `kube-apiserver`, `etcd`, `kube-controller-manager`, `kube-scheduler` on the control-plane node. These Pods are managed by kubelet from static manifests and represented in the API as *mirror Pods*.
+- Deployment `coredns`: provides internal cluster DNS; needs enough ready replicas.
+- DaemonSet `kube-proxy`: runs the Service networking agent on nodes in the default configuration.
+- CNI DaemonSet `kindnet` in kind clusters using the default network configuration; Pod count typically matches the appropriate nodes.
 
-Tập trung vào `READY`, `STATUS`, `RESTARTS`, `NODE` và thời gian tồn tại của Pod. Sau khi khởi tạo, một số Pod có thể tạm thời `ContainerCreating`; chờ một khoảng ngắn và kiểm tra lại. Pod thuộc Job đã hoàn thành có thể hiển thị `Completed` mà không phải lỗi.
+Focus on `READY`, `STATUS`, `RESTARTS`, `NODE`, and Pod age. Shortly after creation, some Pods may briefly show `ContainerCreating`; wait a short time and check again. Pods belonging to a finished Job may display `Completed` without being an error.
 
-**Không áp đặt danh sách Pod cố định cho mọi phiên bản kind:** cấu hình Kubernetes, bản kind và tùy chọn mạng có thể làm thành phần triển khai khác nhau. Mục tiêu là biết **vai trò**, xác minh thành phần thực sự được bật và giải thích được sự khác biệt.
+**Do not assume a fixed Pod list for every kind version:** Kubernetes configuration, kind release, and networking options can change deployed components. The goal is to know **roles**, verify which components are actually enabled, and explain differences.
 
-### 5.3. Kiểm tra sự kiện và StorageClass
+### 5.3. Checking Events and StorageClass
 
 ```bash
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 kubectl get storageclass
 ```
 
-Sự kiện giúp truy vết `FailedScheduling`, `FailedMount`, lỗi tải image và lỗi khởi động container. Sự kiện có thời hạn lưu hữu hạn nên không thay thế log hoặc hệ thống quan sát dài hạn.
+Events help trace `FailedScheduling`, `FailedMount`, image pull errors, and container startup errors. Events have a finite retention period and do not replace logs or long-term observability systems.
 
-`StorageClass` cho biết cụm có lớp cấp phát volume động hay không. Một số bản/phân phối kind cài lớp lưu trữ mặc định để thử nghiệm, nhưng **không nên mặc định rằng mọi cụm Kubernetes đều có**. Bài này chưa tạo PVC, vì trọng tâm là sẵn sàng của node và mạng.
+`StorageClass` shows whether the cluster has a dynamic volume provisioning class. Some kind versions/distributions install a default storage class for testing, but **do not assume every Kubernetes cluster has one**. This lesson does not create a PVC yet, as the focus is node and network readiness.
 
-Lệnh `kubectl top nodes` yêu cầu **Metrics Server** hoặc API metrics tương đương; kind không mặc nhiên cung cấp Metrics Server. Nếu `top` báo không có Metrics API thì không thể kết luận cluster bị hỏng.
+`kubectl top nodes` requires **Metrics Server** or an equivalent metrics API; kind does not provide Metrics Server by default. If `top` reports no Metrics API, you cannot conclude the cluster is broken.
 
-## 6. Kiểm thử end-to-end: scheduling, DNS và Service
+## 6. End-to-End Testing: Scheduling, DNS, and Service
 
-Để chứng minh cụm dùng được, tạo namespace riêng rồi chạy một Deployment nginx, một Service nội bộ và một Pod kiểm thử DNS/HTTP.
+To prove the cluster is usable, create a dedicated namespace and run an nginx Deployment, an internal Service, and a DNS/HTTP test Pod.
 
-### 6.1. Tạo workload thử nghiệm
+### 6.1. Creating the Test Workload
 
-Trước hết xác minh lại context đang trỏ đúng cụm cục bộ:
+First re-verify that the context points to the local cluster:
 
 ```bash
 kubectl config current-context
 ```
 
-Kết quả phải là `kind-lab-k8s`. Sau đó chạy:
+The output must be `kind-lab-k8s`. Then run:
 
 ```bash
 kubectl create namespace cluster-lab
@@ -222,17 +222,17 @@ kubectl -n cluster-lab get deployment,pods,services -o wide
 kubectl -n cluster-lab get endpointslices -l kubernetes.io/service-name=web
 ```
 
-Các kết quả cần thấy:
+Expected results:
 
-1. Deployment `web` có đủ replica sẵn sàng; Pod tương ứng có `STATUS=Running`.
-2. Pod được gán một node trong cột `NODE`, chứng tỏ scheduler và kubelet đã xử lý workload.
-3. Service `web` có loại `ClusterIP` và cổng TCP 80; EndpointSlice có endpoint cho Pod `web` sẵn sàng. IP của Pod và ClusterIP có thể thay đổi sau mỗi lần tạo.
+1. Deployment `web` has its replica available; the corresponding Pod has `STATUS=Running`.
+2. The Pod is assigned to a node in the `NODE` column, showing that the scheduler and kubelet processed the workload.
+3. Service `web` has type `ClusterIP` and TCP port 80; EndpointSlice has an endpoint for the ready `web` Pod. Pod IP and ClusterIP may change on each creation.
 
-Deployment là ví dụ trực quan cho trạng thái mong muốn: nếu container chưa khởi động, Deployment có thể đã tồn tại nhưng `AVAILABLE` vẫn bằng 0. Không xem lệnh `create` thành công là dấu hiệu ứng dụng đã sẵn sàng.
+Deployment is a clear illustration of desired state: if the container has not started yet, the Deployment may exist while `AVAILABLE` remains 0. Do not treat a successful `create` command as proof that the application is ready.
 
-### 6.2. Kiểm tra DNS và truy cập Service từ bên trong cụm
+### 6.2. Testing DNS and Service Access from Inside the Cluster
 
-Tạo một Pod BusyBox tồn tại đủ lâu để chạy lệnh qua `kubectl exec`:
+Create a BusyBox Pod that stays up long enough to run commands via `kubectl exec`:
 
 ```bash
 kubectl -n cluster-lab run toolbox --image=busybox:1.36 --restart=Never -- sleep 3600
@@ -242,26 +242,26 @@ kubectl -n cluster-lab exec toolbox -- nslookup web.cluster-lab.svc.cluster.loca
 kubectl -n cluster-lab exec toolbox -- wget -qO- http://web:80
 ```
 
-Diễn giải:
+Interpretation:
 
-- `kubernetes.default.svc.cluster.local` phân giải thành ClusterIP của Service `kubernetes` tích hợp trong namespace `default`: bằng chứng DNS cụm hoạt động.
-- `web.cluster-lab.svc.cluster.local` phân giải được: CoreDNS nhận biết tên Service trong namespace `cluster-lab`.
-- `wget` trả về HTML trang mặc định của nginx: ít nhất một luồng lưu lượng từ Pod kiểm thử qua Service đã tới Pod backend.
+- `kubernetes.default.svc.cluster.local` resolves to the ClusterIP of the built-in `kubernetes` Service in the `default` namespace: proof that cluster DNS works.
+- `web.cluster-lab.svc.cluster.local` resolves: CoreDNS recognizes Service names in namespace `cluster-lab`.
+- `wget` returns the default nginx HTML page: at least one traffic path from the test Pod through the Service reached a backend Pod.
 
-Tên rút gọn `web` hoạt động vì Pod `toolbox` và Service `web` cùng namespace. Tên đầy đủ giúp tránh nhầm namespace. Bài kiểm thử này xác nhận đường đi Service/DNS cơ bản; nó **không tự động chứng minh** lưu lượng đã đi qua hai worker khác nhau. Muốn đánh giá mạng liên node, phải quan sát `NODE` của hai Pod và chủ động bố trí chúng trên hai node khác nhau.
+The short name `web` works because Pod `toolbox` and Service `web` are in the same namespace. Using the full name helps avoid namespace confusion. This test verifies basic Service/DNS paths; it **does not automatically prove** that traffic crossed two different workers. To evaluate inter-node networking, check the `NODE` of both Pods and explicitly schedule them on two different nodes.
 
-Khi đã hoàn tất:
+When finished:
 
 ```bash
 kubectl -n cluster-lab get pods -o wide
 kubectl delete namespace cluster-lab
 ```
 
-Xóa namespace sẽ xóa Deployment, Service và Pod thử nghiệm trong đó. Chỉ thực hiện khi context vẫn là `kind-lab-k8s`.
+Deleting the namespace deletes the Deployment, Service, and test Pods inside it. Only run this while the context is still `kind-lab-k8s`.
 
-## 7. Xử lý sự cố theo bằng chứng
+## 7. Evidence-Based Troubleshooting
 
-Bắt đầu từ **phạm vi hẹp nhất đang lỗi**: công cụ/Docker → context/API → node → Pod hệ thống → Pod ứng dụng → DNS/Service. Các lệnh chẩn đoán thường dùng:
+Start from the **narrowest failing scope**: tools/Docker → context/API → node → system Pods → application Pods → DNS/Service. Common diagnostic commands:
 
 ```bash
 kind get clusters
@@ -272,42 +272,42 @@ kubectl get events -A --sort-by=.metadata.creationTimestamp
 kubectl describe node lab-k8s-worker
 ```
 
-Khi biết tên Pod cụ thể, dùng `kubectl describe pod <ten-pod> -n <namespace>`, `kubectl logs <ten-pod> -n <namespace>` và `kubectl logs <ten-pod> -n <namespace> --previous` (nếu có container từng chạy rồi khởi động lại). Trong PowerShell/Bash, **thay** các chuỗi đặt trong dấu `<...>` bằng tên thực tế trước khi chạy.
+When you know a specific Pod name, use `kubectl describe pod <pod-name> -n <namespace>`, `kubectl logs <pod-name> -n <namespace>`, and `kubectl logs <pod-name> -n <namespace> --previous` (if a container previously ran and restarted). In PowerShell/Bash, **replace** strings in `<...>` with the actual names before running.
 
-| Triệu chứng | Kiểm tra trước | Nguyên nhân thường gặp và hướng xử lý |
+| Symptom | Check First | Common Causes and Remediation |
 | --- | --- | --- |
-| `kind create cluster` không kết nối Docker | `docker version`, `docker info` | Docker daemon chưa chạy; Docker Desktop đang dùng Windows containers; cần bật Linux containers |
-| Tạo cluster lỗi khi tải image | Output của `kind create cluster`, kết nối registry | Kết nối Internet, DNS, proxy, firewall hoặc disk; kiểm tra khả năng pull image và cấu hình proxy của môi trường |
-| `kubectl` báo `connection refused` hoặc timeout | `kubectl config current-context`, `kind get clusters`, `docker ps` | Sai context; cụm đã bị xóa; node container/control plane chưa khởi động |
-| Node `NotReady` | `kubectl describe node ...` và `kubectl get pods -n kube-system` | Thiếu CPU/RAM/đĩa, lỗi kubelet hoặc CNI; đọc `Conditions` và `Events` trước khi sửa |
-| CoreDNS `Pending` / `CrashLoopBackOff` | `kubectl describe pod`, `kubectl logs -n kube-system deployment/coredns` | Scheduling, mạng, cấu hình hoặc giới hạn tài nguyên; không thể kết luận chỉ từ tên trạng thái |
-| Pod thử nghiệm `Pending` | `kubectl -n cluster-lab describe pod ...` | Thiếu tài nguyên, taint/affinity, hoặc scheduler chưa tìm được node; đọc `FailedScheduling` |
-| Pod `ImagePullBackOff` | `kubectl describe pod` và Events | Image sai, lỗi registry, giới hạn mạng hoặc xác thực |
-| DNS phân giải được nhưng HTTP thất bại | `get pods,svc,endpointslices`; `describe` Pod | Backend chưa Ready, Service không có endpoint sẵn sàng, cổng hoặc selector không khớp, hoặc sự cố mạng |
-| `kubectl top nodes` lỗi | `kubectl get apiservices` | Metrics API chưa được cài; không phải bằng chứng trực tiếp node bị `NotReady` |
+| `kind create cluster` cannot connect to Docker | `docker version`, `docker info` | Docker daemon not running; Docker Desktop using Windows containers; switch to Linux containers |
+| Cluster creation fails pulling images | Output of `kind create cluster`, registry connectivity | Internet connection, DNS, proxy, firewall, or disk; check image pull capability and environment proxy settings |
+| `kubectl` reports `connection refused` or timeout | `kubectl config current-context`, `kind get clusters`, `docker ps` | Wrong context; cluster deleted; node/control-plane container not started |
+| Node `NotReady` | `kubectl describe node ...` and `kubectl get pods -n kube-system` | Insufficient CPU/RAM/disk, kubelet or CNI failure; read `Conditions` and `Events` before fixing |
+| CoreDNS `Pending` / `CrashLoopBackOff` | `kubectl describe pod`, `kubectl logs -n kube-system deployment/coredns` | Scheduling, networking, configuration, or resource limits; cannot conclude from status name alone |
+| Test Pod `Pending` | `kubectl -n cluster-lab describe pod ...` | Resource shortage, taint/affinity, or scheduler cannot find a node; read `FailedScheduling` |
+| Pod `ImagePullBackOff` | `kubectl describe pod` and Events | Wrong image, registry error, network restriction, or authentication |
+| DNS resolves but HTTP fails | `get pods,svc,endpointslices`; `describe` Pod | Backend not Ready, Service has no ready endpoints, port or selector mismatch, or network issue |
+| `kubectl top nodes` errors | `kubectl get apiservices` | Metrics API not installed; not direct evidence of a node being `NotReady` |
 
-Nếu các đối tượng API chưa đủ thông tin hoặc cluster chưa khởi động, thu thập log từ kind:
+If API objects do not provide enough information or the cluster has not started, collect logs from kind:
 
 ```bash
 kind export logs --name lab-k8s ./kind-logs
 ```
 
-Thư mục `kind-logs` chứa bằng chứng giúp kiểm tra kubelet, control plane và môi trường node. Tránh tự xóa dữ liệu của cluster để “thử lại” khi chưa xác định nguyên nhân; việc tạo lại có thể che mất dấu vết lỗi.
+The `kind-logs` directory holds evidence to inspect kubelet, the control plane, and the node environment. Avoid deleting cluster data just to "retry" before identifying the root cause; recreating can erase failure traces.
 
-### Ví dụ phân tích: Pod mãi ở Pending
+### Analysis Example: Pod Stuck in Pending
 
-Giả sử `kubectl -n cluster-lab get pods` hiển thị `web-...` ở `Pending`. Thực hiện theo thứ tự:
+Suppose `kubectl -n cluster-lab get pods` shows `web-...` in `Pending`. Follow this order:
 
-1. `kubectl -n cluster-lab describe pod <ten-pod>`: xem mục `Events` có `FailedScheduling` hay không.
-2. `kubectl get nodes` và `kubectl describe node ...`: đối chiếu `Ready`, `Allocatable`, `Taints`.
-3. Nếu `FailedScheduling` báo thiếu CPU/memory, giảm workload hoặc tăng tài nguyên Docker host; nếu báo taint, rà soát toleration và node phù hợp.
-4. Nếu Pod đã có `NODE` nhưng container chưa chạy, chuyển sang xem kéo image, mount volume và log của container. Đừng tiếp tục quy mọi lỗi cho scheduler.
+1. `kubectl -n cluster-lab describe pod <pod-name>`: inspect `Events` for `FailedScheduling`.
+2. `kubectl get nodes` and `kubectl describe node ...`: cross-check `Ready`, `Allocatable`, and `Taints`.
+3. If `FailedScheduling` reports insufficient CPU/memory, reduce the workload or increase Docker host resources; if it reports a taint, review tolerations and eligible nodes.
+4. If the Pod already has a `NODE` assigned but the container is not running, move on to inspect image pulling, volume mounts, and container logs. Stop blaming the scheduler for every failure.
 
-Cách này đi từ triệu chứng → bằng chứng → giả thuyết → thay đổi nhỏ có thể kiểm chứng.
+This approach moves from symptoms → evidence → hypothesis → small verifiable change.
 
-## 8. Dọn dẹp và giữ an toàn môi trường
+## 8. Cleanup and Environment Safety
 
-Nếu còn cần học các bài tiếp theo, **giữ cụm** và chỉ xóa namespace `cluster-lab` như bước 6. Nếu không cần cụm nữa, xác nhận tên rồi xóa:
+If you still need the cluster for upcoming lessons, **keep the cluster** and delete only the `cluster-lab` namespace as in step 6. If you no longer need the cluster, verify its name and delete it:
 
 ```bash
 kind get clusters
@@ -315,41 +315,41 @@ kind delete cluster --name lab-k8s
 kind get clusters
 ```
 
-Lệnh xóa cluster phá hủy toàn bộ dữ liệu Kubernetes nằm **trong cụm kind đó**, bao gồm Pod, Service và volume cục bộ gắn với cụm. Không dùng lệnh này cho cluster chứa dữ liệu bạn muốn giữ.
+Deleting a cluster destroys all Kubernetes data **inside that kind cluster**, including Pods, Services, and local volumes attached to the cluster. Do not run this command on a cluster holding data you want to keep.
 
-Nếu ban đầu đang dùng context khác, đưa `kubectl` về context cũ bằng:
+If you were originally using another context, return `kubectl` to the previous context with:
 
 ```bash
 kubectl config get-contexts
-kubectl config use-context TEN_CONTEXT_TRUOC_DO
+kubectl config use-context PREVIOUS_CONTEXT_NAME
 ```
 
-Thay `TEN_CONTEXT_TRUOC_DO` bằng tên đã ghi ở bước 3. Sau khi xóa kind cluster, context tương ứng thường cũng được kind dọn khỏi kubeconfig.
+Replace `PREVIOUS_CONTEXT_NAME` with the name noted in step 3. After deleting a kind cluster, its corresponding context is usually also removed from kubeconfig by kind.
 
-## 9. Tự đánh giá kết quả
+## 9. Self-Assessment of Results
 
-Một cụm đạt mục tiêu thực hành khi bạn **tự giải thích được bằng chứng**, không chỉ sao chép một màn hình lệnh thành công:
+A cluster meets the lab objective when you can **explain the evidence yourself**, rather than copying a screen of successful commands:
 
-| Điều cần chứng minh | Bằng chứng tối thiểu |
+| What to Prove | Minimum Evidence |
 | --- | --- |
-| Đang thao tác đúng cụm | `kubectl config current-context` là `kind-lab-k8s` |
-| Control plane nhận yêu cầu | `kubectl cluster-info` truy cập được và `/readyz` trả `ok` |
-| Node có thể nhận workload | Ba node đều `Ready`; `describe node` không cho thấy áp lực/tình huống chặn phù hợp |
-| Thành phần nền tảng đang phục vụ | CoreDNS sẵn sàng; các Pod control plane và thành phần mạng được bật hoạt động bình thường |
-| Scheduling và kubelet hoạt động | Deployment `web` có replica `Available`, Pod `Running` và được gán node |
-| DNS/Service khả dụng | Pod `toolbox` phân giải tên Service và nhận HTML từ `http://web:80` |
+| Operating on the right cluster | `kubectl config current-context` is `kind-lab-k8s` |
+| Control plane accepts requests | `kubectl cluster-info` is reachable and `/readyz` returns `ok` |
+| Nodes can accept workloads | All three nodes are `Ready`; `describe node` shows no blocking pressure/conditions |
+| Core components are serving | CoreDNS is ready; control plane Pods and enabled network components are running normally |
+| Scheduling and kubelet work | Deployment `web` has `Available` replicas, Pod is `Running` and assigned to a node |
+| DNS/Service available | Pod `toolbox` resolves the Service name and receives HTML from `http://web:80` |
 
-**Câu hỏi ôn tập**
+**Review Questions**
 
-1. Vì sao `kubectl get nodes` báo `Ready` chưa đủ chứng minh DNS và Service hoạt động?
-2. Tại sao ở cụm kind, bạn có thể thấy ba node bằng `docker ps` nhưng phải dùng `kubectl` để xem Pod chạy trong node?
-3. Khi Deployment tồn tại nhưng Pod ở `Pending`, scheduler, kubelet và container runtime có thể đang ở những giai đoạn nào?
-4. Vì sao worker có `ROLES=<none>` không đồng nghĩa node không phục vụ workload?
-5. Nếu `nslookup web.cluster-lab.svc.cluster.local` thành công nhưng `wget http://web:80` thất bại, bạn kiểm tra đối tượng nào tiếp theo và tại sao?
+1. Why is `kubectl get nodes` showing `Ready` insufficient to prove DNS and Services work?
+2. Why can you see three nodes in a kind cluster with `docker ps`, yet must use `kubectl` to see Pods running inside the nodes?
+3. When a Deployment exists but its Pod is `Pending`, which stages might the scheduler, kubelet, and container runtime be at?
+4. Why does a worker with `ROLES=<none>` not mean the node cannot serve workloads?
+5. If `nslookup web.cluster-lab.svc.cluster.local` succeeds but `wget http://web:80` fails, which objects do you check next and why?
 
-Kết nối với phần orchestration rộng hơn: cụm vừa tạo là môi trường để tiếp tục học **Deployment/ReplicaSet**, **Service networking**, **storage**, **scheduling**, **RBAC** và **autoscaling**. Các chức năng này đều dựa vào vòng điều khiển trạng thái mong muốn, nhưng có thể đòi hỏi addon hoặc cấu hình khác trước khi thử nghiệm.
+Connecting to broader orchestration: the cluster just created is your environment to continue learning **Deployments/ReplicaSets**, **Service networking**, **storage**, **scheduling**, **RBAC**, and **autoscaling**. These capabilities all rely on desired-state control loops, though some may require additional addons or configuration before testing.
 
-### Tài liệu tham khảo
+### References
 
 - [kind – Quick Start](https://kind.sigs.k8s.io/docs/user/quick-start/)
 - [Kubernetes – Install Tools](https://kubernetes.io/docs/tasks/tools/)

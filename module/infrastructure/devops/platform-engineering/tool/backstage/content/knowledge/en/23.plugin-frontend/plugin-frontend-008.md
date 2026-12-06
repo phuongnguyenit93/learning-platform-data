@@ -1,113 +1,113 @@
-# Xử lý trạng thái tải, rỗng, lỗi và từ chối quyền
+# Handling Loading, Empty, Error, and Access-Denied States
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-Frontend plugin của Backstage thường hiển thị dữ liệu lấy từ Software Catalog, TechDocs, CI/CD, Kubernetes, Git provider hoặc API riêng của tổ chức. Dữ liệu có thể chưa tải xong, không tồn tại, rỗng hợp lệ, lỗi do mạng, hoặc bị từ chối vì người dùng không có quyền. Mỗi trường hợp cần cách trình bày và hành động tiếp theo khác nhau.
+Backstage frontend plugins commonly display data fetched from the Software Catalog, TechDocs, CI/CD, Kubernetes, Git providers, or internal organizational APIs. Data may still be loading, non-existent, legitimately empty, failing due to network issues, or denied because the user lacks permissions. Each case requires distinct presentation and next steps.
 
-Nếu plugin chỉ có hai trạng thái “có dữ liệu” và “không có dữ liệu”, người dùng sẽ khó phân biệt:
+If a plugin only has two states—"has data" and "no data"—users cannot distinguish whether:
 
-- Hệ thống vẫn đang tải.
-- Service chưa có bản ghi nào.
-- Bộ lọc hiện tại không tìm thấy kết quả.
-- Request thất bại do backend hoặc upstream.
-- Người dùng chưa đăng nhập hoặc không được phép xem.
-- Dữ liệu cũ vẫn đang hiển thị trong lúc refresh.
+- The system is still loading.
+- The service has no records yet.
+- The current filter returned no matches.
+- The request failed in the backend or upstream.
+- The user is not signed in or is unauthorized to view the data.
+- Stale data is still displayed while refreshing.
 
-Những trạng thái này ảnh hưởng trực tiếp tới khả năng vận hành. Ví dụ, trang deployment trống có thể bị hiểu nhầm là không có deployment, trong khi thực tế request trả 403. Một spinner chạy vô hạn có thể che lỗi 401. Nút retry không giải quyết được trường hợp người dùng chưa được cấp quyền.
+These states directly impact operability. For instance, an empty deployment view can be mistaken for zero deployments when the request actually returned 403. An infinite spinner can mask a 401 error. A retry button cannot resolve missing user permissions.
 
-Bài học thuộc chương **Plugin frontend** của module DEVOPS_BACKSTAGE, tập trung vào cách thiết kế trạng thái giao diện khi plugin tải và trình bày dữ liệu. Sau bài học, bạn có thể:
+This lesson belongs to the **Frontend Plugins** chapter of the DEVOPS_BACKSTAGE module and focuses on designing UI states when plugins load and present data. After this lesson, you will be able to:
 
-1. Mô hình hóa trạng thái request thành các nhánh loading, success, empty, error và denied.
-2. Phân biệt trạng thái tải dữ liệu với trạng thái kiểm tra permission.
-3. Hiển thị loading, empty state, error state và access-denied state phù hợp.
-4. Xử lý retry, refresh, timeout, stale data và request bị hủy.
-5. Dùng Utility API và permission hooks của Backstage đúng mục đích.
-6. Kiểm thử các nhánh UI bằng API mocks và React Testing Library.
+1. Model request states into `loading`, `success`, `empty`, `error`, and `denied` branches.
+2. Separate data loading states from permission check states.
+3. Render appropriate loading, empty, error, and access-denied states.
+4. Handle retries, refreshes, timeouts, stale data, and aborted requests.
+5. Use Backstage Utility APIs and permission hooks properly.
+6. Test UI branches with API mocks and React Testing Library.
 
-## 2. Mô hình trạng thái giao diện
+## 2. UI State Model
 
-### 2.1. Các trạng thái cần phân biệt
+### 2.1. States to Distinguish
 
-Một data view tối thiểu cần các trạng thái sau:
+At a minimum, a data view needs the following states:
 
-| Trạng thái | Ý nghĩa | Giao diện phù hợp |
+| State | Meaning | Appropriate UI |
 | --- | --- | --- |
-| `loading` | Request đầu tiên chưa hoàn tất | Skeleton hoặc progress kèm ngữ cảnh |
-| `success` | Có dữ liệu để hiển thị | Bảng, danh sách, card hoặc biểu đồ |
-| `empty` | Request thành công nhưng tập dữ liệu rỗng | Empty state giải thích và gợi ý bước tiếp theo |
-| `error` | Request thất bại vì mạng, backend, upstream hoặc dữ liệu không hợp lệ | Thông báo lỗi và hành động retry phù hợp |
-| `denied` | Người dùng đã được xác định nhưng không có quyền truy cập | Access-denied state, hướng dẫn xin quyền hoặc liên hệ owner |
-| `notFound` | Resource được yêu cầu không tồn tại hoặc không còn khả dụng | Thông báo resource không tìm thấy, liên kết quay lại |
+| `loading` | Initial request has not completed | Skeleton or progress indicator with context |
+| `success` | Data is available to display | Table, list, card, or chart |
+| `empty` | Request succeeded but the dataset is empty | Empty state explaining why and suggesting next steps |
+| `error` | Request failed due to network, backend, upstream, or invalid data | Error message and appropriate retry action |
+| `denied` | User is authenticated but lacks permission | Access-denied state guiding how to request access or contact owner |
+| `notFound` | Requested resource does not exist or is unavailable | Not-found message with link back |
 
-`denied` thường được phát hiện từ permission check hoặc HTTP 403; `notFound` thường tương ứng HTTP 404. Tuy nhiên, backend có thể cố ý trả 404 thay cho 403 để không tiết lộ resource có tồn tại hay không. Frontend phải tuân theo contract của backend thay vì tự suy diễn.
+`denied` is typically detected via permission checks or HTTP 403; `notFound` usually corresponds to HTTP 404. However, a backend may intentionally return 404 instead of 403 to avoid leaking resource existence. The frontend must follow the backend contract rather than guessing.
 
-### 2.2. State machine cho request
+### 2.2. Request State Machine
 
-Luồng thông thường:
+Typical flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> loading
-    loading --> success: Có dữ liệu
-    loading --> empty: Thành công, không có bản ghi
-    loading --> denied: Không được phép
-    loading --> notFound: Không tìm thấy resource
-    loading --> error: Request thất bại
-    success --> loading: Refresh toàn bộ
-    success --> refreshing: Refresh nền
-    refreshing --> success: Nhận dữ liệu mới
-    refreshing --> error: Refresh lỗi, giữ dữ liệu cũ
-    empty --> loading: Thay filter hoặc refresh
+    loading --> success: Has data
+    loading --> empty: Succeeded, no records
+    loading --> denied: Unauthorized
+    loading --> notFound: Resource not found
+    loading --> error: Request failed
+    success --> loading: Full refresh
+    success --> refreshing: Background refresh
+    refreshing --> success: Received new data
+    refreshing --> error: Refresh failed, keep stale data
+    empty --> loading: Filter changed or refresh
     error --> loading: Retry
-    denied --> loading: Quyền thay đổi hoặc user thử lại
-    notFound --> loading: Resource được tạo lại hoặc đổi target
+    denied --> loading: Permissions changed or user retries
+    notFound --> loading: Resource recreated or target changed
 ```
 
-State machine cần phân biệt lần tải đầu với refresh nền. Khi đã có dữ liệu, một lần refresh không nhất thiết phải xóa toàn bộ nội dung và hiển thị màn hình trắng. Có thể giữ dữ liệu cũ, hiển thị progress nhỏ và thông báo thời điểm cập nhật.
+The state machine should distinguish initial loads from background refreshes. Once data exists, a refresh does not necessarily have to wipe the view and show a blank screen. You can retain existing data, show a subtle progress indicator, and display the last updated timestamp.
 
-### 2.3. Phân biệt empty với error
+### 2.3. Distinguishing Empty from Error
 
-Empty là kết quả hợp lệ của một request thành công. Ví dụ:
+Empty is a valid outcome of a successful request. Examples:
 
-- Component chưa có deployment history.
-- User chưa tạo template task nào.
-- Bộ lọc không khớp bản ghi.
-- Catalog query trả về danh sách rỗng.
+- Component has no deployment history yet.
+- User has not created any template tasks.
+- Filters match no records.
+- Catalog query returns an empty list.
 
-Error là khi plugin không lấy được kết quả đáng tin cậy. Ví dụ:
+Error occurs when the plugin cannot obtain a trustworthy result. Examples:
 
-- Network offline hoặc request timeout.
-- Backend trả 500 hoặc upstream trả 503.
-- Token hết hạn.
-- Response không đúng schema mong đợi.
+- Network offline or request timeout.
+- Backend returns 500 or upstream returns 503.
+- Token expired.
+- Response violates the expected schema.
 
-Không chuyển mọi lỗi thành `[]`. Nếu API lỗi rồi frontend coi như danh sách rỗng, người dùng sẽ nhận thông tin sai rằng không có resource.
+Never turn every error into `[]`. If an API fails and the frontend treats it as an empty list, users receive the misleading impression that no resources exist.
 
-### 2.4. Phân biệt empty dataset và empty filter result
+### 2.4. Distinguishing Empty Datasets from Empty Filter Results
 
-Hai trường hợp này cũng nên có thông điệp riêng:
+These two cases also warrant separate messages:
 
-- **Chưa có dữ liệu:** “Service chưa có deployment nào.” Có thể gợi ý cách tạo deployment nếu user có quyền.
-- **Không có kết quả theo bộ lọc:** “Không có deployment phù hợp với bộ lọc hiện tại.” Có thể cung cấp nút xóa filter.
+- **No data yet:** "This service has no deployments yet." May suggest creating a deployment if the user has permission.
+- **No filter matches:** "No deployments match the current filters." May provide a button to clear filters.
 
-Không hiển thị nút “Create” nếu người dùng không có quyền tạo resource. Empty state không phải lý do để bỏ qua authorization.
+Do not display a "Create" button if the user lacks permission to create resources. An empty state is no excuse to bypass authorization.
 
-## 3. Tách trạng thái tải dữ liệu và trạng thái permission
+## 3. Separating Data Loading State from Permission State
 
-### 3.1. Permission loading không phải data loading
+### 3.1. Permission Loading Is Not Data Loading
 
-Plugin có thể cần hỏi Permission Framework trước khi tải dữ liệu hoặc hiển thị action. Hai request này có vòng đời riêng:
+A plugin may need to query the Permission Framework before fetching data or rendering actions. These two requests have separate lifecycles:
 
-1. Kiểm tra permission đang được xử lý.
-2. Nếu permission được cho phép, bắt đầu tải dữ liệu.
-3. Nếu permission bị từ chối, hiển thị access-denied state.
-4. Nếu permission service lỗi, thể hiện trạng thái không xác định hoặc lỗi kiểm tra quyền theo policy của ứng dụng.
+1. Permission check is in flight.
+2. If permission is allowed, start loading data.
+3. If permission is denied, render the access-denied state.
+4. If the permission service fails, show an indeterminate or permission-check error state per app policy.
 
-Không dùng một spinner chung cho cả permission và data nếu điều đó khiến người dùng không biết plugin đang chờ bước nào. Với thao tác nhạy cảm, không tải dữ liệu trước khi biết user được phép xem resource.
+Do not share a single generic spinner for both permission and data if it prevents users from knowing which step is blocking. For sensitive operations, do not fetch data before confirming the user is allowed to view the resource.
 
-### 3.2. Dùng usePermission
+### 3.2. Using usePermission
 
-`usePermission` từ `@backstage/plugin-permission-react` trả về trạng thái bất đồng bộ gồm `loading` và `allowed`. Với resource permission, truyền `resourceRef` để policy có thể đánh giá đúng resource:
+`usePermission` from `@backstage/plugin-permission-react` returns asynchronous state including `loading` and `allowed`. For resource permissions, pass `resourceRef` so policies can evaluate against the specific resource:
 
 ```tsx
 import { usePermission } from '@backstage/plugin-permission-react';
@@ -139,13 +139,13 @@ export function DeploymentCard({ entityRef }: { entityRef: string }) {
 }
 ```
 
-`deploymentReadPermission` là resource permission do plugin khai báo. `entityRef` phải là định danh entity đã được xác định, ví dụ `component:default/payment-api`. Khi `resourceRef` chưa có, `allowed` luôn là false; vì vậy cần chờ resource reference sẵn sàng trước khi kết luận bị từ chối.
+`deploymentReadPermission` is a resource permission declared by the plugin. `entityRef` must be a resolved entity identifier, such as `component:default/payment-api`. When `resourceRef` is missing, `allowed` is always false; wait until the resource reference is ready before concluding access is denied.
 
-`usePermission` sử dụng stale-while-revalidate để giảm nhấp nháy UI khi quyết định quyền được cập nhật. Dù vậy, backend vẫn phải enforce permission trên mọi route bảo vệ dữ liệu hoặc mutation. Kiểm tra ở frontend chỉ giúp ẩn/disable thành phần và báo sớm cho người dùng.
+`usePermission` uses stale-while-revalidate to minimize UI flicker while permission decisions refresh. Even so, the backend must enforce permissions on every route protecting data or mutations. Frontend checks only help hide/disable UI elements and give early feedback.
 
-### 3.3. Dùng RequirePermission cho vùng UI
+### 3.3. Using RequirePermission for UI Regions
 
-Nếu một khu vực chỉ dành cho user có permission, có thể dùng `RequirePermission`:
+If a whole section is restricted to users with a permission, you can use `RequirePermission`:
 
 ```tsx
 import { RequirePermission } from '@backstage/plugin-permission-react';
@@ -164,44 +164,44 @@ export function DeploymentActions({ entityRef }: { entityRef: string }) {
 }
 ```
 
-Với thao tác quan trọng, có thể dùng `usePermission` để disable nút và giải thích lý do; dùng `RequirePermission` khi toàn bộ vùng UI nên được ẩn với user không có quyền. Cả hai chỉ là lớp UX. Backend route/action vẫn phải kiểm tra quyền.
+For critical operations, you can use `usePermission` to disable a button and explain why; use `RequirePermission` when an entire UI region should be hidden from unauthorized users. Both are strictly UX layers. Backend routes/actions must still enforce authorization.
 
-### 3.4. Khi permission service gặp lỗi
+### 3.4. When the Permission Service Fails
 
-Không được coi lỗi khi gọi Permission Framework là `allowed: true`. Khi chưa xác minh được quyền, hãy giữ trạng thái không cho phép thực hiện action. UI có thể:
+Never treat a Permission Framework error as `allowed: true`. While permissions cannot be verified, keep actions disallowed. The UI can:
 
-- Hiển thị “Không thể xác minh quyền lúc này”.
-- Cho phép tải lại permission state bằng cơ chế phù hợp của plugin hoặc tải lại trang.
-- Giữ action disabled cho tới khi có kết quả hợp lệ.
-- Báo lỗi qua Error API nếu đây là lỗi bất thường cần theo dõi.
+- Display "Unable to verify permissions right now."
+- Allow reloading permission state via the plugin's mechanism or refreshing the page.
+- Keep actions disabled until a valid decision arrives.
+- Report the error via the Error API if it is an unexpected fault requiring monitoring.
 
-Đừng gộp “bị từ chối” và “không thể kiểm tra quyền” thành cùng một thông điệp nếu người dùng cần biết có thể xin quyền hay cần thử lại sau.
+Do not merge "permission denied" and "unable to check permissions" into the same message when users need to know whether to request access or try again later.
 
-## 4. Loading state
+## 4. Loading State
 
-### 4.1. Dùng skeleton cho lần tải đầu
+### 4.1. Using Skeletons for Initial Loads
 
-Skeleton phù hợp khi người dùng biết loại nội dung sắp xuất hiện, ví dụ:
+Skeletons work well when users know the shape of incoming content, such as:
 
-- Placeholder cho hàng trong bảng deployment.
-- Khung card health.
-- Placeholder cho biểu đồ metric.
+- Placeholder rows in a deployment table.
+- Health card frames.
+- Metric chart placeholders.
 
-Progress indicator phù hợp cho thao tác ngắn, ít cấu trúc hoặc khi nội dung không có bố cục cố định. Dùng spinner toàn trang cho request nhỏ có thể khiến UI mất ổn định và làm người dùng nghĩ ứng dụng bị treo.
+Progress indicators suit short, unstructured operations or content without fixed layouts. Using a full-page spinner for a small request destabilizes the UI and makes the app feel frozen.
 
-### 4.2. Hiển thị ngữ cảnh tải
+### 4.2. Showing Loading Context
 
-Thông báo loading nên mô tả dữ liệu đang được tải:
+Loading messages should describe what is being fetched:
 
-- “Đang tải deployment history…”
-- “Đang kiểm tra quyền xem logs…”
-- “Đang cập nhật trạng thái pipeline…”
+- "Loading deployment history..."
+- "Checking log viewing permissions..."
+- "Refreshing pipeline status..."
 
-Nếu request có thể kéo dài, hiển thị trạng thái chờ có ý nghĩa và không để progress animation chạy vô hạn mà không có thông tin. Có thể cung cấp nút hủy nếu thao tác cho phép.
+If a request may take a while, display meaningful waiting states rather than an endless, uninformative animation. Provide a cancel button if the operation supports cancellation.
 
-### 4.3. Refresh nền và stale data
+### 4.3. Background Refresh and Stale Data
 
-Khi đã có dữ liệu, refresh nền nên giữ nội dung hiện tại:
+Once data is present, background refreshes should retain current content:
 
 ```tsx
 type DataView<T> =
@@ -210,74 +210,74 @@ type DataView<T> =
   | { status: 'success'; data: T; updatedAt: number }
   | { status: 'error'; error: Error; previousData?: T };
 
-// Khi refresh, giữ previousData và hiển thị progress nhỏ.
-// Chỉ thay nội dung khi nhận được response mới hợp lệ.
+// During refresh, keep previousData and show a subtle progress indicator.
+// Only replace content once a valid new response arrives.
 ```
 
-Nếu refresh lỗi nhưng có `previousData`, có thể tiếp tục hiển thị dữ liệu cũ kèm nhãn “Không thể cập nhật; dữ liệu lần cuối lúc …”. Không gắn màu xanh hoặc nhãn healthy cho dữ liệu đã quá hạn. Với màn hình ra quyết định production, cần hiển thị rõ độ mới của dữ liệu.
+If a refresh fails while `previousData` exists, keep showing the stale data alongside a label like "Could not refresh; last updated at ...". Never apply green/healthy styling to expired data. For production decision screens, clearly indicate data freshness.
 
-## 5. Empty state
+## 5. Empty State
 
-### 5.1. Empty state phải giải thích nguyên nhân
+### 5.1. Empty States Must Explain the Reason
 
-Một empty state tốt trả lời:
+A good empty state answers:
 
-1. Hiện tại có gì? Không có deployment, task, alert hay tài liệu nào?
-2. Vì sao danh sách trống? Chưa tạo, chưa ingest, hay filter không khớp?
-3. Người dùng có thể làm gì tiếp theo?
+1. What is currently missing? No deployments, tasks, alerts, or docs?
+2. Why is the list empty? Not created yet, not ingested, or filtered out?
+3. What can the user do next?
 
-Ví dụ:
+Example:
 
 ```text
-Chưa có deployment nào
-Service này chưa ghi nhận lần triển khai nào trong môi trường staging.
-Khi có release đầu tiên, lịch sử triển khai sẽ xuất hiện ở đây.
+No deployments yet
+This service has no recorded deployments in staging.
+Once the first release runs, deployment history will appear here.
 ```
 
-### 5.2. Empty state có hành động
+### 5.2. Actionable Empty States
 
-Nếu có hành động tiếp theo:
+When a follow-up action exists:
 
-- Nút “Tạo tài liệu” khi user có permission tạo tài liệu.
-- Nút “Xóa bộ lọc” khi filter không có kết quả.
-- Liên kết tới hướng dẫn onboarding khi service chưa có metadata.
-- Liên kết tới owner khi dữ liệu phải do nhóm khác cung cấp.
+- "Create documentation" button when the user has permission to create docs.
+- "Clear filters" button when filters return zero results.
+- Link to onboarding docs when a service lacks metadata.
+- Link to the owner when another team must supply the data.
 
-Nếu user không có quyền, không trình bày CTA như thể họ có thể thực hiện. Có thể thay bằng hướng dẫn liên hệ owner hoặc yêu cầu access.
+If the user lacks permission, do not present a CTA as if they can execute it. Replace it with guidance to contact the owner or request access.
 
-### 5.3. Empty response và lỗi cấu hình
+### 5.3. Empty Responses vs. Configuration Errors
 
-Một API trả danh sách rỗng có thể là hợp lệ, nhưng nếu plugin mong đợi ít nhất một cấu hình bắt buộc thì đó có thể là lỗi cấu hình. Ví dụ API trả 200 với `items: []` vì service chưa đăng ký pipeline; giao diện nên nói “Chưa kết nối pipeline” nếu contract có trạng thái này, thay vì chỉ hiển thị “Không có dữ liệu”.
+An API returning an empty list may be valid, yet if the plugin expects at least one required setup, it may indicate misconfiguration. For instance, if the API returns 200 with `items: []` because the service has not registered a pipeline, the UI should say "Pipeline not connected yet" if the contract models that state, rather than merely "No data".
 
-Hãy phân biệt:
+Distinguish between:
 
-- Dữ liệu nghiệp vụ rỗng.
-- Chưa cấu hình integration.
-- Không tìm thấy entity.
-- User không được phép xem.
-- Backend trả response không đúng contract.
+- Empty domain data.
+- Unconfigured integration.
+- Entity not found.
+- User unauthorized to view.
+- Backend response violating contract.
 
-## 6. Error state và phân loại lỗi
+## 6. Error States and Error Classification
 
-### 6.1. Nhóm lỗi thường gặp
+### 6.1. Common Error Categories
 
-| Lỗi | Ý nghĩa | Hướng xử lý UI |
+| Error | Meaning | UI handling |
 | --- | --- | --- |
-| 400 / `InputError` | Input không hợp lệ | Hiển thị field/parameter cần sửa |
-| 401 / `AuthenticationError` | Chưa đăng nhập hoặc credential hết hạn | Hướng dẫn đăng nhập lại hoặc kết nối provider |
-| 403 / `NotAllowedError` | Không có quyền | Access denied; không retry vô ích |
-| 404 / `NotFoundError` | Resource không tồn tại hoặc bị che giấu | Báo không tìm thấy, quay lại Catalog |
-| 409 / `ConflictError` | Trạng thái resource xung đột | Làm mới dữ liệu và yêu cầu người dùng xem lại |
-| 429 | Rate limit | Tôn trọng `Retry-After`, retry có backoff |
-| 5xx / `ServiceUnavailableError` | Backend/upstream tạm thời lỗi | Retry có giới hạn, hiển thị trạng thái dịch vụ |
-| Network/timeout | Không nhận được response | Kiểm tra kết nối, cho retry |
-| Parse/schema error | Response không đúng định dạng mong đợi | Báo lỗi tải dữ liệu, ghi nhận lỗi kỹ thuật |
+| 400 / `InputError` | Invalid input | Highlight the field/parameter to correct |
+| 401 / `AuthenticationError` | Not signed in or expired credentials | Prompt user to sign in again or reconnect provider |
+| 403 / `NotAllowedError` | Unauthorized | Access denied; do not retry pointlessly |
+| 404 / `NotFoundError` | Resource missing or hidden | Show not-found message, navigate back to Catalog |
+| 409 / `ConflictError` | Conflicting resource state | Refresh data and ask user to review |
+| 429 | Rate limited | Honor `Retry-After`, retry with backoff |
+| 5xx / `ServiceUnavailableError` | Temporary backend/upstream failure | Bounded retry, show service status |
+| Network/timeout | No response received | Check connection, allow retry |
+| Parse/schema error | Response violates expected format | Report data loading error, log technical fault |
 
-Không đưa raw stack trace, upstream HTML error page hoặc credential vào UI. Thông báo người dùng nên ngắn, còn log kỹ thuật cần có error type, request/correlation ID và plugin context.
+Never surface raw stack traces, upstream HTML error pages, or credentials in the UI. User messages should be concise, while technical logs should record error type, request/correlation ID, and plugin context.
 
-### 6.2. Dùng ResponseError để nhận diện HTTP failure
+### 6.2. Using ResponseError to Identify HTTP Failures
 
-Backstage package `@backstage/errors` cung cấp `ResponseError.fromResponse` để chuyển HTTP response không thành công thành lỗi có `statusCode`, `statusText`, `body` và `cause`:
+The `@backstage/errors` package provides `ResponseError.fromResponse` to convert failed HTTP responses into errors carrying `statusCode`, `statusText`, `body`, and `cause`:
 
 ```tsx
 import { ResponseError } from '@backstage/errors';
@@ -293,49 +293,49 @@ async function loadDeployments(url: string): Promise<Deployment[]> {
 }
 ```
 
-Hàm này tiêu thụ response body để parse lỗi. Vì vậy, hãy kiểm tra `response.ok` trước khi gọi. Nếu backend trả lỗi theo Backstage ErrorResponse format, `cause` có thể được nhận diện bằng các guard như `NotAllowedError.is(error.cause)` hoặc `NotFoundError.is(error.cause)`.
+This helper consumes the response body to parse the error. Always check `response.ok` before calling it. If the backend returns errors in Backstage's `ErrorResponse` format, `cause` can be identified using guards like `NotAllowedError.is(error.cause)` or `NotFoundError.is(error.cause)`.
 
-### 6.3. Không coi mọi 403 là lỗi hệ thống
+### 6.3. Do Not Treat Every 403 as a System Error
 
-403 thường là permission denial và cần thông điệp riêng. Không nên hiển thị “Server đang gặp sự cố” hoặc nút retry chung. Nếu người dùng cần quyền:
+403 typically signals a permission denial and needs a dedicated message. Never display "The server is having trouble" or a generic retry button. When users need access:
 
-- Nêu resource bị giới hạn nếu policy cho phép tiết lộ tên resource.
-- Cho biết nhóm owner hoặc đường dẫn xin quyền.
-- Không lộ dữ liệu đã bị chặn trong message, URL hoặc log frontend.
+- Mention the restricted resource if policy permits revealing the resource name.
+- Identify the owner group or access request path.
+- Never leak blocked data in messages, URLs, or frontend logs.
 
-Nếu 403 xuất hiện sau khi `usePermission` đã trả allowed, quyền có thể đã bị thu hồi giữa hai request hoặc backend policy khác với frontend policy. Hãy coi backend là nguồn quyết định cuối cùng và cập nhật UI sang denied.
+If a 403 occurs after `usePermission` returned allowed, permissions may have been revoked between requests or backend policy differs from frontend policy. Treat the backend as the final authority and transition the UI to denied.
 
-### 6.4. Phân biệt 401 và 403
+### 6.4. Distinguishing 401 and 403
 
-- 401: caller chưa được xác thực hợp lệ; có thể cần sign in hoặc refresh credential.
-- 403: caller đã được xác thực nhưng không được phép thực hiện operation.
+- 401: caller is not validly authenticated; may need to sign in or refresh credentials.
+- 403: caller is authenticated but not permitted to perform the operation.
 
-Nếu hệ thống cố ý trả 404 để che resource, frontend phải hiển thị theo contract đó và không suy luận rằng resource chắc chắn không tồn tại.
+If the system deliberately returns 404 to conceal a resource, the frontend must follow that contract rather than inferring the resource truly does not exist.
 
-### 6.5. Lỗi khi tải nền
+### 6.5. Errors During Background Loads
 
-Khi một tác vụ nền thất bại nhưng nội dung chính vẫn hiển thị, có thể:
+When a background task fails while primary content remains visible, you can:
 
-- Giữ nội dung hiện tại.
-- Hiển thị inline message hoặc toast ngắn.
-- Ghi nhận lỗi qua Error API nếu cần quan sát.
-- Cho retry riêng tác vụ nền.
+- Retain existing content.
+- Show an inline message or brief toast.
+- Report the error via the Error API if observability is needed.
+- Allow retrying just the background task.
 
-Backstage Error API phù hợp để báo các lỗi bất đồng bộ cần app xử lý/thu thập. Nếu lỗi có thể giải thích ngay tại form hoặc panel, ưu tiên inline feedback; có thể gửi Error API ở chế độ hidden để phục vụ telemetry khi cần.
+The Backstage Error API is intended for reporting async errors that the app should handle/collect. If an error can be explained directly inside a form or panel, prefer inline feedback; you can still post to the Error API in `hidden` mode for telemetry if needed.
 
-## 7. Tải dữ liệu qua Utility API của Backstage
+## 7. Loading Data via Backstage Utility APIs
 
-### 7.1. Dùng API ref thay vì tự cấu hình endpoint rải rác
+### 7.1. Using API Refs Instead of Scattering Endpoint Config
 
-Backstage Utility APIs cung cấp các khả năng dùng chung như:
+Backstage Utility APIs provide shared capabilities such as:
 
-- Discovery: tìm base URL của backend plugin.
-- Fetch: gửi request và tích hợp cơ chế xác thực của Backstage.
-- Identity: đọc danh tính user đang đăng nhập.
-- Error: báo lỗi bất đồng bộ cho app và hệ thống thu thập lỗi.
-- Permission: kiểm tra quyền thông qua Permission Framework.
+- Discovery: resolve backend plugin base URLs.
+- Fetch: dispatch requests with Backstage authentication behavior.
+- Identity: read the signed-in user's identity.
+- Error: report async errors to the app and error collectors.
+- Permission: check permissions through the Permission Framework.
 
-Trong frontend system mới, các API lõi được nhóm trong `coreApis` từ `@backstage/frontend-plugin-api`. `useApi` lấy implementation đã đăng ký theo API ref:
+In the new frontend system, core APIs are grouped in `coreApis` from `@backstage/frontend-plugin-api`. `useApi` retrieves registered implementations by API ref:
 
 ```tsx
 import { coreApis, useApi } from '@backstage/frontend-plugin-api';
@@ -348,11 +348,11 @@ export function PluginHeader() {
 }
 ```
 
-`useApi` lấy Utility API, không tự quản lý trạng thái request dữ liệu của plugin. Request vẫn cần được điều khiển bằng state/hook riêng hoặc data-fetching library. Nếu API ref chưa được đăng ký, `useApi` có thể throw; hãy xử lý đây như lỗi wiring/configuration qua Error Boundary.
+`useApi` retrieves a Utility API; it does not manage request lifecycle state for your plugin. Requests still need explicit state/hooks or a data-fetching library. If an API ref is unregistered, `useApi` may throw; treat that as a wiring/configuration fault via an Error Boundary.
 
-### 7.2. Dùng Discovery API và Fetch API
+### 7.2. Using Discovery API and Fetch API
 
-Ví dụ component tải danh sách deployment từ backend plugin có ID `deployments`:
+Example component fetching a deployment list from a backend plugin with ID `deployments`:
 
 ```tsx
 import { useEffect, useState } from 'react';
@@ -453,13 +453,13 @@ export function DeploymentList({ entityRef }: { entityRef: string }) {
 }
 ```
 
-`Discovery API` lấy base URL theo plugin ID; `Fetch API` gửi request tới backend và có thể tự chèn thông tin xác thực theo cấu hình của Backstage. Ví dụ dùng route riêng theo entity reference để response 404 có thể mang nghĩa entity không tồn tại; route thực tế do backend plugin định nghĩa. Không đặt token vào URL hoặc query string.
+`Discovery API` resolves the base URL by plugin ID; `Fetch API` sends the request to the backend and attaches authentication according to Backstage config. Using a dedicated route per entity reference allows 404 responses to mean the entity does not exist; exact routes are defined by the backend plugin. Never put tokens in URLs or query strings.
 
-`AbortController` hủy request khi component unmount hoặc dependency thay đổi. Biến `active` ngăn response cũ cập nhật state sau khi request mới đã bắt đầu. Đây là hai lớp bảo vệ hữu ích khi user đổi entity/filter nhanh.
+`AbortController` cancels requests when the component unmounts or dependencies change. The `active` flag prevents stale responses from updating state after a newer request starts. These two safeguards are essential when users rapidly switch entities or filters.
 
-### 7.3. Tương thích với frontend system legacy
+### 7.3. Legacy Frontend System Compatibility
 
-Nhiều Backstage app vẫn dùng frontend system cũ. Trong plugin legacy, các API ref thường được import riêng từ `@backstage/core-plugin-api`:
+Many Backstage apps still use the old frontend system. In legacy plugins, API refs are usually imported individually from `@backstage/core-plugin-api`:
 
 ```tsx
 import {
@@ -474,118 +474,118 @@ export function LegacyDeploymentPanel() {
   const fetchApi = useApi(fetchApiRef);
   const errorApi = useApi(errorApiRef);
 
-  // Dùng các API này trong hook tải dữ liệu của component.
+  // Use these APIs in the component's data-fetching hook.
   return <DeploymentPanelContent />;
 }
 ```
 
-Không trộn API refs và cách wiring của hai frontend system một cách tùy tiện. Chọn import theo hệ thống mà app/plugin đang dùng và theo version của Backstage. Frontend system mới đã ổn định từ version 1.0 của các package framework tương ứng; tài liệu hiện hành khuyến nghị migration dần sang hệ thống mới.
+Do not mix API refs and wiring from both frontend systems arbitrarily. Match imports to the active app/plugin system and Backstage version. The new frontend system reached 1.0 stability across the corresponding framework packages; current documentation recommends migrating gradually to the new system.
 
-### 7.4. Khi nào dùng Suspense và Error Boundary?
+### 7.4. When to Use Suspense and Error Boundaries?
 
-Trong frontend system mới:
+In the new frontend system:
 
-- Page/extension boundary cung cấp Suspense fallback để tải extension hoặc promise-valued API.
-- Error Boundary cô lập lỗi render hoặc lỗi khởi tạo không được xử lý bên trong component.
-- `useApi` với API ref có kiểu promise có thể suspend khi promise đang pending và throw khi khởi tạo thất bại.
+- Page/extension boundaries provide Suspense fallbacks for loading extensions or promise-valued APIs.
+- Error Boundaries isolate render errors or unhandled initialization errors inside components.
+- `useApi` on a promise-valued API ref may suspend while pending and throw if initialization fails.
 
-Các boundary này không thay thế state xử lý request nghiệp vụ như danh sách deployment rỗng, HTTP 403 hoặc 503. Những kết quả dự kiến của API cần được bắt và biểu diễn thành UI state ở component. Dùng Error Boundary cho lỗi không mong đợi hoặc lỗi render; dùng inline state cho lỗi request mà người dùng có thể hiểu và xử lý.
+These boundaries do not replace domain request state handling such as empty deployment lists, HTTP 403, or 503. Expected API outcomes must be caught and modeled as UI states inside components. Use Error Boundaries for unexpected errors or render crashes; use inline states for request failures that users can understand and act upon.
 
-## 8. Render state rõ ràng và dễ tiếp cận
+## 8. Rendering Clear and Accessible States
 
-### 8.1. Mỗi state có nội dung và hành động riêng
+### 8.1. Every State Needs Distinct Copy and Actions
 
-Ví dụ cách trình bày:
+Example presentation guide:
 
-| State | Nội dung | Hành động |
+| State | Copy | Action |
 | --- | --- | --- |
-| Loading | “Đang tải deployment…” | Không cần action; tránh nút disabled không giải thích |
-| Empty | “Chưa có deployment cho service này.” | Tạo release hoặc xem hướng dẫn nếu có quyền |
-| Error | “Không thể tải deployment lúc này.” | Retry, xem mã request nếu có |
-| Denied | “Bạn chưa có quyền xem deployment.” | Liên hệ owner hoặc yêu cầu quyền |
-| Not found | “Không tìm thấy service hoặc deployment.” | Quay lại Catalog hoặc kiểm tra URL |
-| Success | Hiển thị dữ liệu và thời điểm cập nhật | Refresh, filter, mở chi tiết |
+| Loading | "Loading deployments..." | No action needed; avoid unexplained disabled buttons |
+| Empty | "No deployments for this service yet." | Create release or view guide if permitted |
+| Error | "Could not load deployments right now." | Retry, display request ID if available |
+| Denied | "You do not have permission to view deployments." | Contact owner or request access |
+| Not found | "Service or deployment not found." | Return to Catalog or verify URL |
+| Success | Display data and last updated time | Refresh, filter, open details |
 
-Không dùng cùng một component có nội dung chung “Something went wrong” cho cả denied, empty và not found. Mỗi trạng thái cần giúp user biết điều gì đã xảy ra và bước tiếp theo nào có ý nghĩa.
+Never reuse a single generic "Something went wrong" component for denied, empty, and not found. Each state should tell users what happened and what meaningful action comes next.
 
-### 8.2. Giữ thông báo ngắn và có ngữ cảnh
+### 8.2. Keep Messages Concise and Contextual
 
-Thông báo tốt:
+Good messages:
 
-- “Không thể tải lịch sử deployment. Hãy thử lại sau.”
-- “Bạn không có quyền xem logs của Component này.”
-- “Không có kết quả phù hợp với bộ lọc hiện tại.”
-- “Dữ liệu được cập nhật lần cuối lúc 14:32; lần refresh mới nhất thất bại.”
+- "Unable to load deployment history. Please try again later."
+- "You do not have permission to view logs for this Component."
+- "No results match the current filters."
+- "Data last updated at 14:32; the latest refresh failed."
 
-Thông báo không tốt:
+Poor messages:
 
-- “Error.”
-- “Failed.”
-- “403 Forbidden: AuthorizationError at line 42…”
-- “No data” khi thực tế request lỗi.
+- "Error."
+- "Failed."
+- "403 Forbidden: AuthorizationError at line 42..."
+- "No data" when the request actually errored.
 
-Không hiển thị raw error message từ upstream nếu message có thể chứa hostname nội bộ, query, token hoặc thông tin nhạy cảm.
+Never show raw upstream error messages if they could expose internal hostnames, queries, tokens, or sensitive details.
 
 ### 8.3. Accessibility
 
-Trạng thái cần được screen reader nhận biết:
+States must be perceivable by screen readers:
 
-- Loading có thể dùng `role="status"` và `aria-live="polite"`.
-- Lỗi cần người dùng chú ý có thể dùng `role="alert"` hoặc alert component tương ứng.
-- Nút Retry phải có label rõ ràng, ví dụ “Thử tải deployment lại”.
-- Không chỉ dùng màu sắc để phân biệt denied, error và success.
-- Khi chuyển sang access-denied hoặc error state, giữ focus hợp lý; không tự động giật focus khi refresh nền.
-- Skeleton không nên thay thế toàn bộ nội dung ngữ nghĩa trong thời gian dài.
+- Loading indicators can use `role="status"` and `aria-live="polite"`.
+- Errors needing immediate attention can use `role="alert"` or an appropriate alert component.
+- Retry buttons must have clear labels, e.g., "Retry loading deployments".
+- Never rely on color alone to distinguish denied, error, and success states.
+- When transitioning to access-denied or error states, manage focus sensibly; never steal focus during background refreshes.
+- Skeletons should not replace semantic content for prolonged periods.
 
-### 8.4. Retry và refresh
+### 8.4. Retries and Refreshes
 
-Retry phù hợp với lỗi tạm thời như network timeout hoặc 503. Không retry tự động vô hạn:
+Retries suit transient errors such as network timeouts or 503s. Never retry infinitely automatically:
 
-- 400: sửa input.
-- 401: xác thực lại.
-- 403: xin quyền hoặc kiểm tra policy.
-- 404: kiểm tra resource reference.
-- 409: đọc lại state và giải quyết conflict.
-- 429: tôn trọng `Retry-After` và backoff.
-- 5xx/network: retry có giới hạn, tăng dần khoảng chờ và có jitter.
+- 400: fix input.
+- 401: re-authenticate.
+- 403: request access or check policy.
+- 404: verify resource reference.
+- 409: reload state and resolve conflict.
+- 429: honor `Retry-After` and back off.
+- 5xx/network: bounded retry with increasing backoff and jitter.
 
-Với refresh nền, giữ dữ liệu cũ nếu an toàn, ghi lại `updatedAt` và thông báo nếu dữ liệu stale. Với dữ liệu nhạy cảm hoặc trạng thái có ảnh hưởng production, có thể yêu cầu refresh thành công trước khi cho phép action tiếp theo.
+For background refreshes, retain stale data when safe, record `updatedAt`, and flag stale data. For sensitive data or production-impacting views, you may require a successful refresh before enabling further actions.
 
-### 8.5. Hủy request và tránh race condition
+### 8.5. Canceling Requests and Preventing Race Conditions
 
-Khi user đổi entity, filter hoặc route:
+When a user changes entities, filters, or routes:
 
-1. Abort request cũ nếu API hỗ trợ `AbortSignal`.
-2. Đánh dấu request cũ không còn active.
-3. Chỉ cho response thuộc request hiện tại cập nhật state.
-4. Không hiển thị lỗi “request aborted” như lỗi hệ thống.
+1. Abort the old request if the API supports `AbortSignal`.
+2. Mark the previous request inactive.
+3. Only allow responses from the current request to update state.
+4. Do not surface "request aborted" as a system error.
 
-Nếu nhiều request chạy song song, dùng request ID hoặc sequence counter để xác định response mới nhất. Không để response của entity trước ghi đè nội dung entity hiện tại.
+If multiple requests run concurrently, use a request ID or sequence counter to identify the latest response. Never let an earlier entity's response overwrite the current entity's view.
 
-## 9. Kiểm thử các trạng thái UI
+## 9. Testing UI States
 
-### 9.1. Kiểm thử theo state matrix
+### 9.1. Testing Against a State Matrix
 
-Mỗi data view nên có test cho ít nhất các trường hợp:
+Every data view should have tests covering at least these cases:
 
-| Kịch bản | Assertion chính |
+| Scenario | Key assertion |
 | --- | --- |
-| Request pending | Loading indicator xuất hiện |
-| Response 200 có dữ liệu | Nội dung dữ liệu được render |
-| Response 200 danh sách rỗng | Empty state xuất hiện, không có error alert |
-| Response 401 | Authentication message hoặc luồng sign-in phù hợp |
-| Response 403 | Access-denied state; không hiển thị dữ liệu |
+| Request pending | Loading indicator is visible |
+| Response 200 with data | Data content is rendered |
+| Response 200 empty list | Empty state appears with no error alert |
+| Response 401 | Authentication message or appropriate sign-in flow |
+| Response 403 | Access-denied state; no data displayed |
 | Response 404 | Not-found state |
-| Response 500/503 | Error state và retry action |
-| Network reject | Error state, không bị treo spinner |
-| Retry thành công | Error được thay bằng success/empty |
-| Unmount khi request pending | Request được abort hoặc response bị bỏ qua |
-| Hai request chạy liên tiếp | Response cũ không ghi đè response mới |
-| Permission loading/denied/allowed | UI action phản ánh đúng từng quyết định |
+| Response 500/503 | Error state and retry action |
+| Network rejection | Error state, spinner does not hang |
+| Retry succeeds | Error transitions to success/empty |
+| Unmount while pending | Request aborted or response ignored |
+| Two sequential requests | Stale response does not overwrite newer response |
+| Permission loading/denied/allowed | UI actions reflect each decision |
 
-### 9.2. Dùng mockApis và renderInTestApp
+### 9.2. Using mockApis and renderInTestApp
 
-Frontend test utilities cung cấp `mockApis` để giả lập Utility API. Có thể mock discovery/fetch và truyền chúng vào `renderInTestApp`:
+Frontend test utilities provide `mockApis` to stub Utility APIs. You can mock discovery/fetch and pass them into `renderInTestApp`:
 
 ```tsx
 import { screen } from '@testing-library/react';
@@ -611,79 +611,79 @@ it('shows the empty state when the backend returns no deployments', async () => 
   );
 
   expect(
-    await screen.findByText(/chưa có deployment/i),
+    await screen.findByText(/no deployments/i),
   ).toBeInTheDocument();
 });
 ```
 
-Đây là khung test minh họa. Điều chỉnh tên component, message và backend route theo plugin. `mockApis.fetch.mock` cho phép kiểm soát response hoặc mô phỏng lỗi; `mockApis.error({ collect: true })` thu thập lỗi để test không bật alert toàn app.
+This is an illustrative test skeleton. Adjust component names, messages, and backend routes to match your plugin. `mockApis.fetch.mock` lets you control responses or simulate errors; `mockApis.error({ collect: true })` captures posted errors so tests do not trigger app-wide alerts.
 
-### 9.3. Giả lập permission
+### 9.3. Mocking Permissions
 
-`mockApis.permission` có thể nhận kết quả authorization cố định hoặc handler. Dùng nó để test cả allow và deny:
+`mockApis.permission` can take static authorization outcomes or custom handlers. Use it to test both allow and deny:
 
-- Khi permission trả ALLOW, component data được mount và request dữ liệu bắt đầu.
-- Khi permission trả DENY, access-denied state xuất hiện và component tải dữ liệu không được mount.
-- Khi permission đang pending, UI hiển thị permission loading.
-- Khi backend trả 403 sau khi frontend đã nhận ALLOW, UI chuyển sang denied.
+- When permission returns ALLOW, the data component mounts and data fetching starts.
+- When permission returns DENY, the access-denied state renders and the data-fetching component does not mount.
+- While permission is pending, the UI shows permission loading.
+- When the backend returns 403 after frontend received ALLOW, the UI transitions to denied.
 
-Test phải xác nhận cả nội dung lẫn side effect. Ví dụ khi DENY, kiểm tra fetch API không được gọi nếu thiết kế yêu cầu kiểm tra quyền trước khi tải.
+Tests must verify both rendered content and side effects. For example, on DENY, verify the fetch API is never invoked if the design requires permission verification before fetching.
 
-### 9.4. Test Error Boundary riêng
+### 9.4. Testing Error Boundaries Separately
 
-Tạo test cho lỗi render/khởi tạo Utility API bị throw để xác nhận Error Boundary hiển thị fallback và phần còn lại của portal vẫn hoạt động. Không dùng Error Boundary test thay cho HTTP error test; 403/404/503 là kết quả request mà component cần xử lý trực tiếp.
+Write tests for render errors or thrown Utility API initializations to verify Error Boundaries display fallback UI while the rest of the portal remains functional. Do not substitute Error Boundary tests for HTTP error tests; 403/404/503 are request outcomes components must handle directly.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Mọi lỗi đều chuyển thành danh sách rỗng | Người dùng tưởng không có dữ liệu | Tách empty và error |
-| Spinner không có timeout hoặc thông tin | UI trông như bị treo | Có deadline, error state và retry |
-| Chỉ ẩn nút ở frontend | Backend vẫn có thể bị gọi trực tiếp | Enforce permission ở backend |
-| 403 hiển thị như lỗi server | Người dùng retry vô ích | Hiển thị access denied |
-| 401 hiển thị như 403 | User không biết cần đăng nhập lại | Tách authentication và authorization |
-| Retry vô hạn | Tăng tải upstream và tạo vòng lặp | Backoff, giới hạn retry, tôn trọng 429 |
-| Refresh xóa toàn bộ dữ liệu | Nhấp nháy và mất ngữ cảnh | Giữ stale data khi phù hợp |
-| Response cũ ghi đè response mới | Hiển thị nhầm entity/filter | Abort hoặc kiểm tra request ID |
-| Raw error được đưa lên UI | Lộ thông tin kỹ thuật/nhạy cảm | Map sang thông báo thân thiện |
-| Error Boundary bắt cả lỗi nghiệp vụ | Mất cơ hội hiển thị inline recovery | Bắt HTTP error trong data layer |
+| Mapping all errors to an empty list | Users think no data exists | Separate empty from error |
+| Spinners without timeouts or context | UI appears frozen | Add deadlines, error states, and retry |
+| Hiding buttons only in the frontend | Backend remains directly callable | Enforce permissions on the backend |
+| Rendering 403 as a server error | Users retry pointlessly | Render access denied |
+| Rendering 401 as 403 | Users do not realize re-login is needed | Separate authentication from authorization |
+| Infinite retries | Amplifies upstream load and causes loops | Back off, bound retries, honor 429 |
+| Refresh clears all existing data | Flickering and loss of context | Retain stale data when appropriate |
+| Stale response overwrites newer one | Displays wrong entity/filter data | Abort or track request IDs |
+| Surfacing raw errors in UI | Leaks technical/sensitive details | Map to user-friendly messages |
+| Error Boundary catching domain errors | Loses inline recovery options | Catch HTTP errors in the data layer |
 
-## 11. Quy trình vận hành mẫu cho DEVOPS_BACKSTAGE
+## 11. Sample Operational Flow for DEVOPS_BACKSTAGE
 
-Giả sử frontend plugin hiển thị deployment history của `payment-api`:
+Suppose a frontend plugin displays deployment history for `payment-api`:
 
-1. Trang nhận entity reference `component:default/payment-api`.
-2. Plugin gọi `usePermission` với resource permission và entity reference.
-3. Trong lúc permission đang loading, hiển thị thông báo kiểm tra quyền.
-4. Nếu bị DENY, hiển thị access-denied state và không tải deployment history.
-5. Nếu ALLOW, plugin lấy base URL bằng Discovery API và gọi backend bằng Fetch API.
-6. Trong lần tải đầu, hiển thị skeleton; response 200 có dữ liệu sẽ render bảng.
-7. Response 200 rỗng hiển thị empty state; response 403 chuyển sang denied; 404 hiển thị not found; 5xx/network hiển thị error và retry.
-8. Khi user refresh, giữ dữ liệu cũ nếu policy cho phép và hiển thị thời điểm cập nhật.
-9. Nếu request cũ bị hủy do đổi Component, bỏ qua response cũ.
-10. Error bất thường được báo qua Error API; lỗi có thể khắc phục ngay được trình bày inline.
+1. The page receives entity reference `component:default/payment-api`.
+2. The plugin calls `usePermission` with the resource permission and entity reference.
+3. While permission is loading, show a permission-checking indicator.
+4. If DENIED, display the access-denied state and skip loading deployment history.
+5. If ALLOWED, resolve the base URL via Discovery API and call the backend via Fetch API.
+6. On initial load, render a skeleton; a 200 response with records renders the table.
+7. An empty 200 response displays the empty state; 403 switches to denied; 404 displays not found; 5xx/network shows error and retry.
+8. When the user refreshes, keep stale data if policy permits and show the updated timestamp.
+9. If an older request is canceled due to switching Components, discard the stale response.
+10. Unexpected errors report via Error API; immediately actionable errors render inline.
 
-Quy trình này giúp người dùng phân biệt dữ liệu rỗng, dữ liệu cũ, lỗi upstream và quyền truy cập, đồng thời giữ hành vi nhất quán giữa các trang plugin.
+This workflow helps users distinguish empty data, stale data, upstream failures, and access denials while maintaining consistent behavior across plugin pages.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Một frontend plugin tên `deployment-dashboard` hiển thị rollout status, lịch sử deploy và nút xem logs cho từng Component. Một số Component thuộc nhóm Payments, một số thuộc nhóm SRE; user chỉ được xem dữ liệu theo permission policy.
+A frontend plugin named `deployment-dashboard` displays rollout status, deployment history, and a view-logs button per Component. Some Components belong to the Payments group, others to SRE; users may only view data allowed by permission policy.
 
-Hãy thực hiện:
+Implement the following:
 
-1. Thiết kế state union cho loading, success, empty, error, denied và notFound.
-2. Viết component kiểm tra `deploymentReadPermission` bằng `usePermission`.
-3. Chỉ tải deployment data sau khi permission được ALLOW.
-4. Dùng Discovery API và Fetch API để gọi backend.
-5. Phân loại 401, 403, 404, 409, 429, 5xx và network timeout.
-6. Thiết kế empty state riêng cho “chưa có deployment” và “filter không có kết quả”.
-7. Thêm retry có giới hạn, refresh nền và xử lý request bị hủy.
-8. Viết test cho permission deny, empty response, backend error và retry success.
-9. Kiểm tra UI bằng keyboard và screen reader cho loading/error/denied.
+1. Design a state union for `loading`, `success`, `empty`, `error`, `denied`, and `notFound`.
+2. Write a component checking `deploymentReadPermission` with `usePermission`.
+3. Fetch deployment data only after permission returns ALLOW.
+4. Use the Discovery API and Fetch API to call the backend.
+5. Classify 401, 403, 404, 409, 429, 5xx, and network timeouts.
+6. Design distinct empty states for "no deployments yet" and "no matching filter results".
+7. Add bounded retries, background refresh, and request cancellation handling.
+8. Write tests for permission deny, empty response, backend error, and retry success.
+9. Test the UI with keyboard and screen reader for loading/error/denied states.
 
-**Tiêu chí hoàn thành:** người dùng luôn biết plugin đang tải, không có dữ liệu, gặp lỗi hay bị từ chối quyền; không nhầm empty với error; dữ liệu nhạy cảm không được tải khi chưa có quyền; backend vẫn enforce authorization; retry và refresh không gây race condition; các trạng thái được kiểm thử.
+**Completion Criteria:** Users always know whether the plugin is loading, empty, failing, or denied; empty is never confused with error; sensitive data is never fetched without permission; the backend still enforces authorization; retries and refreshes avoid race conditions; all states are covered by tests.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Backstage – Building Frontend Plugins](https://backstage.io/docs/frontend-system/building-plugins/)
 - [Backstage – Consuming Utility APIs](https://backstage.io/docs/frontend-system/utility-apis/consuming/)

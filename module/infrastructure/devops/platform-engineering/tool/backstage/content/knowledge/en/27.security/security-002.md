@@ -1,100 +1,100 @@
-# Bảo vệ token SCM, khóa ký, credential cloud và secret trong cấu hình
+# Protecting SCM Tokens, Signing Keys, Cloud Credentials, and Secrets in Configuration
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** để tạo cổng thông tin tự phục vụ cho lập trình viên. Portal thường kết nối GitHub/GitLab, hệ thống CI/CD, Kubernetes và các cloud provider. Những tích hợp này cần token, khóa riêng, webhook secret và cloud credential. Nếu các giá trị đó bị đưa vào Git, frontend bundle, log hoặc container image, kẻ tấn công có thể dùng chúng để đọc source code, sửa repository, phát hành artifact giả hoặc truy cập hạ tầng cloud.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** to build a self-service developer portal. The portal commonly connects to GitHub/GitLab, CI/CD systems, Kubernetes, and cloud providers. These integrations require tokens, private keys, webhook secrets, and cloud credentials. If those values are placed into Git, frontend bundles, logs, or container images, attackers can use them to read source code, modify repositories, publish forged artifacts, or access cloud infrastructure.
 
-Bài học tập trung vào bốn nhóm thông tin xác thực:
+This lesson focuses on four categories of authentication material:
 
-- **SCM token và GitHub App credentials:** cho phép Backstage đọc repository, đồng bộ Catalog hoặc publish project từ Software Templates.
-- **Signing key:** dùng ký artifact, container image, release manifest hoặc dữ liệu cần chứng minh nguồn gốc.
-- **Cloud credentials:** cho phép backend truy cập AWS, Azure, Google Cloud hoặc Kubernetes.
-- **Secret trong cấu hình:** API key, client secret, webhook secret, private key, database password và các giá trị nhạy cảm khác.
+- **SCM tokens and GitHub App credentials:** allowing Backstage to read repositories, sync the Catalog, or publish projects from Software Templates.
+- **Signing keys:** used to sign artifacts, container images, release manifests, or data requiring provenance proof.
+- **Cloud credentials:** allowing the backend to access AWS, Azure, Google Cloud, or Kubernetes.
+- **Secrets in configuration:** API keys, client secrets, webhook secrets, private keys, database passwords, and other sensitive values.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện secret và phân loại theo mục đích, phạm vi truy cập và mức độ ảnh hưởng.
-2. Đưa secret ra khỏi source control và build artifact.
-3. Dùng secret manager, environment injection hoặc mounted file đúng cách với Backstage configuration.
-4. Giới hạn quyền của SCM token và ưu tiên GitHub App khi phù hợp.
-5. Bảo vệ signing key bằng KMS/HSM hoặc quy trình keyless signing.
-6. Dùng workload identity và short-lived credential cho cloud access.
-7. Giữ secret ở backend, không đưa vào frontend config, Catalog metadata hoặc log.
-8. Thiết kế rotation, revocation và quy trình xử lý khi secret bị lộ.
+1. Identify secrets and classify them by purpose, access scope, and impact level.
+2. Remove secrets from source control and build artifacts.
+3. Properly use a secret manager, environment injection, or mounted files with Backstage configuration.
+4. Scope down SCM token permissions and prefer GitHub Apps when appropriate.
+5. Protect signing keys using KMS/HSM or keyless signing workflows.
+6. Use workload identity and short-lived credentials for cloud access.
+7. Keep secrets in the backend, never exposing them in frontend config, Catalog metadata, or logs.
+8. Design rotation, revocation, and incident response procedures when a secret is leaked.
 
-## 2. Secret là gì và vì sao Backstage cần bảo vệ?
+## 2. What Is a Secret and Why Does Backstage Need to Protect It?
 
-Secret là dữ liệu mà người hoặc workload không được phép có quyền truy cập vẫn có thể sử dụng để giả mạo danh tính hoặc vượt qua kiểm soát truy cập. Một secret thường không cần có định dạng password. Token, private key, certificate key, webhook signing secret và cloud access key đều là credential nhạy cảm.
+A secret is data that an unauthorized person or workload could use to impersonate an identity or bypass access controls. A secret often does not look like a traditional password. Tokens, private keys, certificate keys, webhook signing secrets, and cloud access keys are all sensitive credentials.
 
-Trong Backstage, secret có thể xuất hiện ở nhiều lớp:
+In Backstage, secrets can appear across multiple layers:
 
-| Vị trí | Ví dụ | Rủi ro khi bị lộ |
+| Location | Example | Risk if exposed |
 | --- | --- | --- |
-| SCM integration | GitHub PAT, GitLab token, GitHub App private key | Đọc hoặc ghi repository, truy cập organization |
-| Authentication provider | OAuth client secret | Giả mạo hoặc can thiệp luồng xác thực |
-| Webhook | Webhook secret | Giả mạo event từ SCM/CI |
-| Artifact signing | Private signing key | Ký artifact hoặc image giả |
-| Cloud integration | AWS access key, service account key | Truy cập tài nguyên cloud |
-| Kubernetes | Kubeconfig, bearer token, service account token | Đọc hoặc thay đổi workload/secret trong cluster |
-| Database | Password hoặc connection string | Đọc, sửa hoặc xóa dữ liệu Catalog/plugin |
-| Backend plugin | API key của hệ thống nội bộ | Truy cập dữ liệu hoặc thực hiện hành động thay plugin |
+| SCM integration | GitHub PAT, GitLab token, GitHub App private key | Reading or writing repositories, accessing organization |
+| Authentication provider | OAuth client secret | Spoofing or tampering with authentication flows |
+| Webhook | Webhook secret | Spoofing events from SCM/CI |
+| Artifact signing | Private signing key | Signing forged artifacts or images |
+| Cloud integration | AWS access key, service account key | Accessing cloud resources |
+| Kubernetes | Kubeconfig, bearer token, service account token | Reading or modifying workloads/secrets in the cluster |
+| Database | Password or connection string | Reading, modifying, or deleting Catalog/plugin data |
+| Backend plugin | Internal system API key | Accessing data or performing actions on behalf of the plugin |
 
-Một secret có thể được sao chép và sử dụng ngoài hệ thống đã tạo ra nó. Xóa dòng cấu hình khỏi file không thu hồi credential; credential đã lộ vẫn có thể hoạt động cho đến khi provider revoke hoặc expire.
+A secret can be copied and used outside the system that created it. Deleting a configuration line from a file does not revoke a credential; an exposed credential remains active until the provider revokes or expires it.
 
-### 2.1. Ví dụ về tác động
+### 2.1. Impact Example
 
-Giả sử Backstage dùng GitHub token có quyền ghi repository để Software Templates tạo project:
+Suppose Backstage uses a GitHub token with repository write permissions so Software Templates can create projects:
 
-1. Token bị commit nhầm vào `app-config.yaml`.
-2. Một người có quyền đọc repository lấy được token.
-3. Token được dùng từ máy khác để sửa workflow hoặc thêm mã độc vào repository.
-4. Pipeline tin tưởng repository và build artifact từ mã đã bị thay đổi.
+1. The token is accidentally committed to `app-config.yaml`.
+2. Someone with read access to the repository obtains the token.
+3. The token is used from another machine to alter workflows or inject malicious code into the repository.
+4. The pipeline trusts the repository and builds artifacts from the tampered code.
 
-Một secret SCM tưởng như chỉ dùng để tạo repository có thể trở thành đường đi vào chuỗi cung ứng phần mềm. Tương tự, signing key bị lộ cho phép kẻ tấn công tạo chữ ký hợp lệ về mặt mật mã cho artifact giả; cloud key bị lộ có thể mở rộng ảnh hưởng sang production infrastructure.
+An SCM secret seemingly meant only for creating repositories can become an entry point into the software supply chain. Similarly, an exposed signing key lets attackers generate cryptographically valid signatures for forged artifacts; an exposed cloud key can extend the blast radius to production infrastructure.
 
-## 3. Threat model và ranh giới tin cậy
+## 3. Threat Model and Trust Boundaries
 
-Trước khi chọn cách lưu secret, hãy xác định:
+Before choosing how to store a secret, define:
 
-- **Secret owner:** nhóm chịu trách nhiệm cấp, duyệt, rotate và revoke credential.
-- **Secret consumer:** backend plugin, worker, pipeline hoặc signing service cần dùng credential.
-- **Privilege:** credential có thể đọc, ghi, deploy, ký hay quản trị tài nguyên nào.
-- **Exposure surface:** nơi secret có thể đi qua như environment, file, process memory, log, trace, build artifact hoặc browser.
-- **Lifetime:** credential tồn tại bao lâu và có thể tự hết hạn không.
-- **Audit:** ai lấy secret, lúc nào, từ workload nào và đã dùng vào hành động gì.
+- **Secret owner:** the team responsible for issuing, approving, rotating, and revoking the credential.
+- **Secret consumer:** the backend plugin, worker, pipeline, or signing service that needs the credential.
+- **Privilege:** which resources the credential can read, write, deploy, sign, or administer.
+- **Exposure surface:** places the secret may pass through, such as environment, files, process memory, logs, traces, build artifacts, or the browser.
+- **Lifetime:** how long the credential remains valid and whether it expires automatically.
+- **Audit:** who retrieved the secret, when, from which workload, and what actions it performed.
 
-Một nguyên tắc quan trọng là secret chỉ được cấp cho thành phần thực sự cần dùng. Frontend của Backstage không cần biết GitHub App private key hoặc cloud deploy credential. Browser chỉ nên nhận thông tin public cần để hiển thị giao diện và gọi API được bảo vệ.
+A core principle is that secrets are granted only to components that genuinely need them. The Backstage frontend does not need to know a GitHub App private key or a cloud deploy credential. The browser should receive only public information required to render the UI and call protected APIs.
 
-### 3.1. Rủi ro theo đường đi của secret
+### 3.1. Risks Along the Secret Path
 
-| Đường đi | Cách secret bị lộ | Kiểm soát |
+| Path | How secrets leak | Controls |
 | --- | --- | --- |
-| Source control | Commit, PR, fork hoặc Git history | Secret scanning, pre-commit, revoke ngay khi lộ |
-| Configuration | YAML được commit hoặc chia sẻ rộng | Secret manager, file mount, environment reference |
-| Frontend | Config visibility sai, bundle hoặc browser response | Backend-only visibility, không truyền secret tới UI |
-| Build/deploy | Docker layer, CI output, artifact hoặc build args | Inject lúc runtime, không bake vào image |
-| Logs/traces | Log config, headers, exception hoặc request body | Redaction, structured logging, test log output |
-| Catalog/TechDocs | Annotation, entity YAML hoặc tài liệu chứa credential | Chỉ lưu reference/identifier, scan tài liệu và metadata |
-| Backup/support bundle | Backup, crash dump, diagnostic archive | Mã hóa, phân quyền, retention và quy trình xóa |
+| Source control | Commits, PRs, forks, or Git history | Secret scanning, pre-commit hooks, immediate revocation upon leak |
+| Configuration | YAML committed or shared broadly | Secret manager, file mounts, environment references |
+| Frontend | Wrong config visibility, bundle, or browser response | Backend-only visibility, never pass secrets to UI |
+| Build/deploy | Docker layers, CI output, artifacts, or build args | Inject at runtime, never bake into images |
+| Logs/traces | Logging config, headers, exceptions, or request bodies | Redaction, structured logging, test log output |
+| Catalog/TechDocs | Annotations, entity YAML, or docs containing credentials | Store references/identifiers only, scan docs and metadata |
+| Backup/support bundle | Backups, crash dumps, diagnostic archives | Encryption, access control, retention, and deletion procedures |
 
-Secret manager giảm nguy cơ lưu trữ và phân phối sai, nhưng không tự động ngăn ứng dụng log secret hoặc gửi secret tới frontend. Cần bảo vệ toàn bộ đường đi từ lúc cấp phát tới lúc revoke.
+A secret manager reduces storage and distribution risks, but it does not automatically stop an application from logging secrets or sending them to the frontend. The entire path from issuance to revocation must be protected.
 
-## 4. Quản lý secret trong Backstage configuration
+## 4. Managing Secrets in Backstage Configuration
 
-Backstage lưu cấu hình mặc định trong `app-config.yaml` và có thể dùng `app-config.local.yaml` cho local override. File cấu hình thường được lưu trong repository, vì vậy chỉ nên commit giá trị không nhạy cảm hoặc reference tới secret. Đưa `app-config.local.yaml` và file credential local vào `.gitignore`; nếu có build context riêng, thêm chúng vào `.dockerignore` để tránh bị đóng gói vào image.
+Backstage stores default configuration in `app-config.yaml` and can use `app-config.local.yaml` for local overrides. Configuration files are usually stored in a repository, so only non-sensitive values or references to secrets should be committed. Add `app-config.local.yaml` and local credential files to `.gitignore`; if there is a separate build context, add them to `.dockerignore` to prevent packaging them into images.
 
-Backstage hỗ trợ:
+Backstage supports:
 
-- Environment variable substitution với cú pháp `${VARIABLE_NAME}`.
-- `$env` để đọc trực tiếp một environment variable.
-- `$file` để đọc nội dung một file.
-- `$include` để nạp một file cấu hình khác.
+- Environment variable substitution with `${VARIABLE_NAME}` syntax.
+- `$env` to read an environment variable directly.
+- `$file` to read the contents of a file.
+- `$include` to load another configuration file.
 
-Các include và environment substitution được resolve khi Backstage tải cấu hình lúc startup. Biến môi trường được tham chiếu phải có mặt khi process khởi động; nếu thiếu, giá trị cấu hình có thể không được resolve đúng. Thay đổi environment variable hoặc file sau khi process đã chạy không tự cập nhật config đang dùng; cần restart/reload theo cơ chế triển khai.
+Includes and environment substitutions are resolved when Backstage loads configuration at startup. Referenced environment variables must be present when the process starts; if missing, configuration values may fail to resolve properly. Changing environment variables or files after the process is running does not automatically update the active config; a restart/reload per the deployment mechanism is required.
 
-### 4.1. Không hard-code token trong app-config.yaml
+### 4.1. Do Not Hard-Code Tokens in app-config.yaml
 
-Không nên viết:
+Avoid writing:
 
 ~~~yaml
 integrations:
@@ -103,7 +103,7 @@ integrations:
       token: ghp_actual_personal_access_token
 ~~~
 
-Thay vào đó, tham chiếu environment variable:
+Instead, reference an environment variable:
 
 ~~~yaml
 integrations:
@@ -112,15 +112,15 @@ integrations:
       token: ${GITHUB_TOKEN}
 ~~~
 
-Backend deployment nhận `GITHUB_TOKEN` từ secret manager hoặc cơ chế inject secret của môi trường. Không lưu giá trị thật trong repository, `.env` được commit, Dockerfile, build argument hoặc container image.
+The backend deployment receives `GITHUB_TOKEN` from a secret manager or the environment's secret injection mechanism. Never store real values in the repository, committed `.env` files, Dockerfiles, build arguments, or container images.
 
-Environment variable là phương tiện truyền secret vào process, không phải secret manager. Cần bảo vệ manifest triển khai, quyền đọc environment của process, shell history, diagnostic output và log của CI/CD.
+Environment variables are a mechanism for passing secrets into a process, not a secret manager. Protect deployment manifests, process environment read permissions, shell history, diagnostic outputs, and CI/CD logs.
 
-### 4.2. Đọc secret từ file được mount
+### 4.2. Reading Secrets from Mounted Files
 
-Nếu secret manager hoặc Vault Agent/External Secrets/CSI driver tạo file trong runtime, Backstage có thể đọc file bằng `$file` hoặc `$include`.
+If a secret manager or Vault Agent/External Secrets/CSI driver materializes files at runtime, Backstage can read them using `$file` or `$include`.
 
-Ví dụ đọc một giá trị PEM:
+Example reading a PEM value:
 
 ~~~yaml
 integrations:
@@ -132,9 +132,9 @@ integrations:
             $file: /run/secrets/github-app-private-key.pem
 ~~~
 
-Ví dụ trên minh họa cách đọc file cho một trường secret. Với cấu hình GitHub App đầy đủ, `clientSecret`, `webhookSecret` và các credential khác cũng phải được cấp qua secret store. File được mount cần quyền đọc tối thiểu cho user chạy Backstage; không để file trong image layer hoặc thư mục được phục vụ công khai.
+The example above illustrates reading a file for a single secret field. In a full GitHub App configuration, `clientSecret`, `webhookSecret`, and other credentials must also be provided through the secret store. Mounted files must have minimal read permissions for the user running Backstage; never place files inside image layers or publicly served directories.
 
-Có thể dùng `$include` để tách một nhóm credential khỏi file cấu hình chính:
+`$include` can be used to separate a group of credentials from the main configuration file:
 
 ~~~yaml
 integrations:
@@ -144,30 +144,30 @@ integrations:
         - $include: ./runtime-secrets/github-app.yaml
 ~~~
 
-File include phải được cấp từ hệ thống triển khai và không được commit vào Git. Đường dẫn `$include` được resolve theo file cấu hình nguồn; hãy kiểm tra working directory và mount path trong container.
+The included file must be provisioned by the deployment system and must not be committed to Git. `$include` paths are resolved relative to the source configuration file; verify working directories and mount paths inside containers.
 
-### 4.3. Phân biệt secret reference và secret value
+### 4.3. Distinguishing Secret References from Secret Values
 
-Nên commit:
+Safe to commit:
 
-- Tên secret trong secret manager.
-- Tên environment variable.
-- Đường dẫn file mount.
-- KMS key ID hoặc alias.
-- Tên GitHub App hoặc cloud role.
-- Các URL endpoint không chứa credential.
+- Secret names in a secret manager.
+- Environment variable names.
+- Mount file paths.
+- KMS key IDs or aliases.
+- GitHub App names or cloud role names.
+- Endpoint URLs containing no credentials.
 
-Không commit:
+Do not commit:
 
-- Token hoặc password.
-- Private key PEM.
-- Client secret.
-- Webhook signing secret.
-- Kubeconfig có credential.
-- JSON service account key.
-- Connection string có username/password.
+- Tokens or passwords.
+- PEM private keys.
+- Client secrets.
+- Webhook signing secrets.
+- Kubeconfigs containing credentials.
+- JSON service account keys.
+- Connection strings with usernames/passwords.
 
-Ví dụ cấu hình signing service chỉ cần key reference:
+Example signing service config needing only a key reference:
 
 ~~~yaml
 releaseSigning:
@@ -175,21 +175,21 @@ releaseSigning:
   keyRef: projects/platform/locations/global/keyRings/releases/cryptoKeys/artifact-signing
 ~~~
 
-Đây là cấu hình minh họa cho plugin nội bộ, không phải key cấu hình có sẵn của Backstage. `keyRef` xác định key cần dùng; private key material vẫn được giữ trong KMS/HSM.
+This is an illustrative config for an internal plugin, not a built-in Backstage configuration key. `keyRef` identifies the key to use; the private key material remains inside KMS/HSM.
 
-## 5. Config schema và visibility của secret
+## 5. Config Schema and Secret Visibility
 
-Backstage config schema hỗ trợ các mức visibility:
+Backstage config schemas support visibility levels:
 
-| Visibility | Ý nghĩa |
+| Visibility | Meaning |
 | --- | --- |
-| `frontend` | Có thể được frontend và backend đọc |
-| `backend` | Chỉ backend đọc; là mặc định |
-| `secret` | Chỉ backend đọc và có thể được loại khỏi một số log/context nhạy cảm |
+| `frontend` | Readable by both frontend and backend |
+| `backend` | Readable only by backend; this is the default |
+| `secret` | Readable only by backend and may be excluded from certain sensitive logs/contexts |
 
-Đánh dấu trường secret trong schema giúp Backstage xử lý cấu hình nhạy cảm phù hợp hơn. Nó không mã hóa giá trị trong file, không thay secret manager và không tự thu hồi credential.
+Marking secret fields in the schema helps Backstage handle sensitive configuration appropriately. It does not encrypt values in files, replace a secret manager, or revoke credentials automatically.
 
-Ví dụ config interface cho plugin:
+Example config interface for a plugin:
 
 ~~~ts
 export interface Config {
@@ -208,42 +208,42 @@ export interface Config {
 }
 ~~~
 
-Nếu plugin cần một secret, khai báo rõ visibility là `secret`; nếu chỉ là cấu hình backend không nhạy cảm, dùng `backend`. Không đánh dấu secret là `frontend` để tiện dùng trong component React. Frontend bundle và browser response là vùng công khai đối với người dùng có thể truy cập ứng dụng.
+If a plugin needs a secret, explicitly declare its visibility as `secret`; if it is just non-sensitive backend configuration, use `backend`. Never mark a secret as `frontend` for convenience in React components. The frontend bundle and browser responses are public zones to any user who can access the application.
 
-Kiểm tra schema và tài liệu config bằng CLI:
+Check schemas and config documentation using the CLI:
 
 ~~~sh
 yarn backstage-cli config:check
 yarn backstage-cli config:docs
 ~~~
 
-`config:check` giúp phát hiện cấu hình không hợp lệ so với schema; `config:docs` tạo tài liệu về các config key trong workspace. Hãy review visibility của các trường có tên như token, secret, privateKey, password, credential và webhookSecret.
+`config:check` helps detect invalid configuration against schemas; `config:docs` generates documentation for config keys in the workspace. Review the visibility of fields named `token`, `secret`, `privateKey`, `password`, `credential`, and `webhookSecret`.
 
-## 6. Bảo vệ SCM token
+## 6. Protecting SCM Tokens
 
-SCM integration cho phép Backstage đọc repository, phát hiện Catalog entity, tải TechDocs hoặc publish project từ Software Templates. Credential cần được cấp đúng quyền với từng tác vụ.
+SCM integration allows Backstage to read repositories, discover Catalog entities, load TechDocs, or publish projects from Software Templates. Credentials must be scoped accurately to each task.
 
-### 6.1. Ưu tiên GitHub App khi phù hợp
+### 6.1. Prefer GitHub Apps When Appropriate
 
-GitHub App thường phù hợp hơn một Personal Access Token dùng chung cho tổ chức:
+A GitHub App is usually preferable to a shared organization Personal Access Token:
 
-- Có danh tính ứng dụng riêng, không gắn với tài khoản cá nhân của nhân viên.
-- Có thể giới hạn repository hoặc organization được cài đặt.
-- Có permission rõ ràng theo loại tài nguyên và hành động.
-- Backstage có thể tạo/cached installation token theo vòng đời của credential provider.
-- Giảm phụ thuộc vào tài khoản bot hoặc PAT tồn tại lâu.
+- Has a dedicated application identity, not tied to an employee's personal account.
+- Can be restricted to installed repositories or organizations.
+- Provides granular permissions by resource type and action.
+- Backstage can generate/cache installation tokens according to the credential provider lifecycle.
+- Reduces reliance on bot accounts or long-lived PATs.
 
-GitHub App credentials có thể gồm:
+GitHub App credentials may include:
 
 - `appId`
 - `clientId`
 - `clientSecret`
 - `privateKey`
-- `webhookSecret` nếu sử dụng webhook
+- `webhookSecret` if webhooks are used
 
-Các giá trị nhạy cảm phải được lấy từ secret manager hoặc runtime injection. Không commit file credential do công cụ tạo GitHub App sinh ra.
+Sensitive values must come from a secret manager or runtime injection. Never commit credential files generated during GitHub App setup.
 
-Ví dụ cấu hình tham chiếu environment variables:
+Example configuration referencing environment variables:
 
 ~~~yaml
 integrations:
@@ -259,186 +259,186 @@ integrations:
             - my-business-shop
 ~~~
 
-Tên organization trong `allowedInstallationOwners` chỉ là ví dụ. Hãy cấu hình đúng installation owner của tổ chức và chỉ cấp permission cần thiết trong GitHub App settings.
+The organization name in `allowedInstallationOwners` is an example only. Configure the organization's actual installation owners and grant only required permissions in GitHub App settings.
 
-### 6.2. Nếu phải dùng Personal Access Token
+### 6.2. When Personal Access Tokens Must Be Used
 
-Một số integration hoặc môi trường chưa hỗ trợ GitHub App có thể cần PAT. Khi đó:
+Some integrations or environments may not yet support GitHub Apps and require a PAT. In that case:
 
-1. Dùng machine/bot identity được quản lý, không dùng PAT cá nhân của kỹ sư.
-2. Chọn loại token và quyền tối thiểu theo tác vụ.
-3. Tách token đọc repository khỏi token tạo repository hoặc chạy workflow.
-4. Giới hạn organization/repository nếu provider hỗ trợ.
-5. Đặt expiration và lịch rotation.
-6. Theo dõi audit log, usage và rate limit.
-7. Revoke token cũ sau khi xác minh token mới hoạt động.
+1. Use a managed machine/bot identity, not an engineer's personal PAT.
+2. Choose the token type and minimal permissions for the task.
+3. Separate repository-reading tokens from repository-creating or workflow-running tokens.
+4. Restrict organizations/repositories if supported by the provider.
+5. Set expirations and a rotation schedule.
+6. Monitor audit logs, usage, and rate limits.
+7. Revoke old tokens after verifying new tokens work.
 
-Các scope GitHub thường khác nhau theo nhu cầu. Đọc component từ repository private có thể cần `repo`; đọc dữ liệu organization có thể cần các quyền như `read:org`, `read:user` hoặc `user:email`; publish template có thể cần quyền ghi repository và `workflow` nếu tạo GitHub Actions workflow. Những scope này có thể khá rộng với PAT cổ điển, vì vậy nên xem xét GitHub App permissions trước khi cấp.
+GitHub scopes vary by need. Reading components from private repositories may require `repo`; reading organization data may require permissions such as `read:org`, `read:user`, or `user:email`; publishing templates may require repository write permissions and `workflow` if creating GitHub Actions workflows. These scopes can be quite broad with classic PATs, so evaluate GitHub App permissions before granting them.
 
-### 6.3. Phân biệt backend integration credential và user credential
+### 6.3. Distinguishing Backend Integration Credentials from User Credentials
 
-Backend integration credential thường đại diện cho Backstage service hoặc một GitHub App. Mọi request được thực hiện bằng credential đó có thể mang cùng quyền ứng dụng.
+A backend integration credential typically represents the Backstage service or a GitHub App. Any request made with that credential carries the same application-level privileges.
 
-User credential đại diện cho người đang đăng nhập và được dùng trong các luồng delegated access. Không lấy một backend token có quyền rộng rồi giả định nó tương đương quyền của user. Nếu endpoint cần phân quyền theo người gọi, plugin phải dùng Backstage auth/permission flow và kiểm tra quyền ở backend.
+A user credential represents the signed-in person and is used in delegated access flows. Never take a broad backend token and assume it equals a user's permissions. If an endpoint requires per-caller authorization, the plugin must use Backstage's auth/permission flows and enforce permissions on the backend.
 
-### 6.4. Giới hạn SCM credential theo plugin
+### 6.4. Scoping SCM Credentials by Plugin
 
-Không cung cấp một token quản trị tổ chức cho tất cả plugin nếu chỉ một plugin cần quyền đó. Hãy tách:
+Do not give every plugin an organization-admin token if only one plugin needs that privilege. Separate:
 
-- Token đọc source cho Catalog ingestion.
-- Credential publish repository cho Scaffolder.
-- Credential webhook cho xác minh event.
-- Credential bot cho automation cụ thể.
+- Source-reading tokens for Catalog ingestion.
+- Repository-publishing credentials for Scaffolder.
+- Webhook credentials for event verification.
+- Bot credentials for specific automation.
 
-Nếu sử dụng Backstage Connections framework, có thể giới hạn connection cho plugin consumer theo cấu hình `match.plugins`. Tài liệu hiện hành đánh dấu cấu hình Connections là experimental; cần kiểm tra phiên bản Backstage và mức ổn định trước khi áp dụng trong production. Plugin scoping kiểm soát plugin nào nhận static credential, không tự cấp quyền trên GitHub và không thay authorization cho user.
+If using the Backstage Connections framework, connections can be restricted to specific plugin consumers via `match.plugins` configuration. Current documentation marks Connections configuration as experimental; verify the Backstage version and stability level before adopting it in production. Plugin scoping controls which plugins receive static credentials; it does not grant permissions on GitHub or replace user authorization.
 
-## 7. Bảo vệ signing key
+## 7. Protecting Signing Keys
 
-Signing key thường có giá trị cao vì chữ ký được dùng để xác nhận nguồn gốc và tính toàn vẹn của artifact. Nếu private key bị lộ, kẻ tấn công có thể ký image hoặc release giả để vượt qua bước kiểm tra chữ ký ở downstream.
+Signing keys are high-value assets because signatures validate the origin and integrity of artifacts. If a private key leaks, attackers can sign forged images or releases to bypass downstream signature verification.
 
-### 7.1. Phân biệt private key và public key
+### 7.1. Distinguishing Private Keys and Public Keys
 
-| Thành phần | Có thể chia sẻ? | Mục đích |
+| Component | Shareable? | Purpose |
 | --- | --- | --- |
-| Private signing key | Không | Tạo chữ ký |
-| Public verification key | Có | Xác minh chữ ký |
-| Key ID/version | Có thể | Xác định key dùng ký hoặc verify |
-| Certificate/attestation | Có thể theo policy | Gắn danh tính và thông tin xác minh |
+| Private signing key | No | Create signatures |
+| Public verification key | Yes | Verify signatures |
+| Key ID/version | Yes | Identify the key used to sign or verify |
+| Certificate/attestation | Yes, per policy | Bind identity and verification metadata |
 
-Private key phải được giữ trong phạm vi ký được kiểm soát. Public key có thể phân phối tới hệ thống verify, nhưng cần bảo đảm người nhận tin đúng public key hoặc certificate chain.
+Private keys must remain inside a controlled signing boundary. Public keys can be distributed to verification systems, provided recipients trust the authentic public key or certificate chain.
 
-### 7.2. Ưu tiên KMS hoặc HSM
+### 7.2. Prefer KMS or HSM
 
-Với signing key có ảnh hưởng production:
+For signing keys affecting production:
 
-- Tạo key trong cloud KMS hoặc HSM được tổ chức phê duyệt.
-- Đặt key ở chế độ non-exportable nếu dịch vụ hỗ trợ.
-- Cấp quyền `sign` cho signing service cụ thể; không cấp quyền quản trị key cho Backstage runtime.
-- Ghi audit log cho thao tác ký, key version và principal gọi.
-- Giới hạn loại dữ liệu/algorithm được phép ký theo policy.
-- Giữ quyền verify tách biệt với quyền sign.
-- Dùng key riêng theo môi trường và mục đích; không dùng chung signing key với TLS hoặc GitHub App.
+- Create keys in an organization-approved cloud KMS or HSM.
+- Set keys to non-exportable mode where supported.
+- Grant `sign` permission strictly to the dedicated signing service; do not grant key management permissions to the Backstage runtime.
+- Emit audit logs for signing operations, key versions, and calling principals.
+- Restrict allowed data types/algorithms per policy.
+- Keep verify permissions separate from sign permissions.
+- Use separate keys by environment and purpose; do not share signing keys with TLS or GitHub Apps.
 
-Backstage plugin có thể gửi yêu cầu ký tới signing service bằng workload identity. Signing service gọi KMS/HSM để thực hiện thao tác; private key không cần đi vào `app-config.yaml`, frontend hoặc process memory của Backstage.
+A Backstage plugin can send signing requests to a signing service using workload identity. The signing service calls KMS/HSM to perform the operation; private key material never enters `app-config.yaml`, the frontend, or Backstage process memory.
 
-### 7.3. Keyless signing
+### 7.3. Keyless Signing
 
-Với quy trình build artifact, có thể dùng keyless signing như Sigstore Cosign:
+For artifact build workflows, keyless signing such as Sigstore Cosign can be used:
 
-1. CI workload lấy OIDC identity token từ provider tin cậy.
-2. Dịch vụ signing xác minh issuer và identity claims.
-3. Một signing key tạm thời được gắn với identity đó.
-4. Artifact được ký và signature bundle/certificate/transparency evidence được lưu cùng release.
-5. Downstream verify signature và kiểm tra identity/issuer theo policy.
+1. The CI workload obtains an OIDC identity token from a trusted provider.
+2. The signing service verifies the issuer and identity claims.
+3. An ephemeral signing key is bound to that identity.
+4. The artifact is signed, and the signature bundle/certificate/transparency evidence is stored alongside the release.
+5. Downstream verifies the signature and checks identity/issuer against policy.
 
-Keyless không có nghĩa là bỏ xác minh danh tính. Trust policy phải giới hạn repository, workflow, branch, environment hoặc workload được phép ký. Nếu chấp nhận mọi identity từ một issuer, một workflow không đáng tin có thể ký artifact được downstream tin cậy.
+Keyless does not mean skipping identity verification. Trust policies must restrict which repositories, workflows, branches, environments, or workloads are permitted to sign. Accepting any identity from an issuer allows an untrusted workflow to sign artifacts trusted downstream.
 
-Ví dụ lệnh minh họa ký blob với Sigstore:
+Example command illustrating blob signing with Sigstore:
 
 ~~~sh
 cosign sign-blob --yes release-manifest.json --bundle release-manifest.sigstore.json
 ~~~
 
-Lệnh trên minh họa keyless signing trong môi trường đã cấu hình OIDC. Với key tự quản, Cosign cũng hỗ trợ KMS và hardware token; không nên đưa file private key vào CI variable lâu dài nếu có thể dùng KMS hoặc keyless.
+This command illustrates keyless signing in an environment configured with OIDC. For self-managed keys, Cosign also supports KMS and hardware tokens; avoid placing private key files in long-lived CI variables when KMS or keyless signing can be used.
 
-### 7.4. Rotation và xác minh chữ ký cũ
+### 7.4. Rotation and Verifying Legacy Signatures
 
-Signing key rotation cần giữ khả năng verify artifact đã phát hành:
+Signing key rotation must preserve the ability to verify previously released artifacts:
 
-1. Tạo key version mới và công bố public key/certificate tương ứng.
-2. Cập nhật signing service để dùng key mới cho chữ ký mới.
-3. Cập nhật verifier để tin key mới trong thời gian chuyển tiếp.
-4. Giữ public key cũ để verify artifact đã ký trước đó theo retention policy.
-5. Theo dõi chữ ký theo key ID/version.
-6. Thu hồi quyền sign của key cũ sau khi chuyển đổi.
+1. Create a new key version and publish the corresponding public key/certificate.
+2. Update the signing service to use the new key for new signatures.
+3. Update verifiers to trust the new key during the transition window.
+4. Retain the old public key to verify previously signed artifacts per retention policy.
+5. Track signatures by key ID/version.
+6. Revoke signing permission on the old key after transition completes.
 
-Nếu key bị compromise, cần đánh giá khoảng thời gian và artifact đã ký bằng key đó; có thể phải revoke certificate, loại key khỏi trust policy, ký lại artifact và phát cảnh báo tới hệ thống tiêu thụ. Không xóa public key lịch sử một cách máy móc nếu vẫn cần verify artifact hợp lệ đã phát hành trước đó.
+If a key is compromised, assess the exposure window and artifacts signed with that key; certificates may need to be revoked, the key removed from trust policies, artifacts re-signed, and alerts sent to downstream consumers. Do not blindly delete historical public keys if valid previously released artifacts still need verification.
 
-## 8. Bảo vệ cloud credentials
+## 8. Protecting Cloud Credentials
 
-Backstage backend có thể cần truy cập Kubernetes cluster, object storage, cloud API hoặc dịch vụ deploy. Tránh lưu access key dài hạn trong `app-config.yaml` nếu nền tảng có workload identity.
+The Backstage backend may need to access Kubernetes clusters, object storage, cloud APIs, or deployment services. Avoid storing long-lived access keys in `app-config.yaml` when the platform provides workload identity.
 
-### 8.1. Ưu tiên workload identity
+### 8.1. Prefer Workload Identity
 
-Chọn cơ chế phù hợp với môi trường chạy:
+Select the mechanism matching the runtime environment:
 
-| Môi trường | Cơ chế ưu tiên |
+| Environment | Preferred mechanism |
 | --- | --- |
-| AWS workload trên EC2/ECS/EKS | IAM role gắn với workload/Pod identity |
-| AWS workload ngoài AWS | OIDC federation hoặc IAM Roles Anywhere khi phù hợp |
-| Azure workload | Managed Identity hoặc Workload Identity |
-| Google Cloud workload trên GCP | Attached service account / Workload Identity for GKE |
-| Workload ngoài GCP | Workload Identity Federation |
-| CI/CD | OIDC federation từ pipeline tới cloud provider |
+| AWS workloads on EC2/ECS/EKS | IAM role bound to workload/Pod identity |
+| AWS workloads outside AWS | OIDC federation or IAM Roles Anywhere where appropriate |
+| Azure workloads | Managed Identity or Workload Identity |
+| Google Cloud workloads on GCP | Attached service account / Workload Identity for GKE |
+| Workloads outside GCP | Workload Identity Federation |
+| CI/CD | OIDC federation from pipeline to cloud provider |
 
-Các cơ chế này cho phép workload nhận credential ngắn hạn từ danh tính đã được xác minh, thay vì lưu access key hoặc service account key lâu dài.
+These mechanisms allow workloads to obtain short-lived credentials from verified identities rather than storing long-lived access keys or service account keys.
 
-### 8.2. Ràng buộc OIDC trust policy
+### 8.2. Constraining OIDC Trust Policies
 
-Khi pipeline dùng OIDC:
+When pipelines use OIDC:
 
-- Chỉ tin issuer được phê duyệt.
-- Giới hạn `audience` theo cloud provider.
-- Kiểm tra claims như repository, organization, branch, tag, workflow, environment hoặc subject.
-- Không cho repository fork hoặc workflow không tin cậy lấy production role.
-- Cấp IAM role theo tác vụ và môi trường.
-- Dùng token ngắn hạn và audit việc exchange token.
+- Trust only approved issuers.
+- Restrict `audience` to the target cloud provider.
+- Check claims such as repository, organization, branch, tag, workflow, environment, or subject.
+- Prevent forked repositories or untrusted workflows from assuming production roles.
+- Scope IAM roles by task and environment.
+- Use short-lived tokens and audit token exchanges.
 
-Ví dụ GitHub Actions cần `id-token: write` để xin OIDC token. Quyền này cho phép job yêu cầu token; bản thân nó không cấp quyền ghi tài nguyên cloud. Cloud provider vẫn phải xác minh trust condition và role policy trước khi cấp access token.
+For example, GitHub Actions needs `id-token: write` to request an OIDC token. This permission allows the job to request the token; by itself it grants no write permissions to cloud resources. The cloud provider must still verify trust conditions and role policies before issuing an access token.
 
-### 8.3. Nếu buộc phải dùng static cloud key
+### 8.3. When Static Cloud Keys Are Unavoidable
 
-Một số SDK hoặc hệ thống cũ có thể chưa hỗ trợ federation. Khi chưa có phương án khác:
+Some legacy SDKs or systems may not yet support federation. When no alternative exists:
 
-1. Tạo service identity riêng cho Backstage hoặc từng plugin.
-2. Chỉ cấp quyền vào resource và API cần thiết.
-3. Lưu key trong secret manager.
-4. Inject lúc runtime qua environment hoặc mounted file.
-5. Đặt expiration, rotation schedule và owner.
-6. Bật audit log cho hoạt động sử dụng credential.
-7. Có quy trình revoke khẩn cấp.
-8. Lập kế hoạch chuyển sang workload identity.
+1. Create a dedicated service identity for Backstage or each plugin.
+2. Grant access only to required resources and APIs.
+3. Store keys in a secret manager.
+4. Inject at runtime via environment or mounted files.
+5. Set expirations, a rotation schedule, and an owner.
+6. Enable audit logging for credential usage.
+7. Maintain an emergency revocation procedure.
+8. Plan a migration path to workload identity.
 
-Không dùng cloud administrator key cho backend plugin chỉ cần đọc trạng thái cluster hoặc tải object. Tách role đọc, deploy và quản trị để giảm blast radius.
+Do not use a cloud administrator key for a backend plugin that only needs to read cluster status or download objects. Separate read, deploy, and admin roles to minimize blast radius.
 
-## 9. Kubernetes credentials và quyền truy cập theo user
+## 9. Kubernetes Credentials and Per-User Access
 
-Kubernetes plugin của Backstage có hai mô hình authentication quan trọng:
+Backstage's Kubernetes plugin has two primary authentication models:
 
-- **Server-side providers:** Backstage backend dùng credential để truy cập cluster. Người dùng đã đăng nhập vào portal có thể nhìn thấy dữ liệu mà credential phía server được phép đọc.
-- **Client-side providers:** từng người dùng xác thực với cluster bằng danh tính của họ; quyền truy cập phụ thuộc Kubernetes RBAC của user.
+- **Server-side providers:** the Backstage backend uses a credential to access the cluster. Users signed in to the portal can view data that the server-side credential is permitted to read.
+- **Client-side providers:** each user authenticates to the cluster with their own identity; access depends on the user's Kubernetes RBAC.
 
-Nếu dùng server-side identity, một service account có quyền rộng có thể khiến nhiều người dùng Backstage cùng nhìn thấy cùng phạm vi workload. Đây không phải authorization theo từng user.
+With a server-side identity, an overly broad service account allows multiple Backstage users to view the same scope of workloads. This is not per-user authorization.
 
-Khi dùng server-side provider:
+When using server-side providers:
 
-- Cấp ClusterRole/Role chỉ có `get`, `list`, `watch` trên resource cần hiển thị nếu chỉ quan sát.
-- Giới hạn namespace/cluster và tránh quyền `create`, `update`, `delete`, `secrets` nếu không cần.
-- Dùng credential riêng cho từng cluster hoặc trust boundary.
-- Bảo vệ token/kubeconfig bằng secret manager hoặc workload identity.
-- Đánh giá kỹ nếu plugin hiển thị logs, exec hoặc resource nhạy cảm.
+- Grant ClusterRoles/Roles with only `get`, `list`, `watch` on resources required for display if read-only observation is the goal.
+- Restrict namespaces/clusters and avoid `create`, `update`, `delete`, `secrets` permissions unless required.
+- Use separate credentials per cluster or trust boundary.
+- Protect tokens/kubeconfigs via secret manager or workload identity.
+- Carefully evaluate plugins that expose logs, `exec`, or sensitive resources.
 
-Khi yêu cầu người dùng có quyền cluster riêng, chọn client-side provider và xác thực user theo cơ chế được cluster hỗ trợ. Không đặt kubeconfig cá nhân vào Catalog entity hoặc app config dùng chung.
+When users require individual cluster permissions, choose a client-side provider and authenticate users through cluster-supported mechanisms. Never place personal kubeconfigs into Catalog entities or shared app configs.
 
-## 10. Không để secret rò rỉ qua frontend, Catalog và TechDocs
+## 10. Preventing Secret Leaks via Frontend, Catalog, and TechDocs
 
-`app-config.yaml` là cấu hình dùng chung giữa frontend và backend. Chỉ những key được đánh dấu frontend visibility mới được chuyển tới frontend; secret phải giữ ở backend.
+`app-config.yaml` is shared between frontend and backend. Only keys marked with frontend visibility are delivered to the frontend; secrets must stay on the backend.
 
-Không đưa credential vào:
+Never place credentials in:
 
-- React component hoặc frontend plugin config.
-- `app.extensions` hoặc public config.
-- Catalog entity annotation/label.
-- Software Template parameter được ghi vào output repository.
-- TechDocs page, Markdown, code sample hoặc screenshot.
-- URL query string hoặc HTTP response.
-- Error message, stack trace hoặc structured log.
+- React components or frontend plugin config.
+- `app.extensions` or public config.
+- Catalog entity annotations/labels.
+- Software Template parameters written to output repositories.
+- TechDocs pages, Markdown, code samples, or screenshots.
+- URL query strings or HTTP responses.
+- Error messages, stack traces, or structured logs.
 
-Catalog annotation chỉ nên lưu identifier hoặc reference không nhạy cảm, ví dụ tên secret trong secret manager hoặc tên cloud role. Không lưu secret value trong annotation, vì Catalog metadata có thể được đọc qua API và hiển thị cho nhiều người dùng.
+Catalog annotations should store only non-sensitive identifiers or references, such as a secret name in a secret manager or a cloud role name. Never store secret values in annotations, because Catalog metadata can be read via APIs and viewed by many users.
 
-### 10.1. Secret reference trong entity metadata
+### 10.1. Secret References in Entity Metadata
 
-Ví dụ an toàn hơn:
+Safer example:
 
 ~~~yaml
 metadata:
@@ -447,11 +447,11 @@ metadata:
     platform.example.com/secret-reference: secret://platform/release-insights/github-app
 ~~~
 
-Các annotation trên chỉ là quy ước nội bộ minh họa. Plugin backend cần kiểm tra quyền của caller trước khi resolve secret reference; biết tên secret không đồng nghĩa được quyền đọc secret.
+The annotations above are illustrative internal conventions. The backend plugin must verify the caller's permissions before resolving any secret reference; knowing a secret's name does not grant permission to read the secret.
 
-### 10.2. Không log config hoặc request header
+### 10.2. Never Log Config or Request Headers
 
-Tránh:
+Avoid:
 
 ~~~ts
 logger.info('Loaded app config', {
@@ -459,7 +459,7 @@ logger.info('Loaded app config', {
 });
 ~~~
 
-Nên log metadata không nhạy cảm:
+Log non-sensitive metadata instead:
 
 ~~~ts
 logger.info('GitHub integration configured', {
@@ -468,11 +468,11 @@ logger.info('GitHub integration configured', {
 });
 ~~~
 
-Không log `Authorization`, `Cookie`, `privateKey`, `clientSecret`, webhook payload chưa redacted hoặc toàn bộ object config. Khi cần debug, log secret reference/key ID, provider, scope, expiry và correlation ID; không log secret value.
+Do not log `Authorization`, `Cookie`, `privateKey`, `clientSecret`, unredacted webhook payloads, or entire config objects. When debugging is needed, log the secret reference/key ID, provider, scope, expiry, and correlation ID—never the secret value.
 
-## 11. Quản lý secret lifecycle
+## 11. Managing the Secret Lifecycle
 
-Secret cần có vòng đời từ lúc tạo tới lúc hủy:
+Secrets require a lifecycle from creation to destruction:
 
 ~~~mermaid
 flowchart LR
@@ -485,11 +485,11 @@ flowchart LR
   F --> G["Remove old copies<br/>and verify"]
 ~~~
 
-### 11.1. Inventory secret
+### 11.1. Secret Inventory
 
-Không ghi secret value vào inventory. Chỉ lưu thông tin quản trị:
+Never record secret values in the inventory. Store only governance metadata:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Secret ID | `github-app-prod-private-key` |
 | Purpose | GitHub App authentication |
@@ -498,172 +498,172 @@ Không ghi secret value vào inventory. Chỉ lưu thông tin quản trị:
 | Scope | Read repositories in approved orgs |
 | Storage | Vault / cloud secret manager |
 | Delivery | Mounted file |
-| Expiration/rotation | Theo policy credential |
-| Last rotated | Ngày rotation gần nhất |
-| Emergency revoke | Provider console/API và owner on-call |
+| Expiration/rotation | Per credential policy |
+| Last rotated | Most recent rotation date |
+| Emergency revoke | Provider console/API and on-call owner |
 
-### 11.2. Rotation định kỳ
+### 11.2. Scheduled Rotation
 
-Rotation định kỳ giúp giảm thời gian một credential bị lộ vẫn có thể sử dụng. Lịch cụ thể phụ thuộc loại credential, khả năng tự động rotation, mức độ rủi ro và yêu cầu tổ chức; không áp một chu kỳ giống nhau cho mọi secret.
+Scheduled rotation shortens the window during which a leaked credential remains usable. Exact intervals depend on credential type, automated rotation support, risk level, and organizational requirements; do not apply the same cycle to every secret.
 
-Quy trình rotation thông thường:
+Standard rotation workflow:
 
-1. Tạo credential mới trong provider.
-2. Cấp quyền tối thiểu và lưu vào secret manager.
-3. Cập nhật reference/environment/file mount cho Backstage.
-4. Rollout hoặc restart backend theo cơ chế config đang dùng.
-5. Kiểm tra integration hoạt động bằng credential mới.
-6. Revoke credential cũ.
-7. Kiểm tra audit log và xác nhận không còn consumer dùng credential cũ.
-8. Cập nhật inventory và rotation record.
+1. Create a new credential in the provider.
+2. Grant minimal permissions and store it in the secret manager.
+3. Update the reference/environment/file mount for Backstage.
+4. Roll out or restart the backend per the active config loading mechanism.
+5. Verify the integration works using the new credential.
+6. Revoke the old credential.
+7. Review audit logs and confirm no consumers still use the old credential.
+8. Update the inventory and rotation record.
 
-Nếu provider hỗ trợ overlap hai credential, hãy giữ credential cũ trong thời gian chuyển đổi ngắn để giảm downtime. Với signing key, phải cập nhật verifier/trust store trước hoặc cùng thời điểm key mới bắt đầu ký.
+If the provider supports overlapping two credentials, keep the old credential briefly during transition to avoid downtime. For signing keys, update verifiers/trust stores before or at the exact moment the new key starts signing.
 
-### 11.3. Rotation khẩn cấp khi secret bị lộ
+### 11.3. Emergency Rotation Upon Exposure
 
-Khi phát hiện secret bị lộ:
+When a secret leak is detected:
 
-1. **Contain:** xác định secret ID, loại credential, quyền và phạm vi tài nguyên có thể bị ảnh hưởng.
-2. **Revoke:** thu hồi credential đã lộ ngay theo quy trình incident; không chờ deploy xong mới revoke nếu đang có nguy cơ bị khai thác.
-3. **Rotate:** tạo credential mới với quyền tối thiểu và cập nhật consumer.
-4. **Invalidate:** xóa token cache/session nếu provider hỗ trợ; restart workload khi cần để bỏ giá trị cũ khỏi process.
-5. **Investigate:** kiểm tra audit log, repository history, CI log, artifact, image và outbound activity.
-6. **Remove copies:** xóa secret khỏi file, image, artifact và log theo chính sách lưu trữ; xử lý Git history nếu cần nhưng không coi việc rewrite history là thay thế revoke.
-7. **Verify:** xác nhận credential cũ không còn dùng được và credential mới hoạt động.
-8. **Review:** cập nhật incident report, nguyên nhân gốc và biện pháp phòng ngừa.
+1. **Contain:** identify the secret ID, credential type, privileges, and scope of potentially affected resources.
+2. **Revoke:** immediately revoke the exposed credential per the incident process; do not wait for deployment to finish before revoking if active exploitation risk exists.
+3. **Rotate:** create a new credential with minimal permissions and update consumers.
+4. **Invalidate:** clear token caches/sessions if supported by the provider; restart workloads as needed to purge old values from memory.
+5. **Investigate:** inspect audit logs, repository history, CI logs, artifacts, images, and outbound activity.
+6. **Remove copies:** purge secrets from files, images, artifacts, and logs per retention policy; rewrite Git history if necessary, but never treat history rewriting as a substitute for revocation.
+7. **Verify:** confirm the old credential no longer works and the new credential functions properly.
+8. **Review:** update the incident report, root cause, and preventive measures.
 
-Không chỉ xóa secret khỏi commit mới nhất. Nếu token vẫn còn hiệu lực, người đã sao chép token vẫn có thể sử dụng nó.
+Never merely delete a secret from the latest commit. If the token remains valid, anyone who copied it can continue using it.
 
-## 12. Secret scanning và CI/CD controls
+## 12. Secret Scanning and CI/CD Controls
 
-Để ngăn secret lọt vào repository hoặc artifact:
+To prevent secrets from entering repositories or artifacts:
 
-- Bật secret scanning trên SCM nếu provider hỗ trợ.
-- Dùng pre-commit scanner để phát hiện secret trước khi commit.
-- Chạy scanner trong CI trên diff và repository history theo policy.
-- Quét container image, package artifact và deployment manifest.
-- Chặn merge/release khi phát hiện secret thật.
-- Không in giá trị secret trong log của scanner hoặc pipeline.
-- Có quy trình false-positive suppression được review, không tắt scanner toàn repository.
-- Quét cả TechDocs, Catalog YAML và Software Template output.
+- Enable secret scanning on the SCM if supported by the provider.
+- Use pre-commit scanners to catch secrets prior to committing.
+- Run scanners in CI across diffs and repository history per policy.
+- Scan container images, package artifacts, and deployment manifests.
+- Block merges/releases when real secrets are detected.
+- Never print secret values in scanner or pipeline logs.
+- Maintain a reviewed false-positive suppression workflow; never disable scanning repository-wide.
+- Scan TechDocs, Catalog YAML, and Software Template outputs as well.
 
-Các vị trí cần kiểm tra:
+Locations to check:
 
-| Asset | Kiểm tra |
+| Asset | Check for |
 | --- | --- |
-| Git repository | Token, private key, `.env`, kubeconfig, credential JSON |
-| Container image | ENV, layer file, copied config, build artifact |
-| CI/CD logs | Shell trace, debug output, action input, exception |
-| Helm/Kubernetes manifests | Secret literal, ConfigMap nhầm chứa credential |
-| Backstage config | Token, password, privateKey, clientSecret |
-| TechDocs/Templates | Sample credential thật, token trong screenshot hoặc generated file |
-| Backup/diagnostic bundle | Config dump, crash dump, environment snapshot |
+| Git repository | Tokens, private keys, `.env`, kubeconfigs, credential JSONs |
+| Container image | ENV vars, layer files, copied configs, build artifacts |
+| CI/CD logs | Shell traces, debug output, action inputs, exceptions |
+| Helm/Kubernetes manifests | Literal Secrets, ConfigMaps accidentally holding credentials |
+| Backstage config | Tokens, passwords, `privateKey`, `clientSecret` |
+| TechDocs/Templates | Real sample credentials, tokens in screenshots or generated files |
+| Backup/diagnostic bundle | Config dumps, crash dumps, environment snapshots |
 
-## 13. Ví dụ triển khai an toàn cho DEVOPS_BACKSTAGE
+## 13. Secure Implementation Example for DEVOPS_BACKSTAGE
 
-Giả sử portal có ba nhu cầu: đọc GitHub repository, ký release manifest và đọc trạng thái workload trên Kubernetes.
+Suppose the portal has three needs: reading GitHub repositories, signing release manifests, and reading Kubernetes workload status.
 
-| Nhu cầu | Danh tính | Nơi giữ credential | Quyền |
+| Need | Identity | Credential storage | Permissions |
 | --- | --- | --- | --- |
-| Catalog đọc SCM | GitHub App | Secret manager, runtime injection | Read-only repository/organization cần thiết |
-| Publish repository | GitHub App riêng hoặc token tách biệt | Secret manager | Tạo repo và workflow theo template |
-| Ký release | Signing service workload identity | KMS/HSM | Chỉ gọi sign trên key release |
-| Đọc Kubernetes | Pod workload identity hoặc client-side user auth | Cloud identity provider | Read-only trên cluster/namespace được duyệt |
+| Catalog reads SCM | GitHub App | Secret manager, runtime injection | Read-only on required repos/orgs |
+| Publish repository | Separate GitHub App or isolated token | Secret manager | Create repos and workflows per template |
+| Sign release | Signing service workload identity | KMS/HSM | Sign-only on release key |
+| Read Kubernetes | Pod workload identity or client-side user auth | Cloud identity provider | Read-only on approved clusters/namespaces |
 
-Quy trình:
+Workflow:
 
-1. Platform tạo GitHub App với permission chỉ đủ đọc source cho Catalog.
-2. App private key và client secret được lưu trong secret manager, không commit.
-3. Backend nhận credential qua environment hoặc mounted file khi start.
-4. Config schema đánh dấu trường nhạy cảm là `secret`; không expose qua frontend.
-5. Release pipeline lấy OIDC token để gọi signing service.
-6. Signing service dùng KMS/HSM key và ghi audit event theo release identity.
-7. Kubernetes integration dùng workload identity và RBAC read-only, hoặc client-side auth nếu cần quyền riêng theo user.
-8. CI quét source, image, manifest và TechDocs để phát hiện secret.
-9. Rotation runbook xác định owner, cách cấp mới, kiểm thử và revoke cho từng credential.
+1. Platform creates a GitHub App with permissions strictly to read source for the Catalog.
+2. App private key and client secret are stored in the secret manager, never committed.
+3. Backend receives credentials via environment variables or mounted files at startup.
+4. Config schema marks sensitive fields as `secret`; nothing is exposed via frontend.
+5. Release pipeline acquires an OIDC token to call the signing service.
+6. Signing service uses a KMS/HSM key and logs audit events tied to release identity.
+7. Kubernetes integration uses workload identity and read-only RBAC, or client-side auth when per-user permissions are needed.
+8. CI scans source, images, manifests, and TechDocs for secrets.
+9. Rotation runbooks specify the owner, re-issuance steps, testing, and revocation for each credential.
 
-Kiến trúc này tách quyền đọc SCM, quyền publish, quyền ký và quyền đọc cluster. Nếu một credential bị lộ, phạm vi ảnh hưởng được giới hạn vào chức năng mà credential đó đại diện.
+This architecture separates SCM read rights, publish rights, signing rights, and cluster read rights. If one credential leaks, the impact is contained to the function that credential represents.
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Backstage báo thiếu biến `GITHUB_TOKEN` | Secret chưa được inject vào backend process hoặc tên biến sai | Kiểm tra deployment secret mapping và restart backend |
-| GitHub integration trả 401 | Token hết hạn, bị revoke hoặc private key/App config sai | Kiểm tra credential status, App installation và audit log |
-| GitHub trả 403 | Token thiếu permission/scope hoặc vượt policy | Xác định API cần dùng và cấp đúng permission tối thiểu |
-| App config đọc được nhưng secret xuất hiện ở frontend | Config schema đánh dấu `frontend` hoặc frontend tự nhận secret | Sửa visibility thành `secret`/`backend`, kiểm tra browser bundle và response |
-| GitHub App không tạo installation token | App chưa cài vào org/repo hoặc key/client secret sai | Kiểm tra App ID, installation owner, private key và permission |
-| Secret file không tìm thấy trong container | Mount path hoặc include path sai | Kiểm tra runtime mount và đường dẫn tương đối của config |
-| Secret đã đổi nhưng backend vẫn dùng giá trị cũ | Config được nạp lúc startup | Restart/rollout hoặc dùng secret provider có refresh được thiết kế rõ |
-| Cloud API trả AccessDenied | Workload identity trust hoặc IAM role quá hẹp/sai principal | Kiểm tra OIDC claims, audience, role binding và resource policy |
-| Mọi user thấy cùng Kubernetes workload | Backend đang dùng server-side shared identity | Kiểm tra mô hình auth; chuyển client-side nếu cần user-specific access |
-| Signature verification thất bại sau rotation | Verifier chưa trust public key/certificate mới hoặc key ID sai | Cập nhật trust bundle và kiểm tra signing metadata |
-| Signing service từ chối request | Caller không có quyền sign hoặc key policy sai | Kiểm tra workload identity, KMS IAM và audit log |
-| Scanner phát hiện secret trong Git history | Secret cũ vẫn nằm trong commit history | Revoke/rotate trước, sau đó xử lý history và artifact theo incident policy |
-| Secret bị ghi vào log | Debug output hoặc exception chứa config/header | Tắt log nhạy cảm, redaction, xử lý log retention và rotate credential |
+| Backstage reports missing `GITHUB_TOKEN` variable | Secret not injected into backend process or variable name mismatch | Check deployment secret mapping and restart backend |
+| GitHub integration returns 401 | Token expired, revoked, or private key/App config invalid | Check credential status, App installation, and audit logs |
+| GitHub returns 403 | Token lacks permission/scope or violates policy | Identify required API and grant minimal permissions |
+| App config loads but secret appears on frontend | Config schema marked `frontend` or frontend fetches secret directly | Change visibility to `secret`/`backend`, inspect browser bundle and responses |
+| GitHub App fails to mint installation token | App not installed on org/repo or wrong key/client secret | Check App ID, installation owner, private key, and permissions |
+| Secret file not found in container | Wrong mount path or include path | Verify runtime mount and relative config path |
+| Secret updated but backend still uses old value | Config is loaded at startup | Restart/roll out or use an explicitly designed refreshable secret provider |
+| Cloud API returns AccessDenied | Workload identity trust or IAM role too narrow/wrong principal | Check OIDC claims, audience, role binding, and resource policy |
+| All users see the same Kubernetes workloads | Backend is using a shared server-side identity | Review auth model; switch to client-side if user-specific access is needed |
+| Signature verification fails after rotation | Verifier doesn't trust new public key/cert yet or wrong key ID | Update trust bundle and inspect signing metadata |
+| Signing service rejects request | Caller lacks sign permission or key policy misconfigured | Check workload identity, KMS IAM, and audit logs |
+| Scanner finds secret in Git history | Old secret remains in commit history | Revoke/rotate first, then remediate history and artifacts per incident policy |
+| Secret written to logs | Debug output or exception contains config/headers | Disable sensitive logging, add redaction, handle log retention, and rotate credential |
 
-### Quy trình điều tra
+### Investigation Procedure
 
-1. Xác định secret ID và loại credential; không yêu cầu người báo lỗi gửi secret value.
-2. Kiểm tra secret store, expiry, version và access policy.
-3. Xác minh consumer thực tế: plugin, backend process, pipeline hoặc signing service.
-4. Kiểm tra log đã redacted và audit log của provider.
-5. Kiểm tra config schema visibility và runtime injection.
-6. Kiểm tra quyền thực tế tại SCM/cloud/Kubernetes.
-7. Nếu nghi ngờ lộ secret, revoke/rotate trước khi tiếp tục debug.
-8. Xác nhận credential cũ không còn hoạt động và cập nhật inventory.
+1. Identify the secret ID and credential type; do not ask the reporter to send the secret value.
+2. Check secret store, expiry, version, and access policy.
+3. Verify the actual consumer: plugin, backend process, pipeline, or signing service.
+4. Inspect redacted logs and provider audit logs.
+5. Check config schema visibility and runtime injection.
+6. Verify effective permissions in SCM/cloud/Kubernetes.
+7. If secret exposure is suspected, revoke/rotate before continuing debugging.
+8. Confirm the old credential no longer works and update the inventory.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-**Tình huống:** DEVOPS_BACKSTAGE dùng GitHub PAT có quyền ghi để Catalog đọc repository và Scaffolder publish project. Backend cũng dùng một service account JSON key để truy cập Google Cloud, còn release pipeline lưu private signing key trong CI secret. Một lần debug, toàn bộ app config được ghi vào log.
+**Scenario:** DEVOPS_BACKSTAGE uses a GitHub PAT with write permissions for both Catalog repository reading and Scaffolder project publishing. The backend also uses a JSON service account key to access Google Cloud, while the release pipeline stores a private signing key in a CI secret. During debugging, the entire app config was printed to logs.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập inventory cho PAT, Google service account key, signing key và OAuth client secret.
-2. Phân loại consumer, owner, privilege, storage, expiry và revoke procedure.
-3. Thiết kế GitHub App read-only riêng cho Catalog.
-4. Tạo credential publish riêng cho Scaffolder với permission tối thiểu.
-5. Chuyển secret khỏi `app-config.yaml` sang secret manager và runtime injection.
-6. Đánh dấu config field nhạy cảm bằng `@visibility secret`.
-7. Thay service account key bằng Workload Identity Federation nếu môi trường hỗ trợ.
-8. Chuyển private signing key sang KMS/HSM hoặc keyless signing.
-9. Bảo đảm frontend, Catalog annotation và TechDocs không chứa secret value.
-10. Thêm secret scanning cho Git, CI logs, container image và template output.
-11. Xây dựng rotation runbook và thử revoke credential cũ trong staging.
-12. Viết incident response khi phát hiện token đã bị commit vào Git.
+1. Build an inventory for the PAT, Google service account key, signing key, and OAuth client secret.
+2. Classify consumer, owner, privilege, storage, expiry, and revocation procedure.
+3. Design a dedicated read-only GitHub App for the Catalog.
+4. Create a separate publish credential for Scaffolder with minimal permissions.
+5. Move secrets out of `app-config.yaml` into a secret manager and runtime injection.
+6. Mark sensitive config fields with `@visibility secret`.
+7. Replace the service account key with Workload Identity Federation if supported by the environment.
+8. Move the private signing key to KMS/HSM or keyless signing.
+9. Ensure frontend, Catalog annotations, and TechDocs contain no secret values.
+10. Add secret scanning across Git, CI logs, container images, and template outputs.
+11. Build a rotation runbook and practice revoking an old credential in staging.
+12. Write an incident response plan for detecting a token committed to Git.
 
-**Tiêu chí hoàn thành:** Không có credential thật trong repository/image/log/frontend; mỗi credential có owner và privilege rõ; cloud access dùng short-lived identity khi có thể; signing key được bảo vệ bằng KMS/HSM hoặc keyless flow; token cũ có thể revoke và có bằng chứng kiểm tra.
+**Completion criteria:** No real credentials in repositories/images/logs/frontend; every credential has a clear owner and privilege scope; cloud access uses short-lived identities where possible; signing keys are protected by KMS/HSM or keyless flows; old tokens can be revoked with verified test evidence.
 
-## 16. Checklist trước production
+## 16. Pre-Production Checklist
 
-- [ ] Đã lập inventory secret và chỉ lưu reference, không lưu secret value.
-- [ ] Không commit token, password, private key, kubeconfig hoặc service account JSON.
-- [ ] `app-config.yaml` chỉ chứa cấu hình không nhạy cảm hoặc secret reference.
-- [ ] `app-config.local.yaml` và runtime secret file không nằm trong version control.
-- [ ] Secret được cấp từ secret manager hoặc workload identity.
-- [ ] Config schema đánh dấu secret là `secret`, không phải `frontend`.
-- [ ] Đã chạy `backstage-cli config:check` và review config docs.
-- [ ] GitHub App/PAT có quyền tối thiểu theo từng consumer.
-- [ ] SCM read và publish credential được tách khi cần.
-- [ ] GitHub App private key và client secret được bảo vệ riêng.
-- [ ] Signing private key nằm trong KMS/HSM hoặc keyless workflow khi phù hợp.
-- [ ] Signing service chỉ có quyền ký trên key cần thiết.
-- [ ] Public verification key/trust policy có quy trình cập nhật và lưu giữ.
-- [ ] Cloud workload dùng managed identity/OIDC federation nếu khả thi.
-- [ ] OIDC trust policy giới hạn issuer, audience và workload claims.
-- [ ] Kubernetes server-side credential có RBAC tối thiểu; đã hiểu shared identity semantics.
-- [ ] Không ghi secret vào log, trace, error response hoặc diagnostic bundle.
-- [ ] Catalog annotation, TechDocs và Software Template không chứa secret value.
-- [ ] Secret scanning chạy trên source, CI, image và artifact.
-- [ ] Có lịch rotation, owner, audit và emergency revoke procedure.
-- [ ] Đã thử rotation/revocation trên staging.
-- [ ] Có incident runbook khi secret bị lộ.
+- [ ] Secret inventory created storing references only, never secret values.
+- [ ] No tokens, passwords, private keys, kubeconfigs, or service account JSONs committed.
+- [ ] `app-config.yaml` contains only non-sensitive config or secret references.
+- [ ] `app-config.local.yaml` and runtime secret files are excluded from version control.
+- [ ] Secrets are provisioned via secret manager or workload identity.
+- [ ] Config schemas mark secrets as `secret`, not `frontend`.
+- [ ] `backstage-cli config:check` executed and config docs reviewed.
+- [ ] GitHub Apps/PATs have least-privilege scopes per consumer.
+- [ ] SCM read and publish credentials are separated when needed.
+- [ ] GitHub App private keys and client secrets are protected separately.
+- [ ] Signing private keys reside in KMS/HSM or keyless workflows where appropriate.
+- [ ] Signing service holds sign-only permission on required keys.
+- [ ] Public verification keys/trust policies have update and retention procedures.
+- [ ] Cloud workloads use managed identity/OIDC federation where feasible.
+- [ ] OIDC trust policies constrain issuer, audience, and workload claims.
+- [ ] Kubernetes server-side credentials have minimal RBAC; shared identity semantics are understood.
+- [ ] No secrets written to logs, traces, error responses, or diagnostic bundles.
+- [ ] Catalog annotations, TechDocs, and Software Templates contain no secret values.
+- [ ] Secret scanning runs on source, CI, images, and artifacts.
+- [ ] Rotation schedule, owner, auditing, and emergency revocation procedures are in place.
+- [ ] Rotation/revocation tested in staging.
+- [ ] Incident runbook exists for leaked secrets.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Secret là credential có thể đại diện cho quyền truy cập thật, vì vậy phải quản lý từ lúc tạo tới khi revoke. Backstage hỗ trợ tham chiếu secret qua environment variable, `$env`, `$file` và `$include`, nhưng config được nạp lúc startup và những cơ chế này không thay thế secret manager. Giữ SCM token và GitHub App private key ở backend; dùng GitHub App hoặc token scope tối thiểu. Giữ signing private key trong KMS/HSM hoặc dùng keyless signing với OIDC identity. Dùng workload identity và short-lived cloud credential thay static access key khi có thể. Không đưa secret vào frontend, Catalog, TechDocs, build artifact hoặc log. Mỗi credential cần owner, quyền tối thiểu, audit, rotation và quy trình revoke khẩn cấp để bảo vệ chuỗi cung ứng của DEVOPS_BACKSTAGE.
+Secrets are credentials representing real access privileges and must be managed from creation through revocation. Backstage supports referencing secrets via environment variables, `$env`, `$file`, and `$include`, but configuration is loaded at startup and these mechanisms do not replace a secret manager. Keep SCM tokens and GitHub App private keys on the backend; use GitHub Apps or minimally scoped tokens. Keep signing private keys in KMS/HSM or use keyless signing with OIDC identities. Use workload identity and short-lived cloud credentials instead of static access keys whenever possible. Never place secrets into the frontend, Catalog, TechDocs, build artifacts, or logs. Every credential needs an owner, least-privilege scope, auditing, rotation, and an emergency revocation process to protect the DEVOPS_BACKSTAGE supply chain.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Integrations](https://backstage.io/docs/integrations/)
 - [Backstage — Writing Configuration Files](https://backstage.io/docs/conf/writing/)

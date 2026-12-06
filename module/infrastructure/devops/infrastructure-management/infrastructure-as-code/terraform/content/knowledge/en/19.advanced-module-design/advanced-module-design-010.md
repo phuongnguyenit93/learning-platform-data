@@ -1,52 +1,52 @@
-# Phân phối module nội bộ với quy tắc sở hữu và chất lượng rõ ràng
+# Distributing Internal Modules with Clear Ownership and Quality Rules
 
-## 1. Vì sao cần quy trình phân phối module nội bộ?
+## 1. Why is an internal module distribution process needed?
 
-Khi nhiều nhóm cùng dùng Terraform, các module dùng chung trở thành một phần quan trọng của nền tảng hạ tầng. Một module mạng, database, logging hoặc workload có thể được gọi từ nhiều root module và nhiều môi trường. Nếu mỗi nhóm tự sao chép cấu hình, các bản sao dần khác nhau về bảo mật, tags, provider constraints, cách đặt tên và quy trình vận hành.
+When multiple teams adopt Terraform, shared modules become a vital part of the infrastructure platform. A single networking, database, logging, or workload module may be called by many root modules and environments. If each team copies configurations on its own, those copies gradually diverge in security, tagging, provider constraints, naming conventions, and operational procedures.
 
-Phân phối module nội bộ giúp tổ chức duy trì một cách triển khai nhất quán. Nhóm nền tảng phát triển và phát hành module; nhóm ứng dụng chọn phiên bản phù hợp và sử dụng thông qua một giao diện được công bố.
+Internal module distribution helps an organization maintain consistent deployment standards. Platform teams develop and release modules; application teams choose appropriate versions and consume them through a published interface.
 
-Một quy trình phân phối đáng tin cậy cần giải quyết đồng thời bốn vấn đề:
+A reliable distribution workflow must solve four problems simultaneously:
 
-- **Nguồn đáng tin cậy:** người dùng biết module đến từ repository hoặc registry nào và phiên bản nào.
-- **Quyền sở hữu rõ ràng:** có nhóm chịu trách nhiệm review, phát hành, hỗ trợ và xử lý sự cố.
-- **Chất lượng có thể kiểm tra:** mỗi thay đổi đi qua các bước format, validate, test, plan và policy phù hợp.
-- **Vòng đời minh bạch:** phiên bản được quản lý, thay đổi phá vỡ tương thích được công bố và phiên bản cũ có lộ trình ngừng hỗ trợ.
+- **Trusted source:** users know which repository or registry and which version a module comes from.
+- **Clear ownership:** a designated team is responsible for reviews, releases, support, and incident response.
+- **Testable quality:** every change passes formatting, validation, testing, planning, and policy checks as appropriate.
+- **Transparent lifecycle:** versions are managed, breaking changes are announced, and legacy versions have an end-of-support roadmap.
 
-Một module nội bộ không chỉ là một thư mục HCL. Nó là một sản phẩm kỹ thuật có người dùng, giao diện, lịch phát hành, chính sách bảo mật và trách nhiệm vận hành.
+An internal module is not just a folder of HCL files. It is an engineering product with users, an interface, a release cadence, security policies, and operational responsibilities.
 
-## 2. Phân biệt module source và nơi lưu Terraform state
+## 2. Distinguishing module sources from Terraform state storage
 
-Module source xác định nơi Terraform tải mã cấu hình của module. State backend xác định nơi Terraform lưu trạng thái các resource trong một lần chạy.
+A module source specifies where Terraform fetches the module's configuration code. A state backend specifies where Terraform stores resource state for a run.
 
-Hai khái niệm này có liên quan trong quy trình triển khai nhưng có mục đích khác nhau:
+These two concepts relate during deployment workflows yet serve distinct purposes:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Module source | Cung cấp mã HCL để root module gọi | Private Registry, Git repository, đường dẫn local |
-| Module version | Xác định phiên bản mã module được dùng | `1.4.2`, Git tag `v1.4.2` |
-| Root module | Điểm bắt đầu của một lần chạy Terraform | Repository triển khai môi trường production |
-| Backend | Lưu state và hỗ trợ locking theo khả năng backend | S3, HCP Terraform, Azure Blob |
-| Provider | Gọi API của nền tảng để quản lý resource | AWS, Azure, Google Cloud provider |
+| Module source | Supplies HCL code for root modules to call | Private Registry, Git repository, local path |
+| Module version | Identifies which release of module code is used | `1.4.2`, Git tag `v1.4.2` |
+| Root module | Entry point for a Terraform execution | Repository deploying the production environment |
+| Backend | Stores state and supports locking per backend capabilities | S3, HCP Terraform, Azure Blob |
+| Provider | Calls platform APIs to manage resources | AWS, Azure, Google Cloud providers |
 
-Một module được phân phối từ private registry vẫn không tự tạo backend riêng. Khi được gọi như child module, nó tham gia state và dependency graph của root module. Nếu cần state độc lập, cần một root module hoặc một lần chạy Terraform riêng.
+A module distributed via a private registry still does not create its own backend. When called as a child module, it participates in the root module's state and dependency graph. If independent state is needed, you need a separate root module or Terraform run.
 
-Không dùng module registry để giải quyết bài toán phân quyền state. Cũng không dùng việc tách state để thay thế quản lý source/version của module.
+Do not use a module registry to solve state access control problems. Likewise, do not split state merely as a substitute for managing module sources and versions.
 
-## 3. Chọn kênh phân phối phù hợp
+## 3. Choosing the right distribution channel
 
-Terraform hỗ trợ nhiều loại module source. Với module nội bộ, hai cách thường gặp là private registry và Git repository.
+Terraform supports multiple module source types. For internal modules, two common approaches are a private registry and a Git repository.
 
-| Tiêu chí | Private Registry | Git repository |
+| Criterion | Private Registry | Git repository |
 |---|---|---|
-| Cách tham chiếu | Registry address và version | Git URL và ref |
-| Khám phá module | Có thể duyệt module trong registry | Dựa vào repository catalog hoặc tài liệu nội bộ |
-| Version constraint | Hỗ trợ argument `version` cho module registry | Dùng `ref` trong source URL |
-| Quyền truy cập | Theo tổ chức, project hoặc registry token | Theo quyền repository và credential Git |
-| Metadata | Có thể công bố provider, version và tài liệu | Nhóm tự duy trì release notes và catalog |
-| Phù hợp | Nhiều nhóm tiêu thụ module theo phiên bản phát hành | Nhóm muốn kiểm soát trực tiếp repository hoặc đang xây dựng quy trình đơn giản |
+| Reference method | Registry address and version | Git URL and ref |
+| Module discovery | Browsable module catalog in the registry | Relies on repository catalog or internal docs |
+| Version constraint | Supports the `version` argument on registry modules | Uses `ref` in the source URL |
+| Access control | Scoped by organization, project, or registry token | Scoped by repository permissions and Git credentials |
+| Metadata | Can publish providers, versions, and docs | Team maintains release notes and catalog manually |
+| Best suited for | Multiple teams consuming modules by release version | Teams wanting direct repository control or building a lightweight workflow |
 
-Có thể dùng đường dẫn local trong giai đoạn phát triển hoặc trong monorepo:
+Local paths can be used during development or inside a monorepo:
 
 ~~~hcl
 module "network" {
@@ -54,17 +54,17 @@ module "network" {
 }
 ~~~
 
-Đường dẫn local tiện cho phát triển nhưng không phải cơ chế phát hành phiên bản độc lập. Người gọi cần có mã module tại đúng đường dẫn trong repository.
+Local paths are convenient during active development, yet do not provide an independent version release mechanism. Callers must have the module code at that exact path in the repository.
 
-Với tổ chức có nhiều nhóm tiêu thụ, private registry thường cung cấp trải nghiệm khám phá và version rõ ràng hơn. Git source vẫn hữu ích khi module được phát triển cùng repository triển khai hoặc khi tổ chức có quy trình review/release dựa trên Git.
+For organizations with many consuming teams, a private registry typically delivers clearer discovery and versioning. Git sources remain useful when modules live alongside deployment repositories or when teams run Git-native review/release pipelines.
 
-Không nên chọn kênh chỉ theo sự tiện lợi của người phát triển. Hãy cân nhắc quyền truy cập, khả năng audit, versioning, khả năng tái tạo và chi phí vận hành lâu dài.
+Do not choose a channel purely for developer convenience. Weigh access permissions, auditability, versioning, reproducibility, and long-term operational cost.
 
-## 4. Phân phối qua private registry
+## 4. Distributing via a private registry
 
-Private Registry cho Terraform cho phép tổ chức công bố module để các root module khác sử dụng bằng địa chỉ nguồn có cấu trúc.
+A Private Registry for Terraform allows an organization to publish modules for other root modules to consume via structured source addresses.
 
-Một module trong private registry thường được tham chiếu theo dạng:
+A module in a private registry is commonly referenced as:
 
 ~~~hcl
 module "network" {
@@ -76,24 +76,24 @@ module "network" {
 }
 ~~~
 
-Địa chỉ trên minh họa hostname Terraform Cloud/Enterprise, tổ chức, tên module và provider. Tên tổ chức và module phải tồn tại trong registry tương ứng, còn version phải là phiên bản đã được phát hành.
+The address above illustrates a Terraform Cloud/Enterprise hostname, organization, module name, and provider. The organization and module must exist in the corresponding registry, and the version must be a published release.
 
-Với private registry tự quản hoặc dịch vụ tương thích Terraform Registry Protocol, hostname và cấu trúc source address sẽ theo cấu hình của registry đó.
+For self-hosted private registries or services implementing the Terraform Registry Protocol, hostnames and source address structures follow that registry's configuration.
 
-Một quy trình publish thường gồm:
+A standard publish workflow includes:
 
-1. Chuẩn bị repository module với cấu trúc và tài liệu rõ ràng.
-2. Tạo tag phát hành theo chính sách version.
-3. Đăng ký hoặc publish module trong private registry.
-4. Registry đọc metadata và source theo cơ chế của nền tảng.
-5. Người dùng chọn version đã phát hành trong root module.
-6. CI/CD tải module và chạy các bước kiểm tra/triển khai.
+1. Preparing a module repository with clear layout and documentation.
+2. Creating a release tag according to version policy.
+3. Registering or publishing the module in the private registry.
+4. Allowing the registry to index metadata and source per platform mechanisms.
+5. Users selecting a published version in their root modules.
+6. CI/CD downloading the module and executing verification/deployment steps.
 
-Private registry giúp người dùng nhìn thấy các version có sẵn, nhưng không thay thế review mã nguồn, kiểm thử, quyền truy cập hoặc quy trình phê duyệt release.
+A private registry lets users see available versions, yet does not replace code review, testing, access controls, or release approvals.
 
-## 5. Phân phối qua Git với ref cố định
+## 5. Distributing via Git with pinned refs
 
-Module có thể được tải trực tiếp từ Git repository:
+Modules can be fetched directly from a Git repository:
 
 ~~~hcl
 module "network" {
@@ -101,11 +101,11 @@ module "network" {
 }
 ~~~
 
-Phần `//modules/network` chỉ ra thư mục con trong repository. `ref` chọn tag, branch hoặc commit mà Terraform sẽ lấy.
+The `//modules/network` suffix specifies a subdirectory inside the repository. `ref` selects the tag, branch, or commit Terraform checks out.
 
-Với triển khai cần tái tạo, nên dùng tag phát hành bất biến theo chính sách hoặc commit SHA cụ thể. Tránh dùng branch phát triển như `main` hoặc `develop` trong production vì nội dung branch có thể thay đổi giữa hai lần init.
+For reproducible deployments, use immutable release tags per policy or explicit commit SHAs. Avoid pointing production at moving development branches such as `main` or `develop`, since branch contents can shift between `init` runs.
 
-Ví dụ dùng commit SHA:
+Example using a commit SHA:
 
 ~~~hcl
 module "network" {
@@ -113,15 +113,15 @@ module "network" {
 }
 ~~~
 
-Khi ref thay đổi, người dùng cần chạy `terraform init -upgrade` hoặc quy trình init phù hợp để tải source mới. Sau đó phải review thay đổi module và chạy plan.
+When the `ref` changes, users must run `terraform init -upgrade` or an appropriate init workflow to download the updated source, then review module changes and run `plan`.
 
-Module source từ Git không được khóa bằng `.terraform.lock.hcl` theo cơ chế provider lock. Vì vậy, tổ chức cần quản lý ref, tag, commit, release notes và quyền ghi tag rõ ràng.
+Git module sources are not locked inside `.terraform.lock.hcl` by the provider lock mechanism. Consequently, organizations must strictly govern refs, tags, commits, release notes, and tag write permissions.
 
-## 6. Thiết kế repository module nội bộ
+## 6. Designing internal module repositories
 
-Một repository có thể chứa một module hoặc nhiều module liên quan. Dù chọn mô hình nào, cấu trúc cần giúp người dùng nhận diện nhanh module, tài liệu, ví dụ và chính sách release.
+A repository may house a single module or multiple related modules. Either way, its structure should let users quickly locate the module, documentation, examples, and release policy.
 
-Ví dụ repository nhiều module:
+Example multi-module repository:
 
 ~~~text
 terraform-modules/
@@ -151,44 +151,44 @@ terraform-modules/
 └── README.md
 ~~~
 
-Đây là một cách tổ chức tham khảo. Terraform không yêu cầu repository phải có các thư mục `examples`, `tests` hay tệp `CHANGELOG.md`; chúng là cấu trúc hỗ trợ cộng tác và phát hành.
+This is a reference layout. Terraform does not mandate `examples`, `tests`, or `CHANGELOG.md`; they exist to support collaboration and releases.
 
-Với repository nhiều module, cần xác định module nào được phát hành độc lập. Nếu mỗi module có lịch và version riêng, nên dùng quy tắc tag và release rõ ràng cho từng module. Nếu toàn repository phát hành như một sản phẩm, cần công bố rằng thay đổi ở một module có thể đi cùng version repository.
+In multi-module repositories, decide whether modules release independently. If each module follows its own cadence and versioning, define clear tag and release rules per module. If the entire repository releases as one product, clearly communicate that edits to one module share the repository version.
 
-Không nên tạo cấu trúc quá phức tạp khi chỉ có một module nhỏ. Điều quan trọng là người dùng tìm được source, cách gọi, input/output, ví dụ và người chịu trách nhiệm.
+Avoid overcomplicating repository structure for a single small module. What matters is that users can easily locate sources, usage syntax, inputs/outputs, examples, and owners.
 
-## 7. Xác định ownership cho từng module
+## 7. Assigning ownership for each module
 
-Mỗi module nội bộ cần một nhóm hoặc cá nhân chịu trách nhiệm chính. Ownership phải đủ rõ để người dùng biết gửi câu hỏi, báo lỗi hoặc đề xuất thay đổi ở đâu.
+Every internal module needs a designated team or owner responsible for it. Ownership must be clear enough that users know where to send questions, file bugs, or propose changes.
 
-Một mô hình ownership có thể gồm:
+An ownership model may include:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Module owner | Quyết định hướng phát triển, giao diện và chính sách hỗ trợ |
-| Maintainer | Review PR, xử lý issue và duy trì chất lượng |
-| Release manager | Chuẩn bị version, changelog và phát hành |
-| Security reviewer | Đánh giá thay đổi có tác động đến quyền, secret hoặc bề mặt tấn công |
-| Consumer team | Sử dụng module, phản hồi lỗi và kiểm thử nâng cấp |
+| Module owner | Decides direction, interface design, and support policy |
+| Maintainer | Reviews PRs, triages issues, and preserves quality |
+| Release manager | Prepares versions, changelogs, and releases |
+| Security reviewer | Evaluates changes impacting permissions, secrets, or attack surface |
+| Consumer team | Consumes the module, reports bugs, and tests upgrades |
 
-Một người có thể đảm nhiệm nhiều vai trò ở nhóm nhỏ. Tuy nhiên, với module quan trọng, nên có ít nhất một người thay thế để việc review và phát hành không phụ thuộc vào một cá nhân duy nhất.
+One person may wear multiple hats on small teams. For critical modules, however, assign at least one backup so reviews and releases do not depend on a single individual.
 
-Ownership cần được ghi trong repository hoặc catalog nội bộ, ví dụ:
+Document ownership in the repository or internal catalog, including:
 
-- Tên nhóm chịu trách nhiệm.
-- Kênh liên hệ hoặc hệ thống issue.
-- Phạm vi module được sở hữu.
-- SLA hoặc kỳ vọng phản hồi nếu tổ chức có quy định.
-- Người phê duyệt release.
-- Quy trình escalation khi có lỗ hổng hoặc lỗi production.
+- Responsible team name.
+- Contact channel or issue tracker.
+- Scope of owned modules.
+- SLAs or response expectations if defined by the organization.
+- Release approvers.
+- Escalation paths for security vulnerabilities or production incidents.
 
-Không dùng tên cá nhân làm ranh giới sở hữu duy nhất nếu tổ chức có thay đổi nhân sự thường xuyên. Nhóm hoặc vai trò bền vững giúp ownership tiếp tục tồn tại khi người phụ trách thay đổi.
+Avoid tying ownership exclusively to individual names when teams experience frequent turnover. Durable team names or roles preserve continuity when personnel change.
 
-## 8. Dùng CODEOWNERS và bảo vệ nhánh
+## 8. Using CODEOWNERS and branch protection
 
-Nếu repository dùng GitHub hoặc nền tảng Git có cơ chế tương đương, có thể dùng tệp `CODEOWNERS` để gán người hoặc nhóm review theo đường dẫn.
+If repositories live on GitHub or a Git platform with equivalent features, use a `CODEOWNERS` file to assign reviewers or owners by path.
 
-Ví dụ:
+Example:
 
 ~~~text
 /modules/network/      @platform-network
@@ -197,60 +197,60 @@ Ví dụ:
 /examples/             @platform-infra
 ~~~
 
-Đây là ví dụ cú pháp theo GitHub CODEOWNERS; cú pháp và hành vi có thể khác trên nền tảng Git khác. Nhóm cần bảo đảm tên team tồn tại và có quyền truy cập repository.
+This illustrates GitHub `CODEOWNERS` syntax; syntax and behavior may differ on other Git platforms. Ensure team handles exist and have repository access.
 
-CODEOWNERS chỉ xác định reviewer/owner theo đường dẫn. Để biến ownership thành kiểm soát thực tế, cần kết hợp branch protection hoặc ruleset:
+`CODEOWNERS` merely maps paths to reviewers/owners. To turn ownership into real enforcement, combine it with branch protection or rulesets:
 
-- Yêu cầu pull request thay vì push trực tiếp vào nhánh phát hành.
-- Yêu cầu approval từ code owner.
-- Yêu cầu CI checks bắt buộc thành công.
-- Hạn chế force push và xóa tag/branch phát hành.
-- Yêu cầu review lại khi commit mới thay đổi sau approval.
-- Bảo vệ môi trường release và quyền publish registry.
+- Require pull requests instead of direct pushes to release branches.
+- Require approval from code owners.
+- Require mandatory CI checks to pass.
+- Restrict force pushes and deletion of release tags/branches.
+- Dismiss stale approvals when new commits arrive after review.
+- Protect release environments and registry publish permissions.
 
-Không nên chỉ tạo CODEOWNERS rồi cho phép mọi người bypass review. Quyền quản trị bypass cần được giới hạn và audit.
+Do not set up `CODEOWNERS` while allowing everyone to bypass reviews. Admin bypass privileges should be restricted and audited.
 
-## 9. Định nghĩa tiêu chuẩn chất lượng module
+## 9. Defining module quality standards
 
-Chất lượng module không chỉ là HCL hợp lệ. Module cần đáp ứng các tiêu chuẩn về giao diện, an toàn, khả năng tái sử dụng và vận hành.
+Module quality goes beyond valid HCL. Modules must meet standards across interfaces, security, reusability, and operability.
 
-**Cấu hình và tương thích**
+**Configuration and compatibility**
 
-- Có `required_providers` với source address và version constraint rõ ràng.
-- Có `required_version` phù hợp với tính năng sử dụng.
-- Input có type, description và validation cần thiết.
-- Output được đặt tên rõ và chỉ công bố dữ liệu cần dùng.
-- Không hard-code region, account, credentials hoặc môi trường nếu caller cần quyết định.
+- Declare `required_providers` with explicit source addresses and version constraints.
+- Declare `required_version` aligned with features used.
+- Give inputs clear types, descriptions, and validations where needed.
+- Name outputs clearly and publish only necessary data.
+- Avoid hardcoding regions, accounts, credentials, or environments when callers must decide them.
 
-**Bảo mật**
+**Security**
 
-- Không lưu secret trong source, ví dụ, test fixture hoặc log.
-- Có cấu hình encryption, access control và network boundary phù hợp với chức năng.
-- Không cấp quyền provider vượt nhu cầu module.
-- Không xuất dữ liệu nhạy cảm không cần thiết.
-- Kiểm tra các thay đổi IAM, firewall, public access và encryption kỹ lưỡng.
+- Never store secrets in source code, examples, test fixtures, or logs.
+- Configure encryption, access controls, and network boundaries suited to the module's function.
+- Never grant provider permissions beyond the module's needs.
+- Avoid exporting unnecessary sensitive data.
+- Carefully review changes to IAM, firewalls, public access, and encryption.
 
-**Khả năng vận hành**
+**Operability**
 
-- Có ví dụ sử dụng tối thiểu.
-- Có hướng dẫn nâng cấp và thay đổi phá vỡ tương thích.
-- Có output phục vụ module gọi mà không buộc caller tham chiếu resource nội bộ.
-- Có hướng dẫn về state migration khi refactor địa chỉ.
-- Có người sở hữu và quy trình hỗ trợ.
+- Provide a minimal usage example.
+- Document upgrade instructions and breaking changes.
+- Provide outputs serving callers without forcing references to internal resources.
+- Provide state migration guidance when refactoring addresses.
+- Document owners and support channels.
 
-**Khả năng kiểm tra**
+**Testability**
 
-- Format và validate thành công.
-- Unit hoặc module tests phù hợp.
-- Integration test ở môi trường sandbox khi cần.
-- Policy checks cho các cấu hình quan trọng.
-- Plan review để phát hiện replace/delete ngoài dự kiến.
+- Formatting and validation pass.
+- Suitable unit or module tests exist.
+- Sandbox integration tests run when needed.
+- Policy checks verify critical configurations.
+- Plan reviews catch unintended replacements or deletions.
 
-Các tiêu chuẩn nên được công bố trước để contributor biết điều kiện cần đạt trước khi module được phát hành.
+Standards should be published upfront so contributors know the acceptance bar before a module can be released.
 
-## 10. Quality gates trong pull request
+## 10. Quality gates in pull requests
 
-Mỗi thay đổi module nên đi qua các quality gate có mục đích rõ ràng. Một pipeline tham khảo:
+Every module change should pass purposeful quality gates. Reference pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -260,32 +260,32 @@ flowchart TD
     D --> E["Module tests"]
     E --> F["Example plan"]
     F --> G["Owner review"]
-    G --> H{"Tất cả đạt?"}
-    H -->|Không| I["Yêu cầu sửa đổi"]
-    H -->|Có| J["Merge"]
+    G --> H{"All passed?"}
+    H -->|No| I["Request changes"]
+    H -->|Yes| J["Merge"]
     J --> K["Release pipeline"]
 ~~~
 
-Các bước có thể gồm:
+Steps may include:
 
-1. **Format:** kiểm tra định dạng HCL bằng `terraform fmt -check -recursive`.
-2. **Init:** tải provider/module dependency theo lock và cấu hình test.
-3. **Validate:** kiểm tra cú pháp và cấu trúc bằng `terraform validate`.
-4. **Static analysis:** kiểm tra các quy tắc về cấu hình, bảo mật và conventions.
-5. **Tests:** kiểm tra input, output và hành vi module.
-6. **Example plan:** tạo plan trong môi trường không production để đánh giá resource changes.
-7. **Owner review:** maintainer và code owner xem thay đổi giao diện, bảo mật và compatibility.
-8. **Policy gate:** yêu cầu approval bổ sung với thay đổi nhạy cảm.
+1. **Format:** verify HCL formatting using `terraform fmt -check -recursive`.
+2. **Init:** download provider/module dependencies per locks and test config.
+3. **Validate:** verify syntax and structure using `terraform validate`.
+4. **Static analysis:** verify configuration, security, and convention rules.
+5. **Tests:** test inputs, outputs, and module behavior.
+6. **Example plan:** generate plans in non-production environments to inspect resource changes.
+7. **Owner review:** maintainers and code owners examine interface changes, security, and compatibility.
+8. **Policy gate:** require additional approvals for sensitive changes.
 
-Không phải mọi module đều cần một môi trường cloud thật cho mọi PR. Có thể kết hợp validate, mock/test framework và sandbox integration tùy rủi ro. Nhưng module quản lý IAM, network public hoặc database production cần kiểm tra sâu hơn module chỉ tạo tags hoặc một resource đơn giản.
+Not every module needs a live cloud environment for every PR. Combine validation, mock/test frameworks, and sandbox integration according to risk. Modules managing IAM, public networking, or production databases require deeper checks than modules merely creating tags or simple resources.
 
-## 11. Kiểm thử module theo nhiều cấp độ
+## 11. Testing modules across multiple levels
 
-Kiểm thử module nên phản ánh cách người dùng thực sự gọi module.
+Module testing should reflect how users actually invoke the module.
 
-### Kiểm tra tĩnh
+### Static checks
 
-Các lệnh cơ bản:
+Basic commands:
 
 ~~~bash
 terraform fmt -check -recursive
@@ -293,111 +293,111 @@ terraform init -backend=false
 terraform validate
 ~~~
 
-`-backend=false` có thể phù hợp trong job kiểm tra cấu hình không cần kết nối backend. Cần bảo đảm provider/module dependencies vẫn được khởi tạo phù hợp với môi trường test.
+`-backend=false` works well in configuration check jobs that do not need backend connectivity. Ensure provider/module dependencies still initialize appropriately for the test environment.
 
-Static analysis có thể phát hiện một số cấu hình nguy hiểm như security group mở rộng, bucket public hoặc encryption bị tắt. Kết quả cần được review theo ngữ cảnh, vì không phải mọi rule đều áp dụng giống nhau cho mọi module.
+Static analysis can catch risky settings such as open security groups, public buckets, or disabled encryption. Review findings in context, since not every rule applies identically to every module.
 
-### Kiểm thử giao diện
+### Interface testing
 
-Kiểm tra các trường hợp:
+Verify scenarios including:
 
-- Input hợp lệ tối thiểu.
-- Input tùy chọn.
-- Input thiếu hoặc sai kiểu.
-- Giá trị ngoài phạm vi.
-- Khóa trùng hoặc tên không hợp lệ.
-- Output có đúng shape và ý nghĩa.
-- Sensitive output được xử lý phù hợp.
+- Minimal valid inputs.
+- Optional inputs.
+- Missing or wrongly typed inputs.
+- Out-of-range values.
+- Duplicate keys or invalid names.
+- Output shapes and semantics.
+- Proper handling of sensitive outputs.
 
-### Kiểm thử hành vi
+### Behavioral testing
 
-Dùng Terraform test framework hoặc môi trường sandbox phù hợp với phiên bản Terraform và provider. Kiểm tra resource được tạo đúng, dependency đúng và thay đổi input không tạo thao tác ngoài dự kiến.
+Use the Terraform test framework or a sandbox environment matching supported Terraform and provider versions. Verify resources are created accurately, dependencies wire properly, and input variations do not trigger unexpected operations.
 
-Với module có khả năng thay thế hoặc xóa dữ liệu, cần kiểm tra plan và điều kiện an toàn trước khi thực hiện integration test. Không dùng tài khoản production cho test tự động thông thường.
+For modules capable of replacing or deleting data, verify plans and safety guards before running integration tests. Never run routine automated tests against production accounts.
 
-### Kiểm thử tương thích
+### Compatibility testing
 
-Khi module hỗ trợ nhiều phiên bản provider hoặc Terraform, kiểm tra các phiên bản trong phạm vi đã công bố. Không nhất thiết chạy mọi tổ hợp nếu chi phí quá lớn; có thể chọn ma trận đại diện và kiểm tra đầy đủ trước release lớn.
+When modules support multiple provider or Terraform versions, test across the published range. You need not run every permutation if cost is high; select a representative matrix and run full checks before major releases.
 
-## 12. Quản lý version bằng Semantic Versioning
+## 12. Managing versions with Semantic Versioning
 
-Module nội bộ nên có version rõ ràng để người dùng quyết định khi nào nâng cấp. Một quy ước phổ biến là Semantic Versioning:
+Internal modules need clear versions so users can decide when to upgrade. A common convention is Semantic Versioning:
 
 ~~~text
 MAJOR.MINOR.PATCH
 ~~~
 
-- **MAJOR:** thay đổi phá vỡ tương thích, ví dụ xóa input hoặc đổi output khiến caller cũ không còn chạy.
-- **MINOR:** thêm tính năng tương thích ngược, ví dụ thêm input tùy chọn hoặc output mới.
-- **PATCH:** sửa lỗi hoặc cải thiện nhỏ không làm thay đổi giao diện theo cách phá vỡ tương thích.
+- **MAJOR:** breaking changes—such as removing an input or altering an output so legacy callers break.
+- **MINOR:** backward-compatible additions—such as adding optional inputs or new outputs.
+- **PATCH:** bug fixes or small improvements that do not break caller interfaces.
 
-Ví dụ:
+Example:
 
-| Phiên bản | Thay đổi |
+| Version | Change |
 |---|---|
-| 1.2.0 | Phát hành tính năng subnet mới qua input tùy chọn |
-| 1.2.1 | Sửa lỗi tags mà không đổi giao diện |
-| 2.0.0 | Đổi cấu trúc input bắt buộc và loại bỏ output cũ |
+| `1.2.0` | Released new subnet feature via optional input |
+| `1.2.1` | Fixed tag bug without changing the interface |
+| `2.0.0` | Changed required input structure and removed old output |
 
-Semantic Versioning là quy ước quản lý kỳ vọng. Nhóm cần định nghĩa rõ thế nào là breaking change đối với module, kể cả thay đổi hành vi mặc định có thể gây replace resource.
+Semantic Versioning is an expectation-management convention. Teams must define what counts as a breaking change for modules, including default behavior changes that could force resource replacements.
 
-Không nên phát hành cùng version cho nội dung khác nhau. Tag release cần được bảo vệ để không bị di chuyển hoặc ghi đè sau khi người dùng đã tham chiếu.
+Never reuse the same version number for different code. Release tags must be protected so they cannot be moved or overwritten after users depend on them.
 
-## 13. Ghi changelog và công bố thay đổi
+## 13. Writing changelogs and announcing changes
 
-Mỗi release nên có changelog để consumer hiểu điều gì thay đổi và cần làm gì khi nâng cấp.
+Every release needs a changelog so consumers know what changed and what to do when upgrading.
 
-Một mục changelog có thể chia thành:
+A changelog entry can be divided into:
 
-- Added: input/output hoặc khả năng mới.
-- Changed: thay đổi hành vi hoặc default.
-- Fixed: sửa lỗi.
-- Deprecated: thành phần sẽ bị loại bỏ trong phiên bản tương lai.
-- Breaking changes: thay đổi yêu cầu điều chỉnh caller hoặc migration.
+- **Added:** new inputs/outputs or capabilities.
+- **Changed:** behavior or default updates.
+- **Fixed:** bug fixes.
+- **Deprecated:** elements slated for removal in a future release.
+- **Breaking changes:** changes requiring caller updates or migration.
 
-Ví dụ:
+Example:
 
 ~~~markdown
 ## 2.0.0 - 2026-11-30
 
 ### Breaking changes
-- Đổi input `subnet_ids` thành object `subnets`.
-- Xóa output `legacy_subnet_id`; sử dụng `private_subnet_ids`.
+- Changed input `subnet_ids` into object `subnets`.
+- Removed output `legacy_subnet_id`; use `private_subnet_ids`.
 
 ### Added
-- Hỗ trợ map subnet theo khóa logic.
+- Support mapping subnets by logical key.
 
 ### Migration
-- Cập nhật module call theo schema input mới.
-- Review plan để xác nhận địa chỉ resource không bị thay đổi ngoài dự kiến.
+- Update module calls to match the new input schema.
+- Review plans to confirm resource addresses did not shift unexpectedly.
 ~~~
 
-Changelog không nên chỉ liệt kê commit message. Nó cần giải thích tác động đối với người gọi, đặc biệt khi thay đổi có thể làm Terraform đề xuất replace hoặc destroy resource.
+Changelogs should not merely dump commit messages. They must explain impact on callers, especially when changes can cause Terraform to propose replacing or destroying resources.
 
-Với thay đổi lớn, nên có migration guide riêng và ví dụ trước/sau. Nếu cần state migration, hãy ghi rõ moved blocks hoặc thao tác cần thiết, cùng điều kiện backup và review.
+For major changes, provide a dedicated migration guide and before/after examples. When state migration is needed, spell out `moved` blocks or required commands along with backup and review prerequisites.
 
-## 14. Quy trình release module
+## 14. Module release workflow
 
-Một release pipeline có thể thực hiện:
+A release pipeline may execute:
 
-1. Xác định commit đã merge và được owner chấp thuận.
-2. Kiểm tra quality gates cuối cùng.
-3. Xác nhận version mới tuân theo chính sách.
-4. Cập nhật changelog và tài liệu.
-5. Tạo tag release bất biến theo quy trình.
-6. Publish module vào private registry hoặc công bố Git tag.
-7. Xác minh registry hiển thị đúng version và source.
-8. Chạy một consumer smoke test với version vừa phát hành.
-9. Công bố release notes và hướng dẫn nâng cấp.
-10. Lưu audit record về commit, tag, pipeline và người phê duyệt.
+1. Identify the merged commit approved by owners.
+2. Verify final quality gates.
+3. Confirm the new version complies with policy.
+4. Update the changelog and documentation.
+5. Create an immutable release tag per procedure.
+6. Publish the module to the private registry or publish the Git tag.
+7. Verify the registry displays the expected version and source.
+8. Run a consumer smoke test against the newly released version.
+9. Publish release notes and upgrade instructions.
+10. Archive audit records of commit, tag, pipeline, and approvers.
 
-Không nên publish từ một working tree chưa review hoặc tag trỏ đến commit chưa qua CI. Release pipeline nên chạy bằng danh tính có quyền publish module nhưng không mặc định có quyền triển khai production.
+Never publish from an unreviewed working tree or point tags at commits that bypassed CI. Release pipelines should run under an identity allowed to publish modules without holding default permissions to deploy to production.
 
-Với private registry, việc publish có thể được kích hoạt bằng tag hoặc thao tác từ giao diện/API tùy nền tảng. Với Git source, việc tạo tag và bảo vệ tag là một phần quan trọng của release.
+With private registries, publishing may trigger via tags or UI/API actions depending on the platform. With Git sources, creating and protecting tags is a core part of releasing.
 
-## 15. Pin version khi tiêu thụ module
+## 15. Pinning versions when consuming modules
 
-Root module nên chọn version cụ thể hoặc một phạm vi version được kiểm soát. Với registry module:
+Root modules should specify an exact version or a controlled version range. For registry modules:
 
 ~~~hcl
 module "network" {
@@ -409,212 +409,212 @@ module "network" {
 }
 ~~~
 
-Constraint `~> 1.4` cho phép các phiên bản tương thích theo quy tắc pessimistic constraint, thường là từ 1.4.0 trở lên nhưng nhỏ hơn 2.0.0. Nếu cần cố định chính xác một bản, có thể dùng `version = "1.4.2"`.
+The `~> 1.4` pessimistic constraint permits compatible versions, typically from `1.4.0` up to `< 2.0.0`. To pin an exact release, use `version = "1.4.2"`.
 
-Với Git source, dùng tag hoặc commit trong query `ref`. Không dùng argument `version` cho Git source như thể đó là registry module.
+For Git sources, specify tags or commits in the `ref` query parameter. Do not pass a `version` argument to Git sources as though they were registry modules.
 
-Khi nâng cấp:
+When upgrading:
 
-1. Đọc changelog và migration guide.
-2. Xác nhận version nằm trong constraint.
-3. Chạy `terraform init -upgrade` nếu cần tải version mới.
-4. Review source module đã tải.
-5. Chạy validate và plan.
-6. Kiểm tra replace/delete, thay đổi IAM/network và output.
-7. Apply theo quy trình phê duyệt của môi trường.
+1. Read the changelog and migration guide.
+2. Confirm the version satisfies constraints.
+3. Run `terraform init -upgrade` if needed to download the new version.
+4. Review the downloaded module source.
+5. Run `validate` and `plan`.
+6. Inspect replacements/deletions, IAM/network changes, and outputs.
+7. Apply according to the environment's approval process.
 
-Module source/version là một phần của cấu hình triển khai. Thay đổi version có thể thay đổi graph và hành vi resource, nên cần được review như một thay đổi hạ tầng thực sự.
+Module source and version are part of deployment configuration. Version updates can change dependency graphs and resource behavior, so review them like real infrastructure changes.
 
-## 16. Quản lý breaking change và deprecation
+## 16. Managing breaking changes and deprecations
 
-Không phải thay đổi nào cũng có thể thêm vào mà vẫn tương thích ngược. Khi cần thay đổi phá vỡ giao diện, hãy có lộ trình rõ:
+Not every feature can be added backward-compatibly. When breaking an interface is unavoidable, follow a clear roadmap:
 
-1. Xác định input/output hoặc hành vi sẽ bị thay đổi.
-2. Đánh dấu deprecated nếu có thể duy trì tạm thời.
-3. Công bố phiên bản dự kiến loại bỏ.
-4. Cung cấp cách thay thế.
-5. Viết migration guide và ví dụ.
-6. Phát hành major version khi thay đổi được áp dụng.
-7. Duy trì hỗ trợ version cũ trong thời gian đã công bố nếu có khả năng.
+1. Identify inputs/outputs or behaviors that will change.
+2. Mark them deprecated if temporary compatibility can be maintained.
+3. Announce the planned removal version.
+4. Provide a replacement mechanism.
+5. Write a migration guide and examples.
+6. Release a major version when the change takes effect.
+7. Support the older version during the announced window if feasible.
 
-Ví dụ, module có output `subnet_id` đơn lẻ nhưng sau đó cần hỗ trợ nhiều subnet. Có thể thêm output mới `subnet_ids`, đánh dấu output cũ deprecated trong tài liệu và chỉ xóa ở major release sau khi consumer có thời gian nâng cấp.
+For instance, a module exposing a single `subnet_id` output later needs multi-subnet support. Add a new `subnet_ids` output, mark the old output deprecated in documentation, and remove it only in a major release after consumers have had time to upgrade.
 
-Với thay đổi địa chỉ resource bên trong module, cần đánh giá state migration. Moved block có thể giúp Terraform chuyển địa chỉ trong state; nhưng không thay thế việc kiểm tra resource thực tế và plan.
+For internal resource address changes, assess state migration. `moved` blocks help Terraform update addresses in state, yet do not replace checking real resources and plans.
 
-Không nên phát hành major version chỉ vì muốn làm sạch mã nếu không có breaking change thực sự. Ngược lại, không nên phát hành patch khi thay đổi default có thể làm resource production bị thay thế.
+Do not cut a major version merely for code cleanup without real breaking changes. Conversely, never cut a patch version when a default change could replace production resources.
 
-## 17. Bảo mật chuỗi cung ứng module
+## 17. Module supply chain security
 
-Module Terraform có thể tạo quyền IAM, mở cổng mạng, tạo bucket, database hoặc thay đổi hạ tầng quan trọng. Vì vậy, nguồn module cần được bảo vệ như mã triển khai có quyền cao.
+Terraform modules can create IAM permissions, open network ports, provision buckets, databases, or alter critical infrastructure. Treat module sources as high-privilege deployment code.
 
-Một số biện pháp:
+Key safeguards:
 
-- Giới hạn quyền ghi repository và quyền tạo tag release.
-- Yêu cầu review từ code owner.
-- Bảo vệ branch và tag phát hành.
-- Dùng CI runner được quản lý và giới hạn credential.
-- Kiểm tra dependency provider và module source.
-- Pin Git source theo ref bất biến hoặc commit cụ thể.
-- Quét secret trong repository và artifact.
-- Kiểm tra cấu hình bằng policy/security scanner phù hợp.
-- Lưu audit record về commit và pipeline đã phát hành.
-- Bảo vệ token publish registry và rotate khi cần.
+- Restrict repository write permissions and release tag creation rights.
+- Require code owner reviews.
+- Protect release branches and tags.
+- Use managed CI runners with scoped credentials.
+- Audit provider dependencies and module sources.
+- Pin Git sources to immutable refs or explicit commits.
+- Scan repositories and artifacts for secrets.
+- Evaluate configurations using appropriate policy/security scanners.
+- Retain audit records linking commits, pipelines, and releases.
+- Protect registry publish tokens and rotate them as needed.
 
-Terraform provider lock file `.terraform.lock.hcl` ghi nhận provider selection và checksum; nó không khóa module source theo cùng cơ chế provider lock. Do đó, kiểm soát module version/ref và bảo vệ release artifact cần được thực hiện riêng.
+Terraform's provider lock file `.terraform.lock.hcl` records provider selections and checksums; it does not lock module sources under the same provider lock mechanism. Consequently, governing module versions/refs and protecting release artifacts must be handled separately.
 
-Nếu tổ chức ký tag hoặc tạo provenance/attestation cho release, hãy công bố cách consumer xác minh chữ ký và nguồn gốc. Terraform không tự động thay thế hệ thống xác minh chữ ký artifact của tổ chức; đây là lớp kiểm soát bổ sung trong chuỗi cung ứng.
+If your organization signs tags or generates provenance/attestations for releases, publish instructions for consumers to verify signatures and origin. Terraform does not automatically replace organizational artifact signature verification; this serves as an additional supply chain control layer.
 
-## 18. Quy tắc ownership cho thay đổi nhạy cảm
+## 18. Ownership rules for sensitive changes
 
-Một số thay đổi module có rủi ro cao hơn thay đổi thông thường. Có thể định nghĩa review bổ sung cho:
+Certain module edits carry higher risk than routine changes. Define extra review requirements for:
 
-- IAM policy, role trust và quyền assume role.
-- Security group, network ACL, route và public endpoint.
-- Encryption, key management và secret handling.
-- Database deletion, backup, retention và replication.
-- Bucket public access hoặc lifecycle xóa dữ liệu.
-- Lifecycle rules có thể chặn destroy hoặc thay đổi replace order.
-- Provider version và module source.
-- State migration hoặc thay đổi địa chỉ resource.
+- IAM policies, role trust, and assume-role permissions.
+- Security groups, network ACLs, routes, and public endpoints.
+- Encryption, key management, and secret handling.
+- Database deletion, backups, retention, and replication.
+- Public bucket access or data deletion lifecycles.
+- Lifecycle rules that block destroy or alter replacement order.
+- Provider versions and module sources.
+- State migrations or resource address changes.
 
-Ví dụ, thay đổi mở ingress từ một CIDR nội bộ sang `0.0.0.0/0` nên yêu cầu security owner review. Thay đổi database retention hoặc deletion protection nên yêu cầu data/platform owner review.
+For example, widening ingress from an internal CIDR to `0.0.0.0/0` should require security owner review. Changing database retention or deletion protection should require data/platform owner review.
 
-Có thể quy định số approval hoặc nhóm reviewer theo mức rủi ro. Các quy tắc này cần được tự động hóa ở branch protection/policy khi nền tảng hỗ trợ, thay vì chỉ ghi trong tài liệu.
+Approval counts or reviewer groups can be tuned by risk level. Enforce these rules automatically via branch protection/policies where supported, rather than relying purely on documentation.
 
-Không nên biến mọi thay đổi thành quy trình phê duyệt nặng nề giống nhau. Mục tiêu là tăng mức kiểm soát ở những điểm có thể gây ảnh hưởng lớn.
+Avoid forcing every trivial edit through the same heavyweight approval chain. Focus extra scrutiny where blast radius is highest.
 
-## 19. Hỗ trợ consumer và quản lý issue
+## 19. Supporting consumers and managing issues
 
-Module nội bộ chỉ hữu ích khi người dùng biết cách tìm tài liệu và nhận hỗ trợ.
+Internal modules are only effective when users can locate documentation and get help.
 
-Một catalog module nên cung cấp:
+A module catalog should provide:
 
-- Tên module và mục đích.
+- Module name and purpose.
 - Source address.
-- Phiên bản hiện hành và các phiên bản được hỗ trợ.
-- Owner và kênh liên hệ.
-- Link README, examples và changelog.
+- Current version and supported versions.
+- Owner and contact channels.
+- Links to README, examples, and changelog.
 - Provider requirements.
-- Yêu cầu quyền và giả định môi trường.
-- Hướng dẫn nâng cấp và deprecation.
-- Trạng thái hỗ trợ hoặc bảo trì.
+- Permission prerequisites and environmental assumptions.
+- Upgrade guides and deprecation notices.
+- Support or maintenance status.
 
-Khi nhận issue, maintainer nên phân loại:
+When triaging incoming issues, maintainers should classify them as:
 
-- Lỗi module.
-- Sai cách truyền input hoặc gọi module.
-- Không tương thích provider/Terraform version.
-- Vấn đề credential/backend của consumer.
-- Hành vi provider hoặc nền tảng cloud.
-- Yêu cầu tính năng hoặc thay đổi giao diện.
+- Module bug.
+- Incorrect input or module call usage.
+- Provider/Terraform version incompatibility.
+- Consumer credential or backend issue.
+- Provider or cloud platform behavior.
+- Feature request or interface change.
 
-Ghi lại version module, Terraform version, provider version và phần plan đã được làm sạch khi cần điều tra. Không yêu cầu consumer gửi state hoặc saved plan nguyên vẹn qua kênh không bảo mật vì chúng có thể chứa secret.
+Record the module version, Terraform version, provider version, and sanitized plan excerpts during investigation. Never ask consumers to send raw state files or saved plans over insecure channels because they may contain secrets.
 
-Nếu có sự cố bảo mật, dùng quy trình báo cáo riêng, hạn chế công bố chi tiết cho đến khi đã có biện pháp khắc phục và hướng dẫn consumer.
+For security incidents, follow a private reporting process, withholding public details until a fix and consumer guidance are ready.
 
-## 20. Ngừng hỗ trợ một module
+## 20. Sunsetting a module
 
-Khi module không còn phù hợp, cần có kế hoạch decommission thay vì xóa repository hoặc registry entry đột ngột.
+When a module is no longer suitable, follow a decommission plan rather than abruptly deleting its repository or registry entry.
 
-Quy trình có thể gồm:
+A sunset workflow may include:
 
-1. Xác định các consumer đang dùng module và version nào.
-2. Chọn module thay thế hoặc phương án chuyển đổi.
-3. Công bố thời gian deprecation và ngày kết thúc hỗ trợ.
-4. Cung cấp migration guide.
-5. Giữ lại source và release metadata cần thiết trong thời gian chuyển đổi.
-6. Theo dõi consumer đã nâng cấp.
-7. Thu hồi quyền publish và credential không còn dùng.
-8. Lưu audit và tài liệu cần thiết theo chính sách tổ chức.
+1. Identifying consumers still using the module and which versions.
+2. Selecting a replacement module or migration path.
+3. Announcing the deprecation window and end-of-support date.
+4. Providing a migration guide.
+5. Retaining source code and release metadata throughout the transition window.
+6. Tracking consumer upgrades.
+7. Revoking unused publish permissions and credentials.
+8. Archiving required audits and documentation per organizational policy.
 
-Xóa một version khỏi registry có thể làm các root module cũ không còn tải được khi init lại. Vì vậy, cần cân nhắc khả năng tái tạo deployment và quy định lưu giữ release. Nếu có lỗ hổng nghiêm trọng, có thể cần chặn sử dụng version hoặc thu hồi quyền theo chính sách khẩn cấp; quyết định cần được truyền đạt rõ.
+Deleting a version from a registry can prevent legacy root modules from re-initializing. Weigh deployment reproducibility and release retention policies carefully. If a critical vulnerability occurs, you may need to block a version or revoke access under emergency policy—communicate decisions clearly.
 
-Không nên xóa module chỉ vì không có hoạt động gần đây nếu vẫn còn hệ thống đang phụ thuộc. Hãy xác minh consumer trước khi kết thúc hỗ trợ.
+Never delete a module merely because it shows low recent activity if active systems still depend on it. Verify consumers before ending support.
 
-## 21. Ví dụ quy trình đóng góp và phát hành
+## 21. Example contribution and release workflow
 
-Một thay đổi module mạng có thể đi qua quy trình sau:
+A network module change might flow through this process:
 
 ~~~mermaid
 flowchart TD
-    A["Contributor tạo branch"] --> B["Sửa module và ví dụ"]
-    B --> C["Mở pull request"]
+    A["Contributor creates branch"] --> B["Edits module and examples"]
+    B --> C["Opens pull request"]
     C --> D["Format / validate / tests"]
-    D --> E["Security và policy checks"]
+    D --> E["Security and policy checks"]
     E --> F["Code owner review"]
-    F --> G{"Đạt yêu cầu?"}
-    G -->|Không| H["Sửa và chạy lại checks"]
+    F --> G{"Meets criteria?"}
+    G -->|No| H["Fix and re-run checks"]
     H --> D
-    G -->|Có| I["Merge"]
-    I --> J["Tạo version và changelog"]
-    J --> K["Publish private registry hoặc Git tag"]
+    G -->|Yes| I["Merge"]
+    I --> J["Bump version and changelog"]
+    J --> K["Publish private registry or Git tag"]
     K --> L["Consumer smoke test"]
-    L --> M["Thông báo release"]
+    L --> M["Announce release"]
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Contributor không tự quyết định bỏ qua owner review.
-- CI checks xác minh cấu hình và các ví dụ.
-- Security owner tham gia khi thay đổi có tác động nhạy cảm.
-- Release pipeline tạo tag từ commit đã merge.
-- Consumer smoke test xác minh module có thể được tải và gọi theo giao diện đã công bố.
+- Contributors cannot bypass owner reviews themselves.
+- CI checks validate configurations and examples.
+- Security owners join reviews when changes have sensitive impact.
+- The release pipeline tags the merged commit.
+- Consumer smoke tests confirm the module downloads and works through its published interface.
 
-Mỗi bước cần có log hoặc audit record đủ để truy lại commit, version, người review và pipeline đã tạo release.
+Each step needs logs or audit trails sufficient to trace commit, version, reviewers, and the pipeline that produced the release.
 
-## 22. Những lỗi thường gặp khi phân phối module
+## 22. Common module distribution mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng branch thay đổi liên tục trong production | Hai lần init có thể tải nội dung khác nhau | Pin tag hoặc commit bất biến |
-| Không có owner rõ ràng | PR và sự cố không có người chịu trách nhiệm | Ghi ownership và CODEOWNERS |
-| Publish trước khi test | Module lỗi đến nhiều consumer | Bắt buộc quality gates trước release |
-| Dùng lại version đã phát hành | Consumer không biết source có thay đổi | Không di chuyển tag; phát hành version mới |
-| Chỉ có README sơ sài | Người dùng hiểu sai input/output | Công bố ví dụ, defaults, requirements và migration |
-| Changelog không nêu breaking change | Consumer nâng cấp gây replace hoặc lỗi | Ghi rõ tác động và hướng dẫn migration |
-| Nhầm lock file provider với module lock | Module source không được pin như mong đợi | Quản lý registry version hoặc Git ref riêng |
-| Credential publish quá rộng | Token bị lộ có thể ảnh hưởng nhiều module | Dùng token scope hẹp, ngắn hạn và audit |
-| Không kiểm tra consumer | Release có thể tải được nhưng giao diện không dùng được | Thêm smoke test với root module mẫu |
-| Xóa module cũ quá sớm | Root module cũ không init được | Có deprecation và migration window |
+| Using moving branches in production | Two `init` runs may fetch different code | Pin immutable tags or commits |
+| No clear owner | PRs and incidents lack accountability | Document ownership and `CODEOWNERS` |
+| Publishing before testing | Broken modules impact many consumers | Enforce quality gates before release |
+| Reusing an already published version | Consumers cannot tell the source changed | Never move tags; release a new version |
+| Minimal or vague README | Users misunderstand inputs/outputs | Document examples, defaults, requirements, and migrations |
+| Changelog omits breaking changes | Consumer upgrades trigger replacements or errors | Highlight impact and provide migration steps |
+| Confusing provider lock files with module locks | Module sources are not pinned as assumed | Manage registry versions or Git refs separately |
+| Overly broad publish credentials | Leaked token compromises multiple modules | Use scoped, short-lived tokens with auditing |
+| Skipping consumer checks | Release downloads yet interface fails in practice | Add smoke tests with sample root modules |
+| Deleting legacy modules too soon | Legacy root modules fail to `init` | Provide deprecation and migration windows |
 
-## 23. Checklist phát hành module nội bộ
+## 23. Internal module release checklist
 
-**Ownership và governance**
+**Ownership and governance**
 
-- Có module owner và maintainer được công bố.
-- Có CODEOWNERS hoặc cơ chế review tương đương.
-- Có branch/tag protection.
-- Có quy tắc review cho thay đổi nhạy cảm.
-- Có kênh issue và escalation.
+- Module owner and maintainers are published.
+- `CODEOWNERS` or equivalent review enforcement exists.
+- Branch and tag protections are enabled.
+- Review rules exist for sensitive changes.
+- Issue tracking and escalation channels exist.
 
-**Chất lượng**
+**Quality**
 
-- HCL được format và validate.
-- Input/output có type, description và validation phù hợp.
-- Có examples và tests.
-- Có static/security/policy checks theo rủi ro.
-- Có consumer smoke test cho release quan trọng.
+- HCL is formatted and validated.
+- Inputs/outputs include proper types, descriptions, and validations.
+- Examples and tests exist.
+- Risk-appropriate static/security/policy checks pass.
+- Consumer smoke tests pass for major releases.
 
-**Version và phân phối**
+**Versioning and distribution**
 
-- Source address được công bố rõ.
-- Version tuân theo chính sách.
-- Tag/release không bị ghi đè.
-- Changelog và migration guide đầy đủ.
-- Private registry hoặc Git access được kiểm tra.
-- Consumer biết version nào được hỗ trợ.
+- Source address is clearly published.
+- Versioning follows policy.
+- Tags/releases are never overwritten.
+- Changelog and migration guides are complete.
+- Private registry or Git access permissions are verified.
+- Consumers know which versions are supported.
 
-**Bảo mật và vận hành**
+**Security and operations**
 
-- Không có secret trong source hoặc artifact.
-- Token publish được giới hạn quyền.
-- Provider/module dependencies được review.
-- Có audit trail cho release.
-- Có quy trình xử lý vulnerability.
-- Có deprecation và decommission plan.
+- Zero secrets exist in sources or artifacts.
+- Publish tokens follow least privilege.
+- Provider/module dependencies are reviewed.
+- Audit trail exists for releases.
+- Vulnerability handling process exists.
+- Deprecation and decommission plans exist.
 
-## 24. Ghi nhớ
+## 24. Key takeaways
 
-Phân phối module nội bộ cần một nguồn source đáng tin cậy, version có thể tái tạo, ownership rõ ràng và quality gates trước khi phát hành. Private registry giúp công bố module theo version; Git source phù hợp khi nhóm quản lý trực tiếp repository, nhưng cần pin ref bất biến. Module source không được khóa bằng `.terraform.lock.hcl` theo cơ chế provider lock, nên version/ref cần được quản lý riêng.
+Internal module distribution requires trusted sources, reproducible versions, clear ownership, and pre-release quality gates. Private registries simplify versioned module publishing; Git sources fit teams managing repositories directly, provided immutable refs are pinned. Module sources are not locked by `.terraform.lock.hcl` like providers, so versions and refs require separate governance.
 
-Hãy công bố module owner, dùng CODEOWNERS và branch protection, kiểm tra format/validate/test/security/plan, ghi changelog và migration guide, rồi phát hành từ commit đã được review. Với module đang được nhiều nhóm sử dụng, cần theo dõi consumer, hỗ trợ nâng cấp và deprecation có lộ trình. Những quy tắc này biến module HCL thành sản phẩm nền tảng có chất lượng, quyền sở hữu và vòng đời minh bạch.
+Publish module owners, enforce `CODEOWNERS` and branch protections, verify formatting/validation/tests/security/plans, maintain changelogs and migration guides, and release strictly from reviewed commits. For modules shared across teams, track consumers, support upgrades, and run phased deprecations. These practices turn raw HCL modules into platform products with reliable quality, clear ownership, and transparent lifecycles.

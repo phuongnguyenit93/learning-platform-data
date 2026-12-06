@@ -1,19 +1,19 @@
-# Lựa chọn projection và truy vấn tổng hợp cho nhu cầu báo cáo
+# Choosing Projections and Aggregate Queries for Reporting Needs
 
-Một API quản lý đơn hàng thường có hai kiểu công việc rất khác nhau. Trong luồng chỉnh sửa, service cần tải **entity** để kiểm tra trạng thái, sửa dữ liệu rồi để JPA thực hiện dirty checking. Nhưng trong màn hình báo cáo, người dùng chỉ muốn biết tổng doanh thu theo ngày, số đơn theo trạng thái, top sản phẩm, hoặc thống kê theo khách hàng. Nếu dùng cùng cách tải toàn bộ entity graph cho mọi tình huống, ứng dụng sẽ phải hydrate rất nhiều object, tốn bộ nhớ, truy vấn thừa và thậm chí làm sai kết quả khi join các bảng một-nhiều.
+An order-management API typically handles two very different kinds of work. In a mutation flow, the service needs to load an **entity** to verify state, modify fields, and let JPA perform dirty checking. In a reporting screen, however, users only want daily revenue totals, order counts by status, top products, or per-customer statistics. Using the same full-entity-graph loading approach for every scenario forces the application to hydrate many objects, waste memory, issue unnecessary queries, and even produce wrong numbers when joining one-to-many tables.
 
-Ví dụ báo cáo:
+Example report:
 
-> Trong tháng này, theo từng khách hàng, hiển thị số đơn đã thanh toán, tổng doanh thu, giá trị trung bình mỗi đơn và thời điểm có đơn gần nhất, giới hạn trong tenant đang đăng nhập.
+> For the current month, per customer, display the count of paid orders, total revenue, average order value, and timestamp of the latest order, scoped to the signed-in tenant.
 
-Đây không phải nhu cầu lấy danh sách `SalesOrder` rồi cộng bằng Java:
+This is not a job for loading all `SalesOrder` records and summing in Java:
 
 ```java
 List<SalesOrder> orders = orderRepository.findAll();
-// Lặp qua hàng trăm nghìn entities rồi tổng hợp trong bộ nhớ.
+// Loop over hundreds of thousands of entities and aggregate in memory.
 ```
 
-Thay vào đó, ta có thể yêu cầu database tổng hợp trực tiếp:
+Instead, we can ask the database to aggregate directly:
 
 ```sql
 SELECT
@@ -30,38 +30,38 @@ WHERE tenant_id = ?
 GROUP BY customer_id;
 ```
 
-Database trả **một hàng cho mỗi khách hàng**, không trả từng entity. Nếu chỉ cần vài trường của một đơn hàng, **DTO projection** cũng cho phép chọn đúng dữ liệu cần thiết thay vì tải mọi cột và associations.
+The database returns **one row per customer**, rather than individual entities. When only a few fields of an order are needed, a **DTO projection** likewise selects just the required data instead of loading every column and association.
 
-Bài **“Lựa chọn projection và truy vấn tổng hợp cho nhu cầu báo cáo”** thuộc chương **“Hiệu năng”** của module **Data Persistence Relational Access ORM JPA**. Mục tiêu là thiết kế truy vấn báo cáo **đúng nghĩa nghiệp vụ, chính xác số liệu, có phạm vi dữ liệu an toàn và hiệu quả**, từ JPQL/Criteria API đến Spring Data JPA và native SQL khi cần tính năng nâng cao.
+This lesson, **"Choosing Projections and Aggregate Queries for Reporting Needs"**, belongs to the **"Performance"** chapter of the **Data Persistence Relational Access ORM JPA** module. Its goal is to design reporting queries that are **business-accurate, numerically exact, safely data-scoped, and efficient**, spanning JPQL/Criteria API, Spring Data JPA, and native SQL when advanced features are required.
 
-## 1. Ba câu hỏi trước khi viết query báo cáo
+## 1. Three Questions Before Writing a Reporting Query
 
-Trước khi chọn kỹ thuật, xác định:
+Before picking a technique, determine:
 
-1. **Báo cáo cần hình dạng dữ liệu nào?** Một danh sách dòng, một giá trị tổng, một bảng nhóm theo chiều, hay một time series?
-2. **Số liệu được định nghĩa ra sao?** Doanh thu là tổng giá trị đơn hay tổng dòng hàng? Đơn PAID hay SHIPPED? Có tính refund, tax, shipping, currency conversion không?
-3. **Quy mô và cách sử dụng?** Cần online dưới vài trăm milliseconds, dashboard cập nhật theo phút hay batch xuất hàng triệu dòng?
+1. **What data shape does the report need?** A list of rows, a single total value, a grouped breakdown table, or a time series?
+2. **How are the figures defined?** Is revenue the sum of order totals or order line items? `PAID` or `SHIPPED` orders? Are refunds, taxes, shipping, or currency conversions included?
+3. **What is the scale and usage pattern?** Does it need to respond online in a few hundred milliseconds, power a dashboard refreshed every minute, or run as a batch export of millions of rows?
 
-Chỉ khi có đáp án mới quyết định giữa entity, scalar, DTO, interface projection, tuple, grouped aggregate, native SQL hay bảng tổng hợp trước.
+Only with answers to these can you decide among entities, scalars, DTOs, interface projections, tuples, grouped aggregates, native SQL, or pre-aggregated summary tables.
 
-### 1.1. Quy tắc trực giác
+### 1.1. Intuitive Rule of Thumb
 
-| Nhu cầu | Dạng truy vấn thường phù hợp |
+| Need | Usually Suitable Query Form |
 |---|---|
-| Chỉnh sửa một đơn hàng theo aggregate root | Load managed entity với fetch plan phù hợp |
-| Danh sách đơn hàng chỉ hiển thị mã, khách, tổng tiền | DTO/record projection |
-| Chỉ đếm số đơn | `COUNT` scalar query |
-| Doanh thu theo khách hàng | `GROUP BY` + DTO projection |
-| Top sản phẩm theo số lượng bán | Aggregate trên order items + `ORDER BY`/limit |
-| Tỷ lệ đơn theo status | Conditional aggregation hoặc grouped count |
-| Báo cáo theo tháng và rolling average | Native SQL/window functions hoặc read model chuyên dụng |
-| Báo cáo rất lớn, tính nhiều lần mỗi ngày | Materialized view/summary table/analytical store, tùy freshness |
+| Mutate an order via its aggregate root | Load managed entity with appropriate fetch plan |
+| Order list showing only code, customer, total | DTO/record projection |
+| Merely counting orders | Scalar `COUNT` query |
+| Revenue per customer | `GROUP BY` + DTO projection |
+| Top products by units sold | Aggregate on order items + `ORDER BY`/limit |
+| Order share by status | Conditional aggregation or grouped count |
+| Monthly report and rolling averages | Native SQL / window functions or dedicated read model |
+| Very large report computed many times daily | Materialized view / summary table / analytical store, depending on freshness |
 
-**“Projection”** trả lời câu hỏi *chọn những trường nào và trả về kiểu gì*. **“Aggregation”** trả lời câu hỏi *gộp những bản ghi nào và tính toán gì trên chúng*. Một truy vấn có thể sử dụng cả hai.
+**"Projection"** answers *which fields to select and what type to return*. **"Aggregation"** answers *which records to group and what to compute over them*. A single query can use both.
 
-## 2. Mô hình dữ liệu xuyên suốt
+## 2. Data Model Used Throughout
 
-Giả sử hệ thống có đơn hàng và các dòng hàng.
+Suppose the system tracks orders and order line items.
 
 ### 2.1. `SalesOrder`
 
@@ -174,22 +174,22 @@ public class OrderItem {
 }
 ```
 
-### 2.4. Những giả định cần nói rõ
+### 2.4. Assumptions to State Explicitly
 
-Trong các ví dụ ban đầu:
+In the initial examples:
 
-- `SalesOrder.totalAmount` là **tổng giá trị đơn theo currency của đơn**, đã được ứng dụng xác định.
-- Chỉ `PAID` và `SHIPPED` được tính là doanh thu ghi nhận trong một số báo cáo minh họa, **không mặc nhiên là chuẩn kế toán**.
-- `REFUNDED` cần policy riêng về gross/net revenue.
-- Các ví dụ về tổng doanh thu **lọc theo một currency**. Không cộng trực tiếp 100 USD với 200 VND.
-- Tenant đang truy cập được lấy từ security context của server, không lấy quyền tùy ý từ query parameter của client.
-- Thời gian lọc dùng khoảng nửa mở `[from, to)` theo một timezone/business reporting calendar đã chọn.
+- `SalesOrder.totalAmount` is **the total order value in the order's currency**, determined by the application.
+- Only `PAID` and `SHIPPED` count as recognized revenue in certain illustrative reports, **not as a default accounting standard**.
+- `REFUNDED` requires its own policy for gross/net revenue.
+- Revenue sum examples **filter by a single currency**. Never directly add 100 USD and 200 VND.
+- The active tenant is obtained from the server's security context, never trusted blindly from a client query parameter.
+- Time filtering uses half-open intervals `[from, to)` in a chosen timezone / business reporting calendar.
 
-Mô hình cố tình đơn giản; báo cáo sản xuất có thể cần transaction ledger, payment events, discounts, tax, shipping, refunds và exchange-rate snapshots.
+The model is intentionally simple; production reporting may require transaction ledgers, payment events, discounts, taxes, shipping, refunds, and exchange-rate snapshots.
 
-## 3. Một tập dữ liệu nhỏ để hiểu kết quả
+## 3. A Small Dataset to Understand Results
 
-Giả định các đơn dưới đây thuộc `TENANT_A`, currency `VND`:
+Assume the orders below belong to `TENANT_A`, currency `VND`:
 
 | id | customer | status | total_amount | created_at (UTC) |
 |---:|---|---|---:|---|
@@ -199,18 +199,18 @@ Giả định các đơn dưới đây thuộc `TENANT_A`, currency `VND`:
 | 4 | B | PAID | 400.000 | 2026-10-03 02:00 |
 | 5 | B | DRAFT | 100.000 | 2026-10-03 10:00 |
 
-Nếu báo cáo chỉ tính `PAID`:
+If the report counts only `PAID`:
 
-| Customer | Số đơn | Tổng tiền | Trung bình/đơn |
+| Customer | Order Count | Total Amount | Average / Order |
 |---|---:|---:|---:|
 | A | 2 | 500.000 | 250.000 |
 | B | 1 | 400.000 | 400.000 |
 
-Nếu không lọc status, báo cáo sẽ cho kết quả khác và có thể sai định nghĩa doanh thu. **Query có thể chạy nhanh và SQL đúng cú pháp nhưng vẫn sai business metric.**
+Without filtering status, the report yields different numbers and can misstate revenue. **A query can run fast and be syntactically valid SQL yet still compute the wrong business metric.**
 
-## 4. Tải entity toàn phần: phù hợp với command, không mặc định với report
+## 4. Loading Full Entities: Suited for Commands, Not Reports by Default
 
-Đoạn JPQL:
+The JPQL snippet:
 
 ```java
 List<SalesOrder> orders = em.createQuery(
@@ -221,19 +221,19 @@ List<SalesOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-trả các **managed entities** trong persistence context nếu query là managed entity query bình thường.
+returns **managed entities** inside the persistence context when executed as a normal managed entity query.
 
-### 4.1. Giá phải trả
+### 4.1. The Cost Paid
 
-Một managed entity có thể phát sinh:
+A managed entity can incur:
 
-- Hydration đầy đủ các persistent scalar fields được fetch.
-- Identity-map bookkeeping và dirty-checking state.
-- Khả năng phát sinh lazy loads khi code truy cập association.
-- Bộ nhớ cho object graph, persistence context và có thể secondary cache.
-- Trùng hoạt động đọc nếu service chỉ cần 3 trong 15 columns.
+- Full hydration of fetched persistent scalar fields.
+- Identity-map bookkeeping and dirty-checking state.
+- Potential lazy loads when code accesses associations.
+- Memory for object graphs, the persistence context, and possibly secondary caches.
+- Redundant reads when the service only needs 3 of 15 columns.
 
-### 4.2. Vì sao không tổng hợp bằng Java khi DB làm được?
+### 4.2. Why Not Aggregate in Java When the DB Can Do It?
 
 ```java
 BigDecimal revenue = orders.stream()
@@ -242,27 +242,27 @@ BigDecimal revenue = orders.stream()
     .reduce(BigDecimal.ZERO, BigDecimal::add);
 ```
 
-Đoạn này có thể hợp lý với **một tập nhỏ đã load vì lý do khác**. Nhưng nếu cần doanh thu trên hàng triệu rows, nó:
+This can make sense for **a small set already loaded for another reason**. However, if computing revenue across millions of rows, it:
 
-- Chuyển lượng lớn dữ liệu qua network.
-- Tạo nhiều Java objects.
-- Tốn heap/GC.
-- Gây fetch phụ nếu truy cập associations.
-- Làm sai dữ liệu khi chỉ load một page nhưng lại coi đó là toàn bộ tập.
+- Transfers massive data over the network.
+- Instantiates many Java objects.
+- Consumes heap/GC.
+- Triggers extra fetches if associations are touched.
+- Produces wrong results if only one page was loaded and treated as the whole set.
 
-Database đã được thiết kế để scan/filter/group/aggregate bằng SQL. Hãy đẩy phép toán phù hợp xuống database thay vì mặc định tải entity.
+Databases are built to scan, filter, group, and aggregate with SQL. Push suitable operations down to the database rather than loading entities by default.
 
-### 4.3. `JOIN FETCH` không phải giải pháp projection
+### 4.3. `JOIN FETCH` Is Not a Projection Solution
 
-`JOIN FETCH` thường dùng để load entity cùng associations cho một **use case cần entity graph**. Nó không thu hẹp số field cần đọc như DTO projection, và với to-many join có thể nhân hàng, tăng memory và gây vấn đề pagination.
+`JOIN FETCH` is used to load an entity with associations for a **use case needing an entity graph**. It does not narrow selected fields like a DTO projection, and to-many joins can multiply rows, increase memory, and cause pagination issues.
 
-### 4.4. `@EntityGraph` cũng không thay DTO
+### 4.4. `@EntityGraph` Does Not Replace DTOs Either
 
-Entity graph điều khiển fetch plan. Nó giúp tránh N+1 trong một số luồng entity-oriented; không phải một cách portable để trả duy nhất hai scalar columns hay làm `SUM`/`GROUP BY`.
+Entity graphs control fetch plans. They help avoid N+1 in certain entity-oriented flows; they are not a portable way to return only two scalar columns or perform `SUM`/`GROUP BY`.
 
-## 5. Scalar projection: truy vấn trả một giá trị
+## 5. Scalar Projection: Queries Returning a Single Value
 
-Khi chỉ cần tổng số đơn:
+When only total order count is needed:
 
 ```java
 Long count = em.createQuery(
@@ -276,15 +276,15 @@ Long count = em.createQuery(
     .getSingleResult();
 ```
 
-### 5.1. Ưu điểm
+### 5.1. Advantages
 
-Trả một `Long`, không tạo từng `SalesOrder`. SQL backend thường chọn execution plan phù hợp với filter và aggregate.
+Returns a single `Long` without instantiating each `SalesOrder`. The SQL backend can pick an execution plan suited to the filter and aggregate.
 
-### 5.2. Kiểu trả về quan trọng
+### 5.2. Return Type Matters
 
-`COUNT` trong JPQL trả `Long`. Không giả định `Integer` chỉ vì tập dữ liệu có ít rows.
+`COUNT` in JPQL returns `Long`. Do not assume `Integer` just because the dataset has few rows.
 
-### 5.3. Không dùng `getResultList().size()`
+### 5.3. Do Not Use `getResultList().size()`
 
 Anti-pattern:
 
@@ -296,13 +296,13 @@ int count = em.createQuery(
     .size();
 ```
 
-Nó tải toàn bộ entities để đếm. `COUNT` đẩy việc đếm xuống DB. Lưu ý `COUNT(*)` cũng có chi phí trên bảng lớn; aggregate có thể cần scan hoặc dùng index tùy DB, không phải phép toán miễn phí.
+This loads all entities just to count them. `COUNT` pushes counting down to the DB. Note that `COUNT(*)` also has a cost on large tables; aggregation may require scanning or index usage depending on the DB, and is not free.
 
-### 5.4. Query `COUNT` không có group luôn trả một row
+### 5.4. An Ungrouped `COUNT` Query Always Returns One Row
 
-Khi không có `GROUP BY`, `COUNT` trả `0L` nếu không có bản ghi khớp. Ngược lại một query `GROUP BY` có thể trả **không có rows** nếu không có group nào.
+Without `GROUP BY`, `COUNT` returns `0L` if no records match. Conversely, a `GROUP BY` query can return **zero rows** if no groups match.
 
-## 6. Scalar projection: nhiều cột với `Object[]`
+## 6. Scalar Projection: Multiple Columns with `Object[]`
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -320,21 +320,21 @@ for (Object[] row : rows) {
 }
 ```
 
-Mỗi row là mảng với thứ tự tương ứng select list.
+Each row is an array ordered to match the select list.
 
-### 6.1. Khi `Object[]` phù hợp
+### 6.1. When `Object[]` Fits
 
-- Query ngắn, test hoặc internal utility nhỏ.
-- Prototype/profiling nhanh.
-- Số columns ít, mapping được ghi rõ.
+- Short queries, tests, or small internal utilities.
+- Quick prototypes/profiling.
+- Few columns, with mapping clearly documented.
 
-### 6.2. Khi không nên dùng rộng rãi
+### 6.2. When Not to Use It Broadly
 
-Nếu report có 12 fields và nhiều phiên bản API, các phép cast `row[7]` hoặc `row[11]` dễ sai sau refactor. Không có compile-time contract về tên/ý nghĩa field; thường nên dùng DTO/record.
+If a report has 12 fields across API versions, casts like `row[7]` or `row[11]` break easily during refactoring. There is no compile-time contract for field names/meanings; prefer DTOs/records.
 
-## 7. `Tuple` projection: truy cập theo alias
+## 7. `Tuple` Projection: Accessing by Alias
 
-Jakarta Persistence hỗ trợ `Tuple` để biểu diễn row có nhiều lựa chọn.
+Jakarta Persistence supports `Tuple` to represent multi-selection rows.
 
 ```java
 List<Tuple> rows = em.createQuery(
@@ -355,26 +355,26 @@ for (Tuple row : rows) {
 }
 ```
 
-### 7.1. Ưu điểm
+### 7.1. Advantages
 
-Alias `orderStatus` và `orderCount` dễ đọc hơn index [0]/[1]. Tuple hữu ích khi kết quả có hình dạng động hoặc cần xử lý query construction linh hoạt.
+Aliases `orderStatus` and `orderCount` are more readable than indices [0]/[1]. `Tuple` is useful when result shapes are dynamic or queries are constructed flexibly.
 
-### 7.2. Hạn chế
+### 7.2. Limitations
 
-- Alias vẫn là string; đổi alias có thể chỉ lỗi lúc runtime.
-- Tuple là kiểu persistence-oriented, không nên phơi nguyên ra public REST API.
-- Không thay validation/casting sang DTO công khai.
-- Query có dialect/provider-specific expression có thể trả JDBC/Java type khác mong đợi; cần mapping rõ.
+- Aliases are still strings; renaming an alias fails only at runtime.
+- `Tuple` is a persistence-oriented type and should not be exposed directly on public REST APIs.
+- Does not replace validation/mapping into public DTOs.
+- Queries with dialect/provider-specific expressions may return unexpected JDBC/Java types; explicit mapping is needed.
 
-### 7.3. Khi chọn Tuple hay DTO?
+### 7.3. Choosing `Tuple` vs. DTO
 
-Nếu report fields cố định, DTO/record thường dễ bảo trì hơn. Nếu select list thay đổi theo cấu hình người dùng và không thể biết compile-time, Tuple hoặc cấu trúc report row động có thể phù hợp.
+If report fields are fixed, DTOs/records are usually easier to maintain. If the select list varies by user configuration and cannot be known at compile time, `Tuple` or a dynamic report-row structure can fit.
 
-## 8. JPQL constructor expression: DTO projection
+## 8. JPQL Constructor Expression: DTO Projection
 
-Đây là lựa chọn phổ biến cho báo cáo có schema output ổn định.
+This is the standard choice for reports with a stable output schema.
 
-### 8.1. Định nghĩa DTO record
+### 8.1. Defining a DTO Record
 
 ```java
 package example.sales.reporting;
@@ -401,15 +401,15 @@ List<StatusCountRow> rows = em.createQuery(
     .getResultList();
 ```
 
-### 8.3. Điều kiện
+### 8.3. Requirements
 
-- JPQL constructor expression cần class name đủ điều kiện theo syntax chuẩn (`package.ClassName`).
-- DTO phải có **constructor tương thích về số lượng/thứ tự/kiểu** tham số. Java record có canonical constructor tự sinh phù hợp.
-- DTO class không cần `@Entity`.
-- Các giá trị là projection results, không phải managed entity instances.
-- Không giả định một constructor expression tự ánh xạ theo parameter names như Jackson JSON mapping.
+- A JPQL constructor expression requires a fully qualified class name per standard syntax (`package.ClassName`).
+- The DTO must have a **constructor matching parameter count, order, and types**. Java records provide an auto-generated canonical constructor that fits.
+- The DTO class does not need `@Entity`.
+- Returned values are projection results, not managed entity instances.
+- Do not assume a constructor expression maps by parameter names like Jackson JSON mapping.
 
-### 8.4. Ví dụ DTO danh sách đơn
+### 8.4. Order List DTO Example
 
 ```java
 public record OrderListRow(
@@ -437,17 +437,17 @@ List<OrderListRow> page = em.createQuery(
     .getResultList();
 ```
 
-Chỉ chọn những cột cần để render danh sách; không hydrate toàn bộ `SalesOrder`/`Customer`. Thứ tự `createdAt,id` giúp sorting ổn định khi nhiều orders cùng timestamp.
+Selects only the columns needed to render the list; avoids hydrating full `SalesOrder`/`Customer` entities. Ordering by `createdAt, id` stabilizes sorting when multiple orders share a timestamp.
 
-### 8.5. Constructor expression không làm query tự nhiên tối ưu
+### 8.5. Constructor Expressions Do Not Automatically Make Queries Optimal
 
-DTO thu hẹp columns nhưng DB vẫn phải filter, sort, join, aggregate. Nếu thiếu index hoặc join gây nhân hàng, DTO không giải quyết hết. Tối ưu **hình dạng dữ liệu trả về** và **execution plan** là hai việc liên quan nhưng khác nhau.
+DTOs narrow selected columns, yet the DB still has to filter, sort, join, and aggregate. If an index is missing or a join multiplies rows, DTOs alone do not solve everything. Optimizing **returned data shape** and **execution plans** are related yet distinct tasks.
 
-## 9. Spring Data JPA projections
+## 9. Spring Data JPA Projections
 
-Nếu dự án dùng Spring Data JPA, có thêm các lựa chọn repository-specific. Đây **không phải** một phần của Jakarta Persistence chuẩn.
+If a project uses Spring Data JPA, additional repository-specific options exist. These are **not** part of standard Jakarta Persistence.
 
-### 9.1. Interface-based projection
+### 9.1. Interface-Based Projections
 
 ```java
 public interface OrderSummaryView {
@@ -457,7 +457,7 @@ public interface OrderSummaryView {
 }
 ```
 
-Ví dụ repository:
+Example repository:
 
 ```java
 public interface OrderRepository
@@ -468,19 +468,19 @@ public interface OrderRepository
 }
 ```
 
-Với **closed projections** gồm các getters khớp entity properties, Spring Data JPA có thể tối ưu selected fields bằng Tuple-based proxy mapping; hành vi cụ thể phụ thuộc loại query, nested properties và phiên bản Spring Data.
+With **closed projections** consisting of getters matching entity properties, Spring Data JPA can optimize selected fields using `Tuple`-backed proxy mapping; exact behavior depends on query type, nested properties, and Spring Data version.
 
-### 9.2. Nested projection có thể kéo theo joins lớn
+### 9.2. Nested Projections Can Pull In Large Joins
 
-Nếu interface khai báo:
+If an interface declares:
 
 ```java
 CustomerView getCustomer();
 ```
 
-việc truy cập nested projection có thể tạo joins và materialize nhiều fields hơn mong đợi. Không coi nested projection là bảo đảm “chỉ lấy đúng 2 SQL columns” trong mọi phiên bản.
+accessing the nested projection can trigger joins and materialize more fields than expected. Do not treat nested projections as a guarantee of "selecting strictly 2 SQL columns" across all versions.
 
-### 9.3. Class/record-based projection
+### 9.3. Class/Record-Based Projections
 
 ```java
 public record OrderCard(
@@ -490,9 +490,9 @@ public record OrderCard(
 ) {}
 ```
 
-Spring Data có cơ chế constructor-based DTO projection khi đủ điều kiện, nhưng query derivation, explicit `@Query`, constructor names và JPQL rewriting chịu quy tắc framework. Với query aggregate phức tạp, **viết constructor expression tường minh** thường dễ kiểm soát hơn.
+Spring Data supports constructor-based DTO projections when eligible, yet query derivation, explicit `@Query`, constructor names, and JPQL rewriting obey framework rules. For complex aggregate queries, **writing an explicit constructor expression** is usually easier to control.
 
-### 9.4. Interface projection cho aggregate
+### 9.4. Interface Projections for Aggregates
 
 ```java
 public interface StatusCountView {
@@ -513,42 +513,42 @@ List<StatusCountView> countByStatus(
     @Param("tenantId") String tenantId);
 ```
 
-Aliases trong `SELECT` phải phù hợp getter/property names để projection binding hoạt động; khác DTO constructor projection vốn ánh xạ theo thứ tự arguments.
+Aliases in `SELECT` must match getter/property names for projection binding to work, unlike DTO constructor projections which map by argument order.
 
-### 9.5. Dynamic projections
+### 9.5. Dynamic Projections
 
-Một số Spring Data repository methods có thể nhận `Class<T>` để chọn projection type tại call site:
+Some Spring Data repository methods accept `Class<T>` to select the projection type at the call site:
 
 ```java
 <T> List<T> findByStatus(OrderStatus status, Class<T> type);
 ```
 
-Chỉ dùng nếu nhiều projections thực sự phục vụ cùng use case; không biến một query public thành API trả arbitrary user-controlled class. Query plans/association loading và generated SQL vẫn phải được kiểm tra.
+Use only when multiple projections genuinely serve the same use case; never expose a public API accepting an arbitrary user-controlled class. Query plans, association loading, and generated SQL must still be verified.
 
-### 9.6. Entity vs interface vs record
+### 9.6. Entity vs. Interface vs. Record
 
-| Phương án | Ưu điểm | Điểm cần cảnh giác |
+| Approach | Advantages | Cautions |
 |---|---|---|
-| Entity | Có identity/lifecycle, dễ mutation | Dư dữ liệu, context/memory, N+1 |
-| Scalar | Gọn cho một metric | Ít metadata/khó mở rộng |
-| `Object[]` | Đơn giản, query tùy ý | Cast theo index, dễ vỡ |
+| Entity | Identity/lifecycle, easy mutation | Excess data, context/memory, N+1 |
+| Scalar | Compact for one metric | Little metadata / hard to extend |
+| `Object[]` | Simple, arbitrary queries | Index casting, brittle |
 | `Tuple` | Alias/type access | String aliases, persistence-centric |
-| DTO/record | Kiểu dữ liệu rõ, immutable, REST-friendly | Constructor/type compatibility |
-| Spring interface | Ngắn gọn cho projection đơn giản | Proxy/alias/nested joins, framework-specific |
-| Native SQL mapped DTO | Đầy đủ SQL dialect features | Khó portable, cần result mapping |
+| DTO/record | Explicit types, immutable, REST-friendly | Constructor/type compatibility |
+| Spring interface | Concise for simple projections | Proxies/aliases/nested joins, framework-specific |
+| Native SQL mapped DTO | Full SQL dialect features | Harder to port, needs result mapping |
 
-## 10. Các hàm tổng hợp trong JPQL
+## 10. Aggregate Functions in JPQL
 
-JPQL cung cấp những aggregate functions phổ biến:
+JPQL provides standard aggregate functions:
 
-| Hàm | Ý nghĩa | Kiểu trả về cần chú ý |
+| Function | Meaning | Notable Return Type |
 |---|---|---|
-| `COUNT(x)` | Đếm các giá trị không NULL của biểu thức | `Long` |
-| `COUNT(DISTINCT x)` | Đếm số giá trị phân biệt, không NULL | `Long` |
-| `SUM(x)` | Tổng numeric expression | Phụ thuộc numeric Java type |
-| `AVG(x)` | Trung bình numeric expression | `Double` theo JPQL |
-| `MIN(x)` | Giá trị nhỏ nhất | Kiểu biểu thức đầu vào |
-| `MAX(x)` | Giá trị lớn nhất | Kiểu biểu thức đầu vào |
+| `COUNT(x)` | Counts non-NULL values of expression | `Long` |
+| `COUNT(DISTINCT x)` | Counts distinct non-NULL values | `Long` |
+| `SUM(x)` | Sum of numeric expression | Depends on numeric Java type |
+| `AVG(x)` | Average of numeric expression | `Double` per JPQL |
+| `MIN(x)` | Minimum value | Input expression type |
+| `MAX(x)` | Maximum value | Input expression type |
 
 ### 10.1. `COUNT`
 
@@ -563,7 +563,7 @@ Long paidOrders = em.createQuery(
     .getSingleResult();
 ```
 
-Đếm **orders**; không đếm rows của bảng order_items.
+Counts **orders**, not rows of `order_items`.
 
 ### 10.2. `SUM`
 
@@ -581,24 +581,24 @@ BigDecimal revenue = em.createQuery(
     .getSingleResult();
 ```
 
-Với `BigDecimal` attribute, `SUM` có kiểu `BigDecimal` theo JPQL aggregate type rules.
+For a `BigDecimal` attribute, `SUM` has type `BigDecimal` per JPQL aggregate type rules.
 
-### 10.3. `SUM` có thể trả NULL khi không có dữ liệu
+### 10.3. `SUM` Can Return NULL When There Is No Data
 
-Nếu không có order thỏa điều kiện, `SUM` (khác `COUNT`) thường trả `null`. Đừng viết:
+If no orders match the condition, `SUM` (unlike `COUNT`) usually returns `null`. Do not write:
 
 ```java
-revenue.add(extraAmount); // NPE nếu revenue null
+revenue.add(extraAmount); // NPE if revenue is null
 ```
 
-Thay:
+Instead:
 
 ```java
 BigDecimal total =
     revenue == null ? BigDecimal.ZERO : revenue;
 ```
 
-hoặc dùng `COALESCE` trong query với type phù hợp:
+or use `COALESCE` in the query with an appropriate type:
 
 ```java
 BigDecimal total = em.createQuery(
@@ -611,13 +611,13 @@ BigDecimal total = em.createQuery(
     .getSingleResult();
 ```
 
-Provider/driver type mapping của aggregate và `COALESCE` cần được kiểm thử khi dùng native SQL/custom numeric types.
+Provider/driver type mapping for aggregates and `COALESCE` should be tested when using native SQL or custom numeric types.
 
-### 10.4. `AVG` và độ chính xác tiền
+### 10.4. `AVG` and Monetary Precision
 
-JPQL `AVG` trả `Double`, kể cả khi input numeric là `BigDecimal`. Nếu báo cáo yêu cầu **average money chính xác theo quy tắc decimal**, cân nhắc lấy `SUM` và `COUNT` rồi chia bằng `BigDecimal` có `RoundingMode` rõ.
+JPQL `AVG` returns `Double`, even when the numeric input is `BigDecimal`. If a report requires **exact monetary average under decimal rules**, consider fetching `SUM` and `COUNT` and dividing using `BigDecimal` with an explicit `RoundingMode`.
 
-Ví dụ:
+For example:
 
 ```java
 BigDecimal average = count == 0L
@@ -628,11 +628,11 @@ BigDecimal average = count == 0L
         RoundingMode.HALF_UP);
 ```
 
-Không lấy `new BigDecimal(doubleValue)` bừa bãi vì có thể mang lỗi biểu diễn binary floating-point. `RoundingMode` phải tuân theo quy tắc tính tiền của sản phẩm, không tự chọn một mode cho mọi domain.
+Do not carelessly call `new BigDecimal(doubleValue)`, which can carry binary floating-point representation errors. `RoundingMode` must follow product monetary rules rather than picking one mode arbitrarily for every domain.
 
-### 10.5. `MIN` và `MAX`
+### 10.5. `MIN` and `MAX`
 
-Ví dụ lấy thời điểm đơn đầu/đơn cuối:
+Example getting earliest/latest order timestamps:
 
 ```java
 List<Object[]> result = em.createQuery(
@@ -644,7 +644,7 @@ List<Object[]> result = em.createQuery(
     .getResultList();
 ```
 
-Nếu không có data, các biểu thức `MIN`/`MAX` có thể trả NULL. Nên dùng DTO/tuple khi report cần thêm columns và mapping lâu dài.
+If no data exists, `MIN`/`MAX` expressions can return `NULL`. Prefer DTO/tuple when the report needs additional columns and long-term maintainability.
 
 ### 10.6. `COUNT(DISTINCT ...)`
 
@@ -658,13 +658,13 @@ Long customerCount = em.createQuery(
     .getSingleResult();
 ```
 
-Đếm distinct customers có ít nhất một order, không phải distinct orders. Khi chọn metric cần nói rõ unit đếm.
+Counts distinct customers with at least one order, not distinct orders. When choosing a metric, state the counting unit clearly.
 
-## 11. `GROUP BY`: mỗi nhóm tương ứng một dòng báo cáo
+## 11. `GROUP BY`: Each Group Corresponds to One Report Row
 
-`GROUP BY` gộp các rows có cùng group key rồi tính aggregates trên từng nhóm.
+`GROUP BY` collapses rows sharing the same group key and computes aggregates per group.
 
-### 11.1. Tổng doanh thu theo khách hàng
+### 11.1. Total Revenue per Customer
 
 DTO:
 
@@ -703,13 +703,13 @@ List<CustomerRevenueRow> report = em.createQuery(
     .getResultList();
 ```
 
-### 11.2. Vì sao group theo `c.id, c.displayName`?
+### 11.2. Why Group by `c.id, c.displayName`?
 
-Hai customers khác nhau có thể cùng `displayName`. Nếu chỉ group theo display name, report có thể gộp sai hai người. Group theo stable ID giữ đúng identity, tên là thông tin hiển thị bổ sung.
+Two different customers can share the same `displayName`. Grouping by display name alone can mistakenly merge two people. Grouping by stable ID preserves identity, with the name serving as supplementary display info.
 
-### 11.3. Các biểu thức ngoài aggregate phải hợp lệ với `GROUP BY`
+### 11.3. Non-Aggregate Expressions Must Be Valid Under `GROUP BY`
 
-Trong một grouped query, những trường không được bao trong aggregate mà xuất hiện trong select/order expressions cần phù hợp quy tắc GROUP BY của JPQL/SQL. Đừng chọn tùy ý:
+In a grouped query, fields not wrapped in an aggregate that appear in select/order expressions must obey JPQL/SQL `GROUP BY` rules. Do not arbitrarily select:
 
 ```sql
 SELECT customer_id, order_code, SUM(total_amount)
@@ -717,21 +717,21 @@ FROM sales_orders
 GROUP BY customer_id;
 ```
 
-`order_code` không xác định duy nhất trong mỗi nhóm customer. Một số database từ chối query hoặc có extensions chọn giá trị không rõ nghĩa. Nếu cần “mã đơn mới nhất”, hãy định nghĩa rõ bằng subquery/window hoặc query riêng, không lấy một column bất kỳ.
+`order_code` is not uniquely determined within each customer group. Some databases reject the query, while others have extensions picking an ambiguous value. If you need "the latest order code", define it explicitly with a subquery/window or a separate query rather than picking an arbitrary column.
 
-### 11.4. Group key là entity hay scalar?
+### 11.4. Entity vs. Scalar Group Keys
 
-Một số JPQL forms cho group theo entity path như `group by o.customer`, nhưng có portability/performance considerations khi provider mở rộng entity columns, đặc biệt với serialized/LOB/eager fields. Cho report lâu dài thường rõ ràng hơn khi group theo `customer.id` và các scalar attributes cần hiển thị.
+Some JPQL forms allow grouping by an entity path such as `group by o.customer`, yet portability/performance considerations arise when the provider expands entity columns, especially with serialized/LOB/eager fields. For durable reports, it is usually clearer to group by `customer.id` and the scalar attributes needed for display.
 
-### 11.5. `GROUP BY` không tự sắp xếp
+### 11.5. `GROUP BY` Does Not Sort Automatically
 
-Rows grouped không có guaranteed presentation order trừ khi query ghi `ORDER BY`. Nếu UI muốn top revenue, thêm `order by sum(...) desc` và tie-breaker ổn định.
+Grouped rows have no guaranteed presentation order unless the query specifies `ORDER BY`. If the UI wants top revenue, add `order by sum(...) desc` and a stable tie-breaker.
 
-## 12. `WHERE` và `HAVING`: lọc trước và sau tổng hợp
+## 12. `WHERE` and `HAVING`: Filtering Before and After Aggregation
 
-`WHERE` lọc **rows đầu vào** trước nhóm; `HAVING` lọc **groups sau khi đã aggregate**.
+`WHERE` filters **input rows** before grouping; `HAVING` filters **groups after aggregation**.
 
-Ví dụ: khách có ít nhất 5 đơn PAID trong tháng.
+Example: customers with at least 5 `PAID` orders in the month.
 
 ```java
 List<CustomerRevenueRow> report = em.createQuery(
@@ -756,43 +756,43 @@ List<CustomerRevenueRow> report = em.createQuery(
     .getResultList();
 ```
 
-### 12.1. Không đặt aggregate predicate trong `WHERE`
+### 12.1. Do Not Put Aggregate Predicates in `WHERE`
 
-Sai:
+Wrong:
 
 ```sql
 WHERE COUNT(*) >= 5
 ```
 
-Đúng:
+Right:
 
 ```sql
 HAVING COUNT(*) >= 5
 ```
 
-### 12.2. Lọc status ở WHERE làm thay đổi số đo
+### 12.2. Filtering Status in `WHERE` Changes the Metric
 
-Nếu `where status = PAID`, `COUNT(o)` đếm **chỉ paid orders**. Nếu muốn một group row chứa cả paid count và canceled count, đừng filter cả hai ở WHERE; dùng conditional aggregation.
+With `where status = PAID`, `COUNT(o)` counts **only paid orders**. If you want one group row containing both paid count and cancelled count, do not filter to only one status in `WHERE`; use conditional aggregation.
 
-### 12.3. `HAVING` không thay điều kiện tenant
+### 12.3. `HAVING` Does Not Replace Tenant Conditions
 
-Tenant scoping và date range thuộc `WHERE`/join restrictions để giới hạn rows ngay từ đầu. Đừng tải dữ liệu cross-tenant vào aggregate rồi mới định bỏ bớt groups ở application layer.
+Tenant scoping and date ranges belong in `WHERE`/join restrictions to restrict rows upfront. Never load cross-tenant data into aggregates and plan to filter out groups at the application layer.
 
 ### 12.4. Performance
 
-WHERE predicates có thể giảm số rows trước grouping, cho phép optimizer dùng indexes. HAVING thường phải có aggregate state rồi mới lọc groups. Đừng dùng HAVING thay WHERE cho filter có thể áp sớm.
+`WHERE` predicates reduce rows prior to grouping, letting the optimizer use indexes. `HAVING` normally has to compute aggregate state before filtering groups. Never use `HAVING` in place of `WHERE` for filters that can be applied early.
 
-## 13. Conditional aggregation bằng `CASE WHEN`
+## 13. Conditional Aggregation with `CASE WHEN`
 
-Dashboard muốn tất cả trạng thái trên cùng một dòng:
+A dashboard wants all statuses on the same row:
 
 ```text
 tenant=A, paid=120, shipped=90, cancelled=8, total=250
 ```
 
-Một cách portable thường dùng `SUM(CASE WHEN ... THEN ... ELSE ... END)`.
+A commonly portable approach uses `SUM(CASE WHEN ... THEN ... ELSE ... END)`.
 
-### 13.1. Ví dụ theo tenant
+### 13.1. Per-Tenant Example
 
 DTO:
 
@@ -830,15 +830,15 @@ List<OrderStatusCounters> counters = em.createQuery(
     .getResultList();
 ```
 
-JPQL `CASE` và numeric `SUM` có tính hỗ trợ theo spec/provider; nếu dùng dialect cụ thể hoặc provider cũ, kiểm tra generated SQL và constructor types bằng integration tests. Với input type Long, `SUM` thường trả Long theo JPQL numeric aggregation rules.
+JPQL `CASE` and numeric `SUM` support depends on spec/provider; when using specific dialects or older providers, verify generated SQL and constructor types with integration tests. With `Long` inputs, `SUM` typically returns `Long` per JPQL numeric aggregation rules.
 
-### 13.2. Không có order có thể không có group row
+### 13.2. Zero Orders Can Yield No Group Row
 
-Nếu tenant chưa có đơn, query group by tenantId trên `SalesOrder` có thể trả danh sách rỗng, không phải một row toàn zeros. Service nên tạo default metrics row hoặc bắt đầu từ `Tenant` entity rồi LEFT JOIN khi cần liệt kê tenants không có orders.
+If a tenant has no orders yet, grouping by `tenantId` on `SalesOrder` can return an empty list rather than a row of all zeros. The service should synthesize a default metrics row or start from a `Tenant` entity with a `LEFT JOIN` when listing tenants with zero orders.
 
-### 13.3. Tính tỷ lệ
+### 13.3. Computing Ratios
 
-Khi `totalOrders` là 0, tránh phép chia cho 0:
+When `totalOrders` is 0, avoid division by zero:
 
 ```java
 double paidRate = totalOrders == 0L
@@ -846,54 +846,54 @@ double paidRate = totalOrders == 0L
     : (double) paidOrders / totalOrders;
 ```
 
-Nếu API hiển thị phần trăm, định nghĩa rounding/scale rõ, không mix tỷ lệ 0–1 với tỷ lệ 0–100.
+If the API displays percentages, define rounding/scale clearly and never mix 0–1 ratios with 0–100 percentages.
 
-### 13.4. Một aggregate query vẫn có thể nặng
+### 13.4. A Single Aggregate Query Can Still Be Heavy
 
-Conditional aggregation có thể cần scan tất cả orders khớp tenant/time. Một round trip không đồng nghĩa chi phí DB thấp; cần index/filter và đánh giá số lượng rows thực tế.
+Conditional aggregation may need to scan all orders matching the tenant/time window. One round trip does not equal low DB cost; indexes, filters, and actual row counts still must be evaluated.
 
-## 14. `COALESCE`, NULL và semantics của aggregate
+## 14. `COALESCE`, `NULL`, and Aggregate Semantics
 
-SQL aggregate có NULL semantics ảnh hưởng trực tiếp dashboard.
+SQL aggregate `NULL` semantics directly affect dashboards.
 
-### 14.1. `COUNT(*)` khác `COUNT(column)`
+### 14.1. `COUNT(*)` Differs from `COUNT(column)`
 
-Trong SQL:
+In SQL:
 
 ```sql
-COUNT(*)              -- đếm rows
-COUNT(discount_amount) -- đếm rows có discount_amount NOT NULL
+COUNT(*)               -- counts rows
+COUNT(discount_amount) -- counts rows where discount_amount is NOT NULL
 ```
 
-Nếu 100 orders nhưng 30 không có discount, `COUNT(discount_amount)` có thể là 70.
+If there are 100 orders and 30 lack a discount, `COUNT(discount_amount)` can be 70.
 
-Trong JPQL, `count(o)` đếm entity rows của query; `count(o.optionalField)` loại NULL của field. Không hoán đổi các cách đếm nếu metric là “số đơn”.
+In JPQL, `count(o)` counts entity rows in the query; `count(o.optionalField)` excludes `NULL` field values. Do not interchange these when the metric is "order count".
 
-### 14.2. `SUM` và `AVG` bỏ qua NULL inputs
+### 14.2. `SUM` and `AVG` Ignore `NULL` Inputs
 
-`SUM(discount_amount)` không xem NULL là một discount amount, nhưng với một business rule cụ thể có thể muốn coi NULL là zero. `coalesce(o.discountAmount, :zero)` làm rõ ý định khi property tồn tại.
+`SUM(discount_amount)` does not treat `NULL` as a discount amount, though a specific business rule may want `NULL` treated as zero. `coalesce(o.discountAmount, :zero)` makes intent explicit when the property exists.
 
-### 14.3. Không có rows
+### 14.3. No Matching Rows
 
-`COUNT` = 0, `SUM`/`AVG`/`MIN`/`MAX` = NULL trong kết quả aggregate không nhóm khi không có input phù hợp. Grouped queries có thể không có result rows.
+`COUNT` = 0, `SUM`/`AVG`/`MIN`/`MAX` = `NULL` in ungrouped aggregate results when no input rows match. Grouped queries may return zero result rows.
 
-### 14.4. Không mặc định NULL và zero đồng nghĩa
+### 14.4. Do Not Equate `NULL` and Zero by Default
 
-- **Zero revenue**: đã có số liệu xác nhận giá trị tổng bằng 0.
-- **NULL**: metric không có dữ liệu, không áp dụng hoặc chưa được tính, tùy nguồn.
+- **Zero revenue**: data confirmed the total value is 0.
+- **NULL**: the metric has no data, does not apply, or has not been computed, depending on source.
 
-Trong dashboard kế toán, phân biệt hai trạng thái có thể quan trọng. `COALESCE` làm API gọn nhưng cần chọn theo nghiệp vụ, không phải cứ gặp NULL là thay 0.
+In accounting dashboards, distinguishing the two states can be critical. `COALESCE` keeps APIs tidy, yet should be chosen by business rule rather than blindly turning every `NULL` into 0.
 
-## 15. `JOIN` trong aggregate: nguồn sai số dễ bị bỏ qua
+## 15. `JOIN` in Aggregates: An Easily Overlooked Source of Error
 
-Giả sử:
+Suppose:
 
 ```text
-Order #1 total=100, items: A, B, C (3 dòng)
-Order #2 total=200, items: D (1 dòng)
+Order #1 total=100, items: A, B, C (3 lines)
+Order #2 total=200, items: D (1 line)
 ```
 
-Nếu chạy:
+If you run:
 
 ```sql
 SELECT SUM(o.total_amount)
@@ -902,15 +902,15 @@ JOIN order_items i
   ON i.order_id = o.id;
 ```
 
-kết quả là **500** chứ không phải 300:
+the result is **500**, not 300:
 
 ```text
-Order #1 total 100 xuất hiện 3 lần
-Order #2 total 200 xuất hiện 1 lần
+Order #1 total 100 appears 3 times
+Order #2 total 200 appears 1 time
 SUM = 100 + 100 + 100 + 200 = 500
 ```
 
-### 15.1. Sai lầm tương đương trong JPQL
+### 15.1. Equivalent Mistake in JPQL
 
 ```java
 BigDecimal revenue = em.createQuery(
@@ -920,22 +920,22 @@ BigDecimal revenue = em.createQuery(
     .getSingleResult();
 ```
 
-Khi `o.totalAmount` là amount ở **mức order**, join items làm nhân rows ở **mức item**. Aggregate tính trên kết quả join, không tự hiểu một order phải đếm đúng một lần.
+Since `o.totalAmount` is an **order-grain** amount, joining `items` multiplies rows to the **item grain**. The aggregate sums over the joined result and does not know an order should be counted only once.
 
-### 15.2. Không “sửa” bằng `SUM(DISTINCT totalAmount)`
+### 15.2. Do Not "Fix" with `SUM(DISTINCT totalAmount)`
 
-Nếu hai orders khác nhau cùng `totalAmount=100`, `SUM(DISTINCT o.totalAmount)` chỉ cộng 100 một lần. `DISTINCT` áp dụng vào **giá trị amount**, không vào order identity. Đây là lỗi rất dễ lọt qua tests nhỏ.
+If two different orders both have `totalAmount=100`, `SUM(DISTINCT o.totalAmount)` adds 100 only once. `DISTINCT` applies to the **amount value**, not order identity. This bug easily slips past small tests.
 
-### 15.3. Ba giải pháp tùy metric
+### 15.3. Three Solutions Depending on the Metric
 
-**Giải pháp A — Tính doanh thu từ bảng order, không join items:**
+**Solution A — Compute revenue from the orders table without joining items:**
 
 ```java
 "select sum(o.totalAmount) from SalesOrder o " +
 "where o.tenantId = :tenant and o.status = :paid"
 ```
 
-**Giải pháp B — Nếu cần điều kiện “có item SKU X”, dùng `EXISTS` để không nhân order rows:**
+**Solution B — If filtering "has item SKU X", use `EXISTS` so order rows are not multiplied:**
 
 ```java
 BigDecimal revenue = em.createQuery(
@@ -952,7 +952,7 @@ BigDecimal revenue = em.createQuery(
     .getSingleResult();
 ```
 
-**Giải pháp C — Nếu metric là item revenue, tính trên items:**
+**Solution C — If the metric is item revenue, compute over items:**
 
 ```java
 BigDecimal itemRevenue = em.createQuery(
@@ -967,20 +967,20 @@ BigDecimal itemRevenue = em.createQuery(
     .getSingleResult();
 ```
 
-Arithmetic trong JPQL và result numeric typing cần kiểm tra với provider/driver, nhất là khi kết hợp `BigDecimal` và integral fields. Đồng thời `itemRevenue` có thể không bằng `order.totalAmount` nếu tổng đơn gồm shipping, tax, discount hoặc rounding.
+Arithmetic in JPQL and numeric result typing must be checked against your provider/driver, especially when mixing `BigDecimal` and integral fields. Also, `itemRevenue` may differ from `order.totalAmount` if order totals include shipping, tax, discounts, or rounding.
 
-### 15.4. Phân biệt grain
+### 15.4. Distinguish Grain
 
-- **Order grain**: mỗi row là một đơn.
-- **Item grain**: mỗi row là một dòng hàng.
-- **Customer grain**: một row kết quả cho một khách.
-- **Daily grain**: một row kết quả cho một ngày.
+- **Order grain**: each row is one order.
+- **Item grain**: each row is one line item.
+- **Customer grain**: one result row per customer.
+- **Daily grain**: one result row per day.
 
-Trước khi viết `JOIN` và `SUM`, ghi rõ **grain của metric**. Đừng cộng một số đo ở cấp order sau khi chuyển sang item grain mà không điều chỉnh.
+Before writing `JOIN` and `SUM`, state **the metric's grain**. Never sum an order-level measure after shifting to item grain without adjusting.
 
-## 16. `COUNT` sau join: đếm đơn hay đếm dòng hàng?
+## 16. `COUNT` After a Join: Counting Orders or Line Items?
 
-Giả sử `Order#1` có 3 items và `Order#2` có 1 item.
+Suppose `Order#1` has 3 items and `Order#2` has 1 item.
 
 ```java
 Long joinedCount = em.createQuery(
@@ -990,9 +990,9 @@ Long joinedCount = em.createQuery(
     .getSingleResult();
 ```
 
-Kết quả có thể là 4 vì đếm các rows sau join, **không phải 2 orders**.
+The result can be 4 because it counts joined rows, **not 2 orders**.
 
-### 16.1. Đếm distinct orders
+### 16.1. Counting Distinct Orders
 
 ```java
 Long distinctOrders = em.createQuery(
@@ -1002,15 +1002,15 @@ Long distinctOrders = em.createQuery(
     .getSingleResult();
 ```
 
-Kết quả 2 trong ví dụ.
+Result is 2 in this example.
 
-### 16.2. Tại sao đôi khi `COUNT(DISTINCT)` vẫn không đủ?
+### 16.2. Why `COUNT(DISTINCT)` Is Still Sometimes Not Enough
 
-Nó giải quyết **đếm order IDs**, nhưng không giải quyết `SUM(o.totalAmount)` bị nhân. Cần thiết kế riêng từng metric theo grain.
+It solves **counting order IDs**, yet does not fix multiplied `SUM(o.totalAmount)`. Each metric must be designed for its grain.
 
-### 16.3. Đếm items
+### 16.3. Counting Items
 
-Nếu metric là số dòng hàng:
+If the metric is line-item count:
 
 ```java
 Long itemCount = em.createQuery(
@@ -1022,17 +1022,17 @@ Long itemCount = em.createQuery(
     .getSingleResult();
 ```
 
-### 16.4. Tổng số lượng khác số item rows
+### 16.4. Total Quantity Differs from Item Row Count
 
-`COUNT(i)` đếm số dòng hàng; `SUM(i.quantity)` đếm tổng số lượng sản phẩm theo quantity. Một dòng hàng quantity 7 chỉ là một item row nhưng bảy đơn vị bán. Phải chọn metric đúng.
+`COUNT(i)` counts line-item rows; `SUM(i.quantity)` sums total product quantity. One item row with quantity 7 is one item row yet seven units sold. Pick the right metric.
 
-## 17. `LEFT JOIN` và nhóm không có dữ liệu
+## 17. `LEFT JOIN` and Zero-Data Groups
 
-Một báo cáo có thể cần **cả những khách chưa có đơn**. Nếu bắt đầu từ SalesOrder và inner join Customer, những khách không có orders sẽ biến mất.
+A report may need **even customers with no orders**. Starting from `SalesOrder` and inner-joining `Customer` drops customers without orders.
 
-### 17.1. Bắt đầu từ Customer
+### 17.1. Start from `Customer`
 
-Giả định `Customer` có reverse collection:
+Assume `Customer` has a reverse collection:
 
 ```java
 @OneToMany(mappedBy = "customer")
@@ -1053,20 +1053,20 @@ List<Tuple> rows = em.createQuery(
     .getResultList();
 ```
 
-Khách chưa có order nhận `orderCount=0` vì `COUNT(o.id)` bỏ qua NULL. Nếu dùng `COUNT(c)`, outer row vẫn chứa c nên khách đó có thể bị đếm là 1 — sai metric orders.
+Customers without orders get `orderCount=0` because `COUNT(o.id)` ignores `NULL`. Using `COUNT(c)` would still count the outer row containing `c` as 1—an inaccurate order metric.
 
-### 17.2. Điều kiện trên joined entity trong `WHERE`
+### 17.2. Conditions on Joined Entities in `WHERE`
 
 ```java
 "from Customer c left join c.orders o " +
 "where o.status = :paid"
 ```
 
-Điều kiện `o.status=:paid` trong WHERE loại rows có `o=NULL`, thường làm mất khách không có orders và phá ý định của LEFT JOIN.
+The `o.status=:paid` condition in `WHERE` filters out rows where `o=NULL`, dropping customers without orders and defeating the `LEFT JOIN`.
 
-### 17.3. Đưa filter vào `ON`
+### 17.3. Move the Filter into `ON`
 
-Với JPQL hỗ trợ join condition:
+With JPQL supporting join conditions:
 
 ```java
 List<Tuple> rows = em.createQuery(
@@ -1080,26 +1080,26 @@ List<Tuple> rows = em.createQuery(
     .getResultList();
 ```
 
-Điều kiện trong ON giới hạn **những matched orders** nhưng vẫn giữ khách không có matches.
+The condition in `ON` restricts **matched orders** while keeping customers with no matches.
 
-### 17.4. Tenant boundary vẫn bắt buộc
+### 17.4. Tenant Boundaries Remain Mandatory
 
-Ở multi-tenant model, `Customer` cũng cần tenant scoping thích hợp. Nếu một khách có orders đa tenant hoặc reverse collection bao phủ dữ liệu ngoài tenant, filter trên ON phải có tenant restriction cho orders, còn root Customer cũng phải được scope theo authorized tenant. Không chỉ thêm tenant filter vào WHERE một cách tùy tiện vì có thể thay đổi LEFT JOIN semantics.
+In a multi-tenant model, `Customer` also needs appropriate tenant scoping. If a customer could have orders across tenants or reverse collections span outside a tenant, the `ON` filter must include the tenant restriction for orders, and root `Customer` must also be scoped to the authorized tenant. Do not arbitrarily dump tenant filters on joined tables into `WHERE` without checking `LEFT JOIN` semantics.
 
-### 17.5. Zero rows khi không có root Customer
+### 17.5. Zero Rows When No Root `Customer` Exists
 
-LEFT JOIN chỉ giữ rows của **root side**. Nếu root Customer không có bản ghi nào, query vẫn trả 0 rows, không tự sinh một “grand total zero” row.
+`LEFT JOIN` preserves rows only on the **root side**. If root `Customer` has zero matching records, the query still returns 0 rows rather than fabricating a "grand total zero" row.
 
-## 18. Join nhiều collection: phép nhân hàng ngoài ý muốn
+## 18. Joining Multiple Collections: Unintended Row Multiplication
 
-Giả sử mỗi `SalesOrder` có:
+Suppose each `SalesOrder` has:
 
 ```text
 3 OrderItem
 2 PaymentAttempt
 ```
 
-Nếu query:
+If a query does:
 
 ```sql
 FROM sales_orders o
@@ -1107,15 +1107,15 @@ JOIN order_items i ON i.order_id = o.id
 JOIN payment_attempts p ON p.order_id = o.id
 ```
 
-thì mỗi order có thể tạo **3 × 2 = 6 rows**. Khi `SUM(i.quantity)`, quantity của mỗi item bị cộng lặp **hai lần**; khi `SUM(p.amount)`, mỗi payment attempt bị cộng **ba lần**.
+each order can generate **3 × 2 = 6 rows**. In `SUM(i.quantity)`, each item's quantity is summed **twice**; in `SUM(p.amount)`, each payment attempt is summed **three times**.
 
-### 18.1. Hai quan hệ 1:N không có nghĩa hai dimensions độc lập
+### 18.1. Two 1:N Relationships Are Not Two Independent Dimensions
 
-Join bảng child A và child B cùng theo parent chỉ kết nối bằng `parent_id`; database tạo các cặp combinations của children. Nếu muốn item totals và payment totals, không cộng cả hai trực tiếp trên một flat joined dataset.
+Joining child table A and child table B on the same parent connects them only via `parent_id`; the database produces pairs of child combinations. If you need item totals and payment totals, never sum both directly on a flat joined dataset.
 
-### 18.2. Giải pháp dùng pre-aggregation
+### 18.2. Solution Using Pre-Aggregation
 
-Trong native SQL:
+In native SQL:
 
 ```sql
 WITH item_totals AS (
@@ -1143,32 +1143,32 @@ LEFT JOIN payment_totals p ON p.order_id = o.id
 WHERE o.tenant_id = :tenant_id;
 ```
 
-Ở đây mỗi child table được tổng hợp **về một row trên order_id trước khi join**, tránh tích Descartes giữa hai sets. Đây là PostgreSQL/native SQL ví dụ; cần điều chỉnh syntax/parameter binding theo DB/provider.
+Here, each child table is aggregated **down to one row per `order_id` before joining**, avoiding a Cartesian product between the two sets. This is a PostgreSQL/native SQL example; adjust syntax/parameter binding per DB/provider.
 
-### 18.3. Giải pháp query riêng
+### 18.3. Solution Using Separate Queries
 
-Với dashboard nhỏ, chạy hai grouped queries độc lập rồi merge results theo `orderId`/`customerId` trong ứng dụng có thể rõ ràng và hiệu quả hơn một query rất phức tạp. Cần hiểu transaction isolation/snapshot khi muốn số liệu giữa hai queries nhất quán.
+For small dashboards, running two independent grouped queries and merging results by `orderId`/`customerId` in the application can be clearer and faster than one highly complex query. Understand transaction isolation/snapshots when figures across both queries must be consistent.
 
-### 18.4. Giải pháp aggregate ledger
+### 18.4. Solution Using an Aggregate Ledger
 
-Với tài chính, có thể chọn một nguồn dữ liệu canonical như payment ledger để tính `capturedAmount` thay vì suy từ nhiều bảng quan hệ không trực tiếp phản ánh doanh thu. Đây là quyết định domain model trước khi tối ưu query.
+In finance, a canonical data source such as a payment ledger can be chosen to calculate `capturedAmount` rather than deriving it across multiple relational tables that do not directly model revenue. That is a domain-model decision prior to query optimization.
 
-### 18.5. Checklist grain
+### 18.5. Grain Checklist
 
-Trước mỗi `SUM`/`COUNT` sau join, hỏi:
+Before every `SUM`/`COUNT` after a join, ask:
 
-- Source metric nằm ở grain nào?
-- Join có thể nhân source row lên mấy lần?
-- `DISTINCT` trên identifier có cứu đúng loại metric không?
-- Có thể `EXISTS` thay join khi chỉ cần kiểm tra tồn tại?
-- Có thể pre-aggregate child trước?
-- Có cần `COUNT DISTINCT` trên entity identity thay vì count joined rows?
+- At what grain does the source metric live?
+- How many times can the join multiply each source row?
+- Does `DISTINCT` on an identifier fix the right kind of metric?
+- Can `EXISTS` replace the join when only checking existence?
+- Can children be pre-aggregated first?
+- Is `COUNT DISTINCT` on entity identity needed instead of counting joined rows?
 
-## 19. Projection có `DISTINCT`: khi nào hữu ích?
+## 19. Projections with `DISTINCT`: When Is It Useful?
 
-`DISTINCT` loại kết quả duplicate theo **selected values**; nó không giải quyết mọi duplication về nghĩa dữ liệu.
+`DISTINCT` removes duplicate results across **selected values**; it does not resolve every semantic data duplication.
 
-### 19.1. Distinct customer IDs
+### 19.1. Distinct Customer IDs
 
 ```java
 List<Long> customerIds = em.createQuery(
@@ -1180,23 +1180,23 @@ List<Long> customerIds = em.createQuery(
     .getResultList();
 ```
 
-Một customer có 20 orders chỉ xuất hiện một lần.
+A customer with 20 orders appears only once.
 
-### 19.2. Distinct display names là sai identity
+### 19.2. Distinct Display Names Is the Wrong Identity
 
 ```java
 "select distinct c.displayName from Customer c"
 ```
 
-chỉ cho tập tên khác nhau, không phải tập customers. Hai người trùng tên có thể bị gộp. Chọn `c.id` nếu nhu cầu là distinct customer entities.
+gives distinct names, not distinct customers. Two people sharing a name get merged. Select `c.id` when the requirement is distinct customer entities.
 
-### 19.3. `DISTINCT` sau join có chi phí
+### 19.3. `DISTINCT` After a Join Has a Cost
 
-Database có thể phải sort/hash để loại duplicates. Nếu chỉ muốn kiểm tra tồn tại child, `EXISTS` thường diễn tả rõ hơn. Không “rắc DISTINCT” để che mọi join design lỗi.
+The database may have to sort/hash to remove duplicates. If you only want to check child existence, `EXISTS` expresses it more cleanly. Do not "sprinkle `DISTINCT`" to mask flawed join designs.
 
-### 19.4. Constructor DTO và DISTINCT
+### 19.4. Constructor DTOs and `DISTINCT`
 
-JPQL có thể đặt `distinct` trước constructor expression phù hợp với provider:
+JPQL can place `distinct` before a constructor expression where supported by the provider:
 
 ```java
 "select distinct new example.sales.reporting.OrderListRow(" +
@@ -1205,27 +1205,27 @@ JPQL có thể đặt `distinct` trước constructor expression phù hợp vớ
 "from SalesOrder o join o.customer c"
 ```
 
-Nhưng nếu join to-many rồi chỉ chọn order-level fields, việc loại duplicate muộn có thể tăng chi phí và gây vấn đề pagination. Ưu tiên sửa join hoặc dùng `EXISTS` theo business predicate.
+Yet if you join to-many and select only order-level fields, late deduplication raises cost and breaks pagination. Prefer fixing the join or using `EXISTS` for business predicates.
 
-## 20. Báo cáo theo ngày, tuần, tháng: time bucket có timezone
+## 20. Daily, Weekly, and Monthly Reports: Timezone-Aware Time Buckets
 
-Một dashboard “doanh thu mỗi ngày” tưởng chừng chỉ là `GROUP BY DATE(created_at)`. Nhưng một **ngày nghiệp vụ** phụ thuộc timezone.
+A "daily revenue" dashboard might appear to be just `GROUP BY DATE(created_at)`. However, a **business day** depends on timezone.
 
-### 20.1. Vì sao timezone quan trọng?
+### 20.1. Why Does Timezone Matter?
 
-`2026-10-01T18:30:00Z` ở Việt Nam (UTC+7) là `2026-10-02 01:30`. Nếu group theo UTC date, order thuộc ngày 1/10; nếu group theo giờ Việt Nam, order thuộc ngày 2/10.
+`2026-10-01T18:30:00Z` in Vietnam (UTC+7) is `2026-10-02 01:30`. Grouped by UTC date, the order falls on Oct 1; grouped by Vietnam time, it falls on Oct 2.
 
-**Định nghĩa ngày báo cáo trước khi viết SQL**:
+**Define the reporting day before writing SQL**:
 
-- Timezone nào: UTC, tenant's configured zone, chi nhánh, hay customer local zone?
-- Khoảng thời gian gồm ranh giới nào?
-- Có daylight saving time ở timezone đó không?
-- Tính payment timestamp hay order creation timestamp?
-- Dữ liệu late-arriving/backdated tính thế nào?
+- Which timezone: UTC, tenant's configured zone, branch, or customer local zone?
+- Which boundary timestamps belong to the range?
+- Does that timezone observe daylight saving time?
+- Use payment timestamp or order creation timestamp?
+- How are late-arriving / backdated records handled?
 
-### 20.2. Khoảng nửa mở `[from, to)`
+### 20.2. Half-Open Interval `[from, to)`
 
-Trong Java:
+In Java:
 
 ```java
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -1244,11 +1244,11 @@ JPQL filter:
 "and o.createdAt < :to"
 ```
 
-Không dùng `BETWEEN` với “23:59:59.999” tự tính vì có các mức precision khác nhau và lỗi ranh giới. Với timezone có DST, độ dài một ngày có thể khác 24 giờ; chuyển ngày local sang instant đúng cách.
+Do not use `BETWEEN` with a hand-computed `"23:59:59.999"` because precisions vary and boundary bugs arise. In DST timezones, a day's length can differ from 24 hours; convert local dates to instants properly.
 
-### 20.3. Date bucketing trong PostgreSQL
+### 20.3. Date Bucketing in PostgreSQL
 
-Nếu `created_at` là `timestamptz`:
+If `created_at` is `timestamptz`:
 
 ```sql
 SELECT
@@ -1266,46 +1266,46 @@ GROUP BY local_day
 ORDER BY local_day;
 ```
 
-Đây là PostgreSQL-specific SQL. Các DB khác có date/time functions và timezone conversion syntax khác. Query condition dùng UTC instants đã tính từ local boundaries để index trên `created_at` có cơ hội được dùng; không wrap cột bằng function trong mọi WHERE predicate nếu tránh được.
+This is PostgreSQL-specific SQL. Other DBs have different date/time functions and timezone conversion syntax. The `WHERE` condition uses UTC instants computed from local boundaries so indexes on `created_at` remain usable; avoid wrapping the column in a function inside `WHERE` predicates whenever possible.
 
-### 20.4. JPQL chuẩn có hạn chế về time buckets tùy version/provider
+### 20.4. Standard JPQL Has Limited Time Bucketing Depending on Version/Provider
 
-Một số JPQL versions hỗ trợ datetime extraction functions, và provider có thể cho gọi `FUNCTION('date_trunc', ...)`. Tuy nhiên khi cần calendar weeks, fiscal quarters, timezone conversions hoặc date series, **native SQL/reporting view** thường minh bạch hơn. Không viết một query `function('date_trunc', ...)` rồi tuyên bố portable cho mọi RDBMS.
+Some JPQL versions support datetime extraction functions, and providers may allow `FUNCTION('date_trunc', ...)`. However, when you need calendar weeks, fiscal quarters, timezone conversions, or date series, **native SQL / reporting views** are usually more transparent. Do not write `function('date_trunc', ...)` and claim it is portable across all RDBMSs.
 
-### 20.5. Ngày không có giao dịch
+### 20.5. Days Without Transactions
 
-`GROUP BY date` chỉ tạo rows cho ngày **có data**. Dashboard thường muốn bảy ngày liên tục với cả những ngày zero. Cần:
+`GROUP BY date` emits rows only for days **with data**. Dashboards typically want seven consecutive days including zero days. Options:
 
-- Calendar/date dimension rồi LEFT JOIN aggregate.
-- Native SQL `generate_series` trên PostgreSQL.
-- Hoặc application tạo danh sách ngày mong đợi và điền zeros vào missing buckets theo đúng metric semantics.
+- Calendar/date dimension with a `LEFT JOIN` to the aggregate.
+- Native SQL `generate_series` on PostgreSQL.
+- Or having the application generate the expected date list and fill zeros for missing buckets per metric semantics.
 
-Không thêm zero rows một cách thiếu thông tin khi metric là unknown/unavailable thay vì confirmed zero.
+Do not insert zero rows blindly when a metric is unknown/unavailable rather than confirmed zero.
 
-### 20.6. Tuần ISO, tháng và fiscal calendar
+### 20.6. ISO Weeks, Months, and Fiscal Calendars
 
-“Week 1” phụ thuộc ISO week/year semantics; một tuần cuối tháng 12 có thể thuộc ISO week-year của năm sau. Fiscal quarter có thể không bắt đầu vào tháng 1. Calendar dimension hoặc domain calendar library sẽ giúp tránh query logic mơ hồ.
+"Week 1" depends on ISO week/year semantics; a week at the end of December can belong to the next ISO week-year. Fiscal quarters may not start in January. A calendar dimension or domain calendar library avoids ambiguous query logic.
 
-### 20.7. Timezone conversion có thể thay khi tenant đổi timezone
+### 20.7. Timezone Conversion Can Shift If a Tenant Changes Timezones
 
-Nếu tenant thay timezone cấu hình, báo cáo lịch sử có cần giữ cách tính ngày cũ không? Một số hệ thống cần lưu reporting timezone/cutoff như versioned business configuration. Đây là requirement riêng, không được giải quyết chỉ bằng `created_at`.
+If a tenant updates its configured timezone, should historical reports retain the old day boundaries? Some systems store the reporting timezone/cutoff as versioned business configuration. That is a distinct requirement not solved by `created_at` alone.
 
-## 21. Báo cáo tiền: currency, rounding, refunds và snapshot
+## 21. Monetary Reporting: Currency, Rounding, Refunds, and Snapshots
 
-Những query `SUM(totalAmount)` chỉ chính xác nếu `totalAmount` mang cùng ý nghĩa và cùng đơn vị.
+`SUM(totalAmount)` queries are accurate only when `totalAmount` carries uniform meaning and units.
 
-### 21.1. Không cộng tiền khác currency
+### 21.1. Never Sum Different Currencies
 
-Sai:
+Wrong:
 
 ```sql
 SELECT SUM(total_amount)
 FROM sales_orders;
 ```
 
-khi có VND, USD, EUR trong cùng bảng.
+when VND, USD, and EUR coexist in the same table.
 
-Tối thiểu group/filter theo currency:
+At minimum, group/filter by currency:
 
 ```java
 public record RevenueByCurrency(
@@ -1328,59 +1328,59 @@ List<RevenueByCurrency> rows = em.createQuery(
     .getResultList();
 ```
 
-### 21.2. Chuyển đổi currency cần exchange rate policy
+### 21.2. Currency Conversion Requires an Exchange Rate Policy
 
-Một báo cáo gộp về VND phải xác định:
+A consolidated report in VND must define:
 
-- Rate tại thời điểm tạo đơn, thanh toán hay kết toán?
-- Rate source và version.
-- Cách rounding theo currency.
-- Số tiền converted được lưu snapshot hay tính động?
-- Refund tính theo rate nào?
+- Rate at order creation, payment, or settlement time?
+- Rate source and version.
+- Currency-specific rounding rules.
+- Whether converted amounts are stored as snapshots or calculated dynamically.
+- Which rate applies to refunds?
 
-Không dùng exchange rate hôm nay để tính lại lịch sử nếu domain cần booked amount.
+Never use today's exchange rate to recompute history if the domain requires booked amounts.
 
-### 21.3. Gross revenue vs net revenue
+### 21.3. Gross Revenue vs. Net Revenue
 
-`status = PAID` không đủ phân biệt:
+`status = PAID` alone does not distinguish:
 
-- Paid amount đã capture.
-- Refund đã hoàn tất.
-- Partial refund.
-- Chargeback.
-- Discount/tax/shipping.
-- Gift cards hoặc store credits.
+- Captured paid amount.
+- Completed refunds.
+- Partial refunds.
+- Chargebacks.
+- Discounts/taxes/shipping.
+- Gift cards or store credits.
 
-Nếu nghiệp vụ là kế toán, một `payment_ledger` hoặc revenue-recognition read model thường đúng nghĩa hơn order status đơn giản.
+For accounting use cases, a `payment_ledger` or revenue-recognition read model is usually truer than simple order status.
 
-### 21.4. Số lượng và đơn vị
+### 21.4. Quantities and Units
 
-`SUM(i.quantity)` chỉ cộng đúng nếu units tương thích; một item tính theo “kg” và item khác tính theo “piece” không thể cộng thành một “units sold” metric hữu nghĩa mà không group theo UOM hoặc convert.
+`SUM(i.quantity)` sums validly only across compatible units; an item measured in "kg" and another in "pieces" cannot be summed into one meaningful "units sold" metric without grouping by UOM or converting.
 
-### 21.5. Average order value
+### 21.5. Average Order Value
 
-Nếu `AOV = total revenue / paid order count`, cần tránh đếm item rows thay order count. Với money, chia dùng `BigDecimal`/rounding policy. Nên định nghĩa denominator: orders PAID, unique completed checkouts hay payment events?
+If `AOV = total revenue / paid order count`, avoid counting item rows instead of orders. For money, divide using `BigDecimal`/rounding policy. Clearly define the denominator: `PAID` orders, unique completed checkouts, or payment events?
 
-### 21.6. Tính theo snapshot để không bị sửa lịch sử
+### 21.6. Compute from Snapshots to Avoid Mutating History
 
-Nếu giá sản phẩm hiện tại thay đổi, báo cáo doanh thu lịch sử phải dùng `OrderItem.unitPriceAtPurchase` hoặc một captured amount immutable, không join `Product.currentPrice` rồi nhân quantity.
+If current product prices change, historical revenue reports must use `OrderItem.unitPriceAtPurchase` or an immutable captured amount, rather than joining `Product.currentPrice` and multiplying by quantity.
 
-**Hiệu năng không cứu được số liệu sai nguồn**. Chọn grain và source-of-truth đúng trước khi tối ưu projection.
+**Performance cannot rescue figures from the wrong source.** Choose the right grain and source of truth before optimizing projections.
 
-## 22. Phân trang báo cáo thường và báo cáo GROUP BY
+## 22. Paginating Regular Reports vs. `GROUP BY` Reports
 
-Một danh sách đơn hàng có thể dùng:
+An order list can use:
 
 ```java
 query.setFirstResult(100);
 query.setMaxResults(50);
 ```
 
-Nhưng với grouped report, đối tượng phân trang là **các groups**, không phải raw input orders.
+However, for grouped reports, the paginated items are **the groups**, not raw input orders.
 
-### 22.1. Pagination trên aggregate results
+### 22.1. Pagination on Aggregate Results
 
-Ví dụ:
+Example:
 
 ```java
 TypedQuery<CustomerRevenueRow> query =
@@ -1402,9 +1402,9 @@ query.setMaxResults(20);
 List<CustomerRevenueRow> firstPage = query.getResultList();
 ```
 
-### 22.2. Không dùng `COUNT(o)` làm total pages của grouped report
+### 22.2. Do Not Use `COUNT(o)` as Total Pages of a Grouped Report
 
-Query nhóm theo customer trả 1 row/customer. `COUNT(o)` đếm orders, không đếm group rows. Nếu cần tổng số groups (customers có paid orders):
+A query grouped by customer returns 1 row/customer. `COUNT(o)` counts orders, not group rows. To get total groups (customers with paid orders):
 
 ```java
 Long totalCustomers = em.createQuery(
@@ -1418,39 +1418,39 @@ Long totalCustomers = em.createQuery(
     .getSingleResult();
 ```
 
-Đây là count phù hợp nếu query chính group theo **customer identity** và có cùng filters. Nếu `HAVING sum(...) >= threshold` thì `count(distinct customer.id)` **không đủ**: phải đếm groups thỏa HAVING, thường bằng native subquery/CTE hoặc một counting strategy khác.
+This count fits **when there is no `HAVING` clause on aggregates** and root filters match. With `HAVING`, the count must be evaluated after the group condition, typically via a native subquery/CTE or another counting strategy.
 
-### 22.3. Pagination ổn định cần tie-breaker
+### 22.3. Stable Pagination Needs a Tie-Breaker
 
-Nếu hai customers có cùng revenue:
+If two customers have identical revenue:
 
 ```sql
 ORDER BY revenue DESC
 ```
 
-không bảo đảm ổn định thứ tự giữa hai groups. Thêm `customer_id ASC` để kết quả dễ dự đoán:
+does not guarantee deterministic order between the two groups. Add `customer_id ASC` so results are predictable:
 
 ```sql
 ORDER BY revenue DESC, customer_id ASC
 ```
 
-### 22.4. OFFSET trên kết quả aggregate vẫn có thể đắt
+### 22.4. `OFFSET` Over Aggregate Results Can Still Be Expensive
 
-Database có thể phải tính tổng hợp/sắp xếp cho rất nhiều groups trước khi bỏ qua `OFFSET`. Với hàng triệu customers, cân nhắc batch export, keyset/seek theo metric+ID (khi có thể) hoặc precomputed summary tables.
+The database may have to aggregate and sort very many groups before skipping `OFFSET`. With millions of customers, consider batch exports, keyset/seek on metric+ID (where applicable), or precomputed summary tables.
 
-### 22.5. Tổng số nhóm thay đổi trong lúc phân trang
+### 22.5. Total Group Count Can Shift During Pagination
 
-Báo cáo realtime có thể thay đổi giữa page 1 và page 2. Không hứa snapshot consistency nếu mỗi HTTP request chạy một transaction mới dưới isolation thông thường. Với report cần tái lập, dùng report run/snapshot token/cutoff.
+Real-time reports can change between page 1 and page 2. Do not promise snapshot consistency if each HTTP request runs a fresh transaction under normal isolation. For reproducible reports, use a report run / snapshot token / cutoff.
 
-## 23. Keyset pagination cho danh sách lớn
+## 23. Keyset Pagination for Large Lists
 
-Đối với danh sách orders đã sort:
+For a sorted order list:
 
 ```text
 ORDER BY created_at DESC, id DESC
 ```
 
-thay vì `OFFSET 100000`, có thể dùng seek condition:
+instead of `OFFSET 100000`, use a seek condition:
 
 ```java
 List<OrderListRow> next = em.createQuery(
@@ -1470,29 +1470,29 @@ List<OrderListRow> next = em.createQuery(
     .getResultList();
 ```
 
-### 23.1. Điều kiện
+### 23.1. Conditions
 
-- Sort keys phải xác định và stable nếu muốn trải nghiệm pagination dễ tái lập.
-- `createdAt`/`id` không nên bị thay trong lúc duyệt.
-- Cursor phải chứa fields dùng trong ORDER BY và filter snapshot nếu có.
-- Index candidate: `(tenant_id, created_at DESC, id DESC)`.
-- Client không nên tự sửa tenant/cursor; validate/encode cursor theo security policy.
+- Sort keys must be deterministic and stable for reproducible pagination.
+- `createdAt`/`id` must not mutate mid-traversal.
+- The cursor must carry the fields used in `ORDER BY` and snapshot filters if any.
+- Candidate index: `(tenant_id, created_at DESC, id DESC)`.
+- Clients must not tamper with tenant/cursor; validate/encode cursors per security policy.
 
-### 23.2. Keyset cho top aggregate khó hơn
+### 23.2. Keyset for Top Aggregates Is Harder
 
-Nếu sort theo `SUM(revenue) DESC`, tổng có thể thay đổi giữa requests. Keyset trên aggregate có thể cần snapshot/materialized result để tránh trùng/mất groups khi doanh thu biến động.
+When sorting by `SUM(revenue) DESC`, totals can change between requests. Keyset over aggregates may require snapshots or materialized results to avoid duplicating/dropping groups as revenue fluctuates.
 
-### 23.3. Không nhầm keyset với “không tính aggregate”
+### 23.3. Do Not Confuse Keyset with "Skipping Aggregation"
 
-Seek giúp bỏ qua rows/groups hiệu quả trong một số query shapes; nếu report vẫn cần tính SUM trên hàng trăm triệu orders để biết thứ tự, database vẫn có chi phí aggregation lớn. Đó là lúc cần summary tables hoặc analytical store.
+Seeking efficiently skips rows/groups in certain query shapes; if a report still needs to compute `SUM` over hundreds of millions of orders to determine rankings, the database still pays heavy aggregation cost. That is when summary tables or analytical stores are needed.
 
-## 24. Criteria API: projection động có type information
+## 24. Criteria API: Typed Dynamic Projections
 
-Khi người dùng bật/tắt filters tùy ý, xây JPQL string nối thủ công dễ sai. Criteria API cho phép cấu thành AST query.
+When users toggle arbitrary filters on and off, manually concatenating JPQL strings is error-prone. Criteria API builds a query AST.
 
-### 24.1. Criteria DTO projection
+### 24.1. Criteria DTO Projection
 
-Giả sử DTO:
+Suppose DTO:
 
 ```java
 public record CustomerTotal(
@@ -1533,20 +1533,20 @@ List<CustomerTotal> results =
     em.createQuery(cq).getResultList();
 ```
 
-### 24.2. `cb.construct` là constructor projection
+### 24.2. `cb.construct` Is a Constructor Projection
 
-Nó xây DTO bằng constructor arguments theo thứ tự, tương tự JPQL `select new`; không làm DTO thành managed entity.
+It constructs the DTO using constructor arguments in order, akin to JPQL `select new`; it does not make the DTO a managed entity.
 
-### 24.3. `groupBy`/`having`
+### 24.3. `groupBy` / `having`
 
 ```java
 Expression<Long> orderCount = cb.count(order);
 cq.having(cb.ge(orderCount, 5L));
 ```
 
-Đảm bảo `cq.groupBy(customerId)` đã phù hợp với select expressions. Aggregation semantics vẫn như SQL, Criteria API không tự tránh duplicated join rows.
+Ensure `cq.groupBy(customerId)` aligns with select expressions. Aggregation semantics remain SQL-based; Criteria API does not automatically prevent duplicated join rows.
 
-### 24.4. Criteria Tuple
+### 24.4. Criteria `Tuple`
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -1559,62 +1559,62 @@ cq.multiselect(
 cq.groupBy(root.get("status"));
 ```
 
-Hữu ích cho report builder với dimensions được chọn động. Với public API, nên chuyển Tuple sang application-defined column descriptors/rows thay vì trả trực tiếp JPA types.
+Useful for report builders with dynamically chosen dimensions. For public APIs, convert `Tuple` to application-defined column descriptors/rows rather than returning JPA types directly.
 
-### 24.5. Static metamodel
+### 24.5. Static Metamodel
 
-`root.get("tenantId")` vẫn là chuỗi property name. Nếu dự án bật JPA static metamodel generation, dùng `SalesOrder_.tenantId` giúp giảm lỗi khi rename fields, nhưng cần annotation processor/configuration tương ứng.
+`root.get("tenantId")` is still a string property name. If the project enables JPA static metamodel generation, `SalesOrder_.tenantId` reduces rename errors, requiring annotation processor setup.
 
-### 24.6. Criteria không giải quyết mọi SQL analytics
+### 24.6. Criteria Does Not Solve Every SQL Analytics Need
 
-Window functions, recursive CTEs, `generate_series`, percentile distributions và vendor-specific aggregates thường dễ diễn tả bằng native SQL hoặc reporting read model hơn Criteria thuần Jakarta Persistence.
+Window functions, recursive CTEs, `generate_series`, percentile distributions, and vendor-specific aggregates are usually much easier to express in native SQL or reporting read models than pure Jakarta Persistence Criteria.
 
-## 25. Chọn JPQL hay native SQL?
+## 25. Choosing JPQL vs. Native SQL
 
-Đây là quyết định về **khả năng biểu diễn, tính portable, khả năng tối ưu và chi phí bảo trì**.
+This is a trade-off among **expressiveness, portability, optimizability, and maintenance cost**.
 
-| Tiêu chí | JPQL/Criteria | Native SQL |
+| Criterion | JPQL/Criteria | Native SQL |
 |---|---|---|
-| Tham chiếu entity/attribute mapping | Trực tiếp | Phải dùng physical tables/columns |
-| Basic projection, joins, GROUP BY/HAVING | Tốt | Tốt |
-| Đa database, ít SQL-specific syntax | Thường thuận lợi | Cần SQL dialect strategy |
-| Window functions/CTE phức tạp | Phụ thuộc version/provider extensions | Mạnh trong DB hỗ trợ |
-| `date_trunc`/`generate_series`/timezone bucket | Thường provider-specific | Diễn đạt trực tiếp theo DB |
-| Complex pre-aggregation | Có thể qua nhiều JPQL queries/subqueries phù hợp | CTE/subquery dễ diễn đạt |
-| Query plan tuning | Thấy SQL do provider tạo | Kiểm soát SQL trực tiếp |
-| Mapping kết quả | DTO/record/tuple thuận tiện | Cần result mapping/alias/type conversion |
-| SQL DB-specific optimizations | Hạn chế | Chủ động dùng optimizer features |
+| Entity/attribute mapping references | Direct | Must use physical tables/columns |
+| Basic projection, joins, `GROUP BY`/`HAVING` | Good | Good |
+| Multi-database, minimal SQL-specific syntax | Usually advantageous | Needs SQL dialect strategy |
+| Complex window functions / CTEs | Depends on version/provider extensions | Strong in supporting DBs |
+| `date_trunc` / `generate_series` / timezone buckets | Usually provider-specific | Expressed directly per DB |
+| Complex pre-aggregation | Possible via multiple JPQL queries / suitable subqueries | CTEs/subqueries express cleanly |
+| Query plan tuning | Inspect provider-generated SQL | Direct SQL control |
+| Result mapping | Convenient DTO/record/tuple | Requires result mapping / aliases / type conversion |
+| DB-specific SQL optimizations | Limited | Actively uses optimizer features |
 
-### 25.1. Đừng chọn native SQL chỉ để “nhanh hơn”
+### 25.1. Do Not Pick Native SQL Just to Be "Faster"
 
-Một JPQL grouped query đơn giản có thể được dịch thành SQL tương đương native query và dùng cùng execution plan. **Chênh lệch hiệu năng cần đo**, không được giả định “native luôn nhanh”.
+A simple grouped JPQL query can compile to SQL equivalent to a native query and share the exact same execution plan. **Performance differences must be measured**, never assume "native is always faster".
 
-### 25.2. Khi native SQL đáng dùng
+### 25.2. When Native SQL Is Worth Using
 
-- CTE nhiều bước pre-aggregation.
-- Window functions để rank/top-N per group.
-- Conditional aggregation dùng cú pháp DB-specific.
-- Timezone-aware date buckets, generate_series/calendar dimension.
-- Recursive hierarchy report.
-- Percentiles/median/histograms đặc thù DB.
-- Materialized views hoặc DB table functions.
-- SQL hints/index-only plans khi đã đo cần thiết.
+- Multi-step pre-aggregation CTEs.
+- Window functions for ranking / top-N per group.
+- Conditional aggregation using DB-specific syntax.
+- Timezone-aware date buckets, `generate_series` / calendar dimensions.
+- Recursive hierarchy reports.
+- DB-specific percentiles/medians/histograms.
+- Materialized views or DB table functions.
+- SQL hints / index-only plans when measured as necessary.
 
-### 25.3. Khi JPQL thường tốt hơn
+### 25.3. When JPQL Is Usually Better
 
-- Truy vấn dữ liệu từ 1–3 entities đơn giản.
-- DTO projections và aggregate count/sum theo một chiều.
-- Filters tự nhiên theo entity attributes.
-- Ứng dụng cần portability giữa database vendors.
-- Giữ nhất quán với mapping tên field/relations.
+- Querying data across 1–3 simple entities.
+- DTO projections and single-dimension `COUNT`/`SUM` aggregates.
+- Natural filters over entity attributes.
+- Applications needing portability across database vendors.
+- Staying consistent with entity field/relationship mappings.
 
-### 25.4. Đọc nhiều dữ liệu bằng native query vẫn có chi phí
+### 25.4. Reading Lots of Data with Native Queries Still Has Cost
 
-`SELECT *` native trên một triệu orders không tự tốt hơn `SELECT o` JPQL. Cần chọn columns, filters, aggregation, pagination và data access strategy đúng.
+Native `SELECT *` over one million orders is not automatically better than JPQL `SELECT o`. You still need proper column selection, filters, aggregation, pagination, and data-access strategy.
 
-## 26. Native SQL trả DTO: cách ánh xạ kết quả
+## 26. Native SQL Returning DTOs: How to Map Results
 
-Với Jakarta Persistence:
+With Jakarta Persistence:
 
 ```java
 List<?> raw = em.createNativeQuery(
@@ -1625,11 +1625,11 @@ List<?> raw = em.createNativeQuery(
     .getResultList();
 ```
 
-Kết quả nhiều cột thường được trả qua `Object[]` với JDBC/provider-specific numeric types. Ví dụ `COUNT(*)` đôi khi được map thành `BigInteger` hoặc `Long`, tùy stack; không ép cast tùy tiện khi muốn code portable.
+Multi-column results are typically returned as `Object[]` with JDBC/provider-specific numeric types. For instance, `COUNT(*)` may map to `BigInteger` or `Long` depending on the stack; avoid brittle arbitrary casts if code must remain portable.
 
 ### 26.1. `@SqlResultSetMapping`
 
-Để map dữ liệu thành DTO, JPA có `@SqlResultSetMapping` và `@ConstructorResult`.
+To map data into a DTO, JPA offers `@SqlResultSetMapping` and `@ConstructorResult`.
 
 ```java
 @SqlResultSetMapping(
@@ -1674,28 +1674,28 @@ List<CustomerRevenueRow> rows =
     .getResultList();
 ```
 
-Mã là các fragments minh họa cần đặt mapping annotation trên một managed class được persistence unit nhận diện; các aliases, JDBC types và constructor signatures phải khớp. Tùy provider/driver, casting/conversion cần được kiểm chứng.
+These are illustrative code fragments requiring the mapping annotation on a managed class recognized by the persistence unit; aliases, JDBC types, and constructor signatures must match. Casting/conversion should be verified for your provider/driver.
 
-### 26.2. Native SQL parameters
+### 26.2. Native SQL Parameters
 
-Bind parameters cho **giá trị** như tenant, dates, statuses. Không nối input:
+Bind parameters for **values** such as tenant, dates, and statuses. Never concatenate input:
 
 ```java
 String sql =
     "where tenant_id = '" + userInput + "'";
 ```
 
-vì tạo rủi ro SQL injection. JPA native SQL support cho named parameters không hoàn toàn giống JPQL qua mọi providers; dùng positional parameters khi cần portability và kiểm chứng cú pháp trên stack hiện tại.
+as that creates SQL injection risks. JPA native SQL support for named parameters is not uniform across all providers; use positional parameters when portability is needed and verify syntax on your stack.
 
-### 26.3. Dynamic ORDER BY không bind column names
+### 26.3. Dynamic `ORDER BY` Cannot Bind Column Names
 
-Không thể đặt tên cột tùy ý vào một bind parameter để database coi đó là SQL identifier:
+You cannot pass an arbitrary column name into a bind parameter for the database to treat as an SQL identifier:
 
 ```sql
 ORDER BY ?
 ```
 
-Nếu UI chọn sort field, application map từ một **allowlist enum → trusted SQL fragment**, không nối raw user strings:
+If the UI selects a sort field, map from an **allowlist enum → trusted SQL fragment** in the application rather than concatenating raw user strings:
 
 ```java
 String sortExpression = switch (sortKey) {
@@ -1705,17 +1705,17 @@ String sortExpression = switch (sortKey) {
 };
 ```
 
-Thêm stable tie-breaker, validate direction và không cho clients gửi arbitrary SQL expressions.
+Append a stable tie-breaker, validate direction, and never allow clients to send arbitrary SQL expressions.
 
-### 26.4. DTO tốt cho read model, không dùng entity mapping giả
+### 26.4. DTOs Are Good for Read Models; Do Not Fake Entity Mappings
 
-Không nên map mỗi aggregate row thành `@Entity` giả có `@Id` trùng lặp tùy tiện chỉ để JPA trả kiểu object. Entity có identity/lifecycle semantics, có thể gây identity-map collisions khi group IDs không unique. Chọn DTO/constructor mapping cho report rows.
+Do not map aggregate rows onto a fake `@Entity` with arbitrary or duplicated `@Id` values just to have JPA return an object type. Entities have identity/lifecycle semantics and can suffer identity-map collisions when group IDs are not unique. Use DTO/constructor mappings for report rows.
 
-## 27. CTE: chia báo cáo phức tạp thành các bước rõ ràng
+## 27. CTEs: Breaking Complex Reports into Clear Steps
 
-Common Table Expression (`WITH`) giúp biểu diễn **pre-aggregation, filtering, reconciliation**.
+Common Table Expressions (`WITH`) help express **pre-aggregation, filtering, and reconciliation**.
 
-Ví dụ khách hàng có doanh thu, quantity và số đơn nhưng tránh nhân hàng:
+Example: customer revenue, quantity, and order count without multiplying rows:
 
 ```sql
 WITH order_summary AS (
@@ -1748,29 +1748,29 @@ LEFT JOIN item_summary i ON i.order_id = o.id
 GROUP BY o.customer_id;
 ```
 
-### 27.1. Vì sao CTE hữu ích?
+### 27.1. Why Are CTEs Useful?
 
-`order_summary` giữ đúng grain **mỗi order một row**, `item_summary` giữ đúng grain **mỗi order một quantity row**. Kết quả cuối join một-một theo order ID, không bị nhân từng item row.
+`order_summary` preserves the exact **one row per order** grain, while `item_summary` preserves **one quantity row per order**. The final join is one-to-one on order ID, never multiplying by item rows.
 
-### 27.2. Không mặc định CTE nhanh hơn subquery
+### 27.2. Do Not Assume CTEs Are Faster Than Subqueries
 
-PostgreSQL và DB khác có optimizer behavior cho CTE/materialization/inlining khác nhau theo version. CTE thường giúp **đúng và dễ đọc**; hiệu năng phải đo bằng execution plan.
+PostgreSQL and other DBs differ across versions in CTE materialization vs. inlining optimizer behavior. CTEs primarily help **correctness and readability**; measure performance via execution plans.
 
-### 27.3. Sử dụng filter pushdown
+### 27.3. Use Filter Pushdown
 
-Đặt tenant/status/date filter ở `order_summary` có thể giảm số order IDs phải join items. Tuy nhiên optimizer có thể rewrite query; hãy xem actual plan và rows scanned.
+Placing tenant/status/date filters in `order_summary` shrinks the number of order IDs joined with items. Still, optimizers can rewrite queries; inspect actual plans and scanned rows.
 
-### 27.4. Khi nào tách nhiều queries?
+### 27.4. When to Split into Multiple Queries?
 
-Nếu dashboard có nhiều cards không chia sẻ same aggregation grain, 2–4 query độc lập đôi khi dễ cache/index và tối ưu hơn một CTE khổng lồ. Cần lưu ý snapshot consistency và transaction isolation nếu số liệu các cards phải khớp ở cùng một thời điểm.
+If a dashboard has cards that do not share the same aggregation grain, 2–4 independent queries can be easier to cache, index, and optimize than one massive CTE. Keep snapshot consistency and transaction isolation in mind if card numbers must match at the exact same point in time.
 
-## 28. Window functions: top-N, ranking và running total
+## 28. Window Functions: Top-N, Ranking, and Running Totals
 
-Một số báo cáo không chỉ group mà còn cần **so sánh rows trong cùng partition**.
+Some reports do not only group; they also **compare rows within a partition**.
 
-### 28.1. Top 3 khách hàng theo doanh thu trong mỗi tenant
+### 28.1. Top 3 Customers by Revenue per Tenant
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 WITH revenue_per_customer AS (
@@ -1800,15 +1800,15 @@ WHERE position <= 3
 ORDER BY tenant_id, position;
 ```
 
-### 28.2. `ROW_NUMBER` vs `RANK` vs `DENSE_RANK`
+### 28.2. `ROW_NUMBER` vs. `RANK` vs. `DENSE_RANK`
 
-- `ROW_NUMBER()`: vị trí duy nhất, phân biệt ties theo ordering.
-- `RANK()`: ties cùng rank, có thể nhảy số sau tie.
-- `DENSE_RANK()`: ties cùng rank, không nhảy số.
+- `ROW_NUMBER()`: unique position, breaks ties by ordering.
+- `RANK()`: ties receive the same rank, with gaps after ties.
+- `DENSE_RANK()`: ties receive the same rank, without gaps.
 
-Nếu business muốn “top 3 positions”, dùng ROW_NUMBER với stable tie-breaker. Nếu muốn “mọi khách trong top 3 mức doanh thu, kể cả ties”, DENSE_RANK/RANK có semantics khác. Không chọn tùy ý.
+If business rules want "top 3 positions", use `ROW_NUMBER` with a stable tie-breaker. If they want "all customers in the top 3 revenue tiers, including ties", `DENSE_RANK`/`RANK` have different semantics. Do not pick arbitrarily.
 
-### 28.3. Running total theo ngày
+### 28.3. Daily Running Total
 
 ```sql
 WITH daily AS (
@@ -1833,9 +1833,9 @@ FROM daily
 ORDER BY day;
 ```
 
-Lưu ý: `created_at::date` ở PostgreSQL phụ thuộc kiểu dữ liệu/session timezone; với `timestamptz` nên thực hiện bucket theo **business timezone** như mục 20 thay vì mặc định UTC/session.
+Note: `created_at::date` in PostgreSQL depends on column type/session timezone; for `timestamptz`, bucket by **business timezone** as in Section 20 rather than defaulting to UTC/session.
 
-### 28.4. Moving average
+### 28.4. Moving Average
 
 ```sql
 AVG(revenue) OVER (
@@ -1844,19 +1844,19 @@ AVG(revenue) OVER (
 )
 ```
 
-đây là trung bình của **bảy rows daily gần nhất**, không nhất thiết bảy **calendar days** nếu thiếu các ngày zero revenue. Muốn moving 7-day average thật, tạo date series đầy đủ hoặc áp dụng frame semantics phù hợp.
+this averages **the seven most recent daily rows**, not necessarily seven **calendar days** if zero-revenue days are missing. For a true 7-day moving average, generate a complete date series or apply appropriate frame semantics.
 
-### 28.5. JPQL/Criteria support tùy version/provider
+### 28.5. JPQL/Criteria Support Depends on Version/Provider
 
-Hibernate HQL có extensions window functions trong những phiên bản nhất định; Jakarta Persistence portable JPQL không nên được giả định hỗ trợ mọi `OVER (PARTITION BY ...)`/CTE forms. Nếu project phụ thuộc portability, tách SQL analytics qua repository adapter và integration tests.
+Hibernate HQL supports window-function extensions in certain versions; portable Jakarta Persistence JPQL should not be assumed to support every `OVER (PARTITION BY ...)`/CTE form. When a project values portability, isolate SQL analytics behind repository adapters and integration tests.
 
-### 28.6. Query plan
+### 28.6. Query Plans
 
-Window function thường cần sorting/partitioning, tiêu tốn memory và có thể spill ra disk khi dataset lớn. Pre-aggregate trước khi window và cân nhắc indexes nếu phù hợp.
+Window functions typically require sorting/partitioning, consuming memory and potentially spilling to disk on large datasets. Pre-aggregate prior to windowing and consider indexes where suitable.
 
-## 29. Date dimension và ngày không có giao dịch
+## 29. Date Dimensions and Days Without Transactions
 
-Một báo cáo ngày thường cần đủ ngày, kể cả zero.
+A daily report usually needs every day, including zero days.
 
 ### 29.1. PostgreSQL `generate_series`
 
@@ -1888,11 +1888,11 @@ LEFT JOIN daily ON daily.day = days.day
 ORDER BY days.day;
 ```
 
-Ví dụ nhằm minh họa date series; production nên thêm **UTC range filter** phù hợp khoảng ngày yêu cầu vào CTE daily để tránh quét toàn bộ lịch sử, xử lý date/time parameters động an toàn, và kiểm soát timezone/boundary.
+This example illustrates date series; production code should add a **UTC range filter** matching the requested dates inside the `daily` CTE to avoid scanning all history, bind dynamic date/time parameters safely, and control timezone/boundaries.
 
-### 29.2. Calendar table
+### 29.2. Calendar Table
 
-Với fiscal calendars, ngày nghỉ, business weeks, holiday/weekend flags, một bảng `dim_date` có thể tốt hơn tự sinh dates bằng SQL cho mọi report:
+For fiscal calendars, holidays, business weeks, and holiday/weekend flags, a `dim_date` table can be cleaner than generating dates in SQL for every report:
 
 ```text
 date_key
@@ -1903,17 +1903,17 @@ fiscal_period
 is_business_day
 ```
 
-### 29.3. Zero fill trong application
+### 29.3. Zero Filling in the Application
 
-Nếu chỉ 7–30 buckets và query trả sparse rows, Java có thể map by date rồi điền những ngày thiếu. Cách này hợp lý nếu đã thống nhất zero vs missing, currency và timezone; cần kiểm soát data volume và output order.
+If there are only 7–30 buckets and the query returns sparse rows, Java can map by date and fill missing days. This works well once zero vs. missing, currency, and timezone are agreed upon; control data volume and output ordering.
 
-### 29.4. Report theo tháng cần deterministic boundaries
+### 29.4. Monthly Reports Need Deterministic Boundaries
 
-Đừng lấy “30 ngày gần nhất” thay cho “tháng trước”; đây là hai định nghĩa khác nhau. Tạo local calendar boundaries rồi chuyển sang instant theo reporting zone, filter bằng nửa mở `[from,to)`.
+Do not substitute "last 30 days" for "last month"; those are two different definitions. Construct local calendar boundaries, convert to instants in the reporting timezone, and filter using half-open `[from, to)`.
 
-## 30. Thiết kế Spring Data repository cho báo cáo
+## 30. Designing Spring Data Repositories for Reporting
 
-Tách **command repository** và **reporting query services** giúp trách nhiệm rõ:
+Separating **command repositories** from **reporting query services** keeps responsibilities clear:
 
 ```text
 OrderCommandService
@@ -1924,7 +1924,7 @@ OrderReportingService
     -> native SQL read models when needed
 ```
 
-### 30.1. Một reporting query repository
+### 30.1. A Reporting Query Repository
 
 ```java
 public interface OrderReportingRepository
@@ -1948,15 +1948,15 @@ public interface OrderReportingRepository
 }
 ```
 
-### 30.2. Không chuyển mọi report thành method name dài
+### 30.2. Do Not Turn Every Report into a Long Method Name
 
-`findByTenantIdAndStatusAndCreatedAtBetween...` hợp lý cho query đơn giản, nhưng aggregate/grouping nhiều dimensions thường dễ đọc hơn với explicit `@Query`/Criteria/custom reporting repository.
+`findByTenantIdAndStatusAndCreatedAtBetween...` works for simple queries, yet multi-dimension aggregates/groupings are much more readable with explicit `@Query`, Criteria, or custom reporting repositories.
 
-### 30.3. Spring Data Page với grouped query
+### 30.3. Spring Data `Page` with Grouped Queries
 
-Khi dùng `Page<T>` cho aggregate JPQL, Spring Data có thể không suy ra đúng **count of groups**, nhất là khi có `GROUP BY`/`HAVING`. Cần xác định `countQuery` phản ánh số groups, hoặc xây custom pagination result gồm content + totalGroups.
+When using `Page<T>` on aggregate JPQL, Spring Data may fail to derive the correct **count of groups**, especially with `GROUP BY`/`HAVING`. Specify a `countQuery` reflecting the group count, or build a custom pagination result holding content + `totalGroups`.
 
-Ví dụ:
+Example:
 
 ```java
 @Query(
@@ -1981,19 +1981,19 @@ Page<CustomerTotal> groupByCustomer(
     Pageable pageable);
 ```
 
-Count query này phù hợp **khi không có HAVING trên aggregates** và cùng root filters. Với HAVING, count phải tính sau điều kiện nhóm; giải pháp cần thay đổi.
+This count query works **when there is no `HAVING` clause on aggregates** and root filters match. With `HAVING`, the count must be evaluated after group filtering, requiring a different solution.
 
-### 30.4. `Slice<T>` khi không cần total groups
+### 30.4. `Slice<T>` When Total Groups Are Not Needed
 
-Nếu UI chỉ có “load more”, không cần tổng số trang, Slice hoặc keyset cursor có thể tránh một grouped count query đắt. Nhưng phải bảo đảm stable ordering và xử lý dấu hiệu còn page tiếp theo.
+If the UI only offers "load more" without needing total pages, `Slice` or a keyset cursor avoids an expensive grouped count query. Ensure stable ordering and accurate next-page detection.
 
-### 30.5. Projection + filter authorization
+### 30.5. Projections + Filter Authorization
 
-Repository không nhận arbitrary tenant ID từ client rồi tin đó là quyền. Reporting service cần authorized tenant context, xác minh user permissions và áp đủ tenant predicates cho root, joined tables, native queries.
+Repositories must never accept an arbitrary tenant ID from a client and treat it as authorized. Reporting services must obtain the authorized tenant context, verify user permissions, and apply tenant predicates across roots, joined tables, and native queries.
 
-## 31. Báo cáo lớn: streaming, batching và exports
+## 31. Large Reports: Streaming, Batching, and Exports
 
-Một số report cần xuất hàng triệu rows sang CSV/Parquet hoặc downstream analytics. Khi ấy trả `List<DTO>` chứa tất cả rows vẫn có nguy cơ OutOfMemory.
+Some reports export millions of rows to CSV/Parquet or downstream analytics. Returning a `List<DTO>` of all rows still risks `OutOfMemoryError`.
 
 ### 31.1. JPA `getResultStream()`
 
@@ -2013,22 +2013,22 @@ try (Stream<OrderListRow> stream =
 }
 ```
 
-### 31.2. `Stream` không bảo đảm server-side cursor
+### 31.2. `Stream` Does Not Guarantee a Server-Side Cursor
 
-JPA/provider có thể triển khai `getResultStream()` bằng in-memory results hoặc driver cursor tùy version/configuration. Nếu muốn bounded-memory streaming thật, phải kiểm tra:
+JPA/providers may implement `getResultStream()` using in-memory results or driver cursors depending on version/configuration. For genuine bounded-memory streaming, verify:
 
 - JDBC fetch size.
 - Driver autocommit/transaction rules.
 - Provider stream implementation.
-- Persistence context/connection lifetime.
-- Timeout/cancelation.
-- Writer backpressure và stream closure.
+- Persistence context / connection lifetime.
+- Timeouts/cancellation.
+- Writer backpressure and stream closure.
 
-Không dùng Stream như chứng cứ rằng query chỉ chiếm O(1) memory.
+Do not use `Stream` as proof that a query takes O(1) memory.
 
-### 31.3. Batch/keyset export
+### 31.3. Batch/Keyset Export
 
-Một lựa chọn dễ kiểm soát:
+A controllable alternative:
 
 ```text
 while more:
@@ -2037,25 +2037,25 @@ while more:
   lastId = max id processed
 ```
 
-Cần snapshot/cutoff, stable ordering và semantics cho concurrent inserts/updates nếu export phải tái lập.
+Define snapshot/cutoff, stable ordering, and semantics for concurrent inserts/updates if the export must be reproducible.
 
-### 31.4. Read-only transactions
+### 31.4. Read-Only Transactions
 
-Một transaction `readOnly=true` của Spring có thể cho provider/hints tối ưu dirty checking trong vài cấu hình, nhưng **không có nghĩa database sẽ không chạy SQL hoặc có thể bỏ security/authorization**; behavior phụ thuộc transaction manager/provider. DTO projection là read model nên càng ít cần persistence context state.
+A Spring `readOnly=true` transaction can pass provider hints optimizing dirty checking in certain setups, yet **does not mean the database skips SQL or that security/authorization can be skipped**; behavior depends on the transaction manager/provider. DTO projections are read models and barely need persistence context state anyway.
 
-### 31.5. Connection lifetime và backpressure
+### 31.5. Connection Lifetime and Backpressure
 
-Streaming lâu có thể giữ DB connection/transaction mở, gây connection pool exhaustion hoặc ảnh hưởng vacuum/locks tùy DB isolation. Với export rất lớn, cân nhắc asynchronous job, chunking, analytics store hoặc object storage output.
+Long-running streaming holds DB connections/transactions open, risking pool exhaustion or affecting vacuum/locks depending on DB isolation. For very large exports, consider asynchronous jobs, chunking, analytic stores, or object storage output.
 
-### 31.6. Không giữ HTTP request mở vô hạn
+### 31.6. Do Not Hold HTTP Requests Open Indefinitely
 
-Một báo cáo 10 GB nên được tạo bởi job có trạng thái, progress, idempotency và access controls, rồi người dùng tải từ storage phù hợp. Đây là kiến trúc phục vụ report, không chỉ tối ưu Java list.
+A 10 GB report should be generated by an async job with status, progress, idempotency, and access controls, and downloaded from appropriate storage. That is reporting architecture, not just optimizing a Java list.
 
-## 32. Indexes cho truy vấn projection và aggregate
+## 32. Indexes for Projection and Aggregate Queries
 
-Một query tốt ở JPA vẫn có thể chậm nếu database phải đọc quá nhiều rows hoặc sort quá lớn.
+Even a well-written JPA query will be slow if the database must scan too many rows or perform massive sorts.
 
-### 32.1. Candidate index cho danh sách orders
+### 32.1. Candidate Index for Order Lists
 
 Query:
 
@@ -2068,7 +2068,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-Một candidate B-tree:
+A candidate B-tree:
 
 ```sql
 CREATE INDEX idx_orders_tenant_status_time_id
@@ -2080,9 +2080,9 @@ ON sales_orders (
 );
 ```
 
-Nó phản ánh equality filters trước, sau đó sort columns. Không có nghĩa index luôn được chọn; phải xem query plan và data distribution.
+This reflects equality filters first, followed by sort columns. It does not guarantee the index is always chosen; inspect the query plan and data distribution.
 
-### 32.2. Candidate cho report tổng hợp
+### 32.2. Candidate for Aggregate Reports
 
 Query:
 
@@ -2097,11 +2097,11 @@ WHERE tenant_id = ?
 GROUP BY customer_id;
 ```
 
-Không có một index luôn tối ưu. Có thể cân nhắc `(tenant_id, status, currency_code, created_at, customer_id)` hoặc biến thể theo data selectivity, group key và khả năng index-only scan. Nhưng query vẫn cần aggregate rows khớp filter.
+No single index is universally optimal. Consider `(tenant_id, status, currency_code, created_at, customer_id)` or variants depending on selectivity, group keys, and index-only scan potential. Even then, the query still must aggregate matching rows.
 
-### 32.3. Covering index/INCLUDE
+### 32.3. Covering Indexes / `INCLUDE`
 
-PostgreSQL cho phép:
+PostgreSQL supports:
 
 ```sql
 CREATE INDEX idx_orders_paid_report
@@ -2114,11 +2114,11 @@ ON sales_orders (
 INCLUDE (customer_id, total_amount);
 ```
 
-Included columns có thể hỗ trợ index-only scan khi database visibility/optimizer cho phép; đổi lại tăng kích thước index và write overhead. `@Index` chuẩn JPA không biểu diễn toàn bộ INCLUDE options; cần migration vendor-specific.
+Included columns can enable index-only scans when database visibility/optimizer permit, trading off larger index size and write overhead. Standard JPA `@Index` cannot express `INCLUDE` options; vendor-specific migrations are required.
 
-### 32.4. Partial index
+### 32.4. Partial Indexes
 
-Nếu 95% queries chỉ lọc PAID:
+If 95% of queries filter only `PAID`:
 
 ```sql
 CREATE INDEX idx_orders_paid_by_tenant_time
@@ -2126,32 +2126,32 @@ ON sales_orders (tenant_id, created_at)
 WHERE status = 'PAID';
 ```
 
-Một partial index có thể nhỏ hơn toàn bảng, nhưng query predicate/parameterization phải tương thích để optimizer sử dụng được. Đừng tự khẳng định chỉ vì `status=:status` được bind PAID thì mọi planner luôn nhận ra partial predicate.
+A partial index can be smaller than the full table, yet query predicates/parameterization must align so the optimizer can match it. Do not assume that binding `status=:status` to `PAID` lets every planner automatically pick up a partial predicate.
 
-### 32.5. Index child foreign keys
+### 32.5. Indexing Child Foreign Keys
 
-Khi report từ `OrderItem` join `SalesOrder` theo `order_id`, index trên child FK `order_items(order_id)` có thể giúp theo access plan, nhưng nhiều DB/indexes hiện hữu có thể đã bao phủ. Đừng thêm duplicate index khi chưa xem catalog và plan.
+When reports join `OrderItem` to `SalesOrder` via `order_id`, an index on child FK `order_items(order_id)` can help depending on the access plan, though existing indexes may already cover it. Do not add duplicate indexes before checking catalogs and plans.
 
-### 32.6. Index cho low-cardinality status
+### 32.6. Indexes for Low-Cardinality Status
 
-Status có năm giá trị, nếu đại đa số rows là PAID, index chỉ trên `status` có thể ít lợi ích. Composite theo tenant/time/currency hay partial index phù hợp workload hơn, nhưng cần đo.
+If status has five values and most rows are `PAID`, an index on `status` alone provides little benefit. Composites starting with tenant/time/currency or partial indexes suit the workload better, subject to measurement.
 
-### 32.7. Index là trade-off
+### 32.7. Indexes Are a Trade-Off
 
-Mỗi index có chi phí:
+Every index has costs:
 
-- Storage và cache footprint.
-- INSERT/UPDATE/DELETE maintenance.
+- Storage and cache footprint.
+- `INSERT`/`UPDATE`/`DELETE` maintenance.
 - WAL/redo, vacuum/rebuild/statistics.
-- Migration locking và thời gian triển khai.
+- Migration locking and rollout time.
 
-Không tạo một index cho mọi cột tham gia WHERE. Đọc index usage và bỏ duplicate/unused indexes theo quy trình an toàn.
+Do not create an index for every column in `WHERE`. Monitor index usage and safely retire duplicate/unused indexes.
 
-## 33. Đọc `EXPLAIN`: tìm chỗ tốn thời gian thật
+## 33. Reading `EXPLAIN`: Finding Where Time Actually Goes
 
-JPQL tốt nhất cũng không thay database optimizer. Đo SQL **thực sự được phát**.
+The cleanest JPQL cannot replace the database optimizer. Measure the **SQL actually emitted**.
 
-### 33.1. PostgreSQL example
+### 33.1. PostgreSQL Example
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -2167,131 +2167,131 @@ WHERE tenant_id = 'TENANT_A'
 GROUP BY customer_id;
 ```
 
-### 33.2. Những dấu hiệu cần đọc
+### 33.2. Signals to Read
 
-| Node/metric | Có thể gợi ý |
+| Node/Metric | Possible Indication |
 |---|---|
-| `Seq Scan` | Full scan có thể hợp lý hoặc filter/index chưa tốt |
-| `Index Scan` | Index giúp tìm rows nhưng có thể nhiều heap reads |
-| `Index Only Scan` | Có thể giảm heap reads nếu visibility cho phép |
-| `HashAggregate` | Grouping bằng hash table; memory/spill quan trọng |
-| `GroupAggregate` | Thường liên quan sorted input/order |
-| `Sort` | Có thể tốn RAM/disk nếu nhiều groups |
-| `Nested Loop` | Có thể tốt với ít rows, xấu với fan-out lớn |
-| `Hash Join` | Có thể hữu ích với sets lớn; memory matters |
-| Estimated vs actual rows | Statistics/cardinality estimation có chính xác không |
+| `Seq Scan` | Full scan may be appropriate or filters/indexes are suboptimal |
+| `Index Scan` | Index locates rows yet may incur many heap reads |
+| `Index Only Scan` | Can cut heap reads when visibility permits |
+| `HashAggregate` | Grouping via hash table; memory/spill matters |
+| `GroupAggregate` | Usually tied to sorted input/order |
+| `Sort` | Can consume RAM/disk with many groups |
+| `Nested Loop` | Good for small sets, poor with large fan-out |
+| `Hash Join` | Helpful for large sets; memory matters |
+| Estimated vs. actual rows | Whether statistics/cardinality estimates are accurate |
 | Buffers read/hit | I/O pressure, cache behavior |
-| Sort spill/temp files | Working memory và query structure |
-| Execution time | Chi phí thực trong điều kiện test |
+| Sort spill / temp files | Working memory and query structure |
+| Execution time | Actual cost under test conditions |
 
-### 33.3. So sánh JPQL và SQL
+### 33.3. Comparing JPQL and SQL
 
-Nên xem:
+Inspect:
 
-1. JPQL/source repository method.
-2. Generated SQL và bound parameter **types**.
-3. Execution plan với đại diện tenant/date range.
-4. SQL row counts trước/sau joins.
-5. Thời gian DB so với serialization/network/Java mapping.
+1. JPQL / repository method source.
+2. Generated SQL and bound parameter **types**.
+3. Execution plans with representative tenant/date ranges.
+4. SQL row counts before/after joins.
+5. DB time vs. serialization/network/Java mapping time.
 
-Một report chậm có thể do DB scan, nhưng cũng có thể do N+1, per-row service calls, JSON response quá lớn hoặc client rendering.
+A slow report can be caused by a DB scan, yet also by N+1, per-row service calls, oversized JSON responses, or client rendering.
 
-### 33.4. `EXPLAIN ANALYZE` chạy query thật
+### 33.4. `EXPLAIN ANALYZE` Runs the Real Query
 
-Nó tiêu tốn resources. Với DML, nó có thể thực thi write. Chỉ dùng trên môi trường thích hợp, hoặc trong transaction/test protocol được kiểm soát; không chạy tùy tiện câu UPDATE/DELETE trên production.
+It consumes resources. On DML, it executes writes. Use only in appropriate environments or controlled transaction/test protocols; never run `UPDATE`/`DELETE` carelessly in production.
 
-### 33.5. Test tenants có phân phối dữ liệu khác nhau
+### 33.5. Test Tenants with Different Data Distributions
 
-`TENANT_A` có 100 orders, `TENANT_B` có 10 triệu. Query plan tốt với A không chứng minh performance với B. Dùng representative cardinality/skew và đo p95/p99 latency.
+`TENANT_A` has 100 orders; `TENANT_B` has 10 million. A plan fast for A does not prove performance for B. Use representative cardinality/skew and measure p95/p99 latency.
 
-### 33.6. Query plan thay đổi theo thời gian
+### 33.6. Query Plans Change Over Time
 
-Statistics, VACUUM/ANALYZE, DB version, histogram, table growth, data skew, parameter choices đều có thể thay plan. Một benchmark một lần không bảo đảm vô thời hạn.
+Statistics, `VACUUM`/`ANALYZE`, DB versions, histograms, table growth, data skew, and parameter values can all shift plans. A single benchmark is not valid indefinitely.
 
-## 34. Query performance budget và giới hạn kết quả
+## 34. Query Performance Budgets and Result Limits
 
-Một reporting endpoint thường cần các giới hạn:
+A reporting endpoint typically needs guardrails:
 
-### 34.1. Giới hạn date range
+### 34.1. Date Range Limits
 
-Không cho user vô tình truy vấn dữ liệu 10 năm nếu màn hình cần tối đa 90 ngày. Hạn mức phải tuân domain/security policy, không chỉ tiện UI.
+Prevent users from accidentally querying 10 years of data when a screen needs at most 90 days. Limits must enforce domain/security policies, not merely UI convenience.
 
-### 34.2. Giới hạn group cardinality
+### 34.2. Group Cardinality Limits
 
-`GROUP BY customerId` trên 10 triệu customers có thể tạo kết quả rất lớn. Đặt paging/top-N, async export hoặc summary store.
+`GROUP BY customerId` across 10 million customers can produce huge output. Enforce paging/top-N, async exports, or summary stores.
 
-### 34.3. Timeout và cancellation
+### 34.3. Timeouts and Cancellation
 
-JPA `Query` có standard hint về query timeout trong một số environments:
+JPA `Query` offers a standard query timeout hint in supporting environments:
 
 ```java
 query.setHint("jakarta.persistence.query.timeout", 3000);
 ```
 
-Giá trị được hiểu theo **milliseconds** trong Jakarta Persistence query timeout hint; hỗ trợ/hành vi timeout phụ thuộc provider/driver/database. Timeout không tự kill mọi DB execution một cách hoàn hảo và không thay giới hạn công việc.
+The value is interpreted in **milliseconds** under the Jakarta Persistence query timeout hint; support/behavior depends on provider/driver/database. Timeouts do not cleanly kill every DB execution and do not replace bounding work.
 
-### 34.4. Giới hạn output
+### 34.4. Output Limits
 
-DTO projection giảm selected columns nhưng một triệu DTOs vẫn rất lớn. Dùng paging, streaming có kiểm chứng, batch export và response size limits.
+DTO projections trim columns, yet one million DTOs is still huge. Use paging, verified streaming, batch exports, and response size caps.
 
-### 34.5. Giới hạn concurrency
+### 34.5. Concurrency Limits
 
-Dashboard tự refresh mỗi 2 giây cho 10.000 users có thể gây load DB cực lớn dù mỗi query 100ms. Cân nhắc caching, refresh cadence, rate limits, shared materialized results và một analytic read model.
+A dashboard auto-refreshing every 2 seconds for 10,000 users creates massive DB load even if each query takes 100 ms. Consider caching, refresh cadence, rate limits, shared materialized results, and an analytic read model.
 
-### 34.6. Không biến SQL report thành user-defined SQL editor không kiểm soát
+### 34.6. Do Not Turn SQL Reports into Uncontrolled Ad-Hoc SQL Editors
 
-Dynamic dimensions, filters và sorts phải được allowlist; bind values; giới hạn complexity, query cost, output size và permissions. Một API báo cáo cho phép arbitrary SQL fragments có rủi ro injection và resource exhaustion.
+Dynamic dimensions, filters, and sorts must be allowlisted; values bound; and complexity, query cost, output size, and permissions bounded. A reporting API accepting arbitrary SQL fragments risks injection and resource exhaustion.
 
-## 35. Read replica và độ mới dữ liệu
+## 35. Read Replicas and Data Freshness
 
-Read replicas thường giảm tải primary DB cho reports, nhưng có **replication lag**.
+Read replicas offload reporting from the primary DB, yet introduce **replication lag**.
 
-### 35.1. Ví dụ
+### 35.1. Example
 
 ```text
-12:00:00 Order PAID commit trên primary
-12:00:01 UI gọi report qua replica
-12:00:01 Replica chưa apply change
-12:00:03 Replica bắt kịp
+12:00:00 Order PAID commits on primary
+12:00:01 UI calls report on replica
+12:00:01 Replica has not applied change yet
+12:00:03 Replica catches up
 ```
 
-Report tại 12:00:01 có thể thiếu order vừa commit. Đây không nhất thiết là SQL sai.
+The report at 12:00:01 can miss the just-committed order. This is not necessarily an SQL bug.
 
-### 35.2. Chọn consistency contract
+### 35.2. Choose a Consistency Contract
 
-- **Read-your-writes**: sau khi user thanh toán, số liệu phải thấy ngay.
-- **Eventual consistency**: dashboard cập nhật trễ vài giây/phút chấp nhận được.
-- **Snapshot consistency**: mọi cards/pages trong một report đại diện cùng một cutoff/version.
-- **Auditable report**: phải tái lập được từ dữ liệu/events đã chốt.
+- **Read-your-writes**: after a user pays, figures must appear immediately.
+- **Eventual consistency**: dashboards lagging by seconds/minutes are acceptable.
+- **Snapshot consistency**: all cards/pages in one report represent the same cutoff/version.
+- **Auditable reports**: must be reproducible from finalized data/events.
 
-Không dùng một read replica eventual-consistent cho yêu cầu read-your-writes mạnh mà không có routing/LSN/synchronization strategy phù hợp.
+Do not route strong read-your-writes requirements to an eventually consistent replica without an appropriate routing/LSN/synchronization strategy.
 
-### 35.3. Báo độ mới cho người dùng
+### 35.3. Communicate Freshness to Users
 
-UI có thể hiển thị:
+The UI can show:
 
 ```text
 Data as of: 2026-10-03 10:45 UTC
 Source: reporting snapshot
 ```
 
-Chỉ hiển thị timestamp có căn cứ từ data pipeline/snapshot; không dùng thời gian HTTP response làm “data as of” nếu replica/summary đang trễ.
+Display only timestamps grounded in the data pipeline/snapshot; never display HTTP response time as "data as of" if the replica/summary is lagging.
 
-### 35.4. Multi-query dashboard consistency
+### 35.4. Multi-Query Dashboard Consistency
 
-Nếu card “Tổng doanh thu” và “Doanh thu theo ngày” chạy hai queries ở snapshots khác nhau, tổng có thể lệch. Có thể dùng cùng transaction snapshot ở isolation phù hợp, hoặc cùng materialized snapshot version. Chi phí consistency phải được cân nhắc cùng SLA.
+If a "Total Revenue" card and a "Daily Revenue" card run two queries against different snapshots, totals may mismatch. Use the same transaction snapshot at an appropriate isolation level or the same materialized snapshot version. Weigh consistency cost alongside SLAs.
 
-### 35.5. Replicas có thể có different execution plans
+### 35.5. Replicas Can Have Different Execution Plans
 
-Index/schema phải tương thích, nhưng statistics/cache/hardware của replica có thể khác. Benchmark reporting SQL trên nơi nó thực sự chạy, không chỉ primary.
+Indexes/schemas should match, yet replica statistics/caches/hardware may differ. Benchmark reporting SQL where it actually runs, not solely on primary.
 
-## 36. Cache báo cáo: nhanh hơn nhưng khó invalidation
+## 36. Report Caching: Faster Yet Harder to Invalidate
 
-Các câu tổng hợp giống nhau thường được gọi nhiều lần; cache có thể giảm DB load.
+Identical aggregate queries are often invoked repeatedly; caching can cut DB load.
 
-### 36.1. Cache key cần chứa đủ dimensions
+### 36.1. Cache Keys Must Include All Dimensions
 
-Ví dụ:
+For example:
 
 ```text
 tenantId
@@ -2304,31 +2304,31 @@ timezone
 filters
 ```
 
-Nếu bỏ `tenantId` khỏi cache key, có nguy cơ **rò dữ liệu giữa tenants**. Nếu bỏ currency/timezone, số liệu có thể bị nhầm nghĩa.
+Omitting `tenantId` from the cache key risks **cross-tenant data leaks**. Omitting currency or timezone corrupts metric meaning.
 
-### 36.2. TTL và invalidation
+### 36.2. TTL and Invalidation
 
-Một dashboard daily revenue có thể chấp nhận cache 1 phút; một màn hình cần số tiền sau giao dịch vừa commit có thể không. Cache invalidation phải gắn với business events hoặc TTL/freshness SLA.
+A daily revenue dashboard may accept a 1-minute cache; a screen needing totals immediately after a committed transaction may not. Cache invalidation must align with business events or TTL/freshness SLAs.
 
-### 36.3. Hibernate second-level/query cache không tự thay report cache
+### 36.3. Hibernate Second-Level / Query Caches Do Not Replace Report Caches
 
-JPA L1 persistence context cache không cache tùy ý GROUP BY report results giữa requests. Hibernate query cache (khi có cấu hình) cũng có invalidation/space usage/tenant correctness considerations; không mặc định đủ cho high-cardinality analytical reports.
+The JPA L1 persistence context does not cache arbitrary `GROUP BY` report results across requests. Hibernate's query cache (when configured) carries invalidation, space usage, and tenant-correctness considerations; do not assume it suffices for high-cardinality analytical reports.
 
-### 36.4. Response caching phải tôn trọng authorization
+### 36.4. Response Caching Must Respect Authorization
 
-Một cache đã tính cho authorized user với role A có thể chứa fields mà role B không được phép xem. Key hoặc cache boundary cần phản ánh data-scope/permission policy; tránh cache nguyên response nhạy cảm rồi dùng lại cross-user.
+A cached response computed for an authorized user in role A may include fields role B cannot view. Cache keys or boundaries must reflect data-scope/permission policies; avoid caching sensitive responses and reusing them cross-user.
 
-### 36.5. Cache không sửa metric sai
+### 36.5. Caching Does Not Fix Wrong Metrics
 
-Nếu query làm revenue bị nhân vì join, cache chỉ lưu **số sai nhanh hơn**. Correctness tests phải đến trước performance caching.
+If a query inflates revenue due to a join, caching only serves **wrong numbers faster**. Correctness tests must precede performance caching.
 
-## 37. Materialized views và bảng tổng hợp trước
+## 37. Materialized Views and Pre-Aggregated Summary Tables
 
-Khi dashboard phải aggregate hàng trăm triệu transactions lặp đi lặp lại, một query chạy trực tiếp trên OLTP DB có thể không đáp ứng latency/SLO.
+When dashboards must repeatedly aggregate hundreds of millions of transactions, querying the OLTP DB directly may miss latency/SLOs.
 
-### 37.1. Summary table
+### 37.1. Summary Tables
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE daily_revenue_summary (
@@ -2342,7 +2342,7 @@ CREATE TABLE daily_revenue_summary (
 );
 ```
 
-Một row đại diện:
+One row represents:
 
 ```text
 (tenant A, 2026-10-01, VND)
@@ -2350,9 +2350,9 @@ Một row đại diện:
     -> revenue=502300000.00
 ```
 
-Đây là read model riêng có **grain ngày × tenant × currency**, giúp dashboard query vài chục summary rows thay vì hàng triệu orders.
+This is a dedicated read model with **day × tenant × currency grain**, letting the dashboard query dozens of summary rows instead of millions of orders.
 
-### 37.2. Materialized view
+### 37.2. Materialized Views
 
 PostgreSQL:
 
@@ -2369,22 +2369,22 @@ WHERE status = 'PAID'
 GROUP BY tenant_id, currency_code, created_at::date;
 ```
 
-Ví dụ dùng `created_at::date` để minh họa; production cần timezone/calendar semantics như phần 20. Materialized view data có thể **stale** cho tới lần refresh. Cách refresh/concurrent refresh/index requirements phụ thuộc database.
+The example uses `created_at::date` for illustration; production needs timezone/calendar semantics as in Section 20. Materialized view data can be **stale** until refreshed. Refresh strategies, concurrent refreshes, and index requirements depend on the database.
 
-### 37.3. Incremental summary updates
+### 37.3. Incremental Summary Updates
 
-Có thể cập nhật daily summary theo các events như `OrderPaid`, `RefundCompleted`. Nhưng cần xử lý:
+Daily summaries can be updated from events such as `OrderPaid` and `RefundCompleted`. However, you must handle:
 
-- At-least-once event delivery và idempotency.
-- Events đến trễ/khác thứ tự.
-- Refund/chargeback đảo ngược metric.
-- Sửa ngày/currency/status sau khi ghi.
-- Khả năng rebuild từ source of truth.
-- Đối soát với transactional data.
+- At-least-once event delivery and idempotency.
+- Late or out-of-order events.
+- Refunds/chargebacks reversing metrics.
+- Post-write changes to date/currency/status.
+- Ability to rebuild from the source of truth.
+- Reconciliation against transactional data.
 
 ### 37.4. Reconciliation
 
-Định kỳ so:
+Periodically compare:
 
 ```text
 SUM(source orders/ledger for day)
@@ -2392,11 +2392,11 @@ vs
 daily_revenue_summary.revenue
 ```
 
-Nếu lệch, tìm missing/duplicated events, timezone boundaries, refunds hoặc conversion policies. Không dùng summary table mà không có cách kiểm chứng/rebuild.
+If they diverge, check for missing/duplicated events, timezone boundaries, refunds, or conversion policies. Never deploy a summary table without verification/rebuild paths.
 
-### 37.5. Snapshot/cutoff version
+### 37.5. Snapshot/Cutoff Versions
 
-Một report cần tái lập có thể ghi:
+A reproducible report can record:
 
 ```text
 reportId
@@ -2408,96 +2408,96 @@ sourceWatermark
 generatedAt
 ```
 
-Khi gọi lại cùng reportId, người dùng xem cùng snapshot thay vì nhận số liệu thay đổi mỗi lần. Cách này quan trọng với báo cáo kiểm toán hoặc số liệu đã duyệt.
+When re-opening the same `reportId`, users see the same snapshot instead of shifting numbers every time. This is vital for audited reports or signed-off figures.
 
-### 37.6. Không nhầm summary table với cache thuần
+### 37.6. Do Not Confuse Summary Tables with Pure Caches
 
-Summary table có schema, grain, update pipeline, reconciliation và data retention; nó là **một read model có lifecycle**, không chỉ Map trong Java.
+A summary table has a schema, grain, update pipeline, reconciliation, and data retention; it is **a lifecycle-managed read model**, not just a Java `Map`.
 
-## 38. OLTP, OLAP và phân luồng báo cáo
+## 38. OLTP, OLAP, and Routing Reporting Workloads
 
-JPA thường chạy trên cơ sở dữ liệu **OLTP**, tối ưu transaction reads/writes từng aggregate. Báo cáo phức tạp có workload khác:
+JPA usually runs on **OLTP** databases optimized for transactional reads/writes per aggregate. Complex reporting has different workload traits:
 
-| Đặc tính | OLTP query | Analytical query |
+| Characteristic | OLTP Query | Analytical Query |
 |---|---|---|
-| Số rows truy cập | Ít, theo PK/tenant | Nhiều, theo thời gian/dimensions |
-| Kết quả | Entity/command state | Grouped metrics/time series |
-| Latency | Thấp, predictable | Có thể dài/batch |
-| Index | Point/range lookup | Scans, aggregates, columnar structures |
-| Consistency | Current transaction state | Snapshot/freshness SLA |
-| Dữ liệu | Normalized transactional | Views/denormalized/star schema |
+| Rows accessed | Few, by PK/tenant | Many, across time/dimensions |
+| Output | Entity / command state | Grouped metrics / time series |
+| Latency | Low, predictable | Can be long / batch |
+| Indexes | Point/range lookups | Scans, aggregates, columnar structures |
+| Consistency | Current transaction state | Snapshot / freshness SLA |
+| Data | Normalized transactional | Views / denormalized / star schemas |
 
-### 38.1. Khi nào chuyển khỏi JPA query trực tiếp?
+### 38.1. When to Move Off Direct JPA Queries?
 
-Một vài dấu hiệu:
+Signs include:
 
-- Dashboard aggregate quá nhiều data và gọi liên tục.
-- P95 latency cao dù index/filter đã hợp lý.
-- Queries cần CTE/window/percentiles nhiều bước.
-- Export lớn gây áp lực connection pool/DB I/O.
-- Cần retention dài hoặc historical snapshots khác transactional tables.
-- OLTP writes bị ảnh hưởng bởi reporting scans.
+- Dashboards aggregate massive data and run constantly.
+- P95 latency stays high despite good indexes/filters.
+- Queries need multi-step CTEs, window functions, and percentiles.
+- Large exports strain connection pools / DB I/O.
+- Long retention or historical snapshots diverge from transactional tables.
+- OLTP writes suffer from reporting scans.
 
-### 38.2. Các lựa chọn
+### 38.2. Options
 
-- Read replica cho query nặng nhưng freshness cho phép.
-- Summary tables và materialized views.
-- CDC pipeline sang analytical DB/warehouse.
-- Reporting service riêng với API DTO.
-- Async export với snapshot và object storage.
+- Read replicas for heavy queries where freshness allows.
+- Summary tables and materialized views.
+- CDC pipelines to an analytical DB / data warehouse.
+- Dedicated reporting services with DTO APIs.
+- Async exports with snapshots and object storage.
 
-Không phải bài toán nào cũng cần data warehouse; chọn dựa trên SLA, volume, complexity và chi phí vận hành.
+Not every problem needs a data warehouse; choose based on SLAs, volume, complexity, and operational cost.
 
-### 38.3. Giữ một nguồn dữ liệu đáng tin
+### 38.3. Maintain a Reliable Source of Truth
 
-Dù có OLAP read model, cần xác định source of truth và reconciliation path. Projection/aggregate query chỉ là **cách nhìn dữ liệu**, không thay transaction business rules.
+Even with an OLAP read model, define the source of truth and reconciliation path. Projections/aggregate queries are **views over data**, not replacements for transactional business rules.
 
-## 39. Security, tenant scope và dữ liệu tổng hợp
+## 39. Security, Tenant Scope, and Aggregated Data
 
-Báo cáo có thể lộ thông tin nhạy cảm ngay cả khi chỉ có counts:
+Reports can leak sensitive information even when returning only counts:
 
 ```text
-Số đơn của một khách hàng đặc biệt
-Doanh thu của một tổ chức khác
-Số nhân viên thuộc bộ phận nhỏ
-Tần suất giao dịch theo giờ
+Order count of a specific customer
+Revenue of another organization
+Employee count in a small department
+Hourly transaction frequency
 ```
 
-### 39.1. Tenant scoping
+### 39.1. Tenant Scoping
 
-Áp `tenant_id` ở **source rows** trước aggregation. Một query không có tenant filter có thể trả tổng doanh thu cross-tenant dù không lộ từng order.
+Apply `tenant_id` on **source rows** before aggregation. A query omitting a tenant filter can expose cross-tenant total revenue even without leaking individual orders.
 
-### 39.2. Không tin tenant ID từ client
+### 39.2. Do Not Trust Client-Supplied Tenant IDs
 
-Client gửi `tenant=A` không chứng minh có quyền xem A. Reporting service phải lấy authorized scope từ security principal/permissions và xác minh requested filters.
+A client sending `tenant=A` does not prove permission to view A. Reporting services must extract authorized scope from the security principal/permissions and validate requested filters.
 
-### 39.3. Joined tables
+### 39.3. Joined Tables
 
-Nếu bảng customer/order/item có tenant IDs, review join predicates để không vô tình join cross-tenant rows khi IDs không global unique. Composite keys/tenant scoping cần được bảo toàn trong SQL.
+If customer/order/item tables carry tenant IDs, review join predicates to ensure rows are never accidentally joined across tenants when IDs are not globally unique. Composite keys / tenant scoping must be preserved in SQL.
 
-### 39.4. Data suppression
+### 39.4. Data Suppression
 
-Trong một số report, group có một người/khách duy nhất có thể tiết lộ dữ liệu cá nhân. Có thể cần minimum group size, suppression, permission-based fields hoặc delayed aggregation theo privacy/compliance policy.
+In some reports, a group with a single person/customer can reveal personal data. Minimum group sizes, suppression, permission-gated fields, or delayed aggregation may be needed under privacy/compliance policies.
 
-### 39.5. Native SQL và ORM-level filters
+### 39.5. Native SQL and ORM-Level Filters
 
-Một số Hibernate filters, `@Where`/`@SQLRestriction` hoặc soft-delete/tenant mechanisms là provider-specific và có thể **không tự áp dụng** với native SQL tùy cấu hình. Đối chiếu every native report query với authorization, tenant isolation và soft delete semantics.
+Hibernate filters, `@Where`/`@SQLRestriction`, or soft-delete/tenant mechanisms are provider-specific and may **not apply automatically** to native SQL depending on configuration. Audit every native report query against authorization, tenant isolation, and soft-delete semantics.
 
-### 39.6. SQL injection
+### 39.6. SQL Injection
 
-Bind filter values, allowlist dimension names/aggregates/order fields, giới hạn report query complexity và audit quyền truy cập. Projection không làm SQL injection biến mất.
+Bind filter values, allowlist dimension/aggregate/sort names, cap report query complexity, and audit permissions. Projections do not eliminate SQL injection.
 
 ### 39.7. Logging
 
-Không log nguyên report rows chứa PII/financials; dùng traceId, tenant scope đã được phép, report definition ID, query duration, row counts và safe diagnostic metadata.
+Do not log raw report rows containing PII or financial data; log `traceId`, authorized tenant scope, report definition ID, query duration, row counts, and safe diagnostic metadata.
 
-## 40. Kiểm thử báo cáo: kiểm tra số đúng trước khi đo nhanh
+## 40. Testing Reports: Verify Exact Numbers Before Benchmarking Speed
 
-Một report có thể trả dưới 100ms nhưng sai doanh thu do join hoặc status filter. Test cần bảo vệ **metric semantics** độc lập với performance.
+A report can return in under 100 ms yet compute wrong revenue because of a join or status filter. Tests must guard **metric semantics** independently of performance.
 
-### 40.1. Chọn fixture nhỏ có đủ edge cases
+### 40.1. Small Fixtures Covering Edge Cases
 
-Ví dụ:
+Example:
 
 ```text
 Tenant A:
@@ -2515,7 +2515,7 @@ Tenant B:
         Order 5 PAID, 999 VND
 ```
 
-Với paid-only tenant A:
+For paid-only Tenant A:
 
 ```text
 Revenue = 400 VND
@@ -2523,23 +2523,23 @@ Paid orders = 3
 Distinct paying customers = 2
 Customer X revenue = 300 VND
 Customer Y revenue = 100 VND
-Customer Z paid orders = 0 (nếu report bắt đầu từ Customer + LEFT JOIN)
+Customer Z paid orders = 0 (if report starts from Customer + LEFT JOIN)
 Tenant B's 999 VND must not leak into A's report
 ```
 
-Fixture tạo ít rows nhưng bao trùm:
+A compact fixture covers:
 
 - One-to-many fanout.
 - Status exclusion.
-- Same amount across distinct orders.
-- Customer without orders.
+- Equal amounts across distinct orders.
+- Customers without orders.
 - Tenant isolation.
 
-Nếu viết test chỉ với mỗi order một item và không có same amounts, một query sai `SUM(DISTINCT amount)` vẫn có thể pass.
+If tests only have one item per order and unique amounts, a buggy `SUM(DISTINCT amount)` query will still pass.
 
-### 40.2. Test DTO projection field mapping
+### 40.2. Testing DTO Projection Field Mapping
 
-Ví dụ skeleton:
+Example skeleton:
 
 ```java
 @Test
@@ -2555,9 +2555,9 @@ void projectionContainsOnlyExpectedFields() {
 }
 ```
 
-Điểm quan trọng không chỉ tồn tại fields mà còn đúng **order và type** của constructor; việc đổi JPQL SELECT argument order có thể âm thầm làm DTO sai nếu hai arguments cùng Java type.
+What matters is not just field presence, but matching **constructor order and types**; swapping two JPQL `SELECT` arguments of the same Java type can silently corrupt the DTO.
 
-### 40.3. Test aggregate values
+### 40.3. Testing Aggregate Values
 
 ```java
 @Test
@@ -2578,312 +2578,312 @@ void customerRevenueHasCorrectOrderGrain() {
 }
 ```
 
-Đây là test skeleton: `reportingService`, fixture IDs và imports do ứng dụng cung cấp. Query cần bảo đảm một currency/grain đã định nghĩa; với `BigDecimal`, test có thể dùng `compareTo` nếu scale không phải một phần của output contract.
+This is a test skeleton: `reportingService`, fixture IDs, and imports are supplied by the application. The query must enforce a single defined currency/grain; for `BigDecimal`, tests can use `compareTo` if scale is not part of the output contract.
 
-### 40.4. Test duplicate join rows
+### 40.4. Testing Duplicate Join Rows
 
-Tạo một order với 3 items, amount=100; một order với 1 item, amount=200. Assert report order revenue là 300, không phải 500; đồng thời distinct order count=2, item row count=4.
+Create one order with 3 items (`amount=100`) and one order with 1 item (`amount=200`). Assert order revenue is 300 (not 500), distinct order count = 2, and item row count = 4.
 
-### 40.5. Test no-data
+### 40.5. Testing No-Data Cases
 
-Chọn date range không có orders:
+Pick a date range with zero orders:
 
 - `COUNT` returns 0.
-- `SUM` returns null hoặc application-defined zero.
-- Grouped query returns empty list.
-- Daily chart fills missing days nếu contract yêu cầu.
+- `SUM` returns null or application-defined zero.
+- Grouped query returns an empty list.
+- Daily charts fill missing days if required by contract.
 
-Không để NullPointerException chỉ vì một tenant mới tạo chưa có đơn.
+Avoid `NullPointerException` simply because a newly onboarded tenant has no orders yet.
 
-### 40.6. Test DATE boundary
+### 40.6. Testing Date Boundaries
 
-Tạo orders tại:
+Create orders at:
 
 ```text
 2026-10-01T16:59:59.999Z
 2026-10-01T17:00:00.000Z
 ```
 
-Với Asia/Ho_Chi_Minh, chúng thuộc hai local calendar dates khác nhau. Test mapping theo `[from,to)` và conversion/aggregation; tránh dùng timezone mặc định của test runner.
+In `Asia/Ho_Chi_Minh`, these belong to two different local calendar dates. Test `[from, to)` mapping, conversion, and aggregation; avoid relying on the test runner's default timezone.
 
-### 40.7. Test tiền và currency
+### 40.7. Testing Money and Currencies
 
-Tạo 100 VND và 10 USD; assert không có query nào trả 110 với nhãn revenue chung nếu chưa có conversion policy. Kiểm tra reporting DTO có currency dimension hoặc conversion snapshot.
+Create 100 VND and 10 USD; assert no query returns 110 under a generic revenue label without an explicit conversion policy. Verify reporting DTOs include a currency dimension or conversion snapshot.
 
-### 40.8. Test HAVING/pagination counts
+### 40.8. Testing `HAVING` / Pagination Counts
 
-Tạo customers có 0/1/5/10 PAID orders. Với `HAVING COUNT >= 5`, group count phải là 2, không phải số paid orders cộng lại. Assert totalGroups và content page size phản ánh đúng filters/HAVING.
+Create customers with 0, 1, 5, and 10 `PAID` orders. With `HAVING COUNT >= 5`, group count must be 2, not the sum of paid orders. Assert `totalGroups` and content page size reflect filters/`HAVING` accurately.
 
-### 40.9. Test status transitions và refunds
+### 40.9. Testing Status Transitions and Refunds
 
-Nếu order đổi PAID → REFUNDED, revenue report phải theo explicit domain policy. Với payment ledger, test partial refunds; không suy ra mọi refund luôn đảo toàn bộ order amount.
+If an order moves `PAID → REFUNDED`, revenue reports must follow explicit domain policy. With payment ledgers, test partial refunds; never assume every refund reverses the full order amount.
 
-### 40.10. Test consistency giữa report cards
+### 40.10. Testing Consistency Across Report Cards
 
-Nếu dashboard có total revenue và daily revenues, assert:
+If a dashboard shows total revenue and daily revenues, assert:
 
 ```text
 SUM(daily revenue over selected days)
     == total revenue
 ```
 
-trong cùng snapshot và cùng timezone/currency/status scope. Nếu dữ liệu có late arrivals hoặc asynchronous summary, test cần biết expected lag/cutoff.
+within the same snapshot, timezone, currency, and status scope. If data includes late arrivals or asynchronous summaries, tests must account for expected lag/cutoffs.
 
-### 40.11. Test privacy/tenant scope
+### 40.11. Testing Privacy / Tenant Scope
 
-Tạo tenant B có revenue lớn và những tên khách trùng với tenant A. Assert cả DTO projection và native SQL reports chỉ trả dữ liệu authorized tenant. Không chỉ kiểm tra controllers; trực tiếp test reporting repository/service khi cần.
+Create Tenant B with large revenue and customer display names colliding with Tenant A. Assert both DTO projections and native SQL reports return only authorized-tenant rows. Do not test controllers alone; test reporting repositories/services directly as well.
 
-### 40.12. Integration test với RDBMS mục tiêu
+### 40.12. Integration Testing Against the Target RDBMS
 
-Test H2 hay mock `EntityManager` có thể không mô phỏng:
+H2 tests or mocked `EntityManager`s cannot simulate:
 
 - Native functions, timezone conversions.
 - Window/CTE semantics.
 - Numeric `SUM`/`AVG` result types.
 - Index/query plan behavior.
 - Partial unique indexes.
-- PostgreSQL `generate_series`/collation.
+- PostgreSQL `generate_series` / collation.
 
-Nếu production dùng PostgreSQL, kiểm thử SQL analytics quan trọng trên PostgreSQL thật hoặc testcontainer với migrations thực.
+If production uses PostgreSQL, test critical SQL analytics on real PostgreSQL or Testcontainers with real migrations.
 
-## 41. Performance tests: tách chi phí DB và Java
+## 41. Performance Tests: Separating DB and Java Costs
 
-Một bài benchmark có ích phải trả lời “thắt cổ chai ở đâu?”.
+A useful benchmark answers "where is the bottleneck?".
 
-### 41.1. Thu thập phép đo
+### 41.1. Collecting Measurements
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Query execution time | Chi phí DB SQL |
-| Rows scanned/rows returned | Data reduction hiệu quả không |
+| Query execution time | DB SQL cost |
+| Rows scanned / rows returned | Whether data reduction is effective |
 | Sort/hash aggregate spill | Memory/disk pressure |
-| Network bytes | Dữ liệu chuyển từ DB sang app |
-| JPA hydration time | Chi phí tạo entity/DTO |
-| Heap/GC pressure | Memory từ object materialization |
+| Network bytes | Data transferred from DB to app |
+| JPA hydration time | Cost of constructing entities/DTOs |
+| Heap/GC pressure | Memory from object materialization |
 | Connection wait time | Pool saturation |
-| p50/p95/p99 endpoint latency | Trải nghiệm thực tế |
-| Concurrent requests/sec | Khả năng chịu tải dashboard |
-| Index maintenance overhead | Tác động đến ghi OLTP |
+| p50/p95/p99 endpoint latency | Real-world experience |
+| Concurrent requests/sec | Dashboard load capacity |
+| Index maintenance overhead | Impact on OLTP writes |
 
-### 41.2. So sánh hai phương án đúng nghĩa
+### 41.2. Comparing Two Approaches Fairly
 
-Để so entity vs DTO:
+To compare entities vs. DTOs:
 
-1. Dùng cùng tenant/date/status filters.
-2. Trả cùng business fields cho UI.
-3. Dùng dataset đại diện.
-4. Warmup đủ để tránh kết luận do cold start.
-5. Quan sát SQL/N+1 trước khi quy hiệu năng cho projection.
-6. Đo memory và network bytes ngoài response latency.
+1. Use identical tenant/date/status filters.
+2. Return identical business fields to the UI.
+3. Use a representative dataset.
+4. Warm up sufficiently to avoid cold-start conclusions.
+5. Inspect SQL/N+1 before attributing performance to projection choice.
+6. Measure memory and network bytes beyond response latency.
 
-### 41.3. Không benchmark query sai
+### 41.3. Do Not Benchmark Wrong Queries
 
-Một query `SUM(DISTINCT totalAmount)` có thể nhanh hơn query đúng nhưng business result sai. Correctness fixture phải pass trước khi so tốc độ.
+A `SUM(DISTINCT totalAmount)` query may run faster than the right query yet compute wrong business results. Correctness fixtures must pass before comparing speed.
 
-### 41.4. Count query có thể là nút thắt
+### 41.4. Count Queries Can Be the Bottleneck
 
-Một grouped result page 20 rows có thể trả nhanh nhưng count distinct toàn bộ 10 triệu customers chậm. Nếu UI không cần tổng số trang, dùng Slice/load-more hoặc snapshot-based pagination.
+A 20-row grouped page may return fast while counting distinct across 10 million customers is slow. If the UI does not need total pages, use `Slice`/load-more or snapshot-based pagination.
 
-### 41.5. Test data distribution
+### 41.5. Test Data Distributions
 
-Đừng đo với 10.000 orders evenly distributed nếu production có một tenant với 90% data, status skew và thời gian cao điểm. Index optimization cần hiểu distributions.
+Do not measure with 10,000 evenly distributed orders if production has one tenant holding 90% of data, status skew, and peak-time clusters. Index optimization depends on understanding distributions.
 
-## 42. Những anti-pattern phổ biến
+## 42. Common Anti-Patterns
 
-### 42.1. `findAll()` rồi stream để tính SUM
+### 42.1. `findAll()` and Streaming to Compute `SUM`
 
-Database có thể tổng hợp hiệu quả hơn rất nhiều; Java chỉ cần nhận một aggregate row.
+The database can aggregate far more efficiently; Java only needs to receive one aggregate row.
 
-### 42.2. Dùng entity để trả dashboard cards
+### 42.2. Using Entities to Serve Dashboard Cards
 
-Hydrate managed entities, dirty-checking và lazy loads trong khi chỉ cần vài numbers. Dùng scalar/DTO/report query.
+Hydrating managed entities, dirty checking, and lazy loads when only a few numbers are needed. Use scalar/DTO/report queries.
 
-### 42.3. Trả `Object[]` xuyên nhiều tầng ứng dụng
+### 42.3. Passing `Object[]` Through Multiple Application Layers
 
-Cast theo index dễ sai khi thêm field hoặc thay SELECT order. DTO/record có contract ổn định hơn.
+Index casts break easily when fields are added or `SELECT` ordering changes. DTOs/records have stabler contracts.
 
-### 42.4. Dùng interface projection và giả định chắc chắn chỉ chọn một số cột
+### 42.4. Using Interface Projections Assuming Only a Few Columns Are Selected
 
-Nested properties và open SpEL projections có thể kéo thêm associations/full entity loading. Kiểm tra generated SQL và Spring Data version.
+Nested properties and open SpEL projections can trigger extra associations / full entity loading. Inspect generated SQL and check your Spring Data version.
 
-### 42.5. Dùng `JOIN FETCH` để “tối ưu aggregate”
+### 42.5. Using `JOIN FETCH` to "Optimize Aggregates"
 
-Fetch join phục vụ entity graph, không phải công thức tổng hợp. Nó có thể nhân rows và phá pagination.
+Fetch joins serve entity graphs, not aggregation formulas. They can multiply rows and break pagination.
 
-### 42.6. Sum order amount sau join order items
+### 42.6. Summing Order Amounts After Joining Order Items
 
-Nhân order total theo số items, báo doanh thu cao giả.
+Multiplies order totals by item counts, inflating reported revenue falsely.
 
-### 42.7. `SUM(DISTINCT amount)` để “sửa” duplicated join rows
+### 42.7. `SUM(DISTINCT amount)` to "Fix" Duplicated Join Rows
 
-Nếu hai orders thật cùng amount, nó gộp mất một order. Cần sửa grain/join.
+If two legitimate orders share an amount, one gets dropped. Fix the grain/join instead.
 
-### 42.8. `COUNT(o)` sau to-many join để đếm orders
+### 42.8. `COUNT(o)` After a To-Many Join to Count Orders
 
-Đếm joined rows. Sử dụng `COUNT(DISTINCT o.id)` cho distinct order IDs hoặc loại join không cần thiết.
+Counts joined rows. Use `COUNT(DISTINCT o.id)` for distinct order IDs or remove the unnecessary join.
 
-### 42.9. `COUNT(*)` trên LEFT JOIN khi muốn đếm children
+### 42.9. `COUNT(*)` on `LEFT JOIN` When Counting Children
 
-Parent có 0 children vẫn có một null-extended row, `COUNT(*)` = 1. Dùng `COUNT(child.id)`.
+Parents with 0 children still have a null-extended row, giving `COUNT(*) = 1`. Use `COUNT(child.id)`.
 
-### 42.10. Đặt filter của left-joined child ở WHERE
+### 42.10. Putting Left-Joined Child Filters in `WHERE`
 
-Có thể làm mất parent không có matching children. Cân nhắc `ON` với scope/tenant filter đúng.
+Can drop parents lacking matching children. Move into `ON` with proper scope/tenant filters.
 
-### 42.11. Group theo display name
+### 42.11. Grouping by Display Name
 
-Hai customers trùng tên bị merge. Group theo stable identifier và các attributes hiển thị cần thiết.
+Two customers sharing a name get merged. Group by a stable identifier plus needed display attributes.
 
-### 42.12. Lấy column không aggregate từ một grouped row tùy ý
+### 42.12. Selecting an Unaggregated Column from an Arbitrary Grouped Row
 
-Ví dụ chọn `order_code` trong `GROUP BY customer_id` khi khách có nhiều orders. Metric “mã đơn mới nhất” cần query có nghĩa chính xác.
+For example, selecting `order_code` in `GROUP BY customer_id` when a customer has multiple orders. A metric like "latest order code" requires an unambiguous query.
 
-### 42.13. Group theo UTC date nhưng UI hiển thị local date
+### 42.13. Grouping by UTC Date When the UI Displays Local Dates
 
-Orders gần nửa đêm bị xếp sai ngày nghiệp vụ. Phải định nghĩa timezone/calendar và dùng nửa mở boundaries.
+Orders near midnight land on the wrong business day. Define timezone/calendar and use half-open boundaries.
 
-### 42.14. Không điền ngày không có giao dịch
+### 42.14. Failing to Fill Zero-Transaction Days
 
-Chart có thể bỏ ngày zero và moving average tính theo 7 rows thay vì 7 calendar days.
+Charts omit zero days, and moving averages calculate over 7 rows rather than 7 calendar days.
 
-### 42.15. Cộng tiền khác currency
+### 42.15. Summing Different Currencies
 
-`SUM(amount)` không có nghĩa nếu units khác nhau. Filter/group/convert theo rate policy.
+`SUM(amount)` is meaningless across mixed units. Filter, group, or convert per rate policy.
 
-### 42.16. Dùng giá product hiện tại cho doanh thu quá khứ
+### 42.16. Using Current Product Prices for Historical Revenue
 
-Historical revenue nên dùng captured order/item amount hoặc ledger, không join current price.
+Historical revenue must use captured order/item prices or ledgers, not current prices.
 
-### 42.17. Count groups bằng count source rows
+### 42.17. Counting Groups by Counting Source Rows
 
-`GROUP BY customerId` trả số customers; `COUNT(order)` là số orders. `Page` total có thể sai hoàn toàn.
+`GROUP BY customerId` returns customer counts; `COUNT(order)` counts orders. `Page` totals can be completely wrong.
 
-### 42.18. `HAVING` report nhưng countQuery bỏ qua HAVING
+### 42.18. `HAVING` Reports Whose `countQuery` Omits `HAVING`
 
-Total pages không khớp content. Cần count grouped results sau HAVING hoặc dùng khác pagination contract.
+Total pages mismatch content. Count grouped results after `HAVING` or change the pagination contract.
 
-### 42.19. Không có stable tie-breaker
+### 42.19. Lacking a Stable Tie-Breaker
 
-Hai groups cùng revenue có thể đổi thứ tự giữa pages. Thêm stable identifier vào ORDER BY.
+Two groups with equal revenue can swap order across pages. Add a stable identifier to `ORDER BY`.
 
-### 42.20. Dùng OFFSET lớn rồi ngạc nhiên vì query chậm
+### 42.20. Using Large `OFFSET` and Being Surprised by Slow Queries
 
-DB có thể vẫn tính/sắp xếp và bỏ rất nhiều rows/groups. Cân nhắc keyset/snapshot/async export.
+The DB may still aggregate/sort and discard huge numbers of rows/groups. Consider keyset/snapshot/async exports.
 
-### 42.21. Ghép raw user input vào native SQL
+### 42.21. Concatenating Raw User Input into Native SQL
 
-Nguy cơ SQL injection và tùy ý chạy queries nặng. Bind values, allowlist dimensions/sorts.
+Risks SQL injection and arbitrary heavy queries. Bind values and allowlist dimensions/sorts.
 
-### 42.22. Bật cache mà không có tenant trong key
+### 42.22. Enabling Caching Without Tenant in the Key
 
-Nguy cơ cross-tenant data leak. Cache key phải chứa toàn bộ data scope và metric dimensions.
+Risks cross-tenant data leaks. Cache keys must include full data scope and metric dimensions.
 
-### 42.23. Coi read replica là dữ liệu realtime tuyệt đối
+### 42.23. Treating a Read Replica as Strictly Real-Time Data
 
-Replica lag làm số liệu trễ. Xác định freshness SLA và hiển thị as-of timestamp có nguồn.
+Replica lag delays numbers. Define freshness SLAs and show a grounded as-of timestamp.
 
-### 42.24. Coi materialized view luôn cập nhật sau một transaction
+### 42.24. Assuming Materialized Views Are Always Current After a Transaction
 
-Snapshot refresh/CDC pipeline có thể trễ. Xây watermark/reconciliation.
+Refresh/CDC pipelines can lag. Build watermarks and reconciliation.
 
-### 42.25. Dùng `getResultStream` rồi giả định bounded memory
+### 42.25. Using `getResultStream` and Assuming Bounded Memory
 
-Provider/driver có thể materialize all rows; kiểm tra cursor/fetch size/transaction lifecycle hoặc dùng batch export.
+Providers/drivers may materialize all rows; verify cursors/fetch size/transaction lifecycles or use batch exports.
 
-### 42.26. Dùng index để giải quyết tất cả
+### 42.26. Using Indexes to Fix Everything
 
-Index không sửa wrong joins, wrong grain, N+1, large JSON output, missing WHERE, bad aggregate semantics hay lack of snapshots.
+Indexes cannot fix wrong joins, wrong grain, N+1, oversized JSON output, missing `WHERE` clauses, bad aggregate semantics, or missing snapshots.
 
-### 42.27. Không kiểm tra generated SQL
+### 42.27. Not Inspecting Generated SQL
 
-JPQL/Criteria/Spring projections có thể tạo joins/casts khác dự kiến. Xem SQL thực tế và execution plan trên DB mục tiêu.
+JPQL/Criteria/Spring projections can emit unexpected joins/casts. Inspect actual SQL and execution plans on the target DB.
 
-### 42.28. Chỉ test happy path mỗi order một item
+### 42.28. Testing Only the Happy Path of One Item per Order
 
-Không phát hiện multiplication. Test nhiều items, nhiều payment attempts, same amounts, no orders, mixed currencies.
+Misses multiplication bugs. Test multiple items, multiple payment attempts, identical amounts, zero orders, and mixed currencies.
 
-### 42.29. Dùng `AVG` Double cho yêu cầu tiền chính xác mà không rounding policy
+### 42.29. Using `Double` `AVG` for Exact Monetary Requirements Without a Rounding Policy
 
-Định nghĩa decimal computation khi metric là money; cân nhắc sum/count với BigDecimal.
+Define decimal computation for money metrics; consider `SUM`/`COUNT` with `BigDecimal`.
 
-### 42.30. Bỏ qua transaction snapshot khi tính nhiều cards
+### 42.30. Ignoring Transaction Snapshots Across Multiple Dashboard Cards
 
-Hai queries có thể đọc data ở hai thời điểm khác nhau và tạo dashboard internal inconsistency. Chọn consistency contract.
+Two queries can read data at two different times, creating internal dashboard inconsistency. Choose a consistency contract.
 
-### 42.31. Không xét dữ liệu về muộn/hoàn tiền
+### 42.31. Ignoring Late-Arriving / Refund Data
 
-Một báo cáo cuối ngày có thể thay đổi sau khi giao dịch được điều chỉnh. Cần định nghĩa cutoff, restatement policy và reconciliation.
+An end-of-day report can change after adjustments arrive. Define cutoffs, restatement policies, and reconciliation.
 
-### 42.32. Chạy báo cáo dài trực tiếp trên OLTP primary giờ cao điểm
+### 42.32. Running Long Reports Directly on OLTP Primary During Peak Hours
 
-Có thể làm chậm ghi, giữ connection và gây resource contention. Giới hạn query, async jobs/read replica/read model phù hợp.
+Can slow writes, hold connections, and cause resource contention. Bound queries or use async jobs / read replicas / read models.
 
-### 42.33. Trả metric nhạy cảm chỉ vì đã GROUP BY
+### 42.33. Returning Sensitive Metrics Simply Because They Are `GROUP BY`
 
-Aggregated data có thể vẫn reveal thông tin khách/tenant. Authorization/row-level scope và privacy rules vẫn bắt buộc.
+Aggregated data can still reveal customer/tenant information. Authorization, row-level scoping, and privacy rules remain mandatory.
 
-## 43. Bài tập thực hành
+## 43. Practice Exercises
 
-### Bài 1 — Chọn kỹ thuật projection
+### Exercise 1 — Choosing a Projection Technique
 
-Cho bốn chức năng:
+Given four features:
 
-1. Đổi trạng thái đơn hàng.
-2. Danh sách 50 orders gồm ID, code, customer name, amount.
-3. Đếm orders PAID trong tháng.
-4. Doanh thu theo customer.
+1. Transitioning an order's status.
+2. Listing 50 orders with ID, code, customer name, and amount.
+3. Counting `PAID` orders this month.
+4. Revenue per customer.
 
-**Yêu cầu:** chọn entity, DTO, scalar, aggregate hoặc native query phù hợp từng trường hợp; nêu vì sao không nên dùng `findAll()` cho tất cả.
+**Task:** pick entity, DTO, scalar, aggregate, or native query for each case; explain why `findAll()` should not be used for all of them.
 
-### Bài 2 — Scalar `COUNT`
+### Exercise 2 — Scalar `COUNT`
 
-Viết JPQL đếm số `SalesOrder` của authorized tenant với status PAID trong `[from,to)`. Xác định kiểu `getSingleResult()` và kết quả khi không có đơn.
+Write JPQL counting `SalesOrder`s for an authorized tenant with status `PAID` in `[from, to)`. Identify the return type of `getSingleResult()` and the result when zero orders match.
 
-### Bài 3 — `SUM` và NULL
+### Exercise 3 — `SUM` and `NULL`
 
-Viết JPQL `SUM(o.totalAmount)` cho một currency/status. Giải thích vì sao không có orders thì kết quả có thể NULL; chọn dùng `COALESCE` hay application default theo metric contract.
+Write JPQL `SUM(o.totalAmount)` for a single currency/status. Explain why the result can be `NULL` when no orders exist; decide between `COALESCE` or application default based on metric contract.
 
-### Bài 4 — DTO record
+### Exercise 4 — DTO Record
 
-Tạo `OrderListRow(id,orderCode,customerName,totalAmount,currencyCode,createdAt)` và JPQL constructor expression. Không tải managed `SalesOrder` khi UI chỉ hiển thị những fields này.
+Create `OrderListRow(id, orderCode, customerName, totalAmount, currencyCode, createdAt)` and a JPQL constructor expression. Avoid loading managed `SalesOrder` entities when the UI only renders these fields.
 
-### Bài 5 — `Object[]` vs `Tuple`
+### Exercise 5 — `Object[]` vs. `Tuple`
 
-Viết một status-count query trả `Object[]` và phiên bản `Tuple` có aliases. So sánh khả năng refactor và lý do DTO thích hợp hơn cho public API.
+Write a status-count query returning `Object[]` and an aliased `Tuple` version. Compare refactoring resilience and why DTOs suit public APIs better.
 
-### Bài 6 — Spring Data interface projection
+### Exercise 6 — Spring Data Interface Projection
 
-Tạo interface `OrderSummaryView` với getters cho `id`, `orderCode` và `totalAmount`. Viết repository method; giải thích vì sao cần kiểm tra generated SQL nếu projection chứa nested customer.
+Create interface `OrderSummaryView` with getters for `id`, `orderCode`, and `totalAmount`. Write a repository method; explain why generated SQL must be inspected if the projection includes a nested customer.
 
-### Bài 7 — GROUP BY theo customer
+### Exercise 7 — `GROUP BY` Customer
 
-Viết query trả `CustomerRevenueRow` có `customer.id`, `displayName`, `count`, `sum`. Nếu hai customers có cùng display name, kết quả phải có hai groups độc lập.
+Write a query returning `CustomerRevenueRow` with `customer.id`, `displayName`, `count`, and `sum`. If two customers share the same display name, the result must keep two independent groups.
 
-### Bài 8 — HAVING
+### Exercise 8 — `HAVING`
 
-Chỉ lấy customers có ít nhất 5 orders PAID. Đặt điều kiện status và date ở WHERE, điều kiện count ở HAVING, và sắp xếp theo revenue giảm dần.
+Retrieve only customers with at least 5 `PAID` orders. Put status and date conditions in `WHERE`, the count condition in `HAVING`, and order by descending revenue.
 
-### Bài 9 — Top-N
+### Exercise 9 — Top-N
 
-Lấy top 10 customers theo doanh thu trong một tenant. Thêm `customerId` tie-breaker để ổn định sort; giới hạn kết quả. Nêu vì sao OFFSET lớn có thể đắt.
+Fetch the top 10 customers by revenue in a tenant. Add a `customerId` tie-breaker for stable sorting and limit results. Explain why large `OFFSET`s can be expensive.
 
-### Bài 10 — Conditional aggregation
+### Exercise 10 — Conditional Aggregation
 
-Viết query trả một row theo tenant gồm total, paid, shipped, canceled counts bằng `CASE WHEN`. Xử lý khi tenant chưa có orders (không có group row).
+Write a query returning one row per tenant containing total, paid, shipped, and cancelled counts via `CASE WHEN`. Handle tenants with zero orders (no group row).
 
-### Bài 11 — Lỗi đếm trùng sau join
+### Exercise 11 — Duplicate Count After Join
 
-Có hai orders: Order A có 3 items, Order B có 1 item. Viết query:
+Two orders exist: Order A with 3 items, Order B with 1 item. Write:
 
 ```java
 select count(o) from SalesOrder o join o.items i
 ```
 
-Giải thích vì sao count có thể là 4 thay vì 2. Viết hai cách đếm orders đúng: bỏ join nếu không cần và `count(distinct o.id)` nếu cần join filter.
+Explain why the count can be 4 instead of 2. Write two accurate ways to count orders: removing the unnecessary join, and `count(distinct o.id)` when a join filter is needed.
 
-### Bài 12 — Lỗi tổng doanh thu sau join
+### Exercise 12 — Inflated Revenue Sum After Join
 
-Order A amount 100 có 3 items; Order B amount 200 có 1 item. Tính kết quả của:
+Order A (`amount=100`) has 3 items; Order B (`amount=200`) has 1 item. Compute the result of:
 
 ```sql
 SELECT SUM(o.total_amount)
@@ -2891,505 +2891,505 @@ FROM sales_orders o
 JOIN order_items i ON i.order_id = o.id;
 ```
 
-Sửa SQL để trả 300. Chứng minh vì sao `SUM(DISTINCT o.total_amount)` không an toàn nếu có hai orders khác nhau amount 100.
+Fix the SQL to return 300. Prove why `SUM(DISTINCT o.total_amount)` is unsafe when two distinct orders both have amount 100.
 
-### Bài 13 — Join hai collections
+### Exercise 13 — Joining Two Collections
 
-Một order có 4 items và 3 payment attempts. Query join cả hai collections tạo bao nhiêu rows? Tại sao `SUM(quantity)` và `SUM(payment_amount)` bị nhân? Thiết kế pre-aggregation CTE theo order_id.
+An order has 4 items and 3 payment attempts. How many rows does a query joining both collections generate? Why do `SUM(quantity)` and `SUM(payment_amount)` multiply? Design pre-aggregation CTEs keyed by `order_id`.
 
-### Bài 14 — `EXISTS` thay join
+### Exercise 14 — `EXISTS` Instead of Join
 
-Viết JPQL tính doanh thu của orders **có ít nhất một item SKU X** mà không làm nhân `totalAmount` nếu order có nhiều items SKU X.
+Write JPQL computing revenue of orders **containing at least one item with SKU X** without multiplying `totalAmount` if an order has multiple items of SKU X.
 
-### Bài 15 — LEFT JOIN zero-count
+### Exercise 15 — `LEFT JOIN` Zero-Count
 
-Báo cáo liệt kê cả customers không có orders. So sánh `COUNT(*)` với `COUNT(o.id)` sau LEFT JOIN. Giải thích vì sao filter status ở WHERE có thể khiến customer zero-orders biến mất.
+A report lists customers even with zero orders. Compare `COUNT(*)` vs. `COUNT(o.id)` after `LEFT JOIN`. Explain why filtering status in `WHERE` can drop zero-order customers.
 
-### Bài 16 — Group by stable key
+### Exercise 16 — Grouping by Stable Key
 
-Hai customers cùng tên “Nguyễn Văn A” nhưng IDs khác nhau. Viết grouped query bảo đảm hai khách không bị nhập thành một row.
+Two customers share the name "Nguyen Van A" with different IDs. Write a grouped query ensuring both customers are not collapsed into one row.
 
-### Bài 17 — Group by ngày địa phương
+### Exercise 17 — Grouping by Local Date
 
-Cho `2026-10-01T18:30:00Z` và timezone Asia/Ho_Chi_Minh. Xác định local date. Viết Java tạo `[from,to)` instants cho ngày 02/10 và SQL PostgreSQL group theo local date.
+Given `2026-10-01T18:30:00Z` and timezone `Asia/Ho_Chi_Minh`, determine the local date. Write Java generating `[from, to)` instants for Oct 02 and PostgreSQL SQL grouping by local date.
 
-### Bài 18 — Ngày không có data
+### Exercise 18 — Zero-Data Days
 
-Report một tuần chỉ có orders vào thứ Hai, Tư, Sáu. Tạo output đủ bảy ngày bằng date dimension hoặc generate_series/zero filling. Giải thích khác biệt giữa zero và unknown.
+A weekly report has orders only on Monday, Wednesday, and Friday. Generate a full seven-day output using a date dimension or `generate_series`/zero-filling. Explain the difference between zero and unknown.
 
-### Bài 19 — AOV và BigDecimal
+### Exercise 19 — AOV and `BigDecimal`
 
-`SUM` paid amount là 1001.00 và order count là 3. Tính average với `BigDecimal.divide(..., scale=2, roundingMode=...)`. Nêu vì sao `AVG` Double có thể không phù hợp với financial accuracy policy.
+`SUM` paid amount is `1001.00` and order count is `3`. Compute the average with `BigDecimal.divide(..., scale=2, roundingMode=...)`. Explain why `Double` `AVG` may violate financial accuracy policies.
 
-### Bài 20 — Mixed currencies
+### Exercise 20 — Mixed Currencies
 
-Có VND, USD và EUR orders. Viết JPQL `GROUP BY currencyCode`; định nghĩa thêm dữ liệu cần có để tổng hợp tất cả về VND một cách auditable.
+Orders exist in VND, USD, and EUR. Write JPQL `GROUP BY currencyCode`; define what additional data is needed to aggregate everything into VND auditably.
 
-### Bài 21 — Refund semantics
+### Exercise 21 — Refund Semantics
 
-Order PAID 1.000.000 VND được refund 300.000 VND. Định nghĩa gross revenue, net revenue và nguồn dữ liệu cần dùng; giải thích vì sao chỉ group theo status có thể không đủ.
+A `PAID` order of 1,000,000 VND receives a 300,000 VND refund. Define gross revenue, net revenue, and required data sources; explain why grouping by status alone can be insufficient.
 
-### Bài 22 — Total groups vs total orders
+### Exercise 22 — Total Groups vs. Total Orders
 
-Một grouped query trả doanh thu theo customer, có 20.000 orders nhưng 700 customers. Dùng count query nào cho số trang? Thêm HAVING `SUM > threshold` và giải thích vì sao `count(distinct customerId)` đơn giản không còn đúng.
+A grouped query returns revenue per customer across 20,000 orders and 700 customers. Which count query determines page count? Add `HAVING SUM > threshold` and explain why simple `count(distinct customerId)` is no longer correct.
 
-### Bài 23 — Criteria API
+### Exercise 23 — Criteria API
 
-Viết Criteria query dùng `cb.construct(CustomerTotal.class, customerId, cb.sum(amount))`, thêm tenant/status predicates và `groupBy`. Sau đó thêm optional date range filter chỉ khi parameter được cung cấp.
+Write a Criteria query using `cb.construct(CustomerTotal.class, customerId, cb.sum(amount))`, adding tenant/status predicates and `groupBy`. Then add an optional date range filter only when parameters are provided.
 
-### Bài 24 — Native CTE
+### Exercise 24 — Native CTE
 
-Một report cần order revenue, item quantity và payment amount. Viết CTE tổng hợp items/payments về một row/order rồi join kết quả mà không làm nhân số đo.
+A report needs order revenue, item quantity, and payment amount. Write CTEs aggregating items and payments to one row per order before joining without multiplying measures.
 
-### Bài 25 — Window function ranking
+### Exercise 25 — Window Function Ranking
 
-Viết native SQL top 3 customers mỗi tenant bằng `ROW_NUMBER() OVER (PARTITION BY tenant_id ORDER BY revenue DESC, customer_id)`. Nếu business muốn giữ mọi ties, so sánh `RANK`/`DENSE_RANK`.
+Write native SQL for top 3 customers per tenant using `ROW_NUMBER() OVER (PARTITION BY tenant_id ORDER BY revenue DESC, customer_id)`. If business wants to keep ties, compare `RANK`/`DENSE_RANK`.
 
-### Bài 26 — Running 7-day average
+### Exercise 26 — Running 7-Day Average
 
-Report daily revenue thiếu ngày không có orders. Đặt một moving window `ROWS BETWEEN 6 PRECEDING AND CURRENT ROW`. Vì sao phép tính này không phải 7 calendar days nếu thiếu buckets? Thiết kế calendar series.
+A daily revenue report lacks days without orders. Apply a moving window `ROWS BETWEEN 6 PRECEDING AND CURRENT ROW`. Why is this not 7 calendar days when buckets are missing? Design a calendar series.
 
-### Bài 27 — Keyset paging
+### Exercise 27 — Keyset Paging
 
-Danh sách orders sort `createdAt DESC,id DESC`. Viết seek predicate cho page tiếp theo; nêu index candidate và cách bảo vệ cursor khỏi cross-tenant access.
+An order list is sorted `createdAt DESC, id DESC`. Write the seek predicate for the next page; specify candidate indexes and how to protect the cursor against cross-tenant access.
 
-### Bài 28 — DTO vs entity benchmark
+### Exercise 28 — DTO vs. Entity Benchmark
 
-So sánh report list 50.000 orders dùng entities và DTO records. Thu thập SQL selected columns, network bytes, hydration time, memory allocation và end-to-end p95 latency. Đừng kết luận chỉ dựa trên thời gian của một request.
+Compare a report list of 50,000 orders using entities vs. DTO records. Collect selected SQL columns, network bytes, hydration time, memory allocation, and end-to-end p95 latency. Do not conclude from a single request timing.
 
-### Bài 29 — EXPLAIN
+### Exercise 29 — `EXPLAIN`
 
-Query tổng hợp theo customer đang dùng full table scan trên 10 triệu rows. Thiết kế thử nghiệm với tenant/status/date index, đọc `HashAggregate`/`Sort`/buffer metrics và quyết định có nên tạo index.
+A per-customer aggregate query performs a full table scan over 10 million rows. Design an experiment with a tenant/status/date index, read `HashAggregate`/`Sort`/buffer metrics, and decide whether to create the index.
 
-### Bài 30 — Materialized view
+### Exercise 30 — Materialized Views
 
-Dashboard có 10.000 users refresh doanh thu ngày mỗi phút. So sánh direct GROUP BY, cache TTL, read replica, materialized view và daily summary table. Thiết kế freshness SLA và reconciliation.
+A dashboard has 10,000 users refreshing daily revenue every minute. Compare direct `GROUP BY`, cache TTL, read replicas, materialized views, and daily summary tables. Design freshness SLAs and reconciliation.
 
-### Bài 31 — Partial success trong pipeline
+### Exercise 31 — Partial Success in Pipelines
 
-Một CDC job cập nhật daily summary nhưng nhận cùng event hai lần. Thiết kế event-id idempotency và cách rebuild summary từ source of truth.
+A CDC job updating daily summaries receives the same event twice. Design event-ID idempotency and a way to rebuild summaries from the source of truth.
 
-### Bài 32 — Read replica
+### Exercise 32 — Read Replicas
 
-User vừa thanh toán xong nhưng dashboard không tăng doanh thu trong 3 giây. Giải thích replica lag và đưa ra hai UX/consistency designs: read-your-writes và eventual reporting.
+A user completes payment yet the dashboard does not increase revenue for 3 seconds. Explain replica lag and propose two UX/consistency designs: read-your-writes and eventual reporting.
 
-### Bài 33 — CSV export
+### Exercise 33 — CSV Export
 
-Export 5 triệu rows. So sánh `getResultStream()`, cursor/fetch-size có kiểm chứng, keyset batches và async job. Xem xét connection lifetime, memory và retries.
+Export 5 million rows. Compare `getResultStream()`, verified cursor/fetch-size, keyset batches, and async jobs. Consider connection lifetime, memory, and retries.
 
-### Bài 34 — Native SQL an toàn
+### Exercise 34 — Safe Native SQL
 
-User được chọn sort theo revenue, orderCount hoặc customerName. Viết allowlist mapping sang SQL fragments, bind tenant/date filters bằng parameters. Nêu nguy cơ raw sort string.
+Users can sort by revenue, `orderCount`, or `customerName`. Write an allowlist mapping to SQL fragments and bind tenant/date filters via parameters. State the risks of raw sort strings.
 
-### Bài 35 — Tenant isolation
+### Exercise 35 — Tenant Isolation
 
-Tạo fixtures tenant A/B với cùng customer display names. Viết integration test chứng minh grouped report và native SQL chỉ trả rows trong authorized tenant.
+Create Tenant A/B fixtures sharing identical customer display names. Write an integration test proving grouped reports and native SQL return rows only from the authorized tenant.
 
-### Bài 36 — Cache key
+### Exercise 36 — Cache Keys
 
-Report có dimensions tenant, currency, timezone, date range, status filter và definition version. Thiết kế cache key; giải thích hậu quả khi bỏ tenant hoặc currency.
+A report has dimensions tenant, currency, timezone, date range, status filter, and definition version. Design the cache key; explain the consequences of omitting tenant or currency.
 
-### Bài 37 — Báo cáo tái lập
+### Exercise 37 — Reproducible Reports
 
-Một báo cáo tháng phải có thể xuất lại sau 6 tháng với cùng số liệu dù có late refunds/updates. Đề xuất snapshot cutoff, reporting version, immutable ledger hoặc report-run storage phù hợp.
+A monthly report must be re-exportable 6 months later with identical numbers despite late refunds/updates. Propose snapshot cutoffs, reporting versions, immutable ledgers, or report-run storage.
 
-### Bài 38 — Test fan-out và same amounts
+### Exercise 38 — Testing Fan-Out and Identical Amounts
 
-Tạo hai orders cùng amount 100, mỗi order 2 items. Viết test phát hiện cả hai lỗi `SUM(o.amount)` sau join và `SUM(DISTINCT o.amount)`.
+Create two orders with identical amount 100 and 2 items each. Write a test catching both `SUM(o.amount)` after join and `SUM(DISTINCT o.amount)` bugs.
 
-### Bài 39 — Test đối chiếu tổng và breakdown
+### Exercise 39 — Testing Totals vs. Breakdowns
 
-Tạo fixtures rồi so `total revenue` với tổng của `revenue by customer` và `revenue by day` trong cùng snapshot/filter/currency. Giải thích vì sao số liệu có thể lệch khi report cards được chạy ở hai thời điểm.
+Create fixtures and compare `total revenue` against the sum of `revenue by customer` and `revenue by day` under the same snapshot/filter/currency. Explain why totals can diverge if cards run at different times.
 
-### Bài 40 — Thiết kế report service hoàn chỉnh
+### Exercise 40 — Designing a Complete Report Service
 
-Xây một thiết kế cho dashboard gồm:
+Design a dashboard containing:
 
-- Tổng paid orders và revenue trong tháng.
-- Breakdown theo currency và customer.
-- Top 10 products theo quantity.
-- Daily revenue đủ ngày.
-- Tải CSV chi tiết.
+- Total paid orders and revenue for the month.
+- Breakdown by currency and customer.
+- Top 10 products by quantity.
+- Complete daily revenue across all days.
+- Detailed CSV download.
 
-Với từng nhu cầu, chọn entity/DTO/aggregate/native/summary, query grain, filters, index candidates, pagination, cache/freshness, authorization và integration tests.
+For each requirement, pick entity/DTO/aggregate/native/summary, query grain, filters, index candidates, pagination, cache/freshness, authorization, and integration tests.
 
-## 44. Câu hỏi tự kiểm tra
+## 44. Self-Check Questions
 
-**1. Projection là gì?**
+**1. What is a projection?**
 
-Là cách chọn trường/biểu thức và kiểu kết quả của query, thay vì mặc định trả managed entity đầy đủ.
+Choosing which fields/expressions and result type a query returns, instead of returning full managed entities by default.
 
-**2. Aggregation là gì?**
+**2. What is aggregation?**
 
-Là tính toán trên một tập rows hoặc mỗi group, ví dụ COUNT/SUM/AVG.
+Computing values over a set of rows or per group, such as `COUNT`/`SUM`/`AVG`.
 
-**3. Entity projection phù hợp nhất cho việc nào?**
+**3. What are entity projections best suited for?**
 
-Các command cần managed entity state, lifecycle và dirty checking.
+Commands needing managed entity state, lifecycle callbacks, and dirty checking.
 
-**4. DTO projection có đưa result vào persistence context như managed entity không?**
+**4. Does a DTO projection place results into the persistence context as managed entities?**
 
-Không; DTO/record không tự là managed JPA entity.
+No; DTOs/records are not managed JPA entities.
 
-**5. `Object[]` có điểm yếu gì?**
+**5. What is the weakness of `Object[]`?**
 
-Mapping theo index/casts, dễ sai khi query SELECT order thay đổi.
+Index/cast-based mapping breaks easily when query `SELECT` order changes.
 
-**6. `Tuple` tốt hơn `Object[]` ở điểm nào?**
+**6. How is `Tuple` better than `Object[]`?**
 
-Có thể truy cập alias và typed values thay vì chỉ numeric indices.
+Supports alias access and typed retrieval instead of numeric indices alone.
 
-**7. JPQL constructor expression dùng cú pháp nào?**
+**7. What syntax does a JPQL constructor expression use?**
 
-`select new full.package.Dto(args...)` với constructor phù hợp.
+`select new full.package.Dto(args...)` with a matching constructor.
 
-**8. Java record có dùng làm JPQL DTO không?**
+**8. Can Java records serve as JPQL DTOs?**
 
-Có, nếu canonical constructor và selected argument types/order phù hợp provider/JPA query.
+Yes, when the canonical constructor and selected argument types/order match the provider/JPA query.
 
-**9. Spring interface-based projection có phải JPA chuẩn không?**
+**9. Are Spring interface-based projections standard JPA?**
 
-Không, là tính năng Spring Data JPA.
+No, they are a Spring Data JPA feature.
 
-**10. Interface nested projection có luôn chỉ fetch đúng hai columns không?**
+**10. Do nested interface projections always fetch strictly two columns?**
 
-Không; joins/nested attributes có thể làm nhiều dữ liệu hơn được đọc.
+No; joins/nested attributes can cause more data to be read.
 
-**11. Muốn đếm orders có nên dùng `findAll().size()` không?**
+**11. To count orders, should you use `findAll().size()`?**
 
-Không với tập lớn; dùng `COUNT` query.
+Not for large sets; use a `COUNT` query.
 
-**12. Kiểu JPQL `COUNT` là gì?**
+**12. What is the return type of JPQL `COUNT`?**
 
 `Long`.
 
-**13. `SUM(BigDecimal)` thường trả gì theo JPQL?**
+**13. What does `SUM(BigDecimal)` typically return in JPQL?**
 
 `BigDecimal`.
 
-**14. `AVG` trong JPQL thường trả gì?**
+**14. What does `AVG` typically return in JPQL?**
 
-`Double`, nên cân nhắc độ chính xác khi tính tiền.
+`Double`, so precision must be considered for money.
 
-**15. `SUM` không có input rows trả gì?**
+**15. What does `SUM` return with zero input rows?**
 
-NULL trong aggregate không nhóm; có thể dùng COALESCE/app fallback theo contract.
+`NULL` in ungrouped aggregates; `COALESCE` or application fallback can be used per contract.
 
-**16. `COUNT` không có input rows trả gì?**
+**16. What does `COUNT` return with zero input rows?**
 
-`0L` nếu là aggregate không GROUP BY.
+`0L` in an aggregate without `GROUP BY`.
 
-**17. Grouped query không có matches trả gì?**
+**17. What does a grouped query return when nothing matches?**
 
-Thông thường danh sách groups rỗng, không phải một row default.
+Normally an empty list of groups, not a default row.
 
-**18. `COUNT(*)` và `COUNT(optionalColumn)` có giống nhau không?**
+**18. Are `COUNT(*)` and `COUNT(optionalColumn)` identical?**
 
-Không; COUNT(column) bỏ NULL values.
+No; `COUNT(column)` skips `NULL` values.
 
-**19. Tại sao GROUP BY customerName có thể sai?**
+**19. Why can `GROUP BY customerName` be wrong?**
 
-Hai customers khác nhau có thể trùng display name; cần stable ID.
+Two different customers can share a display name; a stable ID is needed.
 
-**20. `HAVING` khác `WHERE` thế nào?**
+**20. How does `HAVING` differ from `WHERE`?**
 
-WHERE lọc rows trước grouping; HAVING lọc groups sau aggregate.
+`WHERE` filters rows before grouping; `HAVING` filters groups after aggregation.
 
-**21. Muốn khách có ít nhất 5 đơn đặt điều kiện ở đâu?**
+**21. Where do you place a condition requiring customers to have at least 5 orders?**
 
 `HAVING COUNT(order) >= 5`.
 
-**22. `GROUP BY` có tự sắp kết quả không?**
+**22. Does `GROUP BY` sort results automatically?**
 
-Không; cần ORDER BY.
+No; `ORDER BY` is required.
 
-**23. `CASE WHEN` dùng để làm gì trong aggregate?**
+**23. What is `CASE WHEN` used for inside aggregates?**
 
-Đếm/tính có điều kiện các nhóm trạng thái trong cùng query.
+Conditionally counting or summing status groups within a single query.
 
-**24. Vì sao SUM order total sau join items có thể sai?**
+**24. Why can summing order totals after joining items be wrong?**
 
-Order-level amount lặp lại theo số item rows.
+Order-level amounts repeat across item rows.
 
-**25. `SUM(DISTINCT amount)` có giải quyết đúng không?**
+**25. Does `SUM(DISTINCT amount)` solve it properly?**
 
-Không; hai orders khác nhau cùng amount sẽ bị gộp mất.
+No; two distinct orders with equal amounts collapse into one.
 
-**26. Muốn đếm distinct orders sau join dùng gì?**
+**26. What do you use to count distinct orders after a join?**
 
-`COUNT(DISTINCT order.id)` hoặc bỏ join nếu không cần.
+`COUNT(DISTINCT order.id)` or omit the unnecessary join.
 
-**27. `COUNT(items)` có phải tổng số lượng sản phẩm không?**
+**27. Is `COUNT(items)` total product units sold?**
 
-Không; nó đếm item rows. Muốn số đơn vị bán thường dùng `SUM(quantity)`.
+No; it counts item rows. Use `SUM(quantity)` for units sold.
 
-**28. Join hai to-many collections có vấn đề gì?**
+**28. What is the problem with joining two to-many collections?**
 
-Có thể tạo phép nhân số lượng rows (fan-out) và làm tổng hợp sai.
+It can cause row multiplication (fan-out) and distort aggregations.
 
-**29. Khi nào `EXISTS` hữu ích?**
+**29. When is `EXISTS` useful?**
 
-Khi chỉ cần kiểm tra có related rows mà không muốn nhân parent rows qua join.
+When checking for related rows without multiplying parent rows via a join.
 
-**30. Khi nào pre-aggregation CTE hữu ích?**
+**30. When are pre-aggregation CTEs useful?**
 
-Khi cần tổng hợp nhiều child sources về cùng parent grain trước khi join.
+When aggregating multiple child sources down to the same parent grain before joining.
 
-**31. LEFT JOIN khách không có order, dùng `COUNT(*)` hay `COUNT(o.id)`?**
+**31. When `LEFT JOIN`ing customers with no orders, use `COUNT(*)` or `COUNT(o.id)`?**
 
-`COUNT(o.id)` để trả 0 cho khách không có matched orders.
+`COUNT(o.id)` so customers with zero matched orders get 0.
 
-**32. Vì sao WHERE trên left-joined child có thể mất các parent rows?**
+**32. Why can a `WHERE` filter on a left-joined child drop parent rows?**
 
-Nó loại null-extended rows, làm LEFT JOIN hoạt động như INNER JOIN với filter đó.
+It eliminates null-extended rows, turning the `LEFT JOIN` into an `INNER JOIN` for that filter.
 
-**33. Đếm total pages của grouped report bằng count orders có đúng không?**
+**33. Is counting total pages of a grouped report by counting orders right?**
 
-Không; cần count groups sau filters/HAVING.
+No; count groups after filters/`HAVING`.
 
-**34. `COUNT(DISTINCT customerId)` có luôn đủ khi query có HAVING không?**
+**34. Is `COUNT(DISTINCT customerId)` always enough when a query has `HAVING`?**
 
-Không; nó không tự áp HAVING aggregate predicate lên groups.
+No; it does not apply the `HAVING` aggregate predicate to groups.
 
-**35. Stable pagination cần gì?**
+**35. What does stable pagination require?**
 
-ORDER BY với tie-breaker xác định và consistency/snapshot policy phù hợp.
+`ORDER BY` with a deterministic tie-breaker and an appropriate consistency/snapshot policy.
 
-**36. Keyset giúp gì?**
+**36. What does keyset pagination help with?**
 
-Giảm chi phí bỏ qua OFFSET lớn cho những queries có ordering và seek predicates phù hợp.
+Reduces the cost of skipping large `OFFSET`s for queries with matching ordering and seek predicates.
 
-**37. Keyset trên top revenue realtime có khó khăn gì?**
+**37. What is difficult about keyset pagination over real-time top revenue?**
 
-Aggregate sort key có thể đổi giữa pages; cần snapshot/read model nếu muốn ổn định.
+Aggregate sort keys can shift between pages; snapshots/read models are needed for stability.
 
-**38. Báo cáo theo ngày dùng UTC hay tenant local time?**
+**38. Should daily reports use UTC or tenant local time?**
 
-Phải định nghĩa theo business contract; không tự chọn UTC nếu UI kỳ vọng local date.
+Must be defined by the business contract; never pick UTC automatically if the UI expects local dates.
 
-**39. Vì sao `[from,to)` thường tốt hơn inclusive end-of-day?**
+**39. Why is `[from, to)` usually better than inclusive end-of-day?**
 
-Tránh lỗi precision/ranh giới và dễ ghép khoảng liên tiếp.
+Avoids precision/boundary bugs and composes adjacent intervals cleanly.
 
-**40. `GROUP BY date` có tạo ngày zero revenue không?**
+**40. Does `GROUP BY date` generate zero-revenue days?**
 
-Không; cần calendar/date series hoặc application zero-fill.
+No; a calendar/date series or application zero-fill is needed.
 
-**41. Có được cộng 100 USD và 200 VND trực tiếp không?**
+**41. Can 100 USD and 200 VND be summed directly?**
 
-Không, trừ khi đã quy đổi theo tỷ giá/policy xác định.
+No, unless converted under an explicit FX policy.
 
-**42. Tại sao current product price không dùng để tính historical revenue?**
+**42. Why shouldn't current product prices be used for historical revenue?**
 
-Vì giá thay đổi; phải dùng captured order/item price hoặc immutable ledger.
+Prices change; use captured order/item prices or immutable ledgers.
 
-**43. Native SQL có luôn nhanh hơn JPQL không?**
+**43. Is native SQL always faster than JPQL?**
 
-Không; phải so generated SQL và execution plans.
+No; compare generated SQL and execution plans.
 
-**44. Khi nào nên dùng native SQL?**
+**44. When should native SQL be used?**
 
-Khi cần CTE/window/time bucket/DB-specific analytic features hoặc query plan control vượt portable JPQL.
+When CTEs, window functions, time buckets, DB-specific analytics, or plan control exceed portable JPQL.
 
-**45. `@SqlResultSetMapping` dùng để làm gì?**
+**45. What is `@SqlResultSetMapping` used for?**
 
-Định nghĩa cách map native query result columns sang objects/constructors/entities theo JPA.
+Defines how native query result columns map to objects, constructors, or entities in JPA.
 
-**46. Window `ROW_NUMBER` khác `DENSE_RANK` thế nào?**
+**46. How does window `ROW_NUMBER` differ from `DENSE_RANK`?**
 
-ROW_NUMBER gán vị trí riêng; DENSE_RANK giữ ties cùng rank và không nhảy số.
+`ROW_NUMBER` assigns unique positions; `DENSE_RANK` keeps ties at the same rank without gaps.
 
-**47. `ROWS 6 PRECEDING` có luôn là 7 calendar days không?**
+**47. Is `ROWS 6 PRECEDING` always 7 calendar days?**
 
-Không nếu daily series thiếu zero days; đó là 7 rows gần nhất.
+No if the daily series lacks zero days; it means the 7 most recent rows.
 
-**48. Criteria `cb.construct` tạo ra gì?**
+**48. What does Criteria `cb.construct` create?**
 
-DTO constructor projection.
+A DTO constructor projection.
 
-**49. Criteria API có tự tránh join multiplication không?**
+**49. Does Criteria API automatically prevent join multiplication?**
 
-Không. Vẫn phải thiết kế grain/join đúng.
+No. You still must design grain and joins properly.
 
-**50. `getResultStream` có bảo đảm server-side cursor không?**
+**50. Does `getResultStream` guarantee a server-side cursor?**
 
-Không; cần kiểm tra provider/driver/fetch size.
+No; verify provider/driver/fetch size.
 
-**51. Có index nghĩa là optimizer chắc chắn dùng không?**
+**51. Does having an index mean the optimizer will definitely use it?**
 
-Không; planner quyết định dựa trên cost/statistics.
+No; the planner decides based on cost and statistics.
 
-**52. Covering index có miễn phí không?**
+**52. Are covering indexes free?**
 
-Không, tăng storage và write maintenance.
+No, they increase storage and write maintenance.
 
-**53. Report trên read replica có luôn realtime không?**
+**53. Are reports on read replicas always real-time?**
 
-Không, có replication lag.
+No, there is replication lag.
 
-**54. Cache key báo cáo bắt buộc chứa gì?**
+**54. What must report cache keys include?**
 
-Các dimensions/filter/security scope như tenant, currency, timezone, range, version theo contract.
+Dimensions, filters, and security scope such as tenant, currency, timezone, range, and version per contract.
 
-**55. Materialized view có luôn thấy update mới không?**
+**55. Do materialized views always reflect recent updates immediately?**
 
-Không; phụ thuộc refresh/incremental pipeline.
+No; depends on refresh/incremental pipelines.
 
-**56. Daily summary table cần gì để đáng tin?**
+**56. What does a daily summary table need to be trustworthy?**
 
-Grain rõ, update logic, idempotency, watermark và reconciliation.
+Clear grain, update logic, idempotency, watermarks, and reconciliation.
 
-**57. Vì sao dashboard hai cards có thể lệch nhau?**
+**57. Why can two dashboard cards diverge?**
 
-Khác filters, snapshot times, currency/timezone, cache freshness hoặc query logic.
+Different filters, snapshot times, currency/timezone, cache freshness, or query logic.
 
-**58. Báo cáo có cần authorization không nếu chỉ trả tổng số?**
+**58. Do reports still need authorization if they return only totals?**
 
-Có. Aggregated metrics vẫn có thể nhạy cảm.
+Yes. Aggregated metrics can still be sensitive.
 
-**59. Muốn chứng minh query report đúng cần test gì?**
+**59. What must be tested to prove a report query is accurate?**
 
-Known fixtures, expected aggregates, edge cases join fan-out, no-data, currencies, tenant scope và time boundaries.
+Known fixtures, expected aggregates, join fan-out edge cases, no-data, currencies, tenant scope, and time boundaries.
 
-**60. Muốn chứng minh query report nhanh cần kiểm tra gì?**
+**60. What must be checked to prove a report query is fast?**
 
-Generated SQL, EXPLAIN/ANALYZE, representative data, p95 latency, memory/network, concurrency và index costs.
+Generated SQL, `EXPLAIN`/`ANALYZE`, representative data, p95 latency, memory/network, concurrency, and index costs.
 
-## 45. Bảng quyết định: chọn kỹ thuật theo bài toán
+## 45. Decision Table: Choosing Techniques by Problem
 
-| Bài toán | Kỹ thuật xuất phát | Khi cần chuyển hướng |
+| Problem | Starting Technique | When to Pivot |
 |---|---|---|
-| Đổi trạng thái một đơn | Load managed entity | Fetch plan/batch association khi cần |
-| List 50 orders | JPQL DTO/record projection | Keyset khi OFFSET sâu, read model nếu UI nhiều dimensions |
-| Đếm đơn theo tenant/status | Scalar COUNT | Cached summary nếu gọi dày và source cực lớn |
-| Tổng tiền một currency | Scalar SUM + NULL handling | Ledger/summary nếu financial semantics phức tạp |
-| Count theo status | GROUP BY + DTO/record | Conditional aggregate nếu cần một row nhiều trạng thái |
-| Doanh thu theo khách | JOIN many-to-one + GROUP BY stable ID | Native CTE nếu thêm các child metrics khác grain |
-| Có khách không có đơn | Customer root + LEFT JOIN | Calendar/dimension table khi thiếu master rows |
-| Đếm unique orders sau join items | COUNT(DISTINCT order.id) hoặc EXISTS | Bỏ join nếu có thể |
-| Tổng tiền order sau join items | Tổng hợp từ Orders trước | Pre-aggregate hoặc EXISTS, không SUM(DISTINCT amount) |
-| Top products theo units | SUM(item.quantity) GROUP BY SKU | Snapshot product name/UOM; native/summary theo scale |
-| Doanh thu theo ngày local | Timezone-safe date bucket + nửa mở boundaries | Calendar table, native SQL, summary table |
-| Top 3 mỗi tenant | Native CTE + ROW_NUMBER | Summary/warehouse nếu data lớn |
+| Mutate one order's status | Load managed entity | Add fetch plan / batch associations as needed |
+| List 50 orders | JPQL DTO/record projection | Keyset when `OFFSET` is deep; read model if UI has many dimensions |
+| Count orders by tenant/status | Scalar `COUNT` | Cached summary if high-frequency over huge source |
+| Sum amount in one currency | Scalar `SUM` + NULL handling | Ledger/summary if financial semantics are complex |
+| Count by status | `GROUP BY` + DTO/record | Conditional aggregate if needing multiple statuses on one row |
+| Revenue by customer | Many-to-one `JOIN` + `GROUP BY` stable ID | Native CTE if adding child metrics of another grain |
+| Include customers with zero orders | `Customer` root + `LEFT JOIN` | Calendar/dimension table when master rows are absent |
+| Count unique orders after joining items | `COUNT(DISTINCT order.id)` or `EXISTS` | Drop join if unneeded |
+| Sum order totals after joining items | Aggregate from `Orders` first | Pre-aggregate or `EXISTS`, never `SUM(DISTINCT amount)` |
+| Top products by units | `SUM(item.quantity) GROUP BY SKU` | Snapshot product name/UOM; native/summary at scale |
+| Revenue by local day | Timezone-safe date bucket + half-open boundaries | Calendar table, native SQL, summary table |
+| Top 3 per tenant | Native CTE + `ROW_NUMBER` | Summary/warehouse at large scale |
 | Rolling average | Daily series + window function | Precomputed time-series |
-| Báo cáo có filters động | Criteria/typed query builder | Query DSL/report definition engine có allowlists |
-| Grouped report có pagination | DTO + count groups đúng | Slice/keyset/snapshot nếu count đắt |
-| Xuất 5 triệu rows | Keyset batches hoặc verified cursor stream | Async job + object storage |
-| Dashboard refresh dày | Cache với tenant/freshness scope | Materialized view/summary/OLAP |
-| Báo cáo kế toán audit | Ledger + snapshot/report version | Dedicated reconciled analytical pipeline |
+| Reports with dynamic filters | Criteria / typed query builder | Query DSL / allowlisted report engine |
+| Paginated grouped report | DTO + accurate group count | `Slice`/keyset/snapshot if count is costly |
+| Export 5 million rows | Keyset batches or verified cursor stream | Async job + object storage |
+| Frequently refreshed dashboard | Cache with tenant/freshness scope | Materialized view / summary / OLAP |
+| Audited accounting report | Ledger + snapshot/report version | Dedicated reconciled analytical pipeline |
 
-### 45.1. Quy tắc chọn bắt đầu đơn giản
+### 45.1. Rule of Starting Simple
 
-Không cần mở đầu bằng warehouse, event pipeline và một hệ thống tổng hợp riêng cho báo cáo có 2.000 orders. Có thể bắt đầu bằng JPQL DTO và một index phù hợp. Khi volume, traffic hoặc metric complexity tăng, đo rồi nâng cấp kiến trúc.
+Do not start with a warehouse, event pipeline, and dedicated aggregation system for a report over 2,000 orders. Start with JPQL DTOs and an appropriate index. As volume, traffic, or metric complexity grows, measure and then upgrade architecture.
 
-### 45.2. Không bắt đầu bằng kỹ thuật trước định nghĩa metric
+### 45.2. Do Not Pick Technology Before Defining Metrics
 
-Nếu “doanh thu” chưa rõ có tính refunded orders không, dù JPQL hay CTE/window/materialized view đều có thể trả số sai. Business metric definition phải được viết rõ và thống nhất với owners.
+If "revenue" has not clarified whether refunded orders are included, JPQL, CTEs, windows, and materialized views will all return wrong numbers. Business metric definitions must be written down and agreed upon with owners.
 
-### 45.3. Không dùng một data model cho mọi use case
+### 45.3. Do Not Use One Data Model for Every Use Case
 
-Command model phục vụ invariants và transactions. Reporting read model phục vụ dimensions, aggregates và latency. Hai mô hình có thể dùng chung DB/JPA ban đầu; khi cần, có thể tách read model mà không ép entities thành DTO reports.
+The command model serves invariants and transactions. The reporting read model serves dimensions, aggregates, and latency. Both can share a DB/JPA initially; when needed, separate the read model without forcing entities to act as DTO reports.
 
-## 46. Checklist xây truy vấn báo cáo an toàn, chính xác và nhanh
+## 46. Checklist for Building Safe, Accurate, and Fast Reporting Queries
 
-### 46.1. Metric definition
+### 46.1. Metric Definition
 
-1. **Mục đích:** màn hình đang cần metric hay details?
-2. **Grain:** mỗi source row là order, item, payment, customer hay ngày?
-3. **Danh sách dimensions:** tenant, customer, date bucket, status, currency, product, channel.
-4. **Measure:** count orders, sum amount, sum quantity, average, distinct customers?
-5. **Status policy:** paid, shipped, canceled, refunded được tính thế nào?
-6. **Money policy:** currency grouping, FX rates, rounding, taxes, discounts và refunds?
-7. **Time policy:** timezone, UTC boundaries, fiscal calendar và late data?
-8. **Freshness:** realtime, eventual, daily cutoff hay audited snapshot?
-9. **Data scope:** user/tenant authorization và minimum group-size privacy requirements?
+1. **Purpose:** does the screen need metrics or details?
+2. **Grain:** is each source row an order, item, payment, customer, or day?
+3. **Dimensions:** tenant, customer, date bucket, status, currency, product, channel.
+4. **Measure:** order count, sum amount, sum quantity, average, distinct customers?
+5. **Status policy:** how are paid, shipped, cancelled, and refunded handled?
+6. **Money policy:** currency grouping, FX rates, rounding, taxes, discounts, and refunds?
+7. **Time policy:** timezone, UTC boundaries, fiscal calendar, and late data?
+8. **Freshness:** real-time, eventual, daily cutoff, or audited snapshot?
+9. **Data scope:** user/tenant authorization and minimum group-size privacy requirements?
 
-### 46.2. Projection design
+### 46.2. Projection Design
 
-10. Report có thực sự cần managed entities không?
-11. Nếu chỉ hiển thị vài fields, đã chọn DTO/record/interface/scalar projection phù hợp?
-12. Constructor expression arguments có đúng thứ tự/types?
-13. Numeric `COUNT`/`SUM`/`AVG` types và NULL cases được xử lý?
-14. API DTO có tránh lộ persistence `Tuple`/`Object[]`/lazy proxies?
-15. Nested projections có gây joins/phát sinh loading không?
-16. Nếu dynamic fields, aliases/types có stable contract không?
+10. Does the report truly need managed entities?
+11. If displaying only a few fields, is an appropriate DTO/record/interface/scalar projection chosen?
+12. Are constructor expression arguments in the right order and types?
+13. Are numeric `COUNT`/`SUM`/`AVG` types and `NULL` cases handled?
+14. Do API DTOs avoid leaking persistence `Tuple`/`Object[]`/lazy proxies?
+15. Do nested projections trigger extra joins/loading?
+16. If fields are dynamic, do aliases/types have a stable contract?
 
-### 46.3. Query semantics
+### 46.3. Query Semantics
 
-17. WHERE lọc đúng tenant/status/currency/date trước aggregation?
-18. GROUP BY dùng stable identity, không chỉ display name?
-19. HAVING áp sau aggregate đúng định nghĩa?
-20. Mọi non-aggregate selected expressions có hợp lệ trong GROUP BY?
-21. JOIN cardinality có nhân metric source rows?
-22. Nếu count orders qua items, có dùng DISTINCT ID/EXISTS?
-23. Nếu SUM order total, đã tránh to-many join duplication?
-24. LEFT JOIN có giữ zero-data groups khi cần, và filter nằm đúng ON/WHERE?
-25. No-data: scalar NULL/zero và group empty list có đúng API contract?
-26. Có ORDER BY và stable tie-breaker trước pagination?
-27. Total groups/countQuery có cùng filters và HAVING không?
-28. Date series đủ ngày hay thiếu zero buckets?
-29. Currency/units có đồng nhất trước phép cộng?
-30. Source số liệu lịch sử có immutable captured values hay không?
+17. Does `WHERE` filter tenant/status/currency/date accurately before aggregation?
+18. Does `GROUP BY` use stable identity rather than display name alone?
+19. Does `HAVING` filter after aggregation per definition?
+20. Are all non-aggregate selected expressions valid in `GROUP BY`?
+21. Does `JOIN` cardinality multiply metric source rows?
+22. When counting orders through items, are `DISTINCT` ID or `EXISTS` used?
+23. When summing order totals, is to-many join duplication avoided?
+24. Does `LEFT JOIN` preserve zero-data groups when needed, with filters placed properly in `ON`/`WHERE`?
+25. No-data: do scalar `NULL`/zero and empty group lists match the API contract?
+26. Are `ORDER BY` and a stable tie-breaker applied before pagination?
+27. Do total groups / `countQuery` share identical filters and `HAVING`?
+28. Is the date series complete or missing zero buckets?
+29. Are currencies/units uniform prior to summation?
+30. Are historical sources immutable captured values?
 
 ### 46.4. Performance
 
-31. Query đã chọn ít columns/rows nhất phù hợp?
-32. SQL generated bởi JPQL/Criteria/Spring Data đã được xem?
-33. Có N+1 hoặc join fetch không cần thiết không?
-34. Index candidates có phù hợp WHERE/JOIN/ORDER BY thực tế?
-35. EXPLAIN/ANALYZE với data đại diện có chỉ ra scan/sort/hash bottleneck?
-36. Có redundant indexes làm tăng write overhead không?
-37. Pagination có dùng OFFSET quá sâu hoặc count distinct rất đắt?
-38. Report có giới hạn date range, group count, timeout và output bytes?
-39. Streaming có thực sự bounded memory trên provider/driver hiện tại?
-40. Cache/read replica/materialized view có phù hợp traffic/freshness requirement?
+31. Does the query select the fewest suitable columns/rows?
+32. Was SQL generated by JPQL/Criteria/Spring Data inspected?
+33. Are there any N+1 or unnecessary join fetches?
+34. Do index candidates match actual `WHERE`/`JOIN`/`ORDER BY`?
+35. Does `EXPLAIN`/`ANALYZE` on representative data reveal scan/sort/hash bottlenecks?
+36. Are there redundant indexes inflating write overhead?
+37. Does pagination use deep `OFFSET` or very expensive `COUNT DISTINCT`?
+38. Does the report cap date ranges, group counts, timeouts, and output bytes?
+39. Is streaming genuinely bounded-memory on the current provider/driver?
+40. Do caches / read replicas / materialized views match traffic and freshness requirements?
 
-### 46.5. Operational correctness
+### 46.5. Operational Correctness
 
-41. Native SQL có parameter binding/allowlist sorts?
-42. Cache keys và report snapshots có tenant/currency/timezone/filter/version không?
-43. Query giữa nhiều report cards có cùng snapshot/cutoff khi cần?
-44. Materialized summaries có idempotency/rebuild/reconciliation?
-45. Read replica có lag monitoring và as-of timestamp thực?
-46. Async exports có restartability, access control và retention?
-47. Tests có fan-out, duplicate equal amounts, zero groups và mixed currencies?
-48. Test timezone boundary/partial refund/late-arriving events?
-49. Integration tests dùng database/dialect và migrations đủ gần production?
-50. Metrics gồm query plan, p95 latency, DB reads, memory và reporting error rate?
+41. Does native SQL use parameter binding and allowlisted sorts?
+42. Do cache keys and report snapshots include tenant/currency/timezone/filter/version?
+43. Do queries across multiple dashboard cards share a snapshot/cutoff when needed?
+44. Do materialized summaries have idempotency, rebuilds, and reconciliation?
+45. Do read replicas have lag monitoring and genuine as-of timestamps?
+46. Do async exports support restartability, access control, and retention?
+47. Do tests cover fan-out, duplicate equal amounts, zero groups, and mixed currencies?
+48. Are timezone boundaries, partial refunds, and late-arriving events tested?
+49. Do integration tests use a database/dialect and migrations close to production?
+50. Do metrics track query plans, p95 latency, DB reads, memory, and reporting error rates?
 
-## 47. Tài liệu và hướng đọc tiếp
+## 47. Further Reading and References
 
-Khi áp dụng vào project thực tế, hãy ưu tiên đặc tả/provider version đúng với ứng dụng:
+When applying to a real project, consult the specification/provider version matching your application:
 
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): JPQL SELECT, constructor expressions, GROUP BY/HAVING, aggregate functions, Criteria API, typed queries.
-- [Jakarta Persistence 3.2 API](https://jakarta.ee/specifications/persistence/3.2/apidocs/): `Tuple`, `CriteriaBuilder`, `Query` và các kiểu API liên quan.
-- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/): interface/class-based projections, repository queries, pagination, countQuery.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): JPQL `SELECT`, constructor expressions, `GROUP BY`/`HAVING`, aggregate functions, Criteria API, typed queries.
+- [Jakarta Persistence 3.2 API](https://jakarta.ee/specifications/persistence/3.2/apidocs/): `Tuple`, `CriteriaBuilder`, `Query`, and related API types.
+- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/): interface/class-based projections, repository queries, pagination, `countQuery`.
 - [PostgreSQL Documentation](https://www.postgresql.org/docs/current/): aggregate functions, window functions, `EXPLAIN`, indexes, materialized views, date/time functions.
-- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html): JPQL/HQL, DTO projections, query execution, fetch plans và provider-specific behavior.
+- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html): JPQL/HQL, DTO projections, query execution, fetch plans, and provider-specific behavior.
 
-Các đường dẫn là tài liệu tham khảo để đối chiếu API/version khi triển khai; không nên suy ra mọi HQL extension hay mọi cú pháp PostgreSQL là JPQL portable.
+These links serve as reference documentation to verify APIs/versions during implementation; do not assume every HQL extension or PostgreSQL syntax is portable JPQL.
 
-## 48. Tổng kết
+## 48. Summary
 
-**Lựa chọn projection và truy vấn tổng hợp cho nhu cầu báo cáo** đòi hỏi phân biệt hai việc: *trả về dữ liệu ở hình dạng nào* và *tính toán số liệu ở grain nào*. Tối ưu tốt nhất là **đúng metric trước, giảm dữ liệu không cần thiết, rồi mới đo execution plan và scale kiến trúc**.
+**Choosing projections and aggregate queries for reporting needs** requires distinguishing two questions: *what shape to return data in* and *at what grain to compute metrics*. The best optimization is **getting the metric right first, trimming unneeded data second, and only then tuning execution plans and scaling architecture**.
 
-### 48.1. Các quy tắc cốt lõi
+### 48.1. Core Rules
 
-1. **Đừng tải entity graph chỉ để hiển thị số liệu.** Với list/report ổn định, DTO/record projection giúp chọn đúng fields và giảm object hydration/persistence context overhead.
-2. **Dùng scalar aggregates cho một metric** như `COUNT`/`SUM`, nhớ kiểu `COUNT=Long`, `AVG=Double` và NULL semantics của `SUM`.
-3. **Dùng `GROUP BY` + DTO cho các breakdown** theo customer/status/currency; `HAVING` áp điều kiện sau nhóm, `WHERE` lọc source rows trước nhóm.
-4. **Group theo identity ổn định**, không chỉ display name có thể trùng.
-5. **Biết grain trước khi join.** To-many joins có thể nhân order rows, làm cả COUNT và SUM sai. `COUNT(DISTINCT order.id)` giải quyết distinct count, nhưng `SUM(DISTINCT amount)` không thay một metric đúng grain.
-6. **Dùng `EXISTS` hoặc pre-aggregation** khi chỉ cần kiểm tra child tồn tại hoặc muốn ghép nhiều child aggregates mà không nhân hàng.
-7. **LEFT JOIN cần hiểu ON/WHERE và NULL**, đặc biệt khi phải hiển thị khách/ngày không có dữ liệu.
-8. **Money và time cần business policy.** Không cộng khác currency, không dùng current price thay giá lịch sử, không group UTC days nếu báo cáo tính theo timezone địa phương.
-9. **Grouped pagination đếm số groups**, không dùng total source rows; thêm stable tie-breaker và cân nhắc keyset/snapshot nếu số liệu thay đổi.
-10. **JPQL/Criteria tốt cho report vừa phải**, native SQL thích hợp khi cần CTE, window functions, time buckets và DB-specific analytical features.
-11. **Đọc SQL thực tế và đo EXPLAIN**, indexes, sorting, memory, network, p95 latency, concurrency. Một DTO query vẫn có thể chậm nếu scan/aggregate quá lớn.
-12. **Dùng cache/replica/materialized views/summary tables khi workload đòi hỏi**, nhưng phải định nghĩa freshness, security scope, snapshot và reconciliation.
-13. **Kiểm thử số học và dữ liệu cạnh tranh**, đặc biệt fan-out, same amounts, zero results, timezone boundaries, refunds, mixed currencies và cross-tenant isolation.
+1. **Do not load entity graphs just to display numbers.** For stable lists/reports, DTO/record projections select only needed fields and cut object hydration / persistence context overhead.
+2. **Use scalar aggregates for single metrics** such as `COUNT`/`SUM`, keeping in mind `COUNT=Long`, `AVG=Double`, and `SUM`'s `NULL` semantics.
+3. **Use `GROUP BY` + DTO for breakdowns** by customer/status/currency; `HAVING` filters after grouping, `WHERE` filters source rows before grouping.
+4. **Group by stable identity**, not display names that can collide.
+5. **Know the grain before joining.** To-many joins can multiply order rows, breaking both `COUNT` and `SUM`. `COUNT(DISTINCT order.id)` fixes distinct counts, yet `SUM(DISTINCT amount)` never replaces a grain-accurate metric.
+6. **Use `EXISTS` or pre-aggregation** when merely checking child existence or combining multiple child aggregates without multiplying rows.
+7. **`LEFT JOIN` requires understanding `ON`/`WHERE` and `NULL`**, especially when showing customers/days without data.
+8. **Money and time require business policies.** Never sum different currencies, never use current prices for historical figures, and never group by UTC days if reports follow local timezones.
+9. **Grouped pagination counts groups**, not total source rows; add a stable tie-breaker and consider keyset/snapshots if figures shift.
+10. **JPQL/Criteria fit moderate reports**, while native SQL fits when CTEs, window functions, time buckets, and DB-specific analytical features are needed.
+11. **Read actual SQL and measure `EXPLAIN`**, indexes, sorting, memory, network, p95 latency, and concurrency. A DTO query can still be slow if scans/aggregates are huge.
+12. **Use caches/replicas/materialized views/summary tables when workloads demand**, while defining freshness, security scope, snapshots, and reconciliation.
+13. **Test arithmetic and edge-case data**, especially fan-out, identical amounts, zero results, timezone boundaries, refunds, mixed currencies, and cross-tenant isolation.
 
-### 48.2. Quy trình đơn giản có thể nhớ
+### 48.2. Simple Process to Remember
 
 ```text
 Business report requirement
@@ -3422,4 +3422,4 @@ Scale with cache, replica, summary or OLAP
 Monitor freshness, reconcile, retest
 ```
 
-> **Nguyên tắc thực hành:** *Báo cáo hiệu quả không phải là query trả ít object nhất bằng mọi giá, mà là query trả đúng số liệu, đúng phạm vi và đúng thời điểm với chi phí hợp lý. Projection giải quyết hình dạng dữ liệu; aggregation giải quyết phép tính; execution plan và read-model architecture giải quyết quy mô.*
+> **Practical principle:** *An effective report is not the query returning the fewest objects at all costs, but the query returning exact numbers, at the right scope, and at the right time for a reasonable cost. Projection solves data shape; aggregation solves computation; execution plans and read-model architecture solve scale.*

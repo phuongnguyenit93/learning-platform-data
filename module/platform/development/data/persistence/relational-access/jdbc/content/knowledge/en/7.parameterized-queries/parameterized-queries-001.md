@@ -1,40 +1,40 @@
-# Vai trò của `PreparedStatement` và câu SQL có tham số trong JDBC
+# The Role of `PreparedStatement` and Parameterized SQL in JDBC
 
-Trong một ứng dụng sử dụng **JDBC (Java Database Connectivity)** để làm việc với cơ sở dữ liệu quan hệ, phần lớn câu SQL cần nhận dữ liệu thay đổi theo từng yêu cầu: email người dùng, mã sản phẩm, khoảng giá, trạng thái đơn hàng hoặc thời gian tạo. Cách truyền những giá trị này vào SQL ảnh hưởng trực tiếp đến **tính an toàn, tính đúng đắn và khả năng bảo trì** của ứng dụng.
+In an application using **JDBC (Java Database Connectivity)** to work with a relational database, most SQL statements need to accept data that changes per request: user email, product ID, price range, order status, or creation timestamp. How these values are passed into SQL directly affects the **safety, correctness, and maintainability** of the application.
 
-`PreparedStatement` là giao diện JDBC dành cho câu lệnh SQL đã được xác định cấu trúc, có thể chứa **dấu giữ chỗ `?` (parameter marker)** để nhận giá trị ở thời điểm thực thi. Đây là lựa chọn thông dụng khi ứng dụng cần chạy `SELECT`, `INSERT`, `UPDATE` hoặc `DELETE` với dữ liệu đầu vào.
+`PreparedStatement` is the JDBC interface for an SQL statement whose structure has been defined and which may contain **`?` placeholders (parameter markers)** to receive values at execution time. It is the standard choice when an application needs to run `SELECT`, `INSERT`, `UPDATE`, or `DELETE` with input data.
 
-## 1. Vì sao không nên ghép dữ liệu vào chuỗi SQL?
+## 1. Why shouldn't data be concatenated into SQL strings?
 
-Giả sử ứng dụng cần tìm tài khoản theo email. Cách ghép chuỗi sau đây có vấn đề:
+Suppose an application needs to look up an account by email. The following string concatenation approach is problematic:
 
 ```java
-String email = requestEmail; // Giá trị đến từ người dùng
+String email = requestEmail; // Value coming from the user
 String sql = "SELECT id, email FROM users WHERE email = '" + email + "'";
 
 try (Statement statement = connection.createStatement();
      ResultSet resultSet = statement.executeQuery(sql)) {
-    // Xử lý kết quả
+    // Process results
 }
 ```
 
-Nếu `requestEmail` chứa dấu nháy đơn hoặc cú pháp SQL, dữ liệu có thể làm thay đổi ý nghĩa câu lệnh. Ví dụ, giá trị đầu vào:
+If `requestEmail` contains single quotes or SQL syntax, the data can alter the meaning of the statement. For example, the input value:
 
 ```text
 ' OR '1'='1
 ```
 
-sẽ tạo thành câu truy vấn có điều kiện gần như luôn đúng:
+will produce a query whose condition is almost always true:
 
 ```sql
 SELECT id, email FROM users WHERE email = '' OR '1'='1'
 ```
 
-Đây là một dạng **SQL injection**: dữ liệu chưa được tin cậy bị diễn giải như một phần cú pháp SQL. Ngoài rủi ro bảo mật, việc nối chuỗi còn khiến lập trình viên phải tự xử lý dấu nháy, ký tự đặc biệt, định dạng ngày và kiểu số theo từng hệ quản trị cơ sở dữ liệu.
+This is a form of **SQL injection**: untrusted data is interpreted as part of the SQL syntax. Beyond the security risk, string concatenation also forces developers to manually handle quotes, special characters, date formats, and numeric types according to each database management system.
 
-## 2. Câu SQL có tham số là gì?
+## 2. What is a parameterized SQL statement?
 
-Câu SQL có tham số giữ nguyên **cấu trúc câu lệnh**, còn các giá trị thay đổi được biểu diễn bằng `?`:
+Parameterized SQL keeps the **statement structure** fixed, while variable values are represented with `?`:
 
 ```sql
 SELECT id, email
@@ -42,7 +42,7 @@ FROM users
 WHERE email = ? AND active = ?
 ```
 
-Mỗi `?` tương ứng với một vị trí nhận giá trị. Ứng dụng cung cấp giá trị qua các phương thức `setXxx(index, value)` của `PreparedStatement`, trong đó **chỉ số tham số bắt đầu từ 1**, không phải 0.
+Each `?` corresponds to a value slot. The application supplies values via `PreparedStatement`'s `setXxx(index, value)` methods, where **parameter indices start at 1**, not 0.
 
 ```java
 String sql = "SELECT id, email FROM users WHERE email = ? AND active = ?";
@@ -61,40 +61,40 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Ở đây, kể cả khi `requestEmail` là chuỗi chứa `' OR '1'='1`, trình điều khiển JDBC xử lý nó như **giá trị của điều kiện `email = ?`**, không biến nó thành mệnh đề `OR` bổ sung. Việc bind tham số tách biệt vai trò của **mã SQL** và **dữ liệu**.
+Here, even if `requestEmail` is a string containing `' OR '1'='1`, the JDBC driver treats it as the **value of the `email = ?` condition**, without turning it into an additional `OR` clause. Parameter binding separates the roles of **SQL code** and **data**.
 
-Một số đặc điểm cần nhớ:
+Key points to remember:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Connection.prepareStatement(sql)` | Tạo đối tượng thực thi câu SQL với cấu trúc đã xác định. |
-| `?` | Đánh dấu vị trí của một **giá trị** cần cung cấp khi chạy câu SQL. |
-| `setString(1, email)` | Gán chuỗi `email` cho vị trí tham số thứ nhất. |
-| `setInt`, `setLong`, `setBigDecimal`, `setBoolean`, ... | Gán giá trị phù hợp với kiểu dữ liệu SQL. |
-| `executeQuery()` | Thực thi truy vấn trả về `ResultSet`, thường dùng với `SELECT`. |
-| `executeUpdate()` | Thực thi lệnh thay đổi dữ liệu/DDL, trả về số hàng bị tác động trong các lệnh DML thông thường. |
-| `try-with-resources` | Đóng `ResultSet`, `PreparedStatement` và các tài nguyên JDBC sau khi sử dụng. |
+| `Connection.prepareStatement(sql)` | Creates an execution object for an SQL statement with a defined structure. |
+| `?` | Marks the position of a **value** to be supplied when running the SQL statement. |
+| `setString(1, email)` | Binds the string `email` to the first parameter position. |
+| `setInt`, `setLong`, `setBigDecimal`, `setBoolean`, ... | Binds values matching the SQL data type. |
+| `executeQuery()` | Executes a query returning a `ResultSet`, typically used with `SELECT`. |
+| `executeUpdate()` | Executes a data-modifying/DDL command, returning the number of affected rows in typical DML statements. |
+| `try-with-resources` | Closes `ResultSet`, `PreparedStatement`, and JDBC resources after use. |
 
-## 3. `PreparedStatement` hoạt động như thế nào?
+## 3. How does `PreparedStatement` work?
 
-Luồng xử lý ở phía ứng dụng có thể hình dung như sau:
+The application-side processing flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng xác định cấu trúc SQL] --> B[Connection.prepareStatement]
-    B --> C[Bind giá trị bằng setXxx]
-    C --> D[executeQuery hoặc executeUpdate]
-    D --> E[JDBC driver trao đổi với cơ sở dữ liệu]
-    E --> F[Nhận kết quả hoặc số hàng bị tác động]
+    A[Application defines SQL structure] --> B[Connection.prepareStatement]
+    B --> C[Bind values with setXxx]
+    C --> D[executeQuery or executeUpdate]
+    D --> E[JDBC driver communicates with database]
+    E --> F[Receive ResultSet or affected row count]
 ```
 
-Về mặt khái niệm, cấu trúc truy vấn và các giá trị tham số được cung cấp riêng. **Cơ chế prepare thực tế tùy thuộc JDBC driver và hệ quản trị cơ sở dữ liệu**: driver có thể dùng prepared statement phía máy chủ, thực hiện chuẩn bị ở phía client hoặc chọn cách khác. Vì vậy, không nên mặc định mọi lệnh `prepareStatement` đều tạo một kế hoạch thực thi được cache ở máy chủ.
+Conceptually, the query structure and parameter values are supplied separately. **The actual prepare mechanism depends on the JDBC driver and database management system**: the driver may use a server-side prepared statement, perform client-side preparation, or choose another approach. Therefore, do not assume every `prepareStatement` call creates an execution plan cached on the server.
 
-`PreparedStatement` giúp giảm lỗi định dạng và nguy cơ SQL injection tại các vị trí giá trị, nhưng không tự kiểm tra nghiệp vụ: email vẫn cần được xác thực định dạng khi thích hợp, quyền truy cập vẫn cần được kiểm tra và dữ liệu vẫn phải thỏa ràng buộc của cơ sở dữ liệu.
+`PreparedStatement` helps reduce formatting errors and SQL injection risks at value positions, but it does not perform business validation on its own: emails still need format validation when appropriate, access permissions still must be checked, and data still must satisfy database constraints.
 
-## 4. Ví dụ: tìm dữ liệu bằng `PreparedStatement`
+## 4. Example: querying data with `PreparedStatement`
 
-Đoạn mã dưới đây minh họa một hàm tìm tên hiển thị theo email. `DataSource` cung cấp kết nối JDBC và thường được cấu hình trong tầng truy cập dữ liệu của ứng dụng.
+The code below illustrates a method that looks up a display name by email. `DataSource` provides JDBC connections and is typically configured in the application's data access layer.
 
 ```java
 import java.sql.Connection;
@@ -130,13 +130,13 @@ public final class UserRepository {
 }
 ```
 
-Trình tự quan trọng là **tạo SQL → chuẩn bị statement → gán tất cả tham số → thực thi → đọc kết quả**. Các đối tượng đều được đóng qua `try-with-resources`, kể cả khi có `SQLException`. Đoạn mã giả định bảng `users` có các cột `email` và `display_name`; kết quả thực tế phụ thuộc schema và dữ liệu của ứng dụng.
+The essential sequence is **build SQL → prepare statement → bind all parameters → execute → read results**. All objects are closed via `try-with-resources`, even if a `SQLException` occurs. The snippet assumes the `users` table has `email` and `display_name` columns; actual behavior depends on the application's schema and data.
 
-Trong ví dụ này, `email` là dữ liệu cần so khớp **chính xác**. Giá trị chứa ký tự `%` hoặc `_` không trở thành ký tự đại diện vì câu truy vấn dùng toán tử `=`. Trường hợp dùng `LIKE` sẽ được đề cập ở phần lưu ý.
+In this example, `email` is matched **exactly**. Values containing `%` or `_` do not become wildcard characters because the query uses the `=` operator. Using `LIKE` will be covered in the caveats section.
 
-## 5. Bind tham số đúng kiểu dữ liệu
+## 5. Binding parameters with the right data types
 
-JDBC cung cấp các phương thức bind theo kiểu Java/SQL. Chọn kiểu phù hợp giúp tránh chuyển đổi ngầm không cần thiết và dễ biểu đạt ý định:
+JDBC provides binding methods tailored to Java/SQL types. Choosing the appropriate type helps avoid unnecessary implicit conversions and clearly expresses intent:
 
 ```java
 String sql = "INSERT INTO orders "
@@ -150,19 +150,19 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setTimestamp(4, java.sql.Timestamp.from(java.time.Instant.now()));
 
     int insertedRows = statement.executeUpdate();
-    System.out.println("Số dòng được thêm: " + insertedRows);
+    System.out.println("Inserted rows: " + insertedRows);
 }
 ```
 
-Một vài quy tắc sử dụng:
+Usage rules:
 
-- **Chuỗi và số:** Dùng `setString` cho dữ liệu ký tự, `setInt`/`setLong` cho số nguyên, `setBigDecimal` cho giá trị tiền tệ cần giữ độ chính xác thập phân. Không tự chèn dấu nháy quanh dấu `?`.
-- **Ngày giờ:** Có thể dùng `setDate`, `setTime`, `setTimestamp`; `setObject` với kiểu ngày giờ trong `java.time` được JDBC 4.2 hỗ trợ về mặt API nhưng mức độ tương thích phụ thuộc driver và loại cột.
-- **Giá trị SQL `NULL`:** Dùng `setNull(index, java.sql.Types.INTEGER)` hoặc kiểu SQL tương ứng. `setObject(index, null, sqlType)` cũng phù hợp khi driver hỗ trợ. Tránh giả định driver luôn suy ra được kiểu khi truyền `null` không chỉ định kiểu.
-- **Thứ tự:** Vị trí `?` được đánh số theo thứ tự xuất hiện trong SQL từ trái sang phải. Một giá trị dùng ở hai vị trí cần bind ở **cả hai** vị trí.
-- **Phạm vi bind:** Trước mỗi lần thực thi, cần bảo đảm **tất cả** vị trí tham số đều có giá trị đúng ý định. Khi tái sử dụng một statement, giá trị đã bind có thể còn từ lần trước; nên gán lại đầy đủ để tránh dữ liệu cũ.
+- **Strings and numbers:** Use `setString` for character data, `setInt`/`setLong` for integers, and `setBigDecimal` for monetary values that require decimal precision. Do not insert quotes around `?`.
+- **Date and time:** You can use `setDate`, `setTime`, `setTimestamp`; `setObject` with `java.time` types is supported by the JDBC 4.2 API, though compatibility depends on the driver and column type.
+- **SQL `NULL` values:** Use `setNull(index, java.sql.Types.INTEGER)` or the corresponding SQL type. `setObject(index, null, sqlType)` is also suitable when supported by the driver. Avoid assuming the driver can always infer the type when passing an untyped `null`.
+- **Ordering:** `?` positions are numbered in left-to-right order of appearance in the SQL. A value used in two places must be bound at **both** positions.
+- **Binding scope:** Before each execution, ensure **all** parameter positions have their intended values. When reusing a statement, bound values may persist from the previous run; reassign all parameters to avoid stale data.
 
-Ví dụ cập nhật dùng nhiều kiểu và một điều kiện:
+An update example using multiple types and a condition:
 
 ```java
 String sql = "UPDATE products SET price = ?, active = ? WHERE id = ?";
@@ -174,14 +174,14 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 
     int affectedRows = statement.executeUpdate();
     if (affectedRows == 0) {
-        System.out.println("Không tìm thấy sản phẩm để cập nhật.");
+        System.out.println("Product not found for update.");
     }
 }
 ```
 
-## 6. Có thể tái sử dụng `PreparedStatement` không?
+## 6. Can a `PreparedStatement` be reused?
 
-Có. Khi thực thi **cùng một cấu trúc SQL** với nhiều bộ giá trị, có thể giữ `PreparedStatement` trong phạm vi một kết nối và bind lại các giá trị trước mỗi lần chạy. Ví dụ:
+Yes. When executing the **same SQL structure** with multiple sets of values, you can keep a `PreparedStatement` within the scope of a single connection and rebind values before each execution. For example:
 
 ```java
 String sql = "UPDATE products SET stock_quantity = ? WHERE id = ?";
@@ -197,25 +197,25 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Ví dụ giả định ứng dụng đã định nghĩa lớp `StockUpdate`, biến `updates` và `connection`. `addBatch()` gom các lần thực thi với bộ tham số hiện tại; `executeBatch()` gửi lô cho driver xử lý. Khả năng tối ưu batching khác nhau giữa các driver. Nếu các cập nhật cần thành công hoặc thất bại **như một đơn vị**, ứng dụng phải quản lý transaction (`setAutoCommit(false)`, `commit`, `rollback`) theo yêu cầu nghiệp vụ; batching tự nó không bảo đảm tính nguyên tử.
+This example assumes the application already defines the `StockUpdate` class, the `updates` collection, and `connection`. `addBatch()` queues an execution with the current parameter set; `executeBatch()` sends the batch to the driver for processing. Batching optimization capabilities vary across drivers. If the updates must succeed or fail **as a single unit**, the application must manage transactions (`setAutoCommit(false)`, `commit`, `rollback`) according to business requirements; batching alone does not guarantee atomicity.
 
-**Hiệu năng:** Prepared statement *có thể* giảm chi phí phân tích hoặc tối ưu câu SQL khi driver/cơ sở dữ liệu hỗ trợ tái sử dụng. Tuy nhiên, không có bảo đảm rằng một câu SQL dùng `PreparedStatement` luôn nhanh hơn `Statement`; lợi ích phụ thuộc driver, cơ sở dữ liệu, truy vấn, cache và cách ứng dụng sử dụng kết nối.
+**Performance:** Prepared statements *may* reduce SQL parsing or optimization overhead when the driver/database supports reuse. However, there is no guarantee that an SQL statement using `PreparedStatement` is always faster than `Statement`; benefits depend on the driver, database, query, caching, and how the application uses connections.
 
-Không nên chia sẻ cùng một `PreparedStatement` cho nhiều luồng đồng thời nếu không có bảo đảm thread-safety rõ ràng từ driver. Thông thường mỗi thao tác/kết nối quản lý statement theo phạm vi riêng.
+Do not share the same `PreparedStatement` across multiple threads concurrently without explicit thread-safety guarantees from the driver. Typically, each operation or connection manages statements within its own scope.
 
-## 7. Giới hạn của dấu `?`: tham số là **giá trị**, không phải cú pháp SQL
+## 7. Limits of `?`: parameters are **values**, not SQL syntax
 
-Một nhầm lẫn phổ biến là dùng `?` cho tên bảng, tên cột hoặc từ khóa:
+A common misconception is using `?` for table names, column names, or keywords:
 
 ```sql
--- Không đúng cách: ? không thể đại diện cho tên cột trong ORDER BY
+-- Incorrect: ? cannot represent a column name in ORDER BY
 SELECT id, name FROM products ORDER BY ?
 
--- Không đúng cách: ? không thể đại diện cho tên bảng
+-- Incorrect: ? cannot represent a table name
 SELECT id, name FROM ? WHERE active = ?
 ```
 
-Dấu `?` chỉ dùng ở vị trí biểu thức **giá trị** mà hệ quản trị cơ sở dữ liệu cho phép. Với tên cột sắp xếp được chọn động, hãy dùng **danh sách giá trị cho phép** ở phía Java rồi mới đưa tên cột hợp lệ vào SQL:
+`?` is only allowed in **value** expression positions permitted by the database management system. For dynamically chosen sort columns, use an **allowlist of permitted values** in Java before placing a valid column name into SQL:
 
 ```java
 String orderBy;
@@ -235,63 +235,63 @@ String sql = "SELECT id, name, price FROM products "
 
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setLong(1, categoryId);
-    // executeQuery() và xử lý ResultSet
+    // executeQuery() and process ResultSet
 }
 ```
 
-`orderBy` trong ví dụ chỉ nhận **các tên cột cố định do mã nguồn định nghĩa**, không lấy nguyên văn từ đầu vào. Nếu cần thay đổi chiều sắp xếp, `ASC`/`DESC` cũng phải được chọn từ các giá trị cho phép. Với `LIMIT`, `OFFSET` hoặc cấu trúc khác, khả năng bind tham số phụ thuộc cú pháp và driver của hệ quản trị cơ sở dữ liệu cụ thể.
+In this example, `orderBy` can only receive **fixed column names defined in source code**, never raw input. If the sort direction needs to change, `ASC`/`DESC` must also be chosen from allowed values. For `LIMIT`, `OFFSET`, or other clauses, parameter binding support depends on the syntax and driver of the specific database management system.
 
-**`IN` với danh sách dài động:** Một dấu `?` không tự mở rộng thành nhiều giá trị của mệnh đề `IN`. Nếu có ba mã sản phẩm, cần ba placeholder và bind ba lần:
+**`IN` with dynamic-length lists:** A single `?` does not automatically expand into multiple values in an `IN` clause. If there are three product IDs, you need three placeholders and three bindings:
 
 ```sql
 SELECT id, name FROM products WHERE id IN (?, ?, ?)
 ```
 
-Ứng dụng có thể tạo số placeholder theo **số lượng phần tử** rồi bind từng phần tử, đồng thời giới hạn kích thước danh sách và xử lý riêng trường hợp danh sách rỗng. Không nối trực tiếp các giá trị đầu vào thành `IN (1, 2, ...)`.
+The application can generate the number of placeholders matching the **element count** and bind each element, while bounding the list size and handling the empty-list case separately. Never concatenate input values directly into `IN (1, 2, ...)`.
 
-## 8. Những lỗi dễ gặp khi dùng câu SQL có tham số
+## 8. Common mistakes when using parameterized SQL
 
-| Lỗi | Vì sao sai và cách sửa |
+| Mistake | Why it is wrong and how to fix it |
 | --- | --- |
-| `WHERE email = '?'` | Dấu `?` nằm trong dấu nháy đơn là một ký tự chuỗi SQL, không phải placeholder. Viết `WHERE email = ?`. |
-| `statement.setString(0, email)` | Chỉ số tham số bắt đầu từ **1**. |
-| `executeQuery()` cho lệnh `UPDATE` | Dùng `executeUpdate()` cho `INSERT`, `UPDATE`, `DELETE`; `executeQuery()` dành cho truy vấn trả về `ResultSet`. |
-| Thiếu bind một tham số | Thường gây `SQLException` khi thực thi; kiểm tra đủ số dấu `?` và thứ tự bind. |
-| Nối dữ liệu người dùng vào `ORDER BY` | Placeholder không bảo vệ tên cột/từ khóa được ghép chuỗi. Dùng allowlist cố định. |
-| Dùng `=` để so khớp `NULL` | Trong SQL, `column = NULL` không trả về `TRUE`. Dùng `IS NULL` hoặc xây dựng điều kiện phù hợp. |
-| Nghĩ `LIKE ?` tự bảo vệ ký tự `%` và `_` | Trong mẫu `LIKE`, `%` và `_` vẫn là ký tự đại diện. Nếu cần tìm nguyên văn, phải escape đúng theo cú pháp `LIKE ... ESCAPE` của DB. |
-| Mở statement nhưng không đóng | Gây tiêu tốn tài nguyên. Dùng `try-with-resources`. |
-| Cho rằng `PreparedStatement` tự xác thực quyền | Bind tham số bảo vệ cấu trúc SQL ở vị trí giá trị, không thay kiểm tra phân quyền hay validation nghiệp vụ. |
+| `WHERE email = '?'` | A `?` inside single quotes is an SQL string literal character, not a placeholder. Write `WHERE email = ?`. |
+| `statement.setString(0, email)` | Parameter indices start at **1**. |
+| Calling `executeQuery()` for an `UPDATE` statement | Use `executeUpdate()` for `INSERT`, `UPDATE`, `DELETE`; `executeQuery()` is for queries returning a `ResultSet`. |
+| Missing a parameter binding | Usually causes a `SQLException` at execution; verify the `?` count and binding order. |
+| Concatenating user input into `ORDER BY` | Placeholders do not protect concatenated column names or keywords. Use a fixed allowlist. |
+| Using `=` to match `NULL` | In SQL, `column = NULL` does not evaluate to `TRUE`. Use `IS NULL` or build the appropriate condition. |
+| Assuming `LIKE ?` automatically escapes `%` and `_` | Inside a `LIKE` pattern, `%` and `_` remain wildcards. If literal matching is needed, escape them using the DB's `LIKE ... ESCAPE` syntax. |
+| Opening a statement without closing it | Causes resource leaks. Use `try-with-resources`. |
+| Assuming `PreparedStatement` enforces authorization | Parameter binding protects SQL structure at value positions; it does not replace permission checks or business validation. |
 
-Ví dụ với tìm kiếm `LIKE` chủ động cho phép người dùng tìm theo tiền tố:
+Example of a `LIKE` search that intentionally allows prefix matching:
 
 ```java
 String sql = "SELECT id, name FROM products WHERE name LIKE ?";
 
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setString(1, prefix + "%");
-    // Thực thi và xử lý kết quả
+    // Execute and process results
 }
 ```
 
-Ở đây ký tự `%` được **ứng dụng chủ động thêm vào mẫu tìm kiếm** để cho phép khớp nhiều ký tự. Nếu `prefix` bản thân chứa `%` hoặc `_`, chúng vẫn có ý nghĩa wildcard; khi yêu cầu là tìm kiếm chuỗi nguyên văn, cần xử lý escape ký tự wildcard theo quy tắc của hệ quản trị cơ sở dữ liệu.
+Here, `%` is **intentionally appended to the search pattern by the application** to allow matching multiple trailing characters. If `prefix` itself contains `%` or `_`, they still act as wildcards; when literal string matching is required, wildcard characters must be escaped according to the database's rules.
 
-## 9. Phân biệt `Statement`, `PreparedStatement` và `CallableStatement`
+## 9. Comparing `Statement`, `PreparedStatement`, and `CallableStatement`
 
-| Giao diện JDBC | Trường hợp điển hình | Đặc điểm |
+| JDBC Interface | Typical Use Case | Characteristics |
 | --- | --- | --- |
-| `Statement` | Chạy SQL tĩnh không cần giá trị do người dùng cung cấp. | Truyền toàn bộ chuỗi SQL vào phương thức thực thi. |
-| `PreparedStatement` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` có tham số. | Chuẩn bị câu lệnh, gán giá trị cho `?` và có thể thực thi nhiều lần. |
-| `CallableStatement` | Gọi stored procedure hoặc routine mà DB/driver hỗ trợ. | Kế thừa khả năng của `PreparedStatement`, hỗ trợ tham số vào/ra theo cơ chế gọi procedure. |
+| `Statement` | Running static SQL that requires no user-supplied values. | Passes the entire SQL string into the execution method. |
+| `PreparedStatement` | Parameterized `SELECT`, `INSERT`, `UPDATE`, `DELETE`. | Prepares the statement, binds values to `?`, and can execute multiple times. |
+| `CallableStatement` | Calling stored procedures or routines supported by the DB/driver. | Extends `PreparedStatement` capabilities and supports input/output parameters per the procedure-calling mechanism. |
 
-Trong phần lớn thao tác truy cập dữ liệu có đầu vào thay đổi, `PreparedStatement` là lựa chọn thực tế giúp phân tách cấu trúc SQL khỏi dữ liệu. Không cần chuyển mọi câu SQL tĩnh sang `PreparedStatement` chỉ để đạt hiệu năng; hãy ưu tiên tính đúng đắn và nhu cầu sử dụng.
+For most data access operations with variable inputs, `PreparedStatement` is the practical choice to separate SQL structure from data. There is no need to convert every static SQL statement to `PreparedStatement` purely for performance; prioritize correctness and actual usage needs.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-1. Tại sao `WHERE email = ?` kết hợp `setString` an toàn hơn so với nối `email` vào chuỗi SQL?
-2. Vì sao `setLong(0, id)` không hợp lệ trong JDBC?
-3. Có thể dùng `ORDER BY ?` để chọn tên cột sắp xếp từ đầu vào không? Nếu không, nên làm thế nào?
-4. Khi dùng một `PreparedStatement` nhiều lần, cần làm gì để tránh giữ lại giá trị tham số cũ?
-5. Batch update và transaction có vai trò gì khác nhau?
+1. Why is `WHERE email = ?` combined with `setString` safer than concatenating `email` into the SQL string?
+2. Why is `setLong(0, id)` invalid in JDBC?
+3. Can `ORDER BY ?` be used to pick a sort column name from user input? If not, how should it be done?
+4. When reusing a `PreparedStatement` multiple times, what must you do to avoid retaining old parameter values?
+5. How do batch updates and transactions differ in their roles?
 
-**Ghi nhớ:** `PreparedStatement` giữ cấu trúc SQL ổn định và nhận dữ liệu qua các tham số được bind đúng kiểu, đúng vị trí. Nó là công cụ nền tảng để hạn chế SQL injection tại các vị trí giá trị và tổ chức mã JDBC dễ đọc, nhưng vẫn cần validation, phân quyền, quản lý tài nguyên và transaction theo đúng yêu cầu ứng dụng.
+**Takeaway:** `PreparedStatement` keeps the SQL structure stable and receives data through parameters bound with the right type and position. It is a foundational tool for mitigating SQL injection at value positions and keeping JDBC code readable, though validation, authorization, resource management, and transactions are still required according to application needs.

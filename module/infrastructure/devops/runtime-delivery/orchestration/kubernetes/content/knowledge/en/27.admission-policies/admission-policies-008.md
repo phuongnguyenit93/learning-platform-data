@@ -1,103 +1,103 @@
-# Quản lý ngoại lệ, kiểm thử policy và tránh webhook tự gây bế tắc
+# Managing Exceptions, Policy Testing, and Avoiding Webhook Self-Deadlock
 
-Một tổ chức muốn mọi Deployment có nhãn owner, chỉ được dùng image từ registry nội bộ và không chạy container đặc quyền. Đội platform triển khai **ValidatingAdmissionWebhook** với **failurePolicy: Fail** để từ chối request không đạt yêu cầu. Ngay sau đó, certificate của webhook hết hạn và controller của chính webhook cần rollout Pod mới, cập nhật Secret TLS hoặc sửa Service. Nếu webhook cũng chặn các thao tác dùng để khôi phục nó, cluster có thể rơi vào **vòng phụ thuộc tự gây bế tắc**: phải sửa webhook mới tạo được Pod, nhưng phải tạo Pod mới để sửa webhook.
+An organization wants every Deployment to carry an owner label, use images strictly from an internal registry, and run zero privileged containers. The platform team deploys a **ValidatingAdmissionWebhook** with **failurePolicy: Fail** to reject noncompliant requests. Shortly afterward, the webhook's certificate expires and the webhook's own controller needs to roll out a replacement Pod, update the TLS Secret, or modify its Service. If the webhook also intercepts the operations required to recover itself, the cluster can fall into a **self-deadlock dependency loop**: the webhook must be fixed to create Pods, yet new Pods must be created to fix the webhook.
 
-Mặt khác, chuyển tất cả policies sang **failurePolicy: Ignore** để thoát sự cố cũng không phải giải pháp tốt: có thể mở một khoảng thời gian bỏ qua kiểm soát bảo mật, thậm chí không ai biết quy tắc đã bị bypass. Bài này tập trung vào ba năng lực vận hành phối hợp: **ngoại lệ có quản trị**, **kiểm thử hành vi policy theo nhiều tình huống**, và **thiết kế webhook không trở thành điểm lỗi duy nhất hoặc tự chặn đường sửa chữa**.
+Conversely, switching every policy to **failurePolicy: Ignore** to escape an incident is no sound fix either: it can open a window where security controls are bypassed—sometimes without anyone realizing rules were skipped. This lesson focuses on three coordinated operational capabilities: **governed exceptions**, **multi-scenario policy behavior testing**, and **designing webhooks so they neither become a single point of failure nor block their own recovery path**.
 
-Bài thuộc chương **Admission và chính sách** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Kiến thức phục vụ triển khai, cập nhật, giám sát và xử lý sự cố workload Pod/Deployment/Service, networking, RBAC, lưu trữ và autoscaling, theo nguyên tắc **desired state**, least privilege và vận hành an toàn.
+This lesson belongs to the **Admission and Policies** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. Its knowledge supports deploying, updating, monitoring, and troubleshooting Pod/Deployment/Service workloads, networking, RBAC, storage, and autoscaling under **desired state**, least privilege, and safe operations principles.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **authorization** với **admission** và thứ tự mutating/validating của một Kubernetes API request.
-- Giải thích cơ chế **MutatingAdmissionWebhook**, **ValidatingAdmissionWebhook** và **ValidatingAdmissionPolicy** dùng CEL ở mức phù hợp.
-- Hiểu phạm vi **ValidatingWebhookConfiguration**, **MutatingWebhookConfiguration**, Service backend, TLS CA bundle, timeout, selectors và failurePolicy.
-- Giải thích **failurePolicy: Fail** so với **Ignore**, các rủi ro fail-closed/fail-open, và vì sao Ignore không có nghĩa “mọi request đều được phép”.
-- Thiết kế **ngoại lệ tối thiểu** theo namespace, resource, operation, user/service identity và điều kiện; có owner, lý do, thời hạn, giám sát và quy trình thu hồi.
-- Phân biệt ngoại lệ ở **match conditions/selector**, ngoại lệ chính sách của engine, exemption tại API server và RBAC; không coi annotation tùy ý là quyền bypass.
-- Nhận diện **self-deadlock** khi webhook chặn Pods/Services/Secrets/Namespaces/CRDs cần cho chính webhook, cùng các vòng phụ thuộc qua CNI/DNS/certificates.
-- Thiết kế **bootstrap path** và **break-glass procedure** có phê duyệt, không phải cấp cluster-admin đại trà.
-- Viết ma trận kiểm thử **allow/deny/warn/audit/error/unavailable**, gồm CREATE/UPDATE/DELETE, namespace và object selectors, oldObject, API versions và dry-run.
-- Phân biệt **server-side dry-run** với client dry-run và vì sao webhook phải khai báo sideEffects tương thích.
-- Kiểm thử **ValidatingAdmissionPolicy** ở chế độ **Warn/Audit** rồi mới áp **Deny** trong phạm vi được kiểm soát.
-- Giám sát độ trễ, timeout, lỗi TLS, request matching, rejection và tỉ lệ fail-open của admission webhooks.
-- Dùng lệnh quan sát để tìm nguyên nhân **webhook call failed**, **x509**, **no endpoints**, **timeout**, **Forbidden** mà không sửa cluster bừa bãi.
-- Viết runbook khôi phục khi policy chặn release hoặc webhook unavailable, giữ an toàn workload đang chạy.
-- Hiểu vai trò của GitOps/CI/CD, Pod Security Admission, RBAC, NetworkPolicy và các policy engines bổ sung.
+- Distinguish **authorization** from **admission** and explain the mutating/validating ordering of a Kubernetes API request.
+- Explain **MutatingAdmissionWebhook**, **ValidatingAdmissionWebhook**, and CEL-based **ValidatingAdmissionPolicy** at an appropriate operational level.
+- Understand **ValidatingWebhookConfiguration**, **MutatingWebhookConfiguration**, backend Service, TLS CA bundle, timeout, selectors, and `failurePolicy` scope.
+- Explain **failurePolicy: Fail** versus **Ignore**, fail-closed/fail-open risks, and why `Ignore` does not mean "every request is allowed".
+- Design **least-scope exceptions** by namespace, resource, operation, user/service identity, and condition—with owner, rationale, expiration, monitoring, and revocation workflow.
+- Distinguish exceptions via **match conditions/selectors**, engine policy exceptions, API server exemptions, and RBAC; never treat arbitrary annotations as bypass authority.
+- Identify **self-deadlock** when a webhook blocks Pods/Services/Secrets/Namespaces/CRDs needed by the webhook itself, plus dependency loops through CNI/DNS/certificates.
+- Design a **bootstrap path** and an approved **break-glass procedure**, rather than granting `cluster-admin` broadly.
+- Build a test matrix covering **allow/deny/warn/audit/error/unavailable**, including CREATE/UPDATE/DELETE, namespace and object selectors, `oldObject`, API versions, and dry-run.
+- Distinguish **server-side dry-run** from client dry-run and explain why webhooks must declare compatible `sideEffects`.
+- Test **ValidatingAdmissionPolicy** in **Warn/Audit** mode before applying **Deny** within a controlled scope.
+- Monitor admission webhook latency, timeouts, TLS errors, request matching, rejections, and fail-open rates.
+- Use read-only observation commands to diagnose **webhook call failed**, **x509**, **no endpoints**, **timeout**, and **Forbidden** without recklessly mutating the cluster.
+- Write a recovery runbook for when a policy blocks releases or a webhook goes unavailable while keeping running workloads safe.
+- Understand the interplay of GitOps/CI/CD, Pod Security Admission, RBAC, NetworkPolicy, and additional policy engines.
 
-## 2. Admission nằm ở đâu trong Kubernetes API?
+## 2. Where Does Admission Sit in the Kubernetes API?
 
 ~~~mermaid
 flowchart TD
-    CLI["kubectl / GitOps / controller"] --> AUTHN["Authentication: danh tính"]
+    CLI["kubectl / GitOps / controller"] --> AUTHN["Authentication: identity"]
     AUTHN --> AUTHZ{"Authorization: RBAC / authorizer"}
-    AUTHZ -->|Bị từ chối| RB["403 Forbidden về quyền API"]
-    AUTHZ -->|Được phép| MUT["Mutating admission phase"]
-    MUT --> VLD["Validation: schema, validating admission và các kiểm tra"]
-    VLD -->|Bị từ chối| DENY["Request thất bại: object không được thay đổi"]
-    VLD -->|Thành công| STORE["API Server lưu/cập nhật object"]
+    AUTHZ -->|Denied| RB["403 Forbidden on API permission"]
+    AUTHZ -->|Allowed| MUT["Mutating admission phase"]
+    MUT --> VLD["Validation: schema, validating admission, and checks"]
+    VLD -->|Denied| DENY["Request fails: object not changed"]
+    VLD -->|Succeeded| STORE["API Server persists/updates object"]
     STORE --> REC["Controllers reconcile desired state"]
     REC --> POD["Pod scheduling, CNI/CSI, kubelet, readiness"]
 ~~~
 
-**Authentication** trả lời ai gửi request. **Authorization** trả lời danh tính đó có quyền thực hiện verb trên API resource/namespace hay không. **Admission** tiếp tục kiểm tra hoặc mutate nội dung request đã được authorize. **Scheduler** chỉ xem xét Pods đã được API Server tiếp nhận và tồn tại trong trạng thái mong muốn.
+**Authentication** answers who sent the request. **Authorization** answers whether that identity has permission to perform the verb on that API resource/namespace. **Admission** further inspects or mutates the contents of an already-authorized request. The **Scheduler** only schedules Pods already accepted by the API Server and persisted in desired state.
 
-Một API request có thể không vượt qua bất kỳ lớp nào trong số này; cần đọc **lỗi chính xác** trước khi thay chính sách.
+An API request can fail at any of these layers; read the **exact error** before changing any policy.
 
-| Dấu hiệu | Nơi cần xem | Không nên làm |
+| Symptom | Where to Look | What Not to Do |
 | --- | --- | --- |
-| 401 Unauthorized | Token, TLS client, authentication | Thêm RoleBinding bừa bãi |
-| 403 cannot create pods | Authorization/RBAC | Sửa failurePolicy của webhook |
-| Denied by admission policy | Policy expression/webhook và object | Tăng CPU node |
-| Failed calling webhook | Webhook Service/TLS/network/timeout/config | Coi luôn là Pod vi phạm bảo mật |
-| 422 invalid field | API schema/validation | Bỏ policy để hợp thức hóa field |
-| Pod Pending/FailedScheduling | Scheduler, requests/affinity/PV | Sửa TLS webhook |
-| CrashLoopBackOff | Image/app/runtime | Coi là admission từ chối request |
+| `401 Unauthorized` | Token, client TLS, authentication | Add RoleBindings arbitrarily |
+| `403 cannot create pods` | Authorization/RBAC | Change webhook `failurePolicy` |
+| Denied by admission policy | Policy expression/webhook and object | Increase node CPU |
+| Failed calling webhook | Webhook Service/TLS/network/timeout/config | Automatically assume the Pod violates security |
+| `422 invalid field` | API schema/validation | Remove policies to make an invalid field pass |
+| Pod Pending/FailedScheduling | Scheduler, requests/affinity/PV | Edit webhook TLS |
+| `CrashLoopBackOff` | Image/app/runtime | Treat as an admission rejection |
 
-### 2.1. Admission không quyết định workload Ready
+### 2.1. Admission Does Not Guarantee Workload Readiness
 
-Một Deployment tạo thành công **không bảo đảm** các Pod do ReplicaSet tạo sau đó cũng được admission cho phép. Một webhook chỉ match **pods CREATE** có thể cho qua Deployment nhưng chặn Pod được controller tạo. Nếu webhooks match **deployments CREATE/UPDATE**, nó có thể kiểm tra Pod template ngay lúc submit; hai hành vi khác nhau và phải kiểm thử cả hai.
+A Deployment created successfully **does not guarantee** the Pods subsequently created by its ReplicaSet will also be admitted. A webhook matching only **pods CREATE** may let a Deployment pass yet block Pods created by the controller. If webhooks match **deployments CREATE/UPDATE**, they can inspect the Pod template at submit time; these are two distinct behaviors and both must be tested.
 
-### 2.2. Policy không phải controller runtime
+### 2.2. Policy Is Not a Runtime Controller
 
-Admission thường được gọi khi có API write/connection operations tương ứng, **không liên tục quét và xóa các Pod đang Running** chỉ vì policy mới thay. Muốn bảo đảm migration không phá cluster cần đánh giá **new/replacement Pods**, rollout và các controllers tạo Pods sau này.
+Admission is typically invoked during matching API write/connection operations and **does not continuously scan and delete Running Pods** merely because a policy changed. To ensure migrations do not break the cluster, evaluate **new/replacement Pods**, rollouts, and the controllers spawning future Pods.
 
-### 2.3. Fail ở admission xảy ra trước scheduler
+### 2.3. Admission Failure Occurs Before Scheduling
 
-Khi Pod creation bị admission deny, **Pod object có thể không tồn tại** để describe. Trường hợp Deployment, xem ReplicaSet Events, Controller logs và thông điệp API; không mặc định nguyên nhân là thiếu node.
+When Pod creation is denied at admission, **no Pod object exists** to describe. For a Deployment, inspect ReplicaSet Events, controller logs, and the API message; do not assume missing node capacity by default.
 
-## 3. Ba họ công cụ policy thường gặp
+## 3. Three Common Policy Tool Families
 
-| Giải pháp | Chạy ở đâu? | Điểm mạnh | Phụ thuộc đáng chú ý |
+| Solution | Where It Runs | Strengths | Notable Dependencies |
 | --- | --- | --- | --- |
-| **MutatingAdmissionWebhook** | HTTP(S) service do controller vận hành, API Server gọi | Bổ sung/chuẩn hóa fields theo policy | Service endpoints, TLS, network, controller availability |
-| **ValidatingAdmissionWebhook** | HTTP(S) service do controller vận hành | Xác nhận object theo quy tắc phức tạp hoặc dữ liệu ngoài | Webhook availability, timeout, cert, policy engine |
-| **ValidatingAdmissionPolicy (CEL)** | API Server đánh giá expression theo policy/binding được cài | Tránh phụ thuộc external webhook round-trip cho những validation phù hợp | API/feature/version, CEL semantics, params/binding, API Server policy lifecycle |
-| **Pod Security Admission** | API Server built-in plugin | Mức privileged/baseline/restricted theo namespace | Namespace labels, defaults, exemptions, Kubernetes version |
-| **Policy engines** (Gatekeeper, Kyverno...) | Controller + webhooks/CRDs tùy implementation | Policy library, context và tooling quản trị | Engine health, CRDs, webhook configuration, version |
+| **MutatingAdmissionWebhook** | HTTP(S) service run by a controller, called by API Server | Adds/standardizes fields by policy | Service endpoints, TLS, networking, controller availability |
+| **ValidatingAdmissionWebhook** | HTTP(S) service run by a controller | Validates objects with complex logic or external data | Webhook availability, timeout, certs, policy engine |
+| **ValidatingAdmissionPolicy (CEL)** | API Server evaluates expressions from installed policies/bindings | Avoids external webhook round-trips for suitable validations | API/feature/version, CEL semantics, params/binding, API Server policy lifecycle |
+| **Pod Security Admission** | Built-in API Server plugin | `privileged`/`baseline`/`restricted` profiles per namespace | Namespace labels, defaults, exemptions, Kubernetes version |
+| **Policy engines** (Gatekeeper, Kyverno...) | Controller + webhooks/CRDs depending on implementation | Policy libraries, context, and governance tooling | Engine health, CRDs, webhook configuration, version |
 
-Mọi cluster không nhất thiết có cùng policy engines. **RBAC và admission policy là hai lớp kiểm soát khác nhau**. Một người có quyền patch Deployments vẫn phải đáp ứng validation; người không có quyền create Deployment sẽ bị từ chối trước.
+Not every cluster runs the same policy engines. **RBAC and admission policies are separate control layers**. Someone permitted to patch Deployments must still pass validation; someone lacking permission to create Deployments is rejected earlier.
 
-### 3.1. Khi nào chọn validation native thay webhook?
+### 3.1. When to Choose Native Validation Over a Webhook?
 
-Ưu tiên cân nhắc **ValidatingAdmissionPolicy** nếu quy tắc chỉ cần những fields của request và những dữ liệu CEL/API có thể biểu diễn: ví dụ bắt buộc nhãn owner, validate annotation format, giới hạn một số giá trị cấu hình.
+Prefer **ValidatingAdmissionPolicy** when the rule only needs fields present in the request and data expressible in CEL/API primitives—for instance requiring an owner label, validating annotation formats, or bounding configuration values.
 
-Webhook ngoài có thể phù hợp khi cần logic thực sự phức tạp hoặc tích hợp với hệ thống ngoài. Nhưng mỗi external dependency thêm rủi ro **latency, downtime, TLS, network và self-deadlock**. Nếu rule rất đơn giản, không nên mặc định phải triển khai một HTTP service để kiểm tra một nhãn.
+External webhooks suit cases needing genuinely complex logic or external system integration. However, every external dependency adds **latency, downtime, TLS, networking, and self-deadlock risk**. For a simple label check, do not deploy an HTTP service by default.
 
-### 3.2. Mutating webhook cần đặc biệt cẩn thận
+### 3.2. Mutating Webhooks Demand Extra Care
 
-Mutating webhooks có thể thêm sidecar, volumes, environment variables, securityContext hoặc mặc định hóa fields. Sai mutation có thể:
+Mutating webhooks can inject sidecars, volumes, environment variables, `securityContext`, or defaulted fields. Incorrect mutation can:
 
-- Làm container không còn đạt Pod Security Standards.
-- Gắn sidecar tiêu tốn resource hoặc không có image phù hợp architecture.
-- Phá checksum/rollout logic ứng dụng.
-- Gây conflict với Server-Side Apply field ownership.
-- Tạo request không hợp lệ, hoặc không idempotent khi reinvocation.
+- Cause a container to violate Pod Security Standards.
+- Inject resource-heavy sidecars or images lacking matching architecture builds.
+- Break application checksums or rollout logic.
+- Conflict with Server-Side Apply field ownership.
+- Produce invalid specs, or behave non-idempotently upon reinvocation.
 
-**Mutation phải xác định trước scope, có idempotency, kiểm tra old/new specs và rollback plan.** Không giả định controller sẽ chỉ gọi mutation đúng một lần trong mọi luồng admission.
+**Mutation requires pre-defined scope, idempotency, old/new spec testing, and a rollback plan.** Never assume a controller will invoke mutation only once across every admission flow.
 
-## 4. Webhook được API Server gọi như thế nào?
+## 4. How the API Server Calls a Webhook
 
 ~~~mermaid
 flowchart LR
@@ -110,31 +110,31 @@ flowchart LR
     DNS["Service discovery / network"] --> SVC
 ~~~
 
-Một webhook thường được đăng ký qua **MutatingWebhookConfiguration** hoặc **ValidatingWebhookConfiguration**, với danh sách webhooks, clientConfig, rules và selectors.
+A webhook is typically registered via **MutatingWebhookConfiguration** or **ValidatingWebhookConfiguration**, defining a list of webhooks, `clientConfig`, `rules`, and selectors.
 
-Các khối quan trọng:
+Key blocks:
 
-- **clientConfig.service**: namespace, name, path, port của Service backend.
-- **clientConfig.caBundle**: CA tin cậy để API Server xác minh TLS của webhook Service.
-- **admissionReviewVersions**: version AdmissionReview mà hai bên có thể trao đổi (thường có **v1**).
-- **rules**: operations, API groups, versions, resources và scope.
-- **matchPolicy**: cách xử lý API versions tương đương theo khả năng API Server.
-- **namespaceSelector** và **objectSelector**: giới hạn đối tượng mà webhook nhận.
-- **matchConditions**: điều kiện CEL bổ sung khi phiên bản/hạ tầng hỗ trợ.
-- **failurePolicy**: Fail hoặc Ignore khi webhook không thể được gọi hoặc xảy ra lỗi theo semantics.
-- **timeoutSeconds**: giới hạn chờ mỗi webhook invocation.
-- **sideEffects**: ảnh hưởng bên ngoài và khả năng tương thích dry-run.
-- **reinvocationPolicy**: áp dụng cho mutating webhook ở phiên bản/API hỗ trợ.
+- **clientConfig.service**: namespace, name, path, and port of the backend Service.
+- **clientConfig.caBundle**: trusted CA bundle for the API Server to verify the webhook Service's TLS certificate.
+- **admissionReviewVersions**: `AdmissionReview` versions supported by both sides (typically including **v1**).
+- **rules**: operations, API groups, versions, resources, and scope.
+- **matchPolicy**: how equivalent API versions are handled per API Server capabilities.
+- **namespaceSelector** and **objectSelector**: constrain which targets trigger the webhook.
+- **matchConditions**: additional CEL conditions when supported by the version/platform.
+- **failurePolicy**: `Fail` or `Ignore` when the webhook cannot be called or errors according to semantics.
+- **timeoutSeconds**: wait limit per webhook invocation.
+- **sideEffects**: external side effects and dry-run compatibility.
+- **reinvocationPolicy**: applies to mutating webhooks on supported versions/APIs.
 
-### 4.1. Không phải network traffic tới mọi Pod đều qua webhook
+### 4.1. Webhooks Do Not Proxy General Pod Network Traffic
 
-Admission webhooks nhận những **Kubernetes API requests khớp cấu hình**, không tự trở thành proxy HTTP của Service, Ingress hoặc Gateway traffic.
+Admission webhooks receive **matching Kubernetes API requests**, not Service, Ingress, or Gateway HTTP data-plane traffic.
 
-Một **webhook backend bị lỗi** có thể chặn create/update resources, nhưng không trực tiếp ngắt tất cả TCP requests của các Pods đang hoạt động. Outage thường xuất hiện khi controllers cần tạo/rollout/replace Pods hoặc thay cấu hình khác bị webhook kiểm tra.
+A **broken webhook backend** can block resource creates/updates, but does not directly cut existing TCP connections to running Pods. Outages emerge when controllers must create, roll out, or replace Pods or modify other webhook-inspected objects.
 
-### 4.2. Request matching cần thực tế
+### 4.2. Keep Request Matching Realistic
 
-Một rule:
+A rule:
 
 ~~~yaml
 rules:
@@ -145,125 +145,125 @@ rules:
     scope: "Namespaced"
 ~~~
 
-chỉ match các request **Deployment** trong group apps/version v1 cho CREATE/UPDATE, nếu selectors/conditions cũng khớp. Nó **không tự match** Pod CREATE, Job CREATE, Secret UPDATE hoặc DELETE.
+matches only **Deployment** requests in group `apps` / version `v1` for CREATE/UPDATE (assuming selectors/conditions also match). It **does not automatically match** Pod CREATE, Job CREATE, Secret UPDATE, or DELETE.
 
-Các operations ở WebhookConfiguration thường viết **chữ hoa** (CREATE/UPDATE/DELETE/CONNECT), khác các verbs **create/update/patch** thường thấy trong RBAC PolicyRule. PATCH một object thường được admission nhìn như **UPDATE operation** cho object đó, nhưng muốn hiểu chính xác hành vi hãy xem tài liệu API và request thực, không suy theo tên lệnh kubectl.
+Operations in `WebhookConfiguration` are **uppercase** (`CREATE`/`UPDATE`/`DELETE`/`CONNECT`), unlike **create/update/patch** verbs in RBAC `PolicyRule`. Patching an object is generally treated at admission as an **UPDATE operation** on that object; check API documentation and test actual requests rather than guessing from `kubectl` subcommand names.
 
-### 4.3. API groups và subresources
+### 4.3. API Groups and Subresources
 
-Cần phân biệt:
+Keep distinct:
 
-- **pods** thuộc core API group **""**.
-- **deployments** thuộc **apps**.
-- **jobs** thuộc **batch**.
-- **deployments/scale** hay **pods/ephemeralcontainers** là những subresources riêng; webhook rules có thể cần match chính xác khi muốn áp cho endpoints đó.
+- **pods** belong to the core API group **""**.
+- **deployments** belong to **apps**.
+- **jobs** belong to **batch**.
+- **deployments/scale** or **pods/ephemeralcontainers** are distinct subresources; webhook rules must explicitly match them if policy applies to those endpoints.
 
-Không dùng **resources: ["*"]** chỉ vì chưa tìm đúng plural resource, vì wildcard có thể mở phạm vi tới những API resources và subresources không dự kiến theo pattern/version.
+Never set **resources: ["*"]** just because you have not looked up the exact plural resource name, as wildcards expand scope to unexpected API resources and subresources across patterns/versions.
 
-## 5. FailurePolicy: Fail hay Ignore?
+## 5. FailurePolicy: Fail or Ignore?
 
-| Thiết lập | Khi webhook gọi bị lỗi/timeout | Ưu điểm | Rủi ro |
+| Setting | On Webhook Call Error/Timeout | Advantages | Risks |
 | --- | --- | --- | --- |
-| **failurePolicy: Fail** | Request khớp có thể bị từ chối | Không bỏ qua validation chỉ vì policy service hỏng | Nếu webhook là critical dependency, sự cố có thể chặn thao tác phục hồi |
-| **failurePolicy: Ignore** | Cho qua lỗi gọi/evaluation webhook theo semantics, các kiểm tra khác vẫn áp dụng | Giảm nguy cơ tạo điểm lỗi availability duy nhất | Có thể fail-open, bỏ qua policy nhạy cảm trong thời gian lỗi |
+| **failurePolicy: Fail** | Matching request may be rejected | Prevents bypassing validation just because the policy service broke | If the webhook is a critical dependency, outages can block recovery operations |
+| **failurePolicy: Ignore** | Bypasses webhook call/evaluation error per semantics; other checks still run | Reduces risk of creating a single point of availability failure | May fail-open, skipping sensitive policy checks during outages |
 
-**Ignore không có nghĩa API request luôn thành công.** RBAC, schema, quota, PSA và những webhooks khác vẫn có thể từ chối. Nếu webhook thực sự trả **allowed=false** một cách hợp lệ, failurePolicy Ignore **không có nghĩa bỏ qua quyết định deny bình thường đó**; nó xử lý lỗi gọi/evaluation theo cơ chế tương ứng.
+**`Ignore` does not mean API requests always succeed.** RBAC, schema validation, quotas, PSA, and other webhooks can still deny them. And if the webhook legitimately returns **allowed=false**, `failurePolicy: Ignore` **does not ignore that normal denial decision**; it applies to call/evaluation failures per admission semantics.
 
-### 5.1. Fail-closed phù hợp khi nào?
+### 5.1. When Is Fail-Closed Appropriate?
 
-Với policy không thể cho qua vi phạm (ví dụ bắt buộc image provenance ở production), có thể cần **Fail**. Nhưng chỉ nên dùng khi:
+For policies where violations cannot slip past (such as production image provenance), **Fail** may be required—but only when:
 
-- Webhook có replicas/availability phù hợp.
-- API Server có đường network tin cậy tới Service.
-- Cert rotation và caBundle được kiểm thử.
-- Không match bừa resources thiết yếu để khôi phục chính webhook.
-- Có timeout ngắn hợp lý, alerts và break-glass runbook.
-- Có canary/rollback cấu hình nhanh nhưng được kiểm soát.
+- The webhook has appropriate replicas and availability.
+- The API Server has reliable network routing to the Service.
+- Cert rotation and `caBundle` updates are tested.
+- It does not indiscriminately match resources essential to recovering the webhook itself.
+- Reasonable short timeouts, alerts, and break-glass runbooks exist.
+- Fast, controlled canary/rollback configuration is ready.
 
-**Fail-closed là lựa chọn bảo mật có chi phí availability**; phải đánh giá cả hai, không mặc định là luôn đúng.
+**Fail-closed is a security choice with an availability cost**; evaluate both rather than assuming it is always right.
 
-### 5.2. Fail-open phù hợp khi nào?
+### 5.2. When Is Fail-Open Appropriate?
 
-**Ignore** có thể phù hợp cho một số mutating/defaulting hoặc policy telemetry không phải rào cản bảo mật tuyệt đối, nếu tổ chức chấp nhận rủi ro khi webhook không sẵn sàng.
+**Ignore** can fit certain mutating/defaulting webhooks or policy telemetry that is not a hard security boundary, provided the organization accepts the risk when the webhook is unavailable.
 
-Cần đo **fail-open events** và có policy bù trừ. Đừng dùng Ignore cho mọi policy rồi tuyên bố enforce 100%.
+Measure **fail-open events** and maintain compensating controls. Never set `Ignore` on every policy and claim 100% enforcement.
 
-### 5.3. Timeout không nên quá dài
+### 5.3. Timeouts Must Not Be Excessively Long
 
-Một webhook chờ 20-30 giây có thể làm chậm nhiều API writes khi Service backend chết. Giá trị phù hợp phụ thuộc workload, SLO API Server và số webhooks trong chain.
+A webhook waiting 20–30 seconds can stall many API writes whenever the backend Service fails. Appropriate limits depend on workload profiles, API Server SLOs, and the number of chained webhooks.
 
 ~~~yaml
 timeoutSeconds: 3
 failurePolicy: Fail
 ~~~
 
-là một ví dụ ranh giới timeout ngắn cần thử trong staging; **không phải giá trị phổ quát**. Webhook gọi dịch vụ ngoài chậm có thể cần thiết kế cache/async thay vì tăng timeout vô hạn.
+illustrates a tight timeout boundary to test in staging—**not a universal constant**. Webhooks calling slow external services should adopt caching or asynchronous attestation rather than raising timeouts indefinitely.
 
-### 5.4. Rủi ro phối hợp nhiều webhooks
+### 5.4. Risk of Chaining Multiple Webhooks
 
-Nếu một request đi qua nhiều admission webhooks, độ trễ/tỉ lệ lỗi chung có thể bị ảnh hưởng từ mỗi webhook. Một webhook **Ignore** không làm mất hiệu lực deny của webhook khác, và một webhook **Fail** lỗi có thể chặn toàn request dù tất cả validations khác đều đúng.
+When a request traverses multiple admission webhooks, overall latency and failure rates compound across all of them. One webhook set to **Ignore** does not nullify a denial from another webhook, and one failing **Fail** webhook can block the entire request even when all other validations pass.
 
-**Cần kiểm kê tất cả webhooks/policies** trong cluster; debug một webhook mà không biết những webhook khác cũng đang match dễ gây kết luận sai.
+**Inventory every webhook and policy** in the cluster; debugging one webhook without knowing others match the same request invites wrong conclusions.
 
-## 6. Ngoại lệ là một phần của policy lifecycle
+## 6. Exceptions Are Part of the Policy Lifecycle
 
-Ngoại lệ hợp lệ có thể cần cho hạ tầng cấp cluster (CNI/CSI agent, cert bootstrap), workload legacy có deadline remediation hoặc request kỹ thuật đặc thù. Nhưng **ngoại lệ không phải bản quyền bỏ qua security**.
+Legitimate exceptions may be needed for cluster infrastructure (CNI/CSI agents, certificate bootstrap), legacy workloads with remediation deadlines, or special engineering needs. However, **an exception is not a license to skip security**.
 
-Một hồ sơ ngoại lệ tối thiểu gồm:
+A minimal exception record includes:
 
-| Trường | Cần ghi |
+| Field | What to Document |
 | --- | --- |
-| **ID/owner** | Ai chịu trách nhiệm quyết định và theo dõi? |
-| **Resource/workload** | Namespace, Kind, tên/labels và operation được miễn |
-| **Policy/rule** | Quy tắc cụ thể nào được nới, không nới toàn admission chain |
-| **Lý do** | Vì sao workload không thể đạt policy ngay? |
-| **Risk assessment** | Dữ liệu, network, Secrets, privileges và blast radius |
-| **Compensating controls** | RBAC, NetworkPolicy, node isolation, audit, approvals |
-| **Thời hạn** | Expiry/review date rõ ràng, có kế hoạch thu hồi |
-| **Rollback** | Cách áp lại validation khi đã sửa workload |
-| **Evidence** | Tests, issue/ticket, người duyệt, commit/change record |
+| **ID/owner** | Who owns the decision and tracking? |
+| **Resource/workload** | Exempted namespace, Kind, name/labels, and operation |
+| **Policy/rule** | Which specific rule is relaxed—never the entire admission chain |
+| **Rationale** | Why can the workload not comply right now? |
+| **Risk assessment** | Data sensitivity, network exposure, Secrets, privileges, and blast radius |
+| **Compensating controls** | RBAC, NetworkPolicy, node isolation, audit logging, approvals |
+| **Duration** | Explicit expiry/review date and revocation plan |
+| **Rollback** | How validation will be re-applied once the workload is fixed |
+| **Evidence** | Tests, issue/ticket, approver, commit/change record |
 
-### 6.1. Ưu tiên ngoại lệ hẹp
+### 6.1. Prefer Narrow Exceptions
 
-Thứ tự cân nhắc:
+Order of preference:
 
-1. **Sửa workload** để đạt policy.
-2. Nếu chưa thể, nới **một rule cụ thể** cho một tập resources nhỏ.
-3. Giới hạn **namespace** và các operations phù hợp.
-4. Giới hạn theo **identity/selector/matchCondition** nếu engine hỗ trợ và không thể giả mạo.
-5. Dùng namespace riêng hoặc dedicated node pool với bù trừ bảo mật.
-6. Chỉ dùng exclusion toàn cục khi đã được đánh giá khẩn cấp, có timeline và logging.
+1. **Fix the workload** to satisfy the policy.
+2. If not yet possible, relax **one specific rule** for a small resource set.
+3. Bound the **namespace** and applicable operations.
+4. Bound by **identity/selector/matchCondition** where engine-supported and tamper-resistant.
+5. Isolate in a separate namespace or dedicated node pool with compensating controls.
+6. Use cluster-wide exclusions only under emergency review with strict timelines and logging.
 
-**Không dùng wildcard namespace exemption** như cách mặc định để “cho platform components hoạt động”.
+**Never use wildcard namespace exemptions** by default just to "let platform components work".
 
-### 6.2. Label dùng để chọn ngoại lệ phải đáng tin
+### 6.2. Labels Used for Exception Matching Must Be Trustworthy
 
-Nếu policy bỏ qua mọi Pod có annotation **example.com/skip-policy=true** mà người có **create pods** được tự đặt annotation này, họ có thể tự vô hiệu hóa policy. Ngoại lệ chỉ an toàn khi:
+If a policy skips any Pod bearing annotation **example.com/skip-policy=true** and users with **create pods** can set that annotation themselves, they can disable the policy on their own. An exception is only safe when:
 
-- Chỉ nhóm có thẩm quyền có thể đặt/duy trì dấu hiệu exemption, **hoặc**
-- Có admission/authorization khác bảo vệ việc gắn dấu hiệu đó,
-- Và phạm vi/tác động đã được review.
+- Only an authorized group can apply/maintain the exemption marker, **or**
+- Another admission/authorization layer protects setting that marker,
+- And its scope and impact have been reviewed.
 
-**Một nhãn/annotation không tự trở thành bí mật hoặc chứng cứ đáng tin chỉ vì tên có chữ approved**.
+**A label or annotation does not become secret or trustworthy merely by containing the word "approved".**
 
-### 6.3. Ngoại lệ theo danh tính cần quản trị quyền thay danh tính
+### 6.3. Identity-Based Exemptions Require Governance Over Identity Assumption
 
-Nếu cho phép một ServiceAccount hoặc username bypass policy, phải kiểm tra ai có thể:
+If a ServiceAccount or username is allowed to bypass a policy, audit who can:
 
-- Tạo/patch RoleBinding hoặc cấp quyền impersonate.
-- Tạo Pod sử dụng ServiceAccount đó.
-- Yêu cầu token qua **serviceaccounts/token**.
-- Gửi request dưới danh tính controller khác.
+- Create/patch RoleBindings or grant impersonation permissions.
+- Create Pods running as that ServiceAccount.
+- Request tokens via **serviceaccounts/token**.
+- Issue requests under another controller identity.
 
-Một exemption danh tính cấp cao có thể trở thành đường leo thang quyền. Không tự tin rằng “ServiceAccount nội bộ” luôn an toàn.
+An identity exemption for a privileged account can become a privilege-escalation path. Never blindly assume an "internal ServiceAccount" is safe.
 
-## 7. Scope ngoại lệ: API rules, selectors và matchConditions
+## 7. Scoping Exceptions: API Rules, Selectors, and `matchConditions`
 
-Một webhook chỉ nên được gọi cho **những request mà chính sách có trách nhiệm kiểm tra**. Mỗi scope rộng hơn cần justification và testing.
+A webhook should only be invoked for **requests the policy is responsible for checking**. Every wider scope requires justification and testing.
 
-### 7.1. Dùng resourceRules đúng thay vì wildcard
+### 7.1. Use Accurate `resourceRules` Instead of Wildcards
 
-Nếu policy chỉ kiểm tra nhãn Deployment ở namespaces do ứng dụng quản lý:
+If a policy only inspects Deployment labels in application-managed namespaces:
 
 ~~~yaml
 rules:
@@ -274,19 +274,19 @@ rules:
     scope: "Namespaced"
 ~~~
 
-Không cần match:
+There is no reason to match:
 
 - **pods/exec**, **pods/portforward**.
-- **secrets** hoặc **serviceaccounts/token**.
+- **secrets** or **serviceaccounts/token**.
 - **namespaces**, **nodes**, **customresourcedefinitions**.
-- **validatingwebhookconfigurations** và **mutatingwebhookconfigurations**.
-- **leases**, **events** hoặc controller bookkeeping resources.
+- **validatingwebhookconfigurations** and **mutatingwebhookconfigurations**.
+- **leases**, **events**, or controller bookkeeping resources.
 
-**Giới hạn đúng API surface** vừa giảm latency vừa hạn chế rủi ro webhook vô tình chặn các tài nguyên cần khôi phục cluster.
+**Tightly bounding the API surface** both lowers latency and reduces the chance a webhook blocks resources needed for cluster recovery.
 
-### 7.2. namespaceSelector: tập namespaces được áp dụng
+### 7.2. `namespaceSelector`: Selecting In-Scope Namespaces
 
-Ví dụ một webhook áp cho namespaces có nhãn do platform quản lý:
+Example webhook targeting namespaces bearing a platform-managed label:
 
 ~~~yaml
 namespaceSelector:
@@ -294,13 +294,13 @@ namespaceSelector:
     platform.example.com/admission-enabled: "true"
 ~~~
 
-Nếu policy chỉ match namespaced resources, webhook không được gọi đối với resources trong namespaces thiếu nhãn tương ứng. Nhưng để dùng selector này như **security boundary**, phải kiểm soát **ai được patch Namespace labels**. Nếu tenant được tự xóa nhãn, họ có thể tự opt-out khỏi policy.
+For namespaced resources, the webhook is not invoked in namespaces lacking that label. Yet to treat this selector as a **security boundary**, you must control **who may patch Namespace labels**. If tenants can remove the label, they can opt themselves out of the policy.
 
-Một cách khác là exclude một namespace system bằng **matchConditions** dựa trên identity/scope đáng tin, nhưng cũng phải đánh giá ai có thể tạo workloads trong namespace được exempt.
+Alternatively, exclude a system namespace with **`matchConditions`** based on trusted identity/scope—while still evaluating who can schedule workloads inside the exempted namespace.
 
-**Lưu ý quan trọng:** **namespaceSelector** có cách xử lý riêng khi request nhằm tới chính **Namespace object**; với cluster-scoped resources khác, không thể coi selector này là lọc namespace theo cách thông thường. Không dùng một namespaceSelector đơn lẻ để nghĩ rằng nó bảo vệ mọi ClusterRole, Node hay CRD requests.
+**Important note:** `namespaceSelector` has special handling when the request targets the **Namespace object itself**; for other cluster-scoped resources, it cannot act as a normal namespace filter. Never rely on a lone `namespaceSelector` thinking it protects ClusterRole, Node, or CRD requests.
 
-### 7.3. objectSelector: hữu ích nhưng dễ bị giả mạo
+### 7.3. `objectSelector`: Useful but Easily Spoofed
 
 ~~~yaml
 objectSelector:
@@ -308,20 +308,20 @@ objectSelector:
     app.kubernetes.io/part-of: checkout
 ~~~
 
-ObjectSelector phù hợp để **tối ưu scope, chọn nhóm workloads** hoặc opt-in những kiểm tra không phải rào cản bảo mật toàn cục.
+`objectSelector` works well for **optimizing scope, grouping workloads**, or opting into checks that are not hard global security gates.
 
-Tuy nhiên:
+However:
 
-- Người có quyền tạo object thường có thể đặt labels từ request.
-- Khi UPDATE, selector có thể được đánh giá dựa trên **oldObject và newObject** theo semantics của API; không suy thay label sẽ luôn tránh webhook.
-- Một đối tượng không có label cũng có thể bị skip nếu rule chỉ match label.
-- Đây **không phải cơ chế chống bypass** đáng tin nếu actor không bị kiểm soát quyền thay labels.
+- Actors with create permissions can usually set labels in their requests.
+- On `UPDATE`, selectors may evaluate against **`oldObject` and `newObject`** per API semantics; do not assume changing labels always skips the webhook.
+- An object missing the label can also be skipped if the rule only matches that label.
+- It is **not a tamper-resistant anti-bypass boundary** unless actors are barred from modifying those labels.
 
-Với policy bảo mật bắt buộc, ưu tiên scope bằng **namespace được quản trị**, **resource type** và validation bảo vệ các selectors hoặc dùng ranh giới admission phù hợp, thay vì cho workload tự quyết “không cần kiểm tra”.
+For mandatory security policies, scope via **governed namespaces**, **resource types**, and validation protecting selectors—or use an appropriate admission boundary rather than letting workloads opt themselves out.
 
-### 7.4. matchConditions với CEL
+### 7.4. `matchConditions` with CEL
 
-Các Kubernetes versions có hỗ trợ **matchConditions** cho admission webhooks có thể đánh giá expression CEL trước khi gọi webhook. Ví dụ một điều kiện chọn namespace:
+Kubernetes versions supporting `matchConditions` on admission webhooks evaluate CEL expressions before calling the webhook. For instance, selecting against a namespace:
 
 ~~~yaml
 matchConditions:
@@ -329,33 +329,33 @@ matchConditions:
     expression: "request.namespace != 'policy-system'"
 ~~~
 
-Đoạn này **chỉ là một fragment WebhookConfiguration**, không phải manifest hoàn chỉnh và chỉ thích hợp khi rule match **namespaced requests** có request.namespace xác định. Nếu webhook còn match **Namespace objects hoặc cluster-scoped requests**, phải viết và thử điều kiện riêng.
+This snippet is **only a `WebhookConfiguration` fragment**, not a complete manifest, and only fits when rules match **namespaced requests** with `request.namespace` populated. If the webhook also matches **Namespace objects or cluster-scoped requests**, write and test separate conditions.
 
-Một exemption theo điều kiện nên:
+A conditional exemption should:
 
-- Rõ tên, mục đích và phạm vi.
-- Không phụ thuộc field do người gửi tùy ý sửa được.
-- Có tests cho **CREATE và UPDATE**, cả object cũ và object mới.
-- Có hành vi rõ khi expression lỗi, thiếu field hoặc trả false.
-- Được quản lý GitOps/audit như security policy.
+- Have a clear name, purpose, and scope.
+- Never depend on arbitrary sender-controlled fields.
+- Have tests covering **CREATE and UPDATE**, both old and new objects.
+- Define clear behavior when expressions error, hit missing fields, or return false.
+- Be managed via GitOps and audited like any security policy.
 
-Không dùng matchConditions như “mẹo bỏ qua tất cả requests khi policy service lỗi”; đó sẽ thành fail-open khó quan sát.
+Never use `matchConditions` as a trick to skip all requests when the policy service fails—that becomes unobservable fail-open behavior.
 
-### 7.5. matchPolicy: Equivalent và Exact
+### 7.5. `matchPolicy`: `Equivalent` and `Exact`
 
 ~~~yaml
 matchPolicy: Equivalent
 ~~~
 
-cho phép webhook matching những API versions được xem là tương đương theo cơ chế API Server. **Exact** cần match đúng phiên bản/endpoint được khai báo.
+allows the webhook to match API versions deemed equivalent by the API Server. **`Exact`** requires matching the exact declared version/endpoint.
 
-Chọn **Exact** cho một version cụ thể không tự đảm bảo “bảo mật hơn” nếu clients vẫn có thể ghi tài nguyên qua API versions khác mà policy không match. Ngược lại, **Equivalent** có thể giúp tránh bỏ sót request do API version, nhưng webhook phải xử lý AdmissionReview đúng version và semantic object hợp lệ.
+Choosing **`Exact`** for a single version does not automatically make things "more secure" if clients can still write the resource through other API versions the policy omits. Conversely, **`Equivalent`** helps prevent version-based bypasses, provided the webhook handles the converted `AdmissionReview` version and object semantics cleanly.
 
-**Kiểm thử mọi API versions thực tế trong phạm vi cluster**; không suy một rule apps/v1 tự bảo vệ một CRD cùng Kind name ở group khác.
+**Test all active API versions in the cluster**; never assume an `apps/v1` rule protects a CRD sharing a similar Kind name in another group.
 
-### 7.6. Một cấu hình webhook thu hẹp phạm vi
+### 7.6. A Tightly Scoped Webhook Configuration
 
-Dưới đây là **ví dụ khung thiết kế**, không phải manifest có thể áp dụng trực tiếp:
+Below is a **design skeleton example**, not a manifest to apply directly:
 
 ~~~yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -390,272 +390,272 @@ webhooks:
         expression: "request.namespace != 'policy-system'"
 ~~~
 
-**Cảnh báo trước khi dùng:** webhook Service/TLS, namespace, CA bundle, expression syntax, API version và backend **chưa được cài** trong ví dụ. Không apply cấu hình này lên cluster thật; với failurePolicy Fail, một webhook không có backend có thể chặn Deployment creates/updates trong namespaces match. Đây là **đối tượng tham khảo** để xem cấu trúc và rủi ro, không phải một phép thử lab.
+**Pre-use warning:** the webhook Service/TLS, namespace, CA bundle, expression syntax, API version, and backend **do not exist** in this example. Do not apply this configuration to a real cluster; under `failurePolicy: Fail`, a webhook without a backend can block Deployment creates/updates in matching namespaces. This is a **reference artifact** for examining structure and risk, not a lab exercise.
 
-Nếu platform quyết định vận hành, cần có **controller health, Service endpoints, TLS cert rotation, RBAC, NetworkPolicy, rollout strategy, monitoring và break-glass** trước khi cài registration.
+If a platform team decides to operate it, **controller health, Service endpoints, TLS cert rotation, RBAC, NetworkPolicy, rollout strategy, monitoring, and break-glass** must be established before installing the registration.
 
-## 8. Tự gây bế tắc: vòng phụ thuộc vòng đời webhook
+## 8. Self-Deadlock: Webhook Lifecycle Dependency Loops
 
-**Self-deadlock** xuất hiện khi một thành phần kiểm soát admission **chặn chính thao tác cần để sửa hoặc khôi phục nó**.
+**Self-deadlock** occurs when an admission control component **blocks the exact operations required to repair or recover itself**.
 
 ~~~mermaid
 flowchart TD
-    A["Webhook service unavailable"] --> B["API Server gọi webhook cho Pod CREATE"]
+    A["Webhook service unavailable"] --> B["API Server calls webhook for Pod CREATE"]
     B --> C["failurePolicy=Fail -> reject"]
-    C --> D["Deployment webhook không tạo được replacement Pod"]
-    D --> E["Webhook service vẫn không có Ready endpoint"]
+    C --> D["Webhook Deployment cannot create replacement Pod"]
+    D --> E["Webhook Service still has zero Ready endpoints"]
     E --> A
 ~~~
 
-Ví dụ:
+Example:
 
-1. Webhook Deployment có một Pod và certificate đã hết hạn.
-2. Platform rollout certificate/Pod mới.
-3. Admission configuration match **mọi Pod CREATE**, kể cả Pod webhook ở namespace policy-system.
-4. API Server cố gọi webhook nhưng TLS handshake thất bại.
-5. **failurePolicy: Fail** từ chối Pod replacement.
-6. Không có Pod mới để phục hồi Service; việc rollout lặp lại vẫn bị chặn.
+1. The webhook Deployment has one Pod and its certificate expires.
+2. Platform rolls out a new certificate/Pod.
+3. The admission configuration matches **every Pod CREATE**, including the webhook's own Pod in `policy-system`.
+4. The API Server attempts to call the webhook, and TLS handshake fails.
+5. **`failurePolicy: Fail`** rejects the replacement Pod.
+6. No healthy Pod can start to restore the Service; repeated rollouts stay blocked.
 
-### 8.1. Các dạng vòng phụ thuộc thường gặp
+### 8.1. Common Dependency Loop Patterns
 
-| Vòng phụ thuộc | Vì sao nguy hiểm? | Hướng phòng tránh |
+| Dependency Loop | Why It Is Dangerous | Prevention |
 | --- | --- | --- |
-| Webhook match Pod tạo chính webhook | Không có Pod mới khi service down | Exclude riêng namespace/backend bằng rule được quản trị |
-| Webhook kiểm tra Secret TLS của chính nó | Cert rotation có thể bị block | Không match Secret renewals của backend; quản lý cert độc lập |
-| Webhook kiểm tra Service/EndpointSlice của chính nó | Không sửa được Service khi đã hỏng | Scope chỉ workload resources cần thiết |
-| Mutating sidecar webhook inject vào chính Pod của injector | Injector cần injector để khởi động | Không inject vào namespace/Pods của chính nó; kiểm soát exemption |
-| Webhook cần CNI/DNS/NetworkPolicy đang lỗi | Control plane không reach được backend | Đảm bảo routing và dependencies; network reachability tests |
-| Webhook cần CRD/policy data mà chính webhook chặn tạo | CRD/policy setup không hoàn tất | Bootstrap theo giai đoạn, exclude self-owned config resources |
-| Webhook chỉ có một replica trên node vừa bị mất | Không có endpoints trong lúc reschedule | HA replicas, PDB/placement, restart plan |
-| Webhook có TLS cert không khớp service DNS | Toàn bộ calls lỗi x509 | CA rotation, serving cert SAN testing |
-| Webhook gọi lại API Server rồi yêu cầu một API write match chính nó | Có thể phát sinh nested admission/request dependencies | Tách request path, cache data, tránh API writes đồng bộ trong handler |
-| Webhook đợi hệ thống ngoài trong admission handler | API requests bị giữ khi dependency chậm | Timeout ngắn, cache và graceful degraded behavior theo policy |
+| Webhook matches creating its own Pods | No replacement Pod can start when the service goes down | Explicitly exclude its own namespace/backend via governed rules |
+| Webhook validates its own TLS Secret | Certificate rotation can be blocked | Exclude backend cert renewals; manage cert rotation independently |
+| Webhook validates its own Service/EndpointSlice | Cannot repair a broken Service | Scope strictly to target workload resources |
+| Mutating sidecar webhook injects into the injector's own Pod | The injector needs the injector to start | Exclude its own namespace/Pods; govern the exemption |
+| Webhook depends on failing CNI/DNS/NetworkPolicy | Control plane cannot reach the backend | Guarantee routing and dependencies; test network reachability |
+| Webhook depends on CRDs/policy data it blocks from creation | CRD/policy setup cannot complete | Bootstrap in stages; exclude self-owned config resources |
+| Webhook runs a single replica on a lost node | Zero endpoints while rescheduling | HA replicas, PDB/topology spread, restart plan |
+| Webhook TLS cert mismatches Service DNS | Every call fails with `x509` errors | Test CA rotation and serving cert SANs |
+| Webhook calls back into API Server making writes it intercepts | Nested admission loops/dependencies can arise | Keep request path clean, cache data, avoid synchronous API writes in handlers |
+| Webhook synchronously waits on external systems in handler | API writes hang whenever dependency slows down | Short timeouts, caching, and policy-approved graceful degradation |
 
-Không phải mọi nested API call là deadlock: **một webhook đọc một ConfigMap cache hợp lệ** khác với **handler đồng bộ tạo object bị webhook chính nó chặn**. Phải xác định dependency graph theo operation thực.
+Not every nested API call is a deadlock: **a webhook reading a cached ConfigMap** differs from **a handler synchronously creating objects intercepted by itself**. Map the dependency graph for actual operations.
 
-### 8.2. Điểm chặn có thể ở network, không chỉ controller
+### 8.2. Blocking Failure May Sit in Networking, Not Just the Controller
 
-Kubernetes API server có thể gọi webhook qua Service routing do platform cung cấp. Sự cố có thể do:
+The Kubernetes API server calls webhooks over platform-provided Service routing. Failures can stem from:
 
-- Không có Ready endpoints.
-- kube-apiserver không route tới Service/Pod IP.
-- CNI/network security policy chặn đường control-plane-to-webhook.
-- Service port/targetPort/path cấu hình sai.
-- TLS SAN thiếu tên DNS của Service.
-- CA bundle không khớp chain của serving certificate.
-- Backend trả không đúng AdmissionReview version/schema.
-- Backend quá tải, timeout, hết connections.
-- Storage/Secret mount certificate không thành công.
-- Webhook Pod image không pull được.
+- Zero Ready endpoints.
+- `kube-apiserver` lacking a route to Service/Pod IPs.
+- CNI/network security policy blocking control-plane-to-webhook traffic.
+- Misconfigured Service `port`/`targetPort`/path.
+- Serving TLS certificate SAN missing the Service DNS name.
+- `caBundle` mismatching the serving certificate's signing chain.
+- Backend returning an invalid `AdmissionReview` version/schema.
+- Backend overload, timeouts, or connection exhaustion.
+- Failed certificate Secret/volume mount.
+- Webhook Pod failing to pull its image.
 
-**Đừng kết luận backend healthy chỉ vì Pod Running**; phải xem readiness, endpoints và khả năng thực sự nhận HTTPS từ control plane theo công cụ platform.
+**Do not conclude a backend is healthy just because its Pod is Running**; check readiness, endpoints, and real HTTPS reachability from the control plane using platform tooling.
 
-### 8.3. Một webhook lỗi có thể chặn nhiều controllers cùng lúc
+### 8.3. A Single Broken Webhook Can Stall Many Controllers Simultaneously
 
-Nếu webhook match Pod CREATE ở nhiều namespaces, một sự cố Service 2 phút có thể khiến:
+If a webhook matches Pod CREATE across many namespaces, a 2-minute Service outage can cause:
 
-- Deployment không tạo replacement Pods.
-- Job controller không tạo Pod thực thi.
-- StatefulSet không scale/failover.
-- DaemonSet không đưa agent lên node mới.
-- Cluster Autoscaler/Karpenter tạo node nhưng Pods vẫn không tạo được vì admission.
-- Rollout của chính webhook bị mắc kẹt.
+- Deployments failing to create replacement Pods.
+- Job controllers failing to spawn execution Pods.
+- StatefulSets failing to scale or fail over.
+- DaemonSets failing to schedule agents onto new nodes.
+- Cluster Autoscaler/Karpenter adding nodes while Pods still fail admission.
+- The webhook's own rollout getting stuck.
 
-**Điều này là failure amplification**: một Service nhỏ trở thành dependency quan trọng của cả API write path. Ràng buộc phạm vi là cơ chế kiểm soát độ lan truyền lỗi, không chỉ tối ưu latency.
+**This is failure amplification**: one small Service becomes a hard dependency on the entire API write path. Bounding scope controls blast radius, not merely latency.
 
-## 9. Thiết kế bootstrap path và tránh vòng lặp
+## 9. Designing a Bootstrap Path and Avoiding Loops
 
-### 9.1. Không bắt webhook phụ thuộc vào webhook khi bootstrap
+### 9.1. Never Force a Webhook to Depend on Itself During Bootstrap
 
-Một quy trình có thể:
+A sound sequence can follow:
 
-1. Tạo namespace **policy-system** với RBAC/NetworkPolicy đã review.
-2. Cài ServiceAccount, Secrets TLS, ConfigMaps, Service, Deployment backend.
-3. Đảm bảo webhook Pods/Service **Ready** với nhiều replicas và TLS hợp lệ.
-4. Kiểm tra API server có thể gọi backend trên cluster được phép.
-5. Đăng ký webhook **chỉ với namespaces opt-in**, ban đầu quan sát hoặc phạm vi hẹp.
-6. Chạy tests allow/deny/unavailable/rollout trong staging.
-7. Mở rộng scope từng giai đoạn, theo dõi error budget.
-8. Bật fail-closed với những policy bắt buộc sau khi đã sẵn sàng recovery path.
+1. Create namespace **policy-system** with reviewed RBAC/NetworkPolicy.
+2. Deploy ServiceAccount, TLS Secrets, ConfigMaps, Service, and backend Deployment.
+3. Verify webhook Pods/Service are **Ready** with multiple replicas and valid TLS.
+4. Confirm the API server can reach the backend on the permitted cluster.
+5. Register the webhook **strictly for opt-in namespaces**, initially in observe mode or narrow scope.
+6. Run allow/deny/unavailable/rollout tests in staging.
+7. Expand scope incrementally while watching error budgets.
+8. Enable fail-closed on mandatory policies once recovery paths are validated.
 
-**Đăng ký webhook Fail trên toàn cluster trước khi Service backend Ready** là một anti-pattern. Nó có thể khiến những resources thiết yếu bị chặn trước khi hệ thống chính sách sẵn sàng phục vụ.
+**Registering a cluster-wide `Fail` webhook before the backend Service is Ready** is an anti-pattern. Essential resources can get blocked before the policy system can even serve.
 
-### 9.2. Không match chính namespace hoặc resources cần để phục hồi
+### 9.2. Exclude the Webhook's Own Namespace or Recovery Resources
 
-Phạm vi ngoại lệ có thể là:
+Scoped exclusions can cover:
 
-- Namespace chỉ chứa chính backend webhook và supporting components, được quản trị riêng.
-- Operations/Resources cụ thể dùng để sửa Deployment, Service, Endpoint, Secret TLS.
-- Quy trình bootstrap/rotation được kiểm soát bằng identity/approval.
+- A dedicated namespace hosting only the webhook backend and supporting components, governed separately.
+- Specific operations/resources used to repair Deployment, Service, Endpoints, and TLS Secrets.
+- Bootstrap/rotation workflows governed by identity and approval.
 
-Nhưng **đừng miễn luôn một namespace chung chứa nhiều ứng dụng tenant**, vì họ có thể đặt workloads không tuân thủ vào vùng được bỏ kiểm tra. Nên tạo namespace system riêng, RBAC chặt và có audit.
+However, **never exempt a shared namespace hosting general tenant applications**, or tenants can place noncompliant workloads inside the uninspected zone. Maintain an isolated system namespace with strict RBAC and auditing.
 
-### 9.3. Đảm bảo controller availability
+### 9.3. Ensure Controller Availability
 
-Các thực hành thường có ích:
+Helpful practices include:
 
-- Tối thiểu hai replicas webhook backend nếu workload quan trọng và provider cho phép.
-- **PodDisruptionBudget** và phân bố replicas qua nodes/failure domains.
-- **readinessProbe** kiểm tra handler đã load policy và TLS, không chỉ process lắng nghe socket.
-- Requests/limits đúng để tránh OOM.
-- Graceful shutdown/drain in-flight requests.
-- Image digest và securityContext phù hợp.
-- Tự bảo đảm không bị sidecar injection hoặc policy mutation của chính mình tạo vòng lặp.
-- Quan sát certificate expiry, TLS CA bundle và Service DNS.
-- Có node/headroom đủ để webhook Pods phục hồi nếu hạ tầng thiếu capacity.
+- At least two backend webhook replicas for critical workloads where provider capacity permits.
+- **PodDisruptionBudget** and replica spread across nodes/failure domains.
+- A **`readinessProbe`** verifying policy loading and TLS state—not merely an open listening socket.
+- Proper CPU/memory requests and limits to prevent OOM kills.
+- Graceful shutdown draining in-flight requests.
+- Pinned image digests and appropriate `securityContext`.
+- Ensuring the webhook cannot self-inject sidecars or self-mutate into a loop.
+- Monitoring certificate expiration, TLS CA bundle sync, and Service DNS.
+- Reserving node headroom so webhook Pods can recover under capacity pressure.
 
-**PDB không chống được node crash hoặc cloud zone outage**; HA phải xét node/zone, endpoints, Service routing và bootstrap.
+**A PDB does not protect against node crashes or cloud zone outages**; HA requires considering nodes/zones, endpoints, Service routing, and bootstrap.
 
-### 9.4. TLS certificate rotation không được thành single point of failure
+### 9.4. TLS Certificate Rotation Must Not Become a Single Point of Failure
 
-Webhook serving cert cần:
+A webhook serving cert needs:
 
-- SAN phù hợp hostname Service mà API server gọi, ví dụ **policy-webhook.policy-system.svc**.
-- CA chain thống nhất với **clientConfig.caBundle**.
-- Thời hạn hợp lệ và đồng hồ hệ thống chính xác.
-- Rotation có overlap/two-phase trust phù hợp, tránh window API Server tin CA mới nhưng backend chỉ dùng cert cũ.
-- Sẵn sàng rollback cert/config nếu API calls bắt đầu báo x509.
-- Alert trước hạn expiry, test handshake.
+- SAN matching the Service hostname called by the API server, e.g., **policy-webhook.policy-system.svc**.
+- A CA chain consistent with **`clientConfig.caBundle`**.
+- Valid lifetimes and synchronized system clocks.
+- Overlapping/two-phase trust rotation to prevent a gap where the API Server trusts only the new CA while the backend still serves the old cert.
+- Ready rollback for cert/config if API calls begin throwing `x509` errors.
+- Pre-expiry alerts and handshake checks.
 
-**Đừng disable TLS verification** hay nhúng private key vào admission config để “giúp gọi được”. CA bundle chứa public CA certificates, còn private key phải được bảo vệ tại backend.
+**Never disable TLS verification** or embed private keys in admission config just to "make calls succeed". `caBundle` holds public CA certificates; private keys must remain protected inside the backend.
 
-### 9.5. GitOps ownership và tác động lên rollback
+### 9.5. GitOps Ownership and Rollback Impact
 
-Một người có thể patch **ValidatingWebhookConfiguration** bằng tay khi khẩn cấp nhưng GitOps reconcile ngay và ghi đè cấu hình. Ngược lại, một thay đổi GitOps sai có thể liên tục kích hoạt webhook lỗi.
+Someone might manually patch a **ValidatingWebhookConfiguration** in an emergency only for GitOps to immediately reconcile it back. Conversely, a bad GitOps commit can keep re-applying a broken webhook.
 
-Trước production cần định nghĩa:
+Before production, define:
 
-- Nguồn desired state cho WebhookConfiguration, Namespace labels, policies, certificates.
-- Chủ thể nào được phép tạm override và trong thời hạn nào.
-- Cách **pause/reconcile** một đối tượng theo quy trình có audit.
-- Kiểm tra webhook backend/Service đã khỏe trước khi re-enable enforcement.
-- Khi nào phải rollback commit thay vì chỉ edit API object.
+- Source of desired state for WebhookConfigurations, Namespace labels, policies, and certificates.
+- Which roles may temporarily override and for how long.
+- How to **pause/reconcile** an object with full auditability.
+- Verifying backend/Service health before re-enabling enforcement.
+- When to revert a Git commit versus only patching a live API object.
 
-**Không sửa live object và bỏ mặc source of truth sai**. Break-glass cần có quy trình trở về trạng thái được quản lý.
+**Never patch a live object and leave the source of truth broken.** Break-glass requires a clear path back to managed state.
 
-## 10. Phục hồi khẩn cấp có kiểm soát (break-glass)
+## 10. Controlled Emergency Recovery (Break-Glass)
 
-### 10.1. Khi nào cân nhắc?
+### 10.1. When Should It Be Considered?
 
-Chỉ khi có bằng chứng admission webhook đang chặn recovery/availability quan trọng:
+Only with clear evidence that an admission webhook is blocking critical recovery or availability:
 
-- Lỗi API requests hàng loạt với **failed calling webhook**.
-- Backend không có endpoints, TLS expired, timeout lan rộng.
-- Không tạo được replacement Pods của thành phần thiết yếu.
-- Không có phương án khôi phục backend bình thường do chính webhook chặn thao tác.
+- Widespread API request failures with **failed calling webhook**.
+- Backend missing endpoints, expired TLS, or cluster-wide timeouts.
+- Failure to spawn replacement Pods for essential components.
+- Normal backend recovery paths are blocked by the webhook itself.
 
-**Không dùng break-glass chỉ để bypass một policy deny hợp lệ** (ví dụ Deployment thiếu owner label). Trường hợp đó cần sửa manifest hoặc xin ngoại lệ có phê duyệt.
+**Never invoke break-glass just to bypass a valid policy denial** (such as a Deployment missing an owner label). In that case, fix the manifest or request an approved exception.
 
-### 10.2. Các bước điều phối
+### 10.2. Coordination Steps
 
-1. Kích hoạt incident, xác định commander/platform/security owner.
-2. Thu thập log, timestamps, tên WebhookConfiguration, backend Service và request classes bị ảnh hưởng.
-3. Phân biệt **backend unavailability** với **valid policy denial**.
-4. Kiểm tra bản sao cấu hình trước sự cố và GitOps ownership.
-5. Chọn thay đổi **ít mở rộng nhất** để phục hồi: sửa Service/cert/Deployment nếu có thể; nếu không, tạm exclude **những operations/namespaces thiết yếu** hoặc điều chỉnh failurePolicy cho webhook bị lỗi theo phê duyệt.
-6. Đặt thời hạn rất ngắn, ticket, audit trail và người phụ trách theo dõi.
-7. Kiểm tra Pod/Service phục hồi và admission errors giảm.
-8. Khôi phục validation và failurePolicy/scope tiêu chuẩn, xác minh lại negative policy tests.
-9. Postmortem và giảm dependency cycle để không cần break-glass lần sau.
+1. Declare the incident; assign incident commander and platform/security owners.
+2. Collect logs, timestamps, WebhookConfiguration name, backend Service, and impacted request classes.
+3. Distinguish **backend unavailability** from **valid policy denials**.
+4. Inspect pre-incident configuration snapshots and GitOps ownership.
+5. Apply the **smallest scope change** needed to recover: repair the Service/cert/Deployment if possible; otherwise temporarily exclude **essential operations/namespaces** or adjust `failurePolicy` for the failing webhook under approval.
+6. Set a very short timebox, open a ticket, preserve the audit trail, and assign follow-up ownership.
+7. Confirm Pod/Service recovery and declining admission error rates.
+8. Restore standard validation, `failurePolicy`, and scope, then rerun negative policy tests.
+9. Conduct a postmortem and break dependency cycles so break-glass is unnecessary next time.
 
-**Thay đổi failurePolicy sang Ignore có thể tạo cửa sổ fail-open**. Trong thời gian đó phải theo dõi các requests vượt chính sách và những policy bù trừ; không coi đây là cách vận hành bình thường.
+**Switching `failurePolicy` to `Ignore` opens a fail-open window**. During that window, track bypassed requests and apply compensating controls; never treat it as normal operations.
 
-### 10.3. Quyền break-glass phải được chuẩn bị từ trước
+### 10.3. Break-Glass Permissions Must Be Prepared in Advance
 
-Người xử lý có thể cần quyền **get/patch ValidatingWebhookConfigurations hoặc MutatingWebhookConfigurations**, namespace labels, Deployment/Service/Secret của backend, và các quyền liên quan cloud/provider. Những quyền này **cluster-scoped và nhạy cảm**.
+Responders may need permissions to **get/patch ValidatingWebhookConfigurations or MutatingWebhookConfigurations**, namespace labels, backend Deployments/Services/Secrets, and relevant cloud/provider controls. These permissions are **cluster-scoped and highly sensitive**.
 
-Không cấp cho mọi developer quyền sửa WebhookConfiguration để phòng sự cố. Dùng nhóm được ủy quyền, xác thực mạnh, audit và quy trình khẩn cấp rõ; thử recovery drill ở staging.
+Do not grant every developer WebhookConfiguration edit rights "just in case". Use authorized responder groups, strong authentication, auditing, and documented emergency runbooks—and rehearse recovery drills in staging.
 
-### 10.4. Không phải lúc nào patch webhook cũng khả thi
+### 10.4. Patching the Webhook Is Not Always Possible
 
-Nếu chính admission chain đang chặn updates vào WebhookConfiguration hoặc API server không hoạt động/không route, có thể không thể áp dụng patch qua API. Khi đó cần **out-of-band cluster control plane recovery** của platform/provider theo runbook phù hợp, không hứa một lệnh kubectl sẽ luôn cứu được.
+If the admission chain itself blocks updates to the WebhookConfiguration, or the API server is down or unable to route, API-level patches may fail. That requires **out-of-band cluster control plane recovery** per the platform/provider runbook; never promise a single `kubectl` command can always save the cluster.
 
-Một thiết kế tốt **tránh policy match/khóa chính API requests thiết yếu dùng để sửa chính sách** ngay từ đầu.
+Good design **prevents policies from matching and locking out the essential API writes needed to fix the policy itself** from day one.
 
-## 11. Khi nào ngoại lệ được chấp nhận?
+## 11. When Is an Exception Acceptable?
 
-Ngoại lệ cần được đánh giá theo **tính cần thiết, phạm vi, rủi ro, thời gian và khả năng kiểm chứng**.
+Evaluate every exception on **necessity, scope, risk, duration, and verifiability**.
 
-### 11.1. Ngoại lệ phục vụ hạ tầng
+### 11.1. Infrastructure Exceptions
 
-Ví dụ một CSI node plugin cần quyền đặc biệt, một cert-controller bootstrap cần tạo Secret khi policy webhook chưa sẵn sàng. Nếu không thể harden ngay:
+Examples include a CSI node plugin requiring elevated privileges, or a cert controller bootstrapping Secrets before the policy webhook is up. If hardening immediately is impossible:
 
-- Chỉ riêng system namespace hoặc ServiceAccount được quản trị.
-- Policy exception được mô tả rõ tài nguyên, operation.
-- Network/RBAC/Secret controls bù trừ.
-- Không để application team tạo workload tự do vào vùng ngoại lệ.
-- Có telemetry cho mọi đối tượng được miễn.
+- Restrict strictly to a governed system namespace or ServiceAccount.
+- Scope the policy exception explicitly by resource and operation.
+- Pair with compensating Network/RBAC/Secret controls.
+- Prevent application teams from deploying arbitrary workloads into the exempted zone.
+- Collect telemetry on all exempted objects.
 
-### 11.2. Ngoại lệ tạm thời cho legacy app
+### 11.2. Temporary Exceptions for Legacy Apps
 
-Ví dụ ứng dụng Java cũ còn ghi ra image filesystem hoặc thiếu label chuẩn. Thay vì miễn cả production namespace:
+Suppose a legacy Java application still writes to the container root filesystem or lacks standard labels. Instead of exempting the entire production namespace:
 
-- Gắn issue/remediation owner.
-- Dành namespace/selector hẹp, cân nhắc selector có bị tenant sửa được không.
-- Kiểm thử application và image mới.
-- Ghi thời hạn ngắn và yêu cầu auto-reminder/review.
-- Thu hồi exemption qua pull request, chạy lại tests.
+- Assign an issue and remediation owner.
+- Use a narrow namespace/selector, verifying whether tenants can spoof the selector.
+- Test updated application and image configurations.
+- Enforce a short expiration with automated reminders/reviews.
+- Revoke the exemption via pull request and rerun tests.
 
-### 11.3. Ngoại lệ rollout canary
+### 11.3. Canary Rollout Exceptions
 
-Một policy mới có thể áp **Warn/Audit** ở namespace canary trước, rồi **Deny** sau. Đây là **triển khai từng giai đoạn**, không đồng nghĩa bỏ qua kiểm soát vĩnh viễn. Đội security cần biết rõ trạng thái và điều kiện promotion.
+A new policy can run in **Warn/Audit** on a canary namespace first, then **Deny** later. This is **phased rollout**, not a permanent control waiver. Security must track rollout status and promotion criteria.
 
-### 11.4. Ngoại lệ không bao giờ là cách sửa schema/app bug
+### 11.4. Exceptions Never Fix Schema or Application Bugs
 
-Nếu request tạo object không đúng schema, hoặc ServiceAccount không có quyền RBAC, ngoại lệ policy không giải quyết đúng lớp lỗi. Trước tiên xác định lỗi thuộc **authorization**, **admission**, **validation**, **network**, **storage** hay **runtime**.
+If a request submits invalid schema or a ServiceAccount lacks RBAC permissions, a policy exception solves the wrong layer. First determine whether the error belongs to **authorization**, **admission**, **validation**, **networking**, **storage**, or **runtime**.
 
-## 12. Kiểm thử phải bao gồm cả khi webhook thất bại
+## 12. Testing Must Include Webhook Failures
 
-Một bộ policy tests không chỉ chứng minh một object hợp lệ được allow và một object sai bị deny. Nó còn phải kiểm tra **failure mode của chính admission infrastructure**.
+A policy test suite must prove not only that compliant objects are allowed and noncompliant ones are denied—it must also verify **failure modes of the admission infrastructure itself**.
 
-| Tình huống | Kết quả cần xác minh | Rủi ro nếu bỏ sót |
+| Scenario | Outcome to Verify | Risk If Skipped |
 | --- | --- | --- |
-| Object hợp lệ/đúng namespace | Được phép (nếu các policies khác cũng cho) | False positive chặn release |
-| Object vi phạm rule | Deny hoặc Warn/Audit như policy định nghĩa | Policy bypass |
-| Namespace không thuộc scope | Không gọi policy không áp dụng | Scope lan rộng |
-| Namespace exempt được duyệt | Hành vi chính xác theo exception | Exemption mở quá rộng |
-| Object thiếu label/field | Expression xử lý null/absent an toàn | CEL error/false deny |
-| CREATE | Policy match operation cần bảo vệ | Bỏ sót object mới |
-| UPDATE/PATCH | Policy không bị né qua update | Bypass sau create |
-| DELETE | Có chủ đích cho phép/chặn? | Khóa recovery/cleanup |
-| Subresource UPDATE | Endpoint đúng được đánh giá? | /scale hoặc /status bị bỏ sót |
-| oldObject/newObject | Mutation/update không vô tình bypass | Object selector race |
-| API versions khác | Equivalent/Exact đúng | Một version không được bảo vệ |
-| Server dry-run | sideEffects và warnings phù hợp | Pipeline test sai |
-| Webhook backend unavailable | Fail/Ignore đúng theo mục tiêu | Outage hoặc fail-open |
-| TLS cert expired/CA mismatch | Phát hiện và recovery path hoạt động | Dừng toàn API writes |
-| Timeout/slow dependency | API latency trong SLO | Queue/choke control plane |
-| Webhook rollout/cert rotation | Không tự chặn Pod/Secret sửa nó | Self-deadlock |
-| Multiple policies cùng match | Không bị conflict hoặc unintended deny | Khó debug/operation break |
+| Compliant object in target namespace | Allowed (assuming other policies pass) | False positives block releases |
+| Violating object | Denied or Warn/Audit per policy | Policy bypass |
+| Out-of-scope namespace | Non-applicable policy not invoked | Scope creep |
+| Approved exempted namespace | Behavior strictly matches exception | Overly broad exemption |
+| Object missing label/field | Expression handles null/absent safely | CEL error / false deny |
+| `CREATE` | Policy matches protected operation | New violating objects slip through |
+| `UPDATE`/`PATCH` | Policy cannot be evaded via update | Post-create bypass |
+| `DELETE` | Intentionally allowed or blocked? | Recovery/cleanup locked out |
+| Subresource `UPDATE` | Appropriate endpoint evaluated? | `/scale` or `/status` missed |
+| `oldObject`/`newObject` | Update/mutation does not accidentally bypass | Object selector race |
+| Alternate API versions | `Equivalent`/`Exact` behaves right | Unprotected API version |
+| Server dry-run | Accurate `sideEffects` and warnings | Broken test pipelines |
+| Webhook backend unavailable | `Fail`/`Ignore` matches design goal | Outage or silent fail-open |
+| Expired TLS cert / CA mismatch | Detected; recovery path works | Cluster-wide API write stall |
+| Timeout / slow dependency | API latency within SLO | Control-plane queue/exhaustion |
+| Webhook rollout / cert rotation | Does not block Pods/Secrets fixing itself | Self-deadlock |
+| Multiple matching policies | No conflict or unintended denial | Hard debugging / broken ops |
 | Managed provider upgrade | API/schema/CRD compatibility | Policy drift |
-| Namespace label bị thay | Scope có bypass được không | Tenant escape |
-| Controller retries | Không tạo loops hoặc spam logs | Error amplification |
-| Emergency rollback | Restore enforcement và kiểm thử lại | Quên mở lại kiểm soát |
+| Namespace label modified | Can scope be bypassed? | Tenant escape |
+| Controller retries | No infinite loops or log storms | Error amplification |
+| Emergency rollback | Enforcement restored and re-tested | Controls left open accidentally |
 
-**Kiểm thử lỗi backend phải thực hiện trong cluster staging/fault-injection được phê duyệt**, không tự tắt production webhook, scale xuống 0 hay xóa Service của controller đang phục vụ cả cluster.
+**Backend failure tests must run only in an approved staging/fault-injection cluster**—never shut down a production webhook, scale it to zero, or delete a shared controller Service serving the live cluster.
 
-## 13. Lab hai cấp: kiểm thử admission mà không phá webhook
+## 13. Two-Tier Lab: Testing Admission Without Breaking Webhooks
 
-Lab chia thành hai cấp độc lập:
+This lab is split into two independent tiers:
 
-1. **Cấp A — chỉ đọc và phân tích:** xem những admission APIs/policies hiện có, đọc Events/errors và chạy dry-run object thử nghiệm trong namespace được phép. Không cần tạo webhook hay thay cluster policy.
-2. **Cấp B — tùy chọn khi được platform phê duyệt:** tạo một **ValidatingAdmissionPolicy** và **ValidatingAdmissionPolicyBinding** giới hạn **ConfigMaps trong namespace lab được gắn nhãn đặc biệt**, bắt đầu bằng **Warn/Audit**. Sau khi có tests, mới có thể chuyển **Deny/Audit** trong staging, rồi cleanup.
+1. **Tier A — Read-only analysis:** inspect existing admission APIs/policies, read Events/errors, and dry-run test objects in an allowed namespace. Requires neither creating webhooks nor modifying cluster policy.
+2. **Tier B — Optional with platform approval:** create a **ValidatingAdmissionPolicy** and **ValidatingAdmissionPolicyBinding** scoped strictly to **ConfigMaps in a specially labeled lab namespace**, starting in **Warn/Audit**. Only after tests pass can you switch to **Deny/Audit** in staging, then clean up.
 
-**Không cài một ValidatingWebhookConfiguration có Service backend không tồn tại để kiểm tra Fail/Ignore.** Một webhook fail-closed chưa có backend có thể chặn API writes của workloads khác, trái mục tiêu lab.
+**Never install a `ValidatingWebhookConfiguration` pointing to a nonexistent backend Service just to test Fail/Ignore.** A fail-closed webhook without a backend can block API writes for other workloads, defeating the safety goal of the lab.
 
-### 13.1. Quy tắc an toàn của lab
+### 13.1. Lab Safety Rules
 
-- Chỉ trên cluster **staging/lab** đã được tổ chức cho phép.
-- Không thay **kube-system**, **production**, Namespaces của người khác hoặc webhooks đang chạy.
-- Không tạo Pod privileged, không mount hostPath, không dùng token hay Secret thật.
-- Không tạo LoadBalancer hoặc cloud resources tính phí.
-- **Cấp A** chỉ đọc/tạo một số ConfigMaps thử qua server-side dry-run, không đổi cluster policy.
-- **Cấp B** cần quyền tạo cluster-scoped ValidatingAdmissionPolicy/Binding; **không được tự cấp quyền này** nếu account không có.
-- Phải xác minh không có policy objects trùng tên, namespace mới thuộc quyền và nhãn scope là duy nhất.
-- Ghi nhận GitOps ownership; nếu policy được GitOps quản lý, sửa source of truth thay vì thao tác thủ công.
-- Không thử nghiệm backend-unavailable bằng cách tắt production admission controller.
+- Run only on an organization-approved **staging/lab** cluster.
+- Never modify **kube-system**, **production**, other people's Namespaces, or running webhooks.
+- Never create privileged Pods, mount `hostPath`, or use real tokens or Secrets.
+- Never provision billable `LoadBalancer` or cloud resources.
+- **Tier A** only reads/dry-runs sample ConfigMaps on the server without altering cluster policies.
+- **Tier B** requires permission to create cluster-scoped ValidatingAdmissionPolicy/Bindings; **do not escalate your own permissions** if your account lacks them.
+- Verify no conflicting policy objects share the same name, the new namespace is yours, and the scope label is unique.
+- Respect GitOps ownership; if policies are GitOps-managed, edit the source of truth instead of patching manually.
+- Never simulate backend-unavailable by shutting down a production admission controller.
 
-### 13.2. Bước 1 — Xác minh context và API support
+### 13.2. Step 1 — Verify Context and API Support
 
 ~~~bash
 kubectl config current-context
@@ -667,13 +667,13 @@ kubectl auth can-i get mutatingwebhookconfigurations.admissionregistration.k8s.i
 kubectl auth can-i create namespaces
 ~~~
 
-Nếu VAP không có trong kết quả discovery, **không tự cài CRDs**. ValidatingAdmissionPolicy là API do Kubernetes phục vụ trên những phiên bản hỗ trợ; thiếu resource có thể do phiên bản/feature configuration/provider. Học ở Cấp A và hỏi platform team.
+If VAP does not appear in API discovery, **do not install CRDs yourself**. `ValidatingAdmissionPolicy` is served natively by Kubernetes on supported versions; a missing resource may reflect cluster version, feature configuration, or provider limits. Complete Tier A and consult the platform team.
 
-Nếu không có quyền **get** cluster-scoped WebhookConfigurations, chỉ xem namespace/policy thông tin đã được owner cấp; không tăng RBAC để xem tất cả security configurations.
+If you lack permission to **get** cluster-scoped WebhookConfigurations, inspect only namespace/policy information authorized by the owner; do not request elevated RBAC simply to read all cluster security configurations.
 
-### 13.3. Bước 2 — Quan sát webhooks hiện có (read-only)
+### 13.3. Step 2 — Observe Existing Webhooks (Read-Only)
 
-Khi được cho phép:
+Where permitted:
 
 ~~~bash
 kubectl get validatingwebhookconfigurations
@@ -682,36 +682,36 @@ kubectl get validatingadmissionpolicies.admissionregistration.k8s.io
 kubectl get validatingadmissionpolicybindings.admissionregistration.k8s.io
 ~~~
 
-Chọn một webhook **được platform xác nhận cho phép quan sát**:
+Pick a webhook **confirmed by the platform team as safe to inspect**:
 
 ~~~bash
 kubectl get validatingwebhookconfiguration <approved-name> -o yaml
 ~~~
 
-Đối chiếu:
+Examine:
 
-- **webhooks[].name** và **clientConfig.service**.
-- API versions và resource rules.
-- **failurePolicy**, **timeoutSeconds**, **sideEffects**.
-- namespaceSelector/objectSelector/matchConditions.
-- Cert CA bundle presence (không cần in hoặc chia sẻ mọi dữ liệu).
-- Backend namespace/Service owner.
-- Admission controller có phương án recovery khi Service hỏng không.
+- **`webhooks[].name`** and **`clientConfig.service`**.
+- API versions and resource rules.
+- **`failurePolicy`**, **`timeoutSeconds`**, **`sideEffects`**.
+- `namespaceSelector`/`objectSelector`/`matchConditions`.
+- Presence of a TLS `caBundle` (without printing or sharing raw bulk data externally).
+- Backend namespace and Service owner.
+- Whether the admission controller has a recovery plan if its Service fails.
 
-**Đọc config không cho thấy backend thực sự healthy**. Quan sát Service/EndpointSlice và health theo phạm vi được phép ở phần runbook.
+**Reading configuration does not prove the backend is actually healthy**. Inspect Service/EndpointSlices and health within your allowed scope as covered in the runbook.
 
-### 13.4. Bước 3 — Namespace thử nghiệm có nhãn duy nhất
+### 13.4. Step 3 — Test Namespace with a Unique Label
 
-Nếu platform phê duyệt, dùng tên **admission-lab-008**. Trước khi tạo:
+With platform approval, use the name **admission-lab-008**. Before creating:
 
 ~~~bash
 kubectl get namespace admission-lab-008
 kubectl auth can-i create namespaces
 ~~~
 
-Nếu đã tồn tại và không thuộc quyền bạn, **không ghi đè**; chọn namespace thử nghiệm khác và đổi đồng bộ các tên/selector trong bài.
+If it already exists and belongs to someone else, **do not overwrite it**; pick another test namespace name and update all names/selectors consistently throughout the lab.
 
-Lưu file **namespace-lab.yaml**:
+Save **namespace-lab.yaml**:
 
 ~~~yaml
 apiVersion: v1
@@ -723,7 +723,7 @@ metadata:
     app.kubernetes.io/part-of: policy-training
 ~~~
 
-Nhãn **training.example.com/policy-lab** đóng vai trò **selector của policy lab**. Nó chỉ có tác dụng khi policy/binding Cấp B được cài. Đây không phải bypass label; không dùng nó trên namespaces production.
+The label **training.example.com/policy-lab** serves as the **lab policy selector**. It only takes effect once the Tier B policy/binding is installed. It is not a bypass label; never apply it to production namespaces.
 
 ~~~bash
 kubectl apply --dry-run=server -f namespace-lab.yaml
@@ -733,11 +733,11 @@ kubectl auth can-i create configmaps -n admission-lab-008
 kubectl get namespace admission-lab-008 --show-labels
 ~~~
 
-Nếu không được phép create namespace, sử dụng namespace được cấp với label policy được đội platform quản lý; **đừng patch namespace dùng chung** để lôi workload khác vào phạm vi test.
+If you lack permission to create namespaces, use an assigned namespace with a platform-managed policy label; **never patch a shared namespace** to pull other workloads into test scope.
 
-### 13.5. Bước 4 — Hai ConfigMaps mẫu
+### 13.5. Step 4 — Two Sample ConfigMaps
 
-Lưu **cm-valid.yaml**:
+Save **cm-valid.yaml**:
 
 ~~~yaml
 apiVersion: v1
@@ -751,7 +751,7 @@ data:
   note: "non-sensitive-test-data"
 ~~~
 
-Lưu **cm-invalid.yaml**:
+Save **cm-invalid.yaml**:
 
 ~~~yaml
 apiVersion: v1
@@ -763,32 +763,32 @@ data:
   note: "non-sensitive-test-data"
 ~~~
 
-Cả hai chỉ chứa dữ liệu giả, không có credentials. Chúng khác nhau ở label **training.example.com/owner**.
+Both hold dummy data only with no credentials. They differ solely by the **training.example.com/owner** label.
 
-**Ở Cấp A**, chưa có policy lab thì **cả hai có thể được API server chấp nhận** nếu các policies khác cho phép. Điều đó **không phải thất bại**: policy lab chưa tồn tại nên không có rào cản cần kiểm thử.
+**In Tier A**, before the lab policy exists, **both may succeed against the API server** if no other policy rejects them. That is **not a failure**: the lab policy is not installed yet, so no lab gate exists to trigger.
 
 ~~~bash
 kubectl create --dry-run=server -f cm-valid.yaml
 kubectl create --dry-run=server -f cm-invalid.yaml
 ~~~
 
-**Dry-run không tạo ConfigMap thật**. Nếu cluster có webhooks không hỗ trợ dry-run, API server có thể từ chối; đừng chuyển sang create thật chỉ để “bypass lỗi dry-run”.
+**Dry-run does not create real ConfigMaps**. If the cluster has webhooks incompatible with dry-run, the API server may reject the dry-run; do not switch to live creation just to "bypass the dry-run error".
 
-## 14. Lab Cấp B: ValidatingAdmissionPolicy có scope hẹp
+## 14. Tier B Lab: Narrowly Scoped ValidatingAdmissionPolicy
 
-### 14.1. Điều kiện bắt buộc trước khi cài policy
+### 14.1. Mandatory Prerequisites Before Installing the Policy
 
-Chỉ tiếp tục khi:
+Proceed only when:
 
-- Platform team **đã phê duyệt** cài cluster-scoped test policy và Binding.
-- Kubernetes hỗ trợ **admissionregistration.k8s.io/v1** cho **ValidatingAdmissionPolicy**.
-- Không có object cùng tên thuộc tenant/người khác.
-- Namespace **admission-lab-008** chỉ chứa object học tập.
-- Tài khoản có quyền tạo policy/binding, hoặc admin được ủy quyền thực hiện.
-- Source-of-truth và kế hoạch cleanup/rollback rõ.
-- Phạm vi policy **chỉ ConfigMaps namespaced**, không match Pods, Secrets, Nodes, Namespaces hoặc chính policy/webhook resources.
+- The platform team **has approved** installing the cluster-scoped test policy and Binding.
+- Kubernetes supports **`admissionregistration.k8s.io/v1`** for **`ValidatingAdmissionPolicy`**.
+- No existing object with the same name belongs to another tenant/user.
+- Namespace **`admission-lab-008`** holds only learning objects.
+- Your account is authorized to create policies/bindings, or an authorized admin performs the apply.
+- Source-of-truth and cleanup/rollback plans are clear.
+- Policy scope covers **namespaced ConfigMaps only**—not Pods, Secrets, Nodes, Namespaces, or policy/webhook resources themselves.
 
-Kiểm tra quyền:
+Check permissions:
 
 ~~~bash
 kubectl auth can-i create validatingadmissionpolicies.admissionregistration.k8s.io
@@ -797,9 +797,9 @@ kubectl get validatingadmissionpolicy owner-label-lab-008
 kubectl get validatingadmissionpolicybinding owner-label-lab-binding-008
 ~~~
 
-**Có quyền create không có nghĩa bạn được phép tự quyết thay đổi security controls**; cần governance approval và kiểm tra admission policies khác có thể tác động cluster-scoped objects.
+**Having create permission does not mean you may unilaterally alter security controls**; obtain governance approval and check for other admission policies affecting cluster-scoped objects.
 
-### 14.2. Bước 5 — Lưu vap-owner-lab.yaml
+### 14.2. Step 5 — Save `vap-owner-lab.yaml`
 
 ~~~yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -817,20 +817,20 @@ spec:
         scope: Namespaced
   validations:
     - expression: "has(object.metadata.labels) && 'training.example.com/owner' in object.metadata.labels && object.metadata.labels['training.example.com/owner'] != ''"
-      message: "ConfigMap trong namespace lab phải có label training.example.com/owner không rỗng"
+      message: "ConfigMap in lab namespace must have a non-empty training.example.com/owner label"
 ~~~
 
-Điểm cần học:
+Key takeaways:
 
-- Policy là **cluster-scoped**, nhưng được Binding giới hạn phạm vi theo namespace trong bước sau.
-- Kiểm tra trên **ConfigMap CREATE/UPDATE**, không match Pods/Secrets/Namespaces.
-- Biểu thức CEL xử lý **thiếu labels** bằng **has(object.metadata.labels)** trước khi kiểm tra key.
-- Có label **training.example.com/owner** và value khác chuỗi rỗng sẽ đạt kiểm tra.
-- **failurePolicy: Fail** áp khi evaluation/error theo semantics của VAP; khi Binding chỉ Warn/Audit, không có Deny action để chặn những validations thông thường.
-- Không dùng biểu thức có API call hoặc network dependency; CEL được đánh giá trong API Server.
-- Nếu cluster còn admission policy khác, ConfigMap hợp lệ theo rule này vẫn có thể bị từ chối ở lớp khác.
+- The policy is **cluster-scoped**, yet constrained per namespace by the Binding in the next step.
+- Inspects **ConfigMap CREATE/UPDATE** only—never Pods, Secrets, or Namespaces.
+- CEL guards **missing labels** via **`has(object.metadata.labels)`** before key lookup.
+- Having **`training.example.com/owner`** with a non-empty value passes validation.
+- **`failurePolicy: Fail`** governs evaluation errors per VAP semantics; while the Binding uses Warn/Audit, there is no Deny action blocking normal failed validations.
+- Makes no API calls or network requests; CEL evaluates inside the API Server.
+- If other cluster admission policies exist, a ConfigMap valid under this rule can still be rejected by another layer.
 
-### 14.3. Bước 6 — Lưu vap-binding-warn.yaml
+### 14.3. Step 6 — Save `vap-binding-warn.yaml`
 
 ~~~yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -848,20 +848,20 @@ spec:
         training.example.com/policy-lab: "admission008"
 ~~~
 
-Binding chỉ áp dụng cho những request **ConfigMap namespaced** có namespace mang label lab. **Warn/Audit** giúp quan sát mà không dùng **Deny** làm mất availability trong giai đoạn đầu.
+The Binding applies solely to **namespaced ConfigMap** requests in namespaces bearing the lab label. **`Warn/Audit`** enables observation without risking availability via **`Deny`** during initial rollout.
 
-**Cảnh báo về namespace selector:** Kubernetes đánh giá Namespace labels, nên ai được phép sửa namespace labels cũng có thể ảnh hưởng policy scope. Trong production phải bảo vệ việc sửa nhãn chọn policy, nếu không actor có thể tự opt-out.
+**Warning on namespace selectors:** Kubernetes reads Namespace labels, so anyone allowed to edit namespace labels can affect policy scope. In production, restrict who can alter policy-selection labels so actors cannot opt themselves out.
 
-### 14.4. Bước 7 — Dry-run policy object rồi mới cài
+### 14.4. Step 7 — Dry-Run Policy Objects Before Applying
 
 ~~~bash
 kubectl apply --dry-run=server -f vap-owner-lab.yaml
 kubectl apply --dry-run=server -f vap-binding-warn.yaml
 ~~~
 
-**Dry-run policy chỉ xác minh các policy objects có thể được API Server chấp nhận**, không kích hoạt một quy tắc mới để các ConfigMaps ở bước 4 tự động được kiểm tra. Chỉ khi policy và Binding **được cài thật**, chúng mới ảnh hưởng requests sau đó.
+**Dry-running the policy objects only checks whether the API Server accepts those policy manifests**—it does not activate a rule for the Step 4 ConfigMaps. Only once the policy and Binding are **actually applied** do they affect subsequent requests.
 
-Nếu được admin phê duyệt:
+With admin approval:
 
 ~~~bash
 kubectl apply -f vap-owner-lab.yaml
@@ -871,58 +871,58 @@ kubectl get validatingadmissionpolicy owner-label-lab-008 -o yaml
 kubectl get validatingadmissionpolicybinding owner-label-lab-binding-008 -o yaml
 ~~~
 
-Xem **status/type conditions** nếu API/version cung cấp. Không vội tuyên bố test thành công nếu Binding chưa liên kết đúng Policy hoặc policy chưa được API server thực thi.
+Inspect **status/type conditions** if provided by your API version. Never claim a test passed until the Binding properly links the Policy and the API server is actively enforcing/evaluating it.
 
-### 14.5. Bước 8 — So sánh valid và invalid dry-run
+### 14.5. Step 8 — Compare Valid and Invalid Dry-Runs
 
 ~~~bash
 kubectl create --dry-run=server -f cm-valid.yaml
 kubectl create --dry-run=server -f cm-invalid.yaml
 ~~~
 
-Kỳ vọng trong môi trường không có policies khác xung đột:
+Expected outcomes without conflicting policies:
 
-| Manifest | VAP expression | Binding Warn/Audit | Kết quả dry-run |
+| Manifest | VAP Expression | Binding Warn/Audit | Dry-Run Result |
 | --- | --- | --- | --- |
-| **cm-valid.yaml** | true | Không violation | Request có thể thành công |
-| **cm-invalid.yaml** | false | Warning/audit | Request vẫn có thể thành công và báo warning |
-| ConfigMap ở namespace không match | Policy không áp | Không có warning từ policy lab | Không chịu policy lab |
-| Pod CREATE trong admission-lab-008 | Policy không match resource | Không ảnh hưởng bởi VAP lab | Vẫn chịu policies khác |
+| **cm-valid.yaml** | `true` | No violation | Request may succeed |
+| **cm-invalid.yaml** | `false` | Warning/audit | Request can still succeed with a warning emitted |
+| ConfigMap in non-matching namespace | Policy does not apply | No warning from lab policy | Unaffected by lab policy |
+| Pod CREATE in `admission-lab-008` | Resource not matched by policy | Unaffected by lab VAP | Still governed by other policies |
 
-Nếu **cm-invalid.yaml** không hiển thị warning, đừng đoán policy không hoạt động: xác minh Binding, namespace selector, v1 API support, client warning output, policy status và audit/warn behavior. Nếu API server trả lỗi validation, xem YAML/CEL error và admission policies khác.
+If **`cm-invalid.yaml`** shows no warning, do not assume the policy is silently broken: verify the Binding, namespace selector, v1 API support, client warning display, policy status, and audit/warn behavior. If the API server returns a validation error, check YAML/CEL syntax and other admission policies.
 
-### 14.6. Warn và Audit không giống kết quả Deny
+### 14.6. Warn and Audit Differ from Deny
 
-Trong giai đoạn này **không có Deny action**. Một validation trả false được phát tín hiệu, nhưng Binding không dùng nó để từ chối (trừ lỗi/điều kiện khác). Bài học:
+At this stage there is **no Deny action**. A false validation emits signals, yet the Binding does not reject the request based on it (barring unrelated errors/policies). Summary:
 
 ~~~text
 Expression false
   + validationActions: [Warn, Audit]
-  -> warning/audit, request có thể thành công
+  -> warning/audit, request may succeed
 
 Expression false
   + validationActions: [Deny, Audit]
-  -> admission deny, request thất bại
+  -> admission deny, request fails
 ~~~
 
-Tùy schema, **Deny và Warn có thể không được kết hợp trong cùng một Binding**, nên không sửa thành **[Deny, Warn, Audit]** rồi kỳ vọng API luôn chấp nhận. Hãy đối chiếu schema và chọn actions theo mẫu được hỗ trợ.
+Per the schema, **`Deny` and `Warn` cannot be combined in the same Binding**, so never edit `validationActions` to **`[Deny, Warn, Audit]`** expecting the API to accept it. Verify schema rules and choose supported action combinations.
 
-## 15. Lab Cấp B tùy chọn: chuyển Warn/Audit sang Deny/Audit
+## 15. Optional Tier B Lab: Transitioning Warn/Audit to Deny/Audit
 
-**Đây là bước chỉ dành cho staging đã được phê duyệt**. Nó làm thay đổi hành vi admission đối với ConfigMaps mới/updates trong namespace lab.
+**This step is strictly for approved staging.** It modifies live admission behavior for new/updated ConfigMaps in the lab namespace.
 
-### 15.1. Chuẩn bị rollback và phạm vi
+### 15.1. Prepare Rollback and Scope
 
-Trước khi nâng:
+Before promoting:
 
-- Đã xác minh namespace selector không match bất kỳ namespace production nào.
-- Các objects Cấp B tên **owner-label-lab-008** là do team lab tạo.
-- Đã thu thập warning từ invalid ConfigMap.
-- Có thể phục hồi Binding về **Warn/Audit** bằng source-of-truth.
-- Có người chịu trách nhiệm cleanup sau thử nghiệm.
-- Không có controller production phụ thuộc vào ConfigMaps trong namespace lab.
+- Confirm the namespace selector matches zero production namespaces.
+- Confirm the Tier B objects named **`owner-label-lab-008`** belong to the lab team.
+- Confirm warnings were observed for the invalid ConfigMap.
+- Confirm the Binding can be reverted to **`Warn/Audit`** from source-of-truth.
+- Assign an owner responsible for cleanup after testing.
+- Confirm no production controller depends on ConfigMaps in the lab namespace.
 
-### 15.2. File binding-deny dành riêng lab
+### 15.2. Lab-Only `binding-deny` Manifest
 
 ~~~yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -940,54 +940,54 @@ spec:
         training.example.com/policy-lab: "admission008"
 ~~~
 
-Chỉ khác Binding Warn/Audit ở **validationActions**. Nó vẫn chỉ match ConfigMap CREATE/UPDATE theo Policy và namespace label đã chọn.
+It differs from the Warn/Audit Binding solely in **`validationActions`**. It continues matching only ConfigMap CREATE/UPDATE per the Policy and selected namespace label.
 
-**Không apply file này vào cluster dùng chung nếu chưa có approval.** Dù scope hẹp, VAPBinding là cluster-scoped API object có tác động thực đến admission.
+**Do not apply this file on a shared cluster without approval.** Even with narrow scope, a `ValidatingAdmissionPolicyBinding` is a cluster-scoped API object affecting live admission.
 
-### 15.3. Thử server-side dry-run theo pha
+### 15.3. Run Phased Server-Side Dry-Runs
 
-Sau khi admin áp dụng Binding Deny/Audit đúng namespace lab:
+After an admin applies the Deny/Audit Binding for the lab namespace:
 
 ~~~bash
 kubectl create --dry-run=server -f cm-valid.yaml
 
-# Kỳ vọng bị admission deny (test âm tính có chủ đích):
+# Expected to be rejected by admission (intentional negative test):
 kubectl create --dry-run=server -f cm-invalid.yaml
 ~~~
 
-Bảng kết quả:
+Expected matrix:
 
-| Test | Kỳ vọng |
+| Test | Expected Result |
 | --- | --- |
-| ConfigMap có owner label không rỗng | Được phép qua policy lab |
-| ConfigMap thiếu owner label | Bị deny bởi policy lab |
-| Một Pod ở namespace lab | Không bị policy lab này chặn |
-| ConfigMap ở namespace khác không có nhãn chọn | Không bị policy lab này tác động |
-| ConfigMap trong namespace lab update để xóa owner | Phải được kiểm tra theo UPDATE operation |
-| Bindings bị xóa sau cleanup | Policy không còn áp dụng qua Binding đó |
+| ConfigMap with non-empty owner label | Allowed by lab policy |
+| ConfigMap missing owner label | Denied by lab policy |
+| Pod in the lab namespace | Not blocked by this lab policy |
+| ConfigMap in another namespace lacking the selector label | Unaffected by this lab policy |
+| Updating a ConfigMap in the lab namespace to delete its owner label | Checked via `UPDATE` operation |
+| Bindings deleted during cleanup | Policy no longer applies through that Binding |
 
-**Đừng tạo Pod privileged hoặc Secret thật để thử Deny.** Chính sách lab chỉ kiểm tra một label ConfigMap, không cần workload đặc quyền.
+**Never create privileged Pods or real Secrets to test Deny.** The lab policy inspects only a ConfigMap label; privileged workloads are unnecessary.
 
-### 15.4. Kiểm thử UPDATE chứ không chỉ CREATE
+### 15.4. Test `UPDATE`, Not Only `CREATE`
 
-Một policy chỉ bảo vệ CREATE có thể bị bypass khi object đã tồn tại và bị sửa. Vì vậy cần kiểm tra UPDATE/patch. Có thể làm trên một **ConfigMap giả đã được tạo thật trong namespace lab** khi được cho phép, hoặc phân tích tương ứng bằng test cases.
+A policy guarding only `CREATE` can be bypassed by modifying an existing object. Always test `UPDATE`/patch. You may test against a **dummy ConfigMap actually created in the lab namespace** when permitted, or analyze equivalent test cases.
 
-**Đừng patch ConfigMap production** để thử policy. Với dry-run UPDATE, cần đảm bảo object target tồn tại ở API server và request được thực thi với đúng API operation; nếu target không tồn tại, lỗi NotFound không chứng minh validation đúng.
+**Never patch production ConfigMaps** to test policies. For dry-run `UPDATE`, the target object must already exist on the API server and use an actual update operation; if the object does not exist, a `NotFound` error does not prove validation passed or failed.
 
-### 15.5. Rollback về Warn/Audit
+### 15.5. Roll Back to Warn/Audit
 
-Sau khi có kết quả:
+After recording results:
 
 ~~~bash
 kubectl apply -f vap-binding-warn.yaml
 kubectl get validatingadmissionpolicybinding owner-label-lab-binding-008 -o yaml
 ~~~
 
-Thực hiện bởi người có quyền, theo source-of-truth. Kiểm tra warning test lại một lần để xác nhận Deny đã được thu hồi, **không chỉ nhìn file local**.
+Execute this with proper permissions via source-of-truth. Re-run the warning test once to prove Deny was lifted—**do not rely solely on reading the local file**.
 
-### 15.6. Cleanup theo đúng thứ tự
+### 15.6. Clean Up in Proper Order
 
-Khi lab hoàn tất và không có controller phụ thuộc:
+Once the lab finishes and no controllers depend on it:
 
 ~~~bash
 kubectl delete validatingadmissionpolicybinding \
@@ -997,45 +997,45 @@ kubectl delete validatingadmissionpolicy \
   owner-label-lab-008 --ignore-not-found
 ~~~
 
-**Delete Binding trước** để policy không còn áp dụng trong namespace lab. Sau khi kiểm tra namespace chỉ có resources do chính bạn tạo:
+**Delete the Binding first** so the policy stops taking effect in the lab namespace. After verifying the namespace holds only your own resources:
 
 ~~~bash
 kubectl get all,configmaps -n admission-lab-008
 kubectl delete namespace admission-lab-008
 ~~~
 
-**Xóa Namespace có thể xóa mọi objects bên trong.** Chỉ dùng lệnh nếu namespace do bạn tạo riêng, không có tài nguyên của nhóm khác. Nếu không chắc, **dừng cleanup và báo platform owner**, không delete.
+**Deleting a Namespace destroys all objects inside it.** Run it only if you created the namespace exclusively for yourself with zero resources from other teams. If uncertain, **stop cleanup and notify the platform owner** rather than deleting.
 
-### 15.7. Những kết luận được phép rút ra
+### 15.7. Conclusions Permitted from This Lab
 
-Lab chứng minh **VAP validationAction Warn/Audit so với Deny/Audit cho một ConfigMap trong một namespace được gắn nhãn**. Nó **không chứng minh** webhook TLS, NetworkPolicy, controller readiness hay failover đã được kiểm thử.
+This lab proves **VAP `validationActions` Warn/Audit versus Deny/Audit for a ConfigMap in one labeled namespace**. It **does not prove** that webhook TLS, NetworkPolicy, controller readiness, or failover have been verified.
 
-Muốn test webhook unavailable/self-deadlock, cần **cluster staging/fault-injection riêng** và test plan với platform team; không dùng lab VAP này để suy external webhook luôn an toàn.
+Testing webhook unavailability or self-deadlock requires a **dedicated staging/fault-injection cluster** and test plan with the platform team; do not extrapolate from this VAP lab that external webhooks are automatically safe.
 
-## 16. Runbook: nhận diện lỗi admission và khoanh vùng
+## 16. Runbook: Identifying and Isolating Admission Failures
 
-Khi CI/CD báo lỗi sau một thay đổi policy, cần xác định **policy trả deny hợp lệ** hay **API server không thể gọi webhook**. Hai tình huống có hướng xử lý rất khác.
+When CI/CD fails right after a policy change, determine whether **the policy returned a valid denial** or **the API server failed to call the webhook**. The two scenarios require completely different actions.
 
 ~~~mermaid
 flowchart TD
-    A["API write thất bại"] --> B{"Lỗi thuộc RBAC/authentication?"}
-    B -->|Có| C["Xem danh tính, RoleBinding, token"]
-    B -->|Không| D{"Thông điệp denied by policy?"}
-    D -->|Có| E["Rule, object, namespace, version, exemption"]
-    D -->|Không| F{"failed calling webhook / timeout / x509?"}
-    F -->|Có| G["WebhookConfig, Service, endpoints, TLS, connectivity"]
-    F -->|Không| H["Schema, quota, other admission, API health"]
-    G --> I{"Đường sửa backend còn hoạt động?"}
-    I -->|Có| J["Sửa service/cert/deployment theo GitOps"]
-    I -->|Không| K["Break-glass được phê duyệt, phạm vi nhỏ"]
+    A["API write failed"] --> B{"RBAC/authentication error?"}
+    B -->|Yes| C["Inspect identity, RoleBinding, token"]
+    B -->|No| D{"Message says denied by policy?"}
+    D -->|Yes| E["Inspect rule, object, namespace, version, exemption"]
+    D -->|No| F{"failed calling webhook / timeout / x509?"}
+    F -->|Yes| G["Inspect WebhookConfig, Service, endpoints, TLS, connectivity"]
+    F -->|No| H["Inspect schema, quota, other admission, API health"]
+    G --> I{"Backend recovery path still working?"}
+    I -->|Yes| J["Fix service/cert/deployment via GitOps"]
+    I -->|No| K["Approved narrow-scope break-glass"]
     J --> V["Regression positive/negative tests"]
     K --> V
     E --> V
 ~~~
 
-### 16.1. Đọc trọn thông điệp lỗi
+### 16.1. Read the Complete Error Message
 
-Ví dụ deny hợp lệ:
+Illustrative valid denial:
 
 ~~~text
 Error from server (Forbidden): admission webhook
@@ -1043,7 +1043,7 @@ Error from server (Forbidden): admission webhook
 Deployment must have owner label
 ~~~
 
-Ví dụ webhook unavailable:
+Illustrative webhook unavailable error:
 
 ~~~text
 Error from server (InternalError):
@@ -1053,41 +1053,41 @@ Internal error occurred: failed calling webhook
 context deadline exceeded
 ~~~
 
-Ví dụ chứng chỉ:
+Illustrative certificate error:
 
 ~~~text
 failed calling webhook "...":
 x509: certificate signed by unknown authority
 ~~~
 
-**Các thông điệp là minh họa**, không phải logs được đọc từ cluster thực. Chúng cho thấy một lỗi policy validation và một lỗi infrastructure **không nên được sửa bằng cùng hành động**.
+**These messages are illustrative**, not real cluster logs. They show why a policy validation rejection and an infrastructure failure **must never receive the same fix**.
 
-### 16.2. Kiểm tra webhook configuration (chỉ đọc)
+### 16.2. Inspect Webhook Configuration (Read-Only)
 
-Với tên đã xác định từ lỗi và quyền được cấp:
+Using the name found in the error and authorized permissions:
 
 ~~~bash
 kubectl get validatingwebhookconfiguration <webhook-config-name> -o yaml
 kubectl get mutatingwebhookconfiguration <webhook-config-name> -o yaml
 ~~~
 
-Không nhất thiết cả hai command đều có resource trùng tên; dùng đúng loại và tên đã xác minh.
+Both commands need not share the same resource name; specify the verified type and name.
 
-Đọc:
+Inspect:
 
-- **webhooks[].name** khớp tên trong lỗi.
-- **clientConfig.service.namespace/name/path/port**.
-- **caBundle** có tồn tại/hợp lệ theo quy trình cert platform.
-- **admissionReviewVersions** backend có hỗ trợ không.
-- **rules**, **matchPolicy**, **namespaceSelector/objectSelector**, **matchConditions**.
-- **failurePolicy**, **timeoutSeconds**, **sideEffects**.
-- Có policy khác cùng match resource không.
+- **`webhooks[].name`** matching the error message.
+- **`clientConfig.service.namespace/name/path/port`**.
+- **`caBundle`** presence/validity per platform certificate procedures.
+- **`admissionReviewVersions`** supported by the backend.
+- **`rules`**, **`matchPolicy`**, **`namespaceSelector`/`objectSelector`**, **`matchConditions`**.
+- **`failurePolicy`**, **`timeoutSeconds`**, **`sideEffects`**.
+- Whether other policies also match the resource.
 
-**Không chia raw configuration với internal hostnames, selectors hoặc thông tin bảo mật ra kênh công khai.** caBundle thông thường chứa public CA, nhưng bản dump có thể chứa metadata infrastructure nhạy cảm.
+**Never share raw configurations containing internal hostnames, selectors, or security details in public channels.** While `caBundle` normally contains public CA certs, dumps can expose sensitive infrastructure metadata.
 
-### 16.3. Kiểm tra Service, EndpointSlice và backend
+### 16.3. Inspect Service, EndpointSlices, and Backend
 
-Sau khi xác định Service là **policy-webhook** ở **policy-system**:
+Once the Service is identified as **`policy-webhook`** in **`policy-system`**:
 
 ~~~bash
 kubectl -n policy-system get service policy-webhook -o wide
@@ -1099,42 +1099,42 @@ kubectl -n policy-system get deployments,pods -o wide
 kubectl -n policy-system describe deployment <webhook-deployment>
 ~~~
 
-Nếu quyền cho phép:
+Where permitted:
 
 ~~~bash
 kubectl -n policy-system logs deployment/<webhook-deployment> \
   --since=15m --tail=200
 ~~~
 
-Cần trả lời:
+Answer:
 
-1. Service tên/namespace/port có khớp clientConfig không?
-2. EndpointSlices có endpoints **Ready** phù hợp?
-3. Deployment backend có đủ replicas/Ready?
-4. Pod bị OOM, ImagePullBackOff, FailedScheduling, FailedMount hay cert Secret mount lỗi?
-5. NetworkPolicy/firewall có chặn **kube-apiserver → Service backend** theo kiến trúc cluster không?
-6. Backend có nhận AdmissionReview v1 và trả response đúng UID/schema không?
-7. Có lỗi config policy hoặc external API timeout trong logs không?
+1. Do the Service name/namespace/port match `clientConfig`?
+2. Do EndpointSlices show appropriate **Ready** endpoints?
+3. Does the backend Deployment have enough Ready replicas?
+4. Are Pods hitting OOM, `ImagePullBackOff`, `FailedScheduling`, `FailedMount`, or cert Secret mount errors?
+5. Do NetworkPolicies or firewalls block **`kube-apiserver` → webhook Service** on the cluster network path?
+6. Does the backend accept `AdmissionReview` v1 and reply with the matching UID and valid schema?
+7. Do logs show policy config errors or external API timeouts?
 
-**Port-forward thành công từ laptop đến webhook Pod chỉ chứng minh một đường kết nối khác**, không bảo đảm kube-apiserver control plane có thể gọi Service qua tuyến network mà cluster thực sự dùng. Khi nghi network/control-plane routing cần phối hợp platform/provider.
+**A successful `port-forward` from your laptop to a webhook Pod proves a different network path** and does not confirm the `kube-apiserver` control plane can reach the Service via the cluster's real routing path. Involve platform/provider teams when control-plane networking is suspect.
 
-### 16.4. TLS: xác minh đúng người sở hữu
+### 16.4. TLS: Verify with the Right Owner
 
-Những nguyên nhân thường thấy:
+Common root causes:
 
-| Lỗi | Kiểm tra | Không nên làm |
+| Error | Check | What Not to Do |
 | --- | --- | --- |
-| **x509 unknown authority** | caBundle có khớp CA ký serving cert? | Disable TLS verification |
-| **x509 expired/not yet valid** | Cert validity, clock, rotation controller | Copy private key ra workstation tùy tiện |
-| **certificate valid for X, not Y** | SAN có đúng Service DNS mà API Server gọi? | Đổi Service random để “khớp” |
-| **TLS handshake timeout** | Network path, server load, ports | Chỉ tăng timeoutSeconds lên tối đa |
-| **connection refused** | Ready endpoints, targetPort, process listener | Đổi failurePolicy không review |
-| **no endpoints available** | Readiness, Service selector, Pods | Force delete EndpointSlices |
-| **HTTP 404/invalid AdmissionReview** | Webhook path/handler/schema/version | Mở toàn rules wildcard |
+| **x509 unknown authority** | Does `caBundle` match the CA signing the serving cert? | Disable TLS verification |
+| **x509 expired/not yet valid** | Cert validity, system clock, rotation controller | Copy private keys to a workstation |
+| **certificate valid for X, not Y** | Does SAN match the exact Service DNS called by API Server? | Rename Services randomly to "make it match" |
+| **TLS handshake timeout** | Network path, server load, ports | Blindly max out `timeoutSeconds` |
+| **connection refused** | Ready endpoints, `targetPort`, process listener | Flip `failurePolicy` without review |
+| **no endpoints available** | Readiness, Service selector, Pods | Force-delete EndpointSlices |
+| **HTTP 404/invalid AdmissionReview** | Webhook path/handler/schema/version | Open rules to wildcards |
 
-Cert rotation cần owner, CA overlap/rollover plan và monitoring. Không in token hoặc private key trong ticket.
+Cert rotation requires an owner, CA overlap/rollover plan, and monitoring. Never print tokens or private keys into tickets.
 
-### 16.5. Controller template bị từ chối nhưng Pod không tồn tại
+### 16.5. Controller Template Rejected While No Pod Exists
 
 ~~~bash
 kubectl -n production get deployments,replicasets,pods -o wide
@@ -1142,91 +1142,91 @@ kubectl -n production describe replicaset <rs-name>
 kubectl -n production get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Nếu ReplicaSet **FailedCreate** ghi webhook deny, sửa **Deployment template/source**, không chỉnh Pod đã không được tạo. Nếu error là webhook timeout, xử lý backend và scope trước.
+If ReplicaSet **`FailedCreate`** reports a webhook denial, fix the **Deployment template/source**, not a Pod that was never created. If the error is a webhook timeout, address the backend and scope first.
 
-Tương tự, Job/CronJob/StatefulSet/DaemonSet controllers có thể gặp admission rejection ở bước tạo Pod.
+Similarly, Job/CronJob/StatefulSet/DaemonSet controllers can hit admission rejections at Pod-creation time.
 
-### 16.6. Khi nào là lỗi policy CEL?
+### 16.6. When Is It a CEL Policy Error?
 
-Với **ValidatingAdmissionPolicy**:
+With **`ValidatingAdmissionPolicy`**:
 
-- **Expression false:** validation failure được xử lý theo validationActions của Binding.
-- **CEL type error/unknown field:** xem API schema và failurePolicy; có thể trở thành policy evaluation failure.
-- **Param binding absent:** nếu dùng paramKind/paramRef, xem parameterNotFoundAction và param availability.
-- **Binding scope sai:** namespaceSelector/objectSelector/matchResources có thể không match như kỳ vọng.
-- **Resource API khác:** CRD không có hoặc API version khác.
+- **Expression false:** validation failure handled per the Binding's `validationActions`.
+- **CEL type error/unknown field:** inspect API schema and `failurePolicy`; can trigger a policy evaluation failure.
+- **Param binding absent:** when using `paramKind`/`paramRef`, inspect `parameterNotFoundAction` and parameter availability.
+- **Wrong Binding scope:** `namespaceSelector`/`objectSelector`/`matchResources` may not match as intended.
+- **Different resource API:** missing CRD or mismatched API version.
 
-**VAP không có external Service/backend để inspect**, nên lỗi của nó không có cùng root cause TLS/webhook endpoint. Đừng tìm Service khi policy là CEL native.
+**VAP has no external Service/backend to inspect**, so its errors do not share TLS/webhook endpoint root causes. Do not hunt for a backend Service when the policy is native CEL.
 
-## 17. Giám sát webhook như một dịch vụ phụ thuộc control plane
+## 17. Monitoring Webhooks as a Control-Plane Dependency
 
-### 17.1. Các SLI quan trọng
+### 17.1. Key SLIs
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Admission request rate** theo webhook/policy | Sức tải API request path |
-| **Admission decision allow/deny** | Mức vi phạm thật, false positive |
-| **Admission webhook call errors** | Network/TLS/endpoint errors |
-| **Admission latency p50/p95/p99** | Chi phí thêm vào API write |
-| **Timeout count** | Webhook/dependency quá chậm |
-| **Fail-open count hoặc tỷ lệ** | Requests được cho qua vì error khi policy Ignore |
-| **Backend available replicas** | Sức khỏe Deployment policy service |
-| **Ready EndpointSlice endpoints** | Service có backend sẵn sàng |
-| **Certificate days-to-expiry** | Nguy cơ TLS outage |
-| **Policy/exemption count** | Diện tích bảo mật bị nới |
-| **Denied requests theo namespace/resource** | Tác động release và mức độ tuân thủ |
-| **API server write error/latency** | Tác động lên cluster khi webhook hỏng |
+| **Admission request rate** per webhook/policy | Load on the API request path |
+| **Admission decision allow/deny** | Real violation volume and false positives |
+| **Admission webhook call errors** | Network/TLS/endpoint failures |
+| **Admission latency p50/p95/p99** | Latency tax added to API writes |
+| **Timeout count** | Webhook or dependency slowdowns |
+| **Fail-open count or ratio** | Requests allowed past errors under `Ignore` |
+| **Backend available replicas** | Policy service Deployment health |
+| **Ready EndpointSlice endpoints** | Ready Service backend capacity |
+| **Certificate days-to-expiry** | Upcoming TLS outage risk |
+| **Policy/exemption count** | Relaxed security surface area |
+| **Denied requests by namespace/resource** | Release impact and compliance trends |
+| **API server write errors/latency** | Cluster-wide impact when webhook breaks |
 
-Một số Kubernetes versions/managed services xuất các metrics như **apiserver_admission_webhook_admission_duration_seconds** hoặc **apiserver_admission_webhook_rejection_count**. **Tên/labels và khả năng truy cập thay đổi theo phiên bản/provider**; hãy dùng telemetry contract được platform xác minh, không xây alerts dựa trên tên metric đoán trước.
+Some Kubernetes versions and managed providers expose metrics like **`apiserver_admission_webhook_admission_duration_seconds`** or **`apiserver_admission_webhook_rejection_count`**. **Exact names, labels, and availability vary by version and provider**; use your platform's verified telemetry contract rather than building alerts on guessed metric names.
 
-### 17.2. Khi nào cần alert?
+### 17.2. When to Alert?
 
-Những tín hiệu đáng báo:
+Signals worth alerting on:
 
-- Webhook backend không có Ready endpoints nhưng registration còn **Fail** và vẫn match production requests.
-- Admission webhook timeout/rejections tăng đột ngột sau deploy.
-- TLS certificate sắp hết hạn hoặc CA bundle chưa được cập nhật.
-- API write latency vượt SLO trên resources do webhook kiểm tra.
-- FailurePolicy Ignore đang cho qua lỗi gọi webhook liên tục.
-- Exemptions tăng bất thường, thiếu expiry/owner.
-- CI/CD releases bị block theo nhiều namespaces cùng một webhook.
-- Webhook pods không thể rollout/scale vì chính admission errors.
-- ConfigMap/Secret của webhook bị cập nhật ngoài GitOps, audit trail có bất thường.
+- Webhook backend has zero Ready endpoints while registration stays **`Fail`** and still matches production requests.
+- Admission webhook timeouts or rejections spike abruptly after deployment.
+- TLS certificate is nearing expiration or `caBundle` is out of sync.
+- API write latency breaches SLOs on webhook-covered resources.
+- `failurePolicy: Ignore` continuously lets webhook call errors fail-open.
+- Exemptions grow anomalously or lack expiry/owner.
+- CI/CD releases fail across multiple namespaces due to the same webhook.
+- Webhook Pods cannot roll out or scale because of admission errors themselves.
+- Webhook ConfigMaps/Secrets are modified outside GitOps, showing anomalous audit trails.
 
-**Không alert chỉ dựa vào deny count tuyệt đối**: một policy đang chặn request xấu đúng mục tiêu cũng tăng deny count. Cần phân biệt expected denial với service failure và impact SLO.
+**Never alert on raw deny count alone**: a healthy policy catching bad requests also increases deny counts. Separate expected policy denials from service failures and SLO impact.
 
-### 17.3. Correlation ID và audit
+### 17.3. Correlation IDs and Auditing
 
-AdmissionReview request có **UID** để backend phản hồi đúng request. Khi vận hành, logging có thể gắn:
+Each `AdmissionReview` request carries a **`UID`** so the backend matches responses to requests. In operations, log:
 
-- AdmissionReview UID hoặc request correlation ID đã được scrub.
-- Webhook name, policy revision.
+- Scrubbed `AdmissionReview` UID or request correlation ID.
+- Webhook name and policy revision.
 - Namespace, API group/resource/operation.
-- Admission decision và lý do dạng ngắn.
-- Thời gian xử lý, dependency latency.
-- Error kind/timeout count.
+- Admission decision and concise reason.
+- Processing duration and dependency latency.
+- Error kind and timeout counts.
 
-Tránh log nguyên Pod spec/Secret data/token; chúng có thể chứa credentials. Một **policy denial log** nên đủ chẩn đoán nhưng không lộ thông tin nhạy cảm của workloads.
+Avoid logging full raw Pod specs, Secret payloads, or tokens, which may expose credentials. A **policy denial log** should be informative enough to diagnose without leaking workload secrets.
 
-### 17.4. Load testing đúng nơi
+### 17.4. Run Load Testing in the Right Place
 
-Thử performance admission ở **staging**:
+Benchmark admission performance in **staging**:
 
-- Batch CREATE/UPDATE những objects giả không nhạy cảm.
-- Đo p95/p99 latency và throughput.
-- Thử webhook backend rolling restart khi request load hợp lý.
-- Thử certificate rotation theo runbook.
-- Test timeout/Unavailable với fault injection **chỉ trong cluster cô lập**.
-- Xác nhận HA pod distribution, readiness và autoscaling nếu áp dụng.
-- Kiểm tra những requests dùng để sửa backend vẫn hoạt động khi webhook unavailable.
+- Batch CREATE/UPDATE nonsensitive dummy objects.
+- Measure p95/p99 latency and throughput.
+- Trigger rolling restarts of the webhook backend under realistic request load.
+- Rehearse certificate rotation following the runbook.
+- Test timeouts and unavailability via fault injection **strictly inside an isolated cluster**.
+- Validate HA Pod distribution, readiness, and autoscaling if enabled.
+- Verify that requests required to fix the backend still succeed when the webhook is unavailable.
 
-**Không tạo flood API requests trên production** để kiểm thử admission throughput; nó có thể ảnh hưởng cả cluster control plane.
+**Never flood production with API writes** to benchmark admission throughput; it risks degrading the entire cluster control plane.
 
-## 18. Tính đúng đắn của webhook handler
+## 18. Correctness of the Webhook Handler
 
-### 18.1. AdmissionReview phải được xử lý chuẩn
+### 18.1. `AdmissionReview` Must Be Handled Cleanly
 
-Một validating webhook backend thường nhận JSON kiểu:
+A validating webhook backend typically receives JSON shaped like:
 
 ~~~json
 {
@@ -1248,7 +1248,7 @@ Một validating webhook backend thường nhận JSON kiểu:
 }
 ~~~
 
-Đây là **JSON tối giản minh họa**, không mô tả đầy đủ mọi trường AdmissionReview thực. Backend phải kiểm tra schema/fields an toàn và trả response tương ứng, ví dụ:
+This is **minimal illustrative JSON**, omitting many real `AdmissionReview` fields. The backend must inspect schemas/fields safely and respond cleanly, for instance:
 
 ~~~json
 {
@@ -1265,184 +1265,184 @@ Một validating webhook backend thường nhận JSON kiểu:
 }
 ~~~
 
-**response.uid phải khớp request.uid**. Lý do denial nên cụ thể và không chứa Secret, token, thông tin cá nhân hoặc dữ liệu nhạy cảm.
+**`response.uid` must match `request.uid`**. Denial messages should be specific yet never disclose Secrets, tokens, PII, or sensitive data.
 
-### 18.2. Validating webhook không được mutate object
+### 18.2. Validating Webhooks Must Not Mutate Objects
 
-Validating webhook đưa ra decision allow/deny và có thể truyền warnings/audit annotations theo API. Nó **không dùng JSONPatch để thay Pod** như mutating webhook.
+Validating webhooks return an allow/deny decision and may emit warnings/audit annotations per API support. They **do not return JSONPatches to alter Pods** like mutating webhooks.
 
-Nếu validation đòi thêm label, hãy:
+If validation requires an additional label:
 
-- Hướng dẫn tác giả thêm label vào manifest;
-- Hoặc dùng **mutating webhook** riêng với giới hạn và idempotency rõ;
-- Hoặc dùng admission policy mặc định hóa được platform hỗ trợ, nếu phù hợp.
+- Guide authors to add the label in their source manifest;
+- Or use a separate **mutating webhook** with clear scope and idempotency;
+- Or rely on platform-supported policy defaulting where appropriate.
 
-**Không gọi Kubernetes API để patch object đang được validate trong handler**; đây là đường vòng dễ gây race/deadlock và khó kiểm toán.
+**Never call the Kubernetes API to patch the in-flight object inside a validating handler**; that circular pattern invites races, deadlocks, and poor auditability.
 
-### 18.3. Mutating webhook và reinvocation
+### 18.3. Mutating Webhooks and Reinvocation
 
-Mutating webhook cần trả JSONPatch đúng schema, xử lý repeated invocations và không thêm trùng sidecar/volume/environment variable.
+Mutating webhooks must emit schema-valid JSONPatches, handle repeated invocations gracefully, and avoid duplicating sidecars, volumes, or environment variables.
 
-Một handler không idempotent có thể tạo:
+A non-idempotent handler can cause:
 
 ~~~text
-Lần 1: thêm sidecar
-Lần 2: lại thêm sidecar cùng tên
-=> Pod invalid, admission failure hoặc conflict
+Pass 1: injects sidecar
+Pass 2: injects another sidecar with the same name
+=> Invalid Pod, admission failure, or conflict
 ~~~
 
-Chính sách **reinvocationPolicy** phụ thuộc API/version và không nên được dùng để biện minh handler thiếu idempotency.
+**`reinvocationPolicy`** behavior varies by API/version and must never excuse a non-idempotent handler.
 
-### 18.4. sideEffects và dry-run
+### 18.4. `sideEffects` and Dry-Run
 
-Trong WebhookConfiguration:
+In `WebhookConfiguration`:
 
 ~~~yaml
 sideEffects: None
 ~~~
 
-có nghĩa webhook tuyên bố không gây side effects ngoài phạm vi admission. Nếu webhook có side effects cho requests bình thường nhưng **không có side effects khi dry-run**, kiểu **NoneOnDryRun** có thể phù hợp theo API semantics và phải được implement đúng.
+declares the webhook produces no external side effects beyond admission. If a webhook causes side effects during normal requests yet **none during dry-run**, **`NoneOnDryRun`** may fit per API semantics and must be faithfully implemented.
 
-**Không khai báo None chỉ để kubectl --dry-run=server chạy được** nếu backend thực sự ghi DB, tạo cloud resource hoặc gửi notifications trong admission handler. Những hành vi đó có thể vi phạm hợp đồng dry-run và gây hậu quả không mong muốn.
+**Never declare `None` just so `kubectl --dry-run=server` works** if the handler writes to databases, provisions cloud resources, or sends notifications. Doing so breaks the dry-run contract and creates unintended changes.
 
-Webhook khai báo sideEffects không hỗ trợ dry-run có thể khiến API server từ chối dry-run request thay vì gọi webhook; cần xử lý đúng thiết kế, không bỏ qua tests.
+A webhook declaring a `sideEffects` value incompatible with dry-run can cause the API server to reject dry-run requests rather than calling it; address the handler design instead of skipping tests.
 
-### 18.5. Không gọi external dependency đồng bộ nếu không bắt buộc
+### 18.5. Avoid Synchronous External Dependencies Unless Unavoidable
 
-Một webhook query registry/network policy API/secret store đồng bộ cho mỗi Pod CREATE có thể trở thành bottleneck và tạo dependency outage. Một số cách giảm rủi ro:
+A webhook synchronously querying container registries, network policy APIs, or secret stores on every Pod CREATE becomes a latency bottleneck and failure amplifier. Mitigations include:
 
-- Cache policy data với TTL đã đánh giá rủi ro freshness.
-- Tách validation thuần từ dữ liệu ngoài thành background attestation khi được policy cho phép.
-- Định nghĩa timeout/bulkhead/circuit breaker phù hợp.
-- Giữ response nhanh; có observability khi fallback xảy ra.
-- Không tạo nested API writes trong critical admission handler.
-- Có kế hoạch khi cache stale hoặc external service unavailable: fail-open/fail-closed theo risk policy.
+- Caching policy data with a TTL vetted for freshness risk.
+- Moving pure external checks to asynchronous/background attestation where allowed by policy.
+- Defining tight timeouts, bulkheads, and circuit breakers.
+- Keeping responses fast and monitoring fallback triggers.
+- Avoiding nested API writes inside critical admission handlers.
+- Planning explicit fail-open vs. fail-closed behavior per risk policy when caches turn stale or external services fail.
 
-**Không được biến webhook thành công cụ gọi hàng chục dịch vụ khác trước mỗi request** nếu chưa có latency/error budget và dependency review.
+**Never turn a webhook into an orchestrator calling dozens of external services per request** without an explicit latency/error budget and dependency review.
 
-## 19. GitOps, RBAC và phân tách ownership
+## 19. GitOps, RBAC, and Ownership Separation
 
-### 19.1. Admission configuration là tài nguyên bảo mật cấp cluster
+### 19.1. Admission Configs Are Cluster-Scoped Security Assets
 
-**MutatingWebhookConfigurations**, **ValidatingWebhookConfigurations**, **ValidatingAdmissionPolicies**, **ValidatingAdmissionPolicyBindings** thường là cluster-scoped. Quyền create/patch/delete chúng ảnh hưởng nhiều namespaces và workloads.
+**MutatingWebhookConfigurations**, **ValidatingWebhookConfigurations**, **ValidatingAdmissionPolicies**, and **ValidatingAdmissionPolicyBindings** are generally cluster-scoped. Create/patch/delete rights over them impact many namespaces and workloads.
 
-Application team thường nên:
+Application teams should typically:
 
-- Viết manifest tuân thủ policy.
-- Đề nghị exemption có lý do/hạn.
-- Kiểm thử dry-run trong namespace được cấp.
-- Xem lỗi/Events liên quan workload của mình.
+- Author compliant manifests.
+- Request time-bound exemptions with clear justification.
+- Run dry-run checks inside assigned namespaces.
+- Inspect errors and Events affecting their workloads.
 
-Platform/security team thường giữ quyền:
+Platform/security teams should typically hold authority to:
 
-- Quản lý admission configuration và backend identity.
-- Sửa CA bundle, certificate rotation, scopes, failurePolicy.
-- Duyệt exceptions/break-glass.
-- Thiết kế bootstrap, kiểm thử fault injection và giám sát control plane.
+- Manage admission configurations and backend identities.
+- Maintain CA bundles, certificate rotation, scopes, and `failurePolicy`.
+- Approve exemptions and break-glass actions.
+- Design bootstrap paths, fault-injection testing, and control-plane monitoring.
 
-**Không cấp cho CI/CD ứng dụng quyền patch WebhookConfiguration toàn cluster** chỉ vì pipeline bị policy deny.
+**Never grant application CI/CD pipelines cluster-wide WebhookConfiguration patch permissions** simply because a build was rejected by policy.
 
-### 19.2. Cẩn thận với vai trò GitOps controller
+### 19.2. Mind the Role of GitOps Controllers
 
-Một GitOps controller quản lý chính webhook backend/config có thể bị webhook chặn khi cần restore. Thiết kế tránh vòng lặp:
+A GitOps controller managing the webhook backend/config can itself be blocked by that webhook during recovery. Loop-avoidance design includes:
 
-- Không match API writes thiết yếu của GitOps controller nếu bị policy service down.
-- Tách bootstrap stage cho admission infrastructure.
-- Cho phép admin được ủy quyền sửa cluster-scoped policy qua recovery path.
-- Kiểm soát roleRef, ServiceAccounts, token access và secret rotation.
-- Duy trì source-of-truth chính xác và khả năng rollback.
-- Kiểm thử GitOps sync khi webhook fail trong staging.
+- Excluding essential GitOps controller API writes when the policy service fails.
+- Separating a bootstrap stage for admission infrastructure.
+- Allowing authorized admins a recovery path for cluster-scoped policies.
+- Tightly governing `roleRef`, ServiceAccounts, token access, and secret rotation.
+- Keeping sources of truth accurate and rollback-ready.
+- Testing GitOps sync during simulated webhook failures in staging.
 
-Một **GitOps drift fix** không thể cứu hệ thống nếu chính nó không tạo/patch được objects vì webhook unavailable.
+A **GitOps drift sync** cannot rescue the cluster if the controller cannot create/patch objects because the webhook itself is unavailable.
 
-### 19.3. Lịch sử thay đổi và audit
+### 19.3. Change History and Auditing
 
-Mỗi thay đổi về exception/failurePolicy/selectors nên có:
+Every change to exceptions, `failurePolicy`, or selectors should capture:
 
-- Pull request hoặc change ticket.
+- Pull request or change ticket.
 - Security owner/approver.
-- Policy revision và impacted namespaces.
-- Positive/negative tests.
-- Risk về availability/fail-open.
-- Ngày bắt đầu/kết thúc exemption.
-- Dashboards/logs theo dõi.
-- Rollback commit hoặc runbook.
-- Kết quả hậu kiểm sau rollout.
+- Policy revision and impacted namespaces.
+- Positive/negative test evidence.
+- Availability vs. fail-open risk assessment.
+- Exemption start and end dates.
+- Monitoring dashboards/log queries.
+- Rollback commit or runbook.
+- Post-rollout verification results.
 
-Không chỉ ghi “đã sửa admission” rồi bỏ qua những objects được cho qua trong thời gian fail-open.
+Never log just "fixed admission" and ignore workloads admitted unchecked during a fail-open window.
 
-### 19.4. Tách identity vận hành và identity ứng dụng
+### 19.4. Separate Operational and Application Identities
 
-Một ServiceAccount dùng cho webhook backend có thể cần đọc ConfigMaps/CRDs policy, nhưng **không nên có cluster-admin** mặc định. Người triển khai app không cần có quyền sửa TLS Secret hoặc WebhookConfiguration.
+A ServiceAccount running a webhook backend may need read access to policy ConfigMaps/CRDs, yet **must not hold `cluster-admin`** by default. Application deployers must have zero permission to modify TLS Secrets or WebhookConfigurations.
 
-Kiểm tra:
+Verify:
 
-- RBAC get/list/watch đúng resources, namespace.
-- Có cần create/patch bất kỳ Kubernetes object nào trong handler không? Nếu có, đánh giá lại kiến trúc.
-- Network egress của backend chỉ tới dependencies hợp lệ.
-- Secret CA/private key được bảo vệ bằng RBAC/volume permissions và rotation.
-- PodSecurity/securityContext cho webhook Pods.
-- Audit hoạt động khi identity quản trị policy được sử dụng.
+- RBAC `get`/`list`/`watch` strictly on required resources and namespaces.
+- Does the handler really need create/patch permissions on any Kubernetes object? If so, reconsider the design.
+- Backend egress restricted only to legitimate dependencies.
+- CA/private key Secrets protected via RBAC, volume permissions, and rotation.
+- PodSecurity/`securityContext` hardened on webhook Pods.
+- Audit logging active whenever policy-admin identities act.
 
-## 20. Kiểm thử mutation, validation và server-side apply
+## 20. Testing Mutation, Validation, and Server-Side Apply
 
-### 20.1. Server-side dry-run đi qua admission pipeline
+### 20.1. Server-Side Dry-Run Traverses the Admission Pipeline
 
 ~~~bash
 kubectl create --dry-run=client -f cm-valid.yaml
 kubectl create --dry-run=server -f cm-valid.yaml
 ~~~
 
-**Client dry-run** chủ yếu kiểm tra và hiển thị object ở phía client, không chứng minh admission của cluster hiện tại sẽ chấp nhận. **Server dry-run** gửi request tới API Server, chạy những kiểm tra thích hợp nhưng không persist object.
+**Client dry-run** validates and renders objects mainly on the client side and cannot prove current cluster admission will accept them. **Server dry-run** submits the request to `kube-apiserver`, executing server-side checks (including dry-run-compatible admission) without persisting the object.
 
-Tuy nhiên server-side dry-run vẫn có thể:
+Still, server-side dry-run can:
 
-- Bị RBAC từ chối do người gọi không có quyền.
-- Bị webhook từ chối do **sideEffects** không hỗ trợ dry-run.
-- Bị validation/admission deny.
-- Bị lỗi dependency của external webhook.
-- Không chứng minh Pod có thể được scheduler đặt hoặc container chạy.
+- Be rejected by RBAC if the caller lacks permissions.
+- Be rejected if a webhook declares dry-run-incompatible `sideEffects`.
+- Fail validation or admission policies.
+- Hit external webhook dependency failures.
+- Succeed without proving a Pod will schedule or run properly.
 
-### 20.2. Đừng dùng apply để nhầm CREATE và UPDATE
+### 20.2. Never Confuse `CREATE` and `UPDATE` Using `apply`
 
-**kubectl apply --dry-run=server** có thể phát những request khác nhau tùy object đã tồn tại, client mode và server-side apply. Nếu muốn test **CREATE**, dùng một object name chưa tồn tại và command rõ ràng:
+**`kubectl apply --dry-run=server`** sends different requests depending on object existence, client mode, and server-side apply. When explicitly testing **`CREATE`**, use a nonexistent object name and explicit command:
 
 ~~~bash
 kubectl create --dry-run=server -f cm-invalid.yaml
 ~~~
 
-Để test **UPDATE**, cần object thật trong namespace lab và một request update/patch thích hợp; lỗi **NotFound** không chứng minh policy đã chặn UPDATE.
+When testing **`UPDATE`**, target an existing object in a lab namespace with a real update/patch request; a **`NotFound`** error proves nothing about policy validation.
 
-### 20.3. CRD/policy version compatibility
+### 20.3. CRD/Policy Version Compatibility
 
-Khi chuyển CRD schema, API version hoặc webhooks:
+Across CRD schema, API version, or webhook upgrades:
 
-- Test clients dùng API versions đang được cluster phục vụ.
-- Test object field khi schema thêm/bớt defaults.
-- Test matchPolicy và equivalent versions.
-- Test oldObject/newObject ở UPDATE.
-- Test subresources riêng nếu policy có match.
-- Test invalid fields theo validation, không lẫn admission.
-- Test errors khi webhook chưa hỗ trợ AdmissionReview version của API Server.
+- Test clients calling every API version served by the cluster.
+- Test object fields across added/removed schema defaults.
+- Test `matchPolicy` and equivalent versions.
+- Test `oldObject`/`newObject` on `UPDATE`.
+- Test subresources separately where matched.
+- Separate schema validation errors from admission rejections.
+- Test errors when a webhook lacks support for the API Server's `AdmissionReview` version.
 
-Một policy chỉ test create object với một version chưa đủ để tuyên bố **không thể bypass qua update hoặc API endpoint khác**.
+A policy tested only with `CREATE` on a single API version cannot be claimed **immune to bypass via updates or alternate API endpoints**.
 
-### 20.4. Dry-run không thay chaos/recovery drill
+### 20.4. Dry-Run Does Not Replace Chaos and Recovery Drills
 
-Server dry-run kiểm tra request path tại một thời điểm, nhưng không chứng minh:
+Server dry-run exercises a single request path at one moment in time; it never proves:
 
-- Webhook Pods có thể rollout khi chính webhook unavailable.
-- TLS cert rotation không tạo downtime.
-- API Server có route tới webhook khi node pool bị mất.
-- PDB/graceful shutdown giữ đủ endpoints trong node drain.
-- GitOps có thể phục hồi WebhookConfiguration khi policy lỗi.
-- Multi-webhook chain không deadlock trong outage.
+- Webhook Pods can roll out while the webhook itself is unavailable.
+- TLS cert rotation completes with zero downtime.
+- The API Server can route to the webhook after losing a node pool.
+- PDBs and graceful shutdown keep enough endpoints during node drains.
+- GitOps can restore a broken WebhookConfiguration.
+- Multi-webhook chains do not deadlock during outages.
 
-Những trường hợp này cần **staging fault-injection plan** và đội platform, không thể chứng minh bằng một lần kubectl apply --dry-run.
+Verify all of these through a **staging fault-injection plan** with the platform team, never assuming one `kubectl apply --dry-run` proves resilience.
 
-## 21. Case study: ngoại lệ sai scope làm policy bị bypass
+## 21. Case Study: Mis-Scoped Exceptions Enabling Policy Bypass
 
-Một đội security triển khai policy bắt buộc nhãn **security.example.com/reviewed=true** cho tất cả Pods. Để tránh chặn một application legacy, họ thêm:
+A security team deploys a policy requiring label **`security.example.com/reviewed=true`** on all Pods. To avoid blocking a legacy app, they add:
 
 ~~~yaml
 objectSelector:
@@ -1451,31 +1451,31 @@ objectSelector:
       operator: Exists
 ~~~
 
-**Hậu quả:** Webhook chỉ nhận các Pods **đã có nhãn reviewed**, còn Pods thiếu nhãn có thể không được gọi validation. Đây là một cấu hình selector phản tác dụng: rule cần **kiểm tra sự tồn tại nhãn** nhưng chỉ được gọi **khi nhãn tồn tại**.
+**Consequence:** the webhook receives only Pods **that already carry the `reviewed` label**, skipping Pods that omit it entirely. This selector defeats the rule: a policy intended to **require the label** only fires **when the label is already present**.
 
-### 21.1. Vì sao kết quả không như mong muốn?
+### 21.1. Why Did This Happen?
 
-- **ObjectSelector chọn đối tượng để gọi webhook**, không phải biểu thức validation.
-- Pod mới thiếu nhãn có thể **không match**.
-- Pod có nhãn **reviewed=true** được gọi webhook và qua validation.
-- Một actor có quyền create Pod có thể chọn không đặt nhãn, nên bypass kiểm tra.
-- Khi UPDATE, phải xét semantics oldObject/newObject; không thể suy bằng một case CREATE duy nhất.
+- **`objectSelector` filters which objects invoke the webhook**—it is not the validation check itself.
+- New Pods lacking the label **never match**.
+- Pods bearing **`reviewed=true`** reach the webhook and pass validation.
+- Anyone with Pod create rights can simply omit the label and bypass the rule.
+- On `UPDATE`, `oldObject`/`newObject` semantics matter and cannot be inferred from a single `CREATE` check.
 
-### 21.2. Thiết kế lại
+### 21.2. Redesign
 
-Một phương án có thể:
+A sound alternative:
 
-1. Match **pods CREATE/UPDATE** trong namespaces được quản trị.
-2. Đánh giá nhãn reviewed trong **webhook validation logic** hoặc VAP CEL.
-3. Chỉ nới một exception theo namespace/identity mà tenant không tự kiểm soát được.
-4. Test **Pod có nhãn**, **Pod không nhãn**, **Pod nhãn sai**, **update xóa nhãn**, **Pod ở ngoài scope**, **Pod trong namespace exempt**.
-5. Đảm bảo policy không vô tình chặn Pod backend webhook và components bootstrap.
+1. Match **`pods CREATE/UPDATE`** across governed namespaces.
+2. Check the `reviewed` label inside the **webhook validation logic** or VAP CEL expression.
+3. Grant exceptions strictly by platform-controlled namespace or identity that tenants cannot alter.
+4. Test **labeled Pod**, **unlabeled Pod**, **wrong label value**, **update removing the label**, **out-of-scope Pod**, and **exempt-namespace Pod**.
+5. Confirm the policy never blocks the webhook backend Pods or bootstrap components.
 
-**Bài học:** một selector không đáng tin có thể biến “must have label” thành “only check when label exists”.
+**Lesson:** an untrusted selector can invert "must carry label" into "only validate if label exists".
 
-## 22. Case study: certificate rotation làm webhook tự khóa
+## 22. Case Study: Certificate Rotation Locking Out the Webhook
 
-Một webhook **require-image-signature** được vận hành trong namespace **policy-system** với Fail, match Pod CREATE của mọi namespace. Serving certificate hết hạn cùng lúc một node chứa webhook Pod bị mất.
+A **`require-image-signature`** webhook runs in namespace **`policy-system`** with `Fail`, matching Pod CREATE across all namespaces. Its serving cert expires right as a node hosting webhook Pods is lost.
 
 ~~~mermaid
 sequenceDiagram
@@ -1484,259 +1484,256 @@ sequenceDiagram
     participant WH as Webhook Service
     participant CTRL as Deployment controller
     P->>API: Apply new TLS Secret
-    API-->>P: Secret update có thể thành công
+    API-->>P: Secret update may succeed
     P->>API: Rollout webhook Deployment
     CTRL->>API: Create replacement webhook Pod
     API->>WH: AdmissionReview Pod CREATE
     WH--xAPI: TLS expired / no endpoint
     API-->>CTRL: failed calling webhook, Fail
-    Note over CTRL,WH: Không có replacement Pod; webhook vẫn lỗi
+    Note over CTRL,WH: No replacement Pod starts; webhook remains broken
 ~~~
 
-### 22.1. Nguyên nhân gốc
+### 22.1. Root Causes
 
-- Registration match **Pod CREATE** của cả **policy-system**.
-- Không có exclusion được quản trị cho webhook backend.
-- **Fail** biến lỗi TLS thành deny.
-- Backend replicas/failure domains/cert rotation không đủ để tránh outage.
-- Recovery path chưa được kiểm thử.
+- Registration matched **Pod CREATE** even inside **`policy-system`**.
+- No governed exclusion covered the webhook backend.
+- **`Fail`** turned TLS failures into rejections.
+- Replicas, failure domains, and cert rotation headroom were insufficient to prevent an outage.
+- The recovery path had never been tested.
 
-**Sửa Secret TLS không luôn đủ** nếu Pod hiện tại cần reload/restart mà Pod mới bị admission chặn. Cần khôi phục theo runbook.
+**Updating the TLS Secret alone is often not enough** if existing Pods need restarts/rollouts yet admission blocks new Pods. Recover strictly via the runbook.
 
-### 22.2. Phòng ngừa
+### 22.2. Prevention
 
-- Chỉ match namespaces/workloads cần kiểm soát; bảo vệ opt-in labels.
-- Exclude self-owned backend namespace nếu cần, kèm RBAC/audit nghiêm ngặt.
-- HA replicas, readiness, PDB, node distribution.
-- Cert rotation overlap và alert trước expiry.
-- Tránh admission webhooks khác cũng chặn cùng Pod backend.
-- Trong staging, thử mất một webhook replica, đổi cert và rollout theo flow.
-- Chuẩn bị break-glass path không phụ thuộc backend đang chết.
+- Match only in-scope namespaces/workloads; protect opt-in labels.
+- Exclude the webhook's own backend namespace where appropriate, with tight RBAC and auditing.
+- Maintain HA replicas, readiness probes, PDBs, and node anti-affinity/spread.
+- Use overlapping cert rotation and pre-expiry alerts.
+- Prevent other webhooks from blocking the same backend Pods.
+- In staging, test losing a webhook replica, rotating certs, and rolling out under load.
+- Maintain a break-glass path independent of the failing backend.
 
-### 22.3. Hành động không nên dùng
+### 22.3. Actions to Avoid
 
-- Không tắt cả admission chain trên production khi chưa biết tác động.
-- Không xóa WebhookConfiguration bừa bãi; bỏ bảo vệ trên mọi namespaces.
-- Không xóa certificates/private keys khi chưa có backup/rotation plan.
-- Không force delete Pod hoặc node để “buộc” webhook phục hồi.
-- Không tăng timeoutSeconds như cách chữa certificate expired.
+- Never disable the entire production admission chain without assessing impact.
+- Never delete WebhookConfigurations recklessly, stripping protection across all namespaces.
+- Never delete certificates or private keys without a backup/rotation plan.
+- Never force-delete Pods or nodes hoping to "force" webhook recovery.
+- Never raise `timeoutSeconds` as a cure for an expired certificate.
 
-## 23. Case study: quy tắc valid nhưng gây false-positive trên UPDATE
+## 23. Case Study: Valid Rule Causing False Positives on `UPDATE`
 
-Một VAP kiểm tra nhãn owner cho ConfigMaps. Nó match cả CREATE/UPDATE. Một ConfigMap legacy chưa có nhãn owner; ứng dụng cần sửa một trường không liên quan.
+A VAP enforces an owner label on ConfigMaps, matching both `CREATE` and `UPDATE`. A legacy ConfigMap lacks the label; the application needs to update an unrelated data key.
 
-Một rule không có migration policy có thể **chặn UPDATE** của object legacy. Điều này có thể là yêu cầu bảo mật đúng, nhưng cũng có thể vô tình ngăn sửa cấu hình khẩn cấp. Cần quyết định có cho phép **sửa để tiến gần compliance** hay phải hoàn thành migration trước khi bật Deny.
+Without a migration policy, a rule can **block updates** to legacy objects. While technically enforcing compliance, it can abruptly block emergency config fixes. Teams must decide whether **updates moving toward compliance** are allowed or whether backfill migration must finish before enabling `Deny`.
 
-### 23.1. Thiết kế chiến lược thay đổi
+### 23.1. Designing the Transition Strategy
 
-- Trong giai đoạn quan sát, dùng Warn/Audit thay Deny.
-- Kiểm kê objects legacy thiếu nhãn.
-- Bổ sung owner labels qua source-of-truth.
-- Không cho mọi người tự bỏ nhãn sau khi policy bật.
-- Thử UPDATE không thay labels, UPDATE thêm nhãn, UPDATE xóa nhãn.
-- Nếu cần cơ chế grandfathering, phải có thời hạn và rule rõ, không mở toàn bộ namespace vô thời hạn.
-- Xem UPDATE subresources khác nếu policy có trách nhiệm kiểm soát chúng.
+- Run Warn/Audit instead of Deny during observation.
+- Inventory legacy objects lacking the label.
+- Backfill owner labels via source-of-truth.
+- Block unauthorized label removal once active.
+- Test updates that leave labels unchanged, add the label, or delete the label.
+- Any grandfathering mechanism must be time-bound with explicit rules—never exempt entire namespaces indefinitely.
+- Check subresource updates if the policy is responsible for them.
 
-### 23.2. Tránh lệ thuộc vào actor-supplied exception
+### 23.2. Avoid Actor-Supplied Exemption Markers
 
-Một exception annotation có thể tiện cho migration, nhưng nếu bất kỳ người có quyền UPDATE ConfigMap cũng được đặt annotation đó, policy sẽ có lỗ hổng. Nên dùng:
+An exemption annotation looks handy during migration, yet if anyone with ConfigMap `UPDATE` rights can attach it, the policy leaks. Instead use:
 
-- Nguồn danh sách ngoại lệ do platform quản trị.
-- Namespace được kiểm soát nghiêm ngặt.
-- Identities có quyền hạn chế và audit.
-- Automation để xóa exemption khi hết hạn.
+- Platform-managed exception lists.
+- Tightly controlled namespaces.
+- Least-privilege audited identities.
+- Automated expiration cleanup.
 
-**Ngoại lệ là dữ liệu bảo mật**: nếu dữ liệu ngoại lệ không được bảo vệ, policy không còn bảo đảm hành vi đã thiết kế.
+**Exception data is security configuration**: if exemption markers are unprotected, the policy cannot uphold its intended guarantee.
 
-## 24. Checklist vận hành trước, trong và sau triển khai
+## 24. Operational Checklist: Pre-, Mid-, and Post-Rollout
 
-### 24.1. Thiết kế policy
+### 24.1. Policy Design
 
-- [ ] Quy tắc có thật sự cần external webhook, hay CEL ValidatingAdmissionPolicy đủ?
-- [ ] Đã xác định rõ **apiGroups/resources/versions/operations** cần match?
-- [ ] Có cần match subresources riêng không?
-- [ ] **namespaceSelector** giới hạn đúng scope và labels được platform bảo vệ?
-- [ ] **objectSelector** có thể bị actor giả mạo hoặc làm thiếu validation không?
-- [ ] **matchConditions** xử lý null/missing fields và namespace-less requests đúng?
-- [ ] **matchPolicy** chọn Equivalent/Exact có cover những API versions được phép?
-- [ ] Có ưu tiên allowlist nhỏ thay wildcard khắp cluster?
-- [ ] Mutating webhook có idempotent và hỗ trợ reinvocation không?
-- [ ] Validating webhook không có API writes trong handler hoặc external blocking dependencies không cần thiết?
-- [ ] **failurePolicy** và timeoutSeconds phù hợp rủi ro bảo mật/availability?
-- [ ] **sideEffects** khai báo đúng để server-side dry-run đáng tin?
-- [ ] AdmissionReview versions, UID, response schema, TLS cert SAN được thử nghiệm?
+- [ ] Does the rule truly need an external webhook, or is CEL `ValidatingAdmissionPolicy` enough?
+- [ ] Are exact **`apiGroups`/`resources`/`versions`/`operations`** defined?
+- [ ] Must specific subresources be matched individually?
+- [ ] Does **`namespaceSelector`** tightly bound scope with platform-protected labels?
+- [ ] Could **`objectSelector`** be spoofed by callers or cause skipped validation?
+- [ ] Do **`matchConditions`** safely handle nulls, missing fields, and cluster-scoped requests?
+- [ ] Does **`matchPolicy`** (`Equivalent`/`Exact`) cover all permitted API versions?
+- [ ] Are small allowlists preferred over cluster-wide wildcards?
+- [ ] Are mutating webhooks idempotent and reinvocation-safe?
+- [ ] Do validating handlers avoid in-flight API writes and unnecessary synchronous external calls?
+- [ ] Do **`failurePolicy`** and `timeoutSeconds` balance security and availability risks?
+- [ ] Is **`sideEffects`** accurate so server-side dry-run stays reliable?
+- [ ] Have `AdmissionReview` versions, UID handling, response schema, and TLS SANs been verified?
 
-### 24.2. Ngoại lệ có kiểm soát
+### 24.2. Controlled Exceptions
 
-- [ ] Mỗi ngoại lệ có owner, approval, issue/ticket và phạm vi rõ?
-- [ ] Ngoại lệ có thời hạn, lịch review và điều kiện gỡ bỏ?
-- [ ] Có compensating controls RBAC, NetworkPolicy, node isolation hoặc audit?
-- [ ] Có ngăn tenant tự gắn label/annotation để bypass không?
-- [ ] Có kiểm tra ServiceAccount/username exemptions và impersonation/token paths?
-- [ ] Namespace exemption có bị ứng dụng khác lợi dụng không?
-- [ ] Policy exception không vô tình mở quyền trên Secrets, CRDs, RBAC resources?
-- [ ] Có dashboards ghi nhận requests thuộc scope exempt?
-- [ ] Có test xác nhận namespace không exempt vẫn bị Deny khi vi phạm?
-- [ ] Có cơ chế thu hồi exception trong GitOps/source-of-truth?
+- [ ] Every exception has an owner, approval, issue/ticket, and explicit scope?
+- [ ] Exceptions carry expiration dates, review schedules, and removal conditions?
+- [ ] Compensating controls exist (RBAC, NetworkPolicy, node isolation, audit)?
+- [ ] Tenants cannot self-apply exemption labels/annotations?
+- [ ] ServiceAccount/username exemptions checked for impersonation and token paths?
+- [ ] Exempt namespaces cannot be abused by unrelated workloads?
+- [ ] Policy exceptions do not inadvertently expose Secrets, CRDs, or RBAC resources?
+- [ ] Dashboards track traffic falling inside exempted scope?
+- [ ] Negative tests confirm non-exempt namespaces remain enforced?
+- [ ] GitOps/source-of-truth enforces automated or tracked revocation?
 
-### 24.3. Phòng self-deadlock
+### 24.3. Preventing Self-Deadlock
 
-- [ ] Webhook có match Pod/Service/Secret của chính nó không?
-- [ ] Backend webhook có namespace riêng và boundary hợp lệ?
-- [ ] Hệ thống cert rotation có hoạt động khi webhook unavailable không?
-- [ ] Webhook có nhiều replicas/placement, readiness và PDB phù hợp?
-- [ ] Kube-apiserver có thể route HTTPS tới webhook Service theo kiến trúc provider?
-- [ ] EndpointSlices/Service selectors có được kiểm tra định kỳ?
-- [ ] CNI/DNS, Secret volumes, admission webhooks khác có tạo dependency cycle không?
-- [ ] Startup/rollout của webhook không phải đợi chính webhook chạy?
-- [ ] GitOps controller có thể khôi phục cấu hình policy khi backend bị lỗi?
-- [ ] Có break-glass owner, approval, audit, timebox và restoration tests?
-- [ ] Có kiểm thử cảnh báo cert expiry, fail-open errors, timeout spikes?
-- [ ] Có runbook out-of-band nếu API server không thể patch webhook?
+- [ ] Does the webhook avoid matching its own Pods, Services, and Secrets?
+- [ ] Does the webhook backend run in its own isolated namespace with strict boundaries?
+- [ ] Can certificate rotation succeed even if the webhook is temporarily unavailable?
+- [ ] Does the webhook have multiple replicas, cross-node spread, readiness probes, and PDBs?
+- [ ] Can `kube-apiserver` reliably route HTTPS to the webhook Service under the provider architecture?
+- [ ] Are EndpointSlices and Service selectors monitored continuously?
+- [ ] Do CNI/DNS, Secret mounts, and other admission webhooks introduce zero dependency cycles?
+- [ ] Webhook startup/rollout does not wait on itself?
+- [ ] Can the GitOps controller still recover policy configs during backend failure?
+- [ ] Are break-glass owners, approvals, auditing, timeboxes, and restore drills in place?
+- [ ] Are alerts tested for cert expiry, fail-open events, and timeout spikes?
+- [ ] Does an out-of-band recovery runbook exist if the API server cannot patch the webhook?
 
-### 24.4. Ma trận kiểm thử
+### 24.4. Test Matrix
 
-- [ ] Positive test object hợp lệ?
-- [ ] Negative test object vi phạm và message rõ?
-- [ ] Warn/Audit test trước khi Deny?
-- [ ] CREATE, UPDATE/PATCH, DELETE nếu scope áp dụng?
-- [ ] Test policy khi object thiếu labels hoặc nested field?
-- [ ] Test object old/new và selectors trên UPDATE?
-- [ ] Test các API versions tương đương và subresources?
-- [ ] Test namespace không match và namespace exempt?
-- [ ] Test workload/controller create Pod sau khi Deployment object được nhận?
-- [ ] Test server-side dry-run với sideEffects đúng?
-- [ ] Test webhook outage/TLS timeout **trong staging riêng**, không phá production?
-- [ ] Test multiple webhooks và admission policy combinations?
-- [ ] Test rollback và re-enable enforcement sau break-glass?
-- [ ] Test SLO API latency, controller readiness và volume/network behavior?
+- [ ] Positive tests for compliant objects?
+- [ ] Negative tests for violating objects with clear messages?
+- [ ] Warn/Audit verification prior to Deny?
+- [ ] `CREATE`, `UPDATE`/`PATCH`, and `DELETE` tested where in scope?
+- [ ] Objects missing labels or nested fields tested?
+- [ ] `oldObject`/`newObject` and selectors tested on `UPDATE`?
+- [ ] Equivalent API versions and subresources tested?
+- [ ] Out-of-scope and exempted namespaces tested?
+- [ ] Controller Pod creation tested after Deployment acceptance?
+- [ ] Server-side dry-run tested with accurate `sideEffects`?
+- [ ] Webhook outages/TLS errors/timeouts tested **strictly in isolated staging**?
+- [ ] Multiple webhooks and combined admission policies tested?
+- [ ] Rollback and re-enabling enforcement tested after break-glass?
+- [ ] API latency SLOs, controller readiness, and volume/network behavior verified?
 
-### 24.5. Triển khai và hậu kiểm
+### 24.5. Deployment and Post-Rollout Verification
 
-- [ ] Policy/Binding/WebhookConfiguration qua PR review, không patch live đơn lẻ?
-- [ ] Có nguồn desired state và ownership cho certificates, Secrets và Namespace labels?
-- [ ] Controller Pods/Service Ready trước khi tăng scope/Fail?
-- [ ] Có canary namespace và rollout nhiều giai đoạn?
-- [ ] Có phiên bản API/CRD/CEL tương thích cluster?
-- [ ] Có metrics webhook errors, duration, rejects, fail-open và exemptions?
-- [ ] Có cảnh báo nếu rollout Deployments bị ReplicaSet FailedCreate?
-- [ ] Có audit logs với retention và redaction phù hợp?
-- [ ] Có cost/SLO assessment khi policy thêm latency vào API write path?
-- [ ] Có nguồn dữ liệu đối chiếu requests bị allow trong thời gian fail-open?
-- [ ] Có plan nâng Kubernetes/provider và revalidate policy semantics?
-- [ ] Có postmortem để loại dependency cycles khi từng xảy ra sự cố?
+- [ ] Policies/Bindings/WebhookConfigurations go through PR review rather than ad hoc live patches?
+- [ ] Sources of desired state and ownership established for certs, Secrets, and Namespace labels?
+- [ ] Controller Pods/Services Ready before expanding scope or enabling `Fail`?
+- [ ] Canary namespaces and staged cohort rollouts defined?
+- [ ] API/CRD/CEL versions verified compatible with the cluster?
+- [ ] Metrics tracking webhook errors, latency, rejections, fail-open counts, and exemptions?
+- [ ] Alerts configured for ReplicaSet `FailedCreate` stalling Deployment rollouts?
+- [ ] Audit logs retained with proper redaction?
+- [ ] Latency/cost impact on the API write path evaluated against SLOs?
+- [ ] Audit data available to reconcile requests admitted during fail-open windows?
+- [ ] Cluster/provider upgrade plans include revalidating policy semantics?
+- [ ] Postmortems eliminate newly discovered dependency cycles?
 
-## 25. Những nhầm lẫn phổ biến
+## 25. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Policy deny và webhook timeout là cùng lỗi” | Deny là quyết định, timeout là lỗi gọi backend |
-| “failurePolicy Ignore nghĩa bỏ qua mọi deny” | Ignore xử lý failure semantics, không đảo ngược deny hợp lệ |
-| “Fail luôn là tốt nhất” | Fail-closed cần HA, scope hẹp và recovery path |
-| “Ignore luôn an toàn vì không downtime” | Có thể fail-open và bỏ qua bảo mật |
-| “Một webhook down không ảnh hưởng các controllers” | Controller tạo Pods/API writes có thể bị chặn |
-| “Pod đang Running sẽ bị webhook tự xóa khi đổi policy” | Admission không tự evict tất cả Pods cũ |
-| “Deployment tạo được nghĩa Pod tạo được” | Controller Pod CREATE bị policy kiểm tra riêng |
-| “ObjectSelector là điều kiện bảo mật đáng tin” | Labels có thể do actor sửa, dễ bypass |
-| “Rule bắt buộc nhãn owner chỉ nên match objects đã có nhãn owner” | Sai: thiếu nhãn sẽ không được webhook gọi |
-| “NamespaceSelector luôn áp cho mọi cluster-scoped request” | Namespace selection có semantics riêng, không áp tùy ý |
-| “matchConditions có thể dùng không cần kiểm tra missing fields” | CEL error có thể đổi quyết định, cần tests |
-| “CREATE policy cũng tự bảo vệ UPDATE/PATCH” | Operations phải được match rõ |
-| “Exact luôn an toàn hơn Equivalent” | Có thể bỏ sót API versions khác |
-| “Đặt resources: [*] chỉ ảnh hưởng một Deployment” | Wildcard có thể mở scope nhiều resources |
-| “External webhook giống ValidatingAdmissionPolicy CEL” | VAP chạy API Server; webhook có dependency Service/TLS |
-| “Mutating webhook được gọi đúng một lần” | Có thể reinvocation theo mechanics/version |
-| “Mutating webhook không cần idempotent” | Thiếu idempotency gây duplicate fields/conflicts |
-| “Validating webhook nên patch object bị thiếu field” | Nên validate/return decision; mutation là luồng khác |
-| “sideEffects: None chỉ là nhãn để dry-run thành công” | Phải phản ánh behavior thật, tránh side effects |
-| “Client dry-run kiểm chứng policy của API server” | Cần server-side dry-run |
-| “Dry-run policy object đồng nghĩa policy đã được cài” | Không: chỉ validate manifest, chưa áp cho resources |
-| “Audit violation chắc chắn xuất hiện trong kubectl get events” | Kubernetes audit khác Events |
-| “Có policy object là tự áp vào mọi namespace” | VAP cần Binding/scope thích hợp |
-| “Có VAP Binding Warn là request sai bị deny” | Warn/Audit không có Deny action |
-| “Deny, Warn, Audit có thể luôn kết hợp tùy ý” | Schema có giới hạn valid combinations |
-| “Một label approved có nghĩa người dùng không thể tự đặt” | Cần bảo vệ label bằng RBAC/admission |
-| “Exception không cần ngày hết hạn” | Phải có owner, expiry, review và rollback |
-| “Có annotation skip-policy là được miễn PSA/webhook” | Chỉ có tác dụng nếu policy đã lập cơ chế, và dễ bypass |
-| “RuntimeClass/namespace exception đều an toàn cho mọi tenant” | Phải kiểm soát ai được deploy và tác động phụ |
-| “Có Service endpoint nghĩa TLS cert còn hợp lệ” | Cert SAN/CA/expiry có thể sai |
-| “Pod Running là chứng minh kube-apiserver kết nối Service được” | Control-plane route là đường khác |
-| “Port-forward thành công chứng minh API Server webhook call ổn” | Hai đường mạng khác nhau |
-| “PDB bảo đảm không bao giờ mất webhook endpoints” | Không bảo vệ mọi node failure/zone outage |
-| “Scale webhook Deployment sẽ giải quyết lỗi gọi webhook” | Nếu self-deadlock, Pod replacement có thể bị chặn |
-| “Tắt webhook là cách tốt nhất sửa cert” | Ưu tiên sửa backend/cert; break-glass có phê duyệt |
-| “Thay caBundle không cần kiểm tra cert SAN” | Cần cả chain trust và hostname |
-| “Kéo timeout lên rất cao sẽ chữa DNS/TLS” | Làm API writes chậm hơn, root cause vẫn còn |
-| “GitOps tự sửa được policy dù webhook chặn mọi API writes” | GitOps cũng dùng API write, có thể bị chặn |
-| “Có cluster-admin tự nhiên bypass mọi policy” | Authorization quyền không đồng nghĩa admission exemption |
-| “Có quyền tạo VAP nghĩa được sửa production policy” | Còn governance/approval và scope |
-| “Mọi webhook logs có thể lưu nguyên object” | Có thể lộ Secrets/tokens/dữ liệu nhạy cảm |
-| “VAP expression false khác hoàn toàn webhook allowed=false về tác động policy” | Cả hai là validation outcomes nhưng action/scope khác |
-| “Policy mới chỉ cần test một Pod CREATE hợp lệ” | Cần âm/dương, update, scope, errors và recovery |
-| “Kubernetes nâng cấp không ảnh hưởng match/version” | API schema/semantics thay đổi, cần regression |
-| “Tăng node sẽ sửa lỗi failed calling webhook” | Lỗi trước scheduler, có thể liên quan backend/TLS/network |
-| “Không thấy warning nghĩa object chắc chắn compliant” | Có thể policy không match hoặc client không hiển thị |
-| “Xóa namespace lab là cleanup luôn an toàn” | Chỉ khi ownership và tài nguyên được xác minh |
+| "Policy deny and webhook timeout are the same error." | Deny is an intentional decision; timeout is a backend call error. |
+| "`failurePolicy: Ignore` ignores all denies." | `Ignore` governs call/evaluation failure semantics, never valid policy denials. |
+| "`Fail` is always better." | Fail-closed demands HA, tight scope, and clean recovery paths. |
+| "`Ignore` is always safe because it prevents downtime." | It can silently fail-open and skip security enforcement. |
+| "A down webhook never affects running controllers." | Controllers spawning Pods or making API writes can get blocked. |
+| "Changing policy automatically deletes old Running Pods." | Admission does not automatically evict existing Pods. |
+| "If Deployment creation passes, Pod creation will pass." | ReplicaSet Pod `CREATE` goes through admission separately. |
+| "`objectSelector` is a secure boundary." | Labels can often be altered by callers, inviting bypass. |
+| "A rule requiring an owner label should only match objects carrying that label." | False: objects omitting the label will never invoke the webhook. |
+| "`namespaceSelector` filters every cluster-scoped request identically." | Namespace selection has special semantics; it cannot arbitrarily guard cluster objects. |
+| "`matchConditions` needs no missing-field guards." | Unhandled CEL errors can alter admission decisions; test thoroughly. |
+| "A `CREATE` policy automatically covers `UPDATE`/`PATCH`." | Operations must be matched explicitly. |
+| "`Exact` is always safer than `Equivalent`." | `Exact` can miss equivalent API versions. |
+| "Setting `resources: [*]` only hits one Deployment." | Wildcards match unintended resources and subresources broadly. |
+| "External webhooks behave identically to CEL VAP." | VAP runs inside the API Server; webhooks add Service/TLS/network dependencies. |
+| "Mutating webhooks run strictly once." | Reinvocation can happen depending on mechanics and version. |
+| "Mutating webhooks do not need idempotency." | Non-idempotent logic causes duplicate fields and conflicts. |
+| "Validating webhooks should patch objects missing a label." | They return allow/deny; mutation belongs in a separate mechanism. |
+| "`sideEffects: None` is just a flag to make dry-run succeed." | It must reflect true behavior with zero external side effects. |
+| "Client dry-run validates API server policies." | Use server-side dry-run instead. |
+| "Dry-running a policy manifest activates the rule." | Dry-run only validates the manifest; it is not applied. |
+| "Audit violations always appear in `kubectl get events`." | Kubernetes API audit logs differ from Kubernetes Events. |
+| "Creating a VAP enforces it across all namespaces." | VAP requires a Binding and scoped selectors. |
+| "A Warn VAP Binding denies invalid requests." | Warn/Audit carries no Deny action. |
+| "Deny, Warn, and Audit can always be combined freely." | The API schema restricts valid combinations. |
+| "An `approved` label cannot be forged by users." | Labels require RBAC/admission protection to be trusted. |
+| "Exceptions do not need expiration dates." | Every exception needs an owner, expiry, review, and rollback plan. |
+| "Adding `skip-policy` annotation bypasses PSA/webhooks automatically." | Only works if a policy explicitly reads it—and creates bypass risk. |
+| "RuntimeClass/namespace exemptions are safe for every tenant." | Must restrict who can deploy there and assess side effects. |
+| "Having Ready Service endpoints proves TLS certs are valid." | SAN, CA chain, or expiration can still be broken. |
+| "Pod Running proves `kube-apiserver` can call the Service." | Control-plane routing uses a different network path. |
+| "`port-forward` from a laptop proves webhook reachability." | Two completely different network paths. |
+| "A PDB guarantees webhook endpoints never disappear." | PDBs do not protect against node crashes or zone outages. |
+| "Scaling the webhook Deployment fixes call failures." | Under self-deadlock, new replacement Pods are also rejected. |
+| "Disabling the webhook is the best fix for bad certs." | Prefer fixing the backend/cert; use break-glass only under approval. |
+| "Updating `caBundle` removes the need to check cert SANs." | Both trust chain and Service DNS SAN must match. |
+| "Cranking up `timeoutSeconds` fixes DNS/TLS failures." | It only slows all API writes without fixing the root cause. |
+| "GitOps can auto-fix a broken webhook blocking API writes." | GitOps also relies on API writes and can be blocked too. |
+| "Having `cluster-admin` bypasses every admission policy." | Authorization privileges do not automatically exempt objects from admission. |
+| "Permission to create VAP grants freedom to edit production policies." | Governance, approvals, and scope controls still govern changes. |
+| "Webhook logs can dump raw full objects safely." | Logs risk leaking Secrets, tokens, and sensitive data. |
+| "VAP returning false has a totally different policy goal than webhook `allowed=false`." | Both are validation outcomes, differing in actions/scope mechanisms. |
+| "A new policy only needs one positive Pod CREATE test." | Must test positive/negative, updates, scope, failures, and recovery. |
+| "Kubernetes upgrades never affect match or version behavior." | Schemas and semantics evolve; run regression tests. |
+| "Adding nodes fixes `failed calling webhook` errors." | Admission fails before scheduling, typically over backend/TLS/network issues. |
+| "Seeing no warnings proves objects are compliant." | The policy may not match or the client may suppress warnings. |
+| "Deleting a lab namespace is always safe cleanup." | Verify sole ownership and resource contents before deleting. |
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Admission khác RBAC authorization và scheduler ở điểm nào?
-2. Mutating webhook và validating webhook khác nhau về tác động lên object?
-3. ValidatingAdmissionPolicy bằng CEL có thể tránh những phụ thuộc nào của external webhook?
-4. Vì sao một rule kiểm tra nhãn owner có thể hợp lý hơn trong VAP thay vì HTTP service?
-5. Những trường chính của ValidatingWebhookConfiguration quyết định API Server gọi webhook như thế nào?
-6. **failurePolicy: Fail** và **Ignore** xử lý webhook errors ra sao?
-7. Với Ignore, một webhook trả **allowed=false** hợp lệ có bị API Server bỏ qua mặc định không?
-8. Vì sao Fail có thể tạo outage dù mục tiêu bảo mật đúng?
-9. Vì sao quá nhiều webhooks tăng latency/rủi ro cho API writes?
-10. TimeoutSeconds nên được chọn theo những tín hiệu nào?
-11. **namespaceSelector**, **objectSelector** và **matchConditions** khác nhau ra sao?
-12. Tại sao một objectSelector match nhãn cần kiểm tra có thể tạo bypass?
-13. NamespaceSelector có dùng như filter cho mọi cluster-scoped objects không?
-14. Điều kiện CEL cần xử lý field absent/null như thế nào?
-15. **matchPolicy: Equivalent** có ý nghĩa gì khác **Exact**?
-16. Vì sao webhook match CREATE nhưng không UPDATE có thể bị bypass?
-17. Subresource nào phải được kiểm tra riêng nếu quy tắc liên quan **deployments/scale**?
-18. Vì sao không cấp wildcard resources cho một policy chỉ kiểm tra Deployment?
-19. Một ngoại lệ tối thiểu cần owner, hạn dùng và risk assessment ra sao?
-20. Nếu label exemption do tenant tự đặt, có vấn đề gì?
-21. Vì sao miễn namespace system chung chứa nhiều apps có thể nguy hiểm?
-22. Một username/ServiceAccount exception liên quan quyền impersonate/token như thế nào?
-23. Những vòng phụ thuộc nào làm webhook không thể khởi động khi chính nó down?
-24. Điều gì xảy ra khi fail-closed webhook kiểm tra Pod CREATE của chính backend?
-25. Vì sao certificate rotation có thể bị khóa bởi webhook đang lỗi TLS?
-26. Cần xác minh gì về Service DNS name, SAN và caBundle?
-27. Vì sao port-forward từ laptop không chứng minh API Server route được tới webhook?
-28. Những lỗi **no endpoints**, **x509**, **context deadline exceeded** có nguyên nhân gốc khác nhau thế nào?
-29. Làm sao phân biệt denial hợp lệ với lỗi backend unavailable?
-30. Vì sao ReplicaSet **FailedCreate** có ích hơn Pod describe khi Pod chưa tồn tại?
-31. Kube-system hoặc policy-system có nên tự động exempt khỏi mọi webhook không?
-32. Bootstrap policy service trước khi đăng ký webhook Fail nên theo thứ tự nào?
-33. Backend webhook nên có bao nhiêu replicas, readiness, PDB và node placement theo SLO?
-34. SideEffects **None** và **NoneOnDryRun** khác nhau thế nào về hợp đồng handler?
-35. Nếu mutating webhook thêm sidecar mỗi lần reinvocation, lỗi gì có thể xảy ra?
-36. Vì sao không nên gọi Kubernetes API write đồng bộ từ admission handler?
-37. AdmissionReview response phải dùng UID như thế nào?
-38. Những dữ liệu nào không nên lưu nguyên văn trong webhook logs?
-39. Cấp A của lab làm được những gì khi không có cluster-scoped quyền?
-40. Vì sao server dry-run một policy object không làm nó có hiệu lực?
-41. Vai trò ValidatingAdmissionPolicy khác ValidatingAdmissionPolicyBinding ra sao?
-42. Trong lab, tại sao Binding bắt đầu bằng **Warn/Audit** thay vì Deny?
-43. Khi chuyển sang **Deny/Audit**, ConfigMap thiếu nhãn owner có kết quả gì?
-44. Vì sao test UPDATE cần một object hiện có và request operation phù hợp?
-45. Nếu policy lab không warning, những nguyên nhân nào cần kiểm tra trước khi cho là policy sai?
-46. Quy trình break-glass cần người phê duyệt, timebox và rollback vì sao?
-47. Khi webhook down, patch failurePolicy Ignore có thể tạo khoảng trống bảo mật thế nào?
-48. Nếu GitOps liên tục ghi đè bản patch khẩn cấp, cần làm gì với source of truth?
-49. Làm sao chứng minh sau recovery policy Deny vẫn chặn requests vi phạm?
-50. Ba chỉ số vận hành nào quan trọng nhất để phát hiện webhook có nguy cơ tự bế tắc?
-51. Một Pod đã Running có bị admission policy mới tự xóa không?
-52. Admission exception khác annotation tự tuyên bố approved như thế nào?
-53. Vì sao tăng HPA replicas hoặc node autoscaling không sửa lỗi admission deny?
-54. Test nào nên chạy trong staging riêng thay vì cluster production dùng chung?
-55. Hãy mô tả một kế hoạch triển khai policy từ quan sát tới enforcement và phương án phục hồi nếu webhook TLS lỗi.
+1. How does admission differ from RBAC authorization and Pod scheduling?
+2. How do mutating and validating webhooks differ in how they affect an object?
+3. Which external webhook dependencies does CEL `ValidatingAdmissionPolicy` eliminate?
+4. Why does checking an owner label fit VAP better than deploying a dedicated HTTP webhook?
+5. Which primary fields in `ValidatingWebhookConfiguration` govern how the API Server calls a webhook?
+6. How do `failurePolicy: Fail` and `Ignore` handle webhook errors?
+7. With `Ignore`, does the API Server ignore a valid `allowed=false` response?
+8. Why can `Fail` trigger an outage even when the security rule itself is valid?
+9. Why do excessive webhooks raise latency and risk for API writes?
+10. Which signals should inform setting `timeoutSeconds`?
+11. How do `namespaceSelector`, `objectSelector`, and `matchConditions` differ?
+12. Why can an `objectSelector` matching the target label create a policy bypass?
+13. Can `namespaceSelector` act as a general filter for all cluster-scoped objects?
+14. How must CEL conditions guard against absent or null fields?
+15. What does `matchPolicy: Equivalent` mean compared to `Exact`?
+16. Why can a webhook matching `CREATE` but not `UPDATE` be bypassed?
+17. Which subresource must be matched explicitly if a rule governs `deployments/scale`?
+18. Why should you avoid `resources: ["*"]` on a policy intended only for Deployments?
+19. What owner, expiration, and risk-assessment details must a minimal exception include?
+20. What goes wrong if tenants can freely set an exemption label themselves?
+21. Why is exempting a shared system namespace hosting mixed apps risky?
+22. How do user/ServiceAccount exemptions intersect with impersonation and token requests?
+23. Which dependency loops prevent a broken webhook from starting replacement Pods?
+24. What happens if a fail-closed webhook inspects Pod `CREATE` for its own backend?
+25. Why can certificate rotation lock up when a webhook already has TLS errors?
+26. What must be aligned across Service DNS name, serving cert SAN, and `caBundle`?
+27. Why does a successful laptop `port-forward` not prove `kube-apiserver` connectivity to a webhook?
+28. How do `no endpoints`, `x509`, and `context deadline exceeded` point to distinct root causes?
+29. How do you distinguish a legitimate policy denial from an unavailable webhook backend?
+30. Why are ReplicaSet `FailedCreate` Events more useful than describing a Pod when no Pod exists yet?
+31. Should `kube-system` or `policy-system` automatically be exempt from every webhook?
+32. In what order should a policy service be bootstrapped before registering a `Fail` webhook?
+33. What HA considerations apply to webhook backend replicas, readiness probes, PDBs, and node placement?
+34. How do `sideEffects: None` and `NoneOnDryRun` differ in handler guarantees?
+35. What fails if a mutating webhook injects a sidecar again on every reinvocation?
+36. Why should an admission handler avoid making synchronous Kubernetes API writes?
+37. How must `AdmissionReview` responses handle `UID`?
+38. Which fields must be redacted rather than logged verbatim by webhooks?
+39. What can Tier A of the lab accomplish without cluster-scoped permissions?
+40. Why does server-side dry-run of a policy manifest not put the policy into effect?
+41. How does `ValidatingAdmissionPolicy` differ in role from `ValidatingAdmissionPolicyBinding`?
+42. Why did the lab Binding start with `Warn/Audit` rather than `Deny`?
+43. Once switched to `Deny/Audit`, what happens to a ConfigMap lacking an owner label?
+44. Why does testing `UPDATE` require an existing object and a true update operation?
+45. If the lab policy emits no warnings, what should you inspect before declaring the policy broken?
+46. Why must break-glass require approvers, a short timebox, and a rollback plan?
+47. When a webhook goes down, how can patching `failurePolicy` to `Ignore` create a security gap?
+48. If GitOps keeps reverting an emergency patch, how must source of truth be handled?
+49. How do you verify after recovery that `Deny` policies block noncompliant requests again?
+50. What are the three most critical operational metrics for spotting webhook self-deadlock risk early?
+51. Are existing Running Pods automatically deleted when a new admission policy takes effect?
+52. How does a governed admission exception differ from a user-added `approved` annotation?
+53. Why do raising HPA replicas or adding nodes not resolve an admission rejection?
+54. Which failure tests belong strictly in isolated staging rather than a shared cluster?
+55. Outline a rollout plan from observation to enforcement alongside a recovery plan if webhook TLS breaks.
 
-**Ghi nhớ:** **Admission policies chỉ đáng tin khi có cả kiểm tra đúng và đường phục hồi an toàn.** Với external webhooks, phải xác định chính xác **resources/operations/namespace scope**, thiết kế **timeout và failurePolicy** theo rủi ro, duy trì **Service/TLS/backend HA**, và **không để webhook match các API writes thiết yếu để khôi phục chính nó**. Ngoại lệ cần **phạm vi hẹp, owner, approval, thời hạn, audit và bù trừ bảo mật**; object labels tùy ý không phải nền tảng exception đáng tin nếu tenant có thể sửa chúng. Kiểm thử phải bao gồm **positive/negative, CREATE/UPDATE, selectors, server dry-run, unavailable/TLS errors và rollback**. Khi có thể, dùng **ValidatingAdmissionPolicy CEL** để giảm phụ thuộc webhook cho validation đơn giản; triển khai **Warn/Audit trước Deny** và chỉ mở rộng trên môi trường đã kiểm chứng. Khi xảy ra sự cố, phân biệt **policy deny hợp lệ** với **webhook unavailable**; break-glass phải có quyền được cấp trước, phê duyệt và kế hoạch khôi phục enforcement.
-
-
-
+**Key takeaway:** **Admission policies are trustworthy only when paired with thorough testing and safe recovery paths.** For external webhooks, define exact **resource/operation/namespace scope**, tune **timeouts and `failurePolicy`** to risk, maintain **Service/TLS/backend HA**, and **never match the API writes needed to recover the webhook itself**. Exceptions require **narrow scope, owners, approval, expiration, auditing, and compensating controls**; user-editable object labels never make secure exemptions. Test **positive/negative cases, CREATE/UPDATE, selectors, server dry-run, outage/TLS failures, and rollback**. Prefer **ValidatingAdmissionPolicy CEL** where appropriate to cut webhook dependencies for straightforward checks; roll out **Warn/Audit before Deny**, expanding only on proven environments. During incidents, distinguish **valid policy denials** from **unavailable webhooks**; enforce pre-approved, time-boxed break-glass with clear restoration steps.

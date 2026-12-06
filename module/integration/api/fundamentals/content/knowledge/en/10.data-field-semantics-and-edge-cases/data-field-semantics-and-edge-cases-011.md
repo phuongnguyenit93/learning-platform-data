@@ -1,26 +1,26 @@
-# Thiết kế tham chiếu, dữ liệu nhúng và ảnh chụp dữ liệu theo thời điểm
+# Designing References, Embedded Data, and Point-in-Time Snapshots
 
-Khi thiết kế API tích hợp, không phải mọi thông tin xuất hiện trong một response đều có cùng vòng đời. Đơn hàng có thể **tham chiếu** đến khách hàng hiện tại, **nhúng** một số thông tin khách hàng cho màn hình xem nhanh và **lưu ảnh chụp** tên sản phẩm, giá bán tại lúc đặt hàng để phục vụ đối soát về sau. Nếu không mô tả rõ ba ý nghĩa này, client dễ hiểu nhầm một trường là dữ liệu hiện hành, cập nhật nhầm dữ liệu lịch sử hoặc dựa vào một bản sao đã lỗi thời.
+When designing integration APIs, not all information appearing in a response shares the same lifecycle. An order may **reference** a current customer, **embed** a subset of customer details for a quick summary view, and **store a snapshot** of product name and selling price at checkout time for future reconciliation. Without clearly documenting these three semantics, clients easily mistake one field for live data, accidentally mutate historical records, or rely on stale copies.
 
-Bài học thuộc chương **Ngữ nghĩa của trường dữ liệu và các trường hợp biên** của module nền tảng thiết kế API. Mục tiêu là biết chọn đúng dạng biểu diễn giữa các hệ thống, xác định nguồn sự thật của từng trường, diễn đạt rõ mốc thời gian và đưa các ràng buộc đó vào hợp đồng API.
+This lesson belongs to the **Data Field Semantics and Edge Cases** chapter in the API design fundamentals module. The goal is to pick the right representation across systems, identify each field's source of truth, express timestamps explicitly, and capture those constraints in the API contract.
 
-## 1. Ba cách biểu diễn phục vụ ba mục đích khác nhau
+## 1. Three Representations Serving Three Distinct Goals
 
-Giả sử một hệ thống bán hàng cung cấp đơn hàng cho hệ thống kế toán. Đơn hàng có khách hàng, sản phẩm và đơn giá khi giao dịch được xác nhận.
+Suppose a sales system sends orders to an accounting system. Each order includes customer details, products, and unit prices at the time the transaction is confirmed.
 
-| Cách biểu diễn | Ví dụ trong đơn hàng | Client có thể hiểu gì? | Điểm cần lưu ý |
+| Representation | Example in Order | What Can Clients Understand? | Key Caution |
 | --- | --- | --- | --- |
-| **Tham chiếu (reference)** | **customer_id: "cus_42"**, **product_id: "prd_17"** | Chỉ định danh một tài nguyên khác | Muốn lấy trạng thái hiện hành có thể cần truy vấn tài nguyên nguồn |
-| **Dữ liệu nhúng (embedded data)** | **customer: {"id": "cus_42", "display_name": "An"}** | Có dữ liệu liên quan ngay trong response | Cần biết dữ liệu có đầy đủ, mới và có được phép dùng để cập nhật hay không |
-| **Ảnh chụp (snapshot)** | **product_snapshot: {"name": "Bình giữ nhiệt", "unit_price": ...}** | Giá trị được lưu cho một sự kiện hoặc thời điểm đã xác định | Phải nêu rõ thời điểm chụp, nguồn dữ liệu và quy tắc bất biến |
+| **Reference** | **customer_id: "cus_42"**, **product_id: "prd_17"** | Identifies another resource only | Fetching current state may require querying the source resource |
+| **Embedded data** | **customer: {"id": "cus_42", "display_name": "An"}** | Related data included directly in response | Clarify completeness, freshness, and whether it may be used for updates |
+| **Snapshot** | **product_snapshot: {"name": "Insulated Bottle", "unit_price": ...}** | Values captured for a defined event or instant | Must specify capture time, data source, and immutability rules |
 
-Ba cách trên **không loại trừ nhau**. Một trường tham chiếu giữ quan hệ lâu dài; một object nhúng cung cấp dữ liệu để đọc nhanh; một ảnh chụp giữ lại thông tin có giá trị lịch sử. Cùng một sản phẩm có thể xuất hiện qua cả ba cách, nhưng chúng **không đồng nghĩa**.
+These three patterns **are not mutually exclusive**. A reference preserves a durable link; an embedded object supports fast reads; a snapshot preserves historically significant facts. The same product can appear via all three in one payload, yet they **are not synonymous**.
 
-Câu hỏi thiết kế quan trọng nhất là: **giá trị này thể hiện thực thể hiện tại hay sự thật đã được ghi nhận tại một thời điểm?**
+The most important design question is: **does this value represent the live entity or a recorded fact from a specific point in time?**
 
-## 2. Thiết kế tham chiếu: định danh và quan hệ
+## 2. Designing References: Identity and Relationships
 
-Tham chiếu là cách diễn đạt rằng tài nguyên A có quan hệ với tài nguyên B mà không cần sao chép toàn bộ B.
+A reference expresses that resource A relates to resource B without copying all of B.
 
 ~~~json
 {
@@ -36,16 +36,16 @@ Tham chiếu là cách diễn đạt rằng tài nguyên A có quan hệ với t
 }
 ~~~
 
-Đối với dữ liệu trên, **customer_id** là định danh khách hàng, **product_id** là định danh sản phẩm; **quantity** thuộc dòng hàng của đơn hàng, không phải thuộc tính của sản phẩm.
+Here, **customer_id** identifies the customer, **product_id** identifies the product, and **quantity** belongs to the order line item rather than being a product attribute.
 
-### 2.1. ID, URI và liên kết có vai trò khác nhau
+### 2.1. IDs, URIs, and Links Have Different Roles
 
-Có hai kiểu tham chiếu thường gặp:
+Two common reference styles exist:
 
-- **ID ổn định** trong miền dữ liệu, chẳng hạn **"cus_42"**, dùng để liên kết tài nguyên theo hợp đồng.
-- **Liên kết URI** chỉ cách tìm hoặc thao tác với tài nguyên, chẳng hạn **"/v1/customers/cus_42"**.
+- **Stable domain ID**, such as **"cus_42"**, used to link resources under the contract.
+- **URI link** indicating how to locate or interact with a resource, such as **"/v1/customers/cus_42"**.
 
-Một response có thể cung cấp cả hai:
+A response can provide both:
 
 ~~~json
 {
@@ -56,7 +56,7 @@ Một response có thể cung cấp cả hai:
 }
 ~~~
 
-ID không nhất thiết là URI, URI có thể thay đổi khi tuyến API hoặc phiên bản thay đổi. Nếu thiết kế coi URI là định danh chuẩn, cần công bố rõ tính ổn định của URI đó. Đặc biệt khi tích hợp nhiều hệ thống, không nên giả định rằng ID **"42"** có cùng nghĩa trong hệ thống CRM và ERP. Hợp đồng có thể dùng định danh kèm hệ nguồn hoặc một định danh ánh xạ:
+An ID is not necessarily a URI; URIs can change across API routes or versions. If a design treats URIs as canonical identifiers, document their stability guarantees explicitly. Especially in multi-system integrations, never assume ID **"42"** means the same entity in CRM and ERP. Contracts can attach source system identifiers or mapped references:
 
 ~~~json
 {
@@ -67,34 +67,34 @@ ID không nhất thiết là URI, URI có thể thay đổi khi tuyến API ho�
 }
 ~~~
 
-Object **customer_ref** hữu ích khi một ID chỉ duy nhất trong phạm vi **system**. Tuy nhiên, không nên bổ sung nhiều lớp object khi toàn bộ API đã có quy ước ID thống nhất và không có nhu cầu phân biệt hệ nguồn.
+A **customer_ref** object helps when an ID is unique only within a **system**. However, avoid adding nested wrapper objects if the entire API already uses unified IDs with no need to disambiguate source systems.
 
-### 2.2. Quy định ý nghĩa tồn tại của tham chiếu
+### 2.2. Defining Reference Existence Semantics
 
-Hợp đồng cần trả lời:
+The contract must answer:
 
-1. Client có được phép gửi một ID bất kỳ hay chỉ ID thuộc tenant/phạm vi mà caller được truy cập?
-2. Khi tham chiếu được tạo, server có xác thực đối tượng tồn tại và đủ điều kiện sử dụng không?
-3. Khi đối tượng bị ngừng hoạt động, đổi tên hoặc xóa, tham chiếu cũ có còn hợp lệ không?
-4. Client có được phép đổi tham chiếu trong thao tác cập nhật hay quan hệ này bất biến sau khi xác nhận?
+1. May clients send any ID, or only IDs belonging to the caller's tenant/authorized scope?
+2. When a reference is created, does the server validate that the target exists and is eligible?
+3. When a target is deactivated, renamed, or deleted, do historical references remain valid?
+4. May clients change a reference during an update, or is the relationship immutable after confirmation?
 
-**Phân quyền phải được kiểm tra khi server giải tham chiếu**, kể cả khi định danh có dạng khó đoán. Tham chiếu thuộc tenant khác không được xem là hợp lệ chỉ vì ID tồn tại trong cơ sở dữ liệu. Tùy chính sách công bố tài nguyên, API có thể trả **403 Forbidden** hoặc **404 Not Found**; cần thống nhất thông điệp lỗi để không làm rò rỉ thông tin.
+**Authorization must be checked when resolving references**, even when IDs look unguessable. Cross-tenant references must never be treated as valid simply because an ID exists in the database. Depending on resource visibility policy, APIs may return **403 Forbidden** or **404 Not Found**; keep error messages consistent to avoid leaking data.
 
-Không nên dựa vào tên hay email để làm khóa tham chiếu: các giá trị này có thể đổi, trùng hoặc được tái sử dụng. Dùng một định danh ổn định và mô tả rõ liệu nó có thể tái cấp cho đối tượng khác hay không.
+Never use names or emails as reference keys: they can change, duplicate, or be reassigned. Use stable identifiers and document whether they can ever be reissued to another entity.
 
-### 2.3. Xóa tài nguyên được tham chiếu
+### 2.3. Deleting Referenced Resources
 
-Đơn hàng đã phát sinh không nên mất lịch sử khi một sản phẩm bị ngừng kinh doanh. Các lựa chọn gồm:
+Existing orders should not lose history when a product is discontinued. Options include:
 
-- Giữ tham chiếu đến bản ghi đã ngừng hoạt động hoặc đã lưu trữ.
-- Cho phép tham chiếu trở thành không thể giải trực tiếp nhưng vẫn giữ ID lịch sử.
-- Lưu thêm ảnh chụp dữ liệu quan trọng từ thời điểm giao dịch.
+- Retaining references to deactivated or archived records.
+- Allowing references to become unresolvable directly while keeping historical IDs.
+- Storing snapshots of critical transaction-time attributes.
 
-Không nên tự động chuyển tham chiếu sang sản phẩm “thay thế” chỉ vì tên giống nhau. Nếu có quan hệ thay thế, cần biểu diễn đó thành quan hệ riêng có ý nghĩa nghiệp vụ.
+Never automatically redirect references to a “replacement” product merely due to similar names. If replacement relationships exist, model them explicitly with clear business semantics.
 
-## 3. Dữ liệu nhúng: tiện đọc nhưng phải có phạm vi
+## 3. Embedded Data: Convenient Reads Within Clear Boundaries
 
-Trong một số màn hình hoặc hệ thống tích hợp, client cần biết tên khách hàng cùng đơn hàng mà không muốn gọi thêm API khách hàng.
+In some UI screens or integrations, clients need the customer name alongside the order without making an extra call to the customer API.
 
 ~~~json
 {
@@ -108,57 +108,57 @@ Trong một số màn hình hoặc hệ thống tích hợp, client cần biết
 }
 ~~~
 
-**customer** ở đây là một biểu diễn nhúng tại thời điểm server dựng response. Nó có thể chỉ gồm một **tập con** thuộc tính khách hàng. Client không được mặc định rằng object nhúng là bản ghi khách hàng đầy đủ hoặc có thể gửi lại để cập nhật khách hàng.
+Here **customer** is an embedded representation assembled when the server builds the response. It may contain only a **subset** of customer properties. Clients must not assume the embedded object is the complete customer record or resend it to update the customer.
 
-### 3.1. Chọn nhúng khi nào?
+### 3.1. When Should You Embed?
 
-Nhúng phù hợp khi thông tin được truy cập thường xuyên cùng tài nguyên chính, kích thước nhỏ và dễ mô tả trách nhiệm cập nhật. Chẳng hạn, nhúng mã và tên của phương thức giao hàng giúp hệ thống báo cáo hiển thị đơn hàng mà không phải truy vấn từng phương thức.
+Embedding works well when related details are frequently read alongside the parent resource, remain small, and have clear update ownership. For instance, embedding shipping method code and name lets reporting systems display orders without querying each method individually.
 
-Nếu nhúng quá sâu, response có thể lớn và phát sinh vòng lặp: đơn hàng nhúng khách hàng, khách hàng lại nhúng toàn bộ đơn hàng. Vì thế API cần giới hạn độ sâu, số lượng và trường dữ liệu nhúng.
+Deep embedding bloats payloads and introduces cycles: order embeds customer, customer embeds all orders. Therefore, APIs must limit depth, item count, and embedded fields.
 
-Một cách cho client lựa chọn là tham số **include**:
+One way to let clients opt in is an **include** parameter:
 
 ~~~http
 GET /v1/orders/ord_901?include=customer HTTP/1.1
 Accept: application/json
 ~~~
 
-Khi không có **include**, response chỉ trả **customer_id**; khi yêu cầu **include=customer** và có quyền, server trả thêm **customer**. Đây là một **quy ước tùy chọn của API**, không phải tính năng tự có của HTTP. Hợp đồng phải định nghĩa các giá trị include hợp lệ, giới hạn số lần mở rộng, schema tương ứng và cách xử lý khi không thể lấy dữ liệu liên quan.
+Without **include**, the response returns only **customer_id**; when **include=customer** is requested and authorized, the server includes **customer**. This is an **optional API convention**, not a built-in HTTP feature. The contract must define valid `include` values, expansion limits, corresponding schemas, and fallback behavior if related data cannot be fetched.
 
-### 3.2. Tránh nhập nhằng giữa bản sao và nguồn sự thật
+### 3.2. Avoid Ambiguity Between Copies and Sources of Truth
 
-Nếu hệ thống CRM sở hữu tên khách hàng, một object khách hàng được nhúng trong response đơn hàng là bản biểu diễn **đọc** của thông tin CRM, trừ khi hợp đồng có quy định khác. Client gửi thao tác cập nhật đơn hàng không nên mặc nhiên được sửa tên khách hàng bằng cách thay nội dung object nhúng.
+If CRM owns customer names, an embedded customer object inside an order response is a **read-only** projection of CRM data unless the contract states otherwise. Clients updating an order must not expect changing the embedded object to rename the customer in CRM.
 
-Hợp đồng có thể công bố:
+A contract can publish:
 
-| Trường | Chủ sở hữu/ngữ nghĩa | Có thể sửa qua endpoint đơn hàng? |
+| Field | Owner / Semantics | Editable via Order Endpoint? |
 | --- | --- | --- |
-| **customer_id** | Quan hệ đơn hàng → khách hàng | Chỉ khi nghiệp vụ cho phép đổi khách hàng |
-| **customer.display_name** | Tên hiện hành lấy từ CRM | Không |
-| **customer.tier** | Phân hạng do CRM tính | Không |
-| **shipping_note** | Ghi chú giao hàng của đơn hàng | Có, theo quyền và trạng thái đơn hàng |
+| **customer_id** | Order → customer relationship | Only if business rules permit reassigning customers |
+| **customer.display_name** | Current name from CRM | No |
+| **customer.tier** | Tier computed by CRM | No |
+| **shipping_note** | Order delivery note | Yes, per permissions and order state |
 
-Nếu client có thể đọc bản nhúng nhưng không thể sửa, mô tả trường là **read-only** trong hợp đồng, chẳng hạn qua OpenAPI. Đối với JSON Schema thuần, thuộc tính **readOnly** là chú thích; không nên xem riêng thuộc tính này là cơ chế kiểm soát quyền trên server.
+If clients may read embedded data without editing it, mark fields **read-only** in the contract, e.g., via OpenAPI. In plain JSON Schema, `readOnly` is an annotation and must not be mistaken for server-side authorization enforcement.
 
-### 3.3. Độ mới và tính nhất quán của dữ liệu nhúng
+### 3.3. Freshness and Consistency of Embedded Data
 
-Dữ liệu nhúng có thể được lấy từ cùng cơ sở dữ liệu, bộ nhớ đệm hoặc hệ thống khác. Response không tự bảo đảm rằng tất cả trường cùng mô tả **chính xác một thời điểm**.
+Embedded data may come from the same database, a cache, or another service. A response does not automatically guarantee that every field reflects **the exact same point in time**.
 
-Ví dụ, đơn hàng được đọc lúc 10:00:00 nhưng tên khách hàng lấy từ cache lúc 09:58:00. Nếu API yêu cầu tính nhất quán chặt, cần xây dựng cơ chế thực sự đáp ứng được điều đó; thêm một trường thời gian vào body không biến dữ liệu thành ảnh chụp nhất quán.
+For example, the order was read at 10:00:00 while the customer name came from a 09:58:00 cache. If the API requires strict consistency, build mechanisms that truly deliver it; adding a timestamp field to the body does not magically make data a consistent snapshot.
 
-Có thể trả **embedded_as_of** hoặc **source_updated_at** khi thông tin về độ mới có giá trị thực tế, nhưng cần định nghĩa rõ:
+You can include **embedded_as_of** or **source_updated_at** when freshness metadata adds practical value, while defining each clearly:
 
-- **embedded_as_of**: thời điểm lấy/ghi nhận biểu diễn nhúng theo quy ước API.
-- **source_updated_at**: thời điểm nguồn cập nhật bản ghi theo nguồn dữ liệu, nếu biết.
-- **fetched_at**: thời điểm hệ thống tích hợp tải dữ liệu.
+- **embedded_as_of**: when the embedded representation was fetched/captured per API convention.
+- **source_updated_at**: when the source record was last updated at the source system, if known.
+- **fetched_at**: when the integration layer retrieved the data.
 
-Ba thời điểm này có thể khác nhau; không nên dùng chung tên **timestamp** cho mọi trường.
+These three timestamps can differ; never lump them under a generic **timestamp** name.
 
-## 4. Ảnh chụp dữ liệu: giữ lại sự thật tại một mốc nghiệp vụ
+## 4. Snapshots: Preserving Facts at a Business Milestone
 
-Giả sử sản phẩm **prd_17** hôm nay có tên “Bình giữ nhiệt 500 ml”, giá niêm yết 120.000 VND; một tháng sau tên hoặc giá được thay đổi. Hóa đơn và tổng tiền của đơn hàng cũ vẫn phải phản ánh thỏa thuận **khi giao dịch được xác nhận**.
+Suppose product **prd_17** is currently named “Insulated Bottle 500 ml” with list price 120,000 VND; a month later its name or price changes. Invoices and totals of past orders must still reflect the agreement **when the transaction was confirmed**.
 
-Vì vậy, dòng hàng của đơn hàng lưu cả ID sản phẩm lẫn ảnh chụp thông tin cần thiết:
+Therefore, an order line stores both the product ID and a snapshot of transaction-critical fields:
 
 ~~~json
 {
@@ -176,52 +176,52 @@ Vì vậy, dòng hàng của đơn hàng lưu cả ID sản phẩm lẫn ảnh c
 }
 ~~~
 
-**product_id** tiếp tục chỉ tới sản phẩm hiện hành, còn **product_snapshot** ghi nhận thông tin liên quan đến giao dịch theo thời điểm **captured_at**. Đổi tên hoặc giá sản phẩm trong catalog **không được âm thầm viết lại ảnh chụp của đơn hàng đã xác nhận**.
+**product_id** continues pointing to the current product, while **product_snapshot** records transaction values as of **captured_at**. Changing the product's name or price in the catalog **must not silently rewrite snapshots of confirmed orders**.
 
-### 4.1. Snapshot không nhất thiết là toàn bộ bản ghi
+### 4.1. Snapshots Need Not Copy the Entire Record
 
-Chỉ lưu các trường cần để tái hiện nghiệp vụ: mã SKU, tên hiển thị khi bán, đơn giá thỏa thuận, thuế/phí hoặc khuyến mại thực tế áp dụng. Không cần sao chép mọi trường của sản phẩm, đặc biệt dữ liệu có thể nhạy cảm hoặc không liên quan như cấu hình nội bộ, lịch sử nhập kho, thông tin vận hành.
+Store only fields needed to reconstruct business state: SKU, point-of-sale name, agreed unit price, applicable taxes/fees, or discounts applied. Never duplicate every product column, especially sensitive or irrelevant fields such as internal configuration, stock intake history, or operational details.
 
-Snapshot là một **hợp đồng dữ liệu có chủ đích**, không phải một lần sao chép database tùy ý.
+A snapshot is an **intentional data contract**, not an arbitrary database dump.
 
-Ví dụ, để tái tạo tổng thanh toán, đơn hàng cần có quy tắc xác định tiền tệ, giảm giá, thuế, làm tròn và số tiền cuối cùng. Nếu chỉ lưu giá niêm yết của sản phẩm mà bỏ qua chiết khấu đã dùng thì ảnh chụp vẫn thiếu dữ liệu để đối soát.
+For instance, to reconstruct payment totals, the order needs currency, discounts, taxes, rounding, and final amount rules. Storing only catalog list price while omitting applied discounts leaves the snapshot incomplete for reconciliation.
 
-### 4.2. Thời điểm nào phải được ghi nhận?
+### 4.2. Which Timestamps Must Be Recorded?
 
-Một hệ thống có thể sử dụng nhiều mốc thời gian khác nhau:
+A system may track multiple distinct timestamps:
 
-| Trường thời gian | Ý nghĩa cần định nghĩa |
+| Timestamp Field | Meaning to Define |
 | --- | --- |
-| **occurred_at** | Thời điểm sự kiện nghiệp vụ xảy ra, ví dụ đặt hàng |
-| **captured_at** | Thời điểm hệ thống ghi lại giá trị vào ảnh chụp |
-| **effective_at** | Thời điểm một chính sách, giá hoặc thỏa thuận bắt đầu có hiệu lực |
-| **source_updated_at** | Thời điểm bản ghi ở hệ thống nguồn được cập nhật |
-| **as_of** | Mốc mà một truy vấn lịch sử yêu cầu dữ liệu phản ánh, nếu hệ thống hỗ trợ |
+| **occurred_at** | When the business event happened, e.g., order placement |
+| **captured_at** | When the system recorded values into the snapshot |
+| **effective_at** | When a policy, price, or agreement takes effect |
+| **source_updated_at** | When the source record was modified in its owning system |
+| **as_of** | Point in time requested by a historical query, if supported |
 
-Không thể suy ra các mốc này luôn bằng nhau. Ví dụ một đơn hàng được ghi nhận muộn sau khi mất kết nối: **occurred_at** có thể trước **captured_at**. Một bảng giá có hiệu lực từ ngày 01/12 dù được nhập vào hệ thống ngày 27/11: **effective_at** khác **source_updated_at**.
+Never assume these timestamps are equal. For an offline order synced late, **occurred_at** precedes **captured_at**. For a price list taking effect Dec 01 yet entered Nov 27, **effective_at** differs from **source_updated_at**.
 
-Nên dùng timestamp có múi giờ rõ ràng theo RFC 3339, ví dụ **2026-11-25T08:30:00Z**. Nếu nghiệp vụ dựa trên **ngày địa phương** như ngày xuất hóa đơn hoặc kỳ tính giá, hãy định nghĩa riêng ngày và múi giờ áp dụng, tránh suy diễn bằng cách cắt chuỗi UTC.
+Use RFC 3339 timestamps with explicit timezone/offset, such as **2026-11-25T08:30:00Z**. When business rules rely on **local calendar dates** such as invoice dates or billing cycles, define the date and business timezone explicitly instead of slicing UTC strings.
 
-### 4.3. Ảnh chụp giao dịch và truy vấn lịch sử khác nhau
+### 4.3. Transaction Snapshots Differ from Point-in-Time Queries
 
-Có hai nhu cầu thường bị gọi chung là “snapshot”:
+Two distinct needs are often both called “snapshots”:
 
-1. **Snapshot nghiệp vụ được lưu lại** khi sự kiện xảy ra. Ví dụ sản phẩm/giá trong đơn hàng đã xác nhận. Dữ liệu này phục vụ tái hiện giao dịch và thường không thay đổi tùy ý.
-2. **Truy vấn trạng thái tại một thời điểm (point-in-time query)**. Ví dụ tìm hồ sơ sản phẩm theo trạng thái ngày 25/11. Tính năng này chỉ thực hiện được nếu nguồn có lịch sử phiên bản, bảng dữ liệu theo thời gian hoặc cơ chế tương đương.
+1. **Persisted business snapshots** captured when an event happens—such as product/price inside a confirmed order. These reconstruct transactions and normally never change arbitrarily.
+2. **Point-in-time queries**—such as reading a product's state as of Nov 25. This is possible only if the source maintains version history, temporal tables, or equivalent storage.
 
-Một API có thể hỗ trợ:
+An API might support:
 
 ~~~http
 GET /v1/products/prd_17?as_of=2026-11-25T08%3A30%3A00Z HTTP/1.1
 ~~~
 
-Nhưng tham số **as_of** ở đây chỉ là ví dụ về hợp đồng tùy chọn. Không thể mặc định rằng mọi API đều truy vấn lịch sử được, rằng thời điểm nào cũng có dữ liệu, hoặc rằng một timestamp trong response bảo đảm ảnh chụp nhất quán giữa nhiều hệ thống.
+However, **as_of** here is merely an illustrative optional contract parameter. Never assume every API supports historical queries, retains history for every timestamp, or that a response timestamp guarantees cross-system snapshot consistency.
 
-Nếu API công bố hỗ trợ truy vấn lịch sử, cần giải thích độ phân giải thời gian, cách chọn phiên bản tại mốc yêu cầu, phạm vi dữ liệu được giữ, chính sách khi không còn lịch sử và ý nghĩa của các bản sửa hồi tố.
+When an API publishes point-in-time query support, document time resolution, version selection at the boundary, retention horizon, behavior when history is unavailable, and how retroactive corrections are handled.
 
-## 5. Kết hợp tham chiếu, nhúng và snapshot trong một response
+## 5. Combining References, Embedded Data, and Snapshots in One Response
 
-Ví dụ dưới đây là một response đơn hàng. Trường **customer** phục vụ hiển thị thông tin khách hàng hiện hành gần thời điểm đọc, trong khi **product_snapshot** phục vụ tái hiện giao dịch:
+The response below illustrates an order where **customer** displays current customer info near read time while **product_snapshot** reconstructs the transaction:
 
 ~~~http
 GET /v1/orders/ord_901?include=customer HTTP/1.1
@@ -265,20 +265,20 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ giả định chưa áp dụng thuế và giảm giá; **total.amount** bằng **quantity × unit_price.amount**. Trong hệ thống thực, tổng tiền phải được xác định theo quy tắc tính giá của giao dịch, không luôn suy ra từ giá catalog hiện tại hoặc chỉ bằng phép nhân đơn giản.
+This example assumes no taxes or discounts; **total.amount** equals **quantity × unit_price.amount**. In production systems, totals must follow transaction pricing rules rather than always multiplying current catalog prices directly.
 
-**Đọc hợp đồng theo từng tầng:**
+**Reading the contract by layer:**
 
-- **data.id**, **status**, **confirmed_at**, **items.quantity** và **total** thuộc đơn hàng.
-- **customer_id** tham chiếu một khách hàng; **customer** là bản dữ liệu nhúng chọn lọc.
-- **items[].product_id** tham chiếu sản phẩm hiện hành.
-- **items[].product_snapshot** chứa bản ghi giá trị giao dịch được chụp tại thời điểm xác nhận.
+- **data.id**, **status**, **confirmed_at**, **items.quantity**, and **total** belong to the order.
+- **customer_id** references a customer; **customer** is a selective embedded projection.
+- **items[].product_id** references the live product.
+- **items[].product_snapshot** holds transaction values captured at confirmation time.
 
-**Một thay đổi trong hệ thống nguồn có thể tác động khác nhau:** đổi **customer.display_name** có thể phản ánh trên response đơn hàng kế tiếp; đổi **product.name** hoặc giá niêm yết không làm thay đổi **product_snapshot** đã lưu; việc sản phẩm bị ẩn hoặc ngừng bán cũng không làm mất tên và giá giao dịch cũ.
+**Source-system changes affect each part differently:** changing **customer.display_name** can show up on the next order read; changing **product.name** or catalog list price leaves saved **product_snapshot** untouched; hiding or discontinuing the product never erases historical names and prices.
 
-## 6. Thiết kế schema diễn đạt đúng ngữ nghĩa
+## 6. Designing Schemas That Express Exact Semantics
 
-Schema không chỉ quy định “object hay string” mà còn cần mô tả **trường nào bắt buộc**, **trường nào tùy chọn**, **tính bất biến**, **đơn vị đo** và **mốc thời gian**. Ví dụ một phần JSON Schema Draft 2020-12 cho một dòng hàng:
+Schemas specify not only “object vs. string” but also **required vs. optional**, **immutability**, **units**, and **timestamps**. Example JSON Schema Draft 2020-12 snippet for a line item:
 
 ~~~json
 {
@@ -290,7 +290,7 @@ Schema không chỉ quy định “object hay string” mà còn cần mô tả 
     "product_id": {
       "type": "string",
       "minLength": 1,
-      "description": "ID sản phẩm hiện hành được tham chiếu"
+      "description": "Current referenced product ID"
     },
     "quantity": {
       "type": "integer",
@@ -298,7 +298,7 @@ Schema không chỉ quy định “object hay string” mà còn cần mô tả 
     },
     "product_snapshot": {
       "type": "object",
-      "description": "Giá trị được ghi nhận khi xác nhận đơn hàng",
+      "description": "Values recorded upon order confirmation",
       "required": ["sku", "name", "unit_price", "captured_at"],
       "properties": {
         "sku": {"type": "string"},
@@ -318,99 +318,99 @@ Schema không chỉ quy định “object hay string” mà còn cần mô tả 
 }
 ~~~
 
-Schema này bảo đảm **product_id** là chuỗi, **quantity** là số nguyên dương, **product_snapshot** là object có các trường cần thiết. Trong ví dụ, **amount** là số nguyên theo đơn vị tiền tệ được hợp đồng quy định; nếu hỗ trợ tiền tệ có đơn vị nhỏ hơn hoặc các mức độ chính xác khác, cần quy định cách biểu diễn cụ thể. Thuộc tính **format: date-time** thể hiện cú pháp thời gian, nhưng một số bộ kiểm tra JSON Schema chỉ xác thực **format** khi đã bật chế độ assertion tương ứng.
+This schema ensures **product_id** is a string, **quantity** is a positive integer, and **product_snapshot** contains required fields. Here **amount** is an integer in the contract-defined currency unit; if supporting fractional units or different precisions, document exact representations. `format: date-time` denotes time syntax, though some JSON Schema validators validate `format` only when format-assertion mode is enabled.
 
-Một số quy tắc phải được kiểm tra bằng nghiệp vụ hoặc cơ chế lưu trữ:
+Several rules must be enforced by business logic or persistence:
 
-- **product_id** phải hợp lệ trong phạm vi được phép, hoặc được chấp nhận theo chính sách tham chiếu lịch sử đã công bố.
-- **product_snapshot** phải được hình thành từ dữ liệu/thỏa thuận thực tế tại sự kiện xác nhận, không đơn giản lấy giá niêm yết mới nhất sau đó.
-- Sau khi xác nhận, snapshot chỉ được thay đổi theo quy trình điều chỉnh được kiểm soát; nếu phải sửa, nên có dấu vết hoặc phiên bản điều chỉnh thay vì ghi đè im lặng.
-- Các giá trị tiền phải khớp quy tắc tính tổng, thuế, chiết khấu và làm tròn của giao dịch.
+- **product_id** must be valid within permitted scope, or accepted under published historical-reference policies.
+- **product_snapshot** must be constructed from actual confirmation-time data/agreements rather than carelessly pulling the latest list price afterward.
+- After confirmation, snapshots may change only via controlled adjustment workflows, leaving audit trails or adjustment versions rather than silent overwrites.
+- Monetary values must satisfy transaction rules for totals, taxes, discounts, and rounding.
 
-Trong OpenAPI, có thể mô tả thêm **readOnly**, ví dụ trường **customer** hoặc **product_snapshot** không được client sửa qua endpoint cập nhật đơn hàng. Server vẫn phải thực thi quyền và quy tắc nghiệp vụ; các chú thích schema không thay thế kiểm soát cập nhật.
+In OpenAPI, **readOnly** can annotate that **customer** or **product_snapshot** cannot be edited via order update endpoints. The server must still enforce permissions and business rules; schema annotations never replace update access control.
 
-## 7. Các tình huống biên khi dữ liệu thay đổi
+## 7. Edge Cases When Underlying Data Changes
 
-| Tình huống | Tham chiếu | Dữ liệu nhúng | Ảnh chụp lịch sử |
+| Scenario | Reference | Embedded Data | Historical Snapshot |
 | --- | --- | --- | --- |
-| Sản phẩm đổi tên | **product_id** giữ nguyên | Tên nhúng có thể cập nhật ở lần đọc tiếp theo | Tên tại lúc giao dịch giữ nguyên |
-| Sản phẩm đổi giá | Quan hệ tới sản phẩm giữ nguyên | Giá niêm yết nhúng có thể đổi | Giá thực tế của dòng hàng cũ giữ nguyên |
-| Khách hàng bị ngừng hoạt động | ID vẫn có thể được giữ cho lịch sử | Thông tin khách hàng có thể không còn được trả | Nếu nghiệp vụ cần, ảnh chụp hợp lệ vẫn theo chính sách lưu trữ |
-| Quyền truy cập của client bị thu hẹp | Server phải kiểm tra khi giải tham chiếu | Không trả thêm trường ngoài quyền hiện có | Snapshot cũng phải kiểm soát quyền, không mặc nhiên được công khai |
-| Dữ liệu nguồn chưa đồng bộ | ID có thể đã có nhưng phía nhận chưa giải được | Bản nhúng có thể cũ/thiếu | Ảnh chụp phải gắn với quy trình chụp xác định |
-| Đơn hàng đã xác nhận được hoàn tiền | Tham chiếu vẫn chỉ tới tài nguyên gốc | Thông tin hiện hành có thể đổi | Nên ghi nhận sự kiện điều chỉnh/hoàn tiền, không tự sửa giá gốc |
+| Product renamed | **product_id** unchanged | Embedded name may update on next read | Purchase-time name stays unchanged |
+| Product price changed | Link to product stays intact | Embedded list price may change | Historical line-item price stays unchanged |
+| Customer deactivated | ID can still remain for history | Customer info may stop being returned | Valid snapshots remain per retention policy if business requires |
+| Client permissions narrowed | Server checks on dereferencing | Omit fields outside current permissions | Snapshots also require access control, never exposed unconditionally |
+| Source data out of sync | ID may exist while receiver cannot resolve yet | Embedded copy may be stale/missing | Snapshot must bind to a defined capture step |
+| Confirmed order refunded | Reference still points to original resource | Live details may change | Record adjustment/refund event rather than altering original price |
 
-### 7.1. Không tìm thấy tham chiếu khi đọc
+### 7.1. Unresolvable Reference on Read
 
-Nếu **customer_id** tồn tại trong đơn hàng nhưng bản ghi khách hàng đã bị xóa hoặc tạm thời không truy cập được, API cần quy định hành vi. Có thể trả đơn hàng cùng **customer_id** và bỏ trường nhúng, trả **customer: null** theo schema, hoặc báo lỗi nếu dữ liệu liên quan là bắt buộc. Lựa chọn phải nhất quán và không gây rò rỉ dữ liệu. **null**, trường vắng mặt và object rỗng **{}** không mặc nhiên cùng ý nghĩa.
+If **customer_id** exists on an order yet the customer record was deleted or is temporarily unreachable, the API must define behavior. Options include returning the order with **customer_id** and omitting the embedded field, returning **customer: null** per schema, or erroring if related data is mandatory. Be consistent and avoid leaking sensitive details. `null`, absent fields, and `{}` do not automatically carry the same meaning.
 
-### 7.2. Tài nguyên liên quan chỉ có một phần dữ liệu
+### 7.2. Related Resource Contains Partial Fields
 
-Một object nhúng chỉ chứa tên và ID không có nghĩa là các trường khác của tài nguyên gốc bằng null. Đặc biệt, client không nên dùng một **object nhúng thiếu trường** làm body thay thế toàn bộ tài nguyên gốc, vì có thể vô tình làm mất dữ liệu.
+An embedded object containing only name and ID does not mean other fields of the source resource are `null`. Specifically, clients must never submit a **partial embedded object** as the full replacement body for the source resource, which would accidentally wipe data.
 
-### 7.3. Dữ liệu tại nhiều thời điểm trong một response
+### 7.3. Data from Multiple Instants in One Response
 
-Response có thể chứa **customer** gần thời điểm đọc và **product_snapshot** từ nhiều tháng trước. Điều này là hợp lệ nếu được tài liệu hóa rõ. Không nên gắn một timestamp cấp response rồi tuyên bố mọi trường đều nhất quán tại timestamp đó.
+A response can hold **customer** from near read time alongside **product_snapshot** from months ago. That is valid when documented explicitly. Never attach a single response-level timestamp claiming every field is consistent at that instant.
 
-Nếu nghiệp vụ yêu cầu **ảnh chụp đồng bộ giữa nhiều tài nguyên**, hệ thống cần có ranh giới giao dịch, phiên bản đọc hoặc cơ chế nhất quán cụ thể. Với các hệ thống phân tán, lấy lần lượt dữ liệu từ nhiều service thông thường **không bảo đảm** tất cả giá trị có cùng thời điểm logic.
+If a use case demands a **cross-resource consistent snapshot**, build explicit transaction boundaries, read versions, or consistency guarantees. In distributed systems, querying multiple services sequentially **does not guarantee** all values share the same logical instant.
 
-### 7.4. Quyền riêng tư và lưu trữ lịch sử
+### 7.4. Privacy and Historical Retention
 
-Snapshot giúp đối soát nhưng cũng có thể giữ thông tin cá nhân lâu hơn dự kiến. Chỉ ghi các thuộc tính thực sự cần theo nghiệp vụ, định nghĩa quyền đọc, thời hạn lưu và xử lý xóa/ẩn danh theo chính sách áp dụng. Tính “bất biến” phục vụ kế toán hay kiểm toán không đồng nghĩa với việc có thể bỏ qua nghĩa vụ bảo vệ hoặc hạn chế dữ liệu nhạy cảm.
+Snapshots enable reconciliation, yet can retain personal data longer than intended. Store only attributes genuinely needed by business rules, and define read access, retention periods, and deletion/anonymization handling per policy. “Immutability” for accounting or auditing does not exempt systems from protecting or minimizing sensitive data.
 
-## 8. Tác động đến độ tin cậy, hiệu năng và tiến hóa hợp đồng
+## 8. Impacts on Reliability, Performance, and Contract Evolution
 
-### 8.1. Hiệu năng và độ tin cậy
+### 8.1. Performance and Reliability
 
-Một response đơn hàng nhúng đầy đủ 100 sản phẩm sẽ tăng kích thước dữ liệu và có thể phát sinh nhiều truy vấn sang service sản phẩm. Thiết kế API cần cân bằng chi phí lấy dữ liệu với sự tiện lợi của client:
+An order response embedding 100 full product records inflates payload size and triggers extra product-service queries. API design must balance fetch cost against client convenience:
 
-- **Chỉ tham chiếu:** payload nhỏ, dễ giữ nguồn sự thật; client có thể cần thêm các request và phải đối phó lỗi khi service liên quan không khả dụng.
-- **Nhúng có chọn lọc:** giảm số request từ client, nhưng server chịu chi phí lấy dữ liệu và cần có chính sách cache, giới hạn mở rộng.
-- **Snapshot lưu sẵn:** có thể đọc lại thông tin giao dịch mà không gọi catalog; đổi lại phát sinh chi phí lưu trữ và yêu cầu quản lý phiên bản, độ chính xác khi chụp.
+- **Reference only:** small payloads, clean source of truth; clients may make extra requests and handle partial failures when related services are down.
+- **Selective embedding:** reduces client round-trips, yet shifts retrieval cost to the server and requires caching and expansion limits.
+- **Stored snapshot:** reads transaction details without calling catalog; trades off storage cost, versioning, and capture-time accuracy.
 
-Nếu cache dùng cho object nhúng, cần quy định ý nghĩa độ mới. **ETag** hoặc **Last-Modified** có thể hỗ trợ HTTP cache và truy vấn có điều kiện, nhưng không chứng minh tính đồng bộ tuyệt đối giữa các service nguồn.
+When caching embedded objects, define freshness semantics. **ETag** or **Last-Modified** support HTTP caching and conditional requests, yet do not prove absolute synchronization across underlying source services.
 
-### 8.2. Tiến hóa API
+### 8.2. API Evolution
 
-Chuyển một trường từ ID string sang object, hoặc từ object hiện hành sang snapshot, là **thay đổi ngữ nghĩa và cấu trúc** có thể phá vỡ client. Ví dụ:
+Changing a field from an ID string to an object, or from a live object to a snapshot, is a **structural and semantic change** that breaks clients. For example:
 
 ~~~json
 {"product": "prd_17"}
 ~~~
 
-và
+and
 
 ~~~json
 {"product": {"id": "prd_17", "name": "Bình giữ nhiệt 500 ml"}}
 ~~~
 
-không tương thích cho client đang kỳ vọng **product** luôn là string. Một cách tiến hóa rõ ràng hơn là giữ **product_id** và thêm **product_summary** hoặc **product_snapshot** với tên và ý nghĩa riêng, đồng thời làm rõ khả năng client cũ bỏ qua trường mới.
+are incompatible for clients expecting **product** to be a string. A cleaner evolution keeps **product_id** and adds **product_summary** or **product_snapshot** with distinct names and semantics, verifying older clients ignore unknown fields.
 
-Ngay cả khi hai trường đều là object, đổi **product_snapshot.name** từ tên **tại lúc mua** sang tên **hiện tại** cũng là thay đổi hợp đồng nghiêm trọng dù JSON Schema vẫn hợp lệ. Cần kiểm tra cả **ngữ nghĩa**, không chỉ cú pháp.
+Even when both are objects, changing **product_snapshot.name** from **purchase-time** name to **current** name is a severe contract violation despite passing JSON Schema. Validate **semantics**, not just syntax.
 
-## 9. Quy trình quyết định cho từng trường
+## 9. Decision Workflow for Every Field
 
-Khi đề xuất thêm một quan hệ hoặc trường dữ liệu vào API, hãy lần lượt xác định:
+When adding a relationship or field to an API, decide step by step:
 
-1. **Nguồn sự thật:** hệ thống nào sở hữu giá trị; giá trị thuộc tài nguyên chính hay tài nguyên liên quan?
-2. **Mục đích sử dụng:** client cần định danh để thao tác, cần thông tin để hiển thị, hay cần chứng cứ của một sự kiện quá khứ?
-3. **Thời gian:** trường diễn tả trạng thái hiện tại, gần thời điểm đọc, hay tại một mốc nghiệp vụ cố định?
-4. **Khả năng thay đổi:** trường nào được cập nhật, ai được cập nhật, điều gì xảy ra khi tài nguyên nguồn bị đổi/xóa?
-5. **Chi phí và quyền:** số request, kích thước response, giới hạn nhúng, quyền truy cập và thời hạn giữ dữ liệu.
-6. **Hợp đồng:** tên trường, kiểu dữ liệu, nullability, định dạng thời gian, đơn vị tiền và các quy tắc cần xác thực.
-7. **Kiểm thử:** thử đổi tên/giá hiện hành, mất tham chiếu, quyền truy cập thay đổi, cache cũ, chụp muộn và sửa giao dịch.
+1. **Source of truth:** which system owns the value; does it belong to the primary or related resource?
+2. **Purpose:** does the client need an identifier to act, info to display, or evidence of a past event?
+3. **Temporality:** does the field describe current state, near-read state, or a fixed historical milestone?
+4. **Mutability:** which fields update, who may update them, and what happens when the source changes or is deleted?
+5. **Cost and access:** request count, response size, embed limits, authorization, and retention limits.
+6. **Contract:** field name, type, nullability, timestamp format, currency units, and validation rules.
+7. **Testing:** test live renames/price changes, broken references, changed permissions, stale caches, late captures, and transaction edits.
 
-### Tình huống vận dụng
+### Applied Scenario
 
-Hệ thống kế toán nhận đơn hàng từ API bán hàng. Kế toán cần hiển thị **tên khách hàng hiện tại**, đồng thời phải in lại hóa đơn với **tên hàng, đơn giá và địa chỉ lập hóa đơn đúng tại lúc giao dịch** sau nhiều năm. Một số sản phẩm có thể bị xóa khỏi catalog.
+An accounting system pulls orders from a sales API. Accountants need to see the **current customer name**, while also reprinting invoices with **exact transaction-time item names, unit prices, and billing addresses** years later. Some products may be deleted from the catalog.
 
-Hãy thiết kế các trường cho đơn hàng và trả lời:
+Design the order fields and answer:
 
-- Thông tin nào nên là **tham chiếu**, thông tin nào nên **nhúng để đọc**, thông tin nào phải **lưu snapshot**?
-- Khi tên khách hàng hoặc giá catalog thay đổi, trường nào trên hóa đơn cũ được phép thay đổi?
-- Snapshot cần gắn với mốc nào? Hệ thống sẽ xử lý ra sao nếu bản ghi catalog bị xóa hoặc không còn cho phép truy cập?
-- Bạn sẽ kiểm thử trường hợp biên nào để chứng minh dữ liệu lịch sử không bị thay đổi ngoài ý muốn?
+- Which fields should be **references**, which **embedded for reading**, and which **stored as snapshots**?
+- When customer names or catalog prices change, which fields on past invoices may change?
+- Which timestamp should snapshots bind to? How should the system behave if catalog records are deleted or unauthorized?
+- Which edge cases would you test to prove historical data is never unintentionally altered?
 
-**Gợi ý:** có thể dùng **customer_id** làm tham chiếu, một **customer_summary** nhúng để hiển thị thông tin hiện hành và **billing_snapshot** chứa thông tin lập hóa đơn tại thời điểm xác nhận. Dòng hàng giữ **product_id** để truy vết và **product_snapshot** để lưu tên, giá, thuế hoặc chiết khấu áp dụng. Hợp đồng phải chỉ rõ timestamp và phạm vi bất biến của từng snapshot.
+**Hint:** use **customer_id** as a reference, an embedded **customer_summary** for current display details, and **billing_snapshot** containing transaction-time billing info at confirmation. Line items keep **product_id** for traceability and **product_snapshot** for name, price, taxes, or discounts applied. The contract must specify timestamps and immutability scopes for each snapshot.
 
-**Điểm cần ghi nhớ:** Tham chiếu trả lời **“đối tượng nào?”**, dữ liệu nhúng trả lời **“cần biết gì cùng lúc khi đọc?”**, còn snapshot trả lời **“giá trị nào đã được ghi nhận tại thời điểm nào?”**. Một API tích hợp đáng tin cậy phải định nghĩa được cả ba, nhất là khi dữ liệu nguồn thay đổi theo thời gian.
+**Key takeaway:** References answer **“which object?”**, embedded data answers **“what else is useful to read right now?”**, and snapshots answer **“which values were recorded at which instant?”**. A reliable integration API defines all three explicitly, especially when underlying source data evolves over time.

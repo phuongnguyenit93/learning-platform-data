@@ -1,43 +1,43 @@
-# Xử lý lớp lồng và yêu cầu có đối tượng bao ngoài
+# Handling Nested Classes and Enclosing Instance Requirements
 
-Khi thiết kế model Java để Jackson đọc JSON, cần phân biệt **lớp lồng tĩnh** (static nested class) với **lớp thành viên không tĩnh** (non-static member inner class). Hai kiểu khai báo có thể trông gần giống nhau trong mã nguồn, nhưng chúng có cách tạo object khác nhau. Lớp lồng tĩnh có thể được khởi tạo độc lập; lớp inner không tĩnh luôn gắn với một instance cụ thể của lớp bao ngoài.
+When designing Java models for Jackson to read JSON, you must distinguish a **static nested class** from a **non-static member inner class**. Both declarations may look similar in source code, yet they differ in how objects are instantiated. A static nested class can be instantiated independently; a non-static inner class is always bound to a specific instance of its enclosing class.
 
-Sự khác biệt này trở nên quan trọng khi deserialize. Jackson databind thường tạo object đích thông qua constructor hoặc creator mà nó có thể gọi. Với một inner class không tĩnh, constructor ở bytecode cần có tham chiếu đến instance bao ngoài. JSON lồng nhau chỉ mô tả cấu trúc dữ liệu; nó không tự cung cấp tham chiếu Java đó. Vì vậy, Jackson không thể mặc nhiên tạo inner object như một POJO độc lập trong mọi trường hợp.
+This distinction matters during deserialization. Jackson databind usually constructs target objects via a constructor or creator it can invoke. For a non-static inner class, the bytecode constructor requires a reference to the enclosing instance. Nested JSON only describes data structure; it does not supply that Java reference. As a result, Jackson cannot generally construct an inner object as a standalone POJO in all cases.
 
-Trong DTO dùng cho JSON, lựa chọn đơn giản và dễ bảo trì nhất thường là lớp top-level hoặc `static` nested class. Nếu phải làm việc với một inner class legacy có yêu cầu enclosing instance, ứng dụng cần tạo instance bao ngoài trước và cung cấp cách khởi tạo inner object rõ ràng, chẳng hạn cập nhật một instance có sẵn hoặc viết deserializer tùy chỉnh.
+For DTOs used with JSON, the simplest and most maintainable choice is usually a top-level class or a `static` nested class. If you must work with a legacy inner class requiring an enclosing instance, the application must create the outer instance first and provide an explicit way to instantiate the inner object, such as updating an existing instance or writing a custom deserializer.
 
-## 1. Phân biệt các loại lớp lồng trong Java
+## 1. Distinguishing Types of Nested Classes in Java
 
-Java cho phép khai báo một lớp bên trong lớp khác. Tuy nhiên, không phải mọi lớp được viết bên trong một lớp khác đều có cùng ngữ nghĩa.
+Java allows declaring a class inside another class. However, not every class written inside another class has the same semantics.
 
-| Loại | Đặc điểm | Có cần instance bao ngoài để tạo object? |
+| Kind | Characteristics | Needs Enclosing Instance to Create Object? |
 |---|---|---|
-| Top-level class | Được khai báo trực tiếp trong package. | Không. |
-| Static nested class | Được khai báo bên trong lớp khác với từ khóa `static`. | Không. |
-| Non-static member inner class | Được khai báo bên trong lớp khác mà không có `static`. | Có. |
-| Local class | Được khai báo bên trong method hoặc block. | Có thể giữ tham chiếu đến biến/local context được capture; không phù hợp làm DTO công khai. |
-| Anonymous class | Lớp không có tên, thường được tạo tại biểu thức. | Phụ thuộc ngữ cảnh tạo; không phù hợp làm kiểu dữ liệu trao đổi JSON. |
+| Top-level class | Declared directly in a package. | No. |
+| Static nested class | Declared inside another class with the `static` keyword. | No. |
+| Non-static member inner class | Declared inside another class without `static`. | Yes. |
+| Local class | Declared inside a method or block. | May capture local variables/context; unsuitable as a public DTO. |
+| Anonymous class | Unnamed class, usually instantiated in an expression. | Depends on creation context; unsuitable as a JSON exchange type. |
 
-Ví dụ:
+Example:
 
 ```java
 public class Order {
     private String orderId;
 
-    // Static nested class: không cần một Order instance để tạo.
+    // Static nested class: does not need an Order instance to instantiate.
     public static class LineItem {
         private String sku;
         private int quantity;
     }
 
-    // Non-static inner class: cần một Order instance cụ thể.
+    // Non-static inner class: requires a specific Order instance.
     public class AuditInfo {
         private String createdBy;
     }
 }
 ```
 
-Hai cách tạo object khác nhau:
+The two instantiation styles differ:
 
 ```java
 Order.LineItem line = new Order.LineItem();
@@ -46,11 +46,11 @@ Order order = new Order();
 Order.AuditInfo audit = order.new AuditInfo();
 ```
 
-Với `LineItem`, tên lớp bao ngoài chỉ là một phần của tên kiểu. Object `LineItem` không cần một object `Order` cụ thể. Với `AuditInfo`, cú pháp `order.new AuditInfo()` thể hiện rõ instance bao ngoài mà inner object sẽ gắn vào.
+For `LineItem`, the outer class name is merely part of the type name. A `LineItem` object does not need a specific `Order` object. For `AuditInfo`, the `order.new AuditInfo()` syntax explicitly indicates the enclosing instance to which the inner object is attached.
 
-### 1.1. Static nested class gần giống top-level class
+### 1.1. Static Nested Classes Resemble Top-Level Classes
 
-Một static nested class không có tham chiếu `this` ngầm định đến instance của lớp bao ngoài. Nó có thể truy cập thành viên static của lớp bao ngoài, nhưng muốn dùng trạng thái instance thì phải nhận một tham chiếu tường minh.
+A static nested class has no implicit `this` reference to an instance of the outer class. It can access static members of the enclosing class, but to use instance state it must receive an explicit reference.
 
 ```java
 public class Customer {
@@ -63,11 +63,11 @@ public class Customer {
 }
 ```
 
-Jackson có thể tạo `Customer.Address` theo các quy tắc POJO thông thường, miễn là constructor, visibility và thuộc tính được cấu hình phù hợp. Không cần một `Customer` instance chỉ để tạo `Address`.
+Jackson can instantiate `Customer.Address` under standard POJO rules, provided constructor, visibility, and properties are configured appropriately. No `Customer` instance is needed just to create `Address`.
 
-### 1.2. Non-static inner class giữ enclosing instance
+### 1.2. Non-Static Inner Classes Hold an Enclosing Instance
 
-Inner class không tĩnh có thể truy cập trực tiếp thành viên instance của lớp bao ngoài:
+A non-static inner class can directly access instance members of the outer class:
 
 ```java
 public class Order {
@@ -85,13 +85,13 @@ public class Order {
 }
 ```
 
-`AuditInfo` có thể đọc `orderId` mà không cần nhận tham số trong method, vì Java gắn nó với `Order` đã tạo ra nó. Điều này tiện cho một số mô hình domain, nhưng khiến `AuditInfo` không còn là một object độc lập có thể được tạo chỉ từ các field JSON.
+`AuditInfo` can read `orderId` without taking it as a method parameter because Java binds it to the `Order` that created it. This is convenient for certain domain models, yet it prevents `AuditInfo` from being an independent object constructible solely from JSON fields.
 
-## 2. Vì sao Jackson cần đối tượng bao ngoài?
+## 2. Why Does Jackson Need an Enclosing Object?
 
-Khi biên dịch một inner class không tĩnh, compiler Java biểu diễn tham chiếu enclosing instance trong cấu trúc class. Ở mức bytecode, constructor của inner class có thêm tham số ngầm định mang kiểu lớp bao ngoài.
+When compiling a non-static inner class, the Java compiler encodes the enclosing instance reference in the class structure. At the bytecode level, the inner class constructor includes an implicit parameter of the enclosing class type.
 
-Ví dụ mã nguồn:
+Source example:
 
 ```java
 public class Envelope {
@@ -104,15 +104,15 @@ public class Envelope {
 }
 ```
 
-Về mặt khái niệm, constructor được biên dịch có hình dạng tương tự:
+Conceptually, the compiled constructor takes a form similar to:
 
 ```text
 Envelope$Payload(Envelope enclosingInstance)
 ```
 
-Đây là tham số do compiler quản lý, không phải tham số mà lập trình viên khai báo như một thuộc tính JSON. Muốn tạo `Payload`, JVM phải có một `Envelope` instance để gắn vào.
+This parameter is compiler-managed, not a developer-declared parameter matching a JSON property. To create `Payload`, the JVM must have an `Envelope` instance to attach it to.
 
-Trong khi đó, lời gọi databinding thông thường:
+Meanwhile, a standard databinding call:
 
 ```java
 Envelope.Payload payload = mapper.readValue(
@@ -121,13 +121,13 @@ Envelope.Payload payload = mapper.readValue(
 );
 ```
 
-chỉ cung cấp kiểu đích `Envelope.Payload`. JSON không cho Jackson biết phải dùng `Envelope` instance nào, và `ObjectMapper` cũng không thể tự suy ra một instance bao ngoài có đúng trạng thái nghiệp vụ. Vì thế, cơ chế tạo POJO mặc định không có đủ thông tin để khởi tạo inner object.
+only supplies the target type `Envelope.Payload`. The JSON does not tell Jackson which `Envelope` instance to use, and `ObjectMapper` cannot invent an enclosing instance with valid business state on its own. Thus, the default POJO construction mechanism lacks the information needed to instantiate the inner object.
 
-Thông báo lỗi cụ thể phụ thuộc phiên bản Jackson và đường mapping, nhưng thường là một lỗi định nghĩa/khởi tạo kiểu, chẳng hạn `InvalidDefinitionException` với nội dung nói rằng non-static inner class không thể được tạo theo cách thông thường. Không nên dựa vào chính xác câu chữ exception; hãy nhận diện nguyên nhân từ cấu trúc lớp và constructor.
+The exact error message depends on the Jackson version and mapping path, but it is typically a definition or instantiation error, such as `InvalidDefinitionException` noting that a non-static inner class cannot be instantiated in the usual way. Do not rely on exact exception wording; diagnose the root cause from the class and constructor structure.
 
-### 2.1. JSON lồng nhau không đồng nghĩa Java inner class
+### 2.1. Nested JSON Does Not Mean a Java Inner Class
 
-JSON có thể biểu diễn object lồng nhau:
+JSON can represent nested objects:
 
 ```json
 {
@@ -138,25 +138,25 @@ JSON có thể biểu diễn object lồng nhau:
 }
 ```
 
-Đây chỉ là quan hệ dữ liệu: object ngoài có thuộc tính `audit`, giá trị của thuộc tính đó là một object JSON. JSON không chứa khái niệm enclosing instance, `this$0`, hay tham chiếu đến một object Java đã tồn tại.
+This is purely a data relationship: the outer object has an `audit` property whose value is a JSON object. JSON has no concept of an enclosing instance, `this$0`, or a reference to an existing Java object.
 
-Do đó, một JSON object lồng nhau có thể ánh xạ tự nhiên vào static nested class hoặc top-level class. Nó không tự giải quyết yêu cầu tạo một non-static inner class.
+Accordingly, a nested JSON object maps naturally to a static nested class or a top-level class. It does not by itself satisfy the requirement to construct a non-static inner class.
 
-### 2.2. Có constructor không tham số trong mã nguồn vẫn chưa đủ
+### 2.2. Having a No-Arg Constructor in Source Is Not Enough
 
-Trong ví dụ trên, `Payload()` nhìn như constructor không tham số. Nhưng ở mức bytecode, nó vẫn nhận enclosing instance. Jackson không thể gọi nó như constructor không tham số của một POJO độc lập.
+In the earlier example, `Payload()` looks like a no-arg constructor. Yet in bytecode, it still takes the enclosing instance. Jackson cannot invoke it as an independent POJO's no-arg constructor.
 
-Thêm setter, đổi visibility field, thêm `@JsonProperty` hoặc bật field visibility không loại bỏ tham số enclosing instance. Các annotation điều chỉnh mapping thuộc tính; chúng không tạo ra object bao ngoài cần thiết.
+Adding setters, changing field visibility, adding `@JsonProperty`, or enabling field visibility does not remove the enclosing instance parameter. Those annotations configure property mapping; they do not manufacture the required outer object.
 
-### 2.3. `@JsonCreator` không tự cung cấp enclosing instance
+### 2.3. `@JsonCreator` Does Not Supply an Enclosing Instance Automatically
 
-`@JsonCreator` giúp Jackson chọn constructor hoặc factory method để tạo object và liên kết tham số với dữ liệu JSON. Nó hữu ích cho immutable class, nhưng không tự tìm hoặc tạo một instance lớp bao ngoài cho inner class không tĩnh.
+`@JsonCreator` helps Jackson pick a constructor or factory method to create an object and bind parameters to JSON data. It works well for immutable classes, but it does not locate or synthesize an enclosing instance for a non-static inner class.
 
-Nếu model thực sự cần enclosing instance, phải cung cấp instance đó qua một cơ chế khởi tạo rõ ràng. Trong đa số DTO, chuyển sang static nested class hoặc top-level class đơn giản và ít phụ thuộc phiên bản hơn.
+If the model truly requires an enclosing instance, that instance must be supplied via an explicit instantiation mechanism. For most DTOs, switching to a static nested class or top-level class is simpler and less version-dependent.
 
-## 3. Lựa chọn ưu tiên: chuyển DTO thành static nested class
+## 3. Preferred Option: Convert DTOs to Static Nested Classes
 
-Nếu lớp lồng chỉ nhằm nhóm các kiểu request/response liên quan đến lớp ngoài, hãy khai báo nó là `static`.
+If a nested class only groups request/response types related to an outer class, declare it as `static`.
 
 ```java
 public class OrderDto {
@@ -202,7 +202,7 @@ public class OrderDto {
 }
 ```
 
-JSON tương ứng:
+Corresponding JSON:
 
 ```json
 {
@@ -214,7 +214,7 @@ JSON tương ứng:
 }
 ```
 
-Deserialize:
+Deserialization:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -224,22 +224,22 @@ OrderDto.LineDto firstLine = order.getLines().get(0);
 System.out.println(firstLine.getSku());
 ```
 
-Jackson có thể tạo `OrderDto` và từng `LineDto` bằng cơ chế databinding thông thường. Quan hệ lồng nhau được thể hiện bằng thuộc tính `lines`, không cần một instance bao ngoài ẩn trong từng `LineDto`.
+Jackson can instantiate `OrderDto` and each `LineDto` via standard databinding. The nesting relationship is expressed by the `lines` property without a hidden enclosing instance inside each `LineDto`.
 
-### 3.1. Khi nào nên dùng top-level DTO?
+### 3.1. When to Use Top-Level DTOs
 
-Static nested class phù hợp khi kiểu chỉ có ý nghĩa trong phạm vi một nhóm DTO. Top-level class phù hợp khi kiểu được dùng rộng rãi bởi nhiều service, module hoặc API. Cả hai đều tránh enclosing instance ngầm định.
+A static nested class works well when the type is meaningful mainly within a group of DTOs. A top-level class works better when the type is reused widely across multiple services, modules, or APIs. Both avoid an implicit enclosing instance.
 
-| Tiêu chí | Static nested DTO | Top-level DTO |
+| Criterion | Static Nested DTO | Top-Level DTO |
 |---|---|---|
-| Phạm vi sử dụng | Chủ yếu gắn với một nhóm request/response. | Được dùng ở nhiều khu vực. |
-| Tổ chức source | Nhóm các kiểu liên quan trong một file/lớp. | Mỗi kiểu có tên và file riêng. |
-| Khởi tạo bởi Jackson | Không cần instance bao ngoài. | Không cần instance bao ngoài. |
-| Tái sử dụng | Có thể tái sử dụng, nhưng tên kiểu gắn với lớp chứa. | Dễ import và tái sử dụng độc lập. |
+| Scope of use | Tied primarily to a request/response group. | Used across multiple areas. |
+| Source organization | Groups related types in one file/class. | Each type has its own name and file. |
+| Jackson instantiation | No enclosing instance needed. | No enclosing instance needed. |
+| Reusability | Reusable, though type name is scoped to enclosing class. | Easy to import and reuse independently. |
 
-### 3.2. Nested record
+### 3.2. Nested Records
 
-Record thành viên trong một class được Java xem là implicitly static. Vì vậy, nested record không giữ enclosing instance như member inner class thông thường.
+A member record declared inside a class is implicitly static in Java. Therefore, nested records do not retain an enclosing instance like ordinary member inner classes.
 
 ```java
 public class OrderDtos {
@@ -251,11 +251,11 @@ public class OrderDtos {
 }
 ```
 
-Jackson phiên bản phù hợp có thể hỗ trợ record thông qua cơ chế creator tương ứng. Cần bảo đảm JDK và Jackson version của dự án hỗ trợ record; việc record là static không tự giải quyết mọi yêu cầu constructor hoặc module khác.
+A suitable Jackson version can support records through the corresponding creator mechanism. Ensure your project's JDK and Jackson versions support records; being static does not automatically satisfy other constructor or module requirements.
 
-## 4. Dùng `@JsonCreator` cho static nested class bất biến
+## 4. Using `@JsonCreator` for Immutable Static Nested Classes
 
-Không phải DTO nào cũng cần constructor không tham số và setter. Một static nested class có thể bất biến, dùng `final` field và `@JsonCreator`:
+Not every DTO needs a no-arg constructor and setters. A static nested class can be immutable, using `final` fields and `@JsonCreator`:
 
 ```java
 public class ApiModels {
@@ -283,22 +283,22 @@ public class ApiModels {
 }
 ```
 
-Jackson có thể đọc tên field JSON, gọi creator và tạo `ApiModels.Address` mà không cần `ApiModels` instance. Đây là cách thích hợp khi muốn nhóm kiểu theo namespace nhưng vẫn giữ khả năng tạo object độc lập.
+Jackson can read JSON field names, invoke the creator, and construct `ApiModels.Address` without an `ApiModels` instance. This is suitable when grouping types by namespace while retaining standalone object creation.
 
-`@JsonCreator` cần được dùng với tham số có thể liên kết rõ ràng tới tên property. Với Jackson 2.x, `@JsonProperty` trên tham số là cách tường minh và dễ đọc. Cấu hình parameter names module hoặc compiler metadata cũng có thể tham gia trong các dự án phù hợp, nhưng không nên dựa vào metadata ngầm nếu hợp đồng cần ổn định.
+`@JsonCreator` must be paired with parameters clearly bound to property names. In Jackson 2.x, `@JsonProperty` on parameters is explicit and readable. Parameter-name modules or compiler metadata can also participate in appropriate setups, though implicit metadata should not be relied upon when contracts need stability.
 
-## 5. Nếu phải giữ non-static inner class
+## 5. If You Must Keep a Non-Static Inner Class
 
-Có những model legacy hoặc domain object cố ý dùng inner class vì inner object phải truy cập trạng thái của outer object. Trong trường hợp đó, cần phân biệt hai tình huống:
+Some legacy models or domain objects intentionally use inner classes because the inner object needs access to the outer object's state. In such cases, distinguish two situations:
 
-1. Ứng dụng đã có outer instance và chỉ cần nạp dữ liệu vào inner instance được tạo từ outer đó.
-2. Jackson phải tạo inner instance trong lúc deserialize một property lồng nhau; khi ấy cần cung cấp enclosing instance bằng cơ chế tùy chỉnh.
+1. The application already has the outer instance and only needs to populate an inner instance created from that outer object.
+2. Jackson must create the inner instance while deserializing a nested property; in that case, supply the enclosing instance through a custom mechanism.
 
-Không nên mong đợi `ObjectMapper` tự đoán outer instance dựa vào cấu trúc JSON.
+Do not expect `ObjectMapper` to guess the outer instance from the JSON structure.
 
-### 5.1. Tạo inner instance trước rồi cập nhật bằng `readerForUpdating`
+### 5.1. Create the Inner Instance First, Then Update with `readerForUpdating`
 
-Nếu inner class có setter hoặc field có thể cập nhật, ứng dụng có thể tạo instance bằng cú pháp Java rồi yêu cầu Jackson cập nhật instance đó:
+If the inner class has updatable setters or fields, the application can instantiate it using Java syntax and ask Jackson to update that instance:
 
 ```java
 public class Invoice {
@@ -326,7 +326,7 @@ public class Invoice {
 }
 ```
 
-Tạo instance theo đúng enclosing object:
+Create the instance with its proper enclosing object:
 
 ```java
 Invoice invoice = new Invoice("INV-2026-001");
@@ -341,18 +341,18 @@ System.out.println(note.invoiceReference());
 System.out.println(note.getText());
 ```
 
-`readerForUpdating(note)` nhận object đã tồn tại làm giá trị đích, vì vậy Jackson không phải tự gọi constructor inner class để tạo root object mới. Đây là cách hữu ích khi ứng dụng kiểm soát được vòng đời outer và inner instance.
+`readerForUpdating(note)` accepts an existing object as its target, so Jackson does not need to call the inner class constructor to create a new root object. This works well when the application controls the lifecycle of both outer and inner instances.
 
-Giới hạn cần hiểu:
+Limitations to understand:
 
-- Inner object phải có thể được cập nhật bằng cơ chế property access mà Jackson nhận diện.
-- Đây là cập nhật một root object đã có. Nó không tự động làm cho mọi property inner class lồng sâu bên trong một object khác có thể được tạo mới.
-- Không chia sẻ object đích mutable giữa nhiều request đồng thời.
-- `readerForUpdating` có thể giữ lại thuộc tính không xuất hiện trong JSON vì mục tiêu là cập nhật object hiện tại; hãy kiểm thử semantics này nếu dữ liệu thiếu có ý nghĩa.
+- The inner object must be updatable via a property-access mechanism Jackson recognizes.
+- This updates an existing root object. It does not automatically enable instantiating new deeply nested inner-class properties inside another object.
+- Do not share a mutable target object concurrently across multiple requests.
+- `readerForUpdating` may preserve properties omitted from JSON because its goal is updating the existing object; test this semantics if missing data is meaningful.
 
-### 5.2. Tạo inner object trong code nghiệp vụ rồi gắn vào outer object
+### 5.2. Create the Inner Object in Business Code and Attach It to the Outer Object
 
-Nếu JSON là dữ liệu đầu vào cho một domain object, thường dễ kiểm soát hơn khi deserialize vào DTO độc lập rồi chuyển sang domain model:
+If JSON is input for a domain object, it is usually easier to control by deserializing into standalone DTOs and then mapping to the domain model:
 
 ```java
 public class InvoiceRequest {
@@ -366,7 +366,7 @@ public class InvoiceRequest {
 }
 ```
 
-Sau khi Jackson tạo DTO, service tạo domain object và inner object bằng đúng outer instance:
+After Jackson builds the DTO, the service creates the domain object and inner object using the right outer instance:
 
 ```java
 InvoiceRequest request = mapper.readValue(json, InvoiceRequest.class);
@@ -377,15 +377,15 @@ note.setText(request.getNote().getText());
 invoice.setNote(note);
 ```
 
-Cách này tách hai trách nhiệm: Jackson ánh xạ định dạng bên ngoài vào DTO, còn domain layer kiểm soát invariant và quan hệ object. Nó cũng tránh việc custom deserializer phải biết cách tạo một domain object có trạng thái phức tạp.
+This separates responsibilities: Jackson maps the external format into DTOs, while the domain layer enforces invariants and object relationships. It also prevents a custom deserializer from having to know how to build a stateful domain object.
 
-## 6. Custom deserializer khi cần cung cấp outer instance
+## 6. Custom Deserializer When an Outer Instance Must Be Provided
 
-Nếu hợp đồng yêu cầu Jackson deserialize trực tiếp một kiểu inner class không tĩnh, có thể viết custom deserializer. Deserializer phải biết outer instance nào sẽ sở hữu inner object.
+If the contract requires Jackson to deserialize a non-static inner class directly, you can write a custom deserializer. The deserializer must know which outer instance will own the inner object.
 
-Một cách truyền thông tin theo từng thao tác là dùng `InjectableValues` của Jackson 2.x. Deserializer lấy owner từ `DeserializationContext`, tạo inner object qua cú pháp `owner.new Detail()` rồi gán dữ liệu JSON.
+One per-operation way to pass that information is using Jackson 2.x's `InjectableValues`. The deserializer retrieves the owner from `DeserializationContext`, instantiates the inner object via `owner.new Detail()`, and populates JSON fields.
 
-### 6.1. Khai báo domain class
+### 6.1. Declaring the Domain Class
 
 ```java
 public class Order {
@@ -426,7 +426,7 @@ public class Order {
 }
 ```
 
-### 6.2. Viết deserializer
+### 6.2. Writing the Deserializer
 
 ```java
 public final class DetailDeserializer
@@ -453,9 +453,9 @@ public final class DetailDeserializer
 }
 ```
 
-Deserializer không giữ owner trong field. Nó lấy owner từ context của lần đọc hiện tại, vì vậy có thể dùng cùng định nghĩa deserializer cho nhiều `Order` instance mà không gắn nhầm inner object vào một outer object dùng chung.
+The deserializer does not store the owner in a field. It pulls the owner from the current read's context, allowing the same deserializer definition to work for many `Order` instances without binding inner objects to a shared outer object.
 
-### 6.3. Đăng ký module và tạo reader theo owner
+### 6.3. Registering the Module and Creating a Reader per Owner
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -480,19 +480,19 @@ Order.Detail detail = detailReader.readValue("""
 order.setDetail(detail);
 ```
 
-`ObjectReader.with(InjectableValues)` tạo một reader mang tập giá trị inject cho lần đọc. Trong ví dụ, `orderOwner` được cung cấp cho custom deserializer để tạo đúng `Order.Detail` thuộc về `order`.
+`ObjectReader.with(InjectableValues)` creates a reader carrying injected values for that read. Here, `orderOwner` is supplied to the custom deserializer so it creates the `Order.Detail` belonging to `order`.
 
-Đây là ví dụ minh họa cơ chế. Khi dùng trong ứng dụng, cần xử lý rõ trường hợp injectable value bị thiếu hoặc sai kiểu, kiểm tra JSON shape và validation nội dung. Reader chứa owner cụ thể chỉ nên dùng cho thao tác hoặc owner tương ứng; không giữ reader đó thành singleton toàn ứng dụng nếu mỗi request có một outer instance khác nhau.
+This example illustrates the mechanism. In an application, handle missing or wrong-type injectable values, check the JSON shape, and validate content. A reader holding a specific owner should only be used for that operation or owner; do not retain it as an application-wide singleton if each request has a different outer instance.
 
-### 6.4. Vì sao không lưu outer instance trong deserializer singleton?
+### 6.4. Why Not Store the Outer Instance in a Singleton Deserializer?
 
-Một deserializer đăng ký trong mapper thường được tái sử dụng. Nếu constructor deserializer nhận một outer object rồi lưu vào field, tất cả lần deserialize sau có thể tạo inner object gắn với cùng một outer instance. Điều này gây sai liên kết, rò rỉ dữ liệu giữa request và race condition.
+A deserializer registered in a mapper is typically reused. If a deserializer constructor accepts an outer object and stores it in a field, all subsequent deserializations will bind inner objects to that same outer instance. This leads to wrong associations, cross-request data leaks, and race conditions.
 
-Nếu dùng owner-specific deserializer, phải tạo phạm vi mapper/module riêng cho owner đó và không chia sẻ ngoài phạm vi. Cách inject theo reader/context thường thể hiện rõ hơn rằng owner thuộc về một lần xử lý. Tuy nhiên, DTO độc lập vẫn là thiết kế dễ hiểu và ít rủi ro hơn.
+If using an owner-specific deserializer, scope the mapper/module strictly to that owner and do not share it beyond that scope. Injecting via reader/context makes it clearer that the owner belongs to a single operation. Still, standalone DTOs remain simpler and less risky.
 
-## 7. Xử lý property inner class nằm bên trong outer object
+## 7. Handling an Inner-Class Property Nested Inside an Outer Object
 
-Một trường hợp khó hơn là muốn deserialize cả object ngoài và property inner class trong một lần gọi:
+A harder case is deserializing both the outer object and an inner-class property in one call:
 
 ```json
 {
@@ -516,16 +516,16 @@ public class Order {
 }
 ```
 
-Khi Jackson deserialize property `detail`, deserializer của `Detail` cần owner là instance `Order` vừa được tạo. Cơ chế bean property thông thường không tự động chuyển parent bean đang được deserialize thành tham số enclosing instance của constructor inner class. Việc có property JSON lồng bên trong không làm phát sinh liên kết Java đó.
+When Jackson deserializes the `detail` property, `Detail`'s deserializer needs the newly created `Order` instance as its owner. Standard bean-property handling does not automatically pass the parent bean currently being deserialized as the enclosing-instance argument to an inner class constructor. Having a nested JSON property does not generate that Java link.
 
-Các hướng thiết kế có thể cân nhắc:
+Design options to consider:
 
-1. **Đổi `Detail` thành static nested class** nếu nó chỉ là dữ liệu con.
-2. **Dùng DTO riêng** rồi map sang domain object sau khi deserialize.
-3. **Viết custom deserializer cho `Order`** để đọc object JSON, tạo `Order` trước, rồi gọi `order.new Detail()` và gán các field.
-4. **Dùng một custom setter/factory ở domain layer** nếu ứng dụng kiểm soát quá trình tạo và gắn detail.
+1. **Change `Detail` to a static nested class** if it is simply child data.
+2. **Use separate DTOs** and map to domain objects after deserialization.
+3. **Write a custom deserializer for `Order`** that reads the JSON object, instantiates `Order` first, then calls `order.new Detail()` and assigns fields.
+4. **Use a custom setter/factory in the domain layer** if the application controls creating and attaching the detail.
 
-Nếu chọn custom deserializer cho toàn bộ `Order`, logic phải kiểm soát cả thứ tự đọc, field thiếu/null, field lạ và các thuộc tính còn lại. Ví dụ đơn giản:
+If choosing a custom deserializer for the whole `Order`, the logic must manage read order, missing/null fields, unknown fields, and all remaining properties. Simple example:
 
 ```java
 public final class OrderDeserializer extends StdDeserializer<Order> {
@@ -555,39 +555,39 @@ public final class OrderDeserializer extends StdDeserializer<Order> {
 }
 ```
 
-Đây là cách tiếp cận có kiểm soát: custom deserializer tạo outer object trước rồi mới tạo inner object thông qua outer đó. Khi triển khai thực tế, phải đăng ký deserializer và bổ sung mapping cho mọi field cần thiết. Với model phức tạp, nên dùng DTO độc lập để không biến deserializer thành nơi lặp lại toàn bộ logic mapping và validation của domain.
+This is a controlled approach: the custom deserializer creates the outer object first and then creates the inner object through it. In production code, register the deserializer and map all necessary fields. For complex models, use standalone DTOs to avoid turning a deserializer into a duplicate of all domain mapping and validation logic.
 
-## 8. Serialization và deserialization không đối xứng
+## 8. Asymmetric Serialization and Deserialization
 
-Một inner object đã tồn tại có thể được serialize vì Jackson đang nhận một instance cụ thể. Serializer có thể đọc các thuộc tính hiển thị của instance đó. Khi deserialize, Jackson phải tạo một instance mới và cần enclosing object tương ứng.
+An existing inner object can be serialized because Jackson receives a concrete instance. The serializer can read visible properties of that instance. When deserializing, Jackson must instantiate a new object and therefore needs the enclosing object.
 
-Do đó, một lớp inner có thể serialize thành JSON nhưng deserialize ngược lại thất bại. Đây là lý do một bài test chỉ gọi `writeValueAsString` không chứng minh model có thể round-trip.
+Consequently, an inner class can serialize to JSON successfully yet fail when deserialized back. That is why a test calling only `writeValueAsString` does not prove a model can round-trip.
 
-Ngoài ra, inner class có tham chiếu ngầm tới outer object. Theo cấu hình visibility mặc định, tham chiếu tổng hợp do compiler tạo thường không phải property JSON công khai mà ứng dụng muốn trao đổi. Nhưng nếu bật field visibility rộng, dùng mix-in hoặc custom introspection, cần cẩn thận để không vô tình đưa tham chiếu enclosing vào output, gây vòng lặp hoặc lộ cấu trúc nội bộ.
+Furthermore, an inner class holds an implicit reference to its outer object. Under default visibility settings, the compiler-generated synthetic reference is normally not a public JSON property an application wants to exchange. However, if broad field visibility, mix-ins, or custom introspection is enabled, take care not to accidentally serialize the enclosing reference, which could cause infinite loops or expose internal structure.
 
-Nếu JSON phải đại diện ổn định cho domain object, nên định nghĩa rõ DTO và các field được phép xuất. Không dựa vào việc Jackson tình cờ bỏ qua synthetic field trong một cấu hình cụ thể.
+If JSON must stably represent a domain object, explicitly define DTOs and allowed output fields. Do not rely on Jackson happening to ignore a synthetic field under one configuration.
 
-## 9. Những annotation không giải quyết được enclosing instance
+## 9. Annotations That Do Not Solve the Enclosing Instance Problem
 
-Một số cách sửa thường được thử nhưng không giải quyết nguyên nhân gốc:
+Several fixes are often attempted without addressing the root cause:
 
-| Cách thử | Vì sao chưa đủ |
+| Attempted Fix | Why It Is Not Enough |
 |---|---|
-| Thêm constructor không tham số trong inner class | Bytecode constructor vẫn cần enclosing instance. |
-| Thêm setter cho tất cả field | Setter chỉ gán giá trị sau khi object được tạo. |
-| Thêm `@JsonProperty` | Annotation xác định mapping tên field, không tạo outer object. |
-| Thêm `@JsonCreator` | Creator vẫn cần đủ tham số để tạo inner instance; outer reference không tự xuất hiện từ JSON. |
-| Bật field visibility `ANY` | Cho phép truy cập field không đồng nghĩa có thể gọi constructor với outer instance. |
-| Tắt `FAIL_ON_UNKNOWN_PROPERTIES` | Feature này xử lý field JSON lạ, không liên quan đến constructor inner class. |
-| Thêm `@JsonIgnoreProperties` | Có thể bỏ qua property, nhưng không cung cấp enclosing instance để tạo inner object. |
+| Adding a no-arg constructor in the inner class | The bytecode constructor still requires the enclosing instance. |
+| Adding setters for all fields | Setters only assign values after the object is created. |
+| Adding `@JsonProperty` | The annotation configures field-name mapping, not outer object creation. |
+| Adding `@JsonCreator` | The creator still needs all arguments to instantiate the inner class; the outer reference does not appear out of JSON. |
+| Enabling `ANY` field visibility | Being able to access fields does not mean a constructor can be called without the outer instance. |
+| Disabling `FAIL_ON_UNKNOWN_PROPERTIES` | This feature handles unknown JSON fields, unrelated to inner class constructors. |
+| Adding `@JsonIgnoreProperties` | May ignore properties, but cannot supply the enclosing instance to instantiate the inner object. |
 
-Nếu stack trace cho biết lỗi tạo instance của non-static inner class, hãy kiểm tra khai báo lớp và cách tạo object trước khi thay đổi các feature mapping không liên quan.
+If a stack trace reports failure instantiating a non-static inner class, inspect the class declaration and object-creation mechanism before tweaking unrelated mapping features.
 
-## 10. Kiểm thử cách tạo lớp lồng
+## 10. Testing Nested Object Creation
 
-Nên có test riêng cho static nested DTO và cho trường hợp legacy inner class nếu ứng dụng bắt buộc sử dụng kiểu đó.
+Write dedicated tests for static nested DTOs as well as legacy inner classes if the application must support them.
 
-### 10.1. Test static nested class
+### 10.1. Testing a Static Nested Class
 
 ```java
 class OrderDtoTest {
@@ -631,9 +631,9 @@ class OrderDtoTest {
 }
 ```
 
-Test xác nhận Jackson tạo được cả object ngoài và object con bằng cơ chế POJO thông thường.
+This test confirms Jackson instantiates both the outer object and the child object via standard POJO mechanics.
 
-### 10.2. Test cập nhật inner instance có sẵn
+### 10.2. Testing Updating an Existing Inner Instance
 
 ```java
 @Test
@@ -650,11 +650,11 @@ void updatesExistingInnerInstance() throws Exception {
 }
 ```
 
-Test này kiểm tra đúng tình huống application đã có enclosing instance và inner object được tạo trước khi Jackson cập nhật. Nó không chứng minh Jackson có thể tự deserialize một property inner mới bên trong JSON object cha.
+This test covers the scenario where the application already has the enclosing instance and created the inner object prior to Jackson updating it. It does not prove Jackson can deserialize a brand-new nested inner property inside a parent JSON object.
 
-### 10.3. Test lỗi khởi tạo inner class mặc định
+### 10.3. Testing Default Inner Class Instantiation Limitations
 
-Nếu muốn ghi nhận giới hạn của một phiên bản Jackson đang dùng, có thể viết test xác nhận đường deserialize POJO mặc định không được dùng cho inner class không tĩnh. Không nên assert toàn bộ thông báo exception vì nội dung và wrapper exception có thể thay đổi theo phiên bản.
+To document the limitation of the active Jackson version, you can write a test confirming the default POJO deserialization path does not handle non-static inner classes. Avoid asserting exact exception message text, as wording and wrapper exceptions can vary across versions.
 
 ```java
 @Test
@@ -667,33 +667,33 @@ void documentsDefaultConstructionLimitation() {
 }
 ```
 
-Test cụ thể cần căn chỉnh với phiên bản Jackson và cấu trúc class của dự án. Nếu một phiên bản có hỗ trợ đặc biệt cho một hình thức inner class nhất định, hãy kiểm tra hành vi đó bằng test thực tế và không mở rộng kết luận sang mọi inner class.
+Specific tests should align with the project's Jackson version and class structure. If a version provides special support for a particular inner-class form, verify that behavior directly in tests without generalizing to all inner classes.
 
-## 11. Quyết định thiết kế theo tình huống
+## 11. Design Decisions by Scenario
 
-| Tình huống | Cách tiếp cận phù hợp |
+| Scenario | Suitable Approach |
 |---|---|
-| Kiểu con chỉ nhóm dữ liệu của DTO cha | Dùng `static` nested class. |
-| Kiểu con được nhiều module sử dụng | Dùng top-level DTO. |
-| Model bất biến, có constructor rõ ràng | Static nested class hoặc top-level class với `@JsonCreator`/record. |
-| Domain inner class cần truy cập outer state | Deserialize vào DTO độc lập rồi tạo domain inner object trong service. |
-| Đã có outer và inner instance, chỉ cần nạp field | `readerForUpdating(existingInner)` nếu object có thể cập nhật. |
-| Bắt buộc deserialize trực tiếp inner class | Custom deserializer nhận enclosing instance qua context/injection hoặc mapper chuyên biệt có phạm vi rõ. |
-| Muốn deserialize cả outer chứa inner property mới | DTO/static nested hoặc custom deserializer cho outer để tạo inner sau khi outer tồn tại. |
+| Child type merely groups data for a parent DTO | Use a `static` nested class. |
+| Child type is shared across multiple modules | Use a top-level DTO. |
+| Immutable model with explicit constructor | Static nested class or top-level class with `@JsonCreator`/record. |
+| Domain inner class needs access to outer state | Deserialize into standalone DTOs, then construct domain inner objects in a service. |
+| Outer and inner instances already exist; only fields need populating | `readerForUpdating(existingInner)` if the object is updatable. |
+| Direct deserialization of inner class is mandatory | Custom deserializer receiving the enclosing instance via context/injection or a clearly scoped dedicated mapper. |
+| Must deserialize outer containing a new inner property | DTO/static nested class, or a custom deserializer for outer that creates inner after outer exists. |
 
-Trước khi chọn custom deserializer, hãy hỏi liệu lớp inner có thực sự cần truy cập outer state hay chỉ được khai báo bên trong để tiện tổ chức source. Nếu chỉ là cách nhóm file, đổi thành static nested class thường loại bỏ đáng kể độ phức tạp.
+Before opting for a custom deserializer, ask whether the inner class genuinely needs access to outer state or was merely nested for source organization. If it was just for grouping in one file, changing it to a static nested class usually removes substantial complexity.
 
-## 12. Những điểm cần ghi nhớ
+## 12. Key Takeaways
 
-- Static nested class không cần enclosing instance; non-static member inner class luôn gắn với một outer object cụ thể.
-- Compiler thêm tham chiếu enclosing instance vào cấu trúc inner class; constructor không tham số trong source vẫn không phải constructor độc lập.
-- JSON object lồng nhau biểu diễn cấu trúc dữ liệu, không biểu diễn tham chiếu `this` tới outer object của Java.
-- Jackson databind thông thường không thể tự suy ra outer instance để tạo inner object mới.
-- `@JsonProperty`, `@JsonCreator`, setter và field visibility không tự cung cấp enclosing instance.
-- Ưu tiên top-level DTO, static nested DTO hoặc nested record cho dữ liệu JSON.
-- Với inner class legacy, có thể tạo instance bằng `outer.new Inner()` rồi dùng `readerForUpdating`, hoặc cung cấp outer qua custom deserializer/injectable value.
-- Nếu cần deserialize cả outer và inner property, custom deserializer phải tạo outer trước rồi mới tạo inner; DTO riêng thường dễ bảo trì hơn.
-- Serialization thành công không đảm bảo deserialization thành công; cần test hai chiều theo đúng hợp đồng.
-- Reader/deserializer chứa owner cụ thể không được chia sẻ tùy tiện giữa các outer instance hoặc request đồng thời.
+- Static nested classes need no enclosing instance; non-static member inner classes are always tied to a specific outer object.
+- The compiler adds an enclosing-instance reference to inner-class structure; a source-level no-arg constructor is still not standalone.
+- Nested JSON objects represent data structure, not a Java `this` reference to an outer object.
+- Standard Jackson databind cannot infer an outer instance to construct a new inner object.
+- `@JsonProperty`, `@JsonCreator`, setters, and field visibility do not supply an enclosing instance.
+- Prefer top-level DTOs, static nested DTOs, or nested records for JSON data.
+- For legacy inner classes, create an instance via `outer.new Inner()` and use `readerForUpdating`, or pass the outer instance via a custom deserializer/injectable value.
+- If deserializing both outer and inner properties together, a custom deserializer must create outer before creating inner; separate DTOs are generally easier to maintain.
+- Successful serialization does not guarantee successful deserialization; test both directions against the contract.
+- Owner-specific readers/deserializers must not be shared carelessly across outer instances or concurrent requests.
 
-Khi model Java phản ánh đúng cách Jackson tạo object, quá trình mapping sẽ dễ dự đoán hơn. Hãy dùng lớp lồng tĩnh cho cấu trúc JSON lồng nhau thông thường; chỉ giữ inner class không tĩnh khi mối quan hệ với object bao ngoài là một yêu cầu domain thực sự và ứng dụng có cơ chế cung cấp instance đó một cách tường minh.
+When Java models reflect how Jackson constructs objects, mapping becomes much more predictable. Use static nested classes for ordinary nested JSON structures; keep non-static inner classes only when the enclosing-object relationship is a genuine domain requirement and the application supplies that instance explicitly.

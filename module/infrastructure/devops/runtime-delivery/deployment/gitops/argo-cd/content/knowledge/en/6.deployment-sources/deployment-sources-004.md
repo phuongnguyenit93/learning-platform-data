@@ -1,192 +1,192 @@
-# Thiết lập SSH known hosts và CA tin cậy cho Git
+# Setting Up SSH Known Hosts and Trusted CAs for Git
 
-Argo CD cần xác minh đúng Git server trước khi dùng nguồn đó để tạo manifest ứng dụng. Với SSH, danh sách known hosts chứa public host key được tin cậy. Với HTTPS, việc xác minh dựa vào chứng chỉ server và chuỗi CA tin cậy. Hai cơ chế này trả lời câu hỏi “đang kết nối đúng server hay không”; token hoặc SSH private key trả lời câu hỏi khác: “client có được phép đọc repository hay không”.
+Argo CD needs to verify the right Git server before using that source to generate application manifests. With SSH, the known hosts list holds trusted public host keys. With HTTPS, verification relies on the server certificate and trusted CA chain. These two mechanisms answer the question “are we connecting to the right server?”; a token or SSH private key answers a different question: “is the client permitted to read the repository?”.
 
-Bài này hướng dẫn nhận diện dữ liệu trust, kiểm tra fingerprint/chứng chỉ, cấu hình ở phía Argo CD và kiểm chứng lại kết nối Git. Bạn cũng sẽ thực hành cách quản lý cập nhật mà không làm mất các entry của repository khác.
+This lesson walks through identifying trust data, verifying fingerprints/certificates, configuring them on the Argo CD side, and re-verifying the Git connection. You will also practice managing updates without wiping out entries for other repositories.
 
-## 1. Xác định đúng chặng kết nối cần sửa
+## 1. Identify the Right Connection Hop to Fix
 
-Một luồng phân phối có nhiều chặng TLS/SSH độc lập:
+A delivery flow has multiple independent TLS/SSH hops:
 
-| Chặng | Dữ liệu tin cậy liên quan |
+| Hop | Related trust data |
 | --- | --- |
-| CLI/trình duyệt của bạn tới Argo CD API | Chứng chỉ Argo CD server và trust của client |
-| Argo CD tới Git qua HTTPS | CA/chứng chỉ Git server mà Argo CD dùng để xác minh |
-| Argo CD tới Git qua SSH | SSH public host key trong known hosts của Argo CD |
-| Argo CD tới Kubernetes API đích | CA và cấu hình kết nối cluster đã đăng ký |
+| Your CLI/browser to the Argo CD API | Argo CD server certificate and client trust |
+| Argo CD to Git over HTTPS | Git server CA/certificate used by Argo CD for verification |
+| Argo CD to Git over SSH | SSH public host key in Argo CD's known hosts |
+| Argo CD to target Kubernetes API | Registered cluster's CA and connection config |
 
-Cài CA trên laptop chưa tự cài CA vào Argo CD. Thêm CA Git không đổi chứng chỉ UI Argo CD. Chạy `argocd ... --insecure` trên CLI cũng không phải cách cấu hình trust Git phía repo-server.
+Installing a CA on your laptop does not automatically install it in Argo CD. Adding a Git CA does not change the Argo CD UI certificate. Running `argocd ... --insecure` on the CLI is also not how Git trust is configured on the repo-server side.
 
-Hãy đọc URL và message lỗi trước. `x509: certificate signed by unknown authority` trên chặng Git HTTPS cần điều tra trust của Git server; `Host key verification failed` trên chặng SSH cần điều tra known hosts. Timeout hoặc DNS error thường cần xử lý mạng trước, chưa phải bằng chứng thiếu CA/key.
+Read the URL and error message first. `x509: certificate signed by unknown authority` on the Git HTTPS hop requires investigating Git server trust; `Host key verification failed` on the SSH hop requires investigating known hosts. A timeout or DNS error usually requires handling networking first, and is not yet proof of a missing CA/key.
 
-Repository công khai cũng cần xác minh server. “Không cần đăng nhập Git” không đồng nghĩa “không cần xác minh danh tính server”.
+Public repositories also require server verification. “No Git login needed” does not mean “no server identity verification needed”.
 
-## 2. Phân biệt trust với credentials
+## 2. Distinguish Trust from Credentials
 
-| Dữ liệu | Có công khai được không? | Vai trò |
+| Data | Can it be public? | Role |
 | --- | --- | --- |
-| SSH public host key | Là public key, cần bảo đảm tính đúng đắn | Xác minh danh tính Git SSH server |
-| SSH public key của deploy key | Là public key | Được cấp tại provider để nhận diện client |
-| SSH private key của deploy key | Phải giữ bí mật | Client chứng minh danh tính để đọc Git |
-| CA certificate hoặc chứng chỉ server tự ký | Chứng chỉ công khai, cần nguồn tin cậy | Xác minh chứng chỉ Git HTTPS server |
-| CA private key hoặc server private key | Phải giữ bí mật; không cần cho việc trust này | Dùng ký/chứng minh danh tính phía sở hữu key |
-| Access token | Phải giữ bí mật | Xác thực/quyền đọc repository |
+| SSH public host key | Is a public key; must ensure accuracy | Verifies the Git SSH server's identity |
+| Deploy key's SSH public key | Is a public key | Registered at the provider to identify the client |
+| Deploy key's SSH private key | Must be kept secret | Client proves identity to read Git |
+| CA certificate or self-signed server certificate | Public certificate; requires a trusted source | Verifies the Git HTTPS server's certificate |
+| CA private key or server private key | Must be kept secret; not needed for this trust | Used to sign/prove identity on the key owner's side |
+| Access token | Must be kept secret | Repository authentication/read permission |
 
-Không đưa private key của server/CA vào ConfigMap trust. Không thêm public key của deploy key vào known hosts rồi mong nó xác minh server. Nếu trust đã đúng nhưng vẫn gặp `Permission denied (publickey)` hoặc HTTP 401/403, chuyển sang kiểm tra credentials và quyền Git.
+Do not put a server/CA private key into a trust ConfigMap. Do not add a deploy key's public key into known hosts and expect it to verify the server. If trust is already right yet you still see `Permission denied (publickey)` or HTTP 401/403, move on to checking credentials and Git permissions.
 
-Các bước dưới đây giả định bạn có quyền quản lý certificates/known hosts ở instance Argo CD lab và đã biết nguồn quản lý các ConfigMap đó. Nếu chúng do Git hoặc Helm quản lý, cập nhật tại nguồn khai báo để cấu hình không bị ghi đè.
+The steps below assume you have permission to manage certificates/known hosts on the lab Argo CD instance and know what manages those ConfigMaps. If they are managed by Git or Helm, update them at the declarative source so changes are not overwritten.
 
-## 3. Chuẩn bị và xác minh SSH host key
+## 3. Preparing and Verifying an SSH Host Key
 
-### 3.1. Lấy dữ liệu từ nguồn đáng tin cậy
+### 3.1. Obtain Data from a Trustworthy Source
 
-Với Git provider công khai, xem danh sách host keys/fingerprint do provider công bố qua kênh tin cậy. Với Git nội bộ, nhận fingerprint/key từ đội quản trị theo kênh đã xác minh. Đừng dùng kết quả nhận được từ chính kết nối đang bị nghi ngờ làm nguồn xác nhận duy nhất.
+For public Git providers, check the host keys/fingerprints published by the provider via a trusted channel. For internal Git, get the fingerprint/key from the admin team via a verified channel. Do not use output obtained from the very connection under suspicion as your sole confirmation source.
 
-Nếu cần thu thập key để đối chiếu, có thể dùng OpenSSH. Ví dụ Git SSH ở cổng `22`:
+If you need to collect keys for comparison, you can use OpenSSH. For example, Git SSH on port `22`:
 
 ```bash
 ssh-keyscan -T 5 -t ed25519 git.example.com > git-hostkeys.candidate
 ```
 
-Hoặc với cổng `2222`:
+Or on port `2222`:
 
 ```bash
 ssh-keyscan -T 5 -p 2222 -t ed25519 git.example.com > git-hostkeys.candidate
 ```
 
-`git.example.com` là host minh họa cần thay. Chọn loại key được server và chính sách môi trường hỗ trợ; ví dụ `ed25519` không có nghĩa mọi Git server đều cung cấp loại đó. Chỉ chạy biến thể phù hợp và kiểm tra file có dữ liệu như mong đợi.
+`git.example.com` is an illustrative host to replace. Choose a key type supported by the server and environment policy; for example, `ed25519` does not mean every Git server offers that type. Run only the appropriate variant and verify the file contains the expected data.
 
-`ssh-keyscan` thu thập public keys mà host trả về, **không tự xác minh chúng là đúng**. Vì vậy file được đặt tên `candidate` và chưa được import thẳng vào Argo CD. OpenSSH nêu rõ cần kiểm chứng kết quả qua kênh khác khi không thể tin hoàn toàn đường mạng. [ssh-keyscan manual](https://man.openbsd.org/ssh-keyscan)
+`ssh-keyscan` collects public keys returned by the host; **it does not automatically verify they are genuine**. That is why the file is named `candidate` and is not yet imported directly into Argo CD. OpenSSH explicitly states the output must be verified through another channel when the network path cannot be fully trusted. [ssh-keyscan manual](https://man.openbsd.org/ssh-keyscan)
 
-### 3.2. Tính fingerprint và đối chiếu
+### 3.2. Compute Fingerprint and Cross-Check
 
 ```bash
 ssh-keygen -lf git-hostkeys.candidate -E sha256
 ```
 
-Đối chiếu fingerprint SHA256, loại key và host với nguồn đã nhận. Nếu có nhiều dòng, kiểm tra từng key dự định tin cậy. Đọc được fingerprint chỉ xác nhận bạn đang nhìn một key cụ thể; bước so sánh với nguồn đúng mới là cơ sở để chấp nhận nó. [ssh-keygen manual](https://man.openbsd.org/ssh-keygen)
+Compare the SHA256 fingerprint, key type, and host against the source you received. If there are multiple lines, verify each key you plan to trust. Reading a fingerprint only confirms you are looking at a specific key; comparing it against the authoritative source is what justifies accepting it. [ssh-keygen manual](https://man.openbsd.org/ssh-keygen)
 
-Sau khi xác minh, lưu các entry đã được chấp nhận thành file `git-known-hosts.verified`. Không để lẫn key thu thập chưa kiểm tra vào file dùng để import.
+After verification, save the accepted entries into `git-known-hosts.verified`. Do not leave unverified collected keys mixed into the file used for import.
 
-### 3.3. Kiểm tra hostname và port trong known_hosts
+### 3.3. Check Hostname and Port in known_hosts
 
-Định dạng cơ bản của một entry là:
+The basic format of an entry is:
 
 ```text
 hostname key-type base64-public-host-key
 ```
 
-Với cổng không mặc định, phần host thường có dạng:
+With a non-default port, the host part typically looks like:
 
 ```text
 [hostname]:2222 key-type base64-public-host-key
 ```
 
-Hai dòng trên chỉ giải thích cấu trúc, không phải dữ liệu key để import. Host cần khớp với host/cổng trong URL SSH thực tế. Một entry cho `git.example.com` ở cổng mặc định không nên bị xem là bằng chứng rằng `[git.example.com]:2222` cũng đã có key phù hợp.
+The two lines above only explain the structure, not key data to import. The host must match the host/port in the real SSH URL. An entry for `git.example.com` on the default port should not be taken as proof that `[git.example.com]:2222` also has a matching key.
 
-Khi import qua CLI/UI Argo CD, dùng entries có hostname không băm theo cơ chế được hỗ trợ. File `known_hosts` cá nhân có các entry băm không phải đầu vào nên sao chép nguyên sang công cụ quản lý certificate của Argo CD. [Unknown SSH Hosts](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/#unknown-ssh-hosts)
+When importing via Argo CD CLI/UI, use entries with unhashed hostnames per the supported mechanism. Personal `known_hosts` files with hashed entries should not be copied verbatim into Argo CD's certificate management tool. [Unknown SSH Hosts](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/#unknown-ssh-hosts)
 
-## 4. Nhập và kiểm tra SSH known hosts trong Argo CD
+## 4. Importing and Checking SSH Known Hosts in Argo CD
 
-### 4.1. Xem dữ liệu hiện có trước
+### 4.1. View Existing Data First
 
 ```bash
 argocd cert list --cert-type ssh
 ```
 
-Ghi lại host, key type và fingerprint liên quan. Tài khoản CLI phải đang ở đúng instance Argo CD. Nếu entry đã đúng và kết nối vẫn lỗi, đừng thêm một key khác chỉ để thử.
+Record the host, key type, and relevant fingerprint. Your CLI account must be pointing at the right Argo CD instance. If the entry is already right and the connection still fails, do not add another key just to test.
 
-Có thể lọc theo hostname pattern và xem dữ liệu ở định dạng phù hợp với phiên bản CLI. Danh sách certificate là cách kiểm tra cấu hình đang được quản lý, không thay cho một lần truy cập repository thực tế. [argocd cert list](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cert_list/)
+You can filter by hostname pattern and view data in a format suitable for your CLI version. The certificate list inspects managed configuration; it does not substitute for an actual repository access check. [argocd cert list](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cert_list/)
 
-### 4.2. Import file đã xác minh
+### 4.2. Import the Verified File
 
 ```bash
 argocd cert add-ssh --batch --from ./git-known-hosts.verified
 argocd cert list --cert-type ssh
 ```
 
-`--batch` là cờ của lệnh import; `--from` đọc file known_hosts. Nếu có xung đột với key hiện tại, dừng việc thêm và xác minh lý do thay đổi thay vì bật ghi đè ngay. `--upsert` cho phép thay dữ liệu đã tồn tại khi khác đầu vào; hãy hiểu chính xác entry cần thay trước khi dùng. [argocd cert add-ssh](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cert_add-ssh/)
+`--batch` is a flag of the import command; `--from` reads the known_hosts file. If there is a conflict with an existing key, stop adding and verify the reason for the change instead of enabling overwrite right away. `--upsert` allows replacing existing data when it differs from the input; understand the exact entry being replaced before using it. [argocd cert add-ssh](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cert_add-ssh/)
 
-Nếu dùng UI, vào Settings → Certificates, chọn thêm SSH known hosts rồi dán **dữ liệu known_hosts đã xác minh**. Giữ mỗi key trên một dòng đúng định dạng. Không dán một fingerprint `SHA256:...` thay cho public key đầy đủ, cũng không dán private key.
+If using the UI, go to Settings → Certificates, choose to add SSH known hosts, and paste the **verified known_hosts data**. Keep each key properly formatted on its own line. Do not paste a `SHA256:...` fingerprint in place of the full public key, and do not paste a private key.
 
-### 4.3. Dùng URL SSH khớp với cấu hình trust
+### 4.3. Use an SSH URL Matching the Trust Configuration
 
-Ví dụ hai dạng URL:
+Two URL forms as examples:
 
 ```text
 git@git.example.com:platform/gitops-demo.git
 ssh://git@git.example.com:2222/platform/gitops-demo.git
 ```
 
-Dùng `ssh://` để chỉ rõ cổng tùy chỉnh. Đăng ký repository bằng URL đúng và private key client đã được cấp quyền đọc là bước riêng; known hosts vừa nhập chỉ giải quyết xác minh server.
+Use `ssh://` to specify a custom port explicitly. Registering the repository with the right URL and an authorized client private key is a separate step; the imported known hosts only solve server verification.
 
-Nếu thêm trust cho host A nhưng repository thực sự trỏ host B, việc import thành công không giúp kết nối B. Kiểm tra cả URL clone, alias, cổng và endpoint sau proxy/load balancer khi điều tra.
+If you add trust for host A while the repository actually points to host B, a successful import will not help connect to B. Check clone URL, aliases, port, and endpoints behind proxies/load balancers when investigating.
 
-## 5. Chuẩn bị CA tin cậy cho Git HTTPS
+## 5. Preparing a Trusted CA for HTTPS Git
 
-### 5.1. Xác định có thực sự cần thêm CA không
+### 5.1. Determine Whether Adding a CA Is Actually Needed
 
-Git HTTPS dùng chứng chỉ từ CA công khai được hệ thống tin cậy thường không cần cấu hình riêng. Với CA nội bộ hoặc chứng chỉ tự ký, Argo CD cần dữ liệu tin cậy tương ứng. Trust bổ sung được cấu hình theo Git server hostname, có thể phục vụ nhiều repository trên cùng host.
+HTTPS Git using a certificate from a system-trusted public CA usually needs no separate configuration. For an internal CA or self-signed certificate, Argo CD needs the corresponding trust data. Additional trust is configured per Git server hostname and can serve multiple repositories on the same host.
 
-Lấy CA/chứng chỉ tự ký từ nguồn đã xác minh. Thêm CA không sửa được hostname không khớp, chứng chỉ hết hạn hay chuỗi chứng chỉ server trình bày sai. Các trường hợp đó cần điều tra và sửa chứng chỉ/cấu hình endpoint. [Self-signed and Untrusted TLS Certificates](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/#self-signed-untrusted-tls-certificates)
+Obtain the CA/self-signed certificate from a verified source. Adding a CA will not fix a hostname mismatch, an expired certificate, or a misconfigured server certificate chain. Those cases require investigating and fixing the certificate or endpoint configuration. [Self-signed and Untrusted TLS Certificates](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/#self-signed-untrusted-tls-certificates)
 
-### 5.2. Kiểm tra chứng chỉ PEM nhận được
+### 5.2. Inspect the Received PEM Certificate
 
-Với một chứng chỉ CA trong file:
+For a CA certificate in a file:
 
 ```bash
 openssl x509 -in git-ca.pem -noout -subject -issuer -dates -fingerprint -sha256
 ```
 
-Xem subject, issuer, thời gian hiệu lực và fingerprint SHA256; đối chiếu với thông tin được đội quản trị cung cấp. Nếu file là bundle nhiều chứng chỉ, kiểm tra từng chứng chỉ cần thiết bằng công cụ/quy trình tương ứng, không chỉ đọc chứng chỉ đầu tiên rồi coi toàn bộ bundle đã được xác minh. [openssl x509](https://docs.openssl.org/3.6/man1/openssl-x509/)
+Inspect the subject, issuer, validity period, and SHA256 fingerprint; compare against information provided by the admin team. If the file is a multi-certificate bundle, verify each needed certificate using the appropriate tool/procedure rather than reading only the first certificate and treating the whole bundle as verified. [openssl x509](https://docs.openssl.org/3.6/man1/openssl-x509/)
 
-File cần chứa khối certificate PEM hoàn chỉnh với header/footer và nội dung không bị cắt. Không dùng PKCS#12/PFX trực tiếp cho trường PEM, không đổi đuôi file để giả chuyển định dạng và không kèm private key vào bundle trust.
+The file must contain complete PEM certificate blocks with headers/footers and untruncated content. Do not use PKCS#12/PFX directly for a PEM field, do not rename extensions to fake format conversion, and do not include a private key in a trust bundle.
 
-### 5.3. Kiểm tra endpoint có SNI và hostname nếu cần
+### 5.3. Check the Endpoint with SNI and Hostname If Needed
 
-Trong môi trường có OpenSSL, một phép kiểm tra hỗ trợ điều tra là:
+In an environment with OpenSSL, one helpful diagnostic check is:
 
 ```bash
 openssl s_client -connect git.example.com:443 -servername git.example.com -CAfile git-ca-bundle.pem -verify_hostname git.example.com -verify_return_error
 ```
 
-`-servername` gửi SNI; `-verify_hostname` kiểm tra tên host; `-verify_return_error` yêu cầu xử lý lỗi xác minh như lỗi thay vì tiếp tục chỉ để chẩn đoán. Xem kết quả xác minh và kết thúc phiên khi đã có thông tin cần thiết. [openssl s_client](https://docs.openssl.org/3.6/man1/openssl-s_client/)
+`-servername` sends SNI; `-verify_hostname` checks the hostname; `-verify_return_error` tells it to treat verification failures as errors instead of continuing just for diagnostics. Check the verification result and close the session once you have the needed information. [openssl s_client](https://docs.openssl.org/3.6/man1/openssl-s_client/)
 
-Phép thử này chạy ở nơi bạn thực hiện lệnh. Thành công trên laptop chưa chứng minh repo-server nhận cùng chứng chỉ hoặc đã nạp bundle; proxy, DNS và đường mạng có thể khác. Kết quả cuối cần được kiểm chứng qua Argo CD.
+This check runs where you execute the command. Success on a laptop does not prove the repo-server receives the same certificate or has loaded the bundle; proxy, DNS, and network path may differ. Final verification must go through Argo CD.
 
-## 6. Cài CA cho hostname Git trong Argo CD
+## 6. Installing a CA for a Git Hostname in Argo CD
 
-Xem certificate hiện có:
+View existing certificates:
 
 ```bash
 argocd cert list --cert-type https
 ```
 
-Với hostname lab chưa có cấu hình riêng và bundle đã được xác minh:
+For a lab hostname with no existing configuration and a verified bundle:
 
 ```bash
 argocd cert add-tls git.example.com --from ./git-ca-bundle.pem
 argocd cert list --cert-type https
 ```
 
-Tham số là `git.example.com`, không phải `https://git.example.com/platform/gitops-demo.git`. File có thể chứa các chứng chỉ PEM cần thiết cho trust đã được chấp nhận. Khi entry tồn tại, không dùng `--upsert` trước khi chuẩn bị đúng bundle cần giữ; cờ đó là thao tác thay dữ liệu hiện có. [argocd cert add-tls](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cert_add-tls/)
+The argument is `git.example.com`, not `https://git.example.com/platform/gitops-demo.git`. The file can contain the PEM certificates needed for accepted trust. When an entry exists, do not use `--upsert` before preparing the exact bundle you want to keep; that flag replaces existing data. [argocd cert add-tls](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cert_add-tls/)
 
-Nếu dùng UI, vào phần Certificates, chọn certificate TLS cho repository server, nhập hostname và dữ liệu PEM phù hợp. Kiểm tra lại host và nội dung sau khi lưu.
+If using the UI, go to Certificates, select TLS certificates for repository servers, enter the hostname and appropriate PEM data. Recheck the host and content after saving.
 
-Phân biệt với mTLS/client certificate: CA ở đây giúp Argo CD xác minh **server**. Nếu Git server yêu cầu client certificate, cấu hình chứng chỉ/private key client trong credentials repository là việc khác. Không thay CA file bằng client private key để giải quyết lỗi xác thực.
+Distinguish from mTLS/client certificates: the CA here helps Argo CD verify the **server**. If the Git server requires a client certificate, configuring the client certificate/private key in repository credentials is a separate task. Do not substitute a client private key for a CA file to solve an authentication error.
 
-## 7. Quản lý khai báo bằng hai ConfigMap trust
+## 7. Declarative Management Using Two Trust ConfigMaps
 
-### 7.1. Đúng tên tài nguyên và cấu trúc dữ liệu
+### 7.1. Right Resource Names and Data Structures
 
-Argo CD dùng hai ConfigMap chuyên biệt trong namespace cài đặt:
+Argo CD uses two dedicated ConfigMaps in the installation namespace:
 
-| ConfigMap | Nội dung |
+| ConfigMap | Content |
 | --- | --- |
-| `argocd-ssh-known-hosts-cm` | `data.ssh_known_hosts` chứa các entries public host key |
-| `argocd-tls-certs-cm` | Mỗi key trong `data` là hostname Git HTTPS, value là certificate PEM/bundle |
+| `argocd-ssh-known-hosts-cm` | `data.ssh_known_hosts` contains public host key entries |
+| `argocd-tls-certs-cm` | Each key in `data` is an HTTPS Git hostname; value is the PEM certificate/bundle |
 
-Namespace thường là `argocd`, nhưng phải dùng namespace thực tế. Các ví dụ cấu trúc sau có placeholder, **chưa phải dữ liệu trust hợp lệ để apply**. Thay bằng dữ liệu đã xác minh và hợp nhất các entries đang cần dùng.
+The namespace is usually `argocd`, but you must use the real namespace. The following structural examples use placeholders and **are not valid trust data ready to apply**. Replace them with verified data and merge any entries currently in use.
 
 ```yaml
 apiVersion: v1
@@ -214,109 +214,109 @@ data:
     REPLACE_WITH_VERIFIED_PEM_CERTIFICATES
 ```
 
-Giá trị HTTPS chứa certificate PEM đầy đủ; key hostname không bao gồm scheme/path. Known hosts chứa từng dòng public key đúng định dạng, không phải block PEM. Thêm nhãn nhận diện Argo CD và giữ các metadata/quy ước được bộ cài của bạn quản lý. [Declarative Setup — repository trust](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#repositories-using-self-signed-tls-certificates-or-are-signed-by-custom-ca)
+The HTTPS value contains full PEM certificates; the hostname key excludes scheme/path. Known hosts contains properly formatted public key lines, not PEM blocks. Include Argo CD's identifying labels and preserve metadata/conventions managed by your installation. [Declarative Setup — repository trust](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#repositories-using-self-signed-tls-certificates-or-are-signed-by-custom-ca)
 
-### 7.2. Hợp nhất, không ghi đè mù cấu hình dùng chung
+### 7.2. Merge; Do Not Blindly Overwrite Shared Configuration
 
-Một instance có thể đọc nhiều Git hosts. Thay ConfigMap bằng file chỉ có entry lab có thể làm mất trust của các nguồn khác. Với SSH, nhiều entries dùng chung một chuỗi `ssh_known_hosts`; với HTTPS, nhiều hostname có thể nằm trong cùng map.
+An instance may read multiple Git hosts. Replacing a ConfigMap with a file containing only a lab entry can drop trust for other sources. With SSH, multiple entries share one `ssh_known_hosts` string; with HTTPS, multiple hostnames can live in the same map.
 
-Trước khi sửa, đọc cấu hình hiện có trong phạm vi được phép, xác định nguồn quản lý và review diff. Nếu Helm/Git tạo các ConfigMap, chỉnh values hoặc manifest tại nguồn đó. Tránh một thay đổi trực tiếp qua CLI/UI bị lần reconcile sau đưa về dữ liệu cũ.
+Before editing, read the existing configuration within your authorized scope, identify what manages it, and review the diff. If Helm/Git creates the ConfigMaps, edit the values or manifests at that source. Avoid direct CLI/UI changes that the next reconciliation will revert.
 
-Dữ liệu public không cần bảo mật như private key, nhưng tính toàn vẹn của trust rất quan trọng: người sửa nó có thể ảnh hưởng server nào được chấp nhận làm nguồn. Áp dụng review và quyền ghi phù hợp với cấu hình vận hành.
+Public data does not need secrecy like a private key, but trust integrity is critical: whoever can edit it can influence which servers are accepted as sources. Apply review and write permissions appropriate to operational controls.
 
-### 7.3. Chờ cấu hình được phản ánh vào thành phần sử dụng
+### 7.3. Wait for Configuration to Propagate to Consuming Components
 
-ConfigMap được phân phối/mount vào các thành phần Argo CD theo bộ cài; cập nhật có thể cần thời gian mới hiện ở nơi dùng. Với HTTPS, tài liệu mô tả thư mục trust `/app/config/tls`; SSH có dữ liệu known_hosts riêng. Việc API báo cập nhật ConfigMap thành công chưa chứng minh mọi Pod đã dùng dữ liệu mới.
+ConfigMaps are distributed/mounted into Argo CD components per the installation; updates may take time to appear where consumed. For HTTPS, the docs describe the `/app/config/tls` trust directory; SSH has its own known_hosts data. That the API reports a successful ConfigMap update does not prove all Pods have consumed the new data yet.
 
-Đọc lại cấu hình, chờ khoảng phân phối phù hợp rồi thử lại phép kiểm tra Git. Không mặc định restart tất cả thành phần là bước bắt buộc cho mọi thay đổi trust. Nếu cập nhật không đến được thành phần cần dùng, kiểm tra volume/mount, quyền và nguồn quản lý theo cách cài đặt thực tế.
+Re-read the configuration, wait an appropriate propagation interval, and retry the Git check. Do not assume restarting every component is mandatory for every trust change. If updates do not reach the consuming component, inspect volumes/mounts, permissions, and the authoritative source per your actual installation.
 
-## 8. Kiểm chứng bằng kết nối repository thực tế
+## 8. Verifying with an Actual Repository Connection
 
-### 8.1. Điều kiện của lab
+### 8.1. Lab Conditions
 
-Chuẩn bị một Git server lab và repository được phép đọc, credentials client hợp lệ nếu nguồn riêng tư, cùng đường mạng từ Argo CD tới server. Chọn HTTPS hoặc SSH làm luồng thực hành; không chuyển giao thức của một Application production để thử.
+Prepare a lab Git server and an authorized readable repository, valid client credentials if the source is private, and network routing from Argo CD to the server. Choose HTTPS or SSH as your practice flow; do not switch a production Application's protocol to test.
 
-Các URL sau là ví dụ phải thay bằng URL đã đăng ký:
+The URLs below are examples to replace with your registered URL:
 
 ```bash
 argocd repo get https://git.example.com/platform/gitops-demo.git --refresh hard
 ```
 
-Hoặc:
+Or:
 
 ```bash
 argocd repo get ssh://git@git.example.com:2222/platform/gitops-demo.git --refresh hard
 ```
 
-Chạy biến thể tương ứng. `--refresh hard` yêu cầu làm mới trạng thái kiểm tra kết nối thay vì chỉ dựa kết quả đã cache. Nếu repository có scope theo project, dùng thông tin/phạm vi project phù hợp khi truy vấn. [argocd repo get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_repo_get/)
+Run the matching variant. `--refresh hard` requests refreshing the connection check status instead of relying solely on cached results. If the repository is project-scoped, pass the appropriate project details/scope when querying. [argocd repo get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_repo_get/)
 
-Nếu repository chưa được đăng ký, cấu hình nó theo phương thức/credentials đã được cấp trước khi dùng `repo get`; import trust không tự thêm repository.
+If the repository has not been registered yet, configure it with the provisioned method/credentials before running `repo get`; importing trust does not automatically add the repository.
 
-### 8.2. Phân biệt kết quả sau khi sửa trust
+### 8.2. Interpreting Results After Fixing Trust
 
-| Kết quả | Cách hiểu |
+| Result | Interpretation |
 | --- | --- |
-| Hết lỗi host key/x509, kết nối đạt | Trust và phép truy cập Git cần thiết đã đạt tại thời điểm kiểm tra |
-| Hết lỗi trust nhưng xuất hiện 401/publickey | Cần kiểm tra credentials và quyền Git tiếp theo |
-| Vẫn báo host khác/cổng khác | Kiểm tra URL clone và đúng entry cần dùng |
-| Vẫn lỗi trust sau cập nhật | Kiểm tra dữ liệu, nguồn ghi đè, thời gian phân phối và nơi kiểm tra |
-| Kết nối đạt nhưng render lỗi | Chuyển sang revision/path/công cụ tạo manifest/phụ thuộc |
+| No more host key/x509 error, connection passes | Trust and needed Git access passed at check time |
+| Trust error gone, but 401/publickey appears | Check credentials and Git permissions next |
+| Still reports a different host/port | Check clone URL and the exact entry needed |
+| Still fails trust after update | Check data, overwriting source, propagation time, and where you are checking |
+| Connection passes but render fails | Shift to revision/path/manifest generator/dependencies |
 
-Với Application lab đã dùng nguồn, refresh và đọc manifest để xác nhận đường dùng thực tế:
+With a lab Application already using the source, refresh and read manifests to confirm the actual path in use:
 
 ```bash
 argocd app get trust-lab --app-namespace argocd --refresh
 argocd app manifests trust-lab --app-namespace argocd
 ```
 
-`trust-lab` là Application lab của bạn, không phải tên mặc định có sẵn. Chỉ dùng khi đã tạo Application với revision/path đúng. Không cần sync workload để kiểm chứng trust Git; việc render được cũng chưa chứng minh Pod chạy hay health đạt.
+`trust-lab` is your lab Application, not a built-in default name. Use it only once you have created an Application with the right revision/path. You do not need to sync workloads to verify Git trust; successful rendering also does not prove Pods will run or reach Healthy.
 
-Ghi bằng chứng gồm URL không chứa credentials, host/cổng, loại certificate/key, fingerprint đã xác minh, nguồn xác minh, thời điểm cập nhật và kết quả truy cập Argo CD. Không ghi private key hoặc token vào báo cáo.
+Record evidence including the credential-free URL, host/port, certificate/key type, verified fingerprint, verification source, update timestamp, and Argo CD access result. Do not record private keys or tokens in reports.
 
-## 9. Xoay vòng CA và SSH host key có kiểm soát
+## 9. Controlled Rotation of CAs and SSH Host Keys
 
-### 9.1. CA/chứng chỉ HTTPS
+### 9.1. HTTPS CA/Certificates
 
-Với đợt đổi CA đã được thông báo:
+For an announced CA rotation:
 
-1. Nhận và xác minh CA mới, xác định các hostname/repository bị ảnh hưởng.
-2. Chuẩn bị bundle chứa các chứng chỉ cũ còn cần và mới được chấp nhận trong giai đoạn chuyển tiếp.
-3. Cập nhật hostname bằng bundle đầy đủ qua nguồn quản lý hiện tại; nếu dùng CLI, chỉ dùng `--upsert` sau khi đã review nội dung thay thế.
-4. Đợi dữ liệu được phản ánh, kiểm tra truy cập trước và sau khi endpoint đổi chứng chỉ.
-5. Khi xác nhận không còn endpoint hợp lệ nào cần CA cũ, gỡ phần cũ theo quy trình rồi kiểm tra lại.
+1. Obtain and verify the new CA, and identify affected hostnames/repositories.
+2. Prepare a bundle containing both old certificates still needed and new accepted ones for the transition period.
+3. Update the hostname with the full bundle via the current authoritative source; if using the CLI, use `--upsert` only after reviewing the replacement content.
+4. Wait for propagation and verify access before and after the endpoint switches certificates.
+5. Once you confirm no valid endpoints still require the old CA, remove the old part per procedure and re-verify.
 
-Ví dụ lệnh cập nhật, với file đã chuẩn bị đúng:
+Example update command, given a properly prepared file:
 
 ```bash
 argocd cert add-tls git.example.com --from ./git-ca-transition-bundle.pem --upsert
 ```
 
-Không coi `--upsert` là thao tác tự ghép thêm CA vào bundle đã có. Nếu input chỉ có CA mới, phải hiểu phần dữ liệu nào bị thay và các kết nối nào còn cần trust cũ.
+Do not treat `--upsert` as an operation that automatically appends a CA to an existing bundle. If the input contains only the new CA, understand what data is being replaced and which connections still need the old trust.
 
-### 9.2. SSH host key
+### 9.2. SSH Host Keys
 
-Nếu Git host đổi SSH key, xác minh key mới qua kênh tin cậy trước. Kiểm tra đúng hostname/cổng và loại key, xác định có cần đồng thời chấp nhận nhiều key trong giai đoạn chuyển tiếp hay không, rồi chuẩn bị bộ entries theo kế hoạch quản trị server.
+If the Git host rotates its SSH key, verify the new key via a trusted channel first. Check the right hostname/port and key type, decide whether multiple keys need to be accepted concurrently during transition, and prepare the entry set per server administration plans.
 
-Không dùng thao tác xóa toàn bộ known hosts như bước xử lý đầu tiên. Cờ cập nhật và cách hợp nhất cần phù hợp với loại key/entries đang có; đặc biệt không giả định ghi đè một entry sẽ tự giữ mọi key cũ cần thiết.
+Do not delete all known hosts as a first troubleshooting step. Update flags and merging must fit the existing key types/entries; in particular, never assume overwriting an entry automatically keeps all old keys still needed.
 
-Argo CD có `cert rm` để gỡ dữ liệu theo host, loại certificate và với SSH có thể chọn subtype. Chỉ gỡ sau khi biết rõ entry không còn cần và đã xem ảnh hưởng tới các repository dùng chung host. Với bundle HTTPS nhiều chứng chỉ cần giữ, cập nhật bundle phù hợp có thể đúng hơn việc gỡ toàn bộ hostname. [argocd cert rm](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cert_rm/)
+Argo CD has `cert rm` to remove data by host, certificate type, and for SSH optionally by subtype. Remove only once you know clearly the entry is no longer needed and have checked the impact on repositories sharing the host. With an HTTPS bundle retaining multiple certificates, updating the bundle appropriately may be cleaner than removing the entire hostname. [argocd cert rm](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cert_rm/)
 
-## 10. Chẩn đoán theo dấu hiệu
+## 10. Diagnosing by Symptom
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | Direction to check |
 | --- | --- |
-| SSH host key chưa biết | Có entry cho đúng host/cổng và key type chưa? |
-| Host key khác dữ liệu cũ | Có thay đổi server hợp lệ, DNS/proxy sai hoặc đường mạng bất thường không? |
-| Import SSH thất bại | Đúng known_hosts, không dùng fingerprint/private key/entry băm qua CLI/UI |
-| SSH publickey bị từ chối | Credentials client và quyền Git, không chỉ known hosts |
-| HTTPS unknown authority | CA đúng, bundle đầy đủ và cấu hình theo đúng hostname |
-| HTTPS hostname mismatch | URL host, SNI, SAN của chứng chỉ và endpoint/proxy thật |
-| Chứng chỉ expired/not yet valid | Thời hạn certificate và đồng hồ hệ thống liên quan |
-| HTTPS authentication required | Username/token/client certificate theo cơ chế provider |
-| Laptop đạt nhưng Argo CD lỗi | Mạng, DNS, proxy, trust store và dữ liệu đã nạp phía Argo CD |
-| Sửa rồi lại về dữ liệu cũ | Git/Helm/controller nào đang quản lý ConfigMap? |
-| Repo đạt nhưng Application lỗi | Project, revision/path, render và nguồn phụ |
+| Unknown SSH host key | Is there an entry for the right host/port and key type? |
+| Host key differs from old data | Is there a valid server change, wrong DNS/proxy, or abnormal network path? |
+| SSH import fails | Valid known_hosts, not using fingerprint/private key/hashed entry via CLI/UI |
+| SSH publickey rejected | Client credentials and Git permissions, not just known hosts |
+| HTTPS unknown authority | Right CA, complete bundle, and configured under the right hostname |
+| HTTPS hostname mismatch | URL host, SNI, certificate SAN, and real endpoint/proxy |
+| Certificate expired/not yet valid | Certificate validity window and related system clocks |
+| HTTPS authentication required | Username/token/client certificate per provider mechanism |
+| Laptop works but Argo CD fails | Network, DNS, proxy, trust store, and loaded data on Argo CD side |
+| Edited then reverted to old data | Which Git/Helm/controller manages the ConfigMap? |
+| Repo passes but Application fails | Project, revision/path, render, and secondary sources |
 
-Khi một Git server có nhiều backend sau load balancer, lỗi lúc có lúc không có thể liên quan chứng chỉ/key không thống nhất hoặc đường truy cập khác nhau. Kiểm tra dữ liệu quan sát được theo từng thời điểm và phối hợp đội quản trị thay vì chấp nhận tùy ý mọi key mới.
+When a Git server has multiple backends behind a load balancer, intermittent failures may relate to inconsistent certificates/keys or different access paths. Inspect the observed data per occurrence and coordinate with the admin team instead of arbitrarily accepting any new key.
 
-Sau bài học, bạn cần giải thích được trust nào dành cho SSH, trust nào dành cho HTTPS, dữ liệu đã được xác minh bằng gì và Argo CD đã thực sự dùng nó thành công ra sao. Cấu hình đúng gồm cả dữ liệu đúng, đúng host/cổng, đúng nơi quản lý và phép kiểm tra truy cập thực tế.
+After this lesson, you should be able to explain which trust applies to SSH, which applies to HTTPS, how the data was verified, and how Argo CD actually used it successfully. A proper configuration includes valid data, the right host/port, the right authoritative management location, and an actual access check.

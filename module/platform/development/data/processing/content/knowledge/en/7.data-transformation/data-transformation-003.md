@@ -1,21 +1,21 @@
-# Làm phẳng collection hoặc cấu trúc lồng nhau
+# Flattening Collections or Nested Structures
 
-> **Biến đổi dữ liệu · DATA_PROCESSING** — Trong một pipeline xử lý dữ liệu, một bản ghi đầu vào có thể chứa **nhiều bản ghi con**: đơn hàng có danh sách sản phẩm, khách hàng có nhiều địa chỉ, sự kiện có các phần tử payload, hoặc file JSON có mảng nằm trong mảng. **Làm phẳng** (*flatten*) chuyển cấu trúc lồng nhau thành luồng phần tử ở cấp cần xử lý. Trong Java Collections và Stream API, công cụ quan trọng nhất là `flatMap`. Hiểu đúng phép biến đổi này giúp chuẩn hóa, lọc, join, gom nhóm và tổng hợp mà không đếm nhầm bản ghi hoặc làm mất ngữ cảnh cha.
+> **Data Transformation · DATA_PROCESSING** — In a data processing pipeline, an input record can contain **multiple child records**: an order has a list of items, a customer has multiple addresses, an event has payload elements, or a JSON file has arrays nested inside arrays. **Flattening** converts a nested structure into a stream of elements at the target granularity. In Java Collections and the Stream API, the primary tool is `flatMap`. Understanding this transformation thoroughly helps normalize, filter, join, group, and aggregate without miscounting records or losing parent context.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `map` với `flatMap`, nhận biết đầu vào kiểu `Stream<List<T>>` và đầu ra kiểu `Stream<T>`.
-2. Chọn **đơn vị bản ghi** trước và sau khi làm phẳng: từ **đơn hàng** sang **dòng sản phẩm**, từ **sự kiện** sang **bản ghi con**, hoặc từ **cây** sang **các nút**.
-3. Giữ thuộc tính của bản ghi cha như `orderId`, `customerId`, thời gian sự kiện hoặc metadata khi xuất từng bản ghi con.
-4. Quy định rõ xử lý collection rỗng, thiếu, `null`, bản ghi con sai định dạng, trùng khóa và lỗi join.
-5. Viết pipeline Java 17 có `flatMap`, `Optional.stream`, `groupingBy` và `BigDecimal`; đối soát số bản ghi và tiền trước/sau mỗi bước.
-6. Dự đoán chi phí bộ nhớ, việc nở số dòng và tác động tới batch, streaming, phân vùng, state, cửa sổ thời gian và backpressure.
+1. Distinguish `map` from `flatMap`, recognizing inputs of type `Stream<List<T>>` and outputs of type `Stream<T>`.
+2. Choose the **record grain** before and after flattening: from **order** to **line item**, from **event** to **child record**, or from **tree** to **nodes**.
+3. Preserve parent attributes such as `orderId`, `customerId`, event timestamps, or metadata when emitting each child record.
+4. Define explicit rules for empty, missing, or `null` collections, malformed child records, key collisions, and join errors.
+5. Write Java 17 pipelines using `flatMap`, `Optional.stream`, `groupingBy`, and `BigDecimal`; reconcile record counts and monetary amounts before and after each step.
+6. Anticipate memory cost, row inflation, and impacts on batch, streaming, partitioning, state, time windows, and backpressure.
 
-## 2. Vì sao dữ liệu cần làm phẳng?
+## 2. Why Does Data Need to Be Flattened?
 
-Xét hai đơn hàng:
+Consider two orders:
 
 ```json
 [
@@ -37,9 +37,9 @@ Xét hai đơn hàng:
 ]
 ```
 
-Dữ liệu đang có **hai đơn hàng** nhưng **ba dòng sản phẩm**. Nếu câu hỏi là “có bao nhiêu đơn?”, đáp án là **2**; nếu câu hỏi là “có bao nhiêu dòng sản phẩm?”, đáp án là **3**; nếu câu hỏi là “đã bán bao nhiêu sản phẩm?”, đáp án là **4 đơn vị** (`2 + 1 + 1`). Ba con số mô tả các đại lượng khác nhau.
+The dataset has **two orders** but **three line items**. If the question is "how many orders?", the answer is **2**; if the question is "how many line items?", the answer is **3**; if the question is "how many product units were sold?", the answer is **4 units** (`2 + 1 + 1`). These three numbers measure different quantities.
 
-Làm phẳng từ cấp đơn sang cấp dòng sản phẩm:
+Flattening from order level to line-item level:
 
 | orderId | customerId | lineId | sku | quantity | unitPrice |
 |---|---|---|---|---:|---:|
@@ -47,11 +47,11 @@ Làm phẳng từ cấp đơn sang cấp dòng sản phẩm:
 | O-101 | C01 | L-2 | BOOK | 1 | 50000 |
 | O-102 | C02 | L-1 | BAG | 1 | 80000 |
 
-Khi làm phẳng, các thuộc tính cha `orderId` và `customerId` được **sao vào mỗi dòng con** để các bước sau có thể join, đối soát hoặc trả ngược về đơn hàng. `lineId=L-1` xuất hiện trong **hai** đơn khác nhau mà không nhất thiết là trùng: khóa của dòng sản phẩm có thể cần là **`(orderId, lineId)`**.
+When flattening, parent attributes `orderId` and `customerId` are **copied onto each child row** so subsequent steps can join, reconcile, or trace back to the order. `lineId=L-1` appears in **two** different orders without necessarily being a duplicate: the line-item key likely needs to be **`(orderId, lineId)`**.
 
 ```mermaid
 flowchart LR
-    A["Order O-101<br/>items: [PEN, BOOK]"] --> F["flatMap: tách từng item<br/>và mang theo orderId"]
+    A["Order O-101<br/>items: [PEN, BOOK]"] --> F["flatMap: split each item<br/>and carry orderId"]
     B["Order O-102<br/>items: [BAG]"] --> F
     F --> P["O-101 / PEN"]
     F --> Q["O-101 / BOOK"]
@@ -61,19 +61,19 @@ flowchart LR
     R --> G
 ```
 
-**Hợp đồng dữ liệu quan trọng nhất** là: *trước làm phẳng một phần tử đại diện cho gì, sau làm phẳng một phần tử đại diện cho gì?* Nếu không ghi rõ, báo cáo dễ dùng `COUNT(*)` để đếm dòng sản phẩm rồi nhầm thành số đơn.
+**The most important data contract question** is: *before flattening, what does one element represent, and after flattening, what does one element represent?* Without stating this, reports easily use `COUNT(*)` over line items and mistake it for order count.
 
-## 3. `map` và `flatMap` khác nhau thế nào?
+## 3. How Do `map` and `flatMap` Differ?
 
-### 3.1. `map`: mỗi đầu vào tạo một giá trị đầu ra
+### 3.1. `map`: Each Input Produces One Output Value
 
-Về kiểu dữ liệu, `map` biến đổi `Stream<T>` thành `Stream<R>`:
+In terms of types, `map` transforms `Stream<T>` into `Stream<R>`:
 
 ```java
 <R> Stream<R> map(Function<? super T, ? extends R> mapper)
 ```
 
-Ví dụ, giữ nguyên danh sách con nhưng chuyển về chữ hoa:
+For example, keeping the sub-lists intact while converting strings to uppercase:
 
 ```java
 List<List<String>> nested = List.of(
@@ -90,11 +90,11 @@ List<List<String>> upperGroups = nested.stream()
 // [[PEN, BOOK], [], [BAG]]
 ```
 
-`map` thay **giá trị ở mỗi vị trí**. Kết quả vẫn là **danh sách các danh sách**.
+`map` replaces **the value at each position**. The result remains a **list of lists**.
 
-### 3.2. `flatMap`: mỗi đầu vào tạo 0, 1 hoặc nhiều phần tử đầu ra
+### 3.2. `flatMap`: Each Input Produces 0, 1, or Many Output Elements
 
-`flatMap` nhận một hàm tạo ra `Stream<R>` cho từng phần tử nguồn, rồi nối các stream con thành một stream kết quả:
+`flatMap` takes a function that produces a `Stream<R>` for each source element, then concatenates the sub-streams into one result stream:
 
 ```java
 <R> Stream<R> flatMap(
@@ -109,19 +109,19 @@ List<String> flat = nested.stream()
 // [PEN, BOOK, BAG]
 ```
 
-Dòng `List.of()` rỗng tạo ra **0 phần tử** sau `flatMap`. Hai nhóm còn lại tạo ra 2 và 1 phần tử. Vì `List` có thứ tự và pipeline chạy tuần tự nên thứ tự trong ví dụ được giữ nguyên. Nếu thứ tự có ý nghĩa nghiệp vụ, hãy công bố và bảo đảm điều đó bằng khóa/thứ tự ổn định khi chuyển sang nguồn không có thứ tự hoặc chạy phân tán.
+The empty `List.of()` produces **0 elements** after `flatMap`. The remaining two groups yield 2 and 1 elements. Because `List` is ordered and the pipeline runs sequentially, element order in the example is preserved. If order is business-significant, declare and enforce it via stable keys/sorting when moving to unordered sources or distributed execution.
 
-| Phép | Kiểu biến đổi | Ví dụ kết quả | Điều đáng chú ý |
+| Operation | Type Transformation | Example Result | Key Note |
 |---|---|---|---|
-| `map(List::stream)` | `Stream<List<T>> → Stream<Stream<T>>` | Stream chứa ba stream con | Cấu trúc vẫn lồng |
-| `map(List::size)` | `Stream<List<T>> → Stream<Integer>` | `[2,0,1]` | Mỗi nhóm cho một số đếm |
-| `flatMap(List::stream)` | `Stream<List<T>> → Stream<T>` | `[PEN,BOOK,BAG]` | Bỏ một cấp collection |
-| `flatMap(x -> Stream.of(...))` | `Stream<T> → Stream<R>` | 0..n đầu ra mỗi `x` | Có thể mở rộng hoặc loại phần tử |
-| `flatMap(Optional::stream)` | `Stream<Optional<T>> → Stream<T>` | Chỉ còn giá trị có mặt | Phù hợp khi phép tính có thể không tạo kết quả |
+| `map(List::stream)` | `Stream<List<T>> → Stream<Stream<T>>` | Stream containing three sub-streams | Structure remains nested |
+| `map(List::size)` | `Stream<List<T>> → Stream<Integer>` | `[2,0,1]` | One count per group |
+| `flatMap(List::stream)` | `Stream<List<T>> → Stream<T>` | `[PEN,BOOK,BAG]` | Removes one collection level |
+| `flatMap(x -> Stream.of(...))` | `Stream<T> → Stream<R>` | 0..n outputs per `x` | Can expand or filter elements |
+| `flatMap(Optional::stream)` | `Stream<Optional<T>> → Stream<T>` | Only present values remain | Useful when computation may yield no result |
 
-### 3.3. `flatMap` không chỉ dùng cho `List<List<T>>`
+### 3.3. `flatMap` Is Not Only for `List<List<T>>`
 
-Một biểu thức `flatMap` có thể chuyển bất kỳ phần tử nào thành một stream con. Ví dụ:
+A `flatMap` expression can turn any element into a sub-stream. For example:
 
 ```java
 List<String> tokens = List.of("java stream", "data processing")
@@ -131,78 +131,78 @@ List<String> tokens = List.of("java stream", "data processing")
 // [java, stream, data, processing]
 ```
 
-Đây cũng là làm phẳng: **một chuỗi chứa nhiều từ** trở thành nhiều phần tử. Nếu giá trị của bản ghi cha có metadata cần bảo tồn, không nên chỉ trả token trần như ví dụ; hãy tạo một record như `Token(sourceId, position, value)`.
+This is also flattening: **one string containing multiple words** becomes multiple elements. If the parent record carries metadata that must be preserved, do not emit bare tokens like in the snippet above; create a record such as `Token(sourceId, position, value)`.
 
-## 4. Lược đồ, khóa và số dòng khi làm phẳng
+## 4. Schema, Keys, and Row Counts When Flattening
 
-Giả sử tập dữ liệu có `N` bản ghi cha. Bản ghi thứ `i` có `kᵢ` bản ghi con được chấp nhận. Khi làm phẳng một cấp, số dòng đầu ra là:
+Suppose a dataset has `N` parent records, and the `i`-th record has `kᵢ` accepted child records. When flattening one level, the output row count is:
 
 \[
 M = \sum_{i=1}^{N} k_i
 \]
 
-Vì vậy, **`M` có thể nhỏ hơn, bằng hoặc lớn hơn `N`**. Không được mặc định một bước biến đổi luôn giữ nguyên số dòng như một phép `map` đơn giản.
+Therefore, **`M` can be less than, equal to, or greater than `N`**. Never assume a transformation step preserves row count like a simple `map`.
 
-| Trường hợp | Trước | Sau `flatMap` | Ý nghĩa |
+| Case | Before | After `flatMap` | Meaning |
 |---|---:|---:|---|
-| Một đơn có 3 dòng sản phẩm | 1 đơn | 3 dòng | Phình số dòng có chủ đích |
-| Một đơn có 1 dòng | 1 đơn | 1 dòng | Giữ số dòng |
-| Đơn có danh sách rỗng | 1 đơn | 0 dòng | Đơn biến mất ở đầu ra cấp item |
-| Một đơn có `items=null` | 1 đơn | Chưa xác định | Phải chọn chính sách lỗi/thiếu |
-| Có `N` đơn, mỗi đơn trung bình `k` item | `N` | Xấp xỉ `N × k` | Cần ước lượng tài nguyên và tải |
+| One order with 3 line items | 1 order | 3 rows | Intentional row expansion |
+| One order with 1 line item | 1 order | 1 row | Same row count |
+| Order with empty list | 1 order | 0 rows | Order disappears at item-level output |
+| Order with `items=null` | 1 order | Undefined | Must choose an error/missing policy |
+| `N` orders, average `k` items each | `N` | Approximately `N × k` | Must estimate resources and load |
 
-### Trường hợp danh sách rỗng và `null`
+### Empty Lists and `null`
 
-Một collection **rỗng hợp lệ** và một collection **không được cung cấp** thường không đồng nghĩa:
+A **valid empty collection** and an **unprovided collection** rarely mean the same thing:
 
-- `items=[]`: nguồn tuyên bố đơn có **0 dòng sản phẩm**; có thể hợp lệ trong một hệ thống nháp.
-- `items=null` hoặc thiếu `items`: có thể là dữ liệu lỗi, nguồn chưa tải xong hoặc schema thay đổi.
-- `items` chứa một phần tử `null`: bản ghi con có lỗi, cần chính sách riêng.
+- `items=[]`: source states the order has **0 line items**; may be valid in a draft order system.
+- `items=null` or missing `items`: may indicate bad data, incomplete load, or schema drift.
+- `items` containing a `null` element: malformed child record requiring an explicit policy.
 
-Cách viết `Optional.ofNullable(order.items()).orElse(List.of()).stream()` **ép cả `null` về rỗng**; chỉ dùng khi hợp đồng cho phép. Trong báo cáo doanh thu, việc âm thầm chuyển `null` thành rỗng có thể làm mất tiền mà không có cảnh báo. Nếu `items` là bắt buộc, hãy **kiểm tra và cách ly bản ghi sai** trước khi `flatMap`.
+Writing `Optional.ofNullable(order.items()).orElse(List.of()).stream()` **forces `null` into empty**; use only when the contract permits. In revenue reporting, silently turning `null` into empty can drop money without any warning. If `items` is required, **validate and quarantine invalid records** before `flatMap`.
 
-### Tránh nhầm khóa sau khi nhân bản thuộc tính cha
+### Avoid Confusing Keys After Copying Parent Attributes
 
-Ví dụ sau làm phẳng có hai dòng `(O-101,L-1)` và `(O-101,L-2)`. Khi cần khử trùng:
+For example, flattening yields `(O-101,L-1)` and `(O-101,L-2)`. When deduplicating:
 
-- Dùng `orderId` một mình sẽ làm mất một dòng sản phẩm hợp lệ.
-- Dùng `lineId` một mình có thể gộp nhầm các dòng ở những đơn khác nhau.
-- Dùng `(orderId, lineId)` phù hợp nếu `lineId` chỉ duy nhất **trong mỗi đơn**.
-- Với sự kiện gửi lại, còn cần `eventId` hoặc `(orderId, version)` để biết đây là bản sao hay bản cập nhật.
+- Using `orderId` alone drops a valid line item.
+- Using `lineId` alone may falsely merge lines from different orders.
+- Using `(orderId, lineId)` fits if `lineId` is unique **within each order**.
+- For redelivered events, you also need `eventId` or `(orderId, version)` to distinguish duplicates from updates.
 
-Khi input có các bản sửa hoặc hoàn tiền, không thể chỉ `distinct()` toàn bộ dữ liệu sau `flatMap`; cần chính sách phiên bản và bù trừ theo nghiệp vụ.
+When inputs include amendments or refunds, you cannot simply run `distinct()` across the whole dataset after `flatMap`; you need versioning and adjustment policies aligned with business rules.
 
-## 5. Thiết kế pipeline: đơn hàng có nhiều dòng sản phẩm
+## 5. Pipeline Design: Orders with Multiple Line Items
 
-Đầu vào chứa đơn hàng và danh sách các dòng; bảng khách hàng cho biết khu vực. Mục tiêu: **tổng doanh thu theo ngày và khu vực**, trong đó giá trị một dòng là:
+Input contains orders and line item lists; a customer table maps customers to regions. Goal: **total revenue by day and region**, where line value is:
 
 \[
 \text{lineAmount} = \text{quantity} \times \text{unitPrice}
 \]
 
-Trong ví dụ, giá là VND nguyên đơn vị và không áp dụng thuế, phí vận chuyển hay giảm giá. Trong hệ thống thực tế, cách phân bổ giảm giá cấp đơn xuống dòng sản phẩm phải được định nghĩa trước để tổng không bị sai.
+In this example, prices are integer VND with no tax, shipping fee, or discounts. In production systems, how order-level discounts are allocated down to line items must be defined upfront so totals do not drift.
 
-Các bước logic:
+Logical steps:
 
 ```mermaid
 flowchart LR
-    I["List<Order>"] --> F["Lọc PAID"]
-    F --> L["flatMap items<br/>giữ metadata đơn"]
-    L --> V{"Validate từng item"}
-    V -->|Lỗi| E["Dòng lỗi có mã"]
-    V -->|Hợp lệ| J["Join region"]
-    J -->|Thiếu tham chiếu| U["Dòng chưa khớp"]
-    J -->|Khớp| G["groupBy(day, region)"]
-    G --> S["SUM tiền<br/>COUNT dòng<br/>SUM số lượng"]
+    I["List<Order>"] --> F["Filter PAID"]
+    F --> L["flatMap items<br/>keep order metadata"]
+    L --> V{"Validate each item"}
+    V -->|Error| E["Error line with code"]
+    V -->|Valid| J["Join region"]
+    J -->|Missing reference| U["Unmatched line"]
+    J -->|Matched| G["groupBy(day, region)"]
+    G --> S["SUM amount<br/>COUNT lines<br/>SUM quantity"]
 ```
 
-**Chính sách lỗi của ví dụ:** một dòng sản phẩm sai được cách ly riêng; các dòng hợp lệ khác trong cùng đơn vẫn có thể được tính. Đây là lựa chọn để minh họa `flatMap` và theo dõi số dòng. Trong hệ thống tài chính bắt buộc **đơn phải hoàn toàn hợp lệ mới được ghi nhận doanh thu**, cần thay đổi chính sách thành **loại/cách ly toàn bộ đơn** nếu bất kỳ dòng nào sai. Không nên sử dụng chính sách chấp nhận một phần mà không có sự đồng ý của nghiệp vụ.
+**Example error policy:** an invalid line item is quarantined individually; other valid lines in the same order can still be counted. This choice illustrates `flatMap` and line-level accounting. In financial systems requiring **an order to be completely valid before recognizing revenue**, change the policy to **reject/quarantine the entire order** if any line is invalid. Never adopt partial acceptance without business sign-off.
 
-**Chính sách join:** dùng inner join với khách hàng theo `customerId`; dòng hợp lệ không tìm được khu vực được đếm và theo dõi riêng. `Map` tham chiếu bảo đảm một `customerId` có tối đa một khu vực trong ví dụ.
+**Join policy:** inner join with customers on `customerId`; valid lines with no matching region are counted and tracked separately. The reference `Map` ensures at most one region per `customerId` in this example.
 
-## 6. Java 17: làm phẳng, kiểm tra, join và tổng hợp
+## 6. Java 17: Flattening, Validation, Join, and Aggregation
 
-Ví dụ dưới đây chạy độc lập trên **Java 17+**. `RawOrder` chứa `List<RawLine>`; `flatMap` biến từng dòng con thành một `ParseResult` kèm ID của đơn cha. Các hàm xử lý không tự ghi database hoặc gọi mạng.
+The example below runs standalone on **Java 17+**. `RawOrder` contains `List<RawLine>`; `flatMap` turns each child line into a `ParseResult` carrying the parent order ID. Processing functions do not write to a database or call the network.
 
 ```java
 import java.math.BigDecimal;
@@ -304,13 +304,13 @@ public class FlattenOrderDemo {
         Map<String, String> regionByCustomer =
             Map.of("C01", "Bắc", "C02", "Nam");
 
-        // Mỗi RawOrder còn có nhiều RawLine. Chỉ duyệt các đơn PAID.
+        // Each RawOrder has multiple RawLines. Process PAID orders only.
         List<RawOrder> paid = source.stream()
             .filter(o -> "PAID".equals(normalize(o.status())))
             .toList();
 
-        // flatMap: 1 đơn -> 0..n kết quả, kèm metadata của đơn cha.
-        // Hợp đồng của ví dụ yêu cầu lines != null.
+        // flatMap: 1 order -> 0..n results, carrying parent order metadata.
+        // This example's contract requires lines != null.
         List<ParseResult> parsed = paid.stream()
             .flatMap(order -> order.lines().stream()
                 .map(line -> parseLine(order, line)))
@@ -326,7 +326,7 @@ public class FlattenOrderDemo {
             .map(result -> ((Accepted) result).line())
             .toList();
 
-        // Tra bảng tham chiếu: mỗi dòng có thể tạo 0 hoặc 1 EnrichedLine.
+        // Reference lookup: each line can emit 0 or 1 EnrichedLine.
         List<String> unmatched = clean.stream()
             .filter(line -> !regionByCustomer.containsKey(line.customerId()))
             .map(line -> line.orderId() + "/" + line.lineId())
@@ -382,7 +382,7 @@ public class FlattenOrderDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 orders=6 paid=5 flatLines=6 clean=5 invalid=1 joined=4 unmatched=1 groups=2
@@ -392,18 +392,18 @@ REJECT O-106/L-1 INVALID_UNIT_PRICE
 UNMATCHED O-104/L-1
 ```
 
-### Phân tích số liệu từng chặng
+### Stage-by-Stage Metric Breakdown
 
-| Chặng | Số lượng | Diễn giải |
+| Stage | Count | Interpretation |
 |---|---:|---|
-| Đơn đầu vào | 6 | Sáu `RawOrder` |
-| Đơn `PAID` | 5 | Bỏ `O-103` có `status=CANCELLED` |
-| Dòng con sau `flatMap` | 6 | `O-101`: 2; `O-102`: 2; `O-104`: 1; `O-105`: 0; `O-106`: 1 |
-| Dòng hợp lệ | 5 | Một dòng của `O-106` sai giá |
-| Dòng sau join | 4 | Dòng `O-104` thiếu tham chiếu `C99` |
-| Nhóm đầu ra | 2 | Một nhóm Bắc, một nhóm Nam |
+| Input orders | 6 | Six `RawOrder` instances |
+| `PAID` orders | 5 | Excludes `O-103` with `status=CANCELLED` |
+| Child lines after `flatMap` | 6 | `O-101`: 2; `O-102`: 2; `O-104`: 1; `O-105`: 0; `O-106`: 1 |
+| Valid lines | 5 | One line in `O-106` has invalid price |
+| Lines after join | 4 | Line `O-104` missing reference `C99` |
+| Output groups | 2 | One North (`Bắc`) group, one South (`Nam`) group |
 
-Các bất biến cần kiểm tra:
+Invariants to verify:
 
 ```text
 flatLines = validLines + invalidLines
@@ -417,16 +417,16 @@ SUM(report.quantity) = 3 + 4 = 7
 SUM(report.revenue) = 70000 + 110000 = 180000 VND
 
 SUM(valid paid lineAmount) = 200000 VND
-200000 - 180000 = 20000 VND  (O-104 chưa khớp khách hàng)
+200000 - 180000 = 20000 VND  (O-104 unmatched customer)
 ```
 
-**Không suy ra `orderCount=4` từ `lineCount=4`.** Báo cáo hiện đếm **dòng sản phẩm**, còn số đơn thực sự có dòng được tính là **2** (`O-101` và `O-102`). Nếu muốn thêm `orderCount` vào mỗi nhóm, phải tính **số `orderId` phân biệt trong nhóm**, đồng thời kiểm tra nguyên tắc một đơn có thể thuộc một hay nhiều nhóm. Cũng không dùng số lượng dòng để suy ra **tổng số đơn `PAID`**, vì có đơn `O-105` có danh sách rỗng.
+**Do not infer `orderCount=4` from `lineCount=4`.** The report counts **line items**, whereas the actual number of orders contributing lines is **2** (`O-101` and `O-102`). To add `orderCount` per group, count **distinct `orderId` values within each group**, while checking whether a single order can span multiple groups. Likewise, do not infer **total `PAID` orders** from the line count, since `O-105` has an empty list.
 
-## 7. Giữ ngữ cảnh cha và phân biệt nhiều kiểu làm phẳng
+## 7. Preserving Parent Context and Distinguishing Flattening Patterns
 
-### 7.1. Dùng `flatMap` trực tiếp với record lồng nhau
+### 7.1. Using `flatMap` Directly with Nested Records
 
-Cách viết phổ biến:
+Common idiom:
 
 ```java
 record Customer(String id, List<String> emails) {}
@@ -438,18 +438,18 @@ List<EmailOwner> owners = customers.stream()
     .toList();
 ```
 
-Hàm lambda bên trong vẫn nhìn thấy `customer`, nên mỗi dòng kết quả giữ được `customerId`. Nếu chỉ dùng:
+The inner lambda still has `customer` in scope, so every emitted row preserves `customerId`. Writing only:
 
 ```java
 customers.stream()
     .flatMap(customer -> customer.emails().stream())
 ```
 
-thì kết quả chỉ còn email, làm mất thông tin chủ sở hữu.
+leaves only emails and loses ownership information.
 
-### 7.2. `flatMap(Optional::stream)` cho kết quả có thể thiếu
+### 7.2. `flatMap(Optional::stream)` for Optional Results
 
-Ví dụ một phép chuẩn hóa trả `Optional<CleanItem>`:
+Suppose normalization returns `Optional<CleanItem>`:
 
 ```java
 List<CleanItem> clean = rawItems.stream()
@@ -458,11 +458,11 @@ List<CleanItem> clean = rawItems.stream()
     .toList();
 ```
 
-Cách này gọn, nhưng khi dữ liệu bị loại, **lý do có thể mất**. Nếu cần kiểm chứng, hãy trả kết quả phân loại như `Accepted`/`Rejected` rồi thống kê các nhánh, như ví dụ chính.
+This is concise, but when data is dropped, **the reason can be lost**. When auditability is needed, return a classified result such as `Accepted`/`Rejected` and tally each branch as shown in the main example.
 
-### 7.3. Làm phẳng nhiều cấp
+### 7.3. Multi-Level Flattening
 
-Giả sử dữ liệu có thứ bậc `Customer → Orders → Lines`:
+Suppose the hierarchy is `Customer → Orders → Lines`:
 
 ```java
 record Customer(String id, List<Order> orders) {}
@@ -480,150 +480,150 @@ List<CustomerLine> result = customers.stream()
     .toList();
 ```
 
-Mỗi `flatMap` ở đây bỏ **một cấp lồng**. Nếu một `customer` có nhiều `orders` và mỗi `order` có nhiều `lines`, số dòng đầu ra bằng tổng số dòng sản phẩm thuộc tất cả đơn của tất cả khách, không phải tích đơn giản của hai số đếm trung bình nếu các đơn có số dòng khác nhau.
+Each `flatMap` here removes **one level of nesting**. If a `customer` has multiple `orders` and each `order` has multiple `lines`, the output row count equals the sum of line items across all orders of all customers, not a simple product of averages if orders have varying line counts.
 
-### 7.4. Làm phẳng cây hoặc JSON đệ quy
+### 7.4. Flattening Trees or Recursive JSON
 
-Với JSON lồng nhiều tầng có độ sâu không cố định, `flatMap` một lần chỉ bỏ **một tầng**; muốn duyệt cây cần định nghĩa rõ:
+For multi-level JSON of arbitrary depth, a single `flatMap` removes only **one level**; tree traversal requires explicitly defining:
 
-- Điều kiện dừng ở nút lá.
-- Cách nhận diện kiểu nút (object, array, primitive).
-- Đường dẫn gốc như `orders[0].items[1].sku` để truy nguyên.
-- Chiến lược xử lý cây quá sâu, vòng tham chiếu trong cấu trúc đối tượng, khóa trùng và giới hạn tài nguyên.
+- Leaf-node stopping conditions.
+- Node type detection (object, array, primitive).
+- Root path notation such as `orders[0].items[1].sku` for provenance.
+- Strategies for excessive depth, reference cycles in object graphs, duplicate keys, and resource bounds.
 
-Với cây lớn, đệ quy sâu có thể làm tràn stack; cần xem xét duyệt bằng stack/queue tường minh. Khi chuyển JSON có array thành bảng, phải công bố liệu có giữ thứ tự phần tử hay chỉ giữ tập giá trị.
+For deep trees, deep recursion can overflow the stack; consider iterative traversal with an explicit stack or queue. When converting JSON containing arrays into tabular rows, declare whether element order or only set membership is preserved.
 
-## 8. Phân biệt làm phẳng với `join` và `groupingBy`
+## 8. Distinguishing Flattening from `join` and `groupingBy`
 
-Cả ba phép đều có thể thay đổi hình dạng dữ liệu, nhưng mục đích khác nhau:
+All three operations change data shape, but their purposes differ:
 
-| Phép | Biến đổi | Ví dụ |
+| Operation | Transformation | Example |
 |---|---|---|
-| **`map`** | 1 → 1 | Chuyển chuỗi đơn giá thành `BigDecimal` |
-| **`flatMap`** | 1 → 0..n | Một đơn thành nhiều dòng sản phẩm |
-| **`filter`** | 1 → 0 hoặc 1 | Giữ dòng có số lượng dương |
-| **`join`** | Kết hợp hai tập theo khóa, có thể 0..n kết quả/khóa | Bổ sung khu vực theo khách hàng |
-| **`groupingBy`/aggregate** | Nhiều bản ghi → một tổng hợp theo nhóm | Cộng doanh thu theo `(day, region)` |
+| **`map`** | 1 → 1 | Parse unit price string into `BigDecimal` |
+| **`flatMap`** | 1 → 0..n | One order into multiple line items |
+| **`filter`** | 1 → 0 or 1 | Keep lines with positive quantity |
+| **`join`** | Combine two sets by key; 0..n results/key | Enrich customer region |
+| **`groupingBy`/aggregate** | Multiple records → one aggregate per group | Sum revenue by `(day, region)` |
 
-`flatMap` **không tự join** với một bảng khác. Khi `flatMap` được dùng để triển khai join thủ công, phải bảo đảm hợp đồng khóa và cardinality. Ví dụ `customerRegions.get(customerId)` chỉ trả một khu vực; nếu dữ liệu tham chiếu có nhiều khu vực trên cùng khóa, join có thể nhân dòng và doanh thu bị cộng nhiều lần. Đây là lỗi mô hình hóa, không phải lỗi của `flatMap`.
+`flatMap` **does not automatically join** with another table. When `flatMap` is used to implement a manual lookup/join, verify the key and cardinality contract. For instance, `customerRegions.get(customerId)` returns at most one region; if reference data has multiple regions for the same key, a join can multiply rows and double-count revenue. That is a modeling mistake, not a flaw in `flatMap`.
 
-Thứ tự các phép cũng có ý nghĩa:
+Operation ordering also matters:
 
-- **Lọc đơn `PAID` trước `flatMap`:** không sinh những dòng sản phẩm của đơn không thanh toán; giảm khối lượng trung gian.
-- **Lọc theo `sku` sau `flatMap`:** lúc đó mỗi phần tử đã là một dòng sản phẩm có `sku`; nếu lọc theo đơn bằng `anyMatch` thì có thể giữ cả các item không thỏa.
-- **Tổng hợp sau làm phẳng:** tính `SUM(quantity × unitPrice)` ở cấp dòng; nếu vừa dùng tổng tiền đơn hàng vừa cộng tiếp tiền dòng con sẽ đếm trùng.
+- **Filter `PAID` orders before `flatMap`:** avoids emitting line items for unpaid orders, reducing intermediate volume.
+- **Filter by `sku` after `flatMap`:** each element is now a line item with a `sku`; filtering at the order level with `anyMatch` would keep non-matching items too.
+- **Aggregate after flattening:** compute `SUM(quantity × unitPrice)` at the line level; using both order totals and summing child line amounts double-counts.
 
-Khi muốn giữ các đơn không có dòng sản phẩm trong báo cáo ở **cấp đơn**, không nên dùng `flatMap` trực tiếp mà mất các đơn đó. Có thể tính thống kê cấp đơn riêng, hoặc dùng mô hình tương đương **left outer unnest** nếu hệ thống hỗ trợ, với trường con có thể `null`. Không tự tạo dòng giả có số tiền 0 trừ khi hợp đồng nghiệp vụ cho phép.
+When you must keep orders with zero line items in an **order-level** report, do not use `flatMap` directly and lose those orders. Compute order-level statistics separately, or use the equivalent of a **left outer unnest** if supported, allowing child columns to be `null`. Never synthesize dummy zero-amount lines unless business contracts explicitly allow it.
 
-## 9. Hiệu năng và bộ nhớ của `flatMap`
+## 9. Performance and Memory of `flatMap`
 
-Làm phẳng có thể tạo **nhiều phần tử hơn đầu vào**, vì vậy cần theo dõi **fan-out**: số dòng con trên mỗi dòng cha.
+Flattening can generate **far more elements than inputs**, so monitor **fan-out**: the number of child rows per parent row.
 
-Ví dụ 1 triệu đơn, trung bình 8 dòng sản phẩm mỗi đơn: đầu ra có khoảng **8 triệu dòng sản phẩm**. Đây là ước lượng quy mô, chưa tính trường hợp đơn có hàng nghìn dòng hoặc phân bố lệch.
+For example, 1 million orders averaging 8 line items each produce about **8 million line items**. That is a baseline scale estimate, before accounting for orders with thousands of lines or skewed distributions.
 
-Trong Java:
+In Java:
 
-- `list.stream().flatMap(...).collect(...)` có thể xử lý phần tử theo pipeline mà không nhất thiết tạo sẵn một `List` chứa toàn bộ kết quả.
-- Nếu gọi `toList()` trên kết quả đã làm phẳng, bộ nhớ của danh sách kết quả và các đối tượng mới thường tăng theo **số dòng sau làm phẳng**.
-- `groupingBy` giữ trạng thái theo **số nhóm**, có thể lớn khi khóa quá chi tiết.
-- Một bước `sorted` thường cần giữ dữ liệu đáng kể; `distinct` có thể cần lưu tập khóa đã thấy.
-- Việc tạo nhiều record mới có overhead cấp phát/GC. Tránh thao tác I/O một lần trên mỗi item nếu có thể batch hoặc pushdown.
-- `parallelStream()` có thể xử lý các nhóm song song trong một JVM, nhưng không tự tạo cơ chế phân tán hay checkpoint. Không mutate `ArrayList`/`HashMap` dùng chung từ lambda nếu muốn kết quả đúng trong môi trường song song.
+- `list.stream().flatMap(...).collect(...)` processes elements through the pipeline without necessarily pre-allocating a `List` holding all outputs.
+- Calling `toList()` on the flattened stream causes the result list and new objects to grow proportionally to **post-flattening row count**.
+- `groupingBy` maintains state proportional to **group count**, which can grow large with high-cardinality keys.
+- `sorted` usually buffers substantial data; `distinct` must track seen keys.
+- Creating many new records adds allocation/GC overhead. Avoid per-item I/O when batching or pushdown is possible.
+- `parallelStream()` can process elements in parallel within a single JVM, but does not provide distributed execution or checkpoints. Never mutate shared `ArrayList`/`HashMap` instances from lambdas in parallel streams.
 
-Muốn hạn chế bộ nhớ, có thể đọc từng order từ database/file, chuyển dòng con và **cập nhật tổng theo khóa** ngay trong một bộ tích lũy. Nhưng phải quản lý rõ nơi lưu trạng thái, chính sách lỗi và khả năng khôi phục. Với dữ liệu rất lớn, việc làm phẳng sớm có thể tăng lưu lượng I/O/mạng; cần cân nhắc lọc theo cha, chọn trường cần thiết và chỉ làm phẳng ở nơi hợp lý.
+To bound memory, read orders incrementally from the database/file, transform child lines, and **update aggregates by key** directly in an accumulator. However, explicitly manage where state lives, error policies, and recovery. At large scale, flattening too early increases I/O and network traffic; consider filtering at the parent level, projecting only needed fields, and flattening only where appropriate.
 
-## 10. Batch, streaming và phân tán: cùng phép làm phẳng, thêm trách nhiệm
+## 10. Batch, Streaming, and Distributed: Same Flattening, Added Responsibilities
 
-### 10.1. Batch: một snapshot hữu hạn
+### 10.1. Batch: A Finite Snapshot
 
-Trong batch, có thể đọc tập file/đơn hàng của một ngày, kiểm tra cấu trúc, làm phẳng, join và tổng hợp thành báo cáo. Để chạy lại cho cùng kết quả cần cố định:
+In batch jobs, you can read a day's files/orders, validate structure, flatten, join, and aggregate into a report. To make reruns reproducible, pin:
 
-- Phiên bản/snapshot dữ liệu nguồn và bảng tham chiếu.
-- Hợp đồng về collection rỗng/`null` và bản ghi sai.
-- Khóa dòng con, version của đơn và quy tắc chống trùng.
-- Quy tắc ghi đầu ra (ví dụ `UPSERT` theo `(day, region, snapshotId)`).
+- Source dataset and reference table version/snapshot.
+- Contracts for empty/`null` collections and invalid records.
+- Child line keys, order version, and deduplication rules.
+- Output write semantics (e.g., `UPSERT` keyed by `(day, region, snapshotId)`).
 
-Khi lỗi xảy ra sau khi đã ghi một phần kết quả, việc chạy lại từ đầu có thể ghi trùng nếu sink không hỗ trợ idempotency hoặc không ghi đè đúng phiên bản.
+When a failure occurs after partial writes, restarting from scratch can duplicate records unless the sink supports idempotency or versioned overwrites.
 
-### 10.2. Streaming: một sự kiện có thể sinh nhiều sự kiện con
+### 10.2. Streaming: One Event Can Emit Many Child Events
 
-Giả sử nguồn gửi `OrderPaid` chứa danh sách item. Khi làm phẳng, **một thông điệp nguồn có thể tạo nhiều thông điệp con**. Cần quyết định:
+Suppose a source emits `OrderPaid` containing an item list. Flattening turns **one source message into multiple child messages**. You must decide:
 
-1. Giữ `eventId` cha và gắn thêm `lineId` hoặc vị trí phần tử để có khóa con ổn định.
-2. Event time của dòng con lấy từ timestamp của đơn hay trường của chính dòng, và gắn vào cửa sổ nào.
-3. Nếu một thông điệp nguồn bị phát lại, các dòng con phải được nhận diện để không cộng trùng.
-4. Nếu một đơn được cập nhật, hoàn tiền hoặc thay thế danh sách dòng, có cần phát **retraction/tombstone** cho dòng cũ hay không.
-5. Cách xử lý một dòng lỗi: cách ly riêng hay không xử lý toàn bộ sự kiện cha.
+1. Preserve the parent `eventId` and attach `lineId` or element position for a stable child key.
+2. Whether child event time comes from the order timestamp or a child field, and which window it enters.
+3. How replayed source messages are recognized so child lines are not double-counted.
+4. Whether order updates, refunds, or list replacements require emitting **retractions/tombstones** for old lines.
+5. Error handling for a single bad line: isolate it individually or withhold the entire parent event.
 
-Ví dụ một `OrderPaid` lúc `09:59` đến sau `10:05`: các dòng con vẫn có thể thuộc cửa sổ event time `[09:55,10:00)`. **Watermark** và chính sách dữ liệu đến muộn quyết định có cập nhật kết quả đã công bố hay không.
+For instance, an `OrderPaid` from `09:59` arrives after `10:05`: its child lines can still belong to event-time window `[09:55,10:00)`. **Watermarks** and allowed lateness policies govern whether already-published results are updated.
 
-State tổng hợp và state chống trùng cần được khôi phục nhất quán với tiến độ đọc; `flatMap` chỉ mô tả phép mở rộng, **không tự cung cấp replay, checkpoint hoặc exactly-once**.
+Aggregate state and deduplication state must recover consistently with read progress; `flatMap` describes only expansion, **and does not provide replay, checkpointing, or exactly-once guarantees**.
 
-### 10.3. Xử lý phân tán và fan-out
+### 10.3. Distributed Processing and Fan-Out
 
-Trong hệ thống phân tán, một partition có các đơn hàng chứa hàng nghìn dòng có thể sinh lượng dữ liệu lớn hơn hẳn các partition khác, gây **skew** và chậm toàn job. Để aggregate theo `(day, region)`, các bản ghi cùng nhóm thường phải được gửi đến nơi tổng hợp hoặc kết hợp qua các bước partial aggregation.
+In distributed systems, a partition holding orders with thousands of lines can generate far more work than other partitions, causing **skew** and slowing the whole job. To aggregate by `(day, region)`, records with the same group key must usually be routed to the same aggregator or combined via partial aggregations.
 
-- **Partition by orderId** thuận lợi để xử lý dòng con của một đơn và chống trùng cấp đơn.
-- **Partition by (day, region)** thuận lợi để tổng hợp doanh thu theo khóa kết quả.
-- Chuyển giữa các kiểu phân vùng có thể cần **shuffle** qua mạng.
-- Nếu lưu state theo khóa/con, cần theo dõi kích thước state, TTL và áp lực lưu trữ.
-- Khi tốc độ nguồn vượt tốc độ xử lý, cơ chế **backpressure/flow control** và giới hạn fan-out rất quan trọng.
+- **Partition by `orderId`** helps process an order's child lines together and deduplicate at the order level.
+- **Partition by `(day, region)`** helps aggregate revenue by output key.
+- Switching between partitioning schemes typically requires a network **shuffle**.
+- When storing keyed/child state, monitor state size, TTL, and storage pressure.
+- When source rates exceed processing capacity, **backpressure/flow control** and fan-out caps are essential.
 
-Một pipeline có logic `flatMap` thuần túy dễ chạy lặp lại trên dữ liệu cố định, nhưng tính đúng toàn hệ thống còn phụ thuộc source offset, xử lý lỗi từng partition, snapshot, state và sink.
+A pipeline with pure `flatMap` logic is easy to rerun over fixed data, yet system-wide correctness still depends on source offsets, per-partition error handling, snapshots, state, and sinks.
 
-## 11. Kiểm chứng và quan sát kết quả
+## 11. Verification and Observability
 
-Bộ chỉ số nên tách **số bản ghi cha**, **số bản ghi con**, **lỗi**, **dòng đã join** và **kết quả tổng hợp**.
+Metric sets should separate **parent counts**, **child counts**, **errors**, **joined rows**, and **aggregated results**.
 
-| Chỉ số | Ý nghĩa | Trong ví dụ |
+| Metric | Meaning | In the Example |
 |---|---|---:|
-| `input_order_count` | Số đơn ở nguồn | 6 |
-| `paid_order_count` | Số đơn đạt điều kiện nghiệp vụ | 5 |
-| `flat_line_count` | Tổng số dòng con được đưa vào validate | 6 |
-| `invalid_line_count` | Dòng con lỗi, cần cách ly | 1 |
-| `valid_line_count` | Dòng con hợp lệ | 5 |
-| `unmatched_line_count` | Dòng hợp lệ thiếu tham chiếu | 1 |
-| `included_line_count` | Dòng vào tổng hợp | 4 |
-| `report_group_count` | Số nhóm đầu ra | 2 |
-| `report_quantity` | Tổng số đơn vị sản phẩm | 7 |
-| `report_revenue` | Doanh thu của các dòng được tính | 180000 VND |
+| `input_order_count` | Source orders received | 6 |
+| `paid_order_count` | Orders meeting business filter | 5 |
+| `flat_line_count` | Total child lines sent to validation | 6 |
+| `invalid_line_count` | Invalid child lines to quarantine | 1 |
+| `valid_line_count` | Valid child lines | 5 |
+| `unmatched_line_count` | Valid lines missing reference match | 1 |
+| `included_line_count` | Lines included in aggregation | 4 |
+| `report_group_count` | Output group count | 2 |
+| `report_quantity` | Total product units | 7 |
+| `report_revenue` | Revenue of included lines | 180000 VND |
 
-Nên thêm **tỷ lệ fan-out** (`flat_line_count / paid_order_count`), phân phối số item/đơn, max items/đơn, độ trễ xử lý, lỗi parse theo nguồn, số khóa join thiếu và số lần retry. Nếu luồng streaming, theo dõi thêm consumer lag, watermark lag và state size.
+Also track **fan-out ratio** (`flat_line_count / paid_order_count`), items-per-order distribution, max items/order, processing latency, parse errors by source, missing join keys, and retry counts. In streaming, also monitor consumer lag, watermark lag, and state size.
 
-Các kiểm thử hữu ích:
+Useful tests:
 
-1. Một danh sách lồng có các nhóm `[a,b]`, `[]`, `[c]` phải làm phẳng ra `[a,b,c]` theo thứ tự trong ví dụ tuần tự.
-2. Đơn có `items=[]` phải không phát dòng con; nhưng vẫn được đếm trong thống kê cấp đơn.
-3. Đơn có `items=null` phải bị từ chối theo hợp đồng hiện tại, không âm thầm biến thành 0 dòng.
-4. Dòng cùng `lineId` nhưng ở **hai đơn khác nhau** phải được xem xét như hai khóa tổng hợp khác nhau `(orderId,lineId)`.
-5. Bản ghi con sai giá cần có mã lỗi và không được âm thầm tính là 0 tiền.
-6. Sau join, số dòng và tổng tiền trước/sau phải đối soát với các dòng không khớp.
-7. Hai thứ tự duyệt khác nhau cần cho cùng **tổng theo nhóm** khi các phép cộng và chính sách chọn bản ghi không phụ thuộc thứ tự.
-8. Phát lại một sự kiện cha trong streaming phải không làm đếm trùng các dòng con nếu hợp đồng yêu cầu chống trùng.
-9. Với đơn thay đổi danh sách item, cần xác định kết quả sửa/thu hồi của các dòng cũ và mới.
+1. A nested list `[a,b]`, `[]`, `[c]` must flatten to `[a,b,c]` in order in the sequential example.
+2. An order with `items=[]` must emit no child rows while still being counted in order-level stats.
+3. An order with `items=null` must be rejected under the current contract, never silently converted to 0 rows.
+4. Lines with the same `lineId` in **two different orders** must be treated as distinct composite keys `(orderId,lineId)`.
+5. A child record with an invalid price needs an error code and must never silently count as 0 money.
+6. After joining, row counts and monetary totals before/after must reconcile with unmatched rows.
+7. Different traversal orders must yield the same **per-group totals** when additions and record-selection rules are order-independent.
+8. Replaying a parent event in streaming must not double-count child lines if the contract requires deduplication.
+9. When an order updates its item list, verify the amended/retracted outcome for old and new lines.
 
-## 12. Sai lầm phổ biến
+## 12. Common Pitfalls
 
-- **Nhầm `map` với `flatMap`:** sau `map(Order::items)` vẫn là `Stream<List<Item>>`.
-- **Đếm dòng thành đếm đơn:** `COUNT` sau làm phẳng thường đếm item/line, không đếm order.
-- **Không giữ khóa cha:** mất `orderId` khiến không thể đối soát hoặc xử lý trùng theo đơn.
-- **Đánh đồng rỗng với `null`:** dữ liệu thiếu bị bỏ đi âm thầm.
-- **Chọn khóa trùng sai:** `lineId` có thể chỉ duy nhất trong một đơn.
-- **Chấp nhận một phần mà không có hợp đồng:** loại một dòng tiền sai nhưng vẫn công bố doanh thu đơn như thể đầy đủ.
-- **Join một-nhiều ngoài dự kiến:** nhân dòng và nhân doanh thu khi bảng tham chiếu có khóa trùng.
-- **Làm phẳng quá sớm:** tăng số bản ghi phải truyền trước khi lọc các đơn không cần dùng.
-- **Bỏ qua fan-out/skew:** vài đơn lớn gây áp lực bộ nhớ, mạng và state.
-- **Quên xử lý cập nhật/hủy:** chỉ append thêm dòng con mới sẽ cộng trùng doanh thu cũ.
+- **Confusing `map` with `flatMap`:** `map(Order::items)` still produces `Stream<List<Item>>`.
+- **Counting lines as orders:** `COUNT` after flattening normally counts items/lines, not orders.
+- **Dropping parent keys:** losing `orderId` prevents reconciliation or order-level deduplication.
+- **Equating empty with `null`:** missing data disappears silently.
+- **Choosing the wrong duplicate key:** `lineId` may be unique only within one order.
+- **Partial acceptance without a contract:** dropping a bad-price line while publishing order revenue as if complete.
+- **Unintended one-to-many join:** multiplies rows and revenue when the reference table has duplicate keys.
+- **Flattening too early:** increases records transferred before filtering out irrelevant orders.
+- **Ignoring fan-out/skew:** a few large orders strain memory, network, and state.
+- **Forgetting updates/cancellations:** simply appending new child lines double-counts old revenue.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. Cho `List<List<Integer>>` gồm `[1,2]`, `[]` và `[3,4]`. Hãy viết cả `map` và `flatMap`, nêu chính xác kiểu và số phần tử đầu ra.
-2. Thêm một đơn `PAID` có ba dòng sản phẩm vào ví dụ. Hãy tính lại `flat_line_count` và `SUM(report.revenue)` trước khi chạy chương trình.
-3. Hãy sửa pipeline để **toàn bộ đơn bị cách ly** nếu một `RawLine` sai giá; so sánh doanh thu mới với chính sách chấp nhận từng dòng.
-4. Thiết kế cấu trúc `Customer → Orders → Items` và dùng hai cấp `flatMap` để tạo `CustomerItem(customerId, orderId, sku, quantity)`.
-5. Nếu mỗi `eventId` chứa 10 dòng con và cùng message bị phát lại, hãy đề xuất khóa con dùng để chống trùng và giải thích ảnh hưởng khi chỉ sử dụng `lineId`.
-6. Giả sử một đơn có 100.000 item, còn hầu hết đơn chỉ có 2 item. Cần theo dõi metric nào và nên chọn cách chia việc hay giới hạn fan-out ra sao?
-7. Viết thêm chỉ số `orderCount` phân biệt theo `(day, region)` và kiểm tra nó có bằng `lineCount` hay không.
-8. Nếu phải xử lý dữ liệu đến muộn theo event time, bạn sẽ truyền `occurredAt` từ đơn sang dòng con như thế nào để cửa sổ năm phút vẫn đúng?
+1. Given a `List<List<Integer>>` containing `[1,2]`, `[]`, and `[3,4]`, write both `map` and `flatMap`, stating the exact output types and element counts.
+2. Add a `PAID` order with three line items to the example. Calculate `flat_line_count` and `SUM(report.revenue)` by hand before running the program.
+3. Modify the pipeline so the **entire order is quarantined** if any `RawLine` has an invalid price; compare the new revenue with the line-level acceptance policy.
+4. Design a `Customer → Orders → Items` structure and use two nested `flatMap` calls to produce `CustomerItem(customerId, orderId, sku, quantity)`.
+5. If each `eventId` carries 10 child lines and the message is replayed, propose a child key for deduplication and explain what breaks if only `lineId` is used.
+6. Suppose one order has 100,000 items while most orders have 2 items. Which metrics should you monitor and how would you partition work or bound fan-out?
+7. Add a distinct `orderCount` metric per `(day, region)` and verify whether it equals `lineCount`.
+8. If late-arriving data must be handled by event time, how should `occurredAt` be propagated from the order to child lines so five-minute windows remain accurate?
 
-**Ghi nhớ:** Làm phẳng bằng `flatMap` biến một phần tử chứa collection thành **0, 1 hoặc nhiều phần tử con**. Hãy xác định đơn vị bản ghi, giữ metadata cha, quy định rỗng/thiếu/trùng, đối soát số dòng và giá trị sau mỗi bước. Trong DATA_PROCESSING, phép làm phẳng thường đứng giữa **lọc/chuẩn hóa** và **join/gom nhóm/tổng hợp**; khi triển khai batch, streaming hoặc phân tán, cần bổ sung chính sách về fan-out, state, thời gian sự kiện, backpressure, lỗi và chạy lại.
+**Key takeaway:** Flattening with `flatMap` turns an element holding a collection into **0, 1, or many child elements**. Define the record grain, retain parent metadata, specify empty/missing/duplicate rules, and reconcile row counts and values after every step. In DATA_PROCESSING, flattening typically sits between **filtering/normalization** and **joining/grouping/aggregation**; in batch, streaming, or distributed execution, add policies for fan-out, state, event time, backpressure, errors, and reruns.

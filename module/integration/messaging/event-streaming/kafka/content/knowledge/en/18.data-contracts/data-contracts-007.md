@@ -1,21 +1,21 @@
-# Tiến hóa schema của key và hệ quả đối với phân vùng, compaction
+# Key Schema Evolution and Its Impact on Partitioning and Compaction
 
-Trong Kafka, key của record vừa có thể được dùng để định tuyến record vào partition, vừa là định danh mà log compaction sử dụng để gom các phiên bản của cùng một khóa. Vì vậy, key không chỉ là một object Java có vài field. Điều quyết định partitioning và compaction là **byte sau khi key được serialize**.
+In Kafka, a record's key can be used both to route the record to a partition and as the identifier log compaction uses to group versions of the same key. Therefore, a key is not merely a Java object with a few fields. What determines partitioning and compaction are the **bytes after the key is serialized**.
 
-Khi schema của key thay đổi, cùng một thực thể nghiệp vụ có thể được serialize thành byte khác trước. Với partitioner mặc định của Java producer, thay đổi byte có thể làm key được ánh xạ sang partition khác. Ngay cả khi hai dạng byte vẫn rơi vào cùng partition, log compaction vẫn xem chúng là hai key khác nhau nếu byte không giống nhau. Một tombstone dùng encoding mới cũng không xóa được record cũ mang encoding cũ.
+When a key's schema changes, the same business entity may be serialized into different bytes than before. With the Java producer's default partitioner, a byte change can map the key to a different partition. Even if both byte forms still land in the same partition, log compaction still treats them as two distinct keys if their bytes do not match. A tombstone using a new encoding also fails to delete old records carrying the old encoding.
 
-Đây là rủi ro đặc biệt quan trọng với topic dùng compact hoặc compact,delete để lưu trạng thái mới nhất theo key. Schema Registry có thể xác nhận schema mới tương thích với schema cũ, nhưng compatibility không bảo đảm byte key ổn định, partition mapping ổn định hay compaction nhận diện hai encoding là cùng một thực thể.
+This is an especially critical risk for topics using `compact` or `compact,delete` to store the latest state per key. Schema Registry may confirm a new schema is compatible with the old schema, yet compatibility does not guarantee stable key bytes, stable partition mapping, or that compaction recognizes two encodings as the same entity.
 
-## 1. Key trong Kafka có hai vai trò quan trọng
+## 1. Keys in Kafka Have Two Crucial Roles
 
-Một Kafka record có key, value và headers. Producer serialize key và value thành byte trước khi gửi đến broker.
+A Kafka record has a key, value, and headers. The producer serializes key and value into bytes before sending to the broker.
 
-Key thường được dùng cho hai mục đích:
+Keys are commonly used for two purposes:
 
-1. **Partitioning:** chọn partition để các record liên quan có thể được xử lý cùng nhau và giữ thứ tự trong một partition.
-2. **Log compaction:** xác định những record nào thuộc cùng một key để giữ lại phiên bản mới nhất và xử lý tombstone.
+1. **Partitioning:** choosing a partition so related records can be processed together and retain per-partition ordering.
+2. **Log compaction:** identifying which records belong to the same key to retain the latest version and process tombstones.
 
-Ví dụ topic customer-state lưu trạng thái khách hàng:
+For example, a `customer-state` topic storing customer state:
 
 ~~~text
 key=customer-42  value={name: "An", status: "ACTIVE"}
@@ -23,50 +23,50 @@ key=customer-42  value={name: "An", status: "VIP"}
 key=customer-42  value={name: "An", status: "SUSPENDED"}
 ~~~
 
-Nếu ba record có cùng serialized key bytes và nằm trong cùng partition, compaction có thể giữ lại record mới nhất của key đó sau khi log cleaner xử lý.
+If all three records share the same serialized key bytes and reside in the same partition, compaction can retain the latest record for that key after the log cleaner runs.
 
-Nếu lần ghi cuối dùng key bytes khác với hai lần trước, Kafka có thể xem nó là một key khác dù ứng dụng giải mã cả hai thành cùng customerId.
+If the final write uses different key bytes from the previous two, Kafka treats it as a separate key even if the application decodes both to the same `customerId`.
 
-### 1.1. Kafka broker không so sánh object nghiệp vụ
+### 1.1. Kafka Brokers Do Not Compare Business Objects
 
-Broker nhận byte của key. Broker không deserialize Avro, JSON, Protobuf hay Java object để so sánh ý nghĩa field.
+Brokers receive key bytes. Brokers do not deserialize Avro, JSON, Protobuf, or Java objects to compare field semantics.
 
-Ví dụ hai object Java:
+For example, two Java objects:
 
 ~~~java
 new CustomerKey("customer-42")
 new CustomerKeyV2("customer-42", "tenant-a")
 ~~~
 
-Có thể biểu diễn cùng một khách hàng theo góc nhìn nghiệp vụ, nhưng serializer có thể tạo ra hai mảng byte khác nhau.
+May represent the same customer from a business perspective, yet serializers can produce two different byte arrays.
 
-Đối với Kafka, hai mảng byte khác nhau là hai key khác nhau cho mục đích compaction. Việc ứng dụng có thể giải mã chúng về cùng customerId không làm broker tự hiểu chúng tương đương.
+To Kafka, two different byte arrays are two distinct keys for compaction purposes. The fact that the application can decode them to the same `customerId` does not make the broker treat them as equivalent.
 
-### 1.2. Phân biệt logical key và serialized key
+### 1.2. Distinguishing Logical Keys and Serialized Keys
 
-| Khái niệm | Ví dụ | Nơi được sử dụng |
+| Concept | Example | Where Used |
 |---|---|---|
-| Logical key | customerId = customer-42 | Quy tắc nghiệp vụ của ứng dụng |
-| Key object | CustomerKey(customer-42) | Kiểu dữ liệu trong Java |
-| Serialized key | byte array do serializer tạo | Producer partitioner và Kafka record |
-| Partition | partition 3 | Nơi record được append |
-| Compaction key identity | Byte key trong partition | Log cleaner |
+| Logical key | customerId = customer-42 | Application business rules |
+| Key object | CustomerKey(customer-42) | Data type in Java |
+| Serialized key | byte array produced by serializer | Producer partitioner and Kafka record |
+| Partition | partition 3 | Where the record is appended |
+| Compaction key identity | Key bytes within a partition | Log cleaner |
 
-Khi thiết kế schema evolution, phải xem xét cả logical key lẫn serialized key. Giữ nguyên giá trị customerId chưa đủ để bảo đảm hai record có cùng serialized key.
+When designing schema evolution, evaluate both logical keys and serialized keys. Keeping the `customerId` value unchanged is not enough to ensure two records share the same serialized key.
 
-## 2. Partitioner chọn partition từ serialized key bytes
+## 2. Partitioners Select Partitions from Serialized Key Bytes
 
-Với Java Kafka producer dùng partitioner mặc định, record có key thường được định tuyến bằng hash của serialized key bytes và số partition hiện có.
+With a Java Kafka producer using the default partitioner, keyed records are typically routed using a hash of the serialized key bytes and the current partition count.
 
-Có thể mô tả khái quát:
+Conceptually:
 
 \[
 partition = positiveHash(serializedKeyBytes) \bmod partitionCount
 \]
 
-Trong Java client mặc định, phép hash keyed record thường dựa trên Murmur2. Partitioner nhận byte key sau serialize, không nhận trực tiếp object nghiệp vụ.
+In the default Java client, hashing for keyed records is typically based on Murmur2. The partitioner receives the serialized key bytes, not the business object directly.
 
-Ví dụ cùng topic có 8 partition:
+For example, on the same topic with 8 partitions:
 
 ~~~text
 Logical key: customer-42
@@ -82,66 +82,66 @@ Encoding B:
   result = partition 6
 ~~~
 
-Số partition trong ví dụ chỉ minh họa. Hai encoding khác nhau có thể rơi vào cùng partition do hash collision hoặc có thể rơi vào partition khác. Không được giả định key mới chắc chắn đổi partition; điều chắc chắn là byte key đã đổi và compaction identity đã đổi.
+The partition numbers above are illustrative. Two different encodings might land in the same partition due to a hash collision or land in different partitions. Never assume a new key is guaranteed to change partitions; what is certain is that the key bytes changed and the compaction identity changed.
 
-### 2.1. Cùng logical key không bảo đảm cùng partition
+### 2.1. Same Logical Key Does Not Guarantee Same Partition
 
-Giả sử producer cũ và producer mới cùng phát customerId customer-42:
+Suppose an old producer and a new producer both emit `customerId` `customer-42`:
 
 ~~~text
-Producer cũ:
+Old producer:
   CustomerKeyV1(customerId="customer-42")
   -> Avro serializer V1
   -> key bytes A
   -> partition 3
 
-Producer mới:
+New producer:
   CustomerKeyV2(customerId="customer-42", region="north")
   -> Avro serializer V2
   -> key bytes B
   -> partition 6
 ~~~
 
-Consumer group có thể xử lý partition 3 và partition 6 đồng thời. Vì Kafka chỉ giữ thứ tự trong từng partition, event mới của customer-42 có thể được xử lý trước event cũ.
+A consumer group can process partition 3 and partition 6 concurrently. Since Kafka only guarantees ordering within each partition, a newer event for `customer-42` may be processed before an older event.
 
-Nếu topic được dùng như changelog trạng thái, một khách hàng có thể xuất hiện như hai dòng độc lập thay vì một dòng được cập nhật.
+If the topic is used as a state changelog, a single customer may appear as two independent entries instead of one updated entry.
 
-### 2.2. Khi nào mapping có thể thay đổi?
+### 2.2. When Can Mapping Change?
 
-Partition mapping có thể thay đổi khi:
+Partition mapping can change when:
 
-- Key schema thay đổi làm serialized bytes thay đổi.
-- Schema ID trong wire format thay đổi.
-- Serializer thay đổi encoding, field order hoặc cách biểu diễn.
-- Chuẩn hóa chuỗi thay đổi, ví dụ chữ hoa/thường hoặc Unicode normalization.
-- Một producer dùng custom partitioner còn producer khác dùng partitioner mặc định.
-- Partition count thay đổi.
-- Một producer chỉ định partition tường minh.
-- Cấu hình partitioner hoặc client version thay đổi hành vi.
+- Key schema changes alter serialized bytes.
+- The schema ID in the wire format changes.
+- The serializer changes encoding, field order, or representation.
+- String canonicalization changes, such as casing or Unicode normalization.
+- One producer uses a custom partitioner while another uses the default partitioner.
+- The partition count changes.
+- A producer specifies a partition explicitly.
+- Partitioner configuration or client version changes behavior.
 
-Nếu producer chỉ định partition tường minh, key hash không quyết định partition cho record đó. Tuy nhiên, serialized key bytes vẫn quyết định identity dùng cho compaction.
+If a producer specifies a partition explicitly, the key hash does not determine the partition for that record. However, serialized key bytes still determine the identity used for compaction.
 
-## 3. Schema Registry và byte key
+## 3. Schema Registry and Key Bytes
 
-Schema Registry quản lý schema và compatibility giữa các phiên bản. Serializer thường ghi thông tin nhận diện schema vào wire format để deserializer biết schema writer cần dùng.
+Schema Registry manages schemas and compatibility across versions. Serializers often write schema-identifying information into the wire format so deserializers know which writer schema to use.
 
-Với Confluent wire format cho Avro, record thường có magic byte và schema ID trước phần Avro datum. Các định dạng Protobuf và JSON Schema có framing riêng theo serializer. Đây là chi tiết của wire format Confluent; các serializer hoặc registry khác có thể dùng cách đóng gói khác.
+With the Confluent wire format for Avro, records usually have a magic byte and schema ID before the Avro datum. Protobuf and JSON Schema have their own framing per serializer. These are details of the Confluent wire format; other serializers or registries may pack metadata differently.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-Avro key với schema ID 101:
+Avro key with schema ID 101:
   [magic byte][schema ID 101][Avro datum]
 
-Avro key với schema ID 205:
+Avro key with schema ID 205:
   [magic byte][schema ID 205][Avro datum]
 ~~~
 
-Ngay cả khi phần dữ liệu nghiệp vụ biểu diễn cùng customerId, schema ID khác nhau đã có thể làm toàn bộ serialized key bytes khác nhau.
+Even when the business payload represents the same `customerId`, differing schema IDs already make the full serialized key bytes different.
 
-### 3.1. Schema mới tương thích vẫn có thể tạo key bytes mới
+### 3.1. A Compatible New Schema Can Still Produce New Key Bytes
 
-Giả sử schema V1:
+Suppose schema V1:
 
 ~~~json
 {
@@ -153,7 +153,7 @@ Giả sử schema V1:
 }
 ~~~
 
-Schema V2 thêm field có default:
+Schema V2 adds a field with a default:
 
 ~~~json
 {
@@ -166,32 +166,32 @@ Schema V2 thêm field có default:
 }
 ~~~
 
-Schema V2 có thể tương thích với V1 theo một số compatibility mode nếu field mới được thiết kế đúng. Nhưng compatibility chỉ nói về khả năng đọc/ghi schema theo quy tắc registry. Nó không cam kết serializer V1 và V2 tạo ra cùng byte key.
+Schema V2 may be compatible with V1 under some compatibility modes if the new field is designed properly. However, compatibility only addresses schema read/write capability under registry rules. It does not guarantee that V1 and V2 serializers produce identical key bytes.
 
-Nếu wire format chứa schema ID, ID mới cũng có thể làm byte prefix khác. Nếu datum encoding thay đổi, phần payload cũng có thể khác.
+If the wire format includes a schema ID, a new ID changes the byte prefix. If the datum encoding changes, the payload bytes also change.
 
-### 3.2. Compatibility và partition stability là hai kiểm tra riêng
+### 3.2. Compatibility and Partition Stability Are Two Separate Checks
 
-| Kiểm tra | Câu hỏi | Điều nó không bảo đảm |
+| Check | Question | What It Does Not Guarantee |
 |---|---|---|
-| Schema compatibility | Reader cũ/mới có đọc được dữ liệu theo policy không? | Không bảo đảm key bytes giống nhau |
-| Partition stability | Cùng logical entity có tiếp tục vào cùng partition không? | Không bảo đảm schema reader tương thích |
-| Compaction identity | Record cập nhật/tombstone có dùng đúng key bytes cũ không? | Không tự suy luận logical equivalence |
-| Business compatibility | Field và ý nghĩa nghiệp vụ có còn đúng không? | Không bảo đảm wire format ổn định |
+| Schema compatibility | Can old/new readers decode data per policy? | Does not guarantee identical key bytes |
+| Partition stability | Does the same logical entity keep landing in the same partition? | Does not guarantee schema reader compatibility |
+| Compaction identity | Do updates/tombstones use the exact old key bytes? | Does not infer logical equivalence automatically |
+| Business compatibility | Are fields and business meanings still accurate? | Does not guarantee stable wire format |
 
-Không nên dùng kết quả compatibility check để kết luận key schema có thể triển khai an toàn trên topic compacted. Cần thêm kiểm tra serialized bytes, partition mapping và tombstone behavior.
+Do not use a compatibility check result to conclude a key schema can be deployed safely on a compacted topic. Additional verification of serialized bytes, partition mapping, and tombstone behavior is required.
 
-### 3.3. Key subject và value subject
+### 3.3. Key Subjects and Value Subjects
 
-Trong nhiều cấu hình Schema Registry, key schema và value schema được quản lý như hai subject riêng. Với TopicNameStrategy, tên subject thường có hậu tố key hoặc value theo tên topic. Naming strategy khác có thể thay đổi cách nhóm schema.
+In many Schema Registry setups, key schemas and value schemas are managed as two separate subjects. With `TopicNameStrategy`, subject names typically carry `-key` or `-value` suffixes on the topic name. Other naming strategies change how schemas are grouped.
 
-Cần kiểm tra compatibility policy của key subject độc lập với value subject. Một policy áp dụng cho value không tự động chứng minh key evolution an toàn.
+Check the key subject's compatibility policy independently of the value subject. A policy applied to values does not automatically prove key evolution is safe.
 
-## 4. Log compaction dùng byte key trong từng partition
+## 4. Log Compaction Uses Key Bytes Within Each Partition
 
-Topic có cleanup policy compact sẽ được Kafka log cleaner xử lý để giữ lại record mới nhất cho mỗi key. Compaction hoạt động theo partition, không gom các record cùng logical key trên toàn topic bằng cách deserialize value hoặc key schema.
+Topics with `cleanup.policy=compact` are processed by the Kafka log cleaner to retain the latest record for each key. Compaction operates per partition and does not group records with the same logical key across the topic by deserializing values or key schemas.
 
-Ví dụ trước compaction:
+Example before compaction:
 
 ~~~text
 partition 1:
@@ -202,7 +202,7 @@ offset 13  key=A  value=SUSPENDED
 offset 14  key=B  value=BLOCKED
 ~~~
 
-Sau khi compaction xử lý, log có thể giữ record mới nhất của từng key:
+After compaction runs, the log may retain the latest record for each key:
 
 ~~~text
 partition 1:
@@ -210,36 +210,36 @@ offset 13  key=A  value=SUSPENDED
 offset 14  key=B  value=BLOCKED
 ~~~
 
-Compaction chạy bất đồng bộ. Không nên kỳ vọng record cũ biến mất ngay sau khi producer gửi bản cập nhật mới.
+Compaction runs asynchronously. Do not expect old records to vanish immediately after a producer sends a new update.
 
-### 4.1. Hai byte key khác nhau là hai key compaction khác nhau
+### 4.1. Two Different Key Byte Arrays Are Two Different Compaction Keys
 
-Giả sử hai record cùng đại diện customer-42 nhưng được serialize khác nhau:
+Suppose two records both represent `customer-42` yet are serialized differently:
 
 ~~~text
-Record cũ:
+Old record:
   key bytes = [schemaId=101, datum=customer-42]
   value     = ACTIVE
 
-Record mới:
+New record:
   key bytes = [schemaId=205, datum=customer-42, region=north]
   value     = SUSPENDED
 ~~~
 
-Log cleaner xem chúng là hai key bytes khác nhau. Sau compaction, cả hai record có thể vẫn được giữ:
+The log cleaner treats them as two distinct key byte arrays. After compaction, both records may remain:
 
 ~~~text
 key bytes A -> customer-42 -> ACTIVE
 key bytes B -> customer-42 -> SUSPENDED
 ~~~
 
-Một consumer dựng lại state bằng cách đọc compacted topic có thể nhìn thấy hai record và không biết chúng là cùng một logical customer nếu không có migration logic.
+A consumer rebuilding state by reading the compacted topic may observe two records and not know they represent the same logical customer without migration logic.
 
-Nếu hai byte key khác nhau nhưng hash cùng partition, chúng vẫn là hai key compaction khác nhau. Nếu chúng được hash sang partition khác, mỗi partition còn được compact độc lập.
+If two different key byte arrays happen to hash to the same partition, they are still two separate compaction keys. If they hash to different partitions, each partition is compacted independently as well.
 
-### 4.2. Compaction không phải database upsert theo business ID
+### 4.2. Compaction Is Not a Database Upsert by Business ID
 
-Kafka compacted topic thường được dùng như changelog hoặc nguồn dựng lại state. Nhưng compaction không hiểu câu lệnh kiểu:
+A compacted Kafka topic is often used as a changelog or state reconstruction source. However, compaction does not understand SQL-like operations such as:
 
 ~~~sql
 UPDATE customer_state
@@ -247,15 +247,15 @@ SET status = 'SUSPENDED'
 WHERE customer_id = 'customer-42';
 ~~~
 
-Nó chỉ nhận diện key bytes trong partition. Nếu key encoding thay đổi, record mới không tự cập nhật record cũ theo logical customerId.
+It only recognizes key bytes within a partition. If the key encoding changes, a new record does not automatically update old records by logical `customerId`.
 
-Vì vậy, định dạng key trên compacted topic nên được xem như một phần của data contract ổn định lâu dài.
+Therefore, key formats on compacted topics should be treated as a long-term stable part of the data contract.
 
-## 5. Tombstone và xóa state trong compacted topic
+## 5. Tombstones and Deleting State in Compacted Topics
 
-Trong compacted topic, tombstone là record có **key khác null và value bằng null**. Tombstone báo rằng key đó đã bị xóa.
+In a compacted topic, a tombstone is a record with a **non-null key and a null value**. A tombstone signals that the key has been deleted.
 
-Ví dụ:
+Example:
 
 ~~~text
 key=customer-42 value={status: "ACTIVE"}
@@ -263,92 +263,92 @@ key=customer-42 value={status: "SUSPENDED"}
 key=customer-42 value=null
 ~~~
 
-Sau khi log cleaner xử lý và tombstone hết thời gian giữ theo cấu hình, các record cũ của đúng key bytes có thể được loại bỏ.
+After the log cleaner runs and the tombstone's configured retention time elapses, old records matching those exact key bytes can be removed.
 
-### 5.1. Null key không phải tombstone
+### 5.1. A Null Key Is Not a Tombstone
 
-| Key | Value | Ý nghĩa trong compacted topic |
+| Key | Value | Meaning in a Compacted Topic |
 |---|---|---|
-| Non-null | Non-null | Record có trạng thái cho key |
-| Non-null | Null | Tombstone cho đúng key bytes |
-| Null | Non-null | Record không có key để compaction gom theo key |
-| Null | Null | Không phải cách xóa một logical key |
+| Non-null | Non-null | Record holding state for the key |
+| Non-null | Null | Tombstone for those exact key bytes |
+| Null | Non-null | Record without a key for compaction grouping |
+| Null | Null | Not a way to delete a logical key |
 
-Tombstone cần key bytes không null để chỉ ra khóa cần xóa. Gửi value null với key null không xóa customer nào.
+A tombstone requires non-null key bytes to identify which key to delete. Sending a null value with a null key does not delete any customer.
 
-### 5.2. Tombstone encoding mới không xóa key encoding cũ
+### 5.2. A Tombstone with a New Encoding Does Not Delete Old Key Encodings
 
-Giả sử topic từng lưu customer-42 bằng encoding A. Sau khi đổi schema, producer gửi tombstone bằng encoding B:
+Suppose a topic previously stored `customer-42` using encoding A. After changing the schema, the producer sends a tombstone using encoding B:
 
 ~~~text
-Record cũ:
+Old record:
   key bytes A -> customer-42
   value = ACTIVE
 
-Tombstone mới:
+New tombstone:
   key bytes B -> customer-42
   value = null
 ~~~
 
-Nếu A khác B, tombstone B chỉ xóa key B. Nó không xóa record key A. Sau compaction, trạng thái ACTIVE cũ có thể vẫn tồn tại.
+If A differs from B, tombstone B only deletes key B. It does not delete the record with key A. After compaction, the old `ACTIVE` state may persist.
 
-Đây là một trong những lỗi nguy hiểm nhất khi thay đổi schema key của compacted topic: ứng dụng tưởng đã xóa entity nhưng consumer rebuild state vẫn khôi phục record cũ.
+This is one of the most dangerous bugs when changing key schemas on compacted topics: the application assumes an entity was deleted, yet consumers rebuilding state restore the old record.
 
-### 5.3. Tombstone phải được gửi đến đúng partition
+### 5.3. Tombstones Must Be Sent to the Right Partition
 
-Compaction chỉ diễn ra trong một partition. Để xóa record cũ, tombstone phải có:
+Compaction occurs only within a single partition. To delete an old record, the tombstone must:
 
-- Serialized key bytes trùng chính xác với key cũ.
-- Được append vào partition chứa record cũ.
-- Value null.
-- Được giữ đủ lâu để các consumer cần đọc tombstone có cơ hội nhận.
+- Have serialized key bytes matching the old key exactly.
+- Be appended to the partition containing the old record.
+- Have a null value.
+- Be retained long enough for consumers needing to observe the deletion to receive it.
 
-Nếu partition count hoặc partitioner đã thay đổi, gửi cùng old key qua partitioner hiện tại có thể đưa tombstone sang partition khác. Trong migration, có thể cần ghi rõ partition cũ và dùng serializer tạo đúng byte encoding cũ.
+If the partition count or partitioner changed, sending the same old key through the current partitioner could route the tombstone to a different partition. During migrations, you may need to specify the old partition explicitly and use a serializer producing the exact old byte encoding.
 
-### 5.4. Tombstone không xóa ngay lập tức
+### 5.4. Tombstones Do Not Delete Immediately
 
-Tombstone được giữ trong một khoảng thời gian cấu hình bằng delete.retention.ms để consumer có thời gian nhìn thấy thao tác xóa. Sau đó log cleaner có thể loại tombstone cùng các record cũ liên quan.
+Tombstones are retained for a period configured by `delete.retention.ms` so consumers have time to observe the deletion. Afterward, the log cleaner can purge the tombstone along with related old records.
 
-Compaction và tombstone cleanup là bất đồng bộ. Consumer khởi tạo state từ compacted topic phải đọc đủ lịch sử liên quan hoặc sử dụng snapshot/offset phù hợp. Không nên giả định tombstone sẽ tồn tại mãi hoặc biến mất ngay sau khi gửi.
+Compaction and tombstone cleanup are asynchronous. Consumers bootstrapping state from a compacted topic must read enough relevant history or use suitable snapshots/offsets. Do not assume tombstones persist forever or vanish immediately upon sending.
 
-## 6. Thay đổi partition count cũng ảnh hưởng key và compaction
+## 6. Changing Partition Count Also Affects Keys and Compaction
 
-Ngay cả khi serialized key bytes không thay đổi, tăng số partition có thể làm mapping của key thay đổi vì phép hash được lấy modulo partition count.
+Even when serialized key bytes stay unchanged, increasing the partition count can change key mapping because the hash is taken modulo the partition count.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
+Before:
   partitionCount = 4
   customer-42 -> P1
 
-Sau:
+After:
   partitionCount = 8
   customer-42 -> P5
 ~~~
 
-Đây là mapping minh họa. Không phải mọi key đều đổi partition, nhưng một tập key đáng kể có thể được ánh xạ khác khi partition count thay đổi.
+This is an illustrative mapping. Not every key changes partitions, but a substantial subset of keys can map differently when partition counts change.
 
-Record cũ vẫn nằm trong partition cũ. Kafka không tự di chuyển dữ liệu cũ sang partition mới và compaction không hợp nhất hai partition.
+Old records remain in old partitions. Kafka does not automatically move old data to new partitions, and compaction does not merge two partitions.
 
-Nếu consumer đọc compacted topic để dựng state, cùng logical key có thể xuất hiện ở partition cũ và partition mới.
+If a consumer reads a compacted topic to rebuild state, the same logical key may appear in both an old partition and a new partition.
 
-### 6.1. Schema change và partition expansion có thể cộng dồn rủi ro
+### 6.1. Schema Changes and Partition Expansion Compound Risk
 
-Có hai thay đổi độc lập:
+There are two independent changes:
 
-1. Key serializer tạo byte mới.
-2. Partition count thay đổi.
+1. Key serializer produces new bytes.
+2. Partition count changes.
 
-Nếu cả hai diễn ra trong cùng một lần rollout, khó xác định record mới chuyển partition do nguyên nhân nào. Việc rollback cũng phức tạp hơn vì producer cũ và mới có thể cùng ghi các encoding khác nhau.
+If both occur in the same rollout, it becomes hard to determine which change caused new records to switch partitions. Rollback also becomes more complex because old and new producers may simultaneously write different encodings.
 
-Nên tách các thay đổi, kiểm tra mapping trước và lên kế hoạch migration cho compacted topic.
+Separate these changes, verify mappings beforehand, and plan migrations for compacted topics.
 
-## 7. Giữ key ổn định khi value schema cần tiến hóa
+## 7. Keeping Keys Stable When Value Schemas Must Evolve
 
-Một thiết kế an toàn thường là giữ key nhỏ, ổn định và độc lập với schema payload.
+A safe design usually keeps keys small, stable, and independent of payload schemas.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record CustomerState(
@@ -361,7 +361,7 @@ public record CustomerState(
 ) {}
 ~~~
 
-Producer dùng customerId dạng chuỗi làm key và schema evolution chỉ áp dụng cho value:
+The producer uses string `customerId` as the key, and schema evolution applies only to the value:
 
 ~~~java
 CustomerStateAvro avroValue = toAvro(state);
@@ -376,35 +376,35 @@ ProducerRecord<String, CustomerStateAvro> record =
 kafkaTemplate.send(record);
 ~~~
 
-Cấu hình serializer minh họa:
+Illustrative serializer configuration:
 
 ~~~properties
 key.serializer=org.apache.kafka.common.serialization.StringSerializer
 value.serializer=io.confluent.kafka.serializers.KafkaAvroSerializer
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- Key luôn là chuỗi customerId theo một quy tắc canonical.
-- CustomerStateAvro là SpecificRecord được generate từ Avro schema; state là domain object được map sang Avro trước khi gửi.
-- Value có thể tiến hóa schema độc lập.
-- Thêm field vào CustomerState không làm thay đổi serialized key.
-- Compaction tiếp tục nhận diện các phiên bản state bằng cùng key bytes.
-- Tombstone chỉ cần dùng cùng StringSerializer và cùng customerId.
+- The key is always the `customerId` string following a canonical rule.
+- `CustomerStateAvro` is a `SpecificRecord` generated from an Avro schema; `state` is a domain object mapped to Avro before sending.
+- The value schema can evolve independently.
+- Adding fields to `CustomerState` does not change serialized keys.
+- Compaction continues recognizing state versions by the exact same key bytes.
+- Tombstones simply use the same `StringSerializer` and the same `customerId`.
 
-Đây là lựa chọn đơn giản nếu business identity có thể biểu diễn bằng một chuỗi hoặc binary identifier ổn định.
+This is a straightforward choice whenever business identity can be represented as a stable string or binary identifier.
 
-### 7.1. Key nên chứa ít field
+### 7.1. Keys Should Contain Few Fields
 
-Không nên đưa mọi thuộc tính có thể thay đổi vào key. Ví dụ không dùng cả customerId, displayName, region và tier nếu region hoặc tier có thể đổi.
+Avoid putting mutable attributes into keys. For example, do not include `customerId`, `displayName`, `region`, and `tier` together if `region` or `tier` can change.
 
-Key tốt nên đại diện cho identity bất biến:
+A good key represents immutable identity:
 
 ~~~text
 customerId = customer-42
 ~~~
 
-Thông tin có thể thay đổi nằm trong value:
+Mutable information resides in the value:
 
 ~~~json
 {
@@ -416,74 +416,74 @@ Thông tin có thể thay đổi nằm trong value:
 }
 ~~~
 
-Nếu key cần composite, xác định encoding canonical ngay từ đầu, ví dụ tenantId + customerId với delimiter/length-prefix rõ ràng. Không thay đổi cách nối hoặc chuẩn hóa giữa các producer.
+If a key must be composite, define a canonical encoding from the start—such as `tenantId` + `customerId` with an explicit delimiter/length-prefix. Do not alter concatenation or normalization across producers.
 
-### 7.2. Canonicalization là một phần của contract
+### 7.2. Canonicalization Is Part of the Contract
 
-Các giá trị sau có thể mang ý nghĩa giống nhau với business nhưng tạo byte khác nhau:
+The following values may mean the same thing to the business yet produce different bytes:
 
 ~~~text
 Customer-42
 customer-42
-customer-42 với một dấu cách ở cuối
+customer-42 with a trailing space
 Unicode NFC form
 Unicode NFD form
 ~~~
 
-Cần thống nhất:
+Standardize:
 
 - Case sensitivity.
 - Unicode normalization.
 - Leading/trailing whitespace.
-- Delimiter và escaping cho composite key.
-- Charset, thường là UTF-8.
-- Null và empty string semantics.
-- Quy tắc versioning của key format.
+- Delimiters and escaping for composite keys.
+- Charset, usually UTF-8.
+- Null and empty string semantics.
+- Key format versioning rules.
 
-Không tự động trim hoặc lowercase key nếu business phân biệt hai giá trị đó. Canonicalization phải là quy tắc nghiệp vụ được công bố trong contract.
+Never silently trim or lowercase keys if the business distinguishes those values. Canonicalization must be a business rule published in the contract.
 
-## 8. Khi nào key schema thực sự cần tiến hóa?
+## 8. When Does a Key Schema Truly Need to Evolve?
 
-Có thể có các yêu cầu:
+Requirements may arise such as:
 
-- Thêm tenant ID vào key để tách namespace.
-- Chuyển từ numeric ID sang composite ID.
-- Chuẩn hóa định dạng UUID.
-- Thêm namespace hoặc loại entity.
-- Chuyển từ JSON key sang Avro/Protobuf key.
-- Thay đổi encoding do serializer hoặc Schema Registry.
+- Adding a tenant ID to keys to isolate namespaces.
+- Migrating from numeric IDs to composite IDs.
+- Standardizing UUID formatting.
+- Adding a namespace or entity type.
+- Moving from JSON keys to Avro/Protobuf keys.
+- Changing encodings due to serializers or Schema Registry.
 
-Trước khi thay đổi, cần trả lời:
+Before changing, answer:
 
-1. Logical identity có thay đổi không?
-2. Serialized bytes có thay đổi không?
-3. Key có thể được hash sang partition khác không?
-4. Topic có dùng compaction không?
-5. Consumer có lưu state theo key không?
-6. Có tombstone hoặc delete event nào cần dùng encoding cũ không?
-7. Producer cũ và mới có thể chạy đồng thời không?
-8. Có cần đọc lại toàn bộ topic để dựng state không?
+1. Does the logical identity change?
+2. Do serialized bytes change?
+3. Could the key hash to a different partition?
+4. Does the topic use compaction?
+5. Do consumers store state by key?
+6. Are there tombstones or delete events that need the old encoding?
+7. Can old and new producers run simultaneously?
+8. Is it necessary to re-read the entire topic to rebuild state?
 
-Nếu chỉ muốn thêm metadata cho consumer, có thể đưa field vào value hoặc headers thay vì key. Nếu key thực sự phải đổi, hãy coi đó là một migration data contract, không phải một refactor serializer đơn giản.
+If you only want to pass metadata to consumers, put fields in the value or headers instead of the key. If the key truly must change, treat it as a data contract migration rather than a simple serializer refactor.
 
-## 9. Schema compatibility không đủ cho key migration
+## 9. Schema Compatibility Is Not Enough for Key Migrations
 
-Schema Registry có thể dùng các compatibility mode như BACKWARD, FORWARD, FULL và các biến thể transitive. Policy cụ thể quyết định schema mới có thể được đọc bởi reader cũ hoặc ngược lại trong phạm vi nào.
+Schema Registry can use compatibility modes such as `BACKWARD`, `FORWARD`, `FULL`, and transitive variants. The specific policy determines within what bounds new schemas can be read by old readers or vice versa.
 
-Nhưng các mode này không kiểm tra:
+However, these modes do not check whether:
 
-- Hai logical key có serialize thành cùng byte không.
-- Key có tiếp tục hash vào cùng partition không.
-- Tombstone mới có xóa được record cũ không.
-- Consumer state store có xuất hiện hai entry cho cùng entity không.
-- Hai producer version có dùng cùng partitioner không.
-- Partition count có thay đổi trong rollout không.
+- Two logical keys serialize to identical bytes.
+- Keys continue hashing to the same partition.
+- New tombstones can delete old records.
+- Consumer state stores end up with duplicate entries for the same entity.
+- Two producer versions use the same partitioner.
+- Partition counts change during rollout.
 
-Vì vậy, quy trình review key schema cần thêm byte-level contract test.
+Therefore, key schema review processes need byte-level contract tests.
 
-### 9.1. Kiểm tra serialized bytes
+### 9.1. Checking Serialized Bytes
 
-Một test có thể serialize cùng logical ID bằng serializer cũ và mới, sau đó so sánh:
+A test can serialize the same logical ID using the old and new serializers and compare them:
 
 ~~~java
 byte[] oldBytes = oldKeySerializer.serialize(
@@ -499,76 +499,76 @@ byte[] newBytes = newKeySerializer.serialize(
 boolean sameEncoding = Arrays.equals(oldBytes, newBytes);
 ~~~
 
-Nếu key bytes khác nhau, không nhất thiết migration bị cấm, nhưng phải đánh giá partition mapping và compaction identity. Test này cần chạy với đúng cấu hình serializer, schema ID, subject naming strategy và registry behavior dự kiến trong production.
+If key bytes differ, migration is not necessarily forbidden, but partition mapping and compaction identity must be evaluated. Run this test with the exact serializer configuration, schema IDs, subject naming strategy, and registry behavior expected in production.
 
-### 9.2. Kiểm tra partition mapping
+### 9.2. Checking Partition Mapping
 
-Với partitioner mặc định, có thể dùng cùng thuật toán và partition count để tính mapping dự kiến. Tuy nhiên, test thực tế nên dùng đúng Kafka client version và cấu hình partitioner của mọi producer.
+With the default partitioner, you can use the same algorithm and partition count to compute expected mappings. However, actual tests should use the exact Kafka client version and partitioner configuration of all producers.
 
-Cần kiểm tra:
+Verify:
 
-- Key V1 và V2 có đi vào cùng partition không?
-- Producer Java và producer từ ngôn ngữ khác có cùng mapping không?
-- Mapping thay đổi khi partition count thay đổi không?
-- Custom partitioner có được triển khai nhất quán không?
-- Có producer nào chỉ định partition tường minh không?
+- Do V1 and V2 keys land in the same partition?
+- Do Java producers and producers in other languages compute the same mapping?
+- Does mapping change when partition counts change?
+- Are custom partitioners implemented consistently?
+- Do any producers specify partitions explicitly?
 
-Không chỉ kiểm tra một key mẫu. Nên lấy tập key đại diện và đo tỷ lệ remap.
+Do not test only a single sample key. Test a representative set of keys and measure the remap rate.
 
-## 10. Chiến lược migration khi key encoding phải thay đổi
+## 10. Migration Strategies When Key Encoding Must Change
 
-Nếu key bytes bắt buộc phải thay đổi, chọn một chiến lược có thể kiểm soát dữ liệu cũ, dữ liệu mới và tombstone.
+If key bytes must change, select a strategy that controls old data, new data, and tombstones.
 
-### 10.1. Phương án A: giữ key bytes ổn định, chỉ đổi value schema
+### 10.1. Option A: Keep Key Bytes Stable, Evolve Only Value Schema
 
-Đây thường là phương án ít rủi ro nhất:
+This is usually the lowest-risk option:
 
-- Giữ StringSerializer hoặc một canonical binary key.
-- Giữ cùng logical key format qua các phiên bản.
-- Thay đổi schema của value độc lập.
-- Đưa version và metadata mới vào value hoặc headers.
-- Giữ cùng partition mapping và compaction identity.
+- Keep `StringSerializer` or a canonical binary key.
+- Keep the same logical key format across versions.
+- Evolve the value schema independently.
+- Place new versions and metadata in the value or headers.
+- Preserve partition mapping and compaction identity.
 
-Phương án này phù hợp khi identity của entity không thay đổi.
+This option fits whenever entity identity does not change.
 
-### 10.2. Phương án B: tạo topic version mới
+### 10.2. Option B: Create a New Topic Version
 
-Nếu key format mới thay đổi identity hoặc partitioning, tạo topic mới thường dễ kiểm soát hơn sửa tại chỗ.
+If a new key format changes identity or partitioning, creating a new topic is usually easier to control than mutating in place.
 
-Quy trình khái quát:
+Conceptual workflow:
 
-1. Xác định schema key mới và partition count mục tiêu.
-2. Tạo topic mới với cleanup policy, retention và replication phù hợp.
-3. Đọc dữ liệu hiện tại hoặc snapshot để dựng lại state.
-4. Chuyển đổi key sang encoding mới.
-5. Publish dữ liệu sang topic mới với key mới.
-6. Đồng bộ các thay đổi phát sinh trong lúc backfill bằng outbox/CDC hoặc dual-write có sequence.
-7. So sánh số entity, version mới nhất và trạng thái giữa hai topic.
-8. Chuyển consumer sang topic mới tại một watermark đã xác định.
-9. Dừng ghi topic cũ sau khi xác nhận không còn producer/consumer phụ thuộc.
-10. Giữ topic cũ theo thời gian rollback và retention đã thống nhất.
+1. Define the new key schema and target partition count.
+2. Create the new topic with appropriate cleanup policy, retention, and replication.
+3. Read existing data or snapshots to reconstruct state.
+4. Transform keys to the new encoding.
+5. Publish data to the new topic with new keys.
+6. Sync changes occurring during backfill via outbox/CDC or sequenced dual-writes.
+7. Compare entity counts, latest versions, and states across both topics.
+8. Switch consumers to the new topic at a defined watermark.
+9. Stop writing to the old topic after confirming no producers/consumers depend on it.
+10. Retain the old topic for the agreed rollback and retention period.
 
-Cần tránh backfill và live update ghi đè lẫn nhau. Dùng aggregate version hoặc watermark để xác định record nào mới hơn.
+Prevent backfills and live updates from overwriting each other out of order. Use aggregate versions or watermarks to determine which record is newer.
 
-### 10.3. Phương án C: tombstone các encoding cũ
+### 10.3. Option C: Tombstone Old Encodings
 
-Nếu phải giữ nguyên topic compacted và loại bỏ key encoding cũ, cần gửi tombstone cho từng serialized key cũ.
+If you must keep the same compacted topic and purge old key encodings, send tombstones for every old serialized key.
 
-Quy trình:
+Workflow:
 
-1. Xác định mọi encoding cũ từng được dùng cho cùng logical entity.
-2. Tái tạo chính xác byte key cũ hoặc lấy byte gốc từ dữ liệu lưu trữ.
-3. Xác định partition chứa record cũ.
-4. Publish tombstone có đúng byte key cũ và value null vào partition đó.
-5. Publish record mới bằng key encoding mới theo partition mapping mới.
-6. Theo dõi compaction và delete retention.
-7. Dựng lại state từ đầu để xác minh key cũ không còn xuất hiện sau khi compaction hoàn tất.
+1. Identify all old encodings ever used for the same logical entity.
+2. Reconstruct the exact old key bytes or retrieve original bytes from stored data.
+3. Identify the partition holding the old record.
+4. Publish a tombstone with the exact old key bytes and null value to that partition.
+5. Publish the new record using the new key encoding under the new partition mapping.
+6. Monitor compaction and delete retention.
+7. Rebuild state from scratch to verify old keys no longer appear after compaction completes.
 
-Nếu entity từng được ghi bằng nhiều schema ID hoặc nhiều phiên bản serializer, có thể phải tombstone nhiều byte encoding khác nhau. Chỉ gửi tombstone theo object mới không đủ.
+If an entity was written under multiple schema IDs or serializer versions, multiple distinct byte encodings may require tombstones. Sending a tombstone using only the new object is insufficient.
 
-### 10.4. Gửi tombstone với byte key cũ
+### 10.4. Sending Tombstones with Old Key Bytes
 
-Trong migration, có thể dùng ByteArraySerializer để gửi chính xác key bytes cũ và chỉ định partition cũ:
+During migration, you can use `ByteArraySerializer` to send the exact old key bytes and target the old partition:
 
 ~~~java
 byte[] oldSerializedKey = loadOriginalKeyBytes(entityId);
@@ -585,28 +585,28 @@ ProducerRecord<byte[], byte[]> tombstone =
 byteArrayProducer.send(tombstone);
 ~~~
 
-Đoạn mã minh họa nguyên tắc; producer cần cấu hình ByteArraySerializer cho cả key và value. Cần lấy đúng partition cũ từ metadata migration đáng tin cậy. Không tính partition cũ bằng partition count hiện tại nếu topic đã được mở rộng sau khi record cũ được ghi.
+This snippet illustrates the principle; the producer must configure `ByteArraySerializer` for both key and value. Retrieve the exact old partition from reliable migration metadata. Do not compute the old partition using the current partition count if the topic was expanded after the old record was written.
 
-Nếu không có byte key cũ, cần khôi phục đúng serializer/schema ID đã tạo record lịch sử. Không thể suy ra chắc chắn byte cũ chỉ từ logical ID nếu quy tắc serialization đã thay đổi.
+If original key bytes are unavailable, recover the exact serializer/schema ID that produced the historical record. You cannot reliably infer old bytes from logical IDs alone if serialization rules changed.
 
-### 10.5. Không dual-write hai encoding vào cùng compacted topic một cách tùy tiện
+### 10.5. Do Not Arbitrarily Dual-Write Two Encodings to the Same Compacted Topic
 
-Nếu publish cả key V1 và key V2 cho cùng entity vào cùng compacted topic, compaction sẽ coi chúng là hai key. Consumer có thể thấy hai state độc lập.
+If you publish both V1 keys and V2 keys for the same entity to the same compacted topic, compaction treats them as two keys. Consumers may see two independent states.
 
-Dual-write có thể hữu ích trong migration có kiểm soát, nhưng cần:
+Dual-writing can help in controlled migrations, provided you:
 
-- Gắn migration marker hoặc version.
-- Xác định consumer nào đọc encoding nào.
-- Không để side effect bị thực hiện hai lần.
-- Có chiến lược tombstone key cũ.
-- Có watermark/cutover rõ ràng.
-- Xác minh state sau compaction.
+- Attach migration markers or versions.
+- Define which consumer reads which encoding.
+- Prevent side effects from running twice.
+- Have a strategy to tombstone old keys.
+- Establish clear watermarks/cutovers.
+- Verify state after compaction.
 
-Thường dễ vận hành hơn nếu dual-write sang hai topic version riêng, rồi chuyển consumer sang topic mới sau khi backfill và đối soát.
+It is usually easier to operate by dual-writing to two versioned topics and switching consumers to the new topic after backfill and reconciliation.
 
-## 11. Producer cũ và mới chạy đồng thời
+## 11. Old and New Producers Running Concurrently
 
-Trong rollout rolling deployment, producer cũ và mới có thể cùng hoạt động. Nếu key schema khác nhau, cùng entity có thể được ghi bằng hai encoding.
+During a rolling deployment, old and new producers can run simultaneously. If key schemas differ, the same entity may be written with two encodings.
 
 ~~~text
 Producer V1 -------- key bytes A ----+
@@ -618,22 +618,22 @@ Producer V1 -------- key bytes A ----+
 Producer V2 -------- key bytes B ----+
 ~~~
 
-Hậu quả:
+Consequences:
 
-- Logical entity xuất hiện dưới hai key bytes.
-- Hai producer có thể chọn hai partition khác nhau.
-- Consumer có thể xử lý hai luồng song song.
-- Compaction giữ hai key riêng.
-- Tombstone của V2 không xóa record V1.
-- Rollback producer không tự hợp nhất state đã ghi bằng encoding mới.
+- The logical entity appears under two key byte arrays.
+- Both producers may pick different partitions.
+- Consumers may process two streams in parallel.
+- Compaction retains two separate keys.
+- V2 tombstones do not delete V1 records.
+- Rolling back producers does not automatically merge state written with the new encoding.
 
-Trước rollout, cần xác định thời điểm producer cũ dừng, cách xử lý record đã ghi và cách consumer đọc dữ liệu hỗn hợp. Không chỉ dựa vào việc schema mới backward compatible.
+Before rollout, determine when old producers stop, how written records are handled, and how consumers read mixed data. Do not rely solely on the new schema being backward compatible.
 
-## 12. Ảnh hưởng tới Kafka Streams và state store
+## 12. Impact on Kafka Streams and State Stores
 
-Kafka Streams dùng key để phân vùng dữ liệu và quản lý state store. Nếu key bytes hoặc partition mapping thay đổi, topology có thể quan sát cùng logical entity như một key khác hoặc ở task khác.
+Kafka Streams uses keys to partition data and manage state stores. If key bytes or partition mappings change, a topology may observe the same logical entity as a different key or on a different task.
 
-Ví dụ một KTable lưu customer state theo key:
+For example, a `KTable` storing customer state by key:
 
 ~~~java
 KTable<String, CustomerState> customers =
@@ -643,91 +643,91 @@ KTable<String, CustomerState> customers =
     );
 ~~~
 
-Nếu key vẫn là String customerId và serde không đổi, value schema có thể tiến hóa độc lập mà state key vẫn ổn định.
+If keys remain String `customerId` with the same serde, value schemas can evolve independently while state keys remain stable.
 
-Nếu chuyển sang Avro key có schema ID khác, state store/changelog có thể lưu các key bytes khác nhau cho cùng logical customer. Cần xem xét migration state store, repartition topic và application reset/rebuild strategy.
+If switching to an Avro key with a different schema ID, state stores/changelogs may store different key bytes for the same logical customer. Evaluate state store migrations, repartition topics, and application reset/rebuild strategies.
 
-### 12.1. Repartition sau khi đổi key
+### 12.1. Repartitioning After Key Changes
 
-Nếu topology đổi key bằng selectKey hoặc map, các thao tác grouping/join/stateful tiếp theo có thể cần repartition. Repartition tạo topic trung gian và phân phối theo key mới.
+If a topology changes keys via `selectKey` or `map`, subsequent grouping/join/stateful operations may trigger repartitioning. Repartitioning creates intermediate topics and distributes data by the new key.
 
-Nếu key mới là một encoding khác, mapping mới có thể khác. Hãy kiểm tra topology và state store trước khi triển khai. Không giả định thay đổi serde chỉ là thay đổi cách hiển thị key.
+If the new key uses a different encoding, the resulting mapping may differ. Inspect the topology and state stores before deploying. Never assume changing a serde is merely changing how keys are displayed.
 
-### 12.2. Rebuild state có thể cần thiết
+### 12.2. State Rebuild May Be Necessary
 
-Nếu state store đã chứa key encoding cũ, có thể cần:
+If a state store already holds old key encodings, you may need to:
 
-- Dừng hoặc nâng version application có kiểm soát.
-- Tạo application ID/state store mới nếu cần cô lập state.
-- Rebuild từ topic đã migration.
-- Đối soát số entity và version.
-- Chuyển traffic sau khi state mới đạt watermark.
-- Giữ đường rollback nếu state mới không đúng.
+- Stop or upgrade the application version in a controlled manner.
+- Create a new application ID/state store if state isolation is required.
+- Rebuild from the migrated topic.
+- Reconcile entity counts and versions.
+- Shift traffic once the new state reaches the watermark.
+- Keep a rollback path if the new state is incorrect.
 
-Chỉ xóa local state store mà không hiểu changelog và input topic có thể khiến ứng dụng dựng lại cùng lỗi hoặc mất khả năng phục hồi.
+Simply deleting local state stores without understanding changelogs and input topics can cause the application to rebuild the same bug or lose recoverability.
 
-## 13. Thiết kế key contract bền vững
+## 13. Designing Durable Key Contracts
 
-Một key contract nên được tài liệu hóa như một phần của API dữ liệu.
+A key contract should be documented as part of the data API.
 
-Nội dung nên có:
+Recommended contents:
 
-| Thuộc tính | Ví dụ | Quy tắc |
+| Attribute | Example | Rule |
 |---|---|---|
-| Logical identity | customerId | Không đổi trong vòng đời entity |
-| Serialized format | UTF-8 string | Cố định |
-| Canonicalization | lowercase UUID hoặc exact ID | Được quy định rõ |
-| Null semantics | Không cho phép null | Producer validate |
-| Partitioning | Java default keyed partitioner | Producer cùng cấu hình |
-| Schema evolution | Key format frozen | Metadata mới đưa vào value |
-| Delete semantics | Non-null key + null value | Dùng đúng key bytes |
-| Partition count | 12 partitions | Thay đổi phải qua migration review |
-| Compatibility | Key subject policy | Kiểm tra độc lập với value subject |
+| Logical identity | customerId | Immutable across entity lifecycle |
+| Serialized format | UTF-8 string | Fixed |
+| Canonicalization | lowercase UUID or exact ID | Explicitly specified |
+| Null semantics | Null disallowed | Producer validates |
+| Partitioning | Java default keyed partitioner | Shared config across producers |
+| Schema evolution | Key format frozen | New metadata goes in value |
+| Delete semantics | Non-null key + null value | Uses exact key bytes |
+| Partition count | 12 partitions | Changes require migration review |
+| Compatibility | Key subject policy | Checked independently of value subject |
 
-Một nguyên tắc hữu ích là giữ key như một định danh kỹ thuật tối thiểu. Đặt các field mô tả, trạng thái và thuộc tính có thể thay đổi trong value.
+A useful principle is to keep keys as minimal technical identifiers. Place descriptive fields, states, and mutable attributes in the value.
 
-### 13.1. Composite key cần encoding không mơ hồ
+### 13.1. Composite Keys Need Unambiguous Encoding
 
-Nếu cần tenantId và customerId, không nên nối chuỗi tùy tiện:
+If both `tenantId` and `customerId` are required, avoid naive string concatenation:
 
 ~~~text
 tenant + "-" + customer
 ~~~
 
-Nếu giá trị có thể chứa dấu phân cách, hai cặp khác nhau có thể tạo cùng chuỗi. Dùng length-prefix, escaping chuẩn hoặc định dạng canonical được version hóa.
+If values can contain the delimiter, two distinct pairs can produce identical strings. Use length-prefixing, standard escaping, or a versioned canonical format.
 
-Ví dụ biểu diễn khái niệm:
+Conceptual representation:
 
 ~~~text
 tenantLength | tenantBytes | customerLength | customerBytes
 ~~~
 
-Nếu thay đổi encoding composite sau khi topic đã có dữ liệu, đây vẫn là một key migration và cần xử lý old key bytes/tombstone.
+If you change composite encoding after the topic already holds data, it is still a key migration and requires handling old key bytes/tombstones.
 
-## 14. Checklist trước khi thay đổi key schema
+## 14. Checklist Before Changing a Key Schema
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Question to Confirm |
 |---|---|
-| Logical identity | Entity ID có thay đổi hay chỉ schema object thay đổi? |
-| Serialized bytes | Byte key trước và sau có giống nhau không? |
-| Schema Registry | Key subject có compatibility policy riêng không? |
-| Wire format | Schema ID/framing có làm byte prefix thay đổi không? |
-| Partitioner | Các producer có dùng cùng partitioning rule không? |
-| Partition count | Số partition có thay đổi trong cùng rollout không? |
-| Compaction | Topic có cleanup.policy=compact hoặc compact,delete không? |
-| Tombstone | Có thể tái tạo đúng old key bytes và partition không? |
-| Producer rollout | Producer V1 và V2 có chạy đồng thời không? |
-| Consumer | Consumer có thể thấy cùng entity dưới hai key khác nhau không? |
-| Kafka Streams | State store/changelog có cần rebuild không? |
-| Migration | Có topic mới, backfill, watermark và cutover plan không? |
-| Rollback | Có thể quay lại producer cũ mà không tạo thêm key identity không? |
-| Validation | Có byte-level, partition mapping và compaction test không? |
+| Logical identity | Did the entity ID change or only the schema object? |
+| Serialized bytes | Are key bytes before and after identical? |
+| Schema Registry | Does the key subject have its own compatibility policy? |
+| Wire format | Does schema ID/framing alter the byte prefix? |
+| Partitioner | Do all producers use the same partitioning rules? |
+| Partition count | Is the partition count changing in the same rollout? |
+| Compaction | Does the topic use `cleanup.policy=compact` or `compact,delete`? |
+| Tombstones | Can exact old key bytes and partitions be reconstructed? |
+| Producer rollout | Will V1 and V2 producers run concurrently? |
+| Consumers | Could consumers see the same entity under two different keys? |
+| Kafka Streams | Do state stores/changelogs need rebuilding? |
+| Migration | Is there a new topic, backfill, watermark, and cutover plan? |
+| Rollback | Can you revert to old producers without creating extra key identities? |
+| Validation | Are there byte-level, partition mapping, and compaction tests? |
 
-## 15. Lab: quan sát key schema ảnh hưởng đến partition và compaction
+## 15. Lab: Observing Key Schema Impact on Partitions and Compaction
 
-Có thể tạo một topic thử nghiệm với cleanup policy compact và hai producer dùng key serializer khác nhau.
+You can create a test topic with `cleanup.policy=compact` and two producers using different key serializers.
 
-### Bước 1: Tạo topic compacted
+### Step 1: Create a Compacted Topic
 
 ~~~bash
 kafka-topics.sh \
@@ -739,52 +739,52 @@ kafka-topics.sh \
   --config cleanup.policy=compact
 ~~~
 
-Replication factor 1 chỉ phù hợp môi trường lab đơn broker, không phải cấu hình production.
+Replication factor 1 is suitable only for a single-broker lab environment, not production configurations.
 
-### Bước 2: Ghi key bằng encoding cũ
+### Step 2: Write Keys Using the Old Encoding
 
-Ghi trạng thái customer-42 bằng key serializer V1. Lưu lại serialized bytes, partition và offset của record.
+Write state for `customer-42` using key serializer V1. Record the serialized bytes, partition, and offset of the record.
 
-### Bước 3: Ghi cùng logical ID bằng encoding mới
+### Step 3: Write the Same Logical ID Using the New Encoding
 
-Dùng schema/serializer V2 để serialize customer-42. So sánh byte array với V1 và kiểm tra partition được chọn.
+Use schema/serializer V2 to serialize `customer-42`. Compare the byte array against V1 and inspect the selected partition.
 
-Không chỉ nhìn giá trị key sau deserialize; cần ghi lại byte representation hoặc hash để thấy sự khác biệt.
+Do not inspect only the deserialized key value; record the byte representation or hash to observe the difference.
 
-### Bước 4: Quan sát compacted topic
+### Step 4: Observe the Compacted Topic
 
-Chờ log cleaner chạy. Đọc lại topic bằng consumer phù hợp serializer. Nếu byte key khác nhau, có thể thấy hai logical record cùng customerId nhưng khác key encoding.
+Wait for the log cleaner to run. Re-read the topic with a matching serializer/consumer. If key bytes differ, you may see two logical records with the same `customerId` but different key encodings.
 
-Compaction là bất đồng bộ; lab cần chờ cleaner xử lý segment đủ điều kiện. Không kết luận compaction lỗi chỉ vì record cũ vẫn xuất hiện ngay sau khi publish.
+Compaction is asynchronous; the lab must wait for the cleaner to process eligible segments. Do not conclude compaction failed simply because old records still appear right after publishing.
 
-### Bước 5: Gửi tombstone
+### Step 5: Send Tombstones
 
-Gửi value null với key V2 rồi quan sát kết quả. Tombstone V2 không xóa record V1 nếu byte key khác nhau.
+Send a null value with key V2 and observe the result. A V2 tombstone does not delete the V1 record if key bytes differ.
 
-Sau đó gửi tombstone bằng đúng byte key V1 vào partition cũ và chờ compaction. So sánh state được dựng lại trước và sau.
+Next, send a tombstone using the exact V1 key bytes to the old partition and wait for compaction. Compare the rebuilt state before and after.
 
-### Bước 6: Thử thay đổi partition count
+### Step 6: Experiment with Changing Partition Count
 
-Tạo một topic lab khác hoặc tăng partition count trong môi trường thử nghiệm. Tính lại mapping của một tập key và quan sát record cũ/new partition. Không thực hiện thí nghiệm thay đổi partition count trên topic production chỉ để kiểm chứng.
+Create another lab topic or increase the partition count in a test environment. Recompute mappings for a set of keys and observe records across old/new partitions. Never experiment with changing partition counts on production topics just to test.
 
-## 16. Những hiểu lầm thường gặp
+## 16. Common Misconceptions
 
-- **“Cùng customerId nghĩa là Kafka xem là cùng key.”** Kafka sử dụng serialized key bytes.
-- **“Schema Registry compatibility bảo đảm partition không đổi.”** Compatibility không kiểm tra hash mapping hoặc byte identity.
-- **“Thêm field có default là thay đổi an toàn cho key.”** Schema mới có thể tạo schema ID và serialized bytes khác.
-- **“Cùng key hash vào cùng partition mãi mãi.”** Partition count hoặc partitioner thay đổi có thể làm mapping đổi.
-- **“Compaction gom record theo logical ID.”** Compaction nhận diện byte key trong từng partition.
-- **“Tombstone value null sẽ xóa mọi phiên bản của entity.”** Tombstone chỉ xóa đúng key bytes trong đúng partition.
-- **“Tombstone mới có thể xóa key cũ sau khi deserialize.”** Broker không deserialize để so sánh schema.
-- **“Compaction diễn ra ngay khi gửi record mới.”** Log cleaner chạy bất đồng bộ.
-- **“Tăng partition chỉ ảnh hưởng throughput.”** Nó có thể ảnh hưởng key mapping, ordering và compacted state.
-- **“Đổi key serializer có thể rollback đơn giản.”** Record đã ghi bằng encoding mới vẫn tồn tại và có thể tạo logical duplicate.
-- **“Kafka Streams tự hợp nhất key cũ và mới.”** State store và repartition phụ thuộc serialized key/serde và topology.
+- **"Same `customerId` means Kafka treats it as the same key."** Kafka uses serialized key bytes.
+- **"Schema Registry compatibility guarantees partitions do not change."** Compatibility does not check hash mappings or byte identity.
+- **"Adding a field with a default is a safe change for keys."** A new schema can produce a different schema ID and different serialized bytes.
+- **"The same key hashes to the same partition forever."** Partition count or partitioner changes can alter mappings.
+- **"Compaction groups records by logical ID."** Compaction identifies key bytes within each partition.
+- **"A null-value tombstone deletes every version of an entity."** Tombstones only delete exact matching key bytes in the exact partition.
+- **"A new tombstone can delete old keys after deserialization."** Brokers do not deserialize keys to compare schemas.
+- **"Compaction happens immediately when sending a new record."** The log cleaner runs asynchronously.
+- **"Increasing partitions only affects throughput."** It can affect key mapping, ordering, and compacted state.
+- **"Changing key serializers can be rolled back simply."** Records written with the new encoding remain and can create logical duplicates.
+- **"Kafka Streams automatically merges old and new keys."** State stores and repartitions depend on serialized keys/serdes and topology.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Key của Kafka cần được quản lý như một data contract ổn định. Partitioner sử dụng serialized key bytes để chọn partition; log compaction dùng byte key trong từng partition để nhận diện các phiên bản của cùng khóa. Thay đổi schema có thể làm byte key thay đổi dù logical ID không đổi. Khi đó record có thể đi sang partition khác, compaction giữ hai key riêng và tombstone mới không xóa được record cũ.
+Kafka keys must be managed as stable data contracts. Partitioners use serialized key bytes to select partitions; log compaction uses key bytes per partition to identify versions of the same key. Schema changes can alter key bytes even when the logical ID stays unchanged. When that happens, records can route to different partitions, compaction preserves two distinct keys, and new tombstones fail to delete old records.
 
-Schema compatibility là điều kiện cần cho khả năng đọc dữ liệu giữa các phiên bản, nhưng không thay thế kiểm tra byte identity, partition mapping và tombstone behavior. Với compacted topic, nên giữ key nhỏ, canonical và ổn định; cho schema tiến hóa chủ yếu ở value. Nếu key bắt buộc phải đổi, hãy thực hiện migration có kiểm soát bằng topic version mới hoặc tombstone đúng byte key cũ và đúng partition, kèm backfill, watermark, đối soát và kế hoạch rollback.
+Schema compatibility is necessary for cross-version readability, but it does not replace checking byte identity, partition mapping, and tombstone behavior. For compacted topics, keep keys small, canonical, and stable; evolve schemas primarily in the value. If keys must change, execute a controlled migration via a new topic version or tombstones with exact old key bytes and partitions, accompanied by backfill, watermarks, reconciliation, and a rollback plan.
 
-Trước khi rollout, hãy test serialized bytes bằng đúng serializer production, tính mapping với đúng partition count và chạy thử compaction/tombstone trên topic lab. Điều này giúp phát hiện sớm logical duplicate, stale state và lỗi xóa dữ liệu trước khi chúng xuất hiện trong hệ thống thực tế.
+Before rolling out, test serialized bytes using the exact production serializers, compute mappings with the exact partition count, and run compaction/tombstone tests on a lab topic. This catches logical duplicates, stale state, and deletion bugs early before they reach production systems.

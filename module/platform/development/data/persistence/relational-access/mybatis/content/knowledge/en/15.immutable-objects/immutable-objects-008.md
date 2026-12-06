@@ -1,52 +1,52 @@
-# Ánh xạ collection và đối tượng con có cấu trúc bất biến
+# Mapping Collections and Child Objects with Immutable Structure
 
-Một đơn hàng thường chứa thông tin khách hàng và nhiều dòng hàng. Trong Java, ta có thể biểu diễn cấu trúc đó bằng một đối tượng bất biến: các trường được xác lập khi khởi tạo, đối tượng con cũng bất biến, còn danh sách dòng hàng không cho phép thêm hoặc xóa từ bên ngoài.
+An order typically contains customer information and multiple line items. In Java, we can represent that structure with an immutable object: fields are established at initialization, child objects are also immutable, and the list of line items does not allow additions or removals from the outside.
 
-Trong MyBatis, bài toán này khó hơn ánh xạ một hàng thành một object. Kết quả của phép JOIN là nhiều hàng phẳng, trong khi ứng dụng cần một aggregate có cấu trúc lồng nhau. Muốn kết quả thực sự bất biến, cần biết lúc nào dữ liệu của cả aggregate đã được thu thập đầy đủ và lúc nào được phép gọi constructor cuối cùng.
+In MyBatis, this problem is harder than mapping one row into one object. The result of a JOIN is multiple flat rows, whereas the application needs a nested aggregate structure. To make the result truly immutable, you need to know when all data for the entire aggregate has been collected and when the final constructor may be invoked.
 
-Bài học sử dụng Java 17, MyBatis Mapper XML và một mô hình đơn hàng để làm rõ cách ánh xạ, các giới hạn cần kiểm tra theo phiên bản, và một cách triển khai có ranh giới bất biến rõ ràng.
+This lesson uses Java 17, MyBatis Mapper XML, and an order model to clarify how mapping works, version-dependent limits to verify, and an implementation approach with clear immutability boundaries.
 
-## 1. Phân biệt ba mức bất biến
+## 1. Distinguishing Three Levels of Immutability
 
-Giả sử ta khai báo:
+Suppose we declare:
 
 ```java
 public record OrderView(Long id, List<OrderLine> lines) {}
 ```
 
-Record chỉ ngăn gán lại tham chiếu `lines` sau khi khởi tạo. Nó không tự đóng băng danh sách được truyền vào:
+A record only prevents reassigning the `lines` reference after initialization. It does not automatically freeze the list passed in:
 
 ```java
 List<OrderLine> source = new ArrayList<>();
 OrderView view = new OrderView(10L, source);
 source.add(new OrderLine(100L, "BOOK-01", 2));
 
-// view.lines() cũng nhìn thấy phần tử vừa thêm.
+// view.lines() also sees the newly added element.
 ```
 
-Cần tách ba khái niệm:
+Separate three concepts:
 
-| Mức bảo vệ | Điều được bảo vệ | Điều chưa được bảo vệ |
+| Protection level | What is protected | What is not yet protected |
 | --- | --- | --- |
-| Trường `final` hoặc thành phần record | Không gán lại tham chiếu sau constructor | Object được tham chiếu vẫn có thể thay đổi |
-| Collection không cho sửa | Không thêm, xóa, thay phần tử qua collection đó | Phần tử bên trong có thể là object mutable |
-| Cấu trúc bất biến toàn bộ | Collection và mọi phần tử, đối tượng con đều bất biến | Vẫn cần tránh kiểu dữ liệu giữ trạng thái mutable bên trong |
+| `final` field or record component | Reference cannot be reassigned after constructor | Referenced object may still be mutable |
+| Unmodifiable collection | Cannot add, remove, or replace elements through that collection | Elements inside may be mutable objects |
+| Deeply immutable structure | Collection and all elements and child objects are immutable | Still must avoid types retaining mutable state internally |
 
-`Collections.unmodifiableList(source)` chỉ tạo một view không cho sửa. Nếu còn ai giữ `source` và sửa nó, view vẫn thay đổi. `List.copyOf(source)` tạo kết quả không bị ảnh hưởng bởi các thay đổi sau đó trên collection nguồn, nhưng chỉ sao chép các tham chiếu phần tử. Vì vậy `OrderLine` cũng phải bất biến.
+`Collections.unmodifiableList(source)` only creates an unmodifiable view. If anyone still holds `source` and mutates it, the view still changes. `List.copyOf(source)` creates a result unaffected by subsequent changes to the source collection, yet it only copies element references. Therefore, `OrderLine` must also be immutable.
 
-Với phần tử như `Date`, mảng hoặc một DTO có setter, chỉ dùng `List.copyOf` vẫn chưa đạt bất biến toàn bộ. Hãy chọn kiểu bất biến như `LocalDate`, sao chép phòng vệ khi cần, và không làm lộ tham chiếu mutable qua accessor.
+With elements like `Date`, arrays, or a DTO with setters, using `List.copyOf` alone still fails to achieve full immutability. Choose immutable types such as `LocalDate`, copy defensively when needed, and never expose mutable references through accessors.
 
-## 2. Vì sao JOIN không khớp trực tiếp với constructor của aggregate?
+## 2. Why Does a JOIN Not Match an Aggregate Constructor Directly?
 
-Giả sử truy vấn trả về:
+Suppose the query returns:
 
 | order_id | order_number | customer_id | customer_name | line_id | sku | quantity |
 | --- | --- | --- | --- | --- | --- | --- |
 | 10 | ORD-10 | 7 | An | 101 | BOOK-01 | 2 |
 | 10 | ORD-10 | 7 | An | 102 | PEN-02 | 3 |
-| 11 | ORD-11 | 8 | Bình | NULL | NULL | NULL |
+| 11 | ORD-11 | 8 | Binh | NULL | NULL | NULL |
 
-Ứng dụng cần hai đơn hàng:
+The application needs two orders:
 
 ```text
 Order(10, ORD-10)
@@ -54,30 +54,30 @@ Order(10, ORD-10)
   lines = [OrderLine(101, BOOK-01, 2), OrderLine(102, PEN-02, 3)]
 
 Order(11, ORD-11)
-  customer = CustomerSnapshot(8, Bình)
+  customer = CustomerSnapshot(8, Binh)
   lines = []
 ```
 
-Hàng đầu tiên chưa đủ dữ liệu để hoàn thành đơn hàng 10. Cần đọc thêm hàng thứ hai, nhận biết chúng thuộc cùng cha, rồi mới biết danh sách dòng hàng đầy đủ.
+The first row does not yet have enough data to complete order 10. You must read the second row as well, recognize that they belong to the same parent, and only then know the full list of line items.
 
-MyBatis hỗ trợ `association`, `collection`, ánh xạ constructor và nhận diện object bằng `id` trong `resultMap`. Tuy nhiên, việc ghép chúng thành constructor chứa collection bất biến phụ thuộc vào cách cấu hình và khả năng của phiên bản đang dùng. Không nên suy ra rằng mọi cấu hình `<collection>` đều có thể được thay bằng một tham số constructor `List` với cùng hành vi.
+MyBatis supports `association`, `collection`, constructor mapping, and object identity via `id` in `resultMap`. However, combining them into a constructor accepting an immutable collection depends on configuration and the capabilities of the version in use. Do not assume that every `<collection>` configuration can simply be swapped for a `List` constructor parameter with identical behavior.
 
-Một số phiên bản mới có xử lý chuyên biệt cho collection trong constructor. Khi chọn cách đó, cần kiểm tra đúng phiên bản MyBatis, cấu hình constructor mapping, thứ tự kết quả và các tình huống collection rỗng hoặc bị nhân hàng. Bài này chọn một cách dễ kiểm soát hơn: ánh xạ từng hàng thành projection bất biến, gom dữ liệu bằng bộ tích lũy nội bộ, rồi tạo aggregate bất biến sau cùng.
+Some newer versions have specialized handling for collections in constructors. When choosing that approach, verify the exact MyBatis version, constructor mapping configuration, result ordering, and cases with empty collections or multiplied rows. This lesson chooses a more controllable approach: map each row to an immutable projection, group data with an internal accumulator, and construct the immutable aggregate last.
 
 ```mermaid
 flowchart LR
-    A[SQL JOIN] --> B[Danh sách OrderRow]
-    B --> C[Gom theo orderId]
-    C --> D[Thu thập và kiểm tra dòng hàng]
-    D --> E[Constructor Order]
-    E --> F[List.copyOf và đối tượng con bất biến]
+    A[SQL JOIN] --> B[List of OrderRow]
+    B --> C[Group by orderId]
+    C --> D[Collect and validate line items]
+    D --> E[Order constructor]
+    E --> F[List.copyOf and immutable child objects]
 ```
 
-## 3. Định nghĩa mô hình trả về
+## 3. Defining the Return Model
 
-Các record sau nằm trong package `com.example.order`; mỗi public record được đặt trong một file Java riêng. Những điều kiện kiểm tra minh họa invariant của mô hình, có thể điều chỉnh theo nghiệp vụ thực tế.
+The following records reside in the `com.example.order` package; each public record is placed in its own Java file. The checks illustrate model invariants and can be adjusted for actual domain rules.
 
-### 3.1. Đối tượng con bất biến
+### 3.1. Immutable Child Objects
 
 ```java
 package com.example.order;
@@ -108,7 +108,7 @@ public record OrderLine(Long id, String sku, int quantity) {
 }
 ```
 
-### 3.2. Aggregate bảo vệ collection ngay trong constructor
+### 3.2. Aggregate Protecting the Collection Inside the Constructor
 
 ```java
 package com.example.order;
@@ -131,13 +131,13 @@ public record Order(
 }
 ```
 
-Trong compact constructor của record, việc gán `lines = ...` thay giá trị sẽ được gán cho thành phần record. Sau constructor, accessor `lines()` trả về danh sách không cho sửa. Các phần tử `OrderLine` và `CustomerSnapshot` cũng chỉ chứa dữ liệu bất biến.
+In a record's compact constructor, assigning `lines = ...` replaces the value that will be stored in the record component. After the constructor, the `lines()` accessor returns an unmodifiable list. The `OrderLine` and `CustomerSnapshot` elements also contain only immutable data.
 
-`List.copyOf` không chấp nhận phần tử `null`. Đây là lựa chọn thích hợp nếu mô hình quy định mỗi phần tử phải là một dòng hàng hợp lệ. Một đơn hàng không có dòng hàng được biểu diễn bằng danh sách rỗng, không phải danh sách chứa một phần tử `null`.
+`List.copyOf` rejects `null` elements. This is an appropriate choice if the model specifies that every element must be a valid line item. An order with no line items is represented by an empty list, not a list containing a `null` element.
 
-## 4. Ánh xạ SQL thành projection phẳng
+## 4. Mapping SQL into a Flat Projection
 
-### 4.1. Dùng kiểu nullable tại ranh giới SQL
+### 4.1. Using Nullable Types at the SQL Boundary
 
 ```java
 package com.example.order;
@@ -153,11 +153,11 @@ public record OrderRow(
 }
 ```
 
-`lineQuantity` là `Integer` vì các cột của phía phải trong `LEFT JOIN` có thể là `NULL`, kể cả khi cột gốc trong bảng được khai báo `NOT NULL`. Chỉ chuyển sang `int` khi đã xác nhận có dòng hàng thật.
+`lineQuantity` is `Integer` because columns on the right side of a `LEFT JOIN` can be `NULL`, even when the base table column is declared `NOT NULL`. Convert to `int` only after confirming a real line item exists.
 
-Projection phản ánh hình dạng kết quả SQL; aggregate phản ánh invariant của ứng dụng. Hai kiểu này có thể khác nhau mà vẫn giữ ánh xạ rõ ràng.
+The projection reflects the shape of the SQL result; the aggregate reflects application invariants. These two types can differ while keeping the mapping clear.
 
-### 4.2. Khai báo Mapper
+### 4.2. Mapper Declaration
 
 ```java
 package com.example.order;
@@ -171,7 +171,7 @@ public interface OrderQueryMapper {
 }
 ```
 
-### 4.3. Khai báo constructor resultMap tường minh
+### 4.3. Explicit Constructor resultMap Declaration
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -230,21 +230,21 @@ public interface OrderQueryMapper {
 </mapper>
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Alias được khai báo cho từng cột, tránh nhầm nhiều cột cùng tên `id` hoặc `name`.
-- Thứ tự các argument trong XML trùng canonical constructor của `OrderRow`; `name` làm rõ ý nghĩa từng argument. Dự án phải dùng phiên bản MyBatis tương thích với record và cấu hình nhận diện tên constructor phù hợp. Bật `-parameters` khi biên dịch Java là lựa chọn nên dùng cho các lớp constructor thông thường.
-- `javaType` dùng đúng kiểu wrapper của projection. Không dùng alias cho primitive nếu constructor nhận `Long` hoặc `Integer`.
-- `idArg` mô tả vai trò định danh của trường trong result map. Với kết quả phẳng này, mỗi hàng SQL vẫn tạo một `OrderRow`; MyBatis không tự gom thành `Order` chỉ vì có `idArg`.
-- Giá trị `orderId` được bind bằng `#{...}`. Không ghép danh sách ID thành SQL qua `${...}`.
-- Danh sách ID rỗng hoặc `null` cho kết quả rỗng. Điều này tránh câu `IN ()` và tránh vô tình bỏ điều kiện để đọc toàn bảng.
-- `JOIN customers` thể hiện khách hàng là bắt buộc trong ví dụ. Nếu nghiệp vụ cho phép thiếu khách hàng, cần đổi JOIN và thiết kế lại biểu diễn thiếu dữ liệu ở tầng mô hình.
+- Aliases are declared for every column, avoiding collisions between multiple columns named `id` or `name`.
+- The order of arguments in XML matches `OrderRow`'s canonical constructor; `name` clarifies the meaning of each argument. The project must use a MyBatis version compatible with records and an appropriate constructor name resolution setup. Enabling `-parameters` during Java compilation is a recommended choice for ordinary constructor classes.
+- `javaType` uses the exact wrapper types of the projection. Do not use primitive aliases if the constructor expects `Long` or `Integer`.
+- `idArg` describes the field's identifying role in the result map. With this flat result, each SQL row still produces one `OrderRow`; MyBatis does not automatically group into `Order` merely because `idArg` is present.
+- `orderId` values are bound using `#{...}`. Never concatenate a list of IDs into SQL via `${...}`.
+- An empty or `null` ID list produces an empty result. This avoids `IN ()` syntax errors and prevents accidentally dropping the filter to read the whole table.
+- `JOIN customers` expresses that a customer is required in this example. If the domain allows a missing customer, change the JOIN and redesign how missing data is represented at the model layer.
 
-`ORDER BY o.id, l.id` tạo thứ tự ổn định cho đầu ra và cho collection trong mỗi đơn. Nếu nghiệp vụ có `line_position`, hãy dùng thứ tự đó kèm một khóa phụ ổn định. Không dựa vào thứ tự tự nhiên của bảng hoặc thứ tự ngẫu nhiên của execution plan.
+`ORDER BY o.id, l.id` establishes a stable order for the output and for the collection in each order. If the domain has `line_position`, order by that together with a stable tiebreaker key. Do not rely on natural table order or incidental execution-plan order.
 
-## 5. Gom dữ liệu rồi tạo object bất biến
+## 5. Grouping Data Before Creating the Immutable Object
 
-Bộ tích lũy được phép mutable trong lúc xử lý, nhưng không được lộ ra khỏi phương thức. Ranh giới quan trọng là aggregate được tạo sau khi đã thu thập đủ các hàng thuộc nó.
+An accumulator is allowed to be mutable during processing, as long as it is never exposed outside the method. The critical boundary is that the aggregate is constructed only after all rows belonging to it have been collected.
 
 ```java
 package com.example.order;
@@ -328,20 +328,20 @@ public final class OrderAssembler {
 }
 ```
 
-Đoạn mã này chủ động xử lý các trường hợp mà một vòng lặp gom nhóm đơn giản dễ bỏ qua:
+This code proactively handles cases a naive grouping loop easily misses:
 
-1. `LinkedHashMap` giữ thứ tự xuất hiện đầu tiên của đơn hàng và dòng hàng.
-2. Hàng `LEFT JOIN` không có con tạo danh sách rỗng.
-3. Dữ liệu cha lặp lại được đối chiếu, tránh âm thầm lấy giá trị từ hàng đầu khi các hàng sau mâu thuẫn.
-4. Dòng hàng được nhận diện bằng `lineId`. Nếu phép JOIN làm cùng một dòng xuất hiện nhiều lần với dữ liệu giống nhau, nó chỉ được đưa vào collection một lần.
-5. Cùng ID nhưng dữ liệu khác nhau gây lỗi rõ ràng, không bị ghi đè theo hàng cuối.
-6. Constructor `Order` sao chép collection. Danh sách kết quả ngoài cùng cũng được đóng băng.
+1. `LinkedHashMap` preserves the first-seen order of orders and line items.
+2. A `LEFT JOIN` row with no child produces an empty list.
+3. Repeated parent data is verified, avoiding silently taking values from the first row when later rows conflict.
+4. Line items are identified by `lineId`. If a JOIN causes the same line to appear multiple times with identical data, it enters the collection only once.
+5. Same ID with different data causes an explicit error rather than being overwritten by the last row.
+6. The `Order` constructor copies the collection. The outermost result list is also frozen.
 
-Chính sách khử trùng theo ID phù hợp khi collection biểu diễn tập các thực thể con duy nhất. Nếu nghiệp vụ cho phép nhiều lần xuất hiện của cùng đối tượng hoặc thứ tự lặp có ý nghĩa, cần dùng khóa thể hiện đúng từng lần xuất hiện. Không áp dụng khử trùng một cách máy móc cho mọi `List`.
+Deduplication by ID is suitable when the collection represents a set of distinct child entities. If the domain allows multiple occurrences of the same object or repeated ordering is meaningful, use a key that identifies each occurrence. Do not apply deduplication mechanically to every `List`.
 
-Bộ gom nhóm trên không yêu cầu các hàng cùng cha đứng liền nhau, vì nó giữ map cho toàn bộ tập kết quả. Bộ nhớ sử dụng tăng theo số cha và số con được đọc. Muốn xử lý streaming với bộ nhớ giới hạn, cần thiết kế một thuật toán khác, bảo đảm SQL sắp xếp liên tiếp theo cha và chỉ phát aggregate khi đã kết thúc nhóm đó.
+The grouping logic above does not require rows of the same parent to be contiguous, since it keeps a map for the entire result set. Memory usage scales with the number of parents and children read. For bounded-memory streaming processing, design a different algorithm that guarantees SQL orders contiguously by parent and emits each aggregate only when its group finishes.
 
-### Sử dụng trong service
+### Usage in a Service
 
 ```java
 public List<Order> findOrders(List<Long> orderIds) {
@@ -353,11 +353,11 @@ public List<Order> findOrders(List<Long> orderIds) {
 }
 ```
 
-Nếu dùng MyBatis thuần, quản lý `SqlSession` bằng phạm vi đọc phù hợp, chẳng hạn `try-with-resources`. Nếu tích hợp Spring Boot và MyBatis-Spring, gọi mapper được quản lý bởi Spring; với một nghiệp vụ gồm nhiều lần đọc cần nhất quán, đặt ranh giới giao dịch ở service.
+If using plain MyBatis, manage `SqlSession` with an appropriate read scope such as `try-with-resources`. If integrating Spring Boot and MyBatis-Spring, call the Spring-managed mapper; for an operation involving multiple reads that must be consistent, place transaction boundaries on the service.
 
-## 6. Khi nào ánh xạ trực tiếp đối tượng con bằng constructor hợp lý?
+## 6. When Is Direct Constructor Mapping of a Child Object Reasonable?
 
-Đối tượng con một-một thường đơn giản hơn collection vì mọi dữ liệu cần thiết của nó có thể nằm trên cùng một hàng. Ví dụ một projection chỉ chứa đơn hàng và thông tin khách hàng:
+A one-to-one child object is usually simpler than a collection because all of its required data can sit on the same row. For example, a projection containing only the order and customer information:
 
 ```java
 public record OrderHeader(
@@ -367,7 +367,7 @@ public record OrderHeader(
 }
 ```
 
-Có thể dùng một constructor result map cho con, sau đó tham chiếu nó từ argument của constructor cha:
+You can define a constructor result map for the child, then reference it from the parent's constructor argument:
 
 ```xml
 <resultMap id="customerSnapshotMap"
@@ -392,17 +392,17 @@ Có thể dùng một constructor result map cho con, sau đó tham chiếu nó 
 </resultMap>
 ```
 
-Truy vấn tương ứng phải trả về alias `order_id`, `order_number`, `customer_id`, `customer_name`. Trong result map con, `id` và `name` là phần tên chưa có prefix; `columnPrefix` bổ sung `customer_` khi sử dụng từ cha. Không vừa ghi `customer_id` trong map con vừa thêm cùng prefix ở cha, vì điều đó có thể dẫn đến tìm nhầm `customer_customer_id`.
+The corresponding query must return the aliases `order_id`, `order_number`, `customer_id`, `customer_name`. In the child result map, `id` and `name` are unprefixed names; `columnPrefix` prepends `customer_` when used from the parent. Do not both write `customer_id` in the child map and add the same prefix on the parent, as that can look up `customer_customer_id` by mistake.
 
-Ví dụ này giả định khách hàng luôn tồn tại. Với association tùy chọn, hãy quyết định rõ `null` có được chấp nhận trong constructor cha hay không, và kiểm thử cách phiên bản MyBatis đang dùng xử lý toàn bộ cột con là `NULL`. Các thiết lập tạo instance khi hàng rỗng có thể ảnh hưởng kết quả; không nên để một object con với các trường `null` xuất hiện ngoài dự kiến.
+This example assumes the customer always exists. For an optional association, decide explicitly whether `null` is accepted by the parent constructor, and test how the MyBatis version in use handles all child columns being `NULL`. Settings for creating an instance on an empty row can affect the outcome; do not let a child object with all-`null` fields appear unexpectedly.
 
-Ánh xạ constructor trực tiếp thích hợp khi hình dạng dữ liệu rõ ràng và invariant được đáp ứng tại thời điểm khởi tạo. Projection phẳng cộng assembler vẫn hữu ích nếu có nhiều quy tắc kiểm tra, nhiều association tùy chọn hoặc cần hợp nhất dữ liệu từ nhiều truy vấn.
+Direct constructor mapping fits when the data shape is clear and invariants are satisfied at instantiation time. Flat projection plus an assembler remains useful when there are multiple validation rules, multiple optional associations, or a need to merge data from multiple queries.
 
-## 7. Những cách dễ làm mất bất biến hoặc mất dữ liệu
+## 7. Common Ways Immutability or Data Is Lost
 
-### 7.1. Đóng băng collection trước khi MyBatis điền xong
+### 7.1. Freezing a Collection Before MyBatis Finishes Populating It
 
-Với cách mapping collection theo cơ chế tạo object rồi bổ sung phần tử, đoạn constructor sau có thể cắt đứt liên hệ với collection mà mapper đang bổ sung:
+With collection mapping approaches that instantiate an object and then append elements, the following constructor can sever the link to the collection the mapper is populating:
 
 ```java
 public Order(Long id, List<OrderLine> lines) {
@@ -411,71 +411,71 @@ public Order(Long id, List<OrderLine> lines) {
 }
 ```
 
-Constructor trên đúng cho một lớp bất biến khi được gọi bằng danh sách đã đầy đủ. Vấn đề nằm ở thời điểm gọi: nếu danh sách truyền vào mới có một phần dữ liệu và mapper tiếp tục sửa danh sách nguồn sau đó, bản sao bên trong `Order` không nhận được phần còn lại.
+The constructor above is right for an immutable class when called with a complete list. The issue lies in when it is called: if the passed-in list has only partial data and the mapper keeps mutating the source list afterward, the copy inside `Order` never receives the rest.
 
-Một biến thể khác là cung cấp collection không cho sửa trong khi cơ chế mapping cần gọi `add`. Khi đó có thể xuất hiện `UnsupportedOperationException`. Không sửa bằng cách bỏ bất biến khỏi domain một cách âm thầm; hãy dùng một tầng tích lũy, hoặc cấu hình constructor collection đã được xác nhận hỗ trợ đúng trên phiên bản dự án.
+Another variant is supplying an unmodifiable collection when the mapping mechanism needs to call `add`. That can throw `UnsupportedOperationException`. Do not fix this by silently stripping immutability from the domain; use an accumulation layer, or a constructor collection configuration verified to be properly supported on your project's version.
 
-### 7.2. Dùng setter hoặc phản chiếu như hợp đồng của mô hình bất biến
+### 7.2. Relying on Setters or Reflection as the Contract of an Immutable Model
 
-Một lớp không có setter chưa chắc bất biến nếu mapper vẫn dựa vào việc ghi trường sau constructor. Record có trường final và các ràng buộc riêng; không nên thiết kế dựa trên giả định MyBatis sẽ luôn ghi được mọi trường private final bằng phản chiếu.
+A class without setters is not truly immutable if the mapper still relies on field injection after the constructor. Records have final fields and specific constraints; do not design around assuming MyBatis will always be able to write to every private final field via reflection.
 
-Với immutable type, khai báo constructor mapping rõ ràng hoặc một chiến lược tạo object phù hợp. `ObjectFactory` có thể hỗ trợ tạo instance trong các trường hợp tùy biến, nhưng riêng việc tạo được instance không tự giải quyết thời điểm hoàn thành collection hay invariant của aggregate.
+For immutable types, declare explicit constructor mapping or an appropriate object creation strategy. `ObjectFactory` can assist with instantiation in custom cases, though merely creating an instance does not solve collection completion timing or aggregate invariants.
 
-### 7.3. Lazy loading association hoặc collection của domain bất biến
+### 7.3. Lazy Loading Associations or Collections of an Immutable Domain
 
-Lazy loading cần khả năng trì hoãn việc lấy dữ liệu và thường liên quan tới proxy. Record là final; nhiều cơ chế proxy cho lớp không áp dụng trực tiếp. Hơn nữa, một object nhìn như đã hoàn tất nhưng còn kích hoạt truy vấn về sau có thể gây khó khăn cho vòng đời session và kỳ vọng về dữ liệu đã được chụp tại thời điểm đọc.
+Lazy loading requires deferring data retrieval and typically involves proxies. Records are final; many class-proxying mechanisms do not apply directly. Moreover, an object that looks complete yet triggers queries later can complicate session lifecycles and expectations around point-in-time snapshots.
 
-Nếu kết quả trả ra là snapshot bất biến, hãy hoàn tất các truy vấn và lắp ghép trước khi trả về. Nếu cần tải theo yêu cầu, thiết kế một API truy vấn riêng thay vì giấu việc tải trong collection của snapshot.
+If the returned result is an immutable snapshot, complete all queries and assembly before returning. If on-demand loading is needed, design a separate query API rather than hiding fetches inside a snapshot's collection.
 
-### 7.4. Dùng constructor nested select mà bỏ qua số lượng truy vấn
+### 7.4. Using Constructor Nested Selects While Ignoring Query Count
 
-Một argument constructor có thể được cung cấp qua nested select phù hợp. Điều đó không có nghĩa chi phí đọc nhiều cha sẽ thấp: một truy vấn cha cộng một truy vấn con cho từng cha vẫn có thể thành N+1.
+A constructor argument can be populated via an appropriate nested select. That does not mean the cost of reading many parents will be low: one parent query plus one child query per parent can still become N+1.
 
-Cache có thể giảm một số lần đọc lặp lại nhưng không phải bằng chứng rằng thiết kế đã tránh N+1. Hãy đo số statement thực thi với dữ liệu có nhiều cha khác nhau. Khi chọn nested select, cần kiểm tra cả trạng thái đầy đủ của collection trước khi đóng băng và chi phí truy vấn thực tế.
+Caching can reduce some repeated reads, yet it is not proof that the design avoids N+1. Measure executed statement counts with data containing many distinct parents. When choosing a nested select, check both collection completeness before freezing and actual query cost.
 
-## 8. Hai truy vấn theo lô cho tập dữ liệu lớn
+## 8. Two Batched Queries for Large Datasets
 
-Một JOIN lớn có thể lặp lại dữ liệu cha rất nhiều lần. Khi cùng tải hai collection độc lập, chẳng hạn 5 dòng hàng và 4 nhãn, một đơn có thể tạo ra 20 hàng. Việc khử trùng trong Java chỉ xử lý hình dạng kết quả, không loại bỏ chi phí truyền và xử lý những hàng đã nhân lên.
+A large JOIN can repeat parent data many times. When loading two independent collections together, such as 5 line items and 4 tags, a single order can generate 20 rows. Deduplicating in Java only fixes the result shape; it does not eliminate the cost of transferring and processing the multiplied rows.
 
-Một phương án thường rõ ràng hơn:
+An often clearer alternative is:
 
-1. Truy vấn trang đơn hàng cùng dữ liệu một-một.
-2. Lấy các ID cha trong trang; nếu trang rỗng thì kết thúc.
-3. Truy vấn toàn bộ dòng hàng bằng `WHERE order_id IN (...)`.
-4. Nếu có collection khác, đọc nó bằng một truy vấn theo lô riêng.
-5. Gom con theo ID cha, rồi tạo từng aggregate bất biến với danh sách đã đầy đủ.
+1. Query a page of orders along with one-to-one data.
+2. Collect the parent IDs on the page; if the page is empty, finish.
+3. Query all line items using `WHERE order_id IN (...)`.
+4. If there is another collection, read it with a separate batched query.
+5. Group children by parent ID, then build each immutable aggregate with its complete list.
 
-Cách này giúp phân trang theo cha và tránh N+1. Với giới hạn số bind parameter của cơ sở dữ liệu, chia danh sách ID thành các lô có kích thước phù hợp. Không ghép ID thành chuỗi SQL để vượt qua giới hạn.
+This approach supports parent-level pagination and avoids N+1. For database bind-parameter limits, split the ID list into batches of suitable size. Never concatenate IDs into a SQL string to work around the limit.
 
-Khi thứ tự của trang được xác định theo ngày tạo hoặc điểm xếp hạng, giữ nguyên thứ tự cha từ truy vấn trang. Truy vấn `IN (...)` không đảm bảo trả theo thứ tự ID đầu vào.
+When page order is determined by creation date or ranking score, preserve the parent order from the page query. An `IN (...)` query does not guarantee returning rows in the order of input IDs.
 
-Hai truy vấn cũng tạo ra một yêu cầu về tính nhất quán. Nếu dữ liệu thay đổi giữa lần đọc cha và lần đọc con, snapshot có thể không phản ánh cùng một thời điểm. Giao dịch và mức cô lập phải phù hợp với yêu cầu nghiệp vụ và hệ quản trị đang dùng. `@Transactional(readOnly = true)` tự nó không bảo đảm mọi hệ quản trị, mọi mức cô lập đều cung cấp cùng một snapshot cho nhiều statement.
+Two queries also introduce a consistency requirement. If data changes between reading parents and reading children, the snapshot may not reflect a single point in time. Transactions and isolation levels must match domain requirements and the database engine in use. `@Transactional(readOnly = true)` by itself does not guarantee every database engine and every isolation level provides the same snapshot across multiple statements.
 
-### Tránh phân trang trực tiếp trên hàng JOIN
+### Avoid Paginating Directly Over JOIN Rows
 
-Nếu đặt `LIMIT 10` lên kết quả JOIN, đó thường là giới hạn 10 hàng kết quả, không phải 10 đơn hàng. Một đơn nhiều dòng có thể bị cắt giữa chừng; constructor vẫn tạo được object nhưng collection sẽ thiếu dữ liệu.
+Putting `LIMIT 10` on a JOIN result usually limits to 10 result rows, not 10 orders. A multi-line order can be cut in half; the constructor still creates an object, yet its collection will be missing data.
 
-Hãy phân trang danh sách cha trước rồi đọc con theo các ID đó, hoặc dùng truy vấn con/CTE phân trang cha trước khi JOIN. Ranh giới trang phải dựa trên aggregate cần trả về.
+Paginate the parent list first and then read children for those IDs, or use a subquery/CTE to paginate parents before joining. Page boundaries must be based on the aggregate being returned.
 
-## 9. Kiểm thử ở hai ranh giới
+## 9. Testing at Both Boundaries
 
-Cần kiểm thử cả ánh xạ SQL sang projection và projection sang mô hình bất biến. Chỉ kiểm tra phương thức assembler không phát hiện lỗi alias cột, chọn sai constructor hoặc hành vi `NULL` từ JDBC driver.
+Test both SQL-to-projection mapping and projection-to-immutable-model assembly. Testing only the assembler method does not catch wrong column aliases, wrong constructor selection, or `NULL` behavior from the JDBC driver.
 
-| Trường hợp | Kỳ vọng cần xác nhận |
+| Case | Expectation to verify |
 | --- | --- |
-| Một cha có hai con | Một aggregate, hai dòng đúng dữ liệu và thứ tự |
-| Hai cha, một cha không có con | Hai aggregate; collection của cha rỗng là `[]` |
-| Cùng dòng con lặp lại do JOIN | Khử trùng theo khóa đã chọn, không thêm hai bản sao |
-| Cùng ID con nhưng dữ liệu khác | Lỗi rõ ràng theo chính sách của assembler |
-| Dữ liệu cha mâu thuẫn giữa các hàng | Không âm thầm lấy hàng đầu hoặc hàng cuối |
-| Có `lineId` nhưng quantity thiếu | Lỗi dữ liệu, không biến `NULL` thành số 0 |
-| Association bắt buộc bị thiếu | Bị phát hiện bởi mapping hoặc invariant |
-| Danh sách ID đầu vào rỗng | Kết quả rỗng, không đọc toàn bảng |
-| Collection nguồn bị sửa sau constructor | Aggregate giữ nguyên nội dung đã tạo |
-| Sửa collection trả về | Bị chặn |
-| Dữ liệu qua nhiều trang | Không aggregate nào bị cắt collection |
+| One parent with two children | One aggregate, two line items with right data and order |
+| Two parents, one without children | Two aggregates; empty parent's collection is `[]` |
+| Same child row repeated by JOIN | Deduplicated by chosen key, no duplicate entries added |
+| Same child ID with conflicting data | Explicit error per assembler policy |
+| Conflicting parent data across rows | Does not silently take first or last row |
+| `lineId` present but quantity missing | Data error, does not turn `NULL` into 0 |
+| Required association missing | Caught by mapping or invariant |
+| Empty input ID list | Empty result, does not scan entire table |
+| Source collection mutated after constructor | Aggregate retains its created contents |
+| Attempt to mutate returned collection | Blocked |
+| Data spanning multiple pages | No aggregate has a truncated collection |
 
-Ví dụ kiểm tra sao chép phòng vệ bằng JUnit 5:
+Example testing defensive copying with JUnit 5:
 
 ```java
 @Test
@@ -494,30 +494,30 @@ void orderMustOwnAnImmutableSnapshotOfItsLines() {
 }
 ```
 
-Với kiểm thử tích hợp MyBatis, dùng cấu hình mapper thật và cơ sở dữ liệu có hành vi tương thích với môi trường triển khai. Kiểm tra ít nhất trường hợp cha nhiều con và `LEFT JOIN` không có con. Nếu chọn mapping constructor collection trực tiếp, bổ sung trường hợp nhiều cha xen kẽ, cùng ID xuất hiện lặp lại, các alias có prefix và thiết lập result ordering mà dự án sử dụng.
+For MyBatis integration tests, use the real mapper configuration and a database behaving compatibly with the deployment environment. Test at least a parent with multiple children and a `LEFT JOIN` with no children. If choosing direct constructor collection mapping, add cases with interleaved parents, repeated identical IDs, prefixed aliases, and the result ordering settings the project uses.
 
-Đếm số câu SQL khi kiểm thử chiến lược nested select hoặc đọc theo lô. Đo cả dữ liệu trả về lẫn số truy vấn; một kết quả đúng vẫn có thể được tạo bằng quá nhiều lần truy cập cơ sở dữ liệu.
+Count SQL statements when testing nested select or batched loading strategies. Measure both returned data and query count; a correct result can still be produced with excessive database round trips.
 
-## 10. Chọn chiến lược theo cấu trúc dữ liệu
+## 10. Choosing a Strategy by Data Structure
 
-| Cấu trúc cần đọc | Chiến lược khởi đầu phù hợp | Điều cần chú ý |
+| Structure to read | Suitable starting strategy | Things to watch |
 | --- | --- | --- |
-| Object phẳng bất biến | Constructor resultMap | Tên cột, kiểu argument, `NULL` và constructor đúng |
-| Cha và con một-một bất biến | Constructor lồng nhau qua resultMap | Prefix, association tùy chọn, invariant |
-| Cha và một collection bất biến | Projection phẳng rồi assembler | Nhận diện con, hàng rỗng, thứ tự và bộ nhớ |
-| Trang cha kèm nhiều collection | Đọc cha rồi đọc con theo lô | Tính nhất quán, giới hạn tham số, thứ tự trang |
-| Collection trong constructor được hỗ trợ trực tiếp | Dùng cấu hình của đúng phiên bản và kiểm thử tích hợp | Thời điểm constructor chạy, dữ liệu đầy đủ, grouping |
+| Flat immutable object | Constructor resultMap | Column names, argument types, `NULL`, and right constructor |
+| Parent and one-to-one immutable child | Nested constructor via resultMap | Prefixes, optional associations, invariants |
+| Parent and one immutable collection | Flat projection then assembler | Child identity, empty rows, order, and memory |
+| Page of parents with multiple collections | Read parents then batch-read children | Consistency, parameter limits, page order |
+| Directly supported constructor collection | Use exact version's config and integration tests | Constructor invocation timing, data completeness, grouping |
 
-`resultOrdered="true"` là lời cam kết về thứ tự dữ liệu cho một số cơ chế xử lý nested results; nó không sắp xếp SQL thay ứng dụng và không tự biến một mô hình mutable thành immutable. Chỉ bật khi truy vấn thực sự bảo đảm các hàng của mỗi cha được nhóm đúng như MyBatis yêu cầu.
+`resultOrdered="true"` is a promise about data ordering for certain nested-result processing mechanisms; it does not sort SQL on the application's behalf and does not turn a mutable model into an immutable one. Only enable it when the query truly guarantees each parent's rows are grouped as MyBatis requires.
 
-Cache MyBatis cũng không tạo ra bất biến. Một collection không cho sửa vẫn có thể chứa phần tử mutable, và object có setter vẫn có thể bị bên gọi thay đổi. Hãy bảo đảm hợp đồng bất biến của kiểu Java trước, rồi mới đánh giá phạm vi chia sẻ object và cấu hình cache trong ứng dụng.
+MyBatis caching does not create immutability either. An unmodifiable collection can still contain mutable elements, and an object with setters can still be mutated by callers. Ensure the immutable contract of your Java types first, then evaluate object sharing scope and cache configuration in the application.
 
-## 11. Các điểm cần ghi nhớ
+## 11. Key Takeaways
 
-- Bất biến phải áp dụng tới collection, phần tử và mọi đối tượng con được công khai.
-- Constructor của aggregate cần nhận dữ liệu đã hoàn chỉnh; danh sách mới có một phần tử chưa phải collection cuối cùng của một kết quả JOIN.
-- Constructor mapping của object một-một và constructor mapping có collection là hai bài toán có độ phức tạp khác nhau.
-- Projection SQL có thể dùng wrapper nullable, còn mô hình domain có thể bắt buộc dữ liệu sau bước kiểm tra.
-- Một bộ tích lũy mutable được giữ kín trong quá trình đọc là công cụ hợp lý để tạo kết quả bất biến.
-- Alias, khóa nhận diện, thứ tự, association rỗng, phân trang và số lượng truy vấn đều là một phần của tính đúng đắn của ánh xạ.
-- Nếu chọn khả năng ánh xạ collection trong constructor của MyBatis, hãy xác nhận trên phiên bản và cấu hình thực tế bằng kiểm thử tích hợp.
+- Immutability must extend to collections, elements, and all exposed child objects.
+- An aggregate's constructor must receive complete data; a list holding only the first element is not yet the final collection of a JOIN result.
+- Constructor mapping of a one-to-one object and constructor mapping with collections are two problems of different complexity.
+- SQL projections can use nullable wrappers, while domain models can require data after validation.
+- A mutable accumulator kept private during reading is a sensible tool for producing immutable results.
+- Aliases, identifying keys, ordering, empty associations, pagination, and query counts are all part of mapping correctness.
+- If choosing MyBatis's direct constructor collection mapping capability, verify it on your actual version and configuration via integration tests.

@@ -1,57 +1,57 @@
-# Quy định hành vi khi điều kiện gặp null hoặc dữ liệu thiếu
+# Defining Behavior When Conditions Encounter Null or Missing Data
 
-Trong pipeline **DATA_PROCESSING**, các bước chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp thường dựa vào những điều kiện như “đơn hàng đã xác nhận”, “số tiền lớn hơn 0”, “mã quốc gia thuộc phạm vi hỗ trợ” hoặc “bản ghi có khóa để định tuyến”. Một điều kiện tưởng chừng đơn giản có thể gặp trường bị thiếu, giá trị `null`, dữ liệu sai kiểu hoặc một kết quả chưa xác định. Nếu chỉ viết `filter` mà không định nghĩa hành vi của những trường hợp đó, pipeline dễ **loại nhầm dữ liệu**, **cho qua bản ghi chưa được kiểm chứng**, **gây `NullPointerException`**, hoặc **đánh dấu nguồn đã xử lý thành công dù bản ghi thực tế biến mất**.
+In **DATA_PROCESSING** pipelines, normalization, filtering, transformation, grouping, join, and aggregation steps often rely on conditions such as "confirmed order", "amount greater than 0", "country code within supported scope", or "record has a routing key". A seemingly simple condition can encounter missing fields, `null` values, wrong types, or an undetermined result. Writing a `filter` without defining how those cases behave makes a pipeline prone to **wrongly dropping data**, **letting unverified records slip through**, **throwing `NullPointerException`**, or **marking a source as successfully processed even though records actually vanished**.
 
-Chủ đề này thuộc chương **Lọc và định tuyến**. Mục tiêu là thiết kế một **hợp đồng đánh giá điều kiện**: nhận diện trạng thái dữ liệu, chọn hành vi khi thông tin không đủ, ghi nhận lý do và đưa bản ghi đến đúng nhánh xử lý. Hợp đồng phải có thể áp dụng nhất quán cho **Java Collections và Stream API**, batch hữu hạn, streaming liên tục và hệ thống xử lý phân tán.
+This topic belongs to the **Filtering and Routing** chapter. The goal is to design a **condition evaluation contract**: recognize data states, choose behavior when information is insufficient, record reasons, and route records to the right processing branch. The contract must apply consistently across **Java Collections and the Stream API**, bounded batches, continuous streaming, and distributed processing systems.
 
-## 1. Phân biệt null, dữ liệu thiếu, rỗng và sai kiểu
+## 1. Distinguishing Null, Missing Data, Empty, and Wrong Type
 
-Một trường dữ liệu có thể rơi vào nhiều trạng thái khác nhau:
+A data field can fall into several distinct states:
 
-| Trạng thái | JSON minh họa cho trường `riskApproved` | Ý nghĩa có thể có | Có tự coi là `false` không? |
+| State | Illustrative JSON for `riskApproved` | Possible Meaning | Automatically Treated as `false`? |
 |---|---|---|---|
-| Có mặt và hợp lệ, giá trị `true` | `{"riskApproved": true}` | Đã phê duyệt | Không |
-| Có mặt và hợp lệ, giá trị `false` | `{"riskApproved": false}` | Đã từ chối phê duyệt | Chính là `false` hợp lệ |
-| Có mặt nhưng `null` | `{"riskApproved": null}` | Chưa xác định, chưa nhập hoặc cố tình xóa tùy hợp đồng | **Không tự động** |
-| Trường bị thiếu | `{}` | Nguồn chưa gửi trường hoặc khác schema | **Không tự động** |
-| Có mặt nhưng sai kiểu | `{"riskApproved": "true"}` | Chuỗi, không phải boolean theo schema | Không được tự đoán |
-| Có mặt nhưng chuỗi rỗng | `{"riskApproved": ""}` | Dữ liệu hiện diện nhưng không hợp lệ nếu yêu cầu boolean | Không |
-| Có mặt nhưng mang giá trị mặc định | `{"riskApproved": 0}` | Số 0; có thể là mã trạng thái ở schema khác | Chỉ chuyển đổi khi hợp đồng cho phép |
+| Present and valid, value `true` | `{"riskApproved": true}` | Approved | No |
+| Present and valid, value `false` | `{"riskApproved": false}` | Rejected approval | It is a valid `false` |
+| Present but `null` | `{"riskApproved": null}` | Undetermined, unentered, or intentionally cleared depending on contract | **Not automatically** |
+| Missing field | `{}` | Source omitted field or different schema | **Not automatically** |
+| Present with wrong type | `{"riskApproved": "true"}` | String, not boolean per schema | Must not guess |
+| Present with empty string | `{"riskApproved": ""}` | Data present but invalid when boolean is required | No |
+| Present with default-like numeric value | `{"riskApproved": 0}` | Number 0; might be a status code in another schema | Convert only if contract allows |
 
-Đối với trường danh sách, cũng phải tách biệt `items=[]` (mảng rỗng hợp lệ) với `items=null` và hoàn toàn không có khóa `items`. Đối với trường văn bản, `""`, chuỗi chỉ có khoảng trắng và `null` thường cần các quy tắc riêng. Đối với số, **0 là một số thực sự**, không tương đương “không có dữ liệu”. Đối với timestamp, một chuỗi sai định dạng khác với không có timestamp.
+For list fields, you must also separate `items=[]` (valid empty array) from `items=null` and completely omitting the `items` key. For text fields, `""`, whitespace-only strings, and `null` usually need separate rules. For numbers, **0 is an actual number**, not equivalent to "no data". For timestamps, a malformed string differs from a missing timestamp.
 
-Trong hệ thống phân tích, **`NULL` của SQL** là giá trị chưa biết/không có giá trị theo mô hình SQL; **Java `null`** là thiếu tham chiếu; **trường vắng mặt trong JSON** là không có thành viên đó. Chúng có thể được ánh xạ cho nhau ở một số bước, nhưng không có nghĩa hoàn toàn giống nhau ở mọi ngữ cảnh.
+In analytical systems, **SQL `NULL`** represents an unknown/absent value in the SQL model; **Java `null`** is an absent reference; **an absent JSON field** means that member does not exist. They may map to one another in certain steps, yet they do not mean the exact same thing in every context.
 
-### Vì sao quy tắc này ảnh hưởng đến kết quả?
+### Why Does This Rule Affect Results?
 
-Giả sử bộ lọc chỉ nhận đơn đã được phê duyệt rủi ro:
+Suppose a filter accepts only risk-approved orders:
 
 ```text
-riskApproved = true   -> giữ
-riskApproved = false  -> loại theo nghiệp vụ
-riskApproved = null   -> chưa thể quyết định
-riskApproved vắng mặt -> chưa thể quyết định, đồng thời có thể sai schema
+riskApproved = true    -> keep
+riskApproved = false   -> exclude by business rule
+riskApproved = null    -> cannot decide yet
+riskApproved absent    -> cannot decide yet, and may also be a schema violation
 ```
 
-Nếu gộp cả bốn trường hợp thành `false`, pipeline sẽ loại âm thầm những đơn chưa được kiểm tra hoặc thiếu trường do lỗi phiên bản dữ liệu. Nếu gộp mọi giá trị “không phải false” thành true, pipeline có thể đưa đơn chưa được phê duyệt vào kết quả. Vì vậy phải **phân biệt điều kiện không đạt với điều kiện chưa đánh giá được**.
+If all four non-true cases are collapsed into `false`, the pipeline silently drops unchecked orders or fields missing due to schema version bugs. If everything "not false" is collapsed into true, the pipeline may admit unapproved orders into results. Therefore, you must **distinguish an unmet condition from an unevaluatable condition**.
 
-## 2. Thiết kế kết quả đánh giá: TRUE, FALSE, UNKNOWN
+## 2. Designing Evaluation Outcomes: TRUE, FALSE, UNKNOWN
 
-Ở tầng nghiệp vụ, một phép so sánh trên dữ liệu đầy đủ có thể cho **TRUE** hoặc **FALSE**. Nếu dữ liệu cần thiết không có hoặc không đáng tin cậy, phép đánh giá có thể là **UNKNOWN**.
+At the business layer, a comparison on complete data yields **TRUE** or **FALSE**. When required data is unavailable or untrustworthy, the evaluation can be **UNKNOWN**.
 
-| Kết quả | Ý nghĩa | Hành động mặc định tham khảo |
+| Outcome | Meaning | Reference Default Action |
 |---|---|---|
-| `TRUE` | Đã đủ dữ liệu để chứng minh điều kiện đúng | Cho qua bộ lọc hoặc chuyển nhánh `ACCEPT` |
-| `FALSE` | Đã đủ dữ liệu để chứng minh điều kiện sai | Chuyển nhánh `REJECT` có lý do |
-| `UNKNOWN` | Chưa có đủ thông tin hợp lệ để kết luận | Chuyển `QUARANTINE` / `NEEDS_REVIEW`; có thể retry hoặc bổ sung dữ liệu theo chính sách |
+| `TRUE` | Sufficient data to prove the condition holds | Pass filter or route to `ACCEPT` |
+| `FALSE` | Sufficient data to prove the condition fails | Route to `REJECT` with reason |
+| `UNKNOWN` | Insufficient valid information to conclude | Route to `QUARANTINE` / `NEEDS_REVIEW`; may retry or enrich per policy |
 
-`UNKNOWN` không đồng nghĩa với một bản ghi chắc chắn sai. Ngược lại, nó cũng không thể được cho qua chỉ vì chưa chứng minh điều kiện sai.
+`UNKNOWN` does not mean a record is definitely wrong. Conversely, it must not be let through simply because the condition has not been proven false.
 
-Đối với điều kiện quan trọng như quyền truy cập, tuân thủ điều kiện thanh toán hoặc phê duyệt rủi ro, chính sách an toàn thông thường là **không chấp nhận khi kết quả UNKNOWN**, đồng thời bảo tồn bản ghi và lý do để điều tra. Với dữ liệu ít nhạy cảm hơn, chẳng hạn một trường mô tả tùy chọn, nghiệp vụ có thể cho phép giá trị mặc định. Mặc định đó phải được khai báo ở **schema/hợp đồng xử lý**, không tự suy đoán trong mỗi lời gọi `filter`.
+For critical conditions such as access permissions, payment eligibility, or risk approval, the standard safe policy is **do not accept when the outcome is UNKNOWN**, while preserving the record and reason for investigation. For less sensitive data, such as an optional description field, the business may permit a default value. That default must be declared in the **schema/processing contract**, not guessed inside each `filter` call.
 
-### Bảng logic ba giá trị
+### Three-Valued Logic Table
 
-Các luật logic kiểu SQL ba giá trị minh họa cách kết hợp điều kiện:
+SQL-style three-valued logic laws illustrate how conditions combine:
 
 | A | B | `A AND B` | `A OR B` |
 |---|---|---|---|
@@ -62,81 +62,81 @@ Các luật logic kiểu SQL ba giá trị minh họa cách kết hợp điều 
 | FALSE | UNKNOWN | FALSE | UNKNOWN |
 | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN |
 
-Ngoài ra: `NOT TRUE = FALSE`, `NOT FALSE = TRUE`, `NOT UNKNOWN = UNKNOWN`.
+In addition: `NOT TRUE = FALSE`, `NOT FALSE = TRUE`, `NOT UNKNOWN = UNKNOWN`.
 
-Ví dụ điều kiện “`country = VN AND riskApproved = true`”. Nếu `country=SG` (FALSE) còn `riskApproved` chưa biết (UNKNOWN), kết quả logic của toàn biểu thức **FALSE** theo ba giá trị. Tuy nhiên một hệ thống có hợp đồng **kiểm tra bắt buộc tất cả trường trước khi định tuyến** vẫn có thể chuyển bản ghi sang `QUARANTINE` vì dữ liệu thiếu, rồi mới xét điều kiện nghiệp vụ. Đây là **quy tắc ưu tiên validation**, cần quy định rõ; nó không phải bảng chân trị khác.
+For example, consider "`country = VN AND riskApproved = true`". If `country=SG` (FALSE) and `riskApproved` is unknown (UNKNOWN), the three-valued logical result of the entire expression is **FALSE**. However, a system whose contract **enforces checking all required fields before routing** may still send the record to `QUARANTINE` for missing data before checking business rules. That is a **validation precedence rule**, which must be stated explicitly; it is not a different truth table.
 
-Trong Java, `Stream.filter` nhận một `Predicate<T>` phải trả về `boolean` nguyên thủy. Java không tự cung cấp `UNKNOWN` cho `Predicate`. Vì vậy muốn giữ ba trạng thái phải **đánh giá thành một kiểu kết quả riêng** trước khi gọi bộ lọc hoặc định tuyến.
+In Java, `Stream.filter` accepts a `Predicate<T>` that must return a primitive `boolean`. Java does not natively provide `UNKNOWN` for `Predicate`. Thus, preserving three states requires **evaluating into a dedicated result type** before calling a filter or router.
 
-## 3. Chốt chính sách cho từng trường trước khi viết predicate
+## 3. Lock Down Per-Field Policies Before Writing Predicates
 
-Một bảng hợp đồng mẫu cho sự kiện đơn hàng:
+A sample contract table for an order event:
 
-| Trường | Kiểu theo hợp đồng | Khi thiếu | Khi `null` | Khi sai kiểu | Khi có giá trị hợp lệ |
+| Field | Contract Type | When Missing | When `null` | When Wrong Type | When Valid Value Present |
 |---|---|---|---|---|---|
-| `orderId` | Chuỗi không rỗng | `QUARANTINE`, `ORDER_ID_MISSING` | `QUARANTINE`, `ORDER_ID_NULL` | `QUARANTINE`, `ORDER_ID_INVALID` | Dùng làm khóa truy vết |
-| `country` | Chuỗi mã quốc gia đã chuẩn hóa | `QUARANTINE` | `QUARANTINE` | `QUARANTINE` | Chỉ nhận `VN` trong ví dụ |
-| `riskApproved` | Boolean | `QUARANTINE` | `QUARANTINE` | `QUARANTINE` | `true` nhận, `false` loại theo nghiệp vụ |
-| `amount` | `BigDecimal` không âm | `QUARANTINE` | `QUARANTINE` | `QUARANTINE` | Phải lớn hơn 0 để được nhận |
-| `couponCode` | Chuỗi tùy chọn | Coi là không có mã giảm giá **theo hợp đồng** | Cũng coi là không có mã giảm giá nếu hợp đồng khai báo | `QUARANTINE` hoặc lỗi chuẩn hóa | Nếu có, xác minh mã và tính hợp lệ |
+| `orderId` | Non-blank string | `QUARANTINE`, `ORDER_ID_MISSING` | `QUARANTINE`, `ORDER_ID_NULL` | `QUARANTINE`, `ORDER_ID_INVALID` | Used as trace key |
+| `country` | Normalized country code string | `QUARANTINE` | `QUARANTINE` | `QUARANTINE` | Only `VN` accepted in example |
+| `riskApproved` | Boolean | `QUARANTINE` | `QUARANTINE` | `QUARANTINE` | `true` accepts, `false` rejects per business rule |
+| `amount` | Non-negative `BigDecimal` | `QUARANTINE` | `QUARANTINE` | `QUARANTINE` | Must be greater than 0 to be accepted |
+| `couponCode` | Optional string | Treated as no coupon **per contract** | Also treated as no coupon if contract declares | `QUARANTINE` or normalization error | If present, verify code and validity |
 
-Quy định thêm thứ tự xử lý:
+Additional processing order rules:
 
-1. **Validation về sự hiện diện và kiểu** trước khi thực hiện luật nghiệp vụ. Trường bắt buộc thiếu, null, sai kiểu hoặc không đạt ràng buộc schema → `QUARANTINE` với mã lý do riêng.
-2. Sau khi dữ liệu đủ hợp lệ, thực hiện quy tắc nghiệp vụ. Ví dụ `country != VN`, `riskApproved == false`, `amount == 0` → `REJECT` có lý do.
-3. Chỉ `ACCEPT` khi mọi điều kiện bắt buộc đều đúng.
-4. Khi một bản ghi có nhiều lỗi validation, ví dụ này ghi **lỗi đầu tiên theo thứ tự trường**. Nếu cần tổng hợp mọi lỗi, phải quy định danh sách reason và xử lý độc lập; không được dựa vào thứ tự đánh giá ngẫu nhiên.
+1. **Validate presence and types** before executing business rules. Missing, null, wrong-type required fields or schema constraint violations → `QUARANTINE` with a specific reason code.
+2. Once data is valid, apply business rules. E.g., `country != VN`, `riskApproved == false`, `amount == 0` → `REJECT` with reason.
+3. Only `ACCEPT` when all mandatory conditions hold.
+4. When a record has multiple validation errors, this example records the **first error in field order**. If collecting all errors is needed, define a reason list and handle independently; do not rely on arbitrary evaluation order.
 
-**Phân biệt kết quả:** `QUARANTINE` là trường hợp thiếu/không hợp lệ cần xử lý bổ sung; `REJECT` là quyết định nghiệp vụ có đủ dữ liệu. Hai nhánh có thể cùng không xuất hiện ở đầu ra cuối, nhưng cần **đếm và lưu khác nhau**.
+**Distinguishing outcomes:** `QUARANTINE` handles missing/invalid data needing remediation; `REJECT` is a business decision made with complete data. Both branches may stay absent from the final output, yet must be **counted and stored separately**.
 
-Với một nguồn dữ liệu có `schemaVersion`, trường trước kia tùy chọn có thể trở thành bắt buộc. Việc gộp giá trị thiếu và null có thể tương thích với schema cũ, nhưng phải ghi rõ **phiên bản nào áp dụng chính sách nào**. Không tự coi “source không gửi trường” là “source gửi false”.
+With a data source carrying `schemaVersion`, a previously optional field may become required. Merging missing and null may be compatible with older schemas, provided you document **which version applies which policy**. Never treat "source omitted field" as "source sent false".
 
-## 4. Những lỗi null thường gặp trong Java
+## 4. Common Null Pitfalls in Java
 
-### Gọi phương thức trên tham chiếu null
+### Calling a Method on a Null Reference
 
 ```java
-// Có thể ném NullPointerException khi order.country() == null:
+// Can throw NullPointerException when order.country() == null:
 boolean isVietnam = order.country().equals("VN");
 ```
 
-Đảo phía so sánh giúp so chuỗi an toàn hơn trong một số trường hợp:
+Flipping the comparison makes string equality safer in some cases:
 
 ```java
 boolean isVietnam = "VN".equals(order.country());
 ```
 
-Nhưng kết quả `false` khi `country == null` **không tự nói được** bản ghi bị từ chối vì quốc gia khác VN hay đang thiếu dữ liệu. Nếu đó là trường bắt buộc, phải validation trước.
+Yet getting `false` when `country == null` **does not by itself tell you** whether the record was rejected for a non-VN country or missing data. If it is a required field, validate first.
 
-### Auto-unboxing một `Boolean` bằng `null`
+### Auto-Unboxing a `null` `Boolean`
 
 ```java
 Boolean approved = order.riskApproved();
 
-// Sai khi approved có thể null: Java cố unbox Boolean thành boolean.
+// Fails when approved can be null: Java tries to unbox Boolean to boolean.
 if (approved) {
     // ...
 }
 
-// Không gây unboxing NPE, nhưng cần đặt chính sách riêng cho null.
+// Does not throw unboxing NPE, but needs a separate policy for null.
 boolean confirmed = Boolean.TRUE.equals(approved);
 ```
 
-`Boolean.TRUE.equals(null)` trả `false` và an toàn ở mức kỹ thuật. Tuy nhiên nếu muốn phân biệt “được từ chối” với “chưa biết”, không nên chỉ dựa vào giá trị `confirmed=false`.
+`Boolean.TRUE.equals(null)` returns `false` and is technically safe. However, if you want to distinguish "rejected" from "unknown", do not rely solely on `confirmed=false`.
 
-### So sánh với số hoặc ngày vắng mặt
+### Comparing Against Absent Numbers or Dates
 
 ```java
-// Có thể NPE nếu amount null:
+// Can NPE if amount is null:
 boolean eligible = amount.signum() > 0;
 
-// Có thể NPE nếu occurredAt null:
+// Can NPE if occurredAt is null:
 boolean recent = occurredAt.isAfter(cutoff);
 ```
 
-Cách tốt hơn là kiểm tra tại biên dữ liệu, chuyển sang kiểu đối tượng đã validate và giữ lý do lỗi. Không ép số null thành 0 vì “không được biết số tiền” khác với “số tiền bằng 0”.
+A better approach is checking at the data boundary, converting into validated domain types, and preserving error reasons. Do not coerce null numbers to 0 because "amount unknown" differs from "amount equals 0".
 
-### Phép nối điều kiện có thể che mất null
+### Chained Conditions Can Mask Nulls
 
 ```java
 boolean eligible = order != null
@@ -145,18 +145,18 @@ boolean eligible = order != null
         && Boolean.TRUE.equals(order.riskApproved());
 ```
 
-Đoạn mã trên tránh một số NPE nhờ short-circuit, nhưng chỉ trả `true`/`false`. Nó không phân biệt quốc gia không hợp lệ, không có quốc gia, rủi ro từ chối hay rủi ro chưa xác định; cũng không phát ra lý do cho nhánh lỗi.
+This snippet avoids some NPEs via short-circuiting, but only returns `true`/`false`. It does not distinguish unsupported country, missing country, rejected risk, or undetermined risk; nor does it emit reasons for the failure branch.
 
-**Khi dữ liệu đến từ nguồn bên ngoài, câu hỏi đúng không chỉ là “làm sao tránh NPE?” mà còn là “bản ghi gặp NPE trước đây phải được định tuyến thế nào?”**
+**When data comes from external sources, the right question is not only "how do I avoid an NPE?" but also "how should a record that would previously have triggered an NPE be routed?"**
 
-## 5. Phân biệt thiếu khóa và khóa có giá trị null trong Java Map
+## 5. Distinguishing Missing Keys from Null-Valued Keys in Java Maps
 
-Với `Map<String,Object>`, `get` có thể trả `null` trong **hai** trường hợp:
+With `Map<String,Object>`, `get` can return `null` in **two** cases:
 
-- Khóa **không có** trong bản đồ.
-- Khóa **có** nhưng giá trị được đặt là `null`.
+- The key **is absent** from the map.
+- The key **is present** with its value set to `null`.
 
-Để phân biệt, dùng `containsKey`:
+To distinguish them, use `containsKey`:
 
 ```java
 import java.util.HashMap;
@@ -164,30 +164,30 @@ import java.util.Map;
 
 Map<String, Object> row = new HashMap<>();
 
-// Trường hoàn toàn thiếu:
+// Field completely missing:
 System.out.println(row.containsKey("riskApproved")); // false
 System.out.println(row.get("riskApproved"));         // null
 
-// Trường hiện diện nhưng explicit null:
+// Field present with explicit null:
 row.put("riskApproved", null);
 System.out.println(row.containsKey("riskApproved")); // true
 System.out.println(row.get("riskApproved"));         // null
 
-// Trường boolean false hợp lệ:
+// Valid false boolean field:
 row.put("riskApproved", false);
 System.out.println(row.containsKey("riskApproved")); // true
 System.out.println(row.get("riskApproved"));         // false
 ```
 
-`Map.of(...)` không chấp nhận khóa hoặc giá trị `null`; vì thế ví dụ cố ý dùng `HashMap`. Điều này quan trọng khi mô phỏng dữ liệu JSON có explicit null.
+`Map.of(...)` rejects `null` keys or values; hence the example deliberately uses `HashMap`. This matters when modeling JSON payloads containing explicit nulls.
 
-Nếu sử dụng Jackson dạng cây JSON, `JsonNode.get("field")` thường trả tham chiếu Java `null` khi field **không tồn tại**; một field JSON explicit null được biểu diễn bởi **`NullNode`** với `isNull() == true`. `has("field")` kiểm tra sự hiện diện (kể cả null), còn `hasNonNull("field")` chỉ đúng khi tồn tại và không phải JSON null. Cần đối chiếu hành vi theo phiên bản thư viện và cơ chế deserialize đang dùng.
+When using Jackson's JSON tree model, `JsonNode.get("field")` typically returns a Java `null` reference when the field **does not exist**; an explicit JSON null field is represented by a **`NullNode`** with `isNull() == true`. `has("field")` checks presence (including null), while `hasNonNull("field")` is true only when present and not JSON null. Verify exact behavior against your library version and deserialization setup.
 
-Việc deserialize trực tiếp vào POJO/record với trường `Boolean` có thể khiến cả “thiếu” và “explicit null” cùng thành Java `null`. Nếu hợp đồng cần phân biệt, **kiểm tra ở bước parse** hoặc dùng kiểu ba trạng thái, metadata hiện diện, hay cơ chế deserialize chuyên biệt.
+Deserializing directly into a POJO/record with a `Boolean` field can turn both "missing" and "explicit null" into Java `null`. If the contract requires distinguishing them, **check at parse time** or use a three-state type, presence metadata, or custom deserialization.
 
-## 6. Mẫu Java 17: định tuyến tường minh khi dữ liệu thiếu
+## 6. Java 17 Pattern: Explicit Routing on Missing Data
 
-Ví dụ bên dưới nhận các `Map<String,Object>` **đã được parse** nhưng chưa được xác nhận schema. Trong ví dụ, tiền phải ở dạng `BigDecimal`, quốc gia ở dạng chuỗi chuẩn hóa, phê duyệt rủi ro phải là boolean. Một bản ghi hợp lệ được nhận nếu:
+The example below receives `Map<String,Object>` rows that are **already parsed** but not yet schema-validated. In the example, money must be `BigDecimal`, country a normalized string, and risk approval a boolean. A valid record is accepted if:
 
 ```text
 country == "VN"
@@ -195,7 +195,7 @@ AND riskApproved == true
 AND amount > 0
 ```
 
-Quy tắc validation kiểm tra tất cả trường bắt buộc trước điều kiện nghiệp vụ. Vì vậy giá trị thiếu/null/sai kiểu đi tới `QUARANTINE`; bản ghi hợp lệ nhưng không thỏa điều kiện đi tới `REJECT`.
+Validation rules check all required fields before business conditions. Thus missing/null/wrong-type values go to `QUARANTINE`; valid records failing business conditions go to `REJECT`.
 
 ```java
 import java.math.BigDecimal;
@@ -218,7 +218,7 @@ public final class NullAwareOrderRouter {
         String sourceId = row.get("orderId") instanceof String id
                 ? id : "<unknown>";
 
-        // Bước 1: Kiểm tra tồn tại và explicit null.
+        // Step 1: Check presence and explicit null.
         for (String field : REQUIRED_FIELDS) {
             if (!row.containsKey(field)) {
                 return new Result(sourceId, Decision.QUARANTINE,
@@ -230,7 +230,7 @@ public final class NullAwareOrderRouter {
             }
         }
 
-        // Bước 2: Kiểm tra kiểu và các ràng buộc schema.
+        // Step 2: Check types and schema constraints.
         if (!(row.get("orderId") instanceof String id)
                 || id.isBlank()) {
             return new Result(sourceId, Decision.QUARANTINE,
@@ -251,7 +251,7 @@ public final class NullAwareOrderRouter {
                     "amount_INVALID");
         }
 
-        // Bước 3: Dữ liệu đã hợp lệ; áp dụng luật nghiệp vụ.
+        // Step 3: Data is valid; apply business rules.
         if (!"VN".equals(country)) {
             return new Result(id, Decision.REJECT,
                     "COUNTRY_NOT_SUPPORTED");
@@ -291,7 +291,7 @@ public final class NullAwareOrderRouter {
         input.add(sample("O6", "VN", true, BigDecimal.ZERO));
         input.add(sample("O7", "VN", "true", new BigDecimal("25")));
 
-        // Đánh giá mỗi bản ghi đúng một lần để giữ đủ nhánh kết quả.
+        // Evaluate each record once to preserve all outcome branches.
         List<Result> outcomes = input.stream()
                 .map(NullAwareOrderRouter::route)
                 .toList();
@@ -307,65 +307,65 @@ public final class NullAwareOrderRouter {
 }
 ```
 
-Kết quả logic của bảy bản ghi:
+Logical results of the seven records:
 
-| Bản ghi | Trường đặc biệt | Nhánh | Mã lý do |
+| Record | Special Field | Branch | Reason Code |
 |---|---|---|---|
 | O1 | `VN, true, 150` | `ACCEPT` | `ELIGIBLE` |
-| O2 | Thiếu `country` | `QUARANTINE` | `country_MISSING` |
+| O2 | Missing `country` | `QUARANTINE` | `country_MISSING` |
 | O3 | `riskApproved=null` | `QUARANTINE` | `riskApproved_NULL` |
 | O4 | `country=SG` | `REJECT` | `COUNTRY_NOT_SUPPORTED` |
 | O5 | `riskApproved=false` | `REJECT` | `RISK_NOT_APPROVED` |
 | O6 | `amount=0` | `REJECT` | `NON_POSITIVE_AMOUNT` |
-| O7 | `riskApproved="true"` (chuỗi) | `QUARANTINE` | `riskApproved_INVALID_TYPE` |
+| O7 | `riskApproved="true"` (string) | `QUARANTINE` | `riskApproved_INVALID_TYPE` |
 
-Tổng kết: **1 ACCEPT, 3 REJECT, 3 QUARANTINE**. Không có bản ghi nào bị biến mất khi đánh giá; kết quả định tuyến của cả bảy trường hợp đều được ghi nhận.
+Summary: **1 ACCEPT, 3 REJECT, 3 QUARANTINE**. No record vanished during evaluation; routing results for all seven cases were recorded.
 
-Mẫu dùng `String`/`Boolean`/`BigDecimal` ở tầng Java. Nếu parser JSON mặc định tạo `Integer`, `Double` hoặc một kiểu số khác, cần **chuẩn hóa có kiểm soát ở bước parse** trước khi áp dụng bộ định tuyến; không ép kiểu số tùy tiện trong predicate. Đối với tiền, `BigDecimal` thường phù hợp hơn số thực dấu phẩy động.
+The pattern uses `String`/`Boolean`/`BigDecimal` at the Java layer. If a JSON parser defaults to producing `Integer`, `Double`, or another numeric type, perform **controlled normalization during parsing** before invoking the router; do not coerce numeric types arbitrarily inside predicates. For money, `BigDecimal` is generally more appropriate than floating-point numbers.
 
-**Giới hạn của ví dụ:** nó tạo các kết quả định tuyến trong bộ nhớ để minh họa. Trong production, cần gắn input ID/offset, raw payload, schema version, thời điểm nhận, nơi lưu quarantine và cơ chế ghi đầu ra có khả năng khôi phục. `Result` ở ví dụ chỉ chứa kết quả quyết định, chưa mang payload đến sink. Một record Java bị `row == null` cũng cần kiểm tra ở biên trước khi gọi `route`; ví dụ giả định mỗi phần tử trong danh sách là một `Map` không null.
+**Example limitations:** it generates routing results in memory for illustration. In production, attach input ID/offset, raw payload, schema version, ingestion time, quarantine destination, and recoverable output writes. `Result` in the example carries only the decision outcome, not the payload for the sink. A `row == null` Java record also needs boundary checking before calling `route`; the example assumes every list element is a non-null `Map`.
 
-## 7. Không biến predicate thành nơi giấu lỗi
+## 7. Do Not Turn Predicates into Error-Hiding Spots
 
-Một cách viết nhanh nhưng thường khó kiểm toán:
+A quick-to-write pattern that is hard to audit:
 
 ```java
-// Tưởng là tiện nhưng đang âm thầm vứt bản ghi thiếu dữ liệu:
+// Looks convenient, yet silently discards records missing data:
 List<Map<String, Object>> valid = input.stream()
         .filter(row -> "VN".equals(row.get("country"))
                 && Boolean.TRUE.equals(row.get("riskApproved")))
         .toList();
 ```
 
-Với ví dụ trên, bản ghi có `country=null`, thiếu `country` và `country=SG` đều bị loại giống nhau. `riskApproved=false` và `riskApproved=null` cũng bị loại như nhau. Kết quả sau `filter` **không giữ lý do**, nên downstream không thể đối soát dữ liệu bị mất.
+In this snippet, a record with `country=null`, missing `country`, and `country=SG` are all dropped identically. `riskApproved=false` and `riskApproved=null` are likewise dropped identically. The post-`filter` result **retains no reason**, so downstream cannot reconcile lost data.
 
-Nên làm theo chu trình:
+Follow this flow instead:
 
 ```text
-[Đọc, parse dữ liệu gốc]
+[Read, parse raw data]
              |
              v
-[Kiểm tra schema / phân biệt thiếu, null, sai kiểu]
+[Schema check / distinguish missing, null, wrong type]
           /       \
-         /         \--- lỗi dữ liệu ---> [Quarantine có lý do]
+         /         \--- data error ---> [Quarantine with reason]
         v
-[Đánh giá điều kiện nghiệp vụ]
+[Evaluate business condition]
        /       \
-      /         \--- FALSE ---------> [Reject có lý do]
+      /         \--- FALSE -----------> [Reject with reason]
      v
    TRUE
      |
      v
-[Chuẩn hóa/enrich/join/aggregate] ---> [Commit sink chính]
+[Normalize/enrich/join/aggregate] ---> [Commit main sink]
 ```
 
-Nếu việc đưa bản ghi vào `QUARANTINE` cũng có thể thất bại, phải có cơ chế xử lý lỗi/quay lại phù hợp; không được checkpoint nguồn chỉ vì đã **tính** được nhánh quarantine nhưng chưa ghi bền vững.
+If writing records to `QUARANTINE` can also fail, you must have proper error-handling/rollback mechanisms; never checkpoint the source simply because the quarantine branch was **computed** without being durably written.
 
-Khi chỉ cần chấp nhận hoặc loại và đã có một bước validation riêng lưu đủ lý do, `Stream.filter` vẫn là lựa chọn tốt. Vấn đề là **đảm bảo mục đích và phạm vi của predicate tường minh**.
+When you only need accept-or-exclude and a separate validation step already persists full reasons, `Stream.filter` remains a solid choice. The point is **keeping the purpose and scope of the predicate explicit**.
 
-## 8. Khi cần giữ đầy đủ ngữ nghĩa: kiểu giá trị ba trạng thái
+## 8. When Full Semantics Must Be Kept: Three-State Value Types
 
-Nếu một schema cần phân biệt “khóa không xuất hiện” với “khóa xuất hiện nhưng null” sau khi parse, có thể biểu diễn tường minh:
+If a schema needs to distinguish "key absent" from "key present with null" after parsing, you can model it explicitly:
 
 ```java
 import java.util.Map;
@@ -398,30 +398,30 @@ final class FieldReader {
 }
 ```
 
-Kiểu `FieldState` minh họa ba trạng thái **MISSING**, **EXPLICIT_NULL** và **PRESENT**. Dữ liệu PRESENT vẫn phải **kiểm tra kiểu và ràng buộc** (ví dụ chuỗi `"true"` không tự trở thành Boolean). Trong ứng dụng thật có thể bổ sung `Invalid(reason)` thành một trạng thái thứ tư hoặc trả về cấu trúc validation riêng.
+The `FieldState` type models the three states **MISSING**, **EXPLICIT_NULL**, and **PRESENT**. PRESENT data still requires **type and constraint validation** (for example, the string `"true"` does not automatically become a Boolean). In a real application you can add `Invalid(reason)` as a fourth state or return a separate validation structure.
 
-Không nhất thiết triển khai sealed interface cho mọi trường. Điều quan trọng là **không làm mất thông tin ở tầng parse** khi hợp đồng nghiệp vụ cần phân biệt ba trạng thái.
+You do not necessarily need a sealed interface for every field. What matters is **not losing information at the parse layer** when the business contract needs to distinguish the three states.
 
-`Optional<T>` thường tốt để diễn đạt một giá trị **có/không** ở kết quả API Java, nhưng `Optional.empty()` không phân biệt được một cách tự nhiên giữa “field thiếu” và “field explicit null”. Nếu hai trạng thái có quy tắc khác nhau, cần kiểu kết quả phong phú hơn.
+`Optional<T>` works well to express **presence/absence** of a value in Java API return types, but `Optional.empty()` does not naturally distinguish "missing field" from "explicit null field". If the two states have different rules, a richer result type is needed.
 
-## 9. So sánh với SQL: NULL trong WHERE và JOIN
+## 9. Comparison with SQL: NULL in WHERE and JOIN
 
-Trong SQL chuẩn, phép so sánh với `NULL` thông thường tạo ra **UNKNOWN**:
+In standard SQL, comparisons with `NULL` normally yield **UNKNOWN**:
 
 ```sql
--- Không đúng để kiểm tra NULL:
+-- Incorrect for checking NULL:
 WHERE risk_approved = NULL
 
--- Đúng khi muốn lọc trường đang NULL:
+-- Correct when filtering rows that are NULL:
 WHERE risk_approved IS NULL
 
--- Chỉ giữ bản ghi có điều kiện TRUE:
+-- Keeps only records where condition is TRUE:
 WHERE risk_approved = TRUE
 ```
 
-Với `WHERE`, hàng có điều kiện FALSE **hoặc UNKNOWN** đều không được chọn. Điều đó không đồng nghĩa hệ thống đã phân loại được lý do. Nếu một pipeline Java tái hiện điều kiện `WHERE risk_approved = TRUE` bằng `Boolean.TRUE.equals(...)` thì các hàng `false` và `null` cũng bị loại, nhưng để quan sát lỗi dữ liệu vẫn phải đếm chúng riêng.
+With `WHERE`, rows evaluating to FALSE **or UNKNOWN** are not selected. That does not mean the system classified the reason. If a Java pipeline mirrors `WHERE risk_approved = TRUE` using `Boolean.TRUE.equals(...)`, `false` and `null` rows are likewise excluded, yet data-error observability still requires counting them separately.
 
-### Phân biệt bản ghi không ghép được với cột giá trị null trong join
+### Distinguishing Unmatched Records from Null-Valued Columns in a Join
 
 ```sql
 SELECT o.order_id, c.segment
@@ -429,12 +429,12 @@ FROM orders o
 LEFT JOIN customers c ON o.customer_id = c.customer_id;
 ```
 
-Sau `LEFT JOIN`, `c.segment IS NULL` có thể do:
+After a `LEFT JOIN`, `c.segment IS NULL` can happen because:
 
-1. Không có hàng khách hàng khớp `customer_id`.
-2. Có hàng khớp nhưng cột `segment` thực sự có `NULL`.
+1. No customer row matched `customer_id`.
+2. A matching row exists, yet its `segment` column actually holds `NULL`.
 
-Muốn phân biệt, sử dụng một cột khóa **không null** của phía khách hàng (hoặc cờ match do engine cung cấp), ví dụ:
+To tell them apart, inspect a **non-null** key column on the customer side (or an engine-provided match flag), for example:
 
 ```sql
 CASE
@@ -444,216 +444,216 @@ CASE
 END
 ```
 
-Ví dụ này giả định `customers.customer_id` là khóa **NOT NULL**. Với kiểu join khác hoặc khóa nullable, phải điều chỉnh phép thử. Nếu không phân biệt, `filter(segment != null)` sau join sẽ giấu cả lỗi thiếu bảng tham chiếu lẫn lỗi thiếu giá trị của một hàng đã ghép.
+This example assumes `customers.customer_id` is a **NOT NULL** key. With other join types or nullable keys, adjust the test accordingly. Without distinguishing them, `filter(segment != null)` after the join hides both missing-reference-table errors and missing-value errors on matched rows.
 
-**Lưu ý:** ngữ nghĩa `IS DISTINCT FROM`, thao tác so sánh null-safe và cú pháp boolean có thể khác nhau theo hệ quản trị hoặc engine. Không sao chép cú pháp của một nền tảng mà chưa xác nhận tương thích.
+**Note:** `IS DISTINCT FROM` semantics, null-safe comparison operators, and boolean syntax can vary by DBMS or engine. Do not copy another platform's syntax without verifying compatibility.
 
-## 10. Trường thiếu, null và cấu hình mặc định
+## 10. Missing Fields, Null, and Default Configuration
 
-Một dữ liệu thiếu không phải lúc nào cũng là lỗi. Ví dụ trường `couponCode` tùy chọn có thể được thiết kế:
+Missing data is not always an error. For example, an optional `couponCode` field may be specified as:
 
 ```text
-couponCode missing   -> Không áp mã
-couponCode null      -> Không áp mã
-couponCode ""        -> Lỗi nếu chuỗi rỗng bị cấm
-couponCode "SAVE10"  -> Kiểm tra coupon và áp chính sách
+couponCode missing   -> Do not apply coupon
+couponCode null      -> Do not apply coupon
+couponCode ""        -> Error if empty string is forbidden
+couponCode "SAVE10"  -> Verify coupon and apply policy
 ```
 
-Ở đây việc gộp missing và explicit null là **quyết định nghiệp vụ được công bố**. Hợp đồng có thể khác, đặc biệt trong API cập nhật một phần (PATCH):
+Here merging missing and explicit null is a **published business decision**. The contract can differ, especially in partial-update (PATCH) APIs:
 
-- **Không có khóa trong PATCH** đôi khi nghĩa là “không thay đổi trường hiện tại”.
-- **Khóa có giá trị null** có thể nghĩa là “xóa giá trị hiện tại”.
-- **Khóa có chuỗi rỗng** có thể là “đặt thành chuỗi rỗng” hoặc bị từ chối.
+- **Key absent in PATCH** sometimes means "leave current field unchanged".
+- **Key with null value** may mean "clear current value".
+- **Key with empty string** may mean "set to empty string" or be rejected.
 
-Nếu áp dụng cùng một phương pháp `getOrDefault` hoặc `Objects.requireNonNullElse` cho mọi trường, hệ thống có thể phá vỡ khác biệt giữa các thao tác. Chú ý: `Map.getOrDefault(key, fallback)` chỉ dùng fallback khi không có mapping cho khóa; nếu khóa tồn tại và mapping là null, nó có thể trả null. Điều này khác với `Objects.requireNonNullElse(value, fallback)`, vốn thay cho giá trị null.
+Applying the same `getOrDefault` or `Objects.requireNonNullElse` indiscriminately across all fields can break the distinction between operations. Note: `Map.getOrDefault(key, fallback)` only uses the fallback when there is no mapping for the key; if the key exists mapped to null, it can return null. This differs from `Objects.requireNonNullElse(value, fallback)`, which replaces null values.
 
-### Đặt default ở đâu?
+### Where to Apply Defaults?
 
-Một quy trình dễ kiểm soát:
+An easily controllable workflow:
 
-1. **Parse nguyên trạng**: biết field có xuất hiện hay không, giá trị gốc và kiểu được gửi.
-2. **Validate theo schema version**: required, nullable, format, khoảng giá trị, enumeration.
-3. **Chuẩn hóa có khai báo**: ví dụ country = `trim + uppercase` chỉ khi hợp đồng cho phép; không tự đoán từ nội dung bất thường.
-4. **Bổ sung giá trị mặc định cho trường tùy chọn** theo quy tắc versioned.
-5. **Đánh giá điều kiện và định tuyến**, ghi lại nếu giá trị đã được default.
-6. **Ghi đầu ra/side output và audit**, rồi mới cập nhật tiến độ nguồn.
+1. **Parse verbatim**: know whether the field appeared, its raw value, and its transmitted type.
+2. **Validate against schema version**: required, nullable, format, range, enumeration.
+3. **Declared normalization**: e.g., country = `trim + uppercase` only when allowed by contract; do not guess from anomalous contents.
+4. **Fill defaults for optional fields** using versioned rules.
+5. **Evaluate conditions and route**, recording if a value was defaulted.
+6. **Write outputs/side outputs and audit**, only then advancing source progress.
 
-Default phải có phạm vi rõ ràng. Việc đặt `amount=0` khi `amount` thiếu có thể ảnh hưởng tới doanh thu; đặt `riskApproved=false` khi giá trị thiếu có thể làm dashboard không phân biệt “không được duyệt” và “chưa đánh giá”.
+Defaults must have an explicit scope. Setting `amount=0` when `amount` is missing can distort revenue; setting `riskApproved=false` when missing can prevent dashboards from separating "denied" from "not evaluated".
 
-## 11. Lọc trong batch: đếm từng nhánh để không mất dữ liệu
+## 11. Filtering in Batch: Counting Every Branch So Data Is Not Lost
 
-Batch có tập đầu vào hữu hạn và có thể đối soát sau khi kết thúc:
+Batches have finite inputs and can be reconciled upon completion:
 
-| Chỉ số | Giả định |
+| Metric | Example Count |
 |---|---:|
-| Bản ghi đã đọc | 1.000 |
+| Records read | 1,000 |
 | ACCEPT | 820 |
-| REJECT có đầy đủ điều kiện | 150 |
-| QUARANTINE do thiếu/null/sai kiểu | 30 |
-| Tổng đã phân loại | **1.000** |
+| REJECT with complete conditions | 150 |
+| QUARANTINE due to missing/null/wrong type | 30 |
+| Total classified | **1,000** |
 
-Bất biến cần xác minh (khi mỗi đầu vào được định tuyến đúng một lần):
+Invariant to verify (when each input is routed exactly once):
 
 ```text
 input_count = accept_count + reject_count + quarantine_count
 
-1.000 = 820 + 150 + 30
+1,000 = 820 + 150 + 30
 ```
 
-Nếu một bản ghi được nhân thành nhiều phần tử ở bước biến đổi, đừng dùng bất biến này giữa **số bản ghi cha** và **số phần tử con**. Hãy đối soát ở cùng độ hạt hoặc giữ `parentId/childId` để tính đúng lượng nhân lên.
+If one record is exploded into multiple items during a transform step, do not apply this invariant between **parent record count** and **child item count**. Reconcile at the same granularity or retain `parentId/childId` to account for multiplicity.
 
-Batch “hoàn thành thành công” nên yêu cầu:
+A batch "successfully completed" should require:
 
-- Đã đọc hết snapshot/nguồn theo hợp đồng.
-- Mọi bản ghi đã được phân loại thành nhánh xác định, kể cả lỗi dữ liệu.
-- Kết quả ACCEPT, REJECT và QUARANTINE được ghi theo chính sách, hoặc các nhánh không cần sink được ghi nhận đầy đủ theo quy định.
-- Commit và đối soát hoàn tất; không báo thành công khi file quarantine ghi thất bại.
+- Reading the entire snapshot/source per contract.
+- Classifying every record into a deterministic branch, including data errors.
+- Writing ACCEPT, REJECT, and QUARANTINE results per policy, or fully recording branches without sinks as specified.
+- Completing commits and reconciliation; never report success if the quarantine file failed to write.
 
-Có thể đặt **ngưỡng chất lượng**, ví dụ `quarantine_ratio ≤ 0.5%`, và quyết định fail batch nếu vượt ngưỡng. Ngưỡng này phải dựa trên SLA dữ liệu thực tế; con số ở đây chỉ là ví dụ.
+You can set a **quality threshold**, such as `quarantine_ratio ≤ 0.5%`, and fail the batch if exceeded. Such thresholds must reflect actual data SLAs; the number here is only illustrative.
 
-### Ví dụ dữ liệu rỗng hoặc toàn null
+### Empty or All-Null Data Examples
 
-- Input 0 bản ghi vì snapshot thực sự rỗng: có thể hoàn thành với cả ba counter = 0.
-- Input 100 bản ghi, tất cả trường `riskApproved` null: `quarantine=100` theo ví dụ; không được gán “nguồn rỗng”.
-- Input 100 bản ghi, tất cả `riskApproved=false` hợp lệ: `reject=100`; không được gộp với lỗi chất lượng.
+- 0 input records because the snapshot is genuinely empty: may complete with all three counters = 0.
+- 100 input records, all with `riskApproved` null: `quarantine=100` per example; must not be labeled "empty source".
+- 100 input records, all with valid `riskApproved=false`: `reject=100`; must not be lumped with quality errors.
 
-Việc phân biệt này quyết định cảnh báo, retry, trách nhiệm sửa dữ liệu và ý nghĩa báo cáo.
+This distinction determines alerts, retries, data-remediation ownership, and report meaning.
 
-## 12. Streaming: dữ liệu thiếu có thể đến sau, nhưng không được chờ vô hạn
+## 12. Streaming: Missing Data May Arrive Later, Yet Cannot Wait Forever
 
-Trong streaming, một sự kiện có thể đến **trước thông tin tham chiếu cần thiết**. Ví dụ đơn hàng cần kiểm tra segment khách hàng từ một luồng cập nhật khác. Điều kiện thiếu ở thời điểm xử lý không nhất thiết có nghĩa dữ liệu sẽ không bao giờ có.
+In streaming, an event may arrive **before required reference information**. For instance, an order needs to check customer segment from a separate update stream. A field missing at processing time does not necessarily mean the data will never exist.
 
-Chính sách thường gặp:
+Common policies:
 
-| Tình huống | Phản ứng | Đánh đổi |
+| Situation | Response | Trade-off |
 |---|---|---|
-| Field bắt buộc thật sự thiếu trong payload | Quarantine và yêu cầu xử lý nguồn | Không phỏng đoán dữ liệu |
-| Field chưa có do join stream đến trễ | Buffer/chờ tối đa trong một khoảng đã định | Tốn state, tăng latency |
-| Hết timeout chờ tham chiếu | Side output “unresolved”, hoặc quyết định theo chính sách | Cần đối soát/chạy bù |
-| Event đến lại sau sửa dữ liệu | Dedup/replay có kiểm soát, đánh giá lại | Phải ngăn cộng trùng |
-| Điều kiện trở nên khác sau bản cập nhật | Upsert hoặc retraction kết quả đã phát | Sink cần hỗ trợ cập nhật hoặc phiên bản |
+| Required field truly missing in payload | Quarantine and request source fix | Does not guess data |
+| Field absent due to late join stream | Buffer/wait up to a bounded duration | Consumes state, increases latency |
+| Reference wait timeout expired | "Unresolved" side output, or decide per policy | Requires reconciliation/backfill |
+| Event arrives again after data fix | Controlled dedup/replay, re-evaluate | Must prevent double counting |
+| Condition flips after an update | Upsert or retract previously emitted results | Sink must support updates or versioning |
 
-**Không** thay UNKNOWN bằng TRUE chỉ để đạt tỷ lệ thông qua cao hơn; cũng không nên giữ trạng thái chờ vô hạn. Hợp đồng cần quy định thời gian chờ, thời điểm bắt đầu, cách đo độ trễ, giới hạn memory/state, hành vi timeout và chính sách tiếp nhận bản cập nhật.
+**Do not** turn UNKNOWN into TRUE merely to boost throughput; nor should you hold waiting state indefinitely. The contract must specify wait duration, start timestamp, latency measurement, memory/state limits, timeout behavior, and update ingestion policy.
 
-### Event time và cửa sổ thời gian
+### Event Time and Time Windows
 
-Giả sử một sự kiện được nhận lúc 10:05 nhưng xảy ra lúc 10:01, thiếu trường được bổ sung lúc 10:08. Nếu phải tổng hợp theo **phút phát sinh**, sự kiện vẫn thuộc cửa sổ event time 10:01. Khi xử lý sau, cửa sổ có thể đã được công bố hoặc chốt theo watermark.
+Suppose an event is received at 10:05 but occurred at 10:01, and its missing field is supplemented at 10:08. If aggregating by **occurrence minute**, the event still belongs to the 10:01 event-time window. When processed later, that window may already be published or closed by the watermark.
 
-Cần chỉ rõ:
+Specify clearly:
 
-- Bản ghi đang chờ hoặc bị quarantine có giữ **event time gốc** không?
-- Khi được bổ sung dữ liệu, kết quả cũ được **update/upsert/retract** hay được đưa vào kỳ đối soát?
-- Allowed lateness và state retention có đủ cho quá trình bổ sung không?
-- Nếu không thể cập nhật cửa sổ đã chốt, đưa bản ghi vào luồng bù nào?
-- Việc retry làm phát lại cùng event ID có thể gây double count không?
+- Do pending or quarantined records retain their **original event time**?
+- Once supplemented, are prior results **updated/upserted/retracted** or sent to a reconciliation period?
+- Are allowed lateness and state retention long enough for supplementation?
+- If a closed window cannot be updated, which compensation stream receives the record?
+- Can retries replaying the same event ID cause double counting?
 
-**Một quyết định lọc tại processing time không tự động thay đổi thời điểm phát sinh dữ liệu.** Việc giữ event time là cần thiết để kết quả cửa sổ có ý nghĩa nhất quán.
+**A filter decision at processing time does not automatically change when the event occurred.** Preserving event time is essential for consistent window semantics.
 
-### Backpressure và tải của nhánh lỗi
+### Backpressure and Error-Branch Load
 
-Nếu nguồn nâng phiên bản và 90% bản ghi thiếu trường bắt buộc, lưu lượng quarantine có thể tăng đột biến. Nhánh lỗi phải có hạn mức queue, sink throughput, retry và cảnh báo riêng. Nếu chỉ tối ưu đường ACCEPT còn quarantine sink nghẽn, hệ thống vẫn có nguy cơ mất dữ liệu hoặc chậm checkpoint.
+If a producer upgrades schema versions and 90% of records miss a required field, quarantine traffic can surge sharply. The error branch must have its own queue limits, sink throughput, retries, and alerts. Optimizing only the ACCEPT path while the quarantine sink stalls still risks data loss or delayed checkpoints.
 
-## 13. Phân tán: cùng một điều kiện phải cho cùng một quyết định
+## 13. Distributed Processing: Same Condition Must Yield Same Decision
 
-Khi nhiều worker đánh giá dữ liệu đồng thời, một điều kiện không tường minh sẽ gây kết quả khác nhau giữa partition hoặc phiên bản dịch vụ.
+When multiple workers evaluate data concurrently, an ambiguous condition yields different outcomes across partitions or service versions.
 
-Ví dụ:
+Example:
 
 ```text
-Worker A (schema v1): field riskApproved thiếu -> coi là false -> REJECT
-Worker B (schema v2): field riskApproved thiếu -> QUARANTINE
+Worker A (schema v1): field riskApproved missing -> treated as false -> REJECT
+Worker B (schema v2): field riskApproved missing -> QUARANTINE
 ```
 
-Một batch có thể đưa các bản ghi cùng kiểu đến hai nhánh khác nhau chỉ vì worker không dùng chung version/policy. Cần bảo đảm:
+One batch can send identical records to two different branches merely because workers do not share the same version/policy. Ensure:
 
-- **Phiên bản schema và policy** có thể xác định cho từng bản ghi hoặc từng lần chạy.
-- **Chuẩn hóa nhất quán**: country viết hoa/trim, locale, timezone, parse boolean, parse decimal theo quy tắc chung.
-- **Hàm quyết định deterministic** từ dữ liệu đã normalize + policy version. Không phụ thuộc vào giờ hệ thống hoặc state mutable ẩn trừ khi nghiệp vụ yêu cầu và đã mô hình hóa.
-- **Routing key ổn định**, ví dụ event ID cho quarantine và order ID cho sink nghiệp vụ; xử lý đúng khi key thiếu.
-- **Checkpoint và idempotency**: record được gửi đến nhánh quarantine/accept phải được ghi an toàn trước khi source offset được công nhận đã xử lý.
-- **Tổng hợp metric theo outcome** để phát hiện worker nào có tỷ lệ UNKNOWN cao khác thường.
+- **Schema and policy versions** can be identified per record or per run.
+- **Consistent normalization**: country uppercasing/trimming, locale, timezone, boolean parsing, decimal parsing under shared rules.
+- **Deterministic decision function** from normalized data + policy version. Avoid depending on system clock or hidden mutable state unless required by business logic and explicitly modeled.
+- **Stable routing keys**, e.g., event ID for quarantine and order ID for business sink; handle missing keys properly.
+- **Checkpoints and idempotency**: records sent to quarantine/accept branches must be safely persisted before the source offset is acknowledged as processed.
+- **Aggregate metrics by outcome** to spot any worker with an unusually high UNKNOWN rate.
 
-Cần chú ý join phân tán: một hàng không khớp ở thời điểm hiện tại có thể do bản tham chiếu chưa được đồng bộ tới worker, không nhất thiết do khóa nguồn sai. Phân biệt **missing field trong payload** với **lookup miss trong state/table tham chiếu**; hai lỗi thường cần xử lý khác nhau.
+Watch out for distributed joins: an unmatched row at present may be due to reference records not yet synced to the worker, not necessarily a bad source key. Distinguish a **missing field in the payload** from a **lookup miss in reference state/table**; the two errors typically need different handling.
 
-### Một bản ghi có thể đổi nhánh khi được sửa
+### A Record Can Change Branches Once Fixed
 
-Sự kiện ban đầu thiếu `riskApproved` nên vào `QUARANTINE`. Sau khi có bản vá đúng hợp đồng, nó có thể chuyển thành `ACCEPT`. Không nên đưa sự kiện mới có cùng ID vào sink dạng append-only mà không kiểm soát:
+An event initially missing `riskApproved` goes to `QUARANTINE`. After receiving a contract-compliant patch, it can become `ACCEPT`. Do not push the new event with the same ID into an append-only sink without controls:
 
-1. Định danh sự kiện và phiên bản sửa.
-2. Ghi thay đổi trạng thái route (`QUARANTINE → ACCEPT`) vào log/audit.
-3. Bảo đảm xử lý lại không cộng trùng vào aggregate.
-4. Nếu kết quả trước đó đã được công bố, dùng upsert/retraction hoặc bản điều chỉnh.
-5. Thực hiện checkpoint sau khi sự thay đổi đã được commit theo ngữ nghĩa hệ thống.
+1. Identify the event and patch revision.
+2. Record the route transition (`QUARANTINE → ACCEPT`) in log/audit.
+3. Ensure reprocessing does not double-count into aggregates.
+4. If prior results were published, use upserts/retractions or adjustment entries.
+5. Checkpoint only after the change has been committed per system semantics.
 
-## 14. Quan sát và kiểm thử chính sách null/missing
+## 14. Observability and Testing for Null/Missing Policies
 
-Những metric nên có:
+Metrics to include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `records_seen_total` | Tổng bản ghi được nhận từ nguồn |
-| `records_routed_total{outcome="accept/reject/quarantine"}` | Đếm bản ghi theo quyết định cuối cùng |
-| `validation_failure_total{field,reason}` | Thống kê trường thiếu/null/sai kiểu/không hợp lệ |
-| `business_reject_total{reason}` | Lý do loại theo nghiệp vụ khi dữ liệu đầy đủ |
-| `quarantine_backlog`, `quarantine_oldest_age_seconds` | Theo dõi bản ghi chưa giải quyết |
-| `retry_total`, `reprocessed_total` | Quan sát xử lý bổ sung/replay |
-| `side_output_commit_failure_total` | Phát hiện lỗi ghi nhánh quarantine |
-| `route_evaluation_latency_seconds` | Giám sát độ trễ đánh giá/định tuyến |
-| `event_time_lag_seconds` | Độ trễ từ thời điểm phát sinh đến khi xử lý thành công |
+| `records_seen_total` | Total records received from source |
+| `records_routed_total{outcome="accept/reject/quarantine"}` | Record counts by final decision |
+| `validation_failure_total{field,reason}` | Tallies missing/null/wrong-type/invalid fields |
+| `business_reject_total{reason}` | Business rejection reasons when data is complete |
+| `quarantine_backlog`, `quarantine_oldest_age_seconds` | Tracks unresolved records |
+| `retry_total`, `reprocessed_total` | Observes supplementary processing/replays |
+| `side_output_commit_failure_total` | Detects quarantine branch write failures |
+| `route_evaluation_latency_seconds` | Monitors evaluation/routing latency |
+| `event_time_lag_seconds` | Lag from occurrence time to successful processing |
 
-Nhãn metric nên có cardinality thấp, ví dụ `field` từ danh sách schema và `reason` từ tập mã cố định. **Không gắn event ID, order ID, raw payload hoặc thông tin cá nhân vào nhãn metric**; sử dụng log/trace có kiểm soát để truy nguyên bản ghi cụ thể.
+Metric labels should have low cardinality, such as `field` from the schema list and `reason` from a fixed code set. **Never attach event ID, order ID, raw payload, or personal data to metric labels**; use controlled logs/traces to trace specific records.
 
-### Bảng trường hợp kiểm thử
+### Test Case Matrix
 
-| Trường hợp | Dữ liệu đầu vào | Kỳ vọng theo chính sách mẫu |
+| Case | Input Data | Expected under Sample Policy |
 |---|---|---|
-| Đủ trường và đạt điều kiện | VN, approved=true, amount=150 | ACCEPT |
-| Boolean false hợp lệ | VN, approved=false, amount=150 | REJECT/RISK_NOT_APPROVED |
-| Boolean explicit null | `riskApproved=null` | QUARANTINE/riskApproved_NULL |
-| Thiếu khóa boolean | Không có `riskApproved` | QUARANTINE/riskApproved_MISSING |
-| Chuỗi thay boolean | `riskApproved="true"` | QUARANTINE/riskApproved_INVALID_TYPE |
-| Country explicit null | `country=null` | QUARANTINE/country_NULL |
-| Country không hỗ trợ | `country="SG"`, các trường khác hợp lệ | REJECT/COUNTRY_NOT_SUPPORTED |
-| Amount null | `amount=null` | QUARANTINE/amount_NULL |
-| Amount bằng 0 | `amount=0`, các trường khác hợp lệ | REJECT/NON_POSITIVE_AMOUNT |
-| Amount âm | `amount=-5` | QUARANTINE/amount_INVALID |
-| ID rỗng | `orderId=""` | QUARANTINE/orderId_INVALID |
-| Thiếu nhiều trường | Không có country và riskApproved | Quy tắc validation chọn lỗi đầu tiên theo thứ tự đã công bố |
-| Toàn bộ bản ghi bị loại | 100 bản ghi không đạt business rule | Input=100, REJECT=100, không được báo input=0 |
-| Replay từ checkpoint | Cùng event ID gửi lại | Không tạo double count hoặc ghi lặp ngoài hợp đồng |
-| Nâng schema | Có bản ghi cũ thiếu field mới | Chính sách theo version, có thể backward compatible nếu quy định |
-| Side output lỗi | Quarantine sink unavailable | Không báo đã xử lý thành công nếu chưa commit được |
-| Cửa sổ đã chốt | Late event vừa bổ sung trường còn thiếu | Theo đúng chính sách đối soát/upsert/retraction |
+| All fields present and eligible | VN, approved=true, amount=150 | ACCEPT |
+| Valid false boolean | VN, approved=false, amount=150 | REJECT/RISK_NOT_APPROVED |
+| Explicit null boolean | `riskApproved=null` | QUARANTINE/riskApproved_NULL |
+| Missing boolean key | `riskApproved` absent | QUARANTINE/riskApproved_MISSING |
+| String instead of boolean | `riskApproved="true"` | QUARANTINE/riskApproved_INVALID_TYPE |
+| Explicit null country | `country=null` | QUARANTINE/country_NULL |
+| Unsupported country | `country="SG"`, other fields valid | REJECT/COUNTRY_NOT_SUPPORTED |
+| Null amount | `amount=null` | QUARANTINE/amount_NULL |
+| Zero amount | `amount=0`, other fields valid | REJECT/NON_POSITIVE_AMOUNT |
+| Negative amount | `amount=-5` | QUARANTINE/amount_INVALID |
+| Blank ID | `orderId=""` | QUARANTINE/orderId_INVALID |
+| Multiple missing fields | Missing country and riskApproved | Validation picks first error in published order |
+| All records excluded | 100 records failing business rule | Input=100, REJECT=100, must not report input=0 |
+| Replay from checkpoint | Same event ID re-sent | No double counting or unexpected duplicate writes |
+| Schema upgrade | Old records missing new field | Versioned policy; backward compatible if specified |
+| Side output failure | Quarantine sink unavailable | Must not report success if uncommitted |
+| Closed window | Late event just supplemented with missing field | Follows reconciliation/upsert/retraction policy |
 
-Các phép kiểm chứng bao gồm: **đầu ra thực tế ở từng nhánh**, **reason code**, **số bản ghi đã nhận so với số bản ghi đã xử lý**, **trạng thái commit/checkpoint**, và **kết quả khi chạy lại**. Kiểm thử chỉ xác nhận Java không ném NPE là chưa đủ.
+Verifications cover: **actual output in each branch**, **reason code**, **records received vs. records processed**, **commit/checkpoint status**, and **re-run results**. Tests checking only that Java does not throw an NPE are insufficient.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-1. **Gộp false với null và missing.** Đơn bị từ chối hợp lệ không giống đơn chưa được đánh giá.
-2. **Dùng `row.get(field) == null` để phát hiện field thiếu.** `get` không phân biệt absent và explicit null với map cho phép null.
-3. **Dùng `Boolean.TRUE.equals(value)` rồi không ghi lý do.** Tránh được NPE nhưng có thể âm thầm loại bản ghi không hợp lệ.
-4. **Lấy `String.valueOf(null)` hoặc nối chuỗi tùy tiện.** Có thể tạo chuỗi literal `"null"` thay vì thể hiện trường dữ liệu thiếu.
-5. **Coi rỗng, 0 và null là đồng nghĩa.** Dễ sai số liệu, đặc biệt với tiền và phép tổng hợp.
-6. **Đặt default trước khi xác định ngữ nghĩa PATCH hoặc schema.** Có thể biến “không thay đổi” thành “xóa” hoặc ngược lại.
-7. **Chỉ có một nhánh `filter(false)` cho mọi dữ liệu không đạt.** Bỏ sót lỗi chất lượng và không còn cơ hội xử lý bù.
-8. **Bỏ qua lỗi của sink quarantine.** Đã route nhưng chưa commit không có nghĩa là đã xử lý an toàn.
-9. **Không version policy trong phân tán.** Hai worker có thể đưa cùng bản ghi vào hai nhánh khác nhau.
-10. **Chờ bổ sung dữ liệu không có timeout/TTL.** State tăng mãi và cản trở watermark hoặc checkpoint.
-11. **Cộng lại bản ghi sau khi sửa mà không idempotency.** Làm tăng gấp đôi doanh thu.
-12. **Chuyển UNKNOWN thành TRUE để “không bỏ sót”.** Có thể cho qua dữ liệu chưa đủ điều kiện nghiệp vụ.
+1. **Conflating false with null and missing.** A validly rejected order is not the same as an unevaluated order.
+2. **Using `row.get(field) == null` to detect missing fields.** `get` does not distinguish absent from explicit null in maps allowing nulls.
+3. **Using `Boolean.TRUE.equals(value)` without recording a reason.** Avoids NPEs yet can silently drop invalid records.
+4. **Using `String.valueOf(null)` or arbitrary string concatenation.** Can produce the literal string `"null"` instead of representing a missing field.
+5. **Treating empty, 0, and null as synonymous.** Easily corrupts numbers, especially money and aggregations.
+6. **Applying defaults before defining PATCH or schema semantics.** Can turn "unchanged" into "clear" or vice versa.
+7. **Having only a single `filter(false)` branch for all non-passing data.** Misses quality errors and removes any chance for remediation.
+8. **Ignoring quarantine sink failures.** Routing without committing does not mean safe processing.
+9. **Not versioning policy in distributed systems.** Two workers can route the same record into two different branches.
+10. **Waiting indefinitely for supplemental data without timeout/TTL.** State grows unbounded and blocks watermarks or checkpoints.
+11. **Re-adding fixed records without idempotency.** Doubles revenue.
+12. **Turning UNKNOWN into TRUE "to avoid missing anything".** Can let records not meeting business criteria slip through.
 
-## 16. Checklist chốt hợp đồng lọc và định tuyến
+## 16. Checklist for Locking Down the Filtering and Routing Contract
 
-- [ ] Đã liệt kê trường required, optional, nullable, kiểu, format, enum và phiên bản schema.
-- [ ] Đã quy định riêng cho **absent**, **explicit null**, **giá trị rỗng**, **sai kiểu**, **giá trị mặc định** và **giá trị hợp lệ**.
-- [ ] Có cách biểu diễn điều kiện `TRUE/FALSE/UNKNOWN` hoặc validation outcome tương đương, không gộp âm thầm.
-- [ ] Đã xác định thứ tự ưu tiên validation so với business rule và khi có nhiều lỗi.
-- [ ] Có các nhánh ACCEPT, REJECT, QUARANTINE (hoặc tên phù hợp) và reason code ổn định.
-- [ ] Bản ghi lỗi giữ ID nguồn, schema version, timestamp và dữ liệu đủ để sửa/replay.
-- [ ] Đã xác định trường nào được default có chủ đích và trường nào phải fail/quarantine.
-- [ ] Với batch, có đối soát tổng bản ghi và điều kiện hoàn tất cả nhánh phụ.
-- [ ] Với streaming, có timeout/state TTL, handling dữ liệu đến muộn, backpressure và retry.
-- [ ] Với phân tán, policy đồng nhất giữa worker, checkpoint sau khi commit và sink có khả năng idempotency.
-- [ ] Đã có metric và kiểm thử cho missing/null/false/zero/sai kiểu, nhiều lỗi, replay và hỏng side output.
+- [ ] Listed required, optional, nullable fields, types, formats, enums, and schema versions.
+- [ ] Defined separate rules for **absent**, **explicit null**, **empty values**, **wrong types**, **defaults**, and **valid values**.
+- [ ] Have a way to represent `TRUE/FALSE/UNKNOWN` conditions or equivalent validation outcomes without silent merging.
+- [ ] Defined validation precedence relative to business rules and when multiple errors occur.
+- [ ] Have ACCEPT, REJECT, QUARANTINE branches (or suitable names) and stable reason codes.
+- [ ] Error records retain source ID, schema version, timestamp, and enough data for repair/replay.
+- [ ] Identified which fields are intentionally defaulted and which must fail/quarantine.
+- [ ] For batch, have total record reconciliation and completion criteria covering all side branches.
+- [ ] For streaming, have timeouts/state TTL, late-data handling, backpressure, and retries.
+- [ ] For distributed systems, uniform policy across workers, checkpoint after commit, and idempotent sinks.
+- [ ] Have metrics and tests for missing/null/false/zero/wrong-type, multiple errors, replays, and side-output failures.
 
-**Ghi nhớ:** Lọc và định tuyến chính xác đòi hỏi phân biệt ba tình huống: **điều kiện đúng**, **điều kiện sai với dữ liệu hợp lệ**, và **chưa thể quyết định vì dữ liệu thiếu, null hoặc không hợp lệ**. Trong DATA_PROCESSING, cách lựa chọn nhánh và ghi nhận lý do quan trọng không kém bản thân biểu thức `filter`. Một chính sách nhất quán giúp pipeline Java, batch, streaming và xử lý phân tán giữ được tính đúng đắn và khả năng kiểm chứng kết quả.
+**Key takeaway:** Accurate filtering and routing require distinguishing three situations: **condition true**, **condition false on valid data**, and **undecidable due to missing, null, or invalid data**. In DATA_PROCESSING, how branches are chosen and reasons are recorded matters just as much as the `filter` expression itself. A consistent policy keeps Java, batch, streaming, and distributed pipelines accurate and verifiable.

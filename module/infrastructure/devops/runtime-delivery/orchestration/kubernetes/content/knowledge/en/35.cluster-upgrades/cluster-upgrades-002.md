@@ -1,93 +1,93 @@
-# Kiểm tra chính sách version skew và lộ trình nâng cấp được hỗ trợ
+# Checking Version Skew Policy and Supported Upgrade Paths
 
-Nâng cấp Kubernetes không đơn giản là đổi tag image từ phiên bản cũ sang phiên bản mới. Một cluster có nhiều thành phần giao tiếp với nhau: `kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `kubelet`, `kube-proxy`, `kubectl`, v.v. Trong quá trình nâng cấp tuần tự, các thành phần này có thể **tạm thời chạy khác phiên bản**. Kubernetes gọi mức chênh lệch phiên bản được chấp nhận là **version skew**.
+Upgrading Kubernetes is not as simple as swapping an image tag from an old version to a new one. A cluster has many components communicating with each other: `kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `kubelet`, `kube-proxy`, `kubectl`, and more. During a rolling upgrade, these components may **temporarily run different versions**. Kubernetes calls the accepted version difference **version skew**.
 
-Nếu thứ tự nâng cấp sai, cluster có thể rơi vào cấu hình ngoài phạm vi hỗ trợ ngay cả khi trạng thái **trước** và **sau** nâng cấp đều hợp lệ. Chẳng hạn, các node quá cũ có thể đang nằm ở giới hạn version skew hiện tại, nhưng sẽ vượt giới hạn ngay khi API Server tăng thêm một minor version. Người vận hành phải kiểm tra **mọi trạng thái trung gian** và quy trình nâng cấp mà công cụ cài đặt hoặc nhà cung cấp hỗ trợ.
+If the upgrade order is wrong, the cluster can fall into an unsupported configuration even when both the **pre-upgrade** and **post-upgrade** states are valid. For example, overly old nodes may be right at the current version skew limit, but will exceed that limit the moment the API Server advances by one minor version. Operators must verify **every intermediate state** as well as the upgrade procedure supported by the installation tool or provider.
 
-Bài này thuộc chương **Nâng cấp cụm** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Mục tiêu là áp dụng nguyên tắc trạng thái mong muốn, hiểu sự phụ thuộc giữa control plane và node, chuẩn bị rollout an toàn, đọc được tình trạng cluster, và lập kế hoạch nâng cấp có khả năng kiểm chứng và phục hồi.
+This lesson belongs to the **Cluster Upgrades** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. The goal is to apply desired-state principles, understand dependencies between the control plane and nodes, prepare safe rollouts, read cluster health accurately, and build a verifiable, recoverable upgrade plan.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `major.minor.patch`, version skew, version support và vì sao **tương thích kỹ thuật** khác **đường nâng cấp được hỗ trợ**.
-- Kiểm tra version thực tế của API Server, các thành phần control plane, kubelet, kube-proxy và kubectl.
-- Áp dụng quy tắc version skew cho cluster một control plane và cluster HA đang chạy đồng thời nhiều phiên bản API Server.
-- Phát hiện trước các tình huống nguy hiểm: kubelet mới hơn API Server, kubelet quá cũ, nhiều API Server lệch quá một minor, hoặc kubectl nằm ngoài khoảng hỗ trợ.
-- Lập đường nâng cấp **từng minor version liên tiếp**, chọn thứ tự giữa control plane, các controller, node và add-on.
-- Sử dụng bước kiểm tra `kubeadm upgrade plan` ở cluster kubeadm, đồng thời phân biệt runbook kubeadm với cluster managed.
-- Kiểm tra API bị loại bỏ, CRD, admission webhook, CNI/CSI, PDB, chứng chỉ, etcd và khả năng phục hồi trước khi thay đổi production.
+- Explain `major.minor.patch`, version skew, version support, and why **technical compatibility** differs from a **supported upgrade path**.
+- Check the actual versions of the API Server, control plane components, kubelet, kube-proxy, and kubectl.
+- Apply version skew rules for single-control-plane clusters and HA clusters running multiple API Server versions concurrently.
+- Detect hazardous situations early: kubelet newer than API Server, kubelet too old, API Servers skewed by more than one minor, or kubectl outside the supported range.
+- Plan an upgrade **one consecutive minor version at a time**, choosing the sequence among control plane, controllers, nodes, and add-ons.
+- Use the `kubeadm upgrade plan` check in kubeadm clusters, while distinguishing kubeadm runbooks from managed clusters.
+- Check removed APIs, CRDs, admission webhooks, CNI/CSI, PDBs, certificates, etcd, and recovery capability before modifying production.
 
-## 2. Hiểu “phiên bản”, “được hỗ trợ” và “nâng cấp”
+## 2. Understanding "Version", "Supported", and "Upgrade"
 
-### 2.1. Cách đọc số phiên bản
+### 2.1. Reading Version Numbers
 
-Một phiên bản Kubernetes thường có dạng:
+A Kubernetes version typically has the form:
 
 ```text
 v1.36.4
  | |  |
- | |  +-- patch: bản vá/sửa lỗi trong nhánh minor
- | +----- minor: nhánh tính năng và thay đổi API
+ | |  +-- patch: bug/security fixes within the minor branch
+ | +----- minor: feature branch and API changes
  +------- major
 ```
 
-- **Patch upgrade**, ví dụ `v1.36.2 → v1.36.4`: cập nhật trong cùng minor; nên dùng bản vá được khuyến nghị, nhưng vẫn phải đọc release notes và khả năng tương thích add-on.
-- **Minor upgrade**, ví dụ `v1.36.x → v1.37.y`: chuyển sang nhánh minor mới, có thể liên quan thay đổi hành vi hoặc loại bỏ API từng được deprecate.
-- **Skip minor**, ví dụ `v1.35 → v1.37`: bỏ qua v1.36. Với `kube-apiserver`, chính sách nâng cấp chính thức không cho phép bỏ qua minor; công cụ kubeadm cũng không hỗ trợ lộ trình nhảy cóc này.
+- **Patch upgrade**, e.g. `v1.36.2 → v1.36.4`: updating within the same minor release; using recommended patches is good practice, though you must still check release notes and add-on compatibility.
+- **Minor upgrade**, e.g. `v1.36.x → v1.37.y`: moving to a new minor branch, which may involve behavior changes or removal of previously deprecated APIs.
+- **Skipping minors**, e.g. `v1.35 → v1.37`: bypassing v1.36. For `kube-apiserver`, official upgrade policy does not allow skipping minor versions; kubeadm also does not support this jump path.
 
-Version skew được định nghĩa chủ yếu theo **minor version**. Hai thành phần cùng minor nhưng khác patch có thể phù hợp theo skew, song không có nghĩa mọi sự kết hợp patch đều được nhà cung cấp chứng nhận hoặc không còn bug.
+Version skew is defined primarily in terms of **minor versions**. Two components on the same minor but different patch versions may satisfy skew rules, yet that does not mean every patch combination is vendor-certified or bug-free.
 
-### 2.2. Ba tầng điều kiện bắt buộc
+### 2.2. Three Mandatory Layers of Conditions
 
-| Tầng | Câu hỏi kiểm tra | Ví dụ |
+| Layer | Verification Question | Example |
 | --- | --- | --- |
-| **Version skew giữa thành phần Kubernetes** | Thành phần A được phép chạy lệch bao nhiêu minor so với B? | Kubelet không được mới hơn API Server mà nó dùng. |
-| **Đường nâng cấp của công cụ/nền tảng** | Installer/provider có hỗ trợ bước nâng cấp cụ thể không? | Kubeadm yêu cầu từng minor liên tiếp; managed service có danh sách đích được phép chọn. |
-| **Tương thích workload và add-on** | CNI, CSI, CoreDNS, CRD, webhook, autoscaler, manifest còn hoạt động ở bản đích? | Một API beta đã bị loại bỏ hoặc webhook không hiểu phiên bản tài nguyên mới. |
+| **Version skew among Kubernetes components** | How many minor versions may component A differ from B? | Kubelet must not be newer than the API Server it talks to. |
+| **Tooling/platform upgrade path** | Does the installer/provider support the specific upgrade step? | Kubeadm requires consecutive minor steps; managed services expose a permitted target list. |
+| **Workload and add-on compatibility** | Do CNI, CSI, CoreDNS, CRDs, webhooks, autoscalers, and manifests still work on the target? | A beta API has been removed or a webhook cannot parse a new resource version. |
 
-Đạt tầng thứ nhất **không bảo đảm** hai tầng còn lại đạt. Ngược lại, lộ trình UI của nhà cung cấp hiển thị “Upgrade available” cũng không thay thế kiểm tra ứng dụng, cấu hình network/storage và ngân sách gián đoạn.
+Passing the first layer **does not guarantee** the other two pass. Conversely, a provider UI displaying "Upgrade available" does not replace checking applications, network/storage configurations, and disruption budgets.
 
-### 2.3. Nguồn tham chiếu phải đúng thời điểm và phiên bản
+### 2.3. References Must Match the Time and Version
 
-Chính sách version skew chính thức ở `https://kubernetes.io/releases/version-skew-policy/`. Tài liệu này mô tả cả giới hạn giữa các thành phần và thứ tự nâng cấp được hỗ trợ. Hướng dẫn kubeadm ở `https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/`. Với từng release cũ, đối chiếu thêm tài liệu được lưu theo minor tương ứng.
+The official version skew policy is at `https://kubernetes.io/releases/version-skew-policy/`. This document describes both inter-component limits and supported upgrade order. The kubeadm guide is at `https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/`. For older releases, check the archived documentation for the corresponding minor version.
 
-**Tại thời điểm biên soạn 29/11/2026**, tài liệu Kubernetes liệt kê các nhánh minor đang được dự án bảo trì là **1.37, 1.36 và 1.35**. Danh sách này thay đổi theo chu kỳ phát hành; trước khi làm thực tế phải xác nhận lại trang Supported Versions và chính sách của nhà cung cấp, không coi các con số của bài là bất biến.
+**As of the writing date 2026-11-29**, Kubernetes documentation lists the minor branches currently maintained by the project as **1.37, 1.36, and 1.35**. This list changes with each release cycle; before executing in practice, re-verify the Supported Versions page and your provider's policy rather than treating the numbers in this lesson as permanent.
 
-## 3. Chính sách version skew cho các thành phần chính
+## 3. Version Skew Policy for Core Components
 
-Các giới hạn dưới đây dựa trên chính sách Kubernetes hiện hành và được dùng cho **minor hiện đại**, đặc biệt các bản từ 1.25 trở về sau. Cần xem quy tắc và ngoại lệ trong tài liệu của **minor đang dùng**, nhất là với cluster cũ.
+The limits below are based on current Kubernetes policy and apply to **modern minor releases**, particularly 1.25 and newer. Always check the rules and exceptions in the documentation for the **minor version in use**, especially for older clusters.
 
-| Thành phần | Quy tắc chính theo `kube-apiserver` | Lưu ý |
+| Component | Main Rule Relative to `kube-apiserver` | Notes |
 | --- | --- | --- |
-| `kube-apiserver` trong cluster HA | API Server mới nhất và cũ nhất chỉ được lệch **tối đa 1 minor**. | Không đồng thời chạy 1.35 và 1.37 trong một cluster HA. |
-| `kubelet` | **Không mới hơn** API Server mà kubelet liên lạc; được cũ hơn tối đa **3 minor**. | `kubelet` trước 1.25 có giới hạn lịch sử chặt hơn: tối đa 2 minor cũ hơn. |
-| `kube-proxy` | Không mới hơn API Server; được cũ hơn tối đa **3 minor**. | Đồng thời được lệch tối đa 3 minor, **theo cả hai chiều**, so với kubelet chạy cùng node; có ngoại lệ lịch sử trước 1.25. |
-| `kube-controller-manager` | Không mới hơn API Server nó giao tiếp; thông thường cùng minor hoặc tối đa **1 minor cũ hơn**. | Trong HA qua load balancer, phải tương thích với **mọi API Server có thể được chọn**. |
-| `kube-scheduler` | Cùng quy tắc với controller-manager. | Chú ý leader election và API kết nối trong lúc HA upgrade. |
-| `cloud-controller-manager` | Cùng quy tắc cơ bản với controller-manager/scheduler. | Khả năng hỗ trợ cụ thể còn phụ thuộc bản cloud integration. |
-| `kubectl` | Được chênh tối đa **±1 minor** so với API Server. | Trong HA, phải nằm trong khoảng tương thích với tất cả API Server mà CLI có thể kết nối. |
-| `kubeadm` | Có quy tắc tương thích riêng với cluster và kubelet; không áp dụng máy móc khoảng của `kubectl`. | Chọn phiên bản kubeadm đúng với bước nâng cấp, đọc hướng dẫn của installer. |
+| `kube-apiserver` in HA cluster | Newest and oldest API Server may differ by **at most 1 minor**. | Do not run 1.35 and 1.37 concurrently in one HA cluster. |
+| `kubelet` | **Not newer than** the API Server it communicates with; may be up to **3 minors older**. | `kubelet` prior to 1.25 had a stricter historical limit: at most 2 minors older. |
+| `kube-proxy` | Not newer than API Server; may be up to **3 minors older**. | Also must stay within 3 minors, **in either direction**, of the kubelet on the same node; historical exceptions exist prior to 1.25. |
+| `kube-controller-manager` | Not newer than the API Server it communicates with; typically same minor or at most **1 minor older**. | In HA behind a load balancer, must be compatible with **every API Server that could be selected**. |
+| `kube-scheduler` | Same rule as controller-manager. | Watch leader election and API connectivity during HA upgrades. |
+| `cloud-controller-manager` | Same baseline rule as controller-manager/scheduler. | Exact support also depends on the cloud integration release. |
+| `kubectl` | Up to **±1 minor** difference relative to API Server. | In HA, must lie within the compatible range for all API Servers the CLI may hit. |
+| `kubeadm` | Has its own compatibility rules with the cluster and kubelet; do not mechanically apply `kubectl`'s range. | Choose the kubeadm version matching the upgrade step and read the installer guide. |
 
-**Phân biệt quan trọng:** “kubelet có thể cũ hơn API Server ba minor” không có nghĩa mọi quy trình cài đặt đều cho phép giữ node cũ mãi. Sau vài lần upgrade control plane, một node từng hợp lệ có thể trở thành quá cũ. Đồng thời các add-on ngoài Kubernetes core có **ma trận version riêng**, không nằm trong bảng trên.
+**Important distinction:** "kubelet may be three minors older than API Server" does not mean every installation workflow lets you leave old nodes behind indefinitely. After several control plane upgrades, a once-valid node can become too old. In addition, add-ons outside core Kubernetes have **separate version matrices** and are not governed by the table above.
 
-### 3.1. Ví dụ một API Server ở v1.37
+### 3.1. Example: Single API Server at v1.37
 
-Giả sử `kube-apiserver` duy nhất là `v1.37`. Theo giới hạn minor nêu trên:
+Suppose the sole `kube-apiserver` is at `v1.37`. Under the minor limits above:
 
-| Thành phần | Minor phù hợp trong ví dụ |
+| Component | Compatible Minors in This Example |
 | --- | --- |
 | `kube-apiserver` | 1.37 |
 | `kubelet` | 1.37, 1.36, 1.35, 1.34 |
-| `kube-proxy` | 1.37, 1.36, 1.35, 1.34; phải thỏa thêm skew với kubelet cùng node |
-| `kube-controller-manager` / `kube-scheduler` / `cloud-controller-manager` | 1.37 hoặc 1.36 |
-| `kubectl` | 1.38, 1.37 hoặc 1.36 |
+| `kube-proxy` | 1.37, 1.36, 1.35, 1.34; must also satisfy skew with co-located kubelet |
+| `kube-controller-manager` / `kube-scheduler` / `cloud-controller-manager` | 1.37 or 1.36 |
+| `kubectl` | 1.38, 1.37, or 1.36 |
 
-Đây là **khoảng hỗ trợ version skew**, không phải khuyến nghị trộn tất cả phiên bản trong sản xuất. Với ví dụ kube-proxy 1.37 và kubelet 1.34 trên cùng node, chênh đúng ba minor nên đạt giới hạn này; nếu kubelet còn cũ hơn thì không được áp dụng phép so sánh với API Server một cách tách biệt.
+This is the **supported version skew range**, not a recommendation to mix all versions in production. In the example of kube-proxy 1.37 and kubelet 1.34 on the same node, the difference is exactly three minors, meeting that limit; if kubelet were older, you could not evaluate its compatibility with the API Server in isolation.
 
-### 3.2. Cluster HA khi API Server ở hai minor khác nhau
+### 3.2. HA Cluster When API Servers Are on Two Different Minors
 
-Giả sử một cluster HA đang nâng cấp tuần tự, có:
+Suppose an HA cluster is in the middle of a rolling upgrade with:
 
 ```text
 kube-apiserver A: v1.37.x
@@ -95,115 +95,115 @@ kube-apiserver B: v1.36.y
 kube-apiserver C: v1.36.y
 ```
 
-Đây là trạng thái trung gian được cho phép vì API Server mới và cũ chỉ lệch một minor. Nhưng tập phiên bản hợp lệ cho những thành phần kết nối **qua load balancer có thể vào bất kỳ API Server nào** sẽ bị thu hẹp:
+This is a permitted intermediate state because the newest and oldest API Servers differ by only one minor. However, the valid version set for components connecting **through a load balancer that can hit any API Server** narrows:
 
-| Thành phần | Khoảng phù hợp trong giai đoạn HA trộn 1.36/1.37 | Lý do |
+| Component | Valid Range During 1.36/1.37 Mixed HA Phase | Reason |
 | --- | --- | --- |
-| `kubelet` | 1.36, 1.35, 1.34 | Không được mới hơn API Server 1.36; không được cũ hơn API Server 1.37 quá 3 minor. |
-| `kube-proxy` | 1.36, 1.35, 1.34, đồng thời thỏa điều kiện với kubelet cùng node | Tương tự kubelet và có thêm giới hạn chênh với kubelet. |
-| `kube-controller-manager` / `kube-scheduler` / `cloud-controller-manager` | **1.36** | 1.37 mới hơn API Server 1.36; 1.35 cũ hơn API Server 1.37 quá 1 minor. |
-| `kubectl` | 1.36 hoặc 1.37 | Giao của hai khoảng ±1 minor. |
+| `kubelet` | 1.36, 1.35, 1.34 | Must not be newer than API Server 1.36; must not be more than 3 minors older than API Server 1.37. |
+| `kube-proxy` | 1.36, 1.35, 1.34, while also satisfying co-located kubelet limits | Same as kubelet, plus the kubelet-to-kube-proxy limit. |
+| `kube-controller-manager` / `kube-scheduler` / `cloud-controller-manager` | **1.36** | 1.37 is newer than API Server 1.36; 1.35 is more than 1 minor older than API Server 1.37. |
+| `kubectl` | 1.36 or 1.37 | Intersection of the two ±1 minor ranges. |
 
-**Hệ quả về thứ tự:** nếu các controller/scheduler nói chuyện qua LB đến mọi API Server, phải đợi **toàn bộ API Server liên quan đạt v1.37** rồi mới nâng chúng lên v1.37. Các công cụ như kubeadm phải điều phối điều này theo topology và vòng đời component; không tự sửa một static Pod manifest riêng lẻ để vượt quy tắc.
+**Ordering consequence:** if controllers/schedulers talk through an LB to all API Servers, you must wait until **all relevant API Servers reach v1.37** before upgrading them to v1.37. Tools like kubeadm coordinate this according to topology and component lifecycle; do not manually edit an individual static Pod manifest to bypass the rules.
 
 ```mermaid
 flowchart LR
-    A["APIServer: 1.36 / 1.36 / 1.36"] --> B["Nâng cấp từng API Server"]
+    A["APIServer: 1.36 / 1.36 / 1.36"] --> B["Upgrade API Servers one by one"]
     B --> C["APIServer: 1.37 / 1.36 / 1.36"]
     C --> D["APIServer: 1.37 / 1.37 / 1.36"]
     D --> E["APIServer: 1.37 / 1.37 / 1.37"]
-    E --> F["Hoàn tất thành phần control plane 1.37 theo installer"]
-    F --> G["Nâng cấp kubelet, kube-proxy, node và add-on"]
+    E --> F["Complete 1.37 control plane components per installer"]
+    F --> G["Upgrade kubelet, kube-proxy, nodes, and add-ons"]
 ```
 
-Sơ đồ thể hiện **ràng buộc logic về phiên bản**, không phải chuỗi lệnh thủ công bất biến. Một installer có thể quản lý static Pods, chứng chỉ, etcd và thành phần khác theo các phase riêng. Tuân theo runbook của installer/provider và bảo đảm quorum/HA trước mỗi node.
+The diagram shows **logical version constraints**, not an immutable manual command sequence. An installer may manage static Pods, certificates, etcd, and other components in separate phases. Follow your installer/provider runbook and verify quorum/HA before touching each node.
 
-## 4. Thu thập version thực tế của cluster
+## 4. Collecting Actual Cluster Versions
 
-Không lên kế hoạch bằng một con số “cluster version” duy nhất. Cần lập **inventory riêng cho từng thành phần**; version trả về từ API Server qua LB có thể chỉ đại diện cho một instance.
+Do not plan using a single "cluster version" number. Build a **per-component inventory**; the version returned by an API Server behind an LB may represent only one instance.
 
-### 4.1. Thu thập qua Kubernetes API (read-only)
+### 4.1. Collecting via the Kubernetes API (Read-Only)
 
 ```bash
-# Client và server mà lệnh hiện tại kết nối
+# Client and server that the current command connects to
 kubectl version
 kubectl version --client
 kubectl get --raw /version
 
-# Node đang Ready/SchedulingDisabled, kubelet version và runtime
+# Nodes Ready/SchedulingDisabled, kubelet version, and runtime
 kubectl get nodes -o wide
 kubectl get nodes \
   -o custom-columns='NAME:.metadata.name,KUBELET:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion'
 
-# Thành phần và add-on đang được quản lý dưới dạng Pod/Deployment/DaemonSet
+# Components and add-ons managed as Pods/Deployments/DaemonSets
 kubectl get pods -n kube-system -o wide
 kubectl get deployments,daemonsets -n kube-system -o wide
 ```
 
-Phân biệt kết quả:
+Interpreting the output:
 
-- `kubectl version` hiển thị client và server version nếu truy cập API được; `kubectl get --raw /version` là phiên bản API endpoint trả lời request **đó**.
-- `kubectl get nodes` và `nodeInfo.kubeletVersion` cho biết kubelet được báo lên API; không tự suy ra phiên bản kube-proxy hay CNI từ cột này.
-- Các control plane do kubeadm triển khai bằng static Pod thường có mirror Pod trong `kube-system`; nhưng một cluster managed có thể **không phơi bày** chúng. Không coi việc thiếu Pod trong `kube-system` là bằng chứng control plane chưa chạy.
-- Nếu kube-proxy được triển khai dưới dạng DaemonSet, đọc image/args của DaemonSet và Pod thực tế. Một số môi trường dùng thay thế kube-proxy, nên DaemonSet vắng mặt không luôn là lỗi.
+- `kubectl version` shows client and server versions if the API is reachable; `kubectl get --raw /version` is the version of the API endpoint that answered **that** request.
+- `kubectl get nodes` and `nodeInfo.kubeletVersion` report the kubelet version sent to the API; do not infer kube-proxy or CNI versions from this column.
+- Control planes deployed by kubeadm as static Pods usually have mirror Pods in `kube-system`; however, a managed cluster may **not expose** them. Do not treat missing Pods in `kube-system` as proof the control plane is not running.
+- If kube-proxy is deployed as a DaemonSet, inspect the DaemonSet's and actual Pods' image/args. Some environments use a kube-proxy replacement, so an absent DaemonSet is not always an error.
 
-Nếu quản lý cluster HA, phải lấy version **từng API Server instance** từ endpoint riêng hoặc trạng thái của provider/installer; gọi `/version` nhiều lần qua cùng một LB không bảo đảm đã chạm đủ tất cả backend. Đồng thời ghi lại topology LB, etcd và control plane để phân tích giai đoạn mixed version.
+When managing an HA cluster, retrieve the version of **each API Server instance** from its dedicated endpoint or provider/installer status; hitting `/version` multiple times through the same LB does not guarantee you reached every backend. Also record the LB, etcd, and control plane topology to analyze the mixed-version phase.
 
-### 4.2. Kiểm tra phiên bản từ image và runtime
+### 4.2. Checking Versions from Images and Runtime
 
-Với những thành phần Kubernetes đang hiển thị trên API:
+For Kubernetes components visible via the API:
 
 ```bash
 kubectl get pod -n kube-system -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .spec.containers[*]}{.name}={.image}{" "}{end}{"\n"}{end}'
 
-# Nếu cluster thật sự dùng DaemonSet tên kube-proxy:
+# If the cluster actually uses a DaemonSet named kube-proxy:
 kubectl get daemonset kube-proxy -n kube-system \
   -o jsonpath='{range .spec.template.spec.containers[*]}{.name}={.image}{"\n"}{end}'
 ```
 
-Image tag là bằng chứng tham khảo, nhưng có thể dùng digest hoặc tag tùy biến. Với xác minh chính xác, lấy build version từ tiến trình/container hoặc công cụ quản lý cluster nếu khả dụng. Điều này đặc biệt quan trọng khi một số node chưa được rollout.
+Image tags are reference evidence, though digests or custom tags may be used. For exact verification, retrieve the build version from the process/container or cluster management tooling if available. This is especially important when some nodes have not yet rolled out.
 
-### 4.3. Đọc version của kubeadm đúng nơi
+### 4.3. Reading kubeadm Version in the Right Place
 
-Trên node **kubeadm tự quản lý** và khi đã có quyền phù hợp:
+On a **self-managed kubeadm** node and with appropriate privileges:
 
 ```bash
 kubeadm version
 sudo kubeadm upgrade plan
 ```
 
-`kubeadm upgrade plan` kiểm tra trạng thái có thể nâng cấp, một số yêu cầu version/preflight và đưa ra lựa chọn version đích. Đây là bước **lập kế hoạch**, chưa thực hiện upgrade. Phiên bản kubeadm dùng để chạy lệnh và nguồn package/repository phải phù hợp với minor dự định, nếu không kết quả có thể không phản ánh đường nâng cấp mong muốn.
+`kubeadm upgrade plan` checks upgradeability, certain version/preflight requirements, and suggests target version options. This is a **planning** step and does not perform an upgrade. The kubeadm version running the command and the package/repository sources must match the intended minor release, otherwise the output may not reflect the desired upgrade path.
 
-Nếu cần xem dự kiến thay đổi static Pod manifest, kubeadm cung cấp chức năng `kubeadm upgrade diff`; đọc help và tài liệu đúng phiên bản trước khi dùng. Đừng sử dụng lệnh `kubeadm upgrade apply` trên cluster managed hoặc một bản phân phối không quản lý control plane bằng kubeadm.
+If you need to preview expected static Pod manifest changes, kubeadm provides `kubeadm upgrade diff`; read the help and version-specific documentation before using it. Do not run `kubeadm upgrade apply` on a managed cluster or a distribution whose control plane is not managed by kubeadm.
 
-### 4.4. Ghi inventory tối thiểu cho quyết định
+### 4.4. Recording the Minimum Inventory for Decision-Making
 
-| Thành phần | Hiện tại (ví dụ) | Đích (ví dụ) | Nguồn xác minh | Vấn đề cần kiểm tra |
+| Component | Current (example) | Target (example) | Verification Source | Issues to Check |
 | --- | --- | --- | --- | --- |
-| API Server A/B/C | 1.36.x / 1.36.x / 1.36.x | 1.37.x | Instance endpoint/provider | HA skew và khả năng failover. |
-| Controller-manager/scheduler | 1.36.x | 1.37.x | Manifest/image/binary | Kết nối với API trong mixed-version window. |
-| Kubelet node nhóm 1 | 1.36.x | 1.37.x | NodeInfo/runtime | Drain, PDB và tài nguyên thay thế. |
-| Kubelet node nhóm 2 | 1.33.x | 1.37.x sau các bước trung gian | NodeInfo/runtime | **Nâng qua các phiên bản được hỗ trợ để đạt ít nhất 1.35** trước bước API Server lên 1.37. |
-| Kube-proxy | 1.36.x | 1.37.x | DaemonSet/implementation | Giới hạn với cả kubelet và API Server. |
-| Kubectl vận hành | 1.36.x | 1.37.x hoặc phiên bản tương thích | `kubectl version` | Nằm trong khoảng ±1 với mọi API Server được dùng. |
-| CNI/CSI/CoreDNS/Gateway controller | Theo vendor | Release đã được chứng nhận | Release notes/support matrix | CRD, API, data plane và kernel/CRI tương thích. |
+| API Server A/B/C | 1.36.x / 1.36.x / 1.36.x | 1.37.x | Instance endpoint/provider | HA skew and failover capability. |
+| Controller-manager/scheduler | 1.36.x | 1.37.x | Manifest/image/binary | API connectivity during the mixed-version window. |
+| Kubelet node group 1 | 1.36.x | 1.37.x | NodeInfo/runtime | Drain, PDBs, and replacement capacity. |
+| Kubelet node group 2 | 1.33.x | 1.37.x after intermediate steps | NodeInfo/runtime | **Upgrade through supported versions to reach at least 1.35** before upgrading API Server to 1.37. |
+| Kube-proxy | 1.36.x | 1.37.x | DaemonSet/implementation | Constraints against both kubelet and API Server. |
+| Operator kubectl | 1.36.x | 1.37.x or compatible version | `kubectl version` | Within ±1 of every API Server in use. |
+| CNI/CSI/CoreDNS/Gateway controller | Per vendor | Certified release | Release notes/support matrix | CRD, API, data plane, and kernel/CRI compatibility. |
 
-Con số chỉ là **kịch bản minh họa**, không phải kết quả quan sát cluster thật. Danh sách chính thức phải phản ánh tất cả node pools, control plane instance, add-on và môi trường. Nếu đang dùng managed Kubernetes, phiên bản patch/control plane thực tế có thể được provider công bố theo cấu trúc khác.
+The numbers are an **illustrative scenario**, not observations from a real cluster. The official list must reflect all node pools, control plane instances, add-ons, and environments. On managed Kubernetes, actual patch/control plane versions may be published by the provider under a different structure.
 
-## 5. Kiểm tra đường nâng cấp trước khi bắt đầu
+## 5. Validating the Upgrade Path Before Starting
 
-Một đường nâng cấp cần trả lời:
+An upgrade path must answer:
 
-1. **Điểm xuất phát:** cluster đang ở minor/patch nào, cluster đã khỏe chưa, có thành phần nào lệch policy hiện hành?
-2. **Đích:** minor/patch được dự án Kubernetes **và** installer/provider hỗ trợ, có sẵn image/package, phù hợp add-on?
-3. **Các chặng trung gian:** nếu nâng hai minor, cần những bước `N → N+1 → N+2` nào? Có thành phần quá cũ ngay ở bước đầu không?
-4. **Thứ tự:** API Server, controller-manager/scheduler, kubelet, kube-proxy, add-on, các node pool phải đi theo thứ tự nào?
-5. **Điều kiện bảo trì:** còn quorum etcd, dự phòng APIServer, PDB và capacity, snapshot/backup hợp lệ, giám sát và quy trình phục hồi?
-6. **Tín hiệu hoàn thành từng chặng:** API Ready, node Ready, workload Available, endpoints phục vụ, metrics/SLO bình thường và không còn version ngoài policy.
+1. **Starting point:** what minor/patch is the cluster on, is the cluster healthy, and are any components violating current policy?
+2. **Target:** minor/patch supported by Kubernetes **and** the installer/provider, with available images/packages and add-on compatibility?
+3. **Intermediate hops:** if advancing two minors, which `N → N+1 → N+2` steps are needed? Is any component already too old for the first hop?
+4. **Order:** in what sequence must API Server, controller-manager/scheduler, kubelet, kube-proxy, add-ons, and node pools proceed?
+5. **Maintenance conditions:** intact etcd quorum, API Server redundancy, PDBs and capacity, valid snapshots/backups, monitoring, and recovery procedure?
+6. **Completion signals per stage:** API Ready, nodes Ready, workloads Available, serving endpoints, normal metrics/SLOs, and no versions outside policy.
 
-### 5.1. Vì sao không bỏ qua minor?
+### 5.1. Why Not Skip Minor Versions?
 
-Giả sử cluster đang ở `1.35` và cần lên `1.37`. Với kubeadm và chính sách nâng `kube-apiserver`, lộ trình hợp lệ là:
+Suppose a cluster is on `1.35` and needs to reach `1.37`. With kubeadm and the `kube-apiserver` upgrade policy, the valid path is:
 
 ```text
 1.35.latest-patch
@@ -215,91 +215,91 @@ Giả sử cluster đang ở `1.35` và cần lên `1.37`. Với kubeadm và ch�
 1.37.latest-patch
 ```
 
-Trong mỗi chặng phải kiểm tra các component theo version skew, API deprecation và tài liệu nâng cấp tương ứng. Chuyển trực tiếp `1.35 → 1.37` bằng cách đổi image tag có thể khiến các thành phần vượt khoảng tương thích và không nằm trong phạm vi upgrade được hỗ trợ.
+At each hop, check components for version skew, API deprecations, and the corresponding upgrade documentation. Jumping straight from `1.35 → 1.37` by swapping image tags can push components outside compatibility windows and leaves you outside the supported upgrade scope.
 
-Nếu một dịch vụ managed có lộ trình riêng (ví dụ phải nâng control plane lên version trung gian hoặc cần add-on update trước), **đường nâng cấp của provider** là một ràng buộc bổ sung. Không áp dụng nguyên xi quy trình package/kubeadm cho cluster managed.
+If a managed service defines its own path (for instance requiring control plane upgrade to an intermediate version or updating add-ons first), the **provider's upgrade path** is an additional constraint. Do not apply package/kubeadm procedures verbatim to managed clusters.
 
-### 5.2. “Control plane trước, node sau” có ngoại lệ quan trọng
+### 5.2. "Control Plane First, Nodes Second" Has a Crucial Exception
 
-Thứ tự cơ bản được hướng dẫn cho kubeadm là:
+The baseline order documented for kubeadm is:
 
-1. Nâng control plane node đầu tiên theo quy trình kubeadm.
-2. Nâng lần lượt các control plane node bổ sung.
-3. Nâng các worker node theo từng nhóm có ngân sách khả dụng.
+1. Upgrade the first control plane node following the kubeadm procedure.
+2. Upgrade additional control plane nodes one by one.
+3. Upgrade worker nodes in groups respecting availability budgets.
 
-Tuy nhiên, bước **kiểm tra trước khi nâng API Server** phải đảm bảo mọi kubelet/kube-proxy vẫn nằm trong khoảng hỗ trợ **sau khi API Server tăng minor**, đồng thời thỏa **điều kiện tiền đề của thứ tự nâng cấp được tài liệu công bố**. Với ví dụ 1.36 → 1.37, Kubernetes yêu cầu các kubelet đang ở **1.35 hoặc 1.36** trước khi bắt đầu nâng API Server. Sau khi API Server đã ở 1.37, kubelet 1.34 vẫn nằm trong khoảng *version skew khi vận hành*, nhưng điều này không làm thay đổi điều kiện tiền đề của lộ trình upgrade. Nếu node quá cũ, cần điều chỉnh version theo installer trong khoảng tương thích với API Server hiện tại, có drain node trước mỗi lần nâng minor kubelet.
+However, the **pre-API-Server upgrade check** must ensure all kubelets/kube-proxies remain within the supported range **after the API Server advances a minor**, while also meeting **the documented upgrade-order prerequisites**. In the 1.36 → 1.37 example, Kubernetes requires kubelets to be at **1.35 or 1.36** before starting the API Server upgrade. Once the API Server is at 1.37, kubelet 1.34 still falls within *operational version skew*, but that does not alter the upgrade-path prerequisite. If nodes are too old, adjust their versions per installer rules within the current API Server's compatibility range, draining nodes before each kubelet minor upgrade.
 
-**Ví dụ:** API Server hiện `1.36`, kubelet một node `1.33`. Đây là mức chênh 3 minor và vẫn hợp lệ theo giới hạn chung. Nếu nâng API Server lên `1.37` mà kubelet vẫn `1.33`, chênh thành 4 minor: **không được hỗ trợ**. Để thỏa điều kiện tiền đề chính thức khi lên 1.37, đưa kubelet qua lộ trình phiên bản được installer hỗ trợ để đạt **1.35 hoặc 1.36** trong lúc API Server vẫn là 1.36; drain và kiểm chứng ở từng bước. Sau đó mới nâng control plane theo quy trình.
+**Example:** API Server is currently `1.36`, and one worker node's kubelet is `1.33`. That is a 3-minor difference and is valid under general skew limits. If you upgrade the API Server to `1.37` while kubelet remains `1.33`, the difference becomes 4 minors: **unsupported**. To satisfy the official prerequisite for going to 1.37, bring the kubelet through installer-supported versions to reach **1.35 or 1.36** while the API Server is still 1.36; drain and verify at each step. Only then upgrade the control plane per procedure.
 
-Lộ trình này là ví dụ về **bước điều chỉnh trước nâng cấp**, không phải chỉ dẫn nâng cấp kubelet bừa bãi. Phải xác nhận installer hỗ trợ phiên bản trung gian, package version, kubeadm/kubelet compatibility và cấu hình node.
+This path is an example of a **pre-upgrade alignment step**, not license for ad-hoc kubelet upgrades. You must confirm the installer supports intermediate versions, package versions, kubeadm/kubelet compatibility, and node configuration.
 
-## 6. Thứ tự nâng cấp có kiểm soát
+## 6. Controlled Upgrade Sequencing
 
-### 6.1. Giai đoạn chuẩn bị
+### 6.1. Preparation Phase
 
-Trước khi thay bất kỳ component nào:
+Before changing any component:
 
-- Xác định kiểu cluster: **kubeadm tự quản lý**, bản phân phối khác hay **managed**; công cụ nào thực sự sở hữu control plane, etcd, node pool và add-on.
-- Chọn minor đích được hỗ trợ và patch phù hợp; đọc **release notes**, các thay đổi phá vỡ tương thích, danh sách API bị loại bỏ, điều kiện runtime/OS/container registry.
-- Liệt kê API Server instances, kubelet/kube-proxy, controller-manager/scheduler, cloud-controller-manager, CNI/CSI/CoreDNS, metrics, cluster-autoscaler, ingress/Gateway controller, CRD và admission webhook.
-- Tính khoảng skew hiện tại và sau **từng pha**. Nếu chặng mới khiến một node/agent vượt giới hạn, dừng để thiết kế bước chỉnh version trước.
-- Kiểm tra sức khỏe control plane, etcd/quorum, backup/snapshot và phương án phục hồi. Việc sao lưu etcd không thay thế backup dữ liệu trong PVC hoặc cơ sở dữ liệu ứng dụng.
-- Xác nhận PDB, số Pod Ready, `maxUnavailable` của workload, quota, capacity còn lại, node affinity/taint/topology/PV zone để drain từng nhóm node.
+- Identify the cluster type: **self-managed kubeadm**, another distribution, or **managed**; determine what actually owns the control plane, etcd, node pools, and add-ons.
+- Choose a supported target minor and appropriate patch; read **release notes**, breaking changes, removed APIs, and runtime/OS/container registry requirements.
+- List API Server instances, kubelet/kube-proxy, controller-manager/scheduler, cloud-controller-manager, CNI/CSI/CoreDNS, metrics, cluster-autoscaler, ingress/Gateway controllers, CRDs, and admission webhooks.
+- Compute skew currently and after **each phase**. If a hop pushes any node/agent out of bounds, stop to design a pre-alignment step.
+- Verify control plane health, etcd/quorum, backups/snapshots, and recovery procedures. Backing up etcd does not replace backing up data in PVCs or application databases.
+- Verify PDBs, Ready Pod counts, workload `maxUnavailable`, quotas, remaining capacity, and node affinity/taints/topology/PV zones for draining node groups.
 
-Không lên kế hoạch chỉ theo “cluster nhìn xanh”. Ví dụ API deprecation có thể chưa gây lỗi ở hiện tại nhưng sẽ làm manifest, webhook hoặc controller cũ không hoạt động sau nâng cấp.
+Do not plan solely based on "the cluster looks green." For example, an API deprecation may not fail today, yet will break legacy manifests, webhooks, or controllers after the upgrade.
 
-### 6.2. Control plane và cửa sổ mixed version
+### 6.2. Control Plane and the Mixed-Version Window
 
-Trong HA, nâng từng API Server instance theo công cụ quản lý. Tại mỗi mốc, kiểm tra API Server còn phục vụ, load balancer route tới instance khỏe, etcd vẫn đủ quorum và lệch version giữa các API Server **không vượt một minor**. Chỉ nâng controller-manager/scheduler theo điều kiện các API Server mà chúng có thể kết nối đã đáp ứng skew.
+In HA, upgrade API Server instances one by one using the management tool. At each milestone, verify the API Server is serving, the load balancer routes to healthy instances, etcd maintains quorum, and skew between API Servers **does not exceed one minor**. Only upgrade controller-manager/scheduler once all API Servers they may connect to satisfy skew requirements.
 
-Với kubeadm, các thao tác nâng cấp control plane bao gồm xử lý static Pod manifest, chứng chỉ và một số add-on theo phase của kubeadm. Không dùng sơ đồ logic ở phần trước để tự thay tag image của từng static Pod nếu installer có quy trình riêng.
+With kubeadm, control plane upgrade operations handle static Pod manifests, certificates, and certain add-ons via kubeadm phases. Do not use the logical diagram above to manually edit image tags on individual static Pods when the installer has its own workflow.
 
-Đối với cluster **một control plane**, mỗi thay đổi có thể làm API tạm thời không phục vụ. Cần lên lịch downtime/khả năng ngừng phục vụ hợp lý và chuẩn bị đường phục hồi ngoài API Server. Với HA, không nhầm số lượng replica control plane với bảo đảm không gián đoạn: LB, etcd, chứng chỉ và topology mới quyết định sức chịu lỗi thực tế.
+For **single-control-plane** clusters, every change can make the API temporarily unavailable. Schedule an appropriate downtime/unavailability window and prepare an out-of-band recovery path outside the API Server. In HA, do not mistake control plane replica count for guaranteed zero downtime: LB, etcd, certificates, and topology determine actual fault tolerance.
 
-### 6.3. Worker node và kubelet
+### 6.3. Worker Nodes and Kubelet
 
-Sau khi control plane đạt trạng thái phù hợp:
+Once the control plane reaches the proper state:
 
-1. Chọn một node/canary pool trước; quan sát workload và các add-on trên node đó.
-2. Kiểm tra PodDisruptionBudget, số replica Ready, node nhận thay thế và ràng buộc storage/scheduling.
-3. Cordon/drain theo quy trình, nâng kubeadm/kubelet hoặc công cụ quản lý node theo guide, restart kubelet nếu bước đó yêu cầu.
-4. Kiểm tra kubelet reported version, node `Ready`, CNI/CSI, kube-proxy và khả năng phục vụ workload; uncordon khi node thực sự khỏe.
-5. Mở rộng theo batch đủ nhỏ để bảo đảm ngân sách gián đoạn và khả năng phục hồi.
+1. Pick a canary node/pool first; observe workloads and add-ons on that node.
+2. Check PodDisruptionBudgets, Ready replica counts, replacement capacity, and storage/scheduling constraints.
+3. Cordon/drain per procedure, upgrade kubeadm/kubelet or node management tooling per guide, and restart kubelet if that step requires it.
+4. Verify reported kubelet version, node `Ready`, CNI/CSI, kube-proxy, and workload serving health; uncordon only when the node is truly healthy.
+5. Expand in batches small enough to stay within disruption budgets and recovery capacity.
 
-`kubectl drain` chủ yếu dùng Eviction API và có thể bị PDB chặn. Không bỏ qua `--disable-eviction` hoặc xóa Pod trực tiếp chỉ để cho upgrade tiếp tục khi service sẽ mất khả dụng. Kubelet patch/minor upgrade cũng có thể ảnh hưởng tới tiến trình/Pod trên node, nên cần xác nhận điều kiện vận hành theo runbook.
+`kubectl drain` primarily uses the Eviction API and can be blocked by PDBs. Do not bypass it with `--disable-eviction` or delete Pods directly just to keep an upgrade moving if doing so causes service outage. Kubelet patch/minor upgrades can also affect processes/Pods on the node, so verify operational conditions per runbook.
 
-### 6.4. Kube-proxy, CNI, CSI và các add-on
+### 6.4. Kube-proxy, CNI, CSI, and Add-ons
 
-Kube-proxy phải thỏa skew với API Server và kubelet theo từng node. CNI và CSI là phần mềm riêng, thường có version compatibility matrix và yêu cầu kernel/CRI/Kubernetes API cụ thể. Kubeadm có thể quản lý CoreDNS/kube-proxy theo cấu hình; ở managed cluster, các add-on có thể có nhánh nâng cấp độc lập hoặc theo lịch của provider.
+Kube-proxy must satisfy skew with both the API Server and the kubelet on each node. CNI and CSI are separate software with their own version compatibility matrices and specific kernel/CRI/Kubernetes API requirements. Kubeadm can manage CoreDNS/kube-proxy according to config; on managed clusters, add-ons may have independent upgrade tracks or provider schedules.
 
-Đặc biệt kiểm tra:
+Verify specifically:
 
-| Thành phần | Trước nâng cấp | Sau nâng cấp |
+| Component | Before Upgrade | After Upgrade |
 | --- | --- | --- |
-| CNI / NetworkPolicy | Bản release có hỗ trợ Kubernetes đích? Dataplane/BPF/iptables yêu cầu gì? | Pod-to-Pod, Service, DNS, NetworkPolicy, egress hoạt động. |
-| CSI / StorageClass | Driver hỗ trợ API/sidecar đích, volume topology/attach? | PVC attach/mount, StatefulSet phục vụ, volume không mắc kẹt. |
-| CoreDNS | Manifest/ConfigMap/plugin tương thích, endpoint đủ Ready? | DNS nội bộ phân giải đúng, CoreDNS không CrashLoop. |
-| Metrics / Autoscaler | Metrics API, HPA/cluster autoscaler phù hợp release? | HPA scale theo metrics, node pool auto-scale khi cần. |
-| Ingress / Gateway | Controller, CRD, webhook và API version phù hợp? | Host/path/TLS và HTTPRoute/Gateway condition đúng, request đến backend. |
-| Admission / Policy | Webhook nhận schema/API mới, cert/CA vẫn hợp lệ? | Không làm tắc mọi create/update; admission decision như kỳ vọng. |
+| CNI / NetworkPolicy | Does the release support target Kubernetes? What are dataplane/BPF/iptables requirements? | Pod-to-Pod, Service, DNS, NetworkPolicy, and egress work. |
+| CSI / StorageClass | Does the driver support target APIs/sidecars, volume topology/attach? | PVC attach/mount works, StatefulSets serve, no stuck volumes. |
+| CoreDNS | Compatible manifest/ConfigMap/plugins, enough Ready endpoints? | Internal DNS resolves accurately, CoreDNS not CrashLooping. |
+| Metrics / Autoscaler | Metrics API, HPA/cluster autoscaler match target release? | HPA scales on metrics, node pools auto-scale when needed. |
+| Ingress / Gateway | Compatible controller, CRDs, webhooks, and API versions? | Host/path/TLS and HTTPRoute/Gateway conditions healthy, requests reach backends. |
+| Admission / Policy | Do webhooks handle new schemas/APIs, are certs/CAs still valid? | Does not block all creates/updates; admission decisions behave as expected. |
 
-Thứ tự nâng add-on cụ thể phải theo vendor. Một số add-on cần nâng **trước** control plane để tương thích; số khác nâng **sau**. Bảng này là checklist kỹ thuật, không thay thế release notes.
+Specific add-on upgrade order must follow the vendor. Some add-ons must be upgraded **before** the control plane for compatibility; others **after**. This table is a technical checklist, not a substitute for release notes.
 
-## 7. API deprecation và admission: kiểm tra trước khi nâng
+## 7. API Deprecation and Admission: Pre-Upgrade Checks
 
-Version skew giữa binary chỉ là một phần. Một manifest dùng API đã bị loại bỏ có thể bị API Server mới từ chối dù tất cả binary đều đạt skew.
+Binary version skew is only part of the picture. A manifest using a removed API will be rejected by the new API Server even when all binaries satisfy skew.
 
-### 7.1. Điều gì có thể thay đổi giữa minor?
+### 7.1. What Can Change Between Minors?
 
-- API version cũ bị deprecate rồi ngừng phục vụ; client/manifest phải chuyển sang API version được hỗ trợ.
-- CRD storage/served versions, conversion webhook, schema và defaulting có thể cần xem lại.
-- Admission webhook có thể gặp phiên bản tài nguyên/field mới hoặc lỗi TLS/network trong giai đoạn upgrade.
-- Controller bên thứ ba có thể dựa vào hành vi API không còn được đảm bảo.
-- Thành phần client có thể phải cập nhật thư viện Kubernetes SDK hoặc RBAC cho hành vi API mới.
+- Old API versions become deprecated and then stop being served; clients/manifests must migrate to supported API versions.
+- CRD storage/served versions, conversion webhooks, schemas, and defaulting may require review.
+- Admission webhooks may encounter new resource versions/fields or TLS/network errors during the upgrade window.
+- Third-party controllers may rely on API behavior no longer guaranteed.
+- Client components may need Kubernetes SDK library or RBAC updates for new API behavior.
 
-Đọc **Deprecated API Migration Guide** tại `https://kubernetes.io/docs/reference/using-api/deprecation-guide/` và release notes cho **mỗi minor trung gian**, không chỉ minor cuối cùng.
+Read the **Deprecated API Migration Guide** at `https://kubernetes.io/docs/reference/using-api/deprecation-guide/` and release notes for **every intermediate minor**, not just the final minor.
 
-### 7.2. Các lệnh quan sát hữu ích
+### 7.2. Useful Observation Commands
 
 ```bash
 kubectl api-resources
@@ -310,31 +310,31 @@ kubectl get mutatingwebhookconfigurations
 kubectl get --raw='/readyz?verbose'
 ```
 
-Danh sách trên cho biết API extension và admission hiện có, **không tự xác nhận** tất cả API usage đều an toàn. Cần thêm API server metrics/audit, inventory manifest/Helm/GitOps, phân tích warning về deprecated API, kiểm tra controller/webhook version và chạy thử trên môi trường staging với version đích.
+The output above shows existing API extensions and admission hooks, **and does not automatically confirm** all API usage is safe. You also need API server metrics/audit logs, manifest/Helm/GitOps inventories, deprecated API warning analysis, controller/webhook version verification, and staging tests on the target version.
 
-Khi test bản mới, xem webhook có hiểu version được gửi đến và field mới không; `matchPolicy: Equivalent` có thể hữu ích cho một số admission webhook nhưng không tự sửa logic conversion hay ứng dụng. Một webhook quan trọng lỗi có thể làm request triển khai workload thất bại; phải có đường khôi phục riêng trước khi nâng.
+When testing the new release, check whether webhooks understand incoming versions and new fields; `matchPolicy: Equivalent` can help for some admission webhooks but will not fix conversion or application logic automatically. A critical webhook failing can break workload deployments; have a dedicated recovery path before upgrading.
 
-## 8. Backup, khả dụng và phương án khôi phục
+## 8. Backups, Availability, and Recovery Plans
 
-### 8.1. Tối thiểu phải có gì trước khi nâng?
+### 8.1. Minimum Prerequisites Before Upgrading
 
-- Có bản ghi trạng thái **etcd/control plane** hoặc cơ chế snapshot/backup của provider theo topology thật, kèm xác minh restore procedure tương thích.
-- Có cấu hình kubeadm/distribution, PKI/chứng chỉ, manifest, add-on versions và lịch sử GitOps/IaC cần thiết để phục hồi.
-- Có backup dữ liệu ứng dụng quan trọng (database, PVC/volume snapshot) vì backup trạng thái Kubernetes không đồng nghĩa backup dữ liệu.
-- Có kế hoạch dừng thay đổi và tiêu chí rollback/roll forward: API error rate, scheduling delay, Pod Ready, storage/network lỗi, SLO.
-- Có lịch nâng theo wave/canary, đủ node dự phòng, PDB, quorum và cơ chế chuyển traffic.
+- Recorded **etcd/control plane** state or provider snapshot/backup mechanism matching real topology, plus a verified compatible restore procedure.
+- Kubeadm/distribution config, PKI/certificates, manifests, add-on versions, and GitOps/IaC history needed for recovery.
+- Backups of critical application data (databases, PVCs/volume snapshots), since Kubernetes state backup does not equal data backup.
+- Halt criteria and rollback/roll-forward plans: API error rate, scheduling delay, Pod Ready, storage/network errors, SLOs.
+- Wave/canary schedule, sufficient spare nodes, PDBs, quorum, and traffic-shifting mechanisms.
 
-**Rollback control plane không mặc nhiên là đổi image tag về bản cũ.** Kubernetes API/etcd và schema có thể đã thay đổi; downgrade không phải đường nâng cấp ngược luôn được hỗ trợ. Kế hoạch phục hồi cần do installer/provider xác nhận; trong nhiều trường hợp nên sửa lỗi và **roll forward** theo chỉ dẫn hơn là hạ version tùy ý.
+**Control plane rollback is not by default just reverting image tags.** Kubernetes API/etcd schemas may have changed; downgrading is not always a supported reverse path. Recovery plans must be confirmed by the installer/provider; in many cases fixing the issue and **rolling forward** per guidance is safer than ad-hoc version downgrades.
 
-### 8.2. PDB không bảo vệ mọi dạng gián đoạn
+### 8.2. PDBs Do Not Protect Against All Disruptions
 
-PDB giới hạn các **eviction tự nguyện** đi qua Eviction API, ví dụ node drain. Nó không chặn node mất điện, control plane downtime, Pod tự crash, volume lỗi hoặc các thay đổi controller không dùng Eviction API. Ngoài PDB, cần đủ replica trải rộng node/zone, readiness chính xác, Service endpoints và graceful termination. Một Pod thay thế Pending vì thiếu volume/node vẫn có thể khiến drain kéo dài dù skew hợp lệ.
+PDBs limit **voluntary evictions** going through the Eviction API, such as node drains. They do not prevent node power loss, control plane downtime, Pod crashes, volume failures, or controller changes not using the Eviction API. Beyond PDBs, you need enough replicas spread across nodes/zones, accurate readiness probes, Service endpoints, and graceful termination. A replacement Pod stuck Pending due to missing volumes or node capacity can still stall a drain even when skew is valid.
 
-## 9. Runbook kiểm tra nâng cấp kubeadm an toàn
+## 9. Safe Kubeadm Upgrade Verification Runbook
 
-Phần này mô tả một runbook **khung** cho cluster kubeadm tự quản lý; không phải lệnh tự động nâng cấp mọi cluster. Thay version/namespace/node bằng dữ liệu thực và làm theo hướng dẫn kubeadm **đúng minor nguồn và đích**.
+This section outlines a **skeleton** runbook for self-managed kubeadm clusters; it is not a universal automated script for every cluster. Substitute real versions/namespaces/nodes and follow the kubeadm guide for the **exact source and target minors**.
 
-### Bước 1: Xác định hiện trạng
+### Step 1: Establish Current State
 
 ```bash
 kubectl version
@@ -346,45 +346,45 @@ kubectl get pdb -A
 kubectl get --raw='/readyz?verbose'
 ```
 
-Xác minh cụ thể từng API Server trong cluster HA, kube-proxy trên các node và health của etcd; việc này không thể suy ra đầy đủ từ mỗi `kubectl version`. Xác định cả node có version cũ nhất vì đó thường là yếu tố buộc phải xử lý trước.
+Specifically verify each API Server in an HA cluster, kube-proxy on nodes, and etcd health; these cannot be fully inferred from `kubectl version` alone. Also identify the oldest node version, as that is often what must be handled first.
 
-### Bước 2: Chọn đường upgrade và chạy preflight
+### Step 2: Select Upgrade Path and Run Preflight
 
-Trên **control plane node dùng kubeadm**:
+On a **kubeadm control plane node**:
 
 ```bash
 kubeadm version
 sudo kubeadm upgrade plan
 ```
 
-Đọc kết quả cho biết đích khả thi, các preflight error, chênh lệch version hiện tại và requirements. Kiểm tra installer/package repository có hỗ trợ bản vá đích. Chuẩn bị release notes, API deprecation và bảng compatibility add-on.
+Inspect the output for viable targets, preflight errors, current version differences, and requirements. Verify the installer/package repository supports the target patch. Prepare release notes, API deprecations, and add-on compatibility tables.
 
-Không dùng `--force` hay `--ignore-preflight-errors=all` như một cách bỏ qua rủi ro. Nếu có preflight fail, xử lý nguyên nhân trước.
+Do not use `--force` or `--ignore-preflight-errors=all` as a shortcut past risks. If a preflight check fails, resolve the root cause first.
 
-### Bước 3: Dựng bảng trạng thái trung gian
+### Step 3: Build an Intermediate State Table
 
-Với mục tiêu `1.36 → 1.37`:
+For a `1.36 → 1.37` target:
 
-| Mốc | API Server | Controller/scheduler qua LB | Kubelet node | Điều kiện chấp nhận |
+| Milestone | API Server | Controller/scheduler via LB | Node Kubelet | Acceptance Criteria |
 | --- | --- | --- | --- | --- |
-| T0 | Tất cả 1.36 | 1.36 | 1.35–1.36 theo tiền đề upgrade | API/node/etcd khỏe, các điều kiện khác đạt. |
-| T1 | Một số 1.36, một số 1.37 | 1.36 | Vẫn 1.35–1.36 | API Server lệch tối đa 1; tất cả thành phần giao tiếp đạt skew. |
-| T2 | Tất cả 1.37 | 1.36, sau đó 1.37 theo installer | 1.35–1.36 | Điều kiện controller-manager/scheduler đạt. |
-| T3 | Tất cả 1.37 | 1.37 | Nâng theo wave lên 1.37 | Node Ready, kube-proxy/add-on tương thích và workload khỏe. |
+| T0 | All 1.36 | 1.36 | 1.35–1.36 per upgrade prerequisite | API/nodes/etcd healthy, other checks pass. |
+| T1 | Some 1.36, some 1.37 | 1.36 | Still 1.35–1.36 | API Server skew at most 1; all communicating components within skew. |
+| T2 | All 1.37 | 1.36, then 1.37 per installer | 1.35–1.36 | Controller-manager/scheduler conditions met. |
+| T3 | All 1.37 | 1.37 | Upgraded in waves to 1.37 | Nodes Ready, kube-proxy/add-ons compatible, workloads healthy. |
 
-Khoảng tại T0 có tính đến **điều kiện tiền đề chính thức để bước T1 được phép**, chặt hơn khoảng skew thuần túy. Nếu còn kubelet 1.34 hoặc 1.33, phải có bước chuẩn bị riêng để nâng lên ít nhất 1.35 trước khi nâng API Server 1.37. Trong thực tế việc nâng các thành phần control plane có thể là các phase được installer ghép lại; bản kế hoạch phải phản ánh chính xác cách triển khai đó.
+The range at T0 incorporates the **official prerequisite permitting T1**, which is tighter than pure skew limits. If any kubelets are at 1.34 or 1.33, add a dedicated prep step to upgrade them to at least 1.35 before upgrading the API Server to 1.37. In practice, upgrading control plane components may consist of installer-combined phases; the plan must accurately reflect how those phases are implemented.
 
-### Bước 4: Nâng theo quy trình chính thức và quan sát từng mốc
+### Step 4: Upgrade per Official Procedure and Observe Each Milestone
 
-Phần thao tác thay đổi thực tế dùng tài liệu kubeadm theo phiên bản, công cụ package của OS và quy trình thay thế node đã phê duyệt. Không đưa ra một lệnh `kubeadm upgrade apply` hardcode chung cho mọi cluster, vì bước này phụ thuộc version/package, topology etcd và số control plane node.
+Actual mutating steps use version-specific kubeadm documentation, OS package tools, and approved node replacement procedures. No single hardcoded `kubeadm upgrade apply` command fits all clusters, as that step depends on version/packages, etcd topology, and control plane node count.
 
-Trước khi chuyển node kế tiếp, kiểm tra API readiness, số backend khỏe của LB, etcd quorum, controller activity, log thành phần, và các Pod hệ thống. Nếu control plane có một instance, chuẩn bị trước khoảng gián đoạn API có thể xảy ra. Không sửa file static manifest thủ công để “đổi version nhanh”.
+Before moving to the next node, verify API readiness, healthy LB backend counts, etcd quorum, controller activity, component logs, and system Pods. If the control plane has a single instance, plan for potential API unavailability windows. Do not manually edit static manifest files for a "quick version swap."
 
-### Bước 5: Nâng node theo wave và xác nhận dữ liệu/traffic
+### Step 5: Upgrade Nodes in Waves and Verify Data/Traffic
 
-Trên mỗi nhóm node: tính PDB, đảm bảo workload có thể di dời, thực hiện `cordon/drain`, nâng node theo hướng dẫn, kiểm tra kubelet/CNI/CSI/kube-proxy, rồi `uncordon` khi node khỏe. Giữ đủ node cho workload quan trọng. Theo dõi metrics, request qua Service/Ingress/Gateway, trạng thái PVC, Pod restart và HPA.
+For each node group: check PDBs, confirm workloads can be evicted, `cordon/drain`, upgrade the node per guide, verify kubelet/CNI/CSI/kube-proxy, and `uncordon` once the node is healthy. Keep sufficient nodes available for critical workloads. Monitor metrics, Service/Ingress/Gateway requests, PVC status, Pod restarts, and HPAs.
 
-### Bước 6: Đóng đợt nâng cấp
+### Step 6: Close the Upgrade Window
 
 ```bash
 kubectl get nodes -o wide
@@ -395,126 +395,126 @@ kubectl get apiservices
 kubectl get --raw='/readyz?verbose'
 ```
 
-Xác minh từng thành phần thực tế đã tới version mục tiêu hoặc **còn trong khoảng hỗ trợ có chủ đích**, không chỉ thấy `Ready`. Kiểm thử ứng dụng, API, network, storage, DNS, admission, autoscaler và SLO trong khoảng quan sát đủ dài; lưu lại inventory cuối, sự cố phát sinh và những việc còn cần hoàn tất.
+Verify each component has actually reached the target version or **remains within an intentional supported range**, rather than merely checking `Ready`. Test applications, APIs, networking, storage, DNS, admission, autoscalers, and SLOs over a sufficiently long observation window; archive the final inventory, any incidents, and remaining follow-up items.
 
-## 10. Managed Kubernetes: khác kubeadm ở điểm nào?
+## 10. Managed Kubernetes: How Does It Differ from Kubeadm?
 
-Với cluster managed, nhà cung cấp thường sở hữu control plane, lịch nâng cấp và một số thành phần hệ thống. Người dùng có thể quản node pool, add-on và workload, nhưng không nhất thiết được chạy `kubeadm` hay truy cập node control plane.
+With managed clusters, the provider typically owns the control plane, upgrade schedule, and certain system components. Users can manage node pools, add-ons, and workloads, but cannot necessarily run `kubeadm` or access control plane nodes.
 
-Quy trình kiểm tra thường là:
+A typical verification workflow is:
 
-1. Xác định version control plane hiện có và **version đích thực sự được provider cho phép**, gồm region, tier và chính sách lifecycle.
-2. Đối chiếu matrix **control plane ↔ node pool ↔ add-on** của provider: một giới hạn bổ sung có thể chặt hơn chính sách Kubernetes upstream.
-3. Kiểm tra cảnh báo API deprecation, plugin CNI/CSI, admission webhook, Ingress/Gateway và khả năng dùng version mới trong staging.
-4. Chuẩn bị node pool mới hoặc wave upgrade theo khả năng của nền tảng, tính PDB/capacity và kế hoạch rollback/khôi phục do provider hỗ trợ.
-5. Thực hiện control plane upgrade theo API/console của provider; sau đó cập nhật node pool/add-on theo thứ tự hướng dẫn và kiểm thử end-to-end.
+1. Identify current control plane version and **target versions actually permitted by the provider**, considering region, tier, and lifecycle policy.
+2. Cross-check the provider's **control plane ↔ node pool ↔ add-on** matrix: additional provider limits may be stricter than upstream Kubernetes policy.
+3. Check API deprecation alerts, CNI/CSI plugins, admission webhooks, Ingress/Gateway, and test the new version in staging.
+4. Prepare new node pools or wave upgrades per platform capabilities, accounting for PDBs/capacity and provider-supported rollback/recovery plans.
+5. Execute the control plane upgrade via provider API/console; then update node pools/add-ons in the documented order and run end-to-end tests.
 
-Một tính năng “automatic upgrade” hoặc “surge upgrade” không có nghĩa ứng dụng chắc chắn không gián đoạn. Cần hiểu cách nhà cung cấp thay node, số Pod có thể bị evict đồng thời, giới hạn PDB và thời gian Pod thay thế Ready.
+Features labeled "automatic upgrade" or "surge upgrade" do not guarantee zero application disruption. Understand how the provider replaces nodes, how many Pods may be evicted concurrently, PDB limits, and replacement Pod readiness times.
 
-## 11. Các tình huống thực tế
+## 11. Real-World Scenarios
 
-### Tình huống A: Kubelet vẫn 1.33 trước khi API Server lên 1.37
+### Scenario A: Kubelet Still at 1.33 Before API Server Goes to 1.37
 
-**Hiện trạng:** API Server 1.36, kubelet một worker 1.33, các node còn lại 1.36. Nhóm muốn nâng API Server lên 1.37.
+**Current state:** API Server 1.36, one worker kubelet 1.33, remaining nodes 1.36. The team wants to upgrade the API Server to 1.37.
 
-**Phân tích:** Kubelet 1.33 hợp lệ với API Server 1.36 theo giới hạn chênh 3 minor, nhưng sau khi API Server thành 1.37 thì kubelet 1.33 sẽ cũ hơn 4 minor. Đây là đường nâng cấp không hợp lệ.
+**Analysis:** Kubelet 1.33 is valid with API Server 1.36 under the 3-minor skew limit, but once the API Server becomes 1.37, kubelet 1.33 would be 4 minors older. This is an invalid upgrade path.
 
-**Hành động:** Theo installer và runbook bảo trì, drain và nâng node cũ qua những minor trung gian được hỗ trợ để đạt ít nhất 1.35 trước khi bắt đầu nâng API Server, theo tiền đề của tài liệu 1.36 → 1.37. Sau đó kiểm tra lại toàn bộ cluster, kube-proxy và chặng HA trung gian. Không mặc định “control plane luôn nâng đầu tiên” mà bỏ qua precondition.
+**Action:** Following the installer and maintenance runbook, drain and upgrade the old node through supported intermediate minors to reach at least 1.35 before starting the API Server upgrade, matching the 1.36 → 1.37 prerequisite. Then re-verify the entire cluster, kube-proxy, and intermediate HA stages. Never assume "control plane always goes first" and bypass prerequisites.
 
-### Tình huống B: HA hỗn hợp 1.36/1.37, controller-manager bị nâng sớm
+### Scenario B: Mixed 1.36/1.37 HA, Controller-Manager Upgraded Early
 
-**Hiện trạng:** Hai API Server đã 1.37, một API Server vẫn 1.36. Controller-manager được nâng lên 1.37 và có thể kết nối qua LB tới cả ba.
+**Current state:** Two API Servers are on 1.37, one is still 1.36. Controller-manager was upgraded to 1.37 and can connect via LB to all three.
 
-**Phân tích:** Controller-manager 1.37 có thể kết nối API Server 1.36; thành phần **mới hơn** API Server nó giao tiếp, ngoài skew được hỗ trợ. Hệ thống có thể chạy không ổn định dù API Server mới hơn đã healthy.
+**Analysis:** Controller-manager 1.37 can hit API Server 1.36; the component is **newer** than the API Server it talks to, outside supported skew. The system can behave erratically even though the newer API Servers look healthy.
 
-**Hành động:** Quay lại trình tự được installer hỗ trợ: duy trì controller-manager ở 1.36 khi còn API Server 1.36 có thể được chọn, hoàn tất API Server rollout rồi nâng controller-manager. Xem LB targets và logs để xác minh thực tế.
+**Action:** Return to the installer-supported sequence: keep controller-manager at 1.36 while any API Server 1.36 remains reachable, complete the API Server rollout, then upgrade controller-manager. Inspect LB targets and logs to verify actual behavior.
 
-### Tình huống C: Cùng minor nhưng Admission webhook cũ gây lỗi
+### Scenario C: Same Minor, Legacy Admission Webhook Causes Failures
 
-**Hiện trạng:** API Server đã nâng thành công, kubelet Ready, nhưng các yêu cầu tạo Deployment bị trả lỗi webhook. Các Pod cũ tiếp tục chạy.
+**Current state:** API Server upgraded successfully, kubelets are Ready, but Deployment creation requests return webhook errors. Existing Pods continue running.
 
-**Phân tích:** Binary skew không nhất thiết có vấn đề. Webhook/CRD có thể không hỗ trợ API representation mới, CA hết hạn, service endpoint lỗi hoặc logic webhook không tương thích field mới.
+**Analysis:** Binary skew is not necessarily the culprit. A webhook/CRD may not support the new API representation, its CA may have expired, its service endpoint may be broken, or webhook logic may choke on new fields.
 
-**Hành động:** Xem admission webhook config, version image, TLS và logs; đối chiếu release notes, migration guide, staging tests và cấu hình `matchPolicy` nếu phù hợp. Không bỏ qua admission hoặc hạ policy trong production khi chưa đánh giá tác động.
+**Action:** Inspect the admission webhook config, image version, TLS, and logs; cross-check release notes, migration guides, staging tests, and `matchPolicy` settings if applicable. Do not bypass admission or relax policies in production without assessing impact.
 
-### Tình huống D: Cluster managed muốn nhảy 1.35 → 1.37
+### Scenario D: Managed Cluster Wants to Jump 1.35 → 1.37
 
-**Hiện trạng:** Provider chỉ đưa lựa chọn nâng 1.35 → 1.36 ở thời điểm hiện tại; node pool còn dùng add-on cũ.
+**Current state:** Provider currently only offers the 1.35 → 1.36 upgrade option; node pools also run legacy add-ons.
 
-**Phân tích:** UI provider đang thể hiện lộ trình mà họ hỗ trợ. Việc image Kubernetes 1.37 đã được phát hành không có nghĩa cluster/region/node pool hiện tại được nâng thẳng đến đó.
+**Analysis:** The provider UI shows the path it supports. Just because Kubernetes 1.37 has been released does not mean the current cluster/region/node pool can jump straight there.
 
-**Hành động:** Lập chặng 1.35 → 1.36, cập nhật add-on yêu cầu, kiểm chứng rồi mới chọn bước tiếp theo khi provider cho phép. Không cố thay image/control plane bằng công cụ ngoài quy trình managed.
+**Action:** Plan the 1.35 → 1.36 hop, update required add-ons, verify, and only then select the next hop when the provider allows it. Do not attempt to swap images/control plane components outside the managed workflow.
 
-### Tình huống E: Kubectl và nhiều API Server không cùng khoảng
+### Scenario E: Kubectl and Multiple API Servers Out of Alignment
 
-**Hiện trạng:** HA có API Server 1.36 và 1.37. Laptop vận hành dùng kubectl 1.38.
+**Current state:** HA has 1.36 and 1.37 API Servers. The operator's laptop uses kubectl 1.38.
 
-**Phân tích:** Kubectl 1.38 lệch 1 minor so với 1.37 nhưng lệch 2 minor so với 1.36. Nếu LB có thể gửi tới API Server 1.36 thì kubectl 1.38 **không nằm trong khoảng hỗ trợ cho cả cluster mixed version**.
+**Analysis:** Kubectl 1.38 is 1 minor away from 1.37, but 2 minors away from 1.36. If the LB can route to API Server 1.36, kubectl 1.38 is **not within the supported range for the mixed-version cluster**.
 
-**Hành động:** Dùng kubectl 1.36 hoặc 1.37 trong giai đoạn nâng, kiểm tra version client/server và không giả định một request thành công qua LB chứng minh mọi endpoint đều tương thích.
+**Action:** Use kubectl 1.36 or 1.37 during the upgrade window, check client/server versions, and do not assume one successful request through an LB proves all endpoints are compatible.
 
-## 12. Bài tập ứng dụng
+## 12. Applied Exercises
 
-### Bài A: Tính giao các khoảng version
+### Exercise A: Computing the Intersection of Version Ranges
 
-Cluster HA có API Server A = 1.37, B = 1.36. Mọi kubelet, kube-proxy và kubectl có thể liên hệ với cả A và B; các controller-manager cũng qua LB.
+An HA cluster has API Server A = 1.37, B = 1.36. All kubelets, kube-proxies, and kubectl may hit both A and B; controller-managers also go through the LB.
 
-1. Kubelet 1.33 có hợp lệ không? Kubelet 1.37 có hợp lệ không?
-2. Khoảng minor nào phù hợp cho kubelet?
-3. Controller-manager 1.37 có hợp lệ không?
-4. Kubectl 1.35 và 1.38 có hợp lệ không?
+1. Is kubelet 1.33 valid? Is kubelet 1.37 valid?
+2. Which minor range is valid for kubelet?
+3. Is controller-manager 1.37 valid?
+4. Are kubectl 1.35 and 1.38 valid?
 
-**Đáp án định hướng:** (1) Kubelet 1.33 cũ hơn 1.37 bốn minor nên không; 1.37 mới hơn API Server 1.36 nên không. (2) Giao khoảng là 1.34–1.36. (3) Không, vì có thể gặp API Server 1.36. (4) 1.35 lệch 2 minor với 1.37; 1.38 lệch 2 minor với 1.36; cả hai đều không hợp lệ. Kubectl phù hợp là 1.36 hoặc 1.37.
+**Guidance answers:** (1) Kubelet 1.33 is four minors older than 1.37 so no; 1.37 is newer than API Server 1.36 so no. (2) Intersection range is 1.34–1.36. (3) No, because it could hit API Server 1.36. (4) 1.35 is 2 minors from 1.37; 1.38 is 2 minors from 1.36; neither is valid. Valid kubectl is 1.36 or 1.37.
 
-### Bài B: Sửa kế hoạch nâng cấp
+### Exercise B: Fixing an Upgrade Plan
 
-Kế hoạch ban đầu của một nhóm:
+A team's initial plan:
 
 ```text
-1. Nâng toàn bộ worker kubelet từ 1.35 lên 1.37.
-2. Nâng API Server từ 1.35 lên 1.37.
-3. Nâng controller-manager và scheduler lên 1.37.
+1. Upgrade all worker kubelets from 1.35 to 1.37.
+2. Upgrade API Server from 1.35 to 1.37.
+3. Upgrade controller-manager and scheduler to 1.37.
 ```
 
-**Yêu cầu:** Chỉ ra ít nhất ba vấn đề và viết lại thứ tự hợp lệ.
+**Task:** Point out at least three issues and rewrite a valid sequence.
 
-**Đáp án định hướng:** Kubelet 1.37 không được mới hơn API Server 1.35; API Server không được nhảy 1.35 → 1.37; kế hoạch thiếu kiểm tra add-on, backup, PDB và HA. Cần xác minh 1.35 hiện tại, đi 1.35 → 1.36 theo installer, kiểm tra đủ mọi thành phần/trạng thái, rồi 1.36 → 1.37; ở từng chặng điều chỉnh kubelet theo chính sách hiện hành, control plane/worker theo runbook, trước mỗi minor mới kiểm tra không còn node quá cũ.
+**Guidance answers:** Kubelet 1.37 cannot be newer than API Server 1.35; API Server cannot jump 1.35 → 1.37; the plan lacks add-on checks, backups, PDBs, and HA controls. Verify current 1.35 state, go 1.35 → 1.36 per installer, verify all components/health, then 1.36 → 1.37; at each hop align kubelet per current policy, run control plane/worker upgrades per runbook, and before each new minor verify no nodes remain too old.
 
-### Bài C: Điều kiện để nâng node khi PDB hết ngân sách
+### Exercise C: Node Upgrade Conditions When PDB Budget Is Exhausted
 
-Deployment có 4 replica mong muốn, PDB `minAvailable: 3`, nhưng hiện chỉ 3 Pod Ready; node chứa một Pod Ready cần bảo trì để nâng kubelet.
+A Deployment has 4 desired replicas and PDB `minAvailable: 3`, yet currently only 3 Pods are Ready; a node holding one Ready Pod needs maintenance to upgrade kubelet.
 
-**Yêu cầu:** Có thể drain node đó ngay không? Version skew hợp lệ có đủ để bảo đảm upgrade an toàn không?
+**Task:** Can that node be drained immediately? Is valid version skew enough to ensure a safe upgrade?
 
-**Đáp án định hướng:** `disruptionsAllowed` thường bằng 0 vì số Pod khỏe đang đúng ngưỡng, nên Eviction API có thể từ chối; cần kiểm tra `kubectl describe pdb` và tình trạng Pod thiếu Ready. Khôi phục replica/năng lực scheduling trước khi drain. Version skew chỉ xác nhận tương thích phiên bản, không bảo đảm sự sẵn sàng của ứng dụng.
+**Guidance answers:** `disruptionsAllowed` will typically be 0 because healthy Pods are right at the threshold, so the Eviction API will reject it; check `kubectl describe pdb` and why the missing Pod is not Ready. Restore replica count/scheduling capacity before draining. Version skew only confirms version compatibility, not application availability.
 
-### Bài D: Xây dựng bảng kiểm trước nâng cấp
+### Exercise D: Building a Pre-Upgrade Checklist
 
-Một cluster kubeadm có control plane 1.36, 3 API Server, worker pools khác nhau, CNI/CSI của bên thứ ba, cert do kubeadm quản lý và một admission webhook tự phát triển.
+A kubeadm cluster has a 1.36 control plane, 3 API Servers, heterogeneous worker pools, third-party CNI/CSI, kubeadm-managed certs, and an in-house admission webhook.
 
-**Yêu cầu:** Lập checklist kiểm tra cho `1.36 → 1.37`, gồm inventory, hỗ trợ version, HA, vướng mắc API, data plane, trạng thái trung gian và tiêu chí kết thúc.
+**Task:** Create a check checklist for `1.36 → 1.37`, covering inventory, version support, HA, API issues, data plane, intermediate states, and completion criteria.
 
-**Đáp án định hướng:** Kiểm tra từng API Server và kubelet/kube-proxy version, `kubeadm upgrade plan`, tài liệu version skew, release notes/API deprecation, ma trận CNI/CSI/webhook, etcd quorum/backup/certs, PDB/capacity, wave/canary, điều kiện mixed HA, Pod/Service/PVC metrics và ứng dụng. Mọi phase phải có bước quan sát và tiêu chí dừng/khôi phục.
+**Guidance answers:** Verify each API Server and kubelet/kube-proxy version, `kubeadm upgrade plan`, version skew docs, release notes/API deprecation, CNI/CSI/webhook matrices, etcd quorum/backup/certs, PDB/capacity, wave/canary plan, mixed HA conditions, Pod/Service/PVC metrics, and applications. Every phase must have an observation step and halt/recovery criteria.
 
-## 13. Checklist quyết định có được nâng cấp hay không
+## 13. Go / No-Go Upgrade Decision Checklist
 
-- [ ] Xác định kiểu cluster và công cụ sở hữu: kubeadm, distribution khác hay managed service.
-- [ ] Ghi version/patch của **từng** API Server, scheduler, controller-manager, kubelet, kube-proxy, kubectl và add-on quan trọng.
-- [ ] Kiểm tra chính sách version skew theo minor hiện hành; với HA tính **giao các khoảng tương thích** cho mọi endpoint có thể kết nối.
-- [ ] Bảo đảm không có kubelet/kube-proxy quá cũ khi API Server tăng thêm một minor.
-- [ ] Chọn đường nâng cấp không skip minor, đúng nhánh patch và quy trình được installer/provider hỗ trợ.
-- [ ] Đọc release notes, API deprecation và compatibility matrix CNI, CSI, CoreDNS, autoscaler, Ingress/Gateway, admission.
-- [ ] Xác nhận backup/snapshot, etcd quorum, LB/API health, chứng chỉ và phương án phục hồi được hỗ trợ.
-- [ ] Kiểm tra PDB, số Pod Ready, capacity, topology, volume và lịch drain/nâng node theo wave.
-- [ ] Dựng bảng trạng thái trung gian, nêu rõ phiên bản nào được chạy đồng thời và điều kiện chuyển bước.
-- [ ] Quan sát API readiness, controller reconciliation, node Ready, kube-proxy/network, storage/DNS và request nghiệp vụ sau mỗi phase.
-- [ ] Lưu inventory cuối, so sánh với mục tiêu và chắc chắn mọi thành phần còn lại đều trong khoảng hỗ trợ.
+- [ ] Identify cluster type and owning tool: kubeadm, another distribution, or managed service.
+- [ ] Record version/patch of **every** API Server, scheduler, controller-manager, kubelet, kube-proxy, kubectl, and critical add-on.
+- [ ] Verify version skew policy for the current minor; in HA compute the **intersection of compatible ranges** across all reachable endpoints.
+- [ ] Ensure no kubelet/kube-proxy becomes too old when API Server increments by one minor.
+- [ ] Choose a non-minor-skipping path, valid patch branch, and installer/provider-supported workflow.
+- [ ] Read release notes, API deprecations, and compatibility matrices for CNI, CSI, CoreDNS, autoscalers, Ingress/Gateway, and admission.
+- [ ] Confirm backups/snapshots, etcd quorum, LB/API health, certificates, and supported recovery plans.
+- [ ] Check PDBs, Ready Pod counts, capacity, topology, volumes, and wave drain/node upgrade schedule.
+- [ ] Build an intermediate state table stating which versions run concurrently and phase-transition conditions.
+- [ ] Observe API readiness, controller reconciliation, node Ready, kube-proxy/networking, storage/DNS, and business requests after every phase.
+- [ ] Save the final inventory, compare against goals, and verify all remaining components are within supported ranges.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official Reference Documentation
 
-- [Kubernetes Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/) — quy tắc tương thích từng thành phần, thứ tự nâng cấp và các ngoại lệ.
-- [Upgrading kubeadm clusters](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/) — trình tự nâng cấp cluster bằng kubeadm và điều kiện trước/sau.
-- [kubeadm upgrade reference](https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-upgrade/) — cách sử dụng `plan`, `diff`, `apply` và `node`.
-- [Deprecated API Migration Guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/) — các API version bị loại bỏ và hướng di chuyển.
+- [Kubernetes Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/) — per-component compatibility limits, upgrade order, and exceptions.
+- [Upgrading kubeadm clusters](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/) — kubeadm cluster upgrade sequence and pre/post conditions.
+- [kubeadm upgrade reference](https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-upgrade/) — how to use `plan`, `diff`, `apply`, and `node`.
+- [Deprecated API Migration Guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/) — removed API versions and migration paths.
 
-**Ghi nhớ:** Kiểm tra version skew không chỉ là so sánh bản đầu và bản cuối. Phải kiểm tra **từng thành phần, từng API Server trong HA và từng chặng nâng cấp trung gian**. Lộ trình an toàn còn phải thỏa quy trình của installer/provider, tương thích add-on và API, khả năng duy trì workload khi drain và phương án phục hồi khi control plane hoặc node gặp lỗi.
+**Remember:** Checking version skew is not just comparing the start and end versions. You must check **every component, every API Server in HA, and every intermediate upgrade hop**. A safe path must also satisfy the installer/provider workflow, add-on and API compatibility, workload resilience during drains, and recovery plans if the control plane or nodes fail.

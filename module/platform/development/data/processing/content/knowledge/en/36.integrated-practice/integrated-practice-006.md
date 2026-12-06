@@ -1,33 +1,33 @@
-# Xây luồng theo lô có điểm tiếp tục và nơi cách ly bản ghi lỗi
+# Building a Batch Pipeline with Checkpoints and Error Quarantine
 
-Một luồng xử lý dữ liệu theo lô (batch pipeline) thường đọc hàng nghìn đến hàng triệu bản ghi, chuẩn hóa, lọc, biến đổi, kết hợp thông tin tham chiếu rồi ghi kết quả. Với cách làm đơn giản, một lỗi giữa chừng có thể khiến phải chạy lại toàn bộ file; tệ hơn, nếu kết quả đã ghi nhưng chương trình chưa lưu tiến độ, chạy lại có thể tạo bản ghi trùng. Ngược lại, nếu đánh dấu tiến độ trước khi ghi thành công, dữ liệu có thể bị bỏ mất.
+A batch processing pipeline typically reads thousands to millions of records, normalizes, filters, transforms, joins reference data, and writes outputs. With a naive approach, a failure partway through forces rerunning the entire file; worse, if outputs were written before progress was saved, rerunning can create duplicates. Conversely, saving progress before writes succeed risks losing data.
 
-Bài thực hành thuộc chương **Thực hành tổng hợp** của module **DATA_PROCESSING**. Chúng ta sẽ tự thiết kế một pipeline Java theo lô, dùng **Collections/Stream API** ở bước xử lý phù hợp, có **checkpoint bền vững** để tiếp tục sau sự cố và **quarantine** (nơi cách ly) để giữ riêng bản ghi không hợp lệ. Bài thực hành cũng liên hệ đến giới hạn bộ nhớ, retry, backpressure, chất lượng dữ liệu và cách đối soát kết quả; các nguyên tắc này là nền tảng để chuyển sang streaming hoặc xử lý phân tán.
+This exercise belongs to the **Integrated Practice** chapter of the **DATA_PROCESSING** module. We will design a batch Java pipeline using **Collections/Stream API** where appropriate, featuring a **durable checkpoint** to resume after failures and a **quarantine** to isolate invalid records. The exercise also connects to memory limits, retries, backpressure, data quality, and reconciliation—principles foundational to streaming and distributed processing.
 
-## 1. Kết quả mong đợi của bài thực hành
+## 1. Expected Practice Outcomes
 
-Sau khi hoàn thành, người học cần có khả năng:
+Upon completion, learners should be able to:
 
-1. Thiết kế một đơn vị công việc batch nhỏ, có giới hạn số dòng và dung lượng.
-2. Phân biệt **lỗi dữ liệu của một bản ghi** với **lỗi hạ tầng của cả batch**.
-3. Lưu bản ghi hợp lệ vào sink và bản ghi không hợp lệ vào quarantine.
-4. Ghi checkpoint sao cho bản ghi đã được chấp nhận hoặc cách ly bền vững mới được coi là đã xử lý.
-5. Khởi động lại từ checkpoint và chứng minh không mất hoặc ghi trùng tác động nghiệp vụ.
-6. Đối soát số dòng đọc, số dòng hợp lệ, số dòng lỗi, số dòng đã ghi và số dòng đã xác nhận.
+1. Design a small batch unit of work with bounded row count and byte size.
+2. Distinguish **a single record's data error** from **an infrastructure error affecting the whole batch**.
+3. Persist valid records to the sink and invalid records to quarantine.
+4. Record checkpoints so only durably accepted or quarantined records are considered processed.
+5. Restart from a checkpoint and prove no business effects are lost or duplicated.
+6. Reconcile rows read, valid rows, error rows, written rows, and confirmed rows.
 
-Trong bài này, **checkpoint là số dòng nguồn cuối cùng đã xử lý và commit thành công**, tính từ 1; giá trị 0 nghĩa là chưa commit dòng nào. Đây là quy ước của ví dụ. Với Kafka, offset đã commit thường đại diện cho **vị trí kế tiếp cần đọc**; không được sao chép nguyên quy ước số dòng của ví dụ sang một hệ thống nguồn khác mà không điều chỉnh.
+In this exercise, **the checkpoint is the last source line number processed and committed successfully**, 1-indexed; 0 means no lines committed yet. That is the convention of this example. In Kafka, committed offsets typically represent **the next position to read**; never copy this example's line-number convention blindly to another source system without adapting it.
 
-## 2. Bối cảnh: nhập đơn hàng từ file CSV bất biến
+## 2. Context: Importing Orders from an Immutable CSV File
 
-Giả sử một job đọc file UTF-8, mỗi dòng có đúng ba cột theo thứ tự:
+Suppose a job reads a UTF-8 file where each line has exactly three columns in order:
 
 ```text
 orderId,region,amountCents
 ```
 
-File không có header. Để tập trung vào checkpoint/quarantine, định dạng dữ liệu thử dùng dấu phẩy đơn giản, **không hỗ trợ dấu phẩy hoặc ký tự xuống dòng nằm trong trường có dấu nháy**. Với CSV thực tế, cần parser CSV hỗ trợ chuẩn escape/quoted field và giới hạn độ dài trường.
+The file has no header. To focus on checkpoints/quarantine, the test format uses simple comma separation and **does not support commas or newlines inside quoted fields**. Production CSV pipelines need a standard CSV parser handling quoting/escaping and field-length limits.
 
-File `orders.csv` mẫu:
+Sample `orders.csv`:
 
 ```csv
 O-001,HN,1200
@@ -38,65 +38,65 @@ malformed
 O-005,HN,0
 ```
 
-Quy tắc nghiệp vụ của phiên bản `csv-v1`:
+Business rules for version `csv-v1`:
 
-| Quy tắc | Hành vi |
+| Rule | Behavior |
 |---|---|
-| Có đúng ba cột | Thiếu/thừa cột → `BAD_FIELD_COUNT` |
-| `orderId` gồm chữ in hoa, số hoặc dấu `-`, tối đa 32 ký tự | Chuẩn hóa chữ hoa; sai định dạng → `INVALID_ORDER_ID` |
-| `region` là `HN` hoặc `HCM` | Chuẩn hóa chữ hoa; ngoài danh mục → `UNKNOWN_REGION` |
-| `amountCents` là số nguyên `long` không âm | Không phải số → `INVALID_AMOUNT`; âm → `NEGATIVE_AMOUNT` |
-| Một dòng nguồn tương ứng một sự kiện | Khóa kỹ thuật: `(source_id, line_no)` |
+| Exactly three columns | Missing/extra columns → `BAD_FIELD_COUNT` |
+| `orderId` has uppercase letters, digits, or `-`, max 32 chars | Normalize to uppercase; invalid format → `INVALID_ORDER_ID` |
+| `region` is `HN` or `HCM` | Normalize to uppercase; outside catalog → `UNKNOWN_REGION` |
+| `amountCents` is a non-negative `long` integer | Non-numeric → `INVALID_AMOUNT`; negative → `NEGATIVE_AMOUNT` |
+| One source line corresponds to one event | Technical key: `(source_id, line_no)` |
 
-Kết quả cần đạt:
+Target results:
 
-| Chỉ số | Giá trị | Giải thích |
+| Metric | Value | Explanation |
 |---|---:|---|
-| Dòng nguồn | 6 | Bao gồm dòng hợp lệ và không hợp lệ |
-| Dòng hợp lệ trong bảng kết quả | 4 | Dòng 1, 2, 4, 6 |
-| Dòng được cách ly | 2 | Dòng 3: `NEGATIVE_AMOUNT`; dòng 5: `BAD_FIELD_COUNT` |
-| Tổng tiền vùng `HN` | 1.200 | Dòng 1 + dòng 6 |
-| Tổng tiền vùng `HCM` | 1.000 | Dòng 2 + dòng 4 |
-| Checkpoint cuối | 6 | Mọi dòng 1–6 đã được ghi nhận bền vững |
+| Source lines | 6 | Includes both valid and invalid lines |
+| Valid lines in result table | 4 | Lines 1, 2, 4, 6 |
+| Quarantined lines | 2 | Line 3: `NEGATIVE_AMOUNT`; line 5: `BAD_FIELD_COUNT` |
+| `HN` region total | 1.200 | Line 1 + line 6 |
+| `HCM` region total | 1.000 | Line 2 + line 4 |
+| Final checkpoint | 6 | All lines 1–6 durably recorded |
 
-Giả sử mỗi batch gồm tối đa **3 dòng**, job thực hiện hai giao dịch: batch thứ nhất chứa dòng 1–3, batch thứ hai chứa dòng 4–6.
+Assuming a max batch size of **3 lines**, the job performs two transactions: batch 1 covers lines 1–3, and batch 2 covers lines 4–6.
 
-## 3. Kiến trúc và ranh giới giao dịch
+## 3. Architecture and Transaction Boundaries
 
 ```mermaid
 flowchart TD
-    A[File nguồn bất biến + checksum] --> B[Reader có giới hạn]
-    B --> C[Batch tối đa 3 dòng]
-    C --> D[Chuẩn hóa / Validate]
-    D -->|Hợp lệ| E[accepted_orders]
-    D -->|Lỗi dữ liệu| F[quarantined_rows]
-    E --> G[COMMIT cùng checkpoint]
+    A[Immutable source file + checksum] --> B[Bounded reader]
+    B --> C[Batch max 3 lines]
+    C --> D[Normalize / Validate]
+    D -->|Valid| E[accepted_orders]
+    D -->|Data error| F[quarantined_rows]
+    E --> G[COMMIT together with checkpoint]
     F --> G
     G --> H[batch_progress.last_line]
-    H --> I{Còn dòng mới?}
-    I -->|Có| B
-    I -->|Hết| J[Đối soát & báo cáo]
+    H --> I{More lines?}
+    I -->|Yes| B
+    I -->|Done| J[Reconcile & report]
 ```
 
-Nguyên tắc quan trọng nhất: **ghi bản ghi hợp lệ, ghi bản ghi lỗi và cập nhật checkpoint phải có quan hệ commit rõ ràng**. Trong bản thực hành, ba loại dữ liệu nằm trong **cùng một database có giao dịch ACID**. Mỗi batch được xử lý trong một transaction: hoặc tất cả thay đổi và checkpoint cùng commit, hoặc tất cả cùng rollback.
+Key principle: **writing valid records, writing error records, and updating the checkpoint must have an explicit commit relationship**. In this exercise, all three live in **one ACID-transactional database**. Each batch executes in a single transaction: either all data changes and the checkpoint commit together, or all roll back together.
 
-Một cấu hình khác lưu output ở database nhưng checkpoint ở file hoặc broker bên ngoài **không tự nhiên có giao dịch chung**. Khi đó phải áp dụng khóa idempotency, bảng dedup, transactional outbox hoặc giao thức tương ứng; không được tuyên bố “exactly once” chỉ vì đặt lệnh ghi trước lệnh xác nhận.
+An alternative setup storing outputs in a database while keeping checkpoints in an external file or broker **does not naturally share a single transaction**. That requires idempotency keys, dedup tables, transactional outboxes, or equivalent protocols; never claim "exactly once" merely by placing write calls before acknowledgment calls.
 
-### Định danh ổn định của nguồn
+### Stable Source Identity
 
-Mỗi lần nhập dùng một `source_id` xác định **một phiên bản dữ liệu bất biến**, ví dụ `orders-2026-11-29-v1`. Chương trình lưu thêm:
+Each import uses a `source_id` identifying **an immutable data version**, such as `orders-2026-11-29-v1`. The program also stores:
 
-- `source_hash`: SHA-256 của nội dung file nguồn đã được đưa vào vùng staging bất biến.
-- `parser_version`: phiên bản quy tắc chuẩn hóa/kiểm tra, chẳng hạn `csv-v1`.
-- `last_line`: số dòng cuối đã commit, ban đầu bằng 0.
+- `source_hash`: SHA-256 of the source file staged in an immutable area.
+- `parser_version`: version of normalization/validation rules, e.g., `csv-v1`.
+- `last_line`: last committed line number, initially 0.
 
-Khi resume, chương trình phải so sánh hash và phiên bản parser với metadata ở checkpoint. Nếu file nguồn bị thay thế hoặc quy tắc parse thay đổi, phải dừng và quyết định chiến lược chạy lại/migration; **không tiếp tục từ cùng số dòng trên một nguồn khác**.
+On resume, the program must compare the hash and parser version against the checkpoint metadata. If the source file was replaced or parser rules changed, stop and choose a rerun/migration strategy; **never resume from the same line number on a different source**.
 
-Việc đọc checksum **trước khi chạy** không chống được file bị sửa đồng thời sau lúc kiểm tra. Bài thực hành giả định file đã được chuyển vào vùng staging chỉ đọc hoặc object storage có version ID được pin; không để một tác nhân khác thay đổi file khi job đang chạy.
+Computing a checksum **before starting** does not prevent concurrent file modification afterward. This exercise assumes the file sits in a read-only staging area or object storage with a pinned version ID; never let another process mutate the file while the job runs.
 
-## 4. Thiết kế lưu trữ kết quả, quarantine và checkpoint
+## 4. Storage Design for Results, Quarantine, and Checkpoints
 
-Ví dụ dùng PostgreSQL. Ba bảng tối thiểu:
+This example uses PostgreSQL. Minimum three tables:
 
 ```sql
 CREATE TABLE batch_progress (
@@ -126,57 +126,57 @@ CREATE TABLE quarantined_rows (
 );
 ```
 
-Khóa `(source_id, line_no)` giúp phát hiện một dòng nguồn bị ghi lại. Với bài toán này, một dòng nguồn là một sự kiện riêng, kể cả khi `orderId` trùng nhau. Nếu nghiệp vụ quy định mỗi `orderId` phải xuất hiện đúng một lần trên **toàn bộ nguồn**, cần bổ sung kiểm tra trùng nghiệp vụ và quy tắc xử lý riêng; không nên mặc định chọn một dòng rồi bỏ dòng khác.
+Key `(source_id, line_no)` prevents writing the same source line twice. In this problem, each source line is a separate event even if `orderId` repeats. If the business requires each `orderId` to appear at most once across **the entire source**, add business-key duplicate checks and explicit handling rules; never arbitrarily keep one line and drop others.
 
-**Quarantine vẫn là dữ liệu thật.** `raw_line` có thể chứa thông tin cá nhân hoặc dữ liệu tài chính. Bảng này cần phân quyền đọc chặt, mã hóa khi lưu/truyền, thời gian giữ hữu hạn, audit truy cập và quy trình sửa rồi nạp lại được kiểm soát. Không in `raw_line` ra log hoặc gửi sang hệ thống metric/trace. Nếu việc lưu raw bị cấm, thay bằng tham chiếu đến đối tượng nguồn được bảo vệ và lý do lỗi, nhưng phải bảo đảm vẫn đủ khả năng xử lý lại.
+**Quarantine is still real data.** `raw_line` may contain personal or financial data. This table needs strict read permissions, encryption at rest and in transit, bounded retention, access auditing, and a controlled fix-and-reingest workflow. Never print `raw_line` to logs or emit it to metrics/traces. If storing raw lines is prohibited, store a reference to the protected source object plus the error reason, ensuring reprocessing remains possible.
 
-### Vì sao lỗi dữ liệu đi vào quarantine còn lỗi hệ thống thì rollback?
+### Why Data Errors Go to Quarantine While System Errors Roll Back
 
-| Tình huống | Phân loại | Hành vi |
+| Scenario | Classification | Behavior |
 |---|---|---|
-| Dòng thiếu cột, vùng không hợp lệ, số âm | Lỗi dữ liệu xác định được | Ghi một bản vào quarantine cùng transaction với checkpoint |
-| Mất kết nối database, transaction timeout | Lỗi hạ tầng tạm thời | Rollback, giữ checkpoint cũ, retry có backoff |
-| Đọc file bị lỗi I/O hoặc file đã thay đổi | Lỗi nguồn/job | Dừng job, không xác nhận phần chưa commit |
-| Bất biến/checkpoint không khớp | Lỗi điều phối hoặc chạy trùng | Dừng worker hiện tại, tải lại trạng thái chính xác |
-| Bug logic, `NullPointerException` ngoài dự kiến | Lỗi chương trình | Báo lỗi và rollback; không đưa bừa vào quarantine |
+| Missing columns, invalid region, negative number | Deterministic data error | Write one row to quarantine in the same transaction as the checkpoint |
+| Lost database connection, transaction timeout | Transient infrastructure error | Roll back, keep old checkpoint, retry with backoff |
+| File read I/O error or file modified | Source/job failure | Abort job, do not confirm uncommitted work |
+| Invariant/checkpoint mismatch | Coordination or duplicate-run error | Stop current worker, reload accurate state |
+| Logic bug, unexpected `NullPointerException` | Program bug | Fail and roll back; never dump blindly into quarantine |
 
-Nếu bắt mọi `Exception` rồi phân loại thành “dòng lỗi”, hệ thống có thể âm thầm bỏ mất dữ liệu khi database hoặc code gặp sự cố. **Chỉ lỗi validation có mã đã biết** được chuyển vào quarantine tự động.
+Catching every `Exception` and classifying it as a "bad row" can silently discard data when the database or code breaks. **Only validation errors with known codes** should route to quarantine automatically.
 
-## 5. Xây thuật toán theo batch có kích thước hữu hạn
+## 5. Bounded Batch Algorithm
 
-Quy trình mỗi lần chạy:
+Execution steps for each run:
 
-1. Đọc metadata nguồn và xác minh nguồn bất biến cùng checksum.
-2. Khởi tạo trạng thái `batch_progress` nếu chưa có, hoặc đọc checkpoint nếu đã từng chạy.
-3. Mở file nguồn, quét lần lượt các dòng; bỏ qua những dòng có `line_no <= last_line`.
-4. Đưa các dòng chưa xử lý vào `List<RawRow>` tối đa `BATCH_SIZE`.
-5. Đối với mỗi batch, mở transaction, **khóa hàng checkpoint** và xác minh checkpoint vẫn bằng mốc worker đã đọc.
-6. Parse/validate từng dòng. Ghi vào `accepted_orders` hoặc `quarantined_rows`. Không ghi kết quả bên ngoài transaction.
-7. Cập nhật `last_line` thành dòng cuối batch rồi `COMMIT`; sau khi commit thành công mới giải phóng batch và tiếp tục.
-8. Khi hết file, flush batch cuối cùng, đối soát số dòng và kết quả nghiệp vụ.
+1. Read source metadata and verify source immutability and checksum.
+2. Initialize `batch_progress` if absent, or read the checkpoint from a prior run.
+3. Open the source file and scan lines sequentially; skip lines where `line_no <= last_line`.
+4. Buffer unprocessed lines into `List<RawRow>` up to `BATCH_SIZE`.
+5. For each batch, open a transaction, **lock the checkpoint row**, and verify it still matches the marker the worker read.
+6. Parse/validate each line. Insert into `accepted_orders` or `quarantined_rows`. Perform no writes outside the transaction.
+7. Update `last_line` to the last line of the batch and `COMMIT`; release the batch and continue only after commit succeeds.
+8. At EOF, flush the final batch, then reconcile line counts and business totals.
 
 ```mermaid
 sequenceDiagram
     participant R as Reader
     participant W as Worker
     participant DB as Database
-    R->>W: Batch dòng 1..3
+    R->>W: Batch lines 1..3
     W->>DB: BEGIN + SELECT progress FOR UPDATE
-    W->>DB: INSERT accepted dòng 1,2
-    W->>DB: INSERT quarantine dòng 3
+    W->>DB: INSERT accepted lines 1,2
+    W->>DB: INSERT quarantine line 3
     W->>DB: UPDATE checkpoint = 3
     W->>DB: COMMIT
-    DB-->>W: Thành công bền vững
-    Note over W: Chỉ lúc này tiến sang batch sau
-    R->>W: Batch dòng 4..6
+    DB-->>W: Durable success
+    Note over W: Only now advance to next batch
+    R->>W: Batch lines 4..6
     W->>DB: BEGIN + write + checkpoint=6 + COMMIT
 ```
 
-Nếu worker chết **trước COMMIT**, database rollback cả hai bảng đích lẫn checkpoint của batch. Nếu chết **sau COMMIT nhưng trước khi nhận phản hồi**, trạng thái ở database có thể đã hoàn tất; khi restart, worker **đọc lại checkpoint từ database** để quyết định có cần phát lại hay không, không tin vào một biến `boolean` của tiến trình cũ.
+If the worker dies **before COMMIT**, the database rolls back both target tables and the batch's checkpoint. If it dies **after COMMIT but before receiving the response**, the database state may already be persisted; on restart, the worker **reads the checkpoint back from the database** to decide whether to replay, never trusting a `boolean` from the old process.
 
-## 6. Java 17: reader, validate và chia batch
+## 6. Java 17: Reader, Validation, and Batching
 
-Đoạn mã dưới đây là lõi xử lý, dùng JDK 17 và một adapter `BatchStore` thực hiện giao dịch ở phần tiếp theo. Đầu vào thử được giới hạn: tối đa 8 MiB/file, 1.024 đơn vị ký tự UTF-16 trên mỗi dòng và 3 dòng/batch. Các giới hạn cần điều chỉnh sau khi đo tải thực tế.
+The code below is the processing core using JDK 17 and a `BatchStore` adapter implementing transactions in the next section. Test inputs are bounded: max 8 MiB/file, 1,024 UTF-16 code units per line, and 3 lines/batch. Tune limits after measuring real workloads.
 
 ```java
 import java.io.BufferedReader;
@@ -254,8 +254,8 @@ public final class BatchImport {
         return new Order(id, region, amount);
     }
 
-    // Một dòng vật lý, kết thúc bằng LF; chấp nhận CRLF.
-    // Ví dụ CSV này không hỗ trợ newline nằm trong quoted field.
+    // One physical line terminated by LF; accepts CRLF.
+    // This CSV example does not support newlines inside quoted fields.
     private static String readLimitedLine(
             BufferedReader reader, int maxChars) throws IOException {
         StringBuilder text = new StringBuilder(128);
@@ -284,8 +284,8 @@ public final class BatchImport {
         return text.toString();
     }
 
-    // Xác nhận đúng snapshot đã được đăng ký trong checkpoint;
-    // không giữ toàn bộ nội dung file trong heap.
+    // Confirm the exact snapshot registered in the checkpoint;
+    // do not hold the entire file contents in heap.
     private static String sourceSha256(Path input) throws IOException {
         final MessageDigest digest;
         try {
@@ -315,7 +315,7 @@ public final class BatchImport {
         Objects.requireNonNull(job);
         Objects.requireNonNull(store);
 
-        // File phải là snapshot bất biến, đăng ký từ trước cùng hash.
+        // File must be an immutable snapshot pre-registered with its hash.
         if (Files.size(input) > MAX_FILE_BYTES) {
             throw new IOException("SOURCE_FILE_TOO_LARGE");
         }
@@ -338,7 +338,7 @@ public final class BatchImport {
                 chunk.add(new RawRow(lineNo, line));
                 if (chunk.size() == BATCH_SIZE) {
                     store.commitChunk(job, checkpoint, List.copyOf(chunk));
-                    checkpoint = lineNo; // Chỉ sau khi commit trả về thành công.
+                    checkpoint = lineNo; // Only after commit returns successfully.
                     chunk.clear();
                 }
             }
@@ -354,15 +354,15 @@ public final class BatchImport {
 }
 ```
 
-**Giới hạn của lớp reader:** ví dụ tính SHA-256 bằng cách đọc tuần tự một lần trước khi chạy, rồi mở file lần nữa để xử lý. Cách này phát hiện file không khớp với hash đã đăng ký nhưng vẫn cần **snapshot nguồn bất biến** để tránh thay đổi giữa hai lượt đọc. Với dữ liệu nén, bổ sung giới hạn byte sau giải nén và giới hạn của parser. `readLimitedLine` chặn độ dài theo đơn vị ký tự Java; CSV thực tế cần parser hỗ trợ quote và giới hạn kích thước ngay trong parser.
+**Reader limitations:** the example computes SHA-256 in a full sequential pass before reopening the file for processing. This catches hash mismatches against the registered snapshot, yet still requires an **immutable source snapshot** to avoid modifications between the two reads. For compressed inputs, add decompressed byte limits and parser bounds. `readLimitedLine` bounds length in Java UTF-16 char units; real CSV needs a parser supporting quotes and size limits inside the parser itself.
 
-Trong ví dụ, reader mở file từ đầu và bỏ qua các dòng đã checkpoint. Cách này đơn giản nhưng lần resume muộn vẫn mất thời gian quét lại `O(last_line)`. Với file rất lớn, có thể lưu thêm **byte offset tại ranh giới bản ghi** hoặc manifest chunk bất biến; phải kiểm chứng offset thuộc đúng phiên bản nguồn và không cắt giữa ký tự UTF-8 hay bản ghi CSV đa dòng.
+Here the reader opens the file from the start and skips checkpointed lines. That is simple, though late resumes still spend `O(last_line)` scanning skipped rows. For huge files, store **byte offsets at record boundaries** or immutable chunk manifests; verify the offset belongs to the same source version and never splits a UTF-8 character or multiline CSV record.
 
-`List.copyOf(chunk)` tạo danh sách không thể thay đổi cấu trúc để truyền cho store; batch có số phần tử nhỏ và hữu hạn. Đây là bản sao có chủ đích để giữ quyền sở hữu dữ liệu trong lúc commit. Nếu store luôn xử lý đồng bộ và không giữ tham chiếu, có thể dùng phương án khác sau khi đo hiệu năng, nhưng không để danh sách bị xóa trước khi transaction hoàn tất.
+`List.copyOf(chunk)` creates an unmodifiable list passed to the store; each batch has a small, bounded element count. This defensive copy preserves ownership during commit. If the store always executes synchronously without retaining references, another strategy may be used after benchmarking, provided the list is never cleared before the transaction finishes.
 
-## 7. JDBC và PostgreSQL: commit dữ liệu, quarantine, checkpoint cùng lúc
+## 7. JDBC and PostgreSQL: Committing Data, Quarantine, and Checkpoint Together
 
-Adapter dưới đây minh họa phần quan trọng nhất của phương án: **một transaction cho cả batch**. Để dễ theo dõi, phần SQL được ghi trực tiếp trong mã; ứng dụng thực nên tách cấu hình kết nối, migration, retry và metric.
+The adapter below demonstrates the core principle: **one transaction per batch**. For clarity, SQL sits inline in the code; real applications should separate connection configuration, migrations, retries, and metrics.
 
 ```java
 import javax.sql.DataSource;
@@ -446,7 +446,7 @@ public final class JdbcBatchStore implements BatchImport.BatchStore {
         try (Connection db = dataSource.getConnection()) {
             db.setAutoCommit(false);
             try {
-                // Chặn hai worker cùng tiến một source.
+                // Prevent two workers from advancing the same source concurrently.
                 long stored = readCheckpoint(db, job, true);
                 if (stored != expectedPreviousLine) {
                     throw new IllegalStateException("Stale checkpoint");
@@ -504,32 +504,32 @@ public final class JdbcBatchStore implements BatchImport.BatchStore {
 }
 ```
 
-Phần mã này dựa trên `DataSource` được cấu hình từ bên ngoài và ba bảng SQL đã tạo. Một chương trình ứng dụng sẽ tạo `Job(sourceId, sourceHash, "csv-v1")`, `JdbcBatchStore(dataSource)` rồi gọi `BatchImport.run(path, job, store)`.
+This code expects an externally configured `DataSource` and the three SQL tables created above. An application runner creates `Job(sourceId, sourceHash, "csv-v1")` and `JdbcBatchStore(dataSource)`, then calls `BatchImport.run(path, job, store)`.
 
-Để xác định `sourceHash`, có thể tính SHA-256 khi đưa file vào staging bất biến bằng `MessageDigest` và lưu giá trị đó cùng metadata công việc. Khi restart, cần tính/đối chiếu lại hash của snapshot hoặc xác thực version ID bất biến của object storage **trước** khi tiếp tục. Không tạo `source_id` mới cho mỗi lần retry cùng một nguồn.
+To determine `sourceHash`, compute SHA-256 with `MessageDigest` when staging the file into immutable storage and store it with the job metadata. On restart, recompute/compare the snapshot hash or verify the immutable object-storage version ID **before** resuming. Never generate a new `source_id` on each retry of the same source.
 
-**Các chi tiết quan trọng:**
+**Key details:**
 
-- `SELECT ... FOR UPDATE` khóa hàng tiến độ trong transaction. Nếu hai worker cùng chạy một `source_id`, worker thứ hai phải kiểm tra checkpoint mới sau khi có khóa, rồi dừng nếu trạng thái không còn khớp.
-- `ON CONFLICT DO NOTHING` là lớp phòng vệ với khóa kỹ thuật; tính đúng đắn chính dựa trên **nguồn bất biến + cùng giao dịch + checkpoint có khóa**. Nếu có yêu cầu phát hiện dữ liệu không nhất quán khi trùng key, có thể kiểm tra thêm nội dung và báo lỗi thay vì bỏ qua.
-- `COMMIT` thất bại hoặc kết nối bị ngắt đúng lúc commit tạo ra kết quả **không chắc chắn từ phía client**. Không lập tức coi mọi transaction đã rollback; khi restart, hãy đọc checkpoint bền vững và kiểm tra kết quả.
-- Một lần chạy thất bại vì `SQLException` **không được đưa dòng đó vào quarantine**. Toàn bộ batch rollback, giữ lại khả năng retry.
-- Bộ mã lỗi validation phải ổn định và được kiểm soát. Không nhét stack trace, toàn bộ exception hoặc dữ liệu nhạy cảm vào log; `raw_line` chỉ được lưu ở quarantine theo quyền truy cập riêng.
-- Mã JDBC minh họa không bao gồm timeout truy vấn, connection pool, metric, cancellation, quản trị khóa hoặc retry có backoff. Đây là phần phải bổ sung trong ứng dụng production.
+- `SELECT ... FOR UPDATE` locks the progress row inside the transaction. If two workers run the same `source_id`, the second checks the latest checkpoint after acquiring the lock and aborts if stale.
+- `ON CONFLICT DO NOTHING` is a defensive guard on technical keys; primary correctness rests on **immutable source + single transaction + locked checkpoint**. If you must detect inconsistent data on key collisions, inspect contents and throw instead of ignoring.
+- Failed `COMMIT` or connection drops right at commit leave an **indeterminate outcome from the client's view**. Never assume the transaction rolled back; on restart, read the durable checkpoint and inspect state.
+- A run failing with `SQLException` **must never put those rows into quarantine**. The whole batch rolls back, preserving retryability.
+- Validation error codes must be stable and controlled. Never dump stack traces, full exceptions, or sensitive data into logs; store `raw_line` only in access-controlled quarantine.
+- This illustrative JDBC code omits query timeouts, connection pooling, metrics, cancellation, lock management, and backoff retries—all required in production.
 
-**Giới hạn phạm vi atomicity:** ở thiết kế này, ba bảng đều thuộc một database. Nếu output còn gửi email, HTTP request, message broker hoặc file bên ngoài, các tác động đó **không nằm trong cùng transaction JDBC**. Hãy dùng outbox hoặc API hỗ trợ idempotency key khi cần, và kiểm thử thêm cửa sổ lỗi giữa hai hệ thống.
+**Atomicity scope limit:** here all three tables reside in one database. If outputs also send emails, HTTP requests, broker messages, or external files, those side effects **are outside the JDBC transaction**. Use an outbox or idempotency-key-enabled APIs where needed, and test failure windows between systems.
 
-## 8. Theo dõi tiến độ và đối soát bằng SQL
+## 8. Tracking Progress and Reconciling with SQL
 
-Sau khi chạy xong file mẫu, dùng các truy vấn sau để kiểm tra trạng thái:
+After processing the sample file, run these queries to inspect state:
 
 ```sql
--- Checkpoint cho một nguồn bất biến.
+-- Checkpoint for an immutable source.
 SELECT source_id, source_hash, parser_version, last_line
 FROM batch_progress
 WHERE source_id = :source_id;
 
--- Bản ghi hợp lệ theo vùng.
+-- Valid records by region.
 SELECT region, COUNT(*) AS row_count,
        SUM(amount_cents) AS total_amount_cents
 FROM accepted_orders
@@ -537,13 +537,13 @@ WHERE source_id = :source_id
 GROUP BY region
 ORDER BY region;
 
--- Bản ghi bị cách ly, chỉ lấy metadata an toàn.
+-- Quarantined records, retrieving only safe metadata.
 SELECT line_no, reason_code
 FROM quarantined_rows
 WHERE source_id = :source_id
 ORDER BY line_no;
 
--- Số dòng đã được ghi nhận ở cả hai nhánh.
+-- Row counts recorded across both branches.
 SELECT
     (SELECT COUNT(*) FROM accepted_orders
      WHERE source_id = :source_id) AS valid_rows,
@@ -551,9 +551,9 @@ SELECT
      WHERE source_id = :source_id) AS quarantined_rows;
 ```
 
-Các placeholder `:source_id` mang tính minh họa; với JDBC `PreparedStatement` cần dùng dấu `?` và truyền tham số tương ứng. Không nối trực tiếp định danh nguồn vào chuỗi SQL.
+`:source_id` placeholders are illustrative; in JDBC `PreparedStatement`, use `?` and bind parameters. Never concatenate source identifiers into SQL strings.
 
-Với file mẫu, kết quả cuối:
+With the sample file, final state is:
 
 ```text
 batch_progress.last_line = 6
@@ -570,44 +570,44 @@ aggregate:
   HCM -> 1000
 ```
 
-Bất biến đếm dòng sau khi hoàn tất nguồn:
+Row-count invariant after completing the source:
 
 \[
 \text{validRows} + \text{quarantinedRows}
 = \text{lastLine} = 6
 \]
 
-Đối với một file trống, các số bằng 0. Bất biến này có ý nghĩa trong ví dụ vì **mỗi dòng được phân loại đúng một lần** và không có dòng nào bị cố ý loại khỏi cả hai nhánh. Với pipeline có bước `filter` bỏ qua dữ liệu hợp lệ theo quy tắc, cần thêm nhóm `filteredRows` hoặc một loại trạng thái đã xử lý khác để đối soát:
+For an empty file, all counts are 0. This invariant holds here because **each line is classified exactly once** and no line is intentionally excluded from both branches. In pipelines with a `filter` step that excludes rule-valid rows, add `filteredRows` or another processed status to reconcile:
 
 \[
 \text{inputRows} =
 \text{acceptedRows} + \text{quarantinedRows} + \text{filteredRows}
 \]
 
-Trong triển khai thật, kiểm tra luôn tính **đầy đủ theo danh tính dòng**, không chỉ so sánh tổng số đếm. Hai bảng có thể vô tình chứa cùng một `(source_id, line_no)` và thiếu một dòng khác nhưng tổng số vẫn đúng. Có thể dùng một bảng trạng thái duy nhất với ràng buộc một dòng một trạng thái, hoặc truy vấn phát hiện ID trùng/gap, rồi bổ sung constraint/kiểm thử.
+In real deployments, verify **row-identity completeness** as well, not just total counts. Two tables might accidentally both contain `(source_id, line_no)` while missing another line, yielding the same sum. Use a single status table enforcing one status per row, or run queries detecting duplicate/missing IDs, backed by constraints and tests.
 
-## 9. Thử nghiệm lỗi giữa ghi kết quả và checkpoint
+## 9. Testing Failures Between Output Writes and Checkpointing
 
-Để chứng minh checkpoint có tác dụng, phải **tiêm lỗi** ở ranh giới giao dịch và chạy lại bằng một worker mới. Không đủ nếu chỉ nhìn log “Đã ghi 3 bản ghi”.
+To prove checkpoints work, **inject faults** at transaction boundaries and restart with a fresh worker. Reading logs saying "Wrote 3 records" is insufficient.
 
-### Ma trận lỗi bắt buộc
+### Mandatory Fault Matrix
 
-| Điểm lỗi | Trạng thái bền vững sau lỗi | Điều cần xảy ra khi restart |
+| Fault point | Durable state after failure | Expected behavior on restart |
 |---|---|---|
-| Trước khi mở transaction đầu | Chưa có kết quả, checkpoint 0 | Đọc lại từ dòng 1 |
-| Sau khi insert dòng 1–3, **trước COMMIT** | Transaction rollback; checkpoint vẫn 0 | Xử lý lại 1–3, không để bản ghi mồ côi |
-| **Sau COMMIT batch 1**, trước khi worker nhận xác nhận | Kết quả dòng 1–3 và checkpoint 3 đã bền vững | Đọc checkpoint 3 và bắt đầu từ dòng 4 |
-| Giữa lúc ghi batch 2, trước COMMIT | Batch 1 đã commit, batch 2 rollback; checkpoint 3 | Chạy lại 4–6 |
-| Sau COMMIT batch 2 | Tất cả kết quả và checkpoint 6 đã bền vững | Chạy lại trở thành no-op |
-| Lỗi kết nối khi nhận phản hồi COMMIT | Client chưa biết commit thành công hay không | Truy vấn checkpoint trạng thái mới, sau đó quyết định phát lại |
-| Hai worker đồng thời xử lý cùng source | Chỉ một worker được tiến checkpoint | Worker còn lại gặp stale checkpoint và dừng/reload |
-| Parser từ chối dòng lỗi | Quarantine được commit cùng checkpoint | Dòng lỗi không làm kẹt job, không mất bằng chứng |
+| Before opening first transaction | No outputs, checkpoint 0 | Read again from line 1 |
+| After inserting lines 1–3, **before COMMIT** | Transaction rolls back; checkpoint still 0 | Reprocess 1–3, leaving no orphan records |
+| **After COMMIT of batch 1**, before worker receives ACK | Lines 1–3 and checkpoint 3 durable | Read checkpoint 3 and start from line 4 |
+| Mid-write of batch 2, before COMMIT | Batch 1 committed, batch 2 rolled back; checkpoint 3 | Rerun lines 4–6 |
+| After COMMIT of batch 2 | All results and checkpoint 6 durable | Rerun becomes a no-op |
+| Connection error receiving COMMIT response | Client unsure whether commit succeeded | Query latest checkpoint state, then decide replay |
+| Two workers concurrently processing same source | Only one worker advances checkpoint | Second hits stale checkpoint and stops/reloads |
+| Parser rejects invalid line | Quarantine committed with checkpoint | Bad row neither stalls job nor loses evidence |
 
-Với batch 1, một transaction hợp lệ **không bao giờ** để lộ trạng thái đã commit chỉ có `accepted_orders` nhưng thiếu `quarantined_rows` hoặc thiếu cập nhật checkpoint. Test integration nên truy vấn từ **kết nối khác** sau khi process chết để xem dữ liệu thực sự bền vững.
+For batch 1, a valid transaction **must never** expose a committed state having `accepted_orders` without `quarantined_rows` or without the updated checkpoint. Integration tests should query from a **separate connection** after process termination to verify true durability.
 
-### Cách đặt điểm lỗi chính xác
+### Placing Fault Points Precisely
 
-Đừng tiêm lỗi bằng `Thread.sleep()` rồi hi vọng chương trình dừng đúng lúc. Thêm **fault hook chỉ trong môi trường test** tại các mốc:
+Do not inject failures using `Thread.sleep()` hoping the process stops at the right instant. Add **test-only fault hooks** at exact points:
 
 ```text
 BEFORE_TRANSACTION
@@ -617,11 +617,11 @@ AFTER_CHECKPOINT_UPDATE_BEFORE_COMMIT
 AFTER_DATABASE_COMMIT_BEFORE_RETURN
 ```
 
-Các hook nằm trong adapter transaction; test có thể kích hoạt ngoại lệ, đóng kết nối hoặc kết thúc process ở đúng mốc. Khi chỉ ném exception trong JVM, phần mã `catch` sẽ rollback, phù hợp để kiểm tra logic; muốn kiểm tra **crash thực sự**, phải khởi động tiến trình con, dừng nó và quan sát database độc lập. Cần có cả tình huống phản hồi commit bị mất, vì thời điểm đó không thể suy ra kết quả transaction từ ngoại lệ.
+Hooks live inside the transaction adapter; tests can throw exceptions, close connections, or terminate the process at exact points. Throwing an exception inside the JVM triggers the `catch` rollback path, which tests logic; to test **real crashes**, spawn a child process, kill it, and inspect the database independently. Include lost-commit-ACK cases too, because then commit status cannot be inferred from the exception.
 
-## 10. Bộ kiểm thử Java cho parser và đối soát
+## 10. Java Test Suite for Parser and Reconciliation
 
-Ví dụ JUnit 5 kiểm tra tính đúng của phân loại. Đây là mã mẫu để đưa vào dự án kiểm thử; bài thực hành chưa chạy bộ test thật trong môi trường này.
+JUnit 5 example verifying classification correctness. This is sample code for a test project; the exercise does not execute a live test suite in this environment.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -693,72 +693,72 @@ class BatchImportTest {
 }
 ```
 
-**Phạm vi của các unit test trên:** chúng kiểm tra parser và số liệu mong đợi, **không** tự chứng minh transaction hay khả năng restart. Bài kiểm tra hoàn chỉnh cần có thêm integration test với PostgreSQL và test harness điều khiển điểm lỗi, đảm bảo checkpoint và hai nhánh dữ liệu có cùng ranh giới commit.
+**Scope of these unit tests:** they verify the parser and expected counts, **not** transactions or restartability. Full verification requires integration tests against PostgreSQL and a fault-injection harness confirming that checkpoints and both data branches share the same commit boundary.
 
-### Kịch bản integration test đề xuất
+### Recommended Integration Test Scenarios
 
-1. Tạo database test sạch, chạy schema, chuẩn bị file nguồn mẫu bất biến và hash tương ứng.
-2. Chạy pipeline với `BATCH_SIZE=3` và fault hook `AFTER_DATABASE_COMMIT_BEFORE_RETURN` ở batch 1. Xác nhận từ một connection khác: checkpoint là 3, accepted 2 dòng, quarantine 1 dòng.
-3. Khởi động worker mới với **cùng source ID/hash/parser version**, chạy tới EOF. Xác nhận checkpoint 6, accepted 4, quarantine 2 và tổng đúng.
-4. Chạy lại lần thứ ba. Xác nhận tất cả kết quả, số lượng và checkpoint **không đổi**.
-5. Tiêm lỗi ở `AFTER_ALL_INSERTS_BEFORE_CHECKPOINT` của batch 2. Xác nhận các insert của batch 2 không xuất hiện sau rollback; restart lại phải phục hồi đúng.
-6. Sửa file nguồn nhưng giữ source ID: job phải từ chối do hash/version không khớp, không âm thầm bỏ qua những dòng đã checkpoint.
-7. Chạy hai worker trên cùng source và gây tranh chấp checkpoint. Xác nhận không tiến lệch và không ghi đôi hiệu ứng.
+1. Create a clean test database, apply the schema, and prepare the immutable sample file with its hash.
+2. Run the pipeline with `BATCH_SIZE=3` and fault hook `AFTER_DATABASE_COMMIT_BEFORE_RETURN` on batch 1. Verify from a separate connection: checkpoint is 3, accepted has 2 rows, quarantine has 1 row.
+3. Start a new worker with the **same source ID/hash/parser version** and run to EOF. Verify checkpoint 6, accepted 4, quarantine 2, and exact totals.
+4. Run a third time. Verify all results, counts, and checkpoint remain **unchanged**.
+5. Inject a failure at `AFTER_ALL_INSERTS_BEFORE_CHECKPOINT` in batch 2. Verify batch 2 inserts do not appear after rollback; restarting recovers cleanly.
+6. Modify the source file while keeping the same source ID: the job must reject due to hash/version mismatch rather than silently skipping checkpointed lines.
+7. Run two workers on the same source to cause checkpoint contention. Confirm no skewed progress and no duplicate effects.
 
-Điều kiện “test pass” cần kiểm tra trạng thái **sau restart** và **sau một lần chạy lại nữa**, không chỉ kiểm tra rằng worker bị dừng thành công.
+A "test pass" condition must check state **after restart** and **after one more rerun**, not merely that the worker exited when faulted.
 
-## 11. Vận hành an toàn: batch size, retry và quan sát
+## 11. Safe Operations: Batch Size, Retries, and Observability
 
-Đầu tiên chọn batch size dựa trên thực nghiệm, chẳng hạn 500–2.000 bản ghi cho workload thực, rồi đo: thời gian transaction, bộ nhớ đỉnh, throughput, số connection, độ trễ checkpoint và chi phí replay. Giá trị 3 trong bài chỉ để dễ đặt điểm lỗi và đối soát.
+Pick initial batch sizes empirically—such as 500–2,000 records for real workloads—and measure transaction duration, peak memory, throughput, connection count, checkpoint lag, and replay cost. Size 3 here only simplifies fault placement and reconciliation.
 
-| Thành phần | Giới hạn/cơ chế | Lý do |
+| Component | Limit/mechanism | Rationale |
 |---|---|---|
-| Reader | Giới hạn byte/file, ký tự/dòng, parser hợp lệ | Tránh cạn bộ nhớ khi gặp đầu vào xấu |
-| Batch buffer | Số dòng/byte tối đa | Không giữ toàn bộ file trong RAM |
-| Database write | Transaction timeout, connection pool, batch hợp lý | Tránh khóa dài và tăng tải đột biến |
-| Retry | Số lần, exponential backoff + jitter | Tránh retry storm khi sink lỗi |
-| Quarantine | Phân quyền, TTL, dung lượng/tenant, audit truy cập | Bảo vệ dữ liệu lỗi và kiểm soát chi phí |
-| Checkpoint | Khóa và compare-and-set | Tránh hai worker tiến cùng source |
-| Observability | Log mã lỗi, metric theo loại, trace theo stage | Chẩn đoán mà không lộ payload |
+| Reader | Byte/file limits, chars/line, strict parser | Prevents OOM on malformed inputs |
+| Batch buffer | Max rows/bytes | Avoids holding whole files in RAM |
+| Database write | Transaction timeout, connection pool, tuned batch | Prevents long locks and burst load |
+| Retry | Max attempts, exponential backoff + jitter | Prevents retry storms on sink outages |
+| Quarantine | Access control, TTL, per-tenant quota, access audit | Protects bad data and caps storage cost |
+| Checkpoint | Row locking and compare-and-set | Prevents two workers advancing one source |
+| Observability | Log error codes, typed metrics, stage traces | Enables diagnosis without leaking payloads |
 
-Nếu một nguồn có nhiều bản ghi lỗi liên tục, quarantine có thể tăng rất nhanh. Cần quota, báo động và chính sách tạm dừng/quarantine file hoặc job khi vượt ngưỡng; không bỏ qua bản ghi lỗi rồi vẫn xác nhận tiến độ một cách âm thầm.
+If a source emits sustained invalid records, quarantine can grow rapidly. Set quotas, alerts, and policies to pause/quarantine the file or job past a threshold; never ignore bad rows while silently advancing progress.
 
-### Tên tín hiệu giám sát và ngữ nghĩa
+### Monitoring Signal Names and Semantics
 
-| Tín hiệu | Định nghĩa | Gợi ý cảnh báo |
+| Signal | Definition | Alert suggestion |
 |---|---|---|
-| `batch_input_rows_total` | Số dòng được worker thử đọc, có thể tăng lại sau retry | Throughput giảm bất thường |
-| `batch_committed_rows_total` | Số dòng của batch đã commit được instrumentation ghi nhận | Không khớp đối soát DB kéo dài |
-| `batch_quarantined_rows_total` | Số dòng lỗi theo mã, theo chính sách đếm đã định | Tỉ lệ lỗi vượt ngưỡng |
-| `batch_checkpoint_line` | Checkpoint bền vững hiện tại của một nguồn | Đứng yên quá lâu trong khi còn input |
-| `batch_commit_duration_seconds` | Histogram thời gian giao dịch | p95/p99 tăng |
-| `batch_retry_total` | Số lần retry do lỗi tạm thời | Retry bùng phát |
+| `batch_input_rows_total` | Rows worker attempted to read; may re-increment on retry | Abnormal throughput drop |
+| `batch_committed_rows_total` | Committed batch rows recorded by instrumentation | Prolonged mismatch vs. DB reconciliation |
+| `batch_quarantined_rows_total` | Error rows by code under defined counting policy | Error rate exceeds threshold |
+| `batch_checkpoint_line` | Current durable checkpoint for a source | Stalled while input remains |
+| `batch_commit_duration_seconds` | Histogram of transaction duration | Rising p95/p99 |
+| `batch_retry_total` | Retries caused by transient failures | Retry burst |
 
-Không thêm `source_id`, `order_id` hay `line_no` của từng dòng làm nhãn metric nếu số giá trị không giới hạn; dùng nhãn `pipeline`, `stage`, `outcome` và `reason_code` thuộc danh mục đã duyệt. Log có thể chứa `source_id` và số dòng khi đã được phân quyền phù hợp, nhưng tránh ghi `raw_line`.
+Do not put `source_id`, `order_id`, or per-row `line_no` in metric labels if values are unbounded; use approved low-cardinality labels like `pipeline`, `stage`, `outcome`, and `reason_code`. Logs may contain `source_id` and line numbers under proper access controls, while avoiding logging `raw_line`.
 
-Khi cần trace, tạo span theo **batch hoặc stage** (`read`, `validate`, `write`, `checkpoint`), không nhất thiết một span cho từng dòng. Với retry, giữ cùng `run_id` cho đơn vị công việc và tạo `attempt_id` mới, giúp điều tra mà không thay đổi khóa dedup.
+When tracing, create spans by **batch or stage** (`read`, `validate`, `write`, `checkpoint`), not necessarily per line. On retries, keep the same `run_id` for the logical work and generate a new `attempt_id`, aiding investigation without altering dedup keys.
 
-### Chuyển từ bài thực hành sang streaming/phân tán
+### Moving from This Exercise to Streaming/Distributed Processing
 
-Pipeline file trong bài có thứ tự dòng cố định. Khi chuyển sang Kafka/streaming:
+The file pipeline here has fixed line order. When moving to Kafka/streaming:
 
-- Checkpoint thường là offset **theo partition**; tiến độ chỉ được xác nhận qua các bản ghi liên tiếp đã có kết quả bền vững. Xử lý song song có thể hoàn thành ngoài thứ tự.
-- Quarantine (hoặc DLQ) cần một định danh sự kiện ổn định và chính sách ghi bền vững trước khi xác nhận tiến độ; bản thân DLQ cũng có nguy cơ gửi trùng khi retry.
-- Với join/window, ngoài offset còn có **state**, watermark và dữ liệu đến muộn. Phục hồi state phải nhất quán với kết quả output đã công bố.
-- Nhiều worker cần cơ chế sở hữu partition, fencing hoặc checkpoint compare-and-set để tránh worker cũ ghi muộn.
-- Nếu sink, DLQ và checkpoint nằm ở các hệ thống khác nhau, giao dịch JDBC không còn bao phủ tất cả. Khi đó cần thiết kế lại điều kiện commit và idempotency end-to-end.
+- Checkpoints are typically offsets **per partition**; progress advances only across contiguous durably resolved records. Parallel processing may finish out of order.
+- Quarantine (or DLQ) needs a stable event identifier and durable write policy before advancing progress; DLQs themselves risk duplicates on retry.
+- With joins/windows, besides offsets there are **state**, watermarks, and late-arriving data. State recovery must stay consistent with published outputs.
+- Multiple workers need partition ownership, fencing, or compare-and-set checkpoints to prevent stale workers from writing late.
+- When sink, DLQ, and checkpoints live in separate systems, JDBC transactions no longer cover all of them. Redesign commit conditions and end-to-end idempotency accordingly.
 
-Những điểm này không làm thay đổi nguyên tắc cơ bản: **tiến độ phải phản ánh kết quả đã xử lý bền vững theo một hợp đồng cụ thể**, và replay phải có cách nhận diện tác động đã hoàn tất.
+These differences do not alter the fundamental rule: **progress must reflect durably processed outcomes under an explicit contract**, and replays must be able to recognize already-completed effects.
 
-## 12. Bài tập mở rộng
+## 12. Extension Exercises
 
-Sau khi hoàn thành phiên bản cơ bản, nâng cấp pipeline theo từng mức:
+After completing the baseline version, upgrade the pipeline progressively:
 
-1. **Có bước lọc hợp lệ:** bỏ qua các đơn hàng có `amountCents=0` theo quy tắc nghiệp vụ, nhưng vẫn ghi trạng thái `filtered` để đối soát mọi dòng.
-2. **Có join danh mục:** thêm bảng tham chiếu vùng hoặc sản phẩm, xác định điều gì xảy ra khi khóa join không tồn tại; phân biệt lỗi dữ liệu với lỗi dịch vụ dimension.
-3. **Có kiểm tra trùng nghiệp vụ:** hai dòng khác nhau cùng `orderId` nhưng khác số tiền; định nghĩa chính sách chọn, từ chối hoặc quarantine, và đưa vào kiểm thử.
-4. **Có nơi cách ly ngoài database:** chuyển raw lỗi tới một kho có kiểm soát. Thiết kế outbox/dedup để bản ghi lỗi không bị mất khi crash giữa ghi DB và gửi quarantine.
-5. **Có resume nhanh:** lưu byte offset hoặc manifest chunk để không cần quét lại các dòng cũ, nhưng vẫn bảo đảm offset gắn với source version và parser record boundary.
-6. **Có nhiều file cùng job:** lưu checkpoint theo từng nguồn, tổng hợp báo cáo khi mọi file hoàn tất, định nghĩa chính sách đối soát khi một file lỗi.
+1. **Valid filtering step:** exclude orders with `amountCents=0` by business rule while recording a `filtered` status to reconcile all lines.
+2. **Catalog join:** add a region or product reference table, define what happens when join keys are absent, and distinguish data errors from dimension service failures.
+3. **Business duplicate check:** two distinct lines share `orderId` with different amounts; define selection, rejection, or quarantine policies and test them.
+4. **External quarantine:** route raw error rows to a controlled external store. Design an outbox/dedup mechanism so error records are not lost on crashes between DB commit and quarantine delivery.
+5. **Fast resume:** persist byte offsets or chunk manifests to avoid rescanning old lines, ensuring offsets bind to source version and parser record boundaries.
+6. **Multi-file jobs:** track checkpoints per source, aggregate reports once all files complete, and define reconciliation policies when one file fails.
 
-**Tiêu chí hoàn thành bài thực hành:** chạy lần đầu cho kết quả 4 dòng hợp lệ, 2 dòng quarantine, tổng `HN=1200` và `HCM=1000`, checkpoint 6; sau các điểm crash và restart, kết quả cuối vẫn như vậy; source/parser khác bị từ chối resume; lỗi hạ tầng không bị biến thành lỗi dữ liệu; buffer và quarantine được quản lý tài nguyên; log và metric đủ để tìm nguyên nhân nhưng không làm lộ nội dung nhạy cảm.
+**Practice completion criteria:** the first run yields 4 valid rows, 2 quarantined rows, totals `HN=1200` and `HCM=1000`, checkpoint 6; across all crash points and restarts, final results match; mismatched source/parser refuses resume; infrastructure failures never become data errors; buffers and quarantine enforce resource limits; logs and metrics enable root-cause diagnosis without exposing sensitive contents.

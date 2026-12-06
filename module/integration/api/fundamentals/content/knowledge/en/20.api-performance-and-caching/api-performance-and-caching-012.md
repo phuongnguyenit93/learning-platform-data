@@ -1,62 +1,62 @@
-# Đo hiệu năng theo phân vị và kiểm tra API với tải đại diện
+# Measuring Performance by Percentiles and Testing APIs with Representative Load
 
-> **Chương:** Hiệu năng, bộ nhớ đệm và sử dụng tài nguyên  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Performance, Caching, and Resource Utilization  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một API cung cấp kết quả học tập có độ trễ trung bình chỉ **180 ms**, nhưng vào giờ cao điểm một số học viên phải chờ hơn **5 giây** và đôi khi gặp timeout. Nhóm phát triển cho biết benchmark đạt “1.000 requests/giây”, song phần lớn request thử nghiệm là GET từ cache, trong khi người dùng thực thường tìm kiếm với bộ lọc nhiều điều kiện, cập nhật hồ sơ, kiểm tra quyền theo tenant và tải chứng chỉ.
+An exam-results API boasts a mean latency of only **180 ms**, yet at peak hours some learners wait over **5 seconds** or hit timeouts. The engineering team reports a benchmark of "1,000 requests/second," yet most test traffic consisted of cached GETs—while real users run multi-condition searches, update profiles, trigger tenant permission checks, and download certificates.
 
-Cả hai kết luận “API nhanh” và “API chịu được 1.000 RPS” đều có thể **không đại diện cho trải nghiệm tích hợp thật** nếu cách đo, tập request hoặc dữ liệu thử nghiệm không đúng.
+Both claims—"the API is fast" and "the API handles 1,000 RPS"—can **fail to reflect real integration experience** if measurement methods, request mixes, or test data miss reality.
 
-Bài học này trả lời hai câu hỏi gắn chặt với nhau:
+This lesson answers two tightly linked questions:
 
-1. **Đo như thế nào?** Cần xem phân phối độ trễ, nhất là p50, p95, p99, song song với tỷ lệ thành công, lỗi và timeout.
-2. **Đo trong điều kiện nào?** Cần tái hiện hợp lý tỷ lệ endpoint, người dùng, tenant, dữ liệu, cache, authentication, biến động tải, các phụ thuộc và hành vi retry.
+1. **How should we measure?** Track latency distributions—especially p50, p95, and p99—alongside success rates, errors, and timeouts.
+2. **Under what conditions?** Faithfully reproduce endpoint mixes, users, tenants, datasets, caches, authentication, load dynamics, dependencies, and retry behaviors.
 
-Theo phạm vi `INTEGRATION_API_FUNDAMENTALS`, API là **hợp đồng giao tiếp giữa các hệ thống** gồm request–response, dữ liệu, HTTP, lỗi, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Đo hiệu năng chỉ có giá trị khi **đúng hành vi hợp đồng**: không tính một phản hồi `429` hay `500` như một nghiệp vụ thành công, không bỏ qua phân quyền để tăng RPS, và không coi `202 Accepted` là tác vụ đã hoàn tất.
+Within `INTEGRATION_API_FUNDAMENTALS`, APIs act as **communication contracts between systems** spanning request–response, data, HTTP, errors, security, reliability, performance, and compatibility. Performance testing is meaningful only when **contract behavior holds**: never count `429` or `500` as business successes, never bypass authorization to boost RPS, and never treat `202 Accepted` as completed business work.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **latency percentile**, đọc và diễn giải p50/p95/p99 mà không nhầm với trung bình hoặc giá trị cực đại.
-2. Chọn **mốc đo**: client end-to-end, gateway, service, time-to-first-byte và thời gian hoàn thành tác vụ bất đồng bộ.
-3. Nhận diện sai lệch từ **mẫu nhỏ, percentile aggregation, timeout, coordinated omission** và việc chỉ đo request thành công.
-4. Thiết kế **workload đại diện** theo route mix, dữ liệu, tenant, cache, credential, phân phối tham số, nhịp tải và tỷ lệ lỗi.
-5. Phân biệt **offered load, completed throughput, goodput, concurrency** và thời gian xếp hàng.
-6. Chọn đúng bài kiểm tra: baseline, load, stress, spike, soak và kiểm thử suy giảm khi dependency lỗi.
-7. Đọc số liệu để tìm bottleneck về CPU, database, cache, network, queue, quota hoặc downstream.
-8. Viết một **test plan có thể tái lập**, tiêu chí đạt/không đạt và báo cáo minh bạch cho consumer/đội vận hành.
+1. Explain **latency percentiles** and interpret p50/p95/p99 without confusing them with averages or maxima.
+2. Pick **measurement milestones**: client end-to-end, gateway, service, time-to-first-byte, and async completion time.
+3. Spot distortions from **small sample sizes, percentile averaging, timeouts, coordinated omission**, and measuring only successes.
+4. Design **representative workloads** covering route mix, data shape, tenants, caching, credentials, parameter distributions, arrival patterns, and error rates.
+5. Distinguish **offered load, completed throughput, goodput, concurrency**, and queue wait time.
+6. Select the right test type: baseline, load, stress, spike, soak, and dependency fault injection.
+7. Read metrics to diagnose bottlenecks across CPU, databases, caches, networks, queues, quotas, and downstreams.
+8. Write a **reproducible test plan**, pass/fail gates, and transparent reports for consumers and operations.
 
-## 1. Đo hiệu năng là kiểm tra một lời hứa, không phải săn điểm benchmark
+## 1. Performance Measurement Tests a Promise, Not Chasing Benchmark Scores
 
-Một số phát biểu thường gặp:
+Common statements:
 
-> “GET chứng chỉ luôn dưới 100 ms.”
+> "Certificate GET is always under 100 ms."
 
-> “99% yêu cầu hợp lệ đọc danh sách hoàn tất trong 500 ms.”
+> "99% of valid list requests complete within 500 ms."
 
-> “Trong giờ cao điểm, hệ thống xử lý 300 thao tác hữu ích/s với tỷ lệ lỗi dưới 0,5%.”
+> "At peak hours, the system processes 300 useful operations/s with an error rate below 0.5%."
 
-Phát biểu đầu mang tính **tuyệt đối** và rất khó bảo đảm trong hệ thống phân tán. Hai phát biểu sau có thể kiểm thử được nếu công bố **cửa sổ đo, cách định nghĩa yêu cầu hợp lệ, điểm đo và workload**.
+The first statement is **absolute** and virtually impossible to guarantee in distributed systems. The next two are testable once you publish **measurement windows, eligibility rules, measurement points, and workloads**.
 
-Một phép thử tốt phải trả lời:
+Every solid test plan must answer:
 
-| Câu hỏi | Điều cần ghi rõ |
+| Question | What Must Be Specified |
 | --- | --- |
-| **Đo cái gì?** | HTTP endpoint, user journey hay tác vụ nghiệp vụ cuối cùng? |
-| **Từ đâu đến đâu?** | Request gửi từ client tới lúc nhận headers, đọc xong body hay commit? |
-| **Trong bao lâu?** | 5 phút ổn định, 1 giờ cao điểm, một ngày soak? |
-| **Ai gọi?** | Mobile, web, backend integration, bot nội bộ, tenant lớn/nhỏ? |
-| **Gửi yêu cầu nào?** | Tỷ lệ GET/POST/PATCH, payload, filter và response size thực tế? |
-| **Tải đến là bao nhiêu?** | RPS mục tiêu, burst, arrival pattern, concurrency? |
-| **Kết quả đúng là gì?** | Thành công HTTP, thành công nghiệp vụ, dữ liệu đúng quyền? |
-| **Đạt hay trượt?** | Ngưỡng latency/goodput/error/availability và ràng buộc an toàn. |
+| **What is measured?** | HTTP endpoint, user journey, or final business task? |
+| **From where to where?** | From client send until headers arrive, body finishes reading, or commit completes? |
+| **For how long?** | 5 minutes steady, 1 hour peak, or 24-hour soak? |
+| **Who is calling?** | Mobile, web, backend integration, internal bots, large/small tenants? |
+| **What requests?** | Real mix of GET/POST/PATCH, payloads, filters, and response sizes? |
+| **How much load?** | Target RPS, bursts, arrival pattern, concurrency? |
+| **What counts as right?** | HTTP success, business success, authorized data? |
+| **Pass or fail?** | Thresholds for latency/goodput/errors/availability and safety constraints. |
 
-Một benchmark đẹp nhưng không trả lời được những câu hỏi này **không đủ để chứng minh API đáp ứng nhu cầu tích hợp**.
+A shiny benchmark failing to answer these questions **cannot prove an API meets integration needs**.
 
-## 2. Định nghĩa thời gian phản hồi trước khi đo phân vị
+## 2. Define Response-Time Milestones Before Measuring Percentiles
 
-### 2.1. Các mốc không giống nhau
+### 2.1. Milestones Differ
 
 ```mermaid
 sequenceDiagram
@@ -65,30 +65,30 @@ sequenceDiagram
     participant G as Gateway
     participant A as API Service
     participant D as Data Store
-    C->>G: Gửi request
-    G->>A: Route, kiểm credential
-    A->>D: Chờ connection / query
-    D-->>A: Dữ liệu
-    A-->>G: Headers và body đầu tiên
+    C->>G: Send request
+    G->>A: Route, check credentials
+    A->>D: Wait connection / query
+    D-->>A: Data
+    A-->>G: Headers and initial body
     G-->>C: First byte / headers
-    Note over C: Mốc TTFB
-    G-->>C: Phần body còn lại
-    Note over C: Mốc đọc xong response
+    Note over C: TTFB milestone
+    G-->>C: Remaining body bytes
+    Note over C: Response read complete milestone
 ```
 
-Những chỉ số có thể được gọi chung là “API latency” nhưng có ý nghĩa khác nhau:
+Several metrics get loosely called "API latency" despite measuring different spans:
 
-- **Client end-to-end response time:** từ lúc client bắt đầu request theo công cụ đến lúc đọc xong phản hồi, bao gồm mạng và truyền body.
-- **TTFB — Time To First Byte:** đến khi client nhận byte đầu tiên của response theo mốc đo; đặc biệt hữu ích khi body lớn/streaming.
-- **Gateway request duration:** thời gian gateway xử lý và trao đổi với upstream theo điểm đo của gateway.
-- **Service request duration:** thời gian tại ứng dụng; có thể chưa bao gồm queue ở gateway hoặc mạng client.
-- **Dependency latency:** database query, cache lookup, HTTP call sang service khác.
-- **Queue wait:** thời gian chờ slot/worker/connection trước khi thật sự xử lý.
-- **Async completion latency:** từ lúc job được tiếp nhận đến khi kết thúc nghiệp vụ; khác response time của `202`.
+- **Client end-to-end response time:** from request initiation per tool until the full response is read, including network and body transfer.
+- **TTFB — Time To First Byte:** until the client receives the first response byte per tool definition; valuable for large or streamed bodies.
+- **Gateway request duration:** time from gateway receipt through upstream exchange per gateway probes.
+- **Service request duration:** application-internal execution; often excludes gateway queues and client networks.
+- **Dependency latency:** DB queries, cache lookups, outbound HTTP calls.
+- **Queue wait:** time waiting for a worker/slot/connection before active processing starts.
+- **Async completion latency:** from job acceptance until business completion—distinct from `202` response time.
 
-**Không cộng bừa tất cả span tracing**: nhiều span chồng lấn. Khi phân tích request chậm cần tìm **critical path**, và nói rõ mốc nào được thu thập.
+**Never blindly sum tracing spans**: spans overlap. Diagnose slow requests by finding the **critical path**, stating explicitly which milestone was measured.
 
-### 2.2. Không tráo “phản hồi nhanh” với “nghiệp vụ xong nhanh”
+### 2.2. Do Not Swap "Fast Acceptance" with "Fast Business Completion"
 
 ```http
 POST /v1/certificate-requests HTTP/1.1
@@ -109,29 +109,29 @@ Content-Type: application/json
 }
 ```
 
-Nếu POST trả trong 90 ms, con số này là **admission latency**. Nếu worker phát hành chứng chỉ sau 45 giây, **completion latency** khoảng 45 giây. Một báo cáo chỉ ghi p95 POST = 90 ms không nói được người dùng chờ bao lâu để có chứng chỉ.
+If POST replies in 90 ms, that is **admission latency**. If workers issue the certificate 45 seconds later, **completion latency** is ~45 seconds. Reporting only `POST p95 = 90 ms` hides how long users actually wait for certificates.
 
-## 3. Phân vị p50, p95, p99 được tính như thế nào?
+## 3. How Are p50, p95, and p99 Computed?
 
-Một **phân vị** của latency là ngưỡng mà một tỷ lệ đã định các quan sát nằm ở hoặc dưới ngưỡng đó, theo **quy ước ước lượng** cụ thể.
+A latency **percentile** is the threshold at or below which a stated share of observations falls under a specific **estimation rule**.
 
-Với \(n\) quan sát đã sắp xếp tăng dần:
+Given \(n\) observations sorted ascending:
 
 \[
 t_{(1)} \le t_{(2)} \le \dots \le t_{(n)}
 \]
 
-Một định nghĩa kinh nghiệm đơn giản là **nearest-rank**:
+A simple rule of thumb is **nearest-rank**:
 
 \[
 P_p = t_{(\lceil p n\rceil)}
 \]
 
-trong đó \(p=0{,}50\), \(0{,}95\) hoặc \(0{,}99\), và \(n>0\). Một số thư viện sử dụng nội suy hoặc histogram/t-digest nên kết quả ở mẫu nhỏ có thể hơi khác. **Phải ghi rõ cách tính** khi đối chiếu những bộ công cụ khác nhau.
+where \(p=0.50\), \(0.95\), or \(0.99\), and \(n>0\). Some tools use linear interpolation or histograms/t-digests, producing slightly different values on small samples. **Document the exact method** when comparing tools.
 
-### 3.1. Ví dụ 20 request
+### 3.1. 20-Request Example
 
-Giả sử độ trễ (ms) đã sắp xếp:
+Sorted latencies (ms):
 
 ```text
   1:  80     6:  95    11: 110    16: 150
@@ -141,509 +141,509 @@ Giả sử độ trễ (ms) đã sắp xếp:
   5:  92    10: 108    15: 130    20: 900
 ```
 
-Theo nearest-rank:
-- p50: vị trí \(\lceil0{,}50\times20\rceil=10\) → **108 ms**.
-- p95: vị trí \(\lceil0{,}95\times20\rceil=19\) → **400 ms**.
-- p99: vị trí \(\lceil0{,}99\times20\rceil=20\) → **900 ms**.
+Using nearest-rank:
+- p50: rank \(\lceil0.50\times20\rceil=10\) → **108 ms**.
+- p95: rank \(\lceil0.95\times20\rceil=19\) → **400 ms**.
+- p99: rank \(\lceil0.99\times20\rceil=20\) → **900 ms**.
 
-**Giới hạn:** với chỉ 20 request, p99 thực chất phụ thuộc giá trị **lớn nhất của mẫu**. Không nên dùng 20 mẫu để cam kết p99 production. Kết quả phù hợp cho bài tập toán, không đủ độ tin cậy cho một SLO nghiêm túc.
+**Limitation:** with just 20 requests, p99 collapses onto the **single maximum sample**. Never cite 20 samples to commit production p99 SLOs—helpful for arithmetic, unreliable for SLAs.
 
-### 3.2. Cách đọc một phát biểu p95
+### 3.2. Reading a p95 Statement Accurately
 
-“p95 latency = 420 ms” gần với ý rằng **95% quan sát thuộc tập đo** không quá 420 ms theo quy tắc tính. Nó **không** nói:
-- Mọi request đều dưới 420 ms.
-- 5% còn lại chỉ chậm hơn một chút.
-- Hệ thống đạt 95% thành công nếu lỗi/timeout bị loại khỏi mẫu.
-- Mọi endpoint/tenant có p95 tương tự.
-- Giá trị 420 ms đúng cho mọi cửa sổ tương lai.
+"p95 latency = 420 ms" means **95% of observations in the measured dataset** did not exceed 420 ms under the chosen estimator. It does **not** mean:
+- Every request stays under 420 ms.
+- The remaining 5% are only slightly slower.
+- The system is 95% successful if failures/timeouts were excluded.
+- Every endpoint or tenant shares 420 ms.
+- 420 ms holds automatically in every future window.
 
-**Phân vị là mô tả phân phối quan sát**, không phải lời hứa tuyệt đối.
+**Percentiles describe an observed distribution**, not an absolute guarantee.
 
-## 4. Vì sao trung bình có thể tạo cảm giác giả về tốc độ?
+## 4. Why Averages Create a False Sense of Speed
 
-Giả sử 100 request:
-- 95 request mất **100 ms**;
-- 4 request mất **800 ms**;
-- 1 request mất **5.000 ms**.
+Suppose 100 requests:
+- 95 requests take **100 ms**;
+- 4 requests take **800 ms**;
+- 1 request takes **5,000 ms**.
 
-Độ trễ trung bình:
+Mean latency:
 
 \[
-\bar{t}=\frac{95\times100+4\times800+1\times5.000}{100}
+\bar{t}=\frac{95\times100+4\times800+1\times5,000}{100}
 =177\ \text{ms}
 \]
 
-Theo nearest-rank:
+Using nearest-rank:
 
-| Chỉ số | Giá trị | Điều diễn đạt |
+| Metric | Value | Meaning |
 | --- | ---: | --- |
-| Mean | **177 ms** | Trung bình tất cả thời gian của 100 mẫu. |
-| p50 | **100 ms** | Ít nhất nửa mẫu không vượt 100 ms. |
-| p95 | **100 ms** | 95 mẫu đầu đều 100 ms. |
-| p99 | **800 ms** | Mẫu thứ 99 là 800 ms. |
-| Max | **5.000 ms** | Trường hợp chậm nhất thực tế trong mẫu. |
+| Mean | **177 ms** | Arithmetic average across all 100 samples. |
+| p50 | **100 ms** | At least half of samples ≤ 100 ms. |
+| p95 | **100 ms** | First 95 samples are all 100 ms. |
+| p99 | **800 ms** | Sample 99 is 800 ms. |
+| Max | **5,000 ms** | Actual slowest request observed. |
 
-Đội phát triển chỉ công bố mean = 177 ms sẽ không cho consumer biết **một request mất 5 giây**. Nhưng chỉ công bố p99 = 800 ms cũng bỏ qua outlier 5 giây.
+Publishing only mean = 177 ms hides **a 5-second request**. Even publishing p99 = 800 ms omits the 5-second outlier.
 
-Đối với luồng nhiều API call, một số trường hợp đuôi chậm có thể quyết định trải nghiệm của cả workflow. Hãy quan sát **p50 + p95 + p99 + timeout/error rate + max khi cần** thay vì chọn một số làm đẹp báo cáo.
+In multi-call workflows, rare slow tails dominate user experience. Inspect **p50 + p95 + p99 + timeout/error rate + max where relevant** instead of picking one flattering number.
 
-## 5. p99 khác “thời gian tệ nhất” và khác “99% mọi tương lai”
+## 5. p99 Differs from "Worst Case" and "99% of All Future Traffic"
 
-p99 là phân vị của **mẫu đã thu thập**; giá trị cực đại có thể cao hơn nhiều. Khi phân phối thay đổi do tải, cache, deployment hoặc một provider bên ngoài, p99 tương lai cũng có thể thay đổi.
+p99 describes the **collected sample**; maxima can sit far higher. As traffic, cache warmth, deploys, or external providers shift, future p99 shifts too.
 
-### 5.1. Đuôi phân phối và ngoại lệ
+### 5.1. Distribution Tails and Outliers
 
-Một spike p99 có thể do:
-- Pool kết nối DB cạn;
-- Lock wait;
-- Cache miss cho key rất nóng;
-- Garbage collection;
-- DNS/TLS connect lại;
-- Downstream timeout;
-- Retry lồng nhau;
-- Rate limit;
-- Replica lag hoặc yêu cầu read-after-write phải chờ.
+A p99 spike can come from:
+- Exhausted DB connection pools;
+- Lock waits;
+- Cache misses on ultra-hot keys;
+- Garbage collection pauses;
+- DNS/TLS reconnects;
+- Downstream timeouts;
+- Nested retries;
+- Rate limiting;
+- Replica lag or read-after-write waits.
 
-Không kết luận “code của endpoint chậm” chỉ từ p99; cần trace/metrics cùng thời điểm.
+Never blame "endpoint code got slow" from p99 alone; correlate traces and metrics in the same window.
 
-### 5.2. Xem percentile theo cửa sổ thời gian
+### 5.2. Inspect Percentiles Across Fine Time Windows
 
-Nếu p95 mỗi phút là 200 ms trong 59 phút nhưng một phút còn lại p95 = 5 giây, p95 toàn giờ có thể che sự cố ngắn này. Dashboard nên có:
-- Cửa sổ ngắn để phát hiện spike;
-- Cửa sổ dài để đánh giá SLO;
-- Số request từng bucket;
-- Error/timeout cùng thời điểm;
-- Route, vùng, tenant tier và cache hit/miss.
+If p95 sits at 200 ms for 59 minutes yet spikes to 5 seconds during minute 60, an hourly p95 blurs over that incident. Dashboards need:
+- Short windows to spot spikes;
+- Long windows for SLO evaluation;
+- Request counts per bucket;
+- Co-occurring errors and timeouts;
+- Breakdowns by route, region, tenant tier, and cache hit/miss.
 
-Tránh báo “p95 của tháng” mà không biết những giờ cao điểm nguy hiểm đã bị trung bình hóa ra sao.
+Avoid reporting "monthly p95" without seeing how peak-hour degradation was smoothed away.
 
-## 6. Không lấy trung bình các p95/p99 để tính phân vị chung
+## 6. Never Average Node p95/p99s to Compute Global Percentiles
 
-**Sai phổ biến:** lấy p95 từng node rồi tính trung bình số học để báo p95 toàn hệ thống.
+**Common mistake:** taking each node's p95 and averaging them arithmetically for cluster p95.
 
-Vì **phân vị không có tính chất cộng tuyến tính**, công thức:
+Because **percentiles do not combine linearly**,
 
 \[
 \frac{P_{95,\mathrm{nodeA}}+P_{95,\mathrm{nodeB}}}{2}
 \]
 
-**không** nói lên p95 của tất cả request.
+**does not** equal the p95 across all requests.
 
-### 6.1. Ví dụ phản chứng bằng số lượng mẫu khác nhau
+### 6.1. Counterexample with Unequal Sample Counts
 
-- Node A xử lý **9.900 request**, tất cả 100 ms.
-- Node B xử lý **100 request**, tất cả 5.000 ms.
+- Node A serves **9,900 requests**, all 100 ms.
+- Node B serves **100 requests**, all 5,000 ms.
 
-p95 riêng:
+Individual p95s:
 - A: 100 ms.
-- B: 5.000 ms.
+- B: 5,000 ms.
 
-Trung bình p95 hai node = **2.550 ms**.
+Mean of both p95s = **2,550 ms**.
 
-Nhưng toàn hệ thống có **10.000 request**, trong đó **99%** là 100 ms. p95 tổng theo nearest-rank là **100 ms**, không phải 2.550 ms.
+Yet cluster-wide there are **10,000 requests**, with **99%** at 100 ms. True global nearest-rank p95 is **100 ms**, not 2,550 ms.
 
-Cũng không thể sửa sai chỉ bằng cách “lấy p95 trọng số theo RPS”: các phân vị của từng tập **không chứa đủ thông tin** để khôi phục phân vị của tập hợp.
+Even "RPS-weighted averaging of p95s" fails: per-node percentiles **discard the distribution shape** needed to reconstruct the combined quantile.
 
-### 6.2. Cách tổng hợp đúng
+### 6.2. Proper Aggregation
 
-Nếu cần p95 toàn cụm:
-- Thu thập **các quan sát gốc** trong phạm vi hợp lý; hoặc
-- **Gộp histogram với bucket tương thích**; hoặc
-- Dùng cấu trúc tóm tắt phân phối hỗ trợ merge, với sai số/điều kiện được biết rõ.
+To get cluster-wide p95:
+- Aggregate **raw observations** where feasible; or
+- **Merge compatible histogram buckets**; or
+- Use mergeable distribution sketches with documented error bounds.
 
-Histogram độ phân giải thấp có thể làm ước lượng p99 không chính xác. Cần công bố bucket boundaries, số lượng mẫu và cách tính nếu dùng cho cam kết SLO.
+Coarse histogram buckets distort p99. Publish bucket boundaries, sample counts, and aggregation algorithms for SLO commitments.
 
-### 6.3. Không làm mất phân phối khi xuất báo cáo
+### 6.3. Preserve Distributions When Exporting Data
 
-Một CSV chỉ có `nodeId, p95, count` không đủ để tính p95 toàn cluster. Nếu cần aggregation, lưu raw observations, bucket counts hoặc mergeable sketch theo chuẩn nội bộ, đồng thời kiểm soát cardinality/cost.
+A CSV containing only `nodeId, p95, count` cannot yield cluster p95. Export raw observations, bucket counts, or mergeable sketches while controlling cardinality and cost.
 
-## 7. Cỡ mẫu, độ bất định và độ tin cậy của phân vị
+## 7. Sample Size, Uncertainty, and Percentile Confidence
 
-Một chỉ số p99 trên 100 request phụ thuộc vài mẫu đuôi; trên 10.000 request thường có cơ sở hơn nhưng vẫn bị ảnh hưởng bởi **mức độ đại diện và phụ thuộc giữa các request**.
+p99 over 100 requests rests on a single tail sample; over 10,000 requests it stabilizes better, yet still depends on **representativeness and correlation across requests**.
 
-### 7.1. Không có “số mẫu tối thiểu” cố định cho mọi tình huống
+### 7.1. No Universal Fixed "Minimum Sample Count"
 
-Độ tin cậy phụ thuộc:
-- Mức phân vị muốn đo: p99 khó hơn p50;
-- Phân phối latency và độ biến động;
-- Tỷ lệ lỗi/timeout;
-- Số mẫu **có hiệu lực**;
-- Traffic theo giờ/ngày;
-- Tương quan giữa request cùng client/tenant;
-- Độ chính xác yêu cầu cho quyết định;
-- Thuật toán histogram/sketch.
+Confidence depends on:
+- Target quantile: p99 needs far more samples than p50;
+- Latency variance and skewness;
+- Error/timeout rates;
+- **Valid** sample count;
+- Hourly/daily traffic cycles;
+- Correlation among calls from the same client/tenant;
+- Required precision for the decision;
+- Histogram/sketch algorithm.
 
-Không thể khẳng định “cứ 1.000 request là đủ cho p99” trong mọi sản phẩm. Có thể dùng nhiều lần chạy, khoảng tin cậy/bootstrap thích hợp hoặc phân tích độ nhạy khi cần suy luận thống kê, nhưng không xem việc lấy thêm mẫu là thay thế cho workload đại diện.
+Never claim "1,000 requests always suffices for p99" across every product. Use repeated runs, confidence intervals/bootstrapping, or sensitivity checks where rigor is needed—never treating big sample counts as a substitute for realistic workloads.
 
-### 7.2. Nhìn cả số mẫu dưới từng nhánh
+### 7.2. Check Sample Counts per Slice
 
-Nếu endpoint A chiếm 95% traffic và endpoint B chiếm 5%, p99 gộp dễ phản ánh chủ yếu A. p99 của B cần số mẫu **riêng cho B**. Tương tự khi phân nhóm cache miss, tenant lớn hoặc phiên dùng mobile network.
+If endpoint A carries 95% of traffic and endpoint B carries 5%, overall p99 mostly reflects A. Measuring B's p99 requires adequate samples **for B specifically**—likewise for cache misses, large tenants, or mobile networks.
 
-### 7.3. Không chọn percentile sau khi nhìn kết quả chỉ để “đạt”
+### 7.3. Never Pick the Percentile After Seeing the Results
 
-Trước bài test, hãy chốt:
-- Metric và percentile;
-- Ngưỡng/SLI;
-- Khoảng thời gian;
-- Điều kiện tải;
-- Số mẫu/độ tin cậy cần thiết;
-- Cách xử lý lỗi và timeout.
+Before running tests, lock in:
+- Metrics and target percentiles;
+- SLI thresholds;
+- Measurement windows;
+- Load conditions;
+- Sample sizes / confidence requirements;
+- How errors and timeouts are handled.
 
-Nếu sau chạy mới đổi từ p99 sang p90 vì p99 xấu, kết luận không còn trung thực.
+Dropping from p99 to p90 after seeing a bad run compromises reporting integrity.
 
-## 8. Lỗi, timeout và các quan sát bị thiếu
+## 8. Errors, Timeouts, and Missing Observations
 
-Một bài test có **9.000 response thành công dưới 200 ms** và **1.000 timeout sau 10 giây**. Nếu thống kê latency chỉ trên 9.000 request thành công, p99 có thể rất đẹp, trong khi **10% request không hoàn tất thành công**.
+A test logs **9,000 successes under 200 ms** and **1,000 timeouts at 10 seconds**. Reporting latency across the 9,000 successes alone produces a gorgeous p99 while **10% of requests failed**.
 
-### 8.1. Phải tách ba kết quả
+### 8.1. Separate Three Outcomes
 
-| Kết quả | Ví dụ | Cần ghi nhận |
+| Outcome | Examples | What to Record |
 | --- | --- | --- |
-| **Response thành công** | 200/201/202 với ngữ nghĩa đúng. | Latency theo mốc đã chọn, body, business status khi phù hợp. |
-| **Response lỗi HTTP** | 429, 500, 503, 504, 403. | Latency của lỗi, mã/nhóm lỗi, tỷ lệ và nguyên nhân. |
-| **Không có response hợp lệ** | Network timeout, TLS failure, connection reset. | Deadline, thời gian quan sát đến timeout, loại lỗi và attempt count. |
+| **Successful response** | `200`/`201`/`202` with valid semantics. | Latency at defined milestone, payload, business status if relevant. |
+| **HTTP error response** | `429`, `500`, `503`, `504`, `403`. | Error latency, status/code, error rate, root cause. |
+| **No valid response** | Network timeout, TLS error, connection reset. | Configured deadline, elapsed time until abort, failure type, attempts. |
 
-Không đưa toàn bộ HTTP 4xx vào “availability error” mà không có taxonomy: `400` do client gửi dữ liệu sai có thể được loại khỏi SLI provider theo contract. Nhưng **không loại 429/503 chỉ vì chúng làm số xấu**; định nghĩa error budget phải rõ và nhất quán.
+Do not lump every HTTP `4xx` into provider "availability errors" blindly: client-malformed `400`s may be excluded per contract. However, **never drop `429`/`503` just to pretty up numbers**—define error budgets cleanly and consistently.
 
-### 8.2. Quan sát bị cắt (*censoring*)
+### 8.2. Censored Observations
 
-Một request có timeout tại 5 giây cho biết nó **chưa thành công trước 5 giây**, không cho biết thời gian thực nó cần nếu được chờ vô hạn. Việc gán timeout = 5.000 ms, loại bỏ hoàn toàn hoặc coi là “success 5.000 ms” đều có ý nghĩa khác nhau.
+A request timing out at 5 seconds tells us it **did not succeed within 5 seconds**—not how long it would have taken with infinite patience. Recording timeouts as 5,000 ms, omitting them completely, or mixing them with `200`s alters results differently.
 
-Thiết kế tốt:
-- Báo **timeout count/rate** riêng;
-- Công bố latency distribution áp cho tập nào;
-- Với SLI “thành công trong ≤500 ms”, request timeout **không đạt**;
-- Không dùng latency của successful-only để tuyên bố “99% mọi request thành công nhanh”.
+Good practice:
+- Report **timeout counts/rates** explicitly;
+- State clearly which request subset latency distributions cover;
+- Against an SLI "succeeds within ≤500 ms," timeouts **fail**;
+- Never cite success-only percentiles to claim "99% of all requests succeed fast."
 
-### 8.3. SLI theo request hợp lệ có thể mạnh hơn p95 có điều kiện
+### 8.3. Eligible-Request Fast-Success Ratio Beats Conditional p95
 
-Ví dụ:
+Example:
 
 \[
 \text{Fast-success ratio} =
-\frac{\#\{\text{eligible request thành công trong }\le 500\mathrm{ms}\}}
-{\#\{\text{mọi eligible request}\}}
+\frac{\#\{\text{eligible requests succeeding within }\le 500\mathrm{ms}\}}
+{\#\{\text{all eligible requests}\}}
 \]
 
-Nếu 98% request thành công trong 500 ms, 1% lỗi và 1% timeout, thì tỷ lệ **fast success = 98%**, không được báo 99% chỉ vì p99 trong nhóm thành công rất thấp.
+If 98% succeed within 500 ms, 1% error, and 1% time out, **fast success = 98%**—never report 99% just because success-only p99 is low.
 
-## 9. Mốc đo client, gateway và service phải được đối chiếu
+## 9. Aligning Client, Gateway, and Service Measurements
 
-Một request có:
+A request records:
 - Client end-to-end: **800 ms**;
 - Gateway upstream duration: **650 ms**;
-- Application handler duration: **120 ms**;
+- App handler duration: **120 ms**;
 - DB query: **70 ms**.
 
-Khoảng chênh lệch có thể nằm ở gateway queue, network, proxying, TLS, connection acquisition hoặc truyền body. **Không thể xác định bằng cách trừ số một cách máy móc** nếu đồng hồ/mốc đo khác nhau và spans chồng lấn.
+Gaps can stem from gateway queueing, network transit, proxying, TLS, connection acquisition, or body transfer. **Never subtract numbers blindly** across differing clocks, milestones, or overlapping spans.
 
-### 9.1. Tracing để tìm critical path
+### 9.1. Tracing to Pinpoint the Critical Path
 
-Một trace hữu ích có:
+Useful traces include:
 - Request/correlation ID;
-- Route template, status, tenant tier hoặc workload class;
-- Thời gian gateway, authentication, authorization;
-- DB pool wait và query duration;
-- Downstream attempts và timeout;
-- Cache hit/miss;
-- Serialization và response write;
+- Route template, status, tenant tier, or workload class;
+- Gateway, authentication, and authorization durations;
+- DB pool wait and query execution;
+- Downstream attempts and timeouts;
+- Cache hits/misses;
+- Serialization and response write;
 - Retry attempts.
 
-Không đưa raw access token, email, tên người học hoặc dữ liệu nhạy cảm vào trace để “dễ debug”.
+Never record raw access tokens, emails, learner names, or sensitive PII in traces "for easy debugging."
 
-### 9.2. Đặt điểm phát tải đủ gần hoặc đủ giống người dùng
+### 9.2. Place Load Generators Realistically
 
-Một benchmark chạy ngay trong datacenter thường giảm RTT và packet loss; không nhất thiết đại diện người dùng di động vùng xa. Có thể cần hai phép đo:
-- **Server capacity test** từ vị trí ổn định để xác định bottleneck backend;
-- **End-user synthetic/real-user measurement** với điều kiện mạng đại diện để đánh giá trải nghiệm.
+In-datacenter benchmarks skip internet RTT and packet loss, misrepresenting remote mobile users. Often run two complementary tests:
+- **Server capacity tests** from stable nearby networks to expose backend bottlenecks;
+- **Synthetic/real-user end-to-end tests** across representative network profiles to measure UX.
 
-Không trộn hai loại rồi công bố một p95 không có định nghĩa.
+Never publish one unannotated p95 mixing both.
 
-## 10. Workload đại diện là gì?
+## 10. What Is a Representative Workload?
 
-Một workload đại diện là tập request, thứ tự/hành vi, dữ liệu và nhịp tải **phản ánh đủ sát nhu cầu cần kiểm chứng**. Không phải bản sao hoàn hảo production; nhưng phải minh bạch về các sai khác làm thay đổi kết luận.
+A representative workload reproduces request types, sequencing, data shapes, and arrival timing **closely enough to validate the claim at hand**. It needn't mirror production 100%, yet any simplifications that skew conclusions must be disclosed.
 
-Một API chứng chỉ có thể nhận:
-- 55% GET chi tiết;
-- 20% GET danh sách có filter và pagination;
-- 10% PATCH ghi chú;
-- 10% POST tiếp nhận cấp chứng chỉ;
-- 5% GET trạng thái operation.
+A certificate API might see:
+- 55% detail GETs;
+- 20% filtered/paginated list GETs;
+- 10% note PATCHes;
+- 10% async certificate-issuance POSTs;
+- 5% operation status GETs.
 
-Đây là **tỷ lệ minh họa**, không phải thống kê thật. Nếu test 100% GET chi tiết cached rồi tuyên bố đạt tải cho toàn API, kết quả có thể không liên quan đến workload vận hành.
+These are **illustrative proportions**, not real telemetry. Testing 100% cached detail GETs and claiming readiness for full traffic misleads everyone.
 
-### 10.1. Sáu chiều phải mô tả
+### 10.1. Six Dimensions to Specify
 
-1. **Operation mix:** route, method, trạng thái HTTP/kinh doanh.
-2. **Payload/data shape:** kích thước body, số item, độ phức tạp filter/sort.
-3. **Caller population:** user, tenant, role, client type, tỷ lệ phiên có quyền.
-4. **State:** dữ liệu đã tồn tại, mới tạo, vừa sửa, đã xóa, cache nóng/lạnh.
-5. **Arrival pattern:** phân phối thời điểm, tải cao/thấp, burst, concurrency.
-6. **Environment/dependencies:** DB size/index, mạng, config, provider quota, failures.
+1. **Operation mix:** routes, methods, HTTP/business outcomes.
+2. **Payload/data shape:** body sizes, item counts, filter/sort complexity.
+3. **Caller population:** users, tenants, roles, client classes, authorization rates.
+4. **State:** existing, newly created, modified, deleted records; cache warmth.
+5. **Arrival pattern:** timing distribution, off-peak/peak, bursts, concurrency.
+6. **Environment/dependencies:** DB scale/indexes, network, configs, provider quotas, failures.
 
-Nếu chỉ khớp RPS nhưng lệch năm chiều còn lại, workload vẫn có thể **không đại diện**.
+Matching RPS while missing the other five dimensions still gives an **unrepresentative** test.
 
-## 11. Xây operation mix theo hành trình người dùng
+## 11. Building Operation Mixes from User Journeys
 
-Một người dùng mở trang chứng chỉ có thể:
-1. Gọi GET hồ sơ;
-2. Gọi GET danh sách 20 chứng chỉ;
-3. Xem chi tiết một chứng chỉ;
-4. Có thể tải PDF;
-5. Có thể yêu cầu cấp chứng chỉ mới.
+A user opening a certificates page might:
+1. GET profile;
+2. GET 20-certificate list;
+3. Open one certificate detail;
+4. Possibly download PDF;
+5. Possibly request a new certificate.
 
-Thay vì phát các request độc lập hoàn toàn, hãy mô hình hóa **hành trình và điều kiện phụ thuộc**:
-- Chỉ một số người dùng mới thực hiện POST;
-- POST tạo resource mới và có thể kéo theo GET đọc sau ghi;
-- Client sau 202 có thể polling operation;
-- User chỉ tải PDF khi có chứng chỉ được quyền tải;
-- Request lỗi 401 không phải trường hợp thành công của journey.
+Instead of totally independent random calls, model **journeys and state dependencies**:
+- Only some users issue POSTs;
+- POSTs create resources followed by post-write reads;
+- `202` responses trigger status polling;
+- Users download PDFs only for permitted certificates;
+- `401` errors do not count as successful journey completions.
 
-### 11.1. Ví dụ workload matrix
+### 11.1. Sample Workload Matrix
 
-| Operation | Tỷ trọng request | Dữ liệu điển hình | Đường nóng có nguy cơ |
+| Operation | Share | Typical Payload | Likely Hot Path |
 | --- | ---: | --- | --- |
-| GET certificate by ID | 55% | 2–20 KiB, đa số có sẵn | Cache + DB read + authorization. |
-| GET certificate collection | 20% | Page 20–100 item, filter/sort | DB index + count + pagination. |
-| PATCH certificate note | 10% | JSON nhỏ, `If-Match` | Transaction, lock, audit event. |
-| POST issuance request | 10% | JSON nhỏ, `Idempotency-Key` | Admission + durable enqueue. |
-| GET operation status | 5% | JSON 1–4 KiB | Read state + polling/TTL. |
+| GET certificate by ID | 55% | 2–20 KiB, mostly existing | Cache + DB read + authorization. |
+| GET certificate collection | 20% | 20–100 item page, filter/sort | DB indexes + count + pagination. |
+| PATCH certificate note | 10% | Small JSON, `If-Match` | Transactions, locks, audit events. |
+| POST issuance request | 10% | Small JSON, `Idempotency-Key` | Admission + durable enqueue. |
+| GET operation status | 5% | 1–4 KiB JSON | State read + polling/TTL. |
 
-Đây là **một cấu hình thử nghiệm**; cần cập nhật theo telemetry thật, giữ thông tin tổng hợp không lộ PII. Nếu đang chuẩn bị ra mắt sản phẩm chưa có traffic, dùng ước lượng business journey có lý do và đánh dấu rõ giả định.
+This is an **illustrative test profile**; update from anonymized production telemetry without exposing PII. Pre-launch systems can estimate from expected business journeys and mark assumptions clearly.
 
-### 11.2. Một RPS giống nhau có thể gây chi phí rất khác
+### 11.2. Equal RPS Can Carry Vastly Different Costs
 
-GET cached 1 KiB có thể rẻ hơn một POST tạo báo cáo và gọi ba provider. Thông lượng “300 RPS” không tự mô tả CPU, DB writes hay external quotas. Khi kiểm thử tải đại diện phải cân nhắc **cost-weighted operation mix** và tổng nghiệp vụ hoàn tất.
+A 1 KiB cached GET costs pennies compared to a report POST calling three providers. "300 RPS" reveals little about CPU, DB writes, or external quotas. Representative load tests weigh **cost-weighted operation mixes** and completed business outcomes.
 
-## 12. Dữ liệu kiểm thử phải có quy mô và phân phối đúng
+## 12. Test Data Must Match Production Scale and Distribution
 
-Một database staging có **1.000 record** khác xa production có **50 triệu record**. Query plan, cardinality, index selectivity, cache residency, sort và pagination có thể thay đổi theo kích thước.
+A staging DB with **1,000 rows** behaves nothing like production with **50 million rows**. Query plans, cardinality, index selectivity, cache residency, sorting, and pagination all shift with scale.
 
-### 12.1. Những đặc điểm dữ liệu cần mô phỏng
+### 12.1. Data Characteristics to Model
 
-- Tổng số resource và số resource mỗi tenant;
-- Tỷ lệ active/archived/deleted;
-- Độ dài các trường text, kích thước JSON/file;
-- Giá trị null, số trường tùy chọn;
-- Số quan hệ course–learner–certificate;
-- Selectivity của filter như `status`, `issuedAt`, `courseId`;
-- Phân phối page depth: trang đầu, trang sâu, cursor tiếp;
-- Độ nhiều của khóa hot/học viên đông hoạt động;
-- Số tenant lớn so với tenant nhỏ;
-- Việc cập nhật làm invalidation cache/index.
+- Total resources and resources per tenant;
+- Active/archived/deleted ratios;
+- Text field lengths and JSON/file sizes;
+- Null ratios and optional fields;
+- Course–learner–certificate fan-out;
+- Filter selectivity (`status`, `issuedAt`, `courseId`);
+- Page depth distribution: page 1 vs. deep pages/cursors;
+- Hot-key skew and high-activity learners;
+- Ratio of huge tenants to tiny tenants;
+- Mutation rates invalidating caches/indexes.
 
-**Không chỉ tạo một triệu bản ghi giống nhau.** Dữ liệu có phân phối sai khiến query plan và cache hit không phản ánh production.
+**Never clone one million identical rows.** Skewed or synthetic uniform data misleads query planners and exaggerates cache hits.
 
-### 12.2. An toàn dữ liệu thử nghiệm
+### 12.2. Test Data Safety
 
-Ưu tiên dữ liệu tổng hợp/anonymized đủ an toàn và được phép sử dụng. Không sao chép token, mật khẩu, email, ngày sinh hay kết quả học tập thật vào test environment thiếu kiểm soát. Nếu cần đặc tính thống kê của dữ liệu thật, có thể rút ra **phân phối tổng hợp không nhận diện cá nhân** theo quy trình dữ liệu được phép.
+Prefer synthetic or properly anonymized data approved for test use. Never copy live tokens, passwords, emails, birthdates, or real grades into loosely guarded staging environments. Extract **aggregated, non-identifying statistical distributions** when mirroring production shapes.
 
-## 13. Tenant, role và permission ảnh hưởng latency thật
+## 13. Tenants, Roles, and Permissions Affect Real Latency
 
-Trong API tích hợp đa tenant, kiểm soát truy cập có thể gồm:
-- Xác minh access token;
-- Đọc tenant membership;
-- Kiểm scope/action;
-- Kiểm ownership hoặc course assignment;
-- Áp row-level/object-level authorization;
-- Field projection theo quyền.
+Multi-tenant authorization can involve:
+- Verifying access tokens;
+- Loading tenant memberships;
+- Checking scopes/actions;
+- Verifying ownership or course assignments;
+- Enforcing row/object-level filters;
+- Applying field-level projections.
 
-Nếu benchmark bypass authn/authz hoặc dùng một user admin có toàn quyền, kết quả **không đại diện** cho một học viên/giảng viên bình thường.
+Benchmarking without authn/authz, or using one super-admin user everywhere, **fails to represent** normal learners or instructors.
 
-### 13.1. Phân phối tenant lệch thường quan trọng hơn tenant trung bình
+### 13.1. Tenant Skew Matters More Than Average Tenant Size
 
-Một số tenant có hàng triệu certificates, phần lớn tenant chỉ có vài trăm. Test chỉ một tenant nhỏ có thể che query scan ở tenant lớn; test chỉ tenant lớn có thể không phản ánh cache locality của tập tenant rộng. Có thể phân tầng:
-- Tenant nhỏ;
-- Tenant trung bình;
-- Tenant lớn;
-- Tenant “hot” có burst;
-- Tenant có role/relationship phức tạp.
+A few tenants hold millions of certificates while most hold hundreds. Testing only small tenants misses slow scans on huge tenants; testing only one huge tenant skews cache locality. Stratify tests across:
+- Small tenants;
+- Medium tenants;
+- Large tenants;
+- Bursting "hot" tenants;
+- Tenants with complex role hierarchies.
 
-Đừng gắn tenant ID nhạy cảm vào báo cáo công khai; dùng nhóm kích thước/tiers hoặc mã giả đã bảo vệ.
+Avoid exposing sensitive real tenant names in shared reports; label by size tiers or anonymized IDs.
 
-### 13.2. Không hy sinh quyền để đạt p99 đẹp
+### 13.2. Never Sacrifice Authorization for Better p99
 
-Một “fast path” lấy certificate theo ID mà bỏ tenant filter có thể nhanh nhưng sai. Test phải xác minh **không rò dữ liệu ngoài quyền**, kể cả trong cache, batch và pagination. Không coi mọi 403 là lỗi hiệu năng: cần phân loại request dự kiến bị từ chối và request hợp lệ.
+A "fast path" fetching certificates by ID without tenant checks is fast yet broken. Tests must continuously verify **zero unauthorized data leaks**, including across caches, batches, and pagination. Do not blindly flag intentional `403` rejections as performance failures; separate expected authorization denials from valid requests.
 
-## 14. Cache nóng, cache lạnh và cache miss phải được đo riêng
+## 14. Measure Warm Cache, Cold Cache, and Cache Misses Separately
 
-Nếu mọi request gửi cùng một `certificateId`, kết quả dễ đạt hit ratio 99,9% trên một key. Production với hàng triệu ID có thể có hit ratio thấp hơn.
+Repeating a single `certificateId` yields 99.9% cache hits. Production traffic spanning millions of IDs hits caches far less often.
 
-### 14.1. Ba pha hữu ích
+### 14.1. Three Useful Phases
 
-1. **Cold cache:** bắt đầu chưa có key trong cache, xem ảnh hưởng khởi động.
-2. **Warm-up:** cho cache/connection pool/JIT ổn định theo quy trình test.
-3. **Steady state:** đo trong cửa sổ tương đối ổn định, giữ tỷ lệ hit/miss có cơ sở.
+1. **Cold cache:** empty cache at startup, revealing startup amplification.
+2. **Warm-up:** bring caches, connection pools, and JIT to representative state per plan.
+3. **Steady state:** measure over a stable window with realistic hit/miss ratios.
 
-Không dùng warm-up như dữ liệu SLO chính nếu mục tiêu là steady-state; nhưng cũng **không giấu cold-start** nếu deploy thường xuyên hoặc cold cache là trải nghiệm quan trọng.
+Do not report warm-up anomalies as steady-state SLOs, yet **do not hide cold-start storms** if deploys restart pods often.
 
-### 14.2. Đo hit và miss riêng
+### 14.2. Measure Hits and Misses Separately
 
-Ví dụ:
-- p95 cache hit: 30 ms;
-- p95 cache miss: 450 ms;
-- Hệ thống có 90% hit.
+Example:
+- Cache hit p95: 30 ms;
+- Cache miss p95: 450 ms;
+- Hit rate: 90%.
 
-Không được tính p95 chung bằng \(0{,}9\times30+0{,}1\times450\). Cần gộp **toàn bộ phân phối quan sát**, không trung bình phân vị.
+Never compute combined p95 as \(0.9\times30+0.1\times450\). Combine the **underlying full observation distributions**—never average quantiles.
 
-### 14.3. Độ mới và quyền là điều kiện bắt buộc
+### 14.3. Freshness and Permissions Are Mandatory
 
-Khi test cache:
-- Cache key theo tenant/subject/authorization context đúng mức;
-- `Cache-Control`, `ETag`, `Vary` và TTL được áp đúng;
-- Ghi xong đọc lại không trả stale trái read-your-writes contract;
-- Thu hồi quyền không tiếp tục được phép đọc do cache Permit cũ;
-- Cache stampede không tạo DB overload.
+When testing caches:
+- Keys partition tenant/subject/auth contexts accurately;
+- `Cache-Control`, `ETag`, `Vary`, and TTLs obey policy;
+- Read-your-writes contracts aren't broken by stale cache hits;
+- Revoking permissions blocks stale permit reuse;
+- Cache stampedes don't overload the DB.
 
-Cache nhanh nhưng sai quyền hoặc sai độ mới **không đạt bài kiểm thử**.
+A fast cache violating permissions or freshness **fails the test**.
 
-## 15. Tải đại diện cần mô hình thời gian, không chỉ tổng số request
+## 15. Representative Load Models Timing, Not Just Request Totals
 
-Hai workload đều có 60.000 request/10 phút nhưng khác nhau:
-- A gửi đều 100 req/s;
-- B gửi phần lớn request trong vài đợt 1.000 req/s rồi yên lặng.
+Two workloads both send 60,000 requests in 10 minutes:
+- A sends steady 100 req/s;
+- B fires 1,000 req/s bursts separated by quiet gaps.
 
-Tổng request bằng nhau nhưng B có thể gây cạn connection pool, 429, queue và p99 rất cao.
+Total requests match, yet B can exhaust pools, trigger `429`s, grow queues, and spike p99.
 
-### 15.1. Các đặc trưng nhịp tải cần xét
+### 15.1. Arrival Characteristics to Model
 
-- Tải nền trong giờ thấp;
-- Giờ cao điểm;
-- Burst khi bắt đầu buổi học/đăng ký;
-- Thao tác đồng loạt sau thông báo;
-- Scheduled jobs (đồng bộ cuối ngày);
-- Retry traffic sau sự cố;
-- Sự kiện marketing/ra mắt;
-- Traffic từ partner có schedule riêng.
+- Off-peak baseline;
+- Peak hours;
+- Bursts at class/registration open times;
+- Synchronized spikes after notifications;
+- Scheduled end-of-day partner sync jobs;
+- Post-outage retry waves;
+- Marketing launches;
+- Partner batch schedules.
 
-Nếu biết lịch tải thật, xây kịch bản theo **đỉnh và nhịp thực tế**, không chỉ average RPS ngày.
+Model **actual peaks and rhythms** when known, not 24-hour average RPS.
 
-### 15.2. Sự khác biệt giữa arrival rate và concurrency
+### 15.2. Arrival Rate vs. Concurrency
 
-Arrival rate là số request bắt đầu trên đơn vị thời gian; concurrency là số request cùng đang trong hệ thống tại một thời điểm. Cùng arrival rate nhưng khi latency tăng, **concurrency cần để duy trì tải cũng tăng** nếu hệ thống còn nhận request.
+Arrival rate is requests starting per second; concurrency is requests simultaneously in flight. At constant arrival rate, rising latency **raises required concurrency** if the system admits requests.
 
-Không gán “100 virtual users = 100 RPS” một cách mặc định; mỗi virtual user có think time, duration và workflow khác nhau.
+Never assume "100 virtual users = 100 RPS"; virtual user throughput varies with think time, response duration, and workflows.
 
-## 16. Open-loop và closed-loop: hai kiểu sinh tải
+## 16. Open-Loop vs. Closed-Loop Load Generation
 
-### 16.1. Closed-loop
+### 16.1. Closed-Loop
 
-Một virtual user:
-1. Gửi request;
-2. Đợi response;
-3. Có thể “think time”;
-4. Gửi request tiếp.
+A virtual user:
+1. Sends request;
+2. Waits for response;
+3. Sleeps for "think time";
+4. Repeats.
 
-Khi server chậm, người dùng ảo tự giảm tốc độ gửi. Mô hình này phù hợp cho một số tương tác người dùng thật, nhưng có thể **che tải đến** nếu dùng để chứng minh hệ thống chịu được một offered rate độc lập.
+When the server slows down, virtual users slow their send rate automatically. This mirrors interactive human users reasonably, yet **masks offered load** when testing independent arrival capacity.
 
-### 16.2. Open-loop
+### 16.2. Open-Loop
 
-Bộ tạo tải lên lịch request theo arrival rate đặt trước, ít phụ thuộc vào thời gian hoàn tất từng request. Nó giúp quan sát điều gì xảy ra khi offered rate **vượt capacity**: queue dài, lỗi tăng, goodput plateau.
+The generator schedules requests at a fixed arrival rate largely independent of response times. This exposes saturation clearly when offered rate **exceeds capacity**: queues grow, errors rise, goodput plateaus.
 
-Tuy nhiên, công cụ phải có đủ CPU/kết nối/virtual users để thực sự phát được tải theo lịch. Khi **load generator tự bão hòa**, số request thực phát thấp hơn mục tiêu và kết quả không còn chứng minh capacity của API.
+Ensure the generator has ample CPU, sockets, and workers to sustain the schedule. When **the load generator itself saturates**, actual sent RPS falls below target and invalidates API capacity claims.
 
-### 16.3. Coordinated omission
+### 16.3. Coordinated Omission
 
-**Coordinated omission** xảy ra khi công cụ đo/sinh tải vô tình **ngừng gửi hoặc không ghi nhận những request đáng lẽ đến trong thời gian hệ thống chậm**, làm histogram latency trông tốt hơn so với tác động của một arrival stream đã dự kiến.
+**Coordinated omission** happens when a load tool accidentally **pauses or omits scheduled arrivals while waiting on a slow response**, hiding how badly an independent arrival stream queues up.
 
-Ví dụ, generator định gửi 100 req/s nhưng trong một lần request chờ 5 giây, vòng lặp chặn không tạo những request tiếp theo. Chỉ request 5 giây được ghi nhận; các lần đến dự kiến bị bỏ qua không được thể hiện.
+For instance, aiming for 100 req/s, one 5-second stall blocks the loop from firing the next 499 requests; only one 5-second request gets recorded while skipped arrivals disappear from the histogram.
 
-Cách xử lý:
-- Chọn mô hình phát tải khớp traffic thật;
-- Dùng công cụ/schedule có thể phát theo arrival rate nếu kiểm tra capacity theo offered load;
-- Theo dõi `scheduled vs started vs completed vs dropped iterations`;
-- Cân nhắc cách ghi nhận latency đối với **scheduled arrivals** và hàng đợi;
-- Không gọi mọi closed-loop test là sai: nó có thể đúng với hành vi người dùng có think time, nhưng không trả lời mọi câu hỏi capacity.
+Mitigations:
+- Pick a load model matching real traffic;
+- Use arrival-rate schedulers when testing offered-load capacity;
+- Track `scheduled vs started vs completed vs dropped iterations`;
+- Account for **scheduled arrival delays** and queueing where tools support it;
+- Don't dismiss all closed-loop tests as wrong—they fit think-time human flows, just not every capacity question.
 
-## 17. Little's Law liên hệ throughput, latency và concurrency
+## 17. Little's Law Connects Throughput, Latency, and Concurrency
 
-Với một hệ thống ổn định và ranh giới đo thống nhất:
+For a steady-state system with consistent measurement boundaries:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
-- \(L\): số request trung bình **đang có trong hệ thống**;
-- \(\lambda\): throughput ổn định (request/s);
-- \(W\): thời gian trung bình request ở trong hệ thống (giây).
+Where:
+- \(L\): average requests **in the system**;
+- \(\lambda\): steady-state throughput (requests/s);
+- \(W\): average time a request spends in the system (seconds).
 
-Ví dụ throughput **400 req/s**, thời gian trung bình **0,25 giây**:
+At **400 req/s** throughput and **0.25 s** mean residence time:
 
 \[
-L=400\times0{,}25=100
+L=400\times0.25=100
 \]
 
-Trong điều kiện giả định, có khoảng **100 request trung bình in-flight** trong ranh giới đã đo.
+Under steady-state assumptions, roughly **100 requests are in flight on average** within that boundary.
 
-### 17.1. Ba lỗi thường gặp
+### 17.1. Three Common Mistakes
 
-1. Dùng **p95** thay \(W\), trong khi công thức dùng **trung bình**.
-2. Dùng **offered rate 800 req/s** khi service chỉ hoàn tất 400 req/s và backlog đang tăng; trạng thái không ổn định.
-3. Trộn thời gian end-to-end của client với concurrency chỉ đếm request trong service mà không tính queue/network cùng phạm vi.
+1. Substituting **p95** for \(W\), when the law requires the **mean**.
+2. Plugging in **offered rate 800 req/s** when the system only completes 400 req/s and backlogs grow (unstable system).
+3. Mixing client end-to-end time with server-only concurrency lacking matching queue/network boundaries.
 
-Little's Law giúp kiểm tra tính hợp lý của số liệu, **không phải** công thức đo p99 hoặc đảm bảo latency dưới tải quá khả năng.
+Little's Law sanity-checks measurements; it is **not** a p99 estimator or overload latency predictor.
 
-## 18. Chọn loại kiểm thử phù hợp mục tiêu
+## 18. Matching Test Types to Goals
 
-| Loại test | Mục tiêu | Kịch bản mẫu | Dấu hiệu cần theo dõi |
+| Test Type | Goal | Sample Scenario | Signals to Watch |
 | --- | --- | --- | --- |
-| **Baseline/smoke** | Xác minh test script, auth, correctness, nguồn đo. | Tải nhẹ, ít request, đầy đủ route. | Số request, status, data đúng. |
-| **Load test** | Đánh giá chất lượng tại mức tải dự kiến. | Tải ổn định mức giờ cao điểm. | p95/p99, goodput, error, resources. |
-| **Stress test** | Tìm điểm bão hòa và chế độ suy giảm. | Tăng RPS qua ngưỡng dự kiến. | Throughput plateau, 429/503, queue. |
-| **Spike test** | Kiểm tra burst nhanh và recovery. | Từ 100 lên 800 RPS rồi giảm. | Queue growth, recovery, autoscaling delay. |
-| **Soak/endurance** | Phát hiện vấn đề khi chạy lâu. | Tải ổn định nhiều giờ theo điều kiện cho phép. | Memory leak, pool exhaustion, disk/log growth. |
-| **Resilience/fault-injection** | Kiểm tra hành vi khi phụ thuộc chậm/lỗi. | DB replica lag, downstream timeout, cache failure. | Fail-safe, retries, deadline, time to recover. |
-| **Capacity planning** | Ước lượng giới hạn phục vụ có margin. | Nhiều mức load, đủ dữ liệu thực. | Goodput tối đa trong error/latency budget. |
+| **Baseline / smoke** | Verify scripts, auth, correctness, telemetry | Light traffic covering all routes | Counts, statuses, data accuracy |
+| **Load test** | Validate SLOs at expected traffic | Sustained peak-hour load | p95/p99, goodput, errors, resources |
+| **Stress test** | Find saturation point and failure modes | Ramp RPS past expected peak | Goodput plateau, `429`/`503`, queues |
+| **Spike test** | Test sudden bursts and recovery | Jump 100 → 800 RPS then drop | Queue growth, recovery, autoscale lag |
+| **Soak / endurance** | Catch long-running degradation | Sustained load for hours as allowed | Memory leaks, pool exhaustion, disk/log growth |
+| **Resilience / fault-injection** | Verify degradation under dependency failures | DB replica lag, downstream timeouts, cache loss | Fail-safe behavior, retries, deadlines, recovery |
+| **Capacity planning** | Size serving headroom safely | Stepped load levels at full scale | Max goodput within error/latency budgets |
 
-**Không chạy stress/spike gây ảnh hưởng production nếu chưa được phê duyệt và có biện pháp an toàn.** Công cụ tải phải dùng môi trường, tenant, quota và dữ liệu được phép. Ngay cả staging cũng có thể dùng chung DB hoặc provider với production.
+**Never run disruptive stress/spike tests against shared or production environments without explicit approval and guardrails.** Staging often shares DBs or external provider quotas with production.
 
-### 18.1. Mức tải phải có cơ sở
+### 18.1. Ground Load Levels in Evidence
 
-Ví dụ một sản phẩm dự đoán giờ cao điểm 300 RPS. Có thể kiểm:
+If peak forecast is 300 RPS, test tiers might be:
 - Baseline: 30 RPS;
-- Expected: 300 RPS;
+- Expected peak: 300 RPS;
 - Headroom: 390 RPS;
-- Spike: 600 RPS trong khoảng thời gian được phê duyệt.
+- Approved spike: 600 RPS briefly.
 
-Đây chỉ là **minh họa**, không phải bộ ngưỡng tiêu chuẩn. Mức thử phải căn cứ telemetry, tăng trưởng và điều kiện hạ tầng.
+These are **illustrative only**, not standard targets. Anchor loads to real telemetry, growth projections, and infra limits.
 
-## 19. Quy trình chạy một phép thử có thể tái lập
+## 19. Running a Reproducible Test
 
-### 19.1. Trước khi chạy
+### 19.1. Before Running
 
-- Chốt mục tiêu và tiêu chí đạt/không đạt.
-- Chốt môi trường, version, cấu hình feature flags.
-- Xác nhận dữ liệu, tenancy, role, token/credential test.
-- Kiểm sức khỏe DB, cache, queue, downstream và quota.
-- Đảm bảo load generator đủ năng lực.
-- Có kế hoạch dừng an toàn, người phụ trách và thời gian thử.
-- Thiết lập dashboard, trace sampling, metrics và logs.
-- Kiểm thử correctness của từng route bằng lượng tải nhỏ.
+- Lock objectives and pass/fail gates.
+- Record environment, build version, and feature flags.
+- Verify datasets, tenancy, roles, and test credentials.
+- Check health of DB, caches, queues, downstreams, and quotas.
+- Confirm load generator capacity.
+- Prepare emergency stop procedures, owners, and scheduled test window.
+- Verify dashboards, trace sampling, metrics, and logs.
+- Run a low-load correctness smoke test across all routes.
 
-### 19.2. Trong khi chạy
+### 19.2. During the Run
 
-- Warm-up và ramp-up theo lịch.
-- Ghi offered/started/completed requests; không chỉ RPS trả về.
-- Theo dõi p50/p95/p99 cùng rate lỗi/timeout.
-- Quan sát CPU, memory, DB connections, lock waits, cache hit, network, queue, provider throttle.
-- Theo dõi job/operation terminal completion nếu có 202.
-- Ghi thời điểm deploy, failover, GC hoặc cache invalidation.
-- Dừng khi vượt safety guardrails đã thỏa thuận.
+- Execute scheduled warm-up and ramp-up.
+- Record offered, started, and completed rates—not just returned RPS.
+- Watch p50/p95/p99 alongside error/timeout rates.
+- Monitor CPU, RAM, DB pools, locks, cache hits, network, queues, provider throttles.
+- Track terminal completion of `202` async jobs.
+- Note any deploys, failovers, GC storms, or cache invalidations.
+- Abort immediately if safety guardrails trip.
 
-### 19.3. Sau khi chạy
+### 19.3. After the Run
 
-- Chờ job nền kết thúc hoặc ghi rõ phần chưa hoàn tất.
-- Tổng hợp phân phối latency theo đúng phạm vi.
-- Tính goodput và success rate.
-- Đối soát số resource được tạo để phát hiện duplicate/mất dữ liệu.
-- Kiểm bất biến tenant/quyền, concurrency và idempotency.
-- Phân tích bottleneck, đề xuất một thay đổi có thể đo.
-- Lưu test config, dataset/version, dashboard và hạn chế trong kết luận.
+- Wait for background jobs to finish or explicitly report incomplete ones.
+- Merge latency distributions accurately within scope.
+- Compute goodput and success rates.
+- Reconcile created resources to catch duplicates or dropped writes.
+- Verify tenant/permission invariants, concurrency safety, and idempotency.
+- Diagnose bottlenecks and propose one measurable improvement.
+- Archive test config, dataset/version, dashboards, and limitations.
 
-## 20. Một kế hoạch tải minh họa bằng JSON
+## 20. Illustrative JSON Load Plan
 
-Đây là **đặc tả minh họa**, không phải format chuẩn của một công cụ:
+This is an **illustrative spec**, not a specific tool's native format:
 
 ```json
 {
@@ -676,11 +676,11 @@ Ví dụ một sản phẩm dự đoán giờ cao điểm 300 RPS. Có thể ki�
 }
 ```
 
-**Quan trọng:** dùng response của ứng dụng để xác minh nghiệp vụ và kiểm tra stop conditions bằng monitor được tích hợp với công cụ. Đặc tả không tự giới hạn tải nếu không có implementation thực thi. Nếu đang đo capacity với offered load độc lập, phải kiểm **actual started rate** khớp gần lịch mục tiêu và ghi dropped iterations.
+**Important:** verify business correctness from app responses and wire automated stop conditions to live monitoring. A JSON plan does not enforce safety unless backed by executable logic. For open-loop capacity checks, confirm **actual started rate** matches target schedule and record dropped iterations.
 
-## 21. Script tải tham khảo: lịch arrival rate và route mix
+## 21. Reference Load Script: Arrival Schedule and Route Mix
 
-Ví dụ dưới dùng cú pháp **k6 JavaScript** cho mục đích giảng dạy, chạy ở môi trường thử nghiệm được phép. Phải thay base URL, token, ID, dữ liệu và các điều kiện an toàn bằng tài nguyên test đã cấp.
+Example using **k6 JavaScript** syntax for authorized test environments. Replace base URL, tokens, IDs, data, and safety guards with your assigned test resources.
 
 ```js
 import http from "k6/http";
@@ -723,7 +723,7 @@ export default function () {
     Accept: "application/json"
   };
 
-  // Random mix chỉ minh họa tỷ lệ gần đúng khi đủ mẫu.
+  // Random mix illustrates approximate ratios over large samples.
   const x = Math.random();
   let response;
 
@@ -786,43 +786,43 @@ export default function () {
 }
 ```
 
-### 21.1. Điều phải sửa trước khi chạy thật
+### 21.1. Fixes Needed Before Running for Real
 
-Đoạn code **không phải load-test production sẵn dùng**:
+This snippet is **not production-ready load-test code**:
 
-- `BASE_URL` đang là domain ví dụ.
-- `ACCESS_TOKEN` phải là credential test có quyền tối thiểu; không hardcode secret.
-- Những ID và ETag cố định có thể dẫn đến 404/412, làm sai workload.
-- `Idempotency-Key` cố định khiến nhiều POST trùng một operation, không phản ánh số nghiệp vụ tạo mới.
-- Nếu nhiều VU sửa **cùng** tài nguyên, contention sai với workload dự kiến.
-- Dùng `Math.random()` cho route mix cần đủ mẫu và kiểm tỷ trọng thực tế.
-- Không mô hình hóa hành trình người dùng, timeout từng request, retry budget, pagination cursor, distribution dữ liệu và job completion.
-- Threshold toàn kịch bản dễ che p99 route nặng; cần threshold theo route và kiểm sự thành công nghiệp vụ.
-- Tải thực tế của generator có thể thấp hơn lịch nếu VU/cpu bị giới hạn; phải theo dõi `dropped_iterations` và request started rate.
-- Công cụ có thể mặc định xem một số status là failed; cần khai báo **expected response** cho 202/4xx nghiệp vụ có chủ đích thay vì cho tất cả request bị từ chối như success.
+- `BASE_URL` uses an example domain.
+- `ACCESS_TOKEN` must be a least-privilege test credential; never hardcode secrets.
+- Hardcoded IDs and ETags can trigger `404`/`412`, distorting the workload.
+- A fixed `Idempotency-Key` collapses all POSTs onto one operation instead of creating realistic business work.
+- Having all VUs PATCH the **same** resource exaggerates lock contention unrealistically.
+- `Math.random()` mix converges only with large sample counts; verify actual ratios.
+- Lacks user-journey sequencing, per-request timeouts, retry budgets, pagination cursors, data skew, and job completion checks.
+- Global thresholds mask heavy-route p99s; set per-route thresholds and verify business success.
+- Generator load can fall behind schedule if VUs/CPU cap out; monitor `dropped_iterations` and started rates.
+- Tools may default-classify certain statuses as failed; explicitly mark expected responses for `202` or intentional business `4xx`s without counting genuine rejections as successes.
 
-**Không dùng đoạn script này để phát tải vào môi trường thật chưa được phê duyệt.** Mục tiêu của nó là minh họa cấu trúc một bài test có lịch tải, route tags và phân vị.
+**Never run this script against unapproved live environments.** Its purpose is illustrating load schedules, route tags, and quantile thresholds.
 
-### 21.2. Một generator tốt phải tạo state hợp lệ
+### 21.2. Good Generators Maintain Valid State
 
-Với PATCH và POST, nên:
-1. Chuẩn bị tập resource/tenant được phép.
-2. Mỗi VU chọn resource thuộc scope của mình.
-3. Lấy ETag hiện tại rồi cập nhật có điều kiện nếu workflow yêu cầu.
-4. Tạo idempotency key mới cho mỗi **ý định nghiệp vụ mới**, giữ key khi **retry cùng ý định**.
-5. Lưu operation ID hợp lệ sau 202 để polling.
-6. Xác minh terminal status và tác dụng phụ cuối.
-7. Dọn dữ liệu test theo quy trình cho phép.
+For PATCH and POST:
+1. Pre-seed authorized resources/tenants.
+2. Assign each VU resources within its scope.
+3. Fetch current ETags before conditional updates when workflows require them.
+4. Generate fresh idempotency keys per **new business intent**, reusing the key only on **retries of that intent**.
+5. Capture operation IDs from `202` responses for polling.
+6. Verify terminal statuses and final side effects.
+7. Clean up test data per environment rules.
 
-Không “sửa test cho xanh” bằng cách bỏ If-Match, phân quyền hoặc validation.
+Never "fix a red test" by removing `If-Match`, authorization, or validation.
 
-## 22. Định nghĩa SLI và SLO có thể kiểm tra được
+## 22. Defining Testable SLIs and SLOs
 
-Một SLI cần chỉ rõ **tập eligible request** và điều kiện đạt. Ví dụ:
+An SLI must define **the eligible request set** and pass condition. Example:
 
-> Trong 28 ngày, ít nhất 99% các yêu cầu đọc chứng chỉ hợp lệ nhận phản hồi đúng trong ≤500 ms end-to-end theo phép đo synthetic đã công bố.
+> Over 28 days, at least 99% of eligible certificate read requests return a valid response within ≤500 ms end-to-end under the published synthetic measurement setup.
 
-Một dạng toán học:
+Mathematical form:
 
 \[
 \mathrm{FastSuccessRate}=
@@ -830,117 +830,117 @@ Một dạng toán học:
 {\mathrm{EligibleRequests}}
 \]
 
-Lưu ý:
-- **Good** phải đúng HTTP/business contract và đủ dữ liệu/quyền.
-- **Eligible** phải có quy tắc rõ; không tùy tiện loại nhóm chậm.
-- Lỗi và timeout có thể là bad event tùy SLI; cần quyết định trước.
-- Không đánh đồng end-to-end synthetic với RUM trên toàn thế giới.
-- Đo trong cùng scope, cửa sổ, tải và client profile.
+Notes:
+- **Good** must satisfy HTTP/business contracts, data accuracy, and permissions.
+- **Eligible** needs explicit rules—never exclude slow cohorts arbitrarily.
+- Errors and timeouts typically count as bad events; agree upfront.
+- Never conflate synthetic end-to-end probes with global Real User Monitoring (RUM).
+- Evaluate within matching scopes, windows, loads, and client profiles.
 
-### 22.1. p95 latency và fast-success ratio không hoàn toàn tương đương
+### 22.1. p95 Latency vs. Fast-Success Ratio
 
-“p95 của response thành công dưới 500 ms” có thể đạt dù 20% request bị lỗi. “95% yêu cầu hợp lệ thành công trong 500 ms” không thể đạt trong trường hợp đó. Với API quan trọng, dùng **tỷ lệ đáp ứng nhanh và đúng** có thể giảm nguy cơ bỏ qua lỗi.
+"p95 of successful responses under 500 ms" can pass even while 20% of requests fail. "95% of eligible requests succeed within 500 ms" properly fails in that scenario. For critical APIs, **fast-success rate** prevents hiding failures behind clean percentiles.
 
-### 22.2. Cần có thông lượng mục tiêu
+### 22.2. Pair Latency Targets with Target Throughput
 
-Một service đạt p95 100 ms khi chỉ nhận 10 req/s không có nghĩa đáp ứng 1.000 req/s. Một bài test với SLO latency phải **gắn với offered load và throughput đạt được**. Nếu generator không phát đủ request mục tiêu, kết quả không chứng minh capacity.
+Achieving p95 = 100 ms at 10 req/s proves nothing about 1,000 req/s. Latency SLO tests must **state offered load and achieved throughput**. If the generator failed to reach target load, capacity remains unproven.
 
-### 22.3. SLO của job async
+### 22.3. SLOs for Async Jobs
 
-Ví dụ:
-- 99% POST tiếp nhận job phản hồi trong 500 ms;
-- 99% job đủ điều kiện hoàn tất trong 10 phút;
-- Tỷ lệ job terminal failure dưới mục tiêu đã định nghĩa;
-- Có backlog/oldest pending age để không bỏ qua job kẹt.
+Examples:
+- 99% of job-submission POSTs reply within 500 ms;
+- 99% of eligible jobs complete within 10 minutes;
+- Terminal failure rate stays below target;
+- Monitor queue depth and oldest pending age so stuck jobs never go unnoticed.
 
-Không báo p95 admission 100 ms như p95 thời gian cấp chứng chỉ.
+Never report 100 ms admission p95 as certificate-issuance p95.
 
-## 23. Bảng kết quả tải giả định và cách đọc
+## 23. Hypothetical Load Results Table and Interpretation
 
-Giả sử sau warm-up, cùng workload mix và data shape, chạy ba mức tải riêng biệt:
+Suppose after warm-up, under identical workload mix and data shape, three stepped runs record:
 
-| Offered RPS | Completed goodput | Lỗi/timeout | p50 success | p95 success | p99 success | Queue wait p95 | CPU |
+| Offered RPS | Completed Goodput | Error/Timeout | p50 Success | p95 Success | p99 Success | Queue Wait p95 | CPU |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **100** | 99/s | 0,3% | 80 ms | 210 ms | 450 ms | 12 ms | 38% |
-| **250** | 246/s | 1,0% | 110 ms | 470 ms | 1.200 ms | 100 ms | 72% |
-| **400** | 260/s | 31% | 190 ms | 2.100 ms | 6.000 ms | 1.700 ms | 96% |
+| **100** | 99/s | 0.3% | 80 ms | 210 ms | 450 ms | 12 ms | 38% |
+| **250** | 246/s | 1.0% | 110 ms | 470 ms | 1,200 ms | 100 ms | 72% |
+| **400** | 260/s | 31% | 190 ms | 2,100 ms | 6,000 ms | 1,700 ms | 96% |
 
-**Dữ liệu hoàn toàn giả định.** “Lỗi/timeout” và goodput không nhất thiết tạo thành 100% request trong mọi cửa sổ vì có request đang in-flight; ở ví dụ coi các cửa sổ đã đủ ổn định và có đối soát.
+**Completely hypothetical data.** "Error/timeout" and goodput need not sum to 100% in every window due to in-flight requests; here windows are assumed steady and reconciled.
 
-### 23.1. Diễn giải
+### 23.1. Interpretation
 
-- Tại 100 RPS, goodput gần offered rate, p99 còn thấp.
-- Tại 250 RPS, goodput gần offered rate nhưng p99 tăng mạnh, có thể vượt SLO.
-- Tại 400 RPS, offered load tăng nhưng **goodput chỉ 260/s**: có dấu hiệu **capacity saturation**, queue wait và error tăng.
-- CPU 96% là một tín hiệu nhưng **chưa chứng minh** CPU là bottleneck duy nhất; cần kiểm DB/connection pool, GC, downstream và latency breakdown.
-- Nếu mục tiêu là p95 ≤500 ms và error <1% tại 300 RPS, không thể kết luận đạt từ hai mức 250 và 400; cần test đúng 300 và tính uncertainty.
+- At 100 RPS, goodput tracks offered rate and p99 stays low.
+- At 250 RPS, goodput still tracks offered rate yet p99 rises sharply, possibly breaching SLOs.
+- At 400 RPS, offered load rises yet **goodput stalls at 260/s**: clear **capacity saturation**, surging queue wait and error rates.
+- 96% CPU is a strong clue yet **does not prove** CPU is the sole bottleneck; check DB/connection pools, GC, downstreams, and latency breakdown.
+- If target SLO is p95 ≤500 ms and error <1% at 300 RPS, do not interpolate between 250 and 400—test 300 directly and inspect variance.
 
-### 23.2. Vì sao không gọi 400 RPS là “capacity” của API?
+### 23.2. Why Not Call 400 RPS the API's "Capacity"?
 
-400 là **tải gửi vào**, không phải số nghiệp vụ tốt hoàn tất. “Capacity” phải đi kèm điều kiện: ví dụ goodput tối đa khi p95 ≤500 ms, tỷ lệ lỗi dưới ngưỡng, không vi phạm an toàn/quyền và hệ thống không có backlog tăng vô hạn.
+400 is **offered load**, not successful business work completed. "Capacity" requires qualifying constraints: e.g., maximum goodput while p95 ≤500 ms, errors stay below cap, permissions/safety hold, and queues do not grow unboundedly.
 
-## 24. Khi p99 xấu, điều tra từ phân phối đến nguyên nhân
+## 24. Investigating Bad p99: From Distribution to Root Cause
 
-Một thứ tự điều tra thực dụng:
+A practical triage sequence:
 
-1. **Xác nhận mẫu:** cùng route, thời gian, traffic mix, status, cache hit/miss chưa?
-2. **Xác nhận client:** có timeout, generator saturation hoặc network issue?
-3. **Kiểm offered vs completed:** queue có đang tăng không?
-4. **Tách server/TTFB/transfer:** chậm vì backend hay payload/network?
-5. **Tìm critical path trong tracing:** DB wait, lock, pool, remote call, serialization?
-6. **Kiểm cache:** hot-key expiry, stampede, miss ratio, invalidation?
-7. **Kiểm downstream:** quota, retry, timeout, circuit breaker?
-8. **Kiểm concurrency:** pool, worker, GC, CPU throttling?
-9. **Đối chiếu deployment/config:** phiên bản mới, feature flags, index hoặc data shape thay đổi?
-10. **Thử một thay đổi có kiểm soát** và chạy lại cùng workload.
+1. **Verify the sample:** same route, window, traffic mix, statuses, and cache hit/miss ratio?
+2. **Verify the client:** any client timeouts, generator saturation, or network drops?
+3. **Compare offered vs. completed:** are queues building up?
+4. **Separate server/TTFB/transfer:** slow backend or large payload/network?
+5. **Trace the critical path:** DB wait, locks, pools, remote calls, serialization?
+6. **Check caches:** hot-key expiry, stampedes, miss ratio, invalidation?
+7. **Check downstreams:** quotas, retries, timeouts, circuit breakers?
+8. **Check concurrency:** pools, workers, GC, CPU throttling?
+9. **Diff deployments/configs:** recent code, feature flags, indexes, or data shape shifts?
+10. **Change one thing deliberately** and re-run the same workload.
 
-### 24.1. Không chỉ tối ưu route nặng nhất theo trung bình
+### 24.1. Don't Optimize Only the Slowest Endpoint by Mean
 
-Một endpoint ít request nhưng p99 = 30 giây có thể chặn business journey quan trọng; một endpoint rất nóng với p95 = 400 ms có thể tiêu thụ phần lớn CPU. Ưu tiên theo **tác động người dùng, tính nghiêm trọng nghiệp vụ, tần suất và chi phí khắc phục**, không chỉ theo một bảng xếp hạng p99.
+A low-volume endpoint with p99 = 30 seconds can block critical journeys; a hot endpoint with p95 = 400 ms can burn most cluster CPU. Prioritize by **user impact, business severity, frequency, and engineering cost**—not a blind p99 leaderboard.
 
-## 25. Kiểm tra hồi quy hiệu năng sau thay đổi API
+## 25. Checking Performance Regressions After API Changes
 
-Một thay đổi như:
-- Bổ sung kiểm authorization theo object;
-- Thay query pagination;
-- Bật compression;
-- Thêm cache;
-- Chuyển DB hoặc search index;
-- Đổi serializer;
-- Thêm kiểm chữ ký webhook;
-- Đổi giới hạn page size;
+Changes such as:
+- Adding object-level authorization checks;
+- Changing pagination queries;
+- Enabling compression;
+- Adding caches;
+- Migrating DB or search indexes;
+- Swapping serializers;
+- Adding webhook signature verification;
+- Changing page-size limits;
 
-có thể làm p95/p99 hoặc goodput thay đổi. Không được bỏ kiểm quyền để bảo toàn p99: cần **tối ưu implementation của điều kiện bắt buộc**.
+can shift p95/p99 or goodput. Never drop security checks to protect p99: **optimize the implementation of mandatory controls**.
 
-### 25.1. So sánh A/B có kiểm soát
+### 25.1. Controlled A/B Comparisons
 
-Chạy cùng:
+Hold constant:
 - Workload matrix;
-- Data set và index;
-- Cache cold/warm policy;
-- Offered load và ramp schedule;
-- Cấu hình/size máy;
-- Mốc đo;
-- Phiên bản dependency và chính sách retry.
+- Dataset and indexes;
+- Cold/warm cache policy;
+- Offered load and ramp schedule;
+- Instance sizes and configs;
+- Measurement milestones;
+- Dependency versions and retry settings.
 
-Lặp nhiều lần nếu cần để tránh kết luận từ một run bất thường. Ghi rõ sự khác biệt không kiểm soát được, ví dụ noisy neighbors hoặc provider quota.
+Repeat runs to avoid flukes, and note uncontrolled variance such as noisy neighbors or shared provider quotas.
 
-### 25.2. Regression không chỉ là “p95 tăng”
+### 25.2. Regressions Go Beyond "p95 Increased"
 
-Một thay đổi có thể:
-- p95 giảm 10%;
-- Error rate tăng từ 0,1% lên 3%;
-- Cost per operation tăng 50%;
-- Dữ liệu cache stale;
-- Quyền tenant bị vi phạm.
+A change might yield:
+- p95 down 10%;
+- Error rate up from 0.1% to 3%;
+- Cost per operation up 50%;
+- Stale cached data;
+- Tenant isolation broken.
 
-Không được gọi đây là cải thiện thành công chỉ vì biểu đồ latency đẹp hơn.
+Never declare success merely because a latency graph looks prettier.
 
-## 26. Một báo cáo kiểm thử tải tốt cần những trường gì?
+## 26. What Belongs in a Load Test Report?
 
-Báo cáo nên cho phép người khác **tái lập và kiểm tra kết luận**, không chỉ xem ảnh dashboard.
+Reports must enable others to **reproduce and audit conclusions**, not just admire dashboard screenshots.
 
-### 26.1. Mẫu cấu trúc báo cáo
+### 26.1. Sample Report Structure
 
 ```yaml
 test_id: certificate-api-load-2026-11-27
@@ -978,375 +978,375 @@ constraints:
   duplicate_side_effects_detected: 0
   secrets_in_logs: false
 notes:
-  - Các số liệu chỉ minh họa cấu trúc báo cáo.
-  - Cần nêu dữ liệu nguồn và kiểm tra tổng số khi dùng thật.
+  - Numbers only illustrate report structure.
+  - Cite real source metrics and reconcile totals in actual runs.
 ```
 
-Ví dụ này không phải số liệu đo thật. Các field `constraints` phải **được kiểm thử/xác minh** mới có thể ghi true trong báo cáo production, không mặc định suy ra từ không thấy lỗi.
+These values are illustrative, not live run data. Production reports must set `constraints` true only after **explicit verification tests**—never assume true because no errors jumped out.
 
-### 26.2. Tối thiểu phải có
+### 26.2. Minimum Required Fields
 
-- Hệ thống/version/environment;
-- Dữ liệu và phân phối test;
-- Workload mix, arrival rate, concurrency và ramp schedule;
-- Mốc đo, phương pháp percentile, mẫu và thời gian;
-- Offered, started, completed, success, error, timeout, dropped load;
-- p50/p95/p99 theo route và tổng hợp đúng;
+- System/version/environment;
+- Test dataset and distribution;
+- Workload mix, arrival rate, concurrency, and ramp schedule;
+- Measurement points, percentile method, sample sizes, and window;
+- Offered, started, completed, success, error, timeout, and dropped load;
+- Per-route and properly merged cluster p50/p95/p99;
 - Resource/DB/cache/network/queue metrics;
-- Kết quả correctness/authorization/idempotency;
-- Điều kiện đạt/trượt và bất định;
-- Bottleneck, đề xuất, hạn chế, cách tái lập.
+- Correctness/authorization/idempotency verification;
+- Pass/fail gates and uncertainty bounds;
+- Bottlenecks, recommendations, limitations, and reproduction steps.
 
-## 27. Case study: benchmark cache “đạt” nhưng triển khai thật chậm
+## 27. Case Study: Cache Benchmark "Passed" Yet Production Crawled
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Một nhóm chạy 10 phút thử `GET /v1/courses/course_123` từ cùng một client trong datacenter:
-- 95% request hit cache;
-- Response 2 KiB;
-- Không có bước authentication hay tenant permission;
-- Không có bất kỳ thao tác cập nhật nào;
-- Một ID được gọi lặp lại;
-- Công cụ phát tải theo closed-loop.
+A team tests `GET /v1/courses/course_123` for 10 minutes from one in-datacenter client:
+- 95% cache hit rate;
+- 2 KiB responses;
+- No authentication or tenant permission checks;
+- Zero writes or mutations;
+- One ID called repeatedly;
+- Closed-loop load generator.
 
-Họ báo p99 = 40 ms và 2.000 RPS. Sau deploy, người dùng thật truy cập:
-- Nhiều khóa học khác nhau;
-- Có course/tenant permission;
-- Response 20–100 KiB;
-- Client mobile mạng xa;
-- Cập nhật khóa học làm cache invalidation;
-- GET list có pagination/filter.
+They report p99 = 40 ms at 2,000 RPS. Post-launch, real users generate:
+- Thousands of distinct course IDs;
+- Course and tenant authorization;
+- 20–100 KiB payloads;
+- Distant mobile networks;
+- Course edits invalidating caches;
+- Filtered/paginated list GETs.
 
-p99 thật có thể cao hơn nhiều mà **không mâu thuẫn** với kết quả test ban đầu: **hai workload khác nhau**.
+Production p99 runs much higher without **contradicting** the benchmark: **the workloads were completely different**.
 
-### 27.2. Thiết kế lại phép thử
+### 27.2. Redesigning the Test
 
-| Sai lệch | Sửa kịch bản |
+| Skew | Scenario Fix |
 | --- | --- |
-| Một key nóng | Phân phối ID/hot keys phù hợp. |
-| Chỉ GET cached | Thêm list, detail, update và cache invalidation. |
-| Bỏ authn/authz | Dùng test identity/role/tenant thật và kiểm quyền. |
-| Payload 2 KiB | Mô phỏng kích thước response thực. |
-| Một vùng mạng | Tách capacity test và client synthetic vùng đại diện. |
-| Closed-loop không giữ offered rate | Bổ sung scheduled-arrival load để tìm capacity/saturation. |
-| Chỉ p99 của 2xx | Thêm 4xx/5xx, timeout, goodput và dropped iterations. |
-| Không có data correctness check | Xác minh kết quả đúng và không leak tenant. |
+| Single hot key | Realistic ID and hot-key distributions. |
+| Cached GETs only | Mix lists, details, writes, and cache invalidations. |
+| Authn/authz disabled | Use realistic test identities/roles/tenants and verify access. |
+| 2 KiB payloads | Mirror production response sizes. |
+| Single LAN location | Separate capacity tests from synthetic remote-client tests. |
+| Closed-loop hides offered rate | Add scheduled-arrival tests for capacity/saturation. |
+| Only `2xx` p99 tracked | Include `4xx`/`5xx`, timeouts, goodput, and dropped iterations. |
+| No correctness checks | Assert data accuracy and zero cross-tenant leaks. |
 
-Kết luận không phải “cache vô dụng” mà là **điều kiện kiểm thử phải khớp lời hứa muốn kiểm**.
+The lesson isn't "caching failed"—it's that **test conditions must match the real contract promise**.
 
-## 28. Bài thực hành: kiểm thử Certificate API giờ cao điểm
+## 28. Practice Exercise: Peak-Hour Testing for the Certificate API
 
-**Bối cảnh:** Nền tảng học tập nhiều tenant vừa mở kỳ cấp chứng chỉ. Dự báo:
-- Tải bình thường **80 RPS**;
-- Giờ cao điểm **250 RPS**;
-- Burst 1 phút có thể đạt **500 RPS**;
-- 70% người dùng dùng web, 20% mobile, 10% backend integration;
-- Tenant lớn có hàng trăm nghìn certificates, tenant nhỏ chỉ vài trăm;
-- 10% POST tạo yêu cầu cấp chứng chỉ, worker xử lý nền;
-- Client timeout 5 giây cho GET, operation status có deadline riêng;
-- Dữ liệu chứng chỉ có field nhạy cảm, không được cache public.
+**Context:** A multi-tenant learning platform opens certificate issuance season. Forecasts:
+- Normal load **80 RPS**;
+- Peak load **250 RPS**;
+- 1-minute burst up to **500 RPS**;
+- 70% web users, 20% mobile, 10% backend integration;
+- Large tenants hold hundreds of thousands of certificates; small tenants hold hundreds;
+- 10% POSTs submit background issuance requests;
+- Client timeout 5 seconds for GETs; separate deadline for operation status;
+- Certificate payloads hold sensitive fields barred from public caches.
 
-Tất cả số liệu là **giả định bài tập**, không phải lưu lượng thật.
+All figures are **hypothetical exercise inputs**, not real traffic.
 
-### 28.1. Nhiệm vụ
+### 28.1. Tasks
 
-1. Định nghĩa **latency SLI** của GET theo ID và GET collection: từ request start tới body hoàn tất, hay tới first byte? Giải thích chọn lựa.
-2. Đề xuất route mix theo **người dùng web, mobile, backend**; nếu không có telemetry, ghi rõ giả định và cách cập nhật sau.
-3. Chọn **cỡ mẫu, thời gian test và số lần chạy** đủ hữu ích để xem p99. Nêu vì sao không thể chọn một con số tuyệt đối chung.
-4. Lập bảng test data theo tenant nhỏ/lớn/hot, phân phối filter, sort, page size và cache state.
-5. Thiết kế tải steady 80 và 250 RPS, spike 500 RPS, kèm **safety gates**.
-6. So sánh closed-loop journey test với open-loop capacity test; nêu mục tiêu riêng.
-7. Viết plan để p95/p99 không bị mất do timeout hoặc dropped iterations.
-8. Mô tả cách tính goodput, tỷ lệ lỗi, business completion/s cho `POST 202`.
-9. Nếu p95 success = 300 ms nhưng 8% timeout, kết luận SLO “99% request hợp lệ hoàn tất trong 500 ms” có đạt không? Giải thích.
-10. Tính Little's Law cho throughput 200 req/s và mean in-system 0,3 s trong trạng thái ổn định.
-11. Đề xuất cách merge histogram từ nhiều node; giải thích vì sao không lấy trung bình p99 từng node.
-12. Phân tích sự khác nhau giữa p99 cache hit và cache miss, và kịch bản kiểm thử cache stampede.
-13. Lập kiểm tra tính đúng của authn/authz, đọc ngay sau ghi, ETag/If-Match và idempotency key.
-14. Thiết kế cách kiểm thao tác POST bị retry không tạo trùng chứng chỉ.
-15. Viết báo cáo gồm observed offered/completed/goodput, latency distribution, error/timeout và bottleneck.
-16. Đề xuất một thay đổi hiệu năng, viết kế hoạch kiểm chứng lại dưới workload không đổi.
+1. Define **latency SLIs** for GET by ID and GET collection: measure to body completion or TTFB? Justify.
+2. Propose a route mix across **web, mobile, and backend**; note assumptions if lacking telemetry and how to update later.
+3. Choose **sample counts, test duration, and run count** adequate for p99; explain why no single universal number exists.
+4. Build a test-data matrix covering small/large/hot tenants, filters, sorts, page sizes, and cache warmth.
+5. Design steady tests at 80 and 250 RPS plus a 500 RPS spike with **safety gates**.
+6. Compare closed-loop journey tests vs. open-loop capacity tests and their distinct goals.
+7. Plan how to prevent timeouts or dropped iterations from hiding true p95/p99.
+8. Define goodput, error rate, and business completions/s for `POST 202`.
+9. If success p95 = 300 ms yet 8% time out, does the SLO "99% of eligible requests complete within 500 ms" pass? Explain.
+10. Apply Little's Law at 200 req/s steady throughput and 0.3 s mean in-system time.
+11. Describe how to merge histograms across nodes; explain why averaging per-node p99s fails.
+12. Contrast p99 on cache hits vs. misses, and design a cache-stampede test.
+13. Include verification checks for authn/authz, read-your-writes, `ETag`/`If-Match`, and idempotency keys.
+14. Design checks confirming retried POSTs never issue duplicate certificates.
+15. Outline a report covering offered/completed/goodput rates, latency distributions, errors/timeouts, and bottlenecks.
+16. Propose one performance improvement and an A/B verification plan holding workload fixed.
 
-### 28.2. Một số đáp án định hướng
+### 28.2. Guided Sample Answers
 
-**Nhiệm vụ 9:** không đạt. Nếu 8% request timeout và được tính vào tập eligible, tối đa chỉ 92% request có thể thành công; không thể đạt 99% thành công trong 500 ms dù p95 của nhóm thành công rất thấp.
+**Task 9:** Fails. If 8% time out and count as eligible, at most 92% can succeed—making "99% within 500 ms" impossible regardless of how low success-only p95 sits.
 
-**Nhiệm vụ 10:**
+**Task 10:**
 
 \[
-L=\lambda W=200\times0{,}3=60
+L=\lambda W=200\times0.3=60
 \]
 
-Trong điều kiện ổn định và cùng ranh giới, trung bình khoảng **60 request ở trong hệ thống**.
+Under steady state and consistent boundaries, roughly **60 requests are in the system on average**.
 
-**Nhiệm vụ 11:** phải gộp raw samples, compatible histogram buckets hoặc mergeable distribution sketches, **không trung bình p99 của node**.
+**Task 11:** Merge raw samples, compatible histogram buckets, or mergeable distribution sketches—**never average node p99s**.
 
-**Nhiệm vụ 14:** mỗi ý định mới có key riêng, retry cùng ý định dùng lại key; provider/worker cũng có cơ chế business idempotency hoặc đối soát nếu task có side effect.
+**Task 14:** Each distinct intent uses a fresh key, retries of that intent reuse the same key, and providers/workers enforce domain idempotency or reconciliation on side effects.
 
-## 29. Tiêu chí chấp nhận Given–When–Then
+## 29. Given–When–Then Acceptance Criteria
 
-### AC-01 — p95/p99 được tính trên đúng tập quan sát
-
-```gherkin
-Given hệ thống thu thập latency và status theo route template
-When báo cáo p95 hoặc p99 cho một endpoint
-Then báo cáo chỉ rõ mốc đo, cửa sổ và tập request
-And không trộn tùy tiện client total time với server handler duration
-```
-
-### AC-02 — Trung bình thấp không che request rất chậm
+### AC-01 — p95/p99 Computed on Well-Defined Observation Sets
 
 ```gherkin
-Given 95 request có latency 100 ms, 4 request 800 ms và 1 request 5000 ms
-When báo cáo phân phối theo nearest-rank
-Then mean được tính là 177 ms
-And p95 là 100 ms, p99 là 800 ms, max là 5000 ms
-And dashboard không kết luận không có request chậm chỉ từ mean
+Given the system collects latency and status by route template
+When reporting p95 or p99 for an endpoint
+Then the report states measurement milestone, window, and request set
+And does not arbitrarily mix client total time with server handler duration
 ```
 
-### AC-03 — Không lấy trung bình p95 các node
+### AC-02 — Low Mean Does Not Mask Slow Tails
 
 ```gherkin
-Given node A có nhiều request nhanh và node B có ít request chậm
-When tính p95 toàn cluster
-Then hệ thống gộp các quan sát hoặc histogram tương thích
-And không dùng trung bình p95 của A và B làm p95 chung
+Given 95 requests at 100 ms, 4 at 800 ms, and 1 at 5000 ms
+When reporting nearest-rank distribution metrics
+Then mean is reported as 177 ms
+And p95 is 100 ms, p99 is 800 ms, and max is 5000 ms
+And dashboards do not claim zero slow requests based solely on mean
 ```
 
-### AC-04 — Mẫu nhỏ không bị dùng để hứa p99
+### AC-03 — Node p95s Never Averaged
 
 ```gherkin
-Given một bài test chỉ có 20 request
-When báo cáo p99
-Then báo cáo ghi giới hạn cỡ mẫu và phương pháp tính
-And không coi giá trị này đủ cơ sở để cam kết p99 production
+Given node A serves many fast requests and node B serves few slow requests
+When computing cluster-wide p95
+Then the system merges raw observations or compatible histograms
+And never averages A's and B's p95 values
 ```
 
-### AC-05 — Timeout không bị loại để làm đẹp SLI
+### AC-04 — Small Samples Never Used to Promise Production p99
 
 ```gherkin
-Given 90 request thành công nhanh và 10 request timeout
-When tính SLI fast-success trên 100 eligible requests
-Then 10 request timeout không được tính là fast success
-And báo cáo có timeout rate riêng
+Given a test run contains only 20 requests
+When reporting p99
+Then the report discloses sample-size limits and estimation method
+And does not treat that value as sufficient for production p99 SLO commitments
 ```
 
-### AC-06 — Đo đúng latency end-to-end
+### AC-05 — Timeouts Never Excluded to Inflate SLIs
 
 ```gherkin
-Given server xử lý trong 50 ms nhưng response body rất lớn
-When client nhận first byte rồi tải body còn lại
-Then client total response time bao gồm giai đoạn tải body theo định nghĩa
-And TTFB không được công bố là thời gian tải toàn bộ response
+Given 90 fast successful requests and 10 timeouts
+When computing fast-success SLI across 100 eligible requests
+Then the 10 timeouts do not count as fast successes
+And timeout rate is reported separately
 ```
 
-### AC-07 — Operation mix phản ánh hệ thống tích hợp
+### AC-06 — End-to-End Latency Measured Properly
 
 ```gherkin
-Given traffic thực tế gồm GET detail, GET list, PATCH, POST async và status polling
-When chạy representative load test
-Then workload có tỷ lệ operation đã thống nhất và có cơ sở
-And không thay thế toàn bộ tải bằng một GET cached duy nhất
+Given server processing takes 50 ms yet the response body is very large
+When the client receives the first byte and then downloads the remaining body
+Then client total response time includes full body transfer per definition
+And TTFB is never published as total client download time
 ```
 
-### AC-08 — Test data thể hiện tenant lớn và nhỏ
+### AC-07 — Operation Mix Reflects Real Integration Traffic
 
 ```gherkin
-Given hệ thống production có tenant nhỏ, tenant lớn và tenant hot
-When tạo synthetic test dataset
-Then dataset phản ánh các nhóm cardinality và phân phối filter chính
-And kết quả đo được phân tích theo nhóm tenant/workload
+Given production traffic mixes detail GETs, list GETs, PATCHes, async POSTs, and status polls
+When running a representative load test
+Then workload weights reflect the agreed, justified operation mix
+And never substitutes a single cached GET for all traffic
 ```
 
-### AC-09 — Authorization vẫn được thực thi dưới tải
+### AC-08 — Test Data Covers Large and Small Tenants
 
 ```gherkin
-Given endpoint certificate yêu cầu quyền trên tenant và đối tượng
-When load test thực hiện các request GET và PATCH
-Then hệ thống vẫn kiểm tra authentication và authorization
-And không trả dữ liệu tenant khác để đạt RPS mục tiêu
+Given production has small, large, and hot tenants
+When generating synthetic test datasets
+Then datasets capture key cardinality tiers and filter distributions
+And test metrics are analyzed by tenant/workload tier
 ```
 
-### AC-10 — Cache warm và cold không bị gộp sai
+### AC-09 — Authorization Enforced Under Load
 
 ```gherkin
-Given API có đường cache hit và miss rất khác nhau
-When đo hiệu năng trước và sau warm-up
-Then kết quả xác định cache state và hit/miss ratio
-And không công bố chỉ hot-cache p99 như đại diện cho mọi request
+Given certificate endpoints require tenant and object permissions
+When load tests run GET and PATCH traffic
+Then authentication and authorization continue running on every request
+And cross-tenant data is never leaked to hit target RPS
 ```
 
-### AC-11 — Load generator không được ngầm giảm offered load
+### AC-10 — Warm and Cold Caches Reported Separately
 
 ```gherkin
-Given bài test lên lịch 300 request mỗi giây
-When server tăng latency và số VU khả dụng giảm
-Then hệ thống theo dõi scheduled, started, completed và dropped iterations
-And không công bố đạt 300 RPS nếu generator chỉ bắt đầu được 150 RPS
+Given the API has sharply different cache-hit and cache-miss paths
+When measuring performance before and after warm-up
+Then results record cache state and hit/miss ratios
+And hot-cache p99 is never reported as representative of all traffic
 ```
 
-### AC-12 — Coordinated omission được xem xét
+### AC-11 — Load Generators Never Silently Drop Offered Load
 
 ```gherkin
-Given workload mục tiêu có arrival rate độc lập với response latency
-When tool closed-loop giảm nhịp gửi do server chậm
-Then báo cáo nêu giới hạn mô hình và nguy cơ coordinated omission
-And có phép đo bổ sung phù hợp để đánh giá offered load dự kiến
+Given a test schedules 300 requests per second
+When server latency climbs and free VUs drop
+Then the test tracks scheduled, started, completed, and dropped iterations
+And never claims 300 RPS capacity if the generator started only 150 RPS
 ```
 
-### AC-13 — Throughput thành công tách với HTTP attempts
+### AC-12 — Coordinated Omission Considered
 
 ```gherkin
-Given API trả cả 2xx, 429, 503 và timeout
-When tính completed throughput và goodput
-Then báo cáo có offered request rate và successful business throughput riêng
-And không coi mọi HTTP response là nghiệp vụ thành công
+Given target traffic arrives independently of response latency
+When a closed-loop generator throttles down as the server slows
+Then the report documents model limitations and coordinated-omission risk
+And supplements with appropriate tests for independent offered load
 ```
 
-### AC-14 — SLI được đánh giá tại offered load đích
+### AC-13 — Goodput Separated from Raw HTTP Attempts
 
 ```gherkin
-Given mục tiêu hiệu năng được đặt cho 250 RPS
-When chỉ có bài test chạy 50 RPS đạt p95 yêu cầu
-Then hệ thống không kết luận API đạt mục tiêu tại 250 RPS
-And bài test cần xác minh latency và error rate ở mức tải đã cam kết
+Given the API returns 2xx, 429, 503, and timeouts
+When calculating completed throughput and goodput
+Then offered request rate and successful business throughput appear separately
+And not every HTTP response counts as business success
 ```
 
-### AC-15 — Spike không làm hỏng hành vi bảo vệ tải
+### AC-14 — SLIs Evaluated at Target Offered Load
 
 ```gherkin
-Given load test có burst ngắn vượt năng lực bình thường
-When hệ thống bị bão hòa
-Then API áp 429/503/backpressure theo hợp đồng khi cần
-And không trả 200/202 giả cho công việc chưa thực hiện hoặc chưa tiếp nhận
-And có số liệu recovery sau khi burst giảm
+Given a performance goal targets 250 RPS
+When only a 50 RPS test meets the p95 threshold
+Then the system is not declared compliant at 250 RPS
+And testing verifies latency and error rates at the committed load
 ```
 
-### AC-16 — Soak phát hiện job treo và resource leak
+### AC-15 — Spikes Preserve Overload Protections
 
 ```gherkin
-Given hệ thống chạy ở mức tải ổn định trong thời gian dài
-When thực hiện endurance test
-Then đo memory, connection pools, queue depth và oldest pending jobs
-And không chỉ đánh giá những operation đã thành công
+Given a load test injects short bursts past normal capacity
+When the system saturates
+Then the API applies 429/503/backpressure per contract as needed
+And never returns fake 200/202 for unaccepted or undone work
+And records recovery behavior after the burst subsides
 ```
 
-### AC-17 — SLO của 202 và completion được tách riêng
+### AC-16 — Soak Tests Catch Stuck Jobs and Leaks
 
 ```gherkin
-Given POST certificate request trả 202 trước khi worker cấp chứng chỉ
-When đánh giá hiệu năng
-Then admission latency được đo theo POST response
-And business completion latency được đo đến terminal operation status
-And không gọi 202 là chứng chỉ đã cấp xong
+Given the system runs at steady load over an extended duration
+When running endurance tests
+Then memory, connection pools, queue depth, and oldest pending jobs are monitored
+And evaluation does not inspect completed operations alone
 ```
 
-### AC-18 — Retry không tạo trùng nghiệp vụ
+### AC-17 — `202` Admission and Completion SLOs Separated
 
 ```gherkin
-Given một POST đã tạo operation nhưng response bị mất
-When client retry cùng ý định với idempotency key hợp lệ
-Then server liên kết tới operation ban đầu theo contract
-And load test xác minh không có business side effect trùng
+Given certificate POST returns 202 before workers issue the certificate
+When evaluating performance
+Then admission latency is measured at the POST response
+And business completion latency is measured to terminal operation status
+And 202 time is never reported as certificate issuance time
 ```
 
-### AC-19 — Kết luận bottleneck có bằng chứng
+### AC-18 — Retries Never Duplicate Business Effects
 
 ```gherkin
-Given p99 tăng và goodput dừng tăng khi offered load tăng
-When nhóm phân tích kết quả test
-Then nhóm đối chiếu queue wait, CPU, DB, network, cache và downstream metrics
-And không kết luận bottleneck từ một chỉ số tổng hợp duy nhất
+Given a POST created an operation yet the response dropped
+When the client retries the same intent with a valid idempotency key
+Then the server links to the original operation per contract
+And load tests verify zero duplicate business side effects
 ```
 
-### AC-20 — Performance change không phá compatibility
+### AC-19 — Bottleneck Conclusions Backed by Evidence
 
 ```gherkin
-Given một tối ưu thay đổi cache headers, page size hoặc response projection
-When benchmark trước và sau cùng workload
-Then nhóm xác minh latency, goodput, error, correctness và quyền riêng tư
-And consumer contract và khả năng tương thích vẫn được kiểm thử
+Given p99 spikes and goodput plateaus as offered load climbs
+When analyzing test results
+Then the team correlates queue wait, CPU, DB, network, cache, and downstream metrics
+And never guesses a bottleneck from one aggregate chart alone
 ```
 
-### AC-21 — Kiểm thử có thể tái lập
+### AC-20 — Performance Changes Preserve Compatibility
 
 ```gherkin
-Given một bản báo cáo hiệu năng được dùng để ra quyết định release
-When reviewer đọc báo cáo
-Then có environment, build, test data version, workload, load schedule và phương pháp đo
-And kết quả cho phép người khác lặp lại trong điều kiện tương đương
+Given an optimization alters cache headers, page sizes, or response projections
+When benchmarking before and after on identical workloads
+Then latency, goodput, errors, correctness, and privacy are all checked
+And consumer contracts and backward compatibility remain verified
 ```
 
-### AC-22 — Không khẳng định thành công khi công cụ tải quá tải
+### AC-21 — Tests Are Reproducible
 
 ```gherkin
-Given CPU hoặc kết nối của load generator đạt giới hạn
-When scheduled request rate không còn được phát đúng
-Then kết quả được đánh dấu generator-limited
-And không suy ra đó là capacity tối đa của API
+Given a performance report informs a release decision
+When a reviewer inspects the report
+Then environment, build, dataset version, workload, load schedule, and measurement methods are documented
+And others can repeat the test under equivalent conditions
 ```
 
-## 30. Những sai lầm dễ gặp khi đo p95/p99
+### AC-22 — Generator-Limited Runs Never Claim API Capacity Limits
 
-| Sai lầm | Hậu quả | Cách sửa |
+```gherkin
+Given load-generator CPU or sockets hit saturation
+When scheduled request rates can no longer be dispatched cleanly
+Then the run is marked generator-limited
+And never reported as the API's maximum capacity
+```
+
+## 30. Common Mistakes When Measuring p95/p99
+
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Chỉ xem latency trung bình.” | Bỏ qua tail và timeout. | p50/p95/p99 cùng error rate. |
-| “p99 là request chậm nhất.” | Bỏ qua outlier vượt p99. | Theo dõi max/outliers khi cần. |
-| “p95 = 300 ms nghĩa mọi request dưới 300 ms.” | Hiểu sai xác suất/phân vị. | Chỉ mô tả khoảng 95% tập đo. |
-| “Lấy trung bình p95 của node.” | P95 tổng không chính xác. | Merge raw observations/histograms. |
-| “Dùng 20 request để chứng minh p99.” | Độ bất định rất cao. | Tăng mẫu, ghi uncertainty và workload đại diện. |
-| “Chỉ đo request thành công.” | Timeout và lỗi biến mất. | Theo dõi eligible denominator và bad outcomes. |
-| “Server span = trải nghiệm người dùng.” | Thiếu mạng, queue và body transfer. | Đo client/Gateway/server với mốc rõ. |
-| “100 VU = 100 RPS.” | Sai arrival model. | Đo actual started rate và think time. |
-| “Open-loop luôn đúng cho mọi người dùng.” | Không giống hành vi phụ thuộc phản hồi. | Chọn mô hình theo câu hỏi cần kiểm. |
-| “Closed-loop luôn đo được capacity.” | Có thể che overload/coordinated omission. | Scheduled-arrival hoặc phương án phù hợp. |
-| “Load generator không có bottleneck.” | Không phát đủ tải. | Đo generator CPU, dropped iterations, network. |
-| “Một GET hot key đủ đại diện API.” | Cache quá tốt, bỏ qua write/list. | Mix route và phân phối key. |
-| “Database nhỏ test được production lớn.” | Query plan/cardinality khác. | Data shape/scale đại diện. |
-| “Không cần kiểm quyền khi test hiệu năng.” | Số đo sai và tạo lỗ hổng. | Authn/authz là một phần workload. |
-| “Warm cache luôn đại diện.” | Bỏ qua cold starts, invalidation. | Đo cold/warm/miss và state transition. |
-| “202 nhanh là job nhanh.” | Bỏ completion SLO. | Đo admission và terminal riêng. |
-| “Có 1.000 HTTP response/s là 1.000 nghiệp vụ/s.” | 429/503 và accepted jobs bị tính sai. | Đo goodput theo contract. |
-| “Chỉ test tải trung bình.” | Burst làm nghẽn hệ thống. | Baseline, peak, spike, stress, soak. |
-| “CPU cao chắc chắn là bottleneck duy nhất.” | Bỏ lock, DB, queue, network. | Tracing và tài nguyên có liên quan. |
-| “p99 đẹp cho phép cache rò tenant.” | Sai correctness/privacy nghiêm trọng. | Áp an toàn như ràng buộc cứng. |
-| “Sau tối ưu chỉ so p95.” | Error/cost/correctness có thể xấu. | So đa mục tiêu với workload không đổi. |
-| “Không cần nêu workload trong báo cáo.” | Không thể tái lập hoặc kiểm chứng. | Ghi rõ cấu hình, số mẫu, cửa sổ và sai lệch. |
+| "Look only at average latency." | Hides slow tails and timeouts. | Track p50/p95/p99 plus error rates. |
+| "p99 is the slowest request." | Ignores outliers past p99. | Inspect max/outliers where relevant. |
+| "p95 = 300 ms means all requests stay under 300 ms." | Misunderstands quantiles. | Applies only to ~95% of measured sample. |
+| "Average each node's p95." | Wrong cluster p95. | Merge raw samples or compatible histograms. |
+| "Use 20 requests to prove p99." | Huge uncertainty. | Increase samples, note uncertainty, use realistic workloads. |
+| "Measure successful requests only." | Timeouts and errors vanish. | Use eligible denominator and track bad outcomes. |
+| "Server span = user experience." | Misses network, queueing, body transfer. | Measure client, gateway, and server with clear milestones. |
+| "100 VUs = 100 RPS." | Wrong arrival math. | Measure actual started rate and think time. |
+| "Open-loop always matches real users." | Misses response-paced feedback. | Match model to question being tested. |
+| "Closed-loop always measures capacity." | Hides overload / coordinated omission. | Use scheduled arrivals when testing offered capacity. |
+| "Load generators never bottleneck." | Under-drives target load. | Monitor generator CPU, dropped iterations, network. |
+| "One hot-key GET represents the API." | Overstates caches, skips writes/lists. | Mix routes and realistic key distributions. |
+| "Tiny staging DB tests huge production." | Query plans and cardinality diverge. | Match production scale and skew. |
+| "Skip permissions during load tests." | Skewed timings and security blind spots. | Keep authn/authz inside the workload. |
+| "Warm cache always represents reality." | Ignores cold starts and invalidation. | Test cold, warm, misses, and mutations. |
+| "Fast `202` means fast job." | Ignores completion SLO. | Measure admission and terminal completion separately. |
+| "1,000 HTTP responses/s = 1,000 business ops/s." | Counts `429`/`503`/accepted jobs wrongly. | Measure contract-defined goodput. |
+| "Test only average daily load." | Bursts overwhelm production. | Run baseline, peak, spike, stress, and soak tests. |
+| "High CPU must be the only bottleneck." | Misses locks, DB, queues, network. | Trace critical paths and correlated metrics. |
+| "Great p99 justifies cross-tenant cache leaks." | Severe correctness/privacy breach. | Treat safety as a hard non-negotiable constraint. |
+| "Compare only p95 after tuning." | Errors, cost, or correctness may degrade. | Compare multi-metric vectors on fixed workloads. |
+| "Omit workload details from reports." | Unreproducible and unverifiable. | Record full config, sample counts, windows, and caveats. |
 
-## 31. Checklist trước khi công bố kết quả kiểm thử tải
+## 31. Checklist Before Publishing Load Test Results
 
-- [ ] Có mục tiêu đo rõ: latency, goodput, workload capacity, cost hay async completion.
-- [ ] Cấu hình `SERVICE_NAME` và endpoint trong phạm vi đúng học phần/tích hợp.
-- [ ] Mốc đo client end-to-end, TTFB, gateway và server được phân biệt.
-- [ ] p50/p95/p99 được báo kèm phương pháp tính, sample count và time window.
-- [ ] Không trung bình percentile riêng node để suy percentile toàn cluster.
-- [ ] Mẫu đủ đại diện cho percentile mục tiêu; giới hạn uncertainty được ghi rõ.
-- [ ] Theo dõi max/outliers, errors, timeouts và network failures.
-- [ ] SLI dùng eligible denominator có quy tắc, không bỏ timeout làm đẹp.
-- [ ] Phân biệt offered, started, completed và successful business throughput.
-- [ ] Ghi dropped iterations hoặc trường hợp generator không phát đủ tải.
-- [ ] Workload mix gồm route/method/payload/response size đúng mục tiêu.
-- [ ] Dữ liệu synthetic phản ánh scale, cardinality, filter, sort và key hot.
-- [ ] Có phân phối tenant nhỏ/lớn/hot, role và quyền thật trong environment test.
-- [ ] Không dùng secret/PII thật trái phép trong test hoặc log.
-- [ ] Cache cold/warm/hit/miss và invalidation được kiểm theo kế hoạch.
-- [ ] Đã xác định open-loop/closed-loop và giới hạn coordinated omission.
-- [ ] Tải gồm normal, peak và burst; stress/soak/fault test được chọn khi cần.
-- [ ] Tất cả test có approval/safety gates và không gây hại hệ thống dùng chung.
-- [ ] Generator CPU/network và workload arrival được quan sát.
-- [ ] Có metrics resource: CPU, memory, DB wait, cache, queue, network và downstream.
-- [ ] Latency của GET/POST/async status được nhóm theo route, không chỉ gộp toàn API.
-- [ ] Có business-completion SLO riêng cho 202 + background work.
-- [ ] Pagination, caching, retry, authn/authz và idempotency được giữ đúng hợp đồng.
-- [ ] Đã kiểm correctness, dữ liệu tenant và không tạo duplicate side effects.
-- [ ] Có benchmark baseline và version/feature flags/data version để tái lập.
-- [ ] Có SLI/SLO và ngưỡng pass/fail xác định **trước khi chạy**.
-- [ ] Báo cáo nêu những request bị từ chối, lỗi, timeout, chưa hoàn tất và bị loại theo chính sách.
-- [ ] Kết luận capacity gắn với goodput/latency/error budget, không chỉ offered RPS.
-- [ ] So sánh trước–sau cùng môi trường, cùng workload; nêu thay đổi không kiểm soát.
-- [ ] Tối ưu không làm mất quyền riêng tư, độ mới dữ liệu hoặc tính tương thích.
-- [ ] Đã ghi bottleneck dựa trên trace/metrics, không chỉ phỏng đoán.
-- [ ] Có runbook nếu p99 tăng, generator saturated, cache stampede hoặc job backlog.
-- [ ] Kết quả được công bố với ngày giờ, cửa sổ, phạm vi và giới hạn áp dụng.
+- [ ] Clear goal stated: latency, goodput, workload capacity, cost, or async completion.
+- [ ] `SERVICE_NAME` and endpoints scoped accurately to the module/integration.
+- [ ] Client end-to-end, TTFB, gateway, and server milestones clearly separated.
+- [ ] p50/p95/p99 reported with estimator method, sample counts, and time windows.
+- [ ] Node percentiles never averaged into cluster percentiles.
+- [ ] Sample sizes adequate for target quantiles; uncertainty noted clearly.
+- [ ] Max/outliers, errors, timeouts, and network failures tracked alongside percentiles.
+- [ ] SLIs use well-defined eligible denominators without stripping timeouts.
+- [ ] Offered, started, completed, and successful business throughput separated.
+- [ ] Dropped iterations and generator-limited runs flagged transparently.
+- [ ] Workload mix matches target routes, methods, payloads, and response sizes.
+- [ ] Synthetic data captures scale, cardinality, filters, sorts, and hot-key skew.
+- [ ] Test environment includes small/large/hot tenants, roles, and real permission checks.
+- [ ] No unauthorized live secrets or PII used in tests or logs.
+- [ ] Cold/warm/hit/miss caches and invalidations tested per plan.
+- [ ] Open-loop vs. closed-loop choice and coordinated-omission limits documented.
+- [ ] Tests cover normal, peak, and burst loads; stress/soak/fault tests run where needed.
+- [ ] Approvals and safety gates enforced so shared systems aren't harmed.
+- [ ] Generator CPU/network and arrival dispatch observed throughout.
+- [ ] Resource metrics captured: CPU, memory, DB wait, caches, queues, network, downstreams.
+- [ ] GET/POST/async latencies grouped by route template rather than lumped together.
+- [ ] Separate business-completion SLO tracked for `202` + background jobs.
+- [ ] Pagination, caching, retries, authn/authz, and idempotency kept contract-compliant.
+- [ ] Verified correctness, tenant boundaries, and zero duplicate side effects.
+- [ ] Baseline, build versions, feature flags, and dataset versions recorded for reproducibility.
+- [ ] SLIs/SLOs and pass/fail gates locked **before** running tests.
+- [ ] Report lists rejections, errors, timeouts, incomplete work, and policy exclusions.
+- [ ] Capacity claims tied to goodput, latency, and error budgets—not offered RPS alone.
+- [ ] Before/after comparisons match environments and workloads, noting uncontrolled shifts.
+- [ ] Optimizations preserve privacy, data freshness, and backward compatibility.
+- [ ] Bottlenecks justified via traces and metrics rather than guesswork.
+- [ ] Runbooks exist for p99 spikes, generator saturation, stampedes, and job backlogs.
+- [ ] Results published with timestamps, windows, scope, and applicability limits.
 
-**Ghi nhớ:** đo hiệu năng theo **p50/p95/p99** giúp nhìn cả trải nghiệm thông thường lẫn đuôi chậm, nhưng phân vị chỉ có ý nghĩa khi **mốc đo, tập mẫu, lỗi/timeout và phương pháp tính rõ ràng**. Một **tải kiểm thử đại diện** phải phản ánh đúng route mix, dữ liệu, tenant/quyền, cache, arrival pattern, client và phụ thuộc; không thể thay bằng một GET nóng từ cache hoặc một con số RPS. Quyết định thiết kế API đáng tin cần kết hợp **latency distribution + goodput + error/timeout + resource saturation + business correctness**, sau đó tối ưu bottleneck thực, không đánh đổi quyền riêng tư, tính nhất quán, độ tin cậy hoặc khả năng tương thích.
+**Key takeaway:** Measuring performance via **p50/p95/p99** reveals both typical experiences and slow tails, yet percentiles mean something only when **milestones, sample sets, errors/timeouts, and calculation methods are explicit**. A **representative load test** mirrors route mixes, data scale, tenants/permissions, caching, arrival timing, client profiles, and dependencies—never a single hot-key GET or bare RPS count. Sound API engineering combines **latency distributions + goodput + errors/timeouts + resource saturation + business correctness**, then fixes real bottlenecks without trading away privacy, consistency, reliability, or compatibility.

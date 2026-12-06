@@ -1,44 +1,44 @@
-# Tải ngay và tải lười theo cấu hình quan hệ
+# Eager and Lazy Loading by Relationship Configuration
 
-Một màn hình chi tiết đơn hàng có thể luôn cần tên khách hàng nhưng chỉ đôi khi cần các dòng hàng. Nếu tải mọi quan hệ ngay, ứng dụng đọc thêm dữ liệu chưa chắc được dùng. Nếu trì hoãn toàn bộ, những lần gọi getter sau đó có thể phát sinh SQL ở một nơi không được dự tính.
+An order details screen may always need the customer name while only occasionally needing order lines. If all relationships are loaded immediately, the application reads extra data that may go unused. If everything is deferred, subsequent getter calls may emit SQL in an unexpected place.
 
-Trong chương **Quan hệ dữ liệu** của MYBATIS, tải ngay và tải lười là lựa chọn về **thời điểm thực hiện truy vấn lấy quan hệ**. MyBatis cho phép ứng dụng Java chủ động viết SQL, đồng thời cấu hình cách ánh xạ tham số và kết quả về đối tượng. Vì vậy, chiến lược tải phải được đọc cùng Mapper, resultMap, SqlSession và ranh giới giao dịch.
+In the **Data Relationships** chapter of MYBATIS, eager and lazy loading are choices about **when relationship-fetching queries execute**. MyBatis lets Java applications stay in control of writing SQL while configuring how parameters and results map to objects. Therefore, loading strategy must be read alongside Mappers, `resultMap`, `SqlSession`, and transaction boundaries.
 
-Bài học sử dụng nested select để đọc đơn hàng, khách hàng và dòng hàng. Các ví dụ SQL có thể thực hành trên PostgreSQL. Ví dụ Java dùng các bean có getter/setter để cơ chế proxy của MyBatis có thể can thiệp khi ứng dụng truy cập quan hệ.
+This lesson uses nested select to read orders, customers, and order lines. The SQL examples can be practiced on PostgreSQL. The Java examples use beans with getters/setters so MyBatis's proxy mechanism can intercept relationship access.
 
-## 1. Tải ngay và tải lười khác nhau ở thời điểm nào?
+## 1. When Do Eager and Lazy Loading Differ in Timing?
 
-**Tải ngay**, hay eager loading, lấy dữ liệu quan hệ trong quá trình xử lý kết quả của truy vấn ban đầu. Khi mapper trả về, quan hệ được cấu hình eager đã được giải quyết trong luồng đọc đó, có thể bằng truy vấn phụ hoặc dữ liệu đã có trong cache.
+**Eager loading** fetches relationship data while processing the initial query's results. By the time the mapper returns, relationships configured as eager have already been resolved during that read flow, either via secondary queries or cached data.
 
-**Tải lười**, hay lazy loading, đăng ký công việc lấy quan hệ để thực hiện khi quan hệ được truy cập hoặc khi một thao tác khác kích hoạt tải. Một lời gọi như `getItems()` vì thế có thể không chỉ đọc một trường trong bộ nhớ.
+**Lazy loading** registers the work of fetching a relationship to run when the relationship is accessed or another operation triggers loading. A call such as `getItems()` may therefore do more than read an in-memory field.
 
 ```text
 Eager:
-Gọi mapper
-    → SELECT đơn hàng
-    → SELECT khách hàng
-    → SELECT dòng hàng
-    → trả đối tượng đã có các quan hệ cần tải ngay
+Call mapper
+    → SELECT order
+    → SELECT customer
+    → SELECT order lines
+    → return object with eagerly loaded relationships already populated
 
-Lazy cho dòng hàng:
-Gọi mapper
-    → SELECT đơn hàng
-    → chuẩn bị cách lấy dòng hàng
-    → trả đối tượng
-Gọi getItems()
-    → SELECT dòng hàng nếu chưa được giải quyết
-    → trả collection
+Lazy for order lines:
+Call mapper
+    → SELECT order
+    → prepare how to fetch order lines
+    → return object
+Call getItems()
+    → SELECT order lines if not yet resolved
+    → return collection
 ```
 
-Hai khái niệm này không đồng nghĩa với hai kiểu SQL:
+These two concepts do not correspond to two SQL styles:
 
-- Eager không bắt buộc là một câu JOIN duy nhất. Một nested select eager vẫn có thể chạy thêm câu SQL.
-- Lazy không phải cơ chế chạy bất đồng bộ trong nền. Lần truy cập kích hoạt có thể phải chờ truy vấn hoàn tất.
-- Lazy không tự giảm tổng lượng công việc nếu cuối cùng ứng dụng truy cập mọi quan hệ.
+- Eager does not require a single JOIN query. An eager nested select can still run extra SQL statements.
+- Lazy is not an asynchronous background mechanism. The triggering access may have to wait for the query to finish.
+- Lazy does not reduce total work if the application ends up accessing every relationship anyway.
 
-## 2. Quan hệ nào trong MyBatis có thể trì hoãn truy vấn?
+## 2. Which Relationships in MyBatis Can Defer Queries?
 
-Xét hai cách khai báo:
+Consider two declarations:
 
 ```xml
 <collection property="items"
@@ -47,7 +47,7 @@ Xét hai cách khai báo:
             fetchType="lazy"/>
 ```
 
-và:
+and:
 
 ```xml
 <collection property="items"
@@ -55,17 +55,17 @@ và:
             columnPrefix="item_"/>
 ```
 
-Ở dạng thứ nhất, `select` chỉ một mapped statement khác. MyBatis có một truy vấn quan hệ để thực hiện ngay hoặc trì hoãn.
+In the first form, `select` points to another mapped statement. MyBatis has a relationship query it can run immediately or defer.
 
-Ở dạng thứ hai, các cột dòng hàng đã nằm trong cùng bộ kết quả, thường từ JOIN. MyBatis dựng collection từ những hàng đã được truy vấn. Đặt một ý định lazy vào kiểu mapping này không làm cơ sở dữ liệu ngừng gửi các cột hoặc trì hoãn chi phí JOIN đã xảy ra.
+In the second form, line-item columns are already in the same result set, usually from a JOIN. MyBatis builds the collection from rows already queried. Attaching a lazy intent to this mapping style does not stop the database from sending the columns or defer the JOIN cost that already occurred.
 
-Bài học tập trung vào `association` và `collection` dùng thuộc tính `select`. Khi đánh giá lazy, trước hết cần xác định quan hệ thực sự được lấy bằng nested select hay nested result.
+This lesson focuses on `association` and `collection` using the `select` attribute. When evaluating laziness, first determine whether the relationship is actually fetched by nested select or nested result.
 
-## 3. Cấu hình toàn cục và ưu tiên cục bộ
+## 3. Global Configuration and Local Precedence
 
 ### 3.1. lazyLoadingEnabled
 
-Có thể đặt trong cấu hình MyBatis:
+This can be set in MyBatis configuration:
 
 ```xml
 <settings>
@@ -74,38 +74,38 @@ Có thể đặt trong cấu hình MyBatis:
 </settings>
 ```
 
-`lazyLoadingEnabled` xác định lựa chọn mặc định cho quan hệ nested select khi mapping không khai báo lựa chọn riêng. Giá trị mặc định thông thường của thiết lập này là `false`.
+`lazyLoadingEnabled` determines the default behavior for nested select relationships when the mapping does not declare its own choice. The typical default value of this setting is `false`.
 
-Bật toàn cục không có nghĩa mọi cột scalar đều được tải lười. Nó cũng không biến các dữ liệu đã đọc bằng JOIN thành những truy vấn riêng trì hoãn đến getter.
+Enabling it globally does not mean every scalar column is lazy-loaded. Nor does it turn data already read via JOIN into separate queries deferred until getters are called.
 
-### 3.2. fetchType trên từng quan hệ
+### 3.2. fetchType on Each Relationship
 
 ```xml
 fetchType="eager"
 ```
 
-hoặc:
+or:
 
 ```xml
 fetchType="lazy"
 ```
 
-cho phép chọn tại chính association hoặc collection. Lựa chọn cục bộ này ghi đè mặc định từ `lazyLoadingEnabled` cho quan hệ đó.
+lets you choose directly at the `association` or `collection`. This local setting overrides the default from `lazyLoadingEnabled` for that relationship.
 
-| lazyLoadingEnabled | fetchType trên nested select | Lựa chọn của quan hệ |
+| lazyLoadingEnabled | fetchType on nested select | Relationship behavior |
 |---|---|---|
-| `false` | Không khai báo | Tải ngay |
-| `true` | Không khai báo | Tải lười |
-| `false` | `lazy` | Tải lười |
-| `true` | `eager` | Tải ngay |
-| Bất kỳ | `eager` | Tải ngay |
-| Bất kỳ | `lazy` | Tải lười |
+| `false` | Not declared | Eager |
+| `true` | Not declared | Lazy |
+| `false` | `lazy` | Lazy |
+| `true` | `eager` | Eager |
+| Any | `eager` | Eager |
+| Any | `lazy` | Lazy |
 
-`fetchType` không phải một tham số của câu SQL phụ và không đổi điều kiện truy vấn. Dữ liệu cần lấy vẫn do statement được tham chiếu xác định.
+`fetchType` is not a parameter of the secondary SQL query and does not change query predicates. What data gets fetched is still defined by the referenced statement.
 
-Một thay đổi toàn cục có thể ảnh hưởng nhiều mapper không khai báo `fetchType`. Với những quan hệ quan trọng đối với một API, khai báo rõ tại chỗ giúp người đọc hiểu thời điểm dữ liệu được lấy.
+A global change can affect many mappers that do not declare `fetchType`. For relationships critical to an API, declaring it explicitly in place helps readers understand when data is fetched.
 
-## 4. Schema thực hành
+## 4. Practice Schema
 
 ```sql
 CREATE TABLE customer (
@@ -144,9 +144,9 @@ VALUES
     (5002, 1001, 'SKU-B', 2);
 ```
 
-Hai đơn cùng khách hàng. Đơn `1001` có hai dòng, đơn `1002` không có dòng. Dữ liệu này dùng để quan sát cả quan hệ nhiều–một dùng chung ID và collection rỗng.
+Two orders belong to the same customer. Order `1001` has two items; order `1002` has none. This dataset lets us observe both a many-to-one relationship sharing an ID and an empty collection.
 
-## 5. Các JavaBean cho mapping
+## 5. JavaBeans for Mapping
 
 ### CustomerView
 
@@ -259,11 +259,11 @@ public class OrderView {
 }
 ```
 
-Trong mô hình này, proxy của đối tượng cha có thể can thiệp khi getter quan hệ được gọi. Collection khởi tạo rỗng không chứng minh truy vấn lấy dòng hàng đã chạy. Với một đối tượng lazy, cần phân biệt trạng thái trường Java đang nhìn thấy với công việc tải còn được MyBatis đăng ký.
+In this model, the parent object's proxy can intercept when a relationship getter is called. An initially empty collection does not prove the line-item query has already run. On a lazy object, distinguish the Java field state you see from pending loading work still registered by MyBatis.
 
-Không truy cập trực tiếp field để kiểm tra một quan hệ lazy. Cơ chế tải dựa trên các phương thức được proxy can thiệp, không phải mọi thao tác đọc bộ nhớ tùy ý.
+Do not inspect fields directly to test a lazy relationship. The loading mechanism relies on proxy-intercepted methods, not arbitrary direct memory reads.
 
-## 6. Mapper: khách hàng eager, dòng hàng lazy
+## 6. Mapper: Eager Customer, Lazy Order Lines
 
 ### 6.1. Interface
 
@@ -284,7 +284,7 @@ public interface OrderMapper {
 }
 ```
 
-### 6.2. Các resultMap
+### 6.2. The resultMaps
 
 ```xml
 <resultMap id="customerMap"
@@ -322,16 +322,16 @@ public interface OrderMapper {
 </resultMap>
 ```
 
-Hai quan hệ có chính sách riêng:
+Both relationships have their own policy:
 
-| Quan hệ | Khóa lấy từ hàng đơn | Statement phụ | Thời điểm mong muốn |
+| Relationship | Key read from order row | Secondary statement | Expected timing |
 |---|---|---|---|
-| `customer` | `customer_id` | `findCustomerById` | Trong luồng đọc ban đầu |
-| `items` | `order_id` | `findItemsByOrderId` | Khi quan hệ cần được truy cập |
+| `customer` | `customer_id` | `findCustomerById` | During the initial read flow |
+| `items` | `order_id` | `findItemsByOrderId` | When the relationship needs to be accessed |
 
-Cú pháp `column="{orderId=order_id}"` đưa giá trị cột `order_id` vào tham số có tên `orderId` cho truy vấn phụ. Nó khác `#{orderId}` trong SQL: một bên chuẩn bị tham số quan hệ từ hàng kết quả, bên kia bind giá trị vào câu SQL.
+`column="{orderId=order_id}"` passes the `order_id` column value into the parameter named `orderId` for the secondary query. It differs from `#{orderId}` in SQL: one prepares the relationship parameter from the result row, while the other binds the value into the SQL statement.
 
-### 6.3. SQL của các statement
+### 6.3. Statement SQL
 
 ```xml
 <select id="findById" resultMap="orderMap">
@@ -360,19 +360,19 @@ Cú pháp `column="{orderId=order_id}"` đưa giá trị cột `order_id` vào t
 </select>
 ```
 
-Các resultMap và statement được đặt trong:
+All resultMaps and statements are placed inside:
 
 ```xml
 <mapper namespace="example.orders.OrderMapper">
-    <!-- Các khai báo của ví dụ đặt tại đây. -->
+    <!-- Declarations for the example are placed here. -->
 </mapper>
 ```
 
-Không cần thêm một JOIN để nested select hoạt động. Câu đọc đơn phải trả đủ cột khóa mà các quan hệ dùng làm tham số; nếu bỏ `customer_id` hoặc đặt alias khác, cần cập nhật hợp đồng tương ứng.
+No JOIN is required for nested select to work. The order query must return all key columns used as parameters by relationships; if `customer_id` is omitted or aliased differently, the contract must be updated accordingly.
 
-## 7. Quan sát thời điểm getter chạy SQL
+## 7. Observing When Getters Run SQL
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã được cấu hình, đăng ký mapper và có các thiết lập lazy đã nêu:
+The following snippet assumes `SqlSessionFactory sqlSessionFactory` is configured, the mapper is registered, and the stated lazy settings are active:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -381,7 +381,7 @@ try (org.apache.ibatis.session.SqlSession session =
     OrderView order = mapper.findById(1001L);
 
     if (order == null) {
-        throw new IllegalStateException("Không tìm thấy đơn mẫu");
+        throw new IllegalStateException("Sample order not found");
     }
 
     System.out.println(order.getCode());
@@ -395,85 +395,85 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Trong một lượt đọc chưa có dữ liệu cache, không có thao tác debug hoặc trigger khác can thiệp, luồng dự kiến là:
+In a cold-cache read with no debugger or other triggers interfering, the expected flow is:
 
-1. `findById` truy vấn đơn và lấy khách hàng eager.
-2. `getCode()` chỉ cần giá trị đã có, khi `aggressiveLazyLoading=false` và getter không thuộc tập phương thức kích hoạt đặc biệt.
-3. `getCustomer()` đọc quan hệ đã được lấy.
-4. Lần đầu `getItems()` giải quyết quan hệ lazy, có thể chạy truy vấn dòng hàng.
-5. Lần truy cập sau dùng quan hệ đã được tải cho đối tượng đó, không mặc định truy vấn lại mỗi lần gọi getter.
+1. `findById` queries the order and fetches the customer eagerly.
+2. `getCode()` only needs an already-present value, given `aggressiveLazyLoading=false` and that the getter is not in the special trigger method set.
+3. `getCustomer()` reads the already-fetched relationship.
+4. The first `getItems()` resolves the lazy relationship, potentially running the line-item query.
+5. Subsequent access uses the already-loaded relationship on that object, rather than re-querying by default on every getter call.
 
-Với dữ liệu mẫu, cả hai số lượng dòng hàng là `2`.
+With the sample data, both item counts are `2`.
 
-Thứ tự và số lần SQL vật lý còn phụ thuộc dữ liệu đã có trong cache, phạm vi session và các thao tác truy cập ngoài đoạn mã. Vì vậy nên quan sát log SQL thực tế, không chỉ đếm số phương thức mapper được gọi trực tiếp trong mã ứng dụng.
+Physical SQL ordering and count also depend on cached data, session scope, and accesses outside the snippet. Therefore observe actual SQL logs rather than merely counting mapper method calls appearing directly in application code.
 
-## 8. aggressiveLazyLoading và phương thức kích hoạt
+## 8. aggressiveLazyLoading and Trigger Methods
 
 ### 8.1. aggressiveLazyLoading
 
-Khi `aggressiveLazyLoading=true`, một lời gọi phương thức trên proxy có thể làm toàn bộ các quan hệ lazy của đối tượng được tải. Khi đặt `false`, việc truy cập thông thường có thể chỉ tải quan hệ cần dùng.
+When `aggressiveLazyLoading=true`, calling a method on the proxy can trigger loading of all lazy relationships on the object. When set to `false`, normal access can load only the needed relationship.
 
-Không nên giải thích một cấu hình `fetchType="lazy"` mà bỏ qua thiết lập này. Nếu vừa đọc đơn đã gọi một phương thức khác và thấy dòng hàng được lấy ngay, cần xem cơ chế kích hoạt trước khi kết luận `fetchType` bị bỏ qua.
+Do not explain a `fetchType="lazy"` configuration while ignoring this setting. If reading an order and calling an unrelated method immediately fetches order lines, check the trigger mechanism before concluding `fetchType` was ignored.
 
-Ví dụ dùng `false` để giữ khả năng quan sát việc truy cập từng quan hệ.
+The example uses `false` to preserve per-relationship access observability.
 
 ### 8.2. lazyLoadTriggerMethods
 
-MyBatis còn có tập phương thức có thể kích hoạt tải các quan hệ lười. Tập mặc định thông thường gồm:
+MyBatis also has a set of methods that trigger loading of lazy relationships. The typical default set includes:
 
 ```text
 equals, clone, hashCode, toString
 ```
 
-Điều này đáng chú ý trong các tình huống:
+This matters in scenarios such as:
 
-- Ghi log cả đối tượng bằng một công cụ gọi `toString()`.
-- Đưa proxy vào cấu trúc dữ liệu có gọi `hashCode()` hoặc `equals()`.
-- IDE hoặc debugger tự đánh giá biểu diễn đối tượng.
-- Một thư viện chuyển đổi dữ liệu gọi các getter để tạo JSON.
+- Logging the whole object with a tool that calls `toString()`.
+- Putting a proxy into a data structure that calls `hashCode()` or `equals()`.
+- An IDE or debugger evaluating an object's representation automatically.
+- A data conversion library calling getters to build JSON.
 
-Serializer có thể tải quan hệ bằng chính getter, dù không dùng một phương thức trong danh sách trên. Tắt aggressive loading không làm mọi thao tác ghi log hoặc serialize chắc chắn không có I/O.
+A serializer can load relationships through the getters themselves, even without using a method from the list above. Turning off aggressive loading does not guarantee logging or serialization performs no I/O.
 
-Có thể cấu hình tập trigger theo yêu cầu, nhưng việc thay đổi chỉ nên dựa trên hành vi đã hiểu rõ. Bỏ một tên khỏi danh sách không ngăn chính phần thân phương thức hoặc thư viện khác truy cập getter quan hệ.
+The trigger set can be customized as needed, but changes should be grounded in understood behavior. Removing a name from the list does not stop the method body itself or another library from calling a relationship getter.
 
-## 9. Proxy đặt ra yêu cầu cho lớp Java
+## 9. Proxies Impose Requirements on Java Classes
 
-MyBatis sử dụng cơ chế proxy để nhận biết truy cập phương thức và giải quyết quan hệ lazy. Vì vậy, một kết quả lazy không chỉ là bean thuần đã có đủ dữ liệu.
+MyBatis uses a proxy mechanism to intercept method calls and resolve lazy relationships. Therefore, a lazy result is not just a plain bean that already contains all its data.
 
-Các điều kiện thiết kế cần xem xét:
+Design conditions to consider:
 
-- Lớp và các phương thức cần được can thiệp phải phù hợp cơ chế proxy đang dùng.
-- Một lớp `final`, record hoặc getter `final` không phải lựa chọn có thể mặc định dùng như bean lazy trong ví dụ này.
-- Constructor, thuộc tính và setter phải tương thích cách MyBatis tạo, điền đối tượng.
-- Không dựa vào tên lớp runtime chính xác bằng `getClass()` để nhận diện mọi đối tượng proxy như một bean không proxy.
-- Không dùng cùng một `SqlSession` để truy cập từ nhiều thread; session không được thiết kế để chia sẻ đồng thời như vậy.
+- The class and intercepted methods must be compatible with the active proxy mechanism.
+- A `final` class, record, or `final` getter is not a candidate you can assume works as a lazy bean in this example.
+- Constructors, properties, and setters must be compatible with how MyBatis instantiates and populates objects.
+- Do not rely on exact runtime class names via `getClass()` to identify every proxied object as an unproxied bean.
+- Do not share the same `SqlSession` for access across multiple threads; sessions are not designed for such concurrent sharing.
 
-Một DTO bất biến có thể rất phù hợp để trả từ API sau khi dữ liệu đã được chuẩn bị đầy đủ. Điều đó khác với việc yêu cầu chính DTO ấy giữ các loader của MyBatis để truy cập sau này.
+An immutable DTO can be great for returning from an API once data has been fully prepared. That is different from asking that same DTO to hold MyBatis loaders for later fetching.
 
-Nếu một mô hình cần constructor mapping đặc biệt, hãy xác minh cả khả năng tạo đối tượng lẫn cơ chế tải quan hệ. Chỉ việc SQL trả đúng cột chưa chứng minh lazy proxy hoạt động với mọi kiểu Java.
+If a model requires special constructor mapping, verify both object instantiation and the relationship-loading mechanism. SQL returning the right columns alone does not prove lazy proxies work with every Java type.
 
-## 10. SqlSession đóng rồi có tải lười được không?
+## 10. Can a Closed SqlSession Still Lazy Load?
 
-Không nên áp dụng một kết luận đơn giản rằng mọi lazy getter sau khi đóng session đều chắc chắn lỗi, cũng không nên dựa vào việc nó đã chạy thành công một lần để xem đó là hợp đồng ổn định.
+Do not apply a simplistic rule that every lazy getter after closing the session is guaranteed to fail, nor rely on it succeeding once as a stable contract.
 
-Trong một số môi trường, khi executor gốc không còn sử dụng được, MyBatis có thể tạo executor phục vụ việc tải muộn dựa trên cấu hình môi trường, data source và transaction factory. Nếu thiếu điều kiện cần thiết, việc tải có thể thất bại.
+In some environments, when the original executor is no longer usable, MyBatis can create an executor for deferred loading based on environment configuration, data source, and transaction factory. If required conditions are absent, loading can fail.
 
-Ngay cả khi lấy được dữ liệu sau đó, điều này không bảo đảm:
+Even if data can still be fetched afterward, this does not guarantee:
 
-- Dùng cùng connection với truy vấn đơn ban đầu.
-- Vẫn nằm trong giao dịch dịch vụ đã kết thúc.
-- Quan sát cùng snapshot dữ liệu.
-- Lỗi SQL được phát hiện ở cùng tầng đang chịu trách nhiệm đọc nghiệp vụ.
+- Using the same connection as the initial order query.
+- Remaining inside the already-ended service transaction.
+- Observing the same data snapshot.
+- Catching SQL errors in the same layer responsible for business reads.
 
-Một getter chạy tại tầng serialize phản hồi có thể vì thế tạo SQL và ném lỗi sau khi phương thức dịch vụ đã trả về.
+A getter running in the response serialization layer can therefore issue SQL and throw an error after the service method has already returned.
 
-Nếu API cần đầy đủ quan hệ, nên tải và chuyển dữ liệu trong ranh giới dịch vụ/giao dịch được quản lý. Lazy phù hợp khi ứng dụng chủ động kiểm soát thời điểm truy cập, không phải một cách mặc định chuyển mọi truy vấn sang tầng gọi sau.
+If an API needs complete relationships, load and transform the data inside a managed service/transaction boundary. Lazy loading fits when the application actively controls access timing, not as a default way to push every query into outer callers.
 
-## 11. Khi tích hợp Spring Boot
+## 11. When Integrating with Spring Boot
 
-Với MyBatis-Spring, mapper thường tham gia giao dịch do Spring quản lý. Một phương thức dịch vụ có giao dịch có thể đọc đơn, truy cập những quan hệ cần dùng và tạo DTO trước khi kết thúc luồng xử lý đó.
+With MyBatis-Spring, mappers typically participate in Spring-managed transactions. A transactional service method can read the order, access required relationships, and build a DTO before that flow finishes.
 
-Ví dụ về ý tưởng chuẩn bị dữ liệu trong một phương thức dịch vụ đã có `OrderMapper mapper` được inject:
+Conceptual snippet showing data preparation in a service method with an injected `OrderMapper mapper`:
 
 ```java
 @org.springframework.transaction.annotation.Transactional(readOnly = true)
@@ -483,25 +483,25 @@ public OrderView loadOrderWithItems(Long id) {
         return null;
     }
 
-    // Truy cập có chủ đích trong phạm vi dịch vụ để giải quyết collection.
+    // Intentional access within service scope to resolve the collection.
     order.getItems().size();
     return order;
 }
 ```
 
-Đây là một đoạn phương thức minh họa, với cấu hình giao dịch Spring thực sự có hiệu lực tại điểm gọi. Trong một API cần hợp đồng dữ liệu độc lập với persistence, bước tiếp theo thường là chép các trường cần dùng sang DTO thuần ngay trong phương thức dịch vụ.
+This is an illustrative method body assuming Spring transaction configuration is actually active at the call site. In an API requiring a persistence-independent data contract, the next step is typically copying needed fields into a plain DTO right inside the service method.
 
-Lời gọi `size()` ở đây có mục đích minh họa tải collection; nó không phải lời khuyên gọi mọi getter vô điều kiện. Dịch vụ cần biết chính xác quan hệ nào thuộc phản hồi.
+Calling `size()` here is meant to illustrate resolving the collection; it is not advice to call every getter indiscriminately. The service should know exactly which relationships belong in the response.
 
-Không tự mở một `SqlSession` thủ công riêng trong phương thức Spring chỉ để tải tiếp quan hệ nếu các thao tác cần tham gia cùng giao dịch. Cũng không trông cậy việc serializer sẽ hoàn tất việc tải thay cho dịch vụ mà vẫn giữ được cùng điều kiện đọc.
+Do not manually open a separate `SqlSession` inside a Spring method just to load additional relationships when operations must share the same transaction. Nor should you rely on a serializer to finish loading on behalf of the service under the same read conditions.
 
-`readOnly=true` không có nghĩa dữ liệu tự được tải hết hay mọi câu đọc có cùng snapshot. Mức cô lập và cơ chế giao dịch vẫn quyết định những bảo đảm đó.
+`readOnly=true` does not mean all data is loaded eagerly or that every read sees the same snapshot. Isolation levels and transaction mechanisms still govern those guarantees.
 
-## 12. Tải lười và vấn đề N+1
+## 12. Lazy Loading and the N+1 Problem
 
-Giả sử `findAll()` trả `N` đơn, mỗi đơn có collection `items` lazy. Nếu chỉ dùng mã đơn, các truy vấn items có thể chưa cần chạy.
+Suppose `findAll()` returns `N` orders, each with a lazy `items` collection. If only order codes are used, item queries may not need to run yet.
 
-Nhưng đoạn mã:
+However, this code:
 
 ```java
 for (OrderView order : orders) {
@@ -509,83 +509,83 @@ for (OrderView order : orders) {
 }
 ```
 
-có thể tạo một truy vấn dòng hàng cho từng `orderId` khác nhau. Khi cache chưa có dữ liệu, phần tải đơn và dòng hàng có thể trở thành `1 + N` truy vấn, chưa tính quan hệ khác như khách hàng eager.
+can trigger one line-item query for each distinct `orderId`. On a cold cache, loading orders and line items can become `1 + N` queries, not counting other relationships like an eager customer.
 
-Lazy đã trì hoãn chi phí đến vòng lặp, không tự gom `N` khóa thành một câu `WHERE order_id IN (...)`.
+Lazy loading deferred the cost until the loop; it did not automatically combine `N` keys into a single `WHERE order_id IN (...)` query.
 
-Với khách hàng dùng chung, cache có thể tránh một số câu đọc lặp cùng statement và tham số. Tuy nhiên, các đơn khác ID có những tập dòng hàng khác nhau; dữ liệu cache của đơn này không tự đáp ứng tập con của đơn khác.
+For shared customers, caching may avoid repeated queries for the same statement and parameter. However, orders with different IDs have different sets of line items; cached data for one order cannot fulfill another order's child set.
 
-Nếu màn hình luôn cần items của cả trang đơn, có thể xem xét:
+If a screen always needs items for an entire page of orders, consider:
 
-- Nested result với JOIN và mapping định danh rõ ràng.
-- Lấy trang đơn rồi một truy vấn theo lô lấy các dòng cho tập ID của trang.
-- Một projection chỉ chứa các thông tin tổng hợp mà màn hình cần, chẳng hạn số dòng hoặc tổng tiền.
+- Nested result with a JOIN and clear identity mappings.
+- Fetching the order page followed by a batch query fetching lines for the page's ID set.
+- A projection containing only the summary info the screen needs, such as item count or total amount.
 
-Cần đo số câu SQL, số hàng truyền và độ trễ theo cách truy cập thực tế. “Lazy” không phải một bảo đảm hiệu năng.
+Measure SQL counts, transferred rows, and latency under realistic access patterns. "Lazy" is not a performance guarantee.
 
-## 13. Tính nhất quán và lỗi tải muộn
+## 13. Consistency and Deferred Loading Errors
 
-Dữ liệu có thể thay đổi giữa lúc đọc đơn và lúc lấy dòng hàng. Ngay cả trong cùng một transaction, các statement có thể quan sát snapshot khác nhau tùy mức cô lập của hệ quản trị.
+Data can change between reading the order and fetching order lines. Even within the same transaction, statements may observe different snapshots depending on DBMS isolation levels.
 
-Nếu luồng nghiệp vụ cần một cấu trúc dữ liệu nhất quán theo một quy tắc cụ thể, phải chọn chiến lược truy vấn và giao dịch phù hợp. Không coi trạng thái “đã có đối tượng cha” là chứng minh mọi quan hệ sau đó phản ánh cùng thời điểm.
+If a business flow needs a dataset consistent under a specific rule, choose an appropriate query and transaction strategy. Do not treat "already holding the parent object" as proof that all later relationships reflect the same point in time.
 
-Tải muộn còn đổi vị trí xuất hiện lỗi:
+Deferred loading also shifts where errors surface:
 
 ```text
-Eager: lỗi truy vấn quan hệ có thể xuất hiện trong lời gọi mapper ban đầu.
-Lazy: lỗi có thể xuất hiện ở lời gọi getter đầu tiên cần quan hệ.
+Eager: relationship query errors can surface during the initial mapper call.
+Lazy: errors can surface on the first getter call needing the relationship.
 ```
 
-Một câu getter bị lỗi không nên bị xử lý như một danh sách rỗng hợp lệ. Cần phân biệt:
+A failing getter must not be treated like a valid empty list. Distinguish between:
 
-- Quan hệ đã tải thành công và không có hàng con.
-- Quan hệ chưa được tải.
-- Quan hệ tải thất bại.
+- Relationship loaded successfully and has no child rows.
+- Relationship not yet loaded.
+- Relationship failed to load.
 
-Đơn `1002` của ví dụ cần nhận collection rỗng sau một lần lấy dòng hàng thành công. Đây không phải cùng trạng thái với việc không chạy được SQL.
+Order `1002` in the example should receive an empty collection after a successful line-item fetch. That is not the same state as SQL failing to run.
 
-## 14. Thay đổi cấu hình theo từng tình huống
+## 14. Changing Configuration by Scenario
 
-| Nhu cầu | Hướng cấu hình hoặc thiết kế |
+| Requirement | Configuration or design direction |
 |---|---|
-| Chi tiết luôn cần khách hàng | `fetchType="eager"` cho association phù hợp |
-| Một quan hệ ít được dùng trong luồng có kiểm soát | Cân nhắc nested select lazy, với thời điểm truy cập rõ ràng |
-| API luôn trả mọi dòng của mọi đơn trong một trang | Đánh giá JOIN hoặc tải theo lô để tránh N+1 |
-| Chỉ cần mã đơn cho danh sách | Projection riêng có thể rõ hơn việc trả cả mô hình quan hệ |
-| Phản hồi phải độc lập với session | Chuẩn bị dữ liệu và DTO thuần tại ranh giới dịch vụ |
-| Dữ liệu quan hệ đã lấy bằng JOIN | Kiểm soát SQL và nested result; lazy không hoàn tác chi phí join |
-| Muốn đổi mặc định của ứng dụng | Kiểm tra các quan hệ chưa có fetchType trước khi đổi toàn cục |
+| Details always need customer | `fetchType="eager"` for the appropriate association |
+| A relationship rarely used in a controlled flow | Consider lazy nested select with explicit access timing |
+| API always returns all items of all orders on a page | Evaluate JOIN or batch loading to avoid N+1 |
+| List only needs order codes | A dedicated projection may be clearer than returning the full relationship model |
+| Response must be session-independent | Prepare data and plain DTOs at the service boundary |
+| Relationship data already fetched via JOIN | Control SQL and nested result; lazy does not undo join cost |
+| Want to change application defaults | Audit relationships without `fetchType` before changing globally |
 
-Một ứng dụng có thể dùng eager và lazy cho những quan hệ khác nhau. Điều quan trọng là mỗi mapper thể hiện được nhu cầu đọc của một trường hợp sử dụng, thay vì dùng cùng một đồ thị đối tượng cho mọi màn hình rồi để getter quyết định ngẫu nhiên số truy vấn.
+An application can use eager and lazy for different relationships. What matters is that each mapper reflects one use case's read needs, rather than reusing the same object graph across every screen and letting getters decide query counts accidentally.
 
-## 15. Chẩn đoán các hành vi bất ngờ
+## 15. Diagnosing Unexpected Behaviors
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Đặt lazy nhưng dữ liệu được lấy sớm | `fetchType`, cache, aggressive loading và những phương thức đã được gọi |
-| Chỉ ghi log mà thấy nhiều SQL | Công cụ có gọi toString hoặc các getter không |
-| Tắt aggressive mà serializer vẫn tải con | Serializer có đang truy cập trực tiếp getter quan hệ không |
-| Eager vẫn có nhiều câu SQL | Quan hệ đang dùng nested select thay vì JOIN |
-| Đọc danh sách nhanh nhưng serialize chậm | SQL quan hệ có bị trì hoãn đến lúc tạo phản hồi không |
-| Getter lỗi sau khi dịch vụ kết thúc | Phạm vi session, cấu hình môi trường và giao dịch lúc tải muộn |
-| Collection trông rỗng khi xem field | Đó có phải giá trị khởi tạo trước khi lazy getter được giải quyết không |
-| Cùng getter được gọi nhiều lần nhưng chỉ có một truy vấn | Quan hệ đã được tải hoặc kết quả có thể được đáp ứng từ cache |
-| Không thấy lazy hoạt động với mô hình bất biến | Lớp, phương thức và cách tạo proxy có tương thích không |
-| Số truy vấn tăng theo số đơn | Đã duyệt mọi collection lazy và tạo mẫu N+1 hay chưa |
+| Configured lazy yet data loads early | `fetchType`, caching, aggressive loading, and which methods were called |
+| Simply logging causes many SQL statements | Does the logger call `toString` or getters? |
+| Disabled aggressive yet serializer still loads children | Is the serializer calling relationship getters directly? |
+| Eager still runs many SQL statements | Is the relationship using nested select instead of JOIN? |
+| Reading list is fast yet serialization is slow | Are relationship SQL queries deferred until response rendering? |
+| Getter fails after service ends | Session scope, environment config, and transactions during deferred loading |
+| Collection looks empty when inspecting field | Is that the initial value before the lazy getter is resolved? |
+| Same getter called multiple times yet only one query | Relationship was already loaded or result was served from cache |
+| Lazy does not seem to work with immutable model | Are the class, methods, and proxy creation compatible? |
+| Query count grows with order count | Were all lazy collections iterated, creating an N+1 pattern? |
 
-Để chẩn đoán, cần biết thao tác nào thực sự được gọi giữa mapper và getter đang quan sát. IDE, logger và mapper dữ liệu khác đều có thể là một phần của đường truy cập đó.
+To diagnose, you need to know which operations are actually invoked between the mapper and the getter under observation. IDEs, loggers, and object mappers can all be part of that access path.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-Với schema và mapper của bài, thực hiện các lượt riêng, giữ rõ trạng thái cache:
+Using the lesson's schema and mapper, run separate trials while keeping cache state clear:
 
-1. Đọc đơn `1001` và chỉ truy cập mã đơn cùng tên khách hàng; quan sát truy vấn nào đã chạy.
-2. Gọi `getItems()` lần đầu rồi lần thứ hai trên cùng đối tượng; đối chiếu số truy vấn với số lần gọi getter.
-3. Đọc đơn `1002` và xác định thời điểm collection rỗng được lấy thành công.
-4. Đổi items sang `fetchType="eager"`, giữ nguyên SQL và quan sát thời điểm truy vấn thay đổi mà số statement cần thiết chưa chắc giảm.
-5. Bỏ fetchType của một quan hệ, thay lazyLoadingEnabled trong từng lượt và xác định vai trò của mặc định toàn cục.
-6. Quan sát aggressive loading cùng các trigger bằng một luồng ghi log có kiểm soát; không để debugger tự đánh giá đối tượng làm nhiễu phép quan sát.
-7. Đọc danh sách đơn rồi truy cập mọi items; giải thích vì sao lazy vẫn có thể tạo N+1 và thiết kế một cách tải theo lô cho cùng trang.
-8. Xác định những trường một API cần trả, rồi chuẩn bị DTO chứa dữ liệu đó trong ranh giới dịch vụ thay vì để quá trình serialize tải tiếp quan hệ.
+1. Read order `1001` and access only order code and customer name; observe which queries ran.
+2. Call `getItems()` a first time and then a second time on the same object; compare query count with getter call count.
+3. Read order `1002` and identify when the empty collection is successfully fetched.
+4. Change `items` to `fetchType="eager"`, keep the SQL unchanged, and observe that query timing shifts while the number of needed statements may not decrease.
+5. Remove `fetchType` from one relationship, toggle `lazyLoadingEnabled` across runs, and determine the role of the global default.
+6. Observe aggressive loading and triggers via a controlled logging flow; prevent debugger auto-evaluation from distorting the observation.
+7. Read a list of orders and then access all `items`; explain why lazy can still produce N+1 and design a batch-loading approach for the same page.
+8. Identify which fields an API needs to return, then prepare a DTO containing that data inside the service boundary instead of letting serialization load additional relationships.
 
-Một cấu hình quan hệ rõ ràng cần trả lời được dữ liệu được lấy bằng câu SQL nào, tại thời điểm nào, trong ngữ cảnh giao dịch nào và thao tác Java nào có thể kích hoạt thêm I/O. Khi các câu trả lời này rõ ràng, eager và lazy trở thành những lựa chọn có thể kiểm soát trong thiết kế truy vấn và ánh xạ kết quả.
+A clear relationship configuration should answer which SQL query fetches the data, at what time, within which transaction context, and which Java operations can trigger additional I/O. When these answers are clear, eager and lazy become controllable choices in query design and result mapping.

@@ -1,60 +1,60 @@
-# Thiết kế role Ansible hỗ trợ nhiều hệ điều hành có giới hạn rõ ràng
+# Designing Multi-OS Ansible Roles with Clear Boundaries
 
-Trong quản lý cấu hình hạ tầng, cùng một nhiệm vụ như đồng bộ thời gian, cấu hình web server hoặc cài agent giám sát thường phải chạy trên nhiều bản phân phối Linux. Một role Ansible tốt cho phép tái sử dụng cùng giao diện cấu hình trên các máy khác nhau, nhưng **không nên tự nhận hỗ trợ mọi hệ điều hành**. Tên gói, đường dẫn tệp, tên dịch vụ, hệ thống quản lý dịch vụ, kho phần mềm và chính sách bảo mật có thể khác nhau; đoán sai dễ dẫn tới cấu hình lỗi hoặc thay đổi ngoài ý muốn.
+In infrastructure configuration management, the same task—such as time synchronization, web server setup, or installing a monitoring agent—often needs to run across multiple Linux distributions. A good Ansible role lets you reuse the same configuration interface across different hosts, yet **should never claim to support every operating system**. Package names, file paths, service names, service managers, package repositories, and security policies can all differ; guessing wrong easily leads to broken configurations or unintended changes.
 
-Bài học thuộc chương **Roles** trong mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Nó mở rộng kiến thức về inventory, kết nối, playbook, module, biến/Jinja2 và tổ chức role để triển khai nhất quán trên nhiều máy. Trọng tâm là **thiết kế hợp đồng hỗ trợ rõ ràng, tách khác biệt giữa các hệ điều hành và dừng có thông báo khi gặp nền tảng chưa được kiểm chứng**.
+This lesson belongs to the **Roles** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. It builds on inventory, connections, playbooks, modules, variables/Jinja2, and role organization to deploy consistently across many machines. The focus is on **designing a clear support contract, isolating OS differences, and failing fast with an actionable message on untested platforms**.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Xác định ma trận hệ điều hành/phiên bản mà role thực sự hỗ trợ, cùng các điều kiện tiên quyết.
-- Phân biệt **biến cấu hình công khai** của role với **dữ liệu triển khai nội bộ** theo hệ điều hành.
-- Sử dụng facts để xác định nền tảng và chọn package, service, đường dẫn cấu hình tương ứng.
-- Viết role tự chứa với `defaults`, `vars`, `tasks`, `templates`, `handlers` và từ chối môi trường không hỗ trợ ngay từ đầu.
-- Lập kế hoạch kiểm tra idempotency, check mode và triển khai canary trước khi vận hành nhiều máy.
+- Define the OS/version matrix a role genuinely supports along with its prerequisites.
+- Separate **public configuration variables** of a role from **internal OS-specific deployment data**.
+- Use facts to identify the platform and select the corresponding package, service, and config paths.
+- Write a self-contained role using `defaults`, `vars`, `tasks`, `templates`, and `handlers` that rejects unsupported environments right at the start.
+- Plan idempotency tests, check mode runs, and canary rollouts before operating across many hosts.
 
-## 1. Vì sao “hỗ trợ nhiều OS” cần có ranh giới?
+## 1. Why Does "Multi-OS Support" Need Boundaries?
 
-Giả sử công ty có máy chạy Debian, Ubuntu và Rocky Linux. Cùng ứng dụng Chrony phục vụ đồng bộ thời gian, nhưng đường dẫn cấu hình và tên đơn vị dịch vụ có thể khác:
+Suppose an organization runs Debian, Ubuntu, and Rocky Linux hosts. The same Chrony application handles time synchronization, yet config paths and systemd unit names can differ:
 
-| Nền tảng dự kiến | Gói | Tệp cấu hình | Dịch vụ systemd |
+| Target Platform | Package | Config File | systemd Service |
 | --- | --- | --- | --- |
 | Debian 12 | `chrony` | `/etc/chrony/chrony.conf` | `chrony` |
 | Ubuntu 22.04 LTS, 24.04 LTS | `chrony` | `/etc/chrony/chrony.conf` | `chrony` |
 | Rocky Linux 9 | `chrony` | `/etc/chrony.conf` | `chronyd` |
 | AlmaLinux 9 | `chrony` | `/etc/chrony.conf` | `chronyd` |
 
-Đây là **ma trận hỗ trợ của ví dụ**, không phải tuyên bố mọi phiên bản của các bản phân phối đều tương thích. Đường dẫn và tên dịch vụ cần được xác thực lại bằng thử nghiệm trên image thực tế mà tổ chức sử dụng.
+This is the **support matrix for the example**, not a claim that every version of these distributions is compatible. Paths and service names must be re-verified by testing on the actual images used by your organization.
 
-Role sẽ chỉ hỗ trợ các nền tảng trong bảng, với những giả định:
+The role will support only the platforms in the table, under these assumptions:
 
-1. Host đích là Linux và dùng **systemd**.
-2. Play có `gather_facts: true` để đọc được thông tin hệ điều hành.
-3. Host có Python/SSH và quyền `become` phù hợp để cài gói và ghi tệp hệ thống.
-4. Gói `chrony` tồn tại trong các repository **đã cấu hình**; role này không tự thêm repository.
-5. Các NTP pool được chỉ định có thể được phân giải DNS và kết nối theo chính sách mạng.
+1. Target hosts run Linux and use **systemd**.
+2. The play has `gather_facts: true` so OS information can be read.
+3. Hosts have Python/SSH and appropriate `become` privileges to install packages and write system files.
+4. The `chrony` package exists in **already configured** repositories; this role does not add repositories.
+5. The specified NTP pools can be resolved via DNS and reached under network policy.
 
-Nếu một giả định không thỏa, role phải báo lỗi có thể hành động được hoặc yêu cầu người vận hành xử lý điều kiện tiên quyết. Chẳng hạn, `ansible_facts['os_family'] == 'RedHat'` không đủ để khẳng định role chạy được trên **mọi** bản phân phối thuộc họ Red Hat; các bản Fedora, CentOS Stream hoặc phiên bản RHEL khác không tự động nằm trong phạm vi.
+If any assumption is violated, the role must raise an actionable error or require the operator to satisfy prerequisites. For example, `ansible_facts['os_family'] == 'RedHat'` is not sufficient to assert the role runs on **every** Red Hat-family distribution; Fedora, CentOS Stream, or other RHEL versions are not automatically within scope.
 
-### Hợp đồng của role
+### The Role Contract
 
-Một role nên công bố:
+A role should publish:
 
-| Nội dung | Ví dụ hợp đồng |
+| Item | Example Contract |
 | --- | --- |
-| Mục đích | Cài Chrony, quản lý cấu hình client NTP, bật và chạy dịch vụ. |
-| Đầu vào công khai | `time_sync_ntp_pools`: danh sách tên DNS hoặc địa chỉ IPv4 hợp lệ để dùng cho các dòng `pool`. |
-| Mặc định | Hai pool công khai do ví dụ chọn. |
-| Nền tảng | Chỉ Debian 12, Ubuntu 22.04/24.04 LTS, Rocky Linux 9, AlmaLinux 9. |
-| Quyền yêu cầu | Kết nối Ansible, thu thập facts, `become: true`, hệ thống quản lý dịch vụ systemd. |
-| Thay đổi được thực hiện | Cài gói `chrony`, quản lý toàn bộ tệp cấu hình chỉ định, bật và chạy dịch vụ. |
-| Không nằm trong trách nhiệm | Cấp repository, mở firewall, cấu hình NTP server, quản trị DNS, bí mật kết nối và hỗ trợ OS khác. |
-| Khi gặp OS không hỗ trợ | Dừng rõ ràng trước các task cài đặt/cấu hình. |
+| Purpose | Install Chrony, manage NTP client configuration, enable and start the service. |
+| Public inputs | `time_sync_ntp_pools`: list of valid DNS names or IPv4 addresses for `pool` lines. |
+| Defaults | Two public pools chosen by the example. |
+| Platforms | Only Debian 12, Ubuntu 22.04/24.04 LTS, Rocky Linux 9, AlmaLinux 9. |
+| Required privileges | Ansible connectivity, fact gathering, `become: true`, systemd service manager. |
+| Changes made | Installs `chrony` package, manages the full specified config file, enables and starts service. |
+| Out of scope | Provisioning repositories, opening firewalls, configuring an NTP server, DNS admin, connection secrets, and other OSes. |
+| On unsupported OS | Stop explicitly before installation/configuration tasks. |
 
-**Giới hạn rõ ràng là một tính năng của role**: giúp reviewer, người vận hành và pipeline dự đoán việc gì sẽ xảy ra thay vì để playbook chạy sai một phần.
+**Clear boundaries are a feature of a role**: they help reviewers, operators, and pipelines predict what will happen instead of letting a playbook partially misconfigure a host.
 
-## 2. Cấu trúc role và nguyên tắc phân tách trách nhiệm
+## 2. Role Structure and Separation of Responsibilities
 
-Ta xây dựng role có tên `time_sync`:
+We build a role named `time_sync`:
 
 ```text
 project/
@@ -74,19 +74,19 @@ project/
             └── main.yml
 ```
 
-Trách nhiệm của mỗi thành phần:
+Responsibilities of each component:
 
-- `defaults/main.yml`: **API công khai**, chứa giá trị mặc định có thể được người sử dụng role ghi đè từ inventory hoặc play.
-- `vars/main.yml`: dữ liệu **nội bộ** như ánh xạ distro → tên package/service/config path. Biến trong `vars` thường có độ ưu tiên cao hơn `defaults`; không nên nhét các tùy chọn người dùng cần ghi đè vào đây.
-- `tasks/main.yml`: kiểm tra điều kiện, cài gói, ghi cấu hình và quản lý trạng thái dịch vụ theo thứ tự.
-- `templates/chrony.conf.j2`: biểu diễn cấu hình dùng chung với các giá trị thay đổi theo nền tảng.
-- `handlers/main.yml`: khởi động lại dịch vụ **khi có thay đổi được thông báo**, thay vì restart mỗi lần chạy.
+- `defaults/main.yml`: **Public API**, containing defaults that role consumers can override from inventory or plays.
+- `vars/main.yml`: **internal** data such as the distro → package/service/config path mapping. Variables in `vars` normally have higher precedence than `defaults`; do not place user-overridable options here.
+- `tasks/main.yml`: check preconditions, install the package, write the configuration, and manage service state in order.
+- `templates/chrony.conf.j2`: expresses the shared configuration with platform-specific values plugged in.
+- `handlers/main.yml`: restarts the service **when a change is notified**, rather than restarting on every run.
 
-Tên biến bắt đầu bằng `time_sync_` để giảm nguy cơ đụng tên với role khác. Theo quy ước của bài, biến có dấu `__` như `time_sync__platforms` là biến nội bộ; đây là quy ước đặt tên của đội ngũ, không phải cơ chế bảo mật hay cú pháp đặc biệt của Ansible.
+Variable names start with `time_sync_` to minimize collisions with other roles. By convention in this lesson, double-underscore names like `time_sync__platforms` denote internal variables; this is a team naming convention, not an Ansible security mechanism or special syntax.
 
-## 3. Triển khai role mẫu: Chrony trên bốn nhóm nền tảng đã kiểm thử
+## 3. Sample Role Implementation: Chrony Across Four Tested Platforms
 
-### 3.1. Đặt đầu vào công khai trong `defaults/main.yml`
+### 3.1. Put Public Inputs in `defaults/main.yml`
 
 ```yaml
 ---
@@ -97,7 +97,7 @@ time_sync_ntp_pools:
   - 1.pool.ntp.org
 ```
 
-Người vận hành có thể thay nguồn NTP theo chính sách của tổ chức mà không sửa mã role:
+Operators can change NTP sources according to organizational policy without modifying role code:
 
 ```yaml
 # Ví dụ đầu vào do play hoặc inventory cung cấp
@@ -106,9 +106,9 @@ time_sync_ntp_pools:
   - ntp2.example.org
 ```
 
-`example.org` ở đây là tên minh họa; phải thay bằng endpoint NTP hợp lệ trong hệ thống thực tế.
+`example.org` here is illustrative; replace it with valid NTP endpoints in a real system.
 
-### 3.2. Cô lập khác biệt của OS trong `vars/main.yml`
+### 3.2. Isolate OS Differences in `vars/main.yml`
 
 ```yaml
 ---
@@ -138,13 +138,13 @@ time_sync__platforms:
     drift_path: /var/lib/chrony/drift
 ```
 
-Các khóa `Debian`, `Ubuntu`, `Rocky`, `AlmaLinux` được đối chiếu với fact `ansible_facts['distribution']`. Role không dựa vào tên group inventory để đoán OS; inventory có thể dùng để **chọn host**, còn facts từ host được dùng để **kiểm chứng khả năng hỗ trợ**.
+The keys `Debian`, `Ubuntu`, `Rocky`, and `AlmaLinux` are matched against `ansible_facts['distribution']`. The role does not guess the OS from inventory group names; inventory can be used to **select hosts**, while host facts are used to **verify support**.
 
-Khi chỉ khác nhau vài giá trị dữ liệu, bảng ánh xạ này dễ đọc và tránh nhân bản hàng loạt task. Nếu khác nhau cả quy trình (ví dụ một distro cần cấu hình repository, quản lý SELinux hoặc viết nhiều file đặc thù), nên tách thêm `tasks/<platform>.yml`, các template riêng hoặc role chuyên biệt thay vì nhồi mọi thứ vào một khối điều kiện dài.
+When only a few data values differ, this lookup map is readable and avoids duplicating task blocks. If entire workflows differ (e.g., one distro needs repository setup, SELinux management, or distro-specific files), split out `tasks/<platform>.yml`, separate templates, or dedicated roles rather than cramming everything into one long conditional block.
 
-### 3.3. Xác thực ranh giới trước khi thay đổi hệ thống: `tasks/main.yml`
+### 3.3. Validate Boundaries Before System Changes: `tasks/main.yml`
 
-Đoạn dưới đây là **toàn bộ nội dung** `roles/time_sync/tasks/main.yml`:
+Below is the **entire content** of `roles/time_sync/tasks/main.yml`:
 
 ```yaml
 ---
@@ -209,15 +209,15 @@ Khi chỉ khác nhau vài giá trị dữ liệu, bảng ánh xạ này dễ đ�
   tags: [service]
 ```
 
-**Tại sao phải kiểm tra sớm?** Nếu truy cập ngay `time_sync__platforms[ansible_facts['distribution']]` trên một distro chưa có trong bảng, lỗi sẽ chỉ là kiểu “dictionary has no attribute/key”. `assert` đặt trước các task thay đổi giúp thông báo rõ **đang hỗ trợ những nền tảng nào** và **host nào đang bị từ chối**.
+**Why validate early?** Looking up `time_sync__platforms[ansible_facts['distribution']]` directly on an unlisted distro would fail with a cryptic "dictionary has no attribute/key" error. Placing `assert` before mutating tasks clearly states **which platforms are supported** and **which host was rejected**.
 
-Kiểm tra hệ điều hành và kiểm tra input mang tag `always` để chúng vẫn được chọn khi người vận hành dùng `--tags install`, `--tags configure` hoặc `--tags service`. Như mọi tag, `always` vẫn có thể bị bỏ qua có chủ đích bằng `--skip-tags always`; nó không phải hàng rào bảo mật.
+The OS and input validation tasks carry the `always` tag so they still run when operators specify `--tags install`, `--tags configure`, or `--tags service`. Like any tag, `always` can still be deliberately bypassed with `--skip-tags always`; it is not a security barrier.
 
-Ở đây `ansible_facts['distribution_major_version']` được so sánh với chuỗi vì facts phiên bản thường là giá trị chuỗi. Với Ubuntu, kiểm tra phiên bản **chính xác** `22.04` hoặc `24.04` để không vô tình cho phép các bản phát hành khác chỉ vì chúng có cùng số major. Nếu cần hỗ trợ thêm phiên bản, hãy cập nhật ma trận, điều kiện và bộ kiểm thử cùng lúc.
+Here `ansible_facts['distribution_major_version']` is compared as a string because version facts are typically strings. For Ubuntu, we check the **exact** versions `22.04` or `24.04` so other releases are not accidentally allowed just for sharing a major number. When adding support for another version, update the matrix, conditions, and test suite together.
 
-Biểu thức kiểm tra đầu vào chỉ chấp nhận tập ký tự giới hạn để ngăn người sử dụng nhét cả chỉ thị Chrony vào tên pool. Với role sản xuất, nên kiểm chứng thêm hostname/IP, độ dài và quy tắc cấu hình nội bộ; bài mẫu cố ý giới hạn đầu vào ở các tên nguồn NTP đơn giản.
+The input check accepts a restricted character set to stop callers from injecting extra Chrony directives into a pool name. For production roles, validate hostnames/IPs, length, and internal config rules further; the sample deliberately keeps inputs to simple NTP source names.
 
-### 3.4. Tạo template `templates/chrony.conf.j2`
+### 3.4. Create `templates/chrony.conf.j2`
 
 ```jinja2
 # Managed by Ansible role time_sync.
@@ -230,9 +230,9 @@ makestep 1.0 3
 rtcsync
 ```
 
-Nhờ Jinja2, nguồn NTP đến từ biến công khai, còn đường dẫn lưu drift lấy từ ánh xạ theo distro. Ví dụ trên quản lý **toàn bộ** tệp cấu hình, nên có chủ đích loại bỏ nội dung mặc định do gói hệ điều hành cung cấp. Nếu môi trường cần giữ các chỉ thị bổ sung (nguồn NTP do DHCP, cơ chế logging, khóa, chính sách bảo mật hoặc integration khác), phải xây dựng template đầy đủ theo từng nền tảng và kiểm thử tác động trước khi dùng thật.
+With Jinja2, NTP sources come from the public variable, while the drift file path comes from the per-distro map. Because this example manages the **entire** configuration file, it intentionally replaces default directives shipped by the OS package. If an environment needs to preserve extra directives (DHCP-provided NTP sources, logging, keys, security policies, or other integrations), build a complete per-platform template and test its impact before production use.
 
-### 3.5. Tạo handler `handlers/main.yml`
+### 3.5. Create `handlers/main.yml`
 
 ```yaml
 ---
@@ -242,11 +242,11 @@ Nhờ Jinja2, nguồn NTP đến từ biến công khai, còn đường dẫn l�
     state: restarted
 ```
 
-Task `template` chỉ thông báo (`notify`) handler khi nội dung hoặc thuộc tính tệp có thay đổi. Nếu không có thay đổi, handler không phải restart dịch vụ chỉ vì playbook được chạy lại. Đây là một phần quan trọng của **idempotency**.
+The `template` task notifies the handler only when file contents or attributes change. When nothing changes, the handler does not restart the service simply because the playbook was re-run. This is a key aspect of **idempotency**.
 
-`ansible.builtin.systemd_service` phù hợp vì hợp đồng role yêu cầu systemd. Nếu muốn hỗ trợ SysVinit/OpenRC trong tương lai, phải thiết kế lại lớp quản lý dịch vụ và bổ sung kiểm thử, không chỉ đổi điều kiện `assert`.
+`ansible.builtin.systemd_service` fits because the role contract requires systemd. Supporting SysVinit or OpenRC in the future requires redesigning the service management layer and adding tests, not merely editing the `assert` condition.
 
-## 4. Sử dụng role từ playbook và inventory
+## 4. Using the Role from a Playbook and Inventory
 
 **`site.yml`**
 
@@ -273,23 +273,23 @@ app-canary ansible_host=192.0.2.10 ansible_user=ansible
 app-02     ansible_host=192.0.2.11 ansible_user=ansible
 ```
 
-Các địa chỉ trong dải `192.0.2.0/24` được dùng để **minh họa tài liệu**. Khi thực hành, hãy thay host, địa chỉ, SSH user và NTP pools bằng giá trị thực trong môi trường thử nghiệm đã được phép vận hành.
+Addresses in `192.0.2.0/24` are used for **documentation examples**. When practicing, replace hosts, addresses, SSH users, and NTP pools with real values in an authorized test environment.
 
-Gọi role bằng `roles:` giúp playbook gọn: người vận hành chỉ thấy nhóm host, quyền thực thi và API đầu vào. Role chịu trách nhiệm về cách áp dụng cấu hình lên từng OS. Không cần tách hai playbook chỉ vì tên đơn vị dịch vụ khác nhau.
+Invoking the role via `roles:` keeps the playbook concise: operators see only the host group, execution privileges, and input API. The role owns how configuration is applied per OS. You do not need two separate playbooks just because systemd unit names differ.
 
-**Không thay đổi cấu hình trực tiếp từ inventory dựa trên dự đoán OS:** các nhóm như `[debian]`/`[redhat]` có thể hữu ích để tổ chức host, nhưng dữ liệu inventory có thể sai hoặc bị bỏ cập nhật. Role vẫn phải kiểm tra facts từ máy đích.
+**Do not alter configuration directly from inventory based on guessed OSes:** groups like `[debian]`/`[redhat]` can be useful for organizing hosts, but inventory data can be wrong or stale. The role must still verify facts from the target host.
 
-## 5. Khi nào dùng ánh xạ dữ liệu, khi nào tách task theo OS?
+## 5. When to Use Data Mapping vs. Splitting Tasks by OS?
 
-Có ba cấp độ phổ biến:
+There are three common levels:
 
-| Mức khác biệt giữa OS | Lựa chọn thiết kế | Ví dụ |
+| Level of OS Difference | Design Choice | Example |
 | --- | --- | --- |
-| Chỉ khác tên gói, dịch vụ, đường dẫn | Một tập task + bảng ánh xạ trong `vars` | Role `time_sync` bên trên. |
-| Khác một số thao tác cài đặt, tệp hoặc thứ tự bước | Task chung + các file task riêng theo distro/họ OS | Cần thêm cấu hình repository hoặc policy SELinux. |
-| Khác sản phẩm, ngữ nghĩa hoặc chính sách vận hành | Role riêng hoặc giao diện trừu tượng cấp cao hơn | Quản lý dịch vụ hệ thống trên Linux và Windows. |
+| Only package, service, or path names differ | One task set + lookup map in `vars` | The `time_sync` role above. |
+| Some installation steps, files, or step order differ | Common tasks + distro/family-specific task files | Adding repository configuration or SELinux policy. |
+| Different products, semantics, or operational policies | Separate roles or a higher-level abstraction | Managing system services on Linux vs. Windows. |
 
-Nếu cần tách phần việc đặc thù, hãy dùng điều kiện **đã được ràng buộc bằng kiểm tra hỗ trợ**:
+If platform-specific task files are needed, guard them with conditions **already bounded by the support check**:
 
 ```yaml
 # Ví dụ ý tưởng mở rộng trong tasks/main.yml sau assert
@@ -302,33 +302,33 @@ Nếu cần tách phần việc đặc thù, hãy dùng điều kiện **đã đ
   when: ansible_facts['distribution'] == 'Rocky'
 ```
 
-Các file `Debian.yml`/`Rocky.yml` **không thuộc bộ file mẫu Chrony đã triển khai ở mục 3**; đó chỉ là ví dụ kiến trúc cho lúc cần mở rộng. `include_tasks` được nạp động nên nếu kết hợp với `--tags`, cần lưu ý tag trên include **không tự động kế thừa** vào các task bên trong. Có thể dùng `apply.tags` hoặc tag nội bộ và cấu hình đường vào include phù hợp.
+`Debian.yml`/`Rocky.yml` are **not part of the Chrony example files implemented in section 3**; they illustrate the architecture when expansion is needed. Because `include_tasks` loads dynamically, tags on the include **do not automatically propagate** to inner tasks when running `--tags`. Use `apply.tags` or inner tags alongside appropriate entry-point tagging.
 
-Đừng vội thêm các điều kiện kiểu:
+Do not hastily write conditions like:
 
 ```yaml
 when: ansible_facts['os_family'] in ['Debian', 'RedHat']
 ```
 
-và coi đó là bảo đảm hỗ trợ: cùng `os_family` vẫn có thể khác phiên bản package, cơ chế bảo mật hoặc đường dẫn. Dùng `os_family` để **nhóm logic đã được kiểm chứng**; dùng `distribution` và `distribution_version`/`distribution_major_version` khi cần xác định chính xác phạm vi.
+and treat that as a support guarantee: distributions in the same `os_family` can still differ in package versions, security mechanisms, or paths. Use `os_family` to **group already-verified logic**; use `distribution` and `distribution_version`/`distribution_major_version` when enforcing exact scope.
 
-## 6. Thiết kế để role có thể bảo trì
+## 6. Designing Maintainable Roles
 
-### 6.1. Phân biệt API công khai và triển khai nội bộ
+### 6.1. Separate Public API from Internal Implementation
 
-Người sử dụng role nên truyền những thứ mang ý nghĩa nghiệp vụ như `time_sync_ntp_pools`. Họ thường **không** cần truyền `service: chronyd` hay `config_path: /etc/chrony.conf`, vì đó là chi tiết của từng nền tảng và là phần role phải xác định chính xác.
+Role consumers should pass business-meaningful inputs such as `time_sync_ntp_pools`. They normally **should not** pass `service: chronyd` or `config_path: /etc/chrony.conf`, because those are platform implementation details the role must determine accurately.
 
-Nếu tổ chức thực sự cần cho phép ghi đè đường dẫn hoặc tên dịch vụ, hãy coi đó là **API nâng cao**, thêm cơ chế kiểm tra và ghi rõ trách nhiệm hỗ trợ. Cho phép ghi đè tùy ý có thể khiến một cấu hình không được kiểm thử trông như vẫn được role hỗ trợ.
+If an organization genuinely needs to allow overriding paths or service names, treat that as an **advanced API**, add validation, and document support responsibilities clearly. Allowing arbitrary overrides can make an untested setup appear supported.
 
-### 6.2. Công khai ma trận hỗ trợ như một phần của tài liệu
+### 6.2. Publish the Support Matrix as Documentation
 
-Với role dùng qua Git/Ansible Galaxy, nên đưa ma trận vào tài liệu role và khai báo `galaxy_info.platforms` trong `meta/main.yml` ở mức công cụ hỗ trợ. Metadata **không tự động chặn** việc chạy trên hệ điều hành không hỗ trợ; điều kiện runtime ở `tasks/main.yml` mới thể hiện quy tắc từ chối.
+For roles shared via Git or Ansible Galaxy, include the matrix in role documentation and declare `galaxy_info.platforms` in `meta/main.yml` for tooling support. Metadata **does not automatically block** running on unsupported OSes; runtime checks in `tasks/main.yml` enforce the rejection rule.
 
-Ngoài OS, tài liệu cần nói rõ phiên bản `ansible-core` được kiểm thử, phiên bản Python trên controller/managed nodes, yêu cầu kết nối, quyền `become`, repo gói và các phụ thuộc collection. Nếu role dùng module ngoài `ansible.builtin`, phải khai báo collection hoặc cài đặt tương ứng. Role ví dụ này chỉ dùng module built-in và filter Jinja cơ bản.
+Beyond OS, documentation should specify tested `ansible-core` versions, Python versions on controller/managed nodes, connection requirements, `become` privileges, package repos, and collection dependencies. If the role uses modules outside `ansible.builtin`, declare the required collections. This example role uses only built-in modules and basic Jinja filters.
 
-### 6.3. Cân nhắc tính tương thích của cấu hình
+### 6.3. Consider Configuration Compatibility
 
-Một cấu trúc role “đa OS” không nhất thiết phải dùng **một template duy nhất**. Nhiều dự án chọn:
+A "multi-OS" role structure does not have to force **a single template**. Many projects choose:
 
 ```text
 templates/
@@ -336,11 +336,11 @@ templates/
 └── chrony-RedHat.conf.j2
 ```
 
-và chỉ dùng chung biến NTP pools. Nếu hai OS có cấu hình mặc định hoặc chính sách bảo mật khác nhau đáng kể, việc tách template là hợp lý. Kiểm tra tài liệu gói của từng bản phân phối trước khi quyết định dùng chung template.
+sharing only the NTP pools variable. When two OSes have significantly different default configs or security policies, splitting templates makes sense. Review each distribution's package documentation before deciding to share one template.
 
-### 6.4. Không giấu lỗi bằng “bỏ qua” hoặc mặc định mơ hồ
+### 6.4. Never Hide Errors with "Ignore" or Vague Fallbacks
 
-Những cách sau thường tạo ra rủi ro:
+The following patterns introduce risk:
 
 ```yaml
 # Ví dụ cần tránh: fallback làm cho distro lạ trông như Debian.
@@ -352,13 +352,13 @@ config_path: "{{ path_map.get(ansible_facts['distribution'], '/etc/chrony/chrony
 ignore_errors: true
 ```
 
-Nếu chưa có bằng chứng hỗ trợ một distro, hãy **fail rõ ràng**. Sau khi bổ sung test và xác minh đường dẫn, service, package, template, mới thêm distro vào ma trận.
+If there is no evidence a distro is supported, **fail explicitly**. Add the distro to the matrix only after adding tests and verifying paths, services, packages, and templates.
 
-## 7. Kiểm tra trước khi chạy trên nhiều máy
+## 7. Pre-Rollout Checks Across Multiple Hosts
 
-Một quy trình vận hành tốt phải tách **kiểm tra mã role**, **kiểm tra trên OS được hỗ trợ**, **thử trên canary** và **mở rộng triển khai**.
+A sound operational workflow separates **role code checks**, **tests on supported OSes**, **canary runs**, and **staged rollout**.
 
-### Bước 1: Kiểm tra cú pháp và phạm vi
+### Step 1: Check Syntax and Scope
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --syntax-check
@@ -366,9 +366,9 @@ ansible-playbook -i inventory.ini site.yml --list-hosts
 ansible-playbook -i inventory.ini site.yml --list-tasks
 ```
 
-`--syntax-check` không chứng minh task thành công trên mọi distro. `--list-hosts` giúp xác định inventory/host pattern, còn `--list-tasks` cung cấp hình dung bước thực thi; các nội dung include động có thể chưa được liệt kê đầy đủ.
+`--syntax-check` does not prove tasks will succeed on every distro. `--list-hosts` confirms inventory/host patterns, and `--list-tasks` shows static execution steps; dynamically included content may not be fully listed.
 
-### Bước 2: Thử trên host canary
+### Step 2: Test on a Canary Host
 
 ```bash
 # Quan sát thay đổi dự kiến nếu module hỗ trợ check/diff
@@ -381,26 +381,26 @@ ansible-playbook -i inventory.ini site.yml --limit app-canary
 ansible-playbook -i inventory.ini site.yml --limit app-canary
 ```
 
-Ở lần chạy ổn định thứ hai, các task nên báo `ok`, không phát sinh thay đổi và không kích hoạt handler restart. Đây là phép thử **idempotency** cơ bản. `--check` có giới hạn: trên host mới chưa cài gói, task cài đặt mô phỏng có thể không tạo ra thư mục đích cần cho task template tiếp theo, khiến check mode thất bại hoặc kết quả không đầy đủ. Khi đó cần kiểm thử trong máy ảo/container có vòng đời phù hợp.
+On the second steady-state run, tasks should report `ok`, make no changes, and not trigger the restart handler. This is the basic **idempotency** test. `--check` has limits: on a fresh host without the package installed, a simulated install task will not create the destination directory needed by a subsequent template task, causing check mode to fail or report incomplete results. Test in a VM or container with an appropriate lifecycle.
 
-### Bước 3: Kiểm tra cả trường hợp phải thất bại
+### Step 3: Test Failure Cases Too
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Debian 12 với systemd, nguồn NTP hợp lệ | Role chạy thành công. |
-| Ubuntu 22.04/24.04 với systemd | Role chạy thành công. |
-| Rocky Linux 9 hoặc AlmaLinux 9 | Dùng cấu hình `/etc/chrony.conf` và service `chronyd`. |
-| Ubuntu 20.04, Debian 11 hoặc bản OS khác chưa thêm ma trận | `assert` thất bại trước khi thay đổi máy. |
-| Host không dùng systemd | `assert` thất bại rõ lý do. |
-| `time_sync_ntp_pools: []` hoặc một chuỗi thay vì danh sách | `assert` thất bại với hướng dẫn chỉnh input. |
-| Host chưa cấu hình repository chứa Chrony | Task cài package thất bại; kiểm tra repo thay vì bỏ qua lỗi. |
-| Chạy role hai lần trên host không đổi | Lần thứ hai không có thay đổi ngoài dự kiến; không restart vô cớ. |
+| Debian 12 with systemd, valid NTP sources | Role succeeds. |
+| Ubuntu 22.04/24.04 with systemd | Role succeeds. |
+| Rocky Linux 9 or AlmaLinux 9 | Uses `/etc/chrony.conf` and service `chronyd`. |
+| Ubuntu 20.04, Debian 11, or unlisted OS | `assert` fails before modifying the host. |
+| Host not using systemd | `assert` fails with a clear reason. |
+| `time_sync_ntp_pools: []` or string instead of list | `assert` fails with guidance to fix input. |
+| Host lacks configured Chrony repo | Package install fails; fix repo instead of ignoring errors. |
+| Running role twice on unchanged host | Second run has no unexpected changes; no spurious restart. |
 
-Một pipeline chất lượng có thể dùng `ansible-lint` để phát hiện vấn đề phổ biến và Molecule/VM/container cho ma trận test, miễn là công cụ thử nghiệm thực sự mô phỏng đủ package manager, systemd, quyền truy cập và hành vi dịch vụ. Container tối giản không có systemd **không đại diện** cho môi trường mà role này tuyên bố hỗ trợ.
+A quality pipeline can use `ansible-lint` to catch common issues and Molecule/VMs/containers for test matrices, provided the test target genuinely simulates the package manager, systemd, permissions, and service behavior. A minimal container without systemd **does not represent** the environment this role claims to support.
 
-### Bước 4: Mở rộng theo nhóm host
+### Step 4: Expand by Host Group
 
-Sau canary, dùng inventory để triển khai dần theo môi trường:
+After the canary, use inventory to roll out progressively by environment:
 
 ```bash
 # Ví dụ khi inventory thật có nhóm time_clients và máy canary đúng tên
@@ -408,52 +408,52 @@ ansible-playbook -i inventory.ini site.yml --limit app-canary
 ansible-playbook -i inventory.ini site.yml --limit time_clients
 ```
 
-Với hạ tầng lớn, có thể dùng `serial` ở play để xử lý theo từng đợt, phối hợp với lịch bảo trì và hệ thống quan sát. `--limit` chọn **máy nào** được cấu hình, còn tags chọn **task nào**; hai chiều này độc lập và không thay thế kiểm tra ranh giới OS. Luôn nhớ một lần chạy chỉ có `--tags configure` có thể phụ thuộc vào việc package đã tồn tại từ trước.
+For large fleets, use `serial` at the play level to roll out in batches alongside maintenance windows and observability. `--limit` selects **which hosts** are configured, while tags select **which tasks** run; those two dimensions are independent and do not replace OS boundary checks. Always remember that running solely with `--tags configure` can depend on the package already existing.
 
-Khi dùng Ansible Vault hoặc biến bí mật cho các dịch vụ khác, chỉ đặt dữ liệu nhạy cảm tại nguồn có kiểm soát, tránh đưa bí mật vào `vars/main.yml` hoặc log `--diff`. Role Chrony mẫu chỉ dùng endpoint NTP công khai và không cần lưu bí mật.
+When using Ansible Vault or secret variables for other services, store sensitive data only in controlled sources and avoid putting secrets in `vars/main.yml` or `--diff` logs. The sample Chrony role uses only public NTP endpoints and stores no secrets.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Chỉ kiểm tra `os_family` | Distro hoặc phiên bản chưa thử nghiệm vẫn được xử lý như đã hỗ trợ. | Dùng ma trận distro/version cụ thể và kiểm thử từng mục. |
-| Dùng đường dẫn Ubuntu cho mọi Linux | Template ghi sai chỗ trên RHEL-like. | Ánh xạ `config_path` theo distro hoặc tách template. |
-| Luôn gọi dịch vụ là `chrony` | Trên Rocky/AlmaLinux thường là `chronyd`. | Ánh xạ tên service theo nền tảng. |
-| Viết biến đầu vào công khai ở `vars/main.yml` | Khó ghi đè theo play/inventory do ưu tiên biến. | Đặt default tùy biến trong `defaults/main.yml`. |
-| Trộn quá nhiều `when` trong mỗi task | Khó biết nhánh nào đã được kiểm thử. | Dùng map cho khác biệt nhỏ, file task riêng cho luồng khác lớn. |
-| Có fallback ngầm cho distro không nhận diện | Dễ thực thi cấu hình sai hoặc phá hành vi mặc định. | Fail trước khi thay đổi nếu nền tảng ngoài ma trận. |
-| Restart dịch vụ ở mọi lần chạy | Gây gián đoạn không cần thiết và khó giữ idempotency. | `notify` handler khi template thay đổi. |
-| Chạy `--check` rồi coi như đã kiểm thử xong | Check mode không mô phỏng đầy đủ các tác động dịch vụ/package. | Kiểm thử thực tế trên canary và chạy lặp lại. |
-| Coi metadata là chính sách chặn OS | Role vẫn có thể được gọi trên môi trường ngoài công bố. | Kiểm tra runtime bằng `assert`. |
+| Checking only `os_family` | Untested distros or versions are treated as supported. | Use an explicit distro/version matrix and test each entry. |
+| Using Ubuntu paths for all Linux | Template writes to the wrong location on RHEL-like systems. | Map `config_path` per distro or split templates. |
+| Hardcoding service name `chrony` | On Rocky/AlmaLinux it is usually `chronyd`. | Map service name per platform. |
+| Putting public input variables in `vars/main.yml` | Hard to override from play/inventory due to precedence. | Place customizable defaults in `defaults/main.yml`. |
+| Mixing too many `when` clauses into every task | Hard to tell which branches are tested. | Use maps for minor differences, separate task files for major branches. |
+| Using silent fallbacks for unrecognized distros | Easily writes broken configs or breaks default behavior. | Fail before making changes if the platform is outside the matrix. |
+| Restarting service on every run | Causes unnecessary disruption and breaks idempotency. | `notify` handler only when the template changes. |
+| Running `--check` and considering testing complete | Check mode does not fully simulate service/package side effects. | Test on a real canary and run twice. |
+| Treating metadata as an OS blocking policy | Role can still be invoked on unsupported environments. | Enforce runtime checks with `assert`. |
 
-## 9. Bài tập áp dụng
+## 9. Practice Exercises
 
-**Bài tập 1 — Thêm một nền tảng.** Đội vận hành muốn dùng role trên Debian 13. Bạn sẽ thay đổi gì?
+**Exercise 1 — Adding a platform.** Operations wants to use the role on Debian 13. What should you change?
 
-> Cần xác minh package, tên dịch vụ, vị trí cấu hình/drift, chính sách mặc định và khả năng tương thích của template trên Debian 13; bổ sung nó vào ma trận hỗ trợ, sửa biểu thức `assert`, cập nhật metadata/tài liệu và thêm test idempotency cho Debian 13. Không chỉ thay `== '12'` thành điều kiện “bất kỳ Debian”.
+> Verify package name, service name, config/drift paths, default policy, and template compatibility on Debian 13; add it to the support matrix, update the `assert` expression, update metadata/documentation, and add idempotency tests for Debian 13. Do not simply relax `== '12'` into an "any Debian" condition.
 
-**Bài tập 2 — Phát hiện lỗi dữ liệu.** Host được nhận diện là `Rocky`, major `9`, `service_mgr: systemd`, nhưng người quản trị nhập `time_sync_ntp_pools: "0.pool.ntp.org"`. Role nên làm gì?
+**Exercise 2 — Catching bad data.** A host is identified as `Rocky`, major `9`, `service_mgr: systemd`, yet an admin enters `time_sync_ntp_pools: "0.pool.ntp.org"`. What should the role do?
 
-> Báo lỗi input ở bước `assert` vì đây là chuỗi đơn, không phải danh sách. Điều kiện nền tảng hợp lệ không có nghĩa tất cả đầu vào đều hợp lệ.
+> Reject the input at the `assert` step because it is a single string, not a list. A valid platform does not imply all inputs are valid.
 
-**Bài tập 3 — Đường dẫn khác biệt.** Tại sao không đặt `config_path` là biến public bắt buộc cho mọi người gọi role?
+**Exercise 3 — Differing paths.** Why not make `config_path` a required public variable for every role caller?
 
-> Vì người dùng role không cần biết chi tiết distro để sử dụng chức năng đồng bộ thời gian. Role đã có ma trận và mapping nội bộ; việc mở ghi đè tùy ý làm tăng số trường hợp cần hỗ trợ và kiểm thử.
+> Because callers should not need to know distro internals just to configure time sync. The role already maintains the matrix and internal mapping; exposing arbitrary overrides increases the test and support surface.
 
-**Bài tập 4 — Triển khai có chọn lọc.** Vì sao `--tags configure --limit app-canary` vẫn có thể lỗi ngay trên OS được hỗ trợ?
+**Exercise 4 — Selective execution.** Why can `--tags configure --limit app-canary` still fail even on a supported OS?
 
-> `--tags configure` có thể bỏ qua bước cài gói; nếu Chrony chưa được cài, thư mục/tệp đích có thể không tồn tại. Ranh giới OS và ranh giới **trạng thái tiên quyết** là hai việc riêng. Trên máy mới, nên chạy đầy đủ role ở canary.
+> `--tags configure` can skip package installation; if Chrony is not installed yet, destination directories/files may not exist. OS boundaries and **prerequisite state** boundaries are separate concerns. On fresh machines, run the full role on the canary.
 
-**Bài tập 5 — Mở rộng khả năng.** Một yêu cầu mới đòi triển khai role trên Windows. Có nên đưa `Windows` vào `time_sync__platforms` rồi đổi tên service?
+**Exercise 5 — Scope expansion.** A new requirement asks to deploy the role on Windows. Should `Windows` be added to `time_sync__platforms` with a different service name?
 
-> Không. Windows có cơ chế package, đường dẫn, cấu hình dịch vụ, kết nối và module quản lý khác. Hãy đánh giá role riêng hoặc giao diện điều phối cao hơn, xác định hợp đồng và thử nghiệm độc lập.
+> No. Windows uses different package mechanisms, paths, service configs, connection plugins, and management modules. Evaluate a separate role or higher-level orchestration interface, define its contract, and test it independently.
 
-## 10. Các nguyên tắc cần ghi nhớ
+## 10. Principles to Remember
 
-1. **Phạm vi hỗ trợ phải có bằng chứng:** công bố distro, phiên bản, init system, điều kiện tiên quyết và kiểm thử tương ứng.
-2. **Dùng facts để xác minh:** inventory chọn host, còn điều kiện trong role bảo vệ việc chọn cách triển khai phù hợp.
-3. **Tách API và chi tiết hệ thống:** `defaults` dành cho cấu hình người dùng; `vars`/template/task giữ thông tin nội bộ theo OS.
-4. **Fail sớm và có thông báo:** đừng mặc định OS lạ giống OS quen hoặc bỏ qua lỗi.
-5. **Kiểm tra trên mỗi nền tảng được hứa hỗ trợ:** cú pháp, check mode, chạy thực tế, lặp lại để xác nhận idempotency và thử nghiệm tình huống không hỗ trợ.
+1. **Support scope requires evidence:** publish distros, versions, init systems, prerequisites, and matching tests.
+2. **Verify with facts:** inventory selects hosts, while conditions inside the role guard selecting the right deployment path.
+3. **Separate API from system details:** `defaults` is for user configuration; `vars`/templates/tasks hold internal OS details.
+4. **Fail early and clearly:** never assume an unfamiliar OS matches a familiar one or ignore errors.
+5. **Test every promised platform:** syntax, check mode, real runs, reruns for idempotency, and unsupported failure cases.
 
-Tài liệu tham khảo: [Ansible — Roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse_roles.html), [Ansible facts](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_vars_facts.html), [Ansible variable precedence](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_variables.html), [Ansible check mode và diff mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html).
+References: [Ansible — Roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse_roles.html), [Ansible facts](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_vars_facts.html), [Ansible variable precedence](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_variables.html), [Ansible check mode and diff mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html).

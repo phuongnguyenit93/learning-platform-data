@@ -1,20 +1,20 @@
-# Phân biệt khóa đã cấp và dữ liệu đã được commit trong JPA
+# Distinguishing Issued Keys from Committed Data in JPA
 
-Trong JPA, một entity có thể đã có giá trị `id` mặc dù bản ghi tương ứng **chưa được commit** vào cơ sở dữ liệu. Trường hợp này xuất hiện với nhiều chiến lược sinh khóa: `SEQUENCE` có thể cấp ID trước câu lệnh `INSERT`; `IDENTITY` thường nhận ID khi database thực thi `INSERT`; `UUID` thậm chí có thể được tạo hoàn toàn ở phía ứng dụng. Bất kể khóa được cấp theo cách nào, giao dịch vẫn có thể thất bại hoặc bị rollback.
+In JPA, an entity can already hold an `id` value even though the corresponding record **has not yet been committed** to the database. This occurs across many key generation strategies: `SEQUENCE` can allocate an ID before the `INSERT` statement; `IDENTITY` typically receives the ID when the database executes `INSERT`; `UUID` can even be generated entirely on the application side. Regardless of how the key is issued, the transaction can still fail or roll back.
 
-Điểm cần ghi nhớ ngay từ đầu:
+Core point to remember right from the start:
 
-> **Khóa đã cấp chứng minh entity có một giá trị định danh, không chứng minh dữ liệu đã được lưu thành công.**
+> **An issued key proves the entity has an identifier value; it does not prove data has been durably saved.**
 
-Để hiểu ranh giới này, cần phân biệt bốn mốc: **cấp định danh**, **quản lý entity bằng `persist`**, **đồng bộ SQL bằng `flush`**, và **xác nhận giao dịch bằng `commit`**. Mỗi mốc giải quyết một nhiệm vụ khác nhau.
+To understand this boundary, distinguish four milestones: **issuing the identifier**, **managing the entity via `persist`**, **synchronizing SQL via `flush`**, and **confirming the transaction via `commit`**. Each milestone serves a distinct responsibility.
 
-## 1. Khóa đã cấp là gì? Commit là gì?
+## 1. What Is an Issued Key? What Is a Commit?
 
-### 1.1. Khóa đã cấp (generated/allocated identifier)
+### 1.1. Issued Key (Generated/Allocated Identifier)
 
-Khóa chính của entity được khai báo bằng `@Id` hoặc `@EmbeddedId`. Khi dùng `@GeneratedValue`, JPA provider và/hoặc cơ sở dữ liệu có thể tạo giá trị khóa theo một chiến lược phù hợp.
+An entity's primary key is declared using `@Id` or `@EmbeddedId`. When using `@GeneratedValue`, the JPA provider and/or database can generate the key value according to a chosen strategy.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Id
@@ -22,138 +22,138 @@ Ví dụ:
 private Long id;
 ~~~
 
-Nếu `id = 101` thì ứng dụng đã biết **giá trị định danh được chọn cho entity này**. Chưa thể từ đó kết luận rằng có một dòng đã được commit mang ID 101.
+If `id = 101`, the application already knows **the identifier value selected for this entity**. You cannot conclude from that alone that a committed row with ID 101 exists.
 
-Giá trị ID thậm chí có thể được ứng dụng tự gán từ trước khi gọi `persist()`:
+An ID value can even be self-assigned by the application prior to calling `persist()`:
 
 ~~~java
 Invoice invoice = new Invoice("INV-2026-0001");
-// Chưa hề có giao dịch INSERT, nhưng mã định danh đã tồn tại.
+// No INSERT transaction has happened yet, yet the identifier already exists.
 ~~~
 
-Vì vậy, **có ID** và **tồn tại bản ghi đã commit** là hai điều kiện độc lập về mặt khái niệm.
+Thus, **having an ID** and **a committed record existing** are two conceptually independent conditions.
 
-### 1.2. Dữ liệu đã được commit (committed data)
+### 1.2. Committed Data
 
-Một transaction chứa thao tác `INSERT` được commit khi hệ thống quản lý transaction và database xác nhận giao dịch thành công. Đối với một giao dịch cơ sở dữ liệu quan hệ hỗ trợ ACID, commit thành công là ranh giới xác nhận những thay đổi thuộc giao dịch.
+A transaction containing an `INSERT` operation commits when the transaction manager and database confirm the transaction succeeded. For an ACID-compliant relational database transaction, a successful commit is the boundary confirming the transaction's changes.
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 BEGIN;
 
 INSERT INTO purchase_order (id, description)
-VALUES (101, 'Bàn phím cơ');
+VALUES (101, 'Mechanical keyboard');
 
 COMMIT;
 ~~~
 
-Nếu thay `COMMIT` bằng `ROLLBACK` thì thao tác insert trong transaction bị hủy:
+If `COMMIT` is replaced with `ROLLBACK`, the insert within that transaction is discarded:
 
 ~~~sql
 BEGIN;
 
 INSERT INTO purchase_order (id, description)
-VALUES (102, 'Chuột không dây');
+VALUES (102, 'Wireless mouse');
 
 ROLLBACK;
 ~~~
 
-Ở cả hai ví dụ, số ID đều đã biết. Chỉ giao dịch đầu tiên được commit thành công.
+In both examples, the ID numbers are already known. Only the first transaction committed successfully.
 
-### 1.3. Bảng đối chiếu
+### 1.3. Comparison Table
 
-| Câu hỏi | Khóa đã cấp | Dữ liệu đã commit |
+| Question | Issued Key | Committed Data |
 |---|---|---|
-| Có giá trị định danh? | Có | Thường có với entity dùng khóa chính |
-| SQL `INSERT` bắt buộc đã chạy? | Không | Có, nếu transaction tạo bản ghi được commit thành công |
-| Ràng buộc DB chắc chắn đã vượt qua? | Không | Đã vượt qua những kiểm tra cần thiết để commit thành công |
-| Transaction vẫn có thể rollback? | Có | Giao dịch đã commit không thể bị rollback theo cách của transaction đó |
-| Transaction khác có thể đọc bản ghi? | Chưa chắc | Tùy isolation/snapshot và khả năng truy cập DB, nhưng dữ liệu đã là dữ liệu committed |
-| Chứng minh nghiệp vụ thanh toán/giao hàng hoàn tất? | Không | Không; còn phụ thuộc trạng thái nghiệp vụ và hệ thống khác |
+| Is there an identifier value? | Yes | Usually yes for entities with primary keys |
+| Has SQL `INSERT` definitely run? | No | Yes, if the record-creating transaction committed successfully |
+| Have DB constraints definitely passed? | No | Passed all checks required for successful commit |
+| Can the transaction still roll back? | Yes | A committed transaction cannot be rolled back by that transaction |
+| Can other transactions read the record? | Not guaranteed | Depends on isolation/snapshot and DB access, yet data is committed |
+| Does it prove business payment/shipping finished? | No | No; depends on business state and other systems |
 
-Từ bảng trên, `entity.getId() != null` chỉ trả lời câu hỏi về **giá trị định danh**, không phải tình trạng commit.
+From this table, `entity.getId() != null` only answers a question about **identifier presence**, not commit status.
 
-## 2. Vòng đời entity, flush và transaction không trùng nhau
+## 2. Entity Lifecycle, Flush, and Transactions Do Not Coincide
 
-Hình dung một luồng đơn giản:
+Picture a simple flow:
 
 ~~~text
 new PurchaseOrder(...)
         |
-        |  Java object mới tạo
+        |  newly created Java object
         v
 entityManager.persist(order)
         |
-        |  entity được persistence context quản lý
-        |  khóa có thể được cấp trước hoặc sau bước này
+        |  entity becomes managed by persistence context
+        |  key may be issued before or after this step
         v
 entityManager.flush()
         |
-        |  provider gửi/thực thi SQL cần thiết trong transaction
-        |  INSERT có thể đã chạy sớm hơn nếu dùng IDENTITY
+        |  provider sends/executes needed SQL in transaction
+        |  INSERT may have already run earlier if using IDENTITY
         v
 transaction.commit()
         |
-        |  DB xác nhận transaction thành công
+        |  DB confirms transaction succeeded
         v
-Bản ghi đã commit
+Committed record
 ~~~
 
-Nếu ở bất cứ thời điểm thích hợp nào trước commit ứng dụng gọi `rollback()`, thao tác ghi dữ liệu trong transaction sẽ bị hủy. Giá trị khóa đã cấp có thể vẫn còn ở phía ứng dụng, và trình cấp khóa có thể đã tăng.
+If at any point before commit the application calls `rollback()`, the transaction's data writes are discarded. The issued key value may still linger on the application side, and the key generator may have advanced.
 
-### 2.1. `persist()`: Đưa entity vào persistence context
+### 2.1. `persist()`: Entering the Entity into the Persistence Context
 
 ~~~java
 tx.begin();
 
-PurchaseOrder order = new PurchaseOrder("Giá đỡ màn hình");
+PurchaseOrder order = new PurchaseOrder("Monitor stand");
 em.persist(order);
 ~~~
 
-`persist` yêu cầu JPA quản lý một entity mới và đưa nó vào tiến trình lưu. Một số chiến lược có thể cần phát SQL sớm, trong khi các chiến lược khác có thể hoãn `INSERT` đến flush/commit.
+`persist` tells JPA to manage a new entity and include it in the persistence workflow. Some strategies may emit SQL early, while others defer `INSERT` until flush or commit.
 
-Lời gọi `persist` không ném exception **không bảo đảm** rằng ràng buộc UNIQUE, FOREIGN KEY hay NOT NULL đã được kiểm tra, và cũng không bảo đảm transaction sẽ commit.
+`persist` returning without throwing an exception **does not guarantee** that UNIQUE, FOREIGN KEY, or NOT NULL constraints have been checked, nor does it guarantee the transaction will commit.
 
-### 2.2. `flush()`: Đồng bộ thay đổi với database
+### 2.2. `flush()`: Synchronizing Changes with the Database
 
 ~~~java
 em.flush();
 ~~~
 
-Flush yêu cầu JPA provider đồng bộ các thay đổi đang chờ trong persistence context với database. Những câu `INSERT`, `UPDATE`, `DELETE` cần thiết có thể được thực thi trong transaction hiện tại.
+Flush tells the JPA provider to synchronize pending changes in the persistence context with the database. Required `INSERT`, `UPDATE`, and `DELETE` statements may execute inside the active transaction.
 
-Một số lỗi về dữ liệu có thể bộc lộ ngay lúc flush; tuy nhiên constraint deferred, xung đột giao dịch hoặc lỗi commit vẫn có thể xuất hiện sau đó.
+Some data errors may surface right at flush; however, deferred constraints, transaction conflicts, or commit-time failures can still occur afterward.
 
-**Flush thành công không đồng nghĩa commit thành công.** Sau flush, transaction vẫn có thể rollback.
+**A successful flush does not mean a successful commit.** After flush, the transaction can still roll back.
 
-### 2.3. `commit()`: Xác nhận transaction
+### 2.3. `commit()`: Confirming the Transaction
 
 ~~~java
 tx.commit();
 ~~~
 
-Trong JPA resource-local transaction, `commit` yêu cầu kết thúc thành công giao dịch hiện tại, thường bao gồm flush cần thiết. Nếu commit trả về thành công, ứng dụng có cơ sở coi các thay đổi dữ liệu trong giao dịch đã được xác nhận theo ngữ nghĩa của DB.
+In a JPA resource-local transaction, `commit` requests completing the active transaction successfully, usually including any necessary flush. When commit returns cleanly, the application has grounds to treat the transaction's data changes as confirmed under DB semantics.
 
-Commit có thể thất bại do constraint, deadlock, timeout hoặc sự cố kết nối. Khi commit báo exception, phải xử lý theo ngữ cảnh cụ thể; trường hợp mất phản hồi kết nối đúng lúc commit có thể khiến ứng dụng **chưa biết chắc** DB đã commit hay chưa.
+Commit can fail due to constraints, deadlocks, timeouts, or connection failures. When commit throws an exception, handle it according to context; losing connection right during commit can leave the application **uncertain** whether the DB committed or not.
 
-### 2.4. `rollback()`: Hủy thao tác dữ liệu nhưng không nhất thiết hủy ID
+### 2.4. `rollback()`: Discarding Data Operations Without Necessarily Reverting IDs
 
 ~~~java
 tx.rollback();
 ~~~
 
-Rollback hủy tác động ghi thuộc giao dịch DB theo các bảo đảm của hệ quản trị. Nó **không nhất thiết**:
+Rollback undoes the DB transaction's write effects per DBMS guarantees. It **does not necessarily**:
 
-- Đưa `id` của object Java về `null`.
-- Thu hồi các số đã cấp từ database sequence.
-- Làm bộ đếm identity/auto-increment giảm trở lại.
-- Thu hồi email, request HTTP hoặc message đã gửi sang hệ thống bên ngoài.
-- Đảm bảo có thể dùng lại object entity cũ trong một transaction mới.
+- Reset the Java object's `id` back to `null`.
+- Reclaim numbers issued from a database sequence.
+- Decrement an identity/auto-increment counter.
+- Undo emails, HTTP requests, or messages already dispatched to external systems.
+- Guarantee the old entity object can be safely reused in a new transaction.
 
-## 3. Ví dụ entity dùng khóa sinh tự động
+## 3. Example Entity Using Auto-Generated Keys
 
-Một entity đơn hàng có thể được khai báo như sau:
+An order entity can be declared as follows:
 
 ~~~java
 package com.example.shop.domain;
@@ -186,7 +186,7 @@ public class PurchaseOrder {
     private String description;
 
     protected PurchaseOrder() {
-        // Constructor cho JPA
+        // Constructor for JPA
     }
 
     public PurchaseOrder(String description) {
@@ -203,7 +203,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Trong PostgreSQL, schema minh họa có thể là:
+In PostgreSQL, an illustrative schema can be:
 
 ~~~sql
 CREATE SEQUENCE purchase_order_seq
@@ -215,81 +215,81 @@ CREATE TABLE purchase_order (
 );
 ~~~
 
-`@Id` định nghĩa khóa chính, `@GeneratedValue` chọn cơ chế sinh khóa, còn `@SequenceGenerator` khai báo sequence mà provider sử dụng. Không annotation nào trong số đó xác nhận trạng thái commit của giao dịch.
+`@Id` defines the primary key, `@GeneratedValue` picks the generation mechanism, and `@SequenceGenerator` declares the sequence used by the provider. None of those annotations confirms transaction commit status.
 
-Việc dùng `allocationSize = 1` ở đây chỉ nhằm làm ví dụ cấp số dễ quan sát. Trong ứng dụng thật có thể sử dụng optimizer cấp phát theo khối; cấu hình của provider và bước tăng của sequence tại DB phải phù hợp.
+Using `allocationSize = 1` here simply keeps number allocation easy to observe. Real applications can use block-allocating optimizers; provider configuration and DB sequence increments must align.
 
-## 4. `GenerationType.SEQUENCE`: Khóa có thể được cấp trước INSERT
+## 4. `GenerationType.SEQUENCE`: Keys Can Be Allocated Before INSERT
 
-Với chiến lược `SEQUENCE`, provider thường phải biết ID trước khi tạo lệnh `INSERT`. Nó có thể yêu cầu số từ database sequence hoặc dùng một giá trị đã được cấp phát trước đó.
+With the `SEQUENCE` strategy, the provider usually needs the ID before building the `INSERT` statement. It can request a number from the database sequence or draw from a pre-allocated block.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 BEGIN;
 
-SELECT nextval('purchase_order_seq'); -- giả sử nhận 501
+SELECT nextval('purchase_order_seq'); -- suppose it returns 501
 
 INSERT INTO purchase_order (id, description)
-VALUES (501, 'Sổ tay');
+VALUES (501, 'Notebook');
 
 ROLLBACK;
 ~~~
 
-Kết quả:
+Result:
 
-1. Sequence đã trả về số `501`.
-2. `INSERT` đã chạy trong transaction.
-3. Transaction bị rollback.
-4. Bảng không có bản ghi đã commit do giao dịch này tạo ra với ID 501.
-5. Trong PostgreSQL, `nextval` không bị rollback cùng transaction thông thường, nên 501 có thể tạo ra khoảng trống trong dãy khóa.
+1. The sequence returned `501`.
+2. `INSERT` ran inside the transaction.
+3. The transaction rolled back.
+4. The table has no committed record created by this transaction with ID 501.
+5. In PostgreSQL, `nextval` is not rolled back with normal transactions, so 501 can leave a gap in the key sequence.
 
-Một tình huống còn rõ hơn:
+An even clearer scenario:
 
 ~~~sql
 BEGIN;
-SELECT nextval('purchase_order_seq'); -- cấp 502
+SELECT nextval('purchase_order_seq'); -- issues 502
 ROLLBACK;
 ~~~
 
-Dù không hề có `INSERT`, giá trị 502 đã được cấp. Đây là bằng chứng thực tế rằng **cấp ID và lưu bản ghi là hai thao tác khác nhau**.
+Even without any `INSERT`, value 502 was issued. This is concrete proof that **issuing an ID and persisting a record are two separate operations**.
 
-### 4.1. Vì sao ID có thể có ngay sau `persist`?
+### 4.1. Why Can the ID Exist Right After `persist`?
 
-Với nhiều provider dùng SEQUENCE:
+With many providers using SEQUENCE:
 
 ~~~java
 tx.begin();
 
-PurchaseOrder order = new PurchaseOrder("Tai nghe");
+PurchaseOrder order = new PurchaseOrder("Headphones");
 em.persist(order);
 
-Long id = order.getId(); // Có thể đã khác null tại đây
+Long id = order.getId(); // May already be non-null here
 ~~~
 
-Provider có thể lấy số sequence trước để giữ ID cho entity. Tuy nhiên, thời điểm chính xác mà khóa trở nên khả dụng phụ thuộc chiến lược và triển khai; đừng viết logic dựa vào giả định mọi provider cấp khóa ngay sau `persist`.
+The provider may fetch a sequence value upfront to reserve an ID for the entity. However, exactly when the key becomes available depends on strategy and implementation; never write logic assuming every provider issues keys immediately upon `persist`.
 
-Nếu cần bảo đảm provider đã đồng bộ thao tác insert cần thiết trong transaction, hãy dùng `flush()` phù hợp, nhưng vẫn nhớ **flush chưa commit**.
+If you need to ensure the provider has synchronized required inserts within the transaction, use `flush()` appropriately, while remembering **flush is not commit**.
 
-### 4.2. Khoảng trống không phải bằng chứng dữ liệu bị mất
+### 4.2. Gaps Are Not Proof of Lost Data
 
-Giả sử sau nhiều transaction bảng chứa:
+Suppose after several transactions the table holds:
 
 ~~~text
 id   description
 ---  --------------
-501  Đơn hàng A
-503  Đơn hàng C
-507  Đơn hàng G
+501  Order A
+503  Order C
+507  Order G
 ~~~
 
-Việc thiếu 502, 504–506 có thể đến từ rollback, lỗi constraint, sequence cache, phân bổ trước theo khối hoặc nhiều instance ứng dụng cùng sử dụng bộ cấp số. Không thể kết luận các ID bị thiếu từng là đơn hàng đã commit rồi bị xóa.
+Missing 502 and 504–506 can come from rollbacks, constraint errors, sequence caches, block pre-allocation, or multiple application instances sharing the allocator. You cannot conclude missing IDs were once committed orders that got deleted.
 
-Sequence cũng không phản ánh chắc chắn **thứ tự commit**. Transaction A có thể cấp ID 600 trước transaction B cấp 601, nhưng B commit trước A.
+Sequences also do not strictly reflect **commit order**. Transaction A can allocate ID 600 before Transaction B allocates 601, yet B commits before A.
 
-## 5. `GenerationType.IDENTITY`: INSERT có thể chạy sớm, nhưng chưa commit
+## 5. `GenerationType.IDENTITY`: INSERT Can Run Early, Yet Still Uncommitted
 
-Với `IDENTITY`, database thường cấp khóa khi thực thi `INSERT`. Ví dụ PostgreSQL:
+With `IDENTITY`, the database typically assigns the key while executing `INSERT`. PostgreSQL example:
 
 ~~~sql
 CREATE TABLE purchase_order (
@@ -298,7 +298,7 @@ CREATE TABLE purchase_order (
 );
 ~~~
 
-Ánh xạ JPA:
+JPA mapping:
 
 ~~~java
 @Id
@@ -306,46 +306,46 @@ CREATE TABLE purchase_order (
 private Long id;
 ~~~
 
-Provider thường cần gửi `INSERT` hoặc dùng cơ chế nhận generated key của JDBC/database để biết ID; vì thế lệnh SQL có thể phải chạy sớm hơn so với SEQUENCE.
+The provider usually must send `INSERT` or use JDBC/database generated-key retrieval to learn the ID; thus SQL may need to execute earlier than with SEQUENCE.
 
 ~~~sql
 BEGIN;
 
 INSERT INTO purchase_order (description)
-VALUES ('Ổ cứng SSD')
-RETURNING id; -- giả sử trả về 700
+VALUES ('SSD Drive')
+RETURNING id; -- suppose it returns 700
 
 ROLLBACK;
 ~~~
 
-Dù database đã trả ID 700, `ROLLBACK` vẫn hủy dòng vừa insert trong giao dịch. Tùy hệ DB, bộ đếm identity/auto-increment thường không được thu hồi hoàn toàn khi rollback; không dựa vào tính liên tục hay khả năng tái sử dụng khóa nếu hệ thống không cam kết.
+Even though the database returned ID 700, `ROLLBACK` discards the inserted row within the transaction. Depending on the DBMS, identity/auto-increment counters are typically not fully reverted on rollback; never rely on continuity or key reuse unless guaranteed by your system.
 
-Cần tránh suy luận “IDENTITY sinh khóa sau INSERT, vậy có ID nghĩa là đã lưu thành công”. **INSERT thành công trong transaction chưa phải commit**.
+Avoid concluding "IDENTITY generates keys after INSERT, so having an ID means saving succeeded." **A succeeded INSERT inside a transaction is not a commit.**
 
-### 5.1. SQL có thể được gửi tại `persist` hoặc `flush`
+### 5.1. SQL May Be Sent at `persist` or `flush`
 
-Tùy Hibernate/EclipseLink, trạng thái transaction, JDBC driver và cấu hình, provider có thể thực hiện SQL sớm để lấy ID, hoặc hoãn đến thời điểm đồng bộ thích hợp. Vì vậy không cố định một lịch trình SQL duy nhất cho mọi triển khai.
+Depending on Hibernate/EclipseLink, transaction state, JDBC driver, and configuration, the provider may run SQL early to retrieve the ID or defer until an appropriate sync point. Therefore, never hardcode expectations around a single SQL schedule across all deployments.
 
-Nguyên tắc bất biến là: ID được trả về trước commit vẫn chưa chứng minh transaction sẽ hoàn tất thành công.
+The invariant principle is: an ID returned prior to commit still does not prove the transaction will complete successfully.
 
-### 5.2. Quan hệ với batching
+### 5.2. Relation to Batching
 
-IDENTITY có thể làm khó việc tối ưu JDBC INSERT batching vì provider cần nhận generated key cho mỗi bản ghi. Chi tiết tùy provider/driver/database; đây là khác biệt hiệu năng, không ảnh hưởng ranh giới commit.
+IDENTITY can hinder JDBC INSERT batching optimizations because the provider needs the generated key per record. Details depend on provider/driver/database; this is a performance difference and does not change commit boundaries.
 
-## 6. `TABLE`, `UUID`, `AUTO` và khóa tự gán
+## 6. `TABLE`, `UUID`, `AUTO`, and Self-Assigned Keys
 
-| Chiến lược | Cách cấp ID điển hình | Có thể có ID trước commit? | Điểm cần chú ý |
+| Strategy | Typical ID Allocation | Can ID Exist Before Commit? | Points to Note |
 |---|---|---|---|
-| `SEQUENCE` | Dãy số database hoặc khối số reserve | Có | Các giá trị cấp có thể bị bỏ trống |
-| `IDENTITY` | Cột tự sinh khi INSERT | Có, sau khi nhận generated key | INSERT có thể chạy trước commit |
-| `TABLE` | Bảng generator cấp phát ID | Có | Tác động locking/hiệu năng và cách cấp phụ thuộc provider |
-| `UUID` | Provider sinh UUID | Có | ID có thể được tạo mà chưa ghi DB |
-| `AUTO` | Provider lựa chọn chiến lược | Có thể | Không nên đoán chiến lược nếu chưa kiểm tra |
-| Tự gán | Ứng dụng đặt `@Id` | Có, trước cả `persist` | ID tự gán không chứng minh có bản ghi |
+| `SEQUENCE` | DB number sequence or reserved block | Yes | Issued values may remain unused |
+| `IDENTITY` | Auto-generated column on INSERT | Yes, after receiving generated key | INSERT may run prior to commit |
+| `TABLE` | Generator table issues IDs | Yes | Locking/performance impact and allocation rules depend on provider |
+| `UUID` | Provider generates UUID | Yes | ID can be generated without writing to DB |
+| `AUTO` | Provider chooses strategy | Possibly | Never guess strategy without verifying |
+| Self-assigned | Application sets `@Id` | Yes, even before `persist` | Self-assigned ID does not prove a DB record exists |
 
 ### 6.1. `GenerationType.TABLE`
 
-Ví dụ:
+Example:
 
 ~~~java
 @Id
@@ -364,11 +364,11 @@ Ví dụ:
 private Long id;
 ~~~
 
-Provider dùng bảng `id_generator` để cấp giá trị cho `PurchaseOrder`. Việc cập nhật hàng trong bảng generator, cách khóa hàng và cách quản lý transaction cho phần cấp số phụ thuộc provider và DB. Một giá trị đã được cấp bởi bảng generator vẫn chưa chứng minh rằng bản ghi nghiệp vụ đã commit.
+The provider uses `id_generator` to issue values for `PurchaseOrder`. Updating generator rows, row locking, and transaction handling for number allocation depend on the provider and DB. A value issued by the generator table still does not prove the business record committed.
 
 ### 6.2. `GenerationType.UUID`
 
-Jakarta Persistence 3.1 cung cấp chiến lược `UUID`:
+Jakarta Persistence 3.1 provides the `UUID` strategy:
 
 ~~~java
 import java.util.UUID;
@@ -378,7 +378,7 @@ import java.util.UUID;
 private UUID id;
 ~~~
 
-UUID có thể được provider sinh ở phía ứng dụng. Việc tạo một UUID thành công hoàn toàn không cần một bản ghi đã được commit. UUID hữu ích với những bài toán cần khóa không tuần tự, nhưng **không phải cờ báo lưu thành công**.
+UUIDs can be generated by the provider on the application side. Generating a UUID successfully requires no committed record whatsoever. UUIDs fit problems needing non-sequential keys, yet **are not a flag indicating durable save success**.
 
 ### 6.3. `GenerationType.AUTO`
 
@@ -388,9 +388,9 @@ UUID có thể được provider sinh ở phía ứng dụng. Việc tạo một
 private Long id;
 ~~~
 
-`AUTO` để provider chọn chiến lược phù hợp theo cấu hình và database. Tại hệ DB khác hoặc sau khi nâng cấp provider, cách cấp ID có thể thay đổi. Muốn tìm hiểu thời điểm sinh khóa, kiểm tra metadata, log SQL và giao dịch thực tế.
+`AUTO` lets the provider pick a strategy per configuration and database. On a different DB or after a provider upgrade, key allocation mechanics can change. To understand generation timing, inspect metadata, SQL logs, and real transactions.
 
-### 6.4. Khóa do code tự gán
+### 6.4. Code-Assigned Keys
 
 ~~~java
 @Entity
@@ -408,17 +408,17 @@ public class Shipment {
 }
 ~~~
 
-Chỉ cần gọi:
+Simply calling:
 
 ~~~java
 Shipment shipment = new Shipment("SHIP-0009");
 ~~~
 
-Object đã có `shipmentId` nhưng chưa chắc từng được JPA quản lý. Không có `persist`, SQL hay commit trong ví dụ này. Đây là trường hợp dễ nhìn nhất cho sự độc lập giữa **giá trị ID** và **trạng thái lưu**.
+The object already holds `shipmentId` without necessarily ever being managed by JPA. There is no `persist`, SQL, or commit in this snippet. This is the clearest illustration of the independence between **ID value** and **persistence state**.
 
-## 7. Code JPA: Có ID rồi rollback
+## 7. JPA Code: Having an ID Then Rolling Back
 
-Giả sử entity `PurchaseOrder` ở phần trước dùng SEQUENCE và `emf` là `EntityManagerFactory` cấu hình `RESOURCE_LOCAL`.
+Suppose the `PurchaseOrder` entity above uses SEQUENCE and `emf` is a `RESOURCE_LOCAL` `EntityManagerFactory`.
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -432,16 +432,16 @@ Long allocatedId = null;
 try {
     tx.begin();
 
-    PurchaseOrder order = new PurchaseOrder("Bàn phím");
+    PurchaseOrder order = new PurchaseOrder("Keyboard");
     em.persist(order);
 
-    // Flush yêu cầu thực thi các SQL còn chờ trong transaction.
+    // Flush requests executing pending SQL inside the transaction.
     em.flush();
 
     allocatedId = order.getId();
     System.out.println("Allocated ID: " + allocatedId);
 
-    // Giả lập người dùng hủy nghiệp vụ:
+    // Simulate user canceling the operation:
     tx.rollback();
 } finally {
     if (tx.isActive()) {
@@ -451,11 +451,11 @@ try {
 }
 ~~~
 
-Sau `flush()`, ID có thể đã được cấp và SQL `INSERT` đã chạy. Nhưng khi `rollback()` thành công, các thay đổi ghi của transaction bị hủy. `allocatedId` vẫn là giá trị Java được lưu trong biến, không phải minh chứng DB đã commit.
+After `flush()`, the ID may have been allocated and the SQL `INSERT` executed. Yet when `rollback()` succeeds, the transaction's write changes are discarded. `allocatedId` remains a Java value in a variable, not proof the DB committed.
 
-### 7.1. Kiểm tra ở persistence context khác
+### 7.1. Checking in Another Persistence Context
 
-Nếu muốn đọc lại dữ liệu thực sự sau rollback, hãy tạo `EntityManager` mới:
+To read back actual data after rollback, create a new `EntityManager`:
 
 ~~~java
 EntityManager reader = emf.createEntityManager();
@@ -464,24 +464,24 @@ try {
     PurchaseOrder persisted =
         reader.find(PurchaseOrder.class, allocatedId);
 
-    // Trong một bài test cô lập, với ID chưa được dùng lại,
-    // persisted sẽ là null sau rollback.
+    // In an isolated test, when the ID has not been reused,
+    // persisted will be null after rollback.
 } finally {
     reader.close();
 }
 ~~~
 
-Phải bảo đảm bài test dùng schema/dữ liệu cô lập và không có transaction khác tạo dòng cùng ID. Đây chỉ là ví dụ quan sát, không chứng minh quy luật về việc sequence tăng hay không tăng sau rollback.
+Ensure the test uses an isolated schema/dataset with no concurrent transaction reusing IDs. This is only an observation example and does not prove general rules about whether sequences advance after rollback.
 
-### 7.2. Đừng tiếp tục sử dụng entity cũ sau rollback như bình thường
+### 7.2. Do Not Keep Using the Old Entity Normally After Rollback
 
-Khi rollback, object Java có thể vẫn giữ ID đã cấp. JPA không bảo đảm mọi thuộc tính object tự trở về đúng giá trị trước transaction. Trạng thái quản lý của entity và persistence context cũng có thể thay đổi theo loại context/transaction.
+On rollback, the Java object may retain the allocated ID. JPA does not guarantee all object fields automatically revert to pre-transaction values. Entity management state and persistence context validity can also change depending on context/transaction type.
 
-Một cách thực tế là **kết thúc unit of work lỗi**, rồi nếu nghiệp vụ cần retry thì bắt đầu transaction mới, tạo hoặc truy vấn lại object phù hợp. Không tự tin rằng có thể gọi `persist` trên nguyên object sau rollback mà mọi provider sẽ xử lý giống nhau.
+A practical approach is **closing the failed unit of work**, and if business logic needs a retry, starting a new transaction and instantiating or reloading objects cleanly. Never assume you can re-call `persist` on the exact same object after rollback with identical behavior across all providers.
 
-## 8. Code JPA: Chỉ trả ID sau khi commit thành công
+## 8. JPA Code: Returning the ID Only After Successful Commit
 
-Nếu muốn một phương thức tạo đơn hàng trả ID như kết quả lưu thành công, có thể đặt ranh giới commit trước khi trả kết quả.
+If you want an order-creation method to return an ID signifying save success, place the commit boundary before returning the result.
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -509,7 +509,7 @@ public final class PurchaseOrderWriter {
 
             Long generatedId = order.getId();
 
-            tx.commit(); // Thành công mới trả ID cho caller.
+            tx.commit(); // Return ID to caller only upon success.
             return generatedId;
 
         } catch (RuntimeException ex) {
@@ -528,13 +528,13 @@ public final class PurchaseOrderWriter {
 }
 ~~~
 
-Trong cách viết này, ID có thể đã được cấp trước `tx.commit()`, nhưng phương thức chỉ trả bình thường **sau khi `commit` trả thành công**. Khi `flush`/`commit` thất bại, phương thức báo lỗi thay vì trả ID như tín hiệu thành công.
+In this style, the ID may have been allocated prior to `tx.commit()`, yet the method returns normally **only after `commit` succeeds**. If `flush`/`commit` fails, the method throws an error instead of returning an ID as a success signal.
 
-Ví dụ không xử lý đặc biệt trường hợp **kết quả commit chưa xác định vì đứt kết nối**. Nếu yêu cầu tạo đơn có thể được retry, nên có khóa idempotency hoặc mã nghiệp vụ duy nhất để xác minh trạng thái transaction trước khi tạo lại.
+This example does not specifically handle **ambiguous commit outcomes caused by connection loss**. If order creation requests can be retried, attach an idempotency key or unique business code to verify transaction outcome before recreating.
 
-## 9. Spring `@Transactional`: Ranh giới commit có thể nằm ngoài method body
+## 9. Spring `@Transactional`: Commit Boundaries Can Lie Outside the Method Body
 
-Trong Spring Boot/JPA, thường dùng transaction manager thay vì gọi `getTransaction()`:
+In Spring Boot/JPA, transaction managers are typically used instead of calling `getTransaction()`:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -561,188 +561,188 @@ public class PurchaseOrderService {
 }
 ~~~
 
-Trong thân method, `return order.getId()` được thực hiện khi transaction còn trong sự quản lý của Spring. Nếu lời gọi đi qua Spring proxy và chính lời gọi đó **mở transaction ngoài cùng**, Spring sẽ xử lý commit trên đường quay về caller. Caller thông thường chỉ nhận kết quả sau khi commit thành công; nếu commit lỗi, caller thường nhận exception.
+Inside the method body, `return order.getId()` executes while the transaction is still managed by Spring. If the call passes through a Spring proxy and that call **opened the outermost transaction**, Spring commits on the way back to the caller. The caller normally receives the return value only after commit succeeds; if commit fails, the caller receives an exception.
 
-Tuy nhiên, khi phương thức này tham gia một transaction đang tồn tại (ví dụ propagation `REQUIRED`), ID có thể được trả cho phương thức gọi bên ngoài **trước commit của transaction ngoài**:
+However, when this method participates in an already active outer transaction (e.g., `REQUIRED` propagation), the ID can be returned to the outer caller **before the outer transaction commits**:
 
 ~~~java
 @Transactional
 public void checkout() {
-    Long orderId = purchaseOrderService.createOrder("Bàn phím");
+    Long orderId = purchaseOrderService.createOrder("Keyboard");
 
-    // Đã có orderId, nhưng transaction ngoài chưa kết thúc.
+    // orderId already exists, yet the outer transaction has not finished.
     inventoryService.reserve(orderId);
 
-    // Nếu có exception cần rollback ở phía sau,
-    // INSERT trước đó có thể cũng bị rollback.
+    // If an exception triggers rollback later,
+    // the earlier INSERT can also be rolled back.
 }
 ~~~
 
-Do đó, **nhận ID từ một service con không phải bằng chứng transaction tổng thể đã commit**.
+Hence, **receiving an ID from a child service is not proof the overall transaction committed**.
 
-Ngoài ra, cơ chế `@Transactional` của Spring thường dựa vào proxy/AOP; lời gọi nội bộ giữa các method trên cùng instance (*self-invocation*) có thể không đi qua proxy. Phải xác định ranh giới transaction thật của ứng dụng khi phân tích log.
+Additionally, Spring's `@Transactional` usually relies on proxies/AOP; internal calls between methods on the same instance (*self-invocation*) may bypass the proxy. Always verify real transaction boundaries when analyzing logs.
 
-### 9.1. `save()` và `saveAndFlush()` trong Spring Data JPA
+### 9.1. `save()` and `saveAndFlush()` in Spring Data JPA
 
 ~~~java
 PurchaseOrder saved = repository.save(order);
 Long id = saved.getId();
 ~~~
 
-`save` sử dụng `persist` hoặc `merge` tùy Spring Data xác định entity là mới hay cũ. Với `merge`, instance trả về có thể khác object truyền vào; vì vậy nên dùng giá trị trả về khi cần lấy trạng thái/ID.
+`save` calls `persist` or `merge` depending on whether Spring Data detects the entity as new or existing. With `merge`, the returned instance can differ from the passed-in object; therefore, use the returned instance when reading updated state or IDs.
 
 ~~~java
 PurchaseOrder saved = repository.saveAndFlush(order);
 Long id = saved.getId();
 ~~~
 
-`saveAndFlush` yêu cầu đồng bộ SQL, **không cam kết một transaction bao ngoài đã kết thúc**. Nếu đang tham gia transaction lớn hơn, toàn bộ thay đổi có thể bị rollback sau khi method trả entity.
+`saveAndFlush` triggers SQL synchronization, **without guaranteeing an enclosing transaction has ended**. If participating in a larger transaction, all changes can still roll back after the method returns the entity.
 
-Các dấu hiệu sau đều **chưa đủ** để khẳng định đã commit:
+All of the following signals are **insufficient** to prove commit:
 
-- Repository trả entity có ID.
-- `saveAndFlush` không ném exception tại chỗ.
-- Log đã hiển thị câu `INSERT`.
-- `entityManager.find(...)` tìm thấy entity trong cùng persistence context.
-- Một method service con trả về ID cho method service cha.
+- A repository returns an entity with an ID.
+- `saveAndFlush` does not throw immediately.
+- Logs display an `INSERT` statement.
+- `entityManager.find(...)` finds the entity in the same persistence context.
+- A child service method returns an ID to a parent service method.
 
-## 10. Vì sao `find()` thấy entity vẫn chưa chứng minh commit?
+## 10. Why `find()` Seeing an Entity Still Does Not Prove Commit
 
-Một persistence context có **first-level cache**. Nếu entity đang managed:
+A persistence context has a **first-level cache**. If an entity is managed:
 
 ~~~java
 tx.begin();
 
-PurchaseOrder order = new PurchaseOrder("Máy in");
+PurchaseOrder order = new PurchaseOrder("Printer");
 em.persist(order);
 em.flush();
 
 PurchaseOrder same =
     em.find(PurchaseOrder.class, order.getId());
 
-System.out.println(same == order); // thường true
+System.out.println(same == order); // usually true
 ~~~
 
-`find` có thể trả lại chính object trong persistence context mà không cần đọc mới từ database. Kết quả đó chứng minh entity đang được quản lý, **không chứng minh đã commit**.
+`find` can return the exact object from the persistence context without hitting the database anew. That proves the entity is managed, **not that it has committed**.
 
-Ngay cả truy vấn SQL trong **cùng transaction** cũng có thể thấy dòng vừa insert chưa commit:
+Even a SQL query inside **the same transaction** can see the newly inserted uncommitted row:
 
 ~~~sql
 BEGIN;
 INSERT INTO purchase_order (id, description)
-VALUES (900, 'Màn hình');
+VALUES (900, 'Monitor');
 
 SELECT * FROM purchase_order WHERE id = 900;
--- Transaction này có thể thấy bản ghi do chính nó ghi.
+-- This transaction can see the record it wrote itself.
 
 ROLLBACK;
 ~~~
 
-Một transaction khác ở mức cô lập `READ COMMITTED` thông thường không nhìn thấy dòng chưa commit, dù transaction ghi có thể thấy. Ở những mức cô lập/snapshot khác nhau, thời điểm quan sát dữ liệu committed cũng khác; không suy ra kết quả của một giao dịch chỉ từ dữ liệu cache của giao dịch khác.
+Another transaction under standard `READ COMMITTED` isolation normally cannot see uncommitted rows, even though the writing transaction sees them. Under different isolation levels or snapshots, visibility of committed data also varies; never deduce one transaction's commit status from cached data or uncommitted reads.
 
-### 10.1. Hai transaction và thứ tự quan sát
+### 10.1. Two Transactions and Observation Order
 
 ~~~text
-Thời điểm   Transaction A                        Transaction B
+Time        Transaction A                        Transaction B
 ---------   ---------------------------------    ---------------------------
 T1          BEGIN                                BEGIN
 T2          INSERT order(id=901)
-T3          SELECT id=901 -> thấy
+T3          SELECT id=901 -> visible
 T4                                               SELECT id=901
-                                                 -> thường chưa thấy
+                                                 -> usually not visible yet
 T5          COMMIT
-T6                                               Query mới có thể thấy,
-                                                 tùy isolation/snapshot
+T6                                               New query can see it,
+                                                 depending on isolation/snapshot
 ~~~
 
-Trong T4, có thể đã tồn tại ID trong cả Java và DB transaction A, nhưng dữ liệu chưa commit. Không thể đánh đồng khả năng “đọc lại trong transaction A” với “đã được mọi transaction khác đọc thấy”.
+At T4, the ID may already exist in both Java and DB Transaction A, yet the data is uncommitted. Never equate "readable inside Transaction A" with "visible to all other transactions".
 
-## 11. Lỗi có thể xảy ra sau khi ID được cấp
+## 11. Errors Can Occur After the ID Is Issued
 
-### 11.1. Ràng buộc database
+### 11.1. Database Constraints
 
-Ví dụ entity có mã đơn hàng nghiệp vụ duy nhất:
+Suppose an entity has a unique business order code:
 
 ~~~java
 @Column(name = "external_code", nullable = false, unique = true)
 private String externalCode;
 ~~~
 
-Hai request đồng thời có thể được cấp **hai ID kỹ thuật khác nhau**, nhưng cùng muốn lưu `externalCode` giống nhau. Một request sẽ gặp lỗi UNIQUE khi SQL thực thi hoặc lúc commit tùy cơ chế constraint. Việc ID của request đó đã có giá trị **không giúp nó vượt qua constraint**.
+Two concurrent requests can receive **two distinct technical IDs**, yet both try to save the same `externalCode`. One request will hit a UNIQUE violation when SQL executes or at commit depending on constraint semantics. Having an ID already populated **does not help a request pass constraints**.
 
-Tương tự, lỗi FOREIGN KEY, NOT NULL, deadlock, serialization failure hoặc timeout có thể làm transaction không hoàn tất dù khóa đã được cấp.
+Likewise, FOREIGN KEY, NOT NULL, deadlocks, serialization failures, or timeouts can abort a transaction after the key was allocated.
 
-### 11.2. Constraint có thể được kiểm tra muộn
+### 11.2. Constraints May Be Checked Late
 
-`em.flush()` giúp bộc lộ nhiều lỗi sớm, nhưng không cam kết tất cả constraint đã được kiểm tra. Một số ràng buộc có thể deferred đến commit. Do đó, nếu nghiệp vụ cần xác nhận thành công, phải quan sát **kết quả commit**, không chỉ kết quả flush.
+`em.flush()` surfaces many errors early, yet does not promise every constraint has been checked. Some constraints can be deferred until commit. Therefore, if business logic needs confirmation of success, inspect **the commit outcome**, not merely the flush outcome.
 
-### 11.3. Khi mất kết nối lúc commit
+### 11.3. Connection Loss During Commit
 
-Có một tình huống khác rollback thông thường:
+There is another scenario besides normal rollback:
 
 ~~~text
-Ứng dụng                     Database
+Application                  Database
    |                            |
    |------ COMMIT request ----->|
-   |                            | có thể commit thành công
-   |<---- phản hồi bị mất -------X
+   |                            | may commit successfully
+   |<---- response lost --------X
    |
-   | nhận lỗi mạng
+   | receives network error
    v
-Không biết chắc transaction đã commit hay chưa
+Uncertain whether the transaction committed
 ~~~
 
-Nếu driver/app không thể xác định kết quả do mất kết nối, không nên kết luận chắc chắn rằng transaction rollback. Lần retry mù quáng có thể tạo đơn hàng thứ hai.
+If the driver/app cannot determine the outcome due to connection loss, do not assume the transaction rolled back. Blind retries can create a duplicate order.
 
-Giải pháp thường dùng:
+Common solutions:
 
-- Lưu một **idempotency key** hoặc mã nghiệp vụ duy nhất cùng dữ liệu đơn hàng.
-- Khi xảy ra trạng thái chưa xác định, tra cứu trạng thái theo khóa ổn định này.
-- Dùng UNIQUE constraint và logic retry có kiểm soát để tránh nhân đôi đơn hàng.
-- Tách trạng thái “đang xử lý/chưa xác định/hoàn tất” theo yêu cầu nghiệp vụ.
+- Store an **idempotency key** or unique business code alongside order data.
+- On an uncertain outcome, query state using this stable key.
+- Combine UNIQUE constraints with controlled retry logic to prevent duplicating orders.
+- Separate "processing / uncertain / completed" statuses according to business needs.
 
-## 12. Không dùng khóa chính như số chứng từ liên tục
+## 12. Do Not Use Primary Keys as Contiguous Document Numbers
 
-Một số hệ thống muốn khóa chính tăng đều để hiển thị:
+Some systems want primary keys to increment cleanly for display:
 
 ~~~text
-Đơn 1001, 1002, 1003, 1004, ...
+Order 1001, 1002, 1003, 1004, ...
 ~~~
 
-Nhưng trong thực tế:
+In reality:
 
 ~~~text
-Khóa đã cấp:       1001   1002   1003   1004   1005
-Commit thành công: 1001          1003          1005
-Rollback/lỗi:             1002          1004
+Issued keys:       1001   1002   1003   1004   1005
+Committed:         1001          1003          1005
+Rollback/error:           1002          1004
 ~~~
 
-Khoảng trống có thể do transaction thất bại, sequence cache, pooled optimizer, database restart hoặc phân bổ khóa theo khối. Đây thường là điều bình thường, không phải bằng chứng có bản ghi bị xóa.
+Gaps can stem from failed transactions, sequence caches, pooled optimizers, database restarts, or block allocations. This is normal and not evidence of deleted records.
 
-| Giá trị | Vai trò | Có cần liên tục? |
+| Value | Role | Must Be Contiguous? |
 |---|---|---|
-| Primary key kỹ thuật | Xác định entity/bản ghi, phục vụ quan hệ và truy vấn | Thông thường không |
-| Số chứng từ nghiệp vụ | Hiển thị, đối soát hoặc kiểm toán theo quy định | Tùy quy tắc nghiệp vụ/pháp lý |
-| Idempotency key | Định danh yêu cầu tạo nghiệp vụ để retry an toàn | Không; chỉ cần độc lập, ổn định và phù hợp phạm vi |
+| Technical primary key | Identifies entity/row, supports relations and queries | Normally no |
+| Business document number | Display, reconciliation, or audit per regulations | Depends on business/legal rules |
+| Idempotency key | Identifies a business creation request for safe retries | No; just independent, stable, and properly scoped |
 
-Nếu doanh nghiệp có yêu cầu đặc biệt về số chứng từ không được bỏ số, cần thiết kế cơ chế đánh số nghiệp vụ riêng với giao dịch, đồng thời xử lý rollback, hủy chứng từ, audit và concurrency. Không có bảo đảm rằng đổi `SEQUENCE` thành `IDENTITY` sẽ làm số tự động liên tục.
+If business rules strictly prohibit gaps in document numbers, design a dedicated transactional business numbering mechanism handling rollbacks, cancellations, audits, and concurrency. Switching from `SEQUENCE` to `IDENTITY` provides no guarantee of continuous numbers.
 
-### 12.1. Thứ tự ID và thứ tự commit
+### 12.1. ID Order vs. Commit Order
 
-Giả sử:
+Suppose:
 
 ~~~text
-T1: Transaction A lấy ID 200
-T2: Transaction B lấy ID 201
-T3: Transaction B commit
-T4: Transaction A commit
+T1: Transaction A fetches ID 200
+T2: Transaction B fetches ID 201
+T3: Transaction B commits
+T4: Transaction A commits
 ~~~
 
-ID 200 nhỏ hơn 201 nhưng commit sau. Không dùng ID tăng dần để khẳng định thời điểm hoàn tất giao dịch. Nếu cần thứ tự sự kiện chính xác, hãy thiết kế dữ liệu và cơ chế ghi nhận riêng, với ngữ nghĩa transaction rõ ràng.
+ID 200 is smaller than 201 yet committed later. Never use ascending IDs to assert transaction completion order. If exact event ordering matters, design dedicated fields and recording mechanisms with explicit transaction semantics.
 
-## 13. Không gửi hiệu ứng bên ngoài trước khi transaction commit
+## 13. Do Not Trigger External Side Effects Before Transaction Commit
 
-Ví dụ rủi ro trong service:
+Risky example inside a service:
 
 ~~~java
 @Transactional
@@ -753,23 +753,23 @@ public Long createOrder(String description) {
 
     Long orderId = order.getId();
 
-    emailGateway.sendOrderConfirmation(orderId); // Quá sớm
+    emailGateway.sendOrderConfirmation(orderId); // Too early
     return orderId;
 }
 ~~~
 
-Nếu email đã gửi mà transaction DB sau đó rollback, người nhận có thông báo về đơn hàng chưa từng được commit. Tương tự khi gửi message lên queue, gọi API giao hàng, gửi yêu cầu thanh toán hoặc tạo file ở hệ thống bên ngoài.
+If the email goes out and the DB transaction later rolls back, the recipient gets a confirmation for an order that never committed. The same applies to publishing queue messages, calling shipping APIs, charging payments, or writing external files.
 
-### 13.1. Sự kiện sau commit trong Spring
+### 13.1. Post-Commit Events in Spring
 
-Trong một ứng dụng Spring phù hợp, có thể phát domain event trong transaction rồi xử lý ở pha sau commit:
+In a suitable Spring application, publish a domain event inside the transaction and handle it in the after-commit phase:
 
 ~~~java
 public record OrderCreated(Long orderId) {
 }
 ~~~
 
-Trong service:
+In the service:
 
 ~~~java
 @Transactional
@@ -806,19 +806,19 @@ public class OrderCreatedListener {
 }
 ~~~
 
-`publisher` và `EmailGateway` là các dependency giả định do ứng dụng cung cấp. `@TransactionalEventListener` liên kết việc xử lý sự kiện với pha hoàn tất giao dịch khi có transaction tương ứng.
+`publisher` and `EmailGateway` are hypothetical application-provided dependencies. `@TransactionalEventListener` binds event handling to transaction completion when an active transaction exists.
 
-Phương pháp này giảm nguy cơ gửi sự kiện khi transaction rollback, nhưng callback sau commit **không tự bảo đảm delivery** nếu tiến trình chết ngay sau commit. Với hệ thống cần phát message đáng tin cậy, cân nhắc **transactional outbox**: ghi bản ghi đơn hàng và một dòng outbox trong cùng transaction, sau đó worker gửi sự kiện từ outbox với retry/idempotency phù hợp.
+This lowers the risk of firing events on rollback, yet post-commit callbacks **do not guarantee delivery** if the process crashes right after commit. For reliable messaging, consider a **transactional outbox**: save the order record and an outbox row in the same transaction, letting a worker dispatch messages from the outbox with retries and idempotency.
 
-### 13.2. Khóa không phải trạng thái nghiệp vụ
+### 13.2. Keys Are Not Business Statuses
 
-Kể cả đơn hàng đã commit, chưa thể kết luận đơn đã được thanh toán, đặt hàng với nhà cung cấp hoặc giao đi. Những bước này có trạng thái nghiệp vụ riêng, ví dụ `CREATED`, `PAID`, `SHIPPED`. ID chỉ giúp tham chiếu chính xác đến đơn.
+Even when an order commits, you cannot assume it has been paid, ordered from suppliers, or shipped. Those milestones have their own business statuses, such as `CREATED`, `PAID`, and `SHIPPED`. An ID merely provides an exact reference to the order.
 
-## 14. Kiểm thử sự khác biệt giữa cấp ID và commit
+## 14. Testing the Difference Between Key Allocation and Commit
 
-### 14.1. Test dùng rollback
+### 14.1. Tests Using Rollback
 
-Trong Spring Test, một test có `@Transactional` thường được rollback sau khi kết thúc:
+In Spring Test, a test annotated with `@Transactional` typically rolls back after finishing:
 
 ~~~java
 @SpringBootTest
@@ -830,22 +830,22 @@ class PurchaseOrderRepositoryTest {
 
     @Test
     void idCanExistBeforeRollback() {
-        PurchaseOrder order = new PurchaseOrder("Tạo trong test");
+        PurchaseOrder order = new PurchaseOrder("Created in test");
 
         entityManager.persist(order);
         entityManager.flush();
 
         assertNotNull(order.getId());
-        // Test vẫn có thể rollback transaction sau khi hoàn thành.
+        // Test may still roll back the transaction upon completion.
     }
 }
 ~~~
 
-`assertNotNull(order.getId())` chỉ chứng minh khóa đã được sinh. Nó **không kiểm tra rằng dòng vẫn tồn tại sau commit**, vì không có commit thành công trong test rollback mặc định.
+`assertNotNull(order.getId())` only proves a key was generated. It **does not verify the row survives after commit**, because default rollback tests never commit successfully.
 
-Khi cần integration test commit, tổ chức transaction riêng để thực sự commit, sau đó mở transaction hoặc persistence context mới và đọc lại bản ghi. Một test chỉ kiểm tra SQL được log cũng không chứng minh commit.
+To write a commit integration test, structure a separate transaction that genuinely commits, then open a new transaction or persistence context to read the record back. A test that only checks logged SQL also does not prove commit.
 
-### 14.2. Test rollback với JPA resource-local
+### 14.2. Rollback Test with Resource-Local JPA
 
 ~~~java
 Long attemptedId;
@@ -856,7 +856,7 @@ EntityTransaction tx = writer.getTransaction();
 try {
     tx.begin();
 
-    PurchaseOrder order = new PurchaseOrder("Thử rollback");
+    PurchaseOrder order = new PurchaseOrder("Test rollback");
     writer.persist(order);
     writer.flush();
 
@@ -875,51 +875,51 @@ try {
     PurchaseOrder found =
         reader.find(PurchaseOrder.class, attemptedId);
 
-    // Trong DB test cô lập, khi ID chưa được dùng lại:
+    // In an isolated test DB, when the ID has not been reused:
     assert found == null;
 } finally {
     reader.close();
 }
 ~~~
 
-Dùng persistence context mới để tránh đọc lại object managed từ first-level cache của transaction trước. Điều kiện test phải cô lập và tránh hoạt động đồng thời có thể dùng lại ID. Không suy luận quy tắc của sequence từ kết quả kiểm tra bản ghi.
+Use a fresh persistence context to avoid reading a managed object from the previous transaction's first-level cache. Test conditions must be isolated without concurrent activity reusing IDs. Do not infer sequence increment rules solely from inspecting the persisted row.
 
-### 14.3. Những mốc nên quan sát khi kiểm thử
+### 14.3. Milestones to Observe When Testing
 
-- ID trước `persist`, sau `persist` và sau `flush`.
-- SQL phát sinh: `SELECT nextval`, `INSERT`, `COMMIT` hoặc `ROLLBACK`.
-- Trạng thái của bản ghi khi truy vấn bằng transaction mới.
-- Ảnh hưởng của UNIQUE/FK constraint khi flush và commit.
-- Khác biệt giữa PostgreSQL/MySQL/SQL Server/Oracle với provider/driver thật.
+- ID before `persist`, after `persist`, and after `flush`.
+- Emitted SQL: `SELECT nextval`, `INSERT`, `COMMIT`, or `ROLLBACK`.
+- Record presence when queried from a fresh transaction.
+- Behavior of UNIQUE/FK constraints during flush vs. commit.
+- Differences between in-memory test databases and real PostgreSQL/MySQL/SQL Server/Oracle providers and drivers.
 
-Không giả định mọi kết quả trên database in-memory dùng cho test đại diện hoàn toàn cho cơ sở dữ liệu production.
+Never assume all results observed on an in-memory test database fully represent your production database.
 
-## 15. Bảng chẩn đoán nhanh
+## 15. Quick Diagnostic Table
 
-| Hiện tượng | Điều có thể xảy ra | Cách suy luận |
+| Observation | What Might Be Happening | How to Interpret |
 |---|---|---|
-| `id != null` ngay sau `persist` | Provider đã cấp số/UUID | Chưa biết SQL hay commit |
-| `id != null` sau `flush` | SQL ghi đã được đồng bộ | Chưa biết commit thành công |
-| `INSERT` có trong SQL log | SQL đã được phát | Chưa biết transaction rollback hay commit |
-| `find` trong cùng context trả entity | First-level cache hoặc dữ liệu cùng transaction | Không chứng minh dữ liệu committed |
-| Transaction khác chưa thấy dòng | Chưa commit, isolation hoặc snapshot | Xác định ranh giới transaction |
-| ID tăng nhưng không có dòng tương ứng | Sequence/identity đã cấp số cho transaction rollback/lỗi | Không mặc định dữ liệu bị xóa |
-| `saveAndFlush` trả ID | JPA đã đồng bộ | Transaction bao ngoài vẫn có thể rollback |
-| Commit báo lỗi constraint | Giao dịch không được xác nhận thành công | Xử lý exception và rollback theo transaction manager |
-| Commit báo lỗi mạng | Có thể chưa biết chắc kết quả DB | Xác minh bằng khóa nghiệp vụ/idempotency |
-| Callback/email chạy trước commit | Side effect có thể xảy ra dù rollback | Dời sang sau commit hoặc dùng outbox |
+| `id != null` right after `persist` | Provider allocated number/UUID | SQL and commit status unknown |
+| `id != null` after `flush` | Write SQL synchronized | Commit success unknown |
+| `INSERT` appears in SQL logs | SQL was emitted | Rollback vs. commit unknown |
+| `find` in same context returns entity | First-level cache or same-transaction data | Does not prove committed data |
+| Other transaction does not see row | Uncommitted, isolation, or snapshot | Check transaction boundaries |
+| IDs jump without matching rows | Sequence/identity allocated numbers to rolled-back/failed transactions | Do not assume records were deleted |
+| `saveAndFlush` returns ID | JPA synchronized | Enclosing transaction may still roll back |
+| Commit fails with constraint error | Transaction did not confirm | Handle exception and roll back per transaction manager |
+| Commit fails with network error | DB outcome may be uncertain | Verify via business key/idempotency |
+| Callback/email runs before commit | Side effects can happen despite rollback | Move to post-commit or use outbox |
 
-## 16. Bài tập thực hành
+## 16. Practical Exercises
 
-### Bài 1: SEQUENCE và rollback
+### Exercise 1: SEQUENCE and Rollback
 
-Giả sử transaction cấp `id = 55` bằng sequence, sau đó `INSERT` được thực thi thành công nhưng transaction rollback.
+Suppose a transaction allocates `id = 55` from a sequence, executes `INSERT` successfully, and then rolls back.
 
-**Câu hỏi:** ID 55 có thể còn trong object Java không? Bảng có chắc chắn chứa dòng 55 đã commit không? Sequence có phải trả lại 55 ở lần kế tiếp không?
+**Questions:** Can ID 55 remain on the Java object? Is the table guaranteed to hold a committed row 55? Must the sequence return 55 on the next call?
 
-**Đáp án:** Object Java có thể vẫn giữ 55. Dòng vừa INSERT thuộc transaction đã rollback không phải bản ghi committed. Với sequence như PostgreSQL, giá trị đã lấy thường không được hoàn trả, nên có thể xuất hiện khoảng trống.
+**Answers:** The Java object can still hold 55. The row inserted by the rolled-back transaction is not a committed record. With sequences like PostgreSQL's, consumed values are typically not returned, leaving a gap.
 
-### Bài 2: IDENTITY và flush
+### Exercise 2: IDENTITY and Flush
 
 ~~~java
 tx.begin();
@@ -930,27 +930,27 @@ Long id = order.getId(); // 81
 tx.rollback();
 ~~~
 
-**Câu hỏi:** Có thể trả HTTP `201 Created` với kết quả “đơn hàng 81 đã lưu thành công” không?
+**Question:** Can you return HTTP `201 Created` reporting "order 81 saved successfully"?
 
-**Đáp án:** Không. `id = 81` và flush không chứng minh đã commit; thực tế transaction đã rollback.
+**Answer:** No. `id = 81` and flush do not prove commit; in fact, the transaction rolled back.
 
-### Bài 3: Spring transaction ngoài
+### Exercise 3: Outer Spring Transaction
 
 ~~~java
 @Transactional
 public void checkout() {
     Long id = orderService.createOrder("Laptop");
-    inventoryService.reserve(id); // ném RuntimeException
+    inventoryService.reserve(id); // throws RuntimeException
 }
 ~~~
 
-Giả sử `createOrder` tham gia transaction ngoài bằng propagation `REQUIRED`.
+Assume `createOrder` joins the outer transaction via `REQUIRED` propagation.
 
-**Câu hỏi:** Vì sao `createOrder` trả ID vẫn không chứng minh đơn hàng đã lưu?
+**Question:** Why does `createOrder` returning an ID still not prove the order is saved?
 
-**Đáp án:** Transaction ngoài chưa commit khi method con trả ID. Nếu exception làm transaction ngoài rollback, insert của đơn hàng trong cùng transaction bị hủy.
+**Answer:** The outer transaction has not committed when the child method returns the ID. When the exception rolls back the outer transaction, the order's insert in that same transaction is discarded.
 
-### Bài 4: Query trong cùng context
+### Exercise 4: Query in the Same Context
 
 ~~~java
 tx.begin();
@@ -961,53 +961,53 @@ PurchaseOrder same =
     em.find(PurchaseOrder.class, order.getId());
 ~~~
 
-**Câu hỏi:** `same != null` có nghĩa transaction khác sẽ nhìn thấy bản ghi không?
+**Question:** Does `same != null` mean other transactions will see the record?
 
-**Đáp án:** Không. Persistence context có thể trả entity từ first-level cache; bản ghi chưa commit còn chịu isolation của transaction khác.
+**Answer:** No. The persistence context can return the entity from its first-level cache; uncommitted rows also remain subject to other transactions' isolation levels.
 
-### Bài 5: Retry sau lỗi mạng
+### Exercise 5: Retrying After Network Failure
 
-Sau khi ứng dụng gửi lệnh `COMMIT`, kết nối bị mất. Ứng dụng nhận exception, nhưng chưa biết database đã commit hay chưa.
+After the application sends `COMMIT`, the connection drops. The application catches an exception without knowing whether the database committed.
 
-**Câu hỏi:** Có nên gửi lại toàn bộ thao tác tạo đơn với ID mới ngay lập tức?
+**Question:** Should you immediately resubmit the entire order creation with a new ID?
 
-**Đáp án:** Không nên. Nếu giao dịch đầu đã commit, thao tác lại có thể tạo đơn trùng. Nên dùng idempotency key hoặc mã nghiệp vụ duy nhất để tra cứu và xử lý retry có kiểm soát.
+**Answer:** No. If the first transaction committed, resubmitting creates a duplicate order. Use an idempotency key or unique business code to look up status and retry safely.
 
-### Bài 6: Số khóa bị nhảy
+### Exercise 6: Skipped Key Numbers
 
-Database lưu đơn hàng có ID 100, 102 và 105, thiếu 101, 103 và 104.
+The database stores orders with IDs 100, 102, and 105, skipping 101, 103, and 104.
 
-**Câu hỏi:** Đây có phải bằng chứng các đơn bị thiếu đã bị xóa?
+**Question:** Is this proof that the missing orders were deleted?
 
-**Đáp án:** Không. Các khoảng trống có thể là số được cấp cho transaction rollback, lỗi insert, sequence cache hoặc cơ chế tối ưu cấp phát. Không thể rút ra lịch sử nghiệp vụ chỉ từ dãy khóa.
+**Answer:** No. Gaps can come from numbers allocated to rolled-back transactions, failed inserts, sequence caches, or optimizer pre-allocation. Never infer business history solely from key sequences.
 
-## 17. Những nguyên tắc cần ghi nhớ
+## 17. Principles to Remember
 
 ~~~text
-Có object Java
+Java object created
        |
        v
-Có giá trị ID
-       |  ID có thể đến từ sequence, identity,
-       |  UUID, bảng generator hoặc code tự gán
+ID value assigned
+       |  ID may come from sequence, identity,
+       |  UUID, generator table, or application code
        v
-SQL INSERT được thực thi
-       |  Transaction vẫn có thể rollback
+SQL INSERT executed
+       |  Transaction can still roll back
        v
-COMMIT trả thành công
+COMMIT returns successfully
        |
        v
-Các thay đổi trong transaction đã được xác nhận
+Transaction changes are durably confirmed
 ~~~
 
-- **`@Id` và `@GeneratedValue` xác định cách định danh entity**, không báo trạng thái transaction.
-- **`persist` đưa entity mới vào quá trình persistence**, không tự chứng minh SQL đã chạy hoặc đã commit.
-- **`flush` đồng bộ SQL nhưng không thay thế commit**; các lỗi vẫn có thể xảy ra sau flush.
-- **Commit thành công là ranh giới xác nhận giao dịch DB**; các side effect ngoài DB cần cơ chế bảo đảm riêng.
-- **Rollback có thể hủy bản ghi mà không thu hồi ID đã cấp**, gây khoảng trống bình thường trong sequence/identity.
-- **SEQUENCE, IDENTITY, TABLE, UUID và AUTO khác nhau về thời điểm cấp khóa**, nhưng cùng tuân theo sự phân biệt giữa ID và transaction.
-- **Spring `saveAndFlush` có thể trả ID trong transaction chưa kết thúc**; xác định giao dịch ngoài cùng trước khi báo nghiệp vụ thành công.
-- **Đừng dùng khóa kỹ thuật làm số chứng từ bắt buộc liên tục** hoặc làm tín hiệu đã hoàn tất thanh toán/giao hàng.
-- **Khi commit có kết quả chưa xác định**, dùng khóa nghiệp vụ/idempotency và cơ chế xác minh, không retry tạo bản ghi một cách mù quáng.
+- **`@Id` and `@GeneratedValue` define how entities are identified**, not transaction status.
+- **`persist` enters a new entity into persistence**, without proving SQL ran or committed.
+- **`flush` synchronizes SQL yet does not replace commit**; errors can still occur after flush.
+- **Successful commit is the DB confirmation boundary**; external side effects need dedicated reliability guarantees.
+- **Rollback discards records without reclaiming issued IDs**, causing normal gaps in sequences/identities.
+- **SEQUENCE, IDENTITY, TABLE, UUID, and AUTO differ in key timing**, yet all obey the separation between ID and transaction.
+- **Spring `saveAndFlush` can return an ID inside an unfinished transaction**; identify the outermost transaction before reporting business success.
+- **Never use technical keys as strictly contiguous document numbers** or signals that payment/shipping succeeded.
+- **When commit outcome is uncertain**, rely on business keys/idempotency and verification rather than blindly retrying record creation.
 
-Phân biệt đúng **“khóa đã cấp”** và **“dữ liệu đã được commit”** giúp ứng dụng JPA xử lý rollback an toàn, giải thích chính xác các khoảng trống trong dãy khóa, thiết kế API tạo bản ghi đáng tin cậy và tránh thông báo thành công khi giao dịch vẫn có thể thất bại.
+Cleanly separating **"issued key"** from **"committed data"** helps JPA applications handle rollbacks safely, explain key gaps accurately, design reliable write APIs, and avoid claiming success while transactions can still fail.

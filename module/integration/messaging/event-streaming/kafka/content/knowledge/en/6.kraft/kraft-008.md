@@ -1,42 +1,42 @@
-# Theo dõi trạng thái quorum và độ trễ metadata trong KRaft
+# Monitoring Quorum Status and Metadata Latency in KRaft
 
-Trong Kafka dùng KRaft, metadata của cụm được lưu trong một metadata log và sao chép giữa các controller bằng giao thức Raft. Nhóm controller tạo thành **controller quorum**; một controller giữ vai trò leader điều phối việc ghi metadata, còn các voter khác sao chép log và tham gia xác nhận bản ghi đã commit.
+In Kafka using KRaft, cluster metadata is stored in a metadata log and replicated across controllers via the Raft protocol. The controller group forms a **controller quorum**; one controller serves as leader to coordinate metadata writes, while other voters replicate the log and participate in confirming committed records.
 
-Theo dõi KRaft cần trả lời ba câu hỏi riêng: quorum có còn đủ thành viên để commit metadata không, metadata log có được sao chép và commit đúng hạn không, và các broker có nhận rồi áp dụng metadata kịp thời không. Độ trễ của API Metadata mà client gọi là một lớp quan sát khác. Gộp tất cả thành một chỉ số “metadata latency” dễ che khuất nguyên nhân sự cố.
+Monitoring KRaft requires answering three separate questions: does the quorum still have enough members to commit metadata, is the metadata log being replicated and committed in a timely manner, and are brokers receiving and applying metadata promptly? Client Metadata API request latency is yet another observation layer. Collapsing everything into a single "metadata latency" metric easily hides the true root cause.
 
-## 1. Quorum KRaft hoạt động ra sao?
+## 1. How Does the KRaft Quorum Operate?
 
-Controller quorum là nhóm các node được cấu hình làm voter trong Raft. Leader ghi các thay đổi metadata vào metadata log, sau đó các voter sao chép bản ghi. Một bản ghi chỉ được xem là đã commit khi đa số voter xác nhận theo quy tắc Raft; leader cũng được tính là một voter trong đa số đó.
+The controller quorum is the group of nodes configured as voters in Raft. The leader writes metadata changes to the metadata log, and voters replicate those records. A record is considered committed only once a majority of voters acknowledge it under Raft rules; the leader itself counts as one voter in that majority.
 
-Với `N` voter, số phiếu tối thiểu để có quorum là:
+With `N` voters, the minimum votes needed for quorum is:
 
 \[
 \text{quorum} = \left\lfloor\frac{N}{2}\right\rfloor + 1
 \]
 
-| Số voter | Cần tối thiểu | Số voter có thể mất mà vẫn giữ quorum |
+| Voters | Minimum required | Voters that can be lost while retaining quorum |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Vì vậy, cụm production thường dùng ba hoặc năm controller voter đặt trên các máy và miền lỗi phù hợp. Thêm voter làm tăng chi phí sao chép và quản trị; không nên tăng số controller chỉ vì muốn có nhiều bản sao hơn mà chưa đánh giá độ trễ mạng, lưu trữ và quy trình vận hành.
+Hence, production clusters typically use three or five controller voters placed across appropriate machines and failure domains. Adding voters increases replication and management overhead; do not add controllers just to have extra copies without evaluating network latency, storage, and operational procedures.
 
-Controller có thể chạy ở chế độ chuyên dụng hoặc kết hợp vai trò broker và controller tùy kiến trúc cụm. Dù triển khai theo cách nào, quorum được tính từ **voter của controller quorum**. Không cộng các broker thông thường hoặc observer vào số phiếu đa số. Một số phiên bản và cấu hình có thể hiển thị thêm observer; hãy phân biệt rõ observer với voter khi đánh giá khả năng chịu lỗi.
+Controllers may run in dedicated mode or combined broker/controller mode depending on cluster architecture. Regardless of deployment mode, quorum is calculated from **controller quorum voters**. Do not count regular brokers or observers toward majority votes. Some versions and configurations may also display observers; clearly distinguish observers from voters when evaluating fault tolerance.
 
-Khi leader append metadata record, `HighWatermark` biểu thị ranh giới metadata log đã commit. Các bản ghi ở phía sau high watermark có thể đã được append ở một số node nhưng chưa được commit. Khi quorum không còn đa số voter liên lạc được, controller không thể tiếp tục commit metadata mới. Các hoạt động data plane đang dùng metadata đã biết có thể vẫn tiếp tục trong một khoảng thời gian, nhưng các thao tác control plane như tạo topic, đổi cấu hình hoặc thay đổi phân vùng có thể bị gián đoạn.
+When the leader appends metadata records, `HighWatermark` marks the committed boundary of the metadata log. Records beyond the high watermark may already be appended on some nodes but are not yet committed. When the quorum loses a reachable majority of voters, controllers cannot commit new metadata. Data plane operations using already-known metadata may continue for some time, but control plane operations such as creating topics, altering configs, or changing partitions can be disrupted.
 
-## 2. Những lớp trạng thái cần quan sát
+## 2. State Layers to Observe
 
-Một hệ thống giám sát nên tách các lớp sau để biết chậm ở đâu:
+A monitoring setup should separate these layers to locate where slowdowns occur:
 
-1. **Trạng thái bầu chọn:** có leader hợp lệ không, leader có ổn định không, epoch có liên tục tăng do bầu chọn lặp lại không.
-2. **Sức khỏe voter:** có đủ voter hoạt động để tạo đa số không, từng follower có tiếp tục fetch metadata log không.
-3. **Replication và commit:** log end offset của follower có theo kịp leader không, high watermark có tiến triển khi có metadata write không, commit latency có tăng không.
-4. **Áp dụng metadata ở broker:** broker có theo kịp metadata đã commit không, có lỗi khi load hoặc apply metadata không.
-5. **Đường phục vụ client:** yêu cầu Metadata API có phản hồi nhanh không, request queue và network có gây chậm không.
+1. **Election status:** is there a valid leader, is the leader stable, and is the epoch incrementing repeatedly due to frequent elections?
+2. **Voter health:** are enough voters active to form a majority, and is each follower continuing to fetch the metadata log?
+3. **Replication and commit:** are follower log end offsets keeping up with the leader, does the high watermark advance on metadata writes, and is commit latency rising?
+4. **Broker metadata application:** are brokers keeping up with committed metadata, and are there errors loading or applying metadata?
+5. **Client serving path:** do Metadata API requests respond quickly, and are request queues or networks causing delays?
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ```mermaid
 flowchart LR
@@ -51,11 +51,11 @@ flowchart LR
     F --> G[Metadata API serves client]
 ```
 
-Sơ đồ chỉ mô tả các mốc quan sát chính. Đường truyền metadata đến broker và cách client lấy metadata phụ thuộc phiên bản Kafka, vai trò node và cơ chế nội bộ tương ứng.
+The diagram only illustrates key observation checkpoints. How metadata reaches brokers and how clients fetch metadata depend on Kafka version, node roles, and corresponding internal mechanisms.
 
-## 3. Kiểm tra quorum bằng công cụ dòng lệnh
+## 3. Checking Quorum via Command-Line Tools
 
-Kafka cung cấp `kafka-metadata-quorum.sh` để xem trạng thái quorum và tiến độ sao chép metadata log. Có thể kết nối qua một broker đang hoạt động:
+Kafka provides `kafka-metadata-quorum.sh` to inspect quorum status and metadata log replication progress. You can connect via an active broker:
 
 ```bash
 bin/kafka-metadata-quorum.sh \
@@ -64,20 +64,20 @@ bin/kafka-metadata-quorum.sh \
   describe --status
 ```
 
-Lệnh này trả về thông tin trạng thái tổng thể. Các trường thường gặp gồm:
+This command returns overall status. Common fields include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `ClusterId` | Định danh cụm Kafka |
-| `LeaderId` | Node ID của controller quorum leader hiện tại |
-| `LeaderEpoch` | Epoch của leader, thay đổi qua các lần bầu chọn |
-| `HighWatermark` | Offset metadata log đã commit |
-| `MaxFollowerLag` | Độ lệch offset lớn nhất của follower theo cách công cụ phiên bản đó báo cáo |
-| `MaxFollowerLagTimeMs` | Thông tin thời gian liên quan đến follower lag; cần đọc cùng timestamp fetch/caught-up và tài liệu phiên bản |
-| `CurrentVoters` | Danh sách node đang là voter |
-| `CurrentObservers` | Danh sách observer nếu cấu hình/phiên bản có sử dụng |
+| `ClusterId` | Kafka cluster identifier |
+| `LeaderId` | Node ID of the current controller quorum leader |
+| `LeaderEpoch` | Leader epoch, advancing across elections |
+| `HighWatermark` | Committed metadata log offset |
+| `MaxFollowerLag` | Maximum follower offset lag as reported by that version's tool |
+| `MaxFollowerLagTimeMs` | Timing info related to follower lag; read alongside fetch/caught-up timestamps and version docs |
+| `CurrentVoters` | List of nodes currently acting as voters |
+| `CurrentObservers` | List of observers if used by the configuration/version |
 
-Để xem chi tiết từng replica, chạy:
+To inspect per-replica details, run:
 
 ```bash
 bin/kafka-metadata-quorum.sh \
@@ -86,172 +86,172 @@ bin/kafka-metadata-quorum.sh \
   describe --replication
 ```
 
-Kết quả thường có các cột như `NodeId`, `LogEndOffset`, `Lag`, `LastFetchTimestamp`, `LastCaughtUpTimestamp` và `Status`. Tên cột hoặc cách hiển thị có thể khác theo bản Kafka.
+Output typically includes columns such as `NodeId`, `LogEndOffset`, `Lag`, `LastFetchTimestamp`, `LastCaughtUpTimestamp`, and `Status`. Column names or formatting can differ by Kafka release.
 
-- `LogEndOffset` cho biết vị trí cuối của log trên replica đó.
-- `Lag` biểu thị khoảng cách offset so với leader theo phép tính của công cụ.
-- `LastFetchTimestamp` giúp nhận biết follower còn liên lạc và fetch gần đây hay không.
-- `LastCaughtUpTimestamp` cho biết lần gần nhất follower bắt kịp leader theo định nghĩa của công cụ.
-- `Status` giúp nhận biết node đang là leader hay follower và trạng thái liên quan.
+- `LogEndOffset` indicates the last log position on that replica.
+- `Lag` shows the offset distance behind the leader as computed by the tool.
+- `LastFetchTimestamp` indicates whether the follower is still communicating and fetching recently.
+- `LastCaughtUpTimestamp` shows the last time the follower caught up with the leader as defined by the tool.
+- `Status` identifies whether the node is leader or follower and related state.
 
-Nếu môi trường yêu cầu xác thực, dùng file cấu hình client tương ứng qua `--command-config`. Endpoint bootstrap và tùy chọn kết nối controller trực tiếp có thể thay đổi theo phiên bản Kafka; hãy xem `kafka-metadata-quorum.sh --help` của đúng bản binary đang chạy. Không lấy kết quả từ một bản CLI khác phiên bản làm căn cứ duy nhất cho quyết định vận hành.
+If the environment requires authentication, pass the appropriate client config via `--command-config`. Bootstrap endpoints and direct controller connection flags can vary by Kafka version; check `kafka-metadata-quorum.sh --help` on the exact binary you run. Never base operational decisions solely on output formats from a different CLI version.
 
-### Ví dụ đọc kết quả
+### Example Output Interpretation
 
-Giả sử quorum có ba voter với leader ở offset 18.420 và hai follower lần lượt ở 18.420 và 18.418. Follower thứ nhất đang theo kịp; follower thứ hai chậm hai offset. Nếu follower đó vẫn fetch đều và `LastCaughtUpTimestamp` mới, độ lệch nhỏ có thể chỉ là trễ sao chép nhất thời. Nếu lag tăng liên tục, timestamp fetch cũ hoặc node mất kết nối, cần điều tra mạng, CPU, GC và lưu trữ của controller đó.
+Suppose a quorum has three voters with the leader at offset 18,420 and the two followers at 18,420 and 18,418 respectively. The first follower is caught up; the second follower is two offsets behind. If that follower continues fetching steadily and has a recent `LastCaughtUpTimestamp`, a tiny offset gap may simply be momentary replication lag. If lag grows continuously, fetch timestamps turn stale, or the node disconnects, investigate network, CPU, GC, and storage on that controller.
 
-Nếu hai trong ba voter không thể liên lạc, leader còn lại không đủ đa số để commit metadata mới. Nếu `LeaderId` không hợp lệ hoặc thay đổi liên tục, cần xem xét bầu chọn và kết nối giữa các voter thay vì chỉ nhìn lag offset.
+If two out of three voters become unreachable, the remaining leader lacks majority to commit new metadata. If `LeaderId` is invalid or changes repeatedly, inspect elections and inter-voter connectivity rather than focusing only on offset lag.
 
-## 4. Các metric KRaft quan trọng
+## 4. Key KRaft Metrics
 
-Kafka xuất các metric Raft qua JMX. Nhóm metric thường nằm dưới object name:
+Kafka exposes Raft metrics via JMX. Metrics typically appear under the object name:
 
 ```text
 kafka.server:type=raft-metrics
 ```
 
-Các metric thường hữu ích gồm:
+Commonly useful metrics include:
 
-| Metric | Cách đọc |
+| Metric | Interpretation |
 |---|---|
-| `current-state` | Vai trò/trạng thái Raft hiện tại của node, ví dụ leader hoặc follower |
-| `current-leader` | Node ID của leader mà node đang nhận biết |
-| `current-epoch` | Epoch Raft hiện tại; tăng khi có epoch mới/bầu chọn mới |
-| `high-watermark` | Tiến độ metadata log đã commit |
-| `log-end-offset` | Offset cuối của metadata log cục bộ |
-| `log-start-offset` | Offset đầu còn được giữ trong log cục bộ |
-| `number-of-voters` | Số voter mà node nhận biết |
-| `number-of-observers` | Số observer nếu có |
-| `commit-latency-avg`, `commit-latency-max` | Thời gian commit metadata record qua quorum |
-| `election-latency-avg`, `election-latency-max` | Thời gian hoàn thành bầu chọn leader |
-| `fetch-latency-avg`, `fetch-latency-max` | Độ trễ của thao tác fetch Raft |
-| `append-records-rate`, `fetch-records-rate` | Tốc độ append và fetch record |
-| `poll-idle-ratio-avg` | Tỷ lệ thời gian poll thread ở trạng thái rảnh; cần diễn giải cùng tải và các metric khác |
+| `current-state` | Current Raft role/state of the node, e.g., leader or follower |
+| `current-leader` | Node ID of the leader recognized by this node |
+| `current-epoch` | Current Raft epoch; increments on new epochs/elections |
+| `high-watermark` | Committed metadata log progress |
+| `log-end-offset` | End offset of the local metadata log |
+| `log-start-offset` | Start offset still retained in the local log |
+| `number-of-voters` | Number of voters perceived by this node |
+| `number-of-observers` | Number of observers if any |
+| `commit-latency-avg`, `commit-latency-max` | Time to commit metadata records across the quorum |
+| `election-latency-avg`, `election-latency-max` | Time to complete leader election |
+| `fetch-latency-avg`, `fetch-latency-max` | Latency of Raft fetch operations |
+| `append-records-rate`, `fetch-records-rate` | Rate of appending and fetching records |
+| `poll-idle-ratio-avg` | Fraction of time the poll thread is idle; interpret alongside load and other metrics |
 
-Tên metric hiển thị trong JMX, Prometheus exporter hoặc hệ thống quan sát có thể được viết khác nhau (ví dụ camel case trong JMX attribute và dạng chuẩn hóa trong exporter). Danh sách chính xác phụ thuộc phiên bản Kafka. Hãy khám phá metric thực tế của cụm trước khi tạo dashboard hoặc alert.
+Metric names displayed in JMX, Prometheus exporters, or observability platforms can be formatted differently (e.g., camel case in JMX attributes vs. normalized names in exporters). The exact list depends on Kafka version. Discover actual cluster metrics before building dashboards or alerts.
 
-### Metric áp dụng metadata ở broker
+### Broker Metadata Application Metrics
 
-Quorum commit thành công chưa đảm bảo mọi broker đã áp dụng metadata ngay lập tức. Theo dõi thêm nhóm metric broker metadata, thường được xuất dưới object name:
+A successful quorum commit does not guarantee every broker has applied the metadata immediately. Also monitor broker metadata metrics, typically exposed under:
 
 ```text
 kafka.server:type=broker-metadata-metrics
 ```
 
-Những metric thường có ích gồm:
+Useful metrics include:
 
-- `last-applied-record-offset` và `last-applied-record-timestamp`: vị trí và thời điểm record metadata gần nhất được broker áp dụng.
-- `metadata-apply-latency-avg` và `metadata-apply-latency-max`: độ trễ áp dụng metadata nếu phiên bản cung cấp.
-- `metadata-apply-error-count` và `metadata-load-error-count`: lỗi khi áp dụng hoặc nạp metadata.
+- `last-applied-record-offset` and `last-applied-record-timestamp`: offset and timestamp of the latest metadata record applied by the broker.
+- `metadata-apply-latency-avg` and `metadata-apply-latency-max`: metadata application latency if provided by the version.
+- `metadata-apply-error-count` and `metadata-load-error-count`: errors encountered when applying or loading metadata.
 
-Hãy so sánh offset đã áp dụng ở broker với tiến độ metadata đã commit, đồng thời xem metric lỗi và timestamp. Nếu broker chậm hơn quorum trong thời gian dài, phạm vi điều tra chuyển sang đường truyền metadata, tải broker và quá trình apply. Các tên metric cụ thể cần xác nhận trên phiên bản đang triển khai.
+Compare each broker's applied offset with committed metadata progress, and watch error counts and timestamps. If a broker lags behind the quorum for an extended time, focus investigation on metadata propagation, broker load, and the apply path. Verify exact metric names on your deployed Kafka version.
 
-### Độ trễ của Metadata API
+### Metadata API Latency
 
-Client Kafka cũng có thể chậm khi yêu cầu metadata về topic, partition và leader. Đây là độ trễ phục vụ request, không đồng nhất với Raft commit latency. Có thể theo dõi nhóm `RequestMetrics` cho request `Metadata`, đặc biệt `TotalTimeMs` và các thành phần thời gian queue/local/remote nếu hệ thống xuất chúng.
+Kafka clients can also experience delays when requesting metadata about topics, partitions, and leaders. This is request-serving latency, not Raft commit latency. Monitor `RequestMetrics` for the `Metadata` request, especially `TotalTimeMs` and queue/local/remote time breakdowns if exported.
 
-Nếu Raft commit latency và broker apply đều bình thường nhưng Metadata API vẫn chậm, hãy kiểm tra broker đang nhận request, request queue, CPU, network, xác thực và tải của các API khác. Ngược lại, Metadata API phản hồi nhanh không chứng minh metadata mới đã được commit và áp dụng đồng đều trên mọi node.
+If Raft commit latency and broker apply are normal yet Metadata API remains slow, inspect the broker handling requests, request queues, CPU, network, authentication, and load from other APIs. Conversely, fast Metadata API responses do not prove new metadata has been committed and applied uniformly across every node.
 
-## 5. Phân biệt các loại độ trễ metadata
+## 5. Distinguishing Metadata Latency Types
 
-| Loại độ trễ | Điểm bắt đầu và kết thúc | Chỉ số/quan sát chính | Vấn đề thường gặp |
+| Latency type | Start and end points | Key metrics/observations | Common issues |
 |---|---|---|---|
-| Raft commit latency | Leader append metadata record đến khi record được quorum commit | `commit-latency-avg/max`, high watermark, replication status | Mạng giữa controller, follower chậm, disk I/O, leader quá tải |
-| Replication lag | Log của follower so với log leader | `Lag`, `LogEndOffset`, fetch/caught-up timestamps | Follower không fetch kịp, network hoặc node bị treo |
-| Broker metadata apply | Metadata đã commit đến lúc broker áp dụng | Applied offset/timestamp, apply latency và error count | Broker quá tải, lỗi apply, GC hoặc đường truyền metadata |
-| Metadata API latency | Client gửi Metadata request đến khi broker phản hồi | `RequestMetrics` của request `Metadata`, client latency | Request queue, network, broker load hoặc client retry |
+| Raft commit latency | Leader appends metadata record until quorum commits it | `commit-latency-avg/max`, high watermark, replication status | Inter-controller network, slow follower, disk I/O, overloaded leader |
+| Replication lag | Follower log compared to leader log | `Lag`, `LogEndOffset`, fetch/caught-up timestamps | Follower unable to fetch fast enough, network or stalled node |
+| Broker metadata apply | Committed metadata until broker applies it | Applied offset/timestamp, apply latency, and error count | Overloaded broker, apply errors, GC, or metadata delivery path |
+| Metadata API latency | Client sends Metadata request until broker responds | `RequestMetrics` for `Metadata` request, client latency | Request queue, network, broker load, or client retries |
 
-Một số lưu ý khi diễn giải:
+Important notes when interpreting metrics:
 
-- Lag theo offset không phải thời gian trễ. Hai offset có thể đại diện cho lượng công việc rất khác nhau tùy số record và tốc độ ghi.
-- `HighWatermark` đứng yên không tự động là lỗi. Nếu không có thay đổi metadata, log có thể không có record mới để commit. Hãy đối chiếu với hoạt động control plane và tốc độ append.
-- `LogEndOffset` lớn hơn `HighWatermark` cho thấy có phần log chưa commit; cần xem các voter có đang bắt kịp hay không.
-- `commit-latency-avg` thấp không loại trừ một follower đơn lẻ bị tụt xa. Kết hợp metric trung bình với max, lag từng node và timestamp.
-- Độ trễ apply ở broker có thể tăng sau khi quorum đã commit. Khi đó, vấn đề nằm sau bước commit chứ không nhất thiết ở Raft.
+- Offset lag is not time lag. Two offsets can represent very different amounts of work depending on record count and write rate.
+- A stationary `HighWatermark` is not automatically an error. If no metadata changes occur, the log may have no new records to commit. Correlate with control plane activity and append rate.
+- `LogEndOffset` greater than `HighWatermark` indicates uncommitted log entries; check whether voters are catching up.
+- Low `commit-latency-avg` does not rule out a single lagging follower. Combine averages with max values, per-node lag, and timestamps.
+- Broker apply latency can rise after the quorum has already committed. In that case, the bottleneck lies post-commit rather than in Raft itself.
 
-## 6. Thiết kế dashboard và cảnh báo
+## 6. Designing Dashboards and Alerts
 
-Dashboard nên có một hàng hoặc panel cho từng controller, cùng một góc nhìn tổng thể quorum. Các nhóm biểu đồ hữu ích:
+Dashboards should have a row or panel per controller along with a quorum-wide overview. Useful chart groups include:
 
-1. **Vai trò và bầu chọn:** current state, current leader, current epoch, số lần leader/epoch thay đổi theo thời gian.
-2. **Thành viên quorum:** danh sách voter, số voter đang liên lạc được, số voter cần để đạt đa số, observer nếu có.
-3. **Tiến độ log:** high watermark, log end offset từng controller và lag từng follower.
-4. **Độ trễ Raft:** commit latency, fetch latency, election latency và tốc độ append/fetch.
-5. **Áp dụng tại broker:** last applied record offset/timestamp, apply latency và lỗi metadata load/apply.
-6. **Metadata API:** request rate, total time và thời gian queue/local/remote khi có.
-7. **Tài nguyên node:** CPU, heap, GC pause, disk space, disk latency, network throughput và packet loss.
+1. **Roles and elections:** current state, current leader, current epoch, and leader/epoch change counts over time.
+2. **Quorum membership:** voter list, reachable voter count, voters needed for majority, and observers if any.
+3. **Log progress:** high watermark, per-controller log end offset, and per-follower lag.
+4. **Raft latency:** commit latency, fetch latency, election latency, and append/fetch rates.
+5. **Broker application:** last applied record offset/timestamp, apply latency, and metadata load/apply errors.
+6. **Metadata API:** request rate, total time, and queue/local/remote breakdown where available.
+7. **Node resources:** CPU, heap, GC pauses, disk space, disk latency, network throughput, and packet loss.
 
-Các cảnh báo nên gắn với điều kiện kéo dài và mục tiêu dịch vụ:
+Alerts should be tied to sustained conditions and service objectives:
 
-| Cảnh báo | Điều kiện gợi ý | Mức độ |
+| Alert | Suggested condition | Severity |
 |---|---|---|
-| Không có quorum | Số voter liên lạc được thấp hơn `floor(N/2)+1` hoặc không có leader hợp lệ | Critical |
-| Leader churn | Leader ID/epoch thay đổi liên tục trong cửa sổ ngắn | Critical hoặc Warning tùy mức độ |
-| Follower tụt hậu | Lag hoặc thời gian từ lần caught-up gần nhất vượt ngưỡng trong nhiều chu kỳ | Warning; Critical nếu làm mất đa số |
-| Commit latency cao | p95/max hoặc trung bình vượt SLO trong một khoảng thời gian | Warning/Critical theo tác động |
-| Metadata apply lỗi | Error count tăng hoặc broker applied offset bị bỏ xa high watermark | Warning/Critical tùy phạm vi broker |
-| Metadata API chậm | p95/p99 của Metadata request vượt mục tiêu | Warning/Critical theo tác động client |
+| No quorum | Reachable voters below `floor(N/2)+1` or no valid leader | Critical |
+| Leader churn | Leader ID/epoch changing repeatedly within a short window | Critical or Warning depending on rate |
+| Follower lagging | Lag or time since last caught-up exceeds threshold for multiple cycles | Warning; Critical if majority is threatened |
+| High commit latency | p95/max or average exceeds SLO over a sustained period | Warning/Critical by impact |
+| Metadata apply errors | Error count increasing or broker applied offset falling far behind high watermark | Warning/Critical by broker scope |
+| Slow Metadata API | p95/p99 of Metadata requests exceeds target | Warning/Critical by client impact |
 
-Không đặt ngưỡng cố định chỉ dựa trên một cụm khác. Đo baseline dưới tải bình thường, xác định thời gian chịu đựng của ứng dụng và đặt ngưỡng theo SLO. Với cảnh báo quorum, tính số phiếu từ danh sách voter hiện hành; không dùng số controller process đang chạy hoặc cộng observer để suy ra quorum.
+Do not copy fixed thresholds blindly from another cluster. Measure baselines under normal load, determine application tolerance, and set thresholds per SLO. For quorum alerts, count votes strictly from the active voter list; never infer quorum from running controller process counts or by adding observers.
 
-## 7. Quy trình chẩn đoán khi quorum hoặc metadata chậm
+## 7. Diagnostic Procedure When Quorum or Metadata Is Slow
 
-### Bước 1: Xác định phạm vi ảnh hưởng
+### Step 1: Determine Scope of Impact
 
-Kiểm tra xem sự cố chỉ ảnh hưởng thao tác quản trị/control plane, một số broker hay cả client đang truy cập topic. Ghi lại thời điểm bắt đầu, thao tác gần nhất (tạo topic, đổi cấu hình, thay đổi ACL, broker restart) và các cảnh báo liên quan. Phân biệt lỗi client Metadata API với lỗi quorum commit.
+Check whether the issue affects only administrative/control plane actions, specific brokers, or clients accessing topics. Record start time, recent operations (topic creation, config updates, ACL changes, broker restarts), and related alerts. Separate client Metadata API errors from quorum commit failures.
 
-### Bước 2: Lấy trạng thái và replication snapshot
+### Step 2: Capture Status and Replication Snapshots
 
-Chạy `describe --status` và `describe --replication` nhiều lần cách nhau một khoảng ngắn. Ghi lại `LeaderId`, `LeaderEpoch`, `HighWatermark`, voter list, `LogEndOffset`, `Lag` và các timestamp fetch/caught-up. Một snapshot đơn lẻ không cho biết lag đang tăng, giảm hay chỉ dao động nhất thời.
+Run `describe --status` and `describe --replication` multiple times at short intervals. Record `LeaderId`, `LeaderEpoch`, `HighWatermark`, voter list, `LogEndOffset`, `Lag`, and fetch/caught-up timestamps. A single snapshot cannot show whether lag is growing, shrinking, or transiently fluctuating.
 
-### Bước 3: Nếu không có leader hoặc epoch thay đổi liên tục
+### Step 3: If There Is No Leader or Epoch Changes Repeatedly
 
-- Xác nhận controller voter nào đang hoạt động và liệu số node liên lạc được có đạt đa số không.
-- Kiểm tra kết nối giữa các controller: DNS, route, firewall, TLS/SASL, certificate expiry và controller listener.
-- Kiểm tra CPU saturation, JVM pause/GC, disk latency, disk full và lỗi I/O trên các controller.
-- Đối chiếu thời điểm bầu chọn với restart, mất mạng hoặc thay đổi hạ tầng.
-- Kiểm tra cấu hình/membership của quorum theo đúng chế độ static hay dynamic và đúng phiên bản Kafka.
+- Verify which controller voters are running and whether reachable nodes form a majority.
+- Check inter-controller connectivity: DNS, routing, firewalls, TLS/SASL, certificate expiration, and controller listeners.
+- Inspect CPU saturation, JVM pauses/GC, disk latency, full disks, and I/O errors on controllers.
+- Correlate election timestamps with restarts, network drops, or infrastructure changes.
+- Verify quorum configuration/membership against static vs. dynamic mode and Kafka version.
 
-Nếu quorum không có đa số, một leader đơn lẻ không thể tự commit metadata. Khôi phục khả năng liên lạc của voter là ưu tiên. Không xóa metadata log hoặc tự ý thay membership để cố ép bầu chọn.
+If the quorum lacks majority, a single leader cannot commit metadata on its own. Restoring voter reachability is the priority. Never delete the metadata log or arbitrarily alter membership to force an election.
 
-### Bước 4: Nếu một follower bị lag
+### Step 4: If a Follower Is Lagging
 
-So sánh `LogEndOffset`, `Lag`, `LastFetchTimestamp` và `LastCaughtUpTimestamp` của follower với leader. Nếu fetch timestamp cũ, kiểm tra network, controller process, GC và disk I/O ở node đó. Nếu fetch vẫn đều nhưng lag tăng, xem tốc độ append của leader và khả năng ghi/đọc log của follower. Xác nhận quorum vẫn còn đủ đa số trước khi thực hiện bất kỳ thao tác bảo trì nào.
+Compare the follower's `LogEndOffset`, `Lag`, `LastFetchTimestamp`, and `LastCaughtUpTimestamp` with the leader. If fetch timestamps are stale, inspect network, controller process, GC, and disk I/O on that node. If fetches are steady yet lag grows, inspect leader append rate and the follower's log read/write throughput. Confirm the quorum retains majority before performing any maintenance.
 
-### Bước 5: Nếu commit latency cao
+### Step 5: If Commit Latency Is High
 
-Đối chiếu `commit-latency-avg/max` với fetch latency, lag từng follower và tải leader. Kiểm tra độ trễ mạng giữa các voter, thời gian flush/fsync của thiết bị lưu trữ, CPU, GC và số lượng thay đổi metadata. Nếu một follower chậm nhưng không nằm trên đường đạt đa số hiện tại, commit vẫn có thể thành công nhưng dự phòng quorum đã giảm.
+Correlate `commit-latency-avg/max` with fetch latency, per-follower lag, and leader load. Check inter-voter network latency, storage flush/fsync times, CPU, GC, and volume of metadata changes. If one follower is slow but not needed for the current majority, commits can still succeed, though quorum redundancy is reduced.
 
-### Bước 6: Nếu broker áp dụng metadata chậm
+### Step 6: If Brokers Apply Metadata Slowly
 
-So sánh applied offset/timestamp của broker với tiến độ commit, xem `metadata-apply-error-count` và `metadata-load-error-count`. Kiểm tra log broker, CPU, GC, network và các thành phần xử lý metadata. Xác định chậm trên một broker hay đồng loạt. Một broker chậm riêng lẻ có thể gây ảnh hưởng đến các client kết nối vào broker đó hoặc các thao tác phụ thuộc metadata mới.
+Compare brokers' applied offsets/timestamps with commit progress, and inspect `metadata-apply-error-count` and `metadata-load-error-count`. Check broker logs, CPU, GC, network, and metadata processing components. Determine whether slowdown affects a single broker or all brokers. A single slow broker can impact clients connected to it or operations depending on newly committed metadata.
 
-### Bước 7: Nếu Metadata API chậm nhưng quorum khỏe
+### Step 7: If Metadata API Is Slow While Quorum Is Healthy
 
-Kiểm tra request metrics cho `Metadata`, queue time, local processing time, network và broker nhận request. Đối chiếu với latency phía client và số lần retry/refresh metadata. Không thay đổi controller quorum chỉ để xử lý một vấn đề request queue hoặc network ở broker.
+Inspect `Metadata` request metrics, queue time, local processing time, network, and the broker serving requests. Correlate with client-side latency and metadata refresh/retry counts. Do not modify the controller quorum simply to address a broker request queue or network bottleneck.
 
-## 8. Ví dụ diễn giải một tình huống
+## 8. Scenario Interpretation Example
 
-Giả sử cụm có ba voter, leader có `LogEndOffset=9200`, follower A là 9200 và follower B là 9160. High watermark vẫn ở 9198. Follower B có `LastFetchTimestamp` cách đây 30 giây, trong khi follower A đang theo kịp.
+Suppose a cluster has three voters; the leader has `LogEndOffset=9200`, follower A is at 9200, and follower B is at 9160. The high watermark stands at 9198. Follower B has a `LastFetchTimestamp` from 30 seconds ago, while follower A is caught up.
 
-Quorum hiện vẫn có thể commit vì leader và follower A tạo thành đa số hai trên ba. Tuy nhiên, follower B đang tụt hậu đáng kể; cụm chỉ còn một voter dự phòng trước khi mất khả năng tạo đa số. Cần điều tra node B và theo dõi lag có tiếp tục tăng không. Không nên kết luận rằng toàn bộ metadata đã bị mất commit chỉ vì một follower đang chậm.
+The quorum can still commit because the leader and follower A form a two-out-of-three majority. However, follower B is noticeably behind; the cluster has only one redundant voter left before losing majority. Investigate node B and watch whether lag keeps climbing. Do not conclude that all metadata commits are failing just because one follower is slow.
 
-Nếu follower A cũng mất kết nối, leader còn lại chỉ có một phiếu và không thể commit metadata mới. Khi follower A phục hồi, nó cần bắt kịp log và quorum phải khôi phục đa số trước khi các thay đổi metadata có thể tiếp tục commit ổn định.
+If follower A also disconnects, the remaining leader holds only one vote and cannot commit new metadata. Once follower A recovers, it must catch up on the log and the quorum must restore majority before metadata changes can commit reliably again.
 
-Nếu trong khi đó các broker báo applied offset thấp hơn high watermark trong thời gian dài, hãy kiểm tra thêm metadata apply path. Đây là dấu hiệu của một giai đoạn chậm sau commit, có thể tồn tại ngay cả khi quorum replication đã bình thường trở lại.
+Meanwhile, if brokers report applied offsets well below the high watermark for a prolonged period, also inspect the metadata apply path. That indicates a post-commit delay, which can persist even after quorum replication returns to normal.
 
-## 9. Thực hành vận hành an toàn
+## 9. Safe Operational Practices
 
-- Duy trì số voter lẻ phù hợp với yêu cầu chịu lỗi và đặt chúng ở các miền lỗi độc lập.
-- Bảo đảm controller có tài nguyên CPU, RAM, network và thiết bị lưu trữ ổn định; metadata log cần được bảo vệ như dữ liệu trạng thái cụm quan trọng.
-- Theo dõi quorum và replication liên tục, không đợi đến khi thao tác tạo topic hoặc đổi cấu hình thất bại mới kiểm tra.
-- Khi bảo trì, chỉ thao tác từng controller một và xác nhận quorum còn đủ đa số trước/sau mỗi bước.
-- Thay đổi membership theo quy trình dành cho đúng loại quorum và phiên bản Kafka. Static quorum và dynamic quorum có cơ chế cấu hình/thay đổi khác nhau.
-- Không xóa thư mục metadata log, không sửa offset hoặc chép log thủ công để xử lý lag. Các thao tác này có thể phá hỏng trạng thái đồng thuận và làm cụm không khởi động được.
-- Lưu lại snapshot trạng thái quorum, replication và metric trước/sau các thay đổi hạ tầng hoặc nâng cấp.
+- Maintain an odd voter count suited to fault tolerance goals and place voters across independent failure domains.
+- Provide controllers with stable CPU, RAM, networking, and storage; protect the metadata log as critical cluster state data.
+- Monitor quorum and replication continuously—do not wait until topic creation or config changes fail before checking.
+- During maintenance, operate on one controller at a time and confirm majority before and after each step.
+- Modify membership strictly following procedures for your quorum mode and Kafka version. Static and dynamic quorums have different configuration/modification mechanisms.
+- Never delete metadata log directories, edit offsets, or manually copy logs to resolve lag. Such actions can corrupt consensus state and prevent the cluster from starting.
+- Capture snapshots of quorum status, replication, and metrics before and after infrastructure changes or upgrades.
 
-## 10. Nguyên tắc đánh giá sức khỏe KRaft
+## 10. Principles for Evaluating KRaft Health
 
-Một quorum khỏe có leader hợp lệ, voter list đúng như thiết kế, đủ đa số có thể liên lạc, follower không bị lag kéo dài và high watermark tiến triển khi có metadata write. Commit/election latency ổn định là dấu hiệu tốt, nhưng vẫn cần kiểm tra broker đã áp dụng metadata và Metadata API phục vụ client trong mục tiêu thời gian.
+A healthy quorum has a valid leader, an accurate voter list matching design, a reachable majority, no prolonged follower lag, and an advancing high watermark during metadata writes. Stable commit and election latencies are good signs, yet you must still verify brokers apply metadata and the Metadata API serves clients within target latency.
 
-Khi chẩn đoán, luôn nối các mốc **append → replicate → commit → broker apply → client metadata response**. Cách nhìn theo chuỗi này giúp xác định chính xác độ trễ phát sinh ở Raft quorum, ở broker hay trên đường phục vụ client, từ đó chọn biện pháp xử lý phù hợp mà vẫn giữ được đa số voter.
+When diagnosing, always connect the checkpoints **append → replicate → commit → broker apply → client metadata response**. Viewing the pipeline end-to-end pinpoints whether latency arises in the Raft quorum, on brokers, or on the client path, enabling targeted remediation while preserving voter majority.

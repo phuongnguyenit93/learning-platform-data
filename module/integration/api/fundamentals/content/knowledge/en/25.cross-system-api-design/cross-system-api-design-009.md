@@ -1,65 +1,65 @@
-# Quyền sở hữu hợp đồng và phối hợp thay đổi giữa các nhóm
+# Contract Ownership and Cross-Team Change Coordination
 
-> **Chương:** Thiết kế API tại ranh giới nhiều hệ thống  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Designing APIs at Multi-System Boundaries  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một nền tảng đào tạo cung cấp API cấp chứng chỉ cho hệ thống quản lý học tập (LMS), cổng học viên và một đối tác đối soát. Đội Certificate đề nghị đổi `certificateId` thành `id`, thay mô hình cấp chứng chỉ đồng bộ bằng tác vụ bất đồng bộ, và bổ sung trạng thái `REVOKED`. Đội Gateway triển khai thay đổi định tuyến, đội Identity điều chỉnh scope, trong khi đối tác LMS vẫn sử dụng SDK cũ. Sau đợt deploy, mỗi nhóm đều thấy phần việc của mình đã xong nhưng người học không lấy được chứng chỉ.
+A training platform provides a certificate issuance API to a Learning Management System (LMS), a learner portal, and a reconciliation partner. The Certificate team proposes renaming `certificateId` to `id`, switching synchronous issuance to an async job, and adding a `REVOKED` status. The Gateway team updates routing and the Identity team adjusts scopes, while the LMS partner still runs an older SDK. After deployment, every team sees its own work as complete, yet learners cannot retrieve certificates.
 
-Câu hỏi cốt lõi không chỉ là “Ai đã sửa endpoint?” mà là:
+The core question is not just "Who modified the endpoint?" but:
 
-- **Ai chịu trách nhiệm cuối cùng cho hợp đồng mà consumer sử dụng?**
-- **Ai có thẩm quyền quyết định ý nghĩa dữ liệu và hành vi nghiệp vụ?**
-- **Nhóm nào phải được tham vấn hoặc thông báo trước khi thay đổi?**
-- **Ai xác nhận không có breaking change, ai cho phép rollout và ai xử lý sự cố xuyên hệ thống?**
-- **Khi provider và consumer có lịch phát hành khác nhau, họ phối hợp migration thế nào?**
+- **Who bears ultimate accountability for the contract consumers rely on?**
+- **Who has authority to decide data semantics and business behavior?**
+- **Which teams must be consulted or notified prior to changes?**
+- **Who verifies there are no breaking changes, authorizes rollouts, and resolves cross-system incidents?**
+- **When providers and consumers ship on different schedules, how do they coordinate migrations?**
 
-API là **hợp đồng giao tiếp lâu dài giữa các hệ thống**, không phải quyền sở hữu riêng của một file OpenAPI hay một gateway route. Thiết kế ranh giới API cần một mô hình **quyền quyết định, trách nhiệm vận hành, bằng chứng tương thích và cơ chế trao đổi thay đổi**.
+An API is a **long-lived communication contract between systems**, not the private property of an OpenAPI file or a gateway route. Designing API boundaries requires a model of **decision authority, operational accountability, compatibility evidence, and change communication**.
 
-Bài học thuộc `INTEGRATION_API_FUNDAMENTALS`: xây nền tảng thiết kế API như hợp đồng giao tiếp từ request–response, dữ liệu trao đổi và HTTP đến lỗi, phiên bản, bảo mật, độ tin cậy, hiệu năng, khả năng tương thích và nhu cầu tích hợp. Nội dung tập trung vào **quyền sở hữu và phối hợp**; các ví dụ security, retries, caching hay event được dùng để làm rõ trách nhiệm giao diện chứ không thay thế chuyên đề riêng.
+This lesson belongs to `INTEGRATION_API_FUNDAMENTALS`: building a foundation for API design as a communication contract covering request–response, exchange data, and HTTP through errors, versioning, security, reliability, performance, compatibility, and integration needs. Content focuses on **ownership and coordination**; examples of security, retries, caching, or events serve to clarify interface responsibilities rather than replace dedicated lessons.
 
-**Quy ước:** tên miền `example.test`, đơn vị, nhân vật vai trò, ID, thời hạn và payload đều là ví dụ giả định. Không suy rằng tổ chức cụ thể nào đang sử dụng mô hình này.
+**Convention:** domain names like `example.test`, units, role personas, IDs, timelines, and payloads are hypothetical examples. Do not assume any specific real organization uses this exact model.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **API contract owner**, **domain/data owner**, **provider runtime owner**, **consumer owner**, **platform/gateway owner** và **security/on-call authority**.
-2. Đề xuất **một đầu mối chịu trách nhiệm cuối cùng (DRI)** cho mỗi hợp đồng/phiên bản và bảng RACI cho những quyết định liên nhóm.
-3. Thiết kế **contract inventory** gắn endpoint, version, source of truth, consumers, chủ sở hữu, SLO, chính sách data/privacy và vòng đời.
-4. Xây quy trình **RFC/ADR → impact analysis → contract review → tests → rollout → communication → retirement**.
-5. Đánh giá request/response compatibility, semantic changes, security, idempotency, async, errors và dữ liệu xuyên hệ thống.
-6. Phân biệt **hợp đồng công bố** với implementation, OpenAPI, SDK, gateway và cấu trúc database nội bộ.
-7. Sắp xếp **consumer-driven testing**, release gates, migration và deprecation khi provider và consumer nâng cấp không đồng thời.
-8. Quy định ownership cho incident, request ID/trace, version telemetry, rate limit và các lỗi xuyên dịch vụ.
-9. Viết một bản ghi quyết định/đề xuất thay đổi có thể kiểm chứng và bộ tiêu chí Given–When–Then.
+1. Distinguish **API contract owner**, **domain/data owner**, **provider runtime owner**, **consumer owner**, **platform/gateway owner**, and **security/on-call authority**.
+2. Propose **one Directly Responsible Individual (DRI)** per contract/version and a RACI matrix for cross-team decisions.
+3. Design a **contract inventory** linking endpoints, versions, sources of truth, consumers, owners, SLOs, data/privacy policies, and lifecycles.
+4. Establish a process: **RFC/ADR → impact analysis → contract review → tests → rollout → communication → retirement**.
+5. Assess request/response compatibility, semantic changes, security, idempotency, asynchrony, errors, and cross-system data.
+6. Distinguish the **published contract** from implementations, OpenAPI, SDKs, gateways, and internal database schemas.
+7. Organize **consumer-driven testing**, release gates, migrations, and deprecation when providers and consumers upgrade asynchronously.
+8. Define ownership for incidents, request IDs/traces, version telemetry, rate limits, and cross-service errors.
+9. Write a verifiable decision record/change proposal and Given–When–Then acceptance criteria.
 
-## 1. “Quyền sở hữu hợp đồng” là gì?
+## 1. What Is "Contract Ownership"?
 
-Trong một hệ sinh thái tích hợp, **contract owner** là người/nhóm có trách nhiệm cuối cùng bảo đảm giao diện công bố duy trì đúng cam kết trong suốt vòng đời:
+In an integration ecosystem, the **contract owner** is the person/team ultimately accountable for ensuring the published interface keeps its commitments throughout its lifecycle:
 
-- Định nghĩa URI, method, headers, request/response schema, HTTP status và error contract;
-- Làm rõ ngữ nghĩa dữ liệu, side effects, thời điểm hoàn tất và quyền truy cập;
-- Quyết định chiến lược versioning/compatibility trong khuôn khổ quản trị;
-- Duy trì OpenAPI/reference docs, examples, SDK guidance và changelog;
-- Tổ chức review các thay đổi ảnh hưởng consumer, ghi quyết định và kế hoạch migration;
-- Phối hợp vận hành, SLO, support và deprecation/sunset.
+- Defining URIs, methods, headers, request/response schemas, HTTP statuses, and error contracts;
+- Clarifying data semantics, side effects, completion timing, and access permissions;
+- Choosing versioning/compatibility strategies within governance frameworks;
+- Maintaining OpenAPI/reference docs, examples, SDK guidance, and changelogs;
+- Organizing reviews for consumer-impacting changes, recording decisions, and planning migrations;
+- Coordinating operations, SLOs, support, and deprecation/sunset.
 
-**Contract owner không nhất thiết tự viết mọi dòng code**. Một đội gateway có thể triển khai route, một đội domain sở hữu dữ liệu và một đội SDK bảo trì thư viện client. Contract owner chịu trách nhiệm **đảm bảo mọi phần thực thi khớp một hợp đồng đã thống nhất**, không tự động sở hữu tất cả các đội.
+**The contract owner does not necessarily write every line of code.** A gateway team may deploy routes, a domain team owns underlying data, and an SDK team maintains client libraries. The contract owner is accountable for **ensuring every piece executes against one agreed contract**, without automatically owning all those teams.
 
-### 1.1. Ownership khác “được phép sửa file”
+### 1.1. Ownership Differs from "Permission to Edit a File"
 
-Một developer có quyền sửa `openapi.yaml` trong repository không có nghĩa có quyền tự ý xóa field công khai. Một team vận hành gateway có quyền sửa routing không có nghĩa có quyền đổi mặc định API version cho đối tác. Cần phân biệt:
-- **Technical edit access**: ai có thể sửa code/spec/config?
-- **Decision authority**: ai có quyền phê duyệt thay đổi contract?
-- **Accountability**: ai chịu trách nhiệm nếu consumer hợp lệ bị phá?
-- **Consultation**: ai cần cung cấp bằng chứng/đồng thuận chuyên môn?
-- **Operational execution**: ai triển khai, giám sát, khắc phục khi thay đổi thất bại?
+Having write access to `openapi.yaml` in a repository does not grant authority to delete a public field unilaterally. Having permission to edit gateway routing does not grant authority to change partners' default API version. Distinguish:
+- **Technical edit access**: who can modify code/specs/configs?
+- **Decision authority**: who can approve contract changes?
+- **Accountability**: who answers if valid consumers break?
+- **Consultation**: who must supply domain evidence/review?
+- **Operational execution**: who deploys, monitors, and remediates failed changes?
 
-Không gộp năm điều này vào chữ “owner” mơ hồ.
+Never lump all five under an ambiguous "owner" label.
 
-## 2. Bốn ranh giới có thể có bốn chủ sở hữu
+## 2. Four Boundaries Can Have Four Different Owners
 
-Giả sử một API trả thông tin chứng chỉ:
+Consider an API returning certificate details:
 
 ```http
 GET /v1/certificates/cert_demo_8245 HTTP/1.1
@@ -81,11 +81,11 @@ X-Request-Id: req_demo_8245
 }
 ```
 
-Một đường đi có thể là:
+A call path might look like:
 
 ```mermaid
 flowchart LR
-    LMS[Đối tác LMS / Consumer] --> GW[Gateway / Edge]
+    LMS[LMS Partner / Consumer] --> GW[Gateway / Edge]
     GW --> API[Certificate API / Contract Adapter]
     API --> DOMAIN[Certificate Domain Service]
     DOMAIN --> DB[(Certificate System of Record)]
@@ -93,126 +93,126 @@ flowchart LR
     API --> OBS[Observability / Support]
 ```
 
-- **Đội Certificate Domain** quyết định ý nghĩa `ISSUED`, `REVOKED`, thời gian cấp, chính sách thu hồi và nguồn dữ liệu có thẩm quyền.
-- **Đội Certificate API** chịu trách nhiệm hợp đồng công khai v1/v2 và mapping sang domain model.
-- **Đội Identity** định nghĩa/thi hành chuẩn xác thực và quy tắc cấp quyền liên quan; kiểm quyền trên certificate vẫn phải được thực thi tại ranh giới dữ liệu.
-- **Đội Platform/Gateway** sở hữu cơ chế TLS, route, header forwarding, giới hạn truy cập chung, cấu hình proxy và độ tin cậy lớp edge theo trách nhiệm được giao.
-- **Đội LMS** sở hữu client workflow, cách giữ token, xử lý 200/202/errors, nâng SDK và kiểm thử integration.
-- **SRE/on-call** sở hữu phần runbook, giám sát và xử lý sự cố theo phân công vận hành.
+- **Certificate Domain team** defines the meaning of `ISSUED`, `REVOKED`, issuance timing, revocation policies, and the authoritative data source.
+- **Certificate API team** owns the v1/v2 public contracts and mappings to the domain model.
+- **Identity team** defines/enforces authentication standards and authorization rules; certificate-level permissions must still be enforced at the data boundary.
+- **Platform/Gateway team** owns TLS, routing, header forwarding, shared rate limits, proxy configs, and edge reliability per assigned duties.
+- **LMS team** owns client workflows, token handling, 200/202/error handling, SDK upgrades, and integration tests.
+- **SRE/on-call** owns runbooks, monitoring, and incident response per operational assignments.
 
-**Một resource nghiệp vụ có thể có nhiều hệ thống sử dụng, nhưng ý nghĩa của dữ liệu không nên thay đổi tùy nhóm đang đọc.** Khi có khác biệt cần thiết, diễn đạt nó thành hợp đồng phiên bản hoặc representation riêng, không tạo các định nghĩa ngầm mâu thuẫn.
+**A business resource can serve multiple systems, yet data meaning should never vary depending on which team reads it.** When differences are required, express them via versioned contracts or distinct representations rather than creating conflicting hidden definitions.
 
-## 3. Tách data ownership khỏi API contract ownership
+## 3. Separate Data Ownership from API Contract Ownership
 
-| Câu hỏi | Đơn vị thường quyết định | Ví dụ Certificate API |
+| Question | Usually Decided By | Certificate API Example |
 | --- | --- | --- |
-| Khi nào chứng chỉ có trạng thái ISSUED? | **Domain owner** | Sau khi đủ điều kiện và bản ghi cấp đã commit. |
-| Có thể thu hồi chứng chỉ? Quy tắc nào? | **Domain/product authority** | Khi có quyết định thu hồi hợp lệ. |
-| Endpoint biểu diễn trạng thái ra JSON thế nào? | **API contract owner**, tham vấn domain. | `status: ISSUED | REVOKED`, field semantics. |
-| Khi nào GET trả 200/404/403? | **Contract owner** cùng security/domain. | Có resource, quyền, policy che tồn tại. |
-| Quota được tính theo client/tenant nào? | **API product/platform policy owner**. | Quota calls/tháng và RPS. |
-| Gateway route v1 và v2 đến đâu? | **Gateway owner**, theo quyết định contract. | `/v1/*`, `/v2/*`. |
-| Client nào còn dùng v1? | **Registry/operations owner** cùng consumer owners. | Last seen và migration status. |
-| Ai được đọc chứng chỉ? | **Security/data policy owner** và resource authorization implementation. | Object/tenant permissions. |
-| Ai sửa app LMS khi response thay đổi? | **Consumer owner**. | SDK và workflow của đối tác. |
+| When does a certificate hold status ISSUED? | **Domain owner** | After eligibility checks pass and issuance record commits. |
+| Can a certificate be revoked? Under what rules? | **Domain/product authority** | Upon a valid revocation decision. |
+| How does the endpoint render status in JSON? | **API contract owner**, consulting domain. | `status: ISSUED | REVOKED`, field semantics. |
+| When does GET return 200/404/403? | **Contract owner** with security/domain. | Resource presence, permissions, existence-hiding policy. |
+| How are quotas metered per client/tenant? | **API product/platform policy owner**. | Monthly call quotas and RPS. |
+| Where does the gateway route v1 vs. v2? | **Gateway owner**, per contract decisions. | `/v1/*`, `/v2/*`. |
+| Which clients still call v1? | **Registry/operations owner** with consumer owners. | Last-seen timestamps and migration status. |
+| Who may read a certificate? | **Security/data policy owner** and resource authorization implementation. | Object/tenant permissions. |
+| Who updates the LMS app when responses change? | **Consumer owner**. | Partner SDK and workflows. |
 
-**Nguồn sự thật của dữ liệu** (system of record) và **nguồn sự thật của hợp đồng công bố** (published contract artifact) khác nhau. Chúng phải nhất quán nhưng không phải một tệp hay một nhóm.
+**The data source of truth** (system of record) and **published contract source of truth** (published contract artifact) are distinct. They must stay aligned, yet are neither one file nor one team.
 
-### 3.1. Một lỗi thường gặp: “database có field mới nên API đổi theo”
+### 3.1. Common Mistake: "The Database Has a New Column, So the API Changes"
 
-Giả sử database đổi `issued_time` thành `issued_at_utc`. Nếu API v1 đã hứa `issuedAt` dạng ISO 8601, việc đổi tên cột **không cho phép** tự đổi public field hoặc kiểu response. Contract adapter có thể tiếp tục trả representation v1 dù storage thay đổi. Phải đánh giá cả khả năng đọc dữ liệu cũ khi rollback.
+Suppose the database renames `issued_time` to `issued_at_utc`. If API v1 promised `issuedAt` in ISO 8601, renaming the DB column **does not authorize** altering the public field or response type. Contract adapters can continue serving the v1 representation despite storage changes. Also evaluate reading newer data during rollbacks.
 
-### 3.2. “Bên gọi sở hữu việc dùng API” không có nghĩa tự quyết contract
+### 3.2. "Callers Own API Usage" Does Not Mean They Dictate Contracts
 
-Đối tác LMS có thể đề nghị thêm field `learnerEmail`, nhưng việc tiết lộ PII này phải được domain/data/privacy authority đánh giá. Consumer không có quyền yêu cầu server bỏ kiểm quyền chỉ vì tích hợp khó hơn. Ngược lại, provider không nên đổi field mà không xét consumer hợp lệ đang phụ thuộc.
+The LMS partner might ask to add `learnerEmail`, yet disclosing that PII requires evaluation by domain/data/privacy authorities. Consumers have no right to demand disabling server permission checks to simplify integration. Conversely, providers must never alter fields without accounting for dependent valid consumers.
 
-## 4. Chọn ranh giới sở hữu cho một API product
+## 4. Choosing Ownership Boundaries for an API Product
 
-Một API có thể được chia theo:
+APIs can be divided by:
 - **Bounded context/domain**: Certificate, Enrollment, Payment;
-- **Public product/capability**: Certificates API dành cho LMS/đối tác;
-- **Consumer audience**: nội bộ, partner B2B, public developer;
-- **Phiên bản**: v1/v2 hỗ trợ song song;
-- **Kênh giao tiếp**: REST, events/webhooks, batch exports;
-- **Region/tenant policy**: data residency và quyền cấp phép.
+- **Public product/capability**: Certificates API for LMS/partners;
+- **Consumer audience**: internal, B2B partners, public developers;
+- **Version**: v1/v2 supported concurrently;
+- **Channel**: REST, events/webhooks, batch exports;
+- **Region/tenant policy**: data residency and licensing rights.
 
-Đề xuất hợp lý là có **một accountable contract owner cho mỗi bề mặt hợp đồng công bố** và thể hiện sự phụ thuộc với các team liên quan. Nếu có hai API khác nhau cung cấp cùng dữ liệu, cần một **semantic authority** thống nhất để tránh định nghĩa `ISSUED` khác nhau.
+A sound recommendation is **one accountable contract owner per published contract surface**, tracking dependencies with related teams. If two APIs expose the same underlying data, align on a single **semantic authority** so `ISSUED` never means two different things.
 
-### 4.1. Không chia ownership theo URL prefix một cách máy móc
+### 4.1. Do Not Split Ownership Mechanically by URL Prefix
 
-Gateway có thể route `/certificates/*` tới một đội, nhưng operation `POST /certificates/{id}/refund` (nếu tồn tại) thuộc quyết định nghiệp vụ khác. Ownership nên dựa trên **capability và contract**, có khả năng chuyển/escalate, không chỉ trên pathname.
+A gateway may route `/certificates/*` to one team, yet an operation like `POST /certificates/{id}/refund` (if it existed) belongs to a different business decision domain. Ownership should follow **capabilities and contracts**, with clear escalation/transfer paths rather than pathname prefixes alone.
 
-### 4.2. Shared library không phải shared accountability
+### 4.2. Shared Libraries Are Not Shared Accountability
 
-Một nhóm tạo thư viện HTTP/error chung chỉ sở hữu **framework và conventions**. Đội phát hành API vẫn phải xác nhận error code, side effect và quyền cho operation của mình. Không dùng câu “thư viện chung sinh lỗi nên không phải team tôi” khi consumer bị ảnh hưởng.
+A team maintaining a shared HTTP/error library owns only the **framework and conventions**. The API-publishing team must still verify error codes, side effects, and permissions for its own operations. Never excuse consumer breakage with "the shared library generated that error, not my team."
 
-## 5. RACI giúp phân việc nhưng không thay quyết định thực tế
+## 5. RACI Clarifies Work Division Without Replacing Actual Decisions
 
 RACI:
-- **R — Responsible:** trực tiếp thực hiện công việc.
-- **A — Accountable:** chịu trách nhiệm cuối cùng về quyết định/kết quả; thường nên có **một A cho mỗi quyết định cụ thể**.
-- **C — Consulted:** phải được tham vấn trước khi quyết định.
-- **I — Informed:** được thông tin đúng thời điểm.
+- **R — Responsible:** executes the work directly.
+- **A — Accountable:** holds ultimate accountability for the decision/outcome; usually **one A per specific decision**.
+- **C — Consulted:** must be consulted prior to decision.
+- **I — Informed:** kept informed at the right time.
 
-Một bảng **đề xuất** cho API chứng chỉ:
+A **suggested** matrix for the Certificates API:
 
-| Quyết định/công việc | API Owner | Domain Owner | LMS Owner | Gateway/Platform | Security/Privacy | SRE |
+| Decision / Task | API Owner | Domain Owner | LMS Owner | Gateway/Platform | Security/Privacy | SRE |
 | --- | --- | --- | --- | --- | --- | --- |
-| Định nghĩa public schema/HTTP contract | **A/R** | C | C | C | C | I |
-| Quyết định semantics `ISSUED/REVOKED` | R | **A** | C | I | C | I |
-| Quy tắc object/tenant permissions | R | C | I | C | **A** | I |
-| Cấu hình edge routing/version headers | C | I | I | **A/R** | C | C |
-| Consumer SDK và migration trong LMS | C | I | **A/R** | I | C | I |
-| Compatibility release gate và contract docs | **A/R** | C | C | C | C | C |
-| Vận hành hệ thống edge | C | I | I | **A/R** | C | C |
-| Rollout API public, go/no-go | **A** | C | C | R | C | R |
-| Xử lý incident theo service đang lỗi | C | C | I | C | C | **A/R** |
+| Define public schema/HTTP contract | **A/R** | C | C | C | C | I |
+| Decide `ISSUED/REVOKED` semantics | R | **A** | C | I | C | I |
+| Object/tenant permission rules | R | C | I | C | **A** | I |
+| Edge routing/version header config | C | I | I | **A/R** | C | C |
+| Consumer SDK and migration in LMS | C | I | **A/R** | I | C | I |
+| Compatibility release gate and contract docs | **A/R** | C | C | C | C | C |
+| Operate edge infrastructure | C | I | I | **A/R** | C | C |
+| Public API rollout, go/no-go | **A** | C | C | R | C | R |
+| Service incident remediation | C | C | I | C | C | **A/R** |
 
-Bảng mẫu không phải cấu trúc tổ chức bắt buộc. Với một policy an ninh, Security có thể có quyền **chặn release** dù API owner là người chịu trách nhiệm phát hành; quyền chặn này phải được thể hiện trong governance. Khi incident thuộc riêng gateway hoặc một domain, A của việc khắc phục cụ thể có thể khác so với dòng quản trị release tổng thể.
+This sample table is not a mandatory org chart. For security policies, Security may hold **release-veto power** even though the API owner releases the API; capture veto rights explicitly in governance. During incidents confined to the gateway or one domain, the remediation A can differ from overall release governance.
 
-### 5.1. Dấu hiệu RACI vô dụng
+### 5.1. Signs of a Useless RACI
 
-- Mỗi quyết định có ba người A và không ai chốt.
-- “Tất cả nhóm đều C” nhưng không có thời hạn review.
-- Người cần phê duyệt chỉ được đưa vào cuối ngày deploy.
-- Team phụ thuộc không có quyền báo incompatibility.
-- Không có escalation khi C và A bất đồng.
-- Bảng đã cũ khi on-call, repo hoặc tổ chức thay đổi.
+- Three A's on every decision and nobody decides.
+- "Every team is C" with zero review deadlines.
+- Approvers get looped in at the end of deployment day.
+- Dependent teams have no channel to flag incompatibilities.
+- No escalation path when C and A disagree.
+- The table goes stale as on-call rotations, repos, or org structures shift.
 
-**Có RACI nhưng không có lịch review, evidence và escalation thì vẫn thiếu cơ chế phối hợp.**
+**Having RACI without review SLAs, evidence, and escalation still leaves coordination broken.**
 
-## 6. DRI và các điểm phê duyệt cần được công bố
+## 6. Publish DRIs and Approval Checkpoints
 
-**Directly Responsible Individual (DRI)** là đầu mối trực tiếp theo dõi một outcome, đẩy các bên đến quyết định, xử lý blockers và chịu trách nhiệm đưa ra trạng thái chính xác. Có thể là một người hoặc vai trò/nhóm với cơ chế thay ca rõ ràng.
+A **Directly Responsible Individual (DRI)** is the single point of contact driving an outcome, guiding parties to decisions, clearing blockers, and accurately reporting status. It can be an individual or a well-rotated role/team.
 
-Với `Certificate API v1/v2`:
-- Contract DRI: owner của bề mặt API, duy trì spec/compatibility policy.
-- Migration DRI: người theo dõi consumer cohort, deadline, SDK và communication.
-- Runtime/on-call DRI: người phản ứng khi API lỗi hoặc sai contract.
-- Domain policy authority: quyết định ý nghĩa nghiệp vụ và dữ liệu.
-- Security/privacy approver: phê duyệt các thay đổi về scope, PII, tenant isolation.
+For `Certificate API v1/v2`:
+- Contract DRI: owns the API surface, maintains specs and compatibility policies.
+- Migration DRI: tracks consumer cohorts, deadlines, SDKs, and communications.
+- Runtime/on-call DRI: responds when the API fails or violates contracts.
+- Domain policy authority: decides business semantics and data definitions.
+- Security/privacy approver: signs off on scopes, PII, and tenant isolation changes.
 
-Một người có thể đảm nhiệm nhiều vai trò ở tổ chức nhỏ. Quan trọng là **không có trách nhiệm nào bị bỏ trống và người nhận escalation được biết trước**.
+One person may wear multiple hats in smaller orgs. What matters is **zero gaps in accountability and pre-established escalation paths**.
 
-### 6.1. Owner đổi người không được làm hợp đồng “mồ côi”
+### 6.1. Personnel Changes Must Not Leave Contracts "Orphaned"
 
-Owner registry cần:
-- Tên team/role có thể duy trì, không chỉ cá nhân;
-- Người trực hiện tại hoặc escalation path;
-- Repo/spec/version hiện hành;
-- Consumer list và thời hạn hỗ trợ;
-- On-call rota/runbook;
-- Người nhận nhiệm vụ khi team tái tổ chức;
-- Lịch rà soát ownership.
+An ownership registry needs:
+- Sustainable team/role identifiers, not just individual names;
+- Current on-call or escalation paths;
+- Active repos, specs, and versions;
+- Consumer lists and support windows;
+- On-call rotations/runbooks;
+- Handoff owners during team reorganizations;
+- Periodic ownership audits.
 
-Không để endpoint production không có owner vì nhân sự chuyển nhóm.
+Never leave production endpoints ownerless when staff switch teams.
 
-## 7. Contract inventory là bản đồ hệ sinh thái tích hợp
+## 7. Contract Inventory Is the Ecosystem Map
 
-Mỗi hợp đồng nên có một record có thể truy vấn, ví dụ:
+Every contract should have a queryable record, for example:
 
 ```yaml
-# Metadata giả định; không chứa credential thật.
+# Hypothetical metadata; contains zero real credentials.
 api_contract:
   id: learning-certificates-public
   name: Certificates API
@@ -239,52 +239,52 @@ api_contract:
   consumer_registry: authorized-client-inventory
 ```
 
-Không nhất thiết mọi trường đều là YAML file: registry/service catalog có thể phù hợp hơn. Quan trọng là **đường dẫn đến bằng chứng và trách nhiệm rõ**, không một bảng đẹp nhưng không ai cập nhật.
+Not every field must live in a YAML file: a service catalog/registry may fit better. What matters is **clear pointers to evidence and accountability**, rather than a pretty spreadsheet nobody updates.
 
-### 7.1. Contract inventory không được chứa secrets
+### 7.1. Contract Inventories Must Never Hold Secrets
 
-Client registration ID, app owner hoặc tenant scope có thể được ghi theo quyền, nhưng **không lưu client secret, access token, private key, raw Authorization header hay PII người học** trong catalog. Nếu có liên kết tới kho bí mật, áp ACL và audit, không sao chép secret ra bảng chung.
+Client registration IDs, app owners, or tenant scopes may be recorded under access control, yet **never store client secrets, access tokens, private keys, raw Authorization headers, or learner PII** in the catalog. Link to secret vaults with ACLs and audits rather than copying secrets into shared catalogs.
 
-### 7.2. Gắn consumer registry với tính năng thực dùng
+### 7.2. Link Consumer Registries to Actual Operations Used
 
-Một API có thể có 40 consumer đăng ký, 15 consumer dùng operation cấp chứng chỉ và 10 consumer chỉ GET catalog. Khi đề nghị thay `POST /certificate-requests`, cần biết **consumer nào dùng operation đó**, không chỉ tổng client registration.
+An API might have 40 registered consumers, with 15 calling issuance and 10 only GETting the catalog. When proposing changes to `POST /certificate-requests`, identify **which consumers use that operation**, not just total registered clients.
 
-## 8. “Source of truth” của hợp đồng được chọn ra sao?
+## 8. Choosing the Contract's "Source of Truth"
 
-Một quy trình bền vững xác định rõ:
-1. Nơi lưu **contract đang được đề xuất** (OpenAPI/AsyncAPI/contract documentation nếu dùng).
-2. Bản **đã phát hành có version và hash**, được consumer tham chiếu.
-3. Cách đồng bộ spec với runtime implementation.
-4. Đường tạo SDK/client và examples.
-5. Cách xác minh contract drift.
-6. Người có quyền review/approve.
-7. Chính sách cập nhật docs/changelog khi release.
-8. Nơi consumer tìm được đúng hợp đồng cho môi trường và version của họ.
+A sustainable process clearly defines:
+1. Where **proposed contract changes** live (OpenAPI/AsyncAPI/contract docs).
+2. The **released, versioned, hashed artifact** referenced by consumers.
+3. How specs stay synchronized with runtime implementations.
+4. Pipelines generating SDKs/clients and examples.
+5. How contract drift is detected.
+6. Who holds review/approval authority.
+7. Rules for updating docs/changelogs on release.
+8. Where consumers locate exact contracts for their environments and versions.
 
-### 8.1. Code-first hay design-first đều cần vòng kiểm
+### 8.1. Both Code-First and Design-First Need Verification Loops
 
-- **Design-first:** cập nhật spec và review trước khi viết code, sau đó test runtime khớp spec.
-- **Code-first:** phát sinh spec từ code có thể giảm drift ở mặt cấu trúc, nhưng không tự giải thích semantics/compatibility/consumer impact.
+- **Design-first:** update and review specs before writing code, then test runtime conformance.
+- **Code-first:** generating specs from code cuts structural drift, yet never automatically explains semantics, compatibility, or consumer impact.
 
-**Không có tooling nào thay được trách nhiệm giải thích ý nghĩa nghiệp vụ và duy trì backward compatibility.**
+**No tool replaces human accountability for explaining business semantics and preserving backward compatibility.**
 
-### 8.2. Contract không chỉ là OpenAPI
+### 8.2. Contracts Are More Than OpenAPI
 
-OpenAPI thường mô tả tốt path, method, parameters, schemas và security schemes, nhưng hợp đồng còn bao gồm:
-- Ngữ nghĩa field, đơn vị đo, timezone, tính bất biến;
-- Trạng thái nghiệp vụ và mốc hoàn tất;
-- Lịch retry/idempotency, consistency, read-after-write;
-- Thứ tự event/webhook, delivery semantics;
-- Quota, rate limits, timeout/SLO;
-- Deprecation/sunset và kênh hỗ trợ.
+OpenAPI handles paths, methods, parameters, schemas, and security schemes well, yet contracts also encompass:
+- Field semantics, units, timezones, invariants;
+- Business states and completion milestones;
+- Retry/idempotency schedules, consistency, read-after-write;
+- Event/webhook ordering and delivery semantics;
+- Quotas, rate limits, timeouts/SLOs;
+- Deprecation/sunset timelines and support channels.
 
-Nếu thông tin chưa thể biểu diễn rõ trong schema, cần tài liệu hướng dẫn và tests đi kèm.
+Where schemas cannot express these clearly, pair them with behavioral docs and tests.
 
-## 9. Bản baseline phải là hợp đồng đã phát hành
+## 9. Baselines Must Be Released Contracts
 
-Một lỗi governance là so file OpenAPI mới với nhánh `main`, trong khi production đang chạy bản khác. Baseline cần là **contract version đang được hỗ trợ**, được pin bằng release/hash.
+A governance mistake is diffing a new OpenAPI file against `main` while production serves a different build. Baselines must be **supported contract versions**, pinned by release tag/hash.
 
-Ví dụ một change request nên ghi:
+A change request should capture:
 - `contract: Certificates API v1`;
 - `baseline: registry/certificates-v1@release-1.18.0`;
 - `candidate: build/feature-cert-async-2`;
@@ -293,48 +293,48 @@ Ví dụ một change request nên ghi:
 - `affected operations: GET certificate; POST certificate request`;
 - `consumer cohorts: LMS partner, mobile client, audit export`.
 
-Không sửa baseline để né breaking findings. Nếu production runtime đã drift khỏi spec, phải ghi lại và xử lý drift trước khi tuyên bố an toàn.
+Never alter the baseline to hide breaking diffs. If production runtime drifted from the spec, log and resolve drift before claiming safety.
 
-## 10. Ai có quyền yêu cầu thay đổi, ai có quyền phát hành?
+## 10. Who Can Request Changes, and Who Can Release?
 
-**Bất kỳ consumer được hỗ trợ** có thể gửi feature request hoặc incompatibility report qua kênh được công bố. Domain authority, platform/security hoặc SRE cũng có thể yêu cầu thay đổi vì dữ liệu, hạ tầng hoặc an toàn.
+**Any supported consumer** can submit feature requests or incompatibility reports via published channels. Domain authorities, platform/security, or SRE may also request changes for data, infrastructure, or safety reasons.
 
-Nhưng trình tự quyết định thường là:
-- **Proposer** mô tả nhu cầu và bằng chứng.
-- **Contract DRI** chủ trì impact analysis, tham vấn các bên.
-- **Domain authority** chốt semantics nguồn dữ liệu.
-- **Security/privacy** chốt ràng buộc bảo vệ và quyền chặn theo policy.
-- **Consumer representatives** xác nhận tác động/khả năng nâng cấp.
-- **Gateway/SRE** đánh giá rollout, tính sẵn sàng và rollback.
-- **Release accountable owner** đưa ra go/no-go sau các gates bắt buộc.
+Decision sequences usually flow:
+- **Proposer** describes the need and evidence.
+- **Contract DRI** leads impact analysis and consults stakeholders.
+- **Domain authority** locks data-source semantics.
+- **Security/privacy** locks protection constraints and exercises policy veto power.
+- **Consumer representatives** confirm impact and upgrade feasibility.
+- **Gateway/SRE** assesses rollout, readiness, and rollback.
+- **Release accountable owner** makes the go/no-go decision after mandatory gates pass.
 
-**Không đồng nghĩa mọi consumer có quyền phủ quyết vô thời hạn**. Governance phải định nghĩa thời hạn hỗ trợ, quy trình ngoại lệ và chính sách sửa lỗi bảo mật khẩn cấp.
+**This does not grant every consumer indefinite veto power.** Governance must define support windows, exception processes, and emergency security patch policies.
 
-## 11. Một thay đổi API bắt đầu bằng problem statement
+## 11. Every API Change Starts with a Problem Statement
 
-Đừng mở RFC bằng “đổi `certificateId` thành `id` cho sạch” nếu chưa nêu vấn đề:
-- Khách hàng cần khả năng mới gì?
-- Workflow hiện tại không đáp ứng tại đâu?
-- Có thể giải quyết **tương thích trong version hiện tại** không?
-- Có yêu cầu pháp lý/security không?
-- Có cách cải thiện representation nhưng giữ alias cũ không?
-- Consumer nào thực sự bị ảnh hưởng?
-- Có đo lường/mức chấp nhận thành công không?
+Do not open an RFC saying "rename `certificateId` to `id` to look cleaner" without stating the problem:
+- What new capability do customers need?
+- Where does the current workflow fall short?
+- Can it be solved **compatibly within the current version**?
+- Are there legal or security mandates?
+- Can representations improve while preserving old aliases?
+- Which consumers are actually impacted?
+- How will success be measured and accepted?
 
-Ví dụ problem statement tốt:
+Example of a strong problem statement:
 
-> Đối tác cần phân biệt chứng chỉ đang soạn, đã phát hành và đã thu hồi để không hiển thị chứng chỉ không còn hiệu lực. Trường `issued` boolean ở v1 không mô tả đủ trạng thái. Đề xuất công bố `status` ở v2, giữ v1 trong khoảng hỗ trợ đã cam kết; xác minh những hành trình cấp và tra cứu chứng chỉ của consumer hiện hữu.
+> Partners need to distinguish draft, issued, and revoked certificates so invalid certificates are never displayed. V1's boolean `issued` field cannot express revocation. Propose publishing `status` in v2 while maintaining v1 for the committed support window; verify existing consumer issuance and lookup journeys remain intact.
 
-### 11.1. Không biến một thay đổi storage thành public API breaking change
+### 11.1. Never Turn a Storage Change into a Public API Breaking Change
 
-Nếu mục tiêu chỉ là nâng database hay chia service, không có lý do mặc định ép consumer đổi request/response. Contract adapter có thể giữ surface ổn định.
+If the goal is solely upgrading a database or splitting a service, there is no default justification for forcing consumers to change requests/responses. Contract adapters keep the public surface steady.
 
-## 12. Bản đề xuất thay đổi (RFC) cần đủ để nhóm khác quyết định
+## 12. Change Proposals (RFCs) Must Give Other Teams Enough to Decide
 
-Mẫu tối thiểu:
+Minimal template:
 
 ```yaml
-# Ví dụ nội dung RFC; chưa phải quyết định phê duyệt.
+# Sample RFC content; not an approved decision.
 change_request:
   id: RFC-CERT-042
   contract: learning-certificates-public
@@ -376,136 +376,136 @@ change_request:
   fallback: preserve-v1-routes-and-business-semantics
 ```
 
-**Đây là dữ liệu giả lập**, các giá trị `pending` là nhắc rằng **chưa được phê duyệt**. Không coi RFC được merge là release đã an toàn nếu còn open findings.
+**This is synthetic data**; `pending` values remind readers it **is not approved yet**. Never treat merging an RFC as safe to release while open findings remain.
 
-### 12.1. Những câu hỏi RFC cần trả lời
+### 12.1. Questions an RFC Must Answer
 
-- Version hiện tại có cam kết support tới khi nào?
-- Request từng hợp lệ có còn hợp lệ?
-- Response cũ có giữ field, type, nullability và semantics?
-- Có ảnh hưởng SDK, integration tests, webhook hoặc batch export?
-- Các scope/tenant permissions có đổi?
-- Có thay đổi 201 ↔ 202, lỗi, idempotency hay consistency?
-- SLO/quotas/rate limits/caching có đổi?
-- Kế hoạch cho client offline/ít hoạt động?
-- Có contract tests, canary, rollback và owner ký xác nhận?
+- Until when is the current version guaranteed support?
+- Do previously valid requests remain valid?
+- Do existing responses retain fields, types, nullability, and semantics?
+- Are SDKs, integration tests, webhooks, or batch exports impacted?
+- Do scopes or tenant permissions change?
+- Do `201` ↔ `202`, errors, idempotency, or consistency change?
+- Do SLOs, quotas, rate limits, or caching change?
+- What is the plan for offline or rarely active clients?
+- Are contract tests, canaries, rollbacks, and owner sign-offs ready?
 
-## 13. ADR lưu quyết định, không chỉ lưu tranh luận
+## 13. ADRs Record Decisions, Not Just Debates
 
-**Architecture Decision Record (ADR)** ghi:
-- **Bối cảnh** và lựa chọn đã cân nhắc;
-- **Quyết định** và người có thẩm quyền;
-- **Lý do** cùng trade-offs;
-- **Hậu quả** về compatibility, vận hành, security;
-- **Các giả định cần xác minh**;
-- **Ngày/phiên bản**, trạng thái đề xuất/accepted/superseded;
-- **Kế hoạch migration** và trigger xem xét lại.
+An **Architecture Decision Record (ADR)** captures:
+- **Context** and considered options;
+- **Decision** and authoritative owner;
+- **Rationale** and trade-offs;
+- **Consequences** for compatibility, operations, and security;
+- **Assumptions requiring verification**;
+- **Date/version** and status (proposed/accepted/superseded);
+- **Migration plan** and review triggers.
 
-RFC là tài liệu đề xuất/đánh giá thay đổi; ADR là bản ghi quyết định thiết kế đã được chấp thuận theo governance. Một tổ chức có thể gộp hai hình thức nhưng phải rõ **ai quyết định điều gì**.
+RFCs propose and evaluate changes; ADRs record governance-approved design decisions. Organizations may merge both formats, provided **who decided what** stays explicit.
 
-### 13.1. ADR ví dụ
+### 13.1. Example ADR
 
 ```markdown
-# ADR-017 — Version major trong URL cho Certificates API
+# ADR-017 — Major URL Versioning for Certificates API
 
 Status: Accepted for v2 design; rollout separately gated.
 Owners: Certificate API Team.
 Consulted: LMS, Gateway, Security, SRE.
 
 Decision:
-- Giữ /v1/certificates/{id} trong thời hạn hỗ trợ.
-- Công bố /v2/certificates/{id} cho representation có status REVOKED.
-- Chỉ thay đổi contract v1 qua các thay đổi đã chứng minh tương thích.
+- Keep /v1/certificates/{id} through the committed support window.
+- Publish /v2/certificates/{id} for representations including REVOKED status.
+- Modify v1 contracts only via proven compatible changes.
 
 Consequences:
-- Gateway phải phục vụ song song hai route family.
-- API adapters duy trì schema v1/v2 trên cùng canonical certificate.
-- SDK/documentation phải có ví dụ theo version.
-- Usage telemetry phải phân biệt v1 và v2.
+- Gateway must serve both route families concurrently.
+- API adapters maintain v1/v2 schemas atop one canonical certificate.
+- SDK/docs must provide version-specific examples.
+- Usage telemetry must segment v1 vs. v2.
 
 Open items:
-- Xác minh mapping REVOKED tới client v1.
-- Kiểm 202 operation và dedup qua hai version.
-- Phê duyệt security/privacy trước rollout.
+- Verify REVOKED mapping for v1 clients.
+- Test 202 operations and dedup across both versions.
+- Security/privacy sign-off prior to rollout.
 ```
 
-Một ADR **được chấp nhận** không làm các contract tests chạy thành công; nó xác định quyết định thiết kế để các bước thực thi, kiểm thử và phát hành tuân theo.
+An **accepted** ADR does not make contract tests pass; it locks the design choice for implementation, testing, and release gates to enforce.
 
-## 14. Quy trình thay đổi hợp đồng xuyên nhóm có các cổng quyết định
+## 14. Cross-Team Contract Change Process with Decision Gates
 
-Một luồng thay đổi hợp đồng nên tách rõ **đề xuất, quyết định thiết kế, triển khai, kiểm thử và phát hành**.
+A contract change pipeline separates **proposal, design decision, implementation, verification, and release**.
 
 ```mermaid
 flowchart TD
-    A[Consumer / Domain / Platform đề xuất thay đổi] --> B[Contract DRI tiếp nhận và gán RFC]
-    B --> C[Pin baseline và tìm consumer bị ảnh hưởng]
-    C --> D[Đánh giá schema, behavior, auth, ops, data]
-    D --> E{Thay đổi tương thích?}
-    E -->|Có| F[Review OpenAPI / domain / security]
-    E -->|Breaking hoặc Unknown| G[Thiết kế v2 / adapter / migration]
+    A[Consumer / Domain / Platform proposes change] --> B[Contract DRI intakes and assigns RFC]
+    B --> C[Pin baseline and identify impacted consumers]
+    C --> D[Assess schema, behavior, auth, ops, data]
+    D --> E{Compatible change?}
+    E -->|Yes| F[Review OpenAPI / domain / security]
+    E -->|Breaking or Unknown| G[Design v2 / adapter / migration]
     G --> F
-    F --> H[ADR / Approval có trách nhiệm]
+    F --> H[Accountable ADR / Approval]
     H --> I[Implement + provider & consumer contracts]
     I --> J[Gateway, E2E, security, reliability checks]
-    J --> K{Release gates đạt?}
-    K -->|Không| R[Chặn release, sửa/điều tra]
+    J --> K{Release gates pass?}
+    K -->|No| R[Block release, fix/investigate]
     R --> I
-    K -->|Có| L[Canary theo nhóm consumer]
-    L --> M[Theo dõi KPI, rollback nếu vượt ngưỡng]
-    M --> N[Thông báo release và cập nhật registry]
-    N --> O[Đối soát migration và sunset theo policy]
+    K -->|Yes| L[Canary by consumer cohort]
+    L --> M[Monitor KPIs, rollback if thresholds breached]
+    M --> N[Announce release and update registry]
+    N --> O[Track migration and sunset per policy]
 ```
 
-Các mốc cần có người chịu trách nhiệm:
-- **Intake:** Contract DRI xác nhận phạm vi, priority, expected outcome.
-- **Impact analysis:** Domain/API/consumer/platform/security đánh giá rủi ro theo chức năng.
-- **Decision:** Owner ghi rõ compatible hay breaking, chọn version/migration.
-- **Implementation:** Đội thực thi tạo code, OpenAPI, tests và docs.
-- **Release approval:** Không có blocking finding chưa giải quyết, release window và contingency sẵn.
-- **Post-release:** Monitor, đối soát business outcome, cập nhật consumer inventory và lịch nghỉ version cũ.
+Milestones requiring accountable owners:
+- **Intake:** Contract DRI confirms scope, priority, and expected outcomes.
+- **Impact analysis:** Domain/API/consumer/platform/security assess functional risks.
+- **Decision:** Owner explicitly classifies compatible vs. breaking and selects version/migration.
+- **Implementation:** Executing teams produce code, OpenAPI, tests, and docs.
+- **Release approval:** Zero unresolved blocking findings, release window and contingencies ready.
+- **Post-release:** Monitor, reconcile business outcomes, update consumer inventories and retirement schedules.
 
-### 14.1. “Đã review” phải có dấu vết
+### 14.1. "Reviewed" Must Leave an Audit Trail
 
-Một thread chat “mọi người thấy ổn” chưa đủ khi thay đổi ảnh hưởng nhiều đối tác. Ghi:
-- Phiên bản RFC/ADR được duyệt;
-- Những người/nhóm đã phản hồi;
-- Các câu hỏi và quyết định còn mở;
-- Những test/evidence được viện dẫn;
-- Ngày dự kiến release và support window;
-- Ai chịu trách nhiệm bước kế tiếp.
+A chat thread saying "looks good to everyone" fails when changes span multiple partners. Record:
+- Approved RFC/ADR revision;
+- People/teams who reviewed;
+- Open questions and resolutions;
+- Cited tests/evidence;
+- Target release date and support window;
+- Owner of the next step.
 
-Không yêu cầu mọi quyết định nhỏ phải họp dài: thay đổi additive có chính sách rõ có thể được **pre-approved bằng rules và automated checks**, trong khi breaking/security/privacy changes cần review cụ thể.
+Small changes do not require endless meetings: additive changes under clear policies can be **pre-approved via rules and automated checks**, while breaking, security, and privacy changes warrant explicit review.
 
-## 15. Phân tích tương thích theo cả hai chiều giao tiếp
+## 15. Two-Way Compatibility Analysis
 
-Với endpoint hiện có, câu hỏi đầu tiên là **consumer cũ có tiếp tục hoạt động mà không đổi code/config không?**
+For existing endpoints, the first question is: **will existing consumers keep working with zero code/config changes?**
 
-- **Request-side:** input cũ từng hợp lệ có còn được provider chấp nhận và thực hiện đúng ngữ nghĩa?
-- **Response-side:** client cũ có còn parse, kiểm status và xử lý trường hợp hợp lệ được trả?
-- **Behavior-side:** side effects, trạng thái nghiệp vụ, defaults, retries, polling và consistency có giữ như đã cam kết?
-- **Security-side:** chính sách quyền và cô lập dữ liệu vẫn đúng, không tạo đường bypass qua version cũ?
-- **Operational-side:** quotas, latency/availability promises, support/error contract có thay đổi khiến client ngừng hoạt động?
+- **Request-side:** are previously valid inputs still accepted with identical semantics?
+- **Response-side:** can existing clients still parse responses, check statuses, and handle valid values?
+- **Behavior-side:** do side effects, business states, defaults, retries, polling, and consistency stay as promised?
+- **Security-side:** do permissions and data isolation hold without opening bypasses via older versions?
+- **Operational-side:** do quotas, latency/availability promises, or support/error contracts shift enough to break clients?
 
-### 15.1. Ma trận đánh giá nhanh
+### 15.1. Quick Assessment Matrix
 
-| Thay đổi | Rủi ro | Ai phải tham gia |
+| Change | Risk | Who Must Participate |
 | --- | --- | --- |
-| Thêm endpoint mới độc lập | Thường tương thích với client cũ. | API owner, domain, security theo policy. |
-| Thêm response field optional | Thường ổn với tolerant clients; strict parser có thể fail. | Provider + SDK/consumer owners. |
-| Bỏ field response bắt buộc | **Breaking** cho consumer phụ thuộc field. | API owner, affected consumers. |
-| Thêm enum response `REVOKED` | **Có thể breaking** với exhaustive switch. | Domain semantics + consumer tests. |
-| Tăng required request fields | **Breaking** với request cũ bỏ field. | Provider + consumer owners. |
-| Siết validation/đổi defaults | Có thể breaking mà schema không cho thấy hết. | Domain + consumer. |
-| Đổi `201` thành `202` | Thường breaking về mốc hoàn tất. | API + consumer + job/ops owners. |
-| Đổi `403`/`404` visibility | Có thể ảnh hưởng bảo mật và retry. | Security/privacy + API + consumers. |
-| Thay `Accept`/`Content-Type` | Content negotiation có thể fail `406`/`415`. | API + gateway + SDK owners. |
-| Đổi quota hay timeout | Operational compatibility risk. | API product + SRE/platform + consumers. |
-| Thay resource ID hoặc URI | Links, storage mapping và client config ảnh hưởng. | Domain + API + consumers. |
-| Sửa lỗ hổng tenant isolation | Có thể làm client lạm quyền cũ nhận `403`; vẫn phải sửa. | Security authority và owners chịu tác động. |
+| Add independent new endpoint | Usually compatible with old clients. | API owner, domain, security per policy. |
+| Add optional response field | Usually safe for tolerant clients; strict parsers may fail. | Provider + SDK/consumer owners. |
+| Remove required response field | **Breaking** for dependent consumers. | API owner, affected consumers. |
+| Add response enum `REVOKED` | **Potentially breaking** for exhaustive switches. | Domain semantics + consumer tests. |
+| Add required request fields | **Breaking** for old requests omitting them. | Provider + consumer owners. |
+| Tighten validation / change defaults | Can break subtly beyond schema visibility. | Domain + consumers. |
+| Change `201` to `202` | Usually breaking on completion semantics. | API + consumers + job/ops owners. |
+| Change `403`/`404` visibility | Can impact security and retry behavior. | Security/privacy + API + consumers. |
+| Change `Accept`/`Content-Type` | Content negotiation may fail `406`/`415`. | API + gateway + SDK owners. |
+| Change quotas or timeouts | Operational compatibility risk. | API product + SRE/platform + consumers. |
+| Change resource IDs or URIs | Links, storage mappings, and configs break. | Domain + API + consumers. |
+| Patch tenant isolation flaw | Over-privileged old clients may start getting `403`; must still fix. | Security authority and impacted owners. |
 
-### 15.2. Không dùng “JSON vẫn hợp lệ” như bằng chứng tương thích
+### 15.2. Do Not Treat "Still Valid JSON" as Proof of Compatibility
 
-Ví dụ v1 trả:
+Suppose v1 returns:
 
 ```json
 {
@@ -515,7 +515,7 @@ Ví dụ v1 trả:
 }
 ```
 
-V2 trả:
+And v2 returns:
 
 ```json
 {
@@ -525,21 +525,21 @@ V2 trả:
 }
 ```
 
-Dù cả hai đều là JSON hợp lệ, các thay đổi tên field, enum và kiểu timestamp có thể phá SDK cũ. Đổi đơn vị đo từ giây sang mili-giây **mà vẫn giữ integer** còn nguy hiểm vì client parse được nhưng hiểu sai.
+Even though both are valid JSON, changing field names, enums, and timestamp types breaks older SDKs. Changing units from seconds to milliseconds **while keeping integer type** is extra dangerous because clients parse it cleanly yet miscalculate values.
 
-### 15.3. Phân loại findings
+### 15.3. Classifying Findings
 
-Nên dùng:
-- **Compatible:** có bằng chứng thỏa cam kết hiện tại.
-- **Potentially breaking:** phụ thuộc parser/consumer/behavior, cần test hoặc thỏa thuận.
-- **Breaking:** vi phạm hợp đồng đang được hỗ trợ.
-- **Unknown:** chưa đủ dữ liệu, **không được tự xem là compatible**.
+Use:
+- **Compatible:** evidenced compliance with current commitments.
+- **Potentially breaking:** depends on parsers/consumers/behavior; requires testing or agreement.
+- **Breaking:** violates a currently supported contract.
+- **Unknown:** insufficient evidence—**never auto-classified as compatible**.
 
-Severity và compatibility là hai khái niệm khác nhau: breaking với ít consumer vẫn là breaking; mức độ ảnh hưởng chỉ hỗ trợ quyết định migration/phê duyệt.
+Severity and compatibility are distinct concepts: breaking a few consumers is still breaking; blast radius merely informs migration and approval choices.
 
-## 16. Đồ thị phụ thuộc giúp tìm đúng các nhóm cần tham vấn
+## 16. Dependency Graphs Help Identify the Right Teams to Consult
 
-Một public operation có thể đi qua nhiều hệ thống:
+One public operation may traverse many systems:
 
 ```mermaid
 flowchart LR
@@ -556,56 +556,56 @@ flowchart LR
     API --> SRE[Traces / Alerts / SLO]
 ```
 
-Nếu thay **trạng thái chứng chỉ**, cần xem:
-- Contract GET v1/v2 và SDK;
-- Danh sách tìm kiếm eventual; 
-- Webhook `certificate.revoked` hoặc `certificate.issued`;
-- Hệ thống xác minh chữ ký;
-- Tính đúng đắn của Enrollment dữ liệu nguồn;
-- Thời điểm read-after-write và cách đối soát;
-- Auth cho từng tenant;
-- Thời gian xử lý, retries và idempotency.
+Changing **certificate status** requires checking:
+- GET v1/v2 contracts and SDKs;
+- Eventually consistent search lists;
+- `certificate.revoked` or `certificate.issued` webhooks;
+- Signature verification systems;
+- Enrollment source-data correctness;
+- Read-after-write timing and reconciliation;
+- Per-tenant auth;
+- Processing latency, retries, and idempotency.
 
-### 16.1. Dependency map cần cả runtime lẫn contract edges
+### 16.1. Dependency Maps Need Both Runtime and Contract Edges
 
-Đồ thị service call có thể chỉ thấy Certificate API gọi Identity và Database. Nó có thể **không thấy đối tác batch** chỉ chạy mỗi quý hoặc SDK offline. Vì vậy kết hợp:
-- Service catalog/dependency graph;
-- API client registration inventory;
-- Resolved API version usage;
-- Đăng ký webhooks và event consumers;
-- Documentation/SDK users;
-- Business process owner xác nhận.
+Runtime call graphs might show Certificate API calling only Identity and Database, **missing quarterly batch partners** or offline SDKs. Combine:
+- Service catalogs/dependency graphs;
+- API client registration inventories;
+- Resolved API version usage telemetry;
+- Webhook subscriptions and event consumers;
+- Docs/SDK user lists;
+- Business process owner confirmations.
 
-**Không nhìn thấy traffic vài ngày không có nghĩa đã hết phụ thuộc**.
+**Seeing zero traffic for a few days does not mean zero remaining dependencies.**
 
-## 17. Phân quyền phê duyệt thay đổi nghiệp vụ khác thay đổi kỹ thuật
+## 17. Approving Business Changes Differs from Approving Technical Changes
 
-Một thay đổi như “cho phép certificate REVOKED” có ít nhất ba tầng:
-1. **Domain authority:** Khi nào được thu hồi và có thể khôi phục không?
-2. **Public contract owner:** Khách hàng thấy trạng thái mới, error/transition nào?
-3. **Consumer owners:** UI/SDK/đối soát sẽ xử lý revoked ra sao?
+A change like "support REVOKED certificates" spans at least three tiers:
+1. **Domain authority:** When is revocation allowed, and is it reversible?
+2. **Public contract owner:** What new statuses, errors, or transitions do clients observe?
+3. **Consumer owners:** How will UIs/SDKs/reconciliation handle revoked certificates?
 
-Tương tự, đổi sang queue để cải thiện hiệu năng không tự cho phép đổi `201 Created` sang `202 Accepted` trong cùng contract. **Thời điểm nghiệp vụ hoàn tất là một phần của hợp đồng**, dù implementation nằm trong một nhóm khác.
+Similarly, adopting a queue to boost throughput does not authorize swapping `201 Created` for `202 Accepted` within the same contract. **Business completion timing is part of the contract**, even when implemented by another team.
 
-### 17.1. Ai chịu trách nhiệm khi nhóm bất đồng?
+### 17.1. Who Decides When Teams Disagree?
 
-Ví dụ:
-- Domain muốn đánh dấu chứng chỉ `REVOKED` ngay.
-- LMS muốn giữ boolean `issued=true` như cũ.
-- Security yêu cầu không hiển thị chứng chỉ đã bị thu hồi như còn hợp lệ.
-- API owner cần chọn contract an toàn.
+Example:
+- Domain wants certificates marked `REVOKED` immediately.
+- LMS wants to keep boolean `issued=true` unchanged.
+- Security insists revoked certificates must never display as still valid.
+- The API owner must choose a safe contract.
 
-Một quyết định có căn cứ có thể là:
-- Giữ v1 trong phạm vi ngữ nghĩa vẫn an toàn, hoặc trả hành vi đã công bố cho trạng thái không thể biểu diễn;
-- Tạo v2 với enum rõ ràng;
-- Cập nhật SDK/migration guidance;
-- Không ép `REVOKED` thành `issued=true` nếu dẫn tới hiển thị chứng chỉ mất hiệu lực.
+A well-grounded decision might be:
+- Keep v1 within safe semantic bounds, or return documented error/behavior for unrepresentable states;
+- Introduce v2 with an explicit enum;
+- Publish SDK/migration guidance;
+- Never force `REVOKED` into `issued=true` if that displays invalid certificates as valid.
 
-Khi an toàn/nghĩa vụ pháp lý mâu thuẫn với backwards compatibility, **không kéo dài hành vi không an toàn**. Cần quy trình thay đổi khẩn và kế hoạch hỗ trợ người dùng hợp lệ.
+When safety or legal obligations conflict with backward compatibility, **do not prolong unsafe behavior**. Trigger an expedited change process with support plans for legitimate users.
 
-## 18. OpenAPI mô tả surface, nhưng ai duyệt semantics?
+## 18. OpenAPI Describes the Surface, but Who Approves Semantics?
 
-Một ví dụ OpenAPI 3.1 rút gọn cho v2:
+An abbreviated OpenAPI 3.1 spec for v2:
 
 ```yaml
 openapi: 3.1.0
@@ -618,7 +618,7 @@ paths:
   /v2/certificates/{certificateId}:
     get:
       operationId: getCertificateV2
-      summary: Đọc chứng chỉ theo contract v2
+      summary: Read certificate under v2 contract
       security:
         - OAuth2:
             - certificates:read
@@ -636,11 +636,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/CertificateV2"
         "401":
-          description: Chưa xác thực hợp lệ
+          description: Missing valid authentication
         "403":
-          description: Không đủ quyền
+          description: Insufficient permissions
         "404":
-          description: Không tìm thấy hoặc không thể tiết lộ resource
+          description: Resource not found or not disclosed
 components:
   securitySchemes:
     OAuth2:
@@ -649,7 +649,7 @@ components:
         clientCredentials:
           tokenUrl: https://sandbox.auth.example.test/oauth2/token
           scopes:
-            certificates:read: Đọc chứng chỉ trong phạm vi được cấp
+            certificates:read: Read certificates within granted scope
   schemas:
     CertificateV2:
       type: object
@@ -674,65 +674,65 @@ components:
           type:
             - string
             - "null"
-          description: Phải tuân chính sách dữ liệu và quyền khi trả.
+          description: Must follow data and authorization policies when returned.
 ```
 
-Đây là **spec minh họa**, không đầy đủ một API production. Cần quyết định thêm:
-- `revocationReason` có được cho đối tác xem không? Có thể là PII/nội bộ.
-- `issuedAt` null khi nào?
-- `REVOKED` có thể được truy vấn bằng quyền cũ không?
-- GET có read-after-write guarantee hay eventual?
-- Status 403/404 có làm lộ việc chứng chỉ tồn tại không?
-- Error code/request ID, caching/ETag và SLO là gì?
+This is an **illustrative spec**, incomplete for production. Further decisions needed:
+- May partners view `revocationReason`? It could contain PII/internal notes.
+- When is `issuedAt` null?
+- Can `REVOKED` certificates be queried with old permissions?
+- Does GET guarantee read-after-write or eventual consistency?
+- Do 403/404 statuses leak certificate existence?
+- What are the error codes, request IDs, caching/ETag rules, and SLOs?
 
-**OpenAPI có thể ràng buộc schema nhưng không tự quyết những câu hỏi domain/security**. Review phải có người sở hữu semantics và privacy.
+**OpenAPI constrains schemas without deciding domain or security policies.** Reviews require owners of semantics and privacy.
 
-### 18.1. `info.version` không tự tạo API version
+### 18.1. `info.version` Does Not Create API Versioning by Itself
 
-`info.version: 2.0.0` là version của tài liệu; lựa chọn API major có thể nằm trong URL `/v2`, header hoặc media type theo chiến lược đã công bố. API owner phải bảo đảm SDK, gateway và docs **giải thích thống nhất** cách chọn version.
+`info.version: 2.0.0` is the document version; major API version selection may live in the URL `/v2`, headers, or media types per published strategy. The API owner ensures SDKs, gateways, and docs **describe version selection consistently**.
 
-## 19. Contract tests: ai viết, ai chạy, ai sửa khi thất bại?
+## 19. Contract Tests: Who Writes, Who Runs, and Who Fixes Failures?
 
-Một chương trình kiểm thử nhiều đội có thể chia:
+A cross-team testing program divides ownership:
 
-| Loại kiểm thử | Owner chính | Bằng chứng |
+| Test Type | Primary Owner | Evidence |
 | --- | --- | --- |
-| **OpenAPI validation/lint** | API owner/tooling platform | Spec có cấu trúc đúng và theo conventions. |
-| **Static compatibility diff** | API owner / CI platform | Khác biệt so với deployed baseline. |
-| **Provider contract tests** | API provider | Runtime trả đúng schema/status/headers/behavior. |
-| **Consumer-driven contracts (CDC)** | Consumer xuất kỳ vọng, provider xác minh | Những interaction đã đăng ký vẫn thỏa. |
-| **SDK compatibility tests** | SDK/consumer owners | Client cũ parse/call đúng. |
-| **Security/tenant isolation** | API + security, runtime owners | Không có đường bypass/PII leak. |
-| **Gateway/E2E integration** | API, platform, SRE, consumers | Routing/auth/cache/queue cùng hoạt động. |
-| **Canary telemetry** | SRE + API owner + client owners | Không tăng lỗi hoặc sai business outcome. |
+| **OpenAPI validation/linting** | API owner/tooling platform | Spec is structurally valid and meets conventions. |
+| **Static compatibility diff** | API owner / CI platform | Differences relative to deployed baseline. |
+| **Provider contract tests** | API provider | Runtime matches schemas/statuses/headers/behavior. |
+| **Consumer-driven contracts (CDC)** | Consumer publishes expectations; provider verifies | Registered interactions remain satisfied. |
+| **SDK compatibility tests** | SDK/consumer owners | Older clients parse/call accurately. |
+| **Security/tenant isolation** | API + security, runtime owners | Zero bypasses or PII leaks. |
+| **Gateway/E2E integration** | API, platform, SRE, consumers | Routing/auth/caching/queues work together. |
+| **Canary telemetry** | SRE + API owner + client owners | No spikes in errors or broken business outcomes. |
 
-### 19.1. Provider tests không thay consumer tests
+### 19.1. Provider Tests Do Not Replace Consumer Tests
 
-Provider có thể validate body theo schema v2 và pass. Nhưng một SDK v1 vẫn đọc `certificateId` hoặc có `switch` chỉ xử lý DRAFT/ISSUED. CDC của consumer giúp phát hiện **những giả định đang được sử dụng**.
+A provider might validate against schema v2 and pass, while an older v1 SDK expects `certificateId` or switches strictly on DRAFT/ISSUED. Consumer CDCs catch **real assumptions relied upon in practice**.
 
-### 19.2. CDC không đại diện tất cả consumer
+### 19.2. CDC Does Not Represent Every Consumer
 
-Những đối tác không xuất bản contract, client offline hay batch hiếm gọi có thể không được CDC bao phủ. Contract DRI cần ghi **coverage gap** và kết hợp version telemetry, SDK inventory, owner outreach. “CDC pass” là bằng chứng giới hạn theo test đã khai báo, **không phải bảo đảm mọi client tồn tại đều an toàn**.
+Partners who don't publish contracts, offline clients, or quarterly batches may lack CDC coverage. The Contract DRI should log **coverage gaps** and combine version telemetry, SDK inventories, and owner outreach. "CDC passed" is bounded evidence for declared tests, **not proof that every live client is safe**.
 
-### 19.3. Một consumer expectation
+### 19.3. A Consumer Expectation
 
 ```gherkin
-Feature: LMS đọc chứng chỉ theo v1
-  Scenario: Certificate issued giữ field đã công bố
-    Given có certificate ISSUED thuộc tenant đã cấp quyền
-    And LMS sử dụng contract /v1
-    When LMS GET /v1/certificates/{certificateId}
-    Then server trả 200
-    And body.certificateId là string không rỗng
-    And body.status là ISSUED
-    And body.issuedAt là ISO 8601 string
+Feature: LMS reads certificate under v1
+  Scenario: Issued certificate preserves published fields
+    Given an ISSUED certificate belongs to an authorized tenant
+    And LMS uses contract /v1
+    When LMS GETs /v1/certificates/{certificateId}
+    Then server returns 200
+    And body.certificateId is a non-empty string
+    And body.status is ISSUED
+    And body.issuedAt is an ISO 8601 string
 ```
 
-Khi team Certificate muốn bỏ `certificateId` trong v1, test này sẽ báo xung đột. API owner có trách nhiệm quyết định **giữ field v1, chuyển sang v2 hoặc đưa ra migration có chấp thuận**, không buộc consumer âm thầm thay parser.
+When the Certificate team tries removing `certificateId` from v1, this test flags the conflict. The API owner decides whether to **preserve v1 fields, shift to v2, or schedule an approved migration**—never silently breaking consumer parsers.
 
-## 20. CI release gate là hợp đồng phối hợp kỹ thuật
+## 20. CI Release Gates Are Technical Coordination Contracts
 
-Một pipeline nên đánh giá các cổng độc lập:
+A pipeline should evaluate independent gates:
 
 ```mermaid
 flowchart LR
@@ -742,16 +742,16 @@ flowchart LR
     CDC --> E2E[E2E Gateway & Auth & Data]
     E2E --> OPS[SLO, Retry, Async, Security Tests]
     OPS --> GATE{Go / No-Go}
-    GATE -->|PASS| CANARY[Canary và giám sát]
-    GATE -->|FAIL / UNKNOWN| BLOCK[Block, review, sửa lỗi]
+    GATE -->|PASS| CANARY[Canary and monitoring]
+    GATE -->|FAIL / UNKNOWN| BLOCK[Block, review, fix]
 ```
 
-Nếu provider test PASS nhưng consumer test FAIL, **không được công bố “contract compatibility PASS”**. Nếu cache test phát hiện cross-tenant data leak, cũng không thể cho qua chỉ vì diff không có breaking field.
+If provider tests PASS yet consumer tests FAIL, **do not declare "contract compatibility PASS."** If cache tests catch a cross-tenant data leak, never waive it simply because the schema diff shows no breaking field.
 
-### 20.1. Pseudocode policy minh họa
+### 20.1. Illustrative Policy Pseudocode
 
 ```yaml
-# Mô hình cổng kiểm tra, KHÔNG phải pipeline đã được cấu hình.
+# Conceptual gate model, NOT a configured production pipeline.
 contract_release_gate:
   baseline: pinned-published-contract
   candidate: pull-request-build
@@ -774,26 +774,26 @@ contract_release_gate:
     cannot_waive_data_exposure: true
 ```
 
-Đây chỉ là mô hình governance. CI thực cần được cấu hình với công cụ, quyền, môi trường test, secret handling và quy trình phê duyệt theo tổ chức.
+This is solely a governance model. Real CI requires configuring tools, permissions, test environments, secret handling, and org-specific approvals.
 
-### 20.2. Bằng chứng phải tái lập được
+### 20.2. Evidence Must Be Reproducible
 
-Một release review tối thiểu lưu:
-- Baseline/candidate IDs và hash;
-- Version của diff tool/rules;
-- Kết quả provider/consumer tests;
-- Affected client versions và môi trường;
-- Business scenario/fixture;
+A release review stores at minimum:
+- Baseline/candidate IDs and hashes;
+- Diff tool/rule versions;
+- Provider/consumer test results;
+- Affected client versions and environments;
+- Business scenarios/fixtures;
 - Security test outcomes;
-- Open findings và approved exceptions;
-- Người chịu trách nhiệm go/no-go;
-- Rollback/contingency và mốc giám sát.
+- Open findings and approved exceptions;
+- Go/no-go decision owner;
+- Rollback/contingency plans and monitoring windows.
 
-Không đánh tráo "tool xanh" với "consumer đồng ý" nếu chưa kiểm các hợp đồng họ thực sự sử dụng.
+Never conflate "green linter" with "consumers are safe" without verifying actual contracts in use.
 
-## 21. Provider và consumer không thể lúc nào cũng deploy đồng thời
+## 21. Providers and Consumers Rarely Deploy Simultaneously
 
-Bên cung cấp thường deploy hàng ngày. Mobile app có thể mất nhiều tuần để người dùng nâng cấp, đối tác B2B có change-freeze, batch chạy mỗi quý. Do vậy, một API công khai cần **chiến lược chịu lệch phiên bản**.
+Providers often deploy daily. Mobile apps take weeks for user upgrades, B2B partners observe change freezes, and batch jobs run quarterly. Public APIs therefore need a **version-skew tolerance strategy**.
 
 ```mermaid
 sequenceDiagram
@@ -801,51 +801,51 @@ sequenceDiagram
     participant P as Provider API
     participant C as Consumer LMS
     participant G as Governance / Registry
-    P->>G: Công bố đề xuất v2, change impact, timeline
-    G-->>C: Thông báo + migration guide + sandbox
-    C->>P: Chạy contract test trên v2 sandbox
-    P-->>C: Evidence + sửa issues
-    C->>G: Xác nhận readiness / blocker
-    P->>P: Ra mắt v2 song song v1
-    C->>P: Canary workflows trên v2
+    P->>G: Publish v2 proposal, change impact, timeline
+    G-->>C: Notify + migration guide + sandbox
+    C->>P: Run contract tests on v2 sandbox
+    P-->>C: Evidence + issue fixes
+    C->>G: Confirm readiness / blockers
+    P->>P: Launch v2 alongside v1
+    C->>P: Canary workflows on v2
     C->>G: Business completion verified
-    G-->>P: Cập nhật cohort migration
-    P->>P: Đánh giá sunset v1 theo chính sách
+    G-->>P: Update cohort migration status
+    P->>P: Evaluate v1 sunset per policy
 ```
 
-### 21.1. Đừng buộc nâng client cùng ngày nếu không bắt buộc
+### 21.1. Never Force Same-Day Client Upgrades Unless Unavoidable
 
-Một chiến lược là:
-- **Provider hỗ trợ v1 + v2 song song** trong policy window;
-- Consumer chủ động chọn v2 và test;
-- API owner đo usage theo resolved version và business completion;
-- Có exception khi client chưa migrate;
-- Sau khi phù hợp điều kiện và được phê duyệt, mới sunset v1.
+A sound strategy:
+- **Provider supports v1 + v2 concurrently** throughout the policy window;
+- Consumers opt into v2 and test proactively;
+- API owner tracks usage by resolved version and business completion;
+- Governed exceptions cover lagging clients;
+- Only after conditions pass and approvals clear is v1 sunset.
 
-Đây là phương án phổ biến cho hệ sinh thái nhiều consumer, nhưng không có nghĩa **mọi API phải hỗ trợ v1 mãi**. Security urgency, chi phí và hợp đồng hỗ trợ quyết định thời hạn thực tế.
+This fits multi-consumer ecosystems, though **no API must maintain v1 forever**. Security urgency, maintenance cost, and support contracts determine realistic timelines.
 
-## 22. Expand–migrate–contract cho dữ liệu và API
+## 22. Expand–Migrate–Contract for Data and APIs
 
-Để tránh deploy lệch nhịp làm hỏng consumer, có thể triển khai:
+To survive staggered deployments safely:
 
-1. **Expand storage/runtime:** thêm khả năng đọc/ghi dữ liệu mới, vẫn hiểu state cũ.
-2. **Tạo compatibility adapter:** duy trì representation v1 và thêm representation v2.
-3. **Backfill/migrate data:** xử lý dữ liệu cũ có idempotency và audit.
-4. **Release v2:** chỉ chuyển những consumer đã opt-in và pass tests.
-5. **Monitor:** error rates, p95/p99, business success, failed operations, data correctness.
-6. **Retire v1:** sau deprecation/sunset có bằng chứng, loại phần tương thích cũ được phép.
+1. **Expand storage/runtime:** support reading/writing new shapes while still understanding old states.
+2. **Build compatibility adapters:** preserve v1 representations alongside new v2 representations.
+3. **Backfill/migrate data:** migrate historical records idempotently with audits.
+4. **Release v2:** migrate opted-in, tested consumers first.
+5. **Monitor:** error rates, p95/p99, business success, failed operations, data accuracy.
+6. **Retire v1:** once deprecation/sunset evidence suffices, remove allowed compatibility shims.
 
-### 22.1. Rollback code không rollback side effects
+### 22.1. Code Rollback Does Not Roll Back Side Effects
 
-Nếu v2 đã cấp chứng chỉ, gửi webhook hoặc ghi trạng thái `REVOKED` mới, revert binary không tự hoàn tác các giao dịch. Phải có chiến lược **forward/backward-compatible storage**, outbox và reconciliation; không nhân đôi nghiệp vụ chỉ vì deploy lại v1.
+If v2 already issued certificates, emitted webhooks, or recorded `REVOKED` states, reverting binaries does not undo those transactions. Maintain **forward/backward-compatible storage**, outboxes, and reconciliation; never duplicate business actions simply because v1 was redeployed.
 
-### 22.2. Shared database không nên là hợp đồng ngầm
+### 22.2. Shared Databases Should Never Be Implicit Contracts
 
-Khi LMS truy cập thẳng database Certificate, mọi migration schema có thể phá client mà không qua API review. Nên ưu tiên **hợp đồng API/event được công bố** thay cho phụ thuộc trực tiếp vào bảng nội bộ, trừ khi tổ chức chủ động quản trị một data contract được version/test riêng.
+When the LMS queries Certificate tables directly, every schema migration breaks clients outside API review. Prefer **published API/event contracts** over coupling directly to internal tables, unless your organization actively governs a versioned, tested data contract.
 
-## 23. Đổi từ synchronous sang asynchronous phải có owner hành trình
+## 23. Shifting from Synchronous to Asynchronous Needs a Journey Owner
 
-Một thay đổi từ:
+Switching from:
 
 ```http
 POST /v1/certificates HTTP/1.1
@@ -859,7 +859,7 @@ HTTP/1.1 201 Created
 Location: /v1/certificates/cert_demo_8245
 ```
 
-sang:
+to:
 
 ```http
 POST /v2/certificate-requests HTTP/1.1
@@ -880,29 +880,29 @@ Content-Type: application/json
 }
 ```
 
-thay đổi **mốc thành công** và yêu cầu client biết theo dõi operation. Ai phụ trách?
-- **API contract owner:** status 202, response, status endpoint và error semantics.
-- **Certificate domain owner:** thế nào là issued/failed/revoked, business state transitions.
-- **Queue/worker owner:** durable admission, processing, retry/dead-letter và recovery.
-- **Consumer owner:** polling/webhook, deadline, terminal statuses, UX và reconciliation.
-- **SRE:** SLO admission-to-completion, backlog/oldest age, alerts, incident runbook.
+alters the **completion milestone** and requires clients to track operations. Who owns what?
+- **API contract owner:** `202` status, payload, status endpoint, and error semantics.
+- **Certificate domain owner:** definitions of issued/failed/revoked and business transitions.
+- **Queue/worker owner:** durable admission, processing, retries/dead-letter, and recovery.
+- **Consumer owner:** polling/webhooks, deadlines, terminal statuses, UX, and reconciliation.
+- **SRE:** admission-to-completion SLOs, backlog/oldest age, alerts, and incident runbooks.
 
-**202 chỉ nói request được tiếp nhận**, không nói chứng chỉ đã cấp. Nếu có cam kết durable admission, system phải thực thi trước khi xác nhận 202 theo contract. Một API contract có thể ghi rõ retention/status windows, failure modes và rights trên operation resource.
+**`202` only says the request was accepted**, not that the certificate was issued. If promising durable admission, persist durably before sending `202` per contract. Document retention/status windows, failure modes, and operation resource permissions clearly.
 
-### 23.1. Idempotency là trách nhiệm xuyên hệ thống
+### 23.1. Idempotency Is a Cross-System Responsibility
 
-Nếu request timeout và client retry:
-- Client tái dùng key cho **cùng ý định** theo TTL/scope.
-- API/gateway/worker không tạo hai side effects cho một intent.
-- Domain owner xác định business uniqueness và ranh giới một nghiệp vụ.
-- Data store có constraint hoặc ledger/reconciliation phù hợp.
-- Owner of quota xác định retries có tính phí/usage thế nào.
+When requests time out and clients retry:
+- Clients reuse keys for the **same intent** within TTL/scope.
+- APIs/gateways/workers prevent two side effects for one intent.
+- Domain owners define business uniqueness and unit boundaries.
+- Data stores enforce constraints or ledgers/reconciliation.
+- Quota owners decide how retries count against usage limits.
 
-Không tự suy rằng hai URL version khác nhau tương ứng **hai chứng chỉ**. Cần canonical identity và idempotency policy được công bố.
+Never assume two different version URLs represent **two certificates**. Enforce canonical identity and published idempotency policies.
 
-## 24. Event và webhook cũng có contract owner
+## 24. Events and Webhooks Also Have Contract Owners
 
-Các hệ thống có thể dùng REST để khởi phát, event để phát tán, webhook để thông báo.
+Systems may use REST to initiate, events to broadcast, and webhooks to notify.
 
 ```mermaid
 flowchart LR
@@ -914,158 +914,158 @@ flowchart LR
     DELIVERY --> LMS[LMS Webhook Receiver]
 ```
 
-**Các hợp đồng độc lập:**
-- REST `POST` và `GET`.
-- Event `certificate.issued.v1` với event ID, timestamp, schema.
-- Webhook callback request và quy tắc xác thực chữ ký/retry.
-- Projection/search query với consistency expectations.
+**Independent contracts:**
+- REST `POST` and `GET`.
+- Event `certificate.issued.v1` with event ID, timestamp, and schema.
+- Webhook callback requests plus signature/retry rules.
+- Projection/search queries with consistency expectations.
 
-### 24.1. Bảng trách nhiệm webhook
+### 24.1. Webhook Responsibility Table
 
-| Điểm | Owner chính | Bằng chứng |
+| Aspect | Primary Owner | Evidence |
 | --- | --- | --- |
-| Event semantics `certificate.issued` | Domain authority + event contract owner | Trigger và meaning nhất quán. |
+| `certificate.issued` event semantics | Domain authority + event contract owner | Consistent triggers and meanings. |
 | Payload schema, version, ID | Event/API owner | Schema registry/contract tests. |
-| Signing key lifecycle và signature verification guidance | Security + webhook provider | Test signing/rotation. |
-| Delivery policy, retries, dead-letter | Webhook delivery owner/SRE | Delivery logs, retry policy. |
-| Receiver ACK, dedup, async processing | Consumer webhook owner | Event ID dedup tests. |
-| Tenant isolation và privacy | Security/data authority + provider | Cross-tenant negative tests. |
-| Replay/recovery/reconciliation | Provider + consumer owners theo contract | Backfill/replay runbook. |
+| Signing key lifecycle and verification guidance | Security + webhook provider | Signing/rotation tests. |
+| Delivery policy, retries, dead-letter | Webhook delivery owner/SRE | Delivery logs, retry policies. |
+| Receiver ACK, dedup, async handling | Consumer webhook owner | Event ID dedup tests. |
+| Tenant isolation and privacy | Security/data authority + provider | Cross-tenant negative tests. |
+| Replay/recovery/reconciliation | Provider + consumer owners per contract | Backfill/replay runbooks. |
 
-**Không thay event field hoặc đổi delivery semantics chỉ vì REST OpenAPI vẫn pass.** Consumer webhook có thể bị ảnh hưởng dù không gửi một GET nào.
+**Never alter event fields or delivery semantics just because REST OpenAPI still passes.** Webhook consumers can break without making a single GET call.
 
-### 24.2. Không giả định exactly-once delivery
+### 24.2. Never Assume Exactly-Once Delivery
 
-Nhiều thiết kế delivery có thể gửi lặp; consumer cần dedup theo event ID và idempotent processing. Hợp đồng phải nêu thực tế delivery (at-most-once, at-least-once, ordering guarantees nếu có) và trách nhiệm của hai phía.
+Many delivery pipelines redeliver messages; consumers must deduplicate by event ID and process idempotently. Contracts must state real delivery guarantees (at-most-once, at-least-once, ordering if any) and both sides' duties.
 
-## 25. Security/privacy review không thể là checkbox cuối
+## 25. Security/Privacy Reviews Cannot Be a Final Checkbox
 
-Các thay đổi sau phải được đánh giá xuyên nhóm:
-- API mới trả `learnerEmail` hoặc `revocationReason` chứa PII;
-- Đổi scope `certificates:read` thành rộng hơn;
-- Gateway dùng một header tenant do client tự khai;
-- V1 adapter bị bỏ qua object-level authorization;
-- Shared cache không phân tách tenant hoặc identity;
-- Webhook gửi dữ liệu nhạy cảm không xác thực người nhận;
-- Log ghi raw Authorization/token/payload;
-- Callback URL tùy ý làm phát sinh SSRF;
-- Client yêu cầu tắt TLS certificate validation để vượt lỗi kết nối.
+The following changes require cross-team review:
+- New API returning `learnerEmail` or `revocationReason` containing PII;
+- Broadening the `certificates:read` scope;
+- Gateway trusting a caller-supplied tenant header;
+- V1 adapter skipping object-level authorization;
+- Shared cache missing tenant or identity partitioning;
+- Webhooks sending sensitive data without verifying receivers;
+- Logs writing raw Authorization headers/tokens/payloads;
+- Arbitrary callback URLs enabling SSRF;
+- Clients asking to disable TLS certificate validation to bypass connection errors.
 
-### 25.1. Nguyên tắc review
+### 25.1. Review Principles
 
-1. **Dữ liệu nào được trả và cho ai?** Domain/data/privacy authority quyết định classification và cơ sở truy cập.
-2. **Identity được xác minh ở đâu?** Token issuer, audience, scope và client registration phải được kiểm theo policy.
-3. **Object-level authorization ở đâu?** Không chỉ gateway route; resource server phải kiểm tenant/resource.
-4. **Cache/logs có leak không?** Đúng key/ACL/retention/redaction.
-5. **Version cũ còn lỗ hổng?** V1 cũng phải đáp ứng mức bảo vệ cần thiết.
-6. **Lộ credential thì sao?** Rotation/revocation/audit và incident response.
+1. **What data is returned and to whom?** Domain/data/privacy authorities define classification and access rules.
+2. **Where is identity verified?** Check token issuer, audience, scopes, and client registration per policy.
+3. **Where is object-level authorization enforced?** Not just gateway routes; resource servers verify tenant/resource access.
+4. **Can caches/logs leak?** Enforce proper keys/ACLs/retention/redaction.
+5. **Do older versions retain flaws?** V1 must also satisfy mandatory protections.
+6. **What if credentials leak?** Rotation/revocation/audits and incident response plans.
 
-**Hỗ trợ backward compatibility không biện minh cho việc giữ một lỗ hổng nghiêm trọng.** Có thể cần emergency breaking change với thông báo và phương án giảm ảnh hưởng, nhưng phải ghi rõ thẩm quyền và lý do.
+**Supporting backward compatibility never justifies keeping a severe vulnerability open.** Emergency breaking changes with notices and mitigations may be necessary, with clear authority and rationale recorded.
 
-## 26. Thông báo thay đổi phải nhắm đúng consumer và đúng thời điểm
+## 26. Change Notices Must Target the Right Consumers at the Right Time
 
-Một thông báo hiệu quả cần:
-- **What:** endpoint/field/behavior nào đổi?
-- **Why:** nhu cầu nghiệp vụ, security hoặc reliability?
-- **Who:** client/SDK/tenant cohort nào bị ảnh hưởng?
-- **When:** môi trường thử nghiệm, rollout, deprecation và sunset dates.
-- **How:** code migration, OpenAPI diff, SDK version, sample requests.
-- **Proof:** contract tests và checklist xác nhận thành công.
-- **Support:** owner, contact, request ID/error code, runbook.
-- **Rollback/exception:** cách xử lý nếu đối tác chưa sẵn sàng.
+An effective announcement covers:
+- **What:** which endpoints/fields/behaviors change?
+- **Why:** business, security, or reliability drivers?
+- **Who:** which client/SDK/tenant cohorts are affected?
+- **When:** sandbox, rollout, deprecation, and sunset dates.
+- **How:** code migration steps, OpenAPI diffs, SDK versions, sample requests.
+- **Proof:** contract tests and success verification checklists.
+- **Support:** owners, contacts, request IDs/error codes, runbooks.
+- **Rollback/exceptions:** how lagging partners are handled.
 
-### 26.1. Tránh thông báo chung chung
+### 26.1. Avoid Vague Notices
 
-Không đủ:
+Insufficient:
 
-> “API nâng cấp v2, vui lòng cập nhật sớm.”
+> "API upgrading to v2, please update soon."
 
-Tốt hơn:
+Better:
 
-> “Đối với `GET /v2/certificates/{id}`, field `certificateId` được thay bằng `id`, trạng thái có thêm `REVOKED`. Request `POST /v2/certificate-requests` trả `202` cùng operation ID thay cho giao dịch đồng bộ v1. V1 vẫn hoạt động trong thời hạn hỗ trợ công bố. Hãy cập nhật SDK, chạy contract tests trong sandbox và xác nhận ít nhất một workflow từ tạo operation đến terminal success.”
+> "For `GET /v2/certificates/{id}`, `certificateId` is replaced by `id` and `status` adds `REVOKED`. `POST /v2/certificate-requests` returns `202` with an operation ID instead of v1's synchronous issuance. V1 remains supported through the published window. Update your SDK, run sandbox contract tests, and verify at least one end-to-end flow from operation creation through terminal success."
 
-Không đưa deadline giả định làm cam kết chính thức. Mốc phải được API owner phê duyệt, xét những client batch/quý/offline và chính sách hỗ trợ.
+Never cite arbitrary dates as firm commitments. Dates need API owner approval factoring in monthly/quarterly batches, offline clients, and support agreements.
 
-### 26.2. Chỉ header Deprecation/Sunset là chưa đủ
+### 26.2. Deprecation/Sunset Headers Alone Are Not Enough
 
-Một client chỉ gọi cuối tháng có thể bỏ lỡ header trong nhiều tuần; mobile offline thậm chí không phát request. Cần **consumer registry và owner outreach**, changelog, developer portal, SDK warning và dashboard usage phù hợp. Header vòng đời phải tuân cú pháp chuẩn đang áp dụng và không tự thay thế hợp đồng hỗ trợ.
+Monthly batch clients miss HTTP headers for weeks; offline mobile apps make no requests at all. Combine **consumer registries and owner outreach**, changelogs, developer portals, SDK warnings, and usage dashboards. Lifecycle headers must follow standard syntax and never replace support contracts.
 
-## 27. Deprecation và sunset là một dự án phối hợp, không phải thao tác xóa route
+## 27. Deprecation and Sunset Are Coordinated Projects, Not Deleting a Route
 
-**Deprecation** thông báo một hợp đồng/phiên bản sẽ ngừng được khuyến nghị sử dụng và dự kiến có lộ trình chấm dứt hỗ trợ. **Sunset** là thời điểm phiên bản không còn được phục vụ theo chính sách công bố. Chúng không đồng nghĩa “xóa ngay sau khi thêm v2”.
+**Deprecation** signals a contract/version is no longer recommended and enters a retirement timeline. **Sunset** is when that version ceases to be served per published policy. Neither means "delete immediately after shipping v2."
 
-Một kế hoạch cần:
-1. Công bố v2 và migration guide có ví dụ chạy được với sandbox được phép.
-2. Liệt kê consumer đã đăng ký, SDK, operation và business workflows đang dùng v1.
-3. Theo dõi **resolved API version** cùng business success, không chỉ version được khai trên request.
-4. Gắn consumer owner, expected activity/cadence và criticality.
-5. Thông báo theo kênh phù hợp và lấy xác nhận chuyển đổi khi cần.
-6. Chạy song song, hỗ trợ test/canary và xử lý những incompatibility phát hiện.
-7. Đánh giá ngoại lệ: client offline, batch tháng/quý, DR, hợp đồng hỗ trợ đặc thù.
-8. Quyết định go/no-go dựa trên bằng chứng; lập rollback/contingency.
-9. Sunset có giám sát, tiếp tục theo dõi attempts tới version cũ sau khi ngừng.
-10. Thu hồi credential/permission và xóa adapter cũ theo chính sách sau khi không còn phụ thuộc được hỗ trợ.
+A solid plan:
+1. Publish v2 and runnable migration guides against permitted sandboxes.
+2. Inventory registered consumers, SDKs, operations, and business workflows on v1.
+3. Track **resolved API versions** alongside business success, not just requested versions.
+4. Map consumer owners, expected activity cadences, and criticality.
+5. Notify via appropriate channels and collect migration confirmations where needed.
+6. Run in parallel, support tests/canaries, and fix discovered incompatibilities.
+7. Assess exceptions: offline clients, monthly/quarterly batches, DR setups, special support contracts.
+8. Make evidence-based go/no-go decisions; prepare rollback/contingency plans.
+9. Monitor sunset execution and watch for attempts hitting retired versions afterward.
+10. Revoke credentials/permissions and clean up old adapters per policy once no supported dependencies remain.
 
-### 27.1. “Không có traffic” không chứng minh hết consumer
+### 27.1. "Zero Traffic" Does Not Prove Zero Consumers
 
-Một client gọi API chỉ ngày cuối tháng có thể biến mất khỏi dashboard bảy ngày. Một client DR có thể không phát request suốt nhiều tháng. Một app mobile cũ có thể offline. Do đó:
-- **Usage telemetry** cho biết ai đã được quan sát trong cửa sổ;
-- **Contract/registration inventory** cho biết ai còn có thể gọi;
-- **Business owner** cho biết có nghĩa vụ tiếp tục hỗ trợ không;
-- **Migration verification** xác nhận consumer đã chạy workflow quan trọng ở v2.
+A month-end batch disappears from seven-day dashboards. A DR client sits quiet for months. An older mobile app stays offline. Therefore:
+- **Usage telemetry** shows who called within a window;
+- **Contract/registration inventories** show who could still call;
+- **Business owners** confirm whether ongoing support obligations exist;
+- **Migration verification** confirms consumers completed critical workflows on v2.
 
-Không biến unknown thành retired vì không thấy RPS.
+Never confuse "unknown" with "retired" just because RPS hit zero.
 
-### 27.2. Ai chốt sunset?
+### 27.2. Who Signs Off on Sunset?
 
-Một mô hình phê duyệt:
-- **API product/contract owner** chịu trách nhiệm quyết định theo policy;
-- **Migration DRI** chứng minh consumer cohorts đã được xử lý;
-- **Domain owner** xác minh không mất nghiệp vụ/dữ liệu;
-- **Security/privacy authority** xác minh policy hiện hành;
-- **SRE/platform** xác minh runbook và khả năng quan sát;
-- **Consumer owners** xác nhận readiness hoặc có exception được phê duyệt.
+An approval model:
+- **API product/contract owner** holds decision accountability per policy;
+- **Migration DRI** proves consumer cohorts transitioned;
+- **Domain owner** confirms zero lost business logic/data;
+- **Security/privacy authority** verifies current policies;
+- **SRE/platform** verifies runbooks and observability;
+- **Consumer owners** confirm readiness or hold approved exceptions.
 
-Không có nghĩa tất cả bên có quyền phủ quyết vô hạn; cần định nghĩa **mốc hỗ trợ, ngoại lệ, escalation và mức rủi ro có thể chấp nhận**.
+Nobody holds infinite veto power; clearly define **support timelines, exceptions, escalations, and acceptable risk**.
 
-## 28. SLO và quota: ai chịu cam kết ở ranh giới tích hợp?
+## 28. SLOs and Quotas: Who Owns Commitments at the Integration Boundary?
 
-Một consumer quan tâm **end-to-end outcome**; mỗi đội service có thể chỉ đo phần của mình. Ví dụ một POST cấp chứng chỉ đi qua:
+Consumers care about **end-to-end outcomes**; service teams often measure only their slice. For example, an issuance POST traverses:
 - Gateway 20 ms;
 - API 60 ms;
 - Queue admission 30 ms;
-- Worker mất 20 giây để phát hành;
-- Webhook delivery mất thêm 2 giây.
+- Worker issuance 20 seconds;
+- Webhook delivery 2 seconds.
 
-Một dashboard chỉ đo **HTTP 202 latency 110 ms** không chứng minh hệ thống đã cấp chứng chỉ nhanh.
+A dashboard showing **HTTP 202 latency 110 ms** does not prove certificates are issued fast.
 
-### 28.1. Bản đồ SLO/SLI theo cam kết
+### 28.1. SLO/SLI Map by Commitment
 
-| Cam kết | Chỉ số cần đo | Owner vận hành/phê duyệt |
+| Commitment | Metrics to Measure | Operational/Approval Owner |
 | --- | --- | --- |
-| Request GET hợp lệ được phản hồi | Eligible success rate, latency p95/p99. | API + SRE theo contract. |
-| POST nhận job bền vững | Admission success/latency, accepted operation có thể truy vấn. | API + queue owner. |
-| Từ accepted tới terminal success/failure | End-to-end completion latency và terminal outcome. | Domain/worker + API contract owner. |
-| Webhook delivery | Delivery attempt/ack, retry age, dead-letter. | Webhook platform + consumer receiver. |
-| Data freshness của search | Commit-to-visible lag và projection backlog. | Search/projection owner + API owner. |
-| API quota/rate limit | Allowed/denied/used/remaining/reset. | API product + platform quota owner. |
-| Availability của hệ thống nhiều service | User journey goodput theo use case. | Cross-system service owner/incident commander. |
+| Valid GET requests answered | Eligible success rate, p95/p99 latency. | API + SRE per contract. |
+| POST accepts jobs durably | Admission success/latency, queryable accepted operations. | API + queue owner. |
+| Accepted to terminal success/failure | End-to-end completion latency and terminal outcomes. | Domain/worker + API contract owner. |
+| Webhook delivery | Delivery attempts/acks, retry age, dead-letters. | Webhook platform + consumer receiver. |
+| Search data freshness | Commit-to-visible lag and projection backlog. | Search/projection owner + API owner. |
+| API quotas/rate limits | Allowed/denied/used/remaining/reset counts. | API product + platform quota owner. |
+| Multi-service availability | End-to-end user-journey goodput per use case. | Cross-system service owner/incident commander. |
 
-SLO là cam kết đo lường theo **định nghĩa eligibility và cửa sổ**, không chỉ một số “99,9%” trong dashboard. Các đội phải thống nhất **mốc bắt đầu/kết thúc** và phân biệt `202` với business success.
+SLOs are measurable commitments tied to **eligibility definitions and time windows**, not an isolated "99.9%" number on a chart. Teams must align on **start/stop boundaries** and separate `202` from business success.
 
-### 28.2. Ai quyết định quota thay đổi?
+### 28.2. Who Decides Quota Changes?
 
-- API product owner cân nhắc quyền lợi/khả năng tích hợp.
-- Platform SRE bảo đảm shared capacity và fairness.
-- Consumer owner cung cấp workload dự kiến/batch spikes.
-- Security theo dõi lạm dụng/abuse controls.
-- Release owner phê duyệt policy nếu ảnh hưởng hợp đồng.
+- API product owner weighs integration rights and capabilities.
+- Platform SRE safeguards shared capacity and fairness.
+- Consumer owners share expected workloads and batch spikes.
+- Security watches abuse controls.
+- Release owner approves policy shifts impacting contracts.
 
-Giảm rate limit từ 100 RPS xuống 10 RPS có thể là **operational breaking change** dù schema y nguyên. Cần impact analysis, thông báo và kế hoạch client throttling.
+Cutting rate limits from 100 RPS down to 10 RPS can be an **operational breaking change** even when schemas don't change. Run impact analysis, notify early, and prepare client throttling.
 
-## 29. Truy vết sự cố xuyên hệ thống bằng ID và ownership map
+## 29. Tracing Cross-System Incidents via IDs and Ownership Maps
 
-Một request có thể đi qua nhiều hop:
+Requests traverse multiple hops:
 
 ```mermaid
 sequenceDiagram
@@ -1077,93 +1077,93 @@ sequenceDiagram
     participant Q as Queue / Worker
     C->>G: POST + trace context + idempotency key
     G->>A: route, auth, quota decision
-    A->>S: kiểm quyền / thực hiện nghiệp vụ
-    S->>Q: ghi operation + outbox theo contract
+    A->>S: check permissions / execute business rules
+    S->>Q: persist operation + outbox per contract
     Q-->>S: durable admission confirmation
     S-->>A: operationId
     A-->>C: 202 + operationId + requestId
-    Note over Q,C: Worker có thể hoàn thành sau nhiều giây/phút
+    Note over Q,C: Worker may complete seconds/minutes later
 ```
 
-Để hỗ trợ:
-- **Request ID** gắn một HTTP attempt; có thể thay giữa các retries.
-- **Trace ID/span ID** giúp nối đường thực thi trong cùng trace context; async continuation có thể cần links hoặc mapping riêng.
-- **Operation ID** gắn một tác vụ lâu dài, có thể qua nhiều HTTP attempts.
-- **Idempotency key** gắn cùng business intent trong scope/TTL.
-- **Business resource ID** gắn certificate được cấp, không phải credential.
-- **Event ID** gắn một event delivery/dedup.
-- **Client/integration ID** đã xác minh giúp gắn owner và tenant.
+To troubleshoot:
+- **Request ID** ties to one HTTP attempt; may change across retries.
+- **Trace ID/span ID** connects execution within one trace context; async continuations may need trace links or explicit mappings.
+- **Operation ID** ties to one long-running task across multiple HTTP attempts.
+- **Idempotency key** ties to one business intent within scope/TTL.
+- **Business resource ID** identifies the issued certificate, never a credential.
+- **Event ID** identifies an event delivery/deduplication unit.
+- **Verified client/integration ID** identifies owner and tenant.
 
-Không dùng một loại ID thay tất cả; không coi biết operation ID là có quyền xem job.
+Never overload one ID for everything; never treat knowing an `operationId` as permission to view a job.
 
-### 29.1. Nguồn log nào phục vụ việc gì?
+### 29.1. Which Logs Serve Which Incidents?
 
-| Loại sự cố | Dữ liệu nên kiểm | Team khởi đầu |
+| Incident Type | Data to Inspect | Starting Team |
 | --- | --- | --- |
-| 401 token sai audience | Auth result, issuer/audience metadata an toàn, request ID. | Identity/API owner. |
-| 403 object access | Resource policy decision, tenant/role được xác minh. | API/domain/security. |
+| 401 wrong token audience | Auth result, safe issuer/audience metadata, request ID. | Identity/API owner. |
+| 403 object access | Resource policy decision, verified tenant/role. | API/domain/security. |
 | 429 quota | Quota policy, window, allowed/rejected, reset. | Gateway/quota owner. |
 | 502/504 gateway | Route, upstream health, request trace. | Platform/SRE + API service. |
-| 202 nhưng job biến mất | Durable admission, queue/job ledger, operation ID. | API/worker/SRE. |
-| GET mới không thấy dữ liệu | Primary commit, replica/index lag, cache keys. | Domain/search/API. |
-| Webhook chưa đến | Event ID, delivery attempt, retry backlog. | Webhook platform + receiver owner. |
-| v1 response sai schema | Resolved version, adapter, OpenAPI diff, SDK test. | Contract owner. |
+| 202 yet missing job | Durable admission, queue/job ledger, operation ID. | API/worker/SRE. |
+| Fresh GET misses data | Primary commit, replica/index lag, cache keys. | Domain/search/API. |
+| Missing webhook | Event ID, delivery attempts, retry backlog. | Webhook platform + receiver owner. |
+| V1 response schema mismatch | Resolved version, adapter, OpenAPI diff, SDK tests. | Contract owner. |
 
-Một consumer-facing support contact nên được công bố để **điều phối đúng nhóm nội bộ**. Không buộc đối tác biết sơ đồ service nội bộ mới nhận được hỗ trợ.
+Publish a **consumer-facing support contact** that routes tickets to the right internal team. Never force partners to memorize internal service charts to get help.
 
-## 30. Incident xuyên nhóm: lập quyền chỉ huy và handoff rõ
+## 30. Cross-Team Incidents: Clear Command and Handoffs
 
-Khi API lỗi đi qua nhiều dịch vụ, các đội không nên độc lập kết luận “phía tôi 200 nên không phải lỗi tôi”. Một incident process có thể có:
-1. **Incident commander** điều phối trạng thái, mức độ nghiêm trọng, điều kiện quyết định.
-2. **Technical leads** cho gateway, API, domain, identity, queue/search/webhook.
-3. **Communications owner** thông báo consumer bằng một nguồn sự thật.
-4. **Security lead** khi có data exposure/credential issue.
-5. **Business owner** xác định tác động chứng chỉ/đối soát và đối tượng ảnh hưởng.
-6. **Scribe/timeline** ghi release, flags, config, symptoms, mitigation và recovery.
-7. **Resolution criteria** gồm end-to-end business outcome, không chỉ hạ tầng “xanh”.
-8. **Post-incident review** với action items có owner/deadline.
+When multi-service APIs break, teams must never independently conclude "my service returned 200 so it's not my problem." An incident process includes:
+1. **Incident commander** coordinating status, severity, and decisions.
+2. **Technical leads** across gateway, API, domain, identity, queue/search/webhooks.
+3. **Communications owner** updating consumers from one source of truth.
+4. **Security lead** when data exposure or credential incidents arise.
+5. **Business owner** gauging certificate/reconciliation impact and affected cohorts.
+6. **Scribe/timeline** logging releases, flags, configs, symptoms, mitigations, and recovery.
+7. **Resolution criteria** requiring end-to-end business recovery, not just "green" infrastructure.
+8. **Post-incident review** with owned, time-bound action items.
 
-### 30.1. Thực hành phân công khi incident
+### 30.1. Incident Assignment Practice
 
-Giả sử LMS báo “POST nhận 202 nhưng không có chứng chỉ”:
-- Gateway owner kiểm request route/auth/quota và response;
-- API owner kiểm operation persisted/Location/status endpoint;
-- Worker/domain owner kiểm queue admission, backlog, terminal status, side effects;
-- Search owner kiểm projection visibility khi job đã SUCCEEDED;
-- Consumer owner kiểm polling/webhook và deadline;
-- Incident commander kết hợp evidence, không để ticket bị chuyển vòng.
+Suppose LMS reports "POST returned 202 yet no certificate appeared":
+- Gateway owner checks request routing/auth/quotas and responses;
+- API owner checks operation persistence/Location/status endpoint;
+- Worker/domain owner checks queue admission, backlogs, terminal statuses, side effects;
+- Search owner checks projection visibility if the job already `SUCCEEDED`;
+- Consumer owner checks polling/webhooks and deadlines;
+- Incident commander synthesizes evidence without bouncing tickets around.
 
-Nếu business operation đã thành công mà search index chậm, **không gửi lại POST bằng key mới** để tạo thêm chứng chỉ. Cần đối soát và giải thích eventual consistency.
+If issuance succeeded yet the search index lags, **do not resend POST with a new key** creating a duplicate certificate. Reconcile and communicate eventual consistency.
 
-### 30.2. Postmortem phải sửa lỗi hệ thống phối hợp
+### 30.2. Postmortems Must Fix Coordination Failures
 
-Không chỉ hỏi “ai viết code lỗi?”. Hãy hỏi:
-- Contract review có thiếu consumer owner không?
-- Provider tests không phủ 202→terminal?
-- Gateway retry thay header?
-- Có thiếu một owner cho queue admission?
-- Release gates bị bypass vì “chỉ đổi implementation”?
-- Documentation thiếu expected consistency?
-- Incident support không có request/operation ID?
-- SLO không đo end-to-end outcome?
+Ask beyond "who wrote the bug?":
+- Did contract review omit the consumer owner?
+- Did provider tests skip `202 → terminal`?
+- Did gateway retries alter headers?
+- Did queue admission lack an owner?
+- Were release gates bypassed as "just an internal refactor"?
+- Did docs omit expected consistency?
+- Did incident support lack request/operation IDs?
+- Did SLOs ignore end-to-end outcomes?
 
-Kết quả là **biện pháp và owner**, không phải đổ lỗi cá nhân.
+Produce **concrete fixes with owners**, not individual blame.
 
-## 31. Cross-system data contract và chống rò rỉ mô hình nội bộ
+## 31. Cross-System Data Contracts and Preventing Internal Model Leakage
 
-Một hệ thống domain có thể dùng nhiều bảng hoặc event:
+A domain system may store multiple tables or events:
 - `certificate_record`;
 - `certificate_status_history`;
 - `completion_attempt`;
 - `revocation_event`.
 
-Public API không nên lộ schema database như hợp đồng ổn định. Khi một đội đổi thiết kế lưu trữ:
-- Domain owner đảm bảo business state và data migration.
-- API owner duy trì canonical response semantics theo version.
-- Data platform có thể sở hữu projection/reporting riêng.
-- Consumer owner không tự phụ thuộc trực tiếp một bảng nội bộ.
+The Public API must never expose database schemas as stable contracts. When storage changes:
+- Domain owner preserves business states and migrates data.
+- API owner keeps canonical response semantics per version.
+- Data platform can own separate projections/reporting.
+- Consumer owners avoid binding straight to internal tables.
 
-### 31.1. Một canonical ID qua nhiều API versions
+### 31.1. One Canonical ID Across API Versions
 
 ```text
 Business resource:
@@ -1178,75 +1178,75 @@ Contract v2:
   { "id": "cert_demo_8245" }
 ```
 
-Hai URI biểu diễn **cùng certificate logic**, không nhất thiết tạo hai bản ghi. Nếu đổi ID sang UUID mới, cần mapping/redirect/link policy và đánh giá mọi consumer sử dụng ID làm khóa đối soát.
+Both URIs refer to the **same logical certificate** without creating duplicate records. If migrating IDs to new UUIDs, define mapping/redirect/link policies and assess consumers using IDs as reconciliation keys.
 
-### 31.2. Không ép một canonical model nội bộ lên tất cả consumer
+### 31.2. Never Force One Internal Canonical Model on Every Consumer
 
-Một schema “chung cho mọi service” có thể khiến thay đổi của Enrollment buộc Certificate và LMS nâng đồng thời. Có thể tốt hơn khi:
-- Domain sở hữu canonical state trong bounded context của mình;
-- API adapters/anti-corruption layer chuyển đổi representation;
-- Event schema và public API được version riêng;
-- Chỉ chia sẻ những khái niệm và semantics thật sự chung.
+A single schema "shared across every service" can force Certificate and LMS to upgrade whenever Enrollment shifts. Often it is cleaner when:
+- Domains own canonical state inside their bounded contexts;
+- API adapters/anti-corruption layers convert representations;
+- Event schemas and public APIs version separately;
+- Only genuinely shared concepts and semantics are shared.
 
-Mục tiêu là **tự chủ triển khai** có kiểm soát, không phải không bao giờ dùng shared schemas.
+The goal is controlled **deployment autonomy**, not forbidding shared schemas dogmatically.
 
-## 32. Phối hợp với dịch vụ bên thứ ba ngoài quyền quản lý
+## 32. Coordinating with Unmanaged Third-Party Services
 
-Một public API có thể phụ thuộc signature provider, cloud storage hoặc dịch vụ gửi email. Đối tác thứ ba không chịu lệnh trực tiếp từ API owner, nên cần:
-- Contract và SLO nhà cung cấp;
-- Giới hạn/rate/quota và error mapping;
-- Circuit breaker, retries và timeout budgets;
-- Version/API changes từ vendor;
-- Fallback hoặc degraded mode được công bố;
-- Data privacy/retention và legal constraints;
-- Incident escalation đến vendor;
-- Cách phân biệt provider outage với lỗi client.
+A public API may depend on a signing provider, cloud storage, or email service. External vendors do not take orders from your API owner, requiring:
+- Vendor contracts and SLAs;
+- Rate/quota limits and error mappings;
+- Circuit breakers, retries, and timeout budgets;
+- Monitoring vendor API/version changes;
+- Published fallbacks or degraded modes;
+- Data privacy/retention and legal compliance;
+- Vendor incident escalation paths;
+- Clear distinction between vendor outages and client errors.
 
-**Đừng đẩy thẳng HTTP 5xx hoặc payload lỗi nội bộ của vendor ra public API mà không có error contract**, nếu điều đó làm lộ thông tin hoặc khiến consumer phụ thuộc vendor schema không ổn định.
+**Never pass raw vendor HTTP 5xx codes or internal error payloads straight out through the Public API** if doing so leaks info or couples consumers to unstable vendor schemas.
 
-### 32.1. Vendor đổi behavior không xóa trách nhiệm provider
+### 32.1. Vendor Behavior Changes Do Not Absolve Provider Accountability
 
-Nếu provider ký một hợp đồng `POST /certificate-requests` có status và retry semantics riêng, việc signing vendor đổi API không tự cho phép Certificate API breaking. API owner phải đánh giá adapter, circuit breaker, queue recovery và communication. Có thể cần thay đổi hợp đồng, nhưng phải qua governance thay vì coi đó là “lỗi bên thứ ba”.
+If a contract promises `POST /certificate-requests` with defined status and retry semantics, a signing vendor changing its API does not authorize Certificate API to break clients. The API owner evaluates adapters, circuit breakers, queue recovery, and outreach—updating contracts through governance if needed rather than blaming "a third-party failure."
 
-## 33. Ma trận kiểm thử thay đổi xuyên ranh giới
+## 33. Cross-Boundary Change Test Matrix
 
-| Kịch bản | Provider API | Domain/Storage | Gateway/Identity | Consumer/SDK | Ops/Evidence |
+| Scenario | Provider API | Domain/Storage | Gateway/Identity | Consumer/SDK | Ops/Evidence |
 | --- | --- | --- | --- | --- | --- |
-| GET v1 issued | Schema/status v1 | State ISSUED đúng | Auth/route chính xác | Parse v1 thành công | Request ID/trace. |
-| GET v2 revoked | Enum/field v2 | Revocation semantics | Tenant permission | Fallback/UI phù hợp | Business logs được redact. |
-| POST v2 async | 202 + operation URL | Durable acceptance | Idempotency header forwarded | Polling/webhook terminal | Accepted vs completed metrics. |
-| Retry POST timeout | Same-intent behavior | Unique business side effects | Timeout/route | Dùng lại key trong TTL | Operation ledger. |
-| Wrong tenant | 403/404 policy | Không lấy dữ liệu trái quyền | Validated identity | Không dò ID | Security negative tests. |
-| Cache between versions | Correct `Vary`/path semantics | Representation mới/cũ | Cache-key partition | Đúng parser | No cross-version/tenant leak. |
-| Token expiry | 401 challenge | Không side effect | Issuer/audience checks | Token refresh đúng flow | Error metrics. |
-| Rate-limit burst | 429 + guidance | Không commit sai | Throttle đúng policy | Backoff/jitter | Quota audit. |
-| Worker restart after 202 | Operation remains accessible | Durable job state | Route/read auth | Không retry vô hạn | Recovery test. |
-| Search index lag | Freshness contract | Data committed | Cache consistency | Không coi 404 tạm là post fail | Commit-to-visible SLI. |
-| Webhook duplicate | Event ID/signature contract | Một certificate intent | HTTPS/signing policy | Dedup/ACK | Delivery attempts vs events. |
-| Rollback v2 | V1 still works | Old code đọc dữ liệu mới | Gateway rollback | Version pin | No data loss or duplicate effects. |
+| GET v1 issued | v1 schema/status | Valid ISSUED state | Accurate auth/routing | Parses v1 cleanly | Request ID/traces. |
+| GET v2 revoked | v2 enum/fields | Revocation semantics | Tenant permission | Appropriate fallback/UI | Business logs redacted. |
+| POST v2 async | 202 + operation URL | Durable admission | Idempotency header forwarded | Polls/webhooks to terminal | Accepted vs. completed metrics. |
+| Retry POST timeout | Same-intent behavior | Unique business side effects | Timeout/routing | Reuses key within TTL | Operation ledger. |
+| Wrong tenant | 403/404 policy | Blocks unauthorized reads | Validated identity | Cannot enumerate IDs | Security negative tests. |
+| Cache across versions | Accurate `Vary`/path rules | Old vs. new representation | Partitioned cache keys | Correct parser | Zero cross-version/tenant leaks. |
+| Token expiry | 401 challenge | Zero side effects | Issuer/audience checks | Proper token refresh flow | Error metrics. |
+| Rate-limit burst | 429 + guidance | No partial bad commits | Policy throttling | Backoff/jitter | Quota audits. |
+| Worker restarts after 202 | Operation stays queryable | Durable job state | Route/read auth | Avoids infinite retries | Recovery test. |
+| Search index lag | Freshness contract | Data committed | Cache consistency | Doesn't treat temp 404 as post fail | Commit-to-visible SLI. |
+| Duplicate webhook | Event ID/signature contract | One certificate intent | HTTPS/signing policy | Dedup/ACK | Delivery attempts vs. events. |
+| Rollback v2 | V1 still works | Old code reads new data | Gateway rollback | Version pinning | Zero data loss or duplicate effects. |
 
-**Một dòng test được coi đạt khi hành trình xuyên các ranh giới đạt expected outcome**, không phải mỗi nhóm riêng lẻ kiểm một unit và suy ra E2E pass.
+**A row passes only when the end-to-end journey across boundaries satisfies expected outcomes**, not when each team runs isolated unit tests and assumes E2E passes.
 
-## 34. Một quyết định không rõ quyền sở hữu thường tạo rủi ro nào?
+## 34. What Risks Arise When Decisions Lack Clear Ownership?
 
-| Dấu hiệu | Hệ quả | Cơ chế giảm rủi ro |
+| Symptom | Consequence | Mitigation |
 | --- | --- | --- |
-| “API của gateway” nhưng không có product owner | Không ai chăm semantics/migration. | DRI cho public contract. |
-| Domain tự đổi JSON theo cột database | Breaking field/type bất ngờ. | Contract adapter và baseline tests. |
-| Consumer không được tham vấn | SDK cũ fail sau deploy. | Consumer registry + CDC + review window. |
-| API team tự thêm PII field | Data exposure. | Security/privacy approval trước release. |
-| Team queue đổi semantics 202 | Accepted jobs biến mất. | End-to-end durability contract. |
-| Platform giảm quota không báo đối tác | Batch chạy lỗi 429. | Quota governance và notice. |
-| V1/v2 có hai owner không phối hợp | Divergent authorization/error behavior. | Một API product owner và version lifecycle. |
-| Không có on-call cho job/webhook | Incident bị chuyển vòng. | Owner map + incident commander. |
-| RFC được duyệt nhưng không có rollout gate | Deploy vẫn phá consumer. | CI gates + canary + business metrics. |
-| Không có owner cho batch quý | Sunset sai. | Expected-cadence inventory và outreach. |
-| Changelog chỉ ghi “bug fixes” | Consumer không nhận ra đổi semantics. | Change classification và migration notes. |
-| “Mỗi team tự test phần mình” | Rơi lỗi ở ranh giới. | Shared E2E scenarios với owner rõ. |
+| "Gateway API" with no product owner | Nobody maintains semantics or migrations. | Assign a public contract DRI. |
+| Domain mutates JSON alongside DB columns | Unexpected breaking fields/types. | Contract adapters and baseline tests. |
+| Consumers never consulted | Older SDKs fail on deploy. | Consumer registry + CDC + review windows. |
+| API team adds PII fields unilaterally | Data exposure. | Security/privacy sign-off before release. |
+| Queue team alters 202 semantics | Accepted jobs vanish. | End-to-end durability contract. |
+| Platform lowers quotas unannounced | Batches fail with 429. | Quota governance and advance notices. |
+| Uncoordinated v1/v2 owners | Divergent auth/error behaviors. | Unified API product owner and version lifecycle. |
+| No on-call for jobs/webhooks | Tickets bounce endlessly. | Ownership map + incident commander. |
+| RFC approved yet no rollout gate | Deploys still break consumers. | CI gates + canaries + business metrics. |
+| No owner for quarterly batches | Premature sunsets. | Expected-cadence inventory and outreach. |
+| Changelog says only "bug fixes" | Consumers miss semantic shifts. | Change classification and migration notes. |
+| "Each team tests its own slice" | Failures slip between boundaries. | Shared E2E journeys with clear owners. |
 
-## 35. Case study: ba đội cùng thay đổi Certificate API
+## 35. Case Study: Three Teams Modifying the Certificate API Together
 
-**Bối cảnh giả định:** Nền tảng đào tạo có Certificate Domain Team, Public API Team, Identity/Security Team, Gateway Team và SRE. Consumer gồm LMS đối tác chạy batch cuối tháng, portal nội bộ và app mobile đã phát hành. V1 đang công bố:
+**Hypothetical context:** A training platform has Certificate Domain, Public API, Identity/Security, Gateway, and SRE teams. Consumers include a monthly partner batch LMS, an internal portal, and deployed mobile apps. Currently published v1:
 
 ```http
 GET /v1/certificates/cert_demo_8245 HTTP/1.1
@@ -1266,65 +1266,65 @@ Content-Type: application/json
 }
 ```
 
-**Ba đề xuất cùng thời điểm:**
-1. **Domain Team:** bổ sung trạng thái `DRAFT`, `ISSUED`, `REVOKED`, chuyển timestamp sang ISO 8601 có offset.
-2. **Platform Team:** dùng worker queue vì cấp chứng chỉ mất thời gian và gây quá tải, có ý định đổi `POST` đồng bộ thành `202 Accepted`.
-3. **Security Team:** siết tenant isolation cho API và bảo vệ trường `revocationReason` nhạy cảm.
+**Three simultaneous proposals:**
+1. **Domain Team:** add `DRAFT`, `ISSUED`, `REVOKED` statuses and move timestamps to ISO 8601 with offsets.
+2. **Platform Team:** introduce a worker queue because issuance is slow and overloads servers, intending to switch synchronous `POST` to `202 Accepted`.
+3. **Security Team:** tighten tenant isolation and protect sensitive `revocationReason` fields.
 
-Nếu từng nhóm tự triển khai, có thể gặp:
-- DTO domain mới làm response v1 đổi `issued` thành `status` ngoài ý muốn.
-- API trả 202 nhưng client v1 vẫn nghĩ chứng chỉ đã phát hành.
-- Queue ACK job chưa lưu bền, worker restart làm mất operation.
-- Mobile không xử lý `REVOKED` và hiển thị chứng chỉ không còn hiệu lực.
-- LMS batch cuối tháng chưa được tham vấn, lần chạy sau bị lỗi.
-- V1 adapter bỏ kiểm tenant khi v2 đã được vá.
-- Gateway cache chung giữa tenants hoặc versions.
-- Mỗi đội tự báo “deploy pass”, không ai kiểm **end-to-end issuance completed**.
+If each team executes independently, failures emerge:
+- New domain DTO accidentally flips v1's `issued` to `status`.
+- API returns 202 while v1 clients still assume issuance finished.
+- Queue ACKs jobs before durable persistence, losing operations on worker restart.
+- Mobile crashes on `REVOKED` or displays revoked certificates as valid.
+- Unconsulted monthly LMS batch fails at month-end.
+- V1 adapter misses the tenant check patched into v2.
+- Gateway shares caches across tenants or versions.
+- Every team reports "deploy green" while nobody checks **end-to-end issuance completion**.
 
-### 35.1. Contract DRI tách thành những quyết định có owner
+### 35.1. Contract DRI Splits Decisions with Clear Owners
 
-| Mã | Quyết định | Accountable | Tham vấn bắt buộc |
+| ID | Decision | Accountable | Mandatory Consulted |
 | --- | --- | --- | --- |
-| D-01 | Meaning/transitions của REVOKED | Domain Owner | API, Security, LMS |
-| D-02 | Schema, status/error và compatibility v1/v2 | API Contract Owner | Domain, SDK owners, Security |
+| D-01 | Meaning/transitions of REVOKED | Domain Owner | API, Security, LMS |
+| D-02 | Schema, status/errors, v1/v2 compatibility | API Contract Owner | Domain, SDK owners, Security |
 | D-03 | Async operation semantics, durability | API Owner (public contract); Worker Owner (durability) | SRE, LMS |
 | D-04 | Object/tenant permissions | Security Policy Authority | API, Domain |
-| D-05 | SDK và batch LMS migration | LMS Consumer Owner | API, Domain |
-| D-06 | Gateway route, cache key, limits | Gateway Owner | API, SRE, Security |
-| D-07 | Canary và incident runbook | API Release Owner | SRE, Consumers, Security |
+| D-05 | LMS SDK and batch migration | LMS Consumer Owner | API, Domain |
+| D-06 | Gateway routes, cache keys, limits | Gateway Owner | API, SRE, Security |
+| D-07 | Canary and incident runbooks | API Release Owner | SRE, Consumers, Security |
 | D-08 | Sunset v1 | API Product Owner | Migration DRI, Consumer Owners, SRE |
 
-Một hàng có thể có **những quyết định con** với A riêng; chẳng hạn public response semantics thuộc API owner, còn worker durability implementation thuộc worker owner. Không đẩy tất cả trách nhiệm sang “hệ thống chung”.
+One row may split into **sub-decisions** with distinct A's—such as public response semantics owned by the API owner vs. worker durability owned by the worker owner. Never dump accountability onto "the shared platform."
 
-### 35.2. Phương án được chọn có thể là
+### 35.2. Chosen Solution Path
 
-- Giữ v1 trong support window; không đổi response/behavior đã cam kết một cách ngầm.
-- Phát hành `/v2/certificates/{id}` với `status` và timestamp có timezone rõ.
-- Phát hành `POST /v2/certificate-requests` trả `202` cùng `operationId` và status endpoint.
-- Cùng một canonical certificate ID trong v1/v2; không nhân bản nghiệp vụ chỉ vì khác URL.
-- Domain Owner xác định cách ánh xạ REVOKED sang v1 nếu **an toàn và đúng nghĩa**, nếu không cần chính sách lỗi/migration rõ ràng.
-- Security policy áp nhất quán mọi API version; không giữ lỗ hổng v1 vì lý do tương thích.
-- Job phải đạt điều kiện durable admission đã cam kết trước khi server khẳng định accepted.
-- Client dùng idempotency key theo scope/TTL được công bố; retries không tạo thêm chứng chỉ.
-- Gateway route/cache theo version, kiểm auth và tenant; dữ liệu riêng tư không cache chung sai phạm vi.
-- SDK tests, provider/consumer contracts và business workflow tests chạy trước canary.
+- Keep v1 through its support window; never silently break promised responses or behavior.
+- Launch `/v2/certificates/{id}` with `status` and timezone-explicit timestamps.
+- Launch `POST /v2/certificate-requests` returning `202` with `operationId` and a status endpoint.
+- Share one canonical certificate ID across v1/v2 without duplicating business records by URL.
+- Domain Owner defines how REVOKED maps to v1 if **safe and semantically valid**; otherwise enforce explicit errors/migration.
+- Apply security policies uniformly across all API versions; never retain v1 vulnerabilities for compatibility.
+- Persist jobs durably per contract before returning 202 accepted.
+- Clients send idempotency keys within published scopes/TTLs; retries never mint extra certificates.
+- Gateway routes/caches by version with auth and tenant scoping; never share private data in caches.
+- Run SDK, provider/consumer contract, and business workflow tests prior to canary.
 
-### 35.3. Gate NO-GO
+### 35.3. NO-GO Release Gates
 
-Không phát hành nếu:
-1. V1 mất `certificateId`/`issued` hoặc đổi ngữ nghĩa ngoài hợp đồng.
-2. Tenant A đọc được certificate tenant B.
-3. POST 202 không có operation có thể truy xuất hoặc mất job khi worker restart.
-4. Retry cùng business intent tạo side effect trùng.
-5. SDK v1/critical CDC fail mà chưa có migration được phê duyệt.
-6. Không có owner cho incident, migration hoặc rollback.
-7. Rollback có thể làm mất dữ liệu mới mà chưa có phương án.
-8. Version telemetry không đủ để xác minh nhóm consumer quan trọng.
-9. V2 canary cho thấy tăng lỗi nghiệp vụ dù HTTP 2xx đẹp.
+Block release if:
+1. V1 loses `certificateId`/`issued` or changes semantics outside contract.
+2. Tenant A can read Tenant B's certificate.
+3. POST 202 lacks a queryable operation or loses jobs on worker restart.
+4. Retrying the same business intent duplicates side effects.
+5. V1 SDK or critical CDC tests fail without an approved migration.
+6. Incident, migration, or rollback lacks an owner.
+7. Rollback risks losing new data without a contingency plan.
+8. Version telemetry cannot isolate critical consumer cohorts.
+9. V2 canary raises business errors despite clean HTTP 2xx metrics.
 
-**Design approval không đồng nghĩa production release approval.** Một RFC/ADR được chấp thuận vẫn có thể phải dừng nếu test/security/operations gates thất bại.
+**Design approval does not equal production release approval.** An accepted RFC/ADR still halts if security, compatibility, or operational gates fail.
 
-### 35.4. Phiếu quyết định minh họa
+### 35.4. Illustrative Decision Record
 
 ```yaml
 decision:
@@ -1352,444 +1352,441 @@ decision:
     - Synthetic example. No real deployment is authorized.
 ```
 
-## 36. Bài thực hành: điều phối một yêu cầu thay đổi nhiều đội
+## 36. Practice Workshop: Coordinating a Multi-Team Change Request
 
-**Đề bài:** Bạn là contract DRI cho Certificate API. Provider muốn có v2 trong một quý. Đối tác LMS có batch cuối tháng, mobile app có client ngoại tuyến và worker queue có lúc backlog lớn.
+**Scenario:** You are the Contract DRI for Certificates API. Providers want v2 within one quarter. The LMS partner runs month-end batches, mobile apps have offline users, and the worker queue occasionally builds large backlogs.
 
-### 36.1. Bài tập theo nhóm
+### 36.1. Team Tasks
 
-1. Vẽ dependency map từ LMS/mobile qua gateway, API, Identity, Domain, Database, Queue và Webhook.
-2. Gán contract owner, domain authority, API runtime owner, consumer owner, SRE và security approver.
-3. Viết RACI với **một A cho từng quyết định cụ thể** và escalation path.
-4. Tạo contract registry gồm baseline, versions, spec, consumers, owners, SLO và lifecycle.
-5. Soạn problem statement về REVOKED; không bắt đầu bằng việc đổi field theo ý thích.
-6. Lập RFC so sánh giữ v1, thêm field tương thích, adapter, và công bố v2.
-7. Đánh giá breaking changes ở request/response/behavior/security/operational dimensions.
-8. Nêu tác động nếu đổi 201→202, enum, timestamp, defaults, quota hoặc caching.
-9. Xác định data source-of-truth và mapping cùng canonical certificate ID.
-10. Viết provider contract tests cho v1 và v2, gồm negative cases.
-11. Viết CDC từ LMS cũ cho `certificateId`, `issued` và HTTP status.
-12. Định nghĩa event/webhook contract có eventId, version, signature và dedup.
-13. Vẽ flow POST→durable job→GET status→terminal business result.
-14. Thiết kế retry/idempotency và đối soát khi POST timeout.
-15. Tạo test tenant A/B kiểm auth, cache và event delivery.
-16. Đặt SLI cho HTTP admission và async business completion riêng.
-17. Thiết kế release gate gồm OpenAPI diff, provider/CDC/SDK/E2E/security tests.
-18. Xây migration guide cho LMS batch và mobile client offline.
-19. Lập canary/rollback plan, nêu cách xử lý business state đã ghi sau rollback.
-20. Lập incident runbook nếu LMS nhận 202 nhưng một giờ chưa có certificate.
-21. Xác định điều kiện sunset v1 dựa vào consumer inventory và business evidence.
-22. Viết ADR có quyết định, alternatives, trade-offs, owner và assumptions.
+1. Draw a dependency map from LMS/mobile through gateway, API, Identity, Domain, Database, Queue, and Webhooks.
+2. Assign contract owner, domain authority, API runtime owner, consumer owner, SRE, and security approver.
+3. Draft a RACI with **one A per specific decision** and an escalation path.
+4. Create a contract registry listing baselines, versions, specs, consumers, owners, SLOs, and lifecycles.
+5. Write a problem statement for REVOKED without starting with arbitrary field renames.
+6. Draft an RFC comparing preserving v1, additive fields, adapters, and launching v2.
+7. Analyze breaking changes across request/response/behavior/security/operational dimensions.
+8. Detail impacts of changing 201→202, enums, timestamps, defaults, quotas, or caching.
+9. Define data sources of truth and canonical certificate ID mapping.
+10. Write provider contract tests for v1 and v2, including negative cases.
+11. Write a CDC test from legacy LMS covering `certificateId`, `issued`, and HTTP statuses.
+12. Define an event/webhook contract with `eventId`, version, signature, and dedup.
+13. Diagram the flow: `POST → durable job → GET status → terminal business outcome`.
+14. Design retries/idempotency and reconciliation when POST times out.
+15. Design Tenant A/B tests verifying auth, caches, and event delivery.
+16. Define separate SLIs for HTTP admission vs. async business completion.
+17. Design a release gate covering OpenAPI diff, provider/CDC/SDK/E2E/security tests.
+18. Draft migration guides for the LMS batch and offline mobile clients.
+19. Draft canary/rollback plans addressing business states written prior to rollback.
+20. Write an incident runbook when LMS receives 202 yet no certificate appears after an hour.
+21. Define v1 sunset criteria grounded in consumer inventories and business evidence.
+22. Write an ADR documenting decision, alternatives, trade-offs, owners, and assumptions.
 
-### 36.2. Đầu ra cần nộp
+### 36.2. Required Deliverables
 
-| Deliverable | Accountable owner | Bằng chứng có thể kiểm |
+| Deliverable | Accountable Owner | Verifiable Evidence |
 | --- | --- | --- |
-| Contract/consumer inventory | API Contract Owner | Version, baseline, owner, expected cadence. |
-| RFC + impact matrix | Contract DRI | Reviewers, changes, alternatives, decisions. |
+| Contract/consumer inventory | API Contract Owner | Versions, baselines, owners, expected cadences. |
+| RFC + impact matrix | Contract DRI | Reviewers, deltas, alternatives, decisions. |
 | ADR | Decision Authority | Decision, rationale, consequences, open items. |
-| OpenAPI v1/v2 | API Team | Schema validate, spec diff, examples. |
-| Provider/CDC tests | API + Consumer Owners | Test results theo baseline. |
-| Security assessment | Security + API/Domain | Object/tenant negative tests. |
-| Release and incident runbook | SRE + API Owner | Canary, rollback, correlation, SLO. |
-| Migration communications | Migration DRI + SDK Owners | Guide, timelines, affected cohorts. |
-| Sunset readiness report | API Product Owner | Resolved versions và business success. |
+| OpenAPI v1/v2 | API Team | Schema validation, spec diffs, examples. |
+| Provider/CDC tests | API + Consumer Owners | Test runs pinned to baseline. |
+| Security assessment | Security + API/Domain | Object/tenant negative test results. |
+| Release and incident runbook | SRE + API Owner | Canary, rollback, correlation, SLOs. |
+| Migration communications | Migration DRI + SDK Owners | Guides, timelines, impacted cohorts. |
+| Sunset readiness report | API Product Owner | Resolved versions and verified business completions. |
 
-### 36.3. Câu hỏi quyết định cuối
+### 36.3. Final Decision Question
 
-“Có bằng chứng **đối tác batch cuối tháng đã hoàn tất workflow v2** với quyền đúng, không tạo duplicate side effects, qua một chu kỳ đại diện hay có ngoại lệ được phê duyệt không?”
+"Is there evidence that **the month-end batch partner completed the v2 workflow** with proper permissions, zero duplicate side effects, across a representative cycle—or holds an approved exception?"
 
-Không chấp nhận “đã gửi email”, “client ping v2 một lần” hoặc “mọi service đều xanh” là bằng chứng đủ để đánh dấu migration hoàn thành.
+Never accept "sent an email," "client pinged v2 once," or "every service is green" as proof a migration finished.
 
-## 37. Tiêu chí chấp nhận Given–When–Then
+## 37. Given–When–Then Acceptance Criteria
 
-### AC-01 — Public contract có accountable owner
-
-```gherkin
-Given một public API đang được nhiều consumer sử dụng
-When đội tạo contract registry
-Then contract có một accountable owner và DRI theo policy
-And có kênh escalation khi owner không sẵn sàng
-```
-
-### AC-02 — Data semantics và API schema có chủ sở hữu riêng
+### AC-01 — Public Contracts Have an Accountable Owner
 
 ```gherkin
-Given Certificate Domain sở hữu trạng thái ISSUED/REVOKED
-When API team đề xuất response representation mới
-Then Domain Owner tham vấn/duyệt ngữ nghĩa nghiệp vụ
-And API Contract Owner chịu trách nhiệm schema và compatibility
+Given a public API is used by multiple consumers
+When teams establish a contract registry
+Then the contract has an accountable owner and DRI per policy
+And an escalation path exists when the owner is unavailable
 ```
 
-### AC-03 — Gateway không đổi API version ngoài quyết định
+### AC-02 — Data Semantics and API Schemas Have Distinct Owners
 
 ```gherkin
-Given gateway có khả năng route v1/v2
-When platform muốn sửa default version hoặc header forwarding
-Then thay đổi được kiểm theo published API contract
-And không tự chuyển consumer cũ sang schema khác
+Given Certificate Domain owns ISSUED/REVOKED states
+When the API team proposes a new response representation
+Then the Domain Owner consults/approves business semantics
+And the API Contract Owner owns schema and compatibility
 ```
 
-### AC-04 — RACI có trách nhiệm cuối cho quyết định
+### AC-03 — Gateways Do Not Alter API Versions Unilaterally
 
 ```gherkin
-Given có nhiều team tham gia một RFC
-When lập RACI cho schema, security, SDK, rollout và sunset
-Then mỗi quyết định có accountable authority cụ thể
-And consulted/informed participants và escalation path rõ ràng
+Given a gateway routes v1/v2 traffic
+When platform wants to change default versions or header forwarding
+Then changes are verified against the published API contract
+And legacy consumers are never silently shifted to another schema
 ```
 
-### AC-05 — Owner đổi nhân sự không làm contract mồ côi
+### AC-04 — RACI Assigns Final Decision Accountability
 
 ```gherkin
-Given người phụ trách hiện tại chuyển công tác
-When cập nhật service/contract registry
-Then có owner kế nhiệm và on-call route còn hiệu lực
-And consumer vẫn có kênh hỗ trợ đã công bố
+Given multiple teams review an RFC
+When building RACI for schema, security, SDK, rollout, and sunset
+Then each decision has a single accountable authority
+And consulted/informed participants plus escalation paths are clear
 ```
 
-### AC-06 — Baseline là hợp đồng đã phát hành
+### AC-05 — Staff Changes Never Orphan Contracts
 
 ```gherkin
-Given v1 được hỗ trợ ở production
-When candidate thay đổi OpenAPI hoặc response behavior
-Then compatibility checks so với v1 published baseline được pin
-And không dùng branch main chưa deploy làm baseline duy nhất
+Given the current maintainer changes teams
+When updating the service/contract registry
+Then a successor owner and active on-call route remain in place
+And consumers retain published support channels
 ```
 
-### AC-07 — Change request ghi nhu cầu và ảnh hưởng
+### AC-06 — Baselines Are Released Contracts
 
 ```gherkin
-Given LMS đề nghị trạng thái REVOKED
-When Contract DRI tiếp nhận yêu cầu
-Then RFC ghi business need, alternatives, affected consumers và risks
-And không bắt đầu bằng sửa DTO public không có review
+Given v1 is supported in production
+When candidates alter OpenAPI or response behavior
+Then compatibility checks run against the pinned published v1 baseline
+And undeployed main branches never serve as the sole baseline
 ```
 
-### AC-08 — ADR phân biệt thiết kế và release
+### AC-07 — Change Requests Capture Need and Impact
 
 ```gherkin
-Given review chọn giữ v1 và tạo v2
-When ADR được accepted
-Then ADR ghi lý do, trade-offs và owner quyết định
-And release vẫn phải đạt security, compatibility và operational gates
+Given LMS requests a REVOKED status
+When the Contract DRI intakes the request
+Then the RFC records business need, alternatives, affected consumers, and risks
+And never begins by editing public DTOs without review
 ```
 
-### AC-09 — Request cũ hợp lệ còn hoạt động
+### AC-08 — ADRs Separate Design from Release
 
 ```gherkin
-Given v1 POST cho phép bỏ templateId
-When provider thêm v2 với request validation mới
-Then v1 vẫn chấp nhận request cũ hợp lệ theo contract
-And không ép client v1 thêm required field không báo trước
+Given review chooses preserving v1 and creating v2
+When the ADR is accepted
+Then the ADR records rationale, trade-offs, and decision owner
+And release still requires passing security, compatibility, and operational gates
 ```
 
-### AC-10 — V1 giữ required response field
+### AC-09 — Previously Valid Requests Still Succeed
 
 ```gherkin
-Given SDK v1 đọc certificateId như string
-When provider triển khai response v2 có field id
-Then response v1 tiếp tục có certificateId đúng contract
-And v2 được mô tả riêng với migration examples
+Given v1 POST permits omitting templateId
+When provider adds v2 with stricter request validation
+Then v1 continues accepting previously valid requests per contract
+And never forces unannounced required fields onto v1 clients
 ```
 
-### AC-11 — Enum output mới có consumer test
+### AC-10 — V1 Preserves Required Response Fields
 
 ```gherkin
-Given mobile v1 chỉ xử lý DRAFT và ISSUED
-When business thêm REVOKED
-Then consumer test phát hiện nhánh status chưa được xử lý
-And provider không cho rằng mở rộng enum luôn backward-compatible
+Given SDK v1 reads certificateId as a string
+When provider deploys v2 responses using field id
+Then v1 responses continue returning certificateId per contract
+And v2 is documented separately with migration examples
 ```
 
-### AC-12 — POST 202 không đồng nghĩa nghiệp vụ đã xong
+### AC-11 — New Output Enums Have Consumer Tests
 
 ```gherkin
-Given v2 nhận một yêu cầu cấp chứng chỉ bất đồng bộ
-When API trả 202 cùng operationId
-Then consumer biết request được accepted theo contract
-And không báo chứng chỉ đã ISSUED trước terminal success
+Given mobile v1 handles only DRAFT and ISSUED
+When business adds REVOKED
+Then consumer tests catch unhandled status branches
+And provider never assumes adding enums is always backward-compatible
 ```
 
-### AC-13 — Accepted operation đáp ứng cam kết durability
+### AC-12 — POST 202 Does Not Equal Business Completion
 
 ```gherkin
-Given POST trả 202 với operation O
-When worker hoặc API process restart
-Then O còn được truy vấn/khôi phục theo operation contract
-And accepted job không mất chỉ vì queue volatile
+Given v2 accepts certificate issuance asynchronously
+When API returns 202 with an operationId
+Then consumers know the request was accepted per contract
+And never show the certificate as ISSUED prior to terminal success
 ```
 
-### AC-14 — Idempotency bảo vệ một business intent
+### AC-13 — Accepted Operations Meet Durability Commitments
 
 ```gherkin
-Given caller POST với idempotency key K và mất response
-When caller retry cùng intent trong scope/TTL được hỗ trợ
-Then API đối soát hoặc trả kết quả tương ứng với intent ban đầu
-And không tạo chứng chỉ trùng do HTTP retry
+Given POST returns 202 with operation O
+When worker or API processes restart
+Then O remains queryable/recoverable per operation contract
+And accepted jobs never vanish inside volatile queues
 ```
 
-### AC-15 — Resource ID ổn định xuyên version
+### AC-14 — Idempotency Protects One Business Intent
 
 ```gherkin
-Given canonical certificate là cert_demo_8245
-When client GET qua v1 và v2
-Then hai representation nói về cùng logical certificate
-And hệ thống không sinh hai bản ghi chỉ vì khác URL
+Given caller POSTs with idempotency key K and loses the response
+When caller retries the same intent within supported scope/TTL
+Then API reconciles or replays the initial intent's outcome
+And never creates duplicate certificates from HTTP retries
 ```
 
-### AC-16 — Mọi version vẫn kiểm quyền tenant
+### AC-15 — Resource IDs Stay Consistent Across Versions
 
 ```gherkin
-Given caller tenant A không được phép đọc tenant B
-When caller thử GET cùng resource qua v1/v2
-Then mọi API adapter bảo vệ tenant/object permissions
-And không có phiên bản cũ cho phép vượt quyền
+Given canonical certificate cert_demo_8245
+When clients GET via v1 and v2
+Then both representations refer to the same logical certificate
+And the system never creates duplicate records solely due to URL differences
 ```
 
-### AC-17 — Thêm PII field phải review privacy
+### AC-16 — All Versions Enforce Tenant Permissions
 
 ```gherkin
-Given v2 đề xuất trả revocationReason có dữ liệu nhạy cảm
-When OpenAPI review diễn ra
-Then security/privacy và domain authority duyệt data visibility
-And không tự công bố trường chỉ vì JSON Schema valid
+Given caller in tenant A lacks access to tenant B
+When caller attempts GET on the same resource via v1 or v2
+Then every API adapter enforces tenant/object permissions
+And no legacy version permits authorization bypass
 ```
 
-### AC-18 — Cache được phân tách an toàn
+### AC-17 — Adding PII Fields Triggers Privacy Review
 
 ```gherkin
-Given response phụ thuộc API version và caller/tenant scope
-When gateway hoặc application cache dữ liệu
-Then policy phân biệt selected representation và authorization context
-And không trả response sai version hoặc tenant
+Given v2 proposes returning sensitive revocationReason data
+When OpenAPI review occurs
+Then security/privacy and domain authorities approve data visibility
+And fields are never published merely because JSON Schema validates
 ```
 
-### AC-19 — Provider test và CDC bổ sung nhau
+### AC-18 — Caches Partition Safely
 
 ```gherkin
-Given provider test cho v2 đã pass
-When release vẫn hỗ trợ SDK v1
-Then provider và consumer tests cho v1 đều được chạy
-And không suy mọi consumer tương thích chỉ từ provider v2 pass
+Given responses depend on API version and caller/tenant scope
+When gateways or applications cache data
+Then policies isolate selected representations and authorization contexts
+And never serve cross-version or cross-tenant responses
 ```
 
-### AC-20 — Coverage gap của consumer test phải hiển thị
+### AC-19 — Provider Tests and CDC Complement Each Other
 
 ```gherkin
-Given một partner offline không xuất bản CDC
-When report compatibility được tạo
-Then ghi rõ consumer chưa được kiểm thử và risk owner
-And CDC pass không được diễn giải là kiểm hết mọi client
+Given v2 provider tests pass
+When releases still support v1 SDKs
+Then both v1 provider and consumer tests execute
+And passing v2 provider tests never implies all consumers remain safe
 ```
 
-### AC-21 — Security regression chặn release
+### AC-20 — Consumer Test Coverage Gaps Are Visible
 
 ```gherkin
-Given schema diff và unit tests đều xanh
-When E2E kiểm thử phát hiện cross-tenant data exposure
-Then release bị chặn theo security policy
-And không dùng performance gain để bù cho data leak
+Given an offline partner publishes no CDC
+When generating compatibility reports
+Then untested consumers and risk owners are explicitly listed
+And CDC pass is never interpreted as covering every client
 ```
 
-### AC-22 — Breaking change không được phát hành im lặng
+### AC-21 — Security Regressions Block Release
 
 ```gherkin
-Given candidate xóa required response field v1
-When compatibility gate phát hiện regression
-Then yêu cầu khôi phục v1 hoặc migration/exception được phê duyệt
-And không mặc định cho release vì build thành công
+Given schema diffs and unit tests are green
+When E2E tests detect cross-tenant data exposure
+Then release is blocked per security policy
+And performance gains never waive data leaks
 ```
 
-### AC-23 — Unknown không tự trở thành compatible
+### AC-22 — Breaking Changes Never Ship Silently
 
 ```gherkin
-Given một behavior mới chưa có consumer/business evidence
-When review kết luận unknown risk
-Then có test, review hoặc exception theo policy
-And không tự coi unknown là PASS
+Given a candidate removes a required v1 response field
+When compatibility gates catch the regression
+Then v1 restoration or an approved migration/exception is required
+And builds never auto-release merely for compiling cleanly
 ```
 
-### AC-24 — API cũ không sunset theo cửa sổ ngắn
+### AC-23 — Unknown Never Auto-Becomes Compatible
 
 ```gherkin
-Given LMS có batch tháng và mobile có offline users
-When đánh giá bỏ v1 sau một tuần không thấy requests
-Then registry/expected cadence/owner được kiểm tra
-And không coi số liệu một tuần là đủ bằng chứng retired
+Given a new behavior lacks consumer/business evidence
+When review flags unknown risk
+Then tests, reviews, or policy-bound exceptions are required
+And unknown is never treated as PASS
 ```
 
-### AC-25 — Migration phải có kết quả nghiệp vụ
+### AC-24 — Legacy APIs Are Not Sunset Over Short Windows
 
 ```gherkin
-Given LMS đã gửi một GET thử qua v2
-When cập nhật migration registry
-Then chỉ đánh dấu workflow migrated nếu có bằng chứng theo tiêu chí công bố
-And một smoke GET không chứng minh async issuance đã hoàn tất
+Given LMS runs monthly batches and mobile has offline users
+When evaluating retiring v1 after one quiet week
+Then registries, expected cadences, and owners are checked
+And one week of metrics never suffices as retirement proof
 ```
 
-### AC-26 — Webhook owner và dedup contract rõ ràng
+### AC-25 — Migrations Require Business Completion Proof
 
 ```gherkin
-Given provider gửi certificate.issued event có eventId
-When network retry dẫn tới cùng event được gửi lặp
-Then receiver xử lý dedup và ack theo hợp đồng
-And producer/delivery/receiver owners đều được xác định
+Given LMS sent one test GET to v2
+When updating the migration registry
+Then workflows are marked migrated only upon published criteria proof
+And a smoke GET never proves async issuance completed
 ```
 
-### AC-27 — Event change được kiểm riêng REST schema
+### AC-26 — Webhook Ownership and Dedup Contracts Are Explicit
 
 ```gherkin
-Given REST GET vẫn trả đúng representation
-When event certificate.issued bị đổi field hoặc version
-Then webhook/event contract tests kiểm consumer đang dùng
-And không miễn review chỉ vì REST OpenAPI không đổi
+Given provider emits certificate.issued events with eventId
+When network retries duplicate deliveries
+Then receivers deduplicate and ACK per contract
+And producer, delivery, and receiver owners are all identified
 ```
 
-### AC-28 — SLO bao gồm terminal business outcome
+### AC-27 — Event Changes Are Tested Independently of REST Schemas
 
 ```gherkin
-Given POST 202 có admission latency tốt
-When đo end-to-end issuance SLO
-Then tính completion latency và terminal outcome riêng
-And không coi HTTP 202 nhanh nghĩa chứng chỉ được cấp đúng hạn
+Given REST GET responses remain unchanged
+When certificate.issued events change fields or versions
+Then webhook/event contract tests check active consumers
+And reviews are never skipped just because REST OpenAPI stayed unchanged
 ```
 
-### AC-29 — Incident đa service có điều phối chung
+### AC-28 — SLOs Include Terminal Business Outcomes
 
 ```gherkin
-Given LMS báo job PENDING quá deadline
-When incident được mở
-Then incident commander phân công API, queue, domain và consumer owners
-And một communications owner cập nhật đối tác theo bằng chứng
+Given POST 202 has fast admission latency
+When measuring end-to-end issuance SLOs
+Then completion latency and terminal outcomes are measured separately
+And fast 202s never imply certificates issued on time
 ```
 
-### AC-30 — Correlation IDs đúng vai trò
+### AC-29 — Multi-Service Incidents Have Shared Coordination
 
 ```gherkin
-Given một workflow có requestId, operationId, eventId và idempotency key
-When điều tra timeout hoặc duplicate delivery
-Then phân biệt attempt, job, event và business intent
-And không dùng operationId như chứng cứ authorization
+Given LMS reports jobs stuck PENDING past deadline
+When an incident opens
+Then the incident commander assigns API, queue, domain, and consumer owners
+And one communications owner updates partners using verified evidence
 ```
 
-### AC-31 — Rollback xem xét trạng thái dữ liệu mới
+### AC-30 — Correlation IDs Keep Distinct Roles
 
 ```gherkin
-Given v2 đã ghi business state REVOKED
-When release plan chuẩn bị rollback
-Then kiểm khả năng old code đọc new data và contingency
-And không giả định revert binary tự undo state hoặc side effects
+Given a workflow tracks requestId, operationId, eventId, and idempotency keys
+When debugging timeouts or duplicate deliveries
+Then attempts, jobs, events, and business intents remain distinct
+And operationId is never treated as proof of authorization
 ```
 
-### AC-32 — Quota thay đổi là rủi ro compatibility
+### AC-31 — Rollbacks Account for Newly Written Data States
 
 ```gherkin
-Given đối tác được cấp rate limit trong contract
-When platform đề xuất giảm quota hoặc concurrency
-Then API/product owner đánh giá tác động lên batch và client retries
-And thông báo/migration được thực hiện theo policy
+Given v2 wrote REVOKED business states
+When planning rollbacks
+Then verify older code handles new data alongside contingencies
+And never assume binary reverts undo state or side effects
 ```
 
-### AC-33 — Thông báo thay đổi có nội dung hành động
+### AC-32 — Quota Changes Are Compatibility Risks
 
 ```gherkin
-Given v1 sắp deprecated/sunset
-When owner thông báo cho affected consumers
-Then thông báo nêu API fields/behavior, timeline, sandbox, SDK và support
-And không chỉ gửi câu 'hãy nâng cấp sớm'
+Given partners hold contracted rate limits
+When platform proposes lowering quotas or concurrency
+Then API/product owners assess batch and client-retry impacts
+And notices/migrations follow policy
 ```
 
-### AC-34 — Exception được giới hạn và có hạn
+### AC-33 — Change Notices Are Actionable
 
 ```gherkin
-Given một đối tác chưa thể migrate kịp
-When migration DRI đề nghị hỗ trợ v1 ngoại lệ
-Then exception ghi consumer, operation, owner, expiry và mitigation
-And không miễn security controls hoặc chấp nhận data exposure
+Given v1 is scheduled for deprecation/sunset
+When owners notify impacted consumers
+Then notices detail API fields/behavior, timelines, sandboxes, SDKs, and support
+And never send vague "upgrade soon" emails
 ```
 
-### AC-35 — Quyết định phải truy vết và tái lập
+### AC-34 — Exceptions Are Scoped and Time-Bound
 
 ```gherkin
-Given một candidate v2 đã review và chuẩn bị release
-When auditor kiểm trạng thái
-Then có baseline, RFC/ADR, approvals, diff, tests, rollout và runbook
-And thấy rõ design-approved hay production-release-approved
+Given a partner cannot migrate on time
+When the migration DRI proposes a v1 exception
+Then the exception records consumer, operation, owner, expiry, and mitigation
+And never waives security controls or accepts data exposure
 ```
 
-## 38. Những hiểu lầm thường gặp
+### AC-35 — Decisions Are Traceable and Reproducible
 
-| Hiểu lầm | Rủi ro | Cách hiểu đúng |
+```gherkin
+Given a v2 candidate finishes review for release
+When auditors inspect status
+Then baselines, RFCs/ADRs, approvals, diffs, tests, rollouts, and runbooks exist
+And design-approved is clearly separated from production-release-approved
+```
+
+## 38. Common Misconceptions
+
+| Misconception | Risk | Reality |
 | --- | --- | --- |
-| “Ai code endpoint là người tự quyết contract.” | Đổi schema không tham vấn domain/consumer. | Một DRI phối hợp quyền quyết định từng nhóm. |
-| “Gateway sở hữu API vì URL nằm ở gateway.” | Bỏ trống business semantics. | Gateway sở hữu edge, contract owner sở hữu giao diện công bố. |
-| “Domain đổi database field là API đổi theo.” | Public contract gãy. | Adapter ổn định representation theo version. |
-| “Mọi người cùng A mới công bằng.” | Không có quyết định cuối. | Một A cho mỗi quyết định, nhiều C/R tùy cần. |
-| “Có quyền merge OpenAPI là được release.” | Không có compatibility gate. | Design authority khác release approval. |
-| “OpenAPI mô tả hết hợp đồng.” | Quên side effects, timing và data rights. | Schema + semantics docs + SLO + tests. |
-| “Provider v2 test xanh đủ cho v1.” | SDK cũ hỏng. | Tests cho mọi version được hỗ trợ. |
-| “Thêm output enum luôn tương thích.” | Exhaustive switch crash. | CDC/SDK và unknown-state handling. |
-| “201 sang 202 chỉ là performance optimization.” | Accepted bị nhầm completed. | New async contract và status resource. |
-| “202 bảo đảm job bền vững tự động.” | Worker restart làm mất job. | Durable admission theo cam kết. |
-| “Hai URI version là hai tài nguyên nghiệp vụ.” | Duplicate certificate. | Canonical identity và adapters. |
-| “Client có quyền phủ quyết vô thời hạn.” | Hệ thống không thể tiến hóa. | Support policy, risk review, escalation. |
-| “Cần giữ lỗ hổng để tương thích.” | Data breach. | Security priority, controlled migration. |
-| “Rollback code hoàn tác business state.” | Mất dữ liệu/side effects. | Expand–migrate–contract, contingency. |
-| “Webhook chỉ là implementation detail.” | Event consumer gãy. | Event contract owner, schema và dedup. |
-| “Không có GET nghĩa không còn consumer.” | Webhook-only/batch/DR bị bỏ quên. | Registry, expected cadence, business evidence. |
-| “Quota chỉ là hạ tầng, đổi thoải mái.” | 429 làm batch fail. | Operational compatibility review. |
-| “SRE 200 nghĩa business operation hoàn tất.” | 202 job vẫn pending. | Terminal success metrics. |
-| “Mỗi đội test phần mình đủ rồi.” | Lỗi nằm ở ranh giới. | Shared E2E journeys với owners rõ. |
-| “Deprecation header đủ thông báo.” | Offline/batch bỏ lỡ. | Owner outreach, docs, portal và SDK. |
-| “ADR accepted nghĩa có thể deploy.” | Design review lẫn release gate. | Separate sign-offs và evidence. |
-| “Một GET v2 là migration done.” | Critical POST vẫn v1. | Verify toàn bộ workflow. |
-| “Có thể gửi token vào ticket cho nhanh.” | Lộ credential. | Redaction và correlation ID. |
+| "Whoever codes the endpoint decides the contract." | Schema changes without consulting domain/consumers. | One DRI coordinates per-team decision authority. |
+| "Gateway owns the API since URLs sit there." | Business semantics left unowned. | Gateway owns the edge; contract owner owns the published interface. |
+| "Domain changed a DB column so the API changes too." | Public contracts shatter. | Adapters stabilize versioned representations. |
+| "Everyone being Accountable is fair." | No one makes final calls. | One A per decision, multiple C/R as needed. |
+| "OpenAPI merge permission equals release right." | Zero compatibility gates. | Design authority differs from release approval. |
+| "OpenAPI captures the entire contract." | Omits side effects, timing, and data rights. | Schema + semantic docs + SLOs + tests. |
+| "Green v2 provider tests cover v1 too." | Legacy SDKs crash. | Test every supported version. |
+| "Adding output enums is always compatible." | Exhaustive switches break. | CDC/SDK tests and unknown-state handling. |
+| "201 to 202 is just a performance optimization." | Accepted confused with completed. | New async contract and status resources. |
+| "202 guarantees job durability automatically." | Worker restarts drop jobs. | Explicit durable admission per commitments. |
+| "Two version URIs mean two business resources." | Duplicate certificates. | Canonical identity and adapters. |
+| "Clients hold perpetual veto rights." | Systems stagnate forever. | Support policies, risk reviews, escalation. |
+| "Keep flaws for backward compatibility." | Data breaches. | Security takes priority with controlled migrations. |
+| "Code rollbacks undo business state." | Lost data/side effects. | Expand–migrate–contract and contingencies. |
+| "Webhooks are just implementation details." | Event consumers break. | Event contract owners, schemas, and dedup. |
+| "No GETs means no remaining consumers." | Webhooks/batches/DR setups forgotten. | Registries, expected cadences, business proof. |
+| "Quotas are just infra, tweak freely." | 429s break batches. | Operational compatibility reviews. |
+| "SRE 200 means business work succeeded." | 202 jobs still pending. | Terminal success metrics. |
+| "Each team testing its slice suffices." | Bugs hide at boundaries. | Shared E2E journeys with clear owners. |
+| "Deprecation headers alone notify enough." | Offline/batch clients miss them. | Owner outreach, docs, portals, SDKs. |
+| "ADR accepted means ready to deploy." | Confuses design review with release gate. | Separate sign-offs and evidence. |
+| "One v2 GET means migration finished." | Critical POSTs remain on v1. | Verify full workflows. |
+| "Paste tokens into tickets to debug faster." | Credential leaks. | Redaction and correlation IDs. |
 
-## 39. Checklist trước khi chấp thuận thay đổi hợp đồng liên nhóm
+## 39. Pre-Approval Checklist for Cross-Team Contract Changes
 
-- [ ] Có **contract owner, DRI, domain authority, platform owner, consumer owner và on-call** rõ ràng.
-- [ ] RACI gán A/R/C/I cho những quyết định cần thiết; không có trách nhiệm bị bỏ trống.
-- [ ] Có kế hoạch thay owner/escalation khi team tái tổ chức.
-- [ ] Contract registry ghi versions, published spec, environment, SLO, support và consumers.
-- [ ] Không lưu raw token, secrets hoặc PII trong registry/RFC/ADR/telemetry.
-- [ ] Có problem statement và business requirement thật, không chỉ đổi tên field vì thẩm mỹ.
-- [ ] RFC ghi alternatives, affected endpoints, stakeholders, risks và migration timeline.
-- [ ] Có baseline published/deployed được pin đúng version.
-- [ ] Đã phân tích **request, response, behavior, security, operational compatibility**.
-- [ ] Đã kiểm field required/optional, nullability, enum, data type, timezone, units, defaults.
-- [ ] Đã đánh giá HTTP status, error codes, headers, content negotiation, links, caching.
-- [ ] Đã đánh giá idempotency, timeout, retries, 201/202, operation status, events/webhooks.
-- [ ] Domain authority xác nhận state transitions và data source-of-truth.
-- [ ] Security/privacy authority xác nhận tenant/object permissions và data classification.
-- [ ] Không có đường bypass qua API version cũ hoặc shared cache sai identity.
-- [ ] OpenAPI/schema docs, examples, SDK hướng dẫn cùng đúng contract version.
-- [ ] ADR ghi quyết định, rationale, trade-offs, open questions và owner chốt.
-- [ ] Consumer owners/SDK owners đã có kênh review, thời hạn và escalation.
-- [ ] Có provider contract tests và compatibility diff với published baseline.
-- [ ] Có CDC/SDK compatibility tests cho consumer quan trọng; coverage gaps được ghi.
-- [ ] Có E2E và negative tests cho auth, wrong tenant, cache, rate limit, 5xx/timeout.
-- [ ] Có test durable job admission và terminal result nếu dùng async 202.
-- [ ] Có test idempotent retry và không tạo duplicate business side effects.
-- [ ] Có test event/webhook schema, signature, duplicate delivery và receiver handling.
-- [ ] Release gate chặn breaking chưa phê duyệt, security regression và unknown risks.
-- [ ] Waivers/exception có operation, impacted consumers, owner, expiry, mitigation.
-- [ ] Có phương án expand–migrate–contract cho storage/event schema, deploy lệch nhịp.
-- [ ] Có v1/v2 routing, data adapters, rollback/contingency cho dữ liệu đã commit.
-- [ ] Có migration guide, sandbox và test fixtures cho affected consumers.
-- [ ] Có inventory client offline, batch theo tháng/quý và DR-only.
-- [ ] Có chính sách deprecation/sunset và nhiều kênh thông báo được phê duyệt.
-- [ ] Có tiêu chí **business workflow migrated**, không chỉ một request v2.
-- [ ] Có rollout/canary, quotas, SLO/error budget và stop/rollback criteria.
-- [ ] Có request ID, trace ID, operation ID, event ID và cách liên kết an toàn.
-- [ ] Có incident commander, communications owner và on-call runbook xuyên service.
-- [ ] Có consumer-facing support contact không buộc đối tác hiểu nội bộ hệ thống.
-- [ ] Có kế hoạch đối soát third-party dependencies và vendor error mapping.
-- [ ] Có version telemetry, p95/p99, error ratio, 429, job completion và quota.
-- [ ] Có biên bản go/no-go, release evidence và người chịu trách nhiệm cuối.
-- [ ] Chưa nhầm kỹ thuật WRITE PASS với Content QA chuyên môn hoặc publish.
+- [ ] Clear **contract owner, DRI, domain authority, platform owner, consumer owner, and on-call**.
+- [ ] RACI assigns A/R/C/I across key decisions with zero gaps.
+- [ ] Owner handoff/escalation plans handle team reorganizations.
+- [ ] Contract registry logs versions, published specs, environments, SLOs, support, and consumers.
+- [ ] Zero raw tokens, secrets, or PII stored in registries/RFCs/ADRs/telemetry.
+- [ ] Genuine problem statements and business requirements justify changes beyond cosmetic renames.
+- [ ] RFCs record alternatives, impacted endpoints, stakeholders, risks, and migration timelines.
+- [ ] Published/deployed baseline is pinned to an exact version.
+- [ ] Analyzed **request, response, behavior, security, and operational compatibility**.
+- [ ] Verified required/optional fields, nullability, enums, types, timezones, units, and defaults.
+- [ ] Evaluated HTTP statuses, error codes, headers, content negotiation, links, and caching.
+- [ ] Evaluated idempotency, timeouts, retries, 201/202, operation status, and events/webhooks.
+- [ ] Domain authority signed off on state transitions and data sources of truth.
+- [ ] Security/privacy authority signed off on tenant/object permissions and data classification.
+- [ ] Zero authorization bypasses via legacy API versions or mis-partitioned shared caches.
+- [ ] OpenAPI/schema docs, examples, and SDK guides align with exact contract versions.
+- [ ] ADRs record decisions, rationale, trade-offs, open questions, and final owners.
+- [ ] Consumer/SDK owners had clear review channels, deadlines, and escalations.
+- [ ] Provider contract tests and compatibility diffs run against published baselines.
+- [ ] CDC/SDK compatibility tests cover key consumers; coverage gaps are logged.
+- [ ] E2E and negative tests cover auth, wrong tenants, caches, rate limits, and 5xx/timeouts.
+- [ ] Async 202 flows test durable job admission and terminal outcomes.
+- [ ] Tests verify idempotent retries produce zero duplicate business side effects.
+- [ ] Tests verify event/webhook schemas, signatures, duplicate deliveries, and receiver handling.
+- [ ] Release gates block unapproved breaking changes, security regressions, and unknown risks.
+- [ ] Waivers/exceptions specify operation, impacted consumers, owner, expiry, and mitigation.
+- [ ] Expand–migrate–contract plans handle storage/event schemas and staggered deployments.
+- [ ] Routing, data adapters, and rollbacks/contingencies cover already-committed data.
+- [ ] Migration guides, sandboxes, and fixtures exist for affected consumers.
+- [ ] Inventories track offline clients, monthly/quarterly batches, and DR-only setups.
+- [ ] Approved deprecation/sunset policies use multi-channel notifications.
+- [ ] Criteria require **migrated business workflows**, not a single v2 ping.
+- [ ] Rollouts/canaries include quotas, SLOs/error budgets, and stop/rollback criteria.
+- [ ] Request IDs, trace IDs, operation IDs, and event IDs correlate safely.
+- [ ] Incident commanders, communications owners, and cross-service runbooks exist.
+- [ ] Consumer-facing support contacts hide internal org charts from partners.
+- [ ] Plans cover third-party dependency reconciliation and vendor error mappings.
+- [ ] Telemetry tracks resolved versions, p95/p99, error ratios, 429s, job completions, and quotas.
+- [ ] Go/no-go records, release evidence, and final accountable sign-offs exist.
+- [ ] Technical test passes are not confused with domain QA or final publish approvals.
 
-**Ghi nhớ:** Ở ranh giới nhiều hệ thống, **API contract cần một đầu mối chịu trách nhiệm cuối cùng nhưng không thể được thay đổi tùy tiện bởi một nhóm đơn lẻ**. Domain quyết định sự thật nghiệp vụ; API owner chịu trách nhiệm schema, HTTP, version và tính tương thích; gateway, security, SRE và consumer sở hữu phần thực thi được phân công. Cơ chế phối hợp hiệu quả gồm **contract inventory, DRI/RACI, RFC/ADR, published baseline, provider–consumer tests, release gate, migration, truyền thông và incident ownership**. Mục tiêu là giúp các nhóm tiến hóa độc lập **mà không phá consumer còn được hỗ trợ, không đánh đổi bảo mật, dữ liệu, độ tin cậy và khả năng tương thích**.
-
-
-
+**Remember:** At multi-system boundaries, **an API contract needs one ultimate accountable owner yet cannot be changed arbitrarily by one isolated team**. Domains decide business truth; API owners own schemas, HTTP, versions, and compatibility; gateways, security, SRE, and consumers own their assigned execution pieces. Effective coordination combines **contract inventories, DRIs/RACI, RFCs/ADRs, published baselines, provider–consumer tests, release gates, migrations, outreach, and incident ownership**. The goal is enabling teams to evolve independently **without breaking supported consumers or trading away security, data integrity, reliability, and compatibility**.

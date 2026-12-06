@@ -1,57 +1,57 @@
-# Liên hệ health với waves, hook và điều kiện chờ trong quy trình triển khai
+# Connecting Health with Waves, Hooks, and Wait Conditions in Deployment Workflows
 
-Trong Argo CD, thứ tự áp dụng chỉ là một phần của quy trình triển khai. Một tài nguyên được gửi tới Kubernetes chưa chắc đã sẵn sàng để bước sau sử dụng. Health, sync wave và hook cùng xác định một operation được phép đi tiếp lúc nào, đang chờ điều kiện gì và phải kết thúc ra sao khi gặp lỗi.
+In Argo CD, application order is only part of the deployment workflow. Sending a resource to Kubernetes does not guarantee it is ready for the next step to use. Health, sync waves, and hooks together determine when an operation may advance, what conditions it waits on, and how it must finish on failure.
 
-Bài học thuộc chương **Sức khỏe ứng dụng** của module **DEVOPS_ARGO_CD**, tập trung vào cách thiết kế các bước chờ có ý nghĩa và tránh vòng phụ thuộc. Bạn sẽ liên hệ phase với wave, dùng health làm điều kiện hội tụ và xây một quy trình lab có bước trước sync, workload chính và kiểm tra sau triển khai.
+This lesson belongs to the **Application Health** chapter of module **DEVOPS_ARGO_CD**, focusing on designing meaningful wait steps and avoiding dependency cycles. You will connect phases with waves, use health as a convergence gate, and build a lab workflow with pre-sync checks, a main workload, and post-deployment verification.
 
-## 1. Ba câu hỏi để đọc một bước triển khai
+## 1. Three questions for reading a deployment step
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question it answers | Example |
 |---|---|---|
-| Phase | Bước này thuộc giai đoạn nào của operation? | `PreSync`, `Sync`, `PostSync` |
-| Wave | Trong cùng giai đoạn, nhóm thứ tự nào được xử lý trước? | `-1`, `0`, `1` |
-| Điều kiện hoàn thành/health | Đã đủ điều kiện để bước tiếp theo tiếp tục chưa? | Job hoàn thành, Deployment hội tụ, CR báo Ready |
+| Phase | Which stage of the operation does this step belong to? | `PreSync`, `Sync`, `PostSync` |
+| Wave | Within the same stage, which ordering group runs first? | `-1`, `0`, `1` |
+| Completion/health condition | Are criteria met for the next step to proceed? | Job completes, Deployment converges, CR reports Ready |
 
-Một annotation wave không tự tạo ra một phép kiểm tra nghiệp vụ. Một health check cũng không tự xây được toàn bộ đồ thị dependency. Thiết kế cần diễn đạt đủ cả thứ tự lẫn điều kiện của những bước phụ thuộc nhau.
+A wave annotation does not create a business check by itself. A health check does not automatically construct a full dependency graph either. The design must express both ordering and readiness conditions across dependent steps.
 
-Ví dụ ý định:
+Example intent:
 
 ```text
-Kiểm tra điều kiện đã có
-    → áp dụng cấu hình nền
-    → triển khai workload và chờ hội tụ
-    → tạo bước kiểm tra qua Service
-    → ghi nhận kết quả operation
+Verify prerequisites exist
+    → apply baseline configuration
+    → deploy workload and wait for convergence
+    → run verification step through Service
+    → record operation outcome
 ```
 
-## 2. Phase được xét trước wave
+## 2. Phase is evaluated before wave
 
-Các phase thường dùng cho triển khai:
+Commonly used deployment phases:
 
-| Phase | Mục đích thường gặp |
+| Phase | Common purpose |
 |---|---|
-| `PreSync` | Hook kiểm tra hoặc chuẩn bị trước khi áp dụng tài nguyên chính |
-| `Sync` | Tài nguyên ứng dụng và hook thuộc giai đoạn triển khai chính |
-| `PostSync` | Kiểm tra sau khi các điều kiện sync và health cần thiết đã đạt |
-| `SyncFail` | Hook xử lý tình huống operation thất bại |
+| `PreSync` | Hook for checks or prep before applying main resources |
+| `Sync` | Application resources and hooks in the main deployment stage |
+| `PostSync` | Verification after required sync and health criteria are met |
+| `SyncFail` | Hook handling failed operation cleanup/notification |
 
-Resource không khai báo hook thường thuộc luồng sync chính. `Skip` biểu đạt resource không được áp dụng theo cơ chế đó; các hook xóa Application có vòng đời riêng ngoài phạm vi phát hành chính của bài.
+Resources without hook annotations belong to the main sync flow. `Skip` indicates a resource is excluded from that sync mechanism; Application deletion hooks have their own lifecycle outside this lesson's main release flow.
 
-Argo CD sắp xếp theo phase trước, rồi wave, sau đó các tiêu chí như kind và name. Wave thấp được xét trước wave cao trong cùng phase. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Argo CD orders by phase first, then wave, then criteria such as kind and name. Lower waves are processed before higher waves within the same phase. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-Vì vậy:
+Therefore:
 
 ```text
 PreSync, wave 10
-    vẫn ở trước
+    still runs before
 Sync, wave -100
 ```
 
-Giảm wave của một Secret thông thường không đưa nó ra trước một Job PreSync nếu cả hai vẫn ở hai phase khác nhau. Đây là nguyên nhân hay gặp khi bootstrap lần đầu thất bại nhưng sync lại trong môi trường đã có tài nguyên cũ dường như chạy được.
+Lowering the wave on a regular Secret will not move it ahead of a PreSync Job because the two sit in different phases. This is a common reason an initial bootstrap fails while re-syncing in an environment with pre-existing resources seems to work.
 
-## 3. Wave phân nhóm thứ tự, health tạo điều kiện đi tiếp
+## 3. Waves group order; health gates progression
 
-Khai báo wave trên resource:
+Declaring a wave on a resource:
 
 ```yaml
 metadata:
@@ -59,31 +59,31 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 ```
 
-Giá trị annotation là chuỗi biểu diễn số nguyên. Không cần đánh số liên tiếp; chọn các mức đủ để người đọc hiểu quan hệ phụ thuộc.
+The annotation value is a string representing an integer. Numbers do not need to be consecutive; pick intervals clear enough for readers to understand dependencies.
 
-Một thiết kế minh họa trong cùng phase Sync:
+An illustrative design within the Sync phase:
 
-| Wave | Resource | Điều kiện cần cho bên sử dụng |
+| Wave | Resource | Condition required by consumers |
 |---|---|---|
-| `-1` | ConfigMap cấu hình | Dữ liệu cấu hình có mặt theo khai báo |
-| `0` | Deployment | Workload hội tụ theo health check |
-| `1` | Tài nguyên hoặc bước phụ thuộc workload | Điều kiện bước trước đã đạt |
+| `-1` | ConfigMap configuration | Configuration data present as declared |
+| `0` | Deployment | Workload converged per health check |
+| `1` | Dependent resource or step | Previous step conditions met |
 
-Nếu resource ở wave trước vẫn không khỏe theo tiêu chí mà operation sử dụng, các bước sau có thể chưa được xử lý. Đừng xem wave chỉ như thứ tự gửi request cách nhau một khoảng sleep cố định.
+If a resource in an earlier wave is not yet healthy per the criteria used by the operation, later waves may wait before processing. Do not treat waves like sending requests separated by a fixed sleep interval.
 
-Argo CD có khoảng trễ giữa các wave để controller khác có thời gian phản ứng; giá trị này không thay thế kiểm tra sẵn sàng của ứng dụng. Không tăng wave delay để che một health check sai hợp đồng.
+Argo CD includes a delay between waves to give other controllers time to react; this setting does not replace application readiness checks. Do not increase wave delay to mask a misconfigured health check contract.
 
-### Tài nguyên không có health check không tự thành phép kiểm tra dependency
+### Resources without health checks do not become dependency checks
 
-Một ConfigMap tồn tại chưa chứng minh server đã đọc cấu hình. Một Custom Resource được apply chưa chắc operator của nó đã tạo xong hệ thống phía sau nếu chưa có logic health phù hợp.
+A ConfigMap existing does not prove a server loaded the config. A Custom Resource being applied does not guarantee its operator finished provisioning the backend system unless suitable health logic exists.
 
-Khi cần “chờ database thật sự sẵn sàng”, xác định status/condition hoặc bước kiểm tra phản ánh đúng yêu cầu đó. Không đặt một CR vào wave âm rồi mặc định mọi tài nguyên ngoài cluster đã sẵn sàng.
+When you need to "wait until the database is truly ready," identify the status/condition or verification step reflecting that requirement. Do not place a CR in a negative wave and assume external resources are ready.
 
-## 4. Hook Job hoàn thành khác với service chạy liên tục
+## 4. Hook Job completion differs from long-running services
 
-Job là mô hình phù hợp với tác vụ có điểm kết thúc: kiểm tra, migration có giới hạn hoặc smoke test. Pod của Job có thể đang Running nhưng hook vẫn chưa hoàn thành; cần trạng thái thành công hoặc thất bại của công việc.
+Jobs fit finite tasks: checks, bounded migrations, or smoke tests. A Job's Pod may be Running while the hook has not finished; completion or failure status of the work is required.
 
-Ví dụ hook:
+Hook example:
 
 ```yaml
 apiVersion: batch/v1
@@ -106,110 +106,110 @@ spec:
           args: ["check-prerequisites"]
 ```
 
-Image và giao diện lệnh là hợp đồng minh họa, cần thay bằng công cụ thật của đội. Lệnh phải kết thúc với mã phù hợp kết quả kiểm tra; một script ghi lỗi rồi vẫn trả `0` sẽ cung cấp bằng chứng sai cho cả Job và Argo CD.
+The image and command interface represent an illustrative contract; replace with your team's real tooling. The command must exit with a code matching the check result; a script that logs an error and exits `0` feeds false evidence to both the Job and Argo CD.
 
-Kubernetes Job có cơ chế retry và deadline của nó. `backoffLimit` điều khiển giới hạn thử lại; `activeDeadlineSeconds` giới hạn thời gian chạy của Job theo cơ chế Kubernetes. [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
+Kubernetes Jobs have their own retry and deadline mechanics. `backoffLimit` controls retry limits; `activeDeadlineSeconds` bounds Job execution time in Kubernetes. [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
 
-Hook cần có tính lặp an toàn. Sync lại hoặc retry không được tạo tác dụng phụ không kiểm soát như áp migration hai lần, gửi giao dịch mới hoặc xóa thêm dữ liệu.
+Hooks must be idempotent. Re-syncing or retrying must not cause uncontrolled side effects such as applying a migration twice, sending duplicate transactions, or deleting extra data.
 
-## 5. PostSync có điều kiện vào, không phải chỗ đặt mọi công việc cuối file
+## 5. PostSync has entry conditions, not a dumping ground for late tasks
 
-PostSync chỉ được thực hiện sau khi những điều kiện sync và health theo cơ chế triển khai đã đạt. Nó thích hợp để kiểm tra ứng dụng sau khi workload sẵn sàng theo health của Argo CD.
+PostSync runs only after sync and health conditions required by the deployment flow are satisfied. It suits verifying the app after the workload is ready per Argo CD health.
 
-Một dependency hợp lệ:
+A valid dependency:
 
 ```text
-Deployment đạt health
-    → PostSync gọi API kiểm tra
+Deployment reaches health
+    → PostSync calls verification API
 ```
 
-Một vòng phụ thuộc cần tránh:
+A dependency cycle to avoid:
 
 ```mermaid
 flowchart LR
-    A[Deployment chờ dữ liệu để Ready] --> B[PostSync tạo dữ liệu]
-    B --> C[PostSync chờ Deployment Healthy mới được chạy]
+    A[Deployment waits on data to become Ready] --> B[PostSync creates data]
+    B --> C[PostSync waits for Deployment Healthy before running]
     C --> A
 ```
 
-Nếu dữ liệu là điều kiện bắt buộc của readiness, bước tạo dữ liệu cần được thiết kế trước hoặc trong luồng thích hợp. Đặt nó vào PostSync khiến operation chờ một điều kiện mà chính bước chưa được chạy mới có thể tạo ra.
+If data is a prerequisite for readiness, data creation must be designed earlier or in the proper flow. Putting it in PostSync makes the operation wait on a condition that only the blocked step can produce.
 
-Tương tự, Job PreSync không thể dựa vào Service chỉ được tạo ở phase Sync của lần cài đầu. Giá trị wave nhỏ hơn của Service không vượt qua ranh giới phase.
+Likewise, a PreSync Job cannot rely on a Service created during Sync on initial install. A lower wave number on the Service cannot cross phase boundaries.
 
-## 6. Vẽ dependency trước khi gán số wave
+## 6. Map dependencies before assigning wave numbers
 
-Đề xuất lập bảng cho từng bước:
+Consider listing each step in a table:
 
-| Bước | Cần gì trước? | Điều kiện hoàn thành | Nếu lỗi thì làm gì? |
+| Step | What is needed first? | Completion criteria | What if it fails? |
 |---|---|---|---|
-| Preflight | Credential và hạ tầng đã có | Kết quả kiểm tra rõ ràng | Dừng trước triển khai chính |
-| Cấu hình nền | Nguồn render hợp lệ | Resource đúng có thể được quan sát | Sửa source hoặc quyền |
-| Workload | Config/Secret và dependency bắt buộc | Rollout/health đúng generation | Điều tra Pod/controller |
-| Smoke test | Đường truy cập cần thử đã tồn tại | Phản hồi và version đúng | Ghi lỗi operation, thực hiện runbook |
+| Preflight | Credentials and infra exist | Explicit check result | Stop before main rollout |
+| Baseline config | Valid rendered source | Right resources observable | Fix source or permissions |
+| Workload | Required Config/Secret and dependencies | Rollout/health for right generation | Inspect Pods/controller |
+| Smoke test | Target access path exists | Expected response and version | Record operation error, follow runbook |
 
-Sau đó mới gán phase và wave. Những bước không có dependency thực sự có thể ở cùng nhóm; đánh số mọi resource thành một chuỗi dài làm tăng phụ thuộc mà không đem lại giá trị rõ ràng.
+Assign phases and waves afterward. Steps with no real dependency can share a group; numbering every single resource into a long chain adds coupling without clear value.
 
-Mỗi cạnh trong đồ thị nên có lý do quan sát được: “B cần A đã Available” tốt hơn “A thường mất khoảng 20 giây”. Thời gian chờ hữu hạn vẫn cần, nhưng không thay thế điều kiện.
+Every edge in the graph should have an observable reason: "B needs A Available" beats "A usually takes 20 seconds." Bounded timeouts remain necessary, though they never replace conditions.
 
-## 7. Health check là hợp đồng của gate
+## 7. Health checks form the gate contract
 
-Argo CD đọc health theo loại tài nguyên và custom health đang được cấu hình. Với CRD, logic cần dựa vào status mà operator công bố và phân biệt trạng thái của cấu hình hiện tại với trạng thái cũ, chẳng hạn qua observedGeneration khi hợp đồng có field đó. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
+Argo CD evaluates health by resource kind and configured custom health rules. For CRDs, logic must rely on operator-published status and distinguish current configuration state from stale state, e.g., via `observedGeneration` when supported by the contract. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
 
-Hai sai lệch nguy hiểm:
+Two dangerous deviations:
 
-- **Báo khỏe quá sớm:** bước sau bắt đầu khi dependency chưa sẵn sàng.
-- **Không bao giờ báo khỏe dù đã đạt yêu cầu:** wave/hook về sau bị chặn vô hạn hoặc tới timeout.
+- **Reporting healthy too early:** downstream steps start before dependencies are ready.
+- **Never reporting healthy despite meeting requirements:** downstream waves/hooks block indefinitely or time out.
 
-Không sửa health check thành luôn Healthy chỉ để operation đi tiếp. Nếu controller không thể cung cấp tín hiệu phù hợp, cần thiết kế gate hoặc bước kiểm tra khác có chủ đích.
+Do not force a health check to always return Healthy just to unblock an operation. If a controller cannot provide suitable signals, design an explicit gate or verification step.
 
-Với app-of-apps, đối tượng Application con là một resource trong Application cha. Annotation wave trên các Application con chưa tự bảo đảm cha hiểu health của workload bên trong nếu health của Application CR chưa được cấu hình đúng. Thiết kế đồng bộ xuyên ứng dụng phải kiểm chứng hợp đồng đó, không chỉ nhìn các số wave.
+With app-of-apps, child Applications are resources inside the parent Application. Wave annotations on child Applications do not guarantee the parent understands inner workload health unless health checks for the Application CR are properly configured. Cross-application orchestration designs must verify that contract rather than relying on wave numbers alone.
 
-## 8. Giới hạn thời gian ở mỗi lớp
+## 8. Bounded timeouts at each layer
 
-| Giới hạn | Điều khiển phần nào? | Cần làm rõ khi hết thời gian |
+| Limit | What it controls | What to clarify on expiration |
 |---|---|---|
-| Timeout một request kiểm tra | Một lần HTTP/API call | Request lỗi gì, có retry phù hợp không? |
-| Deadline và retry Job | Tác vụ hook trong Kubernetes | Job đã Failed, còn Pod nào, tác dụng phụ đã xảy ra? |
-| Deadline tiến độ workload | Controller báo tiến trình rollout | Workload thiếu tiến độ ở bước nào? |
-| Timeout lệnh chờ | Client hoặc pipeline | Client dừng chờ, trạng thái operation/resource hiện tại ra sao? |
+| Single check request timeout | One HTTP/API call | What failed, and is a retry appropriate? |
+| Job deadline and retries | Hook task in Kubernetes | Has Job Failed, any Pods left, what side effects occurred? |
+| Workload progress deadline | Controller reporting rollout progress | Which step stalled workload progress? |
+| Wait command timeout | Client or pipeline | Client stopped waiting; what is current operation/resource state? |
 
-Một timeout ở CLI không có nghĩa mọi Job hoặc thay đổi ngoài cluster đã được dừng hay hoàn tác. Runbook cần kiểm tra trạng thái thực của tác vụ trước khi thử lại.
+A CLI timeout does not mean cluster Jobs or external changes were halted or rolled back. Runbooks must verify actual task state before retrying.
 
-Lệnh chờ có thể nêu điều kiện rõ:
+A wait command can specify explicit conditions:
 
 ```bash
 argocd app wait wave-health-lab --sync --health --operation --timeout 300
 ```
 
-Lệnh này không thay thế deadline nội bộ của Job hoặc logic retry request. Dùng thời gian chờ hữu hạn để pipeline kết thúc có lý do và để người vận hành nhận được bằng chứng hữu ích. [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/).
+This command does not replace internal Job deadlines or request retry logic. Use finite timeouts so pipelines exit for clear reasons and operators receive actionable evidence. [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/).
 
-## 9. Vòng đời hook và giữ bằng chứng lỗi
+## 9. Hook lifecycle and preserving failure evidence
 
-Với hook có tên cố định, policy như:
+For fixed-name hooks, a policy like:
 
 ```yaml
 argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
 ```
 
-giúp quản lý tài nguyên giữa các lần chạy và dọn theo kết quả thành công. Chính sách cleanup cần được thiết kế cùng nơi giữ log. Nếu hook đã được xóa, người trực sự cố vẫn cần cách tra được kết quả đã xảy ra.
+manages resources across runs and cleans up on success. Cleanup policies must be designed alongside log retention. Once a hook is deleted, on-call engineers still need a way to look up what happened.
 
-Không kết hợp nhiều bộ dọn độc lập với TTL quá ngắn khi chưa thử toàn bộ operation. Argo CD cần quan sát kết quả hook để quyết định bước tiếp theo; tài nguyên biến mất sớm có thể làm việc đánh giá khó hiểu.
+Avoid combining multiple independent cleaners with overly short TTLs before testing the full operation. Argo CD must observe the hook's result to decide the next step; prematurely vanishing resources make evaluation confusing.
 
-Các resource hỗ trợ như ServiceAccount hoặc ConfigMap không có điểm kết thúc công việc giống Job. Nếu một hook cần chúng xuyên suốt nhiều bước, quản lý chúng như tài nguyên ổn định phù hợp có thể rõ ràng hơn việc dùng cleanup của hook không được hiểu đầy đủ.
+Supporting resources like ServiceAccounts or ConfigMaps have no task completion state like Jobs. If a hook needs them across multiple runs, managing them as regular stable resources can be clearer than poorly understood hook cleanup.
 
-### Hook lỗi không có nghĩa tự rollback
+### A failing hook does not mean auto-rollback
 
-PostSync smoke test thất bại có thể làm operation thất bại trong khi workload mới đã được áp dụng và vẫn chạy. Ghi nhận trạng thái lỗi không tự đảo ngược image, schema dữ liệu hay tác dụng phụ của bước trước.
+A failing PostSync smoke test can fail the operation while the new workload has already been applied and remains running. Recording an operation error does not reverse images, schema changes, or prior side effects.
 
-Kế hoạch phát hành cần quyết định tiếp theo: sửa tiến, thay cấu hình về bản đã biết, hoặc xử lý dữ liệu theo runbook. Không đặt “Job lỗi” bằng “cluster đã trở lại trạng thái cũ”.
+Release plans must define the next step: roll forward, revert configuration to a known-good state, or remediate data per runbook. Never equate "Job failed" with "cluster returned to its old state."
 
-## 10. Lab triển khai có ba phase và nhiều wave
+## 10. Lab: deployment with three phases and multiple waves
 
-Lab dưới đây chỉ dùng dữ liệu công khai và HTTP server thử nghiệm. Chuẩn bị namespace `gitops-wave-lab` tồn tại trước bằng cơ chế nền tảng của môi trường, vì Job PreSync cũng cần namespace đó ngay từ đầu.
+This lab uses only public data and a test HTTP server. Pre-create namespace `gitops-wave-lab` via your environment's platform mechanism, because the PreSync Job needs that namespace from the start.
 
-Giả sử repository chứa thư mục `labs/wave-health` với các manifest sau. Các image tag minh họa có thể thay bằng artifact nội bộ được phép; ghim digest nếu quy trình cần khả năng tái tạo chính xác.
+Assume the repository holds directory `labs/wave-health` with the following manifests. Illustrative image tags may be replaced with permitted internal artifacts; pin digests if your workflow requires strict reproducibility.
 
-### 10.1. PreSync kiểm tra giả lập thứ tự
+### 10.1. PreSync ordering mock check
 
 ```yaml
 apiVersion: batch/v1
@@ -234,9 +234,9 @@ spec:
           command: ["sh", "-c", "echo lab-preflight; sleep 3; exit 0"]
 ```
 
-Đây là bước giả lập để quan sát phase, không kiểm tra prerequisite nghiệp vụ thật. Trong môi trường thật, thay bằng phép kiểm tra có điều kiện và kết quả rõ ràng.
+This is a mock step to observe phases, not a real business prerequisite check. In real environments, replace it with conditional checks and clear outputs.
 
-### 10.2. ConfigMap ở wave âm
+### 10.2. ConfigMap in negative wave
 
 ```yaml
 apiVersion: v1
@@ -251,9 +251,9 @@ data:
     wave-lab-v1
 ```
 
-Không có annotation hook nên đây là resource trong phase Sync. Wave `-1` giúp nó được xử lý trước workload trong cùng phase.
+With no hook annotation, this belongs to the Sync phase. Wave `-1` ensures it is processed before the workload in the same phase.
 
-### 10.3. Deployment ở wave 0
+### 10.3. Deployment in wave 0
 
 ```yaml
 apiVersion: apps/v1
@@ -296,9 +296,9 @@ spec:
             name: wave-web-content
 ```
 
-Readiness gọi trực tiếp endpoint của container, không phụ thuộc vào Service sẽ được tạo ở wave sau. Điều này tránh đặt một prerequisite của health vào bước chưa được xử lý.
+Readiness hits the container's own endpoint directly rather than depending on the Service created in a later wave. This avoids making a health prerequisite rely on a step not yet processed.
 
-### 10.4. Service ở wave 1
+### 10.4. Service in wave 1
 
 ```yaml
 apiVersion: v1
@@ -316,9 +316,9 @@ spec:
       targetPort: http
 ```
 
-Với ví dụ này, việc đặt Service sau Deployment nhằm quan sát gate giữa hai wave. Một thiết kế production có thể đặt Service sớm hơn nếu dependency thực tế yêu cầu và không tạo vòng chờ.
+In this example, placing the Service after the Deployment lets you observe the gate between two waves. A production design may place the Service earlier if real dependencies require it and no wait cycle occurs.
 
-### 10.5. PostSync kiểm tra nội dung qua Service
+### 10.5. PostSync checking content through Service
 
 ```yaml
 apiVersion: batch/v1
@@ -346,9 +346,9 @@ spec:
             - wget -T 5 -qO- http://wave-web/ | grep -qx 'wave-lab-v1'
 ```
 
-Wave `-5` của Job không đưa nó lên trước phase Sync. Nó vẫn là PostSync và chỉ tới lượt sau điều kiện của phase đó. Phép kiểm tra xác nhận nội dung qua Service, vượt quá việc chỉ biết container đang Running.
+Wave `-5` on this Job does not pull it ahead of the Sync phase. It remains PostSync and executes only after that phase's conditions pass. The check validates served content through the Service, going beyond merely knowing the container is Running.
 
-Đây là đường nội bộ trong cluster lab; nó chưa kiểm chứng public DNS, TLS hoặc ingress. Chọn thêm phép thử ở đúng vị trí consumer nếu mục tiêu triển khai cần các lớp đó.
+This uses an internal cluster path inside the lab; it does not verify public DNS, TLS, or ingress. Add checks from consumer vantage points if your deployment target requires those layers.
 
 ### 10.6. Application
 
@@ -369,11 +369,11 @@ spec:
     namespace: gitops-wave-lab
 ```
 
-Thay URL bằng repository thật, bảo đảm quyền nguồn/project/cluster phù hợp và namespace đã được chuẩn bị. Không bật automated sync trong lab để có thể chủ động quan sát từng thay đổi.
+Replace the URL with your real repository, ensure appropriate source/project/cluster permissions, and verify the namespace is prepared. Leave automated sync off in this lab so you can observe each transition intentionally.
 
-## 11. Quan sát một lần chạy thành công
+## 11. Observing a successful run
 
-Sau khi tạo Application theo quy trình lab:
+After creating the Application per lab workflow:
 
 ```bash
 argocd app get wave-health-lab --refresh
@@ -381,7 +381,7 @@ argocd app diff wave-health-lab
 argocd app sync wave-health-lab
 ```
 
-Trong khi operation chạy, có thể dùng UI hoặc một phiên đọc khác:
+While the operation runs, use the UI or another read session:
 
 ```bash
 argocd app get wave-health-lab
@@ -391,39 +391,39 @@ kubectl get pods -n gitops-wave-lab
 kubectl get service wave-web -n gitops-wave-lab
 ```
 
-Ghi lại thứ tự có bằng chứng: preflight hoàn thành, ConfigMap có mặt, Deployment đạt health, Service có mặt, smoke test trả kết quả. Hook thành công có thể đã được dọn theo policy; chuẩn bị nơi thu log nếu cần theo dõi lịch sử chi tiết.
+Record the evidenced sequence: preflight finished, ConfigMap present, Deployment reached health, Service present, smoke test returned expected output. Succeeded hooks may already be cleaned up per policy; prepare log collection if detailed history is needed.
 
-Không chỉ đọc giờ tạo các resource còn lại rồi suy ra toàn bộ thứ tự. Tài nguyên được tái sử dụng hoặc đã dọn có thể làm snapshot cuối thiếu những bước cần chứng minh.
+Do not merely read creation timestamps of remaining resources to infer the entire order. Reused or deleted resources can leave the final snapshot missing intermediate steps you need to prove.
 
-## 12. Thử lỗi có kiểm soát để hiểu điều kiện chờ
+## 12. Controlled failure tests to understand wait conditions
 
-Thực hiện từng tình huống riêng trong Git lab và khôi phục trước khi chuyển tình huống khác.
+Run each scenario individually in the lab Git repo and revert before moving to the next.
 
-| Thử nghiệm | Quan sát mong đợi | Bài học |
+| Experiment | Expected observation | Lesson |
 |---|---|---|
-| Preflight đổi `exit 0` thành `exit 1` | Hook lỗi, các bước chính chưa được phát hành như một full sync thành công | PreSync là gate trước sync chính |
-| Readiness của Deployment đổi sang path không có | Deployment chưa đạt health; wave Service về sau có thể chưa tới lượt | Wave trước không khỏe có thể chặn tiến trình |
-| Service selector đổi sang label không có Pod | Workload có thể khỏe nhưng PostSync request thất bại | Smoke test đo thêm đường phục vụ |
-| Smoke test mong nội dung sai | Job thất bại sau khi workload đã được triển khai | Operation lỗi chưa có nghĩa tự rollback |
-| Preflight chờ quá deadline Job | Job có giới hạn thất bại rõ | Điều kiện chờ cần hữu hạn và chẩn đoán được |
+| Change preflight `exit 0` to `exit 1` | Hook fails; main steps are not released as a successful full sync | PreSync acts as a gate before main sync |
+| Change Deployment readiness to missing path | Deployment fails to reach health; later Service wave may wait | Unhealthy earlier wave can block progression |
+| Change Service selector to nonexistent Pod label | Workload can be healthy while PostSync request fails | Smoke test additionally measures serving path |
+| Smoke test expects wrong content | Job fails after workload was already deployed | Failed operation does not mean auto-rollback |
+| Preflight exceeds Job deadline | Job hits a clear failure bound | Wait conditions must be finite and diagnosable |
 
-Trong thử readiness lỗi, đừng khẳng định Service cũ chắc chắn biến mất: nếu Service đã tồn tại từ lần sync trước, nó có thể vẫn ở đó. Phân biệt tài nguyên mới được apply trong operation với tài nguyên còn lại từ trạng thái cũ.
+During the broken-readiness test, do not assume the old Service disappears: if the Service already existed from a prior sync, it may still remain. Distinguish newly applied resources in an operation from resources carried over from prior state.
 
-Tương tự, một PreSync lỗi trong lần nâng cấp không xóa workload đang chạy của bản trước. Việc dừng triển khai mới và trạng thái dịch vụ hiện hữu là hai câu hỏi khác nhau.
+Similarly, a failing PreSync during an upgrade does not delete the running workload of the previous version. Halting a new deployment and the state of an existing service are two separate questions.
 
-## 13. Chẩn đoán khi operation đứng chờ
+## 13. Diagnosing a stalled operation
 
-Đề xuất điều tra theo thứ tự:
+Recommended investigation order:
 
-1. Đọc operation message để biết phase, resource hoặc hook đang chờ.
-2. Xác định wave của resource đó và những bước phụ thuộc chưa tới lượt.
-3. Đọc health/conditions đúng generation của resource đang chờ.
-4. Với Job, đọc Pod, event, log, deadline và số lần retry.
-5. Với workload, đọc rollout, readiness, scheduling và dependency.
-6. Vẽ lại dependency nếu bên cung cấp điều kiện nằm ở phase/wave sau.
-7. Sửa nguồn khai báo hoặc thành phần lỗi, rồi thử lại theo runbook.
+1. Read the operation message to see which phase, resource, or hook is waiting.
+2. Identify that resource's wave and any dependent steps not yet reached.
+3. Read health/conditions matching the current generation of the waiting resource.
+4. For Jobs, inspect Pods, events, logs, deadlines, and retry counts.
+5. For workloads, inspect rollouts, readiness, scheduling, and dependencies.
+6. Re-draw dependencies if a prerequisite provider sits in a later phase or wave.
+7. Fix the declared source or broken component, then retry per runbook.
 
-Các lệnh đọc minh họa:
+Illustrative read commands:
 
 ```bash
 kubectl describe job wave-preflight -n gitops-wave-lab
@@ -433,26 +433,26 @@ kubectl logs job/wave-smoke -n gitops-wave-lab
 kubectl get events -n gitops-wave-lab --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu Job đã được dọn, không có resource để đọc log trực tiếp; dùng bằng chứng đã thu hoặc hệ thống logging phù hợp. Đừng bỏ qua health hoặc gắn `Skip` chỉ để thoát chờ mà chưa đánh giá công việc đang bị bỏ qua.
+If a Job was cleaned up, no resource remains to read logs from directly; rely on collected evidence or a proper logging system. Do not skip health or attach `Skip` just to break out of a wait without assessing the skipped work.
 
-## 14. Các ranh giới cần nhớ
+## 14. Boundaries to keep in mind
 
-### Full sync, selective sync và tối ưu chỉ apply resource OutOfSync
+### Full sync, selective sync, and optimizing by syncing only OutOfSync resources
 
-Hook không chạy trong selective sync theo cơ chế được tài liệu mô tả. Nếu phát hành phụ thuộc migration hoặc smoke hook, quy trình chọn riêng một resource cần được đánh giá rõ thay vì coi nó tương đương full sync.
+Hooks do not run during selective sync as documented. If a release depends on migration or smoke hooks, workflows selecting individual resources to sync must be evaluated explicitly instead of treating them as equivalent to a full sync.
 
-`ApplyOutOfSyncOnly` là một sync option khác với việc người dùng chọn riêng resource để sync; tài liệu hiện hành mô tả hook vẫn chạy trong cơ chế tối ưu này. Kiểm tra phiên bản và quy trình thực tế trước khi xây gate dựa vào giả định. [Apply Resources OutOfSync Only](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#apply-resources-outofsync-only).
+`ApplyOutOfSyncOnly` is a sync option distinct from manually picking individual resources; current documentation notes hooks still run under this optimization. Check your exact version and workflow before building gates on assumptions. [Apply Resources OutOfSync Only](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#apply-resources-outofsync-only).
 
-### Nhiều Application không tự chia sẻ một wave scheduler
+### Multiple Applications do not automatically share one wave scheduler
 
-Wave trên resource trong một Application không tạo giao dịch hoặc thứ tự toàn cục giữa mọi Application khác. Nếu cần dependency xuyên ứng dụng, chọn mô hình điều phối phù hợp và kiểm chứng health của cấp được điều phối.
+Waves on resources within one Application do not create global transactions or ordering across separate Applications. When cross-application dependencies are needed, pick an appropriate orchestration model and verify health at the orchestrated layer.
 
-### Helm hook cần được ánh xạ đúng
+### Helm hooks must be mapped properly
 
-Chart có hook Helm có thể được Argo CD ánh xạ sang phase tương ứng, nhưng semantics vòng sync không giống toàn bộ vòng đời Helm release. Khi ứng dụng có hook Argo CD riêng, cần xem quy tắc tương tác với Helm hooks của phiên bản đang chạy; không tự trộn hai cơ chế rồi giả định mọi hook đều tiếp tục hoạt động. [Helm Hooks](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-hooks).
+Charts with Helm hooks can be mapped by Argo CD to corresponding phases, though sync-cycle semantics differ from the full Helm release lifecycle. When an app also uses Argo CD hooks, review interaction rules with Helm hooks in your running version; do not mix both mechanisms assuming every hook keeps behaving identically. [Helm Hooks](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-hooks).
 
-## 15. Tiêu chí một quy trình chờ có thể vận hành
+## 15. Criteria for an operable wait workflow
 
-Một quy trình tốt cần chỉ rõ mỗi bước chờ ai, chờ điều kiện gì, điều kiện có thuộc cấu hình hiện tại không, thời gian tối đa bao lâu và bằng chứng lỗi nằm ở đâu. Nó cũng cần nêu tác dụng phụ nào đã xảy ra nếu operation thất bại hoặc bị dừng.
+A good workflow states clearly what each step waits on, what condition it checks, whether that condition belongs to the current config, the maximum wait duration, and where failure evidence lives. It must also document what side effects occurred if the operation fails or stops.
 
-Health cung cấp tín hiệu hội tụ, wave tổ chức thứ tự trong phase, còn hook gắn công việc vào các mốc của operation. Khi ba phần cùng phản ánh đúng dependency, Argo CD có thể dừng ở đúng điểm lỗi và người vận hành giải thích được vì sao bước tiếp theo chưa chạy.
+Health provides the convergence signal, waves organize order inside a phase, and hooks attach tasks to operation milestones. When all three reflect real dependencies, Argo CD stops at the right failure point and operators can explain why the next step did not run.

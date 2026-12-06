@@ -1,122 +1,122 @@
-# Theo dõi việc dùng phiên bản cũ, quota và các tích hợp ít hoạt động
+# Tracking Legacy Version Usage, Quotas, and Low-Activity Integrations
 
-> **Chương:** Khả năng quan sát và vận hành API  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** API Observability and Operations  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một nền tảng đào tạo đã công bố API v2 cho đối tác. Dashboard cho thấy phần lớn lưu lượng dùng v2, còn v1 chỉ chiếm một tỷ lệ nhỏ. Đội vận hành định ngừng v1 vì “gần như không còn ai gọi”. Cùng lúc, một đối tác khác liên tục nhận `429 Too Many Requests` sau khi chạy đồng bộ dữ liệu và một hệ thống báo “mất tích hợp” do không có request nào trong 20 ngày. Nhưng đối tác đầu tiên chạy **batch cuối tháng**, còn hệ thống thứ hai là **môi trường dự phòng** chỉ hoạt động khi cần. Quyết định dựa vào RPS tức thời có thể gây gián đoạn nghiệp vụ.
+A learning platform published API v2 for partners. Dashboards show most traffic uses v2, while v1 accounts for a tiny percentage. Operations plans to shut down v1 because "hardly anyone calls it anymore." At the same time, another partner keeps receiving `429 Too Many Requests` after running data synchronization, and one integration shows "integration lost" after 20 days with zero requests. Yet the first partner runs a **month-end batch**, and the second integration is a **disaster-recovery (DR) standby environment** used only when needed. Decisions based on instantaneous RPS can cause business disruptions.
 
-Ba câu hỏi vận hành cần trả lời riêng:
-1. **Ai còn phụ thuộc phiên bản API cũ**, qua endpoint nào, tần suất nào và có kế hoạch chuyển đổi chưa?
-2. **Ai đang dùng bao nhiêu quota**, vì giới hạn nào bị chặn, còn bao nhiêu ngân sách và khi nào có thể cạn?
-3. **Tích hợp nào ít hoạt động hoặc im lặng bất thường**, và im lặng đó là trạng thái mong đợi hay sự cố?
+Three operational questions must be answered separately:
+1. **Who still depends on the legacy API version**, via which endpoints, at what cadence, and is there a migration plan?
+2. **Who is consuming how much quota**, which limit is blocking them, how much budget remains, and when might it run out?
+3. **Which integrations are low-activity or abnormally silent**, and is that silence expected behavior or an outage?
 
-Bài thuộc học phần `INTEGRATION_API_FUNDAMENTALS`, nơi API được xem như **hợp đồng giao tiếp giữa các hệ thống** bao gồm request–response, dữ liệu, HTTP, lỗi, version/compatibility, bảo mật, độ tin cậy và hiệu năng. Theo dõi usage không chỉ để vẽ biểu đồ; nó phải hỗ trợ các quyết định **không cắt nhầm client, không làm lộ dữ liệu và không đánh đồng attempt với nghiệp vụ thành công**.
+This lesson belongs to the `INTEGRATION_API_FUNDAMENTALS` module, where APIs are treated as **communication contracts between systems** covering request–response, data, HTTP, errors, versioning/compatibility, security, reliability, and performance. Usage tracking is not just for drawing charts; it must support decisions that **do not cut off active clients by mistake, leak data, or equate attempts with successful business outcomes**.
 
-**Quy ước:** mọi tên miền `example.test`, client ID, tenant ID, version, ngưỡng quota, lịch nghiệp vụ và dữ liệu ví dụ là **giả định phục vụ học tập**, không phải cấu hình một nhà cung cấp thật. Ngưỡng chính sách cần được đặt theo hợp đồng, telemetry và rủi ro của hệ thống đang vận hành.
+**Convention:** all `example.test` domains, client IDs, tenant IDs, versions, quota thresholds, business schedules, and sample data are **hypothetical for learning**, not any real provider's configuration. Policy thresholds must be set according to contracts, telemetry, and risks of the live system.
 
-Sau bài, bạn có thể:
-1. Phân biệt **API version**, phiên bản SDK, bản deploy và resource validator/ETag.
-2. Xây **inventory tích hợp** với owner, environment, version, phương thức xác thực, tần suất kỳ vọng và mức độ quan trọng.
-3. Thiết kế **metrics, logs, traces và audit events** để nhận diện version được phục vụ, loại request, lỗi, quota và lịch sử hoạt động.
-4. Theo dõi v1/v2 theo **consumer cohort**, không chỉ tỷ lệ traffic tổng.
-5. Hiểu và phân biệt **rate limit**, usage quota, concurrency limit, budget và phần việc bất đồng bộ.
-6. Tính **quota remaining, tốc độ tiêu thụ, thời điểm dự kiến hết** với giả định rõ ràng.
-7. Phân loại tích hợp **active, low-activity, expected-idle, suspected-broken, retired hoặc unknown** dựa trên bằng chứng.
-8. Thiết kế cảnh báo, runbook, liên lạc đối tác và quy trình **deprecation/sunset** không dựa vào một dashboard đơn lẻ.
-9. Kiểm soát **cardinality, privacy, tenant isolation, log retention và sai lệch telemetry**.
-10. Viết các acceptance tests và checklist vận hành cho API đang được nhiều hệ thống tích hợp sử dụng.
+After this lesson, you will be able to:
+1. Distinguish **API version**, SDK version, server deployment version, and resource validators/ETags.
+2. Build an **integration inventory** with owner, environment, version, auth method, expected cadence, and criticality.
+3. Design **metrics, logs, traces, and audit events** to identify served versions, request types, errors, quotas, and activity history.
+4. Track v1/v2 by **consumer cohort**, not just overall traffic percentage.
+5. Understand and distinguish **rate limit**, usage quota, concurrency limit, budgets, and asynchronous work.
+6. Calculate **quota remaining, burn rate, and projected exhaustion time** with explicit assumptions.
+7. Classify integrations as **active, low-activity, expected-idle, suspected-broken, retired, or unknown** based on evidence.
+8. Design alerts, runbooks, partner communications, and **deprecation/sunset** workflows without relying on a single dashboard.
+9. Control **cardinality, privacy, tenant isolation, log retention, and telemetry skew**.
+10. Write acceptance tests and operational checklists for APIs used by many integrated systems.
 
-## 1. Quan sát phải phục vụ quyết định hành động
+## 1. Observability Must Serve Actionable Decisions
 
-Một con số như “v1 còn 2% RPS” chưa trả lời được:
-- 2% đó đến từ **một đối tác quan trọng** hay nhiều client thử nghiệm?
-- Có bao nhiêu **ứng dụng đã đăng ký** vẫn được phép gọi v1 dù chưa phát request trong cửa sổ quan sát?
-- Request là **nghiệp vụ thành công**, retry lỗi hay bot không xác thực?
-- v1 có đang phục vụ **POST tạo tác dụng phụ** thay vì chỉ GET không?
-- Có batch cuối tháng, hằng quý, webhook, disaster recovery hoặc thiết bị ngoại tuyến?
-- Caller có owner và ngày migrate đã cam kết chưa?
-- Collector có đầy đủ dữ liệu trong thời gian đo không?
+A number like "v1 is down to 2% RPS" fails to answer:
+- Does that 2% come from **one critical partner** or several test clients?
+- How many **registered applications** are still permitted to call v1 even if they sent zero requests during the observation window?
+- Are requests **successful business operations**, failed retries, or unauthenticated bots?
+- Is v1 serving **side-effecting POSTs** rather than just GETs?
+- Are there month-end batches, quarterly runs, webhooks, disaster recovery systems, or offline devices?
+- Does the caller have an owner and a committed migration date?
+- Did collectors capture complete data during the measurement period?
 
-Vì vậy, báo cáo vận hành nên tạo **một quyết định cụ thể**: liên hệ owner nào, tăng/giảm quota nào, cần điều tra sự cố nào, và phiên bản nào có thể ngừng theo quy trình.
+Therefore, operational reports should drive **concrete decisions**: which owner to contact, which quota to adjust, which outage to investigate, and which version can be retired through process.
 
-### 1.1. Những loại quyết định khác nhau
+### 1.1. Different Types of Decisions
 
-| Câu hỏi | Dữ liệu cần thiết | Hành động |
+| Question | Required data | Action |
 | --- | --- | --- |
-| V1 còn được dùng? | Resolved API version, distinct consumers, endpoint, last seen. | Lập migration cohort. |
-| Một tenant sắp hết quota? | Limit, used, remaining, reset time, burn rate. | Cảnh báo/điều chỉnh nhịp hoặc cấp thêm theo chính sách. |
-| Batch cuối tháng không chạy? | Lịch dự kiến, last success, completion evidence. | Kiểm job/credential/owner, không tự coi “idle” là nghỉ dùng. |
-| 429 tăng đột biến? | Rate limit dimension, burst, attempts, retries, tenant. | Chặn retry storm, điều chỉnh client đúng contract. |
-| Có thể sunset v1? | Usage dài hạn, owner acknowledgments, contract deadlines, rollback. | Phê duyệt ngừng hỗ trợ có kiểm soát. |
-| Mất telemetry? | Pipeline health, ingest lag, dropped events, clock skew. | Khôi phục giám sát trước khi kết luận consumer vắng mặt. |
+| Is v1 still used? | Resolved API version, distinct consumers, endpoints, last seen. | Build migration cohort. |
+| Is a tenant running out of quota? | Limit, used, remaining, reset time, burn rate. | Alert/pace traffic or grant additional quota per policy. |
+| Did a month-end batch fail to run? | Expected schedule, last success, completion evidence. | Check job/credentials/owner; do not mistake "idle" for retired. |
+| Did 429s spike suddenly? | Rate limit dimension, burst, attempts, retries, tenant. | Stop retry storms, align client with contract. |
+| Can v1 be sunset? | Long-term usage, owner acknowledgments, contract deadlines, rollback plan. | Approve controlled sunset. |
+| Was telemetry lost? | Pipeline health, ingest lag, dropped events, clock skew. | Restore monitoring before concluding a consumer disappeared. |
 
-**Không coi một dashboard có đường biểu đồ giảm là bằng chứng rằng có thể tắt hệ thống.**
+**Do not treat a downward-sloping dashboard chart as proof that a system can be turned off.**
 
-## 2. Phân biệt bốn loại phiên bản
+## 2. Distinguishing Four Types of Versions
 
-| Loại | Ví dụ | Vai trò |
+| Type | Example | Role |
 | --- | --- | --- |
-| **API contract version** | `/v1/courses`, `Api-Version: 2`, `Accept: application/vnd.learning.v2+json` | Quy tắc request/response client đang sử dụng. |
-| **SDK/client application version** | `partner-sdk/3.4.1`, ứng dụng mobile release 8.2 | Phiên bản thư viện/chương trình caller. |
-| **Server deployment/build version** | `api-service build 2026.11.27.3` | Binary/cấu hình backend đang phục vụ. |
-| **Resource/representation version** | `ETag: "cert-repr-9"` | Validator cho conditional requests, không chọn API contract. |
+| **API contract version** | `/v1/courses`, `Api-Version: 2`, `Accept: application/vnd.learning.v2+json` | Request/response rules the client uses. |
+| **SDK/client application version** | `partner-sdk/3.4.1`, mobile app release 8.2 | Caller library/application version. |
+| **Server deployment/build version** | `api-service build 2026.11.27.3` | Backend binary/configuration serving requests. |
+| **Resource/representation version** | `ETag: "cert-repr-9"` | Validator for conditional requests, does not select API contract. |
 
-Một SDK release mới có thể vẫn gọi API v1. Một server deploy mới có thể phục vụ đồng thời v1/v2. ETag mới không có nghĩa caller nâng API version.
+A newly released SDK may still call API v1. A newly deployed server may simultaneously serve v1 and v2. A new ETag does not mean the caller upgraded its API version.
 
-### 2.1. Quan sát **phiên bản thực sự được chọn**
+### 2.1. Observing the **Actually Selected Version**
 
-Tùy thiết kế:
+Depending on design:
 - URL: `/v1/...`, `/v2/...`.
-- Header: `Api-Version: 2` do API quy định.
+- Header: `Api-Version: 2` defined by the API.
 - Media type: `Accept: application/vnd.learning.course.v2+json`.
-- Registration/default: API có thể gắn version mặc định theo chính sách.
+- Registration/default: the API may assign a default version per policy.
 
-**Không chỉ dựa vào chuỗi raw từ caller.** Gateway/server phải áp parser/routing đúng contract và ghi **`resolved_api_version` sau khi chọn**, kèm `version_selection_method` và kết quả resolve. Nếu request khai v9 nhưng bị từ chối, không ghi rằng server “đã phục vụ v9”.
+**Do not rely solely on raw strings from the caller.** Gateways/servers must apply contract parsing/routing and record **`resolved_api_version` after selection**, along with `version_selection_method` and resolution outcome. If a request asks for v9 and is rejected, never record that the server "served v9."
 
-## 3. Mô hình dữ liệu inventory cho từng tích hợp
+## 3. Inventory Data Model per Integration
 
-Một **integration inventory** liên kết danh tính kỹ thuật, chủ sở hữu và kỳ vọng hoạt động. Đây là phần mà HTTP metrics đơn thuần không thể thay thế.
+An **integration inventory** links technical identity, ownership, and operational expectations. This is what HTTP metrics alone cannot replace.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `integration_id` | Định danh ổn định của một tích hợp/ứng dụng đã đăng ký, không phải access token. |
-| `consumer_owner` | Đầu mối chịu trách nhiệm và kênh liên hệ được phê duyệt. |
-| `organization/tenant_scope` | Phạm vi tổ chức và quyền, có bảo vệ dữ liệu. |
-| `environment` | Sandbox/production; không trộn số liệu. |
-| `auth_registration` | Client/app registration, OAuth flow/API key metadata; **không lưu secret**. |
-| `allowed_versions` | API versions được phép theo policy. |
-| `observed_versions` | Versions được dùng thực tế trong cửa sổ đã chọn. |
-| `critical_workflows` | Ví dụ đồng bộ chứng chỉ, nhận webhook, tra cứu khóa học. |
-| `expected_schedule` | Liên tục, 5 phút/lần, hằng ngày, cuối tháng, hằng quý, dự phòng. |
-| `expected_signal` | API call, job completion, webhook ack hay heartbeat đã định nghĩa. |
-| `last_request_at` | Request cuối quan sát được, không đồng nghĩa thành công. |
-| `last_success_at` | Lần cuối đáp ứng tiêu chí nghiệp vụ thành công. |
-| `last_business_completion_at` | Job/đồng bộ hoàn tất nghiệp vụ lần gần nhất. |
+| `integration_id` | Stable identifier of a registered integration/application, never an access token. |
+| `consumer_owner` | Accountable point of contact and approved communication channel. |
+| `organization/tenant_scope` | Organizational scope and permissions, with data protection. |
+| `environment` | Sandbox/production; never mix metrics. |
+| `auth_registration` | Client/app registration, OAuth flow/API key metadata; **never store secrets**. |
+| `allowed_versions` | API versions permitted per policy. |
+| `observed_versions` | Versions actually used within the chosen window. |
+| `critical_workflows` | E.g., certificate sync, webhook intake, course lookup. |
+| `expected_schedule` | Continuous, every 5 min, daily, month-end, quarterly, standby. |
+| `expected_signal` | API call, job completion, webhook ack, or defined heartbeat. |
+| `last_request_at` | Latest observed request, not synonymous with success. |
+| `last_success_at` | Latest time business success criteria were met. |
+| `last_business_completion_at` | Most recent business completion of a job/sync. |
 | `contract_status` | Active/deprecated/migration-committed/sunset/retired. |
-| `lifecycle_note` | Kế hoạch chuyển đổi, ngoại lệ đã duyệt, mốc liên hệ. |
+| `lifecycle_note` | Migration plan, approved exceptions, contact milestones. |
 
-### 3.1. Có đăng ký không đồng nghĩa có traffic
+### 3.1. Registered Does Not Mean Traffic Exists
 
-Một app có thể:
-- Chưa từng kích hoạt sau onboarding;
-- Dừng do token hết hạn;
-- Chỉ được dùng trong DR;
-- Dùng một webhook push mà **không gọi REST endpoint**;
-- Chạy batch ít lần;
-- Có chủ sở hữu không còn làm việc;
-- Bị thu hồi quyền nhưng vẫn còn record lịch sử.
+An app may:
+- Have never activated after onboarding;
+- Have stopped due to expired tokens;
+- Only be used during DR;
+- Use push webhooks **without calling REST endpoints**;
+- Run infrequent batches;
+- Have an owner who left the organization;
+- Have had permissions revoked while keeping historical records.
 
-Do đó cần giữ cả **registration inventory** và **observed activity**, không dùng một dữ liệu để thay dữ liệu kia.
+Therefore, maintain both a **registration inventory** and **observed activity**, never substituting one for the other.
 
-### 3.2. Không coi user agent là danh tính đáng tin
+### 3.2. Never Treat User-Agent as Trusted Identity
 
-`User-Agent` có thể thiếu hoặc bị giả mạo; IP có thể là NAT/proxy dùng chung; path/token prefix có thể thay đổi. Ưu tiên **client_id hoặc integration_id đã xác minh tại authentication/gateway**, rồi mapping sang tenant/owner qua kho registry được bảo vệ. Với request chưa xác thực, đặt nhóm `unknown/unattributed`; không đoán tenant chỉ từ IP.
+`User-Agent` can be missing or spoofed; IPs can be shared NATs/proxies; paths/token prefixes can change. Prefer **verified `client_id` or `integration_id` from authentication/gateway**, mapped to tenant/owner via a protected registry. Label unauthenticated requests `unknown/unattributed`; never guess tenants from IP alone.
 
-## 4. Chuẩn hóa sự kiện quan sát ở gateway và service
+## 4. Standardizing Observability Events at Gateway and Service
 
-Một request có thể đi qua:
+A request can flow through:
 
 ```mermaid
 flowchart LR
@@ -134,16 +134,16 @@ flowchart LR
     I --> R[Version / Quota / Dormancy Reports]
 ```
 
-Gợi ý trách nhiệm:
+Suggested responsibilities:
 - **Gateway**: route, resolved version, auth result, quota decision, status, request duration.
 - **API service**: business outcome, resource-level authorization, retries, dependencies.
 - **Worker**: accepted/running/terminal job state, delivery failures.
-- **Registry**: owner, expected schedule, contract version và lifecycle.
-- **Analytics**: aggregate có kiểm soát, cảnh báo và quyết định vận hành.
+- **Registry**: owner, expected schedule, contract version, and lifecycle.
+- **Analytics**: controlled aggregation, alerts, and operational decisions.
 
-**Một event chỉ nên được tính một lần theo quy tắc đã định**, không cộng request log gateway với application log như hai HTTP calls riêng.
+**An event should be counted once under a defined rule**; do not add gateway request logs and application logs as two separate HTTP calls.
 
-## 5. Ví dụ structured request event đã tối giản
+## 5. Minimized Structured Request Event Example
 
 ```json
 {
@@ -166,191 +166,191 @@ Gợi ý trách nhiệm:
 }
 ```
 
-**Đây là schema gợi ý, không phải chuẩn log bắt buộc.** Những nguyên tắc quan trọng:
-- `routeTemplate` thay cho path thật có ID tùy ý.
-- `integrationId` là định danh đã xác minh, không phải credential hoặc PII.
-- `requestedVersion` khác `resolvedApiVersion`; có thể `null` khi thiếu selector.
-- `quotaPolicyId` cho biết quy tắc bị áp, không tiết lộ khóa nội bộ.
-- `businessOutcome` chỉ được đặt khi hệ thống có bằng chứng; `202` chưa phải terminal success.
-- Không log Authorization, API key, session cookie, private key, raw payload chứa học viên hay response body nhạy cảm.
-- Phân quyền truy cập log, thời gian lưu và quy trình xóa phải theo chính sách bảo mật/dữ liệu.
+**This is a suggested schema, not a mandatory logging standard.** Key principles:
+- `routeTemplate` replaces real paths with arbitrary IDs.
+- `integrationId` is a verified identifier, not a credential or PII.
+- `requestedVersion` differs from `resolvedApiVersion`; it may be `null` if no selector was given.
+- `quotaPolicyId` identifies the enforced rule without exposing internal keys.
+- `businessOutcome` is set only with system evidence; `202` is not yet terminal success.
+- Never log Authorization headers, API keys, session cookies, private keys, raw payloads with learner data, or sensitive response bodies.
+- Log access permissions, retention periods, and deletion workflows must follow security/data policies.
 
-### 5.1. Còn request không xác thực?
+### 5.1. What About Unauthenticated Requests?
 
-Một request `401` có thể không có `integrationId` đáng tin. Đừng gán nó cho một đối tác dựa trên client ID chưa được xác minh. Có thể lưu **unattributed failed request** theo route/version request mà không gắn danh tính cho đến khi có dữ liệu đáng tin. Nếu auth server biết một client registration bị sai secret, việc liên kết vào inventory cần theo policy audit an toàn và nguồn dữ liệu có thẩm quyền.
+A `401` request may lack a trustworthy `integrationId`. Do not attribute it to a partner based on an unverified client ID. Store an **unattributed failed request** by route/requested version without attaching identity until trustworthy data exists. If the auth server knows a specific client registration supplied a wrong secret, linking it in the inventory must follow secure audit policies and authoritative sources.
 
-## 6. Metrics, logs, traces và audit giải quyết bốn câu hỏi khác nhau
+## 6. Metrics, Logs, Traces, and Audits Answer Four Different Questions
 
-| Nguồn | Mạnh ở điểm nào | Ví dụ | Giới hạn |
+| Source | Where it excels | Example | Limitations |
 | --- | --- | --- | --- |
-| **Metrics** | Xu hướng, alert, aggregate nhanh. | RPS v1/v2; 429 rate; quota burn. | High-cardinality labels tốn chi phí. |
-| **Structured logs/events** | Điều tra một request và làm thống kê theo integration. | Request ID, selected version, quota policy. | Retention, ingest loss, dữ liệu nhạy cảm. |
-| **Distributed traces** | Lý do request/job chậm, đường đi qua service. | 429 ở gateway hay retry sang downstream? | Sampling; không dùng một trace để tính tổng traffic. |
-| **Audit/config events** | Ai cấp/sửa/revoke quota/version/credentials. | Nâng quota từ 100k lên 150k. | Không thay số liệu usage thực tế. |
+| **Metrics** | Trends, alerts, fast aggregation. | v1/v2 RPS; 429 rate; quota burn. | High-cardinality labels are costly. |
+| **Structured logs/events** | Investigating a request and building per-integration statistics. | Request ID, selected version, quota policy. | Retention, ingest loss, sensitive data. |
+| **Distributed traces** | Why a request/job is slow, path across services. | 429 at gateway or retry downstream? | Sampling; never use traces for total traffic counts. |
+| **Audit/config events** | Who granted/changed/revoked quotas/versions/credentials. | Raising quota from 100k to 150k. | Does not replace actual usage numbers. |
 
-Khi quyết định sunset v1, hãy kết hợp **aggregation dài hạn + registry owner + evidence business usage + status của telemetry**. Một span trace không thể cho biết có bao nhiêu client đang dùng v1 trong 90 ngày.
+When deciding to sunset v1, combine **long-term aggregations + registry owners + business usage evidence + telemetry health**. A trace span cannot tell how many clients used v1 over 90 days.
 
-### 6.1. Thiết kế labels ít cardinality
+### 6.1. Designing Low-Cardinality Labels
 
-**Phù hợp cho metrics:**
+**Suitable for metrics:**
 - `api_version`: v1/v2/unknown;
-- `route_template` hoặc operation class được chuẩn hóa;
+- `route_template` or normalized operation class;
 - `environment`;
-- `status_class` 2xx/4xx/5xx hoặc nhóm lỗi giới hạn;
-- `quota_policy` từ tập được quản lý;
-- `client_tier` hoặc consumer cohort hữu hạn.
+- `status_class` 2xx/4xx/5xx or bounded error groups;
+- `quota_policy` from a managed set;
+- `client_tier` or finite consumer cohort.
 
-**Cần cân nhắc trước khi làm label:**
-- `integration_id` nếu số lượng lớn;
+**Evaluate carefully before making a label:**
+- `integration_id` if counts are large;
 - `tenant_id`;
 - `user_id`;
 - `request_id`, `operation_id`;
-- Raw URL/path có UUID/ID;
-- Token/IP/credential hash.
+- Raw URL/path with UUIDs/IDs;
+- Token/IP/credential hashes.
 
-Prometheus-like metrics với một label riêng cho mỗi request có thể làm bùng nổ số time series. Giữ detail ở log/event store truy cập hạn chế rồi aggregate thành cohort có cardinality kiểm soát.
+Prometheus-style metrics with a separate label per request can explode time series counts. Keep fine details in access-restricted log/event stores and aggregate into cardinality-controlled cohorts.
 
-## 7. Cách đếm traffic đúng khi phân tích version cũ
+## 7. Counting Traffic Accurately When Analyzing Legacy Versions
 
-Một chỉ số “v1 requests” phải nói rõ:
-- **Requests vào** trước hay sau authentication?
-- Chỉ request có **resolved version v1** hay tất cả có path text chứa `v1`?
-- Đếm gateway attempts, application executions, hay business completions?
-- Có bao gồm `401`, `403`, `404`, `429`, `5xx`?
-- Có phân biệt requests do retry không?
-- Có thử nghiệm synthetic/health check không?
-- Thời gian theo UTC, minute/day/month và region nào?
+A "v1 requests" metric must specify:
+- **Incoming requests** before or after authentication?
+- Only requests with **resolved version v1** or all with path text containing `v1`?
+- Counting gateway attempts, application executions, or business completions?
+- Does it include `401`, `403`, `404`, `429`, `5xx`?
+- Are retried requests distinguished?
+- Are synthetic tests/health checks included?
+- Time aligned to UTC, minute/day/month, and which region?
 
-### 7.1. Phân biệt attempt, accepted và success
+### 7.1. Separating Attempt, Accepted, and Success
 
 ```mermaid
 flowchart TD
-    A[HTTP attempt nhận ở edge] --> B{Xác thực và route?}
+    A[HTTP attempt received at edge] --> B{Authentication and routing?}
     B -->|Fail| C[401 / 404 / invalid version]
     B -->|Pass| D{Quota/authorization?}
     D -->|Reject| E[429 / 403]
-    D -->|Allow| F{Đồng bộ hay async?}
-    F -->|Sync| G[2xx / 4xx / 5xx theo xử lý]
+    D -->|Allow| F{Sync or async?}
+    F -->|Sync| G[2xx / 4xx / 5xx per execution]
     F -->|Async| H[202 accepted]
     H --> I[Pending / Running]
     I --> J[Terminal success / failure]
 ```
 
-Các đại lượng:
-- `attempts`: số request HTTP nhận thấy ở edge.
-- `authenticated_requests`: những request đã gắn danh tính đáng tin.
-- `admitted_requests`: request vượt qua rate/quota gate và được xử lý theo contract.
-- `http_success_responses`: status 2xx (nhưng 202 chưa phải job hoàn thành).
-- `business_success`: nghiệp vụ được xác nhận hoàn tất; một workflow có thể gồm nhiều HTTP attempts.
-- `quota_rejected`: requests bị từ chối do policy quota/rate.
-- `timeouts/transport_failures`: request không có response hợp lệ.
+Quantities:
+- `attempts`: HTTP requests observed at the edge.
+- `authenticated_requests`: requests bound to a trusted identity.
+- `admitted_requests`: requests passing rate/quota gates and processed per contract.
+- `http_success_responses`: 2xx status (though 202 is not yet job completion).
+- `business_success`: business confirmed completed; one workflow may comprise multiple HTTP attempts.
+- `quota_rejected`: requests rejected by quota/rate policies.
+- `timeouts/transport_failures`: requests without valid responses.
 
-**Không cộng tất cả retry attempts để suy ra số chứng chỉ được cấp**, và không coi 202 là certificate đã phát hành.
+**Do not sum all retry attempts to infer issued certificates**, and do not treat 202 as an issued certificate.
 
-### 7.2. Đếm cả “version cũ bị từ chối”
+### 7.2. Count "Legacy Version Rejected" Too
 
-Khi v1 bị deprecated/sunset, có thể còn request tới `/v1/...` trả 404/410 hoặc lỗi version khác. Chúng **không là v1 served success**, nhưng cho thấy caller vẫn cố dùng client cũ. Dashboard migration nên tách:
+Once v1 is deprecated/sunset, requests to `/v1/...` may still arrive and return 404/410 or version errors. They are **not v1 served successes**, yet they show callers still trying to use old clients. Migration dashboards should separate:
 1. **Legacy served successfully**;
 2. **Legacy attempted but rejected**;
 3. **Unknown/unsupported version requested**.
 
-Nếu chỉ xem 2xx trên v1 sau sunset, biểu đồ bằng 0 rất dễ tạo kết luận sai “không ai dùng nữa”.
+Watching only 2xx on v1 after sunset creates a zeroed chart that falsely implies "nobody is using it anymore."
 
-## 8. Đếm distinct consumers không đơn thuần là đếm RPS
+## 8. Counting Distinct Consumers Is Not Simply Counting RPS
 
-Một đối tác GET v1 1 triệu lần/ngày có thể khiến v1 chiếm 90% traffic, trong khi 50 đối tác khác chỉ gọi một lần/tháng. Ngược lại, v1 còn 0,1% RPS nhưng gồm 10 giao dịch giá trị cao mỗi tháng.
+One partner issuing 1 million GET v1 calls/day can make v1 look like 90% of traffic, while 50 other partners call only once a month. Conversely, v1 can be 0.1% of RPS yet consist of 10 high-value transactions per month.
 
-Nên có hai báo cáo:
-- **Volume view:** attempts/success/bytes/cost/RPS theo version.
-- **Population view:** số lượng integration được xác thực có ít nhất một lần gọi theo version và cửa sổ.
+Maintain two views:
+- **Volume view:** attempts/successes/bytes/cost/RPS by version.
+- **Population view:** count of authenticated integrations making at least one call by version and window.
 
-### 8.1. Ví dụ đối chiếu
+### 8.1. Comparison Example
 
-| Consumer group | Số tích hợp | Request v1/30 ngày | Ý nghĩa |
+| Consumer group | Integrations | v1 requests/30 days | Meaning |
 | --- | ---: | ---: | --- |
-| Mobile clients cũ | 420 | 40.000 | Nhiều client nhỏ, khó upgrade đồng loạt. |
-| Backend partner A | 1 | 950.000 | Một tích hợp tạo phần lớn tải. |
-| Batch tài chính/kiểm toán | 3 | 24 | Ít request nhưng có thể rất quan trọng. |
-| Disaster recovery | 2 | 0 | Có thể vẫn được yêu cầu giữ khả năng sử dụng. |
+| Legacy mobile clients | 420 | 40,000 | Many small clients, hard to upgrade simultaneously. |
+| Backend partner A | 1 | 950,000 | Single integration drives most load. |
+| Finance/audit batch | 3 | 24 | Few requests yet potentially critical. |
+| Disaster recovery | 2 | 0 | May still be required to remain usable. |
 
-Đây là **dữ liệu giả định**, không phải thống kê nền tảng. Phân nhóm cần có cơ sở danh tính và quyền, không dùng IP hay user-agent như nhận diện chính.
+This is **hypothetical data**, not platform statistics. Grouping needs an identity and permission basis, not IP or User-Agent as primary identifiers.
 
-### 8.2. Đặt cửa sổ đủ dài
+### 8.2. Set Sufficiently Long Windows
 
-- 1 giờ: hữu ích để phát hiện burst/đứt luồng.
-- 1 ngày: hữu ích cho tích hợp liên tục/hằng ngày.
-- 7 ngày: chu kỳ tuần.
-- 30–45 ngày: batch cuối tháng và nghỉ lễ tùy chính sách.
-- 90 ngày hoặc dài hơn: quy trình quý/DR; có thể vẫn chưa đủ cho hệ thống chỉ dùng hằng năm.
+- 1 hour: useful for detecting bursts/outages.
+- 1 day: useful for continuous/daily integrations.
+- 7 days: weekly cycles.
+- 30–45 days: month-end batches and holidays depending on policy.
+- 90 days or longer: quarterly/DR workflows; may still miss annual-only processes.
 
-**Không có ngưỡng 30/90 ngày chuẩn cho mọi tổ chức.** Cửa sổ phải phủ **chu kỳ nghiệp vụ + sai lệch ngày lễ + độ trễ dữ liệu + khoảng thời gian thông báo**.
+**There is no universal 30/90-day threshold for every organization.** The window must cover **business cycles + holiday shifts + data lag + notice period**.
 
-## 9. Dashboard theo dõi v1/v2 nên trả lời điều gì?
+## 9. What Should a v1/v2 Tracking Dashboard Answer?
 
-Bố cục đề xuất:
+Suggested layout:
 
-| Khu vực | Chỉ số | Quyết định hỗ trợ |
+| Area | Metrics | Decision supported |
 | --- | --- | --- |
-| **Version adoption** | Requests và distinct active integrations theo version. | Ưu tiên cohort migration. |
-| **Legacy dependency** | V1 successful, failed/attempted, critical workflow usage. | Không sunset khi còn phụ thuộc. |
-| **Top consumers** | Integration/owner (trong báo cáo có quyền), routes, last_seen. | Liên hệ đúng đối tác. |
-| **Quota** | Used/limit/remaining/reset, 429 rate, denied units. | Ngăn quota exhaustion. |
-| **Activity health** | Expected next run, last business success, missed run. | Nhận diện tích hợp hỏng. |
-| **Error / latency** | 401/403/429/5xx, p95/p99 theo API version. | Phân biệt auth/quota/provider incident. |
-| **Data quality** | Ingestion lag, sampling, missing attribution, dropped logs. | Biết có thể tin dashboard không. |
+| **Version adoption** | Requests and distinct active integrations by version. | Prioritize migration cohorts. |
+| **Legacy dependency** | V1 successful, failed/attempted, critical workflow usage. | Do not sunset while dependencies remain. |
+| **Top consumers** | Integration/owner (in authorized reports), routes, `last_seen`. | Contact the right partner. |
+| **Quota** | Used/limit/remaining/reset, 429 rate, denied units. | Prevent quota exhaustion. |
+| **Activity health** | Expected next run, last business success, missed run. | Spot broken integrations. |
+| **Error / latency** | 401/403/429/5xx, p95/p99 by API version. | Distinguish auth/quota/provider incidents. |
+| **Data quality** | Ingestion lag, sampling, missing attribution, dropped logs. | Know whether the dashboard can be trusted. |
 
-Cần lọc **environment, operation group, API version và time window**. Biểu đồ chung trộn sandbox với production có thể làm mức độ dùng version cũ tăng/giảm ảo.
+Filter by **environment, operation group, API version, and time window**. Mixing sandbox into production charts creates illusory rises or drops in legacy usage.
 
-### 9.1. Không chỉ hiển thị phần trăm adoption
+### 9.1. Do Not Show Only Adoption Percentages
 
-Nếu 99% RPS đã dùng v2 mà 1% còn lại chứa một nghiệp vụ thanh toán/đồng bộ chứng chỉ quan trọng, việc cắt v1 có thể không chấp nhận được. Dashboard cần **mức độ quan trọng nghiệp vụ** và **số consumer còn cam kết hỗ trợ**, không chỉ phần trăm.
+If 99% of RPS uses v2 yet the remaining 1% covers a critical payment/certificate sync workflow, cutting off v1 may be unacceptable. Dashboards need **business criticality** and **count of consumers still under support commitments**, not percentages alone.
 
-## 10. “Lần hoạt động gần nhất” phải được định nghĩa
+## 10. "Last Activity" Must Be Defined Precisely
 
-Các timestamp không tương đương:
-- `last_request_at`: lần HTTP attempt cuối, kể cả 401/429.
-- `last_authenticated_request_at`: request cuối xác thực được caller.
-- `last_successful_http_at`: response hợp lệ theo HTTP/contract.
-- `last_business_completion_at`: workflow hoàn tất như đã hứa.
-- `last_webhook_ack_at`: receiver xác nhận webhook; chưa chắc xử lý xong nếu ACK trước khi xử lý.
-- `last_heartbeat_at`: tín hiệu sống theo giao thức heartbeat được thỏa thuận.
-- `last_contact_at`: ngày chủ sở hữu xác nhận kế hoạch sử dụng.
+Timestamps are not equivalent:
+- `last_request_at`: last HTTP attempt, including 401/429.
+- `last_authenticated_request_at`: last request authenticating the caller.
+- `last_successful_http_at`: valid response per HTTP/contract.
+- `last_business_completion_at`: workflow completed as promised.
+- `last_webhook_ack_at`: receiver acknowledged webhook; may not have finished processing if ACKed early.
+- `last_heartbeat_at`: liveness signal under an agreed heartbeat protocol.
+- `last_contact_at`: date the owner confirmed usage plans.
 
-### 10.1. Ví dụ cảnh báo sai vì chọn nhầm timestamp
+### 10.1. Example of False Alerts from Choosing the Wrong Timestamp
 
-Một service gửi heartbeat GET mỗi phút, nhưng batch đồng bộ chứng chỉ bị lỗi 403 suốt ba ngày. `last_request_at` vẫn luôn “mới”, nhưng `last_business_completion_at` đã cũ. Nếu chỉ nhìn last request sẽ **không phát hiện sự cố nghiệp vụ**.
+A service sends a GET heartbeat every minute, while the certificate sync batch fails with 403 for three straight days. `last_request_at` stays "fresh," yet `last_business_completion_at` is stale. Watching only last request **misses the business outage**.
 
-Ngược lại, tích hợp DR không gọi request trong 90 ngày có thể **đúng với dự kiến**. Nên gắn timestamp với **expected schedule** và type tín hiệu.
+Conversely, a DR integration making zero requests for 90 days may be **behaving as expected**. Pair timestamps with **expected schedule** and signal type.
 
-## 11. Phân loại trạng thái tích hợp có thể vận hành được
+## 11. Actionable Classification of Integration States
 
-Gợi ý một state machine, không phải chuẩn bắt buộc:
+Suggested state machine, not a mandatory standard:
 
-| Trạng thái | Điều kiện ví dụ | Hành động |
+| State | Example condition | Action |
 | --- | --- | --- |
-| **ACTIVE** | Có tín hiệu đúng lịch và business outcome đạt. | Theo dõi bình thường. |
-| **LOW_ACTIVITY** | Ít request hơn baseline nhưng chưa vi phạm lịch/SLO. | Review xu hướng và dự báo. |
-| **EXPECTED_IDLE** | Batch tháng/quý hoặc DR đúng thời gian chờ. | Không alert outage; giữ lịch tái kiểm. |
-| **MISSED_EXPECTED_RUN** | Quá thời điểm kỳ vọng mà chưa thấy hoàn tất. | Báo owner, kiểm token/job/webhook. |
-| **DEGRADED** | Có requests nhưng lỗi/429/timeout tăng, business success giảm. | Điều tra ngay theo mức quan trọng. |
-| **NEVER_ACTIVATED** | Đăng ký nhưng chưa hoàn thành first-use verification. | Onboarding follow-up. |
-| **RETIRED** | Owner và policy đã xác nhận ngừng sử dụng. | Thu hồi quyền/credential theo quy trình. |
-| **UNKNOWN** | Thiếu metadata/telemetry không đáng tin. | Điều tra dữ liệu; **không tự sunset**. |
+| **ACTIVE** | Signals arrive on schedule and business outcomes succeed. | Monitor normally. |
+| **LOW_ACTIVITY** | Fewer requests than baseline without violating schedule/SLO. | Review trends and forecasts. |
+| **EXPECTED_IDLE** | Monthly/quarterly batch or DR within waiting period. | Do not alert as outage; retain re-check schedule. |
+| **MISSED_EXPECTED_RUN** | Past expected window with no completion seen. | Notify owner, check token/job/webhook. |
+| **DEGRADED** | Requests arrive yet errors/429/timeouts rise, business success falls. | Investigate promptly by criticality. |
+| **NEVER_ACTIVATED** | Registered yet never completed first-use verification. | Onboarding follow-up. |
+| **RETIRED** | Owner and policy confirmed end of use. | Revoke permissions/credentials per process. |
+| **UNKNOWN** | Missing metadata/untrustworthy telemetry. | Investigate data; **do not auto-sunset**. |
 
-### 11.1. “Không hoạt động” cần ngữ cảnh
+### 11.1. "Inactive" Requires Context
 
-Một tích hợp không gọi API trong 20 ngày:
-- **Đáng báo động** nếu lịch yêu cầu 5 phút/lần;
-- **Bình thường** nếu chỉ chạy ngày cuối tháng;
-- **Chưa đủ thông tin** nếu không có expected schedule;
-- **Có thể quan trọng** nếu là DR plan;
-- **Có thể đã nghỉ hẳn** nếu owner có biên bản xác nhận retired.
+An integration calling zero times in 20 days is:
+- **Alarming** if scheduled every 5 minutes;
+- **Normal** if running only on month-end;
+- **Insufficiently known** if no expected schedule is recorded;
+- **Potentially critical** if a DR plan;
+- **Possibly retired** if the owner signed off a retirement record.
 
-**Không viết quy tắc “30 ngày không có log → xóa client registration”** áp cho tất cả.
+**Never write a blanket rule "30 days without logs → delete client registration."**
 
-## 12. Mô hình lịch kỳ vọng thay vì ngưỡng ngày cứng
+## 12. Modeling Expected Schedules Instead of Hard Day Thresholds
 
-Có thể ghi:
+One can record:
 
 ```yaml
 integration:
@@ -368,200 +368,200 @@ integration:
     migration_status: planned
 ```
 
-**`schedule_description` là nhãn mô tả**, không phải cron expression được hệ thống hiểu tự động. Một lịch “ngày làm việc cuối tháng” cần **business calendar**, ngày lễ, timezone và quy tắc chuyển ngày thực sự. Thiếu chúng thì scheduler có thể báo nhầm.
+**`schedule_description` is a descriptive label**, not a cron expression automatically understood by systems. A "last business day of the month" schedule requires a real **business calendar**, holidays, timezone, and day-roll rules. Without them, schedulers fire false alerts.
 
-### 12.1. Những trường hợp hoạt động thưa
+### 12.1. Sparse-Activity Cases
 
-- **Batch hằng tháng/quý:** đo theo slot run và deadline hoàn thành.
-- **Mobile/offline:** có client còn cài nhưng không phát request liên tục.
-- **DR system:** không có lưu lượng là bình thường; cần bài test định kỳ đã được phê duyệt.
-- **Webhook-only integration:** consumer chủ yếu **nhận** request; đừng lấy “outbound GET=0” để nói không hoạt động.
-- **Partner thủ công:** API chỉ được dùng khi nhân viên xử lý một tình huống ngoại lệ.
-- **IoT/thiết bị vùng mạng yếu:** có thể offline lâu nhưng vẫn trong thời hạn hỗ trợ.
+- **Monthly/quarterly batches:** measure per run slot and completion deadline.
+- **Mobile/offline:** installed clients may remain without continuous requests.
+- **DR systems:** zero traffic is normal; rely on approved periodic drills.
+- **Webhook-only integrations:** consumers primarily **receive** requests; do not treat `"outbound GET=0"` as inactive.
+- **Manual partner tools:** API called only when staff handle an exception.
+- **IoT/weak-network devices:** may stay offline long periods while still supported.
 
-Với mỗi loại, chọn **expected_signal và chu kỳ quan sát khác nhau**.
+Choose distinct **`expected_signal` and observation cadences** for each type.
 
-## 13. Phân biệt giảm sử dụng với bị hỏng
+## 13. Distinguishing Reduced Usage from Broken Integrations
 
-Một tích hợp giảm từ 10.000 request/ngày xuống 1.000 có thể do:
-- Migrate một phần workload từ v1 sang v2;
-- Cache tốt hơn, batching hiệu quả;
-- Mùa vụ/ít người dùng;
-- Đổi yêu cầu nghiệp vụ;
-- Token bị thu hồi làm authenticated success giảm;
-- Quota/rate limit chặn;
-- Provider trả 5xx;
-- Collector lỗi hoặc routing đổi;
-- Đối tác chuyển môi trường/region khác.
+An integration dropping from 10,000 requests/day to 1,000 could reflect:
+- Migrating part of its workload from v1 to v2;
+- Better caching or efficient batching;
+- Seasonality/fewer users;
+- Changed business requirements;
+- Revoked tokens reducing authenticated successes;
+- Quota/rate limit blocking;
+- Provider returning 5xx;
+- Broken collector or changed routing;
+- Partner moving to another environment/region.
 
-### 13.1. Quy trình chẩn đoán
+### 13.1. Diagnostic Workflow
 
-1. Kiểm **telemetry pipeline health** và phạm vi environment.
-2. Đối chiếu `attempts`, `authenticated`, `2xx`, `429`, `401`, `403`, `5xx`, timeouts.
-3. Kiểm `resolved_api_version`: có chuyển từ v1 sang v2 thật không?
-4. Kiểm **business completion** thay vì chỉ HTTP success.
-5. So với **lịch dự kiến, holidays và seasonality**.
-6. Kiểm quota và token rotation/expiry.
-7. Đối chiếu event log, tracing và runbook trong giới hạn quyền.
-8. Liên hệ owner khi còn không chắc chắn, đừng suy luận từ IP/traffic một mình.
+1. Check **telemetry pipeline health** and environment scope.
+2. Compare `attempts`, `authenticated`, `2xx`, `429`, `401`, `403`, `5xx`, and timeouts.
+3. Check `resolved_api_version`: did traffic genuinely shift from v1 to v2?
+4. Check **business completion** rather than HTTP success alone.
+5. Compare against **expected schedule, holidays, and seasonality**.
+6. Check quotas and token rotation/expiry.
+7. Cross-check event logs, traces, and runbooks within access limits.
+8. Contact the owner when uncertain; do not guess from IP/traffic alone.
 
-## 14. Một phần trăm “v1 gần bằng không” có thể gây quyết định sai
+## 14. A "Near-Zero v1" Percentage Can Cause Bad Decisions
 
-Giả sử một tháng có:
-- 999.000 GET v2 của một portal;
-- 800 GET v1 của ba mobile clients;
-- 200 POST v1 cấp chứng chỉ của một đối tác chỉ chạy cuối tháng.
+Suppose in a month there are:
+- 999,000 v2 GETs from a portal;
+- 800 v1 GETs from three mobile clients;
+- 200 v1 POSTs issuing certificates from one partner running only at month-end.
 
-V1 chỉ là:
+v1 share is only:
 
 \[
-\frac{800 + 200}{999000 + 800 + 200} = 0{,}1\%
+\frac{800 + 200}{999000 + 800 + 200} = 0.1\%
 \]
 
-**0,1% requests** không nói rằng mức độ quan trọng chỉ 0,1%. Một POST v1 có thể tạo chứng chỉ pháp lý; một client mobile cũ có thể đã cài trên thiết bị khó nâng cấp.
+**0.1% of requests** does not mean 0.1% importance. One v1 POST may issue legal certificates; an old mobile client may be installed on devices hard to upgrade.
 
-Cần thêm **business criticality, distinct integrations, last successful use và migration status**. Khi sunset, “0 RPS tại thời điểm xem” chỉ là một trong nhiều tín hiệu.
+Include **business criticality, distinct integrations, last successful use, and migration status**. When sunsetting, "0 RPS at viewing time" is only one signal among many.
 
-## 15. Quản lý version cũ như một chương trình migration
+## 15. Managing Legacy Versions as a Migration Program
 
-Một migration inventory có thể phân nhóm:
-- **v1 ACTIVE, owner known:** đang dùng và có kênh liên hệ.
-- **v1 LOW_ACTIVITY, owner known:** vẫn có lịch/nhu cầu thưa.
-- **v1 EXPECTED_IDLE:** DR hoặc batch chưa đến kỳ.
-- **v1 UNKNOWN OWNER:** đang dùng nhưng chưa có đầu mối chính thức.
-- **v1 MIGRATED:** có bằng chứng chuyển sang v2 và không còn phụ thuộc v1 trong chu kỳ đã định.
-- **v1 RETIRED:** xác nhận ngừng sử dụng, credential/permission đã được thu hồi theo chính sách.
+A migration inventory can group into:
+- **v1 ACTIVE, owner known:** actively used with a contact channel.
+- **v1 LOW_ACTIVITY, owner known:** sparse schedule/demand remains.
+- **v1 EXPECTED_IDLE:** DR or batch not yet due.
+- **v1 UNKNOWN OWNER:** in use without an official point of contact.
+- **v1 MIGRATED:** verified moved to v2 with no v1 dependency over the defined cycle.
+- **v1 RETIRED:** confirmed decommissioned; credentials/permissions revoked per policy.
 
-Một bảng vận hành nội bộ có thể có:
+An internal operational table might look like:
 
 ```text
 Integration          Owner         v1 last success   Expected cadence    Migration
 int_demo_mobile      Mobile Team   2026-11-26        interactive         pilot v2
 int_demo_partner_a   Partner Ops   2026-11-27        daily               planned
 int_demo_monthly     Batch Team    2026-10-31        month-end           waiting test
-int_demo_dr          Infra Ops     none recent       DR-only              scheduled drill
+int_demo_dr          Infra Ops     none recent       DR-only             scheduled drill
 ```
 
-Các tên và ngày **giả định**. `none recent` không đồng nghĩa `retired` khi expected cadence là DR-only.
+Names and dates are **hypothetical**. `none recent` does not mean `retired` when expected cadence is DR-only.
 
-### 15.1. Khi nâng version không chỉ sửa URL
+### 15.1. Upgrading Versions Is More Than Editing URLs
 
-Một consumer có thể phải đổi:
-- JSON fields/enum/nullability;
-- OAuth scopes hoặc issuer/audience;
-- Default pagination/filter/sort;
+A consumer may need to change:
+- JSON fields/enums/nullability;
+- OAuth scopes or issuer/audience;
+- Default pagination/filtering/sorting;
 - Error/status/retry semantics;
 - Async 202 operation handling;
-- ETag/If-Match;
-- Webhook event schema;
-- SDK/code generation;
-- Rate/quota policy.
+- ETag/`If-Match`;
+- Webhook event schemas;
+- SDKs/code generation;
+- Rate/quota policies.
 
-**Theo dõi adoption v2 phải xác minh nghiệp vụ v2 thành công**, không chỉ thấy một request thử tới v2 rồi đánh dấu “migrated”.
+**Tracking v2 adoption must verify v2 business success**, not merely mark "migrated" upon seeing one test request hit v2.
 
-## 16. Quota không đồng nghĩa rate limit
+## 16. Quota Is Not Synonymous with Rate Limit
 
-Cả quota và rate limit đều có thể giới hạn mức sử dụng nhưng trả lời hai câu hỏi khác nhau:
+Both quotas and rate limits restrict usage, yet they answer two different questions:
 
-- **Usage quota:** “Trong một kỳ, caller được dùng bao nhiêu đơn vị?” Ví dụ 120.000 API calls mỗi tháng, 50.000 chứng chỉ được xử lý mỗi kỳ, hoặc một dung lượng dữ liệu.
-- **Rate limit:** “Trong một khoảng ngắn, caller có thể gửi bao nhiêu yêu cầu?” Ví dụ 50 requests/giây, burst 200, token bucket refill.
-- **Concurrency limit:** “Có bao nhiêu request/job đồng thời được phép trong hệ thống?” Ví dụ tối đa 10 uploads đang chạy.
-- **Cost/billing budget:** “Phí hoặc tài nguyên tiêu thụ còn trong hạn mức chi tiêu?” Không nhất thiết bằng request count.
-- **Fair-use/abuse controls:** Bảo vệ hạ tầng trước lưu lượng bất thường, có thể áp dụng riêng ngoài entitlement.
+- **Usage quota:** "Over a billing/usage period, how many units may the caller consume?" E.g., 120,000 API calls per month, 50,000 certificates processed per period, or a data volume cap.
+- **Rate limit:** "Over a short interval, how fast may the caller send requests?" E.g., 50 requests/second, burst 200, token bucket refill.
+- **Concurrency limit:** "How many simultaneous in-flight requests/jobs are permitted?" E.g., at most 10 active uploads.
+- **Cost/billing budget:** "Are charges or resource consumption within spend limits?" Not necessarily equal to request count.
+- **Fair-use/abuse controls:** Protects infrastructure from abnormal traffic; may apply independently of entitlements.
 
-### 16.1. Ví dụ các giới hạn hoạt động đồng thời
+### 16.1. Example of Simultaneous Limits
 
-Một consumer có:
-- 100.000 **read calls/tháng**;
-- Tối đa 50 **request/giây** cho GET;
-- 10 **POST issue requests/giây**;
-- Tối đa 5 **jobs cấp chứng chỉ đang xử lý**;
-- Một giới hạn **2 GiB export data/ngày**.
+A consumer has:
+- 100,000 **read calls/month**;
+- Max 50 **requests/second** for GET;
+- 10 **POST issue requests/second**;
+- Max 5 **concurrent certificate jobs processing**;
+- A limit of **2 GiB export data/day**.
 
-Consumer có thể vẫn còn 30.000 read calls nhưng bị `429` do gửi 500 GET trong một giây. Hoặc còn quota API calls nhưng bị giới hạn 5 job đang chạy. **Không kết luận “quota chưa hết thì 429 là bug”** nếu contract định nghĩa nhiều giới hạn.
+The consumer can still have 30,000 read calls left yet hit `429` by sending 500 GETs in one second. Or still have monthly call quota left yet hit the 5-concurrent-job cap. **Never conclude "quota remains so 429 is a bug"** when contracts define multiple limits.
 
-### 16.2. Phân biệt đơn vị tính
+### 16.2. Distinguishing Units of Measure
 
-| Limit | Đơn vị | Cách đo |
+| Limit | Unit | Measurement |
 | --- | --- | --- |
-| GET rate | Request/giây hoặc token/giây. | Arrival attempts được phép tính theo policy. |
-| Monthly API quota | Request/kỳ. | Usage ledger đã đối soát. |
-| Job concurrency | Job đang active. | Số job terminal chưa xong, theo trạng thái thật. |
-| Export volume | Bytes/giờ/ngày/tháng. | Bytes do contract quy định (raw/compressed/egress). |
-| Webhook deliveries | Delivery attempts hoặc event được gửi. | Phải tách retry deliveries và unique events. |
-| Business credits | Operation/certificate thành công hoặc accepted. | Cần nghĩa của “chargeable unit” rõ. |
+| GET rate | Requests/second or tokens/second. | Arrival attempts counted per policy. |
+| Monthly API quota | Requests/period. | Reconciled usage ledger. |
+| Job concurrency | Active jobs. | Non-terminal jobs per real state. |
+| Export volume | Bytes/hour/day/month. | Contract-specified bytes (raw/compressed/egress). |
+| Webhook deliveries | Delivery attempts or emitted events. | Separate retry deliveries from unique events. |
+| Business credits | Successful or accepted operations/certificates. | Clear definition of "chargeable unit" required. |
 
-Không thể cộng “20 job” với “300 request” thành một usage tổng nếu không có conversion/charging policy chính thức.
+You cannot add "20 jobs" and "300 requests" into one total usage figure without an official conversion/charging policy.
 
-## 17. Hợp đồng quota phải nêu phạm vi và cửa sổ
+## 17. Quota Contracts Must Specify Scope and Windows
 
-Một quota có nghĩa khi biết:
-- **Subject:** API key, OAuth client, app registration, tenant, organization hay user?
-- **Resource group:** toàn API, từng endpoint, read vs write, expensive export?
-- **Unit:** HTTP attempt, accepted request, successful call, job, bytes hay cost?
+A quota is meaningful only when specifying:
+- **Subject:** API key, OAuth client, app registration, tenant, organization, or user?
+- **Resource group:** whole API, per endpoint, read vs. write, expensive exports?
+- **Unit:** HTTP attempt, accepted request, successful call, job, bytes, or cost?
 - **Window:** fixed calendar month, rolling 30 days, sliding window, token bucket?
-- **Timezone/reset:** mốc UTC hoặc timezone kinh doanh cụ thể; DST/holiday rules nếu có.
-- **Tier/policy:** giới hạn nào đã cấp và có ngoại lệ tạm không?
-- **Outcome:** vượt giới hạn trả status, error code, retry guidance và khi nào được tiếp tục?
-- **Concurrency:** có limit đồng thời độc lập hay không?
-- **Change policy:** nâng quota có hiệu lực từ khi nào, có audit và expiration không?
+- **Timezone/reset:** UTC boundary or specific business timezone; DST/holiday rules if any.
+- **Tier/policy:** granted limits and whether temporary overrides exist?
+- **Outcome:** status, error code, retry guidance, and when callers can resume upon exceeding?
+- **Concurrency:** is there an independent concurrency limit?
+- **Change policy:** when quota increases take effect, auditing, and expiration?
 
-### 17.1. “Tháng” không tự đủ rõ
+### 17.1. "Month" Is Not Self-Explanatory
 
-Các khả năng:
-- 00:00 UTC ngày đầu tháng đến trước ngày đầu tháng kế tiếp;
-- 00:00 giờ tại timezone hợp đồng;
+Possibilities:
+- 00:00 UTC first day of month until prior to first day of next month;
+- 00:00 in the contract timezone;
 - Rolling 30-day window;
-- Kỳ thanh toán bắt đầu ngày 15;
-- Một chu kỳ sử dụng theo hợp đồng.
+- Billing cycle starting on the 15th;
+- Contractual usage cycle.
 
-Ví dụ về `quotaRemaining=100` không đủ nếu không biết **policy, đơn vị và thời điểm reset**.
+For example, `quotaRemaining=100` is insufficient without knowing **policy, unit, and reset timestamp**.
 
-### 17.2. Không trộn sandbox vào production quota
+### 17.2. Never Mix Sandbox into Production Quota
 
-Một caller có thể có hai registration/tier. Usage sandbox không được cộng vào production trừ khi contract nói rõ. Khi tổng hợp, luôn nhóm `environment` và giữ nguồn usage có thẩm quyền.
+A caller may have two registrations/tiers. Sandbox usage must not count against production unless the contract explicitly says so. When aggregating, always group by `environment` and keep authoritative usage sources.
 
-## 18. Định nghĩa “đã dùng” nhất quán qua gateway và service
+## 18. Defining "Used" Consistently Across Gateway and Service
 
-Một request có thể:
-1. Bị gateway chặn do rate limit;
-2. Được gateway cho qua nhưng application trả 500;
-3. Được application chấp nhận 202, job xử lý sau;
-4. Được client retry cùng idempotency key;
-5. Đi qua hai gateway do chuyển vùng.
+A request can:
+1. Be blocked by the gateway for rate limiting;
+2. Pass the gateway yet receive 500 from the application;
+3. Be accepted by the application with 202 for later job processing;
+4. Be retried by the client with the same idempotency key;
+5. Traverse two gateways due to failover/routing.
 
-Quota có thể tính khác nhau theo loại.
+Quotas may count differently by type.
 
-### 18.1. Bảng nguyên tắc đề xuất
+### 18.1. Suggested Principles Table
 
-| Trường hợp | Đếm HTTP attempts? | Đếm nghiệp vụ hoàn tất? | Có tính quota? |
+| Case | Count HTTP attempts? | Count business completions? | Charge quota? |
 | --- | --- | --- | --- |
-| GET 200 | Có. | Tùy use case. | Theo charge policy. |
-| GET 401 | Có ở edge nếu thu được. | Không. | Theo policy, thường cần phân biệt thất bại xác thực. |
-| GET 403 | Có. | Không. | Theo policy, không mặc nhiên miễn phí. |
-| GET 429 | Có ở edge. | Không. | Thường không coi là business success; charging policy phải công bố. |
-| POST 202 | Có. | **Chưa** hoàn tất. | Có thể tính theo accepted request hoặc terminal result, phải quyết định. |
-| POST retry cùng key | Nhiều attempts. | Thường cùng một ý định. | Tùy quota policy; không dùng attempts để suy unique jobs. |
-| Worker xử lý thành công | Có event nghiệp vụ. | Có. | Nếu quota business tính khi completed thì dùng ledger phù hợp. |
-| Webhook retry | Nhiều delivery attempts. | Có thể cùng một event. | Phân biệt attempts vs unique deliveries. |
+| GET 200 | Yes. | Use-case dependent. | Per charge policy. |
+| GET 401 | Yes at edge if captured. | No. | Per policy; usually distinguish auth failures. |
+| GET 403 | Yes. | No. | Per policy; not free by default. |
+| GET 429 | Yes at edge. | No. | Usually not business success; charging policy must be published. |
+| POST 202 | Yes. | **Not yet** completed. | May charge on accepted request or terminal result; must decide. |
+| POST retry same key | Multiple attempts. | Usually one intent. | Per quota policy; never infer unique jobs from attempts. |
+| Worker succeeds | Has business event. | Yes. | If business quota charges on completion, use appropriate ledger. |
+| Webhook retry | Multiple delivery attempts. | Possibly one event. | Distinguish attempts vs. unique deliveries. |
 
-**Đếm request hợp lệ và đếm phí/nghiệp vụ là hai bài toán khác nhau.** Không được thay `usage counter` bằng `SUM(http_response_2xx)` mà không kiểm semantics.
+**Counting valid requests and counting billing/business units are two separate problems.** Never replace `usage counter` with `SUM(http_response_2xx)` without checking semantics.
 
-### 18.2. Đếm chính xác trong hệ thống phân tán
+### 18.2. Accurate Counting in Distributed Systems
 
-Nếu có nhiều gateway:
-- Chọn **điểm thu usage có thẩm quyền** hoặc cơ chế idempotent aggregation.
-- Ghi request/event ID độc nhất và time window đúng.
-- Phân biệt event được gửi lại từ collector với request HTTP thật.
-- Đối soát counters với source-of-truth/usage ledger.
-- Theo dõi ingest lag và duplicate event.
-- Nếu quota cứng cần enforce nhất quán, thiết kế atomic/distributed quota allocation phù hợp hạ tầng.
+With multiple gateways:
+- Choose an **authoritative usage collection point** or idempotent aggregation mechanism.
+- Record unique request/event IDs and exact time windows.
+- Distinguish events re-sent by collectors from actual HTTP requests.
+- Reconcile counters against source-of-truth/usage ledgers.
+- Monitor ingest lag and duplicate events.
+- If hard quotas need consistent enforcement, design atomic/distributed quota allocation matching infrastructure.
 
-Không thể kỳ vọng chỉ dùng một counter metric có eventual ingestion để **enforce chính xác** giới hạn cực thấp ở nhiều vùng cùng lúc. Enforcement và reporting có thể có độ trễ khác nhau; phải công bố sai số/consistency policy khi cần.
+Do not expect an eventually ingested counter metric alone to **strictly enforce** very tight limits across multiple regions simultaneously. Enforcement and reporting can have different latencies; publish tolerances/consistency policies where needed.
 
-## 19. Rate limit và HTTP 429 cần contract rõ
+## 19. Rate Limits and HTTP 429 Need Clear Contracts
 
-Một phản hồi minh họa:
+An illustrative response:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -579,35 +579,35 @@ X-Request-Id: req_demo_limit_1
 }
 ```
 
-Giải thích:
-- `429` nói request bị từ chối do quá nhiều yêu cầu theo policy.
-- `Retry-After: 4` biểu thị thời gian chờ gợi ý trong ví dụ; không bảo đảm sau 4 giây mọi request đều được chấp nhận.
-- `code` là taxonomy ứng dụng, không phải field bắt buộc của HTTP.
-- `X-Request-Id` giúp hỗ trợ điều tra.
-- `Cache-Control: no-store` phù hợp với thông tin lỗi cá nhân trong ví dụ, nhưng API thật phải có policy cache rõ.
+Explanation:
+- `429` states the request was rejected for too many requests per policy.
+- `Retry-After: 4` expresses a suggested wait in the example; it does not guarantee every request after 4 seconds will be accepted.
+- `code` is an application taxonomy field, not a mandatory HTTP field.
+- `X-Request-Id` aids investigation support.
+- `Cache-Control: no-store` suits caller-specific error responses in the example, though real APIs need clear caching policies.
 
-### 19.1. 429 khác 403 và 503
+### 19.1. 429 Differs from 403 and 503
 
-- `401`: chưa xác thực được caller.
-- `403`: không được phép thực hiện hành động.
-- `429`: bị giới hạn tần suất theo policy.
-- `503`: service không sẵn sàng/quá tải; cũng có thể đưa `Retry-After`.
-- Một **monthly plan quota exhausted** có thể được API biểu diễn bằng 429 hoặc mã lỗi khác tùy contract. Không tự gán mọi 429 là “hết quota tháng”.
+- `401`: caller not yet authenticated.
+- `403`: not permitted to perform the action.
+- `429`: rate/quota limited per policy.
+- `503`: service unavailable/overloaded; may also carry `Retry-After`.
+- A **monthly plan quota exhausted** condition may be represented by 429 or another error code depending on contract. Never assume every 429 means "monthly quota exhausted."
 
-Muốn chẩn đoán đúng, cần có `quota_policy_id` hoặc `limit_scope` (trong logs/headers được công bố) và phân loại lỗi theo policy; tránh lộ thông tin tenant khác.
+To diagnose accurately, include `quota_policy_id` or `limit_scope` (in logs/published headers) and classify errors by policy; avoid leaking other tenants' information.
 
-### 19.2. Rate limit headers không phải nguồn sự thật duy nhất
+### 19.2. Rate Limit Headers Are Not the Sole Source of Truth
 
-Provider có thể công bố các trường `RateLimit-*` hoặc headers riêng. Tên trường, ý nghĩa `remaining`/`reset` và độ chính xác khác nhau theo giao thức/chính sách. Client phải **đọc tài liệu của provider và cú pháp thực tế**; không suy rằng mọi API có cùng bộ header hoặc rằng header là số liệu tính phí cuối cùng.
+Providers may publish `RateLimit-*` fields or custom headers. Field names, semantics of `remaining`/`reset`, and accuracy vary by protocol/policy. Clients must **read the provider's documentation and exact syntax**; do not assume all APIs share the same header set or that headers represent final billing figures.
 
-## 20. Tính remaining và dự báo cạn quota
+## 20. Computing Remaining Quota and Forecasting Exhaustion
 
-Giả sử một tích hợp được cấp:
-- **Quota kỳ:** 120.000 read calls;
-- **Đã dùng:** 96.000 chargeable read calls;
-- **Còn:** 24.000 calls;
-- **Tốc độ trung bình gần đây:** 4.000 calls/ngày;
-- **Còn 9 ngày** tới kỳ reset.
+Suppose an integration is granted:
+- **Period quota:** 120,000 read calls;
+- **Used:** 96,000 chargeable read calls;
+- **Remaining:** 24,000 calls;
+- **Recent average rate:** 4,000 calls/day;
+- **9 days remaining** until period reset.
 
 Quota remaining:
 
@@ -616,56 +616,56 @@ Q_{\mathrm{remaining}} = \max(0, Q_{\mathrm{limit}}-Q_{\mathrm{used}})
 = 120000-96000=24000
 \]
 
-Nếu consumption giữ 4.000 calls/ngày:
+If consumption stays at 4,000 calls/day:
 
 \[
-T_{\mathrm{exhaust}}=\frac{24000}{4000}=6\ \text{ngày}
+T_{\mathrm{exhaust}}=\frac{24000}{4000}=6\ \text{days}
 \]
 
-Do còn 9 ngày mới reset, mức tiêu thụ theo giả định sẽ **cạn quota khoảng 3 ngày trước reset**. Đây là **dự báo**, không phải đảm bảo: nhu cầu có thể bùng vào cuối tháng hoặc giảm vì nghỉ lễ.
+Since reset is 9 days away, consumption under these assumptions will **exhaust quota roughly 3 days before reset**. This is a **forecast**, not a guarantee: demand may surge at month-end or drop over holidays.
 
-### 20.1. Burn rate và percent used
+### 20.1. Burn Rate and Percent Used
 
 \[
 \mathrm{UsedPercent}=\frac{Q_{\mathrm{used}}}{Q_{\mathrm{limit}}}\times100\%
 =\frac{96000}{120000}\times100\%=80\%
 \]
 
-Một tín hiệu “đã dùng 80%” cần đi với **còn bao lâu tới reset** và **tốc độ tiêu thụ**. Nếu còn 1 ngày, có thể ổn. Nếu còn 20 ngày, đáng điều tra.
+An "80% used" signal must pair with **time until reset** and **consumption rate**. With 1 day left, it may be fine. With 20 days left, it warrants investigation.
 
-### 20.2. Dự báo tốt cần mô hình phù hợp
+### 20.2. Good Forecasting Needs Appropriate Models
 
-Không chỉ lấy một trung bình:
-- Phân biệt weekday/weekend, cuối tháng, kỳ thi, enrollment season;
-- Sử dụng cửa sổ ngắn và dài, chú ý outliers;
-- Tính planned imports/batch lớn;
-- Tách test traffic và retries;
-- Kiểm quota policy thay đổi;
-- Có mức bất định/range và cảnh báo phù hợp.
+Do not rely solely on a simple mean:
+- Distinguish weekdays/weekends, month-end, exam periods, enrollment seasons;
+- Use both short and long windows, watching outliers;
+- Account for planned imports/large batches;
+- Separate test traffic and retries;
+- Check quota policy changes;
+- Express uncertainty/ranges and trigger appropriate alerts.
 
-Nếu usage hiện tại bằng 0, **đừng chia cho 0** rồi báo “vô hạn an toàn”; có thể tích hợp đang hỏng hoặc chưa đến lịch batch.
+If current usage is 0, **never divide by 0** and report "infinitely safe"; the integration might be broken or simply waiting for its scheduled batch.
 
-## 21. Quota dashboard theo từng chiều hoạt động
+## 21. Quota Dashboards Across Operational Dimensions
 
-Nên xem cùng lúc:
+Monitor together:
 - `used`, `limit`, `remaining`, `reset_at`;
 - `usage_window_start/end`;
-- `usage_unit` và `policy_id`;
-- `burn_rate` 1h/24h/7d (phù hợp loại quota);
-- Dự báo `exhaustion_at` và độ tin cậy;
+- `usage_unit` and `policy_id`;
+- 1h/24h/7d `burn_rate` (fitting quota type);
+- Forecast `exhaustion_at` and confidence level;
 - `429_count`/`rejection_rate`;
 - `allowed_rate`/`concurrent_jobs`;
 - `status_class`, route, API version;
-- `integration tier` và environment;
-- `quota configuration changes` có owner.
+- `integration tier` and environment;
+- `quota configuration changes` with owners.
 
-### 21.1. Biểu đồ có thể hiểu sai nếu không có denominator
+### 21.1. Charts Can Mislead Without a Denominator
 
-“100 request bị 429” có ý nghĩa khác khi:
-- Tổng 1 triệu requests (0,01%);
-- Tổng 200 requests (50%).
+"100 requests got 429" means very different things out of:
+- 1 million total requests (0.01%);
+- 200 total requests (50%).
 
-Tỷ lệ từ chối do quota:
+Quota rejection ratio:
 
 \[
 \mathrm{QuotaRejectionRate} =
@@ -673,110 +673,110 @@ Tỷ lệ từ chối do quota:
 {\mathrm{eligible\_attempts}}
 \]
 
-Phải xác định `eligible_attempts` có gồm unauthenticated traffic hay không, các loại policy và cửa sổ, rồi dùng **cùng định nghĩa** khi so trend. Không chia quota rejections của một tenant cho tổng requests toàn nền tảng.
+Define whether `eligible_attempts` includes unauthenticated traffic, which policy types apply, and the window, then use the **exact same definition** when comparing trends. Never divide one tenant's quota rejections by platform-wide total requests.
 
-### 21.2. Quota usage và billing cần đối soát
+### 21.2. Quota Usage and Billing Need Reconciliation
 
-Nếu quota được dùng để tính phí/credit:
-- Có charging ledger/audit nguồn có thẩm quyền;
-- Có cơ chế sửa sai/correction;
-- Dữ liệu khách hàng được phân quyền;
-- Không dựa vào sampling logs cho con số tính phí;
-- Có sự nhất quán khi retry/idempotency;
-- Theo dõi delayed jobs/retroactive adjustments.
+If quotas drive billing/credits:
+- Maintain an authoritative charging ledger/audit source;
+- Support corrections/adjustments;
+- Enforce permission controls on customer data;
+- Never rely on sampled logs for billing figures;
+- Maintain consistency under retries/idempotency;
+- Track delayed jobs/retroactive adjustments.
 
-Metrics là tín hiệu vận hành; **không mặc nhiên là sổ cái tính phí**.
+Metrics are operational signals; **they are not automatically billing ledgers**.
 
-## 22. Chính sách quota phải xử lý noisy neighbor
+## 22. Quota Policies Must Handle Noisy Neighbors
 
-Một tenant gửi nhiều requests có thể gây cạn:
+One tenant sending heavy load can exhaust:
 - Worker slots;
-- DB connection pool;
-- Shared cache;
-- Provider quota;
+- DB connection pools;
+- Shared caches;
+- Downstream provider quotas;
 - Queue capacity;
 - Network egress;
-- Một “quota chung” do nhiều đối tác dùng chung.
+- A "shared quota" used across multiple partners.
 
-Một thiết kế có thể áp:
+A design can apply:
 - Per-client/per-tenant quotas;
-- Weighted cost cho endpoint nặng;
-- Global safety limit;
-- Concurrent job limit;
+- Weighted costs for expensive endpoints;
+- Global safety limits;
+- Concurrent job limits;
 - Priority/queue fairness;
-- Backpressure và reject sớm theo contract.
+- Backpressure and early rejection per contract.
 
-**Quota không phải authorization.** Một tenant có quota dư vẫn không được xem dữ liệu tenant khác. Một client bị chặn 429 không chứng minh nó bị revoke quyền; ngược lại, token hợp lệ không mặc định có unlimited quota.
+**Quota is not authorization.** A tenant with spare quota still cannot read another tenant's data. A client throttled with 429 does not prove its permissions were revoked; conversely, a valid token does not imply unlimited quota.
 
-### 22.1. Tránh cross-tenant leakage trong telemetry
+### 22.1. Avoiding Cross-Tenant Leakage in Telemetry
 
-Một dashboard cho đối tác A không được lộ:
-- Quota/cost của đối tác B;
-- Client IDs/tenant IDs khác;
-- Đường dẫn chứa PII;
-- Thời điểm hoạt động nhạy cảm;
-- Chi tiết rate limit bypass/rules nội bộ.
+A dashboard for Partner A must never reveal:
+- Partner B's quota/costs;
+- Other client IDs/tenant IDs;
+- Paths containing PII;
+- Sensitive activity timestamps;
+- Internal rate-limit bypass/rule details.
 
-Provider có thể hiển thị `remaining` của caller hiện tại nhưng cần kiểm identity và account scope trước khi trả số liệu.
+Providers can display the active caller's `remaining` quota, yet must verify identity and account scope before returning figures.
 
-## 23. Thiết kế cảnh báo từ trạng thái, không chỉ từ ngưỡng tĩnh
+## 23. Designing State-Based Alerts Instead of Static Thresholds Alone
 
-Một bộ cảnh báo minh họa:
+An illustrative alert set:
 
-| Tín hiệu | Điều kiện ví dụ | Ai nhận? | Phản ứng |
+| Signal | Example condition | Who receives it? | Response |
 | --- | --- | --- | --- |
-| **Quota dùng >80%** | Còn nhiều ngày trước reset, burn rate cao. | Owner tích hợp và quota admin. | Dự báo, giảm polling/retries hoặc xin nâng quota. |
-| **Dự báo cạn sớm** | Exhaustion trước reset và có confidence đủ. | Owner + vận hành. | Kiểm lịch batch và budget. |
-| **429 tăng bất thường** | Error ratio tăng theo client/policy. | Client owner + on-call khi nghiêm trọng. | Kiểm retry storm/quota policy. |
-| **Missed scheduled success** | Quá deadline expected run. | Owner batch. | Kiểm token, job, queue và kết quả nghiệp vụ. |
-| **Legacy version còn active gần sunset** | Có v1 success sau mốc yêu cầu migrate. | Migration owner + đối tác. | Liên hệ, test SDK/adapter. |
-| **Unknown owner dùng v1** | Có authenticated v1 nhưng inventory không có owner. | Platform governance. | Tra registry theo nguồn đáng tin. |
-| **Collector lag/missing data** | Event ingest trễ hoặc mất. | Observability on-call. | Không đưa quyết định sunset từ dữ liệu đó. |
+| **Quota >80% used** | Many days before reset, high burn rate. | Integration owner and quota admin. | Forecast, cut polling/retries, or request quota increase. |
+| **Projected early exhaustion** | Exhaustion before reset with sufficient confidence. | Owner + operations. | Check batch schedules and budgets. |
+| **Abnormal 429 spike** | Error ratio climbs per client/policy. | Client owner + on-call if severe. | Check retry storms/quota policy. |
+| **Missed scheduled success** | Past expected run deadline. | Batch owner. | Check tokens, jobs, queues, and results. |
+| **Legacy version active near sunset** | v1 successes continue past migration milestone. | Migration owner + partner. | Contact, test SDK/adapter. |
+| **Unknown owner using v1** | Authenticated v1 traffic with no owner in inventory. | Platform governance. | Trace registry via trusted source. |
+| **Collector lag/missing data** | Event ingest delayed or dropped. | Observability on-call. | Do not make sunset decisions from such data. |
 
-**80% chỉ là ví dụ.** Ngưỡng thật phải gắn với loại quota, cycle length, biến động traffic, criticality và khả năng hành động. Một “quota 80%” cuối kỳ có thể hoàn toàn bình thường.
+**80% is only an example.** Real thresholds must match quota type, cycle length, traffic variance, criticality, and actionability. Reaching "80% quota" right at the end of a period can be completely normal.
 
-### 23.1. Tránh alert fatigue
+### 23.1. Avoiding Alert Fatigue
 
-Không gửi cùng cảnh báo 429 mỗi giây đến hàng trăm người:
-- Có dedup/grouping theo integration-policy-incident;
-- Dùng hysteresis/cooldown và severity;
-- Phân cấp owner/on-call/escalation;
-- Gắn runbook và thông tin hành động;
-- Đóng cảnh báo khi hết điều kiện, không chỉ vì request tạm ngừng;
-- Bảo đảm cảnh báo không chứa secret/PII.
+Never send the same 429 alert every second to hundreds of people:
+- Deduplicate/group by integration-policy-incident;
+- Use hysteresis/cooldowns and severity;
+- Tier owners/on-call/escalation;
+- Attach runbooks and actionable details;
+- Resolve alerts only when the condition clears, not merely because requests paused briefly;
+- Ensure alerts contain no secrets/PII.
 
-### 23.2. Cảnh báo v1 cần thông tin migration
+### 23.2. v1 Alerts Need Migration Context
 
-Một thông báo có thể bao gồm: environment, selected version, route group, owner, last successful use, deadline, guide v2, support contact. Không đưa raw Authorization, signed links hoặc nội dung người dùng vào email/chat.
+A notification can include: environment, selected version, route group, owner, last successful use, deadline, v2 guide, and support contact. Never include raw `Authorization` headers, signed links, or user contents in emails/chat.
 
-## 24. Runbook khi một tích hợp bị 429 hoặc cạn quota
+## 24. Runbook When an Integration Hits 429 or Exhausts Quota
 
-**Mục tiêu:** xác định policy nào bị chạm và bảo vệ tính đúng đắn, không chỉ tìm cách làm mất lỗi.
+**Goal:** identify which policy was triggered and protect correctness, not merely make the error disappear.
 
-1. **Xác nhận danh tính:** integration/client/tenant được xác thực, environment đúng.
-2. **Xác định giới hạn:** per-second, per-minute, monthly calls, jobs concurrency hay upstream global protection.
-3. **Tìm nguyên nhân:** spike, retry storm, batch nạp dữ liệu, SDK đổi polling, cache miss hoặc một shared client ID bị dùng nhiều nơi.
-4. **Đọc chứng cứ:** limit/used/remaining/reset, rejected count, status, request ID, policy version.
-5. **Phân biệt tạm thời và dài hạn:** backoff/jitter/Retry-After có thể giải quyết burst; quota kỳ bị cạn cần điều chỉnh nhu cầu/quyền lợi theo policy.
-6. **Giảm tải an toàn:** phân trang hợp lý, batching được phép, cache, tăng khoảng polling, queue ở client.
-7. **Đối soát tác dụng phụ:** với POST timeout/retry, giữ idempotency key để không phát hành trùng chứng chỉ.
-8. **Nâng quota có phê duyệt:** xác minh capacity, cost, fairness, security và thời hạn.
-9. **Ghi audit:** ai đổi hạn mức, trước/sau, hiệu lực, lý do, thời hạn.
-10. **Theo dõi hồi phục:** goodput, 429 ratio, business completions, queue depth, p95/p99.
+1. **Confirm identity:** verified integration/client/tenant and right environment.
+2. **Identify the limit:** per-second, per-minute, monthly calls, job concurrency, or upstream global protection.
+3. **Find root cause:** spike, retry storm, backfill batch, changed SDK polling, cache misses, or one shared client ID used in multiple places.
+4. **Read evidence:** limit/used/remaining/reset, rejected counts, status, request ID, policy version.
+5. **Distinguish transient vs. sustained:** backoff/jitter/`Retry-After` resolves bursts; exhausted period quotas require adjusting demand/entitlements per policy.
+6. **Shed load safely:** reasonable pagination, permitted batching, caching, longer polling intervals, client-side queuing.
+7. **Reconcile side effects:** on POST timeouts/retries, keep the idempotency key so duplicate certificates are not issued.
+8. **Approve quota increases formally:** verify capacity, cost, fairness, security, and expiration.
+9. **Record audit:** who changed limits, before/after values, effective time, reason, expiration.
+10. **Monitor recovery:** goodput, 429 ratio, business completions, queue depth, p95/p99.
 
-### 24.1. Không bỏ limiter để chữa lỗi 429
+### 24.1. Never Remove Limiters to "Fix" 429s
 
-Bỏ limiter có thể khiến một đối tác chiếm tài nguyên chung, DB bị nghẽn và tất cả tenant bị `503`. Cần tìm nguyên nhân đúng và thay đổi theo **policy được phê duyệt**. Không trả `200` giả cho request bị từ chối chỉ để dashboard “xanh”.
+Removing limiters lets one partner monopolize shared resources, congesting the DB and returning `503` to all tenants. Find the true cause and adjust via **approved policy**. Never return fake `200`s for rejected requests just to keep dashboards "green."
 
-### 24.2. Token hết hạn không phải quota exhaustion
+### 24.2. Expired Tokens Are Not Quota Exhaustion
 
-Nếu `401` tăng và successful calls giảm, tăng quota thường **không giúp gì**. Kiểm credential rotation, issuer/audience, token lifetime và auth flow; không cấp token admin vô điều kiện.
+If `401` rises and successful calls drop, raising quotas usually **helps nothing**. Check credential rotation, issuer/audience, token lifetimes, and auth flows; never grant unconditional admin tokens.
 
-## 25. Thay đổi quota là thay đổi hợp đồng vận hành
+## 25. Quota Changes Are Operational Contract Changes
 
-Giảm quota, thay reset policy hoặc áp thêm concurrency limit có thể **làm consumer cũ bị từ chối** dù request schema không đổi. Nó có thể là behavioral/operational breaking change.
+Lowering quotas, changing reset policies, or adding concurrency limits can **cause previously working consumers to be rejected** even with unchanged request schemas. It can constitute a behavioral/operational breaking change.
 
-Một change record nên có:
+A change record should capture:
 
 ```json
 {
@@ -794,120 +794,120 @@ Một change record nên có:
 }
 ```
 
-Dữ liệu giả. Ngoài hệ thống thực cần audit trail, access controls, policy versioning và thông báo theo thỏa thuận.
+Synthetic data. Real systems also need audit trails, access controls, policy versioning, and notices per agreements.
 
-### 25.1. Không cho caller tự quyết định quota
+### 25.1. Do Not Let Callers Self-Assign Quotas
 
-Header tự khai `X-Quota-Tier: premium`, query param hoặc body JSON không thể làm nguồn quyền lợi nếu chưa được server xác minh từ contract/registration. Tầng giới hạn phải dựa trên **identity và entitlement đã được xác thực**, không trên thông tin client tùy ý.
+Self-declared headers like `X-Quota-Tier: premium`, query parameters, or JSON body fields cannot grant entitlements unless verified server-side against contracts/registrations. Rate-limiting layers must rely on **authenticated identity and entitlements**, not arbitrary client claims.
 
-## 26. Theo dõi thành công của hệ thống ít hoạt động
+## 26. Tracking Success of Low-Activity Systems
 
-Một tích hợp có thể không gửi HTTP request vì:
-- Job chưa đến lịch;
-- Worker không chạy;
-- Credential hết hạn;
-- Upstream không có dữ liệu mới nên không gọi;
-- Nó nhận webhook thay vì chủ động GET;
-- Hệ thống DR ở chế độ standby;
-- Collector bị lỗi.
+An integration may send zero HTTP requests because:
+- Its job is not yet due;
+- Its worker is stopped;
+- Credentials expired;
+- Upstream had no new data so it did not call;
+- It receives webhooks rather than polling GETs;
+- A DR system sits in standby;
+- The collector failed.
 
-Muốn biết **tích hợp còn vận hành đúng**, cần chọn một **outcome signal**:
-- Hệ thống đồng bộ: `sync_completed`, số bản ghi, checkpoint, watermark;
-- Webhook consumer: delivery attempts, acknowledgment và đối soát kết quả downstream khi có;
-- DR: kết quả drill định kỳ và quyền truy cập vẫn hợp lệ;
-- Mobile: cohort còn được hỗ trợ, phiên bản app/SDK, thời gian active khi người dùng có phiên;
-- Import batch: scheduled run ID và terminal status;
-- Manual integration: owner xác nhận kế hoạch sử dụng, test vào chu kỳ đã thỏa thuận.
+To know **whether an integration still operates properly**, pick an **outcome signal**:
+- Sync systems: `sync_completed`, record counts, checkpoints, watermarks;
+- Webhook consumers: delivery attempts, acknowledgments, and downstream reconciliation where available;
+- DR: periodic drill results and still-valid access permissions;
+- Mobile: supported cohorts, app/SDK versions, active duration during user sessions;
+- Import batches: scheduled run ID and terminal status;
+- Manual integrations: owner confirms usage plan, tested on agreed cadence.
 
-### 26.1. Không coi heartbeat là business success
+### 26.1. Do Not Treat Heartbeats as Business Success
 
-Một heartbeat 200 không bảo đảm job đồng bộ đã thành công. Một webhook 200/202 không đảm bảo bên nhận đã ghi dữ liệu cuối cùng nếu ACK trước xử lý. Khi nghiệp vụ quan trọng, cần **status/outcome marker hoặc đối soát business data** theo quy trình được phép.
+A `200` heartbeat does not guarantee sync jobs succeeded. A `200/202` webhook response does not guarantee the receiver saved final data if it ACKed before processing. For critical business flows, use **status/outcome markers or business data reconciliation** under authorized workflows.
 
-### 26.2. Không tự tắt một client vì vắng heartbeat
+### 26.2. Never Auto-Disable a Client for Missing Heartbeats
 
-Nếu contract không quy định heartbeat, việc không thấy heartbeat không là lỗi. Nếu heartbeat có nhưng mất collector, vắng tín hiệu cũng chưa đủ chứng cứ client ngừng hoạt động.
+If the contract defines no heartbeat, its absence is not an error. If a heartbeat exists yet the collector failed, missing signals are still insufficient proof the client stopped operating.
 
-## 27. Phân nhóm trách nhiệm cho các tích hợp ít dùng
+## 27. Assigning Ownership for Low-Usage Integrations
 
-Một quy trình đánh giá:
+An evaluation workflow:
 
-1. **Inventory check:** có owner, môi trường, lịch và criticality không?
-2. **Telemetry check:** collector có khỏe, attribution có đúng không?
-3. **Last known valid use:** thời điểm nào có 2xx hoặc business success đúng quyền?
-4. **Schedule check:** đã vượt kỳ chạy kỳ vọng chưa?
-5. **Version check:** có chuyển sang v2 không, hay chỉ v1 requests biến mất?
-6. **Quota check:** có 401/403/429 trước lúc im lặng không?
-7. **Owner outreach:** xác nhận sử dụng, migration intent, next scheduled run.
-8. **Decision:** Active/Expected Idle/Degraded/Unknown/Retired, có bằng chứng và người phê duyệt.
-9. **Follow-up:** lên lịch đánh giá lại hoặc migration test.
-10. **Revocation:** chỉ sau khi owner/policy xác nhận retired, bảo đảm không làm hỏng nghiệp vụ.
+1. **Inventory check:** does it have an owner, environment, schedule, and criticality?
+2. **Telemetry check:** is the collector healthy and attribution accurate?
+3. **Last known valid use:** when was the last authorized 2xx or business success?
+4. **Schedule check:** has it passed its expected run window?
+5. **Version check:** did it move to v2, or did only v1 requests disappear?
+6. **Quota check:** were there 401/403/429s before going silent?
+7. **Owner outreach:** confirm usage, migration intent, next scheduled run.
+8. **Decision:** Active/Expected Idle/Degraded/Unknown/Retired, with evidence and approver.
+9. **Follow-up:** schedule re-evaluation or migration testing.
+10. **Revocation:** only after owner/policy confirms retirement, ensuring no business breakage.
 
-### 27.1. “Retired” phải là trạng thái được xác nhận
+### 27.1. "Retired" Must Be a Confirmed State
 
-Không sử dụng nhãn retired chỉ vì không có logs. Cần nguồn như owner acknowledgment, hợp đồng kết thúc, quyền bị thu hồi theo quy trình và retention/audit record. Với client còn contract hỗ trợ, việc tắt credential là hành động có tác dụng, cần quản trị thay đổi.
+Do not apply the `retired` label solely from missing logs. Require sources such as owner acknowledgment, ended contracts, permissions revoked via process, and retention/audit records. For clients still under support contracts, disabling credentials is an impactful change requiring change management.
 
-## 28. Phân biệt email nhắc migration với cảnh báo sự cố
+## 28. Separating Migration Reminders from Incident Alerts
 
-- **Migration reminder:** “V1 sắp sunset, bạn còn có request v1 theo telemetry, đây là hướng dẫn nâng cấp và ngày dự kiến.”
-- **Operational incident:** “Batch lúc 02:00 chưa hoàn tất; số request lỗi 401 tăng.”
-- **Quota warning:** “Còn 12.000 chargeable calls; theo tốc độ gần đây sẽ cạn trước reset.”
-- **Security incident:** “Có dấu hiệu credential abuse hoặc cross-tenant access; cần xử lý an ninh.”
+- **Migration reminder:** "v1 is nearing sunset; telemetry shows you still send v1 requests—here is the upgrade guide and target date."
+- **Operational incident:** "The 02:00 batch has not completed; 401 errors are spiking."
+- **Quota warning:** "12,000 chargeable calls remaining; at recent burn rate this will exhaust before reset."
+- **Security incident:** "Signs of credential abuse or cross-tenant access; immediate security action required."
 
-Các thông điệp phải khác nhau về **người nhận, mức độ khẩn, bằng chứng, hành động**. Không gửi “tích hợp đã chết” khi chỉ biết nó chưa gọi API trong 14 ngày.
+Messages must differ in **recipients, urgency, evidence, and action**. Never send "your integration is dead" simply because it made zero calls in 14 days.
 
-## 29. Lộ trình deprecation và sunset dựa trên bằng chứng
+## 29. Evidence-Driven Deprecation and Sunset Roadmap
 
-Một tiến trình gợi ý:
+A suggested flow:
 
 ```mermaid
 flowchart TD
-    A[Đăng ký v2 và migration guide] --> B[Inventory v1 + owner + expected cadence]
-    B --> C[Chạy song song và đo resolved version]
-    C --> D[Thông báo deprecated và kế hoạch sunset]
-    D --> E[Consumer migrate + verify business success]
-    E --> F{Còn legacy dependency / unknown owners?}
-    F -->|Có| G[Outreach, exception, thêm thời gian/adapter theo policy]
+    A[Publish v2 and migration guide] --> B[Inventory v1 + owners + expected cadences]
+    B --> C[Run in parallel and measure resolved version]
+    C --> D[Announce deprecation and sunset plan]
+    D --> E[Consumers migrate + verify business success]
+    E --> F{Legacy dependencies or unknown owners left?}
+    F -->|Yes| G[Outreach, exceptions, extend window/adapters per policy]
     G --> E
-    F -->|Không| H[Pre-sunset review + telemetry health]
+    F -->|No| H[Pre-sunset review + telemetry health]
     H --> I{Approved change window?}
-    I -->|Không| G
-    I -->|Có| J[Sunset có kiểm soát]
+    I -->|No| G
+    I -->|Yes| J[Controlled sunset]
     J --> K[Monitor failed legacy attempts + rollback contingency]
 ```
 
-### 29.1. Những bằng chứng tối thiểu trước khi chốt ngày
+### 29.1. Minimum Evidence Before Locking a Sunset Date
 
-- Danh sách **tích hợp được đăng ký và còn hợp đồng hỗ trợ**;
-- Last v1 request/success theo chu kỳ đủ dài;
-- Batch/quý/DR/offline cases đã kiểm;
-- Client owners đã được liên hệ theo kế hoạch;
-- Migration guide, SDK, test environment và support;
-- Mức sử dụng v2 **nghiệp vụ thành công**, không chỉ thử endpoint;
-- Security và compatibility tests cho cả v1/v2 trong thời gian chạy song song;
-- Chất lượng telemetry được đánh giá;
-- Ngoại lệ được phê duyệt và có hạn;
-- Kế hoạch cutover/rollback/contingency cho data và side effects.
+- List of **registered integrations still under support contracts**;
+- Last v1 request/success over a sufficiently long cycle;
+- Monthly/quarterly/DR/offline cases verified;
+- Client owners contacted per plan;
+- Migration guides, SDKs, test environments, and support ready;
+- Verified **v2 business success**, not just endpoint smoke tests;
+- Security and compatibility tests for both v1/v2 during parallel run;
+- Telemetry quality evaluated;
+- Approved exceptions with expiration dates;
+- Cutover/rollback/contingency plans for data and side effects.
 
-### 29.2. Header thông báo vòng đời chỉ là một kênh
+### 29.2. Lifecycle Headers Are Only One Channel
 
-Provider có thể sử dụng `Deprecation`/`Sunset` theo cú pháp HTTP phù hợp và công bố changelog/email/portal. Một client batch ít chạy có thể **không nhìn thấy header** trong một thời gian dài; thông báo quan trọng cần có nhiều kênh và owner mapping.
+Providers can emit `Deprecation`/`Sunset` headers in compliant HTTP syntax alongside changelogs/emails/portals. Infrequently run batch clients may **not see headers** for a long time; critical notices need multiple channels and owner mapping.
 
-### 29.3. Sau sunset vẫn phải theo dõi attempts
+### 29.3. Keep Monitoring Attempts After Sunset
 
-Khi URL v1 không còn phục vụ, request mới có thể nhận lỗi 4xx được công bố (ví dụ 404/410 trong thiết kế phù hợp). Đừng xem biểu đồ `v1 successful responses=0` như sự biến mất của mọi dependency. **Attempts tới endpoint cũ sau sunset** là tín hiệu để hỗ trợ client còn sót.
+Once v1 URLs stop serving, new requests may receive published 4xx errors (e.g., 404/410 in suitable designs). Do not treat `v1 successful responses=0` as the end of all dependencies. **Attempts hitting old endpoints post-sunset** signal remaining stragglers needing support.
 
-## 30. Báo cáo migration readiness phải tách GO và UNKNOWN
+## 30. Migration Readiness Reports Must Separate GO from UNKNOWN
 
-Một release decision có thể là:
-- **GO**: các consumer quan trọng đã migrate hoặc có exception đã duyệt, telemetry khỏe, vòng đời batch/DR đã kiểm, support/rollback sẵn.
-- **NO-GO**: còn consumer bắt buộc sử dụng v1, chưa có khả năng tương thích, hoặc có rủi ro dữ liệu.
-- **UNKNOWN / INVESTIGATE**: không có dữ liệu telemetry đủ tin cậy, thiếu owner hoặc lịch hoạt động.
+A release decision can be:
+- **GO**: critical consumers migrated or hold approved exceptions, telemetry healthy, batch/DR cycles checked, support/rollback ready.
+- **NO-GO**: mandatory v1 consumers remain, compatibility lacking, or data risks exist.
+- **UNKNOWN / INVESTIGATE**: telemetry lacks sufficient reliability, missing owners, or unknown activity schedules.
 
-“Không có bằng chứng sử dụng” khác “có bằng chứng đã ngừng phụ thuộc”. **UNKNOWN không nên tự biến thành GO** chỉ vì một dashboard trống.
+"No evidence of usage" differs from "evidence of no longer depending." **UNKNOWN must never turn into GO** merely because a dashboard looks empty.
 
-## 31. Mẫu báo cáo theo dõi các tích hợp
+## 31. Sample Integration Tracking Report
 
-Một snapshot báo cáo tổng hợp có thể dùng:
+An aggregated report snapshot might look like:
 
 ```json
 {
@@ -943,39 +943,39 @@ Một snapshot báo cáo tổng hợp có thể dùng:
 }
 ```
 
-**Toàn bộ dữ liệu giả định.** `distinctObservedIntegrations` chỉ là số integrations **quan sát được trong cửa sổ**, không phải toàn bộ đăng ký. `successfulBusinessOperations` cần định nghĩa nghiệp vụ/đối soát riêng, không lấy từ số HTTP 2xx một cách tự động. Cửa sổ ở trên chỉ minh họa; ngày tháng và kỳ báo cáo phải được tính chính xác theo quy tắc tổ chức.
+**All data is hypothetical.** `distinctObservedIntegrations` is only the count **observed in the window**, not all registrations. `successfulBusinessOperations` needs dedicated business/reconciliation definitions, never automatically taken from HTTP 2xx counts. The window above is illustrative; dates and reporting periods must be computed accurately per organizational rules.
 
-### 31.1. Báo cáo consumer-level cần quyền truy cập
+### 31.1. Consumer-Level Reports Require Access Controls
 
-Một bảng chi tiết có thể hiển thị cho vận hành được phân quyền:
+A detail table visible to authorized operations:
 
-| Integration | Version dùng thật | Last request | Last business success | Lịch kỳ vọng | Quota trạng thái | Quyết định |
+| Integration | Version actually used | Last request | Last business success | Expected schedule | Quota status | Decision |
 | --- | --- | --- | --- | --- | --- | --- |
-| `int_mobile_legacy` | v1 | Hôm qua | Hôm qua | Interactive | Normal | Hướng dẫn nâng SDK. |
-| `int_partner_daily` | v1 | Sáng nay | 2 ngày trước | Daily | 429 tăng | Điều tra retry/quota. |
-| `int_batch_monthly` | v1 | Cuối tháng trước | Cuối tháng trước | Month-end | Normal | Expected idle, đợi kỳ mới. |
-| `int_dr_backup` | Chưa thấy trong cửa sổ | Không có gần đây | Theo drill trước | DR-only | Không đủ dữ liệu | Xác nhận drill/lịch. |
-| `int_portal_current` | v2 | Hôm nay | Hôm nay | Continuous | Normal | Hoạt động ổn định. |
+| `int_mobile_legacy` | v1 | Yesterday | Yesterday | Interactive | Normal | Guide SDK upgrade. |
+| `int_partner_daily` | v1 | This morning | 2 days ago | Daily | 429 rising | Investigate retries/quota. |
+| `int_batch_monthly` | v1 | End of last month | End of last month | Month-end | Normal | Expected idle, await next cycle. |
+| `int_dr_backup` | Not seen in window | None recent | Per last drill | DR-only | Insufficient data | Confirm drill/schedule. |
+| `int_portal_current` | v2 | Today | Today | Continuous | Normal | Operating steadily. |
 
-Các mốc là dữ liệu minh họa, không xác nhận trạng thái bất kỳ hệ thống thật. Cần hiển thị **ngày giờ cụ thể và timezone** trong báo cáo vận hành thực; các cụm “hôm qua”, “cuối tháng trước” ở đây chỉ để dễ đọc.
+Timestamps are illustrative data, not confirming any real system's state. Operational reports must show **exact timestamps and timezones**; phrases like "yesterday" and "end of last month" here are solely for readability.
 
-## 32. Ví dụ truy vấn SQL để nhận diện v1 còn được dùng
+## 32. Example SQL Query to Identify Active v1 Usage
 
-Giả sử event warehouse có bảng **giả định** `api_request_events` và các cột:
+Suppose an event warehouse has a **hypothetical** table `api_request_events` with columns:
 - `observed_at` UTC;
 - `environment`;
-- `integration_id` đã xác minh hoặc NULL;
+- verified `integration_id` or NULL;
 - `requested_version`;
 - `resolved_api_version`;
 - `response_status`;
 - `business_outcome`;
 - `auth_result`.
 
-Truy vấn PostgreSQL minh họa:
+Illustrative PostgreSQL query:
 
 ```sql
--- Không phải bảng/query production sẵn có.
--- Cửa sổ có điểm bắt đầu và kết thúc cụ thể.
+-- Not an out-of-the-box production table/query.
+-- Window has explicit start and end bounds.
 SELECT
     integration_id,
     COUNT(*) AS observed_attempts,
@@ -1002,38 +1002,38 @@ GROUP BY integration_id
 ORDER BY v1_served_attempts DESC;
 ```
 
-### 32.1. Giới hạn phải giải thích
+### 32.1. Limitations That Must Be Explained
 
-1. Kết quả chỉ bao phủ **cửa sổ được WHERE chọn**, không phải toàn bộ lịch sử.
-2. `last_read_success_at` chỉ xét một loại business outcome; với POST/async cần tiêu chí khác.
-3. `integration_id IS NOT NULL` loại traffic không định danh; **không suy là không có anonymous/failed legacy attempts**.
-4. `requested_version='1'` từ nguồn raw/validated policy phải được đánh dấu đúng; không lấy substring không đáng tin.
-5. Nếu có **log sampling, mất event hoặc collector lag**, `COUNT(*)` không đủ làm usage/billing source-of-truth.
-6. Query không trả `expected_schedule` hay owner; cần **join registry** bằng khóa hợp lệ và kiểm permissions.
-7. Nếu một HTTP request tạo nhiều event vì retry/dual export, cần dedup theo định nghĩa trước khi đếm.
-8. `IS DISTINCT FROM` là cú pháp PostgreSQL; dialect khác có thể cần sửa.
+1. Results cover only **the `WHERE`-selected window**, not full history.
+2. `last_read_success_at` checks only one business outcome type; POST/async requires different criteria.
+3. `integration_id IS NOT NULL` excludes unattributed traffic; **do not conclude there were zero anonymous/failed legacy attempts**.
+4. `requested_version='1'` must be tagged via validated parser policy, not untrusted substrings.
+5. With **log sampling, dropped events, or collector lag**, `COUNT(*)` is not a billing/usage source of truth.
+6. The query does not return `expected_schedule` or owners; **join the registry** using valid keys with permission checks.
+7. If one HTTP request emits multiple events due to retries/dual export, deduplicate per definition before counting.
+8. `IS DISTINCT FROM` is PostgreSQL syntax; other dialects may need adjustments.
 
-Không dùng query này để **tự động thu hồi credential** mà không có policy/owner confirmation.
+Never use this query to **automatically revoke credentials** without policy/owner confirmation.
 
-### 32.2. Nhận diện integration “không có request” phải bắt đầu từ registry
+### 32.2. Identifying Integrations with "Zero Requests" Must Start from the Registry
 
-Một query chỉ từ `api_request_events` **không thể trả hàng của integration chưa từng gửi request**. Để phát hiện “chưa kích hoạt” hoặc “expected idle” cần:
-- Bảng registry **tất cả integrations được đăng ký**;
-- `LEFT JOIN` aggregates request/operation;
-- Lịch kỳ vọng;
-- Ngày kích hoạt;
-- Thời điểm quan sát/thời gian collector khỏe;
-- Quy tắc phân loại có review.
+Querying only `api_request_events` **cannot return rows for integrations that never sent a request**. Spotting "never activated" or "expected idle" requires:
+- A registry table of **all registered integrations**;
+- `LEFT JOIN` against request/operation aggregates;
+- Expected schedules;
+- Activation dates;
+- Observation window / collector health periods;
+- Reviewed classification rules.
 
-Không có row trong bảng events không có nghĩa rằng integration không tồn tại.
+Missing rows in an events table never prove an integration does not exist.
 
-## 33. Ví dụ metrics và cảnh báo dạng PromQL
+## 33. Example Metrics and Alerts in PromQL
 
-Giả sử provider có **metrics giả định**:
+Suppose the provider has **hypothetical metrics**:
 - `api_http_requests_total{environment,api_version,route,status_class}`;
 - `api_quota_decisions_total{environment,quota_policy,decision}`.
 
-Nếu dùng Prometheus, số request/giây của v1 production:
+In Prometheus, production v1 requests/second:
 
 ```promql
 sum(
@@ -1044,7 +1044,7 @@ sum(
 )
 ```
 
-Phần traffic v1 so với v1 + v2 trong hai phiên bản đang được hỗ trợ:
+Share of v1 traffic relative to v1 + v2 across supported versions:
 
 ```promql
 sum(rate(api_http_requests_total{
@@ -1061,7 +1061,7 @@ clamp_min(
 )
 ```
 
-Tỷ lệ quota decisions bị từ chối theo **nhóm policy**:
+Quota denial ratio by **policy group**:
 
 ```promql
 sum by (quota_policy) (
@@ -1081,114 +1081,114 @@ clamp_min(
 )
 ```
 
-### 33.1. Cảnh báo khi xem query
+### 33.1. Warnings When Reading Queries
 
-- Metrics trên là **tên giả định**, không phải metric có sẵn trong bất kỳ hệ thống nào.
-- `api_version` chỉ nên là **resolved version**; request version không hợp lệ cần bucket riêng nếu theo dõi attempts.
-- Trường hợp **không có time series** không phải lúc nào giống giá trị 0.
-- `clamp_min` tránh chia 0, nhưng **không biến dữ liệu vắng thành một tỷ lệ có ý nghĩa**; dashboard cần hiển thị trạng thái no-data.
-- Kết quả chia trên là **traffic share theo rate**, không phải tỷ lệ clients migrate.
-- Nếu metric `api_quota_decisions_total` chỉ ghi denied mà không ghi allowed, mẫu số sẽ sai; schema metric phải được công bố.
-- Không gắn `request_id`/`user_id`/raw path làm labels.
-- PromQL theo request counters không thay **sổ cái quota tính phí** và không chứng minh business completion.
+- Metrics above are **hypothetical names**, not built-in metrics in any system.
+- `api_version` should record **resolved version**; invalid requested versions belong in a separate bucket if tracking attempts.
+- **Absent time series** are not always equivalent to 0.
+- `clamp_min` prevents division by zero, yet **does not turn missing data into a meaningful ratio**; dashboards must show a no-data state.
+- The ratio above is **rate-based traffic share**, not percentage of migrated clients.
+- If `api_quota_decisions_total` records only `deny` and omits `allow`, the denominator is wrong; metric schemas must be documented.
+- Never attach `request_id`/`user_id`/raw paths as labels.
+- PromQL over request counters does not replace **billing quota ledgers** and does not prove business completion.
 
-### 33.2. Kiểm tra version migration bằng hai đường
+### 33.2. Checking Version Migration Along Two Paths
 
-Một dashboard tốt nên so:
-1. **v1 attempts/successes** theo thời gian; và
-2. **v2 business-completion của cùng consumer**.
+A good dashboard compares:
+1. **v1 attempts/successes** over time; and
+2. **v2 business completions for the same consumers**.
 
-Nếu v1 giảm và v2 tăng nhưng business completion giảm mạnh, migration có thể **đang thất bại** chứ không phải thành công.
+If v1 drops and v2 rises while business completions fall sharply, migration may be **failing** rather than succeeding.
 
-## 34. Telemetry cũng có lỗi: chất lượng dữ liệu là một SLI
+## 34. Telemetry Fails Too: Data Quality Is an SLI
 
-Một tổ chức có thể tạo cảnh báo sai khi:
-- Collector bị down, log rơi;
-- Ingestion trễ nhiều giờ;
-- Sampling thay đổi;
-- Gateway mới đổi tên label version;
-- Đồng hồ node lệch;
-- Event duplicate sau retry;
-- Region/cluster thiếu trong dashboard;
-- Đường ghi usage ledger tắc;
-- Auth metadata mapping thiếu;
-- Thời gian reset quota dùng UTC ở server nhưng theo local time trên UI.
+An organization can trigger false alerts when:
+- Collectors go down, dropping logs;
+- Ingestion lags by hours;
+- Sampling changes;
+- A new gateway renames version labels;
+- Node clocks drift;
+- Events duplicate after retries;
+- A region/cluster is missing from dashboards;
+- Usage ledger write paths clog;
+- Auth metadata mappings are missing;
+- Quota reset times use UTC on the server yet local time in the UI.
 
-### 34.1. Theo dõi chính pipeline quan sát
+### 34.1. Monitoring the Observability Pipeline Itself
 
-| Tín hiệu data quality | Câu hỏi |
+| Data quality signal | Question |
 | --- | --- |
-| Ingestion lag | Event mới nhất đã về đến warehouse chưa? |
-| Dropped event count | Có phần traffic không được thu không? |
-| Schema validation errors | Event mới có thiếu field version/consumer? |
-| Duplicate rate | Retry export có làm đếm gấp đôi không? |
-| Attribution coverage | Bao nhiêu authenticated requests có integration ID hợp lệ? |
-| Region/source coverage | Có nguồn nào bị mất dữ liệu không? |
-| Clock skew | Timestamp được chuẩn hóa và lệch bao nhiêu? |
-| Sampling policy | Events nào đầy đủ, events nào chỉ sample? |
-| Ledger reconciliation | Quota usage đếm có khớp charging source of truth? |
+| Ingestion lag | Have latest events reached the warehouse? |
+| Dropped event count | Is any portion of traffic uncollected? |
+| Schema validation errors | Are new events missing version/consumer fields? |
+| Duplicate rate | Are export retries double-counting? |
+| Attribution coverage | What share of authenticated requests carry valid integration IDs? |
+| Region/source coverage | Did any source lose data? |
+| Clock skew | Are timestamps normalized and how far do they drift? |
+| Sampling policy | Which events are complete vs. sampled? |
+| Ledger reconciliation | Do quota counts match the charging source of truth? |
 
-Khi data quality không đạt, dashboard nên thể hiện **incomplete/unknown** thay vì hiển thị 0 như một sự thật. Quyết định sunset, thu hồi client hoặc tính phí cần **bằng chứng đáng tin**.
+When data quality fails, dashboards should display **incomplete/unknown** instead of presenting 0 as fact. Sunsets, client revocations, and billing require **trustworthy evidence**.
 
-### 34.2. Log retention ảnh hưởng quyết định sunset
+### 34.2. Log Retention Affects Sunset Decisions
 
-Nếu raw logs chỉ giữ 7 ngày nhưng có batch mỗi 90 ngày, dashboard dựa vào raw log sẽ **không thấy lịch sử cần thiết**. Có thể cần aggregate/usage records dài hạn, với chính sách lưu phù hợp và bảo vệ dữ liệu. Không phải mọi dữ liệu phải giữ mãi: cân bằng khả năng quan sát, chi phí, quyền riêng tư và retention obligations.
+If raw logs keep only 7 days while batches run every 90 days, raw-log dashboards **miss required history**. Long-term aggregates/usage records may be needed with appropriate retention and data protection. Not everything should be kept forever: balance observability, cost, privacy, and retention obligations.
 
-## 35. Bảo mật và quyền riêng tư trong theo dõi tích hợp
+## 35. Security and Privacy in Integration Monitoring
 
-**Có khả năng quan sát không có nghĩa thu thập mọi thứ.**
+**Having observability does not mean collecting everything.**
 
-### 35.1. Nguyên tắc giảm dữ liệu
+### 35.1. Data Minimization Principles
 
-- Lưu `route_template`, không raw path chứa ID/PII.
-- Lưu `integration_id` đã xác minh, không access token/API key.
-- Chỉ lưu body metadata như kích thước/loại/schema version nếu cần, không raw payload chứng chỉ/học viên.
-- Giới hạn `client_id`/tenant identity theo quyền truy cập và mục đích.
-- Hạn chế metrics high-cardinality và cost.
-- Không đưa IP/UA/raw query vào báo cáo rộng cho đối tác.
-- Không dùng error `detail` chứa secret hoặc dữ liệu riêng của người khác.
-- Áp log retention, encryption, audit access và quy trình xóa.
-- Dùng cohort/aggregation cho dashboard chung; detail mapping chỉ cho vận hành được phân quyền.
+- Store `route_template`, not raw paths containing IDs/PII.
+- Store verified `integration_id`, not access tokens/API keys.
+- Store only body metadata like size/type/schema version if needed, never raw learner/certificate payloads.
+- Restrict `client_id`/tenant identities by access permission and purpose.
+- Cap high-cardinality metrics and cost.
+- Exclude IPs/UAs/raw queries from broad partner reports.
+- Never let error `detail` expose secrets or another user's private data.
+- Enforce log retention, encryption, access audits, and deletion workflows.
+- Use cohorts/aggregations on general dashboards; detail mappings only for authorized operations.
 
-### 35.2. Dữ liệu usage cũng là thông tin nhạy cảm
+### 35.2. Usage Data Is Also Sensitive Information
 
-Một bảng cho biết đối tác A gọi API lúc nào, bao nhiêu lần, quota còn bao nhiêu, tenant nào tăng hoạt động có thể tiết lộ thông tin kinh doanh. Không trả API usage của tenant B cho tenant A. Nếu mở dashboard self-service, kiểm authorization trên **cả bảng, filter và export**, không chỉ giao diện.
+A table showing when Partner A calls the API, how often, remaining quota, and which tenants are growing can leak business intelligence. Never return Tenant B's API usage to Tenant A. When offering self-service dashboards, enforce authorization on **tables, filters, and exports**, not just UI views.
 
-### 35.3. Ẩn danh và hash không phải giấy phép để log tất cả
+### 35.3. Anonymization and Hashing Are Not Licenses to Log Everything
 
-Hash user IDs vẫn có thể liên kết hoạt động qua thời gian và có rủi ro tái nhận diện. Chỉ thu thập định danh theo mục đích/retention policy, kiểm quyền và giảm phạm vi khi có thể.
+Hashed user IDs can still link activity over time and carry re-identification risk. Collect identifiers only per purpose/retention policies, enforce access controls, and minimize scope whenever possible.
 
-## 36. Case study: quyết định về v1, quota và một batch vắng mặt
+## 36. Case Study: Decisions on v1, Quotas, and an Absent Batch
 
-**Bối cảnh giả định:** Nền tảng cấp chứng chỉ đã có API v2 được hỗ trợ. Đội nền tảng muốn sunset v1 vào đầu năm sau. Có bốn tích hợp:
+**Hypothetical context:** A certificate platform already supports API v2. The platform team wants to sunset v1 early next year. There are four integrations:
 
-| Tích hợp | Dấu hiệu quan sát | Lịch kỳ vọng | Quota | Điều chưa biết |
+| Integration | Observed signs | Expected schedule | Quota | Unknowns |
 | --- | --- | --- | --- | --- |
-| **A — Portal web cũ** | Gọi v1 mỗi ngày, phần lớn GET thành công. | Liên tục. | Dư quota. | Có thể nâng client khi nào? |
-| **B — Đồng bộ cuối tháng** | Không gọi trong 22 ngày; lần trước hoàn tất. | Ngày làm việc cuối tháng. | Dư quota. | Batch tới có sẵn v2 adapter chưa? |
-| **C — Partner import** | 429 tăng, POST retry nhiều, business completion giảm. | Hằng ngày. | 80% monthly used, rate limit chạm. | Do burst hay quota kỳ? |
-| **D — Disaster recovery** | Không có request trong 100 ngày. | Chỉ hoạt động khi failover/drill. | Không đủ usage. | Drill gần nhất và owner? |
+| **A — Legacy web portal** | Calls v1 daily, mostly successful GETs. | Continuous. | Spare quota. | When can the client upgrade? |
+| **B — Month-end sync** | Zero calls for 22 days; last run succeeded. | Last business day of month. | Spare quota. | Does the next batch have a v2 adapter ready? |
+| **C — Partner import** | Rising 429s, many POST retries, falling business completion. | Daily. | 80% monthly used, hitting rate limit. | Burst vs. period quota? |
+| **D — Disaster recovery** | Zero requests for 100 days. | Only during failover/drills. | Insufficient usage. | Last drill and owner? |
 
-### 36.1. Nhận định đúng
+### 36.1. Accurate Assessments
 
-- **A:** còn phụ thuộc v1 rõ ràng; cần migration plan, không sunset ngay.
-- **B:** không gọi 22 ngày **chưa phải retired**. Cần kiểm lịch cuối tháng, owner và thử v2 trong kỳ.
-- **C:** tích hợp **đang hoạt động nhưng suy giảm**; điều tra 429 policy, retry storm, accepted vs business success. Không kết luận 429 do hết quota kỳ từ tỷ lệ đã dùng 80%.
-- **D:** expected idle hoặc unknown tùy registry; cần xác nhận DR drill, không tự thu hồi credential.
-- **Quyết định chung:** **NO-GO** cho sunset nếu chưa xử lý dependencies/unknowns. Đây là kết luận theo dữ liệu giả định, không áp cho một hệ thống cụ thể.
+- **A:** clear v1 dependency remains; needs a migration plan, do not sunset immediately.
+- **B:** 22 days with zero calls **does not mean retired**. Check month-end schedule, owner, and test v2 during the cycle.
+- **C:** integration is **active yet degraded**; investigate 429 policies, retry storms, accepted vs. business success. Do not conclude 429 means monthly quota exhausted solely from 80% usage.
+- **D:** expected idle or unknown depending on registry; confirm DR drills rather than auto-revoking credentials.
+- **Overall decision:** **NO-GO** for sunset until dependencies/unknowns are resolved. This conclusion applies to the hypothetical data, not any specific live system.
 
-### 36.2. Khi nào có thể chuyển thành GO?
+### 36.2. When Can It Flip to GO?
 
-Sau khi:
-1. A chạy v2 thành công qua các hành trình quan trọng;
-2. B đã hoàn thành ít nhất chu kỳ batch đại diện trên v2 hoặc có exception/adapter được phê duyệt;
-3. C ổn định quota/rate và business outcomes, không tạo duplicate jobs;
-4. D có owner, DR plan và phương án tương thích được ký xác nhận;
-5. Telemetry đầy đủ và policy notice đã thực hiện;
-6. Có runbook và kế hoạch rollback/contingency;
-7. Các security, contract, data consistency tests pass.
+After:
+1. A runs v2 successfully across key journeys;
+2. B completes at least a representative batch cycle on v2 or holds an approved exception/adapter;
+3. C stabilizes quotas/rates and business outcomes without duplicate jobs;
+4. D has a confirmed owner, DR plan, and signed-off compatibility approach;
+5. Telemetry is complete and policy notices are delivered;
+6. Runbooks and rollback/contingency plans are ready;
+7. Security, contract, and data-consistency tests pass.
 
-### 36.3. Một mẫu quyết định hoạt động
+### 36.3. Sample Operational Decision Record
 
 ```yaml
 review:
@@ -1213,452 +1213,452 @@ review:
     - Synthetic example; not an actual release decision.
 ```
 
-Không dùng một flag `migration_status=COMPLETE` do quản trị viên gõ tay như bằng chứng duy nhất. Cần kiểm **request version và nghiệp vụ thực sự hoàn tất** trong kỳ đại diện.
+Never use a manually typed admin flag `migration_status=COMPLETE` as sole proof. Verify **served request versions and real business completions** over a representative period.
 
-## 37. Bài thực hành: xây màn hình vận hành tích hợp
+## 37. Practice Exercise: Building an Integration Operations Screen
 
-**Dữ liệu giả lập:** Bạn quản trị Learning API có 200 integrations đăng ký, trong đó 160 dùng v2, 12 còn v1 quan sát được trong tháng, 18 chưa có hoạt động trong cửa sổ, 10 là DR/batch hiếm dùng. Các nhóm này **chưa được chứng minh là phân vùng loại trừ nhau**; có thể có chồng lấn. Muốn lập báo cáo, phải định nghĩa distinct registration và cohort priority.
+**Simulated data:** You manage a Learning API with 200 registered integrations: 160 use v2, 12 show v1 activity this month, 18 show zero activity in the window, and 10 are rarely used DR/batch jobs. These groups **are not guaranteed mutually exclusive**; overlaps may exist. To build reports, define distinct registrations and cohort priorities.
 
-### 37.1. Nhiệm vụ
+### 37.1. Tasks
 
-1. Định nghĩa **integration ID** đáng tin và cách ánh xạ từ client registration tới owner/tenant.
-2. Phân biệt API contract version, SDK version, server build và ETag.
-3. Viết schema request event có resolved version, status, quota decision, request ID nhưng không có secret.
-4. Chọn metrics labels có cardinality thấp; chọn trường nào chỉ lưu trong logs.
-5. Xây báo cáo 7/30/90 ngày về **attempts, successful business operations và distinct integrations** theo version.
-6. Giải thích vì sao 12 integrations thấy gọi v1 **không** chứng minh chỉ có 12 đang phụ thuộc v1.
-7. Thiết kế registry cho 18 integrations không hoạt động trong cửa sổ, gồm expected cadence và owner.
-8. Xây rule phân biệt ACTIVE, EXPECTED_IDLE, DEGRADED, MISSED_EXPECTED_RUN, RETIRED và UNKNOWN.
-9. Đề xuất cách giám sát một batch cuối tháng và một DR-only integration.
-10. So sánh usage quota 120.000/tháng, used 96.000, burn 4.000/ngày, còn 9 ngày reset; tính remaining, used percent và exhaust estimate.
-11. Phân biệt 429 do rate limit 50 RPS với quota monthly exhausted.
-12. Với POST 202, chỉ ra cách đếm attempt, accepted job và terminal success riêng.
-13. Đề xuất alert quota dựa trên forecast và mức độ quan trọng, không chỉ ngưỡng 80%.
-14. Lập runbook nếu 429 tăng cùng lúc 401 cũng tăng; tách hai nguyên nhân.
-15. Thiết kế dashboard gồm adoption, legacy usage, quota, dormancy và telemetry health.
-16. Viết SQL giả định để lấy last request/last success, giải thích giới hạn do window/sampling.
-17. Nêu cách phát hiện **unknown version attempted** sau sunset.
-18. Viết báo cáo migration GO/NO-GO có owner, exceptions và bằng chứng.
-19. Nêu ba rủi ro privacy nếu công bố tenant-level activity cho mọi đối tác.
-20. Đặt tiêu chí kiểm thử khi collector mất dữ liệu; không kết luận client idle từ dashboard trống.
+1. Define a trustworthy **`integration ID`** and how to map from client registration to owner/tenant.
+2. Distinguish API contract version, SDK version, server build, and ETag.
+3. Write a request event schema carrying resolved version, status, quota decision, and request ID without secrets.
+4. Pick low-cardinality metric labels; pick which fields belong only in logs.
+5. Build a 7/30/90-day report of **attempts, successful business operations, and distinct integrations** by version.
+6. Explain why seeing 12 integrations call v1 **does not** prove only 12 depend on v1.
+7. Design a registry for the 18 inactive-in-window integrations, including expected cadence and owner.
+8. Build rules distinguishing `ACTIVE`, `EXPECTED_IDLE`, `DEGRADED`, `MISSED_EXPECTED_RUN`, `RETIRED`, and `UNKNOWN`.
+9. Propose how to monitor a month-end batch and a DR-only integration.
+10. Evaluate usage quota 120,000/month, used 96,000, burn 4,000/day, 9 days to reset; compute remaining, percent used, and exhaustion forecast.
+11. Distinguish 429 from a 50 RPS rate limit vs. monthly quota exhausted.
+12. For POST 202, show how to count attempts, accepted jobs, and terminal successes separately.
+13. Propose quota alerts based on forecasts and criticality rather than only an 80% threshold.
+14. Write a runbook if 429 rises alongside rising 401; separate the two causes.
+15. Design a dashboard covering adoption, legacy usage, quotas, dormancy, and telemetry health.
+16. Write hypothetical SQL for last request/last success, explaining limits from windows/sampling.
+17. Explain how to detect **unknown version attempted** post-sunset.
+18. Write a migration GO/NO-GO report with owners, exceptions, and evidence.
+19. State three privacy risks of exposing tenant-level activity to all partners.
+20. Set test criteria for when collectors drop data; never infer idle clients from blank dashboards.
 
-### 37.2. Kết quả tính toán
+### 37.2. Calculation Results
 
-Với quota giả định:
-- `remaining = 120.000 − 96.000 = 24.000 calls`;
-- `used percent = 96.000 / 120.000 = 80%`;
-- `time to exhaust = 24.000 / 4.000 = 6 ngày`;
-- Nếu kỳ reset còn 9 ngày, dự báo **cạn trước 3 ngày** nếu traffic giữ nguyên.
+With the hypothetical quota:
+- `remaining = 120,000 − 96,000 = 24,000 calls`;
+- `used percent = 96,000 / 120,000 = 80%`;
+- `time to exhaust = 24,000 / 4,000 = 6 days`;
+- With 9 days until reset, projected **exhaustion occurs 3 days early** if traffic holds steady.
 
-Một cảnh báo tốt ghi **mức tin cậy và các giả định về traffic**. Nếu lịch cuối tháng có thêm import spike, dự báo trung bình có thể lạc quan; cần dùng planned workload.
+A good alert states **confidence level and traffic assumptions**. If month-end schedules include an import spike, average-based forecasts can be overly optimistic; incorporate planned workloads.
 
-### 37.3. Kết luận vận hành kỳ vọng
+### 37.3. Expected Operational Conclusions
 
-- Không sunset v1 chỉ vì RPS v1 thấp.
-- Không tăng quota mù quáng khi client bị 429 vì burst/retry storm.
-- Không gọi một batch cuối tháng “đã chết” sau 20 ngày không request.
-- Không coi 202 là completed business operation.
-- Không suy “không có traffic” khi collector đang lỗi.
-- Luôn có **owner, timeline, tiêu chí đủ bằng chứng và cơ chế dừng an toàn**.
+- Never sunset v1 solely because v1 RPS is low.
+- Never blindly raise quotas when clients hit 429 due to bursts/retry storms.
+- Never call a month-end batch "dead" after 20 days of zero requests.
+- Never count 202 as a completed business operation.
+- Never conclude "zero traffic" when collectors are broken.
+- Always maintain **owners, timelines, sufficient evidence criteria, and safe stop mechanisms**.
 
-## 38. Tiêu chí chấp nhận Given–When–Then
+## 38. Acceptance Criteria in Given–When–Then Format
 
-### AC-01 — Nhận diện đúng API version thực sự được phục vụ
-
-```gherkin
-Given gateway hỗ trợ v1 và v2 theo policy
-When client yêu cầu một version hợp lệ
-Then telemetry ghi resolvedApiVersion theo version đã định tuyến
-And không suy API version từ SDK release hay ETag
-```
-
-### AC-02 — Phân biệt requested và resolved version
+### AC-01 — Identifying the Actually Served API Version
 
 ```gherkin
-Given client yêu cầu một version không được hỗ trợ
-When gateway từ chối request
-Then event ghi version đã yêu cầu và outcome bị từ chối
-And không ghi rằng server đã phục vụ version không tồn tại
+Given the gateway supports v1 and v2 per policy
+When a client requests a valid version
+Then telemetry records resolvedApiVersion per the routed version
+And does not infer API version from SDK release or ETag
 ```
 
-### AC-03 — Distinct integrations không phải request count
+### AC-02 — Distinguishing Requested and Resolved Version
 
 ```gherkin
-Given một integration gửi 1000 request còn integration khác gửi 1 request
-When tính số integration đã dùng v1 trong cửa sổ
-Then kết quả là 2 integrations được xác minh
-And không kết luận có 1001 consumers
+Given a client requests an unsupported version
+When the gateway rejects the request
+Then the event records the requested version and rejected outcome
+And does not record that the server served a non-existent version
 ```
 
-### AC-04 — Tỷ lệ traffic không đủ để quyết định sunset
+### AC-03 — Distinct Integrations Are Not Request Counts
 
 ```gherkin
-Given traffic v1 chỉ còn 0.1% tổng số request
-And một batch chứng chỉ quan trọng vẫn sử dụng v1
-When đánh giá readiness để ngừng v1
-Then hệ thống chưa tự động cho phép sunset
-And cần đánh giá business criticality, owner và migration status
+Given one integration sends 1000 requests and another sends 1 request
+When counting distinct integrations using v1 in the window
+Then the result is 2 verified integrations
+And does not conclude there are 1001 consumers
 ```
 
-### AC-05 — Version cũ bị từ chối vẫn được theo dõi
+### AC-04 — Traffic Share Is Insufficient for Sunset Decisions
 
 ```gherkin
-Given API v1 không còn phục vụ request thành công
-When client tiếp tục gửi request tới /v1/certificates
-Then telemetry vẫn ghi legacy attempted and rejected theo policy
-And dashboard không coi zero success là zero dependency
+Given v1 traffic is only 0.1% of total requests
+And a critical certificate batch still uses v1
+When evaluating readiness to retire v1
+Then the system does not automatically permit sunset
+And requires evaluating business criticality, owner, and migration status
 ```
 
-### AC-06 — Request IDs không dùng làm metric labels
+### AC-05 — Rejected Legacy Version Calls Are Still Tracked
 
 ```gherkin
-Given API nhận nhiều request mỗi giây
-When tạo metrics theo version và route
-Then labels dùng tập giá trị được quản lý với cardinality phù hợp
-And không gắn requestId, token hoặc raw resource ID làm time-series label
+Given API v1 no longer serves successful requests
+When a client keeps sending requests to /v1/certificates
+Then telemetry still records legacy attempted and rejected per policy
+And dashboards do not treat zero success as zero dependency
 ```
 
-### AC-07 — Attribution dựa vào danh tính đã xác minh
+### AC-06 — Request IDs Are Not Used as Metric Labels
 
 ```gherkin
-Given một request không xác thực được caller
-When tạo usage event
-Then không tự gán integrationId chỉ dựa vào User-Agent hoặc IP
-And thất bại được phân loại unattributed theo policy
+Given the API receives many requests per second
+When producing metrics by version and route
+Then labels use managed value sets with bounded cardinality
+And do not attach requestId, tokens, or raw resource IDs as time-series labels
 ```
 
-### AC-08 — Scope tenant không bị lộ trong dashboard
+### AC-07 — Attribution Relies on Verified Identity
 
 ```gherkin
-Given partner A được xem quota và usage của chính mình
-When A truy vấn dashboard hoặc export
-Then API kiểm authorization theo tenant và registration
-And không trả usage, owner hoặc quota của partner B
+Given an unauthenticated request
+When generating a usage event
+Then integrationId is not assigned solely from User-Agent or IP
+And failures are classified as unattributed per policy
 ```
 
-### AC-09 — Log không chứa credential
+### AC-08 — Tenant Scope Is Not Leaked in Dashboards
 
 ```gherkin
-Given client gửi Authorization Bearer tới API
-When gateway tạo request log
-Then log không lưu raw Authorization, API key hay session cookie
-And chỉ giữ metadata cần thiết và đã được phép
+Given partner A may view its own quota and usage
+When A queries the dashboard or exports
+Then the API enforces authorization by tenant and registration
+And never returns usage, owner, or quota of partner B
 ```
 
-### AC-10 — Last request khác last business success
+### AC-09 — Logs Contain No Credentials
 
 ```gherkin
-Given một integration vẫn gửi heartbeat nhưng đồng bộ chứng chỉ thất bại
-When tính health status
-Then lastRequestAt có thể mới nhưng lastBusinessCompletionAt vẫn cũ
-And hệ thống có thể đánh dấu DEGRADED hoặc missed run theo policy
+Given a client sends Authorization Bearer to the API
+When the gateway writes a request log
+Then the log stores no raw Authorization, API key, or session cookie
+And keeps only necessary, permitted metadata
 ```
 
-### AC-11 — Batch cuối tháng không bị báo retired sai
+### AC-10 — Last Request Differs from Last Business Success
 
 ```gherkin
-Given integration có lịch batch ngày làm việc cuối tháng
-When không có request trong 20 ngày nhưng chưa đến deadline
-Then trạng thái có thể là EXPECTED_IDLE
-And không thu hồi credential chỉ vì 20 ngày không có traffic
+Given an integration still sends heartbeats while certificate sync fails
+When computing health status
+Then lastRequestAt may be recent while lastBusinessCompletionAt stays stale
+And the system can mark DEGRADED or missed run per policy
 ```
 
-### AC-12 — Missed expected run tạo cảnh báo đúng chủ sở hữu
+### AC-11 — Month-End Batch Not Falsely Marked Retired
 
 ```gherkin
-Given batch được kỳ vọng hoàn thành trước một deadline có timezone rõ
-When deadline qua mà không có terminal success
-Then tạo alert MISSED_EXPECTED_RUN cho owner phù hợp
-And có thông tin run/checkpoint để điều tra không lộ secret
+Given an integration has a last-business-day-of-month batch schedule
+When no requests occur for 20 days before the deadline
+Then its status can be EXPECTED_IDLE
+And credentials are not revoked merely for 20 days of zero traffic
 ```
 
-### AC-13 — DR-only integration có kiểm tra riêng
+### AC-12 — Missed Expected Run Alerts the Right Owner
 
 ```gherkin
-Given một integration chỉ dùng khi failover
-When API không thấy request trong 90 ngày
-Then không tự kết luận integration đã bị loại bỏ
-And dùng owner confirmation hoặc approved DR drill làm bằng chứng
+Given a batch is expected to finish before a timezone-explicit deadline
+When the deadline passes with no terminal success
+Then an alert MISSED_EXPECTED_RUN is sent to the appropriate owner
+And includes run/checkpoint info for investigation without leaking secrets
 ```
 
-### AC-14 — Webhook-only integration không bị chấm theo REST calls
+### AC-13 — DR-Only Integration Has Separate Verification
 
 ```gherkin
-Given một integration chỉ nhận webhook và không gọi REST API
-When đánh giá activity
-Then dùng delivery và acknowledgement/outcome signals được thỏa thuận
-And không đánh giá inactive chỉ vì outbound REST requests bằng 0
+Given an integration used only during failover
+When the API sees no requests for 90 days
+Then it does not automatically conclude the integration was retired
+And uses owner confirmation or approved DR drills as evidence
 ```
 
-### AC-15 — Quota unit và window được công bố
+### AC-14 — Webhook-Only Integration Not Judged by REST Calls
 
 ```gherkin
-Given một đối tác được cấp monthly quota
-When portal hiển thị used và remaining
-Then có unit, limit, policy scope và resetAt cụ thể
-And không trộn monthly quota với per-second rate limit
+Given an integration only receives webhooks and calls no REST endpoints
+When evaluating activity
+Then agreed delivery and acknowledgment/outcome signals are used
+And it is not marked inactive solely because outbound REST requests equal 0
 ```
 
-### AC-16 — Remaining được tính nhất quán
+### AC-15 — Quota Units and Windows Published
 
 ```gherkin
-Given quota limit là 120000 chargeable calls
-And usage ledger ghi 96000 chargeable calls
-When tính quota remaining
-Then remaining là 24000 calls
-And used percentage là 80%
+Given a partner is granted a monthly quota
+When the portal displays used and remaining
+Then explicit unit, limit, policy scope, and resetAt are shown
+And monthly quota is not mixed with per-second rate limits
 ```
 
-### AC-17 — Dự báo cạn quota dựa trên giả định
+### AC-16 — Remaining Computed Consistently
 
 ```gherkin
-Given quota remaining là 24000 calls
-And burn rate giả định là 4000 calls mỗi ngày
-And thời điểm reset còn 9 ngày
-When dự báo exhaustion
-Then time to exhaust xấp xỉ 6 ngày
-And báo cáo ghi rõ giả định traffic và độ bất định
+Given quota limit is 120000 chargeable calls
+And the usage ledger records 96000 chargeable calls
+When computing quota remaining
+Then remaining is 24000 calls
+And used percentage is 80%
 ```
 
-### AC-18 — 429 do burst không đồng nghĩa hết quota kỳ
+### AC-17 — Quota Exhaustion Forecast States Assumptions
 
 ```gherkin
-Given caller còn 30000 calls trong quota tháng
-When gửi burst vượt rate limit mỗi giây
-Then API có thể trả 429 theo rate policy
-And support không kết luận monthly quota đã cạn
+Given quota remaining is 24000 calls
+And assumed burn rate is 4000 calls per day
+And reset is 9 days away
+When forecasting exhaustion
+Then time to exhaust is approximately 6 days
+And the report states traffic assumptions and uncertainty
 ```
 
-### AC-19 — 401 không được sửa bằng tăng quota
+### AC-18 — Burst 429 Does Not Equal Exhausted Period Quota
 
 ```gherkin
-Given một integration nhận 401 do token không hợp lệ
-When phân tích lỗi trong dashboard
-Then phân loại authentication failure
-And không tự tăng quota hoặc bỏ token validation để sửa
+Given a caller still has 30000 calls in monthly quota
+When sending a burst exceeding the per-second rate limit
+Then the API may return 429 per rate policy
+And support does not conclude the monthly quota is exhausted
 ```
 
-### AC-20 — 202 không được đếm là business completion
+### AC-19 — 401 Cannot Be Fixed by Raising Quota
 
 ```gherkin
-Given POST cấp chứng chỉ trả 202 cùng operationId
-When pipeline tính HTTP success và business success
-Then HTTP attempt/accepted request được ghi riêng
-And chỉ ghi terminal business success khi có bằng chứng operation hoàn tất
+Given an integration receives 401 due to an invalid token
+When analyzing errors on the dashboard
+Then it is classified as an authentication failure
+And quota is not raised nor token validation disabled as a fix
 ```
 
-### AC-21 — Retry không bị đếm thành nhiều ý định nghiệp vụ
+### AC-20 — 202 Is Not Counted as Business Completion
 
 ```gherkin
-Given một POST với idempotency key K bị mất response
-When client retry cùng business intent và provider deduplicate đúng contract
-Then hệ thống ghi các HTTP attempts riêng
-And business operation chỉ được tính theo định nghĩa dedup/charging policy
+Given certificate-issuing POST returns 202 with an operationId
+When the pipeline computes HTTP success and business success
+Then HTTP attempts/accepted requests are recorded separately
+And terminal business success is recorded only with proof the operation finished
 ```
 
-### AC-22 — Collector lỗi không tạo “zero usage” giả
+### AC-21 — Retries Are Not Counted as Multiple Business Intents
 
 ```gherkin
-Given collector mất events từ một region
-When dashboard tính traffic hoặc lastSeen
-Then data quality được đánh dấu incomplete hoặc unknown
-And không cho phép tự động sunset hoặc revoke theo zero traffic
+Given a POST with idempotency key K loses its response
+When the client retries the same business intent and the provider deduplicates per contract
+Then the system records separate HTTP attempts
+And the business operation is counted per dedup/charging policy
 ```
 
-### AC-23 — Quota counters có kiểm duplicate và ingest lag
+### AC-22 — Collector Outage Does Not Create Fake "Zero Usage"
 
 ```gherkin
-Given usage events có thể bị gửi lại sau sự cố collector
-When hệ thống đối soát quota reporting
-Then deduplicate theo nguồn và định nghĩa có thẩm quyền
-And thông báo latency hoặc sai lệch có thể có
+Given the collector drops events from one region
+When the dashboard computes traffic or lastSeen
+Then data quality is marked incomplete or unknown
+And automatic sunset or revocation based on zero traffic is blocked
 ```
 
-### AC-24 — Cảnh báo hạn mức có người chịu trách nhiệm
+### AC-23 — Quota Counters Check Duplicates and Ingest Lag
 
 ```gherkin
-Given forecast cho thấy quota sẽ cạn trước reset
-When hệ thống tạo cảnh báo
-Then cảnh báo nêu policy, đơn vị, mức dùng và owner phù hợp
-And có runbook tối ưu client hoặc xin quota change đúng quy trình
+Given usage events may be resent after a collector outage
+When the system reconciles quota reporting
+Then events are deduplicated per authoritative source and definition
+And potential latency or discrepancies are disclosed
 ```
 
-### AC-25 — Điều chỉnh quota phải có audit
+### AC-24 — Quota Alerts Have Accountable Owners
 
 ```gherkin
-Given quota admin được phép tăng limit cho một integration
-When quota policy được thay đổi
-Then ghi giá trị trước/sau, thời điểm hiệu lực, lý do và người phê duyệt
-And caller không tự cấp quyền lợi bằng header do mình gửi
+Given forecasts indicate quota will exhaust before reset
+When the system creates an alert
+Then the alert states policy, unit, usage level, and appropriate owner
+And links a runbook to optimize client usage or request a quota change properly
 ```
 
-### AC-26 — Rate limit bảo vệ tenant khác
+### AC-25 — Quota Adjustments Must Be Audited
 
 ```gherkin
-Given tenant A phát tải rất cao
-When quota/rate policy giới hạn A
-Then hệ thống áp fair-use hoặc backpressure theo contract
-And không cấp A quyền xem dữ liệu hoặc sử dụng quota của tenant B
+Given a quota admin is authorized to increase an integration's limit
+When the quota policy is changed
+Then before/after values, effective time, reason, and approver are recorded
+And callers cannot self-grant entitlements via client-sent headers
 ```
 
-### AC-27 — Chủ sở hữu tích hợp phải được xác nhận
+### AC-26 — Rate Limits Protect Other Tenants
 
 ```gherkin
-Given một client v1 có traffic nhưng registry không có owner hợp lệ
-When đánh giá migration cohort
-Then đánh dấu UNKNOWN_OWNER và mở điều tra
-And không tự ghi RETIRED chỉ từ thiếu thông tin
+Given tenant A generates very high load
+When quota/rate policies throttle A
+Then the system applies fair-use or backpressure per contract
+And never lets A view data or consume quota belonging to tenant B
 ```
 
-### AC-28 — Migration cần kiểm thành công nghiệp vụ v2
+### AC-27 — Integration Ownership Must Be Confirmed
 
 ```gherkin
-Given client v1 bắt đầu phát request thử tới v2
-When migration dashboard hiển thị adoption
-Then chỉ đánh dấu migrated theo tiêu chí operation/business success đã công bố
-And không coi một GET smoke test v2 là toàn bộ workflow đã chuyển
+Given a v1 client has traffic yet the registry lacks a valid owner
+When evaluating the migration cohort
+Then it is marked UNKNOWN_OWNER and an investigation is opened
+And it is not marked RETIRED merely from missing information
 ```
 
-### AC-29 — Sunset cần kiểm chu kỳ hoạt động thưa
+### AC-28 — Migration Requires Verifying v2 Business Success
 
 ```gherkin
-Given có monthly batch và DR-only consumers
-When owner đề xuất ngừng API v1
-Then đánh giá chu kỳ kỳ vọng, owner sign-off và exception phù hợp
-And không chỉ dựa trên số request v1 trong 7 ngày
+Given a v1 client begins sending test requests to v2
+When the migration dashboard displays adoption
+Then it marks migrated only per published operation/business success criteria
+And does not treat one GET v2 smoke test as full workflow migration
 ```
 
-### AC-30 — Sau sunset vẫn theo dõi legacy attempts
+### AC-29 — Sunset Must Check Sparse Activity Cycles
 
 ```gherkin
-Given v1 đã sunset theo change policy
-When vẫn có client gửi request tới route v1
-Then thống kê được attempts bị từ chối và ảnh hưởng tới consumer
-And support có khả năng xác định migration issue theo dữ liệu đã được phép
+Given monthly batch and DR-only consumers exist
+When an owner proposes retiring API v1
+Then expected cadences, owner sign-offs, and proper exceptions are evaluated
+And decisions are not based solely on 7-day v1 request counts
 ```
 
-### AC-31 — Lịch kỳ vọng phải tôn trọng múi giờ
+### AC-30 — Legacy Attempts Remain Tracked Post-Sunset
 
 ```gherkin
-Given batch chạy vào ngày làm việc cuối cùng trong tháng theo múi giờ đã công bố
-When hệ thống tính expected deadline
-Then dùng business calendar và timezone phù hợp
-And không báo missed run chỉ do chuyển đổi ngày UTC sai
+Given v1 was sunset per change policy
+When clients still send requests to v1 routes
+Then rejected attempts and consumer impact are tracked
+And support can diagnose migration issues using authorized data
 ```
 
-### AC-32 — Quản trị log retention phù hợp lịch tích hợp
+### AC-31 — Expected Schedules Must Respect Timezones
 
 ```gherkin
-Given có một integration chỉ gọi mỗi quý
-When thiết kế retention và báo cáo long-term usage
-Then có aggregate hoặc bằng chứng hợp lệ đủ phủ chu kỳ theo policy
-And không kết luận không có usage vì raw logs chỉ còn 7 ngày
+Given a batch runs on the last business day of the month in a published timezone
+When the system computes the expected deadline
+Then the proper business calendar and timezone are used
+And missed runs are not reported due to incorrect UTC date conversion
 ```
 
-### AC-33 — Quota không được suy từ sampled tracing
+### AC-32 — Govern Log Retention to Fit Integration Schedules
 
 ```gherkin
-Given distributed traces được lấy mẫu 10%
-When tính quota dùng để charge hoặc enforce
-Then dùng usage ledger hoặc nguồn có thẩm quyền được đối soát
-And không nhân ngẫu nhiên số traces để đưa ra số tính phí chắc chắn
+Given an integration calls only quarterly
+When designing retention and long-term usage reporting
+Then valid aggregates or evidence cover the full cycle per policy
+And zero usage is not concluded merely because raw logs expire after 7 days
 ```
 
-### AC-34 — Version telemetry không giấu lỗi khác biệt
+### AC-33 — Quotas Must Not Be Derived from Sampled Tracing
 
 ```gherkin
-Given v1 có nhiều 429 còn v2 có nhiều 2xx
-When dashboard hiển thị API version adoption
-Then tách attempted, authenticated, admitted và business-completed events
-And không tính lỗi 429 như successful business operation
+Given distributed traces are sampled at 10%
+When calculating quota usage for billing or enforcement
+Then reconciled usage ledgers or authoritative sources are used
+And trace counts are not randomly multiplied into definitive billing numbers
 ```
 
-### AC-35 — Quyết định release dựa trên bằng chứng
+### AC-34 — Version Telemetry Must Not Hide Differential Errors
 
 ```gherkin
-Given một báo cáo đề xuất sunset v1
-And telemetry còn thiếu hoặc owner batch chưa xác nhận
-When release committee xem quyết định
-Then kết quả là NO_GO hoặc INVESTIGATE theo policy
-And không cho UNKNOWN tự chuyển thành GO
+Given v1 sees many 429s while v2 sees many 2xxs
+When dashboards show API version adoption
+Then attempted, authenticated, admitted, and business-completed events are separated
+And 429 errors are never counted as successful business operations
 ```
 
-## 39. Những hiểu lầm thường gặp
+### AC-35 — Release Decisions Based on Evidence
 
-| Hiểu lầm | Vì sao sai | Cách hiểu đúng |
+```gherkin
+Given a report proposing to sunset v1
+And telemetry is incomplete or batch owners have not confirmed
+When the release committee reviews the decision
+Then the outcome is NO_GO or INVESTIGATE per policy
+And UNKNOWN is never allowed to turn into GO automatically
+```
+
+## 39. Common Misconceptions
+
+| Misconception | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| “V1 chỉ có 1% RPS, có thể tắt.” | RPS không thể hiện criticality. | Xem distinct clients, workflows và owner. |
-| “Không ai gọi v1 hôm nay.” | Có thể batch, DR, offline. | Cửa sổ theo cadence, không chỉ 24h. |
-| “Không thấy log nghĩa không dùng.” | Collector có thể lỗi/retention ngắn. | Kiểm data quality và registry. |
-| “SDK v3 tương đương API v3.” | SDK có thể gọi API v1. | Theo dõi resolved API contract version. |
-| “ETag v9 là API v9.” | ETag là validator representation. | Tách resource state và contract version. |
-| “Client tự khai version nên đó là version phục vụ.” | Unsupported request có thể bị từ chối. | Requested khác resolved version. |
-| “Một triệu requests là một triệu consumers.” | Một client có thể gửi rất nhiều attempts. | Distinct verified integration IDs. |
-| “Một token prefix nhận dạng chắc người dùng.” | Token/secret nhạy cảm, có thể rotate. | Dùng identity được xác thực và registry. |
-| “Lấy User-Agent/IP làm chủ sở hữu.” | Có thể giả, NAT, proxy. | Dựa auth registration và owner mapping. |
-| “Last request mới là tích hợp khỏe.” | Heartbeat có thể sống nhưng business fail. | Theo dõi last business success. |
-| “Không có GET nghĩa không có tích hợp.” | Có webhook-only integration. | Chọn expected signal đúng luồng. |
-| “Không hoạt động 30 ngày thì retired.” | Có month-end/quý/DR. | Retired là trạng thái cần xác nhận. |
-| “Quota tháng và RPS giống nhau.” | Khác thời gian/đơn vị. | Tách quota, rate, concurrency, budget. |
-| “Quota còn thì 429 phải sai.” | Có thể vượt burst limit. | Kiểm policy dimension. |
-| “429 chắc chắn hết quota tháng.” | Có thể rate limit ngắn hạn. | Có code/policy rõ. |
-| “401 do quota hết.” | 401 liên quan authentication. | Kiểm token issuer/audience/expiry. |
-| “202 là job thành công.” | Accepted khác completed. | Theo dõi terminal outcome. |
-| “Retry cùng POST phải tính hai chứng chỉ.” | Có thể một business intent. | Đếm attempts và side effects riêng. |
-| “Quota usage = đếm status 2xx.” | Charging policy có thể khác. | Ledger và unit semantics. |
-| “Nhìn số traces nhân lên để tính phí.” | Sampling và bias. | Sử dụng nguồn đầy đủ/đối soát. |
-| “80% quota luôn nguy hiểm.” | Phụ thuộc reset và tốc độ tiêu thụ. | Forecast + lịch + business context. |
-| “Burn rate 0 nghĩa an toàn.” | Có thể integration ngừng hoạt động sai. | Kiểm expected schedule và collector. |
-| “Tăng quota chữa được retry storm.” | Có thể tăng tải xấu. | Fix client backoff/batching. |
-| “Tắt limiter giúp giải quyết sự cố.” | Gây noisy neighbor/cạn resource. | Kiểm governance/fairness. |
-| “Metrics phải chứa tenant ID để tiện lọc.” | High cardinality và rò dữ liệu. | Aggregates metrics, detail trong store có ACL. |
-| “Log đầy đủ token giúp debug.” | Lộ credential nghiêm trọng. | Redact và correlation ID. |
-| “Migration xong khi client có một GET v2.” | Workflow/async có thể chưa chạy. | Business-success verification. |
-| “Sunset xong thì không cần xem v1.” | Legacy requests vẫn đến và thất bại. | Theo dõi attempts bị từ chối. |
-| “Chỉ cần gửi Deprecation header.” | Client hiếm chạy có thể không thấy. | Owner outreach, docs, thông báo đa kênh. |
-| “Quota change chỉ là config nội bộ.” | Có thể phá client đang dùng. | Contract governance và audit. |
-| “Telemetry có sẵn nghĩa luôn đúng.” | Ingest lag, sampling, duplicate. | Data-quality SLI và đối soát. |
-| “Không có owner thì có thể xóa.” | Unknown chưa phải retired. | Điều tra/đối chiếu quyền và kế hoạch. |
+| "v1 has only 1% RPS, so we can turn it off." | RPS does not reflect criticality. | Inspect distinct clients, workflows, and owners. |
+| "Nobody called v1 today." | Could be batch, DR, or offline. | Windows must match cadences, not just 24h. |
+| "No logs means no usage." | Collector could fail or retention be short. | Check data quality and registry. |
+| "SDK v3 equals API v3." | SDK may still call API v1. | Track resolved API contract version. |
+| "ETag v9 is API v9." | ETag is a representation validator. | Separate resource state from contract version. |
+| "Client sent version X, so X was served." | Unsupported requests may be rejected. | Requested differs from resolved version. |
+| "One million requests means one million consumers." | One client can send many attempts. | Count distinct verified integration IDs. |
+| "A token prefix reliably identifies users." | Tokens/secrets are sensitive and rotate. | Use authenticated identity and owner registry. |
+| "Use User-Agent/IP to determine owner." | Spoofable, NAT, proxy. | Rely on auth registration and owner mapping. |
+| "Recent last request means healthy integration." | Heartbeats can pass while business fails. | Track last business success. |
+| "Zero GETs means no integration." | Webhook-only integrations exist. | Pick the expected signal matching the flow. |
+| "Inactive 30 days means retired." | Month-end/quarterly/DR schedules exist. | Retired is a state requiring confirmation. |
+| "Monthly quota and RPS are the same." | Different time scales and units. | Separate quota, rate, concurrency, and budget. |
+| "Quota remains, so 429 must be a bug." | Burst limit may be exceeded. | Check all policy dimensions. |
+| "429 definitely means monthly quota exhausted." | Could be short-term rate limiting. | Expose clear error code/policy. |
+| "401 caused by exhausted quota." | 401 relates to authentication. | Check token issuer/audience/expiry. |
+| "202 means the job succeeded." | Accepted differs from completed. | Track terminal outcomes. |
+| "Retrying the same POST must charge two certificates." | May be one business intent. | Count attempts and side effects separately. |
+| "Quota usage = count of 2xx statuses." | Charging policies can differ. | Follow ledger and unit semantics. |
+| "Multiply trace counts for billing." | Sampling and bias. | Use complete/reconciled sources. |
+| "80% quota is always dangerous." | Depends on reset time and burn rate. | Forecast + schedule + business context. |
+| "Burn rate 0 means safe." | Integration may be broken/stopped. | Check expected schedule and collectors. |
+| "Raising quotas cures retry storms." | Can amplify bad load. | Fix client backoff/batching. |
+| "Disable limiters to fix incidents." | Causes noisy neighbors/resource exhaustion. | Check governance/fairness. |
+| "Metrics must carry tenant ID for filtering." | High cardinality and data leakage. | Aggregate metrics; keep details in ACL-protected stores. |
+| "Logging full tokens helps debugging." | Severe credential exposure. | Redact and use correlation IDs. |
+| "Migration done once a client does one GET v2." | Workflows/async paths may not be tested. | Verify business success. |
+| "Once sunset is done, stop watching v1." | Legacy requests still arrive and fail. | Monitor rejected attempts. |
+| "Sending Deprecation header is enough." | Infrequent clients may miss it. | Owner outreach, docs, multi-channel notice. |
+| "Quota changes are internal configs." | Can break active clients. | Contract governance and auditing. |
+| "Available telemetry is always accurate." | Ingest lag, sampling, duplicates exist. | Data-quality SLIs and reconciliation. |
+| "No owner means safe to delete." | Unknown is not retired. | Investigate/verify permissions and plans. |
 
-## 40. Checklist trước khi ra quyết định vận hành API
+## 40. Checklist Before Making API Operational Decisions
 
-- [ ] Có inventory integration theo **ID đã xác minh**, owner và tenant scope.
-- [ ] Có environment sandbox/production và API version được công bố.
-- [ ] Phân biệt API contract version, SDK release, server build và ETag.
-- [ ] Có `resolved_api_version` theo gateway/server policy, không chỉ raw header/path.
-- [ ] Theo dõi cả legacy served và legacy attempted-but-rejected.
-- [ ] Đếm attempts, authenticated, admitted, 2xx, errors và business completion riêng.
-- [ ] Distinct integration counts không bị đánh đồng với request volumes.
-- [ ] Phân nhóm legacy consumers theo criticality, route, owner và migration status.
-- [ ] Cửa sổ đo đủ phủ batch tháng/quý, DR hoặc người dùng ngoại tuyến liên quan.
-- [ ] Có expected schedule và tín hiệu nghiệp vụ riêng cho tích hợp ít hoạt động.
-- [ ] Last request, last success, last terminal completion, last contact được phân biệt.
-- [ ] Không tự coi im lặng là retired hoặc delete client registration.
-- [ ] Có trạng thái UNKNOWN khi thiếu owner/telemetry.
-- [ ] Metrics labels có cardinality thấp; logs/traces có policy truy cập phù hợp.
-- [ ] Không log Bearer token, API key, cookie, PII hoặc raw response nhạy cảm.
-- [ ] Dashboard usage self-service có tenant-level authorization.
-- [ ] Có monitoring ingest lag, dropped events, sampling và duplicate events.
-- [ ] Có cách đối soát usage counters với ledger khi tính phí/quota cứng.
-- [ ] Quota nêu subject, unit, policy, window, reset timezone và scope rõ.
-- [ ] Rate limit ngắn hạn, usage quota, concurrency, cost và global protection được tách.
-- [ ] 429 được phân loại theo policy; không nhầm với 401/403/503.
-- [ ] Có retry guidance, backoff, jitter và budget cho consumer khi phù hợp.
-- [ ] Quota remaining, used percent và burn-rate forecast được tính đúng.
-- [ ] Dự báo cạn quota gắn với ngày reset, seasonality và planned batch.
-- [ ] Có cảnh báo quota theo khả năng hành động và owner, không spam.
-- [ ] Có runbook 429, 401, token rotate, job failure và collector outage.
-- [ ] Quota change có phê duyệt, audit, thời điểm hiệu lực và expiry nếu tạm thời.
-- [ ] Không bỏ limiter hoặc bỏ authentication để chữa một dashboard xấu.
-- [ ] Tenant fairness và giới hạn chi phí resource nặng được xem xét.
-- [ ] Có kiểm tra webhook-only, async và DR integrations bằng đúng expected signal.
-- [ ] Có migration guide v2 và cách xác minh business workflow thành công.
-- [ ] Đã liên hệ owners còn dùng v1, không chỉ nhìn tỷ lệ RPS.
-- [ ] Có kế hoạch deprecation/sunset, thông báo qua nhiều kênh, exception có hạn.
-- [ ] Có bằng chứng không còn dependency chưa xử lý hoặc có contingency đã được duyệt.
-- [ ] Có pre-sunset review và điều kiện GO/NO-GO/UNKNOWN.
-- [ ] Sau sunset vẫn theo dõi các request cố gọi v1, lỗi và support cases.
-- [ ] Có runbook/canary/rollback cho routing, schema, permissions và dữ liệu nghiệp vụ.
-- [ ] Không coi báo cáo hoàn thành local hoặc telemetry dashboard là chứng nhận học thuật hay sản phẩm đã phát hành.
+- [ ] Integration inventory keyed by **verified ID**, owner, and tenant scope.
+- [ ] Sandbox/production environments and API versions clearly separated.
+- [ ] Distinguished API contract version, SDK release, server build, and ETag.
+- [ ] Record `resolved_api_version` per gateway/server policy, not only raw headers/paths.
+- [ ] Monitor both legacy served and legacy attempted-but-rejected.
+- [ ] Count attempts, authenticated, admitted, 2xx, errors, and business completions separately.
+- [ ] Distinct integration counts are never equated with request volumes.
+- [ ] Legacy consumers segmented by criticality, route, owner, and migration status.
+- [ ] Measurement windows cover monthly/quarterly batches, DR, or relevant offline users.
+- [ ] Expected schedules and dedicated business signals defined for low-activity integrations.
+- [ ] Last request, last success, last terminal completion, and last contact distinguished.
+- [ ] Silence is never treated as retired or used to auto-delete client registrations.
+- [ ] `UNKNOWN` state defined when owners or telemetry are missing.
+- [ ] Metric labels kept low-cardinality; logs/traces governed by access policies.
+- [ ] Never log Bearer tokens, API keys, cookies, PII, or sensitive raw responses.
+- [ ] Self-service usage dashboards enforce tenant-level authorization.
+- [ ] Monitored ingest lag, dropped events, sampling, and duplicate events.
+- [ ] Usage counters reconciled with ledgers for billing or hard quotas.
+- [ ] Quotas specify subject, unit, policy, window, reset timezone, and scope clearly.
+- [ ] Short-term rate limits, usage quotas, concurrency, cost, and global protections separated.
+- [ ] 429 classified by policy; not confused with 401/403/503.
+- [ ] Retry guidance, backoff, jitter, and budgets provided to consumers where appropriate.
+- [ ] Remaining quota, used percent, and burn-rate forecasts computed accurately.
+- [ ] Exhaustion forecasts incorporate reset dates, seasonality, and planned batches.
+- [ ] Quota alerts routed by actionability and owner without spamming.
+- [ ] Runbooks exist for 429, 401, token rotation, job failures, and collector outages.
+- [ ] Quota changes have approvals, audits, effective dates, and expirations if temporary.
+- [ ] Never disable limiters or authentication to turn a bad dashboard green.
+- [ ] Tenant fairness and heavy-resource cost limits evaluated.
+- [ ] Webhook-only, async, and DR integrations verified with the right expected signals.
+- [ ] v2 migration guides and business-workflow success verification in place.
+- [ ] Owners still on v1 contacted, rather than relying solely on RPS shares.
+- [ ] Deprecation/sunset plans use multi-channel notifications and time-bounded exceptions.
+- [ ] Evidence confirms no unresolved dependencies remain or approved contingencies exist.
+- [ ] Pre-sunset reviews enforce GO/NO-GO/UNKNOWN criteria.
+- [ ] Post-sunset attempts to call v1, errors, and support cases remain monitored.
+- [ ] Runbooks/canaries/rollbacks cover routing, schemas, permissions, and business data.
+- [ ] Do not treat local completion reports or telemetry dashboards as academic certification or released products.
 
-**Ghi nhớ:** quản trị API vận hành cần quan sát đồng thời **phiên bản hợp đồng thực tế đang được phục vụ, mức sử dụng/quota theo chính sách và sức khỏe nghiệp vụ của từng tích hợp**. Traffic v1 thấp không có nghĩa không còn phụ thuộc; 429 không nhất thiết là cạn quota kỳ; không có HTTP request gần đây không có nghĩa một batch, webhook receiver hay hệ thống DR đã nghỉ dùng. Hãy kết hợp **inventory có owner, telemetry đáng tin, expected schedule, quota ledger, business completion và migration evidence**, rồi mới cảnh báo, tăng giới hạn hoặc sunset. Quyết định tốt phải giữ đúng hợp đồng tích hợp, quyền riêng tư, tính công bằng tài nguyên, độ tin cậy và khả năng tương thích.
+**Key takeaway:** API operational governance requires simultaneously observing **the actual contract version being served, policy-based usage/quotas, and each integration's business health**. Low v1 traffic does not mean zero remaining dependencies; 429 does not necessarily mean an exhausted period quota; zero recent HTTP requests do not mean a batch, webhook receiver, or DR system has retired. Combine **owned inventories, trustworthy telemetry, expected schedules, quota ledgers, business completions, and migration evidence** before alerting, adjusting limits, or sunsetting. Good decisions preserve integration contracts, privacy, resource fairness, reliability, and compatibility.

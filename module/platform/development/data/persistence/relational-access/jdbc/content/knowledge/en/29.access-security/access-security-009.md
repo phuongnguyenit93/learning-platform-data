@@ -1,112 +1,112 @@
-# Giới hạn thời gian, số dòng và tài nguyên cho truy vấn
+# Limiting Query Time, Row Counts, and Resources
 
-## 1. Vì sao giới hạn truy vấn là một phần của bảo mật truy cập?
+## 1. Why Are Query Limits Part of Access Security?
 
-Trong một ứng dụng Java dùng **JDBC**, ngay cả truy vấn `SELECT` đã tham số hóa đúng cách vẫn có thể gây ảnh hưởng đến hệ thống nếu nó đọc quá nhiều dòng, thực thi quá lâu, tiêu thụ bộ nhớ lớn hoặc giữ kết nối trong pool suốt nhiều phút. Một người dùng có quyền tìm kiếm hợp lệ có thể vô tình — hoặc cố ý — gửi bộ lọc quá rộng và khiến toàn bộ dịch vụ chậm lại.
+In a Java application using **JDBC**, even a properly parameterized `SELECT` query can disrupt the system if it reads too many rows, executes too long, consumes excessive memory, or holds a pooled connection for minutes. A user with legitimate search permissions may accidentally—or intentionally—submit an overly broad filter and slow down the entire service.
 
-Ví dụ API `GET /documents?limit=1000000` lấy danh sách tài liệu:
+For example, an API `GET /documents?limit=1000000` fetching a document list:
 
 ```text
 HTTP request
-  -> Controller nhận limit = 1.000.000
-    -> DAO chạy SELECT không có WHERE/LIMIT phù hợp
-      -> DBMS quét bảng rất lớn
-        -> JDBC tải hàng triệu dòng
-          -> Java tạo List<Document> trong heap
-            -> Kết nối pool bị giữ lâu, request khác phải chờ
+  -> Controller receives limit = 1,000,000
+    -> DAO runs SELECT without proper WHERE/LIMIT
+      -> DBMS scans a huge table
+        -> JDBC downloads millions of rows
+          -> Java builds List<Document> on the heap
+            -> Pool connection held for long time, other requests wait
 ```
 
-Để ngăn tình huống đó, ứng dụng cần **một ngân sách tài nguyên theo nhiều lớp**:
+To prevent this, the application needs a **multi-layered resource budget**:
 
-- **Giới hạn thời gian:** câu SQL không được chiếm tài nguyên vô thời hạn.
-- **Giới hạn số dòng:** không lấy hàng triệu dòng chỉ vì client yêu cầu.
-- **Giới hạn kích thước dữ liệu:** mỗi hàng không chứa vô hạn nội dung `CLOB/BLOB` và không nạp kết quả vào heap thiếu kiểm soát.
-- **Giới hạn kết nối và đồng thời:** request không được chiếm toàn bộ pool và làm cạn tài nguyên DBMS.
-- **Phân quyền:** người dùng chỉ được truy vấn dữ liệu và nghiệp vụ mà họ có quyền, dù câu SQL chạy rất nhanh.
+- **Time limits:** SQL statements must not occupy resources indefinitely.
+- **Row-count limits:** never fetch millions of rows simply because the client asked.
+- **Data-size limits:** individual rows must not carry unbounded `CLOB/BLOB` content or load results onto the heap uncontrolled.
+- **Connection and concurrency limits:** requests must not monopolize the pool and exhaust DBMS resources.
+- **Authorization:** users may only query data and operations they are permitted to access, even when queries run fast.
 
-Giới hạn tài nguyên giúp **giảm rủi ro từ truy vấn quá đắt hoặc lỗi lập trình**, nhưng không thay thế kiểm soát truy cập, phân quyền theo tenant, tham số hóa SQL hay các chính sách chống lạm dụng ở API gateway.
+Resource limits **reduce risks from overly expensive queries or programming bugs**, yet do not replace access control, tenant isolation, SQL parameterization, or API gateway anti-abuse policies.
 
-## 2. Bản đồ các giới hạn: không có một “timeout JDBC” duy nhất
+## 2. Map of Limits: There Is No Single "JDBC Timeout"
 
-Các giới hạn sau tác động đến những phần khác nhau của đường đi từ request đến DBMS:
+The following controls act on different parts of the path from request to DBMS:
 
-| Cơ chế | API/vị trí điển hình | Giới hạn điều gì? | Không bảo đảm điều gì? |
+| Mechanism | Typical API / location | What does it limit? | What does it NOT guarantee? |
 | --- | --- | --- | --- |
-| **Query timeout** | `Statement.setQueryTimeout(seconds)` | Thời gian thực thi statement theo driver | Không phải deadline tuyệt đối của toàn request |
-| **Result row cap** | `Statement.setMaxRows(int)` / `setLargeMaxRows(long)` | Số dòng tối đa mà JDBC `ResultSet` cho phép nhận | Không chứng minh DBMS không quét nhiều hơn |
-| **SQL row limit** | `WHERE ... ORDER BY ... LIMIT ?` | Số hàng SQL được chọn trả về theo kế hoạch | Không giới hạn chi phí quét/join trước khi áp limit |
-| **Fetch size** | `Statement.setFetchSize(int)` | Gợi ý số hàng driver lấy mỗi lượt | Không giới hạn tổng số hàng |
-| **Field size** | `Statement.setMaxFieldSize(int)` | Giới hạn byte với các trường ký tự/nhị phân thuộc phạm vi hỗ trợ | Không phải giới hạn bộ nhớ chung, có thể cắt dữ liệu |
-| **Pool acquire timeout** | Ví dụ HikariCP `connectionTimeout` | Thời gian đợi `DataSource.getConnection()` | Không giới hạn thời gian chạy SQL |
-| **Network timeout** | `Connection.setNetworkTimeout(executor, ms)` | Giới hạn chờ I/O mạng trong phạm vi driver hỗ trợ | Không xác định kết quả commit khi mất phản hồi |
-| **DBMS resource controls** | Statement/lock timeout, role/resource group/plan limit | Tài nguyên phía server theo DBMS | Không thay thế giới hạn API hoặc heap Java |
-| **Request deadline** | HTTP/API/service layer | Thời gian tổng thể cho một nghiệp vụ | Không tự làm `Statement.cancel()` hoặc rollback |
+| **Query timeout** | `Statement.setQueryTimeout(seconds)` | Statement execution time per driver | Not an absolute deadline for the entire request |
+| **Result row cap** | `Statement.setMaxRows(int)` / `setLargeMaxRows(long)` | Max rows a JDBC `ResultSet` allows receiving | Does not prove the DBMS skipped scanning more rows |
+| **SQL row limit** | `WHERE ... ORDER BY ... LIMIT ?` | Number of SQL rows selected to return per plan | Does not bound scan/join cost before applying limit |
+| **Fetch size** | `Statement.setFetchSize(int)` | Hint for rows fetched per round trip by driver | Does not limit total row count |
+| **Field size** | `Statement.setMaxFieldSize(int)` | Byte limit on supported character/binary fields | Not a general memory cap; may silently truncate data |
+| **Pool acquire timeout** | E.g., HikariCP `connectionTimeout` | Time spent waiting on `DataSource.getConnection()` | Does not limit SQL execution time |
+| **Network timeout** | `Connection.setNetworkTimeout(executor, ms)` | Network I/O wait limit within driver support | Does not determine commit outcome when response is lost |
+| **DBMS resource controls** | Statement/lock timeouts, role/resource group/plan limits | Server-side resources per DBMS | Does not replace API limits or Java heap bounds |
+| **Request deadline** | HTTP/API/service layer | Overall time for an operation | Does not automatically trigger `Statement.cancel()` or rollback |
 
 ```mermaid
 flowchart LR
     A["Client: limit, filter"] --> B["API: auth, cap, deadline"]
-    B --> C["Pool: số connection và thời gian chờ"]
+    B --> C["Pool: connection count and wait time"]
     C --> D["JDBC: queryTimeout, maxRows, fetchSize"]
-    D --> E["DBMS: quyền, index, timeout, quota"]
-    E --> F["ResultSet: đọc đóng đúng hạn"]
+    D --> E["DBMS: permissions, indexes, timeouts, quotas"]
+    E --> F["ResultSet: read and close promptly"]
 ```
 
-**Không dùng một giới hạn làm đại diện cho giới hạn khác.** `setFetchSize(100)` không có nghĩa chỉ có 100 dòng; `setQueryTimeout(3)` không có nghĩa bộ nhớ Java sẽ bị giới hạn; `connectionTimeout=3000ms` cũng không kết thúc một câu SQL đã bắt đầu.
+**Never substitute one limit for another.** `setFetchSize(100)` does not mean only 100 rows exist; `setQueryTimeout(3)` does not mean Java memory is bounded; and `connectionTimeout=3000ms` does not terminate a SQL query already underway.
 
-## 3. Giới hạn thời gian câu SQL bằng `setQueryTimeout`
+## 3. Limiting SQL Time with `setQueryTimeout`
 
-API JDBC chuẩn:
+Standard JDBC API:
 
 ```java
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
-// Giả định connection đã mở.
+// Assume connection is already open.
 try (PreparedStatement statement = connection.prepareStatement(
         "SELECT document_id, title FROM tenant_documents WHERE tenant_id = ?")) {
     statement.setLong(1, tenantId);
-    statement.setQueryTimeout(3); // Đơn vị GIÂY.
+    statement.setQueryTimeout(3); // Unit is SECONDS.
 
     try (java.sql.ResultSet rs = statement.executeQuery()) {
         while (rs.next()) {
-            // Xử lý hàng thuộc tenant đã được xác thực.
+            // Process rows belonging to verified tenant.
         }
     }
 }
 ```
 
-`setQueryTimeout(int seconds)` nhận **giây**. Theo hợp đồng JDBC, giá trị `0` thường có nghĩa không giới hạn ở thuộc tính này. Một driver có thể đưa timeout xuống DBMS, dùng cơ chế hủy câu lệnh, hoặc áp dụng biện pháp nội bộ; hỗ trợ và độ chính xác phụ thuộc driver/phiên bản.
+`setQueryTimeout(int seconds)` accepts **seconds**. Per the JDBC contract, `0` usually means no limit for this property. A driver may push the timeout to the DBMS, issue a statement cancel, or apply internal measures; support and accuracy depend on the driver/version.
 
-### Điều gì xảy ra khi quá thời gian?
+### What Happens on Timeout?
 
-JDBC có lớp ngoại lệ `SQLTimeoutException`, nhưng không nên viết code chỉ bắt lớp này rồi mặc định mọi timeout đều đã được xử lý sạch:
+JDBC defines `SQLTimeoutException`, yet code must not catch only this class and assume all timeouts were cleanly handled:
 
 ```java
 import java.sql.SQLTimeoutException;
 import java.sql.SQLException;
 
 try {
-    // Một lần executeQuery() hoặc executeUpdate() đã cấu hình timeout.
+    // An executeQuery() or executeUpdate() configured with timeout.
 } catch (SQLTimeoutException timeout) {
-    // Hết thời gian thực thi theo driver.
-    // Không suy rằng toàn transaction đã rollback.
+    // Driver execution time exceeded.
+    // Do NOT assume the entire transaction rolled back.
     throw timeout;
 } catch (SQLException failure) {
-    // Driver có thể báo timeout, lỗi khóa hoặc lỗi kết nối
-    // qua SQLException và SQLState chuyên biệt.
+    // Driver may report timeouts, lock errors, or connection errors
+    // via SQLException and specialized SQLState.
     throw failure;
 }
 ```
 
-Khi timeout, JDBC driver có thể cố gắng hủy câu lệnh, nhưng **hủy một statement không đồng nghĩa rollback transaction**. Nếu trước đó đã có các câu `UPDATE` khác trên cùng transaction, cần quyết định rollback toàn bộ trước khi retry, theo khả năng kết nối còn hoạt động và quy tắc DBMS.
+Upon timeout, the JDBC driver may attempt to cancel the statement, yet **canceling a statement does not mean rolling back the transaction**. If earlier `UPDATE` statements ran in the same transaction, decide to roll back the entire transaction before retrying, subject to connection health and DBMS rules.
 
-Một số driver có thể báo timeout cả khi đang nhận dữ liệu, hoặc chỉ áp dụng theo một giai đoạn thực thi nhất định. **Không mặc định `setQueryTimeout` là deadline tuyệt đối bao phủ toàn bộ việc duyệt một ResultSet dài hoặc ghi phản hồi HTTP**. Cần đo trên driver đang dùng.
+Some drivers may also report timeouts while receiving data, or apply them only to specific execution phases. **Do not assume `setQueryTimeout` is an absolute deadline covering iterating a long ResultSet or writing the HTTP response.** Measure on your actual driver.
 
-Nếu DBMS thực thi câu SQL có khóa chờ lâu, nên cân nhắc **lock timeout riêng** ngắn hơn ngân sách truy vấn khi DBMS hỗ trợ, để tránh chờ khóa chiếm hết thời gian request.
+If DBMS SQL execution can wait long on locks, consider a **separate lock timeout** shorter than the query budget when supported by the DBMS, preventing lock waits from consuming the whole request budget.
 
-## 4. Giới hạn số dòng với `setMaxRows` và `setLargeMaxRows`
+## 4. Limiting Row Counts with `setMaxRows` and `setLargeMaxRows`
 
-`Statement.setMaxRows(int max)` giới hạn số dòng tối đa của `ResultSet` được tạo bởi statement; `0` thường có nghĩa **không giới hạn**. Từ JDBC 4.2, có `setLargeMaxRows(long max)` cho hạn mức biểu diễn bằng `long`. Đừng nhầm `setLargeMaxRows` với `executeLargeBatch()` hoặc `getLargeUpdateCount()` — những API sau liên quan tới số hàng được cập nhật; `setLargeMaxRows` giới hạn **số dòng kết quả**, không phải batch size.
+`Statement.setMaxRows(int max)` limits the maximum number of rows in a `ResultSet` produced by the statement; `0` usually means **no limit**. Since JDBC 4.2, `setLargeMaxRows(long max)` supports `long` limits. Do not confuse `setLargeMaxRows` with `executeLargeBatch()` or `getLargeUpdateCount()`—the latter deal with updated row counts, whereas `setLargeMaxRows` caps **result rows**, not batch size.
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -115,85 +115,85 @@ try (PreparedStatement ps = connection.prepareStatement(
 
     try (java.sql.ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
-            // Theo giới hạn JDBC, tối đa 100 hàng được trả qua ResultSet này.
+            // Per JDBC cap, at most 100 rows are returned via this ResultSet.
         }
     }
 }
 ```
 
-Ví dụ khác:
+Another example:
 
 ```java
-// JDBC 4.2+; đòi driver hỗ trợ.
+// JDBC 4.2+; requires driver support.
 statement.setLargeMaxRows(10_000L);
 long configured = statement.getLargeMaxRows();
 ```
 
-**Điểm quan trọng đối với bảo mật và hiệu năng:**
+**Important points for security and performance:**
 
-1. `setMaxRows` là **lớp phòng vệ ở JDBC**, không chắc DBMS tối ưu lại SQL thành một truy vấn `LIMIT` hiệu quả. Driver có thể giới hạn số dòng chuyển về client sau khi máy chủ đã làm công việc tốn kém.
-2. Nó **không ngăn truy vấn cố ý thiếu điều kiện lọc** sử dụng CPU hoặc khóa dữ liệu trên server.
-3. Giới hạn này có thể **cắt kết quả một cách hợp lệ theo API**. Nếu nghiệp vụ yêu cầu trả đầy đủ và báo lỗi khi vượt ngưỡng, cần thiết kế cách đếm/cảnh báo hoặc truy vấn `pageSize + 1` để phát hiện còn trang tiếp theo.
-4. `setLargeMaxRows` có khả năng phụ thuộc mức hỗ trợ JDBC của driver; cần xác minh thay vì giả định đặt một con số `long` rất lớn sẽ giúp ứng dụng an toàn.
-5. Không nên dùng một `SELECT *` không giới hạn và hy vọng `setMaxRows` sẽ thay cho thiết kế truy vấn đúng.
+1. `setMaxRows` is a **JDBC defense layer**, not a guarantee the DBMS rewrites SQL into an efficient `LIMIT` query. The driver may cap rows sent to the client after the server already performed expensive work.
+2. It **does not stop queries intentionally lacking filters** from burning CPU or locking data on the server.
+3. This cap can **truncate results legitimately relative to the API**. If business logic requires complete results or failing above a threshold, design counting/warnings or query `pageSize + 1` to detect further pages.
+4. `setLargeMaxRows` may depend on the driver's JDBC compliance level; verify rather than assuming setting a huge `long` makes the app safe.
+5. Never run an unbounded `SELECT *` hoping `setMaxRows` replaces proper query design.
 
-**Khuyến nghị:** đặt giới hạn **trong SQL và trong đầu vào API**, dùng `setMaxRows` như một biện pháp phòng vệ bổ sung — không đảo thứ tự ưu tiên.
+**Recommendation:** enforce limits **in SQL and in API inputs**, using `setMaxRows` as an extra defense—never reversing that priority.
 
-## 5. `fetchSize` là gợi ý phân lô, không phải giới hạn số dòng
+## 5. `fetchSize` Is a Batching Hint, Not a Row-Count Limit
 
-`Statement.setFetchSize(int rows)` thường đưa ra một **gợi ý** cho driver về số hàng lấy mỗi lượt từ DBMS. Nó có thể ảnh hưởng chi phí round-trip, bộ nhớ và cơ chế cursor:
+`Statement.setFetchSize(int rows)` typically provides a **hint** to the driver on how many rows to fetch per trip from the DBMS. It can affect round-trip cost, memory, and cursor behavior:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
         "SELECT document_id, title FROM tenant_documents ORDER BY document_id")) {
-    ps.setFetchSize(128);  // Gợi ý theo HÀNG.
-    ps.setMaxRows(1000);   // Tổng số hàng kết quả tối đa theo JDBC.
-    ps.setQueryTimeout(10); // Theo GIÂY.
+    ps.setFetchSize(128);  // Hint in ROWS.
+    ps.setMaxRows(1000);   // Max total result rows per JDBC.
+    ps.setQueryTimeout(10); // In SECONDS.
 
     try (java.sql.ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
-            // Tối đa 1000 hàng nếu driver tuân thủ maxRows.
+            // At most 1000 rows if driver honors maxRows.
         }
     }
 }
 ```
 
-Ba dòng cấu hình này phục vụ **ba mục đích khác nhau**:
+These three settings serve **three different purposes**:
 
-- `setFetchSize(128)`: tác động đến cách chia lô fetch; **không** dừng sau 128 hàng.
-- `setMaxRows(1000)`: giới hạn số hàng mà ResultSet cung cấp.
-- `setQueryTimeout(10)`: đặt ngưỡng thời gian cho statement.
+- `setFetchSize(128)`: affects fetch batching; does **not** stop after 128 rows.
+- `setMaxRows(1000)`: bounds the rows provided by the ResultSet.
+- `setQueryTimeout(10)`: sets the time threshold for the statement.
 
-Một số driver lấy toàn bộ dữ liệu vào client ngay cả khi fetch size được đặt; một số dùng cursor chỉ trong điều kiện transaction hoặc chế độ kết nối nhất định. Ví dụ **pgJDBC** thường cần `autoCommit=false`, `TYPE_FORWARD_ONLY` và fetch size dương để sử dụng chế độ tải theo lô dựa trên cursor server. Hãy kiểm thử trên DBMS và driver thực tế.
+Some drivers buffer all data on the client even when fetch size is set; others use cursors only under specific transaction or connection settings. For example, **pgJDBC** typically requires `autoCommit=false`, `TYPE_FORWARD_ONLY`, and a positive fetch size to enable server-cursor batch fetching. Test on your actual DBMS and driver.
 
-## 6. Giới hạn dữ liệu của từng cột và tránh `SELECT *`
+## 6. Limiting Per-Column Data Size and Avoiding `SELECT *`
 
-Một hàng duy nhất có thể chứa cột `CLOB` hoặc `BLOB` hàng trăm MB. Vì thế, giới hạn **số hàng** chưa chắc giới hạn **số byte**. API `Statement.setMaxFieldSize(int maxBytes)` có tác dụng với các loại trường ký tự/nhị phân nằm trong phạm vi JDBC hỗ trợ:
+A single row can hold a `CLOB` or `BLOB` of hundreds of MBs. Thus, capping **row counts** does not necessarily cap **byte counts**. `Statement.setMaxFieldSize(int maxBytes)` applies to character/binary fields within JDBC driver support:
 
 ```java
-// Không nên dùng như cách duy nhất để giới hạn nội dung tài liệu.
-statement.setMaxFieldSize(2048); // Byte, không phải số Unicode code point.
+// Should not be used as the sole way to bound document content.
+statement.setMaxFieldSize(2048); // Bytes, not Unicode code points.
 ```
 
-Phương thức này có thể làm dữ liệu trả về **bị cắt ngắn**, và driver có thể có hạn chế về những kiểu cột áp dụng. Nếu ứng dụng cần bảo toàn nội dung, cắt ngắn âm thầm là sai về nghiệp vụ. Đồng thời, `2048` byte không đồng nghĩa `2048` ký tự tiếng Việt: số byte phụ thuộc mã hóa và DBMS.
+This method can cause returned data to be **truncated**, and drivers may restrict which column types it affects. When the app must preserve contents, silent truncation is a business bug. Furthermore, `2048` bytes does not equal `2048` Vietnamese characters: byte counts depend on encoding and DBMS.
 
-Ví dụ một trang kết quả chỉ hiển thị tiêu đề và ngày tạo: **không chọn cột `body` lớn**:
+For a listing page showing only titles and creation dates: **do not select the large `body` column**:
 
 ```sql
--- Tốt cho danh sách:
+-- Good for listings:
 SELECT document_id, title, created_at
 FROM tenant_documents
 WHERE tenant_id = ?
 ORDER BY document_id
 LIMIT ?;
 
--- Không nên dùng cho danh sách nếu body rất lớn:
+-- Avoid for listings when body is very large:
 SELECT *
 FROM tenant_documents
 WHERE tenant_id = ?;
 ```
 
-Nếu chỉ cần bản xem trước, có thể yêu cầu DBMS lấy một đoạn nội dung theo cú pháp và ngữ nghĩa ký tự phù hợp, ví dụ PostgreSQL:
+If only a preview is needed, ask the DBMS for a snippet using character-appropriate syntax and semantics, e.g., PostgreSQL:
 
 ```sql
 SELECT document_id, title, LEFT(body, 160) AS preview
@@ -203,20 +203,20 @@ ORDER BY document_id
 LIMIT ?;
 ```
 
-`LEFT(body, 160)` trả một đoạn theo quy tắc chuỗi ký tự của PostgreSQL, **không** phải 160 byte. Nếu cần bản xem trước cố định và truy vấn rất thường xuyên, có thể cân nhắc cột `summary` được chuẩn bị trước, thay vì đọc toàn bộ nội dung lớn trong truy vấn trang.
+`LEFT(body, 160)` returns a substring per PostgreSQL character-string rules, **not** 160 bytes. If a fixed preview is queried very frequently, consider a precomputed `summary` column rather than reading huge content during page queries.
 
-## 7. Thiết kế truy vấn có kiểm soát: bộ lọc, thứ tự, phân trang
+## 7. Controlled Query Design: Filters, Ordering, Pagination
 
-Một API danh sách nên đặt các giới hạn **trước khi** truy vấn đến DBMS:
+A listing API should enforce bounds **before** querying the DBMS:
 
-1. Chỉ nhận các điều kiện lọc đã được ứng dụng hỗ trợ.
-2. Xác thực quyền của người gọi và lấy `tenantId` từ **ngữ cảnh xác thực đáng tin cậy**, không nhận tenant tùy ý từ query string.
-3. Chuẩn hóa kích thước trang: ví dụ `1 <= pageSize <= 100`.
-4. Chọn `ORDER BY` ổn định, có khóa duy nhất để phân trang.
-5. Sử dụng `PreparedStatement` cho **giá trị**, bao gồm `tenantId`, `lastSeenId` và `LIMIT`.
-6. Chọn các cột thực sự cần, bảo đảm chỉ mục cho bộ lọc và thứ tự.
+1. Accept only application-supported filter conditions.
+2. Verify caller permissions and obtain `tenantId` from a **trusted authentication context**, never taking arbitrary tenants from query strings.
+3. Clamp/validate page size: e.g., `1 <= pageSize <= 100`.
+4. Choose a stable `ORDER BY` with a unique key for pagination.
+5. Use `PreparedStatement` for **values**, including `tenantId`, `lastSeenId`, and `LIMIT`.
+6. Select only actually needed columns, ensuring indexes support filters and ordering.
 
-Đối với phân trang khóa (*keyset pagination*):
+For **keyset pagination**:
 
 ```sql
 SELECT document_id, title, created_at
@@ -227,27 +227,27 @@ ORDER BY document_id
 LIMIT ?;
 ```
 
-Tham số thứ hai là ID của tài liệu cuối trong trang trước. Nếu `document_id` là khóa tăng và duy nhất, lần sau dùng `> lastSeenId` thay vì `OFFSET` tăng liên tục. Cách này có thể tránh chi phí bỏ qua quá nhiều dòng ở trang sâu, nhưng **không tự tạo snapshot nhất quán** khi dữ liệu đồng thời thay đổi.
+The second parameter is the ID of the last document on the previous page. If `document_id` is an increasing unique key, subsequent requests use `> lastSeenId` instead of growing `OFFSET` values. This avoids skipping many rows on deep pages, yet **does not automatically provide a consistent snapshot** under concurrent data mutations.
 
-Nếu client cung cấp cột sort, **không thể bind tên cột bằng dấu `?`**. Hãy ánh xạ giá trị đầu vào vào **danh sách tên cột cho phép**:
+If the client supplies a sort column, **column names cannot be bound with `?`**. Map the input value to an **allowlist of column names**:
 
 ```java
 String orderBy = switch (sortKey) {
     case "id" -> "document_id";
     case "created" -> "created_at";
-    default -> throw new IllegalArgumentException("Sort không hợp lệ");
+    default -> throw new IllegalArgumentException("Invalid sort");
 };
 
-// orderBy là hằng do chương trình lựa chọn, không nối raw input.
+// orderBy is a program-chosen constant, never concatenated raw input.
 ```
 
-Với `created_at` không duy nhất, cần thêm `document_id` làm khóa phụ và thay predicate phân trang cho tương ứng; chỉ đổi `ORDER BY` mà vẫn dùng cursor `document_id > ?` sẽ gây bỏ sót/trùng dữ liệu.
+Because `created_at` is non-unique, add `document_id` as a tie-breaker and adjust the pagination predicate accordingly; changing only `ORDER BY` while keeping cursor `document_id > ?` causes skipped or duplicate rows.
 
-## 8. Ví dụ hoàn chỉnh: DAO JDBC trả một trang có ngân sách rõ ràng
+## 8. Complete Example: JDBC DAO Returning a Page with an Explicit Budget
 
-Ví dụ sau dùng **PostgreSQL** và **Java 17+**. Mỗi request chỉ lấy tối đa 100 bản ghi metadata thuộc tenant được cấp quyền, giới hạn thời gian ở statement và đóng mọi tài nguyên JDBC. Các giá trị được tham số hóa để tránh SQL injection.
+The following example uses **PostgreSQL** and **Java 17+**. Each request fetches at most 100 metadata records belonging to the authorized tenant, enforces a statement timeout, and closes all JDBC resources. Values are parameterized to avoid SQL injection.
 
-### 8.1. Schema và chỉ mục
+### 8.1. Schema and Index
 
 ```sql
 CREATE TABLE tenant_documents (
@@ -263,12 +263,12 @@ CREATE INDEX idx_tenant_documents_tenant_doc
 
 INSERT INTO tenant_documents (tenant_id, title, body)
 VALUES
-    (10, 'Quy định A', 'Nội dung tài liệu A'),
-    (10, 'Quy định B', 'Nội dung tài liệu B'),
-    (20, 'Dữ liệu riêng', 'Không thuộc tenant 10');
+    (10, 'Policy A', 'Document A contents'),
+    (10, 'Policy B', 'Document B contents'),
+    (20, 'Private data', 'Does not belong to tenant 10');
 ```
 
-Chỉ mục kết hợp `(tenant_id, document_id)` hỗ trợ bộ lọc theo tenant và sắp xếp theo ID trong ví dụ. Với truy vấn khác, phải kiểm tra kế hoạch thực thi và tính chọn lọc thực tế; thêm chỉ mục cũng có chi phí ghi/lưu trữ.
+The composite index `(tenant_id, document_id)` supports the tenant filter and ID ordering in the example. For other queries, inspect execution plans and real selectivity; adding indexes also carries write and storage costs.
 
 ### 8.2. Repository
 
@@ -295,14 +295,14 @@ public final class DocumentPageDao {
         this.dataSource = dataSource;
     }
 
-    // tenantId phải do tầng xác thực/phân quyền cung cấp.
+    // tenantId must be supplied by the authentication/authorization layer.
     public List<DocumentSummary> findNextPage(
             long tenantId, long lastSeenId, int pageSize)
             throws SQLException {
 
         if (tenantId <= 0 || lastSeenId < 0
                 || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
-            throw new IllegalArgumentException("Tham số không hợp lệ");
+            throw new IllegalArgumentException("Invalid parameters");
         }
 
         String sql = """
@@ -322,10 +322,10 @@ public final class DocumentPageDao {
             ps.setLong(2, lastSeenId);
             ps.setInt(3, pageSize);
 
-            // Lớp phòng vệ bổ sung, không thay thế LIMIT SQL.
+            // Extra defense layer, does not replace SQL LIMIT.
             ps.setMaxRows(MAX_PAGE_SIZE);
             ps.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
-            ps.setFetchSize(32); // Gợi ý; không phải hạn mức số dòng.
+            ps.setFetchSize(32); // Hint; not a row-count limit.
 
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -342,12 +342,12 @@ public final class DocumentPageDao {
 }
 ```
 
-Ví dụ gọi trong service đã xác thực:
+Invocation in an authenticated service:
 
 ```java
 DocumentPageDao dao = new DocumentPageDao(dataSource);
 
-// authTenantId lấy từ principal/session đã được server xác minh.
+// authTenantId comes from a server-verified principal/session.
 long authTenantId = 10L;
 
 List<DocumentPageDao.DocumentSummary> page =
@@ -358,47 +358,47 @@ for (DocumentPageDao.DocumentSummary doc : page) {
 }
 ```
 
-**Giới hạn được bảo đảm bởi thiết kế:**
+**Limits guaranteed by design:**
 
-- Tham số `pageSize` bị từ chối nếu lớn hơn 100; không “chiều lòng” giá trị tùy ý từ client.
-- SQL có `WHERE tenant_id = ?`, điều kiện phân trang theo khóa và `LIMIT ?`.
-- Query chỉ chọn ba cột nhỏ, không tải `body` lớn lên heap.
-- `setMaxRows(100)` là thêm một lớp chặn số dòng trong JDBC.
-- `setQueryTimeout(3)` yêu cầu driver áp ngưỡng thời gian cho statement.
-- `setFetchSize(32)` chỉ là gợi ý; DAO **không** dựa vào nó để tránh quá tải.
-- `try-with-resources` đóng `ResultSet`, `PreparedStatement` và trả handle `Connection` về pool.
+- `pageSize` above 100 is rejected; arbitrary client values are not accommodated.
+- SQL includes `WHERE tenant_id = ?`, keyset pagination condition, and `LIMIT ?`.
+- Query selects only three small columns, keeping large `body` values off the heap.
+- `setMaxRows(100)` adds a row-count safeguard inside JDBC.
+- `setQueryTimeout(3)` instructs the driver to enforce a statement time limit.
+- `setFetchSize(32)` is merely a hint; the DAO **does not** rely on it to prevent overload.
+- `try-with-resources` closes `ResultSet`, `PreparedStatement`, and returns the `Connection` handle to the pool.
 
-Một lỗi trong `executeQuery()` hoặc lúc duyệt `ResultSet` khiến phương thức **ném `SQLException` và không trả danh sách đã nạp dở như thể thành công**. Với API HTTP, nên chuyển lỗi thành mã/trạng thái phù hợp và giới hạn thông tin lỗi lộ ra cho client.
+An error during `executeQuery()` or iterating `ResultSet` makes the method **throw `SQLException` rather than returning a partially loaded list as if it succeeded**. For HTTP APIs, translate errors into suitable codes/statuses and limit error details exposed to clients.
 
-**Phân quyền nhiều tenant:** điều kiện `tenant_id = ?` chỉ an toàn khi tenant ID lấy từ nguồn được xác thực và mọi truy vấn liên quan đều áp dụng đúng. Đối với hệ thống đa tenant có yêu cầu cao, nên xem xét thêm **row-level security** ở DBMS hoặc phân tách quyền/schema để giảm rủi ro một DAO quên lọc tenant.
+**Multi-tenant authorization:** `tenant_id = ?` is safe only when the tenant ID comes from an authenticated source and every related query applies it properly. For multi-tenant systems with high assurance needs, also consider **row-level security** in the DBMS or privilege/schema isolation to reduce risk if one DAO forgets the tenant filter.
 
-## 9. Phân biệt giới hạn trang API và `setMaxRows` khi cần biết “còn trang sau”
+## 9. Distinguishing API Page Limits and `setMaxRows` When Detecting "Has Next Page"
 
-Một API phân trang thường cần trả `hasNext`. Cách phổ biến là **yêu cầu `pageSize + 1`** trong SQL, rồi chỉ hiển thị `pageSize` bản ghi:
+A paginated API often needs to return `hasNext`. A common pattern is **requesting `pageSize + 1`** in SQL, then returning only `pageSize` records:
 
 ```java
 int visibleLimit = 50;
-int sqlLimit = visibleLimit + 1; // 51 hàng để phát hiện còn trang.
+int sqlLimit = visibleLimit + 1; // 51 rows to detect next page.
 
 // WHERE ... ORDER BY ... LIMIT ?
 ps.setInt(limitParameterIndex, sqlLimit);
-ps.setMaxRows(sqlLimit); // Không đặt maxRows=50 ở lần truy vấn này.
+ps.setMaxRows(sqlLimit); // Do not set maxRows=50 on this query.
 ```
 
-Sau khi đọc tối đa 51 hàng:
+After reading up to 51 rows:
 
-- Có 51 hàng: `hasNext = true`, trả 50 hàng đầu.
-- Có tối đa 50 hàng: `hasNext = false` theo tập kết quả và thời điểm truy vấn.
+- 51 rows read: `hasNext = true`, return the first 50 rows.
+- At most 50 rows read: `hasNext = false` for the result set at query time.
 
-Nếu `setMaxRows(50)` nhưng SQL `LIMIT 51`, JDBC có thể cắt mất hàng thứ 51 và chương trình **không phát hiện được còn trang kế tiếp**. Vì thế cần thống nhất hạn mức `maxRows` với ngữ nghĩa của API.
+If `setMaxRows(50)` is set while SQL uses `LIMIT 51`, JDBC can drop the 51st row and the program **fails to detect the next page**. Therefore, align `maxRows` caps with API semantics.
 
-Với dữ liệu thay đổi liên tục, `hasNext` chỉ là thông tin tại thời điểm quan sát; không bảo đảm dữ liệu trang sau sẽ giống hệt ảnh chụp của trang trước khi thiếu snapshot/versioning.
+With concurrently changing data, `hasNext` reflects only the point of observation; without snapshotting/versioning, it does not guarantee the next page matches the prior page's snapshot.
 
-## 10. Khi phải stream nhiều hàng, cần thêm giới hạn tài nguyên khác
+## 10. When Streaming Many Rows, Other Resource Limits Are Needed
 
-Một tính năng xuất báo cáo có thể cần đọc 10.000 hàng thay vì 100. Nếu đọc toàn bộ vào `ArrayList` trước khi trả, bộ nhớ tăng theo dữ liệu. Streaming có thể phù hợp, nhưng cần **trần tổng số hàng**, deadline, độ dài transaction và cách ghi đầu ra.
+An export feature might need to read 10,000 rows instead of 100. Loading everything into an `ArrayList` before returning grows memory linearly with data. Streaming can fit, yet requires a **total row ceiling**, deadline, transaction duration limit, and controlled output streaming.
 
-Ví dụ ý tưởng với PostgreSQL/pgJDBC khi cần dùng cursor server:
+Conceptual example with PostgreSQL/pgJDBC when a server cursor is needed:
 
 ```java
 import java.sql.Connection;
@@ -423,12 +423,12 @@ public final class BoundedDocumentScan {
             long tenantId, Consumer<Row> consumer)
             throws SQLException {
         if (tenantId <= 0) {
-            throw new IllegalArgumentException("tenantId không hợp lệ");
+            throw new IllegalArgumentException("Invalid tenantId");
         }
 
         try (Connection c = dataSource.getConnection()) {
-            // pgJDBC thường cần transaction thủ công để cursor fetch
-            // hoạt động thay vì buffer toàn bộ kết quả.
+            // pgJDBC generally needs manual transaction for cursor fetching
+            // instead of buffering the entire result set.
             c.setReadOnly(true);
             c.setAutoCommit(false);
 
@@ -473,127 +473,127 @@ public final class BoundedDocumentScan {
 }
 ```
 
-Đây là ví dụ cho **truy vấn đọc thuần** với `Consumer<Row>`. Trong ứng dụng thật:
+This example is for a **pure read query** with `Consumer<Row>`. In real applications:
 
-- Nếu consumer gửi email, gọi API bên ngoài hoặc ghi ra stream HTTP, **không** coi `rollback()` có thể hoàn tác những tác dụng bên ngoài. Một lỗi giữa chừng có thể làm file/HTTP response chỉ chứa một phần dữ liệu.
-- Hàm `commit()` ném lỗi thì kết quả giao dịch có thể chưa xác định; ví dụ chỉ đọc nên không có DML để áp dụng lại, nhưng quy trình xử lý giao dịch ghi phải khác.
-- `setReadOnly(true)` là một hint/thuộc tính kết nối, **không phải lớp phân quyền**. Với pool, cần khôi phục trạng thái `readOnly/autoCommit` theo hợp đồng nếu connection còn lành; khi transaction không chắc chắn đã kết thúc, không tự bật `autoCommit=true`.
-- Để tránh giữ kết nối quá lâu, không làm thao tác bên ngoài chậm hoặc có thể chặn trong callback. Với export lớn, cân nhắc xử lý theo **nhiều trang có kiểm soát** hoặc job được giám sát.
-- Số `10_000` và `20 giây` chỉ là ngân sách ví dụ; cần đo chi phí thực tế. `setQueryTimeout` không nhất thiết bao trọn toàn bộ thời gian chạy vòng lặp trên mọi driver.
+- If the consumer sends emails, calls external APIs, or writes to an HTTP stream, **do not** assume `rollback()` undoes external side effects. A mid-stream failure can leave a file/HTTP response containing partial data.
+- If `commit()` throws an error, the transaction outcome may be indeterminate; this read-only example has no DML to reapply, yet write workflows require different handling.
+- `setReadOnly(true)` is a connection hint/property, **not an authorization layer**. With pools, restore `readOnly/autoCommit` state per contract if the connection remains healthy; when transaction completion is uncertain, do not blindly re-enable `autoCommit=true`.
+- To avoid holding connections too long, do not perform slow or blocking external operations inside the callback. For large exports, consider **controlled multi-page processing** or monitored jobs.
+- `10_000` and `20 seconds` are illustrative budgets; measure real costs. `setQueryTimeout` does not necessarily cover the total loop execution time on all drivers.
 
-## 11. Timeout ở tầng pool, mạng và DBMS
+## 11. Timeouts at Pool, Network, and DBMS Layers
 
-Để một giới hạn thật sự có hiệu lực, cần hiểu **thời điểm** nó được bắt đầu:
+For a limit to be truly effective, understand **when** it begins:
 
-### 11.1. Pool acquisition timeout
+### 11.1. Pool Acquisition Timeout
 
-Ví dụ HikariCP:
+HikariCP example:
 
 ```java
-// Cấu hình tại lúc tạo pool, không phải mỗi truy vấn.
+// Configured at pool creation time, not per query.
 config.setMaximumPoolSize(8);
-config.setConnectionTimeout(2_000L); // 2.000 ms chờ mượn.
+config.setConnectionTimeout(2_000L); // 2,000 ms wait to borrow.
 ```
 
-Nếu cả tám kết nối đang được mượn và không kết nối nào sẵn sàng trong thời gian đó, `DataSource.getConnection()` có thể ném `SQLException`. **Không có câu SQL nào của lượt mượn thất bại đã chạy** qua handle mà nó không nhận được. Nhưng không vì thế mà kết luận những transaction đang hoạt động của request khác đã rollback.
+If all eight connections are checked out and none becomes available within that window, `DataSource.getConnection()` may throw `SQLException`. **No SQL statement from the failed borrow ran** over a handle it never received. However, do not conclude from this that active transactions on other requests rolled back.
 
-Kích thước pool là **giới hạn số kết nối vật lý/đồng thời** theo cấu hình một instance, không phải hạn mức số query toàn hệ thống. Khi chạy nhiều instance, cần tính tổng và để lại ngân sách cho dịch vụ khác, job, migration và kết nối quản trị.
+Pool size is a **physical/concurrent connection limit** configured per instance, not a system-wide query quota. With multiple instances, sum them and reserve budget for other services, jobs, migrations, and admin connections.
 
-### 11.2. Network timeout
+### 11.2. Network Timeout
 
-JDBC có `Connection.setNetworkTimeout(Executor executor, int milliseconds)`:
+JDBC provides `Connection.setNetworkTimeout(Executor executor, int milliseconds)`:
 
 ```java
-// Ví dụ cú pháp. Dùng Executor được quản lý theo vòng đời ứng dụng
-// và kiểm tra driver có hỗ trợ setNetworkTimeout hay không.
+// Syntax example. Use an application-lifecycle-managed Executor
+// and verify whether the driver supports setNetworkTimeout.
 connection.setNetworkTimeout(networkExecutor, 5_000);
 ```
 
-`networkExecutor` phải được ứng dụng cung cấp/quản lý; không tạo executor mới cho từng truy vấn rồi bỏ quên thread. Các driver có thể không hỗ trợ phương thức này hoặc có hành vi khác nhau. Khi vượt network timeout, connection có thể không còn sử dụng được; **không suy rằng DBMS chưa thực hiện DML hay chưa commit** chỉ từ lỗi mạng.
+`networkExecutor` must be supplied/managed by the application; never create a new executor per query and leak threads. Drivers may not support this method or may behave differently. Once network timeout triggers, the connection may no longer be usable; **never conclude the DBMS did not execute DML or commit** solely from a network error.
 
-### 11.3. Thời gian của DBMS
+### 11.3. DBMS Timeouts
 
-Có thể đặt giới hạn gần nơi tiêu thụ tài nguyên nhất. Một số ví dụ cần kiểm tra tài liệu DBMS/phiên bản:
+Limits can be placed closest to where resources are consumed. Examples to verify against DBMS/version docs:
 
-| DBMS | Tính năng liên quan | Lưu ý |
+| DBMS | Related features | Notes |
 | --- | --- | --- |
-| PostgreSQL | `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout` | Giới hạn thời gian statement, chờ khóa và transaction nhàn rỗi là ba loại khác nhau |
-| MySQL | `max_execution_time` cho các dạng `SELECT` được hỗ trợ; `innodb_lock_wait_timeout` | Không giả định một tham số kiểm soát mọi DML và commit |
-| SQL Server | `SET LOCK_TIMEOUT` và các tính năng quản lý workload | Lock timeout không phải giới hạn tổng thời gian mọi câu SQL |
-| Oracle Database | Chính sách Oracle Database Resource Manager và timeout qua driver/câu lệnh | Cần cấu hình theo phiên bản/cấp quyền; không dùng cú pháp PostgreSQL |
+| PostgreSQL | `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout` | Statement duration, lock wait, and idle transaction time are three distinct limits |
+| MySQL | `max_execution_time` for supported `SELECT` forms; `innodb_lock_wait_timeout` | Do not assume one setting governs all DML and commit |
+| SQL Server | `SET LOCK_TIMEOUT` and workload management features | Lock timeout is not a total execution limit for every SQL statement |
+| Oracle Database | Oracle Database Resource Manager policies and driver/statement timeouts | Configure per version/privileges; do not use PostgreSQL syntax |
 
-Ví dụ riêng cho **PostgreSQL**, trong một transaction do ứng dụng kiểm soát:
+PostgreSQL-specific example inside an application-controlled transaction:
 
 ```sql
 SET LOCAL statement_timeout = '3s';
 SET LOCAL lock_timeout = '1s';
 ```
 
-`SET LOCAL` áp dụng theo phạm vi transaction hiện tại; khi transaction kết thúc, thiết lập này không phải cấu hình vĩnh viễn của phiên. Nếu sử dụng `SET` phiên thường rồi trả connection về pool mà không khôi phục, request sau có thể kế thừa hạn mức không mong đợi.
+`SET LOCAL` applies to the current transaction scope; once the transaction ends, it does not persist as a permanent session setting. Using plain `SET` and returning the connection to a pool without resetting can cause subsequent requests to inherit unexpected limits.
 
-Trong PostgreSQL, một statement timeout bên trong transaction có thể khiến transaction rơi vào trạng thái **aborted**, cần `ROLLBACK` trước khi chạy nghiệp vụ tiếp. DBMS khác có thể chỉ hủy statement đang chờ khóa mà giữ transaction mở. Không suy trạng thái transaction từ chữ “timeout” một cách chung chung.
+In PostgreSQL, a statement timeout inside a transaction can put the transaction into an **aborted** state, requiring `ROLLBACK` before continuing work. Other DBMSs may cancel only the lock-waiting statement while keeping the transaction open. Never infer transaction state generically from the word "timeout."
 
-## 12. Hủy câu SQL và xử lý transaction sau timeout
+## 12. Statement Cancellation and Post-Timeout Transaction Handling
 
-JDBC có `Statement.cancel()` để yêu cầu hủy một statement đang thực thi, nếu driver và DBMS hỗ trợ:
+JDBC provides `Statement.cancel()` to request canceling an actively executing statement, if supported by driver and DBMS:
 
 ```java
-// Từ một luồng điều khiển khác có sở hữu tham chiếu statement:
+// From another control thread holding a reference to the statement:
 statement.cancel();
 ```
 
-Lệnh hủy có thể tới sau khi statement đã hoàn tất. `cancel()` không phải `rollback()`; một số câu DML trước đó trong cùng transaction có thể đã thực hiện và cần được hoàn tác bằng `Connection.rollback()`.
+The cancel request may arrive after the statement already completed. `cancel()` is not `rollback()`; earlier DML statements in the same transaction may already have executed and must be undone with `Connection.rollback()`.
 
-Quy trình hợp lý cho một transaction nhiều DML:
+Sound workflow for a multi-DML transaction:
 
 ```mermaid
 flowchart TD
-    A["Thực hiện JDBC statement"] --> B{"Có timeout/cancel?"}
-    B -- "Không" --> C["Tiếp tục theo nghiệp vụ"]
-    B -- "Có" --> D{"Đã gọi COMMIT?"}
-    D -- "Chưa" --> E["Cố rollback transaction"]
-    E --> F{"Rollback đã được xác nhận?"}
-    F -- "Có" --> G["Có thể retry toàn transaction nếu an toàn"]
-    F -- "Không" --> H["UNKNOWN: đóng/loại connection và đối chiếu"]
-    D -- "Rồi, chưa xác nhận" --> H
-    H --> I["Tra cứu bằng idempotency key"]
+    A["Execute JDBC statement"] --> B{"Timeout or cancel?"}
+    B -- "No" --> C["Continue business logic"]
+    B -- "Yes" --> D{"COMMIT already called?"}
+    D -- "No" --> E["Attempt transaction rollback"]
+    E --> F{"Rollback confirmed?"}
+    F -- "Yes" --> G["May retry whole transaction if safe"]
+    F -- "No" --> H["UNKNOWN: close/discard connection and reconcile"]
+    D -- "Yes, unconfirmed" --> H
+    H --> I["Look up by idempotency key"]
 ```
 
-**Đặc biệt:** một timeout khi `Connection.commit()` đang chờ phản hồi không chứng minh commit thất bại. DBMS có thể đã commit rồi nhưng phản hồi bị mất. Với giao dịch không lũy đẳng (trừ tiền, tạo đơn), cần khóa yêu cầu duy nhất và cơ chế đối chiếu kết quả đã commit; không retry mù quáng.
+**Especially important:** a timeout while `Connection.commit()` awaits a response does not prove commit failed. The DBMS may have committed while the response was lost. For non-idempotent operations (debiting funds, creating orders), require unique request keys and outcome reconciliation before retrying; never retry blindly.
 
-`Connection.isValid(...)` giúp đánh giá liveness của kết nối, **không xác định** trạng thái commit/rollback trước đó. Một connection vẫn có thể kết nối được nhưng transaction đã ở trạng thái lỗi và phải rollback, hoặc kết nối đã được phục hồi nhưng kết quả commit cũ còn chưa rõ.
+`Connection.isValid(...)` checks connection liveness, **not** prior commit/rollback status. A connection can still be reachable while its transaction is in an error state requiring rollback, or reconnected while the old commit outcome remains unknown.
 
-## 13. Các giới hạn tài nguyên ngoài JDBC
+## 13. Resource Limits Outside JDBC
 
-Ngay cả khi đã có timeout và row cap, một hệ thống vẫn có thể bị quá tải nếu số người dùng đồng thời quá lớn hoặc mọi câu SQL đều là truy vấn có chi phí cao.
+Even with timeouts and row caps, a system can overload if concurrency is too high or every SQL statement is expensive.
 
-| Tầng | Biện pháp | Ý nghĩa |
+| Layer | Control | Purpose |
 | --- | --- | --- |
-| API gateway/controller | Rate limit, deadline, kiểm tra `pageSize` và bộ lọc | Hạn chế lưu lượng trước khi tốn kết nối DB |
-| Authorization | Kiểm tra role/quyền, tenant scope, DBMS row-level security nếu có | Ngăn đọc dữ liệu ngoài quyền |
-| SQL | Index, predicate chọn lọc, `ORDER BY` có chỉ mục, `LIMIT`, phân trang | Giảm số hàng và công việc cần làm |
-| JDBC | `PreparedStatement`, `setQueryTimeout`, `setMaxRows`, đọc `ResultSet` theo từng phần | Chặn lỗi vô ý và giảm chi phí client |
-| Connection pool | `maximumPoolSize`, acquire timeout, metrics active/pending | Giới hạn tổng số phiên/connection của ứng dụng |
-| DBMS | Resource group/role quotas, statement/lock timeout, quyền tài khoản | Kiểm soát tài nguyên và phạm vi chạy ở server |
-| Service | Bulkhead, giới hạn job export đồng thời, memory budget, circuit breaker khi hợp lý | Không cho một tính năng nặng chiếm toàn bộ dịch vụ |
+| API gateway / controller | Rate limits, deadlines, `pageSize` and filter validation | Curb traffic before consuming DB connections |
+| Authorization | Role/permission checks, tenant scope, DBMS row-level security if available | Prevent reading unauthorized data |
+| SQL | Indexes, selective predicates, indexed `ORDER BY`, `LIMIT`, pagination | Reduce row count and work required |
+| JDBC | `PreparedStatement`, `setQueryTimeout`, `setMaxRows`, incremental `ResultSet` reading | Catch accidental bugs and reduce client cost |
+| Connection pool | `maximumPoolSize`, acquire timeout, active/pending metrics | Cap total application sessions/connections |
+| DBMS | Resource group/role quotas, statement/lock timeouts, account privileges | Control server-side resources and execution scope |
+| Service | Bulkheads, concurrent export job caps, memory budgets, circuit breakers where appropriate | Keep one heavy feature from starving the whole service |
 
-**Không coi `setMaxRows(100)` là một biện pháp chống SQL injection.** Phải dùng `PreparedStatement` và chỉ cho phép các identifier/sort expression được kiểm soát. Nếu username DB có quyền `DROP TABLE` hoặc `SELECT` trên mọi schema không cần thiết, đặt query timeout không bù được lỗi phân quyền đó.
+**Never treat `setMaxRows(100)` as a SQL injection defense.** Always use `PreparedStatement` and controlled identifier/sort allowlists. If the DB user holds `DROP TABLE` or `SELECT` across unnecessary schemas, setting a query timeout does not compensate for that authorization flaw.
 
-**Least privilege:** tài khoản ứng dụng chỉ nên có các quyền trên bảng/procedure thực sự cần dùng. Với dữ liệu nhạy cảm đa tenant, xác thực tenant ở service và áp chính sách DBMS nếu có thể là nhiều lớp bảo vệ, không chỉ phụ thuộc một điều kiện `WHERE`.
+**Least privilege:** the application account should hold only privileges on tables/procedures actually needed. For sensitive multi-tenant data, service-level tenant verification plus DBMS policies provide layered defense rather than relying solely on one `WHERE` clause.
 
-## 14. Đo lường: giới hạn phải có tác dụng quan sát được
+## 14. Instrumentation: Limits Must Be Observable
 
-Một cấu hình tưởng hợp lý nhưng không có telemetry sẽ khó xác định đúng khi gặp sự cố. Nên ghi nhận:
+A seemingly sound configuration without telemetry makes incident diagnosis difficult. Track:
 
-- Thời gian **chờ mượn kết nối** và số connection active/idle/pending.
-- Thời gian chạy statement, độ trễ `p50/p95/p99` và số timeout theo truy vấn.
-- Số hàng trả về, kích thước phản hồi và giới hạn page size được áp dụng.
-- Số query bị DBMS hủy do statement/lock timeout; số truy vấn vẫn chạy sau khi client ngắt.
-- Số lần `Statement.cancel()` được yêu cầu, kết quả thực tế và lỗi rollback.
-- Thời gian giữ connection trong transaction và số transaction nhàn rỗi lâu.
-- Dung lượng heap, GC pause, băng thông mạng, IO/CPU DBMS và query plan.
+- **Connection borrow wait time** and active/idle/pending connection counts.
+- Statement execution time, `p50/p95/p99` latencies, and timeout counts per query.
+- Rows returned, response sizes, and enforced page size limits.
+- Queries canceled by the DBMS due to statement/lock timeouts; queries still running after client disconnect.
+- Requested `Statement.cancel()` counts, actual outcomes, and rollback errors.
+- Connection hold time inside transactions and long-idle transactions.
+- Heap usage, GC pauses, network bandwidth, DBMS I/O/CPU, and query plans.
 
-Thực hành log an toàn:
+Safe logging practice:
 
 ```java
 catch (SQLException error) {
@@ -606,63 +606,63 @@ catch (SQLException error) {
 }
 ```
 
-Đoạn mã trên chỉ minh họa đặt trong một khối `try/catch`. Không log tài liệu đầy đủ, token, mật khẩu, thông tin cá nhân hoặc SQL đã nội suy các tham số nhạy cảm. Sử dụng tên truy vấn cố định thay vì nối nội dung người dùng vào log, và truyền correlation/request ID được quản lý theo chính sách logging.
+This snippet illustrates placement inside a `try/catch` block. Never log full documents, tokens, passwords, personal data, or SQL interpolated with sensitive parameters. Use fixed query names instead of concatenating user content into logs, and propagate correlation/request IDs managed under logging policy.
 
-**Một truy vấn bị timeout không nhất thiết là do SQL chậm.** Nó có thể chờ khóa, chờ mạng, bị pool cạn trước lúc chạy, hoặc hệ thống DBMS hết tài nguyên. Quan sát theo từng tầng để tránh tăng `setQueryTimeout` nhằm che một deadlock hay connection leak.
+**A timed-out query is not necessarily caused by slow SQL.** It may be waiting on locks, waiting on the network, delayed by pool exhaustion beforehand, or starved by DBMS resource saturation. Observe per layer to avoid raising `setQueryTimeout` just to mask deadlocks or connection leaks.
 
-## 15. Kiểm thử các ranh giới tài nguyên
+## 15. Testing Resource Boundaries
 
-Kiểm thử tích hợp trên đúng DBMS và driver mục tiêu giúp xác minh các API JDBC thật sự giới hạn như mong đợi:
+Integration tests on the exact target DBMS and driver verify that JDBC APIs enforce limits as expected:
 
-| Ca kiểm thử | Cách thực hiện | Điều cần xác nhận |
+| Test case | How to execute | What to verify |
 | --- | --- | --- |
-| `pageSize = 0` hoặc `> 100` | Gọi DAO với giá trị biên | Bị từ chối trước khi mở truy vấn |
-| Đọc tenant khác | Gọi với tenant từ principal A, dữ liệu tenant B | Không trả dữ liệu ngoài tenant; kiểm tra policy DB |
-| SQL trả hơn 100 hàng | Dữ liệu test lớn, gọi DAO | Trả tối đa pageSize, không tải `body` |
-| Statement chạy chậm | Tạo truy vấn hoặc lock wait có kiểm soát | Driver/DBMS timeout đúng chính sách; cleanup tài nguyên |
-| Row cap khác SQL limit | `LIMIT 51` và `setMaxRows(50)` | Test phát hiện mất thông tin `hasNext` |
-| Fetch size 128 | Đọc nhiều hàng qua driver thật | Xác minh có streaming hay chỉ là hint |
-| Giá trị LOB rất lớn | Một hàng chứa `body` lớn | Truy vấn trang không nạp cột này |
-| Pool hết kết nối | Giữ số handle bằng giới hạn pool trong test | `getConnection()` timeout, không treo vô hạn |
-| Hủy giữa transaction ghi | Gọi `cancel`/query timeout sau DML đầu | Có rollback hoặc trạng thái UNKNOWN được quản lý |
-| Timeout lúc commit | Giả lập mất phản hồi commit | Không tự coi rollback; có cơ chế đối chiếu |
-| Client đóng kết nối HTTP | Hủy request đang xử lý | Dọn JDBC và không trả connection trong trạng thái lỗi |
-| Nhiều request đồng thời | Tăng tải theo kịch bản có kiểm soát | p95, heap và DBMS sessions nằm trong ngân sách |
+| `pageSize = 0` or `> 100` | Call DAO with boundary values | Rejected before opening query |
+| Read another tenant | Call with principal A's tenant, tenant B's data | Returns no cross-tenant data; verify DB policy |
+| SQL returns > 100 rows | Large test dataset, call DAO | Returns at most `pageSize`, never loads `body` |
+| Slow statement | Trigger controlled slow query or lock wait | Driver/DBMS times out per policy; cleans up resources |
+| Row cap differs from SQL limit | `LIMIT 51` and `setMaxRows(50)` | Test detects lost `hasNext` info |
+| Fetch size 128 | Read many rows via real driver | Verify whether streaming occurs or only a hint |
+| Very large LOB value | One row holds huge `body` | Page query does not load that column |
+| Pool exhausted | Hold handles equal to pool max in test | `getConnection()` times out, does not hang forever |
+| Cancel mid-write transaction | Trigger `cancel`/query timeout after first DML | Rolls back or handles UNKNOWN state |
+| Timeout during commit | Simulate lost commit response | Never assumes rollback; invokes reconciliation |
+| Client closes HTTP connection | Cancel in-flight request | Cleans up JDBC and never returns connection in error state |
+| High concurrency | Ramp load under controlled scenarios | p95, heap, and DBMS sessions stay within budget |
 
-Khi tạo lock contention, dùng **hai `Connection` độc lập** và các barrier/`CountDownLatch` để xác nhận một transaction đã giữ khóa trước khi transaction kia chờ. Tránh viết test chỉ dựa trên `Thread.sleep` rồi đoán DBMS đã đạt trạng thái mong muốn.
+When creating lock contention, use **two independent `Connection`s** and barriers/`CountDownLatch` to confirm one transaction holds the lock before the other waits. Avoid tests relying only on `Thread.sleep` and guessing DBMS state.
 
-Không chạy test tải nặng trên cơ sở dữ liệu production. Kiểm thử deadline/cancellation và lỗi mạng nên diễn ra trên môi trường thử nghiệm có giám sát, kiểm soát tải và có thể tái tạo.
+Never run heavy load tests against production databases. Deadline/cancellation and network-fault tests belong in monitored, load-controlled, reproducible test environments.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cho client chọn `LIMIT` tùy ý | Có thể tải hàng triệu bản ghi | Kiểm tra `pageSize` và áp trần ở server |
-| Chỉ đặt `setMaxRows` nhưng SQL thiếu `WHERE`/`LIMIT` | DBMS vẫn có thể tốn nhiều CPU/I/O | Giới hạn trong SQL và thiết kế index |
-| Hiểu `fetchSize=100` là tối đa 100 dòng | Kết quả vẫn có thể chứa hàng triệu dòng | Dùng SQL limit/row cap thật sự |
-| Đọc `SELECT *` gồm CLOB lớn để dựng danh sách | Tốn heap và mạng | Chọn cột nhỏ cho danh sách, nội dung lớn đọc riêng |
-| Cắt bằng `setMaxFieldSize` mà không báo | Dữ liệu có thể bị cắt âm thầm | Thiết kế preview rõ và giới hạn theo SQL |
-| Coi `setQueryTimeout` là deadline toàn request | Request có thể tiếp tục ở các tầng khác | Phối hợp deadline, DBMS timeout và cleanup |
-| Dùng `Statement.cancel()` thay `rollback()` | Transaction có thể còn mở | Rollback có xác nhận và quản lý kết nối |
-| Timeout ở `commit()` rồi retry ghi dữ liệu ngay | Nguy cơ ghi trùng, double charge | Idempotency key và đối chiếu outcome |
-| Dùng `isValid()` để “chứng minh rollback” | Nhầm lẫn kết nối sống và trạng thái transaction | Theo dõi pha commit/rollback riêng |
-| Tăng pool size khi SQL đang giữ lock lâu | Thêm tải, không chữa contention | Đo lock wait, kế hoạch truy vấn và transaction |
-| Nhận tên cột sort từ client và nối vào SQL | SQL injection/đổi ý nghĩa query | Allowlist identifier, bind các giá trị |
-| Dùng quyền DB admin cho DAO chỉ đọc | Phạm vi tác động khi có lỗi quá lớn | Tài khoản least privilege, quyền tách biệt |
+| Letting clients pick arbitrary `LIMIT` | Can download millions of rows | Validate `pageSize` and cap server-side |
+| Setting only `setMaxRows` with SQL missing `WHERE`/`LIMIT` | DBMS still burns heavy CPU/I/O | Enforce limits in SQL and design indexes |
+| Assuming `fetchSize=100` caps total rows at 100 | Results can still contain millions of rows | Use real SQL limits/row caps |
+| Reading `SELECT *` with large CLOBs for lists | Wastes heap and network | Select small columns for lists; load large body separately |
+| Truncating silently via `setMaxFieldSize` | Data can be cut off silently | Design explicit previews and bound in SQL |
+| Treating `setQueryTimeout` as whole-request deadline | Request can linger in other layers | Coordinate deadlines, DBMS timeouts, and cleanup |
+| Using `Statement.cancel()` instead of `rollback()` | Transaction may remain open | Perform confirmed rollback and manage connection state |
+| Retrying writes immediately after `commit()` timeout | Risk of duplicate writes, double charges | Idempotency keys and outcome reconciliation |
+| Using `isValid()` to "prove rollback" | Confuses connection liveness with transaction state | Track commit/rollback phase separately |
+| Raising pool size when SQL holds long locks | Adds load without fixing contention | Measure lock waits, query plans, and transaction scope |
+| Taking sort column names from clients into SQL | SQL injection / altered query meaning | Allowlist identifiers, bind values |
+| Using DB admin rights for read-only DAOs | Excessive blast radius on bugs | Least-privilege accounts, separated roles |
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-Trước khi phát hành một DAO tìm kiếm, báo cáo hoặc xuất dữ liệu trong ứng dụng JDBC, hãy xác nhận:
+Before releasing a search, reporting, or export DAO in a JDBC application, confirm:
 
-1. **Phân quyền đúng trước truy vấn:** principal, tenant và vai trò được kiểm tra; tài khoản DB có quyền tối thiểu.
-2. **Input có trần:** `pageSize`, filter, sort và export size không được vượt giới hạn server.
-3. **SQL được tham số hóa:** `PreparedStatement` cho giá trị, allowlist cho tên cột/cấu trúc động.
-4. **Query có mục đích:** chỉ lấy cột cần, `WHERE`/`ORDER BY` rõ ràng, `LIMIT` hoặc keyset pagination.
-5. **Có time budget:** `setQueryTimeout` và timeout DBMS/lock phù hợp, nhận diện timeout ở tầng pool và mạng.
-6. **Số dòng được chặn đúng:** `setMaxRows` như phòng vệ, không làm mất dữ liệu `pageSize + 1` khi tính `hasNext`.
-7. **Bộ nhớ được kiểm soát:** `fetchSize` chỉ là hint; không materialize vô hạn ResultSet hoặc LOB lớn.
-8. **Connection có vòng đời ngắn:** đóng `ResultSet/Statement/Connection`, giới hạn số connection trong pool và export đồng thời.
-9. **Cancellation an toàn:** hủy không phải rollback; khi commit UNKNOWN phải đối chiếu trước retry.
-10. **Có đo lường và kiểm thử:** số hàng, thời gian, pool pending, heap, lock wait, timeout, ranh giới dữ liệu tenant và ngữ nghĩa driver thật.
+1. **Authorization before query:** principal, tenant, and roles verified; DB account holds least privilege.
+2. **Inputs bounded:** `pageSize`, filters, sorting, and export sizes cannot exceed server limits.
+3. **SQL parameterized:** `PreparedStatement` for values, allowlists for column names/dynamic structure.
+4. **Purpose-built queries:** select only needed columns, explicit `WHERE`/`ORDER BY`, `LIMIT` or keyset pagination.
+5. **Time budget in place:** `setQueryTimeout` and appropriate DBMS/lock timeouts, accounting for pool and network timeouts.
+6. **Row counts properly capped:** `setMaxRows` as defense, without breaking `pageSize + 1` for `hasNext`.
+7. **Memory controlled:** `fetchSize` treated strictly as a hint; no unbounded materialization of ResultSets or large LOBs.
+8. **Short-lived connections:** close `ResultSet/Statement/Connection`, bound pool size and concurrent exports.
+9. **Safe cancellation:** cancel is not rollback; reconcile UNKNOWN commits before retrying.
+10. **Instrumented and tested:** row counts, durations, pool pending counts, heap, lock waits, timeouts, tenant boundaries, and real driver semantics.
 
-**Ghi nhớ:** Trong JDBC, giới hạn tài nguyên hiệu quả là sự kết hợp **giới hạn đầu vào + thiết kế SQL + API JDBC + chính sách DBMS/pool**. `setQueryTimeout` quản lý thời gian statement, `setMaxRows` hạn chế số dòng kết quả, `setFetchSize` chỉ gợi ý cách fetch và `setMaxFieldSize` có thể cắt dữ liệu theo byte. Không cơ chế nào đơn lẻ thay thế được phân quyền, `PreparedStatement`, truy vấn chọn lọc, transaction rõ ràng và quan sát thực tế. Đặt ngân sách tại từng tầng sẽ giúp DAO giữ được cả **tính đúng đắn**, **bảo mật truy cập** và **khả năng phục vụ khi tải cao**.
+**Key takeaway:** In JDBC, effective resource limiting combines **input bounds + SQL design + JDBC APIs + DBMS/pool policies**. `setQueryTimeout` manages statement time, `setMaxRows` caps result rows, `setFetchSize` merely hints fetch batching, and `setMaxFieldSize` may truncate data by bytes. No single mechanism replaces authorization, `PreparedStatement`, selective queries, explicit transactions, and real observability. Placing budgets at every layer keeps DAOs **correct**, **access-secure**, and **available under load**.

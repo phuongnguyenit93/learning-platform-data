@@ -1,21 +1,21 @@
-# Chẩn đoán lỗi HTTP 405: phương thức không khớp và cách kiểm tra `Allow`
+# Troubleshooting HTTP 405: Method Mismatch and Inspecting `Allow`
 
-Trong REST API, URI xác định tài nguyên còn phương thức HTTP diễn tả thao tác mà client muốn thực hiện. Một đường dẫn có thể tồn tại nhưng chỉ chấp nhận một số phương thức: chẳng hạn `GET /api/orders/42` dùng để đọc đơn hàng, `PATCH /api/orders/42` dùng để cập nhật một phần, còn `PUT /api/orders/42` chưa được thiết kế. Khi client gửi `PUT` đến đường dẫn này, server có thể trả **`405 Method Not Allowed`**.
+In a REST API, the URI identifies the resource while the HTTP method expresses the operation the client wants to perform. A path may exist yet accept only certain methods: for instance, `GET /api/orders/42` reads an order, `PATCH /api/orders/42` performs a partial update, while `PUT /api/orders/42` is not designed or supported. When a client sends `PUT` to that path, the server can return **`405 Method Not Allowed`**.
 
-Bài học thuộc chương **Chẩn đoán sự cố** của mô-đun **INTEGRATION_API_REST**. Mục tiêu là tìm nguyên nhân thực sự của 405 bằng cách đối chiếu **resource, URI, phương thức HTTP, hợp đồng API và header `Allow`**, sau đó sửa ở đúng lớp: client, ứng dụng Java/Spring, bộ định tuyến, gateway hoặc cấu hình bảo mật.
+This lesson belongs to the **Troubleshooting** chapter of the **INTEGRATION_API_REST** module. The goal is to find the real root cause of a 405 by comparing **resource, URI, HTTP method, API contract, and the `Allow` header**, then fixing the right layer: client, Java/Spring application, router, gateway, or security configuration.
 
-## 1. Khi nào 405 là phản hồi đúng?
+## 1. When Is 405 the Correct Response?
 
-Theo ngữ nghĩa HTTP, **405** có nghĩa là server nhận biết phương thức được gửi, nhưng **tài nguyên đích không hỗ trợ phương thức ấy**. Server tạo phản hồi 405 **phải gửi header `Allow`** với danh sách các phương thức hiện được hỗ trợ cho tài nguyên đích (RFC 9110, phần 15.5.6 và 10.2.1).
+Under HTTP semantics, **405** means the server recognizes the request method, but **the target resource does not support that method**. A server generating a 405 response **must send an `Allow` header** listing the methods currently supported by the target resource (RFC 9110, Sections 15.5.6 and 10.2.1).
 
-Ví dụ, giả sử API quy định:
+For example, suppose the API specifies:
 
-| Tài nguyên | Phương thức được thiết kế | Ý nghĩa |
+| Resource | Designed methods | Meaning |
 | --- | --- | --- |
-| `/api/orders` | `GET`, `POST` | Liệt kê và tạo đơn hàng |
-| `/api/orders/{id}` | `GET`, `HEAD`, `PATCH` | Đọc thông tin, đọc header và cập nhật một phần |
+| `/api/orders` | `GET`, `POST` | List and create orders |
+| `/api/orders/{id}` | `GET`, `HEAD`, `PATCH` | Read details, read headers, and partially update |
 
-Client gửi yêu cầu ngoài hợp đồng:
+The client sends an out-of-contract request:
 
 ```http
 PUT /api/orders/42 HTTP/1.1
@@ -25,7 +25,7 @@ Content-Type: application/json
 {"status":"PAID"}
 ```
 
-Một phản hồi minh họa hợp lệ là:
+A valid illustrative response is:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -36,36 +36,36 @@ Content-Type: application/problem+json
   "type": "about:blank",
   "title": "Method Not Allowed",
   "status": 405,
-  "detail": "Phương thức PUT không được hỗ trợ cho tài nguyên này."
+  "detail": "The PUT method is not supported for this resource."
 }
 ```
 
-Các phương thức trong `Allow` ở đây chỉ là **ví dụ theo hợp đồng giả định**. Giá trị thực tế phụ thuộc vào tài nguyên và cấu hình định tuyến của server. Thứ tự phương thức không có ý nghĩa; server cũng có thể trả `Allow` rỗng nếu tài nguyên tạm thời không chấp nhận phương thức nào. JSON mô tả lỗi là tùy chọn; **`Allow` mới là header bắt buộc khi trả 405**.
+The methods in `Allow` here are **examples from a hypothetical contract**. Actual values depend on the resource and the server's routing configuration. Method order has no semantic meaning; the server may also send an empty `Allow` header if the resource temporarily accepts no methods. The JSON error body is optional; **`Allow` is the mandatory header when returning 405**.
 
-Điểm cần phân biệt: `Allow` mô tả khả năng của **tài nguyên đích**, không thay thế kiểm tra xác thực/phân quyền. Một người dùng có thể nhìn thấy `PATCH` trong `Allow` nhưng vẫn nhận `403 Forbidden` khi thực hiện `PATCH` do không có quyền.
+Key distinction: `Allow` describes the capabilities of the **target resource**, not authentication/authorization checks. A user might see `PATCH` in `Allow` and still receive `403 Forbidden` when executing `PATCH` due to insufficient permissions.
 
-## 2. Phân biệt 405 với các lỗi thường bị nhầm
+## 2. Distinguishing 405 from Commonly Confused Errors
 
-| Mã / hiện tượng | Cách hiểu khi chẩn đoán | Hướng kiểm tra |
+| Code / symptom | Diagnostic interpretation | What to check |
 | --- | --- | --- |
-| **405 Method Not Allowed** | Đường dẫn có tài nguyên phù hợp, nhưng phương thức hiện tại không được hỗ trợ. | Đọc `Allow`, so sánh hợp đồng và route thực tế. |
-| **404 Not Found** | Không tìm thấy tài nguyên/route phù hợp hoặc server chủ động che sự tồn tại của nó. | Kiểm tra URL, prefix, biến đường dẫn, slash, proxy rewrite và chính sách bảo mật. |
-| **501 Not Implemented** | Server không nhận biết hoặc không hỗ trợ khả năng xử lý phương thức yêu cầu. | Kiểm tra phương thức lạ, server/gateway có hỗ trợ phương thức đó không. |
-| **400 Bad Request** | Yêu cầu không hợp lệ, chẳng hạn JSON sai cú pháp. | Kiểm tra payload và cách phân tích request. |
-| **415 Unsupported Media Type** | Route có thể hỗ trợ phương thức, nhưng không nhận `Content-Type` đã gửi. | Kiểm tra `consumes`, `Content-Type` và codec. |
-| **406 Not Acceptable** | Server không thể tạo biểu diễn thỏa `Accept`. | Kiểm tra `produces`, `Accept` và định dạng trả về. |
-| **401 / 403** | Yêu cầu thiếu thông tin xác thực hoặc không được phép thực hiện. | Kiểm tra token, quyền và security filter. |
-| **Lỗi CORS trên trình duyệt** | Trình duyệt chặn truy cập phản hồi, có thể do preflight hoặc header CORS. | Xem Network tab, request `OPTIONS` và các header `Access-Control-*`. |
+| **405 Method Not Allowed** | A matching resource exists at the path, but the current method is unsupported. | Read `Allow`, compare contract and actual routes. |
+| **404 Not Found** | No matching resource/route found, or server intentionally hides its existence. | Check URL, prefix, path variables, slashes, proxy rewrite, and security policy. |
+| **501 Not Implemented** | Server does not recognize or support the requested method capability. | Check unusual methods and whether server/gateway supports them. |
+| **400 Bad Request** | Invalid request, such as malformed JSON syntax. | Check payload and request parsing. |
+| **415 Unsupported Media Type** | Route may support the method, but rejects the sent `Content-Type`. | Check `consumes`, `Content-Type`, and codecs. |
+| **406 Not Acceptable** | Server cannot produce a representation matching `Accept`. | Check `produces`, `Accept`, and response formats. |
+| **401 / 403** | Request lacks authentication or permission to perform the action. | Check tokens, permissions, and security filters. |
+| **Browser CORS error** | Browser blocks access to the response, possibly due to preflight or CORS headers. | Inspect Network tab, `OPTIONS` request, and `Access-Control-*` headers. |
 
-Chẳng hạn, nếu controller khai báo `@PostMapping(path = "/orders", consumes = "application/json")`, một `POST` với `Content-Type: text/plain` thường dẫn đến **415**, không phải 405. Đổi `POST` thành `PUT` chỉ vì gặp lỗi 415 sẽ làm sai hợp đồng.
+For example, if a controller declares `@PostMapping(path = "/orders", consumes = "application/json")`, a `POST` with `Content-Type: text/plain` typically yields **415**, not 405. Changing `POST` to `PUT` just because of a 415 error will break the contract.
 
-**Không suy ra mã lỗi chỉ từ URI.** Kết quả còn phụ thuộc vào phương thức, mapping của framework, các filter và lớp đứng trước ứng dụng.
+**Do not infer error codes from the URI alone.** The outcome also depends on the method, framework mappings, filters, and layers sitting in front of the application.
 
-## 3. Quy trình tái hiện và tìm nguyên nhân
+## 3. Reproduction and Root-Cause Workflow
 
-### Bước 1 — Ghi lại request thực tế
+### Step 1 — Capture the Actual Request
 
-Thu thập phương thức, URL đầy đủ (scheme, host, path, query), `Content-Type`, `Accept`, kết quả redirect và `X-Request-ID`/trace ID nếu có. Mã nguồn client nói “gọi PATCH” chưa đủ: SDK, proxy hoặc cấu hình redirect có thể khiến request đến server mang phương thức khác.
+Record the method, full URL (scheme, host, path, query), `Content-Type`, `Accept`, redirect results, and `X-Request-ID`/trace ID if present. Client source code saying "call PATCH" is not enough: SDKs, proxies, or redirect handling can cause the request reaching the server to carry a different method.
 
 ```bash
 curl -i -X PUT "https://api.example.com/api/orders/42" \
@@ -73,44 +73,44 @@ curl -i -X PUT "https://api.example.com/api/orders/42" \
   -d '{"status":"PAID"}'
 ```
 
-`-i` hiển thị cả status và response headers; `-v` giúp quan sát request/redirect/TLS chi tiết hơn khi cần. Ví dụ sử dụng địa chỉ giả định `api.example.com`; thay bằng môi trường kiểm thử của bạn.
+`-i` displays both status and response headers; `-v` helps inspect request/redirect/TLS details when needed. The example uses the placeholder host `api.example.com`; replace it with your test environment.
 
-### Bước 2 — Đọc `Allow`, không chỉ đọc body
+### Step 2 — Read `Allow`, Not Just the Body
 
-Với phản hồi 405, kiểm tra `Allow` trước:
+For a 405 response, check `Allow` first:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
 Allow: GET, HEAD, PATCH
 ```
 
-- Nếu client dùng `PUT` nhưng `Allow` chỉ liệt kê `GET, HEAD, PATCH`, kiểm tra xem **đúng ý định là cập nhật một phần bằng PATCH** hay API cần được bổ sung PUT.
-- Nếu `Allow` thiếu hoàn toàn trong phản hồi 405, đây là dấu hiệu phản hồi chưa tuân thủ HTTP hoặc đã bị gateway/handler tùy chỉnh làm rơi header. Cần xác định thành phần nào tạo 405.
-- Nếu `Allow` không khớp OpenAPI/controller, xem xét sự khác biệt giữa phiên bản đã triển khai, route prefix, gateway và handler xử lý lỗi.
+- If the client sent `PUT` while `Allow` only lists `GET, HEAD, PATCH`, check whether **the intent is a partial update with PATCH** or if the API genuinely needs to add PUT.
+- If `Allow` is completely missing from a 405 response, this indicates a non-compliant HTTP response or a gateway/custom handler dropping the header. Identify which component generated the 405.
+- If `Allow` mismatches OpenAPI/controllers, check differences across deployed versions, route prefixes, gateways, and error handlers.
 
-Không đoán rằng mọi tài nguyên đều phải có `POST`, `PUT` hoặc `DELETE`. Chỉ mở phương thức khi nghiệp vụ và hợp đồng API có quy định rõ.
+Never assume every resource must support `POST`, `PUT`, or `DELETE`. Enable a method only when business logic and the API contract explicitly specify it.
 
-### Bước 3 — So sánh URI và bảng route
+### Step 3 — Compare URI and Route Table
 
-Đối chiếu theo **cặp `(HTTP method, path)`**. Một mapping `POST /api/orders` không đồng nghĩa server cho phép `POST /api/orders/42`. Tương tự, `/api/orders/42/` có thể khác `/api/orders/42` tùy cấu hình.
+Compare by **`(HTTP method, path)` pair**. A `POST /api/orders` mapping does not imply the server allows `POST /api/orders/42`. Similarly, `/api/orders/42/` may differ from `/api/orders/42` depending on configuration.
 
-Đọc hợp đồng OpenAPI và annotation của controller; kiểm tra prefix như `/v1`, `/api`, context path, trailing slash và route rewrite. Kiểm tra xem bản ứng dụng triển khai có đúng phiên bản hợp đồng mà client đang sử dụng hay không.
+Read the OpenAPI contract and controller annotations; check prefixes like `/v1`, `/api`, context paths, trailing slashes, and route rewrites. Verify whether the deployed application matches the contract version the client is using.
 
-### Bước 4 — Xác định lớp trả 405
+### Step 4 — Identify Which Layer Returned 405
 
-Trong luồng `client → CDN/WAF → API gateway/reverse proxy → Spring Security/filter → Spring MVC controller`, bất kỳ lớp nào hỗ trợ chặn phương thức đều có thể là nguồn phản hồi.
+In the flow `client → CDN/WAF → API gateway/reverse proxy → Spring Security/filters → Spring MVC controller`, any layer capable of blocking methods can be the response source.
 
-Các dấu hiệu có ích gồm response headers của proxy (nếu có), trace ID, access log tại gateway, access log ứng dụng, thời điểm controller được gọi và bản ghi exception trong Spring MVC. Khi có quyền truy cập nội bộ, thử cùng một request qua gateway và trực tiếp tới service ở môi trường kiểm thử; khác biệt phản hồi giúp khoanh vùng. Tránh công khai endpoint nội bộ chỉ để thử lỗi.
+Useful signals include proxy response headers (if any), trace IDs, gateway access logs, application access logs, whether the controller was invoked, and Spring MVC exception logs. When authorized for internal access, test the same request via the gateway and directly against the service in a test environment; differences in response pinpoint the layer. Avoid exposing internal endpoints publicly just to reproduce errors.
 
-### Bước 5 — Sửa hợp đồng hoặc cách gọi
+### Step 5 — Fix the Contract or the Caller
 
-Nếu client dùng sai phương thức, sửa HTTP client/SDK theo OpenAPI và kiểm tra request phát ra trên thực tế. Nếu API thực sự cần phương thức mới, bổ sung mapping cùng hành vi nghiệp vụ, xác thực/phân quyền, kiểm thử, mô tả OpenAPI và cấu hình gateway tương ứng. Nếu gateway chặn một phương thức hợp lệ, chỉnh chính sách đúng route, với mức quyền phù hợp. **Không bật mọi phương thức trên toàn bộ API** để làm biến mất 405.
+If the client used the wrong method, fix the HTTP client/SDK per OpenAPI and verify the actual outgoing request. If the API truly needs a new method, add the mapping along with business behavior, authentication/authorization, tests, OpenAPI description, and corresponding gateway config. If the gateway blocks a valid method, adjust the policy on that specific route with appropriate permissions. **Never enable all HTTP methods across the entire API** just to make 405 disappear.
 
-405 do phương thức không phù hợp là lỗi **không được giải quyết bằng retry cùng request**. Việc retry liên tục chỉ tăng tải; cần thay đổi request hoặc cấu hình.
+A 405 caused by an unsupported method **cannot be solved by retrying the same request**. Repeated retries only add load; either the request or the configuration must change.
 
-## 4. Tái hiện bằng Spring Boot / Spring MVC
+## 4. Reproducing with Spring Boot / Spring MVC
 
-Giả sử một API Java 17+ với Spring Boot 3 / Spring Framework 6 khai báo:
+Suppose a Java 17+ API with Spring Boot 3 / Spring Framework 6 declares:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -140,14 +140,14 @@ class OrderController {
 }
 ```
 
-Đoạn mã cố ý dùng dữ liệu giả để tập trung vào method routing; trong ứng dụng thật còn cần service, validation, persistence và authorization. Ở đây:
+The snippet intentionally uses dummy data to focus on method routing; a real application also needs services, validation, persistence, and authorization. Here:
 
-- `GET /api/orders/42` khớp `getOrder`.
-- `PATCH /api/orders/42` khớp `patchOrder`.
-- `PUT /api/orders/42` không có mapping tương ứng nên Spring MVC thường trả **405** qua cơ chế xử lý exception mặc định.
-- Spring MVC có cơ chế hỗ trợ `HEAD` cho route `GET`; hãy kiểm tra hành vi thực tế của phiên bản framework và các filter khi đánh giá `Allow`.
+- `GET /api/orders/42` matches `getOrder`.
+- `PATCH /api/orders/42` matches `patchOrder`.
+- `PUT /api/orders/42` has no matching mapping, so Spring MVC normally returns **405** via its default exception handling mechanism.
+- Spring MVC supports `HEAD` for `GET` routes; verify actual behavior of your framework version and filters when evaluating `Allow`.
 
-Thử ba lệnh sau trong môi trường chạy ứng dụng:
+Run these three commands in your running app environment:
 
 ```bash
 curl -i "http://localhost:8080/api/orders/42"
@@ -161,11 +161,11 @@ curl -i -X PUT "http://localhost:8080/api/orders/42" \
   -d '{"status":"PAID"}'
 ```
 
-Nếu ứng dụng có Spring Security, request chưa xác thực có thể bị chặn bằng 401/403 trước khi tới bước chọn handler. Vì vậy, kiểm chứng route ở hai mức: test độc lập cho Spring MVC và test qua đầy đủ security/gateway trong môi trường gần production.
+If the app uses Spring Security, unauthenticated requests may be rejected with 401/403 before handler selection. Therefore, verify routes at two levels: isolated Spring MVC tests and full security/gateway tests in a production-like environment.
 
-### Test tự động bảo vệ hành vi 405 và `Allow`
+### Automated Tests Protecting 405 and `Allow` Behavior
 
-Ví dụ với JUnit 5, Spring Test MockMvc và controller ở trên:
+Example using JUnit 5, Spring Test MockMvc, and the controller above:
 
 ```java
 import java.util.Arrays;
@@ -202,20 +202,20 @@ class OrderControllerMethodTest {
 }
 ```
 
-Test cố ý kiểm tra **các phương thức chủ yếu có mặt** thay vì so sánh nguyên chuỗi `Allow`: framework có thể thêm `HEAD` hoặc `OPTIONS`, và thứ tự token không cố định. Kiểm thử bổ sung nên bao gồm đường dẫn không tồn tại (404), yêu cầu có `Content-Type` sai (415), quyền truy cập (401/403) và thử qua gateway.
+The test intentionally checks **presence of the primary methods** rather than exact string equality on `Allow`: the framework may include `HEAD` or `OPTIONS`, and token order is not fixed. Additional tests should cover non-existent paths (404), wrong `Content-Type` (415), access control (401/403), and calls through the gateway.
 
-Nếu tự viết `@ControllerAdvice` hoặc `HandlerExceptionResolver` để biến exception thành JSON/Problem Details, hãy **giữ header `Allow`** từ `HttpRequestMethodNotSupportedException` khi trả 405. Việc chỉ tạo body đẹp nhưng bỏ `Allow` khiến client thiếu thông tin chẩn đoán và làm phản hồi không đúng quy định HTTP.
+If you write a custom `@ControllerAdvice` or `HandlerExceptionResolver` to render exceptions as JSON/Problem Details, **preserve the `Allow` header** from `HttpRequestMethodNotSupportedException` when returning 405. Producing a nice body while dropping `Allow` deprives clients of diagnostic info and violates HTTP semantics.
 
-## 5. 405, `OPTIONS`, `HEAD` và CORS
+## 5. 405, `OPTIONS`, `HEAD`, and CORS
 
-Hai header dễ bị nhầm là:
+Two frequently confused headers are:
 
-| Header | Vai trò | Thường xuất hiện ở đâu |
+| Header | Role | Where it typically appears |
 | --- | --- | --- |
-| `Allow` | Những phương thức HTTP hiện được tài nguyên đích hỗ trợ; bắt buộc với 405. | Phản hồi 405, và có thể trong phản hồi `OPTIONS`. |
-| `Access-Control-Allow-Methods` | Những phương thức được cho phép trong trao đổi CORS với một origin cụ thể theo chính sách CORS. | Phản hồi CORS preflight `OPTIONS`. |
+| `Allow` | HTTP methods currently supported by the target resource; mandatory on 405. | 405 responses, and optionally `OPTIONS` responses. |
+| `Access-Control-Allow-Methods` | Methods permitted in CORS exchanges for a specific origin under CORS policy. | CORS preflight `OPTIONS` responses. |
 
-Khi trình duyệt gửi request cross-origin có phương thức hoặc header cần preflight, nó có thể gửi:
+When a browser makes a cross-origin request with a method or headers requiring preflight, it may send:
 
 ```http
 OPTIONS /api/orders/42 HTTP/1.1
@@ -224,7 +224,7 @@ Access-Control-Request-Method: PATCH
 Access-Control-Request-Headers: content-type,authorization
 ```
 
-Nếu CORS được cấu hình đúng và request được cho phép, phản hồi có thể chứa:
+If CORS is configured properly and the request is allowed, the response may contain:
 
 ```http
 HTTP/1.1 204 No Content
@@ -233,59 +233,59 @@ Access-Control-Allow-Methods: GET, PATCH
 Access-Control-Allow-Headers: content-type, authorization
 ```
 
-Đây là ví dụ về **chính sách CORS**, không phải cam kết mọi route đều xử lý các phương thức vừa liệt kê. Ngược lại, có route `PATCH` hợp lệ cũng **không bảo đảm** trình duyệt gọi được nếu preflight bị chặn do CORS hoặc filter bảo mật.
+This is an example of **CORS policy**, not a guarantee that every route handles all listed methods. Conversely, having a valid `PATCH` route does **not guarantee** browsers can call it if preflight is blocked by CORS or a security filter.
 
-Khi trình duyệt báo lỗi CORS:
+When the browser reports a CORS error:
 
-1. Mở **Network** trong DevTools để xem có request `OPTIONS` preflight hay không, phương thức mà trình duyệt dự định gửi và status của từng request.
-2. Kiểm tra `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` và chính sách xác thực.
-3. Gọi API bằng `curl` để quan sát HTTP status/header thực, vì `curl` không thực thi chính sách CORS như trình duyệt.
-4. Nếu `OPTIONS` bị 405/401/403 trước controller, kiểm tra cấu hình CORS, security filter và gateway; nếu `PATCH` thực tế bị 405, kiểm tra method mapping.
+1. Open **Network** in DevTools to see whether an `OPTIONS` preflight occurred, which method the browser intends to send, and the status of each request.
+2. Check `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and credential policies.
+3. Call the API with `curl` to observe real HTTP status/headers, because `curl` does not enforce browser CORS policies.
+4. If `OPTIONS` gets 405/401/403 before reaching the controller, inspect CORS configuration, security filters, and gateway; if the actual `PATCH` gets 405, check method mappings.
 
-Sử dụng `curl -I` để gửi **HEAD** khi cần kiểm tra header mà không tải body. Việc khai báo `GET` trong Spring MVC thường cho phép HEAD tương ứng; đừng tự tạo một route `HEAD` trả body như GET. Còn `OPTIONS` có thể được framework tự xử lý, nhưng vẫn cần cấu hình phù hợp với gateway và CORS.
+Use `curl -I` to send **HEAD** when you only need to inspect headers without downloading the body. Declaring `GET` in Spring MVC normally enables the corresponding `HEAD`; do not manually create a `HEAD` route returning a body like GET. `OPTIONS` can be handled automatically by the framework, though it still needs proper configuration with the gateway and CORS.
 
-## 6. Những tình huống khó thấy trong production
+## 6. Subtle Scenarios in Production
 
-**Sai prefix hoặc phương thức khác giữa các môi trường.** Client gọi `PATCH /api/v2/orders/42` theo OpenAPI mới, nhưng service đang triển khai chỉ hỗ trợ GET hoặc deployment cũ. So sánh route thực trên môi trường xảy ra lỗi với hợp đồng đã phát hành.
+**Prefix or method differences across environments.** The client calls `PATCH /api/v2/orders/42` per new OpenAPI docs, but the deployed service only supports GET or runs an older version. Compare actual routes on the failing environment against the published contract.
 
-**Gateway/WAF chặn PUT, PATCH hoặc DELETE.** Controller đã có `@PatchMapping` nhưng gateway chỉ cho `GET, POST`. 405 có thể xuất hiện mà log controller hoàn toàn không ghi nhận request. So sánh access log và request ID ở từng lớp trước khi chỉnh controller.
+**Gateway/WAF blocks PUT, PATCH, or DELETE.** The controller already has `@PatchMapping`, yet the gateway only allows `GET, POST`. A 405 can appear with zero request logs in the controller. Compare access logs and request IDs across each layer before editing the controller.
 
-**Redirect làm thay đổi cách gửi request.** Một redirect 301/302 có thể khiến một số client chuyển `POST` sang `GET`; redirect 307/308 được thiết kế để giữ nguyên phương thức. Kiểm tra request sau redirect trong log thay vì chỉ xem request ban đầu.
+**Redirects alter how the request is sent.** A 301/302 redirect may cause some clients to convert `POST` into `GET`; 307/308 redirects are designed to preserve the method. Inspect the post-redirect request in logs rather than only the initial request.
 
-**Header hoặc code lỗi bị handler tùy chỉnh thay đổi.** Một `@ControllerAdvice`, filter hoặc proxy có thể biến lỗi 405 thành mã khác hoặc loại bỏ `Allow`. Kiểm tra cả raw response và cơ chế ánh xạ lỗi, không chỉ thông báo của SDK.
+**Custom handlers alter headers or status codes.** A `@ControllerAdvice`, filter, or proxy might turn 405 into another status code or strip `Allow`. Inspect both raw responses and error mapping logic, not just SDK error messages.
 
-**Nhầm lỗi phân quyền với lỗi phương thức.** Phương thức tồn tại nhưng người gọi không có quyền thường phải xử lý theo chính sách xác thực/phân quyền (401/403, hoặc 404 có chủ đích khi che tài nguyên); không lấy 405 để biểu diễn việc một người dùng cụ thể thiếu quyền.
+**Confusing authorization errors with method errors.** When a method exists but the caller lacks permission, handle it via authentication/authorization policy (401/403, or intentional 404 when hiding resources); never use 405 to indicate that a specific user lacks permission.
 
-**Method override và proxy rewrite.** Một số hệ thống cũ dùng `X-HTTP-Method-Override` hoặc middleware chuyển đổi phương thức. Kiểm tra phương thức trên dây và phương thức sau khi middleware xử lý; không tự bật override nếu hợp đồng và chính sách bảo mật không yêu cầu.
+**Method override and proxy rewrites.** Some legacy systems use `X-HTTP-Method-Override` or middleware that translates methods. Check both the wire method and the post-middleware method; do not enable method override unless required by contract and security policy.
 
-**Cache phản hồi lỗi.** Theo HTTP, 405 có thể được cache theo cơ chế heuristic nếu không có chỉ thị ngăn cản. Khi vừa thay đổi danh sách phương thức, kiểm tra chính sách `Cache-Control` và lớp cache trung gian nếu vẫn thấy 405 cũ.
+**Caching error responses.** Under HTTP, 405 can be heuristically cached unless directives prevent it. Right after changing supported methods, inspect `Cache-Control` policies and intermediate caches if stale 405s persist.
 
-## 7. Checklist điều tra nhanh
+## 7. Quick Investigation Checklist
 
-- [ ] Đã ghi lại **phương thức thật**, URI đầy đủ và status/header của phản hồi.
-- [ ] Đã đọc `Allow` khi nhận 405, không suy đoán từ body.
-- [ ] Đã đối chiếu route theo `(method, path)` với OpenAPI và controller đang chạy.
-- [ ] Đã phân biệt 405 với 404, 415, 501, 401/403 và lỗi CORS preflight.
-- [ ] Đã xác định lỗi phát sinh tại gateway, filter/security hay Spring MVC.
-- [ ] Đã sửa ở đúng nơi và cập nhật kiểm thử, tài liệu API khi hợp đồng thay đổi.
-- [ ] Đã xác minh lại cả route hợp lệ, route sai phương thức và header `Allow`.
+- [ ] Recorded the **actual method**, full URI, and response status/headers.
+- [ ] Read `Allow` upon receiving 405 instead of guessing from the body.
+- [ ] Compared `(method, path)` routes against OpenAPI and the running controller.
+- [ ] Distinguished 405 from 404, 415, 501, 401/403, and CORS preflight failures.
+- [ ] Identified whether the error originated at the gateway, filter/security layer, or Spring MVC.
+- [ ] Fixed the right layer and updated tests and API documentation if the contract changed.
+- [ ] Re-verified valid routes, unsupported methods, and the `Allow` header.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercise
 
-Cho API chỉ hỗ trợ `GET /api/items/{id}` và `DELETE /api/items/{id}`, tài nguyên `/api/items/7` tồn tại, không có rào cản bảo mật:
+Given an API supporting only `GET /api/items/{id}` and `DELETE /api/items/{id}`, where `/api/items/7` exists and there are no security barriers:
 
-| Request | Kết quả hợp lý | Giải thích |
+| Request | Reasonable result | Explanation |
 | --- | --- | --- |
-| `GET /api/items/7` | 200 (giả sử truy xuất thành công) | Đúng đường dẫn và phương thức. |
-| `POST /api/items/7` | **405**, kèm `Allow` | Tài nguyên/route có nhưng không nhận POST. |
-| `GET /api/itmes/7` | **404** | Path sai chính tả, không có route tương ứng. |
-| `DELETE /api/items/7` | 2xx/204 nếu xóa thành công | Phương thức có hỗ trợ; kết quả nghiệp vụ quyết định status cụ thể. |
+| `GET /api/items/7` | 200 (assuming retrieval succeeds) | Valid path and method. |
+| `POST /api/items/7` | **405**, with `Allow` | Resource/route exists, but does not accept POST. |
+| `GET /api/itmes/7` | **404** | Misspelled path; no matching route. |
+| `DELETE /api/items/7` | 2xx/204 if deletion succeeds | Supported method; business outcome determines exact status. |
 
-Trong thực tế, kết quả có thể thay đổi nếu Spring Security, proxy hoặc chính sách ẩn tài nguyên can thiệp. Khi xác minh 405, hãy ưu tiên bằng chứng từ **request thực**, **`Allow`**, **mapping đang triển khai** và **log của lớp trả phản hồi**.
+In real systems, outcomes can change if Spring Security, proxies, or resource-hiding policies intervene. When verifying a 405, prioritize evidence from the **actual request**, **`Allow`**, **deployed mappings**, and **logs from the layer returning the response**.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9110 — HTTP Semantics, mục 15.5.6 (405 Method Not Allowed)](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.6).
-- [RFC 9110 — HTTP Semantics, mục 10.2.1 (Allow)](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.1).
+- [RFC 9110 — HTTP Semantics, Section 15.5.6 (405 Method Not Allowed)](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.6).
+- [RFC 9110 — HTTP Semantics, Section 10.2.1 (Allow)](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.1).
 - [Spring Framework — Request Mapping](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html).
 - [MDN — Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).

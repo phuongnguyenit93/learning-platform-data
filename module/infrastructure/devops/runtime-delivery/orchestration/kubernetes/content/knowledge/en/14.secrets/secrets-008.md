@@ -1,79 +1,79 @@
-# Ngăn bí mật xuất hiện trong Git, log, manifest kết xuất và thông tin chẩn đoán
+# Preventing Secrets from Appearing in Git, Logs, Rendered Manifests, and Diagnostics
 
-> **Chương:** Secret  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
-> **Trọng tâm:** Thiết kế luồng quản lý Kubernetes Secret để credential **không bị đưa vào Git, pipeline logs, manifest đã render, công cụ chẩn đoán hoặc bằng chứng sự cố**.
+> **Chapter:** Secret  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
+> **Focus:** Designing Kubernetes Secret management flows so credentials **never enter Git, pipeline logs, rendered manifests, diagnostic tools, or incident evidence**.
 
-Kubernetes giúp đưa ứng dụng từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling theo **trạng thái mong muốn**. Nhưng một Deployment hoạt động đúng không đồng nghĩa dữ liệu xác thực của nó an toàn. Một token được commit vào Git rồi đưa qua Helm có thể đi qua **lịch sử commit, CI logs, rendered manifest, Kubernetes API, log ứng dụng và ticket sự cố**. Chỉ cần một điểm trong đường đi đó làm lộ giá trị, bí mật có thể bị sao chép và tồn tại lâu hơn chính Pod sử dụng nó.
+Kubernetes orchestrates applications from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling according to **desired state**. Yet a healthy Deployment does not mean its authentication data is safe. A token committed to Git and passed through Helm can travel across **commit history, CI logs, rendered manifests, the Kubernetes API, application logs, and incident tickets**. Even a single leak along that path allows credentials to be copied and outlive the Pods using them.
 
-Bài này tập trung vào **ngăn bí mật xuất hiện ở những bề mặt không được phép chứa bí mật** và **cách điều tra sự cố mà không tự phát tán credential**. Những giá trị minh họa trong bài đều là placeholder hoặc chuỗi giả dùng cho lab, **không phải mật khẩu, token hay khóa có hiệu lực**.
+This lesson focuses on **preventing secrets from appearing on unauthorized surfaces** and **investigating incidents without spreading credentials yourself**. All illustrative values in this lesson are placeholders or dummy lab strings, **not valid passwords, tokens, or keys**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Kubernetes Secret** với **ConfigMap**, hiểu `data` base64 **không phải mã hóa** và Secret vẫn cần chính sách truy cập, lưu trữ và vòng đời.
-2. Liệt kê các đường rò rỉ từ Git, Git history, commit/PR, artifact build, CI logs, Helm/Kustomize render, `kubectl`, ứng dụng, audit log, dump và bộ công cụ chẩn đoán.
-3. Thiết kế manifest chỉ chứa **tên Secret và tên key**; không chứa mật khẩu/token thật trong YAML, Helm values hoặc output dùng chia sẻ.
-4. Thiết lập kiểm soát nhiều lớp: quy tắc lưu trữ ngoài repository, secret scanning trước commit và trong CI, giới hạn logs/artifacts, RBAC và review.
-5. Viết cách cung cấp Secret cho Pod qua `secretKeyRef` hoặc volume mà không in giá trị ra stdout/stderr hay log.
-6. Giải thích rủi ro riêng của environment variables, file mounts, `subPath`, lệnh debug/exec, CI debug mode và audit level `RequestResponse`.
-7. Áp dụng runbook chẩn đoán chỉ hiển thị **metadata, trạng thái, tên key và mã lỗi cần thiết**, không hiện dữ liệu `Secret.data`.
-8. Thực hiện mô phỏng phát hiện rò rỉ và ứng phó: **thu hồi/xoay vòng credential, cô lập nguồn phát tán, kiểm tra phạm vi, làm sạch lịch sử khi phù hợp và xác nhận ứng dụng phục hồi**.
+1. Distinguish **Kubernetes Secrets** from **ConfigMaps**, understanding that base64 `data` **is not encryption** and Secrets still require access, storage, and lifecycle controls.
+2. List leak paths across Git, Git history, commits/PRs, build artifacts, CI logs, Helm/Kustomize renders, `kubectl`, applications, audit logs, dumps, and diagnostic bundles.
+3. Design manifests containing only **Secret names and key names**—never real passwords/tokens in YAML, Helm values, or shared outputs.
+4. Establish layered controls: out-of-repository secret storage, pre-commit and CI secret scanning, log/artifact restrictions, RBAC, and code reviews.
+5. Supply Secrets to Pods via `secretKeyRef` or volumes without printing values to stdout/stderr or logs.
+6. Explain the distinct risks of environment variables, file mounts, `subPath`, debug/`exec` commands, CI debug mode, and `RequestResponse` audit logging.
+7. Apply diagnostic runbooks displaying only **metadata, status, key names, and needed error codes**, never exposing `Secret.data`.
+8. Simulate leak detection and incident response: **revoking/rotating credentials, isolating exposure sources, scoping blast radius, cleaning history when appropriate, and verifying app recovery**.
 
-## 1. Mô hình đe dọa: một bí mật có thể đi qua những đâu?
+## 1. Threat Model: Where Can a Secret Travel?
 
-Giả sử `payments-api` dùng token để gọi cổng thanh toán. Bạn cần triển khai token tới container nhưng **không muốn giá trị token** xuất hiện ở bất kỳ nơi nào sau:
+Suppose `payments-api` uses a token to call a payment gateway. You want to deliver the token to the container while ensuring **the token value never appears** in any of the following places:
 
-- **Repository Git:** file YAML, `values.yaml`, `.env`, scripts, test fixture, commit, branch, tag, pull request hoặc Git history.
-- **Build/CI:** stdout/stderr, log từng bước, debug trace, môi trường chạy job, cache, artifact, báo cáo kiểm thử.
-- **Manifest kết xuất:** output `helm template`, `helm install/upgrade --dry-run --debug`, template của GitOps/IaC hoặc file JSON/YAML xuất từ ứng dụng.
-- **Kubernetes diagnostics:** `kubectl get secret -o yaml/json`, `kubectl exec ... env`, `printenv`, `set -x`, support bundle, audit logs và sự kiện/annotation tùy công cụ.
-- **Runtime:** application logs, exception, HTTP request/response body, stack trace, process environment, crash dump, profiler, host files và container filesystem.
-- **Kênh chia sẻ:** ticket, chat, email, screenshot, hệ thống monitoring, các bản paste vào công cụ AI, shell history và clipboard.
+- **Git repositories:** YAML files, `values.yaml`, `.env`, scripts, test fixtures, commits, branches, tags, pull requests, or Git history.
+- **Build/CI:** stdout/stderr, step logs, debug traces, job environments, caches, artifacts, test reports.
+- **Rendered manifests:** `helm template` output, `helm install/upgrade --dry-run --debug`, GitOps/IaC templates, or JSON/YAML exported by apps.
+- **Kubernetes diagnostics:** `kubectl get secret -o yaml/json`, `kubectl exec ... env`, `printenv`, `set -x`, support bundles, audit logs, and tool-specific events/annotations.
+- **Runtime:** application logs, exceptions, HTTP request/response bodies, stack traces, process environments, crash dumps, profilers, host files, and container filesystems.
+- **Sharing channels:** tickets, chat, emails, screenshots, monitoring systems, pastes into AI tools, shell history, and clipboards.
 
 ~~~mermaid
 flowchart TD
-    SRC["Nguồn credential: secret manager / hệ thống cấp quyền"] --> CI["CI/CD và GitOps"]
-    CI --> R["Render manifest / release artifact"]
+    SRC["Credential source: secret manager / issuing system"] --> CI["CI/CD and GitOps"]
+    CI --> R["Rendered manifests / release artifacts"]
     R --> API["Kubernetes API / Secret"]
-    API --> POD["Pod: env hoặc volume"]
-    POD --> APP["Ứng dụng dùng credential"]
-    CI -. "Nguy cơ rò rỉ" .-> LOG["Logs / artifacts / PR"]
-    R -. "Nguy cơ rò rỉ" .-> LOG
-    API -. "Nguy cơ rò rỉ" .-> DIAG["kubectl / audit / support bundle"]
-    POD -. "Nguy cơ rò rỉ" .-> DIAG
-    APP -. "Nguy cơ rò rỉ" .-> LOG
+    API --> POD["Pod: env or volume"]
+    POD --> APP["Application consumes credential"]
+    CI -. "Leak risk" .-> LOG["Logs / artifacts / PRs"]
+    R -. "Leak risk" .-> LOG
+    API -. "Leak risk" .-> DIAG["kubectl / audit / support bundles"]
+    POD -. "Leak risk" .-> DIAG
+    APP -. "Leak risk" .-> LOG
 ~~~
 
-Mục tiêu thiết kế an toàn là **đường đi cho phép** giữa secret manager, Kubernetes và ứng dụng đủ để vận hành, trong khi các đường phụ sang Git, log, render công khai và chẩn đoán bị **ngăn chặn hoặc giảm thiểu**.
+Secure design ensures the **authorized path** between the secret manager, Kubernetes, and the application works reliably, while side channels into Git, logs, public renders, and diagnostics are **blocked or minimized**.
 
-### 1.1. "Bí mật" gồm những gì?
+### 1.1. What Counts as a "Secret"?
 
-| Loại dữ liệu | Ví dụ | Nếu bị lộ |
+| Data Type | Examples | If Exposed |
 | --- | --- | --- |
-| Credential truy cập dịch vụ | API token, OAuth client secret, access key | Có thể bị dùng để gọi API hoặc giả mạo dịch vụ |
-| Mật khẩu kết nối | Database password, broker credentials | Có thể truy cập dữ liệu hoặc thực hiện thao tác |
-| Khóa mật mã riêng | TLS private key, signing key | Có thể giả mạo danh tính/chữ ký, giải mã trong bối cảnh phù hợp |
-| Token ngắn hạn | ServiceAccount token, session token | Có giá trị trong khoảng còn hiệu lực; không an toàn chỉ vì ngắn hạn |
-| Chuỗi kết nối | `postgres://user:password@host/db` | Có thể nhúng mật khẩu dù tên trường là URL |
-| Thông tin xác thực trong header | `Authorization`, `Cookie`, `X-API-Key` | Có thể tái sử dụng phiên hoặc quyền |
-| Recovery material | Backup encryption key, recovery code, webhook signing secret | Mất khả năng kiểm soát/khôi phục hoặc bị giả mạo |
+| Service access credentials | API tokens, OAuth client secrets, access keys | Can be used to call APIs or impersonate services |
+| Connection passwords | Database passwords, broker credentials | Enables unauthorized data access or mutations |
+| Private cryptographic keys | TLS private keys, signing keys | Enables identity/signature spoofing or decryption in context |
+| Short-lived tokens | ServiceAccount tokens, session tokens | Valid while unexpired; short TTL alone does not make exposure harmless |
+| Connection strings | `postgres://user:password@host/db` | Embeds passwords even when the field is named a URL |
+| Auth headers | `Authorization`, `Cookie`, `X-API-Key` | Allows replaying sessions or permissions |
+| Recovery material | Backup encryption keys, recovery codes, webhook signing secrets | Loss of control/recovery or signature forgery |
 
-**Phải phân loại theo nội dung và tác dụng**, không dựa vào tên file. `application.properties`, `values.yaml` hay `LOGGING_URL` cũng có thể chứa token hoặc password.
+**Classify by content and impact**, not filename. `application.properties`, `values.yaml`, or `LOGGING_URL` can easily contain tokens or passwords.
 
-### 1.2. Mô hình bốn ranh giới
+### 1.2. The Four-Boundary Model
 
-1. **Source-control boundary:** ai có thể xem commit/PR và mọi bản sao repository?
-2. **Build boundary:** ai có thể xem job logs, artifacts, cache và runtime của CI?
-3. **Cluster boundary:** ai có quyền đọc Secret qua API hoặc tạo Pod có thể mount Secret?
-4. **Diagnostic boundary:** ai có quyền tải support bundle, xem log, trace, dump và gửi ticket?
+1. **Source-control boundary:** who can inspect commits/PRs and all repository clones?
+2. **Build boundary:** who can view CI job logs, artifacts, caches, and runners?
+3. **Cluster boundary:** who can read Secrets via the API or create Pods that mount Secrets?
+4. **Diagnostic boundary:** who can download support bundles, view logs, traces, dumps, and read tickets?
 
-Một nguồn an toàn **không làm các ranh giới còn lại tự an toàn**. Ví dụ, credential được lấy từ cloud secret manager đúng cách nhưng bị shell in ra CI log vẫn là một lần rò rỉ.
+A secure secret origin **does not make the remaining boundaries safe automatically**. For instance, fetching a credential cleanly from a cloud secret manager only to echo it into a CI log is still a leak.
 
-## 2. Kubernetes Secret là một đối tượng API, không phải một "hộp an toàn tuyệt đối"
+## 2. A Kubernetes Secret Is an API Object, Not an "Impenetrable Vault"
 
-Một Kubernetes Secret là đối tượng namespaced có thể chứa dữ liệu dùng cho Pod. Ví dụ cấu trúc — **chỉ để nhận diện schema**, không lưu thông tin thật:
+A Kubernetes Secret is a namespaced object holding data for Pods. Structural example—**for schema recognition only**, containing no real info:
 
 ~~~yaml
 apiVersion: v1
@@ -86,64 +86,64 @@ data:
   client-token: <BASE64_VALUE_NOT_FOR_GIT>
 ~~~
 
-**Không áp dụng đoạn YAML trên**: `<BASE64_VALUE_NOT_FOR_GIT>` là placeholder không hợp lệ. Nếu thay placeholder bằng token base64 thật rồi commit, bạn đã tạo nguy cơ rò rỉ.
+**Do not apply the YAML snippet above**: `<BASE64_VALUE_NOT_FOR_GIT>` is an invalid placeholder. Replacing it with a real base64-encoded token and committing it creates an exposure incident.
 
-### 2.1. `data` base64 là encoding, không phải encryption
+### 2.1. Base64 `data` Is Encoding, Not Encryption
 
-Kubernetes Secret có thể dùng:
+Kubernetes Secrets can use:
 
-- `data`: byte values được biểu diễn bằng **base64** trong API YAML/JSON.
-- `stringData`: nhận chuỗi rõ khi tạo/cập nhật và chuyển sang `data` phía server; không phù hợp để chứa bí mật thật trong manifest commit vào Git.
-- `type`: định dạng/ý nghĩa, ví dụ `Opaque`, `kubernetes.io/tls` hoặc một số loại credential đặc thù.
+- `data`: byte values represented as **base64** in API YAML/JSON.
+- `stringData`: accepts plaintext strings on create/update and converts them into `data` server-side; unsuitable for holding real secrets in manifests committed to Git.
+- `type`: format/intent, such as `Opaque`, `kubernetes.io/tls`, or specialized credential types.
 
-**Base64 có thể đảo ngược dễ dàng**. Người có quyền đọc `data` có thể giải mã. Tên object là `Secret` không có nghĩa nó được mã hóa ở mọi bề mặt lưu trữ hoặc xuất ra.
+**Base64 is trivially reversible.** Anyone allowed to read `data` can decode it. Naming an object `Secret` does not mean it is encrypted across every storage or export surface.
 
-### 2.2. Những biện pháp bảo vệ bắt buộc xem xét
+### 2.2. Mandatory Protections to Evaluate
 
-| Lớp bảo vệ | Cần làm | Giới hạn |
+| Protection Layer | What to Do | Limitations |
 | --- | --- | --- |
-| Kubernetes RBAC | Hạn chế quyền `get/list/watch secrets` và quyền tạo/patch Pod có thể truy cập Secret | RBAC sai hoặc workload bị chiếm quyền vẫn có thể lộ |
-| Encryption at rest | Cấu hình encryption cho dữ liệu Secret tại etcd hoặc KMS được hỗ trợ | Không bảo vệ khỏi người có quyền API hợp lệ hoặc log bị in ra |
-| TLS/API access | Bảo vệ truyền thông giữa client và API server/kubelet theo cấu hình | Không thay thế bảo vệ stdout/artifacts |
-| Namespace separation | Tách môi trường và quyền quản trị | Namespace không phải ranh giới chống mọi quyền cluster-admin |
-| Least privilege cho workload | Mount đúng key, ServiceAccount/token và capabilities cần thiết | Container đã nhận credential vẫn có khả năng sử dụng/đọc nó |
-| Rotation & expiration | Token ngắn hạn, cấp quyền tối thiểu, thu hồi khi cần | Rotation thiếu cập nhật ứng dụng có thể làm outage |
-| Secret scanner | Phát hiện rò rỉ trong Git/CI | Không thể bảo đảm tìm được mọi định dạng hoặc mọi bản copy |
-| Log/artifact policy | Không log giá trị, giới hạn quyền xem và retention | Redaction theo mẫu có thể bỏ sót encoding/biến đổi |
+| Kubernetes RBAC | Restrict `get/list/watch secrets` and Pod create/patch rights that access Secrets | Misconfigured RBAC or compromised workloads can still expose values |
+| Encryption at rest | Configure encryption for Secret data in etcd or supported KMS | Does not block authorized API callers or app log leaks |
+| TLS/API access | Secure client–API server and kubelet traffic per config | Does not protect stdout or pipeline artifacts |
+| Namespace separation | Isolate environments and admin scopes | Namespaces do not block `cluster-admin` privileges |
+| Workload least privilege | Mount only required keys, ServiceAccounts/tokens, and capabilities | Containers receiving credentials can still read and use them |
+| Rotation & expiration | Short-lived tokens, minimal scopes, timely revocation | Rotating without updating apps causes outages |
+| Secret scanners | Catch leaks in Git/CI | Cannot guarantee detection of every format or copy |
+| Log/artifact policies | Never log values; restrict read access and retention | Pattern-based redaction can miss encoded or transformed variants |
 
-### 2.3. Quyền tạo Pod cũng là đường tiếp cận Secret
+### 2.3. Pod Creation Rights Are Also a Path to Secrets
 
-Giả sử một người không có quyền `get secrets` qua API, nhưng có quyền **tạo Pod** trong namespace nơi Secret tồn tại. Tùy chính sách admission và quyền khác, người đó có thể tạo một Pod **mount Secret** rồi đọc dữ liệu từ container.
+Suppose a user lacks `get secrets` via the API, yet can **create Pods** in the namespace holding the Secret. Depending on admission policies and other permissions, they can launch a Pod **mounting the Secret** and read it from inside the container.
 
-Vì thế:
+Therefore:
 
-- Không chỉ kiểm tra `kubectl auth can-i get secrets`.
-- Cần xem cả quyền tạo/sửa Pod, Deployment, Job, debug/exec và ServiceAccount trong namespace.
-- Dùng admission policies, namespace isolation, workload identity và RBAC phù hợp.
-- Hạn chế quyền shell/exec vào Pod đang chứa credential.
+- Never check only `kubectl auth can-i get secrets`.
+- Also inspect permissions to create/edit Pods, Deployments, Jobs, debug/`exec`, and ServiceAccounts in the namespace.
+- Apply admission policies, namespace isolation, workload identities, and tight RBAC.
+- Restrict shell/`exec` access into Pods holding credentials.
 
-**RBAC `get secrets` = no không đồng nghĩa "không thể tiếp cận dữ liệu Secret trong mọi hoàn cảnh".**
+**RBAC `get secrets = no` does not mean "Secret data cannot be accessed under any circumstances."**
 
-## 3. Chặn bí mật ngay từ Git và lịch sử commit
+## 3. Stopping Secrets at Git and Commit History
 
-### 3.1. Không commit credential rõ — kể cả vào repo private
+### 3.1. Never Commit Plaintext Credentials—Even to Private Repos
 
-Các anti-pattern cần tránh:
+Anti-patterns to avoid:
 
 ~~~yaml
-# ANTI-PATTERN: minh họa bằng giá trị giả, KHÔNG dùng thật.
+# ANTI-PATTERN: illustrated with dummy values, DO NOT use real ones.
 database:
   user: demo-user
   password: TRAINING_PLACEHOLDER_NOT_A_PASSWORD
 ~~~
 
 ~~~dotenv
-# ANTI-PATTERN: đây là giá trị giả để học.
+# ANTI-PATTERN: dummy learning value only.
 PAYMENT_TOKEN=TRAINING_PLACEHOLDER_NOT_A_TOKEN
 ~~~
 
 ~~~yaml
-# ANTI-PATTERN nếu thay placeholder bằng giá trị base64 thật và commit.
+# ANTI-PATTERN if placeholder is replaced with real base64 and committed.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -153,21 +153,21 @@ data:
   api-token: BASE64_TRAINING_PLACEHOLDER
 ~~~
 
-Ngay cả khi repository private:
+Even when a repository is private:
 
-- Người có quyền read có thể clone và lưu bản sao.
-- Pull request, fork, mirror, backup hoặc CI runner có thể tạo thêm bản copy.
-- Secret có thể còn trong **Git history** dù file hiện tại đã xóa dòng.
-- Các bản build/cache/artifact đã tạo trước đó không tự biến mất.
+- Anyone with read access can clone and retain copies.
+- Pull requests, forks, mirrors, backups, and CI runners multiply copies.
+- Secrets persist in **Git history** even after deleting lines in newer commits.
+- Earlier builds, caches, and artifacts do not vanish automatically.
 
-**Một credential đã commit phải được xem là có khả năng đã lộ**. Chỉ đổi file ở commit mới chưa đủ.
+**Any committed credential must be assumed compromised.** Deleting the line in a follow-up commit is never enough.
 
-### 3.2. `.gitignore` giúp ngăn một số file mới, không chữa file đã track
+### 3.2. `.gitignore` Blocks Some New Files, Not Already-Tracked Files
 
-Ví dụ quy tắc tham khảo:
+Reference rules:
 
 ~~~gitignore
-# Local development only — điều chỉnh theo layout repository.
+# Local development only — adjust to match repository layout.
 .env
 .env.*
 !.env.example
@@ -178,19 +178,19 @@ local-secrets/
 private-values.yaml
 ~~~
 
-**Các giới hạn:**
+**Limitations:**
 
-- `.gitignore` **không ngăn việc commit secret nằm trong file không bị ignore**, ví dụ `values.yaml` hoặc `deployment.yaml`.
-- File đã được Git theo dõi trước đó vẫn có thể tiếp tục được commit dù thêm ignore rule.
-- Một số file certificate/keystore có thể là tài liệu/fixture hợp lệ; rule phải được review để tránh giấu sai file.
-- Có thể cố tình `git add -f` để vượt ignore.
-- Ignore không quét nội dung token trong code, comments, test logs hoặc generated files.
+- `.gitignore` **does not stop secrets committed inside non-ignored files** such as `values.yaml` or `deployment.yaml`.
+- Files already tracked by Git remain tracked even after adding an ignore rule.
+- Some certificate/keystore files might be valid fixtures; review rules so legitimate files aren't blindly hidden.
+- `git add -f` can bypass ignore rules deliberately.
+- Ignoring files does not scan code, comments, test logs, or generated files for tokens.
 
-Vì vậy **Git ignore chỉ là một lớp**, không phải chiến lược bảo mật Secret.
+Thus **`.gitignore` is only one layer**, not a Secret security strategy.
 
-### 3.3. Chỉ commit tham chiếu, không commit giá trị
+### 3.3. Commit References Only, Never Values
 
-Manifest Deployment an toàn hơn:
+Safer Deployment manifest:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -220,85 +220,85 @@ spec:
                   optional: false
 ~~~
 
-`example.invalid/payments-api:v1` là **image giả** dùng minh họa; không áp dụng trực tiếp. Trong Git chỉ có **tên Secret và tên key**, không có token. Một cơ chế cấp Secret độc lập phải tạo `payments-runtime-credentials` đúng namespace trước khi app chạy.
+`example.invalid/payments-api:v1` is a **dummy illustrative image**; do not apply directly. Only the **Secret name and key name** live in Git—zero tokens. A separate Secret-provisioning workflow creates `payments-runtime-credentials` in the right namespace before the app starts.
 
-**Tên key và metadata cũng có thể tiết lộ thông tin hệ thống**, nên vẫn review theo chính sách tổ chức; tuy nhiên nguy cơ thấp hơn nhiều so với nhúng credential thực.
+**Key names and metadata can still hint at system internals**, so review them per organizational policy, though the risk is far lower than embedding real credentials.
 
-### 3.4. Mẫu `.env.example` đúng mục đích
+### 3.4. Proper `.env.example` Templates
 
-File ví dụ được phép commit nên chỉ chứa **tên biến và placeholder không có quyền truy cập thật**:
+Committable example files should contain only **variable names and non-functional placeholders**:
 
 ~~~dotenv
-# .env.example — không chứa credential hoạt động.
+# .env.example — contains no active credentials.
 PAYMENT_API_TOKEN=REPLACE_WITH_LOCAL_DEV_VALUE
 PAYMENT_API_ENDPOINT=https://sandbox.example.invalid
 LOG_LEVEL=info
 ~~~
 
-**Không đưa secret test còn hiệu lực** vào `.env.example` chỉ vì gọi nó là "test". Nếu account sandbox có quyền thao tác dữ liệu/thanh toán thật, credential của nó vẫn cần bảo vệ.
+**Never place active test secrets** in `.env.example` just because they are labeled "test." If a sandbox account can touch real data or payment flows, its credentials still require protection.
 
-### 3.5. Secret scanning nhiều lớp
+### 3.5. Layered Secret Scanning
 
-Một quy trình đáng tin cậy:
+A reliable pipeline uses:
 
-| Lớp kiểm tra | Mục tiêu | Hạn chế |
+| Check Layer | Purpose | Limitations |
 | --- | --- | --- |
-| Editor/IDE hoặc pre-commit | Phát hiện sớm file, chuỗi khóa, private key trước commit | Người dùng có thể bỏ qua hook |
-| Pre-push | Kiểm tra diff/commit chuẩn bị đẩy | Không phát hiện mọi secret trong lịch sử |
-| CI trên pull request | Chặn merge khi phát hiện mẫu secret/token | Log scanner và artifact cũng cần bảo vệ |
-| Server-side/repository protection | Chặn push chứa secret theo chính sách hệ thống | Có thể không hỗ trợ mọi loại token |
-| Quét toàn bộ Git history | Tìm secret đã lộ trong commit cũ | Có false positive và secret scanner không biết mọi định dạng |
-| Giám sát provider/token | Phát hiện credential bị dùng bất thường và hỗ trợ thu hồi | Chỉ có hiệu quả nếu provider có telemetry/alert |
+| Editor/IDE or pre-commit | Catch files, key strings, private keys before committing | Users can skip local hooks |
+| Pre-push | Scan diffs/commits before pushing | Misses older secrets already in history |
+| CI on pull requests | Block merges matching secret/token patterns | Scanner logs and artifacts also need protection |
+| Server-side/repo push protection | Block pushes containing secrets at the Git server | May not recognize every token format |
+| Full Git history scan | Hunt secrets leaked in older commits | Generates false positives; scanners don't know all formats |
+| Provider/token monitoring | Detect anomalous credential use and aid revocation | Effective only if the provider emits telemetry/alerts |
 
-Công cụ thường được các nhóm dùng gồm **Gitleaks**, **TruffleHog** hoặc secret scanning của nền tảng Git. Hãy xác minh phiên bản, khả năng xác minh token, quyền của runner và cấu hình rule; không coi kết quả **0 findings** là bằng chứng chắc chắn repo sạch mọi bí mật.
+Teams commonly use **Gitleaks**, **TruffleHog**, or native Git platform secret scanning. Verify tool versions, token verification settings, runner rights, and rulesets; never treat **0 findings** as proof a repo is completely secret-free.
 
-**Quan trọng:** Output của scanner đôi khi chứa **đoạn trích giá trị nghi vấn**. Không bật chế độ in full match vào CI log công khai. Hãy cấu hình **redaction**, quyền xem report, retention ngắn và cách triage riêng.
+**Important:** Scanner outputs sometimes include **snippets of matched values**. Never print full matches to public CI logs. Configure **redaction**, tight report permissions, short retention, and private triage workflows.
 
-### 3.6. Kiểm tra tên file và staged changes không làm lộ nội dung
+### 3.6. Inspecting Filenames and Staged Changes Without Exposing Contents
 
-Một số lệnh chỉ đọc dùng trong repo bạn sở hữu:
+Read-only commands inside repositories you own:
 
 ~~~bash
-# Kiểm tra file nào chuẩn bị commit, không in nội dung bí mật.
+# Check which files are staged for commit without printing secret contents.
 git diff --cached --name-only
 
-# Kiểm tra file nào đã được track, có thể có file nhạy cảm.
+# Check which files are currently tracked, including potentially sensitive ones.
 git ls-files
 
-# Kiểm tra trạng thái mà không in file contents.
+# Check status without printing file contents.
 git status --short
 ~~~
 
-Tránh đưa **`git diff` đầy đủ** của file nghi ngờ chứa credential lên màn hình chia sẻ hoặc gửi vào ticket. Nếu cần phân tích nội dung, dùng secret scanner có redaction trong môi trường được phép và báo cáo chỉ chứa metadata an toàn.
+Avoid putting a **full `git diff`** of a suspected secret-containing file onto shared screens or tickets. If content inspection is needed, run a redacting scanner inside an authorized environment and share metadata-only reports.
 
-### 3.7. Đã commit rồi thì sao?
+### 3.7. What If It Was Already Committed?
 
-**Không chỉ xóa dòng và tạo commit mới.** Ưu tiên:
+**Never just delete the line and push a new commit.** Prioritize:
 
-1. Báo sự cố theo kênh bảo mật nội bộ, giới hạn người được xem giá trị.
-2. **Thu hồi hoặc xoay vòng credential ngay** tại nơi cấp quyền; tạo credential mới với quyền tối thiểu.
-3. Kiểm tra dấu hiệu sử dụng trái phép trong khoảng thời gian credential có thể đã lộ.
-4. Xác định các bản sao: commit, branch/tag, fork, PR, cache CI, artifacts, log và mirror.
-5. Sau khi containment, xem xét **rewrite history** hoặc cơ chế xóa nội dung nhạy cảm theo chính sách repo; phối hợp với quản trị và những người đang clone vì thay lịch sử có tác động lớn.
-6. Xác nhận secret không còn được pipeline/ứng dụng sử dụng và không còn lộ ở đường đi khác.
+1. Report the incident via internal security channels, limiting who sees the value.
+2. **Revoke or rotate the credential immediately** at the issuing authority; issue a new least-privilege credential.
+3. Audit for unauthorized usage during the exposure window.
+4. Trace all copies: commits, branches/tags, forks, PRs, CI caches, artifacts, logs, and mirrors.
+5. After containment, evaluate **history rewriting** or content purging per repo policy; coordinate with admins and cloners because rewriting history disrupts everyone.
+6. Verify the secret is no longer used by pipelines/apps and no other leak paths remain.
 
-Ngay cả khi rewrite Git history thành công, **không thể bảo đảm** xóa được bản copy đã clone, cache, screenshot hoặc log bên ngoài Git. **Revocation/rotation là bước bảo vệ quyền truy cập**, không thể thay bằng dọn lịch sử.
+Even after a successful Git history rewrite, **you cannot guarantee** all external clones, caches, screenshots, or logs were erased. **Revocation/rotation is what protects access**, not history cleanup.
 
-## 4. Ngăn credential rơi vào application logs và CI/CD logs
+## 4. Keeping Credentials Out of Application Logs and CI/CD Logs
 
-### 4.1. Đừng log request/response chứa credential
+### 4.1. Never Log Requests/Responses Containing Credentials
 
-Các trường rất dễ bị log vô tình:
+Fields frequently logged by mistake:
 
-- HTTP `Authorization`, `Cookie`, `Set-Cookie` và `X-API-Key`.
-- Query params như `access_token`, `api_key`, `signature`, `password`.
-- Request body có `password`, `refresh_token`, `client_secret`.
-- Database URL có username/password.
-- Exception của HTTP client in cả headers/body.
-- JWT, bearer token, OAuth authorization code, signing material.
-- Giá trị environment khi application startup hoặc error dump.
+- HTTP `Authorization`, `Cookie`, `Set-Cookie`, and `X-API-Key`.
+- Query parameters like `access_token`, `api_key`, `signature`, `password`.
+- Request bodies with `password`, `refresh_token`, `client_secret`.
+- Database URLs containing usernames/passwords.
+- HTTP client exceptions dumping full headers/bodies.
+- JWTs, bearer tokens, OAuth authorization codes, signing material.
+- Environment dumps on application startup or error crashes.
 
-**Ví dụ log không an toàn (dùng placeholder giả):**
+**Unsafe log example (using dummy placeholders):**
 
 ~~~text
 ERROR payment failed
@@ -306,7 +306,7 @@ authorization=Bearer TRAINING_PLACEHOLDER_NOT_A_TOKEN
 databaseUrl=postgres://demo:TRAINING_PLACEHOLDER@db.invalid/payments
 ~~~
 
-**Ví dụ log có cấu trúc và tối thiểu:**
+**Structured, minimal safe log example:**
 
 ~~~json
 {
@@ -321,90 +321,90 @@ databaseUrl=postgres://demo:TRAINING_PLACEHOLDER@db.invalid/payments
 }
 ~~~
 
-Log an toàn nên ghi **loại sự kiện, trạng thái, correlation ID, thời điểm, phiên bản ứng dụng và lý do kỹ thuật**, không ghi raw credential.
+Safe logs capture **event type, status, correlation ID, timestamp, app version, and technical reason**, never raw credentials.
 
-### 4.2. Ưu tiên allowlist khi log
+### 4.2. Prefer Allowlists When Logging
 
-Hai cách thường gặp:
+Two common approaches:
 
-- **Denylist/redact:** tạo log đầy đủ rồi tìm field nhạy cảm để che. Rủi ro là bỏ sót tên trường mới, bản mã hóa/biến đổi, credential nằm trong URL hoặc blob.
-- **Allowlist:** chỉ xây log từ những field **đã được phép ghi**. Đây là hướng mạnh hơn cho API authentication, request body, exception và hệ thống thanh toán.
+- **Denylist/redaction:** build full logs and scrub sensitive field names. Risk: missing newly named fields, encoded/transformed strings, or credentials embedded in URLs or blobs.
+- **Allowlist:** emit logs constructed strictly from **explicitly approved safe fields**. This is far stronger for API auth, request bodies, exceptions, and payment systems.
 
-Khuyến nghị:
+Recommendations:
 
-1. Chỉ đưa các trường đã phân loại an toàn vào log event.
-2. Không dùng `toString()` trên toàn bộ request/response/config object nếu object có credential.
-3. Không dùng middleware HTTP debug ghi toàn bộ header/body trong production.
-4. Không log biến môi trường của container, kể cả khi khởi động lỗi.
-5. Kiểm thử redaction bằng **chuỗi giả** đặc biệt, không dùng token thật.
-6. Tách quyền xem log production, lưu giữ theo thời hạn phù hợp, kiểm soát export.
+1. Include only pre-classified safe fields in log events.
+2. Never call `toString()` on entire request/response/config objects if they can hold credentials.
+3. Never run HTTP debug middleware dumping full headers/bodies in production.
+4. Never log container environment variables, even on startup crashes.
+5. Test redaction using dedicated **dummy strings**, never real tokens.
+6. Separate read permissions for production logs, limit retention, and audit exports.
 
-### 4.3. Shell debug có thể in bí mật ra CI log
+### 4.3. Shell Debugging Can Print Secrets into CI Logs
 
 **Anti-pattern:**
 
 ~~~bash
-# Không chạy với secret thật:
+# Never run with real secrets:
 # set -x
 # curl -H "Authorization: Bearer $PAYMENT_TOKEN" https://api.example.invalid/...
 # env
 # printenv
 ~~~
 
-Khi bật `set -x` (xtrace), shell có thể in câu lệnh **sau khi mở rộng biến**, khiến token xuất hiện trong log. Một số lệnh chứa secret trong arguments còn có thể bị nhìn thấy qua process inspection/CI step metadata.
+With `set -x` (xtrace) enabled, the shell prints commands **after variable expansion**, exposing tokens in logs. Commands passing secrets as arguments can also be observed via process inspection or CI step metadata.
 
-**Không nghĩ rằng `set +x` sau khi chạy là đủ**: giá trị có thể đã được ghi ra output trước đó. Tốt hơn:
+**Never assume `set +x` afterward cleans it up**: the value may already be written to output. Better practices:
 
-- Không bật xtrace cho bước xử lý credential.
-- Dùng input qua file descriptor/stdin hoặc cơ chế client/SDK phù hợp để tránh tham số dòng lệnh chứa secret, đồng thời kiểm soát cả nơi lưu file và cách tool log request.
-- Tách bước lấy secret khỏi bước build/test thông thường theo quyền tối thiểu.
-- Không in body/header raw của HTTP client trong verbose mode.
-- Không đưa secret vào output variable hoặc summary được CI lưu lại.
+- Never enable xtrace around credential-handling steps.
+- Pass secrets via file descriptors, stdin, or native client/SDK flows to keep them off command lines, while also controlling temp file paths and client request logging.
+- Separate secret-fetching steps from ordinary build/test steps under least privilege.
+- Never enable verbose raw HTTP body/header logging in CLI clients.
+- Never export secrets into CI job output variables or persisted summaries.
 
-### 4.4. Masking của CI không phải lá chắn tuyệt đối
+### 4.4. CI Masking Is Not an Absolute Shield
 
-Nền tảng CI có thể hỗ trợ đánh dấu giá trị bí mật để che trong log, nhưng masking thường có giới hạn:
+CI platforms let you mark values as secret to mask them in logs, yet masking has limits:
 
-- Token có thể bị chia nhỏ, encode, URL-encode hoặc base64 rồi in ra ở dạng khác.
-- Một số công cụ in giá trị qua stack trace/exception trước khi bộ lọc nhận diện.
-- Secret có thể xuất hiện trong artifact, cache hoặc file build **không nằm trong log**.
-- Pipeline từ PR không tin cậy có thể thao túng steps hoặc cố gửi secret ra ngoài.
-- Giá trị không được đăng ký đúng với cơ chế masking có thể lọt.
+- Tokens can be split, URL-encoded, or base64-encoded and printed in transformed form.
+- Some tools print values in stack traces/exceptions before filters match.
+- Secrets can appear in artifacts, caches, or build files **outside log streams**.
+- Untrusted PR pipelines can manipulate steps or try exfiltrating secrets.
+- Values not explicitly registered with the masking mechanism can slip through.
 
-**Nguyên tắc tốt hơn là không phát tán giá trị ra output ngay từ đầu**, rồi mới dùng masking như tuyến phòng thủ bổ sung.
+**The better rule is never printing values to output in the first place**, using masking strictly as a backup defense.
 
-### 4.5. Secrets và môi trường CI
+### 4.5. Secrets and the CI Environment
 
-Một mô hình bảo mật:
+A secure model:
 
-| Vấn đề | Kiểm soát gợi ý |
+| Concern | Recommended Control |
 | --- | --- |
-| PR từ nguồn không tin cậy | Không cấp credential production vào job chạy code PR |
-| Build image | Không đưa secret vào Dockerfile `ARG`/`ENV` hoặc layer/cache; dùng cơ chế secret mount của build tool khi cần |
-| Deploy job | Tách quyền deploy, chỉ lấy credential tại bước cần thiết, hạn chế thời gian tồn tại |
-| Registry authentication | Dùng identity ngắn hạn/OIDC workload identity nếu nền tảng hỗ trợ |
-| Helm/template render | Không gửi rendered Secret vào stdout/log hoặc artifact công khai |
-| CI artifact | Chỉ lưu output không nhạy cảm; giới hạn quyền truy cập và retention |
-| Debug/re-run | Không bật verbose dump environment; kiểm soát ai được rerun với quyền secret |
-| Runner | Dùng runner tin cậy, cô lập môi trường, dọn workspace theo chính sách |
+| PRs from untrusted sources | Never pass production credentials into PR-triggered jobs |
+| Image builds | Never bake secrets into Dockerfile `ARG`/`ENV` or image layers/caches; use build-tool secret mounts when needed |
+| Deploy jobs | Separate deployment rights; fetch credentials just-in-time with short lifetimes |
+| Registry authentication | Use short-lived identities / OIDC workload identity where supported |
+| Helm/template renders | Never send rendered Secrets to stdout/logs or public artifacts |
+| CI artifacts | Store only non-sensitive outputs; restrict access and retention |
+| Debugging/re-runs | Disallow verbose env dumps; restrict who can re-run jobs with secret access |
+| Runners | Use trusted, isolated runners; wipe workspaces per policy |
 
-### 4.6. Log của Kubernetes Pod cũng là nơi có thể rò rỉ
+### 4.6. Kubernetes Pod Logs Are Also a Leak Path
 
-Khi ứng dụng tự in Secret vào stdout/stderr, lệnh:
+When an app logs Secrets to stdout/stderr, running:
 
 ~~~bash
 kubectl -n demo logs deployment/payments-api
 ~~~
 
-có thể **phát tán lại** bí mật đến terminal, log aggregator hoặc session recording. Vì vậy bảo vệ ở application logger phải là **mặc định**, không chỉ dặn SRE "đừng chạy kubectl logs".
+can **re-spread** the secret to terminals, log aggregators, and session recordings. Application logger hygiene must be the **default**, rather than relying on telling SREs "don't run `kubectl logs`."
 
-Khi nghi ngờ logs chứa token, chỉ người có thẩm quyền nên truy cập, không copy log thô vào issue; dùng quy trình **redact trước khi chia sẻ**, với kiểm soát việc token có bị lộ ở nguồn log tập trung hay không.
+When logs are suspected of containing a token, restrict access to authorized responders, never paste raw logs into issues, and **redact before sharing** while checking whether centralized log storage was exposed.
 
-## 5. Ngăn bí mật xuất hiện trong manifest được kết xuất
+## 5. Keeping Secrets Out of Rendered Manifests
 
-### 5.1. Source manifest và rendered manifest là hai bề mặt khác nhau
+### 5.1. Source Manifests and Rendered Manifests Are Distinct Surfaces
 
-Giả sử Git chứa:
+Suppose Git contains:
 
 ~~~yaml
 api:
@@ -414,7 +414,7 @@ api:
   existingSecret: payments-runtime-credentials
 ~~~
 
-Khi chart chỉ tham chiếu `existingSecret`, rendered Deployment có thể chỉ chứa tên:
+When the chart references `existingSecret`, the rendered Deployment contains only the name:
 
 ~~~yaml
 env:
@@ -425,17 +425,17 @@ env:
         key: client-token
 ~~~
 
-**Đây là mẫu tốt:** Git và rendered Deployment **không mang giá trị token**. Secret được tạo và quản lý bằng một luồng độc lập.
+**This is a good pattern:** neither Git nor the rendered Deployment **carries token values**. The Secret is created and managed via a separate workflow.
 
-Ngược lại, nếu chart có values:
+Conversely, if a chart accepts values like:
 
 ~~~yaml
-# ANTI-PATTERN — placeholder giả minh họa.
+# ANTI-PATTERN — dummy illustrative placeholder.
 api:
   token: TRAINING_PLACEHOLDER_NOT_A_TOKEN
 ~~~
 
-và template tạo:
+and a template generates:
 
 ~~~yaml
 apiVersion: v1
@@ -446,85 +446,85 @@ stringData:
   client-token: TRAINING_PLACEHOLDER_NOT_A_TOKEN
 ~~~
 
-thì **rendered output** có thể chứa token rõ, ngay cả khi values được đưa vào Helm từ một nguồn không nằm trong Git. Đầu ra `helm template` hay `--dry-run --debug` có thể trở thành bề mặt rò rỉ.
+then **rendered output** contains plaintext tokens even if values were injected into Helm from outside Git. Output from `helm template` or `--dry-run --debug` immediately becomes a leak surface.
 
-### 5.2. Các công cụ kết xuất cần được coi là xử lý dữ liệu nhạy cảm
+### 5.2. Treat Rendering Tools as Handling Sensitive Data
 
-| Công cụ/luồng | Nguy cơ | Cách hạn chế |
+| Tool / Flow | Risk | Mitigation |
 | --- | --- | --- |
-| **Helm template** | In Secret object/`stringData`/`data` vào stdout hoặc file kết xuất | Dùng tham chiếu existing Secret khi có thể; không in/bảo quản rendered secret công khai |
-| **Helm dry-run/debug** | Có thể hiển thị manifest và values chứa credential | Chỉ dùng trong môi trường được kiểm soát; xác minh hành vi ẩn Secret theo phiên bản công cụ, không dựa vào che output duy nhất |
-| **Kustomize build** | Có thể kết xuất Secret từ generator/literals/files | Không lưu source secret rõ trong repo; giới hạn artifact/output |
-| **GitOps controller** | Có thể đọc manifests mã hóa, render/đồng bộ và ghi logs/sự kiện | Phân tách quyền decrypt, giữ key ngoài repo, giảm logs và access |
-| **Terraform/Pulumi/SDK IaC** | Có thể chứa secret trong state/plan/logs | Dùng secret-sensitive features phù hợp, state encryption/ACL, không publish plan/state thô |
-| **Support bundle** | Có thể thu thập manifest đã kết xuất hoặc object Secret | Thiết kế allowlist, redaction và review trước khi gửi |
+| **Helm template** | Prints Secret objects/`stringData`/`data` to stdout or rendered files | Reference existing Secrets whenever possible; never store/publish rendered Secrets openly |
+| **Helm dry-run/debug** | Can display manifests and values containing credentials | Run only in controlled environments; verify tool version's secret-hiding behavior rather than relying blindly on masking |
+| **Kustomize build** | Can render Secrets from generators/literals/files | Never keep plaintext secret sources in repo; restrict output artifacts |
+| **GitOps controllers** | Read encrypted manifests, render/sync, and write logs/events | Separate decryption rights, keep keys out of repos, minimize logs and access |
+| **Terraform/Pulumi/IaC SDKs** | Can store secrets in state/plans/logs | Use sensitive-value flags, state encryption/ACLs, never publish raw plans/state |
+| **Support bundles** | Collect rendered manifests or Secret objects | Use allowlists, redaction, and mandatory pre-send review |
 
-**Cấu hình `noLog` hoặc tùy chọn hide-secret của một công cụ cụ thể không thay thế kiểm soát pipeline**; phiên bản khác nhau có thể hỗ trợ hoặc render khác nhau. Hãy kiểm thử hành vi thực tế bằng credential giả trong môi trường kiểm soát.
+**Tool flags like `noLog` or hide-secret options do not replace pipeline controls**; versions vary in what they mask. Test real behavior with dummy credentials in a controlled environment.
 
-### 5.3. Đừng xuất toàn bộ release vào artifact khi chưa phân loại
+### 5.3. Never Dump Entire Releases into Artifacts Unclassified
 
-Những thao tác dễ dẫn đến rủi ro:
+Risky commands:
 
 ~~~bash
-# CẢNH BÁO: khi chart thực chứa Secret, output có thể nhạy cảm.
+# WARNING: when charts contain real Secrets, output can be sensitive.
 # helm template payments ./chart -f private-values.yaml
 # helm install payments ./chart --dry-run --debug
 # kubectl get all,secret,configmap -A -o yaml
 ~~~
 
-Không chạy những lệnh này với credential thật rồi tải output lên chat/ticket. Lệnh `kubectl get all` **không bao gồm toàn bộ loại tài nguyên Kubernetes**, nhưng khi bạn **thêm `secret` vào danh sách**, output có thể chứa `Secret.data`.
+Never run these with real credentials and upload outputs to chat/tickets. Note that `kubectl get all` **omits some resource types**, yet once you **explicitly add `secret`**, output includes `Secret.data`.
 
-Nên:
+Instead:
 
-1. Render/kiểm thử trong job có quyền xem phù hợp.
-2. Dùng **dummy values** cho preview công khai.
-3. Không bật log toàn bộ rendered YAML ở CI.
-4. Nếu cần lưu artifact render có nhạy cảm, mã hóa, giới hạn ACL/retention và tránh phân phối rộng.
-5. Chỉ xuất bản bản tóm tắt an toàn: image digest, namespace, tên resource, loại thay đổi, kết quả policy/test và rollout status.
+1. Render and validate inside jobs with appropriate read access.
+2. Use **dummy values** for public previews.
+3. Disable logging full rendered YAML in CI.
+4. If sensitive rendered artifacts must be saved, encrypt them, tighten ACLs/retention, and avoid wide distribution.
+5. Publish only safe summaries: image digests, namespaces, resource names, change types, policy/test results, and rollout status.
 
-### 5.4. Encrypted manifests vẫn cần key management
+### 5.4. Encrypted Manifests Still Need Key Management
 
-Các giải pháp như **SOPS** hoặc **Sealed Secrets** có thể cho phép lưu payload đã mã hóa trong Git theo mô hình riêng; một số tổ chức dùng **External Secrets Operator** để đồng bộ giá trị từ secret manager ngoài cluster. Nhưng:
+Solutions like **SOPS** or **Sealed Secrets** allow storing encrypted payloads in Git under specific models; other organizations use **External Secrets Operator** to sync values from external secret managers. Even so:
 
-- Cần biết **ai giữ private key/KMS decrypt permission**.
-- Không đưa key giải mã vào cùng repository.
-- Bảo vệ log/debug/artifact ở **bước giải mã và render**.
-- Phân quyền GitOps controller và môi trường triển khai theo namespace/cluster.
-- Xử lý rotation/revocation của **credential thực**, không chỉ thay ciphertext.
-- Theo dõi lifecycle của Secret được sync vào Kubernetes nếu cơ chế có tạo Secret nội bộ.
+- Track **who holds private keys or KMS decrypt rights**.
+- Never commit decryption keys into the same repository.
+- Protect logs, debug output, and artifacts at the **decryption and rendering steps**.
+- Scope GitOps controller rights and deployment environments per namespace/cluster.
+- Rotate/revoke **real credentials**, not merely ciphertext files.
+- Monitor the lifecycle of synced Kubernetes Secrets if the mechanism creates native Secrets.
 
-**Encrypted-at-rest-in-Git không đồng nghĩa an toàn sau khi giải mã**. Một pipeline có thể lưu ciphertext an toàn, nhưng vẫn rò rỉ plaintext trong lệnh debug hoặc support bundle.
+**Encrypted-at-rest-in-Git does not mean safe after decryption.** A pipeline can store ciphertext cleanly yet still leak plaintext via debug commands or support bundles.
 
-### 5.5. Tránh secret trong metadata
+### 5.5. Keep Secrets Out of Metadata
 
-**Annotations, labels, tên Pod/Secret, ConfigMap và thông tin release** thường được in trong `kubectl describe`, audit/event, dashboards hoặc monitoring. Không đặt token/credential vào:
+**Annotations, labels, Pod/Secret names, ConfigMaps, and release notes** routinely show up in `kubectl describe`, audits/events, dashboards, and monitoring. Never put tokens or credentials into:
 
-- `metadata.annotations["token"]` hay `labels["password"]`.
-- Tên Secret/Pod chứa toàn bộ identifier có quyền truy cập.
-- Checksum được tạo từ secret quá ngắn/dễ đoán rồi chia sẻ công khai như một "hash bảo mật".
-- Docker image labels hoặc Helm release notes tự động.
+- `metadata.annotations["token"]` or `labels["password"]`.
+- Secret/Pod names embedding sensitive identifiers.
+- Checksums derived from short/guessable secrets published as "secure hashes."
+- Docker image labels or automated Helm release notes.
 
-Nếu cần biết version cấu hình, dùng **opaque revision ID** được cấp riêng, không tiết lộ nội dung hoặc hash của secret độ entropy thấp.
+To track configuration versions, use an **opaque revision ID** generated independently—never raw values or hashes of low-entropy secrets.
 
-## 6. Chẩn đoán Kubernetes mà không in Secret ra màn hình
+## 6. Diagnosing Kubernetes Without Printing Secrets to Screen
 
-### 6.1. Nguyên tắc "metadata trước, nội dung không"
+### 6.1. Principle: "Metadata First, Contents Never"
 
-Khi một Pod báo `CreateContainerConfigError` do thiếu Secret, thường **không cần đọc giá trị token** để chẩn đoán. Bạn cần trả lời:
+When a Pod reports `CreateContainerConfigError` due to a missing Secret, you usually **do not need to read the token value** to diagnose it. Answer:
 
-1. Pod đang dùng đúng cluster/namespace không?
-2. Secret **có tồn tại** và đúng tên không?
-3. Key được tham chiếu **có tồn tại** không?
-4. Pod/Deployment tham chiếu đúng `secretKeyRef` hoặc volume chưa?
-5. Events có lỗi mount/key/permission nào?
-6. ServiceAccount, admission, CSI/external controller có hoạt động đúng không?
+1. Is the Pod in the right cluster and namespace?
+2. Does the Secret **exist** with the exact name?
+3. Does the referenced key **exist**?
+4. Do the Pod/Deployment reference the exact `secretKeyRef` or volume?
+5. Do Events report mount, key, or permission errors?
+6. Are the ServiceAccount, admission, and CSI/external controllers working properly?
 
-Các câu này thường có thể trả lời từ **metadata, Pod spec, Events và controller status**.
+These questions can almost always be answered from **metadata, Pod specs, Events, and controller statuses**.
 
-### 6.2. Những lệnh nên tránh đưa output vào ticket
+### 6.2. Commands Whose Output Must Not Be Pasted into Tickets
 
 ~~~bash
-# DỄ LÀM LỘ DỮ LIỆU — không chạy rồi chia sẻ output:
+# HIGH LEAK RISK — do not run and share output:
 # kubectl -n demo get secret payments-runtime-credentials -o yaml
 # kubectl -n demo get secret payments-runtime-credentials -o json
 # kubectl -n demo get secret payments-runtime-credentials \
@@ -534,56 +534,56 @@ Các câu này thường có thể trả lời từ **metadata, Pod spec, Events
 # kubectl -n demo exec pod/payments-api-xyz -- cat /var/run/secrets/.../token
 ~~~
 
-**Base64 trong output vẫn là dữ liệu bí mật.** Copy nó vào ticket/Slack/chat là một lần phát tán có thể khai thác được.
+**Base64 in output is still secret data.** Pasting it into tickets, Slack, or chat is an exploitable leak.
 
-Ngoài ra, `kubectl get secret -o yaml` có thể hiển thị annotations/metadata. Không dùng nó làm bước chẩn đoán mặc định chỉ để kiểm tra "Secret tồn tại không".
+In addition, `kubectl get secret -o yaml` exposes annotations/metadata. Never use it as a default check merely to see "if a Secret exists."
 
-### 6.3. Các lệnh kiểm tra tương đối an toàn
+### 6.3. Relatively Safe Inspection Commands
 
-Trong namespace `demo`, tên Secret `payments-runtime-credentials`:
+In namespace `demo`, Secret `payments-runtime-credentials`:
 
 ~~~bash
-# Xác định context và namespace.
+# Confirm context and namespace.
 kubectl config current-context
 kubectl get namespace demo
 
-# Kiểm tra Secret có tồn tại, không xuất trường data.
+# Check Secret existence without printing data.
 kubectl -n demo get secret payments-runtime-credentials \
   -o custom-columns=NAME:.metadata.name,TYPE:.type
 
-# Xác minh tên Deployment, số replica và trạng thái; không lấy Secret.data.
+# Verify Deployment name, replicas, and status; never fetch Secret.data.
 kubectl -n demo get deployment payments-api
 kubectl -n demo get pods -l app=payments-api -o wide
 
-# Xem các điều kiện/Events của một Pod cụ thể.
-kubectl -n demo describe pod TEN_POD
+# Inspect conditions/Events for a specific Pod.
+kubectl -n demo describe pod POD_NAME
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-**Nhắc lại:** `describe pod` có thể chứa image, biến môi trường khai báo trực tiếp và thông tin metadata; trong môi trường thật cần **review/redact output** trước khi chia sẻ. Nó không an toàn tuyệt đối nếu Pod spec đã chứa credential rõ trong `env.value`.
+**Reminder:** `describe pod` shows images, inline env vars, and metadata; in real environments, **review/redact outputs** before sharing. It is unsafe if the Pod spec contains plaintext secrets in `env.value`.
 
-### 6.4. Kiểm tra key có tồn tại mà không xuất value
+### 6.4. Checking Key Existence Without Printing Values
 
-Trong một số tình huống, `kubectl describe secret` hiển thị **tên key và số byte**, không hiển thị giá trị `data` như `get secret -o yaml`. Tuy vậy, metadata/tên key vẫn có thể nhạy cảm, output thay đổi theo phiên bản và chính sách. Chỉ sử dụng trong terminal tin cậy, không chia sẻ trực tiếp.
+In many cases, `kubectl describe secret` prints **key names and byte lengths** without printing `data` values like `get secret -o yaml`. Still, key names and metadata can be sensitive, and output formats can vary by version and policy. Run only in trusted terminals and do not share raw output blindly.
 
-Phương án khác là API truy vấn có **JSONPath giới hạn đúng tên trường**:
+Alternatively, query with **strictly scoped JSONPath fields**:
 
 ~~~bash
-# Chỉ xuất tên Secret và type.
+# Print only Secret name and type.
 kubectl -n demo get secret payments-runtime-credentials \
   -o jsonpath='{.metadata.name}{"\t"}{.type}{"\n"}'
 ~~~
 
-Để xác minh một key bắt buộc có tồn tại **mà không in value**, một script có quyền đọc Secret có thể kiểm tra sự hiện diện trong `data` và chỉ trả `present/absent`. **Không in object/giá trị trong lỗi, không log raw API response.** Script phải được kiểm thử và review, không nên ứng biến bằng `kubectl get secret -o json` rồi copy raw JSON vào công cụ phân tích bên ngoài.
+To check whether a required key exists **without printing its value**, an authorized script can verify key presence in `data` and output only `present`/`absent`. **Never print objects or values in errors, and never log raw API responses.** Scripts must be reviewed and tested rather than improvising `kubectl get secret -o json` and pasting raw JSON into external analyzers.
 
-### 6.5. Kiểm tra references trong Pod spec
+### 6.5. Checking References in Pod Specs
 
 ~~~bash
 kubectl -n demo get deployment payments-api -o yaml
-kubectl -n demo describe pod TEN_POD
+kubectl -n demo describe pod POD_NAME
 ~~~
 
-**Chỉ xem hoặc chia sẻ nếu đã xác minh manifest không nhúng secret rõ**. Một Deployment tham chiếu Secret bằng:
+**View or share only after confirming manifests do not embed plaintext secrets.** A Deployment referencing a Secret via:
 
 ~~~yaml
 env:
@@ -594,51 +594,51 @@ env:
         key: client-token
 ~~~
 
-thường cho biết **tên** mà không hiện giá trị. Nhưng nếu Deployment dùng:
+shows only **names**, not values. Conversely, if a Deployment uses:
 
 ~~~yaml
-# ANTI-PATTERN — giá trị giả; không áp dụng với secret thật.
+# ANTI-PATTERN — dummy value; never use with real secrets.
 env:
   - name: PAYMENT_API_TOKEN
     value: TRAINING_PLACEHOLDER_NOT_A_TOKEN
 ~~~
 
-thì `get deployment -o yaml` đã chứa dữ liệu rõ và có thể lộ trong support bundle.
+then `get deployment -o yaml` already holds plaintext data and can leak in support bundles.
 
-### 6.6. Lỗi phổ biến khi Secret thiếu
+### 6.6. Common Missing-Secret Failures
 
-| Triệu chứng | Nguyên nhân có thể | Chẩn đoán không cần xem value |
+| Symptom | Possible Cause | Diagnosis Without Viewing Values |
 | --- | --- | --- |
-| `CreateContainerConfigError` | `secretKeyRef` trỏ Secret/key không tồn tại | `describe pod`, Events, metadata Secret, tham chiếu Pod |
-| `FailedMount` | Secret volume không có, items key sai, driver CSI lỗi | Pod Events, tên Secret, volume spec, CSI controller status |
-| `ImagePullBackOff` | Registry credential/`imagePullSecret` sai hoặc image thiếu | Pod Events, tên `imagePullSecrets`, registry permissions; tránh in docker config |
-| App Running nhưng HTTP 401/403 | Secret có thể sai/hết hạn/không đúng scope | Provider error code, config revision, credential ID không nhạy cảm, rotation history |
-| Pod mới nhận token, Pod cũ không | Env snapshot hoặc reload khác nhau | Pod UID, rollout history, Secret revision metadata (nếu được phép) |
-| `kubectl get secret` bị Forbidden | RBAC không cho đọc Secret | `kubectl auth can-i get secrets`, liên hệ owner có thẩm quyền |
-| Key tồn tại nhưng app không thấy | Tên env, mountPath, permissions, app config | Pod spec, redacted app logs, file existence/permissions không đọc nội dung |
+| `CreateContainerConfigError` | `secretKeyRef` points to missing Secret/key | `describe pod`, Events, Secret metadata, Pod references |
+| `FailedMount` | Secret volume missing, wrong `items` key, CSI driver error | Pod Events, Secret name, volume spec, CSI controller status |
+| `ImagePullBackOff` | Wrong registry credential/`imagePullSecret` or missing image | Pod Events, `imagePullSecrets` name, registry permissions; avoid printing docker config |
+| App Running yet HTTP 401/403 | Wrong/expired/under-scoped Secret | Provider error code, config revision, non-sensitive credential ID, rotation history |
+| New Pods have token, old Pods do not | Env snapshot vs. reload differences | Pod UID, rollout history, Secret revision metadata (if permitted) |
+| `kubectl get secret` returns `Forbidden` | RBAC forbids reading Secrets | `kubectl auth can-i get secrets`, contact authorized owner |
+| Key exists yet app doesn't see it | Wrong env name, `mountPath`, permissions, or app config | Pod spec, redacted app logs, file existence/permissions without reading content |
 
-**Không cần đưa token thật vào log để chứng minh authentication failure.** Provider thường có mã lỗi hoặc request ID giúp đối chiếu tại hệ thống sở hữu credential.
+**You never need to put real tokens into logs to prove authentication failures.** Providers typically return error codes or request IDs usable for correlation at the issuing system.
 
-### 6.7. `kubectl exec`/`debug` là quyền mạnh
+### 6.7. `kubectl exec` / `debug` Are High-Privilege Actions
 
-Người có quyền `exec` vào container mang credential có thể xem:
+Anyone allowed to `exec` into a container holding credentials can inspect:
 
-- Biến môi trường của tiến trình trong phạm vi quyền OS.
-- File Secret đã mount.
-- Một số process metadata/crash dump/cache nếu có quyền.
+- Process environment variables within OS permissions.
+- Mounted Secret files.
+- Process metadata, crash dumps, or caches if accessible.
 
-Ephemeral debug container cũng cần được quản trị vì nó có thể tăng khả năng quan sát/tác động trong Pod theo cấu hình/runtime. **Không cài công cụ debug bừa vào Pod production** hoặc chuyển file Secret ra ngoài để "kiểm tra nhanh".
+Ephemeral debug containers must also be governed because they expand inspection and execution power inside Pods depending on runtime configuration. **Never install ad-hoc debug tools in production Pods** or copy Secret files out for a "quick check."
 
-Khi cần debug, ưu tiên:
+When debugging, prefer:
 
-1. Status/Events an toàn.
-2. Telemetry có redaction.
-3. Kiểm tra existence, size, quyền và hash revision **không phái sinh trực tiếp từ secret yếu**.
-4. Quy trình break-glass có audit và thời hạn khi thật sự phải xem dữ liệu.
+1. Safe Status and Events.
+2. Redacted telemetry.
+3. Checks of existence, byte size, permissions, and revision hashes **not derived directly from weak secrets**.
+4. Audited, time-bound break-glass procedures when viewing values is unavoidable.
 
-## 7. Secret khi đi vào Pod: env, volume và các đường rò rỉ còn lại
+## 7. Secrets Entering Pods: `env`, Volumes, and Remaining Leak Paths
 
-### 7.1. Truyền một key qua env
+### 7.1. Injecting a Single Key via `env`
 
 ~~~yaml
 env:
@@ -650,9 +650,9 @@ env:
         optional: false
 ~~~
 
-**Ưu điểm:** đơn giản với ứng dụng dùng environment. **Rủi ro:** ứng dụng có thể in environment, thư viện debug có thể chụp config, child process kế thừa env, thao tác `exec env` có thể tiết lộ giá trị. Env được nạp khi **container khởi tạo**; đổi Secret không cập nhật environment của tiến trình đang chạy.
+**Pros:** simple for apps expecting environment variables. **Risks:** apps may dump env vars, debug libraries may capture config, child processes inherit env, and `exec env` reveals values. Env is frozen at **container creation**; updating the Secret does not change running process environments.
 
-### 7.2. Dùng `envFrom.secretRef`
+### 7.2. Using `envFrom.secretRef`
 
 ~~~yaml
 envFrom:
@@ -661,11 +661,11 @@ envFrom:
       name: payments-runtime-credentials
 ~~~
 
-Điều này có thể đưa **nhiều key** Secret thành environment variables. Chỉ nên dùng nếu ứng dụng thực sự cần bộ key đó. `envFrom` quá rộng làm tăng số credential mà container có thể đọc và in nhầm. Khi một tên key không hợp lệ làm biến môi trường theo quy tắc runtime, Pod có thể báo Event hoặc bỏ qua key; cần kiểm tra hướng dẫn phiên bản cluster.
+This turns **multiple Secret keys** into environment variables. Use it only if the application genuinely needs that set of keys. Broad `envFrom` expands the credentials a container can read and accidentally print. If any key name is invalid as an environment variable under runtime rules, the Pod may emit an Event or skip the key; verify cluster version behavior.
 
-**Ưu tiên chọn đúng key bằng `secretKeyRef`** khi chỉ cần một hay hai credential, thay vì inject toàn bộ Secret.
+**Prefer selecting exact keys with `secretKeyRef`** when only one or two credentials are needed instead of injecting entire Secrets.
 
-### 7.3. Mount Secret làm file
+### 7.3. Mounting Secrets as Files
 
 ~~~yaml
 spec:
@@ -685,126 +685,126 @@ spec:
             path: client-token
 ~~~
 
-Container có thể đọc file `/run/credentials/client-token` theo quyền được cấp. Cách này:
+The container reads `/run/credentials/client-token` per granted permissions. This approach:
 
-- Tránh phải đưa secret vào **environment** khi SDK/app hỗ trợ đọc file.
-- Cho phép giới hạn key bằng `items`.
-- Dễ phân quyền file và giới hạn mount vào đúng container cần thiết.
-- Nhưng **không chống được** một tiến trình/attacker trong container có quyền đọc file; credential vẫn tồn tại tại runtime.
+- Avoids placing secrets in the **environment** when SDKs/apps support reading files.
+- Allows scoping keys via `items`.
+- Simplifies file permissions and mounting strictly into needed containers.
+- Yet **cannot stop** a process or attacker inside the container with file read rights; the credential still lives at runtime.
 
-**Không ghi nội dung file ra stdout/stderr**, không gửi nó theo `kubectl cp` hoặc đính kèm support bundle nếu không có nhu cầu và quyền phù hợp.
+**Never print file contents to stdout/stderr**, transfer them via `kubectl cp`, or attach them to support bundles without strict need and authorization.
 
-### 7.4. Cập nhật Secret và `subPath`
+### 7.4. Secret Updates and `subPath`
 
-Secret volume mount thông thường có thể được kubelet cập nhật sau một khoảng trễ khi Secret thay đổi. Ứng dụng phải **đọc lại/reload**, và không có cam kết cập nhật tức thì. Secret volume được mount qua `subPath` **không nhận các cập nhật tự động** theo cùng cách.
+Standard Secret volume mounts can be updated by kubelet after a delay when the Secret changes. Applications must **re-read/reload**, and updates are never synchronous. Secret volumes mounted via `subPath` **do not receive automatic updates** in the same way.
 
-Ngược lại, env từ `secretKeyRef`/`envFrom` là snapshot tại lúc tạo container. Một quy trình rotation đáng tin phải xác nhận:
+Conversely, env from `secretKeyRef`/`envFrom` is a snapshot at container startup. A reliable rotation workflow verifies:
 
-1. Credential mới đã có tại nguồn cấp.
-2. Secret object/volume/env được cập nhật theo đường đi của ứng dụng.
-3. Ứng dụng đã **thực sự dùng** credential mới.
-4. Credential cũ được thu hồi theo thời điểm bảo đảm không gây gián đoạn không cần thiết.
+1. The new credential exists at the issuing source.
+2. Secret objects/volumes/env are updated according to the app's consumption path.
+3. The application **actively uses** the new credential.
+4. The old credential is revoked at a moment ensuring zero unnecessary disruption.
 
-### 7.5. Image pull credentials cũng là Secret
+### 7.5. Image Pull Credentials Are Also Secrets
 
-Khi dùng `imagePullSecrets`, token registry có thể được Kubernetes dùng để kéo image. Nó không nhất thiết xuất hiện trong env của container ứng dụng, nhưng vẫn là credential và cần:
+With `imagePullSecrets`, registry tokens are used by kubelet to pull images. They do not appear inside application container env automatically, yet they remain credentials requiring:
 
-- Quyền registry hẹp.
-- Rotation theo provider.
-- Namespace và ServiceAccount/Pod reference đúng.
-- Không xuất `.dockerconfigjson` ra log/manifest render.
-- Không dùng Docker login làm để lộ password trên dòng lệnh hoặc cache không bảo vệ.
+- Narrow registry permissions.
+- Provider-managed rotation.
+- Matching namespace and ServiceAccount/Pod references.
+- Keeping `.dockerconfigjson` out of logs and rendered manifests.
+- Avoiding `docker login` commands that leak passwords on command lines or unsecured caches.
 
-### 7.6. Secret không phải lựa chọn duy nhất
+### 7.6. Secrets Are Not the Only Option
 
-Đối với ứng dụng chạy trong cloud, có thể dùng **workload identity/federation** để lấy quyền truy cập ngắn hạn theo danh tính workload thay cho secret tĩnh lưu trong Kubernetes, nếu dịch vụ/SDK hỗ trợ. Một số hệ thống dùng Secret Store CSI driver hoặc external secret controller để phân phối credential từ vault/secret manager.
+For cloud-hosted apps, **workload identity/federation** can grant short-lived access tied to workload identity instead of static Secrets in Kubernetes, if supported by services and SDKs. Other platforms use the Secrets Store CSI driver or external secret controllers to deliver credentials from vaults/secret managers.
 
-**Những cách này giảm chỗ lưu credential lâu dài nhưng không loại bỏ hoàn toàn bí mật/runtime credentials.** Quyền identity, token được cấp, CSI mounts và application logs vẫn cần bảo vệ.
+**These methods reduce long-lived credential storage yet do not eliminate runtime secrets entirely.** Identity permissions, issued tokens, CSI mounts, and application logs still require protection.
 
-## 8. CI/GitOps an toàn: tham chiếu + cấp quyền ngoài repository
+## 8. Secure CI/GitOps: References in Repo + Provisioning Outside Repo
 
-### 8.1. Kiến trúc mục tiêu
+### 8.1. Target Architecture
 
 ~~~mermaid
 flowchart LR
-    G["Git: Deployment, Secret name/key, policy"] --> CD["GitOps / CI có quyền hạn tối thiểu"]
-    SM["Secret manager: credential thật"] --> SC["Secret sync / CSI / workload identity"]
-    SC --> KS["Kubernetes Secret hoặc runtime mount"]
-    CD --> DP["Deployment Pod template chỉ chứa reference"]
-    DP --> PO["Pod mới"]
+    G["Git: Deployment, Secret name/key, policy"] --> CD["Least-privilege GitOps / CI"]
+    SM["Secret manager: real credentials"] --> SC["Secret sync / CSI / workload identity"]
+    SC --> KS["Kubernetes Secret or runtime mount"]
+    CD --> DP["Deployment Pod template holds reference only"]
+    DP --> PO["New Pods"]
     KS --> PO
-    PO --> APP["Ứng dụng dùng credential"]
-    PO -. "Không log value" .-> L["Telemetry chỉ có metadata/redaction"]
+    PO --> APP["Application consumes credential"]
+    PO -. "Never log values" .-> L["Telemetry holds metadata/redaction only"]
 ~~~
 
-**Nguyên tắc:** Giá trị thật không cần nằm trong Git, Helm values hoặc rendered Deployment, nếu ứng dụng chỉ tham chiếu một Secret được cấp độc lập.
+**Principle:** real values never need to be stored in Git, Helm values, or rendered Deployments if the application simply references an independently provisioned Secret.
 
-### 8.2. External Secret tham chiếu nguồn ngoài
+### 8.2. External Secrets Referencing External Stores
 
-Một số tổ chức dùng một custom resource kiểu **ExternalSecret** để mô tả:
+Some organizations use a custom resource such as **`ExternalSecret`** to describe:
 
-- Tên Secret sẽ được tạo trong namespace.
-- Secret store/provider được phép đọc.
-- Tên/định danh key trong secret manager.
-- Quy tắc đồng bộ và thời gian refresh.
+- The name of the Secret to be created in the namespace.
+- The authorized secret store/provider to read from.
+- The key name/identifier inside the secret manager.
+- Sync rules and refresh intervals.
 
-**Không có một YAML ExternalSecret duy nhất phù hợp mọi cluster:** CRD, API version, provider, policy và auth phụ thuộc operator đã cài. Không tự apply CRD giả vào production. Hãy xác minh schema bằng `kubectl api-resources`/`kubectl explain` hoặc tài liệu của operator đang dùng.
+**No single `ExternalSecret` YAML fits every cluster:** CRDs, API versions, providers, policies, and authentication depend on the installed operator. Never apply dummy CRDs blindly to production. Verify schemas using `kubectl api-resources`/`kubectl explain` or your operator's documentation.
 
-Điều quan trọng để chống rò rỉ là object GitOps thường chỉ chứa **reference tới remote key**, trong khi controller có danh tính được cấp phép và đồng bộ giá trị trực tiếp tới đích. Remote key name có thể tiết lộ metadata và vẫn cần review, nhưng không phải credential.
+Crucially for leak prevention, the GitOps object typically holds only a **reference to the remote key**, while the controller uses its authorized identity to sync values directly to the target. Remote key names can reveal metadata and still require review, yet they are not credentials.
 
-### 8.3. Hợp đồng triển khai theo thứ tự
+### 8.3. Ordered Deployment Contract
 
-| Giai đoạn | Điều kiện cần xác minh | Nguy cơ nếu bỏ qua |
+| Stage | Conditions to Verify | Risk if Skipped |
 | --- | --- | --- |
-| Trước build | Repo/PR không chứa credential rõ | Secret vào Git history |
-| Build | Không copy secret vào image/layer/cache | Credential tồn tại trong image registry |
-| Render | Chart/Kustomize chỉ kết xuất references, không in plaintext | Secret trong build log/artifact |
-| Provision | Secret manager/sync/identity cấp quyền đúng namespace | Pod lỗi hoặc controller quá quyền |
-| Deploy | Pod tham chiếu đúng Secret name/key, không in value | Lỗi `CreateContainerConfigError` hoặc lộ dữ liệu |
-| Observe | Logs/metrics chỉ có metadata, redaction được kiểm thử | Token lọt vào logging backend |
-| Rotate | App nhận credential mới, old credential được revoke | Outage hoặc token cũ vẫn dùng được |
+| Pre-build | Repo/PR contains no plaintext credentials | Secrets enter Git history |
+| Build | No secrets copied into images/layers/caches | Credentials persist in image registry |
+| Render | Charts/Kustomize output only references, never plaintext | Secrets in build logs/artifacts |
+| Provision | Secret manager/sync/identity grants rights to exact namespace | Pod errors or over-privileged controller |
+| Deploy | Pods reference exact Secret name/key without printing values | `CreateContainerConfigError` or data leak |
+| Observe | Logs/metrics hold metadata only; redaction tested | Tokens leak into logging backend |
+| Rotate | App adopts new credential; old credential is revoked | Outage or old token remains usable |
 
-### 8.4. GitOps có thể làm thay đổi quay lại
+### 8.4. GitOps Can Revert Manual Changes
 
-Nếu bạn tạo hoặc chỉnh Secret/Deployment bằng `kubectl` trực tiếp nhưng GitOps controller đang quản lý chúng, thay đổi có thể bị reconcile về trạng thái trong Git. Trước khi sửa:
+If you create or edit a Secret/Deployment directly with `kubectl` while a GitOps controller manages them, reconciliation may revert your change back to Git state. Before modifying:
 
-1. Xác định **source of truth** và owner.
-2. Cập nhật reference/remote secret tại đúng hệ thống.
-3. Kiểm tra quyền decrypt/sync.
-4. Đảm bảo các Pod mới/reload nhận đúng version.
-5. Giám sát health của ứng dụng và khả năng xác thực với backend.
+1. Identify the **source of truth** and owner.
+2. Update references or remote secrets in the authoritative system.
+3. Verify decrypt/sync permissions.
+4. Ensure new/reloaded Pods pick up the right version.
+5. Monitor application health and backend authentication.
 
-**Không lặp đi lặp lại lệnh sửa tay Secret** để chạy đua với GitOps. Điều này vừa khó audit vừa dễ dẫn đến lỗi rotation.
+**Never repeatedly hand-patch Secrets** in a race against GitOps reconciliation. That complicates auditing and easily causes rotation errors.
 
-## 9. Bảo vệ audit logs, support bundles và công cụ chẩn đoán
+## 9. Protecting Audit Logs, Support Bundles, and Diagnostic Tools
 
-### 9.1. Kubernetes audit có thể chứa request/response body
+### 9.1. Kubernetes Audits Can Capture Request/Response Bodies
 
-Kubernetes audit policy có các cấp ghi nhận khác nhau. Ở mức ghi **nội dung request/response** như `RequestResponse`, thao tác tạo/cập nhật/đọc Secret có thể dẫn tới việc log chứa dữ liệu Secret, tùy audit policy, pipeline và các thành phần liên quan.
+Kubernetes audit policies support different recording levels. At levels capturing **request/response payloads** such as `RequestResponse`, Secret creation, update, or read operations can cause audit logs to record Secret data, depending on the audit policy, pipeline, and related components.
 
-**Không giả định "đã dùng Secret nên audit log chỉ thấy tên"**. Với object nhạy cảm:
+**Never assume "because it's a Secret, audit logs record only its name."** For sensitive objects:
 
-- Xây audit policy giảm thiểu hoặc loại trừ **request/response body** cho Secrets theo yêu cầu và khả năng nền tảng.
-- Bảo vệ quyền xem audit backend, thời gian lưu, encryption và truy xuất.
-- Cân bằng nhu cầu điều tra `ai đã làm gì` với việc không thu thập credential.
-- Kiểm tra admission/webhook/proxy có log object thô hay không.
+- Craft audit policies minimizing or excluding **request/response bodies** for Secrets per requirements and platform capabilities.
+- Protect read access, retention, encryption, and querying on the audit backend.
+- Balance investigating `who did what` against avoiding credential collection.
+- Check whether admission controllers, webhooks, or proxies log raw objects.
 
-Ở managed Kubernetes, mức truy cập và policy audit có thể do provider quản lý; cần kiểm tra cấu hình được tổ chức hỗ trợ thay vì suy đoán.
+In managed Kubernetes, audit access and policies may be provider-managed; verify your organization's supported configuration rather than guessing.
 
-### 9.2. Events không phải nơi để ghi token
+### 9.2. Events Are Not a Place for Logging Tokens
 
-Kubernetes Events thường dùng để báo lỗi schedule, image, mount, probe, RBAC... Không nên đưa dữ liệu mật vào:
+Kubernetes Events typically report scheduling, image, mount, probe, and RBAC errors. Never put secret data into:
 
-- Message của Events tự tạo từ operator/controller.
-- Annotation/label được bộ công cụ chẩn đoán thu thập.
-- Logs của webhook, controller, CSI/secret sync.
-- Thông báo lỗi trả về cho client khi Secret resolution thất bại.
+- Event messages emitted by custom operators/controllers.
+- Annotations or labels collected by diagnostic tools.
+- Logs of webhooks, controllers, or CSI/secret-sync components.
+- Error messages returned to clients when Secret resolution fails.
 
-Thông báo tốt chỉ cho biết: `secretRef missing`, `key not found`, `permission denied`, `provider authentication failed` và **định danh correlation an toàn**; không in giá trị secret.
+Good messages report only: `secretRef missing`, `key not found`, `permission denied`, `provider authentication failed`, plus a **safe correlation identifier**—never secret values.
 
-### 9.3. Support bundle cần allowlist rõ
+### 9.3. Support Bundles Need Explicit Allowlists
 
-Một bộ chẩn đoán Kubernetes có thể gồm:
+A Kubernetes diagnostic bundle might include:
 
 - `kubectl describe nodes/pods`.
 - Pod/deployment manifests.
@@ -814,63 +814,63 @@ Một bộ chẩn đoán Kubernetes có thể gồm:
 - Configuration snapshots.
 - `kubectl get ... -A -o yaml`.
 
-Nếu công cụ tự thu thập **Secrets, config values, environment, raw HTTP headers, database URLs hoặc crash dumps**, bundle có thể là một kho credential. Trước khi gửi bundle cho vendor:
+If a collector sweeps up **Secrets, config values, environments, raw HTTP headers, database URLs, or crash dumps**, the bundle becomes a credential trove. Before sending a bundle to a vendor:
 
-1. Dùng bộ thu thập **allowlist** loại resource `Secret` và trường dữ liệu nhạy cảm.
-2. Redact thông tin từ Pod spec nếu `env.value` có token rõ.
-3. Kiểm tra cả logs, annotations và embedded manifests.
-4. Chỉ lưu file trong nơi bảo vệ, với retention ngắn và người nhận xác định.
-5. Có người review nội dung đã redact trước khi export.
-6. Nếu phát hiện Secret đã lộ trong bundle, xử lý như incident và thu hồi credential tương ứng.
+1. Configure collectors to **allowlist** resources, excluding `Secret` and sensitive fields.
+2. Redact `env.value` tokens from Pod specs if any plaintext slipped in.
+3. Inspect logs, annotations, and embedded manifests.
+4. Store bundles only in protected locations with short retention and identified recipients.
+5. Have a reviewer check redacted outputs before export.
+6. If a Secret slipped into an exported bundle, treat it as an incident and revoke the credential.
 
-### 9.4. Không dùng hash thô của password yếu để "ẩn" password
+### 9.4. Do Not Use Raw Hashes of Weak Passwords to "Hide" Passwords
 
-Một số người muốn thay secret bằng `SHA-256(secret)` rồi in hash để so sánh phiên bản. Với mật khẩu/secret có entropy thấp hoặc format dễ đoán, hash công khai có thể hỗ trợ **tấn công đoán giá trị offline**. Hơn nữa hash cố định có thể liên kết các lần dùng cùng secret.
+Some people replace a secret with `SHA-256(secret)` and print the hash to compare versions. For low-entropy or predictable passwords/secrets, a published hash enables **offline guessing attacks**. Moreover, fixed hashes allow correlating uses of the same secret.
 
-Nếu cần theo dõi cấu hình đã thay đổi hay chưa, hãy dùng:
+To track configuration changes, use instead:
 
-- **Version ID** của secret manager, không chứa giá trị.
-- Deployment revision/Pod template annotation **không phái sinh trực tiếp từ secret yếu**.
-- Metadata thời gian/actor/rotation event được kiểm soát.
-- Chỉ số `credential_active_version` giả lập bằng ID không nhạy cảm do hệ thống cấp.
+- **Version IDs** issued by the secret manager, containing no secret material.
+- Deployment revisions / Pod template annotations **not derived directly from weak secrets**.
+- Controlled timestamps, actors, and rotation event metadata.
+- Metrics like `credential_active_version` populated with non-sensitive system-assigned IDs.
 
-Không in checksum thô của credential thật vào public metric để "tránh in plaintext".
+Never emit raw checksums of real credentials to public metrics just to "avoid printing plaintext."
 
-## 10. Ứng phó khi phát hiện bí mật đã xuất hiện ở bề mặt không được phép
+## 10. Responding When a Secret Appears on an Unauthorized Surface
 
-### 10.1. Đầu tiên: giảm thời gian credential còn có hiệu lực
+### 10.1. First: Cut the Credential's Remaining Lifetime
 
-Giả sử một người phát hiện bearer token thật trong CI log. **Không copy token vào ticket** để minh họa; thay bằng tên credential, khoảng thời gian và vị trí được bảo vệ.
+Suppose someone spots a real bearer token in a CI log. **Never copy the token into the ticket** for illustration; record only the credential name, timeframe, and protected log location.
 
-Ưu tiên:
+Prioritize:
 
-1. **Thông báo đội security/on-call và owner** của credential theo kênh sự cố được phê duyệt.
-2. Xác định token có quyền gì, TTL bao lâu, nguồn cấp nào và các hệ thống bị ảnh hưởng.
-3. **Revoke/disable/rotate** credential theo mức độ khẩn cấp và runbook ứng dụng; phối hợp để tránh outage không cần thiết.
-4. Thu hẹp ACL và truy cập đối với log/artifact/repo đang chứa giá trị, hạn chế bản copy mới.
-5. Xem audit/provider activity để phát hiện dấu hiệu lạm dụng.
-6. Triển khai credential mới qua kênh an toàn, quan sát health và backend auth.
-7. Dọn nội dung bị lộ ở Git history/artifact/log/bundle theo chính sách, nhưng **không coi dọn là thay thế revoke**.
+1. **Notify security/on-call and the credential owner** through approved incident channels.
+2. Identify the token's permissions, TTL, issuing source, and affected systems.
+3. **Revoke/disable/rotate** the credential per urgency and application runbook, coordinating to prevent avoidable outages.
+4. Tighten ACLs and access on the logs/artifacts/repos holding the value to stop further copying.
+5. Review audit/provider logs for signs of misuse.
+6. Deploy the new credential over a secure channel; monitor health and backend auth.
+7. Purge exposed content from Git history/artifacts/logs/bundles per policy, **never treating cleanup as a substitute for revocation**.
 
-### 10.2. Phân loại phạm vi phơi nhiễm
+### 10.2. Classifying Exposure Scope
 
-| Nơi phát hiện | Cần kiểm tra thêm | Điều không nên làm |
+| Where Found | Additional Checks Needed | What Not to Do |
 | --- | --- | --- |
-| Git commit/PR | Branch/tag/fork/clone/mirror, CI đã chạy theo commit, commit history | Chỉ tạo commit xóa dòng rồi tuyên bố an toàn |
-| CI log | Quyền xem job, artifact/cache, runner, debug/xtrace, retention | Chụp màn hình log chứa token gửi chat nhóm |
-| Rendered manifest | Helm/Kustomize output, artifact, release record, GitOps logs | Đưa toàn bộ `helm template` vào issue |
-| Pod log | Aggregation backend, export/dashboards, log retention, logger code | Tiếp tục bật debug để tái hiện bằng token thật |
-| `kubectl` output | Terminal recording, screen share, clipboard, shell history, ticket | Copy `Secret.data` vào công cụ phân tích công khai |
-| Support bundle | File được gửi cho ai, bản backup của vendor, link chia sẻ | Giả định bundle an toàn vì tạo bởi tool nội bộ |
-| Image layer | Registry, build cache, mirrors, deployed digests | Chỉ sửa Dockerfile mà không rotate và làm sạch artifact |
+| Git commit/PR | Branches/tags/forks/clones/mirrors, CI runs on commit, commit history | Simply commit a line deletion and declare it safe |
+| CI logs | Job viewers, artifacts/caches, runners, debug/xtrace, retention | Screenshot logs containing tokens into team chat |
+| Rendered manifests | Helm/Kustomize outputs, artifacts, release records, GitOps logs | Paste full `helm template` output into issues |
+| Pod logs | Aggregation backends, exports/dashboards, retention, logger code | Keep debug mode enabled to reproduce with real tokens |
+| `kubectl` output | Terminal recordings, screen shares, clipboards, shell history, tickets | Paste `Secret.data` into public analysis tools |
+| Support bundles | Recipients, vendor backups, share links | Assume bundles are safe because an internal tool built them |
+| Image layers | Registries, build caches, mirrors, deployed digests | Edit the Dockerfile without rotating and purging artifacts |
 
-### 10.3. Không gây thêm rò rỉ trong quá trình điều tra
+### 10.3. Avoid Causing Secondary Leaks During Investigation
 
-Một mẫu báo cáo sự cố **không chứa giá trị secret**:
+Example incident report template **containing zero secret values**:
 
 ~~~text
 Incident: SEC-TRAINING-001
-Detected at: 2026-11-29T00:00:00Z (ví dụ minh họa)
+Detected at: 2026-11-29T00:00:00Z (illustrative example)
 Exposure surface: CI job log, deployment pipeline
 Affected credential: payment-provider-token / version-id-17
 Value: [NOT RECORDED]
@@ -882,49 +882,49 @@ Remediation: removed debug echo, added scanner and protected logs
 Next verification: post-rotation auth success and no recurrence
 ~~~
 
-**Khi chưa có bằng chứng**, không điền `no unauthorized request found` như một khẳng định đã điều tra xong; dùng trạng thái `under investigation` hoặc nêu giới hạn telemetry. Mẫu trên là dữ liệu giả chỉ để minh họa cấu trúc báo cáo.
+**When evidence is incomplete**, never write `no unauthorized request found` as if investigation is finished; mark `under investigation` or note telemetry limits. The template above uses dummy data solely to illustrate report structure.
 
-### 10.4. Xóa log hoặc rewrite history có giới hạn
+### 10.4. Log Deletion and History Rewriting Have Limits
 
-Xóa một file ở Git branch hiện tại có thể giảm nguy cơ cho người mới clone snapshot, nhưng **lịch sử cũ, forks, caches và mirrors** vẫn tồn tại. Rewriting history có thể tác động tới clone, commit references, PR, tags và audit chain; thực hiện theo quy trình security/repository admin.
+Removing a file from the current Git branch lowers risk for future clones, yet **old history, forks, caches, and mirrors** still exist. Rewriting history disrupts clones, commit references, PRs, tags, and audit chains; coordinate strictly with security and repository admins.
 
-Tương tự, yêu cầu nhà cung cấp log xóa bản chứa secret có thể cần thời gian và có bản sao backup/retention không xóa được ngay. **Chính sách ứng phó phải giả định giá trị đã rò có thể đã được sao chép**.
+Similarly, asking a log vendor to purge log records containing secrets takes time and may leave backups/retention copies untouched. **Incident policy must assume leaked values could already have been copied.**
 
-### 10.5. Rotation không chỉ là thay Secret object
+### 10.5. Rotation Is More Than Updating a Secret Object
 
-Một quy trình rotation đúng cần phối hợp:
+Proper rotation coordinates across layers:
 
 ~~~text
-Tạo credential mới tại provider
+Create new credential at provider
      ↓
-Phân phối vào Secret manager/Kubernetes đúng namespace
+Deliver to secret manager / Kubernetes in target namespace
      ↓
-Ứng dụng reload file hoặc rollout Pod mới nhận env
+App reloads files or rolls out new Pods to receive env
      ↓
-Kiểm tra ứng dụng dùng credential mới thành công
+Verify app authenticates cleanly with new credential
      ↓
-Thu hồi credential cũ theo runbook/scope/phụ thuộc
+Revoke old credential per runbook/scope/dependencies
      ↓
-Giám sát lỗi auth, backlog, retries và access audit
+Monitor auth errors, backlogs, retries, and access audits
 ~~~
 
-Trong incident nghiêm trọng, **revoke credential cũ ngay** có thể quan trọng hơn việc bảo toàn không gián đoạn; quyết định phải theo playbook/risk owner. Nếu hệ thống hỗ trợ giai đoạn **dual credential** an toàn, có thể dùng để chuyển tiếp không gián đoạn, nhưng không kéo dài vô hạn token cũ đã lộ.
+In severe incidents, **immediately revoking the old credential** may outweigh zero-downtime goals; follow the playbook and risk owner's call. If the system supports a safe **dual-credential** overlap, use it for seamless cutover—never extend an exposed token indefinitely.
 
-## 11. Thực hành lab: triển khai chỉ bằng tham chiếu và chẩn đoán không lộ token
+## 11. Hands-On Lab: Reference-Only Deployment and Non-Disclosing Diagnostics
 
-Lab **không dùng credential thật** và **không yêu cầu truy cập provider bên ngoài**. Bạn sẽ tạo một Secret từ file local chứa **chuỗi đào tạo vô hiệu**, tham chiếu nó trong một Pod, chỉ xác minh **biến có tồn tại** (không in giá trị), kiểm tra lỗi khi key thiếu và dọn đúng tài nguyên.
+This lab **uses zero real credentials** and **requires no external provider access**. You will create a Secret from a local file holding an **inert training string**, reference it in a Pod, verify only **presence** (never printing the value), inspect a missing-key error, and clean up properly.
 
-### 11.1. Điều kiện và phạm vi
+### 11.1. Prerequisites and Scope
 
-- Cluster lab, namespace `demo` đã được cấp phép sử dụng, quyền tạo Pod/Secret và đọc trạng thái.
-- Đã xác nhận kubeconfig/context trước mọi thao tác.
-- Không có Secret/Pod trùng tên được người khác sở hữu.
-- Lab dùng image BusyBox từ registry được cho phép; có thể cần điều chỉnh theo Pod Security Standards của tổ chức.
-- Không dùng môi trường production; không dùng token sandbox còn hiệu lực.
+- Lab cluster, authorized `demo` namespace, rights to create Pods/Secrets and read status.
+- Verified kubeconfig/context before every command.
+- No existing identically named Secret/Pod owned by others.
+- BusyBox image from an authorized registry; adjust for your organization's Pod Security Standards if needed.
+- Never use production environments or active sandbox tokens.
 
-### 11.2. Manifest Pod chỉ chứa Secret reference
+### 11.2. Pod Manifest Containing Only Secret References
 
-Lưu thành `secret-safe-demo.yaml`; đây là manifest **có thể lưu trong Git của lab** vì chỉ chứa reference và lệnh kiểm tra độ dài:
+Save as `secret-safe-demo.yaml`; this manifest **can safely live in a lab Git repo** because it contains only references and a length check:
 
 ~~~yaml
 apiVersion: v1
@@ -977,36 +977,36 @@ spec:
           drop: ["ALL"]
 ~~~
 
-**Mục tiêu code:** chỉ kiểm tra "có giá trị hay không" và in `credential present`, **không bao giờ in `$DEMO_TOKEN`**. Đây là kiểm tra sự hiện diện, **không xác nhận token hợp lệ về mặt nghiệp vụ**.
+**Code goal:** check only "is a value present?" and print `credential present`, **never printing `$DEMO_TOKEN`**. This tests presence, **not business-level token validity**.
 
-### 11.3. Tạo Secret chứa chuỗi giả ngoài manifest
+### 11.3. Create the Dummy Secret Outside the Manifest
 
-Trong shell local dành cho lab (ví dụ Bash) và namespace được phép:
+In your local lab shell (e.g., Bash) against the authorized namespace:
 
 ~~~bash
 kubectl config current-context
 kubectl cluster-info
 kubectl get namespace demo
 
-# Tạo file tạm ngoài Git bằng chuỗi giả, KHÔNG có quyền truy cập thật.
+# Create a temporary file outside Git with a dummy string, NO real permissions.
 umask 077
 printf '%s' 'TRAINING_ONLY_NO_REAL_PERMISSION' > ./demo-token-local.txt
 chmod 600 ./demo-token-local.txt
 
-# Chỉ làm với namespace lab; tạo Secret từ file không in nội dung.
+# Lab namespace only; create Secret from file without printing contents.
 kubectl -n demo create secret generic demo-safe-credential \
   --from-file=demo-token=./demo-token-local.txt
 
-# Xác minh chỉ metadata (không -o yaml).
+# Verify metadata only (no -o yaml).
 kubectl -n demo get secret demo-safe-credential \
   -o custom-columns=NAME:.metadata.name,TYPE:.type
 ~~~
 
-**Cảnh báo:** đường file `./demo-token-local.txt` phải ở **thư mục lab nằm ngoài repository Git** nếu bạn có thể. Trước khi chạy, kiểm tra không có file cùng tên cần giữ. Chuỗi trong ví dụ là dummy; **đừng thay bằng token thật để luyện tập**. Để thao tác với secret thật, hãy dùng secret manager hoặc quy trình cấp quyền được phê duyệt; không đặt credential thực trong shell command/history.
+**Warning:** `./demo-token-local.txt` should sit in a **lab directory outside any Git repository** whenever possible. Before running, verify no important file of the same name exists. The string above is dummy; **never swap in a real token for practice**. For real secrets, use a secret manager or approved provisioning workflow—never put real credentials in shell commands or history.
 
-File demo local có thể là bản sao trên disk; khi hoàn thành lab hãy dọn theo quy trình local. Không sao chép file đó vào Git hoặc upload như artifact.
+The local demo file creates a copy on disk; clean it up afterward per local hygiene. Never copy it to Git or upload it as an artifact.
 
-### 11.4. Tạo Pod và quan sát an toàn
+### 11.4. Create the Pod and Inspect Safely
 
 ~~~bash
 kubectl apply -f secret-safe-demo.yaml
@@ -1017,25 +1017,25 @@ kubectl -n demo describe pod secret-safe-demo
 kubectl -n demo logs pod/secret-safe-demo -c verifier --tail=10
 ~~~
 
-Log kỳ vọng:
+Expected log:
 
 ~~~text
 credential present; value intentionally suppressed
 ~~~
 
-Bạn **không cần** chạy:
+You **do not need** to run:
 
 ~~~bash
-# KHÔNG CHẠY / KHÔNG CHIA SẺ:
+# DO NOT RUN / DO NOT SHARE:
 # kubectl -n demo exec secret-safe-demo -- printenv DEMO_TOKEN
 # kubectl -n demo get secret demo-safe-credential -o yaml
 ~~~
 
-Các lệnh này có thể làm xuất giá trị, dù trong lab chỉ là chuỗi giả. Mục tiêu là luyện thói quen **không cần xem value vẫn điều tra được**.
+Those commands print the value, even though here it is dummy. The goal is building the habit of **troubleshooting without inspecting secret values**.
 
-### 11.5. Mô phỏng tham chiếu key không tồn tại
+### 11.5. Simulate a Nonexistent Key Reference
 
-**Không chỉnh Pod live để thay key**: nhiều trường của Pod spec không cho sửa trực tiếp. Nếu muốn thử lỗi, hãy tạo **bản Pod thứ hai** với tên `secret-missing-demo` và đổi key:
+**Do not edit the live Pod to swap keys**: many Pod spec fields are immutable. To test the failure, create a **second Pod** named `secret-missing-demo` with a mismatched key:
 
 ~~~yaml
 metadata:
@@ -1052,9 +1052,9 @@ spec:
               optional: false
 ~~~
 
-Đoạn trên là **trích đoạn hướng dẫn thay đổi so với manifest đầy đủ**; giữ các trường còn lại theo mẫu gốc trong file lab riêng `secret-missing-demo.yaml`.
+The snippet above **shows only the changed fields relative to the full manifest**; keep all other fields matching the base template in a separate lab file `secret-missing-demo.yaml`.
 
-Sau đó:
+Then run:
 
 ~~~bash
 kubectl apply -f secret-missing-demo.yaml
@@ -1063,62 +1063,62 @@ kubectl -n demo describe pod secret-missing-demo
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Kỳ vọng Pod có thể bị kẹt `CreateContainerConfigError` vì key bắt buộc không tồn tại. **Events và reference tên key thường đủ để giải thích**, không cần giải mã/print giá trị Secret.
+Expect the Pod to stay in `CreateContainerConfigError` because the required key does not exist. **Events and key name references are enough to diagnose it**, without decoding or printing Secret values.
 
-### 11.6. Dọn đúng tài nguyên lab
+### 11.6. Clean Up Only Your Lab Resources
 
 ~~~bash
-# Chỉ xóa hai Pod lab và một Secret giả do chính bạn đã tạo.
+# Delete only the two lab Pods and one dummy Secret you created.
 kubectl -n demo delete pod secret-safe-demo secret-missing-demo --ignore-not-found
 kubectl -n demo delete secret demo-safe-credential --ignore-not-found
 
-# Kiểm tra metadata của tài nguyên lab.
+# Verify metadata of lab resources.
 kubectl -n demo get pods -l app=secret-safe-demo
 ~~~
 
-Đối với **file local giả** `demo-token-local.txt`, hãy kiểm tra lại đúng path và nội dung là chuỗi lab trước khi xóa thủ công. Xóa file local thông thường **không đảm bảo xóa vật lý tuyệt đối** khỏi mọi filesystem/backup; đó cũng là lý do bài lab không dùng secret thật.
+For the **local dummy file** `demo-token-local.txt`, verify the exact path and dummy content before deleting it manually. Ordinary file deletion **does not guarantee physical erasure** across filesystems/backups, which is another reason this lab never uses real secrets.
 
-Không xóa namespace `demo` nếu namespace dùng chung; không chạy `kubectl delete secrets --all -A` hoặc dọn những Secret không do bạn sở hữu.
+Never delete the `demo` namespace if it is shared; never run `kubectl delete secrets --all -A` or clean up Secrets you do not own.
 
-## 12. Case study: token bị in ra khi Helm dry-run
+## 12. Case Study: Token Printed During Helm Dry-Run
 
-### 12.1. Bối cảnh
+### 12.1. Context
 
-Một nhóm triển khai `billing-api` bằng Helm. Repository không chứa token thật, nhưng pipeline lấy token từ secret manager rồi truyền vào chart để chart render Kubernetes Secret. Một thành viên bật `--dry-run --debug` để điều tra lỗi deploy. Bản render và debug output được ghi vào CI log có nhiều người xem.
+A team deploys `billing-api` with Helm. The Git repository holds no real tokens, yet the pipeline pulls a token from a secret manager and passes it into the chart so Helm renders a Kubernetes Secret. A member enables `--dry-run --debug` to investigate a deploy error. The rendered manifest and debug output are captured into widely readable CI logs.
 
 ~~~text
-Git repo: chart không chứa token
+Git repo: chart holds no tokens
      ↓
-CI lấy token thật
+CI fetches real token
      ↓
-Helm values chứa token tại runtime
+Helm values receive token at runtime
      ↓
-Helm render Secret object
+Helm renders Secret object
      ↓
-CI --debug in rendered manifest
+CI --debug prints rendered manifest
      ↓
-Credential xuất hiện trong CI log/artifact
+Credential appears in CI logs/artifacts
 ~~~
 
-**Tại sao đây vẫn là sự cố?** Không commit token vào Git là một biện pháp đúng, nhưng **đường render/log** tạo ra bản sao plaintext hoặc base64 ở bề mặt không được phép. Base64 vẫn có thể giải mã.
+**Why is this still an incident?** Keeping tokens out of Git was right, yet the **rendering/logging path** wrote a plaintext or base64 copy onto an unauthorized surface. Base64 is still trivially decodable.
 
-### 12.2. Cách điều tra mà không lặp lại rò rỉ
+### 12.2. Investigating Without Repeating the Leak
 
-Thay vì chạy lại pipeline với token thật để lấy bằng chứng:
+Instead of re-running the pipeline with a real token to collect evidence:
 
-1. Xác định job ID, thời điểm, release, runner và người có quyền xem log.
-2. **Không dán đoạn log có token** vào ticket.
-3. Làm việc với owner credential để thu hồi/xoay vòng.
-4. Dùng **dummy token** trong môi trường kiểm soát để tái hiện xem chart và flags có in Secret không.
-5. Kiểm tra Helm template/values path, logging settings và loại artifact được CI giữ.
-6. Thay thiết kế chart sang `existingSecret` hoặc cơ chế tham chiếu secret ngoài để pipeline không cần cầm plaintext.
-7. Chặn log raw rendered manifest trong CI, bảo vệ debug mode và thêm policy scan/redaction.
-8. Kiểm tra rollout của `billing-api` với credential mới và xem backend auth metrics.
+1. Identify the job ID, timestamp, release, runner, and who has log read access.
+2. **Never paste log snippets containing the token** into tickets.
+3. Work with the credential owner to revoke/rotate it.
+4. Use a **dummy token** in a controlled environment to reproduce whether the chart and flags print Secrets.
+5. Inspect Helm templates/values paths, logging settings, and CI artifact retention rules.
+6. Refactor the chart to use `existingSecret` or an external secret reference so the pipeline never handles plaintext.
+7. Disable logging raw rendered manifests in CI, lock down debug mode, and add scanning/redaction policies.
+8. Verify `billing-api` rolls out cleanly with the new credential and check backend auth metrics.
 
-### 12.3. Thiết kế mới đề xuất
+### 12.3. Recommended Revised Design
 
 ~~~yaml
-# values.yaml — dữ liệu tham chiếu không nhúng credential.
+# values.yaml — reference metadata only, embeds no credentials.
 api:
   existingSecret:
     name: billing-api-credential
@@ -1126,7 +1126,7 @@ api:
 ~~~
 
 ~~~yaml
-# Deployment template đã render — chỉ có Secret reference.
+# Rendered Deployment template — Secret reference only.
 env:
   - name: BILLING_ACCESS_TOKEN
     valueFrom:
@@ -1135,159 +1135,159 @@ env:
         key: access-token
 ~~~
 
-Secret `billing-api-credential` được cấp bởi secret manager/sync/workload-identity theo quy trình cluster. CI có thể kiểm tra **object existence, quyền, reference name và readiness**, không cần đưa token vào rendered YAML.
+Secret `billing-api-credential` is provisioned by the secret manager/sync/workload-identity flow per cluster policy. CI can validate **object existence, permissions, reference names, and readiness** without ever embedding tokens into rendered YAML.
 
-**Điều vẫn còn phải bảo vệ:** quyền của secret-sync controller, Kubernetes Secret object, Pod runtime, ứng dụng logger, audit policies, rotation và quyền truy cập logs.
+**What still requires protection:** permissions of the secret-sync controller, the Kubernetes Secret object, Pod runtime, app loggers, audit policies, rotation, and log access controls.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài tập 1 — Base64 có an toàn trong Git không?
+### Exercise 1 — Is Base64 Safe in Git?
 
-Một người viết Kubernetes Secret YAML có `data.api-key` chứa chuỗi base64 của API token thật rồi commit vào repository private. Có an toàn vì không có plaintext không?
+Someone writes a Kubernetes Secret YAML with `data.api-key` containing the base64 of a real API token and commits it to a private repository. Is it safe because there is no plaintext?
 
-**Gợi ý đáp án:** **Không.** Base64 là encoding có thể đảo ngược. Người đọc YAML có thể giải mã; Git history/PR/cache cũng có thể lưu lâu dài. Phải revoke/rotate token nếu đã commit.
+**Suggested answer:** **No.** Base64 is reversible encoding. Anyone reading the YAML can decode it; Git history, PRs, and caches retain it long-term. You must revoke/rotate the token if committed.
 
-### Bài tập 2 — `.gitignore` sau khi file đã track
+### Exercise 2 — `.gitignore` After a File Is Already Tracked
 
-File `private-values.yaml` đã được commit năm lần. Sau đó nhóm thêm nó vào `.gitignore`. Những commit cũ có tự mất không?
+`private-values.yaml` was committed five times. The team then adds it to `.gitignore`. Do older commits disappear automatically?
 
-**Gợi ý đáp án:** Không. Ignore không xóa lịch sử hay chắc chắn dừng track file đã được commit. Phải xử lý exposure, revoke credential và cleanup theo quy trình repository.
+**Suggested answer:** No. Ignore rules neither erase history nor stop tracking already-committed files. Address the exposure, revoke credentials, and clean up per repository procedures.
 
-### Bài tập 3 — Secret không trong Git nhưng trong CI log
+### Exercise 3 — Secret Not in Git, Yet in CI Logs
 
-CI lấy token từ vault rồi truyền vào Helm template; `helm --dry-run --debug` in Secret value. Repo được quét sạch. Có được coi là an toàn không?
+CI fetches a token from Vault and passes it to Helm templates; `helm --dry-run --debug` prints the Secret value. The repo scans clean. Is it safe?
 
-**Gợi ý đáp án:** Không. Credential bị lộ qua log/render. Cần revoke/rotate, hạn chế ACL/log retention, thay chart sang reference/giảm output và kiểm tra toàn pipeline.
+**Suggested answer:** No. The credential leaked via logs/rendering. Revoke/rotate it, tighten log ACLs/retention, switch the chart to references / cut verbose output, and audit the entire pipeline.
 
-### Bài tập 4 — Chẩn đoán thiếu key
+### Exercise 4 — Diagnosing a Missing Key
 
-Pod có `secretKeyRef.key: oauth-client-secret` nhưng bị `CreateContainerConfigError`. Có cần chạy `kubectl get secret -o yaml` để xem value?
+A Pod references `secretKeyRef.key: oauth-client-secret` and hits `CreateContainerConfigError`. Do you need `kubectl get secret -o yaml` to view the value?
 
-**Gợi ý đáp án:** Thường không. Đọc `describe pod`, Events, Pod reference và metadata/tên key của Secret bằng cách không in `data`; xác định sai tên, key hay namespace.
+**Suggested answer:** Usually no. Inspect `describe pod`, Events, Pod references, and Secret metadata/key names without printing `data`; pinpoint whether the Secret name, key, or namespace is wrong.
 
-### Bài tập 5 — Env không đổi sau rotation
+### Exercise 5 — Env Unchanged After Rotation
 
-Secret token được cập nhật, nhưng Pod đang chạy vẫn dùng giá trị cũ trong `PAYMENT_API_TOKEN`. Tại sao?
+A Secret token was updated, yet running Pods continue sending the old `PAYMENT_API_TOKEN`. Why?
 
-**Gợi ý đáp án:** Environment là snapshot lúc container khởi tạo. Cần cơ chế tạo container/Pod mới qua rollout phù hợp và xác nhận ứng dụng nhận credential mới trước khi revoke theo runbook.
+**Suggested answer:** Environment variables are a snapshot from container startup. Recreate containers/Pods via an appropriate rollout and verify apps adopt the new credential before revoking per runbook.
 
-### Bài tập 6 — Secret volume và `subPath`
+### Exercise 6 — Secret Volumes and `subPath`
 
-Một Pod mount file Secret bằng `subPath`. Secret manager đồng bộ giá trị mới vào Kubernetes Secret, nhưng file trong Pod vẫn cũ. Có bất thường không?
+A Pod mounts a Secret file using `subPath`. The secret manager syncs a new value into the Kubernetes Secret, yet the file inside the Pod stays old. Is this abnormal?
 
-**Gợi ý đáp án:** Đây có thể là hành vi dự kiến vì `subPath` không nhận cập nhật projection tự động. Dùng mount thông thường + reload hoặc rollout, tùy ứng dụng.
+**Suggested answer:** This is expected behavior because `subPath` does not receive automatic projection updates. Use normal directory mounts plus app reload, or roll out Pods, depending on the app.
 
-### Bài tập 7 — RBAC `get secrets` bị từ chối
+### Exercise 7 — RBAC `get secrets` Denied
 
-Một developer không có quyền `get secrets` nhưng có thể tạo/exec vào Pod trong namespace chứa Secret. Có thể khẳng định họ không thể đọc Secret không?
+A developer lacks `get secrets`, yet can create and `exec` into Pods in the namespace holding the Secret. Can you claim they cannot read the Secret?
 
-**Gợi ý đáp án:** Không. Pod có thể mount Secret nếu admission/policy cho phép; quyền tạo/exec workload cũng là đường tiếp cận. Cần RBAC và admission cho toàn bộ nhóm hành động liên quan.
+**Suggested answer:** No. Pods can mount Secrets if admission/policies allow; workload creation/`exec` rights are access paths too. Scope RBAC and admission across all related actions.
 
-### Bài tập 8 — Log request body
+### Exercise 8 — Logging Request Bodies
 
-Logger ghi toàn bộ HTTP request body để debug thanh toán. Body có `card_token` và `client_secret`. Masking của CI có đủ không?
+A logger records full HTTP request bodies to debug payments, capturing `card_token` and `client_secret`. Is CI masking sufficient?
 
-**Gợi ý đáp án:** Không. Log runtime có thể đi tới aggregator/ticket, CI masking không nhất thiết áp dụng. Dùng allowlist, không log body nhạy cảm, redaction được kiểm thử và chính sách truy cập/retention.
+**Suggested answer:** No. Runtime logs travel to aggregators and tickets where CI masking never runs. Enforce allowlists, avoid logging sensitive bodies, test redaction, and enforce log access/retention policies.
 
-### Bài tập 9 — Rendered manifest artifact
+### Exercise 9 — Rendered Manifest Artifacts
 
-Pipeline lưu output `helm template` thành artifact cho mọi developer tải, còn chart sinh `kind: Secret` với dữ liệu thật. Rủi ro là gì?
+A pipeline saves `helm template` output as an artifact downloadable by all developers while the chart generates `kind: Secret` with real data. What is the risk?
 
-**Gợi ý đáp án:** Artifact chứa secret rõ hoặc base64 có thể giải mã. Không export/public render chứa credential; dùng dummy preview, existingSecret, giới hạn ACL/retention và xử lý incident nếu đã lưu.
+**Suggested answer:** The artifact contains plaintext or decodable base64 credentials. Never export/publish renders containing credentials; use dummy previews, `existingSecret`, strict ACLs/retention, and run incident response if already saved.
 
-### Bài tập 10 — Hash secret làm fingerprint
+### Exercise 10 — Hashing Secrets as Fingerprints
 
-Để tránh in password, nhóm log SHA-256 của mật khẩu 6 ký tự. Có an toàn không?
+To avoid printing a password, a team logs the SHA-256 hash of a 6-character password. Is that safe?
 
-**Gợi ý đáp án:** Không nên. Password entropy thấp có thể bị đoán offline từ hash; còn có nguy cơ liên kết các lần sử dụng. Dùng version ID độc lập do hệ thống cấp hoặc metadata an toàn.
+**Suggested answer:** Not recommended. Low-entropy passwords can be cracked offline from hashes and fixed hashes link repeated uses. Use an independent system-generated version ID or safe metadata.
 
-### Bài tập 11 — Audit ở mức RequestResponse
+### Exercise 11 — `RequestResponse` Auditing
 
-Cluster bật audit policy ghi cả request/response body khi người dùng tạo/đọc Secret. Điều gì cần thay đổi?
+A cluster runs an audit policy recording full request/response bodies when users create or read Secrets. What should change?
 
-**Gợi ý đáp án:** Xem policy để giảm hoặc loại trừ việc ghi Secret body, bảo vệ audit backend, retention và quyền xem; vẫn giữ thông tin đủ để điều tra actor/action theo yêu cầu an ninh.
+**Suggested answer:** Revise the policy to lower or exclude Secret bodies while protecting the audit backend, retention, and read access, retaining actor/action metadata needed for security investigations.
 
-### Bài tập 12 — Quy trình xử lý token đã lộ
+### Exercise 12 — Handling an Exposed Token
 
-Bạn phát hiện token thật trong Git history. Có nên rewrite history trước rồi mới revoke token?
+You find a real token in Git history. Should you rewrite history first before revoking the token?
 
-**Gợi ý đáp án:** Ưu tiên **revoke/rotate và containment** theo incident response. Rewrite chỉ là một phần cleanup; không bảo đảm xóa forks, clones, PR hoặc logs đã có.
+**Suggested answer:** Prioritize **revoking/rotating and containment** per incident response. History rewriting is only cleanup; it cannot guarantee forks, clones, PRs, or existing logs were cleared.
 
-### Bài tập 13 — Tên ConfigMap không phải bí mật nhưng giá trị là bí mật
+### Exercise 13 — ConfigMap Name Isn't Secret, Yet the Value Is
 
-Một nhóm dùng `kind: ConfigMap` với key `DATABASE_URL` có URL chứa user/password. Có an toàn vì tên key không phải `PASSWORD` không?
+A team uses `kind: ConfigMap` with key `DATABASE_URL` holding a URL with username/password. Is it safe because the key isn't named `PASSWORD`?
 
-**Gợi ý đáp án:** Không. Phải đánh giá **nội dung**. URL nhúng password là credential; cần Secret/secret manager và không log giá trị.
+**Suggested answer:** No. Evaluate **content**. A URL embedding a password is a credential; store it in a Secret/secret manager and never log it.
 
-### Bài tập 14 — Secret được cấp từ cloud secret manager
+### Exercise 14 — Secret Provisioned by Cloud Secret Manager
 
-Ứng dụng dùng external secret controller, repo chỉ có remote key reference. Vậy đã có thể bỏ log review và RBAC không?
+An app uses an external secret controller, so the repo stores only a remote key reference. Can you skip log reviews and RBAC now?
 
-**Gợi ý đáp án:** Không. Credential còn ở runtime, có thể được sync vào native Secret, bị Pod đọc/in log, hoặc lộ khi controller debug. Cần RBAC, identity scope, logging/redaction, audit và rotation.
+**Suggested answer:** No. Credentials still live at runtime, may sync into native Secrets, can be read/logged by Pods, or leak via controller debug output. Maintain RBAC, scoped identities, logging/redaction, audits, and rotation.
 
-### Bài tập 15 — Điều tra lỗi 401 không in token
+### Exercise 15 — Investigating 401 Without Printing Tokens
 
-API gọi backend trả 401 sau rotation. Bạn nên ghi thông tin gì vào ticket thay vì dán token?
+An API gets 401 from its backend after rotation. What should you record in the ticket instead of pasting the token?
 
-**Gợi ý đáp án:** Trace/request ID, timestamp, status 401, credential version ID không nhạy cảm, Deployment/Pod revision, namespace và kết quả rotation; liên hệ provider audit và kiểm tra app đã nạp credential mới.
+**Suggested answer:** Trace/request ID, timestamp, HTTP 401 status, non-sensitive credential version ID, Deployment/Pod revision, namespace, and rotation outcomes; cross-check provider audits and whether the app reloaded the new credential.
 
-### Bài tập 16 — Pod logs có token từ framework
+### Exercise 16 — Pod Logs Containing Framework-Leaked Tokens
 
-Ứng dụng không gọi `logger.info(token)`, nhưng HTTP client verbose log in `Authorization` header khi gặp exception. Đây có phải đường rò rỉ cần chặn không?
+Application code never calls `logger.info(token)`, yet the HTTP client's verbose logger prints the `Authorization` header on exceptions. Is this a leak path that must be blocked?
 
-**Gợi ý đáp án:** Có. Dependency/framework logging cũng là application logs. Tắt verbose headers, cấu hình allowlist/redaction và kiểm thử bằng dummy; không coi việc code ứng dụng không gọi log là đủ.
+**Suggested answer:** Yes. Dependency and framework logging are still application logs. Disable verbose header logging, enforce allowlists/redaction, and test with dummy values—never assume avoiding explicit print statements is enough.
 
-## 14. Checklist triển khai và vận hành Secret an toàn
+## 14. Secure Secret Deployment and Operations Checklist
 
-### Trước khi commit / build
+### Before Commit / Build
 
-- [ ] Không có password, token, private key hoặc connection string chứa credential trong code, YAML, Helm values, test fixture hay `.env.example`.
-- [ ] `.gitignore` đã áp dụng cho local secret files nhưng không được dùng làm phòng tuyến duy nhất.
-- [ ] Scanner chạy trước commit/push và trong CI; báo cáo được redact, không in full matches.
-- [ ] Không lưu real secret trong image layers, Dockerfile `ARG`/`ENV`, build cache hoặc test artifact.
-- [ ] Job chạy mã PR không tin cậy không nhận credential production.
-- [ ] Manifest/values trong Git chỉ chứa reference hoặc payload mã hóa theo cơ chế được kiểm soát key.
+- [ ] Zero passwords, tokens, private keys, or credential-bearing connection strings in code, YAML, Helm values, test fixtures, or `.env.example`.
+- [ ] `.gitignore` applied for local secret files, while never relying on it as the sole defense.
+- [ ] Scanners running pre-commit/push and in CI; reports redacted with zero full matches printed.
+- [ ] Zero real secrets in image layers, Dockerfile `ARG`/`ENV`, build caches, or test artifacts.
+- [ ] Jobs running untrusted PR code never receive production credentials.
+- [ ] Git manifests/values hold only references or encrypted payloads with properly governed keys.
 
-### Khi render và triển khai
+### During Render and Deployment
 
-- [ ] Helm/Kustomize/IaC không in plaintext/base64 credential vào logs, debug output hoặc artifact dễ truy cập.
-- [ ] Secret được cấp từ nguồn an toàn, quyền truy cập hẹp và namespace đúng.
-- [ ] Pod chỉ mount/keyRef các key thật sự cần; hạn chế `envFrom` rộng không cần thiết.
-- [ ] Đã xét quyền tạo Pod/exec/debug, không chỉ quyền `get secrets`.
-- [ ] Kubernetes Secret được bảo vệ bằng RBAC, encryption-at-rest và chính sách audit phù hợp.
-- [ ] Có quy trình rotate/expire và app reload hoặc rollout đúng cách.
-- [ ] Biết ai sở hữu Secret: GitOps, operator, CSI, external manager hay manual procedure.
+- [ ] Helm/Kustomize/IaC never print plaintext/base64 credentials to logs, debug output, or broadly readable artifacts.
+- [ ] Secrets provisioned from secure sources with narrow rights in the exact namespace.
+- [ ] Pods mount/`secretKeyRef` only needed keys; avoid overly broad `envFrom`.
+- [ ] Evaluated Pod creation/`exec`/debug rights, not solely `get secrets`.
+- [ ] Kubernetes Secrets protected by RBAC, encryption at rest, and appropriate audit policies.
+- [ ] Rotation/expiration workflows and app reload or rollout strategies verified.
+- [ ] Clear Secret ownership: GitOps, operator, CSI, external manager, or manual procedure.
 
-### Khi giám sát/chẩn đoán
+### During Monitoring / Diagnostics
 
-- [ ] Không chạy/xuất `get secret -o yaml/json` hoặc `exec env/printenv` rồi chia sẻ output.
-- [ ] `describe pod`, Deployment YAML và support bundle đã được kiểm tra nội dung nhạy cảm trước khi gửi.
-- [ ] App không log header/body credential, environment dump, connection string hoặc raw exceptions chứa token.
-- [ ] Metrics/dashboard dùng version ID/correlation IDs an toàn, không dùng hash của secret yếu.
-- [ ] CI log/artifact retention và quyền xem được kiểm soát.
-- [ ] Audit/admission/controller logs không ghi Secret body theo chính sách an toàn.
-- [ ] Có alert về credential misuse và playbook xử lý sự cố.
+- [ ] Never run/export `get secret -o yaml/json` or `exec env/printenv` to share outputs.
+- [ ] `describe pod`, Deployment YAML, and support bundles scrubbed for sensitive values before sharing.
+- [ ] Apps never log credential headers/bodies, env dumps, connection strings, or raw exceptions containing tokens.
+- [ ] Metrics/dashboards use safe version/correlation IDs, never hashes of weak secrets.
+- [ ] CI log/artifact retention and view permissions restricted.
+- [ ] Audit/admission/controller logs avoid capturing Secret bodies per security policy.
+- [ ] Alerts for credential misuse and incident playbooks in place.
 
-### Khi phát hiện rò rỉ
+### Upon Discovering a Leak
 
-- [ ] Ngừng tái xuất giá trị và hạn chế người xem.
-- [ ] Báo owner/security, phân loại quyền/TTL và đánh giá hệ thống có thể bị ảnh hưởng.
-- [ ] Revoke/rotate credential theo mức độ khẩn cấp, xác nhận ứng dụng dùng bản mới.
-- [ ] Điều tra provider audit, dấu hiệu sử dụng trái phép và tất cả bản copy có thể tồn tại.
-- [ ] Dọn Git history, PR, CI logs/artifacts và support bundles theo quy trình mà không coi cleanup thay thế revoke.
-- [ ] Cập nhật guardrails scanner, logging, render, RBAC để ngăn lặp lại.
+- [ ] Stop re-printing the value and restrict viewers.
+- [ ] Notify owners/security, classify permissions/TTL, and assess impacted systems.
+- [ ] Revoke/rotate the credential per urgency and confirm apps adopt the new version.
+- [ ] Audit provider logs, signs of unauthorized use, and every possible copy.
+- [ ] Clean Git history, PRs, CI logs/artifacts, and support bundles per workflow without treating cleanup as replacing revocation.
+- [ ] Strengthen scanner, logging, render, and RBAC guardrails to prevent recurrence.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Secret là **dữ liệu có quyền truy cập**, không đơn thuần là một đối tượng YAML mang tên `kind: Secret`. Kubernetes Secret hỗ trợ phân phối credential tới Pod nhưng **không tự che giá trị khỏi Git, manifest render, CI logs, stdout/stderr, lệnh debug hoặc support bundles**. Base64 không phải encryption, một token đã commit vẫn có thể nằm trong Git history, và một credential lấy từ vault vẫn có thể lộ trong bước Helm debug.
+Secrets are **access-governed data**, not merely YAML objects labeled `kind: Secret`. Kubernetes Secrets help distribute credentials to Pods, yet **do not hide values from Git, manifest renders, CI logs, stdout/stderr, debug commands, or support bundles**. Base64 is not encryption, a committed token lingers in Git history, and a vault-fetched credential can still leak in Helm debug output.
 
-| Bề mặt | Nguyên tắc ngắn gọn |
+| Surface | Concise Rule |
 | --- | --- |
-| **Git** | Chỉ commit reference/placeholder hoặc ciphertext được quản lý key an toàn, **không commit credential hoạt động** |
-| **Log** | Ghi metadata và mã lỗi đã allowlist, **không ghi token/header/body nhạy cảm** |
-| **Manifest render** | Dùng existing Secret/reference và không publish rendered Secret |
-| **kubectl/diagnostics** | Kiểm tra names, keys, Events và Pod status; **không xuất `Secret.data`** |
-| **Pod runtime** | Cấp đúng key, hạn chế quyền và container access; có reload/rotation phù hợp |
-| **Sự cố** | Revoke/rotate trước, giảm bản copy, điều tra phạm vi và sửa nguyên nhân tạo rò rỉ |
+| **Git** | Commit only references/placeholders or properly key-managed ciphertext—**never active credentials** |
+| **Logs** | Emit allowlisted metadata and error codes—**never sensitive tokens/headers/bodies** |
+| **Manifest renders** | Use existing Secrets/references and never publish rendered Secrets |
+| **`kubectl`/diagnostics** | Inspect names, keys, Events, and Pod status—**never dump `Secret.data`** |
+| **Pod runtime** | Supply exact needed keys, tighten permissions/container access, and design proper reload/rotation |
+| **Incidents** | Revoke/rotate first, limit copies, scope impact, and fix the leak source |
 
-**Nguyên tắc vận hành an toàn nhất:** thiết kế để **credential không bao giờ cần đi qua nơi không được phép chứa nó**. Trong Kubernetes, hãy tách nguồn cấp bí mật khỏi source control, dùng references thay vì giá trị trong Pod template, giới hạn người và tiến trình có quyền truy cập, theo dõi trạng thái mong muốn mà không in dữ liệu nhạy cảm, đồng thời kiểm tra tuyến đường từ **secret manager → Secret/runtime → ứng dụng → log/diagnostics**. Đó là nền tảng bảo vệ thông tin xác thực khi triển khai, cập nhật, giám sát, autoscaling và khắc phục sự cố workload trên cluster theo nguyên tắc trạng thái mong muốn.
+**Safest operational principle:** design pipelines so **credentials never need to pass through places unauthorized to hold them**. In Kubernetes, separate secret provisioning from source control, use references instead of values in Pod templates, restrict people and processes with access, monitor desired state without printing sensitive data, and trace the full path from **secret manager → Secret/runtime → application → logs/diagnostics**. That is the foundation for securing credentials while deploying, updating, monitoring, autoscaling, and troubleshooting cluster workloads under desired-state principles.

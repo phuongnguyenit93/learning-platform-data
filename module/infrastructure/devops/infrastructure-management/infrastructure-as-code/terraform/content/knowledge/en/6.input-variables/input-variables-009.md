@@ -1,54 +1,54 @@
-# Quản lý tệp biến theo môi trường mà không sao chép bí mật
+# Managing Per-Environment Variable Files Without Copying Secrets
 
-## Mục tiêu
+## Objectives
 
-Một cấu hình Terraform thường được triển khai ở nhiều môi trường như development, staging và production. Mỗi môi trường có thể dùng tên dịch vụ, số lượng instance, vùng triển khai hoặc kích thước tài nguyên khác nhau. Tệp biến giúp tách các giá trị cấu hình khỏi phần HCL mô tả resource, nhờ đó có thể tái sử dụng cùng một cấu hình mà không phải sao chép toàn bộ thư mục `.tf` cho từng môi trường.
+A Terraform configuration is typically deployed across multiple environments such as development, staging, and production. Each environment may use different service names, instance counts, deployment regions, or resource sizes. Variable files separate configuration values from the HCL describing resources, making it possible to reuse the same configuration without copying the entire `.tf` directory for each environment.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Bài này tập trung vào cách tổ chức file biến theo môi trường và đưa thông tin nhạy cảm vào lúc chạy từ nguồn quản lý bí mật.
+This lesson belongs to module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. The module guides practical infrastructure management with Terraform and HCL—from providers, resources, and modules to `plan`/`apply` workflows and the dependency graph—while helping you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure deployments. This lesson focuses on organizing variable files by environment and injecting sensitive information at runtime from a secret management source.
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-- Tách cấu hình dùng chung và giá trị riêng của từng môi trường.
-- Phân biệt `terraform.tfvars`, `*.auto.tfvars` và file được truyền bằng `-var-file`.
-- Hiểu thứ tự ưu tiên khi Terraform nhận giá trị cho input variable.
-- Truyền secret vào Terraform khi chạy mà không lưu secret trong file biến được commit.
-- Hiểu giới hạn của `sensitive = true` và rủi ro secret xuất hiện trong state hoặc plan.
-- Thiết lập `.gitignore`, file mẫu và quy trình review để giảm nguy cơ rò rỉ bí mật.
+- Separate shared configuration from per-environment values.
+- Distinguish `terraform.tfvars`, `*.auto.tfvars`, and files passed with `-var-file`.
+- Understand the precedence order when Terraform receives values for input variables.
+- Pass secrets into Terraform at runtime without storing secrets in committed variable files.
+- Understand the limits of `sensitive = true` and the risk of secrets appearing in state or plans.
+- Configure `.gitignore`, template files, and review workflows to reduce the risk of secret leaks.
 
-## Tách cấu hình khỏi giá trị theo môi trường
+## Separating Configuration from Per-Environment Values
 
-Giả sử một dịch vụ web được triển khai ở ba môi trường. Tên dịch vụ và cấu trúc resource có thể giống nhau, nhưng số lượng instance hoặc loại máy có thể khác nhau. Thay vì tạo ba bản sao của `main.tf`, hãy khai báo input variable một lần và truyền giá trị tương ứng khi chạy Terraform.
+Suppose a web service is deployed in three environments. The service name and resource structure may be identical, while instance counts or machine types differ. Instead of creating three copies of `main.tf`, declare input variables once and pass corresponding values when running Terraform.
 
-Ví dụ cấu hình `variables.tf`:
+Example `variables.tf` configuration:
 
 ```hcl
 variable "environment" {
-  description = "Tên môi trường triển khai."
+  description = "Deployment environment name."
   type        = string
 }
 
 variable "instance_count" {
-  description = "Số instance của dịch vụ."
+  description = "Number of service instances."
   type        = number
   validation {
     condition     = var.instance_count >= 1 && floor(var.instance_count) == var.instance_count
-    error_message = "instance_count phải là số nguyên lớn hơn hoặc bằng 1."
+    error_message = "instance_count must be an integer greater than or equal to 1."
   }
 }
 
 variable "instance_type" {
-  description = "Loại instance cần sử dụng."
+  description = "Instance type to use."
   type        = string
 }
 
 variable "service_name" {
-  description = "Tên logic của dịch vụ."
+  description = "Logical name of the service."
   type        = string
   default     = "orders-api"
 }
 ```
 
-Các giá trị được sử dụng trong `main.tf`:
+Values used in `main.tf`:
 
 ```hcl
 locals {
@@ -66,11 +66,11 @@ resource "example_instance" "app" {
 }
 ```
 
-`example_instance` là tên resource minh họa; trong dự án thực tế, thay bằng resource do provider bạn sử dụng cung cấp. Ý chính là cùng một cấu hình đọc các giá trị thông qua `var.environment`, `var.instance_count` và `var.instance_type`. Những giá trị đó có thể thay đổi giữa các lần chạy mà không cần sửa resource block.
+`example_instance` is an illustrative resource name; in a real project, replace it with a resource provided by the provider you use. The main idea is that the same configuration reads values via `var.environment`, `var.instance_count`, and `var.instance_type`. Those values can change between runs without editing the resource block.
 
-## Tạo file biến riêng cho từng môi trường
+## Creating Separate Variable Files for Each Environment
 
-Tạo các file `dev.tfvars`, `staging.tfvars` và `prod.tfvars` trong thư mục gốc của cấu hình. Ví dụ:
+Create `dev.tfvars`, `staging.tfvars`, and `prod.tfvars` in the root directory of the configuration. For example:
 
 `dev.tfvars`:
 
@@ -99,9 +99,9 @@ instance_type  = "large"
 service_name   = "orders-api"
 ```
 
-Các giá trị `small`, `medium` và `large` chỉ là ví dụ minh họa. Hãy thay chúng bằng loại instance hợp lệ của provider thực tế. Những file này chỉ chứa cấu hình không bí mật, nên có thể review và quản lý trong Git nếu chính sách của dự án cho phép.
+The values `small`, `medium`, and `large` are only illustrative examples. Replace them with valid instance types for the actual provider. These files only contain non-secret configuration, so they can be reviewed and managed in Git if project policy allows.
 
-Chạy plan cho từng môi trường bằng cách chỉ rõ file biến:
+Run a plan for each environment by explicitly specifying the variable file:
 
 ```shell
 terraform plan -var-file="dev.tfvars"
@@ -109,13 +109,13 @@ terraform plan -var-file="staging.tfvars"
 terraform plan -var-file="prod.tfvars"
 ```
 
-Khi đã review đúng môi trường và đúng thay đổi, áp dụng bằng cùng file biến:
+Once the right environment and changes have been reviewed, apply with the same variable file:
 
 ```shell
 terraform apply -var-file="dev.tfvars"
 ```
 
-Nếu tạo plan đã lưu, hãy áp dụng đúng plan file đó:
+If creating a saved plan, apply that exact plan file:
 
 ```shell
 terraform plan -var-file="prod.tfvars" -out="prod.tfplan"
@@ -123,82 +123,82 @@ terraform show "prod.tfplan"
 terraform apply "prod.tfplan"
 ```
 
-Plan đã lưu chứa các giá trị đầu vào được dùng khi tạo kế hoạch. Không cần truyền lại `-var-file` khi áp dụng plan file; Terraform áp dụng chính kế hoạch đã lưu và kiểm tra tính hợp lệ của nó trước khi thực hiện.
+A saved plan contains the input values used when generating the plan. There is no need to pass `-var-file` again when applying a plan file; Terraform applies the saved plan itself and verifies its validity before execution.
 
-Đặt tên file rõ ràng và dùng `-var-file` tường minh giúp người review biết cấu hình nào đang được dùng. Tránh đặt file dành riêng cho production với hậu tố `.auto.tfvars` trong thư mục làm việc chung nếu bạn không muốn Terraform tự động nạp file đó ở mọi lần chạy trong thư mục.
+Naming files clearly and using explicit `-var-file` flags helps reviewers know which configuration is being used. Avoid giving production-specific files an `.auto.tfvars` suffix in a shared working directory if you do not want Terraform to auto-load that file on every run in that directory.
 
-## Phân biệt các loại file biến
+## Distinguishing Types of Variable Files
 
-Terraform có nhiều cách nạp giá trị cho input variable:
+Terraform offers several ways to load input variable values:
 
-| Cách cung cấp | Cách hoạt động | Khi nên dùng |
+| Input Method | How It Works | When to Use |
 |---|---|---|
-| `terraform.tfvars` | Tự động nạp nếu file tồn tại trong thư mục làm việc | Giá trị mặc định chung của một working directory |
-| `terraform.tfvars.json` | Tự động nạp, sử dụng cú pháp JSON | Khi giá trị được sinh từ hệ thống dùng JSON |
-| `*.auto.tfvars` | Tự động nạp các file khớp mẫu, theo thứ tự tên từ điển | Các giá trị không bí mật luôn cần có trong working directory |
-| `*.auto.tfvars.json` | Tự động nạp biến ở định dạng JSON | Cấu hình tự động sinh không bí mật |
-| `-var-file="name.tfvars"` | Chỉ nạp file được chỉ định trên command line | Chọn rõ môi trường khi chạy plan/apply |
-| `-var="name=value"` | Truyền một giá trị trực tiếp trên command line | Thử nghiệm hoặc ghi đè một giá trị nhỏ, không nhạy cảm |
-| `TF_VAR_name` | Đọc giá trị từ biến môi trường có tiền tố `TF_VAR_` | Tích hợp runtime hoặc CI/CD, đặc biệt khi secret được inject từ secret store |
+| `terraform.tfvars` | Auto-loaded if the file exists in the working directory | Shared default values of a working directory |
+| `terraform.tfvars.json` | Auto-loaded, using JSON syntax | When values are generated by a JSON-based system |
+| `*.auto.tfvars` | Auto-loaded for matching files, in lexical filename order | Non-secret values always needed in the working directory |
+| `*.auto.tfvars.json` | Auto-loads variables in JSON format | Auto-generated non-secret configurations |
+| `-var-file="name.tfvars"` | Loads only the file specified on the command line | Explicitly selecting an environment when running plan/apply |
+| `-var="name=value"` | Passes a single value directly on the command line | Testing or overriding a small, non-sensitive value |
+| `TF_VAR_name` | Reads the value from an environment variable prefixed with `TF_VAR_` | Runtime or CI/CD integration, especially when secrets are injected from a secret store |
 
-Terraform áp dụng thứ tự ưu tiên cho các nguồn biến. Giá trị truyền qua command line bằng `-var` hoặc `-var-file` có ưu tiên cao nhất; tiếp theo là các file `*.auto.tfvars`/`*.auto.tfvars.json` theo thứ tự tên; rồi `terraform.tfvars.json`, `terraform.tfvars`, biến môi trường `TF_VAR_` và cuối cùng là `default` trong khai báo variable. Với nhiều tùy chọn command line, thứ tự truyền cũng ảnh hưởng giá trị cuối cùng. Khi có nhiều nguồn cùng đặt một biến, hãy kiểm tra nguồn có ưu tiên cao hơn để tránh nhầm lẫn.
+Terraform applies precedence order to variable sources. Values passed on the command line via `-var` or `-var-file` have the highest precedence; next are `*.auto.tfvars`/`*.auto.tfvars.json` files in lexical order; then `terraform.tfvars.json`, `terraform.tfvars`, `TF_VAR_` environment variables, and finally `default` in the variable declaration. With multiple command-line flags, argument order also affects the final value. When multiple sources set the same variable, check higher-precedence sources to avoid confusion.
 
-Ví dụ, nếu `instance_count` có default là 1, `TF_VAR_instance_count` đặt là 2 và `dev.tfvars` đặt là 3, khi chạy `terraform plan -var-file="dev.tfvars"` giá trị từ file biến được chỉ định sẽ thắng các nguồn có ưu tiên thấp hơn. Vì vậy, không nên để nhiều nguồn cùng đặt một biến nếu không có lý do rõ ràng.
+For example, if `instance_count` has a default of 1, `TF_VAR_instance_count` is set to 2, and `dev.tfvars` sets 3, running `terraform plan -var-file="dev.tfvars"` causes the value from the specified variable file to win over lower-precedence sources. Therefore, avoid setting the same variable in multiple sources unless there is a clear reason.
 
-## Giữ secret ngoài các file biến được commit
+## Keeping Secrets Out of Committed Variable Files
 
-Không đặt mật khẩu cơ sở dữ liệu, token API, private key hoặc thông tin xác thực cloud trong `dev.tfvars`, `prod.tfvars`, `terraform.tfvars` hay file `*.auto.tfvars` được đưa vào Git. File biến thường được đọc như văn bản thuần; bất kỳ ai có quyền đọc repository hoặc artifact chứa file đều có thể xem giá trị bí mật.
+Do not put database passwords, API tokens, private keys, or cloud credentials in `dev.tfvars`, `prod.tfvars`, `terraform.tfvars`, or `*.auto.tfvars` files committed to Git. Variable files are typically read as plain text; anyone with read access to the repository or artifacts containing the file can read the secret values.
 
-Khai báo biến bí mật trong HCL và đánh dấu `sensitive = true` để Terraform che giá trị trong một số thông báo CLI:
+Declare secret variables in HCL and mark `sensitive = true` so Terraform masks values in certain CLI messages:
 
 ```hcl
 variable "database_password" {
-  description = "Mật khẩu dùng để kết nối cơ sở dữ liệu."
+  description = "Password used to connect to the database."
   type        = string
   sensitive   = true
 }
 ```
 
-Thuộc tính `sensitive = true` giúp giảm nguy cơ hiển thị giá trị trong output thông thường, nhưng không phải cơ chế lưu trữ hoặc mã hóa secret. Giá trị vẫn có thể được ghi vào state và plan file nếu Terraform hoặc provider cần lưu nó. Người có quyền đọc state hoặc plan có thể lấy được giá trị đó. Vì vậy, hãy bảo vệ backend state, artifact plan và log như các dữ liệu có thể chứa bí mật.
+The `sensitive = true` attribute reduces the risk of displaying values in normal outputs, but it is not a secret storage or encryption mechanism. Values can still be written into state and plan files if Terraform or the provider needs to persist them. Anyone with read access to state or plans can retrieve those values. Therefore, protect the state backend, plan artifacts, and logs as data that may contain secrets.
 
-Trong CI/CD, lưu secret trong secret store được nền tảng hỗ trợ và inject vào môi trường của tiến trình Terraform tại thời điểm chạy. Với input variable dạng string, Terraform có thể đọc biến môi trường có tên `TF_VAR_database_password`:
+In CI/CD, store secrets in a platform-supported secret store and inject them into the Terraform process environment at runtime. For string input variables, Terraform can read an environment variable named `TF_VAR_database_password`:
 
 ```shell
-# Ví dụ minh họa: giá trị được cấp từ secret store của CI/CD.
+# Illustrative example: value is supplied from the CI/CD secret store.
 export TF_VAR_database_password="$DB_PASSWORD_FROM_SECRET_STORE"
 terraform plan -var-file="prod.tfvars"
 ```
 
-Trong PowerShell, có thể đặt biến môi trường cho phiên hiện tại như sau:
+In PowerShell, you can set the environment variable for the current session as follows:
 
 ```powershell
 $env:TF_VAR_database_password = $env:DB_PASSWORD_FROM_SECRET_STORE
 terraform plan -var-file="prod.tfvars"
 ```
 
-`DB_PASSWORD_FROM_SECRET_STORE` trong ví dụ là biến môi trường do môi trường chạy cung cấp; không thay bằng một mật khẩu viết trực tiếp vào script hoặc repository. Cần bảo đảm secret được cấp trước lệnh Terraform và không bị in ra log. Không truyền secret bằng `-var="database_password=..."` trong môi trường tự động nếu có thể tránh, vì command line có thể bị lưu trong shell history hoặc quan sát bởi tiến trình có quyền phù hợp.
+`DB_PASSWORD_FROM_SECRET_STORE` in the example is an environment variable supplied by the runtime environment; do not replace it with a password hardcoded directly in a script or repository. Ensure the secret is injected before running the Terraform command and is not printed to logs. Avoid passing secrets via `-var="database_password=..."` in automated environments whenever possible, because command lines may be stored in shell history or observed by processes with appropriate permissions.
 
-Biến môi trường `TF_VAR_` là một kênh truyền đầu vào, không tự động làm cho secret an toàn. Quyền đọc môi trường tiến trình, log CI và các bước debug cũng cần được kiểm soát. Nếu provider hỗ trợ lấy credential trực tiếp từ biến môi trường hoặc workload identity, ưu tiên cơ chế xác thực đó thay vì chuyển credential qua input variable của Terraform.
+`TF_VAR_` environment variables are an input channel and do not automatically make secrets safe. Permissions to read process environments, CI logs, and debug steps must also be controlled. If the provider supports obtaining credentials directly from environment variables or workload identity, prefer that authentication mechanism instead of passing credentials through Terraform input variables.
 
-## Bảo vệ state và plan
+## Protecting State and Plans
 
-Ngay cả khi secret được inject từ secret store và khai báo `sensitive = true`, Terraform hoặc provider vẫn có thể ghi giá trị vào state. Ví dụ, một resource có thuộc tính password hoặc một provider trả về giá trị nhạy cảm có thể làm state chứa dữ liệu bí mật. Plan file đã lưu cũng có thể chứa giá trị đầu vào và thông tin nhạy cảm.
+Even when secrets are injected from a secret store and declared `sensitive = true`, Terraform or the provider can still write values to state. For example, a resource with a password attribute or a provider returning sensitive values can cause state to contain secret data. Saved plan files can also contain input values and sensitive information.
 
-Áp dụng các nguyên tắc sau:
+Apply the following principles:
 
-- Dùng backend từ xa có cơ chế mã hóa khi lưu trữ, kiểm soát truy cập và audit phù hợp.
-- Giới hạn người và pipeline được phép đọc state; không coi state là file cấu hình thông thường.
-- Không commit `terraform.tfstate`, file backup state hoặc `*.tfplan` vào Git.
-- Không in secret bằng `output`, `terraform console`, lệnh debug hoặc câu lệnh shell trong pipeline.
-- Che log ở bước chạy CI/CD và không bật debug log kéo dài trong môi trường có secret.
-- Bật state locking nếu backend hỗ trợ để tránh nhiều tiến trình đồng thời ghi state.
-- Xoay vòng hoặc thu hồi credential nếu nghi ngờ secret đã bị commit, ghi log hoặc chia sẻ sai phạm vi.
+- Use a remote backend with encryption at rest, access control, and proper auditing.
+- Restrict which users and pipelines can read state; do not treat state as an ordinary configuration file.
+- Do not commit `terraform.tfstate`, state backup files, or `*.tfplan` to Git.
+- Do not print secrets using `output`, `terraform console`, debug commands, or shell commands in pipelines.
+- Mask logs in CI/CD run steps and do not leave verbose debug logging enabled in environments with secrets.
+- Enable state locking if the backend supports it to prevent multiple processes from writing state concurrently.
+- Rotate or revoke credentials if a secret is suspected of being committed, logged, or shared outside its intended scope.
 
-Đánh dấu `sensitive` ở variable và output giúp Terraform che giá trị trong các vị trí hiển thị được hỗ trợ, nhưng không thay thế mã hóa state, quyền truy cập hay quản lý vòng đời secret.
+Marking `sensitive` on variables and outputs makes Terraform mask values in supported display locations, but it does not replace state encryption, access permissions, or secret lifecycle management.
 
-## Thiết lập .gitignore và file mẫu
+## Setting Up .gitignore and Template Files
 
-Một `.gitignore` cơ bản có thể loại các file làm việc và file biến cục bộ:
+A basic `.gitignore` can exclude working files and local variable files:
 
 ```gitignore
 # Terraform working directory and local state
@@ -214,7 +214,7 @@ crash.*.log
 *.tfvars.json
 ```
 
-Các file mẫu như `dev.tfvars.example` hoặc `prod.tfvars.example` không khớp mẫu `*.tfvars`, nên có thể được commit. File mẫu chỉ chứa giá trị giả hoặc placeholder, tuyệt đối không chứa secret thật:
+Template files such as `dev.tfvars.example` or `prod.tfvars.example` do not match the `*.tfvars` pattern, so they can be committed. Template files must contain only dummy values or placeholders, never real secrets:
 
 ```hcl
 # prod.tfvars.example
@@ -224,13 +224,13 @@ instance_type  = "replace-with-approved-instance-type"
 service_name   = "orders-api"
 ```
 
-Khi thành viên mới tham gia, họ có thể sao chép file mẫu thành `dev.tfvars` hoặc `prod.tfvars`, rồi điền giá trị cấu hình được phép. Nếu dự án cần file secret cục bộ để thử nghiệm, hãy giữ file đó trong `.gitignore`, giới hạn quyền truy cập và xóa khi không còn cần thiết.
+When new team members join, they can copy the template file to `dev.tfvars` or `prod.tfvars` and fill in approved configuration values. If the project needs a local secret file for testing, keep that file in `.gitignore`, restrict access permissions, and delete it when no longer needed.
 
-Lưu ý: `.gitignore` không tự xóa file đã được Git theo dõi trước đó. Nếu một file chứa secret đã từng được commit, thêm mẫu ignore là chưa đủ. Hãy thu hồi hoặc xoay vòng secret ngay, gỡ file khỏi tracking theo quy trình của nhóm và xử lý lịch sử repository nếu chính sách yêu cầu.
+Note: `.gitignore` does not automatically untrack files that Git was already tracking. If a file containing secrets was previously committed, adding an ignore pattern is not enough. Immediately revoke or rotate the secret, remove the file from tracking per team procedures, and handle repository history if policy requires it.
 
-## Quy trình chọn môi trường trong CI/CD
+## Workflow for Selecting Environments in CI/CD
 
-Một pipeline có thể nhận tên môi trường từ biến cấu hình đã được kiểm soát, chọn đúng file `.tfvars`, rồi tạo plan để review. Ví dụ shell rút gọn:
+A pipeline can receive the environment name from a controlled configuration variable, select the matching `.tfvars` file, and generate a plan for review. Condensed shell example:
 
 ```shell
 case "$DEPLOY_ENV" in
@@ -245,37 +245,37 @@ terraform validate
 terraform plan -var-file="$VAR_FILE" -out="${DEPLOY_ENV}.tfplan"
 ```
 
-Pipeline cần kiểm tra `DEPLOY_ENV` từ nguồn đáng tin cậy, giới hạn ai có thể chạy job production và yêu cầu review/phê duyệt trước apply theo quy trình tổ chức. Không để giá trị do người dùng không tin cậy nhập vào tự quyết định backend hoặc workspace production.
+The pipeline must validate `DEPLOY_ENV` from a trusted source, restrict who can run production jobs, and require review/approval before apply per organizational policy. Do not allow untrusted user input to choose the production backend or workspace.
 
-Sau khi plan được review, job apply có thể sử dụng đúng plan artifact đã tạo:
+After the plan is reviewed, the apply job can use the exact generated plan artifact:
 
 ```shell
 terraform apply "${DEPLOY_ENV}.tfplan"
 ```
 
-Artifact plan phải được lưu và truyền giữa các job bằng kênh có quyền truy cập phù hợp, thời hạn lưu ngắn và cơ chế xóa sau khi hoàn thành. Vì plan có thể chứa dữ liệu nhạy cảm, không công khai artifact hoặc đính kèm vào log build.
+Plan artifacts must be stored and passed between jobs through channels with proper access permissions, short retention periods, and cleanup after completion. Because plans can contain sensitive data, do not make artifacts public or attach them to build logs.
 
-File `.tfvars` chọn giá trị đầu vào cho cấu hình, nhưng không tự chọn workspace hoặc backend. Hãy quản lý backend, workspace và quyền truy cập state theo môi trường một cách độc lập, để tránh trường hợp dùng đúng file biến nhưng ghi nhầm vào state của môi trường khác.
+`.tfvars` files select input values for the configuration, but do not select workspaces or backends. Manage backends, workspaces, and state access permissions independently per environment to avoid using the right variable file while accidentally writing to another environment's state.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Fix |
 |---|---|---|
-| Terraform dùng giá trị khác mong đợi | Một biến được đặt ở nhiều nguồn và nguồn có ưu tiên cao hơn ghi đè | Kiểm tra `-var`, `-var-file`, file auto-loaded, `terraform.tfvars` và `TF_VAR_` |
-| Thay đổi `dev.tfvars` nhưng plan không thay đổi | Chưa truyền `-var-file`, đang chạy sai working directory hoặc biến bị nguồn ưu tiên cao hơn ghi đè | Kiểm tra command, thư mục chạy và nguồn giá trị thực tế |
-| File biến production tự động được nạp | File có hậu tố `.auto.tfvars` nằm trong thư mục làm việc | Dùng tên `prod.tfvars` và truyền tường minh bằng `-var-file` |
-| CI/CD báo thiếu input variable | Secret chưa được inject hoặc tên `TF_VAR_` không khớp tên variable | Kiểm tra tên biến và bước lấy secret, không in giá trị ra log |
-| Secret vẫn xuất hiện trong state hoặc plan | `sensitive` chỉ che hiển thị, không đảm bảo loại bỏ dữ liệu khỏi state/plan | Bảo vệ backend và artifact; giảm việc truyền secret vào resource nếu không cần |
-| File biến vẫn xuất hiện trong Git dù đã ignore | File đã được tracking trước khi thêm `.gitignore` | Gỡ khỏi tracking theo quy trình, xoay vòng secret đã lộ và kiểm tra lịch sử |
-| Plan đúng file biến nhưng tác động nhầm môi trường | Backend hoặc workspace đang trỏ tới môi trường khác | Kiểm tra workspace, backend và thông tin state trước khi plan/apply |
+| Terraform uses an unexpected value | A variable is set in multiple sources and a higher-precedence source overrides it | Check `-var`, `-var-file`, auto-loaded files, `terraform.tfvars`, and `TF_VAR_` |
+| Edited `dev.tfvars` but plan did not change | Did not pass `-var-file`, running in the wrong working directory, or overridden by a higher-precedence source | Check the command, working directory, and actual value sources |
+| Production variable file is auto-loaded | File has an `.auto.tfvars` suffix inside the working directory | Name it `prod.tfvars` and pass it explicitly with `-var-file` |
+| CI/CD reports missing input variable | Secret was not injected or `TF_VAR_` name does not match the variable name | Check the variable name and secret retrieval step without printing values to logs |
+| Secret still appears in state or plan | `sensitive` only masks display; it does not guarantee removal from state/plan | Protect the backend and artifacts; reduce passing secrets into resources if unnecessary |
+| Variable file still appears in Git despite being ignored | File was already tracked before adding `.gitignore` | Untrack it per workflow, rotate exposed secrets, and inspect history |
+| Plan uses right variable file but impacts wrong environment | Backend or workspace points to another environment | Check workspace, backend, and state info before running plan/apply |
 
-## Bài tự kiểm tra
+## Self-Check Exercises
 
-1. Vì sao nên dùng một bộ file `.tf` chung và nhiều file `.tfvars` theo môi trường?
-2. `terraform.tfvars` và `dev.tfvars` khác nhau như thế nào về cách Terraform nạp tự động?
-3. Nếu cùng một biến xuất hiện trong `TF_VAR_`, `terraform.tfvars` và `-var-file`, nguồn nào được ưu tiên?
-4. Vì sao đánh dấu `sensitive = true` không đủ để bảo vệ secret?
-5. Tại sao cần ignore state và plan file ngay cả khi secret được inject từ CI/CD?
-6. File `.tfvars` có chọn backend hoặc workspace hay không? Bạn cần kiểm tra gì trước khi apply production?
+1. Why should you use one shared set of `.tf` files and multiple per-environment `.tfvars` files?
+2. How do `terraform.tfvars` and `dev.tfvars` differ in how Terraform automatically loads them?
+3. If the same variable appears in `TF_VAR_`, `terraform.tfvars`, and `-var-file`, which source takes precedence?
+4. Why is marking `sensitive = true` insufficient to protect secrets?
+5. Why should state and plan files be ignored even when secrets are injected from CI/CD?
+6. Does a `.tfvars` file select a backend or workspace? What should you check before applying to production?
 
-Bạn hoàn thành bài khi có thể tổ chức file biến theo môi trường, chọn đúng file bằng `-var-file`, giải thích thứ tự ưu tiên của nguồn biến và mô tả cách secret đi từ secret store vào tiến trình Terraform mà không được ghi vào repository. Bạn cũng cần hiểu rằng state và plan vẫn có thể chứa dữ liệu nhạy cảm, vì vậy phải bảo vệ chúng như tài sản quan trọng của hệ thống.
+You have completed this lesson when you can organize variable files by environment, select the right file with `-var-file`, explain the precedence order of variable sources, and describe how secrets flow from a secret store into the Terraform process without being written into the repository. You should also understand that state and plans can still contain sensitive data and must be protected as critical system assets.

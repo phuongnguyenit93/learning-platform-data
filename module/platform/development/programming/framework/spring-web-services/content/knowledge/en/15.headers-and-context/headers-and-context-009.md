@@ -1,44 +1,44 @@
-# Giới hạn tin cậy của dữ liệu header do bên gửi cung cấp
+# Trust Boundaries of Sender-Supplied Header Data
 
-Trong dịch vụ SOAP phát triển theo hướng **contract-first** với Spring Web Services (Spring-WS), thông điệp không chỉ có `SOAP Body`. Bên gửi còn có thể cung cấp **SOAP Header**, các **HTTP header** và các trường ngữ cảnh như mã tenant, correlation ID, operation action, thông tin callback hoặc token bảo mật. Những dữ liệu này hữu ích để định tuyến, theo dõi và tích hợp giữa các hệ thống, nhưng chúng nằm ở **ranh giới tin cậy**: một bên gọi dịch vụ có thể tự tạo, sửa, bỏ hoặc gửi lặp lại nhiều header.
+In a **contract-first** SOAP service built with Spring Web Services (Spring-WS), a message contains more than just a `SOAP Body`. The sender can also supply **SOAP Headers**, **HTTP headers**, and context fields such as tenant codes, correlation IDs, operation actions, callback addresses, or security tokens. This data is useful for routing, tracing, and cross-system integration, yet it sits right on a **trust boundary**: a caller can craft, alter, omit, or duplicate headers at will.
 
-Bài thuộc chương **Header và ngữ cảnh**. Mục tiêu là nhận diện dữ liệu do bên gửi khai báo, phân biệt chúng với danh tính đã được xác thực, quyết định trường nào chỉ là *gợi ý* và trường nào cần xác minh bằng bằng chứng mật mã hoặc chính sách server. Bài kết nối SOAP Header với XSD/WSDL, JAXB, Spring-WS endpoint/client, HTTP transport, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử liên thông doanh nghiệp.
+This lesson belongs to the **Headers and Context** chapter. Its goal is to identify sender-declared data, distinguish it from authenticated identities, decide which fields are merely *hints* versus which require cryptographic proof or server-side policies. It connects SOAP Headers to XSD/WSDL, JAXB, Spring-WS endpoints/clients, HTTP transport, SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise interoperability testing.
 
-> **Nguyên tắc xuyên suốt:** Một giá trị xuất hiện trong header **không trở thành đáng tin cậy chỉ vì nó có tên `UserId`, `TenantId`, `Role`, `Authenticated` hoặc `Security`**. Server phải biết *ai* đưa ra giá trị đó, *bằng chứng nào* xác minh nguồn gốc/tính toàn vẹn, *giá trị được phép dùng cho mục đích gì*, và *nó có gắn với request hiện tại hay không*.
+> **Overarching principle:** A value appearing in a header **never becomes trustworthy merely because it is named `UserId`, `TenantId`, `Role`, `Authenticated`, or `Security`**. The server must know *who* supplied the value, *what proof* verifies its origin/integrity, *what purpose* it may serve, and *whether it binds to the current request*.
 
-## 1. Ranh giới tin cậy của một SOAP request
+## 1. Trust Boundary of a SOAP Request
 
-Xét luồng nhận request qua HTTPS:
+Consider receiving a request over HTTPS:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng/đối tác gửi SOAP"] -->|"HTTP headers + SOAP Envelope"| B["Gateway / TLS termination"]
+    A["Calling application / partner"] -->|"HTTP headers + SOAP Envelope"| B["Gateway / TLS termination"]
     B --> C["MessageDispatcherServlet"]
     C --> D["SOAP parser + WS-Security / validation interceptors"]
     D --> E["Endpoint + MessageContext"]
-    E --> F["Xác thực principal / chính sách tenant"]
-    F --> G["Application service + dữ liệu nội bộ"]
-    A -. "Có quyền tự khai báo header" .-> H["Header chưa được tin cậy"]
-    D -. "Xác minh bằng chứng và phạm vi" .-> I["Thông tin đã được xác minh trong ngữ cảnh server"]
-    F -. "Quyết định ủy quyền" .-> J["Cho phép hoặc từ chối nghiệp vụ"]
+    E --> F["Authenticate principal / tenant policy"]
+    F --> G["Application service + internal data"]
+    A -. "Free to self-declare headers" .-> H["Untrusted headers"]
+    D -. "Verify proof and scope" .-> I["Verified info in server context"]
+    F -. "Authorization decision" .-> J["Allow or deny business action"]
 ```
 
-Điểm quan trọng là **bên gửi sở hữu nội dung request**. HTTPS bảo vệ đường truyền đến điểm kết thúc TLS, nhưng không có nghĩa mọi trường do người gửi khai báo đều đúng về danh tính, quyền hạn hoặc dữ liệu nghiệp vụ. Nếu kẻ gửi được phép kết nối tới API, họ vẫn có thể cố gửi `<ctx:Role>ADMIN</ctx:Role>` dù không phải quản trị viên.
+The crucial fact is that **the sender owns the request content**. HTTPS protects the wire up to TLS termination, yet does not mean every sender-declared field is truthful about identity, privileges, or business data. Any caller allowed to connect to the API can still send `<ctx:Role>ADMIN</ctx:Role>` despite not being an administrator.
 
-Phải phân biệt ít nhất bốn nhóm nguồn dữ liệu:
+Separate at least four categories of data sources:
 
-| Nguồn | Ví dụ | Mức tin cậy ban đầu |
+| Source | Example | Initial Trust Level |
 | --- | --- | --- |
-| HTTP header do client tự đặt | `X-Tenant-Id`, `X-User`, `X-Correlation-ID` | **Không tin cậy** đối với quyết định bảo mật |
-| SOAP Header do client gửi | `ctx:TenantId`, `wsa:MessageID`, `wsa:ReplyTo` | **Không tin cậy** cho đến khi có kiểm tra phù hợp |
-| Security assertion được xác minh | Chữ ký WS-Security đã kiểm chứng bằng khóa tin cậy, token đã xác minh claims/audience | Tin cậy **trong phạm vi những điều đã thực sự xác minh** |
-| Dữ liệu/thuộc tính server tự xác lập | Principal từ cơ chế authentication đáng tin cậy, tenant membership từ hệ thống quyền | Có thể dùng để phân quyền sau khi kiểm tra chính sách và độ mới của dữ liệu |
+| Client-set HTTP headers | `X-Tenant-Id`, `X-User`, `X-Correlation-ID` | **Untrusted** for security decisions |
+| Client-sent SOAP Headers | `ctx:TenantId`, `wsa:MessageID`, `wsa:ReplyTo` | **Untrusted** until properly verified |
+| Verified security assertions | WS-Security signature verified with trusted key; token with verified claims/audience | Trusted **strictly within what was actually verified** |
+| Server-established data/attributes | Principal from trusted authn mechanism; tenant membership from authorization store | Usable for authorization after checking policies and freshness |
 
-“Đã xác minh chữ ký” không đồng nghĩa “được phép làm mọi operation”. Authentication trả lời **người gửi là ai**; authorization trả lời **người đó có quyền làm việc này với tài nguyên/tenant này không**. Cả hai khác với việc XML hợp lệ theo XSD.
+"Signature verified" does not mean "permitted to invoke every operation". Authentication answers **who the sender is**; authorization answers **whether that caller is permitted to perform this action on this resource/tenant**. Both differ from XML being valid against XSD.
 
-## 2. Phân biệt HTTP Header, SOAP Header, WS-Addressing và WS-Security
+## 2. Distinguishing HTTP Headers, SOAP Headers, WS-Addressing, and WS-Security
 
-Một request SOAP 1.1 có thể mang cùng lúc nhiều loại header:
+A single SOAP 1.1 request can carry multiple header types simultaneously:
 
 ```http
 POST /ws HTTP/1.1
@@ -49,7 +49,7 @@ X-Correlation-ID: trace-5741
 X-Tenant-ID: tenant-b
 ```
 
-Phần SOAP message:
+The SOAP message portion:
 
 ```xml
 <soap:Envelope
@@ -70,47 +70,47 @@ Phần SOAP message:
 </soap:Envelope>
 ```
 
-Đây là **ví dụ XML minh họa**, không phải message hoàn chỉnh tuân thủ một profile WS-Addressing có đầy đủ các header bắt buộc. Nếu service yêu cầu WS-Security, SOAP Header còn có thể chứa `wsse:Security` với token, timestamp, signature hoặc thông tin mã hóa.
+This is an **illustrative XML example**, not a complete message conforming to a full WS-Addressing profile with all mandatory headers. If the service requires WS-Security, the SOAP Header may also hold `wsse:Security` with tokens, timestamps, signatures, or encryption metadata.
 
-| Thành phần | Vị trí | Ý nghĩa điển hình | Sai lầm cần tránh |
+| Component | Location | Typical Meaning | Mistake to Avoid |
 | --- | --- | --- | --- |
-| `SOAPAction` (SOAP 1.1) | HTTP header | Tín hiệu định tuyến operation | Coi action là chứng cứ được phép thực hiện operation |
-| `X-Tenant-ID` | HTTP header | Gợi ý phạm vi tenant | Lấy làm tenant có hiệu lực mà không kiểm tra quyền |
-| `ctx:TenantId` | SOAP Header | Ngữ cảnh nghiệp vụ do client đề xuất | Coi là tenant đã xác thực chỉ vì nằm trong Envelope |
-| `ctx:CorrelationId` | SOAP Header | Đối chiếu log giữa các hệ thống | Coi là request ID duy nhất/đã được server chứng nhận |
-| `wsa:MessageID` | SOAP Header | Định danh message phục vụ addressing/correlation | Mặc định dùng làm bằng chứng chống replay hoặc chống trùng giao dịch |
-| `wsa:ReplyTo` | SOAP Header | Địa chỉ trả lời trong mô hình addressing | Gửi callback tới URL chưa được phê duyệt |
-| `wsse:Security` | SOAP Header | Chứa dữ liệu bảo mật WS-Security | Nghĩ rằng chỉ cần thấy phần tử `Security` là đã xác minh chữ ký |
-| `soap:mustUnderstand` | Thuộc tính của SOAP Header block | Yêu cầu bên nhận phù hợp phải hiểu/xử lý header | Xem nó là cờ xác thực hoặc nâng mức tin cậy |
+| `SOAPAction` (SOAP 1.1) | HTTP header | Operation routing signal | Treating the action as proof of permission to execute the operation |
+| `X-Tenant-ID` | HTTP header | Tenant scope hint | Using it as the effective tenant without authorization checks |
+| `ctx:TenantId` | SOAP Header | Client-proposed business context | Treating it as an authenticated tenant simply because it is in the Envelope |
+| `ctx:CorrelationId` | SOAP Header | Cross-system log correlation | Treating it as a unique/server-certified request ID |
+| `wsa:MessageID` | SOAP Header | Message ID for addressing/correlation | Assuming it guarantees replay or duplicate-transaction protection |
+| `wsa:ReplyTo` | SOAP Header | Reply address in addressing model | Sending callbacks to unapproved URLs |
+| `wsse:Security` | SOAP Header | Holds WS-Security structures | Assuming merely seeing `Security` means signatures were verified |
+| `soap:mustUnderstand` | Attribute on SOAP Header block | Requires targeted receiver to understand/process header | Treating it as an authentication flag or trust elevation |
 
-**Vị trí không tạo ra niềm tin.** Một header chứa trong SOAP Envelope không an toàn hơn HTTP header nếu cả hai đều do cùng client thiếu tin cậy tạo ra.
+**Location does not create trust.** A header inside a SOAP Envelope is no safer than an HTTP header if both were constructed by the same untrusted client.
 
-## 3. Những mức tin cậy nên được tách riêng
+## 3. Trust Levels That Should Be Kept Separate
 
-Trong thiết kế endpoint, nên diễn giải dữ liệu theo các mức:
+In endpoint design, interpret data across distinct stages:
 
-1. **Raw/received:** byte XML và header vừa được nhận. Chưa xác nhận cú pháp, kích thước, namespace hay nguồn gửi.
-2. **Parsed:** XML/HTTP được parser đọc thành công; biết QName và chuỗi ký tự. Điều này **chỉ nói dữ liệu có thể đọc**, không nói dữ liệu đúng.
-3. **Schema-valid:** element hoặc payload tuân theo XSD/WSDL ở phạm vi được kiểm tra. Điều này **không xác thực người gửi**.
-4. **Cryptographically verified:** chữ ký/token/chứng chỉ đã được kiểm chứng theo truststore, policy, audience, thời hạn và phạm vi áp dụng. Chỉ phần dữ liệu **được bảo vệ/thực sự được xác minh** mới có thuộc tính toàn vẹn/nguồn gốc tương ứng.
-5. **Authorized/business accepted:** danh tính và claims đã xác minh được server đối chiếu quyền, tenant và trạng thái nghiệp vụ hiện tại.
+1. **Raw/received:** raw XML bytes and headers just received. Syntax, size, namespaces, and origin are not yet verified.
+2. **Parsed:** XML/HTTP successfully read by a parser; QName and text strings are known. This **only says the data is readable**, not valid or honest.
+3. **Schema-valid:** element or payload conforms to XSD/WSDL within the validated scope. This **does not authenticate the sender**.
+4. **Cryptographically verified:** signature/token/certificate verified against truststore, policy, audience, validity window, and scope. Only the data **actually protected and verified** carries integrity/origin guarantees.
+5. **Authorized/business accepted:** verified identity and claims are checked by the server against permissions, tenant membership, and current business state.
 
-Ví dụ giá trị `tenant-b` chỉ gồm chữ và dấu gạch nên hợp lệ theo XSD `xs:string`. Điều đó không chứng minh người gọi thuộc tenant B. Ngay cả khi `TenantId` được ký bằng khóa của đối tác A, ứng dụng còn phải kiểm tra **đối tác A có quyền hoạt động cho tenant B không**.
+For instance, `tenant-b` contains only lowercase letters and a hyphen, so it passes an `xs:string` XSD pattern. That does not prove the caller belongs to tenant B. Even if `TenantId` is signed with Partner A's key, the application must still check **whether Partner A is authorized to act on behalf of tenant B**.
 
-### Ma trận quyết định theo mức tin cậy
+### Decision Matrix by Trust Level
 
-| Dữ liệu | Sau khi parse | Sau khi XSD validate | Sau khi xác minh credential | Sau khi authorize |
+| Data | After Parsing | After XSD Validation | After Credential Verification | After Authorization |
 | --- | --- | --- | --- | --- |
-| `TenantId` | Có thể đọc chuỗi | Đúng format | Có thể biết người gửi là ai, nếu credential thực sự được xác minh | **Mới được chọn tài nguyên tenant** |
-| `Role=ADMIN` do client gửi | Có thể đọc | Có thể là enum hợp lệ | Chữ ký chỉ chứng minh người ký đã gửi chuỗi đó | Không tự cấp ADMIN; kiểm tra vai trò ở nguồn quyền đáng tin cậy |
-| `MessageID` | Có một ID | Đúng kiểu định danh nếu schema yêu cầu | Có thể bảo đảm ID không bị sửa nếu thuộc phần đã ký | Quyết định chống trùng/replay còn cần trạng thái server |
-| `ReplyTo` | Có một URI | URI đúng cú pháp | Có thể biết người gửi đã đề nghị URI này | Chỉ callback nếu policy mạng và đích được phép |
+| `TenantId` | String is readable | Format valid | Sender identity may be known if credential actually verified | **Only now safe to select tenant resources** |
+| Client-sent `Role=ADMIN` | Readable | May match enum | Signature only proves the signer sent that string | Never self-grant ADMIN; check roles in trusted authority store |
+| `MessageID` | ID string present | Valid identifier type if schema enforces | Integrity guaranteed if covered by signature | Deduplication/replay prevention still needs server state |
+| `ReplyTo` | URI present | Syntactically valid URI | Shows sender proposed this URI | Callback allowed only if network policy and destination are approved |
 
-Nên ghi nhãn trường theo provenance trong code: `rawTenantHint`, `verifiedPrincipal`, `authorizedTenant` thay vì dùng một biến `tenantId` được thay giá trị âm thầm qua nhiều giai đoạn.
+Name variables by provenance in code: `rawTenantHint`, `verifiedPrincipal`, `authorizedTenant` rather than reusing one `tenantId` variable whose trust level silently mutates across stages.
 
-## 4. `mustUnderstand`, `actor` và `role` không phải security proof
+## 4. `mustUnderstand`, `actor`, and `role` Are Not Security Proof
 
-SOAP Header có cơ chế yêu cầu một node tham gia xử lý message phải hiểu header được gửi tới nó:
+SOAP Headers include a mechanism requiring a participating node to understand headers targeted at it:
 
 ```xml
 <ctx:TenantId
@@ -121,19 +121,19 @@ SOAP Header có cơ chế yêu cầu một node tham gia xử lý message phải
 </ctx:TenantId>
 ```
 
-Với SOAP 1.1, `mustUnderstand="1"` là cách yêu cầu node được nhắm tới phải xử lý header; SOAP 1.2 có cách diễn đạt tương ứng và khái niệm `role`. Nếu node liên quan không hiểu một header bắt buộc, nó phải xử lý theo quy tắc **MustUnderstand Fault** của phiên bản SOAP. Nhưng một bên gửi độc hại vẫn có thể tự viết `mustUnderstand="1"`.
+In SOAP 1.1, `mustUnderstand="1"` requires the targeted node to process the header; SOAP 1.2 has an equivalent attribute and the `role` concept. If the relevant node does not understand a mandatory header, it must follow the SOAP version's **MustUnderstand Fault** rules. Yet a malicious sender can still write `mustUnderstand="1"` itself.
 
-Ba điều cần phân biệt:
+Three things to distinguish:
 
-- **`mustUnderstand`**: quy tắc xử lý giao thức, *không* phải cờ cho biết nội dung đúng.
-- **`actor` (SOAP 1.1) / `role` (SOAP 1.2)**: xác định node SOAP nào được nhắm đến để xử lý header, *không* cấp quyền truy cập hệ thống.
-- **Authorization**: quyết định quyền dựa trên danh tính/claims đã xác minh và chính sách server, *không* đến từ thuộc tính của SOAP Header.
+- **`mustUnderstand`**: a protocol processing rule, *not* a flag certifying truthful content.
+- **`actor` (SOAP 1.1) / `role` (SOAP 1.2)**: identifies which SOAP node is targeted to handle the header, *not* a grant of system access.
+- **Authorization**: access decisions based on verified identity/claims and server policies, *never* derived from SOAP Header attributes.
 
-Nếu `TenantId` được đánh dấu mustUnderstand, server có thể cần parse và thực thi chính sách xử lý header. Điều đó **không cho phép** server tin `TenantId` rồi bỏ bước kiểm tra membership.
+If `TenantId` is marked mustUnderstand, the server may need to parse it and execute header-handling policy. That **does not permit** the server to trust `TenantId` and skip membership verification.
 
-## 5. Contract-first: khai báo header trong WSDL và giới hạn của XSD
+## 5. Contract-First: Declaring Headers in WSDL and the Limits of XSD
 
-XSD có thể định nghĩa một cấu trúc header rõ ràng:
+XSD can define an explicit header structure:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -153,10 +153,10 @@ XSD có thể định nghĩa một cấu trúc header rõ ràng:
 </xs:schema>
 ```
 
-Trong WSDL 1.1, có thể gắn header vào operation bằng `soap:header` trong binding:
+In WSDL 1.1, you can bind the header to an operation with `soap:header` in the binding:
 
 ```xml
-<!-- Fragment giả định tns:ContextHeaderMessage đã khai báo -->
+<!-- Fragment assuming tns:ContextHeaderMessage is already declared -->
 <wsdl:input>
     <soap:body use="literal"/>
     <soap:header
@@ -166,15 +166,15 @@ Trong WSDL 1.1, có thể gắn header vào operation bằng `soap:header` trong
 </wsdl:input>
 ```
 
-`tns:ContextHeaderMessage` phải là một `wsdl:message` đã tồn tại, với part `tenant` tham chiếu global element `ctx:TenantId` trong XSD. Đây chỉ là **fragment** của `wsdl:binding`; WSDL hoàn chỉnh còn cần `definitions`, `types`, `messages`, `portType`, `service` và những binding tương ứng. Một số profile cũng biểu diễn yêu cầu bảo mật bằng WS-Policy/WS-SecurityPolicy.
+`tns:ContextHeaderMessage` must be an existing `wsdl:message`, with part `tenant` referencing global element `ctx:TenantId` in XSD. This is only a **fragment** of `wsdl:binding`; a complete WSDL also requires `definitions`, `types`, `messages`, `portType`, `service`, and corresponding bindings. Some profiles also express security requirements using WS-Policy/WS-SecurityPolicy.
 
-**Hợp đồng giúp hai phía hiểu định dạng, không bảo đảm tính trung thực.** XSD nói `TenantId` là chuỗi đúng pattern, nhưng không thể nói tenant thuộc người gửi nào ở thời điểm hiện tại. WSDL nói operation có một header, nhưng không biến header đó thành principal. Thậm chí `PayloadValidatingInterceptor` thường tập trung vào **SOAP Body payload**; không được mặc định nó đã validate mọi SOAP Header.
+**Contracts align both parties on format, not truthfulness.** XSD states `TenantId` matches a string pattern, not which tenant currently belongs to the sender. WSDL states the operation accepts a header, without turning that header into a principal. Moreover, `PayloadValidatingInterceptor` normally focuses on the **SOAP Body payload**; never assume it validates every SOAP Header.
 
-Nếu muốn kiểm tra cấu trúc header, cần cơ chế phù hợp: xử lý QName và nội dung có kiểm soát, validate phần tử header theo schema riêng khi cần, áp chính sách SOAP `mustUnderstand`, và xác minh security tokens/chữ ký qua security interceptor độc lập.
+To enforce header structure, use appropriate mechanisms: controlled QName/content handling, dedicated header schema validation when required, SOAP `mustUnderstand` policies, and independent security interceptors verifying tokens/signatures.
 
-## 6. HTTP header và reverse proxy: đừng tin một tên có tiền tố `X-`
+## 6. HTTP Headers and Reverse Proxies: Never Trust an `X-` Prefix
 
-Trong kiến trúc có gateway hoặc TLS termination, ứng dụng có thể đọc:
+In architectures with gateways or TLS termination, the application may see:
 
 ```http
 X-Forwarded-For: 203.0.113.12
@@ -183,25 +183,25 @@ X-Forwarded-Host: partner.example.com
 X-Authenticated-User: alice
 ```
 
-Những trường này có thể hữu ích khi **proxy đáng tin cậy** tạo hoặc chuẩn hóa chúng. Nếu proxy chuyển tiếp nguyên một header mà client tự đặt, ứng dụng có thể bị đánh lừa rằng request đến từ IP khác, dùng HTTPS hoặc đã được xác thực dưới tên người dùng khác.
+These fields can be useful when a **trusted proxy** generates or normalizes them. If the proxy forwards raw headers injected by clients, the application can be tricked into thinking the request came from another IP, over HTTPS, or as a different authenticated user.
 
-Chính sách đúng cần xác định **trust boundary ở đâu**:
+Proper policy must establish **where the trust boundary sits**:
 
-1. Gateway chỉ nhận request trên các đường public được phép.
-2. Gateway **xóa/ghi đè** những identity header nội bộ, không chỉ thêm header mới sau giá trị do client cung cấp.
-3. Server ứng dụng chỉ tin metadata được truyền từ các proxy đã được xác thực/giới hạn ở tầng mạng, mTLS hoặc cơ chế tương đương.
-4. Cấu hình xử lý `Forwarded`/`X-Forwarded-*` của Servlet container/Spring phải phù hợp với **số hop proxy tin cậy**, tránh tự ý tin chuỗi IP do người dùng nhập.
-5. Quá trình xác thực/ủy quyền vẫn sử dụng một security principal đã được hệ thống tin cậy tạo ra; không dùng trực tiếp `X-Authenticated-User` khi chưa chứng minh nguồn của nó.
+1. The gateway accepts requests only on permitted public routes.
+2. The gateway **strips/overwrites** internal identity headers rather than merely appending after client-supplied values.
+3. The application server trusts metadata only from proxies authenticated/isolated at the network layer, mTLS, or an equivalent mechanism.
+4. Servlet container/Spring `Forwarded`/`X-Forwarded-*` handling must match the **trusted proxy hop count**, avoiding blind trust of client-injected IP lists.
+5. Authentication/authorization still relies on a security principal minted by trusted system components; never consume `X-Authenticated-User` without proving its origin.
 
-Trong Spring Boot, cấu hình forwarded headers có thể thay đổi theo phiên bản/môi trường; một ví dụ là `server.forward-headers-strategy`, nhưng **chỉ bật một tùy chọn xử lý header không tự làm cho nguồn header đáng tin**. Phải thiết kế chính sách gateway và kiểm thử khả năng giả mạo trước khi sử dụng.
+In Spring Boot, forwarded-header settings vary across versions/environments; for example `server.forward-headers-strategy`, yet **enabling a header-processing option does not make the header source trustworthy**. Design gateway rules and test spoofing resistance before enabling.
 
-Với HTTP headers, còn cần chú ý đến **nhiều giá trị cùng tên**, chữ hoa/chữ thường và cách proxy hợp nhất header. Nếu hệ thống không có quy tắc xử lý trùng lặp, hai bên có thể diễn giải `X-Tenant-ID` khác nhau. Với trường ảnh hưởng quyền truy cập, nên từ chối định dạng mơ hồ thay vì chọn ngẫu nhiên giá trị đầu hoặc cuối.
+With HTTP headers, also watch for **multiple headers with the same name**, case sensitivity, and how proxies merge headers. Without duplicate-handling rules, gateway and backend may interpret `X-Tenant-ID` differently. For access-affecting fields, reject ambiguous duplicates rather than randomly choosing first or last.
 
-## 7. Đọc SOAP Header bằng Spring-WS: xử lý cấu trúc trước, quyền sau
+## 7. Reading SOAP Headers with Spring-WS: Structure First, Permissions Second
 
-Trong Spring-WS, `MessageContext` cho phép truy cập request/response message đang xử lý. Khi request là `SoapMessage`, ta có thể lấy `SoapHeader` và duyệt các `SoapHeaderElement` theo QName.
+In Spring-WS, `MessageContext` provides access to the active request/response messages. When the request is a `SoapMessage`, retrieve `SoapHeader` and iterate `SoapHeaderElement` blocks by QName.
 
-Ví dụ minh họa helper đọc **duy nhất một** header `ctx:TenantId`. Nó bảo vệ trước một số lỗi cấu trúc phổ biến: thiếu header, duplicate header, sai QName, nested XML không mong muốn, giá trị quá dài hoặc sai format.
+Illustrative helper reading **at most and at least one** `ctx:TenantId` header. It guards against common structural issues: missing header, duplicate headers, wrong QName, unwanted nested XML, oversized values, or invalid formats.
 
 ```java
 import java.util.Iterator;
@@ -253,7 +253,7 @@ public final class TenantHeaderReader {
         if (found == null) {
             throw new IllegalArgumentException("Missing TenantId header");
         }
-        return found; // CHƯA có nghĩa caller được phép dùng tenant này.
+        return found; // DOES NOT YET mean caller may access this tenant.
     }
 
     private static String simpleText(
@@ -290,17 +290,17 @@ public final class TenantHeaderReader {
 }
 ```
 
-**Giới hạn của đoạn code:**
+**Limitations of this snippet:**
 
-- Đây là **bước đọc cấu trúc**, không phải authentication/authorization; tên phương thức cố ý chứa `UntrustedTenantHint`.
-- Ví dụ dùng cú pháp `instanceof` pattern matching của Java hiện đại và giả định endpoint hỗ trợ `MessageContext` argument. Package/API XML thuộc JAXP Java SE; JAXB `jakarta.xml.bind` là lớp độc lập.
-- Việc gọi `getSource()` và transform có thể **tiêu thụ luồng** trong một số backend XML. Không nên đọc các header chứa chữ ký hoặc thực hiện các transform tùy tiện trước khi WS-Security interceptor hoàn tất xác minh; chọn thứ tự xử lý được framework hỗ trợ.
-- Mã cấu hình transformer chọn chính sách *fail closed* khi provider không hỗ trợ các hạn chế cần thiết. Với XML không tin cậy, phải đặt thêm giới hạn kích thước và độ sâu, đồng thời kiểm tra parser/message factory có chặn XXE và các external entity.
-- Kiểm tra duplicate QName chỉ áp dụng cho các element được helper duyệt. Nếu dùng nhiều phiên bản header namespace hoặc role/actor, cần quy định rõ những element nào được chấp nhận và kiểm thử việc chọn header nhắm đúng node.
+- This is a **structural reading step**, not authentication/authorization; the method name deliberately includes `UntrustedTenantHint`.
+- Uses modern Java `instanceof` pattern matching and assumes the endpoint supports a `MessageContext` argument. XML packages belong to Java SE JAXP; JAXB `jakarta.xml.bind` is a separate layer.
+- Calling `getSource()` and transforming may **consume a stream** in some XML backends. Never read signed headers or perform arbitrary transforms before WS-Security interceptors complete verification; follow framework-supported ordering.
+- Transformer configuration adopts a *fail-closed* stance when providers lack required restrictions. For untrusted XML, also enforce size/depth limits and confirm parsers/message factories block XXE and external entities.
+- Duplicate QName checks apply only to elements traversed by this helper. When supporting multiple header namespace versions or roles/actors, explicitly specify which elements are accepted and test node-targeted header selection.
 
-## 8. Từ `TenantId` không tin cậy đến tenant được phép truy cập
+## 8. From Untrusted `TenantId` to Authorized Tenant Access
 
-Sau khi đọc `TenantId`, **không dùng thẳng giá trị đó trong truy vấn dữ liệu**. Hãy lấy danh tính đã được hệ thống xác thực từ security context và kiểm tra quyền tenant.
+After reading `TenantId`, **never pass that value straight into data queries**. Obtain the system-authenticated identity from the security context and verify tenant permissions.
 
 ```java
 import org.springframework.security.access.AccessDeniedException;
@@ -347,90 +347,90 @@ public class OrdersEndpoint {
             throw new AccessDeniedException("Tenant access denied");
         }
 
-        // Chỉ từ đây tenant mới được chấp nhận cho operation này.
+        // Only from here on is the tenant accepted for this operation.
         return orders.getOrder(requestedTenant, request.getOrderId());
     }
 }
 ```
 
-`TenantAuthorizationService`, `OrdersService`, `GetOrderRequest` và `GetOrderResponse` là các thành phần ứng dụng/JAXB giả định đã được định nghĩa. Ví dụ tập trung vào **thứ tự kiểm tra tin cậy**, không trình bày repository hay cách tạo SOAP Fault đầy đủ.
+`TenantAuthorizationService`, `OrdersService`, `GetOrderRequest`, and `GetOrderResponse` are hypothetical pre-defined application/JAXB components. This example highlights **trust verification ordering**, omitting repositories and complete SOAP Fault mapping.
 
-Hai điều kiện quan trọng để code an toàn:
+Two critical conditions for this code to be secure:
 
-1. `Authentication` phải được tạo từ **cơ chế xác thực server đã kiểm chứng**, ví dụ mTLS/token hợp lệ hoặc WS-Security đã xác thực và tích hợp vào security context. Việc đọc một giá trị bất kỳ ở `SecurityContextHolder` không đủ nếu cấu hình security filter đã tin header do client tự giả mạo.
-2. `canReadOrders` phải kiểm tra **cặp principal–tenant–operation** theo chính sách thực tế, không chỉ kiểm tra chuỗi tenant có tồn tại. Nếu quyền phụ thuộc từng đơn hàng, cần kiểm tra **principal–tenant–orderId** trước khi trả dữ liệu.
+1. `Authentication` must come from a **server-verified authentication mechanism**, such as valid mTLS/tokens or verified WS-Security integrated into the security context. Reading an arbitrary object from `SecurityContextHolder` is useless if security filters trust client-spoofed headers.
+2. `canReadOrders` must evaluate the **principal–tenant–operation** tuple against real policies, not just check that the tenant string exists. If access is per-order, verify **principal–tenant–orderId** before returning data.
 
-Đừng lấy `ctx:Role` để ghi đè `principal.getAuthorities()`. Nếu đối tác có cơ chế delegation hoặc acting-on-behalf-of, nó phải có **bằng chứng và policy delegation** rõ ràng, không chỉ là header `ActingUser=admin`.
+Never let `ctx:Role` override `principal.getAuthorities()`. If partners support delegation or acting-on-behalf-of, enforce explicit **delegation proof and policies**, never a plain `ActingUser=admin` header.
 
-## 9. WS-Security: từ phần tử `wsse:Security` đến bằng chứng có thể sử dụng
+## 9. WS-Security: From `wsse:Security` Element to Usable Proof
 
-WS-Security cho phép mang thông tin an ninh trong SOAP Header: token, timestamp, chữ ký XML, dữ liệu mã hóa và những thành phần khác. Ví dụ cấu trúc khái niệm:
+WS-Security allows carrying security data inside the SOAP Header: tokens, timestamps, XML signatures, encrypted payloads, and related structures. Conceptual shape:
 
 ```xml
 <soap:Header
     xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
     xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">
     <wsse:Security>
-        <!-- Timestamp, token, Signature ... theo profile đã thống nhất -->
+        <!-- Timestamp, token, Signature ... per agreed profile -->
     </wsse:Security>
 </soap:Header>
 ```
 
-Đây **không phải ví dụ chữ ký hợp lệ**; nó chỉ cho thấy vị trí header. Trong một hệ thống triển khai thật, Spring-WS có thể dùng interceptor WS-Security, ví dụ nhóm `Wss4jSecurityInterceptor` của nhánh Spring-WS phù hợp, để xác minh chữ ký, timestamp hoặc token theo cấu hình.
+This is **not a valid signature example**; it merely shows header placement. In a real deployment, Spring-WS can use a WS-Security interceptor such as `Wss4jSecurityInterceptor` for the target Spring-WS branch to verify signatures, timestamps, or tokens per configuration.
 
-**Những điều một chữ ký hợp lệ có thể và không thể nói:**
+**What a valid signature can and cannot prove:**
 
-| Kiểm tra | Có thể kết luận khi thực hiện đúng | Không tự kết luận |
+| Check | Can Conclude When Done Properly | Cannot Automatically Conclude |
 | --- | --- | --- |
-| Xác minh chữ ký XML | Các node/tham chiếu thực sự được ký không bị thay đổi bởi người không có khóa tương ứng | Mọi node trong Envelope đều được ký |
-| Xây dựng trust chain/chính sách khóa | Người ký tương ứng với khóa/chứng chỉ được tin cậy theo policy | Người ký được phép thao tác mọi tenant |
-| Kiểm tra timestamp | Thông điệp thuộc khoảng thời gian cho phép theo policy | Chưa từng được gửi lại trước đó |
-| Kiểm tra token/audience/issuer | Claims có nguồn và phạm vi token phù hợp | Mọi giá trị header khác là thật |
-| Kiểm tra replay cache/nonce/ID | Một số dạng phát lại bị phát hiện trong cửa sổ và phạm vi cache | Có bảo vệ tuyệt đối ngoài cửa sổ lưu hoặc qua mọi cụm máy |
+| XML Signature verification | Actually signed nodes/references were not altered without the matching key | Every node in the Envelope was signed |
+| Trust chain / key policy | Signer matches a key/certificate trusted by policy | Signer is permitted to act on every tenant |
+| Timestamp verification | Message falls within the policy's allowed time window | Message was never sent before |
+| Token / audience / issuer check | Claims come from the expected token issuer and scope | All other header values are truthful |
+| Replay cache / nonce / ID check | Specific replay attempts detected within cache window and scope | Absolute protection outside retention window or across unshared nodes |
 
-Nếu policy chỉ ký **SOAP Body** mà không ký `ctx:TenantId`, kẻ trung gian có thể sửa tenant header mà không làm hỏng chữ ký Body. Nếu policy ký tenant header nhưng không ràng buộc identity–tenant, chủ sở hữu khóa vẫn có thể cố chọn tenant không thuộc quyền. Cần thiết kế **phạm vi chữ ký**, danh tính khóa, authorization và replay prevention như các lớp bổ trợ.
+If policy signs only the **SOAP Body** without signing `ctx:TenantId`, an intermediary can alter the tenant header without breaking the Body signature. If policy signs the tenant header yet fails to bind identity to tenant, a valid keyholder could still request a tenant outside its permissions. Design **signature coverage**, key identity, authorization, and replay protection as complementary layers.
 
-### Chống XML Signature Wrapping
+### Defending Against XML Signature Wrapping
 
-Một lớp tấn công khai thác việc trình xác minh chữ ký kiểm tra **một node**, trong khi endpoint lại đọc **node khác** có local name gần giống. Cách phòng ngừa:
+An attack class exploits the mismatch when signature verification inspects **one node** while the endpoint reads **another node** with a similar local name. Defenses:
 
-- Dùng thư viện WS-Security được duy trì và cấu hình đúng profile; không tự kiểm tra chữ ký bằng tìm chuỗi `<ds:Signature>`.
-- Kiểm tra ID reference, vị trí node được ký, scope và phần tử Body/Header ứng dụng thực sự sử dụng.
-- Không cho phép nhiều header bảo mật, duplicate ID hoặc cấu trúc bất thường vượt qua policy.
-- Không tự sửa, sao chép hoặc thay thế các node đã ký giữa bước xác minh và bước xử lý nghiệp vụ.
+- Use a maintained WS-Security library configured per profile; never verify signatures manually by searching for `<ds:Signature>`.
+- Verify ID references, positions of signed nodes, scopes, and the exact Body/Header elements the application consumes.
+- Disallow multiple security headers, duplicate IDs, or anomalous structures that bypass policy.
+- Never alter, copy, or replace signed nodes between verification and business execution.
 
-Thấy `<wsse:Security>` không phải bằng chứng xác thực. Phải dựa vào **kết quả xác minh được đưa vào ngữ cảnh server một cách tin cậy**.
+Seeing `<wsse:Security>` is not proof of authentication. Rely strictly on **verification outcomes placed into server context by a trusted mechanism**.
 
-## 10. `SOAPAction`, WS-Addressing và các giá trị định tuyến do client khai báo
+## 10. `SOAPAction`, WS-Addressing, and Client-Declared Routing Values
 
-`SOAPAction` (SOAP 1.1), media type `action` (SOAP 1.2) và `wsa:Action` (WS-Addressing) có thể giúp server quyết định operation. Chúng khác nhau về vị trí và quy tắc, nhưng điểm chung là **giá trị action không phải authorization token**.
+`SOAPAction` (SOAP 1.1), the `action` media-type parameter (SOAP 1.2), and `wsa:Action` (WS-Addressing) can help the server select an operation. They differ in location and rules, yet share one trait: **action values are not authorization tokens**.
 
-Ví dụ một bên gửi có thể viết:
+For example, a sender might write:
 
 ```http
 SOAPAction: "urn:example:orders:v1:CancelOrder"
 ```
 
-hoặc đặt `wsa:Action` tương ứng. Nếu Spring-WS định tuyến bằng `@SoapAction`, `SoapActionAnnotationMethodEndpointMapping` có thể chọn method hủy đơn. Tuy nhiên, authorization phải tiếp tục kiểm tra người gọi có quyền hủy **đơn hàng cụ thể** hay không.
+or set the corresponding `wsa:Action`. If Spring-WS routes by `@SoapAction`, `SoapActionAnnotationMethodEndpointMapping` may select the cancel-order method. Even so, authorization must still check whether the caller is permitted to cancel **that specific order**.
 
-Tương tự, khi server định tuyến bằng `@PayloadRoot`, QName request hợp lệ không phải chứng cứ client có quyền. Nếu service đòi action và QName nhất quán, phải thiết kế validation/kiểm thử điều kiện này; hai annotation mapping không nhất thiết tạo ra một phép kiểm tra **AND** tự động.
+Similarly, when routing via `@PayloadRoot`, a valid request QName is not proof of client authorization. If the service requires action and QName consistency, implement explicit validation/tests for it; two mapping annotations do not automatically form an **AND** check.
 
-### `wsa:MessageID`, `RelatesTo` và correlation ID
+### `wsa:MessageID`, `RelatesTo`, and Correlation IDs
 
-Những trường định danh message giúp nối request, response và log. Chúng thường được **bên gửi lựa chọn**, do đó:
+Message identifiers link requests, responses, and logs. Because they are typically **chosen by the sender**:
 
-- Không dùng `MessageID` như ID giao dịch **đã được hệ thống chứng nhận** nếu chưa kiểm tra trùng/replay.
-- Nếu dùng để ngăn tạo trùng giao dịch, cần lưu trạng thái/nonce hoặc idempotency key **theo principal + operation + phạm vi dữ liệu**, với thời hạn và chính sách phù hợp.
-- Để tránh log injection, đặt giới hạn chiều dài, format, loại bỏ ký tự điều khiển và không sử dụng ID client làm tên file hay truy vấn mà không kiểm soát.
-- Server nên tạo **internal correlation ID** đáng tin cậy của riêng mình, có thể ghi kèm *external correlation ID* đã chuẩn hóa để đối chiếu với phía đối tác.
+- Never treat `MessageID` as a **system-certified** transaction ID without duplicate/replay checks.
+- If used to prevent duplicate transactions, persist state/nonces or idempotency keys **scoped by principal + operation + data scope**, with appropriate TTL and rules.
+- To prevent log injection, cap lengths, enforce formats, strip control characters, and never use client IDs directly in filenames or unparameterized queries.
+- The server should mint its own trusted **internal correlation ID**, optionally recording a sanitized *external correlation ID* for partner reconciliation.
 
-Một request được gửi lại với cùng `MessageID` không chắc chắn là replay độc hại: có thể do client retry sau timeout. Phân loại theo chính sách idempotency, trạng thái nghiệp vụ và thời hạn chứ không mặc định thực thi lại.
+A resent request sharing the same `MessageID` is not necessarily a malicious replay: it may be a client retrying after a timeout. Handle via idempotency policies, business state, and expiration rather than blindly re-executing.
 
-## 11. `wsa:ReplyTo` và nguy cơ SSRF khi có callback
+## 11. `wsa:ReplyTo` and SSRF Risks with Callbacks
 
-WS-Addressing có thể chỉ định nơi nhận reply. Trong mô hình request-response đồng bộ thông thường, server trả lời trên chính kết nối HTTP; `ReplyTo` chỉ hữu ích khi hợp đồng và hạ tầng thực sự hỗ trợ kiểu trả lời đó.
+WS-Addressing can specify where replies should go. In normal synchronous request-response, the server replies over the same HTTP connection; `ReplyTo` is meaningful only when contracts and infrastructure genuinely support asynchronous callbacks.
 
-Giả sử bên gửi chỉ định:
+Suppose a sender supplies:
 
 ```xml
 <wsa:ReplyTo xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -438,48 +438,48 @@ Giả sử bên gửi chỉ định:
 </wsa:ReplyTo>
 ```
 
-Nếu một server mù quáng mở kết nối HTTP đến URI đó, nó có thể bị lợi dụng làm **SSRF** để truy cập dịch vụ nội bộ hoặc metadata endpoint. Đây là ví dụ một **giá trị header hợp lệ về hình thức nhưng nguy hiểm nếu coi là chỉ thị đáng tin**.
+If a server blindly opens an HTTP connection to that URI, it can be abused for **SSRF** to reach internal services or metadata endpoints. This is a prime example of a **syntactically valid header value that is dangerous if treated as a trusted directive**.
 
-Đối với callback, nên áp dụng:
+For callbacks, enforce:
 
-1. Chỉ cho phép callback ở các operation/profile đã được thiết kế để sử dụng.
-2. Ưu tiên ánh xạ **định danh đối tác đã xác thực → callback URL đăng ký sẵn**, thay vì sử dụng URI tùy ý trong request.
-3. Nếu policy cho phép URI động, áp dụng allowlist scheme/host/port, kiểm soát DNS resolution, chặn IP nội bộ/loopback/link-local và re-check khi kết nối/redirect; giới hạn redirect và egress network.
-4. Có xác thực tới callback endpoint, chính sách TLS và quản lý lỗi/retry/idempotency riêng.
-5. Không gửi nguyên SOAP Body hoặc token bảo mật tới một địa chỉ do client tùy ý đưa ra.
+1. Permit callbacks only on operations/profiles designed for them.
+2. Prefer mapping **authenticated partner identity → pre-registered callback URL**, rather than accepting arbitrary URIs from requests.
+3. If dynamic URIs are permitted by policy, enforce scheme/host/port allowlists, control DNS resolution, block internal/loopback/link-local IPs, re-validate on connect/redirect, and restrict redirects and egress networks.
+4. Authenticate to the callback endpoint, enforce TLS policies, and manage error/retry/idempotency separately.
+5. Never transmit full SOAP Bodies or security tokens to an arbitrary client-supplied address.
 
-Header `ReplyTo` có thể đúng namespace XSD/WS-Addressing mà vẫn bị từ chối vì **chính sách egress**. XSD validation không phải bộ lọc SSRF.
+A `ReplyTo` header can match XSD/WS-Addressing namespaces and still be rejected by **egress policy**. XSD validation is not an SSRF filter.
 
-## 12. SOAP Header, transport context và nguồn thông tin được tin
+## 12. SOAP Headers, Transport Context, and Trusted Sources
 
-Spring-WS cho phép truy cập ngữ cảnh theo nhiều lớp:
+Spring-WS exposes context across multiple layers:
 
-| API/lớp thông tin | Nội dung | Mức độ tin cậy cần đánh giá |
+| API / Information Layer | Content | Trust Evaluation Required |
 | --- | --- | --- |
-| `MessageContext#getRequest()` | SOAP/XML message tại Spring-WS | Nội dung do bên gửi tạo; chưa chắc đã xác thực |
-| `SoapMessage#getSoapHeader()` | Các SOAP Header blocks | Chỉ là XML, cần kiểm tra QName/role/security |
-| `TransportContextHolder` / HTTP transport | Metadata về kết nối HTTP/Servlet | URL, IP và forwarded headers phụ thuộc proxy; không tự xác thực actor |
-| Spring Security `SecurityContextHolder` | `Authentication` do security infrastructure đặt | Chỉ đáng tin nếu filter/interceptor tạo nó bằng cơ chế xác minh đúng |
-| WS-Security results đã kiểm tra | Credential, chữ ký/timestamp/token đã xác minh | Cần đối chiếu scope, người ký, quyền và freshness |
-| Application authorization service | Tenant membership, quyền tác vụ/tài nguyên | Nguồn quyết định truy cập theo policy hiện hành |
+| `MessageContext#getRequest()` | SOAP/XML message inside Spring-WS | Sender-created content; not guaranteed authenticated |
+| `SoapMessage#getSoapHeader()` | SOAP Header blocks | Raw XML; verify QName/role/security |
+| `TransportContextHolder` / HTTP transport | HTTP/Servlet connection metadata | URLs, IPs, and forwarded headers depend on proxies; never self-authenticate actors |
+| Spring Security `SecurityContextHolder` | `Authentication` set by security infrastructure | Trusted only if filters/interceptors built it via proper verification |
+| Verified WS-Security results | Verified credentials, signatures/timestamps/tokens | Cross-check scope, signer, permissions, and freshness |
+| Application authorization service | Tenant membership, operation/resource permissions | Authoritative access decision per active policy |
 
-**Không đồng nhất `HttpServletRequest.getRemoteAddr()` với danh tính người dùng.** Sau proxy, địa chỉ đó có thể là IP gateway, và các header như `X-Forwarded-For` có thể gồm nhiều hop. IP có thể là một tín hiệu phòng vệ bổ sung, nhưng không thay thế authentication/authorization.
+**Never equate `HttpServletRequest.getRemoteAddr()` with user identity.** Behind proxies, that address can be the gateway IP, and headers like `X-Forwarded-For` can include multiple hops. IP addresses may serve as an additional defense-in-depth signal, never replacing authentication/authorization.
 
-Tương tự, `messageContext.getProperty("user")` hoặc một custom property chỉ đáng tin khi biết chính xác **thành phần nào ghi thuộc tính đó** và nó đã kiểm chứng dữ liệu hay chưa. Không nên đặt tên `authenticatedUser` cho giá trị được copy trực tiếp từ SOAP Header do client gửi.
+Likewise, `messageContext.getProperty("user")` or any custom property is trustworthy only when you know **exactly which component wrote it** and whether it verified the data. Never name a property `authenticatedUser` if it was copied verbatim from a client-sent SOAP Header.
 
-## 13. Những nguy cơ XML-specific khi xử lý Header
+## 13. XML-Specific Risks When Handling Headers
 
-Ngay cả khi không dùng WS-Security, SOAP Header vẫn là **XML có cấu trúc** và cần bảo vệ ở tầng parser:
+Even without WS-Security, SOAP Headers are **structured XML** requiring parser-layer defenses:
 
-- **XXE/external entity:** không nạp DTD hoặc tài nguyên ngoài từ XML client; cấu hình parser/transformer an toàn phù hợp với implementation.
-- **Entity expansion hoặc XML quá phức tạp:** giới hạn kích thước request, độ sâu, số node và thời gian xử lý.
-- **Namespace spoofing:** chỉ so local name `TenantId` là không đủ; phải so **`QName` gồm namespace URI**.
-- **Duplicate header elements:** chọn phần tử đầu tiên mà không kiểm tra số lượng có thể dẫn đến việc interceptor và endpoint dùng hai giá trị khác nhau.
-- **SOAP actor/role và mustUnderstand:** chỉ áp dụng quy tắc xử lý cho node được nhắm đến theo phiên bản SOAP; không bỏ qua yêu cầu giao thức và cũng không nâng mức tin cậy của nội dung.
-- **Streaming/caching:** `SoapHeaderElement.getSource()` có thể không có khả năng đọc lại nếu backend dùng stream one-shot; interceptor log và endpoint không nên tự parse cùng một nguồn nhiều lần.
-- **Signature wrapping:** tránh dùng cách chọn node XML "đầu tiên có tên giống" khi nhận header đã được ký.
+- **XXE / external entities:** disable DTDs and external resource loading from client XML; configure parsers/transformers securely per implementation.
+- **Entity expansion or overly complex XML:** cap request size, nesting depth, node counts, and processing time.
+- **Namespace spoofing:** checking only local name `TenantId` is insufficient; compare **`QName` including namespace URI**.
+- **Duplicate header elements:** taking the first element without checking cardinality can cause interceptors and endpoints to read two different values.
+- **SOAP actor/role and mustUnderstand:** apply processing rules only when targeted at the current node per SOAP version; never bypass protocol obligations, yet never elevate content trust either.
+- **Streaming / caching:** `SoapHeaderElement.getSource()` may not support re-reading if the backend uses a one-shot stream; logging interceptors and endpoints should avoid parsing the same source repeatedly.
+- **Signature wrapping:** avoid selecting the "first XML node with a matching name" when processing signed headers.
 
-Nếu cần khai thác giá trị text của một header, kiểm tra nó là **simple content** như hợp đồng quy định. Nếu đối tác gửi:
+When reading a header's text value, verify it is **simple content** as required by the contract. If a partner sends:
 
 ```xml
 <ctx:TenantId xmlns:ctx="https://example.com/soap/context/v1">
@@ -488,48 +488,48 @@ Nếu cần khai thác giá trị text của một header, kiểm tra nó là **
 </ctx:TenantId>
 ```
 
-thì `getTextContent()` có thể tạo chuỗi mơ hồ. Một header được định nghĩa là simple string nên được từ chối khi có nested elements thay vì "chọn đại" text hoặc cố diễn giải khác nhau giữa các thành phần.
+`getTextContent()` can produce an ambiguous string. A header defined as a simple string should be rejected if nested elements appear, rather than arbitrarily grabbing text or letting components interpret it differently.
 
-## 14. Phân loại lỗi và SOAP Fault phù hợp
+## 14. Error Classification and Appropriate SOAP Faults
 
-| Trường hợp | Phân loại chính | Hướng phản hồi |
+| Case | Primary Classification | Response Strategy |
 | --- | --- | --- |
-| Header XML sai cú pháp | XML/SOAP parsing | Từ chối request; trả Fault nếu còn có thể tạo SOAP response |
-| Header bắt buộc thiếu/sai format | Contract/header validation | SOAP Fault phía Client/Sender theo SOAP version và chính sách |
-| Header `mustUnderstand` không được node đích xử lý | SOAP protocol | `MustUnderstand` Fault đúng quy tắc SOAP |
-| Token/chữ ký sai hoặc timestamp không hợp lệ | Authentication/WS-Security | Security Fault/phản hồi tương ứng policy, không lộ chi tiết nội bộ |
-| Tenant hợp lệ về format nhưng người dùng không có quyền | Authorization | Access-denied Fault phù hợp hợp đồng/chính sách |
-| `ReplyTo` bị từ chối bởi allowlist/egress policy | Policy validation | Từ chối yêu cầu callback, không mở kết nối tới URL đó |
-| SOAPAction khác operation hoặc QName | Routing/contract consistency | Từ chối mismatch theo quy tắc tích hợp đã công bố |
-| Response thiếu header cần thiết | Server contract | Lỗi server; không xem là lỗi của client hợp lệ |
-| Lỗi mạng trước khi tạo SOAP Envelope | HTTP/TLS/transport | Có thể không có SOAP Fault; không giả định client nhận XML |
+| Malformed XML in Header | XML/SOAP parsing | Reject request; return Fault if a SOAP response can still be formed |
+| Required Header missing / invalid format | Contract/header validation | Client/Sender SOAP Fault per SOAP version and policy |
+| `mustUnderstand` Header unhandled by target node | SOAP protocol | `MustUnderstand` Fault per SOAP rules |
+| Invalid token/signature or stale timestamp | Authentication/WS-Security | Policy-compliant Security Fault/rejection; leak no internal details |
+| Format-valid Tenant yet user lacks permission | Authorization | Contract/policy-compliant access-denied Fault |
+| `ReplyTo` rejected by allowlist/egress policy | Policy validation | Reject callback request; open no connection to that URL |
+| SOAPAction disagrees with operation or QName | Routing/contract consistency | Reject mismatch per published integration rules |
+| Response missing required header | Server contract | Server error; do not blame a valid client |
+| Network error before SOAP Envelope creation | HTTP/TLS/transport | May lack a SOAP Fault; never assume client receives XML |
 
-Trong SOAP 1.1, nhiều lỗi request thường tương ứng với `soap:Client`, còn SOAP 1.2 dùng `Sender`; lỗi phía server thường dùng `Server` hoặc `Receiver`. Tuy nhiên, **`MustUnderstand` có fault code riêng**, còn các profile WS-Security có quy tắc fault riêng. Không biến mọi lỗi header thành một `Internal Server Error` hoặc phát tán exception Java cho đối tác.
+In SOAP 1.1, request errors commonly map to `soap:Client`, and in SOAP 1.2 to `Sender`; server errors use `Server` or `Receiver`. However, **`MustUnderstand` has its own fault code**, and WS-Security profiles specify their own fault rules. Never turn every header error into `Internal Server Error` or leak Java exceptions to partners.
 
-Trong Spring-WS, có thể dùng `EndpointExceptionResolver` hoặc cơ chế mapping fault của service để tạo lỗi nghiệp vụ/ủy quyền thống nhất. Lỗi được interceptor chặn trước endpoint có thể do interceptor tạo Fault theo cách riêng, vì vậy test phải xác minh phản hồi **thực tế** thay vì giả định resolver nào cũng được gọi.
+In Spring-WS, use `EndpointExceptionResolver` or service fault mappers to emit consistent business/authorization faults. Errors blocked by interceptors before reaching endpoints may generate Faults via interceptor-specific paths, so tests must inspect **actual responses** rather than assuming a single resolver handles everything.
 
-### Không làm rò rỉ thông tin qua Fault
+### Avoid Leaking Details Through Faults
 
-Thông điệp đối ngoại nên có mã ổn định, chẳng hạn `INVALID_TENANT_CONTEXT`, `ACCESS_DENIED`, `INVALID_SECURITY_TOKEN`, với diễn giải vừa đủ. Không trả ra private key, certificate path, token, stack trace, đường dẫn máy chủ, nhóm quyền nội bộ hay thông tin tenant mà người gọi chưa được phép biết.
+External fault messages should use stable codes like `INVALID_TENANT_CONTEXT`, `ACCESS_DENIED`, `INVALID_SECURITY_TOKEN`, with concise descriptions. Never return private keys, certificate paths, tokens, stack traces, server paths, internal role groups, or tenant existence details to unauthorized callers.
 
-Một lỗi "tenant không tồn tại" đôi khi cần được trả dưới dạng lỗi truy cập chung để tránh tiết lộ tenant tồn tại cho người không có quyền. Quyết định cụ thể phụ thuộc chính sách sản phẩm và hợp đồng SOAP Fault.
+A "tenant does not exist" error sometimes must be returned as a generic access-denied fault so unauthorized callers cannot enumerate tenants. Exact behavior depends on product policy and the SOAP Fault contract.
 
-## 15. Quan sát hệ thống: correlation ID phải có hai phiên bản
+## 15. System Observability: Keep Two Versions of Correlation IDs
 
-Theo dõi giao dịch tích hợp thường muốn giữ một mã do đối tác cung cấp. Nên tách:
+Integration tracking often preserves a partner-supplied identifier. Separate:
 
 ```text
-externalCorrelationId = giá trị từ HTTP/SOAP Header của client
-internalTraceId       = giá trị do gateway/server tạo và quản lý
-authenticatedActor    = danh tính đã xác minh từ security context
-authorizedTenant      = tenant đã qua kiểm tra policy
+externalCorrelationId = value from client's HTTP/SOAP Header
+internalTraceId       = value generated and managed by gateway/server
+authenticatedActor    = verified identity from security context
+authorizedTenant      = tenant verified against policy
 ```
 
-Đừng dùng `externalCorrelationId` làm khóa bảo mật, idempotency key duy nhất toàn hệ thống hoặc tên log file không lọc. Một client có thể gửi cùng một mã trên hàng nghìn message; mã có thể chứa ký tự điều khiển, xuống dòng hoặc thông tin nhạy cảm.
+Never use `externalCorrelationId` as a security key, globally unique idempotency key, or unsanitized log filename. A client can send the exact same ID across thousands of messages; it may also contain control characters, newlines, or sensitive strings.
 
-Khi ghi log, nên lưu **mối liên hệ** giữa internal trace ID và external correlation ID đã chuẩn hóa, QName operation, kết quả kiểm tra authentication/authorization và fault category. Hạn chế log SOAP Header đầy đủ, nhất là `wsse:Security`, password/token, signature, certificate hoặc thông tin cá nhân.
+When logging, record the **link** between the internal trace ID and the sanitized external correlation ID, operation QName, authentication/authorization outcomes, and fault category. Avoid logging full SOAP Headers—especially `wsse:Security`, passwords/tokens, signatures, certificates, or personal data.
 
-Ví dụ log logic (giá trị minh họa):
+Logical log example (illustrative values):
 
 ```text
 traceId=svc-7e4f
@@ -541,11 +541,11 @@ decision=DENY
 reason=TENANT_SCOPE_MISMATCH
 ```
 
-Trường `authorizedTenant` trong log ở trường hợp bị từ chối nên phản ánh **tenant đã được hệ thống xác lập** (nếu có), không copy nhầm requested tenant rồi khiến người điều tra tin rằng tenant đó đã được cấp quyền.
+When denied, `authorizedTenant` in logs should reflect the **system-established tenant** (if any), not accidentally echo the requested tenant and mislead investigators into thinking that tenant was authorized.
 
-## 16. SOAP client có thể gửi header nhưng server vẫn phải kiểm chứng
+## 16. SOAP Clients Can Send Headers, Yet Servers Must Still Verify
 
-Với Spring-WS `WebServiceTemplate`, bên gọi có thể thêm SOAP Header thông qua `WebServiceMessageCallback`. Ví dụ minh họa **client chủ động gửi tenant hint**:
+With Spring-WS `WebServiceTemplate`, a caller can attach SOAP Headers via `WebServiceMessageCallback`. Illustrative example of a **client explicitly sending a tenant hint**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -570,101 +570,101 @@ WebServiceMessageCallback addTenantHeader = (WebServiceMessage message) -> {
 };
 ```
 
-Đây là **mã client minh họa**, sử dụng text block Java hiện đại. `getResult()` trả nơi để ghi XML vào SOAP Header ở những phiên bản API hỗ trợ; nếu dùng cơ chế `addHeaderElement(QName)` và ghi nội dung qua API tương ứng, cần giữ đúng QName. Trong ứng dụng thật, nên dùng XML serializer hoặc JAXB cho giá trị động thay vì nối chuỗi từ input và áp dụng cấu hình XML transformer an toàn.
+This is **illustrative client code** using a modern Java text block. `getResult()` provides a target for writing XML into the SOAP Header on supported API versions; if using `addHeaderElement(QName)` and writing content via its API, preserve the exact QName. In real applications, use an XML serializer or JAXB for dynamic values rather than string concatenation from inputs, and harden XML transformers.
 
-Nếu client cần đặt cả SOAPAction, có thể dùng callback tổng hợp: trên cùng `SoapMessage`, gọi `setSoapAction(...)` theo contract và thêm header context; hoặc dùng callback tương đương được framework hỗ trợ. Nếu cần ký header, bước tạo SOAP message và bước WS-Security signing phải diễn ra theo thứ tự phù hợp.
+If the client must also set SOAPAction, combine operations in one callback: on the same `SoapMessage`, call `setSoapAction(...)` per contract and add context headers, or use an equivalent framework-supported callback. When signing headers, order SOAP message construction and WS-Security signing appropriately.
 
-**Điểm mấu chốt:** Ví dụ trên chỉ chứng minh bên gửi có thể tạo `TenantId`. Nó không chứng minh bên gửi được quyền dùng `tenant-a`. Server phải kiểm tra principal và tenant membership/authorization như phần 8.
+**Key takeaway:** This example only proves the sender can emit `TenantId`. It does not prove the sender is permitted to access `tenant-a`. The server must verify principal and tenant membership/authorization as in section 8.
 
-## 17. Ma trận kiểm thử ranh giới tin cậy của header
+## 17. Header Trust-Boundary Test Matrix
 
-| Ca | Tình huống / thay đổi đầu vào | Kết quả cần xác minh |
+| Case | Scenario / Input Variation | Outcome to Verify |
 | --- | --- | --- |
-| H01 | SOAP Header `TenantId=tenant-a`, principal được cấp quyền tenant A | Request được xử lý theo tenant A |
-| H02 | `TenantId=tenant-b`, principal chỉ có quyền tenant A | Từ chối trước khi truy xuất dữ liệu tenant B |
-| H03 | Header `Role=ADMIN` do client tự tạo | Không nâng quyền; authorization dựa trên server policy |
-| H04 | Thiếu `TenantId` khi contract bắt buộc | Fault header/contract rõ ràng |
-| H05 | Có hai phần tử `ctx:TenantId` | Từ chối đầu vào mơ hồ, không tự chọn phần tử đầu/cuối |
-| H06 | Header cùng local name nhưng namespace giả | Không được chấp nhận là `ctx:TenantId` |
-| H07 | `TenantId` có nested XML dù XSD định nghĩa simple type | Bị từ chối ở kiểm tra cấu trúc |
-| H08 | Tenant quá dài hoặc chứa ký tự không hợp lệ | Bị từ chối trước khi sử dụng truy vấn |
-| H09 | Header `mustUnderstand` được gửi đến node nhưng không được hiểu | Xử lý MustUnderstand theo phiên bản SOAP |
-| H10 | SOAPAction chọn `CancelOrder`, principal chỉ được đọc | Không hủy đơn; authorization áp dụng riêng cho operation |
-| H11 | WS-Security signature bị sửa hoặc credential sai | Bị từ chối bởi security validation |
-| H12 | Chữ ký đúng nhưng **không bao phủ TenantId** và tenant bị thay | Không tự coi tenant là signed/authorized |
-| H13 | Chữ ký đúng bao phủ TenantId nhưng principal không được quyền tenant | Vẫn từ chối theo chính sách |
-| H14 | Timestamp cũ/nonce hoặc MessageID trùng theo replay policy | Chặn phát lại theo cửa sổ đã định nghĩa |
-| H15 | `wsa:ReplyTo` trỏ tới loopback/IP nội bộ | Không tạo outbound callback tới đích đó |
-| H16 | `X-Authenticated-User` bị client tự thêm khi gọi public API | Gateway loại bỏ/ghi đè; server không tin identity giả |
-| H17 | Proxy gửi nhiều header `X-Tenant-ID` mâu thuẫn | Từ chối hoặc chuẩn hóa theo một quy tắc an toàn thống nhất |
-| H18 | `X-Forwarded-Proto/Host` bị giả mạo | Không ảnh hưởng nguồn danh tính/authorization, không tạo URL độc hại |
-| H19 | Correlation ID có xuống dòng/ký tự điều khiển | Được từ chối/chuẩn hóa trước khi log |
-| H20 | SOAP Body đúng XSD, SOAP Header bảo mật không hợp lệ | Security validation từ chối dù Body hợp lệ |
-| H21 | SOAP Header đúng nhưng Body vi phạm XSD | Payload validation từ chối |
-| H22 | HTTP connection không đạt TLS/mTLS policy | Từ chối ở transport trước bước SOAP nghiệp vụ |
-| H23 | Client Java và client .NET cùng gửi header theo WSDL | Hai phía hiểu cùng QName/format và cùng policy |
-| H24 | Bật logging interceptor trên payload one-shot | Không vô ý tiêu thụ nguồn trước security/endpoint; không lộ token |
+| H01 | SOAP Header `TenantId=tenant-a`, principal authorized for tenant A | Request processed for tenant A |
+| H02 | `TenantId=tenant-b`, principal authorized only for tenant A | Rejected before accessing tenant B data |
+| H03 | Client-crafted Header `Role=ADMIN` | No privilege escalation; authorization uses server policy |
+| H04 | Missing `TenantId` when required by contract | Explicit header/contract Fault |
+| H05 | Two `ctx:TenantId` elements | Reject ambiguous input; never pick first/last arbitrarily |
+| H06 | Header with matching local name but spoofed namespace | Not accepted as `ctx:TenantId` |
+| H07 | `TenantId` has nested XML despite simple-type XSD | Rejected at structural validation |
+| H08 | Oversized tenant or invalid characters | Rejected before executing queries |
+| H09 | `mustUnderstand` Header sent to node that does not understand it | MustUnderstand handled per SOAP version |
+| H10 | SOAPAction picks `CancelOrder`, principal has read-only rights | Order not cancelled; per-operation authorization enforced |
+| H11 | Tampered WS-Security signature or invalid credentials | Rejected by security validation |
+| H12 | Valid signature **omitting TenantId** and tenant tampered | Tenant never treated as signed/authorized |
+| H13 | Valid signature covering TenantId yet principal lacks tenant access | Still rejected per policy |
+| H14 | Stale timestamp/nonce or duplicate MessageID per replay policy | Replay blocked within defined window |
+| H15 | `wsa:ReplyTo` points to loopback/internal IP | No outbound callback opened to that target |
+| H16 | Client injects `X-Authenticated-User` on public API call | Stripped/overwritten by gateway; server rejects spoofed identity |
+| H17 | Proxy forwards conflicting `X-Tenant-ID` headers | Rejected or normalized by a single safe rule |
+| H18 | Spoofed `X-Forwarded-Proto/Host` | Never alters identity/authorization source or builds malicious URLs |
+| H19 | Correlation ID contains newlines/control chars | Rejected/sanitized prior to logging |
+| H20 | XSD-valid SOAP Body, invalid security SOAP Header | Rejected by security validation despite valid Body |
+| H21 | Valid SOAP Header, XSD-invalid Body | Rejected by payload validation |
+| H22 | HTTP connection fails TLS/mTLS policy | Rejected at transport before business SOAP processing |
+| H23 | Java client and .NET client both send header per WSDL | Both sides agree on QName/format and policy |
+| H24 | Logging interceptor enabled on one-shot payload | Never prematurely consumes source before security/endpoint; leaks no tokens |
 
-Các ca H11–H14 phải chạy với **chứng chỉ, token, chính sách chữ ký, cửa sổ timestamp và replay cache** giống môi trường mục tiêu. Một test XSD thuần không đủ để chứng minh chữ ký đúng hoặc phân quyền tenant. Các ca H16–H18 cần chạy qua đường gateway/proxy thực tế hoặc môi trường tương đương, không chỉ gọi trực tiếp method Java.
+Cases H11–H14 must run with **certificates, tokens, signature policies, timestamp windows, and replay caches** matching the target environment. Pure XSD tests cannot prove valid signatures or tenant authorization. Cases H16–H18 must run through a real gateway/proxy path or equivalent test harness, not just direct Java method calls.
 
-### Cần assert gì?
+### What Must Be Asserted?
 
-Với mỗi ca, ngoài SOAP Fault/HTTP status còn phải kiểm tra:
+For every case, beyond SOAP Fault/HTTP status, verify:
 
-1. **Danh tính server thực sự sử dụng** và nguồn xác minh của danh tính đó.
-2. **Tenant/resource nào được truy cập**, không chỉ có lỗi/không có lỗi.
-3. **Có chạy application service hay không** sau khi authorization thất bại.
-4. **Header nào được ký/xác minh**, kết quả kiểm tra replay và policy.
-5. **Log có bảo toàn ranh giới tin cậy** và không xuất token/dữ liệu nhạy cảm.
+1. **Which identity the server actually used** and the verification source of that identity.
+2. **Which tenant/resource was accessed**, not just error vs non-error.
+3. **Whether the application service ran** after authorization failed.
+4. **Which headers were signed/verified**, along with replay and policy checks.
+5. **Whether logs preserve trust boundaries** and omit tokens or sensitive data.
 
-Nên kết hợp `MockWebServiceClient` cho SOAP endpoint/interceptor, `MockWebServiceServer` cho hành vi client, và kiểm thử HTTP integration qua gateway để xác minh forwarded headers, TLS và WS-Security thực tế.
+Combine `MockWebServiceClient` for SOAP endpoints/interceptors, `MockWebServiceServer` for client behavior, and HTTP integration tests through the gateway to verify forwarded headers, TLS, and real WS-Security.
 
-## 18. Case study: lỗi truy cập chéo tenant do tin SOAP Header
+## 18. Case Study: Cross-Tenant Access Bug from Trusting SOAP Headers
 
-**Bối cảnh:** Một ứng dụng trung gian gọi `GetOrder`. Backend dùng:
+**Context:** A middleware application calls `GetOrder`. The backend executes:
 
 ```text
 tenant = SOAP Header ctx:TenantId
 order  = ordersRepository.findByTenantAndId(tenant, orderId)
 ```
 
-Thiết kế này có vẻ hợp lý vì truy vấn đã có điều kiện `tenant`. Tuy nhiên, nếu user của tenant A gửi `TenantId=tenant-b`, truy vấn có thể trả dữ liệu tenant B **nếu không có bước xác minh membership**.
+This looks safe because the query filters by `tenant`. Yet if a tenant A user sends `TenantId=tenant-b`, the query can return tenant B's data **without a membership verification step**.
 
-**Phân tích nguyên nhân:**
+**Root-cause analysis:**
 
-- `TenantId` chỉ đến từ XML của client nhưng bị nâng cấp thành **nguồn quyết định quyền truy cập**.
-- Validation XSD chỉ kiểm tra `tenant-b` đúng format.
-- SOAPAction và QName request chỉ xác định operation.
-- Dù có HTTPS, người gọi hợp lệ vẫn có thể gửi tenant giả.
+- `TenantId` came solely from client XML yet was promoted to the **authoritative access-control input**.
+- XSD validation only verified `tenant-b` matches the format.
+- SOAPAction and request QName only identified the operation.
+- Even over HTTPS, an authenticated caller can send a spoofed tenant.
 
-**Thiết kế lại:**
+**Redesign:**
 
-1. Xác thực client bằng cơ chế phù hợp (token/chứng chỉ/WS-Security), tạo principal đã được xác minh.
-2. Parse header `TenantId` có kiểm tra QName, định dạng và số lượng.
-3. Kiểm tra `principal` có quyền đọc order thuộc `TenantId` đó.
-4. Nếu client hỗ trợ nhiều tenant, coi header là **lựa chọn phạm vi** trong tập tenant đã được cấp quyền, không phải bằng chứng tự cấp quyền.
-5. Áp chính sách trên **tài nguyên cụ thể** khi cần, bởi có quyền tenant chưa chắc có quyền đọc mọi order.
-6. Tạo audit log với internal trace ID, principal, tenant được ủy quyền và kết quả, không lấy `Role` do client khai báo.
-7. Viết test H01/H02/H03 và thử thay token/header trước khi công bố WSDL.
+1. Authenticate the client using an appropriate mechanism (token/certificate/WS-Security), producing a verified principal.
+2. Parse `TenantId` checking QName, format, and cardinality.
+3. Verify `principal` is authorized to read orders for that `TenantId`.
+4. If the client has multi-tenant access, treat the header as a **scope selector** within already-authorized tenants, never as self-granted permission.
+5. Enforce **resource-level** policies when needed, as tenant access does not guarantee access to every order.
+6. Emit audit logs recording the internal trace ID, principal, authorized tenant, and outcome—never client-declared `Role`.
+7. Write tests H01/H02/H03 and test swapping tokens/headers before publishing the WSDL.
 
-**Bài học:** Ngay cả một truy vấn đã lọc theo tenant vẫn không an toàn nếu tenant lọc được lấy từ nguồn không đáng tin mà không được liên kết với quyền của principal.
+**Lesson:** Even a tenant-filtered query is insecure if the tenant filter comes from an untrusted source without being bound to the principal's permissions.
 
-## 19. Checklist thiết kế header trong dịch vụ Spring-WS
+## 19. Header Design Checklist for Spring-WS Services
 
-1. **Phân loại header**: HTTP, SOAP application header, WS-Addressing, WS-Security và các giá trị server tự tạo; không đồng nhất nguồn tin cậy.
-2. **Khởi đầu bằng mức untrusted** cho mọi giá trị do bên gửi cung cấp, kể cả `TenantId`, `Role`, `UserId`, `MessageID` và `ReplyTo`.
-3. **Khớp QName và hợp đồng**: namespace URI, local name, cấu trúc header, số lượng và format; không chỉ so tên chuỗi.
-4. **Hiểu `mustUnderstand`/actor/role** là quy tắc xử lý SOAP, không phải chứng cứ authentication.
-5. **Kiểm tra nguồn danh tính**: token, certificate hoặc WS-Security credential được hệ thống tin cậy xác minh, không lấy từ custom identity header chưa kiểm chứng.
-6. **Ràng buộc quyền** theo principal–tenant–operation–resource; không dùng tenant hint làm thông tin ủy quyền cuối.
-7. **Định nghĩa phạm vi ký**: xác minh những phần XML thực sự được bảo vệ, chống signature wrapping, duplicate ID và header giả.
-8. **Thiết kế replay/idempotency** có scope và TTL phù hợp; không xem `MessageID` tự động chống phát lại.
-9. **Không gọi URL tùy ý trong `ReplyTo`**; dùng endpoint đã đăng ký hoặc kiểm tra egress/allowlist chống SSRF.
-10. **Cấu hình proxy tin cậy**: loại bỏ/ghi đè identity headers từ client, xử lý forwarded headers bằng trust boundary tường minh.
-11. **Bảo vệ XML parser** trước XXE, entity expansion, quá tải và nguồn stream bị interceptor tiêu thụ.
-12. **XSD/WSDL là hợp đồng cấu trúc**, còn authentication/authorization và WS-Security là các kiểm tra độc lập.
-13. **SOAP Fault có phân loại phù hợp** cho contract, MustUnderstand, authentication, authorization, routing và lỗi server.
-14. **Log theo nguyên tắc tối thiểu**: external correlation ID đã chuẩn hóa, internal trace ID và actor/tenant đã xác minh; không log token hoặc SOAP Header bí mật.
-15. **Kiểm thử end-to-end** với client, gateway, Spring-WS interceptor, JAXB, schema validation, WS-Security và authorization cùng phiên bản triển khai.
+1. **Classify headers**: HTTP, SOAP application headers, WS-Addressing, WS-Security, and server-generated values; never conflate trust levels.
+2. **Default to untrusted** for every sender-supplied value, including `TenantId`, `Role`, `UserId`, `MessageID`, and `ReplyTo`.
+3. **Match QNames and contracts**: namespace URI, local name, header structure, cardinality, and format; never string names alone.
+4. **Understand `mustUnderstand`/actor/role** as SOAP processing rules, never as authentication proof.
+5. **Verify identity origin**: tokens, certificates, or WS-Security credentials verified by trusted systems, never unverified custom identity headers.
+6. **Bind permissions** across principal–tenant–operation–resource; never use tenant hints as final authorization.
+7. **Define signature coverage**: verify which XML parts are actually protected, defending against signature wrapping, duplicate IDs, and spoofed headers.
+8. **Design replay/idempotency** with proper scope and TTL; never treat `MessageID` as automatic replay protection.
+9. **Never call arbitrary URLs in `ReplyTo`**; use pre-registered endpoints or egress checks/allowlists against SSRF.
+10. **Configure trusted proxies**: strip/overwrite client identity headers and handle forwarded headers across an explicit trust boundary.
+11. **Harden XML parsers** against XXE, entity expansion, overload, and interceptors consuming one-shot streams.
+12. **XSD/WSDL is a structural contract**, while authentication/authorization and WS-Security are independent checks.
+13. **Categorize SOAP Faults cleanly** for contract, MustUnderstand, authentication, authorization, routing, and server errors.
+14. **Log minimally**: sanitized external correlation ID, internal trace ID, and verified actor/tenant; never log secret tokens or SOAP Headers.
+15. **Test end-to-end** with clients, gateways, Spring-WS interceptors, JAXB, schema validation, WS-Security, and authorization at target deployment versions.
 
-**Kết luận:** SOAP Header và HTTP Header mang thông tin hữu ích nhưng thường bắt đầu như **dữ liệu do bên gửi tự khai báo**. Spring-WS có thể giúp đọc, định tuyến, validate và xác minh các cấu trúc đó, song framework không tự biến tên header thành quyền truy cập. Với dịch vụ SOAP contract-first, một thiết kế an toàn phải **giữ nguyên nguồn gốc dữ liệu, xác minh bằng chứng cần thiết, kiểm tra quyền trên từng operation/tài nguyên và chỉ sử dụng giá trị header trong phạm vi đã được cho phép**. Nhờ vậy, XSD/WSDL, JAXB, SOAP Fault, WS-Security và client tích hợp cùng vận hành trên một ranh giới tin cậy rõ ràng.
+**Conclusion:** SOAP Headers and HTTP Headers carry useful metadata yet begin as **sender self-declared data**. Spring-WS helps read, route, validate, and verify those structures, but the framework does not turn header names into access rights. For contract-first SOAP services, a secure design must **preserve data provenance, verify required proof, authorize every operation/resource, and constrain header values to permitted scopes**. In doing so, XSD/WSDL, JAXB, SOAP Faults, WS-Security, and client integrations operate within a clear trust boundary.

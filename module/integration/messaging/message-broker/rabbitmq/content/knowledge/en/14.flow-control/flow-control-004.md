@@ -1,84 +1,84 @@
-# Prefetch khác số luồng xử lý và kích thước hàng đợi nội bộ
+# Prefetch vs. Processing Threads and Internal Queue Size
 
-**Chương:** Điều tiết tải  
-**Phạm vi:** RabbitMQ AMQP 0.9.1, Java client và Spring AMQP; liên hệ với exchange, queue, binding, routing, publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, bảo mật và vận hành cụm.
+**Chapter:** Flow Control  
+**Scope:** RabbitMQ AMQP 0.9.1, Java client, and Spring AMQP; connected to exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, security, and cluster operations.
 
-Một nhóm vận hành phát hiện queue `orders.work` có nhiều message chờ. Nhóm tăng `prefetch` từ 1 lên 100 và kỳ vọng hệ thống xử lý đơn hàng nhanh gấp 100 lần. Kết quả thực tế: số message **Unacked** tăng mạnh, nhưng tốc độ cập nhật database gần như không đổi. Một nhóm khác tăng `ThreadPoolTaskExecutor.queueCapacity` lên 10.000 rồi kỳ vọng RabbitMQ gửi nhanh hơn; thay vào đó JVM giữ nhiều công việc chờ, độ trễ cuối tăng và khi pod chết phải xử lý lại nhiều message.
+An operations team notices `orders.work` has many waiting messages. They raise `prefetch` from 1 to 100 expecting the system to process orders 100 times faster. Actual result: **Unacked** messages jump sharply, yet the database update rate barely budges. Another team raises `ThreadPoolTaskExecutor.queueCapacity` to 10,000 expecting RabbitMQ to deliver faster; instead, the JVM buffers thousands of waiting tasks, tail latency spikes, and when a pod dies many messages must be reprocessed.
 
-Hai tình huống trên xuất phát từ việc đánh đồng **ba cơ chế khác nhau**:
+Both situations stem from conflating **three different mechanisms**:
 
-1. **Prefetch:** giới hạn số delivery đã được RabbitMQ giao nhưng **chưa được consumer xác nhận**.
-2. **Số luồng xử lý / concurrency:** số tác vụ business handler **có thể thật sự chạy đồng thời**.
-3. **Hàng đợi nội bộ / local buffer:** nơi client/framework/application giữ **các tác vụ đã nhận nhưng chưa được xử lý**, thường nằm trong RAM hoặc trong hàng đợi của executor.
+1. **Prefetch:** limits deliveries already pushed by RabbitMQ that are **not yet acknowledged by the consumer**.
+2. **Processing threads / concurrency:** how many business handler invocations **can actually run simultaneously**.
+3. **Internal queue / local buffer:** where the client/framework/application holds **received tasks awaiting processing**, typically in RAM or an executor's work queue.
 
-Ba thông số liên quan nhưng **không tương đương**, không mặc định điều khiển nhau, và đều không phải giới hạn tổng số message trong RabbitMQ queue ở broker.
+These three parameters are related but **not equivalent**, do not control each other by default, and none of them limit total messages stored in the RabbitMQ broker queue.
 
-> **Quy tắc nhớ nhanh:** `prefetch=20` không tạo 20 luồng. `threads=20` không bảo đảm có 20 message để xử lý. `executor.queueCapacity=1000` không làm prefetch thành 1000. Muốn điều tiết tải đúng, hãy quan sát cả **Ready, Unacked, active handlers, local queue depth và năng lực downstream**.
+> **Quick rule of thumb:** `prefetch=20` does not create 20 threads. `threads=20` does not guarantee 20 messages are ready to process. `executor.queueCapacity=1000` does not make prefetch 1000. To regulate load properly, monitor **Ready, Unacked, active handlers, local queue depth, and downstream capacity** together.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt RabbitMQ **Ready**, **Unacked**, consumer prefetch, thread concurrency và buffer nội bộ.
-2. Giải thích `basicQos(n)` ảnh hưởng đến delivery như thế nào và vì sao `prefetch=0` nghĩa là **không giới hạn**, không phải cấm nhận.
-3. Biết RabbitMQ thường áp dụng prefetch **theo consumer**, không nhất thiết chia một credit chung cho toàn channel.
-4. Phân biệt prefetch với số `@RabbitListener`, `concurrentConsumers`, `consumersPerQueue`, thread pool size và `queueCapacity`.
-5. Mô tả cách `SimpleMessageListenerContainer` (SMLC) và `DirectMessageListenerContainer` (DMLC) sử dụng thread/hàng đợi khác nhau.
-6. Dự báo upper bound của số message Unacked và chi phí RAM khi tăng consumer count hoặc prefetch.
-7. Nhận ra tác hại của **ACK ngay khi đẩy message vào executor** thay vì ACK sau khi business commit.
-8. Viết Java AMQP 0.9.1 lab cho ba cấu hình `prefetch/concurrency` và kiểm tra số message Ready/Unacked thực tế.
-9. Sử dụng Spring AMQP với manual hoặc container-managed acknowledgement, bounded executor và retry có kiểm soát.
-10. Thiết kế backpressure từ consumer tới publisher/outbox mà không biến queue hoặc thread pool thành bộ đệm vô hạn.
+1. Distinguish RabbitMQ **Ready**, **Unacked**, consumer prefetch, thread concurrency, and internal buffers.
+2. Explain how `basicQos(n)` affects delivery and why `prefetch=0` means **unlimited**, not disallowing delivery.
+3. Recognize that RabbitMQ normally applies prefetch **per consumer**, not necessarily sharing one budget across an entire channel.
+4. Distinguish prefetch from `@RabbitListener` counts, `concurrentConsumers`, `consumersPerQueue`, thread pool size, and `queueCapacity`.
+5. Describe how `SimpleMessageListenerContainer` (SMLC) and `DirectMessageListenerContainer` (DMLC) use threads and internal queues differently.
+6. Estimate upper bounds for Unacked messages and RAM cost when increasing consumer count or prefetch.
+7. Recognize the danger of **ACKing immediately upon submitting to an executor** rather than ACKing after business commit.
+8. Write a Java AMQP 0.9.1 lab covering three `prefetch/concurrency` setups and inspect actual Ready/Unacked counts.
+9. Configure Spring AMQP with manual or container-managed acknowledgement, bounded executors, and controlled retries.
+10. Design backpressure from consumers back to publishers/outbox without turning queues or thread pools into unbounded buffers.
 
-## 2. Bản đồ các tầng chờ: không phải mọi thứ đều là “queue”
+## 2. Map of Waiting Layers: Not Everything Is a "Queue"
 
-Một ứng dụng thực tế có nhiều vị trí chứa công việc:
+A real-world application has several places where work can sit:
 
 ```mermaid
 flowchart LR
     P["Publisher / Outbox relay"] --> X{"Exchange"}
     X --> R[("RabbitMQ queue<br/>Ready")]
-    R --> U["Broker giao delivery<br/>Unacked"]
+    R --> U["Broker issues delivery<br/>Unacked"]
     U --> CD["Java client dispatch<br/>executor"]
-    CD --> I["Spring SMLC internal<br/>handoff queue (nếu dùng)"]
-    I --> A["Application handler<br/>đang chạy"]
-    CD --> W["Tùy thiết kế:<br/>executor work queue"]
+    CD --> I["Spring SMLC internal<br/>handoff queue (if used)"]
+    I --> A["Application handler<br/>actively running"]
+    CD --> W["Optional design:<br/>executor work queue"]
     W --> A
     A --> DB[("Database / API")]
 
-    A -.->|"ACK sau commit"| U
+    A -.->|"ACK after commit"| U
 ```
 
-Sơ đồ là **mô hình các tầng có thể có**, không phải mọi ứng dụng đều đi qua tất cả. Trong Java client thuần, callback có thể xử lý trực tiếp hoặc chuyển việc cho executor. Trong Spring DMLC, listener chạy trực tiếp trên Java client thread nên **không có tầng handoff kiểu SMLC**.
+This diagram shows **potential layers**, not that every app traverses all of them. In pure Java client code, a callback may run inline or hand off to an executor. In Spring DMLC, the listener runs directly on the Java client thread so **no SMLC-style handoff layer exists**.
 
-| Vị trí | Chủ sở hữu | Chứa gì? | Tín hiệu quan sát |
+| Location | Owner | Holds What? | Observable Signal |
 |---|---|---|---|
-| **Broker Ready** | RabbitMQ queue | Message chưa giao cho consumer | `messages_ready` |
-| **Broker Unacked** | RabbitMQ/channels | Message đã giao nhưng chưa ACK/NACK/reject | `messages_unacknowledged` |
-| **Java client dispatch** | Java client | Các callback/delivery đang chờ hoặc được chạy | Executor metrics, thread dump, client diagnostics |
-| **SMLC internal queue** | Spring SMLC | Bàn giao delivery từ client thread sang consumer thread | Thread state, listener latency, container metrics; không đồng nhất với broker Ready |
-| **Application executor queue** | Ứng dụng | Task `Runnable/Callable` chờ worker | `executor.getQueue().size()`, rejected task count |
-| **Business active** | Worker threads | Handler đang dùng CPU/DB/API | Active count, latency, DB pool, thread metrics |
-| **Outbox backlog** | Database / nguồn bền | Event chưa publish/confirm | Outbox count, oldest age, relay throughput |
+| **Broker Ready** | RabbitMQ queue | Messages not yet delivered to consumers | `messages_ready` |
+| **Broker Unacked** | RabbitMQ/channels | Delivered messages awaiting ACK/NACK/reject | `messages_unacknowledged` |
+| **Java client dispatch** | Java client | Callbacks/deliveries queued or executing | Executor metrics, thread dumps, client diagnostics |
+| **SMLC internal queue** | Spring SMLC | Handoff of deliveries from client thread to consumer thread | Thread state, listener latency, container metrics; not identical to broker Ready |
+| **Application executor queue** | Application | `Runnable/Callable` tasks awaiting a worker | `executor.getQueue().size()`, rejected task count |
+| **Business active** | Worker threads | Handlers using CPU/DB/API | Active count, latency, DB pool, thread metrics |
+| **Outbox backlog** | Database / durable source | Events not yet published/confirmed | Outbox count, oldest age, relay throughput |
 
-**Một message Unacked có thể đang thực thi hoặc đang chờ ở local buffer.** Vì vậy tổng số Unacked và số thread đang bận **không bằng nhau**. Tương tự, số message Ready trên broker không cho biết executor đang chứa bao nhiêu task.
+**An Unacked message may be executing or sitting in a local buffer.** Thus total Unacked and busy thread counts **are not equal**. Similarly, broker Ready counts do not tell you how many tasks sit in an executor queue.
 
-### 2.1. Ba câu hỏi phải đặt riêng
+### 2.1. Three Questions to Ask Separately
 
-- **Broker được phép giao trước bao nhiêu delivery?** → `prefetch`.
-- **Ứng dụng có thể hoàn thành bao nhiêu handler đồng thời?** → số consumer/threads và năng lực downstream.
-- **Một delivery đã nhận sẽ nằm chờ ở đâu, tối đa bao nhiêu, khi đầy thì làm gì?** → client/framework buffering và bounded executor.
+- **How many deliveries may the broker push ahead?** → `prefetch`.
+- **How many handlers can the application complete concurrently?** → consumer/thread count and downstream capacity.
+- **Where does a received delivery wait, how many at most, and what happens when full?** → client/framework buffering and bounded executors.
 
-Thay đổi một câu trả lời **không tự động thay đổi** hai câu còn lại.
+Changing one answer **does not automatically change** the other two.
 
-## 3. Prefetch: giới hạn delivery chưa xác nhận, không phải số worker
+## 3. Prefetch: Limits Unacknowledged Deliveries, Not Worker Count
 
-RabbitMQ dùng `basic.qos` để xác định số lượng delivery Unacked mà broker có thể giao trước cho consumer dùng manual acknowledgement.
+RabbitMQ uses `basic.qos` to specify how many Unacked deliveries the broker may push ahead to a consumer using manual acknowledgement.
 
 ```java
 Channel channel = connection.createChannel();
 
-// 10 delivery chưa ACK tối đa theo consumer.
+// Max 10 unacked deliveries per consumer.
 channel.basicQos(10);
 
 channel.basicConsume(
@@ -88,11 +88,11 @@ channel.basicConsume(
         cancelCallback);
 ```
 
-Theo tài liệu [RabbitMQ Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch), RabbitMQ áp dụng `basicQos(10)` **theo từng consumer** được đăng ký sau cấu hình, thay vì hiểu là luôn có một giới hạn 10 message chia chung cho tất cả consumer trên channel theo cách diễn giải chặt của AMQP 0.9.1.
+Per [RabbitMQ Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch), RabbitMQ applies `basicQos(10)` **independently per consumer** registered after that setting, rather than always enforcing one shared 10-message limit across all consumers on the channel under a strict AMQP 0-9-1 reading.
 
-### 3.1. Prefetch là “credit” theo số delivery
+### 3.1. Prefetch Is Delivery-Count "Credit"
 
-Giả sử consumer có `prefetch=3`:
+Suppose a consumer has `prefetch=3`:
 
 ```mermaid
 sequenceDiagram
@@ -101,75 +101,75 @@ sequenceDiagram
     Q->>C: D1
     Q->>C: D2
     Q->>C: D3
-    Note over Q,C: Có 3 delivery Unacked; hết credit
-    Q--xC: D4 không được giao thêm
+    Note over Q,C: 3 Unacked deliveries; credit exhausted
+    Q--xC: D4 not delivered yet
     C->>Q: basicAck(D1, multiple=false)
-    Note over Q,C: Đã giải phóng 1 slot
+    Note over Q,C: 1 slot freed
     Q->>C: D4
 ```
 
-Prefetch không yêu cầu consumer xử lý D1, D2 và D3 **đồng thời**. Một callback có thể xử lý tuần tự, trong khi những delivery khác đã được giao và được tính Unacked.
+Prefetch does not force the consumer to process D1, D2, and D3 **concurrently**. A callback can process sequentially while the remaining delivered messages sit Unacked.
 
-### 3.2. Prefetch=1
+### 3.2. `Prefetch=1`
 
-Ưu điểm:
+Pros:
 
-- Consumer chưa ACK D1 không nhận thêm D2.
-- Worker chậm khó giữ quá nhiều message đang chờ.
-- Dễ hiểu khi xử lý từng task/transaction.
-- Ít delivery cần redeliver khi worker chết.
+- Consumer cannot receive D2 until D1 is ACKed.
+- Slow workers cannot hoard many waiting messages.
+- Easy to reason about per-task/transaction execution.
+- Fewer deliveries need redelivery if a worker dies.
 
-Nhược điểm:
+Cons:
 
-- Với handler rất nhanh và network RTT đáng kể, broker phải chờ ACK để cấp delivery tiếp → có thể giảm throughput.
-- Không thể tận dụng nhiều task xử lý song song **bên trong cùng một consumer** nếu chỉ có một delivery Unacked.
+- With very fast handlers and noticeable network RTT, the broker must wait for each ACK before issuing the next delivery → may lower throughput.
+- Cannot utilize parallel tasks **within the same consumer** when only one delivery is Unacked.
 
-**Prefetch=1 không có nghĩa toàn ứng dụng chỉ được xử lý một message**, nếu có nhiều consumer/channel/pod.
+**`Prefetch=1` does not mean the whole application processes only one message at a time**, if there are multiple consumers/channels/pods.
 
-### 3.3. Prefetch=20
+### 3.3. `Prefetch=20`
 
-Ưu điểm:
+Pros:
 
-- Broker có thể gửi thêm message trong khi consumer đang bận.
-- Giảm thời gian nhàn rỗi giữa các lần delivery đối với handler nhanh.
-- Hữu ích cho batch hoặc processing pipeline có đủ concurrency.
+- Broker can send more messages while the consumer is busy.
+- Reduces idle gaps between deliveries for fast handlers.
+- Useful for batching or processing pipelines with sufficient concurrency.
 
-Nhược điểm:
+Cons:
 
-- Một consumer chậm có thể **giữ trước nhiều message Unacked**, khiến consumer khác còn rảnh khó lấy phần việc ấy.
-- Số message đã nhận nhưng chưa xử lý và yêu cầu bộ nhớ tăng.
-- Khi channel đóng, một lượng delivery lớn hơn có thể redeliver.
-- Nếu local queue và downstream đã nghẽn, tăng prefetch chỉ làm backlog chuyển từ broker Ready sang client Unacked.
+- A slow consumer can **hoard many Unacked messages**, starving idle sibling consumers.
+- Received-but-unprocessed counts and memory requirements increase.
+- On channel close, a larger batch of deliveries may redeliver.
+- If local queues and downstream are already saturated, raising prefetch merely shifts backlog from broker Ready to client Unacked.
 
-### 3.4. Prefetch=0
+### 3.4. `Prefetch=0`
 
 ```java
 channel.basicQos(0);
 ```
 
-Trong RabbitMQ, **0 là không đặt giới hạn prefetch** cho consumer. Nó **không phải** “không giao message nào”.
+In RabbitMQ, **0 means no prefetch limit** for the consumer. It does **not** mean "deliver zero messages."
 
-Với consumer xử lý chậm, thiếu giới hạn khiến nhiều delivery Unacked tích lũy; buffer và memory phía client có thể tăng lớn. Trừ khi workload được kiểm soát bằng cơ chế khác và đã đo kỹ, không chọn `0` chỉ vì tưởng rằng đó là “thấp nhất”.
+With slow consumers, lacking a limit causes many Unacked deliveries to accumulate; client buffers and memory can grow dangerously. Unless workload is throttled elsewhere and thoroughly measured, do not choose `0` thinking it means "lowest."
 
-### 3.5. Prefetch không chặn publisher
+### 3.5. Prefetch Does Not Block Publishers
 
-Consumer đạt giới hạn Unacked thì RabbitMQ **tạm ngừng giao thêm cho consumer ấy**, nhưng producer vẫn có thể tiếp tục publish vào queue.
+When consumers reach their Unacked limit, RabbitMQ **pauses delivering to those consumers**, while producers can continue publishing into the queue.
 
 ```text
 Producer rate: 500 msg/s
 Consumer ACK rate: 100 msg/s
 Prefetch per consumer: 10
 
-=> Ready trên broker vẫn có thể tăng khoảng 400 msg/s.
-=> Unacked có thể giữ quanh mức 10 khi consumer bận.
-=> Prefetch KHÔNG tự giới hạn publish rate hay số message Ready.
+=> Broker Ready can still grow at ~400 msg/s.
+=> Unacked stays around 10 while consumer is busy.
+=> Prefetch DOES NOT limit publish rate or Ready count.
 ```
 
-Muốn giới hạn backlog phía broker cần thêm queue length/bytes policies, producer-side rate limits, outbox relay backpressure và capacity planning. Publisher connection blocked/flow control do memory/disk alarms là cơ chế **khác** với consumer `basic.qos`.
+Limiting broker-side backlog requires queue length/bytes policies, producer-side rate limits, outbox relay backpressure, and capacity planning. Publisher connection blocking/flow control from memory/disk alarms is a **different** mechanism from consumer `basic.qos`.
 
-## 4. Phạm vi prefetch: consumer, channel và phiên bản RabbitMQ
+## 4. Prefetch Scope: Consumer, Channel, and RabbitMQ Version
 
-### 4.1. Một channel, hai consumer
+### 4.1. One Channel, Two Consumers
 
 ```java
 Channel channel = connection.createChannel();
@@ -179,24 +179,24 @@ channel.basicConsume("queue.A", false, consumerA);
 channel.basicConsume("queue.B", false, consumerB);
 ```
 
-Trong RabbitMQ, hai consumer thường có **năm Unacked riêng cho mỗi consumer**. Tổng số Unacked trên channel có thể lên đến khoảng 10 nếu không có giới hạn kết hợp khác. Vì vậy “channel dùng basicQos(5), chắc chắn toàn channel chỉ có năm delivery” là **kết luận sai** trong cách RabbitMQ áp dụng `global=false`.
+In RabbitMQ, the two consumers typically receive **five separate Unacked slots each**. Total Unacked on the channel can reach ~10 if no other combined limit applies. Thus concluding "the channel set `basicQos(5)`, so the whole channel holds at most five deliveries" is **incorrect** under RabbitMQ's `global=false` behavior.
 
-### 4.2. Global QoS và RabbitMQ 4.3+
+### 4.2. Global QoS and RabbitMQ 4.3+
 
-Trong các phiên bản cũ, RabbitMQ còn hỗ trợ prefetch dạng **global/per-channel**:
+In older versions, RabbitMQ also supported **global/per-channel** prefetch:
 
 ```java
-// Ví dụ lịch sử — KHÔNG dùng làm thiết kế mặc định trên RabbitMQ 4.3+.
+// Historical example — DO NOT use as default design on RabbitMQ 4.3+.
 channel.basicQos(15, true);
 ```
 
-**Từ RabbitMQ 4.3, global QoS prefetch đã bị deprecated và bị tắt theo mặc định**. Tài liệu RabbitMQ 4.4 nhấn mạnh dùng **per-consumer prefetch**. Quorum queue **không hỗ trợ global QoS prefetch**; cố sử dụng có thể gây channel error.
+**Starting in RabbitMQ 4.3, global QoS prefetch is deprecated and disabled by default**. RabbitMQ 4.4 documentation emphasizes **per-consumer prefetch**. Quorum queues **do not support global QoS prefetch**; attempting it can cause a channel error.
 
-Không sao chép những ví dụ `basicQos(n, true)` của RabbitMQ 3.x vào hệ thống 4.3/4.4 mà không kiểm tra version, queue type và feature flags. [Nguồn: Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch), [Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues).
+Do not copy RabbitMQ 3.x `basicQos(n, true)` snippets into 4.3/4.4 systems without checking version, queue type, and feature flags. [Sources: Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch), [Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues).
 
-### 4.3. Một consumer trên một channel dễ vận hành hơn
+### 4.3. One Consumer per Channel Is Easier to Operate
 
-Mô hình điển hình:
+Typical layout:
 
 ```text
 Connection 1
@@ -204,55 +204,55 @@ Connection 1
   Channel B → Consumer B → prefetch=5
   Channel C → Consumer C → prefetch=5
 
-Tổng giới hạn theo consumer ≈ 15 Unacked.
+Total per-consumer limit ≈ 15 Unacked.
 ```
 
-Đây là một **upper bound theo credit**, không có nghĩa luôn có 15 message đang chạy CPU. Nếu worker chỉ xử lý từng delivery, có thể chỉ ba handler hoạt động đồng thời.
+This is a **credit upper bound**, not a guarantee that 15 messages are actively burning CPU. If each worker processes sequentially, only three handlers may actually execute concurrently.
 
-### 4.4. Client defaults không phải một hằng số bất biến
+### 4.4. Client Defaults Are Not Immutable Constants
 
-Nếu ứng dụng không gọi `basicQos`, giới hạn có thể phụ thuộc client/framework/broker config, chẳng hạn cấu hình broker `rabbit.default_consumer_prefetch`. Spring listener containers cũng có giá trị mặc định riêng theo version. Hãy **đặt giá trị mong muốn rõ ràng**, ghi lại version và xác minh trong môi trường đang vận hành.
+If the app omits `basicQos`, the limit can depend on client/framework/broker config, such as broker `rabbit.default_consumer_prefetch`. Spring listener containers also have version-specific defaults. **Set the desired value explicitly**, document versions, and verify in the running environment.
 
-### 4.5. Prefetch và broker auto-ack
+### 4.5. Prefetch and Broker Auto-Ack
 
-Prefetch giới hạn **Unacked deliveries** khi broker còn chờ acknowledgement. Khi dùng broker autoAck, delivery không được giữ để chờ manual ACK theo cách này; vì vậy prefetch không phải công cụ điều tiết tương đương cho mô hình autoAck.
+Prefetch limits **Unacked deliveries** while the broker awaits acknowledgement. With broker autoAck, deliveries are not held pending manual ACK this way; therefore prefetch is not an equivalent throttling control for autoAck models.
 
-**Spring `acknowledge-mode: auto` khác broker autoAck**: Spring AUTO để container ACK **sau khi listener hoàn tất thành công**, còn broker-level autoAck là một chế độ khác, tương ứng Spring `NONE`.
+**Spring `acknowledge-mode: auto` differs from broker autoAck**: Spring AUTO has the container ACK **after the listener finishes successfully**, whereas broker-level autoAck corresponds to Spring `NONE`.
 
-## 5. Số consumer, số thread và số task thực thi không phải một giá trị
+## 5. Consumers, Threads, and Executing Tasks Are Not One Value
 
-### 5.1. Consumer là một đăng ký AMQP
+### 5.1. A Consumer Is an AMQP Registration
 
-`basicConsume` đăng ký một consumer với broker. Consumer không phải một Java thread theo định nghĩa giao thức.
+`basicConsume` registers a consumer with the broker. A consumer is not a Java thread by protocol definition.
 
-Một Java client connection sử dụng **executor** để dispatch callback của các consumer. RabbitMQ Java client đảm bảo các delivery trên **cùng channel** được dispatch theo thứ tự, trong khi các channel khác có thể dispatch song song.
+A Java client connection uses an **executor** to dispatch consumer callbacks. RabbitMQ Java client guarantees deliveries on the **same channel** are dispatched in order, while different channels can dispatch concurrently.
 
-### 5.2. Thread là tài nguyên thực thi
+### 5.2. Threads Are Execution Resources
 
-Một business handler có thể:
+A business handler can:
 
-- Chạy trực tiếp trên consumer callback thread.
-- Được Spring SMLC chuyển sang một consumer listener thread.
-- Chạy trên RabbitMQ client thread trong Spring DMLC.
-- Được ứng dụng đẩy vào `ExecutorService` khác rồi ACK sau khi task hoàn thành.
-- Thực thi async I/O với futures/reactive pipelines mà không gắn một thread cố định cho mỗi request.
+- Run directly on the consumer callback thread.
+- Be handed off by Spring SMLC to a consumer listener thread.
+- Run on a RabbitMQ client thread in Spring DMLC.
+- Be submitted by the app to another `ExecutorService` and ACKed upon task completion.
+- Execute async I/O with futures/reactive pipelines without pinning one thread per request.
 
-**Số consumer không tự bằng số thread ứng dụng**, đặc biệt trong DMLC và custom executor setups.
+**Consumer count does not automatically equal application thread count**, especially in DMLC and custom executor setups.
 
-### 5.3. Một consumer, prefetch=10, handler xử lý đồng bộ
+### 5.3. One Consumer, `prefetch=10`, Synchronous Handler
 
 ```mermaid
 flowchart LR
     Q[("Queue Ready")] --> C["Consumer C<br/>prefetch=10"]
-    C --> BUF["Đã giao / Unacked<br/>tối đa 10"]
-    BUF --> ONE["Một callback<br/>xử lý tuần tự"]
+    C --> BUF["Delivered / Unacked<br/>max 10"]
+    BUF --> ONE["Single callback<br/>runs sequentially"]
     ONE --> DB[("Database")]
-    ONE -.->|"ACK sau commit"| C
+    ONE -.->|"ACK after commit"| C
 ```
 
-Nếu callback chỉ thực thi một handler tại một thời điểm, **active business tasks tối đa là một**, bất kể prefetch là 10 hay 100.
+If the callback processes one handler at a time, **max active business tasks is one**, regardless of whether prefetch is 10 or 100.
 
-### 5.4. Một consumer, prefetch=10, delegate vào worker pool
+### 5.4. One Consumer, `prefetch=10`, Delegating to a Worker Pool
 
 ```mermaid
 flowchart LR
@@ -262,111 +262,111 @@ flowchart LR
     E --> W2["Worker 2"]
     W1 --> DB[("Business DB")]
     W2 --> DB
-    W1 -.->|"ACK sau commit"| C
-    W2 -.->|"ACK sau commit"| C
+    W1 -.->|"ACK after commit"| C
+    W2 -.->|"ACK after commit"| C
 ```
 
-Ở đây:
+Here:
 
-- **Prefetch=10:** tối đa mười delivery đang chờ broker ACK trong consumer.
-- **Worker threads=2:** tối đa hai task chạy business logic trong pool.
-- **Executor queueCapacity=6:** tối đa sáu task **chờ trong application executor queue**, không tính hai task đang chạy.
-- Ngoài ra còn có các delivery đang trên đường đến client hoặc chưa được enqueue; không thể cộng các upper bounds để suy số message luôn hiện diện ở từng tầng.
+- **Prefetch=10:** up to ten deliveries awaiting broker ACK on the consumer.
+- **Worker threads=2:** up to two tasks running business logic in the pool.
+- **Executor queueCapacity=6:** up to six tasks **waiting in the application executor queue**, excluding the two running tasks.
+- Additionally, deliveries may be in-flight over the network or not yet enqueued; you cannot simply add upper bounds to infer exact counts at every layer.
 
-**Đặc biệt:** nếu ứng dụng ACK ngay sau `executor.execute(...)`, message **không còn Unacked** dù tác vụ mới nằm trong queue RAM. Prefetch lúc này **không còn giới hạn độ dài backlog nội bộ theo cách bạn kỳ vọng**.
+**Crucially:** if the app ACKs right after `executor.execute(...)`, the message **is no longer Unacked** even though the task just entered a RAM queue. Prefetch then **no longer limits internal backlog the way you expect**.
 
-## 6. Ba biến độc lập: P, C và K
+## 6. Three Independent Variables: P, C, and K
 
-Ký hiệu:
+Notation:
 
-- `P`: prefetch mỗi consumer, khi P>0.
-- `C`: số consumer cùng một workload/queue, tính trên **tất cả pod/JVM**.
-- `T`: số business handlers có thể chạy song song theo worker pool/kiến trúc thực.
-- `K`: số **task chờ** tối đa trong application executor queue, nếu có.
-- `U`: số broker Unacked trong phạm vi quan sát.
-- `A`: số task thật sự đang chạy.
-- `W`: số task đã nhận nhưng đang chờ ở client/framework/executor, không tính task đang chạy.
+- `P`: prefetch per consumer, when P>0.
+- `C`: consumer count for the same workload/queue, counted across **all pods/JVMs**.
+- `T`: business handlers able to run concurrently per worker pool/architecture.
+- `K`: max **queued tasks** in the application executor queue, if present.
+- `U`: broker Unacked within the observed scope.
+- `A`: tasks actively executing.
+- `W`: tasks received and waiting in client/framework/executor, excluding running tasks.
 
-Với manual acknowledgement và per-consumer limit:
+With manual acknowledgement and per-consumer limits:
 
 \[
-U \le C \times P \quad \text{khi } P > 0
+U \le C \times P \quad \text{when } P > 0
 \]
 
-Đây là **upper bound lý thuyết theo số slot** nếu các consumer cùng dùng một P và không có các giới hạn chặt hơn; không phải phép đo `U` thực tại.
+This is a **theoretical slot upper bound** if consumers share P and no tighter limits apply; it is not a direct measurement of current `U`.
 
-Với worker pool có sức chứa T:
+With a worker pool of capacity T:
 
 \[
 A \le T
 \]
 
-Trong mô hình đơn giản nơi mỗi task tương ứng một delivery chưa ACK và không có hoạt động khác:
+In a simple model where each task corresponds to one unacked delivery and no extra work exists:
 
 \[
 U \approx A + W + D
 \]
 
-Trong đó D gồm message đã giao nhưng còn trong network/client dispatch hoặc ở giai đoạn chuyển tiếp. Công thức phân rã này là **mô hình quan sát gần đúng**, không phải phương trình kế toán chính xác ở mọi thời điểm vì snapshot broker và application không lấy đồng thời.
+Where D includes delivered messages still in network/client dispatch or in transition. This decomposition is an **approximate observational model**, not an exact accounting identity at every instant because broker and application snapshots are not atomic.
 
-**K không xuất hiện trong bất phương trình `U≤C×P`**. K chỉ giới hạn số task **được phép chờ trong executor được cấu hình đó**.
+**K does not appear in `U≤C×P`**. K only caps tasks **allowed to wait inside that configured executor**.
 
-### 6.1. Bảng cấu hình so sánh
+### 6.1. Configuration Comparison Table
 
-| C (consumer) | P (prefetch) | T (thread nghiệp vụ) | K (task chờ) | Upper bound Unacked | Khả năng xử lý đồng thời |
+| C (consumers) | P (prefetch) | T (business threads) | K (queued tasks) | Unacked Upper Bound | Concurrent Execution Capacity |
 |---:|---:|---:|---:|---:|---|
-| 1 | 1 | 1 | 0 | 1 | Tối đa 1 |
-| 1 | 20 | 1 | 20 | 20 | Vẫn chỉ 1 |
-| 4 | 1 | 4 | 0 | 4 | Tối đa 4 |
-| 4 | 10 | 4 | 100 | 40 | Tối đa 4 |
-| 4 | 10 | 2 | 6 | 40 | Tối đa 2; cần điều tiết vùng chờ |
-| 2 | 0 | 2 | 100 | **Không có giới hạn từ P** | Tối đa 2 |
-| 5 | 8 | 3 | 12 | 40 | Tối đa 3 nếu pool là bottleneck |
+| 1 | 1 | 1 | 0 | 1 | Max 1 |
+| 1 | 20 | 1 | 20 | 20 | Still only 1 |
+| 4 | 1 | 4 | 0 | 4 | Max 4 |
+| 4 | 10 | 4 | 100 | 40 | Max 4 |
+| 4 | 10 | 2 | 6 | 40 | Max 2; waiting area needs control |
+| 2 | 0 | 2 | 100 | **Not bounded by P** | Max 2 |
+| 5 | 8 | 3 | 12 | 40 | Max 3 if pool is bottleneck |
 
-Bảng là **mô hình tổng quát** giả định worker pool có T luồng dùng chung và handler ACK khi xử lý xong. Nếu SMLC được cấu hình bốn consumer nhưng TaskExecutor không đủ thread để chạy bốn consumer invokers, con số consumer **thực sự active** phải đo lại.
+The table is a **general model** assuming a shared worker pool of T threads and handlers ACKing after completion. If SMLC configures four consumers yet its TaskExecutor lacks enough threads to run four consumer invokers, the **truly active** consumer count must be measured.
 
-### 6.2. Ví dụ mà “tăng prefetch” không tăng throughput
+### 6.2. Example Where "Increasing Prefetch" Does Not Increase Throughput
 
 ```text
 C = 1 consumer
 T = 1 business thread
 DB processing time = 100 ms/message
 
-Trường hợp A: P = 1
+Case A: P = 1
   1 handler × 10 msg/s ≈ 10 msg/s
 
-Trường hợp B: P = 100
-  Vẫn 1 handler × 10 msg/s ≈ 10 msg/s
-  Nhưng có thể tới 100 Unacked thay vì 1.
+Case B: P = 100
+  Still 1 handler × 10 msg/s ≈ 10 msg/s
+  Yet up to 100 Unacked instead of 1.
 ```
 
-Tăng P đôi khi giúp giảm idle gap do latency nhận message, nên con số thực tế có thể cải thiện ít nhiều. Nhưng **không biến một luồng xử lý thành 100 luồng**, và không vượt trần năng lực DB.
+Raising P may trim small idle gaps from message-delivery latency, yielding minor gains. However, **it does not turn one processing thread into 100 threads**, nor exceed DB capacity.
 
-### 6.3. Ví dụ mà “tăng threads” cũng không tăng throughput
+### 6.3. Example Where "Increasing Threads" Also Does Not Increase Throughput
 
 ```text
 C = 1
 P = 1
 T = 16
 
-Chỉ có tối đa 1 delivery outstanding.
-=> Dù có 16 worker threads, không thể có 16 delivery
-   của consumer này đang xử lý song song.
+At most 1 outstanding delivery exists.
+=> Even with 16 worker threads, 16 deliveries from
+   this consumer cannot run in parallel.
 ```
 
-Để tăng song song, phải tăng prefetch hoặc số consumer phù hợp, **và** đảm bảo handler có thể thực sự chạy đồng thời; nếu business logic yêu cầu cùng-key ordering, tăng concurrency có thể làm sai nghiệp vụ.
+To raise parallelism, you must raise prefetch or consumer count appropriately, **and** verify the handler can actually run concurrently; if business logic requires per-key ordering, adding concurrency can corrupt correctness.
 
-## 7. Hàng đợi nội bộ có thể nằm ở ba chỗ khác nhau
+## 7. Internal Queues Can Exist in Three Different Places
 
-### 7.1. Java client callback-dispatch executor
+### 7.1. Java Client Callback-Dispatch Executor
 
-Theo [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide), callback của consumer được dispatch qua `ExecutorService` của Java client. Các callback trên cùng channel được dispatch theo thứ tự, nhưng callback ở nhiều channel có thể chạy song song.
+Per [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide), consumer callbacks are dispatched via the Java client's `ExecutorService`. Callbacks on the same channel dispatch sequentially, while callbacks on distinct channels can run concurrently.
 
-Nó **không phải** queue `orders.work` trên broker và cũng **không nhất thiết** là `ThreadPoolTaskExecutor` do ứng dụng khai báo.
+This is **not** the `orders.work` broker queue, nor necessarily the `ThreadPoolTaskExecutor` declared by your application.
 
-### 7.2. Spring SMLC: internal handoff queue
+### 7.2. Spring SMLC: Internal Handoff Queue
 
-`SimpleMessageListenerContainer` (SMLC) có cấu trúc:
+`SimpleMessageListenerContainer` (SMLC) has this structure:
 
 ```mermaid
 flowchart LR
@@ -375,66 +375,66 @@ flowchart LR
     CLIENT --> INTERNAL["SMLC internal handoff queue"]
     INTERNAL --> L["SMLC consumer listener thread"]
     L --> BUSINESS["handle(event)"]
-    BUSINESS -.->|"AUTO ACK hoặc MANUAL"| RMQ
+    BUSINESS -.->|"AUTO ACK or MANUAL"| RMQ
 ```
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-- SMLC dùng **hàng đợi nội bộ** để bàn giao message từ Java client sang consumer thread.
-- Một consumer invoker có thread xử lý riêng trong cách tổ chức thông thường.
-- `concurrentConsumers` và `maxConcurrentConsumers` chi phối số consumer invokers có thể chạy.
-- `taskExecutor` được cấu hình cho SMLC chạy những consumer invokers đó; **queueCapacity của TaskExecutor không phải kích thước của SMLC internal handoff queue theo công thức 1:1**.
-- Tăng `TaskExecutor.queueCapacity` có thể khiến nhiều **long-lived consumer-invoker tasks** bị xếp hàng chờ thread thay vì khởi chạy ngay; không đồng nghĩa cho phép message nhận trước nhiều hơn.
+- SMLC uses an **internal queue** to hand off messages from the Java client thread to a consumer thread.
+- Each consumer invoker normally has its own worker thread.
+- `concurrentConsumers` and `maxConcurrentConsumers` control how many consumer invokers can run.
+- `taskExecutor` configured on SMLC runs those consumer invokers; **`TaskExecutor`'s `queueCapacity` is not the SMLC internal handoff queue size 1:1**.
+- Increasing `TaskExecutor.queueCapacity` can queue up **long-lived consumer-invoker tasks** waiting for threads instead of starting them; it does not let more messages be pre-received.
 
-Đây là một điểm rất dễ nhầm khi nhìn tên thuộc tính `queueCapacity`.
+This is a very common confusion caused by the property name `queueCapacity`.
 
-### 7.3. Spring DMLC: callback chạy trực tiếp trên client thread
+### 7.3. Spring DMLC: Callbacks Run Directly on Client Threads
 
 `DirectMessageListenerContainer` (DMLC):
 
 ```mermaid
 flowchart LR
     RMQ[("RabbitMQ")] --> CLIENT["Java client dispatch thread"]
-    CLIENT --> LISTENER["@RabbitListener trực tiếp"]
+    CLIENT --> LISTENER["@RabbitListener directly"]
     LISTENER --> DB[("Database")]
-    LISTENER -.->|"ACK sau xử lý"| RMQ
+    LISTENER -.->|"ACK after processing"| RMQ
 ```
 
-DMLC **không dùng internal handoff queue kiểu SMLC**. Concurrency được điều chỉnh bằng `consumersPerQueue` và Java client's dispatch executor, không bằng `concurrentConsumers/maxConcurrentConsumers` của SMLC. Trong DMLC, `taskExecutor` của container chủ yếu phục vụ tác vụ monitor, còn listener chạy trên RabbitMQ client thread pool.
+DMLC **does not use an SMLC-style internal handoff queue**. Concurrency is controlled via `consumersPerQueue` and the Java client's dispatch executor, not SMLC's `concurrentConsumers/maxConcurrentConsumers`. In DMLC, the container's `taskExecutor` mainly handles monitoring tasks, while listeners execute on the RabbitMQ client thread pool.
 
-Nếu cấu hình Java client executor quá ít threads, các consumer của DMLC có thể chờ lịch dispatch dù bạn tăng `consumersPerQueue`. Cần đọc đúng [Spring AMQP — Threading and Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/threading.html) và [Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html).
+If the Java client executor has too few threads, DMLC consumers may wait to be dispatched even if you raise `consumersPerQueue`. Read [Spring AMQP — Threading and Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/threading.html) and [Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html).
 
-### 7.4. Application executor là một hàng đợi thứ tư do bạn tạo
+### 7.4. Application Executor Is a Fourth Queue You Create
 
-Ví dụ một listener nhận message rồi gọi:
+Suppose a listener receives a message and calls:
 
 ```java
 businessExecutor.execute(() -> processMessage(message));
 ```
 
-Nếu `businessExecutor` có queue capacity 1000, sẽ có **nhiều nhất 1000 task chờ** theo cấu hình ấy (không tính các task đang thực thi), nhưng broker có nhìn thấy các task ấy là Unacked hay không còn phụ thuộc **lúc bạn ACK**.
+If `businessExecutor` has queue capacity 1000, **at most 1000 tasks can wait** per that configuration (excluding running tasks), yet whether the broker sees them as Unacked depends on **when you ACK**.
 
-Ứng dụng phải định nghĩa chính sách khi executor đầy:
+The application must define a policy when the executor fills:
 
-- **Không ACK trước khi task hoàn thành và commit.**
-- Có thể dừng nhận công việc mới, hạ concurrency/prefetch, tạm ngắt consumer hoặc dùng nguồn durable.
-- Nếu cần trả delivery về broker, dùng nack/requeue có **backoff/circuit breaker**, không tạo vòng lặp nóng.
-- Đừng chọn unbounded work queue chỉ để tránh `RejectedExecutionException`.
+- **Never ACK before the task finishes and commits.**
+- Pause taking new work, lower concurrency/prefetch, temporarily cancel consumers, or lean on durable sources.
+- If returning deliveries to the broker, use nack/requeue with **backoff/circuit breakers**, avoiding hot loops.
+- Never choose an unbounded work queue merely to avoid `RejectedExecutionException`.
 
-## 8. Trạng thái Ready và Unacked: đọc đúng số liệu
+## 8. Ready and Unacked States: Reading Metrics Correctly
 
-RabbitMQ Management UI và CLI giúp thấy:
+RabbitMQ Management UI and CLI expose:
 
-- `messages_ready`: message còn chờ delivery trên broker.
-- `messages_unacknowledged`: delivery đã giao nhưng chưa được ACK/NACK/reject.
-- `consumers`: số consumer registrations.
-- Delivery, redelivery, ACK rates: tốc độ vào/ra khỏi các trạng thái.
+- `messages_ready`: messages awaiting delivery on the broker.
+- `messages_unacknowledged`: deliveries sent but not yet ACKed/NACKed/rejected.
+- `consumers`: consumer registration count.
+- Delivery, redelivery, ACK rates: flow into and out of these states.
 
-### 8.1. Ví dụ hai cấu hình cùng lượng công việc
+### 8.1. Example Comparing Two Setups on the Same Workload
 
-Giả sử 100 message ở một queue, chưa có consumer xử lý xong.
+Suppose 100 messages sit in a queue, with no consumer finished yet.
 
-**Cấu hình A: một consumer, prefetch=1**
+**Setup A: one consumer, prefetch=1**
 
 ```text
 Ready    ≈ 99
@@ -442,95 +442,95 @@ Unacked  ≈ 1
 Active business handlers = 1
 ```
 
-**Cấu hình B: một consumer, prefetch=20**
+**Setup B: one consumer, prefetch=20**
 
 ```text
 Ready    ≈ 80
 Unacked  ≈ 20
 Active business handlers = 1
-Internal/client waiting ≈ một phần số Unacked
+Internal/client waiting ≈ portion of Unacked
 ```
 
-Nếu throughput vẫn 10 msg/s, cấu hình B **không xử lý nhanh hơn đáng kể**, chỉ chuyển nơi backlog nằm từ broker sang client. Các số là snapshot minh họa khi tất cả deliveries đã được giao tới giới hạn và chưa có ACK, không phải trạng thái bắt buộc của mọi lần chạy.
+If throughput stays 10 msg/s, Setup B **does not process noticeably faster**; it merely moves where backlog sits from broker to client. Numbers represent an illustrative snapshot once deliveries hit the limit before any ACK, not a required state of every run.
 
-### 8.2. Vì sao Ready=0 chưa chắc hệ thống đã xong?
+### 8.2. Why Ready=0 Does Not Mean the System Is Done
 
-Khi prefetch lớn và nhiều consumer, broker có thể giao hết message làm Ready gần 0, trong khi **Unacked rất lớn** và handler đang xử lý/chờ trong memory.
+With high prefetch and many consumers, the broker can push everything, driving Ready near 0 while **Unacked is huge** and handlers are running/waiting in memory.
 
 ```text
 Ready = 0
 Unacked = 5000
 Active DB transactions = 20
 
-=> Chưa hề hoàn tất 5000 business tasks.
-=> Phần lớn công việc có thể đang chờ.
+=> Nowhere near completing 5000 business tasks.
+=> Most work may simply be waiting.
 ```
 
-Không báo “queue đã drain hết” chỉ từ Ready=0. Cần theo dõi **Ready + Unacked + business commit/ACK rates + outbox/retry/DLQ**.
+Never report "queue drained" solely from Ready=0. Track **Ready + Unacked + business commit/ACK rates + outbox/retry/DLQ**.
 
-### 8.3. Vì sao Unacked cao không chứng minh nhiều thread đang chạy?
+### 8.3. Why High Unacked Does Not Prove Many Threads Are Running
 
-Unacked là một **trạng thái ở broker**. Message có thể nằm trong SMLC internal queue, application executor queue hoặc network/client dispatch. Một JVM có thể có 200 Unacked nhưng chỉ hai threads đang làm việc thật.
+Unacked is a **broker-side state**. Messages may be sitting in an SMLC internal queue, an application executor queue, or network/client dispatch. One JVM can show 200 Unacked while only two threads do real work.
 
-## 9. Chọn prefetch theo độ trễ, tài nguyên và mục tiêu xử lý
+## 9. Choosing Prefetch by Latency, Resources, and Throughput Targets
 
-### 9.1. Little's law giúp ước lượng concurrency
+### 9.1. Little's Law Helps Estimate Concurrency
 
-Với throughput ổn định `λ` (message/giây) và thời gian xử lý trung bình `W` (giây/message):
+With steady throughput `λ` (messages/second) and average processing time `W` (seconds/message):
 
 \[
 L \approx \lambda W
 \]
 
-Trong đó `L` là số công việc trung bình **đang ở công đoạn đo**. Ví dụ nếu xử lý bền vững 100 msg/s với mỗi handler dùng 0,2 s, hệ thống cần trung bình khoảng **20 task đồng thời đang xử lý** để duy trì throughput đó (nếu các tác vụ cho phép song song).
+Where `L` is the average work **in the measured stage**. For example, sustaining 100 msg/s when each handler takes 0.2 s requires roughly **20 concurrent executing tasks** on average to maintain that throughput (assuming tasks can run in parallel).
 
-Đây không có nghĩa phải đặt prefetch đúng 20. Prefetch cần đủ **để nuôi worker**, nhưng không nên lớn đến mức local memory và redelivery exposure mất kiểm soát.
+This does not mean prefetch must be set to exactly 20. Prefetch must be enough **to keep workers fed**, without growing so large that local memory and redelivery exposure get out of hand.
 
-### 9.2. Ước lượng cửa sổ credit
+### 9.2. Estimating the Credit Window
 
-Một cách kiểm tra sơ bộ:
+A quick sanity check:
 
 \[
-\text{Số Unacked tối đa} \approx C \times P
+\text{Max Unacked} \approx C \times P
 \]
 
-Với 12 consumer và `prefetch=50`:
+With 12 consumers and `prefetch=50`:
 
 ```text
-12 × 50 = 600 deliveries Unacked tối đa theo prefetch
+12 × 50 = 600 max Unacked deliveries per prefetch
 ```
 
-Nếu mỗi payload trung bình 64 KiB, riêng payload của 600 messages tương đương gần **37,5 MiB**, **chưa** tính object overhead, metadata, JSON tree, decompression và bộ nhớ của business tasks. Không cộng trùng payload đã nằm trong cùng delivery khi xuất hiện ở các lớp đệm; thay vào đó hãy đo **JVM heap/RSS** thực tế theo workload.
+If each payload averages 64 KiB, payloads alone for 600 messages equate to nearly **37.5 MiB**, **before** object overhead, metadata, JSON trees, decompression, and business task memory. Do not double-count the same delivery's payload across buffer layers; instead measure actual **JVM heap/RSS** under workload.
 
-### 9.3. Prefetch cho handler nhanh và chậm
+### 9.3. Prefetch for Fast vs. Slow Handlers
 
-| Workload | Gợi ý ban đầu để thử nghiệm | Lý do |
+| Workload | Initial Experimental Guideline | Reason |
 |---|---|---|
-| Tác vụ CPU nặng, chạy khá lâu | Prefetch thấp, concurrency theo core | Tránh giữ trước quá nhiều message |
-| HTTP I/O nhanh, xử lý ngắn | Prefetch vừa, đo RTT và throughput | Giảm idle gap |
-| Handler DB transaction dài | Prefetch thấp-vừa, giới hạn DB pool | Tránh nhiều Unacked và lock contention |
-| Batch processing rõ ràng | Prefetch đủ cho batch và ACK policy | Nuôi lô nhưng cân đối duplicate exposure |
-| Event cần xử lý theo aggregate order | Ít concurrency mỗi shard/SAC | Không phá thứ tự side effects |
-| Message kích thước lớn | Prefetch thấp hơn, giới hạn byte/in-flight | Tránh tăng RAM |
-| Quorum queue | Kiểm tra QoS limit/behavior theo version | Không giả định global prefetch hoạt động |
+| CPU-heavy, fairly long tasks | Low prefetch, concurrency matched to cores | Avoid pre-holding too many messages |
+| Fast HTTP I/O, short processing | Medium prefetch, measure RTT and throughput | Reduce idle gaps |
+| Long DB transaction handlers | Low-to-medium prefetch, bound DB pool | Avoid excess Unacked and lock contention |
+| Explicit batch processing | Prefetch sufficient for batch and ACK policy | Feed batches while balancing duplicate exposure |
+| Events needing aggregate order | Low concurrency per shard/SAC | Prevent out-of-order side effects |
+| Large message sizes | Lower prefetch, enforce byte/in-flight limits | Avoid RAM spikes |
+| Quorum queues | Check QoS limits/behavior per version | Do not assume global prefetch works |
 
-Các giá trị **không phải chuẩn cố định**. Cần chạy benchmark với SLO, p95/p99 latency và profile bộ nhớ của ứng dụng.
+These values **are not rigid standards**. Benchmark against your SLOs, p95/p99 latency, and application memory profile.
 
-## 10. Bài lab Java: cùng prefetch nhưng đổi số consumer
+## 10. Java Lab: Same Prefetch, Changing Consumer Count
 
-Một chương trình Java đầy đủ giúp kiểm chứng: **prefetch cao không tạo thêm business threads**.
+A complete Java program verifying: **high prefetch does not spawn extra business threads**.
 
-### 10.1. Điều kiện thực hành
+### 10.1. Lab Prerequisites
 
-- JDK 17+, RabbitMQ AMQP 0.9.1 và Java client phù hợp.
-- Broker lab ở `localhost:5672`, không có queue consumer bên ngoài.
-- Một queue durable có hậu tố ngẫu nhiên cho mỗi lần chạy.
-- Publisher gửi **48 messages persistent**, đợi confirms rồi mới đăng ký consumers.
-- Mỗi consumer có **một channel riêng**, `autoAck=false` và `basicQos(prefetch)`.
-- Handler mô phỏng mất 120 ms, ACK sau khi hoàn thành.
-- In **peak active handlers** và số task từng consumer hoàn thành; dùng UI/CLI để quan sát Ready/Unacked.
+- JDK 17+, RabbitMQ AMQP 0.9.1, and compatible Java client.
+- Lab broker at `localhost:5672` with no external queue consumers.
+- A durable queue with a random suffix per run.
+- Publisher sends **48 persistent messages**, awaits confirms, then registers consumers.
+- Each consumer has **its own channel**, `autoAck=false`, and `basicQos(prefetch)`.
+- Handler simulates 120 ms of work and ACKs upon completion.
+- Prints **peak active handlers** and tasks completed per consumer; observe Ready/Unacked via UI/CLI.
 
-Nếu cần broker riêng:
+If a separate broker is needed:
 
 ```bash
 docker run -d --name rabbitmq-prefetch-lab \
@@ -541,9 +541,9 @@ docker run -d --name rabbitmq-prefetch-lab \
   rabbitmq:4.4.1-management
 ```
 
-Không tạo container nếu cổng đã có broker đang dùng; đổi host ports và cấu hình client khi cần. Credentials minh họa **chỉ dùng lab local**, không dùng production.
+Do not start the container if the ports are already occupied by an existing broker; adjust host ports and client config if needed. Example credentials are **strictly for local lab use**, never production.
 
-Dependency Maven:
+Maven dependency:
 
 ```xml
 <dependency>
@@ -553,9 +553,9 @@ Dependency Maven:
 </dependency>
 ```
 
-Phiên bản là mốc thực hành; dự án thật cần đối chiếu compatibility và dependency management đang sử dụng.
+Version is a lab reference point; real projects should align with their managed dependency versions and security advisories.
 
-### 10.2. Mã nguồn có thể chạy độc lập
+### 10.2. Standalone Runnable Source Code
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -611,7 +611,7 @@ public final class PrefetchVsConcurrencyLab {
 
             admin.queueDeclare(queue, true, false, false, null);
 
-            // Publish trước, không có consumer khi gửi.
+            // Publish first with no consumers active.
             publisher.confirmSelect();
             for (int i = 1; i <= COUNT; i++) {
                 String eventId = UUID.randomUUID().toString();
@@ -648,7 +648,7 @@ public final class PrefetchVsConcurrencyLab {
                 for (int i = 0; i < consumerCount; i++) {
                     final int index = i;
 
-                    // Mỗi consumer sở hữu channel riêng.
+                    // Each consumer owns its own channel.
                     final Channel channel = connection.createChannel();
                     consumerChannels.add(channel);
                     channel.basicQos(prefetch);
@@ -661,17 +661,17 @@ public final class PrefetchVsConcurrencyLab {
                         peakActive.accumulateAndGet(now, Math::max);
 
                         try {
-                            // Mô phỏng handler tuần tự của consumer.
+                            // Simulates sequential consumer handler.
                             Thread.sleep(PROCESS_MS);
 
-                            // Production phải commit DB + idempotency
-                            // trước khi gửi ACK.
+                            // Production must commit DB + idempotency
+                            // before sending ACK.
                             channel.basicAck(tag, false);
                             perConsumer.incrementAndGet(index);
                             completed.countDown();
                         } catch (InterruptedException interrupted) {
                             Thread.currentThread().interrupt();
-                            // Lab: worker không hoàn tất thì requeue.
+                            // Lab: requeue if worker did not finish.
                             channel.basicNack(tag, false, true);
                         } finally {
                             active.decrementAndGet();
@@ -680,7 +680,7 @@ public final class PrefetchVsConcurrencyLab {
 
                     channel.basicConsume(
                             queue,
-                            false, // Manual ACK, không auto-ack
+                            false, // Manual ACK, not auto-ack
                             callback,
                             consumerTag -> System.err.println(
                                     "Consumer canceled: "
@@ -719,21 +719,21 @@ public final class PrefetchVsConcurrencyLab {
                         sum / seconds,
                         peakActive.get());
 
-                // Không dùng Ready=0 làm chứng minh toàn bộ
-                // ACK đã được broker ghi nhận: ACK là bất đồng bộ.
-                // Quan sát Unacked / ACK rates bằng UI/CLI.
+                // Do not use Ready=0 to prove all ACKs were
+                // recorded by the broker: ACKs are asynchronous.
+                // Observe Unacked / ACK rates in UI/CLI.
                 System.out.println("Lab queue: " + queue);
             } finally {
-                // Chỉ đóng sau khi các callback đã hoàn tất
-                // trong trường hợp lab thành công. Nếu timeout,
-                // delivery chưa ACK có thể được requeue.
+                // Close only after callbacks complete in a
+                // successful lab run. On timeout, unacked
+                // deliveries may be requeued.
                 for (Channel channel : consumerChannels) {
                     try {
                         if (channel.isOpen()) {
                             channel.close();
                         }
                     } catch (Exception ignored) {
-                        // Chỉ dùng cho cleanup của lab.
+                        // Lab cleanup only.
                     }
                 }
             }
@@ -742,73 +742,73 @@ public final class PrefetchVsConcurrencyLab {
 }
 ```
 
-### 10.3. Chạy ba biến thể
+### 10.3. Running the Variants
 
-Trong IDE, đặt Java program arguments hoặc chạy class đã build theo cách phù hợp với dự án:
+In your IDE, set Java program arguments or invoke the built class appropriately for your project:
 
 ```bash
-# A: Một consumer, một delivery chưa ACK tối đa.
+# A: One consumer, max one unacked delivery.
 java PrefetchVsConcurrencyLab 1 1
 
-# B: Cũng một consumer, cho phép tới 20 Unacked.
+# B: Same one consumer, allowing up to 20 Unacked.
 java PrefetchVsConcurrencyLab 20 1
 
-# C: Bốn consumer, mỗi consumer prefetch=1.
+# C: Four consumers, prefetch=1 each.
 java PrefetchVsConcurrencyLab 1 4
 
-# D: Bốn consumer, mỗi consumer prefetch=10.
+# D: Four consumers, prefetch=10 each.
 java PrefetchVsConcurrencyLab 10 4
 ```
 
-Đây là cách gọi **sau khi class đã được biên dịch cùng dependency Java client**; nếu dùng Maven, IDE hoặc jar classpath, cần khai báo classpath phù hợp. Mỗi run có queue mới và 48 message riêng để không lẫn dữ liệu.
+This assumes the class has been compiled with the Java client dependency; with Maven, an IDE, or a jar, provide the appropriate classpath. Each run creates a fresh queue and 48 messages so runs never interfere.
 
-### 10.4. Kỳ vọng định tính
+### 10.4. Qualitative Expectations
 
-| Run | Prefetch | Consumers | Upper bound Unacked | Peak active handlers (kỳ vọng) | Xu hướng |
+| Run | Prefetch | Consumers | Unacked Upper Bound | Expected Peak Active Handlers | Trend |
 |---|---:|---:|---:|---:|---|
-| A | 1 | 1 | 1 | ≤1 | Tuần tự, ít Unacked |
-| B | 20 | 1 | 20 | ≤1 | Vẫn tuần tự; Unacked có thể cao |
-| C | 1 | 4 | 4 | ≤4 | Có bốn callback độc lập |
-| D | 10 | 4 | 40 | ≤4 | Có pipeline lớn hơn nhưng không hơn bốn callback |
+| A | 1 | 1 | 1 | ≤1 | Sequential, low Unacked |
+| B | 20 | 1 | 20 | ≤1 | Still sequential; Unacked can be high |
+| C | 1 | 4 | 4 | ≤4 | Four independent callbacks |
+| D | 10 | 4 | 40 | ≤4 | Larger pipeline, yet no more than four callbacks |
 
-**Không ép A/B/C/D có một tỷ lệ throughput cứng**: kết quả còn tùy broker, scheduler, network và timer. Điều cần xác minh là **run B không tự tạo hai mươi handler chạy song song**.
+**Do not enforce a rigid throughput ratio across A/B/C/D**: results depend on broker, scheduler, network, and timers. What you must verify is that **run B does not magically spin up twenty parallel handlers**.
 
-### 10.5. Tại sao callback của một channel vẫn tuần tự?
+### 10.5. Why Do Callbacks on One Channel Remain Sequential?
 
-Java client dispatch delivery callbacks **theo thứ tự trên mỗi channel**. Vì code của mỗi consumer callback gọi `Thread.sleep(PROCESS_MS)` rồi ACK mới thoát, một channel thực hiện handler tuần tự. Những delivery đã prefetch có thể chờ trong client dispatch, nhưng không tự biến thành nhiều Java handler.
+The Java client dispatches delivery callbacks **in order per channel**. Because each consumer callback executes `Thread.sleep(PROCESS_MS)` and ACKs before returning, one channel runs handlers sequentially. Prefetched deliveries can wait in client dispatch, yet do not turn into multiple Java handlers.
 
-Khi có bốn channels, các callback của chúng có thể chạy song song; peak active thường tăng nếu Java client executor có đủ thread và máy còn năng lực.
+With four channels, their callbacks can execute concurrently; peak active typically rises if the Java client executor has enough threads and the machine has capacity.
 
-### 10.6. Hạn chế của lab
+### 10.6. Lab Limitations
 
-- Không có database thật; `Thread.sleep` chỉ mô phỏng xử lý.
-- Không dùng code này để khẳng định exactly-once; ACK có thể bị mất nếu connection chết.
-- Một consumer/channel riêng giúp tránh hazard ACK từ nhiều threads trên cùng channel.
-- `perConsumer.incrementAndGet` chỉ ghi nhận ACK method đã được gọi thành công ở client, không chứng minh business commit ngoài RabbitMQ.
-- Queue durable mới mỗi run không tự xóa khi chương trình thoát; dọn **đúng tên queue lab** sau khi đã ghi kết quả.
-- Khi muốn quan sát Unacked qua UI, tăng COUNT/PROCESS_MS **chỉ trên lab cô lập**, không làm nghẽn broker dùng chung.
+- No real database; `Thread.sleep` only simulates processing.
+- Do not use this code to claim exactly-once; ACKs can be lost on connection failure.
+- One consumer per channel avoids multi-thread ACK hazards on the same channel.
+- `perConsumer.incrementAndGet` only records that the client invoked ACK, not a business commit outside RabbitMQ.
+- Each run's new durable queue is not auto-deleted on exit; clean up **only the lab queue name** after recording results.
+- To observe Unacked in the UI, increase COUNT/PROCESS_MS **only on an isolated lab**, never congesting a shared broker.
 
-## 11. Cách thêm worker pool và local queue mà không ACK quá sớm
+## 11. Adding a Worker Pool and Local Queue Without Early ACKs
 
-Một ứng dụng có thể nhận bằng một consumer nhưng xử lý ở một pool riêng. Ví dụ **sơ đồ cấu hình**, không phải một class độc lập:
+An application can receive via one consumer yet process in a separate pool. Here is a **configuration sketch**, not a standalone class:
 
 ```java
-// 2 business threads thực thi; tối đa 6 task chờ trong RAM.
+// 2 executing business threads; at most 6 tasks waiting in RAM.
 ThreadPoolExecutor businessPool = new ThreadPoolExecutor(
         2, 2,
         0L, TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<Runnable>(6),
         new ThreadPoolExecutor.AbortPolicy());
 
-// Khi register consumer:
+// When registering the consumer:
 channel.basicQos(8);
 channel.basicConsume(
         "orders.work", false, deliverCallback, cancelCallback);
 ```
 
-**Khả năng cấp việc theo lý thuyết:** pool xử lý hai và xếp hàng sáu → tối đa tám task đã chuyển vào pool. Prefetch tám giới hạn deliveries outstanding trên consumer. Tuy nhiên số task thực nằm trong pool có thể ít hơn vì message còn trên đường dispatch hoặc có yếu tố khác.
+**Theoretical capacity:** pool executes two and queues six → up to eight tasks handed to the pool. Prefetch of eight limits outstanding deliveries on the consumer. Actual tasks inside the pool may be fewer if messages are still in transit or dispatch.
 
-### 11.1. Mẫu ACK sai: ACK ngay sau enqueue
+### 11.1. Wrong ACK Pattern: ACKing Right After Enqueue
 
 ```java
 DeliverCallback bad = (consumerTag, delivery) -> {
@@ -817,15 +817,15 @@ DeliverCallback bad = (consumerTag, delivery) -> {
 
     channel.basicAck(
             delivery.getEnvelope().getDeliveryTag(),
-            false); // SAI: task mới chỉ nằm trong queue RAM!
+            false); // WRONG: task only sits in a RAM queue!
 };
 ```
 
-Nếu JVM crash sau ACK nhưng trước khi task được worker xử lý, broker sẽ **không requeue** delivery đó. Prefetch slot đã được giải phóng; consumer có thể tiếp tục nhận vô hạn theo tốc độ enqueue dù businessPool không theo kịp.
+If the JVM crashes after ACK but before a worker runs the task, the broker will **not requeue** that delivery. The prefetch slot was freed; the consumer can keep receiving at enqueue speed even if `businessPool` falls behind.
 
-Đây là một cách vô tình biến at-least-once processing thành **best-effort/at-most-once business execution**.
+This accidentally degrades at-least-once processing into **best-effort/at-most-once business execution**.
 
-### 11.2. Mẫu logic đúng: ACK sau business commit
+### 11.2. Correct Logic Pattern: ACK After Business Commit
 
 ```java
 DeliverCallback callback = (consumerTag, delivery) -> {
@@ -834,63 +834,63 @@ DeliverCallback callback = (consumerTag, delivery) -> {
     try {
         businessPool.execute(() -> {
             try {
-                // Gồm transaction và idempotency marker.
+                // Includes transaction and idempotency marker.
                 businessService.processOnce(delivery.getBody());
 
-                // ACK đúng delivery tag, multiple=false.
+                // ACK exact delivery tag, multiple=false.
                 channel.basicAck(tag, false);
             } catch (Exception processingError) {
-                // Sơ đồ: chuyển kết quả cho retry/DLQ coordinator;
-                // không ACK message chưa commit.
+                // Sketch: route outcome to retry/DLQ coordinator;
+                // never ACK an uncommitted message.
                 recordFailureAndApplyPolicy(tag, processingError);
             }
         });
     } catch (RejectedExecutionException saturated) {
-        // Không bỏ delivery hoặc ACK để che lỗi quá tải.
-        // Phải tạm ngừng nhận/cancel consumer và xử lý
-        // requeue theo policy có backoff, tránh hot loop.
+        // Do not drop delivery or ACK to hide overload.
+        // Pause receiving/cancel consumer and handle
+        // requeue per backoff policy, avoiding hot loops.
         handleSaturationAndStopConsumer(
                 consumerTag, tag, saturated);
     }
 };
 ```
 
-Đây là **mã minh họa kiến trúc**, không phải chương trình tự biên dịch: `businessService`, `recordFailureAndApplyPolicy` và `handleSaturationAndStopConsumer` cần được xây dựng, kể cả cách đóng/cancel consumer, xử lý channel failure và nguồn bền. Với Java client, ACK từ worker thread khác callback thread nên dùng **`multiple=false`**; `multiple=true` có thể ACK nhầm các delivery đang chạy đồng thời và gây channel error.
+This is **architectural illustrative code**, not a self-compiling program: `businessService`, `recordFailureAndApplyPolicy`, and `handleSaturationAndStopConsumer` must be implemented, including consumer close/cancellation, channel failure handling, and durable storage. With the Java client, ACKing from a different worker thread should use **`multiple=false`**; `multiple=true` can mis-ACK concurrent deliveries and cause channel errors.
 
-Khi `basicAck` gửi frame nhưng connection chết trước khi broker nhận, outcome vẫn có thể **UNKNOWN**; consumer khác có thể nhận lại. Do đó business handler phải idempotent.
+When `basicAck` sends a frame yet the connection drops before the broker receives it, the outcome remains **UNKNOWN**; another consumer may redeliver it. Thus the business handler must be idempotent.
 
-### 11.3. Nếu executor queue đầy thì sao?
+### 11.3. What If the Executor Queue Is Full?
 
-`AbortPolicy` ném `RejectedExecutionException`. Đó là **tín hiệu overload hữu ích**, không phải lý do ACK/drop message.
+`AbortPolicy` throws `RejectedExecutionException`. That is a **useful overload signal**, not a reason to ACK/drop messages.
 
-Các chiến lược có thể chọn:
+Valid strategies include:
 
-- Dừng/cancel consumer và để broker giữ message ở Ready hoặc requeue Unacked đúng policy.
-- Giảm concurrency upstream/producer, điều tiết outbox relay.
-- Có retry có delay/backoff thay vì `basicNack(requeue=true)` lặp ngay.
-- Dùng semaphore/credit ở tầng business để điều phối nếu hệ thống có nhiều nguồn task.
-- Đẩy công việc vào **nguồn bền** trước khi ACK nếu cần tách lifecycle của RabbitMQ khỏi task dài.
+- Stop/cancel the consumer and let the broker keep messages in Ready or requeue Unacked per policy.
+- Reduce upstream/producer concurrency and throttle outbox relays.
+- Retry with delay/backoff instead of immediate `basicNack(requeue=true)` loops.
+- Use a business-level semaphore/credit coordinator if tasks originate from multiple sources.
+- Persist work to a **durable store** before ACKing if decoupling RabbitMQ lifecycles from long tasks.
 
-**Không dùng `CallerRunsPolicy` mà không hiểu hệ quả**: nó có thể khiến consumer dispatch callback thread tự chạy business task khi pool đầy, làm chậm hoặc chặn dispatch các consumer khác và thay đổi số thread thực thi business. Đặc biệt, khi executor đã shutdown, một số rejection policies có thể không xử lý task như bạn dự định.
+**Never use `CallerRunsPolicy` without understanding its consequences**: when the pool is full, it forces the consumer dispatch callback thread to run the business task itself, delaying or blocking dispatch for other consumers and altering business concurrency. Moreover, when an executor is shut down, some rejection policies may not handle tasks as intended.
 
-### 11.4. Prefetch đã là một loại bound nhưng không bao trùm mọi queue
+### 11.4. Prefetch Is One Bound, Not Every Queue
 
-Nếu application chỉ nhận delivery rồi giữ Unacked cho tới khi xong nghiệp vụ, prefetch hữu hạn gián tiếp giới hạn số message **đang chịu trách nhiệm bởi consumer đó**. Nhưng nó không tự giới hạn:
+If an application receives deliveries and keeps them Unacked until business completion, finite prefetch indirectly bounds messages **currently owned by that consumer**. However, it does not bound:
 
-- Task được tạo từ HTTP requests hoặc lịch công việc khác.
-- Dữ liệu đã ACK sớm rồi copy vào executor queue.
-- Outbox backlog trong DB.
-- Nhiều nguồn consumer/connection/pod khác nhau.
-- Những object trung gian rất lớn do giải nén/parse.
-- Số retry tasks do scheduler tạo thêm.
+- Tasks spawned by HTTP requests or other schedulers.
+- Data prematurely ACKed and copied into an executor queue.
+- Outbox backlog in the DB.
+- Multiple distinct consumers/connections/pods.
+- Huge intermediate objects from decompression/parsing.
+- Additional retry tasks created by schedulers.
 
-Do đó vẫn phải có bounded executor queue, byte budget và resource limits riêng.
+Therefore bounded executor queues, byte budgets, and explicit resource limits remain mandatory.
 
-## 12. Spring AMQP: cấu hình đúng từng tầng
+## 12. Spring AMQP: Configuring Each Layer Correctly
 
-### 12.1. Một listener SMLC với concurrency và prefetch
+### 12.1. An SMLC Listener with Concurrency and Prefetch
 
-Ví dụ Spring Boot sử dụng SMLC:
+Spring Boot example using SMLC:
 
 ```yaml
 spring:
@@ -898,7 +898,7 @@ spring:
     host: localhost
     port: 5672
     username: labuser
-    # Password từ SPRING_RABBITMQ_PASSWORD
+    # Password via SPRING_RABBITMQ_PASSWORD
     listener:
       type: simple
       simple:
@@ -908,17 +908,17 @@ spring:
         acknowledge-mode: auto
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `concurrency: 2`: bắt đầu với hai consumers.
-- `max-concurrency: 4`: container có thể tăng lên đến bốn consumer khi hoạt động đủ cao **theo thuật toán scaling của SMLC**, không luôn có bốn.
-- `prefetch: 8`: prefetch theo consumer trong điều kiện RabbitMQ phù hợp.
-- `acknowledge-mode: auto`: Spring ACK sau khi listener thành công; **không phải broker autoAck=true**.
-- Nếu có hai consumers đang chạy, upper bound theo credit khoảng **16 Unacked**; khi scale tới bốn, upper bound có thể khoảng **32**.
+- `concurrency: 2`: starts with two consumers.
+- `max-concurrency: 4`: container can scale up to four consumers under sufficient activity **per SMLC scaling logic**, not always four.
+- `prefetch: 8`: per-consumer prefetch under standard RabbitMQ semantics.
+- `acknowledge-mode: auto`: Spring ACKs after listener success; **not broker autoAck=true**.
+- With two active consumers, credit upper bound is ~**16 Unacked**; scaled to four, ~**32**.
 
-**SMLC có internal handoff queue** và một consumer thread/invoker cho mỗi consumer. Một application TaskExecutor có hai threads cố định nhưng container muốn chạy bốn invokers là **mismatch** cần giải quyết; tăng `queueCapacity` của TaskExecutor chỉ để các invoker tasks ngồi chờ không tạo thêm bốn business handlers.
+**SMLC has an internal handoff queue** and one consumer thread/invoker per consumer. An application TaskExecutor fixed at two threads while the container wants four invokers is a **mismatch** to fix; raising TaskExecutor `queueCapacity` merely queues invoker tasks waiting for threads without producing four active business handlers.
 
-### 12.2. Listener minh họa
+### 12.2. Illustrative Listener
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -934,19 +934,19 @@ public class OrdersListener {
 
     @RabbitListener(queues = "orders.work")
     public void handle(String body) {
-        // Method đơn giản: Spring AUTO ACK khi return thành công.
-        // Hệ thống thật phải validate, commit DB, idempotency
-        // và cấu hình retry/DLQ trước khi đưa vào production.
+        // Simple method: Spring AUTO ACKs upon successful return.
+        // Real systems must validate, commit DB, ensure idempotency,
+        // and configure retry/DLQ before production.
         service.processOnce(body);
     }
 }
 ```
 
-`OrderService` là thành phần nghiệp vụ do dự án định nghĩa. Nếu handler thực tế chỉ gọi `future = executor.submit(...)` rồi **return thành công ngay**, container `AUTO` có thể ACK trước khi future hoàn tất. Với asynchronous listener returns, dùng kiểu trả về và cấu hình ACK được Spring hỗ trợ theo version để chờ **tác vụ thật sự hoàn thành**, không “fire-and-forget” rồi ACK.
+`OrderService` is a project-defined business component. If a handler simply calls `future = executor.submit(...)` and **returns immediately**, the `AUTO` container can ACK before the future finishes. For asynchronous listener returns, use Spring-supported async return types and ACK configs for the active version so ACK waits for **actual task completion**, rather than firing-and-forgetting before ACKing.
 
-### 12.3. DirectMessageListenerContainer có cơ chế khác
+### 12.3. DirectMessageListenerContainer Works Differently
 
-Nếu dùng Spring Boot cấu hình direct listener container:
+When configuring Spring Boot with the direct listener container:
 
 ```yaml
 spring:
@@ -959,27 +959,27 @@ spring:
         acknowledge-mode: auto
 ```
 
-- `consumers-per-queue` quyết định consumer registrations mỗi queue.
-- Listener chạy trên RabbitMQ client dispatch threads.
-- SMLC `concurrentConsumers` / `maxConcurrentConsumers` **không điều khiển DMLC**.
-- Cần đảm bảo **RabbitMQ client executor** có đủ thread, đặc biệt nếu nhiều queues/listeners dùng chung `CachingConnectionFactory`.
-- DMLC không có handoff queue kiểu SMLC; không quy những message chậm cho một SMLC internal buffer không tồn tại.
+- `consumers-per-queue` determines consumer registrations per queue.
+- Listeners execute on RabbitMQ client dispatch threads.
+- SMLC's `concurrentConsumers` / `maxConcurrentConsumers` **do not govern DMLC**.
+- Ensure the **RabbitMQ client executor** has enough threads, especially if multiple queues/listeners share `CachingConnectionFactory`.
+- DMLC has no SMLC-style handoff queue; do not blame slow messages on a non-existent SMLC internal buffer.
 
-### 12.4. @RabbitListener(concurrency) thay đổi theo container
+### 12.4. `@RabbitListener(concurrency)` Varies by Container
 
 ```java
-// Với SMLC: tạo 2 đến 4 consumer theo autoscaling logic.
+// For SMLC: creates 2 to 4 consumers via autoscaling logic.
 @RabbitListener(queues = "orders.work", concurrency = "2-4")
 public void handleOrder(String event) {
     // ...
 }
 ```
 
-Với DMLC, thuộc tính `concurrency` là **một số nguyên** biểu diễn consumers per queue, không dùng chuỗi `"2-4"` như SMLC. Khi cấu hình annotation và factory đồng thời, annotation có thể override giá trị của factory — hãy kiểm tra runtime để biết consumer count thực.
+For DMLC, the `concurrency` attribute is **a single integer** representing consumers per queue, not a `"2-4"` range as in SMLC. When configured on both annotation and factory, the annotation can override factory settings — verify at runtime to know actual consumer counts.
 
-### 12.5. Spring TaskExecutor queueCapacity không phải SMLC internal message queue
+### 12.5. Spring TaskExecutor `queueCapacity` Is Not the SMLC Internal Message Queue
 
-Giả sử custom TaskExecutor:
+Consider a custom TaskExecutor:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -997,91 +997,91 @@ ThreadPoolTaskExecutor listenerTaskExecutor() {
 }
 ```
 
-**Đây là executor bean**, chưa được gắn với container nào. Nếu dùng nó làm SMLC `taskExecutor`, nó chạy **consumer invoker tasks**, không có nghĩa RabbitMQ gửi thêm 100 messages hay internal SMLC queue size=100. Với Java/Spring `ThreadPoolTaskExecutor`, pool tăng threads đến max theo quy tắc queue scheduling; queueCapacity lớn có thể khiến tasks được queue trước khi pool tăng từ core lên max.
+**This is just an executor bean**, not yet wired to a container. If assigned as SMLC's `taskExecutor`, it executes **consumer invoker tasks**, not meaning RabbitMQ sends 100 extra messages or sets the internal SMLC queue size to 100. In Java/Spring `ThreadPoolTaskExecutor`, the pool expands threads up to max per queue scheduling rules; a large `queueCapacity` can queue tasks before the pool even grows from core to max.
 
-Muốn có **bốn consumer invokers thực sự đang chạy**, thường phải cấp đủ threads cho số consumers dự kiến; không lấy queueCapacity cao làm giải pháp thay thế cho thread availability.
+To keep **four consumer invokers genuinely running**, normally provision enough threads for the target consumer count; never treat high `queueCapacity` as a substitute for thread availability.
 
-### 12.6. Nếu có executor cho **business jobs** riêng
+### 12.6. If You Have a Separate Executor for **Business Jobs**
 
-Nếu handler bàn giao sang `businessTaskExecutor`:
+If the handler hands off to a `businessTaskExecutor`:
 
-- `businessTaskExecutor.queueCapacity` mới là số tác vụ nghiệp vụ đã enqueue có thể **chờ** tại tầng đó.
-- Không để listener return thành công/ACK trước khi những tác vụ ấy **được commit**.
-- Cần cách xử lý async completion, thread safety và local saturation có kiểm soát.
-- Nên ghi metric riêng cho `businessTaskExecutor.activeCount` và `businessTaskExecutor.queue.size`, không dùng một metric tên chung `queue_size`.
+- `businessTaskExecutor.queueCapacity` represents how many enqueued business tasks can **wait** at that layer.
+- Do not let the listener return success/ACK before those tasks **commit**.
+- Implement async completion handling, thread safety, and controlled local saturation.
+- Emit separate metrics for `businessTaskExecutor.activeCount` and `businessTaskExecutor.queue.size` instead of one generic `queue_size` metric.
 
-### 12.7. Batch size và messagesPerAck có thể ảnh hưởng prefetch thực tế
+### 12.7. `batchSize` and `messagesPerAck` Can Affect Effective Prefetch
 
-Spring container có các thuộc tính `batchSize` (SMLC), `messagesPerAck` (DMLC) dùng để giảm ACK hoặc xử lý batch. Spring docs nêu khi một số thuộc tính batch/ACK lớn hơn `prefetchCount`, container có thể **nâng prefetch hiệu lực** để đạt batch đó.
+Spring containers provide `batchSize` (SMLC) and `messagesPerAck` (DMLC) to reduce ACKs or process batches. Spring docs note that when certain batch/ACK settings exceed `prefetchCount`, the container may **raise effective prefetch** to satisfy the batch.
 
-Vì vậy nếu config `prefetch=5` nhưng `batchSize=50`, đừng giả định runtime luôn chỉ có tối đa năm Unacked. Cần xem container type, version và computed settings.
+Thus if you configure `prefetch=5` alongside `batchSize=50`, never assume runtime caps Unacked at five. Check container type, version, and computed settings.
 
-Nguồn: [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html).
+Source: [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html).
 
-## 13. Nhiều pod: con số phải nhân lên theo toàn hệ thống
+## 13. Multiple Pods: Multiply Numbers Across the Whole Fleet
 
-Giả sử một deployment chạy bốn pods, mỗi pod có SMLC bốn consumer và prefetch 25.
+Suppose a deployment runs four pods, each with an SMLC of four consumers and prefetch 25.
 
 ```text
-Pods                     = 4
-Consumers mỗi pod        = 4
-Tổng consumers           = 16
-Prefetch mỗi consumer   = 25
+Pods                  = 4
+Consumers per pod     = 4
+Total consumers       = 16
+Prefetch per consumer = 25
 
-Upper bound Unacked ≈ 16 × 25 = 400
+Unacked upper bound ≈ 16 × 25 = 400
 ```
 
-Nếu Kubernetes HPA tăng lên 12 pods, cùng cấu hình thành **48 consumers × 25 = 1200 Unacked**.
+If Kubernetes HPA scales to 12 pods, the same config becomes **48 consumers × 25 = 1200 Unacked**.
 
-Đây là thay đổi tài nguyên dù bạn **không đổi `prefetch`** trong application.yml. Đồng thời số connections/channels, database connections và external API requests cũng có thể tăng.
+This resource shift happens even without **touching `prefetch`** in `application.yml`. Connections/channels, database connections, and external API calls can scale up at the same time.
 
-### 13.1. Consumer scale-out và database pool
+### 13.1. Consumer Scale-Out and the Database Pool
 
-Ví dụ DB chỉ cho phép 60 concurrent connections, nhưng mỗi pod có pool 15 và HPA tăng đến 12 pod:
+Suppose the DB allows at most 60 concurrent connections, each pod has a pool of 15, and HPA scales to 12 pods:
 
 ```text
-DB pool theoretical demand = 12 × 15 = 180
+Theoretical DB pool demand    = 12 × 15 = 180
 Database max active connections = 60
 ```
 
-Thêm RabbitMQ consumers có thể làm **DB latency tăng**, Unacked tăng và lỗi timeout nhiều hơn. Khi đó cần giảm concurrency, dùng rate limiter hoặc cải thiện downstream thay vì tăng tiếp.
+Adding RabbitMQ consumers can drive **DB latency up**, raise Unacked, and increase timeout errors. Lower concurrency, add rate limiters, or scale downstream instead of scaling consumers further.
 
-### 13.2. Một queue không mở rộng vô hạn
+### 13.2. A Single Queue Does Not Scale Infinitely
 
-Một queue có giới hạn xử lý nội bộ tại node/queue leader; tăng consumer không thể vượt vô hạn giới hạn của queue, broker CPU, disk, replication, network hoặc downstream. Với workload rất cao, đôi khi cần **shard nhiều queue theo khóa**, chấp nhận trade-off ordering/routing.
+A single queue has internal processing limits at its node/queue leader; adding consumers cannot surpass the limits of the queue, broker CPU, disk, replication, network, or downstream. At very high workloads, you may need to **shard across multiple queues by key**, accepting ordering/routing trade-offs.
 
-### 13.3. Fairness và prefetch
+### 13.3. Fairness and Prefetch
 
-Một worker chậm với prefetch lớn có thể giữ nhiều Unacked, trong khi worker nhanh thiếu việc. Prefetch nhỏ hơn có thể giúp phân phối công việc **công bằng theo tốc độ ACK hơn**, nhưng không có bảo đảm round-robin cố định hoặc chia đúng phần trăm.
+A slow worker with large prefetch can hoard Unacked deliveries while fast workers starve. Smaller prefetch helps distribute work **more fairly by ACK rate**, though without guaranteeing strict round-robin or exact percentage splits.
 
-## 14. Thứ tự xử lý và nguy cơ ACK sai trong worker pool
+## 14. Processing Order and Wrong-ACK Risks in Worker Pools
 
-### 14.1. Prefetch cao không bảo đảm thứ tự hoàn tất
+### 14.1. High Prefetch Does Not Guarantee Completion Order
 
-Một consumer có prefetch=10 có thể nhận D1..D10 theo thứ tự. Nếu ứng dụng đẩy vào executor với nhiều workers, D2 xử lý xong trước D1 là bình thường.
+A consumer with prefetch=10 can receive D1..D10 in order. If the app dispatches them to an executor with multiple workers, D2 finishing before D1 is normal.
 
 ```text
 Delivered order: D1, D2, D3
 Business commit: D2, D3, D1
 ```
 
-Nếu nghiệp vụ yêu cầu `OrderCreated` trước `OrderCancelled` của cùng orderId, phải áp version check, partition theo key hoặc xử lý tuần tự phù hợp.
+If business logic requires `OrderCreated` before `OrderCancelled` for the same `orderId`, apply version checks, partition by key, or process sequentially as appropriate.
 
-### 14.2. Không dùng ACK multiple=true tùy tiện khi xử lý song song
+### 14.2. Never Casually Use `ACK multiple=true` Under Parallelism
 
 ```java
-// Task D3 hoàn tất trước D1, D2.
-// SAI nếu D1/D2 chưa commit:
+// Task D3 finishes before D1, D2.
+// WRONG if D1/D2 have not committed:
 channel.basicAck(deliveryTagOfD3, true);
 ```
 
-`multiple=true` ACK **mọi delivery Unacked ≤ tag** trên channel, có thể ACK cả D1/D2 chưa xử lý. Java client docs lưu ý đây là hazard khi acknowledgement diễn ra ở thread khác callback.
+`multiple=true` ACKs **all Unacked deliveries ≤ tag** on the channel, potentially ACKing unprocessed D1/D2. Java client docs highlight this hazard when acknowledgement occurs off the callback thread.
 
-**Với worker pool dùng chung channel:** ACK từng delivery bằng `basicAck(tag,false)`, tránh double ACK và có cơ chế điều phối channel lifecycle/recovery. Cách đơn giản để giới hạn rủi ro là một consumer/channel chạy business handler tuần tự.
+**With a worker pool sharing a channel:** ACK each delivery individually via `basicAck(tag,false)`, prevent double ACKs, and coordinate channel lifecycle/recovery. A simpler way to limit risk is one consumer/channel executing business handlers sequentially.
 
-### 14.3. Redelivery làm số business attempts khác số publish
+### 14.3. Redelivery Makes Business Attempts Differ from Publish Count
 
-Khi worker crash lúc giữ nhiều Unacked, broker có thể requeue và giao lại. Tăng prefetch lớn làm **nhiều delivery có thể đang dang dở** tại thời điểm crash. Consumer cần idempotency cho khoảng “DB commit xong nhưng ACK chưa tới broker”.
+When a worker crashes holding many Unacked deliveries, the broker can requeue and redeliver them. Setting huge prefetch means **more deliveries may be mid-flight** at crash time. Consumers need idempotency for the gap "DB committed, ACK not yet received by broker."
 
 ```mermaid
 sequenceDiagram
@@ -1091,58 +1091,58 @@ sequenceDiagram
     participant B as Worker B
     Q->>A: Deliver event E-42
     A->>DB: Commit business effect E-42
-    A--xQ: ACK mất do crash
+    A--xQ: ACK lost due to crash
     Q->>B: Redeliver E-42
-    B->>DB: Kiểm tra idempotency key E-42
-    DB-->>B: Đã xử lý, không lặp side effect
+    B->>DB: Check idempotency key E-42
+    DB-->>B: Already processed, skip duplicate side effect
     B->>Q: basicAck
 ```
 
-## 15. Consumer prefetch khác publisher flow control và queue length
+## 15. Consumer Prefetch vs. Publisher Flow Control and Queue Length
 
-Các tham số sau thuộc **những lớp khác nhau**:
+These settings live at **different layers**:
 
-| Cơ chế | Vị trí | Điều gì bị giới hạn? | Tác dụng khi chạm ngưỡng |
+| Mechanism | Location | What Is Limited? | Effect When Threshold Hit |
 |---|---|---|---|
-| Consumer prefetch (`basic.qos`) | Broker → consumer | Số delivery Unacked | Tạm ngừng giao thêm cho consumer ấy |
-| Số consumer/concurrency | Application/container | Số consumer registrations/handlers | Tăng/giảm khả năng processing parallel |
-| Executor `queueCapacity` | RAM application | Số Runnable chờ trong executor | Rejection hoặc chính sách khác khi đầy |
-| Queue `max-length` / `max-length-bytes` | Broker queue | Độ dài/dung lượng theo semantics queue policy | Drop-head hoặc reject-publish |
-| Publisher confirms window | Publisher | Số publish chưa có ACK/NACK | Publisher backpressure khi window đầy |
-| Broker resource alarm / connection blocking | Broker/node | Memory/disk an toàn | Publisher bị flow control/block theo RabbitMQ |
-| Outbox relay batch/rate limit | Producer application/DB | Tốc độ event được publish | Giữ việc bền trong outbox thay vì đẩy ồ ạt |
+| Consumer prefetch (`basic.qos`) | Broker → consumer | Unacked deliveries | Pauses further delivery to that consumer |
+| Consumer/concurrency count | Application/container | Consumer registrations/handlers | Increases/decreases parallel processing |
+| Executor `queueCapacity` | Application RAM | `Runnable`s waiting in executor | Rejection or policy action when full |
+| Queue `max-length` / `max-length-bytes` | Broker queue | Length/bytes per queue policy semantics | Drop-head or reject-publish |
+| Publisher confirms window | Publisher | Unconfirmed publishes awaiting ACK/NACK | Publisher backpressure when window full |
+| Broker resource alarm / connection blocking | Broker/node | Safe memory/disk | Publishers flow-controlled/blocked by RabbitMQ |
+| Outbox relay batch/rate limit | Producer application/DB | Rate at which events are published | Keeps work durable in outbox instead of flooding |
 
-### 15.1. Trường hợp điều chỉnh sai
+### 15.1. Wrong Adjustment Example
 
 ```text
-Triệu chứng: broker Ready tăng nhanh.
-Hành động sai: tăng prefetch 10 → 1000.
-Kết quả: nhiều Unacked hơn nhưng DB vẫn nghẽn.
+Symptom: broker Ready climbing rapidly.
+Wrong action: raise prefetch 10 → 1000.
+Result: more Unacked, yet DB remains saturated.
 
-Hành động tốt hơn:
-  đo active handlers / latency / DB pool / ACK rate;
-  tối ưu downstream hoặc thêm worker trong giới hạn;
-  đặt bounded prefetch và producer backpressure.
+Better action:
+  measure active handlers / latency / DB pool / ACK rate;
+  optimize downstream or add bounded workers;
+  set bounded prefetch and producer backpressure.
 ```
 
-### 15.2. Quorum queue và prefetch
+### 15.2. Quorum Queues and Prefetch
 
-Quorum queue có những giới hạn QoS/prefetch và cơ chế điều tiết riêng. Dùng per-consumer prefetch, không global QoS; theo dõi leader health và replication nếu consumer delay xảy ra cùng publisher confirm latency. Quorum queue không biến `prefetch` thành thread pool.
+Quorum queues have specific QoS/prefetch caps and throttling behaviors. Use per-consumer prefetch, never global QoS; monitor leader health and replication if consumer delays coincide with publisher confirm latency. Quorum queues do not turn `prefetch` into a thread pool.
 
-## 16. Quan sát bằng RabbitMQ Management, CLI và application metrics
+## 16. Observing via RabbitMQ Management, CLI, and Application Metrics
 
-### 16.1. Broker metrics
+### 16.1. Broker Metrics
 
-Trong UI queue `orders.work`:
+In the UI for `orders.work`:
 
-- `Ready` tăng/giảm như thế nào?
-- `Unacked` có chạm xấp xỉ `C×P` không?
-- `Consumers` là bao nhiêu trên toàn hệ thống?
-- Delivery/ACK/redelivery rates có biến động?
-- Queue type, overflow/TTL, DLX và cluster health có phù hợp?
-- Có connection blocked hoặc disk/memory alarm không?
+- How is `Ready` rising/falling?
+- Is `Unacked` hitting roughly `C×P`?
+- What is `Consumers` across the entire fleet?
+- Are delivery/ACK/redelivery rates fluctuating?
+- Are queue type, overflow/TTL, DLX, and cluster health appropriate?
+- Are any connections blocked or disk/memory alarms active?
 
-Lệnh CLI chỉ đọc, chạy trên đúng vhost:
+Read-only CLI commands on the proper vhost:
 
 ```bash
 rabbitmqctl list_queues -p / \
@@ -1152,262 +1152,262 @@ rabbitmqctl list_channels connection number \
   consumer_count messages_unacknowledged
 ```
 
-Trong PowerShell, đặt lệnh trên một dòng hoặc dùng cú pháp tiếp dòng của PowerShell; backslash cuối dòng là kiểu Bash. Không chạy các lệnh thay đổi policy/purge chỉ để quan sát.
+In PowerShell, put each command on one line or use PowerShell line-continuation syntax; trailing backslashes are Bash style. Never run policy-modifying or purge commands merely to observe.
 
-### 16.2. Application metrics
+### 16.2. Application Metrics
 
-| Metric đề xuất | Ý nghĩa |
+| Suggested Metric | Meaning |
 |---|---|
-| `rabbit_consumer_configured_prefetch` | Giá trị P đang cấu hình |
-| `rabbit_consumers_active` | Số consumer registrations thực tế |
-| `business_handlers_active` | Số handler đang chạy |
-| `business_processing_latency_seconds` | Độ trễ xử lý p50/p95/p99 |
-| `business_tasks_completed_total` | Business commits thành công |
-| `business_executor_queue_depth` | Số Runnable đang chờ ở executor |
-| `business_executor_rejections_total` | Lần từ chối task do hết chỗ |
-| `consumer_ack_total` / `consumer_nack_total` | Hoàn tất hoặc từ chối delivery |
-| `consumer_redelivery_total` | Số lần broker giao lại |
-| `outbox_pending_events` | Backlog bền chưa publish |
-| `db_pool_active` / `db_pool_pending` | Nút thắt database |
-| `consumer_oldest_unacked_age_seconds` | Delivery giữ lâu nhất (nếu instrument được) |
-| `jvm_heap_used_bytes` / `process_rss_bytes` | Chi phí memory thực |
-| `publisher_confirm_latency_seconds` | Phần broker/publisher có bị chậm? |
+| `rabbit_consumer_configured_prefetch` | Configured value P |
+| `rabbit_consumers_active` | Actual consumer registrations |
+| `business_handlers_active` | Currently executing handlers |
+| `business_processing_latency_seconds` | Processing latency p50/p95/p99 |
+| `business_tasks_completed_total` | Successful business commits |
+| `business_executor_queue_depth` | `Runnable`s waiting in executor |
+| `business_executor_rejections_total` | Task rejections due to full queue |
+| `consumer_ack_total` / `consumer_nack_total` | Completed or rejected deliveries |
+| `consumer_redelivery_total` | Broker redeliveries |
+| `outbox_pending_events` | Durable unpublished backlog |
+| `db_pool_active` / `db_pool_pending` | Database contention |
+| `consumer_oldest_unacked_age_seconds` | Longest-held delivery (if instrumented) |
+| `jvm_heap_used_bytes` / `process_rss_bytes` | Actual memory footprint |
+| `publisher_confirm_latency_seconds` | Is broker/publisher side slowing down? |
 
-Tên metric là **gợi ý instrument**, không khẳng định RabbitMQ exporter cung cấp nguyên tên này. Không dùng `eventId` làm Prometheus label vì cardinality cao; dùng logs/tracing có bảo vệ quyền truy cập.
+Metric names are **instrumentation suggestions**, not claims that a RabbitMQ exporter provides these exact names. Never use `eventId` as a Prometheus label due to high cardinality; use access-controlled logs/tracing instead.
 
-### 16.3. Ví dụ phân tích một incident
+### 16.3. Incident Analysis Example
 
 ```text
 queue_ready                  = 0
-queue_unacked               = 200
+queue_unacked                = 200
 consumers                    = 4
 prefetch                     = 50
-business_handlers_active    = 4
-business_executor_queue     = 180
-db_pool_pending             = 25
-ack_rate                    = 10 msg/s
-publisher_rate              = 80 msg/s
+business_handlers_active     = 4
+business_executor_queue      = 180
+db_pool_pending              = 25
+ack_rate                     = 10 msg/s
+publisher_rate               = 80 msg/s
 ```
 
-Đây là một **snapshot minh họa**, không nhất thiết các số cùng mô hình đã đồng bộ thời điểm.
+This is an **illustrative snapshot**; numbers across components are not necessarily captured at the exact same instant.
 
-Nhận xét:
+Observations:
 
-- `4×50=200` Unacked đúng sát mức credit.
-- Chỉ bốn handler đang chạy, dù có 200 deliveries outstanding.
-- Executor queue 180 task gợi ý công việc đang dồn ở RAM; có thể còn task ở các tầng khác.
-- DB pool pending cho thấy downstream bottleneck.
-- Publisher nhanh hơn ACK nên broker Ready **có thể tăng trở lại** khi Unacked giữ sát 200.
-- Tăng prefetch lên 500 có nguy cơ tăng Unacked/memory, không sửa DB contention.
+- `4×50=200` Unacked matches the credit ceiling.
+- Only four handlers are actively running despite 200 outstanding deliveries.
+- Executor queue of 180 tasks indicates work is piling up in RAM; more tasks may sit in other layers.
+- DB pool pending points to a downstream bottleneck.
+- Publisher outpaces ACKs, so broker Ready **may climb again** once Unacked remains pinned at 200.
+- Raising prefetch to 500 risks more Unacked/memory without fixing DB contention.
 
-## 17. Chiến lược cấu hình và điều tiết có hệ thống
+## 17. Systematic Configuration and Throttling Strategy
 
-### Bước 1 — Đo service time và bottleneck
+### Step 1 — Measure Service Time and Bottlenecks
 
-Thu thập latency p50/p95/p99, CPU, database pool, remote API rate limit, payload size, queue Ready/Unacked, ACK rate và resource alarms. Không bắt đầu bằng thay đổi prefetch khi chưa biết bottleneck.
+Collect p50/p95/p99 latency, CPU, database pool, remote API rate limits, payload size, queue Ready/Unacked, ACK rate, and resource alarms. Do not start by changing prefetch before locating the bottleneck.
 
-### Bước 2 — Xác định concurrency budget
+### Step 2 — Define the Concurrency Budget
 
-Nếu database cho phép tối đa 40 concurrent business transactions cho workload, không cấu hình 100 consumers ở các pod rồi mỗi consumer mở transaction đồng thời. Phân bổ budget giữa pods và các dịch vụ khác.
+If the database supports at most 40 concurrent business transactions for this workload, do not configure 100 consumers across pods opening simultaneous transactions. Allocate the budget across pods and peer services.
 
-### Bước 3 — Chọn P đủ nuôi C, không quá lớn
+### Step 3 — Pick P Large Enough to Feed C, Not Too Large
 
-Nếu business handler chậm và không có nội bộ processing pool, P nhỏ (ví dụ 1–10 để thử) thường giảm Unacked và duplication exposure. Nếu xử lý nhanh hoặc network RTT lớn, benchmark P lớn hơn có kiểm soát. Không mặc định P=0.
+If business handlers are slow with no internal pool, small P (e.g., 1–10 to start) reduces Unacked and duplication exposure. If processing is fast or network RTT is high, benchmark larger P carefully. Never default to P=0.
 
-### Bước 4 — Giới hạn local buffer
+### Step 4 — Bound Local Buffers
 
-Nếu ứng dụng thêm executor, đặt `queueCapacity` hữu hạn, ghi lại số active và queue depth, có policy khi full. Với SMLC, hiểu chính xác `taskExecutor` chạy consumer invokers, không nhầm nó với internal handoff queue.
+If adding an application executor, set finite `queueCapacity`, track active count and queue depth, and define a full-queue policy. For SMLC, understand that `taskExecutor` runs consumer invokers—do not confuse it with the internal handoff queue.
 
-### Bước 5 — Kiểm soát nguồn publish
+### Step 5 — Control the Publishing Source
 
-Nếu ACK rate thấp hơn arrival rate kéo dài, cần giảm tốc publisher/outbox relay, dùng bounded outstanding confirms, hạn chế sản sinh công việc mới hoặc scale downstream hợp lý. Không kỳ vọng prefetch tự làm publisher ngừng gửi.
+If ACK rate lags behind arrival rate over sustained periods, slow the publisher/outbox relay, bound outstanding confirms, throttle new work generation, or scale downstream appropriately. Do not expect prefetch to stop publishers from sending.
 
-### Bước 6 — Rà ACK, retry và fault tolerance
+### Step 6 — Audit ACKs, Retries, and Fault Tolerance
 
-Đảm bảo ACK sau commit, manual ACK đúng channel/tag, bounded retry/backoff, DLQ và idempotency. Nếu có batch ACK hoặc async work, kiểm tra max Unacked và khả năng duplicate khi worker crash.
+Ensure ACK after commit, manual ACK on the matching channel/tag, bounded retry/backoff, DLQ, and idempotency. If using batch ACKs or async work, verify max Unacked and duplicate exposure on worker crash.
 
-### Bước 7 — Thay một biến và đo lại
+### Step 7 — Change One Variable and Re-Measure
 
-Đừng thay P, C, T, K và HPA đồng thời. Dùng thí nghiệm có kiểm soát:
+Never alter P, C, T, K, and HPA simultaneously. Run controlled experiments:
 
-- Giữ C,T,K cố định, thay P.
-- Giữ P,T,K cố định, thay C nếu kiến trúc cho phép.
-- Giữ P,C,K cố định, thay T để xem downstream saturation.
-- Giữ P,C,T cố định, thử K và cách overload, đo tail latency/memory.
+- Hold C, T, K fixed; vary P.
+- Hold P, T, K fixed; vary C if architecture allows.
+- Hold P, C, K fixed; vary T to observe downstream saturation.
+- Hold P, C, T fixed; test K and overload behavior, measuring tail latency/memory.
 
-### Bước 8 — Ghi rõ trade-off
+### Step 8 — Document Trade-offs
 
-Chọn cấu hình mà throughput/latency đạt mục tiêu mà **Unacked, memory, DLQ/retry và database pool** vẫn trong budget. Không lấy cấu hình benchmark lý tưởng làm tham số production nếu traffic burst và failure recovery khác nhau.
+Pick the setup meeting throughput/latency goals while keeping **Unacked, memory, DLQ/retries, and database pool** within budget. Do not copy idealized benchmark settings into production if traffic bursts and failure recovery differ.
 
-## 18. Bài tập thực hành từng bước
+## 18. Step-by-Step Hands-On Exercises
 
-### Thí nghiệm A — Tăng prefetch, giữ concurrency
+### Experiment A — Increase Prefetch, Hold Concurrency Constant
 
-1. Chạy `PrefetchVsConcurrencyLab 1 1` trên queue mới.
-2. Chạy `PrefetchVsConcurrencyLab 20 1` trên queue mới.
-3. Ghi tổng thời gian, throughput, peak active handler.
-4. Quan sát Ready/Unacked qua UI khi còn đang xử lý.
-5. Giải thích vì sao prefetch=20 không có 20 task đang chạy.
+1. Run `PrefetchVsConcurrencyLab 1 1` on a new queue.
+2. Run `PrefetchVsConcurrencyLab 20 1` on a new queue.
+3. Record total duration, throughput, and peak active handlers.
+4. Watch Ready/Unacked in the UI while processing runs.
+5. Explain why prefetch=20 does not result in 20 running tasks.
 
-**Kỳ vọng:** peak active handler vẫn ≤1 trong cả hai run. Unacked có thể tăng khi P=20; throughput có thể thay đổi ít hoặc vừa tùy RTT/dispatch overhead, nhưng không tăng tự động 20 lần.
+**Expected:** peak active handlers remain ≤1 in both runs. Unacked can rise at P=20; throughput may shift slightly or moderately due to RTT/dispatch overhead, but does not automatically jump 20×.
 
-### Thí nghiệm B — Tăng consumer, giữ prefetch
+### Experiment B — Increase Consumers, Hold Prefetch Constant
 
-1. Chạy `1 1`.
-2. Chạy `1 4`.
-3. Đo peak active handlers, throughput và số message per-consumer.
-4. Kiểm tra RabbitMQ Management UI hiển thị bốn consumers trong lúc chạy.
-5. Giải thích khi nào bottleneck DB khiến tăng C không cải thiện.
+1. Run `1 1`.
+2. Run `1 4`.
+3. Measure peak active handlers, throughput, and per-consumer message counts.
+4. Verify RabbitMQ Management UI shows four consumers while running.
+5. Explain when a DB bottleneck prevents scaling C from helping.
 
-### Thí nghiệm C — Prefetch lớn và nhiều consumer
+### Experiment C — Large Prefetch and Multiple Consumers
 
-1. Chạy `10 4`.
-2. Quan sát Unacked có thể tới gần 40 trong một thời điểm.
-3. So sánh với peak active handlers, tối đa bốn.
-4. Thử tạm dừng một worker trong **lab riêng** và quan sát message tích lại.
-5. Thảo luận vì sao worker chậm có thể giữ trước nhiều deliveries.
+1. Run `10 4`.
+2. Observe Unacked approaching 40 at a point in time.
+3. Compare against peak active handlers (at most four).
+4. Pause one worker in an **isolated lab** and watch messages accumulate.
+5. Discuss why a slow worker can pre-hold many deliveries.
 
-### Thí nghiệm D — Executor queueCapacity
+### Experiment D — Executor `queueCapacity`
 
-Thiết kế workload mô phỏng hai threads, queue capacity hai task và nguồn nhận nhanh:
+Design a simulated workload with two threads, queue capacity two tasks, and a fast ingress source:
 
-1. Đếm active threads và queued tasks riêng.
-2. Khi executor đầy, ghi nhận `RejectedExecutionException`.
-3. Đảm bảo test không ACK message chưa commit.
-4. Mô phỏng graceful shutdown; quyết định task nào hoàn tất và message nào cần redelivery.
-5. Thử mở rộng queueCapacity và quan sát tail latency/RAM.
+1. Count active threads and queued tasks separately.
+2. When the executor fills, capture `RejectedExecutionException`.
+3. Verify the test never ACKs uncommitted messages.
+4. Simulate graceful shutdown; decide which tasks finish and which messages redeliver.
+5. Expand `queueCapacity` and observe tail latency/RAM.
 
-**Không triển khai hot requeue vô hạn hoặc unbounded queue trên broker chung.**
+**Never run infinite hot requeues or unbounded queues on a shared broker.**
 
-### Thí nghiệm E — Spring SMLC so với DMLC
+### Experiment E — Spring SMLC vs. DMLC
 
-1. Dùng cùng queue/payload, cùng prefetch và consumer count gần tương đương.
-2. Cấu hình SMLC, quan sát listener thread names và internal handoff behavior.
-3. Cấu hình DMLC riêng, quan sát Java client callback threads.
-4. Đọc thread dumps và metric executor.
-5. Kết luận `queueCapacity` ở đâu thực sự chứa **consumer invoker tasks** và ở đâu chứa **business tasks**.
+1. Use the same queue/payload, same prefetch, and equivalent consumer count.
+2. Configure SMLC; observe listener thread names and internal handoff behavior.
+3. Configure DMLC separately; observe Java client callback threads.
+4. Inspect thread dumps and executor metrics.
+5. Conclude where `queueCapacity` holds **consumer invoker tasks** vs. **business tasks**.
 
-### Thí nghiệm F — ACK sớm và mất công việc
+### Experiment F — Early ACK and Lost Work
 
-Trên một queue **chỉ dành lab**:
+On a **lab-only** queue:
 
-1. Consumer nhận message, ACK **ngay sau enqueue** vào in-memory executor.
-2. Dừng process **trước khi business task chạy**.
-3. Xác nhận task có thể bị mất dù broker Ready/Unacked đã về 0.
-4. Thay bằng ACK sau khi process/commit.
-5. Lặp lại, giải thích tại sao manual ACK chỉ hữu ích khi đặt **đúng thời điểm**.
+1. Consumer receives a message and ACKs **right after enqueuing** into an in-memory executor.
+2. Kill the process **before the business task runs**.
+3. Confirm the task can be lost even though broker Ready/Unacked dropped to 0.
+4. Switch to ACKing after processing/commit.
+5. Repeat and explain why manual ACK only helps when placed **at the right point**.
 
-### Thí nghiệm G — Tính upper bound
+### Experiment G — Calculate Upper Bounds
 
-Giả sử:
+Suppose:
 
 ```text
 Pod count = 6
-SMLC concurrency hiện tại = 3
+Current SMLC concurrency = 3
 SMLC max-concurrency = 6
 Prefetch per consumer = 12
 Application work pool = 10 threads/pod
 Local executor queueCapacity = 50 tasks/pod
 ```
 
-Hãy tính:
+Calculate:
 
-- Với concurrency hiện tại, số consumer toàn deployment = **18**.
-- Upper bound Unacked hiện tại theo prefetch = **216**.
-- Khi mỗi pod scale tới sáu consumers: toàn deployment = **36 consumers**, upper bound Unacked = **432**.
-- Tổng business workers tối đa theo pool = **60 threads**, nếu không bị giới hạn bởi listener model và downstream.
-- Tổng local queue capacity = **300 task chờ**, nhưng **không đồng nghĩa** RabbitMQ cho phép thêm 300 deliveries ngoài upper bound Unacked nếu ACK chỉ sau business completion.
+- At current concurrency, fleet consumers = **18**.
+- Current Unacked upper bound per prefetch = **216**.
+- When each pod scales to six consumers: fleet = **36 consumers**, Unacked upper bound = **432**.
+- Max combined business pool workers = **60 threads**, if not constrained by listener model and downstream.
+- Total local queue capacity = **300 queued tasks**, which **does not** mean RabbitMQ grants 300 extra deliveries beyond the Unacked upper bound if ACK occurs only after business completion.
 
-## 19. Các câu hỏi hay gặp
+## 19. Frequently Asked Questions
 
-### 19.1. Tăng prefetch có làm RabbitMQ queue giảm Ready nhanh hơn không?
+### 19.1. Does Raising Prefetch Drain RabbitMQ Queue Ready Faster?
 
-Có thể, vì broker chuyển nhiều message từ Ready sang Unacked nhanh hơn. Nhưng **Ready giảm không chứng minh business throughput tăng**. Phải theo dõi ACK rate và business commit count.
+Possibly, because the broker shifts messages from Ready to Unacked faster. However, **Ready dropping does not prove business throughput increased**. Track ACK rate and business commit counts.
 
-### 19.2. Nếu prefetch=1 mà tôi có mười threads thì sao?
+### 19.2. What If `prefetch=1` and I Have Ten Threads?
 
-Với **một consumer**, broker chỉ cho một delivery Unacked nên nhiều threads có thể rảnh. Với **mười consumer**, mỗi consumer prefetch=1 có thể có mười delivery đồng thời, nếu framework/executor/downstream đủ sức.
+With **one consumer**, the broker issues only one Unacked delivery, leaving threads idle. With **ten consumers**, each at prefetch=1 can hold ten concurrent deliveries if framework/executor/downstream support it.
 
-### 19.3. Nếu threads=1 và prefetch=100, message sẽ nằm ở đâu?
+### 19.3. If `threads=1` and `prefetch=100`, Where Do Messages Sit?
 
-Một delivery đang xử lý; những message khác có thể đã được giao và chờ trong Java client dispatch, SMLC internal handoff hoặc application queue tùy kiến trúc. Broker ghi nhận chúng là **Unacked**, không còn Ready.
+One delivery is actively executing; others may already be delivered and waiting in Java client dispatch, SMLC internal handoff, or an application queue depending on architecture. The broker records them as **Unacked**, no longer Ready.
 
-### 19.4. Tăng executor queueCapacity từ 100 lên 10.000 có tăng tốc xử lý không?
+### 19.4. Does Increasing Executor `queueCapacity` from 100 to 10,000 Speed Up Processing?
 
-Không tự động. Nó chủ yếu tăng số task **có thể chờ** mà không bị từ chối. Nếu worker threads và DB throughput giữ nguyên, queue dài hơn làm tăng latency và memory usage, có thể làm hậu quả khi crash nặng hơn.
+Not automatically. It mainly increases how many tasks **can wait** without rejection. With worker threads and DB throughput unchanged, a longer queue increases latency and memory usage, worsening crash impact.
 
-### 19.5. Spring SMLC queue nội bộ và executor queue có giống nhau không?
+### 19.5. Are Spring SMLC's Internal Queue and Executor Queue the Same?
 
-Không. SMLC có internal handoff queue để bàn giao deliveries; TaskExecutor chạy các consumer invokers. Executor `queueCapacity` điều khiển hàng đợi **tasks của executor**, không phải “prefetch” hoặc một biến đặt trực tiếp capacity của handoff queue.
+No. SMLC has an internal handoff queue for deliveries; `TaskExecutor` runs consumer invokers. Executor `queueCapacity` controls the **executor's task queue**, not "prefetch" or a direct cap on the handoff queue.
 
-### 19.6. DMLC có cần ThreadPoolTaskExecutor không?
+### 19.6. Does DMLC Need a `ThreadPoolTaskExecutor`?
 
-Nó cần Java client dispatch executor có đủ threads để chạy listener callbacks; `taskExecutor` của DMLC container chủ yếu phục vụ monitor task. Có thể cấu hình executor cho `CachingConnectionFactory` nếu muốn kiểm soát Java client dispatch pool.
+It needs a Java client dispatch executor with enough threads to execute listener callbacks; the DMLC container's `taskExecutor` mainly handles monitoring tasks. You can configure the executor on `CachingConnectionFactory` to control the Java client dispatch pool.
 
-### 19.7. Prefetch bao nhiêu là tốt nhất?
+### 19.7. What Is the Best Prefetch Value?
 
-Không có giá trị chung. Đo throughput, latency, CPU, DB/API saturation, RAM, duplicate/retry exposure và queue fairness trên workload thật. Bắt đầu mức vừa phải, tăng dần nếu worker nhàn rỗi vì thiếu delivery; giảm khi Unacked quá lớn và downstream bị nghẽn.
+There is no universal number. Measure throughput, latency, CPU, DB/API saturation, RAM, duplicate/retry exposure, and queue fairness on real workloads. Start modestly, raise gradually if workers starve for deliveries; lower when Unacked swells and downstream chokes.
 
-### 19.8. Prefetch 0 có nghĩa broker stop consuming?
+### 19.8. Does Prefetch 0 Mean the Broker Stops Consuming?
 
-Không. RabbitMQ diễn giải `prefetch=0` là **không giới hạn**, trừ các giới hạn khác của broker/queue type.
+No. RabbitMQ treats `prefetch=0` as **unlimited**, subject to other broker/queue-type limits.
 
-### 19.9. Prefetch có tạo giới hạn message bytes không?
+### 19.9. Does Prefetch Limit Message Bytes?
 
-Prefetch theo **số delivery**, không theo bytes. 100 messages nhỏ và 100 messages mỗi cái 5 MiB không có cùng chi phí RAM. Cần thêm byte budget và resource limits.
+Prefetch counts **deliveries**, not bytes. 100 tiny messages and 100 5 MiB messages do not carry the same RAM cost. Add explicit byte budgets and resource limits.
 
-### 19.10. Sao không ACK message rồi đưa sang Redis/task queue nội bộ?
+### 19.10. Why Not ACK and Push to Redis / an Internal Task Queue?
 
-Có thể làm nếu bạn chủ động **chuyển trách nhiệm bền** sang một hệ thống khác và đã kiểm chứng độ tin cậy chuyển giao. ACK RabbitMQ chỉ sau khi task đã được ghi bền vào đích thay thế và có cơ chế retry. ACK rồi bỏ vào hàng đợi RAM thuần là một điểm có thể làm mất việc khi process chết.
+That works if you deliberately **transfer durability responsibility** to another system and verify handoff reliability. ACK RabbitMQ only after the task is durably persisted at the alternative destination with retry mechanisms. ACKing and dropping into a RAM-only queue risks work loss on process death.
 
-## 20. Checklist triển khai an toàn
+## 20. Safe Implementation Checklist
 
-- [ ] Đã phân biệt rõ prefetch, consumer count, business thread count và executor queue capacity.
-- [ ] `basicQos` được gọi trước `basicConsume` trong ví dụ Java theo ý định thiết kế.
-- [ ] Không dùng `prefetch=0` do tưởng đây là “0 message”.
-- [ ] Với RabbitMQ 4.3+, không dựa vào global QoS prefetch mặc định; quorum queue dùng per-consumer prefetch.
-- [ ] Đã kiểm tra consumer count thực tế trên toàn bộ pods và channels.
-- [ ] `C×P` phù hợp budget Unacked và memory, có xét payload bytes.
-- [ ] Thread pool đủ chạy consumer invokers (SMLC) hoặc Java client dispatch (DMLC).
-- [ ] Đã phân biệt Spring SMLC internal handoff queue với `TaskExecutor.queueCapacity`.
-- [ ] Executor application queues hữu hạn và có chính sách khi đầy.
-- [ ] Không ACK khi task mới được enqueue vào queue RAM.
-- [ ] ACK sau business commit, có idempotency để chống redelivery.
-- [ ] Nếu ACK từ worker thread khác, dùng `multiple=false` và quản lý channel lifecycle an toàn.
-- [ ] Không dùng hot requeue vô hạn khi executor quá tải hoặc backend unavailable.
-- [ ] Không tăng concurrency vượt DB/API downstream budget.
-- [ ] Đã giám sát Ready, Unacked, ACK rate, active handlers, local queue depth, thread rejection và heap/RSS.
-- [ ] Khi Spring batch size/messagesPerAck tăng, đã kiểm tra effective prefetch.
-- [ ] Queue length policy, publisher confirms window và consumer prefetch được quản lý **riêng**.
-- [ ] Có kế hoạch scale-out pods mà không nhân ngoài ý muốn số consumer và DB connections.
-- [ ] Đã thử graceful shutdown, channel close và redelivery khi còn Unacked.
-- [ ] Không dùng queue production hoặc broker chung để thử memory overload/ACK sớm.
-- [ ] Logs không lộ payload nhạy cảm; metrics tránh eventId high-cardinality labels.
+- [ ] Clearly distinguished prefetch, consumer count, business thread count, and executor queue capacity.
+- [ ] `basicQos` called before `basicConsume` in Java examples as designed.
+- [ ] Not using `prefetch=0` mistakenly thinking it means "0 messages."
+- [ ] On RabbitMQ 4.3+, not relying on default global QoS prefetch; quorum queues use per-consumer prefetch.
+- [ ] Verified actual consumer count across all pods and channels.
+- [ ] `C×P` fits within Unacked and memory budgets, accounting for payload bytes.
+- [ ] Thread pools suffice to run consumer invokers (SMLC) or Java client dispatch (DMLC).
+- [ ] Distinguished Spring SMLC internal handoff queue from `TaskExecutor.queueCapacity`.
+- [ ] Application executor queues are bounded with explicit full-queue handling.
+- [ ] Never ACK when a task is merely enqueued in RAM.
+- [ ] ACK after business commit, with idempotency guarding redeliveries.
+- [ ] If ACKing from another worker thread, use `multiple=false` and manage channel lifecycles safely.
+- [ ] No infinite hot requeues when executors saturate or backends are unavailable.
+- [ ] Concurrency never exceeds DB/API downstream budgets.
+- [ ] Monitoring Ready, Unacked, ACK rate, active handlers, local queue depth, thread rejections, and heap/RSS.
+- [ ] Checked effective prefetch whenever Spring `batchSize`/`messagesPerAck` increases.
+- [ ] Queue length policies, publisher confirm windows, and consumer prefetch managed **separately**.
+- [ ] Planned pod scale-out without unintentionally multiplying consumers and DB connections.
+- [ ] Tested graceful shutdown, channel close, and redelivery while Unacked remain.
+- [ ] Never use production queues or shared brokers to test memory overload or premature ACKs.
+- [ ] Logs avoid sensitive payloads; metrics avoid high-cardinality `eventId` labels.
 
-## 21. Tổng kết và tài liệu tham khảo
+## 21. Summary and References
 
-**Sáu điểm cần nhớ:**
+**Six key points to remember:**
 
-1. **Prefetch là số delivery Unacked được cấp trước**, không phải số thread. `prefetch=20` có thể chỉ làm tăng lượng message chờ ở client khi handler vẫn chạy tuần tự.
-2. **Concurrency mới quyết định khả năng song song của handlers**, nhưng còn phụ thuộc cách Java client/Spring dispatch, CPU, database và API downstream. Số consumer và số threads **không phải luôn cùng một giá trị**.
-3. **Hàng đợi nội bộ có nhiều loại**: Java client dispatch queue, SMLC handoff queue, application executor queue và outbox backlog. `queueCapacity` không mặc định là prefetch, cũng không đồng nghĩa broker Ready.
-4. **Prefetch và số consumer có thể nhân upper bound Unacked**: `U≤C×P` khi P>0 và cùng cấu hình. Điều này ảnh hưởng memory, fairness, redelivery exposure và shutdown.
-5. **ACK sau enqueue vào RAM là nguy hiểm**: broker coi task hoàn tất trước khi business worker xử lý. Dùng ACK sau commit với idempotency và bounded backpressure.
-6. **Điều tiết tải là bài toán end-to-end**: phối hợp producer/outbox, broker flow control, queue policies, prefetch, listener concurrency, local buffering và năng lực downstream.
+1. **Prefetch is pre-delivered Unacked count**, not thread count. `prefetch=20` can simply stack waiting messages at the client if the handler runs sequentially.
+2. **Concurrency determines handler parallelism**, though still constrained by Java client/Spring dispatch, CPU, databases, and downstream APIs. Consumer count and thread count **are not always identical**.
+3. **Internal queues come in multiple forms**: Java client dispatch queue, SMLC handoff queue, application executor queue, and outbox backlog. `queueCapacity` is neither prefetch nor broker Ready.
+4. **Prefetch and consumer count multiply the Unacked upper bound**: `U≤C×P` when P>0 with uniform settings. This impacts memory, fairness, redelivery exposure, and shutdown.
+5. **ACKing right after RAM enqueue is dangerous**: the broker considers the task done before the business worker executes it. ACK after commit with idempotency and bounded backpressure.
+6. **Flow control is an end-to-end problem**: align producer/outbox, broker flow control, queue policies, prefetch, listener concurrency, local buffering, and downstream capacity.
 
-Các tài liệu chính thức:
+Official documentation:
 
-1. [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): `basic.qos`, prefetch per-consumer, `prefetch=0`, global QoS deprecation từ 4.3.
-2. [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): concurrency, consumer lifecycle, prefetch và acknowledgement timeout.
-3. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): Ready/Unacked, ACK/NACK, delivery tag và prefetch interactions.
-4. [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): consumer dispatch executor, per-channel ordering, channel thread safety và ACK `multiple=false` từ worker.
-5. [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): QoS restrictions, durable queues, leader health và retry/delivery limit.
-6. [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): queue `max-length`, `overflow=reject-publish` và tác động lên publisher.
-7. [RabbitMQ — Alarms and Network Flow Control](https://www.rabbitmq.com/docs/alarms): bộ nhớ/disk alarm và publisher connection blocking.
-8. [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): SMLC internal queue và DMLC direct callback model.
-9. [Spring AMQP — Threading and Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/threading.html): listener taskExecutor vs RabbitMQ Java client executor.
-10. [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `concurrentConsumers`, `maxConcurrentConsumers` và `consumersPerQueue`.
-11. [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): prefetch, batch size, messagesPerAck và acknowledge modes.
-12. [Spring AMQP — Async Listener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): ACK sau async completion và failure handling.
+1. [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): `basic.qos`, per-consumer prefetch, `prefetch=0`, global QoS deprecation since 4.3.
+2. [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): concurrency, consumer lifecycle, prefetch, and acknowledgement timeout.
+3. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): Ready/Unacked, ACK/NACK, delivery tags, and prefetch interactions.
+4. [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): consumer dispatch executor, per-channel ordering, channel thread safety, and `multiple=false` ACK from workers.
+5. [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): QoS restrictions, durable queues, leader health, and retry/delivery limits.
+6. [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): queue `max-length`, `overflow=reject-publish`, and publisher impact.
+7. [RabbitMQ — Alarms and Network Flow Control](https://www.rabbitmq.com/docs/alarms): memory/disk alarms and publisher connection blocking.
+8. [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): SMLC internal queue and DMLC direct callback model.
+9. [Spring AMQP — Threading and Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/threading.html): listener `taskExecutor` vs. RabbitMQ Java client executor.
+10. [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `concurrentConsumers`, `maxConcurrentConsumers`, and `consumersPerQueue`.
+11. [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): prefetch, batch size, `messagesPerAck`, and acknowledge modes.
+12. [Spring AMQP — Async Listener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): ACKing after async completion and failure handling.
 
-Hiểu chính xác **prefetch giới hạn số message được giao trước**, **threads giới hạn khả năng xử lý song song**, còn **hàng đợi nội bộ giới hạn lượng việc chờ trong ứng dụng** giúp bạn điều tiết RabbitMQ theo số liệu thay vì tăng các con số một cách cảm tính. Khi ba lớp được thiết kế đồng bộ cùng ACK đúng thời điểm, retry và idempotency, hệ thống mới có thể mở rộng hiệu quả mà không biến backlog thành rủi ro mất message hoặc tràn bộ nhớ.
+Accurately understanding that **prefetch bounds pre-delivered messages**, **threads bound parallel execution**, and **internal queues bound waiting application work** lets you tune RabbitMQ by metrics rather than guessing numbers. When all three layers are aligned alongside timely ACKs, retries, and idempotency, the system scales effectively without turning backlogs into message loss or out-of-memory failures.

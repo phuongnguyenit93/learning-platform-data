@@ -1,50 +1,50 @@
-# Facelets, định danh view và tài nguyên giao diện trong Spring Web Flow
+# Facelets, View Identifiers, and UI Resources in Spring Web Flow
 
-## 1. Vai trò của Facelets trong một flow nhiều bước
+## 1. The role of Facelets in a multi-step flow
 
-Spring Web Flow (SWF) mô hình hóa hành trình web bằng flow definition, state, event và transition. Mỗi `view-state` là một điểm dừng có thể hiển thị giao diện, nhận thao tác của người dùng rồi tiếp tục flow. Khi dùng JavaServer Faces (JSF), phần giao diện có thể được xây dựng bằng **Facelets**: định dạng template XHTML khai báo component như `h:form`, `h:inputText`, `h:commandButton`, `h:dataTable` và các thành phần của thư viện UI.
+Spring Web Flow (SWF) models web journeys using flow definitions, states, events, and transitions. Each `view-state` is a pause point that renders a UI, receives user actions, and continues the flow. When using JavaServer Faces (JSF), the UI can be built with **Facelets**: an XHTML template format declaring components such as `h:form`, `h:inputText`, `h:commandButton`, `h:dataTable`, and UI library widgets.
 
-Hai framework đảm nhiệm hai phần việc phối hợp:
+The two frameworks handle two cooperating halves:
 
-- **Spring Web Flow** quản lý flow execution, state hiện tại, event, scope, transition và thời điểm hiển thị view.
-- **JSF/Facelets** xây component tree, chạy JSF lifecycle, bind giá trị component vào model, render HTML và quản lý resource như CSS, JavaScript, hình ảnh.
+- **Spring Web Flow** manages flow execution, current state, events, scopes, transitions, and when views are displayed.
+- **JSF/Facelets** builds the component tree, runs the JSF lifecycle, binds component values to models, renders HTML, and manages resources such as CSS, JavaScript, and images.
 
-Ví dụ, flow đặt phòng có các bước `enterDetails`, `review` và `completed`. State `enterDetails` trỏ đến một trang Facelets để người dùng nhập tên khách và ngày nhận phòng. Khi họ bấm nút Tiếp tục, JSF xử lý component tree và phát action event; tích hợp Spring Faces chuyển action đó thành event của flow. Flow chọn transition phù hợp và có thể chuyển sang state `review`, state này lại render một Facelets view khác.
+For example, a booking flow has steps `enterDetails`, `review`, and `completed`. State `enterDetails` points to a Facelets page where the user enters the guest name and check-in date. When they click Continue, JSF processes the component tree and fires an action event; Spring Faces integration converts that action into a flow event. The flow selects the matching transition and can move to state `review`, which renders another Facelets view.
 
-Điều cần làm rõ trong bài này là **định danh view**. Một trang XHTML có thể được nhắc đến bằng nhiều loại ID: ID của flow, ID của state, JSF view ID, ID của component, client ID được JSF sinh ra và flow execution key. Chúng có ý nghĩa khác nhau. Nếu trộn chúng, ứng dụng có thể build flow thành công nhưng không tìm thấy XHTML, form postback không quay về đúng execution hoặc Ajax không render đúng component.
+What this lesson clarifies is **view identifiers**. An XHTML page may be referenced by several kinds of IDs: flow ID, state ID, JSF view ID, component ID, JSF-generated client ID, and flow execution key. They mean different things. Mixing them up lets the application build the flow cleanly yet fail to find the XHTML file, fail to post back to the right execution, or fail to update the right component via Ajax.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt flow ID, state ID, JSF view ID, Facelets resource path, component ID, client ID và flow execution key.
-2. Dùng `view-state` mặc định theo quy ước hoặc khai báo thuộc tính `view` bằng đường dẫn tương đối/tuyệt đối.
-3. Tổ chức Facelets page, template, `ui:define`, `ui:insert` và `ui:include` theo cấu trúc dễ bảo trì.
-4. Cấu hình Spring Web Flow JSF integration với `faces:flow-builder-services`, `FlowFacesContextLifecycleListener`, `JsfFlowHandlerAdapter` và `faces:resources`.
-5. Hiểu vai trò của `FlowViewHandler`, JSF view state và execution URL trong postback.
-6. Đưa CSS, JavaScript và hình ảnh qua JSF `ResourceHandler`, đồng thời phân biệt resource URL với URL của flow view.
-7. Chẩn đoán lỗi view not found, sai suffix, lỗi form postback, resource 404, Ajax partial render và lệch namespace giữa `javax` với `jakarta`.
+1. Distinguish flow ID, state ID, JSF view ID, Facelets resource path, component ID, client ID, and flow execution key.
+2. Use `view-state` defaults by convention or declare the `view` attribute with relative/absolute paths.
+3. Organize Facelets pages, templates, `ui:define`, `ui:insert`, and `ui:include` in a maintainable layout.
+4. Configure Spring Web Flow JSF integration with `faces:flow-builder-services`, `FlowFacesContextLifecycleListener`, `JsfFlowHandlerAdapter`, and `faces:resources`.
+5. Understand the role of `FlowViewHandler`, JSF view state, and execution URLs during postbacks.
+6. Serve CSS, JavaScript, and images through the JSF `ResourceHandler`, distinguishing resource URLs from flow view URLs.
+7. Diagnose view-not-found errors, wrong suffixes, form postback failures, resource 404s, Ajax partial rendering issues, and `javax` vs. `jakarta` namespace mismatches.
 
-## 2. Bản đồ các loại định danh
+## 2. Map of identifier types
 
-Trước khi cấu hình, hãy phân biệt các định danh thường xuất hiện trong một ứng dụng.
+Before configuring anything, distinguish the identifiers that commonly appear in an application.
 
-| Định danh | Ví dụ | Ai quản lý? | Vai trò |
+| Identifier | Example | Who manages it? | Role |
 |---|---|---|---|
-| Flow ID | `booking` | Flow registry | Chọn flow definition được khởi chạy. |
-| State ID | `enterDetails` | Flow definition | Định danh một state duy nhất trong flow. |
-| JSF view ID | `/WEB-INF/flows/booking/enterDetails.xhtml` | JSF `ViewHandler` | Đường dẫn context-relative xác định view được tạo/restored. |
-| Facelets resource path | `resources/css/booking.css` hoặc `/WEB-INF/layout/main.xhtml` | JSF Facelets/ResourceHandler | Vị trí file XHTML, CSS, JavaScript hoặc ảnh. |
-| Component ID | `guestName` | JSF component tree | ID cục bộ của một component trong view. |
-| Client ID | `bookingForm:guestName` | JSF naming container | ID cuối cùng dùng trong HTML/JSF Ajax sau khi kết hợp các naming container. |
-| Flow execution key | Key do SWF tạo | Flow execution repository | Xác định một execution hoặc snapshot để postback tiếp tục đúng hành trình. |
+| Flow ID | `booking` | Flow registry | Selects the flow definition to launch. |
+| State ID | `enterDetails` | Flow definition | Uniquely identifies a state within the flow. |
+| JSF view ID | `/WEB-INF/flows/booking/enterDetails.xhtml` | JSF `ViewHandler` | Context-relative path identifying the view to create/restore. |
+| Facelets resource path | `resources/css/booking.css` or `/WEB-INF/layout/main.xhtml` | JSF Facelets/ResourceHandler | File location of XHTML, CSS, JavaScript, or images. |
+| Component ID | `guestName` | JSF component tree | Local ID of a component inside a view. |
+| Client ID | `bookingForm:guestName` | JSF naming container | Final ID used in HTML/JSF Ajax after prepending naming containers. |
+| Flow execution key | SWF-generated key | Flow execution repository | Identifies an execution or snapshot so postbacks resume the right journey. |
 
-Ví dụ:
+Examples:
 
-- `booking` không phải tên file XHTML.
-- `enterDetails` là state ID, nhưng không nhất thiết phải là tên trang.
-- `/WEB-INF/flows/booking/enterDetails.xhtml` là JSF view ID trỏ tới template.
-- `guestName` là component ID bên trong XHTML, không phải state.
-- `bookingForm:guestName` có thể là client ID khi form là naming container.
-- Execution key được SWF quản lý; không tự đặt nó theo tên state hoặc component.
+- `booking` is not an XHTML filename.
+- `enterDetails` is a state ID, not necessarily the page name.
+- `/WEB-INF/flows/booking/enterDetails.xhtml` is the JSF view ID pointing to the template.
+- `guestName` is a component ID inside XHTML, not a state.
+- `bookingForm:guestName` can be the client ID when the form is a naming container.
+- The execution key is managed by SWF; never name it yourself after a state or component.
 
 ```mermaid
 flowchart TD
@@ -55,18 +55,18 @@ flowchart TD
     V1 --> T["Facelets template tree"]
     T --> C["Component ID: guestName"]
     C --> CID["Client ID: bookingForm:guestName"]
-    E["Flow execution key"] -. "được gắn vào form postback" .-> T
+    E["Flow execution key"] -. "embedded in form postback" .-> T
 ```
 
-Sơ đồ thể hiện quan hệ khái niệm. JSF có thể sinh client ID khác tùy naming container, composite component hoặc thư viện UI. Execution key không phải thành phần của tên file view.
+The diagram shows conceptual relationships. JSF may generate different client IDs depending on naming containers, composite components, or UI libraries. The execution key is not part of the view filename.
 
-## 3. view-state và cách xác định JSF view ID
+## 3. view-state and how JSF view IDs are resolved
 
-### 3.1. Quy ước mặc định: state ID ánh xạ tới view
+### 3.1. Default convention: state ID maps to view
 
-Một `view-state` có thể bỏ thuộc tính `view`. Khi đó, SWF sử dụng ID của state theo quy ước để tìm template trong thư mục làm việc của flow.
+A `view-state` can omit the `view` attribute. In that case, SWF uses the state ID by convention to look up the template in the flow's working directory.
 
-Ví dụ flow definition:
+Example flow definition:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -88,29 +88,29 @@ Ví dụ flow definition:
 </flow>
 ```
 
-Giả sử flow definition được đặt tại:
+Suppose the flow definition is located at:
 
 ```text
 /WEB-INF/flows/booking/booking-flow.xml
 ```
 
-Theo quy ước, state `enterDetails` có thể ánh xạ tới template:
+By convention, state `enterDetails` can map to template:
 
 ```text
 /WEB-INF/flows/booking/enterDetails.xhtml
 ```
 
-và state `review` có thể ánh xạ tới:
+and state `review` can map to:
 
 ```text
 /WEB-INF/flows/booking/review.xhtml
 ```
 
-Quy ước này hữu ích khi mỗi state có một template cùng tên. Tuy nhiên, với ứng dụng có nhiều view, nhiều fragment hoặc tên file được tổ chức theo chức năng, khai báo rõ thuộc tính `view` thường dễ đọc hơn.
+This convention is handy when each state has a template of the same name. However, in applications with many views, many fragments, or feature-organized filenames, declaring the `view` attribute explicitly is usually clearer.
 
-### 3.2. View ID tương đối với thư mục flow
+### 3.2. View ID relative to the flow directory
 
-Thuộc tính `view` có thể là đường dẫn tương đối từ thư mục làm việc của flow:
+The `view` attribute can be a path relative to the flow's working directory:
 
 ```xml
 <view-state id="enterDetails"
@@ -120,24 +120,24 @@ Thuộc tính `view` có thể là đường dẫn tương đối từ thư mụ
 </view-state>
 ```
 
-Nếu flow nằm trong `/WEB-INF/flows/booking/`, view tương ứng là:
+If the flow sits in `/WEB-INF/flows/booking/`, the corresponding view is:
 
 ```text
 /WEB-INF/flows/booking/bookingDetails.xhtml
 ```
 
-Có thể trỏ vào thư mục con:
+You can point into subdirectories:
 
 ```xml
 <view-state id="review"
             view="pages/bookingReview.xhtml" />
 ```
 
-Khi đó, đường dẫn được giải quyết tương đối với working directory của flow. Nếu di chuyển flow definition sang một thư mục khác, cần kiểm tra lại mọi view ID tương đối.
+Here, the path resolves relative to the flow's working directory. If you move the flow definition to a different folder, re-check all relative view IDs.
 
-### 3.3. View ID tuyệt đối trong web application
+### 3.3. Absolute view ID within the web application
 
-Nếu muốn dùng đường dẫn đầy đủ tính từ web application root, bắt đầu bằng `/`:
+To specify a full path from the web application root, start with `/`:
 
 ```xml
 <view-state id="enterDetails"
@@ -147,26 +147,26 @@ Nếu muốn dùng đường dẫn đầy đủ tính từ web application root,
 </view-state>
 ```
 
-Cách này tách vị trí flow XML khỏi vị trí Facelets page. Nó phù hợp khi nhiều flow dùng chung một thư mục view hoặc khi nhóm giao diện muốn quản lý template ở một cấu trúc độc lập.
+This decouples the flow XML location from the Facelets page location. It works well when multiple flows share a view folder or when the UI team manages templates in a separate directory structure.
 
-Đổi lại, đường dẫn tuyệt đối có thể làm flow phụ thuộc chặt vào layout thư mục của web application. Khi đổi tên hoặc di chuyển file, phải cập nhật view ID tương ứng và chạy test render.
+On the other hand, absolute paths couple the flow tightly to the web application's directory layout. When renaming or moving files, update the corresponding view IDs and run rendering tests.
 
-### 3.4. Logical view ID và đường dẫn tài nguyên JSF
+### 3.4. Logical view IDs vs. JSF resource paths
 
-SWF hỗ trợ nhiều loại view ID tùy view framework. Với Spring MVC view resolver, ID có thể là tên logic như `bookingDetails`. Với JSF/Facelets, cần hiểu view ID theo hợp đồng của JSF: một đường dẫn context-relative xác định tài nguyên tạo view, thường là file XHTML.
+SWF supports various view ID styles depending on the view framework. With a Spring MVC view resolver, an ID might be a logical name like `bookingDetails`. With JSF/Facelets, interpret the view ID per the JSF contract: a context-relative path identifying the view-building resource, usually an XHTML file.
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| `view="bookingDetails.xhtml"` | View tương đối với thư mục làm việc của flow. |
-| `view="/WEB-INF/views/bookingDetails.xhtml"` | View tuyệt đối từ web application root. |
-| `view="bookingDetails"` | Tên logic có thể dùng với một số MVC ViewResolver; không mặc nhiên là file Facelets. |
-| `view="/WEB-INF/views/bookingDetails.xhtml"` trong JSF | Đường dẫn rõ ràng đến Facelets view. |
+| `view="bookingDetails.xhtml"` | View relative to the flow's working directory. |
+| `view="/WEB-INF/views/bookingDetails.xhtml"` | Absolute view from the web application root. |
+| `view="bookingDetails"` | Logical name usable with some MVC ViewResolvers; not automatically a Facelets file. |
+| `view="/WEB-INF/views/bookingDetails.xhtml"` in JSF | Explicit path to the Facelets view. |
 
-Đừng đưa một logical view name của Thymeleaf/JSP vào flow chạy JSF rồi mong JSF tự tìm file. Hãy xác định `ViewFactory`/view technology mà `flow-builder-services` đang sử dụng.
+Do not put a Thymeleaf/JSP logical view name into a JSF flow and expect JSF to locate the file automatically. Check the `ViewFactory`/view technology configured on `flow-builder-services`.
 
-### 3.5. State ID không cần trùng tên file
+### 3.5. State IDs do not need to match filenames
 
-Một flow có thể đặt tên state theo hành vi nghiệp vụ, còn file view theo cấu trúc UI:
+A flow can name states after business behavior while naming view files after UI structure:
 
 ```xml
 <view-state id="collectGuestInformation"
@@ -182,11 +182,11 @@ Một flow có thể đặt tên state theo hành vi nghiệp vụ, còn file vi
 </view-state>
 ```
 
-Cách đặt tên này giúp state ID phản ánh **ý nghĩa điều hướng**, còn view ID phản ánh **tài nguyên giao diện**. Khi log flow, nhóm phát triển có thể thấy state `collectGuestInformation`; khi debug file system, họ tìm `forms/guest-details.xhtml`.
+This naming makes state IDs reflect **navigation semantics**, while view IDs reflect **UI resources**. When reading flow logs, developers see `collectGuestInformation`; when inspecting the filesystem, they look up `forms/guest-details.xhtml`.
 
-## 4. Tổ chức thư mục Facelets và tài nguyên
+## 4. Organizing Facelets and resource directories
 
-Một cấu trúc mẫu:
+A sample structure:
 
 ```text
 src/main/webapp/
@@ -215,27 +215,27 @@ src/main/webapp/resources/
     └── hotel-placeholder.svg
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `WEB-INF/flows/booking/` chứa flow definition và các Facelets page gắn với flow.
-- `WEB-INF/layout/` chứa template layout và fragment dùng chung.
-- `WEB-INF/views/shared/` có thể chứa các view nội bộ không muốn truy cập trực tiếp bằng URL.
-- `resources/` là vị trí phổ biến cho JSF web resources như CSS, JavaScript và ảnh.
-- `messages.properties` có thể chứa message bundle gắn với flow nếu cấu hình resource/message source tương ứng.
+- `WEB-INF/flows/booking/` holds the flow definition and flow-specific Facelets pages.
+- `WEB-INF/layout/` holds shared layout templates and fragments.
+- `WEB-INF/views/shared/` can hold internal views that should not be directly reachable by URL.
+- `resources/` is the standard location for JSF web resources such as CSS, JavaScript, and images.
+- `messages.properties` can hold the flow-scoped message bundle if the resource/message source is configured accordingly.
 
-Đặt XHTML trong `WEB-INF` giúp tránh truy cập trực tiếp qua URL thông thường; trang được render thông qua JSF/SWF. Các resource cần browser tải trực tiếp như CSS, JavaScript và ảnh phải được phục vụ qua JSF ResourceHandler hoặc một static resource handler phù hợp.
+Placing XHTML files under `WEB-INF` prevents direct access over normal URLs; pages render through JSF/SWF. Resources that browsers must load directly—such as CSS, JavaScript, and images—must be served via the JSF `ResourceHandler` or an appropriate static resource handler.
 
-Không đặt file cấu hình, secret, dữ liệu người dùng hoặc file upload trong thư mục public resources.
+Never store configuration files, secrets, user data, or uploaded files inside public resource directories.
 
-## 5. Cấu hình nền tảng JSF và Spring Web Flow
+## 5. Platform configuration for JSF and Spring Web Flow
 
-Spring Web Flow 3.0 yêu cầu **Jakarta Faces 4.0 trở lên**. Vì vậy các ví dụ ở phần này dùng Jakarta namespace và package `jakarta.*`. Dự án SWF 2.x hoặc JSF thế hệ cũ dùng `javax.*` và có cấu hình tương ứng khác; không trộn dependency hoặc namespace của hai thế hệ.
+Spring Web Flow 3.0 requires **Jakarta Faces 4.0 or higher**. Therefore examples in this section use Jakarta namespaces and `jakarta.*` packages. SWF 2.x or older JSF projects use `javax.*` with different configuration; do not mix dependencies or namespaces across generations.
 
-### 5.1. Cấu hình DispatcherServlet và FacesServlet
+### 5.1. Configuring DispatcherServlet and FacesServlet
 
-Trong tích hợp JSF với SWF 3.0, request chạy flow thường được xử lý qua Spring MVC `DispatcherServlet` và `JsfFlowHandlerAdapter`. `FacesServlet` vẫn cần được khai báo để JSF implementation khởi tạo đúng, nhưng thông thường không trực tiếp nhận các request flow runtime.
+In JSF integration with SWF 3.0, flow requests are normally routed through Spring MVC's `DispatcherServlet` and `JsfFlowHandlerAdapter`. `FacesServlet` must still be declared so the JSF implementation initializes properly, though it usually does not directly receive runtime flow requests.
 
-Ví dụ rút gọn `web.xml`:
+Abbreviated `web.xml` example:
 
 ```xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -264,7 +264,7 @@ Ví dụ rút gọn `web.xml`:
         <url-pattern>/spring/*</url-pattern>
     </servlet-mapping>
 
-    <!-- Khai báo để JSF implementation bootstrap; flow runtime đi qua DispatcherServlet. -->
+    <!-- Declared so the JSF implementation bootstraps; runtime flows go through DispatcherServlet. -->
     <servlet>
         <servlet-name>Faces Servlet</servlet-name>
         <servlet-class>jakarta.faces.webapp.FacesServlet</servlet-class>
@@ -278,15 +278,15 @@ Ví dụ rút gọn `web.xml`:
 </web-app>
 ```
 
-`jakarta.faces.DEFAULT_SUFFIX=.xhtml` thông báo suffix mặc định của Facelets view template trong cấu hình minh họa. Tùy ứng dụng, có thể dùng thêm các tham số Facelets chuẩn khác để kiểm soát view mappings, refresh trong development hoặc library tag files. Chỉ khai báo các tham số cần thiết và đối chiếu đúng Jakarta Faces version.
+`jakarta.faces.DEFAULT_SUFFIX=.xhtml` declares the default Facelets view template suffix in this sample configuration. Depending on the app, other standard Facelets parameters may control view mappings, development refresh, or tag library files. Declare only the parameters you need and verify against your exact Jakarta Faces version.
 
-Mapping `/spring/*` là ví dụ cho DispatcherServlet. Đường dẫn thực tế phụ thuộc URL strategy của ứng dụng và FlowUrlHandler. Tránh cấu hình mapping chồng lấn khiến một request flow bị FacesServlet hoặc một servlet khác bắt trước khi tới Spring MVC.
+The `/spring/*` mapping is an example for `DispatcherServlet`. Actual paths depend on your application's URL strategy and `FlowUrlHandler`. Avoid overlapping mappings that cause `FacesServlet` or another servlet to intercept flow requests before Spring MVC sees them.
 
-### 5.2. Cấu hình flow builder services cho JSF
+### 5.2. Configuring flow builder services for JSF
 
-Khi dùng JSF, `flow-builder-services` phải được cấu hình từ namespace `faces`, để flow registry sử dụng view factory phù hợp với JSF.
+When using JSF, `flow-builder-services` must be configured from the `faces` namespace so the flow registry uses a JSF-compatible view factory.
 
-Ví dụ Spring XML:
+Spring XML example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -322,18 +322,18 @@ Ví dụ Spring XML:
 </beans>
 ```
 
-Các thành phần quan trọng:
+Key components:
 
-- `faces:flow-builder-services` cấu hình các dịch vụ xây flow trong môi trường JSF, bao gồm view factory phù hợp.
-- `FlowFacesContextLifecycleListener` quản lý một `FacesContext` cho thời gian xử lý một flow request và giải phóng nó sau khi request được xử lý.
-- `flowRegistry` dùng builder services này để tạo các flow definition.
-- `base-path="/WEB-INF"` và `flow-location-pattern` là ví dụ tổ chức flow XML bên dưới WEB-INF.
+- `faces:flow-builder-services` configures flow-building services for JSF, including the proper view factory.
+- `FlowFacesContextLifecycleListener` manages a `FacesContext` for the duration of a flow request and releases it after the request finishes.
+- `flowRegistry` uses these builder services when constructing flow definitions.
+- `base-path="/WEB-INF"` and `flow-location-pattern` illustrate organizing flow XMLs under `WEB-INF`.
 
-Nếu registry sử dụng builder services mặc định của Web Flow thay vì JSF-specific builder services, flow có thể được tạo theo view technology khác và không render Facelets như mong muốn.
+If the registry uses Web Flow's default builder services instead of JSF-specific builder services, flows may be created for a different view technology and fail to render Facelets as intended.
 
-### 5.3. Dùng JsfFlowHandlerAdapter và JSF resource handler
+### 5.3. Using JsfFlowHandlerAdapter and the JSF resource handler
 
-Trong Spring MVC context, JSF integration cần adapter riêng:
+In the Spring MVC context, JSF integration needs a dedicated adapter:
 
 ```xml
 <beans xmlns="http://www.springframework.org/schema/beans"
@@ -354,13 +354,13 @@ Trong Spring MVC context, JSF integration cần adapter riêng:
 </beans>
 ```
 
-`JsfFlowHandlerAdapter` mở rộng `FlowHandlerAdapter` và thay Ajax handler mặc định bằng `JsfAjaxHandler`, phù hợp với các request Ajax của JSF. `faces:resources` đăng ký cơ chế chuyển tiếp các request resource đến JSF `ResourceHandler`.
+`JsfFlowHandlerAdapter` extends `FlowHandlerAdapter` and replaces the default Ajax handler with `JsfAjaxHandler`, suited for JSF Ajax requests. `faces:resources` registers forwarding of resource requests to the JSF `ResourceHandler`.
 
-Khi dùng Java configuration với `AbstractFacesFlowConfiguration`, SWF tự đăng ký `JsfResourceRequestHandler`; vì vậy không cần cấu hình lặp lại cùng handler bằng XML nếu base configuration đã đảm nhiệm.
+When using Java configuration extending `AbstractFacesFlowConfiguration`, SWF registers `JsfResourceRequestHandler` automatically; therefore do not duplicate that same handler in XML if the base configuration already provides it.
 
 ### 5.4. Java configuration
 
-Một cấu hình Java điển hình kế thừa `AbstractFacesFlowConfiguration`:
+A typical Java configuration extending `AbstractFacesFlowConfiguration`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -391,13 +391,13 @@ public class WebFlowConfig extends AbstractFacesFlowConfiguration {
 }
 ```
 
-Đây là phần cấu hình flow/JSF theo API SWF 3.x; cần bổ sung cấu hình Spring MVC và đăng ký `JsfFlowHandlerAdapter` theo cách ứng dụng đang dùng. Các import và chữ ký builder phải khớp chính xác minor release trong dependency tree. Không dùng class `AbstractFacesFlowConfiguration` của một bản SWF khác với `spring-webflow` đang chạy.
+This is the flow/JSF configuration per SWF 3.x APIs; add Spring MVC configuration and register `JsfFlowHandlerAdapter` according to your application's setup. Exact imports and builder signatures must match the minor release in your dependency tree. Do not use an `AbstractFacesFlowConfiguration` class from a different SWF version than the running `spring-webflow`.
 
-## 6. Facelets XHTML: composition, template và component tree
+## 6. Facelets XHTML: composition, templates, and component tree
 
-### 6.1. Trang Facelets độc lập
+### 6.1. Standalone Facelets page
 
-Facelets dùng XHTML well-formed. Với Jakarta Faces 4, namespace có thể khai báo như sau:
+Facelets uses well-formed XHTML. With Jakarta Faces 4, namespaces can be declared as:
 
 ```xml
 <!DOCTYPE html>
@@ -407,7 +407,7 @@ Facelets dùng XHTML well-formed. Với Jakarta Faces 4, namespace có thể kha
       xmlns:ui="jakarta.faces.facelets">
 
 <h:head>
-    <title>Nhập thông tin đặt phòng</title>
+    <title>Enter Booking Information</title>
     <h:outputStylesheet library="css" name="booking.css" />
     <h:outputScript library="js" name="booking.js" target="body" />
 </h:head>
@@ -416,29 +416,29 @@ Facelets dùng XHTML well-formed. Với Jakarta Faces 4, namespace có thể kha
     <h:form id="bookingForm">
         <h:messages id="messages" />
 
-        <h:outputLabel for="guestName" value="Tên khách" />
+        <h:outputLabel for="guestName" value="Guest name" />
         <h:inputText id="guestName"
                      value="#{booking.guestName}"
                      required="true" />
         <h:message for="guestName" />
 
         <h:commandButton id="next"
-                         value="Tiếp tục"
+                         value="Continue"
                          action="next" />
     </h:form>
 </h:body>
 </html>
 ```
 
-Trong ví dụ, `booking` là biến flow được JSF EL resolver của Spring Faces tích hợp cung cấp. Component `h:commandButton` phát action outcome `next`; Spring Web Flow nhận action event đó và tìm transition `on="next"` trong view-state.
+In this example, `booking` is a flow variable exposed by Spring Faces' integrated JSF EL resolver. The `h:commandButton` emits action outcome `next`; Spring Web Flow receives that action event and matches `<transition on="next">` in the view-state.
 
-Không viết `action="booking/review.xhtml"` ở command button để điều hướng trực tiếp như một ứng dụng JSF thuần. Khi dùng flow, việc chuyển state nên do transition trong flow definition quyết định.
+Do not write `action="booking/review.xhtml"` on a command button to navigate directly like a plain JSF app. When using a flow, state transitions should be governed by the flow definition.
 
-### 6.2. Dùng template với ui:composition
+### 6.2. Using templates with ui:composition
 
-Một ứng dụng có thể dùng layout chung cho header, navigation, footer và phần nội dung riêng của từng flow view.
+An application can use a shared layout for headers, navigation, footers, and each flow view's custom content.
 
-File layout `/WEB-INF/layout/main.xhtml`:
+Layout file `/WEB-INF/layout/main.xhtml`:
 
 ```xml
 <!DOCTYPE html>
@@ -478,31 +478,31 @@ Facelets page `/WEB-INF/flows/booking/enterDetails.xhtml`:
                 xmlns:ui="jakarta.faces.facelets"
                 template="/WEB-INF/layout/main.xhtml">
 
-    <ui:define name="title">Thông tin đặt phòng</ui:define>
+    <ui:define name="title">Booking Information</ui:define>
 
     <ui:define name="content">
         <h:form id="bookingForm">
             <h:messages id="messages" />
 
-            <h:outputLabel for="guestName" value="Tên khách" />
+            <h:outputLabel for="guestName" value="Guest name" />
             <h:inputText id="guestName"
                          value="#{booking.guestName}"
                          required="true" />
             <h:message for="guestName" />
 
             <h:commandButton id="next"
-                             value="Tiếp tục"
+                             value="Continue"
                              action="next" />
         </h:form>
     </ui:define>
 </ui:composition>
 ```
 
-`ui:composition` định nghĩa một composition dùng template; `ui:define` cung cấp các phần mà layout chèn qua `ui:insert`; `ui:include` tái sử dụng fragment XHTML. Các fragment là thành phần của cùng JSF view/component tree, không phải flow state độc lập.
+`ui:composition` defines a composition using a template; `ui:define` supplies sections inserted into the layout via `ui:insert`; `ui:include` reuses XHTML fragments. Fragments are part of the same JSF view/component tree, not independent flow states.
 
-### 6.3. Tổ chức fragment để hỗ trợ Ajax
+### 6.3. Structuring fragments for Ajax support
 
-Ví dụ một fragment kết quả tìm phòng:
+Example room-search results fragment:
 
 ```xml
 <ui:composition xmlns="http://www.w3.org/1999/xhtml"
@@ -522,7 +522,7 @@ Ví dụ một fragment kết quả tìm phòng:
 </ui:composition>
 ```
 
-Nếu một transition của flow yêu cầu render fragment:
+If a flow transition requests fragment rendering:
 
 ```xml
 <view-state id="searchRooms" view="searchRooms.xhtml">
@@ -539,54 +539,54 @@ Nếu một transition của flow yêu cầu render fragment:
 </view-state>
 ```
 
-Tên fragment trong `render` phải khớp quy tắc component/client ID mà view framework tích hợp sử dụng. Trong JSF, component ID có thể được bao bởi naming container, chẳng hạn form `searchForm` chứa panel `roomResults`, nên target có thể là `searchForm:roomResults`. Hãy kiểm tra ID thực được render ra HTML và chạy thử Ajax; không đoán ID dựa trên tên file XHTML.
+Fragment names in `render` must match the component/client ID conventions used by the integrated view framework. In JSF, component IDs can be prefixed by naming containers—for example, form `searchForm` containing panel `roomResults` yields `searchForm:roomResults`. Inspect the rendered HTML IDs and test Ajax live; do not guess IDs from XHTML filenames.
 
-## 7. ViewHandler và postback của JSF trong flow
+## 7. ViewHandler and JSF postbacks within a flow
 
-### 7.1. Vì sao form phải submit về đúng execution URL?
+### 7.1. Why must forms submit to the exact execution URL?
 
-Trong một ứng dụng JSF thuần, `ViewHandler` xác định action URL và JSF state được gửi trong form. Khi dùng SWF, postback phải quay về đúng flow execution hiện tại, không chỉ quay về một đường dẫn XHTML chung.
+In a pure JSF app, `ViewHandler` determines the action URL and JSF state submitted with a form. With SWF, postbacks must return to the active flow execution, not merely a generic XHTML path.
 
-Spring Faces cung cấp `FlowViewHandler`, một wrapper của JSF `ViewHandler`. Nó cung cấp action URL phù hợp cho JSF form, bao gồm flow execution URL và execution key hiện tại, để postback được SWF nhận diện và xử lý đúng execution.
+Spring Faces provides `FlowViewHandler`, a wrapper around JSF's `ViewHandler`. It supplies the right action URL for JSF forms, including the flow execution URL and current execution key, so SWF recognizes postbacks and resumes the right execution.
 
-Vì vậy, với cấu hình JSF/SWF chuẩn, dùng `h:form` bình thường:
+Therefore, with standard JSF/SWF setup, use `h:form` normally:
 
 ```xml
 <h:form id="bookingForm">
     <h:inputText id="guestName" value="#{booking.guestName}" />
-    <h:commandButton id="next" value="Tiếp tục" action="next" />
+    <h:commandButton id="next" value="Continue" action="next" />
 </h:form>
 ```
 
-Không tự ghi cứng `action="/spring/booking"` vào form, không tự nối execution key và không sửa hidden input `jakarta.faces.ViewState`. Các chi tiết đó thuộc `FlowViewHandler`, `FlowResponseStateManager` và cơ chế lưu JSF view state của Spring Faces.
+Do not hard-code `action="/spring/booking"` on the form, do not append execution keys manually, and do not tamper with the hidden `jakarta.faces.ViewState` input. Those details are managed by `FlowViewHandler`, `FlowResponseStateManager`, and Spring Faces' view-state saving mechanism.
 
-### 7.2. JSF view state và Web Flow view scope
+### 7.2. JSF view state and Web Flow view scope
 
-Spring Faces tích hợp state management của JSF với Web Flow. `FlowRenderKit` sử dụng response state manager của Web Flow để lưu JSF state vào view-scoped variable được Web Flow quản lý; flow execution key được dùng làm giá trị state token khi cần nhận diện postback.
+Spring Faces integrates JSF state management with Web Flow. `FlowRenderKit` uses Web Flow's response state manager to store JSF state in a Web Flow-managed view-scoped variable; the flow execution key serves as the state token value when identifying postbacks.
 
-Điều này giúp view state được gắn với flow execution và vòng đời view-state thay vì tạo một kho state JSF tách biệt không liên quan tới flow.
+This binds view state to the flow execution and `view-state` lifecycle instead of keeping a separate JSF state store disconnected from the flow.
 
-Hệ quả:
+Consequences:
 
-- Không copy hidden `jakarta.faces.ViewState` từ một trang khác sang form hiện tại.
-- Không dùng cùng một form action URL cho nhiều flow execution bằng cách hard-code.
-- Không giữ JSF component tree hoặc `FacesContext` trong Spring singleton.
-- Nếu view-state bị rời đi hoặc execution key không còn hợp lệ, postback cũ có thể không được phục hồi; cần xử lý theo chính sách lỗi/expired execution của ứng dụng.
+- Never copy a hidden `jakarta.faces.ViewState` from another page into the current form.
+- Never reuse the same form action URL across multiple flow executions by hard-coding it.
+- Never store a JSF component tree or `FacesContext` inside a Spring singleton.
+- If the view-state has been left behind or the execution key is no longer valid, an old postback may fail to restore; handle it per the application's expired-execution/error policy.
 
-### 7.3. Action outcome là event của flow
+### 7.3. Action outcomes are flow events
 
-Một command component có thể phát event bằng action string:
+A command component can emit an event via an action string:
 
 ```xml
 <h:commandButton id="continue"
-                 value="Tiếp tục"
+                 value="Continue"
                  action="next" />
 <h:commandButton id="cancel"
-                 value="Hủy"
+                 value="Cancel"
                  action="cancel" />
 ```
 
-Flow definition nhận các event tương ứng:
+The flow definition handles matching events:
 
 ```xml
 <view-state id="enterDetails" view="enterDetails.xhtml" model="booking">
@@ -600,11 +600,11 @@ Flow definition nhận các event tương ứng:
 </view-state>
 ```
 
-`action="next"` là outcome/action event được Spring Faces tích hợp với flow. Nó không phải URL chuyển trang. Flow transition mới là nơi quyết định state đích.
+`action="next"` is an outcome/action event bridged by Spring Faces to the flow. It is not a page navigation URL. Flow transitions decide the destination state.
 
-### 7.4. Event trong cùng view và event chuyển sang view khác
+### 7.4. In-view events vs. events transitioning to another view
 
-Một transition không có `to` có thể xử lý event và render lại cùng view:
+A transition without `to` can handle an event and re-render the same view:
 
 ```xml
 <view-state id="searchHotels" view="search.xhtml">
@@ -624,20 +624,20 @@ Một transition không có `to` có thể xử lý event và render lại cùng
 </view-state>
 ```
 
-Trong Facelets:
+In Facelets:
 
 ```xml
-<h:commandLink id="nextPage" value="Trang sau" action="nextPage" />
-<h:commandLink id="select" value="Xem khách sạn" action="select" />
+<h:commandLink id="nextPage" value="Next Page" action="nextPage" />
+<h:commandLink id="select" value="View Hotel" action="select" />
 ```
 
-`nextPage` thay đổi dữ liệu và giữ nguyên view-state; `select` chuyển sang state `reviewHotel`. Nhờ vậy, flow definition điều khiển điều hướng, còn Facelets chỉ phát các action outcome có ý nghĩa.
+`nextPage` updates data and stays in the same `view-state`; `select` moves to `reviewHotel`. Thus the flow definition controls navigation while Facelets simply emits meaningful action outcomes.
 
-## 8. Tài nguyên CSS, JavaScript và hình ảnh
+## 8. CSS, JavaScript, and image resources
 
-### 8.1. Dùng JSF ResourceHandler thay vì hard-code URL
+### 8.1. Use JSF ResourceHandler instead of hard-coding URLs
 
-JSF có ResourceHandler để resolve tài nguyên từ web application hoặc từ thư viện đóng gói trong classpath. Cách khai báo chuẩn trong Facelets:
+JSF provides `ResourceHandler` to resolve resources from the web application or classpath-packaged libraries. Standard declarations in Facelets:
 
 ```xml
 <h:head>
@@ -648,11 +648,11 @@ JSF có ResourceHandler để resolve tài nguyên từ web application hoặc t
 <h:body>
     <h:graphicImage library="images"
                     name="hotel-placeholder.svg"
-                    alt="Ảnh minh họa khách sạn" />
+                    alt="Hotel placeholder image" />
 </h:body>
 ```
 
-Một cách tổ chức phổ biến trong web application:
+A common layout in a web application:
 
 ```text
 src/main/webapp/resources/
@@ -661,11 +661,11 @@ src/main/webapp/resources/
     images/hotel-placeholder.svg
 ```
 
-Thuộc tính `library` chỉ định nhóm tài nguyên, còn `name` là tên file. JSF tạo resource URL phù hợp với context và ResourceHandler. Tránh tự viết `/resources/css/booking.css` ở mọi template vì có thể sai khi ứng dụng chạy dưới context path khác hoặc dùng resource library từ dependency JAR.
+The `library` attribute designates the resource group, and `name` is the filename. JSF generates a resource URL matching the context and `ResourceHandler`. Avoid hard-coding `/resources/css/booking.css` in templates, as it can break under a different context path or when referencing resource libraries from dependency JARs.
 
-### 8.2. Resource trong JAR
+### 8.2. Resources inside JARs
 
-Một thư viện UI hoặc module dùng chung có thể đóng gói resource trong:
+A UI library or shared module can package resources under:
 
 ```text
 META-INF/resources/
@@ -675,42 +675,42 @@ META-INF/resources/
         logo.svg
 ```
 
-JSF ResourceHandler có thể tìm tài nguyên web application và classpath theo quy tắc resource của JSF. Điều này giúp chia sẻ CSS, JavaScript, ảnh và component resources giữa nhiều ứng dụng.
+The JSF `ResourceHandler` can locate both web application and classpath resources according to JSF resource rules. This makes it easy to share CSS, JavaScript, images, and component resources across applications.
 
-Không nhầm resource library của JSF với thư mục chứa Facelets view. `h:outputStylesheet` dùng để phát resource URL; `view-state view="..."` chọn view template. Hai cơ chế giải quyết hai loại tài nguyên khác nhau.
+Do not confuse JSF resource libraries with the directory holding Facelets views. `h:outputStylesheet` produces resource URLs; `view-state view="..."` selects view templates. The two mechanisms resolve different kinds of resources.
 
-### 8.3. faces:resources và JsfResourceRequestHandler
+### 8.3. faces:resources and JsfResourceRequestHandler
 
-Trong Spring Web Flow JSF integration, phần cấu hình:
+In Spring Web Flow JSF integration, the configuration element:
 
 ```xml
 <faces:resources />
 ```
 
-ủy quyền request resource tới JSF ResourceHandler. `JsfResourceRequestHandler` là thành phần xử lý request bằng cách gọi ResourceHandler, phục vụ resource web application và classpath như CSS, JavaScript và ảnh.
+delegates resource requests to the JSF `ResourceHandler`. `JsfResourceRequestHandler` handles requests by calling `ResourceHandler`, serving web application and classpath resources such as CSS, JavaScript, and images.
 
-Nếu dùng Java config với `AbstractFacesFlowConfiguration`, SWF tự đăng ký `JsfResourceRequestHandler`. Nếu dùng XML, cần có `faces:resources` trong MVC application context theo cấu hình JSF integration.
+If using Java config with `AbstractFacesFlowConfiguration`, SWF registers `JsfResourceRequestHandler` automatically. If using XML, include `<faces:resources />` in the MVC application context per the JSF integration guide.
 
-Nếu CSS hoặc JavaScript trả 404, kiểm tra:
+If CSS or JavaScript returns 404, check:
 
-1. HTML được render có chứa URL resource do JSF tạo hay không.
-2. Request URL có đi tới `JsfResourceRequestHandler` hay bị servlet/controller khác bắt.
-3. Resource tồn tại đúng `library` và `name`.
-4. File có nằm trong `resources/` hoặc `META-INF/resources/` phù hợp.
-5. Context path, reverse proxy prefix và cache không làm sai URL.
-6. Response có đúng status và content type; không trả HTML trang lỗi dưới URL `.js` hoặc `.css`.
+1. Whether the rendered HTML contains the JSF-generated resource URLs.
+2. Whether requests to those URLs reach `JsfResourceRequestHandler` or are intercepted by another servlet/controller.
+3. Whether the resource exists under the exact `library` and `name`.
+4. Whether the file resides in the proper `resources/` or `META-INF/resources/` directory.
+5. Whether context path, reverse proxy prefixes, and caching alter URLs.
+6. Whether the response has the right status and content type, rather than returning an HTML error page under a `.js` or `.css` URL.
 
-### 8.4. Facelets resource path qua Spring Resource
+### 8.4. Facelets resource paths via Spring Resources
 
-Spring Faces có `FlowResourceHandler`, hỗ trợ resolve Facelets resource bằng Spring Resource path, ví dụ một resource theo dạng `classpath:foo.xhtml`. Đây là khả năng tích hợp nâng cao, hữu ích khi template được đóng gói cùng thư viện hoặc không nằm trực tiếp trong web root.
+Spring Faces provides `FlowResourceHandler`, which supports resolving Facelets resources via Spring Resource paths, such as `classpath:foo.xhtml`. This is an advanced integration capability useful when templates are packaged inside libraries or outside the web root.
 
-Không mặc định mọi đường dẫn `classpath:` đều hoạt động chỉ vì Spring có ResourceLoader. Cần xác minh view factory và resource handler của phiên bản đang dùng thực sự hỗ trợ đường dẫn đó. Với flow đơn giản, đặt Facelets page trong `WEB-INF` và dùng relative/absolute view ID là cách dễ kiểm tra hơn.
+Do not assume every `classpath:` path automatically works simply because Spring has a `ResourceLoader`. Verify that the active version's view factory and resource handler actually support that path. For simple flows, placing Facelets pages under `WEB-INF` and using relative/absolute view IDs is easier to verify.
 
-## 9. Tài nguyên giao diện và cấu trúc view có thể tái sử dụng
+## 9. Reusable UI resources and view structures
 
-### 9.1. Một layout, nhiều flow view
+### 9.1. One layout, multiple flow views
 
-Một layout Facelets có thể được dùng bởi nhiều flow:
+A single Facelets layout can be shared across multiple flows:
 
 ```text
 /WEB-INF/layout/main.xhtml
@@ -720,7 +720,7 @@ Một layout Facelets có thể được dùng bởi nhiều flow:
 /WEB-INF/flows/refund/reviewRefund.xhtml
 ```
 
-Mỗi view-state chỉ cần chỉ tới view tương ứng:
+Each `view-state` simply points to its corresponding view:
 
 ```xml
 <view-state id="enterDetails"
@@ -731,20 +731,20 @@ Mỗi view-state chỉ cần chỉ tới view tương ứng:
             view="review.xhtml" />
 ```
 
-Các Facelets page dùng `template="/WEB-INF/layout/main.xhtml"`. Layout chịu trách nhiệm CSS/JS chung và fragment navigation; flow state chỉ quan tâm view nào xuất hiện ở từng bước.
+Facelets pages specify `template="/WEB-INF/layout/main.xhtml"`. The layout owns shared CSS/JS and navigation fragments; flow states only care which view appears at each step.
 
-### 9.2. Đưa flow navigation vào layout một cách có chủ đích
+### 9.2. Placing flow navigation in layouts intentionally
 
-Một layout có thể chứa thanh điều hướng, nhưng action của từng nút phải phù hợp với transition của flow đang hoạt động. Ví dụ:
+A layout may include a navigation bar, but each button's action must align with the active flow's transitions. For example:
 
 ```xml
 <h:form id="globalActions">
-    <h:commandLink id="home" value="Trang chủ" action="home" />
-    <h:commandLink id="help" value="Trợ giúp" action="help" />
+    <h:commandLink id="home" value="Home" action="home" />
+    <h:commandLink id="help" value="Help" action="help" />
 </h:form>
 ```
 
-Nếu flow definition khai báo global transition:
+If the flow definition declares a global transition:
 
 ```xml
 <global-transitions>
@@ -752,31 +752,31 @@ Nếu flow definition khai báo global transition:
 </global-transitions>
 ```
 
-thì action `help` có thể được xử lý từ nhiều view-state. Nếu không có transition phù hợp, command action có thể không tạo ra navigation như mong đợi.
+then the `help` action can be handled from multiple view-states. Without a matching transition, the command action may fail to navigate as expected.
 
-Không đặt link tùy ý đến state nội bộ bằng URL file XHTML. Người dùng cần tiếp tục flow qua execution URL và event, không bỏ qua flow lifecycle bằng cách mở trực tiếp file view.
+Do not link directly to internal states using XHTML file URLs. Users must continue flows through execution URLs and events rather than bypassing the flow lifecycle by opening view files directly.
 
-### 9.3. Tách fragment trình bày khỏi nghiệp vụ
+### 9.3. Separating presentation fragments from business logic
 
-Facelets fragment nên tập trung vào component và trình bày:
+Facelets fragments should focus on components and presentation:
 
-- Hiển thị form field, label và message.
-- Hiển thị bảng dữ liệu.
-- Hiển thị vùng kết quả hoặc thông báo.
-- Tái sử dụng header/footer/layout.
-- Khai báo resource stylesheet và script.
+- Rendering form fields, labels, and messages.
+- Rendering data tables.
+- Rendering result panels or notifications.
+- Reusing headers/footers/layouts.
+- Declaring stylesheet and script resources.
 
-Flow definition quản lý state, transition, scope, event và action. Service layer thực hiện nghiệp vụ. Không đặt truy vấn DB, authorization hoặc giao dịch ghi dữ liệu trong EL của Facelets.
+The flow definition manages states, transitions, scopes, events, and actions. The service layer performs business logic. Never place DB queries, authorization checks, or write transactions inside Facelets EL.
 
-## 10. JSF lifecycle, validation và thông báo trong view
+## 10. JSF lifecycle, validation, and view messages
 
-### 10.1. JSF xử lý component trước khi flow chuyển state
+### 10.1. JSF processes components before the flow transitions
 
-Khi form Facelets postback, JSF lifecycle thực hiện các pha như apply request values, process validations, update model values và invoke application. Spring Faces tích hợp lifecycle này với Web Flow để action event trở thành flow event.
+When a Facelets form posts back, the JSF lifecycle runs phases such as apply request values, process validations, update model values, and invoke application. Spring Faces integrates this lifecycle with Web Flow so action events become flow events.
 
-Nếu field không hợp lệ, JSF có thể không cập nhật model và action event có thể không được xử lý như một transition bình thường. Khi đó trang hiện tại được render lại với thông báo validation.
+If a field is invalid, JSF may skip updating the model and the action event may not trigger a normal transition. The current page is then re-rendered with validation messages.
 
-Ví dụ:
+For example:
 
 ```xml
 <h:form id="bookingForm">
@@ -791,16 +791,16 @@ Ví dụ:
     <h:message for="email" />
 
     <h:commandButton id="next"
-                     value="Tiếp tục"
+                     value="Continue"
                      action="next" />
 </h:form>
 ```
 
-Validation ở component phù hợp với kiểm tra tại field. Quy tắc nghiệp vụ nhiều field, ví dụ ngày trả phòng phải sau ngày nhận phòng, có thể được xử lý ở model validator/transition action trong flow.
+Component-level validation suits single-field checks. Multi-field business rules—such as check-out date must follow check-in date—can be handled in a model validator or transition action inside the flow.
 
-### 10.2. MessageContext và h:messages
+### 10.2. MessageContext and h:messages
 
-Spring Web Flow có `MessageContext` độc lập với JSF API. Khi service/action thêm lỗi vào `MessageContext`, Spring Faces có thể đưa message đó vào `FacesContext` để Facelets hiển thị qua `h:messages`.
+Spring Web Flow has a `MessageContext` independent of JSF APIs. When services/actions add errors to `MessageContext`, Spring Faces can forward those messages into `FacesContext` so Facelets displays them via `h:messages`.
 
 Flow:
 
@@ -819,36 +819,36 @@ Facelets:
 <h:message for="checkinDate" />
 ```
 
-Trong model/action, thêm message có source tương ứng tên field để component message hiển thị đúng vị trí. Domain model không cần phụ thuộc `FacesMessage`; `MessageContext` giúp tách validation nghiệp vụ khỏi JSF UI.
+In the model/action, add messages with a source matching the field name so component-level messages appear in the right spot. The domain model does not need to depend on `FacesMessage`; `MessageContext` decouples business validation from JSF UI classes.
 
-### 10.3. Resource bundle theo flow
+### 10.3. Flow-scoped resource bundles
 
-Có thể đặt `messages.properties` cùng thư mục flow để chứa thông báo gắn với flow. Trong Facelets, biến `resourceBundle` của Web Flow cho phép đọc message:
+You can place `messages.properties` in the flow directory to hold flow-specific messages. In Facelets, Web Flow's `resourceBundle` variable allows reading messages:
 
 ```xml
 <h:outputText value="#{resourceBundle.bookingTitle}" />
 ```
 
-Ví dụ file:
+Example file:
 
 ```properties
-bookingTitle=Thông tin đặt phòng
-checkinDate.invalid=Ngày nhận phòng không hợp lệ
-checkoutDate.afterCheckin=Ngày trả phòng phải sau ngày nhận phòng
+bookingTitle=Booking Information
+checkinDate.invalid=Invalid check-in date
+checkoutDate.afterCheckin=Check-out date must be after check-in date
 ```
 
-Cần bảo đảm message source của ứng dụng và flow được cấu hình đúng. Nếu Facelets không tìm thấy message, kiểm tra tên bundle, locale, vị trí file và key được dùng; không đổi view ID để chữa một lỗi message bundle.
+Ensure the application's and flow's message sources are configured properly. If Facelets cannot find a message, check the bundle name, locale, file location, and keys; do not alter view IDs to fix a message bundle lookup issue.
 
-## 11. Ajax và partial rendering trong Facelets
+## 11. Ajax and partial rendering in Facelets
 
-JSF có hỗ trợ Ajax thông qua `f:ajax`:
+JSF supports Ajax via `f:ajax`:
 
 ```xml
 <h:form id="searchForm">
     <h:inputText id="keyword" value="#{searchCriteria.keyword}" />
 
     <h:commandButton id="search"
-                     value="Tìm kiếm"
+                     value="Search"
                      action="search">
         <f:ajax execute="@form"
                 render="messages resultsPanel" />
@@ -862,7 +862,7 @@ JSF có hỗ trợ Ajax thông qua `f:ajax`:
 </h:form>
 ```
 
-Trong flow, có thể khai báo transition event xử lý trong cùng view-state và yêu cầu render fragment:
+In the flow, you can declare a transition event handled within the same `view-state` and request fragment rendering:
 
 ```xml
 <view-state id="searchCatalog" view="search.xhtml">
@@ -879,188 +879,188 @@ Trong flow, có thể khai báo transition event xử lý trong cùng view-state
 </view-state>
 ```
 
-`JsfFlowHandlerAdapter` sử dụng `JsfAjaxHandler` để nhận biết JSF Ajax request và trả chỉ dẫn redirect phù hợp khi flow cần redirect. Điều này giúp request Ajax của JSF không bị xử lý như một response HTML đầy đủ trong mọi trường hợp.
+`JsfFlowHandlerAdapter` uses `JsfAjaxHandler` to recognize JSF Ajax requests and return appropriate redirect instructions when the flow redirects. This prevents JSF Ajax requests from being treated as full HTML responses in all cases.
 
-Khi partial rendering lỗi, kiểm tra ba tầng:
+When partial rendering fails, inspect three layers:
 
-1. JSF component ID và client ID thật sau khi render.
-2. `execute` và `render` của `f:ajax`.
-3. Fragment ID mà flow transition yêu cầu qua `<render fragments="...">`.
+1. Actual JSF component ID and client ID after rendering.
+2. `execute` and `render` attributes on `f:ajax`.
+3. Fragment ID requested by the flow transition via `<render fragments="...">`.
 
-Một lỗi phổ biến là `render="resultsPanel"` đúng trong phạm vi component, nhưng flow dùng fragment ID thiếu naming container hoặc khác cách view factory mong đợi. Hãy xem HTML và request payload thực tế để xác định ID.
+A common mistake is `render="resultsPanel"` working at component scope while the flow specifies a fragment ID without the naming container prefix or different from what the view factory expects. Inspect the rendered HTML and actual request payload to determine the exact ID.
 
-## 12. Các lỗi thường gặp về view ID và resource
+## 12. Common errors with view IDs and resources
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| Flow build được nhưng render báo view không tìm thấy | `view` tương đối sai thư mục hoặc file XHTML không tồn tại | Kiểm tra flow working directory, đường dẫn file và suffix. |
-| `view-state id` đúng nhưng template vẫn sai | Nhầm state ID với view ID được override | Kiểm tra thuộc tính `view` và convention mapping. |
-| Trang được tìm nhưng Facelets báo tag/namespace lỗi | Dùng namespace cũ hoặc thư viện JSF không tương thích | Xác minh Jakarta Faces 4 và namespace `jakarta.faces.*`. |
-| File `.xhtml` bị xử lý như resource tĩnh | Request đi sai servlet hoặc view handler | Kiểm tra DispatcherServlet, FacesServlet và FlowHandlerAdapter. |
-| Form postback tạo execution mới hoặc mất flow | Form action không mang execution URL đúng | Kiểm tra FlowViewHandler, `h:form`, state token và execution key. |
-| `jakarta.faces.ViewState` bị invalid | JSF state không khớp flow execution/view scope | Kiểm tra FlowRenderKit, response state manager và session/execution lifecycle. |
-| CSS/JS trả 404 | Resource library/name sai hoặc request không tới JSF ResourceHandler | Kiểm tra output component, `faces:resources` và URL thực. |
-| Ảnh không hiện khi chạy dưới context path khác | Hard-code đường dẫn resource | Dùng `h:graphicImage` và JSF resource library. |
-| Ajax trả về toàn trang hoặc redirect sai | Handler không dùng JsfFlowHandlerAdapter hoặc Ajax handler khác | Kiểm tra adapter được đăng ký và request có phải JSF Ajax. |
-| `h:message` không hiển thị lỗi model-level | Message chưa được thêm vào MessageContext hoặc source không khớp | Kiểm tra validation action, message source và component ID. |
-| Fragment không được cập nhật | Sai naming container/client ID | Kiểm tra HTML render và ID truyền vào `render`. |
-| Trang chạy trên môi trường này nhưng lỗi trên môi trường khác | Trộn `javax.*` và `jakarta.*` hoặc phiên bản JSF/SWF không tương thích | Kiểm tra dependency tree, servlet API và JSF implementation. |
-| View trong `WEB-INF` không mở trực tiếp | Đây là hành vi bảo vệ bình thường | Mở flow qua URL được SWF quản lý, không gọi trực tiếp file. |
+| Flow builds but rendering reports view not found | Relative `view` wrong directory or XHTML file missing | Check flow working directory, file path, and suffix. |
+| `view-state id` is right yet wrong template loads | Confusing state ID with overridden view ID | Check `view` attribute and convention mapping. |
+| Page found but Facelets reports tag/namespace error | Legacy namespaces or incompatible JSF library | Verify Jakarta Faces 4 and `jakarta.faces.*` namespaces. |
+| `.xhtml` file served as static resource | Request hit wrong servlet or view handler | Check `DispatcherServlet`, `FacesServlet`, and `FlowHandlerAdapter`. |
+| Form postback starts new execution or loses flow | Form action lacks proper execution URL | Check `FlowViewHandler`, `h:form`, state token, and execution key. |
+| `jakarta.faces.ViewState` is invalid | JSF state mismatches flow execution/view scope | Check `FlowRenderKit`, response state manager, and session/execution lifecycle. |
+| CSS/JS returns 404 | Wrong resource library/name or request misses JSF ResourceHandler | Check output components, `faces:resources`, and actual URLs. |
+| Images disappear under a different context path | Hard-coded resource paths | Use `h:graphicImage` and JSF resource libraries. |
+| Ajax returns full page or broken redirect | Handler not using `JsfFlowHandlerAdapter` or wrong Ajax handler | Check registered adapter and whether request is true JSF Ajax. |
+| `h:message` omits model-level errors | Message not added to `MessageContext` or mismatched source | Check validation action, message source, and component ID. |
+| Fragment does not update | Wrong naming container/client ID | Check rendered HTML and ID passed to `render`. |
+| Works in one environment, fails in another | Mixed `javax.*`/`jakarta.*` or incompatible JSF/SWF versions | Inspect dependency tree, servlet API, and JSF implementation. |
+| Views inside `WEB-INF` cannot open directly | Normal protective behavior | Launch flow via SWF-managed URL, not direct file path. |
 
-### 12.1. Quy trình điều tra view not found
+### 12.1. Procedure for investigating view not found
 
-1. Xác định flow ID và state ID trong log.
-2. Kiểm tra `view-state` có khai báo `view` hay dùng quy ước state ID.
-3. Xác định working directory của flow definition.
-4. Ghép đường dẫn tương đối với thư mục flow; hoặc xác nhận đường dẫn tuyệt đối từ web root.
-5. Kiểm tra file XHTML được đóng gói trong WAR/artefact sau build.
-6. Xác minh JSF view handler và JSF-specific flow builder services được sử dụng.
-7. Mở flow trong test/integration container và kiểm tra `UIViewRoot.getViewId()`.
+1. Identify the flow ID and state ID in logs.
+2. Check whether `view-state` declares `view` or uses the state ID convention.
+3. Determine the flow definition's working directory.
+4. Resolve relative paths against the flow directory, or verify absolute paths from the web root.
+5. Verify the XHTML file is packaged in the built WAR/artifact.
+6. Verify the JSF view handler and JSF-specific flow builder services are active.
+7. Open the flow in a test/integration container and inspect `UIViewRoot.getViewId()`.
 
-Không sửa state ID chỉ để trùng tên file nếu state ID đang mang ý nghĩa nghiệp vụ rõ. Hãy sửa đường dẫn `view` khi file resource nằm ở vị trí khác.
+Do not rename a state ID just to match a filename if the state ID carries clear business meaning. Update the `view` path when the resource file lives elsewhere.
 
-### 12.2. Quy trình điều tra resource 404
+### 12.2. Procedure for investigating resource 404s
 
-1. Xem source HTML và lấy đúng URL CSS/JS/ảnh mà JSF đã render.
-2. Kiểm tra URL có context path, resource library và resource name phù hợp.
-3. Kiểm tra file trong `src/main/webapp/resources` hoặc `META-INF/resources` của dependency.
-4. Xác minh `faces:resources` hoặc `JsfResourceRequestHandler` đang được đăng ký.
-5. Kiểm tra security filter có chặn resource request hay không.
-6. Kiểm tra proxy/cache không viết lại path.
-7. Xác minh response status, content type và nội dung response.
+1. Inspect HTML source to grab the exact CSS/JS/image URL rendered by JSF.
+2. Verify the URL has the right context path, resource library, and resource name.
+3. Check the file exists under `src/main/webapp/resources` or dependency `META-INF/resources`.
+4. Verify `faces:resources` or `JsfResourceRequestHandler` is registered.
+5. Check whether security filters block resource requests.
+6. Verify proxies/caches do not rewrite paths.
+7. Verify response status, content type, and payload; ensure an HTML login/error page is not served under a `.js` or `.css` URL.
 
-Nếu request CSS trả HTML trang đăng nhập hoặc trang lỗi, lỗi nằm ở routing/security/handler chứ không phải nội dung CSS.
+If a CSS request returns HTML for a login or error page, the fault lies in routing/security/handlers rather than the CSS contents.
 
-## 13. Kiểm thử view ID, Facelets và resource
+## 13. Testing view IDs, Facelets, and resources
 
-### 13.1. Kiểm thử flow definition
+### 13.1. Testing the flow definition
 
-Flow test cần xác minh:
+Flow tests should verify:
 
-- Flow registry tìm được flow XML.
-- State đầu tiên có đúng state ID.
-- View-state chọn đúng view ID.
-- Flow chuyển state theo event của JSF.
-- `viewScope` và `flowScope` được dùng đúng vòng đời.
-- Event không hợp lệ không điều hướng tới view không tồn tại.
+- Flow registry locates the flow XML.
+- Initial state has the expected state ID.
+- View-states resolve the expected view IDs.
+- Flow transitions according to JSF events.
+- `viewScope` and `flowScope` respect their lifecycles.
+- Invalid events do not navigate to non-existent views.
 
-Các test flow thuần có thể dùng `AbstractXmlFlowExecutionTests` hoặc test support phù hợp với phiên bản SWF. Chúng kiểm tra flow definition và transition, nhưng không thay thế kiểm thử JSF component tree.
+Pure flow tests can use `AbstractXmlFlowExecutionTests` or test support matching your SWF version. They verify flow definitions and transitions, though they do not replace testing the JSF component tree.
 
-### 13.2. Kiểm thử JSF integration
+### 13.2. Testing JSF integration
 
-Một bài integration test qua servlet/container nên kiểm tra:
+A servlet/container integration test should verify:
 
-1. Khởi chạy flow qua DispatcherServlet.
-2. Response render Facelets XHTML đúng view.
-3. Form action chứa URL tiếp tục execution do FlowViewHandler tạo.
-4. Hidden JSF view-state được phát theo cơ chế Spring Faces.
-5. Postback của `h:commandButton action="next"` tạo event `next` và chuyển đúng transition.
-6. Input validation lỗi làm view render lại với `h:messages`/`h:message`.
-7. Chuyển sang state `review` render đúng Facelets view ID.
-8. Bấm Back quay về view trước theo flow history.
-9. Ajax event chỉ cập nhật fragment dự kiến.
-10. Request CSS/JS/ảnh trả resource đúng với content type.
+1. Launching the flow through `DispatcherServlet`.
+2. Response renders the right Facelets XHTML view.
+3. Form action contains the execution continuation URL generated by `FlowViewHandler`.
+4. Hidden JSF view-state is emitted per Spring Faces' mechanism.
+5. Postback of `h:commandButton action="next"` produces event `next` and executes the transition.
+6. Input validation errors re-render the view with `h:messages`/`h:message`.
+7. Transitioning to `review` renders the right Facelets view ID.
+8. Clicking Back returns to the prior view per flow history.
+9. Ajax events update only the intended fragment.
+10. Requests for CSS/JS/images return the right resources and content types.
 
-### 13.3. Ma trận test
+### 13.3. Test matrix
 
-| ID | Kịch bản | Kết quả cần chứng minh |
+| ID | Scenario | Outcome to prove |
 |---|---|---|
-| F01 | State ID theo quy ước, file XHTML cùng thư mục flow | View được resolve đúng. |
-| F02 | View ID tương đối tới thư mục con | Resource được tìm đúng theo flow working directory. |
-| F03 | View ID tuyệt đối dưới `/WEB-INF` | JSF ViewHandler mở đúng view. |
-| F04 | State ID khác tên file và có `view` rõ | Điều hướng dùng đúng state, render đúng file. |
-| F05 | Template `ui:composition` và `ui:include` | Layout/fragment được dựng đúng component tree. |
-| F06 | `h:commandButton action="next"` | Flow nhận event `next`. |
-| F07 | JSF field validation lỗi | Model không chuyển state và message hiển thị. |
-| F08 | Flow model validation thêm MessageContext | `h:messages` hiển thị message nghiệp vụ. |
-| F09 | `h:outputStylesheet` và `h:outputScript` | URL resource trả 200 và đúng content type. |
-| F10 | Resource trong `META-INF/resources` | JSF ResourceHandler tìm được resource từ JAR. |
-| F11 | JSF Ajax render một fragment | Chỉ fragment yêu cầu được cập nhật. |
-| F12 | Flow postback sau nhiều request | Execution key và JSF view state vẫn khớp. |
-| F13 | Session/execution hết hạn | Postback cũ được xử lý theo chính sách expired execution. |
-| F14 | Nâng từ `javax` sang `jakarta` | Dependency và namespace không bị trộn. |
+| F01 | State ID by convention, XHTML file in flow directory | View resolves accurately. |
+| F02 | Relative view ID to subdirectory | Resource resolved relative to flow working directory. |
+| F03 | Absolute view ID under `/WEB-INF` | JSF ViewHandler opens the right view. |
+| F04 | State ID differs from filename with explicit `view` | Navigation uses right state and renders right file. |
+| F05 | `ui:composition` template and `ui:include` | Layout/fragments assemble a valid component tree. |
+| F06 | `h:commandButton action="next"` | Flow receives event `next`. |
+| F07 | JSF field validation fails | Model does not transition and message displays. |
+| F08 | Flow model validation adds to `MessageContext` | `h:messages` displays business message. |
+| F09 | `h:outputStylesheet` and `h:outputScript` | Resource URLs return 200 with right content type. |
+| F10 | Resource in `META-INF/resources` | JSF ResourceHandler locates resource from JAR. |
+| F11 | JSF Ajax renders a fragment | Only the requested fragment updates. |
+| F12 | Flow postback across multiple requests | Execution key and JSF view state stay synchronized. |
+| F13 | Expired session/execution | Stale postback handled per expired execution policy. |
+| F14 | Upgrading from `javax` to `jakarta` | Dependencies and namespaces are not mixed. |
 
-Đây là ma trận đề xuất cho dự án, không phải kết quả test đã chạy trên một ứng dụng cụ thể.
+This is a recommended project matrix, not test results executed on a specific application.
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-### Bối cảnh
+### Context
 
-Ứng dụng `hotel-booking` có flow `booking` với các bước:
+The `hotel-booking` application has a `booking` flow with steps:
 
-- `enterDetails`: nhập tên khách và ngày nhận phòng.
-- `review`: xem lại thông tin.
-- `completed`: kết thúc đặt phòng.
+- `enterDetails`: enter guest name and check-in date.
+- `review`: review information.
+- `completed`: finish booking.
 
-Giao diện dùng Facelets và layout chung. CSS/JavaScript được đặt trong JSF resource library. Ứng dụng dùng Spring Web Flow 3.0 và Jakarta Faces 4.
+The UI uses Facelets and a shared layout. CSS/JavaScript live in a JSF resource library. The app uses Spring Web Flow 3.0 and Jakarta Faces 4.
 
-### Yêu cầu
+### Requirements
 
-1. Tạo flow XML trong `/WEB-INF/flows/booking/booking-flow.xml`.
-2. Khai báo `view-state id="enterDetails"` và trỏ rõ tới `enterDetails.xhtml`.
-3. Tạo `review.xhtml`, dùng template `/WEB-INF/layout/main.xhtml`.
-4. Phân biệt state ID `review` với view ID `/WEB-INF/flows/booking/review.xhtml`.
-5. Tạo form Facelets với `h:inputText`, `h:message`, `h:messages` và nút `h:commandButton action="next"`.
-6. Cấu hình `faces:flow-builder-services`, `FlowFacesContextLifecycleListener`, `JsfFlowHandlerAdapter` và `faces:resources`.
-7. Tạo CSS `resources/css/booking.css` và đăng ký bằng `h:outputStylesheet`.
-8. Tạo một event `nextPage` giữ nguyên view-state và render một results fragment.
-9. Viết test để chứng minh form postback giữ đúng flow execution và chuyển state.
-10. Thử cố tình đổi đường dẫn view thành `wrong/review.xhtml`; ghi lại lỗi và xác định nguyên nhân.
-11. Thử đổi `library="css"` thành `library="style"`; kiểm tra URL resource và response 404.
-12. Đối chiếu namespace `jakarta.faces.*` với dự án JSF cũ dùng `javax.*`, rồi ghi rõ những dependency cần nâng cấp đồng bộ.
+1. Create the flow XML at `/WEB-INF/flows/booking/booking-flow.xml`.
+2. Declare `view-state id="enterDetails"` and point explicitly to `enterDetails.xhtml`.
+3. Create `review.xhtml` using template `/WEB-INF/layout/main.xhtml`.
+4. Distinguish state ID `review` from view ID `/WEB-INF/flows/booking/review.xhtml`.
+5. Build a Facelets form with `h:inputText`, `h:message`, `h:messages`, and button `h:commandButton action="next"`.
+6. Configure `faces:flow-builder-services`, `FlowFacesContextLifecycleListener`, `JsfFlowHandlerAdapter`, and `faces:resources`.
+7. Create CSS `resources/css/booking.css` and register it with `h:outputStylesheet`.
+8. Create a `nextPage` event that stays in the same `view-state` and renders a results fragment.
+9. Write a test proving form postbacks retain the active flow execution and transition states.
+10. Intentionally change a view path to `wrong/review.xhtml`; record the error and identify the cause.
+11. Intentionally change `library="css"` to `library="style"`; inspect the resource URL and 404 response.
+12. Compare `jakarta.faces.*` namespaces with a legacy JSF project using `javax.*`, and list dependencies that must be upgraded together.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-- `view-state id` có bắt buộc trùng tên file XHTML không?
-- View ID tương đối được giải quyết từ thư mục nào?
-- Vì sao JSF view ID không phải component client ID?
-- `FlowViewHandler` có vai trò gì đối với action URL của `h:form`?
-- Vì sao phải khai báo `FacesServlet` dù request flow thường đi qua `DispatcherServlet`?
-- `JsfFlowHandlerAdapter` khác `FlowHandlerAdapter` ở điểm nào?
-- `faces:resources` chuyển request resource tới thành phần nào?
-- CSS/JavaScript trong `resources/` khác Facelets view trong `WEB-INF` ra sao?
-- Khi nào dùng `ui:include`, khi nào dùng `ui:composition`?
-- Vì sao không nên hard-code flow execution key trong form?
-- Khi nào Ajax fragment cần naming container prefix?
-- Tại sao `javax.faces.*` không tương thích trực tiếp với `jakarta.faces.*`?
+- Must `view-state id` match the XHTML filename?
+- Which directory is a relative view ID resolved from?
+- Why is a JSF view ID not a component client ID?
+- What role does `FlowViewHandler` play for `h:form` action URLs?
+- Why declare `FacesServlet` even though flow requests normally pass through `DispatcherServlet`?
+- How does `JsfFlowHandlerAdapter` differ from `FlowHandlerAdapter`?
+- Which component does `faces:resources` forward resource requests to?
+- How do CSS/JavaScript in `resources/` differ from Facelets views in `WEB-INF`?
+- When should you use `ui:include` versus `ui:composition`?
+- Why should you not hard-code a flow execution key inside a form?
+- When does an Ajax fragment require a naming container prefix?
+- Why is `javax.faces.*` not directly compatible with `jakarta.faces.*`?
 
-Bài thực hành đạt yêu cầu khi có thể lần theo chuỗi **flow ID → state ID → JSF view ID → Facelets component tree → flow execution URL → postback event**, đồng thời xác định riêng đường đi của CSS/JavaScript qua JSF ResourceHandler.
+The exercise is complete when you can trace **flow ID → state ID → JSF view ID → Facelets component tree → flow execution URL → postback event**, while separately tracing CSS/JavaScript delivery through the JSF `ResourceHandler`.
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-| Kiểm tra | Bằng chứng mong đợi |
+| Check | Expected evidence |
 |---|---|
-| Phiên bản SWF và JSF tương thích | SWF 3.0 đi với Jakarta Faces 4.0+ |
-| Namespace đúng thế hệ | Dùng `jakarta.faces.*`, không trộn `javax.*` |
-| DispatcherServlet mapping đúng | Flow request đi qua Spring MVC |
-| FacesServlet được bootstrap | JSF implementation khởi tạo bình thường |
-| Facelets suffix đúng | `.xhtml` được JSF nhận diện |
-| Flow registry dùng faces builder services | `faces:flow-builder-services` được gắn vào registry |
-| FacesContext lifecycle được quản lý | Listener được gắn vào FlowExecutor |
-| Adapter đúng | `JsfFlowHandlerAdapter` dùng đúng FlowExecutor |
-| Resource handler đúng | `faces:resources` hoặc Java config đăng ký handler |
-| View ID rõ ràng | Relative/absolute path trỏ tới file thực |
-| Component tree hợp lệ | XHTML well-formed, namespace đúng |
-| Form action không hard-code | FlowViewHandler tạo URL postback |
-| JSF state thuộc flow | View state được quản lý qua Spring Faces |
-| Resource URL được kiểm tra | CSS/JS/ảnh trả đúng status và content type |
-| Ajax fragment ID đúng | Kiểm tra client ID/naming container |
-| Test postback có execution thật | Event chuyển đúng transition và giữ model |
+| Compatible SWF and JSF versions | SWF 3.0 paired with Jakarta Faces 4.0+ |
+| Same-generation namespaces | Uses `jakarta.faces.*`, no `javax.*` mixed in |
+| Right `DispatcherServlet` mapping | Flow requests enter Spring MVC |
+| `FacesServlet` bootstrapped | JSF implementation initializes cleanly |
+| Right Facelets suffix | `.xhtml` recognized by JSF |
+| Flow registry uses faces builder services | `faces:flow-builder-services` attached to registry |
+| `FacesContext` lifecycle managed | Listener attached to `FlowExecutor` |
+| Right adapter | `JsfFlowHandlerAdapter` wired to the right `FlowExecutor` |
+| Right resource handler | `faces:resources` or Java config registers handler |
+| Explicit view IDs | Relative/absolute paths point to real files |
+| Valid component tree | Well-formed XHTML, right namespaces |
+| No hard-coded form action | `FlowViewHandler` produces postback URLs |
+| JSF state tied to flow | View state managed through Spring Faces |
+| Resource URLs verified | CSS/JS/images return right status and content type |
+| Right Ajax fragment IDs | Verified client ID / naming container |
+| Postback tested with real execution | Events trigger right transitions and preserve model |
 
-## 16. Ghi nhớ và tài liệu tham khảo
+## 16. Summary and references
 
-Facelets là lớp trình bày component của JSF; Spring Web Flow điều khiển hành trình và quyết định state nào cần hiển thị. Thuộc tính `view` của `view-state` xác định **JSF view ID**; nếu không khai báo, SWF có thể dùng state ID theo quy ước để tìm template trong thư mục flow. View ID tương đối được giải quyết theo working directory của flow; view ID tuyệt đối bắt đầu từ web application root.
+Facelets is JSF's component presentation layer; Spring Web Flow drives the journey and decides which state to display. The `view` attribute on `view-state` defines the **JSF view ID**; when omitted, SWF can use the state ID by convention to look up the template in the flow directory. Relative view IDs resolve against the flow's working directory; absolute view IDs start from the web application root.
 
-Trong tích hợp SWF 3.0 với Jakarta Faces 4, cần cấu hình JSF-specific flow builder services, FacesContext lifecycle listener, `JsfFlowHandlerAdapter` và JSF resource handler. `FlowViewHandler` tạo action URL đúng cho JSF form để postback quay về execution hiện tại. `h:outputStylesheet`, `h:outputScript` và `h:graphicImage` sử dụng JSF ResourceHandler cho CSS, JavaScript và ảnh; chúng có đường xử lý khác với Facelets view được render bởi view-state.
+When integrating SWF 3.0 with Jakarta Faces 4, configure JSF-specific flow builder services, the `FacesContext` lifecycle listener, `JsfFlowHandlerAdapter`, and the JSF resource handler. `FlowViewHandler` generates proper action URLs on JSF forms so postbacks return to the current execution. `h:outputStylesheet`, `h:outputScript`, and `h:graphicImage` use the JSF `ResourceHandler` for CSS, JavaScript, and images; they follow a separate request path from Facelets views rendered by `view-state`s.
 
-Giữ rõ các loại ID, dùng template/fragment có cấu trúc, không hard-code execution key và kiểm thử cả postback lẫn resource request. Đây là nền tảng để giao diện Facelets hoạt động nhất quán trong một flow nhiều bước.
+Keep identifier types clear, structure templates/fragments cleanly, never hard-code execution keys, and test both postbacks and resource requests. That forms the foundation for Facelets UIs to work reliably across multi-step flows.
 
-### Tài liệu chính thức
+### Official references
 
-1. [Spring Web Flow 3.0.x Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — quy ước ánh xạ state ID sang view, relative/absolute/logical view IDs và view scope.
-2. [Spring Web Flow 3.0.x Reference Guide — JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — cấu hình web.xml, FacesServlet, Facelets, JSF-specific builder services, event và Ajax.
-3. [Spring Web Flow 3.0.1 API — FlowViewHandler](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/webflow/FlowViewHandler.html) — action URL của JSF form và flow execution key.
-4. [Spring Web Flow 3.0.1 API — JsfFlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/webflow/JsfFlowHandlerAdapter.html) — adapter tích hợp và JSF Ajax handler.
-5. [Spring Web Flow 3.0.1 API — JsfResourceRequestHandler](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/webflow/JsfResourceRequestHandler.html) — chuyển resource request tới JSF ResourceHandler.
-6. [Spring Web Flow 3.0.0 API — org.springframework.faces.webflow](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/faces/webflow/package-summary.html) — các thành phần FlowViewHandler, FlowResourceHandler, FlowRenderKit, FlowResponseStateManager và JSF integration.
-7. [Jakarta Faces 4.0 Specification](https://jakarta.ee/specifications/faces/4.0/) — view ID, ViewHandler, Facelets và resource handling trong Jakarta Faces.
+1. [Spring Web Flow 3.0.x Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — conventions mapping state IDs to views, relative/absolute/logical view IDs, and view scope.
+2. [Spring Web Flow 3.0.x Reference Guide — JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — `web.xml`, `FacesServlet`, Facelets, JSF-specific builder services, events, and Ajax configuration.
+3. [Spring Web Flow 3.0.1 API — FlowViewHandler](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/webflow/FlowViewHandler.html) — JSF form action URLs and flow execution keys.
+4. [Spring Web Flow 3.0.1 API — JsfFlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/webflow/JsfFlowHandlerAdapter.html) — integration adapter and JSF Ajax handler.
+5. [Spring Web Flow 3.0.1 API — JsfResourceRequestHandler](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/webflow/JsfResourceRequestHandler.html) — forwarding resource requests to the JSF `ResourceHandler`.
+6. [Spring Web Flow 3.0.0 API — org.springframework.faces.webflow](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/faces/webflow/package-summary.html) — `FlowViewHandler`, `FlowResourceHandler`, `FlowRenderKit`, `FlowResponseStateManager`, and JSF integration components.
+7. [Jakarta Faces 4.0 Specification](https://jakarta.ee/specifications/faces/4.0/) — view IDs, `ViewHandler`, Facelets, and resource handling in Jakarta Faces.

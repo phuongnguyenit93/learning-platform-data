@@ -1,10 +1,10 @@
-# Tách logic đọc `ResultSet` khỏi logic thực thi SQL trong JDBC
+# Separating `ResultSet` Reading Logic from SQL Execution Logic in JDBC
 
-## 1. Vấn đề: một phương thức đang làm quá nhiều việc
+## 1. The problem: one method is doing too much
 
-Với **JDBC (Java Database Connectivity)**, một truy vấn thường trải qua các bước: lấy `Connection`, tạo `PreparedStatement`, truyền tham số, gọi `executeQuery()`, duyệt `ResultSet`, chuyển từng dòng thành đối tượng Java rồi đóng tài nguyên. JDBC là API truy cập cơ sở dữ liệu quan hệ; nó không tự quyết định dòng dữ liệu phải trở thành kiểu đối tượng nghiệp vụ nào.
+With **JDBC (Java Database Connectivity)**, a query typically goes through the following steps: acquiring a `Connection`, creating a `PreparedStatement`, binding parameters, calling `executeQuery()`, iterating over the `ResultSet`, converting each row into a Java object, and closing resources. JDBC is a relational database access API; it does not automatically decide which domain object type a data row should become.
 
-Nếu đặt tất cả các bước trong một phương thức, logic truy vấn bị trộn với logic ánh xạ:
+If all these steps are placed in a single method, query logic becomes mixed with mapping logic:
 
 ```java
 List<User> findActiveUsers(DataSource dataSource) throws SQLException {
@@ -18,7 +18,7 @@ List<User> findActiveUsers(DataSource dataSource) throws SQLException {
 
         try (ResultSet rs = statement.executeQuery()) {
             while (rs.next()) {
-                // Quy tắc chuyển dữ liệu bị gắn chặt với câu SQL này.
+                // Data conversion rules are tightly coupled to this SQL statement.
                 users.add(new User(
                     rs.getLong("id"),
                     rs.getString("full_name"),
@@ -32,32 +32,32 @@ List<User> findActiveUsers(DataSource dataSource) throws SQLException {
 }
 ```
 
-Đoạn mã có thể chạy đúng, nhưng khi viết thêm `findById()`, `findByEmail()` hoặc báo cáo sử dụng cùng cấu trúc `User`, ta dễ sao chép đoạn `new User(...)` sang nhiều nơi. Việc đổi tên cột, thay đổi kiểu dữ liệu hoặc sửa quy tắc chuyển đổi phải được thực hiện ở nhiều phương thức. Kiểm thử ánh xạ cũng buộc phải đi qua cả quy trình truy vấn nếu không tách riêng.
+This code may run fine, but when adding `findById()`, `findByEmail()`, or reports using the same `User` structure, it is easy to copy the `new User(...)` snippet into multiple places. Renaming columns, changing data types, or modifying conversion rules then has to be done across many methods. Testing the mapping is also forced to go through the entire query flow if it is not separated.
 
-**Mục tiêu** của bài này là đặt việc *thực thi SQL* và việc *đọc một dòng dữ liệu* ở hai thành phần có trách nhiệm rõ ràng, vẫn sử dụng JDBC thuần và quản lý tài nguyên đúng cách.
+The **goal** of this article is to place *SQL execution* and *reading a single row* into two components with clear responsibilities, while still using plain JDBC and managing resources properly.
 
-## 2. Phân chia trách nhiệm
+## 2. Separation of responsibilities
 
-| Thành phần | Chịu trách nhiệm | Không nên làm |
+| Component | Responsible for | Should not do |
 | --- | --- | --- |
-| Repository/DAO | Chọn câu SQL, truyền tham số, lấy kết quả, quyết định trả về danh sách hay một bản ghi | Lặp lại cách tạo đối tượng từ từng cột ở nhiều phương thức |
-| Bộ duyệt `ResultSet` | Gọi `rs.next()`, quyết định khi nào dừng, gom kết quả | Chứa các quy tắc chuyển đổi riêng của mọi kiểu đối tượng |
-| `RowMapper<T>` | Nhận **dòng hiện tại** và tạo một đối tượng `T` | Tự chạy SQL, gọi `rs.next()`, đóng `ResultSet`/`Connection` |
-| `DataSource` | Cấp `Connection` theo cấu hình ứng dụng | Quyết định cách chuyển dữ liệu thành đối tượng nghiệp vụ |
+| Repository/DAO | Choosing the SQL query, binding parameters, retrieving results, deciding whether to return a list or a single record | Repeating object construction from individual columns across multiple methods |
+| `ResultSet` iterator | Calling `rs.next()`, deciding when to stop, collecting results | Containing conversion rules specific to every object type |
+| `RowMapper<T>` | Receiving the **current row** and creating a `T` object | Running SQL itself, calling `rs.next()`, closing `ResultSet`/`Connection` |
+| `DataSource` | Providing a `Connection` according to application configuration | Deciding how data is converted into domain objects |
 
 ```mermaid
 flowchart LR
-    A[Repository: SQL và tham số] --> B[PreparedStatement.executeQuery]
+    A[Repository: SQL and parameters] --> B[PreparedStatement.executeQuery]
     B --> C[ResultSet: rs.next]
-    C --> D[RowMapper: dòng hiện tại thành User]
-    D --> E[Đối tượng Java]
+    C --> D[RowMapper: current row to User]
+    D --> E[Java object]
 ```
 
-Một `RowMapper` được thiết kế theo nguyên tắc **một lần gọi = một dòng hiện tại = một đối tượng**. Nó đọc `ResultSet` nhưng không sở hữu vòng đời của `ResultSet`. Đây là ranh giới quan trọng nhất của cách tách lớp này.
+A `RowMapper` is designed around the principle **one call = one current row = one object**. It reads the `ResultSet` but does not own the lifecycle of the `ResultSet`. This is the most important boundary of this separation pattern.
 
-## 3. Ví dụ đầy đủ bằng JDBC thuần
+## 3. Complete example using plain JDBC
 
-Giả sử cơ sở dữ liệu quan hệ có bảng sau (cú pháp `BOOLEAN` có thể khác giữa các hệ quản trị):
+Suppose the relational database has the following table (`BOOLEAN` syntax may vary across DBMSs):
 
 ```sql
 CREATE TABLE app_user (
@@ -68,9 +68,9 @@ CREATE TABLE app_user (
 );
 ```
 
-Các đoạn Java dưới đây có thể đặt thành những file riêng trong cùng package; sử dụng Java 17+ để dùng `record`. `DataSource` thuộc `javax.sql`, còn `Connection`, `PreparedStatement`, `ResultSet` và `SQLException` thuộc `java.sql`.
+The Java snippets below can be placed into separate files in the same package; Java 17+ is used for `record`. `DataSource` belongs to `javax.sql`, while `Connection`, `PreparedStatement`, `ResultSet`, and `SQLException` belong to `java.sql`.
 
-### Bước 1: định nghĩa đối tượng đích
+### Step 1: define the target object
 
 ```java
 // User.java
@@ -78,9 +78,9 @@ public record User(long id, String fullName, String email, boolean active) {
 }
 ```
 
-`User` chỉ chứa dữ liệu nghiệp vụ. Nó không cần biết JDBC, tên bảng hay câu SQL.
+`User` holds only domain data. It does not need to know about JDBC, table names, or SQL statements.
 
-### Bước 2: định nghĩa hợp đồng ánh xạ một dòng
+### Step 2: define the single-row mapping contract
 
 ```java
 // RowMapper.java
@@ -93,9 +93,9 @@ public interface RowMapper<T> {
 }
 ```
 
-`@FunctionalInterface` cho phép dùng cả lớp riêng và biểu thức lambda. `SQLException` được khai báo vì thao tác đọc cột có thể lỗi, chẳng hạn tên cột không tồn tại hoặc driver không chuyển đổi được kiểu dữ liệu.
+`@FunctionalInterface` allows using both standalone classes and lambda expressions. `SQLException` is declared because column reading operations can fail, for example when a column name does not exist or the driver cannot convert a data type.
 
-### Bước 3: chuyển một dòng thành `User`
+### Step 3: convert a row into a `User`
 
 ```java
 // UserRowMapper.java
@@ -115,9 +115,9 @@ public final class UserRowMapper implements RowMapper<User> {
 }
 ```
 
-Các lệnh `getLong`, `getString` và `getBoolean` chỉ đọc **hàng mà con trỏ đang trỏ tới**. `UserRowMapper` tuyệt đối không gọi `rs.next()`: repository chịu trách nhiệm di chuyển con trỏ và quyết định số hàng cần đọc. Cột `active` trong ví dụ có ràng buộc `NOT NULL`, nên `getBoolean()` không gây nhập nhằng giữa `false` và giá trị SQL `NULL`.
+The `getLong`, `getString`, and `getBoolean` calls read only **the row the cursor is currently pointing to**. `UserRowMapper` must never call `rs.next()`: the repository is responsible for advancing the cursor and deciding how many rows to read. The `active` column in this example has a `NOT NULL` constraint, so `getBoolean()` does not introduce ambiguity between `false` and SQL `NULL`.
 
-### Bước 4: repository chỉ điều phối truy vấn
+### Step 4: the repository only coordinates the query
 
 ```java
 // JdbcUserRepository.java
@@ -149,7 +149,7 @@ public final class JdbcUserRepository {
 
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setBoolean(1, active); // Tham số SQL, không nối input vào SQL.
+            statement.setBoolean(1, active); // SQL parameter, do not concatenate input into SQL.
 
             try (ResultSet rs = statement.executeQuery()) {
                 while (rs.next()) {
@@ -182,20 +182,20 @@ public final class JdbcUserRepository {
 }
 ```
 
-Ở `findByActive()`, repository gọi `rs.next()` nhiều lần để tạo `List<User>`. Ở `findById()`, nó kiểm tra số hàng và trả về `Optional<User>`. **Cả hai đều tái sử dụng cùng `UserRowMapper`**; thay đổi số hàng được đọc không làm thay đổi quy tắc ánh xạ.
+In `findByActive()`, the repository calls `rs.next()` multiple times to build a `List<User>`. In `findById()`, it checks the row count and returns an `Optional<User>`. **Both reuse the same `UserRowMapper`**; changing how many rows are read does not change the mapping rules.
 
-`try-with-resources` đóng `ResultSet`, `PreparedStatement`, `Connection` khi ra khỏi phạm vi, kể cả khi `mapRow()` ném `SQLException`. Không trả về `ResultSet` ra ngoài `try`: đối tượng này phụ thuộc vào tài nguyên JDBC đang mở.
+`try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` upon exiting scope, even if `mapRow()` throws `SQLException`. Do not return `ResultSet` outside the `try` block: it depends on open JDBC resources.
 
-> **Giả định của ví dụ:** `id` và `active` là `NOT NULL`; các cột được chọn có đúng tên như `UserRowMapper` sử dụng. `DataSource` đã được cấu hình để truy cập một cơ sở dữ liệu hỗ trợ bảng mẫu. Cách cấu hình driver/pool phụ thuộc môi trường ứng dụng và nằm ngoài trách nhiệm của mapper.
+> **Example assumptions:** `id` and `active` are `NOT NULL`; selected columns have the exact names used by `UserRowMapper`. `DataSource` is already configured to access a database supporting the sample table. How the driver/pool is configured depends on the application environment and lies outside the mapper's responsibility.
 
-## 4. Vì sao không gọi `rs.next()` trong mapper?
+## 4. Why not call `rs.next()` inside the mapper?
 
-Vừa nhận `ResultSet` sau `executeQuery()`, con trỏ ở vị trí **trước dòng đầu tiên**. Chỉ sau `rs.next()` trả về `true` mới có dòng hợp lệ để đọc. Trong vòng lặp `while (rs.next())`, bộ duyệt đã di chuyển con trỏ cho mapper.
+Right after receiving `ResultSet` from `executeQuery()`, the cursor is positioned **before the first row**. Only after `rs.next()` returns `true` is there a valid row to read. Inside a `while (rs.next())` loop, the iterator has already moved the cursor for the mapper.
 
-Đặt thêm `rs.next()` bên trong `mapRow()` khiến mỗi lần ánh xạ lại nhảy sang dòng kế tiếp, dẫn đến bỏ sót dòng, ghép sai dữ liệu, hoặc đọc sau khi hết kết quả. Ví dụ sau **sai**:
+Putting another `rs.next()` inside `mapRow()` causes each mapping call to jump to the next row again, leading to skipped rows, mismatched data, or reading past the end of results. The following example is **wrong**:
 
 ```java
-// SAI: vòng lặp bên ngoài và mapper cùng điều khiển con trỏ.
+// WRONG: both the outer loop and the mapper control the cursor.
 User mapRow(ResultSet rs) throws SQLException {
     rs.next();
     return new User(rs.getLong("id"), rs.getString("full_name"),
@@ -203,29 +203,29 @@ User mapRow(ResultSet rs) throws SQLException {
 }
 ```
 
-Quy tắc thống nhất: **bên gọi điều khiển con trỏ; mapper chỉ đọc dòng hiện tại**. Không lưu `ResultSet` vào field, không tạo tác vụ bất đồng bộ sử dụng nó sau khi repository kết thúc, và không gọi `close()` trong mapper.
+Consistent rule: **the caller controls the cursor; the mapper only reads the current row**. Do not store `ResultSet` in a field, do not spawn asynchronous tasks using it after the repository returns, and do not call `close()` inside the mapper.
 
-## 5. Ánh xạ kiểu dữ liệu và xử lý `NULL`
+## 5. Data type mapping and `NULL` handling
 
-Phương thức `ResultSet.getXxx()` cần tương thích với kiểu SQL và kiểu Java. Một số trường hợp thường gặp:
+`ResultSet.getXxx()` methods must be compatible with both the SQL type and the Java type. Common cases:
 
-| SQL | Cách đọc JDBC | Kiểu Java gợi ý | Lưu ý |
+| SQL | JDBC reading method | Recommended Java type | Notes |
 | --- | --- | --- | --- |
-| `VARCHAR`, `CHAR` | `getString("name")` | `String` | Trả về `null` nếu SQL `NULL` |
-| `BIGINT NOT NULL` | `getLong("id")` | `long` | `getLong()` trả `0` khi SQL `NULL`; dùng `wasNull()` nếu cột có thể rỗng |
-| `BOOLEAN NOT NULL` | `getBoolean("active")` | `boolean` | `getBoolean()` trả `false` khi SQL `NULL`; phân biệt bằng `wasNull()` |
-| `DECIMAL` | `getBigDecimal("amount")` | `BigDecimal` | Tránh dùng `double` cho số tiền |
-| `DATE` | `getDate("birthday")` rồi `toLocalDate()` | `LocalDate` | Kiểm tra `null` trước khi chuyển |
-| `TIMESTAMP` | `getTimestamp("created_at")` | `Timestamp` hoặc chuyển kiểu thời gian | Cần quy ước múi giờ rõ ràng khi chuyển sang `Instant` |
+| `VARCHAR`, `CHAR` | `getString("name")` | `String` | Returns `null` if SQL `NULL` |
+| `BIGINT NOT NULL` | `getLong("id")` | `long` | `getLong()` returns `0` on SQL `NULL`; use `wasNull()` if nullable |
+| `BOOLEAN NOT NULL` | `getBoolean("active")` | `boolean` | `getBoolean()` returns `false` on SQL `NULL`; distinguish with `wasNull()` |
+| `DECIMAL` | `getBigDecimal("amount")` | `BigDecimal` | Avoid using `double` for monetary values |
+| `DATE` | `getDate("birthday")` then `toLocalDate()` | `LocalDate` | Check for `null` before converting |
+| `TIMESTAMP` | `getTimestamp("created_at")` | `Timestamp` or time type conversion | Requires an explicit timezone convention when converting to `Instant` |
 
-Ví dụ cột `manager_id BIGINT NULL`:
+Example of a nullable `manager_id BIGINT NULL` column:
 
 ```java
 long managerIdValue = rs.getLong("manager_id");
 Long managerId = rs.wasNull() ? null : managerIdValue;
 ```
 
-`wasNull()` phản ánh **lần đọc cột gần nhất**, vì vậy phải gọi ngay sau `getLong()`. Với driver tương thích, có thể cân nhắc `rs.getObject("manager_id", Long.class)`, nhưng nên kiểm tra hỗ trợ của driver đang dùng. Nếu cột `DATE` nullable:
+`wasNull()` reflects **the most recently read column**, so it must be called immediately after `getLong()`. With a compatible driver, you can consider `rs.getObject("manager_id", Long.class)`, but you should verify driver support. For a nullable `DATE` column:
 
 ```java
 java.sql.Date sqlDate = rs.getDate("birthday");
@@ -233,11 +233,11 @@ java.time.LocalDate birthday =
     sqlDate == null ? null : sqlDate.toLocalDate();
 ```
 
-Quy tắc chuyển đổi (ví dụ `NULL` thành `null`, `DATE` thành `LocalDate`) thuộc về mapper. Quyết định lọc theo ngày nào hoặc sắp xếp theo cột nào thuộc về repository/SQL.
+Conversion rules (such as `NULL` to `null`, `DATE` to `LocalDate`) belong to the mapper. Decisions about which date to filter by or which column to sort on belong to the repository/SQL.
 
-## 6. Tên cột, alias và hợp đồng giữa SQL với mapper
+## 6. Column names, aliases, and the contract between SQL and mapper
 
-`rs.getString("full_name")` tra cứu **nhãn cột** trong kết quả. Nếu SQL có alias, mapper phải dùng nhãn sau `AS`, không tự giả định tên cột gốc:
+`rs.getString("full_name")` looks up the **column label** in the result. If the SQL query uses an alias, the mapper must use the label after `AS` rather than assuming the original column name:
 
 ```sql
 SELECT u.id,
@@ -248,13 +248,13 @@ FROM app_user u
 WHERE u.id = ?;
 ```
 
-Mapper đọc `full_name` sẽ không tương thích với truy vấn trên; phải đọc `display_name` hoặc giữ alias `AS full_name`. Chọn một hợp đồng nhãn cột thống nhất cho các truy vấn sử dụng chung mapper. Trong truy vấn `JOIN`, nên alias rõ ràng các cột có tên trùng nhau (`user_id`, `department_id`...) để tránh ánh xạ nhầm.
+A mapper reading `full_name` will be incompatible with the query above; it must read `display_name` or keep the alias `AS full_name`. Choose a consistent column-label contract for queries sharing the same mapper. In `JOIN` queries, explicitly alias columns that share identical names (`user_id`, `department_id`, etc.) to avoid mis-mapping.
 
-Dùng tên/nhãn cột thường dễ bảo trì hơn chỉ số (`getString(2)`), vì thêm hoặc đổi thứ tự cột trong `SELECT` không làm âm thầm thay đổi ý nghĩa cột được đọc. Không nên lạm dụng `SELECT *` khi mapper cần một tập cột xác định.
+Using column names/labels is generally more maintainable than column indices (`getString(2)`), because adding or reordering columns in `SELECT` will not silently alter the meaning of the column being read. Avoid overusing `SELECT *` when the mapper requires a specific set of columns.
 
-## 7. Mở rộng: tái sử dụng cả vòng lặp JDBC
+## 7. Extension: reusing the JDBC loop itself
 
-Nếu nhiều repository có cùng mẫu `Connection → PreparedStatement → ResultSet → List<T>`, có thể trích một **bộ thực thi truy vấn** nhận mapper và hàm truyền tham số. Đây là một mức trừu tượng tùy chọn; chỉ nên áp dụng khi thật sự xuất hiện lặp mã:
+If multiple repositories share the same `Connection → PreparedStatement → ResultSet → List<T>` pattern, you can extract a **query executor** that accepts a mapper and a parameter-binding function. This is an optional level of abstraction; apply it only when code duplication genuinely occurs:
 
 ```java
 @FunctionalInterface
@@ -286,7 +286,7 @@ final class JdbcQueryExecutor {
 }
 ```
 
-Đoạn này dùng các kiểu đã giới thiệu và các import `javax.sql.DataSource`, `java.sql.*`, `java.util.*`. Ví dụ cách gọi:
+This snippet uses the types introduced earlier along with imports `javax.sql.DataSource`, `java.sql.*`, and `java.util.*`. Example invocation:
 
 ```java
 List<User> activeUsers = executor.query(
@@ -296,15 +296,15 @@ List<User> activeUsers = executor.query(
 );
 ```
 
-Lúc này `JdbcQueryExecutor` sở hữu vòng đời tài nguyên và duyệt dòng, repository sở hữu SQL/tham số, `UserRowMapper` sở hữu chuyển đổi một dòng. Tham số động vẫn dùng `PreparedStatement`; không ghép dữ liệu người dùng trực tiếp vào câu SQL. API `JdbcTemplate` của Spring JDBC cũng áp dụng ý tưởng truyền mapper vào bộ thực thi, nhưng ví dụ trên không phụ thuộc Spring.
+At this point, `JdbcQueryExecutor` owns resource lifecycles and row iteration, the repository owns SQL/parameters, and `UserRowMapper` owns single-row conversion. Dynamic parameters still use `PreparedStatement`; never concatenate user input directly into SQL strings. Spring JDBC's `JdbcTemplate` API applies a similar idea of passing a mapper into an executor, though the example above has no Spring dependency.
 
-Lưu ý: hàm `query()` minh họa truy vấn trả danh sách và tự quản lý `Connection`. Trong ứng dụng dùng **transaction** trải qua nhiều câu SQL, bộ thực thi phải dùng đúng `Connection` do transaction quản lý; không tự ý lấy kết nối mới cho từng lệnh rồi coi chúng thuộc cùng một transaction.
+Note: `query()` illustrates a list-returning query that manages its own `Connection`. In an application using a **transaction** spanning multiple SQL statements, the executor must use the exact `Connection` managed by the transaction; do not open a new connection for each statement and assume they belong to the same transaction.
 
-## 8. Khi một dòng không tương đương một đối tượng
+## 8. When one row does not correspond to one object
 
-`RowMapper<T>` hợp với ánh xạ đơn giản: một dòng của `ResultSet` thành một `User`, `Product` hoặc DTO. Với truy vấn `JOIN` một-nhiều, một đơn hàng có nhiều dòng kết quả vì mỗi dòng chứa thêm một mặt hàng. Khi đó gọi `new Order(...)` cho mỗi dòng sẽ tạo nhiều đơn hàng trùng nhau.
+`RowMapper<T>` suits simple mappings: one row of `ResultSet` becomes one `User`, `Product`, or DTO. With a one-to-many `JOIN` query, a single order spans multiple result rows because each row includes another line item. Calling `new Order(...)` for every row would create duplicate orders.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT o.id AS order_id, i.id AS item_id, i.product_name
@@ -313,16 +313,16 @@ LEFT JOIN order_item i ON i.order_id = o.id
 ORDER BY o.id, i.id;
 ```
 
-Trường hợp này nên gom các dòng theo `order_id` (chẳng hạn bằng `LinkedHashMap<Long, Order>`), hoặc dùng một hàm xử lý **toàn bộ `ResultSet`** như `ResultSetExtractor<T>`. Logic gom một-nhiều cần kiểm soát con trỏ/nhóm dòng ở tầng duyệt kết quả; mapper từng dòng chỉ chuyển đổi phần dữ liệu trong dòng mà nó nhận. Với `LEFT JOIN`, nhớ kiểm tra `item_id IS NULL` trước khi tạo item. Đây là quyết định mô hình hóa cấu trúc kết quả, không phải lý do để `RowMapper` tự chạy thêm truy vấn cho từng dòng (vốn có thể dẫn đến vấn đề N+1 query).
+In this case, you should group rows by `order_id` (for instance, using `LinkedHashMap<Long, Order>`), or use a function that processes the **entire `ResultSet`**, such as a `ResultSetExtractor<T>`. One-to-many grouping logic needs cursor/group control at the result-iteration layer; a row-level mapper only converts the slice of data within the row it receives. With `LEFT JOIN`, remember to check `item_id IS NULL` before creating an item. This is a result-modeling decision, not a reason for `RowMapper` to execute additional queries per row (which can lead to the N+1 query problem).
 
-## 9. Kiểm thử sau khi tách
+## 9. Testing after separation
 
-Việc tách giúp kiểm tra độc lập hai loại hành vi:
+Separation makes it possible to test two kinds of behavior independently:
 
-- **Mapper:** có đọc đúng nhãn cột, kiểu dữ liệu, `NULL` và tạo đúng đối tượng không? Có vô tình gọi `next()` hoặc `close()` không?
-- **Repository:** có dùng SQL/phép lọc đúng, truyền tham số đúng, phân biệt 0/1/nhiều dòng và đóng tài nguyên khi lỗi không?
+- **Mapper:** does it read the right column labels, data types, and `NULL` values and build the right object? Does it accidentally call `next()` or `close()`?
+- **Repository:** does it use the right SQL/filters, bind parameters properly, distinguish 0/1/many rows, and close resources on failure?
 
-Ví dụ kiểm thử mapper với **JUnit 5 và Mockito** (cần khai báo hai thư viện này trong phạm vi test):
+Example of testing the mapper with **JUnit 5 and Mockito** (both libraries must be declared in test scope):
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -348,30 +348,30 @@ class UserRowMapperTest {
 }
 ```
 
-Kiểm thử tích hợp repository với cơ sở dữ liệu thử nghiệm nên bao gồm: không có dòng thì danh sách rỗng/`Optional.empty()`, nhiều dòng thì giữ đúng thứ tự, tham số truy vấn được bind đúng, và kết quả trả về có đầy đủ cột theo hợp đồng mapper. Unit test dùng mock `ResultSet` không thay thế việc kiểm tra tương thích kiểu SQL/driver bằng kiểm thử tích hợp.
+Integration tests for the repository against a test database should cover: returning an empty list/`Optional.empty()` when no rows exist, preserving order for multiple rows, properly binding query parameters, and ensuring returned results include all columns required by the mapper contract. Unit tests using a mocked `ResultSet` do not replace integration tests for verifying SQL/driver type compatibility.
 
-## 10. Lỗi thường gặp và cách phòng tránh
+## 10. Common pitfalls and how to avoid them
 
-| Hiện tượng | Nguyên nhân phổ biến | Cách xử lý |
+| Symptom | Common cause | Solution |
 | --- | --- | --- |
-| Bỏ qua bản ghi hoặc gặp `Invalid cursor state` | Mapper tự gọi `rs.next()` | Chỉ vòng duyệt bên ngoài gọi `next()` |
-| `Column ... not found` | SQL không chọn đủ cột hoặc dùng alias khác | Đồng bộ nhãn cột giữa `SELECT` và mapper |
-| Giá trị nullable trở thành `0`/`false` | Dùng getter kiểu nguyên thủy mà không kiểm tra SQL `NULL` | Dùng `wasNull()` ngay sau getter, hoặc getter đối tượng phù hợp |
-| Lỗi đóng kết nối, đọc dữ liệu sau khi truy vấn kết thúc | Trả `ResultSet` ra ngoài phạm vi mở tài nguyên | Ánh xạ sang đối tượng Java trước khi đóng tài nguyên |
-| Kết quả `JOIN` bị nhân đôi đối tượng cha | Áp dụng máy móc một dòng = một object | Dùng bộ gom nhiều dòng theo khóa cha |
-| Nhiều truy vấn sinh nhiều kết nối trong một nghiệp vụ | Bộ thực thi tự lấy kết nối riêng, tách khỏi transaction | Truyền hoặc dùng connection/transaction do tầng điều phối quản lý |
-| Lỗi SQL injection | Nối giá trị đầu vào trực tiếp vào SQL | Bind giá trị qua `PreparedStatement` |
+| Skipped records or `Invalid cursor state` | Mapper calls `rs.next()` itself | Only the outer iteration loop calls `next()` |
+| `Column ... not found` | SQL does not select all needed columns or uses different aliases | Keep column labels synchronized between `SELECT` and mapper |
+| Nullable values become `0`/`false` | Using primitive getters without checking SQL `NULL` | Call `wasNull()` right after the getter, or use an appropriate object getter |
+| Closed connection error, reading data after query finishes | Returning `ResultSet` outside the resource scope | Map to Java objects before closing resources |
+| `JOIN` results duplicate parent objects | Mechanically applying one row = one object | Use a multi-row aggregator keyed by parent ID |
+| Multiple queries open separate connections in one operation | Executor opens its own connection, separate from the transaction | Pass or use the connection/transaction managed by the orchestration layer |
+| SQL injection vulnerability | Concatenating input values directly into SQL | Bind values through `PreparedStatement` |
 
-## 11. Ghi nhớ và tự kiểm tra
+## 11. Takeaways and self-check
 
-Khi thiết kế một chức năng đọc dữ liệu qua JDBC, hãy tự trả lời:
+When designing a JDBC data-reading feature, ask yourself:
 
-1. SQL và tham số của truy vấn được sở hữu ở đâu? Thành phần đó có kiểm soát `Connection` và `PreparedStatement` hợp lý không?
-2. Ai là nơi duy nhất gọi `rs.next()`? Mapper có luôn được gọi khi con trỏ đang ở một dòng hợp lệ không?
-3. Tất cả mapper dùng chung có nhận đúng nhãn cột, kiểu JDBC và quy ước `NULL` không?
-4. Đối tượng trả về có độc lập với `ResultSet` sau khi tài nguyên JDBC đã đóng không?
-5. Truy vấn tạo một đối tượng trên mỗi dòng, hay cần gom nhiều dòng thành một cấu trúc đối tượng?
+1. Where are the query's SQL and parameters owned? Does that component properly manage `Connection` and `PreparedStatement`?
+2. What is the single place that calls `rs.next()`? Is the mapper always called when the cursor is on a valid row?
+3. Do all shared mappers receive the right column labels, JDBC types, and `NULL` conventions?
+4. Are the returned objects independent of `ResultSet` after JDBC resources have closed?
+5. Does the query produce one object per row, or does it need to group multiple rows into one object structure?
 
-**Bài tập thực hành:** thêm phương thức `findByEmail(String email)` vào `JdbcUserRepository`, trả về `Optional<User>`, bind tham số bằng `setString(1, email)` và tái sử dụng `UserRowMapper` mà không sao chép lại các lệnh `rs.getXxx()`. Sau đó thêm cột `birthday DATE NULL` vào schema và vào kiểu `User`; cập nhật mapper để xử lý `null`, rồi kiểm tra rằng mọi truy vấn dùng mapper đều đã chọn thêm cột này.
+**Practice exercise:** add a `findByEmail(String email)` method to `JdbcUserRepository`, returning `Optional<User>`, binding the parameter with `setString(1, email)`, and reusing `UserRowMapper` without duplicating `rs.getXxx()` calls. Next, add a `birthday DATE NULL` column to the schema and to `User`; update the mapper to handle `null`, and verify that every query using the mapper selects this new column.
 
-Tư duy cốt lõi: **repository quyết định truy vấn gì và đọc bao nhiêu dòng; mapper quyết định một dòng hiện tại trở thành đối tượng Java nào**. Nhờ ranh giới này, mã JDBC dễ đọc, dễ kiểm thử và dễ thay đổi khi cấu trúc dữ liệu phát triển.
+Core mindset: **the repository decides what to query and how many rows to read; the mapper decides what Java object a single current row becomes**. With this boundary, JDBC code stays readable, testable, and easy to evolve as data structures grow.

@@ -1,12 +1,12 @@
-# Thực thi lệnh build bằng RUN và ảnh hưởng đến layer
+# Executing Build Commands with RUN and Layer Impact
 
-Trong Dockerfile, chỉ thị **RUN** thực thi lệnh trong quá trình build image. Kết quả thay đổi filesystem của lệnh được ghi vào layer của image, vì vậy cách tổ chức các lệnh RUN ảnh hưởng trực tiếp đến kích thước image, khả năng tái sử dụng cache, thời gian build và mức độ dễ bảo trì. Một lệnh cài package, biên dịch mã nguồn hoặc tạo file có thể để lại dữ liệu trong layer; nếu xóa dữ liệu đó ở một RUN tiếp theo, byte của layer trước vẫn có thể nằm trong image.
+In a Dockerfile, the **RUN** instruction executes commands during image building. The resulting filesystem changes from the command are recorded in an image layer, so how RUN commands are structured directly affects image size, cache reusability, build time, and maintainability. A command that installs packages, compiles source code, or generates files leaves data in its layer; if that data is deleted in a subsequent RUN, the bytes from the earlier layer can still remain inside the image.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Hiểu đúng RUN và layer giúp tạo image nhỏ gọn, có thể build lặp lại và thuận tiện cập nhật.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Understanding RUN and layers properly helps create compact, repeatable, and easy-to-update images.
 
-## 1. RUN được thực thi ở giai đoạn build
+## 1. RUN executes at the build stage
 
-Dockerfile mô tả các bước tạo image. Docker build đọc các chỉ thị theo thứ tự, chuẩn bị filesystem từ image nền và thực thi những bước build cần thiết. RUN là chỉ thị dùng để chạy lệnh trong môi trường build đó, ví dụ:
+A Dockerfile specifies the steps to build an image. Docker build reads instructions in order, prepares the filesystem from the base image, and executes the necessary build steps. RUN is the instruction used to run commands in that build environment, for example:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -17,23 +17,23 @@ COPY src/ ./src/
 CMD ["python", "src/main.py"]
 ~~~
 
-Trong ví dụ này, RUN cài dependency khi build image. Khi container khởi chạy, Docker thực thi CMD để chạy ứng dụng. RUN không phải lệnh khởi động ứng dụng mỗi lần tạo container.
+In this example, RUN installs dependencies while building the image. When a container starts, Docker executes CMD to launch the application. RUN is not the command that starts the application every time a container is created.
 
-### 1.1. Phân biệt RUN, CMD và ENTRYPOINT
+### 1.1. Distinguishing RUN, CMD, and ENTRYPOINT
 
-Ba chỉ thị thường bị nhầm vì đều có thể chứa lệnh:
+These three instructions are often confused because all three can specify commands:
 
-| Chỉ thị | Thời điểm | Mục đích |
+| Instruction | Timing | Purpose |
 |---|---|---|
-| RUN | Trong lúc build image | Thực hiện công việc build và ghi kết quả vào image layer |
-| CMD | Khi tạo container | Cung cấp lệnh hoặc đối số mặc định khi chạy container |
-| ENTRYPOINT | Khi tạo container | Xác định chương trình chính được thực thi khi chạy container |
+| RUN | During image build | Performs build work and writes results into an image layer |
+| CMD | When creating a container | Provides the default command or default arguments when running a container |
+| ENTRYPOINT | When creating a container | Specifies the main program executed when running a container |
 
-Một Dockerfile có thể có nhiều RUN, nhưng chỉ có một CMD có hiệu lực cuối cùng và một ENTRYPOINT có hiệu lực cuối cùng theo quy tắc Dockerfile. RUN không thay thế CMD hoặc ENTRYPOINT. Không nên đặt lệnh khởi động dịch vụ dài hạn trong RUN vì tiến trình build cần kết thúc để image được tạo.
+A Dockerfile can have many RUN instructions, but only one effective final CMD and one effective final ENTRYPOINT according to Dockerfile rules. RUN does not replace CMD or ENTRYPOINT. Do not place long-running service startup commands inside RUN because the build process must finish for the image to be created.
 
-## 2. Cú pháp shell form và exec form
+## 2. Shell form and exec form syntax
 
-RUN có hai dạng cú pháp chính.
+RUN has two main syntax forms.
 
 ### 2.1. Shell form
 
@@ -41,21 +41,21 @@ RUN có hai dạng cú pháp chính.
 RUN apt-get update && apt-get install -y --no-install-recommends curl
 ~~~
 
-Shell form được chạy qua shell mặc định của image, thường là /bin/sh -c trên Linux. Nhờ shell, lệnh có thể sử dụng:
+Shell form executes via the image's default shell, typically `/bin/sh -c` on Linux. Through the shell, commands can use:
 
-- Toán tử nối lệnh như && và ||.
-- Pipe như |.
-- Redirect như > hoặc 2>.
-- Biến môi trường và phép thay thế lệnh.
-- Cú pháp điều khiển như if, for và command substitution.
+- Command chaining operators such as `&&` and `||`.
+- Pipes such as `|`.
+- Redirections such as `>` or `2>`.
+- Environment variables and parameter expansion.
+- Control structures such as `if`, `for`, and command substitution.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 RUN export APP_BUILD_MODE=release && mkdir -p /opt/app && printf '%s\n' "$APP_BUILD_MODE" > /opt/app/build-mode
 ~~~
 
-Các lệnh nối bằng && chỉ tiếp tục khi lệnh trước thành công. Cách này hữu ích khi các bước phụ thuộc nhau và cần build thất bại ngay nếu một bước lỗi.
+Commands chained with `&&` proceed only if the preceding command succeeds. This is helpful when steps depend on each other and the build should fail immediately if one step errors.
 
 ### 2.2. Exec form
 
@@ -63,21 +63,21 @@ Các lệnh nối bằng && chỉ tiếp tục khi lệnh trước thành công.
 RUN ["python", "-m", "compileall", "/app"]
 ~~~
 
-Exec form khai báo executable và từng đối số dưới dạng mảng JSON. Docker gọi trực tiếp chương trình, không tự động chạy qua shell. Vì vậy, toán tử shell như &&, pipe hoặc biến môi trường không được diễn giải nếu không gọi shell rõ ràng.
+Exec form declares the executable and each argument as a JSON array. Docker invokes the program directly without automatically running it through a shell. Consequently, shell operators such as `&&`, pipes, or environment variables are not interpreted unless a shell is explicitly invoked.
 
-Ví dụ cần shell để nối nhiều lệnh:
+Example invoking a shell to chain multiple commands:
 
 ~~~dockerfile
 RUN ["/bin/sh", "-c", "mkdir -p /opt/app && echo ready > /opt/app/status"]
 ~~~
 
-Exec form hữu ích khi muốn chỉ định executable và đối số rõ ràng, tránh phụ thuộc vào shell mặc định. Nếu cần cú pháp shell, hãy chọn shell form hoặc gọi shell tường minh trong exec form. Image distroless có thể không chứa shell, nên các lệnh RUN cần được thiết kế phù hợp với môi trường build và stage đang dùng.
+Exec form is useful when specifying the executable and arguments explicitly without depending on a default shell. If shell syntax is needed, choose shell form or explicitly invoke a shell in exec form. Distroless images may not contain a shell, so RUN commands must be designed appropriately for the build environment and stage being used.
 
-## 3. Mỗi RUN có thể tạo một layer filesystem
+## 3. Each RUN can create a filesystem layer
 
-Với mô hình image layer truyền thống, kết quả thay đổi filesystem của mỗi chỉ thị RUN được đóng gói thành một layer mới ở phía trên các layer trước. Các layer thường là các thay đổi dạng archive; manifest image tham chiếu đến danh sách layer theo thứ tự. Nội dung layer được định danh bằng digest.
+In the traditional image layer model, filesystem changes from each RUN instruction are packaged into a new layer stacked above prior layers. Layers are typically archive-style diffs; the image manifest references an ordered list of layers. Layer content is identified by digest.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -86,22 +86,22 @@ RUN apt-get install -y curl
 RUN rm -rf /var/lib/apt/lists/*
 ~~~
 
-Ba RUN là ba bước build riêng. RUN đầu tiên có thể ghi metadata danh sách package vào layer thứ nhất. RUN thứ hai thêm package và dữ liệu cài đặt vào layer thứ hai. RUN thứ ba xóa file danh sách ở layer mới. Khi ghép filesystem, file đã bị xóa không còn xuất hiện ở trạng thái cuối, nhưng byte của nó vẫn có thể còn trong layer trước đó.
+Three RUN instructions represent three separate build steps. The first RUN may write package index metadata into the first layer. The second RUN adds packages and installation data into the second layer. The third RUN deletes the index files in a new layer. When the filesystem is merged, deleted files no longer appear in the final view, yet their bytes can still reside in the earlier layer.
 
-Đây là lý do image có thể lớn dù filesystem cuối cùng nhìn thấy ít file. Việc xóa file trong một layer mới tạo whiteout hoặc thay đổi tương ứng để che file ở layer dưới; nó không sửa lại blob layer đã phát hành.
+This is why an image can be large even when the final visible filesystem contains few files. Deleting a file in a newer layer creates a whiteout or corresponding change that hides the file from a lower layer; it does not rewrite previously committed layer blobs.
 
-### 3.1. Gộp các thao tác phụ thuộc vào cùng RUN
+### 3.1. Combining dependent operations into the same RUN
 
-Có thể cài package và xóa danh sách package ngay trong một RUN:
+You can install packages and delete the package lists within a single RUN:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Các file danh sách package được tạo rồi xóa trong cùng bước. Kết quả cuối cùng của bước RUN không chứa các file đó, do vậy chúng không cần được giữ trong layer image của bước này. Đây là cách phổ biến để giảm dung lượng image với hệ Debian/Ubuntu.
+The package list files are created and then removed in the same step. The final state of the RUN step does not contain those files, so they do not need to be persisted in this step's image layer. This is a common technique to reduce image size on Debian/Ubuntu-based images.
 
-Không nên tách thành:
+Avoid splitting this into:
 
 ~~~dockerfile
 RUN apt-get update
@@ -109,19 +109,19 @@ RUN apt-get install -y --no-install-recommends curl
 RUN rm -rf /var/lib/apt/lists/*
 ~~~
 
-Trong cấu trúc này, việc xóa chỉ tác động lên layer mới nhất; dữ liệu đã được lưu ở layer trước vẫn thuộc image. Gộp các thao tác có quan hệ với nhau giúp kiểm soát kết quả filesystem và tránh lưu file tạm không cần thiết.
+In this structure, deletion only affects the newest layer; data already saved in the previous layer still belongs to the image. Grouping closely related operations helps control the resulting filesystem and avoids storing unnecessary temporary files.
 
-### 3.2. Không gộp mọi thứ thành một RUN khổng lồ
+### 3.2. Do not combine everything into one giant RUN
 
-Gộp lệnh có thể giảm số layer và loại bỏ file tạm trong cùng bước, nhưng một RUN quá dài làm Dockerfile khó đọc, khó chẩn đoán và khó tái sử dụng cache. Hãy gộp các thao tác có quan hệ chặt chẽ, chẳng hạn update package index, cài package và dọn package index. Giữ các bước độc lập hoặc có vòng đời thay đổi khác nhau thành các chỉ thị riêng khi điều đó giúp bảo trì.
+Combining commands reduces layer count and removes temporary files in the same step, but an overly long RUN makes the Dockerfile hard to read, hard to diagnose, and poor at reusing cache. Group tightly coupled operations—such as updating the package index, installing packages, and cleaning the package index. Keep independent steps or steps with different change lifecycles as separate instructions when doing so improves maintainability.
 
-Mục tiêu là tổ chức layer theo nhóm thay đổi hợp lý, không phải đạt số lượng RUN ít nhất bằng mọi giá. Layer rõ ràng giúp người đọc hiểu image được tạo ra như thế nào và hỗ trợ cache khi chỉ một phần đầu vào thay đổi.
+The goal is organizing layers by logical change groups, not minimizing the number of RUN instructions at all costs. Clear layers help readers understand how the image was constructed and support caching when only a subset of inputs changes.
 
-## 4. RUN ảnh hưởng đến build cache
+## 4. How RUN affects build cache
 
-Docker có thể lưu kết quả của các bước build và tái sử dụng khi build lại. Khi một bước có thể dùng cache, builder không cần thực thi lại lệnh nếu khóa cache và trạng thái đầu vào phù hợp.
+Docker can store build step results and reuse them on subsequent builds. When a step can use cache, the builder skips re-executing the command if the cache key and input state match.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -132,54 +132,54 @@ COPY src/ ./src/
 CMD ["node", "src/server.js"]
 ~~~
 
-Nếu chỉ file trong thư mục src thay đổi, bước COPY dependency và RUN npm ci có thể được tái sử dụng từ cache vì đầu vào của chúng không đổi. Nếu package.json hoặc package-lock.json thay đổi, cache của bước COPY và các bước phía sau có thể bị vô hiệu hóa, khiến npm ci chạy lại.
+If only files inside `src` change, the dependency `COPY` and `RUN npm ci` steps can be reused from cache because their inputs did not change. If `package.json` or `package-lock.json` changes, the cache for the `COPY` step and subsequent steps can be invalidated, causing `npm ci` to run again.
 
-### 4.1. Thứ tự chỉ thị và phạm vi cache
+### 4.1. Instruction ordering and cache scope
 
-Các chỉ thị trước một bước RUN tạo nên trạng thái đầu vào cho bước đó. Khi đầu vào thay đổi, cache của bước hiện tại và các bước sau có thể không còn dùng được. Vì thế:
+Instructions preceding a RUN step establish the input state for that step. When inputs change, the cache for the current step and later steps may no longer be valid. Therefore:
 
-- Đặt các bước ít thay đổi trước các bước thay đổi thường xuyên.
-- Copy lockfile và manifest dependency trước source code.
-- Chỉ cài dependency sau khi các file khai báo dependency đã được đưa vào build context.
-- Đặt bước biên dịch ứng dụng sau các bước cài công cụ và dependency cần thiết.
+- Place infrequently changing steps before frequently changing steps.
+- Copy lockfiles and dependency manifests before source code.
+- Install dependencies only after dependency declaration files are in the build context/stage.
+- Place application compilation steps after installing required tools and dependencies.
 
-Thứ tự này cho phép builder tái sử dụng các bước tốn thời gian khi thay đổi chỉ nằm ở source code.
+This ordering allows the builder to reuse time-consuming steps when changes only affect source code.
 
-### 4.2. Cache không tự phát hiện mọi thay đổi từ Internet
+### 4.2. Cache does not automatically detect every external Internet change
 
-Một lệnh như RUN apt-get update có thể được dùng lại từ cache nếu khóa cache của bước không thay đổi. Builder không nhất thiết truy cập repository package từ xa để xác định nội dung repository đã thay đổi. Vì vậy, một Dockerfile có thể tiếp tục dùng kết quả cache cũ dù package repository đã cập nhật.
+A command like `RUN apt-get update` can be reused from cache if the step's cache key has not changed. The builder does not necessarily contact remote package repositories to check if repository contents changed. Thus, a Dockerfile may continue using stale cached results even after package repositories are updated.
 
-Để quản lý dependency có thể tái lập và cập nhật có chủ đích:
+To manage reproducible dependencies and intentional updates:
 
-- Dùng lockfile hoặc pin phiên bản package khi phù hợp.
-- Kết hợp cập nhật package index và cài package trong cùng RUN.
-- Chủ động làm mới cache khi cần kiểm tra bản cập nhật mới.
-- Ghi nhận image nền và dependency đã dùng trong mỗi bản phát hành.
+- Use lockfiles or pin package versions where appropriate.
+- Combine package index updates and package installations in the same RUN.
+- Proactively refresh cache when checking for new updates.
+- Record base images and dependencies used in each release.
 
-Các tùy chọn build có phạm vi khác nhau:
+Build options have distinct scopes:
 
 ~~~bash
 docker build --no-cache -t example/app:dev .
 docker build --pull -t example/app:dev .
 ~~~
 
-Tùy chọn --no-cache buộc thực hiện lại các bước build thay vì dùng cache; --pull yêu cầu kiểm tra và lấy image nền mới theo tham chiếu đã chỉ định. Hai tùy chọn không giống nhau và có thể được dùng kết hợp khi quy trình cập nhật yêu cầu.
+The `--no-cache` option forces build steps to re-execute instead of using cache; `--pull` instructs the builder to check for and pull a newer base image for the specified reference. These two options are different and can be combined when an update workflow requires both.
 
-## 5. BuildKit RUN mounts: dùng dữ liệu tạm mà không đưa vào image layer
+## 5. BuildKit RUN mounts: using temporary data without committing to image layers
 
-BuildKit mở rộng RUN bằng tùy chọn mount. Các mount này được gắn trong thời gian thực thi một bước RUN; nội dung của mount không tự động được commit vào layer image. Đây là cách hữu ích để dùng cache package, secret, SSH agent, source bind mount hoặc filesystem tạm.
+BuildKit extends RUN with mount options. These mounts are attached while a RUN step executes; mount contents are not automatically committed into the image layer. This is a practical way to use package caches, secrets, SSH agents, source bind mounts, or temporary filesystems.
 
-Để dùng cú pháp Dockerfile mới, có thể khai báo frontend:
+To use newer Dockerfile syntax, declare the frontend:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 ~~~
 
-Khả năng cụ thể phụ thuộc phiên bản Dockerfile frontend và builder đang sử dụng. Nếu build bằng builder cũ không hỗ trợ cú pháp tương ứng, bước RUN có thể thất bại.
+Specific capabilities depend on the Dockerfile frontend and builder version in use. If building with an older builder that lacks support for the syntax, the RUN step may fail.
 
-### 5.1. Cache mount
+### 5.1. Cache mounts
 
-Cache mount giữ dữ liệu cache giữa các lần build nhưng không đưa nội dung cache vào layer của image:
+A cache mount preserves cache data across builds without including the cache contents in the image layer:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -191,15 +191,15 @@ COPY src/ ./src/
 CMD ["python", "src/main.py"]
 ~~~
 
-Trong ví dụ, pip có thể dùng lại package đã tải ở cache giữa các lần build. Các package được cài vào môi trường Python của image vẫn được ghi vào layer; nội dung cache ở /root/.cache/pip được builder quản lý riêng và không được đóng gói vào image cuối.
+In this example, `pip` can reuse previously downloaded packages from the cache across builds. Packages installed into the image's Python environment are still written into the layer; the cache contents at `/root/.cache/pip` are managed separately by the builder and are not packaged into the final image.
 
-Cache mount là dữ liệu tối ưu hiệu năng, không phải nguồn dữ liệu đáng tin cậy duy nhất. Build phải vẫn hoạt động đúng khi cache trống hoặc bị dọn. Không lưu kết quả cần thiết để ứng dụng chạy chỉ trong cache mount.
+Cache mounts are performance optimizations, not a single source of truth. Builds must still succeed when the cache is empty or pruned. Never store artifacts needed by the application to run solely inside a cache mount.
 
-Với package manager cần khóa truy cập cache trong lúc cập nhật, có thể dùng thuộc tính sharing phù hợp. Ví dụ BuildKit cho phép cấu hình sharing=locked để tuần tự hóa truy cập cache giữa các build đồng thời khi công cụ cần điều đó.
+For package managers that require locking cache access during updates, configure the appropriate sharing attribute. For example, BuildKit supports `sharing=locked` to serialize cache access across concurrent builds when a tool requires it.
 
-### 5.2. Secret mount
+### 5.2. Secret mounts
 
-Không truyền mật khẩu hoặc token bằng ARG, ENV hay lệnh echo trong RUN. Giá trị có thể bị lưu trong metadata, history, log hoặc layer. BuildKit hỗ trợ secret mount để cung cấp bí mật tạm thời cho một bước:
+Do not pass passwords or tokens via ARG, ENV, or `echo` inside RUN. Values may be recorded in metadata, history, logs, or layers. BuildKit supports secret mounts to supply temporary secrets to a single step:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -209,17 +209,17 @@ COPY requirements.txt .
 RUN --mount=type=secret,id=pip_conf,target=/etc/pip.conf pip install -r requirements.txt
 ~~~
 
-Build có thể truyền secret từ file cục bộ:
+A build can pass the secret from a local file:
 
 ~~~bash
 docker build --secret id=pip_conf,src=./pip.conf -t example/private-app:dev .
 ~~~
 
-Secret chỉ được mount trong bước RUN tương ứng và không được tự động lưu vào layer image. Tuy nhiên, lệnh build vẫn có thể làm lộ secret nếu chủ động sao chép nó vào filesystem đích, in nội dung ra log hoặc ghi vào artifact. Cần bảo vệ file nguồn và quyền truy cập log build.
+The secret is mounted only during that RUN step and is not automatically saved into the image layer. However, a build command can still leak a secret if it explicitly copies it into the target filesystem, prints it to logs, or writes it into an artifact. Protect source files and build log access permissions.
 
-### 5.3. SSH mount
+### 5.3. SSH mounts
 
-Khi build cần truy cập repository Git riêng qua SSH, có thể chuyển tiếp SSH agent vào một RUN thay vì copy private key vào image:
+When a build needs access to a private Git repository over SSH, you can forward an SSH agent into a RUN step instead of copying a private key into the image:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -228,17 +228,17 @@ RUN apk add --no-cache git openssh-client
 RUN --mount=type=ssh git clone git@example.com:team/private-source.git /src
 ~~~
 
-Build với SSH agent được chuyển tiếp:
+Build with the forwarded SSH agent:
 
 ~~~bash
 docker build --ssh default -t example/private-source:build .
 ~~~
 
-SSH mount cung cấp agent trong thời gian bước RUN chạy. Không nên ghi private key vào layer hoặc để lại credential trong thư mục build. Cần kiểm tra host key và chính sách truy cập repository như trong môi trường build thông thường.
+An SSH mount provides the agent while the RUN step executes. Do not write private keys to layers or leave credentials in build directories. Verify host keys and repository access policies just as in a standard build environment.
 
-### 5.4. Bind mount và tmpfs mount
+### 5.4. Bind mounts and tmpfs mounts
 
-BuildKit còn hỗ trợ bind mount để một bước RUN đọc dữ liệu từ build context hoặc stage khác mà không cần COPY toàn bộ dữ liệu đó vào image layer. Ví dụ:
+BuildKit also supports bind mounts so a RUN step can read data from the build context or another stage without needing to COPY all of that data into an image layer. Example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -247,32 +247,32 @@ WORKDIR /src
 RUN --mount=type=bind,source=.,target=/src mkdir -p /out && go build -o /out/server ./cmd/server
 ~~~
 
-Trong ví dụ, source được mount để lệnh build đọc; artifact ghi vào /out nằm ngoài mount nên có thể được giữ lại trong kết quả bước build. Bind mount của RUN mặc định chỉ đọc nếu không bật quyền ghi. Cần xác định chính xác file nào được ghi vào filesystem của stage và file nào chỉ tồn tại trong mount.
+In this example, the source is mounted for the build command to read; the artifact written to `/out` lies outside the mount so it can be retained in the build step's output. RUN bind mounts are read-only by default unless write access is enabled. Identify clearly which files are written to the stage filesystem and which exist only inside the mount.
 
-Tmpfs mount tạo filesystem tạm trong lúc RUN thực thi:
+A tmpfs mount creates a temporary filesystem during RUN execution:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 RUN --mount=type=tmpfs,target=/tmp mkdir -p /opt/app && generate-temporary-data --output /opt/app/generated
 ~~~
 
-Dữ liệu nằm trong /tmp bị loại bỏ khi bước RUN kết thúc. File được ghi vào /opt/app/generated nằm ngoài mount có thể được commit vào layer. Tmpfs phù hợp với dữ liệu tạm cần biến mất sau bước build; không dùng nó cho artifact cần chuyển sang stage tiếp theo nếu chưa ghi artifact ra filesystem của stage.
+Data inside `/tmp` is discarded when the RUN step finishes. Files written to `/opt/app/generated` outside the mount can be committed to the layer. Tmpfs fits temporary data that should disappear after the build step; do not use it for artifacts needed in later stages unless those artifacts are written out to the stage filesystem.
 
-### 5.5. So sánh các kiểu mount
+### 5.5. Comparing mount types
 
-| Kiểu mount | Mục đích | Có tự lưu vào image layer không? |
+| Mount type | Purpose | Automatically saved to image layer? |
 |---|---|---|
-| cache | Tái sử dụng dữ liệu cache giữa các lần build | Nội dung mount không được commit vào layer |
-| secret | Cung cấp credential tạm cho một RUN | Secret không được commit tự động |
-| ssh | Cung cấp SSH agent cho bước build | Agent không được commit vào layer |
-| bind | Đọc dữ liệu nguồn hoặc stage khác trong lúc RUN | Mount không được commit; file ghi ra ngoài mount có thể được lưu |
-| tmpfs | Lưu dữ liệu tạm trong bộ nhớ của bước RUN | Nội dung tmpfs không được commit |
+| cache | Reuse cache data across builds | Mount content is not committed to the layer |
+| secret | Provide temporary credentials to a single RUN | Secret is not committed automatically |
+| ssh | Provide SSH agent to a build step | Agent is not committed to the layer |
+| bind | Read source data or another stage during RUN | Mount is not committed; files written outside the mount can be saved |
+| tmpfs | Store temporary data in memory for a RUN step | tmpfs content is not committed |
 
-Điểm chung là mount cung cấp dữ liệu cho lệnh mà không đưa chính nội dung mount vào layer. Mọi file được lệnh tạo ở vị trí khác trong filesystem stage vẫn có thể trở thành nội dung của layer.
+The common principle is that mounts supply data to a command without committing the mount contents themselves into the layer. Any files created by the command elsewhere in the stage filesystem can still become part of the layer.
 
-## 6. RUN và quản lý package để tránh layer phình to
+## 6. RUN and package management to prevent layer bloat
 
-Một lỗi phổ biến là cài package trong một RUN rồi dọn cache ở RUN tiếp theo:
+A common mistake is installing packages in one RUN and cleaning caches in subsequent RUNs:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -282,41 +282,41 @@ RUN apt-get clean
 RUN rm -rf /var/lib/apt/lists/*
 ~~~
 
-Các file tạm có thể đã được lưu ở layer trước khi lệnh dọn dẹp chạy. Filesystem hợp nhất không còn hiển thị file đó, nhưng image vẫn mang byte trong layer cũ.
+Temporary files may already have been saved in earlier layers before cleanup commands run. The merged filesystem no longer shows those files, yet the image still carries their bytes in older layers.
 
-Cách tổ chức tốt hơn:
+Better organization:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Với Alpine:
+With Alpine:
 
 ~~~dockerfile
 FROM alpine:3.21
 RUN apk add --no-cache curl ca-certificates
 ~~~
 
-Tùy package manager, tùy chọn --no-cache hoặc cách dọn cache khác nhau. Hãy dùng cơ chế đúng của image nền. Việc cài package, dọn index và cache trong cùng RUN giúp layer cuối không giữ lại dữ liệu tạm không cần thiết.
+Depending on the package manager, `--no-cache` flags or cache cleanup methods differ. Use the proper mechanism for the base image. Installing packages and cleaning indices and caches in the same RUN ensures the resulting layer does not retain unnecessary temporary data.
 
-### 6.1. Pin phiên bản và kiểm soát cập nhật
+### 6.1. Version pinning and update control
 
-Một image nhỏ chưa chắc là image có thể tái lập. Nếu package manager luôn cài phiên bản mới nhất từ repository, cùng một Dockerfile có thể tạo ra kết quả khác nhau ở những thời điểm khác nhau. Để kiểm soát:
+A small image is not automatically a reproducible image. If a package manager always installs the latest version from repositories, the same Dockerfile can yield different results at different times. To control this:
 
-- Pin phiên bản package quan trọng hoặc dùng repository snapshot khi quy trình yêu cầu.
-- Khóa dependency ứng dụng bằng lockfile.
-- Cập nhật có chủ đích và build lại image khi có bản vá.
-- Lưu digest image nền và image kết quả.
-- Quét lỗ hổng trên image đã build, không chỉ trên Dockerfile.
+- Pin critical package versions or use repository snapshots when required by workflow.
+- Lock application dependencies with lockfiles.
+- Update deliberately and rebuild images when patches are released.
+- Record base image and resulting image digests.
+- Scan built images—not just Dockerfiles—for vulnerabilities.
 
-Không nên pin phiên bản đến mức bỏ qua cập nhật bảo mật. Cần có quy trình định kỳ đánh giá, cập nhật và phát hành phiên bản mới.
+Do not pin versions to the point of ignoring security updates. Maintain a regular process to evaluate, update, and release new versions.
 
-## 7. RUN trong multi-stage build
+## 7. RUN in multi-stage builds
 
-Multi-stage build cho phép thực thi nhiều bước RUN trong stage build rồi chỉ chuyển artifact cần thiết sang stage runtime. Các công cụ biên dịch, package manager và dependency phục vụ build có thể không xuất hiện trong image cuối.
+Multi-stage builds allow executing multiple RUN steps in a build stage and then transferring only required artifacts to a runtime stage. Compilers, package managers, and build-time dependencies can be left out of the final image.
 
-Ví dụ ứng dụng Go:
+Go application example:
 
 ~~~dockerfile
 FROM golang:1.24 AS build
@@ -331,23 +331,23 @@ COPY --from=build /out/server /server
 ENTRYPOINT ["/server"]
 ~~~
 
-RUN go mod download và RUN go build tạo kết quả trong stage build. Stage cuối chỉ nhận binary /out/server. Các package compiler, source và cache không được copy sang image runtime nếu không có chỉ thị đưa chúng vào.
+`RUN go mod download` and `RUN go build` produce outputs inside the build stage. The final stage receives only the `/out/server` binary. Compiler packages, source code, and caches are not copied into the runtime image unless explicitly instructed.
 
-Build cache của stage build vẫn có thể được builder giữ để tăng tốc lần build sau. Điều đó không có nghĩa cache trở thành một phần của image runtime. Khi phân tích dung lượng, hãy tách image cuối khỏi dữ liệu cache của builder.
+The build cache of the build stage can still be retained by the builder to speed up future builds. That does not mean the cache becomes part of the runtime image. When analyzing disk usage, separate the final image from builder cache data.
 
-### 7.1. Tạo artifact và dọn file trong cùng bước
+### 7.1. Building artifacts and cleaning temporary files in the same step
 
-Nếu một bước tạo file tạm chỉ phục vụ việc biên dịch, có thể dọn file đó trong cùng RUN sau khi artifact đã được tạo:
+If a step generates temporary files strictly for compilation, those files can be removed in the same RUN after the artifact is created:
 
 ~~~dockerfile
 RUN make build && install -D -m 0755 build/server /out/server && rm -rf build/tmp
 ~~~
 
-Các file còn lại sau RUN được ghi vào layer. Nếu stage runtime chỉ cần server, cách rõ ràng hơn thường là dùng stage riêng và chỉ COPY artifact cần thiết sang stage cuối.
+Files remaining after RUN are recorded into the layer. If the runtime stage only needs `server`, a cleaner pattern is usually using a separate stage and copying only the required artifact to the final stage.
 
-## 8. Đo và quan sát ảnh hưởng của RUN
+## 8. Measuring and observing the impact of RUN
 
-Có thể dùng một số lệnh để quan sát image sau build:
+Several commands help inspect an image after building:
 
 ~~~bash
 docker build -t example/app:run-layer .
@@ -356,18 +356,18 @@ docker image inspect example/app:run-layer
 docker system df -v
 ~~~
 
-Các công cụ như docker history có thể giúp xem lịch sử layer theo lệnh build:
+Tools like `docker history` help inspect layer history per build command:
 
 ~~~bash
 docker history example/app:run-layer
 docker history --no-trunc example/app:run-layer
 ~~~
 
-Kết quả history hiển thị các bước tạo image, kích thước layer được báo cáo và lệnh liên quan. Một số bước có thể hiển thị kích thước 0 B vì chỉ thay đổi metadata hoặc không tạo filesystem diff đáng kể. History không phải bản sao đầy đủ của Dockerfile gốc và không thay thế việc kiểm tra manifest/layer.
+History output displays image build steps, reported layer sizes, and associated commands. Some steps may show `0 B` because they only modify metadata or create no significant filesystem diff. History is not a complete copy of the original Dockerfile and does not replace inspecting manifests/layers.
 
-### 8.1. Thử nghiệm hai cách viết Dockerfile
+### 8.1. Experimenting with two Dockerfile styles
 
-Tạo hai image thử nghiệm từ cùng một image nền. Bản thứ nhất cài package rồi xóa cache ở RUN riêng:
+Create two test images from the same base image. The first installs packages and deletes cache in a separate RUN:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -376,47 +376,47 @@ RUN apt-get install -y --no-install-recommends curl
 RUN rm -rf /var/lib/apt/lists/*
 ~~~
 
-Bản thứ hai cài package và dọn danh sách trong cùng RUN:
+The second installs packages and cleans package lists in the same RUN:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Build cả hai với tag khác nhau, sau đó dùng docker history và docker image ls để so sánh. Bản thứ hai thường có layer cài đặt nhỏ hơn vì file danh sách package được xóa trước khi layer được commit. Kết quả chính xác phụ thuộc package, phiên bản repository, image nền và builder.
+Build both with different tags, then use `docker history` and `docker image ls` to compare. The second typically has a smaller installation layer because package list files are deleted before the layer is committed. Exact results depend on packages, repository versions, base image, and builder.
 
-Khi so sánh, cần dùng cùng image nền và điều kiện build tương đương. Nếu một build lấy package cache hoặc dùng phiên bản package khác, kết quả kích thước không còn phản ánh riêng cách tổ chức RUN.
+When comparing, use the same base image and equivalent build conditions. If one build hits package caches or pulls different package versions, size comparisons will no longer reflect RUN structure alone.
 
-## 9. Những sai lầm thường gặp
+## 9. Common mistakes
 
-**“Xóa file ở RUN sau sẽ làm image nhỏ lại.”** File có thể bị che khỏi filesystem cuối nhưng byte ở layer trước vẫn tồn tại. Tạo và dọn file tạm trong cùng RUN hoặc dùng mount phù hợp.
+**"Deleting files in a later RUN shrinks the image."** Files may be hidden from the final filesystem, but bytes in the earlier layer still exist. Create and clean temporary files in the same RUN or use appropriate mounts.
 
-**“RUN là lệnh khởi động ứng dụng.”** RUN chạy trong lúc build. CMD và ENTRYPOINT xác định lệnh khi tạo container.
+**"RUN is the command that starts the application."** RUN executes at build time. CMD and ENTRYPOINT specify commands when creating containers.
 
-**“Mọi RUN phải gộp thành một chỉ thị.”** Gộp thao tác phụ thuộc nhau giúp giảm dữ liệu tạm và layer thừa; giữ bước độc lập riêng giúp Dockerfile dễ đọc và tận dụng cache.
+**"Every RUN must be merged into a single instruction."** Combining dependent operations reduces temporary data and extra layers; keeping independent steps separate improves readability and cache utilization.
 
-**“RUN luôn chạy lại khi repository package có cập nhật.”** Cache không tự kiểm tra mọi thay đổi từ nguồn bên ngoài. Cần làm mới cache hoặc thiết kế quy trình cập nhật dependency có chủ đích.
+**"RUN automatically re-runs whenever package repositories update."** Cache does not automatically check all external source changes. Refresh caches or design intentional dependency update workflows.
 
-**“Dùng exec form thì shell operator vẫn hoạt động.”** Exec form gọi trực tiếp executable. Muốn dùng &&, pipe hoặc biến shell, cần gọi shell tường minh.
+**"Shell operators still work in exec form."** Exec form invokes the executable directly. To use `&&`, pipes, or shell variables, invoke a shell explicitly.
 
-**“Cache mount được đóng gói vào image.”** Nội dung cache mount được builder quản lý riêng; file được lệnh ghi ra ngoài mount vẫn có thể nằm trong layer.
+**"Cache mounts are packaged into the image."** Cache mount contents are managed separately by the builder; files written by commands outside the mount can still end up in the layer.
 
-**“Secret mount bảo đảm bí mật không thể bị lộ.”** Secret không được commit tự động, nhưng lệnh build vẫn có thể in hoặc sao chép secret vào layer hay log. Cần bảo vệ cách sử dụng.
+**"Secret mounts guarantee secrets cannot leak."** Secrets are not committed automatically, but a build command can still print or copy secrets into layers or logs. Guard how they are used.
 
-**“Build cache và layer image là cùng một vùng lưu trữ.”** Cache có thể chứa kết quả trung gian không nằm trong image cuối. Hãy đo riêng cache và image.
+**"Build cache and image layers are the same storage."** Cache can contain intermediate results not present in the final image. Measure cache and images separately.
 
-## 10. Quy trình thiết kế RUN trong Dockerfile
+## 10. Workflow for designing RUN in Dockerfiles
 
-Khi viết Dockerfile, có thể áp dụng trình tự sau:
+When writing a Dockerfile, you can apply the following sequence:
 
-1. Chọn image nền và phiên bản phù hợp với môi trường build hoặc runtime.
-2. Copy lockfile và file khai báo dependency trước source code để cache hiệu quả.
-3. Dùng RUN để cài công cụ và dependency cần thiết; gộp thao tác cài đặt với dọn file tạm trong cùng bước khi phù hợp.
-4. Dùng cache mount để tái sử dụng package cache mà không đưa cache vào image.
-5. Dùng secret hoặc SSH mount cho credential cần thiết trong lúc build; không ghi bí mật vào layer.
-6. Dùng multi-stage build để tách compiler và công cụ build khỏi image runtime.
-7. Chỉ copy artifact và tài nguyên ứng dụng cần thiết sang stage cuối.
-8. Build, xem history và dung lượng image; kiểm tra kết quả trong điều kiện build có thể tái lập.
-9. Cập nhật dependency và image nền theo quy trình bảo mật, sau đó phát hành image mới có digest được ghi nhận.
+1. Select a base image and version suited to the build or runtime environment.
+2. Copy lockfiles and dependency declarations before source code for effective caching.
+3. Use RUN to install needed tools and dependencies; combine installation with temporary file cleanup in the same step when appropriate.
+4. Use cache mounts to reuse package caches without putting caches into the image.
+5. Use secret or SSH mounts for build-time credentials; never write secrets into layers.
+6. Use multi-stage builds to separate compilers and build tools from the runtime image.
+7. Copy only required artifacts and application assets into the final stage.
+8. Build, inspect history and image size; verify results under reproducible build conditions.
+9. Update dependencies and base images per security workflow, then publish new images with recorded digests.
 
-Một Dockerfile được tổ chức tốt giúp mỗi RUN có mục đích rõ ràng, cache được tận dụng đúng chỗ và dữ liệu tạm không bị lưu vào image cuối. Kết hợp shell form hoặc exec form phù hợp, cache mount, secret mount và multi-stage build sẽ giúp kiểm soát tốt hơn cả thời gian build lẫn dung lượng phát hành.
+A well-organized Dockerfile gives every RUN a clear purpose, uses caching effectively, and prevents temporary data from entering the final image. Combining suitable shell or exec form, cache mounts, secret mounts, and multi-stage builds gives better control over both build times and release size.

@@ -1,16 +1,16 @@
-# Cấu trúc Dockerfile và mối quan hệ với build context
+# Dockerfile Structure and Relationship with Build Context
 
-Trong chương **Viết Dockerfile và cấu hình khởi chạy ứng dụng**, module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Dockerfile là bản mô tả các bước tạo image; build context là tập tin mà builder được phép sử dụng trong quá trình build. Hai thành phần này phối hợp để tạo ra image có thể tái lập và phân phối.
+In the **Writing Dockerfiles and Startup Configuration** chapter, the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. A Dockerfile is the specification of steps to create an image; the build context is the set of files that the builder is allowed to use during the build process. These two components work together to produce reproducible and distributable images.
 
-Hiểu rõ Dockerfile và build context giúp tránh những lỗi phổ biến như `COPY` sai đường dẫn, vô tình đưa file bí mật vào image, làm cache build mất hiệu quả hoặc tạo image chứa nhiều công cụ và dữ liệu không cần thiết. Bài học này trình bày cấu trúc Dockerfile, vai trò của các chỉ thị thường gặp, cách Docker chọn build context và quy trình tổ chức một lần build.
+A clear understanding of the Dockerfile and build context helps avoid common mistakes such as using `COPY` with wrong paths, accidentally including secret files in an image, invalidating build cache, or producing images containing unnecessary tools and data. This lesson covers Dockerfile structure, the role of common directives, how Docker selects the build context, and the workflow for organizing a build.
 
-## 1. Dockerfile và build context là hai phần khác nhau
+## 1. Dockerfile and build context are two distinct parts
 
-**Dockerfile** là file văn bản chứa các chỉ thị để builder tạo image. Nó mô tả image nền, thư mục làm việc, các lệnh cài đặt, file cần sao chép, người dùng và lệnh mặc định khi container khởi chạy.
+A **Dockerfile** is a text file containing instructions for the builder to create an image. It describes the base image, working directory, installation commands, files to copy, user, and default command when the container starts.
 
-**Build context** là tập hợp file và thư mục được gửi hoặc cung cấp cho builder để sử dụng trong quá trình build. Với lệnh `docker build`, đối số cuối cùng thường chỉ định context. Khi dùng một thư mục trên máy, thư mục đó là gốc để phân giải các đường dẫn nguồn trong `COPY` và `ADD`.
+The **build context** is the set of files and directories sent or provided to the builder to use during the build process. With the `docker build` command, the final argument usually specifies the context. When using a local directory, that directory is the root for resolving source paths in `COPY` and `ADD`.
 
-Ví dụ cấu trúc dự án:
+Example project structure:
 
 ```text
 orders-api/
@@ -27,55 +27,55 @@ orders-api/
 └── local-data/
 ```
 
-Chạy lệnh từ thư mục dự án:
+Run the command from the project directory:
 
 ```bash
 docker build -t orders-api:1.0 .
 ```
 
-Dấu `.` cuối lệnh là build context: thư mục hiện tại `orders-api`. Dockerfile mặc định được tìm tại `Dockerfile` trong context. Các đường dẫn nguồn trong `COPY` được tính từ gốc context, không phải từ thư mục chứa lệnh `COPY` trong Dockerfile.
+The trailing `.` is the build context: the current directory `orders-api`. By default, the Dockerfile is looked up at `Dockerfile` inside the context. Source paths in `COPY` are resolved from the context root, not from the directory containing the `COPY` instruction in the Dockerfile.
 
 ```mermaid
 flowchart TD
-    A[Thư mục dự án: build context] --> B[Dockerfile]
-    A --> C[Source code và dependency]
-    A --> D[.dockerignore lọc nội dung]
+    A[Project directory: build context] --> B[Dockerfile]
+    A --> C[Source code and dependencies]
+    A --> D[.dockerignore filters content]
     B --> E[Docker builder]
     C --> E
     D --> E
-    E --> F[Image gồm các layer và metadata]
+    E --> F[Image with layers and metadata]
 ```
 
-Dockerfile chỉ thị builder cần làm gì; context cung cấp những file mà các chỉ thị được phép tham chiếu. Dockerfile có thể nằm ở một đường dẫn khác với context nếu chỉ định `-f`, nhưng điều đó không làm thay đổi gốc context.
+The Dockerfile instructs the builder on what to do; the context provides the files that instructions are allowed to reference. The Dockerfile can reside at a different path from the context if specified with `-f`, though doing so does not change the context root.
 
-## 2. Chọn Dockerfile và build context khi chạy lệnh build
+## 2. Selecting the Dockerfile and build context when running the build command
 
-Cú pháp tổng quát:
+General syntax:
 
 ```bash
 docker build [OPTIONS] PATH | URL | -
 ```
 
-Đối số cuối là nguồn build context. Một số cách dùng thường gặp:
+The final argument is the build context source. Common usage patterns:
 
 ```bash
-# Dockerfile mặc định và context là thư mục hiện tại
+# Default Dockerfile and context is the current directory
 docker build -t orders-api:1.0 .
 
-# Chỉ định Dockerfile riêng, context vẫn là thư mục dự án
+# Specify a custom Dockerfile, context remains the project directory
 docker build -f docker/Dockerfile -t orders-api:1.0 .
 
-# Context là thư mục con; Dockerfile được chỉ định riêng
+# Context is a subdirectory; Dockerfile is specified separately
 docker build -f ./build/Dockerfile -t orders-api:1.0 ./service
 ```
 
-Ở lệnh thứ ba, context là `./service`. Do đó, `COPY` phải tham chiếu các file bên trong `service`, kể cả khi Dockerfile nằm trong thư mục `build`. Việc chỉ định `-f` chọn Dockerfile; đối số cuối mới xác định context.
+In the third command, the context is `./service`. Therefore, `COPY` must reference files inside `service`, even though the Dockerfile resides in the `build` directory. Specifying `-f` selects the Dockerfile; the final argument determines the context.
 
-Một số builder còn hỗ trợ context từ Git repository, URL hoặc tar archive. Khi dùng remote context, cần hiểu builder lấy revision hoặc nội dung nào, nhất là khi URL trỏ tới nhánh có thể thay đổi. Trong bài thực hành cơ bản, dùng thư mục cục bộ giúp nhìn rõ file nào được đưa vào build.
+Some builders also support contexts from a Git repository, URL, or tar archive. When using a remote context, it is important to understand which revision or content the builder retrieves, especially when the URL points to a mutable branch. In basic labs, using a local directory makes it easy to see exactly which files are included in the build.
 
-### Ví dụ minh họa sự khác nhau giữa vị trí Dockerfile và context
+### Example illustrating the difference between Dockerfile location and context
 
-Giả sử dự án có cấu trúc:
+Suppose the project has the following structure:
 
 ```text
 workspace/
@@ -86,26 +86,26 @@ workspace/
     └── Dockerfile
 ```
 
-Lệnh:
+The command:
 
 ```bash
 docker build -f build/Dockerfile -t sample-api:1.0 service
 ```
 
-chọn `build/Dockerfile` làm Dockerfile và `service` làm context. Trong Dockerfile, có thể dùng:
+selects `build/Dockerfile` as the Dockerfile and `service` as the context. Inside the Dockerfile, you can use:
 
 ```dockerfile
 COPY pom.xml /workspace/pom.xml
 COPY src/ /workspace/src/
 ```
 
-Những đường dẫn trên được tính từ `service`, không phải từ `workspace` hay `build`. Dockerfile không thể dùng `COPY ../secret.txt ...` để đi ra ngoài context. Giới hạn này giúp builder chỉ truy cập tập file được chọn làm đầu vào build.
+These paths are resolved from `service`, not from `workspace` or `build`. A Dockerfile cannot use `COPY ../secret.txt ...` to traverse outside the context. This restriction ensures the builder only accesses the set of files chosen as build inputs.
 
-## 3. Cấu trúc cơ bản của Dockerfile
+## 3. Basic structure of a Dockerfile
 
-Dockerfile gồm các chỉ thị, thường viết mỗi chỉ thị trên một dòng. Tên chỉ thị không phân biệt chữ hoa chữ thường, nhưng quy ước viết chữ hoa giúp dễ đọc.
+A Dockerfile consists of instructions, typically written one instruction per line. Instruction names are case-insensitive, though writing them in uppercase is the convention for readability.
 
-Một Dockerfile đơn giản:
+A simple Dockerfile:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -121,52 +121,52 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `FROM` chọn image nền.
-2. `WORKDIR` đặt thư mục làm việc cho các chỉ thị tiếp theo và command mặc định.
-3. `COPY` đưa artifact từ build context vào image.
-4. `EXPOSE` mô tả cổng ứng dụng dự kiến lắng nghe.
-5. `USER` đặt danh tính chạy các chỉ thị tiếp theo và tiến trình mặc định.
-6. `ENTRYPOINT` xác định chương trình chính khi container chạy.
+1. `FROM` selects the base image.
+2. `WORKDIR` sets the working directory for subsequent instructions and the default command.
+3. `COPY` brings the artifact from the build context into the image.
+4. `EXPOSE` documents the port the application is expected to listen on.
+5. `USER` sets the identity used to run subsequent instructions and the default process.
+6. `ENTRYPOINT` specifies the main program when the container runs.
 
-Dockerfile có thể chứa nhiều giai đoạn build (multi-stage), nhiều chỉ thị `COPY`/`RUN` và các cấu hình bổ sung. Mỗi chỉ thị có ngữ nghĩa riêng; cần phân biệt chỉ thị tạo filesystem layer với chỉ thị đặt metadata.
+A Dockerfile can contain multiple build stages (multi-stage), multiple `COPY`/`RUN` instructions, and additional configuration. Each instruction has its own semantics; it is important to distinguish instructions that create filesystem layers from those that set metadata.
 
-### Parser directive và comment
+### Parser directives and comments
 
-Dockerfile hỗ trợ comment bắt đầu bằng `#`. Một số parser directive như `syntax` có thể xuất hiện ở đầu file để chọn Dockerfile frontend, ví dụ:
+Dockerfiles support comments starting with `#`. Certain parser directives such as `syntax` may appear at the top of the file to select a Dockerfile frontend, for example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 FROM alpine:3.20
 ```
 
-Parser directive cần đặt ở đầu file trước các chỉ thị thông thường. Dòng comment thường chỉ dành cho người đọc và không tạo layer. Các dòng lệnh dài có thể nối bằng ký tự `\` theo cú pháp Dockerfile; cần đặt ký tự nối đúng vị trí và tránh ký tự trắng ngoài ý muốn sau dấu nối.
+Parser directives must be placed at the very top of the file before regular instructions. Ordinary comment lines are for human readers only and do not create layers. Long instruction lines can be continued using the `\` character according to Dockerfile syntax; place the continuation character properly and avoid unintended whitespace after it.
 
-## 4. Các chỉ thị Dockerfile quan trọng
+## 4. Key Dockerfile instructions
 
-### `FROM`: chọn image nền
+### `FROM`: selecting the base image
 
-`FROM` xác định image nền cho một build stage. Dockerfile có thể có nhiều `FROM` để tạo multi-stage build.
+`FROM` specifies the base image for a build stage. A Dockerfile can have multiple `FROM` instructions to create a multi-stage build.
 
 ```dockerfile
 FROM eclipse-temurin:21-jdk AS build
 ```
 
-`AS build` đặt tên cho stage để stage khác có thể tham chiếu bằng `COPY --from=build`. Có thể dùng tag hoặc digest cho image nền; pin digest giúp cố định nội dung image được dùng trong build khi cần tái lập.
+`AS build` names the stage so another stage can reference it with `COPY --from=build`. You can use a tag or a digest for the base image; pinning a digest locks the exact image content used in the build when reproducibility is required.
 
-Dockerfile có thể khai báo `ARG` trước `FROM` để tham số hóa tên image nền:
+A Dockerfile can declare an `ARG` before `FROM` to parameterize the base image name:
 
 ```dockerfile
 ARG JDK_IMAGE=eclipse-temurin:21-jdk
 FROM ${JDK_IMAGE} AS build
 ```
 
-`ARG` trước `FROM` có phạm vi dùng trong các lệnh `FROM`; nếu cần dùng lại giá trị bên trong stage, khai báo lại `ARG` trong stage đó.
+An `ARG` before `FROM` is scoped to `FROM` instructions; if you need to reuse the value inside the stage, redeclare `ARG` within that stage.
 
-### `RUN`: thực thi lệnh trong quá trình build
+### `RUN`: executing commands during the build
 
-`RUN` chạy lệnh khi builder tạo image. Thay đổi filesystem do lệnh tạo ra được lưu trong layer của stage.
+`RUN` executes commands when the builder creates the image. Filesystem changes produced by the command are saved in a layer of the stage.
 
 ```dockerfile
 RUN apt-get update \
@@ -174,19 +174,19 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ```
 
-Gộp các bước liên quan trong một `RUN` giúp dọn cache package trong cùng layer tạo ra nó. Nếu tạo một layer rồi mới xóa file ở layer sau, dữ liệu vẫn có thể nằm trong layer trước và làm image lớn.
+Combining related steps into a single `RUN` helps clean up package caches within the same layer that created them. If you create files in one layer and delete them in a later layer, the data may still remain in the earlier layer and bloat the image.
 
-`RUN` có shell form và exec form. Shell form thường chạy qua shell mặc định của image; exec form truyền trực tiếp executable và đối số:
+`RUN` has a shell form and an exec form. Shell form typically runs via the image's default shell; exec form passes the executable and arguments directly:
 
 ```dockerfile
 RUN ["/bin/sh", "-c", "echo building"]
 ```
 
-Không đưa secret vào câu lệnh `RUN` thông qua build argument hoặc biến môi trường nếu giá trị có thể bị lưu trong metadata, log hoặc layer. Với BuildKit, dùng secret mount cho dữ liệu xác thực cần thiết trong thời gian build.
+Do not pass secrets into `RUN` commands via build arguments or environment variables if the values could be stored in metadata, logs, or layers. With BuildKit, use secret mounts for authentication credentials needed at build time.
 
-### `COPY`: đưa file từ context vào image
+### `COPY`: bringing files from context into the image
 
-`COPY` sao chép file hoặc thư mục từ build context vào filesystem của stage hiện tại:
+`COPY` copies files or directories from the build context into the filesystem of the current stage:
 
 ```dockerfile
 WORKDIR /app
@@ -194,59 +194,59 @@ COPY pom.xml ./
 COPY src/ ./src/
 ```
 
-Đường dẫn nguồn được tính từ gốc context. Đường dẫn đích được tính theo filesystem của image và có thể là đường dẫn tuyệt đối hoặc tương đối với `WORKDIR`. Có thể dùng nhiều nguồn nếu đích là thư mục.
+Source paths are resolved from the context root. Destination paths are relative to the image filesystem and can be absolute or relative to `WORKDIR`. Multiple sources can be specified if the destination is a directory.
 
-Một số tùy chọn hữu ích:
+Some useful options:
 
 ```dockerfile
 COPY --chown=10001:10001 app.jar /app/app.jar
 COPY --chmod=0444 config/default.yml /app/config/default.yml
 ```
 
-`--chown` đặt owner/group cho file được sao chép trên Linux; `--chmod` đặt mode khi frontend và builder hỗ trợ. Những tùy chọn nâng cao như `--link` cũng có thể được hỗ trợ tùy phiên bản Dockerfile frontend.
+`--chown` sets the owner/group for copied files on Linux; `--chmod` sets file modes when supported by the frontend and builder. Advanced options such as `--link` may also be supported depending on the Dockerfile frontend version.
 
-### `ADD`: sao chép với một số khả năng bổ sung
+### `ADD`: copying with additional capabilities
 
-`ADD` tương tự `COPY` nhưng có thêm hành vi, ví dụ tự giải nén một số archive tar cục bộ vào đích và hỗ trợ nguồn URL hoặc Git trong các trường hợp được định nghĩa bởi builder/frontend. Vì hành vi bổ sung có thể làm build khó dự đoán hơn, nên ưu tiên `COPY` cho việc sao chép thông thường. Chỉ dùng `ADD` khi thực sự cần chức năng bổ sung và hiểu rõ nguồn dữ liệu.
+`ADD` is similar to `COPY` but has extra behaviors, such as automatically extracting certain local tar archives into the destination and supporting URL or Git sources in cases defined by the builder/frontend. Because the extra behavior can make builds less predictable, prefer `COPY` for ordinary file copying. Only use `ADD` when you specifically need its additional functionality and clearly understand the data source.
 
-### `WORKDIR`: đặt thư mục làm việc
+### `WORKDIR`: setting the working directory
 
-`WORKDIR` đặt thư mục làm việc cho các chỉ thị `RUN`, `CMD`, `ENTRYPOINT`, `COPY` và `ADD` tương đối ở phía sau:
+`WORKDIR` sets the working directory for any relative `RUN`, `CMD`, `ENTRYPOINT`, `COPY`, and `ADD` instructions that follow:
 
 ```dockerfile
 WORKDIR /app
 COPY app.jar ./app.jar
 ```
 
-Nếu thư mục chưa tồn tại, Docker tạo nó. Dùng đường dẫn tuyệt đối rõ ràng giúp Dockerfile dễ hiểu và tránh phụ thuộc vào thư mục làm việc ngầm của image nền.
+If the directory does not exist, Docker creates it. Using explicit absolute paths makes the Dockerfile easier to read and avoids depending on an implicit working directory from the base image.
 
-### `ARG` và `ENV`: cấu hình lúc build và lúc chạy
+### `ARG` and `ENV`: build-time and runtime configuration
 
-`ARG` định nghĩa biến có thể nhận giá trị khi build. Biến này có thể dùng để điều chỉnh build nhưng không tự trở thành biến môi trường runtime của container.
+`ARG` defines a variable that can receive a value at build time. This variable can be used to customize the build, but it does not automatically become a runtime environment variable of the container.
 
 ```dockerfile
 ARG APP_VERSION=1.0.0
 RUN echo "Building ${APP_VERSION}"
 ```
 
-Truyền giá trị khi build:
+Pass the value during build:
 
 ```bash
 docker build --build-arg APP_VERSION=1.2.0 -t orders-api:1.2.0 .
 ```
 
-`ENV` đặt biến môi trường được lưu trong image config và có sẵn khi container chạy, trừ khi bị ghi đè:
+`ENV` sets an environment variable stored in the image config and available when the container runs, unless overridden:
 
 ```dockerfile
 ENV APP_HOME=/app
 ENV APP_MODE=production
 ```
 
-Không dùng `ARG` hoặc `ENV` làm kho lưu secret. Giá trị có thể bị lộ qua metadata, lịch sử build, cấu hình container hoặc hệ thống quan sát. Secret nên được cấp ở runtime qua secret manager hoặc cơ chế phù hợp; secret cần thiết trong build nên dùng secret mount của BuildKit.
+Do not use `ARG` or `ENV` to store secrets. Values can be exposed via metadata, build history, container configuration, or observability systems. Secrets should be supplied at runtime through a secret manager or appropriate mechanism; secrets needed during build should use BuildKit secret mounts.
 
-### `USER`: chọn user chạy ứng dụng
+### `USER`: choosing the user to run the application
 
-`USER` đặt user và group cho các chỉ thị tiếp theo cũng như tiến trình mặc định khi container chạy:
+`USER` sets the user and group for subsequent instructions as well as the default process when the container runs:
 
 ```dockerfile
 RUN groupadd --system app && useradd --system --gid app app
@@ -256,41 +256,41 @@ USER app
 ENTRYPOINT ["java", "-jar", "app.jar"]
 ```
 
-Chạy ứng dụng bằng user không đặc quyền giúp giảm hậu quả nếu tiến trình bị khai thác. Cần bảo đảm các thư mục ứng dụng, file cấu hình và volume được cấp quyền đọc/ghi phù hợp với user đó.
+Running the application as an unprivileged user reduces impact if the process is compromised. Ensure that application directories, configuration files, and volumes have appropriate read/write permissions for that user.
 
-### `CMD` và `ENTRYPOINT`: cấu hình lúc khởi chạy
+### `CMD` and `ENTRYPOINT`: startup configuration
 
-`ENTRYPOINT` xác định executable chính của container. `CMD` cung cấp command mặc định hoặc các đối số mặc định. Khi kết hợp, `CMD` thường trở thành đối số cho `ENTRYPOINT`.
+`ENTRYPOINT` specifies the main executable of the container. `CMD` provides a default command or default arguments. When combined, `CMD` typically becomes arguments passed to `ENTRYPOINT`.
 
 ```dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["--server.port=8080"]
 ```
 
-Khi chạy container mà không truyền đối số mới, ứng dụng nhận `--server.port=8080`. Nếu truyền đối số khi `docker run`, nội dung `CMD` mặc định có thể được thay thế. `ENTRYPOINT` exec form giúp chương trình trở thành tiến trình chính và nhận tín hiệu dừng trực tiếp.
+When running the container without passing new arguments, the application receives `--server.port=8080`. If arguments are passed to `docker run`, the default `CMD` content can be replaced. The exec form of `ENTRYPOINT` allows the program to become the main process and receive stop signals directly.
 
-Shell form và exec form có hành vi khác nhau:
+Shell form and exec form behave differently:
 
 ```dockerfile
-# Exec form: khuyến nghị cho ứng dụng chính
+# Exec form: recommended for the main application
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 
-# Shell form: chạy qua shell, có thể ảnh hưởng chuyển tiếp signal
+# Shell form: runs through a shell, which can affect signal forwarding
 # ENTRYPOINT java -jar /app/app.jar
 ```
 
-Nếu dùng script entrypoint, hãy dùng `exec "$@"` để thay shell bằng ứng dụng khi script hoàn tất bước chuẩn bị. Chủ đề PID 1, signal và tiến trình con cần được xem xét khi ứng dụng tạo worker hoặc subprocess.
+If using an entrypoint script, use `exec "$@"` to replace the shell with the application once the script finishes its preparation steps. PID 1, signals, and child processes should be considered when the application spawns workers or subprocesses.
 
-### `EXPOSE`, `VOLUME`, `HEALTHCHECK` và `STOPSIGNAL`
+### `EXPOSE`, `VOLUME`, `HEALTHCHECK`, and `STOPSIGNAL`
 
-| Chỉ thị | Ý nghĩa | Điều không tự thực hiện |
+| Instruction | Meaning | What it does NOT do automatically |
 | --- | --- | --- |
-| `EXPOSE 8080` | Ghi metadata rằng ứng dụng dự kiến lắng nghe cổng 8080 | Không tự publish cổng ra host |
-| `VOLUME ["/data"]` | Khai báo mount point cho dữ liệu | Không tạo backup hoặc bảo đảm dữ liệu được lưu ở vị trí mong muốn |
-| `HEALTHCHECK ...` | Định nghĩa lệnh kiểm tra trạng thái sức khỏe container | Không tự sửa lỗi ứng dụng hoặc thay thế giám sát bên ngoài |
-| `STOPSIGNAL SIGTERM` | Chỉ định signal mặc định gửi để yêu cầu tiến trình dừng | Không tự bảo đảm ứng dụng xử lý signal đúng cách |
+| `EXPOSE 8080` | Records metadata that the application expects to listen on port 8080 | Does not automatically publish the port to the host |
+| `VOLUME ["/data"]` | Declares a mount point for data | Does not create backups or guarantee data is stored in a desired host location |
+| `HEALTHCHECK ...` | Defines a command to check container health status | Does not automatically fix application errors or replace external monitoring |
+| `STOPSIGNAL SIGTERM` | Specifies the default signal sent to request process termination | Does not automatically guarantee the application handles the signal properly |
 
-Ví dụ:
+Example:
 
 ```dockerfile
 EXPOSE 8080
@@ -299,21 +299,21 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
 STOPSIGNAL SIGTERM
 ```
 
-`EXPOSE` chỉ mô tả cổng. Muốn truy cập từ host, cần port mapping khi chạy container hoặc cấu hình `ports` trong Compose. `HEALTHCHECK` cần một chương trình kiểm tra có trong image; nếu binary không tồn tại, container có thể chuyển sang trạng thái unhealthy. `STOPSIGNAL` phải phù hợp với cách ứng dụng xử lý shutdown.
+`EXPOSE` only documents the port. To access it from the host, port mapping is required when running the container or via `ports` in Compose. `HEALTHCHECK` requires a check program present inside the image; if the binary does not exist, the container may become unhealthy. `STOPSIGNAL` must match how the application handles shutdown.
 
-### `SHELL` và `ONBUILD`
+### `SHELL` and `ONBUILD`
 
-`SHELL` thay đổi shell được dùng cho các chỉ thị shell form như `RUN`, `CMD` hoặc `ENTRYPOINT` tùy nền tảng. Nó hữu ích khi cần dùng shell cụ thể, nhưng làm Dockerfile phụ thuộc môi trường shell đó.
+`SHELL` changes the shell used for shell-form instructions such as `RUN`, `CMD`, or `ENTRYPOINT` depending on the platform. It is useful when a specific shell is needed, though it ties the Dockerfile to that shell environment.
 
-`ONBUILD` đăng ký một chỉ thị sẽ được thực thi khi image hiện tại được dùng làm base image cho một build khác. Chỉ thị này thường dùng trong image nền dành cho nhóm dự án; cần ghi rõ hành vi vì build từ image nền có thể phát sinh bước bổ sung mà Dockerfile con không thể hiện trực tiếp.
+`ONBUILD` registers an instruction to be executed when the current image is used as a base image for another build. This instruction is commonly used in base images shared across project teams; document its behavior clearly because builds from the base image will execute extra steps that the child Dockerfile does not explicitly show.
 
-## 5. Dockerfile tạo image theo các layer và ảnh hưởng tới cache
+## 5. Dockerfiles create image layers and impact caching
 
-Nhiều chỉ thị thay đổi filesystem như `RUN`, `COPY` và `ADD` tạo layer hoặc snapshot tương ứng trong image. Các chỉ thị metadata như `ENV`, `USER`, `WORKDIR`, `CMD` và `ENTRYPOINT` cũng ảnh hưởng cấu hình image và cache build, dù không phải tất cả đều tạo layer filesystem theo cùng cách.
+Many instructions that modify the filesystem—such as `RUN`, `COPY`, and `ADD`—create corresponding layers or snapshots in the image. Metadata instructions such as `ENV`, `USER`, `WORKDIR`, `CMD`, and `ENTRYPOINT` also affect image configuration and build cache, even though not all of them create filesystem layers in the same way.
 
-Builder có thể tái sử dụng kết quả của bước trước nếu đầu vào và chỉ thị liên quan không thay đổi. Khi một bước thay đổi, các bước phụ thuộc phía sau có thể cần chạy lại. Vì vậy, thứ tự chỉ thị ảnh hưởng đáng kể đến thời gian build.
+The builder can reuse the result of a previous step if its inputs and related instructions have not changed. When a step changes, dependent subsequent steps may need to re-run. Therefore, instruction ordering significantly affects build time.
 
-Ví dụ chưa tối ưu:
+Suboptimal example:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -322,9 +322,9 @@ COPY . .
 RUN mvn -B package
 ```
 
-Chỉ cần thay đổi một file README hoặc test không liên quan, bước `COPY . .` có thể thay đổi và làm cache của bước build phía sau mất hiệu lực.
+Simply changing an unrelated README or test file can alter `COPY . .` and invalidate the cache for the subsequent build step.
 
-Một cách tổ chức thường hiệu quả hơn là sao chép file khai báo dependency trước:
+A generally more efficient organization is to copy dependency declaration files first:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -337,13 +337,13 @@ COPY src/ ./src/
 RUN mvn -B package
 ```
 
-Khi `pom.xml` không thay đổi, bước chuẩn bị dependency có thể được dùng lại từ cache dù source code thay đổi. Hiệu quả thực tế còn phụ thuộc Maven plugin, dependency, BuildKit và cách build được cấu hình.
+When `pom.xml` has not changed, the dependency preparation step can be reused from cache even when source code changes. Actual effectiveness also depends on Maven plugins, dependencies, BuildKit, and how the build is configured.
 
-Không nên tách quá nhiều layer chỉ để giảm số dòng hoặc gộp mọi thứ thành một lệnh khó đọc. Hãy nhóm các thao tác liên quan, giữ cache hữu ích và dọn file tạm trong cùng bước tạo chúng khi phù hợp.
+Avoid splitting into too many layers just to reduce line count, or cramming everything into a single unreadable command. Group related operations, preserve useful caching, and clean up temporary files in the same step that creates them when appropriate.
 
-## 6. Build context và `COPY`: quy tắc đường dẫn
+## 6. Build context and `COPY`: path rules
 
-Với local directory context, các nguồn của `COPY` và `ADD` phải nằm trong phạm vi context. Ví dụ:
+With a local directory context, `COPY` and `ADD` sources must lie within the context boundary. Example:
 
 ```text
 project/
@@ -368,24 +368,24 @@ Build:
 docker build -t sample-app:1.0 .
 ```
 
-`COPY app.jar` tìm file `app.jar` trong context `project`. Nếu chạy lệnh từ thư mục cha với context `project`, kết quả vẫn như vậy:
+`COPY app.jar` looks for `app.jar` inside the `project` context. If you run the command from the parent directory with `project` as the context, the result is the same:
 
 ```bash
 docker build -f project/Dockerfile -t sample-app:1.0 project
 ```
 
-Không thể sao chép file ở thư mục cha của context bằng cách đi ngược ra ngoài:
+You cannot copy files from the context's parent directory by traversing upward:
 
 ```dockerfile
-# Không dùng để truy cập file bên ngoài build context
+# Cannot be used to access files outside the build context
 COPY ../shared/config.yml /app/config.yml
 ```
 
-Nếu build thực sự cần file dùng chung, hãy chọn context ở một thư mục cha có kiểm soát hoặc dùng named build context nếu builder hỗ trợ. Không mở rộng context lên toàn bộ ổ đĩa hoặc thư mục người dùng chỉ để giải quyết một đường dẫn, vì việc đó làm tăng lượng dữ liệu được cung cấp cho builder và nguy cơ đưa nhầm file vào build.
+If a build genuinely needs shared files, select a context at a controlled parent directory or use a named build context if the builder supports it. Do not expand the context to an entire drive or user home directory just to resolve one path, as doing so increases the amount of data supplied to the builder and the risk of accidentally including unwanted files in the build.
 
 ### Named build context
 
-BuildKit hỗ trợ truyền thêm context có tên trong một số cách build:
+BuildKit supports passing additional named contexts in certain build workflows:
 
 ```bash
 docker buildx build \
@@ -394,19 +394,19 @@ docker buildx build \
   -t sample-app:1.0 .
 ```
 
-Dockerfile có thể tham chiếu context bổ sung trong các chỉ thị hỗ trợ, ví dụ:
+The Dockerfile can reference the additional context in supported instructions, for example:
 
 ```dockerfile
 COPY --from=shared config/default.yml /app/config/default.yml
 ```
 
-Named context cần builder/frontend hỗ trợ và phải được khai báo trong lệnh build. Với bài tập cơ bản, nên bắt đầu bằng một context duy nhất để dễ xác định nguồn file.
+Named contexts require builder/frontend support and must be declared in the build command. For basic exercises, start with a single context so file origins are easy to track.
 
-## 7. `.dockerignore`: lọc nội dung build context
+## 7. `.dockerignore`: filtering build context content
 
-`.dockerignore` là file đặt ở gốc build context, dùng để loại trừ file và thư mục không cần đưa vào context. Nó giúp giảm dữ liệu truyền tới builder, tránh làm cache thay đổi vì file không liên quan và giảm nguy cơ đưa dữ liệu nhạy cảm vào image.
+`.dockerignore` is a file placed at the root of the build context to exclude files and directories that do not need to be included in the context. It reduces data transferred to the builder, prevents unrelated files from invalidating cache, and reduces the risk of including sensitive data in the image.
 
-Ví dụ `.dockerignore` cho dự án Java:
+Example `.dockerignore` for a Java project:
 
 ```dockerignore
 .git
@@ -422,26 +422,26 @@ local-data/
 tmp/
 ```
 
-Các mẫu trên loại bỏ thư mục Git/IDE, artifact build cũ, log, file môi trường thật, dữ liệu cục bộ và file tạm. Dòng `!.env.example` cho phép giữ lại file mẫu sau khi nhóm pattern `.env.*` loại trừ các file môi trường khác.
+These patterns exclude Git/IDE directories, old build artifacts, logs, real environment files, local data, and temporary files. The `!.env.example` line keeps the example file after the `.env.*` pattern excludes other environment files.
 
-### Vì sao cần `.dockerignore`?
+### Why `.dockerignore` is needed
 
-- **Giảm kích thước context:** builder không cần nhận các file không liên quan như `.git`, log, thư mục build cũ hoặc dữ liệu test lớn.
-- **Bảo vệ thông tin:** giảm nguy cơ secret, credential, file `.env` hoặc khóa riêng bị đưa vào image qua `COPY . .`.
-- **Tăng hiệu quả cache:** thay đổi file không liên quan không nhất thiết làm thay đổi đầu vào của bước `COPY`.
-- **Làm build rõ ràng:** xác định cụ thể những gì được phép tham gia vào quá trình build.
+- **Reduces context size:** the builder does not need to receive unrelated files such as `.git`, logs, old build directories, or large test datasets.
+- **Protects information:** lowers the risk of secrets, credentials, `.env` files, or private keys being copied into the image via `COPY . .`.
+- **Improves cache efficiency:** changing unrelated files does not unnecessarily alter the inputs to a `COPY` step.
+- **Makes builds explicit:** clearly defines what is permitted to participate in the build process.
 
-`.dockerignore` không thay thế việc kiểm soát secret. Nếu secret đã được sao chép vào một layer, xóa nó ở layer sau không loại bỏ byte nhạy cảm khỏi layer trước. Cần tránh đưa secret vào context ngay từ đầu và dùng secret mount khi build cần xác thực.
+`.dockerignore` is not a substitute for secret management. If a secret has already been copied into a layer, deleting it in a later layer does not remove the sensitive bytes from the earlier layer. Avoid placing secrets into the context in the first place and use secret mounts when builds require authentication.
 
-### Kiểm tra tác động của ignore
+### Checking ignore impact
 
-Trước khi build, đọc lại `.dockerignore` và kiểm tra các lệnh `COPY` để chắc chắn file cần thiết không bị loại bỏ. Nếu Dockerfile báo không tìm thấy file, hãy xác định file có nằm trong context hay bị pattern ignore loại trừ. BuildKit có thể hiển thị thông tin về context và bước chuyển file trong log build; bật tiến trình chi tiết khi cần điều tra.
+Before building, review `.dockerignore` and verify `COPY` instructions to ensure required files are not excluded. If the Dockerfile reports a file not found, determine whether the file is inside the context or excluded by an ignore pattern. BuildKit can display information about context and file transfer steps in build logs; enable verbose progress output when investigating.
 
-## 8. Multi-stage build: tách môi trường build và runtime
+## 8. Multi-stage builds: separating build and runtime environments
 
-Một Dockerfile có thể dùng nhiều `FROM` để tạo nhiều stage. Stage build chứa compiler, build tool và dependency phát triển; stage cuối chỉ nhận artifact cần chạy. Cách này giúp image runtime nhỏ hơn và giảm số công cụ không cần thiết có mặt trong môi trường production.
+A Dockerfile can use multiple `FROM` instructions to create multiple stages. The build stage contains compilers, build tools, and development dependencies; the final stage receives only the artifacts needed to run. This keeps the runtime image smaller and reduces unnecessary tools present in production environments.
 
-Ví dụ ứng dụng Java dùng Maven:
+Example Java application using Maven:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -460,33 +460,33 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Stage `build` có Maven và JDK để biên dịch. Stage `runtime` chỉ dùng JRE, tạo user không đặc quyền và sao chép file JAR từ stage build. File được lấy qua `COPY --from=build`, không cần xuất toàn bộ thư mục build vào image cuối.
+The `build` stage has Maven and the JDK for compiling. The `runtime` stage uses only the JRE, creates an unprivileged user, and copies the JAR file from the build stage. Files are retrieved via `COPY --from=build`, without bringing the entire build directory into the final image.
 
-Build stage cuối cùng:
+Build the final stage:
 
 ```bash
 docker build -t orders-api:1.0 .
 ```
 
-Có thể chỉ định một target trung gian để gỡ lỗi hoặc kiểm thử:
+You can target an intermediate stage for debugging or testing:
 
 ```bash
 docker build --target build -t orders-api-build:debug .
 ```
 
-Multi-stage build không tự bảo đảm image an toàn. Vẫn cần chọn base image phù hợp, cập nhật bản vá, chạy bằng user ít quyền, loại bỏ secret và kiểm tra artifact được sao chép sang stage cuối.
+Multi-stage builds do not automatically guarantee a secure image. You still need to choose an appropriate base image, apply patches, run as a least-privilege user, keep secrets out, and verify artifacts copied to the final stage.
 
-## 9. Secret và dữ liệu nhạy cảm trong quá trình build
+## 9. Secrets and sensitive data during the build
 
-Không đưa credential vào Dockerfile bằng `ARG` hoặc `ENV`:
+Do not pass credentials into a Dockerfile using `ARG` or `ENV`:
 
 ```dockerfile
-# Không làm theo: secret có thể xuất hiện trong metadata hoặc lịch sử build
+# Do not do this: secrets may appear in metadata or build history
 ARG REPOSITORY_PASSWORD
 RUN download-private-dependency --password "$REPOSITORY_PASSWORD"
 ```
 
-Với BuildKit, có thể mount secret tạm thời cho một bước `RUN`:
+With BuildKit, you can temporarily mount a secret for a single `RUN` step:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -496,7 +496,7 @@ RUN --mount=type=secret,id=repo_token \
     && ./fetch-private-dependency "$token"
 ```
 
-Truyền secret khi build:
+Pass the secret during build:
 
 ```bash
 docker build \
@@ -504,11 +504,11 @@ docker build \
   -t private-app:1.0 .
 ```
 
-Secret mount chỉ cung cấp file trong thời gian chạy bước build tương ứng và không tự đưa secret vào layer kết quả. Tuy vậy, lệnh build vẫn phải tránh in secret ra log hoặc sao chép secret vào filesystem. File `repo-token.txt` cũng cần nằm ngoài context hoặc được loại trừ bằng `.dockerignore`, đồng thời được quản lý quyền truy cập phù hợp.
+A secret mount only provides the file while that specific build step runs and does not automatically commit the secret into the resulting layer. Even so, the build command must still avoid printing secrets to logs or copying them into the filesystem. The `repo-token.txt` file should also be kept outside the context or excluded via `.dockerignore`, with appropriate access permissions.
 
-## 10. Một Dockerfile hoàn chỉnh và cách build
+## 10. A complete Dockerfile and how to build it
 
-Ví dụ dưới đây minh họa một dự án Java đã có artifact JAR trong thư mục `target/`:
+The example below illustrates a Java project that already has a JAR artifact in the `target/` directory:
 
 ```text
 orders-api/
@@ -552,7 +552,7 @@ Build:
 docker build -t orders-api:1.0 .
 ```
 
-Run thử:
+Test run:
 
 ```bash
 docker run --rm \
@@ -561,57 +561,57 @@ docker run --rm \
   orders-api:1.0
 ```
 
-Lệnh `-p` ánh xạ cổng host 8080 tới cổng 8080 trong container. `EXPOSE` không tự mở cổng; ứng dụng cũng cần lắng nghe trên địa chỉ phù hợp bên trong container. `ENTRYPOINT` ở ví dụ dùng shell form để mở rộng `JAVA_OPTS`, nhưng có `exec` để thay shell bằng tiến trình Java, giúp Java nhận stop signal trực tiếp. Trong ứng dụng production, nên cân nhắc cách truyền JVM options phù hợp và tránh mở rộng biến shell không cần thiết.
+The `-p` flag maps host port 8080 to port 8080 inside the container. `EXPOSE` does not automatically open ports; the application must also listen on the appropriate address inside the container. In the example, `ENTRYPOINT` uses a shell invocation to expand `JAVA_OPTS`, while using `exec` to replace the shell with the Java process so Java receives stop signals directly. In production applications, consider appropriate ways to pass JVM options and avoid unnecessary shell variable expansion.
 
-## 11. Quy trình build và điều tra lỗi
+## 11. Build workflow and troubleshooting
 
-Một quy trình build có thể thực hiện theo các bước:
+A build workflow can follow these steps:
 
-1. Xác định thư mục gốc dự án và build context cần thiết.
-2. Chọn Dockerfile bằng mặc định hoặc tùy chọn `-f`.
-3. Viết `.dockerignore` để loại bỏ file không cần thiết và dữ liệu nhạy cảm.
-4. Kiểm tra mọi đường dẫn nguồn trong `COPY`/`ADD` đều tồn tại trong context và không bị ignore.
-5. Sắp xếp chỉ thị để tận dụng cache, tách dependency ổn định khỏi source thay đổi thường xuyên.
-6. Build image với tag rõ ràng và theo dõi log.
-7. Kiểm tra image, cấu hình và kích thước; chạy thử container theo cấu hình runtime dự kiến.
+1. Identify the project root directory and required build context.
+2. Select the Dockerfile using the default or the `-f` option.
+3. Write `.dockerignore` to exclude unnecessary files and sensitive data.
+4. Verify all source paths in `COPY`/`ADD` exist within the context and are not ignored.
+5. Order instructions to leverage caching, separating stable dependencies from frequently changing source files.
+6. Build the image with a clear tag and monitor the logs.
+7. Inspect the image, configuration, and size; test-run the container with the expected runtime settings.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
-# Xem các file trong thư mục build context
+# View files in the build context directory
 find . -maxdepth 3 -type f -print
 
-# Build với log tiến trình chi tiết
+# Build with detailed progress logs
 docker build --progress=plain -t orders-api:1.0 .
 
-# Xem thông tin image sau build
+# Inspect image details after build
 docker image inspect orders-api:1.0
 docker image history orders-api:1.0
 
-# Chạy thử và xem log
+# Test run and view logs
 docker run --rm -p 127.0.0.1:8080:8080 orders-api:1.0
 ```
 
-Nếu `COPY` báo không tìm thấy file, kiểm tra context cuối lệnh build, vị trí Dockerfile, đường dẫn tương đối và `.dockerignore`. Nếu build luôn chạy lại từ đầu, xem chỉ thị nào thay đổi trước bước bị cache miss; việc `COPY . .` quá sớm thường làm cache kém hiệu quả. Nếu image quá lớn, kiểm tra base image, package build tool, file log, artifact thừa và việc dùng multi-stage build.
+If `COPY` reports a file not found, check the context at the end of the build command, Dockerfile location, relative paths, and `.dockerignore`. If builds always run from scratch, check which instruction changed before the cache miss; running `COPY . .` too early often hurts cache efficiency. If the image is too large, check the base image, build tool packages, log files, leftover artifacts, and whether multi-stage builds are used.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common misconceptions
 
-**“Build context chính là thư mục chứa Dockerfile.”** Không nhất thiết. Context được xác định bởi đối số cuối của lệnh build; Dockerfile có thể được chọn riêng bằng `-f`.
+**"The build context is the directory containing the Dockerfile."** Not necessarily. The context is determined by the final argument of the build command; the Dockerfile can be specified separately with `-f`.
 
-**“`COPY ../file` có thể lấy file ở thư mục cha.”** Với local directory context, nguồn `COPY` phải thuộc context. Hãy chọn context có chủ đích hoặc dùng named context khi phù hợp.
+**"`COPY ../file` can pull files from the parent directory."** With a local directory context, `COPY` sources must belong to the context. Choose a deliberate context or use a named context when appropriate.
 
-**“`.dockerignore` chỉ giúp build nhanh hơn.”** Nó còn giới hạn file được cung cấp cho builder và giảm nguy cơ đưa secret hoặc dữ liệu cục bộ vào image.
+**"`.dockerignore` only makes builds faster."** It also restricts which files are supplied to the builder and reduces the risk of leaking secrets or local data into the image.
 
-**“Xóa secret ở một layer sau là đủ an toàn.”** Byte secret có thể còn trong layer trước. Không đưa secret vào context hoặc layer; dùng secret mount khi build cần credential.
+**"Deleting a secret in a later layer is secure enough."** Secret bytes can remain in earlier layers. Do not include secrets in the context or layers; use secret mounts when builds need credentials.
 
-**“`EXPOSE` tự mở cổng ra host.”** `EXPOSE` là metadata. Cần port mapping lúc chạy container hoặc cấu hình `ports` trong Compose.
+**"`EXPOSE` automatically opens ports to the host."** `EXPOSE` is metadata. Port mapping at container runtime or `ports` configuration in Compose is required.
 
-**“`CMD` và `ENTRYPOINT` có cùng vai trò.”** `ENTRYPOINT` xác định chương trình chính; `CMD` cung cấp command hoặc đối số mặc định và có thể bị thay thế khi chạy container.
+**"`CMD` and `ENTRYPOINT` have the same role."** `ENTRYPOINT` specifies the main program; `CMD` provides the default command or arguments and can be overridden when running the container.
 
-**“Multi-stage build tự động tạo image an toàn.”** Nó giúp tách công cụ build khỏi runtime, nhưng vẫn cần kiểm soát base image, user, secret, dependency và cấu hình bảo mật.
+**"Multi-stage builds automatically produce secure images."** They separate build tools from runtime, but you still must manage base images, users, secrets, dependencies, and security settings.
 
-## Kết luận
+## Conclusion
 
-Dockerfile mô tả cách tạo image thông qua các chỉ thị như `FROM`, `RUN`, `COPY`, `WORKDIR`, `ARG`, `ENV`, `USER`, `CMD` và `ENTRYPOINT`. Build context xác định tập file mà builder có thể sử dụng; đối số context trong lệnh build là gốc để phân giải nguồn `COPY` và `ADD`, còn `-f` chỉ chọn vị trí Dockerfile. `.dockerignore` giúp lọc file thừa và giảm nguy cơ đưa dữ liệu nhạy cảm vào quá trình build.
+A Dockerfile describes how to create an image through instructions like `FROM`, `RUN`, `COPY`, `WORKDIR`, `ARG`, `ENV`, `USER`, `CMD`, and `ENTRYPOINT`. The build context defines the set of files the builder can access; the context argument in the build command is the root for resolving `COPY` and `ADD` sources, whereas `-f` only selects the Dockerfile location. `.dockerignore` filters out unnecessary files and reduces the risk of exposing sensitive data during builds.
 
-Một Dockerfile dễ bảo trì cần tổ chức chỉ thị để tận dụng cache, tách build stage khỏi runtime khi phù hợp, chạy ứng dụng bằng user ít quyền và cấu hình command rõ ràng. Khi build, hãy kiểm tra context, đường dẫn nguồn và ignore rules trước; sau đó xác minh image và chạy thử bằng cấu hình thực tế. Sự phối hợp đúng giữa Dockerfile và build context tạo nền tảng cho image gọn, có thể tái lập và thuận tiện vận hành.
+A maintainable Dockerfile organizes instructions to leverage caching, separates build stages from runtime when appropriate, runs the application as a least-privilege user, and configures commands clearly. Before building, verify the context, source paths, and ignore rules; afterward, inspect the image and test it under realistic configurations. Proper coordination between the Dockerfile and build context forms the foundation for lean, reproducible, and operationally sound images.

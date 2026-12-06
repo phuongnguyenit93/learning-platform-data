@@ -1,30 +1,30 @@
-# Đặt reverse proxy để định tuyến và phục vụ nhiều thành phần bằng Docker Compose
+# Placing a Reverse Proxy to Route and Serve Multiple Components with Docker Compose
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một ứng dụng nhiều tầng thường không chỉ có một process HTTP. Người dùng cần trang giao diện, trình duyệt gọi API, hệ thống có dịch vụ báo cáo, còn API cần database lưu dữ liệu. Nếu mỗi thành phần tự publish một cổng host — giao diện ở `localhost:3000`, API ở `localhost:8000`, báo cáo ở `localhost:9000` — việc cấu hình URL, CORS, firewall và triển khai trở nên khó quản lý.
+A multi-tier application rarely has only a single HTTP process. Users need a UI page, browsers call an API, the system has a reporting service, and the API needs a database for persistence. If every component publishes its own host port—UI on `localhost:3000`, API on `localhost:8000`, reports on `localhost:9000`—managing URLs, CORS, firewalls, and deployments quickly becomes difficult.
 
-**Reverse proxy** là một thành phần đặt trước các service HTTP. Client gọi một địa chỉ đầu vào thống nhất, ví dụ `http://127.0.0.1:8080`, còn reverse proxy quyết định nên phục vụ file tĩnh hay chuyển request tới backend nào. Trong Docker Compose, reverse proxy thường là một service Nginx, Caddy hoặc Traefik, sử dụng **tên service Docker DNS** để truy cập các upstream nằm cùng network.
+A **reverse proxy** sits in front of HTTP services. Clients call one unified entry address, such as `http://127.0.0.1:8080`, and the reverse proxy decides whether to serve static files or forward the request to a specific backend. In Docker Compose, the reverse proxy is typically an Nginx, Caddy, or Traefik service using **Docker DNS service names** to reach upstreams on a shared network.
 
-Trong chương **Ứng dụng nhiều tầng** của module Docker Compose, bài này giúp bạn:
+In the **Multi-tier Applications** chapter of the Docker Compose module, this lesson helps you:
 
-1. Mô tả vai trò của reverse proxy trong kiến trúc nhiều tầng: browser → gateway → backend → database.
-2. Thiết kế **một điểm vào HTTP** cho trang tĩnh `/`, API `/api/` và dịch vụ báo cáo `/reports/`.
-3. Viết cấu hình Nginx với `location`, `proxy_pass`, `try_files`, forwarded headers, timeout và xử lý dấu `/` cuối URL.
-4. Giải thích vì sao hostname upstream là **tên service Compose**, không phải `localhost` hoặc địa chỉ IP container cố định.
-5. Tổ chức network để Nginx chỉ nhìn thấy các HTTP backend cần thiết, còn MariaDB chỉ nằm trong network dữ liệu; không publish DB ra host.
-6. Kết hợp Docker Compose `services`, `networks`, `volumes`, `secrets`, `environment`, `healthcheck` và `depends_on` trong một lab có thể dựng lại.
-7. Kiểm tra từ đầu đến cuối bằng browser/`curl`, smoke test, `nginx -t`, `docker compose config`, `ps` và `logs`.
-8. Chẩn đoán các lỗi `404`, `502 Bad Gateway`, `503`, sai base path, sai cổng, DNS, upstream bị recreate, CORS, dữ liệu DB và lỗi quyền.
-9. Nhận diện những trách nhiệm **reverse proxy không tự giải quyết**: xác thực người dùng, phân quyền SQL, mã hóa TLS, lưu dữ liệu, retry nghiệp vụ và bảo mật Docker daemon.
+1. Describe the role of a reverse proxy in a multi-tier architecture: browser → gateway → backend → database.
+2. Design a **single HTTP entry point** for static pages `/`, the API `/api/`, and the reporting service `/reports/`.
+3. Write an Nginx configuration with `location`, `proxy_pass`, `try_files`, forwarded headers, timeouts, and trailing `/` URL handling.
+4. Explain why upstream hostnames are **Compose service names**, not `localhost` or fixed container IP addresses.
+5. Organize networks so Nginx only sees the HTTP backends it needs while MariaDB sits solely on the data network; avoid publishing the DB to the host.
+6. Combine Docker Compose `services`, `networks`, `volumes`, `secrets`, `environment`, `healthcheck`, and `depends_on` in a reproducible lab.
+7. Verify end-to-end via browser/`curl`, smoke tests, `nginx -t`, `docker compose config`, `ps`, and `logs`.
+8. Diagnose `404`, `502 Bad Gateway`, `503`, wrong base path, wrong port, DNS errors, recreated upstreams, CORS, DB data, and permission errors.
+9. Identify responsibilities a **reverse proxy does not solve on its own**: user authentication, SQL authorization, TLS encryption, data persistence, business retries, and Docker daemon security.
 
-> Phạm vi thực hành: Docker Compose v2, Linux containers, Nginx, Python và MariaDB. Lab được cấu hình HTTP trên **loopback** của máy dev; đây không phải cấu hình production có TLS, authentication, rate limiting và giám sát đầy đủ. Các image dùng tag minh họa; trước khi triển khai thực tế cần xác minh, cập nhật có kiểm soát và cân nhắc pin digest.
+> Practice scope: Docker Compose v2, Linux containers, Nginx, Python, and MariaDB. The lab is configured for HTTP on **dev-machine loopback**; it is not a production setup with full TLS, authentication, rate limiting, and observability. Images use illustrative tags; before real deployments, verify versions, apply controlled updates, and consider pinning digests.
 
-## 1. Reverse proxy là gì và vì sao ứng dụng nhiều tầng cần nó?
+## 1. What Is a Reverse Proxy and Why Do Multi-Tier Apps Need It?
 
-Một **forward proxy** thường đại diện cho phía client khi đi tới nhiều dịch vụ bên ngoài. **Reverse proxy** đại diện cho phía server: client gọi gateway, gateway phục vụ nội dung hoặc chuyển tiếp request đến một upstream thích hợp. Người dùng không cần biết địa chỉ/cổng riêng của từng process backend.
+A **forward proxy** typically represents the client side when reaching external services. A **reverse proxy** represents the server side: clients call the gateway, and the gateway serves content directly or forwards requests to an appropriate upstream. Users never need to know the individual addresses or ports of backend processes.
 
-### Khi không có reverse proxy
+### Without a Reverse Proxy
 
 ~~~text
 Browser ── http://localhost:3000 ──> Frontend
@@ -33,20 +33,20 @@ Browser ── http://localhost:3000 ──> Frontend
                                       API ──> Database
 ~~~
 
-Nhược điểm thường gặp:
+Common drawbacks:
 
-- Browser cần biết nhiều host/port, dễ sai giữa dev, CI và staging.
-- Nếu frontend chạy ở một origin khác API, browser có thể áp dụng chính sách CORS.
-- Nhiều service phải publish host port không cần thiết.
-- Khó tập trung TLS, logging, giới hạn request hoặc định tuyến theo path/hostname.
-- Có thể vô tình publish một service nội bộ vốn không cần truy cập trực tiếp từ host.
+- The browser must know multiple hosts/ports, making mismatches between dev, CI, and staging likely.
+- When the frontend runs on a different origin from the API, the browser enforces CORS policies.
+- Multiple services publish unnecessary host ports.
+- It is harder to centralize TLS, logging, request limits, or path/hostname-based routing.
+- An internal service that never needs direct host access may be published by mistake.
 
-### Khi có reverse proxy
+### With a Reverse Proxy
 
 ~~~mermaid
 flowchart LR
     Browser["Browser / curl"]
-    Host["127.0.0.1:8080<br/>cổng host được publish"]
+    Host["127.0.0.1:8080<br/>published host port"]
     Gateway["gateway:80<br/>Nginx"]
     Static["Static site<br/>/usr/share/nginx/html"]
     API["api:8000<br/>Python API"]
@@ -57,29 +57,29 @@ flowchart LR
     Gateway -->|"/"| Static
     Gateway -->|"/api/*"| API
     Gateway -->|"/reports/*"| Reports
-    Reports -->|"HTTP nội bộ"| API
-    API -->|"SQL, network dữ liệu"| DB
+    Reports -->|"internal HTTP"| API
+    API -->|"SQL, data network"| DB
 ~~~
 
-Trong mô hình này, một client gọi:
+In this model, a client calls:
 
-| URL mà client thấy | Nginx xử lý | Đích thực tế |
+| URL seen by client | How Nginx handles it | Actual target |
 |---|---|---|
-| `GET /` | Phục vụ file tĩnh | `site/index.html` gắn vào Nginx. |
-| `GET /api/orders` | Reverse proxy đến API | `GET http://api:8000/orders`. |
-| `POST /api/orders` | Chuyển HTTP method/body | `POST http://api:8000/orders`. |
-| `GET /reports/summary` | Reverse proxy đến Reports | `GET http://reports:9000/summary`. |
-| `GET /assets/logo.svg` | Phục vụ file tĩnh nếu tồn tại | `site/assets/logo.svg`; thiếu thì 404. |
+| `GET /` | Serves static file | `site/index.html` mounted into Nginx. |
+| `GET /api/orders` | Reverse-proxies to API | `GET http://api:8000/orders`. |
+| `POST /api/orders` | Forwards HTTP method/body | `POST http://api:8000/orders`. |
+| `GET /reports/summary` | Reverse-proxies to Reports | `GET http://reports:9000/summary`. |
+| `GET /assets/logo.svg` | Serves static file if present | `site/assets/logo.svg`; 404 if missing. |
 
-**Một điểm vào không có nghĩa một container làm mọi việc.** Nginx giữ vai trò HTTP entrypoint; ứng dụng API vẫn xử lý nghiệp vụ; Reports có trách nhiệm tổng hợp; database quản lý dữ liệu và transaction.
+**One entry point does not mean one container does everything.** Nginx acts as the HTTP entry point; the API application handles business logic; Reports aggregates summaries; the database manages data and transactions.
 
-## 2. Quy tắc định tuyến: path, upstream và tên service
+## 2. Routing Rules: Path, Upstream, and Service Name
 
-Trong Docker Compose, tên service là địa chỉ logic được Docker DNS cung cấp trong **network chung**. Nếu Nginx và API cùng nối vào `app_net`, Nginx có thể gọi `http://api:8000`. `8000` là cổng **bên trong container API**, không phải host port 8080.
+In Docker Compose, a service name is a logical address provided by Docker DNS within a **shared network**. If Nginx and the API both connect to `app_net`, Nginx can call `http://api:8000`. `8000` is the port **inside the API container**, not host port 8080.
 
-### Không dùng `localhost` của gateway để tìm API
+### Do Not Use the Gateway's `localhost` to Find the API
 
-Cấu hình sai:
+Wrong configuration:
 
 ~~~nginx
 location /api/ {
@@ -87,29 +87,9 @@ location /api/ {
 }
 ~~~
 
-Ở đây `localhost` trỏ về **container gateway đang chạy Nginx**, không trỏ tới container API. Nếu Nginx không có tiến trình nào lắng nghe cổng 8000, request có thể nhận `502 Bad Gateway`.
+Here `localhost` refers to the **gateway container running Nginx**, not the API container. If nothing inside Nginx listens on port 8000, requests receive `502 Bad Gateway`.
 
-Cấu hình đúng về nguyên tắc:
-
-~~~nginx
-location /api/ {
-    proxy_pass http://api:8000/;
-}
-~~~
-
-Điều kiện: service `api` phải tồn tại, sẵn sàng lắng nghe `0.0.0.0:8000` trong container và **cùng network phù hợp** với gateway.
-
-### Không dựa vào IP container cố định
-
-Một container có thể đổi IP sau khi bị recreate. Compose cho phép service được tìm theo tên logic trong network tương ứng. Thay vì ghi IP như `172.20.0.5` trong config Nginx, dùng hostname `api`.
-
-Tuy nhiên, **Docker DNS có thể cập nhật IP mà tiến trình Nginx vẫn giữ địa chỉ upstream đã phân giải từ lúc tải config**. Vì thế DNS service name giúp tránh hard-code IP trong file cấu hình, nhưng bạn vẫn cần thiết kế việc Nginx re-resolve/reload khi upstream được recreate. Phần xử lý sẽ được phân tích riêng ở cuối bài.
-
-## 3. Dấu `/` cuối `location` và `proxy_pass` quyết định URL backend
-
-Đây là một nguồn lỗi phổ biến khi reverse proxy một API dưới tiền tố `/api/`.
-
-### Trường hợp dùng trong lab
+Correct configuration in principle:
 
 ~~~nginx
 location /api/ {
@@ -117,7 +97,27 @@ location /api/ {
 }
 ~~~
 
-Với dạng trên, Nginx thay phần path khớp `/api/` bằng `/` của `proxy_pass`:
+Requirements: the `api` service must exist, listen on `0.0.0.0:8000` inside its container, and **share the appropriate network** with `gateway`.
+
+### Do Not Rely on Fixed Container IPs
+
+A container's IP can change when recreated. Compose lets services find each other by logical name on the shared network. Instead of writing an IP like `172.20.0.5` in the Nginx config, use the hostname `api`.
+
+However, **Docker DNS may update the IP while the Nginx process continues holding the upstream address resolved when loading its config**. Thus service-name DNS avoids hardcoding IPs in config files, yet you still need a strategy for Nginx to re-resolve or reload when an upstream is recreated. We will examine this specifically near the end of the lesson.
+
+## 3. Trailing `/` in `location` and `proxy_pass` Determines the Backend URL
+
+This is a common source of bugs when reverse-proxying an API under an `/api/` prefix.
+
+### Case Used in the Lab
+
+~~~nginx
+location /api/ {
+    proxy_pass http://api:8000/;
+}
+~~~
+
+With this syntax, Nginx replaces the matched `/api/` prefix with the `/` in `proxy_pass`:
 
 ~~~text
 Client:  GET /api/orders
@@ -126,9 +126,9 @@ Client:  GET /api/orders
 Backend: GET /orders
 ~~~
 
-Vì backend trong lab **định nghĩa route `/orders`**, đây là cấu hình mong muốn.
+Because the lab backend **defines the `/orders` route**, this is the desired behavior.
 
-### Trường hợp thiếu dấu `/` sau upstream
+### Case Missing the Trailing `/` After the Upstream
 
 ~~~nginx
 location /api/ {
@@ -136,19 +136,19 @@ location /api/ {
 }
 ~~~
 
-Khi `proxy_pass` không có URI/path đi kèm, Nginx thường chuyển tiếp request URI đến upstream thay vì bỏ prefix theo cách trên. Với `GET /api/orders`, backend có thể nhận `/api/orders` và trả `404` nếu code chỉ có route `/orders`.
+When `proxy_pass` has no URI/path attached, Nginx normally forwards the original request URI without stripping the prefix. With `GET /api/orders`, the backend receives `/api/orders` and returns `404` if its code only handles `/orders`.
 
-| Khai báo trong Nginx | URL client | Path upstream thường nhận |
+| Nginx declaration | Client URL | Path upstream typically receives |
 |---|---|---|
 | `location /api/` + `proxy_pass http://api:8000/;` | `/api/orders` | `/orders` |
 | `location /api/` + `proxy_pass http://api:8000;` | `/api/orders` | `/api/orders` |
 | `location /reports/` + `proxy_pass http://reports:9000/;` | `/reports/summary` | `/summary` |
 
-Quy tắc thực tế của Nginx còn phụ thuộc việc có rewrite, regex location hoặc biến trong `proxy_pass`. Không nên áp dụng bảng này một cách máy móc cho cấu hình phức tạp hơn. Khi thay đổi route, hãy kiểm tra request thật và log của upstream.
+Actual Nginx behavior also depends on rewrites, regex locations, or variables inside `proxy_pass`. Do not apply this table blindly to more complex configurations. Whenever changing routes, test real requests and inspect upstream logs.
 
-### Xử lý client truy cập đúng `/api` hoặc `/reports`
+### Handling Exact `/api` or `/reports` Requests
 
-Location `/api/` chỉ rõ tiền tố có slash. Để tránh mơ hồ, lab có redirect riêng:
+`location /api/` explicitly matches a prefix ending with a slash. To avoid ambiguity, the lab includes exact redirects:
 
 ~~~nginx
 location = /api {
@@ -160,27 +160,27 @@ location = /reports {
 }
 ~~~
 
-`308` giữ method/body theo ngữ nghĩa HTTP của redirect tốt hơn so với một số client gặp redirect chuyển POST thành GET. Dù vậy, API client vẫn nên sử dụng **đường dẫn chuẩn** thay vì dựa vào redirect để sửa request.
+`308` preserves the HTTP method/body better than redirects that some clients convert from POST to GET. Even so, API clients should still use the **canonical path** rather than relying on redirects to fix requests.
 
-## 4. Sơ đồ network và giới hạn quyền giữa các tầng
+## 4. Network Diagram and Tier Privilege Boundaries
 
-Stack lab có hai network:
+The lab stack has two networks:
 
 ~~~mermaid
 flowchart TB
     Client["Host/browser<br/>127.0.0.1:8080"]
-    subgraph AppNet["app_net — mạng HTTP nội bộ"]
+    subgraph AppNet["app_net — internal HTTP network"]
       Gateway["gateway<br/>Nginx :80"]
       API["api<br/>Python :8000"]
       Reports["reports<br/>Python :9000"]
-      Smoke["smoke<br/>profile tests"]
+      Smoke["smoke<br/>tests profile"]
     end
     subgraph DataNet["data_net — internal: true"]
-      APIDB["api<br/>cùng service"]
+      APIDB["api<br/>same service"]
       DB["db<br/>MariaDB :3306"]
     end
 
-    Client -->|"ports chỉ tại gateway"| Gateway
+    Client -->|"ports only on gateway"| Gateway
     Gateway --> API
     Gateway --> Reports
     Smoke --> Gateway
@@ -189,37 +189,37 @@ flowchart TB
     APIDB --> DB
 ~~~
 
-**API là cùng một container nối hai network**, dù sơ đồ vẽ hai nút để dễ nhìn. Nginx và Reports chỉ nối `app_net`; database chỉ nối `data_net` và không publish host port. Reports phải gọi API để lấy dữ liệu tổng hợp, không có lý do nhận mật khẩu SQL.
+**`api` is a single container connected to two networks**, even though the diagram draws two nodes for clarity. Nginx and Reports connect only to `app_net`; the database connects only to `data_net` and publishes no host port. Reports must call the API for aggregated data and has no reason to receive SQL passwords.
 
-Các ranh giới cần giữ rõ:
+Boundaries to keep clear:
 
-- **`ports`**: publish một container port ra địa chỉ host. Chỉ gateway có `ports` trong lab.
-- **`networks`**: cho các service chia sẻ đường giao tiếp và DNS nội bộ. Không tạo quyền ứng dụng hoặc chứng nhận an toàn.
-- **`internal: true`**: có thể hạn chế kết nối ra ngoài từ network `data_net` theo cơ chế Docker, nhưng **không phải firewall toàn năng** hay biện pháp chống người có quyền quản trị Docker.
-- **`secrets`**: cấp credential SQL cho API/DB; Nginx và Reports **không nhận** secret database.
-- **`volumes`**: giữ dữ liệu MariaDB bền vững; khác với cấp secret và không tự thay backup.
-- **`healthcheck` và `depends_on`**: điều phối trạng thái sẵn sàng khi khởi động; không đảm bảo các kết nối hoặc truy vấn sẽ luôn thành công về sau.
+- **`ports`**: publishes a container port to a host address. Only `gateway` uses `ports` in the lab.
+- **`networks`**: lets services share communication paths and internal DNS. Does not grant application-level permissions or security certification.
+- **`internal: true`**: restricts external connectivity from `data_net` via Docker's mechanism, but is **not an all-powerful firewall** or defense against anyone with Docker administrative access.
+- **`secrets`**: provides SQL credentials to `api`/`db`; Nginx and Reports **do not receive** database secrets.
+- **`volumes`**: persists MariaDB data; distinct from secret provisioning and not a substitute for backups.
+- **`healthcheck` and `depends_on`**: coordinate readiness at startup; they do not guarantee connections or queries succeed indefinitely afterward.
 
-### Vì sao không publish DB port?
+### Why Not Publish the DB Port?
 
-Browser không cần nói chuyện với MariaDB. API kết nối bằng `db:3306` trên `data_net`. Thêm `ports: ["3306:3306"]` vào DB chỉ để Nginx hoạt động là sai nhu cầu, tăng bề mặt tiếp xúc và dễ gây xung đột port host.
+Browsers have no need to talk to MariaDB. The API connects via `db:3306` on `data_net`. Adding `ports: ["3306:3306"]` to the DB just to make Nginx work solves the wrong problem, increases attack surface, and invites host port conflicts.
 
-Nếu người quản trị cần truy cập DB trong môi trường khác, phải thiết kế đường quản trị riêng, xác thực SQL, quyền tối thiểu, network policy và audit phù hợp; không dùng port công cộng mặc định.
+If an administrator needs DB access in another environment, design a dedicated administrative path with SQL authentication, least privilege, network policies, and auditing—never leave a public port open by default.
 
-## 5. Lab hoàn chỉnh: Nginx + trang tĩnh + API + Reports + MariaDB
+## 5. Complete Lab: Nginx + Static Site + API + Reports + MariaDB
 
-Bài lab này phục vụ nhiều thành phần qua **một gateway HTTP duy nhất**:
+This lab serves multiple components through a **single HTTP gateway**:
 
-- Trang HTML được Nginx phục vụ từ thư mục `site`.
-- API Python cung cấp `GET /orders`, `POST /orders`, `GET /healthz` và thực sự truy vấn MariaDB.
-- Reports Python gọi API qua `http://api:8000/orders` để tổng hợp số đơn theo trạng thái.
-- MariaDB khởi tạo bảng và dữ liệu demo trong **volume mới**.
-- Một job `smoke` có profile `tests` gọi **gateway** và kiểm tra các đường đi thật.
-- Secret được cấp cho API và DB theo nhu cầu; không để mật khẩu trong YAML.
+- An HTML page served by Nginx from the `site` directory.
+- A Python API providing `GET /orders`, `POST /orders`, `GET /healthz` and running real queries against MariaDB.
+- Python Reports calling the API via `http://api:8000/orders` to summarize order counts by status.
+- MariaDB initializing tables and seed data in a **fresh volume**.
+- A `smoke` job in profile `tests` calling the **gateway** and verifying real end-to-end paths.
+- Secrets provided to `api` and `db` as needed; no passwords placed in YAML.
 
-Không cần cài Python hoặc MariaDB trên host để chạy các container; cần Docker Engine/Compose, khả năng pull image và một công cụ tạo file.
+You do not need Python or MariaDB installed on the host to run the containers; you need Docker Engine/Compose, image pull access, and a tool to create files.
 
-### 5.1. Cấu trúc project
+### 5.1. Project Structure
 
 ~~~text
 multi-tier-proxy-lab/
@@ -244,9 +244,9 @@ multi-tier-proxy-lab/
     └── db_root_password.txt
 ~~~
 
-### 5.2. Chuẩn bị file secrets
+### 5.2. Preparing Secret Files
 
-Ví dụ Bash trên Linux/macOS/WSL với OpenSSL:
+Bash example on Linux/macOS/WSL using OpenSSL:
 
 ~~~bash
 mkdir -p nginx site api reports db/init secrets
@@ -255,9 +255,9 @@ openssl rand -hex 24 > secrets/db_password.txt
 openssl rand -hex 24 > secrets/db_root_password.txt
 ~~~
 
-Trên Windows/PowerShell, tạo hai file UTF-8 chứa giá trị ngẫu nhiên riêng bằng công cụ quản lý secrets phù hợp và thiết lập ACL để không lộ với người không liên quan. Không dùng password demo cố định để triển khai ra internet.
+On Windows/PowerShell, create two UTF-8 files containing separate random values with an appropriate secret tool and set ACLs so unauthorized users cannot read them. Never deploy fixed demo passwords to the Internet.
 
-Tạo `.gitignore`:
+Create `.gitignore`:
 
 ~~~gitignore
 secrets/
@@ -266,17 +266,17 @@ __pycache__/
 *.pyc
 ~~~
 
-Và `.env` chỉ chứa giá trị không nhạy cảm:
+And `.env` containing only non-sensitive values:
 
 ~~~dotenv
 WEB_PORT=8080
 ~~~
 
-`.gitignore` không mã hóa file và không thu hồi mật khẩu đã từng commit. Đối với dự án thật, kiểm soát secret source/CI, rotate và audit theo quy trình riêng.
+`.gitignore` does not encrypt files and does not revoke passwords that were previously committed. For real projects, control secret sources/CI, rotate credentials, and audit via dedicated processes.
 
-## 6. Cấu hình Nginx gateway
+## 6. Nginx Gateway Configuration
 
-### 6.1. File `nginx/default.conf`
+### 6.1. `nginx/default.conf`
 
 ~~~nginx
 server {
@@ -286,12 +286,12 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
-    # Không nhập nhằng /api với /api/.
+    # Avoid ambiguity between /api and /api/.
     location = /api {
         return 308 /api/;
     }
 
-    # /api/orders ở client trở thành /orders tại Python API.
+    # Client /api/orders becomes /orders at the Python API.
     location /api/ {
         proxy_pass http://api:8000/;
         proxy_http_version 1.1;
@@ -309,7 +309,7 @@ server {
         return 308 /reports/;
     }
 
-    # /reports/summary trở thành /summary tại Reports.
+    # /reports/summary becomes /summary at Reports.
     location /reports/ {
         proxy_pass http://reports:9000/;
         proxy_http_version 1.1;
@@ -323,35 +323,35 @@ server {
         proxy_read_timeout 15s;
     }
 
-    # File asset không tồn tại phải trả 404, không trả nhầm HTML.
+    # Missing asset files must return 404, not HTML by mistake.
     location /assets/ {
         try_files $uri =404;
         expires 1h;
     }
 
-    # Trang chủ và fallback cho những đường frontend client-side.
+    # Homepage and fallback for client-side frontend routes.
     location / {
         try_files $uri $uri/ /index.html;
     }
 }
 ~~~
 
-Một vài lựa chọn quan trọng:
+Key design choices:
 
-- `root` và `try_files` cho phép Nginx **phục vụ file tĩnh trực tiếp** mà không cần một frontend development server.
-- Hai prefix `/api/` và `/reports/` đứng riêng để request API không rơi vào fallback HTML.
-- `proxy_pass http://api:8000/;` và `proxy_pass http://reports:9000/;` dùng hostname Compose nội bộ và path thay thế phù hợp backend.
-- `proxy_set_header Host` và `X-Forwarded-*` truyền một số thông tin về request gốc. Backend phải có quy tắc **tin cậy proxy nào** nếu dùng các header đó để suy ra IP, HTTPS hoặc quyền người dùng.
-- `proxy_connect_timeout` giới hạn thời gian thiết lập kết nối upstream; `proxy_read_timeout` giới hạn thời gian chờ giữa các lần đọc response theo ngữ nghĩa Nginx. Chúng không phải thời gian chờ tổng cho toàn bộ một HTTP request.
-- `/assets/` trả `404` khi thiếu file; không phục vụ nhầm `index.html` với Content-Type/ý nghĩa không đúng.
+- `root` and `try_files` allow Nginx to **serve static files directly** without needing a frontend development server.
+- `/api/` and `/reports/` have separate prefix blocks so API requests do not fall through to HTML fallback.
+- `proxy_pass http://api:8000/;` and `proxy_pass http://reports:9000/;` use internal Compose hostnames and rewrite paths to match the backends.
+- `proxy_set_header Host` and `X-Forwarded-*` pass request origin metadata. Backends must configure **which proxies are trusted** before using those headers for client IPs, HTTPS detection, or authorization.
+- `proxy_connect_timeout` bounds upstream connection setup; `proxy_read_timeout` bounds the wait between successive reads from the response per Nginx semantics. They are not a single total timeout for an entire HTTP request.
+- `/assets/` returns `404` when a file is missing rather than serving `index.html` with the wrong `Content-Type` and meaning.
 
-Vì đây là local lab, Nginx chỉ lắng nghe HTTP port 80 **bên trong** container; mapping Compose sẽ giới hạn cổng host tại `127.0.0.1`. Production thường cần TLS, chứng chỉ được quản lý an toàn, redirect HTTP→HTTPS và cấu hình proxy trước gateway nếu có cloud load balancer.
+Because this is a local lab, Nginx listens on HTTP port 80 **inside** the container; the Compose port mapping binds the host port to `127.0.0.1`. Production normally requires TLS, safely managed certificates, HTTP→HTTPS redirects, and proxy configuration behind any cloud load balancer.
 
-### 6.2. File `site/index.html`
+### 6.2. `site/index.html`
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -365,12 +365,12 @@ Vì đây là local lab, Nginx chỉ lắng nghe HTTP port 80 **bên trong** con
 </head>
 <body>
   <h1>Compose multi-tier</h1>
-  <p>Một điểm vào Nginx cho trang tĩnh, API và báo cáo.</p>
-  <button id="refresh" type="button">Tải lại dữ liệu</button>
-  <h2>Đơn hàng qua /api/orders</h2>
-  <pre id="orders">Đang tải...</pre>
-  <h2>Báo cáo qua /reports/summary</h2>
-  <pre id="summary">Đang tải...</pre>
+  <p>A single Nginx entry point for static pages, API, and reports.</p>
+  <button id="refresh" type="button">Reload data</button>
+  <h2>Orders via /api/orders</h2>
+  <pre id="orders">Loading...</pre>
+  <h2>Report via /reports/summary</h2>
+  <pre id="summary">Loading...</pre>
 
   <script>
     async function getJson(path) {
@@ -391,7 +391,7 @@ Vì đây là local lab, Nginx chỉ lắng nghe HTTP port 80 **bên trong** con
           const data = await getJson(path);
           element.textContent = JSON.stringify(data, null, 2);
         } catch (error) {
-          element.textContent = "Lỗi: " + error.message;
+          element.textContent = "Error: " + error.message;
         }
       }
     }
@@ -403,11 +403,11 @@ Vì đây là local lab, Nginx chỉ lắng nghe HTTP port 80 **bên trong** con
 </html>
 ~~~
 
-Ở đây, JavaScript gọi **đường dẫn tương đối theo origin hiện tại**: `/api/orders` và `/reports/summary`. Vì browser cũng tải `/` từ cùng scheme/host/port, lab không cần thiết lập CORS riêng cho hai API.
+Here, JavaScript calls **paths relative to the current origin**: `/api/orders` and `/reports/summary`. Because the browser also loads `/` from the same scheme/host/port, the lab needs no custom CORS rules for these two endpoints.
 
-Mã sử dụng `textContent` để hiển thị JSON, không chèn chuỗi nhận từ backend bằng `innerHTML`. Đây là cách giảm rủi ro XSS cho ví dụ đơn giản, nhưng **không biến một ứng dụng không có xác thực thành an toàn**.
+The code uses `textContent` to render JSON rather than injecting backend strings via `innerHTML`. This reduces XSS risk in a simple example, though it **does not make an unauthenticated application secure**.
 
-## 7. Python API thực hiện truy vấn MariaDB thật
+## 7. Python API Running Real MariaDB Queries
 
 ### 7.1. `api/requirements.txt`
 
@@ -415,7 +415,7 @@ Mã sử dụng `textContent` để hiển thị JSON, không chèn chuỗi nh�
 PyMySQL==1.1.1
 ~~~
 
-`PyMySQL` là driver Python để kết nối MariaDB/MySQL. Việc pin một package trực tiếp giúp lab rõ ràng, nhưng chưa phải lockfile đầy đủ/hashes hoặc pin base image digest để đạt tái hiện bit-for-bit trong môi trường sản xuất.
+`PyMySQL` is a Python driver for MariaDB/MySQL. Pinning one package keeps the lab predictable, though it is not a full lockfile with hashes or pinned base-image digests for bit-for-bit production reproducibility.
 
 ### 7.2. `api/Dockerfile`
 
@@ -435,7 +435,7 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-Chúng ta `COPY` requirements trước mã nguồn để build cache có thể giữ bước cài dependency nếu chỉ sửa `app.py`. `EXPOSE` là metadata về cổng trong image, **không publish** cổng đó ra host.
+We `COPY` requirements before source code so build caching preserves the dependency installation layer if only `app.py` changes. `EXPOSE` is image port metadata and **does not publish** the port to the host.
 
 ### 7.3. `api/app.py`
 
@@ -486,7 +486,7 @@ def check_db():
     conn = open_db()
     try:
         with conn.cursor() as cursor:
-            # Kiểm tra cả schema demo, không chỉ cổng TCP DB.
+            # Verify the demo schema as well, not just the DB TCP port.
             cursor.execute("SELECT COUNT(*) AS total FROM orders")
             return cursor.fetchone()["total"]
     finally:
@@ -565,20 +565,20 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- API lắng nghe `0.0.0.0:8000` để Nginx trong container khác truy cập được. Nếu API chỉ bind `127.0.0.1:8000` bên trong chính container, gateway thường không thể kết nối qua network Compose.
-- `DB_HOST=db` là tên service MariaDB ở `data_net`. API kết nối bằng Docker DNS; không dùng host port hoặc IP container cố định.
-- `DB_PASSWORD_FILE` chỉ chứa **đường dẫn secret mount**, không phải password plaintext. API chủ động đọc file; Compose không tự chuyển `_FILE` thành nội dung credential cho mọi ứng dụng.
-- `GET /healthz` thực hiện `SELECT COUNT(*) FROM orders`. Vì vậy healthcheck API chỉ pass khi database nhận kết nối với đúng user và bảng demo đã tồn tại. Healthcheck DB riêng chỉ đo readiness theo script MariaDB; API readiness kiểm tra điều kiện của chính API.
-- `INSERT` sử dụng placeholder SQL `%s` với parameters riêng, tránh nối item không đáng tin trực tiếp vào câu SQL.
-- `POST /orders` cố ý **không có authentication** trong lab. Chỉ dùng cục bộ với dữ liệu demo; API nhận thao tác ghi trong production cần xác thực/phân quyền, giới hạn request, kiểm soát input, log và bảo vệ CSRF phù hợp kiến trúc.
-- Mỗi request trong ví dụ mở/đóng connection để dễ hiểu; production có thể dùng connection pool, framework server, graceful shutdown, transaction và observability phù hợp.
-- Secret được đọc một lần khi process bắt đầu; khi rotate credential phải cập nhật DB và khởi động/reload consumer một cách có kiểm soát, không chỉ sửa file secret.
+- The API listens on `0.0.0.0:8000` so Nginx in another container can reach it. If the API only binds `127.0.0.1:8000` inside its own container, the gateway cannot connect over the Compose network.
+- `DB_HOST=db` is the MariaDB service name on `data_net`. The API connects via Docker DNS—no host port or fixed container IP.
+- `DB_PASSWORD_FILE` holds only the **mounted secret path**, not the plaintext password. The API reads the file explicitly; Compose does not automatically convert `_FILE` into credential contents for every app.
+- `GET /healthz` executes `SELECT COUNT(*) FROM orders`. Thus the API healthcheck only passes when the DB accepts connections with the right user and the demo table exists. The DB's own healthcheck only measures readiness per MariaDB's script; API readiness checks the API's own conditions.
+- `INSERT` uses SQL `%s` placeholders with separate parameters instead of concatenating untrusted `item` values directly into SQL.
+- `POST /orders` intentionally **has no authentication** in the lab. Use locally with demo data only; write endpoints in production need auth/authorization, request limits, input validation, logging, and CSRF protections appropriate to the architecture.
+- Each request opens and closes a connection for simplicity; production should use connection pooling, a production server framework, graceful shutdown, transactions, and proper observability.
+- The secret is read once at process startup; rotating credentials requires updating the DB and restarting/reloading consumers in a controlled sequence, not just editing the secret file.
 
-## 8. Service Reports chỉ gọi API, không truy vấn SQL
+## 8. Reports Service Calls the API Only, Never SQL
 
-Service Reports minh họa một tầng khác: nó tạo báo cáo từ **hợp đồng HTTP nội bộ của API**, thay vì tự nhận quyền truy cập MariaDB.
+The Reports service illustrates another tier: it generates summaries from the **API's internal HTTP contract**, rather than getting direct MariaDB access.
 
 ### 8.1. `reports/app.py`
 
@@ -639,16 +639,16 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 9000), Handler).serve_forever()
 ~~~
 
-Reports nhận `API_BASE=http://api:8000` từ environment runtime. Nó **không cần** `DB_HOST`, `db_password` hoặc network `data_net`.
+Reports receives `API_BASE=http://api:8000` from runtime environment variables. It **does not need** `DB_HOST`, `db_password`, or `data_net`.
 
-Phân biệt hai phép kiểm tra:
+Distinguish the two checks:
 
-- `GET /healthz` của Reports chỉ chứng minh **HTTP process của Reports còn phục vụ** (liveness nông), chưa kiểm tra được API.
-- `GET /summary` mới gọi API để tổng hợp. Nếu API/DB hỏng, Reports có thể vẫn healthy nhưng `/summary` trả 503. Smoke test sẽ kiểm tra luồng **gateway → Reports → API → DB** thay vì chỉ tin health status.
+- Reports' `GET /healthz` only proves the **Reports HTTP process is serving** (shallow liveness), not whether the API is reachable.
+- `GET /summary` calls the API to aggregate orders. If API/DB fails, Reports may remain healthy while `/summary` returns 503. Our smoke test verifies the **gateway → Reports → API → DB** path instead of trusting health status alone.
 
-## 9. MariaDB seed và dữ liệu bền vững
+## 9. MariaDB Seed and Persistent Data
 
-### 9.1. File `db/init/01-seed.sql`
+### 9.1. `db/init/01-seed.sql`
 
 ~~~sql
 CREATE DATABASE IF NOT EXISTS app;
@@ -665,16 +665,16 @@ INSERT INTO orders (item, status) VALUES
     ('Keyboard', 'done');
 ~~~
 
-Docker image MariaDB chính thức sử dụng cơ chế xử lý file trong `/docker-entrypoint-initdb.d/` khi **khởi tạo datadir mới theo cơ chế entrypoint**. Điều quan trọng:
+The official MariaDB Docker image processes files in `/docker-entrypoint-initdb.d/` when **initializing a fresh datadir per its entrypoint behavior**. Key points:
 
-- Script khởi tạo bảng và dữ liệu demo trên volume rỗng.
-- Nếu volume DB **đã có dữ liệu từ lần chạy trước**, việc sửa `01-seed.sql` hoặc restart container thường **không khiến seed script tự chạy lại**.
-- Không dựa vào seed script như cơ chế migration database production. Dùng migration tool và quy trình schema version/rollback riêng.
-- Lệnh `docker compose down -v` có thể xóa volume và khiến DB khởi tạo lại từ đầu khi `up`, nhưng **đó là xóa dữ liệu**, chỉ được làm với lab disposable đã xác nhận.
+- The script initializes the table and demo rows on an empty volume.
+- Once the DB volume **already holds data from a prior run**, editing `01-seed.sql` or restarting the container **will not re-run the seed script**.
+- Never rely on seed scripts as a production database migration mechanism. Use dedicated migration tools and schema versioning/rollback procedures.
+- `docker compose down -v` removes the volume and causes the DB to re-initialize from scratch on the next `up`, but **that deletes data** and must only be done on confirmed disposable labs.
 
-Dữ liệu DB nằm tại `/var/lib/mysql` trong named volume. File seed SQL nằm trên host và mount read-only vào container DB; nó không phải nơi lưu dữ liệu giao dịch lâu dài.
+DB data lives at `/var/lib/mysql` in a named volume. The SQL seed file sits on the host and is mounted read-only into the DB container; it is not where ongoing transactional data is stored.
 
-## 10. File `compose.yaml` đầy đủ
+## 10. Complete `compose.yaml`
 
 ~~~yaml
 name: multi-tier-proxy-lab
@@ -821,19 +821,19 @@ secrets:
     file: ./secrets/db_root_password.txt
 ~~~
 
-### Đọc cấu hình theo trách nhiệm
+### Reading the Configuration by Responsibility
 
-| Thành phần | Network | Có host `ports`? | Secret grant | Dữ liệu/health |
+| Component | Networks | Has host `ports`? | Secret grants | Data/health |
 |---|---|---|---|---|
-| `gateway` | `app_net` | Có, `127.0.0.1:8080 → :80` | Không | Static files + config mount read-only; healthcheck GET `/`. |
-| `api` | `app_net` và `data_net` | Không | `db_password` | SQL trên DB; healthcheck truy vấn bảng orders. |
-| `reports` | `app_net` | Không | Không | Gọi API HTTP; healthcheck process HTTP riêng. |
-| `db` | `data_net` (internal) | Không | `db_password` và `db_root_password` | Named volume `db_data`; healthcheck MariaDB. |
-| `smoke` | `app_net` | Không | Không | Job kiểm tra gateway, API và Reports khi được yêu cầu. |
+| `gateway` | `app_net` | Yes, `127.0.0.1:8080 → :80` | None | Static files + read-only config mount; healthcheck GET `/`. |
+| `api` | `app_net` and `data_net` | No | `db_password` | SQL against DB; healthcheck queries `orders` table. |
+| `reports` | `app_net` | No | None | Calls API HTTP; separate HTTP process healthcheck. |
+| `db` | `data_net` (internal) | No | `db_password` and `db_root_password` | Named volume `db_data`; MariaDB healthcheck. |
+| `smoke` | `app_net` | No | None | On-demand job testing gateway, API, and Reports. |
 
-**Không cần `ports` tại API, Reports hoặc DB.** Các container cùng network truy cập trực tiếp **container port**. `EXPOSE` hay `expose` cũng không bắt buộc để service liên lạc qua user-defined network; chúng chủ yếu mô tả cổng và không tương đương publish host port.
+**API, Reports, and DB need no `ports`.** Containers on the same network reach **container ports** directly. `EXPOSE` or `expose` is also unnecessary for services to communicate over user-defined networks; they mainly document ports and do not publish host ports.
 
-### Thứ tự phụ thuộc
+### Dependency Order
 
 ~~~mermaid
 flowchart TD
@@ -849,32 +849,32 @@ flowchart TD
     Gateway -->|"service_healthy"| Smoke
 ~~~
 
-`depends_on` giúp điều phối **thời điểm startup**, không tự sửa mọi kết nối sau khi container bị recreate hoặc dependency crash. Code ứng dụng thực tế cần retry/reconnect, và gateway cần cách cập nhật upstream DNS khi endpoint thay đổi.
+`depends_on` orders **startup**, and does not automatically fix connections if containers are recreated or a dependency crashes later. Real application code needs retries/reconnection, and the gateway needs a way to refresh upstream DNS when endpoints change.
 
-## 11. Dựng stack và kiểm tra từng tầng
+## 11. Bringing Up the Stack and Verifying Each Tier
 
-### 11.1. Kiểm tra trước khi chạy
+### 11.1. Pre-Run Checks
 
-Từ thư mục `multi-tier-proxy-lab`:
+From `multi-tier-proxy-lab`:
 
 ~~~bash
 docker compose version
-docker compose config -q
+docker compose config --quiet
 docker compose config
 docker compose config --services
 ~~~
 
-Trong output hiệu lực, xác nhận:
+In the rendered output, confirm:
 
-- Host mapping chỉ có tại `gateway`.
-- `api` nằm trên cả `app_net` và `data_net`; `db` chỉ trên `data_net`.
-- `db_password` chỉ được cấp cho API và DB; root password chỉ cho DB.
-- `proxy_pass` **không phải nội dung của `docker compose config`** vì nằm trong file Nginx mount; cần kiểm tra file riêng bằng `nginx -t` sau khi container có thể chạy.
-- Biến `WEB_PORT` được nội suy đúng theo `.env`/shell.
+- Host port mapping exists only on `gateway`.
+- `api` is on both `app_net` and `data_net`; `db` is only on `data_net`.
+- `db_password` is granted only to `api` and `db`; root password only to `db`.
+- `proxy_pass` **is not part of `docker compose config`** because it lives in the mounted Nginx file; check that separately with `nginx -t` once the container runs.
+- `WEB_PORT` interpolates properly from `.env`/shell.
 
-Lưu ý lệnh `config` có thể hiện những environment/args đã nội suy của project; đừng đưa output chứa credential lên log công khai trong hệ thống thật.
+Note that `config` displays interpolated environment/args for the project; never send output containing credentials to public logs in real systems.
 
-### 11.2. Khởi động
+### 11.2. Starting Up
 
 ~~~bash
 docker compose up -d --build
@@ -882,40 +882,40 @@ docker compose ps -a
 docker compose logs --tail=100 db api reports gateway
 ~~~
 
-Với volume MariaDB mới, giai đoạn khởi tạo database và seed có thể mất thời gian. Dựa vào healthcheck và logs thay vì chỉ ngủ một khoảng `sleep 30` cố định.
+With a fresh MariaDB volume, database initialization and seeding take some time. Rely on healthchecks and logs instead of blindly running `sleep 30`.
 
-Một diễn tiến hợp lý:
+Expected progression:
 
-1. Compose tạo network, volume và các container phụ thuộc.
-2. MariaDB khởi tạo datadir, account `app`, database và chạy `01-seed.sql` khi volume rỗng.
-3. API được khởi động sau khi DB healthy; chính healthcheck API thử SQL đọc bảng `orders`.
-4. Reports khởi động sau khi API healthy; Reports healthcheck xác nhận HTTP process của nó.
-5. Nginx gateway khởi động khi API/Reports đã đạt điều kiện; Nginx đọc config và phân giải upstream qua `app_net`.
-6. Service `smoke` chưa chạy bởi vì nó thuộc profile `tests`.
+1. Compose creates networks, volume, and dependent containers.
+2. MariaDB initializes its datadir, `app` account, database, and runs `01-seed.sql` because the volume is empty.
+3. `api` starts once `db` is healthy; the API healthcheck queries the `orders` table.
+4. `reports` starts once `api` is healthy; Reports' healthcheck verifies its HTTP process.
+5. Nginx `gateway` starts once `api`/`reports` meet their conditions; Nginx loads its config and resolves upstreams over `app_net`.
+6. `smoke` has not started because it belongs to profile `tests`.
 
-`docker compose up -d` thành công không chứng minh toàn bộ luồng trình duyệt đúng; hãy thực hiện các phép thử HTTP phía sau.
+`docker compose up -d` succeeding does not prove the entire browser flow works; run the HTTP checks below.
 
-### 11.3. Kiểm tra cấu hình Nginx đang nạp
+### 11.3. Checking the Loaded Nginx Config
 
 ~~~bash
 docker compose exec -T gateway nginx -t
 docker compose exec -T gateway nginx -T
 ~~~
 
-`nginx -t` kiểm tra cú pháp/cấu hình có thể nạp; `nginx -T` in cấu hình hiệu lực và hữu ích khi nghi một file config không được mount đúng. Nhưng chúng **không thay thế request thật**. Trong production, output `nginx -T` có thể chứa thông tin endpoint, đường dẫn, thậm chí bí mật nếu cấu hình viết sai; lọc trước khi chia sẻ.
+`nginx -t` validates syntax/loadability; `nginx -T` prints the effective configuration, useful when suspecting a config file wasn't mounted properly. Neither **replaces real HTTP requests**. In production, `nginx -T` output may contain endpoint details, paths, or even secrets if misconfigured; redact before sharing.
 
-Nếu Nginx không start vì config lỗi, `exec` không hoạt động được; đọc:
+If Nginx fails to start because of a config error, `exec` cannot run; inspect:
 
 ~~~bash
 docker compose ps -a
 docker compose logs --tail=100 gateway
 ~~~
 
-Và sửa file `nginx/default.conf` trên host rồi đưa gateway chạy lại bằng lệnh Compose thích hợp. Đừng sửa file bên trong container rồi kỳ vọng thay đổi tồn tại qua recreate.
+Fix `nginx/default.conf` on the host and bring `gateway` back up with the appropriate Compose command. Never edit files inside the container expecting changes to survive recreation.
 
-### 11.4. Kiểm tra một điểm vào từ host
+### 11.4. Testing the Single Entry Point from the Host
 
-Với `WEB_PORT=8080`:
+With `WEB_PORT=8080`:
 
 ~~~bash
 docker compose port gateway 80
@@ -925,18 +925,18 @@ curl -i http://127.0.0.1:8080/api/orders
 curl -i http://127.0.0.1:8080/reports/summary
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- `GET /` trả HTTP 200 và HTML chứa `Compose multi-tier`.
-- `GET /api/orders` trả JSON với hai đơn seed `Notebook` và `Keyboard`.
-- `GET /reports/summary` trả JSON có `total: 2` và phân bố `pending`/`done` nếu volume mới rỗng trước khi seed.
-- Không cần truy cập host port 8000, 9000 hoặc 3306; đó là các cổng nội bộ của container.
+- `GET /` returns HTTP 200 with HTML containing `Compose multi-tier`.
+- `GET /api/orders` returns JSON containing the two seeded orders `Notebook` and `Keyboard`.
+- `GET /reports/summary` returns JSON with `total: 2` and `pending`/`done` counts if the volume started empty before seeding.
+- Host ports 8000, 9000, or 3306 do not need to be reachable; those are internal container ports.
 
-Nếu `WEB_PORT` được đổi, ví dụ 8081, dùng kết quả `docker compose port gateway 80` và thay URL host. Không đổi URL Nginx upstream thành `api:8081`; backend vẫn nghe `8000` trong network Compose.
+If `WEB_PORT` was changed, e.g. 8081, check `docker compose port gateway 80` and update the host URL accordingly. Do not change Nginx's upstream URL to `api:8081`; the backend still listens on `8000` inside the Compose network.
 
-### 11.5. Kiểm tra POST đi qua proxy và dữ liệu được giữ
+### 11.5. Testing `POST` Through the Proxy and Data Persistence
 
-Gửi một đơn demo qua **gateway**, không gọi thẳng API:
+Send a demo order through the **gateway**, not directly to the API:
 
 ~~~bash
 curl -i \
@@ -946,63 +946,63 @@ curl -i \
   http://127.0.0.1:8080/api/orders
 ~~~
 
-Kỳ vọng HTTP `201`, body JSON chứa một `id` mới và `status: pending`.
+Expected HTTP `201` with a JSON body containing a new `id` and `status: pending`.
 
-Sau đó:
+Then:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8080/api/orders
 curl -fsS http://127.0.0.1:8080/reports/summary
 ~~~
 
-Kết quả `/api/orders` có thêm đơn `Pen` và `/reports/summary` tăng `total` tương ứng. Điều này chứng minh nhiều tầng đã phối hợp:
+`/api/orders` now includes `Pen`, and `/reports/summary` increases `total` accordingly. This proves multiple tiers worked together:
 
 ~~~text
 POST /api/orders (host)
-  → Nginx gateway /api/ strip prefix
+  → Nginx gateway /api/ strips prefix
   → API /orders
   → SQL INSERT MariaDB
   → named volume db_data
 
 GET /reports/summary (host)
-  → Nginx gateway /reports/ strip prefix
+  → Nginx gateway /reports/ strips prefix
   → Reports /summary
   → Reports HTTP GET api:8000/orders
   → API SQL SELECT MariaDB
-  → Reports tổng hợp JSON
+  → Reports aggregates JSON
 ~~~
 
-**Đây là phép thử nghiệp vụ sâu hơn healthcheck gateway.** Gateway có thể healthy vì GET `/` trả HTML, ngay cả khi API/DB không còn hoạt động.
+**This is a deeper business test than the gateway healthcheck.** The gateway can report healthy because `GET /` serves HTML even if API/DB have stopped working.
 
-### 11.6. Chạy smoke test trên network nội bộ
+### 11.6. Running the Smoke Test on the Internal Network
 
 ~~~bash
 docker compose --profile tests run --rm -T smoke
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 smoke passed
 ~~~
 
-Job `smoke` gọi gateway bằng hostname `gateway` trong `app_net`, kiểm tra HTML, API và Reports. Điều kiện `depends_on.gateway: service_healthy` giúp điều phối startup, còn **assertions** trong job mới quyết định test có pass hay không.
+The `smoke` job calls the gateway via hostname `gateway` on `app_net`, testing HTML, API, and Reports. `depends_on.gateway: service_healthy` orders startup, while the **assertions** inside the job determine pass/fail.
 
-Có thể chạy job trực tiếp:
+You can also run the job directly:
 
 ~~~bash
 docker compose run --rm -T smoke
 ~~~
 
-Với bản Compose hỗ trợ nhắm đích service có profile, service smoke có thể chạy dù bạn không bật profile qua flag. Profiles là công cụ lựa chọn service, không phải quyền truy cập bảo mật.
+On Compose versions supporting targeting a profiled service by name, `smoke` can run even without enabling the profile flag. Profiles are a service-selection tool, not a security access control.
 
-## 12. Kiểm tra luồng nội bộ và phát hiện nhầm network/port
+## 12. Inspecting Internal Flows and Catching Network/Port Mistakes
 
-Khi request từ host đến gateway thất bại, cần xác định **lỗi ở tầng nào**.
+When a request from host to gateway fails, pinpoint **which tier failed**.
 
-### 12.1. Gateway gọi API và Reports bằng DNS nội bộ
+### 12.1. Gateway Calling API and Reports via Internal DNS
 
-Với image Nginx Alpine có BusyBox `wget` phù hợp:
+With an Nginx Alpine image that has BusyBox `wget`:
 
 ~~~bash
 docker compose exec -T gateway \
@@ -1012,9 +1012,9 @@ docker compose exec -T gateway \
   wget -q -O - http://reports:9000/summary
 ~~~
 
-Nếu gateway truy cập upstream nội bộ được nhưng host `curl :8080` vẫn lỗi, ưu tiên điều tra port mapping, Nginx `location`, `proxy_pass`, response headers hoặc host firewall.
+If the gateway reaches internal upstreams fine yet host `curl :8080` fails, inspect port mappings, Nginx `location`, `proxy_pass`, response headers, or host firewalls.
 
-Nếu gateway không truy cập được `api:8000`, kiểm tra:
+If the gateway cannot reach `api:8000`, inspect:
 
 ~~~bash
 docker compose config
@@ -1022,11 +1022,11 @@ docker compose ps -a
 docker compose logs --tail=100 api gateway
 ~~~
 
-Xác minh cả hai service nối `app_net`, API đang lắng nghe `0.0.0.0:8000` và không bị crash.
+Verify both services share `app_net` and the API is listening on `0.0.0.0:8000` without crashing.
 
-### 12.2. API gọi database qua `data_net`
+### 12.2. API Calling Database over `data_net`
 
-Chạy phép kiểm tra DNS/TCP từ API:
+Run DNS/TCP checks from `api`:
 
 ~~~bash
 docker compose exec -T api python -c \
@@ -1036,17 +1036,17 @@ docker compose exec -T api python -c \
   "import socket; s=socket.create_connection(('db',3306), timeout=3); print('db TCP reachable'); s.close()"
 ~~~
 
-Hai phép thử chỉ chứng minh DNS và kết nối TCP. Với lab này, `GET /healthz` của API còn thực hiện **SELECT thật** bằng credential `app`, nhờ đó kiểm tra cả cơ sở dữ liệu/bảng.
+These two checks only prove DNS and TCP reachability. In this lab, the API's `GET /healthz` runs an **actual `SELECT`** using the `app` credentials, verifying database and table readiness as well.
 
-### 12.3. Reports không nên cần đường SQL trực tiếp
+### 12.3. Reports Should Not Need Direct SQL Access
 
-Reports nằm trên `app_net`, có `API_BASE=http://api:8000`. Nó không nối `data_net`, không được cấp DB password và không gọi `db:3306`. Nếu Reports yêu cầu credential root DB để tính số đơn, đó là dấu hiệu phân tầng quyền chưa tốt.
+Reports sits on `app_net` with `API_BASE=http://api:8000`. It does not join `data_net`, receives no DB password, and never calls `db:3306`. If Reports starts asking for the DB root password just to count orders, that is a sign of poor tier boundary separation.
 
-**Nhưng đừng suy ra network là lớp authorization duy nhất.** Reports có thể truy cập API, vì vậy API phải tự áp dụng authentication/authorization với những endpoint nhạy cảm trong sản phẩm thật. Network separation giảm đường kết nối trực tiếp, không thay bảo mật ứng dụng.
+**Yet do not treat the network as the sole authorization layer.** Reports can call the API, so in real products the API must still enforce authentication/authorization on sensitive endpoints. Network separation reduces direct paths; it does not replace application security.
 
-## 13. Kiểm tra độ bền dữ liệu và hiểu giới hạn của seed
+## 13. Verifying Data Durability and Understanding Seed Limits
 
-Dùng:
+Run:
 
 ~~~bash
 docker compose down
@@ -1054,85 +1054,85 @@ docker compose up -d --build
 curl -fsS http://127.0.0.1:8080/api/orders
 ~~~
 
-Theo hành vi mặc định, `down` dừng/xóa container và network thuộc project nhưng **giữ named volume `db_data`**. Đơn `Pen` đã được INSERT trước đó vẫn phải tồn tại nếu volume đúng và dữ liệu DB được ghi thành công.
+By default, `down` stops and removes project containers and networks while **preserving named volume `db_data`**. The previously inserted `Pen` order must still exist if the volume is intact and the SQL insert committed.
 
-Nếu kết quả là hai đơn seed ban đầu nhưng mất `Pen`, điều tra:
+If only the two initial seed orders appear and `Pen` is gone, investigate:
 
-- Volume có bị xóa bởi `down -v`, prune hoặc thao tác quản trị khác?
-- Project name/volume name có đổi giữa hai lần chạy?
-- MariaDB có được mount đúng `db_data:/var/lib/mysql`?
-- Có đang kết nối nhầm database hoặc Docker context khác không?
-- Request POST trước đó có thực sự trả 201 và commit SQL hay không?
+- Was the volume deleted by `down -v`, `prune`, or another admin action?
+- Did the project name or volume name change between runs?
+- Is MariaDB mounted at the right path `db_data:/var/lib/mysql`?
+- Are you connected to the wrong database or Docker context?
+- Did the earlier `POST` request actually return 201 and commit SQL?
 
-**Không** chạy `docker compose down -v` chỉ để “cho seed SQL chạy lại” khi dữ liệu đang cần giữ. Trong production, cần backup, kiểm tra restore, migration và chính sách retention.
+**Never** run `docker compose down -v` just to "make seed SQL run again" when data needs to be kept. Production requires backups, restore testing, migrations, and retention policies.
 
-## 14. Reverse proxy không tự giải quyết readiness hoặc lỗi upstream sau startup
+## 14. A Reverse Proxy Does Not Automatically Solve Readiness or Post-Startup Upstream Failures
 
-### 14.1. Healthcheck gateway có thể healthy khi API lỗi
+### 14.1. Gateway Healthcheck Can Stay Healthy When the API Fails
 
-Gateway healthcheck trong lab gọi `http://127.0.0.1/` — Nginx phục vụ file HTML. Nếu API hoặc MariaDB bị lỗi sau khi gateway đã bắt đầu:
+The lab's gateway healthcheck hits `http://127.0.0.1/`—Nginx serving the HTML file. If the API or MariaDB fails after the gateway has started:
 
-- `GET /` có thể vẫn trả 200.
-- `GET /api/orders` có thể trả 502 nếu Nginx không kết nối được tới API, hoặc 503 nếu API trả lỗi DB.
-- `GET /reports/summary` có thể trả 503 vì Reports không truy cập được API.
-- `docker compose ps` vẫn có thể báo gateway healthy.
+- `GET /` can still return 200.
+- `GET /api/orders` can return 502 if Nginx cannot connect to the API, or 503 if the API reports a DB error.
+- `GET /reports/summary` can return 503 because Reports cannot reach the API.
+- `docker compose ps` can still report `gateway` as healthy.
 
-Đây là **thiết kế phân biệt health theo tầng**, không nhất thiết lỗi healthcheck. Muốn khẳng định ứng dụng toàn tuyến hoạt động, chạy smoke/integration test ở gateway.
+This is **intentional per-tier health separation**, not necessarily a broken healthcheck. To verify the whole application path works, run smoke/integration tests against the gateway.
 
-### 14.2. `depends_on: service_healthy` chỉ giúp sắp thời điểm startup
+### 14.2. `depends_on: service_healthy` Only Orders Startup
 
-`depends_on` không có chức năng giữ cho DB và API khỏe mãi về sau. Nếu MariaDB restart, API cần xử lý lỗi/retry, các connection pool trong ứng dụng thật cần reconnect và Reports cần xử lý HTTP 503 có kiểm soát.
+`depends_on` does not keep DB and API healthy forever. If MariaDB restarts, the API must handle errors/retries, real apps need connection pools that reconnect, and Reports must handle HTTP 503 gracefully.
 
-Tương tự, việc backend bị recreate khiến Nginx cần cập nhật thông tin upstream trong những cấu hình dùng địa chỉ tĩnh theo tên service.
+Similarly, recreating a backend means Nginx needs updated upstream address information when configured with static service hostnames.
 
-### 14.3. Vấn đề IP đổi sau khi recreate upstream
+### 14.3. Changing IPs After Recreating an Upstream
 
-Nginx với cấu hình:
+Nginx configured with:
 
 ~~~nginx
 proxy_pass http://api:8000/;
 ~~~
 
-thường phân giải hostname khi nạp cấu hình. Nếu `api` được recreate và nhận IP container mới, DNS Docker đã biết IP mới nhưng worker Nginx có thể còn dùng IP đã phân giải trước đó. Triệu chứng: `api` healthy, service khác phân giải đúng `api`, nhưng gateway trả 502 cho đến khi Nginx reload.
+normally resolves the hostname when loading configuration. If `api` is recreated and receives a new container IP, Docker DNS updates to the new IP, but Nginx workers may still hold the previously resolved IP. Symptom: `api` is healthy and other services resolve `api` properly, yet the gateway returns 502 until Nginx reloads.
 
-Trong **lab**, có thể kiểm tra rồi reload Nginx:
+In the **lab**, validate and reload Nginx:
 
 ~~~bash
 docker compose exec -T gateway nginx -t
 docker compose exec -T gateway nginx -s reload
 ~~~
 
-Hoặc restart gateway có kiểm soát:
+Or perform a controlled gateway restart:
 
 ~~~bash
 docker compose restart gateway
 ~~~
 
-Đây là biện pháp quan sát/phục hồi của bài thực hành, **không phải chiến lược zero-downtime production**. Với backend thường xuyên scale/recreate, cân nhắc cấu hình Nginx có dynamic DNS resolution qua Docker resolver `127.0.0.11` theo phiên bản Nginx/tổ hợp `proxy_pass` phù hợp, hoặc dùng reverse proxy/service discovery hỗ trợ cập nhật endpoint động. Phải kiểm tra cả **ngữ nghĩa path rewrite** khi thay cách khai báo `proxy_pass` bằng biến — không copy một mẫu resolver rồi giả định `/api/` vẫn được bỏ prefix tự động.
+This is a lab observation/recovery step, **not a zero-downtime production strategy**. For backends that frequently scale or recreate, consider configuring Nginx with dynamic DNS resolution via Docker's `127.0.0.11` resolver according to your Nginx version and `proxy_pass` semantics, or use a reverse proxy/service discovery solution built for dynamic endpoints. Be sure to test **path-rewriting behavior** when switching `proxy_pass` to use variables—never copy a resolver snippet and assume `/api/` prefix stripping behaves identically.
 
-## 15. Phân biệt mã HTTP lỗi theo tầng
+## 15. Distinguishing HTTP Error Codes by Tier
 
-| Kết quả quan sát | Nơi có thể sinh lỗi | Hướng điều tra |
+| Observed result | Possible error source | Investigation path |
 |---|---|---|
-| Host không kết nối được `127.0.0.1:8080` | Gateway không chạy, port sai/xung đột, publish/bind thất bại. | `docker compose ps -a`, `port gateway 80`, `logs gateway`. |
-| `GET /` trả 200 nhưng `/api/orders` trả 502 | Nginx không kết nối được upstream API hoặc tên/IP/cổng sai. | `nginx -t`, `proxy_pass`, network, Nginx error logs, API state. |
-| `/api/orders` trả 404 | Sai prefix/trailing slash; backend không có route nhận được; Nginx định tuyến sai. | Kiểm tra Nginx `location /api/` và `proxy_pass`, HTTP request trực tiếp nội bộ. |
-| `/api/orders` trả 503 JSON `database unavailable` | API đã nhận request nhưng SQL/database/credential không khả dụng. | `logs api db`, SQL healthcheck, DB secrets, network `data_net`. |
-| `/reports/summary` trả 503 JSON `API unavailable` | Reports không lấy được dữ liệu API hoặc API trả lỗi. | `logs reports api`, `API_BASE`, request `api:8000/orders`. |
-| `/reports/summary` trả 502 | Nginx không kết nối được Reports. | `reports` state, hostname, port 9000, network `app_net`. |
-| `GET /assets/missing.js` trả 404 | File static không có trong `site/assets`. | Bind mount, file path, `try_files`. |
-| Browser nhận HTML ở URL API | `/api/` route không được match; fallback `index.html` hoặc proxy rewrite sai. | Kiểm tra URL, `location`, `nginx -T` và Content-Type. |
-| API nhận được request nhưng `POST` trả 400 | Body JSON không hợp lệ, thiếu item hoặc sai validation. | Request `Content-Type`, body, log API; không nới validation bừa bãi. |
-| Trang hiện data cũ sau POST | Browser cache/UI chưa refresh, request đến stack khác hoặc DB state khác. | Refresh frontend, `curl` trực tiếp gateway, project/context, volume và logs. |
-| Mọi service healthy nhưng smoke fail | Healthcheck không kiểm tra toàn tuyến hoặc assertion nghiệp vụ thất bại. | Xem mã thoát smoke, logs và response thực. |
+| Host cannot connect to `127.0.0.1:8080` | Gateway not running, wrong/conflicting port, publish/bind failure. | `docker compose ps -a`, `port gateway 80`, `logs gateway`. |
+| `GET /` returns 200 while `/api/orders` returns 502 | Nginx cannot reach upstream API or wrong name/IP/port. | `nginx -t`, `proxy_pass`, networks, Nginx error logs, API state. |
+| `/api/orders` returns 404 | Wrong prefix/trailing slash; backend lacks route; Nginx misrouted. | Check Nginx `location /api/` and `proxy_pass`; test internal HTTP directly. |
+| `/api/orders` returns 503 JSON `database unavailable` | API got the request, but SQL/database/credentials failed. | `logs api db`, SQL healthcheck, DB secrets, `data_net`. |
+| `/reports/summary` returns 503 JSON `API unavailable` | Reports could not fetch API data or API errored. | `logs reports api`, `API_BASE`, request `api:8000/orders`. |
+| `/reports/summary` returns 502 | Nginx cannot connect to Reports. | `reports` state, hostname, port 9000, `app_net`. |
+| `GET /assets/missing.js` returns 404 | Static file missing in `site/assets`. | Bind mount, file path, `try_files`. |
+| Browser receives HTML on an API URL | `/api/` route missed; fell back to `index.html` or wrong proxy rewrite. | Check URL, `location`, `nginx -T`, and Content-Type. |
+| API receives request but `POST` returns 400 | Invalid JSON body, missing `item`, or failed validation. | Request `Content-Type`, body, API logs; do not weaken validation blindly. |
+| Page shows stale data after `POST` | Browser cache/UI not refreshed, hit wrong stack, or different DB state. | Refresh frontend, `curl` gateway directly, check project/context, volume, and logs. |
+| All services healthy yet smoke fails | Healthchecks do not test full flow or business assertion failed. | Inspect smoke exit code, logs, and actual responses. |
 
-**Mã HTTP cho biết tầng nhìn thấy lỗi, không đủ để xác định nguyên nhân gốc.** Ví dụ 502 có thể do upstream chết, cổng sai hoặc Nginx giữ IP cũ; cần phối hợp nhiều nguồn bằng chứng.
+**An HTTP code shows which tier surfaced the failure, not necessarily the root cause.** For example, 502 can come from a dead upstream, wrong port, or Nginx caching an old IP; combine multiple sources of evidence.
 
-## 16. Headers, HTTPS, authentication và CORS
+## 16. Headers, HTTPS, Authentication, and CORS
 
-### 16.1. Forwarded headers không phải nguồn sự thật tuyệt đối
+### 16.1. Forwarded Headers Are Not an Absolute Source of Truth
 
-Các header phổ biến:
+Common headers:
 
 ~~~nginx
 proxy_set_header Host $host;
@@ -1141,55 +1141,55 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 proxy_set_header X-Forwarded-Proto $scheme;
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `Host`: cho upstream biết hostname mà client dùng với gateway.
-- `X-Real-IP`: thông tin IP client theo cách proxy quan sát.
-- `X-Forwarded-For`: chuỗi proxy/client IP, có thể chứa giá trị do client cung cấp trước đó.
-- `X-Forwarded-Proto`: scheme HTTP/HTTPS mà gateway nhận.
+- `Host`: tells the upstream which hostname the client requested at the gateway.
+- `X-Real-IP`: client IP as observed by the proxy.
+- `X-Forwarded-For`: chain of proxy/client IPs, which may include values sent earlier by the client.
+- `X-Forwarded-Proto`: HTTP/HTTPS scheme received by the gateway.
 
-Ứng dụng **không được** coi mọi `X-Forwarded-For` hoặc `X-Forwarded-Proto` từ bất kỳ request nào là đáng tin. Phải xác định trusted proxy, kiểm soát đường đi và chặn truy cập trực tiếp nếu dùng các header này để quyết định bảo mật.
+Applications **must never** blindly trust `X-Forwarded-For` or `X-Forwarded-Proto` from every incoming request. Define trusted proxies, control routing paths, and block direct bypass access if those headers inform security decisions.
 
-### 16.2. HTTPS ở môi trường thật
+### 16.2. HTTPS in Real Environments
 
-Lab publish HTTP tại `127.0.0.1:8080`. Với domain công cộng, thường cần:
+The lab publishes HTTP at `127.0.0.1:8080`. Public domains generally require:
 
-- Chứng chỉ TLS từ hệ thống tin cậy, renewal và lưu private key an toàn.
-- Listener HTTPS ở gateway hoặc một load balancer đáng tin ở trước gateway.
-- Redirect HTTP → HTTPS, HSTS khi phù hợp, và cấu hình cookie secure.
-- Giới hạn giao thức/cipher theo chính sách hiện hành.
-- Xác minh backend biết scheme gốc khi tạo absolute URLs/redirect.
+- TLS certificates from a trusted authority, renewal automation, and secure private key storage.
+- An HTTPS listener on the gateway or a trusted load balancer in front of it.
+- HTTP → HTTPS redirects, HSTS where appropriate, and secure cookie flags.
+- Up-to-date TLS protocol/cipher policies.
+- Ensuring backends know the original scheme when generating absolute URLs/redirects.
 
-Đừng tự thêm secret private key trực tiếp vào YAML hoặc đưa vào Git. Nếu gateway xử lý TLS, cấp đúng secret/file certificate cho gateway; điều đó **không có nghĩa gateway cũng cần DB root password**.
+Never embed private keys directly in YAML or commit them to Git. If the gateway terminates TLS, supply only the TLS certificate/key secret to the gateway; that **does not mean the gateway also needs the DB root password**.
 
-### 16.3. Single origin giảm nhu cầu CORS nhưng không thay authorization
+### 16.3. Same Origin Reduces CORS Needs, Not Authorization Needs
 
-Với lab, frontend `/`, API `/api/` và Reports `/reports/` đều ở **cùng origin** của browser. Do vậy phần lớn request `fetch` không gặp cross-origin request do tách port.
+In the lab, frontend `/`, API `/api/`, and Reports `/reports/` share the **same browser origin**. Most `fetch` calls therefore avoid cross-origin port splits.
 
-Tuy nhiên:
+However:
 
-- CORS là cơ chế browser áp dụng, **không phải biện pháp xác thực người dùng**.
-- API vẫn phải xác minh identity và quyền cho các thao tác đọc/ghi nhạy cảm.
-- Khi dùng cookie-based authentication, cần cơ chế chống CSRF phù hợp; cùng origin không tự giải quyết mọi CSRF/XSS.
-- Nếu public API có version hoặc base path khác, test URL và redirect trên gateway, không chỉ gọi upstream nội bộ.
+- CORS is a browser-enforced mechanism, **not user authentication**.
+- The API must still verify identity and permissions for sensitive reads/writes.
+- With cookie-based authentication, proper CSRF protection is still needed; same-origin alone does not eliminate all CSRF/XSS risks.
+- If public APIs use versioning or different base paths, test URLs and redirects through the gateway—not just internal upstreams.
 
-### 16.4. Proxy timeout, body size và streaming
+### 16.4. Proxy Timeouts, Body Sizes, and Streaming
 
-Không dùng `proxy_read_timeout 15s` làm tiêu chuẩn cho mọi request. Với upload lớn, streaming, long polling hay WebSocket, có thể cần chính sách riêng về:
+Do not treat `proxy_read_timeout 15s` as a universal default. Large uploads, streaming, long polling, or WebSockets require explicit policies for:
 
-- `client_max_body_size` và giới hạn payload ở ứng dụng.
-- `proxy_read_timeout`, `proxy_send_timeout` và `proxy_connect_timeout`.
-- Buffering/request streaming nếu đúng nhu cầu.
-- `Upgrade` và `Connection` headers khi dùng WebSocket.
-- Limits/rate limiting, logging request ID và xử lý client disconnect.
+- `client_max_body_size` and application payload limits.
+- `proxy_read_timeout`, `proxy_send_timeout`, and `proxy_connect_timeout`.
+- Response buffering/request streaming as needed.
+- `Upgrade` and `Connection` headers for WebSockets.
+- Rate limiting, request ID logging, and client-disconnect handling.
 
-Bài này chỉ dùng HTTP GET/POST ngắn. Đừng suy luận cấu hình đã sẵn sàng cho WebSocket hoặc file upload lớn.
+This lesson uses short HTTP GET/POST calls only. Do not assume this configuration is ready for WebSockets or large file uploads.
 
-## 17. Khi Nginx phục vụ frontend tĩnh và khi nào proxy một frontend server?
+## 17. Static Frontend Served by Nginx vs. Proxying a Frontend Server
 
-Có hai kiến trúc frontend thường gặp.
+Two frontend architectures are common.
 
-### A. Frontend đã build ra file tĩnh
+### A. Frontend Built into Static Files
 
 ~~~text
 Browser → Nginx → index.html, JS, CSS, assets
@@ -1197,11 +1197,11 @@ Browser → Nginx → index.html, JS, CSS, assets
              └→ /reports/ → Reports
 ~~~
 
-Trong lab, Nginx mount `./site` read-only. Với ứng dụng React/Vue/Svelte build sẵn, có thể copy dist assets vào image Nginx thông qua Dockerfile phù hợp, thay vì bind mount host path trong production.
+In the lab, Nginx mounts `./site` read-only. For built React/Vue/Svelte apps, copy `dist` assets into an Nginx image via a Dockerfile rather than bind-mounting host paths in production.
 
-Ưu điểm: ít process hơn, cache static assets dễ kiểm soát, không cần frontend dev server runtime. Nhược điểm: cần build frontend khi sửa mã UI (trừ quy trình dev riêng).
+Pros: fewer processes, straightforward static caching, no frontend dev server needed at runtime. Cons: requires rebuilding the frontend on UI edits (outside dedicated dev workflows).
 
-### B. Frontend là một service HTTP riêng
+### B. Frontend as a Separate HTTP Service
 
 ~~~text
 Browser → gateway Nginx
@@ -1210,60 +1210,60 @@ Browser → gateway Nginx
              └→ /reports/→ reports:9000
 ~~~
 
-Nếu dùng server-side rendering hoặc frontend dev server, Nginx có thể `proxy_pass` tới service `frontend`. Khi đó frontend cũng cần ở network chung, có healthcheck/readiness phù hợp và không nhất thiết publish cổng host.
+For server-side rendering (SSR) or a frontend dev server, Nginx can `proxy_pass` to `frontend`. `frontend` then also belongs on the shared network, has its own healthcheck/readiness, and does not need to publish host ports.
 
-Nhưng **không nên** thêm `ports: 3000:3000` cho frontend chỉ vì gateway cần gọi nó. Mạng Compose cho phép Nginx truy cập container port `3000` qua `frontend:3000`.
+**Never** add `ports: 3000:3000` to `frontend` just so `gateway` can call it. The Compose network lets Nginx reach container port `3000` via `frontend:3000`.
 
-Bản lab chọn cách A để giảm số dependency mà vẫn thể hiện nhiều thành phần: static site, API, Reports và MariaDB.
+The lab uses option A to minimize dependencies while still demonstrating multiple tiers: static site, API, Reports, and MariaDB.
 
-## 18. Deploy/rebuild/reload và dữ liệu bền vững
+## 18. Deploying, Rebuilding, Reloading, and Data Persistence
 
-### 18.1. Sửa Nginx config
+### 18.1. Editing Nginx Config
 
-Sau khi sửa `nginx/default.conf` trên host:
+After editing `nginx/default.conf` on the host:
 
 ~~~bash
 docker compose exec -T gateway nginx -t
 docker compose exec -T gateway nginx -s reload
 ~~~
 
-Vì file được bind mount, Nginx có thể nhìn thấy thay đổi. Nhưng **không có nghĩa Nginx tự reload khi file được sửa**: phải dùng reload/restart hoặc cơ chế tự động được thiết kế riêng. Test `nginx -t` trước khi reload để tránh đưa config lỗi vào worker mới.
+Because the file is bind-mounted, Nginx can see changes on disk. However, **Nginx does not automatically reload when the file changes**: you must run reload/restart or design an explicit reload mechanism. Run `nginx -t` first so a syntax error is not loaded into new workers.
 
-Nếu container đang crash và không thể `exec`, sửa file nguồn trên host, rồi khởi động lại bằng lệnh Compose phù hợp và kiểm tra logs.
+If the container is crashing and `exec` cannot run, fix the source file on the host, then bring it back up with Compose and check logs.
 
-### 18.2. Sửa API Python
+### 18.2. Editing Python API Code
 
-API source được `COPY` vào image từ `api/Dockerfile`. Đổi `api/app.py` trên host **không tự cập nhật process hiện tại**. Dùng:
+API source is `COPY`ed into the image by `api/Dockerfile`. Changing `api/app.py` on the host **does not update the running container automatically**. Run:
 
 ~~~bash
 docker compose up -d --build api
 ~~~
 
-Compose sẽ build và cập nhật service theo thay đổi image/config. Nếu API bị recreate, cần chú ý Nginx upstream DNS như phần trước. Trong workflow phát triển nhanh, có thể bổ sung override riêng dùng bind mount + auto-reload/Compose Watch, nhưng phải giữ behavior HTTP/path/secret như cấu hình nền và không đưa debug server ra production.
+Compose rebuilds and updates the service based on image/config changes. If `api` is recreated, watch for Nginx upstream DNS caching as noted earlier. For rapid local dev, you can add a separate override using bind mounts + auto-reload/Compose Watch, while keeping production HTTP/path/secret behavior consistent and never shipping debug servers to production.
 
-### 18.3. Sửa seed SQL
+### 18.3. Editing Seed SQL
 
-Nếu DB có volume đã khởi tạo, sửa file `db/init/01-seed.sql` rồi `restart db` **không phải migration**. Cần một quy trình thay đổi schema/dữ liệu riêng. Chỉ khi chủ động tạo database mới với volume rỗng, init script mới được thực thi theo cơ chế entrypoint.
+Once the DB volume is initialized, editing `db/init/01-seed.sql` and running `restart db` **is not a migration**. You need a separate schema/data migration workflow. The init script runs per entrypoint rules only when creating a fresh database on an empty volume.
 
-### 18.4. Dừng stack và xử lý named volume
+### 18.4. Stopping the Stack and Handling Named Volumes
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này dọn container và network theo project; named volume `db_data` thường được giữ.
+This removes project containers and networks; named volume `db_data` is normally preserved.
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Lệnh có `-v` có thể xóa `db_data`, dẫn đến **mất dữ liệu đơn hàng**. Chỉ dùng với môi trường lab disposable đã có quyết định dọn dữ liệu rõ ràng. Không copy lệnh dọn này vào runbook production.
+Passing `-v` deletes `db_data`, causing **loss of order data**. Use only in disposable labs after an explicit decision to wipe data. Never copy this cleanup flag into production runbooks.
 
-## 19. Quy trình CI kiểm tra luồng nhiều tầng
+## 19. CI Workflow for Testing a Multi-Tier Flow
 
-Chỉ chạy `docker compose up -d` rồi tuyên bố integration test thành công là không đủ. Tốt hơn nên chạy job smoke **qua gateway** để thử đường đi giống client.
+Simply running `docker compose up -d` and declaring integration tests passed is insufficient. Run a smoke job **through the gateway** to exercise the client-like path.
 
-Ví dụ Bash:
+Bash example:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -1286,44 +1286,44 @@ if [ "$rc" -ne 0 ]; then
   docker compose logs --no-color --tail=120 db api reports gateway
 fi
 
-# Chỉ dọn container/network; không mặc định xóa dữ liệu DB.
+# Clean up containers/networks only; do not delete DB data by default.
 docker compose --profile tests down || true
 exit "$rc"
 ~~~
 
-Mục đích:
+Purpose:
 
-- `config -q` phát hiện lỗi Compose YAML và quan hệ.
-- `up -d --build` tạo image API và dựng stack theo healthcheck.
-- `smoke` gọi Nginx, API, Reports và dữ liệu DB thực tế; test trả nonzero nếu assertion thất bại.
-- `rc` giữ lỗi startup/test; lệnh thu log và cleanup không che mã lỗi.
-- Khi chạy CI song song, dùng project name riêng, host port riêng hoặc bỏ publish host port trong override CI nếu smoke chỉ chạy nội bộ.
-- Đảm bảo secrets được cấp an toàn từ runner, không dùng mật khẩu cố định hay commit source secret.
-- Mỗi job test cần dữ liệu seed/state cô lập; không dùng external volume production hoặc DB chung để “tiết kiệm thời gian”.
+- `config -q` catches Compose YAML and relationship errors.
+- `up -d --build` builds the API image and starts the stack following healthchecks.
+- `smoke` hits Nginx, API, Reports, and real DB data; the test returns non-zero if assertions fail.
+- `rc` preserves startup/test exit codes so log collection and cleanup do not mask failures.
+- When running parallel CI jobs, use unique project names, distinct host ports, or omit host port publishing in a CI override if smoke runs internally.
+- Ensure secrets are securely injected by the runner—never use static passwords or commit secrets.
+- Every test job needs isolated seed/state; never reuse a production external volume or shared DB to "save time".
 
-**Cảnh báo:** `docker compose config -q` có thể pass dù Nginx config lỗi — đó là file riêng được mount. Vì thế một pipeline kỹ hơn còn cần chạy `nginx -t` trong một container phù hợp và test đường HTTP qua gateway như bài.
+**Warning:** `docker compose config -q` can pass even with broken Nginx config because Nginx config is a separate mounted file. A thorough pipeline should also run `nginx -t` inside a suitable container and test HTTP through the gateway as shown here.
 
-## 20. Chẩn đoán theo luồng request
+## 20. Diagnosing Along the Request Flow
 
-Khi gặp lỗi, đi từ **ngoài vào trong** thay vì restart tất cả container.
+When errors occur, trace from **outside inward** rather than restarting every container.
 
 ~~~mermaid
 flowchart TD
-    A["curl http://127.0.0.1:8080/api/orders"] --> B{"Host kết nối tới gateway?"}
-    B -->|Không| C["Kiểm tra ports, gateway state,<br/>host bind và Docker context"]
-    B -->|Có| D{"Gateway định tuyến đúng prefix?"}
-    D -->|Không, 404/HTML| E["Kiểm tra location, proxy_pass,<br/>trailing slash, nginx -T"]
-    D -->|Có| F{"Gateway kết nối được upstream?"}
-    F -->|Không, 502| G["Kiểm tra hostname, app_net,<br/>upstream port và DNS stale"]
-    F -->|Có| H{"API trả 200/201?"}
-    H -->|Không, 503| I["Kiểm tra DB health, secrets,<br/>data_net, schema, logs"]
-    H -->|Có| J["Kiểm tra JSON, DB state,<br/>Reports và smoke test"]
-    J --> K{"Nghiệp vụ pass?"}
-    K -->|Không| L["Kiểm tra logic/seed/transaction<br/>và query thực tế"]
-    K -->|Có| M["Ghi nhận thành công<br/>đúng phạm vi phép thử"]
+    A["curl http://127.0.0.1:8080/api/orders"] --> B{"Host connects to gateway?"}
+    B -->|No| C["Check ports, gateway state,<br/>host bind, and Docker context"]
+    B -->|Yes| D{"Gateway routes prefix right?"}
+    D -->|No, 404/HTML| E["Check location, proxy_pass,<br/>trailing slash, nginx -T"]
+    D -->|Yes| F{"Gateway reaches upstream?"}
+    F -->|No, 502| G["Check hostname, app_net,<br/>upstream port, and stale DNS"]
+    F -->|Yes| H{"API returns 200/201?"}
+    H -->|No, 503| I["Check DB health, secrets,<br/>data_net, schema, logs"]
+    H -->|Yes| J["Verify JSON, DB state,<br/>Reports, and smoke test"]
+    J --> K{"Business logic passes?"}
+    K -->|No| L["Check logic/seed/transaction<br/>and actual queries"]
+    K -->|Yes| M["Record pass within<br/>test scope"]
 ~~~
 
-### Bộ lệnh nhanh
+### Quick Command Set
 
 ~~~bash
 docker compose config -q
@@ -1343,53 +1343,53 @@ docker compose exec -T gateway \
 docker compose --profile tests run --rm -T smoke
 ~~~
 
-Mỗi bước có câu hỏi cụ thể; không đổi `ports`, thêm DB password cho gateway hoặc tắt healthcheck chỉ để làm một lỗi 502 biến mất mà chưa biết nguyên nhân.
+Each step answers a specific question; never change `ports`, hand the DB password to the gateway, or disable healthchecks just to silence a 502 without knowing the root cause.
 
-## 21. Một số lỗi thiết kế cần tránh khi thêm reverse proxy
+## 21. Design Mistakes to Avoid When Adding a Reverse Proxy
 
-### Lỗi 1 — Tưởng `expose` hoặc `ports` là điều kiện để service trao đổi
+### Mistake 1 — Thinking `expose` or `ports` Is Required for Services to Communicate
 
-Nếu Nginx và API cùng user-defined network, Nginx có thể truy cập `api:8000` khi API lắng nghe phù hợp, kể cả API không có `ports` hay `expose`. `ports` chủ yếu dùng khi **host** cần truy cập trực tiếp.
+If Nginx and API share a user-defined network, Nginx can reach `api:8000` as long as the API listens properly, even with no `ports` or `expose` on the API. `ports` is mainly for direct **host** access.
 
-### Lỗi 2 — Dùng `localhost` cho upstream trong container khác
+### Mistake 2 — Using `localhost` for an Upstream in Another Container
 
-`127.0.0.1` trong Nginx container không trỏ tới API. Dùng `api:8000` và kiểm tra network chung. Trong lab, `127.0.0.1` chỉ xuất hiện có chủ đích cho browser → host binding hoặc healthcheck bên trong **cùng container**.
+`127.0.0.1` inside the Nginx container does not point to the API. Use `api:8000` and verify a shared network. In the lab, `127.0.0.1` only appears intentionally for browser → host binding or healthchecks **inside the same container**.
 
-### Lỗi 3 — Để SPA fallback che các API route lỗi
+### Mistake 3 — Letting SPA Fallback Swallow Broken API Routes
 
-Nếu không khai báo `location /api/` riêng, request API có thể rơi vào `try_files ... /index.html` và trả HTTP 200 HTML. Client mong JSON sẽ lỗi parse. Test phải kiểm tra Content-Type/body, không chỉ HTTP status.
+Without a dedicated `location /api/`, API requests can fall through to `try_files ... /index.html` and return HTTP 200 HTML. Clients expecting JSON fail to parse. Tests must check `Content-Type`/body, not just HTTP status.
 
-### Lỗi 4 — Cho mọi service vào network DB và cấp chung secrets
+### Mistake 4 — Putting Every Service on the DB Network and Sharing All Secrets
 
-Reports chỉ cần API, gateway chỉ cần các upstream HTTP. Cấp DB root password hoặc nối gateway trực tiếp vào network DB không cần thiết làm tăng phạm vi rủi ro.
+Reports only needs the API, and `gateway` only needs HTTP upstreams. Giving the DB root password or direct DB network attachment to the gateway unnecessarily expands blast radius.
 
-### Lỗi 5 — Giả định proxy tự tạo authentication
+### Mistake 5 — Assuming the Proxy Creates Authentication Automatically
 
-Reverse proxy có thể làm điểm đặt authentication, TLS, rate limit nếu cấu hình đúng, nhưng **mặc định proxy_pass không xác thực người dùng**. Endpoint ghi dữ liệu trong lab không có auth vì chỉ dùng local demo; không đưa nguyên trạng ra production.
+A reverse proxy can host authentication, TLS, and rate limiting if configured, yet **`proxy_pass` does not authenticate users by default**. Write endpoints in the lab omit auth strictly for local demo use; never ship them as-is to production.
 
-### Lỗi 6 — Dùng `depends_on` thay cho retry và vận hành lâu dài
+### Mistake 6 — Using `depends_on` Instead of Retries and Long-Term Operations
 
-Backend có thể rớt mạng hoặc DB restart sau startup. `depends_on.condition: service_healthy` không tự tái tạo connection pool, không bảo đảm gateway phát hiện IP mới và không ngăn lỗi nghiệp vụ.
+Backends can drop connections or the DB can restart after startup. `depends_on.condition: service_healthy` does not rebuild connection pools, ensure the gateway detects new IPs, or prevent business logic failures.
 
-### Lỗi 7 — Xóa DB volume khi sửa lỗi route
+### Mistake 7 — Deleting the DB Volume to Fix a Routing Bug
 
-Một lỗi `404` hoặc `502` thường là vấn đề route/port/upstream, không phải dữ liệu MariaDB. Đừng dùng `docker compose down -v` làm “mẹo reset tất cả” rồi mất dữ liệu.
+A `404` or `502` is usually a route/port/upstream issue, not corrupt MariaDB data. Never treat `docker compose down -v` as a "reset everything trick" and lose data.
 
-### Lỗi 8 — Cache API nhạy cảm như asset tĩnh
+### Mistake 8 — Caching Sensitive APIs Like Static Assets
 
-`expires 1h` cho asset có thể chấp nhận khi có chiến lược versioning. Không tự áp dụng cùng chính sách cho `/api/orders` hoặc `/reports/summary` có dữ liệu người dùng, nhất là dữ liệu thay đổi hoặc cần kiểm soát quyền.
+`expires 1h` can be fine for versioned static assets. Never apply that same policy blindly to `/api/orders` or `/reports/summary` containing mutable or access-controlled user data.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài A — Thiết kế bảng route
+### Exercise A — Design a Routing Table
 
-Từ lab, thêm một HTTP service `notifications` lắng nghe container port 9100. Hãy thiết kế route `/notifications/` tại Nginx, network mà service cần tham gia, và quyết định có cần publish `9100` ra host không.
+Starting from the lab, add an HTTP service `notifications` listening on container port 9100. Design the `/notifications/` route in Nginx, specify which network the service should join, and decide whether `9100` needs to be published to the host.
 
-**Tiêu chí đạt:** Có `proxy_pass` theo đúng path backend, hostname service và network; không publish host port chỉ để gateway gọi service.
+**Pass criteria:** Proper `proxy_pass` matching backend path, service hostname, and network; no host port published just so the gateway can reach the service.
 
-### Bài B — Sửa lỗi dấu `/` cuối
+### Exercise B — Fix a Trailing `/` Bug
 
-Một backend có route `GET /orders` nhưng gateway dùng:
+A backend defines `GET /orders`, yet the gateway uses:
 
 ~~~nginx
 location /api/ {
@@ -1397,9 +1397,9 @@ location /api/ {
 }
 ~~~
 
-Giải thích vì sao client gọi `/api/orders` có thể nhận 404. Sửa cấu hình để backend nhận `/orders` và mô tả cách kiểm chứng qua HTTP/log.
+Explain why a client calling `/api/orders` can receive 404. Fix the configuration so the backend receives `/orders` and describe how to verify via HTTP/logs.
 
-**Đáp án định hướng:**
+**Sample solution:**
 
 ~~~nginx
 location /api/ {
@@ -1407,11 +1407,11 @@ location /api/ {
 }
 ~~~
 
-Sau đó `nginx -t` và request `GET /api/orders`, không kết luận chỉ từ việc Nginx khởi động thành công.
+Then run `nginx -t` and test `GET /api/orders`—do not stop at seeing Nginx start up.
 
-### Bài C — Kiểm tra một điểm vào
+### Exercise C — Verify the Single Entry Point
 
-Chạy lab và ghi kết quả:
+Run the lab and capture results:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/
@@ -1419,89 +1419,88 @@ curl -i http://127.0.0.1:8080/api/orders
 curl -i http://127.0.0.1:8080/reports/summary
 ~~~
 
-**Tiêu chí đạt:** Nêu được ba thành phần xử lý nội dung và chứng minh không cần host port riêng cho API/Reports.
+**Pass criteria:** Identify which three components serve the responses and prove no separate host ports are needed for API or Reports.
 
-### Bài D — Phân tích quyền database
+### Exercise D — Analyze Database Privileges
 
-Vì sao API được nối cả `app_net` và `data_net`, Reports chỉ `app_net`, còn DB chỉ `data_net`? Nêu ít nhất ba lý do gateway không cần DB root password.
+Why is `api` attached to both `app_net` and `data_net`, `reports` only to `app_net`, and `db` only to `data_net`? Give at least three reasons the gateway does not need the DB root password.
 
-**Tiêu chí đạt:** Phân biệt network reachability, file secret grant và xác thực SQL; không coi `internal: true` là bảo mật toàn diện.
+**Pass criteria:** Distinguish network reachability, secret file grants, and SQL authentication; avoid treating `internal: true` as total security.
 
-### Bài E — Chứng minh dữ liệu bền vững
+### Exercise E — Prove Data Durability
 
-POST một đơn mới qua `/api/orders`, xác nhận Reports tổng hợp được, thực hiện `docker compose down` (không `-v`), sau đó `up -d` và kiểm tra đơn còn tồn tại.
+`POST` a new order through `/api/orders`, confirm Reports aggregates it, run `docker compose down` (without `-v`), then `up -d` and verify the order persists.
 
-**Tiêu chí đạt:** Hiểu dữ liệu do MariaDB lưu trong named volume, không do Nginx hoặc profile giữ lại.
+**Pass criteria:** Understand that data is persisted by MariaDB on a named volume, not by Nginx or profiles.
 
-### Bài F — Sửa lỗi 502 sau recreate API
+### Exercise F — Fix 502 After API Recreate
 
-Giả sử `docker compose up -d --build api` tạo lại container API với IP mới, và Nginx trả 502 dù API healthy. Đề xuất quá trình kiểm tra DNS/container state, sau đó reload Nginx như một phương pháp khôi phục lab. Với hệ thống lớn, nêu chiến lược dynamic discovery phù hợp.
+Suppose `docker compose up -d --build api` recreates the API container with a new IP, and Nginx returns 502 even though the API is healthy. Propose the DNS/container-state verification steps and reload Nginx as a lab recovery method. For larger systems, name an appropriate dynamic discovery strategy.
 
-**Tiêu chí đạt:** Không hard-code IP container và không tuyên bố một lần reload là giải pháp lâu dài cho mọi cách scale.
+**Pass criteria:** Avoid hardcoding container IPs and do not claim a manual reload is a long-term solution for dynamic scaling.
 
-### Bài G — Thiết kế smoke test có ý nghĩa
+### Exercise G — Design a Meaningful Smoke Test
 
-Mở rộng smoke test để thử `POST /api/orders` với item duy nhất, kiểm tra GET trả đơn mới và Reports `total` tăng. Thiết kế cách tránh test làm bẩn môi trường có dữ liệu thật.
+Extend the smoke test to `POST /api/orders` with a unique item, check that `GET` returns the new order, and verify Reports `total` increments. Design how to prevent tests from polluting environments with real data.
 
-**Tiêu chí đạt:** Assertion end-to-end rõ ràng, dữ liệu test cô lập, không ghi đè/delete production volume.
+**Pass criteria:** Clear end-to-end assertions, isolated test data, never overwriting/deleting production volumes.
 
-### Bài H — Phân biệt lỗi 502, 503 và 404
+### Exercise H — Distinguish 502, 503, and 404
 
-Cho ba kết quả:
+Given three outputs:
 
 ~~~text
-GET /api/orders → 502 HTML từ Nginx
+GET /api/orders → 502 HTML from Nginx
 GET /api/orders → 503 JSON {"error":"database unavailable"}
 GET /api/orders → 404 JSON {"error":"not found"}
 ~~~
 
-Hãy giải thích mỗi loại cho biết gì và chưa cho biết gì về nguyên nhân gốc. Xác định thứ tự `config`, `ps`, `nginx -t`, `logs`, internal request và DB query cần kiểm tra.
+Explain what each tells you—and what it does not tell you—about the root cause. Define the sequence of `config`, `ps`, `nginx -t`, `logs`, internal requests, and DB queries to investigate.
 
-### Bài I — Bổ sung HTTPS và authentication theo môi trường
+### Exercise I — Add HTTPS and Authentication per Environment
 
-Thiết kế cách chuyển lab thành kiến trúc staging/prod: domain, TLS/cert rotation, HTTP→HTTPS, cookie/CSRF, API auth, trusted proxy headers, rate limiting, observability và quyền DBA. Nêu rõ file secret nào gateway cần và file nào **không** cần.
+Design how to promote the lab to staging/production: domain, TLS/cert rotation, HTTP→HTTPS, cookies/CSRF, API auth, trusted proxy headers, rate limiting, observability, and DBA privileges. Specify which secret files the gateway needs and which it **does not** need.
 
-**Tiêu chí đạt:** Không tin vào `proxy_pass` như cơ chế authentication hoặc tự đưa private key/plaintext DB password vào Compose YAML.
+**Pass criteria:** Never rely on `proxy_pass` for authentication or put private keys/plaintext DB passwords into Compose YAML.
 
-### Bài J — Chọn giữa static frontend và frontend service
+### Exercise J — Choose Between Static Frontend and Frontend Service
 
-So sánh Nginx phục vụ `site/index.html` từ file tĩnh với Nginx proxy đến `frontend:3000`. Đưa ra tiêu chí chọn: SSR, build artifact, vòng lặp dev, caching, healthcheck, port exposure và nhu cầu CI.
+Compare Nginx serving static `site/index.html` with Nginx proxying to `frontend:3000`. Establish selection criteria: SSR, build artifacts, dev loop, caching, healthchecks, port exposure, and CI needs.
 
-### Bài K — Sửa một pipeline false-positive
+### Exercise K — Fix a False-Positive Pipeline
 
-Pipeline chỉ chạy:
+A pipeline only runs:
 
 ~~~bash
 docker compose up -d --build
 echo "All tiers passed"
 ~~~
 
-Hãy viết lại để chạy `config -q`, khởi động stack, kiểm tra `nginx -t`, chạy smoke qua gateway, thu logs nếu fail, bảo toàn exit code và dọn project an toàn.
+Rewrite it to run `config -q`, start the stack, validate `nginx -t`, run smoke tests through the gateway, collect logs on failure, preserve the exit code, and clean up safely.
 
-**Tiêu chí đạt:** Không báo PASS chỉ vì các container đã được tạo, không tự xóa volume có dữ liệu cần giữ.
+**Pass criteria:** Never report PASS merely because containers started, and never delete volumes holding data that must be kept.
 
-## 23. Câu hỏi ôn tập
+## 23. Review Questions
 
-1. Reverse proxy đại diện cho phía client hay phía server? Nó khác forward proxy ở ý nghĩa nào?
-2. Trong lab, vì sao browser chỉ cần biết một origin `127.0.0.1:8080`?
-3. Vì sao `proxy_pass http://localhost:8000/;` sai khi Nginx và API ở hai container?
-4. `/api/orders` được Nginx chuyển thành `/orders` nhờ những dấu `/` nào trong `location` và `proxy_pass`?
-5. Vì sao nên dùng tên service `api` thay vì IP container cố định?
-6. Nginx có thể cần reload sau khi API recreate dù Docker DNS đã cập nhật như thế nào?
-7. Vì sao Nginx và Reports không cần kết nối `data_net` hay nhận DB password?
-8. Cách `ports`, `networks`, `secrets` và `volumes` khác nhau về trách nhiệm?
-9. `internal: true` có đảm bảo ai có quyền Docker daemon cũng không thể truy cập DB không?
-10. `GET /` của gateway healthy có bảo đảm `GET /reports/summary` pass không?
-11. Vì sao `depends_on: condition: service_healthy` chỉ là một phần của readiness nhiều tầng?
-12. Khi backend trả 503 JSON, vì sao nguyên nhân có thể ở DB nhưng Nginx vẫn hoạt động đúng?
-13. Một lỗi 502 khác lỗi 404 ở điểm nào khi chẩn đoán routing?
-14. Vì sao SPA fallback có thể khiến request API nhận HTML 200 sai kỳ vọng?
-15. Khi DB volume đã có dữ liệu, sửa `01-seed.sql` rồi restart có tự thêm seed mới không?
-16. Vì sao `down -v` nguy hiểm khi mục tiêu chỉ là sửa Nginx config?
-17. Khi phục vụ frontend và API trên cùng origin, còn cần authentication/authorization không?
-18. Vì sao không được tự tin mọi `X-Forwarded-For` nhận được đều là IP client đáng tin?
-19. Khi nào nên phục vụ frontend file tĩnh, khi nào nên proxy sang server frontend riêng?
-20. CI cần gọi những endpoint hoặc phép thử nào để chứng minh proxy đang phục vụ **nhiều tầng** chứ không chỉ trả trang HTML?
+1. Does a reverse proxy represent the client side or the server side? How does it differ from a forward proxy?
+2. In the lab, why does the browser only need to know one origin, `127.0.0.1:8080`?
+3. Why is `proxy_pass http://localhost:8000/;` wrong when Nginx and the API run in separate containers?
+4. Which `/` characters in `location` and `proxy_pass` make Nginx rewrite `/api/orders` to `/orders`?
+5. Why should you use the service name `api` instead of a fixed container IP?
+6. How can Nginx still need a reload after the API is recreated even though Docker DNS already updated?
+7. Why do Nginx and Reports not need `data_net` or the DB password?
+8. How do `ports`, `networks`, `secrets`, and `volumes` differ in responsibility?
+9. Does `internal: true` prevent someone with Docker daemon access from reaching the DB?
+10. Does a healthy `GET /` on the gateway guarantee `GET /reports/summary` passes?
+11. Why is `depends_on: condition: service_healthy` only part of multi-tier readiness?
+12. When the backend returns 503 JSON, why might the root cause be in the DB while Nginx is working fine?
+13. How does a 502 error differ from a 404 when diagnosing routing?
+14. Why can SPA fallback cause API requests to receive unexpected HTTP 200 HTML?
+15. Once a DB volume already holds data, does editing `01-seed.sql` and restarting apply new seed rows?
+16. Why is `down -v` dangerous when your only goal is fixing Nginx config?
+17. When serving frontend and API on the same origin, are authentication and authorization still needed?
+18. Why can't you blindly trust every incoming `X-Forwarded-For` header as the real client IP?
+19. When should you serve static frontend files directly, and when should you proxy to a separate frontend server?
+20. What endpoints or checks must CI call to prove the proxy is serving **multiple tiers**, not merely returning an HTML page?
 
-**Ghi nhớ:** **Reverse proxy tạo một điểm vào và quyết định định tuyến HTTP; Docker Compose tổ chức network, service, secrets, volume và vòng đời các tầng phía sau.** Một Nginx gateway có thể phục vụ trang tĩnh tại `/`, chuyển `/api/` đến API và `/reports/` đến dịch vụ báo cáo, trong khi database chỉ nằm trong mạng dữ liệu nội bộ. Dùng tên service thay IP cứng, kiểm tra dấu slash của `proxy_pass`, không publish cổng backend nếu không cần, và **đo tính đúng bằng request từ gateway tới dữ liệu thật**. Reverse proxy không tự thay TLS, authentication, SQL authorization, backup, readiness nghiệp vụ hay vận hành an toàn khi upstream thay đổi.
-
+**Key takeaway:** **A reverse proxy provides a single entry point and handles HTTP routing; Docker Compose organizes networks, services, secrets, volumes, and lifecycles behind it.** An Nginx gateway can serve static pages at `/`, route `/api/` to the API, and `/reports/` to the reporting service while keeping the database on an internal data network. Use service names instead of hardcoded IPs, check trailing slashes in `proxy_pass`, avoid publishing backend ports unnecessarily, and **verify correctness with requests from the gateway down to real data**. A reverse proxy does not replace TLS, authentication, SQL authorization, backups, business readiness, or safe handling of upstream changes.

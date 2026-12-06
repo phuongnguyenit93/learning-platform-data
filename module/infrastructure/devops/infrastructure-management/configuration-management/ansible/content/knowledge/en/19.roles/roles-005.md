@@ -1,21 +1,21 @@
-# Sử dụng role bằng `roles:`, `import_role` và `include_role`
+# Using Roles with `roles:`, `import_role`, and `include_role`
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi quản lý nhiều máy chủ bằng Ansible, chúng ta thường đóng gói các tác vụ lặp lại thành **role**: cài đặt gói, tạo tệp cấu hình, render template Jinja2, đăng ký handler, đặt giá trị mặc định và khai báo phụ thuộc. Sau khi tạo role, điều quan trọng tiếp theo là **gọi role đúng cách**. Ba hình thức phổ biến là khai báo trong `roles:` của một play, dùng `ansible.builtin.import_role`, hoặc dùng `ansible.builtin.include_role`.
+When managing multiple servers with Ansible, we commonly package recurring tasks into a **role**: installing packages, creating configuration files, rendering Jinja2 templates, registering handlers, setting default values, and declaring dependencies. After creating a role, the next important step is **calling the role properly**. The three common forms are declaring it under a play's `roles:` section, using `ansible.builtin.import_role`, or using `ansible.builtin.include_role`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt việc nạp role **tĩnh** (khi phân tích playbook) và **động** (khi chạy đến tác vụ).
-- Chọn đúng hình thức gọi role theo vị trí thực thi, `when`, `tags`, vòng lặp và phạm vi biến.
-- Gọi một role từ bên trong role khác và nhận biết sự khác nhau với role dependencies.
-- Kiểm tra trước khi áp dụng cấu hình trên nhiều máy và tránh các lỗi thường gặp.
+- Distinguish **static** role loading (during playbook parsing) from **dynamic** role loading (at task runtime).
+- Choose the right way to call a role based on execution position, `when`, `tags`, loops, and variable scope.
+- Call one role from inside another role and recognize how that differs from role dependencies.
+- Validate before applying configurations across many hosts and avoid common mistakes.
 
-> **Phạm vi:** Ví dụ sử dụng các plugin `ansible.builtin.*` thuộc Ansible Core. Hình thức `public` của `import_role` yêu cầu `ansible-core` từ **2.17**; các tính năng khác có thể thay đổi theo phiên bản, vì vậy hãy kiểm tra phiên bản thực tế bằng `ansible --version`.
+> **Scope:** Examples use `ansible.builtin.*` plugins from Ansible Core. The `public` option on `import_role` requires `ansible-core` **2.17** or later; other features may vary by version, so verify your actual version with `ansible --version`.
 
-## 1. Bối cảnh: Một role được dùng lại ở nhiều playbook
+## 1. Context: A Role Reused Across Multiple Playbooks
 
-Giả sử đội vận hành muốn đặt thông báo đăng nhập (`/etc/motd`) nhất quán cho nhóm máy web. Để không sao chép cùng một `copy` task vào nhiều playbook, ta tạo role `banner`:
+Suppose the operations team wants to set a consistent login banner (`/etc/motd`) across the web server group. To avoid duplicating the same `copy` task across playbooks, we create a `banner` role:
 
 ```text
 ansible-project/
@@ -30,7 +30,7 @@ ansible-project/
 ```
 
 ```ini
-# inventory.ini — địa chỉ ví dụ, thay bằng inventory thật khi thực hành
+# inventory.ini — illustrative addresses, replace with real inventory when practicing
 [web]
 web01 ansible_host=192.0.2.11
 web02 ansible_host=192.0.2.12
@@ -54,11 +54,11 @@ banner_message: "Máy chủ này được quản lý bằng Ansible"
     mode: '0644'
 ```
 
-`banner_message` là biến đầu vào với giá trị mặc định. Playbook có thể truyền giá trị khác mà không cần sửa role. Module `copy` có tính **idempotent**: nếu nội dung và thuộc tính tệp đã đúng, Ansible không cần ghi lại tệp. Các ví dụ dùng `become: true` vì `/etc/motd` thường cần quyền quản trị; tài khoản SSH và phương thức nâng quyền được cấu hình qua inventory hoặc môi trường thực hành.
+`banner_message` is an input variable with a default value. A playbook can pass a different value without modifying the role. The `copy` module is **idempotent**: if file content and attributes already match, Ansible does not rewrite the file. The examples use `become: true` because `/etc/motd` typically requires administrative privileges; SSH accounts and privilege escalation are configured via inventory or the lab environment.
 
-## 2. Cách thứ nhất: Khai báo role trong `roles:`
+## 2. Approach 1: Declaring a Role in `roles:`
 
-Đây là cách trực tiếp nhất khi role là một **bước cấu hình cố định của play**.
+This is the most direct approach when a role is a **fixed configuration step of the play**.
 
 ```yaml
 # site.yml
@@ -86,9 +86,9 @@ banner_message: "Máy chủ này được quản lý bằng Ansible"
         msg: "Đã chạy xong phần roles của play"
 ```
 
-**Thứ tự thực thi** trong một play thường là: `pre_tasks` → những role ở `roles:` theo thứ tự khai báo → `tasks` → `post_tasks`. Handler đã được notify sẽ được xử lý tại các điểm flush tương ứng; ví dụ, các handler từ `pre_tasks` được chạy trước phần roles. Nếu role khai báo `dependencies` trong `meta/main.yml`, Ansible xử lý các role phụ thuộc trước role đó.
+**Execution order** within a play is normally: `pre_tasks` → roles in `roles:` in declared order → `tasks` → `post_tasks`. Notified handlers are processed at corresponding flush points; for example, handlers triggered by `pre_tasks` run before the `roles` section. If a role declares `dependencies` in `meta/main.yml`, Ansible processes the dependent roles before that role.
 
-`roles:` có tính chất **static**: Ansible biết trước các role khi phân tích playbook. Một `tags` khai báo ở mục role được áp dụng cho **các task bên trong role**. Điều kiện `when` ở mục role cũng áp dụng xuống các task của role, thay vì tạo một bước kiểm tra duy nhất bao quanh cả role.
+`roles:` is **static**: Ansible knows the roles ahead of time when parsing the playbook. `tags` declared on a role entry apply to **the tasks inside the role**. A `when` condition on a role entry likewise applies down to the role's tasks, rather than acting as a single gate wrapping the entire role.
 
 ```yaml
 roles:
@@ -97,13 +97,13 @@ roles:
     tags: [banner]
 ```
 
-Trong ví dụ trên, điều kiện được xét khi những task của `banner` thực thi. Với play đã dùng `hosts: web`, điều kiện này chỉ nhằm minh họa cách đặt `when`; thông thường bạn chỉ cần chọn đúng nhóm máy bằng `hosts`.
+In this example, the condition is evaluated when `banner`'s tasks execute. When the play already uses `hosts: web`, this condition only illustrates how `when` is placed; normally you simply select the right host group via `hosts`.
 
-**Chọn `roles:` khi** danh sách vai trò tương đối cố định, chẳng hạn `baseline`, `users`, `monitoring`, `webserver` cần áp dụng tuần tự cho cùng nhóm host. Vì `roles:` nằm ở cấp play, bạn không thể đặt nó như một action bên trong một task.
+**Choose `roles:` when** the list of roles is relatively fixed—such as `baseline`, `users`, `monitoring`, `webserver`—to be applied sequentially to the same host group. Because `roles:` sits at the play level, you cannot place it as an action inside a task.
 
-## 3. Cách thứ hai: `ansible.builtin.import_role` — nạp tĩnh tại vị trí mong muốn
+## 3. Approach 2: `ansible.builtin.import_role` — Static Loading at a Desired Position
 
-`import_role` cũng là **static**, nhưng được viết trong danh sách tác vụ. Bạn có thể đặt role giữa hai task để thể hiện rõ một quy trình vận hành.
+`import_role` is also **static**, but it is written inside a task list. You can place a role between two tasks to express a clear operational workflow.
 
 ```yaml
 ---
@@ -134,14 +134,14 @@ Trong ví dụ trên, điều kiện được xét khi những task của `banne
         msg: "motd exists = {{ motd_info.stat.exists }}"
 ```
 
-Mặc dù trông như một task, `import_role` được Ansible **mở rộng thành các task của role khi phân tích playbook**. Vì thế:
+Even though it looks like a task, `import_role` is **expanded into the role's tasks during playbook parsing**. Consequently:
 
-- Những task bên trong role có thể xuất hiện trong `--list-tasks`.
-- `tags` đặt tại `import_role` được kế thừa bởi các task được import.
-- `when` đặt tại `import_role` được gắn vào **từng task** của role và có thể được đánh giá lại trước mỗi task. Nếu một task thay đổi biến liên quan đến điều kiện, các task phía sau có thể có kết quả điều kiện khác.
-- Không dùng `loop` trên `import_role` để lặp cả role; nếu cần lặp một role nhiều lần theo danh sách dữ liệu, dùng `include_role`.
+- Tasks inside the role can appear in `--list-tasks`.
+- `tags` placed on `import_role` are inherited by the imported tasks.
+- `when` placed on `import_role` is attached to **each task** of the role and can be re-evaluated before each task. If one task alters a variable referenced in the condition, subsequent tasks may evaluate the condition differently.
+- Do not use `loop` on `import_role` to iterate over the entire role; if you need to run a role multiple times over a list of items, use `include_role`.
 
-Ví dụ áp dụng một điều kiện lên các task được import:
+Example applying a condition to imported tasks:
 
 ```yaml
 - name: Chỉ cấu hình khi được phép
@@ -150,13 +150,13 @@ Ví dụ áp dụng một điều kiện lên các task được import:
   when: enable_banner | default(false) | bool
 ```
 
-Nếu biến `enable_banner` được thay đổi **bên trong role**, bạn cần cân nhắc tác động của việc điều kiện được đánh giá lại. Khi yêu cầu là quyết định một lần có chạy toàn bộ role hay không, `include_role` thường dễ diễn đạt ý định hơn.
+If `enable_banner` is modified **inside the role**, consider the effect of the condition being re-evaluated. When the requirement is to decide once whether to run the whole role, `include_role` usually expresses that intent more cleanly.
 
-**Chọn `import_role` khi** bạn biết chắc role cần chạy từ lúc viết playbook, cần xen role giữa các task khác, muốn tags kế thừa rõ ràng và muốn Ansible nhìn thấy các task ngay ở giai đoạn phân tích.
+**Choose `import_role` when** you know at playbook authoring time that the role must run, need to interleave the role between other tasks, want clear tag inheritance, and want Ansible to see the tasks at parse time.
 
-## 4. Cách thứ ba: `ansible.builtin.include_role` — nạp động lúc chạy
+## 4. Approach 3: `ansible.builtin.include_role` — Dynamic Loading at Runtime
 
-`include_role` được xử lý **khi playbook thực thi đến task include**. Điều này hữu ích nếu việc gọi role phụ thuộc vào kết quả hoặc dữ liệu tại thời điểm chạy.
+`include_role` is processed **when playbook execution reaches the include task**. This is useful when calling the role depends on runtime results or data.
 
 ```yaml
 ---
@@ -176,11 +176,11 @@ Nếu biến `enable_banner` được thay đổi **bên trong role**, bạn c�
       when: enable_banner | bool
 ```
 
-Ở đây `when` kiểm tra **task include**. Nếu biểu thức sai, role không được nạp cho lần gọi đó. Khi điều kiện đúng, các task bên trong role thực thi theo logic riêng của chúng; `when` của include không tự động được gắn lên từng task con.
+Here `when` checks the **include task**. If the expression evaluates to false, the role is not loaded for that invocation. When the condition is true, the tasks inside the role execute according to their own logic; the `when` on the include is not automatically attached to each child task.
 
-### 4.1. Lặp role theo nhiều đối tượng
+### 4.1. Looping a Role Over Multiple Items
 
-`include_role` hỗ trợ `loop`, rất phù hợp khi một role cấu hình **nhiều đối tượng độc lập**. Giả sử role `site_config` nhận `site_name`, `site_port` và tạo một tệp cấu hình riêng cho từng site:
+`include_role` supports `loop`, which fits well when a role configures **multiple independent targets**. Suppose a `site_config` role takes `site_name` and `site_port` and creates a separate configuration file per site:
 
 ```yaml
 - name: Cấu hình từng site bằng cùng một role
@@ -196,11 +196,11 @@ Nếu biến `enable_banner` được thay đổi **bên trong role**, bạn c�
     loop_var: current_site
 ```
 
-Đây là ví dụ về **cách gọi**; trước khi chạy cần triển khai role `site_config` có xử lý `site_name` và `site_port`. Role phải ghi ra các tài nguyên phân biệt theo `site_name`, nếu không mỗi vòng có thể ghi đè kết quả của vòng trước. Đặt `loop_var` riêng còn giúp giảm xung đột với biến `item` mà task bên trong role có thể đang sử dụng.
+This illustrates the **invocation pattern**; before running it, you must implement a `site_config` role that handles `site_name` and `site_port`. The role must write resources keyed by `site_name`, otherwise each iteration can overwrite the previous iteration's output. Setting a custom `loop_var` also reduces conflicts with the `item` variable that tasks inside the role may be using.
 
-### 4.2. Lưu ý đặc biệt với `tags` và `apply`
+### 4.2. Special Considerations with `tags` and `apply`
 
-Với dynamic include, `tags` gắn vào task `include_role` **không tự động truyền cho toàn bộ task con**. Để chạy một role động bằng `--tags banner`, có thể viết:
+With a dynamic include, `tags` attached to the `include_role` task **do not automatically propagate to all child tasks**. To run a dynamic role with `--tags banner`, you can write:
 
 ```yaml
 - name: Nạp role banner cho lượt chạy có tag banner
@@ -213,11 +213,11 @@ Với dynamic include, `tags` gắn vào task `include_role` **không tự độ
     - always
 ```
 
-Khi gọi `ansible-playbook -i inventory.ini site.yml --tags banner`, tag `always` cho phép task include được xét đến, còn `apply.tags` gắn tag `banner` cho các task **bên trong** role. Nếu chỉ gắn `tags: banner` lên task include và bỏ `apply`, phần nạp có thể được chọn nhưng các task con không mặc nhiên được gắn tag đó. Có thể thay `apply` bằng cách khai báo tags trực tiếp trong role khi phù hợp.
+When running `ansible-playbook -i inventory.ini site.yml --tags banner`, the `always` tag allows the include task to be selected, while `apply.tags` attaches the `banner` tag to the tasks **inside** the role. If you only put `tags: banner` on the include task and omit `apply`, the include itself may run, but its child tasks will not automatically receive that tag. You can replace `apply` by declaring tags directly inside the role when appropriate.
 
-### 4.3. Chọn file tác vụ khác `main.yml`
+### 4.3. Selecting a Task File Other Than `main.yml`
 
-Một role có thể chứa `tasks/install.yml`, `tasks/configure.yml` và `tasks/main.yml`. Hai cú pháp sau đều cho phép chọn file tác vụ cụ thể:
+A role may contain `tasks/install.yml`, `tasks/configure.yml`, and `tasks/main.yml`. Both syntaxes allow selecting a specific task file:
 
 ```yaml
 - name: Import các tác vụ cài đặt
@@ -231,33 +231,33 @@ Một role có thể chứa `tasks/install.yml`, `tasks/configure.yml` và `task
     tasks_from: configure
 ```
 
-Chỉ chạy ví dụ này khi role `webserver` thật sự có hai file tương ứng. Ngoài `tasks_from`, hai module còn hỗ trợ chọn các entry point khác như `defaults_from`, `vars_from` và `handlers_from`. Tính năng này giúp tái sử dụng role nhưng cần giữ các entry point rõ ràng để người vận hành biết bước nào sẽ được thực thi.
+Only run this example when the `webserver` role actually contains both corresponding files. Beyond `tasks_from`, both modules support selecting other entry points such as `defaults_from`, `vars_from`, and `handlers_from`. This feature improves role reuse, though entry points should be kept clear so operators know which steps will run.
 
-## 5. Bảng so sánh và quy tắc chọn cách gọi
+## 5. Comparison Table and Selection Guidelines
 
-| Tiêu chí | `roles:` | `import_role` | `include_role` |
+| Criterion | `roles:` | `import_role` | `include_role` |
 |---|---|---|---|
-| Khai báo ở đâu? | Cấp play, mục `roles` | Một task trong `pre_tasks`, `tasks`, `post_tasks` hoặc task của role | Một task trong `pre_tasks`, `tasks`, `post_tasks` hoặc task của role |
-| Thời điểm nạp | Tĩnh, khi phân tích playbook | Tĩnh, khi phân tích playbook | Động, khi thực thi đến include |
-| Vị trí chạy | Sau `pre_tasks`, trước `tasks` của play | Tại vị trí import trong luồng task | Tại vị trí include trong luồng task |
-| `when` đặt ở lời gọi | Áp dụng đến các task của role | Áp dụng đến từng task được import | Kiểm tra lời gọi include |
-| `tags` đặt ở lời gọi | Kế thừa xuống task của role | Kế thừa xuống task được import | Chỉ gắn vào include; dùng `apply`/tags trong role để điều khiển task con |
-| Lặp toàn bộ role bằng `loop` | Không phải cú pháp task có `loop` | Không hỗ trợ lặp lời gọi import | Hỗ trợ `loop` trên lời gọi include |
-| `--list-tasks` | Hiển thị task tĩnh trong role | Hiển thị task tĩnh được import | Thường chỉ hiển thị task include; chưa mở rộng task động |
-| Tình huống điển hình | Bộ role cố định cho nhóm máy | Xen role cố định vào quy trình có nhiều bước | Quyết định theo runtime, lặp theo đối tượng |
+| Where declared? | Play level, `roles` section | A task in `pre_tasks`, `tasks`, `post_tasks`, or a role's tasks | A task in `pre_tasks`, `tasks`, `post_tasks`, or a role's tasks |
+| Load timing | Static, at playbook parse time | Static, at playbook parse time | Dynamic, when execution reaches the include |
+| Execution position | After `pre_tasks`, before play `tasks` | At the import position in the task flow | At the include position in the task flow |
+| `when` on call | Applies to the role's tasks | Applies to each imported task | Evaluates the include call |
+| `tags` on call | Inherited by the role's tasks | Inherited by each imported task | Applies only to the include; use `apply`/in-role tags to control child tasks |
+| Looping entire role with `loop` | Not a task syntax supporting `loop` | Does not support looping the import call | Supports `loop` on the include call |
+| `--list-tasks` | Shows static tasks in role | Shows static imported tasks | Typically only shows the include task; dynamic tasks are not expanded yet |
+| Typical use case | Fixed set of roles for a host group | Interleaving a fixed role into a multi-step workflow | Runtime decisions, iterating over items |
 
-**Quy tắc thực hành:**
+**Practical guidelines:**
 
-1. Mọi máy trong nhóm phải chạy các role nền tảng theo thứ tự cố định? Dùng `roles:`.
-2. Cần chạy một role cố định giữa bước chuẩn bị và bước kiểm tra? Dùng `import_role`.
-3. Cần quyết định sau khi có dữ liệu runtime hoặc lặp role theo danh sách site/tenant? Dùng `include_role`.
-4. Cần một role dùng role khác như điều kiện tiên quyết cố định? Xem xét **role dependencies** trong `meta/main.yml`.
+1. Should every host in a group run baseline roles in a fixed order? Use `roles:`.
+2. Need to run a fixed role between a preparation step and a verification step? Use `import_role`.
+3. Need to decide after obtaining runtime data or loop a role over a list of sites/tenants? Use `include_role`.
+4. Need one role to require another role as a fixed prerequisite? Consider **role dependencies** in `meta/main.yml`.
 
-## 6. Gọi một role từ bên trong role khác
+## 6. Calling One Role from Inside Another Role
 
-Giả sử role `application` cần đảm bảo role `banner` được áp dụng trước hoặc trong quy trình cấu hình ứng dụng. Có hai cách mang ý nghĩa khác nhau.
+Suppose an `application` role needs to ensure the `banner` role is applied before or during the application configuration workflow. Two approaches carry different semantics.
 
-**Cách A — Gọi tại vị trí cụ thể trong `tasks/main.yml`:**
+**Approach A — Call at a specific position in `tasks/main.yml`:**
 
 ```yaml
 # roles/application/tasks/main.yml
@@ -273,9 +273,9 @@ Giả sử role `application` cần đảm bảo role `banner` được áp dụ
     msg: "Đang cấu hình ứng dụng"
 ```
 
-Bạn cũng có thể thay `include_role` bằng `import_role` khi không cần nạp động. Lưu ý không viết một khối `roles:` trong `roles/application/tasks/main.yml`, vì file `tasks/main.yml` phải chứa danh sách task hợp lệ.
+You can also replace `include_role` with `import_role` when dynamic loading is unnecessary. Note that you cannot write a `roles:` block inside `roles/application/tasks/main.yml`, because `tasks/main.yml` must contain a valid task list.
 
-**Cách B — Khai báo role tiên quyết trong metadata:**
+**Approach B — Declare a prerequisite role in metadata:**
 
 ```yaml
 # roles/application/meta/main.yml
@@ -286,19 +286,19 @@ dependencies:
       banner_message: "Máy chạy application"
 ```
 
-Khi `application` được dùng theo cơ chế role dependencies, Ansible chạy các role phụ thuộc trước các task của `application`. Đây là cách mô tả **phụ thuộc bắt buộc**, còn `include_role` / `import_role` thể hiện **một bước trong luồng tác vụ**. Không phải mọi quan hệ giữa hai role đều nên đưa thành dependency: nếu việc gọi tùy biến theo điều kiện runtime, để lời gọi trong `tasks` sẽ dễ kiểm soát hơn.
+When `application` is invoked using role dependencies, Ansible runs the dependent roles before `application`'s tasks. This expresses a **mandatory dependency**, whereas `include_role` / `import_role` expresses **a step in the task flow**. Not every relationship between two roles should become a dependency: if the invocation varies with runtime conditions, placing the call inside `tasks` is easier to control.
 
-## 7. Phạm vi biến, handlers và những khác biệt ít thấy
+## 7. Variable Scope, Handlers, and Subtle Differences
 
-### Biến của role có thể xuất hiện ở thời điểm khác nhau
+### Role Variables May Appear at Different Times
 
-Hãy ưu tiên truyền biến rõ ràng tại lời gọi role và khai báo giá trị mặc định trong `defaults/main.yml`, thay vì dựa vào biến của role khác vô tình xuất hiện ở phạm vi play.
+Prefer passing variables explicitly at the role call and declaring defaults in `defaults/main.yml`, rather than relying on variables from another role accidentally leaking into play scope.
 
-- Với `include_role`, `public: false` là mặc định: biến trong `defaults/` và `vars/` của role không tự động được công bố cho các task theo sau. Đặt `public: true` nếu có nhu cầu rõ ràng để các task **sau include** sử dụng các biến này; biến chỉ xuất hiện khi include đã chạy.
-- Với `import_role`, từ `ansible-core` **2.17** có tùy chọn `public` để quyết định công bố biến; thời điểm công bố là **lúc phân tích playbook**. Giá trị mặc định còn phụ thuộc cấu hình `DEFAULT_PRIVATE_ROLE_VARS` / `private_role_vars`.
-- Với `roles:`, quy tắc phạm vi biến có khác biệt giữa các phiên bản và cấu hình. Đặc biệt, `vars:` gắn vào một phần tử của `roles:` không còn mặc nhiên rò sang toàn play trong những phiên bản mới như trước `ansible-core` 2.15.
+- With `include_role`, `public: false` is the default: variables in the role's `defaults/` and `vars/` are not automatically exposed to subsequent tasks. Set `public: true` if there is a clear need for tasks **after the include** to use those variables; the variables only appear once the include has executed.
+- With `import_role`, since `ansible-core` **2.17**, there is a `public` option controlling whether variables are exposed; exposure occurs **at playbook parse time**. The default also depends on `DEFAULT_PRIVATE_ROLE_VARS` / `private_role_vars`.
+- With `roles:`, variable scoping rules differ across versions and configurations. In particular, `vars:` attached to an entry under `roles:` no longer leaks to the whole play by default in newer versions as it did prior to `ansible-core` 2.15.
 
-Ví dụ công bố biến có chủ ý sau lời gọi động:
+Example of intentionally exposing variables after a dynamic include:
 
 ```yaml
 - name: Nạp role và công bố defaults/vars sau khi nạp
@@ -311,61 +311,61 @@ Ví dụ công bố biến có chủ ý sau lời gọi động:
     var: banner_message
 ```
 
-`public: true` ở đây không phải công cụ để truyền đầu vào cho role. Để truyền đầu vào, dùng `vars` trên lời gọi như những ví dụ trước. Với dữ liệu bí mật, hãy dùng Ansible Vault hoặc nguồn secrets phù hợp và tránh hiển thị qua `debug` hay `--diff`.
+`public: true` here is not a mechanism for passing inputs into a role. To pass inputs, use `vars` on the call as in the previous examples. For secret data, use Ansible Vault or a proper secrets source and avoid exposing it via `debug` or `--diff`.
 
-### Handler có thể được định nghĩa trong role, nhưng không gọi role như handler
+### Handlers Can Be Defined Inside Roles, But You Cannot Call a Role as a Handler
 
-Một role có thể khai báo handler trong `handlers/main.yml` và các task của role có thể `notify` handler đó. Handler từ `roles:` và `import_role` được đăng ký theo cơ chế nạp tĩnh; handler từ `include_role` chỉ có sẵn sau khi lời gọi động tương ứng đã chạy. Điều này có ý nghĩa nếu các task khác muốn notify một handler của role.
+A role can declare handlers in `handlers/main.yml`, and its tasks can `notify` them. Handlers from `roles:` and `import_role` are registered via static loading; handlers from `include_role` become available only after the corresponding dynamic call has executed. This matters if other tasks want to notify a role's handler.
 
-Không đặt `import_role` hoặc `include_role` trực tiếp làm **handler**. Nếu cần một handler dùng logic tái sử dụng, hãy tổ chức handler trong role (hoặc dùng cơ chế task được hỗ trợ) và notify tên handler phù hợp. Tránh dùng trùng tên handler giữa các role, vì tên handler được quản lý trong phạm vi play và có thể gây nhầm lẫn.
+Do not place `import_role` or `include_role` directly as a **handler**. If you need a handler with reusable logic, organize the handler inside a role (or use a supported task mechanism) and notify the appropriate handler name. Avoid colliding handler names across roles, as handler names are managed at play scope and can cause confusion.
 
-## 8. Kiểm tra an toàn trước khi vận hành nhiều máy
+## 8. Safety Checks Before Multi-Host Rollout
 
-Với file `site.yml` và `inventory.ini` ở ví dụ đầu, quy trình kiểm tra tối thiểu là:
+With `site.yml` and `inventory.ini` from the first example, the minimum verification workflow is:
 
 ```bash
-# Xác minh cú pháp tĩnh của playbook
+# Verify static playbook syntax
 ansible-playbook -i inventory.ini site.yml --syntax-check
 
-# Xem danh sách task mà Ansible biết tại thời điểm phân tích
+# List tasks Ansible knows at parse time
 ansible-playbook -i inventory.ini site.yml --list-tasks
 
-# Dự đoán thay đổi và xem diff trên nhóm web
+# Preview changes and view diff on the web group
 ansible-playbook -i inventory.ini site.yml --check --diff --limit web
 
-# Khi đã đánh giá kết quả, chạy trên nhóm máy được chọn
+# After reviewing results, run on the selected host group
 ansible-playbook -i inventory.ini site.yml --limit web
 ```
 
-Ở `--list-tasks`, Ansible có thể liệt kê các task được import tĩnh nhưng **chưa hiển thị nội dung của role được include động**. `--syntax-check` cũng không chứng minh rằng mọi nhánh include động và mọi giá trị runtime đều hợp lệ. `--check` chỉ mô phỏng theo mức hỗ trợ của từng module, nên không thay thế kiểm thử tích hợp. `--diff` có thể đưa nội dung cấu hình nhạy cảm vào đầu ra; không dùng bừa bãi với dữ liệu bí mật.
+In `--list-tasks`, Ansible can list statically imported tasks but **does not display the contents of dynamically included roles**. `--syntax-check` also does not prove that every dynamic include branch and runtime value is valid. `--check` only simulates according to each module's support level, so it does not replace integration testing. `--diff` can output sensitive configuration content; do not use it indiscriminately with secret data.
 
-Khi rollout nhiều máy, cần chọn `hosts`, `--limit` chính xác và có thể dùng `serial: 1` ở cấp play để xử lý từng máy; đảm bảo SSH, quyền `become`, inventory và biến Jinja2 đã đúng. Việc đóng gói thành role giúp các host nhận cùng cấu hình, nhưng **thứ tự và điều kiện gọi role** vẫn quyết định kết quả thực thi.
+When rolling out across many machines, verify `hosts`, `--limit`, and consider `serial: 1` at the play level to process hosts one at a time; ensure SSH, `become` privileges, inventory, and Jinja2 variables are correct. Packaging into roles ensures hosts receive consistent configuration, while **role invocation order and conditions** still determine execution outcomes.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân hay gặp | Cách sửa |
+| Symptom | Common Cause | Fix |
 |---|---|---|
-| Đặt `roles:` trong `tasks:` và bị lỗi cấu trúc | `roles` là khóa cấp play, không phải action của task | Chuyển `roles:` lên cấp play hoặc thay bằng `import_role`/`include_role` trong task |
-| Dùng `loop` trên `import_role` nhưng không lặp như kỳ vọng | Lời gọi import là static | Dùng `include_role` với `loop` và đặt tên biến lặp rõ ràng |
-| Chạy `--tags banner` nhưng task trong role động không chạy | Tag gắn trên include không tự động truyền xuống task con | Dùng `apply.tags` cùng tag để lời gọi include được chọn, hoặc khai báo tag tại các task trong role |
-| `--list-tasks` không hiển thị các task của role động | `include_role` chưa được mở rộng ở thời điểm phân tích | Phân biệt static/dynamic và xác minh bằng chạy thử có giới hạn |
-| Một `when` trên `import_role` tác động khác dự định | Điều kiện được áp dụng cho từng task và có thể được đánh giá lại | Dùng `include_role` để quyết định một lần tại lời gọi, hoặc thiết kế lại điều kiện |
-| Biến của role không có sẵn sau `include_role` | Mặc định `public: false` | Truyền dữ liệu qua `vars`, hoặc công bố có chủ ý bằng `public: true` nếu phù hợp |
-| `role '...' was not found` | Role chưa cài hoặc đường dẫn tìm role không đúng | Kiểm tra `roles/` cạnh playbook, `roles_path`, tên role hoặc tên collection đầy đủ (`namespace.collection.role`) |
-| Role lặp nhiều lần ghi đè cùng một tệp | Mọi lượt gọi dùng chung đích đến | Thiết kế đường dẫn/tên tài nguyên phụ thuộc tham số mỗi lượt gọi |
+| Putting `roles:` inside `tasks:` causes a structure error | `roles` is a play-level keyword, not a task action | Move `roles:` to play level or use `import_role`/`include_role` inside tasks |
+| Using `loop` on `import_role` does not iterate as expected | Import calls are static | Use `include_role` with `loop` and set an explicit loop variable name |
+| Running `--tags banner` skips tasks in a dynamic role | Tags on an include do not automatically propagate to child tasks | Use `apply.tags` along with a tag so the include is selected, or declare tags on tasks inside the role |
+| `--list-tasks` does not show tasks of a dynamic role | `include_role` is not expanded at parse time | Distinguish static vs. dynamic and verify with a limited test run |
+| A `when` on `import_role` behaves unexpectedly | Condition applies to each task and may be re-evaluated | Use `include_role` to decide once at the call site, or redesign the condition |
+| Role variables are unavailable after `include_role` | Defaults to `public: false` | Pass data via `vars`, or explicitly expose with `public: true` if appropriate |
+| `role '...' was not found` | Role is not installed or search path is wrong | Check `roles/` next to the playbook, `roles_path`, role name, or FQCN (`namespace.collection.role`) |
+| Role looped multiple times overwrites the same file | Every iteration writes to the same destination | Parameterize destination paths/resource names per invocation |
 
-## 10. Bài tập tự thực hành
+## 10. Self-Practice Exercises
 
-1. Tạo role `banner` với `defaults/main.yml` và `tasks/main.yml` như ví dụ. Gọi role qua `roles:` trên nhóm `web`, ghi lại vị trí xuất hiện của task role so với `pre_tasks` và `tasks`.
-2. Chuyển lời gọi sang `import_role`, đặt nó giữa hai task `debug`, rồi so sánh `--list-tasks`. Thêm `when: enable_banner | default(false) | bool` để quan sát cách role được chọn.
-3. Chuyển sang `include_role`; dùng `when` để bỏ qua lời gọi; tiếp tục thử `--tags banner` với và không có `apply.tags` để hiểu cơ chế kế thừa tag.
-4. Nếu có role `site_config` nhận `site_name` và `site_port`, dùng `include_role` với `loop` để tạo cấu hình cho hai site khác nhau mà không ghi đè lẫn nhau.
+1. Create the `banner` role with `defaults/main.yml` and `tasks/main.yml` as shown in the example. Call it via `roles:` on the `web` group and record where the role's tasks appear relative to `pre_tasks` and `tasks`.
+2. Switch the call to `import_role`, place it between two `debug` tasks, and compare `--list-tasks`. Add `when: enable_banner | default(false) | bool` to observe how the role is selected.
+3. Switch to `include_role`; use `when` to skip the call; then test `--tags banner` with and without `apply.tags` to see how tag inheritance works.
+4. If you have a `site_config` role accepting `site_name` and `site_port`, use `include_role` with `loop` to generate configurations for two different sites without overwriting each other.
 
-**Tự kiểm tra:** Nếu role phải chạy sau một bước kiểm tra kết nối và trước một bước xác minh, bạn chọn `roles:`, `import_role` hay `include_role`? Nếu role chạy cố định và cần thấy toàn bộ task trong `--list-tasks`, `import_role` phù hợp. Nếu chỉ quyết định có chạy role khi đến bước đó và dữ liệu runtime có thể thay đổi, `include_role` phù hợp hơn.
+**Self-check:** If a role must run after a connectivity check and before a verification step, do you choose `roles:`, `import_role`, or `include_role`? If the role runs unconditionally and all tasks should appear in `--list-tasks`, `import_role` fits. If deciding whether to run the role happens at that step and runtime data may change, `include_role` is a better fit.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Ansible — Roles: cấu trúc, thứ tự thực thi, dependencies](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html)
+- [Ansible — Roles: structure, execution order, dependencies](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html)
 - [ansible.builtin.import_role — Static role reuse](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/import_role_module.html)
 - [ansible.builtin.include_role — Dynamic role reuse](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/include_role_module.html)
-- [Ansible — Handlers và thứ tự đăng ký](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html)
+- [Ansible — Handlers and registration order](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html)

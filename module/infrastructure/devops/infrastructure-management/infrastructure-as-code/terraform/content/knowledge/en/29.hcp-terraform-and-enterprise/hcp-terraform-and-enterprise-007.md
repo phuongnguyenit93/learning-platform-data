@@ -1,31 +1,31 @@
-# Tổ chức module cùng provider nội bộ qua Registry phù hợp
+# Organizing Modules and Internal Providers via the Appropriate Registry
 
-## 1. Vì sao cần Registry nội bộ?
+## 1. Why an internal Registry?
 
-Khi nhiều nhóm cùng dùng Terraform, cấu hình mạng, IAM, logging, database và các provider tích hợp nội bộ thường được lặp lại giữa nhiều repository. Nếu mỗi nhóm sao chép HCL, các bản sao sẽ dần khác nhau: một nơi đã sửa lỗi bảo mật, nơi khác vẫn dùng cấu hình cũ; một nhóm nâng provider, nhóm khác không biết có phiên bản mới.
+When multiple teams use Terraform, configurations for networking, IAM, logging, databases, and internal integration providers are frequently duplicated across repositories. If each team copies HCL, copies diverge over time: one place fixes a security flaw while another keeps old config; one team upgrades a provider while another stays unaware of the new version.
 
-Registry nội bộ tạo một điểm phân phối có kiểm soát cho module và provider. Nhóm nền tảng có thể phát hành phiên bản dùng chung, công bố tài liệu và giới hạn quyền truy cập. Nhóm ứng dụng chỉ cần khai báo source cùng version constraint để sử dụng.
+An internal registry provides a controlled distribution point for modules and providers. Platform teams can publish shared versions, surface documentation, and restrict access. Application teams only need to declare the source and version constraint to consume them.
 
-Trong HCP Terraform và Terraform Enterprise, Private Registry hỗ trợ chia sẻ module và provider trong phạm vi tổ chức. Tuy nhiên, module và provider là hai loại gói khác nhau, có cách xây dựng, phát hành và khai báo source riêng. Cần chọn đúng registry và quy trình cho từng loại.
+In HCP Terraform and Terraform Enterprise, the Private Registry supports sharing modules and providers within an organization. However, modules and providers are two different package types with distinct build, release, and source declaration workflows. Choose the right registry and process for each type.
 
-## 2. Phân biệt module registry và provider registry
+## 2. Distinguishing the module registry from the provider registry
 
-| Thành phần | Vai trò | Ví dụ nội dung được chia sẻ |
+| Component | Role | Examples of shared content |
 | --- | --- | --- |
-| Private Module Registry | Phân phối cấu hình Terraform có thể tái sử dụng | VPC, subnet, application stack, database baseline |
-| Private Provider Registry | Phân phối plugin provider để Terraform giao tiếp với API | Provider cho cloud nội bộ, nền tảng private cloud hoặc dịch vụ doanh nghiệp |
-| Git repository | Lưu source code và lịch sử phát triển | HCL của module hoặc source code provider |
-| Provider mirror | Phân phối/caching provider package cho CLI theo chính sách cài đặt | Bản ZIP provider trong filesystem hoặc network mirror |
+| Private Module Registry | Distribute reusable Terraform configurations | VPC, subnets, application stacks, database baselines |
+| Private Provider Registry | Distribute provider plugins for Terraform to call APIs | Providers for internal clouds, private cloud platforms, or enterprise services |
+| Git repository | Store source code and development history | Module HCL or provider source code |
+| Provider mirror | Distribute/cache provider packages for CLI per installation policy | Provider ZIPs in a filesystem or network mirror |
 
-Module là mã HCL được gọi bằng `module` block. Provider là plugin được khai báo trong `required_providers` và dùng qua resource/data source. Private Registry có thể quản lý cả hai, nhưng source address, metadata và cách publish khác nhau.
+A module is HCL code invoked via a `module` block. A provider is a plugin declared in `required_providers` and used through resources/data sources. The Private Registry can manage both, but their source addresses, metadata, and publishing processes differ.
 
-Không nên coi Git repository, Private Registry và provider mirror là cùng một khái niệm. Git là nơi phát triển/lưu source; registry cung cấp địa chỉ và phiên bản để Terraform tìm gói; mirror là một cơ chế phân phối provider package ở cấp CLI.
+Do not treat a Git repository, Private Registry, and provider mirror as the same concept. Git is where source is developed/stored; a registry provides addresses and versions for Terraform to locate packages; a mirror is a CLI-level provider package distribution mechanism.
 
-## 3. Mô hình tổ chức Registry trong HCP Terraform
+## 3. Organizing the Registry in HCP Terraform
 
-Private Registry trong HCP Terraform/Terraform Enterprise gắn với một organization. Các module và provider được công bố dưới namespace của tổ chức, giúp người dùng tìm kiếm và tham chiếu bằng địa chỉ nhất quán.
+The Private Registry in HCP Terraform/Terraform Enterprise is scoped to an organization. Modules and providers are published under the organization's namespace, allowing users to search and reference them with consistent addresses.
 
-Một mô hình tổ chức tham khảo:
+A reference organizational model:
 
 ```text
 HCP Terraform organization: acme-platform
@@ -45,19 +45,19 @@ HCP Terraform organization: acme-platform
     application-teams
 ```
 
-Tên tổ chức và package trong sơ đồ chỉ là ví dụ. Nên thống nhất namespace, cách đặt tên, nhóm owner và phạm vi người dùng trước khi publish số lượng lớn module/provider.
+Organization and package names in the diagram are illustrative. Standardize namespaces, naming conventions, owning teams, and consumer scopes before publishing large numbers of modules/providers.
 
-HCP Terraform Private Registry phù hợp khi tổ chức cần trải nghiệm discovery và versioning tập trung. Với Terraform Enterprise self-hosted, hostname registry là hostname của instance doanh nghiệp thay vì `app.terraform.io`.
+HCP Terraform Private Registry fits when organizations want centralized discovery and versioning. With self-hosted Terraform Enterprise, the registry hostname is the enterprise instance hostname instead of `app.terraform.io`.
 
-## 4. Source address của private module
+## 4. Private module source address
 
-Module trong private registry của HCP Terraform thường dùng địa chỉ có cấu trúc:
+Modules in the HCP Terraform private registry typically use addresses structured as:
 
 ```text
 <hostname>/<organization>/<module-name>/<provider>
 ```
 
-Ví dụ source address:
+Example source address:
 
 ```hcl
 module "network" {
@@ -69,25 +69,25 @@ module "network" {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `app.terraform.io` là hostname HCP Terraform.
-- `acme-platform` là organization.
-- `network` là tên module.
-- `aws` là provider được module hướng tới.
-- `version` giới hạn các bản phát hành module được phép chọn.
+- `app.terraform.io` is the HCP Terraform hostname.
+- `acme-platform` is the organization.
+- `network` is the module name.
+- `aws` is the target provider of the module.
+- `version` constrains which module releases may be selected.
 
-Với Terraform Enterprise, thay hostname bằng hostname registry của instance, ví dụ `tfe.example.internal`. Không tự thêm URL Git hoặc đường dẫn thư mục vào source address của registry module.
+For Terraform Enterprise, replace the hostname with the instance's registry hostname, such as `tfe.example.internal`. Do not append Git URLs or directory paths onto a registry module source address.
 
-## 5. Source address của private provider
+## 5. Private provider source address
 
-Private provider có source address theo cấu trúc:
+Private providers use a source address structured as:
 
 ```text
 <hostname>/<namespace>/<provider-type>
 ```
 
-Ví dụ:
+Example:
 
 ```hcl
 terraform {
@@ -104,13 +104,13 @@ provider "internalcloud" {
 }
 ```
 
-`namespace` và `provider-type` là các thành phần định danh provider trong registry. Tên local provider (`internalcloud`) có thể trùng provider type để dễ đọc, nhưng source address vẫn là định danh đầy đủ mà Terraform dùng để tìm package.
+`namespace` and `provider-type` identify the provider in the registry. The local provider name (`internalcloud`) can match the provider type for readability, while the source address remains the full identifier Terraform uses to locate the package.
 
-Nếu dùng provider từ Terraform Enterprise, hostname phải trỏ đến registry của instance đó. Tất cả root module và module con cần khai báo source address nhất quán để tránh Terraform hiểu cùng một provider như hai package khác nhau.
+If using a provider from Terraform Enterprise, the hostname must point to that instance's registry. Every root module and child module must declare a consistent source address so Terraform does not interpret the same provider as two different packages.
 
-## 6. Chuẩn hóa cấu trúc module trước khi publish
+## 6. Standardizing module structure before publishing
 
-Một module nội bộ nên có cấu trúc dễ đọc và kiểm thử. Ví dụ:
+An internal module should have a readable, testable layout. For example:
 
 ```text
 terraform-aws-network/
@@ -130,66 +130,66 @@ terraform-aws-network/
     network.tftest.hcl
 ```
 
-Các file chính:
+Key files:
 
-- `main.tf`: resource và module composition.
-- `variables.tf`: input contract, type, validation và description.
-- `outputs.tf`: các giá trị công khai cần thiết.
-- `versions.tf`: Terraform version và provider requirements.
-- `README.md`: cách sử dụng, input/output, ví dụ và giới hạn.
-- `CHANGELOG.md`: thay đổi theo từng release.
-- `examples/`: root module mẫu để consumer có thể chạy thử.
-- `tests/`: kiểm thử hành vi module.
+- `main.tf`: resources and module composition.
+- `variables.tf`: input contract, types, validation, and descriptions.
+- `outputs.tf`: necessary exported values.
+- `versions.tf`: Terraform version and provider requirements.
+- `README.md`: usage instructions, inputs/outputs, examples, and limitations.
+- `CHANGELOG.md`: changes per release.
+- `examples/`: sample root modules consumers can try.
+- `tests/`: module behavior tests.
 
-Private Module Registry chủ yếu giúp tìm và phân phối module; chất lượng nội dung vẫn do nhóm phát triển chịu trách nhiệm. Trước khi publish, cần kiểm tra module có thể được dùng từ một root module độc lập và không phụ thuộc file cục bộ chỉ tồn tại trên máy tác giả.
+The Private Module Registry primarily aids discovery and distribution; content quality remains the development team's responsibility. Before publishing, verify the module can be invoked from an independent root module without depending on local files present only on the author's machine.
 
-## 7. Quy ước tên module và namespace
+## 7. Module and namespace naming conventions
 
-Tên module nên phản ánh chức năng và provider đích. Một quy ước phổ biến cho repository module là `terraform-<provider>-<name>`, ví dụ `terraform-aws-network`. Tên hiển thị trong registry thường được xác định từ metadata/repository naming convention của quy trình publish.
+Module names should reflect their capability and target provider. A common convention for module repositories is `terraform-<provider>-<name>`, such as `terraform-aws-network`. The display name in the registry is typically derived from the publishing workflow's metadata/repository naming convention.
 
-Nên áp dụng các quy tắc:
+Recommended rules:
 
-- Một module tập trung vào một năng lực hoặc mẫu kiến trúc rõ ràng.
-- Tên không gắn với tên cá nhân hoặc sprint.
-- Không tạo nhiều module chỉ khác nhau ở một biến mặc định nếu có thể dùng input contract chung.
-- Tách module dùng chung khỏi root module triển khai của một ứng dụng cụ thể.
-- Đặt owner/team và kênh hỗ trợ cho từng module.
-- Tránh tên mơ hồ như `common`, `utils` hoặc `misc` nếu phạm vi không rõ.
+- Focus each module on a single clear capability or architectural pattern.
+- Do not tie names to individual people or sprints.
+- Avoid creating multiple modules differing only by one default variable when a shared input contract works.
+- Separate shared reusable modules from application-specific deployment root modules.
+- Assign an owner/team and support channel for every module.
+- Avoid vague names like `common`, `utils`, or `misc` with unclear scope.
 
-Namespace provider cũng cần có owner. Chỉ một nhóm được chỉ định mới nên có quyền phát hành provider dưới namespace chính thức.
+Provider namespaces also require an owner. Only designated teams should hold rights to publish providers under the official namespace.
 
-## 8. Kết nối VCS để phát hành private module
+## 8. Connecting VCS to publish private modules
 
-Private Module Registry có thể tích hợp repository VCS để theo dõi các phiên bản module. Quy trình thường gồm:
+The Private Module Registry can integrate with VCS repositories to track module versions. The workflow typically involves:
 
-1. Kết nối HCP Terraform/Terraform Enterprise với VCS provider theo quyền đã được phê duyệt.
-2. Chọn repository module và xác nhận tên/metadata phù hợp quy ước registry.
-3. Tạo tag phát hành theo version, thường theo Semantic Versioning.
-4. Để registry nhận diện tag và công bố version.
-5. Kiểm tra module xuất hiện đúng organization, provider type và version.
-6. Thử gọi module từ một root module độc lập.
+1. Connect HCP Terraform/Terraform Enterprise to the VCS provider with approved permissions.
+2. Select the module repository and verify the name/metadata match registry conventions.
+3. Create a version release tag, usually following Semantic Versioning.
+4. Let the registry detect the tag and publish the version.
+5. Verify the module appears under the right organization, provider type, and version.
+6. Test calling the module from an independent root module.
 
-VCS integration giúp đồng bộ release với Git tag và commit. Nó không thay thế code review, test, bảo vệ branch hoặc quy trình phê duyệt phát hành.
+VCS integration syncs releases with Git tags and commits. It does not replace code reviews, tests, branch protection, or release approvals.
 
-Quyền OAuth/app của VCS chỉ nên có phạm vi cần thiết để đọc repository được kết nối và thực hiện thao tác publish mà nền tảng yêu cầu. Không dùng tài khoản cá nhân làm integration identity dài hạn nếu tổ chức có thể dùng app/service identity được quản lý.
+VCS OAuth/app permissions should be scoped only to reading connected repositories and performing publishing actions required by the platform. Avoid using personal accounts as long-term integration identities if the organization can use a managed app/service identity.
 
-## 9. Phiên bản module và Semantic Versioning
+## 9. Module versioning and Semantic Versioning
 
-Module nên phát hành version có quy tắc rõ ràng:
+Modules should release versions following clear rules:
 
-- **MAJOR:** thay đổi không tương thích, như xóa input/output, đổi kiểu hoặc thay đổi semantics quan trọng.
-- **MINOR:** bổ sung tính năng tương thích ngược, như thêm input có default hợp lý hoặc thêm output.
-- **PATCH:** sửa lỗi không làm thay đổi contract theo cách phá vỡ consumer.
+- **MAJOR:** incompatible changes, such as removing inputs/outputs, changing types, or altering important semantics.
+- **MINOR:** backward-compatible additions, such as adding optional inputs with sensible defaults or adding outputs.
+- **PATCH:** bug fixes that do not break consumer contracts.
 
-Ví dụ release:
+Release example:
 
 ```text
-v1.2.0  thêm hỗ trợ subnet tags
-v1.2.1  sửa lỗi tính CIDR cho private subnet
-v2.0.0  đổi cấu trúc input network_policy không tương thích
+v1.2.0  added subnet tag support
+v1.2.1  fixed private subnet CIDR calculation bug
+v2.0.0  incompatible change to network_policy input structure
 ```
 
-Consumer có thể giới hạn version:
+Consumers can constrain versions:
 
 ```hcl
 module "network" {
@@ -198,45 +198,45 @@ module "network" {
 }
 ```
 
-`~> 1.2` cho phép các bản tương thích trong nhánh `1.x` theo pessimistic constraint. Nếu cần cố định một release cụ thể, dùng version chính xác như `1.2.1`. Chọn constraint dựa trên chính sách nâng cấp của root module, không dùng dải quá rộng mà không có kiểm thử.
+`~> 1.2` permits compatible releases in the `1.x` line using a pessimistic constraint. To pin an exact release, specify the exact version such as `1.2.1`. Choose constraints according to root module upgrade policies rather than using overly wide ranges without testing.
 
-Terraform provider lock file `.terraform.lock.hcl` khóa lựa chọn provider, không khóa phiên bản module. Module version cần được quản lý bằng `version` trong module block và quy trình review HCL.
+Terraform's provider lock file `.terraform.lock.hcl` locks provider selections, not module versions. Module versions must be managed via `version` in `module` blocks and HCL review workflows.
 
-## 10. Publish provider nội bộ
+## 10. Publishing internal providers
 
-Provider là plugin thực thi bằng mã, không chỉ là tập HCL. Để phát hành private provider, nhóm cần xây dựng binary tương thích với Terraform Plugin Protocol mà provider hỗ trợ, sau đó publish metadata và package cho registry.
+A provider is an executable code plugin, not just HCL files. To release a private provider, the team must build binaries compatible with the Terraform Plugin Protocol supported by the provider, then publish metadata and packages to the registry.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Phát triển provider source và xác định provider source address chính thức.
-2. Kiểm tra unit, acceptance và integration tests theo phạm vi phù hợp.
-3. Build binary cho các hệ điều hành/kiến trúc tổ chức hỗ trợ.
-4. Tạo release metadata gồm version, protocol/platform và thông tin package/checksum cần thiết.
-5. Ký hoặc xác minh package theo chính sách supply-chain của tổ chức.
-6. Publish release vào private provider registry bằng workflow/API được nền tảng hỗ trợ.
-7. Kiểm tra registry hiển thị đúng version và platform package.
-8. Cài thử bằng một root module độc lập trên từng nền tảng mục tiêu.
+1. Develop provider source and establish its official provider source address.
+2. Run unit, acceptance, and integration tests at appropriate scope.
+3. Build binaries for the operating systems/architectures supported by the organization.
+4. Generate release metadata including version, protocol/platforms, and required package/checksum info.
+5. Sign or verify packages per the organization's supply-chain policy.
+6. Publish the release to the private provider registry using the platform-supported workflow/API.
+7. Verify the registry displays the correct version and platform packages.
+8. Test installation from an independent root module on every target platform.
 
-Không dùng cùng quy trình publish module VCS tag cho provider binary. Private provider registry cần package và metadata cài đặt; chi tiết upload/API phụ thuộc phiên bản HCP Terraform hoặc Terraform Enterprise. Dùng tài liệu của instance đang vận hành để xác nhận endpoint và payload thay vì tự đoán.
+Do not apply the VCS-tag module publishing flow to provider binaries. Private provider registries require installation packages and metadata; exact upload/API details depend on the HCP Terraform or Terraform Enterprise version. Consult documentation for your running instance to verify endpoints and payloads rather than guessing.
 
-## 11. Đảm bảo provider package có thể cài trên nền tảng mục tiêu
+## 11. Ensuring provider packages install on target platforms
 
-Provider release cần công bố những platform mà tổ chức thực sự hỗ trợ, chẳng hạn `linux_amd64`, `linux_arm64`, `darwin_arm64` hoặc `windows_amd64`. Không phải mọi provider đều có binary cho mọi platform.
+Provider releases must publish packages for every platform the organization actually supports, such as `linux_amd64`, `linux_arm64`, `darwin_arm64`, or `windows_amd64`. Not every provider ships binaries for every platform.
 
-Trước khi publish:
+Before publishing:
 
-- Xác định danh sách OS/architecture của developer workstation và CI runner.
-- Build hoặc thu thập package cho từng platform.
-- Tạo checksum chính xác cho từng archive.
-- Công bố metadata phù hợp với registry protocol.
-- Kiểm tra chữ ký/package integrity theo chính sách.
-- Thử `terraform init` từ một máy sạch không có provider cache.
+- Inventory OS/architectures of developer workstations and CI runners.
+- Build or collect packages for each platform.
+- Generate accurate checksums for every archive.
+- Publish metadata compliant with the registry protocol.
+- Verify package signatures/integrity per policy.
+- Test `terraform init` on a clean machine with no provider cache.
 
-Nếu thiếu package cho một platform, người dùng trên platform đó có thể không cài được provider dù version đã xuất hiện trong registry. Ghi rõ platform được hỗ trợ trong release notes và không tuyên bố tương thích rộng hơn bằng chứng build/test.
+If a package is missing for one platform, users on that platform may be unable to install the provider even though the version appears in the registry. Document supported platforms in release notes and never claim compatibility beyond build/test evidence.
 
-## 12. Khai báo và sử dụng module/provider cùng nhau
+## 12. Declaring and using modules and providers together
 
-Một root module có thể dùng private module và private provider:
+A root module can combine private modules and private providers:
 
 ```hcl
 terraform {
@@ -263,13 +263,13 @@ module "service_network" {
 }
 ```
 
-Source address và tên provider trong ví dụ là minh họa. Module cần hỗ trợ đúng provider source address và version tương thích. Khi module dùng provider configuration từ caller, root module phải truyền provider phù hợp qua `providers` map nếu cần.
+Source addresses and provider names in the example are illustrative. The module must support the right provider source address and compatible versions. When a module consumes provider configurations from a caller, the root module must pass the appropriate provider via the `providers` map if required.
 
-## 13. Provider requirements trong module con
+## 13. Provider requirements in child modules
 
-Module con cần khai báo provider source address để Terraform biết provider nào quản lý resource. Thông thường, module con nên đặt minimum version phù hợp với tính năng nó dùng; root module chịu trách nhiệm chọn phiên bản cụ thể thông qua constraint và lock file.
+Child modules must declare provider source addresses so Terraform knows which provider manages resources. Typically, child modules set a minimum version compatible with the features they use; the root module is responsible for selecting concrete versions via constraints and the lock file.
 
-Ví dụ trong module:
+Example inside a module:
 
 ```hcl
 terraform {
@@ -282,9 +282,9 @@ terraform {
 }
 ```
 
-Không khai báo source address khác nhau cho cùng một provider chỉ vì module nằm trong repository khác. Nếu một module cần alias provider, khai báo `configuration_aliases` phù hợp và tài liệu hóa provider mapping mà caller phải truyền.
+Do not declare different source addresses for the same provider simply because a module lives in another repository. If a module requires a provider alias, declare `configuration_aliases` appropriately and document the provider mapping callers must supply.
 
-Ví dụ root module truyền alias:
+Example root module passing an alias:
 
 ```hcl
 module "regional_network" {
@@ -299,41 +299,41 @@ module "regional_network" {
 }
 ```
 
-Alias `internalcloud.region_a` phải được cấu hình trong root module. Không đặt credential riêng trong module tái sử dụng; để caller cấp provider configuration và identity.
+The alias `internalcloud.region_a` must be configured in the root module. Never embed standalone credentials inside reusable modules; let callers supply provider configurations and identities.
 
-## 14. Xác thực để tải private module và provider
+## 14. Authenticating to download private modules and providers
 
-Terraform CLI cần được xác thực với HCP Terraform/Terraform Enterprise để tải nội dung private registry mà người dùng có quyền truy cập. Có thể dùng `terraform login` cho phiên làm việc tương tác; lệnh này mở luồng cấp token và lưu credentials trong file CLI configuration của người dùng.
+Terraform CLI must authenticate to HCP Terraform/Terraform Enterprise to download private registry content the user is permitted to access. For interactive sessions, `terraform login` launches a token issuance flow and stores credentials in the user's CLI configuration file.
 
-Trong CI, không chạy login tương tác. Dùng token được cấp qua secret store hoặc cơ chế credential phù hợp, ví dụ biến môi trường có tên theo hostname:
+In CI, do not run interactive login. Supply tokens from a secret store or suitable credential mechanism, such as an environment variable named after the hostname:
 
 ```text
 TF_TOKEN_app_terraform_io
 ```
 
-Với Terraform Enterprise, tên biến môi trường cần phản ánh hostname registry theo quy tắc Terraform CLI. Token chỉ nên có quyền cần thiết để truy cập organization/registry; không đưa token vào HCL, `.tfvars`, Git hoặc command line có thể bị ghi log.
+For Terraform Enterprise, the environment variable name must reflect the registry hostname according to Terraform CLI rules. Tokens should hold only permissions needed to access the organization/registry; never put tokens in HCL, `.tfvars`, Git, or command lines that might be logged.
 
-File credentials của CLI cũng là dữ liệu nhạy cảm. Không commit file đó, không chia sẻ profile giữa người dùng và không đưa vào image runner dùng chung nếu chưa có kiểm soát.
+The CLI credentials file is also sensitive data. Do not commit it, share profiles across users, or bake it into shared runner images without controls.
 
-## 15. Quản trị quyền publish và quyền consume
+## 15. Governing publish vs. consume permissions
 
-Tách vai trò phát hành khỏi vai trò sử dụng giúp giảm nguy cơ package bị thay thế ngoài quy trình:
+Separating publishing roles from consuming roles reduces the risk of unauthorized package replacement:
 
-| Vai trò | Quyền phù hợp |
+| Role | Appropriate permissions |
 | --- | --- |
-| Module maintainer | Sửa source, review, tạo tag release theo quy trình |
-| Provider maintainer | Build, ký/kiểm tra và publish provider release |
-| Registry administrator | Quản lý cấu hình registry, integration và quyền truy cập |
-| Consumer team | Đọc/tải module/provider mà team được phép sử dụng |
-| Security/release reviewer | Kiểm tra nguồn gốc, checksum, release notes và approval |
+| Module maintainer | Edit source, review, create release tags per process |
+| Provider maintainer | Build, sign/verify, and publish provider releases |
+| Registry administrator | Manage registry settings, integrations, and access permissions |
+| Consumer team | Read/download modules/providers the team is authorized to use |
+| Security/release reviewer | Verify provenance, checksums, release notes, and approvals |
 
-Quyền cụ thể phụ thuộc HCP Terraform/Terraform Enterprise edition và cấu hình organization/team. Hãy kiểm tra quyền thực tế trên organization, team, workspace và registry; không giả định mọi thành viên đều được publish hoặc mọi token đều có cùng phạm vi.
+Exact permissions depend on the HCP Terraform/Terraform Enterprise edition and organization/team setup. Verify actual permissions across organization, teams, workspaces, and registry; do not assume every member can publish or every token shares the same scope.
 
-Nên dùng service identity cho automation phát hành, giới hạn quyền repository và registry, bật audit log và yêu cầu review trước khi cấp quyền publish. Consumer nên chỉ có quyền đọc những package cần dùng.
+Use service identities for release automation, scope repository and registry permissions, enable audit logs, and require reviews before granting publish rights. Consumers should hold read access only to packages they need.
 
-## 16. Phân biệt Registry module với Git source
+## 16. Distinguishing Registry modules from Git sources
 
-Module có thể được gọi trực tiếp từ Git:
+Modules can be called directly from Git:
 
 ```hcl
 module "network" {
@@ -341,15 +341,15 @@ module "network" {
 }
 ```
 
-Git source phù hợp khi cần dùng repository trực tiếp hoặc registry chưa được cấu hình. Tuy nhiên, consumer cần biết URL repository và ref; trải nghiệm discovery, version listing và metadata có thể không tập trung như private registry.
+Git sources fit when referencing a repository directly or before a registry is configured. However, consumers must know the repository URL and ref; discovery, version listing, and metadata are less centralized than with a private registry.
 
-Private Registry cung cấp source address ổn định theo organization/module/provider và version được công bố. Nó phù hợp với module được nhiều nhóm dùng như sản phẩm nội bộ.
+The Private Registry provides stable source addresses by organization/module/provider and published versions. It fits modules consumed across many teams as internal products.
 
-Với Git source, ưu tiên tag release bất biến hoặc commit SHA thay vì branch di chuyển như `main`. Với registry module, dùng version constraint và release policy. Cả hai trường hợp đều cần review source code và kiểm thử.
+With Git sources, prefer immutable release tags or commit SHAs over moving branches like `main`. With registry modules, use version constraints and a release policy. Both require source code review and testing.
 
-## 17. Phân biệt Private Provider Registry với provider mirror
+## 17. Distinguishing a Private Provider Registry from a provider mirror
 
-Provider mirror được cấu hình trong Terraform CLI config để kiểm soát nơi CLI tải provider package. Ví dụ:
+A provider mirror is configured in Terraform CLI config to control where the CLI downloads provider packages. Example:
 
 ```hcl
 provider_installation {
@@ -364,100 +364,100 @@ provider_installation {
 }
 ```
 
-Đây là ví dụ cấu hình CLI trên Windows; đường dẫn và pattern cần phù hợp môi trường thực tế. Mirror phân phối/caching provider package cho CLI, còn Private Provider Registry là dịch vụ quản lý version và metadata provider. Một tổ chức có thể dùng private registry làm nguồn chuẩn và mirror nội bộ để đáp ứng yêu cầu mạng/kiểm soát cài đặt.
+This is a Windows CLI config example; adjust paths and patterns for the real environment. A mirror distributes/caches provider packages for the CLI, whereas a Private Provider Registry manages provider versions and metadata. An organization can use the private registry as its authoritative source and an internal mirror to satisfy network/installation controls.
 
-Không đặt cấu hình `provider_installation` trong `terraform {}` của root module. Đây là cấu hình phía CLI, thường nằm trong file CLI config của người dùng hoặc runner.
+Do not place `provider_installation` inside `terraform {}` of a root module. It is a client-side CLI configuration, typically residing in the user's or runner's CLI config file.
 
-## 18. Quy trình CI/CD phát hành module
+## 18. CI/CD pipeline for publishing modules
 
-Một pipeline phát hành module nên thực hiện các bước:
+A module release pipeline should perform these steps:
 
-1. Kiểm tra branch/tag và quyền tạo release.
-2. Chạy `terraform fmt -check`.
-3. Chạy `terraform validate` trong root module và các examples.
-4. Chạy `terraform test` với mock provider và integration test sandbox nếu phù hợp.
-5. Kiểm tra README, input/output contract và changelog.
-6. Review breaking change và SemVer.
-7. Tạo tag release bất biến.
-8. Xác nhận private registry đã nhận version mới.
-9. Thử cài module từ root module sạch.
-10. Công bố release notes và thông báo consumer theo quy trình nội bộ.
+1. Verify branch/tag and release creation permissions.
+2. Run `terraform fmt -check`.
+3. Run `terraform validate` in the root module and examples.
+4. Run `terraform test` with mock providers and sandbox integration tests where appropriate.
+5. Check README, input/output contracts, and changelog.
+6. Review breaking changes and SemVer.
+7. Create an immutable release tag.
+8. Confirm the private registry picked up the new version.
+9. Test installing the module from a clean root module.
+10. Publish release notes and notify consumers per internal process.
 
-Không tự động phát hành mọi commit lên registry dùng chung. Registry version nên đại diện cho một snapshot source đã được review và có thể truy vết về commit.
+Do not auto-publish every commit to a shared registry. Registry versions should represent reviewed source snapshots traceable to a commit.
 
-## 19. Quy trình CI/CD phát hành provider
+## 19. CI/CD pipeline for publishing providers
 
-Provider pipeline cần thêm bước build và xác minh binary:
+Provider pipelines add binary build and verification steps:
 
-1. Chạy unit test, acceptance test và kiểm tra tương thích Terraform Plugin Protocol.
-2. Build binary cho danh sách platform được hỗ trợ.
-3. Tạo archive và checksum cho từng platform.
-4. Ký package hoặc checksum theo chính sách supply-chain nếu tổ chức yêu cầu.
-5. Tạo release metadata với version và platform.
-6. Publish vào private provider registry bằng API/workflow được hỗ trợ.
-7. Kiểm tra release metadata, package URL và checksum.
-8. Cài thử trên runner sạch cho từng OS/architecture.
-9. Chạy test với root module tiêu thụ provider.
-10. Lưu provenance, build artifact, approval và log phát hành.
+1. Run unit tests, acceptance tests, and Terraform Plugin Protocol compatibility checks.
+2. Build binaries for all supported platforms.
+3. Generate archives and checksums for each platform.
+4. Sign packages or checksums per organizational supply-chain policy if required.
+5. Generate release metadata with versions and platforms.
+6. Publish to the private provider registry via supported API/workflow.
+7. Verify release metadata, package URLs, and checksums.
+8. Test installation on clean runners for each OS/architecture.
+9. Run tests using a root module consuming the provider.
+10. Retain provenance, build artifacts, approvals, and release logs.
 
-Provider release là phần mềm thực thi trên máy runner. Cần bảo vệ build runner, dependency, signing key và token publish như thành phần supply-chain quan trọng.
+Provider releases are executable software running on runner machines. Protect build runners, dependencies, signing keys, and publish tokens as critical supply-chain assets.
 
-## 20. Quản lý version, compatibility và deprecation
+## 20. Managing versions, compatibility, and deprecation
 
-Registry giúp phân phối version, nhưng không tự quyết định module/provider có tương thích với consumer hay không.
+A registry distributes versions, yet it does not determine on its own whether a module/provider is compatible with consumers.
 
-Đối với module:
+For modules:
 
-- Ghi rõ Terraform CLI và provider version tối thiểu.
-- Kiểm thử examples trước khi publish.
-- Giữ input/output contract ổn định trong một major version.
-- Dùng `moved` block khi thay đổi resource address cần hỗ trợ migration.
-- Công bố migration guide cho breaking change.
+- Document minimum Terraform CLI and provider versions.
+- Test examples prior to publishing.
+- Keep input/output contracts stable within a major version.
+- Use `moved` blocks when resource address changes need migration support.
+- Publish migration guides for breaking changes.
 
-Đối với provider:
+For providers:
 
-- Ghi rõ Terraform CLI/Plugin Protocol tương thích.
-- Kiểm tra schema và hành vi resource/data source giữa các version.
-- Giữ source address ổn định.
-- Không thay nội dung binary của cùng một version.
-- Công bố platform support và upgrade notes.
+- Document compatible Terraform CLI/Plugin Protocol versions.
+- Test resource/data source schemas and behavior across versions.
+- Keep source addresses stable.
+- Never overwrite binary contents for an existing version.
+- Publish platform support matrices and upgrade notes.
 
-Khi ngừng hỗ trợ một version, thông báo thời gian deprecation, version thay thế và bước migration. Không xóa một version đang được consumer production dùng nếu chưa đánh giá tác động và chính sách lưu trữ của registry.
+When deprecating a version, announce deprecation timelines, replacement versions, and migration steps. Do not delete a version actively used by production consumers without assessing impact and registry retention policies.
 
-## 21. Xử lý lỗi thường gặp
+## 21. Troubleshooting common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible cause | Check / fix |
 | --- | --- | --- |
-| `terraform init` không tìm thấy module | Sai hostname, organization, module name hoặc provider segment | Đối chiếu source address và version đã publish |
-| Không truy cập được private registry | Token thiếu quyền, hết hạn hoặc hostname sai | Xác thực lại bằng credential được cấp và kiểm tra team/organization access |
-| Provider không được tìm thấy | Sai namespace/type hoặc provider release chưa publish | Kiểm tra `required_providers` và registry metadata |
-| Provider cài được trên Linux nhưng lỗi Windows/macOS | Thiếu package cho OS/architecture | Bổ sung platform release và checksum |
-| Module version mới không xuất hiện | Tag chưa theo quy ước hoặc registry chưa đồng bộ | Kiểm tra VCS tag, naming convention và trạng thái publish |
-| Consumer dùng module version không mong muốn | Version constraint quá rộng hoặc chưa review nâng cấp | Thu hẹp constraint và kiểm tra diff HCL |
-| Module con xung đột provider source/version | Source address hoặc constraints không nhất quán | Chuẩn hóa provider source và giải quyết constraint ở root module |
-| CLI dùng provider từ nguồn không mong muốn | CLI installation/mirror config có rule khác | Kiểm tra Terraform CLI config và provider installation method |
-| Token publish xuất hiện trong log | Secret injection hoặc shell tracing không an toàn | Revoke/rotate token, hạn chế log và sửa pipeline |
+| `terraform init` cannot find module | Wrong hostname, organization, module name, or provider segment | Cross-check source address and published versions |
+| Cannot access private registry | Token lacks permissions, expired, or wrong hostname | Re-authenticate with valid credentials and check team/org access |
+| Provider not found | Wrong namespace/type or provider release unpublished | Check `required_providers` and registry metadata |
+| Provider installs on Linux but fails on Windows/macOS | Missing package for OS/architecture | Add missing platform release and checksums |
+| New module version missing | Tag violates naming convention or registry failed to sync | Inspect VCS tags, naming convention, and publish status |
+| Consumer picks up unintended module version | Overly broad version constraint or unreviewed upgrade | Tighten constraints and inspect HCL diff |
+| Child module provider source/version conflict | Inconsistent source addresses or constraints | Standardize provider source and resolve constraints in root module |
+| CLI installs provider from wrong source | CLI installation/mirror config has different rules | Inspect Terraform CLI config and provider installation method |
+| Publish token leaked in logs | Unsafe secret injection or shell tracing | Revoke/rotate token, suppress logging, and fix pipeline |
 
-## 22. Checklist trước khi đưa Registry vào sử dụng
+## 22. Pre-rollout Registry checklist
 
-- [ ] Đã xác định module registry, provider registry hay provider mirror cần dùng.
-- [ ] Organization/hostname và namespace được chuẩn hóa.
-- [ ] Source address được ghi đúng trong module block và `required_providers`.
-- [ ] Module có README, examples, tests và changelog.
-- [ ] Provider có release metadata và package cho platform mục tiêu.
-- [ ] Module/provider version tuân theo SemVer và release policy.
-- [ ] Module version được pin bằng `version`; provider version được quản lý bằng constraint và lock file.
-- [ ] VCS integration và service identity có quyền tối thiểu.
-- [ ] Consumer token chỉ có quyền đọc package cần thiết.
-- [ ] Publish permission tách khỏi consume permission.
-- [ ] CI kiểm thử trước publish và lưu provenance.
-- [ ] Provider package/checksum/signature được xác minh theo policy.
-- [ ] Terraform CLI trên developer/runner xác thực an toàn.
-- [ ] Registry access, release và download có audit phù hợp.
-- [ ] Có quy trình deprecation, upgrade và xử lý sự cố package.
+- [ ] Identified whether module registry, provider registry, or provider mirror is needed.
+- [ ] Organization/hostname and namespaces standardized.
+- [ ] Source addresses written accurately in `module` blocks and `required_providers`.
+- [ ] Modules include README, examples, tests, and changelog.
+- [ ] Providers include release metadata and packages for target platforms.
+- [ ] Module/provider versions follow SemVer and release policy.
+- [ ] Module versions pinned via `version`; provider versions managed via constraints and lock file.
+- [ ] VCS integrations and service identities hold least privilege.
+- [ ] Consumer tokens hold read access only for needed packages.
+- [ ] Publish permissions separated from consume permissions.
+- [ ] CI tests prior to publishing and stores provenance.
+- [ ] Provider packages/checksums/signatures verified per policy.
+- [ ] Terraform CLI on workstations/runners authenticates securely.
+- [ ] Registry access, releases, and downloads are properly audited.
+- [ ] Deprecation, upgrade, and package incident procedures established.
 
-## 23. Kết luận
+## 23. Conclusion
 
-HCP Terraform và Terraform Enterprise Private Registry giúp tổ chức phân phối module và provider nội bộ qua source address và version có quản trị. Module registry phù hợp để chia sẻ HCL có thể tái sử dụng, thường được phát hành qua VCS tag; provider registry phân phối plugin binary cùng metadata và package cho từng platform. Hai loại package cần quy trình build, kiểm thử và publish riêng.
+The HCP Terraform and Terraform Enterprise Private Registry helps organizations distribute internal modules and providers via governed source addresses and versions. The module registry fits sharing reusable HCL, typically released via VCS tags; the provider registry distributes plugin binaries alongside per-platform metadata and packages. Both package types require separate build, test, and publishing workflows.
 
-Hãy chuẩn hóa namespace, source address, versioning, quyền publish/consume và cách xác thực CLI. Module cần contract, examples, tests và changelog; provider cần binary, platform coverage, checksum và quy trình supply-chain. Dùng registry như nguồn phát hành chính thức, giữ Git làm nơi phát triển và dùng provider mirror khi cần kiểm soát phân phối ở cấp CLI. Khi mỗi version gắn với source, owner, test và approval rõ ràng, các nhóm có thể tái sử dụng hạ tầng nội bộ mà vẫn kiểm soát được tương thích và rủi ro vận hành.
+Standardize namespaces, source addresses, versioning, publish/consume permissions, and CLI authentication. Modules need contracts, examples, tests, and changelogs; providers need binaries, platform coverage, checksums, and supply-chain controls. Use the registry as the official release distribution point, keep Git for development, and use provider mirrors when CLI-level distribution control is required. When every version ties back to clear sources, owners, tests, and approvals, teams can reuse internal infrastructure while controlling compatibility and operational risk.

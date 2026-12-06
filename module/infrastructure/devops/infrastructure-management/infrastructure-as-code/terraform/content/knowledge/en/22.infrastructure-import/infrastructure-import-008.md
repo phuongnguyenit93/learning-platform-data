@@ -1,59 +1,59 @@
-# Điều chỉnh cấu hình để plan không thay đổi ngoài mong muốn sau import
+# Adjusting Configuration So the Post-Import Plan Makes No Unintended Changes
 
-**Chương: Nhập hạ tầng có sẵn**
+**Chapter: Infrastructure Import**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Khi đưa một tài nguyên đang tồn tại vào Terraform, thao tác import chỉ thiết lập mối liên hệ giữa resource address trong cấu hình và đối tượng thực tế. Nó không tự tạo ra một cấu hình HCL hoàn chỉnh, cũng không bảo đảm lần plan tiếp theo sẽ không đề xuất thay đổi.
+In module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, learners practice managing infrastructure with Terraform and HCL, from providers, resources, and modules to plan/apply workflows and the dependency graph. When bringing an existing resource into Terraform, the import operation only establishes the binding between the resource address in configuration and the actual object. It does not automatically produce a complete HCL configuration, nor does it guarantee the next plan will propose no changes.
 
-Sau import, Terraform so sánh cấu hình mong muốn với thuộc tính đọc được từ provider và dữ liệu đã ghi nhận trong state. Nếu HCL bỏ sót một thuộc tính có giá trị thực tế khác với mặc định của provider, khai báo sai giá trị, dùng nhầm provider configuration hoặc gắn đối tượng vào sai resource address, plan có thể đề xuất update hoặc replacement ngoài ý muốn.
+After importing, Terraform compares the desired configuration against attributes read from the provider and data recorded in state. If HCL omits an attribute whose actual value differs from the provider's default, declares a wrong value, uses the wrong provider configuration, or binds the object to the wrong resource address, the plan may propose unintended updates or replacements.
 
-Mục tiêu của bài học là giúp người vận hành điều chỉnh HCL sau import để mô tả chính xác hạ tầng cần quản lý, nhận diện các thay đổi mà plan đề xuất và chỉ apply khi tác động đã được hiểu rõ.
+The goal of this lesson is to help operators adjust HCL after import to accurately describe the infrastructure to manage, recognize changes proposed by the plan, and apply only when the impact is clearly understood.
 
-## 1. Import chỉ tạo binding, không tự đồng bộ cấu hình
+## 1. Import only creates a binding; it does not auto-sync configuration
 
-Terraform quản lý một tài nguyên thông qua ba thành phần:
+Terraform manages a resource through three components:
 
-- **Configuration:** HCL mô tả trạng thái mong muốn.
-- **State:** ghi nhận binding giữa resource address và đối tượng thực tế, cùng thuộc tính Terraform đã biết.
-- **Remote object:** tài nguyên thực tế trên nền tảng cloud hoặc hệ thống đích.
+- **Configuration:** HCL describing the desired state.
+- **State:** records the binding between a resource address and an actual object, along with attributes Terraform knows.
+- **Remote object:** the real resource on the cloud platform or target system.
 
-Import gắn một remote object đã tồn tại vào một địa chỉ resource trong state. Sau đó, plan đọc trạng thái từ provider và so sánh với HCL.
+Import binds an existing remote object to a resource address in state. Afterward, plan reads the state from the provider and compares it against HCL.
 
 ~~~text
-Tài nguyên đã tồn tại
+Existing resource
         |
         v
-Import vào resource address
+Import to resource address
         |
         v
-Terraform State ghi binding
+Terraform State records binding
         |
         v
-Provider refresh thuộc tính thực tế
+Provider refreshes actual attributes
         |
         v
-So sánh HCL với trạng thái thực tế
+Compare HCL with actual state
         |
         v
-Plan: no-op, update hoặc replacement
+Plan: no-op, update, or replacement
 ~~~
 
-Vì vậy, import thành công không đồng nghĩa cấu hình đã chính xác. Một resource có thể đã nằm trong state nhưng plan vẫn đề xuất nhiều thay đổi. Đây là bước bình thường trong quá trình đưa hạ tầng hiện hữu vào quản lý, và cần được xử lý trước khi apply.
+Therefore, a successful import does not mean the configuration is accurate. A resource may already be in state while the plan still proposes multiple changes. This is a normal step when bringing existing infrastructure under management, and must be addressed before applying.
 
-## 2. Phân biệt import bằng CLI và import block
+## 2. Distinguishing CLI import and import blocks
 
-Terraform hỗ trợ hai cách phổ biến để import resource.
+Terraform supports two common ways to import resources.
 
-### 2.1. Lệnh terraform import
+### 2.1. The terraform import command
 
-Lệnh CLI import một đối tượng vào địa chỉ đã khai báo trong cấu hình:
+The CLI command imports an object into an address declared in the configuration:
 
 ~~~bash
 terraform import aws_vpc.main vpc-0123456789abcdef0
 ~~~
 
-Resource block phải tồn tại trong cấu hình và provider phải có khả năng tìm đối tượng theo import ID. Lệnh import CLI cập nhật state; nó không tạo resource trên cloud và cũng không tự sinh đầy đủ HCL cho mọi thuộc tính.
+The resource block must exist in configuration and the provider must be able to find the object by import ID. The CLI `import` command updates state; it does not create resources on the cloud and does not automatically generate complete HCL for every attribute.
 
-Sau khi import, cần kiểm tra state và chạy plan:
+After importing, inspect state and run plan:
 
 ~~~bash
 terraform state show aws_vpc.main
@@ -62,7 +62,7 @@ terraform plan
 
 ### 2.2. Import block
 
-Với Terraform hỗ trợ import block, có thể khai báo ý định import trong HCL:
+With Terraform versions supporting import blocks, you can declare import intent in HCL:
 
 ~~~hcl
 import {
@@ -71,49 +71,49 @@ import {
 }
 ~~~
 
-Import block cho phép Terraform đưa thao tác import vào execution plan. Khi review plan, người vận hành có thể thấy resource sẽ được import và những thay đổi cấu hình nào còn được đề xuất. Apply kế hoạch đã review sẽ thực hiện import và cập nhật state.
+Import blocks let Terraform include the import operation in the execution plan. When reviewing the plan, the operator can see which resource will be imported and which configuration changes are still proposed. Applying the reviewed plan executes the import and updates state.
 
-Import block được hỗ trợ từ Terraform 1.5.0. Một số khả năng bổ sung, chẳng hạn import với for_each, phụ thuộc phiên bản Terraform cụ thể; hãy kiểm tra tài liệu phiên bản đang sử dụng.
+Import blocks are supported starting in Terraform 1.5.0. Additional capabilities, such as import with `for_each`, depend on specific Terraform versions; check the documentation for the version you are using.
 
-Dù dùng cách nào, mục tiêu sau import vẫn giống nhau: mỗi remote object được gắn với đúng một resource instance trong state, và HCL mô tả đúng trạng thái mà nhóm muốn quản lý.
+Regardless of the method used, the post-import goal remains the same: each remote object is bound to exactly one resource instance in state, and HCL accurately describes the state the team wants to manage.
 
-## 3. Khảo sát tài nguyên trước khi viết HCL
+## 3. Surveying the resource before writing HCL
 
-Không nên đoán cấu hình chỉ từ tên resource hoặc từ một vài thuộc tính nhìn thấy trên console. Trước khi import, hãy thu thập thông tin cần thiết từ API, console, CLI của nền tảng hoặc hệ thống inventory.
+Do not guess configuration solely from the resource name or a few attributes visible in the console. Before importing, gather the necessary details from APIs, console, platform CLI, or an inventory system.
 
-Thông tin nên khảo sát:
+Information to survey:
 
-- Resource ID và loại tài nguyên.
-- Account, project, subscription hoặc tenant sở hữu tài nguyên.
-- Region, zone hoặc endpoint.
-- Các thuộc tính cấu hình có thể quản lý.
-- Tag, label, policy và metadata.
-- Quan hệ với subnet, security group, network, disk hoặc tài nguyên khác.
-- Thuộc tính do dịch vụ tự sinh hoặc chỉ đọc.
-- Các thay đổi ngoài Terraform đang diễn ra.
-- Quyền của provider identity dùng để import và refresh.
+- Resource ID and resource type.
+- Account, project, subscription, or tenant owning the resource.
+- Region, zone, or endpoint.
+- Manageable configuration attributes.
+- Tags, labels, policies, and metadata.
+- Relationships with subnets, security groups, networks, disks, or other resources.
+- Service-generated or read-only attributes.
+- Ongoing changes happening outside Terraform.
+- Permissions of the provider identity used for import and refresh.
 
-Ví dụ, khi import một VPC, cần biết CIDR, DNS support, DNS hostnames, tenancy, tags và account/region chính xác. Chỉ biết VPC ID là chưa đủ để viết cấu hình mong muốn.
+For example, when importing a VPC, you need the exact CIDR, DNS support, DNS hostnames, tenancy, tags, and account/region. Knowing only the VPC ID is not enough to write the desired configuration.
 
-Hãy phân biệt trạng thái hiện tại với trạng thái mục tiêu. Nếu nhóm muốn tiếp tục giữ nguyên tài nguyên, HCL cần phản ánh các giá trị hiện tại có ý nghĩa quản lý. Nếu nhóm chủ đích muốn thay đổi một thuộc tính sau import, plan phải thể hiện đúng thay đổi đã được dự kiến và phê duyệt.
+Distinguish the current state from the target state. If the team wants to keep the resource as-is, HCL must reflect current attributes of management significance. If the team intentionally wants to change an attribute after import, the plan must show that exact planned and approved change.
 
-## 4. Chọn đúng resource address trước khi import
+## 4. Choosing the right resource address before import
 
-Import cần gắn remote object vào đúng địa chỉ Terraform. Địa chỉ có thể nằm ở root module, trong module con hoặc là một instance có khóa.
+Import must bind the remote object to the exact Terraform address. The address can be in the root module, inside a child module, or be a keyed instance.
 
-Ví dụ địa chỉ:
+Address examples:
 
-| Trường hợp | Resource address |
+| Case | Resource address |
 |---|---|
-| Resource trong root module | **aws_vpc.main** |
-| Resource trong module | **module.network.aws_vpc.main** |
-| Resource dùng count | **aws_instance.worker[0]** |
-| Resource dùng for_each | **aws_subnet.private["app_a"]** |
-| Resource trong module có khóa | **module.region["ap-southeast-1"].aws_vpc.main** |
+| Resource in root module | **aws_vpc.main** |
+| Resource in module | **module.network.aws_vpc.main** |
+| Resource using count | **aws_instance.worker[0]** |
+| Resource using for_each | **aws_subnet.private["app_a"]** |
+| Resource in keyed module | **module.region["ap-southeast-1"].aws_vpc.main** |
 
-Nếu resource dùng for_each, khóa nên ổn định và phản ánh danh tính logic. Đổi khóa sau import có thể làm Terraform xem instance cũ đã biến mất và instance mới cần được tạo.
+If the resource uses `for_each`, keys should be stable and reflect logical identity. Changing a key after import can cause Terraform to treat the old instance as gone and propose creating a new instance.
 
-Ví dụ import vào một module instance:
+Example importing into a module instance:
 
 ~~~hcl
 import {
@@ -122,15 +122,15 @@ import {
 }
 ~~~
 
-Địa chỉ đích phải khớp với resource block thực tế. Nếu import vào sai address, Terraform có thể không tìm được cấu hình hoặc sau đó đề xuất tạo thêm resource ở address khác.
+The target address must match an actual resource block. If you import into the wrong address, Terraform may fail to find the configuration or later propose creating another resource at a different address.
 
-Không import cùng một remote object vào nhiều resource address hoặc nhiều state độc lập. Một đối tượng nên có một chủ sở hữu Terraform rõ ràng.
+Do not import the same remote object into multiple resource addresses or multiple independent states. An object should have one clear Terraform owner.
 
-## 5. Viết resource block phản ánh thuộc tính thực tế
+## 5. Writing resource blocks reflecting actual attributes
 
-Sau khi xác định address, viết resource block với những input mà provider cần để quản lý tài nguyên. Không phải mọi thuộc tính hiển thị trong state đều phải khai báo trong HCL.
+After determining the address, write the resource block with the inputs the provider needs to manage the resource. Not every attribute shown in state has to be declared in HCL.
 
-Ví dụ một VPC đã tồn tại:
+Example of an existing VPC:
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -151,45 +151,45 @@ import {
 }
 ~~~
 
-Các giá trị trong ví dụ là dữ liệu minh họa. Khi áp dụng cho VPC thật, phải thay chúng bằng CIDR, DNS settings và tags đã khảo sát từ chính đối tượng đó hoặc bằng trạng thái mục tiêu đã được phê duyệt.
+Values in the example are illustrative data. When applying to a real VPC, replace them with the CIDR, DNS settings, and tags surveyed from that specific object or with an approved target state.
 
-Nếu VPC thực tế có DNS support tắt, nhưng HCL khai báo true, plan có thể đề xuất bật DNS support. Nếu CIDR cấu hình khác CIDR thực tế, provider có thể đề xuất replacement vì CIDR của VPC không thể thay đổi theo cách update thông thường. Vì vậy, cần xác minh từng thuộc tính có ảnh hưởng lớn trước khi apply.
+If the actual VPC has DNS support disabled, yet HCL declares `true`, the plan may propose enabling DNS support. If the configured CIDR differs from the actual CIDR, the provider may propose replacement because a VPC's CIDR cannot be modified via a normal in-place update. Therefore, verify every high-impact attribute before applying.
 
-## 6. Phân biệt thuộc tính cấu hình và thuộc tính computed
+## 6. Distinguishing configurable attributes from computed attributes
 
-State có thể chứa nhiều thuộc tính hơn những gì người vận hành cần khai báo. Provider schema thường có các nhóm thuộc tính:
+State may contain more attributes than an operator needs to declare. Provider schemas typically have these attribute groups:
 
-- **Required:** phải được cấu hình để tạo resource.
-- **Optional:** người dùng có thể khai báo hoặc để provider áp dụng hành vi mặc định.
-- **Computed:** provider hoặc dịch vụ trả về; người dùng không trực tiếp đặt giá trị.
-- **Optional + Computed:** có thể nhận giá trị từ cấu hình hoặc được provider quyết định nếu bỏ trống, tùy schema.
+- **Required:** must be configured to create the resource.
+- **Optional:** users can declare it or let the provider apply default behavior.
+- **Computed:** returned by the provider or service; users do not set the value directly.
+- **Optional + Computed:** can accept a value from configuration or be determined by the provider if left unset, depending on the schema.
 
-Ví dụ, resource có thể có ID, ARN, creation timestamp, DNS name hoặc trạng thái do dịch vụ tạo. Đây thường là computed attributes. Không cố gắng gán các giá trị đó vào HCL nếu provider không cho phép.
+For example, a resource may have an ID, ARN, creation timestamp, DNS name, or service-generated status. These are usually computed attributes. Do not attempt to assign these values in HCL if the provider does not allow it.
 
-Ngược lại, những thuộc tính như CIDR, kích thước, encryption setting, policy hoặc tags có thể là input có ý nghĩa quản lý. Nếu bỏ qua một input quan trọng, provider có thể áp dụng default khác với giá trị đang có trên remote object.
+Conversely, attributes such as CIDR, size, encryption settings, policies, or tags may be meaningful management inputs. If an important input is omitted, the provider may apply a default that differs from the value on the remote object.
 
-Hãy đọc tài liệu resource của đúng provider version đang được khóa. Không suy luận rằng thuộc tính computed trong state có thể được chuyển nguyên văn thành cấu hình HCL.
+Read the resource documentation for the exact pinned provider version. Do not assume computed attributes in state can be copied verbatim into HCL configuration.
 
-## 7. Cẩn trọng với default của provider và dịch vụ
+## 7. Being careful with provider and service defaults
 
-Một nguyên nhân phổ biến gây plan ngoài ý muốn là cấu hình bỏ trống thuộc tính trong khi giá trị thực tế khác với default mà provider sử dụng.
+A common cause of unintended plans is leaving attributes unset in configuration when actual values differ from the defaults used by the provider.
 
-Ví dụ:
+Examples:
 
-- Resource hiện tại bật encryption, nhưng HCL bỏ qua thuộc tính encryption và provider mặc định khác.
-- Resource có DNS support tắt, trong khi provider hoặc dịch vụ mặc định bật.
-- Một thuộc tính timeout, retention hoặc deletion protection có giá trị hiện tại khác với default.
-- Tags hiện có được quản lý một phần bởi provider-level default tags.
+- The existing resource has encryption enabled, while HCL omits the encryption attribute and the provider defaults differently.
+- The resource has DNS support disabled, while the provider or service defaults to enabled.
+- A timeout, retention, or deletion protection attribute has a current value differing from the default.
+- Existing tags are partially managed by provider-level default tags.
 
-Sau import, hãy so sánh giá trị thực tế với default của đúng provider version. Với thuộc tính có tác động bảo mật, chi phí hoặc khả năng sẵn sàng, nên khai báo tường minh nếu đó là một phần của desired state.
+After importing, compare actual values with the defaults of the exact provider version. For attributes impacting security, cost, or availability, declare them explicitly if they are part of the desired state.
 
-Không khai báo tường minh mọi thuộc tính một cách máy móc. Chỉ đưa vào HCL những thuộc tính cần thiết để thể hiện hợp đồng quản lý và tránh phụ thuộc vào default thay đổi giữa các phiên bản provider.
+Do not mechanically declare every attribute explicitly. Include in HCL only the attributes needed to express the management contract and avoid relying on defaults that change between provider versions.
 
-## 8. Xử lý tags và provider default_tags
+## 8. Handling tags and provider default_tags
 
-Tags thường là nguồn tạo ra các thay đổi nhỏ nhưng lặp lại sau import. Provider có thể hỗ trợ tags mặc định ở provider configuration và resource có thể khai báo tags riêng.
+Tags are a frequent source of small, recurring changes after import. Providers may support default tags in the provider configuration while resources can declare their own tags.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 provider "aws" {
@@ -213,30 +213,30 @@ resource "aws_vpc" "main" {
 }
 ~~~
 
-Giá trị effective tags có thể là kết quả kết hợp giữa provider default tags và resource tags theo quy tắc của provider. Khi import, cần so sánh tags thực tế, tags khai báo trong resource và tags mặc định ở provider.
+Effective tag values can be the combined result of provider default tags and resource tags per the provider's rules. When importing, compare actual tags, tags declared on the resource, and default tags on the provider.
 
-Không dùng thuộc tính tổng hợp hoặc computed như **tags_all** để thay thế input **tags** nếu schema của provider quy định khác. Hãy tham chiếu tài liệu provider version hiện tại để biết thuộc tính nào được cấu hình và thuộc tính nào chỉ phản ánh kết quả sau khi hợp nhất.
+Do not use aggregated or computed attributes like **tags_all** to replace the **tags** input if the provider schema specifies otherwise. Refer to the current provider version documentation to know which attribute is configurable and which merely reflects the merged result.
 
-Nếu một hệ thống khác chịu trách nhiệm quản lý một nhóm tag, hãy xác định rõ quyền sở hữu. Tránh để Terraform và công cụ khác liên tục ghi đè tags của nhau.
+If another system is responsible for managing a set of tags, define ownership clearly. Avoid having Terraform and another tool continuously overwrite each other's tags.
 
-## 9. Đọc plan sau import
+## 9. Reading the plan after import
 
-Plan cho biết Terraform dự kiến làm gì khi cấu hình được áp dụng. Sau import, cần đọc kỹ từng resource và từng thuộc tính thay đổi.
+The plan shows what Terraform expects to do when the configuration is applied. After importing, carefully inspect every resource and every changed attribute.
 
-Các ký hiệu thường gặp trong plan:
+Common symbols in plan output:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| **+** | Tạo resource |
-| **~** | Cập nhật tại chỗ |
-| **-** | Xóa resource |
-| **-/+** | Xóa rồi tạo lại resource |
-| **+/-** | Tạo mới trước rồi xóa resource cũ khi lifecycle cho phép |
-| **<=** | Đọc data source |
+| **+** | Create resource |
+| **~** | Update in-place |
+| **-** | Destroy resource |
+| **-/+** | Destroy and then recreate resource |
+| **+/-** | Create new first and then destroy old resource when lifecycle permits |
+| **<=** | Read data source |
 
-Mục tiêu khi import một resource hiện hữu và muốn giữ nguyên nó thường là plan không đề xuất thay đổi ngoài ý muốn. Nếu plan hiển thị import action cùng với update hoặc replacement, cần hiểu rõ từng thay đổi trước khi apply.
+When importing an existing resource that you intend to keep unchanged, the goal is usually a plan proposing no unintended changes. If the plan shows an import action alongside an update or replacement, understand every change before applying.
 
-Ví dụ plan có thể cho thấy:
+For example, the plan may show:
 
 ~~~text
   # aws_vpc.main will be imported
@@ -246,45 +246,45 @@ Ví dụ plan có thể cho thấy:
   ~ enable_dns_hostnames = false -> true
 ~~~
 
-Điều này cho biết Terraform dự kiến import VPC rồi bật DNS hostnames. Nếu mục tiêu là giữ nguyên hiện trạng, cần sửa HCL để phản ánh giá trị false. Nếu thay đổi true là chủ đích, cần đánh giá tác động và phê duyệt riêng.
+This indicates Terraform expects to import the VPC and then enable DNS hostnames. If the goal is to preserve the current state, edit HCL to reflect `false`. If changing to `true` is intentional, assess the impact and approve it separately.
 
-Không xem một plan có nhiều dòng màu xanh hoặc ít thay đổi là an toàn theo mặc định. Cần review cả replacement, destroy, update, thay đổi IAM, encryption, network access và dữ liệu nhạy cảm.
+Do not treat a plan with mostly benign output or few changes as safe by default. Review replacements, destroys, updates, IAM changes, encryption, network access, and sensitive data.
 
-## 10. Phân biệt no-op, update và replacement
+## 10. Distinguishing no-op, update, and replacement
 
-Sau import, plan có thể thuộc một trong ba nhóm chính:
+After import, the plan typically falls into one of three main categories:
 
 ### 10.1. No-op
 
-Terraform đã biết resource, provider refresh không phát hiện khác biệt cần điều chỉnh và HCL khớp với desired state. Đây là kết quả mong đợi nếu mục tiêu là tiếp nhận tài nguyên mà không thay đổi nó.
+Terraform knows the resource, provider refresh detects no differences needing adjustment, and HCL matches the desired state. This is the expected result if the goal is to adopt the resource without modifying it.
 
-### 10.2. Update tại chỗ
+### 10.2. In-place update
 
-Provider có thể cập nhật thuộc tính mà không thay thế resource. Ví dụ một số tags, description hoặc setting có API update. Dù không replacement, thay đổi vẫn có thể ảnh hưởng vận hành.
+The provider can update attributes without replacing the resource. Examples include certain tags, descriptions, or settings with update APIs. Even without replacement, updates can still affect operations.
 
 ### 10.3. Replacement
 
-Provider yêu cầu tạo resource mới và xóa resource cũ khi một thuộc tính không thể cập nhật tại chỗ hoặc thay đổi địa chỉ/state khiến Terraform xem đó là resource khác.
+The provider must create a new resource and delete the old one when an attribute cannot be updated in-place, or when an address/state change causes Terraform to view it as a different resource.
 
-Replacement có thể gây downtime, mất địa chỉ IP, đổi endpoint, gián đoạn kết nối hoặc mất dữ liệu tùy loại resource. Không apply replacement chỉ để làm plan sạch.
+Replacement can cause downtime, IP address loss, endpoint changes, connectivity disruption, or data loss depending on resource type. Do not apply a replacement just to make the plan clean.
 
-## 11. Nhận diện nguyên nhân plan đề xuất replacement
+## 11. Identifying why a plan proposes replacement
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- HCL khai báo khác một thuộc tính bất biến hoặc yêu cầu replacement theo schema provider.
-- Resource import vào sai account, region hoặc provider configuration.
-- Import vào sai resource address.
-- Khóa for_each hoặc chỉ số count không khớp.
-- Resource trong module bị đổi tên hoặc đổi đường dẫn.
-- Provider version thay đổi cách xử lý một thuộc tính.
-- Default của provider khác với cấu hình thực tế.
-- Một thuộc tính bị bỏ trống và provider tính lại theo default.
-- Resource đã bị thay đổi ngoài Terraform sau khi khảo sát.
+- HCL declares a different value for an immutable attribute or one forcing replacement per the provider schema.
+- Resource imported into the wrong account, region, or provider configuration.
+- Imported into the wrong resource address.
+- Mismatched `for_each` key or `count` index.
+- Resource inside a module was renamed or its path changed.
+- Provider version changed how an attribute is handled.
+- Provider default differs from actual configuration.
+- An attribute was omitted and the provider recomputed it from defaults.
+- Resource was modified outside Terraform after surveying.
 
-Trong plan, chú ý các ghi chú như **forces replacement**, **must be replaced** hoặc dấu **-/+**. Đọc thuộc tính cụ thể gây replacement và kiểm tra tài liệu provider. Không kết luận chỉ từ việc Terraform hiển thị resource có thay đổi.
+In the plan, watch for annotations like **forces replacement**, **must be replaced**, or **-/+**. Read the specific attribute forcing replacement and check provider documentation. Do not draw conclusions solely from Terraform showing the resource has a change.
 
-Nếu địa chỉ resource bị đổi do tái cấu trúc HCL, có thể dùng moved block để chuyển binding khi cùng một đối tượng vẫn được quản lý:
+If a resource address changed due to HCL refactoring, you can use a `moved` block to transition the binding when the same object remains managed:
 
 ~~~hcl
 moved {
@@ -293,26 +293,26 @@ moved {
 }
 ~~~
 
-Moved block xử lý thay đổi địa chỉ trong Terraform state; nó không làm cho một thuộc tính bất biến trở thành thuộc tính có thể update.
+A `moved` block handles address changes in Terraform state; it does not turn an immutable attribute into an in-place updatable attribute.
 
-## 12. Chọn desired state khi hiện trạng khác mong muốn
+## 12. Choosing desired state when current state differs from expectations
 
-Sau khi khảo sát, có thể gặp hai trường hợp:
+After surveying, two situations may arise:
 
-1. Nhóm muốn giữ nguyên hạ tầng hiện tại và đưa nó vào Terraform.
-2. Nhóm muốn tiếp nhận hạ tầng rồi thay đổi có chủ đích một số thuộc tính.
+1. The team wants to keep existing infrastructure unchanged and bring it into Terraform.
+2. The team wants to adopt the infrastructure and then intentionally modify certain attributes.
 
-Hai trường hợp cần cách review khác nhau. Nếu muốn giữ nguyên, HCL nên mô tả các giá trị hiện tại có ý nghĩa quản lý. Nếu muốn thay đổi, hãy ghi rõ thay đổi nào được phép, lý do và tác động.
+These two cases require different review approaches. To keep things unchanged, HCL should describe the current values of management significance. To make changes, explicitly document which changes are permitted, why, and their impact.
 
-Ví dụ một bucket hiện đang bật versioning nhưng cấu hình HCL bỏ qua versioning. Nếu desired state là giữ versioning, cần khai báo trạng thái phù hợp với schema resource. Nếu mục tiêu là tắt versioning, plan phải thể hiện rõ thay đổi và người vận hành phải đánh giá ảnh hưởng đến khả năng khôi phục object.
+For example, a bucket currently has versioning enabled, but HCL omits versioning. If the desired state is to keep versioning, declare the appropriate state matching the resource schema. If the goal is to disable versioning, the plan must make that change clear and operators must evaluate the impact on object recovery.
 
-Không dùng import như một cách lén đưa hạ tầng vào state rồi apply các thay đổi chưa được review. Import và apply thay đổi cấu hình là hai quyết định có thể tách biệt.
+Do not use import as a way to slip infrastructure into state and apply unreviewed configuration changes. Importing and applying configuration changes are two decisions that can be separated.
 
-## 13. Dùng lifecycle ignore_changes có giới hạn
+## 13. Using lifecycle ignore_changes with narrow limits
 
-Đôi khi một thuộc tính được một hệ thống khác quản lý hoặc thường xuyên thay đổi ngoài Terraform. Lifecycle meta-argument **ignore_changes** có thể ngăn Terraform đề xuất update cho những thuộc tính được chỉ định trong quá trình lập kế hoạch cập nhật.
+Sometimes an attribute is managed by another system or frequently changes outside Terraform. The lifecycle meta-argument **ignore_changes** can prevent Terraform from proposing updates for specified attributes during update planning.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 resource "aws_instance" "application" {
@@ -327,22 +327,22 @@ resource "aws_instance" "application" {
 }
 ~~~
 
-Trong ví dụ, hệ thống quản lý bản vá bên ngoài chịu trách nhiệm cập nhật tag LastPatchedBy. Terraform vẫn quản lý các thuộc tính khác, còn thay đổi của tag được chọn sẽ không tạo update plan theo quy tắc ignore_changes.
+In this example, an external patching system is responsible for updating the `LastPatchedBy` tag. Terraform continues managing the other attributes, while changes to the selected tag will not generate update plans per the `ignore_changes` rule.
 
-Chỉ dùng ignore_changes khi có quyền sở hữu thuộc tính rõ ràng và có tài liệu giải thích. Không dùng **ignore_changes = all** để làm cho plan trông sạch; cách đó có thể che giấu drift quan trọng.
+Only use `ignore_changes` when attribute ownership is clear and documented. Do not use **ignore_changes = all** just to make the plan look clean; that can hide critical drift.
 
-ignore_changes không:
+`ignore_changes` does not:
 
-- Ngăn Terraform tạo hoặc xóa resource.
-- Bảo đảm resource không bị replacement do nguyên nhân khác.
-- Thay thế việc hiểu thuộc tính nào đang được quản lý bên ngoài.
-- Sửa giá trị thực tế hoặc cập nhật state theo cách tổng quát.
+- Prevent Terraform from creating or destroying the resource.
+- Guarantee the resource will not be replaced for other reasons.
+- Substitute for understanding which attributes are managed externally.
+- Fix actual values or update state in a general sense.
 
-Hãy giới hạn danh sách vào đúng thuộc tính được quản lý bên ngoài và rà soát định kỳ xem ngoại lệ còn cần thiết không.
+Restrict the list strictly to attributes managed externally and periodically review whether the exception is still necessary.
 
-## 14. Lifecycle prevent_destroy không sửa được cấu hình sai
+## 14. Lifecycle prevent_destroy cannot fix bad configuration
 
-**prevent_destroy** có thể chặn một plan cần destroy resource khi lifecycle rule còn hiện diện trong cấu hình:
+**prevent_destroy** can block a plan that needs to destroy a resource while the lifecycle rule remains present in configuration:
 
 ~~~hcl
 resource "aws_db_instance" "main" {
@@ -354,15 +354,15 @@ resource "aws_db_instance" "main" {
 }
 ~~~
 
-Đây là guardrail hữu ích cho resource quan trọng, nhưng không làm cho một plan replacement trở thành no-op. Terraform có thể báo lỗi vì plan cần destroy mà cấu hình đang ngăn điều đó.
+This is a useful guardrail for critical resources, yet it does not turn a replacement plan into a no-op. Terraform may fail with an error because the plan needs to destroy while the configuration forbids it.
 
-prevent_destroy không thay thế backup, review plan hoặc cấu hình đúng. Nếu xóa hẳn resource block khỏi cấu hình, rule lifecycle cũng không còn để bảo vệ resource theo cách người vận hành mong đợi. Hãy dùng nó như một lớp bảo vệ bổ sung và duy trì resource block trong cấu hình.
+`prevent_destroy` does not replace backups, plan review, or accurate configuration. If the entire resource block is removed from configuration, the lifecycle rule is no longer there to protect the resource as operators might expect. Use it as an additional layer of protection and keep the resource block in configuration.
 
-## 15. Xử lý import vào module, count và for_each
+## 15. Handling imports into modules, count, and for_each
 
-Đối với resource nằm trong module hoặc được tạo theo nhiều instance, import address phải bao gồm đầy đủ module path và instance key.
+For resources inside modules or created across multiple instances, the import address must include the full module path and instance key.
 
-Ví dụ resource trong module:
+Example resource in a module:
 
 ~~~hcl
 import {
@@ -371,7 +371,7 @@ import {
 }
 ~~~
 
-Ví dụ resource có count:
+Example resource with `count`:
 
 ~~~hcl
 import {
@@ -380,7 +380,7 @@ import {
 }
 ~~~
 
-Ví dụ resource có for_each:
+Example resource with `for_each`:
 
 ~~~hcl
 import {
@@ -389,56 +389,56 @@ import {
 }
 ~~~
 
-Khóa trong địa chỉ phải khớp với khóa được tạo bởi cấu hình for_each. Nếu khóa bị đổi, Terraform có thể xem instance cũ không còn tồn tại và đề xuất destroy/create.
+The key in the address must match the key produced by the `for_each` configuration. If the key is changed, Terraform may view the old instance as no longer existing and propose destroy/create.
 
-Với import nhiều instance, cần kiểm tra mỗi remote ID được gắn vào đúng key. Không dùng cùng một ID cho nhiều key trừ khi provider và loại resource có mô hình đặc biệt được tài liệu hóa rõ; thông thường một remote object chỉ nên có một binding trong state.
+When importing multiple instances, verify each remote ID is bound to the exact right key. Do not reuse the same ID for multiple keys unless the provider and resource type have a clearly documented special model; normally one remote object should have only one binding in state.
 
-## 16. Kiểm tra provider configuration trước khi import
+## 16. Checking provider configuration before import
 
-Provider configuration xác định account, region, project hoặc endpoint nơi Terraform thao tác. Nếu import bằng sai provider alias, có thể không tìm thấy tài nguyên hoặc đọc nhầm đối tượng có ID tương tự ở môi trường khác.
+Provider configuration determines the account, region, project, or endpoint where Terraform operates. Importing with the wrong provider alias can fail to find the resource or read an object with a similar ID in a different environment.
 
-Trước import:
+Before importing:
 
-- Xác nhận provider source và version.
-- Xác nhận region hoặc endpoint.
-- Xác nhận account/project/subscription identity.
-- Kiểm tra quyền đọc và quyền quản lý cần thiết.
-- Với module dùng alias, xác minh mapping trong providers.
-- Không ghi credential trực tiếp vào HCL hoặc log.
+- Confirm provider source and version.
+- Confirm region or endpoint.
+- Confirm account/project/subscription identity.
+- Check required read and management permissions.
+- For modules using aliases, verify the mapping in `providers`.
+- Do not write credentials directly into HCL or logs.
 
-Sau import, dùng data source hoặc công cụ nền tảng phù hợp để xác nhận account identity nếu cần. Đừng suy luận account từ tên alias như primary hoặc production.
+After importing, use data sources or appropriate platform tools to confirm account identity if needed. Do not infer the account from alias names like `primary` or `production`.
 
-## 17. Phân biệt import với data source
+## 17. Distinguishing import from data sources
 
-Không phải tài nguyên nào Terraform đọc được cũng cần import.
+Not every resource Terraform reads needs to be imported.
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 |---|---|
-| Terraform cần sở hữu vòng đời tạo, cập nhật và xóa resource | Resource block và import |
-| Chỉ cần đọc thông tin một tài nguyên do hệ thống khác sở hữu | Data source |
-| Cần tham chiếu output từ một stack Terraform khác | Cơ chế chia sẻ output hoặc terraform_remote_state sau khi đánh giá quyền |
-| Cần đưa resource hiện có vào state của một root module | Import |
+| Terraform needs to own the creation, update, and deletion lifecycle of the resource | Resource block and import |
+| Only need to read information about a resource owned by another system | Data source |
+| Need to reference outputs from another Terraform stack | Output sharing mechanism or `terraform_remote_state` after evaluating permissions |
+| Need to bring an existing resource into a root module's state | Import |
 
-Nếu resource thuộc quyền sở hữu của một team hoặc hệ thống khác và module chỉ cần ID hoặc endpoint, data source thường phù hợp hơn. Import sẽ đưa resource vào state của cấu hình hiện tại và có thể tạo xung đột ownership nếu hệ thống khác vẫn quản lý cùng đối tượng.
+If a resource is owned by another team or system and your module only needs an ID or endpoint, a data source is usually more appropriate. Import brings the resource into the current configuration's state and can create ownership conflicts if the other system continues managing the same object.
 
-## 18. Quy trình đưa resource về plan ổn định sau import
+## 18. Process for bringing a resource to a stable plan after import
 
-Có thể áp dụng quy trình sau:
+You can follow this workflow:
 
-1. **Xác định ownership:** xác nhận resource chưa được một state khác quản lý.
-2. **Khảo sát hiện trạng:** thu thập ID, account, region và thuộc tính quan trọng.
-3. **Chọn address:** xác định root/module path và key của count hoặc for_each.
-4. **Viết resource block:** khai báo các input cần thiết theo provider schema.
-5. **Khai báo import:** dùng import block hoặc CLI với đúng ID.
-6. **Kiểm tra binding:** đọc state và xác nhận resource address gắn đúng object.
-7. **Chạy plan:** phân loại no-op, update, replacement và destroy.
-8. **Điều chỉnh HCL:** sửa các giá trị không khớp nếu mục tiêu là giữ nguyên hiện trạng.
-9. **Review ngoại lệ:** chỉ dùng ignore_changes cho thuộc tính có owner bên ngoài rõ ràng.
-10. **Plan lại:** xác nhận không còn thay đổi ngoài mong muốn.
-11. **Apply có kiểm soát:** chỉ apply import hoặc thay đổi đã được review và phê duyệt.
-12. **Xác minh sau apply:** kiểm tra state, resource thực tế và log.
+1. **Confirm ownership:** confirm the resource is not managed by another state.
+2. **Survey current state:** gather ID, account, region, and key attributes.
+3. **Choose address:** determine root/module path and `count` or `for_each` key.
+4. **Write resource block:** declare required inputs per the provider schema.
+5. **Declare import:** use an import block or CLI with the exact ID.
+6. **Check binding:** inspect state and confirm the resource address is bound to the right object.
+7. **Run plan:** classify no-op, update, replacement, and destroy.
+8. **Adjust HCL:** fix mismatched values if the goal is preserving the current state.
+9. **Review exceptions:** only use `ignore_changes` for attributes with clear external ownership.
+10. **Re-plan:** confirm there are no unintended changes remaining.
+11. **Controlled apply:** only apply imports or changes that have been reviewed and approved.
+12. **Post-apply verification:** inspect state, actual resource, and logs.
 
-Các lệnh tham khảo:
+Reference commands:
 
 ~~~bash
 terraform import aws_vpc.main vpc-0123456789abcdef0
@@ -446,43 +446,43 @@ terraform state show aws_vpc.main
 terraform plan
 ~~~
 
-Nếu dùng import block, review import action trong plan rồi apply theo quy trình của nhóm. Các lệnh trên chỉ minh họa trình tự; ID và address phải thay bằng giá trị của môi trường thực tế.
+If using an import block, review the import action in the plan and then apply per team procedure. The commands above only illustrate sequence; IDs and addresses must be replaced with values from your real environment.
 
-## 19. Những nguyên nhân phổ biến làm plan thay đổi ngoài mong muốn
+## 19. Common causes of unintended changes in the plan
 
-| Nguyên nhân | Dấu hiệu | Hướng xử lý |
+| Cause | Symptom | Resolution |
 |---|---|---|
-| HCL bỏ sót thuộc tính khác default | Plan đề xuất update | Khảo sát hiện trạng và khai báo desired value rõ ràng |
-| Khai báo sai CIDR hoặc thuộc tính bất biến | Plan đề xuất replacement | Xác minh resource ID và thuộc tính thực tế |
-| Import sai provider/account/region | Không tìm thấy hoặc đọc sai resource | Kiểm tra provider identity và mapping |
-| Import sai resource address | Plan đề xuất tạo resource ở address khác | Chỉnh import target hoặc chuyển binding có kiểm soát |
-| for_each key không ổn định | Instance cũ bị xóa và instance mới được tạo | Giữ khóa logic ổn định |
-| Tags xung đột với default_tags | Plan liên tục sửa tags | Hợp nhất quy ước tag và xác định owner |
-| Provider version khác | Schema/default hoặc plan thay đổi | Pin version và review changelog |
-| Hệ thống ngoài Terraform thay đổi thuộc tính | Drift xuất hiện sau refresh | Xác định owner và cân nhắc ignore_changes hẹp |
-| Dùng resource thay vì data source | Terraform muốn sở hữu tài nguyên không thuộc team | Chọn đúng mô hình quản lý |
-| State khác đã quản lý cùng object | Xung đột hoặc hai bên ghi đè | Xác lập một state owner duy nhất |
+| HCL omits attribute differing from default | Plan proposes update | Survey current state and declare desired value explicitly |
+| Wrong CIDR or immutable attribute declared | Plan proposes replacement | Verify resource ID and actual attributes |
+| Imported with wrong provider/account/region | Cannot find or reads wrong resource | Check provider identity and mapping |
+| Imported to wrong resource address | Plan proposes creating resource at another address | Fix import target or move binding cleanly |
+| Unstable `for_each` key | Old instance deleted and new instance created | Keep logical keys stable |
+| Tags conflict with `default_tags` | Plan repeatedly modifies tags | Align tag conventions and define ownership |
+| Different provider version | Schema/defaults or plan changes | Pin version and review changelog |
+| External system modifies attributes | Drift appears after refresh | Identify owner and consider narrow `ignore_changes` |
+| Resource used instead of data source | Terraform tries to own a resource not belonging to the team | Choose the right management model |
+| Another state already manages the same object | Conflicts or two sides overwriting | Establish a single state owner |
 
-## 20. Checklist review plan sau import
+## 20. Post-import plan review checklist
 
-- [ ] Resource ID và resource address khớp nhau.
-- [ ] Resource chỉ được quản lý bởi một state owner.
-- [ ] Provider source, version, account và region đúng.
-- [ ] HCL phản ánh các thuộc tính thực tế cần giữ.
-- [ ] Computed attributes không bị khai báo sai như input.
-- [ ] Default của provider và dịch vụ đã được kiểm tra.
-- [ ] Tags và provider default_tags không xung đột.
-- [ ] Không có replacement hoặc destroy ngoài dự kiến.
-- [ ] Mọi update tại chỗ đều có lý do và tác động được review.
-- [ ] for_each keys/count indexes ổn định.
-- [ ] ignore_changes chỉ áp dụng cho thuộc tính có owner bên ngoài rõ ràng.
-- [ ] prevent_destroy được dùng như guardrail bổ sung, không thay thế review.
-- [ ] Output và dữ liệu nhạy cảm được bảo vệ.
-- [ ] Plan sau điều chỉnh phản ánh đúng desired state.
-- [ ] Import/apply chỉ thực hiện sau khi có phê duyệt cần thiết.
+- [ ] Resource ID and resource address match.
+- [ ] Resource is managed by only one state owner.
+- [ ] Provider source, version, account, and region are correct.
+- [ ] HCL reflects actual attributes to be preserved.
+- [ ] Computed attributes are not misdeclared as inputs.
+- [ ] Provider and service defaults have been checked.
+- [ ] Tags and provider `default_tags` do not conflict.
+- [ ] No unexpected replacements or destroys.
+- [ ] Every in-place update has a clear reason and reviewed impact.
+- [ ] `for_each` keys/`count` indices are stable.
+- [ ] `ignore_changes` applies only to attributes with clear external ownership.
+- [ ] `prevent_destroy` is used as an additional guardrail, not a substitute for review.
+- [ ] Outputs and sensitive data are protected.
+- [ ] Adjusted plan accurately reflects the desired state.
+- [ ] Import/apply occurs only after required approvals.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Import đưa một tài nguyên hiện hữu vào Terraform state bằng cách tạo binding với resource address. Để plan không thay đổi ngoài mong muốn, HCL phải mô tả đúng những thuộc tính cần quản lý của tài nguyên, đúng provider configuration và đúng địa chỉ instance. Cần hiểu khác biệt giữa input và computed attributes, kiểm tra default, tags, provider schema và các thuộc tính có thể gây replacement.
+Import brings an existing resource into Terraform state by creating a binding to a resource address. To prevent unintended changes in the plan, HCL must accurately describe the resource's managed attributes, use the right provider configuration, and target the right instance address. Understand the difference between inputs and computed attributes, and check defaults, tags, provider schemas, and attributes that force replacement.
 
-Hãy khảo sát hiện trạng trước khi viết cấu hình, review import address, đọc kỹ plan và phân biệt no-op với update hoặc replacement. Chỉ dùng lifecycle ignore_changes cho những thuộc tính có quyền sở hữu bên ngoài rõ ràng; không dùng nó để che giấu sai lệch cấu hình. Khi plan phản ánh đúng trạng thái mong muốn và mọi thay đổi đã được đánh giá, tài nguyên mới sẵn sàng được quản lý bằng Terraform một cách có kiểm soát.
+Survey the current state before writing configuration, review import addresses, read the plan carefully, and distinguish no-ops from updates or replacements. Only use lifecycle `ignore_changes` for attributes with clear external ownership; do not use it to hide configuration mismatches. Once the plan reflects the desired state and all changes have been evaluated, the resource is ready to be managed by Terraform in a controlled manner.

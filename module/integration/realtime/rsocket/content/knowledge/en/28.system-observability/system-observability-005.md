@@ -1,18 +1,18 @@
-# Tích hợp Micrometer và công cụ giám sát ứng dụng
+# Integrating Micrometer and Application Monitoring Tools
 
-Một ứng dụng RSocket có thể giữ nhiều connection và stream trong thời gian dài. Chỉ ghi log khi có lỗi sẽ không đủ để biết hệ thống đang chậm ở đâu, một instance có bị quá tải hay không, client có reconnect liên tục hay stream bị hủy trước khi hoàn tất. Micrometer cung cấp API metrics thống nhất để ứng dụng ghi nhận số lượng, thời gian, kích thước và trạng thái tài nguyên; Spring Boot Actuator đưa các số liệu đó ra endpoint quản trị; Prometheus và Grafana giúp thu thập, truy vấn, hiển thị và cảnh báo.
+An RSocket application can keep many connections and streams open for long periods. Logging only when errors occur is not enough to tell where the system is slowing down, whether an instance is overloaded, whether clients are reconnecting repeatedly, or whether streams are being cancelled before completion. Micrometer provides a unified metrics API for applications to record counts, durations, sizes, and resource states; Spring Boot Actuator exposes those figures via management endpoints; Prometheus and Grafana collect, query, visualize, and alert on them.
 
-Quan sát hệ thống nên kết hợp ba tín hiệu:
+System observability should combine three signals:
 
-- **Metrics:** xu hướng và mức độ của vấn đề trên toàn hệ thống, ví dụ latency p95, số connection đang mở hoặc tỷ lệ lỗi.
-- **Logs:** sự kiện cụ thể có ngữ cảnh, ví dụ connection đóng do peer timeout hoặc request bị từ chối.
-- **Traces:** đường đi của một request qua Gateway, RSocket service và dependency phía sau.
+- **Metrics:** system-wide trends and severity, such as p95 latency, open connections, or error rates.
+- **Logs:** specific events with context, such as a connection closed by peer timeout or a rejected request.
+- **Traces:** the path of a single request across a Gateway, RSocket services, and downstream dependencies.
 
-Micrometer là facade cho metrics, không phải một hệ thống lưu trữ hay dashboard. `MeterRegistry` ghi nhận meter; registry implementation như Prometheus quyết định cách xuất số liệu. Với tracing, Micrometer Observation/Tracing cung cấp API và tích hợp với backend như OpenTelemetry, Zipkin hoặc Jaeger.
+Micrometer is a metrics facade, not a storage or dashboarding system. `MeterRegistry` records meters; a registry implementation such as Prometheus determines how metrics are exported. For tracing, Micrometer Observation/Tracing provides the API and integrates with backends such as OpenTelemetry, Zipkin, or Jaeger.
 
-## 1. Kiến trúc quan sát cho một ứng dụng RSocket
+## 1. Observability Architecture for an RSocket Application
 
-Một luồng giám sát điển hình:
+A typical monitoring pipeline:
 
 ```mermaid
 flowchart LR
@@ -29,11 +29,11 @@ flowchart LR
     J --> I
 ```
 
-Metrics cho biết xu hướng tổng thể; trace và log giúp tìm nguyên nhân của một request cụ thể. Không nên cố biến metric thành log bằng cách thêm connection ID hoặc user ID làm tag, vì cardinality có thể tăng không giới hạn.
+Metrics show overall trends; traces and logs help diagnose the root cause of a specific request. Do not try to turn metrics into logs by adding connection IDs or user IDs as tags, because cardinality can grow unboundedly.
 
-## 2. Thêm Micrometer và Spring Boot Actuator
+## 2. Adding Micrometer and Spring Boot Actuator
 
-Với Gradle, thêm Actuator và registry của hệ thống thu thập. Ví dụ dùng Prometheus:
+With Gradle, add Actuator and the registry for your collection system. Example using Prometheus:
 
 ```groovy
 dependencies {
@@ -42,9 +42,9 @@ dependencies {
 }
 ```
 
-Spring Boot dependency management nên quản lý phiên bản Micrometer tương thích với dòng Spring Boot đang dùng. Tránh tự ghim một phiên bản Micrometer khác nếu chưa kiểm tra compatibility.
+Spring Boot dependency management should manage the Micrometer version compatible with your Spring Boot line. Avoid pinning a different Micrometer version manually unless you have verified compatibility.
 
-Actuator cung cấp các endpoint như health, info, metrics và prometheus. Ví dụ cấu hình:
+Actuator provides endpoints such as health, info, metrics, and prometheus. Example configuration:
 
 ```yaml
 management:
@@ -64,61 +64,61 @@ management:
         rsocket.server.requests: true
 ```
 
-`/actuator/prometheus` xuất metrics theo định dạng Prometheus khi registry dependency đã có. Endpoint `metrics` hỗ trợ kiểm tra một meter cụ thể trong quá trình chẩn đoán. Cấu hình exposure chỉ quyết định endpoint nào được công bố qua web; nó không tự bảo vệ endpoint. Hãy giới hạn truy cập bằng network policy, authentication và authorization. Không expose metrics/configuration nhạy cảm ra Internet công cộng.
+`/actuator/prometheus` exports metrics in Prometheus format when the registry dependency is present. The `metrics` endpoint lets you inspect a specific meter during troubleshooting. Exposure configuration only decides which endpoints are published over the web; it does not secure them. Restrict access with network policies, authentication, and authorization. Never expose sensitive metrics or configuration to the public Internet.
 
-Nếu RSocket server chạy trên TCP riêng, Actuator HTTP endpoint vẫn thường được phục vụ qua web server quản trị. Cần cấu hình port, ingress và firewall cho management endpoint độc lập với cổng RSocket.
+If the RSocket server runs on a separate TCP port, Actuator HTTP endpoints are still typically served via the management web server. Configure ports, ingress, and firewalls for management endpoints independently from the RSocket port.
 
-## 3. Các loại meter của Micrometer
+## 3. Micrometer Meter Types
 
-Micrometer cung cấp các meter cơ bản:
+Micrometer provides core meter types:
 
-| Meter | Đo lường | Ví dụ trong RSocket |
+| Meter | Measures | Examples in RSocket |
 |---|---|---|
-| `Counter` | Tổng số sự kiện tăng dần | Reconnect, authorization denied, stream cancelled |
-| `Timer` | Số lần và thời gian thực hiện | Request-response latency, connect duration, discovery refresh |
-| `Gauge` | Giá trị tại thời điểm quan sát | Active connection, active stream, queue depth |
-| `DistributionSummary` | Phân bố giá trị không phải thời gian | Payload size, số phần tử trong batch |
-| `LongTaskTimer` | Thời gian và số tác vụ đang chạy lâu | Request-stream hoặc request-channel lifetime |
-| `FunctionCounter` / `FunctionTimer` | Đọc số liệu tích lũy từ một đối tượng có sẵn | Tổng số task hoặc thời gian từ thư viện bên ngoài |
+| `Counter` | Monotonically increasing total events | Reconnects, authorization denials, cancelled streams |
+| `Timer` | Execution count and duration | Request-response latency, connect duration, discovery refresh |
+| `Gauge` | Value at the time of observation | Active connections, active streams, queue depth |
+| `DistributionSummary` | Distribution of non-time values | Payload size, batch item counts |
+| `LongTaskTimer` | Elapsed duration and count of long-running active tasks | Request-stream or request-channel lifetimes |
+| `FunctionCounter` / `FunctionTimer` | Reads cumulative counts or times from an existing object | Task totals or timings from external libraries |
 
-Ưu tiên `Timer` thay vì tự tạo cả counter và gauge để đo cùng một request. Timer đã cung cấp count và tổng thời gian, đồng thời có thể xuất histogram hoặc percentile theo registry. Gauge phù hợp với trạng thái hiện tại, không phải tổng số sự kiện trong quá khứ.
+Prefer `Timer` over manually creating both a counter and a gauge for the same request. A Timer already supplies count and total time, and can export histograms or percentiles depending on the registry. Gauge fits current state, not historical cumulative event counts.
 
-## 4. Đặt tên metric và tag có cardinality thấp
+## 4. Metric Naming and Low-Cardinality Tags
 
-Tên metric nên mô tả điều được đo và dùng đơn vị nhất quán. Ví dụ:
+Metric names should describe what is measured and use consistent units. Examples:
 
-- `rsocket.server.requests` — thời gian và số request server xử lý.
-- `rsocket.client.connect` — thời gian mở connection.
-- `rsocket.connections.active` — connection đang hoạt động.
-- `rsocket.streams.active` — stream đang mở.
-- `rsocket.payload.size` — kích thước payload theo byte.
-- `rsocket.reconnects` — số lần reconnect.
-- `rsocket.authorization.denied` — số lần authorization bị từ chối.
-- `rsocket.discovery.refresh` — thời gian cập nhật danh sách instance.
+- `rsocket.server.requests` — duration and count of server-handled requests.
+- `rsocket.client.connect` — time to open a connection.
+- `rsocket.connections.active` — currently active connections.
+- `rsocket.streams.active` — currently open streams.
+- `rsocket.payload.size` — payload size in bytes.
+- `rsocket.reconnects` — number of reconnects.
+- `rsocket.authorization.denied` — number of denied authorizations.
+- `rsocket.discovery.refresh` — time spent refreshing the instance list.
 
-Tag là chiều phân loại của meter. Nên dùng tập giá trị hữu hạn, ổn định:
+Tags are classification dimensions on a meter. Use a finite, stable value set:
 
-| Tag nên dùng | Ví dụ |
+| Recommended Tag | Examples |
 |---|---|
 | `route` | `devices.status`, `telemetry.watch` |
 | `interaction` | `request-response`, `request-stream`, `request-channel`, `fire-and-forget` |
 | `transport` | `tcp`, `websocket` |
 | `outcome` | `success`, `error`, `cancelled` |
 | `service` | `device-service`, `telemetry-service` |
-| `exception` | Tên class exception đã chuẩn hóa hoặc nhóm lỗi hữu hạn |
+| `exception` | Normalized exception class name or bounded error category |
 
-Không dùng các giá trị thay đổi theo từng request làm tag:
+Do not use values that vary per request as tags:
 
-- User ID, tenant ID, device ID hoặc order ID.
-- Connection ID, stream ID, trace ID hoặc correlation ID.
-- URL đầy đủ, cursor, token, exception message hoặc query string.
-- Payload field do client tùy ý gửi.
+- User ID, tenant ID, device ID, or order ID.
+- Connection ID, stream ID, trace ID, or correlation ID.
+- Full URLs, cursors, tokens, exception messages, or query strings.
+- Arbitrary client-supplied payload fields.
 
-Mỗi tổ hợp tag tạo một time series riêng. Nếu gắn ID duy nhất cho từng connection hoặc event, số time series có thể tăng theo lượng request và làm Prometheus tốn bộ nhớ, CPU và dung lượng lưu trữ. Đưa ID chi tiết vào structured log hoặc trace thay vì metric label.
+Each tag combination creates a distinct time series. Attaching unique IDs per connection or event causes series counts to scale with request volume, exhausting Prometheus memory, CPU, and storage. Put detailed IDs into structured logs or traces instead of metric labels.
 
-## 5. Ghi Timer cho request-response
+## 5. Recording a Timer for Request-Response
 
-Một request-response thường có một kết quả hoặc một lỗi. Có thể đo thời gian từ lúc publisher được subscribe đến khi complete/error/cancel bằng `Timer.Sample`:
+A request-response typically produces one outcome or one error. You can measure the time from when the publisher is subscribed to until complete/error/cancel using `Timer.Sample`:
 
 ```java
 import java.util.function.Supplier;
@@ -157,9 +157,9 @@ public class RSocketRequestMetrics {
 }
 ```
 
-`Mono.defer` tạo sample cho mỗi subscription, tránh dùng chung một sample khi publisher được subscribe nhiều lần. `doFinally` chạy đúng một lần khi subscription kết thúc nên có thể ghi cả complete, error và cancel. Trong code thực tế, chỉ truyền route lấy từ danh sách route đã định nghĩa, không dùng chuỗi tùy ý do client gửi.
+`Mono.defer` creates a sample per subscription, avoiding sharing a single sample if the publisher is subscribed to multiple times. `doFinally` runs once when the subscription terminates, capturing complete, error, and cancel. In real code, pass only routes from a defined allowlist rather than arbitrary client-supplied strings.
 
-Handler có thể dùng wrapper này:
+Handlers can use this wrapper:
 
 ```java
 @MessageMapping("devices.status")
@@ -170,20 +170,20 @@ public Mono<DeviceStatus> status(@Payload DeviceQuery query) {
 }
 ```
 
-Nếu cần phân biệt empty completion với response có dữ liệu, hãy bổ sung outcome ở tầng xử lý kết quả hoặc dùng metric nghiệp vụ riêng. `ON_COMPLETE` chỉ cho biết publisher hoàn tất bình thường, không khẳng định response chứa phần tử.
+If you need to distinguish empty completions from responses carrying data, add an outcome at the result-handling layer or use a dedicated business metric. `ON_COMPLETE` only indicates the publisher finished normally; it does not assert that the response contained an element.
 
-## 6. Đo connection và vòng đời session
+## 6. Measuring Connections and Session Lifecycles
 
-Với connection dài hạn, nên theo dõi:
+For long-lived connections, track:
 
-- Số connection active hiện tại.
-- Tổng connection được mở thành công và thất bại.
-- Thời gian handshake/setup.
-- Số connection đóng bình thường, đóng do peer, timeout hoặc transport error.
-- Số lần protocol resume thành công/thất bại và reconnect tạo session mới.
-- Số connection đang draining khi shutdown hoặc rollout.
+- Currently active connections.
+- Total connections opened successfully and failed.
+- Handshake/setup duration.
+- Connections closed normally, by peer, by timeout, or by transport error.
+- Protocol resume successes/failures and reconnects creating new sessions.
+- Connections draining during shutdown or rollouts.
 
-Gauge có thể đọc từ counter trạng thái được cập nhật theo lifecycle:
+A Gauge can read from a state counter updated along the lifecycle:
 
 ```java
 @Component
@@ -216,15 +216,15 @@ public class RSocketConnectionMetrics {
 }
 ```
 
-Đây là component minh họa; lifecycle owner phải gọi `onConnected()` đúng một lần khi connection được chấp nhận và `onClosed()` đúng một lần khi connection kết thúc. Nếu callback có thể được gọi lặp, hãy bảo vệ bằng trạng thái connection để không giảm gauge hai lần. Gauge cần giữ tham chiếu mạnh tới `AtomicInteger` trong suốt vòng đời bean.
+This is an illustrative component; the lifecycle owner must call `onConnected()` once when a connection is accepted and `onClosed()` once when the connection ends. If callbacks can fire multiple times, guard with connection state so the gauge is not decremented twice. Keep a strong reference from the Gauge to the `AtomicInteger` throughout the bean's lifetime.
 
-Không chỉ theo dõi số connection. Một connection có thể mang nhiều stream và có lưu lượng rất khác connection khác; hãy kết hợp active streams, request rate và byte rate.
+Do not monitor connection count alone. One connection can carry many streams and vastly different traffic from another; combine active streams, request rates, and byte rates.
 
-## 7. Đo request-stream và request-channel
+## 7. Measuring Request-Stream and Request-Channel
 
-Stream thường sống lâu hơn request-response. Một timer thông thường chỉ ghi nhận khi stream kết thúc; để biết stream đang mở bao nhiêu và đã chạy bao lâu, có thể dùng `LongTaskTimer` hoặc gauge active stream.
+Streams usually live longer than request-responses. A regular timer records only when the stream finishes; to see how many streams are currently open and how long they have been running, use `LongTaskTimer` or an active stream gauge.
 
-Ví dụ đo lifetime của request-stream:
+Example measuring request-stream lifetime:
 
 ```java
 public Flux<TelemetryPoint> measureStream(
@@ -245,34 +245,34 @@ public Flux<TelemetryPoint> measureStream(
 }
 ```
 
-Đoạn mã giả định `registry` và `emittedEvents` được inject/khởi tạo ở component. Mỗi subscription có một `LongTaskTimer.Sample`; `doFinally` dừng sample khi complete, error hoặc cancel. Tag route/interaction có giá trị hữu hạn.
+This snippet assumes `registry` and `emittedEvents` are injected/initialized on the component. Each subscription gets a `LongTaskTimer.Sample`; `doFinally` stops the sample on complete, error, or cancel. Route/interaction tags use finite values.
 
-Với request-channel, nên tách số payload vào và ra:
+For request-channel, separate inbound and outbound payload counts:
 
-- `rsocket.channel.messages.in` — payload client gửi lên.
-- `rsocket.channel.messages.out` — payload server phát xuống.
-- `rsocket.channels.active` — channel đang hoạt động.
-- `rsocket.channels.duration` — thời gian channel tồn tại.
-- `rsocket.channels.cancelled` — channel bị hủy.
+- `rsocket.channel.messages.in` — payloads sent by the client.
+- `rsocket.channel.messages.out` — payloads emitted by the server.
+- `rsocket.channels.active` — currently active channels.
+- `rsocket.channels.duration` — channel lifetime.
+- `rsocket.channels.cancelled` — cancelled channels.
 
-Không gộp hai chiều thành một counter nếu cần chẩn đoán producer/consumer lệch tốc độ. Demand và backpressure có thể được quan sát qua instrumentation của Reactor/transport nếu có; nếu không có hook đáng tin cậy, đừng tự suy ra số demand từ số payload đã phát.
+Do not merge both directions into one counter if you need to diagnose producer/consumer speed mismatches. Demand and backpressure can be observed through Reactor/transport instrumentation if available; without reliable hooks, do not infer demand counts from emitted payloads.
 
-## 8. Fire-and-forget và ý nghĩa của completion
+## 8. Fire-and-Forget and the Meaning of Completion
 
-Với fire-and-forget, completion phía client thường chỉ cho biết thao tác gửi theo API/transport đã hoàn tất ở phạm vi được định nghĩa. Nó không chứng minh nghiệp vụ phía server đã commit database hoặc consumer downstream đã xử lý xong.
+With fire-and-forget, client-side completion typically only means the send operation completed at the API/transport boundary as defined. It does not prove the server committed to a database or a downstream consumer finished processing.
 
-Nên đo riêng:
+Measure separately:
 
-- Client publish attempts và send failures.
-- Server payloads received và handler execution outcomes.
-- Business commands accepted, committed, rejected hoặc failed.
-- Outbox backlog và consumer lag nếu command được chuyển sang broker.
+- Client publish attempts and send failures.
+- Server payloads received and handler execution outcomes.
+- Business commands accepted, committed, rejected, or failed.
+- Outbox backlog and consumer lag if commands are forwarded to a broker.
 
-Không đặt tên metric client là `commands.committed` nếu client chỉ biết send publisher complete. Metric phản ánh đúng ranh giới nơi sự kiện được quan sát.
+Do not name a client metric `commands.committed` if the client only knows its send publisher completed. Metrics must reflect the exact boundary where the event is observed.
 
-## 9. Theo dõi kích thước payload và lưu lượng
+## 9. Tracking Payload Size and Traffic
 
-`DistributionSummary` phù hợp để ghi phân bố kích thước payload:
+`DistributionSummary` is suited for recording payload size distributions:
 
 ```java
 DistributionSummary payloadSize = DistributionSummary.builder(
@@ -285,62 +285,62 @@ DistributionSummary payloadSize = DistributionSummary.builder(
 payloadSize.record(payloadBytes);
 ```
 
-Có thể ghi số byte vào/ra, số payload mỗi stream, batch size và số lần vượt giới hạn. Hãy lấy số byte ở ranh giới có thể đo chính xác; kích thước object Java không nhất thiết bằng số byte sau serialization hoặc số byte truyền trên wire.
+You can record inbound/outbound bytes, payloads per stream, batch sizes, and limit violations. Capture byte counts at a boundary where they can be measured accurately; Java object size does not necessarily equal serialized bytes or wire bytes.
 
-Không ghi payload thực tế vào tag hoặc metric. Với dữ liệu nhạy cảm, chỉ ghi kích thước và loại nội dung đã chuẩn hóa. Giới hạn payload cần được thực thi ở transport/decoder/application; metric chỉ giúp quan sát, không thay thế validation.
+Do not put actual payloads into tags or metrics. For sensitive data, record only sizes and normalized content types. Payload limits must be enforced at the transport/decoder/application layer; metrics only provide visibility and do not replace validation.
 
-## 10. Micrometer Observation và Tracing
+## 10. Micrometer Observation and Tracing
 
-Metrics tổng hợp nhiều request; tracing theo dõi đường đi của một request qua nhiều thành phần. Micrometer Observation cung cấp API chung để tạo observation và có thể kết nối với metrics/tracing handlers đã cấu hình.
+Metrics aggregate across many requests; tracing follows the path of an individual request across components. Micrometer Observation provides a unified API for creating observations and can feed configured metrics/tracing handlers.
 
-Một observation nên mang low-cardinality key values như:
+An observation should carry low-cardinality key values such as:
 
 - `rsocket.route=devices.status`
 - `rsocket.interaction=request-response`
 - `rsocket.transport=tcp`
 - `outcome=success`
 
-Giá trị có cardinality cao như trace ID, connection ID hoặc resource ID có thể hữu ích trong trace/log nhưng không nên trở thành metric label. Hãy phân biệt low-cardinality và high-cardinality values theo quy ước Micrometer Observation.
+High-cardinality values such as trace ID, connection ID, or resource ID can be useful in traces/logs, but should not become metric labels. Separate low-cardinality and high-cardinality values according to Micrometer Observation conventions.
 
-Spring Boot có thể tự cấu hình một số observation cho các thành phần được hỗ trợ tùy phiên bản và dependency. Không nên mặc định mọi RSocket handler, custom requester hoặc transport đều tự động tạo span. Hãy kiểm tra instrumentation thực tế và bổ sung observation ở ranh giới ứng dụng cho route quan trọng.
+Spring Boot may auto-configure certain observations for supported components depending on version and dependencies. Do not assume every RSocket handler, custom requester, or transport automatically creates spans. Verify actual instrumentation and add observations at application boundaries for critical routes.
 
-Với reactive pipeline, không dùng một wrapper đồng bộ gọi `.block()` chỉ để tạo span. Dùng instrumentation tương thích Reactor/Spring và bảo đảm Observation/trace context được truyền qua Reactor Context khi đổi scheduler. Nếu tự viết observation lifecycle, tạo một observation cho mỗi subscription và dừng nó ở complete/error/cancel; đồng thời kiểm tra scope/context propagation theo phiên bản Micrometer đang dùng.
+In reactive pipelines, never use a synchronous wrapper that calls `.block()` just to create a span. Use Reactor/Spring-compatible instrumentation and ensure Observation/trace context propagates via Reactor Context across scheduler switches. When implementing observation lifecycles manually, create one observation per subscription and stop it on complete/error/cancel, verifying scope/context propagation for your Micrometer version.
 
-## 11. Truyền trace context qua RSocket
+## 11. Propagating Trace Context over RSocket
 
-Một request có thể đi từ HTTP Gateway sang RSocket service rồi tiếp tục gọi service khác. Để trace liên tục, trace context cần được inject vào metadata khi gửi và extract ở phía nhận.
+A request may travel from an HTTP Gateway to an RSocket service and then call other services. For continuous traces, trace context must be injected into metadata when sending and extracted on the receiving side.
 
-W3C Trace Context thường sử dụng các giá trị như `traceparent` và `tracestate`. Tuy nhiên, RSocket không tự biến metadata thành HTTP header. Cần cấu hình propagation mechanism hoặc metadata convention phù hợp với RSocket requester/responder.
+W3C Trace Context commonly uses values such as `traceparent` and `tracestate`. However, RSocket does not automatically translate metadata into HTTP headers. You must configure a propagation mechanism or metadata convention tailored to your RSocket requester/responder.
 
-Ví dụ luồng logic:
+Logical flow example:
 
-1. Gateway nhận HTTP request và tạo/tiếp tục trace.
-2. RSocket client inject trace context vào metadata của request.
-3. RSocket server extract metadata và tiếp tục trace trong handler.
-4. Service downstream tiếp tục truyền context theo protocol tương ứng.
-5. Logs ghi trace ID/span ID đã được tích hợp với logging context.
+1. Gateway receives an HTTP request and creates/continues a trace.
+2. RSocket client injects trace context into the request's metadata.
+3. RSocket server extracts metadata and continues the trace inside the handler.
+4. Downstream services propagate context according to their respective protocols.
+5. Logs record trace ID/span ID integrated with the logging context.
 
-Không tự truyền toàn bộ baggage hoặc thông tin người dùng vào metadata nếu không cần. Không đưa bearer token, password hoặc dữ liệu cá nhân vào trace attributes. Trace context là dữ liệu đến từ mạng và phải được giới hạn kích thước, xác thực nguồn theo policy và không được dùng thay cho authentication.
+Do not blindly forward all baggage or user data in metadata if unnecessary. Never place bearer tokens, passwords, or personal data in trace attributes. Trace context arrives over the network and must be size-limited, validated at trust boundaries per policy, and never used in place of authentication.
 
-## 12. Chọn tracing backend và exporter
+## 12. Choosing a Tracing Backend and Exporter
 
-Micrometer Tracing có thể tích hợp với các bridge và exporter tương ứng. Một triển khai thường gặp:
+Micrometer Tracing integrates with corresponding bridges and exporters. A common deployment stack:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Micrometer Observation | Tạo observation tại application boundary |
-| Micrometer Tracing bridge | Kết nối API tracing với implementation như OpenTelemetry hoặc Brave |
-| OTLP exporter | Gửi trace tới collector/backend qua OpenTelemetry Protocol |
-| OpenTelemetry Collector | Nhận, xử lý, sampling/routing và export telemetry |
-| Jaeger, Tempo hoặc Zipkin | Lưu trữ và truy vấn trace tùy stack |
-| Prometheus | Thu thập metrics |
-| Grafana | Dashboard và cảnh báo trên metrics/traces/logs tùy datasource |
+| Micrometer Observation | Creates observations at the application boundary |
+| Micrometer Tracing bridge | Connects the tracing API to implementations like OpenTelemetry or Brave |
+| OTLP exporter | Sends traces to a collector/backend over OpenTelemetry Protocol |
+| OpenTelemetry Collector | Receives, processes, samples/routes, and exports telemetry |
+| Jaeger, Tempo, or Zipkin | Stores and queries traces depending on the stack |
+| Prometheus | Collects metrics |
+| Grafana | Dashboards and alerting over metrics/traces/logs by datasource |
 
-Không cần triển khai tất cả công cụ cùng lúc. Chọn backend phù hợp với hạ tầng sẵn có và chính sách lưu trữ. Cấu hình sampling có kiểm soát để trace volume không tăng vô hạn; giữ tỷ lệ sampling cao hơn cho lỗi hoặc route quan trọng nếu nền tảng hỗ trợ tail-based sampling.
+You do not need to deploy every tool at once. Choose backends matching your existing infrastructure and retention policies. Configure controlled sampling so trace volume does not grow indefinitely; retain higher sampling rates for errors or critical routes if your platform supports tail-based sampling.
 
-## 13. Prometheus scrape và Grafana dashboard
+## 13. Prometheus Scraping and Grafana Dashboards
 
-Prometheus định kỳ scrape endpoint `/actuator/prometheus`. Ví dụ cấu hình rút gọn:
+Prometheus periodically scrapes the `/actuator/prometheus` endpoint. Abbreviated example configuration:
 
 ```yaml
 scrape_configs:
@@ -352,74 +352,74 @@ scrape_configs:
           - device-gateway-2.internal:8081
 ```
 
-Trong Kubernetes, có thể dùng service discovery của Prometheus thay cho danh sách static target. Management port và endpoint cần được expose qua network path chỉ dành cho monitoring.
+In Kubernetes, use Prometheus service discovery instead of static target lists. Management ports and endpoints should be exposed only over a dedicated monitoring network path.
 
-Dashboard RSocket nên có các nhóm:
+An RSocket dashboard should cover:
 
-- Request rate, error rate và latency p50/p95/p99 theo route/interaction.
-- Active connections, active streams và active channels.
-- Setup/connect duration, reconnect/resume count và connection close reason.
-- Payload bytes, payload size distribution và channel message rate hai chiều.
-- Discovery refresh, số endpoint ready, pool size và connection failure.
-- Scheduler queue, worker utilization, event-loop delay và blocking detection nếu có instrumentation.
-- JVM heap, non-heap/direct memory, GC pause, thread count và CPU.
-- Downstream dependency latency, pool saturation và circuit breaker state.
+- Request rate, error rate, and p50/p95/p99 latency by route/interaction.
+- Active connections, active streams, and active channels.
+- Setup/connect duration, reconnect/resume counts, and connection close reasons.
+- Payload bytes, payload size distribution, and bidirectional channel message rates.
+- Discovery refreshes, ready endpoint count, pool size, and connection failures.
+- Scheduler queues, worker utilization, event-loop delay, and blocking detection if instrumented.
+- JVM heap, non-heap/direct memory, GC pauses, thread counts, and CPU.
+- Downstream dependency latency, pool saturation, and circuit breaker state.
 
-Dashboard phải cho phép drill-down từ service tổng thể đến route và instance mà không tạo metric label có cardinality quá cao. Dùng log/trace để tìm một connection hoặc request cụ thể.
+Dashboards must allow drilling down from the overall service to routes and instances without introducing high-cardinality metric labels. Use logs/traces to locate a specific connection or request.
 
-## 14. Thiết kế cảnh báo theo SLI/SLO
+## 14. Designing Alerts Around SLIs/SLOs
 
-Không nên cảnh báo chỉ vì một counter tăng. Hãy xác định SLI phù hợp với nghiệp vụ:
+Do not alert merely because a counter increments. Define SLIs aligned with business needs:
 
-| SLI | Câu hỏi | Ví dụ cảnh báo |
+| SLI | Question | Example Alert |
 |---|---|---|
-| Availability | Tỷ lệ request hợp lệ hoàn tất thành công là bao nhiêu? | Error ratio vượt ngưỡng trong cửa sổ đủ dài |
-| Latency | Request-response mất bao lâu? | p95/p99 vượt SLO |
-| Stream health | Stream có bị hủy/lỗi bất thường không? | Tỷ lệ stream error/cancel tăng đột biến |
-| Connection health | Client có reconnect liên tục không? | Reconnect rate hoặc setup failure tăng |
-| Capacity | Pool/queue có gần cạn không? | Active connection, worker hoặc queue chạm ngưỡng |
-| Freshness | Consumer có theo kịp dữ liệu realtime không? | Event lag hoặc thời gian dữ liệu cũ vượt giới hạn |
+| Availability | What ratio of valid requests complete successfully? | Error ratio exceeds threshold over a sufficient window |
+| Latency | How long do request-responses take? | p95/p99 exceeds SLO |
+| Stream health | Are streams failing or cancelling abnormally? | Sudden spike in stream error/cancel ratio |
+| Connection health | Are clients reconnecting repeatedly? | Reconnect rate or setup failures rising |
+| Capacity | Are pools/queues nearing exhaustion? | Active connections, workers, or queues hitting thresholds |
+| Freshness | Are consumers keeping up with realtime data? | Event lag or oldest item age exceeding limits |
 
-Ngưỡng cụ thể phải dựa trên SLO và baseline của hệ thống. Một stream bị cancel có thể là hành vi bình thường khi người dùng rời màn hình; cần phân biệt cancellation chủ động với lỗi transport. Tương tự, connection close bình thường khi deploy không nên bị cảnh báo như outage.
+Specific thresholds must be grounded in your system's SLOs and baselines. A cancelled stream can be normal when a user leaves a screen; distinguish intentional cancellations from transport failures. Likewise, normal connection closes during deployments should not trigger outage pages.
 
-Ưu tiên cảnh báo symptom ảnh hưởng người dùng: error ratio, latency, stream freshness và không còn endpoint ready. Alert nguyên nhân như GC pause, scheduler saturation hoặc discovery failure giúp điều tra nhưng nên gắn với mức độ ảnh hưởng.
+Prioritize alerting on user-impacting symptoms: error ratios, latency, stream freshness, and zero ready endpoints. Cause-based alerts such as GC pauses, scheduler saturation, or discovery failures aid investigation and should be tied to impact severity.
 
-## 15. Kết hợp metrics, logs và traces
+## 15. Combining Metrics, Logs, and Traces
 
-Ba tín hiệu cần dùng chung ngữ cảnh:
+All three signals should share context:
 
-| Tín hiệu | Nên chứa | Không nên chứa |
+| Signal | Should Contain | Should Not Contain |
 |---|---|---|
 | Metrics | Route, interaction, transport, outcome, service | User ID, trace ID, connection ID, raw payload |
-| Structured logs | Timestamp, route, connection ID nếu cần, trace ID, error class, state transition | Token, password, private key, payload bí mật |
-| Traces | Span operation, route, dependency, duration, status, context propagation | Secret, dữ liệu cá nhân không cần thiết, payload đầy đủ |
+| Structured logs | Timestamp, route, connection ID if needed, trace ID, error class, state transition | Tokens, passwords, private keys, secret payloads |
+| Traces | Span operation, route, dependency, duration, status, context propagation | Secrets, unnecessary personal data, full payloads |
 
-Log có thể chứa connection ID để điều tra một session; trace có thể liên kết các span của cùng request. Metric chỉ nên có tag cardinality thấp. Dùng correlation ID có thời hạn và chính sách retention phù hợp.
+Logs can carry connection IDs to investigate a session; traces link spans belonging to the same request. Metrics must keep low-cardinality tags. Enforce retention policies and expirations for correlation IDs.
 
-Khi có lỗi, quy trình điều tra thường là:
+When an error occurs, a typical investigation workflow is:
 
-1. Dashboard cho biết route/instance nào có error hoặc latency tăng.
-2. Chọn một khoảng thời gian và trace lỗi tương ứng.
-3. Trace cho thấy thời gian ở RSocket handler hay dependency downstream.
-4. Structured log cho biết connection state, close reason và business context đã chuẩn hóa.
-5. Metrics scheduler/JVM/network xác định nghẽn tài nguyên.
+1. Dashboards identify which route/instance shows elevated errors or latency.
+2. Select the time range and inspect a failing trace.
+3. The trace reveals whether time was spent in the RSocket handler or a downstream dependency.
+4. Structured logs show connection state, close reason, and normalized business context.
+5. Scheduler/JVM/network metrics pinpoint resource bottlenecks.
 
-## 16. Bảo mật endpoint monitoring
+## 16. Securing Monitoring Endpoints
 
-Actuator và Prometheus endpoint có thể tiết lộ topology, route, dependency, exception hoặc tình trạng nội bộ. Cần:
+Actuator and Prometheus endpoints can expose topology, routes, dependencies, exceptions, or internal state. You must:
 
-- Chỉ expose các endpoint cần thiết, thường là health/metrics/prometheus theo yêu cầu vận hành.
-- Giới hạn management port bằng private network, firewall hoặc service account.
-- Bảo vệ endpoint bằng Spring Security khi có thể truy cập từ mạng không tin cậy.
-- Không expose `env`, `configprops`, `heapdump`, `threaddump` hoặc endpoint nhạy cảm nếu không có nhu cầu và kiểm soát riêng.
-- Không đưa secret hoặc payload vào tag, log, trace attribute.
-- Thiết lập retention, RBAC và audit cho hệ thống monitoring.
+- Expose only required endpoints, typically health/metrics/prometheus per operational needs.
+- Restrict management ports via private networks, firewalls, or service accounts.
+- Protect endpoints with Spring Security if reachable from untrusted networks.
+- Avoid exposing `env`, `configprops`, `heapdump`, `threaddump`, or sensitive endpoints unless explicitly needed and strictly controlled.
+- Never put secrets or payloads into tags, logs, or trace attributes.
+- Configure retention, RBAC, and auditing for monitoring systems.
 
-Health endpoint công khai cũng cần trả lượng thông tin tối thiểu. Không trả hostname nội bộ, credential status chi tiết hoặc stack trace cho caller bên ngoài.
+Even public health endpoints should return minimal details. Never expose internal hostnames, detailed credential statuses, or stack traces to external callers.
 
-## 17. Kiểm thử metrics và instrumentation
+## 17. Testing Metrics and Instrumentation
 
-Có thể dùng `SimpleMeterRegistry` để unit test việc ghi meter mà không cần Prometheus:
+Use `SimpleMeterRegistry` to unit test meter recording without running Prometheus:
 
 ```java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -440,47 +440,47 @@ assertThat(timer).isNotNull();
 assertThat(timer.count()).isEqualTo(1);
 ```
 
-Test minh họa kiểm tra một subscription thành công ghi timer. Bộ test thực tế nên bao gồm error, cancel, empty completion, nhiều subscription và tag không tăng theo ID động.
+This illustrative test verifies that a successful subscription records a timer. A production test suite should also cover error, cancel, empty completion, multiple subscriptions, and ensuring tags do not grow with dynamic IDs.
 
-Các kiểm thử tích hợp nên xác minh:
+Integration tests should verify:
 
-1. `/actuator/prometheus` trả metrics đúng khi registry được cấu hình.
-2. Meter có tên, đơn vị và tag đúng convention.
-3. Request-response ghi timer ở success/error/cancel.
-4. Stream/channel tăng và giảm active count đúng lifecycle.
-5. Fire-and-forget client completion không bị ghi nhầm là business commit.
-6. Connection open/close không làm gauge âm hoặc tăng mãi.
-7. Observation/tracing context đi qua RSocket metadata và reactive scheduler.
-8. Metric tag không chứa user ID, connection ID hoặc trace ID.
-9. Endpoint monitoring bị từ chối với caller không có quyền.
-10. Sampling và exporter lỗi không làm hỏng luồng nghiệp vụ.
+1. `/actuator/prometheus` returns metrics properly when the registry is configured.
+2. Meters have names, units, and tags following conventions.
+3. Request-response records timers on success/error/cancel.
+4. Streams/channels increment and decrement active counts per lifecycle.
+5. Fire-and-forget client completion is not misrecorded as a business commit.
+6. Connection open/close never drives gauges negative or leaves them leaking upward.
+7. Observation/tracing context propagates across RSocket metadata and reactive schedulers.
+8. Metric tags contain no user IDs, connection IDs, or trace IDs.
+9. Monitoring endpoints deny unauthorized callers.
+10. Sampling and exporter failures do not break business flows.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-- Chỉ ghi log mà không có metrics về latency, error và active resources.
-- Gắn user/device/connection ID vào tag gây cardinality bùng nổ.
-- Dùng Gauge cho tổng số sự kiện tích lũy thay vì Counter.
-- Đo thời gian tạo publisher thay vì thời gian subscription thực thi.
-- Dùng một Timer thông thường cho stream dài hạn nhưng không theo dõi số stream đang mở.
-- Ghi nhận fire-and-forget send completion như thể server đã commit nghiệp vụ.
-- Giả định Spring Boot tự động instrument mọi RSocket handler và custom requester.
-- Giả định trace context HTTP tự động trở thành RSocket metadata.
-- Không phân biệt stream cancellation bình thường với lỗi.
-- Expose Actuator metrics hoặc management endpoints mà không giới hạn truy cập.
-- Tạo metric mới cho mỗi ID động hoặc exception message.
-- Bật histogram cho quá nhiều meter/tag mà không tính chi phí lưu trữ.
+- Logging without metrics for latency, errors, and active resources.
+- Adding user/device/connection IDs to tags, causing cardinality explosion.
+- Using a Gauge for cumulative event totals instead of a Counter.
+- Timing publisher creation instead of actual subscription execution.
+- Using a plain Timer for long-lived streams without tracking open stream counts.
+- Recording fire-and-forget send completion as if the server committed business state.
+- Assuming Spring Boot automatically instruments every RSocket handler and custom requester.
+- Assuming HTTP trace context automatically becomes RSocket metadata.
+- Failing to distinguish normal stream cancellations from errors.
+- Exposing Actuator metrics or management endpoints without access restrictions.
+- Creating a new metric per dynamic ID or exception message.
+- Enabling histograms on too many meters/tags without accounting for storage cost.
 
-## 19. Quy tắc thiết kế
+## 19. Design Rules
 
-1. Dùng Micrometer `MeterRegistry` làm API metrics thống nhất.
-2. Dùng Counter cho sự kiện, Timer cho latency, Gauge cho trạng thái, DistributionSummary cho kích thước và LongTaskTimer cho stream dài.
-3. Đo RSocket theo connection, route, interaction, outcome, payload và reconnect.
-4. Dùng tag cardinality thấp; đưa ID chi tiết vào logs/traces.
-5. Bật Actuator và registry exporter phù hợp; bảo vệ management endpoint.
-6. Dùng Observation/Tracing ở application boundary và kiểm tra context propagation qua RSocket metadata.
-7. Không giả định mọi RSocket path đã được auto-instrument; bổ sung instrumentation có chủ đích.
-8. Phân biệt send completion, handler completion và business commit.
-9. Dùng Prometheus để scrape, Grafana để dashboard/alert và tracing backend để điều tra request.
-10. Kiểm thử meter lifecycle, cardinality, endpoint security và tác động instrumentation.
+1. Use Micrometer `MeterRegistry` as the unified metrics API.
+2. Use Counter for events, Timer for latency, Gauge for current state, DistributionSummary for sizes, and LongTaskTimer for long-lived streams.
+3. Measure RSocket across connections, routes, interactions, outcomes, payloads, and reconnects.
+4. Keep tags low-cardinality; place detailed IDs in logs/traces.
+5. Enable Actuator and the appropriate registry exporter; secure management endpoints.
+6. Use Observation/Tracing at application boundaries and verify context propagation through RSocket metadata.
+7. Never assume every RSocket path is auto-instrumented; add intentional instrumentation.
+8. Distinguish send completion, handler completion, and business commit.
+9. Use Prometheus for scraping, Grafana for dashboards/alerts, and a tracing backend for per-request investigation.
+10. Test meter lifecycles, cardinality, endpoint security, and instrumentation overhead.
 
-Micrometer giúp ứng dụng RSocket ghi nhận metrics bằng một API nhất quán; Actuator công bố số liệu; Prometheus thu thập; Grafana hiển thị và cảnh báo. Khi metrics được gắn với Observation/Tracing và structured logs, đội vận hành có thể đi từ triệu chứng ở cấp service tới route, connection và dependency gây ra vấn đề. Điều quan trọng là đo đúng ranh giới nghiệp vụ, kiểm soát cardinality và bảo vệ endpoint giám sát để telemetry hữu ích mà không tạo thêm rủi ro vận hành.
+Micrometer enables RSocket applications to record metrics through a consistent API; Actuator exposes the data; Prometheus scrapes it; Grafana visualizes and alerts on it. When metrics are paired with Observation/Tracing and structured logs, operations teams can trace service-level symptoms down to the exact route, connection, and dependency causing trouble. The key is measuring at accurate business boundaries, controlling cardinality, and securing monitoring endpoints so telemetry delivers insight without adding operational risk.

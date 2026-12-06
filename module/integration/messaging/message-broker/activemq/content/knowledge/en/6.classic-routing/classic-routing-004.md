@@ -1,139 +1,139 @@
-# Virtual Topic và các queue tiêu thụ độc lập trong ActiveMQ Classic
+# Virtual Topics and independent consumer queues in ActiveMQ Classic
 
-> **Chương:** Định tuyến Classic  
-> **Phạm vi:** Bài chuyên sâu về **Virtual Topic của Apache ActiveMQ Classic**, thuộc module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. Trong hệ thống messaging bất đồng bộ sử dụng queue, topic, routing và JMS, bài này tập trung vào cách **một lần publish** tạo các bản message cho **nhiều nhóm xử lý độc lập**, nhưng **nhiều worker cùng nhóm** lại chia nhau xử lý một queue. Các ví dụ dùng Java, JMS `javax.jms` và ActiveMQ Classic 5.19.x; nội dung về acknowledgment, transaction, redelivery, DLQ, phân quyền và vận hành được gắn trực tiếp với cơ chế Virtual Topic.
+> **Chapter:** Classic Routing  
+> **Scope:** An in-depth lesson on **Apache ActiveMQ Classic Virtual Topics**, part of the **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ** module. Within asynchronous messaging systems using queues, topics, routing, and JMS, this lesson focuses on how **a single publish** produces copies for **multiple independent processing groups**, while **multiple workers within the same group** share processing on one queue. Examples use Java, JMS `javax.jms`, and ActiveMQ Classic 5.19.x; acknowledgment, transactions, redelivery, DLQs, authorization, and operations are tied directly to the Virtual Topic mechanism.
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to solve
 
-Giả sử dịch vụ Đơn hàng phát sự kiện `OrderPlaced`. Ba dịch vụ đều cần nhận sự kiện đó:
+Suppose the Order Service publishes an `OrderPlaced` event. Three services all need to receive that event:
 
-- **Billing**: ghi nhận yêu cầu tính tiền.
-- **Notification**: gửi thông báo cho khách.
-- **Analytics**: cập nhật thống kê đơn hàng.
+- **Billing**: records the billing request.
+- **Notification**: sends a notification to the customer.
+- **Analytics**: updates order statistics.
 
-Mỗi dịch vụ cần **bản riêng** của event để tự retry, lưu backlog và triển khai lại mà không ảnh hưởng backlog của dịch vụ khác. Đồng thời Billing cần chạy **hai hoặc nhiều worker** để chia tải. Nếu tất cả cùng nghe một JMS queue, các service sẽ tranh giành cùng một message: một message đến Billing thì Notification không nhận được. Nếu tất cả subscribe vào JMS topic theo cách không durable, một dịch vụ tạm offline có thể bỏ lỡ event. Nếu dùng durable topic subscription kiểu truyền thống, việc tổ chức nhiều consumer xử lý cạnh tranh cho cùng một subscriber gặp các giới hạn theo mô hình JMS và triển khai.
+Each service needs **its own copy** of the event to retry independently, keep a backlog, and redeploy without affecting the backlogs of other services. Meanwhile, Billing needs to run **two or more workers** to share load. If all services listen on one JMS queue, they compete for the same message: a message going to Billing does not reach Notification. If all subscribe to a JMS topic non-durably, a temporarily offline service can miss events. If using traditional durable topic subscriptions, scaling competing consumers for a single subscriber runs into JMS model and deployment limitations.
 
-**Virtual Topic giải bài toán này bằng cách kết hợp fan-out kiểu topic với tiêu thụ kiểu queue:**
+**Virtual Topics solve this by combining topic-style fan-out with queue-style consumption:**
 
-- Producer vẫn **publish tới JMS Topic** tên `VirtualTopic.Orders`.
-- Broker Classic định tuyến/copy một message tới từng **queue vật lý tương ứng với nhóm** đã tồn tại, chẳng hạn `Consumer.Billing.VirtualTopic.Orders` và `Consumer.Notification.VirtualTopic.Orders`.
-- Mỗi nhóm có backlog, acknowledgment và nhiều consumer cạnh tranh **riêng**.
-- Một nhóm mới có thể tham gia bằng cách tạo queue đúng quy tắc tên, không cần sửa danh sách nhận event trong code producer.
+- The producer still **publishes to a JMS Topic** named `VirtualTopic.Orders`.
+- The Classic broker routes/copies each message to each existing **physical group queue**, such as `Consumer.Billing.VirtualTopic.Orders` and `Consumer.Notification.VirtualTopic.Orders`.
+- Each group has its own **dedicated** backlog, acknowledgments, and multiple competing consumers.
+- A new group can join by creating a queue following the naming convention, without changing the recipient list in producer code.
 
-Đây là tính năng **Virtual Destinations của ActiveMQ Classic**, không phải một loại destination chuẩn riêng của JMS. Client dùng API `Topic` để gửi và `Queue` để nhận; broker triển khai fan-out bằng cơ chế riêng. Tài liệu chính thức: [ActiveMQ Classic — Virtual Destinations](https://activemq.apache.org/components/classic/documentation/virtual-destinations).
+This is ActiveMQ Classic's **Virtual Destinations** feature, not a separate standard JMS destination type. Clients use the `Topic` API to send and `Queue` to receive; the broker implements fan-out internally. Official documentation: [ActiveMQ Classic — Virtual Destinations](https://activemq.apache.org/components/classic/documentation/virtual-destinations).
 
-## 2. Sơ đồ: một topic, nhiều queue nhóm, nhiều worker trong một nhóm
+## 2. Diagram: one topic, multiple group queues, multiple workers per group
 
 ```mermaid
 flowchart LR
     P["Order Service<br/>JMS producer"] -->|"publish OrderPlaced"| T["Topic<br/>VirtualTopic.Orders"]
-    T -->|"bản dành cho Billing"| QB[("Consumer.Billing.<br/>VirtualTopic.Orders")]
-    T -->|"bản dành cho Notification"| QN[("Consumer.Notification.<br/>VirtualTopic.Orders")]
-    T -->|"bản dành cho Analytics"| QA[("Consumer.Analytics.<br/>VirtualTopic.Orders")]
+    T -->|"copy for Billing"| QB[("Consumer.Billing.<br/>VirtualTopic.Orders")]
+    T -->|"copy for Notification"| QN[("Consumer.Notification.<br/>VirtualTopic.Orders")]
+    T -->|"copy for Analytics"| QA[("Consumer.Analytics.<br/>VirtualTopic.Orders")]
     QB --> B1["Billing worker 1"]
     QB --> B2["Billing worker 2"]
     QN --> N["Notification worker"]
     QA --> A["Analytics worker"]
 ```
 
-Trong tình huống **một sự kiện E1** và **ba queue nhóm đã tồn tại đúng lúc publish**:
+In a scenario with **one event E1** and **three group queues already existing at publish time**:
 
-| Địa chỉ | Số message E1 nhận về | Cách nhận |
+| Address | Copies of E1 received | How it is received |
 |---|---:|---|
-| `VirtualTopic.Orders` | Producer publish một message vào topic | Broker áp dụng virtual-topic interception |
-| `Consumer.Billing.VirtualTopic.Orders` | 1 bản | Worker Billing 1 **hoặc** worker Billing 2 nhận tại một thời điểm |
-| `Consumer.Notification.VirtualTopic.Orders` | 1 bản | Notification tự xử lý và ack |
-| `Consumer.Analytics.VirtualTopic.Orders` | 1 bản | Analytics tự xử lý và ack |
+| `VirtualTopic.Orders` | Producer publishes one message to topic | Broker applies virtual-topic interception |
+| `Consumer.Billing.VirtualTopic.Orders` | 1 copy | Billing worker 1 **or** Billing worker 2 receives it at a time |
+| `Consumer.Notification.VirtualTopic.Orders` | 1 copy | Notification processes and acks independently |
+| `Consumer.Analytics.VirtualTopic.Orders` | 1 copy | Analytics processes and acks independently |
 
-Nếu Billing xử lý xong/ack E1, queue của Billing giảm số message tương ứng; điều đó **không xóa** bản E1 trong queue Notification hoặc Analytics. Nếu Billing worker 1 crash trước ack, bản trong queue Billing có thể được redeliver cho Billing worker 1/2 theo chính sách; bản của hai nhóm còn lại không phải nhận lại chỉ vì Billing lỗi.
+When Billing finishes processing and acks E1, Billing's queue count decreases accordingly; that **does not remove** E1's copy in the Notification or Analytics queues. If Billing worker 1 crashes before ack, the copy in Billing's queue can be redelivered to Billing worker 1/2 per policy; copies in the other two groups are not redelivered merely because Billing failed.
 
-**Phân biệt hai mức nhân bản:**
+**Distinguish two levels of replication:**
 
-1. **Giữa các nhóm:** một message được fan-out thành **một bản trên mỗi queue nhóm phù hợp**.
-2. **Trong một nhóm:** nhiều worker cùng subscribe **một tên queue** để *competing consumers*; chúng **chia việc**, không mỗi worker nhận toàn bộ bản sao.
+1. **Across groups:** one message fans out into **one copy per matching group queue**.
+2. **Within a group:** multiple workers subscribe to **the same queue name** as *competing consumers*; they **split the work**, rather than each worker receiving every copy.
 
-Không thể đòi hỏi “mọi worker Billing đều nhận E1” bằng cách cho họ cùng đọc `Consumer.Billing.VirtualTopic.Orders`. Nếu mỗi worker thực sự cần độc lập xử lý mỗi event, các worker ấy phải có **queue nhóm riêng** và khi đó đã thay đổi mô hình trách nhiệm, chi phí lưu trữ.
+You cannot expect “every Billing worker to receive E1” by having them all read `Consumer.Billing.VirtualTopic.Orders`. If each worker truly needs to process every event independently, those workers must each have **their own group queue**, which changes the responsibility model and storage cost.
 
-## 3. Quy tắc đặt tên mặc định: chính xác từng dấu chấm
+## 3. Default naming convention: exact to the dot
 
-ActiveMQ Classic hỗ trợ mặc định một quy tắc virtual-topic phổ biến:
+ActiveMQ Classic supports a common virtual-topic naming convention out of the box:
 
-| Vai trò | Tên / mẫu mặc định | Nghĩa |
+| Role | Default name / pattern | Meaning |
 |---|---|---|
-| Topic producer gửi | `VirtualTopic.Orders` | Topic thuộc namespace `VirtualTopic.>` |
-| Queue của Billing | `Consumer.Billing.VirtualTopic.Orders` | Nhóm `Billing` độc lập |
-| Queue của Notification | `Consumer.Notification.VirtualTopic.Orders` | Nhóm `Notification` độc lập |
-| Queue của Analytics | `Consumer.Analytics.VirtualTopic.Orders` | Nhóm `Analytics` độc lập |
-| Mẫu queue được broker tìm | `Consumer.*.VirtualTopic.>` | `*` khớp một segment, `>` khớp phần đuôi phân cấp |
+| Producer target topic | `VirtualTopic.Orders` | Topic in the `VirtualTopic.>` namespace |
+| Billing queue | `Consumer.Billing.VirtualTopic.Orders` | Independent `Billing` group |
+| Notification queue | `Consumer.Notification.VirtualTopic.Orders` | Independent `Notification` group |
+| Analytics queue | `Consumer.Analytics.VirtualTopic.Orders` | Independent `Analytics` group |
+| Queue pattern matched by broker | `Consumer.*.VirtualTopic.>` | `*` matches one segment, `>` matches hierarchical tail |
 
-Trong ActiveMQ Classic, dấu chấm `.` phân tách các segment của tên destination. Với tên mặc định, `Consumer.Billing.VirtualTopic.Orders` có các segment:
+In ActiveMQ Classic, dots `.` separate destination name segments. With the default convention, `Consumer.Billing.VirtualTopic.Orders` has the segments:
 
 ```text
 Consumer | Billing | VirtualTopic | Orders
   1          2           3          4
 ```
 
-**`Billing` là định danh của một nhóm logic**, không phải tên process/container/worker. Ba instance Billing cùng nghe `Consumer.Billing.VirtualTopic.Orders` vẫn là **một** nhóm. Ngược lại:
+**`Billing` is the identifier of a logical group**, not a process/container/worker name. Three Billing instances all listening to `Consumer.Billing.VirtualTopic.Orders` still form **one** group. Conversely:
 
 ```text
 Consumer.BillingA.VirtualTopic.Orders
 Consumer.BillingB.VirtualTopic.Orders
 ```
 
-là **hai queue độc lập**, mỗi queue có bản riêng của mỗi event phù hợp, nên nếu dùng hai tên này chỉ để scale Billing thì đã vô tình nhân đôi tác vụ nghiệp vụ.
+are **two independent queues**, each getting its own copy of every matching event, so using these two names just to scale Billing would accidentally duplicate business processing.
 
-Một lỗi khác là consumer trực tiếp tạo **Topic `Consumer.Billing.VirtualTopic.Orders`**; tên chuỗi đúng nhưng **kiểu JMS destination sai**. Consumer Virtual Topic phải nhận **Queue `Consumer.Billing.VirtualTopic.Orders`**. Producer cũng phải dùng **Topic `VirtualTopic.Orders`**, không gửi vào Queue có cùng tên.
+Another mistake is a consumer directly creating **Topic `Consumer.Billing.VirtualTopic.Orders`**; the string name is right, but the **JMS destination type is wrong**. A Virtual Topic consumer must consume from **Queue `Consumer.Billing.VirtualTopic.Orders`**. Likewise, the producer must use **Topic `VirtualTopic.Orders`**, not send to a Queue of the same name.
 
-### 3.1. Mẫu tuỳ biến cần đồng bộ hai phía
+### 3.1. Custom patterns require two-sided alignment
 
-Có thể đổi namespace topic, prefix queue hoặc postfix bằng cấu hình broker. Khi sửa từ `Consumer.*.` sang tên khác, **producer và mọi consumer phải thỏa thuận lại** trên destination đã triển khai. Ví dụ mặc định:
+You can customize the topic namespace, queue prefix, or postfix via broker configuration. When changing from `Consumer.*.` to another name, **the producer and all consumers must realign** on the deployed destinations. Default example:
 
 ```text
 Producer Topic:   VirtualTopic.Orders
 Consumer Queue:   Consumer.Billing.VirtualTopic.Orders
 ```
 
-Không tự suy rằng `Billing.VirtualTopic.Orders`, `VirtualTopic.Orders.Billing` hay `VirtualTopic.Orders::Billing` được broker nhận như queue tương đương. Chỉ những queue khớp rule đang cấu hình mới được cơ chế Virtual Topic chọn để copy.
+Do not assume `Billing.VirtualTopic.Orders`, `VirtualTopic.Orders.Billing`, or `VirtualTopic.Orders::Billing` are recognized by the broker as equivalent queues. Only queues matching the configured rule are chosen for copying by the Virtual Topic mechanism.
 
-## 4. Queue phải tồn tại trước lúc publish nếu muốn giữ lịch sử cho nhóm
+## 4. Queues must exist before publish if you want to keep history for a group
 
-Đây là điều kiện vận hành thường bị hiểu sai. Broker Classic tìm các **queue phù hợp đã hiện diện** khi nhận message để fan-out. Tạo một nhóm queue **sau** lúc message đã publish **không tạo lại các bản quá khứ** cho queue mới.
+This is a frequently misunderstood operational condition. The Classic broker looks up **matching queues already present** when receiving a message for fan-out. Creating a group queue **after** a message has been published **does not backfill past copies** into the new queue.
 
-Xét dòng thời gian, giả định broker bật persistence, producer gửi `PERSISTENT`, các queue không có consumer ack:
+Consider this timeline, assuming broker persistence is enabled, the producer sends `PERSISTENT`, and queues have no acknowledging consumers:
 
-| Thời điểm | Hành động | Billing | Notification | Audit |
+| Time | Action | Billing | Notification | Audit |
 |---|---|---|---|---|
-| T0 | Tạo queue Billing và Notification | Có queue | Có queue | **Chưa có** |
-| T1 | Publish E1 | Nhận E1 | Nhận E1 | Không có |
-| T2 | Worker Notification offline, **queue vẫn tồn tại** | Độc lập | Backlog E1 được giữ | Không có |
-| T3 | Publish E2 | Nhận E2 | **E2 vẫn vào queue Notification** | Không có |
-| T4 | Tạo queue Audit | Không đổi | Không đổi | Queue mới, rỗng |
-| T5 | Publish E3 | Nhận E3 | Nhận E3 | **Chỉ nhận E3** |
+| T0 | Create Billing and Notification queues | Queue exists | Queue exists | **Does not exist yet** |
+| T1 | Publish E1 | Receives E1 | Receives E1 | None |
+| T2 | Notification worker offline, **queue still exists** | Independent | Backlog E1 retained | None |
+| T3 | Publish E2 | Receives E2 | **E2 still enters Notification queue** | None |
+| T4 | Create Audit queue | Unchanged | Unchanged | New queue, empty |
+| T5 | Publish E3 | Receives E3 | Receives E3 | **Receives only E3** |
 
-Hai khái niệm khác nhau:
+Two distinct concepts:
 
-- **Nhóm offline nhưng queue còn:** broker vẫn có thể ghi những message được fan-out vào queue và giữ backlog.
-- **Nhóm chưa từng tạo queue hoặc queue đã bị xóa:** không tồn tại nơi nhận bản sao trong thời gian đó; việc tạo lại queue về sau không replay tự động message trước đó.
+- **Group offline while queue remains:** the broker can still write fanned-out messages into the queue and hold the backlog.
+- **Group queue never created or deleted:** no destination exists to receive copies during that period; creating the queue later does not automatically replay prior messages.
 
-Điều này giống một **điểm bắt đầu quan sát từ thời điểm subscription/queue được thiết lập**, nhưng cơ chế vật lý là queue Classic. Đây **không phải cơ chế lưu toàn bộ log rồi replay từ offset** như một số nền tảng streaming.
+This behaves like a **starting point of observation from the time the subscription/queue is established**, though the physical mechanism is Classic queues. It is **not a full-log retention and offset-replay mechanism** like some streaming platforms.
 
-### 4.1. Cách chủ động tạo queue
+### 4.1. Ways to proactively create queues
 
-Có ba cách phổ biến:
+Three common approaches:
 
-1. **Pre-create trong cấu hình broker**: dễ kiểm tra trong triển khai chính thức, nhất là khi service cần nhận event ngay từ lúc khởi chạy broker.
-2. **Tạo bằng công cụ quản trị broker** (JMX/Web Console) trước thời điểm publish.
-3. **Cho một JMS consumer kết nối vào queue rồi đóng consumer**, để broker auto-create queue; sau đó xác nhận queue thực sự đã được tạo và giữ lại. Chỉ gọi `Session.createQueue(...)` trong ứng dụng **chưa chắc** đã bắt broker tạo resource vật lý ngay, vì trong JMS đó chủ yếu là thao tác tạo đối tượng destination ở client.
+1. **Pre-create in broker configuration**: easy to verify in formal deployments, especially when services must capture events from broker startup.
+2. **Create via broker admin tools** (JMX/Web Console) prior to publishing.
+3. **Connect a JMS consumer to the queue and close it**, causing the broker to auto-create the queue; then verify the queue actually exists and remains. Calling `Session.createQueue(...)` alone in an application **does not guarantee** the broker creates the physical resource immediately, as in JMS that primarily creates a client-side destination object.
 
-Một queue có thể chịu chính sách dọn dẹp khi không sử dụng nếu quản trị viên đã cấu hình như vậy; đừng suy rằng đã tạo một lần là queue tồn tại vô hạn. Với consumer group quan trọng, **đưa queue vào cấu hình/khai báo triển khai và giám sát queue bị xóa hoặc tạo lại**.
+A queue may be subject to inactive-destination cleanup policies if configured by administrators; never assume creating a queue once keeps it forever. For critical consumer groups, **declare queues in deployment configuration and monitor queue deletion or recreation**.
 
-## 5. Cấu hình broker Classic: default và khi cần khai báo tường minh
+## 5. Classic broker configuration: defaults and when to declare explicitly
 
-### 5.1. Giữ quy tắc mặc định khi không cần tùy biến
+### 5.1. Keep the default rule when customization is unnecessary
 
-Với cấu hình Classic phổ biến, Virtual Topic áp dụng cho namespace `VirtualTopic.>` và queue `Consumer.*.VirtualTopic.>`. **Không cần chỉnh `activemq.xml`** chỉ để sử dụng `VirtualTopic.Orders` nếu broker đang áp dụng mặc định đó.
+In standard Classic configurations, Virtual Topics apply to namespace `VirtualTopic.>` and queues `Consumer.*.VirtualTopic.>`. **You do not need to edit `activemq.xml`** just to use `VirtualTopic.Orders` if the broker already runs that default.
 
-Nếu tổ chức muốn ghi rõ rule hoặc thay rule đang dùng, đoạn sau là **fragment bên trong phần tử `<broker>` của `conf/activemq.xml`**, không phải toàn bộ file XML:
+If your organization wants to state the rule explicitly or replace the active rule, the following is a **fragment inside `<broker>` of `conf/activemq.xml`**, not a full XML file:
 
 ```xml
 <destinationInterceptors>
@@ -148,15 +148,15 @@ Nếu tổ chức muốn ghi rõ rule hoặc thay rule đang dùng, đoạn sau 
 </destinationInterceptors>
 ```
 
-- `name="VirtualTopic.>"`: những topic nào được áp dụng cơ chế virtual.
-- `prefix="Consumer.*."`: tiền tố cho queue nhận bản copy của topic.
-- `selectorAware="false"`: broker **không dựa vào selector của active consumer** để quyết định có fan-out bản message vào queue hay không; xem phần 8.
+- `name="VirtualTopic.>"`: which topics have virtual topic behavior applied.
+- `prefix="Consumer.*."`: prefix for queues receiving copies from the topic.
+- `selectorAware="false"`: the broker **does not rely on active consumer selectors** to decide whether to fan out a message into a queue; see section 8.
 
-Cấu hình này là **thay đổi chính sách định tuyến**; nếu file đã có `destinationInterceptors`, hãy chỉnh phần hiện hữu thay vì thêm interceptor trùng lặp, tránh hành vi bất ngờ. Sau khi thay, triển khai/restart broker theo quy trình quản trị và kiểm tra bằng gửi/nhận thực tế. Cần giữ persistent store phù hợp nếu muốn message tồn tại qua restart.
+This configuration is a **routing policy change**; if the file already has `<destinationInterceptors>`, edit the existing block rather than adding duplicate interceptors, which can cause unexpected behavior. After changes, deploy/restart the broker per administrative procedure and test with actual send/receive traffic. Keep an appropriate persistent store configured if messages must survive restarts.
 
-### 5.2. Khai báo trước các queue nhóm ở broker startup
+### 5.2. Pre-declaring group queues at broker startup
 
-Đoạn sau cũng là fragment **bên trong `<broker>`**:
+This snippet is also a fragment **inside `<broker>`**:
 
 ```xml
 <destinations>
@@ -166,15 +166,15 @@ Cấu hình này là **thay đổi chính sách định tuyến**; nếu file đ
 </destinations>
 ```
 
-Dùng với broker hỗ trợ khai báo startup destinations; nếu cấu hình đã có `<destinations>` thì gộp các queue vào phần hiện hữu. Bản thân khai báo queue không gửi message; nó bảo đảm các queue đã hiện diện trước publisher, tránh race condition giữa **service phát event** và **subscriber lần đầu khởi động**.
+Use on brokers supporting startup destination declarations; if the configuration already has `<destinations>`, merge these queues into the existing element. Declaring a queue does not send messages; it ensures queues are present before publishers start, avoiding a race condition between **event publishers** and **first-time subscribers**.
 
-**Không cần** khai báo topic `VirtualTopic.Orders` và queue `Consumer.*.VirtualTopic.Orders` trong mọi hệ thống, nhưng **các nhóm bắt buộc nhận từ lúc phát sự kiện đầu tiên** cần được tạo trước bằng một cơ chế chắc chắn. Kiểm tra destination tồn tại qua JMX/Web Console rồi mới cho phép producer publish các sự kiện quan trọng.
+**You do not need** to pre-declare `VirtualTopic.Orders` and `Consumer.*.VirtualTopic.Orders` in every system, but **groups that must receive from the very first event** should be pre-created reliably. Verify destination presence via JMX/Web Console before allowing producers to publish critical events.
 
-Tham khảo [Configure Startup Destinations](https://activemq.apache.org/components/classic/documentation/configure-startup-destinations).
+See [Configure Startup Destinations](https://activemq.apache.org/components/classic/documentation/configure-startup-destinations).
 
-### 5.3. Chính sách riêng theo queue nhóm
+### 5.3. Per-group queue policies
 
-Nếu cần tách DLQ theo queue thay vì dồn vào một DLQ mặc định, có thể cấu hình **destination policy** trên các queue nhóm. Fragment minh họa:
+If you need separate DLQs per queue instead of pooling into one default DLQ, configure a **destination policy** on group queues. Illustrative fragment:
 
 ```xml
 <destinationPolicy>
@@ -192,13 +192,13 @@ Nếu cần tách DLQ theo queue thay vì dồn vào một DLQ mặc định, c�
 </destinationPolicy>
 ```
 
-Fragment phải được **gộp vào cấu hình `destinationPolicy` hiện có** nếu broker đã có nhiều `policyEntry`. `Consumer.>` áp dụng rộng cho mọi queue với prefix Consumer; trong hệ thống phức tạp cần cân nhắc policy có trùng/ưu tiên với cấu hình hiện tại, capacity và retention. Cơ chế redelivery tới DLQ còn phụ thuộc **client redelivery policy/poison acknowledgment**, persistence và policy của broker; không thể chỉ thêm đoạn XML là mọi lỗi xử lý đều tự động vào DLQ sau đúng N lần.
+This fragment must be **merged into the existing `destinationPolicy`** if the broker already defines multiple `policyEntry` rules. `Consumer.>` applies broadly to all queues prefixed with Consumer; in complex systems, check for overlapping policies or specificity conflicts, capacity, and retention. Redelivery to DLQs also depends on **client redelivery policies/poison acknowledgment**, persistence, and broker policies; adding this XML alone does not mean every processing failure automatically lands in a DLQ after N attempts.
 
-## 6. Thực hành Java/JMS: một producer, các nhóm nhận độc lập
+## 6. Java/JMS lab: one producer, independent consumer groups
 
-Ví dụ dùng **ActiveMQ Classic 5.19.12**, Java 17, Maven 3 và `javax.jms`. ActiveMQ Classic 5.19.x vẫn dùng API JMS `javax.jms` ở `activemq-client`; **không đổi import thành `jakarta.jms`** nếu vẫn giữ dependency này. Classic 6.x và Artemis có tuyến dependency/API riêng cần lựa chọn tương ứng.
+This example uses **ActiveMQ Classic 5.19.12**, Java 17, Maven 3, and `javax.jms`. ActiveMQ Classic 5.19.x still uses the `javax.jms` API in `activemq-client`; **do not change imports to `jakarta.jms`** while using this dependency. Classic 6.x and Artemis have separate dependency/API tracks that must be matched accordingly.
 
-Broker Classic đang chạy, client có quyền gửi tới `VirtualTopic.Orders`, quyền tạo/nhận các queue `Consumer.*.VirtualTopic.Orders` và cho phép persistent store. Ví dụ dùng biến môi trường:
+A Classic broker is running, and the client has permission to send to `VirtualTopic.Orders`, create/consume `Consumer.*.VirtualTopic.Orders` queues, and use persistent storage. Example environment variables:
 
 ```text
 BROKER_URL=tcp://127.0.0.1:61616
@@ -206,11 +206,11 @@ BROKER_USER=<username configured on broker>
 BROKER_PASSWORD=<password configured on broker>
 ```
 
-Không commit thông tin đăng nhập vào Git. Trường hợp broker không bật xác thực, chương trình dưới đây có nhánh tạo connection không truyền username/password; production vẫn cần authentication/authorization và TLS phù hợp.
+Do not commit credentials to Git. If the broker has authentication disabled, the program below has a branch creating a connection without username/password; production still needs authentication/authorization and TLS.
 
 ### 6.1. Maven dependency
 
-Tạo một Maven project lab độc lập, thêm `pom.xml`:
+Create a standalone Maven lab project and add `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -252,9 +252,9 @@ Tạo một Maven project lab độc lập, thêm `pom.xml`:
 </project>
 ```
 
-### 6.2. Một chương trình producer/consumer dùng lại cho các thí nghiệm
+### 6.2. A reusable producer/consumer program for experiments
 
-Tạo `src/main/java/demo/VirtualTopicLab.java`:
+Create `src/main/java/demo/VirtualTopicLab.java`:
 
 ```java
 package demo;
@@ -347,7 +347,7 @@ public final class VirtualTopicLab {
         }
     }
 
-    // Bảo đảm queue được broker tạo trước khi producer publish.
+    // Ensure queues are created by the broker before producer publishes.
     private static void prepareQueues(Connection connection)
             throws JMSException {
         Session session =
@@ -388,14 +388,14 @@ public final class VirtualTopicLab {
                     message.setStringProperty("orderId", orderId);
                     message.setStringProperty(
                             "region", index % 2 == 0 ? "VN" : "SG");
-                    // Dùng khóa ổn định nếu nhiều event cùng aggregate
-                    // cần được xử lý theo nhóm.
+                    // Use a stable key if multiple events for the same aggregate
+                    // must be processed by group.
                     message.setStringProperty("JMSXGroupID", orderId);
                     producer.send(message);
                     System.out.println("SEND " + orderId
                             + " JMSMessageID=" + message.getJMSMessageID());
                 }
-                session.commit(); // Chốt transaction gửi.
+                session.commit(); // Finalize the send transaction.
                 System.out.println("PUBLISH COMMITTED");
             } finally {
                 producer.close();
@@ -467,8 +467,8 @@ public final class VirtualTopicLab {
                         break;
                     }
 
-                    // Lab chỉ in log. Production phải ghi DB
-                    // và thực hiện idempotency trước khi commit.
+                    // Lab only logs. Production must write to DB
+                    // and enforce idempotency before commit.
                     session.commit();
                     System.out.println("ACK group=" + group
                             + " worker=" + worker);
@@ -506,20 +506,20 @@ public final class VirtualTopicLab {
 }
 ```
 
-**Những chỗ cần hiểu đúng trong code:**
+**Important points in the code:**
 
-- `Session.createTopic("VirtualTopic.Orders")` dành **cho producer**; `Session.createQueue("Consumer.Billing.VirtualTopic.Orders")` dành **cho consumer**. Chúng có kiểu JMS khác nhau dù cùng tham chiếu một luồng event logic.
-- `prepare` tạo consumer rồi đóng để tạo các queue group từ trước. **Không tạo queue Audit** ở bước này để ta kiểm tra tình huống nhóm tham gia muộn.
-- `publish` đặt delivery mode `PERSISTENT` và `session.commit()`: ưu tiên kiểm chứng lưu backlog khi nhóm offline. Tuy vậy broker phải thực sự bật persistent store, còn TTL, expiry hoặc quota có thể ảnh hưởng kết quả.
-- `browse` dùng `QueueBrowser`, không tiêu thụ/ack message. Đây là phương pháp so sánh an toàn trước và sau từng thí nghiệm.
-- `consume` dùng một transacted JMS session mỗi lần chạy và commit **sau mỗi message**. Nghiệp vụ thật phải có idempotency/outbox nếu ghi SQL và phát thêm event, bởi JMS local transaction không tự động nguyên tử với cơ sở dữ liệu bên ngoài.
-- `rollback-one` cho phép quan sát redelivery. Message có thể được phát lại sau một khoảng delay theo redelivery policy và có thể chuyển DLQ sau nhiều lần thất bại.
+- `Session.createTopic("VirtualTopic.Orders")` is **for the producer**; `Session.createQueue("Consumer.Billing.VirtualTopic.Orders")` is **for the consumer**. They have different JMS types even though both refer to one logical event stream.
+- `prepare` creates and closes consumers to pre-create the group queues. **Audit's queue is not created** in this step so we can test a late-joining group.
+- `publish` sets `PERSISTENT` delivery mode and calls `session.commit()`: prioritizing verification of backlog retention while a group is offline. Still, the broker must have a persistent store enabled, and TTL, expiry, or quotas can affect outcomes.
+- `browse` uses `QueueBrowser`, without consuming/acking messages. This is a safe way to compare state before and after each experiment.
+- `consume` uses a transacted JMS session per run and commits **after each message**. Real business logic requires idempotency/outbox if writing to SQL and emitting further events, because a JMS local transaction is not automatically atomic with an external database.
+- `rollback-one` lets you observe redelivery. The message may be redelivered after a delay per the redelivery policy and may move to a DLQ after repeated failures.
 
-Ứng dụng mẫu giới hạn tên group vào một allowlist để tránh gõ nhầm tên queue mà vô tình tạo subscription logic mới. Tên `worker` chỉ để log; **đổi `worker` không đổi queue nhóm**.
+The sample app restricts group names to an allowlist to prevent typos in queue names from accidentally creating new logical subscriptions. The `worker` name is for logging only; **changing `worker` does not change the group queue**.
 
-### 6.3. Lần chạy đầu: kiểm tra fan-out
+### 6.3. First run: verifying fan-out
 
-Từ thư mục Maven lab, đặt `BROKER_URL`, `BROKER_USER`, `BROKER_PASSWORD` phù hợp với broker thử nghiệm. Trên Bash hoặc PowerShell, các tham số Maven có thể đặt trong dấu nháy đơn như sau:
+From the Maven lab directory, set `BROKER_URL`, `BROKER_USER`, and `BROKER_PASSWORD` for your test broker. On Bash or PowerShell, Maven parameters can be wrapped in single quotes as follows:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=prepare'
@@ -531,7 +531,7 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=br
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=browse Analytics'
 ```
 
-Kỳ vọng với **broker/queue ban đầu rỗng, không consumer nền, không có expiry**:
+Expected with **an initially empty broker/queues, no background consumers, and no expiry**:
 
 ```text
 BROWSE TOTAL Billing=5
@@ -539,13 +539,13 @@ BROWSE TOTAL Notification=5
 BROWSE TOTAL Analytics=5
 ```
 
-Đây là 5 event được producer publish, **không phải 15 event khác nhau**; broker tạo một bản cho mỗi queue nhóm. Mỗi nhóm có cùng `orderId`/cùng ý nghĩa event nhưng bản message ở queue khác nhau.
+These are 5 events published by the producer, **not 15 distinct events**; the broker created one copy per group queue. Each group has the same `orderId` and event semantics, but the message copies live in different queues.
 
-**Nếu queue đã có backlog từ thí nghiệm trước**, tổng không phải 5. Hãy dùng `batchId` riêng hoặc mở môi trường lab riêng thay vì xóa queue đang có dữ liệu cần giữ.
+**If queues already have a backlog from earlier experiments**, totals will not be 5. Use a separate `batchId` or a fresh lab environment instead of deleting queues holding data worth keeping.
 
-### 6.4. Nhóm độc lập trong việc ack
+### 6.4. Groups are independent in acknowledgment
 
-Cho Billing tiêu thụ hết 5 event:
+Have Billing consume all 5 events:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=consume Billing billing-1 5'
@@ -554,9 +554,9 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=br
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=browse Notification'
 ```
 
-Kỳ vọng `Billing=0`, trong khi `Notification=5` nếu chưa tiêu thụ. Việc Billing commit **không ack hộ** Notification.
+Expected: `Billing=0`, while `Notification=5` if not yet consumed. Billing committing **does not ack on behalf of** Notification.
 
-Sau đó tiêu thụ Notification và quan sát Analytics vẫn độc lập:
+Next, consume Notification and verify Analytics remains independent:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=consume Notification notif-1 5'
@@ -564,11 +564,11 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=co
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=browse Analytics'
 ```
 
-Điều này diễn tả chính xác ranh giới nghiệp vụ: Billing hoàn tất xử lý không có nghĩa Analytics đã cập nhật báo cáo.
+This accurately captures the business boundary: Billing finishing processing does not mean Analytics has updated reports.
 
-### 6.5. Hai Billing worker cạnh tranh trên một queue
+### 6.5. Two Billing workers competing on one queue
 
-Publish một batch mới, rồi **mở hai terminal** và chạy đồng thời:
+Publish a new batch, then **open two terminals** and run simultaneously:
 
 Terminal 1:
 
@@ -582,34 +582,34 @@ Terminal 2:
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=consume Billing billing-worker-B 20'
 ```
 
-Trước đó, trong terminal khác:
+In another terminal beforehand:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=publish batchB 20'
 ```
 
-Để hai worker có cơ hội tranh việc trong lúc publish, bạn có thể khởi chạy chúng trước khi publisher gửi message. **Kết quả được bảo đảm ở mức logic:** tổng số message được commit bởi hai worker Billing là **20** nếu không gặp lỗi/redelivery và queue ban đầu không có message nào khác; **không có bảo đảm** hai worker sẽ chia đều 10/10. Dispatch, prefetch và tốc độ từng worker quyết định phân phối thực tế.
+To give both workers a chance to compete while publishing occurs, you can start them before the publisher sends messages. **Logically guaranteed result:** the total number of messages committed across the two Billing workers is **20** if no errors/redeliveries occur and the queue started empty; **there is no guarantee** the two workers split 10/10. Dispatch, prefetch, and each worker's speed determine actual distribution.
 
-Cần tránh một biến thể dễ sai:
+Avoid an easy-to-make mistake:
 
 ```text
 Consumer.BillingWorkerA.VirtualTopic.Orders
 Consumer.BillingWorkerB.VirtualTopic.Orders
 ```
 
-Nếu dùng hai queue trên thay vì cùng queue `Consumer.Billing.VirtualTopic.Orders`, broker sẽ gửi **20 message cho mỗi queue**: tổng 40 bản dành cho hai nhóm khác nhau. Đây không còn là competing consumers của một nhóm Billing.
+Using those two queues instead of the shared queue `Consumer.Billing.VirtualTopic.Orders` causes the broker to send **20 messages to each queue**: 40 total copies across two distinct groups. That is no longer competing consumers within one Billing group.
 
-### 6.6. Nhóm tham gia muộn và không có historical replay
+### 6.6. Late-joining group and no historical replay
 
-Trước khi tạo queue `Audit`, publish:
+Before creating the `Audit` queue, publish:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=publish beforeAudit 2'
 ```
 
-Lúc này nhóm Audit **chưa được chuẩn bị**. Nếu chưa có queue Audit do thao tác nào khác, nó không nhận hai message trên.
+At this point the Audit group **has not been prepared**. Unless created by some other action, it does not receive those two messages.
 
-Bây giờ lần đầu duyệt queue Audit (thao tác browse có thể khiến broker tạo resource khi cần) rồi publish batch mới:
+Now browse the Audit queue for the first time (browsing may cause the broker to create the resource if allowed) and then publish a new batch:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=browse Audit'
@@ -619,21 +619,21 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=pu
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=browse Audit'
 ```
 
-**Cẩn thận:** Chỉ dựa vào `browse Audit` để *bảo đảm* queue được tạo là chưa đủ trong mọi cấu hình. Để thí nghiệm có tính quyết định, hãy **xác minh queue Audit hiện hữu trên broker** (console/JMX), hoặc mở/đóng một consumer thật của queue Audit trước lúc `publish afterAudit`. Sau khi queue tồn tại, Audit được kỳ vọng chỉ có `afterAudit-1..3`, không có `beforeAudit-1..2`.
+**Caution:** relying solely on `browse Audit` to *guarantee* queue creation is not sufficient in every configuration. To make the experiment deterministic, **verify the Audit queue exists on the broker** (console/JMX), or open and close an actual consumer on the Audit queue before `publish afterAudit`. Once the queue exists, Audit is expected to have only `afterAudit-1..3`, not `beforeAudit-1..2`.
 
-Trong hệ thống cần Audit bắt đầu từ event đầu tiên, khai báo startup queue là giải pháp vững chắc hơn là đợi process Audit tự kết nối lần đầu.
+In systems where Audit must capture from the very first event, declaring startup queues is far more reliable than waiting for the Audit process to connect for the first time.
 
-## 7. Redelivery, thứ tự và giới hạn “exactly once”
+## 7. Redelivery, ordering, and “exactly once” limits
 
-Cơ chế Virtual Topic không thay đổi quy luật xử lý message trên queue:
+The Virtual Topic mechanism does not change queue message processing rules:
 
-1. Một nhóm nhận một bản sao trong queue của mình.
-2. Consumer bắt đầu xử lý; chưa ack thì message vẫn chịu cơ chế giao nhận lại.
-3. Consumer commit/ack, broker xóa bản message đã xử lý khỏi **queue của nhóm đó**.
-4. Nếu consumer rollback hoặc mất kết nối trước commit, message có thể được redeliver, kể cả cho **worker khác trong cùng nhóm**.
-5. Nếu vượt chính sách redelivery, message có thể được chuyển DLQ; xử lý độc lập các queue khác vẫn diễn ra.
+1. A group receives one copy in its own queue.
+2. A consumer starts processing; until acked, the message remains subject to redelivery.
+3. The consumer commits/acks, and the broker removes the processed copy from **that group's queue**.
+4. If the consumer rolls back or disconnects before commit, the message may be redelivered, even to **another worker in the same group**.
+5. If it exceeds the redelivery policy, the message may move to the DLQ; independent processing on other queues continues unaffected.
 
-### 7.1. Thử rollback một bản thuộc Billing
+### 7.1. Testing rollback of a Billing copy
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=publish retryProbe 1'
@@ -643,45 +643,45 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=ro
 mvn -q compile exec:java '-Dexec.mainClass=demo.VirtualTopicLab' '-Dexec.args=consume Billing billing-recover 1'
 ```
 
-Nếu Billing queue có backlog cũ, lệnh rollback có thể tác động message cũ nhất **đang sẵn sàng**, không nhất thiết vào `retryProbe-1`. Chỉ xác nhận đúng `orderId` trên log để biết bạn đang thử message nào. Tùy chính sách broker/client, message rollback có thể bị delay trước khi có thể nhận lại.
+If the Billing queue has an older backlog, the rollback command can act on the oldest **available** message, not necessarily `retryProbe-1`. Check `orderId` in the logs to confirm which message you are testing. Depending on broker/client policy, a rolled-back message may wait through a redelivery delay before becoming available again.
 
-### 7.2. Chống lặp phải nằm ở nghiệp vụ consumer
+### 7.2. Deduplication must live in consumer business logic
 
-Một message nằm trong queue Billing có thể bị giao lại sau crash ngay khi tác vụ bên ngoài đã chạy nhưng trước JMS commit. Ví dụ khi Billing gọi API phát hành hóa đơn:
+A message in Billing's queue can be redelivered after a crash even when external actions already ran before the JMS commit. For example, when Billing calls an invoice-issuing API:
 
 ```text
-Billing nhận OrderPlaced(order-101)
-    ├─ Tạo hóa đơn trong DB / gọi API bên ngoài: thành công
-    └─ Crash trước session.commit()
+Billing receives OrderPlaced(order-101)
+    ├─ Create invoice in DB / call external API: succeeded
+    └─ Crash before session.commit()
           ↓
-Broker phát lại bản ở queue Billing
+Broker redelivers copy in Billing queue
           ↓
-Nếu không chống lặp → có nguy cơ tạo hóa đơn lần hai
+Without deduplication → risk of creating the invoice twice
 ```
 
-Vì vậy cần khóa nghiệp vụ (ví dụ `eventId + consumerGroup` hoặc `orderId + operationType`), unique constraint/outbox/inbox, và chiến lược retry/idempotency. Virtual Topic tạo **mỗi nhóm một luồng xử lý logic**, nhưng không tự chứng minh **tác dụng phụ end-to-end chạy đúng một lần**.
+Therefore you need a business key (such as `eventId + consumerGroup` or `orderId + operationType`), unique constraints/outbox/inbox, and a retry/idempotency strategy. Virtual Topics give **each group a logical processing stream**, but do not guarantee **end-to-end side effects execute once**.
 
-### 7.3. Message Groups và thứ tự
+### 7.3. Message Groups and ordering
 
-Hai worker Billing cùng một queue có thể hoàn tất các message ở thứ tự khác với thứ tự publish. Nếu các event cùng một aggregate bắt buộc được xử lý tuần tự, cân nhắc dùng `JMSXGroupID`:
+Two Billing workers on the same queue can finish messages in a different order than publish order. If events for the same aggregate must be processed sequentially, consider `JMSXGroupID`:
 
 ```java
 message.setStringProperty("JMSXGroupID", orderId);
 ```
 
-Trong Classic, message có cùng group ID được broker gán cho một consumer trong điều kiện hoạt động thông thường, giúp tăng cơ hội giữ thứ tự theo aggregate trong queue, đồng thời chia các aggregate khác nhau cho các worker. Mô hình này vẫn cần xét failover, redelivery, prefetch và các trường hợp consumer chết; **không bảo đảm** thứ tự hoàn tất xuyên suốt nhiều queue nhóm độc lập.
+In Classic, messages sharing the same group ID are assigned by the broker to one consumer under normal operating conditions, improving per-aggregate ordering within the queue while distributing different aggregates across workers. This model still requires evaluating failover, redelivery, prefetch, and consumer death; it **does not guarantee** completion ordering across independent group queues.
 
-Ví dụ code gán `JMSXGroupID=orderId`; nếu batch tạo 20 order khác nhau, group ID khác nhau nên các message vẫn có thể phân tán giữa worker. Nếu hệ thống phát `OrderCreated`, `OrderPaid`, `OrderShipped` cho cùng `orderId`, sử dụng ID ổn định này mới thể hiện lợi ích grouping.
+The example code sets `JMSXGroupID=orderId`; if a batch creates 20 different orders, the group IDs differ so messages can still spread across workers. If the system emits `OrderCreated`, `OrderPaid`, and `OrderShipped` for the same `orderId`, using that stable ID demonstrates the grouping benefit.
 
-## 8. Selector trên queue: ba kiểu hành vi rất khác nhau
+## 8. Selectors on queues: three very different behaviors
 
-Giả sử mỗi event có JMS property `region`:
+Suppose each event carries a JMS property `region`:
 
 ```java
 message.setStringProperty("region", "VN");
 ```
 
-Consumer của queue Billing muốn chỉ nhận message VN:
+A consumer on the Billing queue wants only VN messages:
 
 ```java
 Queue billingQueue =
@@ -691,23 +691,23 @@ MessageConsumer vnConsumer =
     session.createConsumer(billingQueue, "region = 'VN'");
 ```
 
-### 8.1. Mặc định `selectorAware=false`
+### 8.1. Default `selectorAware=false`
 
-Broker vẫn fan-out message phù hợp **theo tên queue**, không dựa vào selector của consumer đang hoạt động. Queue Billing có thể chứa cả `region='VN'` và `region='SG'`; `vnConsumer` chỉ nhận VN. Những message SG **vẫn chờ trong queue Billing** cho tới khi có consumer phù hợp, hết hạn, bị dọn theo chính sách hoặc được xử lý một cách hợp lệ khác.
+The broker still fans out matching messages **by queue name**, ignoring active consumer selectors. The Billing queue may hold both `region='VN'` and `region='SG'`; `vnConsumer` receives only VN. `SG` messages **remain waiting in the Billing queue** until an eligible consumer arrives, they expire, a policy cleans them up, or they are otherwise handled properly.
 
-Ví dụ 100 event, 50 VN + 50 SG, và Billing chỉ có consumer `region='VN'`:
+Example: 100 events, 50 VN + 50 SG, and Billing has only a `region='VN'` consumer:
 
-| Mức xử lý | VN | SG |
+| Processing stage | VN | SG |
 |---|---:|---:|
-| Broker fan-out sang Billing queue | 50 | 50 |
-| Consumer có selector chỉ xử lý | Có thể nhận 50 | Không nhận |
-| Phần còn chờ trên queue | Tùy ack | Có thể tồn tại 50 |
+| Broker fans out to Billing queue | 50 | 50 |
+| Selector consumer processes | Can receive 50 | Receives none |
+| Remaining on queue | Depends on ack | Up to 50 can accumulate |
 
-Đây là một **bẫy backlog**: application báo đã xử lý tất cả message nó nhìn thấy nhưng queue depth vẫn tăng vì các message không khớp selector. Giải pháp có thể là thêm consumer phù hợp, thay đổi thiết kế route theo từng miền, hoặc kiểm soát selection ngay tại broker với đầy đủ hiểu biết về offline consumers.
+This is a **backlog trap**: the application reports it processed every message it saw, yet queue depth keeps growing from non-matching messages. Fixes include adding matching consumers, routing per region by destination design, or enforcing broker-side selection with full awareness of offline consumers.
 
-### 8.2. Bật `selectorAware=true`
+### 8.2. Enabling `selectorAware=true`
 
-Khi định nghĩa Virtual Topic:
+When defining the Virtual Topic:
 
 ```xml
 <virtualTopic name="VirtualTopic.>"
@@ -715,13 +715,13 @@ Khi định nghĩa Virtual Topic:
               selectorAware="true" />
 ```
 
-broker có thể chỉ fan-out message khớp selector của **các consumer đang hiện diện** trên queue. Điều này giúp ngăn backlog của những message không ai trong nhóm muốn xử lý **khi consumer đang kết nối**.
+the broker can fan out only messages matching selectors of **currently active consumers** on the queue. This prevents backlogs of messages nobody in the group wants **while consumers are connected**.
 
-**Đánh đổi lớn:** Nếu consumer dùng selector đã ngắt kết nối, selector đó có thể không còn được broker sử dụng trong quyết định fan-out. Event phù hợp xảy ra lúc consumer offline có thể **không được copy** tới queue; group có thể mất cơ hội nhận message ấy ngay cả khi queue tồn tại. Vì vậy với consumer nhóm cần **bắt buộc nhận được event trong khi offline**, không bật `selectorAware=true` mà chưa thiết kế/cấu hình lưu selector tương ứng.
+**Major trade-off:** if a consumer using a selector disconnects, its selector may no longer be used by the broker during fan-out decisions. Matching events published while the consumer is offline may **not be copied** to the queue; the group can miss those messages even though the queue exists. Therefore, for consumer groups that **must receive events while offline**, do not enable `selectorAware=true` without designing/configuring persistent selector caching.
 
-### 8.3. Plugin cache selector là một lựa chọn có điều kiện
+### 8.3. Selector cache plugin is a conditional option
 
-ActiveMQ Classic có `virtualSelectorCacheBrokerPlugin` để nhớ selector gắn với destination khi consumer offline và tùy chọn persist selector cache. Ví dụ fragment **bên trong `<broker>`**:
+ActiveMQ Classic provides `virtualSelectorCacheBrokerPlugin` to remember selectors associated with destinations when consumers go offline and optionally persist the selector cache. Example fragment **inside `<broker>`**:
 
 ```xml
 <plugins>
@@ -730,41 +730,41 @@ ActiveMQ Classic có `virtualSelectorCacheBrokerPlugin` để nhớ selector g�
 </plugins>
 ```
 
-Đường dẫn chỉ mang tính ví dụ: phải là path có quyền ghi, tồn tại trên storage được giữ qua restart nếu muốn cache còn. Ngoài ra tài liệu ActiveMQ lưu ý file cache dùng **Java serialization** và cần giới hạn bằng `jdk.serialFilter` phù hợp; không đưa vào production chỉ bằng copy fragment trên. Plugin cache giúp duy trì các selector đã biết, **không phải** phép màu phát lại message lịch sử từ lúc queue chưa tồn tại.
+The path is an example only: it must be writable and on storage preserved across restarts if the cache should survive. Note that ActiveMQ documentation warns the cache file uses **Java serialization** and requires appropriate `jdk.serialFilter` restrictions; do not ship to production by blindly copying the snippet above. The cache plugin preserves known selectors; it is **not** magic historical replay from before the queue existed.
 
-**Khuyến nghị thực dụng:** Nếu nhóm xử lý bắt buộc nhận mọi `OrderPlaced` dù offline, giữ `selectorAware=false`, dùng queue độc lập không filter theo region hoặc xây dựng những topic/queue nhóm được phân vùng rõ ràng, đồng thời định nghĩa trách nhiệm xử lý từng region. Chỉ dùng selector-aware khi yêu cầu lọc chính xác và chấp nhận/kiểm soát được mất message do thiếu active selector.
+**Pragmatic recommendation:** if a processing group must receive every `OrderPlaced` even while offline, keep `selectorAware=false`, use an unfiltered queue per group or design explicitly region-partitioned topics/group queues, and define clear ownership per region. Use selector-aware only when strict filtering is required and message loss due to absent active selectors is acceptable or controlled.
 
-Tham khảo [VirtualSelectorCacheBrokerPlugin](https://activemq.apache.org/components/classic/documentation/virtual-destinations) và [JMS Selectors](https://activemq.apache.org/components/classic/documentation/selectors).
+See [VirtualSelectorCacheBrokerPlugin](https://activemq.apache.org/components/classic/documentation/virtual-destinations) and [JMS Selectors](https://activemq.apache.org/components/classic/documentation/selectors).
 
-## 9. Khác nhau với durable topic subscriber và composite destination
+## 9. Differences from durable topic subscribers and composite destinations
 
-| Tiêu chí | JMS durable topic subscriber truyền thống | Virtual Topic + queue | Composite virtual destination |
+| Criterion | Traditional JMS durable topic subscriber | Virtual Topic + queue | Composite virtual destination |
 |---|---|---|---|
-| Producer gửi tới | Topic | Topic `VirtualTopic.*` | Một logical destination được cấu hình |
-| Trạng thái nhận độc lập | Theo subscription identity | Theo **physical queue** của group | Theo các destination được khai báo |
-| Scale worker cùng nhóm | Phụ thuộc phiên bản/API và giới hạn subscription | Nhiều competing consumers trên **cùng queue** | Phụ thuộc destination đích |
-| Quản trị backlog | Theo durable subscription | Xem/browse **queue vật lý** | Theo các queue/topic đích |
-| Nhóm mới tham gia | Tạo durable subscription | Tạo queue đúng naming convention | Thường phải cập nhật mapping broker |
-| Nguy cơ | Client ID/subscription identity, hạn chế concurrency | Lỡ event trước khi queue ra đời, queue “mồ côi”, fan-out tốn storage | Mapping cứng, quản trị đích phức tạp |
+| Producer sends to | Topic | Topic `VirtualTopic.*` | One configured logical destination |
+| Independent consumption state | Per subscription identity | Per **physical queue** of the group | Per declared target destination |
+| Scaling workers within a group | Depends on version/API and subscription limits | Multiple competing consumers on **the same queue** | Depends on target destination |
+| Backlog management | Per durable subscription | Browse/inspect **physical queue** | Per target queue/topic |
+| New group joining | Create durable subscription | Create queue matching naming convention | Usually requires updating broker mapping |
+| Risks | Client ID/subscription identity, concurrency limits | Missing events before queue existed, “orphan” queues, storage fan-out cost | Static mapping, complex destination management |
 
-**Virtual Topic khác Composite Destination ở điểm động:** Trong mô hình Virtual Topic, khi queue mới đúng naming convention tồn tại, broker có thể đưa queue đó vào fan-out mà không phải sửa mapping cố định. Composite Destination điển hình khai báo danh sách đích trong broker configuration; phù hợp trường hợp cần copy có kiểm soát tới các đích cố định. Tham khảo [Virtual Topic vs Composite Destination](https://activemq.apache.org/components/classic/documentation/what-is-the-difference-between-a-virtual-topic-and-a-composite-destination).
+**How Virtual Topics differ from Composite Destinations on dynamism:** in the Virtual Topic model, once a new queue matching the naming convention exists, the broker can include it in fan-out without modifying a static mapping. Composite Destinations typically list target destinations explicitly in broker configuration; they fit controlled copying to a fixed set of destinations. See [Virtual Topic vs Composite Destination](https://activemq.apache.org/components/classic/documentation/what-is-the-difference-between-a-virtual-topic-and-a-composite-destination).
 
-**Virtual Topic cũng không phải “Kafka topic + consumer group” theo nghĩa có chung một append-only log lưu mọi event và mỗi nhóm có offset có thể tua lại.** Classic copy message sang queue tại thời điểm định tuyến. Khi queue group chưa tồn tại, không có cơ chế mặc định tạo lại lịch sử của group từ log của topic.
+**Virtual Topics are also not “Kafka topic + consumer group” in the sense of a shared append-only log storing all events where each group rewinds an offset.** Classic copies messages into queues at routing time. If a group queue did not exist yet, there is no default mechanism to rebuild that group's history from a topic log.
 
-### 9.1. Dùng trực tiếp subscriber Topic cùng lúc có sao không?
+### 9.1. Is it safe for a client to subscribe directly to the Topic at the same time?
 
-Có thể có client subscribe trực tiếp `VirtualTopic.Orders` như một JMS topic thông thường, trong khi broker vẫn fan-out tới queue `Consumer.*.VirtualTopic.Orders`. Khi đó client topic và queue group là các đường giao nhận **khác nhau**; application vừa nghe topic trực tiếp vừa nghe queue group có thể tự nhận hai lần cùng ý nghĩa event. Hãy thống nhất mỗi service tiêu thụ qua **một** đường logic nếu không chủ ý xây dựng hai luồng độc lập.
+A client can subscribe directly to `VirtualTopic.Orders` like a normal JMS topic while the broker also fans out to `Consumer.*.VirtualTopic.Orders`. In that setup, the direct topic subscription and the group queues are **separate** delivery paths; an application listening both directly to the topic and to a group queue can receive the same logical event twice. Standardize each service onto **one** logical path unless two independent pipelines are intentionally designed.
 
-## 10. Nhiều broker Classic: coi chừng nhân đôi fan-out
+## 10. Multiple Classic brokers: watch out for duplicate fan-out
 
-Trong network of brokers, ActiveMQ Classic có thể bridge topic và queue. Với Virtual Topic, **không đồng thời bridge VirtualTopic và các Consumer queue của nó một cách thiếu kiểm soát**, vì message chuyển qua topic sang broker khác có thể bị **fan-out lần nữa** tới queue bên đó, trong khi bản queue cũng đã được bridge, tạo message trùng.
+In a network of brokers, ActiveMQ Classic can bridge topics and queues. With Virtual Topics, **never bridge both a `VirtualTopic` and its `Consumer` queues uncontrolled**, because messages forwarded across the topic to another broker can be **fanned out a second time** into queues there, while the queue copies are also bridged—creating duplicate messages.
 
-Hai chiến lược thường được cân nhắc:
+Two common strategies:
 
-1. **Bridge các consumer queue**, không bridge topic VirtualTopic tương ứng theo cách khiến fan-out lặp.
-2. **Bridge VirtualTopic**, loại trừ các `Consumer.*.VirtualTopic.>` queue khỏi network connector liên quan.
+1. **Bridge the consumer queues**, without bridging the corresponding `VirtualTopic` in a way that re-triggers fan-out.
+2. **Bridge the `VirtualTopic`**, excluding `Consumer.*.VirtualTopic.>` queues from the relevant network connector.
 
-Ví dụ fragment cấu hình network connector để loại trừ queue khi **đã chủ động chọn bridge VirtualTopic**:
+Example network connector fragment to exclude queues when **deliberately choosing to bridge the `VirtualTopic`**:
 
 ```xml
 <networkConnectors>
@@ -776,13 +776,13 @@ Ví dụ fragment cấu hình network connector để loại trừ queue khi **�
 </networkConnectors>
 ```
 
-Đây **không phải file cấu hình network hoàn chỉnh**, cũng không bảo đảm network sẽ chuyển đủ mọi event nếu không cấu hình điều kiện demand, included destinations và virtual destination advisory phù hợp. Mô hình nhiều broker cần test thực tế số message trước/sau bridge, xử lý lặp, reconnect và network split; không áp dụng fragment này tùy tiện vào network sẵn có.
+This is **not a complete network configuration**, nor does it guarantee the network forwards every event without configuring demand conditions, included destinations, and appropriate virtual destination advisories. Multi-broker topologies must be empirically tested for message counts before/after bridging, duplicate handling, reconnects, and network splits; never drop this snippet blindly into an existing network.
 
-Tham khảo [Avoiding Duplicate Message in a Network of Brokers](https://activemq.apache.org/components/classic/documentation/virtual-destinations) và [Networks of Brokers](https://activemq.apache.org/components/classic/documentation/networks-of-brokers).
+See [Avoiding Duplicate Message in a Network of Brokers](https://activemq.apache.org/components/classic/documentation/virtual-destinations) and [Networks of Brokers](https://activemq.apache.org/components/classic/documentation/networks-of-brokers).
 
-## 11. Quan sát và vận hành các queue độc lập
+## 11. Observing and operating independent queues
 
-Virtual Topic tạo thêm **số queue vật lý**, vì thế quản lý backlog theo từng nhóm đặc biệt quan trọng. Quan sát trên Web Console/JMX các queue:
+Virtual Topics increase the **number of physical queues**, making per-group backlog management especially important. Observe these queues in Web Console/JMX:
 
 ```text
 Consumer.Billing.VirtualTopic.Orders
@@ -790,120 +790,120 @@ Consumer.Notification.VirtualTopic.Orders
 Consumer.Analytics.VirtualTopic.Orders
 ```
 
-Theo dõi ít nhất:
+Monitor at least:
 
-| Metric/dấu hiệu | Cách đọc |
+| Metric / signal | How to interpret |
 |---|---|
-| `QueueSize` / pending messages từng group | Nhóm nào đang tồn backlog |
-| `ConsumerCount` | Nhóm nào đang offline hoặc có số worker khác kỳ vọng |
-| `EnqueueCount` | Tổng bản message broker đưa vào queue group |
-| `DequeueCount` | Tổng message đã rời queue theo ngữ nghĩa broker; đối chiếu kết quả nghiệp vụ |
-| `InFlightCount` / dispatched | Message đã chuyển tới consumer nhưng chưa hoàn tất ack |
-| DLQ / expired messages | Poison message, TTL hoặc lỗi retry |
-| Oldest message age / enqueue-to-ack latency | Nhóm nào bị trễ vượt SLO |
-| JVM, disk, KahaDB store usage | Chi phí lưu bản sao tăng theo số group và backlog |
+| `QueueSize` / pending messages per group | Which group is accumulating a backlog |
+| `ConsumerCount` | Which group is offline or has an unexpected worker count |
+| `EnqueueCount` | Total message copies the broker routed into the group queue |
+| `DequeueCount` | Total messages that left the queue in broker terms; cross-check business outcomes |
+| `InFlightCount` / dispatched | Messages delivered to consumers but not yet acknowledged |
+| DLQ / expired messages | Poison messages, TTL, or retry failures |
+| Oldest message age / enqueue-to-ack latency | Which group is lagging beyond SLO |
+| JVM, disk, KahaDB store usage | Copy storage cost scales with group count and backlog |
 
-**Ví dụ:** Billing queue depth = 0, Notification = 48.000, Analytics = 300.000. Không thể nói hệ thống “OrderPlaced đã xử lý xong” chỉ vì Billing nhanh. Event đã được fan-out, nhưng từng nhóm có tốc độ tiêu thụ khác nhau; Analytics có thể cần thêm worker hoặc xử lý tắc nghẽn độc lập.
+**Example:** Billing queue depth = 0, Notification = 48,000, Analytics = 300,000. You cannot declare “OrderPlaced processing is complete” just because Billing is fast. Events have fanned out, but each group consumes at its own pace; Analytics may need additional workers or independent bottleneck investigation.
 
-### 11.1. Capacity và backpressure
+### 11.1. Capacity and backpressure
 
-Một event được copy đến N queue nhóm có thể làm tổng dung lượng store tăng đáng kể khi N lớn. Kích thước message payload, index, journal/KahaDB và chính sách broker quyết định chi phí thực, không nên ước lượng chính xác bằng phép nhân thô. Nếu một queue nhóm chậm và làm store đầy, **cả broker** có thể chịu backpressure, dù các nhóm khác vẫn khỏe.
+Copying each event into N group queues can significantly increase total store usage as N grows. Payload sizes, indexes, KahaDB journals, and broker policies determine real cost; do not estimate precisely via naive multiplication. If one group queue lags and fills the store, **the entire broker** can experience backpressure even while other groups are healthy.
 
-Các thuộc tính Virtual Topic nâng cao như `concurrentSend`, `transactedSend`, `dropOnResourceLimit`, `local` cần được đánh giá qua throughput, độ trễ, tính nguyên tử fan-out và chính sách hạn mức. Đặc biệt, bật `dropOnResourceLimit=true` có thể dẫn tới việc **không chuyển bản message vào một destination khi gặp resource limit**; đây là quyết định chấp nhận mất bản dành cho nhóm đó, không phải tối ưu vô hại.
+Advanced Virtual Topic attributes such as `concurrentSend`, `transactedSend`, `dropOnResourceLimit`, and `local` must be evaluated against throughput, latency, fan-out atomicity, and quota policies. In particular, enabling `dropOnResourceLimit=true` can cause the broker to **skip delivering a message copy to a destination when hitting a resource limit**; that is a decision to accept message loss for that group, not a harmless optimization.
 
-### 11.2. Bảo mật theo topic và từng queue
+### 11.2. Security per topic and per queue
 
-Vì producer publish topic còn consumer đọc các queue khác tên, ACL cần bao phủ cả hai vai trò:
+Because the producer publishes to a topic while consumers read differently named queues, ACLs must cover both roles:
 
-- Order Service có quyền **write/send** vào `VirtualTopic.Orders`, không cần quyền đọc queue Billing.
-- Billing Service có quyền **read/consume** `Consumer.Billing.VirtualTopic.Orders`, không nên được đọc queue Notification.
-- Notification có quyền read riêng queue Notification; Analytics riêng queue Analytics.
-- Quyền tạo queue tự động, quyền quản lý broker và quyền truy cập DLQ phải được kiểm soát rõ. Nếu broker đòi quyền admin để auto-create destination, có thể pre-create queue thay vì cấp quyền tạo rộng cho mọi app.
-- Dùng authenticated connection, TLS cho lưu lượng mạng không tin cậy, giới hạn quyền management console/JMX. Đừng ghi secret hay nội dung nhạy cảm của message vào log/DLQ không kiểm soát.
+- Order Service needs **write/send** permission on `VirtualTopic.Orders`, and does not need read permission on Billing's queue.
+- Billing Service needs **read/consume** permission on `Consumer.Billing.VirtualTopic.Orders`, and must not read Notification's queue.
+- Notification has read access only to Notification's queue; Analytics only to Analytics's queue.
+- Auto-creation permissions, broker management permissions, and DLQ access must be explicitly controlled. If the broker requires admin rights to auto-create destinations, pre-create queues rather than granting broad creation rights to every app.
+- Use authenticated connections, TLS on untrusted networks, and restricted management console/JMX access. Never write secrets or sensitive payloads into uncontrolled logs/DLQs.
 
-**Không nên cấp quyền `Consumer.>` cho tất cả ứng dụng** chỉ để “cho chạy nhanh lab”: việc đó cho phép một service đọc queue group khác và có thể làm biến mất bản message sau khi ack.
+**Do not grant `Consumer.>` permissions to all applications** just to “get the lab running fast”: that allows one service to consume another group's queue and remove messages after acking.
 
-### 11.3. Redelivery và DLQ theo group
+### 11.3. Per-group redelivery and DLQs
 
-Giả sử Billing fail khi xử lý một event cụ thể, còn Notification đã ack. Lỗi ở Billing cần được giải quyết **trong queue Billing và DLQ tương ứng**, tránh replay lại event vào topic rồi khiến Notification xử lý lại không cần thiết.
+Suppose Billing fails on a specific event while Notification has already acked. Billing's failure must be resolved **within Billing's queue and its corresponding DLQ**, avoiding republishing the event to the topic and forcing Notification to reprocess unnecessarily.
 
-Điểm điều tra:
+Investigation points:
 
-1. Consumer Billing rollback hay bị mất kết nối trước ack? Kiểm tra `JMSRedelivered`, delivery count và log.
-2. Lỗi tạm thời hay nghiệp vụ không thể xử lý? Lỗi tạm thời retry/backoff, lỗi có tính quyết định cần được phân loại và xử lý riêng.
-3. Message đã chuyển DLQ nào? Chính sách default có thể dùng `ActiveMQ.DLQ`; policy individual có thể tạo tên riêng.
-4. Có đủ `eventId`/`orderId` để replay an toàn mà không tạo side effect lặp không?
-5. Khi replay, nên đưa message về **queue group cần sửa** theo quy trình kiểm soát, tránh publish lại vào Virtual Topic nếu không muốn các group khỏe nhận bản sao thứ hai.
+1. Did the Billing consumer roll back or lose its connection before ack? Check `JMSRedelivered`, delivery count, and logs.
+2. Is it a transient error or a non-recoverable business error? Transient errors use retry/backoff; deterministic errors must be classified and handled separately.
+3. Which DLQ did the message land in? Default policy may use `ActiveMQ.DLQ`; individual policies may create dedicated names.
+4. Are `eventId`/`orderId` present so replay is safe without causing duplicate side effects?
+5. When replaying, put the message back into **the target group queue needing recovery** under a controlled procedure rather than republishing to the Virtual Topic unless healthy groups also need a second copy.
 
-### 11.4. Dọn queue nhóm bỏ hoang
+### 11.4. Cleaning up abandoned group queues
 
-Queue của một group cũ có thể tồn tại lâu và tiếp tục nhận mọi event mới dù service không còn chạy. Dấu hiệu: `ConsumerCount=0` lâu ngày nhưng `EnqueueCount`/`QueueSize` tăng. Trước khi xóa, cần xác nhận:
+An obsolete group's queue can persist indefinitely and keep receiving every new event even when the service is no longer running. Sign: `ConsumerCount=0` for a long time while `EnqueueCount`/`QueueSize` grow. Before deleting, confirm:
 
-- Group đã chính thức ngừng sử dụng hay chỉ đang bảo trì?
-- Cần chuyển hoặc lưu giữ backlog để audit không?
-- Có producer vẫn publish và broker vẫn fan-out vào queue đó không?
-- ACL/monitoring có cần được cập nhật để tránh tạo lại queue do client cũ reconnect?
+- Has the group been officially decommissioned or is it merely under maintenance?
+- Should the backlog be drained or archived for audit?
+- Are producers still publishing and is the broker still fanning out into that queue?
+- Do ACLs/monitoring need updating to prevent old clients from reconnecting and recreating the queue?
 
-Xóa queue sẽ xóa các message chưa tiêu thụ của queue đó; không phải thao tác có thể làm bừa với dữ liệu nghiệp vụ.
+Deleting a queue removes unconsumed messages in that queue; it is not an action to perform casually on business data.
 
-## 12. Chẩn đoán nhanh những lỗi thường gặp
+## 12. Quick diagnosis of common failures
 
-| Hiện tượng | Nguyên nhân thường gặp | Điều cần kiểm chứng |
+| Symptom | Common cause | What to verify |
 |---|---|---|
-| Producer publish thành công nhưng Billing không có message | Queue Billing chưa tồn tại lúc publish; gửi sai loại destination; rule không khớp | Broker destinations, JMS `Topic` của producer và `Queue` của consumer, interceptor config |
-| Billing và Notification tranh giành cùng message | Cả hai đọc **cùng một queue** | Queue physical name thực tế trong consumer |
-| Hai Billing worker đều xử lý cùng một event | Hai queue group khác nhau; redelivery; idempotency thiếu | Log queue name, `eventId`, `JMSRedelivered`, ack/rollback |
-| Worker Notification offline, sau đó backlog mất | Queue đã bị xóa/chưa được tạo; nonpersistent, expiry, policy, store không giữ | Queue lifecycle, delivery mode, KahaDB, TTL, startup log |
-| Queue depth tăng dù consumer đang chạy | Selector loại bớt message, worker không đủ, consumer bị block | Inspect message properties, selector, pending/inflight, DLQ |
-| Bật `selectorAware=true` khiến event lúc offline không đến | Selector của offline consumer không có trong quyết định fan-out | Broker interceptor, cache selector, consumer connection timeline |
-| Bật bridge nhiều broker rồi thấy duplicate | VirtualTopic và queue copy cùng được bridge | Network connector include/exclude và đường fan-out |
-| Queue nhóm mới không thấy sự kiện cũ | Queue được tạo sau thời điểm publish | Lịch sử tạo queue vs timestamp publish |
-| Từng group ack xong nhưng tổng store vẫn lớn | Nhóm khác còn backlog, DLQ/paging/KahaDB chưa thu hồi ngay | Queue metrics từng group, store usage |
-| Code Java lỗi `ClassNotFoundException`/`NoClassDefFoundError` | Dùng sai `javax.jms`/`jakarta.jms` hoặc dependency/classpath | Phiên bản Classic, artifact `activemq-client`, imports |
+| Producer publishes successfully but Billing has no messages | Billing queue did not exist at publish time; wrong destination type; rule mismatch | Broker destinations, producer JMS `Topic` vs consumer `Queue`, interceptor config |
+| Billing and Notification steal each other's messages | Both are reading **the same queue** | Actual physical queue name in each consumer |
+| Two Billing workers both process the same event | Two distinct group queues; redelivery; missing idempotency | Logs of queue name, `eventId`, `JMSRedelivered`, ack/rollback |
+| Notification worker goes offline and backlog is later missing | Queue deleted/never created; non-persistent, expiry, policy, or non-persistent store | Queue lifecycle, delivery mode, KahaDB, TTL, startup logs |
+| Queue depth grows while consumers are running | Selector filters out messages, insufficient workers, or blocked consumers | Inspect message properties, selector, pending/inflight, DLQ |
+| Enabling `selectorAware=true` drops events while offline | Offline consumer's selector absent from fan-out decision | Broker interceptor, selector cache, consumer connection timeline |
+| Enabling multi-broker bridge causes duplicates | Both VirtualTopic and copied queues are bridged | Network connector include/exclude and fan-out paths |
+| New group queue does not see older events | Queue created after publish timestamp | Queue creation history vs publish timestamp |
+| Each group acks yet total store usage stays high | Another group still has backlog, DLQ/paging/KahaDB space not yet reclaimed | Per-group queue metrics, store usage |
+| Java throws `ClassNotFoundException`/`NoClassDefFoundError` | Mixing `javax.jms`/`jakarta.jms` or wrong dependency/classpath | Classic version, `activemq-client` artifact, imports |
 
-### Checklist xem một event E đã đi đâu
+### Checklist to trace where an event E went
 
-1. Xác định **topic được publish**: đúng `VirtualTopic.Orders` và producer dùng `Topic`, không phải queue trùng tên.
-2. Xác nhận **queue nhóm đã tồn tại** trước thời điểm broker nhận E; xem tên queue chính xác.
-3. So sánh `EnqueueCount`/`QueueSize` và selector để xác định E được copy vào queue hay bị lọc.
-4. Kiểm tra `ConsumerCount`, `InFlightCount`, ack/rollback, retry và DLQ của **đúng nhóm**.
-5. Với network of brokers, truy theo broker path để phát hiện forward lặp hoặc thiếu demand.
-6. Đối chiếu `eventId`/`orderId` với kết quả nghiệp vụ; tránh suy luận “exactly once” chỉ từ số message hiện còn trong queue.
+1. Identify the **published topic**: confirm `VirtualTopic.Orders` and that the producer used a `Topic`, not a queue of the same name.
+2. Confirm the **group queue existed** before the broker received E; check exact queue name.
+3. Compare `EnqueueCount`/`QueueSize` and selectors to determine whether E was copied into the queue or filtered out.
+4. Inspect `ConsumerCount`, `InFlightCount`, ack/rollback, retries, and DLQ for **that specific group**.
+5. In a network of brokers, trace broker hops to spot duplicate forwarding or missing demand.
+6. Cross-check `eventId`/`orderId` against business outcomes; never infer “exactly once” from current queue depth alone.
 
-## 13. Bài tập nâng cao có tiêu chí kiểm chứng
+## 13. Advanced exercises with verification criteria
 
-### Bài A — Fan-out và chia tải
+### Exercise A — Fan-out and load sharing
 
-Tạo ba queue nhóm Billing, Notification, Analytics trước khi publish. Gửi 30 `OrderPlaced`. Chạy ba Billing worker và một worker mỗi nhóm còn lại. Ghi lại tổng `EnqueueCount`/`DequeueCount` theo queue.
+Create the three group queues Billing, Notification, and Analytics before publishing. Send 30 `OrderPlaced` events. Run three Billing workers and one worker for each of the other groups. Record `EnqueueCount`/`DequeueCount` per queue.
 
-**Kỳ vọng:** mỗi queue nhóm nhận 30 message logic; tổng các Billing worker **không vượt 30 lần commit thành công** khi không có retry/duplicate từ producer và queue bắt đầu rỗng; số message mỗi Billing worker nhận có thể khác nhau. Notification và Analytics xử lý 30 message độc lập.
+**Expected:** each group queue receives 30 logical messages; across the three Billing workers, total successful commits **do not exceed 30** assuming no producer retries/duplicates and an initially empty queue; counts per individual Billing worker may differ. Notification and Analytics process 30 messages independently.
 
-### Bài B — Khả năng xử lý khi một nhóm offline
+### Exercise B — Handling an offline group
 
-Dừng hết Notification worker nhưng giữ queue Notification. Publish 10 event, cho Billing tiêu thụ. Kiểm tra `Consumer.Notification.VirtualTopic.Orders` còn backlog 10, rồi khởi động Notification worker nhận lại. **Giải thích** vì sao Billing không phải nhận lại.
+Stop all Notification workers while keeping the Notification queue intact. Publish 10 events and let Billing consume them. Check `Consumer.Notification.VirtualTopic.Orders` still holds a backlog of 10, then start a Notification worker to receive them. **Explain** why Billing does not have to reprocess them.
 
-### Bài C — Nhóm tham gia sau sự kiện
+### Exercise C — Late-joining group
 
-Không tạo queue Audit, publish 5 event. Sau đó **tạo queue Audit thật trên broker**, publish 3 event nữa. Duyệt queue Audit.
+Do not create the Audit queue, and publish 5 events. Then **create a real Audit queue on the broker** and publish 3 more events. Browse the Audit queue.
 
-**Kỳ vọng:** Audit chỉ thấy 3 event sau khi queue được tạo. Đề xuất phương án bootstrap để Audit nhận được ngay từ lần publish đầu tiên trong production.
+**Expected:** Audit sees only the 3 events published after queue creation. Propose a bootstrap mechanism so Audit captures from the very first publish in production.
 
-### Bài D — Selector và backlog khó thấy
+### Exercise D — Selectors and hidden backlogs
 
-Gắn `region='VN'` cho 5 event và `region='SG'` cho 5 event. Billing có một consumer selector `region = 'VN'` với `selectorAware=false`. Hỏi tại sao Billing queue vẫn còn message sau khi worker đọc hết những message phù hợp; giải thích đánh đổi khi bật `selectorAware=true`.
+Set `region='VN'` on 5 events and `region='SG'` on 5 events. Billing has one consumer with selector `region = 'VN'` and `selectorAware=false`. Explain why messages still remain in the Billing queue after the worker reads all matching ones; explain the trade-off of enabling `selectorAware=true`.
 
-### Bài E — Redelivery và DLQ chỉ ở một nhóm
+### Exercise E — Redelivery and DLQ in only one group
 
-Cho Billing rollback một event nhiều lần theo cấu hình retry, trong khi Notification commit thành công. Quan sát DLQ của Billing, đề xuất quy trình replay an toàn **vào đúng queue Billing** với idempotency key. Không publish lại vào VirtualTopic nếu không muốn tất cả nhóm nhận một event bổ sung.
+Force Billing to roll back an event repeatedly per retry config while Notification commits successfully. Inspect Billing's DLQ and propose a safe replay procedure **targeting only Billing's queue** with an idempotency key. Do not republish to the VirtualTopic unless all groups should receive an extra event.
 
-## 14. Ghi nhớ bằng bốn nguyên tắc
+## 14. Four principles to remember
 
-1. **Một producer publish topic; một queue vật lý cho mỗi nhóm logic.** Tên thường là `VirtualTopic.Orders` → `Consumer.<Group>.VirtualTopic.Orders`.
-2. **Nhiều worker cùng nhóm phải dùng cùng queue.** Đổi token `<Group>` tạo một bản sao độc lập, không phải tăng concurrency cho cùng backlog.
-3. **Queue nhóm phải tồn tại khi message được publish.** Worker offline có thể phục hồi từ backlog nếu queue vẫn còn và message được lưu bền vững; nhóm tạo muộn không tự replay quá khứ.
-4. **ACK, retry, selector, ACL và monitoring đều theo queue nhóm.** Fan-out giải quyết định tuyến; idempotency, retention, DLQ, storage và network topology vẫn cần được thiết kế rõ ràng.
+1. **One producer publishes to a topic; one physical queue per logical group.** Typical names are `VirtualTopic.Orders` → `Consumer.<Group>.VirtualTopic.Orders`.
+2. **Multiple workers in the same group must share the same queue.** Changing the `<Group>` token creates a separate copy, not higher concurrency on the same backlog.
+3. **A group queue must exist when messages are published.** Offline workers can recover from the backlog if the queue persists and messages are stored durably; late-created queues do not automatically replay history.
+4. **ACK, retries, selectors, ACLs, and monitoring are per group queue.** Fan-out solves routing; idempotency, retention, DLQs, storage, and network topology still need explicit design.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [ActiveMQ Classic — Virtual Destinations (Virtual Topic, naming, selectorAware, network bridge)](https://activemq.apache.org/components/classic/documentation/virtual-destinations).
 - [ActiveMQ Classic — What is the difference between a Virtual Topic and a Composite Destination?](https://activemq.apache.org/components/classic/documentation/what-is-the-difference-between-a-virtual-topic-and-a-composite-destination).

@@ -1,47 +1,47 @@
-# Chi phí ghi do chỉ mục, nhân bản và cơ chế bảo đảm độ bền
+# Write Costs from Indexes, Replication, and Durability Guarantees
 
-## 1. Một lệnh ghi NoSQL thực sự phải làm những gì?
+## 1. What Does a NoSQL Write Actually Have to Do?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java học cách truy cập mô hình document, key-value, wide-column và graph bằng MongoDB, Redis, Cassandra, Neo4j, đồng thời lựa chọn chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Chương **Hiệu năng** đặt một câu hỏi quan trọng: **vì sao cùng một payload và cùng số lệnh ghi nhưng độ trễ, throughput, dung lượng đĩa và khả năng chịu lỗi lại khác xa nhau?**
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access document, key-value, wide-column, and graph models via MongoDB, Redis, Cassandra, and Neo4j while weighing indexes, consistency, transactions, scaling, and error handling. The **Performance** chapter asks a key question: **why can the same payload and write count yield vastly different latency, throughput, disk usage, and fault tolerance?**
 
-Một phương thức Java có vẻ đơn giản:
+A Java method looks simple:
 
 ~~~java
 repository.save(order);
 ~~~
 
-Phía dưới, engine có thể phải:
+Underneath, the engine may have to:
 
-1. Kiểm tra quyền và điều kiện ghi.
-2. Xác định document/row/key/node hoặc partition đích.
-3. Ghi thay đổi vào cấu trúc dữ liệu chính.
-4. Cập nhật một hay nhiều chỉ mục.
-5. Ghi write-ahead log, journal, commit log hoặc transaction log.
-6. Tạo/đồng bộ bản sao theo topology và consistency/write concern.
-7. Chờ xác nhận từ ổ đĩa, replica hoặc consensus protocol tùy chính sách.
-8. Phát change events, duy trì cache/projection hoặc materialized views.
-9. Làm công việc nền về sau như compaction, segment merge, checkpoint, garbage collection và snapshot.
+1. Check permissions and write preconditions.
+2. Locate the target document, row, key, node, or partition.
+3. Apply the change to the primary data structure.
+4. Update one or more indexes.
+5. Append to a write-ahead log, journal, commit log, or transaction log.
+6. Create/synchronize replicas according to topology and consistency/write concern.
+7. Wait for acknowledgments from disk, replicas, or consensus protocols per policy.
+8. Emit change events and maintain caches, projections, or materialized views.
+9. Perform deferred background work such as compaction, segment merges, checkpoints, garbage collection, and snapshots.
 
-Không phải mọi backend thực hiện đủ chín bước, không phải mọi bước xảy ra đồng bộ trước ACK, và tên gọi/đường đi thay đổi theo engine. Do đó không thể coi <code>save()</code> trả về thành công là “tất cả dữ liệu đã bền trên mọi bản sao và đã xuất hiện trong mọi truy vấn”.
+Not every backend performs all nine steps, not every step happens synchronously before ACK, and terminology/paths vary by engine. Therefore, <code>save()</code> returning success never automatically means "all data is durable on every replica and visible to every query."
 
-### 1.1. Mục tiêu bài học
+### 1.1. Lesson Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **write latency**, **write throughput**, **write amplification**, **storage amplification** và **replication lag**.
-- Xác định chi phí thêm một index, một replica hoặc một mức durability mạnh hơn.
-- So sánh write paths đặc trưng của MongoDB, Cassandra, Redis, Neo4j, DynamoDB và các kho chuyên dụng.
-- Tách commit/acknowledgment, visibility, durability, replication và failover behavior.
-- Giải thích vì sao batch size, concurrency, payload size, partition/index design ảnh hưởng p95/p99.
-- Chọn write concern/consistency theo **RPO, RTO và bất biến nghiệp vụ**, không chỉ vì benchmark ghi nhanh.
-- Dựng benchmark A/B công bằng, đo tác động từng thay đổi có baseline và kiểm soát điều kiện.
-- Thiết kế Java application biết xử lý timeout sau commit, retry idempotent và các lỗi ghi một phần.
-- Phát hiện tác dụng phụ: index hot spots, secondary-index lag, compaction debt, disk saturation và backpressure.
-- Lập capacity budget, checklist vận hành và bài kiểm thử có thể tái lập.
+- Distinguish **write latency**, **write throughput**, **write amplification**, **storage amplification**, and **replication lag**.
+- Quantify the cost of adding an index, a replica, or stronger durability guarantees.
+- Compare typical write paths across MongoDB, Cassandra, Redis, Neo4j, DynamoDB, and specialized stores.
+- Separate commit/acknowledgment, visibility, durability, replication, and failover behavior.
+- Explain how batch size, concurrency, payload size, and partition/index design drive p95/p99.
+- Choose write concern/consistency based on **RPO, RTO, and business invariants**, not merely fast write benchmarks.
+- Build fair A/B benchmarks measuring individual changes against baselines under controlled conditions.
+- Design Java applications that handle post-commit timeouts, idempotent retries, and partial write failures.
+- Spot side effects: index hot spots, secondary-index lag, compaction debt, disk saturation, and backpressure.
+- Produce capacity budgets, operational checklists, and reproducible test suites.
 
-### 1.2. Ví dụ xuyên suốt
+### 1.2. Running Example
 
-Một Order Service ghi đơn hàng:
+An Order Service writes an order:
 
 ~~~json
 {
@@ -55,23 +55,23 @@ Một Order Service ghi đơn hàng:
 }
 ~~~
 
-Ứng dụng cần: tra theo <code>tenantId + orderId</code>, liệt kê theo khách và thời gian, xử lý cập nhật trạng thái, và chống duplicate <code>orderId</code>. Nếu thêm nhiều indexes để mọi truy vấn đều nhanh, một lệnh insert/update có thể phải duy trì nhiều cấu trúc phụ. Nếu yêu cầu xác nhận bền ở đa số replica, ACK latency có thể tăng nhưng rủi ro mất dữ liệu do lỗi một node giảm theo semantics được cấu hình. Không có một lựa chọn tối ưu cho mọi loại đơn hàng và mọi khối lượng tải.
+The application must look up by <code>tenantId + orderId</code>, list by customer and time, process status updates, and prevent duplicate <code>orderId</code>s. Adding many indexes for fast queries means every insert/update maintains multiple auxiliary structures. Requiring durable acknowledgment from a majority of replicas can raise ACK latency while reducing data-loss risk on a single-node failure per configured semantics. No single choice fits every order type and load profile.
 
-## 2. Năm khái niệm không được trộn lẫn
+## 2. Five Concepts Never to Conflate
 
-| Khái niệm | Câu hỏi | Đơn vị/quan sát |
+| Concept | Question | Unit / observation |
 |---|---|---|
-| Write latency | Một thao tác mất bao lâu từ caller đến kết quả? | p50/p95/p99 milliseconds |
-| Write throughput | Có thể hoàn tất bao nhiêu thao tác mỗi giây? | logical writes/s, operations/s |
-| Write amplification | Một đơn vị dữ liệu logic làm phát sinh bao nhiêu I/O/bytes được ghi? | physical bytes / logical bytes |
-| Storage amplification | Để giữ một đơn vị dữ liệu logic cần bao nhiêu storage? | total stored bytes / logical live bytes |
-| Replication lag | Bản sao theo sau nguồn bao lâu/bao nhiêu operations? | time lag, queued bytes/ops |
+| Write latency | How long does one operation take from caller to outcome? | p50/p95/p99 milliseconds |
+| Write throughput | How many operations complete per second? | logical writes/s, operations/s |
+| Write amplification | How much I/O or bytes written does one unit of logical data trigger? | physical bytes / logical bytes |
+| Storage amplification | How much storage is needed to hold one unit of logical data? | total stored bytes / logical live bytes |
+| Replication lag | How far behind the source are replicas in time or operations? | time lag, queued bytes/ops |
 
-**Write amplification** thường gồm log, index writes, compaction/rewrites và replica writes theo cách đo đã chọn. Cần ghi rõ **tầng đo**: bytes ghi của một node, của cả cluster, logical stored bytes hay network bytes. Nếu chọn mẫu số không nhất quán sẽ so sánh sai giữa engines.
+**Write amplification** typically covers logs, index writes, compaction/rewrites, and replica writes depending on measurement scope. State the **measurement layer** explicitly: bytes written on one node, across the cluster, logical stored bytes, or network bytes. Inconsistent denominators invalidate comparisons across engines.
 
-### 2.1. Một mô hình chi phí định tính
+### 2.1. A Qualitative Cost Model
 
-Với một logical mutation, tổng chi phí cluster có thể biểu diễn khái niệm:
+For one logical mutation, total cluster cost can be represented conceptually as:
 
 \[
 C_{\mathrm{write}} \approx C_{\mathrm{validation}} + C_{\mathrm{base}} +
@@ -79,9 +79,9 @@ C_{\mathrm{indexes}} + C_{\mathrm{log}} + C_{\mathrm{replication}} +
 C_{\mathrm{coordination}} + C_{\mathrm{background}}
 \]
 
-Các hạng mục **có thể chồng lấn ở implementation**: cập nhật index cũng có thể được log/replicate, background compaction có thể rewrite chính các index/data. Đây là mô hình để đặt câu hỏi, **không** phải công thức cộng bytes chính xác của một engine.
+Terms **can overlap in implementation**: index updates may be logged/replicated, and background compaction may rewrite data and indexes together. This model is for asking questions, **not** an exact byte-summing formula for an engine.
 
-Một mô hình accounting khác tách lớp dễ hơn:
+An easier accounting breakdown by layer:
 
 ~~~text
 Logical mutation payload
@@ -91,26 +91,26 @@ Logical mutation payload
   -> deferred compaction/merge/reindex work
 ~~~
 
-Không nhân toàn bộ mọi thành phần với replication factor một cách máy móc: protocol, quorum/leader, chỉ mục phụ, materialized views và storage engine của các replicas có thể khác nhau.
+Do not mechanically multiply everything by the replication factor: protocols, quorum/leader roles, secondary indexes, materialized views, and storage engines on replicas can behave differently.
 
-### 2.2. Ví dụ nhân chi phí nhưng không coi là benchmark
+### 2.2. Example Cost Multiplication—Not a Benchmark
 
-Giả sử một record 2 KiB, ba indexes và replication factor 3. Không thể suy “2 KiB × (1+3) × 3 = 24 KiB physical writes” vì:
+Suppose a record is 2 KiB, with three indexes and replication factor 3. You cannot deduce "2 KiB × (1+3) × 3 = 24 KiB physical writes" because:
 
-- Index entry không nhất thiết có kích thước 2 KiB.
-- WAL/journal có encoding khác record.
-- Update có thể sửa nhiều hoặc ít index keys.
-- Compression, page cache và compaction tạo write amplification khác.
-- Một replica có thể ghi lại dữ liệu bằng cách riêng.
-- Commit logs có thể group/batch fsync.
-- Index của một engine có thể asynchronous/deferred.
-- Replicas hoặc secondary indexes có thể do service tính phí với quy tắc riêng.
+- Index entries are rarely 2 KiB each.
+- WAL/journals encode differently from full records.
+- Updates may touch few or many index keys.
+- Compression, page caches, and compaction alter write amplification.
+- Replicas may apply writes differently.
+- Commit logs can group/batch fsyncs.
+- Secondary indexes on some engines are asynchronous/deferred.
+- Replicas or secondary indexes on managed services follow service-specific billing rules.
 
-**Bài học:** dùng công thức để xác định biến cần đo, không bịa hệ số vật lý từ số indexes và replicas.
+**Lesson:** use formulas to identify variables to measure, never to invent physical multipliers from index and replica counts.
 
-## 3. Đường đi của một write theo thời gian
+## 3. Lifecycle of a Write Over Time
 
-Một timeline khái niệm cho hệ leader/primary và followers:
+A conceptual timeline for a leader/primary-and-followers system:
 
 ~~~mermaid
 sequenceDiagram
@@ -129,30 +129,30 @@ sequenceDiagram
     Note over P,R2: Remaining replication/index visibility may continue
 ~~~
 
-Sơ đồ là mô hình trừu tượng, **không phải mô tả bắt buộc cho Cassandra, Redis hay Neo4j**. Cassandra là hệ leaderless cho dữ liệu thường (coordinator gửi tới replicas), MongoDB replica set có primary, Neo4j cluster/consensus có mô hình riêng, Redis replication thường bất đồng bộ, còn DynamoDB là dịch vụ quản lý với guarantees do API cung cấp.
+This diagram is an abstract model, **not a literal blueprint for Cassandra, Redis, or Neo4j**. Cassandra is leaderless for standard writes (coordinators forward to replicas), MongoDB replica sets use a primary, Neo4j clusters/consensus have their own protocol, Redis replication is normally asynchronous, and DynamoDB is a managed service with API-defined guarantees.
 
-### 3.1. Ba thời điểm dễ nhầm
+### 3.1. Three Moments Easily Confused
 
-- <code>t_sent</code>: Java đã gửi lệnh.
-- <code>t_ack</code>: backend đáp ứng điều kiện acknowledgment đang cấu hình và trả response.
-- <code>t_visible_elsewhere</code>: một replica/index/search projection khác đã cho kết quả tương ứng.
+- <code>t_sent</code>: Java dispatched the command.
+- <code>t_ack</code>: the backend met the configured acknowledgment threshold and replied.
+- <code>t_visible_elsewhere</code>: another replica, index, or search projection reflects the write.
 
-Thông thường **không** thể suy <code>t_ack == t_visible_elsewhere</code>. Durable log sync cũng có thể có thời điểm riêng. Khi read API sử dụng replica lagged hay index eventual, caller có thể thấy dữ liệu cũ dù write đã ACK thành công.
+Normally you **cannot** assume <code>t_ack == t_visible_elsewhere</code>. Durable log sync also has its own timing. When read APIs hit lagging replicas or eventual indexes, callers can see stale data even after a write ACK succeeded.
 
-### 3.2. Timeout sau khi gửi không đồng nghĩa rollback
+### 3.2. A Post-Send Timeout Does Not Mean Rollback
 
 ~~~text
 Java sends write
-  -> DB commits (hoặc một phần replicas áp)
+  -> DB commits (or partial replicas apply)
   -> ACK lost on network
   -> Java receives timeout
 ~~~
 
-Application **không biết chắc** commit đã diễn ra hay chưa. Retry bằng ID mới có thể tạo duplicate Order; retry counter increment có thể cộng hai lần. Cần stable idempotency key, conditional write hoặc readback theo consistency phù hợp. Đây là một trade-off correctness độc lập với mục tiêu throughput.
+The application **cannot know for certain** whether the commit occurred. Retrying with a new ID can create duplicate Orders; retrying a counter increment can double-count. Use stable idempotency keys, conditional writes, or consistent readbacks. This is a correctness trade-off independent of throughput goals.
 
-## 4. Chi phí chỉ mục: một lần cập nhật dữ liệu có thể là nhiều cập nhật cấu trúc
+## 4. Index Costs: One Data Update Can Mean Multiple Structure Updates
 
-Một index giúp đọc nhanh nhưng thường làm ghi tốn thêm CPU, storage I/O, bộ nhớ và đôi khi coordination. Mỗi insert/delete của record có thể làm thay đổi nhiều index entries; update chỉ tác động đến index chứa những field/key liên quan, nhưng cũng có thể ảnh hưởng identity/location hoặc engine-specific structures.
+An index speeds up reads while typically adding CPU, storage I/O, memory, and sometimes coordination to writes. Every record insert/delete can update multiple index entries; updates affect indexes containing modified fields/keys, and can also alter identity/location or engine-specific structures.
 
 ~~~text
 Order insert
@@ -164,133 +164,133 @@ Order insert
    +-> transaction log / durable log
 ~~~
 
-Index duy nhất còn yêu cầu kiểm tra/ràng buộc uniqueness ở mức engine, có thể tạo contention/hot key nếu nhiều writers cùng giá trị hoặc cùng vùng index.
+Unique indexes also enforce engine-level uniqueness checks, which can cause contention or hot keys when concurrent writers collide on values or index ranges.
 
-### 4.1. Primary key và secondary index
+### 4.1. Primary Keys and Secondary Indexes
 
-- **Primary key/index:** thường thiết yếu để định danh/truy cập record; chi phí không dễ xóa nếu vẫn cần correctness.
-- **Secondary index:** tăng access paths nhưng có chi phí duy trì khi ghi.
-- **Unique index/constraint:** giúp bảo vệ invariant; loại bỏ để tăng write TPS có thể làm mất correctness.
-- **Composite index:** giúp một nhóm query filters/sort nếu đúng thứ tự key, nhưng update field liên quan tăng maintenance.
-- **TTL/expiration index:** có background expiration/deletion cost; không chỉ thêm một index entry miễn phí.
-- **Multikey/array index:** một document/row có thể tạo nhiều index entries theo cardinality của array.
-- **Text/full-text/inverted index:** cần tokenization/analysis và segment/index maintenance khác B-tree truyền thống.
+- **Primary key/index:** usually essential for identifying/accessing records; cannot easily be removed while keeping correctness.
+- **Secondary index:** widens access paths at the cost of write maintenance.
+- **Unique index/constraint:** enforces invariants; dropping it for write TPS can break correctness.
+- **Composite index:** accelerates matching filter/sort prefixes, yet updating any included field adds maintenance.
+- **TTL/expiration index:** incurs background expiration/deletion overhead; never free.
+- **Multikey/array index:** one document/row can emit multiple index entries proportional to array length.
+- **Text/full-text/inverted index:** requires tokenization/analysis and segment maintenance distinct from B-trees.
 
-### 4.2. Chỉ mục có “giá” theo workload, không chỉ số lượng
+### 4.2. Index Cost Depends on Workload, Not Just Count
 
-Một index trên field hiếm đổi có thể ít tốn chi phí update hơn index trên <code>status</code> đổi liên tục. Một unique index hỗ trợ idempotency có thể đáng giá hơn nhiều so với throughput đạt được nếu xóa nó. Cần đặt câu hỏi:
+An index on a rarely modified field costs less to update than an index on a frequently changing <code>status</code>. A unique index enforcing idempotency may be far more valuable than the extra TPS gained by deleting it. Ask:
 
-1. Query nào cần index này và tần suất/p99 ra sao?
-2. Có index nào trùng leading fields hoặc ít được dùng không?
-3. Field nào thay đổi trong mỗi write?
-4. Một record có bao nhiêu index entries? Có array fan-out không?
-5. Index có hot spot vì key tăng tuần tự hoặc distribution lệch không?
-6. Index chiếm bao nhiêu RAM/disk?
-7. Phải chấp nhận bao nhiêu write overhead để giữ correctness?
-8. Nếu bỏ index thì read amplification/scan và storage costs tăng bao nhiêu?
+1. Which queries need this index, and at what frequency and p99?
+2. Are there indexes with overlapping leading fields or near-zero usage?
+3. Which fields change on each write?
+4. How many index entries does one record generate? Is there array fan-out?
+5. Does the index create hotspots from sequential keys or skewed distributions?
+6. How much RAM and disk does the index consume?
+7. How much write overhead is acceptable to preserve correctness?
+8. If dropped, how much would read amplification, scans, and storage costs jump?
 
-### 4.3. Chi phí tạo index khi dữ liệu đã lớn
+### 4.3. Cost of Building Indexes on Existing Large Datasets
 
-Bên cạnh **steady-state index maintenance**, lúc build/rebuild một index mới có thể có:
+Beyond **steady-state index maintenance**, building or rebuilding an index incurs:
 
-- Full scan hoặc index build work.
-- CPU để tính keys, sắp xếp/merge.
-- Temporary storage/memory.
-- Tăng I/O cạnh tranh với online writes.
-- Các giai đoạn blocking/locking/visibility thay đổi theo engine/version.
-- Backfill và replication lag nếu rollout không có kế hoạch.
+- Full scans or index build work.
+- CPU for key extraction, sorting, and merging.
+- Temporary storage and memory.
+- Extra I/O competing with online writes.
+- Blocking, locking, or visibility phases varying by engine/version.
+- Backfill and replication lag if rolled out without planning.
 
-Không lấy throughput ổn định trước index build để suy cluster đủ capacity trong giờ rebuild. Hãy quan sát index build progress, latency, disk headroom và failover risk.
+Never assume steady-state throughput before an index build proves the cluster has enough headroom during a rebuild. Monitor build progress, latency, disk headroom, and failover risk.
 
-## 5. B-tree, LSM, inverted index và graph index có đường ghi khác nhau
+## 5. B-Trees, LSM-Trees, Inverted Indexes, and Graph Indexes Have Different Write Paths
 
-### 5.1. B-tree/B+tree và biến thể
+### 5.1. B-Tree/B+Tree and Variants
 
-Một index kiểu cây thường cần duy trì cấu trúc có thứ tự. Update có thể dẫn đến page modification, write-ahead logging, page split và cache churn tùy storage engine. **Ngẫu nhiên hay tăng tuần tự** của key ảnh hưởng locality và contention, nhưng không có kết luận chung “UUID nhanh hơn sequence” cho mọi backend.
+Tree indexes maintain ordered structures. Updates can trigger page modifications, write-ahead logging, page splits, and cache churn depending on the storage engine. **Random versus sequential** keys affect locality and contention, yet there is no universal rule that "UUIDs always beat sequences" across all backends.
 
-### 5.2. LSM-tree
+### 5.2. LSM-Tree
 
-Nhiều hệ wide-column/LSM nhận writes vào memtable và log, sau đó flush SSTables và compact các files nền. Lợi thế là ghi tuần tự/amortized có thể rất nhanh; đổi lại:
+Many wide-column/LSM engines absorb writes into a memtable and commit log, later flushing immutable SSTables and compacting them in the background. Sequential/amortized ingest can be very fast, in exchange for:
 
-- Compaction rewrite dữ liệu theo thời gian.
-- Tombstones/deletions cần xử lý qua compaction.
-- Read amplification có thể tăng nếu quá nhiều SSTables.
-- Disk space tạm và I/O background cần headroom.
-- Ghi nhanh trong vài phút chưa chứng minh bền vững khi compaction debt tích lũy.
+- Compaction rewriting data over time.
+- Tombstones/deletions waiting on compaction for cleanup.
+- Read amplification rising if too many SSTables accumulate.
+- Extra temporary disk space and background I/O headroom needed.
+- Fast writes over a few minutes failing to prove sustainability once compaction debt builds.
 
-### 5.3. Inverted/search index
+### 5.3. Inverted/Search Indexes
 
-Search indexing có thể phân tích text, ghi segment và merge segments. Một refresh giúp query thấy document sớm hơn nhưng có thể tăng overhead nếu làm quá dày; translog/durable commit semantics khác refresh/flush. Không dùng “search visible” thay thế “durable write” khi đo.
+Search indexing analyzes text, writes segments, and merges segments. A refresh makes new documents searchable sooner yet increases overhead if run too frequently; translog/durable commit semantics differ from refresh/flush. Never equate "search visible" with "durable write" in measurements.
 
-### 5.4. Graph index và constraints
+### 5.4. Graph Indexes and Constraints
 
-Neo4j indexes/constraints giúp tìm node khởi đầu và đảm bảo uniqueness, nhưng việc tạo/xóa node, label hoặc thuộc tính có chỉ mục có thể tăng write work; quan hệ graph còn có chi phí duy trì adjacency/record structures. Không mặc định một Cypher MERGE sẽ nhanh nếu không có index/constraint phù hợp hoặc nếu match fan-out lớn.
+Neo4j indexes and constraints speed up start-node lookups and enforce uniqueness, yet adding/removing nodes, labels, or indexed properties increases write work; graph relationships also maintain adjacency/record structures. Never assume a Cypher `MERGE` is fast without supporting indexes/constraints or if `MATCH` fan-out is large.
 
-### 5.5. Đo chi phí chuyển dịch
+### 5.5. Measuring Shifted Costs
 
-Khi giảm số indexes, có thể tăng query latency và phải bù bằng cache/materialized view. Nếu materialized view được cập nhật đồng bộ hoặc async, công việc ghi có thể chỉ **chuyển sang nơi khác** chứ không biến mất. Đánh giá tổng chi phí read+write+storage+operability trên hệ thống, không chỉ một nút.
+Dropping indexes can slow queries enough to force adding caches or materialized views. If materialized views update synchronously or asynchronously, write work may simply **move elsewhere** rather than vanish. Evaluate total read+write+storage+operational cost across the system, not a single metric.
 
-## 6. Nhân bản: tăng độ sẵn sàng nhưng tạo network, CPU và I/O bổ sung
+## 6. Replication: Higher Availability at Extra Network, CPU, and I/O Cost
 
-Replication giúp giảm rủi ro khi một node lỗi và phục vụ một số read patterns, nhưng cũng:
+Replication reduces single-node failure risk and supports certain read patterns, yet also:
 
-- Gửi log/data qua network.
-- Tạo remote writes, indexing, fsync/compaction ở replicas.
-- Tiêu thụ thêm storage và backup capacity.
-- Cần quản lý lag, catching-up và membership changes.
-- Có thể tăng latency ACK nếu client chờ nhiều replica hoặc quorum.
-- Có thể tăng contention và write throughput bottleneck tại coordinator/leader.
-- Tạo giai đoạn recovery/repair/rebalance nặng khi replica bị hỏng hoặc cluster scale.
+- Sends logs/data across the network.
+- Triggers remote writes, indexing, and fsync/compaction on replicas.
+- Consumes extra storage and backup capacity.
+- Requires managing lag, catch-up, and membership changes.
+- Can raise ACK latency when clients wait for multiple replicas or quorum.
+- Can increase contention and write bottlenecks at leaders/coordinators.
+- Causes heavy recovery, repair, or rebalance work when replicas fail or clusters scale.
 
-### 6.1. Replication factor là hệ số **logical copies**, không phải phép tính ACK latency
+### 6.1. Replication Factor Counts **Logical Copies**, Not ACK Latency
 
-Với RF=3, có ba bản sao dữ liệu theo topology, nhưng không thể suy mỗi lệnh ghi chậm gấp ba. Replicas có thể làm việc song song, mạng/cache/write batching khác nhau, và ACK policy không nhất thiết đợi cả ba. Ngược lại, throughput bền vững có thể giảm đáng kể nếu network/disk/CPU thiếu headroom.
+With RF=3, three copies exist per topology, yet writes are not automatically three times slower. Replicas can work in parallel, networks/caches/batching vary, and ACK policies need not wait for all three. Conversely, sustainable throughput can drop sharply if network, disk, or CPU lacks headroom.
 
-### 6.2. RF và consistency level là hai nút chỉnh riêng
+### 6.2. RF and Consistency Level Are Separate Knobs
 
-RF nói dữ liệu nên có bao nhiêu bản sao; consistency/write concern nói cần **bao nhiêu và loại acknowledgment nào** trước khi trả thành công. Một hệ có RF=3 nhưng ACK theo một replica và một hệ ACK theo majority có failure semantics rất khác.
+RF defines how many copies should exist; consistency/write concern defines **how many and what kind of acknowledgments** are required before reporting success. RF=3 with single-replica ACK vs majority ACK has very different failure semantics.
 
-### 6.3. Lag và recovery backlog
+### 6.3. Lag and Recovery Backlog
 
-Một replica chậm có thể đang tích lũy apply backlog. Nếu chỉ benchmark primary throughput và không đo lag, hệ có thể trông nhanh cho đến khi failover buộc sử dụng replica cũ. Capacity planning cần test steady state, catch-up và khi node bị cô lập rồi trở lại.
+A slow replica can accumulate an apply backlog. Benchmarking only primary throughput without measuring lag can make a system look fast right up until failover forces promoting an out-of-date replica. Capacity planning must test steady state, catch-up, and node isolation/recovery.
 
-### 6.4. Multi-region replication
+### 6.4. Multi-Region Replication
 
-Khoảng cách giữa regions, network RTT, egress cost, conflict resolution và consistency thường làm trade-off mạnh hơn. Đồng bộ xuyên vùng theo quorum/consensus có thể tăng write latency đáng kể; bất đồng bộ giúp ACK nhanh hơn nhưng cần RPO và conflict/reconciliation policy rõ. Không có “replication miễn phí” chỉ vì cloud service cung cấp managed replication.
+Cross-region distance, network RTT, egress costs, conflict resolution, and consistency sharpen trade-offs. Synchronous cross-region quorum/consensus increases write latency substantially; asynchronous propagation gives faster ACKs while requiring explicit RPO and conflict/reconciliation policies. There is no "free replication" just because a cloud provider manages it.
 
-## 7. Độ bền dữ liệu: write-ahead log, journal, snapshot và ACK
+## 7. Data Durability: Write-Ahead Logs, Journals, Snapshots, and ACKs
 
-**Durability** là cam kết về việc dữ liệu đã được ghi sẽ còn sau một phạm vi lỗi đã định. Câu hỏi phải kèm failure model: process restart, node crash, mất điện một node, mất ổ đĩa, mất cả availability zone hay thảm họa toàn region?
+**Durability** is a promise that written data survives a defined failure model. Every claim must specify the failure model: process restart, node crash, single-node power loss, disk failure, availability zone loss, or full-region disaster?
 
-### 7.1. Log và flush
+### 7.1. Logs and Flushes
 
-Nhiều engines ghi log trước hoặc cùng việc cập nhật state. Việc lệnh ghi xuất hiện trong memory buffer/page cache **khác** việc bytes đã được sync tới storage với bảo đảm mong muốn. <code>fsync</code>/group commit, ổ đĩa có cache được bảo vệ, file system và engine settings ảnh hưởng độ bền sau power loss.
+Many engines append to a log before or alongside updating in-memory state. Writing to memory buffers or the OS page cache **differs** from bytes synced to storage with intended guarantees. `fsync`/group commit, battery-backed disk caches, filesystems, and engine settings govern survival after power loss.
 
-Không suy “fsync=true là bất khả mất dữ liệu” vì còn lỗi hardware, multi-node quorum, bugs, sai cấu hình, accidental deletion và disaster recovery.
+Never assume "`fsync=true` makes data loss impossible"—hardware faults, multi-node quorums, software bugs, misconfigurations, accidental deletes, and regional disasters still exist.
 
-### 7.2. Group commit
+### 7.2. Group Commit
 
-Thay vì fsync riêng mỗi mutation, một engine có thể gộp nhiều log entries và sync thành nhóm. Group commit tiết kiệm chi phí flush, nhưng làm latency chịu ảnh hưởng arrival rate và scheduling. Benchmark với batch lớn có thể cho throughput cao nhưng p99 cho single-item write vẫn không đạt SLO.
+Instead of fsyncing every mutation individually, an engine can group log entries into a shared sync. Group commit amortizes flush overhead, yet ties latency to arrival rates and scheduling. Large-batch benchmarks can achieve high throughput while single-item write p99 still misses SLOs.
 
-### 7.3. Snapshot khác log replay
+### 7.3. Snapshots Differ from Log Replay
 
-- **Snapshot/checkpoint:** chụp trạng thái tại một mốc, khôi phục nhanh hơn hoặc phục vụ backup.
-- **Append-only/transaction log:** ghi thay đổi và có thể replay.
-- **Replication:** bản sao chạy song song; có thể nhân bản cả lỗi/xóa nhầm.
-- **Backup/PITR:** cung cấp bản hồi phục độc lập theo retention và policy.
+- **Snapshot/checkpoint:** captures state at a point in time for faster recovery or backups.
+- **Append-only/transaction log:** records mutations for replay.
+- **Replication:** live copies running alongside primary; also replicates bugs and accidental deletes.
+- **Backup/PITR:** provides independent recovery copies per retention policy.
 
-Replica **không thay thế backup**. Delete nhầm có thể được replicate rất nhanh; chỉ backup/snapshot với kiểm thử restore mới đáp ứng nhiều recovery scenarios.
+Replicas **do not replace backups**. Accidental deletes replicate rapidly; only independent backups/snapshots with tested restores cover many recovery scenarios.
 
-### 7.4. RPO và RTO
+### 7.4. RPO and RTO
 
-- **RPO (Recovery Point Objective):** khối lượng dữ liệu tối đa chấp nhận mất, thường biểu diễn bằng thời gian hoặc số operations.
-- **RTO (Recovery Time Objective):** thời gian tối đa để khôi phục dịch vụ về trạng thái chấp nhận được.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss, measured in time or operations.
+- **RTO (Recovery Time Objective):** maximum acceptable time to restore service to an acceptable state.
 
-Một hệ chấp nhận mất vài giây cache có thể chọn chính sách khác hệ xử lý tiền/đơn hàng cần postcondition bền. RPO=0 trong một failure model cụ thể phải được giải thích bằng thiết kế và kiểm thử; không quảng cáo “RPO 0” cho mọi loại thảm họa chỉ vì dùng majority/quorum.
+A system tolerating a few seconds of cache loss picks different policies from an order/payment system needing durable postconditions. `RPO=0` within a specific failure model must be backed by design and testing; never advertise "RPO 0" against every disaster merely because majority/quorum is enabled.
 
-### 7.5. Độ bền không đồng nghĩa nhìn thấy tức thời
+### 7.5. Durability Does Not Imply Immediate Visibility
 
-Một write có thể đã được journaled/replicated nhưng đọc qua index, cache, follower hoặc projection khác vẫn trả dữ liệu cũ. Vì thế cần phân biệt:
+A write can be journaled/replicated while reads via an index, cache, follower, or projection still return old values. Distinguish:
 
 ~~~text
 ACKNOWLEDGED
@@ -300,26 +300,26 @@ VISIBLE through a declared read path
 BACKED UP / RECOVERABLE from independent copy
 ~~~
 
-Mỗi trạng thái có phép đo và bằng chứng khác nhau.
+Each state has its own measurement and proof.
 
-## 8. Ma trận acknowledgment, durability và khả năng mất dữ liệu
+## 8. Matrix of Acknowledgments, Durability, and Data-Loss Exposure
 
-Một API hoặc driver có thể trả “thành công” theo nhiều ngưỡng. Bảng dưới chỉ nêu **nguyên tắc**, không thay tài liệu bảo đảm cụ thể của một backend/version.
+An API or driver can report "success" at various thresholds. The table below outlines **principles**, not a substitute for product-specific version documentation.
 
-| Chính sách ghi khái niệm | Chờ gì trước ACK? | Thường lợi về | Rủi ro phải xét |
+| Conceptual write policy | What is awaited before ACK? | Typical advantage | Risks to weigh |
 |---|---|---|---|
-| Local memory accepted | Một node nhận vào memory | Latency thấp | Mất khi process/node crash |
-| Local log accepted | Một node nhận/ghi log, chưa chắc sync theo yêu cầu | Throughput | Power-loss window |
-| Local durable | Durable sync theo policy ở một node | Độ bền một node | Node/disk loss, failover rollback |
-| One replica acknowledged | Một replica đáp ứng operation | Latency, availability | Bản sao khác chưa bắt kịp |
-| Majority/quorum acknowledged | Đạt threshold replica/consensus | Rủi ro failover thấp hơn trong failure model | Thêm coordination/latency, replica lag |
-| All replicas acknowledged | Đợi mọi replica được yêu cầu | Giảm lag theo threshold đó | Slowest replica ảnh hưởng p99/availability |
-| Multi-region synchronous | Chờ nhiều vùng | RPO trong phạm vi thiết kế | Wide-area RTT, failures/partitions |
-| Asynchronous replica propagation | ACK trước khi mọi replica nhận | Write latency | Cross-region or follower data lag |
+| Local memory accepted | One node accepts into memory | Low latency | Lost on process/node crash |
+| Local log accepted | One node logs without guaranteed sync | Throughput | Power-loss window |
+| Local durable | Durable sync per policy on one node | Single-node durability | Node/disk loss, failover rollback |
+| One replica acknowledged | One replica confirms operation | Latency, availability | Other replicas may lag |
+| Majority/quorum acknowledged | Reaches replica/consensus threshold | Lower failover loss within failure model | Extra coordination/latency, replica lag |
+| All replicas acknowledged | Waits for every required replica | Cuts lag per threshold | Slowest replica hurts p99/availability |
+| Multi-region synchronous | Waits across multiple regions | RPO within designed scope | Wide-area RTT, partitions/failures |
+| Asynchronous replica propagation | ACKs before all replicas receive | Write latency | Cross-region or follower lag |
 
-Đừng suy một write ACK từ majority **luôn** an toàn trước mọi thảm họa: nó còn phụ thuộc durable logging của replicas, loại sự cố, topology, failover và cấu hình. Ngược lại, không thể đánh giá quorums “quá chậm” nếu business không chấp nhận mất đơn hàng.
+Never assume a majority ACK is **always** safe against every failure: it still depends on replica durable logging, failure modes, topology, failover mechanics, and configuration. Conversely, never dismiss quorums as "too slow" if the business cannot tolerate losing committed orders.
 
-### 8.1. Tình huống ACK mất trên đường về
+### 8.1. Lost ACK on the Return Path
 
 ~~~mermaid
 sequenceDiagram
@@ -334,55 +334,55 @@ sequenceDiagram
     App->>App: Resolve as already applied
 ~~~
 
-Nếu lệnh là <code>INCR</code> hoặc update tăng số dư không có operation ID, đọc lại giá trị tổng không chứng minh chính lần ghi nào đã áp dụng. Cần mô hình idempotent command/event log hoặc conditional write. Một phản hồi lỗi do timeout không biến remote mutation thành rollback.
+If the operation is `INCR` or a balance increment lacking an operation ID, reading the total back does not prove which specific write applied. Use idempotent command/event logs or conditional writes. A timeout exception never turns a remote commit into a rollback.
 
-### 8.2. Những câu hỏi cần ghi trong SLO
+### 8.2. Questions to Capture in the SLO
 
-- ACK cam kết mức write concern/consistency nào?
-- Replicas được đếm đã sync durable log chưa?
-- Sau primary failover, những writes nào có thể bị rollback?
-- Read-after-write qua endpoint nào cần thấy dữ liệu?
-- Thời gian chậm nhất cho 99,9% writes có bao gồm quorum?
-- Nếu một AZ/region down, hệ ưu tiên availability hay ngừng nhận writes?
-- Backup và restore có bảo đảm RPO/RTO nào đã được diễn tập?
-- Unknown outcomes và retry có được xử lý idempotently không?
+- Which write concern/consistency level does an ACK promise?
+- Have counted replicas synced their durable logs?
+- After primary failover, which writes could roll back?
+- Which read endpoints must reflect read-after-write immediately?
+- Does the slowest 0.1% write budget include quorum coordination?
+- If an AZ/region fails, does the system prioritize availability or halt writes?
+- What RPO/RTO have backups and restore drills proven?
+- Are unknown outcomes and retries handled idempotently?
 
-## 9. Không thể tối ưu chỉ một số đo “writes per second”
+## 9. You Cannot Optimize by "Writes per Second" Alone
 
-Giả sử một benchmark chạy 60 giây báo:
+Suppose a 60-second benchmark reports:
 
 ~~~text
 Config A (weaker acknowledgment):
-  18.000 writes/s
+  18,000 writes/s
   p99 latency = 45 ms
   replica lag = 90 seconds
 
 Config B (stronger acknowledgment):
-  11.000 writes/s
+  11,000 writes/s
   p99 latency = 95 ms
   replica lag = < 2 seconds during this run
 ~~~
 
-Đây là **các số liệu giả định** để luyện đọc kết quả, không phải benchmark của MongoDB hay Cassandra. Config A nhanh hơn ở client nhưng có thể để lại backlog và rủi ro khi failover; config B có thể phù hợp hơn với Order Service có RPO nghiêm ngặt.
+These are **hypothetical numbers** to practice reading trade-offs, not MongoDB or Cassandra benchmarks. Config A looks faster at the client yet leaves growing backlog and failover risk; Config B likely fits an Order Service with a strict RPO.
 
-Cần đo ở **cùng workload, topology, hardware, data volume, active indexes, record sizes, rate limit và consistency requirements**. Nếu thay index count và write concern cùng lúc, không biết yếu tố nào gây biến động.
+Measure under **identical workloads, topologies, hardware, data volumes, active indexes, record sizes, rate limits, and consistency requirements**. Changing index count and write concern together makes it impossible to attribute the effect.
 
-### 9.1. Throughput đã ACK không đồng nghĩa throughput đã ổn định
+### 9.1. ACKed Throughput Is Not Sustainable Throughput
 
-Một LSM engine có thể nhận writes nhanh nhờ memtable trong thời gian ngắn rồi giảm tốc khi compaction debt tăng. Một async replica có thể chấp nhận leader writes nhanh nhưng backlog tiếp tục lớn. Muốn gọi throughput **sustained**, phải quan sát đủ lâu đến khi flush/compaction/replica lag và memory đạt trạng thái tương đối ổn định.
+An LSM engine can accept writes quickly into memtables for a short burst and then stall once compaction debt mounts. An async replica setup can accept leader writes rapidly while apply backlogs swell. To claim **sustained** throughput, run long enough for flushes, compaction, replica lag, and memory to reach a stable regime.
 
-### 9.2. Đơn vị đo phải đúng
+### 9.2. Use Accurate Measurement Units
 
-- **Logical orders/s**: số orders mới đạt postcondition, distinct IDs.
-- **DB operations/s**: số insert/update/delete commands, có thể nhiều cho một order.
-- **Attempt/s**: gồm retries.
-- **Document/row mutation/s**: có thể nhiều rows trên một order.
-- **MB/s network hoặc physical disk**: đo hạ tầng, không tự quy ra records/s.
-- **Acknowledged/s vs durably confirmed/s**: không đánh đồng khi có bất đồng bộ.
+- **Logical orders/s**: distinct new order IDs meeting postconditions.
+- **DB operations/s**: insert/update/delete commands, possibly multiple per order.
+- **Attempts/s**: including retries.
+- **Document/row mutations/s**: possibly multiple rows per order.
+- **Network or physical disk MB/s**: infrastructure load, not automatically convertible to records/s.
+- **Acknowledged/s vs durably confirmed/s**: never equate under async paths.
 
-Đếm retries như đơn hàng mới có thể khiến throughput trông tăng trong khi service đang mất hiệu quả.
+Counting retries as new orders inflates apparent throughput while service efficiency is actually dropping.
 
-### 9.3. Latency budget gồm nhiều tầng
+### 9.3. Multi-Layer Latency Budget
 
 ~~~text
 end-to-end write latency =
@@ -394,35 +394,35 @@ end-to-end write latency =
   + response decoding/handling
 ~~~
 
-Đây là decomposition để quan sát; nhiều thành phần có thể overlap nên **không** luôn cộng các histogram p99 đơn lẻ thành p99 end-to-end. Đo trực tiếp p99 request latency rồi dùng tracing để chẩn đoán.
+This decomposes latency for observation; stages can overlap, so **never** simply add isolated p99 histograms to get end-to-end p99. Measure end-to-end p99 directly and use tracing to diagnose contributors.
 
-## 10. MongoDB: chỉ mục, journal/oplog, replication và write concern
+## 10. MongoDB: Indexes, Journal/Oplog, Replication, and Write Concern
 
-MongoDB có document indexes, storage engine write paths và replica set. Một write có thể:
+MongoDB combines document indexes, storage engine write paths, and replica sets. A write can:
 
-- Tìm document/collection/shard cần cập nhật.
-- Áp thay đổi document và duy trì indexes liên quan.
-- Ghi các log/journal structures phục vụ recovery.
-- Đưa entry vào replication mechanism/oplog theo replica set behavior.
-- Chờ write concern được yêu cầu.
-- Phát change stream event và tạo thêm downstream work nếu ứng dụng có consumers.
+- Locate the target document/collection/shard.
+- Apply document updates and maintain affected indexes.
+- Record recovery journal/log structures.
+- Append an entry to the replication mechanism/oplog per replica set behavior.
+- Wait for the requested write concern.
+- Emit change-stream events and trigger downstream consumer work.
 
-Chi phí của secondary indexes tăng đặc biệt khi insert document hoặc update làm thay đổi indexed fields. Unique indexes bảo đảm invariant cần thiết nhưng có thể tăng contention trên keys nóng.
+Secondary index overhead increases particularly on document inserts or updates modifying indexed fields. Unique indexes protect invariants while potentially increasing contention on hot keys.
 
-### 10.1. Write concern w:1, majority và journaling
+### 10.1. Write Concern `w:1`, `majority`, and Journaling
 
-| Cấu hình khái niệm | Điều xác nhận | Điều không nên suy |
+| Conceptual setting | What it confirms | What not to assume |
 |---|---|---|
-| <code>w:1</code> | Primary xác nhận write theo cấu hình | Đã replicate majority hoặc bền qua failover |
-| <code>w:"majority"</code> | Write đạt majority acknowledgment theo replica set semantics | Mọi secondary đã cập nhật, mọi read path ngay lập tức thấy |
-| <code>j:true</code> | Có yêu cầu journal acknowledgment theo semantics/config của deployment | Đã có backup, an toàn mọi disaster |
-| <code>wtimeout</code> | Giới hạn thời gian chờ write concern | Operation đã rollback nếu timeout |
+| <code>w:1</code> | Primary acknowledged write per configuration | Replicated to majority or safe across failover |
+| <code>w:"majority"</code> | Write reached majority acknowledgment per replica set semantics | Every secondary updated, or every read path sees it instantly |
+| <code>j:true</code> | Requests journal acknowledgment per deployment semantics/config | Backed up or safe from all disasters |
+| <code>wtimeout</code> | Caps wait time for write concern | Operation rolled back on timeout |
 
-Tương tác giữa majority acknowledgment và journaling còn phụ thuộc cấu hình server/version, ví dụ behavior của <code>writeConcernMajorityJournalDefault</code>. Khi cần durability rõ ràng, kiểm tra server settings và ứng dụng thực sự gửi write concern nào; không áp một diễn giải cho mọi MongoDB deployment.
+Interaction between majority acknowledgment and journaling also depends on server settings/versions, such as `writeConcernMajorityJournalDefault`. When strict durability is required, inspect server configuration and the exact write concern sent by the app rather than assuming uniform behavior across all MongoDB deployments.
 
-### 10.2. MongoDB Java Driver: chỉ rõ contract cần thiết
+### 10.2. MongoDB Java Driver: Making Contracts Explicit
 
-Ví dụ với Java Sync Driver API tương thích:
+Example with a compatible Java Sync Driver API:
 
 ~~~java
 import com.mongodb.WriteConcern;
@@ -445,11 +445,11 @@ Document order = new Document("_id", "tenant-a:order-7001")
 durableOrders.insertOne(order);
 ~~~
 
-Đây là minh họa để **nêu rõ ý định ghi cần majority + journal acknowledgment**; API không tự đảm bảo business logic đúng hoặc failover không mất dữ liệu trong mọi failure model. Phải đo latency theo topology và kiểm tra server đáp ứng write concern đã chọn. Không dùng <code>WriteConcern.UNACKNOWLEDGED</code> để tối ưu Orders cần chứng minh postcondition thành công.
+This illustrates **explicitly declaring majority + journal acknowledgment intent**; the API alone does not guarantee bug-free business logic or zero data loss under every failure model. Measure latency for your topology and verify the server honors the chosen write concern. Never use `WriteConcern.UNACKNOWLEDGED` to speed up Orders requiring confirmed postconditions.
 
-### 10.3. Một index được thêm sẽ ảnh hưởng những operations nào?
+### 10.3. Which Operations Does an Added Index Affect?
 
-Giả sử collection Order có:
+Suppose the Order collection has:
 
 ~~~text
 Index PK: _id
@@ -458,30 +458,30 @@ Index B: (tenantId, status, createdAt)
 Index C: unique (tenantId, orderId)
 ~~~
 
-- **Insert:** thường tạo entries ở các indexes có liên quan.
-- **Update status:** index B có thể cần update vì indexed key đổi; A/C có thể không đổi nếu indexed fields giữ nguyên.
-- **Update description không indexed:** không nhất thiết phải sửa mọi secondary index entry nhưng document/storage/log work vẫn có.
-- **Delete:** loại document và index entries liên quan.
-- **Insert cùng unique business key:** cần kiểm tra uniqueness; duplicate retry có thể là already-applied hoặc conflict, phải readback payload/version.
+- **Insert:** normally adds entries across the relevant indexes.
+- **Update status:** Index B updates because an indexed key changed; A/C may stay untouched if their indexed fields did not change.
+- **Update unindexed description:** avoids rewriting every secondary index entry while still incurring document, storage, and log work.
+- **Delete:** removes the document and associated index entries.
+- **Insert with unique business key:** checks uniqueness; a duplicate error on retry may mean already-applied or conflicting payload, requiring payload/version readback.
 
-Chi phí thực phụ thuộc WiredTiger layout, compression, hot pages, shard topology, index selectivity và phiên bản. Không xây cost model “mỗi index luôn thêm 1 network request”.
+Actual costs depend on WiredTiger layout, compression, hot pages, shard topology, index selectivity, and server version. Never use a simplistic "each index adds 1 network call" cost model.
 
-### 10.4. Compound index vừa tăng giá ghi vừa giảm giá đọc
+### 10.4. Compound Indexes Raise Write Cost While Cutting Read Cost
 
-Một compound index đúng có thể loại full collection scan ở API quan trọng. Bỏ index có thể làm p99 đọc tệ hơn rất nhiều, từ đó tăng tải toàn cluster. Tối ưu toàn hệ cần đo weighted read/write mix và business SLO, không cố đạt insert TPS cao nhất.
+A well-chosen compound index eliminates expensive full collection scans on critical APIs. Dropping it can spike read p99 and overload the whole cluster. System optimization evaluates the weighted read/write mix and business SLOs rather than chasing peak insert TPS.
 
-### 10.5. TTL và partial indexes
+### 10.5. TTL and Partial Indexes
 
-- **TTL indexes:** có background expiration/deletions; chi phí storage/CPU và các deletes cũng có thể replicate. TTL không là đồng hồ xóa chính xác tới mili giây.
-- **Partial indexes:** chỉ index documents thỏa filter; có thể giảm index entry count nếu access pattern phù hợp, nhưng semantics query/uniqueness phải được kiểm chứng.
-- **Multikey indexes:** arrays có thể tạo nhiều entries nên cardinality tăng.
-- **Hidden indexes / rollout techniques:** có thể giúp đánh giá khả năng bỏ index ở versions hỗ trợ, nhưng không tự loại chi phí maintain của một index còn tồn tại.
+- **TTL indexes:** run background expiration deletes; storage, CPU, and delete operations also replicate. TTL is not a millisecond-exact timer.
+- **Partial indexes:** index only documents matching a filter; can reduce index entries for suitable access patterns, though query/uniqueness semantics must be verified.
+- **Multikey indexes:** arrays emit multiple entries, increasing cardinality.
+- **Hidden indexes / rollout techniques:** test dropping an index where supported, without removing write maintenance while the hidden index still exists.
 
-### 10.6. Replica set, sharding và throughput
+### 10.6. Replica Sets, Sharding, and Throughput
 
-Một MongoDB replica set có primary cho writes thông thường; thêm secondaries không tự nhân write throughput của primary. Sharding có thể phân bố writes nếu shard key phù hợp, nhưng còn router, metadata, migration, hot shard và replication của mỗi shard. Một shard key tăng tuần tự có thể gây tập trung load; phải kiểm tra phân phối write theo shard, không chỉ mong “nhiều shards = nhiều TPS”.
+A MongoDB replica set uses one primary for standard writes; adding secondaries does not multiply primary write throughput. Sharding distributes writes with a good shard key, yet adds router, metadata, chunk migration, hot shard, and per-shard replication considerations. Monotonically increasing shard keys concentrate load; verify per-shard write distribution rather than assuming "more shards = linear TPS."
 
-### 10.7. Bulk writes và nhóm ACK
+### 10.7. Bulk Writes and Shared ACKs
 
 ~~~java
 import com.mongodb.client.model.BulkWriteOptions;
@@ -498,45 +498,45 @@ var result = durableOrders.bulkWrite(
     batch, new BulkWriteOptions().ordered(false));
 ~~~
 
-Các biến <code>doc1</code> và <code>doc2</code> là documents đã được chuẩn bị. Batching có thể giảm overhead nhưng **không xóa chi phí cập nhật indexes/replicas/journal**, và bulkWrite mặc định không đồng nghĩa một transaction all-or-nothing. Với ordered/unordered partial errors hoặc lost ACK, phải phân loại kết quả từng logical record.
+`doc1` and `doc2` are prepared documents. Batching amortizes overhead yet **does not eliminate index, replica, or journal update costs**, and `bulkWrite` is not an all-or-nothing transaction by default. On ordered/unordered partial errors or lost ACKs, classify outcomes per logical record.
 
-## 11. MongoDB: phương pháp thử tác động của indexes và write concern
+## 11. MongoDB: Method to Measure Index and Write Concern Impact
 
-Thiết kế một ma trận thí nghiệm nhỏ:
+Design a clean experiment matrix:
 
-| Thí nghiệm | Indexes phụ | Write concern | Dữ liệu |
+| Experiment | Secondary indexes | Write concern | Data |
 |---|---|---|---|
-| M1 | 0 | w:1 | cùng 1 triệu Orders |
-| M2 | 2 | w:1 | cùng dataset/key distribution |
-| M3 | 4 | w:1 | cùng dataset/key distribution |
-| M4 | 4 | majority | cùng dataset/key distribution |
-| M5 | 4 | majority + j:true | cùng dataset/key distribution |
+| M1 | 0 | w:1 | same 1M Orders |
+| M2 | 2 | w:1 | same dataset/key distribution |
+| M3 | 4 | w:1 | same dataset/key distribution |
+| M4 | 4 | majority | same dataset/key distribution |
+| M5 | 4 | majority + j:true | same dataset/key distribution |
 
-Không chuyển từ M3 sang M4 rồi kết luận “thêm index gây p99 gấp đôi”; lúc đó yếu tố đổi là write concern. Mỗi case có warmup, reset/snapshot phù hợp và lặp lại để tránh run order bias.
+Never jump directly from M3 to M4 and claim "adding indexes doubled p99" when write concern changed too. Give each case warm-up, consistent resets/snapshots, and repetitions to eliminate run-order bias.
 
-### 11.1. Chỉ số cần đo
+### 11.1. Metrics to Collect
 
-- Client acknowledged writes/s, success/error/unknown outcome.
-- p50, p95, p99 và timeout rate.
-- Server slow operations, index size, cache pressure.
-- Disk write bytes/s, IOPS, queue depth và journal pressure.
-- Oplog rate và secondary replication lag.
-- Number of open connections, pool acquisition wait.
-- CPU system/user, memory và GC phía Java.
-- Retry rate, duplicate-key outcomes và version conflicts.
-- Recovery behavior sau controlled primary failover.
+- Client acknowledged writes/s, broken down by success, error, and unknown outcome.
+- p50, p95, p99, and timeout rates.
+- Server slow operations, index sizes, cache pressure.
+- Disk write bytes/s, IOPS, queue depth, and journal pressure.
+- Oplog rate and secondary replication lag.
+- Open connections and pool acquisition wait times.
+- Java CPU system/user, memory, and GC.
+- Retry rates, duplicate-key errors, and version conflicts.
+- Recovery behavior after controlled primary failover.
 
-### 11.2. Rủi ro benchmarking với kết quả chỉ ACK
+### 11.2. Risk of Benchmarking ACK-Only Results
 
-Nếu chọn <code>w:1</code> và driver trả nhanh, đó là throughput ACK ở mức policy đó. Không so trực tiếp với <code>majority+j:true</code> rồi tuyên bố cấu hình sau “kém hiệu quả” khi hai cấu hình bảo vệ dữ liệu ở mức khác nhau. Phải đặt **RPO và chi phí rủi ro mất dữ liệu** bên cạnh throughput.
+Choosing `w:1` returns fast client ACKs under that policy. Never compare it directly against `majority+j:true` and call the latter "inefficient" when the two offer completely different data protection. Place **RPO and data-loss risk** right beside throughput.
 
-### 11.3. Kiểm tra recovery có kế hoạch
+### 11.3. Planned Recovery Verification
 
-Chỉ chạy failure injection trên test/staging cluster được cô lập. Tạo các writes với stable IDs, đếm những IDs được ACK theo từng concern, rồi thử node restart/failover có kiểm soát. Reconcile IDs/version sau recovery. Test một failure scenario không chứng minh mọi thảm họa; ghi rõ scope và environment.
+Run fault injection only on isolated test/staging clusters. Issue writes with stable IDs, count ACKs per concern, then execute a controlled node restart/failover. Reconcile IDs and versions after recovery. Testing one failure scenario does not prove resilience to all disasters; document scope and environment.
 
-## 12. Cassandra: commit log + memtable nhanh trước, compaction trả chi phí sau
+## 12. Cassandra: Fast Commit Log + Memtable First, Compaction Paid Later
 
-Cassandra dùng mô hình wide-column phân tán, thường nhận một mutation tại coordinator, chuyển tới replicas chịu trách nhiệm theo partition key. Tại replica, write path điển hình gồm **commit log** và **memtable**; về sau memtable được flush thành immutable SSTables và compaction hợp nhất/rewrite chúng.
+Cassandra uses a distributed wide-column model, normally receiving mutations at a coordinator and forwarding to replicas for the partition key. On each replica, the write path writes to the **commit log** and **memtable**; memtables later flush to immutable SSTables, which compaction merges/rewrites in the background.
 
 ~~~mermaid
 flowchart LR
@@ -550,39 +550,39 @@ flowchart LR
     S --> P["Compaction / tombstone cleanup"]
 ~~~
 
-Sơ đồ chỉ phóng to đường write ở Replica A; các replicas khác cũng có processing/storage riêng. Chính sách sync của commit log, replication, SSTable và compaction phụ thuộc cấu hình/version. Đừng xem ACK coordinator là bằng chứng mọi bytes đã được fsync trên mọi node.
+The diagram zooms into Replica A's write path; other replicas perform their own storage work. Commit log sync policies, replication, SSTable flushing, and compaction depend on configuration and version. Never treat a coordinator ACK as proof every byte was fsynced on every node.
 
-### 12.1. Vì sao write latency có thể tốt?
+### 12.1. Why Can Write Latency Look So Good?
 
-Append/seq-style log và memtable cho phép nhiều writes được nhận nhanh, tránh cập nhật ngẫu nhiên vào nhiều pages như một số cấu trúc khác. Nhưng disk/CPU chưa được miễn phí: flush, compaction, index builds, repair và replication vẫn cần tài nguyên.
+Append-only logs and memtables absorb writes quickly without random in-place page rewrites. Still, disk and CPU are never free: flushes, compaction, index builds, repairs, and replication all consume resources later.
 
-### 12.2. Compaction debt và write amplification
+### 12.2. Compaction Debt and Write Amplification
 
-Nếu ingest rate liên tục lớn hơn khả năng compaction:
+If ingest continuously outpaces compaction:
 
-- SSTables tích lũy.
-- Read amplification/tombstone scanning có thể tăng.
-- Disk usage và temporary compaction space tăng.
-- Latency và throughput cuối cùng có thể sụt.
-- Khi disk gần đầy, recovery/rebalance cũng nguy hiểm hơn.
+- SSTables accumulate.
+- Read amplification and tombstone scanning worsen.
+- Disk usage and temporary compaction space grow.
+- Latency and throughput eventually collapse.
+- Recovery and rebalancing grow riskier as disks fill.
 
-Benchmark 5 phút bỏ qua hậu quả này có thể gây kết luận sai. Đo compaction backlog/throughput, SSTable count, disk utilization, write timeouts và p99 trong run đủ dài.
+A 5-minute benchmark hides this completely. Track compaction backlog/throughput, SSTable counts, disk usage, write timeouts, and p99 over long runs.
 
-### 12.3. Secondary index, SAI và materialized views
+### 12.3. Secondary Indexes, SAI, and Materialized Views
 
-Cassandra có các lựa chọn indexing phụ tùy phiên bản/distribution, như Storage-Attached Indexing (SAI) ở những bản hỗ trợ và những dạng index khác. Chúng có chi phí indexing, RAM/disk và query behavior riêng. Không nói “Cassandra secondary index luôn tệ” hay “SAI miễn phí ghi”; chọn theo data model, partition distribution và workload.
+Cassandra offers secondary indexing options depending on version/distribution, such as Storage-Attached Indexing (SAI) in supporting releases. Each carries indexing, RAM/disk, and query trade-offs. Avoid blanket claims like "Cassandra secondary indexes are always bad" or "SAI has zero write cost"; evaluate per data model, partition distribution, and workload.
 
-**Materialized view** tự động duy trì một cách truy cập khác nhưng kéo theo write/consistency constraints theo engine/version. Khi một service tự duy trì thêm bảng <code>orders_by_customer</code>, việc đó cũng nhân logical mutations và đòi idempotency/reconciliation giữa tables.
+**Materialized views** automatically maintain another query path while bringing version-specific write/consistency constraints. Maintaining extra query tables like `orders_by_customer` manually in a service also multiplies logical mutations and demands idempotency/reconciliation across tables.
 
-### 12.4. Partition key quyết định phân bổ tải
+### 12.4. Partition Keys Govern Load Distribution
 
-Một tenantId làm partition key duy nhất cho hàng trăm triệu Orders có thể tạo partition/hotspot. Hãy xét bucketing theo time/customer, clustering keys và query access patterns. Tăng replication factor không tự làm writes trên một hot partition trở nên được phân bố đều.
+Using `tenantId` alone as the partition key for hundreds of millions of Orders creates hot/oversized partitions. Consider time/customer bucketing, clustering keys, and access patterns. Raising replication factor does not distribute writes evenly off a single hot partition.
 
-## 13. Cassandra: RF, consistency level, LWT và batch
+## 13. Cassandra: RF, Consistency Level, LWT, and Batches
 
-Với RF=3 trong một datacenter, consistency level <code>ONE</code> yêu cầu một replica acknowledgment theo semantics; <code>LOCAL_QUORUM</code> yêu cầu quorum ở datacenter local, thường là hai khi local RF=3. <code>ALL</code> yêu cầu nhiều hơn, có thể làm write latency/availability nhạy với replica chậm.
+With RF=3 in one datacenter, `ONE` requires one replica acknowledgment per semantics; `LOCAL_QUORUM` requires a local datacenter quorum—typically two replicas when local RF=3. `ALL` demands more, making write latency and availability sensitive to any slow replica.
 
-### 13.1. Java driver 4.x đặt consistency
+### 13.1. Setting Consistency in Java Driver 4.x
 
 ~~~java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -601,17 +601,17 @@ SimpleStatement statement = SimpleStatement.builder(
 cqlSession.execute(statement);
 ~~~
 
-Đây là CQL minh họa; bảng và partition/clustering key phải tồn tại trong schema. <code>LOCAL_QUORUM</code> ảnh hưởng số acknowledgments cần đợi, nhưng không tạo transaction nhiều partitions và không tự đảm bảo fsync trên từng replica trước ACK nếu commit log sync policy không như giả định.
+This is illustrative CQL; tables and keys must exist in the schema. `LOCAL_QUORUM` controls required replica acknowledgments, yet does not create multi-partition transactions and does not guarantee per-replica fsync before ACK unless commit-log sync policies are configured accordingly.
 
-### 13.2. Write latency không chỉ do CL
+### 13.2. Write Latency Depends on More Than Consistency Level
 
-Độ trễ còn phụ thuộc coordinator routing, network, replica load, commit log sync, memtable flush pressure, compaction, tombstones, batching và GC. Một replica nghẽn có thể làm p99 tăng đáng kể nếu consistency level chờ nó hoặc phần lớn replicas.
+Latency also depends on coordinator routing, network, replica load, commit-log sync, memtable flush pressure, compaction, tombstones, batching, and GC. One struggling replica can spike p99 whenever consistency waits on it or a majority.
 
-### 13.3. LWT/Paxos có thêm coordination
+### 13.3. LWT/Paxos Adds Coordination
 
-Cassandra Lightweight Transactions (ví dụ <code>IF NOT EXISTS</code> hoặc conditional update theo bản CQL hỗ trợ) cần coordination/consensus lớn hơn simple insert. Chúng hữu ích cho uniqueness/compare-and-set nhưng có chi phí throughput/latency; không tắt LWT để đạt benchmark nhanh nếu business cần chống duplicate orders. Một số phiên bản dùng protocol/optimization khác, không áp số round trips cố định cho mọi cluster.
+Cassandra Lightweight Transactions (`IF NOT EXISTS` or conditional updates where supported) require consensus coordination beyond simple inserts. They enforce uniqueness/compare-and-set at higher latency/lower throughput; never disable LWT just to inflate benchmarks if duplicate-order prevention depends on it. Protocols vary across versions, so do not assume a fixed round-trip count for every cluster.
 
-### 13.4. CQL BATCH không phải bulk throughput accelerator
+### 13.4. CQL `BATCH` Is Not a Bulk Throughput Accelerator
 
 ~~~cql
 BEGIN BATCH
@@ -620,84 +620,84 @@ BEGIN BATCH
 APPLY BATCH;
 ~~~
 
-Đây là **sơ đồ CQL**, dấu ba chấm không phải câu lệnh chạy trực tiếp. Logged batch có batch-log coordination và semantics của Cassandra, không tương đương một SQL transaction có isolation rộng. Batching hàng nghìn unrelated partitions để giảm RPC có thể làm coordinator quá tải; thường nên dùng asynchronous bounded writes với data model đúng thay vì một batch khổng lồ.
+This is a **CQL sketch**, not executable as written with ellipses. Logged batches incur batchlog coordination with Cassandra-specific semantics, distinct from broad SQL isolation transactions. Batching thousands of unrelated partitions to cut RPCs overloads coordinators; prefer bounded asynchronous writes on a sound data model instead of massive batches.
 
-### 13.5. Tombstones và TTL là chi phí ghi bị trì hoãn
+### 13.5. Tombstones and TTLs Are Deferred Write Costs
 
-Cassandra delete/TTL tạo tombstones cần được giữ/xử lý theo quy tắc consistency và compaction, không tự biến khỏi disk ngay khi caller nhận ACK. Một workload update/delete thường xuyên có thể trả giá lớn ở đọc và compaction sau đó. Đừng đo mỗi insert throughput mà không tính lifecycle xóa.
+Deletes and TTLs create tombstones that persist through consistency and compaction windows rather than vanishing on ACK. Update/delete-heavy workloads pay heavily in later reads and compaction. Never measure insert throughput alone while ignoring deletion lifecycles.
 
-### 13.6. Hinted handoff, repair và replication
+### 13.6. Hinted Handoff, Repairs, and Replication
 
-Khi replica chưa nhận write, cơ chế hinted handoff, repair và streaming giúp khôi phục tùy policy/retention, nhưng không thay consistency level và không đảm bảo mọi write có thể được khôi phục bất kể node down bao lâu. Đo pending hints, repair health và consistency anomalies khi thử failure scenarios.
+When a replica misses a write, hinted handoff, repairs, and streaming assist recovery per policy/retention, yet do not replace consistency levels and cannot recover missed writes regardless of outage duration. Track pending hints, repair health, and consistency anomalies under fault tests.
 
-## 14. Redis: memory writes, AOF, RDB, replication và chi phí fsync
+## 14. Redis: Memory Writes, AOF, RDB, Replication, and fsync Costs
 
-Redis nổi tiếng vì tốc độ thao tác trên memory. Tuy nhiên một write <code>SET</code> hoặc <code>INCR</code> phải được đánh giá theo **persistence configuration** và replication topology, không chỉ nhìn throughput lệnh trong memory.
+Redis is famous for in-memory speed. Yet writes like `SET` or `INCR` must be judged by **persistence configuration** and replication topology, not raw in-memory command throughput alone.
 
-### 14.1. RDB snapshots
+### 14.1. RDB Snapshots
 
-RDB tạo ảnh chụp dữ liệu tại một thời điểm. Nếu Redis process hoặc host mất trước snapshot tiếp theo, các writes sau mốc snapshot có thể không được khôi phục từ RDB. Fork/COW memory, disk I/O và lịch snapshot có chi phí vận hành; tần suất snapshots cao tăng công việc ghi nền.
+RDB captures point-in-time snapshots. If the Redis process or host crashes before the next snapshot, writes since the last snapshot cannot be recovered from RDB. Fork/copy-on-write (COW) memory, disk I/O, and snapshot cadence carry operational cost; frequent snapshots add background write load.
 
-### 14.2. AOF: append-only file
+### 14.2. AOF: Append-Only File
 
-AOF ghi lại các operations để khôi phục. Các chế độ <code>appendfsync</code> thường được phân biệt như:
+AOF logs mutations for recovery. `appendfsync` modes are commonly contrasted as:
 
-| Policy khái niệm | Trade-off chính |
+| Conceptual policy | Main trade-off |
 |---|---|
-| <code>always</code> | Fsync thường xuyên hơn, overhead/latency cao hơn; durability tốt hơn trong scope |
-| <code>everysec</code> | Cân bằng giữa throughput và khả năng mất dữ liệu gần thời điểm crash |
-| <code>no</code> | Phụ thuộc nhiều hơn vào OS flush, ít control hơn về crash window |
+| `always` | More frequent fsyncs, higher overhead/latency; stronger durability within scope |
+| `everysec` | Balances throughput against potential data loss near a crash |
+| `no` | Relies mostly on OS flushing, less control over crash loss window |
 
-Chi tiết và khả năng hỗ trợ các chế độ phụ thuộc Redis version/storage. Không suy <code>everysec</code> bảo đảm mất tối đa chính xác một giây trong mọi sự cố; scheduling và storage behavior có thể thay đổi.
+Exact behavior and support vary by Redis version and storage. Never assume `everysec` strictly bounds data loss to one second in every failure; OS scheduling and storage behavior vary.
 
-### 14.3. AOF rewrite
+### 14.3. AOF Rewrite
 
-Khi AOF dài, Redis có thể rewrite để giảm file size. Quá trình này tiêu thụ CPU, I/O và có thể tăng bộ nhớ cần thiết do fork/COW. Benchmark nhanh khi AOF rỗng chưa phản ánh sustained throughput lúc rewrite và RDB snapshot cùng diễn ra.
+As AOF grows, Redis rewrites it to compact file size, consuming CPU, I/O, and extra memory via fork/COW. Short benchmarks on an empty AOF miss sustained throughput during concurrent AOF rewrites and RDB snapshots.
 
-### 14.4. Replication thường bất đồng bộ
+### 14.4. Replication Is Normally Asynchronous
 
-Redis primary có thể ACK một write trước khi replica nhận và lưu bền nó. Trong failover, có thể có dữ liệu mới nhất chưa đến replica được promoted. Dùng Redis làm cache có thể chấp nhận mất dữ liệu cache; nếu Redis là source-of-truth, cần persistence/replication/recovery policy phù hợp và cân nhắc các bảo đảm mong muốn.
+A Redis primary may ACK a write before replicas receive and persist it. On failover, recent writes may not have reached the promoted replica. Caching can tolerate such loss; if Redis acts as a source of truth, evaluate persistence, replication, and recovery policies carefully against desired guarantees.
 
-### 14.5. Redis Cluster và hot keys
+### 14.5. Redis Cluster and Hot Keys
 
-Thêm replicas không tự tăng write throughput trên một primary shard. Cluster sharding có thể phân bố keys, nhưng hot key/slot và fan-out clients vẫn ảnh hưởng p99. Một pipeline lớn có thể làm một connection/server xử lý burst và làm tăng queueing thay vì luôn tăng throughput hiệu quả.
+Adding replicas does not raise write throughput on a primary shard. Cluster sharding spreads keys, yet hot keys/slots and fan-out clients still drive p99. Large pipelines can create burst queuing on a connection/server rather than always boosting effective throughput.
 
-## 15. Redis WAIT/WAITAOF và vì sao không tự tạo giao dịch đa bản sao
+## 15. Redis `WAIT`/`WAITAOF` Do Not Automatically Create Multi-Replica Transactions
 
-Redis có các lệnh liên quan acknowledgment của replicas/durability ở các phiên bản hỗ trợ, nhưng phải hiểu phạm vi.
+Redis provides commands for replica/durability acknowledgments in supporting versions, whose exact scope must be understood.
 
-### 15.1. WAIT
+### 15.1. `WAIT`
 
-Ví dụ:
+Example:
 
 ~~~text
 SET order:7001 payload
 WAIT 2 1000
 ~~~
 
-<code>WAIT 2 1000</code> yêu cầu chờ số replica xác nhận đã nhận/xử lý các writes trước đó trên **connection tương ứng** theo semantics Redis, với timeout tính bằng milliseconds. Kết quả là **số replicas đã đáp ứng**, có thể nhỏ hơn số yêu cầu. Không giả định <code>WAIT</code> trả thành công về số replicas tức là mọi replicas đã fsync AOF, và không biến Redis thành một hệ consistency/quorum transaction đầy đủ.
+`WAIT 2 1000` waits for the specified number of replicas to acknowledge prior writes issued on the **corresponding connection** per Redis semantics, with a millisecond timeout. It returns the **count of acknowledging replicas**, which may be fewer than requested. Never assume `WAIT` returning success means every replica fsynced AOF, and never treat Redis as a full consensus/quorum transaction engine.
 
-### 15.2. WAITAOF ở phiên bản hỗ trợ
+### 15.2. `WAITAOF` in Supporting Versions
 
-Một số Redis versions hỗ trợ <code>WAITAOF</code> để chờ mức fsync/AOF trên local/replicas theo tham số và configuration. Không suy lệnh luôn hiện diện ở mọi deployment hoặc thay backup/cluster consistency. Nếu dùng, phải kiểm tra syntax/semantics/version và xác thực số acknowledgments đã đạt; không chỉ gọi rồi bỏ qua returned result.
+Some Redis versions offer `WAITAOF` to wait for local/replica AOF fsync thresholds per parameters and configuration. Do not assume it exists in every deployment or replaces backups/cluster consistency. Check syntax, semantics, and version, and always verify the returned acknowledgment counts rather than ignoring the return value.
 
-### 15.3. Java thao tác với Redis cần hiểu connection scope
+### 15.3. Java Redis Clients Must Mind Connection Scope
 
-Nếu dùng Lettuce hoặc Spring Data Redis, write và WAIT có thể được gửi qua nhiều connections vì pooling/async scheduling nếu không kiểm soát. Khi dựa vào WAIT semantics của các writes trước đó **trên cùng connection**, phải thiết kế transaction/connection scope đúng theo driver API. Không đưa WAIT như một lời gọi repository độc lập rồi mặc định nó đợi đúng writes mà request trước phát qua connection khác.
+With Lettuce or Spring Data Redis, writes and `WAIT` can be dispatched across different connections due to pooling or async scheduling unless constrained. When relying on `WAIT` for prior writes **on the same connection**, bind transaction/connection scope properly via driver APIs. Never call `WAIT` as an unrelated repository call assuming it waits on writes sent over another connection.
 
-### 15.4. Write correctness và retries
+### 15.4. Write Correctness and Retries
 
-<code>SET</code> cùng stable key/value thường dễ làm idempotent hơn <code>INCR</code>. Nếu INCR đã thực thi nhưng response timeout, retry có thể tăng hai lần. Cần operation-id dedupe/Lua script được thiết kế đúng hoặc authoritative event log. Replication acknowledgment không giải quyết bài toán duplicate effects.
+`SET` with a stable key/value is far easier to make idempotent than `INCR`. If `INCR` executes and the response times out, retrying increments twice. Use operation-ID deduplication, properly designed Lua scripts, or an authoritative event log. Replication acknowledgments do not solve duplicate effects.
 
-### 15.5. Không đánh tráo cache SLA và transaction SLA
+### 15.5. Never Swap Cache SLAs with Transaction SLAs
 
-Redis cache mất một số key khi failover có thể chỉ làm tăng cache misses; dữ liệu authoritative ở MongoDB/Cassandra vẫn khôi phục được. Nếu lưu session/token/rate-limit counters mang ý nghĩa nghiệp vụ nghiêm ngặt, phải phân tích rủi ro khi mất hoặc replicate trễ. Đừng chọn persistence policy theo tốc độ cache benchmark rồi áp nguyên cho business ledger.
+Losing cached keys on Redis failover may merely cause extra cache misses recoverable from MongoDB/Cassandra. Storing strict business sessions, tokens, or rate-limit counters requires analyzing loss and replication-lag risks. Never apply persistence settings benchmarked for caches straight onto a business ledger.
 
-## 16. Neo4j: transaction log, chỉ mục, constraints và cluster coordination
+## 16. Neo4j: Transaction Logs, Indexes, Constraints, and Cluster Coordination
 
-Neo4j lưu nodes, relationships, properties và các cấu trúc hỗ trợ graph. Một Cypher write có thể vừa sửa dữ liệu, duy trì các chỉ mục/constraints, ghi transaction log, vừa chịu coordination trong cluster. Không thể đo giá ghi chỉ bằng số nodesCreated.
+Neo4j stores nodes, relationships, properties, and graph structures. A Cypher write updates graph data, maintains indexes/constraints, writes transaction logs, and participates in cluster coordination. Never measure write cost solely by `nodesCreated`.
 
-### 16.1. MERGE, unique constraint và correctness
+### 16.1. `MERGE`, Unique Constraints, and Correctness
 
 ~~~cypher
 MERGE (o:Order {
@@ -710,7 +710,7 @@ ON CREATE SET
 RETURN o.orderId AS orderId;
 ~~~
 
-Mẫu này cần unique constraint phù hợp để bảo vệ business identity dưới concurrent writers. Ví dụ cho Neo4j version/edition hỗ trợ:
+This pattern requires a matching unique constraint to protect business identity under concurrent writers. Example for supporting Neo4j versions/editions:
 
 ~~~cypher
 CREATE CONSTRAINT order_identity IF NOT EXISTS
@@ -718,19 +718,19 @@ FOR (o:Order)
 REQUIRE (o.tenantId, o.orderId) IS UNIQUE;
 ~~~
 
-Constraint làm tăng chi phí kiểm tra/duy trì index nhưng có giá trị correctness. Không bỏ nó chỉ để tăng TPS nếu không có giải pháp thay thế đảm bảo unique Order.
+Constraints add index lookup/maintenance overhead yet protect correctness. Never drop them merely for TPS without an alternative uniqueness guarantee.
 
-### 16.2. Những hạng mục có thể chi phối write cost
+### 16.2. Dominant Write Cost Contributors
 
-- Tìm node/relationship trước khi cập nhật; một MATCH có fan-out lớn có thể đắt hơn chính mutation.
-- Ghi node, relationship, property records và index entries.
-- Kiểm tra uniqueness, locking/transaction conflicts.
-- Transaction log, commit, checkpoint/storage I/O.
-- Cluster leader/replication/consensus theo topology và phiên bản.
-- Background index creation/rebuild khi thay schema.
-- Client retry khi transaction transient error.
+- Locating nodes/relationships before updating; a broad `MATCH` fan-out can cost more than the mutation itself.
+- Writing node, relationship, property records, and index entries.
+- Checking uniqueness, locks, and transaction conflicts.
+- Transaction log writes, commits, and checkpoint/storage I/O.
+- Cluster leader/replication/consensus per topology and version.
+- Background index builds/rebuilds on schema changes.
+- Client retries on transient transaction failures.
 
-### 16.3. Java Driver: managed transaction boundary
+### 16.3. Java Driver: Managed Transaction Boundaries
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -751,64 +751,64 @@ void saveOrder(Driver driver, String tenantId, String orderId) {
 }
 ~~~
 
-<code>executeWrite</code> là API Neo4j Java Driver ở những phiên bản phù hợp (thường 5.x). Một managed transaction callback có thể được retry, nên không đặt email/Redis INCR hoặc external payment call không idempotent trong callback rồi tin Neo4j rollback các side effects ngoài DB.
+`executeWrite` is the Neo4j Java Driver API in supporting releases (typically 5.x). Managed transaction callbacks can retry automatically, so never place non-idempotent emails, Redis `INCR`, or external payment calls inside the callback expecting Neo4j to roll back external side effects.
 
-### 16.4. Group writes trong transaction có trade-off
+### 16.4. Grouping Writes in Transactions Has Trade-Offs
 
-Một transaction chứa nhiều operations có thể amortize overhead nhưng cũng giữ locks, memory và transaction log lâu hơn. <code>UNWIND</code> có thể giảm request overhead khi ghi nhiều records, nhưng không loại chi phí indexes. Nếu dùng transactional subqueries chia batches, mỗi subtransaction commit riêng; không đánh đồng ACK của một subtransaction với hoàn thành toàn job.
+Packing many operations into one transaction amortizes overhead yet holds locks, memory, and transaction logs longer. `UNWIND` cuts request overhead for multi-record writes while still paying index costs. When using batched transactional subqueries, each subtransaction commits independently; never equate one subtransaction's ACK with completion of the whole job.
 
-### 16.5. Causal consistency, bookmarks và replica costs
+### 16.5. Causal Consistency, Bookmarks, and Replica Costs
 
-Neo4j clustered deployments có topology/consensus semantics riêng theo phiên bản. Bookmarks giúp phối hợp causal reads/writes giữa sessions nơi driver hỗ trợ; chúng không làm transaction log bền hơn hoặc tạo backup tự động. Đo commit latency, lock waits, replication/cluster health và query plan khi benchmark.
+Neo4j clusters have version-specific topology/consensus semantics. Bookmarks coordinate causal reads/writes across sessions where supported; they neither make transaction logs more durable nor act as backups. Measure commit latency, lock waits, replication/cluster health, and query plans in benchmarks.
 
-## 17. DynamoDB: write capacity ở bảng và chỉ mục phụ
+## 17. DynamoDB: Write Capacity on Tables and Secondary Indexes
 
-DynamoDB là dịch vụ managed key-value/document. Java không trực tiếp điều khiển WAL hay fsync từng node; hiệu năng ghi cần đánh giá từ API semantics, item size, table/index capacity, hot partitions, transactional writes, global replication và service limits.
+DynamoDB is a managed key-value/document service. Java does not manage per-node WALs or fsyncs directly; write performance is evaluated through API semantics, item size, table/index capacity, hot partitions, transactions, global replication, and service limits.
 
-### 17.1. Item size và capacity units
+### 17.1. Item Size and Capacity Units
 
-Với standard write ở provisioned-capacity model, DynamoDB thường làm tròn kích thước item lên từng 1 KiB khi tính Write Capacity Units (WCU). Ví dụ **minh họa** một item được tính là 2,3 KiB cần 3 WCU của base table cho thao tác ghi chuẩn theo quy tắc này. On-demand/transactional writes có đơn vị/cách tính riêng; kiểm tra cấu hình và bảng giá của dịch vụ.
+For standard writes under provisioned capacity, DynamoDB normally rounds item sizes up in 1 KiB increments when calculating Write Capacity Units (WCUs). For **illustration**, an item billed as 2.3 KiB consumes 3 base-table WCUs for a standard write under this rule. On-demand and transactional writes follow their own pricing/unit calculations; verify current service documentation.
 
-### 17.2. GSI tạo thêm write work
+### 17.2. GSIs Add Separate Write Work
 
-Global Secondary Index (GSI) lưu projected attributes và có write capacity/throttling riêng. Thêm GSI có thể làm mỗi insert/update phát sinh index changes và tiêu thụ capacity riêng, còn GSI throughput thấp có thể ảnh hưởng base table writes. Không chỉ xem base-table WriteThrottleEvents khi benchmark; theo dõi GSI metrics và key distribution.
+Global Secondary Indexes (GSIs) store projected attributes with their own write capacity and throttling. Adding GSIs triggers index updates and consumes separate capacity per insert/update, and under-provisioned GSI throughput can throttle base-table writes. Never monitor only base-table `WriteThrottleEvents`; track GSI metrics and key distributions too.
 
-### 17.3. LSI không phải “GSI miễn phí”
+### 17.3. LSIs Are Not "Free GSIs"
 
-Local Secondary Index (LSI) dùng cùng partition key scope với base table nhưng có constraints/capacity/storage khác GSI. LSI và GSI có cách đọc/duy trì khác; cả hai không miễn phí khi ghi. Chọn dựa vào access pattern, size/consistency needs và limitations đã xác minh.
+Local Secondary Indexes (LSIs) share partition key scope with the base table while having different constraints, capacity, and storage behavior from GSIs. Neither LSIs nor GSIs are free on writes. Choose based on access patterns, size/consistency needs, and documented limits.
 
-### 17.4. Phép tính capacity để luyện tư duy
+### 17.4. Capacity Calculation Exercise
 
-Giả sử một item base-table được tính 2,3 KiB, với hai GSI cùng nhận entry kích thước tính phí 0,4 KiB khi insert:
+Suppose a base-table item is billed as 2.3 KiB, with two GSIs each receiving a 0.4 KiB index entry on insert:
 
 ~~~text
 Base table: ceil(2.3 KiB / 1 KiB) = 3 units
 GSI-1:      ceil(0.4 KiB / 1 KiB) = 1 unit
 GSI-2:      ceil(0.4 KiB / 1 KiB) = 1 unit
 
-Gánh nặng minh họa:
-  3 units ở base table
-  + 1 unit tại GSI-1
-  + 1 unit tại GSI-2
+Illustrative burden:
+  3 units on base table
+  + 1 unit on GSI-1
+  + 1 unit on GSI-2
 ~~~
 
-Không tự coi đây là một bucket billable 5 WCU chung: base và indexes có consumption/budget riêng, billed item size còn phụ thuộc key/projection/metadata và thao tác; transactional writes/global tables có cost khác.
+Do not treat this as one shared 5-WCU pool: base tables and indexes have separate consumption/budgets, actual billed item sizes depend on keys/projections/metadata and operations, and transactional writes or global tables have distinct costs.
 
-### 17.5. Projection và read–write trade-off
+### 17.5. Projections and Read–Write Trade-Offs
 
-GSI <code>KEYS_ONLY</code> hoặc <code>INCLUDE</code> có thể nhỏ hơn <code>ALL</code>, giúp giảm storage/index write cost, nhưng read API có thể cần fetch base item hoặc thiết kế query khác. Tối ưu index projection phải xét tổng request throughput, latency và chi phí đọc thêm, không chỉ insert TPS.
+`KEYS_ONLY` or `INCLUDE` GSI projections are smaller than `ALL`, reducing storage and index write costs, yet read APIs might need extra base-item fetches or redesigned queries. Tune index projections against overall request throughput, latency, and extra read costs rather than insert TPS alone.
 
-### 17.6. Condition và transaction costs
+### 17.6. Condition and Transaction Costs
 
-<code>PutItem</code> có <code>ConditionExpression</code> giúp chống overwrite business key; <code>TransactWriteItems</code> có overhead/capacity khác standard write. Không thay conditional write bằng unconditional BatchWriteItem chỉ để tăng throughput nếu app cần insert-only/idempotency.
+`PutItem` with `ConditionExpression` prevents overwriting business keys; `TransactWriteItems` carries different overhead/capacity from standard writes. Never swap conditional writes for unconditional `BatchWriteItem` merely for TPS if the app relies on insert-only idempotency.
 
-### 17.7. Multi-region Global Tables
+### 17.7. Multi-Region Global Tables
 
-Writes giữa regions và conflict resolution có semantics tùy loại Global Tables/phiên bản/cấu hình. Một ACK ở region A không mặc định đồng nghĩa tất cả regions đã nhận durable synchronous copy; phải kiểm tra propagation lag, concurrent-write conflict behavior và RPO/RTO theo failure model.
+Cross-region writes and conflict resolution follow Global Tables version/config semantics. An ACK in region A does not automatically imply synchronous durable copies in all regions; inspect propagation lag, concurrent-write conflict rules, and RPO/RTO against your failure model.
 
-## 18. DynamoDB Java SDK v2: giữ correctness khi tối ưu
+## 18. DynamoDB Java SDK v2: Keeping Correctness While Optimizing
 
-Một conditional <code>PutItem</code> với stable composite key:
+Conditional `PutItem` with a stable composite key:
 
 ~~~java
 import java.util.Map;
@@ -841,69 +841,69 @@ void insertOrder(
 }
 ~~~
 
-Ví dụ giả định bảng có primary key <code>(PK, SK)</code>. Khi condition failure, cần readback/version check để phân biệt retry đã ghi từ trước với conflict payload khác. Không tự retry bằng orderId mới.
+This assumes a table primary key `(PK, SK)`. On a condition failure, read back and compare versions to distinguish an already-applied retry from a conflicting payload. Never retry with a fresh `orderId`.
 
-### 18.1. BatchWriteItem và TransactWriteItems khác nhau
+### 18.1. `BatchWriteItem` Differs from `TransactWriteItems`
 
-- **BatchWriteItem:** gom Put/Delete theo giới hạn dịch vụ, trả <code>UnprocessedItems</code>; không hỗ trợ condition bên trong từng Put như PutItem.
-- **TransactWriteItems:** hỗ trợ transaction/conditions trong scope API với cost/limits riêng.
+- **`BatchWriteItem`:** groups Puts/Deletes within service limits and returns `UnprocessedItems`; does not support per-Put conditions like `PutItem`.
+- **`TransactWriteItems`:** supports transactions and conditions within API limits at distinct cost.
 
-Một batch response có một số operations chưa được xử lý không có nghĩa tất cả failed. Retry đúng tập unprocessed với bounded backoff; khi toàn call timeout sau send mà không có response, phải xử lý UNKNOWN đúng phạm vi đã submit.
+A batch response returning unprocessed items does not mean every item failed. Retry only the unprocessed subset with bounded backoff; if the whole call times out without a response, treat the submitted scope as `UNKNOWN`.
 
-### 18.2. Hot partition, on-demand và retries
+### 18.2. Hot Partitions, On-Demand, and Retries
 
-On-demand giúp giảm nhu cầu tự provision nhưng không tạo throughput vô hạn; partition hotspots, scaling behavior và service quotas vẫn có. Tăng concurrency hoặc retries khi bị throttling có thể khiến p99/chi phí tệ hơn. Đo consumed write capacity, throttling, attempt count, per-tenant fairness và partition-key distribution.
+On-demand removes manual provisioning yet does not provide infinite throughput; partition hotspots, scaling rates, and service quotas remain. Increasing concurrency or retries under throttling worsens p99 and cost. Measure consumed write capacity, throttling, attempt counts, per-tenant fairness, and partition-key distribution.
 
-## 19. Elasticsearch/OpenSearch: translog, refresh và segment merge
+## 19. Elasticsearch/OpenSearch: Translogs, Refreshes, and Segment Merges
 
-Search engine indexing có thêm các lớp công việc: phân tích text, tạo inverted index, ghi translog, phục vụ replica shards, làm refresh và merge segments.
+Search engine indexing adds extra layers: text analysis, inverted index creation, translog writes, replica shard operations, refreshes, and segment merges.
 
-### 19.1. Refresh khác durability
+### 19.1. Refresh Differs from Durability
 
-- **Refresh:** làm document mới nhìn thấy qua search query theo engine semantics.
-- **Translog:** hỗ trợ recovery/durability theo cấu hình và policy.
-- **Flush/merge:** quản lý on-disk segments và chi phí background.
-- **Replica acknowledgment:** liên quan shard routing/replication settings.
+- **Refresh:** makes new documents visible to search queries per engine semantics.
+- **Translog:** supports recovery/durability per config and policy.
+- **Flush/merge:** manages on-disk segments and background cost.
+- **Replica acknowledgment:** tied to shard routing and replication settings.
 
-Một <code>refresh=wait_for</code> trên phiên bản hỗ trợ thường đợi search visibility; nó **không** là lệnh bảo đảm mọi replica/fsync/backup hoàn tất. Ép refresh cho từng record có thể làm sinh nhiều small segments, giảm sustained indexing throughput.
+`refresh=wait_for` in supporting versions waits for search visibility; it **does not** guarantee every replica, fsync, or backup completed. Forcing refreshes per record creates many tiny segments and hurts sustained indexing throughput.
 
-### 19.2. Mapping, analyzers và nested fields
+### 19.2. Mappings, Analyzers, and Nested Fields
 
-Một logical document có thể sinh nhiều token/posting entries. Index nhiều analyzed fields, nested objects hoặc dynamic mappings thiếu kiểm soát làm write/storage amplification tăng. Giữ chỉ những access paths thực sự cần thiết và xác minh query latency sau mọi thay đổi mapping.
+One logical document can expand into many tokens/postings. Indexing many analyzed fields, nested objects, or uncontrolled dynamic mappings spikes write and storage amplification. Keep only genuinely needed access paths and check query latency after mapping changes.
 
-### 19.3. Bulk endpoint có lỗi từng item
+### 19.3. Bulk Endpoints Have Per-Item Errors
 
-Bulk API có thể trả HTTP-level success kèm item-level errors. Parse kết quả từng operation, phân loại permanent mapping errors với transient throttling, giữ stable document ID. Timeout sau commit tạo unknown outcome; response size/indexing throughput không thay correctness proof.
+Bulk APIs can return HTTP-level success carrying item-level failures. Parse per-operation outcomes, separate permanent mapping errors from transient throttling, and preserve stable document IDs. Post-commit timeouts yield unknown outcomes; response size and indexing throughput never substitute for correctness proof.
 
-### 19.4. Replica và shard counts
+### 19.4. Replica and Shard Counts
 
-Tăng replica shards có thể tăng storage/replication cost; tăng số primary shards có thể giúp phân tải một workload nhưng cũng tăng resource overhead và merge/metadata pressure. Không hạ replicas xuống 0 để thắng benchmark rồi coi đó là kiến trúc production nếu availability contract yêu cầu bản sao.
+More replica shards increase storage/replication costs; more primary shards can distribute load while adding resource, merge, and metadata overhead. Never drop replicas to 0 just to win a benchmark and treat it as production-ready if availability contracts require replicas.
 
-## 20. ClickHouse và time-series: merge/retention là chi phí trả sau
+## 20. ClickHouse and Time-Series: Merges and Retention Are Deferred Costs
 
-### 20.1. MergeTree inserts và parts
+### 20.1. MergeTree Inserts and Parts
 
-ClickHouse MergeTree tạo data parts cho inserts và hợp nhất bằng background merges. Nhiều inserts cực nhỏ tạo nhiều parts và overhead; batch hợp lý có thể tăng throughput, nhưng quá lớn lại gây memory/burst/timeout. Theo dõi active parts, pending merges, disk space và sustainable ingest chứ không chỉ ACK trong 60 giây.
+ClickHouse MergeTree creates data parts per insert and combines them via background merges. Many tiny inserts spawn excessive parts and overhead; right-sized batches boost throughput, whereas giant batches cause memory spikes and timeouts. Track active parts, pending merges, disk space, and sustained ingest rather than 60-second ACKs.
 
-### 20.2. Materialized views
+### 20.2. Materialized Views
 
-Một insert vào base table có thể kích hoạt materialized view transformations và writes thêm vào target tables. Việc bỏ materialized view giảm ingest cost nhưng có thể khiến analytics queries phải scan/aggregate nhiều dữ liệu hơn. Tổng cost được chuyển giữa write/read phases.
+Inserting into a base table can trigger materialized view transformations and extra writes into target tables. Dropping materialized views lowers ingest cost while forcing analytics queries to scan/aggregate more data. Total cost shifts between write and read paths.
 
-### 20.3. Async insert acknowledgment
+### 20.3. Async Insert Acknowledgments
 
-Async inserts có buffer/flush và những settings điều khiển khi trả ACK (ví dụ behavior liên quan <code>wait_for_async_insert</code> tại versions hỗ trợ). Không đồng nhất “accepted vào buffer” với “đã flush theo durability policy”. Cần xác minh backend version/settings và kế hoạch retry/readback khi response mất.
+Async inserts buffer/flush with settings controlling when ACKs return (such as `wait_for_async_insert` behavior in supporting versions). Never equate "accepted into buffer" with "flushed per durability policy." Verify backend versions/settings and retry/readback plans when responses are lost.
 
-### 20.4. InfluxDB point collision
+### 20.4. InfluxDB Point Collisions
 
-Một số time-series engines dùng identity gồm measurement, tag set và timestamp. Hai business events khác nhau cùng point identity có thể merge/overwrite fields thay vì lưu hai logical events độc lập, tùy version/engine. Đừng lấy số writes accepted làm count business events nếu không thiết kế schema/event identity phù hợp.
+Some time-series engines identify points by measurement, tag set, and timestamp. Two distinct business events sharing the same point identity can merge or overwrite fields instead of persisting as separate logical events, depending on version/engine. Never equate accepted writes with business event counts without checking schema/event identity design.
 
-### 20.5. TTL, downsampling và retention
+### 20.5. TTLs, Downsampling, and Retention
 
-TTL/downsampling/rollup/compaction tạo background work và đôi khi xóa dữ liệu. Benchmark mới chạy 10 phút không phản ánh performance khi retention purge sau nhiều ngày. Nên đo storage growth, merges/compaction và data correctness qua retention windows.
+TTLs, downsampling, rollups, and compaction add background work and delete data over time. A 10-minute benchmark misses performance when retention purges kick in days later. Measure storage growth, merges/compactions, and data correctness across retention windows.
 
-## 21. Đa kho: replica của một engine khác projection sang kho khác
+## 21. Multi-Store Architectures: Replicas of One Engine Differ from Projections to Another
 
-Một Order Service có thể dùng MongoDB làm nguồn authoritative, Redis cho cache, Cassandra cho timeline và Neo4j cho quan hệ khách hàng–đơn hàng:
+An Order Service might use MongoDB as authoritative source, Redis for caching, Cassandra for timelines, and Neo4j for customer–order graphs:
 
 ~~~mermaid
 flowchart TD
@@ -916,17 +916,17 @@ flowchart TD
     P --> S["Search/analytics"]
 ~~~
 
-Mỗi projection là **một logical write khác**, ngoài bản sao của chính MongoDB. Không thể đếm “MongoDB RF=3 + Redis + Cassandra + Neo4j = 6 bản sao an toàn như nhau”: chúng có schema, retention, consistency và khả năng rebuild khác nhau.
+Each projection is **another logical write**, separate from MongoDB's own replicas. You cannot count "MongoDB RF=3 + Redis + Cassandra + Neo4j = 6 equally safe copies": each differs in schema, retention, consistency, and rebuildability.
 
-### 21.1. Synchronous fan-out
+### 21.1. Synchronous Fan-Out
 
-Nếu HTTP request phải chờ MongoDB, Cassandra và Neo4j cùng ghi, latency phụ thuộc store chậm hoặc policy tổng hợp lỗi; partial success/unknown outcomes phức tạp hơn. Java gọi ba services trong một method không tạo ACID transaction chung.
+Making the HTTP request wait for MongoDB, Cassandra, and Neo4j together ties latency to the slowest store or error policy and complicates partial/unknown outcomes. Calling three repositories in one Java method does not create a shared ACID transaction.
 
-### 21.2. Durable outbox và async projectors
+### 21.2. Durable Outbox and Async Projectors
 
-Nếu Order mutation và outbox event commit nguyên tử trong authoritative store nơi hỗ trợ, API có thể ACK rồi projectors ghi read models idempotently qua durable backlog. Lợi ích: tách p99 HTTP khỏi downstream, có replay. Trade-off: eventual consistency, projection lag, retry/dedupe và retention.
+When Order mutations and outbox events commit atomically in the authoritative store where supported, the API can ACK while projectors update read models idempotently from a durable backlog. Benefits: isolates HTTP p99 from downstream stores and enables replay. Trade-offs: eventual consistency, projection lag, retry/dedup logic, and retention.
 
-### 21.3. Đếm đúng số business records
+### 21.3. Counting Business Records Accurately
 
 ~~~text
 Logical Order Created:
@@ -938,17 +938,17 @@ Logical Order Created:
   search index document
 ~~~
 
-Đó là nhiều logical mutations cho **một Order**. Nếu projector retry năm lần, attempts tăng nhưng số Orders vẫn một. Báo cáo throughput phải tách logical new orders/s khỏi driver attempts/s và physical disk bytes.
+That is multiple logical mutations for **one Order**. If a projector retries five times, attempts rise while Order count stays one. Throughput reports must separate distinct new logical orders/s from driver attempts/s and physical disk bytes.
 
-### 21.4. Chống retry amplification
+### 21.4. Preventing Retry Amplification
 
-Một client retry, API retry, SDK retry và projector retry có thể nhân attempts qua nhiều tầng. Dùng global attempt budget, end-to-end deadline, jitter, stable business IDs, conditional writes và readback khi ACK mất. Không bao giờ dùng retry vô hạn cho non-idempotent increment.
+Client retries, API retries, SDK retries, and projector retries can multiply attempts across layers. Enforce global attempt budgets, end-to-end deadlines, jitter, stable business IDs, conditional writes, and readbacks when ACKs are lost. Never allow unbounded retries on non-idempotent increments.
 
-## 22. Batching, concurrency và backpressure
+## 22. Batching, Concurrency, and Backpressure
 
-Batching giảm overhead per request nhưng không xóa chi phí index/replication/log của từng mutation. Tăng concurrency có thể giấu RTT nhưng khi backend bão hòa sẽ tăng queueing, p99 và timeout.
+Batching cuts per-request overhead without removing index/replication/log costs per mutation. Raising concurrency hides RTT until backend saturation drives up queuing, p99, and timeouts.
 
-### 22.1. Một policy workload minh họa
+### 22.1. Illustrative Workload Policy
 
 ~~~text
 maxBatchItems = 200
@@ -959,46 +959,46 @@ maxQueuedRecords = 5000
 operationDeadline = 3s
 ~~~
 
-Các con số chỉ phục vụ bài tập; từng backend có hạn mức riêng. Một item có thể 100 bytes hay 1 MiB, vì vậy byte cap cần đi cùng item count.
+Numbers are for exercise design only; each backend has its own limits. Since an item may be 100 bytes or 1 MiB, pair byte caps with item counts.
 
 ### 22.2. Little's Law
 
-Trong hệ ổn định:
+In a stable system:
 
 \[
 L = \lambda \times W
 \]
 
-Nếu throughput bền vững 2.000 logical writes/s và write latency trung bình 0,05 s, hệ có khoảng 100 writes in-flight trung bình. Cấp 20.000 in-flight không làm server mạnh hơn, có thể chỉ làm queue lớn.
+At 2,000 logical writes/s sustained and 0.05 s average write latency, roughly 100 writes are in flight on average. Allowing 20,000 in-flight writes does not make the server faster; it only swells queues.
 
-### 22.3. Quá nhiều items/batch
+### 22.3. Too Many Items per Batch
 
-- Chờ gom batch tăng latency đầu-cuối.
-- Timeout khiến nhiều records UNKNOWN.
-- Java giữ payloads/results trong heap.
-- Large transactions tạo locks/memory/log pressure.
-- Partial result mapping phức tạp.
-- Một batch có thể vượt API max request size.
-- Một hot shard nhận burst đột biến.
+- Waiting to assemble batches raises end-to-end latency.
+- Timeouts leave many records `UNKNOWN`.
+- Java holds large payloads/results on heap.
+- Large transactions hold locks, memory, and logs longer.
+- Partial result mapping grows complex.
+- A batch may exceed API max request sizes.
+- One hot shard suffers a sudden spike.
 
-### 22.4. Batch quá nhỏ
+### 22.4. Batches Too Small
 
-- Tăng network round trips/TLS/protocol overhead.
-- Có thể làm ClickHouse/search sinh nhiều small parts/segments.
-- Không tận dụng batch/group commit.
-- Throughput thấp khi RTT cao.
+- Higher network round trips, TLS, and protocol overhead.
+- Can cause ClickHouse/search engines to generate many small parts/segments.
+- Misses group-commit and batch amortization.
+- Low throughput under higher RTT.
 
-### 22.5. Concurrency khác connection count
+### 22.5. Concurrency Differs from Connection Count
 
-Reactor <code>flatMap(...,concurrency=8)</code> chỉ giới hạn inner publishers trong operator đó; không tự giới hạn 20 HTTP pods toàn ứng dụng và không bằng số TCP connections. Cần per-backend/global bulkheads, bounded queues, per-tenant fairness và driver pool metrics.
+Reactor `flatMap(...,concurrency=8)` caps inner publishers only within that operator; it does not bound 20 HTTP pods globally and does not equal TCP connection count. Combine per-backend/global bulkheads, bounded queues, per-tenant fairness, and driver pool metrics.
 
-### 22.6. Chọn batch size bằng đường cong thực nghiệm
+### 22.6. Pick Batch Size via Empirical Curves
 
-Thử batch sizes 1, 20, 100, 500 trong giới hạn backend; giữ payloads, index set, write concern và key distribution không đổi. Vẽ throughput, p99, memory, unknown/partial-error rate, replica lag và compaction debt. Chọn điểm hiệu quả **bền vững và đúng dữ liệu**, không chỉ đỉnh TPS 60 giây.
+Test batch sizes 1, 20, 100, and 500 within backend limits while holding payloads, indexes, write concern, and key distributions constant. Plot throughput, p99, memory, unknown/partial-error rates, replica lag, and compaction debt. Pick a point that is **sustainable and data-correct**, not merely a 60-second TPS peak.
 
-## 23. Java instrumentation: đo ACK nhưng không đồng nhất với commit
+## 23. Java Instrumentation: Measuring ACK Without Equating It to Commit
 
-Một Java wrapper đo elapsed duration:
+Java wrapper recording elapsed duration:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -1029,49 +1029,49 @@ public final class TimedWrite {
 }
 ~~~
 
-<code>WriteMetrics</code> là interface application tự định nghĩa. Hàm đo thời gian từ caller đến response/exception, không tự xác nhận writes đã được commit bền. Khi timeout sau send, trạng thái cần được readback theo consistency và business operation ID.
+`WriteMetrics` is an application-defined interface. This times from caller entry to response/exception, without proving durable commit on its own. On post-send timeouts, verify status via readback matching consistency and business operation IDs.
 
-### 23.1. p99 không thể cộng cơ học
+### 23.1. p99s Cannot Be Added Mechanically
 
-<code>System.nanoTime()</code> dùng để đo elapsed duration một JVM, không phải timestamp giữa nodes. P99 của pool wait + p99 của network + p99 của DB không bằng p99 của tổng nói chung; dùng end-to-end histogram và tracing có timestamps/intervals hợp lệ.
+`System.nanoTime()` measures elapsed duration within one JVM, not cross-node wall-clock timestamps. Pool-wait p99 + network p99 + DB p99 generally does not equal end-to-end p99; use end-to-end histograms and traces with valid intervals.
 
-### 23.2. Một bộ metric cần có
+### 23.2. Required Metric Suite
 
-| Tầng | Metric | Mục đích |
+| Layer | Metric | Purpose |
 |---|---|---|
 | API | Logical writes/s, timeouts, p95/p99 | Caller SLO |
-| Java driver | Retry, pending requests, pool wait | Client overhead |
-| Index | Size, build/maintenance activity | Secondary paths |
+| Java driver | Retries, pending requests, pool wait | Client overhead |
+| Indexes | Size, build/maintenance activity | Secondary paths |
 | Durability | Journal/commitlog/fsync latencies | Local persistence |
 | Replication | Replica ACK wait, lag, apply backlog | Cluster safety |
-| Storage | Disk write bytes, IOPS, disk queue | Sustainable throughput |
-| LSM/search | Compaction/merge backlog | Background debt |
+| Storage | Disk write bytes, IOPS, disk queues | Sustainable throughput |
+| LSM/search | Compaction/merge backlogs | Background debt |
 | Service quotas | Capacity consumed, throttling | Managed cloud limits |
 | Correctness | Distinct IDs, UNKNOWN, duplicates | Logical success |
-| Projection | Outbox lag, DLQ, version mismatch | Cross-store convergence |
+| Projections | Outbox lag, DLQ, version mismatches | Cross-store convergence |
 
-Không phải backend nào cũng có đủ metric; ghi rõ đơn vị, nơi đo và sampling. Đừng dùng <code>orderId</code>, raw access tokens hoặc ID mỗi lần retry làm metric label không giới hạn.
+Not every backend exposes all metrics; record units, measurement points, and sampling rates. Never use `orderId`, raw access tokens, or per-retry IDs as unbounded metric labels.
 
-### 23.3. JMH không thay database load test
+### 23.3. JMH Does Not Replace Database Load Tests
 
-JMH phù hợp kiểm tra serialization, BSON mapping, key encoding trong JVM, nhưng không thay thử nghiệm multi-node với fsync, replication, network, compaction và failures. Không suy write TPS thực từ benchmark Map.put memory.
+JMH benchmarks serialization, BSON mapping, and key encoding inside the JVM, yet cannot substitute for multi-node tests with fsync, replication, networks, compaction, and failures. Never infer real write TPS from in-memory `Map.put` microbenchmarks.
 
-## 24. Thiết kế benchmark để tìm nguyên nhân, không chỉ số đẹp
+## 24. Designing Benchmarks to Isolate Root Causes, Not Pretty Numbers
 
-### 24.1. Câu hỏi độc lập
+### 24.1. Independent Questions
 
-Ví dụ:
+Examples:
 
-- Thêm hai secondary indexes làm insert p99 tăng bao nhiêu?
-- Đổi MongoDB <code>w:1</code> sang majority ảnh hưởng latency và failover correctness ra sao?
-- Cassandra ONE vs LOCAL_QUORUM khác throughput/p99 thế nào ở cùng RF?
-- Redis AOF always/everysec khác crash window và disk I/O ra sao?
-- DynamoDB có GSI ALL projection tiêu tốn write capacity thế nào?
-- Neo4j uniqueness constraint tăng write cost và ngăn duplicates thế nào?
+- How much does adding two secondary indexes raise insert p99?
+- How does switching MongoDB `w:1` to `majority` affect latency and failover correctness?
+- How do Cassandra `ONE` vs `LOCAL_QUORUM` compare in throughput/p99 at the same RF?
+- How do Redis AOF `always` vs `everysec` compare in crash loss windows and disk I/O?
+- How much write capacity does a DynamoDB GSI with `ALL` projection consume?
+- How does a Neo4j uniqueness constraint affect write cost and duplicate prevention?
 
-Chỉ thay **một biến** ở một lần thí nghiệm, trừ khi chủ đích kiểm tra tương tác.
+Change **one variable** per experiment unless explicitly testing interactions.
 
-### 24.2. Cấu hình workload minh họa
+### 24.2. Illustrative Workload Configuration
 
 ~~~yaml
 dataset:
@@ -1093,39 +1093,39 @@ load:
   retries: "bounded and reported"
 ~~~
 
-Đây là mẫu mô tả thí nghiệm, không gắn với một benchmark tool cụ thể. Một run chỉ insert vào bảng rỗng sẽ khác nhiều với workload có 40% updates và indexes lớn.
+This is an experiment descriptor, not tied to a specific load tool. Insert-only runs against an empty table look very different from workloads with 40% updates and large indexes.
 
-### 24.3. Open-loop và closed-loop
+### 24.3. Open-Loop vs Closed-Loop
 
-- **Closed-loop:** worker phát request mới khi request trước xong. Khi backend chậm, arrivals tự giảm; cần chú ý *coordinated omission* làm latency distribution trông đẹp hơn tải thực.
-- **Open-loop:** phát theo target arrival rate độc lập completion; phát hiện queue growth/overload rõ hơn nhưng phải kiểm soát queue capacity và ghi late-start requests.
+- **Closed-loop:** workers send the next request only after the previous finishes. When the backend slows, arrivals drop; watch for *coordinated omission* making latency look cleaner than real traffic.
+- **Open-loop:** sends at a target arrival rate regardless of completion; exposes queuing and overload better while requiring queue caps and recording late-start requests.
 
-Nêu rõ loại load generator, pacing, số clients/pods, latency measurement và cách tính timeouts. Không loại các timeouts khỏi báo cáo p99.
+Document generator type, pacing, client/pod counts, latency timing, and timeout accounting. Never exclude timeouts from p99 reports.
 
-### 24.4. Warmup, steady state và recovery
+### 24.4. Warm-Up, Steady State, and Recovery
 
-1. Chuẩn bị dataset/indexes như nhau; đợi index builds xong.
-2. Đợi replicas, commit logs/compaction và storage về baseline phù hợp.
-3. Warmup pool, JIT, cache theo quy trình thống nhất.
-4. Chạy đủ lâu để thấy background work (flush/merge/rewrite).
-5. Ghi throughput/latency/lag/disk theo từng phút.
-6. Thử lỗi node có kiểm soát chỉ ở staging cô lập khi đánh giá durability.
-7. Reconcile stable business IDs/versions.
-8. Reset dataset hoặc khôi phục snapshots cho thí nghiệm kế tiếp.
-9. Lặp lại nhiều lần, tránh bias do thứ tự chạy.
-10. Lưu versions, hardware, topology, write concern và policy.
+1. Prepare identical datasets and indexes; wait for index builds to finish.
+2. Let replicas, commit logs/compactions, and storage settle to baseline.
+3. Warm up pools, JIT, and caches consistently.
+4. Run long enough to trigger background work (flushes/merges/rewrites).
+5. Record throughput/latency/lag/disk per minute.
+6. Run controlled node faults only in isolated staging when evaluating durability.
+7. Reconcile stable business IDs and versions.
+8. Reset datasets or restore snapshots between experiments.
+9. Repeat runs to avoid run-order bias.
+10. Archive versions, hardware, topology, write concerns, and policies.
 
-### 24.5. Đo cả read/write mix
+### 24.5. Measure Mixed Read/Write Workloads Too
 
-Một index làm giảm writes/s nhưng giúp read p99 giảm mạnh có thể là lựa chọn tốt. Nên chạy **write-only isolation** để thấy chi phí và **mixed workload** để đánh giá giá trị toàn hệ. Không bỏ index quan trọng chỉ dựa trên một benchmark insert-only.
+An index that lowers writes/s while slashing read p99 can be a net win. Run **write-only isolation** to measure cost and **mixed workloads** to assess overall value. Never drop an essential index based solely on an insert-only benchmark.
 
-### 24.6. Mẫu kết quả tối thiểu
+### 24.6. Minimum Results Template
 
-| Nhóm | Nội dung |
+| Group | Contents |
 |---|---|
 | Test identity | Config checksum, test ID |
 | Engine | Version, topology, driver |
-| Workload | Distribution, item sizes, update fields |
+| Workload | Distribution, item sizes, updated fields |
 | Contract | Consistency/write concern, RPO target |
 | Throughput | Distinct logical writes/s |
 | Latency | p50/p95/p99, errors/timeouts |
@@ -1136,9 +1136,9 @@ Một index làm giảm writes/s nhưng giúp read p99 giảm mạnh có thể l
 | Financial | Storage, capacity units, egress |
 | Repeatability | Run count, variance, known limitations |
 
-## 25. Write amplification và bài toán capacity sizing
+## 25. Write Amplification and Capacity Sizing
 
-Một định nghĩa rõ mẫu số giúp tránh so sánh sai:
+Consistent denominators prevent invalid comparisons:
 
 \[
 WA_{\mathrm{local}} =
@@ -1146,7 +1146,7 @@ WA_{\mathrm{local}} =
 {\text{logical mutation payload bytes attributed to that node}}
 \]
 
-Ở cấp cluster:
+Cluster-wide:
 
 \[
 WA_{\mathrm{cluster}} =
@@ -1154,157 +1154,157 @@ WA_{\mathrm{cluster}} =
 {\text{logical payload bytes for distinct business writes}}
 \]
 
-Hai hệ số không trực tiếp thay thế nhau: cluster WA gồm các replica writes, local WA không. Logging, compaction, snapshot/index build có thể phát sinh sau interval của writes; chỉ dùng hệ số đo đủ dài hoặc mô tả rõ deferred work.
+The two ratios are not interchangeable: cluster WA includes replica writes while local WA does not. Logging, compaction, and snapshot/index builds can occur outside the write interval; measure over sufficiently long intervals or document deferred work explicitly.
 
-### 25.1. Ví dụ lượng bytes theo số đo giả định
+### 25.1. Byte Sizing Example from Hypothetical Measurements
 
-Giả sử 5.000 **distinct logical inserts/s**, mỗi normalized payload 2 KiB, và trên cluster đã đo được write amplification trung bình **6 lần** ở steady state:
+Suppose 5,000 **distinct logical inserts/s**, each with a 2 KiB normalized payload, and steady-state cluster write amplification was measured at **6×**:
 
 ~~~text
 Logical writes:
-  5.000 × 2 KiB/s = 10.000 KiB/s
-  ≈ 9,77 MiB/s
+  5,000 × 2 KiB/s = 10,000 KiB/s
+  ≈ 9.77 MiB/s
 
 Cluster physical write I/O:
-  9,77 MiB/s × 6 ≈ 58,6 MiB/s
+  9.77 MiB/s × 6 ≈ 58.6 MiB/s
 ~~~
 
-Hệ số 6 là **giả định kết quả đo**, không suy tự động từ số replicas và indexes. 58,6 MiB/s là tổng cluster trong mô hình, không phải nghĩa vụ của một disk: phải phân phối theo nodes/shards/hot partitions, cộng peak, headroom và I/O reads/network riêng.
+The factor 6 is a **hypothetical measured result**, not derived automatically from replica and index counts. 58.6 MiB/s is the modeled cluster total, not a single disk's share: allocate across nodes, shards, and hot partitions, adding peak factors, headroom, and separate read/network I/O.
 
-### 25.2. Peak và backlog recovery
+### 25.2. Peaks and Backlog Recovery
 
-Một chương trình có average 2.000 writes/s nhưng flash sale 8.000 writes/s trong 10 phút có thể đẩy log và replica apply backlog lên cao. Sau flash sale, cluster vẫn phải xử lý deferred compaction/replication work, làm chậm traffic tiếp theo. Capacity sizing cần:
+An average of 2,000 writes/s with a 10-minute flash sale at 8,000 writes/s can build deep log and replica apply backlogs. Afterward, the cluster still drains deferred compaction/replication work, slowing subsequent traffic. Capacity sizing requires:
 
-- Peak write bytes/s và thời lượng burst.
-- Backlog growth rate dưới peak.
-- Catch-up/drain rate sau burst.
-- I/O headroom khi một replica/node down.
-- Khả năng hoạt động trong thời gian index build/rebalance.
-- Disk temporary space cho compaction/merge.
+- Peak write bytes/s and burst duration.
+- Backlog growth rate at peak.
+- Post-burst catch-up/drain rate.
+- I/O headroom with one replica/node down.
+- Headroom during index builds or rebalances.
+- Temporary disk space for compaction/merges.
 
-### 25.3. Storage amplification gồm những gì?
+### 25.3. What Does Storage Amplification Include?
 
-Logical live data 100 GiB có thể cần storage thêm cho:
+100 GiB of logical live data may need extra storage for:
 
-- Bản sao trong cùng region và multi-region.
-- Secondary/search/graph indexes, materialized views.
-- WAL/journal/commitlog/oplog/translog.
-- Stale versions, tombstones, merge temporary data.
-- Backups, snapshots, PITR retention.
-- Backfill, restore, resharding/rebalance artifacts.
-- Durable outbox, CDC logs và DLQ retention.
+- Intra-region and multi-region replicas.
+- Secondary/search/graph indexes and materialized views.
+- WAL/journals/commitlogs/oplogs/translogs.
+- Stale versions, tombstones, and merge temp files.
+- Backups, snapshots, and PITR retention.
+- Backfill, restore, and resharding/rebalance artifacts.
+- Durable outbox, CDC logs, and DLQ retention.
 
-Không cộng trùng các khoản vendor đã bao gồm hoặc double-count compressed vs uncompressed bytes. Dùng observed capacity allocation, ghi rõ “logical live bytes” và từng loại billable storage.
+Avoid double-counting vendor-included items or mixing compressed and uncompressed bytes. Use observed capacity allocations, clearly separating "logical live bytes" from each billable storage tier.
 
-### 25.4. Network replication cũng tiêu tốn tiền
+### 25.4. Network Replication Also Costs Money
 
-Cross-region writes có network egress cost hoặc replicated-write charges tùy managed service; nó không nằm trong local disk WA. Một lựa chọn giảm write latency bằng async replication có thể đổi lại RPO/visibility lag lớn hơn, không nhất thiết giảm tổng chi phí.
+Cross-region writes carry network egress or replicated-write charges on managed services outside local disk WA. Cutting write latency via async replication trades higher RPO/visibility lag and does not necessarily reduce total cost.
 
-### 25.5. Quyết định theo giá trị dữ liệu
+### 25.5. Decide by Data Value
 
-Order/payment ledger có thể cần durability mạnh dù p99 tăng; cache có thể rebuild có thể chọn persistence yếu hơn. Không ép cả hệ dùng một mức write concern: đánh giá theo **record class, acceptable loss, authoritative status và downstream rebuildability**.
+Order/payment ledgers may justify strict durability despite higher p99; rebuildable caches can use weaker persistence. Never force a single write concern across an entire platform: evaluate by **record class, acceptable loss, authoritative status, and downstream rebuildability**.
 
-## 26. Anti-pattern khi tối ưu tốc độ ghi
+## 26. Anti-Patterns When Optimizing Write Speed
 
-| Anti-pattern | Rủi ro | Thay thế |
+| Anti-pattern | Risk | Alternative |
 |---|---|---|
-| Bỏ unique index để tăng TPS | Duplicate Order ID | Giữ constraint/conditional write |
-| Tắt journal/log mà không xét RPO | Crash gây mất ACKed writes | Policy có failure model |
-| Đếm HTTP 200 như mọi bulk item thành công | Bỏ per-item errors | Result reconciliation |
-| Đếm attempts như orders mới | Retry làm số TPS giả | Distinct logical identity |
-| Retry INCR sau timeout | Counter cộng đôi | Idempotent event/operation ID |
-| Thêm mọi secondary index “cho chắc” | Disk/CPU/write latency tăng | Index theo actual queries |
-| Bỏ index bừa bãi vì insert chậm | Read scans/p99 tăng | Mixed-workload A/B |
-| RF=3 rồi gọi w:1 là majority | Không đủ ACK/failover proof | Write concern rõ |
-| Majority ACK = có backup | Delete nhầm vẫn replicate | Backup/PITR + restore test |
-| Write ACK = search index visible | Eventual lag | Read/refresh contract |
-| Tăng concurrency khi throttling | Queue/retry storm | Admission/backoff |
-| Cassandra BATCH nhiều partitions để tăng TPS | Coordinator overload | Bounded async CQL writes |
-| Bỏ qua compaction vì benchmark ngắn | Throughput sụt sau warmup | Long steady-state run |
-| Redis WAIT = AOF fsync | Crash window còn | Persistence policy phù hợp |
-| MongoDB wtimeout nghĩa rollback | Double insert khi retry | UNKNOWN/readback |
-| Không tính GSI write capacity | DynamoDB throttle | Per-index usage |
-| Neo4j MERGE không constraint | Duplicate graph nodes | Unique business identity |
-| Neo4j MATCH trước ghi quét graph | p99 lớn | Index và query plan |
-| Ép search refresh mỗi record | Segment overhead | Batch/refresh policy |
-| ClickHouse async ACK = durable flush | Mất hiểu biết về pending buffer | Verify settings/flush |
-| Chỉ ghi benchmark success records | Che UNKNOWN/conflicts | All-outcome accounting |
-| Warm cache 60 giây rồi công bố TPS | Không thấy background debt | Cold + sustained trials |
-| Failure injection trên prod không phép | Outage/data loss | Isolated staging |
-| Giảm durability nhưng không có approval | Vi phạm business SLA | Risk/change review |
-| Gộp replica và projection | Hiểu sai recovery | Per-store consistency |
-| Retry SDK và app không giới hạn tổng | Amplification | End-to-end retry budget |
-| Bỏ qua billable index storage | Cloud cost tăng | Cost-per-logical-write |
+| Dropping unique index for TPS | Duplicate Order IDs | Keep constraints / conditional writes |
+| Disabling journal/logs without RPO check | Crashes lose ACKed writes | Policies tied to failure models |
+| Treating HTTP 200 as all bulk items succeeded | Misses per-item errors | Result reconciliation |
+| Counting attempts as new orders | Retries fake higher TPS | Distinct logical identities |
+| Retrying `INCR` after timeout | Double-counted values | Idempotent event/operation IDs |
+| Adding every secondary index "just in case" | Higher disk/CPU/write latency | Index per actual queries |
+| Dropping indexes blindly for slow inserts | Read scans/p99 spike | Mixed-workload A/B tests |
+| Calling `w:1` majority on RF=3 | Lacks majority ACK/failover proof | Explicit write concern |
+| Equating majority ACK with backup | Accidental deletes replicate too | Backup/PITR + restore tests |
+| Equating write ACK with search visibility | Eventual lag | Explicit read/refresh contract |
+| Raising concurrency during throttling | Queue/retry storms | Admission control / backoff |
+| Multi-partition Cassandra BATCH for TPS | Coordinator overload | Bounded async CQL writes |
+| Ignoring compaction in short benchmarks | Throughput collapses after warm-up | Long steady-state runs |
+| Equating Redis WAIT with AOF fsync | Crash loss window remains | Proper persistence policy |
+| Assuming MongoDB `wtimeout` means rollback | Double inserts on retry | UNKNOWN handling / readback |
+| Ignoring GSI write capacity | DynamoDB throttling | Per-index capacity tracking |
+| Neo4j `MERGE` without constraints | Duplicate graph nodes | Unique business identities |
+| Neo4j `MATCH` before write scanning graph | High p99 | Indexes and query plans |
+| Forcing search refresh on every record | Segment overhead | Batch/refresh policies |
+| Equating ClickHouse async ACK with durable flush | Blind to pending buffers | Verify flush settings |
+| Recording only successful benchmark writes | Hides UNKNOWN/conflicts | All-outcome accounting |
+| Publishing TPS after 60s warm-cache run | Misses background debt | Cold + sustained trials |
+| Unauthorized fault injection in production | Outages / data loss | Isolated staging |
+| Weakening durability without approval | Violates business SLAs | Risk/change review |
+| Conflating replicas and projections | Misunderstands recovery | Per-store consistency models |
+| Unbounded retries across SDK and app | Load amplification | End-to-end retry budgets |
+| Ignoring billable index storage | Cloud bills surge | Cost-per-logical-write |
 
-### 26.1. Review một đề xuất tăng writes/s
+### 26.1. Reviewing a Proposal to Increase Writes/s
 
-1. Đang tăng **logical successful writes** hay attempts/s?
-2. RPO/failover/correctness contract có thay đổi?
-3. Replica lag và compaction debt có ổn định sau vài giờ?
-4. Read p99 bị ảnh hưởng bởi việc bỏ index ra sao?
-5. UNKNOWN/timeout/rejected count có tăng?
-6. Cost per logical business record thay đổi thế nào?
-7. Nếu một node/AZ mất, hệ đáp ứng những SLO nào?
-8. Có rollback plan và phép đối soát dữ liệu sau rollout chưa?
+1. Does it raise **logical successful writes** or merely attempts/s?
+2. Do RPO, failover, and correctness contracts change?
+3. Do replica lag and compaction debt stay stable over hours?
+4. How does dropping indexes impact read p99?
+5. Do UNKNOWN, timeout, or rejected counts increase?
+6. How does cost per logical business record change?
+7. If a node/AZ fails, which SLOs still hold?
+8. Are rollback plans and post-rollout data reconciliation ready?
 
-## 27. Từ triệu chứng đến nguyên nhân gốc
+## 27. From Symptoms to Root Causes
 
-| Triệu chứng | Giả thuyết | Cần quan sát |
+| Symptom | Hypothesis | What to observe |
 |---|---|---|
-| Insert p99 tăng sau thêm index | Index maintenance/contention | CPU/cache, index size, query plan |
-| Update status chậm, insert không đổi | Indexed status key churn | Indexed fields changed |
-| w:1 nhanh nhưng majority chậm | Replica ACK/network lag | Replication lag, RTT, concern |
-| Cassandra đầu nhanh rồi tụt | Compaction/flush debt | SSTables, pending compactions |
-| Redis p99 tăng theo chu kỳ | AOF rewrite/RDB snapshot/COW | Persistence and memory metrics |
-| Neo4j write chậm khi graph lớn | MATCH fan-out/locks | PROFILE, db hits, constraint conflicts |
-| DynamoDB base writes throttle | GSI/hot partition | GSI capacity/partition skew |
-| Search bulk HTTP 200 nhưng thiếu docs | Per-item errors, refresh lag | Per-item result, visibility |
+| Insert p99 rises after adding index | Index maintenance/contention | CPU/cache, index size, query plans |
+| Status updates slow while inserts unchanged | Indexed status key churn | Which indexed fields change |
+| `w:1` fast while `majority` slow | Replica ACK/network lag | Replication lag, RTT, write concern |
+| Cassandra fast initially then drops | Compaction/flush debt | SSTables, pending compactions |
+| Redis p99 spikes periodically | AOF rewrite/RDB snapshot/COW | Persistence and memory metrics |
+| Neo4j writes slow on large graph | `MATCH` fan-out/locks | `PROFILE`, DB hits, constraint conflicts |
+| DynamoDB base writes throttled | GSI or hot partition | GSI capacity / partition skew |
+| Search bulk HTTP 200 yet missing docs | Per-item errors, refresh lag | Per-item outcomes, visibility |
 | ClickHouse many small parts | Tiny insert batches | Part count, merge backlog |
-| Failover mất recent writes | Weak ACK/async replication | Concern vs recovered IDs |
-| Write ACK nhanh, read stale | Secondary/index lag | Read path, consistency |
-| More concurrency → more 5xx | Saturation/retries | In-flight, queue, throttle |
-| Disk đầy dù live dataset nhỏ | Replica/index/log/compaction | Component disk accounting |
-| Order duplicated sau timeout | Retry without stable key | Idempotency/operation history |
-| Cloud bill tăng sau GSI | Secondary-index writes/storage | Per-index cost allocation |
+| Failover loses recent writes | Weak ACK / async replication | Write concern vs recovered IDs |
+| Write ACK fast, reads stale | Secondary/index lag | Read path, consistency |
+| Higher concurrency → more 5xx | Saturation/retries | In-flight, queues, throttling |
+| Disk full despite small live dataset | Replicas/indexes/logs/compaction | Component disk accounting |
+| Duplicate orders after timeouts | Retries without stable keys | Idempotency/operation history |
+| Cloud bill spikes after GSI | Secondary-index writes/storage | Per-index cost allocation |
 
-### 27.1. Không đoán bottleneck qua một metric
+### 27.1. Never Guess Bottlenecks from One Metric
 
-Một p99 spike có thể đến từ JVM GC, connection pool wait, disk fsync, replica lag hoặc hot partition. Dùng request tracing + driver + DB metrics, so baseline và workload hiện tại trước khi tắt replication/index.
+A p99 spike can stem from JVM GC, connection pool wait, disk fsync, replica lag, or hot partitions. Combine request tracing, driver metrics, and DB metrics against baselines and current workloads before turning off replication or indexes.
 
-### 27.2. Regression guard khi thay đổi
+### 27.2. Regression Guards on Changes
 
-Một rollout giảm write concern/bớt index cần guardrails cho write p99, read p99, timeout/unknown rate, replication lag, disk pressure và recovery behavior. Nếu vi phạm business invariants hoặc RPO, phải rollback/correct ngay cả khi throughput đã tăng.
+Rolling out weaker write concerns or fewer indexes needs guardrails on write p99, read p99, timeout/unknown rates, replication lag, disk pressure, and recovery behavior. If invariants or RPO break, roll back or fix immediately even if throughput jumped.
 
-## 28. Ma trận lựa chọn dựa trên yêu cầu nghiệp vụ
+## 28. Selection Matrix Based on Business Requirements
 
-| Workload | Ưu tiên | Quyết định thường cần cân nhắc |
+| Workload | Priority | Common decisions to weigh |
 |---|---|---|
-| Authoritative Order ledger | Không mất/nhân logical order | Unique identity, write concern/quorum, idempotency, backup |
-| Cache sản phẩm có thể rebuild | Latency, throughput, độ sẵn sàng | Redis memory/eviction/persistence tùy SLA |
-| Cassandra event timeline | Write throughput và query theo partition | Partition key, CL, compaction/retention |
-| Neo4j recommendation graph | Quan hệ đúng và traversals nhanh | Constraints/index, transaction scope |
-| DynamoDB customer state | Managed capacity, availability, key distribution | GSI/LSI, conditional writes, capacity mode |
-| Search logs/analytics | Ingest lớn, có thể late visibility | Batching, refresh, shards/replicas |
-| Financial counter | Exactly-once logical effect | Conditional transaction/event ledger; không retry mù |
-| Multi-region audit | Recovery và integrity | Region replication, backups, conflict policy, reconciliation |
+| Authoritative Order ledger | Zero lost/duplicate logical orders | Unique identity, write concern/quorum, idempotency, backups |
+| Rebuildable product cache | Latency, throughput, availability | Redis memory/eviction/persistence per SLA |
+| Cassandra event timeline | Write throughput and partition queries | Partition keys, CL, compaction/retention |
+| Neo4j recommendation graph | Accurate relationships and fast traversals | Constraints/indexes, transaction scopes |
+| DynamoDB customer state | Managed capacity, availability, key spread | GSIs/LSIs, conditional writes, capacity modes |
+| Search logs/analytics | High ingest, tolerant of delayed visibility | Batching, refreshes, shards/replicas |
+| Financial counter | Exactly-once logical effect | Conditional transactions/event ledgers; no blind retries |
+| Multi-region audit | Recovery and integrity | Cross-region replication, backups, conflict policies, reconciliation |
 
-### 28.1. Thay đổi mức bảo đảm phải đi qua chủ sở hữu nghiệp vụ
+### 28.1. Guarantee Changes Must Go Through Business Owners
 
-Hạ <code>majority</code> xuống <code>w:1</code>, bật async ACK hoặc giảm replicas có thể làm benchmark đẹp hơn, nhưng không được coi là “tuning thuần hiệu năng” nếu nó đổi failure model và RPO. Cần có người chịu trách nhiệm dữ liệu phê duyệt, rollback plan và test recovery.
+Dropping `majority` to `w:1`, enabling async ACKs, or cutting replicas makes benchmarks faster, yet cannot be treated as "pure performance tuning" because it alters failure models and RPO. Require data-owner sign-off, rollback plans, and recovery tests.
 
-### 28.2. Đọc và ghi tối ưu cùng nhau
+### 28.2. Optimize Reads and Writes Together
 
-Một index hoặc read model có thể tốn nhiều writes nhưng tiết kiệm cực nhiều read scans, hỗ trợ query p99 hoặc bảo vệ constraint. Quyết định nên dùng tổng cost/SLO của whole system và tỷ lệ read:write đại diện, không chỉ đo insert-only microbenchmark.
+An index or read model can add write work while saving massive read scans, meeting query p99, or enforcing constraints. Base decisions on total system cost/SLOs and representative read:write ratios—never insert-only microbenchmarks.
 
-### 28.3. Chọn giải pháp ít phức tạp nhất thỏa contract
+### 28.3. Pick the Simplest Design Satisfying the Contract
 
-Không bắt buộc dùng nhiều hệ nếu một database và một read cache đã đáp ứng. Mỗi replica, index, materialized view và projector mới đều tạo write overhead, failure modes và trách nhiệm đối soát riêng. Thêm thành phần khi nó giải quyết access pattern, isolation hoặc recovery requirement có bằng chứng.
+Never introduce multiple stores when one database and one read cache suffice. Every new replica, index, materialized view, and projector adds write overhead, failure modes, and reconciliation duties. Add components only when justified by verified access patterns, isolation, or recovery needs.
 
-## 29. Case study: Order Service muốn tăng write TPS mà không được mất đơn hàng
+## 29. Case Study: Order Service Wants Higher Write TPS Without Losing Orders
 
-Một nền tảng Java/Spring Boot sử dụng MongoDB replica set làm nguồn dữ liệu authoritative, Redis làm cache, Cassandra làm timeline. Giờ cao điểm có 3.000 Orders/s; business cần uniqueness theo <code>(tenantId,orderId)</code>, giới hạn p99 và RPO nghiêm ngặt sau primary failure. Một đề xuất tối ưu là “tắt journal, giảm write concern thành w:1 và xóa secondary indexes”. Cần đánh giá cả read/write, durability và correctness.
+A Java/Spring Boot platform uses a MongoDB replica set as the authoritative source, Redis as cache, and Cassandra for timelines. Peak traffic hits 3,000 Orders/s; business rules enforce uniqueness on `(tenantId,orderId)`, p99 limits, and strict RPO after primary failures. Someone proposes "disable journaling, drop write concern to `w:1`, and remove secondary indexes." Evaluate reads, writes, durability, and correctness together.
 
-### 29.1. Workload thật
+### 29.1. Actual Workload
 
 ~~~text
 MongoDB Orders:
@@ -1312,27 +1312,27 @@ MongoDB Orders:
   tenantId, orderId, customerId, createdAt
   status, totalCents, version
 
-Q1: lookup order theo stable key
-Q2: recent orders theo customer + createdAt
-Q3: pending orders theo status + createdAt
+Q1: lookup order by stable key
+Q2: recent orders by customer + createdAt
+Q3: pending orders by status + createdAt
 
 C1: insert-only Order
 C2: update status if expected version matches
 ~~~
 
-Chỉ mục:
+Indexes:
 
 ~~~text
 I0: _id primary
 I1: (tenantId, customerId, createdAt)
 I2: (tenantId, status, createdAt)
-I3: unique (tenantId, orderId), nếu primary key encoding
-    chưa bảo vệ đầy đủ cùng invariant
+I3: unique (tenantId, orderId), if primary key encoding
+    does not already enforce the same invariant
 ~~~
 
-Nếu <code>_id</code> đã là canonical unique identity chính xác, I3 có thể dư thừa; phải chứng minh bằng schema và concurrency tests trước khi bỏ. Không loại index Q2/Q3 chỉ dựa trên insert TPS vì chúng có thể tránh read scans tốn kém.
+If `_id` is already the canonical unique key, I3 may be redundant; prove it with schema and concurrency tests before removing. Never remove Q2/Q3 indexes based on insert TPS alone, as they prevent costly read scans.
 
-### 29.2. Pipeline ghi và outbox
+### 29.2. Write Pipeline and Outbox
 
 ~~~mermaid
 flowchart TD
@@ -1343,11 +1343,11 @@ flowchart TD
     D --> F["Redis cache refresh"]
 ~~~
 
-Nếu muốn Order và outbox atomic, chúng phải được ghi trong cùng transaction được MongoDB hỗ trợ và commit theo contract tương ứng. Hai repository methods trong một Java service không tự tạo transaction.
+To make Order and outbox atomic, commit both inside a MongoDB-supported transaction per contract. Two separate repository calls in a Java service do not create a transaction.
 
-### 29.3. Thí nghiệm từng biến
+### 29.3. Single-Variable Experiments
 
-| Run | Secondary indexes | Write policy | Batch | Mục tiêu |
+| Run | Secondary indexes | Write policy | Batch | Purpose |
 |---|---:|---|---:|---|
 | A | 2 | w:1 | 1 | Baseline |
 | B | 2 | majority+j:true | 1 | Isolate durability cost |
@@ -1355,21 +1355,21 @@ Nếu muốn Order và outbox atomic, chúng phải được ghi trong cùng tra
 | D | 3 | majority+j:true | 100 | Isolate batching |
 | E | 3 | majority+j:true | 100 | Controlled failover/recovery |
 
-Giữ cùng record size/distribution, cluster topology, hardware, driver version, read traffic và operation mix. Run E có fault khác run D nên không dùng chênh lệch TPS D/E để định lượng riêng chi phí index.
+Hold record sizes/distributions, topology, hardware, driver version, read traffic, and operation mix constant. Run E injects a fault unlike Run D, so do not use the D/E TPS gap to measure index cost.
 
-### 29.4. Bảng kết quả **hoàn toàn giả định** để luyện phân tích
+### 29.4. **Completely Hypothetical** Results Table for Analysis Practice
 
-| Run | ACKed writes/s | p99 ACK | Replica lag cuối run | Ghi chú |
+| Run | ACKed writes/s | p99 ACK | End-of-run replica lag | Notes |
 |---|---:|---:|---|---|
-| A | 15.500 | 25 ms | 45 s | ACK nhanh, RPO chưa thỏa |
-| B | 11.800 | 58 ms | 2 s | Stronger ACK |
-| C | 9.900 | 72 ms | 2 s | Extra index maintenance |
-| D | 12.600 | 67 ms | 2 s | Batch giúp amortize |
-| E | 9.100 | 140 ms | Lag được xử lý sau recovery | Fault scenario |
+| A | 15,500 | 25 ms | 45 s | Fast ACK, RPO unmet |
+| B | 11,800 | 58 ms | 2 s | Stronger ACK |
+| C | 9,900 | 72 ms | 2 s | Extra index maintenance |
+| D | 12,600 | 67 ms | 2 s | Batching amortizes overhead |
+| E | 9,100 | 140 ms | Lag drained post-recovery | Fault scenario |
 
-Không trình bày các số này như benchmark thực của MongoDB. Cấu hình A có TPS cao nhất nhưng có thể không phù hợp dữ liệu authoritative. Cấu hình D có thể cân bằng hơn nếu mixed read/write SLO, memory, durability, latency và retry correctness đều đạt.
+Never present these figures as actual MongoDB benchmarks. Config A achieves peak TPS yet fails authoritative data requirements. Config D may strike the right balance if mixed read/write SLOs, memory, durability, latency, and retry correctness all pass.
 
-### 29.5. ACK bị mất và retry an toàn
+### 29.5. Lost ACK and Safe Retries
 
 ~~~text
 Order order-7001
@@ -1378,46 +1378,46 @@ Order order-7001
   -> Java timeout
   -> readback stable (tenantId,orderId,version,payloadHash)
   -> matching record found
-  -> mark satisfied, không tạo random Order ID khác
+  -> mark satisfied, do not generate a random new Order ID
 ~~~
 
-Nếu readback chưa có consistency đáng tin hoặc index propagation lag, không tự kết luận “chưa ghi”. Giữ UNKNOWN và dùng bounded/idempotent reconciliation.
+If readback lacks trustworthy consistency or indexes lag, never assume "not written." Keep `UNKNOWN` and run bounded/idempotent reconciliation.
 
-### 29.6. Đối soát 10.000 Orders sau sự cố
+### 29.6. Reconciling 10,000 Orders After an Outage
 
-Giả sử test manifest có 10.000 distinct IDs:
+Suppose a test manifest contains 10,000 distinct IDs:
 
 ~~~text
 Initial:
-  confirmed satisfied: 9.850
+  confirmed satisfied: 9,850
   business conflict: 50
   unknown outcomes: 100
-  total: 10.000
+  total: 10,000
 ~~~
 
-Readback xác nhận 70 UNKNOWN đã có Order đúng; 30 còn lại được retry an toàn cùng stable key và xác nhận:
+Readback confirms 70 `UNKNOWN`s already wrote valid Orders; the remaining 30 retry safely with the same stable key and confirm:
 
 ~~~text
 Final:
-  confirmed satisfied: 9.850 + 70 + 30 = 9.950
+  confirmed satisfied: 9,850 + 70 + 30 = 9,950
   conflicts: 50
   unresolved: 0
-  total: 10.000
+  total: 10,000
 ~~~
 
-Đây là dữ liệu **giả lập cho phương pháp đối soát**; thực tế có thể còn UNKNOWN/CONFLICT không giải quyết được và phải báo cáo riêng. Không dùng số requests success để thay so identity/version.
+This is **simulated data illustrating the reconciliation method**; real runs may still leave unresolved `UNKNOWN`/`CONFLICT` cases that must be reported separately. Never substitute HTTP success counts for identity/version verification.
 
-### 29.7. Kết luận case study
+### 29.7. Case Study Conclusion
 
-Chọn chính sách đảm bảo đáp ứng RPO/RTO và query p99; giữ uniqueness/idempotency; đo throughput **bền vững** kể cả replica lag, index maintenance và background work; có phương án failover/restore; theo dõi unknown outcomes; chỉ rollout khi có guardrails và owner phê duyệt. Tăng 20% ACK TPS nhưng mất một số Orders đã hứa nhận có thể là một regression nghiêm trọng, không phải một tối ưu.
+Select policies meeting RPO/RTO and query p99; preserve uniqueness and idempotency; measure **sustainable** throughput including replica lag, index maintenance, and background work; maintain failover/restore procedures; track unknown outcomes; and roll out only with guardrails and owner sign-off. A 20% boost in ACK TPS that loses promised Orders is a severe regression, not an optimization.
 
-## 30. Bài thực hành: benchmark index, replica và durability có đối soát dữ liệu
+## 30. Hands-On Exercise: Benchmarking Indexes, Replicas, and Durability with Data Reconciliation
 
-**Mục tiêu:** trên một môi trường test, chứng minh tác động của ít nhất một secondary index và một policy acknowledgment lên throughput, p99, resource cost và khả năng phục hồi. Có thể chọn MongoDB làm backend chính; backend phụ là một trong Cassandra, Redis, Neo4j, DynamoDB hoặc một kho chuyên dụng.
+**Objective:** in a test environment, demonstrate the impact of at least one secondary index and one acknowledgment policy on throughput, p99, resource cost, and recovery. Use MongoDB as the primary backend and pick one secondary backend from Cassandra, Redis, Neo4j, DynamoDB, or a specialized store.
 
-### Phần A — Chuẩn bị manifest và dữ liệu thử nghiệm
+### Part A — Prepare Manifest and Test Dataset
 
-Tạo 100.000–1.000.000 records giả với stable business IDs và payload sizes khác nhau. Ví dụ:
+Generate 100,000–1,000,000 synthetic records with stable business IDs and varying payload sizes. Example:
 
 ~~~json
 {
@@ -1431,38 +1431,38 @@ Tạo 100.000–1.000.000 records giả với stable business IDs và payload si
 }
 ~~~
 
-Một workload mẫu:
+Sample workload:
 
 ~~~text
-10% nhỏ, 80% trung bình, 10% lớn
+10% small, 80% medium, 10% large
 
 60% inserts
-30% updates (bao gồm update indexed fields)
-10% deletes hoặc TTL-like lifecycle
+30% updates (including indexed fields)
+10% deletes or TTL-like lifecycle
 
 Key distributions:
   uniform
   heavily skewed (hot tenant/key)
 ~~~
 
-Tỷ lệ chỉ là gợi ý lab, không phải khuyến nghị sản xuất. Không copy dữ liệu nhạy cảm thực vào benchmark.
+Ratios are lab suggestions, not production recommendations. Never copy real sensitive data into benchmarks.
 
-### Phần B — MongoDB index matrix
+### Part B — MongoDB Index Matrix
 
-1. Tạo collection với primary identity/unique constraint bắt buộc.
-2. Chạy baseline insert/update trên schema chỉ có các indexes thiết yếu.
-3. Thêm một compound index theo Q2 (customer history).
-4. Chạy lại cùng workload, so p99 và index/disk size.
-5. Thêm một index theo Q3 (status queue).
-6. So write p99 và read p99 Q2/Q3 ở mixed workload.
-7. Thử update indexed status vs update non-indexed field.
-8. Đo replica oplog/lag, disk I/O và cache.
-9. Reconcile count và payload hash cho stable Order IDs.
-10. Viết đề xuất giữ/xóa index dựa trên read/write trade-off.
+1. Create the collection with required primary identity/unique constraints.
+2. Run baseline inserts/updates with only essential indexes.
+3. Add a compound index for Q2 (customer history).
+4. Rerun the exact workload and compare p99 and index/disk sizes.
+5. Add an index for Q3 (status queue).
+6. Compare write p99 and Q2/Q3 read p99 under a mixed workload.
+7. Compare updating an indexed status field vs an unindexed field.
+8. Measure replica oplog/lag, disk I/O, and cache usage.
+9. Reconcile counts and payload hashes for stable Order IDs.
+10. Write a keep/drop recommendation grounded in the read/write trade-off.
 
-### Phần C — Durability matrix có cùng workload
+### Part C — Durability Matrix Under the Same Workload
 
-Trên test replica set, kiểm tra:
+On a test replica set, test:
 
 ~~~text
 Case 1: w:1
@@ -1470,150 +1470,150 @@ Case 2: majority
 Case 3: majority + j:true
 ~~~
 
-Ghi lại actual MongoDB server settings: nếu majority write concern đã bao gồm journal acknowledgement theo cấu hình, Case 2 và 3 có thể gần như cùng behavior; không công bố sự khác biệt chắc chắn khi chưa xác minh. Đo p95/p99, throughput, write concern timeouts, disk sync, replication lag và recovery sau controlled failover.
+Document actual MongoDB server settings: if `majority` already includes journal acknowledgment under your configuration, Cases 2 and 3 may behave nearly identically; never claim a guaranteed difference without verifying. Measure p95/p99, throughput, write-concern timeouts, disk sync, replication lag, and recovery after controlled failover.
 
-### Phần D — Chọn thêm một backend
+### Part D — Choose One Additional Backend
 
-| Backend | Biến kiểm soát | Quan sát cần có |
+| Backend | Controlled variables | What to observe |
 |---|---|---|
-| Cassandra | CL ONE/LOCAL_QUORUM, RF giữ nguyên | ACK, replica health, compaction |
-| Redis | AOF everysec/always và snapshot | fsync, p99, crash recovery |
-| Neo4j | Unique constraint, batch size | Query plan, write latency, conflicts |
-| DynamoDB | Base table vs thêm GSI projection | Capacity consumed, throttle, cost |
-| Search | Refresh/replica/bulk policy | Visibility, per-item errors, segments |
+| Cassandra | CL `ONE`/`LOCAL_QUORUM`, constant RF | ACKs, replica health, compaction |
+| Redis | AOF `everysec`/`always` and snapshots | fsync, p99, crash recovery |
+| Neo4j | Unique constraints, batch sizes | Query plans, write latency, conflicts |
+| DynamoDB | Base table vs adding GSI projection | Capacity consumed, throttling, cost |
+| Search | Refresh/replica/bulk policies | Visibility, per-item errors, segments |
 | ClickHouse | Row-by-row vs batched inserts | Parts/merges, sustainable throughput |
-| Time-series | Distinct vs colliding point identities | Logical event count after ingest |
+| Time-series | Distinct vs colliding point identities | Logical event count post-ingest |
 
-Không so “MongoDB 10.000 writes/s vs DynamoDB 20.000 writes/s” khi payload, key distribution, indexes và durability/consistency contracts không tương đương.
+Never compare "MongoDB 10,000 writes/s vs DynamoDB 20,000 writes/s" unless payloads, key distributions, indexes, and durability/consistency contracts are equivalent.
 
-### Phần E — Java load generator cần có
+### Part E — Required Java Load Generator Features
 
-- Deterministic input seed và source manifest.
-- Stable <code>operationId</code>/<code>businessKey</code>, <code>payloadHash</code>.
-- Bounded item count/bytes per batch.
-- Bounded in-flight requests và total queue.
-- Open-loop hoặc closed-loop mode được ghi rõ.
-- Write concern/consistency level do cấu hình, không hardcode yếu nhất.
-- Latency histograms có tính cả timeouts theo protocol.
+- Deterministic input seed and source manifest.
+- Stable `operationId`/`businessKey` and `payloadHash`.
+- Bounded item counts and bytes per batch.
+- Bounded in-flight requests and total queue depth.
+- Explicitly documented open-loop or closed-loop mode.
+- Configurable write concern/consistency level—never hardcoded to the weakest setting.
+- Latency histograms including protocol timeouts.
 - Separate counters: intended, attempted, acknowledged, conflict, rejected, unknown, reconciled.
-- Bounded retry/backoff/jitter.
-- Readback/verification theo key và domain version sau mỗi run.
-- Report config hash, backend/driver version, duration và fault events.
+- Bounded retries with backoff and jitter.
+- Key- and version-based readback/verification after every run.
+- Reports recording config hash, backend/driver versions, duration, and fault events.
 
-### Phần F — Fault injection
+### Part F — Fault Injection
 
-| Tình huống | Kết quả bắt buộc |
+| Scenario | Required outcome |
 |---|---|
-| ACK bị mất sau commit | UNKNOWN được phát hiện, không double insert |
-| Secondary/replica chậm | Majority latency/lag có số liệu |
-| One Cassandra node unavailable | CL/failure semantics được giải thích |
-| Redis power-loss-like restart trên test | RDB/AOF recovery quan sát, không suy đoán |
-| GSI throttle DynamoDB | Retry đúng error, không storm |
-| Neo4j uniqueness conflict | Không âm thầm bỏ invariant |
-| Compaction backlog | Sustained throughput được đo đủ dài |
-| Search bulk partial failures | Có per-item status, không bỏ record |
-| ClickHouse async flush delay | ACK và visibility được tách riêng |
-| Index build dưới tải | Có headroom/rollback |
-| Disk sát ngưỡng đầy ở môi trường cô lập | Có cảnh báo/admission, dừng test an toàn |
+| Lost ACK after commit | `UNKNOWN` detected, no double insert |
+| Slow secondary/replica | Majority latency/lag quantified |
+| One Cassandra node unavailable | CL/failure semantics explained |
+| Power-loss-style Redis restart in test | RDB/AOF recovery observed, not guessed |
+| DynamoDB GSI throttling | Proper error retries, no storm |
+| Neo4j uniqueness conflict | Invariant never silently violated |
+| Compaction backlog | Sustained throughput measured long enough |
+| Search bulk partial failures | Per-item statuses tracked, no dropped records |
+| ClickHouse async flush delay | ACK and visibility kept separate |
+| Index build under load | Headroom and rollback verified |
+| Near-full disk in isolated env | Alerts/admission engage, safe test stop |
 
-Không gây lỗi trên production khi chưa được phép. Ghi rõ **failure model được thử**, không suy test một node crash chứng minh safety với multi-region disaster.
+Never inject faults into production without authorization. Explicitly state the **tested failure model**; surviving a single-node crash does not prove safety against multi-region disasters.
 
-### Phần G — Bài toán tính toán
+### Part G — Calculation Exercise
 
-Một hệ nhận 5.000 Orders/s, payload trung bình 2 KiB và measured **cluster WA=6** trong interval đủ dài.
+A system receives 5,000 Orders/s, averaging 2 KiB payload, with a measured **cluster WA=6** over a sufficiently long interval.
 
-1. Tính logical ingest MiB/s.
-2. Tính physical storage writes MiB/s toàn cluster.
-3. Vì sao không thể quy thẳng tổng bytes/s đó cho mỗi node?
-4. Nếu peak tăng bốn lần trong 10 phút, còn các chỉ số nào phải đo ngoài disk throughput?
-5. Nếu thêm hai GSIs, vì sao không thể lấy số bytes nhân thêm đúng ba lần để dự đoán?
-6. Khi xóa secondary index làm read p99 tăng, kết quả write benchmark có đủ quyết định không?
-7. Nếu w:1 ACK nhanh hơn majority nhưng failover làm mất một số acknowledged orders, run nào phù hợp business RPO chặt hơn?
-8. Vì sao một request timeout không được tự tính là permanently rejected?
+1. Compute logical ingest in MiB/s.
+2. Compute cluster-wide physical storage writes in MiB/s.
+3. Why can you not divide that total bytes/s evenly across every node?
+4. If peak jumps 4× for 10 minutes, what other metrics must be measured beyond disk throughput?
+5. If two GSIs are added, why can you not simply multiply bytes by three to forecast load?
+6. When removing a secondary index raises read p99, are write-benchmark results alone enough to decide?
+7. If `w:1` ACKs faster than `majority` yet failover loses some acknowledged orders, which fits a strict business RPO?
+8. Why must a timed-out request never automatically be counted as permanently rejected?
 
-Đáp án cho hai bước tính số:
+Answers to the two numerical steps:
 
 ~~~text
 Logical throughput:
-  5.000 × 2 KiB = 10.000 KiB/s ≈ 9,77 MiB/s
+  5,000 × 2 KiB = 10,000 KiB/s ≈ 9.77 MiB/s
 
 Cluster physical writes:
-  9,77 × 6 ≈ 58,6 MiB/s
+  9.77 × 6 ≈ 58.6 MiB/s
 ~~~
 
-Những câu còn lại yêu cầu giải thích topology, backlog/recovery, index entry sizes và correctness chứ không chỉ số học.
+The remaining questions require explaining topology, backlog/recovery, index entry sizes, and correctness rather than arithmetic alone.
 
-### Phần H — Nghiệm thu
+### Part H — Acceptance Criteria
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 |---|---|
 | Test reproducibility | Manifest, seed, config hashes |
-| Write amplification | Local/cluster scope và measured bytes |
+| Write amplification | Local/cluster scope and measured bytes |
 | Index costs | A/B metrics, query plan/read impact |
 | Replication | RF, lag, replica ACK thresholds |
-| Durability | Journal/commitlog/ACK semantics có ghi rõ |
+| Durability | Journal/commitlog/ACK semantics explicitly documented |
 | Throughput | Distinct successful business writes/s |
-| Latency | p50/p95/p99 và timeouts |
+| Latency | p50/p95/p99 and timeouts |
 | Background work | Compaction/merge/rewrite/recovery metrics |
-| Correctness | Expected IDs vs actual IDs/version/hash |
-| Retry | Idempotent unknown resolution |
+| Correctness | Expected IDs vs actual IDs/versions/hashes |
+| Retries | Idempotent unknown resolution |
 | Cost | Storage, network, capacity units |
-| Failure model | Controlled fault và recovery evidence |
-| Decision | RPO/RTO/SLO fit, trade-off/rollback plan |
+| Failure model | Controlled fault and recovery evidence |
+| Decision | Fit to RPO/RTO/SLO, trade-off/rollback plan |
 
-**Tiêu chí đạt:** có ít nhất một kết luận được chứng minh bằng A/B data, không làm sai số lượng business records, có explanation cho cost của index và durability threshold, và đưa ra recommendation phù hợp yêu cầu dữ liệu thay vì chỉ ghi TPS cao nhất.
+**Passing criteria:** at least one conclusion backed by A/B data, zero discrepancies in business record counts, clear explanation of index and durability threshold costs, and a recommendation aligned with data requirements rather than peak write TPS alone.
 
-## 31. Câu hỏi tự đánh giá
+## 31. Self-Assessment Questions
 
-1. Vì sao một <code>save()</code> Java có thể sinh nhiều disk writes?
-2. Write latency khác write throughput thế nào?
-3. Write amplification đo ở một node khác ở toàn cluster ra sao?
-4. Storage amplification khác write amplification thế nào?
-5. Vì sao không thể nhân số indexes × RF để ra physical bytes chính xác?
-6. Một insert document có thể cập nhật bao nhiêu index entries?
-7. Một update field không indexed có nhất thiết update mọi index không?
-8. Unique index có vai trò correctness nào ngoài hiệu năng đọc?
-9. Multikey/array index có thể tăng write amplification thế nào?
-10. TTL deletion có tạo background work không?
-11. B-tree và LSM khác write path theo nguyên tắc nào?
-12. Vì sao LSM ghi nhanh ban đầu nhưng chậm khi compaction backlog?
-13. Tombstones ảnh hưởng đọc/ghi và retention thế nào?
-14. Replication factor có cùng nghĩa write concern không?
-15. Thêm replica có tự tăng leader write throughput không?
-16. Replica lag ảnh hưởng failover/RPO thế nào?
-17. ACK <code>w:1</code> và ACK majority của MongoDB khác nhau ra sao?
-18. MongoDB <code>j:true</code> yêu cầu gì?
-19. <code>wtimeout</code> có chứng minh operation đã rollback không?
-20. Vì sao majority ACK không thay thế backup?
-21. Một write ACK có bảo đảm secondary read luôn thấy ngay không?
-22. MongoDB journal và oplog có cùng vai trò không?
-23. Khi một compound index được thêm, inserts và updates status thay đổi thế nào?
-24. Vì sao MongoDB sharding có thể gặp hot shard?
-25. Cassandra commit log, memtable và SSTables thuộc các giai đoạn nào?
-26. Cassandra LOCAL_QUORUM với local RF=3 thường cần bao nhiêu ACK?
-27. Consistency level có tự bảo đảm fsync trên mọi replica không?
-28. LWT có chi phí coordination gì để đổi lấy invariant?
-29. Vì sao Cassandra BATCH không phải giải pháp bulk throughput mọi partition?
-30. Redis RDB snapshot khác AOF về loss window như thế nào?
-31. Redis AOF <code>everysec</code> có bảo đảm chính xác mất tối đa một giây trong mọi sự cố không?
-32. Redis AOF rewrite có những chi phí nền nào?
-33. Redis WAIT có nghĩa các replicas đã fsync chưa?
-34. Khi dùng WAIT, vì sao connection scope của Redis client quan trọng?
-35. Neo4j MERGE cần uniqueness constraint để giải quyết vấn đề gì?
-36. Neo4j transaction có rollback side effect bên Redis không?
-37. DynamoDB GSI projection làm write capacity và storage thay đổi thế nào?
-38. Vì sao DynamoDB Query/access patterns ảnh hưởng số GSIs nên tạo?
-39. BatchWriteItem có tương đương TransactWriteItems không?
-40. DynamoDB on-demand có loại bỏ throttling/hot partition không?
-41. Search refresh khác translog durability thế nào?
-42. Vì sao bulk indexing HTTP 200 vẫn cần kiểm tra individual outcomes?
-43. ClickHouse MergeTree many small inserts gây chi phí gì?
-44. Async insert ACK có luôn nghĩa dữ liệu đã durable trên disk không?
-45. TSDB point collision có thể làm count logical events sai thế nào?
-46. Vì sao benchmark 60 giây chưa phản ánh sustained throughput?
-47. Closed-loop load generator có thể che queueing latency ra sao?
-48. Nếu một request timeout sau commit, Java nên dùng identity/postcondition nào để reconcile?
-49. Khi làm capacity sizing, vì sao phải tính cả compaction/replication backlog sau burst?
-50. Để quyết định giảm index hoặc thay write concern, cần bằng chứng nào về **write throughput, read latency, RPO/RTO và dữ liệu thực sự được giữ lại**?
+1. Why can a single Java <code>save()</code> generate multiple disk writes?
+2. How does write latency differ from write throughput?
+3. How does local-node write amplification differ from cluster-wide write amplification?
+4. How does storage amplification differ from write amplification?
+5. Why can you not multiply index count × RF to compute exact physical bytes?
+6. How many index entries can a single document insert update?
+7. Does updating an unindexed field necessarily update every index?
+8. What correctness role does a unique index play beyond read speed?
+9. How can a multikey/array index increase write amplification?
+10. Does TTL expiration create background work?
+11. How do B-tree and LSM write paths differ in principle?
+12. Why can an LSM store write fast initially and stall once compaction backlog builds?
+13. How do tombstones affect reads, writes, and retention?
+14. Does replication factor mean the same thing as write concern?
+15. Does adding replicas automatically increase leader write throughput?
+16. How does replica lag affect failover and RPO?
+17. How do MongoDB <code>w:1</code> and <code>majority</code> ACKs differ?
+18. What does MongoDB <code>j:true</code> request?
+19. Does <code>wtimeout</code> prove an operation rolled back?
+20. Why does a majority ACK not replace backups?
+21. Does a write ACK guarantee secondary reads see the write immediately?
+22. Do the MongoDB journal and oplog serve the same role?
+23. When a compound index is added, how do inserts and status updates change?
+24. Why can MongoDB sharding still suffer hot shards?
+25. Which stages do Cassandra commit logs, memtables, and SSTables belong to?
+26. How many ACKs does Cassandra `LOCAL_QUORUM` typically require with local RF=3?
+27. Does consistency level automatically guarantee fsync on every replica?
+28. What coordination cost does LWT pay in exchange for invariants?
+29. Why is Cassandra `BATCH` not a bulk throughput tool across partitions?
+30. How do Redis RDB snapshots and AOF differ in crash loss windows?
+31. Does Redis AOF <code>everysec</code> strictly guarantee at most one second of data loss in every failure?
+32. What background costs does a Redis AOF rewrite incur?
+33. Does Redis `WAIT` mean replicas have fsynced?
+34. When using `WAIT`, why does Redis client connection scope matter?
+35. What problem does a Neo4j uniqueness constraint solve for `MERGE`?
+36. Does a Neo4j transaction roll back side effects in Redis?
+37. How do DynamoDB GSI projections change write capacity and storage?
+38. Why do DynamoDB query/access patterns govern how many GSIs to create?
+39. Is `BatchWriteItem` equivalent to `TransactWriteItems`?
+40. Does DynamoDB on-demand eliminate throttling or hot partitions?
+41. How does search refresh differ from translog durability?
+42. Why does bulk indexing HTTP 200 still require checking individual item outcomes?
+43. What cost do many tiny ClickHouse MergeTree inserts cause?
+44. Does an async insert ACK always mean data is durable on disk?
+45. How can TSDB point collisions skew logical event counts?
+46. Why does a 60-second benchmark fail to capture sustained throughput?
+47. How can a closed-loop load generator mask queuing latency?
+48. If a request times out after commit, what identity/postcondition should Java use to reconcile?
+49. In capacity sizing, why must you account for post-burst compaction and replication backlogs?
+50. To decide on dropping an index or changing write concern, what evidence is needed regarding **write throughput, read latency, RPO/RTO, and data actually retained**?
 
-**Kết luận:** Một lệnh ghi NoSQL có thể kéo theo cập nhật nhiều chỉ mục, logging/journaling, replication, quorum coordination và công việc nền như compaction/segment merge. Chi phí này không thể suy chính xác chỉ từ số bản sao hay số indexes; phải đo cùng data model, workload và failure policy. MongoDB, Redis, Cassandra, Neo4j, DynamoDB và các kho search/time-series có những đường đi và cam kết ACK/durability khác nhau. Tối ưu đúng không phải luôn chọn cấu hình ACK nhanh nhất, mà là tìm **throughput bền vững với p99, chi phí và mức bảo đảm mất dữ liệu phù hợp nghiệp vụ**, đồng thời giữ idempotency, per-record reconciliation, backup/restore và kiểm thử failover có thể kiểm chứng.
+**Conclusion:** A NoSQL write can trigger multiple index updates, logging/journaling, replication, quorum coordination, and background tasks like compaction or segment merges. These costs cannot be deduced accurately from replica or index counts alone; measure alongside data models, workloads, and failure policies. MongoDB, Redis, Cassandra, Neo4j, DynamoDB, and search/time-series stores have distinct write paths and ACK/durability contracts. True optimization is not blindly picking the fastest ACK setting, but finding **sustainable throughput with p99, cost, and data-loss guarantees matching the business**, while preserving idempotency, per-record reconciliation, backup/restore, and verifiable failover testing.

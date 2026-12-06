@@ -1,144 +1,144 @@
-# Vì sao tạo mới kết nối cho từng thao tác gây chi phí trong JDBC?
+# Why Creating a New Connection for Each Operation Is Expensive in JDBC
 
-Trong ứng dụng Java truy cập cơ sở dữ liệu quan hệ qua **JDBC (Java Database Connectivity)**, một thao tác đọc hoặc ghi dữ liệu thường rất ngắn: tìm một đơn hàng, cập nhật trạng thái thanh toán, kiểm tra một bản ghi. Nếu **mỗi thao tác đều mở một `Connection` mới bằng `DriverManager.getConnection(...)` rồi đóng ngay**, chương trình phải lặp lại cả quy trình thiết lập phiên làm việc với cơ sở dữ liệu.
+In a Java application accessing a relational database through **JDBC (Java Database Connectivity)**, a data read or write operation is often very short: looking up an order, updating a payment status, or checking a record. If **each operation opens a new `Connection` with `DriverManager.getConnection(...)` and closes it immediately**, the program has to repeat the entire database session setup process.
 
-Phần chi phí này có thể lớn hơn chính câu SQL, đặc biệt khi ứng dụng và máy chủ database ở hai máy khác nhau hoặc lưu lượng yêu cầu tăng nhanh. Đó là lý do các hệ thống có nhiều truy cập thường dùng **connection pool (pool kết nối)** để tái sử dụng các kết nối còn hoạt động.
+This overhead can be larger than the SQL statement itself, especially when the application and the database server are on two different machines or when request traffic increases rapidly. That is why high-traffic systems often use a **connection pool** to reuse active connections.
 
-Mục tiêu của bài học là phân biệt chi phí **thiết lập kết nối** với chi phí **thực thi truy vấn**, thấy hệ quả khi lặp lại kết nối ở quy mô lớn, và hiểu pool giúp giảm phần chi phí nào.
+The goal of this lesson is to distinguish **connection setup** cost from **query execution** cost, see the consequences of repeatedly opening connections at scale, and understand which part of the cost a pool helps reduce.
 
-## 1. Một `Connection` không chỉ là một đối tượng Java
+## 1. A `Connection` Is Not Just a Java Object
 
-Lời gọi JDBC:
+The JDBC call:
 
 ```java
 Connection connection =
         DriverManager.getConnection(url, username, password);
 ```
 
-trả về một đối tượng Java triển khai giao diện `java.sql.Connection`. Tuy nhiên, để trả về đối tượng sử dụng được, JDBC driver thường phải tạo hoặc thiết lập một phiên giao tiếp thực với database.
+returns a Java object implementing the `java.sql.Connection` interface. However, to return a usable object, the JDBC driver typically must create or establish an actual communication session with the database.
 
-Tùy hệ quản trị và cách triển khai driver, một kết nối mới có thể cần:
+Depending on the database management system and driver implementation, a new connection may require:
 
-1. **Phân tích cấu hình:** kiểm tra JDBC URL, cổng, tham số driver và thông tin đăng nhập.
-2. **Tìm địa chỉ máy chủ:** phân giải DNS nếu URL chứa hostname chưa được tra cứu hoặc cache.
-3. **Thiết lập đường truyền:** tạo kết nối TCP hoặc transport thích hợp giữa ứng dụng và database.
-4. **Thỏa thuận bảo mật:** thực hiện bắt tay TLS và xác minh chứng chỉ nếu cấu hình dùng TLS.
-5. **Xác thực và khởi tạo phiên:** trao đổi thông tin đăng nhập, kiểm tra quyền và tạo trạng thái phiên ở phía server.
-6. **Đưa kết nối vào trạng thái sẵn sàng:** áp dụng các thiết lập phiên cần thiết trước khi thực thi SQL.
+1. **Parsing configuration:** checking the JDBC URL, port, driver parameters, and credentials.
+2. **Locating the server address:** DNS resolution if the URL contains a hostname that has not yet been looked up or cached.
+3. **Establishing transport:** creating a TCP connection or appropriate transport between the application and the database.
+4. **Security negotiation:** performing a TLS handshake and verifying certificates if configured to use TLS.
+5. **Authentication and session initialization:** exchanging credentials, checking permissions, and creating server-side session state.
+6. **Preparing the connection for use:** applying the necessary session settings before executing SQL.
 
-Không phải driver nào cũng thực hiện đầy đủ các bước theo đúng thứ tự hoặc cùng số lần trao đổi mạng. DNS có thể được cache, TLS có thể có cơ chế tiếp tục phiên, còn database nội bộ nhúng không cần kết nối TCP. Dù vậy, **mở kết nối vật lý mới thường tốn nhiều công hơn lấy lại một phiên đã sẵn sàng**.
+Not every driver performs all steps in the exact same order or with the same number of network round trips. DNS may be cached, TLS may have session resumption, and an embedded in-process database does not need a TCP connection. Even so, **opening a new physical connection usually takes much more work than reusing an already prepared session**.
 
-### Minh họa vòng đời khi không có pool
+### Lifecycle Illustration Without a Pool
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant Driver as JDBC driver
     participant DB as Database
     App->>Driver: getConnection(url, user, password)
-    Driver->>DB: Thiết lập transport / TLS (nếu có)
-    DB-->>Driver: Chấp nhận kết nối
-    Driver->>DB: Xác thực, khởi tạo phiên
-    DB-->>Driver: Phiên sẵn sàng
+    Driver->>DB: Establish transport / TLS (if configured)
+    DB-->>Driver: Accept connection
+    Driver->>DB: Authenticate, initialize session
+    DB-->>Driver: Session ready
     Driver-->>App: Connection
-    App->>DB: Thực thi SQL
-    DB-->>App: Kết quả
+    App->>DB: Execute SQL
+    DB-->>App: Result
     App->>Driver: connection.close()
-    Driver->>DB: Kết thúc phiên / đóng kết nối
+    Driver->>DB: End session / close connection
 ```
 
-Nếu ứng dụng gọi `getConnection()` cho *từng* thao tác, toàn bộ phần đầu của sơ đồ có thể lặp lại nhiều lần trong cùng một yêu cầu nghiệp vụ.
+If the application calls `getConnection()` for *each* operation, the entire front part of the diagram may repeat multiple times within the same business request.
 
-## 2. Các loại chi phí bị lặp lại
+## 2. Types of Repeated Costs
 
-| Loại chi phí | Phát sinh ở đâu? | Vì sao đáng quan tâm? |
+| Cost Type | Where Does It Occur? | Why Does It Matter? |
 | --- | --- | --- |
-| **Độ trễ mạng** | Trao đổi giữa tiến trình Java và database khi bắt tay, xác thực, thiết lập phiên. | Nhiều lượt đi về mạng cộng dồn vào thời gian phản hồi, nhất là khi hai hệ thống ở xa nhau. |
-| **CPU và mã hóa** | Driver, TLS, xác thực và phần mềm database. | Mở liên tục nhiều kết nối gây thêm công việc ngoài SQL, làm giảm năng lực dành cho truy vấn hữu ích. |
-| **Bộ nhớ và trạng thái phiên** | Tài nguyên server, backend/thread/process hoặc cấu trúc trạng thái theo connection tùy DB. | Nhiều phiên đồng thời làm tăng mức dùng tài nguyên máy chủ. |
-| **Giới hạn số kết nối** | Cấu hình hoặc khả năng phục vụ của database và proxy. | Burst lớn có thể chạm trần số kết nối cho phép. |
-| **Dọn dẹp kết nối** | Driver, network stack, server. | Đóng phiên vật lý cũng cần xử lý, giải phóng trạng thái và có thể phát sinh trao đổi mạng. |
-| **Tài nguyên phía ứng dụng** | Socket, bộ đệm, đối tượng driver và công việc quản lý vòng đời. | Mở và hủy liên tục tạo tải phụ, ngay cả khi câu SQL rất đơn giản. |
+| **Network latency** | Exchanges between the Java process and the database during handshake, authentication, and session setup. | Multiple network round trips accumulate into response time, especially when the two systems are far apart. |
+| **CPU and encryption** | Driver, TLS, authentication, and database software. | Continuously opening many connections creates extra work outside SQL, reducing capacity available for useful queries. |
+| **Memory and session state** | Server resources, backend/thread/process, or per-connection state structures depending on the DB. | Many concurrent sessions increase server resource consumption. |
+| **Connection count limits** | Configuration or serving capacity of the database and proxy. | Large bursts can hit the allowed connection ceiling. |
+| **Connection cleanup** | Driver, network stack, server. | Closing a physical session also requires processing, releasing state, and potentially network exchanges. |
+| **Application-side resources** | Sockets, buffers, driver objects, and lifecycle management work. | Continuously opening and destroying creates extra overhead, even when the SQL statement is very simple. |
 
-Có hai loại chi phí dễ nhầm:
+There are two costs that are easy to confuse:
 
-- **Chi phí kết nối:** thời gian và tài nguyên để phiên làm việc sẵn sàng.
-- **Chi phí truy vấn:** thời gian gửi SQL, lập kế hoạch và thực thi, khóa/chờ nếu có, nhận kết quả.
+- **Connection cost:** the time and resources to make a session ready.
+- **Query cost:** the time to send SQL, plan and execute, lock/wait if any, and receive results.
 
-Một lệnh `SELECT` rất nhanh vẫn có thể phải đợi khá lâu nếu trước mỗi lần chạy nó buộc phải mở kết nối mới.
+A very fast `SELECT` statement can still take a long time to wait if before each execution it is forced to open a new connection.
 
-## 3. Tác động trực tiếp lên độ trễ của từng thao tác
+## 3. Direct Impact on Per-Operation Latency
 
-Giả sử một thao tác có thời gian gần đúng:
+Suppose an operation has an approximate duration:
 
 ```text
-Không dùng pool:
-  Tổng ≈ mở kết nối + thực thi SQL + nhận kết quả + đóng kết nối
+Without a pool:
+  Total ≈ open connection + execute SQL + receive result + close connection
 
-Pool đã có kết nối sẵn:
-  Tổng ≈ mượn kết nối + thực thi SQL + nhận kết quả + trả kết nối
+Pool with a ready connection:
+  Total ≈ borrow connection + execute SQL + receive result + return connection
 ```
 
-Đây là cách phân rã để phân tích, không phải công thức đảm bảo thời gian thực tế. Lấy từ pool đôi khi phải chờ kết nối rảnh, kiểm tra kết nối, hoặc tạo kết nối mới nếu pool chưa đủ; đóng kết nối vật lý cũng có thể thực hiện một phần bất đồng bộ.
+This is a breakdown for analysis, not a formula guaranteeing actual timing. Borrowing from a pool sometimes has to wait for an idle connection, validate the connection, or create a new connection if the pool does not have enough yet; closing a physical connection may also happen partly asynchronously.
 
-### Ví dụ số liệu giả định
+### Hypothetical Numerical Example
 
-Giả sử mỗi thao tác chỉ thực thi một câu SQL và tải còn thấp:
+Suppose each operation executes only one SQL statement and load is still low:
 
-| Thành phần | Tạo mới mỗi lần | Mượn kết nối đã sẵn sàng |
+| Component | New Connection Every Time | Borrow Ready Connection |
 | --- | ---: | ---: |
-| Mở kết nối vật lý | 20 ms | 0 ms |
-| Mượn/trả kết nối từ pool | 0 ms | 1 ms |
-| SQL và nhận kết quả | 5 ms | 5 ms |
-| **Thời gian minh họa** | **25 ms** | **6 ms** |
+| Open physical connection | 20 ms | 0 ms |
+| Borrow/return connection from pool | 0 ms | 1 ms |
+| SQL and receive result | 5 ms | 5 ms |
+| **Illustrative total time** | **25 ms** | **6 ms** |
 
-Theo các giả định trên, một thao tác có thể mất **25 ms thay vì 6 ms** dù câu SQL không thay đổi. Đây là **ví dụ để hiểu cơ chế, không phải kết quả benchmark hoặc mức cải thiện được bảo đảm**. Thực tế phụ thuộc driver, network, TLS, độ phức tạp SQL, kích thước kết quả và tình trạng pool.
+Under the assumptions above, an operation can take **25 ms instead of 6 ms** even though the SQL statement does not change. This is an **example to understand the mechanism, not a benchmark result or a guaranteed improvement level**. Reality depends on the driver, network, TLS, SQL complexity, result size, and pool state.
 
-Nếu một luồng xử lý gọi ba thao tác SQL và **mở ba kết nối độc lập**, phần chi phí thiết lập có thể bị trả ba lần. Với cùng phiên đã sẵn sàng, luồng xử lý có thể tiết kiệm đáng kể chi phí này. Khi các thao tác cần cùng một transaction, còn có lý do nghiệp vụ để chúng dùng chung một `Connection`.
+If a processing flow calls three SQL operations and **opens three independent connections**, the setup cost may be paid three times. With the same prepared session, the processing flow can save a significant portion of this cost. When operations need the same transaction, there is also a business reason for them to share a single `Connection`.
 
-## 4. Lượng yêu cầu tăng khiến chi phí nhân lên
+## 4. Rising Request Volume Multiplies the Cost
 
-Độ trễ của một lời gọi chỉ là một mặt. Vấn đề trở nên nghiêm trọng khi hàng trăm hoặc hàng nghìn thao tác cùng tranh nhau tài nguyên kết nối.
+Single-call latency is only one aspect. The problem becomes severe when hundreds or thousands of operations compete for connection resources at the same time.
 
-Ví dụ giả định một ứng dụng nhận **100 yêu cầu mỗi giây**, mỗi yêu cầu thực hiện **2 thao tác SQL**:
+As a hypothetical example, suppose an application receives **100 requests per second**, each performing **2 SQL operations**:
 
-- Nếu mỗi thao tác gọi `DriverManager.getConnection()` riêng, tốc độ tạo kết nối có thể lên tới **200 kết nối mới mỗi giây** trong thời gian tải ổn định.
-- Nếu các thao tác mượn kết nối từ pool và trả ngay khi xong, database không nhất thiết phải nhận 200 lượt tạo phiên mới mỗi giây. Các phiên vật lý đã mở được tái sử dụng cho nhiều yêu cầu theo thời gian.
+- If each operation calls `DriverManager.getConnection()` separately, the connection creation rate can reach **200 new connections per second** during steady load.
+- If operations borrow a connection from a pool and return it immediately when done, the database does not necessarily have to receive 200 new session creations per second. Already opened physical sessions are reused across many requests over time.
 
-Số lượng **kết nối được tạo mỗi giây** khác với số lượng **kết nối tồn tại đồng thời**. Chẳng hạn, nếu chỉ xét thời gian thiết lập 20 ms ở ví dụ trên và tốc độ 200 lần thiết lập/giây ổn định, trung bình có khoảng `200 × 0,020 = 4` tác vụ đang ở *giai đoạn thiết lập* tại một thời điểm (theo quan hệ lưu lượng–thời gian trung bình). Con số này chưa tính thời gian thực thi SQL, giữ connection, đóng connection hoặc các đỉnh tải. Không nên nhầm nó với mức pool nên cấu hình.
+The number of **connections created per second** differs from the number of **concurrently existing connections**. For instance, considering only the 20 ms setup time in the example above and a steady rate of 200 setups/second, on average about `200 × 0.020 = 4` tasks are in the *setup phase* at any given moment (by the average throughput–time relationship). This figure does not yet include SQL execution time, connection hold time, connection closing, or load spikes. It should not be confused with the pool size to configure.
 
-### Khi lưu lượng tăng đột biến
+### When Traffic Spikes Suddenly
 
-Một đợt burst có thể làm hàng loạt thread cùng mở kết nối mới:
+A burst can cause batches of threads to open new connections simultaneously:
 
 ```mermaid
 flowchart TD
-    A[100 request đến gần như cùng lúc] --> B[100 lời gọi mở connection mới]
-    B --> C[Database phải xử lý bắt tay và xác thực đồng thời]
-    C --> D{Còn khả năng tiếp nhận?}
-    D -- Có --> E[Ứng dụng chạy SQL]
-    D -- Không --> F[Chờ, timeout hoặc từ chối kết nối]
-    G[Pool có giới hạn] --> H[Yêu cầu mượn kết nối]
-    H --> I{Có connection rảnh?}
-    I -- Có --> J[Tái sử dụng phiên hiện có]
-    I -- Không --> K[Chờ trong giới hạn timeout]
+    A[100 requests arrive almost simultaneously] --> B[100 calls to open a new connection]
+    B --> C[Database must handle handshakes and authentication concurrently]
+    C --> D{Still has capacity to accept?}
+    D -- Yes --> E[Application runs SQL]
+    D -- No --> F[Wait, timeout, or connection refused]
+    G[Bounded pool] --> H[Request to borrow connection]
+    H --> I{Idle connection available?}
+    I -- Yes --> J[Reuse existing session]
+    I -- No --> K[Wait within timeout limit]
 ```
 
-Một pool giúp **giới hạn số phiên vật lý** do ứng dụng sử dụng và chuyển áp lực tăng vọt thành hàng đợi đợi kết nối ở phía ứng dụng. Cơ chế này có thể giúp database tránh quá tải kết nối, nhưng không làm công suất xử lý SQL của database tăng vô hạn. Nếu tốc độ yêu cầu liên tục vượt khả năng xử lý, người dùng vẫn gặp độ trễ và timeout.
+A pool helps **limit the number of physical sessions** used by the application and turns sudden pressure spikes into an application-side connection wait queue. This mechanism can help the database avoid connection overload, but it does not make the database's SQL processing capacity infinite. If the request rate continuously exceeds processing capacity, users will still experience latency and timeouts.
 
-### Giới hạn tổng của toàn hệ thống
+### Total System-Wide Limit
 
-Giả sử một database cho tối đa 100 kết nối ứng dụng, trong khi dịch vụ chạy 4 instance, mỗi instance cấu hình pool tối đa 30 kết nối. Tổng tiềm năng là:
+Suppose a database allows at most 100 application connections, while a service runs 4 instances, each configured with a maximum pool of 30 connections. The potential total is:
 
 ```text
-4 instance × 30 connection/instance = 120 connection
+4 instances × 30 connections/instance = 120 connections
 ```
 
-120 vượt giới hạn 100 ngay cả khi mỗi instance riêng lẻ hoạt động bình thường. Ngoài pool của ứng dụng còn có kết nối của hệ thống quản trị, tác vụ bảo trì và dịch vụ khác. Vì thế, **phải tính tổng pool của mọi instance**, chừa đủ khả năng cho các thành phần khác và có kế hoạch khi tự động mở rộng số replica.
+120 exceeds the limit of 100 even when each individual instance is operating normally. Besides the application's pool, there are also connections from administration tools, maintenance jobs, and other services. Therefore, **you must sum the pools across all instances**, leave sufficient headroom for other components, and plan for automatic replica scaling.
 
-## 5. Code JDBC: cách làm khiến kết nối được tạo lặp lại
+## 5. JDBC Code: Patterns That Cause Repeated Connection Creation
 
-Ví dụ dưới đây minh họa cách lập trình có thể gây chi phí nếu phương thức được gọi liên tục. Mỗi lần gọi `countOrders(...)`, `DriverManager` sẽ mở một kết nối qua driver thông thường rồi đóng ngay sau truy vấn.
+The example below illustrates a coding pattern that can cause overhead if the method is called continuously. Every time `countOrders(...)` is called, `DriverManager` opens a connection through a standard driver and closes it right after the query.
 
 ```java
 import java.sql.Connection;
@@ -171,38 +171,38 @@ public class DirectConnectionExample {
 }
 ```
 
-Đoạn mã này **không sai về đóng tài nguyên**: `try-with-resources` đảm bảo đóng `ResultSet`, `PreparedStatement` và `Connection` kể cả khi phát sinh lỗi. Vấn đề là việc đặt `getConnection()` bên trong một phương thức được gọi thường xuyên có thể lặp đi lặp lại chi phí khởi tạo phiên.
+This code is **not wrong regarding resource closing**: `try-with-resources` ensures closing `ResultSet`, `PreparedStatement`, and `Connection` even when an error occurs. The issue is that placing `getConnection()` inside a frequently called method can repeatedly incur session initialization costs.
 
-Nếu dùng `DriverManager.getConnection()` trực tiếp với driver JDBC thông thường, `Connection.close()` thường đóng kết nối vật lý. `DriverManager` bản thân **không tích hợp connection pool** để giữ lại phiên dùng cho lần sau. Một số hệ thống có proxy hoặc cơ chế đặc biệt ở lớp dưới, nhưng không nên tự giả định điều đó có sẵn.
+When using `DriverManager.getConnection()` directly with a standard JDBC driver, `Connection.close()` usually closes the physical connection. `DriverManager` itself **does not include a built-in connection pool** to retain sessions for next time. Some systems have proxies or special mechanisms at a lower layer, but you should not assume that is available by default.
 
-## 6. Pool kết nối giảm chi phí bằng cách nào?
+## 6. How Does a Connection Pool Reduce Overhead?
 
-**Connection pool** quản lý một tập các kết nối vật lý đến database và cho ứng dụng **mượn** chúng khi cần. Khi kết thúc công việc, ứng dụng gọi `close()` trên connection do pool cấp. Với các triển khai pool phổ biến, thao tác này trả kết nối hợp lệ về pool để yêu cầu khác dùng lại.
+A **connection pool** manages a set of physical connections to the database and lets the application **borrow** them when needed. When work is finished, the application calls `close()` on the connection provided by the pool. With common pool implementations, this operation returns a valid connection to the pool for another request to reuse.
 
 ```mermaid
 sequenceDiagram
     participant App as Request A
     participant Pool as Connection Pool
     participant DB as Database
-    Note over Pool,DB: Các kết nối vật lý đã được tạo trước hoặc theo nhu cầu
+    Note over Pool,DB: Physical connections are created upfront or on demand
     App->>Pool: dataSource.getConnection()
-    Pool-->>App: Connection có sẵn
+    Pool-->>App: Available connection
     App->>DB: SQL
-    DB-->>App: ResultSet / kết quả
+    DB-->>App: ResultSet / result
     App->>Pool: connection.close()
-    Note over Pool: Kết nối được trả về trạng thái rảnh
+    Note over Pool: Connection is returned to idle state
     participant App2 as Request B
     App2->>Pool: dataSource.getConnection()
-    Pool-->>App2: Tái sử dụng connection rảnh
+    Pool-->>App2: Reuse idle connection
 ```
 
-Điểm khác biệt là **vòng đời của handle mà ứng dụng mượn** có thể ngắn, trong khi **vòng đời kết nối vật lý** kéo dài qua nhiều lượt mượn. Pool vẫn phải tạo kết nối lúc ban đầu, khi cần tăng số lượng trong giới hạn, hoặc khi kết nối cũ bị hỏng/đến hạn thay thế. Vì vậy, pooling **giảm số lần tạo kết nối ở trạng thái ổn định**, không xóa hoàn toàn chi phí mở kết nối.
+The difference is that **the lifetime of the handle borrowed by the application** can be short, while **the lifetime of the physical connection** spans across many borrows. The pool still has to create connections initially, when scaling up within limits, or when an old connection is broken/due for replacement. Therefore, pooling **reduces connection creation frequency in steady state**, rather than eliminating connection opening overhead completely.
 
-### Chuyển sang `DataSource` có pool
+### Switching to a Pooled `DataSource`
 
-JDBC cung cấp giao diện `javax.sql.DataSource` để lấy `Connection`. Bản thân `DataSource` **không mặc định có pooling**; cần chọn một triển khai có pool, ví dụ HikariCP.
+JDBC provides the `javax.sql.DataSource` interface to obtain a `Connection`. `DataSource` itself **does not have pooling by default**; you need to choose a pooled implementation, such as HikariCP.
 
-Trong ứng dụng đã cấu hình sẵn `DataSource` có pool, mã truy vấn có thể viết:
+In an application with a preconfigured pooled `DataSource`, query code can be written as:
 
 ```java
 import javax.sql.DataSource;
@@ -235,9 +235,9 @@ public class PooledConnectionExample {
 }
 ```
 
-So với đoạn `DriverManager`, phần SQL hầu như không đổi. Khác biệt là `DataSource` đã được cấu hình và chia sẻ trong ứng dụng. Lệnh `connection.close()` vẫn **bắt buộc**; bỏ quên nó có thể làm cạn pool vì các kết nối bị giữ mãi ở trạng thái đang mượn.
+Compared to the `DriverManager` snippet, the SQL part is virtually unchanged. The difference is that `DataSource` is configured and shared within the application. Calling `connection.close()` is still **mandatory**; forgetting it can exhaust the pool because connections remain held in the borrowed state indefinitely.
 
-Ví dụ khởi tạo một pool HikariCP (cần thêm thư viện HikariCP và JDBC driver thích hợp vào dependency):
+Example of initializing a HikariCP pool (requires adding HikariCP and the appropriate JDBC driver to dependencies):
 
 ```java
 import com.zaxxer.hikari.HikariConfig;
@@ -257,107 +257,107 @@ public class PoolSetupExample {
 
             System.out.println(repository.countOrders(123L));
             System.out.println(repository.countOrders(456L));
-        } // Đóng pool lúc ứng dụng thực sự kết thúc.
+        } // Close the pool when the application actually terminates.
     }
 }
 ```
 
-Ví dụ giả định các biến môi trường, database và bảng `orders` đã tồn tại. Trong dịch vụ web thực tế, pool thường được **khởi tạo một lần ở vòng đời ứng dụng** (hoặc được framework quản lý), rồi tái sử dụng giữa nhiều request. Tạo một `HikariDataSource` mới bên trong **mỗi request** sẽ đánh mất lợi ích chính của pooling.
+The example assumes the environment variables, database, and `orders` table already exist. In a real web service, the pool is typically **initialized once in the application lifecycle** (or managed by the framework) and reused across many requests. Creating a new `HikariDataSource` inside **every request** loses the primary benefit of pooling.
 
-## 7. Pool không phải là lời giải cho mọi vấn đề hiệu năng
+## 7. A Pool Is Not a Solution for Every Performance Problem
 
-Pool giải quyết chi phí **quản lý và tái sử dụng kết nối**. Nó không tự làm truy vấn chậm trở nên nhanh, không thay thế thiết kế index và cũng không bảo đảm transaction đúng.
+A pool solves the cost of **managing and reusing connections**. It does not make slow queries fast on its own, does not replace index design, and does not guarantee correct transactions.
 
-| Tình huống | Pool giúp gì? | Pool không tự giải quyết điều gì? |
+| Scenario | What Does a Pool Help With? | What Does a Pool Not Solve Automatically? |
 | --- | --- | --- |
-| Nhiều SQL nhỏ, kết nối ngắn | Giảm lặp lại khởi tạo phiên. | Chi phí thực thi SQL hoặc truyền dữ liệu lớn. |
-| Tải tăng đột biến | Giới hạn số connection vật lý, cho request chờ trong giới hạn. | Năng lực CPU, I/O và khóa của database. |
-| Một SQL chạy hàng chục giây | Có thể giảm chi phí mở kết nối ban đầu. | Chính câu SQL lâu và thời gian giữ connection. |
-| SQL đang chờ lock | Quản lý số kết nối chờ. | Nguyên nhân lock/contention trong transaction. |
-| Mất mạng hoặc DB restart | Có thể phát hiện, loại bỏ và thay thế connection hỏng. | Tránh toàn bộ lỗi trong request đang chạy hoặc bảo đảm failover tức thì. |
+| Many small SQL queries, short connections | Reduces repeated session initialization. | SQL execution cost or transferring large result sets. |
+| Sudden load spike | Limits physical connections, lets requests wait within bounds. | Database CPU, I/O, and locking capacity. |
+| A SQL query running for tens of seconds | Can reduce initial connection opening cost. | The slow SQL itself and connection hold duration. |
+| SQL waiting on locks | Manages the number of waiting connections. | Causes of lock/contention inside transactions. |
+| Network loss or DB restart | Can detect, evict, and replace broken connections. | Preventing all errors in in-flight requests or guaranteeing instant failover. |
 
-Cũng có tình huống ứng dụng rất nhỏ, chỉ chạy một lệnh vài lần một ngày, nơi sự đơn giản của `DriverManager` có thể phù hợp. Cần cân nhắc **tần suất sử dụng, thời gian chạy, chi phí vận hành và tải đồng thời**, không áp dụng pool theo thói quen.
+There are also cases of very small applications, running a single command a few times a day, where the simplicity of `DriverManager` can be appropriate. You need to consider **usage frequency, runtime, operational cost, and concurrent load**, rather than applying a pool out of habit.
 
-## 8. Khi pool cấu hình sai, chi phí có thể chuyển thành vấn đề mới
+## 8. When a Pool Is Misconfigured, Cost Can Turn Into a New Problem
 
-Một pool quá nhỏ so với lượng SQL đang xử lý sẽ khiến các yêu cầu chờ `getConnection()`. Ngược lại, một pool quá lớn có thể tạo quá nhiều session, tiêu thụ tài nguyên và làm database chậm hơn.
+A pool that is too small relative to the SQL workload being processed will cause requests to wait on `getConnection()`. Conversely, a pool that is too large can create too many sessions, consume resources, and make the database slower.
 
-Các thông số quan trọng thường gặp:
+Common important parameters:
 
-| Thông số | Ý nghĩa | Nếu cấu hình thiếu cân nhắc |
+| Parameter | Meaning | If Configured Without Care |
 | --- | --- | --- |
-| Kích thước tối đa | Giới hạn connection vật lý do pool giữ. | Quá nhỏ: request chờ; quá lớn: database quá tải phiên. |
-| Số connection nhàn rỗi | Lượng phiên có thể sẵn sàng để dùng lại. | Quá nhiều gây giữ tài nguyên không cần thiết, quá ít có thể tăng lần tạo mới khi tải dâng. |
-| Thời gian chờ mượn | Thời gian request được phép chờ connection rảnh. | Quá lâu làm request treo; quá ngắn dễ timeout trong biến động bình thường. |
-| Thời gian sống tối đa | Thời điểm connection nên được thay mới. | Có thể giữ phiên quá cũ hoặc tạo vòng đời thay thế quá thường xuyên. |
-| Thời gian nhàn rỗi | Khi nào connection ít dùng được phép thu hồi. | Giá trị không phù hợp làm kết nối chết tồn tại lâu hoặc churn nhiều. |
-| Kiểm tra tính hợp lệ | Cách phát hiện connection hỏng trước/sau khi mượn. | Dễ gặp lỗi stale connection hoặc tăng chi phí kiểm tra không cần thiết. |
+| Maximum size | Limit on physical connections held by the pool. | Too small: requests wait; too large: database session overload. |
+| Idle connection count | Number of sessions kept ready for reuse. | Too many holds unnecessary resources; too few can increase new creations as load rises. |
+| Borrow wait timeout | How long a request is allowed to wait for an idle connection. | Too long hangs requests; too short easily times out during normal fluctuations. |
+| Maximum lifetime | When a connection should be replaced. | May retain overly old sessions or cause too frequent replacement churn. |
+| Idle timeout | When underused connections are allowed to be reclaimed. | Improper values let dead connections linger or cause high churn. |
+| Validity check | How broken connections are detected before/after borrowing. | Risk of stale connection errors or unnecessary validation overhead. |
 
-Tên tham số, đơn vị thời gian và tương tác giữa chúng phụ thuộc thư viện pool. Không nên suy ra rằng thiết lập có tên giống nhau ở mọi pool sẽ hoạt động giống hệt.
+Parameter names, time units, and interactions between them depend on the pool library. You should not infer that settings with similar names across different pools behave identically.
 
-### Pool bị cạn do giữ connection quá lâu
+### Pool Exhaustion From Holding Connections Too Long
 
-Một connection chỉ nên được mượn lúc cần truy cập DB và trả về sớm sau khi thao tác hoàn tất. Ví dụ sau giữ connection không cần thiết trong lúc gọi dịch vụ khác:
+A connection should only be borrowed when DB access is needed and returned early after the operation completes. The following example holds a connection unnecessarily while calling another service:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
-    // Thực hiện một truy vấn database.
-    // Sau đó gọi HTTP API mất vài giây dù chưa cần DB nữa.
-    // Trong thời gian chờ HTTP, connection vẫn đang bị chiếm.
+    // Execute a database query.
+    // Then call an HTTP API taking several seconds even though DB is no longer needed.
+    // While waiting for HTTP, the connection remains occupied.
 }
 ```
 
-Nếu không cần giữ transaction hoặc consistency xuyên suốt, hãy hoàn tất truy vấn, đóng tài nguyên JDBC rồi mới chuyển sang công việc không liên quan. Mượn connection quá sớm hoặc trả quá muộn gây chờ pool ngay cả khi database không bận chạy SQL.
+If you do not need to maintain a transaction or consistency across steps, finish the query, close the JDBC resources, and only then move on to unrelated work. Borrowing a connection too early or returning it too late causes pool waiting even when the database is not busy running SQL.
 
-Với transaction thực sự cần nhiều bước SQL, phải giữ cùng connection đến lúc `commit()` hoặc `rollback()`; không được trả connection về pool giữa một transaction đang chạy chỉ để giảm thời gian giữ tài nguyên.
+For a transaction that genuinely requires multiple SQL steps, you must keep the same connection until `commit()` or `rollback()`; you must not return the connection to the pool mid-transaction just to reduce resource hold time.
 
-### Không chia sẻ một `Connection` tùy tiện giữa các request
+### Do Not Arbitrarily Share a Single `Connection` Across Requests
 
-Pool được thiết kế để chia sẻ **nguồn cấp kết nối** (`DataSource`), không có nghĩa các request được sử dụng đồng thời **cùng một đối tượng `Connection`**. Trộn truy vấn, transaction hoặc trạng thái phiên giữa các luồng có thể gây lỗi khó tái hiện.
+A pool is designed to share the **connection provider** (`DataSource`); it does not mean requests can concurrently use **the same `Connection` object**. Mixing queries, transactions, or session state across threads can cause hard-to-reproduce bugs.
 
-## 9. Cách đo để xác nhận chi phí trong hệ thống thực
+## 9. How to Measure to Confirm Overhead in a Real System
 
-Đừng chỉ đo một truy vấn SQL sau khi đã kết nối rồi kết luận rằng thao tác JDBC nhanh. Cần phân biệt rõ thời gian tạo phiên, thời gian chờ pool và thời gian chạy SQL.
+Do not just measure a SQL query after already connecting and conclude that JDBC operations are fast. You need to clearly separate session creation time, pool wait time, and SQL execution time.
 
-Những phép đo hữu ích:
+Useful measurements:
 
-1. **Thời gian `DriverManager.getConnection()`:** đo khi tạo kết nối vật lý mới trong môi trường thử nghiệm đại diện.
-2. **Thời gian `dataSource.getConnection()`:** đo cả trường hợp có connection rảnh và trường hợp phải đợi; giá trị này không đồng nghĩa thời gian bắt tay mạng.
-3. **Độ trễ thao tác end-to-end:** đo từ lúc bắt đầu xử lý yêu cầu đến khi đã nhận kết quả và giải phóng tài nguyên.
-4. **Số connection mới mỗi giây:** quan sát có xảy ra nhiều chu kỳ tạo/hủy kết nối không.
-5. **Số connection active/idle/pending của pool:** theo dõi có bao nhiêu connection đang dùng, rảnh và bao nhiêu request đang chờ.
-6. **Chỉ số máy chủ DB:** kết nối đồng thời, CPU, bộ nhớ, tốc độ xác thực, trạng thái lock và thời gian thực thi SQL.
-7. **Percentile độ trễ (p95/p99):** đánh giá ảnh hưởng đến request chậm trong các đợt tăng tải, không chỉ trung bình.
+1. **`DriverManager.getConnection()` duration:** measure when creating a new physical connection in a representative test environment.
+2. **`dataSource.getConnection()` duration:** measure both when an idle connection is available and when waiting is required; this value is not synonymous with network handshake time.
+3. **End-to-end operation latency:** measure from the start of request handling until results are received and resources are released.
+4. **New connections per second:** observe whether frequent connection creation/destruction cycles occur.
+5. **Pool active/idle/pending counts:** track how many connections are in use, idle, and how many requests are waiting.
+6. **DB server metrics:** concurrent connections, CPU, memory, authentication rate, lock state, and SQL execution time.
+7. **Latency percentiles (p95/p99):** evaluate impact on slow requests during load spikes, not just the average.
 
-Khi so sánh hai phương án, giữ cùng tập SQL, dữ liệu, cấu hình TLS, số lượng request đồng thời và môi trường mạng. Quan sát cả trạng thái **pool mới khởi động** lẫn **pool đã ấm**; chạy vài lượt để phân biệt tác dụng cache và việc chuẩn bị sẵn kết nối. Phải kiểm tra thông lượng, tỷ lệ lỗi và tải server cùng với độ trễ, vì tối ưu một chỉ số có thể làm chỉ số khác xấu đi.
+When comparing two approaches, keep the same SQL set, data, TLS configuration, concurrent request count, and network environment. Observe both **newly started pool** and **warmed-up pool** states; run multiple rounds to distinguish cache effects from pre-established connections. You must check throughput, error rate, and server load alongside latency, because optimizing one metric can worsen another.
 
-## 10. Những hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-**“`Connection` chỉ là một đối tượng Java, tạo mới không đáng kể.”** — Đối tượng là bề mặt API; driver thường phải có transport và trạng thái server phía sau. Chi phí lớn nằm ở bước này.
+**“`Connection` is just a Java object; creating a new one is negligible.”** — The object is the API surface; the driver usually needs transport and server state behind it. The major cost lies in this step.
 
-**“Đóng `Connection` là lãng phí nên cứ giữ mãi.”** — Không. Trong mã dùng pool, gọi `close()` đúng lúc thường là hành động **trả kết nối về pool**. Không đóng là nguyên nhân phổ biến làm cạn pool.
+**“Closing a `Connection` is wasteful, so keep it forever.”** — No. In pooled code, calling `close()` at the right time is usually the action of **returning the connection to the pool**. Not closing is a common cause of pool exhaustion.
 
-**“Dùng `DataSource` mặc định đã có pool.”** — Không. `DataSource` là giao diện; pooling tùy thuộc triển khai và cấu hình.
+**“Using `DataSource` gives you a pool by default.”** — No. `DataSource` is an interface; pooling depends on the implementation and configuration.
 
-**“Pool 100 connection chắc chắn nhanh gấp đôi pool 50.”** — Không. Nhiều connection có thể làm tăng tranh chấp CPU, I/O và khóa ở DB. Mức tối ưu phụ thuộc loại truy vấn và khả năng của máy chủ.
+**“A 100-connection pool is definitely twice as fast as a 50-connection pool.”** — No. More connections can increase CPU, I/O, and lock contention on the DB. The optimal level depends on query types and server capacity.
 
-**“Có pool thì không còn timeout hay lỗi kết nối.”** — Không. Pool có thể hết connection, connection cũ hỏng, mạng gián đoạn hoặc database không đủ công suất. Ứng dụng vẫn cần xử lý `SQLException`, timeout, retry có kiểm soát và rollback phù hợp.
+**“With a pool, there are no timeouts or connection errors.”** — No. A pool can run out of connections, old connections can break, the network can drop, or the database can lack capacity. Applications still need to handle `SQLException`, timeouts, controlled retries, and appropriate rollbacks.
 
-**“Có pool thì mỗi truy vấn tự động cùng một transaction.”** — Không. Mỗi lần mượn connection là một lượt sử dụng; transaction phải được quản lý rõ ràng trên connection phù hợp. Nhiều lần mượn không mặc nhiên cùng transaction.
+**“With a pool, every query is automatically in the same transaction.”** — No. Each connection borrow is one usage turn; transactions must be explicitly managed on the appropriate connection. Multiple borrows are not implicitly in the same transaction.
 
-## 11. Bài tập suy nghĩ và thực hành
+## 11. Practice Exercises and Thought Questions
 
-1. **Tìm số lần mở kết nối:** một API gọi ba repository method, mỗi method dùng `DriverManager.getConnection()`. Nếu API nhận 50 request/giây và cả ba method luôn được gọi, có bao nhiêu lần mở kết nối mới mỗi giây? Đáp án theo giả định là **150**.
-2. **Phân tích độ trễ:** một lượt mở kết nối mới mất 15 ms, SQL mất 4 ms, còn mượn/trả connection rảnh tốn 1 ms. Với một thao tác độc lập và bỏ qua chi phí khác, tính thời gian tương ứng cho hai cách. Đáp án là **19 ms** so với **5 ms**.
-3. **Tính tổng giới hạn:** triển khai 5 instance với pool tối đa 25 connection/instance; tổng nhu cầu lý thuyết là **125 connection**. Hãy kiểm tra xem DB còn đủ connection cho ứng dụng khác, quản trị và tác vụ nền không.
-4. **Nhận diện pool leak:** một service có `maximumPoolSize = 10`, sau vài phút toàn bộ request bắt đầu chờ `getConnection()` nhưng SQL trên database ít hoạt động. Hãy tìm những nơi mượn connection mà quên `close()` hoặc giữ connection trong khi thực hiện I/O ngoài database.
-5. **Thiết kế phép đo:** chạy cùng một tập truy vấn với hai phiên bản dùng `DriverManager` và pool. Thu thập thời gian tạo connection, p95 độ trễ request, active/idle/pending của pool và số session trên database; giải thích sự khác biệt.
+1. **Find connection open count:** an API calls three repository methods, each using `DriverManager.getConnection()`. If the API receives 50 requests/second and all three methods are always called, how many new connection opens occur per second? Under the assumptions, the answer is **150**.
+2. **Analyze latency:** opening a new connection takes 15 ms, SQL takes 4 ms, while borrowing/returning an idle connection takes 1 ms. For an independent operation ignoring other costs, calculate the corresponding times for both approaches. The answer is **19 ms** versus **5 ms**.
+3. **Calculate total limit:** deploying 5 instances with a maximum pool of 25 connections/instance; the theoretical total demand is **125 connections**. Check whether the DB still has enough connections for other applications, administration, and background jobs.
+4. **Identify pool leak:** a service has `maximumPoolSize = 10`; after a few minutes, all requests start waiting on `getConnection()` while SQL activity on the database is low. Look for places that borrow a connection and forget `close()` or hold the connection while performing non-database I/O.
+5. **Design a measurement:** run the same set of queries with two versions using `DriverManager` and a pool. Collect connection creation time, p95 request latency, pool active/idle/pending counts, and database session count; explain the differences.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Mỗi lần mở kết nối JDBC mới có thể phải thiết lập đường truyền, bảo mật, xác thực và trạng thái phiên trước khi chạy SQL.
-- Nếu thực hiện điều đó cho từng thao tác, chi phí lặp lại làm tăng độ trễ và có thể tạo tải lớn lên database khi lượng request tăng.
-- Connection pool **tái sử dụng phiên vật lý**: ứng dụng mượn connection cho công việc rồi gọi `close()` để trả về pool.
-- `DriverManager` không cung cấp pooling sẵn; `DataSource` chỉ có pooling khi được triển khai/cấu hình với cơ chế pool phù hợp.
-- Pool cần được giới hạn kích thước, quản lý timeout và giám sát theo tải thực. Pool quá lớn, kết nối bị giữ lâu hoặc thiếu `close()` đều có thể gây nghẽn.
-- Lợi ích rõ nhất thường xuất hiện trong ứng dụng có nhiều thao tác database nhỏ và lặp lại; hãy đo độ trễ, thông lượng và tài nguyên database để xác nhận trong hệ thống cụ thể.
+- Every time a new JDBC connection is opened, it may have to establish transport, security, authentication, and session state before running SQL.
+- Doing that for every operation causes repeated overhead that increases latency and can put heavy load on the database as request volume grows.
+- A connection pool **reuses physical sessions**: the application borrows a connection for work and then calls `close()` to return it to the pool.
+- `DriverManager` does not provide built-in pooling; `DataSource` only has pooling when implemented/configured with an appropriate pooling mechanism.
+- A pool needs bounded sizing, timeout management, and monitoring under real load. An oversized pool, long-held connections, or missing `close()` calls can all cause bottlenecks.
+- The clearest benefits usually appear in applications with many small, repeated database operations; measure latency, throughput, and database resources to confirm in your specific system.

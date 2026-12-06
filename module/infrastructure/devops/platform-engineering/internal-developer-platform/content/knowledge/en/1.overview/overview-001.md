@@ -1,58 +1,58 @@
-# Nền tảng phát triển nội bộ (Internal Developer Platform) là gì?
+# What is an Internal Developer Platform?
 
-**Internal Developer Platform (IDP)**, hay **nền tảng phát triển nội bộ**, là tập hợp những khả năng được một tổ chức xây dựng và vận hành để các nhóm phát triển phần mềm **tự phục vụ** những công việc thường gặp trong vòng đời dịch vụ: tạo dự án, khởi tạo môi trường, cấp tài nguyên, cấu hình quy trình triển khai, quan sát hệ thống và duy trì dịch vụ theo các tiêu chuẩn đã thống nhất.
+An **Internal Developer Platform (IDP)** is a collection of capabilities built and operated by an organization so software development teams can **self-serve** common tasks across the service lifecycle: creating projects, provisioning environments, allocating resources, configuring deployment pipelines, observing systems, and maintaining services according to agreed standards.
 
-Mục tiêu của IDP là biến những thao tác hạ tầng và vận hành phức tạp thành **trải nghiệm đơn giản, nhất quán và có thể lặp lại** cho lập trình viên. Đội phát triển không cần tự học toàn bộ chi tiết của Kubernetes, hệ thống mạng, cơ chế cấp quyền, Terraform hay từng công cụ CI/CD trước khi đưa một dịch vụ mới vào hoạt động. Những quyết định kỹ thuật có thể chuẩn hóa được đóng gói thành **lộ trình chuẩn (golden path)**, trong khi các yêu cầu bảo mật, độ tin cậy và chi phí vẫn được thực thi.
+The goal of an IDP is to turn complex infrastructure and operational tasks into a **simple, consistent, and repeatable experience** for developers. Development teams do not need to learn all the details of Kubernetes, networking, permission mechanisms, Terraform, or individual CI/CD tools before bringing a new service into operation. Standardizable technical decisions are packaged into **golden paths**, while security, reliability, and cost requirements continue to be enforced.
 
-IDP là một **sản phẩm nội bộ dành cho lập trình viên**, không chỉ là một cổng web hay tập hợp script. Nhóm Platform Engineering chịu trách nhiệm phát triển sản phẩm này dựa trên nhu cầu của các nhóm ứng dụng, vận hành nó như một dịch vụ và cải thiện trải nghiệm thông qua phản hồi cùng số liệu thực tế.
+An IDP is an **internal product for developers**, not merely a web portal or a collection of scripts. The Platform Engineering team is responsible for developing this product based on the needs of application teams, operating it as a service, and improving the experience through feedback and real metrics.
 
-## 1. Vì sao tổ chức cần IDP?
+## 1. Why does an organization need an IDP?
 
-Hãy hình dung một công ty có nhiều nhóm sản phẩm. Để xây dựng dịch vụ **order-api**, một lập trình viên phải tự tìm tài liệu nội bộ, xin tạo repository, hỏi nhóm vận hành cách cấu hình CI/CD, gửi ticket để có database, thiết lập secret, tìm manifest triển khai, rồi hỏi tiếp cách bật logging và alert. Mỗi nhóm có thể làm khác nhau; mẫu cấu hình đã lỗi thời có thể được sao chép nhiều lần.
+Imagine a company with multiple product teams. To build the **order-api** service, a developer has to search internal documentation on their own, request repository creation, ask the operations team how to configure CI/CD, submit a ticket for a database, set up secrets, find deployment manifests, and then ask again how to enable logging and alerts. Each team may do things differently; outdated configuration templates may be copied repeatedly.
 
-Những khó khăn thường xuất hiện khi tổ chức mở rộng:
+Common difficulties that emerge as an organization scales:
 
-- **Gánh nặng nhận thức (cognitive load):** lập trình viên phải hiểu quá nhiều công cụ và quyết định hạ tầng dù mục tiêu chính là phát triển tính năng.
-- **Tắc nghẽn vì bàn giao thủ công:** những công việc lặp lại phụ thuộc ticket, trao đổi riêng với chuyên gia hoặc chờ phê duyệt không rõ tiêu chí.
-- **Thiếu nhất quán:** các dịch vụ có cách tạo, triển khai, gắn nhãn, phân quyền, theo dõi và khắc phục sự cố khác nhau.
-- **Rủi ro bảo mật và vận hành:** template cũ, secret cấu hình sai, thiếu ownership, thiếu kiểm tra chính sách hoặc thiếu đường quay lui.
-- **Khó nắm toàn cảnh:** tổ chức không biết chính xác dịch vụ nào đang chạy, thuộc nhóm nào, dùng tài nguyên gì và liên hệ ai khi xảy ra sự cố.
+- **Cognitive load:** developers have to understand too many tools and infrastructure decisions even though their primary goal is developing features.
+- **Bottlenecks from manual handoffs:** repetitive tasks depend on tickets, private messages with specialists, or waiting for approvals with unclear criteria.
+- **Lack of consistency:** services differ in how they are created, deployed, labeled, authorized, monitored, and troubleshot.
+- **Security and operational risks:** outdated templates, misconfigured secrets, missing ownership, missing policy checks, or missing rollback paths.
+- **Lack of visibility:** the organization does not know accurately which services are running, which team owns them, what resources they use, or who to contact when an incident occurs.
 
-Với IDP, lập trình viên chọn một template phù hợp, khai báo vài thông tin cần thiết và kích hoạt quy trình được chuẩn hóa. Nền tảng có thể tạo repository, gắn chủ sở hữu, cấp database phù hợp chính sách, cấu hình pipeline và xuất bản thông tin dịch vụ vào catalog. Các bước phụ thuộc vào quy định của tổ chức vẫn có thể yêu cầu phê duyệt, nhưng tiêu chí và trạng thái trở nên rõ ràng, có thể theo dõi.
+With an IDP, a developer selects an appropriate template, declares a few required details, and triggers a standardized workflow. The platform can create the repository, assign ownership, provision a policy-compliant database, configure the pipeline, and publish service information to the catalog. Steps subject to organizational regulations may still require approval, but the criteria and status become clear and trackable.
 
-**Giá trị cốt lõi:** tăng tốc độ đưa thay đổi tới người dùng *đồng thời* giảm công việc lặp lại, tăng tính tự chủ và giữ các giới hạn vận hành an toàn. IDP tốt không có nghĩa là mọi yêu cầu đều được tự động chấp nhận.
+**Core value:** accelerate the delivery of changes to users *while* reducing repetitive work, increasing autonomy, and maintaining safe operational boundaries. A good IDP does not mean every request is automatically approved.
 
-## 2. IDP liên hệ thế nào với DevOps và Platform Engineering?
+## 2. How does an IDP relate to DevOps and Platform Engineering?
 
-Những khái niệm này liên quan nhưng có vai trò khác nhau:
+These concepts are related but serve different roles:
 
-| Khái niệm | Trọng tâm | Quan hệ với IDP |
+| Concept | Focus | Relationship to IDP |
 | --- | --- | --- |
-| **DevOps** | Văn hóa và thực hành cộng tác giữa phát triển và vận hành; hướng đến dòng chảy thay đổi nhanh, phản hồi sớm và trách nhiệm chung. | IDP hỗ trợ thực thi DevOps ở quy mô nhiều nhóm. |
-| **Platform Engineering** | Kỷ luật xây dựng và vận hành nền tảng như sản phẩm, với khách hàng là những nhóm phát triển nội bộ. | Đội Platform Engineering thường là đơn vị xây dựng, quản lý và cải tiến IDP. |
-| **Internal Developer Platform** | Tập hợp khả năng tự phục vụ và các quy ước cho toàn bộ vòng đời dịch vụ. | Là sản phẩm mà lập trình viên sử dụng để hoàn thành công việc. |
-| **Developer portal** | Giao diện khám phá dịch vụ, tài liệu, template và thao tác tự phục vụ. | Là một cách truy cập IDP; chỉ có portal chưa đủ để tạo thành IDP hữu dụng. |
-| **CI/CD** | Tự động hóa build, kiểm thử và phát hành. | Là một năng lực thường được IDP tích hợp, không bao phủ toàn bộ IDP. |
-| **Infrastructure as Code (IaC)** | Mô tả và quản lý tài nguyên hạ tầng bằng mã hoặc cấu hình khai báo. | Là cơ chế thực thi và quản trị tài nguyên đằng sau các tác vụ tự phục vụ. |
-| **PaaS / dịch vụ cloud được quản lý** | Cung cấp môi trường chạy ứng dụng hoặc các dịch vụ hạ tầng có sẵn. | Có thể là một phần nền tảng bên dưới; IDP tổ chức trải nghiệm và quy tắc theo nhu cầu riêng của doanh nghiệp. |
+| **DevOps** | Culture and practices of collaboration between development and operations; aimed at fast flow of changes, early feedback, and shared responsibility. | IDP supports practicing DevOps across multiple teams at scale. |
+| **Platform Engineering** | The discipline of building and operating a platform as a product, with internal development teams as its customers. | The Platform Engineering team is typically responsible for building, managing, and improving the IDP. |
+| **Internal Developer Platform** | Collection of self-service capabilities and conventions across the entire service lifecycle. | The product developers use to get their work done. |
+| **Developer portal** | Interface for discovering services, documentation, templates, and self-service actions. | One way to access an IDP; a portal alone is not enough to form a useful IDP. |
+| **CI/CD** | Automation of building, testing, and releasing. | A capability commonly integrated by an IDP, not the entirety of an IDP. |
+| **Infrastructure as Code (IaC)** | Describing and managing infrastructure resources via code or declarative configuration. | The underlying mechanism that executes and governs resources behind self-service tasks. |
+| **PaaS / managed cloud services** | Providing application runtime environments or ready-made infrastructure services. | Can serve as part of the underlying foundation; an IDP organizes the experience and rules to fit the enterprise's specific needs. |
 
-**Phân biệt quan trọng:** việc cài đặt một công cụ như Backstage, xây dựng một trang dashboard hoặc có một cụm Kubernetes **không tự động tạo ra IDP hoàn chỉnh**. Câu hỏi quyết định là: lập trình viên có thể hoàn thành một công việc thực tế từ đầu đến cuối, với quy trình và trách nhiệm rõ ràng, thông qua năng lực của nền tảng hay không?
+**Key distinction:** installing a tool like Backstage, building a dashboard page, or having a Kubernetes cluster **does not automatically create a complete IDP**. The decisive question is: can developers complete a real task from start to finish, with clear workflows and accountability, through the platform's capabilities?
 
-## 3. IDP hoạt động như thế nào?
+## 3. How does an IDP work?
 
-Một cách hình dung là IDP nằm giữa **nhu cầu của lập trình viên** và **các hệ thống triển khai, hạ tầng, bảo mật, quan sát**. Nó kết hợp trải nghiệm sử dụng, mô hình tài nguyên và những quy trình thực thi phía sau.
+One way to picture an IDP is sitting between **developer needs** and **deployment, infrastructure, security, and observability systems**. It combines the user experience, resource models, and underlying execution workflows.
 
 ~~~mermaid
 flowchart TB
-    DEV["Nhóm phát triển ứng dụng"]
+    DEV["Application development teams"]
     UX["Developer portal / CLI / Self-service API"]
-    CAT["Service catalog và ownership"]
-    TMP["Templates và golden paths"]
-    ORCH["Workflow / Platform API / Điều phối"]
-    POL["Identity, policy, quota, phê duyệt"]
-    GIT["Git và CI/CD / GitOps"]
-    IAC["IaC và tài nguyên cloud"]
-    RUN["Runtime: container, Kubernetes, PaaS"]
+    CAT["Service catalog and ownership"]
+    TMP["Templates and golden paths"]
+    ORCH["Workflow / Platform API / Orchestration"]
+    POL["Identity, policy, quota, approvals"]
+    GIT["Git and CI/CD / GitOps"]
+    IAC["IaC and cloud resources"]
+    RUN["Runtime: containers, Kubernetes, PaaS"]
     OBS["Logs, metrics, traces, alerts"]
 
     DEV --> UX
@@ -69,75 +69,75 @@ flowchart TB
     OBS --> UX
 ~~~
 
-Sơ đồ thể hiện kiến trúc **tham khảo**; không phải tất cả IDP đều cần portal riêng, Kubernetes hoặc một bộ điều phối tập trung. Một nền tảng nhỏ có thể bắt đầu từ Git repository, template, pipeline và một CLI hoặc API. Khi tổ chức lớn lên, các thành phần được tách và mở rộng theo nhu cầu.
+The diagram shows a **reference** architecture; not every IDP needs a dedicated portal, Kubernetes, or a centralized orchestrator. A small platform can start with Git repositories, templates, pipelines, and a CLI or API. As the organization grows, components are separated and expanded as needed.
 
-Có thể chia hệ thống thành hai lớp:
+The system can be divided into two layers:
 
-1. **Lớp trải nghiệm và điều khiển (developer experience / control plane):** nhận yêu cầu, cho phép khám phá dịch vụ và template, xác thực, kiểm tra quyền, áp chính sách, điều phối công việc, cung cấp trạng thái và ghi dấu vết thao tác.
-2. **Lớp thực thi (execution / infrastructure plane):** hệ thống Git, CI/CD, IaC, cloud, secrets manager, môi trường chạy ứng dụng và observability thực sự tạo ra hoặc thay đổi tài nguyên.
+1. **Developer experience / control plane:** receives requests, enables discovery of services and templates, authenticates, checks permissions, enforces policies, orchestrates work, provides status, and records audit trails of actions.
+2. **Execution / infrastructure plane:** Git systems, CI/CD, IaC, cloud, secrets manager, application runtime environments, and observability that actually create or modify resources.
 
-Sự phân chia giúp người dùng thao tác qua một giao diện ổn định dù công cụ phía dưới thay đổi. Tuy nhiên, IDP cũng phải thể hiện được lỗi, chi phí, trạng thái và giới hạn của những hệ thống đó; che giấu hoàn toàn thực tế vận hành sẽ tạo ra trải nghiệm khó chẩn đoán.
+This separation allows users to interact through a stable interface even when underlying tools change. However, the IDP must also surface errors, costs, statuses, and limits from those systems; completely hiding operational reality creates an experience that is difficult to diagnose.
 
-## 4. Những năng lực cốt lõi của một IDP
+## 4. Core capabilities of an IDP
 
-| Năng lực | Câu hỏi của lập trình viên | IDP thường cung cấp |
+| Capability | Developer's question | What an IDP typically provides |
 | --- | --- | --- |
-| **Service catalog** | Dịch vụ này là gì, thuộc đội nào, chạy ở đâu? | Danh bạ dịch vụ, owner, môi trường, phụ thuộc, liên kết tới mã nguồn, dashboard, runbook. |
-| **Software templates** | Tôi bắt đầu một dịch vụ đúng chuẩn thế nào? | Khung ứng dụng, cấu trúc repository, CI/CD, kiểm thử, tài liệu, cấu hình cơ bản. |
-| **Golden paths** | Cách được khuyến nghị để xây dựng và triển khai loại dịch vụ này là gì? | Quy trình đã kiểm chứng từ tạo dịch vụ đến vận hành, với các lựa chọn mặc định hợp lý. |
-| **Self-service API và workflow** | Làm sao tự tạo môi trường, database hoặc triển khai? | API/CLI/form kích hoạt provisioning, kiểm tra quyền, phê duyệt theo điều kiện và thông báo trạng thái. |
-| **Policy và guardrails** | Tôi được phép làm gì, trong giới hạn nào? | Phân quyền, quota, policy as code, kiểm tra cấu hình, secret và nhật ký kiểm toán. |
-| **Deployment và runtime** | Làm sao đưa phiên bản mới lên môi trường? | Pipeline dùng chung, các chiến lược phát hành, quản lý cấu hình và rollback. |
-| **Observability và vận hành** | Dịch vụ có khỏe không, cần xử lý sự cố ra sao? | Dashboard, logs, traces, alerts, SLO, runbook và liên kết tới người chịu trách nhiệm. |
-| **Trải nghiệm và phản hồi** | Nền tảng có thật sự giúp tôi làm việc dễ hơn? | Tài liệu, hỗ trợ, đo thời gian hoàn thành tác vụ, phản hồi người dùng và cải tiến sản phẩm. |
+| **Service catalog** | What is this service, which team owns it, and where does it run? | Service directory, owners, environments, dependencies, links to source code, dashboards, and runbooks. |
+| **Software templates** | How do I start a compliant service? | Application scaffolding, repository structure, CI/CD, tests, documentation, and baseline configuration. |
+| **Golden paths** | What is the recommended way to build and deploy this type of service? | Verified workflow from service creation to operations, with sensible defaults. |
+| **Self-service APIs and workflows** | How do I create an environment, database, or deployment myself? | API/CLI/forms triggering provisioning, permission checks, conditional approvals, and status notifications. |
+| **Policies and guardrails** | What am I allowed to do, and within what limits? | Authorization, quotas, policy as code, configuration checks, secrets, and audit logs. |
+| **Deployment and runtime** | How do I ship a new version to an environment? | Shared pipelines, release strategies, configuration management, and rollback. |
+| **Observability and operations** | Is the service healthy, and how do I handle incidents? | Dashboards, logs, traces, alerts, SLOs, runbooks, and links to responsible owners. |
+| **Experience and feedback** | Does the platform genuinely make my work easier? | Documentation, support, measuring task completion time, user feedback, and product improvements. |
 
-Không nhất thiết phải xây mọi năng lực ngay từ đầu. Một IDP hiệu quả thường bắt đầu từ **một vài hành trình có giá trị cao**, ví dụ tạo dịch vụ mới và triển khai lên môi trường thử nghiệm, sau đó mới mở rộng.
+Not every capability needs to be built from the start. An effective IDP typically begins with **a few high-value journeys**, such as creating a new service and deploying to a staging environment, and then expands from there.
 
-### 4.1. Service catalog: nguồn tra cứu về dịch vụ
+### 4.1. Service catalog: a lookup source for services
 
-Catalog là nơi tra cứu thống nhất về thành phần phần mềm, nhóm sở hữu và các liên kết quan trọng. Bản ghi của một dịch vụ thường có:
+The catalog is a unified lookup place for software components, owning teams, and key links. A service record typically includes:
 
-- Tên, mô tả, loại dịch vụ, trạng thái vòng đời và đội chịu trách nhiệm.
-- Repository, đường dẫn API hoặc tài liệu, môi trường triển khai, dashboard, runbook và kênh hỗ trợ.
-- Quan hệ phụ thuộc với dịch vụ khác, database, queue hoặc tài nguyên liên quan.
-- Metadata phục vụ kiểm tra tiêu chuẩn: có owner hay chưa, có alert hay chưa, có tài liệu vận hành hay chưa.
+- Name, description, service type, lifecycle state, and responsible team.
+- Repository, API or documentation links, deployment environments, dashboards, runbooks, and support channels.
+- Dependency relationships with other services, databases, queues, or related resources.
+- Metadata for standards checks: whether an owner is assigned, whether alerts exist, and whether operational documentation is present.
 
-Catalog **không nhất thiết** là nguồn dữ liệu gốc cho mọi thuộc tính. Mã nguồn có thể là nguồn thật của cấu hình dịch vụ; cloud API là nguồn thật của tài nguyên đang tồn tại; hệ thống nhân sự hoặc nhóm quyền quản lý danh tính đội. IDP nên đồng bộ những thông tin đó và chỉ rõ độ tin cậy, nguồn và thời điểm cập nhật để tránh catalog nhanh chóng lỗi thời.
+The catalog **does not have to** be the source of truth for every attribute. Source code can be the source of truth for service configuration; cloud APIs are the source of truth for existing resources; HR or group permission systems manage team identities. The IDP should synchronize that information and indicate reliability, source, and update timestamps to prevent the catalog from quickly becoming stale.
 
-### 4.2. Template và golden path
+### 4.2. Templates and golden paths
 
-**Template** cung cấp điểm khởi đầu cụ thể, chẳng hạn dự án Java/Spring Boot với health check, Dockerfile, test, pipeline, logging và tài liệu mẫu.
+A **template** provides a concrete starting point, such as a Java/Spring Boot project with health checks, a Dockerfile, tests, a pipeline, logging, and sample documentation.
 
-**Golden path** có phạm vi rộng hơn: đó là chuỗi bước được khuyến nghị để hoàn thành một mục tiêu, ví dụ **từ yêu cầu tạo API đến lần triển khai đầu tiên có giám sát**. Nó gồm template, phương thức cấp tài nguyên, chính sách kiểm tra, triển khai và hỗ trợ vận hành.
+A **golden path** has a broader scope: it is the recommended sequence of steps to accomplish a goal, for example **from requesting API creation to the first monitored deployment**. It includes the template, resource provisioning method, policy checks, deployment, and operational support.
 
-Golden path tốt thường có:
+A good golden path typically has:
 
-- Mặc định an toàn, đơn giản và phù hợp với nhóm sử dụng mục tiêu.
-- Tài liệu và ví dụ có thể chạy được, với hành vi cập nhật cùng phiên bản template.
-- Ít quyết định ban đầu; chỉ yêu cầu người dùng cung cấp thông tin mà nền tảng không thể tự suy ra.
-- Con đường ngoại lệ hợp lệ cho ứng dụng có nhu cầu khác chuẩn, đi kèm người chịu trách nhiệm và đánh giá rủi ro.
+- Safe, simple defaults suited to the target user group.
+- Runnable documentation and examples, with behavior updated alongside template versions.
+- Minimal upfront decisions; only asking users to supply information the platform cannot infer on its own.
+- A valid exception path for applications with non-standard needs, accompanied by an accountable owner and risk review.
 
-Ép mọi ứng dụng dùng chung một runtime, kiến trúc hoặc pipeline dù không phù hợp có thể làm giảm hiệu quả. Golden path là **đường dễ đi và được hỗ trợ tốt nhất** cho những tình huống mà nó được thiết kế.
+Forcing every application to use the same runtime, architecture, or pipeline even when unsuitable can reduce effectiveness. A golden path is the **easiest and best-supported path** for the scenarios it is designed for.
 
-### 4.3. Self-service và hợp đồng nền tảng
+### 4.3. Self-service and platform contracts
 
-Self-service nghĩa là người dùng có thể yêu cầu, theo dõi và sử dụng một năng lực thông qua giao diện đã định nghĩa, hạn chế phụ thuộc thao tác thủ công của nhóm nền tảng. Các điểm truy cập có thể là portal, CLI, API hoặc khai báo trong Git.
+Self-service means users can request, track, and use a capability through a defined interface, minimizing reliance on manual operations by the platform team. Entry points can be a portal, CLI, API, or declarations in Git.
 
-Để self-service hoạt động ổn định, một hành động nên có **hợp đồng rõ ràng**: dữ liệu đầu vào, người được phép thực hiện, giới hạn tài nguyên, trạng thái, lỗi có thể xảy ra, kết quả đầu ra và cách hủy hoặc thu hồi tài nguyên. Ví dụ, yêu cầu database nên công khai các gói dung lượng, backup, môi trường được phép, phạm vi truy cập và cách xóa khi không cần nữa.
+For self-service to work reliably, an action should have a **clear contract**: input data, who is permitted to execute it, resource limits, statuses, possible errors, outputs, and how to cancel or decommission resources. For example, a database request should publish capacity plans, backup terms, permitted environments, access scope, and how to delete it when no longer needed.
 
-## 5. Ví dụ xuyên suốt: tạo và triển khai dịch vụ mới
+## 5. End-to-end example: creating and deploying a new service
 
-Giả sử đội **checkout** cần tạo dịch vụ **order-api** để cung cấp REST API, triển khai ban đầu tại **staging** và sử dụng PostgreSQL. Một golden path có thể diễn ra như sau:
+Suppose the **checkout** team needs to create the **order-api** service to expose a REST API, initially deployed to **staging** and using PostgreSQL. A golden path might proceed as follows:
 
-1. **Khám phá:** lập trình viên chọn mẫu “HTTP service” trong catalog/portal hoặc CLI; đọc đặc điểm runtime, giới hạn và chi phí dự kiến.
-2. **Khai báo:** nhập tên dịch vụ, owner, môi trường, template và loại tài nguyên mong muốn. Nền tảng xác định danh tính người gửi và kiểm tra quyền.
-3. **Kiểm tra chính sách:** xác thực tên duy nhất, quyền tạo tài nguyên, quota, cấu hình mạng, chính sách dữ liệu và các trường bắt buộc. Yêu cầu ngoài chuẩn được từ chối có lý do hoặc chuyển luồng phê duyệt.
-4. **Khởi tạo:** tạo repository từ template, thiết lập pipeline, đăng ký mục catalog và ghi metadata/nhật ký tác vụ.
-5. **Cấp tài nguyên:** kích hoạt IaC hoặc API cloud để tạo database, cấu hình danh tính của workload và tham chiếu secret qua hệ thống quản lý bí mật.
-6. **Triển khai:** chạy build, kiểm thử, scan theo chính sách, phát hành image và triển khai lên staging qua pipeline hoặc GitOps.
-7. **Hoàn tất:** cung cấp URL hoặc endpoint nội bộ, liên kết đến deployment, dashboard, runbook, owner và kết quả kiểm tra. Nếu thất bại, giao diện thể hiện bước hỏng và hướng xử lý hoặc retry.
+1. **Discovery:** the developer selects the "HTTP service" template in the catalog/portal or CLI; reads runtime characteristics, limits, and estimated costs.
+2. **Declaration:** enters the service name, owner, environment, template, and desired resource types. The platform identifies the requester and checks permissions.
+3. **Policy check:** validates name uniqueness, resource creation permissions, quotas, network configuration, data policies, and required fields. Non-standard requests are rejected with reasons or routed to an approval flow.
+4. **Initialization:** creates the repository from the template, sets up the pipeline, registers the catalog entry, and records task metadata/logs.
+5. **Provisioning:** triggers IaC or cloud APIs to create the database, configures the workload identity, and references secrets through the secrets management system.
+6. **Deployment:** runs builds, tests, policy scans, publishes the image, and deploys to staging via pipeline or GitOps.
+7. **Completion:** provides the URL or internal endpoint, links to the deployment, dashboard, runbook, owner, and check results. On failure, the interface shows the failed step and remediation or retry instructions.
 
-Đây là một **ví dụ cấu trúc yêu cầu mang tính minh họa**, không phải cú pháp chuẩn chung của tất cả IDP:
+Here is an **illustrative example of a request structure**, not a universal syntax across all IDPs:
 
 ~~~yaml
 apiVersion: platform.example.org/v1alpha1
@@ -155,149 +155,149 @@ spec:
       plan: small
 ~~~
 
-Lớp API/workflow của nền tảng có thể chuyển yêu cầu này thành nhiều hành động trên các hệ thống khác nhau. Người dùng không cần khai báo tài khoản cloud, subnet, IAM role hay pipeline cụ thể nếu nền tảng đã có cách suy ra chúng đúng quy tắc.
+The platform's API/workflow layer can translate this request into multiple actions across different systems. Users do not need to declare specific cloud accounts, subnets, IAM roles, or pipelines if the platform already has rules to infer them accurately.
 
-**Kết quả mong đợi** không chỉ là thông báo “đã tạo thành công”. Dịch vụ cần thực sự có mã nguồn có thể phát triển, nơi triển khai, tài nguyên được quản lý, quyền truy cập đúng phạm vi, thông tin vận hành và owner rõ ràng.
+**The expected outcome** is not just a "created successfully" message. The service must genuinely have developable source code, a deployment target, managed resources, properly scoped access permissions, operational information, and a clear owner.
 
-### Khi một bước thất bại thì sao?
+### What happens when a step fails?
 
-Workflow đa hệ thống có thể thành công một phần: repository đã tạo nhưng database chưa được cấp. IDP cần có trạng thái chi tiết, tác vụ có thể retry an toàn, cơ chế chống tạo trùng khi gửi lại yêu cầu (**idempotency**) và phương án dọn tài nguyên dang dở hoặc phục hồi. Không nên giả định một quy trình tạo nhiều tài nguyên là giao dịch nguyên tử.
+A multi-system workflow can partially succeed: the repository is created, but the database is not yet provisioned. The IDP needs granular status, safely retryable tasks, a mechanism to prevent duplicate creation on resubmission (**idempotency**), and a plan for cleaning up partial resources or recovering. A multi-resource creation process should not be assumed to be an atomic transaction.
 
-Với những tác vụ dài, API thường trả về **mã yêu cầu** để người dùng theo dõi tiến trình, xem lỗi và biết hành động tiếp theo. Chỉ báo thành công khi đầu ra đã đạt điều kiện hoàn tất được định nghĩa.
+For long-running tasks, APIs typically return a **request ID** so users can track progress, view errors, and know the next action. Only report success once outputs satisfy the defined completion criteria.
 
-## 6. Guardrails: tự phục vụ trong giới hạn an toàn
+## 6. Guardrails: self-service within safe boundaries
 
-Self-service không đồng nghĩa bỏ kiểm soát. **Guardrails** là các giới hạn và kiểm tra tích hợp vào lộ trình thường dùng, giúp lập trình viên tiến nhanh mà không phải tự ghi nhớ mọi quy định.
+Self-service does not mean abandoning control. **Guardrails** are limits and checks built into common paths, helping developers move fast without memorizing every rule themselves.
 
-Một số ví dụ:
+Some examples:
 
-| Tình huống | Guardrail khả thi | Phản hồi hữu ích |
+| Situation | Possible guardrail | Helpful feedback |
 | --- | --- | --- |
-| Tạo database production | Chỉ các đội được ủy quyền; yêu cầu backup, mã hóa, nhãn owner và mức dữ liệu. | Nêu điều kiện chưa đạt và cách gửi yêu cầu ngoại lệ. |
-| Đưa ứng dụng ra Internet | Kiểm tra quyền, cấu hình TLS, xác thực, chính sách mạng và các kiểm thử liên quan. | Trỏ trực tiếp đến cấu hình cần sửa. |
-| Chọn loại máy quá lớn | Áp quota ngân sách và danh sách kích thước được phép theo môi trường. | Đề xuất gói tài nguyên phù hợp. |
-| Triển khai phiên bản mới | Yêu cầu kiểm thử/scan, danh tính phát hành, điều kiện rollout và rollback theo mức rủi ro. | Hiển thị bước kiểm tra và nguyên nhân thất bại. |
-| Sử dụng secret | Lấy qua secrets manager; hạn chế ghi bí mật vào repository, image hay log. | Chỉ dẫn cách khai báo tham chiếu secret đúng chuẩn. |
+| Creating a production database | Authorized teams only; requires backups, encryption, owner tags, and data classification. | State unmet conditions and how to submit an exception request. |
+| Exposing an application to the Internet | Check permissions, TLS configuration, authentication, network policies, and relevant tests. | Point directly to the configuration that needs fixing. |
+| Selecting an oversized instance type | Enforce budget quotas and environment-specific allowed size lists. | Suggest an appropriate resource plan. |
+| Deploying a new version | Require tests/scans, release identity, rollout conditions, and risk-based rollback. | Display the failed check step and failure cause. |
+| Using secrets | Fetch via secrets manager; restrict committing secrets into repositories, images, or logs. | Show how to declare a compliant secret reference. |
 
-Guardrails có thể được thực thi ở nhiều điểm: kiểm tra dữ liệu ngay tại form/API, kiểm tra mã và cấu hình trong CI, policy as code trước khi cấp tài nguyên, hoặc admission policy tại môi trường chạy. **Các kiểm soát quan trọng phải nằm ở nơi có khả năng cưỡng chế**; chỉ ẩn một nút trong portal không bảo vệ được tài nguyên khi người dùng còn đường truy cập trực tiếp.
+Guardrails can be enforced at multiple points: input validation right at the form/API, code and configuration checks in CI, policy as code before provisioning, or admission policies in the runtime environment. **Critical controls must sit where enforcement is possible**; merely hiding a button in the portal does not protect resources when users still have direct access paths.
 
-Những nguyên tắc thực hành nên có:
+Recommended operating principles:
 
-- **Least privilege:** người và workload chỉ được cấp quyền cần thiết, theo phạm vi môi trường và vai trò.
-- **Auditability:** mỗi yêu cầu, quyết định policy, phê duyệt và thay đổi tài nguyên có thể truy vết đến chủ thể thực hiện.
-- **Policy as code:** quy tắc được phiên bản hóa, kiểm thử và áp dụng nhất quán trong các đường thao tác.
-- **Secure defaults:** mã hóa, backup, logging, bảo vệ secret và kiểm tra cấu hình được bật theo loại tài nguyên khi thích hợp.
-- **Quản lý vòng đời:** có cách cập nhật, thu hồi, vô hiệu hóa, hủy tài nguyên và xác định ai chịu trách nhiệm về chi phí, dữ liệu và sự cố.
+- **Least privilege:** users and workloads are granted only necessary permissions, scoped by environment and role.
+- **Auditability:** every request, policy decision, approval, and resource change can be traced to the executing principal.
+- **Policy as code:** rules are versioned, tested, and applied consistently across execution paths.
+- **Secure defaults:** encryption, backups, logging, secret protection, and configuration checks are enabled by default according to resource type where appropriate.
+- **Lifecycle management:** mechanisms exist to update, revoke, disable, or delete resources, and to identify who is responsible for costs, data, and incidents.
 
-Không nên biến guardrail thành chuỗi phê duyệt thủ công mặc định cho mọi hành động. Chỉ những yêu cầu có rủi ro thực sự hoặc vượt ngưỡng chính sách mới nên cần kiểm soát bổ sung.
+Guardrails should not be turned into a default manual approval chain for every action. Only requests carrying real risk or exceeding policy thresholds should require additional controls.
 
-## 7. IDP là sản phẩm nội bộ, không phải dự án cài đặt một lần
+## 7. An IDP is an internal product, not a one-time installation project
 
-Một nền tảng có thể hoàn hảo về kỹ thuật nhưng ít được dùng nếu nó giải quyết sai vấn đề hoặc khiến đường thao tác dài hơn trước. Tư duy **platform as a product** xem lập trình viên và các nhóm ứng dụng là khách hàng nội bộ có nhu cầu cụ thể.
+A platform can be technically flawless yet rarely used if it solves the wrong problem or makes workflows longer than before. A **platform as a product** mindset treats developers and application teams as internal customers with specific needs.
 
-Các trách nhiệm sản phẩm quan trọng gồm:
+Key product responsibilities include:
 
-- **Khám phá nhu cầu:** quan sát hành trình tạo dịch vụ, triển khai, khắc phục sự cố; tìm nút thắt có ảnh hưởng lớn, thay vì chỉ hỏi nhóm nào cần thêm dashboard.
-- **Định nghĩa nhóm người dùng:** nhóm phát triển web/API, dữ liệu, mobile/backend hay nhóm có yêu cầu tuân thủ đặc thù có thể cần golden path khác nhau.
-- **Thiết kế trải nghiệm:** API, CLI, portal, tài liệu và thông báo lỗi phải dễ sử dụng, nhất quán, có ví dụ hoạt động.
-- **Cung cấp dịch vụ:** có owner sản phẩm, lịch hỗ trợ, quản lý thay đổi, thông báo gián đoạn, tài liệu phiên bản và xử lý sự cố nền tảng.
-- **Lấy phản hồi định kỳ:** phỏng vấn, quan sát tác vụ, phân tích nơi người dùng bỏ dở và ưu tiên cải tiến theo tác động.
+- **Needs discovery:** observe journeys for creating services, deploying, and troubleshooting; find high-impact bottlenecks rather than simply asking teams who wants another dashboard.
+- **Defining user segments:** web/API, data, mobile/backend teams, or teams with special compliance requirements may need different golden paths.
+- **Experience design:** APIs, CLI, portal, documentation, and error messages must be easy to use, consistent, and have working examples.
+- **Service delivery:** maintain a product owner, support schedule, change management, outage notices, release notes, and platform incident response.
+- **Regular feedback:** conduct interviews, observe tasks, analyze where users drop off, and prioritize improvements by impact.
 
-Sự phân công có thể hình dung:
+Responsibility division can look like:
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 | --- | --- |
-| **Platform team** | Xây API/workflow, template, tích hợp hạ tầng, tài liệu; vận hành và hỗ trợ nền tảng. |
-| **Application team** | Viết và vận hành logic nghiệp vụ, chọn lộ trình phù hợp, khai báo nhu cầu, chịu trách nhiệm dịch vụ của mình. |
-| **Security / Compliance** | Định nghĩa kiểm soát bảo mật, cùng tích hợp chính sách và theo dõi ngoại lệ. |
-| **SRE / Infrastructure / Cloud** | Cung cấp năng lực runtime, hạ tầng, observability và các tiêu chuẩn độ tin cậy chung, tùy mô hình tổ chức. |
+| **Platform team** | Builds APIs/workflows, templates, infrastructure integrations, documentation; operates and supports the platform. |
+| **Application team** | Writes and operates business logic, chooses suitable paths, declares needs, owns their service. |
+| **Security / Compliance** | Defines security controls, co-integrates policies, and tracks exceptions. |
+| **SRE / Infrastructure / Cloud** | Provides runtime capabilities, infrastructure, observability, and shared reliability standards, depending on the organizational model. |
 
-Tổ chức cụ thể có thể gộp hoặc chia các vai trò trên. Điều quan trọng là **giao diện trách nhiệm** rõ: nền tảng cam kết cung cấp điều gì, đội ứng dụng cần làm gì, ai xử lý khi nền tảng lỗi và ai xử lý khi chính dịch vụ nghiệp vụ lỗi.
+A specific organization may combine or split the roles above. What matters is a clear **responsibility interface**: what the platform commits to providing, what application teams must do, who handles platform failures, and who handles failures in the business service itself.
 
-### Nền tảng cũng cần được vận hành
+### The platform itself also needs to be operated
 
-IDP là một phần của chuỗi phát hành, nên nếu workflow tạo dịch vụ hoặc hệ thống quản lý môi trường bị lỗi, nhiều đội có thể cùng bị ảnh hưởng. Nó cần giám sát, alert, phân loại mức độ nghiêm trọng, xử lý sự cố, sao lưu cấu hình quan trọng và kế hoạch khôi phục tương xứng với mức phụ thuộc của tổ chức.
+An IDP is part of the delivery chain, so if the service creation workflow or environment management system fails, multiple teams can be affected simultaneously. It needs monitoring, alerts, severity triage, incident response, backups of critical configurations, and recovery plans commensurate with the organization's dependency on it.
 
-API, template và golden path nên có **phiên bản cùng chiến lược tương thích**. Thay đổi một template dùng chung không tự động cập nhật hàng trăm dịch vụ cũ; đội nền tảng cần có hướng dẫn nâng cấp, kiểm soát tương thích và cách theo dõi nhóm dịch vụ đang dùng phiên bản lạc hậu.
+APIs, templates, and golden paths should have **versioning and a compatibility strategy**. Changing a shared template does not automatically update hundreds of existing services; the platform team needs upgrade guides, compatibility checks, and a way to track which services are using outdated versions.
 
-## 8. Đo lường trải nghiệm nhà phát triển và hiệu quả nền tảng
+## 8. Measuring developer experience and platform effectiveness
 
-Đo IDP chỉ bằng số lượng template, số API hoặc lượt truy cập portal dễ dẫn đến tối ưu sai. Nên kết hợp **độ hiệu quả tác vụ**, **mức sử dụng thực**, **trải nghiệm chủ quan**, **độ tin cậy** và **hiệu quả vận hành**.
+Measuring an IDP solely by the number of templates, APIs, or portal visits easily leads to optimizing the wrong things. Combine **task efficiency**, **actual adoption**, **subjective experience**, **reliability**, and **operational efficiency**.
 
-| Chỉ số | Cách hiểu / gợi ý đo | Lưu ý |
+| Metric | Interpretation / measurement suggestion | Notes |
 | --- | --- | --- |
-| **Time to first deployment** | Thời gian từ khi bắt đầu tạo dịch vụ đến khi bản triển khai đầu tiên đạt tiêu chí ở môi trường mục tiêu. | Định nghĩa rõ môi trường và tiêu chí hoàn tất; so sánh cùng loại ứng dụng. |
-| **Self-service completion rate** | Số yêu cầu tự phục vụ hoàn thành hợp lệ / tổng yêu cầu đã bắt đầu hoặc đã gửi, tùy định nghĩa. | Phân biệt người dùng bỏ dở với workflow lỗi. |
-| **Provisioning lead time** | Thời gian từ yêu cầu tài nguyên hợp lệ đến khi tài nguyên sẵn sàng sử dụng. | Tách thời gian chờ phê duyệt, chờ hệ thống và thực thi. |
-| **Golden-path adoption** | Tỷ lệ dịch vụ hoặc đội phù hợp đang sử dụng golden path được hỗ trợ. | Không tính các trường hợp ngoài phạm vi vào mẫu số. |
-| **Developer satisfaction** | Khảo sát ngắn: tác vụ có dễ hoàn thành không, tài liệu có rõ không, có cảm thấy tự chủ không? | Kết hợp phỏng vấn và quan sát thực tế, tránh chỉ nhìn điểm trung bình. |
-| **Platform reliability** | Tỷ lệ thao tác thành công, độ trễ API/workflow, số sự cố và thời gian khôi phục. | Đặt mục tiêu theo mức độ quan trọng và điều kiện sử dụng. |
-| **Ticket / manual handoff reduction** | Số thao tác thường gặp còn cần đội nền tảng xử lý thủ công. | Đừng giảm ticket bằng cách đẩy trách nhiệm mơ hồ sang đội ứng dụng. |
-| **Cost / resource hygiene** | Tài nguyên không có owner, quá hạn, nhàn rỗi; khả năng quy chiếu chi phí cho đội. | Tối ưu trong giới hạn hiệu suất và độ tin cậy cần thiết. |
+| **Time to first deployment** | Time from starting service creation until the first deployment meets criteria in the target environment. | Clearly define the environment and completion criteria; compare across the same application type. |
+| **Self-service completion rate** | Valid completed self-service requests / total started or submitted requests, depending on definition. | Distinguish user abandonment from workflow errors. |
+| **Provisioning lead time** | Time from a valid resource request until the resource is ready for use. | Separate approval wait time, system queue time, and execution time. |
+| **Golden-path adoption** | Percentage of eligible services or teams using the supported golden path. | Exclude out-of-scope cases from the denominator. |
+| **Developer satisfaction** | Short surveys: are tasks easy to complete, is documentation clear, do they feel autonomous? | Combine with interviews and direct observation; avoid looking only at averages. |
+| **Platform reliability** | Operation success rate, API/workflow latency, incident count, and recovery time. | Set targets according to criticality and operating conditions. |
+| **Ticket / manual handoff reduction** | Number of common tasks still requiring manual handling by the platform team. | Do not reduce tickets by pushing ambiguous responsibilities onto application teams. |
+| **Cost / resource hygiene** | Ownerless, expired, or idle resources; ability to attribute costs to teams. | Optimize within required performance and reliability boundaries. |
 
-Các chỉ số phân phối phần mềm như **lead time for changes**, **deployment frequency**, **change failure rate** và **time to restore service** có thể cung cấp bối cảnh bổ sung. Tuy nhiên, chúng phản ánh nhiều yếu tố của nhóm sản phẩm, kiến trúc và quy trình, nên không thể quy mọi thay đổi trực tiếp cho IDP.
+Software delivery metrics such as **lead time for changes**, **deployment frequency**, **change failure rate**, and **time to restore service** can provide additional context. However, they reflect many factors of product teams, architecture, and processes, so not every change can be attributed directly to the IDP.
 
-Ví dụ cách đặt giả thuyết cải tiến:
+Example of framing an improvement hypothesis:
 
-> Trong nhóm thử nghiệm sử dụng golden path tạo HTTP service, giảm thời gian trung vị từ lúc tạo yêu cầu đến lần triển khai staging đầu tiên, đồng thời duy trì tỷ lệ triển khai thành công và mức hài lòng của người dùng.
+> Within the pilot group using the golden path to create an HTTP service, reduce the median time from request creation to the first staging deployment while maintaining deployment success rate and user satisfaction.
 
-Cần thu thập **đường cơ sở trước khi thay đổi**, tách loại ứng dụng, cỡ nhóm và môi trường, theo dõi phân bố thay vì chỉ trung bình, rồi kiểm tra phản hồi định tính để biết vì sao số liệu thay đổi. Không dùng chỉ số như bảng xếp hạng cá nhân lập trình viên.
+Collect a **baseline before changes**, segment by application type, team size, and environment, track distributions rather than only averages, and check qualitative feedback to understand why metrics changed. Do not use metrics as an individual developer leaderboard.
 
-## 9. Thiết kế IDP từ đâu?
+## 9. Where to start designing an IDP?
 
-Một lộ trình triển khai hợp lý ưu tiên vấn đề thật và giá trị đo được:
+A sensible rollout roadmap prioritizes real problems and measurable value:
 
-**Giai đoạn 1 — Hiểu hành trình hiện tại.** Chọn vài tác vụ lặp lại như tạo microservice, cấp database thử nghiệm, triển khai staging hoặc tìm owner của một dịch vụ. Quan sát từng bước, thời gian chờ, lỗi thường gặp và mức độ rủi ro. Cùng nhóm phát triển xác nhận điểm đau quan trọng.
+**Phase 1 — Understand current journeys.** Pick a few repetitive tasks such as creating a microservice, provisioning a test database, deploying to staging, or finding a service owner. Observe each step, wait times, common errors, and risk levels. Validate major pain points with development teams.
 
-**Giai đoạn 2 — Xây golden path nhỏ nhất có ích.** Chọn một loại dịch vụ phổ biến. Chuẩn hóa repository template, CI/CD, quyền cơ bản, catalog entry, môi trường và quan sát tối thiểu. Tạo trải nghiệm tự phục vụ có kết quả thực, có thể bằng CLI hoặc workflow trước khi đầu tư portal đầy đủ.
+**Phase 2 — Build the smallest useful golden path.** Choose one common service type. Standardize the repository template, CI/CD, basic permissions, catalog entry, environment, and minimal observability. Deliver a self-service experience with real outcomes, possibly via CLI or workflow before investing in a full portal.
 
-**Giai đoạn 3 — Thử nghiệm với nhóm thật.** Đưa vài nhóm sản phẩm dùng đường chuẩn cho yêu cầu thực, ghi nhận chỗ vướng và kiểm tra độ đúng của các guardrail. Định nghĩa cách hỗ trợ, sửa lỗi và tiếp nhận ngoại lệ.
+**Phase 3 — Pilot with real teams.** Have a few product teams use the standard path for real requests, record friction points, and verify guardrail accuracy. Define how support, bug fixes, and exceptions are handled.
 
-**Giai đoạn 4 — Chuẩn hóa hợp đồng và vận hành.** Ổn định API, phiên bản template, ownership, đo lường, audit, trạng thái workflow, idempotency và quản lý vòng đời tài nguyên. Loại bỏ những bước thủ công gây tắc nghẽn lặp lại.
+**Phase 4 — Standardize contracts and operations.** Stabilize APIs, template versioning, ownership, telemetry, auditing, workflow status, idempotency, and resource lifecycle management. Eliminate manual steps causing recurring bottlenecks.
 
-**Giai đoạn 5 — Mở rộng theo nhu cầu.** Bổ sung loại workload, môi trường, database, service catalog, scorecard hay portal khi dữ liệu sử dụng cho thấy chúng đem lại giá trị. Kiểm tra lại chi phí vận hành nền tảng và độ phù hợp của mỗi golden path.
+**Phase 5 — Expand based on demand.** Add workload types, environments, databases, service catalog depth, scorecards, or portal features when usage data shows they deliver value. Reassess platform operating costs and the fitness of each golden path.
 
-Nguyên tắc thực dụng là **bắt đầu từ hành trình người dùng, sau đó mới chọn công cụ**. Không có kiến trúc và bộ sản phẩm duy nhất đúng cho mọi quy mô tổ chức.
+The pragmatic principle is to **start from user journeys, then select tools**. There is no single architecture or product suite right for every organizational scale.
 
-## 10. Những sai lầm thường gặp
+## 10. Common pitfalls
 
-| Sai lầm | Hệ quả | Hướng khắc phục |
+| Pitfall | Consequence | Remedy |
 | --- | --- | --- |
-| Xây portal trước khi xác định tác vụ tự phục vụ | Portal đẹp nhưng vẫn phải gửi ticket sau khi nhấn nút. | Thiết kế trải nghiệm từ yêu cầu đến kết quả đã sử dụng được. |
-| Xem IDP là một sản phẩm công cụ mua hoặc cài đặt xong | Tích hợp, quyền, dữ liệu và hỗ trợ bị bỏ trống. | Xác định chủ sản phẩm và trách nhiệm vận hành lâu dài. |
-| Tạo quá nhiều template gần giống nhau | Người dùng khó chọn, khó cập nhật đồng bộ. | Dựa trên loại workload và nhu cầu có thực; có chiến lược vòng đời. |
-| Ẩn hoàn toàn lỗi của hệ thống bên dưới | Người dùng không biết bước nào thất bại hoặc phải liên hệ ai. | Hiển thị trạng thái, log thích hợp, mã yêu cầu và hướng xử lý. |
-| Mọi việc đều cần phê duyệt thủ công | Tắc nghẽn không được giải quyết. | Tự động kiểm tra điều kiện chuẩn, chỉ đẩy ngoại lệ có rủi ro để duyệt. |
-| Mở quyền trực tiếp vượt qua policy của nền tảng | Có thể tạo tài nguyên trái quy định. | Bảo vệ tại API hạ tầng, IAM, CI hoặc admission nơi có khả năng thực thi. |
-| Không có owner hoặc kế hoạch xóa tài nguyên | Tăng chi phí, tài nguyên mồ côi và rủi ro dữ liệu. | Gắn owner, nhãn, thời hạn, quy tắc thu hồi và quy trình hủy. |
-| Chỉ đo số lượng sử dụng | Không biết người dùng có tiết kiệm thời gian hay không. | Đo hoàn thành tác vụ, tốc độ, độ tin cậy và trải nghiệm thực tế. |
+| Building a portal before defining self-service tasks | Nice portal, yet users still must submit tickets after clicking a button. | Design the experience from request to usable outcome. |
+| Treating the IDP as an off-the-shelf tool to buy or install once | Integrations, permissions, data, and support are left incomplete. | Assign a product owner and long-term operational accountability. |
+| Creating too many nearly identical templates | Hard for users to choose, hard to update consistently. | Base on workload types and real needs; establish a lifecycle strategy. |
+| Completely hiding underlying system errors | Users do not know which step failed or who to contact. | Surface step status, relevant logs, request IDs, and remediation guidance. |
+| Requiring manual approval for everything | Bottlenecks remain unresolved. | Automatically validate standard conditions; only escalate risky exceptions for approval. |
+| Granting direct access bypassing platform policies | Non-compliant resources can be created. | Enforce protections at infrastructure APIs, IAM, CI, or admission points where enforcement is effective. |
+| Missing owners or resource deletion plans | Rising costs, orphaned resources, and data risks. | Enforce owners, tags, expiration, reclamation rules, and deletion workflows. |
+| Measuring only usage volume | No insight into whether users save time. | Measure task completion, speed, reliability, and actual user experience. |
 
-## 11. Khi nào một tổ chức chưa cần IDP lớn?
+## 11. When does an organization not yet need a large IDP?
 
-Nếu có rất ít dịch vụ, một đội nhỏ cùng hiểu rõ hạ tầng và quy trình phát hành đơn giản, việc dựng control plane hoặc portal phức tạp có thể tốn công hơn giá trị đem lại. Khi đó, **template tốt, pipeline chuẩn, tài liệu rõ và quyền cloud phù hợp** có thể đã đủ.
+If there are very few services, a small team already understands the infrastructure well, and release processes are simple, building a complex control plane or portal may cost more effort than the value it delivers. In that case, **good templates, standard pipelines, clear documentation, and appropriate cloud permissions** may be enough.
 
-Dấu hiệu nên đầu tư sâu hơn là nhiều đội liên tục lặp lại cùng công việc, các yêu cầu cấp tài nguyên chậm, cấu hình triển khai khác nhau khó kiểm soát, khó tìm owner, hoặc chi phí hỗ trợ nền tảng tăng theo số dịch vụ. Đầu tư nên tăng theo độ phức tạp thực tế và nhu cầu, không phải theo số lượng công cụ đang thịnh hành.
+Signs that deeper investment is warranted include multiple teams repeatedly duplicating the same work, slow provisioning requests, hard-to-govern variations in deployment configurations, difficulty finding owners, or platform support costs scaling linearly with service count. Investment should grow with actual complexity and demand, not with the number of trending tools.
 
-## 12. Kiểm tra mức độ hình thành IDP
+## 12. Checking IDP maturity
 
-Hãy thử trả lời một số câu hỏi cho **một hành trình cụ thể**, chẳng hạn “tạo và đưa một HTTP service lên staging”:
+Try answering a few questions for **a specific journey**, such as "create and deploy an HTTP service to staging":
 
-1. Người dùng mục tiêu có biết bắt đầu ở đâu và biết golden path nào phù hợp không?
-2. Họ có hoàn tất phần lớn tác vụ qua API/CLI/portal hoặc workflow được tài liệu hóa không?
-3. Kết quả có đầy đủ repository, cấu hình triển khai, owner, tài nguyên và khả năng quan sát tối thiểu không?
-4. Chính sách truy cập, bảo mật, quota và kiểm toán có được áp dụng nhất quán không?
-5. Nếu yêu cầu thất bại, họ có thấy trạng thái, nguyên nhân và đường hỗ trợ rõ ràng không?
-6. Đội nền tảng có chịu trách nhiệm vận hành, tiếp nhận phản hồi và quản lý phiên bản của năng lực đó không?
-7. Tổ chức có đo được thời gian hoàn thành, tỷ lệ thành công và mức hài lòng của người sử dụng không?
+1. Do target users know where to start and which golden path applies?
+2. Can they complete most of the task via documented API/CLI/portal or workflows?
+3. Does the outcome include the repository, deployment configuration, owner, resources, and minimal observability?
+4. Are access, security, quota, and audit policies enforced consistently?
+5. If a request fails, do they see clear status, cause, and a support path?
+6. Does the platform team take responsibility for operating, collecting feedback on, and versioning that capability?
+7. Can the organization measure completion time, success rate, and user satisfaction?
 
-Nếu nhiều câu trả lời còn là “chưa”, đó là các hạng mục cụ thể để cải thiện trải nghiệm của nền tảng. Không cần chờ đủ mọi thành phần mới đem một golden path hữu ích vào sử dụng.
+If many answers are still "no," those are concrete items for improving the platform experience. There is no need to wait until every component is complete before putting a useful golden path into practice.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- **IDP là sản phẩm nội bộ** giúp lập trình viên tự phục vụ các công việc phát triển, cấp tài nguyên, triển khai và vận hành theo chuẩn chung.
-- **Golden path** cung cấp cách làm được khuyến nghị từ đầu đến cuối; **template** là một phần của lộ trình đó; **service catalog** giúp khám phá và quản lý thông tin dịch vụ.
-- **Platform API và workflow** nối trải nghiệm lập trình viên với CI/CD, IaC, cloud và runtime; **guardrails** bảo vệ các yêu cầu về quyền, bảo mật, độ tin cậy và chi phí.
-- **Platform Engineering** xây dựng, vận hành và cải tiến IDP dựa trên nhu cầu người dùng thật; chất lượng trải nghiệm quan trọng như chất lượng kỹ thuật.
-- **Thành công** được đánh giá bằng khả năng hoàn tất tác vụ, mức tự chủ, tốc độ, độ tin cậy và mức hài lòng của lập trình viên — không đơn thuần bằng số công cụ đã cài.
+- **An IDP is an internal product** enabling developers to self-serve development, provisioning, deployment, and operational tasks under shared standards.
+- **Golden paths** provide recommended end-to-end workflows; **templates** are part of those paths; **service catalogs** support discovery and service information management.
+- **Platform APIs and workflows** connect developer experience with CI/CD, IaC, cloud, and runtimes; **guardrails** protect permission, security, reliability, and cost requirements.
+- **Platform Engineering** builds, operates, and improves the IDP based on real user needs; experience quality matters as much as technical quality.
+- **Success** is evaluated by task completion, autonomy, speed, reliability, and developer satisfaction—not simply by the number of tools installed.
 
-**Câu hỏi tự ôn tập:** Nếu nhóm của bạn mất ba ngày để tạo một service mới, những bước nào nên trở thành self-service? Bước nào cần guardrail hoặc phê duyệt? Bạn sẽ đo điều gì để biết golden path mới thực sự tốt hơn?
+**Self-review question:** If your team takes three days to create a new service, which steps should become self-service? Which steps need guardrails or approvals? What would you measure to verify that the new golden path is genuinely better?

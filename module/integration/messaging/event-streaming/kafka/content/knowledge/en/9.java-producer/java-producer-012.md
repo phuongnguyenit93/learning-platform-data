@@ -1,22 +1,22 @@
-# Xây dựng producer Java hoàn chỉnh với cấu hình ngoài mã nguồn
+# Building a Complete Java Producer with Externalized Configuration
 
-Một Kafka producer dùng trong ứng dụng thực tế cần làm được nhiều việc hơn việc gọi `send()`: đọc cấu hình theo môi trường, kết nối đến đúng cluster, serialize dữ liệu, chọn key để giữ ordering, xử lý callback và lỗi gửi, kiểm soát retry, rồi đóng producer có trật tự khi ứng dụng dừng. Các giá trị thay đổi giữa local, staging và production phải được đưa ra ngoài mã nguồn; thông tin xác thực phải được cấp từ secret store hoặc cơ chế bảo mật của môi trường triển khai.
+A Kafka producer used in real-world applications must do more than just call `send()`: it must load environment-specific configuration, connect to the right cluster, serialize data, choose keys to preserve ordering, handle callbacks and send failures, manage retries, and shut down gracefully when the application stops. Values that vary across local, staging, and production environments must be kept outside source code; credentials must be provided via a secret store or the deployment platform's security mechanism.
 
-Bài này xây dựng một Java producer độc lập bằng Kafka Producer API, dùng Java 17, Maven và Kafka client. Ứng dụng đọc `bootstrap.servers`, topic và các tham số batching từ file properties bên ngoài, cho phép biến môi trường ghi đè các cấu hình tương ứng, gửi event JSON có key, nhận metadata trong callback và chờ toàn bộ lần gửi hoàn tất trước khi đóng producer.
+This lesson builds a standalone Java producer using the Kafka Producer API, Java 17, Maven, and the Kafka client. The application reads `bootstrap.servers`, topic, and batching parameters from an external properties file, allows environment variables to override corresponding settings, publishes keyed JSON events, reads metadata in callbacks, and awaits all sends before closing the producer.
 
-Producer mẫu bật `acks=all` và idempotence để tăng độ tin cậy khi retry. Đây là nền tảng để mở rộng sang Spring Kafka: `KafkaTemplate` dùng cùng Kafka producer client và các nguyên tắc cấu hình, partition key, batching, callback, timeout và quản lý secret vẫn được áp dụng.
+The sample producer enables `acks=all` and idempotence to improve reliability across retries. This provides a solid foundation for extending to Spring Kafka: `KafkaTemplate` uses the same Kafka producer client, so the same principles for configuration, partition keys, batching, callbacks, timeouts, and secret management apply.
 
-## 1. Kiến trúc ứng dụng và luồng gửi
+## 1. Application architecture and send flow
 
-Ứng dụng có các thành phần:
+The application consists of these components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `ProducerConfigLoader` | Đọc file cấu hình bên ngoài, áp dụng biến môi trường và kiểm tra giá trị |
-| `ProducerSettings` | Giữ topic và Kafka client properties sau khi đã kiểm tra |
-| `OrderCreatedEvent` | Mô hình sự kiện nghiệp vụ cần gửi |
-| `KafkaOrderProducer` | Serialize event, tạo record, gửi bất đồng bộ và xử lý callback |
-| `ProducerApplication` | Khởi tạo ứng dụng, phát dữ liệu mẫu, đợi kết quả và đóng producer |
+| `ProducerConfigLoader` | Loads external config file, applies environment overrides, and validates values |
+| `ProducerSettings` | Holds the topic and validated Kafka client properties |
+| `OrderCreatedEvent` | Business event model to be sent |
+| `KafkaOrderProducer` | Serializes events, builds records, sends asynchronously, and handles callbacks |
+| `ProducerApplication` | Bootstraps the app, emits sample data, awaits completion, and closes the producer |
 
 ```mermaid
 flowchart LR
@@ -27,30 +27,30 @@ flowchart LR
     D[OrderCreatedEvent] --> P
     P --> R[Kafka Producer API]
     R --> B[Kafka broker / partition leader]
-    B --> CB[Send callback: metadata hoặc lỗi]
+    B --> CB[Send callback: metadata or error]
 ```
 
-Quy trình gửi một event:
+Flow for sending an event:
 
-1. Đọc và kiểm tra cấu hình trước khi mở kết nối.
-2. Tạo event có `eventId` duy nhất và `orderId` ổn định.
-3. Serialize event thành JSON.
-4. Dùng `orderId` làm key để các event của cùng đơn hàng đi vào cùng partition.
-5. Gửi record bất đồng bộ; callback nhận metadata hoặc exception.
-6. Chờ các future hoàn tất ở điểm cần xác nhận kết quả, rồi đóng producer để giải phóng tài nguyên.
+1. Read and validate configuration before opening connections.
+2. Create an event with a unique `eventId` and stable `orderId`.
+3. Serialize the event to JSON.
+4. Use `orderId` as the key so events for the same order route to the same partition.
+5. Send the record asynchronously; the callback receives metadata or an exception.
+6. Wait for futures to complete at points requiring confirmation, then close the producer to release resources.
 
-## 2. Chuẩn bị Java và Maven project
+## 2. Setting up the Java and Maven project
 
-Yêu cầu môi trường:
+Environment requirements:
 
-| Công cụ | Yêu cầu |
+| Tool | Requirement |
 |---|---|
-| JDK | Java 17 trở lên |
-| Maven | Maven 3.8 trở lên hoặc Maven Wrapper |
-| Kafka | Một cluster có broker listener mà máy chạy ứng dụng truy cập được |
-| IDE | IntelliJ IDEA, Eclipse hoặc VS Code có Java support |
+| JDK | Java 17 or higher |
+| Maven | Maven 3.8 or higher, or Maven Wrapper |
+| Kafka | A cluster with broker listeners reachable from the application host |
+| IDE | IntelliJ IDEA, Eclipse, or VS Code with Java support |
 
-Tạo cấu trúc project:
+Create the project layout:
 
 ```text
 kafka-java-producer/
@@ -71,9 +71,9 @@ kafka-java-producer/
                     └── KafkaOrderProducer.java
 ```
 
-File `config/producer.properties` nằm ngoài `src/main/resources`, vì vậy không được đóng gói mặc định vào JAR. Khi triển khai, có thể mount file này từ thư mục cấu hình bên ngoài hoặc chỉ định đường dẫn khác khi chạy ứng dụng.
+`config/producer.properties` lives outside `src/main/resources`, so it is not packaged inside the JAR by default. At deployment time, mount this file from an external config directory or pass another path when running the application.
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -138,11 +138,11 @@ Tạo `pom.xml`:
 </project>
 ```
 
-Các phiên bản trong POM là bộ phiên bản minh họa. Khi triển khai, chọn Kafka client tương thích với cluster và dependency policy của tổ chức; nâng phiên bản thư viện có kiểm thử thay vì thay đổi ngẫu nhiên từng dependency.
+The versions in the POM are illustrative. In production, choose a Kafka client version compatible with your cluster and your organization's dependency policy; upgrade libraries with proper testing rather than bumping dependencies ad hoc.
 
-## 3. Tạo file cấu hình ngoài mã nguồn
+## 3. Creating an external configuration file
 
-Tạo `config/producer.properties`:
+Create `config/producer.properties`:
 
 ```properties
 # Application setting: removed before KafkaProducer is created.
@@ -173,29 +173,29 @@ max.block.ms=60000
 security.protocol=PLAINTEXT
 ```
 
-Ý nghĩa các cấu hình chính:
+Meaning of key properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `bootstrap.servers` | Danh sách broker seed để client lấy metadata |
-| `client.id` | Định danh client trong log và metric broker |
-| `acks=all` | Chờ xác nhận từ các replica hiện có trong ISR |
-| `enable.idempotence=true` | Hạn chế duplicate do retry của cùng producer session |
-| `retries` | Số lần Kafka client có thể retry lỗi retriable trong giới hạn delivery timeout |
-| `max.in.flight.requests.per.connection` | Số request chưa nhận phản hồi tối đa trên một kết nối |
-| `batch.size` | Kích thước mục tiêu của batch theo partition |
-| `linger.ms` | Thời gian chờ thêm record để gom batch |
-| `buffer.memory` | Bộ nhớ đệm record đang chờ gửi |
-| `compression.type` | Codec nén batch, ví dụ `lz4`, `zstd`, `gzip`, `snappy` hoặc `none` |
-| `request.timeout.ms` | Thời gian chờ phản hồi cho một request |
-| `delivery.timeout.ms` | Tổng thời gian tối đa để một record được gửi thành công hoặc báo lỗi |
-| `max.block.ms` | Giới hạn thời gian một số thao tác gửi chờ metadata hoặc buffer có chỗ trống |
+| `bootstrap.servers` | Seed broker list for initial client metadata discovery |
+| `client.id` | Client identifier in broker logs and metrics |
+| `acks=all` | Wait for acknowledgements from current replicas in ISR |
+| `enable.idempotence=true` | Reduces duplicates caused by retries within the same producer session |
+| `retries` | Number of retriable error retries allowed within delivery timeout |
+| `max.in.flight.requests.per.connection` | Maximum unacknowledged requests per connection |
+| `batch.size` | Target batch size per partition |
+| `linger.ms` | Wait time for additional records to form a batch |
+| `buffer.memory` | Buffer memory for records waiting to be sent |
+| `compression.type` | Batch compression codec, e.g., `lz4`, `zstd`, `gzip`, `snappy`, or `none` |
+| `request.timeout.ms` | Wait time for a response to a single request |
+| `delivery.timeout.ms` | Maximum total time for a record to succeed or report failure |
+| `max.block.ms` | Time limit for certain send operations waiting on metadata or buffer availability |
 
-`batch.size` là kích thước mục tiêu, không phải bảo đảm mọi batch đều đầy. Batch có thể được gửi sớm khi hết `linger.ms`, khi buffer cần giải phóng hoặc khi điều kiện gửi khác xảy ra. `delivery.timeout.ms` phải lớn hơn hoặc bằng tổng `request.timeout.ms` và `linger.ms` theo yêu cầu của Kafka producer.
+`batch.size` is a target size, not a guarantee every batch will be full. Batches may be dispatched earlier when `linger.ms` expires, when buffer space needs freeing, or when other send triggers occur. `delivery.timeout.ms` must be greater than or equal to `request.timeout.ms + linger.ms` as required by the Kafka producer.
 
-Không đặt username/password thật trong file properties được commit vào Git. File mẫu chỉ chứa cấu hình không nhạy cảm; credential sẽ được cấp qua biến môi trường, secret manager, mounted secret file hoặc cơ chế bảo mật do nền tảng triển khai cung cấp.
+Never store real usernames/passwords in properties files committed to Git. Sample files contain only non-sensitive settings; credentials are injected via environment variables, secret managers, mounted secret files, or the deployment platform's security mechanisms.
 
-`acks=all` chờ tất cả replica đang thuộc ISR xác nhận, không nhất thiết là tất cả replica đã được phân công ban đầu. Với topic có replication factor ba và yêu cầu tối thiểu hai bản sao đồng bộ, hãy đặt `min.insync.replicas=2` ở topic hoặc broker. Nếu ISR giảm xuống một, Kafka sẽ từ chối ghi `acks=all` để bảo vệ durability. Ví dụ tạo topic trên cluster ba broker:
+`acks=all` waits for all replicas currently in ISR to acknowledge, not necessarily every replica originally assigned. For a topic with replication factor 3 requiring at least two synchronized replicas, configure `min.insync.replicas=2` at the topic or broker level. If ISR drops to one, Kafka rejects `acks=all` writes to protect durability. Example creating the topic on a three-broker cluster:
 
 ```bash
 kafka-topics.sh \
@@ -207,18 +207,18 @@ kafka-topics.sh \
   --config min.insync.replicas=2
 ```
 
-Với lab chỉ có một broker, dùng replication factor một và min ISR một; cấu hình đó chỉ kiểm tra luồng gửi cục bộ, không kiểm chứng khả năng chịu lỗi broker.
+With a single-broker lab, use replication factor 1 and min ISR 1; that setup only tests local sending flow and does not verify broker fault tolerance.
 
-## 4. Nạp cấu hình và ghi đè bằng biến môi trường
+## 4. Loading configuration and overriding with environment variables
 
-Thứ tự ưu tiên của ứng dụng:
+Application precedence order:
 
-1. Đọc file properties được chỉ định.
-2. Áp dụng biến môi trường tương ứng nếu biến đó có giá trị.
-3. Điền các giá trị mặc định an toàn cho những thuộc tính chưa khai báo.
-4. Kiểm tra cấu hình trước khi khởi tạo Kafka producer.
+1. Read the specified properties file.
+2. Apply matching environment variables if present and non-blank.
+3. Populate safe defaults for undeclared properties.
+4. Validate configuration before instantiating the Kafka producer.
 
-Tạo `ProducerSettings.java`:
+Create `ProducerSettings.java`:
 
 ```java
 package com.example.kafkaproducer.config;
@@ -229,7 +229,7 @@ public record ProducerSettings(String topic, Properties kafkaProperties) {
 }
 ```
 
-Tạo `ProducerConfigLoader.java`:
+Create `ProducerConfigLoader.java`:
 
 ```java
 package com.example.kafkaproducer.config;
@@ -370,13 +370,13 @@ public final class ProducerConfigLoader {
 }
 ```
 
-Loader cố định serializer thành `StringSerializer` vì lớp producer sẽ chuyển event thành JSON string trước khi gửi. `app.topic` là cấu hình riêng của ứng dụng nên được lấy ra và xóa khỏi `Properties` trước khi truyền vào Kafka client.
+The loader fixes serializers to `StringSerializer` because the producer class converts events into JSON strings before sending. `app.topic` is an application-specific setting, so it is extracted and removed from `Properties` before passing the properties to the Kafka client.
 
-Việc kiểm tra `acks`, idempotence và số request in-flight giúp tránh một cấu hình vô tình làm yếu chính sách durability của ví dụ. Nếu nghiệp vụ cần `acks=1` hoặc producer không idempotent, hãy thiết kế một profile khác, đánh giá rủi ro và thay đổi kiểm tra tương ứng có chủ đích.
+Validating `acks`, idempotence, and in-flight request count prevents misconfigurations from accidentally weakening this example's durability policy. If a workload requires `acks=1` or a non-idempotent producer, define a separate profile, evaluate the risk, and update validation intentionally.
 
-## 5. Định nghĩa event nghiệp vụ
+## 5. Defining the business event
 
-Tạo `OrderCreatedEvent.java`:
+Create `OrderCreatedEvent.java`:
 
 ```java
 package com.example.kafkaproducer.event;
@@ -394,13 +394,13 @@ public record OrderCreatedEvent(
 }
 ```
 
-`eventId` là định danh duy nhất để đối chiếu và hỗ trợ consumer xử lý idempotent. `orderId` là key của Kafka record, giúp các sự kiện của cùng đơn hàng thường được định tuyến đến cùng partition. `occurredAt` ghi thời điểm nghiệp vụ phát sinh; timestamp của event không thay thế timestamp broker hoặc offset.
+`eventId` is a unique identifier for correlation and to help consumers process idempotently. `orderId` is the Kafka record key, ensuring events for the same order are normally routed to the same partition. `occurredAt` records when the business event occurred; the event's timestamp does not replace broker timestamps or offsets.
 
-Không nên dùng một object Java bất kỳ làm key mà không xác định rõ quy tắc serialize. Trong ví dụ, key là chuỗi `orderId`, dễ quan sát bằng CLI và ổn định giữa các phiên bản ứng dụng.
+Do not use an arbitrary Java object as a key without defining explicit serialization rules. Here, the key is the string `orderId`, which is easy to inspect with CLI tools and stable across application versions.
 
-## 6. Xây dựng KafkaOrderProducer
+## 6. Building KafkaOrderProducer
 
-Tạo `KafkaOrderProducer.java`:
+Create `KafkaOrderProducer.java`:
 
 ```java
 package com.example.kafkaproducer.producer;
@@ -481,20 +481,20 @@ public class KafkaOrderProducer implements AutoCloseable {
 }
 ```
 
-Producer được tạo một lần và dùng lại trong suốt vòng đời ứng dụng. `KafkaProducer` là thread-safe; không tạo một producer mới cho từng record vì việc đó làm tăng kết nối, buffer, thread và overhead khởi tạo.
+The producer is created once and reused throughout the application's lifecycle. `KafkaProducer` is thread-safe; never create a new producer per record, as that increases connections, buffers, threads, and startup overhead.
 
-`send()` trả về ngay sau khi record được đưa vào luồng gửi bất đồng bộ. Callback chạy khi Kafka client nhận kết quả hoặc lỗi. Khi thành công, `RecordMetadata` cho biết topic, partition, offset và timestamp. Khi lỗi, future hoàn tất exceptional để lớp gọi có thể tổng hợp kết quả.
+`send()` returns immediately after the record enters the asynchronous send pipeline. The callback runs when the Kafka client receives an outcome or error. On success, `RecordMetadata` provides topic, partition, offset, and timestamp. On failure, the future completes exceptionally so callers can aggregate outcomes.
 
-Có hai nhóm lỗi cần phân biệt:
+Distinguish two error groups:
 
-- Lỗi đồng bộ ngay tại lời gọi `send()`, ví dụ producer đã đóng, cấu hình không hợp lệ hoặc thao tác chờ metadata/buffer vượt `max.block.ms`.
-- Lỗi bất đồng bộ trong callback, ví dụ broker không phản hồi trong thời gian cho phép, authorization thất bại hoặc request cuối cùng hết retry/delivery timeout.
+- Synchronous errors right at the `send()` call, such as a closed producer, invalid configuration, or metadata/buffer wait exceeding `max.block.ms`.
+- Asynchronous errors in the callback, such as broker timeouts, authorization failures, or requests exhausting retries/delivery timeout.
 
-Không ghi password, JAAS config hoặc toàn bộ `Properties` vào log. Log event ID, topic, partition, offset và loại lỗi là đủ cho việc điều tra thông thường.
+Never log passwords, JAAS configs, or the entire `Properties` object. Logging the event ID, topic, partition, offset, and error type is sufficient for routine troubleshooting.
 
-## 7. Tạo ứng dụng gửi dữ liệu và đóng producer đúng cách
+## 7. Creating the publishing application and closing the producer properly
 
-Tạo `ProducerApplication.java`:
+Create `ProducerApplication.java`:
 
 ```java
 package com.example.kafkaproducer;
@@ -562,20 +562,20 @@ public class ProducerApplication {
 }
 ```
 
-Ứng dụng gửi một loạt record bất đồng bộ rồi đợi toàn bộ future. Khi mọi future hoàn tất thành công, ứng dụng thoát khỏi try-with-resources và producer được đóng. `close(Duration)` cho Kafka client một khoảng thời gian để hoàn tất các request đang chờ và giải phóng tài nguyên.
+The application sends a batch of records asynchronously and awaits all futures. When every future succeeds, execution exits try-with-resources and the producer closes. `close(Duration)` gives the Kafka client a window to finish pending requests and release resources.
 
-Trong hệ thống chạy liên tục, không nên lưu vô hạn mọi future trong một danh sách. Hãy giới hạn số record đang chờ xác nhận, chia thành từng cửa sổ gửi hoặc dùng cơ chế backpressure. Nếu producer phát nhanh hơn broker có thể nhận, buffer sẽ đầy và thao tác gửi có thể chờ đến `max.block.ms` hoặc thất bại.
+In continuously running services, never collect unbounded futures in a list. Cap the number of records awaiting acknowledgement, split work into send windows, or apply backpressure. If the producer emits faster than brokers can accept, buffers fill and sends block up to `max.block.ms` or fail.
 
-## 8. Cấu hình bảo mật bằng biến môi trường
+## 8. Security configuration via environment variables
 
-Với cluster dùng SASL/SCRAM qua TLS, file properties có thể giữ các tham số không nhạy cảm:
+For clusters using SASL/SCRAM over TLS, the properties file can hold non-sensitive parameters:
 
 ```properties
 security.protocol=SASL_SSL
 sasl.mechanism=SCRAM-SHA-512
 ```
 
-Credential được truyền qua biến môi trường hoặc secret injection của nền tảng. Ví dụ PowerShell cho môi trường lab:
+Credentials are supplied via environment variables or the platform's secret injection. PowerShell example for a lab environment:
 
 ```powershell
 $env:KAFKA_SECURITY_PROTOCOL = "SASL_SSL"
@@ -585,53 +585,53 @@ $env:KAFKA_SSL_TRUSTSTORE_LOCATION = "C:\secrets\kafka-truststore.jks"
 $env:KAFKA_SSL_TRUSTSTORE_PASSWORD = "<truststore-password>"
 ```
 
-Biến môi trường chỉ là cách minh họa để cấp cấu hình động. Trong production, ưu tiên secret manager hoặc mounted secret có quyền truy cập giới hạn; tránh ghi credential vào shell history, file cấu hình được commit, log hoặc thông tin tiến trình. Xóa biến môi trường khỏi phiên terminal sau khi thử nghiệm.
+Environment variables only illustrate dynamic configuration injection. In production, prefer a secret manager or restricted mounted secrets; avoid recording credentials in shell history, committed config files, logs, or process listings. Clear environment variables from your terminal session after testing.
 
-Với TLS dùng truststore mặc định của JVM, có thể cấu hình truststore bằng JVM options thay vì đưa password vào properties. Với mTLS, cần cấu hình keystore và certificate client phù hợp. Tên DNS trong certificate phải khớp hostname broker được quảng bá cho client.
+For TLS using the JVM's default truststore, configure the truststore via JVM options instead of placing passwords in properties. For mTLS, configure the client keystore and certificate appropriately. DNS names in certificates must match the broker hostnames advertised to clients.
 
-Nếu dùng `SASL_PLAINTEXT`, thông tin xác thực không được mã hóa bởi TLS; chỉ sử dụng khi network và chính sách bảo mật cho phép. Với môi trường production, thường ưu tiên `SASL_SSL` hoặc `SSL`.
+If using `SASL_PLAINTEXT`, credentials are not encrypted by TLS; use it only when network and security policies allow. In production environments, `SASL_SSL` or `SSL` is normally preferred.
 
-## 9. Chạy producer
+## 9. Running the producer
 
-Từ thư mục gốc project, kiểm tra JDK và Maven:
+From the project root directory, verify JDK and Maven:
 
 ```powershell
 java -version
 mvn -version
 ```
 
-Build project:
+Build the project:
 
 ```powershell
 mvn clean package
 ```
 
-Chạy và gửi 10 record bằng cấu hình mặc định:
+Run and send 10 records using the default configuration:
 
 ```powershell
 mvn exec:java "-Dexec.mainClass=com.example.kafkaproducer.ProducerApplication" "-Dexec.args=config/producer.properties 10"
 ```
 
-Có thể thay đường dẫn file cấu hình và số record:
+You can change the config file path and record count:
 
 ```powershell
 mvn exec:java "-Dexec.mainClass=com.example.kafkaproducer.ProducerApplication" "-Dexec.args=config/producer.properties 100"
 ```
 
-Hoặc ghi đè bootstrap server bằng biến môi trường mà không sửa file:
+Or override the bootstrap server via an environment variable without editing the file:
 
 ```powershell
 $env:KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
 mvn exec:java "-Dexec.mainClass=com.example.kafkaproducer.ProducerApplication" "-Dexec.args=config/producer.properties 10"
 ```
 
-Để đọc file cấu hình từ vị trí khác, truyền đường dẫn ở tham số đầu tiên:
+To read the config file from another location, pass the path as the first argument:
 
 ```powershell
 mvn exec:java "-Dexec.mainClass=com.example.kafkaproducer.ProducerApplication" "-Dexec.args=C:/app-config/producer.properties 10"
 ```
 
-Khi gửi thành công, log có dạng:
+On successful send, logs look like:
 
 ```text
 Sent eventId=... topic=orders.created partition=1 offset=0
@@ -639,11 +639,11 @@ Sent eventId=... topic=orders.created partition=2 offset=0
 Successfully acknowledged 10 records
 ```
 
-Partition và offset cụ thể phụ thuộc metadata và dữ liệu hiện có. Vì `orderId` là key, các event có cùng `orderId` sẽ được định tuyến đến cùng partition theo partitioner hiện tại; các đơn hàng khác nhau có thể nằm ở partition khác.
+Exact partitions and offsets depend on metadata and existing data. Because `orderId` is the key, events sharing an `orderId` route to the same partition under the current partitioner; different orders may land on different partitions.
 
-## 10. Xác minh record trên Kafka
+## 10. Verifying records in Kafka
 
-Mở terminal khác và đọc topic từ đầu:
+Open another terminal and read the topic from the beginning:
 
 ```bash
 kafka-console-consumer.sh \
@@ -655,9 +655,9 @@ kafka-console-consumer.sh \
   --property print.offset=true
 ```
 
-Consumer hiển thị key `ORD-...`, payload JSON, partition và offset. Xác nhận các trường `eventId`, `orderId`, `customerId`, `amount` và `occurredAt` có giá trị đúng. Nếu topic có dữ liệu cũ, kết quả đọc từ đầu sẽ bao gồm cả record trước lần chạy hiện tại; có thể lọc theo `eventId` hoặc thời gian để đối chiếu.
+The consumer displays keys `ORD-...`, JSON payloads, partitions, and offsets. Confirm `eventId`, `orderId`, `customerId`, `amount`, and `occurredAt` have the expected values. If the topic already contains older data, reading from the beginning includes records from prior runs; filter by `eventId` or timestamp to reconcile.
 
-Kiểm tra topic và số partition:
+Check the topic and partition count:
 
 ```bash
 kafka-topics.sh \
@@ -666,58 +666,58 @@ kafka-topics.sh \
   --topic orders.created
 ```
 
-Nếu topic chưa tồn tại và broker tắt auto-create, tạo topic trước bằng `kafka-topics.sh --create` hoặc dùng quy trình quản trị topic của ứng dụng. Producer không tự tạo topic trong ví dụ này.
+If the topic does not exist and broker auto-creation is disabled, create the topic beforehand with `kafka-topics.sh --create` or your application's topic management workflow. The producer in this example does not create topics automatically.
 
-## 11. Xử lý lỗi và retry
+## 11. Error handling and retries
 
-Kafka producer tự retry một số lỗi retriable trong giới hạn `delivery.timeout.ms`. Với idempotence bật, producer dùng producer ID và sequence number để broker nhận biết retry của cùng producer session, giúp tránh duplicate do retry ở tầng protocol.
+The Kafka producer automatically retries retriable errors within `delivery.timeout.ms`. With idempotence enabled, the producer uses its producer ID and sequence numbers so brokers identify retries from the same producer session, preventing protocol-level retry duplicates.
 
-| Lỗi/hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Error / Symptom | Common Cause | Resolution |
 |---|---|---|
-| `TimeoutException` khi gửi | Broker chậm, network lỗi, buffer đầy hoặc request không được xác nhận đúng hạn | Kiểm tra broker/network, request timeout, delivery timeout và buffer wait |
-| `NotEnoughReplicas` | ISR thấp hơn `min.insync.replicas` khi producer dùng `acks=all` | Khôi phục replica và kiểm tra ISR; không giảm ngưỡng chỉ để che lỗi |
-| `NotLeaderOrFollowerException` | Metadata cũ hoặc partition vừa đổi leader | Kafka client refresh metadata và retry; kiểm tra broker leader nếu kéo dài |
-| `SerializationException` | Payload không serialize được hoặc serializer không khớp kiểu | Kiểm tra event, ObjectMapper và serializer cấu hình |
-| `TopicAuthorizationException` | Principal không có quyền ghi topic | Kiểm tra ACL/RBAC và principal đang sử dụng |
-| `SaslAuthenticationException` | Cơ chế SASL hoặc credential không hợp lệ | Kiểm tra mechanism, JAAS config và secret được inject |
-| `SSLHandshakeException` | Certificate, truststore, hostname hoặc TLS protocol không khớp | Kiểm tra CA, SAN hostname và truststore/keystore |
-| `BufferExhaustedException` hoặc thao tác gửi bị block | Ứng dụng phát nhanh hơn tốc độ broker xác nhận | Giới hạn in-flight ở tầng ứng dụng, theo dõi buffer và throughput |
+| `TimeoutException` on send | Slow broker, network failure, full buffer, or unacknowledged request | Inspect broker/network, request timeout, delivery timeout, and buffer waits |
+| `NotEnoughReplicas` | ISR is below `min.insync.replicas` while using `acks=all` | Restore replicas and inspect ISR; do not lower the threshold just to hide errors |
+| `NotLeaderOrFollowerException` | Stale metadata or partition just changed leader | Kafka client refreshes metadata and retries; check leader broker if persistent |
+| `SerializationException` | Unserializable payload or serializer type mismatch | Inspect event, `ObjectMapper`, and configured serializers |
+| `TopicAuthorizationException` | Principal lacks write permission on topic | Check ACLs/RBAC and active principal |
+| `SaslAuthenticationException` | Invalid SASL mechanism or credentials | Check mechanism, JAAS config, and injected secrets |
+| `SSLHandshakeException` | Mismatched certificate, truststore, hostname, or TLS protocol | Check CA, SAN hostnames, and truststore/keystore |
+| `BufferExhaustedException` or blocked sends | Application emits faster than brokers acknowledge | Cap in-flight requests in the application; monitor buffers and throughput |
 
-Không nên viết vòng lặp tự gửi lại mọi lỗi trong callback mà không phân loại. Một timeout có thể xảy ra sau khi broker đã append record nhưng response bị mất; gửi lại ở tầng ứng dụng có thể tạo event trùng. Dùng idempotent producer cho retry protocol và dùng `eventId` cùng consumer idempotency để xử lý duplicate ở tầng nghiệp vụ.
+Avoid writing retry loops in callbacks that blindly resend all errors without classification. A timeout can happen after the broker appended the record while the response was lost; retrying at the application layer can produce duplicate events. Use an idempotent producer for protocol retries and pair `eventId` with consumer idempotency to handle duplicates at the business layer.
 
-`delivery.timeout.ms` giới hạn tổng thời gian producer cố gắng giao record, bao gồm retry. Tăng timeout không sửa được broker hoặc network hỏng; nó chỉ kéo dài thời gian ứng dụng chờ trước khi nhận lỗi cuối cùng.
+`delivery.timeout.ms` bounds the total time the producer tries to deliver a record, including retries. Increasing timeouts will not fix broken brokers or networks; it only extends how long the application waits before receiving a final failure.
 
-## 12. Batching, throughput và backpressure
+## 12. Batching, throughput, and backpressure
 
-Producer gom record theo từng topic-partition. Các tham số `batch.size`, `linger.ms`, `buffer.memory` và `compression.type` ảnh hưởng đến hiệu quả gom lô:
+The producer batches records per topic-partition. `batch.size`, `linger.ms`, `buffer.memory`, and `compression.type` affect batching efficiency:
 
-| Tình huống | Hướng điều chỉnh cần đo |
+| Situation | Tuning Action to Measure |
 |---|---|
-| Batch thường nhỏ, lưu lượng đều | Thử tăng `linger.ms` hoặc `batch.size` |
-| Latency p95/p99 quá cao | Giảm linger, kiểm tra broker/network và thời gian serialize |
-| CPU cao khi nén | So sánh `lz4`, `zstd`, `snappy`, `gzip` và `none` trên payload thực |
-| Buffer thường xuyên đầy | Giảm tốc độ phát, tăng năng lực broker hoặc điều chỉnh `buffer.memory` có giới hạn |
-| Một partition nóng | Kiểm tra key distribution; một key có lưu lượng quá lớn sẽ dồn vào một partition |
+| Batches consistently small under steady load | Try increasing `linger.ms` or `batch.size` |
+| `p95`/`p99` latency too high | Reduce linger, inspect broker/network, and check serialization time |
+| High CPU during compression | Compare `lz4`, `zstd`, `snappy`, `gzip`, and `none` on real payloads |
+| Buffer frequently full | Reduce emission rate, scale broker capacity, or adjust `buffer.memory` within limits |
+| One partition is hot | Inspect key distribution; a high-volume key concentrates traffic onto one partition |
 
-Không tăng mọi tham số cùng lúc. Giữ nguyên dữ liệu, số partition và mức `acks`, rồi thay một nhóm tham số và đo throughput, p95/p99 latency, CPU, network và buffer wait. Với dữ liệu cần ordering theo đơn hàng, không bỏ key chỉ để chia tải; cần đánh giá phân bố `orderId` và thiết kế partition phù hợp.
+Do not change every parameter at once. Hold data, partition count, and `acks` constant, adjust one related group of parameters, and measure throughput, `p95`/`p99` latency, CPU, network, and buffer wait times. When order-level ordering is required, never drop the key solely to spread load; evaluate `orderId` distribution and size partitions accordingly.
 
-## 13. Nguyên tắc đưa producer vào vận hành
+## 13. Principles for operating a producer in production
 
-- Đưa `bootstrap.servers`, topic, timeout, compression và các tham số producer ra file cấu hình hoặc cấu hình môi trường.
-- Không commit password, JAAS config hoặc private key vào Git.
-- Dùng nhiều broker seed và bảo đảm mọi `advertised.listeners` có thể truy cập từ môi trường chạy ứng dụng.
-- Chọn `acks`, idempotence và `min.insync.replicas` theo yêu cầu durability của topic.
-- Dùng key ổn định theo thực thể nếu cần ordering trong partition.
-- Tái sử dụng một producer lâu dài; không tạo producer cho từng record.
-- Xử lý cả lỗi đồng bộ và callback bất đồng bộ.
-- Giới hạn số record đang chờ và thiết kế backpressure.
-- Đóng producer có thời hạn khi ứng dụng dừng.
-- Theo dõi send rate, request latency, batch size, record queue time, buffer available bytes, retry và error rate.
-- Dùng `eventId` để đối chiếu và làm consumer idempotent khi tác động nghiệp vụ không thể giao dịch cùng Kafka.
+- Externalize `bootstrap.servers`, topic, timeouts, compression, and producer parameters into config files or environment configuration.
+- Never commit passwords, JAAS configs, or private keys to Git.
+- Provide multiple seed brokers and ensure all `advertised.listeners` are reachable from the application environment.
+- Choose `acks`, idempotence, and `min.insync.replicas` to match topic durability requirements.
+- Use stable entity keys whenever partition-level ordering is needed.
+- Reuse a single long-lived producer; never instantiate a producer per record.
+- Handle both synchronous errors and asynchronous callbacks.
+- Cap pending records and implement backpressure.
+- Close the producer with a bounded timeout during application shutdown.
+- Monitor send rate, request latency, batch size, record queue time, available buffer bytes, retries, and error rates.
+- Use `eventId` for tracing and make consumers idempotent when business side effects cannot share a transaction with Kafka.
 
-## 14. Mở rộng cùng Spring Kafka
+## 14. Extending with Spring Kafka
 
-Khi chuyển sang Spring Boot 3 và Spring Kafka 3, Spring Kafka quản lý Kafka client thông qua `ProducerFactory` và `KafkaTemplate`. Cấu hình tương ứng có thể đặt trong `application.yml` hoặc external config:
+When moving to Spring Boot 3 and Spring Kafka 3, Spring Kafka manages the Kafka client through `ProducerFactory` and `KafkaTemplate`. Equivalent settings can live in `application.yml` or external configuration:
 
 ```yaml
 spring:
@@ -735,7 +735,7 @@ spring:
         batch.size: 32768
 ```
 
-Producer service gửi event với key:
+Producer service sending keyed events:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -761,42 +761,42 @@ public class OrderEventPublisher {
 }
 ```
 
-Spring quản lý vòng đời producer theo application context; không cần tự tạo và đóng KafkaProducer bên trong mỗi service. Ứng dụng vẫn phải xử lý future/callback, lỗi gửi và quy tắc retry phù hợp. Với Spring Boot, nên dùng dependency management của Spring Boot để chọn phiên bản Spring Kafka tương thích, tránh tự nâng riêng Kafka client mà không kiểm tra ma trận tương thích.
+Spring manages producer lifecycle with the application context; you do not need to instantiate and close `KafkaProducer` manually inside each service. The application must still handle futures/callbacks, send errors, and appropriate retry rules. With Spring Boot, rely on Spring Boot's dependency management to select a compatible Spring Kafka version rather than overriding the Kafka client version independently without checking compatibility matrices.
 
-## 15. Bài tập thực hành và tiêu chí hoàn thành
+## 15. Hands-on exercises and completion criteria
 
-Thực hiện các bài tập sau:
+Complete the following exercises:
 
-1. Chạy producer với `localhost:9092`, gửi 10 event và xác minh key, JSON, partition, offset.
-2. Đổi `KAFKA_BOOTSTRAP_SERVERS` sang endpoint khác mà không sửa file cấu hình; xác nhận biến môi trường được ưu tiên.
-3. Đổi `app.topic` trong file cấu hình và xác minh record được gửi vào topic mới.
-4. Đổi `linger.ms` và `batch.size`, gửi cùng số lượng record rồi so sánh latency và throughput.
-5. Dừng broker trong cluster lab, quan sát callback lỗi/retry và thời điểm producer gửi thành công trở lại.
-6. Cấu hình `SASL_SSL` bằng secret môi trường trong cluster lab bảo mật và xác nhận không có credential trong log.
-7. Thử cấu hình `acks=1`; xác nhận loader từ chối vì profile producer này yêu cầu `acks=all`.
+1. Run the producer against `localhost:9092`, send 10 events, and verify keys, JSON payloads, partitions, and offsets.
+2. Change `KAFKA_BOOTSTRAP_SERVERS` to another endpoint without editing the config file; confirm the environment variable takes precedence.
+3. Change `app.topic` in the config file and verify records are sent to the new topic.
+4. Vary `linger.ms` and `batch.size`, send the same record count, and compare latency and throughput.
+5. Stop a broker in a lab cluster, observe error/retry callbacks, and watch the producer resume succeeding.
+6. Configure `SASL_SSL` via environment secrets in a secured lab cluster and verify no credentials appear in logs.
+7. Test setting `acks=1`; confirm the loader rejects it because this producer profile requires `acks=all`.
 
-Ứng dụng đạt yêu cầu khi:
+The application meets requirements when:
 
-- Đọc được cấu hình từ file ngoài mã nguồn.
-- Biến môi trường ghi đè được thuộc tính đã khai báo trong file.
-- Từ chối cấu hình thiếu bootstrap server hoặc làm yếu chính sách idempotence/acks của profile.
-- Gửi được JSON event có key ổn định và header `event-type`, `event-id`.
-- Callback ghi nhận metadata khi thành công và chuyển lỗi cho future khi thất bại.
-- Đợi các lần gửi hoàn tất và đóng producer có thời hạn.
-- Không ghi credential hoặc toàn bộ Kafka properties vào log.
+- It reads configuration from an external file outside source code.
+- Environment variables override properties declared in the file.
+- It rejects configs missing bootstrap servers or weakening the profile's idempotence/`acks` policy.
+- It sends JSON events with stable keys and `event-type`, `event-id` headers.
+- Callbacks record metadata on success and fail the future on failure.
+- It awaits pending sends and closes the producer with a bounded timeout.
+- It never writes credentials or full Kafka properties into logs.
 
-## 16. Ghi nhớ
+## 16. Summary
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| External properties | Cấu hình có thể thay đổi theo môi trường mà không sửa source |
-| Environment override | Cấp cấu hình runtime và secret từ môi trường triển khai |
-| `bootstrap.servers` | Điểm bắt đầu tìm cluster và metadata |
-| `acks=all` + idempotence | Tăng độ tin cậy khi gửi và retry |
-| Record key | Định tuyến partition và giữ thứ tự theo thực thể trong partition |
-| Callback/Future | Nhận kết quả gửi bất đồng bộ |
-| `delivery.timeout.ms` | Giới hạn tổng thời gian giao record |
-| `batch.size` và `linger.ms` | Điều khiển cơ chế gom batch |
-| `close(Duration)` | Hoàn tất request đang chờ và giải phóng producer |
+| External properties | Configuration that changes per environment without editing source code |
+| Environment override | Injects runtime settings and secrets from the deployment environment |
+| `bootstrap.servers` | Starting point for discovering the cluster and metadata |
+| `acks=all` + idempotence | Improves reliability during sends and retries |
+| Record key | Routes partitions and preserves entity-level order within a partition |
+| Callback/Future | Receives asynchronous send outcomes |
+| `delivery.timeout.ms` | Bounds total record delivery time |
+| `batch.size` and `linger.ms` | Controls batch accumulation behavior |
+| `close(Duration)` | Completes pending requests and releases producer resources |
 
-Một producer Java hoàn chỉnh phải quản lý cả cấu hình, dữ liệu, kết nối, retry, lỗi và vòng đời tài nguyên. Khi tách cấu hình khỏi mã nguồn, kiểm tra chính sách durability, dùng key ổn định, gửi bất đồng bộ có kiểm soát và đóng producer đúng cách, ứng dụng có thể triển khai nhất quán giữa các môi trường và dễ dàng mở rộng sang Spring Kafka.
+A complete Java producer must manage configuration, data contracts, connectivity, retries, error handling, and resource lifecycles. By externalizing configuration, enforcing durability policies, using stable keys, sending asynchronously under backpressure, and closing the producer cleanly, applications can deploy consistently across environments and transition smoothly to Spring Kafka.

@@ -1,63 +1,63 @@
-# ExternalContext và ranh giới với môi trường Servlet
+# ExternalContext and the Boundary with the Servlet Environment
 
-Trong **Spring Web Flow**, một flow có thể được gọi từ môi trường web, nhận dữ liệu của request, đọc thông tin người dùng, truy cập session và yêu cầu trình duyệt chuyển hướng. Nếu flow truy cập trực tiếp `HttpServletRequest` hoặc `HttpServletResponse` ở khắp nơi, logic điều hướng sẽ phụ thuộc chặt vào Servlet API và khó kiểm thử độc lập.
+In **Spring Web Flow**, a flow can be invoked from a web environment, receive request data, read user details, access the session, and instruct the browser to redirect. If a flow directly touches `HttpServletRequest` or `HttpServletResponse` everywhere, navigation logic becomes tightly coupled to the Servlet API and hard to test in isolation.
 
-`ExternalContext` giải quyết vấn đề đó bằng cách cung cấp một **giao diện chuẩn hóa cho môi trường bên ngoài đã gọi vào flow**. Trong ứng dụng Spring MVC/Servlet, `ServletExternalContext` bọc `ServletContext`, `HttpServletRequest` và `HttpServletResponse`; `MvcExternalContext` bổ sung hành vi phù hợp với Spring MVC. Flow và action có thể dùng facade này để đọc request parameters, session attributes, context path, locale, principal và điều khiển response mà không phải biết mọi chi tiết của container.
+`ExternalContext` solves that problem by providing a **standardized interface for the external environment that invoked the flow**. In a Spring MVC/Servlet application, `ServletExternalContext` wraps `ServletContext`, `HttpServletRequest`, and `HttpServletResponse`; `MvcExternalContext` adds Spring MVC–specific behavior. Flows and actions can use this facade to read request parameters, session attributes, context path, locale, principal, and control the response without knowing every container detail.
 
-Bài học thuộc chương **Kiến trúc thực thi**, tập trung vào `ExternalContext` và ranh giới với môi trường Servlet: phân biệt nó với `RequestContext`, đọc dữ liệu request đúng cách, dùng các map theo đúng phạm vi, truy cập Servlet API khi thật sự cần, xử lý redirect/response, kiểm thử bằng mock context và giữ cho flow có thể kiểm thử độc lập với container.
+This lesson belongs to the **Execution Architecture** chapter and focuses on `ExternalContext` and the boundary with the Servlet environment: distinguishing it from `RequestContext`, reading request data properly, using maps within their proper scopes, accessing the Servlet API only when genuinely needed, handling redirects/responses, testing with a mock context, and keeping flows testable independently of the container.
 
-## 1. ExternalContext là gì?
+## 1. What Is ExternalContext?
 
-`ExternalContext` là một **facade** cung cấp cách truy cập đã được chuẩn hóa tới hệ thống bên ngoài gọi Spring Web Flow. Nó đại diện cho ngữ cảnh của một request từ client nhằm thao tác với một flow execution.
+`ExternalContext` is a **facade** providing standardized access to the external system calling Spring Web Flow. It represents the context of a client request acting upon a flow execution.
 
-Facade này cho phép các thành phần bên trong flow đọc hoặc thao tác những thông tin như:
+This facade allows components inside a flow to read or manipulate information such as:
 
-- Request parameters được gửi từ trình duyệt.
-- Request attributes, session attributes và application attributes.
-- Context path của ứng dụng.
-- Principal của người dùng hiện tại và locale của client.
-- Native context, native request và native response của môi trường triển khai.
-- Trạng thái Ajax, trạng thái response và các yêu cầu redirect.
-- URL tiếp tục flow execution.
+- Request parameters sent from the browser.
+- Request attributes, session attributes, and application attributes.
+- The application's context path.
+- The current user's principal and the client's locale.
+- The deployment environment's native context, native request, and native response.
+- Ajax status, response state, and redirect requests.
+- The URL to continue the flow execution.
 
-`ExternalContext` không phải là một Servlet container mới, cũng không thay thế vòng đời của request/response. Nó **bọc và chuẩn hóa quyền truy cập** vào môi trường gọi vào flow. Trong môi trường khác Servlet, implementation có thể cung cấp những phần không được hỗ trợ bằng map rỗng hoặc `null` theo hợp đồng interface.
+`ExternalContext` is neither a new Servlet container nor a replacement for the request/response lifecycle. It **wraps and standardizes access** to the environment invoking the flow. In non-Servlet environments, implementations may supply unsupported parts as empty maps or `null` per the interface contract.
 
 ```mermaid
 flowchart TD
-    A["Trình duyệt / client"] --> B["Môi trường bên ngoài"]
+    A["Browser / client"] --> B["External environment"]
     B --> C["Spring MVC / Servlet adapter"]
-    C --> D["ServletExternalContext<br/>hoặc MvcExternalContext"]
+    C --> D["ServletExternalContext<br/>or MvcExternalContext"]
     D --> E["ExternalContext facade"]
     E --> F["FlowExecutor / FlowExecution"]
     F --> G["RequestContext"]
     G --> H["State, action, transition"]
 ```
 
-Các flow artifact làm việc với `ExternalContext` qua `RequestContext` hiện hành. Adapter của môi trường triển khai chịu trách nhiệm tạo external context thích hợp khi request đi vào Web Flow.
+Flow artifacts work with `ExternalContext` through the active `RequestContext`. The deployment environment's adapter is responsible for creating the appropriate external context when a request enters Web Flow.
 
-## 2. Phân biệt RequestContext và ExternalContext
+## 2. Distinguishing RequestContext and ExternalContext
 
-Hai tên này thường xuất hiện cùng nhau nhưng đại diện cho **hai ranh giới khác nhau**:
+These two names often appear together, yet represent **two different boundaries**:
 
-| Khái niệm | `RequestContext` | `ExternalContext` |
+| Concept | `RequestContext` | `ExternalContext` |
 | --- | --- | --- |
-| Đại diện cho | Một lần gọi vào để thao tác một flow execution | Môi trường client bên ngoài đã tạo ra lần gọi đó |
-| Vòng đời | Trong quá trình xử lý một flow request | Gắn với request bên ngoài đang được xử lý |
-| Chứa | State hiện tại, event, transition, scope của flow, message context | Request parameters, request/session/application maps, principal, locale, response và native objects |
-| Truy cập từ | Action, state, transition criteria, flow artifact | Qua `RequestContext.getExternalContext()` hoặc implicit variable trong EL |
-| Có phải Servlet request? | Không | Không nhất thiết; có thể cung cấp native Servlet request nếu triển khai bằng Servlet |
+| Represents | One call into the engine to manipulate a flow execution | The external client environment that triggered that call |
+| Lifecycle | During the processing of one flow request | Tied to the external request currently being processed |
+| Contains | Current state, event, transition, flow scopes, message context | Request parameters, request/session/application maps, principal, locale, response, and native objects |
+| Accessed from | Actions, states, transition criteria, flow artifacts | Via `RequestContext.getExternalContext()` or EL implicit variable |
+| Is it a Servlet request? | No | Not necessarily; can expose a native Servlet request when backed by Servlet |
 
-**`RequestContext` không phải `HttpServletRequest`.** Tài liệu API dùng từ “request” để chỉ một lần gọi vào FlowExecution (một lượt xử lý trên thread), không phải một đối tượng HTTP request. `RequestContext` được tạo khi flow được start, resume bằng event hoặc refresh; khi lượt xử lý flow trả về, context nội bộ này hết phạm vi sử dụng.
+**`RequestContext` is not `HttpServletRequest`.** The API documentation uses the word "request" to denote a single call into `FlowExecution` (one thread's processing pass), not an HTTP request object. `RequestContext` is created when a flow is started, resumed with an event, or refreshed; once the flow processing pass returns, this internal context goes out of scope.
 
-`RequestContext` cung cấp các phương thức như:
+`RequestContext` provides methods such as:
 
-- `getExternalContext()` để lấy facade môi trường bên ngoài.
-- `getRequestParameters()` để đọc shortcut tới request parameter map.
-- `getRequestScope()`, `getViewScope()`, `getFlowScope()` và `getConversationScope()` để làm việc với scope của Web Flow.
-- `getCurrentEvent()`, `getCurrentState()` và `getCurrentTransition()` để biết flow đang xử lý điều gì.
-- `getMessageContext()` để ghi nhận thông báo cho view.
+- `getExternalContext()` to obtain the external environment facade.
+- `getRequestParameters()` as a shortcut to read the request parameter map.
+- `getRequestScope()`, `getViewScope()`, `getFlowScope()`, and `getConversationScope()` to work with Web Flow scopes.
+- `getCurrentEvent()`, `getCurrentState()`, and `getCurrentTransition()` to inspect what the flow is currently processing.
+- `getMessageContext()` to record messages for the view.
 
-Ví dụ:
+Example:
 
 ```java
 public Event inspectRequest(RequestContext context) {
@@ -71,22 +71,22 @@ public Event inspectRequest(RequestContext context) {
 }
 ```
 
-Action nhận `RequestContext` để làm việc với flow execution; từ đó lấy `ExternalContext` khi cần thông tin của client hoặc Servlet environment.
+The action receives `RequestContext` to work with the flow execution; from there, it obtains `ExternalContext` when client or Servlet environment information is needed.
 
-## 3. Các implementation thường gặp
+## 3. Common Implementations
 
-Spring Web Flow 2.5.x có những implementation quan trọng:
+Spring Web Flow 2.5.x provides these key implementations:
 
-| Implementation | Vai trò |
+| Implementation | Role |
 | --- | --- |
-| `ExternalContext` | Interface chuẩn hóa |
-| `ServletExternalContext` | Bọc môi trường Servlet HTTP |
-| `MvcExternalContext` | Kế thừa `ServletExternalContext` và bổ sung chức năng trong môi trường Spring MVC |
-| `MockExternalContext` | Implementation giả lập dùng trong unit/flow tests |
+| `ExternalContext` | Standardized interface |
+| `ServletExternalContext` | Wraps the HTTP Servlet environment |
+| `MvcExternalContext` | Extends `ServletExternalContext` and adds Spring MVC environment behavior |
+| `MockExternalContext` | Mock implementation used in unit/flow tests |
 
 ### ServletExternalContext
 
-Constructor của `ServletExternalContext` nhận ba đối tượng:
+The `ServletExternalContext` constructor takes three objects:
 
 ```java
 ServletExternalContext(
@@ -96,23 +96,23 @@ ServletExternalContext(
 )
 ```
 
-Có overload nhận thêm `FlowUrlHandler`. Class này cung cấp contextual information về môi trường HTTP Servlet đã tương tác với Spring Web Flow.
+There is also an overload accepting `FlowUrlHandler`. This class supplies contextual information about the HTTP Servlet environment interacting with Spring Web Flow.
 
 ### MvcExternalContext
 
-`MvcExternalContext` là subclass của `ServletExternalContext`. Nó ghi đè một số operation để tích hợp chức năng riêng của Spring MVC; ví dụ `getLocale()` trả locale theo môi trường MVC.
+`MvcExternalContext` is a subclass of `ServletExternalContext`. It overrides certain operations to integrate Spring MVC–specific features; for example, `getLocale()` returns the locale according to the MVC environment.
 
-Trong ứng dụng Spring MVC, `FlowHandlerAdapter` tạo external context phù hợp cho request hiện tại. Không cần tự tạo `ServletExternalContext` trong từng action hoặc controller thông thường.
+In a Spring MVC application, `FlowHandlerAdapter` creates the appropriate external context for the current request. You do not need to instantiate `ServletExternalContext` manually inside ordinary actions or controllers.
 
 ### MockExternalContext
 
-`MockExternalContext` không cần Servlet container. Test có thể tạo context, thêm request parameter, đặt principal, locale, context path, session map và đánh dấu request Ajax. Nhờ vậy có thể kiểm tra logic flow/action mà không phải dựng HTTP server.
+`MockExternalContext` requires no Servlet container. Tests can instantiate the context, add request parameters, set principal, locale, context path, session map, and mark Ajax requests. This allows testing flow/action logic without starting an HTTP server.
 
-## 4. Đọc request parameters
+## 4. Reading Request Parameters
 
-`ExternalContext.getRequestParameterMap()` trả về `ParameterMap` chứa các tham số của request đã gọi Web Flow. Map này **immutable**: ứng dụng có thể đọc nhưng không thể thêm hoặc thay đổi tham số thông qua map đó.
+`ExternalContext.getRequestParameterMap()` returns a `ParameterMap` containing parameters from the request that invoked Web Flow. This map is **immutable**: the application can read from it, but cannot add or modify parameters through it.
 
-`ParameterMap` hỗ trợ đọc chuỗi, mảng nhiều giá trị và chuyển đổi sang kiểu Java phổ biến:
+`ParameterMap` supports reading strings, multi-value arrays, and converting to common Java types:
 
 ```java
 ParameterMap parameters =
@@ -124,20 +124,20 @@ String[] tags = parameters.getArray("tag");
 Integer page = parameters.getInteger("page", 1);
 ```
 
-Có thể dùng shortcut từ `RequestContext`:
+You can also use the shortcut on `RequestContext`:
 
 ```java
 ParameterMap parameters = context.getRequestParameters();
 String keyword = parameters.get("keyword");
 ```
 
-Hai cách đọc cùng tập tham số request. `RequestContext.getRequestParameters()` tiện hơn khi code đã có request context; map này cũng là dữ liệu đầu vào immutable.
+Both read the same set of request parameters. `RequestContext.getRequestParameters()` is handier when code already has the request context; this map is likewise immutable input data.
 
-### Chuyển kiểu và tham số bắt buộc
+### Type Conversion and Required Parameters
 
-`ParameterMap` cung cấp các phương thức như `getLong`, `getInteger`, `getBoolean`, `get(name, targetType)`, `getRequiredLong` và `getRequired(name, targetType)`.
+`ParameterMap` offers methods such as `getLong`, `getInteger`, `getBoolean`, `get(name, targetType)`, `getRequiredLong`, and `getRequired(name, targetType)`.
 
-Ví dụ:
+Example:
 
 ```java
 Long id = parameters.getRequiredLong("bookingId");
@@ -145,32 +145,32 @@ Integer quantity = parameters.get("quantity", Integer.class);
 String[] selectedRooms = parameters.getRequiredArray("room");
 ```
 
-Nếu tham số bắt buộc không tồn tại, phương thức `getRequired...` có thể ném `IllegalArgumentException`. Nếu chuỗi không chuyển được sang kiểu đích, conversion có thể ném `ConversionExecutionException`. Vì vậy:
+If a required parameter is missing, `getRequired...` methods may throw `IllegalArgumentException`. If a string cannot be converted to the target type, conversion may throw `ConversionExecutionException`. Therefore:
 
-- Chỉ dùng `getRequired...` khi thiếu tham số thực sự là lỗi của request.
-- Với dữ liệu người dùng có thể nhập sai, hãy xử lý conversion error như một lỗi đầu vào.
-- Không mặc định tham số tồn tại chỉ vì giao diện có input tương ứng.
-- Không sửa request parameter map để lưu kết quả xử lý; dùng scope phù hợp của Web Flow.
+- Only use `getRequired...` when a missing parameter truly represents a request error.
+- For user-editable fields that may be malformed, handle conversion errors as input errors.
+- Never assume a parameter exists solely because the UI has a corresponding input.
+- Never mutate the request parameter map to store processing results; use the appropriate Web Flow scope.
 
-**Request parameter là dữ liệu đầu vào không đáng tin cậy.** Cần validate định dạng, miền giá trị, quyền truy cập và bất biến nghiệp vụ trước khi sử dụng.
+**Request parameters are untrusted input data.** Validate format, value ranges, access permissions, and business invariants before using them.
 
-## 5. Request parameters khác request attributes
+## 5. Request Parameters vs. Request Attributes
 
-Đây là một ranh giới quan trọng:
+This is an important boundary:
 
-- `getRequestParameterMap()` trả các giá trị client gửi trong query string hoặc form body.
-- `getRequestMap()` trả map của **external request attributes** gắn với request, thường là các attribute do Servlet filter, interceptor hoặc thành phần web đặt vào.
+- `getRequestParameterMap()` returns values sent by the client in the query string or form body.
+- `getRequestMap()` returns the map of **external request attributes** attached to the request, typically attributes set by Servlet filters, interceptors, or web components.
 
-Hai map này không phải cùng một tập dữ liệu:
+These two maps are not the same dataset:
 
-| Dữ liệu | Ví dụ | API |
+| Data | Example | API |
 | --- | --- | --- |
 | Query parameter | `?campaign=spring` | `getRequestParameterMap()` |
 | Form parameter | `quantity=3` | `getRequestParameterMap()` |
-| Servlet request attribute | Attribute do filter đặt trước khi dispatch | `getRequestMap()` |
-| Web Flow request scope | Biến tạm trong một lần xử lý flow | `RequestContext.getRequestScope()` |
+| Servlet request attribute | Attribute set by a filter before dispatch | `getRequestMap()` |
+| Web Flow request scope | Temporary variable during one flow processing pass | `RequestContext.getRequestScope()` |
 
-Ví dụ đọc hai nguồn khác nhau:
+Example reading from different sources:
 
 ```java
 ExternalContext external = context.getExternalContext();
@@ -185,21 +185,21 @@ context.getRequestScope().put("normalizedCampaign",
     campaign == null ? "" : campaign.trim());
 ```
 
-Ở đây `traceId` là attribute của request bên ngoài, còn `normalizedCampaign` là dữ liệu tạm trong request context nội bộ của Web Flow. Không gán nhầm một map cho map còn lại chỉ vì cả hai đều có chữ “request”.
+Here `traceId` is an attribute of the external request, while `normalizedCampaign` is temporary data inside Web Flow's internal request context. Never mistake one map for the other just because both contain the word "request."
 
-## 6. Session map, global session map và application map
+## 6. Session Map, Global Session Map, and Application Map
 
-`ExternalContext` còn cung cấp các map đại diện cho phạm vi của môi trường ngoài:
+`ExternalContext` also provides maps representing scopes of the external environment:
 
-| API | Phạm vi | Ví dụ sử dụng |
+| API | Scope | Usage Example |
 | --- | --- | --- |
-| `getSessionMap()` | Session của người dùng hiện tại | Attribute được chia sẻ giữa các request trong session |
-| `getGlobalSessionMap()` | Session toàn cục theo abstraction của external context | Dữ liệu session cần truy cập qua global session concept nếu implementation hỗ trợ |
-| `getApplicationMap()` | Phạm vi ứng dụng | Attribute cấp ứng dụng được chia sẻ giữa các client |
+| `getSessionMap()` | Current user's session | Attributes shared across requests in the session |
+| `getGlobalSessionMap()` | Global session per external context abstraction | Session data accessed via a global session concept if supported by the implementation |
+| `getApplicationMap()` | Application scope | Application-level attributes shared across clients |
 
-Trong hầu hết implementation, `getGlobalSessionMap()` và `getSessionMap()` trả cùng một map. Không nên giả định hai map luôn tách biệt.
+In most implementations, `getGlobalSessionMap()` and `getSessionMap()` return the same map. Do not assume the two maps are always separate.
 
-Ví dụ:
+Example:
 
 ```java
 ExternalContext external = context.getExternalContext();
@@ -211,29 +211,29 @@ Object sharedCatalogVersion =
     external.getApplicationMap().get("catalogVersion");
 ```
 
-Các map này đại diện cho attribute map của môi trường ngoài. Chúng **không phải** các scope nội bộ `flowScope`, `conversationScope` hoặc `viewScope` của Web Flow.
+These maps represent attribute maps of the external environment. They are **not** Web Flow's internal `flowScope`, `conversationScope`, or `viewScope`.
 
-### Chọn đúng nơi lưu
+### Choosing the Right Storage Location
 
-| Nhu cầu | Nơi lưu thường phù hợp |
+| Need | Typically Appropriate Location |
 | --- | --- |
-| Giá trị chỉ cần trong một lượt xử lý flow | `RequestContext.getRequestScope()` |
-| Dữ liệu của một màn hình | `viewScope` |
-| Dữ liệu cần qua nhiều state của cùng flow | `flowScope` |
-| Dữ liệu chia sẻ giữa các flow session trong một conversation | `conversationScope` |
-| Attribute của Servlet session được ứng dụng khác dùng chung | `ExternalContext.getSessionMap()` |
-| Attribute cấp ứng dụng do môi trường web quản lý | `ExternalContext.getApplicationMap()` |
+| Value needed only during a single flow processing pass | `RequestContext.getRequestScope()` |
+| Data for a single screen | `viewScope` |
+| Data needed across multiple states of the same flow | `flowScope` |
+| Data shared across flow sessions within a conversation | `conversationScope` |
+| Servlet session attribute shared with other parts of the app | `ExternalContext.getSessionMap()` |
+| Application-wide attribute managed by the web environment | `ExternalContext.getApplicationMap()` |
 
-Đừng dùng session map chỉ vì nó tiện truy cập. Dữ liệu đặt trong session có thể sống lâu hơn flow, được chia sẻ bởi nhiều tab/flow và ảnh hưởng đến session replication. Chọn scope theo chủ sở hữu và vòng đời thực tế của dữ liệu.
+Do not use the session map merely because it is convenient to access. Data placed in the session can outlive the flow, be shared across multiple tabs/flows, and affect session replication. Choose scopes according to ownership and actual data lifecycle.
 
-## 7. Principal và locale của client
+## 7. Client Principal and Locale
 
-`ExternalContext` cung cấp:
+`ExternalContext` provides:
 
-- `getCurrentUser()` trả `java.security.Principal` của người dùng hiện tại.
-- `getLocale()` trả locale của client.
+- `getCurrentUser()` returning `java.security.Principal` for the current user.
+- `getLocale()` returning the client's locale.
 
-Ví dụ:
+Example:
 
 ```java
 ExternalContext external = context.getExternalContext();
@@ -244,7 +244,7 @@ String userName = principal == null ? null : principal.getName();
 Locale locale = external.getLocale();
 ```
 
-Trong biểu thức flow:
+In a flow expression:
 
 ```xml
 <evaluate
@@ -252,58 +252,58 @@ Trong biểu thức flow:
     result="flowScope.bookingConfirmation" />
 ```
 
-Biểu thức này giả định flow chỉ được vào sau khi người dùng đã xác thực. Nếu flow hỗ trợ anonymous user, hãy kiểm tra principal trong action hoặc dùng biểu thức có điều kiện trước khi truy cập thuộc tính `name`.
+This expression assumes the flow is only entered after the user has authenticated. If the flow supports anonymous users, check `principal` in an action or use a conditional expression before accessing the `name` property.
 
-Nếu ứng dụng cho phép anonymous request, `getCurrentUser()` có thể trả `null`. Không gọi `getName()` mà chưa kiểm tra principal.
+If the application permits anonymous requests, `getCurrentUser()` can return `null`. Never call `getName()` without checking `principal` first.
 
-**Principal không phải kết quả kiểm tra quyền hoàn chỉnh.** Nó cung cấp danh tính theo hợp đồng của external context; kiểm tra vai trò, quyền truy cập booking, ownership và các quy tắc bảo mật phải do Spring Security/service layer hoặc cơ chế authorization phù hợp thực hiện.
+**A `Principal` is not a complete authorization check.** It supplies identity per the external context contract; role checks, booking access permissions, ownership, and security rules must be enforced by Spring Security, the service layer, or an appropriate authorization mechanism.
 
-Locale có thể được dùng để chọn định dạng hoặc thông báo. Nếu ứng dụng cần hỗ trợ locale do người dùng chọn trong profile, hãy xác định thứ tự ưu tiên giữa profile, locale resolver và locale của request; không mặc định `getLocale()` luôn phản ánh mọi tùy chọn nghiệp vụ.
+`Locale` can be used to choose formatting or messages. If the application supports user-selected locales in profiles, define precedence among profile settings, locale resolvers, and request locale; never assume `getLocale()` always reflects every business preference.
 
-## 8. contextPath và URL của flow execution
+## 8. contextPath and Flow Execution URLs
 
-`getContextPath()` trả **đường dẫn logic tới ứng dụng** đang host external context. Ví dụ ứng dụng được triển khai dưới context path `/shop` thì context path là `/shop`.
+`getContextPath()` returns the **logical path to the application** hosting the external context. For instance, if the application is deployed under context path `/shop`, the context path is `/shop`.
 
-Nó không phải:
+It is not:
 
-- URL đầy đủ gồm scheme và host.
-- Flow ID.
-- Flow execution key.
-- Đường dẫn servlet mapping của mọi request.
+- A full URL including scheme and host.
+- A flow ID.
+- A flow execution key.
+- The servlet mapping path for every request.
 
-`ExternalContext.getFlowExecutionUrl(flowId, flowExecutionKey)` tạo URL đã được encode cho execution có key tương ứng. `RequestContext.getFlowExecutionUrl()` trả URL của execution hiện tại, nếu execution đã được gán key.
+`ExternalContext.getFlowExecutionUrl(flowId, flowExecutionKey)` generates an encoded URL for the execution with that key. `RequestContext.getFlowExecutionUrl()` returns the URL for the current execution, once the execution has been assigned a key.
 
-Ví dụ trong Java:
+Java example:
 
 ```java
 String contextPath = context.getExternalContext().getContextPath();
 String resumeUrl = context.getFlowExecutionUrl();
 ```
 
-Ví dụ trong view:
+View example:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
     <input name="keyword" type="text" />
-    <button type="submit" name="_eventId_search">Tìm kiếm</button>
+    <button type="submit" name="_eventId_search">Search</button>
 </form>
 ```
 
-Hãy để Web Flow tạo URL execution theo cấu hình `FlowUrlHandler`; không ghép thủ công context path, flow ID và execution key bằng chuỗi. URL cần phản ánh mapping, encoding và execution key hiện hành.
+Let Web Flow build execution URLs via the configured `FlowUrlHandler`; never concatenate context path, flow ID, and execution key manually as strings. The URL must reflect current mappings, encoding, and the active execution key.
 
-Nếu cần lấy servlet path hoặc path info mà `ExternalContext` không cung cấp trực tiếp, có thể dùng native request trong một adapter Servlet cụ thể. Giữ phần code phụ thuộc đó ở adapter/web layer thay vì đưa vào mọi action.
+If you need the servlet path or path info that `ExternalContext` does not expose directly, you can access the native request inside a Servlet-specific adapter. Keep that container-dependent code in the adapter/web layer instead of spreading it across every action.
 
-## 9. Native context, native request và native response
+## 9. Native Context, Native Request, and Native Response
 
-Khi abstraction không cung cấp một tính năng cần thiết, có thể truy cập object gốc thông qua:
+When the abstraction does not expose a needed capability, you can access the underlying objects via:
 
 - `getNativeContext()`
 - `getNativeRequest()`
 - `getNativeResponse()`
 
-Trong ứng dụng Servlet, các giá trị này thường là `ServletContext`, `HttpServletRequest` và `HttpServletResponse` tương ứng.
+In a Servlet application, these values are typically `ServletContext`, `HttpServletRequest`, and `HttpServletResponse`, respectively.
 
-Ví dụ cần đọc một HTTP header mà interface chuẩn không có method riêng:
+Example reading an HTTP header that has no dedicated method on the standard interface:
 
 ```java
 import javax.servlet.http.HttpServletRequest;
@@ -315,39 +315,39 @@ HttpServletRequest request =
 String correlationId = request.getHeader("X-Correlation-ID");
 ```
 
-Ví dụ này phụ thuộc Servlet API. Với Spring Web Flow 2.5.x dùng Servlet namespace `javax.servlet`; ở một stack mới hơn, import và loại API phải đồng bộ với phiên bản framework.
+This example depends on the Servlet API. Spring Web Flow 2.5.x uses the `javax.servlet` namespace; on a newer stack, imports and API types must match the framework version.
 
-### Khi nào nên downcast?
+### When Should You Downcast?
 
-Chỉ downcast khi:
+Downcast only when:
 
-1. Flow chắc chắn chạy trong Servlet environment.
-2. Interface chuẩn không có API tương ứng.
-3. Code phụ thuộc container được cô lập ở một action/adapter dễ kiểm thử.
-4. Test có thể cung cấp native request tương ứng hoặc dùng test MVC thực.
+1. The flow definitely runs in a Servlet environment.
+2. The standard interface lacks a matching API.
+3. Container-dependent code is isolated in an easily testable action/adapter.
+4. Tests can supply an appropriate native request or use real MVC tests.
 
-Không nên downcast trong mọi action chỉ để đọc dữ liệu cơ bản như parameter, principal, locale hoặc session map; các API chuẩn đã cung cấp những dữ liệu đó.
+Do not downcast in every action just to read basic data like parameters, principal, locale, or session maps; the standard APIs already provide them.
 
-**Không giữ native request/response/context trong flowScope hoặc conversationScope.** Chúng gắn với vòng đời request/container, không phải dữ liệu nghiệp vụ bền vững của flow. Không truyền chúng sang background thread hoặc giữ lại sau khi request hoàn tất.
+**Never store native request/response/context objects in `flowScope` or `conversationScope`.** They are tied to the request/container lifecycle, not durable business flow data. Never pass them to background threads or retain them after the request finishes.
 
-## 10. Điều khiển response và redirect
+## 10. Controlling Responses and Redirects
 
-`ExternalContext` không chỉ đọc request; nó còn biểu diễn trạng thái response và cho phép flow yêu cầu môi trường gọi vào thực hiện redirect:
+`ExternalContext` does more than read requests; it also represents response state and lets a flow instruct the calling environment to issue redirects:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getResponseWriter()` | Lấy writer để ghi response nếu được phép |
-| `isResponseAllowed()` | Kiểm tra có được phép ghi render response hay không |
-| `isResponseComplete()` | Kiểm tra response đã hoàn tất chưa |
-| `recordResponseComplete()` | Ghi nhận flow artifact đã xử lý response |
-| `requestFlowExecutionRedirect()` | Yêu cầu redirect tới URL của flow execution |
-| `requestFlowDefinitionRedirect(flowId, input)` | Yêu cầu khởi chạy flow definition mới bằng redirect |
-| `requestExternalRedirect(location)` | Yêu cầu redirect tới resource tùy ý |
-| `requestRedirectInPopup()` | Yêu cầu redirect hiện tại được gửi từ popup |
+| `getResponseWriter()` | Obtain a writer to write the response if allowed |
+| `isResponseAllowed()` | Check whether writing a render response is allowed |
+| `isResponseComplete()` | Check whether the response is already complete |
+| `recordResponseComplete()` | Record that a flow artifact has already handled the response |
+| `requestFlowExecutionRedirect()` | Request a redirect to the flow execution URL |
+| `requestFlowDefinitionRedirect(flowId, input)` | Request launching a new flow definition via redirect |
+| `requestExternalRedirect(location)` | Request a redirect to an arbitrary resource |
+| `requestRedirectInPopup()` | Request that the current redirect be sent from a popup |
 
-Các phương thức redirect đánh dấu response complete. Nếu response đã hoàn tất, việc yêu cầu redirect hoặc lấy writer có thể gây `IllegalStateException`.
+Redirect methods mark the response complete. Once the response is complete, requesting another redirect or obtaining the response writer may throw `IllegalStateException`.
 
-Ví dụ yêu cầu external redirect từ action:
+Example requesting an external redirect from an action:
 
 ```java
 public Event goToHelp(RequestContext context) {
@@ -357,55 +357,55 @@ public Event goToHelp(RequestContext context) {
 }
 ```
 
-Đây là ví dụ về API redirect; trong flow thật cần thiết kế state/transition để không tiếp tục render một view khác sau khi response đã được đánh dấu hoàn tất. URL redirect phải được kiểm soát để tránh open redirect. Không lấy URL tùy ý từ request parameter rồi chuyển thẳng vào `requestExternalRedirect`.
+This illustrates the redirect API; in a real flow, design states/transitions so another view does not attempt to render after the response has been marked complete. Redirect URLs must be validated to prevent open redirects. Never take an arbitrary URL from a request parameter and pass it directly to `requestExternalRedirect`.
 
-### Phân biệt ba kiểu redirect
+### Distinguishing Three Redirect Types
 
-| Ý định | API |
+| Intent | API |
 | --- | --- |
-| Refresh/tiếp tục cùng flow execution | `requestFlowExecutionRedirect()` |
-| Kết thúc/điều hướng sang một flow definition độc lập mới | `requestFlowDefinitionRedirect(flowId, input)` |
-| Đi tới một URL/resource bên ngoài flow | `requestExternalRedirect(location)` |
+| Refresh/continue the same flow execution | `requestFlowExecutionRedirect()` |
+| End/navigate to a new independent flow definition | `requestFlowDefinitionRedirect(flowId, input)` |
+| Go to a URL/resource outside the flow | `requestExternalRedirect(location)` |
 
-Chọn loại redirect theo vòng đời execution. Redirect sang flow definition mới không giống việc resume execution hiện tại bằng execution key. `requestExternalRedirect` có thể không được hỗ trợ trong một số external environment; chỉ dùng khi implementation hiện tại hỗ trợ.
+Choose the redirect type based on execution lifecycle. Redirecting to a new flow definition is not the same as resuming the current execution by execution key. `requestExternalRedirect` may be unsupported in certain external environments; use it only when the active implementation supports it.
 
-`requestRedirectInPopup()` chỉ được gọi sau khi một redirect đã được yêu cầu.
+`requestRedirectInPopup()` must only be called after a redirect has already been requested.
 
-## 11. Ajax request và response lifecycle
+## 11. Ajax Requests and Response Lifecycle
 
-`isAjaxRequest()` cho biết request hiện tại có phải asynchronous Ajax request hay không. Trong Servlet environment, adapter có thể xác định trạng thái này và response handling của Web Flow có thể khác với request thông thường.
+`isAjaxRequest()` indicates whether the current request is an asynchronous Ajax request. In a Servlet environment, the adapter can detect this status, and Web Flow's response handling can differ from a standard request.
 
-Ví dụ:
+Example:
 
 ```java
 ExternalContext external = context.getExternalContext();
 
 if (external.isAjaxRequest()) {
-    // Chọn đường xử lý phù hợp với request Ajax.
+    // Choose the processing path suitable for an Ajax request.
 }
 ```
 
-Không nên coi Ajax flag là cơ chế xác thực hoặc bằng chứng rằng client đáng tin cậy. Đây chỉ là thông tin về loại request để điều phối response.
+Do not treat the Ajax flag as an authentication mechanism or proof of client trustworthiness. It is solely request-type metadata used to coordinate the response.
 
-Khi tự ghi response:
+When writing a response manually:
 
-1. Kiểm tra response có được phép ghi không.
-2. Chọn writer/response mechanism phù hợp.
-3. Ghi nội dung đúng một lần.
-4. Gọi `recordResponseComplete()` khi flow artifact đã tự xử lý response theo hợp đồng.
-5. Không để view renderer hoặc adapter tiếp tục ghi response lần thứ hai.
+1. Check whether writing the response is allowed.
+2. Choose the appropriate writer/response mechanism.
+3. Write the content exactly once.
+4. Call `recordResponseComplete()` once the flow artifact has handled the response per contract.
+5. Do not let a view renderer or adapter write a second response.
 
-Trong đa số flow thông thường, để Web Flow view-state, view resolver và FlowHandlerAdapter quản lý render/redirect sẽ an toàn hơn việc tự ghi raw response từ action.
+In most standard flows, letting Web Flow `view-state`s, view resolvers, and `FlowHandlerAdapter` manage rendering/redirects is safer than writing raw responses from actions.
 
-## 12. File upload và multipart parameters
+## 12. File Uploads and Multipart Parameters
 
-`ParameterMap` có các phương thức để đọc `MultipartFile`:
+`ParameterMap` provides methods for reading `MultipartFile`:
 
 - `getMultipartFile(name)`
 - `getRequiredMultipartFile(name)`
-- `getArray(name, MultipartFile.class)` hoặc API tương ứng cho nhiều file
+- `getArray(name, MultipartFile.class)` or corresponding APIs for multiple files
 
-Ví dụ:
+Example:
 
 ```java
 ParameterMap parameters =
@@ -415,26 +415,26 @@ MultipartFile document =
     parameters.getMultipartFile("document");
 
 if (document != null && !document.isEmpty()) {
-    // Chuyển file qua service xử lý upload.
+    // Pass the file to an upload processing service.
 }
 ```
 
-Việc nhận multipart file còn phụ thuộc cấu hình multipart resolver/Servlet multipart support của ứng dụng. `ExternalContext` cung cấp cách truy cập tham số multipart đã được adapter đưa vào Web Flow; nó không tự cấu hình upload limit, antivirus, storage hay chính sách nội dung file.
+Receiving multipart files also depends on the application's multipart resolver / Servlet multipart configuration. `ExternalContext` gives access to multipart parameters supplied to Web Flow by the adapter; it does not itself configure upload limits, antivirus scanning, storage, or file content policies.
 
-Không lưu nguyên `MultipartFile` hoặc request object vào flow scope để dùng ở request sau. File upload thường có vòng đời gắn với request. Hãy lưu file vào storage phù hợp, sau đó giữ file ID, metadata và trạng thái xử lý cần thiết trong flow.
+Never store a raw `MultipartFile` or request object in flow scope for use in a later request. Uploaded files typically have a request-bound lifecycle. Persist the file to appropriate storage, then keep the file ID, metadata, and processing state in the flow.
 
-## 13. ExternalContextHolder và ranh giới thread
+## 13. ExternalContextHolder and Thread Boundaries
 
-`ExternalContextHolder` là holder gắn `ExternalContext` hiện tại với thread đang xử lý. Nó có thể được dùng bởi các artifact cần truy cập external context thông qua holder thay vì truyền tham số trực tiếp.
+`ExternalContextHolder` is a holder binding the current `ExternalContext` to the processing thread. It can be used by artifacts that need access to the external context via the holder rather than receiving it as a direct parameter.
 
-Tuy nhiên, external context **không được kế thừa tự động bởi thread con** được tạo từ thread hiện tại. Vì vậy:
+However, the external context **is not automatically inherited by child threads** spawned from the current thread. Therefore:
 
-- Không gọi `ExternalContextHolder.getExternalContext()` từ executor/background worker rồi mong nhận context của request cha.
-- Không dùng external context sau khi request đã kết thúc.
-- Không lưu context vào static field hoặc singleton mutable để dùng giữa các request.
-- Ưu tiên truyền dữ liệu cần thiết (ID, principal name, locale, correlation ID) vào tác vụ nền dưới dạng giá trị độc lập.
+- Do not call `ExternalContextHolder.getExternalContext()` from an executor/background worker expecting the parent request's context.
+- Do not use the external context after the request has finished.
+- Do not store the context in a static field or mutable singleton for use across requests.
+- Prefer passing needed data (ID, principal name, locale, correlation ID) into background tasks as independent values.
 
-Ví dụ thiết kế an toàn hơn:
+Safer design example:
 
 ```java
 public Event scheduleReport(RequestContext context) {
@@ -450,11 +450,11 @@ public Event scheduleReport(RequestContext context) {
 }
 ```
 
-Service chỉ nhận dữ liệu cần thiết để lên lịch. Nó không nhận `HttpServletRequest` hoặc `ExternalContext` để giữ cho công việc nền.
+The service receives only the data needed to schedule the job. It does not receive `HttpServletRequest` or `ExternalContext` to keep for background work.
 
-## 14. Dùng ExternalContext trong XML và Java action
+## 14. Using ExternalContext in XML and Java Actions
 
-Spring Web Flow cung cấp implicit variable `externalContext` trong expression context. Có thể đọc thuộc tính theo cú pháp property trong EL:
+Spring Web Flow provides the `externalContext` implicit variable in the expression context. You can read properties using EL property syntax:
 
 ```xml
 <view-state id="searchForm" view="search/form">
@@ -472,7 +472,7 @@ Spring Web Flow cung cấp implicit variable `externalContext` trong expression 
 </view-state>
 ```
 
-Trong Java action:
+In a Java action:
 
 ```java
 import java.security.Principal;
@@ -503,13 +503,13 @@ public class SearchAction {
 }
 ```
 
-Ví dụ lưu query và danh tính vào flow scope vì các bước sau cần dùng. Nếu chỉ cần đọc query trong một action, không cần sao chép nó sang scope khác.
+The example saves the query and user identity in flow scope because later steps need them. If you only need to read the query in one action, there is no need to copy it into another scope.
 
-Không dùng implicit variable `externalContext` như nơi chứa mọi dữ liệu nghiệp vụ. Nó là cổng truy cập môi trường bên ngoài; dữ liệu của quy trình nên nằm trong flow model/scope thích hợp.
+Do not treat the `externalContext` implicit variable as a container for all business data. It is an access gateway to the external environment; workflow data belongs in appropriate flow models/scopes.
 
-## 15. Kiểm thử bằng MockExternalContext
+## 15. Testing with MockExternalContext
 
-`MockExternalContext` cho phép tạo request giả lập mà không cần Servlet container:
+`MockExternalContext` lets you build simulated requests without a Servlet container:
 
 ```java
 import java.util.Locale;
@@ -520,12 +520,12 @@ MockExternalContext external = new MockExternalContext();
 external.putRequestParameter("bookingId", "42");
 external.putRequestParameter("source", "campaign");
 external.setCurrentUser("alice");
-external.setLocale(Locale.forLanguageTag("vi-VN"));
+external.setLocale(Locale.forLanguageTag("en-US"));
 external.setContextPath("/shop");
 external.setAjaxRequest(true);
 ```
 
-Có thể kiểm tra các giá trị:
+You can assert these values:
 
 ```java
 assertEquals("42",
@@ -535,11 +535,11 @@ assertEquals("/shop", external.getContextPath());
 assertTrue(external.isAjaxRequest());
 ```
 
-Khi cần session map hoặc request map dùng chung trong test, tạo/đặt attribute map tương ứng bằng setter của mock. Mock cũng hỗ trợ native request/response/context setter để test một action có downcast trong trường hợp đặc biệt.
+When a shared session map or request map is needed in a test, create/set the corresponding attribute map via the mock's setters. The mock also supports native request/response/context setters to test an action that downcasts in special cases.
 
-### Kiểm thử flow với MockExternalContext
+### Testing Flows with MockExternalContext
 
-Spring Web Flow Test support dùng mock external context để start hoặc resume flow:
+Spring Web Flow test support uses a mock external context to start or resume a flow:
 
 ```java
 public void testSearchRequest() {
@@ -554,91 +554,91 @@ public void testSearchRequest() {
 }
 ```
 
-Đây là phác thảo theo phong cách test support của Spring Web Flow 2.x; tên helper/assertion và flow fixture phải khớp class test base mà dự án sử dụng.
+This is a sketch in the style of Spring Web Flow 2.x test support; exact helper/assertion names and flow fixtures must match the base test class used by your project.
 
-## 16. MockExternalContext khác MockMvc như thế nào?
+## 16. How Does MockExternalContext Differ from MockMvc?
 
-Hai công cụ giải quyết hai tầng kiểm thử:
+The two tools address two different testing layers:
 
-| Công cụ | Điều kiểm tra tốt | Điều không chứng minh đầy đủ |
+| Tool | What It Tests Well | What It Does Not Fully Prove |
 | --- | --- | --- |
-| `MockExternalContext` | Flow logic, action, parameters, principal, locale, scope, Ajax flag và redirect request | Servlet filters, handler mapping, cookie, multipart resolver và HTTP response thật |
-| `MockMvc` | Spring MVC mapping, FlowHandlerMapping/Adapter, HTTP parameters, session, status, redirect và filter chain nếu được cấu hình | Không nhất thiết chạy đầy đủ JSP engine hoặc trình duyệt thực |
-| Servlet container/browser test | Request/response, cookie, multipart, rendering, redirect và tương tác trình duyệt thực | Chậm hơn, cần môi trường tích hợp |
+| `MockExternalContext` | Flow logic, actions, parameters, principal, locale, scopes, Ajax flag, and redirect requests | Servlet filters, handler mapping, cookies, multipart resolvers, and real HTTP responses |
+| `MockMvc` | Spring MVC mappings, `FlowHandlerMapping`/Adapter, HTTP parameters, session, status, redirects, and filter chains if configured | Does not necessarily run a full JSP engine or real browser |
+| Servlet container/browser tests | Real requests/responses, cookies, multipart, rendering, redirects, and browser interaction | Slower, requires an integrated environment |
 
-Nếu mục tiêu là kiểm tra action có đọc đúng `getRequestParameterMap()`, `MockExternalContext` thường đủ. Nếu cần chứng minh request HTTP thật được Spring MVC chuyển vào đúng flow và adapter tạo đúng external context, cần test ở tầng MVC/Servlet.
+If the goal is to verify that an action reads `getRequestParameterMap()` properly, `MockExternalContext` is usually enough. If you need to prove a real HTTP request is routed by Spring MVC into the right flow and the adapter constructs the expected external context, test at the MVC/Servlet layer.
 
-## 17. Ranh giới bảo mật khi đọc dữ liệu môi trường ngoài
+## 17. Security Boundaries When Reading External Environment Data
 
-`ExternalContext` giúp đọc thông tin môi trường, nhưng không tự làm dữ liệu trở nên an toàn.
+`ExternalContext` helps read environment info, but does not make that data safe by itself.
 
-Các nguyên tắc:
+Principles:
 
-1. **Request parameters không đáng tin cậy.** Kiểm tra kiểu, độ dài, giá trị cho phép và quy tắc nghiệp vụ.
-2. **Session map không phải nguồn phân quyền.** Không cho phép truy cập booking chỉ vì request có một ID nằm trong session.
-3. **Principal có thể vắng mặt.** Xử lý anonymous request và kiểm tra authorization riêng.
-4. **Không tin header hoặc URL redirect do client gửi.** Kiểm soát host/path đích và tránh open redirect.
-5. **Không giữ request/response object trong flow scope.** Chúng không có vòng đời phù hợp và có thể kéo theo dữ liệu nhạy cảm.
-6. **Không ghi toàn bộ parameter/session map vào log.** Có thể chứa dữ liệu cá nhân hoặc token.
-7. **CSRF, authentication và authorization vẫn do filter/security/service layer đảm nhiệm.** ExternalContext chỉ cung cấp thông tin để flow phối hợp với các lớp đó.
+1. **Request parameters are untrusted.** Validate type, length, allowed values, and business rules.
+2. **Session map is not an authorization source.** Never allow access to a booking solely because an ID appears in the session.
+3. **Principal may be absent.** Handle anonymous requests and enforce authorization separately.
+4. **Do not trust client-sent headers or redirect URLs.** Control target hosts/paths and prevent open redirects.
+5. **Do not keep request/response objects in flow scope.** They lack an appropriate lifecycle and can carry sensitive data.
+6. **Do not log entire parameter/session maps.** They can contain personal data or tokens.
+7. **CSRF, authentication, and authorization remain the responsibility of filters, security, and service layers.** `ExternalContext` only supplies information so the flow can coordinate with those layers.
 
-Đặc biệt, `getCurrentUser()` trả `Principal` không có nghĩa flow có thể bỏ qua kiểm tra quyền ở mỗi thao tác nhạy cảm. Một user hợp lệ vẫn có thể gửi booking ID thuộc người khác.
+In particular, `getCurrentUser()` returning a `Principal` does not mean the flow can skip permission checks on sensitive operations. An authenticated user can still submit a booking ID belonging to someone else.
 
-## 18. Các lỗi thường gặp và cách chẩn đoán
+## 18. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| `getExternalContext()` trả context không như mong đợi | Test hoặc adapter tạo external context khác môi trường thật | Kiểm tra FlowHandlerAdapter và implementation đang dùng |
-| `getRequestParameterMap()` không có giá trị | Form field name sai, request không gửi parameter hoặc request body chưa được parse | Kiểm tra payload HTTP và parameter map |
-| Không thể sửa request parameter map | Map là immutable theo thiết kế | Dùng request attributes hoặc Web Flow scope tùy mục đích |
-| `getRequestMap()` không thấy query parameter | Đang đọc request attributes thay vì parameter map | Dùng `getRequestParameterMap()` |
-| `getCurrentUser()` là null | Anonymous request hoặc security integration không đặt principal | Kiểm tra authentication và xử lý null |
-| Locale khác locale profile | Locale resolver/client request có ưu tiên khác | Xác định chính sách locale của ứng dụng |
-| `getNativeRequest()` không phải HttpServletRequest | Test dùng MockExternalContext hoặc môi trường không phải Servlet | Chỉ downcast trong Servlet adapter và cung cấp native request khi test |
-| Context path bị lặp trong URL | Tự ghép URL với context path đã được FlowUrlHandler xử lý | Dùng flow execution URL do framework tạo |
-| Response ghi hai lần | Action tự ghi response nhưng view/adapter vẫn render | Kiểm tra isResponseComplete và recordResponseComplete |
-| Redirect ném IllegalStateException | Response đã hoàn tất hoặc redirect được yêu cầu quá muộn | Kiểm tra thứ tự gọi redirect và response writer |
-| ExternalContextHolder trả null trong task nền | Holder gắn với thread request, không truyền sang thread con | Truyền các giá trị cần thiết vào task |
-| Upload parameter null | Multipart resolver/Servlet multipart chưa cấu hình hoặc field name sai | Kiểm tra multipart request và resolver |
+| `getExternalContext()` returns an unexpected context | Test or adapter created a different external context than production | Check `FlowHandlerAdapter` and the implementation in use |
+| `getRequestParameterMap()` lacks a value | Wrong form field name, parameter not sent, or request body not parsed | Inspect HTTP payload and parameter map |
+| Cannot modify request parameter map | Map is immutable by design | Use request attributes or Web Flow scopes as needed |
+| `getRequestMap()` does not show query parameters | Reading request attributes instead of parameter map | Use `getRequestParameterMap()` |
+| `getCurrentUser()` is null | Anonymous request or security integration did not populate principal | Check authentication and handle null |
+| Locale differs from user profile locale | Locale resolver/client request has different precedence | Define the application's locale policy |
+| `getNativeRequest()` is not an `HttpServletRequest` | Test uses `MockExternalContext` or non-Servlet environment | Downcast only in Servlet adapters and supply native request in tests |
+| Context path duplicated in URL | Manually prepending context path already handled by `FlowUrlHandler` | Use the framework-generated flow execution URL |
+| Response written twice | Action wrote response manually while view/adapter also rendered | Check `isResponseComplete` and `recordResponseComplete` |
+| Redirect throws `IllegalStateException` | Response already complete or redirect requested too late | Check call order of redirects and response writers |
+| `ExternalContextHolder` returns null in background task | Holder is bound to request thread, not propagated to child threads | Pass required values directly to the task |
+| Upload parameter is null | Multipart resolver / Servlet multipart unconfigured or wrong field name | Check multipart request and resolver |
 
-### Trình tự chẩn đoán
+### Diagnostic Order
 
 ```text
-1. Xác định request có thật sự được FlowHandlerAdapter xử lý không.
-2. Kiểm tra implementation ExternalContext được tạo.
-3. Phân biệt parameter map với request attribute map.
-4. Kiểm tra contextPath, session map, principal và locale.
-5. Nếu dùng native request, xác nhận đúng Servlet environment.
-6. Kiểm tra response complete/redirect state trước khi ghi response.
-7. So sánh MockExternalContext test với một HTTP integration test.
+1. Verify whether the request is actually handled by FlowHandlerAdapter.
+2. Check which ExternalContext implementation is created.
+3. Distinguish the parameter map from the request attribute map.
+4. Inspect contextPath, session map, principal, and locale.
+5. If using native request, confirm a genuine Servlet environment.
+6. Check response complete/redirect state before writing responses.
+7. Compare MockExternalContext tests against an HTTP integration test.
 ```
 
-## 19. Bài thực hành: tách flow khỏi Servlet API
+## 19. Practice Exercise: Decoupling Flows from the Servlet API
 
-Xây dựng flow `searchCatalog` có màn hình nhập từ khóa, action tìm kiếm và màn hình kết quả.
+Build a `searchCatalog` flow with a keyword input screen, a search action, and a results screen.
 
-Yêu cầu:
+Requirements:
 
-1. Action nhận `RequestContext` và lấy `ExternalContext` từ context đó.
-2. Đọc từ khóa qua `getRequestParameterMap()` hoặc `getRequestParameters()`.
-3. Ghi từ khóa đã chuẩn hóa vào `flowScope` vì state kết quả cần sử dụng.
-4. Đọc `getCurrentUser()` và xử lý trường hợp anonymous.
-5. Đọc locale bằng `getLocale()` để chọn định dạng thông báo.
-6. Thêm một Servlet filter đặt request attribute `traceId`; đọc nó qua `getRequestMap()` và so sánh với request parameter.
-7. Dùng `MockExternalContext` để kiểm thử query, principal, locale, context path và Ajax flag.
-8. Tạo test MVC để xác nhận FlowHandlerAdapter xử lý request thật.
-9. Thêm một action redirect ra trang trợ giúp; kiểm tra response không bị render thêm sau khi redirect.
-10. Nếu cần đọc header riêng của Servlet, cô lập downcast `getNativeRequest()` trong một adapter và giữ phần logic flow còn lại dùng abstraction.
+1. The action receives `RequestContext` and obtains `ExternalContext` from it.
+2. Read the keyword via `getRequestParameterMap()` or `getRequestParameters()`.
+3. Write the normalized keyword to `flowScope` because the results state needs it.
+4. Read `getCurrentUser()` and handle the anonymous case.
+5. Read the locale via `getLocale()` to choose message formatting.
+6. Add a Servlet filter that sets a `traceId` request attribute; read it via `getRequestMap()` and compare with request parameters.
+7. Use `MockExternalContext` to test query, principal, locale, context path, and the Ajax flag.
+8. Add an MVC test confirming `FlowHandlerAdapter` handles real requests.
+9. Add an action redirecting to a help page; verify no further view rendering occurs after the redirect.
+10. If a Servlet-specific header must be read, isolate the `getNativeRequest()` downcast in an adapter while keeping the rest of the flow logic on the abstraction.
 
-Tiêu chí hoàn thành: action và flow xử lý được request thông qua `ExternalContext`, không giữ Servlet request/response trong flow state, kiểm thử flow không cần container và kiểm thử MVC xác nhận integration ở ranh giới Servlet.
+Completion criteria: actions and flows handle requests through `ExternalContext`, do not store Servlet request/response objects in flow state, flow tests run without a container, and MVC tests verify integration at the Servlet boundary.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [ExternalContext API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/context/ExternalContext.html): facade, request/session/application maps, principal, locale, native objects và response/redirect lifecycle.
-- [RequestContext API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/RequestContext.html): ý nghĩa một flow request, scopes, event/state, request parameters và external context.
-- [ServletExternalContext API — Spring Web Flow 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/context/servlet/ServletExternalContext.html): adapter bọc ServletContext, HttpServletRequest và HttpServletResponse.
-- [MvcExternalContext API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/mvc/servlet/MvcExternalContext.html): triển khai Spring MVC kế thừa ServletExternalContext.
-- [ParameterMap API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/core/collection/ParameterMap.html): đọc tham số đơn/nhiều giá trị, chuyển kiểu và multipart file.
-- [Testing flows — Spring Web Flow 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/testing.html): dùng MockExternalContext để kiểm thử flow startup và event handling.
+- [ExternalContext API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/context/ExternalContext.html): facade, request/session/application maps, principal, locale, native objects, and response/redirect lifecycle.
+- [RequestContext API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/RequestContext.html): meaning of a flow request, scopes, events/states, request parameters, and external context.
+- [ServletExternalContext API — Spring Web Flow 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/context/servlet/ServletExternalContext.html): adapter wrapping `ServletContext`, `HttpServletRequest`, and `HttpServletResponse`.
+- [MvcExternalContext API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/mvc/servlet/MvcExternalContext.html): Spring MVC implementation extending `ServletExternalContext`.
+- [ParameterMap API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/core/collection/ParameterMap.html): reading single/multi-value parameters, type conversion, and multipart files.
+- [Testing flows — Spring Web Flow 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/testing.html): using `MockExternalContext` to test flow startup and event handling.
 
-`ExternalContext` là ranh giới giúp Spring Web Flow tiếp cận môi trường bên ngoài mà không buộc mọi flow artifact phụ thuộc trực tiếp vào Servlet API. `RequestContext` đại diện cho một lượt xử lý flow; `ExternalContext` đại diện cho request client và môi trường đã gọi vào. Khi phân biệt rõ parameter map, request attribute map, Web Flow scopes, session map và native Servlet objects, ứng dụng sẽ giữ được ranh giới kiến trúc, dễ kiểm thử và kiểm soát response/redirect đúng vòng đời.
+`ExternalContext` is the boundary allowing Spring Web Flow to reach the external environment without forcing every flow artifact to depend directly on the Servlet API. `RequestContext` represents a single flow processing pass; `ExternalContext` represents the client request and invoking environment. By clearly separating the parameter map, request attribute map, Web Flow scopes, session map, and native Servlet objects, your application maintains clean architectural boundaries, stays easy to test, and controls responses/redirects according to their proper lifecycles.

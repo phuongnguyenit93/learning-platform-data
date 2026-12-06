@@ -1,63 +1,63 @@
-# Cấu hình mức nhất quán, timeout và đặc tính idempotency theo thao tác
+# Configuring Per-Operation Consistency Level, Timeout, and Idempotency
 
-Một API Java ghi trạng thái `COMPLETED` vào Cassandra rồi nhận timeout. Liệu dữ liệu đã bị rollback nên có thể thử lại ngay? **Không.** Một số replica có thể đã nhận mutation, còn client không nhận đủ phản hồi theo **consistency level (CL)**. Nếu thao tác là tăng counter, retry có thể cộng điểm **hai lần**. Nếu một thao tác đọc sau đó dùng CL yếu hơn, nó cũng có thể nhìn thấy bản dữ liệu cũ. Vì thế mức nhất quán, thời gian chờ và tính an toàn khi gửi lại cần được thiết kế **đồng thời, riêng cho từng thao tác**.
+A Java API writes status `COMPLETED` to Cassandra and then receives a timeout. Was the data rolled back so it can be retried immediately? **No.** Some replicas may have received the mutation while the client did not receive enough acknowledgments to satisfy the **consistency level (CL)**. If the operation is a counter increment, retrying can add the point **twice**. If a subsequent read uses a weaker CL, it may also observe stale data. Therefore, consistency level, timeout, and retry safety must be designed **together, per operation**.
 
-Bài thuộc chương **Java và Cassandra** trong module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`: ứng dụng Java truy cập MongoDB (document), Redis (key–value), Cassandra (wide-column) và Neo4j (graph), đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và lỗi. Nội dung tập trung **Apache Cassandra Java Driver 4.x**, với package `com.datastax.oss.driver.api`. Các ví dụ CL, timeout và configuration là chính sách **minh họa**, không phải thiết lập tối ưu cho mọi cluster. Cần điều chỉnh dựa trên replication factor (RF), datacenter, schema, phiên bản và SLO.
+This lesson belongs to the **Java and Cassandra** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module: Java applications accessing MongoDB (document), Redis (key–value), Cassandra (wide-column), and Neo4j (graph), while evaluating indexing, consistency, transactions, scaling, and errors. Content focuses on **Apache Cassandra Java Driver 4.x**, with package `com.datastax.oss.driver.api`. Examples of CL, timeouts, and configuration are **illustrative** policies, not optimal settings for every cluster. Adjust them based on replication factor (RF), datacenter, schema, version, and SLOs.
 
-> **Thông điệp chính:** `setConsistencyLevel` quyết định mức replica cần xác nhận; `setTimeout` giới hạn thời gian chờ; `setIdempotent` khai báo liệu một statement có thể được gửi lặp mà không làm sai nghiệp vụ. **Không có lựa chọn nào thay thế hai lựa chọn còn lại.**
+> **Core takeaway:** `setConsistencyLevel` decides how many replicas must acknowledge; `setTimeout` caps wait time; `setIdempotent` declares whether a statement can be re-sent repeatedly without corrupting business state. **None of these options substitutes for the other two.**
 
-## 1. Phân biệt ba quyết định của một lời gọi Cassandra
+## 1. Distinguishing Three Decisions of a Cassandra Call
 
-| Quyết định | Câu hỏi phải trả lời | Không tự bảo đảm |
+| Decision | Question to Answer | What It Does Not Guarantee |
 | --- | --- | --- |
-| **Consistency level** | Cần bao nhiêu replica phản hồi để coi operation đạt yêu cầu? | Không khiến query có partition key sai trở nên nhanh; không tạo giao dịch đa kho |
-| **Timeout** | Khi nào driver/coordinator dừng chờ kết quả? | Không chứng minh mutation chưa thực thi; không rollback |
-| **Idempotency** | Gửi cùng câu lệnh lần nữa có sinh thêm tác dụng không? | Không tự áp dụng dedupe ở HTTP, queue hoặc consumer |
+| **Consistency level** | How many replicas must respond for the operation to count as satisfied? | Does not make a query with the wrong partition key fast; does not create cross-store transactions |
+| **Timeout** | When does the driver/coordinator stop waiting for a result? | Does not prove the mutation did not execute; does not roll back |
+| **Idempotency** | Does sending the same command again produce extra effects? | Does not automatically enforce dedupe across HTTP, queues, or consumers |
 
-Xét ba lệnh:
+Consider three statements:
 
 ```sql
--- Đọc thuần theo full primary key: thường có thể retry.
+-- Pure read by full primary key: usually safe to retry.
 SELECT state, version
 FROM progress_by_user_course
 WHERE tenant_id = 't1' AND user_id = 'u42'
   AND course_id = 'c17' AND lesson_id = 'l03';
 
--- Gán trạng thái: cần xem timestamp, TTL và ghi cạnh tranh.
+-- Setting state: must evaluate timestamps, TTL, and concurrent writes.
 UPDATE progress_by_user_course
 SET state = 'COMPLETED'
 WHERE tenant_id = 't1' AND user_id = 'u42'
   AND course_id = 'c17' AND lesson_id = 'l03';
 
--- Counter: lặp lại có thể tăng hai lần.
+-- Counter: repeating may increment twice.
 UPDATE completed_counts
 SET total = total + 1
 WHERE tenant_id = 't1' AND course_id = 'c17';
 ```
 
-Đánh dấu `setIdempotent(true)` cho lệnh SELECT thông thường là hợp lý, nhưng chỉ đúng cho mutation khi **đã chứng minh** việc lặp lại không tạo hiệu ứng bất lợi. Driver không phân tích câu lệnh để biết ý định nghiệp vụ, ví dụ “mỗi lần nộp bài chỉ cộng một điểm”.
+Marking `setIdempotent(true)` on a normal SELECT is reasonable, yet valid for mutations only when **proven** that repetition causes no harmful effect. The driver does not analyze statements to infer business intent such as "award one point per submission".
 
 ```mermaid
 flowchart TD
-  A["Nhận operation từ Java"] --> B{"Đọc hay ghi?"}
-  B -->|Đọc thuần| C["Chọn CL, timeout, idempotent=true"]
-  B -->|Ghi| D["Phân tích tác dụng khi chạy hai lần"]
-  D --> E{"Có bảo đảm không lặp tác dụng?"}
-  E -->|Có bằng chứng| F["Idempotent có điều kiện"]
-  E -->|Không / chưa rõ| G["Idempotent=false, cần đối soát"]
-  C --> H["Retry/speculation theo policy và deadline"]
+  A["Receive operation from Java"] --> B{"Read or write?"}
+  B -->|Pure read| C["Choose CL, timeout, idempotent=true"]
+  B -->|Write| D["Analyze effect if run twice"]
+  D --> E{"Guaranteed no duplicate effect?"}
+  E -->|With proof| F["Conditionally idempotent"]
+  E -->|No / unclear| G["Idempotent=false, needs reconciliation"]
+  C --> H["Retry/speculation per policy and deadline"]
   F --> H
-  G --> I["Không retry mù, xử lý UNKNOWN_OUTCOME"]
+  G --> I["No blind retries, handle UNKNOWN_OUTCOME"]
 ```
 
-## 2. Consistency level và replication factor
+## 2. Consistency Level and Replication Factor
 
-Cassandra định tuyến theo **partition key** tới nhóm replica của partition. RF cho biết số bản sao dự kiến theo strategy và datacenter. CL cho biết mức phản hồi cần đạt từ replica theo cách định nghĩa của CL đó.
+Cassandra routes by **partition key** to the partition's replica group. RF specifies the expected number of replicas per strategy and datacenter. CL specifies the acknowledgment level required from replicas as defined by that CL.
 
-Ví dụ cho một datacenter tên `dc1` với RF=3:
+Example for a datacenter named `dc1` with RF=3:
 
 ```sql
--- Chỉ minh họa cú pháp DDL; không thay keyspace production tùy tiện.
+-- Syntax DDL illustration only; do not alter production keyspaces arbitrarily.
 CREATE KEYSPACE learning WITH replication = {
   'class': 'NetworkTopologyStrategy',
   'dc1': 3
@@ -75,42 +75,42 @@ CREATE TABLE learning.progress_by_user_course (
 );
 ```
 
-| Mức nhất quán | Ngữ nghĩa cần ghi nhớ |
+| Consistency Level | Semantics to Remember |
 | --- | --- |
-| `ONE` | Một replica đáp ứng theo phạm vi CL; đọc có thể cũ khi replica chưa bắt kịp |
-| `LOCAL_ONE` | Một replica ở DC cục bộ đáp ứng |
-| `TWO` | Hai replica đáp ứng theo ngữ nghĩa CL được hỗ trợ |
-| `QUORUM` | Đa số tổng RF trong phạm vi áp dụng; có thể liên quan nhiều DC |
-| `LOCAL_QUORUM` | Đa số replica tại DC cục bộ; RF=3 thì cần **2** replica tại DC đó |
-| `ALL` | Tất cả replica trong phạm vi yêu cầu; giảm availability nếu một replica lỗi |
-| `EACH_QUORUM` | Quorum theo từng DC đối với thao tác được hỗ trợ, đặc biệt ghi |
-| `SERIAL` / `LOCAL_SERIAL` | Mức đồng thuận dành cho pha **LWT**, không phải mức đọc/ghi mặc định của mọi statement |
+| `ONE` | One replica responds per CL scope; reads can be stale when replicas lag |
+| `LOCAL_ONE` | One replica in the local DC responds |
+| `TWO` | Two replicas respond per supported CL semantics |
+| `QUORUM` | Majority of total RF across the applicable scope; may involve multiple DCs |
+| `LOCAL_QUORUM` | Majority of replicas in the local DC; for RF=3, requires **2** replicas in that DC |
+| `ALL` | All replicas in the required scope; hurts availability if any replica fails |
+| `EACH_QUORUM` | Quorum in each DC for supported operations, especially writes |
+| `SERIAL` / `LOCAL_SERIAL` | Consensus level for the **LWT** phase, not a default read/write level for all statements |
 
-Với RF=3 trong dc1, write `LOCAL_QUORUM` nhận đủ 2 phản hồi ở dc1 thì có thể trả thành công ngay cả khi replica thứ ba đang chậm. Điều đó **không có nghĩa** replica thứ ba đã cập nhật, hay bản sao ở DC khác đã theo kịp.
+With RF=3 in `dc1`, a `LOCAL_QUORUM` write receiving 2 responses in `dc1` can return success even while the third replica is slow. That **does not mean** the third replica is already updated, or that replicas in other DCs have caught up.
 
-### 2.1. Điều kiện giao nhau và giới hạn của lập luận quorum
+### 2.1. Intersection Condition and Limits of Quorum Reasoning
 
-Với RF `N` trong một phạm vi replica thống nhất, lập luận cổ điển là:
+With RF `N` within a uniform replica scope, the classic condition is:
 
 \[
 R+W>N
 \]
 
-Ví dụ `N=3, W=2, R=2`: nhóm replica đáp ứng cho đọc và ghi phải có ít nhất một replica chung. Nhưng không suy ra ngay **mọi đọc Cassandra là linearizable**: còn phải xét timestamps, concurrent writes, replica conflict resolution, tombstone, consistency tương ứng DC và LWT.
+For example, `N=3, W=2, R=2`: the replica sets responding to reads and writes must share at least one overlapping replica. Still, do not immediately conclude **every Cassandra read is linearizable**: you must also consider timestamps, concurrent writes, replica conflict resolution, tombstones, DC-scoped consistency, and LWT.
 
-Đặc biệt, `LOCAL_QUORUM` tại dc1 và `LOCAL_ONE` đọc tại dc2 **không có giao nhau được bảo đảm** theo lập luận local. Không nhầm “quorum của một DC” với “dữ liệu mới nhất trên toàn cầu”.
+Specifically, `LOCAL_QUORUM` in `dc1` and a `LOCAL_ONE` read in `dc2` **have no guaranteed overlap** under local quorum reasoning. Never confuse "quorum in one DC" with "globally latest data".
 
-### 2.2. CL mạnh hơn không tự an toàn hơn ở mọi mặt
+### 2.2. Stronger CL Is Not Automatically Safer in Every Respect
 
-`ALL` đòi nhiều replica hơn, nên có thể thất bại chỉ vì một replica chưa phản hồi; `LOCAL_ONE` có thể duy trì availability tốt hơn trong một số sự cố, nhưng tăng nguy cơ đọc cũ. Đây là **đánh đổi giữa độ mới, độ trễ và khả năng phục vụ**, không phải thứ tự “mức nào càng lớn luôn càng đúng”.
+`ALL` demands more replicas, so it can fail just because one replica is unresponsive; `LOCAL_ONE` can preserve higher availability during certain outages, at the cost of higher stale-read risk. These are **trade-offs among freshness, latency, and availability**, not a ranking where "a higher level is always more correct".
 
-## 3. Multi-datacenter: phạm vi local và global
+## 3. Multi-Datacenter: Local vs. Global Scope
 
-Giả sử dc1 và dc2 mỗi nơi RF=3. Ứng dụng đặt tại dc1 ghi với `LOCAL_QUORUM`; chỉ cần mức xác nhận theo dc1, không đợi dc2. Sau đó ứng dụng ở dc2 đọc `LOCAL_ONE` ngay: replica được chọn có thể chưa nhận cập nhật.
+Suppose `dc1` and `dc2` each have RF=3. An application in `dc1` writes with `LOCAL_QUORUM`; it only requires acknowledgments from `dc1` without waiting for `dc2`. Immediately afterward, an application in `dc2` reads with `LOCAL_ONE`: the chosen replica may not have received the update yet.
 
 ```mermaid
 flowchart LR
-  J["Java API tại dc1"] --> C["Coordinator dc1"]
+  J["Java API in dc1"] --> C["Coordinator dc1"]
   subgraph DC1["dc1, RF=3"]
     A["Replica A"]:::a
     B["Replica B"]:::a
@@ -124,57 +124,57 @@ flowchart LR
   C --> A
   C --> B
   C --> D
-  A -. "cập nhật tới dc2" .-> E
-  B -. "cập nhật tới dc2" .-> F
-  D -. "cập nhật tới dc2" .-> G
+  A -. "replicate to dc2" .-> E
+  B -. "replicate to dc2" .-> F
+  D -. "replicate to dc2" .-> G
   classDef a fill:#c9e7ff,color:#111
 ```
 
-Sơ đồ chỉ minh họa phạm vi replica, không định nghĩa topology vật lý, thứ tự gửi hoặc số replica thật mà coordinator sẽ liên hệ. Trong bài toán multi-DC, hãy xác định:
+The diagram only illustrates replica scope, not physical topology, dispatch order, or exact replicas contacted by the coordinator. In multi-DC designs, determine:
 
-- DC cục bộ của `CqlSession` và client routing có đúng không?
-- API nào cần mới nhất tại **cùng DC**, API nào cần nhất quán xuyên vùng?
-- Có cho phép degraded response hoặc stale feed khi một DC bị cô lập không?
-- Nếu CL không đạt, có được hạ cấp không? **Không tự hạ CL** khi sản phẩm không cho phép.
-- Độ trễ cross-region có phù hợp HTTP deadline hay phải thay kiến trúc đọc?
+- Are `CqlSession`'s local DC and client routing configured accurately?
+- Which APIs need freshness within **the same DC**, and which need cross-region consistency?
+- Are degraded responses or stale feeds permitted when one DC is isolated?
+- If CL cannot be met, is downgrading permitted? **Never silently downgrade CL** when the product disallows it.
+- Does cross-region latency fit HTTP deadlines, or must the read architecture change?
 
-## 4. Lập chính sách theo từng operation, không một CL cho toàn dịch vụ
+## 4. Set Policy per Operation, Not One CL for the Whole Service
 
-| Operation | CL tham khảo | Timeout tham khảo | Idempotency | Phản ứng khi lỗi |
+| Operation | Reference CL | Reference Timeout | Idempotency | Error Response |
 | --- | --- | --- | --- | --- |
-| `progress.findOne` | `LOCAL_QUORUM` | 700 ms | `true` | Retry hữu hạn nếu còn deadline; timeout không phải not-found |
-| `activityFeed.readPage` | `LOCAL_ONE` khi stale được phép | 500 ms mỗi page | `true` | Trả trạng thái degraded/freshness metadata khi cần |
-| `progress.writeSnapshot` | `LOCAL_QUORUM` | 900 ms | Chỉ khi chứng minh an toàn | Timeout → đối soát |
-| `counter.increment` | `LOCAL_QUORUM` | 800 ms | **false** | Không retry tự động vì có thể cộng đôi |
-| `progress.casVersion` | Ordinary `LOCAL_QUORUM` + serial `LOCAL_SERIAL` | 2 giây | Không mặc định | Phân biệt `[applied]=false` và unknown outcome |
-| `report.rebuild` | Theo workload/budget job | Theo batch | Theo mutation | Có checkpoint, idempotency và bulkhead riêng |
+| `progress.findOne` | `LOCAL_QUORUM` | 700 ms | `true` | Bounded retry within deadline; timeout is not not-found |
+| `activityFeed.readPage` | `LOCAL_ONE` when staleness allowed | 500 ms per page | `true` | Return degraded/freshness metadata when appropriate |
+| `progress.writeSnapshot` | `LOCAL_QUORUM` | 900 ms | Only when proven safe | Timeout → reconcile |
+| `counter.increment` | `LOCAL_QUORUM` | 800 ms | **false** | No automatic retries to avoid double-counting |
+| `progress.casVersion` | Ordinary `LOCAL_QUORUM` + serial `LOCAL_SERIAL` | 2 seconds | Not by default | Distinguish `[applied]=false` from unknown outcome |
+| `report.rebuild` | Per workload/job budget | Per batch | Per mutation | Dedicated checkpoints, idempotency, and bulkhead |
 
-**Các số chỉ để minh họa**, phải dựa trên p95/p99, số replica, RF, topology và yêu cầu của sản phẩm. Đối với cache gợi ý, stale vài giây có thể chấp nhận; đối với việc xác nhận bài đã hoàn thành hoặc kiểm tra quyền truy cập, hạ CL có thể tạo hành vi sai.
+**Numbers are illustrative only**; base them on p95/p99, replica count, RF, topology, and product requirements. For recommendation caches, a few seconds of staleness may be acceptable; for confirming lesson completion or checking access permissions, lowering CL can introduce wrong behavior.
 
-### 4.1. Chỉ mục và access pattern vẫn quan trọng
+### 4.1. Indexing and Access Patterns Still Matter
 
-CL không thể biến `SELECT WHERE state='COMPLETED' ALLOW FILTERING` thành point lookup. Cần **full partition key** phù hợp schema. Trên bảng mẫu, partition key là `(tenant_id,user_id,course_id)`; `lesson_id` là clustering column. Bỏ `course_id` khỏi điều kiện không phải “quét prefix index” hiệu quả như một số hệ SQL.
+CL cannot turn `SELECT WHERE state='COMPLETED' ALLOW FILTERING` into a point lookup. Queries require the **full partition key** matching the schema. On the sample table, the partition key is `(tenant_id,user_id,course_id)`; `lesson_id` is a clustering column. Omitting `course_id` from the predicate is not an efficient "prefix index scan" like in some SQL engines.
 
-## 5. Cấu hình Cassandra Java Driver 4.x
+## 5. Configuring Cassandra Java Driver 4.x
 
-`CqlSession` đại diện cho kết nối logic tới Cassandra, quản lý driver metadata, node pools, routing và các tài nguyên I/O. Nên tạo một lần trong vòng đời service.
+`CqlSession` represents the logical connection to Cassandra, managing driver metadata, node pools, routing, and I/O resources. Create it once per service lifecycle.
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
 import java.net.InetSocketAddress;
 
-// Composition root / Spring bean, không đặt vào mỗi HTTP request:
+// Composition root / Spring bean, do not place inside each HTTP request:
 CqlSession session = CqlSession.builder()
     .addContactPoint(new InetSocketAddress("127.0.0.1", 9042))
     .withLocalDatacenter("dc1")
     .withKeyspace("learning")
     .build();
-// Đóng session khi ứng dụng shutdown.
+// Close session on application shutdown.
 ```
 
-Trong production, dùng contact point, credential, TLS và local DC thật. Không hardcode secret. Khi driver cần kết nối tới cluster nhiều node, seed contact point **không có nghĩa** chỉ node đó sẽ được sử dụng để thực thi mọi statement.
+In production, use real contact points, credentials, TLS, and local DC. Never hardcode secrets. When the driver connects to a multi-node cluster, a seed contact point **does not mean** only that node will execute every statement.
 
-### 5.1. Mặc định bằng HOCON
+### 5.1. Defaults via HOCON
 
 ```hocon
 datastax-java-driver {
@@ -188,9 +188,9 @@ datastax-java-driver {
 }
 ```
 
-`application.conf` được driver nạp theo cơ chế cấu hình của môi trường. Kiểm tra chính xác option, giá trị mặc định và precedence với phiên bản Driver 4.x dự án dùng. Có thể tổ chức **execution profile** theo nhóm thao tác và **override per-statement** cho đường đặc biệt. Không đặt `default-idempotence = true` trên toàn dịch vụ rồi nghĩ mọi mutation tự an toàn.
+`application.conf` is loaded by the driver per the environment's configuration mechanism. Verify exact options, defaults, and precedence for the Driver 4.x release in use. You can organize **execution profiles** per operation group and **per-statement overrides** for special paths. Never set `default-idempotence = true` service-wide and assume every mutation is safe.
 
-### 5.2. Per-statement override
+### 5.2. Per-Statement Override
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -205,13 +205,13 @@ BoundStatement read = findProgress.bind(
     .setIdempotent(true);
 ```
 
-`findProgress` là một `PreparedStatement` đã tạo trước. Driver 4 dùng kiểu statement bất biến/trả đối tượng mới với thay đổi, vì vậy phải **giữ kết quả trả về của `set...`**; đừng gọi `read.setTimeout(...)` rồi bỏ giá trị khi code đòi hỏi statement cấu hình mới.
+`findProgress` is a previously prepared `PreparedStatement`. Driver 4 uses immutable statements returning a new object on changes, so **capture the return value of `set...`**; never call `read.setTimeout(...)` and discard its result when the code requires the reconfigured statement.
 
-Những câu lệnh có chính sách khác nhau nên được đặt trong các repository method khác nhau; đừng truyền CL hoặc câu CQL tùy ý từ HTTP request.
+Statements with different policies belong in distinct repository methods; never accept arbitrary CL or CQL strings from HTTP requests.
 
-## 6. Đọc thuần từ Java: idempotent và retry có giới hạn
+## 6. Pure Reads from Java: Idempotent with Bounded Retries
 
-Đọc trạng thái theo full primary key:
+Reading status by full primary key:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -237,24 +237,24 @@ Row row = session.execute(
 ).one();
 
 if (row == null) {
-    // Không có row trong kết quả đọc; đây KHÔNG là timeout.
+    // No row in read result; this is NOT a timeout.
 } else {
     String state = row.getString("state");
     long version = row.getLong("version");
 }
 ```
 
-Với `SELECT` thuần, gửi lại không tạo side effect, nên `setIdempotent(true)` thường phù hợp. Tuy nhiên, driver có retry hay không còn tùy retry policy, exception và thời gian còn lại. Cờ này **không hứa** mọi read luôn được retry.
+For pure `SELECT`s, resending causes no side effects, so `setIdempotent(true)` is usually appropriate. Still, whether the driver retries depends on the retry policy, exception type, and remaining time. This flag **does not promise** every read will always be retried.
 
-### 6.1. Read consistency là một phần của đường ghi–đọc
+### 6.1. Read Consistency Is Part of the Write–Read Path
 
-Nếu `write CL = LOCAL_ONE` và `read CL = LOCAL_ONE`, hai lần gọi có thể được phục vụ bởi các replica khác nhau, tạo khả năng đọc bản cũ. Nếu cả write và read dùng `LOCAL_QUORUM` tại cùng DC RF=3, tập replica xác nhận giao nhau, cải thiện một số bảo đảm về độ mới nhưng **không mặc nhiên** tạo isolation, ordering toàn cục hoặc linearizability cho các writer tranh chấp.
+If `write CL = LOCAL_ONE` and `read CL = LOCAL_ONE`, two calls can hit different replicas, risking stale reads. When both writes and reads use `LOCAL_QUORUM` in the same RF=3 DC, acknowledging replica sets overlap, improving freshness guarantees, yet **do not automatically** yield isolation, global ordering, or linearizability across competing writers.
 
-Đối với dữ liệu có conflict timestamps, TTL hoặc tombstones, vẫn phải hiểu cách Cassandra hợp nhất phiên bản. Khi API cần read-your-writes xuyên DC, việc chọn `LOCAL_QUORUM` ở hai DC khác nhau không đủ để tuyên bố có một mốc quan sát mới chung.
+For data involving timestamp conflicts, TTLs, or tombstones, you must still understand how Cassandra reconciles versions. When an API requires cross-DC read-your-writes, choosing `LOCAL_QUORUM` independently in two DCs is not enough to claim a shared fresh observation point.
 
-## 7. Ghi snapshot: cùng câu lệnh chưa chắc an toàn khi retry
+## 7. Snapshot Writes: Same Statement Is Not Necessarily Retry-Safe
 
-Cassandra `UPDATE` thường mang ngữ nghĩa upsert tại hàng có khóa phù hợp:
+Cassandra `UPDATE` typically carries upsert semantics for the matching key's row:
 
 ```sql
 UPDATE progress_by_user_course
@@ -265,34 +265,34 @@ WHERE tenant_id = 't1'
   AND lesson_id = 'l03';
 ```
 
-Lặp lại một giá trị nhìn bề ngoài giống no-op. Nhưng các mutation Cassandra có **write timestamp**; nếu mỗi attempt được gán timestamp khác nhau, lần retry muộn có thể thắng cập nhật mới hơn của client khác theo cơ chế last-write-wins. TTL nếu có cũng có thể được làm mới khi thao tác được phát lại.
+Repeating a value looks superficially like a no-op. Yet Cassandra mutations carry **write timestamps**; if each attempt gets a different timestamp, a late retry can overwrite a newer update from another client via last-write-wins. Any TTL can also be refreshed when the operation replays.
 
 ```text
-T0: A muốn state=COMPLETED; lần đầu gửi rồi timeout.
-T1: B cập nhật state=REVIEWED tại một timestamp mới hơn.
-T2: A gửi lại SET state=COMPLETED như statement mới.
-T3: Với timestamp được gán mới, cập nhật cũ của A
-    có thể thắng bản REVIEWED của B.
+T0: A wants state=COMPLETED; first attempt sends then times out.
+T1: B updates state=REVIEWED with a newer timestamp.
+T2: A resends SET state=COMPLETED as a new statement.
+T3: With the newly assigned timestamp, A's stale update
+    can beat B's REVIEWED state.
 ```
 
-Vì vậy “SET cùng giá trị” **không đủ** để tự chứng minh idempotency trong mọi lịch cạnh tranh. Phải quyết định version/ownership/timestamps, TTL và trạng thái nguồn chuẩn.
+Thus "SET the same value" **is not enough** to prove idempotency across all concurrent histories. You must define versioning/ownership/timestamps, TTLs, and authoritative source state.
 
-| Thao tác | Cách xét khi retry |
+| Operation | How to Evaluate on Retry |
 | --- | --- |
-| SELECT theo khóa | Thường idempotent |
-| INSERT cùng khóa và payload | Kiểm tra timestamp, TTL, ghi cạnh tranh |
-| UPDATE gán giá trị | Không tự động an toàn khi timestamp thay đổi |
-| DELETE | Tombstone/timestamp mới có thể ảnh hưởng writer khác |
-| UPDATE với TTL | Retry có thể dời hạn hết hiệu lực |
-| Counter tăng/giảm | **Không idempotent** |
-| LWT CAS theo version | Retry sau kết quả không rõ cần đối soát |
-| Logged batch nhiều mutation | Không suy tính an toàn từ chữ “batch”; xét từng mutation |
+| Keyed SELECT | Usually idempotent |
+| INSERT with same key and payload | Check timestamps, TTLs, concurrent writes |
+| UPDATE setting a value | Not automatically safe when timestamps change |
+| DELETE | New tombstones/timestamps can affect concurrent writers |
+| UPDATE with TTL | Retries can push back expiration |
+| Counter increment/decrement | **Not idempotent** |
+| LWT CAS by version | Retry after unknown outcome needs reconciliation |
+| Multi-mutation logged batch | Do not infer safety from the word "batch"; evaluate each mutation |
 
-Nếu nghiệp vụ có thể bảo đảm **single writer**, version và mutation được quản lý nhất quán, có thể chứng minh một mẫu ghi cụ thể là idempotent ở mức driver. Hãy ghi lại giả định đó cạnh method, không dùng cờ theo tên `UPDATE`.
+If the business guarantees a **single writer**, versioning, and consistent mutation management, a specific write pattern can be proven driver-idempotent. Document that assumption next to the method instead of tagging every `UPDATE` blindly.
 
-## 8. Counter: không tự retry phép tăng
+## 8. Counters: Never Auto-Retry Increments
 
-Một bảng counter CQL:
+A CQL counter table:
 
 ```sql
 CREATE TABLE completed_counts (
@@ -328,13 +328,13 @@ session.execute(
 );
 ```
 
-Nếu Java timeout khi một số replica đã áp dụng phép tăng, **phát lại như một operation mới có thể tăng hai lần**. `setIdempotent(false)` giúp policy driver tránh một số retry/speculation không an toàn, nhưng không ngăn HTTP client hoặc consumer queue phát lại cùng event.
+If Java times out after some replicas applied the increment, **replaying it as a new operation can increment twice**. `setIdempotent(false)` keeps the driver policy from unsafe retries/speculation, yet does not stop HTTP clients or queue consumers from redelivering the same event.
 
-Với thống kê “mỗi lượt hoàn thành bài tính đúng một lần”, nên có **event ID ổn định, nguồn sự kiện bền vững và cơ chế dedupe/đối soát**. Một counter đơn không tự cung cấp bảo đảm exactly-once qua mạng không ổn định. Nếu cần invariant tài chính hoặc điểm thưởng có giá trị, cần xem xét ledger/nguồn chuẩn với ràng buộc phù hợp.
+For metrics requiring "count each lesson completion exactly once", maintain a **stable event ID, durable event source, and dedupe/reconciliation mechanism**. A bare counter does not guarantee exactly-once counts across unreliable networks. For financial invariants or high-value reward points, use a ledger/authoritative source with appropriate constraints.
 
-## 9. Lightweight transactions: ordinary CL và serial CL
+## 9. Lightweight Transactions: Ordinary CL and Serial CL
 
-**Lightweight transaction (LWT)** thực hiện conditional mutation bằng cơ chế đồng thuận. Dùng khi cần không cho hai request cùng thay một version cũ.
+**Lightweight transactions (LWT)** perform conditional mutations via consensus. Use them when two requests must not both mutate the same prior version.
 
 ```sql
 UPDATE progress_by_user_course
@@ -346,7 +346,7 @@ WHERE tenant_id = 't1'
 IF version = 7;
 ```
 
-Ví dụ Java Driver 4.x:
+Java Driver 4.x example:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -378,110 +378,110 @@ if (row == null) throw new IllegalStateException("Missing LWT result");
 boolean applied = row.getBoolean("[applied]");
 ```
 
-Hai thiết lập này không giống nhau:
+These two settings are distinct:
 
-- `LOCAL_SERIAL`: phạm vi serial consistency cho **pha đồng thuận** LWT.
-- `LOCAL_QUORUM`: ordinary consistency của mutation theo semantics và cấu hình liên quan.
+- `LOCAL_SERIAL`: serial consistency scope for the LWT **consensus phase**.
+- `LOCAL_QUORUM`: ordinary consistency of the mutation per related semantics and config.
 
-`SERIAL`/`LOCAL_SERIAL` không được dùng như một CL thay thế cho mọi lệnh SELECT/UPDATE thông thường. LWT có chi phí nhiều round trip và contention, nên không phải giải pháp mặc định cho mọi ghi cache.
+`SERIAL`/`LOCAL_SERIAL` must not be used as a replacement CL for regular SELECT/UPDATE statements. LWT adds multiple round trips and contention, so it is not the default for all cache writes.
 
-### 9.1. Kết quả `[applied]=false` khác hoàn toàn timeout
+### 9.1. `[applied]=false` Is Completely Different from a Timeout
 
-| Kết quả quan sát | Diễn giải |
+| Observed Result | Interpretation |
 | --- | --- |
-| `[applied]=true` | Điều kiện được thỏa và mutation được áp dụng theo LWT |
-| `[applied]=false` | Điều kiện không thỏa trong lần xử lý đã được xác nhận; không phải outage |
-| Timeout/connection error | **Không rõ** lệnh trước đã áp dụng hay chưa |
-| Retry sau timeout trả `[applied]=false` | Có thể do lần đầu **đã áp dụng**; cũng có thể writer khác đổi version |
+| `[applied]=true` | Condition met and mutation applied per LWT |
+| `[applied]=false` | Condition unmet in a confirmed execution; not an outage |
+| Timeout/connection error | **Unknown** whether the prior command applied |
+| Retry after timeout returns `[applied]=false` | May be because the first attempt **already applied**; or another writer changed version |
 
-Ví dụ: request A đã áp dụng version từ 7 lên 8 nhưng mất ACK. A retry, điều kiện `IF version=7` giờ không thỏa; nếu API thấy `false` rồi trả `409 Conflict` ngay, user có thể bị báo “thất bại” dù thao tác ban đầu thành công.
+Example: request A applied version 7 → 8 but lost the ACK. A retries, `IF version=7` now fails; if the API sees `false` and immediately returns `409 Conflict`, the user could be told it "failed" even though the original action succeeded.
 
-**Giải pháp:** lưu `operationId` ổn định và payload/version đủ để đối soát trong một ranh giới có ý nghĩa; sau timeout đọc lại với freshness phù hợp, so khớp operation ID thay vì chỉ so sánh state. Không đánh dấu mọi LWT là idempotent dựa trên việc lệnh có `IF`.
+**Solution:** store a stable `operationId` and enough payload/version to reconcile within a meaningful boundary; after timeout, re-read with suitable freshness and match `operationId` rather than just comparing state. Never mark every LWT idempotent simply because it has `IF`.
 
-## 10. Timeout ở nhiều tầng không đồng nghĩa lệnh bị hủy
+## 10. Timeouts Across Layers Do Not Cancel Commands
 
 ```mermaid
 flowchart TD
   A["HTTP deadline"] --> B["Bulkhead / queue"]
-  B --> C["Driver chuẩn bị và gửi"]
-  C --> D["Coordinator tìm replica theo CL"]
-  D --> E["Replica thực thi và trả ACK"]
-  E --> F["Driver nhận reply"]
-  F --> G["Mapping / trang tiếp theo / HTTP response"]
+  B --> C["Driver prepares and sends"]
+  C --> D["Coordinator finds replicas per CL"]
+  D --> E["Replicas execute and return ACK"]
+  E --> F["Driver receives reply"]
+  F --> G["Mapping / next page / HTTP response"]
 ```
 
-| Tầng timeout/lỗi | Ý nghĩa |
+| Timeout / Error Layer | Meaning |
 | --- | --- |
-| `BoundStatement.setTimeout` và `basic.request.timeout` | Driver giới hạn thời gian chờ thực thi request |
-| `ReadTimeoutException` | Coordinator không đạt điều kiện phản hồi đọc trong thời hạn |
-| `WriteTimeoutException` | Không đạt điều kiện xác nhận ghi trong thời hạn; **ghi có thể đã xảy ra** |
-| `UnavailableException` | Không có đủ replica cho CL ở thời điểm kiểm tra |
-| `DriverTimeoutException` | Client vượt hạn chờ của driver, server vẫn có thể xử lý |
-| `AllNodesFailedException` | Driver không thể thực thi qua các node đã thử; xem nguyên nhân cụ thể |
-| Overall HTTP deadline | Ngân sách từ khi nhận request tới khi trả response, gồm cả queue, retry, pagination và fallback |
+| `BoundStatement.setTimeout` and `basic.request.timeout` | Driver limit on waiting for request execution |
+| `ReadTimeoutException` | Coordinator failed to meet read reply requirement within deadline |
+| `WriteTimeoutException` | Failed to meet write ack requirement within deadline; **write may have happened** |
+| `UnavailableException` | Insufficient live replicas for CL at check time |
+| `DriverTimeoutException` | Client exceeded driver wait limit; server may still be processing |
+| `AllNodesFailedException` | Driver could not execute across attempted nodes; inspect specific causes |
+| Overall HTTP deadline | Budget from receiving request to returning response, covering queue, retries, pagination, and fallbacks |
 
-Một `future.cancel(...)` hoặc HTTP client ngắt kết nối **không chứng minh** Cassandra đã dừng mutation. Thời hạn driver là ranh giới **quan sát của client**, không phải hệ thống rollback tất cả replica.
+Calling `future.cancel(...)` or an HTTP client disconnecting **does not prove** Cassandra halted the mutation. Driver timeouts are a **client observation boundary**, not a distributed rollback across replicas.
 
-### 10.1. Ngân sách tổng và retry
+### 10.1. Overall Budget and Retries
 
 ```text
-Deadline HTTP:                  1.000 ms
+HTTP Deadline:                  1,000 ms
 Validation + mapping/response:    150 ms
-Chờ limiter/queue:                50 ms
-Datastore budget:                800 ms
-  Attempt đầu tiên:            <= 450 ms
-  Backoff + jitter:             50-100 ms
-  Attempt kế tiếp:              <= thời gian còn lại
-Tối đa: 2 attempt, CHỈ khi thao tác retry-safe.
+Limiter/queue wait:                50 ms
+Datastore budget:                 800 ms
+  First attempt:                 <= 450 ms
+  Backoff + jitter:              50-100 ms
+  Next attempt:                  <= remaining time
+Max: 2 attempts, ONLY when operation is retry-safe.
 ```
 
-Không đặt timeout 800 ms rồi chạy ba attempt và coi tổng vẫn 1 giây. Nếu một query có nhiều page, **mỗi page** có thể tạo thêm request và độ trễ; overall deadline phải bao trùm tất cả.
+Never set an 800 ms timeout, run three attempts, and assume the total stays 1 second. If a query spans multiple pages, **each page** adds requests and latency; the overall deadline must cover all of them.
 
-## 11. Retry policy, idempotency và speculative execution
+## 11. Retry Policy, Idempotency, and Speculative Execution
 
-Driver 4.x cho phép retry policy; một số deployment bật **speculative execution** để giảm tail latency bằng cách gửi thêm attempt khi lệnh chậm. Cả hai có thể tăng số lệnh gửi thực tế cho một logical request.
+Driver 4.x supports retry policies; some deployments enable **speculative execution** to trim tail latency by sending extra attempts when commands run slowly. Both can multiply actual requests sent per logical request.
 
-Nguyên tắc triển khai:
+Implementation principles:
 
-1. Khai báo `setIdempotent(true)` **chỉ khi** đã chứng minh lệnh chạy nhiều lần không gây tác dụng bất lợi.
-2. Không mặc định `true` nghĩa “driver bắt buộc retry”, hoặc `false` nghĩa “không tầng nào khác phát lại”.
-3. Không bật speculative execution tùy ý cho counter/LWT/mutation không idempotent.
-4. Đếm **retry từ driver, service, gateway, HTTP client và consumer**. Retry 3 lần ở nhiều tầng có thể nhân tải.
-5. Dùng backoff + jitter, retry budget và deadline tổng; không tiếp tục thử khi cluster đã quá tải.
-6. Khi không còn đủ replica đáp ứng CL, chỉ hạ CL nếu **hợp đồng nghiệp vụ cho phép** và báo trạng thái phù hợp.
+1. Declare `setIdempotent(true)` **only when** running the command multiple times is proven free of harmful effects.
+2. Never assume `true` means "the driver must retry", or `false` means "no other layer will replay it".
+3. Never blindly enable speculative execution for counters, LWTs, or non-idempotent mutations.
+4. Count **retries across driver, service, gateway, HTTP client, and consumers**. 3x retries at multiple layers multiply load.
+5. Use backoff + jitter, retry budgets, and overall deadlines; stop retrying when the cluster is overloaded.
+6. When replicas cannot satisfy CL, downgrade CL only if **the business contract permits** and report status clearly.
 
-### 11.1. Ví dụ retry không an toàn
+### 11.1. Unsafe Retry Example
 
 ```text
-T0: POST hoàn thành bài gửi counter+1.
-T1: Cassandra áp dụng mutation nhưng reply mất.
-T2: Driver không retry vì setIdempotent(false).
-T3: HTTP client thấy 503 và gửi lại toàn bộ POST.
-T4: Counter+1 chạy lần nữa.
+T0: POST lesson complete sends counter+1.
+T1: Cassandra applies mutation, but reply is lost.
+T2: Driver skips retry because setIdempotent(false).
+T3: HTTP client sees 503 and resends the entire POST.
+T4: Counter+1 executes again.
 ```
 
-Cờ ở driver **không chặn được retry của HTTP client**. Phải dùng `operationId`/event ID ổn định và khử trùng ở tầng nghiệp vụ. Càng nhiều write side effect, càng cần tách đường ghi chuẩn khỏi cập nhật read model có thể replay.
+Driver flags **cannot stop HTTP client retries**. You need a stable `operationId`/event ID and business-layer deduplication. The more side effects a write triggers, the more you should separate the authoritative write path from replayable read-model updates.
 
-## 12. Phân loại lỗi theo ý nghĩa, không theo mỗi exception
+## 12. Classify Errors by Meaning, Not Just Exception Name
 
-| Hiện tượng | Nhóm | Hành động |
+| Symptom | Category | Action |
 | --- | --- | --- |
-| SELECT trả 0 row | Kết quả dữ liệu hợp lệ | Trả not-found/rỗng theo hợp đồng |
-| LWT `[applied]=false` | Conflict/điều kiện không thỏa | Không báo cluster down; đối soát nếu có retry trước đó |
-| `ReadTimeoutException` | Read chưa đáp ứng CL trong hạn | Có thể retry SELECT idempotent nếu còn deadline |
-| `WriteTimeoutException` | Ghi **chưa rõ kết quả** | Không retry mutation không idempotent; tra cứu trạng thái |
-| `UnavailableException` | Thiếu replica theo CL | Điều tra topology/CL; không hạ CL âm thầm |
-| `AllNodesFailedException` | Không tìm được node đáp ứng qua các lượt thử | Kiểm tra network, credentials, TLS, topology và retry load |
-| `InvalidQueryException` | Schema/query không hợp lệ | Sửa code/migration; retry vô hạn là sai |
-| Authorization/authentication error | Quyền/credential | Sửa cấu hình, không lộ secret |
-| Overloaded/busy | Datastore hoặc client quá tải | Bulkhead, backoff, load shedding |
-| Timeout overall | Hết ngân sách request | Dừng attempt mới, trả mã lỗi/unknown outcome tương ứng |
+| SELECT returns 0 rows | Valid data result | Return not-found/empty per contract |
+| LWT `[applied]=false` | Conflict/unmet condition | Do not report cluster down; reconcile if retried earlier |
+| `ReadTimeoutException` | Read failed to meet CL in time | Can retry idempotent SELECT if deadline remains |
+| `WriteTimeoutException` | Write **outcome unknown** | Do not retry non-idempotent mutations; query state |
+| `UnavailableException` | Insufficient replicas for CL | Investigate topology/CL; never silently downgrade CL |
+| `AllNodesFailedException` | No responsive node found across attempts | Inspect network, credentials, TLS, topology, and retry load |
+| `InvalidQueryException` | Invalid schema/query | Fix code/migration; infinite retries are wrong |
+| Authorization/authentication error | Permissions/credentials | Fix config without leaking secrets |
+| Overloaded/busy | Datastore or client overloaded | Bulkhead, backoff, load shedding |
+| Overall timeout | Request budget exhausted | Stop new attempts; return appropriate error/unknown outcome |
 
-Với API công khai, không trả nguyên văn CQL chứa dữ liệu nhạy cảm, địa chỉ node hay stack trace. Phân loại qua **exception type và metadata** theo phiên bản driver, không parse chuỗi thông báo. Không biến timeout ghi thành `NOT_FOUND` chỉ vì client chưa nhận được `ResultSet`.
+For public APIs, never expose raw CQL containing sensitive data, node addresses, or stack traces. Classify via **exception types and metadata** for your driver version, not by parsing message strings. Never turn a write timeout into `NOT_FOUND` just because the client received no `ResultSet`.
 
-## 13. Thiết kế repository Java với policy riêng từng thao tác
+## 13. Designing a Java Repository with Per-Operation Policies
 
-Có thể giữ prepared statements dùng chung, rồi cấu hình `BoundStatement` cho mỗi lời gọi:
+Keep shared prepared statements, then configure `BoundStatement` per invocation:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -544,11 +544,11 @@ final class ProgressRepository {
 }
 ```
 
-**Giới hạn của mẫu:** `completeIfVersion` trả `true/false` chỉ khi nhận **response hợp lệ**. Nếu timeout, nó ném exception; service cần một nhánh `UNKNOWN_OUTCOME` để đối soát. Ví dụ chưa lưu operation ID, nên **chưa đủ để tự động khẳng định retry sau timeout chính là thao tác cũ**. Không bắt mọi exception rồi trả `false`.
+**Sample limitation:** `completeIfVersion` returns `true/false` only upon receiving a **valid response**. On timeout, it throws; the service needs an `UNKNOWN_OUTCOME` branch to reconcile. The snippet does not yet persist an operation ID, so **it cannot automatically confirm that a post-timeout retry corresponds to the prior operation**. Never catch all exceptions and return `false`.
 
-## 14. Paging và deadline toàn request
+## 14. Paging and Full-Request Deadlines
 
-Một query đọc hoạt động theo tháng có thể có nhiều page:
+A query reading monthly activity can span multiple pages:
 
 ```sql
 SELECT event_id, occurred_at, event_type
@@ -556,13 +556,13 @@ FROM events_by_user_month
 WHERE tenant_id=? AND user_id=? AND event_month=?;
 ```
 
-Java Driver 4.x hỗ trợ `AsyncResultSet` để đọc page theo yêu cầu:
+Java Driver 4.x provides `AsyncResultSet` to read pages on demand:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
 import java.util.concurrent.TimeUnit;
 
-// eventsByMonth là PreparedStatement phù hợp với partition key.
+// eventsByMonth is a PreparedStatement matching the partition key.
 AsyncResultSet page = session.executeAsync(
     eventsByMonth.bind("t1", "u42", "2026-11")
         .setPageSize(100)
@@ -572,135 +572,134 @@ AsyncResultSet page = session.executeAsync(
 ).toCompletableFuture().get(700, TimeUnit.MILLISECONDS);
 
 for (var row : page.currentPage()) {
-    // Ánh xạ DTO chỉ cho page hiện tại.
+    // Map DTOs for the current page only.
 }
 if (page.hasMorePages()) {
-    // fetchNextPage() khi client cần và overall deadline còn.
+    // fetchNextPage() when client needs more and overall deadline remains.
 }
 ```
 
-`setPageSize(100)` **không** là “query chỉ đọc 100 hàng”; mỗi lần fetch thêm tạo công việc và độ trễ. `get(700 ms)` ở Java chỉ giới hạn thời gian đợi một completion của phía caller, **không** chứng minh server dừng tính toán.
+`setPageSize(100)` **does not** mean "the query reads only 100 rows"; every additional fetch adds work and latency. `get(700 ms)` in Java only bounds how long the caller waits for completion; **it does not prove the server stopped computing**.
 
-Paging state phải được dùng đúng cùng query, schema/tenant và cơ chế driver; không để client tự sửa trạng thái hoặc dùng token từ tenant khác. Phân trang xuyên các lần ghi/xóa **không** tạo snapshot bất biến.
+Paging state must be used with the exact same query, schema/tenant, and driver mechanism; never let clients tamper with state or reuse tokens across tenants. Paging across concurrent writes/deletes **does not** form an immutable snapshot.
 
-## 15. Batch, multi-partition và dữ liệu xuyên nhiều kho
+## 15. Batches, Multi-Partition Operations, and Cross-Store Data
 
-Cassandra hỗ trợ `BEGIN BATCH ... APPLY BATCH` cùng các dạng logged/unlogged batch, nhưng không có nghĩa một batch **trở thành transaction SQL với isolation đầy đủ** hoặc transaction xuyên MongoDB, Redis, Cassandra và Neo4j.
+Cassandra supports `BEGIN BATCH ... APPLY BATCH` with logged/unlogged variants, yet a batch **does not become an isolated SQL transaction** or a transaction spanning MongoDB, Redis, Cassandra, and Neo4j.
 
-- **Cùng partition:** nhóm mutation có thể hợp lý, nhưng vẫn xét kích thước, consistency, timeout.
-- **Logged batch nhiều partition:** có cơ chế bảo đảm atomicity của các mutation trong phạm vi được hỗ trợ và chi phí batchlog; **không** cung cấp isolation như một transaction RDBMS.
-- **Unlogged batch nhiều partition:** không dùng làm công cụ tăng tốc cho mọi thao tác; có thể tăng coordinator fan-out.
-- **Counter batch:** mutation tăng vẫn không idempotent khi phát lại.
-- **Timeout batch:** kết quả tại client chưa rõ, không thể coi mọi mutation đã rollback.
+- **Same partition:** grouping mutations can be reasonable, while still evaluating size, consistency, and timeouts.
+- **Multi-partition logged batch:** provides atomicity guarantees for mutations within supported scope with batchlog overhead; **does not** provide RDBMS-like transaction isolation.
+- **Multi-partition unlogged batch:** do not use as a general speedup tool; it can worsen coordinator fan-out.
+- **Counter batch:** increment mutations remain non-idempotent on replay.
+- **Timed-out batch:** client outcome is unknown; you cannot assume all mutations rolled back.
 
-Nếu cập nhật tiến độ ở một nguồn chuẩn rồi chiếu sang Redis cache, Cassandra activity feed và Neo4j graph, nên dùng **outbox bền vững + event ID + version**, consumer có replay/dedup/đối soát. `setIdempotent(true)` trong Cassandra driver không làm toàn workflow xuyên kho trở nên exactly-once.
+When updating progress in an authoritative source and projecting to Redis cache, Cassandra activity feed, and Neo4j graph, use a **durable outbox + event ID + version**, with replay/dedup/reconciling consumers. `setIdempotent(true)` in the Cassandra driver never makes an entire cross-store workflow exactly-once.
 
+## 16. Incident Matrix: Slow Replicas, Timeouts, and Unknown LWT Outcomes
 
-## 16. Ma trận sự cố: replica chậm, timeout và LWT chưa rõ kết quả
+When designing CL and retries, trace **concrete failure histories** instead of merely asking "which consistency level is best?".
 
-Khi thiết kế CL và retry, hãy thử suy luận **một lịch sự cố cụ thể** thay vì chỉ hỏi “mức nhất quán nào tốt nhất?”.
-
-| Sự cố | CL / đặc tính | Java có thể quan sát | Điều không nên suy ra |
+| Incident | CL / Property | Observable in Java | What Not to Infer |
 | --- | --- | --- | --- |
-| Một replica dc1 chậm, hai replica khác khỏe | RF=3, `LOCAL_QUORUM` | Có thể nhận phản hồi từ hai replica, request thành công | Replica thứ ba chắc chắn đã bắt kịp |
-| Hai replica dc1 không thể liên hệ | RF=3, `LOCAL_QUORUM` | `Unavailable` hoặc timeout | Phải tự giảm thành `LOCAL_ONE` để thành công |
-| Một số replica ghi thành công nhưng ACK không đủ | Ghi CL cao hơn số ACK nhận được | `WriteTimeoutException` | **Mọi replica đã rollback** |
-| Ghi ở dc1, đọc ngay ở dc2 | Write `LOCAL_QUORUM` dc1, read `LOCAL_ONE` dc2 | Có thể thấy trạng thái cũ | Write tại dc1 đã thất bại |
-| LWT áp dụng rồi mất reply | `LOCAL_SERIAL` + ordinary CL | Driver timeout; retry thấy `[applied]=false` | Lần đầu chưa từng chạy |
-| Counter ghi rồi timeout | `total = total + 1`, non-idempotent | Không có ACK rõ | Gửi lại không gây cộng đôi |
-| SELECT thuần trả timeout | `setIdempotent(true)` | Exception, có thể retry theo policy | Retry luôn an toàn về **tải** trên cluster |
-| Speculative SELECT đến node khác | Read idempotent + speculative policy | Latency có thể cải thiện | Speculative attempt không tiêu thêm tài nguyên |
-| Đọc partition có nhiều tombstone | Đã đủ partition key | p99/read timeout vẫn tăng | Chỉ cần đổi CL, không cần sửa model/TTL |
-| Một node từ chối câu query sai | CQL invalid | `InvalidQueryException` | Retry sẽ làm schema tự đúng |
-| Consumer áp event version 7 sau version 8 | Write snapshot vào read model | Có nguy cơ ghi lùi | Cassandra tự hiểu thứ tự version nghiệp vụ |
+| One `dc1` replica slow, two healthy | RF=3, `LOCAL_QUORUM` | Receives responses from two replicas, succeeds | Third replica has definitely caught up |
+| Two `dc1` replicas unreachable | RF=3, `LOCAL_QUORUM` | `Unavailable` or timeout | Should automatically downgrade to `LOCAL_ONE` to succeed |
+| Some replicas write yet ACKs fall short | Write CL higher than ACKs received | `WriteTimeoutException` | **All replicas rolled back** |
+| Write in `dc1`, immediate read in `dc2` | Write `LOCAL_QUORUM` `dc1`, read `LOCAL_ONE` `dc2` | May observe stale state | Write in `dc1` failed |
+| LWT applies then reply drops | `LOCAL_SERIAL` + ordinary CL | Driver timeout; retry sees `[applied]=false` | First attempt never ran |
+| Counter writes then times out | `total = total + 1`, non-idempotent | No clear ACK | Resending won't double-count |
+| Pure SELECT times out | `setIdempotent(true)` | Exception; retryable per policy | Retrying is always safe for **cluster load** |
+| Speculative SELECT hits another node | Idempotent read + speculative policy | Latency may improve | Speculative attempt uses zero extra resources |
+| Reading partition with many tombstones | Full partition key supplied | p99/read timeouts still climb | Only changing CL fixes it without fixing model/TTL |
+| Node rejects invalid query | Invalid CQL | `InvalidQueryException` | Retrying will fix the schema |
+| Consumer applies v7 event after v8 | Writing snapshot to read model | Risk of regressing state | Cassandra understands business version order automatically |
 
-**Hướng giải quyết:** tách lỗi thiếu quorum, lỗi timeout chờ, kết quả điều kiện và xung đột nghiệp vụ; mỗi loại có phản ứng riêng. Khi write có kết quả chưa rõ, ưu tiên **đối soát bằng khóa ổn định, operation ID và trạng thái có version**, không gửi lại các mutation có tác dụng lặp.
+**Resolution approach:** separate quorum unavailability, wait timeouts, conditional results, and business conflicts; each demands its own handler. On unknown write outcomes, **reconcile using stable keys, operation IDs, and versioned state** rather than resending non-idempotent mutations.
 
-### 16.1. Nhận biết unknown outcome và trạng thái mâu thuẫn
+### 16.1. Recognizing Unknown Outcomes and Conflicting States
 
-Ví dụ đường ghi:
+Example write path:
 
 ```text
 POST /progress/complete
   operationId=op-900, expectedVersion=7
       |
       v
-Cassandra LWT -> coordinator áp dụng thay đổi lên version=8
+Cassandra LWT -> coordinator applies change to version=8
       |
-      X  response bị mất, Java timeout
+      X  response lost, Java times out
       |
-Java không biết chắc lệnh đã áp dụng.
+Java cannot tell for sure whether the command applied.
 ```
 
-Một chính sách xử lý có thể là:
+A sound handling policy:
 
-1. Giữ nguyên `operationId=op-900`, không sinh ID mới khi retry.
-2. Ghi nhận kết quả `UNKNOWN_OUTCOME`, thay vì trả `NOT_FOUND` hoặc “không áp dụng” chắc chắn.
-3. Đọc lại từ nguồn có độ mới phù hợp; kiểm tra `state`, `version` và dấu `operationId` đã lưu trong cùng mutation nếu schema hỗ trợ.
-4. Nếu đúng ý định và đúng operation ID, trả kết quả đã thực hiện; nếu là tác giả khác thì trả conflict hoặc cho workflow reconcile.
-5. Nếu còn mơ hồ hoặc nguồn đang không phục vụ, giữ trạng thái cần kiểm tra tiếp, không tạo mutation nguy hiểm.
+1. Keep `operationId=op-900` unchanged; never mint a new ID on retry.
+2. Record `UNKNOWN_OUTCOME`, rather than returning `NOT_FOUND` or claiming "definitely not applied".
+3. Read back from a source with suitable freshness; verify `state`, `version`, and the stored `operationId` from the same mutation if schema supports it.
+4. If intent and operation ID match, return the already-completed result; if another actor won, return conflict or hand off to reconciliation.
+5. If still ambiguous or the store is unavailable, keep a pending-inspection state rather than issuing risky mutations.
 
-Một lượt đọc lại **chỉ có `state=COMPLETED`** chưa đủ để chứng minh đây là thao tác của caller: một client khác cũng có thể đã đặt state như vậy. Nếu nghiệp vụ yêu cầu idempotency xuyên HTTP retry, cần chứng cứ tác giả/operation/payload hash.
+Reading back **only `state=COMPLETED`** is insufficient to prove it was this caller's operation: another client could have set that state too. Cross-HTTP-retry idempotency requires actor/operation/payload-hash proof.
 
-## 17. Observability: theo dõi CL, retry và chi phí thực thay vì chỉ request 5xx
+## 17. Observability: Track CL, Retries, and True Cost Beyond 5xx Counts
 
-Các chỉ số cần được tách theo **datastore, operation, CL và DC**, nhưng tránh thêm nhãn high-cardinality `userId` hoặc `eventId` trực tiếp vào metrics.
+Break down metrics by **datastore, operation, CL, and DC**, avoiding high-cardinality labels like `userId` or `eventId`.
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| `requestLatency p50/p95/p99` theo operation/CL | LWT có chậm hơn read không; vấn đề tập trung DC nào? |
-| `ReadTimeoutException` / `WriteTimeoutException` | Request nào không đạt mức phản hồi trong hạn? |
-| `UnavailableException` | Có thiếu replica sống hoặc sai RF/CL? |
-| `DriverTimeoutException` / pool wait | Driver/client chậm vì network, queue hay server? |
-| `retries` và `retryBudgetExhausted` | Số request thực tế có bị nhân lên do nhiều tầng retry? |
-| `speculativeExecutions` | Có gửi thêm read attempts, có giảm p99 hay tăng overload? |
-| `LWT applied=false rate`, `LWT latency` | Có contention/version conflict cao? |
-| `unknownWriteOutcomes` / `reconciliationCompleted` | Có bao nhiêu write chưa xác định, đã giải quyết được chưa? |
-| `inFlight`, `queueDepth`, `poolAcquireWait` | Bulkhead/driver queue có đang đầy? |
-| `tombstonesScanned` / compaction backlog | Read timeout có do dữ liệu TTL/xóa tích tụ? |
-| `pagesFetchedPerRequest` / `fullRequestDuration` | API duyệt nhiều page hơn ngân sách dự kiến? |
-| `sourceCheckpoint` / read model lag | Cassandra projection có mới bằng nguồn chuẩn không? |
+| `requestLatency p50/p95/p99` by operation/CL | Is LWT slower than reads; which DC concentrates issues? |
+| `ReadTimeoutException` / `WriteTimeoutException` | Which requests missed response thresholds within deadline? |
+| `UnavailableException` | Are live replicas missing or RF/CL mismatched? |
+| `DriverTimeoutException` / pool wait | Is driver/client slow due to network, queue, or server? |
+| `retries` and `retryBudgetExhausted` | Are multiple retry layers multiplying real request counts? |
+| `speculativeExecutions` | Are extra read attempts cutting p99 or fueling overload? |
+| `LWT applied=false rate`, `LWT latency` | Is contention/version conflict high? |
+| `unknownWriteOutcomes` / `reconciliationCompleted` | How many writes had unknown outcomes, and were they resolved? |
+| `inFlight`, `queueDepth`, `poolAcquireWait` | Are bulkheads/driver queues filling up? |
+| `tombstonesScanned` / compaction backlog | Are read timeouts caused by accumulating TTL/deleted data? |
+| `pagesFetchedPerRequest` / `fullRequestDuration` | Are APIs fetching more pages than budgeted? |
+| `sourceCheckpoint` / read model lag | Is the Cassandra projection caught up with the authoritative source? |
 
-### 17.1. Không sửa mọi triệu chứng bằng cách tăng timeout
+### 17.1. Never Treat Raising Timeouts as a Universal Fix
 
-Nếu p99 đọc tăng vì một partition quá lớn, tăng timeout có thể làm request giữ connection/thread lâu hơn và tích tụ in-flight, khiến hệ tệ thêm. Nếu timeout tăng khi một replica chết, điều tra topology, retry policy và CL. Nếu LWT thường `[applied]=false` do nhiều writers tranh cùng khóa, cần điều chỉnh cách phân vùng quyền ghi hoặc quy tắc version, không chỉ đổi timeout.
+If read p99 rises due to an oversized partition, increasing timeouts holds connections/threads longer and accumulates in-flight load, worsening degradation. If timeouts spike when a replica dies, investigate topology, retry policies, and CL. If LWTs frequently return `[applied]=false` under multi-writer contention, fix write partitioning or versioning rules rather than just bumping timeouts.
 
-Một chu kỳ vận hành hợp lý:
+A sound operational loop:
 
-1. Đo latency và lỗi riêng cho **read, snapshot write, counter, LWT**.
-2. Xác định HTTP deadline và phần thời gian dự phòng mapping/response.
-3. Chọn timeout statement sao cho còn chỗ cho queue và retry **khi có thể retry**.
-4. Giới hạn in-flight và queue; tránh lệnh kéo dài đẩy sập pool Java.
-5. Chỉ bật speculative execution ở những read idempotent có bằng chứng lợi ích.
-6. Test trong lúc mất replica, read model lag và hot partition.
-7. Đặt cảnh báo về unknown outcomes và tỷ lệ thành công của đối soát.
+1. Measure latency and errors separately for **reads, snapshot writes, counters, and LWTs**.
+2. Define HTTP deadlines and reserve headroom for mapping/responses.
+3. Size statement timeouts leaving room for queues and retries **when retryable**.
+4. Cap in-flight counts and queues; stop slow commands from exhausting Java pools.
+5. Enable speculative execution only on idempotent reads with measured benefit.
+6. Test under replica loss, read-model lag, and hot partitions.
+7. Alert on unknown outcomes and reconciliation success rates.
 
-### 17.2. Ghi log có correlation ID nhưng không lộ dữ liệu
+### 17.2. Log with Correlation IDs Without Leaking Data
 
-Nên log `requestId` hoặc `operationId` theo cơ chế được kiểm soát, loại operation, CL, thời hạn và loại exception. Không log raw credentials, token, thông tin cá nhân, CQL được điền đủ tham số nhạy cảm hoặc nguyên văn toàn bộ lỗi driver ra client.
+Log `requestId` or `operationId` under controlled policies, along with operation kind, CL, deadline, and exception class. Never log raw credentials, tokens, PII, CQL populated with sensitive parameters, or full raw driver errors to clients.
 
-## 18. Kiểm thử tích hợp và fault injection trên Cassandra thật
+## 18. Integration Testing and Fault Injection on Real Cassandra
 
-Mock throw exception giúp kiểm thử nhánh `catch`, nhưng không chứng minh khi timeout Cassandra đã áp dụng bao nhiêu replica hoặc một DC đã đồng bộ tới đâu. Nên có môi trường lab riêng với RF, phiên bản, topology và khối lượng dữ liệu tương ứng.
+Mocking thrown exceptions tests `catch` branches, yet fails to prove how many replicas Cassandra updated before timing out or how far another DC replicated. Maintain a dedicated lab environment matching RF, versions, topology, and data volume.
 
-| Kịch bản | Thiết lập kiểm thử | Kỳ vọng |
+| Scenario | Test Setup | Expected Result |
 | --- | --- | --- |
-| RF=3, mất một replica | Dừng một replica trong lab | `LOCAL_QUORUM` vẫn có thể đáp ứng nếu hai replica còn khỏe |
-| RF=3, mất hai replica | Cô lập hai replica | `LOCAL_QUORUM` không đạt; không fallback yếu hơn khi không được phép |
-| Cross-DC replication lag | Ghi local, đọc từ DC khác khi dữ liệu chưa theo kịp | Không tuyên bố read-your-writes xuyên DC nếu chưa có bảo đảm |
-| Counter bị gửi hai lần | Replay cùng event ID | Phơi bày nguy cơ double increment; policy có dedupe/reconcile |
-| LWT áp dụng rồi mất response | Gây mất ACK có kiểm soát | Retry có thể `[applied]=false`, service đối soát đúng |
-| Một writer cũ retry sau writer mới | Cố định thứ tự hai thay đổi | Không ghi lùi trạng thái nghiệp vụ |
-| SELECT có speculative execution | Bật ở scope giới hạn | Đo thêm attempt, tải và cải thiện/thoái hóa p99 |
-| Query nhiều page | Partition lớn có nhiều kết quả | Overall deadline và số page tối đa thực sự được áp dụng |
-| Tombstones nhiều do TTL | Tạo/xóa nhiều row trong partition lab | Phân biệt read amplification với lỗi CL |
-| Hot partition | Dồn một tỷ lệ lớn QPS lên cùng partition key | Giới hạn tải, cảnh báo p99, không để cạn pool |
-| Read model và source lệch version | Event v8 rồi v7 đến trễ | Consumer từ chối áp version cũ |
-| Network timeout sau mutation | Chặn response giữa coordinator và Java | Không báo thất bại chắc chắn; có trạng thái unknown outcome |
+| RF=3, one replica down | Stop one replica in lab | `LOCAL_QUORUM` can still succeed with two healthy replicas |
+| RF=3, two replicas down | Isolate two replicas | `LOCAL_QUORUM` fails; never falls back silently when disallowed |
+| Cross-DC replication lag | Write locally, read from another DC before catch-up | Never claim cross-DC read-your-writes without guarantees |
+| Counter sent twice | Replay same event ID | Exposes double-increment risk; policy enforces dedupe/reconcile |
+| LWT applies then response drops | Controlled ACK drop | Retry may see `[applied]=false`; service reconciles properly |
+| Stale writer retries after newer writer | Fix ordering of two changes | Does not regress business state |
+| SELECT with speculative execution | Enable in scoped test | Measure extra attempts, load, and p99 improvement/regression |
+| Multi-page query | Large partition with many results | Overall deadline and max pages strictly enforced |
+| Heavy tombstones from TTL | Create/delete many rows in lab partition | Distinguish read amplification from CL errors |
+| Hot partition | Concentrate high QPS on one partition key | Load bounded, p99 alerted, pool not exhausted |
+| Read model vs. source version skew | Event v8 followed by late v7 | Consumer rejects applying stale version |
+| Network timeout after mutation | Drop response between coordinator and Java | Does not report definite failure; enters unknown-outcome state |
 
-**Không chạy fault injection trên production** để kiểm chứng bài học. Những test có mất ACK cần ghi rõ thời điểm, replica nào đã nhận mutation, phản hồi coordinator và nội dung đối soát. Một lần chạy không thấy dữ liệu mất **không chứng minh** mọi timeout đều an toàn.
+**Never run fault injection in production** to verify lesson concepts. ACK-drop tests must record exact timing, which replicas received the mutation, coordinator responses, and reconciliation details. A single run showing no data loss **does not prove** all timeouts are safe.
 
-### 18.1. Test logic version chỉ là một nửa bài toán
+### 18.1. Testing Version Logic Is Only Half the Problem
 
 ```java
 record ProgressEvent(
@@ -713,82 +712,82 @@ static boolean shouldApply(long currentVersion, ProgressEvent incoming) {
     return incoming.version() > currentVersion;
 }
 
-// Minh họa điều kiện version tăng đơn điệu:
+// Illustrating strictly increasing version condition:
 assert shouldApply(7, new ProgressEvent("e900", 8, "COMPLETED"));
 assert !shouldApply(8, new ProgressEvent("e899", 7, "IN_PROGRESS"));
 ```
 
-Đây là kiểm tra logic Java, **chưa bảo đảm atomicity của đọc–sửa–ghi trong Cassandra** khi nhiều worker cùng cập nhật. Nếu cần tránh hai writer cùng đọc version 7 rồi ghi đè nhau, phải dùng LWT, một single-writer per key, hoặc cơ chế quyền sở hữu/phiên bản được thiết kế đầy đủ.
+This checks Java logic, **not read–modify–write atomicity in Cassandra** when multiple workers update concurrently. Preventing two writers from reading version 7 and overwriting each other requires LWT, a single-writer-per-key pattern, or a fully designed ownership/versioning mechanism.
 
-## 19. Bài tập: API tiến độ, bộ đếm và hoạt động mới nhất
+## 19. Exercise: Progress API, Counters, and Latest Activity
 
-Một hệ thống học tập có Cassandra RF=3 tại `dc1`, Redis cache cho dashboard, MongoDB lưu hồ sơ/outbox ở một luồng khác và Neo4j hỗ trợ gợi ý. Các use case:
+A learning platform has Cassandra RF=3 in `dc1`, Redis caching dashboards, MongoDB storing profiles/outbox in another flow, and Neo4j powering recommendations. Use cases:
 
-- `GET /tenants/t1/users/u42/courses/c17/lessons/l03`: đọc state/version.
-- `POST /tenants/t1/users/u42/courses/c17/lessons/l03/complete`: đổi sang COMPLETED khi expectedVersion=7.
-- `POST /courses/c17/completions/counter`: nhận event ID và cộng một lượt hoàn thành.
-- `GET /users/u42/activity?month=2026-11`: đọc 20 event mới nhất trong partition tháng.
+- `GET /tenants/t1/users/u42/courses/c17/lessons/l03`: read state/version.
+- `POST /tenants/t1/users/u42/courses/c17/lessons/l03/complete`: transition to COMPLETED when expectedVersion=7.
+- `POST /courses/c17/completions/counter`: accept an event ID and increment completions by one.
+- `GET /users/u42/activity?month=2026-11`: read the 20 latest events in the monthly partition.
 
-Một sự cố xảy ra: LWT complete **có thể đã áp dụng** nhưng Java timeout, người dùng bấm lại; counter được consumer phát lại hai lần; dashboard đọc từ replica ở DC khác hiển thị version cũ.
+An incident happens: an LWT completion **may have applied** yet Java timed out and the user clicked again; the counter was replayed twice by a consumer; and a dashboard reading from another DC's replica displayed an older version.
 
-### 19.1. Câu hỏi thực hành
+### 19.1. Practice Questions
 
-1. Với RF=3, vì sao `LOCAL_QUORUM` cần 2 replica tại dc1? Một replica chết thì điều gì có thể xảy ra?
-2. Phân biệt ordinary CL `LOCAL_QUORUM` với serial CL `LOCAL_SERIAL` trong một `IF version=?`.
-3. Viết `PreparedStatement` cho SELECT theo full primary key; đặt timeout và idempotency phù hợp.
-4. Vì sao không đánh dấu `counter increment` là idempotent chỉ vì consumer có thể nhận duplicate message?
-5. Khi timeout sau write, tại sao “gửi lại vì chắc chắn chưa ghi” là kết luận sai?
-6. Khi retry LWT nhận `[applied]=false`, làm sao phân biệt thao tác của chính request trước với writer khác?
-7. Nếu writer B đặt `REVIEWED` rồi writer A retry `COMPLETED` với timestamp mới, trạng thái có thể bị thay đổi thế nào?
-8. Với HTTP deadline 1 giây, hai lượt thử mỗi lượt 800 ms có phù hợp không?
-9. Khi nào `LOCAL_ONE` chấp nhận được, khi nào hạ từ `LOCAL_QUORUM` là thay đổi tính đúng đắn?
-10. Có nên bật speculative execution cho SELECT? Vì sao không bật tùy ý cho counter?
-11. `setPageSize(20)` có tự bảo đảm chỉ đọc 20 hàng toàn API và chỉ chờ một lần không?
-12. Khi Cassandra read model trễ sau MongoDB outbox, version/checkpoint nào giúp nhận diện stale data?
-13. Đặt fault injection nào để kiểm tra lost ACK, mất replica, hot partition và LWT contention?
-14. Tạo bảng policy theo operation ghi rõ CL, timeout, idempotency, retry và đường đối soát.
+1. With RF=3, why does `LOCAL_QUORUM` require 2 replicas in `dc1`? What happens if one replica dies?
+2. Distinguish ordinary CL `LOCAL_QUORUM` from serial CL `LOCAL_SERIAL` in an `IF version=?`.
+3. Write a `PreparedStatement` for SELECT by full primary key; set suitable timeout and idempotency.
+4. Why should `counter increment` not be marked idempotent merely because consumers can receive duplicate messages?
+5. On a post-write timeout, why is concluding "retry because it definitely did not write" wrong?
+6. When an LWT retry gets `[applied]=false`, how do you distinguish your own prior request from another writer?
+7. If writer B sets `REVIEWED` and then writer A retries `COMPLETED` with a newer timestamp, how can state change?
+8. Given a 1-second HTTP deadline, are two attempts of 800 ms each appropriate?
+9. When is `LOCAL_ONE` acceptable, and when does dropping from `LOCAL_QUORUM` break correctness?
+10. Should speculative execution be enabled for SELECT? Why not enable it arbitrarily for counters?
+11. Does `setPageSize(20)` guarantee reading at most 20 rows across the whole API and waiting only once?
+12. When Cassandra's read model lags behind the MongoDB outbox, which version/checkpoint reveals stale data?
+13. What fault injection tests validate lost ACKs, replica loss, hot partitions, and LWT contention?
+14. Build an operation policy table specifying CL, timeout, idempotency, retries, and reconciliation path.
 
-### 19.2. Gợi ý đối chiếu
+### 19.2. Reference Guidance
 
-- Dùng **full partition key** và `PreparedStatement` cho point read. Đọc thuần thường `setIdempotent(true)`; write phải phân tích timestamps, TTL và cạnh tranh.
-- `LOCAL_QUORUM` RF=3 yêu cầu hai replica tại DC cục bộ. CL cao hơn có thể giảm cửa sổ đọc cũ nhưng giảm availability khi replica lỗi.
-- LWT cần serial CL cho pha đồng thuận; `[applied]` là kết quả điều kiện, timeout là unknown outcome.
-- Counter có nguy cơ cộng đôi khi retry; event ID ổn định và nguồn chuẩn/replay là cách xử lý ở cấp nghiệp vụ.
-- Retry phải nằm trong **overall deadline**, tránh driver + gateway + consumer cùng khuếch đại attempts.
-- Dùng version và `operationId` để đối soát; không lấy sự tồn tại của `state=COMPLETED` làm chứng cứ duy nhất.
-- Tách metric của Cassandra read model khỏi Redis cache lag và luồng MongoDB outbox; không đồng nhất một ACK của Cassandra với transaction đa kho.
+- Use **full partition keys** and `PreparedStatement` for point reads. Pure reads usually use `setIdempotent(true)`; writes must evaluate timestamps, TTLs, and concurrency.
+- `LOCAL_QUORUM` with RF=3 requires two replicas in the local DC. Higher CL can shrink stale-read windows at the cost of availability during replica failures.
+- LWT needs serial CL for consensus; `[applied]` is a conditional outcome, whereas timeout is an unknown outcome.
+- Counters risk double-counting on retries; stable event IDs and authoritative sources/replay handle exactness at the business layer.
+- Retries must fit inside the **overall deadline**, avoiding driver + gateway + consumer stacking attempts.
+- Use versions and `operationId` to reconcile; never treat `state=COMPLETED` alone as sole proof.
+- Separate Cassandra read-model metrics from Redis cache lag and MongoDB outbox flows; never equate a Cassandra ACK with a cross-store transaction.
 
-## 20. Checklist trước khi phát hành
+## 20. Pre-Release Checklist
 
-1. **Intent:** thao tác là read, snapshot write, counter, LWT hay batch? Side effect nếu gửi lại là gì?
-2. **Partition:** truy vấn có full partition key và clustering phù hợp, tránh `ALLOW FILTERING` không kiểm soát?
-3. **Replication:** RF, DC cục bộ, topology và replica health đã được xác nhận?
-4. **CL:** chính sách `LOCAL_ONE`/`LOCAL_QUORUM`/khác có ghi theo operation và freshness SLO?
-5. **Serial CL:** LWT dùng `SERIAL`/`LOCAL_SERIAL` theo đúng scope và yêu cầu?
-6. **Timeout:** driver timeout, coordinator read/write timeout và HTTP deadline có được phân biệt?
-7. **Idempotency:** đã xét timestamp, TTL, DELETE, counter, CAS và mutation có side effect ngoài DB?
-8. **Retry:** driver, service, gateway và consumer có retry budget tổng, backoff/jitter?
-9. **Speculation:** chỉ bật cho thao tác đã chứng minh an toàn; có metrics tải phát sinh?
-10. **Unknown outcome:** sau write timeout có `operationId` và cách đối soát đủ mới?
-11. **Result:** đã phân biệt SELECT 0 row, LWT `[applied]=false` và driver exception?
-12. **Paging:** page size, max rows, overall deadline và paging-state tenant binding có rõ?
-13. **Availability:** có chính sách degraded/fallback được phê duyệt, không hạ CL âm thầm?
-14. **Data lifecycle:** TTL, tombstone, compaction, repair và event replay ảnh hưởng freshness thế nào?
-15. **Observability:** p95/p99, retry, speculation, unavailable, unknown writes, LWT conflict và lag có được đo?
-16. **Testing:** đã test RF thật, mất replica, mất ACK, cạnh tranh phiên bản và duplicate events?
-17. **Security:** tenant lấy từ auth context, query bound parameters, log không lộ bí mật?
-18. **Multi-store:** có phân biệt Cassandra commit với cập nhật Redis/MongoDB/Neo4j không?
+1. **Intent:** is the operation a read, snapshot write, counter, LWT, or batch? What happens if replayed?
+2. **Partition:** does the query bind the full partition key and proper clustering, avoiding uncontrolled `ALLOW FILTERING`?
+3. **Replication:** are RF, local DC, topology, and replica health verified?
+4. **CL:** is `LOCAL_ONE`/`LOCAL_QUORUM`/etc. documented per operation and freshness SLO?
+5. **Serial CL:** do LWTs use `SERIAL`/`LOCAL_SERIAL` matching scope and requirements?
+6. **Timeouts:** are driver timeout, coordinator read/write timeout, and HTTP deadline distinguished?
+7. **Idempotency:** have timestamps, TTLs, DELETEs, counters, CAS, and external side effects been evaluated?
+8. **Retries:** do driver, service, gateway, and consumers share a total retry budget with backoff/jitter?
+9. **Speculation:** enabled only for operations proven safe, with extra-load metrics?
+10. **Unknown outcomes:** after a write timeout, are `operationId` and a sufficiently fresh reconciliation path in place?
+11. **Results:** are 0-row SELECT, LWT `[applied]=false`, and driver exceptions kept distinct?
+12. **Paging:** are page size, max rows, overall deadline, and tenant-bound paging state clear?
+13. **Availability:** is there an approved degraded/fallback policy without silent CL downgrades?
+14. **Data lifecycle:** how do TTLs, tombstones, compaction, repair, and event replay affect freshness?
+15. **Observability:** are p95/p99, retries, speculation, unavailable, unknown writes, LWT conflicts, and lag measured?
+16. **Testing:** tested with real RF, replica loss, lost ACKs, version races, and duplicate events?
+17. **Security:** is tenant derived from auth context, queries parameterized, and secrets kept out of logs?
+18. **Multi-store:** are Cassandra commits clearly separated from Redis/MongoDB/Neo4j updates?
 
-## 21. Kết luận
+## 21. Conclusion
 
-**Consistency level, timeout và idempotency là ba lớp bảo vệ bổ trợ, không thể hoán đổi.** Mức nhất quán định nghĩa yêu cầu phản hồi replica; timeout cho biết client/coordinator đã chờ bao lâu; idempotency trả lời liệu gửi lại cùng thao tác có gây hiệu ứng nghiệp vụ lặp hay không. Một `WriteTimeoutException` **không chứng minh** mutation đã rollback; một `LOCAL_QUORUM` read không thay thế thiết kế partition đúng; một `setIdempotent(true)` không biến phép tăng counter thành chính xác khi replay.
+**Consistency level, timeout, and idempotency are three complementary protection layers, never interchangeable.** Consistency level defines replica acknowledgment requirements; timeout defines how long client/coordinator waits; idempotency answers whether replaying the operation causes duplicate business effects. A `WriteTimeoutException` **does not prove** a mutation rolled back; a `LOCAL_QUORUM` read does not replace proper partition design; `setIdempotent(true)` does not make counter increments exact under replay.
 
-Trong ứng dụng Java, hãy **gắn chính sách riêng cho mỗi thao tác Cassandra**: `SELECT` thuần thường có thể retry; snapshot write phải xét timestamps/TTL/version; counter không được retry mù; LWT cần serial consistency và đối soát khi timeout. Khi tích hợp MongoDB, Redis và Neo4j, chính sách CL của Cassandra vẫn không tạo transaction xuyên nhiều datastore. Muốn giữ kết quả nghiệp vụ đúng trong sự cố, cần định danh sự kiện/operation ổn định, nguồn chuẩn, mô hình retry có ngân sách và quá trình khôi phục/đối soát có thể kiểm tra.
+In Java applications, **assign policies per Cassandra operation**: pure `SELECT`s can usually retry; snapshot writes must evaluate timestamps/TTLs/versions; counters must not retry blindly; LWTs need serial consistency and reconciliation on timeouts. When integrating MongoDB, Redis, and Neo4j, Cassandra CL policies still do not create cross-datastore transactions. Keeping business outcomes correct during failures requires stable event/operation IDs, authoritative sources, budgeted retry models, and testable recovery/reconciliation paths.
 
-### Tài liệu tham khảo định hướng
+### Reference Documentation
 
-- Apache Cassandra — Tài liệu chính thức về replication, consistency, data modeling và CQL: https://cassandra.apache.org/doc/latest/
-- Apache Cassandra — CQL reference (conditional mutations và các mức consistency): https://cassandra.apache.org/doc/latest/cassandra/developing/cql/
-- Apache Cassandra Java Driver — Tài liệu các phiên bản do Apache duy trì: https://apache.github.io/cassandra-java-driver/
-- Java Driver 4.17 (namespace `com.datastax.oss.driver.api`): https://docs.datastax.com/en/developer/java-driver/4.17/
-- Apache Cassandra — Tài liệu vận hành, repair và quan sát: https://cassandra.apache.org/doc/latest/cassandra/managing/
+- Apache Cassandra — Official documentation on replication, consistency, data modeling, and CQL: https://cassandra.apache.org/doc/latest/
+- Apache Cassandra — CQL reference (conditional mutations and consistency levels): https://cassandra.apache.org/doc/latest/cassandra/developing/cql/
+- Apache Cassandra Java Driver — Versioned docs maintained by Apache: https://apache.github.io/cassandra-java-driver/
+- Java Driver 4.17 (`com.datastax.oss.driver.api` namespace): https://docs.datastax.com/en/developer/java-driver/4.17/
+- Apache Cassandra — Operations, repair, and observability docs: https://cassandra.apache.org/doc/latest/cassandra/managing/

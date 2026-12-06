@@ -1,17 +1,17 @@
-# Phân biệt MissingNode và NullNode
+# Distinguishing MissingNode and NullNode
 
-Khi làm việc với Jackson Tree Model, hai trạng thái rất dễ bị nhầm là **MissingNode** và **NullNode**. Cả hai đều không chứa một giá trị nghiệp vụ thông thường, nhưng ý nghĩa hoàn toàn khác nhau:
+When working with the Jackson Tree Model, two states that are easily confused are **MissingNode** and **NullNode**. Neither contains a normal business value, yet their meanings are completely different:
 
-- **MissingNode** biểu diễn một vị trí không tồn tại trong cây JSON. Nó thường được trả về khi truy cập một property hoặc array index không có bằng path() hoặc at().
-- **NullNode** biểu diễn giá trị JSON null thực sự. Nó xuất hiện khi payload có field với giá trị null hoặc có phần tử null trong array.
+- **MissingNode** represents a location that does not exist in the JSON tree. It is typically returned when accessing a non-existent property or array index with path() or at().
+- **NullNode** represents an actual JSON null value. It appears when the payload contains a field with value null or a null element in an array.
 
-Phân biệt hai node này rất quan trọng khi xử lý request PATCH, kiểm tra field bắt buộc, đọc webhook có cấu trúc thay đổi hoặc cần giữ nguyên sự khác biệt giữa "không gửi thuộc tính" và "gửi thuộc tính với null".
+Distinguishing these two nodes is critical when handling PATCH requests, validating required fields, reading webhooks with varying schemas, or needing to preserve the difference between "property not sent" and "property sent with null".
 
-Quy tắc cần nhớ: **MissingNode là dấu hiệu không tìm thấy vị trí; NullNode là một giá trị có mặt trong JSON nhưng giá trị của nó là null.** Java null do get() trả về lại là trạng thái thứ ba, biểu diễn việc không tìm thấy node qua API đó.
+Rule to remember: **MissingNode indicates a location was not found; NullNode is a value present in the JSON whose value is null.** Java null returned by get() is yet a third state, representing that the node was not found via that API.
 
-## 1. Ba trạng thái cần phân biệt
+## 1. Three states to distinguish
 
-Giả sử payload:
+Suppose the payload is:
 
 ~~~json
 {
@@ -21,26 +21,26 @@ Giả sử payload:
 }
 ~~~
 
-Có ba tình huống khác nhau khi đọc field:
+There are three different situations when reading a field:
 
-| Input | Kết quả truy cập | Ý nghĩa |
+| Input | Access result | Meaning |
 |---|---|---|
-| Field name có giá trị | TextNode | Property có mặt và có value |
-| Field nickname là null | NullNode | Property có mặt, value là JSON null |
-| Field email không xuất hiện | MissingNode với path(), Java null với get() | Property không tồn tại |
-| Field roles là [] | ArrayNode rỗng | Property có mặt, collection rỗng |
+| Field name has a value | TextNode | Property is present and has a value |
+| Field nickname is null | NullNode | Property is present, value is JSON null |
+| Field email does not appear | MissingNode with path(), Java null with get() | Property does not exist |
+| Field roles is [] | Empty ArrayNode | Property is present, empty collection |
 
-Cần phân biệt cả Java null và hai loại JsonNode:
+You must distinguish both Java null and the two JsonNode kinds:
 
-1. Java null: một tham chiếu Java không trỏ tới đối tượng node.
-2. MissingNode: một node sentinel do Jackson trả về để biểu diễn vị trí không tồn tại.
-3. NullNode: một node thực sự đại diện cho JSON null.
+1. Java null: a Java reference not pointing to a node object.
+2. MissingNode: a sentinel node returned by Jackson to represent a non-existent location.
+3. NullNode: an actual node representing JSON null.
 
-Java null không phải một kiểu JsonNode. MissingNode và NullNode đều là object thuộc cây kiểu JsonNode.
+Java null is not a JsonNode type. MissingNode and NullNode are both objects within the JsonNode type hierarchy.
 
-## 2. NullNode là gì?
+## 2. What is NullNode?
 
-NullNode biểu diễn token JSON null. Khi JSON chứa:
+NullNode represents the JSON null token. When JSON contains:
 
 ~~~json
 {
@@ -48,9 +48,9 @@ NullNode biểu diễn token JSON null. Khi JSON chứa:
 }
 ~~~
 
-Jackson tạo một node null cho property middleName.
+Jackson creates a null node for the middleName property.
 
-Có thể kiểm tra:
+You can check:
 
 ~~~java
 JsonNode root = mapper.readTree("""
@@ -66,43 +66,43 @@ System.out.println(node.isNull()); // true
 System.out.println(node.isMissingNode()); // false
 ~~~
 
-NullNode có mặt trong cây JSON. Nó có thể được tìm thấy khi duyệt object fields, kiểm tra property và xử lý dữ liệu.
+NullNode is present in the JSON tree. It can be found when iterating object fields, checking properties, and processing data.
 
-### 2.1. NullNode không phải Java null
+### 2.1. NullNode is not Java null
 
-Hai biểu thức sau không tương đương:
+The following two expressions are not equivalent:
 
 ~~~java
 node == null
 node.isNull()
 ~~~
 
-- node == null kiểm tra tham chiếu Java có null hay không.
-- node.isNull() kiểm tra node có phải đại diện cho JSON null hay không.
+- node == null checks whether the Java reference is null.
+- node.isNull() checks whether the node represents JSON null.
 
-Nếu dùng get() và field tồn tại với JSON null, node khác Java null nhưng isNull() trả true.
+If you use get() and the field exists with JSON null, node is not Java null, while isNull() returns true.
 
-Nếu dùng path() và field tồn tại với JSON null, kết quả cũng là NullNode.
+If you use path() and the field exists with JSON null, the result is also NullNode.
 
-### 2.2. NullNode có kiểu node riêng
+### 2.2. NullNode has its own node type
 
-Có thể kiểm tra bằng JsonNodeType:
+You can check using JsonNodeType:
 
 ~~~java
 JsonNode node = root.path("middleName");
 
 if (node.getNodeType() == JsonNodeType.NULL) {
-    // JSON property có mặt với giá trị null.
+    // JSON property is present with value null.
 }
 ~~~
 
-Thông thường isNull() dễ đọc hơn. JsonNodeType hữu ích khi code cần phân nhánh theo nhiều loại node.
+Usually isNull() is easier to read. JsonNodeType is useful when code needs to branch across multiple node types.
 
-## 3. MissingNode là gì?
+## 3. What is MissingNode?
 
-MissingNode là node đặc biệt mà Jackson dùng để biểu diễn một vị trí không tìm thấy trong cây. Nó không phải một token JSON có thể xuất hiện trong payload như null.
+MissingNode is a special node Jackson uses to represent a location not found in the tree. It is not a JSON token that can appear in a payload like null.
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode root = mapper.readTree("""
@@ -117,32 +117,32 @@ System.out.println(email.isMissingNode()); // true
 System.out.println(email.isNull()); // false
 ~~~
 
-Property email không có trong JSON. path() trả về MissingNode thay vì Java null.
+The email property is not in the JSON. path() returns MissingNode instead of Java null.
 
-### 3.1. MissingNode thường xuất hiện từ path() và at()
+### 3.1. MissingNode typically comes from path() and at()
 
-Hai thao tác truy cập an toàn thường trả MissingNode khi không tìm thấy:
+Two safe access operations typically return MissingNode when not found:
 
 ~~~java
 JsonNode missingByPath = root.path("email");
 JsonNode missingByPointer = root.at("/profile/email");
 ~~~
 
-Cả hai có thể kiểm tra bằng isMissingNode().
+Both can be checked with isMissingNode().
 
-get() hoạt động khác: khi property không tồn tại, get() trả Java null.
+get() behaves differently: when a property does not exist, get() returns Java null.
 
-### 3.2. MissingNode là sentinel, không phải dữ liệu người gửi
+### 3.2. MissingNode is a sentinel, not sender data
 
-Người gửi JSON không thể gửi một token tên MissingNode. Đây là biểu diễn nội bộ của Jackson để giúp API truy cập cây có thể trả về một JsonNode ngay cả khi vị trí không tồn tại.
+A JSON sender cannot send a token named MissingNode. It is Jackson's internal representation so tree-access APIs can return a JsonNode even when a location does not exist.
 
-Vì vậy, đừng diễn giải MissingNode thành một giá trị JSON mà client đã gửi. Nó chỉ cho biết đường dẫn mà code hỏi không tìm thấy node.
+Therefore, do not interpret MissingNode as a JSON value that the client sent. It simply indicates that the path queried by the code did not find a node.
 
-## 4. get() và path(): nguồn gốc của khác biệt
+## 4. get() and path(): the source of the difference
 
-Sự khác biệt dễ thấy nhất giữa MissingNode và NullNode xuất hiện khi dùng get() và path().
+The most noticeable difference between MissingNode and NullNode appears when using get() and path().
 
-Giả sử JSON:
+Suppose JSON:
 
 ~~~json
 {
@@ -150,7 +150,7 @@ Giả sử JSON:
 }
 ~~~
 
-Truy cập:
+Access:
 
 ~~~java
 JsonNode nicknameWithGet = root.get("nickname");
@@ -160,16 +160,16 @@ JsonNode nicknameWithPath = root.path("nickname");
 JsonNode emailWithPath = root.path("email");
 ~~~
 
-Kết quả:
+Result:
 
-| Biểu thức | Kết quả | Kiểm tra |
+| Expression | Result | Check |
 |---|---|---|
 | get("nickname") | NullNode | isNull() = true |
-| get("email") | Java null | Tham chiếu == null |
+| get("email") | Java null | Reference == null |
 | path("nickname") | NullNode | isNull() = true |
 | path("email") | MissingNode | isMissingNode() = true |
 
-Code kiểm tra:
+Verification code:
 
 ~~~java
 assertNotNull(root.get("nickname"));
@@ -181,13 +181,13 @@ assertTrue(root.path("nickname").isNull());
 assertTrue(root.path("email").isMissingNode());
 ~~~
 
-Cả get() và path() đều giữ được sự phân biệt giữa explicit null và missing, nhưng biểu diễn missing khác nhau.
+Both get() and path() preserve the distinction between explicit null and missing, but represent missing differently.
 
-## 5. has() và hasNonNull() có phân biệt được không?
+## 5. Do has() and hasNonNull() distinguish them?
 
-ObjectNode/JsonNode cung cấp has() và hasNonNull() để kiểm tra property.
+ObjectNode/JsonNode provides has() and hasNonNull() to inspect properties.
 
-Với payload:
+With payload:
 
 ~~~json
 {
@@ -196,7 +196,7 @@ Với payload:
 }
 ~~~
 
-Kết quả:
+Result:
 
 ~~~java
 root.has("name");           // true
@@ -209,19 +209,19 @@ root.has("email");          // false
 root.hasNonNull("email");   // false
 ~~~
 
-| Trạng thái | has() | hasNonNull() |
+| State | has() | hasNonNull() |
 |---|---:|---:|
-| Có value khác null | true | true |
+| Has non-null value | true | true |
 | Explicit JSON null | true | false |
 | Missing | false | false |
 
-has() phân biệt property có mặt với property không có. hasNonNull() chỉ trả true khi property có mặt và không phải NullNode.
+has() distinguishes a present property from an absent property. hasNonNull() returns true only when the property is present and is not NullNode.
 
-Lưu ý: hasNonNull() gộp explicit null và missing thành cùng kết quả false. Nếu cần biết chính xác client đã gửi null hay không gửi field, hãy dùng has() rồi kiểm tra node.
+Note: hasNonNull() lumps explicit null and missing together into the same false result. If you need to know accurately whether the client sent null or omitted the field, use has() and then inspect the node.
 
-## 6. Cách kiểm tra đầy đủ ba trạng thái
+## 6. How to fully check all three states
 
-Một helper đơn giản có thể phân loại field:
+A simple helper can classify a field:
 
 ~~~java
 public enum FieldPresence {
@@ -248,7 +248,7 @@ public static FieldPresence presence(
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 switch (presence(root, "nickname")) {
@@ -258,27 +258,27 @@ switch (presence(root, "nickname")) {
 }
 ~~~
 
-Helper này giả định node gốc là object. Nếu root có thể là array, scalar hoặc null, cần kiểm tra root.isObject() trước khi gọi logic xử lý property.
+This helper assumes the root node is an object. If root may be an array, scalar, or null, check root.isObject() before calling property-handling logic.
 
-Một cách khác dùng path():
+Another way using path():
 
 ~~~java
 JsonNode node = root.path("nickname");
 
 if (node.isMissingNode()) {
-    // Không có property.
+    // Property does not exist.
 } else if (node.isNull()) {
-    // Property có mặt với null.
+    // Property is present with null.
 } else {
-    // Property có value.
+    // Property has a value.
 }
 ~~~
 
-Dùng path() phù hợp khi muốn tránh Java null. Dùng get() phù hợp khi muốn biểu diễn missing bằng tham chiếu Java null và kiểm tra rõ ràng.
+Using path() is suitable when you want to avoid Java null. Using get() is suitable when you want to represent missing with a Java null reference and check it explicitly.
 
-## 7. MissingNode và NullNode trong truy cập lồng nhau
+## 7. MissingNode and NullNode in nested access
 
-Giả sử JSON:
+Suppose JSON:
 
 ~~~json
 {
@@ -290,14 +290,14 @@ Giả sử JSON:
 }
 ~~~
 
-Có thể có các tình huống:
+Several scenarios can occur:
 
-- customer không có: đường dẫn customer/profile/nickname là missing.
-- customer có nhưng null: không thể đi tiếp vào object customer; kết quả truy cập cấp sâu hơn là missing.
-- profile không có: nickname là missing.
-- nickname có và null: kết quả là NullNode.
+- customer is absent: the path customer/profile/nickname is missing.
+- customer is present but null: cannot traverse further into customer object; the result of accessing deeper levels is missing.
+- profile is absent: nickname is missing.
+- nickname is present and null: the result is NullNode.
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode nickname = root
@@ -306,17 +306,17 @@ JsonNode nickname = root
     .path("nickname");
 
 if (nickname.isMissingNode()) {
-    // Một cấp trong đường dẫn không tồn tại.
+    // A level in the path does not exist.
 } else if (nickname.isNull()) {
-    // nickname tồn tại nhưng có giá trị null.
+    // nickname exists but has value null.
 } else {
     String value = nickname.asText();
 }
 ~~~
 
-Một giới hạn quan trọng: khi dùng chain path(), nếu một cấp trung gian bị thiếu, kết quả cuối cùng chỉ cho biết đường dẫn không tìm thấy. Nó không cho biết chính xác cấp nào bị thiếu. Nếu cần thông báo lỗi chi tiết cho từng cấp, hãy kiểm tra từng node riêng.
+An important limitation: when chaining path(), if an intermediate level is missing, the final result only indicates that the path was not found. It does not tell you exactly which level was missing. If you need detailed error messages for each level, check each node separately.
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode customer = root.path("customer");
@@ -341,9 +341,9 @@ if (profile.isNull()) {
 }
 ~~~
 
-## 8. MissingNode và NullNode trong array
+## 8. MissingNode and NullNode in arrays
 
-JSON array có thể chứa explicit null:
+A JSON array can contain explicit null:
 
 ~~~json
 {
@@ -355,7 +355,7 @@ JSON array có thể chứa explicit null:
 }
 ~~~
 
-Phần tử ở index 1 là NullNode:
+The element at index 1 is NullNode:
 
 ~~~java
 JsonNode items = root.path("items");
@@ -366,37 +366,37 @@ assertNotNull(second);
 assertTrue(second.isNull());
 ~~~
 
-Nếu truy cập index ngoài phạm vi:
+If accessing an out-of-range index:
 
 ~~~java
 JsonNode outOfRangeByGet = items.get(3);
 JsonNode outOfRangeByPath = items.path(3);
 ~~~
 
-- get(3) trả Java null.
-- path(3) trả MissingNode.
+- get(3) returns Java null.
+- path(3) returns MissingNode.
 
-Bảng phân biệt:
+Comparison table:
 
 | Array situation | get(index) | path(index) |
 |---|---|---|
-| Index có value | Node value | Node value |
-| Index có explicit null | NullNode | NullNode |
-| Index ngoài phạm vi | Java null | MissingNode |
+| Index has a value | Value node | Value node |
+| Index has explicit null | NullNode | NullNode |
+| Index out of range | Java null | MissingNode |
 
-Đừng nhầm phần tử null với phần tử không tồn tại. Array có null vẫn có size() bao gồm vị trí đó. Index ngoài phạm vi không thuộc array.
+Do not confuse a null element with a non-existent element. An array containing null still has a size() that includes that position. An out-of-range index does not belong to the array.
 
-## 9. at() và JsonPointer
+## 9. at() and JsonPointer
 
-at() nhận JSON Pointer và trả node ở vị trí tương ứng. Nếu đường dẫn không tồn tại, nó trả MissingNode.
+at() takes a JSON Pointer and returns the node at the corresponding position. If the path does not exist, it returns MissingNode.
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode status = root.at("/order/status");
 ~~~
 
-Nếu JSON có:
+If JSON has:
 
 ~~~json
 {
@@ -406,43 +406,43 @@ Nếu JSON có:
 }
 ~~~
 
-status là NullNode.
+status is NullNode.
 
-Nếu JSON không có order hoặc status, status là MissingNode.
+If JSON lacks order or status, status is MissingNode.
 
-Kiểm tra:
+Check:
 
 ~~~java
 if (status.isMissingNode()) {
-    // JSON Pointer không tìm thấy vị trí.
+    // JSON Pointer did not find the position.
 } else if (status.isNull()) {
-    // Vị trí tồn tại và có JSON null.
+    // Position exists and has JSON null.
 }
 ~~~
 
-at() giúp tránh phải chain nhiều lần path(). Tuy nhiên, khi cần biết cấp nào trong đường dẫn bị thiếu, hãy kiểm tra từng cấp hoặc dùng JsonPointer từng bước.
+at() helps avoid chaining path() multiple times. However, when you need to know which level in the path is missing, check each level or step through JsonPointer progressively.
 
-## 10. Truy cập value có thể làm mất khác biệt
+## 10. Accessing values can lose the distinction
 
-Các phương thức chuyển đổi value như asText(), asInt(), asBoolean() có thể trả fallback. Nếu gọi ngay mà không kiểm tra node, code có thể làm mất sự khác biệt giữa MissingNode, NullNode và node có value.
+Value conversion methods such as asText(), asInt(), and asBoolean() can return fallbacks. Calling them directly without checking the node can lose the distinction between MissingNode, NullNode, and a node with a value.
 
-Ví dụ:
+For example:
 
 ~~~java
 String name = root.path("name").asText("");
 ~~~
 
-Nếu name missing, fallback rỗng được trả về. Nếu name explicit null, hành vi accessor cũng có thể cho kết quả fallback theo API node. Sau phép chuyển đổi, code chỉ còn một chuỗi rỗng và không còn biết trạng thái đầu vào ban đầu.
+If name is missing, the empty fallback is returned. If name is explicit null, accessor behavior may also produce the fallback depending on the node API. After conversion, the code only has an empty string and no longer knows the original input state.
 
-Với số:
+For numbers:
 
 ~~~java
 int quantity = root.path("quantity").asInt(0);
 ~~~
 
-quantity missing, null hoặc sai kiểu có thể bị nhập vào cùng giá trị fallback tùy phương thức chuyển đổi. Nếu 0 là giá trị hợp lệ, điều này có thể che giấu lỗi.
+Missing, null, or wrong-type quantity can be collapsed into the same fallback value depending on the conversion method. If 0 is a valid value, this can mask errors.
 
-Cách an toàn:
+Safe approach:
 
 ~~~java
 JsonNode quantityNode = root.path("quantity");
@@ -461,13 +461,13 @@ if (!quantityNode.isIntegralNumber()
 int quantity = quantityNode.intValue();
 ~~~
 
-Nguyên tắc: kiểm tra presence và null trước, kiểm tra kiểu tiếp theo, rồi mới chuyển value.
+Principle: check presence and null first, check type next, and only then convert the value.
 
-## 11. Ảnh hưởng khi chuyển JsonNode thành POJO
+## 11. Impact when converting JsonNode to POJOs
 
-Khi dùng Tree Model, Jackson giữ được MissingNode/NullNode ở cấp truy cập cây. Nhưng khi chuyển sang POJO, sự khác biệt có thể bị mất tùy kiểu field và cơ chế khởi tạo.
+When using the Tree Model, Jackson preserves MissingNode/NullNode at the tree access level. However, when converting to a POJO, the distinction can be lost depending on field types and instantiation mechanisms.
 
-Ví dụ:
+For example:
 
 ~~~java
 public class UserPatch {
@@ -483,39 +483,39 @@ public class UserPatch {
 }
 ~~~
 
-Nếu deserialize trực tiếp JSON thành UserPatch:
+If deserializing JSON directly into UserPatch:
 
-- JSON không có nickname: field có thể giữ giá trị khởi tạo hoặc null tùy cách tạo object.
-- JSON có nickname: null: setter có thể nhận null.
-- Nếu field ban đầu đã null, cả missing và explicit null đều có thể cho kết quả Java null.
+- JSON without nickname: the field may retain its initial value or null depending on how the object is created.
+- JSON with nickname: null: the setter may receive null.
+- If the field was initially null, both missing and explicit null can result in Java null.
 
-Vì vậy, nếu API cần phân biệt missing và null, DTO thông thường chỉ có String có thể không đủ. Cần một kiểu presence wrapper hoặc xử lý bằng JsonNode trước khi mapping.
+Therefore, if the API needs to distinguish missing and null, a standard DTO with only String may not be enough. A presence wrapper type or handling via JsonNode before mapping is needed.
 
-### 11.1. Đọc JsonNode rồi chuyển phần value
+### 11.1. Reading JsonNode and converting the value part
 
-Có thể kiểm tra trạng thái trước:
+You can check the state first:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
 JsonNode nickname = root.get("nickname");
 
 if (nickname == null) {
-    // Không cập nhật nickname.
+    // Do not update nickname.
 } else if (nickname.isNull()) {
-    // Xóa nickname.
+    // Clear nickname.
 } else if (nickname.isTextual()) {
     String value = nickname.textValue();
-    // Gán nickname mới.
+    // Assign new nickname.
 } else {
     throw new IllegalArgumentException("nickname must be a string or null");
 }
 ~~~
 
-Đây là cách đơn giản để giữ presence semantics cho một field.
+This is a simple way to preserve presence semantics for a single field.
 
-### 11.2. Dùng wrapper presence
+### 11.2. Using a presence wrapper
 
-Với ứng dụng có nhiều PATCH DTO, có thể tạo một kiểu biểu diễn ba trạng thái:
+For applications with many PATCH DTOs, you can create a type representing the three states:
 
 ~~~java
 public sealed interface FieldValue<T>
@@ -527,25 +527,25 @@ public sealed interface FieldValue<T>
 }
 ~~~
 
-Adapter đọc JsonNode có thể trả về:
+An adapter reading JsonNode can return:
 
-- Missing khi get() trả Java null.
-- NullValue khi node.isNull().
-- Present(value) khi node hợp lệ và đã được chuyển đổi.
+- Missing when get() returns Java null.
+- NullValue when node.isNull().
+- Present(value) when the node is valid and converted.
 
-Wrapper giúp tầng service không phải xử lý JsonNode trực tiếp. Đây là một thiết kế ứng dụng, không phải kiểu Jackson cung cấp sẵn.
+The wrapper keeps the service layer from having to deal with JsonNode directly. This is an application design, not a type provided out of the box by Jackson.
 
-## 12. PATCH semantics: vì sao phân biệt rất quan trọng?
+## 12. PATCH semantics: why the distinction matters
 
-Trong API PATCH, ba trạng thái thường có ý nghĩa khác nhau:
+In PATCH APIs, the three states typically have different meanings:
 
-| JSON input | Ý nghĩa cập nhật |
+| JSON input | Update meaning |
 |---|---|
-| Field không xuất hiện | Giữ nguyên giá trị hiện tại |
-| Field có mặt với null | Xóa giá trị hiện tại hoặc đặt null |
-| Field có mặt với value | Thay bằng giá trị mới |
+| Field does not appear | Keep current value unchanged |
+| Field present with null | Clear current value or set to null |
+| Field present with value | Replace with new value |
 
-Ví dụ dữ liệu hiện tại:
+Example current data:
 
 ~~~json
 {
@@ -554,7 +554,7 @@ Ví dụ dữ liệu hiện tại:
 }
 ~~~
 
-Request PATCH:
+PATCH request:
 
 ~~~json
 {
@@ -562,14 +562,14 @@ Request PATCH:
 }
 ~~~
 
-Theo semantics trên:
+According to the semantics above:
 
-- displayName được xóa.
-- phone được giữ nguyên vì field không xuất hiện.
+- displayName is cleared.
+- phone is kept unchanged because the field does not appear.
 
-Nếu code deserialize thẳng vào DTO mà cả missing và null đều trở thành Java null, service không biết nên giữ hay xóa displayName/phone. Đây là lỗi phổ biến khi dùng DTO update thông thường cho PATCH.
+If code deserializes directly into a DTO where both missing and null become Java null, the service cannot tell whether to keep or clear displayName/phone. This is a common bug when using regular update DTOs for PATCH.
 
-Cách xử lý bằng JsonNode:
+Handling with JsonNode:
 
 ~~~java
 JsonNode patch = mapper.readTree(json);
@@ -589,20 +589,20 @@ if (patch.has("displayName")) {
 }
 ~~~
 
-Điều kiện patch.has("displayName") chỉ true khi property có mặt, kể cả explicit null. Nếu field missing, khối cập nhật không chạy.
+The condition patch.has("displayName") is true only when the property is present, including explicit null. If the field is missing, the update block does not run.
 
-Nếu API tuân theo JSON Merge Patch (RFC 7396), null trong object patch có semantics xóa property đích. Cần xác định rõ media type và quy tắc áp dụng, vì một API PATCH tùy chỉnh có thể định nghĩa khác. Đừng tự động giả định mọi endpoint PATCH đều là JSON Merge Patch.
+If the API follows JSON Merge Patch (RFC 7396), null in the patch object has the semantics of deleting the target property. You must clearly define the media type and application rules, because a custom PATCH API may define it differently. Do not automatically assume every PATCH endpoint is JSON Merge Patch.
 
-## 13. Kiểm tra field bắt buộc và field tùy chọn
+## 13. Validating required and optional fields
 
-Đối với field bắt buộc, nên phân biệt:
+For required fields, you should distinguish:
 
-- Missing: client không cung cấp field.
-- Null: client cung cấp nhưng không có giá trị.
-- Sai kiểu: client cung cấp giá trị nhưng không đúng schema.
-- Empty: có giá trị đúng kiểu nhưng rỗng, ví dụ chuỗi "" hoặc array [].
+- Missing: client did not provide the field.
+- Null: client provided it without a value.
+- Wrong type: client provided a value that does not match the schema.
+- Empty: has a value of the right type but empty, e.g. string "" or array [].
 
-Ví dụ kiểm tra email:
+Example validating email:
 
 ~~~java
 JsonNode email = root.path("email");
@@ -618,25 +618,25 @@ if (!email.isTextual() || email.textValue().isBlank()) {
 }
 ~~~
 
-Với field tùy chọn, hợp đồng có thể cho phép missing và null, nhưng vẫn cần quyết định hai trường hợp có cùng ý nghĩa không.
+For optional fields, the contract may allow missing and null, though you still need to decide whether both cases carry the same meaning.
 
-Đừng dùng hasNonNull() cho field bắt buộc nếu muốn phân biệt lỗi missing và explicit null; nó chỉ trả false cho cả hai.
+Do not use hasNonNull() for required fields if you want to distinguish missing from explicit null errors; it simply returns false for both.
 
-## 14. MissingNode không giống EmptyNode hoặc empty value
+## 14. MissingNode is not the same as EmptyNode or empty values
 
-Một số trạng thái khác cũng dễ nhầm:
+Some other states are also easy to confuse:
 
-| Node/value | Ý nghĩa |
+| Node/value | Meaning |
 |---|---|
-| MissingNode | Vị trí không tồn tại trong cây |
+| MissingNode | Location does not exist in the tree |
 | NullNode | JSON null |
-| TextNode("") | String có mặt nhưng rỗng |
-| ArrayNode rỗng | Array có mặt nhưng không có phần tử |
-| ObjectNode rỗng | Object có mặt nhưng không có property |
-| BooleanNode(false) | Giá trị boolean false |
-| IntNode(0) | Giá trị số 0 |
+| TextNode("") | String is present but empty |
+| Empty ArrayNode | Array is present but has no elements |
+| Empty ObjectNode | Object is present but has no properties |
+| BooleanNode(false) | Boolean value false |
+| IntNode(0) | Numeric value 0 |
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -649,13 +649,13 @@ Ví dụ:
 }
 ~~~
 
-Trong JSON trên, missingExample không phải MissingNode; nó là NullNode vì field có mặt với null. Một field hoàn toàn không được khai báo mới là missing.
+In the JSON above, missingExample is not a MissingNode; it is a NullNode because the field is present with null. Only a field that is completely undeclared is missing.
 
-Không nên dùng isEmpty() để kiểm tra missing hoặc null. isEmpty() chủ yếu liên quan đến container không có phần tử/property; hãy dùng isMissingNode() và isNull() cho đúng semantics.
+Do not use isEmpty() to check for missing or null. isEmpty() primarily relates to containers with no elements/properties; use isMissingNode() and isNull() for the proper semantics.
 
-## 15. Test phân biệt MissingNode và NullNode
+## 15. Testing the distinction between MissingNode and NullNode
 
-Nên viết test trực tiếp cho các trạng thái:
+You should write tests directly for these states:
 
 ~~~java
 @Test
@@ -680,7 +680,7 @@ void distinguishesMissingAndNullNodes() throws Exception {
 }
 ~~~
 
-Test get():
+Testing get():
 
 ~~~java
 @Test
@@ -697,7 +697,7 @@ void getUsesJavaNullForMissingProperty() throws Exception {
 }
 ~~~
 
-Test has():
+Testing has():
 
 ~~~java
 @Test
@@ -716,7 +716,7 @@ void hasDistinguishesPresenceFromNonNull() throws Exception {
 }
 ~~~
 
-Test nested path:
+Testing nested path:
 
 ~~~java
 @Test
@@ -743,7 +743,7 @@ void pathReturnsMissingNodeForMissingNestedPath() throws Exception {
 }
 ~~~
 
-Test array:
+Testing array:
 
 ~~~java
 @Test
@@ -761,60 +761,59 @@ void distinguishesNullArrayElementAndOutOfRangeIndex() throws Exception {
 }
 ~~~
 
-Các test này bảo vệ semantics của payload. Nếu code chuyển sang dùng asText() hoặc asInt() với fallback mà không kiểm tra node, test có thể giúp phát hiện việc missing/null bị nhập làm một.
+These tests protect payload semantics. If code switches to using asText() or asInt() with fallbacks without checking the node, tests can catch missing and null being conflated.
 
-## 16. Những lỗi thường gặp
+## 16. Common pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Resolution |
 |---|---|---|
-| So sánh node với null rồi coi đó là JSON null | Nhầm Java null với NullNode | Dùng isNull() cho JSON null |
-| Dùng isNull() để phát hiện field không tồn tại | MissingNode không phải NullNode | Dùng isMissingNode() hoặc get()==null |
-| Dùng hasNonNull() để kiểm tra field có gửi không | hasNonNull() false cho cả missing và null | Dùng has() |
-| Chain get() gây NullPointerException | get() trả Java null khi thiếu cấp trung gian | Dùng path() hoặc kiểm tra từng cấp |
-| Chain path() nhưng bỏ qua kiểm tra kiểu | path() chỉ an toàn với missing, không bảo đảm schema | Dùng isObject(), isTextual(), isArray() |
-| Dùng fallback asText/asInt quá sớm | Làm mất khác biệt input | Kiểm tra missing/null/type trước khi chuyển |
-| Deserialize PATCH vào DTO thường | Missing và null có thể cùng thành null | Dùng JsonNode hoặc presence wrapper |
-| Coi [] hoặc {} là missing | Nhầm empty container với vị trí không tồn tại | Kiểm tra isArray/isObject và size() |
-| Giả định MissingNode là token JSON | Nhầm sentinel truy cập với dữ liệu nguồn | Xem MissingNode là kết quả lookup |
+| Comparing node to null and treating it as JSON null | Confusing Java null with NullNode | Use isNull() for JSON null |
+| Using isNull() to detect absent fields | MissingNode is not NullNode | Use isMissingNode() or get()==null |
+| Using hasNonNull() to check if field was sent | hasNonNull() is false for both missing and null | Use has() |
+| Chaining get() causes NullPointerException | get() returns Java null when an intermediate level is missing | Use path() or check each level |
+| Chaining path() but skipping type checks | path() is only safe for missing, does not guarantee schema | Use isObject(), isTextual(), isArray() |
+| Using asText/asInt fallbacks too early | Loses input distinction | Check missing/null/type before converting |
+| Deserializing PATCH into a normal DTO | Missing and null may both become null | Use JsonNode or a presence wrapper |
+| Treating [] or {} as missing | Confusing empty container with non-existent location | Check isArray/isObject and size() |
+| Assuming MissingNode is a JSON token | Confusing access sentinel with source data | Treat MissingNode as a lookup result |
 
-## 17. Quy trình xử lý một property trong Tree Model
+## 17. Workflow for handling a property in the Tree Model
 
 ~~~text
-Truy cập property bằng get() hoặc path()
+Access property with get() or path()
                   |
                   v
-         Node có tồn tại?
+         Does the node exist?
              /       \
-           Không      Có
+            No        Yes
             |         |
             v         v
-         MISSING   Node là NullNode?
+         MISSING   Is node a NullNode?
                        /      \
-                     Có        Không
+                     Yes       No
                      |          |
                      v          v
-                   NULL     Kiểm tra kiểu
+                   NULL     Check type
                                 |
                                 v
-                         Chuyển value và
-                         validate nghiệp vụ
+                         Convert value and
+                         validate business rules
 ~~~
 
-Nếu dùng get(), nhánh "Không" là Java null. Nếu dùng path(), nhánh "Không" là MissingNode. Khi property có mặt với JSON null, cả hai đều cho NullNode.
+If using get(), the "No" branch is Java null. If using path(), the "No" branch is MissingNode. When the property is present with JSON null, both give NullNode.
 
-Đối với field lồng nhau, thực hiện kiểm tra theo từng cấp nếu cần thông báo chính xác cấp nào bị thiếu hoặc null.
+For nested fields, perform level-by-level checks if you need to report exactly which level is missing or null.
 
-## 18. Nguyên tắc thiết kế
+## 18. Design principles
 
-1. **Phân biệt ba trạng thái:** Java null, MissingNode và NullNode có ý nghĩa khác nhau.
-2. **Dùng đúng API:** get() trả Java null khi missing; path()/at() trả MissingNode.
-3. **Kiểm tra presence riêng:** has() phân biệt property có mặt; hasNonNull() gộp missing và null.
-4. **Kiểm tra kiểu trước khi đọc:** MissingNode và NullNode không phải object, array hoặc scalar hợp lệ cho mọi field.
-5. **Không dùng fallback quá sớm:** asText/asInt có thể làm mất thông tin về trạng thái input.
-6. **Giữ semantics PATCH:** missing thường có nghĩa không cập nhật; null có thể có nghĩa xóa.
-7. **Không nhầm empty với missing:** "", [], {}, 0 và false đều là những giá trị có mặt.
-8. **Kiểm thử hợp đồng:** test riêng missing, explicit null, value, empty và sai kiểu.
-9. **Chuyển sang DTO khi schema ổn định:** Tree Model phù hợp cho dữ liệu động, DTO phù hợp cho nghiệp vụ có cấu trúc.
+1. **Distinguish three states:** Java null, MissingNode, and NullNode have different meanings.
+2. **Use the right API:** get() returns Java null when missing; path()/at() return MissingNode.
+3. **Check presence separately:** has() distinguishes a present property; hasNonNull() merges missing and null.
+4. **Check types before reading:** MissingNode and NullNode are not valid objects, arrays, or scalars for every field.
+5. **Do not use fallbacks too early:** asText/asInt can lose information about the input state.
+6. **Preserve PATCH semantics:** missing usually means do not update; null can mean clear.
+7. **Do not confuse empty with missing:** "", [], {}, 0, and false are all present values.
+8. **Test the contract:** test missing, explicit null, value, empty, and wrong type separately.
+9. **Convert to DTOs when the schema is stable:** Tree Model suits dynamic data, DTOs suit structured business logic.
 
-MissingNode và NullNode là hai công cụ giúp Jackson Tree Model thể hiện chính xác sự khác biệt giữa vị trí không tồn tại và giá trị JSON null. Khi xử lý dữ liệu động, hãy giữ nguyên sự khác biệt này cho đến khi tầng nghiệp vụ quyết định cách hiểu. Nhờ vậy, API có thể thực hiện đúng semantics của field bắt buộc, field tùy chọn và PATCH mà không vô tình biến dữ liệu thiếu thành null hoặc ngược lại.
-
+MissingNode and NullNode are two tools that help Jackson's Tree Model accurately represent the difference between a non-existent location and a JSON null value. When handling dynamic data, preserve this distinction until the business layer decides how to interpret it. That way, an API can enforce proper semantics for required fields, optional fields, and PATCH without accidentally turning missing data into null or vice versa.

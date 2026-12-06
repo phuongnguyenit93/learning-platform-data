@@ -1,75 +1,75 @@
-# Ràng buộc duy nhất và thời điểm quyết định thắng khi có tranh chấp
+# Unique Constraints and Arbitration Points Under Contention
 
-## 1. Đặt vấn đề: hai yêu cầu cùng muốn chiếm một giá trị
+## 1. Problem Statement: Two Requests Competing for One Value
 
-Hãy xét dịch vụ Java cho phép tạo tài khoản với tên đăng nhập duy nhất trong mỗi tenant. Hai người cùng đăng ký `"minh"` gần như đồng thời:
+Consider a Java service allowing account creation with a unique username per tenant. Two people try to register `"minh"` nearly simultaneously:
 
 ~~~text
-Request A: đăng ký username="minh", userId=U-101
-Request B: đăng ký username="minh", userId=U-202
+Request A: register username="minh", userId=U-101
+Request B: register username="minh", userId=U-202
 
-Cả hai cùng SELECT/FIND username="minh" -> chưa tồn tại.
-Cả hai đều quyết định: "Tôi có thể đăng ký".
+Both SELECT/FIND username="minh" -> does not exist yet.
+Both decide: "I can register this."
 ~~~
 
-Nếu ứng dụng thực hiện **kiểm tra trước rồi ghi** bằng hai lời gọi độc lập, cả hai có thể cùng thành công. Đây là lỗi *time-of-check to time-of-use* (TOCTOU). Không thể khắc phục chắc chắn chỉ bằng việc tăng tốc truy vấn, thêm `synchronized` trong một instance Java hoặc retry tùy tiện.
+If the application performs **check-before-write** via two independent calls, both may succeed. This is a *time-of-check to time-of-use* (TOCTOU) bug. It cannot be reliably fixed by speeding up queries, adding `synchronized` inside one Java instance, or retrying arbitrarily.
 
-Một mô hình đúng cần xác định hai điều:
+A sound model must define two things:
 
-1. **Bất biến duy nhất (uniqueness invariant):** trong phạm vi nào chỉ được có tối đa một chủ sở hữu? Ví dụ một `(tenantId, usernameCanonical)` chỉ thuộc một người dùng.
-2. **Điểm phân xử (arbitration/linearization point):** thao tác nguyên tử hoặc giao thức đồng thuận nào khiến một yêu cầu được chọn là **thắng**, còn yêu cầu cạnh tranh **thua** hoặc phải đọc lại kết quả?
+1. **Uniqueness invariant:** within what scope may there be at most one owner? For example, one `(tenantId, usernameCanonical)` belongs to only one user.
+2. **Arbitration/linearization point:** which atomic operation or consensus protocol decides that one request is the **winner**, while the competing request **loses** or must re-read the result?
 
-Trong chương **Giao dịch và đồng thời** thuộc module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ta thiết kế các thao tác Java qua document MongoDB, key-value Redis, wide-column Cassandra và graph Neo4j. Các hệ có khả năng khác nhau về chỉ mục, điều kiện ghi, giao dịch và replication; do đó cách tìm người thắng cần dựa trên bảo đảm **cụ thể của kho dữ liệu đang sở hữu ràng buộc**, không dựa vào giả định rằng mọi NoSQL xử lý cạnh tranh giống nhau.
+In the **Transactions and Concurrency** chapter of module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, we design Java operations across MongoDB documents, Redis key-values, Cassandra wide-columns, and Neo4j graphs. These systems differ in indexes, conditional writes, transactions, and replication; therefore, determining the winner must rest on **the concrete guarantees of the data store that owns the constraint**, rather than assuming all NoSQL stores handle contention identically.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Định nghĩa khóa duy nhất theo tenant, phiên bản schema, chuẩn hóa và vòng đời dữ liệu.
-- Phân biệt kiểm tra sớm ở API với **ràng buộc được thực thi tại thời điểm ghi/commit**.
-- Mô tả chính xác khi nào một yêu cầu được xem là thắng; không đồng nhất thời điểm đến, thứ tự thread và thời điểm nhận HTTP response.
-- Dùng MongoDB unique index, Redis `SET NX` hoặc Lua, Cassandra LWT `IF NOT EXISTS` và Neo4j uniqueness constraint đúng phạm vi.
-- Xử lý duplicate, idempotency, timeout không rõ kết quả, khóa hết hạn và tác dụng phụ xuyên database.
-- Viết test cố ý tạo race, đo conflict và phân biệt lỗi nghiệp vụ với lỗi hạ tầng.
+- Define unique keys by tenant, schema version, canonicalization, and data lifecycle.
+- Distinguish early API checks from **constraints enforced at write/commit time**.
+- State accurately when a request is considered the winner; avoid conflating arrival time, thread order, and HTTP response receipt time.
+- Use MongoDB unique indexes, Redis `SET NX` or Lua, Cassandra LWT `IF NOT EXISTS`, and Neo4j uniqueness constraints within their right scopes.
+- Handle duplicates, idempotency, indeterminate timeouts, expired locks, and cross-database side effects.
+- Write tests that intentionally trigger races, measure conflicts, and separate business failures from infrastructure errors.
 
-## 2. Trước tiên phải định nghĩa “duy nhất theo cái gì?”
+## 2. First Define "Unique With Respect to What?"
 
-Một hệ thống có thể có nhiều định nghĩa duy nhất:
+A system may have several uniqueness definitions:
 
-| Bất biến | Khóa logic có thể dùng | Phạm vi | Bẫy thường gặp |
+| Invariant | Usable logical key | Scope | Common pitfalls |
 |---|---|---|---|
-| Tên đăng nhập | `(tenantId, usernameCanonical)` | Trong một tenant | Không chuẩn hóa nhất quán; index chỉ theo `username` hoặc không theo tenant |
-| Mã đơn hàng | `(tenantId, orderNumber)` | Trong tenant | Hai service cấp cùng số theo cách độc lập |
-| Định danh request | `(tenantId, operation, requestId)` | Một ý định nghiệp vụ | Dùng lại key cho payload khác; TTL quá ngắn |
-| Một người thích một bài một lần | `(postId, userId)` | Một cặp bài–người dùng | Hai request cùng kiểm tra “chưa thích” rồi cùng tăng `likeCount` |
-| Một quan hệ thành viên | `(tenantId, groupId, memberId)` | Một cặp nhóm–thành viên | Tạo cạnh trùng rồi đếm thành viên hai lần |
-| Một slot đặt chỗ | `(resourceId, startAt, endAt)` | Khoảng thời gian trên tài nguyên | Chỉ unique cặp start/end không ngăn **hai khoảng chồng nhau** |
+| Username | `(tenantId, usernameCanonical)` | Within a tenant | Inconsistent canonicalization; indexing only `username` or omitting tenant |
+| Order number | `(tenantId, orderNumber)` | Within a tenant | Two services independently generating the same number |
+| Request identifier | `(tenantId, operation, requestId)` | One business intent | Reusing a key for a different payload; TTL too short |
+| One like per user per post | `(postId, userId)` | One post–user pair | Two requests both check "not yet liked" and both increment `likeCount` |
+| One membership relationship | `(tenantId, groupId, memberId)` | One group–member pair | Creating duplicate edges and counting members twice |
+| One booking slot | `(resourceId, startAt, endAt)` | Time range on a resource | Unique `(startAt, endAt)` alone does not prevent **two overlapping ranges** |
 
-**Lưu ý:** unique constraint trên một tập trường chỉ ngăn hai bản ghi có **cùng tập giá trị khóa**, không diễn đạt được mọi bất biến phức tạp. Ví dụ hai lịch hẹn `10:00–11:00` và `10:30–11:30` có khóa khác nhau nhưng chồng thời gian. Muốn cấm chồng khoảng cần mô hình ranh giới/slot hoặc cơ chế transaction/điều phối phù hợp, không đơn thuần là unique index.
+**Note:** a unique constraint on a set of fields only prevents two records from having **the exact same key tuple**; it cannot express every complex invariant. For instance, appointments `10:00–11:00` and `10:30–11:30` have different keys yet overlap in time. Forbidding overlapping intervals requires a boundary/slot model or an appropriate transaction/coordination mechanism, not merely a unique index.
 
-### 2.1. Canonicalization phải xảy ra trước kiểm tra duy nhất
+### 2.1. Canonicalization Must Happen Before Uniqueness Checks
 
-Giả sử hợp đồng tên đăng nhập không phân biệt hoa–thường:
+Suppose the username contract is case-insensitive:
 
 ~~~text
 "Minh", "minh", "MINH" -> usernameCanonical = "minh"
 ~~~
 
-Mọi đường ghi (HTTP, consumer, admin tool, migration) phải dùng **cùng chuẩn hóa**, hoặc database phải dùng so sánh/index phù hợp. Trước khi chuẩn hóa, cần chốt quy tắc Unicode, khoảng trắng, các ký tự được phép và độ dài. Không tự ý lowercase mật khẩu, token, chữ ký hoặc ID mà hợp đồng yêu cầu phân biệt chữ hoa.
+Every write path (HTTP, consumers, admin tools, migrations) must apply **the exact same canonicalization**, or the database must use matching collation/index rules. Before canonicalizing, lock down rules for Unicode normalization, whitespace, allowed characters, and length. Never blindly lowercase passwords, tokens, signatures, or IDs that the contract treats as case-sensitive.
 
-Các giá trị `null`, chuỗi rỗng và trường bị thiếu cũng phải có quy tắc. Nếu username bắt buộc, kiểm tra ở API **và** ràng buộc schema phù hợp; không mong unique index tự biến field tùy chọn thành bắt buộc.
+Rules for `null`, empty strings, and missing fields must also be defined. If username is mandatory, enforce it both at the API **and** via appropriate schema constraints; do not expect a unique index alone to make an optional field required.
 
-### 2.2. Xác định ai có thẩm quyền phân xử
+### 2.2. Identify Who Has Authority to Arbitrate
 
-Nếu MongoDB lưu tài khoản gốc, Redis làm cache, Cassandra giữ bảng tra cứu và Neo4j biểu diễn quan hệ, **MongoDB nên là nơi quyết định username đã được chiếm hay chưa** theo thiết kế ấy. Không cho bốn kho độc lập cùng cấp quyền sở hữu username rồi hy vọng chúng tự hội tụ thành một kết quả duy nhất.
+If MongoDB stores canonical accounts, Redis acts as cache, Cassandra holds lookup tables, and Neo4j models relationships, **MongoDB should be the authority deciding whether a username is taken** under that design. Do not grant four independent stores equal ownership over usernames and hope they converge to a single winner.
 
-Một quy tắc tốt:
+A sound rule:
 
-> **Mỗi bất biến cần một nơi có thẩm quyền và một thao tác có thể phân xử cạnh tranh.** Các projection và cache có thể phản ánh kết quả sau, nhưng không được tự ý chọn chủ sở hữu khác.
+> **Every invariant needs a single authoritative place and an operation capable of arbitrating contention.** Projections and caches may reflect the outcome afterward, but must never pick a different owner on their own.
 
-Nếu business muốn nhiều vùng địa lý ghi độc lập khi mất kết nối, cần nêu rõ cơ chế hòa giải và yêu cầu nhất quán/khả dụng; không thể mặc định unique toàn cục tức thời khi hai vùng không thể liên lạc với nhau.
+If business requirements demand independent writes across multiple geographic regions during network partitions, state the reconciliation mechanism and consistency/availability trade-offs explicitly; instant global uniqueness cannot be assumed when two regions cannot communicate.
 
-## 3. “Thời điểm quyết định thắng” không phải thời điểm kiểm tra
+## 3. "The Winning Moment" Is Not the Pre-Check Moment
 
-### 3.1. Timeline khi chỉ làm pre-check
+### 3.1. Timeline With Only a Pre-Check
 
 ~~~mermaid
 sequenceDiagram
@@ -78,65 +78,65 @@ sequenceDiagram
     participant DB as Database
     A->>DB: FIND username="minh"
     B->>DB: FIND username="minh"
-    DB-->>A: Không có
-    DB-->>B: Không có
-    A->>A: Kiểm tra hợp lệ
-    B->>B: Kiểm tra hợp lệ
+    DB-->>A: Not found
+    DB-->>B: Not found
+    A->>A: Validate
+    B->>B: Validate
     A->>DB: INSERT U-101
     B->>DB: INSERT U-202
-    Note over DB: Nếu không có ràng buộc nguyên tử:<br/>có thể tạo cả hai
+    Note over DB: Without an atomic constraint:<br/>both may be created
 ~~~
 
-Một ứng dụng có nhiều instance, thread hoặc consumer nên xem `FIND trước` chỉ như tối ưu UX. **Quyết định cuối phải nằm ở bước INSERT/conditional write/transaction commit có ràng buộc**.
+An application with multiple instances, threads, or consumers should treat `FIND first` merely as a UX optimization. **The final decision must occur at the constrained INSERT/conditional write/transaction commit step.**
 
-### 3.2. Timeline khi database phân xử
+### 3.2. Timeline When the Database Arbitrates
 
 ~~~mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
-    participant DB as Kho có thẩm quyền
+    participant DB as Authoritative store
     A->>DB: INSERT unique key K, owner=U-101
     B->>DB: INSERT unique key K, owner=U-202
-    Note over DB: Phân xử nguyên tử đối với K
-    DB-->>B: Một yêu cầu không được áp dụng / conflict
-    DB-->>A: Một yêu cầu được áp dụng và xác nhận
-    Note over A,B: Kết quả ví dụ: A thắng;<br/>điều này không được suy ra từ thứ tự đến
+    Note over DB: Atomic arbitration for K
+    DB-->>B: One request not applied / conflict
+    DB-->>A: One request applied and acknowledged
+    Note over A,B: Example outcome: A wins;<br/>this cannot be inferred from arrival order
 ~~~
 
-**Điểm phân xử** là thời điểm hợp đồng lưu trữ có thể xem một yêu cầu chiếm khóa trước yêu cầu khác; **điểm bền vững/commit** là thời điểm kết quả được xác nhận theo mô hình ghi và replication tương ứng. Ở một số hệ chúng gắn chặt với nhau; ở hệ khác (ví dụ Redis primary bất đồng bộ) phản hồi `OK` chưa bảo đảm bản ghi chắc chắn sống sót qua mọi failover.
+The **arbitration point** is the point where the storage contract considers one request to have claimed the key ahead of another; the **durability/commit point** is when the outcome is confirmed under the respective write and replication model. In some systems they are tightly coupled; in others (e.g., asynchronous Redis primary), an `OK` reply does not guarantee the write survives every failover.
 
-Không được kết luận “người gửi request trước sẽ thắng”. Thread scheduling, mạng, queue, lock, retry, leader election và replication có thể làm request đến sau được chấp nhận trước. **Winner là người được kho có thẩm quyền xác nhận theo giao thức, không phải người có timestamp client nhỏ nhất.**
+Never conclude "the request sent first will win." Thread scheduling, networks, queues, locks, retries, leader elections, and replication can allow a later request to be accepted first. **The winner is whoever the authoritative store confirms per protocol, not whoever had the smallest client timestamp.**
 
-### 3.3. Cần phân biệt bốn kết quả
+### 3.3. Four Outcomes to Distinguish
 
-| Kết quả | Ý nghĩa | Ứng dụng nên làm |
+| Outcome | Meaning | What the application should do |
 |---|---|---|
-| **Applied / created** | Yêu cầu đã được áp dụng trong phạm vi bảo đảm được mô tả | Trả kết quả đã xác nhận; lưu bằng chứng/ID cho retry |
-| **Conflict / not applied** | Khóa đã thuộc một bên khác hoặc điều kiện không còn đúng | Đọc/đối chiếu chủ sở hữu, phân loại duplicate hay tranh chấp thực |
-| **Retryable concurrency error** | Giao dịch bị hủy/transient conflict; chưa có quyết định ứng dụng cuối | Retry có giới hạn, không tạo tác dụng phụ ngoài DB trong callback |
-| **Unknown outcome / timeout** | Client chưa biết kết quả cuối đã commit hay chưa | Tra cứu bằng khóa ổn định/idempotency ID; không tự khẳng định thua hay thắng |
+| **Applied / created** | Request was applied within the documented guarantee scope | Return confirmed result; store evidence/ID for retries |
+| **Conflict / not applied** | Key already belongs to another party or condition no longer holds | Read/reconcile owner, classify duplicate vs. real contention |
+| **Retryable concurrency error** | Transaction aborted / transient conflict; no final application decision yet | Bounded retry, no non-DB side effects inside callbacks |
+| **Unknown outcome / timeout** | Client does not know whether the final result committed | Look up by stable key/idempotency ID; do not declare win or loss |
 
-Với logic có ảnh hưởng tiền/tồn kho/quyền, coi `timeout = thua` hoặc `timeout = chưa ghi` là sai. Có thể server đã commit thành công nhưng phản hồi bị mất.
+For logic affecting money, inventory, or permissions, treating `timeout = lost` or `timeout = uncommitted` is wrong. The server may have committed successfully while the response was lost.
 
-## 4. Chọn loại primitive phù hợp với ràng buộc
+## 4. Choosing the Right Primitive for the Constraint
 
-| Primitive | Giải quyết | Không tự giải quyết |
+| Primitive | Solves | Does not automatically solve |
 |---|---|---|
-| Unique index/constraint | Ngăn hai bản ghi có cùng khóa logic được lưu trong phạm vi ràng buộc | Idempotency response, tác dụng phụ bên ngoài, uniqueness ở kho khác |
-| Insert-if-absent / `SET NX` | Một thao tác giành quyền tạo key nếu chưa có | Lease bền vững qua failover; transaction với kho khác |
-| Compare-and-set (CAS) | Chỉ cập nhật khi trạng thái/phiên bản còn đúng | Cùng request bị áp dụng hai lần nếu điều kiện khác vẫn còn đúng |
-| Transaction | Gộp các thay đổi hỗ trợ vào một commit hoặc rollback | Giao dịch chung qua MongoDB, Redis, Cassandra và Neo4j |
-| Distributed lock/lease | Hạn chế tác vụ chạy đồng thời khi lease còn hiệu lực | Bảo đảm bất biến khi lease hết hạn/worker bị treo; cần fencing hoặc CAS |
-| Idempotency ledger | Nhận diện cùng ý định và trả kết quả đã xử lý | Không bảo đảm đúng nếu ledger/hiệu ứng ở hai nơi ghi không nguyên tử |
+| Unique index/constraint | Prevents two records with the same logical key from being stored within constraint scope | Idempotent responses, external side effects, uniqueness in other stores |
+| Insert-if-absent / `SET NX` | Single operation claiming key creation if absent | Durable leases across failover; cross-store transactions |
+| Compare-and-set (CAS) | Updates only when state/version still matches | Same request applied twice if conditions remain valid |
+| Transaction | Groups supported changes into one commit or rollback | Shared transactions across MongoDB, Redis, Cassandra, and Neo4j |
+| Distributed lock/lease | Limits concurrent tasks while lease is active | Invariant protection if lease expires/worker stalls; needs fencing or CAS |
+| Idempotency ledger | Recognizes repeated intent and returns processed outcome | Correctness if ledger and effect are written non-atomically in two places |
 
-“Khóa duy nhất” là **bất biến dữ liệu**, còn “distributed lock” là **công cụ điều phối thực thi**. Có thể giải quyết uniqueness bằng một unique constraint mà không cần lock ngoài; ngược lại, lock ngoài một mình chưa đủ ngăn hai bản ghi trùng.
+A "unique key" is a **data invariant**, whereas a "distributed lock" is an **execution coordination tool**. Uniqueness can be solved with a unique constraint without external locks; conversely, an external lock alone is not enough to stop duplicate records.
 
-## 5. MongoDB: unique index quyết định tranh chấp khi ghi
+## 5. MongoDB: Unique Indexes Decide Write Contention
 
-### 5.1. Thiết kế schema và index theo business key
+### 5.1. Designing Schema and Indexes Around Business Keys
 
-Với MongoDB collection `users`, lưu cả tên hiển thị và tên chuẩn:
+For a MongoDB `users` collection, store both display and canonical names:
 
 ~~~javascript
 {
@@ -160,18 +160,18 @@ db.users.createIndex(
 );
 ~~~
 
-Hai index có mục đích khác nhau:
+The two indexes serve distinct purposes:
 
-- `(tenantId, usernameCanonical)`: **chỉ một người** có thể sở hữu username ấy trong tenant.
-- `(tenantId, requestId)`: một ý định đăng ký được nhận diện ổn định khi client retry; cùng request nhưng username khác phải bị đối chiếu fingerprint và trả xung đột.
+- `(tenantId, usernameCanonical)`: **only one user** can own that username within the tenant.
+- `(tenantId, requestId)`: a registration intent is stably identified on client retry; the same requestId with a different username must be caught via fingerprint comparison and return a conflict.
 
-Index được tạo **trước khi mở chức năng ghi**. Nếu có dữ liệu trùng từ trước, tạo unique index có thể thất bại; cần kiểm kê và xử lý dữ liệu cũ. Với MongoDB sharding, khả năng enforce unique index trên sharded collection có ràng buộc theo shard key/cấu hình và phiên bản; không giả định index unique tùy ý sẽ tự bảo đảm uniqueness toàn cluster. Thiết kế shard key và index phải được kiểm tra trước khi triển khai.
+Create indexes **before enabling writes**. If duplicate data already exists, creating a unique index will fail; legacy data must be audited and cleaned first. With MongoDB sharding, enforcing unique indexes on sharded collections has constraints tied to the shard key, configuration, and version; do not assume an arbitrary unique index automatically enforces cluster-wide uniqueness. Shard keys and indexes must be verified before deployment.
 
-Nếu dùng so sánh không phân biệt hoa/thường ở database qua collation, query và unique index phải phù hợp với collation đó. Cách khác là lưu trường `usernameCanonical` được chuẩn hóa nhất quán, nhưng phải kiểm tra mọi writer. **Không đặt uniqueness chỉ ở validator của ứng dụng.**
+If using database-level case-insensitive comparison via collation, queries and unique indexes must match that collation. Alternatively, store a consistently normalized `usernameCanonical` field, ensuring every writer applies it. **Never place uniqueness checks only in application validators.**
 
-### 5.2. Java: insert, bắt xung đột rồi đối chiếu
+### 5.2. Java: Insert, Catch Conflict, Then Reconcile
 
-Ví dụ dùng MongoDB Java Sync Driver. `MongoClient` và `MongoCollection` dùng chung được; mỗi lần đăng ký tạo document riêng. `register` giả định input đã được xác thực, kiểm tra độ dài/định dạng và chuẩn hóa ở service.
+Example using the MongoDB Java Sync Driver. `MongoClient` and `MongoCollection` can be shared; each registration creates a separate document. `register` assumes inputs have been validated, length/format checked, and canonicalized in the service.
 
 ~~~java
 import com.mongodb.MongoWriteException;
@@ -209,7 +209,7 @@ public final class MongoUserRegistration {
             users.insertOne(user);
             return Outcome.CREATED;
         } catch (MongoWriteException ex) {
-            // 11000 là duplicate key; lỗi khác phải giữ nguyên thông tin lỗi.
+            // 11000 is duplicate key; other errors must preserve original error info.
             if (ex.getError().getCode() != 11000) {
                 throw ex;
             }
@@ -221,7 +221,7 @@ public final class MongoUserRegistration {
                 if (Objects.equals(
                         byRequest.getString("requestFingerprint"),
                         fingerprint)) {
-                    return Outcome.REPLAY; // Cùng ý định đã được ghi.
+                    return Outcome.REPLAY; // Same intent was already persisted.
                 }
                 throw new IllegalStateException(
                         "Idempotency key reused with different payload");
@@ -234,21 +234,21 @@ public final class MongoUserRegistration {
                 return Outcome.USERNAME_TAKEN;
             }
 
-            // Có thể xung đột theo index khác hoặc đọc chưa thấy ghi.
-            // Để lớp trên phân loại/retry với deadline; không đoán kết quả.
+            // Could be a conflict on another index or a read not yet seeing the write.
+            // Let upper layers classify/retry with a deadline; do not guess outcome.
             throw ex;
         }
     }
 }
 ~~~
 
-**Giới hạn của ví dụ:** để trả kết quả chi tiết khi `REPLAY`, cần trả chính `userId` và trạng thái đã lưu, thay vì chỉ enum. Với lỗi mạng/commit chưa rõ, service cũng phải tìm theo `(tenantId, requestId)` trước khi retry. Nên kiểm tra duplicate key theo index liên quan hoặc tra cứu có kiểm soát; một mã lỗi chung không nói chính xác index nào xung đột. Các ví dụ `find` giả định đọc nguồn có thẩm quyền và cấu hình read concern/read preference phù hợp.
+**Limitations of the example:** to return rich details on `REPLAY`, return the persisted `userId` and status rather than just an enum. For network errors or indeterminate commits, the service must also query by `(tenantId, requestId)` before retrying. Inspect duplicate key errors by relevant index or controlled lookups; a generic error code alone does not tell you which index conflicted. The `find` examples assume reading from the authoritative source with appropriate read concern/read preference settings.
 
-Tại **một document insert**, unique index được MongoDB thực thi như hàng rào tranh chấp. Nhưng nếu cùng lúc phải chèn user **và** một bản ghi quota ở collection khác để giữ bất biến, cần cân nhắc **multi-document transaction** trên triển khai có hỗ trợ. Không được coi hai `insertOne` độc lập là một transaction.
+At **single-document insert**, unique indexes are enforced by MongoDB as a contention barrier. Yet if you must insert a user **and** a quota record in another collection simultaneously to preserve an invariant, consider a **multi-document transaction** on a supporting deployment. Never treat two independent `insertOne` calls as one transaction.
 
-### 5.3. Cập nhật có điều kiện cũng có “điểm thắng”
+### 5.3. Conditional Updates Also Have a "Winning Point"
 
-Với đơn hàng `PENDING`:
+For a `PENDING` order:
 
 ~~~javascript
 db.orders.updateOne(
@@ -257,24 +257,24 @@ db.orders.updateOne(
 );
 ~~~
 
-Hai yêu cầu cùng bắt đầu ở version 7: tối đa một yêu cầu cập nhật thành công theo bộ lọc trên một document. Yêu cầu còn lại thấy `modifiedCount = 0` hoặc gặp lỗi cạnh tranh theo ngữ cảnh; nó không được “ép” ghi lại bằng cách bỏ điều kiện version. Đối với ràng buộc `available >= quantity`, đặt `$gte` vào bộ lọc và `$inc` trong cùng `updateOne` để tránh TOCTOU.
+Two requests starting at version 7: at most one request updates successfully under the single-document filter. The other sees `modifiedCount = 0` or hits a concurrency conflict depending on context; it must never "force" a write by dropping the version condition. For `available >= quantity`, place `$gte` in the filter and `$inc` in the same `updateOne` to prevent TOCTOU.
 
-**Không đồng nhất `modifiedCount = 0` với “request của tôi chắc chắn thua”.** Có thể vì không tồn tại document, trạng thái thay đổi, hoặc một lần ghi trước của **cùng request** đã thành công nhưng phản hồi bị mất. Dùng request ID/ledger nếu nghiệp vụ cần phân biệt.
+**Do not equate `modifiedCount = 0` with "my request definitely lost."** It might be because the document does not exist, state changed, or an earlier write of **the same request** succeeded while its response was lost. Use a request ID/ledger if the domain needs to distinguish them.
 
-## 6. Redis: `SET NX` chọn một người thắng trên primary, nhưng lease không phải unique constraint bền vững
+## 6. Redis: `SET NX` Picks One Winner on Primary, but Leases Are Not Durable Unique Constraints
 
-### 6.1. Thời điểm thắng của một khóa Redis
+### 6.1. The Winning Moment of a Redis Key
 
-Trong một Redis primary khỏe mạnh, command `SET key value NX` là thao tác nguyên tử: nếu key chưa tồn tại, một lệnh đặt thành công; lệnh cạnh tranh cùng key thấy đã tồn tại. Với Redis Cluster, **mỗi key thuộc một hash slot**, nên thao tác một key vẫn có một điểm thực thi trên shard sở hữu slot đó.
+On a healthy Redis primary, `SET key value NX` is atomic: if the key does not exist, one command succeeds; competing commands on the same key see it already exists. In Redis Cluster, **each key belongs to a single hash slot**, so single-key operations still have one execution point on the shard owning that slot.
 
 ~~~text
-SET username:TENANT-A:minh U-101 NX -> OK   (thắng tại Redis primary)
-SET username:TENANT-A:minh U-202 NX -> nil  (không được áp dụng)
+SET username:TENANT-A:minh U-101 NX -> OK   (wins on Redis primary)
+SET username:TENANT-A:minh U-202 NX -> nil  (not applied)
 ~~~
 
-Không nên thêm `EX 30` cho **quyền sở hữu username vĩnh viễn**: hết 30 giây, một người khác có thể chiếm lại dù tài khoản cũ còn tồn tại. Redis phù hợp cho cache/claim tạm hoặc nghiệp vụ đã chấp nhận mô hình durability tương ứng; với ràng buộc tài khoản quan trọng, thường nên có unique constraint ở **nguồn có thẩm quyền bền vững**.
+Do not attach `EX 30` for **permanent username ownership**: after 30 seconds, someone else could claim the name while the old account still exists. Redis suits caches, temporary claims, or workloads accepting its durability model; for critical account constraints, keep unique constraints in a **durable authoritative source**.
 
-### 6.2. Java dùng Jedis
+### 6.2. Java With Jedis
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -289,7 +289,7 @@ public final class RedisNameClaim {
     }
 
     public String claim(String tenantId, String canonicalName, String ownerId) {
-        // Input được validate/escape theo quy tắc key namespace của hệ thống.
+        // Inputs are validated/escaped per the system's key namespace rules.
         String key = "name:" + tenantId + ":" + canonicalName;
         try (Jedis jedis = pool.getResource()) {
             String result = jedis.set(
@@ -307,47 +307,47 @@ public final class RedisNameClaim {
 }
 ~~~
 
-**Lưu ý:** `get` sau `SET NX` là **lệnh thứ hai**. Nếu owner có thể đổi do xóa/expire/failover giữa hai lệnh, kết quả quan sát có thể thay đổi; ví dụ giả định khóa quyền sở hữu không hết hạn và không bị cập nhật tùy tiện. `SAME_OWNER` chỉ nói cùng chủ sở hữu, **không chứng minh đây là cùng request**: muốn replay đúng kết quả phải đối chiếu thêm request ID và fingerprint trong ledger phù hợp. Cần cơ chế riêng cho thay đổi username và giải phóng ownership. `JedisPool` dùng chung; resource `Jedis` phải được trả lại pool.
+**Note:** `get` after `SET NX` is **a second command**. If the owner can change due to deletion, expiration, or failover between the two commands, observed results may shift; the example assumes ownership keys do not expire and are not arbitrarily overwritten. `SAME_OWNER` only says it is the same owner, **not that it is the same request**: accurate replay requires also checking request ID and fingerprint in an appropriate ledger. Separate mechanisms are needed for renaming and releasing ownership. `JedisPool` is shared; `Jedis` resources must be returned to the pool.
 
-### 6.3. Lua giúp phân xử và trả kết quả trong cùng một bước
+### 6.3. Lua Arbitrates and Returns Outcomes in One Step
 
-Nếu cần một quyết định `CREATED / REPLAY / TAKEN` nguyên tử trên **một key Redis**, dùng Lua script:
+If you need an atomic `CREATED / REPLAY / TAKEN` decision on **a single Redis key**, use a Lua script:
 
 ~~~lua
--- KEYS[1]: key đã validate, ARGV[1]: ownerId đã xác thực.
+-- KEYS[1]: validated key, ARGV[1]: verified ownerId.
 local current = redis.call("GET", KEYS[1])
 if current then
     if current == ARGV[1] then
-        return 2  -- cùng owner; chưa xác minh request ID/payload
+        return 2  -- same owner; request ID/payload not yet verified
     end
-    return 0      -- đã có owner khác
+    return 0      -- owned by someone else
 end
 redis.call("SET", KEYS[1], ARGV[1])
-return 1          -- owner mới được ghi
+return 1          -- new owner recorded
 ~~~
 
-Script chạy tuần tự với lệnh khác trên Redis server đang sở hữu key. Trên Redis Cluster, nếu script truy cập **nhiều key**, chúng phải được định tuyến cùng hash slot theo quy tắc Cluster. Script không tự cung cấp transaction giữa Redis và MongoDB/Neo4j.
+Scripts run sequentially with other commands on the Redis server owning the key. On Redis Cluster, if a script touches **multiple keys**, they must map to the same hash slot per Cluster rules. Scripts do not provide transactions between Redis and MongoDB/Neo4j.
 
-**Độ bền và failover:** Redis có thể replicate bất đồng bộ; một `OK` từ primary không tự là bằng chứng uniqueness được bảo toàn qua mọi failover hoặc sự cố mất dữ liệu. `WAIT` có thể tăng mức chờ replica nhận ghi, nhưng không biến Redis thành một giao thức commit đồng thuận bảo đảm bất biến toàn cục trong mọi trường hợp. Không dùng claim Redis không bền vững làm trọng tài duy nhất cho tiền, tồn kho hoặc định danh quan trọng khi nghiệp vụ không chấp nhận mất quyết định.
+**Durability and failover:** Redis can replicate asynchronously; an `OK` from the primary is not by itself proof that uniqueness survives every failover or data-loss incident. `WAIT` can increase waiting for replicas to receive writes, yet does not turn Redis into a consensus commit protocol guaranteeing global invariants in every scenario. Never use non-durable Redis claims as the sole arbiter for money, inventory, or critical identities when the business cannot tolerate losing a decision.
 
-### 6.4. Distributed lock và vấn đề chủ khóa cũ quay lại
+### 6.4. Distributed Locks and the Returning Old Lock-Holder Problem
 
-Giả sử ứng dụng dùng `SET lock:resource token NX PX 30000` để chỉ một worker xử lý tài nguyên:
+Suppose an application uses `SET lock:resource token NX PX 30000` so only one worker processes a resource:
 
 ~~~text
-t0: Worker A lấy lease 30 giây, bắt đầu tác vụ.
-t1: A bị pause do GC hoặc network; lease hết hạn.
-t2: Worker B lấy lease mới và ghi dữ liệu.
-t3: A tiếp tục chạy, vẫn tưởng mình đang giữ lock, và ghi dữ liệu cũ.
+t0: Worker A acquires a 30-second lease, starts work.
+t1: A pauses due to GC or network; the lease expires.
+t2: Worker B acquires a new lease and writes data.
+t3: A resumes, still thinking it holds the lock, and writes stale data.
 ~~~
 
-Đây là lý do **lock lease không phải điều kiện đủ cho tính đúng đắn của dữ liệu**. Xóa lock cũng cần kiểm tra token của chính người giữ, không gọi `DEL` mù quáng. Với dữ liệu quan trọng, dùng **fencing token tăng đơn điệu được nơi ghi kiểm tra**, hoặc cập nhật điều kiện/CAS tại database có thẩm quyền, để worker A mang token cũ không thể ghi sau B. Token tăng đơn điệu phải đến từ cơ chế có bảo đảm nhất quán/độ bền phù hợp; `INCR` ở một Redis failover có mất ghi không tự là bảo đảm tuyệt đối.
+This is why **a lock lease is insufficient for data correctness**. Deleting a lock must also verify the holder's own token rather than calling `DEL` blindly. For critical data, use **monotonically increasing fencing tokens checked by the write target**, or conditional updates/CAS at the authoritative database, so Worker A bearing an old token cannot write after B. Monotonically increasing tokens must come from a mechanism with suitable consistency/durability guarantees; `INCR` on a Redis instance subject to write loss during failover is not an absolute guarantee.
 
-## 7. Cassandra: LWT `IF NOT EXISTS` phân xử trên primary key
+## 7. Cassandra: LWT `IF NOT EXISTS` Arbitrates on the Primary Key
 
-### 7.1. Primary key cần đại diện cho khóa duy nhất
+### 7.1. Primary Key Must Represent the Unique Key
 
-Cassandra có thể dùng **lightweight transaction (LWT)** cho conditional writes. Với username chỉ duy nhất **theo tenant**, thiết kế một bảng claim theo đúng khóa logic:
+Cassandra can use **lightweight transactions (LWT)** for conditional writes. For usernames unique **per tenant**, design a claim table keyed on the exact logical key:
 
 ~~~sql
 CREATE TABLE username_claims (
@@ -360,7 +360,7 @@ CREATE TABLE username_claims (
 );
 ~~~
 
-Mỗi cặp `(tenant_id, username_canonical)` là một partition/key claim. Cần bảo đảm tất cả contender muốn chiếm **cùng giá trị** đi vào **cùng khóa đã chuẩn hóa**. Nếu một writer dùng `"Minh"` còn writer khác dùng `"minh"`, chúng nằm ở hai khóa Cassandra khác nhau dù nghiệp vụ muốn coi là một.
+Each `(tenant_id, username_canonical)` pair is one claim partition/key. Ensure all contenders competing for **the same value** hit **the exact same normalized key**. If one writer uses `"Minh"` and another uses `"minh"`, they land on two separate Cassandra keys even though the business treats them as one.
 
 ~~~sql
 INSERT INTO username_claims (
@@ -369,9 +369,9 @@ INSERT INTO username_claims (
 IF NOT EXISTS;
 ~~~
 
-LWT sử dụng quy trình đồng thuận cho conditional update trên phạm vi dữ liệu hỗ trợ; một contender nhận `[applied] = true`, contender khác nhận `false` hoặc lỗi cạnh tranh/timeout cần xử lý. **Thời điểm được chọn thắng thuộc kết quả conditional write đã được xác nhận**, không phải kết quả `SELECT` kiểm tra trước.
+LWT runs a consensus workflow for conditional updates within supported data scopes; one contender receives `[applied] = true`, while the other receives `false` or a contention/timeout error to handle. **The winning moment belongs to the acknowledged conditional write result**, not to a prior `SELECT` check.
 
-### 7.2. Java Driver 4.x: kiểm tra `wasApplied()`
+### 7.2. Java Driver 4.x: Checking `wasApplied()`
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -411,21 +411,21 @@ public final class CassandraNameClaim {
 }
 ~~~
 
-Ví dụ sử dụng `LOCAL_QUORUM` và `LOCAL_SERIAL` với giả định cluster, datacenter và replication được cấu hình phù hợp; việc chọn mức consistency phải được kiểm chứng theo phạm vi yêu cầu, đặc biệt khi có client ở nhiều datacenter. `false` có nghĩa claim không được áp dụng, **không nói** nó thuộc đúng request cũ hay owner khác. Service nên truy vấn lại hàng hiện có, đối chiếu `requestId` và fingerprint để phân loại `REPLAY`/`TAKEN`. Nếu lệnh timeout, không được suy ra `wasApplied=false`: kết quả commit vẫn có thể chưa rõ.
+This example uses `LOCAL_QUORUM` and `LOCAL_SERIAL` assuming appropriate cluster, datacenter, and replication configuration; consistency levels must be verified against requirements, especially with multi-datacenter clients. `false` means the claim was not applied, **not** whether it belongs to the same old request or another owner. The service should query the existing row and compare `requestId` and fingerprint to distinguish `REPLAY`/`TAKEN`. If the statement times out, never infer `wasApplied=false`: the commit outcome may still be unknown.
 
-### 7.3. Giới hạn phạm vi của LWT
+### 7.3. Scope Limits of LWT
 
-LWT trên bảng `username_claims` không tự tạo transaction nhiều partition giữa claim và bảng `users_by_id`. Nếu claim thành công rồi ghi hồ sơ ở bảng khác thất bại, claim có thể bị “mồ côi”. Cần quy trình có trạng thái (claim `PENDING/ACTIVE` theo mô hình được bảo vệ), retry idempotent, xác nhận hoàn tất và đối soát/giải phóng có điều kiện.
+An LWT on `username_claims` does not create a multi-partition transaction between the claim table and a `users_by_id` table. If the claim succeeds and writing the profile in another table fails, the claim can become "orphaned." You need a stateful workflow (e.g., `PENDING/ACTIVE` claim under a protected model), idempotent retries, completion confirmation, and conditional reconciliation/release.
 
-**Không tùy tiện xóa claim khi timeout:** một worker khác có thể đã hoàn tất dùng claim đó. Nếu phải giải phóng, dùng điều kiện owner/version tương ứng thay vì `DELETE` vô điều kiện.
+**Do not blindly delete a claim on timeout:** another worker may have finished using it. If releasing is necessary, use an owner/version condition instead of an unconditional `DELETE`.
 
-Trong Cassandra, `IF NOT EXISTS` cũng không tự tạo uniqueness cho một `username` nếu primary key của bảng còn có thành phần `day` hoặc `event_time` thay đổi. Để có global unique theo tenant, tất cả write claim phải đi qua cùng khóa logic; các projection theo thời gian không được dùng làm nơi phân xử danh tính.
+In Cassandra, `IF NOT EXISTS` also fails to enforce uniqueness for a `username` if the table's primary key includes a varying `day` or `event_time` component. For tenant-wide uniqueness, every claim write must go through the same logical key; time-bucketed projections must never act as identity arbiters.
 
-## 8. Neo4j: uniqueness constraint mới là hàng rào, `MERGE` không phải lời hứa đầy đủ
+## 8. Neo4j: Uniqueness Constraints Are the Real Guard, `MERGE` Is Not a Full Promise
 
-### 8.1. Constraint cho node có business key
+### 8.1. Constraints for Nodes With Business Keys
 
-Trong Neo4j 5, khai báo composite uniqueness:
+In Neo4j 5, declare composite uniqueness:
 
 ~~~cypher
 CREATE CONSTRAINT user_name_unique IF NOT EXISTS
@@ -433,9 +433,9 @@ FOR (u:User)
 REQUIRE (u.tenantId, u.usernameCanonical) IS UNIQUE;
 ~~~
 
-Constraint bảo vệ hai node `:User` không có cùng cặp giá trị **khi các property được xác định**. Nếu nghiệp vụ yêu cầu cả `tenantId` và `usernameCanonical` luôn tồn tại, cần thêm validation và ràng buộc existence phù hợp edition/phiên bản; uniqueness constraint trên property không thay thế kiểm tra bắt buộc.
+The constraint prevents two `:User` nodes from sharing the same value pair **when those properties are defined**. If the domain requires both `tenantId` and `usernameCanonical` to always exist, add validation and property existence constraints as supported by your edition/version; property uniqueness constraints do not replace required-field checks.
 
-Tạo user với tham số:
+Create the user with parameters:
 
 ~~~cypher
 CREATE (u:User {
@@ -447,9 +447,9 @@ CREATE (u:User {
 RETURN u.userId AS userId;
 ~~~
 
-Hai transaction cùng tạo cặp `(tenantId, usernameCanonical)`: constraint ngăn cả hai cùng **commit thành công** dưới cùng khóa. Người thua nhận lỗi constraint/transaction conflict phù hợp; service phải đọc lại owner và quyết định trả `REPLAY` hay `USERNAME_TAKEN`. Không suy ra thứ tự thắng từ lúc query được gửi.
+Two transactions concurrently creating `(tenantId, usernameCanonical)`: the constraint prevents both from **committing successfully** under the same key. The loser receives an appropriate constraint/transaction conflict error; the service must read the existing owner and decide between `REPLAY` and `USERNAME_TAKEN`. Never infer win order from query submission time.
 
-### 8.2. `MERGE` và tranh chấp
+### 8.2. `MERGE` and Contention
 
 ~~~cypher
 MERGE (u:User {
@@ -460,134 +460,134 @@ ON CREATE SET u.userId = $userId
 RETURN u.userId AS userId;
 ~~~
 
-`MERGE` diễn tả “tìm hoặc tạo mẫu”; với concurrency, tính duy nhất cần **constraint/index phù hợp**, xử lý lỗi và transaction đúng phạm vi. Không mặc định `MERGE` tự ngăn mọi node/relationship trùng trong graph khi thiếu constraint hoặc khi mẫu match phức tạp.
+`MERGE` expresses "find or create a pattern"; under concurrency, uniqueness requires **matching constraints/indexes**, error handling, and properly scoped transactions. Never assume `MERGE` automatically prevents duplicate nodes/relationships in a graph when constraints are absent or match patterns are complex.
 
-Nếu yêu cầu A sở hữu tên đã có, `MERGE` có thể trả `userId` của A cho B. **Không được coi như B đăng ký thành công.** Phải đối chiếu chủ sở hữu, ngữ cảnh tenant và request ID. Nếu dùng `ON MATCH SET attempts = attempts + 1`, việc retry vẫn làm thay đổi dữ liệu; muốn idempotency cần thêm hợp đồng riêng.
+If request A already owns the name, `MERGE` can return A's `userId` to B. **Do not treat that as B registering successfully.** Always verify the owner, tenant context, and request ID. If using `ON MATCH SET attempts = attempts + 1`, retries still mutate data; true idempotency requires an explicit contract.
 
-### 8.3. Transaction callback có thể được thực thi lại
+### 8.3. Transaction Callbacks May Re-Execute
 
-Trong Neo4j Java Driver, callback `session.executeWrite(tx -> ...)` được driver retry với một số lỗi transient. Do đó:
+In the Neo4j Java Driver, the `session.executeWrite(tx -> ...)` callback is retried by the driver on certain transient errors. Therefore:
 
 ~~~java
-// Mã minh họa phạm vi; createUserTx phải do ứng dụng triển khai.
+// Scope illustration; createUserTx must be implemented by the application.
 try (var session = driver.session()) {
     String userId = session.executeWrite(tx -> {
-        // Chỉ thao tác Neo4j, cùng request ID và tham số ổn định.
+        // Only Neo4j operations, with stable request ID and parameters.
         return createUserTx(tx, tenantId, canonicalName, requestId);
     });
-    // Phát notification bằng outbox/worker có idempotency riêng.
+    // Emit notifications via a separate idempotent outbox/worker.
     return userId;
 }
 ~~~
 
-Không tạo email, thanh toán hay lời gọi HTTP bên ngoài **bên trong** callback nếu không có cơ chế idempotency độc lập. Lỗi uniqueness mang nghĩa business conflict không nhất thiết là transient để driver tự retry; code cần phân biệt chúng thay vì nuốt hết exception rồi thử vô hạn.
+Do not send emails, process payments, or make external HTTP calls **inside** the callback without independent idempotency. Uniqueness errors representing business conflicts are not necessarily transient errors for the driver to retry; code must distinguish them instead of swallowing exceptions and retrying endlessly.
 
-Nếu yêu cầu uniqueness của **relationship** (ví dụ một thành viên chỉ có một cạnh tham gia nhóm), thiết kế quan hệ hoặc thực thể claim với khóa xác định và constraint phù hợp; đừng giả định unique property của node tự ngăn mọi cạnh trùng.
+If uniqueness of a **relationship** is required (e.g., a member has at most one membership edge to a group), model the relationship or an intermediate claim entity with deterministic keys and appropriate constraints; do not assume node property uniqueness automatically prevents duplicate edges.
 
-## 9. So sánh trực tiếp: ai là trọng tài và khi nào có thể nói “thắng”?
+## 9. Direct Comparison: Who Arbitrates and When Can You Say "Won"?
 
-| Hệ | Phân xử ở đâu? | Dấu hiệu thành công | Giới hạn/đánh đổi |
+| System | Where arbitration happens | Signal of success | Limits / trade-offs |
 |---|---|---|---|
-| **MongoDB** | Unique index, cập nhật có điều kiện hoặc transaction commit ở phạm vi hỗ trợ | Insert/transaction được xác nhận hoặc `modifiedCount=1` cho bộ lọc điều kiện phù hợp | Sharding yêu cầu thiết kế unique index phù hợp; timeout/unknown commit, retry, xung đột transaction |
-| **Redis** | Lệnh nguyên tử `SET NX` / Lua trên primary giữ key | `OK` / script trả tạo mới tại primary | Failover và persistence có thể ảnh hưởng độ bền; TTL/lease hết hạn; không commit chung DB khác |
-| **Cassandra** | LWT conditional write trên primary key/phạm vi hỗ trợ | `[applied]=true` được xác nhận | Latency LWT, phạm vi key/partition, multi-DC/consistency; không transaction nhiều projection |
-| **Neo4j** | Uniqueness constraint và transaction commit | Transaction tạo thực thể hợp lệ được commit | `MERGE` không thay constraint; callback retry; quan hệ và constraint phải được mô hình hóa |
+| **MongoDB** | Unique index, conditional update, or transaction commit within supported scope | Confirmed insert/transaction or `modifiedCount=1` for matching conditional filter | Sharding requires careful unique index design; commit timeouts/unknowns, retries, transaction conflicts |
+| **Redis** | Atomic `SET NX` / Lua on the primary holding the key | `OK` / script returns created on primary | Failover and persistence affect durability; TTL/lease expiration; no shared commit with other DBs |
+| **Cassandra** | LWT conditional write on primary key / supported scope | Confirmed `[applied]=true` | LWT latency, key/partition scope, multi-DC/consistency; no transactions across multiple projections |
+| **Neo4j** | Uniqueness constraints and transaction commit | Transaction creating valid entity commits | `MERGE` does not replace constraints; callback retries; relationships and constraints must be modeled |
 
-**Điểm chung:** hai contender phải tranh chấp **cùng một khóa do nơi có thẩm quyền nhận diện**. Nếu các contender ghi vào hai partition, hai cluster độc lập, hai Redis primary tách rời hoặc hai giá trị canonical khác nhau, chúng không có một điểm phân xử chung. Khi ấy cần thiết kế lại ownership, không chỉ tăng số retry.
+**Common thread:** both contenders must compete over **the exact same key recognized by the authoritative store**. If contenders write to two partitions, two independent clusters, two separate Redis primaries, or two different canonical values, they lack a shared arbitration point. In that case, redesign ownership rather than adding retries.
 
-## 10. Giao dịch, idempotency và request lặp lại
+## 10. Transactions, Idempotency, and Repeated Requests
 
-### 10.1. Một người thắng, nhưng HTTP response có thể bị mất
+### 10.1. One Winner, Yet the HTTP Response Can Be Lost
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Java API
-    participant DB as Kho dữ liệu gốc
+    participant DB as Authoritative data store
     C->>S: POST /users, requestId=K1
     S->>DB: INSERT unique(username), requestId=K1
-    DB->>DB: COMMIT thành công
-    DB--xS: Phản hồi bị mất
+    DB->>DB: COMMIT succeeds
+    DB--xS: Response lost
     S--xC: HTTP timeout
-    C->>S: Retry cùng K1
-    S->>DB: Tra theo K1, kiểm tra fingerprint
-    DB-->>S: Owner đã tồn tại, cùng request
-    S-->>C: Trả kết quả tạo user ban đầu
+    C->>S: Retry with same K1
+    S->>DB: Lookup by K1, verify fingerprint
+    DB-->>S: Owner already exists, same request
+    S-->>C: Return original user creation result
 ~~~
 
-Nếu server sau timeout tạo UUID `requestId` mới, lần retry có thể bị báo “tên đã bị chiếm” dù người dùng chính là người vừa đăng ký thành công. Nếu code chỉ dựa vào username, có thể nhầm một request **khác** thành retry cùng ý định. Phải giữ key ổn định và so payload/fingerprint:
+If the server generates a fresh UUID `requestId` after a timeout, the retry may be told "username already taken" even though this user was the one who just succeeded. If code checks only the username, it might mistake a **different** request for a retry of the same intent. Keep the key stable and compare payload/fingerprint:
 
 ~~~text
 K1 + (tenant=T1, username=minh, email=a@example.com) -> CREATED U-101
-K1 + cùng payload đã chuẩn hóa                  -> REPLAY U-101
+K1 + same normalized payload                  -> REPLAY U-101
 K1 + (tenant=T1, username=minh, email=b@...)   -> CONFLICT: reused key
-K2 + (tenant=T1, username=minh, email=b@...)   -> TAKEN: owner khác
+K2 + (tenant=T1, username=minh, email=b@...)   -> TAKEN: different owner
 ~~~
 
-Lưu `requestId`/fingerprint và kết quả có thẩm quyền **cùng đơn vị nguyên tử với việc chiếm khóa** nếu nghiệp vụ yêu cầu chính xác. Một key Redis tạm thời độc lập với MongoDB transaction không thay thế được điều này.
+Store `requestId`/fingerprint and the authoritative outcome **in the same atomic unit as claiming the key** when the business requires strict accuracy. An independent ephemeral Redis key alongside a MongoDB transaction does not replace this.
 
-### 10.2. Transaction không bao trùm bốn database
+### 10.2. Transactions Do Not Span Four Databases
 
-Giả sử ứng dụng:
+Suppose an application:
 
-1. Chiếm username trong MongoDB.
-2. Ghi cache Redis.
-3. Thêm bảng tra cứu Cassandra.
-4. Tạo node Neo4j.
+1. Claims the username in MongoDB.
+2. Writes Redis cache.
+3. Inserts a Cassandra lookup row.
+4. Creates a Neo4j node.
 
-Không có một transaction của riêng MongoDB tự rollback ba thao tác còn lại. Thiết kế phù hợp thường là **commit quyền sở hữu tại kho gốc**, phát sự kiện bằng outbox/CDC và cập nhật các projection bằng consumer idempotent. Khi các projection chưa bắt kịp, đọc thông tin quyết định uniqueness từ nguồn có thẩm quyền hoặc đường đọc có read barrier; không để cache/projection cũ cho phép claim trùng.
+MongoDB's transaction alone does not roll back the other three operations. The proper design is usually **committing ownership at the source store**, emitting events via outbox/CDC, and updating projections via idempotent consumers. While projections lag, read uniqueness-critical decisions from the authoritative source or a read-barrier path; never let stale caches/projections permit duplicate claims.
 
-Nếu dữ liệu ở hai kho cùng muốn được xem là nguồn gốc, cần giao thức điều phối/compensation và hợp đồng về kết quả trong tình huống một phần thất bại. Không nên viết “atomic” khi thực tế chỉ là “hai lệnh được gọi liên tiếp”.
+If data in two stores are both meant to be authoritative, you need an orchestration/compensation protocol and explicit partial-failure contracts. Never write "atomic" when in reality it is just "two sequential calls."
 
-## 11. Chi phí cạnh tranh, lựa chọn khóa và hiệu năng
+## 11. Contention Cost, Key Selection, and Performance
 
-Một khóa duy nhất có **độ tranh chấp cao** không có nghĩa nên bỏ unique constraint. Cần xem bài toán thuộc nhóm nào:
+High contention on a unique key does **not** mean you should remove the unique constraint. Identify which category the problem falls into:
 
-| Tình huống | Cách xử lý có thể cân nhắc | Đánh đổi |
+| Situation | Approach to consider | Trade-offs |
 |---|---|---|
-| Nhiều người cùng đăng ký tên `minh` | Giữ unique constraint trên key đúng, fail nhanh cho người thua | Đây là tranh chấp thật; không có cách tạo hai owner hợp lệ cùng lúc |
-| Mọi lượt thích cùng ghi một counter | Sharded counters/batch nếu tổng có thể trễ; idempotency cho từng lượt thích | Đọc phải merge; số đếm có thể trễ, không dùng cho invariant chính xác nếu thiếu thiết kế |
-| Nhiều worker cập nhật cùng version | CAS/optimistic concurrency + backoff có giới hạn | Conflict/retry cao nếu workload cực nóng |
-| Khóa lease bị giữ lâu | Giảm thời gian critical section, fencing token và deadline | Thêm trạng thái/điều phối, vẫn phải xét failover |
-| Unique index gặp nhiều key khác nhau | Phân bố khóa/shard key thích hợp, kiểm tra khả năng enforce unique | Thay đổi định tuyến, query và overhead index |
-| LWT Cassandra trên một key nóng | Giảm số contender, thiết kế request batching/ownership | LWT có chi phí; không nên tách một invariant cần duy nhất thành các khóa độc lập |
+| Many people registering the name `minh` | Keep unique constraint on the right key, fail fast for losers | This is real contention; two valid owners cannot be created simultaneously |
+| Every like writing to one counter | Sharded counters/batching if total can lag; idempotency per like | Reads must merge; counts lag and cannot enforce strict invariants without extra design |
+| Many workers updating the same version | CAS/optimistic concurrency + bounded backoff | High conflict/retry rates under extreme hot workloads |
+| Lock lease held too long | Shrink critical section, use fencing tokens and deadlines | Adds state/coordination; still must analyze failover |
+| Unique index hit across many keys | Choose well-distributed keys/shard keys; verify unique enforcement | Alters routing, queries, and index overhead |
+| Cassandra LWT on one hot key | Reduce contender count, batch/serialize ownership | LWT has overhead; do not split a strict uniqueness invariant into independent keys |
 
-**Không tạo 16 bản sao của một username claim để “giảm nóng”**: việc phân tán cùng khóa logic ra 16 partition độc lập khiến 16 người có thể cùng thắng. Với uniqueness, một điểm phân xử nhất quán là **tính năng cần giữ**, còn hiệu năng nên tối ưu ở lượng contender, index, timeout và cách xử lý người thua.
+**Do not create 16 copies of a username claim to "reduce heat"**: spreading the same logical key across 16 independent partitions allows 16 people to win at once. For uniqueness, one consistent arbitration point is **a feature to preserve**, while performance should be tuned via contender volume, indexes, timeouts, and loser handling.
 
-### 11.1. Đo đúng chỉ số
+### 11.1. Measure the Right Metrics
 
-- Số request cùng claim một key, tỉ lệ duplicate/tranh chấp, số request bị từ chối vì uniqueness.
-- Thời gian từ bắt đầu claim đến được commit/được trả kết quả; p50/p95/p99, không chỉ trung bình.
-- Số transaction conflict, deadlock/lock wait (nếu hệ có), Mongo duplicate key, Cassandra LWT contention và Neo4j constraint violation.
-- Redis latency/blocked clients, độ trễ replication, lease hết hạn và số lần owner cũ bị fencing.
-- Timeout/unknown outcome, số lần reconcile theo request ID và thời gian trả kết quả đã commit.
-- Tỉ lệ claim mồ côi khi phải cập nhật nhiều bảng/kho, độ trễ outbox/projection và số lần bù.
+- Concurrent requests claiming a key, duplicate/contention rate, and rejections due to uniqueness.
+- Latency from claim start to commit/response; track p50/p95/p99, not just averages.
+- Transaction conflicts, deadlocks/lock waits (where applicable), Mongo duplicate keys, Cassandra LWT contention, and Neo4j constraint violations.
+- Redis latency/blocked clients, replication lag, lease expirations, and counts of fenced stale owners.
+- Timeouts/unknown outcomes, reconciliations by request ID, and time to return committed outcomes.
+- Orphaned claim rate across multi-table/store updates, outbox/projection lag, and compensation counts.
 
-Không đưa canonical username, token hoặc ID nhạy cảm nguyên văn vào metric tag có cardinality cao. Dùng trace/correlation ID và dữ liệu đã giới hạn/ẩn danh theo chính sách.
+Never put raw canonical usernames, tokens, or sensitive IDs into high-cardinality metric tags. Use trace/correlation IDs and bounded/anonymized data per policy.
 
-## 12. Kiểm thử: cố tình tạo cuộc đua thật
+## 12. Testing: Deliberately Trigger Real Races
 
-### 12.1. Ma trận tối thiểu
+### 12.1. Minimum Matrix
 
-| Test | Cách tạo cạnh tranh | Kết quả bắt buộc |
+| Test | How to trigger contention | Required result |
 |---|---|---|
-| Hai đăng ký cùng tên | Hai HTTP request khác `requestId`, cùng `(tenantId, usernameCanonical)` chạy đồng thời | Đúng **một owner** tại kho có thẩm quyền |
-| Tranh chấp khác cách viết | `Minh` và `minh` trong hệ không phân biệt hoa/thường | Cùng canonical key, không tạo hai owner |
-| Cùng request được gửi lại | Hai request cùng key/payload | Một hiệu ứng, kết quả replay thích hợp |
-| Cùng request key nhưng payload đổi | Một key, hai fingerprint | Không tạo hai hiệu ứng; trả conflict rõ ràng |
-| Hai tenant cùng username | Khác `tenantId` | Được phép cùng tên nếu hợp đồng quy định duy nhất theo tenant |
-| Mất response sau commit | Chặn phản hồi sau khi database commit | Retry tra lại owner, không kết luận request thất bại |
-| MongoDB update version | Hai lệnh với cùng `version=7` | Tối đa một lệnh đổi đúng version, không lost update |
-| Redis lock hết hạn | A bị pause quá TTL, B giữ lock mới | A không được ghi đè B khi nguồn kiểm tra fencing/CAS |
-| Cassandra LWT | Hai contender `IF NOT EXISTS` cùng primary key | Một applied, bên còn lại not applied/reconcile theo trạng thái thực |
-| Neo4j uniqueness | Hai transaction tạo cùng `User(tenant, name)` | Không commit hai node cùng key |
-| Multi-store projection lag | MongoDB đã chọn owner, cache/graph chưa đồng bộ | API claim mới không chọn owner khác từ projection cũ |
-| Crash giữa claim và profile | Cassandra claim xong nhưng profile chưa tạo | Có luồng phục hồi hoặc bù được kiểm chứng, không tự ý chuyển owner |
+| Two registrations for same name | Two concurrent HTTP requests with different `requestId`s, same `(tenantId, usernameCanonical)` | Exactly **one owner** at the authoritative store |
+| Case-variant contention | `Minh` and `minh` in a case-insensitive system | Same canonical key, never two owners |
+| Same request resent | Two requests with same key/payload | Single effect, proper replay response |
+| Same request key with altered payload | One key, two fingerprints | Do not create two effects; clear conflict error |
+| Two tenants same username | Different `tenantId` | Both allowed if contract scopes uniqueness per tenant |
+| Lost response after commit | Drop response after database commits | Retry looks up owner, does not treat request as failed |
+| MongoDB versioned update | Two commands with same `version=7` | At most one updates version cleanly, no lost updates |
+| Expired Redis lock | A pauses past TTL, B takes new lock | A cannot overwrite B when source checks fencing/CAS |
+| Cassandra LWT | Two `IF NOT EXISTS` contenders for same primary key | One applied, other not applied / reconciled with actual state |
+| Neo4j uniqueness | Two transactions creating same `User(tenant, name)` | Never commit two nodes with the same key |
+| Multi-store projection lag | MongoDB chose owner, cache/graph not synced yet | New claim API never lets stale projection pick a second owner |
+| Crash between claim and profile | Cassandra claim succeeds yet profile not created | Verified recovery/compensation path; never reassign owner arbitrarily |
 
-### 12.2. Pseudocode kiểm thử đồng thời
+### 12.2. Concurrency Test Pseudocode
 
 ~~~java
-// Ý tưởng integration test: chạy 2 request trong cùng khoảng thời gian.
+// Integration test idea: run 2 requests at roughly the same time.
 var gate = new java.util.concurrent.CountDownLatch(1);
 var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
 try {
@@ -604,8 +604,8 @@ try {
     var resultA = a.get();
     var resultB = b.get();
 
-    // Chỉ một request có thể được CREATE.
-    // DÙNG DATABASE để xác minh số owner thật, không chỉ status HTTP.
+    // Only one request may end up CREATED.
+    // QUERY THE DATABASE to verify real owner count, not just HTTP status.
     assertExactlyOneCreated(resultA, resultB);
     assertSingleOwnerAtAuthoritativeStore("TENANT-A", "minh");
 } finally {
@@ -613,62 +613,62 @@ try {
 }
 ~~~
 
-Đây là mã **minh họa harness**, các hàm `register` và `assert...` cần được triển khai trong integration test. Latch khởi động gần đồng thời chứ không bảo đảm các lệnh đến database cùng một nanosecond; nên chạy nhiều vòng và dùng fault injection. Mock repository đơn luồng không chứng minh được database thật phân xử cạnh tranh đúng.
+This is **illustrative harness code**; `register` and `assert...` must be implemented in an integration test. A latch starts threads near-simultaneously but does not guarantee commands hit the database on the exact same nanosecond; run multiple iterations with fault injection and check write histories across clients. Single-threaded repository mocks cannot prove a real database arbitrates contention properly.
 
-### 12.3. Bài test phải kiểm tra hậu quả phụ
+### 12.3. Tests Must Verify Side Effects
 
-Ngoài số user hoặc record cuối cùng, hãy kiểm tra **email chào mừng, sự kiện outbox, số đếm tài khoản, quyền cấp phát, dữ liệu graph và cache**. Một trường hợp “unique index vẫn chỉ có một user” chưa chắc đúng nếu cả A và B đều gửi email, trừ quota hoặc cấp token ngoài transaction trước khi biết ai thắng.
+Beyond final user or record counts, verify **welcome emails, outbox events, account counters, provisioned permissions, graph data, and caches**. Having "unique index still has only one user" is not truly correct if both A and B sent emails, deducted quotas, or issued tokens outside the transaction before knowing who won.
 
-## 13. Bài tập với đáp án định hướng
+## 13. Practice Exercises With Guided Answers
 
-### Bài tập 1 — Pre-check sai ở đâu?
+### Exercise 1 — Where Does Pre-Checking Fail?
 
-Service làm `findByUsername("minh")`; nếu rỗng thì `insert(user)`. Hai request chạy trên hai instance Java. Vì sao `synchronized` trong service không giải quyết tận gốc?
+A service calls `findByUsername("minh")`; if empty, `insert(user)`. Two requests run on two Java instances. Why does `synchronized` in the service not solve the root problem?
 
-**Gợi ý:** Lock Java chỉ bảo vệ một instance; hai instance vẫn độc lập. Ngay cả một instance, dữ liệu còn có thể được ghi từ consumer/admin service. Cần unique constraint hoặc conditional write tại nguồn có thẩm quyền, trong đó winner được phân xử nguyên tử.
+**Hint:** A Java lock protects only one JVM instance; two instances remain independent. Even on a single instance, data can be written by consumers/admin services. You need a unique constraint or conditional write at the authoritative source where the winner is arbitrated atomically.
 
-### Bài tập 2 — Ai thắng trước?
+### Exercise 2 — Who Wins First?
 
-A gửi request lúc `10:00:00.000`; B gửi lúc `10:00:00.003`. B được database xác nhận claim trước; A nhận conflict. Có lỗi không?
+A sends a request at `10:00:00.000`; B sends at `10:00:00.003`. B is confirmed as the claim winner by the database; A gets a conflict. Is that a bug?
 
-**Gợi ý:** Chưa chắc. Không có hợp đồng “client gửi trước sẽ thắng” thì thời điểm client gửi không quyết định winner; mạng, scheduler và commit order mới quyết định phân xử. Nếu nghiệp vụ thật sự yêu cầu thứ tự ưu tiên theo thời gian, phải có cơ chế sequencer/priority có thẩm quyền và chính sách tranh chấp riêng.
+**Hint:** Not necessarily. Without a contract promising "earlier client send time wins," client dispatch time does not decide the winner; network, scheduling, and commit order determine arbitration. If business logic strictly requires chronological priority, you need an authoritative sequencer/priority mechanism and dedicated contention policy.
 
-### Bài tập 3 — MongoDB index thiếu tenant
+### Exercise 3 — MongoDB Index Missing Tenant
 
-Ứng dụng cho phép `"minh"` xuất hiện ở hai tenant khác nhau, nhưng unique index chỉ là `{ usernameCanonical: 1 }`. Chuyện gì xảy ra?
+The application allows `"minh"` to exist in two different tenants, yet the unique index is only `{ usernameCanonical: 1 }`. What happens?
 
-**Gợi ý:** Index sẽ từ chối đăng ký ở tenant thứ hai dù nghiệp vụ cho phép. Sửa thành composite unique key `(tenantId, usernameCanonical)` sau khi kiểm tra dữ liệu và mô hình sharding; mọi đường query/ghi phải dùng tenant scope.
+**Hint:** The index will reject registration in the second tenant even though business rules allow it. Fix it to a composite unique key `(tenantId, usernameCanonical)` after inspecting existing data and sharding strategy; all query/write paths must include the tenant scope.
 
-### Bài tập 4 — Redis lock hết hạn
+### Exercise 4 — Expired Redis Lock
 
-Worker A lấy lock 5 giây, bị dừng 8 giây. Worker B lấy lock mới, ghi version 12. A tiếp tục ghi version 11. Vì sao khóa Redis không đủ và cần gì?
+Worker A takes a 5-second lock and stalls for 8 seconds. Worker B acquires a new lock and writes version 12. A resumes and writes version 11. Why was the Redis lock insufficient, and what is missing?
 
-**Gợi ý:** Lease đã hết hạn, A là holder cũ. Nơi ghi cần từ chối phiên bản hoặc fencing token cũ, hoặc sử dụng CAS/version ở nguồn có thẩm quyền. Lock chỉ hạn chế số người đang chạy theo lease, không bảo đảm an toàn cho worker đã bị pause.
+**Hint:** The lease expired, making A a stale holder. The write target must reject stale versions or fencing tokens, or enforce CAS/version at the authoritative source. A lock only limits active holders during a lease window and cannot protect against paused workers.
 
-### Bài tập 5 — Cassandra primary key sai phạm vi
+### Exercise 5 — Cassandra Primary Key With Wrong Scope
 
-Claim username được ghi vào bảng `claims_by_day` có khóa `((tenantId, day), usernameCanonical)`. Hôm nay claim `"minh"` đã có; ngày mai người khác claim tên đó. `IF NOT EXISTS` có giữ uniqueness lâu dài không?
+Username claims are written to `claims_by_day` keyed by `((tenantId, day), usernameCanonical)`. Today `"minh"` is claimed; tomorrow someone else claims it. Does `IF NOT EXISTS` preserve long-term uniqueness?
 
-**Gợi ý:** Không. Ngày khác là partition/primary key khác nên cả hai có thể áp dụng. Dùng bảng claim có khóa ổn định theo `(tenantId, usernameCanonical)`, giữ vòng đời rõ ràng; bảng theo ngày chỉ là projection nếu cần.
+**Hint:** No. A different day is a different partition/primary key, so both can apply. Use a claim table stably keyed on `(tenantId, usernameCanonical)` with a clear lifecycle; per-day tables should only be projections if needed.
 
-### Bài tập 6 — Neo4j `MERGE` có đủ không?
+### Exercise 6 — Is Neo4j `MERGE` Enough?
 
-Code `MERGE (u:User {usernameCanonical:$name})` không có unique constraint, hai transaction cùng chạy và mỗi transaction tăng `registeredCount`. Có bảo đảm chỉ có một người dùng và một lượt tăng?
+Code runs `MERGE (u:User {usernameCanonical:$name})` without a unique constraint; two transactions run concurrently and each increments `registeredCount`. Does this guarantee only one user and one increment?
 
-**Gợi ý:** Không. Tạo ràng buộc danh tính node phù hợp; phân loại constraint conflict, trả owner cũ khi replay và thực hiện bộ đếm/outbox theo một commit có bảo vệ hoặc projection idempotent. `MERGE` không tự biến toàn bộ side effects thành idempotent.
+**Hint:** No. Create the appropriate node identity constraint, classify constraint conflicts, return the existing owner on replay, and execute counters/outbox within a protected commit or idempotent projection. `MERGE` does not automatically make all side effects idempotent.
 
-## 14. Checklist áp dụng vào ứng dụng Java
+## 14. Checklist for Java Applications
 
-Trước khi khẳng định thiết kế “chỉ một yêu cầu thắng khi tranh chấp”, hãy xác nhận:
+Before claiming "only one request wins under contention," verify:
 
-1. **Khóa logic đã rõ chưa?** Có tenant, tên chuẩn, operation, request ID và phạm vi vòng đời đúng không?
-2. **Ai là nguồn có thẩm quyền?** Cả hai contender có thực sự truy cập cùng cơ chế phân xử không?
-3. **Điểm quyết định thắng là gì?** Unique constraint, CAS, `SET NX`, LWT hay transaction commit? Nó bảo đảm điều gì sau failover?
-4. **Người thua nhận loại lỗi nào?** Có phân biệt duplicate của chính request và contender khác không?
-5. **Timeout sau commit xử lý ra sao?** Có ledger để tra cứu lại và không tạo tác dụng phụ lần hai không?
-6. **Những thay đổi phụ có nguyên tử không?** Reservation, quota, counter, outbox, email hay projection có bị cập nhật sai khi chỉ một bên thắng?
-7. **Lock/lease có thể hết hạn không?** Worker cũ có bị ngăn bằng fencing/CAS tại nơi ghi không?
-8. **Phân vùng và replication có bảo vệ uniqueness như mong muốn không?** Đặc biệt với MongoDB sharding, Redis failover và Cassandra multi-DC.
-9. **Đã thử concurrency thực chưa?** Có test hai instance, race, retry, duplicate, failover và dữ liệu cuối ở nguồn không?
+1. **Is the logical key clear?** Does it include tenant, canonical name, operation, request ID, and lifecycle scope?
+2. **Who is the authoritative source?** Do both contenders actually hit the same arbitration mechanism?
+3. **What is the winning moment?** Unique constraint, CAS, `SET NX`, LWT, or transaction commit? What does it guarantee after failover?
+4. **What error does the loser get?** Are duplicate retries of the same request distinguished from another contender?
+5. **How are post-commit timeouts handled?** Is there a ledger to look up outcomes without executing side effects twice?
+6. **Are secondary changes atomic?** Could reservations, quotas, counters, outboxes, emails, or projections be updated wrongly when only one side wins?
+7. **Can locks/leases expire?** Are stale workers blocked via fencing/CAS at the write target?
+8. **Do partitioning and replication preserve uniqueness as expected?** Especially with MongoDB sharding, Redis failover, and Cassandra multi-DC.
+9. **Was real concurrency tested?** Have two instances, races, retries, duplicates, failovers, and final source state been verified?
 
-**Kết luận:** Duy nhất không phải là kết quả của “kiểm tra xem đã tồn tại chưa” mà là **bất biến được kho có thẩm quyền áp dụng tại điểm phân xử được bảo vệ**. MongoDB sử dụng unique index/cập nhật điều kiện, Redis cung cấp thao tác một key nguyên tử nhưng phải đánh giá độ bền và lease, Cassandra dùng LWT trên khóa phù hợp, còn Neo4j dựa vào constraint và transaction. Cùng với đó, ứng dụng Java phải quản lý idempotency, retry, commit chưa rõ và side effect để người thắng thật sự là người duy nhất được hưởng hiệu ứng nghiệp vụ hợp lệ.
+**Conclusion:** Uniqueness is not the result of "checking whether it exists yet," but an **invariant enforced by the authoritative store at a protected arbitration point**. MongoDB uses unique indexes/conditional updates, Redis offers atomic single-key operations subject to durability and lease limits, Cassandra uses LWT on properly keyed tables, and Neo4j relies on constraints and transactions. Alongside them, the Java application must manage idempotency, retries, indeterminate commits, and side effects so the true winner is the sole party receiving valid business effects.

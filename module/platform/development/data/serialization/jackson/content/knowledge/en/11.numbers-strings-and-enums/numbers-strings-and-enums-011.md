@@ -1,32 +1,32 @@
-# Đọc ghi dữ liệu nhị phân và quy ước Base64
+# Reading and Writing Binary Data and Base64 Conventions
 
-Ứng dụng Java thường cần trao đổi dữ liệu không phải văn bản, chẳng hạn ảnh, tệp PDF, chữ ký số hoặc nội dung nhị phân của một tệp đính kèm. Trong Java, dữ liệu này thường được biểu diễn bằng `byte[]`, `InputStream` hoặc một kiểu dữ liệu tương tự. JSON lại là định dạng văn bản, không có kiểu giá trị riêng để chứa một dãy byte tùy ý.
+Java applications often need to exchange non-text data, such as images, PDF files, digital signatures, or the binary contents of an attachment. In Java, this data is commonly represented as `byte[]`, `InputStream`, or a similar data type. JSON, however, is a text format and has no dedicated value type to hold an arbitrary sequence of bytes.
 
-Khi ánh xạ `byte[]` trong JSON, Jackson thường biểu diễn dữ liệu bằng **chuỗi Base64**. Khi đọc chuỗi Base64 vào `byte[]`, Jackson giải mã chuỗi đó thành các byte ban đầu. Nhờ vậy, một payload nhị phân có thể đi qua JSON mà không làm hỏng các byte không phải ký tự văn bản.
+When mapping `byte[]` in JSON, Jackson normally represents the data as a **Base64 string**. When reading a Base64 string into `byte[]`, Jackson decodes that string back into the original bytes. Consequently, a binary payload can travel through JSON without corrupting non-textual bytes.
 
-Để sử dụng đúng cơ chế này, cần hiểu Base64 là cách mã hóa dữ liệu nhị phân thành văn bản, biết cách Jackson xử lý `byte[]`, chọn đúng biến thể Base64 mà hai hệ thống thống nhất và cân nhắc kích thước payload khi dữ liệu lớn.
+To use this mechanism properly, you need to understand Base64 as a way of encoding binary data into text, know how Jackson handles `byte[]`, choose the exact Base64 variant agreed upon by both systems, and consider payload size when data is large.
 
-## 1. Vì sao JSON cần Base64 cho dữ liệu nhị phân?
+## 1. Why does JSON need Base64 for binary data?
 
-JSON có các kiểu dữ liệu như object, array, string, number, boolean và null. Nó không định nghĩa một giá trị binary tùy ý tương đương `byte[]` trong Java.
+JSON has data types such as object, array, string, number, boolean, and null. It does not define an arbitrary binary value equivalent to Java's `byte[]`.
 
-Một dãy byte có thể chứa mọi giá trị từ `0x00` đến `0xFF`, bao gồm byte điều khiển hoặc byte không phải UTF-8 hợp lệ. Nếu đưa trực tiếp các byte này vào một chuỗi JSON như văn bản, dữ liệu có thể bị biến đổi hoặc không tạo thành JSON hợp lệ.
+A byte sequence can contain any value from `0x00` to `0xFF`, including control bytes or bytes that are not valid UTF-8. Placing these bytes directly into a JSON string as text could alter the data or fail to form valid JSON.
 
-Base64 giải quyết vấn đề bằng cách chuyển mỗi nhóm byte thành các ký tự thuộc bảng chữ cái Base64. Kết quả là một chuỗi văn bản có thể đặt an toàn trong JSON.
+Base64 solves this problem by converting each group of bytes into characters from the Base64 alphabet. The result is a text string that can be safely placed inside JSON.
 
-Ví dụ, dãy byte:
+For example, the byte sequence:
 
 ```text
 48 65 6C 6C 6F
 ```
 
-tương ứng với các ký tự ASCII `Hello`. Dạng Base64 của nó là:
+corresponds to the ASCII characters `Hello`. Its Base64 form is:
 
 ```text
 SGVsbG8=
 ```
 
-JSON có thể chứa chuỗi đó:
+JSON can hold that string:
 
 ```json
 {
@@ -35,11 +35,11 @@ JSON có thể chứa chuỗi đó:
 }
 ```
 
-Trường `content` trong JSON là một string. Jackson biết chuyển đổi string Base64 này thành `byte[]` khi kiểu Java đích được khai báo là `byte[]`.
+The `content` field in JSON is a string. Jackson knows how to convert this Base64 string into `byte[]` when the target Java type is declared as `byte[]`.
 
-## 2. Base64 hoạt động như thế nào?
+## 2. How does Base64 work?
 
-Base64 mã hóa dữ liệu theo nhóm 3 byte, tức 24 bit, thành 4 ký tự, mỗi ký tự mang 6 bit thông tin. Bảng chữ cái Base64 thông dụng gồm:
+Base64 encodes data in groups of 3 bytes, i.e., 24 bits, into 4 characters, with each character carrying 6 bits of information. The standard Base64 alphabet consists of:
 
 ```text
 ABCDEFGHIJKLMNOPQRSTUVWXYZ
@@ -47,33 +47,33 @@ abcdefghijklmnopqrstuvwxyz
 0123456789+/
 ```
 
-Ký tự `=` được dùng làm padding để độ dài đầu ra là bội số của 4 trong biến thể Base64 có padding.
+The `=` character is used as padding so that the output length is a multiple of 4 in padded Base64 variants.
 
-Ví dụ với từ `Man`:
+Example with the word `Man`:
 
 ```text
 M        a        n
 01001101 01100001 01101110
 ```
 
-Ba byte tạo thành 24 bit. Chia 24 bit thành bốn nhóm 6 bit, sau đó mỗi nhóm ánh xạ vào một ký tự trong bảng Base64. Kết quả là `TWFu`.
+Three bytes form 24 bits. Splitting 24 bits into four 6-bit groups and mapping each group to a character in the Base64 alphabet produces `TWFu`.
 
-Nếu số byte đầu vào không chia hết cho 3, Base64 có thể thêm padding:
+If the input byte count is not divisible by 3, Base64 may append padding:
 
-| Dữ liệu gốc | Base64 chuẩn có padding |
+| Original data | Standard padded Base64 |
 | --- | --- |
 | `M` | `TQ==` |
 | `Ma` | `TWE=` |
 | `Man` | `TWFu` |
 | `Hello` | `SGVsbG8=` |
 
-Base64 không phải mã hóa bảo mật. Bất kỳ ai có chuỗi Base64 đều có thể giải mã về byte ban đầu mà không cần khóa. Nó chỉ thay đổi cách biểu diễn dữ liệu để phù hợp với môi trường văn bản.
+Base64 is not security encryption. Anyone with the Base64 string can decode it back to the original bytes without a key. It merely changes the data representation to suit text-based environments.
 
-## 3. Jackson tự chuyển byte[] thành Base64 khi ghi JSON
+## 3. Jackson automatically converts byte[] to Base64 when writing JSON
 
-Với Jackson Databind, `byte[]` là một kiểu đặc biệt. Khi serialize một thuộc tính `byte[]` trong object hoặc serialize trực tiếp một mảng byte, Jackson ghi dữ liệu dưới dạng JSON string Base64 theo biến thể đang được cấu hình.
+In Jackson Databind, `byte[]` is a special type. When serializing a `byte[]` property inside an object or serializing a byte array directly, Jackson writes the data as a Base64 JSON string according to the configured variant.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public record Attachment(String fileName, byte[] content) {}
@@ -97,7 +97,7 @@ public class BinaryWriteExample {
 }
 ```
 
-JSON được tạo có dạng:
+The generated JSON looks like:
 
 ```json
 {
@@ -106,26 +106,26 @@ JSON được tạo có dạng:
 }
 ```
 
-Bạn không cần tự gọi `Base64.getEncoder()` chỉ để Jackson có thể ghi một property `byte[]`. Serializer của Jackson đã thực hiện bước Base64 encoding.
+You do not need to call `Base64.getEncoder()` manually just so Jackson can write a `byte[]` property. Jackson's serializer already performs the Base64 encoding step.
 
-Nếu serialize trực tiếp `byte[]`:
+If serializing `byte[]` directly:
 
 ```java
 byte[] bytes = {72, 101, 108, 108, 111};
 String json = mapper.writeValueAsString(bytes);
 ```
 
-Kết quả là một JSON string chứa Base64, ví dụ:
+The result is a JSON string containing Base64, for example:
 
 ```json
 "SGVsbG8="
 ```
 
-Điều này khác với một mảng JSON gồm các số `[72,101,108,108,111]`. Jackson xử lý `byte[]` theo quy ước binary/Base64; nếu hợp đồng API yêu cầu một array số nguyên, cần thiết kế kiểu dữ liệu hoặc serializer riêng thay vì mặc định dùng `byte[]`.
+This differs from a JSON array of numbers `[72,101,108,108,111]`. Jackson handles `byte[]` according to the binary/Base64 convention; if an API contract requires an integer array, design a separate data type or serializer rather than defaulting to `byte[]`.
 
-## 4. Jackson tự giải mã Base64 thành byte[] khi đọc JSON
+## 4. Jackson automatically decodes Base64 into byte[] when reading JSON
 
-Khi property Java đích có kiểu `byte[]`, Jackson đọc JSON string và giải mã Base64 thành các byte.
+When the target Java property has type `byte[]`, Jackson reads the JSON string and decodes Base64 into bytes.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -152,32 +152,32 @@ public class BinaryReadExample {
 }
 ```
 
-Jackson trả về byte gốc trong `attachment.content()`. Nếu dữ liệu gốc là văn bản UTF-8, bạn có thể tạo lại `String` bằng đúng charset. Nếu dữ liệu là ảnh, PDF hoặc tệp nhị phân khác, không nên chuyển byte thành `String`; hãy ghi byte ra tệp hoặc chuyển cho API xử lý binary tương ứng.
+Jackson returns the original bytes in `attachment.content()`. If the original data was UTF-8 text, you can reconstruct a `String` using the matching charset. If the data is an image, PDF, or other binary file, do not convert the bytes into a `String`; write the bytes to a file or pass them to the corresponding binary-processing API.
 
-### 4.1. Đọc trực tiếp một giá trị byte[] ở cấp cao nhất
+### 4.1. Reading a top-level byte[] value directly
 
-JSON có thể là một string Base64 ở cấp gốc, không nhất thiết phải nằm trong một object:
+JSON can be a Base64 string at the root level rather than nested inside an object:
 
 ```java
 String json = "\"SGVsbG8=\"";
 byte[] bytes = mapper.readValue(json, byte[].class);
 ```
 
-Kiểu đích `byte[].class` cho Jackson biết string JSON cần được giải mã thành binary data.
+The target type `byte[].class` tells Jackson that the JSON string needs to be decoded into binary data.
 
-## 5. Phân biệt byte[] với String Base64
+## 5. Distinguishing byte[] from a Base64 String
 
-Hai kiểu Java sau có ý nghĩa khác nhau:
+The following two Java types have different meanings:
 
 ```java
 byte[] content;
 String encodedContent;
 ```
 
-- `byte[] content` biểu diễn dữ liệu nhị phân gốc. Jackson tự encode/decode Base64 khi ánh xạ qua JSON.
-- `String encodedContent` biểu diễn các ký tự văn bản. Jackson ghi và đọc string như văn bản thông thường; nó không tự giải mã Base64 chỉ vì tên biến có chữ `encoded`.
+- `byte[] content` represents raw binary data. Jackson automatically Base64-encodes/decodes it when mapping via JSON.
+- `String encodedContent` represents text characters. Jackson writes and reads strings as ordinary text; it does not automatically Base64-decode merely because the variable name contains `encoded`.
 
-Ví dụ:
+Example:
 
 ```java
 byte[] content = "Hello".getBytes(StandardCharsets.UTF_8);
@@ -187,17 +187,17 @@ String jsonFromBytes = mapper.writeValueAsString(content);
 String jsonFromString = mapper.writeValueAsString(encoded);
 ```
 
-Cả hai có thể tạo JSON string chứa cùng ký tự Base64, nhưng con đường xử lý khác nhau. Với `byte[]`, Jackson thực hiện encoding. Với `String`, chuỗi đã được mã hóa từ trước và Jackson chỉ ghi văn bản.
+Both can produce JSON strings containing the same Base64 characters, yet their processing paths differ. With `byte[]`, Jackson performs encoding. With `String`, the string was already encoded beforehand and Jackson simply writes text.
 
-Nếu đọc JSON vào `String.class`, kết quả là chuỗi Base64; nếu đọc vào `byte[].class`, Jackson giải mã nó thành byte. Tránh encode hai lần: nếu dữ liệu đã là chuỗi Base64 nhưng lại chuyển nó thành byte UTF-8 rồi serialize như `byte[]`, Jackson sẽ mã hóa các ký tự của chuỗi đó thêm một lần nữa.
+If JSON is read into `String.class`, the result is the Base64 string; if read into `byte[].class`, Jackson decodes it into bytes. Avoid double-encoding: if data is already a Base64 string and you convert it into UTF-8 bytes and serialize as `byte[]`, Jackson will encode those string characters one extra time.
 
-## 6. Các biến thể Base64 và quy ước tương thích
+## 6. Base64 variants and compatibility conventions
 
-Base64 có nhiều biến thể. Hai bên giao tiếp cần thống nhất bảng ký tự, padding và quy tắc whitespace.
+Base64 has multiple variants. Communicating parties must agree on the character alphabet, padding, and whitespace rules.
 
-### 6.1. Base64 chuẩn
+### 6.1. Standard Base64
 
-Base64 chuẩn theo bảng chữ cái thông dụng sử dụng `+` và `/`, thường có padding `=` để độ dài chuỗi là bội số của 4. Java cung cấp encoder/decoder tương ứng:
+Standard Base64 follows the common alphabet using `+` and `/`, typically with `=` padding so the string length is a multiple of 4. Java provides matching encoders/decoders:
 
 ```java
 import java.util.Base64;
@@ -206,11 +206,11 @@ String encoded = Base64.getEncoder().encodeToString(bytes);
 byte[] decoded = Base64.getDecoder().decode(encoded);
 ```
 
-Jackson mặc định sử dụng biến thể Base64 không chèn line break, có bảng chữ cái chuẩn và padding. Vì vậy, dữ liệu Base64 do `Base64.getEncoder()` của Java tạo ra thường tương thích với quy ước mặc định này.
+By default, Jackson uses a Base64 variant without line breaks, with the standard alphabet and padding. Therefore, Base64 data produced by Java's `Base64.getEncoder()` is normally compatible with this default convention.
 
 ### 6.2. URL-safe Base64
 
-Trong URL hoặc tên file, các ký tự `+` và `/` có thể gây bất tiện. URL-safe Base64 thay chúng bằng `-` và `_`:
+In URLs or filenames, `+` and `/` can be inconvenient. URL-safe Base64 replaces them with `-` and `_`:
 
 ```java
 String encodedUrl = Base64.getUrlEncoder()
@@ -220,9 +220,9 @@ String encodedUrl = Base64.getUrlEncoder()
 byte[] decodedUrl = Base64.getUrlDecoder().decode(encodedUrl);
 ```
 
-Java encoder trên không thêm padding. Nếu API sử dụng URL-safe Base64, cả producer và consumer cần thống nhất biến thể đó. Không nên gửi URL-safe Base64 rồi giả định mọi decoder đang dùng bảng chữ cái chuẩn sẽ tự xử lý đúng.
+The Java encoder above omits padding. If an API uses URL-safe Base64, both producer and consumer must agree on that variant. Do not send URL-safe Base64 and assume every decoder using the standard alphabet will handle it properly.
 
-Jackson có biến thể `Base64Variants.MODIFIED_FOR_URL` cho URL-safe Base64. Có thể đặt biến thể trên mapper:
+Jackson has the `Base64Variants.MODIFIED_FOR_URL` variant for URL-safe Base64. You can set the variant on the mapper:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -232,34 +232,34 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.setBase64Variant(Base64Variants.MODIFIED_FOR_URL);
 ```
 
-Khi mapper sử dụng biến thể URL-safe, quá trình ghi và đọc `byte[]` sẽ theo bảng chữ cái URL-safe của biến thể đó. Biến thể modified-for-URL của Jackson không dùng padding; hãy kiểm tra quy ước cụ thể mà hệ thống bên ngoài yêu cầu trước khi chọn.
+When the mapper uses the URL-safe variant, writing and reading `byte[]` will follow that variant's URL-safe alphabet. Jackson's modified-for-URL variant does not use padding; verify the exact convention required by external systems before selecting it.
 
-### 6.3. MIME Base64 và line break
+### 6.3. MIME Base64 and line breaks
 
-MIME Base64 được thiết kế cho một số ngữ cảnh truyền tải văn bản và có thể chèn line break theo quy ước MIME. Java có encoder MIME:
+MIME Base64 is designed for certain text transport contexts and may insert line breaks per MIME rules. Java has a MIME encoder:
 
 ```java
 String mimeEncoded = Base64.getMimeEncoder().encodeToString(bytes);
 ```
 
-Jackson có các biến thể MIME và MIME không xuống dòng trong `Base64Variants`. Mặc định của Jackson là biến thể không chèn line break, phù hợp với JSON string thông thường. Không nên tùy tiện đưa line break vào payload Base64 nếu hợp đồng không cho phép hoặc consumer không chấp nhận.
+Jackson has MIME and non-linebreaking MIME variants in `Base64Variants`. Jackson's default is the variant without line breaks, suitable for standard JSON strings. Do not arbitrarily introduce line breaks into Base64 payloads if the contract forbids them or consumers do not accept them.
 
-### 6.4. Bảng so sánh biến thể
+### 6.4. Variant comparison table
 
-| Biến thể | Ký tự 62/63 | Padding | Đặc điểm |
+| Variant | Characters 62/63 | Padding | Characteristics |
 | --- | --- | --- | --- |
-| Base64 chuẩn | `+` và `/` | Thường có `=` | Phổ biến cho dữ liệu nhị phân trong JSON |
-| URL-safe Base64 | `-` và `_` | Có thể bỏ padding tùy quy ước | Phù hợp với URL hoặc token |
-| MIME Base64 | `+` và `/` | Có `=` | Có thể chèn line break theo quy ước MIME |
-| Jackson `MIME_NO_LINEFEEDS` | `+` và `/` | Có `=` | Biến thể mặc định phổ biến của Jackson, không chèn line break |
+| Standard Base64 | `+` and `/` | Usually has `=` | Common for binary data in JSON |
+| URL-safe Base64 | `-` and `_` | Padding may be omitted per convention | Suitable for URLs or tokens |
+| MIME Base64 | `+` and `/` | Has `=` | May insert line breaks per MIME rules |
+| Jackson `MIME_NO_LINEFEEDS` | `+` and `/` | Has `=` | Common Jackson default variant, no line breaks inserted |
 
-## 7. Dùng Base64 trực tiếp với JsonGenerator và JsonParser
+## 7. Using Base64 directly with JsonGenerator and JsonParser
 
-`ObjectMapper` thuận tiện khi dữ liệu có thể được ánh xạ thành object hoàn chỉnh. Với luồng xử lý JSON ở mức thấp, Jackson Core cung cấp API binary chuyên biệt.
+`ObjectMapper` is convenient when data can be mapped into complete objects. For low-level JSON streaming, Jackson Core provides dedicated binary APIs.
 
-### 7.1. Ghi binary bằng JsonGenerator
+### 7.1. Writing binary with JsonGenerator
 
-`JsonGenerator.writeBinary(...)` ghi dữ liệu byte thành Base64 string trong JSON:
+`JsonGenerator.writeBinary(...)` writes byte data as a Base64 string in JSON:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -281,11 +281,11 @@ try (JsonGenerator generator = factory.createGenerator(output)) {
 String json = output.toString();
 ```
 
-Generator đảm nhiệm Base64 encoding và ghi một JSON string hợp lệ. Bạn không phải tự tạo dấu nháy hoặc tự escape Base64.
+The generator handles Base64 encoding and writes a valid JSON string. You do not have to manually emit quotes or escape Base64.
 
-### 7.2. Đọc binary bằng JsonParser
+### 7.2. Reading binary with JsonParser
 
-`JsonParser.getBinaryValue(...)` giải mã Base64 string thành `byte[]`:
+`JsonParser.getBinaryValue(...)` decodes a Base64 string into `byte[]`:
 
 ```java
 import com.fasterxml.jackson.core.Base64Variants;
@@ -309,11 +309,11 @@ try (JsonParser parser = factory.createParser(json)) {
 }
 ```
 
-Khi biết rõ field đang ở vị trí nào trong cấu trúc JSON, hãy điều khiển parser theo cấu trúc đó thay vì tìm tên field một cách tùy tiện. Ví dụ trên minh họa việc giải mã trường `content` trong object.
+When you know the exact position of a field in the JSON structure, drive the parser according to that structure rather than searching field names arbitrarily. The example above illustrates decoding the `content` field in an object.
 
-### 7.3. Giải mã ra OutputStream
+### 7.3. Decoding to an OutputStream
 
-Nếu dữ liệu nhị phân lớn, `JsonParser.readBinaryValue(...)` có thể ghi các byte đã giải mã trực tiếp ra `OutputStream`. Cách này tránh phải tạo thêm một `byte[]` lớn chỉ để chứa toàn bộ nội dung đã giải mã:
+If binary data is large, `JsonParser.readBinaryValue(...)` can write decoded bytes directly to an `OutputStream`. This avoids allocating an extra large `byte[]` solely to hold all decoded contents:
 
 ```java
 import com.fasterxml.jackson.core.Base64Variants;
@@ -339,90 +339,90 @@ try (JsonParser parser = new JsonFactory().createParser(jsonInput)) {
 }
 ```
 
-Trong ứng dụng thật, hãy dùng đường dẫn đích đã được kiểm soát, giới hạn kích thước dữ liệu và xử lý lỗi ghi file. Ví dụ dùng default variant; nếu parser phải đọc URL-safe Base64, hãy truyền đúng `Base64Variant` tương ứng.
+In real applications, use controlled destination paths, limit data size, and handle file write errors. The example uses the default variant; if the parser must read URL-safe Base64, pass the matching `Base64Variant`.
 
-`JsonGenerator` cũng có API ghi binary từ `InputStream` với độ dài được cung cấp. API này hữu ích khi nguồn dữ liệu là stream và không muốn tự tạo một `byte[]` trung gian. Khi dùng, cần cung cấp độ dài phù hợp theo hợp đồng API của phiên bản Jackson đang dùng và bảo đảm stream được quản lý/đóng đúng cách.
+`JsonGenerator` also has an API to write binary from an `InputStream` with a supplied length. This API is useful when the data source is a stream and you do not want to allocate an intermediate `byte[]`. When using it, provide an accurate length per your Jackson version's API contract and ensure streams are properly managed/closed.
 
-## 8. Kích thước payload Base64
+## 8. Base64 payload size
 
-Base64 làm dữ liệu dài hơn dữ liệu nhị phân gốc. Với biến thể có padding, độ dài chuỗi Base64 xấp xỉ:
+Base64 makes data longer than the original binary data. For padded variants, the Base64 string length is approximately:
 
 \[
 L = 4 \times \left\lceil \frac{N}{3} \right\rceil
 \]
 
-Trong đó `N` là số byte gốc và `L` là số ký tự Base64. Vì vậy, dung lượng tăng khoảng một phần ba, chưa tính dấu nháy JSON, tên trường và các phần metadata khác.
+Where `N` is the original byte count and `L` is the number of Base64 characters. Therefore, size increases by roughly one-third, excluding JSON quotes, field names, and other metadata.
 
-Ví dụ gần đúng:
+Approximate examples:
 
-| Dữ liệu nhị phân | Base64 có padding |
+| Binary data | Padded Base64 |
 | ---: | ---: |
-| 3 byte | 4 ký tự |
-| 1 KB | khoảng 1.34 KB |
-| 1 MB | khoảng 1.33 MB |
-| 10 MB | khoảng 13.33 MB |
+| 3 bytes | 4 characters |
+| 1 KB | about 1.34 KB |
+| 1 MB | about 1.33 MB |
+| 10 MB | about 13.33 MB |
 
-Nếu API gửi ảnh hoặc tệp lớn trong JSON, payload có thể tăng đáng kể. Ngoài chi phí truyền mạng, ứng dụng có thể phải giữ đồng thời chuỗi JSON, dữ liệu Base64 và mảng byte đã giải mã trong bộ nhớ.
+If an API sends images or large files in JSON, payload size can grow significantly. Beyond network bandwidth cost, the application may have to hold the JSON string, Base64 data, and decoded byte array in memory simultaneously.
 
-Với file lớn, cân nhắc `multipart/form-data`, upload trực tiếp đến object storage hoặc một endpoint binary chuyên biệt. JSON Base64 phù hợp hơn với dữ liệu nhỏ, metadata gắn với binary hoặc hợp đồng tích hợp đã quy định Base64.
+For large files, consider `multipart/form-data`, direct upload to object storage, or a dedicated binary endpoint. JSON Base64 is better suited for small data, binary-adjacent metadata, or integration contracts that explicitly mandate Base64.
 
-## 9. Base64 không thay thế mã hóa bảo mật
+## 9. Base64 does not replace security encryption
 
-Base64 không mã hóa bí mật và không xác thực tính toàn vẹn. Nó chỉ biến byte thành chuỗi ký tự. Nếu dữ liệu nhạy cảm, cần bảo vệ bằng TLS khi truyền, cơ chế kiểm soát quyền truy cập, mã hóa phù hợp khi lưu trữ và quy trình quản lý khóa.
+Base64 neither encrypts secrets nor verifies integrity. It only turns bytes into text characters. For sensitive data, protect it with TLS in transit, access control mechanisms, appropriate encryption at rest, and key management processes.
 
-Khi nhận Base64 từ client, ứng dụng cũng cần:
+When receiving Base64 from clients, applications also need to:
 
-- Giới hạn độ dài chuỗi và kích thước byte sau giải mã.
-- Bắt lỗi khi chuỗi Base64 sai cú pháp hoặc không đúng biến thể đã thỏa thuận.
-- Kiểm tra định dạng tệp thực tế bằng nội dung byte; không tin tuyệt đối vào tên file hoặc MIME type client gửi.
-- Không ghi nội dung nhị phân nhạy cảm vào log.
-- Quét hoặc kiểm tra tệp theo yêu cầu bảo mật của hệ thống trước khi sử dụng.
-- Tránh giải mã các payload quá lớn có thể gây cạn bộ nhớ hoặc tài nguyên xử lý.
+- Limit string length and decoded byte size.
+- Catch errors when the Base64 string is malformed or does not match the agreed variant.
+- Verify the actual file format by byte contents; do not blindly trust filenames or client-supplied MIME types.
+- Do not log sensitive binary content.
+- Scan or inspect files per system security requirements before using them.
+- Avoid decoding oversized payloads that could exhaust memory or processing resources.
 
-Một chuỗi Base64 hợp lệ không đồng nghĩa với tệp an toàn. Nó chỉ cho biết chuỗi có thể được giải mã theo quy tắc Base64.
+A valid Base64 string does not mean a safe file. It only indicates the string can be decoded according to Base64 rules.
 
-## 10. Những trường hợp đặc biệt
+## 10. Special cases
 
-### 10.1. Mảng byte rỗng và null
+### 10.1. Empty byte arrays and null
 
-`byte[0]` và `null` là hai trạng thái khác nhau:
+`byte[0]` and `null` are two distinct states:
 
-- Mảng byte rỗng biểu diễn dữ liệu binary có độ dài bằng 0; khi ghi JSON, nó được biểu diễn thành chuỗi Base64 rỗng `""`.
-- Giá trị `byte[]` null biểu diễn không có giá trị; khi ghi JSON, nó được biểu diễn thành `null` theo cấu hình null thông thường.
-- Property bị thiếu trong JSON có thể giữ giá trị khởi tạo của object nếu quá trình tạo object và ánh xạ không gán property đó.
+- An empty byte array represents zero-length binary data; when written to JSON, it is represented as the empty Base64 string `""`.
+- A `null` `byte[]` value represents no value; when written to JSON, it is represented as `null` under normal null handling.
+- A missing property in JSON may retain the object's initialized value if object construction and mapping do not assign that property.
 
-API nên quy định rõ file không có nội dung khác với file chưa được cung cấp hay trường bị null.
+APIs should clearly define how an empty file differs from an unprovided file or a null field.
 
-### 10.2. Dữ liệu văn bản và charset
+### 10.2. Text data and charsets
 
-Base64 chỉ mã hóa byte, không biết dữ liệu gốc là UTF-8, UTF-16, ảnh PNG hay PDF. Nếu byte đại diện cho văn bản, hai phía cần thống nhất charset. Khi chuyển `String` thành byte, hãy chỉ rõ charset:
+Base64 only encodes bytes; it does not know whether the original data is UTF-8, UTF-16, a PNG image, or a PDF. If bytes represent text, both sides must agree on the charset. When converting `String` to bytes, explicitly specify the charset:
 
 ```java
 byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
 String restored = new String(bytes, StandardCharsets.UTF_8);
 ```
 
-Không dùng charset mặc định của máy vì kết quả có thể khác giữa môi trường chạy.
+Do not use the machine's default charset because results can vary across runtime environments.
 
-### 10.3. byte[] và Byte[]
+### 10.3. byte[] and Byte[]
 
-`byte[]` là kiểu binary mà Jackson xử lý đặc biệt theo Base64 trong JSON. `Byte[]` là mảng các object wrapper `Byte`; cách ánh xạ có thể khác và thường được xử lý như một array giá trị thay vì một binary scalar. Nếu mục đích là truyền nội dung nhị phân, `byte[]` là lựa chọn thông dụng và rõ ràng hơn.
+`byte[]` is the binary type that Jackson handles specially via Base64 in JSON. `Byte[]` is an array of `Byte` wrapper objects; mapping behavior may differ and is often treated as an array of values rather than a binary scalar. When transmitting binary content, `byte[]` is the common and clearer choice.
 
-## 11. JSON và các định dạng nhị phân của Jackson
+## 11. JSON and Jackson binary formats
 
-Base64 đặc biệt cần thiết khi dùng JSON vì JSON không có kiểu binary nguyên thủy. Trong hệ sinh thái Jackson còn có các dataformat module như Smile hoặc CBOR, có thể biểu diễn dữ liệu nhị phân theo khả năng của định dạng đó mà không nhất thiết phải biến mọi byte thành chuỗi Base64 văn bản.
+Base64 is especially necessary with JSON because JSON lacks a native binary type. Within the Jackson ecosystem, there are also dataformat modules such as Smile or CBOR, which can represent binary data according to each format's capabilities without necessarily turning every byte into a textual Base64 string.
 
-Tuy nhiên, việc dùng một định dạng nhị phân đòi hỏi cả producer và consumer hỗ trợ cùng format, thống nhất content type và công cụ vận hành có khả năng quan sát payload. JSON/Base64 thường dễ tích hợp hơn với hệ thống web phổ biến; binary dataformat có thể phù hợp trong một hệ thống kiểm soát được cả hai đầu và có yêu cầu riêng về biểu diễn dữ liệu.
+However, using a binary format requires both producer and consumer to support the same format, agree on content types, and have operational tooling capable of inspecting payloads. JSON/Base64 is usually easier to integrate with common web systems; binary dataformats may fit systems where both ends are controlled and have specific data-representation requirements.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- JSON không có kiểu binary tùy ý; Jackson biểu diễn `byte[]` thành Base64 string khi serialize JSON.
-- Khi deserialize JSON string vào `byte[]`, Jackson giải mã Base64 thành byte gốc.
-- `byte[]` và `String` chứa Base64 khác nhau: kiểu đầu được Jackson tự encode/decode; kiểu sau chỉ là văn bản.
-- Base64 chuẩn dùng `+` và `/`; URL-safe dùng `-` và `_`; padding và line break phải theo hợp đồng hai bên.
-- `ObjectMapper.setBase64Variant(...)` cho phép chọn biến thể Base64 phù hợp.
-- `JsonGenerator.writeBinary(...)` và `JsonParser.getBinaryValue(...)`/`readBinaryValue(...)` hỗ trợ xử lý binary ở mức streaming.
-- Base64 làm payload lớn hơn khoảng một phần ba; file lớn thường phù hợp với multipart hoặc endpoint binary hơn.
-- Base64 không phải mã hóa bảo mật. Hãy giới hạn kích thước, kiểm tra tệp và bảo vệ dữ liệu theo yêu cầu hệ thống.
+- JSON has no arbitrary binary type; Jackson represents `byte[]` as a Base64 string when serializing JSON.
+- When deserializing a JSON string into `byte[]`, Jackson decodes Base64 back into the original bytes.
+- `byte[]` and a `String` containing Base64 differ: the former is automatically encoded/decoded by Jackson; the latter is just text.
+- Standard Base64 uses `+` and `/`; URL-safe uses `-` and `_`; padding and line breaks must follow the bilateral contract.
+- `ObjectMapper.setBase64Variant(...)` allows selecting the appropriate Base64 variant.
+- `JsonGenerator.writeBinary(...)` and `JsonParser.getBinaryValue(...)`/`readBinaryValue(...)` support streaming binary processing.
+- Base64 inflates payload size by roughly one-third; large files are usually better served by multipart or binary endpoints.
+- Base64 is not security encryption. Bound sizes, inspect files, and protect data according to system requirements.
 
-Khi thiết kế API có dữ liệu nhị phân, hãy thống nhất kiểu trường, Base64 variant, padding, giới hạn kích thước và cách xử lý null/empty. Sau đó chọn object binding hoặc streaming phù hợp với kích thước payload để việc trao đổi dữ liệu an toàn và hiệu quả.
+When designing an API with binary data, agree on field types, Base64 variant, padding, size limits, and null/empty handling. Then choose object binding or streaming suited to the payload size so data exchange remains safe and efficient.

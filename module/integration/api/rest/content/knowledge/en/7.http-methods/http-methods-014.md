@@ -1,54 +1,54 @@
-# Chọn phương thức theo ý nghĩa thay vì tên hàm xử lý
+# Choosing methods by semantics rather than handler function names
 
-## 1. Vì sao tên hàm không quyết định HTTP method?
+## 1. Why do function names not determine the HTTP method?
 
-Trong REST API, một thao tác nghiệp vụ có thể mang tên `getOrder()`, `saveOrder()`, `updateOrder()`, `submitPayment()` hoặc `cancelOrder()` trong mã nguồn. Tuy nhiên, **tên hàm ở controller/service là chi tiết triển khai nội bộ**. Khi thiết kế hợp đồng HTTP, điều cần quyết định là **khách hàng đang yêu cầu điều gì xảy ra đối với resource và trạng thái của hệ thống**.
+In a REST API, a business operation might be named `getOrder()`, `saveOrder()`, `updateOrder()`, `submitPayment()`, or `cancelOrder()` in source code. However, **controller/service function names are internal implementation details**. When designing an HTTP contract, what must be decided is **what the client is requesting to happen to the resource and system state**.
 
-Ví dụ, một hàm tên `getInvoice()` có thể vừa lấy dữ liệu vừa tạo hóa đơn mới nếu chưa tồn tại. Trường hợp đó không còn là một thao tác đọc thuần túy; đặt `GET /invoices/{id}` lên hàm này có thể khiến trình duyệt, công cụ preview, prefetch hoặc crawler vô tình kích hoạt nghiệp vụ.
+For example, a function named `getInvoice()` might both fetch data and create a new invoice if none exists yet. That case is no longer a pure read operation; putting `GET /invoices/{id}` on this function can let browsers, link previewers, prefetchers, or crawlers accidentally trigger business logic.
 
-Ngược lại, hàm tên `processSearch()` thực hiện truy vấn không làm đổi trạng thái có thể được công khai bằng `GET /products?query=java` nếu đầu vào phù hợp với URI. Không có quy tắc bắt buộc rằng hàm `processX` luôn phải dùng `POST`.
+Conversely, a function named `processSearch()` performing a query without mutating state can be exposed as `GET /products?query=java` if inputs fit the URI cleanly. There is no rule forcing `processX` functions to always use `POST`.
 
-**Nguyên tắc cốt lõi:** chọn phương thức dựa trên **ngữ nghĩa của yêu cầu HTTP** (đọc, tạo/xử lý, thay thế, cập nhật một phần, xóa) và hợp đồng resource; sau đó mới đặt tên hàm cho dễ hiểu.
+**Core principle:** choose the method from **the semantics of the HTTP request** (read, create/process, replace, partial update, delete) and the resource contract; name your functions clearly afterward.
 
-Bài thuộc nhóm **Phương thức HTTP** trong module **INTEGRATION_API_REST**. Kiến thức này là nền cho thiết kế URI dựa trên resource, sử dụng mã trạng thái HTTP, phân trang, caching, idempotency, xác thực/phân quyền, OpenAPI và kiểm thử với Java/Spring hoặc công nghệ tương đương.
+This lesson belongs to the **HTTP Methods** section of the **INTEGRATION_API_REST** module. This knowledge underpins resource-oriented URI design, HTTP status codes, pagination, caching, idempotency, authentication/authorization, OpenAPI, and testing with Java/Spring or equivalent technologies.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Giải thích khác biệt giữa **tên hàm xử lý** và **ý nghĩa của HTTP method** đối với client, gateway, proxy và ứng dụng.
-2. Chọn `GET`, `HEAD`, `POST`, `PUT`, `PATCH` hoặc `DELETE` từ **tác động mong muốn lên resource**.
-3. Phân biệt **safe**, **idempotent** và **cacheable**; nhận diện những thiết kế làm mất các thuộc tính này.
-4. Thiết kế URI/response/header đúng nghĩa, kể cả thao tác nghiệp vụ không đơn thuần CRUD.
-5. Kiểm tra hợp đồng bằng các tình huống gửi lại yêu cầu, thay đổi đồng thời và bộ nhớ đệm.
+1. Explain the difference between **handler function names** and **HTTP method semantics** for clients, gateways, proxies, and applications.
+2. Choose `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, or `DELETE` from the **desired effect on the resource**.
+3. Distinguish **safe**, **idempotent**, and **cacheable**; identify designs that break these properties.
+4. Design semantically accurate URIs/responses/headers, including business operations that are not pure CRUD.
+5. Verify contracts using request-replay, concurrent-modification, and caching scenarios.
 
-## 2. Bắt đầu từ resource, không bắt đầu từ controller
+## 2. Start from resources, not from controllers
 
-Resource là khái niệm mà API cho phép nhận diện, ví dụ một đơn hàng, đơn xin hoàn tiền, giỏ hàng, địa chỉ nhận hàng hoặc công việc xuất báo cáo. URI giúp **định danh hoặc chọn tập resource**; HTTP method biểu đạt **ý định tương tác** với chúng.
+A resource is a concept the API makes identifiable, such as an order, a refund request, a shopping cart, a shipping address, or a report export job. URIs **identify or select resource sets**; HTTP methods express **interaction intent** toward them.
 
-Ví dụ về thiết kế resource:
+Examples of resource design:
 
-| Resource hoặc tập hợp | URI minh họa | Ngữ nghĩa |
+| Resource or collection | Illustrative URI | Semantics |
 |---|---|---|
-| Tập đơn hàng | `/orders` | Tìm kiếm, liệt kê, tạo đơn |
-| Một đơn hàng | `/orders/123` | Xem, thay thế/cập nhật hoặc xóa khi nghiệp vụ cho phép |
-| Tập yêu cầu hoàn tiền của đơn | `/orders/123/refunds` | Xem hoặc gửi một yêu cầu hoàn tiền mới |
-| Một yêu cầu hoàn tiền | `/refunds/rf-456` | Kiểm tra trạng thái và kết quả xử lý |
-| Công việc xuất báo cáo | `/report-jobs/job-789` | Kiểm tra công việc nền được tạo bởi yêu cầu trước đó |
-| Ảnh đại diện của tài khoản | `/users/42/avatar` | Đọc/thay thế một resource với URI xác định |
+| Orders collection | `/orders` | Search, list, create order |
+| A single order | `/orders/123` | View, replace/update, or delete when business rules permit |
+| Order's refund requests collection | `/orders/123/refunds` | View or submit a new refund request |
+| A refund request | `/refunds/rf-456` | Check status and processing outcome |
+| Report export job | `/report-jobs/job-789` | Inspect background job created by an earlier request |
+| Account avatar | `/users/42/avatar` | Read/replace a resource at a specific URI |
 
-Các đường dẫn là ví dụ, không phải tiêu chuẩn đặt tên bắt buộc. Nên ưu tiên danh từ ổn định và tên collection dễ hiểu; không cần nhúng tên method của Java vào URI.
+These paths are examples, not mandatory naming standards. Prefer stable nouns and understandable collection names; there is no need to embed Java method names into URIs.
 
-So sánh:
+Compare:
 
 ```text
-Thiết kế bị ràng buộc vào tên hàm:
+Design coupled to function names:
 POST /getOrder
 POST /createOrder
 POST /updateOrder
 POST /deleteOrder
 
-Thiết kế theo resource và ngữ nghĩa:
+Design by resources and semantics:
 GET    /orders/123
 POST   /orders
 PUT    /orders/123
@@ -56,76 +56,76 @@ PATCH  /orders/123
 DELETE /orders/123
 ```
 
-Bảng thứ hai chỉ là tập những tương tác **có thể được hỗ trợ**. Không nhất thiết resource nào cũng cho phép tất cả phương thức. Ví dụ, hệ thống kế toán có thể cấm `DELETE` hóa đơn đã phát hành và cung cấp nghiệp vụ hủy theo quy định thay vì xóa dữ liệu lịch sử.
+The second group lists only interactions **that might be supported**. Not every resource must permit every method. For instance, an accounting system may forbid `DELETE` on issued invoices and provide a regulated cancellation workflow instead of erasing historical data.
 
-## 3. Ngữ nghĩa chuẩn của những HTTP method quan trọng
+## 3. Standard semantics of key HTTP methods
 
-| Method | Ý định điển hình | Safe? | Idempotent theo ngữ nghĩa phương thức? | Khả năng cache |
+| Method | Typical intent | Safe? | Idempotent by method semantics? | Cacheability |
 |---|---|---|---|---|
-| **GET** | Lấy biểu diễn resource, không yêu cầu làm đổi trạng thái | Có | Có | Thường có thể cache theo metadata và chính sách |
-| **HEAD** | Lấy metadata tương tự GET nhưng không có phần thân phản hồi | Có | Có | Có quy tắc cache của HTTP |
-| **POST** | Yêu cầu resource đích xử lý representation; thường tạo resource con hoặc bắt đầu tác vụ | Không | Không được đảm bảo | Có thể cache trong một số điều kiện HTTP cụ thể, nhưng hỗ trợ thực tế thường hạn chế |
-| **PUT** | Tạo/thay thế trạng thái của resource tại URI đã biết theo representation gửi lên | Không | Có | Response PUT không được cache như response GET |
-| **PATCH** | Áp dụng tập thay đổi được mô tả trong request | Không | Không được đảm bảo; có thể thiết kế để idempotent | Response có thể cache trong điều kiện cụ thể, không nên mặc định |
-| **DELETE** | Yêu cầu xóa liên kết/chức năng của resource đích theo hợp đồng | Không | Có | Response DELETE không cache |
-| **OPTIONS** | Hỏi khả năng giao tiếp/phương thức hỗ trợ, thường thấy trong CORS preflight | Có | Có | Phụ thuộc ngữ cảnh và cơ chế cache cụ thể |
+| **GET** | Retrieve resource representation without requesting state change | Yes | Yes | Typically cacheable per metadata and policy |
+| **HEAD** | Retrieve metadata like GET without response body | Yes | Yes | Governed by HTTP cache rules |
+| **POST** | Request target resource to process representation; often creates child resource or starts task | No | Not guaranteed | Cacheable under specific HTTP conditions, though practical support is limited |
+| **PUT** | Create/replace state of resource at known URI with sent representation | No | Yes | PUT responses are not cached like GET responses |
+| **PATCH** | Apply change set described in request | No | Not guaranteed; can be designed idempotent | Response cacheable under specific conditions; never assume by default |
+| **DELETE** | Request removing association/functionality of target resource per contract | No | Yes | DELETE responses are not cached |
+| **OPTIONS** | Query communication capabilities/supported methods, often seen in CORS preflight | Yes | Yes | Depends on context and specific caching mechanisms |
 
-Ngoài ra HTTP còn có `TRACE` và `CONNECT` cho những mục đích chuyên biệt của giao thức. Chúng không phải lựa chọn thông thường để thiết kế endpoint nghiệp vụ REST.
+HTTP also defines `TRACE` and `CONNECT` for specialized protocol purposes. They are not typical choices for business REST endpoints.
 
-### Safe nghĩa là gì?
+### What does Safe mean?
 
-Một phương thức **safe** biểu đạt rằng client chỉ yêu cầu một hành vi về cơ bản là **chỉ đọc**. Server có thể ghi access log, metric hoặc thực hiện các tác dụng phụ phụ trợ mà client không yêu cầu; điều đó không làm thay đổi chủ đích safe. Tuy nhiên, **tạo đơn, thu tiền, gửi email, tăng quota tiêu thụ hoặc hủy tài nguyên theo yêu cầu** không được giấu dưới `GET` hay `HEAD`.
+A **safe** method indicates the client requests essentially **read-only** behavior. The server may write access logs, metrics, or ancillary internal effects not requested by the client; that does not change the safe intent. However, **creating orders, charging money, sending emails, consuming quota, or cancelling resources upon request** must never be hidden under `GET` or `HEAD`.
 
-Tính safe quan trọng vì client, trình duyệt, crawler, link preview, cache và proxy có thể chủ động truy cập hoặc thử lại phương thức đọc theo cách chúng không nên làm với yêu cầu gây thay đổi nghiệp vụ.
+Safety matters because clients, browsers, crawlers, link previewers, caches, and proxies may proactively fetch or retry read methods in ways they should not for state-changing requests.
 
-### Idempotent nghĩa là gì?
+### What does Idempotent mean?
 
-Một phương thức là **idempotent** khi cùng một yêu cầu được thực hiện nhiều lần có **tác động mong muốn lên trạng thái server giống như thực hiện một lần**. Điều đó **không đòi hỏi**:
+A method is **idempotent** when executing the same request multiple times has the **same intended effect on server state as executing it once**. That **does not require**:
 
-- Mỗi lần phản hồi cùng mã HTTP hoặc cùng nội dung.
-- Không phát sinh log, metric hay sự kiện kỹ thuật bổ trợ.
-- Các yêu cầu khác không được phép làm thay đổi trạng thái giữa hai lần gọi.
+- Returning the same HTTP status code or identical content every time.
+- Generating zero logs, metrics, or supporting technical events.
+- Preventing other requests from changing state between two calls.
 
-Ví dụ, `DELETE /sessions/s1` lần đầu có thể trả `204 No Content`, lần hai trả `404 Not Found` nếu session đã bị xóa. Hai response khác nhau nhưng trạng thái mong muốn “session không còn khả dụng” vẫn là một.
+For example, `DELETE /sessions/s1` may return `204 No Content` the first time and `404 Not Found` the second time once the session is gone. Two different responses, yet the desired state "session is no longer active" remains the same.
 
-Ngược lại, `POST /payments` có thể tạo **hai giao dịch riêng** khi nhận hai request giống nhau, nên không mặc nhiên idempotent. Khi nghiệp vụ đòi hỏi chống giao dịch trùng, cần thêm cơ chế idempotency có hợp đồng rõ ràng.
+Conversely, `POST /payments` can create **two distinct transactions** on two identical requests, so it is not inherently idempotent. When business logic requires preventing duplicate transactions, add an idempotency mechanism with a clear contract.
 
-### Cacheable nghĩa là gì?
+### What does Cacheable mean?
 
-Khả năng cache phụ thuộc cả **ngữ nghĩa phương thức**, mã trạng thái, các header (`Cache-Control`, `ETag`, `Vary`...), chính sách quyền riêng tư và hành vi cache thực tế. Không được suy luận “GET luôn được cache” hoặc “POST không bao giờ được cache”.
+Cacheability depends on **method semantics**, status codes, headers (`Cache-Control`, `ETag`, `Vary`, etc.), privacy policies, and actual cache behavior. Never infer "GET is always cached" or "POST is never cached."
 
-Đặc biệt, response chứa dữ liệu cá nhân cần xét cache riêng của client, bộ nhớ đệm dùng chung và yêu cầu xác thực; cache sai có thể làm lộ dữ liệu của người dùng khác. Việc cache response `POST` có điều kiện giao thức chặt và không nên là giả định mặc định của thiết kế REST phổ thông.
+In particular, responses containing personal data require examining private client caches, shared caches, and authentication requirements; misconfigured caching can leak another user's data. Caching `POST` responses carries strict protocol conditions and should not be assumed by default in everyday REST designs.
 
-## 4. Cây quyết định chọn phương thức
+## 4. Method selection decision tree
 
 ```mermaid
 flowchart TD
-    Q[Client muốn làm gì với resource?] --> R{Chỉ đọc thông tin?}
-    R -->|Có| H{Chỉ cần metadata?}
-    H -->|Có| HEAD[HEAD]
-    H -->|Không| GET[GET]
-    R -->|Không| D{Yêu cầu xóa resource?}
-    D -->|Có| DELETE[DELETE]
-    D -->|Không| REP{Client biết URI đích và gửi trạng thái thay thế đầy đủ?}
-    REP -->|Có| PUT[PUT]
-    REP -->|Không| PART{Client gửi một tập thay đổi lên resource hiện hữu?}
-    PART -->|Có| PATCH[PATCH]
-    PART -->|Không| POST[POST để tạo resource con hoặc thực thi xử lý theo hợp đồng]
+    Q[What does the client want to do with the resource?] --> R{Read information only?}
+    R -->|Yes| H{Need metadata only?}
+    H -->|Yes| HEAD[HEAD]
+    H -->|No| GET[GET]
+    R -->|No| D{Request removing resource?}
+    D -->|Yes| DELETE[DELETE]
+    D -->|No| REP{Client knows target URI and sends full replacement state?}
+    REP -->|Yes| PUT[PUT]
+    REP -->|No| PART{Client sends a change set for existing resource?}
+    PART -->|Yes| PATCH[PATCH]
+    PART -->|No| POST[POST to create child resource or execute processing per contract]
 ```
 
-Sơ đồ là **heuristic thiết kế**, không thay thế quy tắc nghiệp vụ. Ví dụ:
+This diagram is a **design heuristic**, not a substitute for business rules. For example:
 
-- Client biết URI đích nhưng chỉ muốn tăng một giá trị bằng 1: đó là thay đổi theo phép toán, phù hợp với `PATCH` theo định dạng patch có định nghĩa phép toán, hoặc một `POST` cho nghiệp vụ có resource riêng. Không nên ngụy trang bằng `PUT` vì không gửi trạng thái đích hoàn chỉnh.
-- Client “xóa” một bản ghi nghiệp vụ cần giữ lịch sử: có thể là yêu cầu hủy hoặc vô hiệu hóa, nên cân nhắc mô hình `PATCH` trạng thái hoặc tạo resource `POST /.../cancellations`, thay vì giả định luôn dùng `DELETE`.
-- Một API tìm kiếm với biểu thức quá lớn hoặc nhạy cảm không thích hợp trong query string có thể dùng `POST` để xử lý truy vấn theo hợp đồng; cần chấp nhận khác biệt về caching/semantics và mô tả rõ vì sao.
+- Client knows the target URI but only wants to increment a value by 1: that is an arithmetic mutation, fitting `PATCH` with an operation-defined patch format, or a `POST` for a dedicated business resource. Do not disguise it as `PUT` since a complete target state is not sent.
+- Client "deletes" a business record whose history must stay intact: this may be a cancellation or deactivation request, so consider `PATCH`ing status or creating a `POST /.../cancellations` resource instead of assuming `DELETE` always fits.
+- A search API with expressions too large or sensitive for query strings may use `POST` to process the query per contract; accept differences in caching/semantics and document why.
 
-**Câu hỏi cần đặt không phải “hàm này tên gì?” mà là “một client HTTP đúng chuẩn phải hiểu gì khi gửi yêu cầu này?”**
+**The question to ask is not "what is this function named?" but "what must a compliant HTTP client understand when sending this request?"**
 
-## 5. GET và HEAD: đọc dữ liệu, tìm kiếm và metadata
+## 5. GET and HEAD: reading data, searching, and metadata
 
-### GET nên là thao tác đọc thực sự
+### GET should be a true read operation
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders/123 HTTP/1.1
@@ -143,9 +143,9 @@ Cache-Control: private, no-cache
 {"id":"123","status":"CONFIRMED","totalMinor":850000}
 ```
 
-Header ở ví dụ là minh họa; `Cache-Control: private, no-cache` cho phép lưu trong cache riêng nhưng yêu cầu revalidation trước khi tái sử dụng, không đồng nghĩa “cấm lưu”. Nếu dữ liệu thực sự không được lưu, dùng chính sách như `no-store` theo yêu cầu bảo mật.
+Headers in the example are illustrative; `Cache-Control: private, no-cache` allows storage in private caches while requiring revalidation before reuse, not "forbid storage." If data truly must never be stored, use a policy like `no-store` per security needs.
 
-Các thao tác đọc cũng thường dùng `GET` khi có lọc, sắp xếp hoặc phân trang:
+Read operations also routinely use `GET` with filtering, sorting, or pagination:
 
 ```text
 GET /orders?status=CONFIRMED&page=2&size=20
@@ -153,17 +153,17 @@ GET /products?query=usb-c&sort=price,asc
 GET /reports/2026-11?format=csv
 ```
 
-Số trang, cursor, filter và sort là tham số truy vấn; chúng không biến `GET` thành `POST`. Chọn kiểu phân trang theo tính ổn định của dữ liệu và quy mô truy vấn; việc phân trang không phụ thuộc tên hàm `findAllOrders` hay `searchOrders` trong code.
+Page numbers, cursors, filters, and sorts are query parameters; they do not turn `GET` into `POST`. Choose pagination style by data stability and query scale; pagination does not depend on whether code names the function `findAllOrders` or `searchOrders`.
 
-### HEAD để đọc metadata mà không tải body
+### HEAD for reading metadata without downloading the body
 
-`HEAD /files/manual.pdf` có thể dùng kiểm tra xem resource có tồn tại, lấy `Content-Type`, `ETag` hoặc thông tin cache. Response của `HEAD` không có nội dung body, kể cả khi `GET` tương ứng trả file lớn.
+`HEAD /files/manual.pdf` can check whether a resource exists, fetch `Content-Type`, `ETag`, or cache metadata. A `HEAD` response has no body content, even when the corresponding `GET` returns a large file.
 
-Server nên gửi các header tương ứng với `GET` khi thích hợp. Một số header phụ thuộc quá trình tạo nội dung (ví dụ thông tin độ dài trong một số trường hợp) có thể được bỏ qua theo quy tắc HTTP; không được giả định mọi hệ thống trả bộ header hoàn toàn giống hệt cho `GET` và `HEAD`.
+Servers should send headers corresponding to `GET` where appropriate. Certain headers dependent on content generation (e.g., length info in some cases) may be omitted per HTTP rules; never assume every system returns byte-identical header sets for `GET` and `HEAD`.
 
-### Tránh thao tác gây thay đổi bằng GET
+### Avoid state-changing operations via GET
 
-Các thiết kế sau có vấn đề:
+These designs are flawed:
 
 ```text
 GET /sendVerificationEmail?userId=42
@@ -172,13 +172,13 @@ GET /wallet/withdraw?amount=100000
 GET /products/9?decreaseStock=1
 ```
 
-Nếu việc gửi email, hủy đơn, rút tiền hay giảm tồn kho là hiệu ứng **được client yêu cầu**, chúng không phù hợp với `GET`. Có thể thay bằng resource nghiệp vụ dùng `POST`, cập nhật trạng thái có kiểm soát qua `PATCH`, hoặc cơ chế khác đúng với mục đích.
+If sending emails, cancelling orders, withdrawing funds, or decreasing stock are effects **requested by the client**, they do not belong in `GET`. Replace them with business resources using `POST`, controlled state updates via `PATCH`, or another mechanism suited to the purpose.
 
-## 6. POST: tạo resource con hoặc yêu cầu xử lý
+## 6. POST: creating child resources or requesting processing
 
-### Tạo resource do server cấp URI
+### Creating resources with server-assigned URIs
 
-`POST /orders` thường dùng khi client gửi dữ liệu tạo mới và **server quyết định định danh**.
+`POST /orders` is typically used when the client submits creation data and **the server assigns the identifier**.
 
 ```http
 POST /orders HTTP/1.1
@@ -197,18 +197,18 @@ Content-Type: application/json
 {"id":"123","status":"PENDING"}
 ```
 
-`201 Created` cho biết một hoặc nhiều resource đã được tạo thành công; `Location` thường chỉ tới resource chính mới tạo. Không nhất thiết mọi `POST` đều tạo resource hoặc đều trả `201`: server có thể xử lý yêu cầu, cập nhật nghiệp vụ hoặc khởi chạy một tiến trình.
+`201 Created` indicates one or more resources were created successfully; `Location` typically points to the primary newly created resource. Not every `POST` must create a resource or return `201`: the server may process a request, perform a business update, or launch a background process.
 
-### Lệnh nghiệp vụ không phải CRUD
+### Non-CRUD business commands
 
-Một nghiệp vụ “hoàn tiền một phần cho đơn” tạo một **yêu cầu hoàn tiền** với ID, trạng thái và lịch sử riêng:
+A "partial refund for an order" flow creates a **refund request** with its own ID, status, and history:
 
 ```text
 POST /orders/123/refunds
 GET  /refunds/rf-456
 ```
 
-Một công việc xuất báo cáo mất vài phút:
+A report export job taking several minutes:
 
 ```http
 POST /report-jobs HTTP/1.1
@@ -225,15 +225,15 @@ Content-Type: application/json
 {"id":"job-789","status":"QUEUED"}
 ```
 
-`202 Accepted` nghĩa là yêu cầu đã được chấp nhận để xử lý nhưng **chưa bảo đảm xử lý hoàn tất**. Client có thể theo dõi resource công việc qua `GET /report-jobs/job-789`. Không nên hứa đã tạo báo cáo thành công khi tiến trình vẫn chạy.
+`202 Accepted` means the request was accepted for processing yet **completion is not yet guaranteed**. Clients can track the job resource via `GET /report-jobs/job-789`. Never promise report creation succeeded while the job is still running.
 
-Nếu nghiệp vụ thực chất là **đưa resource vào một trạng thái mới**, có thể cân nhắc `PATCH` kèm điều kiện đồng thời; nếu nghiệp vụ có tính sự kiện, audit, kết quả bất đồng bộ hoặc nhiều hành động điều phối, mô hình tạo **resource yêu cầu** bằng `POST` có thể rõ ràng hơn.
+If the business flow is truly **moving a resource to a new state**, consider `PATCH` with concurrency preconditions; if the flow involves events, auditing, asynchronous outcomes, or multi-step orchestration, modeling a **request resource** with `POST` can be clearer.
 
-### Idempotency key cho POST
+### Idempotency keys for POST
 
-Các mạng thực tế có timeout và retry. Nếu client gửi yêu cầu thanh toán, server đã xử lý nhưng response bị mất, client có thể gửi lại. `POST` không tự bảo đảm chống thực hiện hai lần.
+Real networks experience timeouts and retries. If a client submits a payment, the server processes it, and the response is lost, the client may resend. `POST` does not prevent double execution on its own.
 
-Một hợp đồng ứng dụng có thể yêu cầu:
+An application contract may require:
 
 ```http
 POST /payments HTTP/1.1
@@ -243,21 +243,21 @@ Idempotency-Key: checkout-abc-001
 {"orderId":"123","amountMinor":850000,"currency":"VND"}
 ```
 
-Bộ xử lý server cần có quy tắc:
+Server handlers need rules:
 
-1. Khóa nghiệp vụ nên gắn với **chủ thể/tenant + thao tác + idempotency key**, tránh người dùng khác vô tình dùng cùng khóa.
-2. Lưu hash/cấu trúc chuẩn hóa của request và kết quả đã thực thi hoặc trạng thái đang thực thi.
-3. Nếu gửi lại **cùng khóa và cùng nội dung hợp lệ**, trả kết quả phù hợp với thao tác ban đầu theo hợp đồng, không tạo giao dịch thứ hai.
-4. Nếu **cùng khóa nhưng nội dung khác**, trả lỗi xung đột hoặc lỗi ràng buộc khóa theo hợp đồng, tuyệt đối không lặng lẽ coi là một giao dịch khác.
-5. Quy định thời hạn lưu khóa, retry policy, xử lý tác vụ đang chạy và cách khôi phục sau crash để không chạy lại tác dụng phụ.
+1. Bind business keys to **principal/tenant + operation + idempotency key**, preventing different users from colliding on the same key.
+2. Store a hash/canonical structure of the request along with the executed result or in-progress status.
+3. On resend with **the same key and valid matching content**, return the outcome matching the original operation per contract without creating a second transaction.
+4. On **same key with different content**, return a conflict or key-constraint error per contract; never silently treat it as a different transaction.
+5. Specify key retention duration, retry policy, in-flight handling, and crash recovery so side effects do not re-run.
 
-`Idempotency-Key` là cơ chế ở **hợp đồng ứng dụng** và có thể được chuẩn hóa hoặc hỗ trợ khác nhau tùy API; chỉ đặt header **không làm thao tác tự trở thành idempotent**. Cần lưu trữ trạng thái bền vững và thiết kế giao dịch phù hợp, đặc biệt với cổng thanh toán ngoài.
+`Idempotency-Key` is a mechanism in the **application contract** that may be standardized or supported differently across APIs; adding the header alone **does not automatically make an operation idempotent**. Durable state storage and proper transaction design are required, especially with external payment gateways.
 
-## 7. PUT: tạo hoặc thay thế trạng thái resource tại URI xác định
+## 7. PUT: creating or replacing resource state at a specific URI
 
-`PUT` diễn tả ý định đặt trạng thái của **resource đích** thành representation mà client gửi. Khi ứng dụng cho phép tạo tại URI do client xác định, `PUT` có thể tạo resource chưa tồn tại; khi thay thế resource đã tồn tại, `PUT` thường trả `200 OK` có body hoặc `204 No Content`. Nếu tạo mới tại URI đích, response thành công cần `201 Created`.
+`PUT` expresses the intent to set the state of the **target resource** to the representation sent by the client. When the application allows creation at client-specified URIs, `PUT` can create an absent resource; when replacing an existing resource, `PUT` usually returns `200 OK` with a body or `204 No Content`. If creating at the target URI, a successful response should return `201 Created`.
 
-Ví dụ: client quản lý trạng thái mong muốn của cấu hình thiết bị `/devices/d-8/configuration`.
+Example: a client manages the desired state of device configuration `/devices/d-8/configuration`.
 
 ```http
 PUT /devices/d-8/configuration HTTP/1.1
@@ -267,31 +267,31 @@ If-Match: "cfg-v3"
 {"timezone":"Asia/Ho_Chi_Minh","alertsEnabled":true,"samplingSeconds":60}
 ```
 
-Hợp đồng nói rõ đây là **bản mô tả đầy đủ các trường mà client được phép quản lý**. Những trường do server sinh như `createdAt`, khóa hệ thống, số phiên bản hoặc dữ liệu nội bộ có thể không nằm trong representation do client điều khiển; không nên tự ý xóa chúng khi xử lý `PUT`.
+The contract makes clear this is a **complete description of fields the client is allowed to manage**. Server-generated fields such as `createdAt`, system keys, version numbers, or internal metadata may be outside the client-controlled representation; never erase them arbitrarily when processing `PUT`.
 
-### PUT và tính idempotent
+### PUT and idempotency
 
-Gửi cùng representation để đặt trạng thái `alertsEnabled = true` nhiều lần dẫn đến cùng trạng thái mong muốn. Do đó `PUT` mang ngữ nghĩa idempotent.
+Sending the same representation to set `alertsEnabled = true` multiple times produces the same desired state. Hence `PUT` carries idempotent semantics.
 
-Ngược lại:
+Conversely:
 
 ```text
 PUT /counters/visits/increment
 {"by":1}
 ```
 
-Đây là lệnh **tăng thêm**, không phải thay thế trạng thái, nên không phản ánh đúng ngữ nghĩa `PUT`; lặp request có thể tăng nhiều lần. Cần mô hình lại thành cập nhật giá trị đích với concurrency control, hoặc một operation resource phù hợp dùng `POST`.
+This is an **increment** command rather than a state replacement, so it misrepresents `PUT` semantics; repeating the request can increment multiple times. Remodel it as setting a target value with concurrency control, or an appropriate operation resource using `POST`.
 
-### PUT khác PATCH ở “trạng thái đích” và “tập thay đổi”
+### PUT differs from PATCH in "target state" vs. "change set"
 
-- `PUT`: “Sau yêu cầu này, trạng thái resource đích cần tương ứng với representation tôi gửi.”
-- `PATCH`: “Hãy áp dụng những thay đổi mà tài liệu patch mô tả lên resource đích.”
+- `PUT`: "After this request, the target resource's state should match the representation I sent."
+- `PATCH`: "Apply the changes described by this patch document to the target resource."
 
-Không nên dùng `PUT` với payload thiếu trường nhưng lại tự định nghĩa ngầm “chỉ sửa những trường có gửi”. Cách làm đó khiến client không biết một trường vắng mặt có bị xóa, giữ nguyên hay được gán mặc định. Nếu chỉ muốn cập nhật một số trường, dùng `PATCH` với định dạng và quy tắc rõ ràng thường dễ hiểu hơn.
+Never use `PUT` with partial payloads while implicitly defining "update only the sent fields." That leaves clients unsure whether omitted fields get deleted, kept, or defaulted. When only a subset of fields should update, `PATCH` with a clear format and rules is usually easier to understand.
 
-## 8. PATCH: thay đổi một phần và kiểm soát cạnh tranh
+## 8. PATCH: partial changes and contention control
 
-Một API cập nhật email thông báo của tài khoản có thể nhận patch:
+An API updating an account's notification email setting may accept a patch:
 
 ```http
 PATCH /users/42/preferences HTTP/1.1
@@ -301,9 +301,9 @@ If-Match: "prefs-v5"
 {"notifications":{"email":false}}
 ```
 
-**JSON Merge Patch** (`application/merge-patch+json`) diễn tả các thay đổi theo cấu trúc JSON: trường được cung cấp thường thay thế/đệ quy hợp nhất, trường vắng mặt được giữ lại, giá trị `null` thường biểu thị yêu cầu xóa thành viên. Vì vậy, nếu nghiệp vụ cần phân biệt **đặt trường thành null** với **xóa trường**, cần cân nhắc định dạng patch khác hoặc hợp đồng rõ hơn.
+**JSON Merge Patch** (`application/merge-patch+json`) expresses changes by JSON structure: supplied fields generally replace/recursively merge, absent fields remain intact, and `null` usually requests deleting the member. Thus, if business rules must distinguish **setting a field to null** from **deleting a field**, consider another patch format or a clearer contract.
 
-**JSON Patch** (`application/json-patch+json`) là danh sách thao tác như `add`, `remove`, `replace`, `move`, `copy` và `test`:
+**JSON Patch** (`application/json-patch+json`) is a list of operations such as `add`, `remove`, `replace`, `move`, `copy`, and `test`:
 
 ```http
 PATCH /users/42/preferences HTTP/1.1
@@ -315,22 +315,22 @@ If-Match: "prefs-v5"
 ]
 ```
 
-Đối với các phép toán phụ thuộc trạng thái trước đó, việc lặp cùng `PATCH` có thể tạo kết quả khác hoặc thất bại. Ví dụ `add` phần tử vào một vị trí trong mảng có thể tiếp tục chèn thêm phần tử nếu áp lại. **PATCH không được mặc định là idempotent**, dù một số yêu cầu patch được thiết kế để có kết quả idempotent.
+For operations depending on prior state, repeating the same `PATCH` can yield different results or fail. For instance, `add` into an array position can keep inserting duplicate items if reapplied. **PATCH is not idempotent by default**, even though individual patch requests can be designed with idempotent outcomes.
 
-### Chống lost update bằng ETag/If-Match
+### Preventing lost updates with ETag/If-Match
 
-Giả sử hai người cùng đọc đơn hàng phiên bản 7:
+Suppose two people read an order at version 7:
 
-1. A sửa địa chỉ giao hàng, ghi phiên bản 8.
-2. B gửi lại bản dữ liệu đã đọc ở phiên bản 7, vô tình ghi đè thay đổi của A.
+1. A edits the shipping address and writes version 8.
+2. B resends data read at version 7, accidentally overwriting A's change.
 
-Với optimistic concurrency, response `GET` mang `ETag: "order-v7"`. Khi ghi, client gửi `If-Match: "order-v7"`.
+With optimistic concurrency, `GET` responses include `ETag: "order-v7"`. When writing, the client sends `If-Match: "order-v7"`.
 
-- Nếu server thấy representation hiện hành vẫn khớp điều kiện, có thể áp dụng thay đổi và trả ETag mới.
-- Nếu không khớp, server trả `412 Precondition Failed` theo điều kiện header, yêu cầu client tải trạng thái mới và xử lý xung đột.
-- Nếu server quy định request cập nhật **bắt buộc** có điều kiện mà client không gửi, có thể trả `428 Precondition Required`.
+- If the server finds the current representation still satisfies the precondition, it applies the change and returns a new ETag.
+- If mismatched, the server returns `412 Precondition Failed` per the header precondition, prompting the client to fetch fresh state and resolve the conflict.
+- If the server requires conditional update requests and the client omitted the header, it can return `428 Precondition Required`.
 
-Lưu ý: **ETag không nhất thiết là số phiên bản hiển thị**, và với `If-Match` thường cần một validator mạnh thích hợp cho việc tránh mất cập nhật. Tính nguyên tử giữa kiểm tra điều kiện và cập nhật phải được bảo đảm ở tầng lưu trữ/giao dịch; chỉ so sánh ETag ở controller rồi ghi sau đó mà không khóa/kiểm tra version không ngăn được race condition.
+Note: **ETag is not necessarily a visible version number**, and `If-Match` usually needs a strong validator suited to preventing lost updates. Atomicity between precondition evaluation and update must be enforced at the storage/transaction layer; checking ETag in the controller and writing afterward without locks/version checks cannot stop race conditions.
 
 ```mermaid
 sequenceDiagram
@@ -352,29 +352,29 @@ sequenceDiagram
     S-->>B: 412 Precondition Failed
 ```
 
-`409 Conflict` cũng có vai trò riêng cho **xung đột trạng thái nghiệp vụ** như cố hủy một đơn đã giao. Khi điều kiện `If-Match` không còn đúng, `412` thể hiện rõ hơn loại lỗi này.
+`409 Conflict` also has its own role for **business-state conflicts** such as attempting to cancel an already delivered order. When an `If-Match` precondition no longer holds, `412` expresses that failure more accurately.
 
-## 9. DELETE: yêu cầu loại bỏ resource, không nhất thiết xóa vật lý
+## 9. DELETE: requesting resource removal, not necessarily physical erasure
 
-`DELETE /sessions/s-123` biểu thị client yêu cầu hủy bỏ association/chức năng của resource tại URI đích. Server có thể thực hiện xóa vật lý, đánh dấu không còn hoạt động hoặc đưa vào quy trình xóa theo chính sách; hợp đồng cần nói rõ hệ quả mà client quan sát được.
+`DELETE /sessions/s-123` expresses that the client requests revoking the association/functionality of the resource at the target URI. The server may physically delete, mark inactive, or enter a deletion workflow per policy; the contract must state the observable effect clients see.
 
-Mã trạng thái thành công điển hình:
+Typical success status codes:
 
-- `204 No Content` khi đã thực hiện và không gửi response body.
-- `200 OK` khi muốn trả biểu diễn kết quả.
-- `202 Accepted` nếu yêu cầu xóa đã được chấp nhận và sẽ xử lý bất đồng bộ.
+- `204 No Content` when completed and no response body is sent.
+- `200 OK` when returning a result representation is desired.
+- `202 Accepted` if the deletion request was accepted and will run asynchronously.
 
-Sau khi xóa, `GET` vào URI thường trả `404 Not Found` hoặc `410 Gone` nếu server muốn thông báo tài nguyên đã biến mất vĩnh viễn và có cơ sở để biết điều đó; không có quy tắc bắt buộc mọi xóa phải trả `410`.
+After deletion, `GET` on the URI usually returns `404 Not Found` or `410 Gone` if the server wants to signal permanent removal and has grounds to know it; there is no mandatory rule that every deletion returns `410`.
 
-### Tính idempotent của DELETE
+### Idempotency of DELETE
 
-Gửi lại `DELETE /sessions/s-123` không nên làm **một session khác** bị xóa hoặc trừ tiền thêm. Response lần hai có thể khác lần đầu (`204`, `404` hoặc một hành vi được hợp đồng xác định), nhưng mục đích loại bỏ session đó đã được thỏa mãn.
+Resending `DELETE /sessions/s-123` must not delete **a different session** or charge extra fees. The second response may differ from the first (`204`, `404`, or another contracted behavior), yet the goal of removing that session is satisfied.
 
-Nếu hàm `deleteOrder(id)` trong thực tế **tạo thêm một phí hủy cho mỗi lần gọi**, không thể xem hành vi đó như một `DELETE` idempotent. Phải tách nghĩa nghiệp vụ và thiết kế cách chống xử lý lặp.
+If `deleteOrder(id)` actually **creates another cancellation fee on every call**, that behavior cannot be treated as an idempotent `DELETE`. Separate business semantics and design duplicate-handling protections.
 
-### Đừng xóa dữ liệu khi nghiệp vụ yêu cầu lưu vết
+### Do not delete data when business requires an audit trail
 
-Trong tài chính, hủy giao dịch/hóa đơn thường cần giữ lịch sử, ghi lý do và tác giả. Một resource như:
+In finance, cancelling a transaction/invoice typically needs preserving history, recording reasons, and tracking actors. A resource like:
 
 ```text
 POST /orders/123/cancellations
@@ -383,115 +383,115 @@ POST /orders/123/cancellations
 GET /orders/123/cancellations/c-100
 ```
 
-có thể diễn tả **một yêu cầu hủy** tốt hơn `DELETE /orders/123`. Việc chọn mô hình dựa trên hành vi cần công bố, auditing và trạng thái nghiệp vụ, không dựa vào tên hàm `cancelOrder`.
+expresses **a cancellation request** better than `DELETE /orders/123`. Model selection rests on published behavior, auditing, and business state, not on a function named `cancelOrder`.
 
-## 10. Không đồng nhất thao tác CRUD với HTTP method một cách máy móc
+## 10. Do not equate CRUD operations with HTTP methods mechanically
 
-Bảng ánh xạ CRUD → POST/GET/PUT/DELETE chỉ hữu ích ở mức sơ nhập. REST API thực tế có hành vi nghiệp vụ phức tạp hơn:
+The CRUD → POST/GET/PUT/DELETE mapping table helps only at an introductory level. Real REST APIs have richer business behavior:
 
-| Ý định của client | URI + method gợi ý | Vì sao? |
+| Client intent | Suggested URI + method | Why? |
 |---|---|---|
-| Xem đơn hàng | `GET /orders/123` | Lấy biểu diễn, không yêu cầu thay đổi |
-| Tìm đơn theo trạng thái | `GET /orders?status=PAID` | Lấy danh sách theo điều kiện |
-| Tạo đơn mới, server cấp ID | `POST /orders` | Tạo resource con dưới collection |
-| Thay toàn bộ địa chỉ lưu sẵn có URI cố định | `PUT /users/42/shipping-address` | Đặt trạng thái resource đích |
-| Chỉ đổi số điện thoại liên hệ | `PATCH /users/42` | Thay đổi một phần |
-| Xóa session đăng nhập | `DELETE /sessions/s-123` | Loại bỏ resource được xác định |
-| Nộp yêu cầu hoàn tiền | `POST /orders/123/refunds` | Tạo yêu cầu nghiệp vụ có trạng thái và ID |
-| Tạo job xuất báo cáo | `POST /report-jobs` | Server tạo job, thường xử lý nền |
-| Xem trạng thái job | `GET /report-jobs/job-789` | Đọc trạng thái hiện hành |
-| Ngừng đăng ký bằng cách đổi trạng thái | `PATCH /subscriptions/sub-9` | Thay một phần nếu hợp đồng cho phép |
-| Tạo lệnh thay đổi trạng thái đăng ký có workflow/audit | `POST /subscriptions/sub-9/change-requests` | Tạo resource yêu cầu thay đổi |
+| View an order | `GET /orders/123` | Retrieve representation, requests no change |
+| Find orders by status | `GET /orders?status=PAID` | Retrieve filtered list |
+| Create new order, server assigns ID | `POST /orders` | Create child resource under collection |
+| Replace entire saved address at fixed URI | `PUT /users/42/shipping-address` | Set target resource state |
+| Change only contact phone number | `PATCH /users/42` | Partial change |
+| Delete login session | `DELETE /sessions/s-123` | Remove identified resource |
+| Submit refund request | `POST /orders/123/refunds` | Create business request with status and ID |
+| Create report export job | `POST /report-jobs` | Server creates job, usually background processed |
+| Check job status | `GET /report-jobs/job-789` | Read current state |
+| Stop subscription by changing status | `PATCH /subscriptions/sub-9` | Partial change if contract permits |
+| Create subscription state-change command with workflow/audit | `POST /subscriptions/sub-9/change-requests` | Create change-request resource |
 
-Một thao tác “đặt mật khẩu mới” cũng có thể cần kiểm tra mật khẩu cũ, token hoặc luồng xác thực riêng; một URI resource không tự giải quyết vấn đề bảo mật.
+A "set new password" operation may also need checking the old password, tokens, or a dedicated auth flow; a resource URI alone does not solve security concerns.
 
-**Mô hình URI và method phải làm rõ hợp đồng**, không nhất thiết loại bỏ mọi danh từ chỉ “operation”. Các nghiệp vụ như `refunds`, `cancellations` hay `report-jobs` có thể là resource hữu ích vì chúng có định danh, trạng thái và vòng đời riêng.
+**URI and method models must clarify the contract**, without necessarily banning every "operation" noun. Processes like `refunds`, `cancellations`, or `report-jobs` make useful resources because they carry their own identifiers, states, and lifecycles.
 
-## 11. Vì sao việc chọn method sai gây lỗi thực tế?
+## 11. Why does picking the wrong method cause real bugs?
 
-### 11.1 Prefetch, crawler và cache vô tình kích hoạt side effect
+### 11.1 Prefetching, crawlers, and caches accidentally trigger side effects
 
-Một nút “Hủy đơn” là hyperlink `GET /orders/123/cancel` có thể bị công cụ xem trước liên kết, crawler hoặc plugin tự truy cập. Nếu GET thực sự hủy đơn, hành vi client hợp lệ trở thành nguyên nhân gây thay đổi nghiệp vụ.
+A "Cancel order" button as a hyperlink `GET /orders/123/cancel` can be fetched automatically by link previewers, crawlers, or plugins. If GET actually cancels orders, legitimate client behavior becomes the cause of unintended business mutations.
 
-**Khắc phục:** dùng request không safe để thay đổi và kiểm tra quyền/CSRF phù hợp với cơ chế xác thực; xác nhận những hành động quan trọng khi cần.
+**Fix:** use unsafe requests for mutations and apply authentication/CSRF checks matching your auth scheme; require explicit confirmation for critical actions when appropriate.
 
-### 11.2 Retry và sự cố mạng
+### 11.2 Retries and network failures
 
-HTTP client, gateway hay SDK có thể dựa trên tính idempotent để quyết định khả năng retry tự động. Một yêu cầu `PUT` được thiết kế như “tăng số dư thêm 100” có thể bị xử lý lặp khi response mất; tên phương thức không cứu được một triển khai sai.
+HTTP clients, gateways, or SDKs may rely on idempotency to decide automatic retry behavior. A `PUT` designed as "increase balance by 100" can execute repeatedly when responses drop; the method name cannot rescue a broken implementation.
 
-**Khắc phục:** bảo toàn ngữ nghĩa idempotent của `PUT`/`DELETE`; với `POST` giao dịch, thêm idempotency key và xử lý bền vững ở server.
+**Fix:** preserve idempotent semantics of `PUT`/`DELETE`; for transactional `POST`, add idempotency keys and durable server-side handling.
 
-### 11.3 Hợp đồng trở nên khó tài liệu hóa
+### 11.3 Contracts become hard to document
 
-Nếu tất cả endpoint đều là `POST /executeSomething`, OpenAPI khó truyền đạt sự khác biệt giữa đọc và thay đổi. Cơ chế caching, conditional request, monitoring theo method và công cụ client cũng kém hiệu quả.
+If every endpoint is `POST /executeSomething`, OpenAPI struggles to convey differences between reads and mutations. Caching, conditional requests, per-method monitoring, and client tooling also lose effectiveness.
 
-**Khắc phục:** mô hình resource và HTTP semantics trước khi viết controller, ghi rõ request/response/status/header.
+**Fix:** model resources and HTTP semantics before writing controllers, documenting requests, responses, statuses, and headers explicitly.
 
-### 11.4 Phân quyền bị hiểu sai
+### 11.4 Misunderstood authorization
 
-`GET` không mặc nhiên “công khai” và `POST` không mặc nhiên “an toàn hơn”. Mọi thao tác cần authorization theo người dùng và resource; thay đổi dữ liệu cần thêm các điều kiện nghiệp vụ.
+`GET` is not automatically "public," and `POST` is not automatically "safer." Every operation needs user- and resource-level authorization; data mutations need additional business checks.
 
-**Khắc phục:** kiểm tra quyền theo resource và action, không chỉ theo URL prefix hoặc method. Một user có quyền xem đơn chưa chắc có quyền sửa, xóa hoặc hoàn tiền.
+**Fix:** enforce permissions by resource and action, not just URL prefixes or HTTP methods. A user permitted to view an order is not necessarily permitted to edit, delete, or refund it.
 
-### 11.5 Không kiểm soát cập nhật đồng thời
+### 11.5 Uncontrolled concurrent updates
 
-Hai `PUT` hoặc `PATCH` hợp lệ vẫn có thể ghi đè nhau khi client dùng snapshot cũ. Idempotency khác với concurrency control.
+Two valid `PUT` or `PATCH` calls can still overwrite each other when clients hold stale snapshots. Idempotency differs from concurrency control.
 
-**Khắc phục:** dùng ETag/`If-Match`, optimistic locking hoặc cơ chế nhất quán tương đương tại tầng lưu trữ.
+**Fix:** use ETag/`If-Match`, optimistic locking, or equivalent consistency controls at the storage layer.
 
-## 12. Status code, header và method phải phối hợp
+## 12. Status codes, headers, and methods must work together
 
-| Tình huống | Response phổ biến | Ghi chú |
+| Scenario | Common response | Notes |
 |---|---|---|
-| `GET` tìm thấy resource | `200 OK` + body | Có thể trả ETag/Cache-Control |
-| `GET` có `If-None-Match` khớp | `304 Not Modified` | Không có response body; cho phép dùng representation cache thích hợp |
-| `HEAD` thành công | `200 OK`, không body | Header mô tả resource |
-| `POST` tạo resource đồng bộ | `201 Created` + `Location` | Resource được tạo; có thể trả representation |
-| `POST` chấp nhận xử lý nền | `202 Accepted` | Cần hướng dẫn theo dõi kết quả |
-| `PUT` tạo resource mới tại URI đích | `201 Created` | Khi hợp đồng cho phép tạo |
-| `PUT` thay thế resource hiện có | `200 OK` hoặc `204 No Content` | Phụ thuộc việc trả body |
-| `PATCH` cập nhật thành công | `200 OK` hoặc `204 No Content` | Phụ thuộc việc trả body |
-| `DELETE` hoàn tất, không trả body | `204 No Content` | Không nên trả body với 204 |
-| URI resource không tồn tại | `404 Not Found` | Có thể dùng 410 khi biết đã biến mất vĩnh viễn |
-| Method không được endpoint hỗ trợ | `405 Method Not Allowed` + `Allow` | Phân biệt với 404 của URI không tồn tại |
-| Kiểu payload không hỗ trợ | `415 Unsupported Media Type` | Ví dụ gửi JSON Merge Patch tới endpoint chỉ hỗ trợ JSON Patch |
-| Cú pháp request không hợp lệ | `400 Bad Request` | JSON lỗi cú pháp hoặc request sai cấu trúc |
-| Nội dung hợp lệ cú pháp nhưng sai quy tắc nghiệp vụ | `422 Unprocessable Content` hoặc `409 Conflict` tùy loại lỗi | Chọn và tài liệu hóa nhất quán |
-| Điều kiện `If-Match` thất bại | `412 Precondition Failed` | Khác với lỗi dữ liệu không hợp lệ |
-| Bắt buộc có điều kiện mà client không gửi | `428 Precondition Required` | Chính sách tùy API |
-| Chưa xác thực hợp lệ | `401 Unauthorized` | Thường kèm thách thức xác thực thích hợp |
-| Đã xác thực nhưng không được phép | `403 Forbidden` | Có thể che giấu resource bằng 404 theo chính sách |
-| Vượt giới hạn | `429 Too Many Requests` | Có thể có `Retry-After` |
+| `GET` finds resource | `200 OK` + body | May include ETag/Cache-Control |
+| `GET` with matching `If-None-Match` | `304 Not Modified` | No response body; permits using cached representation |
+| `HEAD` succeeds | `200 OK`, no body | Headers describe resource |
+| `POST` creates resource synchronously | `201 Created` + `Location` | Resource created; may return representation |
+| `POST` accepts background processing | `202 Accepted` | Needs instructions to track outcome |
+| `PUT` creates new resource at target URI | `201 Created` | When contract permits creation |
+| `PUT` replaces existing resource | `200 OK` or `204 No Content` | Depends on returning a body |
+| `PATCH` updates successfully | `200 OK` or `204 No Content` | Depends on returning a body |
+| `DELETE` completes, no body | `204 No Content` | Do not return body with 204 |
+| Resource URI does not exist | `404 Not Found` | Can use 410 when known permanently gone |
+| Method unsupported by endpoint | `405 Method Not Allowed` + `Allow` | Distinguish from 404 of nonexistent URI |
+| Payload media type unsupported | `415 Unsupported Media Type` | E.g., sending JSON Merge Patch to JSON-Patch-only endpoint |
+| Invalid request syntax | `400 Bad Request` | Malformed JSON or structurally invalid request |
+| Syntactically valid content violating business rules | `422 Unprocessable Content` or `409 Conflict` by error type | Choose and document consistently |
+| `If-Match` precondition fails | `412 Precondition Failed` | Distinct from invalid input data errors |
+| Mandatory precondition omitted by client | `428 Precondition Required` | API-dependent policy |
+| Lacks valid authentication | `401 Unauthorized` | Usually includes matching auth challenge |
+| Authenticated yet unauthorized | `403 Forbidden` | May mask resource with 404 per policy |
+| Rate limit exceeded | `429 Too Many Requests` | May include `Retry-After` |
 
-Mã trạng thái là một phần **hợp đồng HTTP**, không thể chọn theo sở thích đặt tên method. Đừng trả `200 OK` với body `{"error":"not found"}` cho mọi lỗi: client, observability và cache sẽ hiểu nhầm đây là phản hồi thành công.
+Status codes are part of the **HTTP contract**, not chosen to match function-naming preferences. Never return `200 OK` with `{"error":"not found"}` for every failure: clients, observability, and caches will misread it as a successful response.
 
-**Các điểm header hay bị bỏ quên:**
+**Frequently overlooked header details:**
 
-- `Allow` trên `405` giúp client biết những phương thức được hỗ trợ cho resource đó.
-- `Location` sau `201` chỉ resource mới tạo; sau `202` thường cung cấp hướng đến resource theo dõi khi API dùng mô hình job.
-- `ETag` và `If-Match` phối hợp để chống cập nhật dựa trên bản cũ; `If-None-Match` hỗ trợ conditional GET.
-- `Accept-Patch` có thể cho biết kiểu patch được hỗ trợ; nếu server hỗ trợ hai định dạng khác nhau, cần tài liệu hóa cú pháp và ý nghĩa của mỗi định dạng.
-- `Cache-Control`, `Vary` và các header liên quan phải được thiết kế cùng chính sách dữ liệu, không chỉ bật caching tùy ý.
+- `Allow` on `405` tells clients which methods the resource supports.
+- `Location` after `201` points to the new resource; after `202` typically directs to the tracking resource when using a job model.
+- `ETag` and `If-Match` collaborate to prevent stale overwrites; `If-None-Match` supports conditional GET.
+- `Accept-Patch` can advertise supported patch types; if supporting two different formats, document syntax and semantics of each.
+- `Cache-Control`, `Vary`, and related headers must be designed alongside data policy, never enabling caching haphazardly.
 
-## 13. Phân biệt idempotency với tính độc lập giao dịch
+## 13. Distinguishing idempotency from transaction isolation
 
-Xét `POST /payments` tạo thanh toán và `PUT /orders/123` thay thế dữ liệu đơn. Cả hai đều có thể đi qua mạng bất ổn.
+Consider `POST /payments` creating a payment and `PUT /orders/123` replacing order data. Both may cross unreliable networks.
 
-| Vấn đề | Idempotency giải quyết gì? | Không tự giải quyết gì? |
+| Issue | What idempotency solves | What it does NOT solve by itself |
 |---|---|---|
-| Client retry cùng request | Giảm/loại khả năng **tác động mong muốn bị lặp** khi cơ chế được triển khai đúng | Không đảm bảo response luôn giống về byte hoặc status |
-| Concurrent update | Có thể giúp một thao tác lặp không tạo thêm hiệu ứng | Không tự ngăn **lost update** giữa hai yêu cầu khác nhau |
-| Nhiều hệ thống | Tránh tạo lặp ở một ranh giới nghiệp vụ | Không tự tạo giao dịch ACID xuyên database/payment provider |
-| Side effect ngoài hệ thống | Có thể deduplicate theo idempotency key nếu tích hợp đúng | Không thể “undo” mọi email/chuyển tiền đã xảy ra |
-| Cache | Không quyết định response có được cache không | Cần chính sách caching riêng |
+| Client retries same request | Reduces/eliminates **repeating intended effects** when implemented properly | Does not guarantee identical response bytes or status |
+| Concurrent updates | Can keep one repeated operation from multiplying effects | Does not prevent **lost updates** between two different requests |
+| Multiple systems | Prevents duplicates across one business boundary | Does not create ACID transactions across DB/payment providers |
+| External side effects | Can deduplicate by idempotency key if integrated properly | Cannot "undo" emails/transfers that already happened |
+| Caching | Does not determine whether responses are cacheable | Requires dedicated caching policies |
 
-Ví dụ `PUT` “thay toàn bộ cấu hình thành A” vẫn idempotent cho một request lặp, nhưng nếu hai client lần lượt gửi trạng thái A và B, client sau cùng có thể ghi đè client trước khi không có concurrency control. Vì thế **idempotency** và **optimistic concurrency** giải quyết hai vấn đề khác nhau.
+For instance, `PUT` "replace whole configuration with A" remains idempotent for one repeated request, yet if two clients sequentially send states A and B, the later client can overwrite the earlier one without concurrency control. Thus **idempotency** and **optimistic concurrency** solve two distinct problems.
 
-## 14. Triển khai với Java/Spring: route theo resource
+## 14. Implementing in Java/Spring: route by resource
 
-Spring MVC sử dụng annotation để ánh xạ method và URI. Tên hàm trong Java có thể đổi mà không ảnh hưởng hợp đồng, miễn annotation, hành vi, request/response và chính sách tương thích vẫn đúng.
+Spring MVC uses annotations to map methods and URIs. Java method names can change without affecting the contract, as long as annotations, behavior, requests/responses, and compatibility policies stay right.
 
-Ví dụ controller minh họa cho `GET`, `POST`, `PUT`, `PATCH` và `DELETE` trên resource đơn hàng:
+Illustrative controller for `GET`, `POST`, `PUT`, `PATCH`, and `DELETE` on an order resource:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -511,7 +511,7 @@ class OrderController {
 
     @GetMapping("/{id}")
     ResponseEntity<OrderView> findOne(@PathVariable UUID id) {
-        OrderView order = service.find(id); // 404 nếu không tồn tại
+        OrderView order = service.find(id); // 404 if not found
         return ResponseEntity.ok()
                 .eTag(order.etag())
                 .body(order);
@@ -558,20 +558,20 @@ class OrderController {
 }
 ```
 
-**Giới hạn của ví dụ:** `OrderService` và các kiểu `OrderView`, `CreateOrderRequest`, `ReplaceOrderRequest` là hợp đồng ứng dụng cần định nghĩa; đoạn này **không phải API hoàn chỉnh để sao chép chạy ngay**. Để dùng trong sản phẩm thực, phải xử lý ít nhất:
+**Limits of this example:** `OrderService` and types `OrderView`, `CreateOrderRequest`, `ReplaceOrderRequest` are application contracts to define; this snippet **is not a complete API to copy and run directly**. For production use, handle at least:
 
-- Xác thực, phân quyền theo chủ đơn/tenant; validate dữ liệu và quy tắc nghiệp vụ.
-- Map exception thành status đúng (`404`, `409`, `412`, `422`...), không trả toàn bộ thành `500`.
-- Chặn thay đổi không mong muốn khi `PUT` hoặc `PATCH` đụng trường thuộc quyền quản lý server.
-- Kiểm tra `If-Match` và lưu thay đổi **một cách nguyên tử** theo version trong database.
-- Không cho `DELETE` tạo tác dụng phụ lặp có hại; nếu đơn hàng cần lưu vết, cung cấp nghiệp vụ hủy theo resource thay vì xóa.
-- Xác định loại patch được hỗ trợ và validate từng đường dẫn/trường được phép đổi.
+- Authentication, authorization by order owner/tenant; input validation and business rules.
+- Mapping exceptions to accurate statuses (`404`, `409`, `412`, `422`, etc.), rather than letting all errors return `500`.
+- Blocking unwanted modifications when `PUT` or `PATCH` touches server-managed fields.
+- Checking `If-Match` and persisting changes **atomically** by database version.
+- Preventing `DELETE` from causing harmful repeated side effects; if orders need audit trails, expose a cancellation resource rather than deleting.
+- Defining supported patch formats and validating editable paths/fields.
 
-Tên phương thức `findOne`, `createNew`, `overwrite`, `applyChanges`, `remove` hoàn toàn có thể thay bằng tên khác; **hợp đồng đối với client nằm ở annotation cùng hành vi nghiệp vụ**, không ở tên method Java.
+Method names `findOne`, `createNew`, `overwrite`, `applyChanges`, `remove` can freely change; **the client contract lies in annotations and business behavior**, not Java method names.
 
-### Đừng dùng @PostMapping cho mọi thứ vì “dễ code”
+### Don't use @PostMapping for everything because it's "easy to code"
 
-Ví dụ sau hoạt động về mặt HTTP nhưng làm mất ngữ nghĩa tài nguyên:
+The following works at the HTTP transport level yet loses resource semantics:
 
 ```java
 @PostMapping("/getOrder")
@@ -580,17 +580,17 @@ OrderView getOrder(@RequestBody IdRequest request) {
 }
 ```
 
-Nếu yêu cầu chỉ đọc theo ID và không có hạn chế đặc biệt, nên dùng `@GetMapping("/{id}")`. Khi cần cấu trúc tìm kiếm phức tạp không thể truyền hợp lý qua URI, `POST` vẫn là lựa chọn được cân nhắc; lý do cần được ghi trong hợp đồng.
+If the request only reads by ID without special constraints, use `@GetMapping("/{id}")`. When complex search structures cannot reasonably travel in a URI, `POST` remains an option to consider; document the rationale in the contract.
 
-## 15. Dùng OpenAPI để diễn đạt ý nghĩa cho client
+## 15. Using OpenAPI to express intent to clients
 
-Tài liệu OpenAPI có thể mô tả từng method/URI, phản hồi, header và media type. Ví dụ **trích đoạn** sau minh họa ý định; chưa đầy đủ phần schema/security cần cho một tài liệu OpenAPI hoàn chỉnh:
+OpenAPI documents can specify each method/URI, responses, headers, and media types. The following **excerpt** illustrates intent; it lacks full schemas/security needed for a complete OpenAPI document:
 
 ```yaml
 paths:
   /orders:
     get:
-      summary: "Liệt kê đơn hàng mà người dùng được phép xem"
+      summary: "List orders the user is permitted to view"
       parameters:
         - name: status
           in: query
@@ -599,35 +599,35 @@ paths:
             type: string
       responses:
         "200":
-          description: "Danh sách đơn hàng"
+          description: "Order list"
     post:
-      summary: "Tạo đơn hàng mới"
+      summary: "Create a new order"
       responses:
         "201":
-          description: "Đơn hàng được tạo"
+          description: "Order created"
           headers:
             Location:
-              description: "URI của đơn hàng mới"
+              description: "URI of the new order"
               schema:
                 type: string
 
   /orders/{orderId}:
     get:
-      summary: "Lấy một đơn hàng"
+      summary: "Get an order"
       responses:
         "200":
-          description: "Biểu diễn đơn hàng"
+          description: "Order representation"
         "404":
-          description: "Không tìm thấy hoặc không được tiết lộ"
+          description: "Not found or not disclosed"
     put:
-      summary: "Thay thế representation được phép quản lý"
+      summary: "Replace manageable representation"
       responses:
         "200":
-          description: "Thay thế thành công"
+          description: "Replacement succeeded"
         "412":
-          description: "If-Match không khớp"
+          description: "If-Match mismatch"
     patch:
-      summary: "Áp dụng JSON Merge Patch"
+      summary: "Apply JSON Merge Patch"
       requestBody:
         required: true
         content:
@@ -636,43 +636,43 @@ paths:
               type: object
       responses:
         "200":
-          description: "Cập nhật thành công"
+          description: "Update succeeded"
         "412":
-          description: "If-Match không khớp"
+          description: "If-Match mismatch"
     delete:
-      summary: "Xóa resource nếu chính sách cho phép"
+      summary: "Delete resource if policy permits"
       responses:
         "204":
-          description: "Không còn nội dung trả về"
+          description: "No content returned"
 ```
 
-Để tài liệu thực sự sử dụng được, cần thêm path parameter `orderId`, schema dữ liệu, `requestBody` cho `POST/PUT`, security schemes, error response và các header có điều kiện theo chuẩn OpenAPI phiên bản nhóm sử dụng. Quan trọng nhất, **mô tả và triển khai phải đồng nhất**. Không nên viết `PUT` là “thay thế toàn bộ” trong tài liệu nhưng triển khai chỉ cập nhật những trường có trong payload.
+To make the document genuinely usable, add the `orderId` path parameter, data schemas, `requestBody` for `POST/PUT`, security schemes, error responses, and conditional headers per your team's OpenAPI version. Most importantly, **documentation and implementation must stay aligned**. Never document `PUT` as "full replacement" while the implementation updates only fields present in the payload.
 
-## 16. Kiểm thử ngữ nghĩa HTTP: kiểm tra hành vi, không chỉ mã 200
+## 16. Testing HTTP semantics: verify behavior, not just code 200
 
-Kiểm thử REST API nên bao gồm **tác động lên resource**, **phản hồi**, **header**, **quyền** và **tính lặp**. Chỉ gọi endpoint một lần và mong response `200` không chứng minh hợp đồng đúng.
+REST API testing should cover **effects on resources**, **responses**, **headers**, **permissions**, and **repeatability**. Calling an endpoint once and expecting `200` does not prove the contract is sound.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Tình huống | Hành vi cần quan sát | Loại lỗi có thể phát hiện |
+| Scenario | Behavior to observe | Bug classes caught |
 |---|---|---|
-| Gọi `GET /orders/123` nhiều lần | Không tạo/chuyển trạng thái đơn do yêu cầu đọc | GET có side effect |
-| Gọi `HEAD` | Status/header phù hợp; không có response body | Sai semantics HEAD |
-| `POST /orders` thành công | Có resource mới; `201` và `Location` phù hợp | Không rõ resource được tạo |
-| Retry `POST` giao dịch với cùng idempotency key | Không tạo giao dịch thứ hai theo hợp đồng | Duplicate payment/order |
-| Dùng cùng key với payload khác | Trả lỗi theo hợp đồng, không âm thầm dùng lại | Deduplication sai |
-| Gửi lại cùng `PUT` khi không có thay đổi xen giữa | Trạng thái mong muốn không tăng/giảm tích lũy | PUT không idempotent |
-| `PUT` thiếu trường trong representation đầy đủ | Áp dụng quy tắc thay thế đã định nghĩa, không cập nhật ngầm | Dùng PUT như PATCH |
-| `PATCH` chỉ sửa một trường | Các trường không liên quan được giữ nguyên đúng quy tắc | Partial update sai |
-| `PUT/PATCH` với `If-Match` cũ | `412`, dữ liệu không bị ghi đè | Lost update |
-| Gửi `DELETE` lần hai | Resource vẫn không còn hiệu lực; không có side effect lặp | DELETE không idempotent |
-| Gửi method không hỗ trợ | `405` và `Allow` thích hợp | Route bắt mọi method |
-| Người dùng khác tenant sửa đơn | `403` hoặc `404` theo chính sách; không sửa dữ liệu | Thiếu authorization |
-| `GET` với `If-None-Match` phù hợp | `304`, không trả body | Conditional GET sai |
+| Call `GET /orders/123` multiple times | Does not create/transition order on read request | GET with side effects |
+| Call `HEAD` | Matching status/headers; no response body | Broken HEAD semantics |
+| `POST /orders` succeeds | New resource exists; `201` and matching `Location` | Unclear created resource |
+| Retry transactional `POST` with same idempotency key | Does not create second transaction per contract | Duplicate payment/order |
+| Same key with different payload | Returns contract error, never silently reuses | Flawed deduplication |
+| Resend same `PUT` with no intervening edits | Desired state does not accumulate up/down | Non-idempotent PUT |
+| `PUT` missing fields from full representation | Applies defined replacement rules, no silent partial merge | Using PUT as PATCH |
+| `PATCH` edits one field | Unrelated fields remain intact per rules | Broken partial update |
+| `PUT/PATCH` with stale `If-Match` | `412`, data not overwritten | Lost update |
+| Send `DELETE` second time | Resource remains inactive; no repeated side effects | Non-idempotent DELETE |
+| Send unsupported method | `405` and appropriate `Allow` | Catch-all route accepting every method |
+| Cross-tenant user edits order | `403` or `404` per policy; data unchanged | Missing authorization |
+| `GET` with matching `If-None-Match` | `304`, returns no body | Broken conditional GET |
 
-### Ví dụ dùng Spring MockMvc
+### Spring MockMvc example
 
-Đoạn test mô phỏng một controller đã tồn tại, nhằm xác minh **ngữ nghĩa HTTP quan sát được**:
+Test snippet exercising an existing controller to verify **observable HTTP semantics**:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId))
@@ -694,35 +694,35 @@ mockMvc.perform(patch("/orders/{id}", orderId)
         .andExpect(status().isPreconditionFailed());
 ```
 
-Test trên giả định application đã cung cấp mockMvc, dữ liệu `orderId`, payload `createOrderJson`, stub/service và response ETag phù hợp. Ngoài kiểm tra response, cần assert trạng thái trong repository hoặc phát hiện side effect để chứng minh một `GET` không đổi đơn, một `POST` có key không nhân đôi giao dịch và một `412` thực sự ngăn ghi.
+The test assumes the application supplies `mockMvc`, `orderId`, `createOrderJson`, stubs/services, and matching ETag responses. Beyond response checks, assert repository state or side-effect spies to prove a `GET` leaves orders unchanged, a keyed `POST` does not duplicate transactions, and a `412` actually prevented writing.
 
-### Một test đặc biệt quan trọng: xung đột đồng thời
+### One especially important test: concurrent conflict
 
-1. Tạo resource ở phiên bản v1, hai client đọc cùng ETag.
-2. Client A cập nhật với `If-Match: v1`; nhận ETag v2.
-3. Client B cố cập nhật với `If-Match: v1`; phải nhận `412`.
-4. Đọc lại resource và kiểm tra thay đổi của A vẫn tồn tại.
-5. Thực hiện đồng thời nhiều lần để phát hiện race; so sánh version phải nằm trong cùng thao tác cập nhật nguyên tử ở database.
+1. Create a resource at version v1; two clients read the same ETag.
+2. Client A updates with `If-Match: v1`; receives ETag v2.
+3. Client B attempts updating with `If-Match: v1`; must receive `412`.
+4. Re-read the resource and verify A's change persists.
+5. Run concurrently across many iterations to catch races; version checks must sit inside the same atomic database update.
 
-## 17. Các ngộ nhận phổ biến và cách phản biện
+## 17. Common misconceptions and rebuttals
 
-| Ngộ nhận | Vì sao không đúng? | Cách nghĩ đúng |
+| Misconception | Why is it wrong? | Right way to think |
 |---|---|---|
-| “Hàm tên `getX` thì dùng GET.” | Hàm có thể tạo resource hoặc gửi email ngầm | Xét tác động client **yêu cầu**, không xét tên |
-| “GET luôn phải trả 200.” | Có thể là `304`, `404`, `403`, `206` hoặc lỗi khác | Trạng thái phản ánh kết quả và điều kiện |
-| “POST luôn dùng để tạo.” | POST có thể bắt đầu xử lý, tạo job hoặc gửi yêu cầu hành động | Resource đích xử lý representation theo hợp đồng |
-| “PUT chỉ dùng để cập nhật.” | PUT có thể tạo resource tại URI đích nếu hợp đồng cho phép | PUT là đặt trạng thái tại URI đã xác định |
-| “PUT và PATCH khác nhau do có hay không ID.” | Cả hai thường dùng URI của một resource | Khác nhau ở **thay thế** và **tập thay đổi** |
-| “PATCH luôn idempotent.” | Một số phép patch lặp có thể tăng/chèn thêm | Phải xét semantics từng patch document |
-| “DELETE idempotent nghĩa là lần hai phải 204.” | Idempotency là về hiệu ứng mong muốn, không ép cùng status | `404` ở lần sau vẫn có thể đúng |
-| “Có idempotency key thì thanh toán chắc chắn chỉ chạy một lần.” | Header không thay lưu trữ/đối soát và logic xử lý retry | Triển khai transaction và deduplication bền vững |
-| “POST an toàn hơn GET vì có body.” | An toàn phụ thuộc auth, authorization, CSRF, validate | Kiểm soát bảo mật độc lập với method |
-| “Status 200 nghĩa là hợp đồng thành công.” | Response có thể sai ngữ nghĩa, body hoặc side effect | Kiểm tra resource state và giao thức |
-| “Phương thức không ảnh hưởng caching/retry.” | HTTP intermediaries dùng semantics của method | Thiết kế đúng method để được client hiểu đúng |
+| "Function named `getX` means use GET." | The function might create resources or secretly send emails | Examine the effect the client **requests**, not the name |
+| "GET must always return 200." | Can be `304`, `404`, `403`, `206`, or another error | Status reflects outcome and preconditions |
+| "POST is always for creation." | POST can start processing, create jobs, or submit action requests | Target resource processes representation per contract |
+| "PUT is only for updates." | PUT can create a resource at the target URI if contract permits | PUT sets state at a specified URI |
+| "PUT and PATCH differ by having an ID or not." | Both typically target a single resource's URI | They differ by **replacement** vs. **change set** |
+| "PATCH is always idempotent." | Some repeated patch ops can increment/insert again | Inspect the semantics of each patch document |
+| "DELETE idempotent means the second call must be 204." | Idempotency governs intended effect, not forcing identical status | `404` on the next call can still be right |
+| "Having an idempotency key guarantees payment runs once." | Headers do not replace persistence/reconciliation and retry logic | Implement durable transactions and deduplication |
+| "POST is more secure than GET because it has a body." | Security depends on auth, authorization, CSRF, validation | Security controls are orthogonal to method |
+| "Status 200 means the contract succeeded." | Response may violate semantics, body, or side effects | Inspect resource state and protocol |
+| "Methods don't affect caching or retries." | HTTP intermediaries rely on method semantics | Pick the right method so clients understand properly |
 
-## 18. Bài thực hành: sửa một REST API đang dùng POST cho mọi hàm
+## 18. Practice exercise: fixing a REST API using POST for every function
 
-Giả sử một hệ thống giao hàng hiện có:
+Suppose a shipping system currently has:
 
 ```text
 POST /getShipment
@@ -735,54 +735,53 @@ POST /downloadShipmentLabel
 POST /requestReturn
 ```
 
-### Yêu cầu
+### Task
 
-Thiết kế lại URI/method dựa trên resource; giải thích mỗi lựa chọn theo safe/idempotent và tác động nghiệp vụ. Cho biết khi nào cần dùng conditional request hoặc idempotency key. Không giả định mọi nghiệp vụ đều có thể xóa dữ liệu vật lý.
+Redesign URIs/methods around resources; explain each choice in terms of safe/idempotent properties and business effects. State when conditional requests or idempotency keys are needed. Do not assume every flow may physically delete data.
 
-### Một phương án hợp lý
+### One reasonable design
 
-| Endpoint cũ | Endpoint đề xuất | Lý do |
+| Legacy endpoint | Proposed endpoint | Rationale |
 |---|---|---|
-| `POST /getShipment` | `GET /shipments/{id}` | Đọc một shipment |
-| `POST /searchShipments` | `GET /shipments?status=IN_TRANSIT&page=1` | Truy vấn danh sách theo filter, phù hợp URI |
-| `POST /addShipment` | `POST /shipments` | Tạo shipment, server cấp ID |
-| `POST /editShipmentAddress` | `PATCH /shipments/{id}` | Chỉ thay một phần thông tin được phép sửa |
-| `POST /markShipmentDelivered` | `PATCH /shipments/{id}` hoặc `POST /shipments/{id}/delivery-confirmations` | Nếu chỉ đặt trạng thái thì PATCH; nếu cần xác nhận có ID, bằng chứng và workflow thì tạo resource xác nhận |
-| `POST /deleteShipment` | `DELETE /shipments/{id}` hoặc `POST /shipments/{id}/cancellations` | Nếu thực sự loại bỏ resource thì DELETE; nếu hủy có audit thì resource yêu cầu hủy |
-| `POST /downloadShipmentLabel` | `GET /shipments/{id}/label` | Tải file đã tồn tại, chỉ đọc |
-| `POST /requestReturn` | `POST /shipments/{id}/returns` | Tạo yêu cầu trả hàng có trạng thái, ID và audit |
+| `POST /getShipment` | `GET /shipments/{id}` | Read a single shipment |
+| `POST /searchShipments` | `GET /shipments?status=IN_TRANSIT&page=1` | Query list by filters fitting in URI |
+| `POST /addShipment` | `POST /shipments` | Create shipment; server assigns ID |
+| `POST /editShipmentAddress` | `PATCH /shipments/{id}` | Modify only an editable subset of fields |
+| `POST /markShipmentDelivered` | `PATCH /shipments/{id}` or `POST /shipments/{id}/delivery-confirmations` | If merely setting status, PATCH; if confirmation needs ID, evidence, and workflow, create confirmation resource |
+| `POST /deleteShipment` | `DELETE /shipments/{id}` or `POST /shipments/{id}/cancellations` | If truly removing resource, DELETE; if cancelling with audit, cancellation-request resource |
+| `POST /downloadShipmentLabel` | `GET /shipments/{id}/label` | Download existing file, read-only |
+| `POST /requestReturn` | `POST /shipments/{id}/returns` | Create return request with status, ID, and audit |
 
-**Lưu ý với nhãn vận đơn:** Nếu `downloadShipmentLabel` thực sự **tạo nhãn, cấp số vận đơn hoặc thu phí lần đầu**, không nên giả định đó là GET. Có thể dùng `POST /shipments/{id}/labels` để tạo tài nguyên nhãn, sau đó `GET /shipments/{id}/labels/{labelId}` để tải. Hành vi thực mới là yếu tố quyết định.
+**Note on shipping labels:** If `downloadShipmentLabel` actually **generates a label, allocates a tracking number, or bills on first call**, do not assume it is GET. Use `POST /shipments/{id}/labels` to create the label resource, then `GET /shipments/{id}/labels/{labelId}` to download. Actual behavior is the deciding factor.
 
-### Câu hỏi mở rộng
+### Extension questions
 
-1. Với `POST /shipments/{id}/returns`, mạng timeout sau khi server tạo yêu cầu. Làm sao xử lý retry để không tạo hai yêu cầu trả hàng?
-2. Hai nhân viên cùng sửa địa chỉ qua `PATCH`. Cần những header và điều kiện lưu trữ nào để tránh ghi đè?
-3. Client dùng `GET /shipments/{id}/label` khi nhãn chưa được tạo. Có nên âm thầm tạo nhãn hay trả trạng thái chưa sẵn sàng và cung cấp luồng tạo riêng?
-4. Nếu chỉ muốn ngừng hiển thị shipment mà vẫn phải giữ lịch sử phục vụ audit, có nên dùng `DELETE`? Điều gì phụ thuộc hợp đồng?
-5. Một API tìm kiếm có truy vấn JSON lớn hàng chục KB. Khi nào dùng `POST /shipment-searches` hoặc một endpoint POST tìm kiếm được mô tả rõ thay vì `GET`?
-6. Cấu hình proxy cache cho label của từng khách hàng cần xét những yếu tố nào để tránh lộ thông tin giữa người dùng?
+1. For `POST /shipments/{id}/returns`, the network times out after the server creates the request. How do you handle retries without creating two return requests?
+2. Two staff members edit the address concurrently via `PATCH`. Which headers and storage conditions prevent overwrites?
+3. A client calls `GET /shipments/{id}/label` before the label is generated. Should it silently create the label or return a not-ready status and provide a separate creation flow?
+4. If you only want to hide a shipment from display while retaining history for audits, should you use `DELETE`? What depends on the contract?
+5. A search API has huge JSON queries tens of KB in size. When should you use `POST /shipment-searches` or a clearly documented POST search endpoint instead of `GET`?
+6. Configuring proxy caches for per-customer labels requires checking which factors to avoid leaking info across users?
 
-## 19. Checklist rà soát trước khi phát hành REST API
+## 19. Pre-release REST API review checklist
 
-- [ ] URI mô tả resource/tập resource, không bị ràng buộc vào tên phương thức Java.
-- [ ] `GET` và `HEAD` không mang side effect nghiệp vụ do client yêu cầu.
-- [ ] `POST` dùng đúng khi tạo resource con hoặc yêu cầu xử lý; response phân biệt tạo xong và đang xử lý.
-- [ ] `PUT` đặt trạng thái resource tại URI đã biết, không bị triển khai như phép tăng/tích lũy.
-- [ ] `PATCH` có media type và ngữ nghĩa patch được tài liệu hóa; làm rõ trường vắng mặt, `null` và phép thay đổi lặp.
-- [ ] `DELETE` biểu đạt tác động loại bỏ resource theo hợp đồng; không làm phát sinh phí/sự kiện nghiệp vụ lặp vô kiểm soát.
-- [ ] Status code, `Location`, `Allow`, `ETag` và các header liên quan khớp hành vi.
-- [ ] Khi cập nhật có nguy cơ lost update, dùng `If-Match` và kiểm tra version nguyên tử.
-- [ ] Với `POST` có hậu quả giao dịch, có chính sách idempotency key và xử lý retry/crash.
-- [ ] Cache policy phù hợp loại dữ liệu và authorization; không làm lộ nội dung riêng tư.
-- [ ] Mỗi endpoint có xác thực, phân quyền theo resource và validate dữ liệu phù hợp, kể cả với GET.
-- [ ] OpenAPI mô tả đúng method, URI, request/response, status lỗi và media type.
-- [ ] Test chứng minh tính safe/idempotent, xung đột đồng thời và hành vi sau retry, không chỉ kiểm tra mã 200.
-- [ ] Những nghiệp vụ có audit hoặc lifecycle riêng được mô hình thành resource phù hợp.
+- [ ] URIs describe resources/collections, uncoupled from Java method names.
+- [ ] `GET` and `HEAD` carry no client-requested business side effects.
+- [ ] `POST` is used properly for creating child resources or processing requests; responses distinguish completed from in-progress.
+- [ ] `PUT` sets resource state at a known URI, never implemented as increment/accumulation.
+- [ ] `PATCH` has documented media types and patch semantics; clarifies omitted fields, `null`, and repeated mutations.
+- [ ] `DELETE` expresses removing the resource per contract; never triggers unchecked repeated fees/business events.
+- [ ] Status codes, `Location`, `Allow`, `ETag`, and related headers match actual behavior.
+- [ ] Where updates risk lost updates, `If-Match` and atomic version checks are used.
+- [ ] For transactional `POST`, an idempotency-key policy and retry/crash handling exist.
+- [ ] Cache policies match data sensitivity and authorization; never leak private content.
+- [ ] Every endpoint enforces authentication, resource-level authorization, and input validation, including GET.
+- [ ] OpenAPI accurately documents methods, URIs, requests/responses, error statuses, and media types.
+- [ ] Tests prove safe/idempotent behavior, concurrent conflicts, and post-retry outcomes—not just status 200.
+- [ ] Flows with auditing or dedicated lifecycles are modeled as appropriate resources.
 
-## 20. Ghi nhớ cốt lõi
+## 20. Core takeaway
 
-**HTTP method là một lời cam kết về ngữ nghĩa đối với client và các thành phần trung gian**, chứ không phải một nhãn thuận tiện của hàm xử lý. `GET/HEAD` dành cho thao tác an toàn, `POST` cho tạo hoặc xử lý theo hợp đồng, `PUT` cho đặt trạng thái resource tại URI đã xác định, `PATCH` cho tập thay đổi và `DELETE` cho yêu cầu loại bỏ resource.
+**An HTTP method is a semantic commitment to clients and intermediaries**, not a convenient label for a handler function. `GET/HEAD` serve safe operations, `POST` handles creation or contracted processing, `PUT` sets resource state at a known URI, `PATCH` applies change sets, and `DELETE` requests resource removal.
 
-Thiết kế đúng không chỉ làm API dễ đọc hơn. Nó cho phép client xử lý cache và retry phù hợp, giúp kiểm soát cập nhật đồng thời, mô tả OpenAPI chính xác, đánh giá bảo mật rõ ràng và kiểm thử nghiệp vụ tin cậy. **Hãy hỏi client muốn thay đổi điều gì đối với resource và điều gì phải xảy ra khi yêu cầu lặp lại**, rồi mới quyết định annotation hay tên method trong Java/Spring.
-
+Sound design does more than make APIs readable. It enables proper caching and retries, supports concurrent update control, produces accurate OpenAPI specs, clarifies security reviews, and yields trustworthy business tests. **Ask what the client wants to change on the resource and what must happen when the request repeats** before choosing annotations or Java/Spring method names.

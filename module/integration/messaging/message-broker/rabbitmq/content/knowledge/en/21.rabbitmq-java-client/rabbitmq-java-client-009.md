@@ -1,102 +1,102 @@
-# Tự động phục hồi connection và topology hoạt động ra sao
+# How Automatic Connection and Topology Recovery Work
 
-Trong hệ thống nhắn tin bất đồng bộ, một kết nối TCP giữa Java application và RabbitMQ có thể đứt do broker khởi động lại, mất mạng, node lỗi hoặc heartbeat timeout. Nếu ứng dụng phải tự mở lại connection, khai báo exchange, queue, binding và đăng ký mọi consumer mỗi lần xảy ra sự cố, mã nguồn sẽ phức tạp và rất dễ xuất hiện lỗi khôi phục trùng lặp.
+In an asynchronous messaging system, a TCP connection between a Java application and RabbitMQ can drop due to a broker restart, network outage, node failure, or heartbeat timeout. If the application had to manually reopen connections, redeclare exchanges, queues, and bindings, and re-register every consumer after each incident, the codebase would become complex and prone to duplicate recovery bugs.
 
-**RabbitMQ Java Client** (`com.rabbitmq:amqp-client`, giao thức AMQP 0-9-1) cung cấp hai khả năng phối hợp:
+The **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`, AMQP 0-9-1 protocol) provides two coordinated capabilities:
 
-- **Automatic connection recovery**: phát hiện sự cố phù hợp, kết nối lại, mở lại channel và phục hồi cấu hình của channel.
-- **Automatic topology recovery**: sau khi kết nối được tái lập, khôi phục những exchange, queue, binding và consumer mà client đang theo dõi.
+- **Automatic connection recovery**: detects eligible failures, reconnects, reopens channels, and restores channel configurations.
+- **Automatic topology recovery**: once the connection is re-established, restores exchanges, queues, bindings, and consumers tracked by the client.
 
-Hai khả năng này đặc biệt hữu ích trong module RabbitMQ khi ứng dụng Java gửi và nhận liên tục, sử dụng publisher confirm, consumer acknowledgement, retry và dead-letter queue. Tuy nhiên, **khôi phục kết nối không đồng nghĩa với bảo đảm không mất hoặc không xử lý trùng thông điệp**. Bài học sẽ làm rõ phạm vi, cơ chế, code mẫu và giới hạn vận hành.
+These two capabilities are especially useful in the RabbitMQ module when Java applications continuously send and receive messages using publisher confirms, consumer acknowledgements, retries, and dead-letter queues. However, **recovering a connection does not guarantee zero message loss or no duplicate processing**. This lesson clarifies the scope, mechanics, sample code, and operational limits.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khác biệt giữa connection recovery, channel recovery và topology recovery.
-2. Mô tả chính xác thứ tự tái kết nối, phục hồi channel, exchange, queue, binding và consumer.
-3. Cấu hình `ConnectionFactory` với `setAutomaticRecoveryEnabled`, `setTopologyRecoveryEnabled` và `setNetworkRecoveryInterval`.
-4. Sử dụng `Recoverable` và `RecoveryListener` để quan sát các sự kiện recovery.
-5. Phân biệt các lỗi có thể tự phục hồi với lỗi kết nối ban đầu, `channel.close()` và lỗi protocol.
-6. Thiết kế publisher confirm, manual ACK, idempotent consumer và theo dõi offset/trạng thái phù hợp khi gặp sự cố.
-7. Thực hành restart RabbitMQ để quan sát consumer tự đăng ký lại và chẩn đoán những tình huống recovery không thành công.
+1. Explain the differences between connection recovery, channel recovery, and topology recovery.
+2. Describe the exact sequence of reconnecting and restoring channels, exchanges, queues, bindings, and consumers.
+3. Configure `ConnectionFactory` with `setAutomaticRecoveryEnabled`, `setTopologyRecoveryEnabled`, and `setNetworkRecoveryInterval`.
+4. Use `Recoverable` and `RecoveryListener` to observe recovery events.
+5. Distinguish recoverable errors from initial connection failures, `channel.close()`, and protocol errors.
+6. Design publisher confirms, manual ACK, idempotent consumers, and offset/state tracking appropriately when incidents occur.
+7. Practice restarting RabbitMQ to observe automatic consumer re-registration and diagnose cases where recovery does not succeed.
 
-## 2. Ba lớp cần phân biệt
+## 2. Three Layers to Distinguish
 
-Trong AMQP 0-9-1, **connection** thường là một kết nối TCP lâu dài; mỗi connection chứa các **channel** để publish, consume và khai báo tài nguyên. **Topology** gồm các thực thể trên broker giúp định tuyến thông điệp.
+In AMQP 0-9-1, a **connection** is typically a long-lived TCP connection; each connection holds **channels** for publishing, consuming, and declaring resources. **Topology** consists of broker entities that route messages.
 
-| Khả năng | Phục hồi cái gì? | Giới hạn |
+| Capability | What Does It Recover? | Limitations |
 |---|---|---|
-| Connection recovery | Kết nối mạng/AMQP giữa client và RabbitMQ | Không tự xử lý lỗi của lần `newConnection()` đầu tiên |
-| Channel recovery | Mở lại channel còn đủ điều kiện; phục hồi listener, `basic.qos`, publisher confirm và transaction mode | Channel đã đóng trước đó hoặc đóng bởi lỗi channel không được tự khôi phục |
-| Topology recovery | Exchange, queue, binding, consumer đã được theo dõi qua connection | Dựa vào cache phía client; không thể suy đoán mọi thay đổi ngoài connection |
+| Connection recovery | Network/AMQP connection between client and RabbitMQ | Does not handle failures on the initial `newConnection()` call |
+| Channel recovery | Reopens eligible channels; restores listeners, `basic.qos`, publisher confirm, and transaction mode | Previously closed channels or channels closed due to channel errors are not recovered |
+| Topology recovery | Exchanges, queues, bindings, and consumers tracked on that connection | Relies on client-side cache; cannot infer changes made outside the connection |
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng đang hoạt động"] --> B{"Mất kết nối đột ngột?"}
-    B -->|Không| A
-    B -->|Có| C["Phát hiện I/O lỗi, socket timeout hoặc heartbeat"]
-    C --> D["Đợi recovery interval"]
-    D --> E{"Kết nối tới broker thành công?"}
-    E -->|Không| D
-    E -->|Có| F["Khôi phục channel, listener, QoS, confirms, transactions"]
-    F --> G["Khai báo exchange, queue"]
-    G --> H["Khôi phục binding"]
-    H --> I["Đăng ký lại consumer"]
-    I --> J["Ứng dụng hoạt động trở lại"]
+    A["Application is running"] --> B{"Sudden disconnect?"}
+    B -->|No| A
+    B -->|Yes| C["Detect I/O error, socket timeout, or missed heartbeat"]
+    C --> D["Wait recovery interval"]
+    D --> E{"Broker connection succeeded?"}
+    E -->|No| D
+    E -->|Yes| F["Restore channels, listeners, QoS, confirms, transactions"]
+    F --> G["Declare exchanges, queues"]
+    G --> H["Restore bindings"]
+    H --> I["Re-register consumers"]
+    I --> J["Application resumes operation"]
 ```
 
-Hình trên mô tả luồng điển hình. Trong thực tế, nếu một bước khôi phục topology bị lỗi, cần quan sát log, exception handler và trạng thái từng consumer; việc TCP kết nối trở lại **chưa đủ** để kết luận mọi thao tác nghiệp vụ đã sẵn sàng.
+The diagram illustrates the typical flow. In practice, if any topology recovery step fails, inspect logs, the exception handler, and each consumer's state; TCP reconnection alone **is not enough** to conclude that all business operations are ready.
 
-### Mặc định của Java Client
+### Java Client Defaults
 
-Từ **RabbitMQ Java Client 4.0.0**, automatic connection recovery được **bật mặc định**, và topology recovery cũng được bật khi automatic recovery bật. Trong nhánh 5.x vẫn nên cấu hình tường minh để người đọc code thấy chủ đích. Khi recovery thất bại vì node chưa sẵn sàng, client mặc định thử lại theo khoảng cách **5 giây**, có thể cấu hình bằng millisecond.
+Since **RabbitMQ Java Client 4.0.0**, automatic connection recovery is **enabled by default**, and topology recovery is also enabled whenever automatic recovery is enabled. In the 5.x branch, setting them explicitly is still good practice so readers see the intent. When recovery fails because a node is not yet ready, the client retries by default every **5 seconds**, configurable in milliseconds.
 
-Các giá trị này thuộc **AMQP 0-9-1 Java Client**, không nên mặc định áp dụng cho RabbitMQ Stream Java Client hoặc cơ chế quản lý kết nối riêng của Spring AMQP.
+These values belong to the **AMQP 0-9-1 Java Client** and should not be assumed to apply directly to the RabbitMQ Stream Java Client or Spring AMQP's own connection management.
 
-## 3. Khi nào tự động khôi phục được kích hoạt?
+## 3. When Is Automatic Recovery Triggered?
 
-Connection recovery sẽ bắt đầu khi connection đang hoạt động gặp một số sự cố bất ngờ:
+Connection recovery begins when an active connection encounters certain unexpected failures:
 
-- Ngoại lệ I/O trong vòng lặp đọc/ghi của connection.
+- An I/O exception in the connection's read/write loop.
 - Socket read timeout.
-- Không nhận được heartbeat trong khoảng thời gian phát hiện lỗi.
-- Ngoại lệ bất ngờ khác ở I/O loop.
+- Missed heartbeats within the failure-detection interval.
+- Other unexpected exceptions in the I/O loop.
 
-Sau khi phát hiện lỗi, client đợi một khoảng rồi thử mở connection mới. Nếu không kết nối được, nó tiếp tục thử lại theo recovery interval. Với danh sách địa chỉ, client có thể lần lượt thử các endpoint RabbitMQ khả dụng.
+After detecting the failure, the client waits a period and attempts to open a new connection. If unsuccessful, it continues retrying at the recovery interval. When given a list of addresses, the client can try available RabbitMQ endpoints in turn.
 
-**Không phải lỗi nào cũng tự phục hồi:**
+**Not every error recovers automatically:**
 
-| Tình huống | Automatic recovery? | Cách xử lý |
+| Scenario | Automatic Recovery? | How to Handle |
 |---|---|---|
-| Mạng đứt sau khi `newConnection()` đã thành công | Có, trong phạm vi các lỗi được hỗ trợ | Theo dõi recovery và trạng thái ứng dụng |
-| RabbitMQ restart làm mất kết nối đang hoạt động | Thông thường có, khi client phát hiện lỗi kết nối | Đợi broker trở lại; kiểm tra topology/consumer |
-| Lần đầu gọi `factory.newConnection()` bị `ConnectException` | **Không** | Ứng dụng phải tự retry có backoff khi khởi động |
-| Ứng dụng chủ động `connection.close()` | **Không** | Đây là kết thúc có chủ đích |
-| Ứng dụng chủ động `channel.close()` | **Không** cho channel đó | Tạo channel khác nếu muốn dùng tiếp |
-| `PRECONDITION_FAILED` khi queue đã tồn tại với arguments khác | **Không** | Sửa khai báo/protocol; channel bị đóng |
-| Consumer bị broker hủy do queue bị xóa | Không nên coi là lỗi kết nối có thể tự sửa | Dùng `CancelCallback` và khôi phục theo nguyên nhân |
+| Network drops after `newConnection()` succeeded | Yes, for supported errors | Monitor recovery and application state |
+| RabbitMQ restart drops an active connection | Usually yes, once client detects connection loss | Wait for broker return; verify topology/consumers |
+| Initial `factory.newConnection()` throws `ConnectException` | **No** | Application must implement startup retries with backoff |
+| Application explicitly calls `connection.close()` | **No** | This is an intentional shutdown |
+| Application explicitly calls `channel.close()` | **No** for that channel | Create another channel if you want to continue using one |
+| `PRECONDITION_FAILED` when queue exists with different arguments | **No** | Fix declaration/protocol mismatch; channel is closed |
+| Consumer cancelled by broker because queue was deleted | Do not treat as a self-healing network error | Use `CancelCallback` and recover based on the root cause |
 
-**Ví dụ lỗi semantics:** Nếu `queueDeclare` yêu cầu queue cùng tên với một queue đã tồn tại nhưng khác loại/durable/arguments, RabbitMQ trả lỗi ở mức channel. Kết nối TCP vẫn có thể khỏe; recovery connection sẽ không tự kích hoạt để sửa cấu hình sai.
+**Semantic error example:** If `queueDeclare` requests a queue with the same name as an existing queue but different type/durable/arguments, RabbitMQ returns a channel-level error. The TCP connection may remain healthy; connection recovery will not trigger to fix an invalid configuration.
 
-## 4. Trình tự thực tế: connection trước, topology sau
+## 4. Actual Sequence: Connection First, Topology Second
 
-RabbitMQ Java Client lưu đối tượng `Connection` và `Channel` dạng proxy phục hồi được khi bật automatic recovery. Sau một lần đứt mạng, ứng dụng thường tiếp tục sử dụng **cùng tham chiếu Java** dù connection và channel vật lý đã được tạo lại phía sau.
+When automatic recovery is enabled, the RabbitMQ Java Client stores `Connection` and `Channel` as recoverable proxy objects. After a network outage, the application usually continues using **the same Java references** even though the underlying physical connection and channels were recreated behind the scenes.
 
-Quy trình thực hiện điển hình:
+Typical execution sequence:
 
-1. **Reconnect:** thiết lập lại TCP/AMQP với broker khả dụng.
-2. **Khôi phục connection listeners:** các listener liên quan connection được gắn lại.
-3. **Reopen channel:** mở lại những channel còn hợp lệ để phục hồi.
-4. **Khôi phục channel listeners và settings:** như `basic.qos`, publisher confirm mode (`confirmSelect`) và transaction mode nếu đã bật.
-5. **Re-declare exchange:** tạo lại các exchange ứng dụng đã khai báo và đang được theo dõi (không khai báo lại exchange mặc định/predefined).
-6. **Re-declare queue:** khôi phục những queue được theo dõi.
-7. **Recover bindings:** khôi phục liên kết queue–exchange và exchange–exchange.
-8. **Recover consumers:** đăng ký lại các subscription đã được theo dõi để nhận message.
+1. **Reconnect:** re-establish TCP/AMQP with an available broker.
+2. **Restore connection listeners:** connection-related listeners are reattached.
+3. **Reopen channels:** reopen channels eligible for recovery.
+4. **Restore channel listeners and settings:** such as `basic.qos`, publisher confirm mode (`confirmSelect`), and transaction mode if enabled.
+5. **Re-declare exchanges:** recreate application-declared, tracked exchanges (does not redeclare built-in/predefined exchanges).
+6. **Re-declare queues:** restore tracked queues.
+7. **Recover bindings:** restore queue–exchange and exchange–exchange bindings.
+8. **Recover consumers:** re-register tracked subscriptions to receive messages.
 
-**Điểm quan trọng:** topology recovery dựa trên **cache riêng cho từng connection** về những khai báo/đăng ký quan sát được qua connection đó. Nó không tự khám phá toàn bộ vhost rồi tạo lại mọi tài nguyên.
+**Key point:** topology recovery relies on a **per-connection cache** of declarations and subscriptions observed on that connection. It does not automatically scan the entire vhost to recreate every resource.
 
-Ví dụ:
+Example:
 
 ```text
 Connection A:
@@ -105,29 +105,29 @@ Connection A:
   channel A1: queueBind("orders.created", "orders.events", "created")
   channel A1: basicConsume("orders.created", ...)
 
-Khi A bị đứt mạng:
-  A reconnect -> channel A1 mở lại
-  -> exchange/queue/binding được recover
-  -> consumer được recover
+When A loses network:
+  A reconnects -> channel A1 reopens
+  -> exchange/queue/binding are recovered
+  -> consumer is recovered
 
 Connection B:
   queueDelete("orders.created")
 
-Thay đổi do B thực hiện không nhất thiết được cache recovery của A
-quan sát chính xác.
+Changes made by B are not necessarily accurately observed
+by A's recovery cache.
 ```
 
-Topology có thể được khai báo từ một thành phần khác như Terraform hoặc RabbitMQ definitions, rồi ứng dụng chỉ consume. Khi đó ứng dụng cần biết phần nào do chính nó quản lý và kiểm tra sự tồn tại của tài nguyên cần thiết; **không nên phụ thuộc vào cache để tái tạo những thứ chưa từng được khai báo trên connection của nó**.
+Topology might also be declared by another component such as Terraform or RabbitMQ definitions, while the application only consumes. In that case, the application must know what it owns and verify the existence of needed resources; **do not rely on the cache to recreate entities never declared on its own connection**.
 
-### Vì sao nên giữ channel dùng để khai báo topology?
+### Why Should You Keep Topology-Declaring Channels Open?
 
-Theo tài liệu Java Client, những **channel đã đóng** sẽ không được khôi phục. Nếu ứng dụng tạo một channel, khai báo queue/exchange/binding rồi đóng ngay, không nên trông đợi client sẽ dùng channel đã đóng đó để phục hồi những khai báo về sau. Với topology recovery tự động, nên giữ channel chịu trách nhiệm khai báo trong vòng đời connection của ứng dụng hoặc quản lý topology bằng một quy trình riêng nhất quán.
+According to the Java Client documentation, **closed channels** are not recovered. If an application opens a channel, declares queues/exchanges/bindings, and immediately closes it, you should not expect the client to use that closed channel to recover those declarations later. With automatic topology recovery, keep topology-declaring channels open for the lifetime of the application connection, or manage topology via a consistent external process.
 
-Không nhất thiết mọi thao tác publish và consume phải chạy cùng một channel. Thông thường nên tách channel producer và consumer, nhưng tránh đóng channel quản lý topology trước khi các subscription và cấu hình cần thiết được theo dõi.
+Publishing and consuming do not have to share one channel. Usually it is better to separate producer and consumer channels, while avoiding closing the topology-managing channel before required subscriptions and configurations are tracked.
 
-## 5. Ví dụ cấu hình Java Client và theo dõi recovery
+## 5. Java Client Configuration Example and Recovery Monitoring
 
-Ví dụ bên dưới dùng Java 17+, RabbitMQ Java Client 5.x. Để luyện tập, thêm dependency Maven:
+The examples below use Java 17+ and RabbitMQ Java Client 5.x. To practice, add the Maven dependency:
 
 ```xml
 <dependency>
@@ -137,7 +137,7 @@ Ví dụ bên dưới dùng Java 17+, RabbitMQ Java Client 5.x. Để luyện t�
 </dependency>
 ```
 
-Khi tạo `ConnectionFactory`, cấu hình recovery **trước** khi gọi `newConnection()`:
+When creating `ConnectionFactory`, configure recovery **before** calling `newConnection()`:
 
 ```java
 ConnectionFactory factory = new ConnectionFactory();
@@ -152,11 +152,11 @@ factory.setNetworkRecoveryInterval(5_000); // milliseconds
 factory.setRequestedHeartbeat(30);         // seconds
 ```
 
-`setRequestedHeartbeat(30)` yêu cầu client và broker đàm phán heartbeat 30 giây; giá trị thực tế là kết quả thương lượng khi kết nối. Heartbeat là một trong các cách **phát hiện** connection hỏng, trong khi `setNetworkRecoveryInterval(5_000)` là khoảng đợi giữa các lần **thử khôi phục**. Đây là hai cấu hình khác nhau.
+`setRequestedHeartbeat(30)` asks client and broker to negotiate a 30-second heartbeat; the actual value is the result negotiated at connection time. Heartbeats are one way to **detect** a broken connection, whereas `setNetworkRecoveryInterval(5_000)` is the wait interval between **recovery attempts**. These are two different settings.
 
-### Chương trình consumer có topology recovery
+### Consumer Program with Topology Recovery
 
-Tạo file `RecoveryConsumerDemo.java`. Chương trình chủ động khai báo một direct exchange, queue làm việc và binding, sau đó đăng ký consumer bằng manual ACK. Nó cũng gắn listener để quan sát khi connection và channel phục hồi.
+Create `RecoveryConsumerDemo.java`. The program declares a direct exchange, work queue, and binding, then registers a consumer with manual ACK. It also attaches listeners to observe when the connection and channel recover.
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -225,8 +225,8 @@ public class RecoveryConsumerDemo {
                         consumerTag, tag,
                         delivery.getEnvelope().isRedeliver(), body);
 
-                // Trong production: xác thực và ghi nghiệp vụ theo cách idempotent.
-                // ACK sau khi xử lý hoàn tất.
+                // In production: validate and persist business updates idempotently.
+                // ACK after processing completes.
                 channel.basicAck(tag, false);
             };
 
@@ -245,20 +245,20 @@ public class RecoveryConsumerDemo {
 }
 ```
 
-**Ý nghĩa của ví dụ:**
+**Meaning of the example:**
 
-- `((Recoverable) connection).addRecoveryListener(...)` quan sát quá trình phục hồi ở connection; `Recoverable` cũng có trên channel trong chế độ recovery.
-- `RecoveryListener.handleRecoveryStarted(...)` phát tín hiệu bắt đầu; `handleRecovery(...)` phát tín hiệu hoàn thành recovery của đối tượng tương ứng.
-- `ShutdownListener` giúp nhìn thấy sự kiện connection mất, nhưng bản thân listener **không mở lại connection**.
-- `exchangeDeclare`, `queueDeclare`, `queueBind` và `basicConsume` đều được theo dõi để topology recovery có thể tạo lại chúng khi cần.
-- `basicQos(10)`, consumer và confirm mode nếu được bật trên channel thích hợp sẽ được khôi phục theo cơ chế của thư viện.
-- Ứng dụng không cần gọi lại `basicConsume` ở trong `handleRecovery(...)` khi automatic topology recovery đang bật.
+- `((Recoverable) connection).addRecoveryListener(...)` observes connection recovery; `Recoverable` is also available on channels in recovery mode.
+- `RecoveryListener.handleRecoveryStarted(...)` signals start; `handleRecovery(...)` signals recovery completion for the corresponding object.
+- `ShutdownListener` reveals connection-loss events, though the listener itself **does not reopen the connection**.
+- `exchangeDeclare`, `queueDeclare`, `queueBind`, and `basicConsume` are all tracked so topology recovery can recreate them when needed.
+- `basicQos(10)`, consumers, and confirm mode (when enabled on an appropriate channel) are restored by the library's recovery mechanism.
+- The application does not need to call `basicConsume` again inside `handleRecovery(...)` when automatic topology recovery is enabled.
 
-**Giới hạn:** Ví dụ dùng `System.in.read()` để giữ chương trình sống khi chạy bằng terminal tương tác. Nếu chạy trong môi trường không có stdin (service, container chạy nền), nên thay bằng cơ chế lifecycle của ứng dụng. Khi connection vừa hỏng, `basicAck` có thể thất bại; callback exception cần được giám sát và các message chưa được broker xác nhận ACK có thể được giao lại. Hãy dùng idempotency trong xử lý thực tế.
+**Limitations:** The example uses `System.in.read()` to keep the program alive in an interactive terminal. In non-interactive environments (services, background containers), replace this with proper application lifecycle management. When a connection drops mid-flight, `basicAck` may fail; callback exceptions must be monitored and messages not confirmed as ACKed by the broker may be redelivered. Use idempotency in real processing.
 
-## 6. Producer dùng publisher confirm: recovery chưa bảo vệ message
+## 6. Producer with Publisher Confirms: Recovery Does Not Protect Messages
 
-Để gửi thử message đến consumer trên, dùng một chương trình producer độc lập:
+To send test messages to the consumer above, use an independent producer program:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -290,70 +290,70 @@ public class RecoveryPublishDemo {
 }
 ```
 
-Chạy sender sau khi consumer đã tạo topology. Đây là demo đơn giản để thấy publisher confirm; production còn cần xử lý `mandatory return`/unroutable message, broker NACK và thông điệp chưa được confirm khi đứt mạng.
+Run the sender after the consumer has created the topology. This is a simple demo showing publisher confirms; production also needs handling for `mandatory return`/unroutable messages, broker NACKs, and unconfirmed messages during network outages.
 
-Khi kết nối đứt, có ba trường hợp:
+When a connection drops, three cases arise:
 
-| Thời điểm publish | Trạng thái có thể gặp | Ứng dụng cần làm |
+| Publish Timing | Possible State | What the Application Must Do |
 |---|---|---|
-| Trước khi client phát hiện mất mạng | Lệnh publish có thể đã ghi vào socket nhưng broker có thể chưa nhận | Theo dõi publisher confirm; chưa confirm thì kết quả **không chắc chắn** |
-| Trong lúc recovery | Thao tác publish có thể ném exception | Đưa message vào hàng đợi/outbox do ứng dụng quản lý, gửi lại khi sẵn sàng |
-| Sau khi recovery hoàn tất | Có thể publish tiếp trên channel đã được phục hồi | Xác minh confirm mode còn hiệu lực; tiếp tục quản lý unconfirmed publishes |
+| Before client detects network loss | Publish command may have written to socket, yet broker may not have received it | Track publisher confirms; without a confirm, the outcome is **uncertain** |
+| During recovery | Publish operations may throw exceptions | Keep messages in an application-managed queue/outbox and resend when ready |
+| After recovery finishes | Can continue publishing on the recovered channel | Verify confirm mode remains active; continue tracking unconfirmed publishes |
 
-**Java Client không giữ một bộ đệm đáng tin cậy để tự phát lại tất cả message đã publish thất bại.** Nếu broker đã nhận message nhưng confirm bị mất, một lần retry có thể tạo **trùng bản tin**. Đối với luồng dữ liệu quan trọng, kết hợp:
+**The Java Client does not maintain a reliable buffer to replay all failed publishes automatically.** If the broker received a message yet the confirm was lost, a retry can create a **duplicate message**. For critical data streams, combine:
 
-1. **Publisher confirms** để biết broker có xác nhận publish hay không.
-2. **Message ID/idempotency key** cố định xuyên suốt các lần retry.
-3. **Outbox hoặc hàng đợi gửi bền vững** ở phía ứng dụng nếu không thể mất message.
-4. **Consumer idempotent** để xử lý an toàn khi một message được gửi hoặc giao nhiều lần.
+1. **Publisher confirms** to know whether the broker acknowledged the publish.
+2. **Consistent message ID / idempotency key** across retries.
+3. **Outbox or durable send queue** on the application side if messages cannot be lost.
+4. **Idempotent consumers** to handle safely when a message is sent or delivered multiple times.
 
-Không nhầm publisher confirms (broker nhận publish) với consumer acknowledgements (consumer đã xử lý delivery).
+Do not confuse publisher confirms (broker received publish) with consumer acknowledgements (consumer processed delivery).
 
-## 7. Manual ACK và delivery tag sau reconnect
+## 7. Manual ACK and Delivery Tags After Reconnect
 
-Giả sử consumer nhận message M với `deliveryTag=42`, ghi database xong nhưng mất mạng trước khi broker nhận `basicAck(42, false)`. Khi connection được phục hồi, broker có thể **redeliver** M cho một consumer, vì broker chưa ghi nhận việc xử lý hoàn tất.
+Suppose a consumer receives message M with `deliveryTag=42`, writes to the database, and loses network before the broker receives `basicAck(42, false)`. Once the connection recovers, the broker can **redeliver** M to a consumer because the broker never received completion acknowledgement.
 
 ```mermaid
 sequenceDiagram
     participant C as Java Consumer
     participant B as RabbitMQ
     participant D as Database
-    B->>C: Delivery M (tag 42)
-    C->>D: Ghi trạng thái đơn hàng
-    D-->>C: Thành công
-    Note over C,B: Mất kết nối trước ACK
-    C--xB: basicAck(42) không tới broker
+    B->>C: Deliver M (tag 42)
+    C->>D: Write order state
+    D-->>C: Succeeded
+    Note over C,B: Disconnect before ACK
+    C--xB: basicAck(42) never reaches broker
     Note over C,B: Connection + topology recovery
-    B->>C: Redelivery M (tag mới)
-    C->>D: Kiểm tra idempotency key
-    D-->>C: Đã xử lý, bỏ qua side effect
-    C->>B: basicAck(tag mới)
+    B->>C: Redeliver M (new tag)
+    C->>D: Check idempotency key
+    D-->>C: Already processed, skip side effect
+    C->>B: basicAck(new tag)
 ```
 
-**Delivery tag được đánh số theo channel** và broker reset số đếm khi channel mới được mở sau reconnect. Java Client có cơ chế ánh xạ lại delivery tag để giá trị ứng dụng nhìn thấy vẫn tăng theo thời gian giữa các lần recovery. Khi application dùng `basicAck`, `basicNack` hoặc `basicReject`, thư viện dịch tag về giá trị phù hợp ở channel mới.
+**Delivery tags are scoped per channel**, and the broker resets the counter when a new channel opens after reconnect. The Java Client remaps delivery tags so values seen by the application continue increasing across recoveries. When the application calls `basicAck`, `basicNack`, or `basicReject`, the library translates the tag to the corresponding value on the new channel.
 
-Với **delivery tag cũ** trước recovery, client không gửi ACK không hợp lệ đến broker. Điều này bảo vệ channel khỏi lỗi giao thức, nhưng **không** có nghĩa delivery cũ đã được xác nhận xử lý thành công. Thiết kế phải chấp nhận khả năng message được giao lại.
+For **old delivery tags** from before recovery, the client avoids sending invalid ACKs to the broker. This protects the channel from protocol errors, but **does not** mean the old delivery was confirmed as processed. Designs must tolerate message redelivery.
 
-Ví dụ một cách chống trùng ở tầng nghiệp vụ:
+Example business-layer deduplication pattern:
 
 ```text
 BEGIN TRANSACTION
-  IF event_id chưa có trong bảng processed_event:
-      UPDATE order_state theo event_id
-      INSERT event_id vào processed_event (có UNIQUE constraint)
+  IF event_id is not yet in processed_event table:
+      UPDATE order_state for event_id
+      INSERT event_id into processed_event (with UNIQUE constraint)
   ELSE:
-      Không lặp lại side effect
+      Skip repeating side effect
 COMMIT
 basicAck(deliveryTag, false)
 ```
 
-Nếu commit thành công nhưng ACK thất bại, lần giao lại gặp event ID đã được lưu và có thể ACK mà không thực hiện nghiệp vụ lần hai. Lựa chọn database transaction, outbox và phân tách side effect phụ thuộc yêu cầu hệ thống; recovery không thay thế thiết kế này.
+If commit succeeds but ACK fails, redelivery sees the stored event ID and can ACK without executing the business logic a second time. Choosing database transactions, outboxes, and separating side effects depends on system requirements; recovery does not replace this design.
 
-## 8. Lỗi kết nối lần đầu cần tự retry
+## 8. Initial Connection Failures Require Explicit Retries
 
-Automatic recovery chỉ bảo vệ connection **sau khi đã được tạo thành công**. Nếu RabbitMQ chưa chạy lúc ứng dụng khởi động và `newConnection()` thất bại, Java Client **không** tạo ra một background recovery loop cho connection chưa tồn tại.
+Automatic recovery protects a connection **only after it has been created successfully**. If RabbitMQ is not running yet when the application starts and `newConnection()` fails, the Java Client **does not** run a background recovery loop for a connection that does not yet exist.
 
-Bạn có thể dùng retry lúc khởi động:
+You can use a startup retry loop:
 
 ```java
 import com.rabbitmq.client.Connection;
@@ -390,21 +390,21 @@ public class StartupConnectionRetry {
 
         try (Connection connection = connectWithRetry(factory)) {
             System.out.println("First connection established");
-            // Sau đây application mới tạo channel và consumer.
+            // Next, the application creates channels and consumers.
         }
     }
 }
 ```
 
-Vòng retry trên có giới hạn 8 lần để tránh startup treo vô hạn trong demo. Trong production, số lần retry, backoff, jitter và hành vi readiness/liveness cần phù hợp nền tảng triển khai. Không nên retry vô hạn lỗi xác thực hoặc quyền truy cập nếu không có cơ chế sửa cấu hình.
+The retry loop above is capped at 8 attempts to avoid hanging startup indefinitely in the demo. In production, retry counts, backoff, jitter, and readiness/liveness behavior must fit the deployment platform. Avoid retrying authentication or permission errors forever without a mechanism to fix configuration.
 
-**Điểm khác biệt rõ ràng:** sau khi `connectWithRetry()` trả về một `Connection` hợp lệ, chính automatic recovery của Java Client sẽ phụ trách các lần đứt mạng hỗ trợ sau đó.
+**Clear boundary:** once `connectWithRetry()` returns a valid `Connection`, the Java Client's automatic recovery takes over for subsequent supported network interruptions.
 
-## 9. Nhiều node RabbitMQ, topology cache và giới hạn của thư viện
+## 9. Multiple RabbitMQ Nodes, Topology Cache, and Library Limits
 
-### Sử dụng nhiều endpoint
+### Using Multiple Endpoints
 
-Khi có cụm RabbitMQ, bạn có thể chỉ định danh sách broker:
+When running a RabbitMQ cluster, you can specify a list of brokers:
 
 ```java
 import com.rabbitmq.client.Address;
@@ -424,26 +424,26 @@ Address[] nodes = {
 Connection connection = factory.newConnection(nodes);
 ```
 
-Các hostname trong ví dụ chỉ là placeholder; phải thay bằng DNS thật. Client có thể thử nhiều endpoint và thay node khi recovery. Tuy nhiên, **thay node không đồng nghĩa bảo đảm queue còn dữ liệu**: độ bền và tính sẵn sàng phụ thuộc loại queue, chính sách lưu trữ và tình trạng replication (ví dụ quorum queue). Hãy tách bài toán connection failover khỏi bài toán broker data durability.
+Hostnames in the example are placeholders; replace them with real DNS names. The client can try multiple endpoints and switch nodes during recovery. However, **switching nodes does not guarantee a queue still holds data**: durability and availability depend on queue type, storage policy, and replication status (e.g., quorum queues). Separate connection failover from broker data durability.
 
-### Cache có thể lệch khỏi topology thực tế
+### Cache Can Drift from Actual Topology
 
-| Tình huống | Hệ quả |
+| Situation | Consequence |
 |---|---|
-| Một ứng dụng khác xóa queue ở connection khác | Cache của connection hiện tại có thể không biết thao tác xóa |
-| Queue có `x-expires` tự hết hạn khi không sử dụng | Broker xóa nhưng cache không nhất thiết nhận được đầy đủ sự kiện |
-| Exchange/queue có `auto-delete` hoặc `exclusive` | Thời điểm broker dọn tài nguyên có thể va chạm với lúc recover |
-| Connection không từng khai báo exchange/queue | Topology recovery của connection đó không nhất thiết biết để tạo lại |
-| Ứng dụng cố đăng ký lại consumer khi auto topology recovery đang xử lý | Có thể tạo đăng ký trùng và lỗi consumer tag |
-| Mở channel chỉ để khai báo topology rồi chủ động đóng channel | Channel đóng không được recover; topology gắn với channel đó không nên được giả định sẽ phục hồi |
+| Another application deletes a queue on a different connection | The current connection's cache may be unaware of the deletion |
+| A queue with `x-expires` expires when unused | Broker removes it, yet cache does not necessarily receive full notification |
+| Exchange/queue is `auto-delete` or `exclusive` | Broker cleanup timing can race with recovery |
+| Connection never declared the exchange/queue | Topology recovery on that connection does not necessarily know to recreate it |
+| Application re-registers consumers while auto topology recovery runs | Can create duplicate registrations and consumer tag errors |
+| Opening a channel solely to declare topology and explicitly closing it | Closed channels are not recovered; topology tied to that channel should not be assumed recoverable |
 
-Đặc biệt với những queue có vòng đời động, cần quản lý chính xác lệnh `queueDelete`, `exchangeDelete`, `queueUnbind` và `exchangeUnbind` để cache không giữ mô tả lỗi thời. Các thay đổi thực hiện ở connection khác có thể không phản ánh trong cache của connection hiện tại.
+Especially for queues with dynamic lifecycles, carefully manage `queueDelete`, `exchangeDelete`, `queueUnbind`, and `exchangeUnbind` so the cache does not retain stale definitions. Changes performed on other connections may not appear in the current connection's cache.
 
-### Tránh tự phục hồi consumer hai lần
+### Avoid Recovering Consumers Twice
 
-Khi topology recovery được bật, client **tự đăng ký lại consumer** đã theo dõi. Không thêm mã tự gọi `basicConsume()` bên trong `RecoveryListener.handleRecovery(...)` nếu chưa có lý do và kiểm soát trùng đăng ký. Đăng ký trùng consumer tag trên connection có thể gây protocol error, làm connection đóng và rơi vào vòng recovery lặp.
+When topology recovery is enabled, the client **automatically re-registers** tracked consumers. Do not add code calling `basicConsume()` inside `RecoveryListener.handleRecovery(...)` without explicit reason and duplicate protection. Registering duplicate consumer tags on a connection can cause protocol errors, closing the connection and triggering a recovery loop.
 
-Nếu ứng dụng muốn **tự quản lý topology** bằng cơ chế riêng, có thể cấu hình:
+If an application wants to **manage topology manually** with its own mechanism, it can configure:
 
 ```java
 ConnectionFactory factory = new ConnectionFactory();
@@ -451,17 +451,17 @@ factory.setAutomaticRecoveryEnabled(true);
 factory.setTopologyRecoveryEnabled(false);
 ```
 
-Trong trường hợp này, sau khi connection và channel được phục hồi, **ứng dụng chịu trách nhiệm** kiểm tra/khôi phục exchange, queue, binding và đăng ký consumer theo kế hoạch riêng. Chỉ tắt topology recovery khi đã thiết kế và kiểm thử đầy đủ luồng tự quản lý này.
+In this mode, after connection and channels recover, **the application is responsible** for checking/restoring exchanges, queues, bindings, and consumers per its own plan. Only disable topology recovery once you have designed and thoroughly tested this manual flow.
 
-### Spring AMQP và vòng đời listener
+### Spring AMQP and Listener Lifecycle
 
-Spring AMQP/Spring Boot thường có connection factory, listener container và cơ chế tự khôi phục consumer riêng. Khi sử dụng `@RabbitListener`, ứng dụng nên theo hướng dẫn lifecycle của Spring AMQP; không tự gắn một vòng recovery Java Client độc lập rồi gọi lại listener thủ công. Nội dung bài này tập trung vào **Java Client trực tiếp**, nơi bạn quản lý `ConnectionFactory`, `Connection` và `Channel`.
+Spring AMQP/Spring Boot typically provides its own connection factory, listener containers, and consumer recovery mechanisms. When using `@RabbitListener`, follow Spring AMQP's lifecycle guidance; do not attach a separate Java Client recovery loop and manually re-invoke listeners. This lesson focuses on the **direct Java Client**, where you manage `ConnectionFactory`, `Connection`, and `Channel`.
 
-## 10. Thực hành: restart broker và quan sát khôi phục
+## 10. Hands-On Lab: Restart Broker and Observe Recovery
 
-Thí nghiệm dùng RabbitMQ cục bộ trong Docker; cần cài Java/Maven và quyền chạy container.
+This experiment uses a local RabbitMQ container in Docker; requires Java/Maven and container permissions.
 
-**Bước 1 — Khởi động broker** (không dùng `--rm` để có thể dừng rồi chạy lại cùng container):
+**Step 1 — Start the broker** (omit `--rm` so you can stop and restart the same container):
 
 ```bash
 docker run -d --name rabbitmq-recovery-lab \
@@ -469,87 +469,87 @@ docker run -d --name rabbitmq-recovery-lab \
   rabbitmq:4-management
 ```
 
-**Bước 2 — Chạy Java consumer** `RecoveryConsumerDemo` từ mục 5. Quan sát dòng `Subscribed: ...`. Mở Management tại `http://localhost:15672` để thấy exchange `demo.recovery.events`, queue `demo.recovery.orders`, binding `orders.created` và consumer đã đăng ký.
+**Step 2 — Run the Java consumer** `RecoveryConsumerDemo` from section 5. Observe the `Subscribed: ...` line. Open Management at `http://localhost:15672` to verify exchange `demo.recovery.events`, queue `demo.recovery.orders`, binding `orders.created`, and the registered consumer.
 
-**Bước 3 — Publish message đầu tiên** bằng `RecoveryPublishDemo` từ mục 6. Consumer sẽ in message và ACK; chưa cần khởi động lại chính ứng dụng.
+**Step 3 — Publish the first message** using `RecoveryPublishDemo` from section 6. The consumer prints the message and ACKs it; do not restart the Java application itself.
 
-**Bước 4 — Giả lập broker gián đoạn:**
+**Step 4 — Simulate broker interruption:**
 
 ```bash
 docker stop rabbitmq-recovery-lab
 ```
 
-Quan sát `ShutdownListener` và `RecoveryListener.handleRecoveryStarted` trong log. Sau khi client phát hiện connection hỏng, nó sẽ bắt đầu thử reconnect. Thời điểm thấy log tùy heartbeat, socket timeout và timing mạng; không nhất thiết chính xác 5 giây từ lúc ra lệnh stop.
+Observe `ShutdownListener` and `RecoveryListener.handleRecoveryStarted` in the logs. Once the client detects the broken connection, it begins attempting to reconnect. Exact log timing depends on heartbeat, socket timeout, and network timing—not necessarily exactly 5 seconds from running stop.
 
-**Bước 5 — Khởi động lại đúng container:**
+**Step 5 — Restart the same container:**
 
 ```bash
 docker start rabbitmq-recovery-lab
 ```
 
-Khi broker hoạt động trở lại, client sẽ tái kết nối và phục hồi channel cùng consumer. Trong Management, kiểm tra consumer tồn tại và queue được khai báo đúng; chạy `RecoveryPublishDemo` lần nữa để xác nhận Java consumer vẫn nhận message **mà không khởi động lại JVM**.
+When the broker comes back online, the client reconnects and restores the channel and consumer. In Management, verify the consumer exists and the queue is declared properly; run `RecoveryPublishDemo` again to confirm the Java consumer still receives messages **without restarting the JVM**.
 
-**Bước 6 — Thử lỗi không được tự sửa:** trong môi trường thử nghiệm riêng, khai báo lại một queue đã tồn tại với thuộc tính không tương thích. Quan sát `PRECONDITION_FAILED` và việc channel bị đóng. Lỗi khai báo này khác hoàn toàn với mất TCP; automatic connection recovery không tự sửa nó.
+**Step 6 — Test a non-auto-recoverable error:** in an isolated test environment, redeclare an existing queue with incompatible attributes. Observe `PRECONDITION_FAILED` and the channel closing. This declaration error is completely different from TCP loss; automatic connection recovery does not fix it.
 
-**Bước 7 — Kiểm tra xử lý lặp:** tạo một handler ghi message ID vào database hoặc tập dữ liệu thử nghiệm. Cho handler chậm trước ACK, tắt broker trong khi xử lý, rồi khôi phục. Quan sát redelivery và xác nhận handler tránh thực hiện side effect lặp. Hãy dùng môi trường thử nghiệm, không thao tác với queue nghiệp vụ thật.
+**Step 7 — Test duplicate processing:** create a handler that records message IDs in a database or test dataset. Slow down the handler before ACK, stop the broker mid-processing, then recover. Observe redelivery and verify the handler avoids repeating side effects. Use a test environment only; never touch live business queues.
 
-> Nếu đang sử dụng container RabbitMQ khác trên cổng 5672 hoặc 15672, hãy dùng broker đó hoặc đổi port mapping và điều chỉnh cấu hình client tương ứng. Với các bước cần restart node, chỉ thao tác trên môi trường demo.
+> If another RabbitMQ container is already running on port 5672 or 15672, use that broker or adjust port mappings and client settings accordingly. Only perform node restarts on demo environments.
 
-## 11. Quan sát và vận hành
+## 11. Observability and Operations
 
-Khả năng tự phục hồi chỉ hữu ích khi có chỉ báo cho biết ứng dụng đã thực sự sẵn sàng xử lý. Nên theo dõi:
+Automatic recovery is only useful when accompanied by indicators confirming the application is genuinely ready to process. Monitor:
 
-- **Connection state:** số connection mở, thời điểm mất và khôi phục, tổng số lần recovery, thời gian hồi phục.
-- **Channel state:** channel đóng bởi lỗi protocol, prefetch/confirm mode được khôi phục, exception handler.
-- **Consumer state:** số consumer kỳ vọng trên queue, tốc độ delivery/ACK, số `Ready`, `Unacked`, số message redelivered.
-- **Publisher state:** số message đã publish, confirm/NACK, số unconfirmed tại thời điểm mất mạng, số message chờ gửi lại trong outbox.
-- **Broker state:** memory/disk alarm, connection blocked, tình trạng quorum queue, node up/down và mạng giữa các node.
-- **Business state:** tỷ lệ xử lý trùng, tuổi message lớn nhất, SLA xử lý, số đơn hàng chưa hoàn tất.
+- **Connection state:** open connections, disconnect and recovery timestamps, total recovery count, recovery duration.
+- **Channel state:** channels closed due to protocol errors, restored prefetch/confirm modes, exception handlers.
+- **Consumer state:** expected consumer count per queue, delivery/ACK rate, `Ready`, `Unacked`, redelivered message count.
+- **Publisher state:** published messages, confirms/NACKs, unconfirmed count at disconnect, outbox backlog waiting to resend.
+- **Broker state:** memory/disk alarms, blocked connections, quorum queue health, node up/down status, inter-node networking.
+- **Business state:** duplicate processing rate, oldest message age, processing SLA, incomplete orders.
 
-Có thể dùng `RecoveryListener` để ghi metric và sự kiện lifecycle. Tránh dùng chỉ một biến `connection.isOpen()` để quyết định readiness: một connection đang mở không chắc consumer đã được tái đăng ký thành công hoặc queue cần thiết đã có.
+You can use `RecoveryListener` to emit metrics and lifecycle events. Avoid relying on a single `connection.isOpen()` check to determine readiness: an open connection does not guarantee consumers have re-registered successfully or required queues exist.
 
-Nếu tùy chỉnh exception handler bằng `ConnectionFactory#setExceptionHandler(...)`, bảo đảm exception trong callback/recovery được đưa tới log và metric. Exception handler giúp quan sát; tự nó không làm các lỗi nghiệp vụ trở nên an toàn.
+If customizing the exception handler via `ConnectionFactory#setExceptionHandler(...)`, ensure exceptions inside callbacks/recovery reach logs and metrics. An exception handler aids observability; by itself, it does not make business errors safe.
 
-## 12. Các lỗi thường gặp và nguyên nhân
+## 12. Common Errors and Causes
 
-| Hiện tượng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 |---|---|---|
-| Khởi động ứng dụng khi broker tắt làm chương trình lỗi ngay | `newConnection()` ban đầu thất bại; recovery chưa có đối tượng để phục hồi | Viết startup retry có backoff và giới hạn |
-| Đã bật recovery nhưng consumer không hoạt động lại | Topology recovery bị tắt, consumer không được cache, hoặc khôi phục topology thất bại | Kiểm tra `setTopologyRecoveryEnabled`, log recovery, consumer count |
-| Channel đóng vì `PRECONDITION_FAILED` và không hồi phục | Lỗi khai báo/protocol ở mức channel | Sửa loại queue, durable, arguments, quyền vhost; tạo channel mới |
-| Log liên tục cho thấy kết nối rồi đóng lại | App tự đăng ký thêm consumer trùng; token/quyền hoặc topology không tương thích | Bỏ tự subscribe trong recovery listener; kiểm tra consumer tag và broker log |
-| Producer làm mất message trong thời gian mất mạng | Không có outbox/buffer và publisher confirm | Dùng publisher confirm + outbox + retry có kiểm soát |
-| Sau restart, một số message được xử lý hai lần | ACK chưa tới broker; message redelivered | Thiết kế idempotent consumer và lưu trạng thái nghiệp vụ |
-| Queue được khai báo lại ngoài mong muốn | Topology cache lỗi thời do TTL/auto-delete hoặc thao tác trên connection khác | Quản lý lifecycle/các lệnh delete, hoặc tự quản lý topology |
-| Connection quay lại nhưng queue dữ liệu không có | Recovery kết nối thành công nhưng broker data/topology khác so với trước | Kiểm tra durable queue, replica, node và vhost |
-| Recovery thử quá dồn dập | `setNetworkRecoveryInterval` đặt quá thấp hoặc nhiều instance cùng reconnect | Dùng interval/backoff hợp lý, giám sát reconnect storm |
-| Không có log recovery khi ứng dụng gọi `connection.close()` | Đóng chủ động không kích hoạt recovery | Đây là hành vi đúng; tạo connection mới khi cần |
-| Channel khai báo topology đã được đóng trước sự cố | Closed channel không được phục hồi | Giữ channel quản lý topology còn hoạt động hoặc dùng quản lý topology tập trung |
+| Starting app while broker is down causes immediate crash | Initial `newConnection()` failed; recovery has no object to recover yet | Implement bounded startup retries with backoff |
+| Recovery enabled yet consumer stops receiving | Topology recovery disabled, consumer uncached, or topology recovery failed | Check `setTopologyRecoveryEnabled`, recovery logs, consumer count |
+| Channel closes with `PRECONDITION_FAILED` and never recovers | Channel-level declaration/protocol error | Fix queue type, durable, arguments, vhost permissions; open a new channel |
+| Logs repeatedly show connect then close | App manually re-subscribes duplicate consumers; incompatible token/permissions or topology | Remove manual subscribe from recovery listener; check consumer tags and broker logs |
+| Producer loses messages during outage | Missing outbox/buffer and publisher confirms | Use publisher confirms + outbox + controlled retries |
+| After restart, some messages processed twice | ACK did not reach broker; message redelivered | Design idempotent consumers and persist business state |
+| Queue unexpectedly redeclared | Stale topology cache from TTL/auto-delete or actions on another connection | Manage lifecycle/delete calls, or manage topology explicitly |
+| Connection returns yet queue data is gone | Connection recovered, but broker data/topology differs from before | Check durable queues, replicas, nodes, and vhosts |
+| Recovery retries too aggressively | `setNetworkRecoveryInterval` too low or many instances reconnecting together | Use sensible interval/backoff; monitor reconnect storms |
+| No recovery logs when app calls `connection.close()` | Intentional close does not trigger recovery | Expected behavior; open a new connection when needed |
+| Topology-declaring channel was closed before incident | Closed channels are not recovered | Keep topology-managing channel open or centralize topology management |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Khi `ConnectionFactory#setAutomaticRecoveryEnabled(true)` và `setTopologyRecoveryEnabled(true)`, thứ tự khôi phục connection, channel, exchange, queue, binding và consumer là gì?
-2. Vì sao `newConnection()` lần đầu bị lỗi không được automatic recovery xử lý?
-3. Việc đổi `setNetworkRecoveryInterval(5_000)` thành `10_000` ảnh hưởng đến bước nào? Nó có làm heartbeat tăng tương ứng không?
-4. Tại sao consumer có thể xử lý lại một message dù connection đã phục hồi thành công?
-5. Vì sao không nên gọi lại `basicConsume()` trong `handleRecovery()` khi topology recovery đang bật?
-6. Vì sao `PRECONDITION_FAILED` thường không kích hoạt connection recovery?
-7. Trong hai connection khác nhau, A khai báo queue còn B xóa queue. Topology cache phía A có chắc biết việc xóa này không?
-8. Nếu producer gửi thành công đến socket nhưng mất connection trước publisher confirm, ứng dụng có thể khẳng định broker đã nhận message không?
+1. With `ConnectionFactory#setAutomaticRecoveryEnabled(true)` and `setTopologyRecoveryEnabled(true)`, what is the recovery order for connections, channels, exchanges, queues, bindings, and consumers?
+2. Why are initial `newConnection()` failures not handled by automatic recovery?
+3. What step does changing `setNetworkRecoveryInterval(5_000)` to `10_000` affect? Does it increase heartbeat accordingly?
+4. Why might a consumer reprocess a message even though the connection recovered successfully?
+5. Why should you avoid calling `basicConsume()` inside `handleRecovery()` when topology recovery is enabled?
+6. Why does `PRECONDITION_FAILED` usually not trigger connection recovery?
+7. With two separate connections, A declares a queue and B deletes it. Is A's topology cache guaranteed to know about the deletion?
+8. If a producer writes successfully to the socket yet loses connection before publisher confirm, can the application be sure the broker received the message?
 
-**Gợi ý đáp án:** (1) reconnect → phục hồi channel/settings → exchange → queue → binding → consumer; (2) chưa có connection hợp lệ để recover; (3) đổi khoảng thử kết nối lại, không trực tiếp đổi heartbeat; (4) ACK chưa được broker nhận; (5) dễ đăng ký trùng và tạo protocol error; (6) đây là lỗi semantics ở channel; (7) không; (8) không thể biết chắc nếu không có xác nhận hoặc cơ chế đối soát phù hợp.
+**Answer hints:** (1) reconnect → restore channels/settings → exchanges → queues → bindings → consumers; (2) no valid connection exists yet to recover; (3) changes reconnection attempt interval, does not directly alter heartbeat; (4) ACK never reached broker; (5) risks duplicate subscriptions and protocol errors; (6) it is a channel-level semantic error; (7) no; (8) cannot be sure without confirmation or an appropriate reconciliation mechanism.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Automatic recovery của RabbitMQ Java Client phục hồi phần kết nối mạng, channel và — khi bật topology recovery — các khai báo/consumer mà client theo dõi. Đây là cơ chế giúp ứng dụng Java chịu đựng những gián đoạn kết nối thông thường mà không cần khởi tạo lại toàn bộ vòng đời thủ công.
+Automatic recovery in the RabbitMQ Java Client restores network connections, channels, and—with topology recovery enabled—client-tracked declarations and consumers. It helps Java applications tolerate typical connection disruptions without manually rebuilding the entire lifecycle.
 
-Để vận hành đáng tin cậy cần ghi nhớ bốn giới hạn: **lỗi kết nối ban đầu phải tự retry; channel đóng bởi lỗi protocol không được tự sửa; publisher có thể mất thông điệp chưa confirm; consumer có thể nhận lại message chưa ACK.** Kết hợp topology recovery với publisher confirms, idempotency, quản lý vòng đời tài nguyên, quan sát recovery và kiểm thử broker restart là cách triển khai an toàn.
+To operate reliably, remember four limitations: **initial connection failures require explicit retries; protocol-closed channels do not self-heal; producers can lose unconfirmed messages; consumers can receive unacknowledged messages again.** Combining topology recovery with publisher confirms, idempotency, resource lifecycle management, recovery monitoring, and broker-restart testing ensures a safe deployment.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Java Client API Guide, Automatic Recovery From Network Failures](https://www.rabbitmq.com/client-libraries/java-api-guide#automatic-recovery-from-network-failures): trình tự khôi phục, trigger, listener và giới hạn.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): các tình huống connection failure, acknowledgements và publisher confirms.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): xác nhận publish, failure và cách thiết kế producer.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): manual ACK, redelivery và publisher confirmation semantics.
-- [RabbitMQ Java Client API — Recoverable](https://javadoc.io/doc/com.rabbitmq/amqp-client/5.27.0/com/rabbitmq/client/Recoverable.html): giao diện `addRecoveryListener`.
-- [RabbitMQ Java Client API — RecoveryListener](https://javadoc.io/doc/com.rabbitmq/amqp-client/5.27.0/com/rabbitmq/client/RecoveryListener.html): `handleRecoveryStarted` và `handleRecovery`.
+- [RabbitMQ — Java Client API Guide, Automatic Recovery From Network Failures](https://www.rabbitmq.com/client-libraries/java-api-guide#automatic-recovery-from-network-failures): recovery order, triggers, listeners, and limitations.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): connection failure scenarios, acknowledgements, and publisher confirms.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publish confirmation, failures, and producer design.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): manual ACK, redelivery, and publisher confirmation semantics.
+- [RabbitMQ Java Client API — Recoverable](https://javadoc.io/doc/com.rabbitmq/amqp-client/5.27.0/com/rabbitmq/client/Recoverable.html): `addRecoveryListener` interface.
+- [RabbitMQ Java Client API — RecoveryListener](https://javadoc.io/doc/com.rabbitmq/amqp-client/5.27.0/com/rabbitmq/client/RecoveryListener.html): `handleRecoveryStarted` and `handleRecovery`.

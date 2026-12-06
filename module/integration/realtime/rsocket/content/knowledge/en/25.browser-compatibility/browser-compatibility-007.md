@@ -1,12 +1,12 @@
-# Giới hạn môi trường WebSocket, proxy và chính sách Origin
+# WebSocket Environment Constraints, Proxies, and Origin Policies
 
-Khi đưa RSocket tới trình duyệt, WebSocket thường là transport phù hợp vì JavaScript trong browser không được mở TCP socket tùy ý. Tuy nhiên, kết nối WebSocket chịu các giới hạn của Browser WebSocket API, chính sách bảo mật của trang, cookie, reverse proxy và load balancer. Một kết nối chạy tốt trên ứng dụng Java native có thể thất bại khi chạy trong browser hoặc sau khi triển khai qua ingress.
+When bringing RSocket to the browser, WebSocket is typically the right transport because JavaScript in a browser cannot open arbitrary TCP sockets. However, WebSocket connections are subject to constraints of the Browser WebSocket API, page security policies, cookies, reverse proxies, and load balancers. A connection that runs fine in a native Java application may fail in a browser or after deployment behind an ingress.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, RSocket vẫn giữ nguyên các interaction model Request-Response, Fire-and-Forget, Request-Stream và Request-Channel khi chạy trên WebSocket. Điều cần thiết kế riêng là handshake HTTP Upgrade, xác thực và kiểm tra `Origin`, TLS, timeout của proxy, giới hạn buffer ở browser và vòng đời kết nối dài. Bài viết này giải thích các giới hạn đó và cách kiểm thử trong môi trường thật.
+In the `INTEGRATION_REALTIME_RSOCKET` module, RSocket retains all four interaction models—Request-Response, Fire-and-Forget, Request-Stream, and Request-Channel—when running over WebSocket. What must be designed specifically are the HTTP Upgrade handshake, authentication and `Origin` validation, TLS, proxy timeouts, browser buffer limits, and long-lived connection lifecycles. This article explains those constraints and how to test them in real environments.
 
-## 1. Browser kết nối RSocket qua WebSocket như thế nào?
+## 1. How Does a Browser Connect to RSocket over WebSocket?
 
-JavaScript trong trình duyệt không thể dùng API WebSocket để tạo TCP socket thô tới một host/port tùy ý. Browser cung cấp WebSocket API để mở một kết nối hai chiều qua HTTP Upgrade; sau khi handshake thành công, hai bên trao đổi WebSocket frames. RSocket JavaScript client đóng gói frame RSocket bên trong WebSocket message.
+JavaScript in a browser cannot use the WebSocket API to create raw TCP sockets to an arbitrary host/port. The browser provides the WebSocket API to open a bidirectional connection via HTTP Upgrade; once the handshake succeeds, both sides exchange WebSocket frames. The RSocket JavaScript client wraps RSocket frames inside WebSocket messages.
 
 ```text
 Browser application
@@ -15,7 +15,7 @@ Browser application
        v
 Browser WebSocket API
        |
-       | HTTP/1.1 Upgrade hoặc cơ chế WebSocket được hạ tầng hỗ trợ
+       | HTTP/1.1 Upgrade or infrastructure-supported WebSocket mechanism
        v
 Reverse proxy / ingress / load balancer
        |
@@ -23,27 +23,27 @@ Reverse proxy / ingress / load balancer
 RSocket server WebSocket endpoint
        |
        v
-RSocket protocol và Spring message handlers
+RSocket protocol and Spring message handlers
 ```
 
-Sau khi kết nối được thiết lập, route, payload, metadata, stream ID và backpressure của RSocket vẫn hoạt động theo giao thức RSocket. WebSocket chỉ là lớp vận chuyển. Ví dụ, Request-Channel vẫn có hai hướng payload; việc đổi từ TCP sang WebSocket không biến channel thành một HTTP request-response thông thường.
+Once the connection is established, RSocket routes, payloads, metadata, stream IDs, and backpressure still operate according to the RSocket protocol. WebSocket is strictly the transport layer. For example, Request-Channel still has bidirectional payload streams; switching from TCP to WebSocket does not turn a channel into an ordinary HTTP request-response.
 
-## 2. Giới hạn của Browser WebSocket API
+## 2. Limitations of the Browser WebSocket API
 
-Browser WebSocket API được thiết kế cho trang web, vì vậy một số khả năng mà client Java/native thường có không được phơi bày cho JavaScript:
+The Browser WebSocket API is designed for web pages, so several capabilities commonly available to Java/native clients are not exposed to JavaScript:
 
-- Không có API để tùy ý thêm HTTP handshake header như `Authorization` vào `new WebSocket(...)`.
-- JavaScript không thể tự chọn hoặc điều khiển TCP socket, proxy tunnel hay TLS socket ở mức thấp.
-- JavaScript không thể gửi WebSocket control frame Ping hoặc tự đọc Pong; browser quản lý các control frame này.
-- API không cung cấp backpressure nhận dữ liệu theo kiểu `Subscription.request(n)`; message event có thể tiếp tục được đưa vào hàng đợi khi ứng dụng xử lý chậm.
-- `WebSocket.send()` đưa dữ liệu vào hàng đợi gửi của browser; `bufferedAmount` cho biết số byte đang chờ gửi nhưng không phải xác nhận server đã nhận.
-- Khi handshake thất bại, JavaScript thường chỉ nhận sự kiện lỗi/đóng ở mức khái quát, không đọc được đầy đủ HTTP status và response body như một HTTP client thông thường.
+- There is no API to arbitrarily add HTTP handshake headers such as `Authorization` to `new WebSocket(...)`.
+- JavaScript cannot choose or control low-level TCP sockets, proxy tunnels, or TLS sockets directly.
+- JavaScript cannot send WebSocket Ping control frames or read Pong frames directly; the browser manages control frames itself.
+- The API does not provide receive-side backpressure like `Subscription.request(n)`; message events can keep queuing when the application processes slowly.
+- `WebSocket.send()` enqueues data into the browser's send buffer; `bufferedAmount` reports bytes waiting to be sent, not confirmation that the server received them.
+- When a handshake fails, JavaScript typically receives only a generic error/close event and cannot read full HTTP status codes and response bodies like a standard HTTP client.
 
-Vì vậy, không nên bê nguyên cấu hình client Java sang browser. Đặc biệt, cách gửi bearer token trong custom `Authorization` header không dùng được trực tiếp với Browser WebSocket API.
+Therefore, do not copy a Java client's configuration verbatim into the browser. In particular, sending a bearer token in a custom `Authorization` header cannot be used directly with the Browser WebSocket API.
 
-### 2.1. Theo dõi hàng đợi gửi ở browser
+### 2.1. Monitoring the browser send queue
 
-`bufferedAmount` giúp ứng dụng biết lượng dữ liệu đã đưa vào WebSocket nhưng chưa được browser gửi đi. Có thể đặt high-water mark và tạm dừng producer khi hàng đợi lớn:
+`bufferedAmount` lets the application know how much data has been handed to WebSocket without yet being transmitted by the browser. You can set a high-water mark and pause the producer when the queue grows large:
 
 ```javascript
 const socket = new WebSocket("wss://api.example.com/rsocket");
@@ -58,7 +58,7 @@ function canSendMore() {
 
 function publishBinaryFrame(frame) {
   if (!canSendMore()) {
-    return false; // producer cần chờ hoặc áp dụng chính sách giới hạn
+    return false; // producer should wait or apply throttling policy
   }
 
   socket.send(frame);
@@ -66,63 +66,63 @@ function publishBinaryFrame(frame) {
 }
 ```
 
-Đây là ví dụ minh họa quản lý hàng đợi ở WebSocket thuần; trong ứng dụng RSocket, RSocket JS client sẽ quản lý việc encode frame và gửi dữ liệu. Không gọi `socket.send()` trực tiếp để gửi frame tùy ý vào một kết nối đang do RSocket client sở hữu. Ứng dụng nên điều tiết producer theo API của RSocket client, theo dõi buffer nếu thư viện cho phép và đặt giới hạn cho hàng đợi nghiệp vụ.
+This example illustrates queue management on a raw WebSocket; in an RSocket application, the RSocket JS client manages frame encoding and transmission. Do not call `socket.send()` directly to inject arbitrary frames into a connection owned by the RSocket client. Applications should throttle producers via the RSocket client API, monitor buffers if the library exposes them, and bound business queues.
 
-`bufferedAmount` không phải số byte đã được server nhận hoặc xử lý. Khi socket đóng, dữ liệu trong hàng đợi có thể không được gửi; vì vậy vẫn cần idempotency và cơ chế đối soát cho command quan trọng.
+`bufferedAmount` is not the number of bytes received or processed by the server. When a socket closes, queued data may never be sent; therefore, idempotency and reconciliation mechanisms remain necessary for critical commands.
 
-### 2.2. Backpressure khi nhận dữ liệu
+### 2.2. Backpressure when receiving data
 
-Browser WebSocket API phát message event và không cung cấp demand nhận theo từng phần tử. RSocket có flow control ở tầng giao thức, nhưng lớp WebSocket/browser vẫn có thể tích lũy message trong hàng đợi nếu JavaScript xử lý chậm hoặc tab bị treo nền.
+The Browser WebSocket API emits message events and offers no per-item receive demand. RSocket has protocol-level flow control, yet the WebSocket/browser layer can still accumulate messages in queues if JavaScript processes slowly or a tab is suspended in the background.
 
-Với feed tốc độ cao, cần:
+For high-rate feeds:
 
-- Giới hạn tốc độ phát từ server và dùng `REQUEST_N` phù hợp với khả năng tiêu thụ.
-- Tránh decode hoặc render toàn bộ message ngay trên main thread nếu xử lý nặng.
-- Gom cập nhật UI theo frame animation hoặc batch nhỏ.
-- Giới hạn buffer phía ứng dụng và quy định rõ khi đầy: bỏ trạng thái cũ, giữ latest, giảm tốc độ hoặc ngắt subscription.
-- Không dùng chính sách drop cho command hoặc sự kiện cần xử lý đầy đủ.
+- Limit emission rates from the server and use `REQUEST_N` appropriate to consumption capacity.
+- Avoid decoding or rendering every message directly on the main thread when processing is heavy.
+- Coalesce UI updates per animation frame or in small batches.
+- Bound application-side buffers and define explicit overflow behavior: drop old state, keep latest, slow down, or cancel the subscription.
+- Never apply a drop policy to commands or events that must all be processed.
 
-RSocket demand giúp điều tiết số payload ở tầng protocol; nó không tự thay thế mọi giới hạn bộ nhớ của browser, JavaScript runtime hoặc thư viện WebSocket.
+RSocket demand regulates payload counts at the protocol layer; it does not automatically replace memory limits of the browser, JavaScript runtime, or WebSocket library.
 
-## 3. HTTPS page phải dùng WSS
+## 3. HTTPS Pages Must Use WSS
 
-Một trang web được tải qua HTTPS thường không được phép mở kết nối WebSocket không mã hóa `ws://` vì đây là mixed content. Khi trang chạy trên HTTPS, hãy dùng `wss://` để mã hóa WebSocket bằng TLS.
+A web page loaded over HTTPS is typically disallowed from opening an unencrypted `ws://` WebSocket connection because that constitutes mixed content. When a page runs over HTTPS, use `wss://` to encrypt the WebSocket with TLS.
 
 ```javascript
-// Trang HTTPS: dùng WSS
+// HTTPS page: use WSS
 const endpoint = "wss://api.example.com/rsocket";
 
-// Không dùng trong trang HTTPS production:
+// Do not use on production HTTPS pages:
 // const endpoint = "ws://api.example.com/rsocket";
 ```
 
-Khi triển khai WSS, cần kiểm tra:
+When deploying WSS, verify:
 
-- Chứng thư TLS còn hạn, đúng hostname và có chain được browser tin cậy.
-- Reverse proxy có cấu hình TLS/SNI đúng cho hostname công khai.
-- Browser có thể truy cập cổng công khai, thường là `443`.
-- Proxy chuyển tiếp kết nối WebSocket tới backend bằng scheme/port nội bộ phù hợp.
-- Nếu TLS kết thúc tại proxy, đoạn proxy → backend cũng cần được bảo vệ theo mô hình tin cậy của hạ tầng.
+- The TLS certificate is unexpired, matches the hostname, and has a chain trusted by browsers.
+- The reverse proxy has proper TLS/SNI configuration for the public hostname.
+- Browsers can reach the public port, typically `443`.
+- The proxy forwards the WebSocket connection to the backend over the appropriate internal scheme/port.
+- If TLS terminates at the proxy, the proxy → backend segment is also protected according to the infrastructure's trust model.
 
-Không tắt xác minh chứng thư trong production để xử lý lỗi handshake. Hãy sửa certificate, hostname, trust chain hoặc cấu hình TLS của proxy.
+Never disable certificate verification in production to work around handshake errors. Fix the certificate, hostname, trust chain, or proxy TLS configuration.
 
-## 4. Chính sách Content Security Policy
+## 4. Content Security Policy
 
-Ngay cả khi endpoint WebSocket hợp lệ và TLS đúng, Content Security Policy (CSP) của trang vẫn có thể chặn kết nối. Chỉ thị `connect-src` kiểm soát các đích mà trang được phép kết nối bằng những API như `fetch`, `XMLHttpRequest`, EventSource và WebSocket.
+Even when the WebSocket endpoint is valid and TLS is configured properly, the page's Content Security Policy (CSP) can still block the connection. The `connect-src` directive controls which destinations a page may connect to using APIs such as `fetch`, `XMLHttpRequest`, EventSource, and WebSocket.
 
-Ví dụ CSP chỉ cho phép kết nối tới API cùng miền và endpoint realtime:
+Example CSP allowing connections to the same-origin API and realtime endpoint:
 
 ```http
 Content-Security-Policy: default-src 'self'; connect-src 'self' https://api.example.com wss://api.example.com;
 ```
 
-Trong cấu hình thực tế, `connect-src` cần bao gồm đúng origin WebSocket được browser sử dụng. Không mở rộng thành wildcard nếu không có yêu cầu rõ ràng. Khi CSP chặn, browser console thường hiển thị thông báo vi phạm policy; đây là lỗi phía trang, không nhất thiết là lỗi RSocket server.
+In production configurations, `connect-src` must include the exact WebSocket origin used by the browser. Avoid broadening it to a wildcard without explicit justification. When CSP blocks a connection, the browser console typically logs a policy violation; this is a page-side policy issue, not necessarily an RSocket server error.
 
-Ngoài CSP, cần kiểm tra sandbox iframe, extension/privacy settings và chính sách mạng của doanh nghiệp. Những lớp này có thể hạn chế WebSocket ngay cả khi server đang hoạt động bình thường.
+Beyond CSP, check sandboxed iframes, browser extensions/privacy settings, and corporate network policies. These layers can restrict WebSockets even when the server is healthy.
 
-## 5. Origin là gì và vì sao server phải kiểm tra?
+## 5. What Is Origin and Why Must the Server Check It?
 
-Khi browser mở WebSocket, nó gửi header `Origin` cho biết origin của trang khởi tạo kết nối, gồm scheme, host và port khi khác mặc định. Ví dụ:
+When a browser opens a WebSocket, it sends an `Origin` header identifying the origin of the page initiating the connection—including scheme, host, and port when non-default. Example:
 
 ```http
 GET /rsocket HTTP/1.1
@@ -134,21 +134,21 @@ Sec-WebSocket-Version: 13
 Sec-WebSocket-Key: ...
 ```
 
-Origin giúp server quyết định trang nào được phép mở kết nối tới endpoint. Nếu một website độc hại khiến browser của người dùng mở WebSocket tới dịch vụ nội bộ trong khi browser tự đính kèm cookie phiên, kẻ tấn công có thể thực hiện Cross-Site WebSocket Hijacking (CSWSH) nếu server không kiểm tra Origin và xác thực phù hợp.
+Origin helps the server decide which pages are allowed to connect to the endpoint. If a malicious website tricks a user's browser into opening a WebSocket to an internal service while the browser automatically attaches session cookies, an attacker can perform Cross-Site WebSocket Hijacking (CSWSH) unless the server validates Origin and enforces proper authentication.
 
-### 5.1. Origin không phải cơ chế xác thực
+### 5.1. Origin is not an authentication mechanism
 
-`Origin` cho biết trang nào khởi tạo kết nối; nó không chứng minh người dùng là ai. Client không phải browser có thể tự tạo hoặc giả mạo header Origin. Vì vậy:
+`Origin` indicates which page initiated the connection; it does not prove who the user is. Non-browser clients can construct or spoof the Origin header. Therefore:
 
-- Dùng allowlist Origin để hạn chế website browser được phép kết nối.
-- Dùng authentication để xác định principal.
-- Dùng authorization để kiểm tra principal có quyền gọi route/tài nguyên hay không.
-- Không xem Origin hợp lệ là bằng chứng người dùng đã đăng nhập.
-- Không xem Origin bị thiếu là đáng tin cậy; định nghĩa rõ chính sách cho native client và browser client.
+- Use an Origin allowlist to restrict which browser websites may connect.
+- Use authentication to establish the principal.
+- Use authorization to check whether the principal may invoke a route/resource.
+- Do not treat a valid Origin as proof that the user is logged in.
+- Do not treat a missing Origin as trustworthy; define explicit policies for native clients versus browser clients.
 
-### 5.2. Dùng allowlist chính xác
+### 5.2. Use an exact allowlist
 
-Server nên so khớp origin theo danh sách được cấu hình, ví dụ:
+The server should match origins against an explicit configured list, such as:
 
 ```text
 https://app.example.com
@@ -156,34 +156,34 @@ https://admin.example.com
 https://staging.example.com
 ```
 
-Khi so khớp, cần xét scheme, hostname và port. `https://app.example.com` khác `http://app.example.com`, `https://app.example.com:8443` và `https://evil-example.com`. Không dùng phép so chuỗi kiểu `endsWith("example.com")` mà không kiểm tra ranh giới hostname; cách đó có thể chấp nhận nhầm `notexample.com`.
+When matching, check scheme, hostname, and port. `https://app.example.com` is distinct from `http://app.example.com`, `https://app.example.com:8443`, and `https://evil-example.com`. Never use substring checks like `endsWith("example.com")` without checking hostname boundaries; that would mistakenly accept `notexample.com`.
 
-Không phản chiếu mọi Origin nhận được thành Origin được phép. Không dùng wildcard cho endpoint xác thực bằng cookie. Với Origin `null` (có thể xuất hiện trong một số ngữ cảnh sandbox/opaque origin), mặc định nên từ chối trừ khi có trường hợp sử dụng được đánh giá và kiểm soát rõ.
+Do not echo back every incoming Origin as allowed. Do not use wildcards for cookie-authenticated endpoints. For `Origin: null` (which can occur in certain sandboxed/opaque origin contexts), reject by default unless there is an explicitly evaluated and controlled use case.
 
-### 5.3. WebSocket không dùng CORS giống fetch
+### 5.3. WebSocket does not use CORS like fetch
 
-WebSocket handshake không tuân theo quy trình CORS preflight giống `fetch()` hoặc XMLHttpRequest. Browser gửi `Origin`, nhưng việc server trả `Access-Control-Allow-Origin` không thay thế kiểm tra Origin ở endpoint WebSocket.
+The WebSocket handshake does not follow the same CORS preflight flow as `fetch()` or `XMLHttpRequest`. The browser sends `Origin`, yet returning `Access-Control-Allow-Origin` from the server does not replace Origin validation at the WebSocket endpoint.
 
-Vì vậy, chỉ cấu hình CORS cho REST API không đủ để bảo vệ WebSocket. Cần cấu hình kiểm tra Origin riêng ở WebSocket server hoặc reverse proxy trước khi chấp nhận Upgrade. Nếu dùng Spring, hãy xác minh cơ chế Origin validation của đúng WebSocket/RSocket endpoint đang chạy; không giả định CORS filter HTTP thông thường sẽ tự bảo vệ mọi đường WebSocket.
+Therefore, configuring CORS for REST APIs alone is insufficient to protect WebSockets. Configure dedicated Origin validation on the WebSocket server or reverse proxy before accepting Upgrade. If using Spring, verify the Origin validation mechanism of the specific WebSocket/RSocket endpoint running; do not assume a standard HTTP CORS filter automatically protects every WebSocket path.
 
-## 6. Xác thực khi browser không gửi được custom Authorization header
+## 6. Authenticating When the Browser Cannot Send Custom Authorization Headers
 
-Browser WebSocket API không cho ứng dụng JavaScript thêm tùy ý header `Authorization` vào handshake. Có một số lựa chọn phổ biến; mỗi lựa chọn có ràng buộc riêng.
+The Browser WebSocket API does not allow JavaScript to arbitrarily add an `Authorization` header to the handshake. Several common options exist, each with its own constraints.
 
-### 6.1. Cookie bảo mật
+### 6.1. Secure cookies
 
-Nếu browser và endpoint có quan hệ domain/site phù hợp, cookie có thể được browser tự gửi trong WebSocket handshake theo quy tắc cookie. Cookie phiên nên có các thuộc tính phù hợp:
+If the browser and endpoint have a compatible domain/site relationship, cookies may be sent automatically by the browser during the WebSocket handshake per cookie rules. Session cookies should have appropriate attributes:
 
-- `Secure` để chỉ gửi qua kết nối bảo mật.
-- `HttpOnly` để JavaScript không đọc trực tiếp cookie.
-- `SameSite` phù hợp với mô hình same-site/cross-site của ứng dụng.
-- `Domain` và `Path` càng hẹp càng tốt.
+- `Secure` so they are transmitted only over encrypted connections.
+- `HttpOnly` so JavaScript cannot read the cookie directly.
+- `SameSite` matched to the application's same-site/cross-site model.
+- `Domain` and `Path` scoped as narrowly as possible.
 
-Cookie tự động gửi làm tăng yêu cầu chống CSWSH. Server phải kiểm tra Origin, xác thực cookie và phân quyền sau khi kết nối. `SameSite` là lớp bảo vệ bổ sung; không thay thế Origin validation và các biện pháp chống CSRF phù hợp.
+Automatic cookie transmission raises the need for CSWSH defenses. The server must validate Origin, authenticate the cookie, and enforce authorization after connecting. `SameSite` is an extra defense layer; it does not replace Origin validation or proper CSRF protections.
 
-### 6.2. Credential trong RSocket SETUP metadata
+### 6.2. Credentials in RSocket SETUP metadata
 
-Một lựa chọn khác là hoàn tất WebSocket handshake trước, sau đó gửi thông tin xác thực trong metadata của RSocket SETUP. RSocket server xác thực SETUP trước khi cho phép các request nghiệp vụ tiếp tục.
+Another option is to complete the WebSocket handshake first, then send authentication credentials in RSocket SETUP metadata. The RSocket server validates SETUP before allowing business requests to proceed.
 
 ```text
 Browser                     WebSocket endpoint             RSocket server
@@ -194,38 +194,38 @@ Browser                     WebSocket endpoint             RSocket server
    |---- RSocket SETUP + auth metadata -------------------------->|
    |<--- SETUP response / error ----------------------------------|
    |                                |                             |
-   |---- request frames sau khi setup thành công ---------------->|
+   |---- request frames after setup succeeds -------------------->|
 ```
 
-Credential trong SETUP metadata không phải HTTP handshake header. RSocket JavaScript client cần hỗ trợ encoding authentication metadata tương ứng với server. Chỉ gửi token qua WSS; server phải xác thực token và không ghi raw metadata vào log. Cần giới hạn tài nguyên và thời gian cho kết nối WebSocket chưa xác thực để tránh client mở nhiều socket rồi không gửi SETUP hợp lệ.
+Credentials in SETUP metadata are not HTTP handshake headers. The RSocket JavaScript client must support encoding authentication metadata matching the server. Send tokens only over WSS; the server must validate tokens and never log raw metadata. Limit resources and time allowed for unauthenticated WebSocket connections to prevent clients from opening many sockets without sending a valid SETUP.
 
-### 6.3. Token trong query string: tránh nếu có thể
+### 6.3. Tokens in query strings: avoid if possible
 
-Một số hệ thống đưa token vào URL query vì browser cho phép truyền URL khi tạo WebSocket. Cách này có nguy cơ rò rỉ qua access log của proxy, log server, APM, lịch sử URL hoặc công cụ chẩn đoán. Token trong URL cũng có thể bị sao chép vào ticket và telemetry.
+Some systems put tokens in the URL query because browsers allow passing a URL when constructing a WebSocket. This risks leakage via proxy access logs, server logs, APM tools, URL history, or diagnostic tools. Tokens in URLs can also be copied into support tickets and telemetry.
 
-Ưu tiên cookie bảo mật hoặc authentication metadata trong RSocket SETUP. Nếu kiến trúc bắt buộc dùng token query, token phải ngắn hạn, dùng một lần, giới hạn audience và quyền, không ghi query vào log, và phải có cơ chế chống replay. Không dùng access token dài hạn trong URL.
+Prefer secure cookies or authentication metadata in RSocket SETUP. If the architecture forces query tokens, tokens must be short-lived, single-use, restricted in audience and scope, stripped from logs, and protected against replay. Never put long-lived access tokens in URLs.
 
-### 6.4. Sec-WebSocket-Protocol không phải nơi chứa secret
+### 6.4. Sec-WebSocket-Protocol is not a secret carrier
 
-Browser cho phép chọn subprotocol trong tham số thứ hai của `new WebSocket(url, protocols)`. Subprotocol dùng để thương lượng giao thức ứng dụng, không nên dùng làm nơi truyền bearer token hoặc password. Giá trị này xuất hiện trong handshake và có thể được proxy/log thu thập.
+Browsers allow specifying subprotocols in the second parameter of `new WebSocket(url, protocols)`. Subprotocols are meant for negotiating the application protocol, not for carrying bearer tokens or passwords. This value appears in the handshake and can be captured by proxies and logs.
 
-## 7. Reverse proxy phải hỗ trợ WebSocket Upgrade
+## 7. Reverse Proxies Must Support WebSocket Upgrade
 
-WebSocket thường bắt đầu bằng HTTP Upgrade. Reverse proxy cần chuyển tiếp đúng yêu cầu nâng cấp và giữ kết nối hai chiều sau khi server chấp nhận. Với HTTP/1.1, handshake thành công thường trả `101 Switching Protocols`.
+WebSockets typically start with HTTP Upgrade. The reverse proxy must forward the upgrade request properly and keep the bidirectional connection open once the server accepts it. Over HTTP/1.1, a successful handshake usually returns `101 Switching Protocols`.
 
-Các yêu cầu chính:
+Key requirements:
 
-- Hỗ trợ `Upgrade: websocket` và `Connection: Upgrade`.
-- Dùng HTTP version phù hợp ở chặng proxy → backend; nhiều cấu hình phổ biến dùng HTTP/1.1.
-- Chuyển tiếp đúng `Host` và `Origin` theo chính sách bảo mật.
-- Giữ nguyên `Sec-WebSocket-Key`, `Sec-WebSocket-Version` và các header thương lượng cần thiết.
-- Chuyển tiếp đúng path, ví dụ `/rsocket`, không rewrite thành path khác ngoài dự kiến.
-- Không đóng kết nối chỉ vì HTTP request ban đầu đã trả `101`; tunnel phải tồn tại cho tới khi một phía đóng hoặc timeout có chủ đích.
-- Cấu hình timeout đọc/ghi đủ dài cho kết nối realtime và có chính sách graceful drain.
+- Support `Upgrade: websocket` and `Connection: Upgrade`.
+- Use an appropriate HTTP version on the proxy → backend hop; many common setups use HTTP/1.1.
+- Forward `Host` and `Origin` properly according to security policy.
+- Preserve `Sec-WebSocket-Key`, `Sec-WebSocket-Version`, and required negotiation headers.
+- Forward the exact path, such as `/rsocket`, without unexpectedly rewriting it to a different path.
+- Do not close the connection merely because the initial HTTP request returned `101`; the tunnel must stay open until one side closes or an intentional timeout triggers.
+- Configure read/write timeouts long enough for realtime connections and establish graceful drain policies.
 
-### 7.1. Ví dụ cấu hình Nginx
+### 7.1. Nginx configuration example
 
-Đoạn cấu hình minh họa cho một endpoint WebSocket:
+Illustrative configuration snippet for a WebSocket endpoint:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -249,105 +249,105 @@ server {
 }
 ```
 
-Đây là ví dụ nền tảng, cần điều chỉnh upstream, TLS, Origin validation, path và timeout theo môi trường. `proxy_read_timeout`/`proxy_send_timeout` là giới hạn ở proxy; giá trị dài không thay thế heartbeat và quản lý kết nối nhàn rỗi. Không dùng cấu hình trên như một policy bảo mật hoàn chỉnh nếu chưa thêm kiểm tra Origin và authentication.
+This is a baseline example; adjust upstream, TLS, Origin validation, path, and timeouts for your environment. `proxy_read_timeout`/`proxy_send_timeout` are proxy limits; long values do not replace heartbeats and idle connection management. Do not treat the snippet above as a complete security policy without adding Origin checks and authentication.
 
-### 7.2. Proxy và load balancer có thể đóng socket nhàn rỗi
+### 7.2. Proxies and load balancers can close idle sockets
 
-WebSocket là kết nối dài. Proxy, NAT hoặc load balancer có thể đóng kết nối nếu không thấy dữ liệu trong một khoảng thời gian. Khi đó, client có thể nhận close/error dù RSocket server vẫn hoạt động.
+WebSockets are long-lived connections. A proxy, NAT, or load balancer may close a connection if no data flows for a period of time. When that happens, the client may receive a close/error event even though the RSocket server is still healthy.
 
-Hãy phối hợp:
+Coordinate:
 
-- RSocket KEEPALIVE interval/Max Lifetime.
-- Heartbeat ở tầng ứng dụng nếu browser client cần tín hiệu riêng.
-- Idle timeout của reverse proxy, ingress, load balancer và NAT.
-- Timeout và chính sách reconnect của client.
+- RSocket KEEPALIVE interval / Max Lifetime.
+- Application-layer heartbeats if the browser client requires separate signals.
+- Idle timeouts of reverse proxies, ingresses, load balancers, and NATs.
+- Client timeout and reconnect policies.
 
-RSocket KEEPALIVE là frame của giao thức RSocket được truyền bên trong WebSocket message. Nó khác WebSocket control Ping/Pong. JavaScript browser không tự phát control Ping, nhưng browser quản lý phản hồi control frame theo triển khai WebSocket. Hãy xác minh RSocket JS client gửi KEEPALIVE đều đặn và proxy coi lưu lượng đó là activity. Chọn khoảng KEEPALIVE ngắn hơn idle timeout hạ tầng với khoảng dự phòng hợp lý.
+RSocket KEEPALIVE is an RSocket protocol frame carried inside a WebSocket message. It is distinct from WebSocket Ping/Pong control frames. Browser JavaScript cannot emit Ping control frames manually, though the browser manages control frame responses according to its WebSocket implementation. Verify that the RSocket JS client sends KEEPALIVE regularly and that the proxy treats that traffic as activity. Choose a KEEPALIVE interval shorter than infrastructure idle timeouts with reasonable headroom.
 
-## 8. Path, Origin và route là ba khái niệm khác nhau
+## 8. Path, Origin, and Route Are Three Different Concepts
 
-Khi triển khai qua proxy, cần phân biệt ba lớp địa chỉ:
+When deploying behind a proxy, distinguish these three addressing layers:
 
-| Thành phần | Ví dụ | Vai trò |
+| Element | Example | Role |
 |---|---|---|
-| WebSocket URL/path | `wss://api.example.com/rsocket` | Chọn endpoint WebSocket qua HTTP Upgrade. |
-| Origin | `https://app.example.com` | Cho biết trang browser khởi tạo kết nối để server áp dụng allowlist. |
-| RSocket route | `devices.status.get` | Chọn message handler cho từng tương tác sau SETUP. |
+| WebSocket URL/path | `wss://api.example.com/rsocket` | Selects the WebSocket endpoint via HTTP Upgrade. |
+| Origin | `https://app.example.com` | Identifies the browser page initiating the connection so the server can apply an allowlist. |
+| RSocket route | `devices.status.get` | Selects the message handler for each interaction after SETUP. |
 
-Proxy rewrite path không nên vô tình thay đổi route metadata. Route nằm trong frame RSocket bên trong WebSocket; nó không phải URL path. Origin cũng không phải địa chỉ server mà client kết nối tới.
+Proxy path rewrites should not accidentally alter route metadata. The route lives in RSocket frames inside the WebSocket; it is not a URL path. Origin is likewise not the server address the client connects to.
 
-## 9. Load balancing và session affinity
+## 9. Load Balancing and Session Affinity
 
-Một WebSocket connection thường được giữ trên một backend trong suốt vòng đời socket. Khi kết nối mới được mở, load balancer có thể chọn backend khác. Nếu server lưu state RSocket session hoặc Resume buffer trong memory cục bộ, việc reconnect tới node khác có thể khiến Resume thất bại.
+A WebSocket connection is typically pinned to one backend instance for the lifetime of the socket. When a new connection opens, the load balancer may pick a different backend. If the server stores RSocket session state or Resume buffers in local memory, reconnecting to another node can cause Resume to fail.
 
-Các lựa chọn kiến trúc:
+Architectural options:
 
-- Dùng session affinity/sticky routing để reconnect tới node giữ session state, nếu hạ tầng và cơ chế định tuyến hỗ trợ.
-- Dùng resume store hoặc session state chia sẻ nếu implementation hỗ trợ và đã kiểm chứng tính nhất quán.
-- Chấp nhận tạo session mới sau disconnect và khôi phục nghiệp vụ bằng snapshot, sequence/cursor và idempotency.
-- Khi deploy phiên bản mới, drain kết nối WebSocket có thời gian; không xóa backend đang giữ session trước khi client có cơ hội reconnect hoặc được thông báo.
+- Use session affinity/sticky routing to reconnect to the node holding session state, if infrastructure and routing mechanisms support it.
+- Use a shared resume store or shared session state if the implementation supports it and consistency is verified.
+- Accept creating a new session after disconnect and recover business state using snapshots, sequences/cursors, and idempotency.
+- When deploying a new version, drain WebSocket connections gracefully over time; do not tear down a backend holding sessions before clients have a chance to reconnect or receive notice.
 
-Sticky session không tự bảo đảm Resume hoạt động nếu process đã restart hoặc buffer đã hết hạn. Ngược lại, nếu ứng dụng không bật Resume và có thể tạo session mới an toàn, affinity có thể không cần thiết. Hãy chọn theo mô hình lưu state thực tế.
+Sticky sessions do not guarantee Resume works if the process restarted or buffers expired. Conversely, if the application does not enable Resume and can safely start new sessions, affinity may be unnecessary. Choose based on your actual state-storage model.
 
-## 10. Giới hạn message, fragmentation và dữ liệu lớn
+## 10. Message Limits, Fragmentation, and Large Data
 
-WebSocket message có thể bị giới hạn kích thước bởi browser, proxy, gateway hoặc server. RSocket có thể phân mảnh payload theo cấu hình giao thức, nhưng tất cả tầng trên đường truyền vẫn phải cho phép kích thước tương ứng.
+WebSocket messages may have size limits enforced by the browser, proxy, gateway, or server. RSocket can fragment payloads according to protocol configuration, yet every layer along the path must still permit the corresponding sizes.
 
-Các nguyên tắc:
+Principles:
 
-- Đặt giới hạn payload ở server và gateway; không cho phép message vô hạn.
-- Kiểm thử payload lớn qua đúng proxy và TLS termination đang dùng.
-- Dùng streaming thay vì gửi một message khổng lồ nếu dữ liệu có thể truyền thành nhiều phần.
-- Không giả định browser sẽ có đủ memory để decode hoặc giữ nhiều binary message lớn cùng lúc.
-- Với dữ liệu nhị phân, cấu hình `binaryType` phù hợp với client library; không chuyển dữ liệu lớn thành Base64 nếu không cần.
-- Khi nhận dữ liệu nhanh, giới hạn số phần tử đang chờ xử lý và giải phóng buffer theo ownership contract của thư viện.
+- Set payload limits on servers and gateways; do not allow unbounded messages.
+- Test large payloads through the exact proxy and TLS termination setup used in production.
+- Use streaming instead of sending one giant message whenever data can be delivered in parts.
+- Do not assume the browser has enough memory to decode or hold many large binary messages simultaneously.
+- For binary data, configure `binaryType` to match the client library; do not convert large payloads to Base64 unnecessarily.
+- When receiving fast streams, bound pending items and release buffers according to the library's ownership contract.
 
-## 11. Kiểm thử Origin, proxy và browser thực tế
+## 11. Testing Origin, Proxies, and Real Browsers
 
-Kiểm thử trên localhost không đủ để chứng minh kết nối sẽ hoạt động sau khi deploy. Nên có ma trận kiểm thử:
+Testing on localhost is not enough to prove a connection will work after deployment. Use a test matrix:
 
-1. Trang HTTPS kết nối tới WSS với certificate hợp lệ.
-2. Trang HTTPS cố kết nối tới `ws://`; xác nhận browser chặn mixed content.
-3. Origin nằm trong allowlist; handshake được chấp nhận.
-4. Origin ngoài allowlist hoặc `Origin: null`; handshake bị từ chối theo policy.
-5. Hai website khác nhau cùng gửi cookie; xác nhận cookie policy và Origin validation ngăn CSWSH.
-6. Cookie hết hạn hoặc SETUP token không hợp lệ; xác nhận server từ chối trước khi cho phép route nghiệp vụ.
-7. CSP `connect-src` thiếu endpoint; xác nhận browser console báo vi phạm policy.
-8. Proxy không chuyển tiếp Upgrade hoặc sai path; xác nhận lỗi handshake được nhận diện.
-9. Kết nối nhàn rỗi lâu hơn idle timeout; xác nhận KEEPALIVE/heartbeat giữ kết nối hoặc client reconnect theo policy.
-10. Backend restart hoặc load balancer chọn node khác; xác nhận Resume hoặc khôi phục session mới theo thiết kế.
-11. Subscriber xử lý chậm và server phát tốc độ cao; xác nhận queue/buffer có giới hạn.
-12. Kiểm tra trên các browser mục tiêu (Chrome, Firefox, Safari và browser di động) cùng mạng doanh nghiệp/VPN nếu sản phẩm hỗ trợ.
+1. HTTPS page connecting to WSS with a valid certificate.
+2. HTTPS page attempting to connect to `ws://`; verify browser blocks mixed content.
+3. Origin on the allowlist; handshake succeeds.
+4. Origin outside the allowlist or `Origin: null`; handshake is rejected per policy.
+5. Two different websites sending cookies; verify cookie policy and Origin validation prevent CSWSH.
+6. Expired cookie or invalid SETUP token; verify server rejects before permitting business routes.
+7. CSP `connect-src` missing the endpoint; verify browser console logs a policy violation.
+8. Proxy failing to forward Upgrade or using wrong path; verify handshake failure is surfaced properly.
+9. Connection idle longer than proxy idle timeout; verify KEEPALIVE/heartbeat keeps it alive or client reconnects per policy.
+10. Backend restart or load balancer routing to a different node; verify Resume or new-session recovery behaves as designed.
+11. Slow subscriber with high-rate server; verify queues/buffers remain bounded.
+12. Test on target browsers (Chrome, Firefox, Safari, and mobile browsers) plus corporate networks/VPNs if supported.
 
-Khi điều tra lỗi, thu thập thời điểm handshake, URL path đã loại query nhạy cảm, Origin đã chuẩn hóa, HTTP status/close code nếu hạ tầng cung cấp, backend node, trace ID và thời điểm disconnect. Không ghi cookie, token, raw authentication metadata hoặc toàn bộ query string vào log.
+When troubleshooting errors, collect the handshake timestamp, URL path with sensitive query params stripped, normalized Origin, HTTP status/close code if provided by infrastructure, backend node, trace ID, and disconnect timestamp. Never log cookies, tokens, raw authentication metadata, or full query strings.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-- **Cố đặt Authorization header trong browser WebSocket:** Browser API không hỗ trợ custom handshake headers; dùng cookie bảo mật hoặc auth metadata trong RSocket SETUP.
-- **Chỉ cấu hình CORS:** WebSocket cần kiểm tra Origin riêng; CORS response header không thay thế allowlist.
-- **Tin Origin là danh tính:** Origin không phải authentication và có thể bị client native giả mạo.
-- **Cho phép mọi Origin:** Có thể tạo điều kiện cho CSWSH khi cookie được gửi tự động.
-- **Dùng token dài hạn trong query:** Token có thể xuất hiện trong proxy/access log và công cụ giám sát.
-- **Trang HTTPS kết nối `ws://`:** Browser chặn mixed content; dùng `wss://`.
-- **Proxy thiếu Upgrade/Connection:** Handshake không chuyển thành WebSocket tunnel.
-- **Idle timeout proxy quá ngắn:** Kết nối bị đóng dù server vẫn khỏe; phối hợp KEEPALIVE/heartbeat.
-- **Không giới hạn buffer browser:** Tab xử lý chậm có thể tích lũy message và tăng memory.
-- **Giả định reconnect tới node nào cũng Resume được:** Session state có thể chỉ nằm trên node cũ.
+- **Trying to set an Authorization header in browser WebSockets:** The Browser API does not support custom handshake headers; use secure cookies or auth metadata in RSocket SETUP.
+- **Configuring only CORS:** WebSockets require dedicated Origin checks; CORS response headers do not replace an allowlist.
+- **Trusting Origin as user identity:** Origin is not authentication and can be spoofed by native clients.
+- **Allowing all Origins:** Can enable CSWSH when cookies are sent automatically.
+- **Putting long-lived tokens in query parameters:** Tokens can appear in proxy/access logs and monitoring tools.
+- **HTTPS page connecting to `ws://`:** Browsers block mixed content; use `wss://`.
+- **Proxy missing Upgrade/Connection:** Handshake fails to upgrade into a WebSocket tunnel.
+- **Proxy idle timeout too short:** Connections drop even though the server is healthy; align KEEPALIVE/heartbeats.
+- **Unbounded browser buffers:** Slow tabs can accumulate messages and grow memory usage.
+- **Assuming Resume works on any node after reconnect:** Session state may live only on the original node.
 
-## 13. Checklist triển khai
+## 13. Deployment Checklist
 
-- Dùng `wss://` cho trang HTTPS và xác minh TLS certificate/hostname.
-- CSP `connect-src` cho phép đúng WebSocket endpoint.
-- Server kiểm tra Origin bằng allowlist chính xác; không phản chiếu Origin tùy ý.
-- Origin validation, authentication và authorization là các bước riêng.
-- Chọn cookie bảo mật hoặc authentication metadata trong SETUP; tránh token query dài hạn.
-- Reverse proxy chuyển tiếp WebSocket Upgrade, path và timeout đúng.
-- KEEPALIVE/heartbeat phù hợp với idle timeout của proxy/NAT/load balancer.
-- Giới hạn payload, buffer gửi/nhận và tốc độ producer.
-- Có chính sách reconnect/Resume và session affinity phù hợp với nơi lưu session state.
-- Kiểm thử trên browser thật, qua ingress thật và với Origin hợp lệ/không hợp lệ.
-- Log/trace không chứa cookie, token, raw metadata hoặc query nhạy cảm.
+- Use `wss://` for HTTPS pages and verify TLS certificate/hostname.
+- CSP `connect-src` permits the exact WebSocket endpoint.
+- Server validates Origin with an exact allowlist; never reflect arbitrary Origins.
+- Origin validation, authentication, and authorization are distinct steps.
+- Choose secure cookies or authentication metadata in SETUP; avoid long-lived query tokens.
+- Reverse proxy forwards WebSocket Upgrade, path, and timeouts properly.
+- KEEPALIVE/heartbeat aligns with proxy/NAT/load balancer idle timeouts.
+- Bound payloads, send/receive buffers, and producer rates.
+- Define reconnect/Resume policies and session affinity aligned with where session state lives.
+- Test on real browsers, through real ingress, and with both allowed and disallowed Origins.
+- Logs/traces exclude cookies, tokens, raw metadata, and sensitive query parameters.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Browser truy cập RSocket qua WebSocket vì JavaScript không mở TCP socket tùy ý và Browser WebSocket API không cho thêm custom handshake header. Với trang HTTPS, dùng WSS; cấu hình CSP `connect-src`; xác thực bằng cookie bảo mật hoặc metadata trong RSocket SETUP. Server phải kiểm tra Origin bằng allowlist để giảm nguy cơ CSWSH, đồng thời thực hiện authentication và authorization độc lập. Reverse proxy cần hỗ trợ Upgrade, giữ kết nối dài và có timeout phù hợp với KEEPALIVE/heartbeat. Cuối cùng, giới hạn buffer/payload, tính tới load balancing và kiểm thử trên browser cùng hạ tầng thực tế trước khi triển khai.
+Browsers access RSocket over WebSocket because JavaScript cannot open arbitrary TCP sockets and the Browser WebSocket API prohibits custom handshake headers. For HTTPS pages, use WSS; configure CSP `connect-src`; and authenticate using secure cookies or metadata in RSocket SETUP. The server must check Origin against an allowlist to mitigate CSWSH while performing authentication and authorization independently. Reverse proxies must support Upgrade, maintain long-lived connections, and use timeouts aligned with KEEPALIVE/heartbeats. Finally, bound buffers and payloads, account for load balancing, and test across real browsers and production-like infrastructure before shipping.

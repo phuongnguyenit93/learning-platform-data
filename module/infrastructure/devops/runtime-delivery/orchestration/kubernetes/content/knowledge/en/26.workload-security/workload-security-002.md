@@ -1,71 +1,71 @@
-# Chạy bằng người dùng không đặc quyền và quản lý UID, GID
+# Running as an Unprivileged User and Managing UID and GID
 
-## 1. Bài toán: một container chạy được nhưng không nên chạy bằng root
+## 1. The Problem: A Container Works, but Should Not Run as Root
 
-Một Deployment có container HTTP ghi cache vào thư mục `/work`. Image được đóng gói vội, tiến trình khởi động mặc định với UID 0 (`root`). Nhóm vận hành muốn giảm tác động nếu ứng dụng bị khai thác bằng cách chuyển sang UID không đặc quyền, chỉ cho ghi vào volume riêng và không cấp thêm Linux capabilities. Sau khi bật `runAsNonRoot: true`, Pod lại báo lỗi; ở tình huống khác Pod chạy được nhưng ứng dụng trả `Permission denied` khi ghi file.
+A Deployment runs an HTTP container that writes cache files to `/work`. Because the image was packaged hastily, the process starts as UID 0 (`root`) by default. The operations team wants to reduce blast radius if the application is compromised by switching to an unprivileged UID, allowing writes only to a dedicated volume, and granting no extra Linux capabilities. After enabling `runAsNonRoot: true`, the Pod fails to start; in another scenario, the Pod starts, yet the application returns `Permission denied` when writing a file.
 
-Đây không phải một lỗi duy nhất. Ba câu hỏi cần tách ra:
+This is not a single error. Three questions must be separated:
 
-1. **Tiến trình chạy dưới danh tính nào?** UID, primary GID và supplemental groups thực sự được container runtime sử dụng.
-2. **Danh tính đó có quyền truy cập file/volume không?** Kernel kiểm tra owner, group, mode bits, ACL, mount read-only và chính sách của storage driver.
-3. **Ứng dụng còn có quyền vượt mức cần thiết không?** Linux capabilities, privilege escalation, filesystem root có thể ghi, host mounts, Pod Security Admission và quyền truy cập Kubernetes API vẫn phải được quản lý riêng.
+1. **What identity does the process run under?** The actual UID, primary GID, and supplemental groups used by the container runtime.
+2. **Does that identity have permission to access files/volumes?** The kernel checks owner, group, mode bits, ACLs, read-only mounts, and storage driver policies.
+3. **Does the application still hold excessive privileges?** Linux capabilities, privilege escalation, writable root filesystems, host mounts, Pod Security Admission, and Kubernetes API access must still be managed independently.
 
-Ví dụ, `runAsUser: 10001` khiến tiến trình chạy với UID 10001 nhưng **không tự `chown` toàn bộ image**, không biến một thư mục `root:root 0755` thành nơi ghi được và không mặc nhiên thay đổi GID. Ngược lại, `fsGroup: 2000` giúp tiếp cận một số **volume hỗ trợ quản lý group**, nhưng **không đổi UID** của tiến trình và không phải quyền ghi tuyệt đối đối với mọi loại filesystem.
+For instance, `runAsUser: 10001` makes the process run as UID 10001, yet **does not automatically `chown` the entire image**, does not make a `root:root 0755` directory writable, and does not implicitly change the GID. Conversely, `fsGroup: 2000` helps grant access to **supported volume types**, yet **does not change the process UID** and does not guarantee write access across every filesystem type.
 
-Bài học thuộc chương **Bảo mật workload** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Phạm vi học tập tổng thể là nắm cơ chế điều phối Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload theo **trạng thái mong muốn** và nguyên tắc **vận hành an toàn**.
+This lesson belongs to the **Workload Security** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. The overall module covers Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; practicing deployment, updates, monitoring, and workload troubleshooting according to **desired state** and **safe operation** principles.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt UID, primary GID, supplemental groups, quyền owner/group/other và Linux capabilities.
-- Dùng `runAsNonRoot`, `runAsUser` và `runAsGroup` chính xác ở Pod/container `securityContext`.
-- Giải thích tương tác với lệnh `USER` trong Dockerfile/image, đặc biệt image khai báo **username dạng chuỗi** hoặc UID 0.
-- Biết khi nào cần `fsGroup`, `supplementalGroups`, `fsGroupChangePolicy` và cách kiểm tra driver có áp dụng quyền group cho volume hay không.
-- Phân biệt quyền ghi vào root filesystem, `emptyDir`, PVC, Secret/ConfigMap/projected volume và mount `readOnly`.
-- Phối hợp non-root với `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile` và Pod Security Admission.
-- Thực hành hai container UID/GID khác nhau chia sẻ một volume trong namespace lab **Restricted**, kiểm chứng bằng `id`, `ls`, đọc/ghi file và dọn dẹp an toàn.
-- Khoanh vùng `CreateContainerConfigError`, `Permission denied`, `Read-only file system` và lỗi volume mount mà không “sửa” bằng `privileged` hoặc `chmod 777` trên production.
+- Distinguish UID, primary GID, supplemental groups, owner/group/other permissions, and Linux capabilities.
+- Correctly apply `runAsNonRoot`, `runAsUser`, and `runAsGroup` in Pod/container `securityContext`.
+- Explain interactions with the `USER` instruction in a Dockerfile/image, especially images declaring a **string username** or UID 0.
+- Know when `fsGroup`, `supplementalGroups`, and `fsGroupChangePolicy` are needed, and how to check whether a driver applies group permissions to a volume.
+- Distinguish write permissions across the root filesystem, `emptyDir`, PVCs, Secret/ConfigMap/projected volumes, and `readOnly` mounts.
+- Combine non-root execution with `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile`, and Pod Security Admission.
+- Run a hands-on lab where two containers with different UID/GIDs share a volume in a **Restricted** lab namespace, verifying via `id`, `ls`, file read/write, and safe cleanup.
+- Isolate `CreateContainerConfigError`, `Permission denied`, `Read-only file system`, and volume mount errors without "fixing" them via `privileged` or `chmod 777` in production.
 
-## 2. Hiểu mô hình Linux: UID, GID và quyền filesystem
+## 2. Understanding the Linux Model: UID, GID, and Filesystem Permissions
 
-### 2.1. UID không phải username
+### 2.1. UID Is Not Username
 
-Linux dùng **số UID** để nhận diện user khi kiểm tra quyền tài nguyên. Tên hiển thị như `appuser`, `nobody`, `www-data` chỉ là ánh xạ từ các tệp hoặc dịch vụ quản lý danh tính như `/etc/passwd`, không phải nguồn duy nhất quyết định quyền của kernel.
+Linux uses **numeric UIDs** to identify users during resource permission checks. Display names such as `appuser`, `nobody`, or `www-data` are merely mappings from identity files or services like `/etc/passwd`, not the primary source used by the kernel for access decisions.
 
-Ví dụ:
+Example:
 
 ```text
-/etc/passwd (minh họa):
+/etc/passwd (illustrative):
 appuser:x:10001:10001:Application:/app:/sbin/nologin
           │     │
-          UID   primary GID mặc định
+          UID   default primary GID
 ```
 
-Một container có thể chạy dưới UID 10001 **dù không có dòng appuser trong `/etc/passwd`**. Khi đó lệnh `id -u` vẫn cho biết UID; một số công cụ cần tra tên user (`whoami`, thư viện lookup tên) có thể báo lỗi. Điều này **không có nghĩa container đang chạy bằng root**.
+A container can run under UID 10001 **even if there is no `appuser` entry in `/etc/passwd`**. `id -u` will still report the UID; some tools that look up usernames (`whoami`, name-lookup libraries) may report an error. That **does not mean the container is running as root**.
 
-Tương tự, hai image khác nhau có thể gọi UID 10001 bằng hai tên khác nhau. Trên filesystem, quyền truyền thống thường dựa trên **UID/GID số**; vì thế nên thống nhất những số danh tính có ý nghĩa khi dùng chung volume.
+Similarly, two different images might assign different names to UID 10001. On filesystems, traditional permissions rely on **numeric UID/GID**; therefore, align numeric identity values consistently when sharing volumes.
 
-### 2.2. Primary GID và supplemental groups
+### 2.2. Primary GID and Supplemental Groups
 
-Mỗi process thường có:
+Each process typically has:
 
-- **UID:** danh tính user, ví dụ 10001.
-- **Primary GID:** nhóm chính của process, ví dụ 10001.
-- **Supplemental groups:** những nhóm bổ sung, ví dụ 2000 cho volume chia sẻ và 3000 cho một nhu cầu hợp lệ khác.
+- **UID:** user identity, e.g., 10001.
+- **Primary GID:** primary group of the process, e.g., 10001.
+- **Supplemental groups:** additional groups, e.g., 2000 for a shared volume and 3000 for another legitimate requirement.
 
-Ví dụ trong container:
+Inside a container:
 
 ```text
 $ id
 uid=10001 gid=10001 groups=10001,2000
 ```
 
-Ở đây `2000` là **supplemental group**, không phải UID hoặc primary GID. Khi một file có group owner 2000 và group-write permission, tiến trình thường có thể ghi file nếu không bị các hạn chế khác chặn.
+Here `2000` is a **supplemental group**, not the UID or primary GID. When a file has group owner 2000 and group-write permission, the process can typically write to the file unless blocked by other controls.
 
-### 2.3. Đọc owner, group và mode của file
+### 2.3. Reading File Owner, Group, and Mode
 
-Ví dụ output `ls -l`:
+Example `ls -l` output:
 
 ```text
 -rw-rw-r-- 1 10001 2000 28 Nov 29 10:00 /shared/message.txt
@@ -75,34 +75,34 @@ Ví dụ output `ls -l`:
 └───────── Permission bits
 ```
 
-Quyền thường được chia thành ba bộ ba bit:
+Permissions are typically split into three triplets:
 
-| Nhóm được kiểm tra | Ví dụ | Ý nghĩa |
+| Checked Entity | Example | Meaning |
 | --- | --- | --- |
-| **Owner** | `rw-` | UID sở hữu có quyền đọc/ghi |
-| **Group** | `rw-` | Process thuộc GID sở hữu có quyền đọc/ghi |
-| **Other** | `r--` | Process không khớp owner/group có quyền đọc |
+| **Owner** | `rw-` | Owning UID has read/write permission |
+| **Group** | `rw-` | Process belonging to owning GID has read/write permission |
+| **Other** | `r--` | Process matching neither owner nor group has read permission |
 
-Ví dụ `0664` là owner `rw-`, group `rw-`, other `r--`; `0755` là owner `rwx`, group/other `r-x`. Để tạo file trong thư mục, process cần quyền phù hợp trên **thư mục cha**, thường là **write + execute**; chỉ có quyền ghi trên file không đủ để tạo/xóa tên file trong một thư mục không cho phép.
+For instance, `0664` is owner `rw-`, group `rw-`, other `r--`; `0755` is owner `rwx`, group/other `r-x`. To create a file inside a directory, a process needs appropriate permissions on the **parent directory**, typically **write + execute**; write permission on a file alone is not enough to create or unlink entries in a restricted directory.
 
-Kernel còn xét ACL, mount options, SELinux/AppArmor và các cơ chế bảo mật khác khi được cấu hình. **Có UID/GID đúng chưa chắc thao tác sẽ thành công**, và file mode bits không phải toàn bộ cơ chế bảo vệ.
+The kernel also evaluates ACLs, mount options, SELinux/AppArmor, and other security controls when enabled. **Having the right UID/GID does not guarantee an operation succeeds**, and file mode bits are not the sole line of defense.
 
-### 2.4. Root có gì khác?
+### 2.4. What Makes Root Different?
 
-UID 0 là `root` trong không gian danh tính Linux truyền thống. Root thường có đặc quyền vượt những kiểm tra thông thường trong container tùy capabilities và user namespace mapping. Điều đó **không đồng nghĩa container root tự trở thành Kubernetes `cluster-admin`**, nhưng làm tăng rủi ro khi:
+UID 0 is `root` in the traditional Linux identity space. Root typically holds privileges that bypass standard permission checks inside the container depending on capabilities and user namespace mappings. This **does not automatically make container root equivalent to Kubernetes `cluster-admin`**, yet it significantly increases risk when:
 
-- Container có mount hostPath hoặc thiết bị nhạy cảm.
-- Process có các Linux capabilities mạnh.
-- Container bị cấu hình `privileged` hoặc cho phép privilege escalation.
-- Một lỗ hổng container runtime/kernel tạo đường thoát khỏi cô lập container.
+- The container mounts `hostPath` or sensitive devices.
+- The process holds powerful Linux capabilities.
+- The container is configured as `privileged` or allows privilege escalation.
+- A container runtime or kernel vulnerability exposes a container escape vector.
 
-Chạy với non-root UID **giảm bề mặt đặc quyền**, không làm mất tất cả rủi ro hoặc thay thế vá lỗi hệ điều hành, bảo vệ API token và RBAC.
+Running under a non-root UID **reduces the privilege surface**, though it does not eliminate all risks or replace OS patching, API token protection, and RBAC.
 
-## 3. `securityContext` của Pod và container: dùng đúng cấp
+## 3. Pod and Container `securityContext`: Using the Right Level
 
-### 3.1. Hai cấp có thể cấu hình
+### 3.1. Two Configurable Scopes
 
-Kubernetes cho phép khai báo một số thuộc tính bảo mật ở **Pod-level** và một số thuộc tính ở **container-level**:
+Kubernetes allows declaring certain security attributes at the **Pod level** and others at the **container level**:
 
 ```yaml
 apiVersion: v1
@@ -128,11 +128,11 @@ spec:
           drop: ["ALL"]
 ```
 
-Đây là **ví dụ cấu trúc**, không phải mẫu production hoàn chỉnh: cần requests/limits, namespace, probe và kiểm tra filesystem theo ứng dụng. Những trường identity ở Pod-level là mặc định cho các container khi không bị override bằng cấu hình container tương ứng.
+This is a **structural example**, not a complete production template: production workloads require requests/limits, a namespace, probes, and application-specific filesystem checks. Pod-level identity fields serve as defaults for containers unless overridden by corresponding container settings.
 
-### 3.2. Quy tắc ưu tiên
+### 3.2. Precedence Rules
 
-Khi một trường tồn tại cả ở Pod và container:
+When a field exists at both the Pod and container levels:
 
 ```yaml
 spec:
@@ -147,64 +147,64 @@ spec:
         runAsGroup: 10002
 ```
 
-Container `migration` dùng UID 10002/GID 10002; giá trị tương ứng **ở container-level ghi đè Pod-level**. Điều này áp dụng cho các trường có mặt ở cả hai cấp như `runAsUser`, `runAsGroup` và `runAsNonRoot`.
+The `migration` container runs with UID 10002/GID 10002; **container-level values override Pod-level values**. This applies to fields present at both levels such as `runAsUser`, `runAsGroup`, and `runAsNonRoot`.
 
-Tuy nhiên, **không phải mọi field đều xuất hiện ở cả hai cấp**. `fsGroup`, `supplementalGroups` và các chính sách nhóm bổ sung thuộc `Pod.spec.securityContext`; `allowPrivilegeEscalation`, `readOnlyRootFilesystem` và `capabilities` thường cấu hình ở **container securityContext**. Không đặt `fsGroup` trong `containers[].securityContext` rồi mong API nhận nó.
+However, **not every field exists at both levels**. `fsGroup`, `supplementalGroups`, and supplemental group policies belong in `Pod.spec.securityContext`; `allowPrivilegeEscalation`, `readOnlyRootFilesystem`, and `capabilities` belong in **container `securityContext`**. Never put `fsGroup` inside `containers[].securityContext` expecting the API to accept it.
 
-### 3.3. Bảng các trường cần nắm
+### 3.3. Key Fields Summary Table
 
-| Trường | Vị trí thường dùng | Công dụng |
+| Field | Typical Location | Purpose |
 | --- | --- | --- |
-| `runAsNonRoot` | Pod hoặc container | Yêu cầu container chạy bằng UID không phải 0 |
-| `runAsUser` | Pod hoặc container | Gán numeric UID cho tiến trình |
-| `runAsGroup` | Pod hoặc container | Gán numeric primary GID |
-| `fsGroup` | Pod | Thêm supplemental group và hỗ trợ xử lý group ownership/permission cho volume phù hợp |
-| `supplementalGroups` | Pod | Bổ sung group IDs cho process của các container |
-| `supplementalGroupsPolicy` | Pod, **nếu phiên bản/node hỗ trợ** | Kiểm soát có hợp nhất nhóm từ `/etc/group` của image hay không |
-| `fsGroupChangePolicy` | Pod | Chọn cách kubelet thay group ownership/permissions cho volume phù hợp |
-| `allowPrivilegeEscalation` | Container | Hạn chế khả năng process tăng đặc quyền qua các cơ chế như setuid/setgid |
-| `readOnlyRootFilesystem` | Container | Mount root filesystem của container ở chế độ chỉ đọc |
-| `capabilities` | Container | Giảm/bổ sung Linux capabilities, ưu tiên drop tất cả không cần thiết |
-| `seccompProfile` | Pod hoặc container | Kiểm soát system calls theo profile |
+| `runAsNonRoot` | Pod or container | Require the container to run with a non-zero UID |
+| `runAsUser` | Pod or container | Assign numeric UID for the process |
+| `runAsGroup` | Pod or container | Assign numeric primary GID |
+| `fsGroup` | Pod | Add supplemental group and assist with group ownership/permissions on supported volumes |
+| `supplementalGroups` | Pod | Add supplemental group IDs to container processes |
+| `supplementalGroupsPolicy` | Pod, **if supported by version/node** | Control whether groups from the image's `/etc/group` are merged |
+| `fsGroupChangePolicy` | Pod | Choose how kubelet adjusts group ownership/permissions on supported volumes |
+| `allowPrivilegeEscalation` | Container | Restrict a process from gaining more privileges via setuid/setgid mechanisms |
+| `readOnlyRootFilesystem` | Container | Mount the container's root filesystem read-only |
+| `capabilities` | Container | Drop/add Linux capabilities, preferring dropping all unnecessary ones |
+| `seccompProfile` | Pod or container | Filter system calls using a profile |
 
-Các trường là những **lớp khác nhau**. `runAsNonRoot: true` không tự bật `readOnlyRootFilesystem` hoặc drop Linux capabilities. `fsGroup` cũng không thay `runAsUser`.
+These fields represent **distinct layers**. `runAsNonRoot: true` does not enable `readOnlyRootFilesystem` or drop Linux capabilities. Likewise, `fsGroup` does not replace `runAsUser`.
 
-## 4. `runAsNonRoot`, `runAsUser` và Dockerfile `USER`
+## 4. `runAsNonRoot`, `runAsUser`, and Dockerfile `USER`
 
-### 4.1. `runAsNonRoot: true` là một yêu cầu kiểm tra, không phải chọn UID
+### 4.1. `runAsNonRoot: true` Is a Validation Check, Not a UID Selector
 
-Ví dụ:
+Example:
 
 ```yaml
 securityContext:
   runAsNonRoot: true
 ```
 
-Nó yêu cầu runtime/kubelet **không khởi động container nếu UID hiệu dụng được xác định là root**. Nhưng nó **không chỉ rõ UID nào sẽ chạy**. UID có thể đến từ `runAsUser` hoặc từ metadata `USER` trong image.
+It tells the runtime/kubelet **not to start the container if the determined effective UID is root**. However, it **does not specify which UID to run as**. The UID must come either from `runAsUser` or from the `USER` metadata in the image.
 
-Nếu image có:
+If the image includes:
 
 ```dockerfile
 FROM alpine:3.20
 USER 10001:10001
 ```
 
-thì Pod dùng `runAsNonRoot: true` thường có thể xác minh UID non-root. Tuy nhiên, image real-world có entrypoint, file ownership, user/group database và yêu cầu quyền riêng; cấu hình UID tốt là **điều kiện cần, không phải bảo đảm app chạy thành công**.
+a Pod setting `runAsNonRoot: true` can typically verify the non-root UID. Still, real-world images have entrypoints, file ownership, user/group databases, and permission needs; a valid UID setting is **necessary, not sufficient for application success**.
 
-### 4.2. Image có `USER root` hoặc mặc định UID 0
+### 4.2. Image Uses `USER root` or Defaults to UID 0
 
-Nếu Pod bật `runAsNonRoot: true` trong khi image dự kiến chạy UID 0 và Pod/container không override bằng UID non-zero, kubelet có thể không tạo container và Pod hiển thị:
+If a Pod enables `runAsNonRoot: true` while the image defaults to UID 0 and neither Pod nor container overrides it with a non-zero UID, kubelet may refuse to create the container and report:
 
 ```text
 CreateContainerConfigError
 container has runAsNonRoot and image will run as root
 ```
 
-Lỗi này không giải quyết bằng cách **tắt `runAsNonRoot`** nếu mục tiêu là tuân thủ baseline bảo mật. Hãy kiểm tra image và sửa Dockerfile hoặc định nghĩa UID non-zero phù hợp, đồng thời đảm bảo app có quyền đọc/chạy binary và ghi vào các đường dẫn cần thiết.
+Do not fix this error by **disabling `runAsNonRoot`** if your goal is security baseline compliance. Inspect the image, fix the Dockerfile or specify an appropriate non-zero UID, and ensure the app has permissions to read/execute binaries and write to required paths.
 
-### 4.3. Image dùng tên `USER appuser` dạng chuỗi
+### 4.3. Image Uses a String Username `USER appuser`
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.20
@@ -212,18 +212,18 @@ RUN addgroup -g 10001 -S app && adduser -u 10001 -S -G app appuser
 USER appuser
 ```
 
-Một số cấu hình kubelet/runtime **không xác minh được UID số chỉ từ image username dạng chuỗi** khi Pod chỉ đặt `runAsNonRoot: true`; có thể gặp thông báo tương tự:
+Some kubelet/runtime setups **cannot verify a numeric UID solely from a string username** when the Pod sets only `runAsNonRoot: true`; you may see a message like:
 
 ```text
 container has runAsNonRoot and image has non-numeric user
 cannot verify user is non-root
 ```
 
-Hướng sửa bền vững là dùng **numeric USER** trong image hoặc chỉ định `runAsUser` numeric không phải 0 cùng `runAsNonRoot: true` ở Pod/container, rồi kiểm tra ứng dụng vẫn hoạt động. **Không giả định image USER dạng chữ luôn được kubelet suy ra thành non-root** trên mọi phiên bản/CRI.
+The sustainable fix is to use a **numeric `USER`** in the image or specify a non-zero numeric `runAsUser` alongside `runAsNonRoot: true` on the Pod/container, then confirm the application works. **Never assume a string `USER` is always resolved as non-root by kubelet** across every version and CRI.
 
-### 4.4. `runAsUser` và `runAsGroup` nên nhất quán
+### 4.4. Keep `runAsUser` and `runAsGroup` Consistent
 
-Ví dụ khuyến nghị:
+Recommended example:
 
 ```yaml
 securityContext:
@@ -232,13 +232,13 @@ securityContext:
   runAsGroup: 10001
 ```
 
-`runAsUser` đảm bảo UID numeric; `runAsGroup` gán primary GID. Nếu không khai báo `runAsGroup`, primary GID có thể đến từ image/runtime và trong một số tình huống vẫn là **GID 0**, ngay cả khi UID không phải 0. Vì thế chỉ kiểm tra `id -u` chưa đủ; nên kiểm tra **`id -u`, `id -g` và `id -G`**.
+`runAsUser` guarantees a numeric UID; `runAsGroup` assigns the primary GID. If `runAsGroup` is omitted, the primary GID may come from the image/runtime and in some setups remain **GID 0**, even when the UID is non-zero. Checking only `id -u` is therefore insufficient; check **`id -u`, `id -g`, and `id -G`**.
 
-**GID 0 không tự tương đương root UID 0.** Tuy vậy, các file/thư mục có group owner 0 và group-write permission có thể trở nên ghi được, nên cũng cần kiểm soát GID.
+**GID 0 is not automatically equivalent to root UID 0.** Nonetheless, files or directories owned by group 0 with group-write permissions can become writable, so GID must also be controlled.
 
-### 4.5. Image phải được xây dựng cho non-root
+### 4.5. Images Should Be Built for Non-Root
 
-Một image tốt không đòi quyền root để phục vụ request:
+A well-built image does not need root privileges to serve requests:
 
 ```dockerfile
 FROM alpine:3.20
@@ -251,15 +251,15 @@ USER 10001:10001
 CMD ["/bin/sh", "-c", "id && sleep 3600"]
 ```
 
-Đây là **Dockerfile học thuật** minh họa cách chuẩn bị user và quyền thư mục trong quá trình build; nó chưa phải ứng dụng HTTP hoặc image đã được scan/pin digest. Build image dưới quyền thích hợp rồi chuyển sang USER non-root ở runtime. Những đường dẫn cần ghi như cache/tmp/log cần được xử lý riêng bằng writable volume hoặc quyền filesystem đúng.
+This is an **instructional Dockerfile** showing how to prepare the user and directory permissions during image build; it is not yet an HTTP application or a scanned/digest-pinned image. Build under appropriate build-time privileges, then switch to the non-root `USER` for runtime. Writable paths such as cache, tmp, or logs should be handled explicitly via writable volumes or proper filesystem permissions.
 
-**Đừng chạy `chown -R /` ở runtime hoặc cấp privileged để sửa image.** Việc thay ownership của app files nên được thực hiện khi build image; còn dữ liệu trên volume thuộc một vòng đời khác và cần cơ chế volume permission phù hợp.
+**Never run `chown -R /` at runtime or grant `privileged` to fix an image.** Ownership of application files should be established during image build; volume data follows a different lifecycle and needs proper volume permission mechanisms.
 
-## 5. Group cho volume: `fsGroup` và quyền ghi giữa các container
+## 5. Groups for Volumes: `fsGroup` and Write Access Between Containers
 
-### 5.1. `fsGroup` giải quyết vấn đề gì?
+### 5.1. What Problem Does `fsGroup` Solve?
 
-Giả sử hai container trong cùng Pod chạy UID khác nhau:
+Suppose two containers in the same Pod run under different UIDs:
 
 ```text
 Container writer:
@@ -272,7 +272,7 @@ Pod:
   fsGroup=2000
 ```
 
-Kubernetes có thể bổ sung group 2000 vào tập group của các process và, đối với loại volume hỗ trợ, điều chỉnh group ownership/permissions của volume. Khi thư mục có group 2000 và group-write/execute, hai container đều có thể tương tác với dữ liệu theo quyền group.
+Kubernetes can add group 2000 to the process groups and, for supported volume types, adjust the volume's group ownership and permissions. When the directory has group 2000 and group read/write/execute bits, both containers can interact with the data via group permissions.
 
 ```mermaid
 flowchart LR
@@ -286,20 +286,20 @@ flowchart LR
       group rwx"]
     end
     A -->|"write"| V
-    B -->|"read/write nếu file mode cho phép"| V
+    B -->|"read/write if file mode permits"| V
 ```
 
-Lưu ý:
+Notes:
 
-- `fsGroup: 2000` **không đổi UID của process**.
-- `fsGroup` **không có nghĩa mọi file trên image rootfs tự đổi sang group 2000**.
-- Những thao tác đổi group/permissions trên volume phụ thuộc **volume type, driver, filesystem và policy**.
-- File mới tạo có group nào còn liên quan tới **setgid bit trên thư mục, primary group, umask, ACL** và cách triển khai filesystem.
-- `fsGroup` không biến mount `readOnly: true` thành writable.
+- `fsGroup: 2000` **does not change the process UID**.
+- `fsGroup` **does not mean files on the image rootfs are changed to group 2000**.
+- Volume group/permission changes depend on **volume type, driver, filesystem, and policy**.
+- Which group newly created files receive also depends on **the directory's setgid bit, primary group, umask, ACLs**, and filesystem implementation.
+- `fsGroup` does not make a `readOnly: true` mount writable.
 
-### 5.2. `fsGroup` khác `runAsGroup`
+### 5.2. `fsGroup` vs. `runAsGroup`
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
@@ -309,13 +309,13 @@ spec:
     fsGroup: 2000
 ```
 
-Giá trị `runAsGroup: 10001` gán **primary GID**. Giá trị `fsGroup: 2000` thường giúp process có **supplemental group** 2000 và điều phối quyền group trên volume được hỗ trợ.
+`runAsGroup: 10001` assigns the **primary GID**. `fsGroup: 2000` typically grants **supplemental group** 2000 to processes and coordinates group ownership on supported volumes.
 
-Nếu chỉ đặt `runAsGroup: 2000`, ứng dụng có primary GID 2000 nhưng **không yêu cầu kubelet xử lý ownership của volume theo `fsGroup`**. Nếu chỉ đặt `fsGroup: 2000` mà bỏ `runAsGroup`, primary GID của process vẫn có thể không như mong đợi.
+Setting only `runAsGroup: 2000` gives the application primary GID 2000, yet **does not instruct kubelet to manage volume ownership via `fsGroup`**. Setting only `fsGroup: 2000` without `runAsGroup` can leave the process's primary GID unexpected.
 
-### 5.3. `supplementalGroups` và các nhóm từ image
+### 5.3. `supplementalGroups` and Groups from the Image
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
@@ -327,18 +327,18 @@ spec:
       - 3000
 ```
 
-Process có thể xuất hiện với groups `10001,2000,3000`. Trong cấu hình mặc định **Merge** ở những môi trường hỗ trợ mô hình này, runtime cũng có thể bổ sung các group membership liên quan tới user từ `/etc/group` trong image. Điều này có thể tạo **quyền nhóm ngoài dự kiến** mà manifest Pod không nêu rõ.
+The process may appear with groups `10001,2000,3000`. Under the default **Merge** behavior in environments supporting this model, the runtime may also include group memberships associated with the user in the image's `/etc/group`. This can introduce **unexpected group permissions** not visible in the Pod manifest.
 
-Ví dụ image:
+Image example:
 
 ```text
-/etc/group (minh họa)
+/etc/group (illustrative)
 shared:x:50000:appuser
 ```
 
-Nếu user trong image được tính là thành viên nhóm `50000`, group này có thể xuất hiện trong tiến trình dù Pod chỉ cấu hình `fsGroup: 2000`. Đây là rủi ro đặc biệt trong môi trường nhiều tenant hoặc nơi volume/filesystems dùng group ID để phân tách dữ liệu.
+If the user inside the image is a member of group `50000`, that group can appear in the process even though the Pod only specifies `fsGroup: 2000`. This poses a particular risk in multi-tenant environments or where volumes/filesystems isolate data by group ID.
 
-Một số phiên bản Kubernetes cung cấp `supplementalGroupsPolicy`:
+Some Kubernetes versions provide `supplementalGroupsPolicy`:
 
 ```yaml
 spec:
@@ -351,26 +351,26 @@ spec:
     supplementalGroupsPolicy: Strict
 ```
 
-Ý nghĩa `Strict` là giới hạn những group được gắn theo các trường khai báo tường minh thay vì tự hợp nhất nhóm từ `/etc/group` theo kiểu Merge. **Không áp dụng đoạn này nguyên trạng trên cluster chưa xác minh hỗ trợ field, feature gate và node runtime.** Khi node không hỗ trợ policy tương ứng, Pod có thể bị từ chối scheduling/kubelet hoặc hoạt động theo semantics của phiên bản; phải kiểm tra tài liệu phiên bản thực tế và feature support của node.
+`Strict` restricts attached groups strictly to those explicitly declared rather than automatically merging groups from `/etc/group` (`Merge`). **Do not apply this snippet verbatim on a cluster without verifying field support, feature gates, and node runtime compatibility.** When a node does not support the policy, Pods may fail scheduling or startup, or behave per that version's semantics; always check actual version documentation and node support.
 
-### 5.4. Quyền trên volume và `umask`
+### 5.4. Volume Permissions and `umask`
 
-Khi hai container dùng chung volume, đảm bảo file mà container A tạo ra có group permission phù hợp cho B. Ví dụ trong shell:
+When two containers share a volume, ensure files created by container A carry appropriate group permissions for B. For example, in shell:
 
 ```bash
 umask 0002
 printf 'hello\n' > /shared/message.txt
 ```
 
-Với file được tạo theo mode thông thường, `umask 0002` giúp file có group-write (`0664`); nếu thư mục shared có setgid và group owner đúng, file mới thường kế thừa group của thư mục. Ngược lại, `umask 0077` có thể tạo file `0600` và làm container B không đọc/ghi được **dù cùng supplemental group**.
+For files created with normal default modes, `umask 0002` enables group-write (`0664`); if the shared directory has the setgid bit and the right group owner, newly created files typically inherit the directory's group. Conversely, `umask 0077` creates `0600` files, blocking container B from reading or writing **even with the same supplemental group**.
 
-Điều này giải thích lỗi “đã có `fsGroup` nhưng reader vẫn Permission denied”: cần kiểm tra quyền của **file/thư mục cụ thể** sau khi chúng được tạo, không chỉ giá trị fsGroup ở Pod spec.
+This explains "we set `fsGroup`, yet the reader still gets Permission denied": inspect the permissions of the **specific files and directories** after creation, not just the `fsGroup` field in the Pod spec.
 
-## 6. `fsGroupChangePolicy` và điểm khác biệt của CSI/PVC
+## 6. `fsGroupChangePolicy` and CSI/PVC Differences
 
-### 6.1. Tại sao kubelet có thể khởi động Pod chậm khi có volume lớn?
+### 6.1. Why Can Kubelet Start Pods Slowly with Large Volumes?
 
-Với một volume filesystem có rất nhiều file, việc đổi group ownership/permissions đệ quy khi mount có thể tốn thời gian đáng kể. Kubernetes có trường Pod-level:
+For filesystem volumes holding vast numbers of files, recursively changing group ownership and permissions at mount time can add substantial startup delay. Kubernetes provides a Pod-level field:
 
 ```yaml
 spec:
@@ -379,41 +379,41 @@ spec:
     fsGroupChangePolicy: OnRootMismatch
 ```
 
-Hai giá trị phổ biến:
+Two common values:
 
-| Giá trị | Cách hiểu |
+| Value | Behavior |
 | --- | --- |
-| `Always` | Kubelet thực hiện xử lý ownership/permission theo cơ chế áp dụng cho volume mỗi khi cần mount, nếu được hỗ trợ |
-| `OnRootMismatch` | Chỉ thực hiện xử lý đệ quy khi kiểm tra thư mục gốc volume cho thấy group/permissions không khớp kỳ vọng |
+| `Always` | Kubelet performs ownership/permission updates on the volume whenever mounting, if supported |
+| `OnRootMismatch` | Performs recursive updates only if inspecting the volume root directory shows mismatched group/permissions |
 
-**`OnRootMismatch` là tối ưu hóa, không bảo đảm tất cả file con có permission đúng.** Nếu thư mục gốc nhìn đúng nhưng một số file bên trong mang group/mode sai, có thể không xảy ra chown/chmod đệ quy cần thiết và ứng dụng vẫn gặp `Permission denied`.
+**`OnRootMismatch` is an optimization, not a guarantee that every child file has the right permissions.** If the root directory looks right while some nested files have incorrect groups or modes, the needed recursive chown/chmod may be skipped, leaving the app with `Permission denied`.
 
-### 6.2. Không phải volume nào cũng bị ảnh hưởng
+### 6.2. Not Every Volume Type Is Affected
 
-`fsGroupChangePolicy` **không có tác dụng với một số loại volume ephemeral** như `secret`, `configMap` và `emptyDir` theo cơ chế kubelet được tài liệu hóa. Các loại volume khác và CSI driver có thể có hành vi riêng.
+`fsGroupChangePolicy` **has no effect on certain ephemeral volume types** such as `secret`, `configMap`, and `emptyDir` under documented kubelet behavior. Other volume types and CSI drivers may also behave differently.
 
-Đặc biệt khi CSI driver hỗ trợ ủy quyền `fsGroup` qua CSI volume mount group capability, kubelet có thể **giao việc xử lý filesystem group cho CSI driver**. Khi đó `fsGroupChangePolicy` của kubelet không quyết định việc driver thay permission theo cách tương tự.
+Specifically, when a CSI driver supports delegating `fsGroup` via CSI volume mount group capabilities, kubelet may **hand filesystem group handling off to the CSI driver**. In such cases, kubelet's `fsGroupChangePolicy` does not govern driver-side permission updates in the same way.
 
-Không coi `fsGroupChangePolicy: OnRootMismatch` là giải pháp chung cho NFS, object-backed filesystem hoặc một storage backend không hỗ trợ chown.
+Do not assume `fsGroupChangePolicy: OnRootMismatch` is a universal fix for NFS, object-backed filesystems, or storage backends that do not support `chown`.
 
 ### 6.3. `CSIDriver.spec.fsGroupPolicy`
 
-CSI driver có thể công bố chính sách xử lý fsGroup trên đối tượng `CSIDriver`:
+A CSI driver can advertise its `fsGroup` handling policy on the `CSIDriver` object:
 
 ```yaml
 spec:
   fsGroupPolicy: ReadWriteOnceWithFSType
 ```
 
-Những giá trị được Kubernetes CSI integration dùng gồm:
+Values used by Kubernetes CSI integration include:
 
-- **`ReadWriteOnceWithFSType`:** điều kiện áp dụng theo access mode/filesystem và cách mount mà Kubernetes hỗ trợ cho driver.
-- **`File`:** yêu cầu xử lý ownership/permissions của file volume phù hợp mà không ràng buộc theo cùng điều kiện mặc định.
-- **`None`:** Kubernetes không thực hiện thay đổi filesystem permissions dựa trên fsGroup theo cơ chế này.
+- **`ReadWriteOnceWithFSType`:** applies conditions based on access mode, filesystem type, and how Kubernetes mounts the driver.
+- **`File`:** requests handling volume file ownership/permissions appropriately without the same default constraints.
+- **`None`:** Kubernetes does not alter filesystem permissions based on `fsGroup` through this mechanism.
 
-Đây là **trích đoạn CSIDriver spec để đọc**, không phải manifest apply. Cơ chế fsGroup cụ thể còn tùy driver, phiên bản và việc CSI driver tự quản lý mount group. Không chỉnh một `CSIDriver` dùng chung chỉ để sửa lỗi UID/GID cho một Pod.
+This is a **`CSIDriver` spec excerpt for inspection**, not a manifest to apply. Exact `fsGroup` semantics vary by driver, version, and whether the CSI driver manages mount groups natively. Never modify a shared `CSIDriver` just to work around a UID/GID error on a single Pod.
 
-Lệnh kiểm tra **chỉ đọc**:
+**Read-only** inspection commands:
 
 ```bash
 kubectl --context LAB_CONTEXT get csidrivers
@@ -421,33 +421,34 @@ kubectl --context LAB_CONTEXT get csidriver LAB_DRIVER -o yaml
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE describe pod LAB_POD
 ```
 
-`LAB_CONTEXT`, `LAB_DRIVER`, `LAB_NAMESPACE` và `LAB_POD` là placeholders. Nếu bạn không có quyền đọc CSIDriver hoặc Pod, nhờ platform team kiểm tra theo RBAC tối thiểu, không cấp `cluster-admin`.
+`LAB_CONTEXT`, `LAB_DRIVER`, `LAB_NAMESPACE`, and `LAB_POD` are placeholders. If you lack permissions to read `CSIDriver` or Pod objects, ask the platform team to inspect them under least-privilege RBAC rather than requesting `cluster-admin`.
 
-### 6.4. Những tình huống backend không dễ thay owner
+### 6.4. Backends Where Changing Owner Is Not Straightforward
 
-- **NFS root-squash:** thao tác `chown` từ node/container có thể bị server từ chối; group ownership cần được chuẩn bị ở server/storage backend.
-- **Read-only PV/mount:** không thể ghi chỉ nhờ `fsGroup`.
-- **CSI driver quản lý permission riêng:** `fsGroup` có thể bị bỏ qua hoặc chỉ có tác dụng trong một cấu hình cụ thể.
-- **Dữ liệu cũ nhiều file:** `OnRootMismatch` hoặc root folder đúng có thể che các file con mang owner/group sai.
-- **Quyền ứng dụng:** app dùng `umask 0077` hoặc tạo thư mục `0700` thì group 2000 vẫn không đọc/ghi được.
-- **SELinux/AppArmor:** có thể từ chối dù UID/GID và mode bits phù hợp.
+- **NFS root-squash:** `chown` operations from nodes/containers may be rejected by the server; group ownership must be prepared on the storage server/backend.
+- **Read-only PV/mount:** `fsGroup` cannot make a read-only mount writable.
+- **CSI driver manages permissions independently:** `fsGroup` may be ignored or apply only in specific configurations.
+- **Legacy datasets with many files:** `OnRootMismatch` or a matching root directory can mask nested files with incorrect owners/groups.
+- **Application permissions:** an app using `umask 0077` or creating `0700` directories remains inaccessible to group 2000.
+- **SELinux/AppArmor:** can still deny access even when UID/GID and mode bits match.
 
-Đối với PV/PVC chứa dữ liệu quan trọng, không chạy `chmod -R 777` hoặc `chown -R` trực tiếp trong production mà chưa backup, đánh giá owner/dataset và storage semantics. Việc thay owner trên lượng dữ liệu lớn có thể làm gián đoạn hoạt động.
+For PVs/PVCs holding important data, never run `chmod -R 777` or `chown -R` directly in production without backups and a review of data ownership and storage semantics. Changing ownership across massive datasets can disrupt operations.
 
-## 7. Volume, root filesystem và các đường dẫn ứng dụng cần ghi
+## 7. Volumes, Root Filesystem, and Paths Applications Need to Write
 
-### 7.1. `readOnlyRootFilesystem` không đồng nghĩa mọi mount đều read-only
+### 7.1. `readOnlyRootFilesystem` Does Not Make Every Mount Read-Only
 
-Một container có thể cấu hình:
+A container can specify:
 
 ```yaml
 securityContext:
   readOnlyRootFilesystem: true
 ```
 
-Khi đó root filesystem của image được mount read-only; tiến trình không thể tùy ý tạo `/app/tmp` hoặc sửa `/etc/config` bên trong image layer. Nhưng nếu Pod mount một volume writable tại `/work`, ứng dụng **vẫn có thể ghi vào `/work`** nếu filesystem permissions cho phép.
+This mounts the image's root filesystem read-only; the process cannot arbitrarily create `/app/tmp` or modify `/etc/config` inside the image layer. However, if the Pod mounts a writable volume at `/work`, the application **can still write to `/work`** if filesystem permissions allow.
 
 ```yaml
+# Pod.spec excerpt
 volumeMounts:
   - name: work
     mountPath: /work
@@ -457,60 +458,60 @@ volumes:
       sizeLimit: 16Mi
 ```
 
-Đây là trích đoạn Pod spec. `readOnlyRootFilesystem` và `emptyDir` **bổ trợ nhau**: image bất biến hơn trong runtime, trong khi ứng dụng có khu vực scratch với kích thước giới hạn. `emptyDir.sizeLimit` là giới hạn được Kubernetes áp dụng theo cơ chế local ephemeral storage; cách thực thi/giám sát có thể phụ thuộc node/kubelet.
+This is a Pod spec excerpt. `readOnlyRootFilesystem` and `emptyDir` **complement each other**: the image remains immutable at runtime while the app gets a bounded scratch area. `emptyDir.sizeLimit` sets a Kubernetes local ephemeral storage limit whose enforcement/monitoring depends on the node and kubelet.
 
-### 7.2. `emptyDir` vs PVC
+### 7.2. `emptyDir` vs. PVC
 
-| Loại volume | Mục đích | Quyền UID/GID |
+| Volume Type | Purpose | UID/GID Permissions |
 | --- | --- | --- |
-| `emptyDir` | Scratch theo vòng đời Pod | Có thể dùng `fsGroup`/permission tương ứng, kiểm tra mode và file tạo mới |
-| PVC filesystem | Dữ liệu có vòng đời độc lập với Pod | Tùy filesystem, CSI driver, `fsGroupPolicy`, mount options và dữ liệu đã tồn tại |
-| `configMap` | Cấp cấu hình | Thông thường **read-only** về nội dung; không phải ổ ghi |
-| `secret` | Cấp dữ liệu bí mật | Nội dung thường được mount read-only; cần quản trị credential và permission |
-| `projected` | ServiceAccount token/ConfigMap/Secret/Downward API tổng hợp | Thường dùng read-only, không tùy ý sửa nội dung được quản lý |
+| `emptyDir` | Ephemeral scratch tied to Pod lifecycle | Supports `fsGroup`/corresponding permissions; verify mode and newly created files |
+| Filesystem PVC | Data with lifecycle independent of the Pod | Depends on filesystem, CSI driver, `fsGroupPolicy`, mount options, and existing data |
+| `configMap` | Provide configuration | Typically **read-only** content; not a writable runtime store |
+| `secret` | Provide sensitive data | Typically mounted read-only; requires credential and permission governance |
+| `projected` | Combined ServiceAccount token/ConfigMap/Secret/Downward API | Usually read-only; managed content should not be modified arbitrarily |
 
-**Có thể đọc Secret file không có nghĩa nên cho Pod gọi Kubernetes API để đọc mọi Secret.** Quyền của process trên file đã được mount khác với RBAC quyền đọc resource `secrets` ở kube-apiserver.
+**Being able to read a Secret file does not mean the Pod should be allowed to call the Kubernetes API to read all Secrets.** Process file access on a mounted file is distinct from RBAC permissions on `secrets` resources in kube-apiserver.
 
-### 7.3. Vì sao `chmod` Secret/ConfigMap volume không phải giải pháp?
+### 7.3. Why Running `chmod` on Secret/ConfigMap Volumes Is Not a Solution
 
-File Secret/ConfigMap được kubelet quản lý và thường mount dưới dạng read-only. Khi gặp `Permission denied`:
+Secret and ConfigMap files are managed by kubelet and typically mounted read-only. When hitting `Permission denied`:
 
-- Kiểm tra `defaultMode`, `items[].mode`, `runAsUser`/`runAsGroup` và quyền đọc của file.
-- Kiểm tra chính xác đường dẫn mount và volume source.
-- Không cố `chmod/chown` file read-only từ container rồi coi đó là cấu hình bền vững.
-- Không đặt `defaultMode: 0777` để mở rộng quyền đọc credential cho toàn bộ process.
-- Nếu cần một file do ứng dụng ghi/biến đổi, tách dữ liệu cấu hình nguồn read-only khỏi một volume scratch writable theo quyền phù hợp.
+- Check `defaultMode`, `items[].mode`, `runAsUser`/`runAsGroup`, and file read permissions.
+- Verify the exact mount path and volume source.
+- Do not attempt to `chmod`/`chown` read-only files from inside the container as a durable configuration.
+- Never set `defaultMode: 0777` to expose credentials to every process.
+- If the application must modify or generate a file from configuration, keep the source configuration volume read-only and write derived files to a dedicated writable scratch volume with proper permissions.
 
-Trong YAML 1.2 và công cụ serialize khác nhau, biểu diễn số cho file mode có thể gây hiểu nhầm; khi xem kết quả `kubectl get pod -o yaml`, xác minh mode thực tế qua `ls -l` thay vì đoán từ cách hiển thị octal/decimal.
+Across YAML 1.2 and different serialization tools, numeric file mode representations can be confusing; when inspecting `kubectl get pod -o yaml`, confirm actual modes via `ls -l` rather than guessing from octal vs. decimal output.
 
-### 7.4. Không dùng `subPath` để che lỗi permission
+### 7.4. Do Not Use `subPath` to Hide Permission Errors
 
-`subPath` cho mount một đường con trong volume, nhưng không tự giải quyết ownership và đôi khi có semantics cập nhật riêng (đặc biệt với ConfigMap/Secret). Một mount vào path vốn có file ở image có thể che file gốc, và permission phải được kiểm tra trên **mount thực tế**.
+`subPath` mounts a subpath within a volume, yet does not fix ownership and sometimes carries distinct update semantics (especially for ConfigMaps and Secrets). Mounting over a path that already has files in the image hides the original files, so permissions must be verified on the **actual active mount**.
 
-Đừng thay volume không ghi được bằng `hostPath` chỉ vì nó “có vẻ dễ chmod hơn”. `hostPath` mở truy cập filesystem node và thường không đáp ứng Pod Security Restricted.
+Never replace an unwritable volume with `hostPath` just because it "seems easier to chmod." `hostPath` exposes the node filesystem and violates Pod Security Restricted.
 
-## 8. Các lớp hardening bổ sung ngoài UID/GID
+## 8. Hardening Layers Beyond UID/GID
 
-### 8.1. Tại sao non-root chưa đủ?
+### 8.1. Why Non-Root Alone Is Not Enough
 
-Chỉ đặt:
+Setting only:
 
 ```yaml
 securityContext:
   runAsUser: 10001
 ```
 
-không đảm bảo Pod đã được khóa chặt. Process vẫn có thể:
+does not mean a Pod is locked down. A process can still:
 
-- Ghi vào những đường dẫn nó có quyền sở hữu trên root filesystem.
-- Sử dụng Linux capabilities vẫn được cấp mặc định hoặc được add.
-- Khai thác setuid/setgid executables theo cơ chế được phép.
-- Truy cập ServiceAccount token nếu được mount.
-- Kết nối mạng tới mọi dịch vụ nếu không có NetworkPolicy tương ứng.
+- Write to paths it owns on the root filesystem.
+- Use Linux capabilities left enabled by default or explicitly added.
+- Exploit setuid/setgid executables where allowed.
+- Access a mounted ServiceAccount token.
+- Connect over the network to any service without NetworkPolicy restrictions.
 
-Hãy thiết kế defense-in-depth, không xem “UID khác 0” là toàn bộ tiêu chuẩn bảo mật.
+Design for defense in depth rather than treating "UID != 0" as a complete security standard.
 
-### 8.2. Baseline container an toàn
+### 8.2. Secure Container Baseline
 
 ```yaml
 securityContext:
@@ -525,17 +526,17 @@ securityContext:
     type: RuntimeDefault
 ```
 
-Đây là **cấu hình ý tưởng cho container securityContext**; `seccompProfile` cũng có thể đặt ở Pod-level. Khi sử dụng trên workload thật, xác minh API version, runtime, kernel và application compatibility. Các ứng dụng cần system calls, low port hoặc filesystem writes cụ thể có thể cần thiết kế khác có kiểm soát, không đơn giản loại bỏ toàn bộ bảo vệ.
+This is a **reference container `securityContext`**; `seccompProfile` can also be placed at the Pod level. When applying to real workloads, verify API version, runtime, kernel, and app compatibility. Applications needing specific syscalls, low ports, or filesystem writes may need controlled exceptions rather than stripping away all protections.
 
 ### 8.3. `allowPrivilegeEscalation: false`
 
-Trường này yêu cầu ngăn tiến trình tăng đặc quyền qua những cơ chế như binary setuid/setgid; trên Linux thường liên quan tới `no_new_privs`. Nó **không xóa quyền đã có từ trước**, cũng không thay thế `runAsNonRoot` hoặc loại bỏ các capabilities đang được cấp.
+This field instructs the runtime to prevent processes from gaining additional privileges via mechanisms like setuid/setgid binaries; on Linux this typically maps to `no_new_privs`. It **does not strip existing privileges**, nor does it replace `runAsNonRoot` or drop granted capabilities.
 
-Nếu container chạy `privileged` hoặc có `CAP_SYS_ADMIN`, thuộc tính privilege escalation có những giới hạn/ngoại lệ theo runtime. Trong workload Restricted, **không sử dụng đặc quyền này**.
+If a container runs `privileged` or holds `CAP_SYS_ADMIN`, privilege escalation semantics have runtime-specific limitations and exceptions. In Restricted workloads, **never use those privileges**.
 
 ### 8.4. `capabilities.drop: ["ALL"]`
 
-Linux capabilities tách một số quyền root thành các đơn vị như `NET_BIND_SERVICE`, `CHOWN`, `DAC_OVERRIDE`. Bỏ toàn bộ capabilities rồi chỉ add những quyền thực sự bắt buộc giúp giảm blast radius:
+Linux capabilities split traditional root privileges into units such as `NET_BIND_SERVICE`, `CHOWN`, and `DAC_OVERRIDE`. Dropping all capabilities and adding back only strictly required ones shrinks the blast radius:
 
 ```yaml
 securityContext:
@@ -544,28 +545,28 @@ securityContext:
       - ALL
 ```
 
-Với Pod Security Restricted, việc add capabilities bị giới hạn nghiêm ngặt (thông thường chỉ có ngoại lệ phù hợp như `NET_BIND_SERVICE` theo chuẩn). Nếu HTTP server cần lắng nghe, nên dùng **port không đặc quyền như 8080** và Service ánh xạ port 80/443 tới backend port thích hợp, thay vì mặc định nâng quyền container.
+Under Pod Security Restricted, adding capabilities is tightly constrained (typically limited to exceptions like `NET_BIND_SERVICE`). When an HTTP server needs to listen, prefer an **unprivileged port like 8080** with a Service mapping port 80/443 to the backend port instead of elevating container privileges.
 
-### 8.5. Seccomp, AppArmor và SELinux
+### 8.5. Seccomp, AppArmor, and SELinux
 
-`seccompProfile: RuntimeDefault` sử dụng profile mặc định của container runtime để giới hạn một phần system calls; các lớp AppArmor/SELinux có thể tăng bảo vệ nếu node và nền tảng hỗ trợ.
+`seccompProfile: RuntimeDefault` applies the container runtime's default profile to restrict system calls; AppArmor and SELinux add further protection when supported by the node and platform.
 
-Chúng là **lớp chính sách độc lập** với UID/GID: một thao tác có owner/group đúng vẫn có thể bị SELinux từ chối. Không gỡ bỏ seccomp hay đổi SELinux label toàn node để giải quyết một `Permission denied` chưa được điều tra.
+These are **policy layers independent** of UID/GID: an operation with matching owner/group can still be denied by SELinux. Never remove seccomp or change node-wide SELinux labels to bypass an uninvestigated `Permission denied`.
 
-### 8.6. Tắt mount ServiceAccount token nếu không cần API
+### 8.6. Disable ServiceAccount Token Mounting When API Access Is Unneeded
 
 ```yaml
 spec:
   automountServiceAccountToken: false
 ```
 
-Đây là cách giảm khả năng một ứng dụng bị khai thác dùng token để gọi Kubernetes API. Nếu Pod thật sự cần API, cấp ServiceAccount riêng với RBAC tối thiểu, projected token có lifecycle/audience phù hợp và bảo vệ token. **Non-root không làm bearer token trở nên vô hại nếu process đọc được nó.**
+This reduces the chance a compromised application can abuse a token to call the Kubernetes API. If the Pod genuinely needs API access, assign a dedicated ServiceAccount with least-privilege RBAC, projected tokens with proper lifecycle/audience, and token protection. **Non-root does not make a bearer token harmless if the process can read it.**
 
-## 9. Pod Security Admission và ranh giới với RBAC
+## 9. Pod Security Admission and Its Boundary with RBAC
 
-### 9.1. Namespace Restricted giúp kiểm soát nhiều cấu hình nguy hiểm
+### 9.1. Restricted Namespaces Block Many Dangerous Settings
 
-Pod Security Admission (PSA) có thể dùng nhãn Namespace như:
+Pod Security Admission (PSA) uses Namespace labels such as:
 
 ```yaml
 apiVersion: v1
@@ -577,62 +578,62 @@ metadata:
     pod-security.kubernetes.io/enforce-version: latest
 ```
 
-Khi PSA được cấu hình thực thi, chuẩn **Restricted** yêu cầu hoặc hạn chế các thuộc tính như:
+When PSA is enforcing, the **Restricted** standard requires or restricts attributes such as:
 
-- Chạy không phải root theo chính sách `runAsNonRoot` và không đặt UID 0.
-- Không cho container `privileged`, hạn chế host namespace/hostPath và nhiều kiểu host exposure.
-- Hạn chế Linux capabilities, yêu cầu `allowPrivilegeEscalation: false` và cấu hình seccomp phù hợp.
-- Giới hạn các loại volume có thể dùng.
+- Running non-root under `runAsNonRoot` policy without UID 0.
+- Forbidding `privileged` containers, host namespaces, `hostPath`, and various host exposures.
+- Restricting Linux capabilities, requiring `allowPrivilegeEscalation: false`, and requiring a valid seccomp profile.
+- Limiting allowed volume types.
 
-**Không phải cluster nào cũng bật PSA hoặc dùng đúng version policy như nhau.** Namespace labels chỉ có tác dụng khi admission plugin phù hợp thực thi; bên cạnh PSA có thể có ValidatingAdmissionPolicy/webhook riêng.
+**Not every cluster enables PSA or enforces the exact same policy version.** Namespace labels take effect only when the admission plugin is active; additionally, ValidatingAdmissionPolicy or custom webhooks may be present.
 
-### 9.2. Admission khác lỗi kubelet
+### 9.2. Admission Errors vs. Kubelet Errors
 
-Một Pod khai báo `runAsNonRoot: true` và `runAsUser: 0` có thể bị **admission validation/PSA** chặn vì vi phạm chính sách. Một Pod không đặt `runAsUser` nhưng image báo non-numeric `USER appuser` có thể được API chấp nhận, rồi **kubelet từ chối tạo container** vì không xác minh được user không phải root.
+A Pod specifying `runAsNonRoot: true` and `runAsUser: 0` can be blocked by **admission validation/PSA** for violating policy. A Pod omitting `runAsUser` whose image declares a non-numeric `USER appuser` may pass the API server, only for **kubelet to reject container creation** because it cannot verify a non-root user.
 
-Hai trường hợp này xảy ra **ở những giai đoạn khác nhau**:
+These happen **at different stages**:
 
 ```text
 API request CREATE Pod
-   ├── AuthN/AuthZ/Admission: có được phép lưu Pod?
-   └── Nếu lưu thành công:
+   ├── AuthN/AuthZ/Admission: Is the Pod allowed to be persisted?
+   └── If persisted successfully:
          Scheduler → kubelet → container runtime
-                              └── Kiểm tra image USER và runAsNonRoot
-                                   → có thể CreateContainerConfigError
+                              └── Check image USER and runAsNonRoot
+                                   → possible CreateContainerConfigError
 ```
 
-Đừng tăng RBAC của ServiceAccount để sửa lỗi kubelet UID. Tương tự, nếu RBAC trả 403 lúc tạo Pod thì dù securityContext hoàn hảo cũng không vượt qua authorization.
+Never widen ServiceAccount RBAC to fix a kubelet UID error. Conversely, if RBAC returns `403` during Pod creation, even a perfect `securityContext` will not bypass authorization.
 
-### 9.3. Giám sát quyền thay đổi Namespace labels
+### 9.3. Monitor Permissions to Modify Namespace Labels
 
-Người có quyền sửa nhãn Namespace có thể ảnh hưởng chính sách PSA và một số NetworkPolicy `namespaceSelector`. Với shared cluster, quản trị viên phải kiểm soát RBAC/admission đối với Namespace labels và quy trình thay đổi policy.
+Anyone permitted to edit Namespace labels can alter PSA enforcement and some NetworkPolicy `namespaceSelector` matches. In shared clusters, administrators must restrict RBAC/admission around Namespace labels and enforce change workflows.
 
-Không nới `pod-security.kubernetes.io/enforce` từ `restricted` xuống `privileged` để “chữa” một ứng dụng đang đòi root. Thay vào đó sửa image/volume ownership và yêu cầu quyền nhỏ nhất có thể.
+Never lower `pod-security.kubernetes.io/enforce` from `restricted` to `privileged` to "fix" an app demanding root. Instead, fix image/volume ownership and request the minimum required permissions.
 
-## 10. Lab: hai container khác UID/GID dùng chung `emptyDir` nhờ `fsGroup`
+## 10. Lab: Two Containers with Different UID/GIDs Sharing `emptyDir` via `fsGroup`
 
-### 10.1. Thiết kế và phạm vi thử nghiệm
+### 10.1. Lab Design and Scope
 
-Lab dùng **một namespace riêng** `workload-identity-lab`, một Pod `shared-group-demo` với hai container:
+This lab uses **a dedicated namespace** `workload-identity-lab` and a Pod `shared-group-demo` with two containers:
 
-| Container | UID | Primary GID | Supplemental group qua Pod `fsGroup` | Vai trò |
+| Container | UID | Primary GID | Supplemental Group via Pod `fsGroup` | Role |
 | --- | ---: | ---: | ---: | --- |
-| `writer` | 10001 | 10001 | 2000 | Tạo `/shared/message.txt` |
-| `reader` | 10002 | 10002 | 2000 | Đọc rồi ghi thêm một dòng vào file |
+| `writer` | 10001 | 10001 | 2000 | Create `/shared/message.txt` |
+| `reader` | 10002 | 10002 | 2000 | Read and append a line to the file |
 
-Thư mục `/shared` là volume `emptyDir` **dùng chung trong cùng Pod**. Khi volume hỗ trợ fsGroup như trong môi trường lab chuẩn, kubelet cung cấp group permissions thích hợp; shell writer đặt `umask 0002` để file mới cho group ghi. **Không chia sẻ root filesystem của image**, không phải PV/PVC bền vững và không có ServiceAccount token.
+`/shared` is an `emptyDir` volume **shared within the Pod**. When the volume supports `fsGroup` as in a standard lab environment, kubelet applies appropriate group permissions; the `writer` shell sets `umask 0002` so newly created files grant group write access. **The image root filesystem is not shared**, no persistent PV/PVC is used, and no ServiceAccount token is mounted.
 
-Điều kiện:
+Prerequisites:
 
-1. Cluster **kind/minikube hoặc cluster thử nghiệm đã được phê duyệt**, không production.
-2. Có quyền tạo Namespace/Pod trong phạm vi lab, image `busybox:1.36` được registry/admission cho phép.
-3. Không có Pod Security policy ngoài Restricted cấm các cấu hình non-root mặc dù hợp lệ.
-4. Namespace tên `workload-identity-lab` chưa thuộc người khác; nếu đã được dùng, chọn tên mới và thay nhất quán.
-5. Không tự thay CNI, CSI, kubelet, user namespaces, seccomp của node hoặc cluster admission controller.
+1. An **approved kind/minikube or test cluster**, never production.
+2. Permissions to create Namespaces/Pods within lab scope, with `busybox:1.36` permitted by registry/admission policies.
+3. No Pod Security policy stricter than Restricted blocking valid non-root configurations.
+4. The namespace `workload-identity-lab` is not owned by someone else; if already in use, pick a new name consistently.
+5. Do not modify CNI, CSI, kubelet, user namespaces, node seccomp, or cluster admission controllers.
 
-Lab sử dụng `emptyDir.sizeLimit: 16Mi`, mỗi container có CPU/memory requests/limits nhỏ, `restartPolicy: Never` và `activeDeadlineSeconds: 600` để tránh chạy mãi. **Pod kết thúc do deadline không tự xóa namespace**; vẫn phải cleanup.
+The lab uses `emptyDir.sizeLimit: 16Mi`, small CPU/memory requests/limits per container, `restartPolicy: Never`, and `activeDeadlineSeconds: 600` to avoid running indefinitely. **Pod termination via deadline does not automatically delete the namespace**; cleanup is still required.
 
-### 10.2. Preflight đúng cluster
+### 10.2. Cluster Preflight
 
 ```bash
 kubectl config get-contexts
@@ -643,11 +644,11 @@ kubectl --context LAB_CONTEXT get namespace workload-identity-lab
 kubectl --context LAB_CONTEXT auth can-i create namespaces
 ```
 
-Thay `LAB_CONTEXT` bằng context đã kiểm tra. Nếu `get namespace` trả `NotFound`, đó là bình thường trước khi tạo. Nếu namespace có sẵn và thuộc nhóm khác, **không apply đè hoặc xóa**. Khi thiếu quyền, yêu cầu môi trường lab đúng scope thay vì tự cấp cluster-admin.
+Replace `LAB_CONTEXT` with your verified context. `NotFound` from `get namespace` is normal before creation. If the namespace already exists and belongs to another team, **do not overwrite or delete it**. If you lack permissions, request an appropriately scoped lab environment rather than asking for `cluster-admin`.
 
-### 10.3. Manifest đầy đủ
+### 10.3. Full Manifest
 
-Lưu thành `nonroot-uid-gid-lab.yaml`:
+Save as `nonroot-uid-gid-lab.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -756,17 +757,17 @@ spec:
         sizeLimit: 16Mi
 ```
 
-Điểm cần quan sát:
+Key observations:
 
-- **Mỗi container dùng UID/GID riêng** ở container-level, không phụ thuộc numeric USER của image.
-- **`fsGroup: 2000` nằm ở Pod-level**, bổ sung nhóm dùng cho volume; nó không biến hai container thành cùng UID.
-- `emptyDir` chỉ lưu dữ liệu trong vòng đời Pod và thường hỗ trợ xử lý group permissions; file group inheritance còn tùy filesystem/dir mode.
-- `umask 0002` giúp file writer tạo ra có group-write permission. Nếu ứng dụng thực dùng umask khác, phải kiểm tra thay vì giả định.
-- Root filesystem của image chỉ đọc, còn mount `/shared` có thể ghi. Vì thế thao tác hợp lệ sẽ thành công ở `/shared` mà không cần root.
-- Container bị giới hạn quyền qua `allowPrivilegeEscalation: false`, `capabilities.drop: ALL`, seccomp và non-root; không dùng hostPath/privileged hoặc bearer token.
-- `activeDeadlineSeconds: 600` giới hạn vòng đời Pod, nên **các bước quan sát phải thực hiện khi Pod còn Running**. Nếu quá deadline, xóa và tạo lại Pod **chỉ trong namespace lab** nếu cần thử lại.
+- **Each container sets its own UID/GID** at the container level, independent of any numeric `USER` in the image.
+- **`fsGroup: 2000` is at the Pod level**, adding the volume group without forcing both containers to share the same UID.
+- `emptyDir` persists only for the Pod's lifetime and generally supports group permission handling; file group inheritance also depends on the filesystem/directory mode.
+- `umask 0002` ensures files created by `writer` have group-write permission. Real apps using a different umask must be checked rather than assumed.
+- The image root filesystem is read-only, while `/shared` is writable. Valid writes therefore succeed in `/shared` without root.
+- Containers are constrained with `allowPrivilegeEscalation: false`, `capabilities.drop: ALL`, seccomp, and non-root, with no `hostPath`, `privileged`, or bearer token.
+- `activeDeadlineSeconds: 600` caps Pod lifetime, so **inspection steps must run while the Pod is Running**. If the deadline expires, delete and recreate the Pod **only inside the lab namespace** to retry.
 
-### 10.4. Apply và xác minh Pod
+### 10.4. Apply and Verify the Pod
 
 ```bash
 kubectl --context LAB_CONTEXT apply -f nonroot-uid-gid-lab.yaml
@@ -780,7 +781,7 @@ kubectl --context LAB_CONTEXT -n workload-identity-lab \
   logs pod/shared-group-demo -c reader --tail=40
 ```
 
-Kỳ vọng:
+Expected output:
 
 ```text
 writer identity:
@@ -792,11 +793,11 @@ uid=10002 gid=10002 groups=10002,2000
 reader appended successfully
 ```
 
-Output `id` thực tế có thể khác về cách hiển thị group names và thứ tự, và image có thể thêm group qua `/etc/group` nếu triển khai dùng chính sách Merge. Điều quan trọng là **UID/GID chính đúng, có supplemental group 2000 và file thao tác được**.
+Actual `id` output may vary in how group names and order are displayed, and an image may contribute additional groups from `/etc/group` under `Merge` behavior. What matters is that **primary UID/GID are right, supplemental group 2000 is present, and file operations succeed**.
 
-Nếu Pod đang Running nhưng reader chưa ghi xong, chờ thêm một lần log; Pod Ready chỉ báo container đang chạy theo readiness mặc định khi chưa có readiness probe, không tự chứng minh nội dung file đã được trao đổi.
+If the Pod is Running but `reader` has not appended yet, re-check logs shortly; Pod `Ready` without a custom readiness probe only means the containers are running, not that file exchange has completed.
 
-### 10.5. Kiểm chứng từ bên trong từng container
+### 10.5. Verify from Inside Each Container
 
 ```bash
 kubectl --context LAB_CONTEXT -n workload-identity-lab \
@@ -811,25 +812,25 @@ kubectl --context LAB_CONTEXT -n workload-identity-lab \
   exec pod/shared-group-demo -c reader -- cat /shared/message.txt
 ```
 
-Output nội dung sau khi reader hoàn thành thường là:
+Content after `reader` completes should be:
 
 ```text
 writer-uid-10001
 reader-uid-10002
 ```
 
-Khi làm bài kiểm tra thực, hãy phân biệt:
+When verifying, distinguish:
 
-1. File có **owner UID 10001** (writer).
-2. File có group owner **2000** nếu group inheritance của volume hoạt động như mong đợi.
-3. File có **group-write** (ví dụ `-rw-rw-r--`).
-4. Process reader có **supplemental group 2000**.
+1. File is **owned by UID 10001** (`writer`).
+2. File has group owner **2000** if volume group inheritance worked as expected.
+3. File has **group-write** (e.g., `-rw-rw-r--`).
+4. The `reader` process holds **supplemental group 2000**.
 
-Reader không cần có UID 10001 và không phải chạy root để sửa file; quyền group phù hợp là đủ.
+`reader` neither needs UID 10001 nor needs to run as root to append to the file; proper group permissions suffice.
 
-### 10.6. Negative test: root filesystem chỉ đọc
+### 10.6. Negative Test: Read-Only Root Filesystem
 
-Trong namespace lab và container writer:
+In the lab namespace and `writer` container:
 
 ```bash
 kubectl --context LAB_CONTEXT -n workload-identity-lab \
@@ -837,9 +838,9 @@ kubectl --context LAB_CONTEXT -n workload-identity-lab \
   sh -c 'touch /should-not-be-created'
 ```
 
-Kỳ vọng lệnh trả nonzero với thông báo dạng `Read-only file system` hoặc `Permission denied`. Không dùng `|| true` để che kết quả; lỗi ở đây **là bằng chứng một hành vi bị hạn chế đúng ý định**.
+Expect a non-zero exit code with an error like `Read-only file system` or `Permission denied`. Do not append `|| true` to mask the exit code; the failure here **is evidence that writes outside allowed volumes are blocked**.
 
-Sau đó thử thao tác tại volume writable:
+Next, test writing inside the writable volume:
 
 ```bash
 kubectl --context LAB_CONTEXT -n workload-identity-lab \
@@ -850,11 +851,11 @@ kubectl --context LAB_CONTEXT -n workload-identity-lab \
   cat /shared/work-test.txt
 ```
 
-Lưu ý lệnh writer tạo `work-test.txt` có thể chịu **umask của shell mới tạo bởi `kubectl exec`**, không nhất thiết kế thừa `umask 0002` do process main đã đặt. Reader chỉ cần quyền đọc trong phép thử này; nếu muốn kiểm tra group-write cho file mới, đặt `umask 0002` rõ ràng ngay trong lệnh exec.
+Note that the `writer` command creating `work-test.txt` inherits **the umask of the new shell spawned by `kubectl exec`**, not necessarily the `umask 0002` set by the main process. `reader` only needs read permission for this test; to test group-write on newly created files via `exec`, set `umask 0002` explicitly inside the exec command.
 
-### 10.7. Nếu reader gặp Permission denied thì xem gì?
+### 10.7. What to Check If `reader` Gets Permission Denied
 
-Hãy thu thập bằng chứng thay vì nâng quyền:
+Gather evidence instead of elevating privileges:
 
 ```bash
 kubectl --context LAB_CONTEXT -n workload-identity-lab \
@@ -869,19 +870,19 @@ kubectl --context LAB_CONTEXT -n workload-identity-lab \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Đối chiếu:
+Cross-check:
 
-- Có group 2000 trong `id` của reader?
-- Thư mục `/shared` có group 2000 và quyền traverse/execute?
-- File có group owner 2000 và group-read/write?
-- Writer có đặt umask 0002 trước khi tạo file?
-- Có Security Admission hoặc SELinux/driver policy riêng đang chặn không?
+- Is group 2000 present in `reader`'s `id` output?
+- Does `/shared` have group 2000 and traverse/execute permissions?
+- Does the file have group owner 2000 and group read/write?
+- Did `writer` set `umask 0002` before creating the file?
+- Is Security Admission or a custom SELinux/driver policy blocking access?
 
-**Không thay thành `runAsUser: 0`, `privileged: true` hoặc `chmod -R 777 /shared` chỉ để test PASS.** Nếu runtime/volume không hỗ trợ kỳ vọng permission, ghi nhận điều kiện môi trường và xử lý theo nền tảng.
+**Never switch to `runAsUser: 0`, `privileged: true`, or `chmod -R 777 /shared` just to make a test PASS.** If the runtime/volume does not support the expected permissions, document the environment condition and resolve it at the platform level.
 
 ### 10.8. Cleanup
 
-Nếu muốn xóa riêng Pod trước:
+If deleting the Pod first:
 
 ```bash
 kubectl --context LAB_CONTEXT -n workload-identity-lab \
@@ -889,7 +890,7 @@ kubectl --context LAB_CONTEXT -n workload-identity-lab \
 kubectl --context LAB_CONTEXT -n workload-identity-lab get pods
 ```
 
-Chỉ khi Namespace là **do bạn tạo riêng và không có tài nguyên của người khác**, mới xóa namespace:
+Only if the Namespace was **created by you exclusively and holds no other user's resources**, delete the namespace:
 
 ```bash
 kubectl --context LAB_CONTEXT get namespace workload-identity-lab
@@ -899,33 +900,33 @@ kubectl --context LAB_CONTEXT \
   wait --for=delete namespace/workload-identity-lab --timeout=180s
 ```
 
-`emptyDir` sẽ bị dọn theo vòng đời Pod, không có PVC/PV để xóa trong lab này. Nếu namespace dùng chung, **không xóa Namespace**; chỉ xóa chính xác Pod do lab tạo sau khi xác nhận chủ sở hữu. Lab không yêu cầu sửa RBAC, CNI, CSI hoặc Pod Security cấu hình cấp cluster.
+`emptyDir` is cleaned up with the Pod, and no PVC/PV exists in this lab. On a shared namespace, **never delete the Namespace**; delete only the specific lab Pod after verifying ownership. This lab never requires modifying RBAC, CNI, CSI, or cluster-wide Pod Security configurations.
 
-## 11. Runbook: ứng dụng non-root không khởi động hoặc không ghi được
+## 11. Runbook: Non-Root Application Fails to Start or Cannot Write
 
-### 11.1. Bảng phân loại triệu chứng
+### 11.1. Symptom Triage Table
 
-| Triệu chứng | Nhóm nguyên nhân | Bằng chứng/biện pháp |
+| Symptom | Cause Category | Evidence / Action |
 | --- | --- | --- |
-| `CreateContainerConfigError` vì image USER root | `runAsNonRoot: true` không chấp nhận UID 0 | Đọc Pod Events; sửa image USER hoặc `runAsUser` nonzero phù hợp |
-| `non-numeric user` với `runAsNonRoot` | Kubelet không xác minh UID từ tên trong image | Chỉ định numeric UID hoặc build image dùng numeric USER |
-| `id -u` không phải 0 nhưng `id -g` là 0 | Primary GID đến từ image/runtime | Đặt `runAsGroup` hợp lý và kiểm tra quyền file |
-| `Permission denied` khi mở `/app/cache` | File/dir owner hoặc mode không cho UID mới | Sửa Dockerfile ownership hoặc mount writable volume hẹp |
-| `Read-only file system` trên `/tmp` | Root filesystem read-only | Cân nhắc mount `emptyDir` riêng tại path cần ghi, có giới hạn |
-| `Permission denied` trên PVC | `fsGroup`/fsGroupPolicy/ACL/NFS root-squash hoặc file cũ sai owner | Đọc PV/CSI driver/permission; không chmod 777 production |
-| Writer tạo file, reader không append | Umask, group inheritance, group-write thiếu | `id`, `ls -l`, setgid dir và file mode |
-| Pod chạy trên node này nhưng fail node khác | CSI/runtime/SELinux/node feature khác nhau | Pod Events, CSINode/driver/node policy, đối chiếu node |
-| Pod bị PSA từ chối | SecurityContext không đáp ứng Restricted | Đọc admission error, sửa YAML không nới Namespace policy |
-| Container chạy được nhưng HTTP bind port 80 lỗi | Cổng đặc quyền/capabilities hoặc bind settings | Dùng app port 8080 + Service mapping; kiểm tra capability nếu thực cần |
-| `whoami` báo unknown user | UID numeric không có dòng `/etc/passwd` | `id -u` xác minh UID; sửa image user database nếu app cần tên |
-| App cần ghi log vào `/var/log` nhưng rootfs read-only | Đường log bị khóa | Ghi stdout/stderr hoặc volume riêng, không làm rootfs RW toàn bộ |
-| `fsGroupChangePolicy` dường như không tác dụng | Volume type/CSI delegation không áp dụng policy | CSIDriver `fsGroupPolicy`, loại volume và docs |
-| Pod vẫn đọc Secret dù non-root | File mount cho phép đọc và RBAC/volume policy riêng | Giảm Secret mount/exposure; non-root không tự chặn credential |
-| Non-root Pod vẫn gọi Kubernetes API ngoài ý muốn | Projected token và RBAC còn quyền | `automountServiceAccountToken`, SA/RBAC, audit |
+| `CreateContainerConfigError` because image `USER` is root | `runAsNonRoot: true` rejects UID 0 | Read Pod Events; fix image `USER` or set valid non-zero `runAsUser` |
+| `non-numeric user` with `runAsNonRoot` | Kubelet cannot verify UID from image username | Specify numeric UID or rebuild image with numeric `USER` |
+| `id -u` non-zero yet `id -g` is 0 | Primary GID inherited from image/runtime | Set appropriate `runAsGroup` and verify file permissions |
+| `Permission denied` opening `/app/cache` | File/dir owner or mode blocks new UID | Fix Dockerfile ownership or mount narrow writable volume |
+| `Read-only file system` on `/tmp` | Read-only root filesystem | Consider mounting bounded `emptyDir` at the writable path |
+| `Permission denied` on PVC | `fsGroup`/`fsGroupPolicy`/ACLs/NFS root-squash or stale file owners | Inspect PV/CSI driver/permissions; never `chmod 777` production |
+| Writer creates file, reader cannot append | Umask, group inheritance, missing group-write | Check `id`, `ls -l`, directory setgid, and file mode |
+| Pod runs on one node yet fails on another | Differing CSI/runtime/SELinux/node features | Pod Events, CSINode/driver/node policies, compare nodes |
+| Pod rejected by PSA | `securityContext` violates Restricted | Read admission error, fix YAML without weakening Namespace policy |
+| Container runs yet HTTP bind port 80 fails | Privileged port restriction/capabilities or bind settings | Use app port 8080 + Service mapping; check capability if genuinely needed |
+| `whoami` reports unknown user | Numeric UID lacks `/etc/passwd` entry | Verify UID with `id -u`; add user database entry in image if app needs name |
+| App needs to write logs to `/var/log` yet rootfs is read-only | Log path is locked | Log to stdout/stderr or a dedicated volume, not a globally RW rootfs |
+| `fsGroupChangePolicy` appears ignored | Volume type or CSI delegation bypasses policy | Check `CSIDriver` `fsGroupPolicy`, volume type, and docs |
+| Pod still reads Secret despite non-root | Mounted file allows read and RBAC/volume policies are separate | Minimize Secret mounts/exposure; non-root alone does not block credentials |
+| Non-root Pod still calls Kubernetes API unexpectedly | Projected token and RBAC permissions still exist | Check `automountServiceAccountToken`, SA/RBAC, audit logs |
 
-### 11.2. Bộ lệnh đọc bằng chứng
+### 11.2. Read-Only Evidence Collection Commands
 
-Thay placeholders và chỉ dùng scope bạn có quyền:
+Replace placeholders and stay within authorized scope:
 
 ```bash
 kubectl config get-contexts
@@ -943,76 +944,76 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE exec pod/LAB_POD \
   -c LAB_CONTAINER -- ls -l /work
 ```
 
-`kubectl exec` chỉ hoạt động khi container đã chạy và image có lệnh tương ứng. Nếu container không start, dùng **Events, last state và image metadata/build process**; không thể dựa vào `exec` để debug một container chưa từng được tạo.
+`kubectl exec` works only when the container is running and the image includes those commands. If the container fails to start, rely on **Events, last termination state, and image metadata/build definitions**; `exec` cannot debug a container that never started.
 
-Image distroless có thể không có `sh`, `id` hoặc `ls`. Không cài thêm shell vào image production chỉ để debug; ưu tiên công cụ quan sát/ephemeral debugging được nền tảng phê duyệt, tránh truy cập dữ liệu nhạy cảm.
+Distroless images may lack `sh`, `id`, or `ls`. Do not install shells into production images just for debugging; use platform-approved observability or ephemeral debugging workflows without accessing sensitive data.
 
-### 11.3. Thứ tự xử lý
+### 11.3. Troubleshooting Sequence
 
-1. **Xác minh Pod và container thực tế:** `securityContext` ở Pod-level, container-level, image `USER` và các field admission đã default/mutate.
-2. **Đọc lỗi đầu tiên:** từ admission, kubelet/CRI hay ứng dụng? Không coi mọi `Permission denied` là một lỗi RBAC.
-3. **Kiểm tra process identity:** `id -u`, `id -g`, `id -G` nếu container chạy.
-4. **Kiểm tra đường dẫn đúng:** root filesystem, `emptyDir`, PVC, Secret/ConfigMap, `subPath`, mount readOnly, file owner/mode/ACL.
-5. **Kiểm tra volume implementation:** `fsGroup` có áp dụng loại volume này không? CSI/NFS có hỗ trợ đổi group/permission?
-6. **Sửa ở nguồn trạng thái mong muốn:** Dockerfile/image build, Deployment/StatefulSet Pod template, PVC filesystem policy hoặc platform-managed storage, không patch thủ công container runtime.
-7. **Kiểm thử ở staging:** positive write/read và negative write ngoài thư mục cho phép, không làm lộ credential.
-8. **Theo dõi rollout:** Pod Ready, volume mount latency, permission errors, application errors và security admission events.
+1. **Verify actual Pod and container configuration:** Pod-level `securityContext`, container-level `securityContext`, image `USER`, and any admission defaults/mutations.
+2. **Read the initial error:** did it come from admission, kubelet/CRI, or the app? Never treat every `Permission denied` as an RBAC issue.
+3. **Check process identity:** `id -u`, `id -g`, `id -G` if the container is running.
+4. **Inspect the exact path:** root filesystem, `emptyDir`, PVC, Secret/ConfigMap, `subPath`, `readOnly` mounts, file owner/mode/ACLs.
+5. **Check volume implementation:** does `fsGroup` apply to this volume type? Does CSI/NFS support group/permission updates?
+6. **Fix at the desired-state source:** Dockerfile/image build, Deployment/StatefulSet Pod template, PVC filesystem policy, or platform storage—not manual hacks on the container runtime.
+7. **Test in staging:** verify positive read/write and negative write tests outside permitted directories without exposing credentials.
+8. **Monitor rollout:** Pod Ready, volume mount latency, permission errors, application errors, and security admission events.
 
-## 12. Anti-pattern thường gặp và cách thay thế
+## 12. Common Anti-Patterns and Proper Alternatives
 
-### 12.1. “Chỉ cần đặt `runAsNonRoot: true`”
+### 12.1. "Just set `runAsNonRoot: true`"
 
-Không đủ. Phải biết image thật chạy bằng UID nào, primary GID là gì và các đường dẫn ứng dụng cần ghi. **Kết hợp `runAsUser`/`runAsGroup` rõ ràng khi hợp lý**, build image non-root và xác minh dưới runtime thực.
+Insufficient. You must know the image's actual UID, primary GID, and required writable paths. **Pair explicit `runAsUser`/`runAsGroup` where appropriate**, build non-root images, and verify under the real runtime.
 
-### 12.2. “Không root thì chắc chắn không có quyền truy cập dữ liệu khác”
+### 12.2. "Non-root guarantees no access to other data"
 
-Sai. Process có thể thuộc group có quyền đọc dữ liệu, có thể đọc Secret được mount hoặc gọi API bằng ServiceAccount token. **UID/GID, group membership, mounts, RBAC và network** đều phải được xem.
+False. A process may belong to a group with read access, read mounted Secrets, or call the API with a ServiceAccount token. **UID/GID, group membership, mounts, RBAC, and network controls** must all be reviewed.
 
-### 12.3. “Đổi `fsGroup` thì toàn bộ image trở nên writable”
+### 12.3. "Setting `fsGroup` makes the entire image writable"
 
-Sai. `fsGroup` liên quan group membership và permission cho **volume được hỗ trợ**, không đệ quy chown toàn bộ image rootfs.
+False. `fsGroup` governs group membership and permissions for **supported volumes**, not recursive chowning of the image rootfs.
 
-### 12.4. “Hai container cùng Pod mặc định có cùng UID”
+### 12.4. "Two containers in the same Pod share the same UID by default"
 
-Sai. Container có thể đặt `runAsUser`/`runAsGroup` riêng. Cùng Pod không tự làm trùng UID hoặc cho phép ghi file của nhau; cần volume và quyền phù hợp.
+False. Containers can set distinct `runAsUser`/`runAsGroup` values. Sharing a Pod neither forces matching UIDs nor grants mutual file write access; appropriate volumes and permissions are required.
 
-### 12.5. “GID khác nhau không chia sẻ được file”
+### 12.5. "Different GIDs cannot share files"
 
-Không hẳn. Nếu cả hai process thuộc **supplemental group** phù hợp và file/directory cho group read/write, chúng có thể chia sẻ theo quyền group. Đó là một mục đích của `fsGroup`.
+Not necessarily. If both processes belong to a shared **supplemental group** and files/directories allow group read/write, they can share via group permissions. That is a core use case of `fsGroup`.
 
-### 12.6. “Dùng `chmod 777` cho dễ”
+### 12.6. "Just use `chmod 777` for convenience"
 
-Không an toàn. Nó cho mọi user phù hợp với mount/namespace có quyền rộng và có thể vi phạm chính sách bảo mật. Ưu tiên owner/group chuẩn, umask, setgid/ACL và volume có scope hẹp; xử lý dữ liệu cũ theo kế hoạch có backup.
+Unsafe. It grants broad permissions to every user with access to the mount/namespace and may violate security policies. Prefer proper owner/group, umask, setgid/ACLs, and narrowly scoped volumes; migrate legacy datasets under a backed-up plan.
 
-### 12.7. “Init container chạy root `chown -R` luôn là cách chuẩn”
+### 12.7. "A root `initContainer` running `chown -R` is always standard practice"
 
-Không phải mặc định an toàn. Nó có thể bị PSA Restricted từ chối, gây startup delay trên PV lớn và thay ownership dữ liệu ngoài ý muốn. **Ưu tiên build image đúng, fsGroup/CSI policy và chuẩn bị storage owner/group theo platform**. Nếu một migration owner/permissions thật sự cần, làm dưới một quy trình bảo trì riêng, có phạm vi, backup và quyền được duyệt.
+Not safely by default. It can be blocked by PSA Restricted, add severe startup delays on large PVs, and unintentionally alter data ownership. **Prefer proper image builds, `fsGroup`/CSI policies, and platform-prepared storage ownership.** If ownership migration is genuinely needed, run it as a scoped, backed-up, approved maintenance task.
 
-### 12.8. “`readOnlyRootFilesystem` nghĩa là Pod không còn chỗ ghi”
+### 12.8. "`readOnlyRootFilesystem` means the Pod has nowhere to write"
 
-Sai. Các volume writable vẫn có thể cung cấp `/work`, `/tmp` hoặc cache path theo thiết kế. Không tắt read-only root filesystem chỉ vì app cần file tạm.
+False. Separate writable volumes can still provide `/work`, `/tmp`, or cache paths by design. Do not disable read-only rootfs simply because an app needs temporary files.
 
-### 12.9. “Có quyền group-write thì Secret read-only cũng ghi được”
+### 12.9. "Group-write permissions let you write to read-only Secrets"
 
-Sai. Mount read-only vẫn không writable; Secret/ConfigMap/projected files do kubelet quản lý không phải nơi ứng dụng cập nhật tùy ý.
+False. Read-only mounts remain unwritable; kubelet-managed Secret/ConfigMap/projected files are not for arbitrary runtime writes.
 
-### 12.10. “`supplementalGroupsPolicy: Strict` hoạt động trên mọi cluster”
+### 12.10. "`supplementalGroupsPolicy: Strict` works on every cluster"
 
-Sai. Cần kiểm tra Kubernetes API version, feature state và khả năng node/runtime. Đừng dùng một field chưa được hỗ trợ trong production rồi coi Pod fail là lỗi ứng dụng.
+False. You must verify Kubernetes API version, feature state, and node/runtime support. Never push an unsupported field to production and blame the app when the Pod fails.
 
-### 12.11. “Nếu chạm lỗi filesystem, chuyển sang `privileged` hoặc `hostPath`”
+### 12.11. "When hitting a filesystem error, switch to `privileged` or `hostPath`"
 
-Đây là cách giải quyết sai lớp và tăng rủi ro rất lớn. Trước hết phân biệt runtime identity, ownership, volume support, mount modes và SELinux/ACL.
+This fixes the wrong layer and dramatically increases risk. First distinguish runtime identity, ownership, volume support, mount modes, and SELinux/ACLs.
 
-### 12.12. “Non-root thay thế NetworkPolicy, RBAC và TLS”
+### 12.12. "Non-root replaces NetworkPolicy, RBAC, and TLS"
 
-Sai. Non-root chỉ giảm quyền của process Linux. Nó không giới hạn luồng TCP giữa các Pod, không xác thực API user, không mã hóa secret hay cấp khả năng audit.
+False. Non-root only limits Linux process identity. It does not filter Pod-to-Pod TCP flows, authorize API users, encrypt Secrets, or provide audit trails.
 
-## 13. Tình huống thiết kế nâng cao
+## 13. Advanced Design Scenarios
 
-### A. Java service muốn ghi heap dump vào `/tmp`
+### A. Java Service Needs to Write Heap Dumps to `/tmp`
 
-Nếu `readOnlyRootFilesystem: true`, đường `/tmp` mặc định của image có thể read-only. Giải pháp nên là một **volume scratch có sizeLimit và quyền phù hợp**, không tắt bảo vệ toàn bộ root filesystem:
+With `readOnlyRootFilesystem: true`, the image's default `/tmp` may be read-only. Use a **bounded scratch volume with `sizeLimit` and proper permissions**, rather than disabling protection on the entire root filesystem:
 
 ```yaml
 volumeMounts:
@@ -1024,19 +1025,19 @@ volumes:
       sizeLimit: 128Mi
 ```
 
-**Cẩn trọng:** heap dump có thể chứa dữ liệu nhạy cảm và thường lớn hơn 128Mi. Cần thiết kế dung lượng, mã hóa, retention và đường xuất dữ liệu an toàn; đoạn này chỉ minh họa kỹ thuật mount. Dùng `emptyDir.medium: Memory` sẽ tiêu thụ memory và có thể góp phần OOM, không tự tạo một vùng không giới hạn.
+**Caution:** heap dumps can contain sensitive data and often exceed 128Mi. Plan capacity, encryption, retention, and secure export paths carefully; this snippet only illustrates the mount mechanism. `emptyDir.medium: Memory` consumes RAM and can contribute to OOMKills rather than providing free unlimited space.
 
-### B. Hai container cùng Pod cần ghi một workspace nhưng UID khác nhau
+### B. Two Containers in the Same Pod Need to Write a Shared Workspace with Different UIDs
 
-Dùng `fsGroup` và group-write mode trên volume hỗ trợ; writer đặt umask thích hợp, thư mục shared có group owner và setgid khi cần. **Không ép cả hai container chạy UID 0** chỉ vì chia sẻ volume.
+Use `fsGroup` and group-write modes on a supported volume; the writer sets an appropriate umask, and the shared directory has the target group owner and setgid when needed. **Never force both containers to run as UID 0** solely to share a volume.
 
-### C. PVC NFS đã chứa nhiều file root-owned
+### C. NFS PVC Already Contains Root-Owned Files
 
-Đừng kỳ vọng `fsGroup` luôn chown toàn bộ dữ liệu; server có root-squash và ACL riêng. Hãy kiểm tra backend ownership/permissions, CSI fsGroupPolicy và migration plan. Có thể cần người quản trị storage thay đổi quyền ở server hoặc cấp một shared GID đúng trong quy trình được duyệt.
+Do not expect `fsGroup` to recursively chown all existing data; NFS servers often enforce root-squash and custom ACLs. Inspect backend ownership/permissions, CSI `fsGroupPolicy`, and migration plans. A storage administrator may need to adjust server-side permissions or provision a proper shared GID through an approved process.
 
-### D. Image chạy non-root nhưng ứng dụng cố bind port 80
+### D. Non-Root Image Attempts to Bind Port 80
 
-Trên Linux, bind port dưới 1024 từng là thao tác đặc quyền; một số môi trường/container runtime có cấu hình `net.ipv4.ip_unprivileged_port_start` khác. **Không dựa vào giả định port 80 luôn fail hay luôn thành công**. Với app HTTP, thường đơn giản và rõ ràng hơn khi listen port 8080, rồi dùng Service ánh xạ:
+On Linux, binding ports below 1024 has traditionally been privileged; some environments/container runtimes configure `net.ipv4.ip_unprivileged_port_start` differently. **Never assume port 80 always fails or always succeeds.** For HTTP apps, listening on port 8080 and exposing port 80 via a Service is simpler and cleaner:
 
 ```yaml
 apiVersion: v1
@@ -1053,83 +1054,83 @@ spec:
       protocol: TCP
 ```
 
-Đây là manifest Service minh họa; nó không tự tạo Pod và không cần cấu hình Linux capability cho app để client sử dụng Service port 80.
+This illustrative Service manifest neither creates Pods nor requires Linux capabilities for clients to reach Service port 80.
 
-### E. User trong image không có `/etc/passwd`
+### E. Image User Lacks an `/etc/passwd` Entry
 
-Process `id -u` có thể trả 10001 bình thường, nhưng framework cần biết home directory hoặc username có thể gặp lỗi. Build image với user database/home thích hợp, không chuyển sang root runtime chỉ vì `whoami` không in ra tên.
+`id -u` can return 10001 normally, yet frameworks looking up home directories or usernames may fail. Build the image with an appropriate user database entry and home directory rather than reverting to root at runtime just so `whoami` prints a name.
 
-### F. StatefulSet mỗi Pod dùng PVC riêng
+### F. StatefulSet Where Each Pod Uses Its Own PVC
 
-`runAsUser` cố định của app phải phù hợp với owner/group của từng PVC. Khi migrate StatefulSet sang non-root, cân nhắc dữ liệu cũ, replica/ordinal, CSI fsGroup support, thời gian mount và backup. **Không đồng loạt xóa PVC hoặc force-remount trên production** để sửa permission.
+The app's fixed `runAsUser` must align with each PVC's owner/group. When migrating a StatefulSet to non-root, account for existing data, replica ordinals, CSI `fsGroup` support, mount latency, and backups. **Never bulk-delete PVCs or force-remount in production** to fix permissions.
 
-### G. Container image bị thay revision và `USER` đổi
+### G. Image Revision Updates Change `USER`
 
-Deployment rollout có thể làm Pod revision cũ chạy UID 10001 trong khi revision mới chạy UID 10002; nếu cả hai ghi chung RWX volume, ownership/file mode có thể gây lỗi ngẫu nhiên theo traffic. Tài liệu hóa **hợp đồng UID/GID của image** cùng storage/shared group và kiểm thử trước khi rollout.
+During a Deployment rollout, old Pods may run as UID 10001 while new Pods run as UID 10002; if both write to a shared RWX volume, ownership/file mode mismatches can cause sporadic traffic-dependent errors. Document the **image UID/GID contract** alongside storage/shared groups and test before rolling out.
 
-### H. Dùng `supplementalGroupsPolicy: Strict` trong môi trường nhiều node
+### H. Using `supplementalGroupsPolicy: Strict` Across Heterogeneous Nodes
 
-Trước khi bật, xác minh mọi node dự kiến chạy Pod đều hỗ trợ feature; kiểm tra node feature advertisement và Pod status khi API/runtime cung cấp. Một Pod được schedule sang node không hỗ trợ có thể fail theo phiên bản. Thiết kế rollout theo canary/node pool, không bật đồng loạt chỉ dựa vào việc API server nhận YAML.
+Before enabling, verify that every node expected to schedule the Pod supports the feature; check node feature advertisements and Pod status where exposed by the API/runtime. Pods scheduled onto unsupported nodes may fail depending on version. Roll out via canary/node pools rather than enabling globally just because the API server accepts the YAML.
 
-## 14. Câu hỏi tự kiểm tra và tổng kết
+## 14. Self-Check Questions and Summary
 
-1. **`runAsNonRoot: true` có tự đặt UID=10001 không?** Không. Nó yêu cầu không chạy UID 0; UID đến từ `runAsUser` hoặc image/runtime.
-2. **`runAsUser: 10001` có tự đổi owner của `/app` sang 10001 không?** Không; file ownership phải được chuẩn bị riêng.
-3. **Khác nhau giữa UID và username là gì?** UID là số danh tính kernel dùng kiểm tra quyền, username là ánh xạ tên có thể thiếu trong image.
-4. **`runAsGroup` gán gì?** Numeric **primary GID** của process.
-5. **`fsGroup` có đổi UID của process không?** Không; nó liên quan supplemental group và group permissions của volume phù hợp.
-6. **`supplementalGroups` có thể dùng làm gì?** Bổ sung những group ID tường minh cho process.
-7. **Tại sao `runAsUser` không phải root nhưng `id -g` vẫn có thể là 0?** Primary GID có thể đến từ image/runtime nếu không set `runAsGroup`.
-8. **`runAsNonRoot` gặp image có `USER appuser` dạng chữ có thể xảy ra lỗi gì?** Kubelet không xác minh được numeric non-root và từ chối tạo container.
-9. **Tại sao hai container khác UID vẫn chia sẻ file?** Vì chúng có thể cùng supplemental group và file/directory có group permissions phù hợp.
-10. **`fsGroup: 2000` có đảm bảo mọi volume đều writable không?** Không; còn volume support, filesystem/driver, permissions, readOnly và security policies.
-11. **`umask 0002` giúp gì?** Thường tạo file cho group-write theo mode chuẩn, hữu ích cho shared volume.
-12. **`umask 0077` có thể gây gì?** File mới có thể không cho group đọc/ghi dù process cùng fsGroup.
-13. **`fsGroupChangePolicy: OnRootMismatch` có bảo đảm mọi file con được chown không?** Không; nó có thể bỏ qua xử lý đệ quy khi thư mục gốc đã phù hợp.
-14. **`fsGroupChangePolicy` có phải cơ chế chung cho `emptyDir`/Secret/ConfigMap không?** Không; không có tác dụng theo cơ chế được mô tả cho các ephemeral volume này.
-15. **`CSIDriver.fsGroupPolicy: None` gợi ý điều gì?** Kubelet không áp đặt thay ownership/permission theo fsGroup thông qua cơ chế CSI policy đó.
-16. **Với NFS root-squash, nên làm gì thay vì `chown -R` từ Pod?** Kiểm tra quyền server/ACL và xử lý theo platform storage policy.
-17. **`readOnlyRootFilesystem: true` có cấm ghi vào `emptyDir` writable không?** Không; volume riêng vẫn có thể ghi khi permission cho phép.
-18. **Tại sao không nên chmod/chown Secret projected volume từ app?** Chúng được kubelet quản lý và thường read-only, không phải nơi ghi ứng dụng.
-19. **`allowPrivilegeEscalation: false` có thay thế `runAsNonRoot` không?** Không; đây là những lớp khác nhau.
-20. **Vì sao `capabilities.drop: ["ALL"]` hữu ích?** Giảm Linux capabilities có thể bị lợi dụng khi process bị khai thác.
-21. **PSA Restricted có liên hệ gì với non-root?** Nó hạn chế các cấu hình Pod nguy hiểm và yêu cầu các điều kiện non-root, capabilities, seccomp phù hợp.
-22. **RBAC có trực tiếp sửa lỗi file `Permission denied` trong volume không?** Không; đó thường là quyền Linux/filesystem hoặc driver/mount, không phải Kubernetes API authorization.
-23. **Non-root có ngăn đọc token ServiceAccount đang mount không?** Không tự động; token file có thể đọc được theo quyền mount.
-24. **Trong lab, tại sao reader UID10002 có thể append file owner UID10001?** Nhờ supplemental group 2000, group owner/mode và umask đúng.
-25. **Negative test `touch /should-not-be-created` chứng minh gì?** Root filesystem readonly/permission chặn ghi tùy môi trường, trong khi `/shared` vẫn writable.
-26. **`supplementalGroupsPolicy: Strict` có được hỗ trợ trên mọi node không?** Không được giả định; phải kiểm tra feature/node version.
-27. **Có nên dùng `privileged: true` để giải quyết thiếu quyền ghi thư mục không?** Không; tăng đặc quyền và che nguyên nhân.
-28. **Nếu `whoami` lỗi nhưng `id -u` =10001, container có đang root không?** Không; thiếu username mapping không thay numeric UID.
-29. **Thay `runAsUser` trong rollout có thể ảnh hưởng volume chung thế nào?** File ownership/group và mode của dữ liệu cũ có thể không tương thích.
-30. **Một thiết kế non-root đạt yêu cầu cần quan sát gì?** UID/GID/groups thực, file/volume permissions, mount modes, securityContext, Pod admission, app health và kiểm chứng positive/negative.
+1. **Does `runAsNonRoot: true` automatically set UID=10001?** No. It requires not running as UID 0; the UID comes from `runAsUser` or the image/runtime.
+2. **Does `runAsUser: 10001` automatically change `/app`'s owner to 10001?** No; file ownership must be prepared separately.
+3. **What is the difference between UID and username?** UID is the numeric identity the kernel checks for permissions; username is a name mapping that may be absent in an image.
+4. **What does `runAsGroup` set?** The process's numeric **primary GID**.
+5. **Does `fsGroup` change the process UID?** No; it manages supplemental group membership and group permissions on supported volumes.
+6. **What is `supplementalGroups` used for?** Explicitly adding supplemental group IDs to processes.
+7. **Why might `id -g` still be 0 when `runAsUser` is non-root?** The primary GID may come from the image/runtime if `runAsGroup` is not set.
+8. **What error can `runAsNonRoot` trigger with a string `USER appuser` image?** Kubelet cannot verify a numeric non-root UID and rejects container creation.
+9. **How can two containers with different UIDs share a file?** By sharing a supplemental group and having appropriate group permissions on the file and directory.
+10. **Does `fsGroup: 2000` guarantee every volume is writable?** No; volume support, filesystem/driver, permissions, `readOnly`, and security policies still apply.
+11. **What does `umask 0002` do?** Typically creates files with group-write permission under standard modes, useful for shared volumes.
+12. **What can `umask 0077` cause?** Newly created files may deny group read/write even when processes share `fsGroup`.
+13. **Does `fsGroupChangePolicy: OnRootMismatch` guarantee all child files are chowned?** No; it can skip recursive updates when the root directory already matches.
+14. **Is `fsGroupChangePolicy` a universal mechanism for `emptyDir`/Secret/ConfigMap?** No; it does not apply to those ephemeral volumes under kubelet's documented behavior.
+15. **What does `CSIDriver.fsGroupPolicy: None` indicate?** Kubelet will not modify ownership/permissions based on `fsGroup` via that CSI policy mechanism.
+16. **With NFS root-squash, what should you do instead of `chown -R` from a Pod?** Inspect server permissions/ACLs and configure them per platform storage policy.
+17. **Does `readOnlyRootFilesystem: true` forbid writing to a writable `emptyDir`?** No; separate volumes remain writable when permissions allow.
+18. **Why shouldn't an app `chmod`/`chown` a projected Secret volume?** They are managed by kubelet and typically read-only, not runtime application storage.
+19. **Does `allowPrivilegeEscalation: false` replace `runAsNonRoot`?** No; they address different security layers.
+20. **Why is `capabilities.drop: ["ALL"]` useful?** It removes Linux capabilities that could be abused if the process is compromised.
+21. **How does PSA Restricted relate to non-root?** It restricts dangerous Pod configurations and enforces non-root, capability, and seccomp requirements.
+22. **Can RBAC directly fix a file `Permission denied` error inside a volume?** No; that is normally a Linux/filesystem or driver/mount permission issue, not Kubernetes API authorization.
+23. **Does non-root prevent reading a mounted ServiceAccount token?** Not automatically; the token file remains readable according to mount permissions.
+24. **In the lab, why can `reader` (UID 10002) append to a file owned by `writer` (UID 10001)?** Because of supplemental group 2000, matching group owner/mode, and proper umask.
+25. **What does the negative test `touch /should-not-be-created` demonstrate?** That read-only rootfs/permissions block writes outside `/shared`, while `/shared` remains writable.
+26. **Is `supplementalGroupsPolicy: Strict` supported on every node?** Never assume so; verify feature and node version support.
+27. **Should `privileged: true` be used to resolve missing directory write permissions?** No; it expands privileges and hides the real cause.
+28. **If `whoami` fails while `id -u` is 10001, is the container running as root?** No; a missing username mapping does not alter the numeric UID.
+29. **How can changing `runAsUser` in a rollout affect shared volumes?** Existing file ownership/groups and modes may become incompatible.
+30. **What should a complete non-root verification check?** Actual UID/GID/groups, file/volume permissions, mount modes, `securityContext`, Pod admission, app health, and positive/negative checks.
 
-### Checklist trước khi merge cấu hình non-root
+### Pre-Merge Checklist for Non-Root Configurations
 
-| Điểm kiểm tra | Điều cần xác nhận |
+| Check Item | Confirmation Needed |
 | --- | --- |
-| **Image identity** | Dockerfile USER numeric hoặc `runAsUser` numeric phù hợp; image không đòi root runtime |
-| **Primary group** | `runAsGroup` được chỉ định, không vô tình dùng GID 0 |
-| **Additional groups** | `fsGroup`/`supplementalGroups` chỉ cấp group cần thiết; kiểm tra Merge/Strict nếu hỗ trợ |
-| **Image files** | Binary, config và app directory có read/execute permissions cho UID/GID mới |
-| **Writable paths** | Chỉ có volume/path cần ghi, root filesystem read-only khi phù hợp |
-| **Shared files** | Group owner, setgid/ACL, umask, file group-write và ownership đã kiểm chứng |
-| **PVC/storage** | CSI fsGroupPolicy, NFS/ACL, existing data ownership, mount delay được đánh giá |
-| **Secrets/config** | Read-only mounts, defaultMode tối thiểu, token không mount nếu không cần |
-| **Kernel privileges** | allowPrivilegeEscalation false, drop capabilities, seccomp RuntimeDefault |
-| **Pod admission** | Restricted policy đúng scope và không cần privileged/hostPath |
-| **Operations** | Đã có tài liệu runbook, test positive/negative và cách rollback |
-| **Network/API** | NetworkPolicy, RBAC, ServiceAccount token và app authentication vẫn được quản lý riêng |
+| **Image identity** | Numeric Dockerfile `USER` or valid numeric `runAsUser`; image does not require runtime root |
+| **Primary group** | `runAsGroup` explicitly specified, avoiding accidental GID 0 |
+| **Additional groups** | `fsGroup`/`supplementalGroups` grant only needed groups; Merge/Strict verified if supported |
+| **Image files** | Binaries, configs, and app directories have read/execute access for the new UID/GID |
+| **Writable paths** | Only required volumes/paths are writable; root filesystem is read-only where compatible |
+| **Shared files** | Group owner, setgid/ACLs, umask, group-write bits, and ownership verified |
+| **PVC/storage** | CSI `fsGroupPolicy`, NFS/ACLs, existing data ownership, and mount latency evaluated |
+| **Secrets/config** | Read-only mounts, minimal `defaultMode`, token unmounted unless required |
+| **Kernel privileges** | `allowPrivilegeEscalation: false`, dropped capabilities, `RuntimeDefault` seccomp |
+| **Pod admission** | Restricted policy matches scope with no `privileged` or `hostPath` |
+| **Operations** | Runbook, positive/negative tests, and rollback plan documented |
+| **Network/API** | NetworkPolicy, RBAC, ServiceAccount tokens, and app auth managed independently |
 
-### Ghi nhớ
+### Key Takeaways
 
-- **UID và primary GID là danh tính số của process**, còn supplemental groups quyết định thêm những quyền theo group; tên user trong image không thay vai trò numeric ID.
-- **`runAsNonRoot` kiểm tra không chạy UID 0**, còn `runAsUser` chọn UID và `runAsGroup` chọn primary GID.
-- **`fsGroup` giúp quản lý nhóm cho volume hỗ trợ**, không chown image rootfs hoặc tự biến mọi mount thành writable.
-- **Umask, file group owner, directory execute/setgid và CSI/NFS/ACL** là những điều kiện thường giải thích `Permission denied` giữa container khác UID.
-- **`readOnlyRootFilesystem` vẫn cho phép writable volumes riêng**; hãy cấp đường ghi cụ thể thay vì mở cả image rootfs.
-- **Non-root là một lớp defense-in-depth** cùng capabilities, privilege escalation, seccomp, PSA, RBAC, NetworkPolicy và bảo mật Secret.
-- **Không sửa mount bằng root/privileged/chmod 777 một cách phản xạ**; chẩn đoán identity → filesystem → driver/admission trước.
-- **Lab được giới hạn trong namespace riêng, hai container UID khác nhau và `emptyDir` nhỏ**; không thay đổi tài nguyên/node/storage toàn cluster.
+- **UID and primary GID are the numeric identity of a process**, while supplemental groups add group-based access; string usernames in an image do not replace numeric IDs.
+- **`runAsNonRoot` enforces not running as UID 0**, while `runAsUser` selects the UID and `runAsGroup` selects the primary GID.
+- **`fsGroup` manages group access on supported volumes**, without chowning the image rootfs or making every mount writable.
+- **Umask, file group ownership, directory execute/setgid bits, and CSI/NFS/ACLs** commonly explain `Permission denied` errors across containers with different UIDs.
+- **`readOnlyRootFilesystem` still permits separate writable volumes**; provision dedicated write paths instead of opening the entire image rootfs.
+- **Non-root is one defense-in-depth layer** alongside capabilities, privilege escalation controls, seccomp, PSA, RBAC, NetworkPolicy, and Secret hygiene.
+- **Never reflexively fix mount errors with root, `privileged`, or `chmod 777`**; diagnose identity → filesystem → driver/admission first.
+- **Keep the lab scoped to a dedicated namespace, two containers with distinct UIDs, and a small `emptyDir`**; do not alter cluster-wide resources, nodes, or storage.
 
-Khi triển khai workload Kubernetes an toàn, câu hỏi không chỉ là **“container có chạy root không?”**, mà còn là **“tiến trình đang mang UID/GID/groups nào, được quyền đọc/ghi chính xác những đường dẫn nào, và còn khả năng tăng đặc quyền hay truy cập API nào?”**. Trả lời được cả ba sẽ giúp bạn chuyển ứng dụng sang non-root mà vẫn vận hành được, kiểm soát dữ liệu trên volume và giảm rủi ro khi workload gặp sự cố.
+When deploying secure Kubernetes workloads, the question is not just **"is the container running as root?"**, but **"which UID/GID/groups does the process hold, which exact paths can it read or write, and what privilege escalation or API access paths remain?"** Answering all three lets you migrate applications to non-root reliably, govern volume data, and minimize blast radius during incidents.

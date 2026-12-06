@@ -1,26 +1,26 @@
-# Phân biệt số lần thực thi với số lần kết quả có hiệu lực
+# Distinguishing Execution Count from Effective Result Count
 
-> **Chương:** Bảo đảm kết quả  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Result Guarantees  
+> **Module:** `DATA_PROCESSING` — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and Stream API; distinguishing batch, streaming, and distributed processing while managing state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **lượt nhận/phát thông điệp**, **lượt thực thi logic**, **lượt thử ghi**, **giao dịch đã commit** và **số lần một đóng góp thực sự có hiệu lực nghiệp vụ**.
-2. Giải thích vì sao at-least-once delivery có thể dẫn đến nhiều lần thực thi mà **vẫn** cho một kết quả có hiệu lực đúng một lần khi có idempotency và commit thích hợp.
-3. Phân biệt `at-most-once`, `at-least-once` và `exactly-once` theo **phạm vi được bảo đảm**, tránh hiểu “exactly once” là code không bao giờ được chạy lại.
-4. Thiết kế khóa nhận diện hiệu lực, kiểm tra trùng, xử lý xung đột payload, unique constraint và transaction để bảo vệ `SUM/COUNT` trước retry.
-5. Viết Java 17 mô phỏng nhiều delivery/attempt có thể đồng thời, chỉ áp dụng một đóng góp cho mỗi `eventId`, rồi đối soát với Java Stream trên bộ sự kiện chuẩn.
-6. Phân tích các cửa sổ lỗi: crash trước/sau commit, mất acknowledgement, checkpoint không cùng giao dịch với sink, retry/speculative attempt và ghi ra hai hệ thống.
-7. Áp dụng nguyên tắc vào batch, streaming, CDC, tumbling window và xử lý phân tán; nêu được giới hạn của inbox/outbox, TTL dedup, upsert và checkpoint.
-8. Viết các bất biến, metric và ca kiểm thử để **chứng minh kết quả có hiệu lực đúng** chứ không chỉ đếm số lần chạy thành công.
+1. Distinguish **message delivery/receive attempts**, **logic execution attempts**, **write attempts**, **committed transactions**, and **the number of times a contribution actually takes business effect**.
+2. Explain why at-least-once delivery can lead to multiple executions while **still** yielding an effective result exactly once when proper idempotency and commits are used.
+3. Distinguish `at-most-once`, `at-least-once`, and `exactly-once` by **guaranteed scope**, avoiding misunderstanding "exactly once" as code never running more than once.
+4. Design effect-identity keys, duplicate checks, payload conflict handling, unique constraints, and transactions to protect `SUM/COUNT` across retries.
+5. Write a Java 17 simulation of potentially concurrent deliveries/attempts that applies only one contribution per `eventId`, then reconcile against Java Streams on the canonical event set.
+6. Analyze failure windows: crashes before/after commit, lost acknowledgements, checkpoints not sharing a transaction with the sink, retries/speculative attempts, and dual-system writes.
+7. Apply principles to batch, streaming, CDC, tumbling windows, and distributed processing; state the limits of inbox/outbox, dedup TTL, upserts, and checkpoints.
+8. Write invariants, metrics, and test cases to **prove effective result correctness** rather than merely counting successful executions.
 
-## 2. Câu hỏi nền tảng: “Đã chạy bao nhiêu lần?” hay “Đã tác động bao nhiêu lần?”
+## 2. Core Question: "How Many Times Did It Run?" vs. "How Many Times Did It Take Effect?"
 
-Một pipeline `DATA_PROCESSING` đọc sự kiện thanh toán `e-101` với `customerId=c-01` và `amountUsd=100.00`. Worker tính đóng góp và ghi vào bảng doanh thu. Database **đã commit**, nhưng ngay trước khi worker xác nhận đã xử lý nguồn, worker mất kết nối hoặc tiến trình chết.
+A `DATA_PROCESSING` pipeline reads payment event `e-101` with `customerId=c-01` and `amountUsd=100.00`. A worker computes the contribution and writes to the revenue table. The database **commits**, yet right before the worker acknowledges processing to the source, the worker loses connection or the process dies.
 
-Nguồn không nhận được xác nhận nên **phát lại `e-101`**. Worker mới đọc và xử lý lại cùng sự kiện.
+Because the source did not receive an acknowledgement, it **redelivers `e-101`**. A new worker reads and reprocesses the same event.
 
 ```mermaid
 sequenceDiagram
@@ -29,19 +29,19 @@ sequenceDiagram
     participant D as Database / sink
     S->>W: Delivery 1: e-101
     W->>W: Parse, validate, aggregate
-    W->>D: Ghi đóng góp e-101
-    D-->>W: COMMIT thành công
-    Note over W: Crash trước khi ACK source
+    W->>D: Write contribution e-101
+    D-->>W: COMMIT succeeded
+    Note over W: Crash before source ACK
     S->>W: Delivery 2: e-101
-    W->>W: Logic được thực thi lại
-    W->>D: Kiểm tra eventId đã áp dụng?
-    D-->>W: Có: bỏ hiệu lực trùng
-    W-->>S: ACK sau khi biết kết quả an toàn
+    W->>W: Logic re-executes
+    W->>D: Check if eventId already applied?
+    D-->>W: Yes: suppress duplicate effect
+    W-->>S: ACK after confirming safe outcome
 ```
 
-Có ít nhất **hai lượt nhận**, **hai lượt xử lý hoặc kiểm tra**, nhưng có thể chỉ **một đóng góp doanh thu có hiệu lực** nếu bước ghi được bảo vệ bằng danh tính sự kiện và cơ chế nguyên tử.
+There are at least **two deliveries** and **two processing or check executions**, yet there can be **only one effective revenue contribution** if the write step is guarded by event identity and an atomic mechanism.
 
-Ngược lại, nếu mỗi lần xử lý đều thực hiện:
+Conversely, if every execution runs:
 
 ```sql
 UPDATE customer_totals
@@ -49,98 +49,98 @@ SET sum_usd = sum_usd + 100.00
 WHERE customer_id = 'c-01';
 ```
 
-thì hai lần thực thi có thể biến `100.00` thành `200.00`. Không có lỗi cú pháp; lỗi là **thực thi lại làm nhân đôi tác động nghiệp vụ**.
+then two executions can turn `100.00` into `200.00`. There is no syntax error; the bug is that **re-execution doubles the business effect**.
 
-**Ý chính:** số lần code chạy và số lần hiệu lực được công nhận là **hai đại lượng khác nhau**. Hệ thống có thể chấp nhận tính toán lại để khôi phục, miễn kết quả cuối vẫn phản ánh đúng tập sự kiện có hiệu lực.
+**Key point:** execution count and recognized effect count are **two different quantities**. A system can tolerate recomputation for recovery as long as final results still reflect the exact set of effective events.
 
-## 3. Tách các lớp đếm: delivery, execution, attempt, commit và effect
+## 3. Separating Counting Layers: Delivery, Execution, Attempt, Commit, and Effect
 
-| Đại lượng | Đếm cái gì? | Có thể lớn hơn 1 với cùng eventId? |
+| Quantity | What Does It Count? | Can It Exceed 1 for the Same `eventId`? |
 |---|---|---|
-| **Delivery count** | Số lần nguồn đưa message cho consumer | Có: replay, rebalancing, redelivery |
-| **Execution/handling count** | Số lần handler chạy logic/kiểm tra message | Có: retry, restart, speculative attempt |
-| **Write attempt count** | Số lần thử gửi tác vụ ghi tới sink | Có: timeout, lỗi kết nối, retry |
-| **Commit count** | Số giao dịch thực sự được hệ lưu trữ commit | Có thể có nhiều giao dịch, nhưng không nên có nhiều **đóng góp** trùng |
-| **Effective contribution count** | Số đóng góp nghiệp vụ độc lập được áp dụng vào kết quả mục tiêu | Theo hợp đồng: đúng một cho mỗi sự kiện có hiệu lực |
-| **ACK/checkpoint count** | Số lần xác nhận tiến độ xử lý nguồn | Không nhất thiết bằng số effect hoặc số attempt |
+| **Delivery count** | Times the source delivers the message to a consumer | Yes: replays, rebalancing, redeliveries |
+| **Execution/handling count** | Times the handler runs logic or checks the message | Yes: retries, restarts, speculative attempts |
+| **Write attempt count** | Times a write operation is sent to the sink | Yes: timeouts, connection errors, retries |
+| **Commit count** | Transactions actually committed by storage | Multiple transactions may occur, yet should not create duplicate **contributions** |
+| **Effective contribution count** | Independent business contributions applied to the target result | By contract: exactly one per effective event |
+| **ACK/checkpoint count** | Times source progress was confirmed | Does not necessarily equal effect count or attempt count |
 
-Chú ý: `COMMIT` có thể là commit của **một giao dịch chỉ ghi log/marker**, không nhất thiết làm tăng doanh thu. Vì vậy “database có hai transaction commit” chưa đủ để kết luận “doanh thu có hiệu lực hai lần”. Phải nhìn **phép thay đổi trạng thái nghiệp vụ được chấp nhận**.
+Note: `COMMIT` may belong to **a transaction that only logs a marker**, without necessarily increasing revenue. Thus "the database had two committed transactions" is insufficient to conclude "revenue took effect twice." Look at **accepted business state mutations**.
 
-### Tính toán lại không phải ghi lại
+### Recomputing Is Not Re-Recording
 
-Trong xử lý song song, một chunk có thể bị tính lại ba lần:
+In parallel processing, a single chunk may be computed three times:
 
 ```text
-Chunk C7 / Attempt 1: tính sum=300 → lỗi trước publish
-Chunk C7 / Attempt 2: tính sum=300 → ghi staging
-Chunk C7 / Attempt 3: tính sum=300 → speculative copy
+Chunk C7 / Attempt 1: computed sum=300 → failed before publish
+Chunk C7 / Attempt 2: computed sum=300 → written to staging
+Chunk C7 / Attempt 3: computed sum=300 → speculative copy
 
-Coordinator: chỉ nhận một partial hợp lệ của C7
-Effective contribution của C7 vào output cuối = 1
+Coordinator: accepts only one valid partial for C7
+Effective contribution of C7 to final output = 1
 ```
 
-Ba lượt tính là chi phí hiệu năng; **chỉ một lượt hợp nhất hợp lệ** là điều kiện tính đúng. Việc lưu nhiều artifact trung gian không thành vấn đề nếu chúng không đều được merge hoặc publish như những đóng góp độc lập.
+Three computations are a performance cost; **merging only one valid partial** is the correctness condition. Writing multiple intermediate artifacts is harmless as long as they are not all merged or published as independent contributions.
 
-## 4. Bảng sự cố: hai lần chạy nhưng số lần hiệu lực có thể khác
+## 4. Failure Table: Two Runs, Differing Effective Counts
 
-Giả sử một payment `p-01` đúng ra đóng góp `(sum=100,count=1)`.
+Suppose a payment `p-01` properly contributes `(sum=100,count=1)`.
 
-| Lần xử lý thứ nhất | Nguồn/worker làm gì tiếp? | Nếu ghi bằng cộng dồn không chống trùng | Nếu có commit idempotent |
+| First Processing Run | What Source/Worker Does Next | Without Duplicate-Safe Writes | With Idempotent Commits |
 |---|---|---|---|
-| Crash **trước** commit | Replay và xử lý lại | Nếu chưa có ghi nào: kết quả 100 | Kết quả 100 |
-| Commit thành công, crash **trước ACK** | Replay và xử lý lại | Kết quả 200, sai | Kết quả 100 |
-| DB commit thành công nhưng response bị mất | Worker không chắc commit, có thể retry | Có nguy cơ kết quả 200 | Dùng cùng eventId, kết quả 100 |
-| Gặp hai delivery đồng thời | Hai worker xử lý cùng eventId | Có nguy cơ kết quả 200 | Unique constraint/transaction chọn một đóng góp |
-| Cùng eventId nhưng payload khác | Worker không phân biệt xung đột | Có thể ghi số liệu mâu thuẫn | Báo `ID_COLLISION`, không im lặng cho qua |
-| Retry dùng **eventId mới** | Sink thấy như sự kiện khác | Kết quả 200 | Idempotency key sai nên vẫn có thể 200 |
+| Crash **before** commit | Replay and reprocess | If nothing wrote: result 100 | Result 100 |
+| Commit succeeds, crash **before ACK** | Replay and reprocess | Result 200, wrong | Result 100 |
+| DB commit succeeds but response lost | Worker unsure of commit, may retry | Risk of result 200 | Same eventId yields result 100 |
+| Two concurrent deliveries | Two workers handle same eventId | Risk of result 200 | Unique constraint/transaction picks one contribution |
+| Same eventId with different payload | Worker ignores conflicts | May write conflicting numbers | Raises `ID_COLLISION`, never silently ignores |
+| Retry uses **new eventId** | Sink sees it as a distinct event | Result 200 | Wrong idempotency key still yields 200 |
 
-**Bài học quan trọng:** một API hoặc sink “hỗ trợ upsert” không tự động bảo đảm một đóng góp có hiệu lực đúng một lần. Phải biết **upsert theo khóa nào**, giá trị ghi là **trạng thái tuyệt đối** hay **delta**, có ghi kèm marker cùng transaction không và scope của khóa trùng có đúng không.
+**Important lesson:** an API or sink "supporting upsert" does not automatically guarantee one effective contribution per event. You must know **which key it upserts on**, whether the written value is **absolute state** or a **delta**, whether a marker commits in the same transaction, and whether the dedup key's scope is right.
 
-## 5. At-most-once, at-least-once và exactly-once theo phạm vi
+## 5. At-Most-Once, At-Least-Once, and Exactly-Once by Scope
 
-| Cam kết | Cách nhìn trực giác | Lợi ích | Rủi ro / điều kiện |
+| Commitment | Intuitive View | Benefit | Risks / Conditions |
 |---|---|---|---|
-| **At-most-once delivery/effect** | Có thể nhận/áp dụng tối đa một lần; không retry vô hạn | Không nhân bản ở phạm vi đã định | Có thể mất công việc khi lỗi xảy ra trước khi thực sự xử lý |
-| **At-least-once delivery** | Hệ thống cố phát lại cho tới khi đạt điều kiện xác nhận | Giảm khả năng mất event chưa xử lý | Handler có thể chạy lặp, phải chống trùng effect |
-| **Exactly-once effect** trong một ranh giới cụ thể | Mỗi sự kiện hợp lệ cuối cùng có một đóng góp được commit | Kết quả bền vững không cộng trùng trong phạm vi bảo đảm | Cần source/processing/sink phối hợp, khóa đúng và xử lý lỗi |
+| **At-most-once delivery/effect** | Delivered/applied at most once; no unbounded retries | Zero duplication within defined scope | May lose work if errors occur before real processing |
+| **At-least-once delivery** | System keeps redelivering until acknowledgement conditions are met | Reduces risk of missing unprocessed events | Handlers may re-run; must guard against duplicate effects |
+| **Exactly-once effect** within a specific boundary | Each valid event eventually produces one committed contribution | Durable results free of double counting in guaranteed scope | Requires source/processing/sink coordination, right keys, and error handling |
 
-Thuật ngữ `exactly-once` còn có thể mô tả ngữ nghĩa xử lý trong một streaming engine hoặc chu trình commit giữa những thành phần cụ thể. **Không suy từ nhãn exactly-once của một connector sang mọi API bên ngoài, email, HTTP side effect, database khác hoặc kết quả người dùng cuối nhìn thấy.**
+The term `exactly-once` can also describe processing semantics inside a streaming engine or a commit cycle across specific components. **Never extrapolate one connector's exactly-once label to all external APIs, emails, HTTP side effects, external databases, or what end users ultimately observe.**
 
-### Không phải yêu cầu “handler chỉ chạy đúng một lần”
+### Not a Requirement That "Handlers Run Only Once"
 
-Với lỗi máy, timeout, retry và rebalancing, hệ thống đáng tin thường **cho phép tính lại**. Điều quan trọng là:
+With machine failures, timeouts, retries, and rebalancing, reliable systems normally **allow recomputation**. What matters is:
 
 \[
 \forall e\in E_{\text{eligible}},\quad
 \mathrm{effectiveContributions}(e)=1.
 \]
 
-Trong đó `E_eligible` là tập **sự kiện nghiệp vụ có hiệu lực** sau validation, dedup và chính sách version, chứ không phải tập mọi message được mạng truyền tới.
+Here `E_eligible` is the set of **effective business events** after validation, deduplication, and version policies—not every message delivered over the network.
 
-Nếu nghiệp vụ dùng event bất biến, một `eventId` có thể đại diện cho một đóng góp. Nếu nghiệp vụ dùng `UPSERT/DELETE`, “một eventId đúng một lần” chỉ bảo đảm mỗi **thay đổi** áp dụng một lần; còn giá trị **trạng thái hiện hành** phải xử lý revision và việc rút/đổi đóng góp đúng quy tắc.
+If the domain uses immutable events, an `eventId` can represent one contribution. If the domain uses `UPSERT/DELETE`, "each eventId once" ensures only that each **change** applies once; **current state** must still handle revisions and retract/replace contributions properly.
 
-### Phạm vi nào cần xác định?
+### Which Scope Must Be Specified?
 
-- Một partition/consumer, một job run, một topic, một database hay toàn bộ pipeline?
-- Một lần ghi row hay một kết quả aggregate của nhiều row?
-- Đóng góp tính theo message, payment, version hay bản sửa đổi?
-- Bảo đảm giữ hiệu lực qua crash, failover, rescale và bao lâu sau replay?
-- Nếu sink là dịch vụ ngoài không có idempotency, có thể bảo đảm gì?
+- One partition/consumer, one job run, one topic, one database, or the entire pipeline?
+- One row write or one multi-row aggregate result?
+- Contributions counted per message, payment, version, or revision?
+- Does the guarantee hold across crashes, failovers, rescaling, and how long after replay?
+- If the sink is an external service without idempotency, what can actually be guaranteed?
 
-Chỉ sau khi trả lời được các câu này mới nên khẳng định một hệ thống có “exactly-once” ở mức nào.
+Only after answering these should you state at what level a system provides "exactly-once."
 
-## 6. Ví dụ tính tay: tám lần nhận, bốn lần hiệu lực
+## 6. Hand Calculation: Eight Deliveries, Four Effective Results
 
-Tập sự kiện chuẩn **không trùng**:
+Canonical **non-duplicate** event set:
 
-| eventId | customerId | amountUsd | Đóng góp |
+| eventId | customerId | amountUsd | Contribution |
 |---|---|---:|---|
 | `e-01` | `c-01` | 100.00 | `(100.00,1)` |
 | `e-02` | `c-01` | 40.00 | `(40.00,1)` |
 | `e-03` | `c-02` | 60.00 | `(60.00,1)` |
 | `e-04` | `c-01` | 10.00 | `(10.00,1)` |
 
-Do redelivery và thử lại, handler nhận theo thứ tự logic:
+Due to redeliveries and retries, the handler receives them in logical order:
 
 ```text
 Delivery 1: e-01 → APPLIED
@@ -153,7 +153,7 @@ Delivery 7: e-03 → DUPLICATE
 Delivery 8: e-04 → DUPLICATE
 ```
 
-Khi chạy đồng thời, **thứ tự chính xác của kết quả `APPLIED`/`DUPLICATE` phụ thuộc lịch chạy**, nhưng phải có:
+Under concurrent execution, **the exact ordering of `APPLIED`/`DUPLICATE` outcomes depends on scheduling**, yet we must observe:
 
 ```text
 Handler attempts             = 8
@@ -165,81 +165,81 @@ c-01 → sum=150.00, count=3
 c-02 → sum= 60.00, count=1
 ```
 
-**Không dùng `handlerAttempts=8` làm mẫu số để tính doanh thu hay số giao dịch.** Giá trị nghiệp vụ phải xuất phát từ **bốn event có hiệu lực**, không phải số lần broker giao event hay số lần hệ thống thử.
+**Never use `handlerAttempts=8` as the denominator for revenue or transaction counts.** Business figures must derive from the **four effective events**, not how many times the broker delivered events or the system retried.
 
-## 7. Chọn danh tính hiệu lực đúng: event ID, payment ID, version và scope
+## 7. Choosing the Right Effect Identity: Event ID, Payment ID, Version, and Scope
 
-Khóa idempotency phải đại diện đúng cho **đơn vị nghiệp vụ mà người dùng muốn thấy có hiệu lực đúng một lần**:
+Idempotency keys must match **the business unit users expect to take effect once**:
 
-| Khóa | Thường đại diện | Sai lầm dễ gặp |
+| Key | Usually Represents | Common Mistake |
 |---|---|---|
-| `eventId` ổn định | Một sự kiện bất biến duy nhất | Tạo eventId mới mỗi lần retry |
-| `paymentId` | Một giao dịch gốc | Bỏ mọi correction hợp lệ vì tưởng là trùng |
-| `(paymentId,revision)` | Một thay đổi cụ thể của giao dịch | Cộng tất cả revision như các payment mới |
-| `(jobId,chunkId)` | Một partial của chunk trong một job | Cộng nhiều speculative attempt của cùng chunk |
-| `(consumerId,source,eventId)` | Một consumer/sink đã áp dụng một event cụ thể | Quên phân biệt consumer khác cần cùng event |
-| `(reportVersion,source,eventId)` | Một event đã đóng góp vào một phiên bản báo cáo | Tái dựng phiên bản mới nhưng marker phiên bản cũ chặn lại |
-| `(windowStart,key,eventId)` | Một đóng góp vào một window/key | Revision đổi window/key bị nhận như đóng góp mới mà không rút cũ |
+| Stable `eventId` | One unique immutable event | Generating a new eventId on each retry |
+| `paymentId` | One original transaction | Dropping valid corrections by mistaking them for duplicates |
+| `(paymentId,revision)` | A specific change to a transaction | Summing all revisions as brand-new payments |
+| `(jobId,chunkId)` | One chunk partial in a job | Summing multiple speculative attempts of the same chunk |
+| `(consumerId,source,eventId)` | One consumer/sink applying a specific event | Forgetting to isolate distinct consumers needing the same event |
+| `(reportVersion,source,eventId)` | An event contributing to one report version | Rebuilding a new version only for old-version markers to block it |
+| `(windowStart,key,eventId)` | A contribution to a window/key | A revision moving windows/keys gets treated as a new addition without retracting the old one |
 
-### Khóa phải ổn định qua retry
+### Keys Must Remain Stable Across Retries
 
-Thứ tự tạo phải là:
+Creation order must be:
 
 ```text
-Nguồn tạo/nhận eventId e-101 ổn định
+Source generates/receives stable eventId e-101
        ↓
-Mọi attempt dùng CÙNG e-101
+All attempts reuse the SAME e-101
        ↓
-Sink nhận ra cùng đơn vị hiệu lực
+Sink recognizes the same effect unit
 ```
 
-Không dùng `UUID.randomUUID()` trong **mỗi lần retry** làm idempotency key: lần sau trở thành sự kiện mới. Nếu không có ID do nguồn cung cấp, có thể xây khóa từ những trường **được bảo đảm duy nhất và bất biến** theo hợp đồng; hash payload đơn thuần không luôn đủ vì hai giao dịch độc lập có thể có payload giống hệt.
+Never call `UUID.randomUUID()` on **each retry** as the idempotency key: the next attempt becomes a new event. When the source provides no ID, construct a key from fields **guaranteed unique and immutable** by contract; hashing the payload alone is not always safe because two independent transactions can have identical payloads.
 
-### Trùng ID nhưng khác payload
+### Duplicate ID with Different Payload
 
-Hai message cùng `eventId=e-101` nhưng một message có `100.00`, message kia có `900.00` cần được coi là **xung đột dữ liệu/phiên bản**, không nên âm thầm bỏ qua message thứ hai. Có thể lưu fingerprint từ các trường chuẩn hóa và so khi gặp trùng ID; collision của hash cũng cần chiến lược theo mức bảo đảm.
+Two messages sharing `eventId=e-101` where one has `100.00` and the other has `900.00` must be treated as a **data/version conflict**, not silently discarded as a benign duplicate. Store a fingerprint of canonicalized fields and compare on duplicate IDs; hash collisions also need a strategy matching the guarantee level.
 
-**Phân biệt:** `DUPLICATE` = cùng danh tính, cùng nội dung hợp lệ đã áp dụng; `CONFLICT` = cùng danh tính nhưng nội dung mâu thuẫn và phải điều tra.
+**Distinguish:** `DUPLICATE` = same identity, identical valid already-applied content; `CONFLICT` = same identity, conflicting content requiring investigation.
 
-## 8. Mô hình trạng thái: xử lý lại được, commit chỉ một lần
+## 8. State Model: Reprocessable, Committed Only Once
 
 ```mermaid
 flowchart TD
     A[(Source delivery)] --> V["Validate + normalize"]
-    V --> K["Xác định idempotency key ổn định"]
-    K --> T["Bắt đầu transaction tại sink"]
-    T --> U{"Key đã tồn tại?"}
-    U -->|Chưa| I["Claim key + thay đổi trạng thái cùng transaction"]
-    U -->|Có và payload giống| D["Không đổi trạng thái nghiệp vụ"]
-    U -->|Có nhưng payload khác| E["CONFLICT / quarantine"]
+    V --> K["Determine stable idempotency key"]
+    K --> T["Begin sink transaction"]
+    T --> U{"Key already exists?"}
+    U -->|No| I["Claim key + mutate state in same transaction"]
+    U -->|Yes and payload matches| D["Leave business state unchanged"]
+    U -->|Yes but payload differs| E["CONFLICT / quarantine"]
     I --> C["COMMIT"]
     D --> C
-    C --> ACK["ACK / checkpoint sau commit"]
-    E --> F["Fail / điều tra, không ACK thành success"]
+    C --> ACK["ACK / checkpoint after commit"]
+    E --> F["Fail / investigate, do not ACK as success"]
 ```
 
-Một **marker** như `processed_event(eventId)` chỉ hữu ích khi nó và thay đổi tổng/bảng đích nằm trong **cùng ranh giới commit nguyên tử**:
+A **marker** such as `processed_event(eventId)` helps only when it and target totals/tables live inside **the same atomic commit boundary**:
 
-- Nếu ghi marker rồi crash trước khi cộng tiền, retry nhìn thấy marker và **bỏ sót tiền**.
-- Nếu cộng tiền rồi crash trước khi ghi marker, retry không thấy marker và **cộng trùng**.
-- Nếu marker và aggregate cùng transaction, rollback/commit của cả hai nhất quán.
+- If you write the marker and crash before adding money, retry sees the marker and **loses the effect**.
+- If you add money and crash before writing the marker, retry misses the marker and **double-counts**.
+- If marker and aggregate share a transaction, both roll back or commit consistently.
 
-Việc ghi thành công ở sink **không đồng nghĩa nguồn đã nhận ACK**. Trường hợp commit xong nhưng ACK bị mất là tình huống bình thường cần được xử lý, không phải lỗi hiếm có thể bỏ qua.
+Successful sink writes **do not mean the source received the ACK**. Committing while losing the ACK is a normal failure scenario to handle, not a rare edge case to ignore.
 
-## 9. Java 17 hoàn chỉnh: nhiều attempt đồng thời, một hiệu lực mỗi event
+## 9. Complete Java 17: Concurrent Attempts, One Effect per Event
 
-Ví dụ tự chứa sau mô phỏng nguồn phát lại cùng `eventId` và nhiều worker gọi handler đồng thời. Để tập trung vào phân biệt execution/effect, một **ledger trong RAM** bảo đảm một event được merge vào aggregate tối đa một lần trong **cùng tiến trình**.
+The self-contained example below simulates replaying the same `eventId` while multiple workers invoke the handler concurrently. To focus on execution vs. effect, an **in-RAM ledger** ensures each event merges into aggregates at most once within **the same process**.
 
-**Hợp đồng:**
+**Contract:**
 
-- `PaymentEvent` bất biến; `eventId` là danh tính duy nhất cho một **event đã chuẩn hóa**.
-- Các bản phát lại có cùng `eventId` phải có cùng `paymentId`, `customerId` và `amountUsd`.
-- Dữ liệu mẫu gồm bốn event `PAID` hợp lệ, amount USD có scale 2 và không âm.
-- Mỗi attempt gọi `apply` một lần; `apply` trả `APPLIED` khi đóng góp mới được chấp nhận, `DUPLICATE` nếu event đã được chấp nhận trước đó.
-- `synchronized` giữ check + update trong cùng critical section **của một object JVM**. Nó không đại diện cho transaction bền vững sau crash; mục 11 giải thích cách chuyển sang database.
-- Đối chiếu với `Collectors.toMap` trên **tập bốn event chuẩn** để bảo đảm không nhân đôi doanh thu.
+- `PaymentEvent` is immutable; `eventId` uniquely identifies a **normalized event**.
+- Redeliveries with the same `eventId` must have matching `paymentId`, `customerId`, and `amountUsd`.
+- Sample data holds four valid `PAID` events with non-negative scale-2 USD amounts.
+- Each attempt calls `apply` once; `apply` returns `APPLIED` for a newly accepted contribution, `DUPLICATE` if already accepted.
+- `synchronized` keeps check + update inside the same critical section **of one JVM object**. It does not provide durable cross-crash transactions; Section 11 explains moving to a database.
+- Reconcile with `Collectors.toMap` on the **canonical set of four unique events** to ensure no revenue inflation.
 
-Lưu thành `ExecutionVsEffectExample.java` và chạy bằng Java 17:
+Save as `ExecutionVsEffectExample.java` and run on Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -294,7 +294,7 @@ public class ExecutionVsEffectExample {
         }
     }
 
-    // Mô phỏng nơi ghi trong MỘT JVM, không bền vững sau restart.
+    // Simulates a sink inside ONE JVM, not durable across restarts.
     static final class InMemoryLedger {
         private final Map<String, PaymentEvent> applied = new HashMap<>();
         private final Map<String, Stats> totals = new HashMap<>();
@@ -308,7 +308,7 @@ public class ExecutionVsEffectExample {
 
             PaymentEvent previous = applied.get(event.eventId());
             if (previous != null) {
-                // equals() gồm cả paymentId, customerId và amount.
+                // equals() checks paymentId, customerId, and amount.
                 if (!previous.equals(event)) {
                     throw new IllegalStateException("EVENT_ID_CONFLICT");
                 }
@@ -327,8 +327,8 @@ public class ExecutionVsEffectExample {
             long nextEffective =
                 Math.addExact(effectiveEvents, 1L);
 
-            // Tất cả thao tác trạng thái dùng chung được bảo vệ
-            // bằng cùng monitor; KHÔNG phải durable DB transaction.
+            // All shared state updates are protected by the same
+            // monitor; NOT a durable DB transaction.
             totals.put(event.customerId(), updated);
             applied.put(event.eventId(), event);
             effectiveEvents = nextEffective;
@@ -429,7 +429,7 @@ public class ExecutionVsEffectExample {
 }
 ```
 
-Đầu ra nghiệp vụ **không phụ thuộc thứ tự hoàn thành** của ba worker:
+Business output **does not depend on completion order** of the three workers:
 
 ```text
 Attempts=8 Applied=4 Duplicate=4
@@ -438,27 +438,27 @@ c-02 sum=60.00 count=1
 Matches baseline=true
 ```
 
-### Điều chương trình chứng minh
+### What the Program Proves
 
-1. Handler `apply` được gọi **tám lần** nhưng có **bốn** eventId độc lập nên chỉ có **bốn lần cộng vào aggregate**.
-2. Các bản phát lại có thể đến đồng thời. `synchronized` trên cùng `InMemoryLedger` ngăn hai thread cùng kiểm tra “chưa có eventId” rồi cùng cộng.
-3. Nếu cùng eventId có payload khác, handler báo `EVENT_ID_CONFLICT` thay vì coi là bản sao an toàn.
-4. Kết quả cuối được so theo khóa với cách tổng hợp `Stream` từ **danh sách unique chuẩn**; không dựa vào thứ tự task hoàn tất.
-5. `Stats.plus` dùng `BigDecimal` và `Math.addExact` để minh họa số học tiền tệ/count có quy tắc rõ.
-6. `Attempts` là số lần **handler thực sự được gọi trong demo**, không phải số lần network request của một hệ thống thật; `Applied` là số sự kiện logic được ledger này chấp nhận.
+1. `apply` was called **eight times**, yet only **four** independent eventIds exist, so totals incremented only **four times**.
+2. Redeliveries can arrive concurrently. `synchronized` on the same `InMemoryLedger` prevents two threads from both seeing "unseen eventId" and both adding.
+3. If the same eventId carries a different payload, the handler raises `EVENT_ID_CONFLICT` rather than treating it as a safe copy.
+4. Final outputs are compared per key against a `Stream` aggregation of the **canonical unique list** rather than relying on task completion order.
+5. `Stats.plus` uses `BigDecimal` and `Math.addExact` to demonstrate well-defined monetary/count arithmetic.
+6. `Attempts` measures **actual handler calls in the demo**, not network requests of a real system; `Applied` measures logical events accepted by this ledger.
 
-### Điều chương trình **không** chứng minh
+### What the Program Does **Not** Prove
 
-`InMemoryLedger` không có disk commit, source ACK, transaction xuyên tiến trình, crash recovery, timeout HTTP hoặc nhiều JVM. Sau khi restart, cả map ID lẫn totals mất nếu không persist; vì vậy **không thể suy từ ví dụ này rằng hệ thống có exactly-once end-to-end**.
+`InMemoryLedger` has no disk commit, source ACK, cross-process transactions, crash recovery, HTTP timeouts, or multiple JVMs. On restart, both the ID map and totals vanish unless persisted; hence **this example cannot prove end-to-end exactly-once**.
 
-Nếu xảy ra lỗi nghiêm trọng giữa các thao tác cập nhật map hoặc tiến trình chết, `synchronized` không cung cấp atomicity bền vững. Triển khai thật phải dùng datastore có unique constraint/transaction, hoặc giao thức state–checkpoint–sink cho ranh giới cụ thể.
+If a fatal error occurs between map updates or the process dies, `synchronized` offers zero durable atomicity. Real implementations must use datastores with unique constraints/transactions, or state–checkpoint–sink protocols for the defined boundary.
 
-## 10. Tại sao chỉ có `Set<eventId>` vẫn chưa đủ?
+## 10. Why `Set<eventId>` Alone Is Still Insufficient
 
-Một triển khai nguy hiểm:
+A dangerous implementation:
 
 ```java
-// SAI nếu đây là hai thay đổi bền vững độc lập.
+// WRONG if these are two independent durable mutations.
 if (processedEventIds.add(event.eventId())) {
     database.incrementCustomerTotal(
         event.customerId(), event.amountUsd()
@@ -466,20 +466,20 @@ if (processedEventIds.add(event.eventId())) {
 }
 ```
 
-Đây là pseudocode Java; giả định `database` có phương thức cộng tiền. Có hai lỗi:
+This is Java pseudocode assuming `database` provides a credit method. There are two flaws:
 
-1. **Marker trước effect:** đánh dấu ID xong rồi crash trước khi gọi DB. Lần phát lại thấy marker và bỏ qua, khiến payment **mất hiệu lực**.
-2. **Marker và effect khác nơi:** DB commit rồi tiến trình crash trước khi marker `Set` được lưu bền vững. Lần sau không thấy marker, khiến payment bị **cộng hai lần**.
+1. **Marker before effect:** add ID to set then crash before calling DB. Replay sees the marker and skips, **losing the payment effect**.
+2. **Marker and effect in separate places:** DB commits, then process crashes before the `Set` marker persists durably. Next run misses the marker and **double-counts the payment**.
 
-Ngay cả thay `HashSet` bằng `ConcurrentHashMap.newKeySet()` chỉ giải quyết một số race trong một JVM, **không** tạo một transaction xuyên giữa map và database. `Synchronized`/`ConcurrentHashMap`/`AtomicLong` giải quyết concurrency nội bộ; chúng không thay thế atomic commit của sink.
+Even replacing `HashSet` with `ConcurrentHashMap.newKeySet()` only resolves some in-JVM races—it **never** creates a transaction spanning the map and database. `Synchronized`/`ConcurrentHashMap`/`AtomicLong` handle intra-process concurrency; they never replace atomic sink commits.
 
-### Quy tắc cốt lõi
+### Core Rule
 
-**Ghi dấu “đã áp dụng” và thay đổi trạng thái phải commit nguyên tử trong cùng ranh giới hiệu lực.** Khi không thể có một transaction chung, cần dùng giao thức khác như outbox/inbox, idempotency key của API, staging và reconciliation, tùy mục tiêu.
+**"Applied" markers and state updates must commit atomically within the same effect boundary.** When a shared transaction is impossible, use other protocols such as outbox/inbox, API idempotency keys, staging, and reconciliation depending on the goal.
 
-## 11. Transactional inbox: claim event và tăng aggregate cùng giao dịch
+## 11. Transactional Inbox: Claiming Events and Updating Aggregates Together
 
-Ví dụ dưới đây dùng **PostgreSQL** làm một sink có khả năng giao dịch. Trước hết, một bảng ghi nhận event nào đã áp dụng vào **một phiên bản báo cáo**:
+The example below uses **PostgreSQL** as a transactional sink. First, a table tracks which events applied to **a report version**:
 
 ```sql
 CREATE TABLE applied_events (
@@ -502,7 +502,7 @@ CREATE TABLE customer_totals (
 );
 ```
 
-Với mỗi event `PAID` đã validate, ứng dụng mở **một transaction** và áp dụng cả marker lẫn tổng bằng một câu lệnh có CTE:
+For each validated `PAID` event, the app opens **one transaction** and applies both marker and total using a CTE statement:
 
 ```sql
 BEGIN;
@@ -539,102 +539,102 @@ DO UPDATE SET
 COMMIT;
 ```
 
-Đây là **mẫu minh họa giao thức**, không phải migration sẵn dùng cho mọi workload. `:parameter` là placeholder do tầng truy vấn gắn giá trị; ứng dụng cần dùng prepared statement, xác định isolation/timeout, xử lý SQL error, overflow và khóa giao dịch.
+This is a **protocol illustration**, not a drop-in migration for every workload. `:parameter` denotes query-bound placeholders; applications must use prepared statements, configure isolation/timeouts, handle SQL errors, overflows, and transaction locks.
 
-**Ý nghĩa:**
+**Meaning:**
 
-1. Lần đầu, câu lệnh `INSERT applied_events` thành công và trả một hàng; `accepted` có dữ liệu, nên `customer_totals` được tăng một lần.
-2. Lần sau cùng khóa, `ON CONFLICT DO NOTHING` không trả hàng; `accepted` rỗng, nên **không có phép tăng doanh thu nào**.
-3. Nếu transaction rollback, cả marker và phép tăng tổng đều không có hiệu lực; retry có thể thử lại.
-4. Concurrent workers cùng claim một khóa sẽ chịu ràng buộc unique của database. Không dựa vào `SELECT` trước rồi `INSERT` ngoài transaction để ngăn race.
-5. **Nếu không có hàng accepted**, ứng dụng còn phải **đọc và so fingerprint đã lưu** theo cùng hợp đồng để phân biệt trùng hợp lệ với cùng ID nhưng payload xung đột. `DO NOTHING` tự nó không phát hiện xung đột nội dung.
-6. Tăng tổng theo `report_version` tránh việc event của một lần rebuild hợp lệ bị marker của bản báo cáo khác chặn.
-7. Chỉ **ACK/checkpoint** thông điệp sau khi có bằng chứng transaction commit thành công. Nếu commit thành công nhưng response mất, retry cùng khóa vẫn an toàn ở sink này.
+1. First time: `INSERT applied_events` succeeds and returns one row; `accepted` is non-empty, so `customer_totals` increments once.
+2. Subsequent times with the same key: `ON CONFLICT DO NOTHING` returns zero rows; `accepted` is empty, so **zero revenue increment executes**.
+3. If the transaction rolls back, neither marker nor total increment takes effect; retries can try again.
+4. Concurrent workers claiming the same key are arbitrated by the database's unique constraint. Never rely on a `SELECT` then `INSERT` outside a transaction to prevent races.
+5. **If zero rows are accepted**, the app must also **read and compare the stored fingerprint** under the same contract to separate valid duplicates from conflicting payloads with the same ID. `DO NOTHING` alone does not detect content conflicts.
+6. Scoping totals by `report_version` prevents valid rebuild events from being blocked by markers from another report version.
+7. **ACK/checkpoint** the message only after confirmed transaction commit. If commit succeeds while the response is lost, retrying with the same key stays safe at this sink.
 
-Với event lớn, tỷ lệ tranh chấp cao hoặc aggregate `COUNT(DISTINCT)`, cần đánh giá index/locking, partitioning, overflow và cấu trúc state khác. Không tự áp mẫu `SUM/COUNT` cho mọi phép toán.
+For large events, high contention, or `COUNT(DISTINCT)` aggregates, evaluate indexing/locking, partitioning, overflows, and alternate state designs. Do not blindly copy the `SUM/COUNT` pattern to every operation.
 
-## 12. Điểm ACK/checkpoint và cửa sổ crash
+## 12. ACK/Checkpoint Points and Crash Windows
 
-Một consumer thường cần phối hợp **hai tiến độ**: trạng thái đã commit tại sink và vị trí đã xác nhận ở source.
+A consumer typically coordinates **two progresses**: committed state at the sink and acknowledged position at the source.
 
 ```text
 Source delivery → Handler → DB commit → Source ACK/checkpoint
                                 ↑
-                    hiệu lực nghiệp vụ ở đây
+                    business effect happens here
 ```
 
-| Crash xảy ra khi nào? | Trạng thái có thể còn lại | Khi replay cần làm gì? |
+| When Does Crash Occur? | Possible Remaining State | What Must Happen on Replay? |
 |---|---|---|
-| Trước khi đọc message | Chưa có effect | Đọc bình thường |
-| Sau khi đọc, trước khi commit DB | Chưa có effect bền vững | Thực thi và commit lại |
-| DB đã commit, trước ACK source | Effect đã có, source có thể phát lại | Phát lại an toàn: marker ngăn tăng trùng |
-| ACK đã bền vững, DB chưa commit | Có nguy cơ mất event vĩnh viễn | **Tránh thứ tự này** hoặc phải có giao thức atomic khác |
-| Source offset/consumer chuyển owner | Nhiều attempt có thể xuất hiện | Dùng key/transaction/fencing thích hợp, không tin mỗi worker là duy nhất |
+| Before reading message | No effect | Read normally |
+| After reading, before DB commit | No durable effect | Re-execute and commit |
+| DB committed, before source ACK | Effect exists, source may redeliver | Safe replay: marker prevents double-adding |
+| Durable ACK, DB uncommitted | Risk of permanent event loss | **Avoid this order** or use another atomic protocol |
+| Source offset/consumer changes owner | Multiple attempts may appear | Use proper keys/transactions/fencing; never assume one worker is exclusive |
 
-**At-least-once delivery thường chấp nhận redelivery** để tránh mất dữ liệu. Bằng cách chọn sink idempotent, hệ có thể cung cấp **exactly-once effect trong sink** mà không đòi hỏi handler chỉ chạy một lần.
+**At-least-once delivery accepts redelivery** to avoid data loss. By choosing an idempotent sink, the system can deliver **exactly-once sink effects** without demanding handlers run only once.
 
-### Commit không chắc chắn
+### Uncertain Commit
 
-Nếu client gửi `COMMIT` nhưng mất kết nối trước khi nhận phản hồi, client không biết giao dịch đã commit hay chưa. **Không** nên thử lại thao tác `+100` với một eventId mới. Hãy retry cùng khóa idempotency, truy vấn trạng thái hoặc sử dụng giao thức commit của hệ lưu trữ.
+If a client sends `COMMIT` and loses connection before receiving the response, it does not know whether the transaction committed. **Never** retry `+100` with a new eventId. Retry with the same idempotency key, query status, or rely on the storage commit protocol.
 
-### Không xác nhận source quá sớm
+### Do Not Acknowledge the Source Too Early
 
-Một event đã được nhận vào queue trong RAM nhưng chưa ghi bền vững vào sink hoặc durable queue **không** nên được xem như đã hoàn tất chỉ vì worker đã submit một future. Nếu tiến trình chết, queue RAM mất, ACK đã gửi có thể khiến nguồn không phát lại.
+An event placed into an in-RAM queue without durable persistence to a sink or durable queue **must not** be treated as complete just because a worker submitted a future. If the process dies, RAM queues vanish, and an already-sent ACK can prevent the source from redelivering.
 
-## 13. Khi phải ghi database và phát event: transactional outbox/inbox
+## 13. Writing to a Database and Emitting Events: Transactional Outbox/Inbox
 
-Giả sử pipeline vừa cập nhật số dư/tổng doanh thu trong database A, vừa phải phát thông báo `PaymentApplied` lên broker B. Đây là **hai hệ thống có ranh giới commit khác nhau**.
+Suppose a pipeline updates balances/revenue in database A while also needing to emit a `PaymentApplied` notification to broker B. These are **two systems with separate commit boundaries**.
 
-Một thứ tự ngây thơ:
-
-```text
-1. COMMIT vào database A
-2. Publish event lên broker B
-```
-
-Nếu tiến trình chết sau bước 1, trước bước 2, database đã đổi nhưng event downstream không tồn tại. Đảo ngược thứ tự:
+A naive order:
 
 ```text
-1. Publish event lên broker B
-2. COMMIT vào database A
+1. COMMIT to database A
+2. Publish event to broker B
 ```
 
-thì nếu bước 2 thất bại, downstream có thể thấy một event cho trạng thái thực tế chưa tồn tại. **Chỉ gọi hai API theo thứ tự khác nhau không tạo transaction chung.**
+If the process dies after step 1 and before step 2, the database changed yet the downstream event never exists. Reversing the order:
 
-### Transactional outbox
+```text
+1. Publish event to broker B
+2. COMMIT to database A
+```
 
-Một mẫu phổ biến là ghi **trạng thái nghiệp vụ và bản ghi outbox trong cùng transaction** của database A:
+means if step 2 fails, downstream observes an event for state that never actually existed. **Calling two APIs sequentially never creates a shared transaction.**
+
+### Transactional Outbox
+
+A common pattern writes **business state and an outbox record inside the same transaction** on database A:
 
 ```mermaid
 flowchart TD
     I[(Input event)] --> T["DB transaction"]
     T --> B["Update business state"]
     T --> X["Insert outbox row"]
-    B --> C["Atomic COMMIT trong database A"]
+    B --> C["Atomic COMMIT in database A"]
     X --> C
-    C --> R["Publisher / CDC đọc outbox"]
+    C --> R["Publisher / CDC reads outbox"]
     R --> Q[(Broker)]
-    Q --> D["Consumer với inbox/idempotency"]
+    Q --> D["Consumer with inbox/idempotency"]
     D --> S[(DB B / downstream effect)]
 ```
 
-- Nếu transaction rollback, cả business state và outbox row đều không có.
-- Nếu commit thành công, outbox row là bằng chứng **cần phát**. Publisher có thể retry khi lỗi mạng hoặc broker.
-- Publisher **có thể phát trùng** khi broker đã nhận nhưng publisher chưa đánh dấu đã phát. Downstream cần inbox/idempotent effect theo `eventId`.
-- Việc có outbox không tự tạo **exactly-once physical delivery** qua broker. Nó giúp tránh mất ý định phát và chuyển yêu cầu sang **at-least-once publish + dedup downstream**.
-- Cần giữ đúng thứ tự theo aggregate key nếu consumer yêu cầu ordering/version, có cơ chế xử lý poison event và giám sát outbox backlog.
+- On transaction rollback, neither business state nor outbox row exists.
+- On commit, the outbox row is proof of **intent to publish**. Publishers can retry across network or broker errors.
+- Publishers **can emit duplicates** when the broker receives a message before the publisher marks it sent. Downstream needs inbox/idempotent effects keyed by `eventId`.
+- Having an outbox does not create **exactly-once physical delivery** over the broker. It prevents losing emit intent and shifts requirements to **at-least-once publish + downstream dedup**.
+- Maintain ordering per aggregate key if consumers require ordering/versions, handle poison events, and monitor outbox backlogs.
 
-**Ranh giới bảo đảm:** database A có thể commit nguyên tử trạng thái + outbox; database B có thể dùng inbox + transaction cho effect riêng. Không tự suy rằng giữa A và B có một transaction toàn cục chỉ vì cả hai đều có bảng marker.
+**Guarantee boundary:** database A atomically commits state + outbox; database B uses inbox + transactions for its own effects. Never assume a global transaction spans A and B just because both have marker tables.
 
-### Inbox ở downstream
+### Downstream Inbox
 
-Consumer B đọc `PaymentApplied(eventId=..., payload=...)`, thực hiện **claim eventId và cập nhật trạng thái B trong cùng transaction**, sau đó ACK broker. Nếu broker gửi lại, inbox cho biết effect đã được áp dụng. Phạm vi dedup key ở B phải phù hợp với consumer/event source, không phụ thuộc attempt của publisher.
+Consumer B reads `PaymentApplied(eventId=..., payload=...)`, **claims eventId and updates B's state in the same transaction**, then ACKs the broker. If the broker redelivers, the inbox reveals the effect already applied. B's dedup key scope must match consumer/event sources rather than depending on publisher attempts.
 
-## 14. `UPSERT`, `UPDATE`, `DELETE`: một lần thay đổi có hiệu lực khác một giao dịch được đếm
+## 14. `UPSERT`, `UPDATE`, `DELETE`: One Effective Change Differs from a Counted Transaction
 
-Trong một nguồn **append-only event bất biến**, mỗi payment event có thể tương ứng một đóng góp mới. Nhưng trong CDC, nhiều message có thể mô tả **nhiều phiên bản của cùng một payment**. Khi báo cáo cần phản ánh **trạng thái hiện hành**, không được cộng mọi revision như các giao dịch mới.
+In an **immutable append-only event** source, each payment event may map to one new contribution. Yet in CDC, multiple messages can describe **multiple versions of the same payment**. When reports reflect **current state**, you must never sum every revision as a brand-new transaction.
 
-Ví dụ:
+Example:
 
 | Message | paymentId | revision | customerId | status | amountUsd |
 |---|---|---:|---|---|---:|
@@ -643,99 +643,99 @@ Ví dụ:
 | `UPSERT` | `p-01` | 3 | `c-02` | PAID | 120.00 |
 | `DELETE` | `p-01` | 4 | — | — | — |
 
-Nếu báo cáo cần tổng hiện hành theo khách:
+If the report tracks current totals per customer:
 
 ```text
-Sau revision 1: c-01 = (100.00, 1)
-Sau revision 2: c-01 = (120.00, 1)   [rút 100, thêm 120]
-Sau revision 3: c-01 = (  0.00, 0)
-                c-02 = (120.00, 1)   [chuyển khóa]
-Sau revision 4: c-02 = (  0.00, 0)   [xóa đóng góp]
+After revision 1: c-01 = (100.00, 1)
+After revision 2: c-01 = (120.00, 1)   [retract 100, add 120]
+After revision 3: c-01 = (  0.00, 0)
+                  c-02 = (120.00, 1)   [key change]
+After revision 4: c-02 = (  0.00, 0)   [remove contribution]
 ```
 
-Đóng góp cuối cùng của `p-01` là **không có payment còn hiệu lực**, dù logic xử lý có thể đã được chạy nhiều lần và nhiều revision hợp lệ đã xuất hiện.
+The final effective contribution of `p-01` is **zero active payments**, even though processing logic ran multiple times and multiple valid revisions occurred.
 
-### Hai dạng dedup khác nhau
+### Two Distinct Forms of Dedup
 
-1. **Delivery dedup:** cùng `(paymentId,revision)`/`changeId` được gửi lại → bỏ attempt trùng, không áp cùng transition hai lần.
-2. **Revision ordering:** revision 2 đến sau revision 3 → không được áp bản cũ đè bản mới. Cần version/sequence đáng tin, chính sách gap và trạng thái hiện hành.
+1. **Delivery dedup:** identical `(paymentId,revision)`/`changeId` resent → drop duplicate attempt, never apply the same transition twice.
+2. **Revision ordering:** revision 2 arrives after revision 3 → never let older snapshots overwrite newer ones. Requires reliable versions/sequences, gap policies, and current state.
 
-Đây là hai bài toán độc lập. Một `Set<changeId>` có thể ngăn replay trùng nhưng **không** đảm bảo message revision 1, 3, 2 đến sai thứ tự vẫn cho trạng thái revision 3 cuối cùng.
+These are two independent problems. A `Set<changeId>` blocks duplicate replays yet **does not ensure** out-of-order messages 1, 3, 2 yield final revision-3 state.
 
-### Trạng thái phục vụ retraction
+### State for Retraction
 
-Để xử lý revision mới, có thể cần `currentByPaymentId`:
+To apply newer revisions, you may need `currentByPaymentId`:
 
 ```text
 paymentId -> (latestRevision, oldCustomer, oldBusinessDay,
               oldStatus, oldAmount)
 ```
 
-Khi nhận revision hợp lệ:
+When a valid revision arrives:
 
 ```text
-1. Đọc current row/version
-2. Nếu revision trùng → không áp lại
-3. Nếu revision cũ → bỏ hoặc route lỗi theo hợp đồng
-4. Nếu revision mới:
+1. Read current row/version
+2. If duplicate revision → do not re-apply
+3. If stale revision → drop or route error per contract
+4. If newer revision:
      retract(oldContribution)
      add(newContribution)
      update current row/version
-5. COMMIT nguyên tử cả current row và aggregate
+5. Atomically COMMIT both current row and aggregate
 ```
 
-Nếu revision nhảy từ 1 lên 3 và bị thiếu 2, chọn chờ, truy vấn snapshot hoặc dùng semantics event có đủ after image phải được quyết định trước; không giả định mọi hệ thống CDC có cùng bảo đảm thứ tự.
+If revisions jump from 1 to 3 with 2 missing, decide beforehand whether to wait, query snapshots, or rely on full-after-image semantics; never assume every CDC system shares identical ordering guarantees.
 
-## 15. Phép tổng hợp nào idempotent, phép nào không?
+## 15. Which Aggregations Are Idempotent and Which Are Not?
 
-**Idempotent** nghĩa là lặp lại **cùng một thao tác trên cùng trạng thái mục tiêu** không làm thay đổi kết quả sau lần đầu:
+**Idempotent** means repeating **the same operation on the same target state** leaves the result unchanged after the first time:
 
 \[
 f(f(x))=f(x).
 \]
 
-Đối với tổng doanh thu:
+For revenue totals:
 
 ```text
-applyDelta(+100) một lần → total=100
-applyDelta(+100) hai lần → total=200
+applyDelta(+100) once  → total=100
+applyDelta(+100) twice → total=200
 ```
 
-Do đó `SUM += delta` **không idempotent**. Tương tự `COUNT += 1` không idempotent.
+Hence `SUM += delta` is **not idempotent**. Similarly, `COUNT += 1` is not idempotent.
 
-| Thao tác | Bản thân có idempotent không? | Điều kiện/ngoại lệ |
+| Operation | Inherently Idempotent? | Conditions / Caveats |
 |---|---|---|
-| `total = total + 100` | **Không** | Cần dedup/transaction theo danh tính đóng góp |
-| `count = count + 1` | **Không** | Retry có thể tăng count hai lần |
-| `row = absoluteValue` với cùng key và value | Thường có | Last write từ bản cũ có thể ghi đè bản mới |
-| `Set.add(eventId)` | Có theo thành viên tập | Tập phải bền vững và cập nhật cùng effect |
-| `max = max(max,value)` trên dữ liệu append-only | Có về giá trị max | Không giải quyết DELETE hoặc sửa cực trị |
-| `min = min(min,value)` trên dữ liệu append-only | Có về giá trị min | Không đủ cho retraction |
-| `Map.put(key, sameValue)` | Có cho một giá trị cố định | Không tự bảo toàn thứ tự revision hoặc nhiều trường |
-| Ghi file theo đường dẫn cố định | Không mặc định | Có thể append/truncate/đọc dở, cần version + atomic publish |
-| Gửi email/thanh toán | Không mặc định | Cần hỗ trợ idempotency ở dịch vụ nhận hoặc reconciliation |
+| `total = total + 100` | **No** | Needs dedup/transaction by contribution identity |
+| `count = count + 1` | **No** | Retries can double-increment counts |
+| `row = absoluteValue` with same key and value | Usually yes | Late writes from stale versions can overwrite newer ones |
+| `Set.add(eventId)` | Yes for set membership | Set must be durable and updated atomically with effects |
+| `max = max(max,value)` on append-only data | Yes for max value | Does not handle DELETE or corrected extrema |
+| `min = min(min,value)` on append-only data | Yes for min value | Insufficient for retractions |
+| `Map.put(key, sameValue)` | Yes for a fixed value | Does not preserve revision ordering or multi-field state |
+| Writing file at fixed path | Not by default | May append/truncate/half-write; needs versioning + atomic publish |
+| Sending email/payment | Not by default | Needs receiver-side idempotency or reconciliation |
 
-### Tính kết hợp, giao hoán và idempotency khác nhau
+### Associativity, Commutativity, and Idempotency Differ
 
-Với `Stats(sum,count)`:
+For `Stats(sum,count)`:
 
 \[
 (s_1,c_1)\oplus(s_2,c_2)=(s_1+s_2,c_1+c_2).
 \]
 
-Phép merge này **kết hợp** và **giao hoán** trên miền số học phù hợp, nên partial có thể merge theo thứ tự khác nhau. Nhưng:
+This merge is **associative** and **commutative** in proper numeric domains, so partials can merge in any order. However:
 
 \[
 (100,1)\oplus(100,1)=(200,2)\ne(100,1).
 \]
 
-Nó **không idempotent**. Vì vậy khả năng gộp kết quả từ nhiều worker **không** chứng minh an toàn trước retry.
+It is **not idempotent**. Therefore, the ability to combine results across multiple workers **does not** prove safety under retries.
 
-**AVG:** giữ `(sum,count)` để merge rồi mới chia; dedup phải áp cả hai thành phần. **COUNT(DISTINCT):** hợp tập ID có tính idempotent theo phần tử, nhưng chi phí/state và nghiệp vụ revision/TTL vẫn cần kiểm soát. **Top K:** hợp nhất các ứng viên có comparator rõ, không tự đảm bảo một event được tính đúng một lần khi có thể trùng giữa các partial.
+**AVG:** carry `(sum,count)` to merge before dividing; dedup must cover both components. **COUNT(DISTINCT):** merging ID sets is element-idempotent, yet state cost, revisions, and TTL still need management. **Top K:** merging candidates with a total comparator does not guarantee an event is counted once if partials overlap.
 
-## 16. Upsert kết quả tuyệt đối và cộng delta: hai giao thức khác nhau
+## 16. Upserting Absolute Results vs. Adding Deltas: Two Different Protocols
 
-Một số báo cáo batch được **tính lại toàn phần** từ snapshot nguồn. Thay vì cộng từng partial vào tổng đang có, có thể tính:
+Some batch reports are **recomputed in full** from a source snapshot. Instead of adding partials to existing totals, you compute:
 
 ```text
 reportVersion=2026-11-29-v2
@@ -744,42 +744,42 @@ absoluteSumUsd=150.00
 absoluteCount=3
 ```
 
-rồi publish bằng **upsert giá trị tuyệt đối** cho đúng `(reportVersion,key)`. Nếu retry gửi cùng bản snapshot chính xác, giá trị cuối không tăng lên 300.
+and publish via **absolute-value upsert** for that `(reportVersion,key)`. Retrying the exact same snapshot leaves the final value at 150 instead of 300.
 
-Tuy nhiên:
+However:
 
-- Hai phiên bản `v1` và `v2` có thể đến ngược thứ tự. Cần quy tắc **version/fencing** để bản cũ không ghi đè bản mới.
-- Nếu chỉ ghi một số nhóm rồi thất bại, consumer có thể thấy **một nửa báo cáo mới**. Dùng staging và atomic manifest/snapshot publication khi báo cáo đòi tính nhất quán toàn bộ.
-- Nếu output được phát thành nhiều message snapshot, consumer phải **thay thế** giá trị theo khóa/version, không cộng các snapshot như delta.
-- Nếu hai job cùng rebuild một kỳ, phải có quyền sở hữu phiên bản và quy tắc chọn winner để không publish kết quả từ snapshot không mong muốn.
+- Two versions `v1` and `v2` can arrive out of order. Use **version/fencing** rules so older ones never overwrite newer ones.
+- If only some groups write before a failure, consumers can see **half of a new report**. Use staging and atomic manifest/snapshot publication when whole-report consistency is required.
+- If outputs emit as multiple snapshot messages, consumers must **replace** values by key/version, never sum snapshots as deltas.
+- If two jobs rebuild the same period concurrently, enforce version ownership and winner selection to avoid publishing unwanted snapshots.
 
-### Chọn khi nào dùng delta, khi nào dùng absolute state
+### Choosing When to Use Deltas vs. Absolute State
 
-| Dạng output | Ưu điểm | Rủi ro chính |
+| Output Form | Advantage | Primary Risk |
 |---|---|---|
-| **Delta event** `(+100, +1)` | Hỗ trợ cập nhật tăng dần, ít phải tính lại | Lặp delta → double-count; cần idempotency |
-| **Absolute snapshot** `(sum=150,count=3)` | Upsert cùng version thường dễ retry hơn | Ghi bản cũ sau bản mới, công bố thiếu tập nhóm |
-| **Changelog** `UPDATE_BEFORE/AFTER` | Biểu diễn correction, retract/add | Consumer phải hiểu thứ tự/version |
-| **Full versioned report** | Dễ đối soát snapshot và rollback | Tốn storage, cần atomic publish/manifest |
+| **Delta event** `(+100, +1)` | Supports incremental updates with low recompute | Repeated deltas → double-count; requires idempotency |
+| **Absolute snapshot** `(sum=150,count=3)` | Retrying same version is usually easier | Stale writes after newer versions, partial group publication |
+| **Changelog** `UPDATE_BEFORE/AFTER` | Represents corrections, retracts/adds | Consumers must honor ordering/versions |
+| **Full versioned report** | Easy snapshot reconciliation and rollback | Higher storage cost; needs atomic publish/manifests |
 
-Không có một dạng duy nhất đúng cho mọi hệ; chọn theo nghiệp vụ, tốc độ cập nhật, khả năng khôi phục và đặc tính sink.
+No single form suits every system; choose based on business semantics, update velocity, recoverability, and sink properties.
 
-## 17. Batch song song: task chạy lại và partial chỉ có hiệu lực một lần
+## 17. Parallel Batch: Re-Run Tasks and Single-Effect Partials
 
-Batch `DATA_PROCESSING` có thể chia nguồn thành chunk, mỗi worker thực hiện `filter → normalize → groupBy → partial SUM/COUNT`. Nếu worker lỗi, coordinator có thể chạy lại cùng chunk.
+Batch `DATA_PROCESSING` jobs can split inputs into chunks, with each worker running `filter → normalize → groupBy → partial SUM/COUNT`. If a worker fails, the coordinator can rerun the same chunk.
 
 ```mermaid
 flowchart LR
-    S[(Input snapshot)] --> P["Chunk 1, 2, 3..."]
+    S[(Input snapshot)] --> P["Chunks 1, 2, 3..."]
     P --> W["Worker attempts"]
-    W --> ST[(Staging theo job/chunk/attempt)]
-    ST --> C["Chọn một result/chunk"]
-    C --> M["Merge đủ partial, đối soát"]
+    W --> ST[(Staging by job/chunk/attempt)]
+    ST --> C["Select one result/chunk"]
+    C --> M["Merge all partials, reconcile"]
     M --> PUB["Atomic publish report version"]
-    PUB --> O[(Báo cáo hiện hành)]
+    PUB --> O[(Current report)]
 ```
 
-Một partial tối thiểu nên có:
+A partial should contain at minimum:
 
 ```text
 jobId, sourceSnapshotId, chunkId, attemptId
@@ -789,157 +789,157 @@ statsByKey: Map<Key, (sum,count)>
 partialChecksum, schemaVersion
 ```
 
-Các điều kiện cần chứng minh:
+Conditions to verify:
 
-1. Các chunk tạo từ **cùng snapshot** bao phủ tập nguồn theo ranh giới xác định; không chồng lặp ngoài dữ liệu được chủ đích dedup.
-2. Các attempt có cùng `chunkId` luôn đọc cùng phạm vi nguồn và áp cùng quy tắc parse/filter.
-3. Coordinator chỉ chọn **một partial hợp lệ** cho mỗi chunk, không chỉ dựa vào task đã trả mã exit 0.
-4. Phép merge áp dụng đúng một lần cho mỗi partial được chọn; kết quả `SUM/COUNT` đúng per key.
-5. Mọi chunk bắt buộc đã hoàn tất và số liệu đối soát khớp trước khi report version được publish.
+1. Chunks from **the same snapshot** cover the source set along deterministic boundaries without overlaps beyond intentional deduplication.
+2. Attempts sharing `chunkId` always read identical source ranges and apply identical parse/filter rules.
+3. The coordinator selects **exactly one valid partial** per chunk, not merely trusting task exit code 0.
+4. Merging applies each chosen partial exactly once; `SUM/COUNT` remain exact per key.
+5. All required chunks finish and reconcile before the report version publishes.
 
-### Thử lại một chunk không phải cộng thêm một chunk
+### Retrying a Chunk Does Not Add Another Chunk
 
 ```text
 Chunk 17 / Attempt A → (c-01,100,2)
 Chunk 17 / Attempt B → (c-01,100,2)
 Chunk 17 / Attempt C → (c-01,100,2)
 
-Số attempt = 3
-Số partial có hiệu lực cho Chunk 17 = 1
-Đóng góp cuối vào aggregate = (100,2), không phải (300,6)
+Attempt count = 3
+Effective partials for Chunk 17 = 1
+Final contribution to aggregate = (100,2), not (300,6)
 ```
 
-**Speculative execution** có thể cho attempt B chạy đồng thời với A khi A chậm. Điều này làm tăng số lần tính toán mà không được tăng số lần hiệu lực. Kết quả cần staging/fencing/atomic winner, không chỉ `cancel` attempt thua vì task có thể đã gây side effect.
+**Speculative execution** can launch attempt B alongside slow attempt A. That increases computation count without increasing effect count. Results require staging/fencing/atomic winners—never merely `cancel` the losing attempt, since it may have already executed side effects.
 
-## 18. Streaming và cửa sổ: hiệu lực được xác định theo event time
+## 18. Streaming and Windows: Effects Defined by Event Time
 
-Trong streaming, một event có `eventTime=10:04` có thể tới lúc xử lý 10:08 và được replay lúc 10:09. Nếu dùng tumbling window 5 phút căn theo 10:00 UTC, nó vẫn thuộc **`[10:00,10:05)`**, không chuyển sang cửa sổ mới mỗi lần handler chạy.
+In streaming, an event with `eventTime=10:04` may arrive at processing time 10:08 and replay at 10:09. With 5-minute tumbling windows aligned to 10:00 UTC, it still belongs to **`[10:00,10:05)`**, never shifting to new windows on each handler execution.
 
-| Đại lượng | Lần đầu | Lần replay |
+| Quantity | First Run | Replay |
 |---|---|---|
 | `eventId` | `e-101` | `e-101` |
 | Event time | 10:04 | 10:04 |
 | Processing time | 10:08 | 10:09 |
-| Window theo event time | `[10:00,10:05)` | `[10:00,10:05)` |
-| Có phải đóng góp nghiệp vụ mới? | Nếu chưa áp dụng | **Không**, nếu đúng bản sao |
+| Event-time window | `[10:00,10:05)` | `[10:00,10:05)` |
+| New business contribution? | If unapplied | **No**, if identical copy |
 
-### Cửa sổ đã phát không có nghĩa state có thể quên mọi ID ngay
+### Emitting a Window Does Not Mean State Can Immediately Forget All IDs
 
-Giả sử cửa sổ `[10:00,10:05)` đã được phát thành `sum=100,count=1`. State dedup bị xóa vì TTL trong khi broker vẫn có thể replay `e-101`. Nếu worker nhận lại event sau TTL và xem như mới, tổng có thể tăng lên `200,count=2`.
+Suppose window `[10:00,10:05)` emitted `sum=100,count=1`. Dedup state is evicted by TTL while the broker can still replay `e-101`. If a worker receives the event after TTL and treats it as new, totals can rise to `200,count=2`.
 
-Vì vậy thời hạn giữ trạng thái nhận diện/phiên bản cần tương thích với:
+Therefore, identity/version retention must match:
 
-- Thời gian nguồn có thể redeliver/replay.
-- `allowedLateness` và cách sửa cửa sổ đã phát.
-- Thời gian giữ checkpoint và khả năng phục hồi sau outage dài.
-- Quy tắc backfill/correction cho kỳ đã khóa.
+- How long sources can redeliver/replay.
+- `allowedLateness` and how emitted windows are corrected.
+- Checkpoint retention and recovery after long outages.
+- Backfill/correction policies for closed periods.
 
-Nếu phải giải phóng state sớm, cần một cơ chế dedup bền vững khác, giới hạn replay đã xác nhận hoặc chấp nhận và xử lý sai lệch theo hợp đồng. Không tuyên bố exactly-once effect vô thời hạn nếu marker bị xóa sau 24 giờ nhưng replay có thể diễn ra sau 30 ngày.
+If state must be freed early, provide another durable dedup mechanism, a verified replay bound, or documented/reconciled discrepancy handling. Never claim indefinite exactly-once effects if markers expire after 24 hours while replays occur after 30 days.
 
-### Cửa sổ với correction
+### Windows with Corrections
 
-Nếu revision chuyển payment từ cửa sổ `W0` sang `W1`, hiệu lực đúng không phải “giữ một trong hai bản ghi”; nó là **rút đóng góp cũ ở W0, thêm đóng góp mới ở W1**, và cập nhật version atomically hoặc thông qua changelog có thể replay an toàn.
+If a revision moves a payment from window `W0` to `W1`, the right effect is not "keep one of the two records"; it is **retract old contribution from W0, add new contribution to W1**, updating versions atomically or through safe replayable changelogs.
 
-Watermark giúp điều phối thời điểm phát/cleanup theo event time, nhưng **watermark tự nó không dedup** và cũng không bảo đảm sink chỉ nhận một lần effect.
+Watermarks coordinate emission and cleanup timing by event time, yet **watermarks alone do not deduplicate** and do not ensure sinks receive effects only once.
 
-## 19. Phân tán, rescale và fencing: quyền ghi cũng là một phần của bảo đảm
+## 19. Distributed Processing, Rescaling, and Fencing: Write Authority Is Part of the Guarantee
 
-Giả sử partition 7 được chuyển từ worker A sang worker B sau failover. A có thể chưa chết hẳn: mạng chập chờn khiến coordinator tưởng A mất, nhưng A vẫn có thể gửi partial hoặc ghi sink muộn.
+Suppose partition 7 transfers from worker A to worker B after failover. A may not actually be dead: network stalls caused the coordinator to assume A failed, yet A can still emit partials or write late to the sink.
 
-Nếu chỉ dùng `workerId` để định danh, cả A và B có thể tin mình là owner hợp lệ. Cần một cơ chế **fencing token/ownership epoch**:
+Using only `workerId` fails because both A and B believe they own the partition. You need **fencing tokens/ownership epochs**:
 
 ```text
 Partition 7 / epoch 41 → Owner A
 Failover: epoch 42       → Owner B
 
-Sink chấp nhận ghi từ epoch 42
-Sink từ chối ghi muộn của epoch 41
+Sink accepts writes from epoch 42
+Sink rejects late writes from epoch 41
 ```
 
-Fencing không thay idempotency key:
+Fencing does not replace idempotency keys:
 
-- **Fencing:** ngăn **owner cũ** tiếp tục ghi hiệu lực sau chuyển giao.
-- **Idempotency:** ngăn **cùng đơn vị nghiệp vụ** bị áp dụng nhiều lần, kể cả bởi owner hợp lệ.
-- **Ordering/version check:** ngăn revision cũ ghi đè revision mới.
-- **Atomic commit:** bảo đảm marker, state và output cần thiết chuyển trạng thái nhất quán.
+- **Fencing:** blocks **stale owners** from writing effects after handoff.
+- **Idempotency:** blocks **the same business unit** from applying twice, even by a valid owner.
+- **Ordering/version checks:** block old revisions from overwriting new ones.
+- **Atomic commits:** ensure required markers, state, and outputs transition consistently.
 
-Một hệ có thể cần cả bốn. Chỉ “mỗi partition có một owner trên sơ đồ” không đủ để loại trừ split-brain hoặc response đến muộn trong lỗi mạng.
+A system may require all four. Having "one owner per partition on a diagram" does not prevent split-brain or delayed responses under network failures.
 
-### Retry và shuffle trong cụm
+### Retries and Shuffles in a Cluster
 
-Shuffle có thể chuyển lại partial khi task fail/retry; `SUM` không idempotent nên không thể merge tất cả partial nhận được. Coordinator nên xác định:
+Shuffles can resend partials on task retries; since `SUM` is non-idempotent, you cannot merge every partial received. Coordinators should map:
 
 ```text
 (jobId, stageId, partitionId, inputSnapshotId)
-    → một attempt/result được công nhận
+    → one recognized attempt/result
 ```
 
-Đối với streaming keyed state, checkpoint cần nhất quán giữa offset, state, timer, phiên bản routing và sink ở mức mà hệ thống cam kết. Đối với batch, dùng manifest kết quả theo phiên bản, không publish trước khi mọi partition hoàn tất.
+For streaming keyed state, checkpoints must align offsets, state, timers, routing versions, and sinks at the promised guarantee level. For batch, use versioned result manifests and never publish before all partitions complete.
 
-## 20. Side effect ngoài database: không phải cái gì cũng rollback được
+## 20. Side Effects Outside the Database: Not Everything Can Roll Back
 
-Một bước pipeline có thể gọi HTTP API để tạo thanh toán, gửi email, phát lệnh giao hàng hoặc cập nhật hệ khác. Đây là những **side effect** có thể không nằm trong transaction của báo cáo.
+A pipeline step might call HTTP APIs to charge payments, send emails, trigger shipments, or update external systems. These are **side effects** that may sit outside report transactions.
 
-| Side effect | Nguy cơ khi retry | Hướng xử lý |
+| Side Effect | Risk on Retry | Mitigation |
 |---|---|---|
-| `SUM/COUNT` vào DB | Cộng hai lần | Marker + update chung transaction |
-| Gửi email | Hai email gửi cho người nhận | Idempotency key ở dịch vụ gửi hoặc ledger theo notification, chấp nhận giới hạn thực tế |
-| Tạo khoản thanh toán | Bị thu tiền hai lần | API/provider có idempotency key, xác minh trạng thái trước retry |
-| Gọi API làm giàu chỉ đọc | Tăng quota/chi phí dù output giống nhau | Cache, bounded retry và rate limit |
-| Ghi vào hai database | Một nơi commit, nơi khác chưa | Outbox, CDC, reconciliation hoặc distributed transaction nếu được hỗ trợ |
-| Upload file báo cáo | File dở dang, bản cũ bị ghi đè | Ghi staging, checksum, version và atomic publish khi filesystem hỗ trợ |
+| `SUM/COUNT` in DB | Double-counting | Marker + update in same transaction |
+| Sending email | Two emails sent to recipient | Sender idempotency key or notification ledger, accepting practical limits |
+| Creating a charge | Double charging | Provider API with idempotency key, query status before retry |
+| Read-only enrichment API call | Extra quota/cost despite identical output | Caching, bounded retries, rate limits |
+| Writing two databases | One commits, the other does not | Outbox, CDC, reconciliation, or distributed transactions where supported |
+| Uploading report files | Partial files, overwriting older versions | Staging writes, checksums, versioning, atomic publish when filesystem supports |
 
-**Idempotent ở phía gọi không tự ngăn side effect ở phía nhận.** Nếu một HTTP request đã làm thay đổi trạng thái nhưng response bị mất, retry cần dùng **cùng idempotency key** mà provider thực sự hiểu, hoặc truy vấn trạng thái bằng business ID.
+**Caller-side idempotency does not prevent receiver-side effects.** If an HTTP request mutated state and the response dropped, retries must carry **the same idempotency key** understood by the provider, or query state by business ID.
 
-Ngay cả API được mô tả là “idempotent” vẫn có giới hạn về **phạm vi, TTL lưu khóa, HTTP method, tenant và payload conflict**. Phải xác nhận hợp đồng của đúng provider thay vì suy đoán.
+Even APIs labeled "idempotent" have limits on **scope, key TTL, HTTP methods, tenants, and payload conflicts**. Verify the exact provider contract rather than guessing.
 
-### Tách effect kinh doanh khỏi telemetry
+### Separate Business Effects from Telemetry
 
-Có thể một event được xử lý lại khiến `handler_attempts` và `http_requests` tăng thêm — đó là metric/chi phí thực thi. Điều này không có nghĩa `payment_count` hay `revenue_usd` phải tăng. Ngược lại, không xóa metric retry để giả vờ công việc chỉ chạy một lần.
+Reprocessing an event can raise `handler_attempts` and `http_requests`—that is execution cost/telemetry. It must not inflate `payment_count` or `revenue_usd`. Conversely, never hide retry metrics to pretend work ran only once.
 
-## 21. Retention, TTL và vòng đời khóa chống trùng
+## 21. Retention, TTL, and Dedup-Key Lifecycles
 
-Giữ marker idempotency vô thời hạn có thể tốn lưu trữ rất lớn. Xóa marker quá sớm có thể cho phép một event cũ **có hiệu lực lần thứ hai** khi replay/backfill.
+Keeping idempotency markers indefinitely costs significant storage. Purging markers too early lets old events **take effect a second time** on replay/backfill.
 
-### Những khoảng thời gian cần xét
+### Time Horizons to Align
 
-- Nguồn giữ message/replay được bao lâu?
-- Consumer có thể downtime hoặc checkpoint lùi bao lâu?
-- Outbox/inbox được giữ trong bao lâu?
-- Báo cáo cũ có thể được backfill/rebuild không?
-- Sự kiện có thể đến muộn sau window end bao lâu?
-- Provider giữ idempotency key bao lâu và trả kết quả thế nào khi hết TTL?
+- How long does the source retain messages/replays?
+- How long can consumers stay down or checkpoints rewind?
+- How long are outboxes/inboxes retained?
+- Can old reports be backfilled/rebuilt?
+- How late can events arrive after window end?
+- How long do providers keep idempotency keys and how do they respond post-TTL?
 
-**Ví dụ:** broker giữ message 7 ngày, nhưng hệ thống còn lưu bản snapshot có thể chạy lại sau 90 ngày. Nếu bảng marker chỉ giữ 7 ngày, cùng `eventId` trong một report version có thể được xem là mới sau 90 ngày. Có thể giải bằng:
+**Example:** a broker retains messages for 7 days, while the system keeps source snapshots rebuildable after 90 days. If the marker table retains only 7 days, the same `eventId` within one report version could look new after 90 days. Solve this by:
 
-1. Báo cáo có **version mới** khi rebuild và công bố theo snapshot, thay vì cộng delta vào bản cũ.
-2. Lưu marker đủ lâu theo replay horizon thực tế.
-3. Lưu event ledger/record identity bền vững để đối soát khi backfill.
-4. Đảm bảo nguồn cũ không còn được áp vào cùng ranh giới effect sau khi marker đã hết hạn.
+1. Giving rebuilds a **new report version** published by snapshot instead of adding deltas to an old version.
+2. Keeping markers long enough to cover the actual replay horizon.
+3. Maintaining durable event ledgers/record identities for backfill reconciliation.
+4. Ensuring stale sources are never re-applied to the same effect boundary past marker expiration.
 
-Không tự chọn TTL chỉ dựa trên memory/disk budget nếu nghiệp vụ yêu cầu bảo đảm chống trùng lâu hơn. Khi retention không thể đáp ứng, phải mô tả giới hạn và kế hoạch reconciliation.
+Never pick TTLs purely from RAM/disk budgets when business guarantees demand longer duplicate protection. When retention cannot cover it, document the limit and reconciliation plan.
 
-## 22. Giám sát: đếm đúng những gì đang xảy ra
+## 22. Monitoring: Count Exactly What Is Happening
 
-Một hệ thống chỉ báo “100% tasks succeeded” vẫn có thể **nhân đôi effect**. Cần quan sát tách lớp:
+A system reporting "100% tasks succeeded" can still **double effects**. Monitor in separated layers:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `sourceDeliveries` | Message được giao tới handler bao nhiêu lượt |
-| `handlerAttempts` | Logic bắt đầu thực thi bao nhiêu lượt |
-| `writeAttempts` | Lượt thử ghi tới sink |
-| `dbCommittedEffects` | Đơn vị hiệu lực mới đã commit vào sink |
-| `duplicatesSkipped` | Redelivery/attempt không tạo effect mới |
-| `idConflicts` | Trùng ID nhưng payload/version mâu thuẫn |
-| `failedAttempts` / `timeoutAttempts` | Chi phí và nguyên nhân retry |
-| `sourceAcked` / `checkpointAge` | Tiến độ nguồn đã xác nhận |
-| `inboxBacklog` / `outboxBacklog` | Work chưa đồng bộ tới/downstream |
-| `effectiveEventsByReport` | Số event nghiệp vụ được công nhận trong phiên bản báo cáo |
-| `sumGroupCounts` / `amountByGroup` | Phép đối soát với input đã chuẩn hóa |
-| `reconciliationMismatches` | Sai lệch giữa kết quả hiện hành và oracle/rebuild |
-| `duplicateAttemptRatio` | Tỷ lệ retry/replay gây chi phí nhưng không tăng effect |
+| `sourceDeliveries` | Times messages were delivered to handlers |
+| `handlerAttempts` | Times logic began executing |
+| `writeAttempts` | Write attempts sent to sinks |
+| `dbCommittedEffects` | New effective units committed to the sink |
+| `duplicatesSkipped` | Redeliveries/attempts producing zero new effects |
+| `idConflicts` | Duplicate IDs with conflicting payloads/versions |
+| `failedAttempts` / `timeoutAttempts` | Retry cost and causes |
+| `sourceAcked` / `checkpointAge` | Source progress confirmed |
+| `inboxBacklog` / `outboxBacklog` | Unsynced inbound/outbound work |
+| `effectiveEventsByReport` | Effective business events recognized in a report version |
+| `sumGroupCounts` / `amountByGroup` | Reconciliation against normalized inputs |
+| `reconciliationMismatches` | Deviations between live results and oracles/rebuilds |
+| `duplicateAttemptRatio` | Share of retries/replays costing work without adding effects |
 
-Đừng ép một công thức `attempts = effective + duplicates` cho mọi hệ thống nếu còn **failed/in-flight/conflicting attempts**. Trong ví dụ Java không có lỗi ngoài trùng nên:
+Do not force `attempts = effective + duplicates` across all systems when **failed/in-flight/conflicting attempts** exist. In the Java demo, zero errors occurred besides duplicates, so:
 
 \[
 8\ \mathrm{handlerAttempts}
@@ -947,7 +947,7 @@ Một hệ thống chỉ báo “100% tasks succeeded” vẫn có thể **nhân
 +4\ \mathrm{duplicates}.
 \]
 
-Trong hệ thực, có thể cần:
+In production, you may need:
 
 \[
 \mathrm{attemptsStarted}
@@ -958,27 +958,27 @@ Trong hệ thực, có thể cần:
 +\mathrm{otherTerminalStates}
 \]
 
-với các nhóm được phân loại **loại trừ nhau** tại cùng thời điểm quan sát.
+with **mutually exclusive** categories evaluated at the same observation point.
 
-### Đối soát nghiệp vụ
+### Business Reconciliation
 
-Với dữ liệu nguồn sau validation, dedup và chọn revision hợp lệ:
+For source data after validation, deduplication, and valid revision selection:
 
 \[
 \mathrm{recordsRead}
 =\mathrm{recordsAccepted}+\mathrm{recordsRejected}.
 \]
 
-Nếu `recordsAccepted` được phân biệt tiếp theo trạng thái delivery:
+If `recordsAccepted` splits further by delivery status:
 
 \[
 \mathrm{recordsAccepted}
 =\mathrm{uniqueBusinessEvents}+\mathrm{duplicateDeliveries}
 \]
 
-**chỉ** khi mỗi delivery hợp lệ được phân loại vào một trong hai tập và không còn event đang chờ/khác loại.
+**only** when every valid delivery falls into one of those two buckets and none remain pending or otherwise classified.
 
-Với mọi payment `PAID` còn hiệu lực đóng góp đúng một nhóm:
+When every active `PAID` payment contributes to exactly one group:
 
 \[
 \sum_k\mathrm{groupCount}[k]
@@ -990,54 +990,54 @@ Với mọi payment `PAID` còn hiệu lực đóng góp đúng một nhóm:
 =\sum_{\text{effective PAID payment}}\mathrm{amountUsd}.
 \]
 
-Nếu `JOIN` một-nhiều, `COUNT(DISTINCT)`, retraction hoặc reporting window xuất nhiều snapshot, phạm vi hai bất biến phải được điều chỉnh theo **ngữ nghĩa đang áp dụng**.
+Under one-to-many `JOIN`s, `COUNT(DISTINCT)`, retractions, or multi-snapshot window reporting, adapt these invariants to the **active semantics**.
 
-## 23. Kiểm thử sự cố: cố tình chạy lại, mất ACK và ghi trùng
+## 23. Failure Testing: Intentionally Replaying, Dropping ACKs, and Double-Writing
 
-### Ma trận kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Ca | Cách tạo tình huống | Kết quả đúng |
+| Case | Setup | Required Outcome |
 |---|---|---|
-| Một event, một delivery | Xử lý bình thường | Một effect |
-| Một event, ba delivery tuần tự | Phát lại cùng ID/payload | Một effect, hai duplicate |
-| Hai delivery cùng ID đồng thời | Hai worker chạy vào cùng sink | Unique/transaction chọn một effect |
-| Một ID, hai payload khác | Đổi amount nhưng giữ eventId | `ID_CONFLICT`, không âm thầm chấp nhận |
-| Crash trước transaction | Ngắt trước khi ghi marker/effect | Retry tạo effect đúng một lần |
-| Crash giữa marker và aggregate | Inject lỗi trước COMMIT | Rollback cả hai, không mất effect |
-| DB COMMIT xong, mất ACK | Ngắt trước checkpoint nguồn | Replay không cộng trùng |
-| DB commit response không chắc | Làm đứt kết nối ở COMMIT | Retry cùng idempotency key an toàn |
-| ACK source trước DB commit | Cố tạo thứ tự sai | Test chứng minh nguy cơ mất effect; không triển khai |
-| Hai speculative attempt cùng chunk | Cả hai tạo partial | Chỉ một partial/chunk có hiệu lực |
-| Job rebuild report version mới | Cùng input, reportVersion khác | Báo cáo mới được dựng đúng, không bị marker bản cũ chặn |
-| Retry outbox publisher | Cùng event gửi broker hai lần | Downstream inbox chỉ áp một effect |
-| Xóa marker khi còn replay | Replay event sau TTL | Phát hiện giới hạn bảo đảm, có policy sửa |
-| Event correction amount | Revision 1=100, revision 2=120 | Trạng thái cuối 120, không phải 220 |
-| Correction đổi group/window | Payment chuyển khách/ngày | Rút nhóm cũ, thêm nhóm mới |
-| Revision đến sai thứ tự | 3 trước 2 | Không để revision cũ ghi đè 3 |
-| Sink là HTTP có side effect | Timeout sau request thành công | Retry cùng key hoặc xác minh trạng thái |
-| Crash khi publish report snapshot | Một nửa nhóm đã ghi staging | Không công bố report version thiếu nhóm |
-| Rescale/fencing | Owner cũ ghi muộn | Sink từ chối epoch cũ |
-| Chunk có event trùng ở nhiều partition | Split/range sai | Nhận diện duplication, đối soát record coverage |
+| One event, one delivery | Normal processing | One effect |
+| One event, three sequential deliveries | Replay identical ID/payload | One effect, two duplicates |
+| Two concurrent deliveries with same ID | Two workers hit the same sink | Unique/transaction selects one effect |
+| One ID, two different payloads | Change amount while keeping eventId | `ID_CONFLICT`, never silently accepted |
+| Crash before transaction | Abort before writing marker/effect | Retry creates one effect |
+| Crash between marker and aggregate | Inject failure before COMMIT | Both roll back, no lost effect |
+| DB COMMIT complete, ACK lost | Abort before source checkpoint | Replay does not double-count |
+| Uncertain DB commit response | Drop connection on COMMIT | Retry with same idempotency key stays safe |
+| Source ACK before DB commit | Deliberately build wrong order | Test demonstrates loss risk; never deploy |
+| Two speculative attempts for same chunk | Both write partials | Only one partial/chunk takes effect |
+| Job rebuilds new report version | Same input, new reportVersion | New report builds cleanly, unblocked by old markers |
+| Outbox publisher retries | Same event sent twice to broker | Downstream inbox applies one effect |
+| Marker purged while replay active | Replay event past TTL | Exposes guarantee limit, triggers repair policy |
+| Event amount correction | Revision 1=100, revision 2=120 | Final state 120, not 220 |
+| Correction changes group/window | Payment moves customer/day | Retracts old group, adds new group |
+| Out-of-order revisions | 3 before 2 | Old revision cannot overwrite 3 |
+| HTTP sink with side effects | Timeout after successful request | Retry same key or verify status |
+| Crash mid-snapshot report publish | Half of groups written to staging | Never publish incomplete report version |
+| Rescale/fencing | Stale owner writes late | Sink rejects stale epoch |
+| Chunk has cross-partition duplicate events | Misaligned split/range | Deduplication detects overlap, reconciles coverage |
 
-### Fault injection nên đặt đúng nơi
+### Place Fault Injection Precisely
 
-Không chỉ mock `process()` ném exception ngay từ đầu. Cần cố tạo lỗi ở những ranh giới nguy hiểm:
+Never just mock `process()` to throw at the start. Inject faults right at dangerous boundaries:
 
 ```text
-1. Sau khi đọc event, trước khi bắt đầu transaction
-2. Sau khi ghi marker, trước khi cập nhật aggregate
-3. Sau khi cập nhật aggregate, trước COMMIT
-4. Sau COMMIT, trước nhận response
-5. Sau response, trước source ACK/checkpoint
-6. Sau ACK, trước khi downstream nhìn thấy report version
-7. Trong khi có hai attempt cùng ghi một idempotency key
+1. After reading event, before starting transaction
+2. After writing marker, before updating aggregate
+3. After updating aggregate, before COMMIT
+4. After COMMIT, before receiving response
+5. After response, before source ACK/checkpoint
+6. After ACK, before downstream sees report version
+7. While two attempts concurrently write the same idempotency key
 ```
 
-Tại mỗi điểm, khôi phục hoặc replay rồi so **trạng thái bền vững** theo key. Hãy xác minh số ID trong inbox, `SUM/COUNT` từng nhóm, số chunk được nhận, snapshot version và tiến độ nguồn, không chỉ nhìn log “task complete”.
+At each point, recover or replay and compare **durable state** per key. Verify inbox ID counts, per-group `SUM/COUNT`, accepted chunks, snapshot versions, and source progress—not merely "task complete" logs.
 
-### Kiểm thử nhiều lịch thực thi
+### Testing Multiple Execution Schedules
 
-Với một nguồn sự kiện bất biến `E`:
+For an immutable event source `E`:
 
 ```text
 oracle = aggregate(uniqueEligibleEvents(E))
@@ -1048,47 +1048,47 @@ for each permutation / replay pattern / worker count:
     assert each effectiveEventId was applied once
 ```
 
-Đây là **pseudocode kiểm thử**, không nên lấy việc hai hàm dùng cùng helper làm bằng chứng duy nhất. Với tập nhỏ, có đáp án tính tay và một oracle độc lập; với tập lớn, dùng reconciliation theo key/snapshot.
+This is **test pseudocode**; do not rely solely on two functions sharing the same helper as proof. On small sets, use hand-calculated answers and an independent oracle; on large sets, reconcile by key and snapshot.
 
-## 24. Quy trình thiết kế bảo đảm hiệu lực cho pipeline
+## 24. Designing Effect Guarantees for a Pipeline
 
-1. **Định nghĩa kết quả nghiệp vụ:** event bất biến, trạng thái payment hiện hành, summary theo khách hay summary theo cửa sổ? Chọn một ngữ nghĩa rõ.
-2. **Xác định đơn vị hiệu lực:** eventId, `(paymentId,revision)`, chunk, reportVersion hay output key; phân biệt các ID theo scope.
-3. **Liệt kê các lần thực thi có thể lặp:** broker redelivery, timeout, retry, crash, rebalance, speculative execution và backfill.
-4. **Chọn delivery/processing contract:** at-most/at-least và phạm vi exactly-once effect thực sự cần; xác định giới hạn ranh giới hệ thống.
-5. **Thiết kế commit idempotent:** unique constraint/transaction cho marker + effect hoặc output absolute theo version; so fingerprint trùng.
-6. **Chốt thứ tự ACK/checkpoint:** không ACK trước khi effect hoặc quyền sở hữu công việc đã bền vững ở nơi thích hợp.
-7. **Xử lý thay đổi bản ghi:** version, before/after, retraction, tombstone, window-key migration và event đến sai thứ tự.
-8. **Thiết kế side effect ngoài transaction:** outbox/inbox, provider idempotency key, trạng thái bù và reconciliation.
-9. **Giữ quyền ghi đúng:** partition ownership, routing epoch/fencing, one-winner speculative result và atomic publish.
-10. **Đặt retention/TTL:** bảo đảm không quên ID trong khi replay còn hợp lệ; có chính sách rebuild theo reportVersion.
-11. **Quan sát hai lớp:** attempts/retries và effective effects, cùng checksum, group counts, pending và mâu thuẫn payload.
-12. **Thử crash ở mọi cửa sổ lỗi:** đặc biệt sau commit trước ACK và khi hai attempt chạy đồng thời; kiểm chứng output từ snapshot nguồn.
+1. **Define business results:** immutable events, current payment state, per-customer summaries, or windowed summaries? Pick clear semantics.
+2. **Identify effect units:** eventId, `(paymentId,revision)`, chunk, reportVersion, or output key; scope each ID cleanly.
+3. **List possible repeated executions:** broker redeliveries, timeouts, retries, crashes, rebalances, speculative execution, and backfills.
+4. **Choose delivery/processing contract:** at-most/at-least and actual required scope of exactly-once effects; document system boundary limits.
+5. **Design idempotent commits:** unique constraints/transactions for marker + effect, or versioned absolute outputs; compare fingerprints on duplicates.
+6. **Lock down ACK/checkpoint ordering:** never ACK before effects or work ownership are durably persisted.
+7. **Handle mutating records:** versions, before/after, retractions, tombstones, window-key moves, and out-of-order arrivals.
+8. **Design external side effects:** outbox/inbox, provider idempotency keys, compensation states, and reconciliation.
+9. **Protect write authority:** partition ownership, routing epochs/fencing, single-winner speculative results, and atomic publishing.
+10. **Set retention/TTL:** ensure IDs aren't forgotten while replays remain valid; support rebuilds by reportVersion.
+11. **Monitor two layers:** attempts/retries alongside effective effects, plus checksums, group counts, pending work, and payload conflicts.
+12. **Crash-test every failure window:** especially post-commit pre-ACK and concurrent attempts; reconcile outputs against source snapshots.
 
-**Một tài liệu thiết kế đầy đủ phải trả lời được:** “Công việc có thể chạy lại ở đâu, cùng một event được nhận diện bằng gì, ranh giới commit bảo vệ những thay đổi nào, sau crash sẽ replay từ đâu, và điều gì chứng minh kết quả cuối không mất hoặc nhân đôi đóng góp?”
+**A complete design doc must answer:** "Where can work re-execute, how is the same event recognized, what mutations share a commit boundary, where does post-crash replay resume, and what proves final results neither lost nor double-counted contributions?"
 
-## 25. Bài tập vận dụng
+## 25. Practical Exercises
 
-**Bài 1 — Phân biệt các loại lần đếm.** Một payment `p-01` được broker giao ba lần, handler chạy ba lần, hai lần gọi DB và một transaction tạo đóng góp `+100` đã commit. Hãy chỉ ra delivery count, handler count, write attempt count và effective contribution count. Nếu một transaction khác chỉ ghi log, có tính nó là đóng góp doanh thu không?
+**Exercise 1 — Distinguishing Counts.** A payment `p-01` is delivered three times by the broker, the handler runs three times, the DB is called twice, and one transaction commits `+100`. Identify delivery count, handler count, write attempt count, and effective contribution count. If another transaction only writes logs, does it count as a revenue contribution?
 
-**Bài 2 — Crash sau commit.** Worker xử lý `e-01` và DB xác nhận commit, nhưng worker chết trước khi ACK. Vẽ timeline xử lý lại dưới at-least-once delivery, so kết quả nếu dùng `total += amount` thông thường và nếu dùng một transaction claim eventId + apply delta.
+**Exercise 2 — Crash After Commit.** A worker processes `e-01` and DB confirms commit, yet the worker dies before ACK. Draw the reprocessing timeline under at-least-once delivery, comparing plain `total += amount` against a transaction claiming eventId + applying the delta.
 
-**Bài 3 — Java 17.** Chạy `ExecutionVsEffectExample` với pool 1, 3 và 8 thread. Tăng số lần phát lại mỗi event lên 10, tráo thứ tự delivery và xác nhận `SUM/COUNT` không đổi. Thêm một delivery có cùng `eventId` nhưng amount khác; chương trình phải báo `EVENT_ID_CONFLICT`, không coi đây là duplicate an toàn.
+**Exercise 3 — Java 17.** Run `ExecutionVsEffectExample` with pools of 1, 3, and 8 threads. Increase replays per event to 10, shuffle delivery order, and confirm `SUM/COUNT` remain unchanged. Add a delivery with the same `eventId` and a different amount; the program must throw `EVENT_ID_CONFLICT` instead of treating it as a safe duplicate.
 
-**Bài 4 — Phân tích transaction.** Với bảng `applied_events` và `customer_totals`, hãy chỉ ra hậu quả nếu ghi marker trước, aggregate sau bằng hai transaction độc lập; rồi đảo thứ tự. Giải thích vì sao unique constraint và cập nhật aggregate **cùng transaction** giải quyết cả hai cửa sổ lỗi.
+**Exercise 4 — Transaction Analysis.** Using `applied_events` and `customer_totals`, trace what happens if the marker commits first and the aggregate second in two separate transactions; then reverse the order. Explain how unique constraints and aggregate updates **in one transaction** close both failure windows.
 
-**Bài 5 — Report version.** Một job tính doanh thu ngày 29/11 dùng `reportVersion=v1` rồi được chạy lại từ snapshot mới thành `v2`. Hãy thiết kế danh tính sự kiện, staging, manifest và publish để v2 được dựng đầy đủ mà không bị marker v1 chặn hoặc bị các task v1 ghi đè sau khi v2 đã có hiệu lực.
+**Exercise 5 — Report Versions.** A job computes Nov 29 revenue under `reportVersion=v1`, then reruns on a fresh snapshot as `v2`. Design event identities, staging, manifests, and publishing so `v2` builds completely without being blocked by `v1` markers or overwritten by lingering `v1` tasks once `v2` is active.
 
-**Bài 6 — CDC và retraction.** Payment `p-01` qua revision 1 (`c-01,100`), revision 2 (`c-01,120`), revision 3 (`c-02,120`) và revision 4 `DELETE`. Hãy viết delta theo khóa và kết quả hiện hành sau từng revision. Nếu revision 2 đến sau revision 3, phải xử lý như thế nào?
+**Exercise 6 — CDC and Retraction.** Payment `p-01` goes through revision 1 (`c-01,100`), revision 2 (`c-01,120`), revision 3 (`c-02,120`), and revision 4 `DELETE`. Write per-key deltas and current results after each revision. If revision 2 arrives after revision 3, how must it be handled?
 
-**Bài 7 — Outbox/inbox.** Một ứng dụng ghi DB rồi phát event sang broker. Hãy mô tả những tình huống lỗi xảy ra nếu chỉ có hai API gọi nối tiếp, sau đó thiết kế transaction chứa business update + outbox và downstream inbox chống trùng. Phân biệt **publish nhiều lần** với **effect ở sink B một lần**.
+**Exercise 7 — Outbox/Inbox.** An app updates a DB and emits an event to a broker. Describe failure cases when calling two APIs sequentially, then design a transaction containing business update + outbox alongside a duplicate-safe downstream inbox. Contrast **multiple publishes** with **one effect at sink B**.
 
-**Bài 8 — Streaming window.** Một event thuộc `[10:00,10:05)` được xử lý lần đầu lúc 10:06 và replay lúc 10:15. Nếu marker dedup đã bị TTL xóa lúc 10:10, điều gì có thể xảy ra? Đề xuất TTL/replay contract, side output hoặc rebuild version để không cộng trùng sau late replay.
+**Exercise 8 — Streaming Windows.** An event in `[10:00,10:05)` is processed first at 10:06 and replayed at 10:15. If dedup markers expired by TTL at 10:10, what can happen? Propose TTL/replay contracts, side outputs, or versioned rebuilds to prevent double counting on late replays.
 
-**Bài 9 — Speculative execution.** Chunk 7 được hai worker A và B cùng xử lý, mỗi worker ghi partial `(sum=250,count=5)`. Hãy thiết kế `(jobId,chunkId,attemptId)`, quyền sở hữu, marker một winner và cơ chế bảo vệ sink để tổng không trở thành `(500,10)`.
+**Exercise 9 — Speculative Execution.** Chunk 7 is processed concurrently by workers A and B, each writing partial `(sum=250,count=5)`. Design `(jobId,chunkId,attemptId)`, ownership, single-winner markers, and sink guards so totals never become `(500,10)`.
 
-**Bài 10 — Kiểm chứng toàn pipeline.** Một nguồn có 10.000 message: 200 lỗi validation, 300 bản duplicate hợp lệ, 1.000 `PENDING` trong các event unique, các event unique còn lại là `PAID`. Hãy đặt rõ **thứ tự validation → dedup → filter**, tính số lượng ở từng bước rồi viết các bất biến cho `effectivePaidEvents`, `sum(groupCount)`, `duplicateAttempts` và số message chưa ACK. Giải thích tại sao số handler attempts không được dùng làm `COUNT(payment)`.
+**Exercise 10 — Pipeline-Wide Reconciliation.** A source has 10,000 messages: 200 validation errors, 300 valid duplicates, 1,000 `PENDING` among unique events, and the remaining unique events are `PAID`. Fix the order **validation → dedup → filter**, calculate counts at each step, and write invariants for `effectivePaidEvents`, `sum(groupCount)`, `duplicateAttempts`, and un-ACKed messages. Explain why handler attempts must never be used as `COUNT(payment)`.
 
-### Ghi nhớ
+### Takeaways
 
-**Số lần logic được thực thi khác số lần kết quả nghiệp vụ có hiệu lực.** Một event có thể được nhận, xử lý, tính toán hoặc thử ghi nhiều lần vì retry, crash, rebalancing và speculation; điều đó không bắt buộc tạo nhiều đóng góp. Với `DATA_PROCESSING`, cần danh tính hiệu lực ổn định, marker và thay đổi trạng thái cùng ranh giới commit, ACK/checkpoint đúng thứ tự, version/retraction cho CDC, idempotent sink/outbox cho hệ ngoài và phép đối soát theo khóa. Chỉ gọi “exactly-once effect” khi đã nói rõ phạm vi và chứng minh rằng replay không làm mất hoặc nhân đôi kết quả.
+**Execution count differs from effective business result count.** An event can be received, handled, computed, or write-attempted repeatedly across retries, crashes, rebalances, and speculation without producing multiple contributions. In `DATA_PROCESSING`, enforce stable effect identities, atomic marker-plus-state commit boundaries, properly ordered ACK/checkpoints, CDC versioning/retractions, idempotent sinks/outboxes for external systems, and key-level reconciliation. Claim "exactly-once effect" only when the scope is explicit and replays are proven neither to drop nor multiply results.

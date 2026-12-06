@@ -1,22 +1,22 @@
-# Đường dẫn logic, tiền tố API và đường dẫn tương đối trong HashiCorp Vault
+# Logical paths, API prefixes, and relative paths in HashiCorp Vault
 
-Khi một ứng dụng Java truy cập HashiCorp Vault, cùng một bí mật có thể xuất hiện dưới nhiều cách viết đường dẫn: đường dẫn logic mà nhóm phát triển đặt tên, URL HTTP có `/v1/`, đường dẫn dưới mount của KV v2 có thêm `data/`, đường dẫn trong ACL policy và đối số `get(...)` của Spring Vault. Nếu ghép các phần này không đúng, ứng dụng có thể nhận `404`, `403` hoặc gọi tới một tài nguyên khác với dự định.
+When a Java application accesses HashiCorp Vault, the same secret can appear in several path forms: the logical path named by the development team, the HTTP URL with `/v1/`, the path under a KV v2 mount with `data/` added, the path in an ACL policy, and the `get(...)` argument in Spring Vault. If these parts are combined incorrectly, the application may receive `404`, `403`, or call a different resource than intended.
 
-Bài học thuộc phần **Nền tảng Vault** của **Spring Vault**. Trọng tâm là xác định rõ **phần nào của đường dẫn thuộc về máy chủ, API, secrets engine, secret và thư viện client**. Từ đó, bạn có thể dùng `VaultTemplate` chính xác, cấu hình quyền truy cập tối thiểu cho workload và chuẩn bị cho các phần tiếp theo về KV secrets, vòng đời token/lease, Transit encryption, PKI và kiểm thử tích hợp.
+This lesson belongs to the **Vault Foundations** section of **Spring Vault**. Its focus is clearly identifying **which part of a path belongs to the server, the API, the secrets engine, the secret, and the client library**. From there, you can use `VaultTemplate` accurately, configure least-privilege access for workloads, and prepare for upcoming topics on KV secrets, token/lease lifecycles, Transit encryption, PKI, and integration testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **Vault server URL**, **API prefix `/v1/`**, **mount path**, **đường dẫn thao tác của engine** và **đường dẫn tương đối của tài nguyên**.
-- Chuyển đổi một secret path giữa cách ghi trong Vault CLI, HTTP API, ACL policy và Spring Vault.
-- Hiểu vì sao KV v1 và KV v2 dùng API path khác nhau dù tên secret logic giống nhau.
-- Biết khi nào phải truyền `data/` hay `metadata/`, và khi nào thư viện đã tự thêm chúng.
-- Chẩn đoán lỗi thường gặp do ghép sai prefix, trùng mount, nhầm namespace hoặc thiếu quyền trên đường dẫn API.
+- Distinguish **Vault server URL**, **API prefix `/v1/`**, **mount path**, **engine operation path**, and **resource relative path**.
+- Convert a secret path across Vault CLI syntax, HTTP API, ACL policy, and Spring Vault.
+- Understand why KV v1 and KV v2 use different API paths even when the logical secret name is identical.
+- Know when you must pass `data/` or `metadata/`, and when the library adds them automatically.
+- Diagnose common errors caused by wrong prefix concatenation, overlapping mounts, namespace confusion, or missing permissions on the API path.
 
-## 2. Bản đồ một đường dẫn Vault
+## 2. Anatomy of a Vault path
 
-Giả sử hệ thống có Vault tại `https://vault.example.internal:8200`, secrets engine **KV v2** được mount tại `team/kv/`, và secret phục vụ ứng dụng Catalog nằm ở `services/catalog`.
+Suppose a system has Vault at `https://vault.example.internal:8200`, the **KV v2** secrets engine is mounted at `team/kv/`, and the secret for the Catalog application lives at `services/catalog`.
 
 ```text
 Vault server URL:            https://vault.example.internal:8200
@@ -29,67 +29,67 @@ HTTP request path:           /v1/team/kv/data/services/catalog
 Full request URL:            https://vault.example.internal:8200/v1/team/kv/data/services/catalog
 ```
 
-Nhìn theo từng tầng:
+Viewed layer by layer:
 
 ```mermaid
 flowchart LR
     A["Vault server\nhttps://vault.example.internal:8200"] --> B["API prefix\n/v1/"]
     B --> C["Mount\nteam/kv/"]
     C --> D["KV v2 API\ndata/"]
-    D --> E["Đường dẫn secret\nservices/catalog"]
-    E --> F["Đọc phiên bản dữ liệu theo quyền token"]
+    D --> E["Secret path\nservices/catalog"]
+    E --> F["Read data version per token permissions"]
 ```
 
-Với thao tác đọc dữ liệu KV v2, có thể mô tả công thức khái niệm:
+For KV v2 data reads, you can express the conceptual formula:
 
 ```text
 HTTP URL = Vault server URL + /v1/ + mount path + data/ + secret relative path
 ```
 
-**Đây không phải công thức áp dụng nguyên xi cho mọi secrets engine.** Phân đoạn `data/` thuộc riêng API KV v2. Transit có các thao tác như `encrypt/`, PKI có `issue/`, còn một số engine dùng đường dẫn khác. Ngoài ra, đường dẫn trên không tự quyết định quyền: Vault còn phải xác thực token và kiểm tra policy.
+**This formula does not apply verbatim to every secrets engine.** The `data/` segment belongs specifically to the KV v2 API. Transit has operations such as `encrypt/`, PKI has `issue/`, and other engines use different paths. Furthermore, the path itself does not grant access: Vault must also authenticate the token and evaluate policies.
 
-### Bảng thuật ngữ
+### Terminology table
 
-| Thành phần | Ví dụ | Ai quyết định? | Vai trò |
+| Component | Example | Who decides? | Role |
 |---|---|---|---|
-| Vault server URL | `https://vault.example.internal:8200` | Triển khai hạ tầng | Máy chủ và cổng mà client kết nối |
-| HTTP API prefix | `/v1/` | Giao diện API của Vault | Tiền tố của các endpoint HTTP |
-| Mount path | `team/kv/` | Người quản trị khi bật engine | Định tuyến yêu cầu tới instance secrets engine |
-| Engine API segment | `data/`, `metadata/` | API của engine, với KV v2 | Chọn loại thao tác đối với engine |
-| Secret relative path | `services/catalog` | Nhóm sở hữu secret | Tên tài nguyên bên trong mount |
-| API path đầy đủ | `team/kv/data/services/catalog` | Kết hợp mount và endpoint | Đường dẫn Vault xử lý sau tiền tố `/v1/` |
-| ACL policy path | `team/kv/data/services/catalog` | Policy người quản trị khai báo | Đường dẫn được xét khi đánh giá capability |
+| Vault server URL | `https://vault.example.internal:8200` | Infrastructure deployment | Host and port the client connects to |
+| HTTP API prefix | `/v1/` | Vault's API interface | Prefix for HTTP endpoints |
+| Mount path | `team/kv/` | Administrator when enabling the engine | Routes requests to the secrets engine instance |
+| Engine API segment | `data/`, `metadata/` | Engine API, for KV v2 | Selects the operation type on the engine |
+| Secret relative path | `services/catalog` | Secret-owning team | Resource name inside the mount |
+| Full API path | `team/kv/data/services/catalog` | Mount + endpoint combined | Path Vault processes after the `/v1/` prefix |
+| ACL policy path | `team/kv/data/services/catalog` | Policy declared by administrator | Path evaluated when checking capabilities |
 
-Trong một số tài liệu về Vault, cụm **logical path** có thể chỉ *toàn bộ đường dẫn logic bên trong Vault* như `team/kv/data/services/catalog`, tức phần sau `/v1/`. Trong ngữ cảnh CLI hoặc API đọc KV, người học lại thường gọi `services/catalog` là *logical secret path* — tên secret tương đối với mount. Vì thuật ngữ được dùng ở nhiều tầng, trong bài này ta sẽ ghi cụ thể **API path** hoặc **secret relative path** mỗi khi cần tránh nhầm lẫn.
+In some Vault documentation, the term **logical path** can refer to *the entire logical path inside Vault* such as `team/kv/data/services/catalog`, i.e., everything after `/v1/`. In the context of the CLI or KV read APIs, learners often call `services/catalog` the *logical secret path* — the secret name relative to the mount. Because the terminology is used at multiple layers, this lesson explicitly writes **API path** or **secret relative path** whenever needed to avoid confusion.
 
-## 3. API prefix `/v1/`: có mặt ở URL HTTP nhưng không được nhân đôi
+## 3. The `/v1/` API prefix: present in HTTP URLs, never duplicated
 
-HashiCorp Vault cung cấp HTTP API với tiền tố `/v1/`. Ví dụ request đọc KV v2:
+HashiCorp Vault exposes an HTTP API with the `/v1/` prefix. Example KV v2 read request:
 
 ```http
 GET /v1/team/kv/data/services/catalog
 X-Vault-Token: <VAULT_TOKEN>
 ```
 
-Địa chỉ máy chủ là phần trước `/v1/`; tiền tố `/v1/` do HTTP API sử dụng. Trong trường hợp phổ biến, cấu hình client chỉ đặt URL cơ sở:
+The server address is the part before `/v1/`; the `/v1/` prefix is used by the HTTP API. Typically, client configuration specifies only the base URL:
 
 ```text
 https://vault.example.internal:8200
 ```
 
-Sau đó client hoặc thư viện Vault chịu trách nhiệm tạo URL endpoint.
+Then the client or Vault library takes responsibility for constructing the endpoint URL.
 
-**Không thêm thủ công `/v1/` vào đối số `VaultTemplate.read(...)` hoặc `VaultTemplate.write(...)`.** Những API này nhận đường dẫn Vault để client xây request; `VaultTemplate` đã xử lý tiền tố HTTP API. Truyền cả `v1/team/kv/... ` vào phương thức có thể khiến client gọi nhầm `/v1/v1/team/kv/...`.
+**Do not manually prepend `/v1/` to arguments of `VaultTemplate.read(...)` or `VaultTemplate.write(...)`.** These APIs expect the Vault path so the client can build the request; `VaultTemplate` already handles the HTTP API prefix. Passing `v1/team/kv/...` into the method can cause the client to mistakenly call `/v1/v1/team/kv/...`.
 
 ```java
-// Đúng với VaultTemplate API mức thấp:
+// Correct with the low-level VaultTemplate API:
 VaultResponse raw = vaultTemplate.read("team/kv/data/services/catalog");
 
-// Sai cách ghép: /v1/ là tiền tố HTTP do Vault client quản lý.
+// Wrong concatenation: /v1/ is an HTTP prefix managed by the Vault client.
 // vaultTemplate.read("v1/team/kv/data/services/catalog");
 ```
 
-Ngược lại, nếu bạn tự gửi HTTP request bằng một công cụ như `curl`, bạn phải dùng URL có `/v1/`:
+Conversely, if you send an HTTP request manually with a tool like `curl`, you must include `/v1/` in the URL:
 
 ```bash
 curl --silent --show-error \
@@ -97,11 +97,11 @@ curl --silent --show-error \
   "$VAULT_ADDR/v1/team/kv/data/services/catalog"
 ```
 
-Trong lệnh này, `VAULT_ADDR` nên có dạng `https://vault.example.internal:8200` và **không có `/v1` ở cuối**. Ví dụ dùng biến môi trường để minh họa; không in giá trị token ra log hay tài liệu.
+In this command, `VAULT_ADDR` should look like `https://vault.example.internal:8200` and **have no trailing `/v1`**. The example uses an environment variable for illustration; do not print token values to logs or documentation.
 
-## 4. Mount path và đường dẫn tương đối: ranh giới trách nhiệm
+## 4. Mount path and relative path: boundary of responsibility
 
-**Mount path** xác định instance secrets engine; **relative path** xác định tài nguyên hoặc thao tác trong engine đó. Chẳng hạn, một Vault có thể bật hai KV v2 riêng biệt:
+The **mount path** identifies the secrets engine instance; the **relative path** identifies the resource or operation within that engine. For example, a single Vault instance can enable two separate KV v2 engines:
 
 ```text
 catalog/kv/             (KV v2)
@@ -111,82 +111,82 @@ billing/kv/             (KV v2)
   └── apps/config
 ```
 
-Hai secret cùng có relative path `apps/config`, nhưng dữ liệu và policy có thể khác hoàn toàn vì chúng thuộc **hai mount khác nhau**. Một relative path tự thân **không đủ** để xác định secret trên toàn Vault.
+Both secrets share the relative path `apps/config`, yet their data and policies can be completely different because they belong to **two different mounts**. A relative path alone is **not enough** to identify a secret across Vault.
 
-Ví dụ cấu hình phía ứng dụng:
+Example application-side configuration:
 
-| Ứng dụng | Mount path | Secret relative path | Đường dẫn HTTP đọc KV v2 |
+| Application | Mount path | Secret relative path | KV v2 HTTP read path |
 |---|---|---|---|
 | Catalog | `catalog/kv` | `apps/config` | `/v1/catalog/kv/data/apps/config` |
 | Billing | `billing/kv` | `apps/config` | `/v1/billing/kv/data/apps/config` |
 
-Mount path có thể gồm nhiều segment, ví dụ `platform/prod/kv/`; dấu gạch chéo trong mount không mặc định có nghĩa là thư mục hệ điều hành. Khi quản trị viên đăng ký mount, Vault dùng tiền tố đó để định tuyến API.
+A mount path can contain multiple segments, such as `platform/prod/kv/`; slashes in a mount do not imply OS directories. When an administrator registers a mount, Vault uses that prefix for API routing.
 
-### Đừng dựa vào tên mặc định
+### Do not rely on default names
 
-Những tên như `secret/`, `kv/`, `transit/`, `pki/` chỉ là lựa chọn cấu hình. Không có bảo đảm rằng KV v2 luôn nằm tại `secret/` hoặc Transit luôn nằm tại `transit/`.
+Names like `secret/`, `kv/`, `transit/`, and `pki/` are merely configuration choices. There is no guarantee that KV v2 always lives at `secret/` or Transit always lives at `transit/`.
 
-Trong lab có quyền phù hợp, kiểm tra mount bằng:
+In a lab with appropriate permissions, inspect mounts with:
 
 ```bash
 vault secrets list
 vault secrets list -detailed
 ```
 
-Kết quả giúp xác minh *mount path*, loại engine và, với KV, cấu hình phiên bản. Một đường dẫn có tên `kv/` cũng không đủ để khẳng định nó là KV v2 nếu chưa kiểm tra cấu hình.
+The output lets you verify the *mount path*, engine type, and, for KV, version settings. Even a path named `kv/` is not proof that it is KV v2 without checking the configuration.
 
-## 5. KV v1 và KV v2: cùng tên secret nhưng API khác nhau
+## 5. KV v1 and KV v2: same secret name, different APIs
 
-Giả sử secret relative path là `apps/catalog`. Hai engine KV có cách ánh xạ API khác nhau.
+Suppose the secret relative path is `apps/catalog`. The two KV engines map the API differently.
 
-### 5.1. KV v1: API đi thẳng tới secret
+### 5.1. KV v1: API goes straight to the secret
 
-Nếu engine KV **v1** mount tại `legacy/`, API đọc như sau:
+If KV **v1** is mounted at `legacy/`, the read API is:
 
 ```http
 GET /v1/legacy/apps/catalog
 ```
 
-Sơ đồ thành phần:
+Component breakdown:
 
 ```text
  /v1/  +  legacy/  +  apps/catalog
- prefix   mount      relative path
+prefix    mount      relative path
 ```
 
-### 5.2. KV v2: có các segment điều khiển thao tác
+### 5.2. KV v2: includes operation control segments
 
-Nếu KV **v2** mount tại `team/kv/`, API đọc dữ liệu:
+If KV **v2** is mounted at `team/kv/`, the data read API is:
 
 ```http
 GET /v1/team/kv/data/apps/catalog
 ```
 
-Những segment phổ biến trong API KV v2:
+Common segments in the KV v2 API:
 
-| Tác vụ | API path dưới mount `team/kv/` | Phương thức HTTP điển hình |
+| Task | API path under mount `team/kv/` | Typical HTTP method |
 |---|---|---|
-| Đọc phiên bản secret | `team/kv/data/apps/catalog` | `GET` |
-| Ghi dữ liệu phiên bản mới | `team/kv/data/apps/catalog` | `POST` hoặc `PATCH` tùy khả năng/cách cập nhật |
-| Xem metadata của secret | `team/kv/metadata/apps/catalog` | `GET` |
-| Liệt kê secret dưới `apps/` | `team/kv/metadata/apps` | `LIST` hoặc `GET ?list=true` |
-| Xóa mềm phiên bản cụ thể | `team/kv/delete/apps/catalog` | `POST` |
-| Khôi phục phiên bản chưa bị destroy | `team/kv/undelete/apps/catalog` | `POST` |
-| Xóa vĩnh viễn các phiên bản chọn | `team/kv/destroy/apps/catalog` | `POST` |
+| Read secret version | `team/kv/data/apps/catalog` | `GET` |
+| Write new data version | `team/kv/data/apps/catalog` | `POST` or `PATCH` depending on capability/update mode |
+| View secret metadata | `team/kv/metadata/apps/catalog` | `GET` |
+| List secrets under `apps/` | `team/kv/metadata/apps` | `LIST` or `GET ?list=true` |
+| Soft delete specific versions | `team/kv/delete/apps/catalog` | `POST` |
+| Undelete non-destroyed versions | `team/kv/undelete/apps/catalog` | `POST` |
+| Permanently destroy selected versions | `team/kv/destroy/apps/catalog` | `POST` |
 
-Trong KV v2, `data/`, `metadata/`, `delete/`, `undelete/` và `destroy/` là **segment do API của engine quy định**. Chúng không phải các phần mà ứng dụng tự thêm vào tên secret logic.
+In KV v2, `data/`, `metadata/`, `delete/`, `undelete/`, and `destroy/` are **segments defined by the engine's API**. They are not segments applications add to logical secret names.
 
-Đọc một phiên bản cụ thể dùng query parameter:
+Reading a specific version uses a query parameter:
 
 ```http
 GET /v1/team/kv/data/apps/catalog?version=2
 ```
 
-`version=2` ở đây là **phiên bản nội dung KV** của key, không phải `/v1/` trong HTTP API prefix. Dù là KV v2, endpoint HTTP của Vault vẫn nằm dưới `/v1/`. Cần phân biệt hai số phiên bản thuộc hai khái niệm khác nhau.
+Here, `version=2` is the **KV content version** of the key, not `/v1/` in the HTTP API prefix. Even for KV v2, Vault's HTTP endpoints still live under `/v1/`. Keep these two version numbers from different concepts separate.
 
-### 5.3. Vì sao CLI nhìn ngắn hơn HTTP API?
+### 5.3. Why does the CLI look shorter than the HTTP API?
 
-Vault CLI cung cấp các lệnh `vault kv` ở mức tác vụ:
+The Vault CLI provides task-level `vault kv` commands:
 
 ```bash
 vault kv put -mount=team/kv apps/catalog username=demo
@@ -195,35 +195,35 @@ vault kv metadata get -mount=team/kv apps/catalog
 vault kv list -mount=team/kv apps
 ```
 
-Trong những lệnh này:
+In these commands:
 
-- `team/kv` là mount path.
-- `apps/catalog` hoặc `apps` là đường dẫn **tương đối** được chỉ định trong mount.
-- CLI dựa vào loại/phiên bản của KV backend để gọi endpoint đúng, trong đó KV v2 có `data/` và `metadata/` ở API bên dưới.
+- `team/kv` is the mount path.
+- `apps/catalog` or `apps` is the **relative** path specified inside the mount.
+- The CLI checks the KV backend type/version to invoke the right endpoint, including `data/` and `metadata/` in the underlying KV v2 API.
 
-Không lấy nguyên chuỗi `apps/catalog` từ lệnh CLI rồi gắn trực tiếp sau `/v1/team/kv/` khi dùng HTTP KV v2. Ngược lại, khi gọi API mức cao đã hiểu KV v2, không tự chèn `data/` vào tên secret.
+Do not copy the raw string `apps/catalog` from a CLI command and append it directly after `/v1/team/kv/` when calling the KV v2 HTTP API. Conversely, when calling a high-level API that already understands KV v2, do not manually insert `data/` into the secret name.
 
-## 6. So sánh cùng một thao tác trên năm giao diện
+## 6. Comparing the same operation across five interfaces
 
-Với KV v2 tại `team/kv/`, secret `apps/catalog`, thao tác **đọc dữ liệu** được biểu diễn như sau:
+With KV v2 at `team/kv/` and secret `apps/catalog`, the **data read** operation is written as follows:
 
-| Giao diện | Cách viết | Có `/v1/`? | Ai thêm `data/`? |
+| Interface | Syntax | Has `/v1/`? | Who adds `data/`? |
 |---|---|---|---|
-| HTTP API | `GET /v1/team/kv/data/apps/catalog` | Có | Người gọi API HTTP |
-| Vault CLI | `vault kv get -mount=team/kv apps/catalog` | Không hiển thị | CLI |
-| ACL policy | `path "team/kv/data/apps/catalog"` | Không | Người viết policy |
-| `VaultTemplate.read(...)` | `read("team/kv/data/apps/catalog")` | Không | Lập trình viên |
-| `VaultTemplate.opsForKeyValue(..., KV_2)` | `get("apps/catalog")` với mount `team/kv` | Không | Spring Vault |
+| HTTP API | `GET /v1/team/kv/data/apps/catalog` | Yes | HTTP API caller |
+| Vault CLI | `vault kv get -mount=team/kv apps/catalog` | Not shown | CLI |
+| ACL policy | `path "team/kv/data/apps/catalog"` | No | Policy author |
+| `VaultTemplate.read(...)` | `read("team/kv/data/apps/catalog")` | No | Developer |
+| `VaultTemplate.opsForKeyValue(..., KV_2)` | `get("apps/catalog")` with mount `team/kv` | No | Spring Vault |
 
-**Kết luận thực hành:** Trước khi sử dụng một đường dẫn, hãy xác định **API nhận mount path hay nhận relative path**, và **đường dẫn thao tác `data/` đã được thư viện xử lý chưa**. Không có quy tắc “cứ thêm `data/`” dùng được cho mọi API.
+**Practical rule:** Before using a path, determine **whether the API expects a mount path or a relative path**, and **whether the `data/` operation segment is already handled by the library**. There is no universal “just add `data/`” rule for all APIs.
 
-## 7. Spring Vault: phương thức nào nhận đường dẫn kiểu nào?
+## 7. Spring Vault: which method takes which kind of path?
 
-`VaultTemplate` là client trung tâm của Spring Vault. Cùng một secret có thể được truy cập bằng API mức thấp hoặc API chuyên biệt cho KV.
+`VaultTemplate` is the central Spring Vault client. The same secret can be accessed via the low-level API or via KV-specialized operations.
 
-### 7.1. `VaultTemplate.read(...)`: cần API path bên trong Vault
+### 7.1. `VaultTemplate.read(...)`: expects the internal Vault API path
 
-Với `read(String path)`, client xây HTTP request từ path mà bạn cung cấp. Đường dẫn truyền vào **không có host, port hoặc tiền tố `/v1/`**:
+With `read(String path)`, the client constructs the HTTP request from the path you provide. The path passed in **has no host, port, or `/v1/` prefix**:
 
 ```java
 import org.springframework.vault.core.VaultTemplate;
@@ -243,7 +243,7 @@ public class RawKvReader {
 }
 ```
 
-Đối với KV v2, phản hồi HTTP có lớp `data` chứa *secret data* và *metadata phiên bản*. Ví dụ phản hồi được lược bớt trường:
+For KV v2, the HTTP response has a `data` layer containing *secret data* and *version metadata*. Simplified response example:
 
 ```json
 {
@@ -258,11 +258,11 @@ public class RawKvReader {
 }
 ```
 
-Khi đọc mức thấp, `VaultResponse.getData()` cho bạn dữ liệu ở lớp `data` ngoài; trường `data` lồng trong đó chứa các cặp key/value của secret. Đối với dữ liệu KV thông thường, việc tự xử lý lớp response này dễ gây nhầm lẫn.
+When reading at the low level, `VaultResponse.getData()` gives you the outer `data` map; the nested `data` field inside it holds the secret's key/value pairs. For regular KV data, handling this wrapper layer manually is error-prone.
 
-### 7.2. `opsForKeyValue(..., KV_2)`: dùng secret relative path
+### 7.2. `opsForKeyValue(..., KV_2)`: uses the secret relative path
 
-Spring Vault có API chuyên biệt cho KV và hỗ trợ phân biệt phiên bản backend:
+Spring Vault provides a dedicated KV API and supports distinguishing backend versions:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -277,35 +277,35 @@ public class CatalogCredentialReader {
     private final VaultKeyValueOperations kv;
 
     public CatalogCredentialReader(VaultTemplate vaultTemplate) {
-        // Mount path của KV v2, không có /v1/ hoặc /data/.
+        // KV v2 mount path, without /v1/ or /data/.
         this.kv = vaultTemplate.opsForKeyValue("team/kv", KeyValueBackend.KV_2);
     }
 
     public String readUsername() {
-        // Relative path bên trong mount, không có tên mount.
+        // Relative path inside the mount, without the mount name.
         VaultResponse response = kv.get("apps/catalog");
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Không tìm thấy secret apps/catalog");
+            throw new IllegalStateException("Secret apps/catalog not found");
         }
 
         Object username = response.getData().get("username");
         if (!(username instanceof String)) {
-            throw new IllegalStateException("Secret không có username hợp lệ");
+            throw new IllegalStateException("Secret does not contain a valid username");
         }
         return (String) username;
     }
 }
 ```
 
-Phần quan trọng của ví dụ:
+Key points of the example:
 
-1. `opsForKeyValue("team/kv", KeyValueBackend.KV_2)` định danh **mount** và **loại API KV**.
-2. `kv.get("apps/catalog")` nhận **secret relative path**.
-3. Spring Vault tạo endpoint KV v2 tương ứng, gọi Vault API và trả về `VaultResponse` có dữ liệu key/value đã được diễn giải theo operations chuyên biệt.
+1. `opsForKeyValue("team/kv", KeyValueBackend.KV_2)` identifies the **mount** and **KV API type**.
+2. `kv.get("apps/catalog")` accepts the **secret relative path**.
+3. Spring Vault constructs the corresponding KV v2 endpoint, calls the Vault API, and returns a `VaultResponse` whose key/value data has already been unwrapped by the specialized operations.
 
-Không gọi `kv.get("team/kv/data/apps/catalog")`: như vậy bạn đã đưa cả mount và segment API vào vị trí chỉ dành cho relative path. Nó có thể khiến client truy cập sai secret hoặc trả lỗi.
+Do not call `kv.get("team/kv/data/apps/catalog")`: doing so puts both the mount and API segment where only a relative path belongs. That can make the client query the wrong secret or fail.
 
-Với KV v1:
+For KV v1:
 
 ```java
 VaultKeyValueOperations legacy =
@@ -314,26 +314,26 @@ VaultKeyValueOperations legacy =
 VaultResponse data = legacy.get("apps/catalog");
 ```
 
-Đường dẫn tương đối vẫn là `apps/catalog`, nhưng operations KV v1 sử dụng API thích hợp mà không có segment `data/`.
+The relative path is still `apps/catalog`, while KV v1 operations use the appropriate API without the `data/` segment.
 
-### 7.3. Địa chỉ Vault và xác thực là cấu hình độc lập
+### 7.3. Vault address and authentication are independent configurations
 
-Giả sử `VaultTemplate` được cấp một `VaultEndpoint` trỏ tới `https://vault.example.internal:8200` và một cơ chế `ClientAuthentication` phù hợp workload. **Endpoint xác định Vault server**; **authentication xác định cách nhận token**; **opsForKeyValue xác định engine mount**; còn `get(...)` xác định secret.
+Suppose `VaultTemplate` is configured with a `VaultEndpoint` pointing to `https://vault.example.internal:8200` and a workload-appropriate `ClientAuthentication`. **The endpoint specifies the Vault server**; **authentication specifies how to obtain the token**; **`opsForKeyValue` specifies the engine mount**; and `get(...)` specifies the secret.
 
 ```text
 VaultEndpoint           -> https://vault.example.internal:8200
-ClientAuthentication    -> Kubernetes / AppRole / JWT / phương thức phù hợp
-Session/Token           -> token dùng cho request
+ClientAuthentication    -> Kubernetes / AppRole / JWT / suitable method
+Session/Token           -> token used for requests
 KV operations mount     -> team/kv (KV v2)
 get(relativePath)       -> apps/catalog
 Vault HTTP request      -> GET /v1/team/kv/data/apps/catalog
 ```
 
-Không nên gắn `/v1/`, `team/kv/` hoặc `data/` vào Vault server URL để “tiện sử dụng”. Làm vậy trộn lẫn các lớp cấu hình, khiến code khó đổi mount hoặc đổi giữa KV v1 và v2.
+Do not bake `/v1/`, `team/kv/`, or `data/` into the Vault server URL for “convenience.” Doing so mixes configuration layers and makes it hard to change mounts or switch between KV v1 and v2.
 
-## 8. ACL policy xét đường dẫn API, không xét tên ngắn của CLI
+## 8. ACL policies check the API path, not the short CLI name
 
-Vault ACL policy khai báo path **không có prefix `/v1/`**. Với ví dụ `team/kv/` là KV v2:
+Vault ACL policies declare paths **without the `/v1/` prefix**. For the `team/kv/` KV v2 example:
 
 ```hcl
 path "team/kv/data/apps/catalog" {
@@ -341,7 +341,7 @@ path "team/kv/data/apps/catalog" {
 }
 ```
 
-Nếu ứng dụng còn cần liệt kê key dưới `apps/`, policy phải bổ sung quyền ở endpoint metadata phù hợp:
+If the application also needs to list keys under `apps/`, the policy must add permission on the appropriate metadata endpoint:
 
 ```hcl
 path "team/kv/metadata/apps" {
@@ -349,32 +349,32 @@ path "team/kv/metadata/apps" {
 }
 ```
 
-Vì KV v2 tách API dữ liệu và metadata, quyền `read` tại `team/kv/data/apps/catalog` **không tự cấp** quyền `list` tại `team/kv/metadata/apps`.
+Because KV v2 separates data and metadata APIs, `read` permission on `team/kv/data/apps/catalog` **does not automatically grant** `list` permission on `team/kv/metadata/apps`.
 
-Kiểm tra capability cho token thực tế của workload:
+Check capabilities for the workload's actual token:
 
 ```bash
 vault token capabilities team/kv/data/apps/catalog
 vault token capabilities team/kv/metadata/apps
 ```
 
-Đừng viết policy đọc KV v2 như sau:
+Do not write KV v2 read policies like this:
 
 ```hcl
-# Sai cho thao tác đọc dữ liệu KV v2: thiếu data/.
+# Wrong for KV v2 data reads: missing data/.
 # path "team/kv/apps/catalog" { capabilities = ["read"] }
 
-# Sai: /v1/ không phải là phần của ACL path.
+# Wrong: /v1/ is not part of an ACL path.
 # path "v1/team/kv/data/apps/catalog" { capabilities = ["read"] }
 ```
 
-Ngay cả khi token đăng nhập thành công bằng Kubernetes hoặc AppRole, Vault vẫn đánh giá quyền trên endpoint thực được yêu cầu. Đường dẫn code, API path và policy cần khớp để áp dụng nguyên tắc **least privilege**.
+Even when a token logs in successfully via Kubernetes or AppRole, Vault still evaluates permissions on the actual endpoint requested. Code paths, API paths, and policies must match to enforce the principle of **least privilege**.
 
-## 9. Auth method, Transit, PKI: cùng `/v1/`, khác đường dẫn thao tác
+## 9. Auth methods, Transit, PKI: same `/v1/`, different operation paths
 
-Những khái niệm về server URL, `/v1/` và mount còn áp dụng cho các API khác. Phần nằm **sau mount** là hợp đồng của từng engine hoặc auth method:
+The concepts of server URL, `/v1/`, and mount also apply to other APIs. What comes **after the mount** is the contract of each engine or auth method:
 
-| Thành phần | Mount path ví dụ | Endpoint logic (không có `/v1/`) | HTTP path |
+| Component | Example mount path | Logical endpoint (no `/v1/`) | HTTP path |
 |---|---|---|---|
 | Kubernetes auth | `auth/k8s/` | `auth/k8s/login` | `/v1/auth/k8s/login` |
 | AppRole auth | `auth/approle/` | `auth/approle/login` | `/v1/auth/approle/login` |
@@ -383,11 +383,11 @@ Những khái niệm về server URL, `/v1/` và mount còn áp dụng cho các 
 | Database | `database/` | `database/creds/reporting` | `/v1/database/creds/reporting` |
 | KV v2 | `team/kv/` | `team/kv/data/apps/catalog` | `/v1/team/kv/data/apps/catalog` |
 
-Auth method được quản lý như một **auth mount**, thường nằm dưới `auth/`, còn secrets engine dùng mount riêng. Trong Vault, `auth/k8s/login` nghĩa là **đường dẫn của một endpoint login**, không phải một secret có tên `login`.
+An auth method is managed as an **auth mount**, typically under `auth/`, while secrets engines use separate mounts. In Vault, `auth/k8s/login` means **the path of a login endpoint**, not a secret named `login`.
 
-### Ví dụ Transit
+### Transit example
 
-Transit mount tại `crypto/`, key tên `payment-key`. API để mã hóa dùng endpoint:
+Transit is mounted at `crypto/`, with a key named `payment-key`. The encryption API uses the endpoint:
 
 ```http
 POST /v1/crypto/encrypt/payment-key
@@ -399,83 +399,83 @@ X-Vault-Token: <VAULT_TOKEN>
 }
 ```
 
-`plaintext` trong ví dụ là chuỗi base64 của nội dung minh họa. Transit xử lý mã hóa bằng khóa lưu trong Vault; đường dẫn `encrypt/payment-key` mô tả **thao tác + tên khóa**, không phải relative path của KV. Policy thường yêu cầu capability `update` trên `crypto/encrypt/payment-key`. Đổi mount từ `crypto/` sang `security/crypto/` sẽ đổi prefix endpoint và path policy tương ứng.
+In this example, `plaintext` is a base64-encoded sample string. Transit performs encryption using a key stored in Vault; the path `encrypt/payment-key` describes **operation + key name**, not a KV relative path. Policies typically require the `update` capability on `crypto/encrypt/payment-key`. Changing the mount from `crypto/` to `security/crypto/` changes the endpoint prefix and policy path accordingly.
 
-### Ví dụ PKI
+### PKI example
 
-PKI mount tại `certs/` có thể phát hành chứng chỉ theo role `service-role` qua endpoint `certs/issue/service-role`. Đây là **API phát hành chứng chỉ**; không được suy luận rằng `issue/` là một thư mục chứa secret KV. Tùy phiên bản và cấu hình engine, role/endpoint còn có các điều kiện về tên miền, TTL và chính sách phát hành.
+PKI mounted at `certs/` can issue certificates for role `service-role` via `certs/issue/service-role`. This is a **certificate issuance API**; do not assume `issue/` is a folder containing KV secrets. Depending on the engine version and configuration, the role/endpoint also enforces rules on domain names, TTLs, and issuance policies.
 
-## 10. Namespace và context: cùng path nhưng có thể không cùng dữ liệu
+## 10. Namespaces and context: same path may not mean same data
 
-Trong bản Vault có hỗ trợ **namespaces**, client có thể chọn namespace qua cấu hình hoặc header `X-Vault-Namespace`. Mount path được phân giải **trong namespace hiện hành**, vì vậy hai namespace có thể có cùng tên mount và cùng relative path nhưng dữ liệu khác nhau.
+In Vault editions that support **namespaces**, clients can select a namespace via configuration or the `X-Vault-Namespace` header. The mount path is resolved **within the active namespace**, so two namespaces can share the same mount name and relative path while holding different data.
 
 ```text
 Namespace: team-a/
-  team/kv/data/apps/catalog  -> secret của team-a
+  team/kv/data/apps/catalog  -> team-a's secret
 
 Namespace: team-b/
-  team/kv/data/apps/catalog  -> secret của team-b
+  team/kv/data/apps/catalog  -> team-b's secret
 ```
 
-Namespace không phải API prefix `/v1/`, cũng không phải relative path `apps/catalog`. Không “sửa” đường dẫn secret bằng cách tự thêm namespace vào đối số `kv.get(...)` khi client đã cấu hình namespace. Trước khi kết luận “đọc sai secret”, hãy kiểm tra đồng thời Vault server, namespace, mount path và secret relative path.
+A namespace is neither the `/v1/` API prefix nor the relative path `apps/catalog`. Do not “fix” a secret path by manually prepending the namespace to `kv.get(...)` when the client already configures the namespace. Before concluding “wrong secret read,” check the Vault server, namespace, mount path, and secret relative path together.
 
-Với hệ thống nhiều môi trường, phải kiểm tra cả **profile triển khai** và quyền của token. Cùng một path có thể dẫn tới các instance khác nhau giữa dev, staging và production.
+In multi-environment systems, also verify the **deployment profile** and token permissions. The same path can lead to different instances across dev, staging, and production.
 
-## 11. Chuẩn hóa đường dẫn trong ứng dụng Java
+## 11. Standardizing paths in a Java application
 
-Một thiết kế dễ bảo trì là cấu hình mount path theo môi trường và giữ tên secret tương đối trong mã nghiệp vụ hoặc cấu hình có kiểm soát:
+A maintainable design configures the mount path per environment and keeps relative secret names in business code or controlled configuration:
 
 ```yaml
-# File cấu hình ví dụ của ứng dụng; không chứa token hoặc mật khẩu.
+# Example application configuration file; contains no tokens or passwords.
 app:
   vault:
     kv-mount: team/kv
     catalog-secret: apps/catalog
 ```
 
-Khi dùng Spring Vault trực tiếp, ứng dụng lấy hai giá trị này để tạo KV operations theo backend đã xác minh. Nên định nghĩa rõ hợp đồng cấu hình:
+When using Spring Vault directly, the application reads these two values to create KV operations for the verified backend. Define the configuration contract explicitly:
 
-- `kv-mount` nhận **mount path**, ví dụ `team/kv`; không có `/v1/` hoặc `data/`.
-- `catalog-secret` nhận **relative path bên trong mount**, ví dụ `apps/catalog`; không lặp lại `team/kv`.
-- Phiên bản KV backend được xác định từ cấu hình/hạ tầng, ví dụ `KV_2`; không suy ra từ tên `kv`.
+- `kv-mount` takes the **mount path**, e.g. `team/kv`; no `/v1/` or `data/`.
+- `catalog-secret` takes the **relative path inside the mount**, e.g. `apps/catalog`; do not repeat `team/kv`.
+- The KV backend version is specified by configuration/infrastructure, e.g. `KV_2`; do not infer it from the name `kv`.
 
-### Các quy tắc hạn chế lỗi ghép đường dẫn
+### Rules to prevent path assembly bugs
 
-1. **Đừng ghép URL thủ công** bằng nhiều chuỗi cấu hình nếu thư viện đã cung cấp operations cho engine. Hãy để thư viện đảm nhận `/v1/` và segment đặc thù của API.
-2. **Chọn một chuẩn dấu `/`** cho cấu hình mount và secret path, ví dụ không có dấu `/` mở đầu và không có dấu `/` kết thúc đối với key thông thường; kiểm tra dữ liệu đầu vào trước khi dùng.
-3. **Không chấp nhận đường dẫn tùy ý từ người dùng cuối** để gọi Vault nếu ứng dụng được thiết kế chỉ đọc một nhóm secret cố định. Ghép path từ dữ liệu không tin cậy có thể làm mở rộng phạm vi tài nguyên được truy vấn.
-4. **Không tự giải mã hoặc nối các segment tùy tiện.** Ký tự đặc biệt như `?`, `#`, `%` hoặc dấu cách có ý nghĩa trong URL. Khi cần encode, sử dụng API của thư viện/HTTP client theo đúng hợp đồng endpoint thay vì tự thay chuỗi.
-5. **Kiểm tra case và tên key thực tế.** Đừng giả định rằng `Apps/Catalog` và `apps/catalog` là cùng một secret.
-6. **Tách cấu hình xác thực và truy cập dữ liệu.** Auth mount `auth/k8s/` dùng ở bước login; KV mount `team/kv/` dùng ở bước đọc dữ liệu. Đổi auth method không tự đổi đường dẫn secret.
+1. **Do not build URLs manually** from multiple config strings when the library already provides operations for the engine. Let the library handle `/v1/` and API-specific segments.
+2. **Choose a slash (`/`) convention** for mount and secret path configuration, such as no leading `/` and no trailing `/` for regular keys; validate inputs before use.
+3. **Do not accept arbitrary end-user paths** to query Vault if the application is designed to read only a fixed set of secrets. Building paths from untrusted input can widen the range of queried resources.
+4. **Do not decode or concatenate segments arbitrarily.** Special characters such as `?`, `#`, `%`, or spaces carry meaning in URLs. When encoding is needed, use the library/HTTP client's endpoint contract APIs rather than manual string manipulation.
+5. **Check case sensitivity and actual key names.** Do not assume `Apps/Catalog` and `apps/catalog` are the same secret.
+6. **Separate authentication config from data access config.** Auth mount `auth/k8s/` is used at login; KV mount `team/kv/` is used when reading data. Changing the auth method does not automatically change secret paths.
 
-## 12. Chẩn đoán lỗi đường dẫn theo lớp
+## 12. Diagnosing path errors by layer
 
-| Triệu chứng | Lớp cần kiểm tra | Ví dụ nguyên nhân | Cách xác minh |
+| Symptom | Layer to check | Example cause | How to verify |
 |---|---|---|---|
-| `404` khi gọi HTTP | Server/API prefix | URL chứa `/v1/v1/` hoặc thiếu `/v1/` | Kiểm tra URL cuối cùng mà HTTP client gửi |
-| `404` ở KV v2 | Engine API path | Gọi `team/kv/apps/catalog` thay vì `team/kv/data/apps/catalog` | So sánh với API path KV v2; dùng `vault kv get -mount=...` |
-| `404` hoặc không tìm thấy dữ liệu | Mount/relative path | Lặp `team/kv` trong `kv.get(...)` hoặc key đặt ở mount khác | Kiểm tra `vault secrets list -detailed` và giá trị cấu hình |
-| `403` permission denied | ACL policy/token | Policy ghi `team/kv/apps/catalog` thay vì `team/kv/data/apps/catalog` | `vault token capabilities team/kv/data/apps/catalog` |
-| Đọc được nhưng không `list` | API KV v2 metadata | Token có `read` trên `data/` nhưng thiếu `list` trên `metadata/` | Kiểm tra `team/kv/metadata/apps` |
-| CLI đọc được, Java không đọc được | Mức trừu tượng của client | CLI tự xử lý KV v2, còn `VaultTemplate.read(...)` cần API path | So sánh `vault kv get` và `opsForKeyValue(..., KV_2)` |
-| Cùng path nhưng khác nội dung | Môi trường hoặc namespace | Sai Vault server/namespace | Đối chiếu endpoint, namespace, mount và token |
-| `403` ở endpoint login | Auth mount hoặc role/danh tính | Gọi sai `auth/k8s/login`, role không khớp JWT | `vault auth list -detailed`, xem auth role và audit phù hợp |
+| `404` on HTTP call | Server/API prefix | URL contains `/v1/v1/` or is missing `/v1/` | Inspect the final URL sent by the HTTP client |
+| `404` on KV v2 | Engine API path | Calling `team/kv/apps/catalog` instead of `team/kv/data/apps/catalog` | Compare against KV v2 API path; run `vault kv get -mount=...` |
+| `404` or no data found | Mount/relative path | Repeating `team/kv` inside `kv.get(...)` or key placed in another mount | Check `vault secrets list -detailed` and configuration values |
+| `403` permission denied | ACL policy/token | Policy specifies `team/kv/apps/catalog` instead of `team/kv/data/apps/catalog` | `vault token capabilities team/kv/data/apps/catalog` |
+| Can read but cannot `list` | KV v2 metadata API | Token has `read` on `data/` but lacks `list` on `metadata/` | Check `team/kv/metadata/apps` |
+| CLI reads it, Java does not | Client abstraction level | CLI handles KV v2 automatically, while `VaultTemplate.read(...)` needs the API path | Compare `vault kv get` and `opsForKeyValue(..., KV_2)` |
+| Same path, different content | Environment or namespace | Wrong Vault server/namespace | Compare endpoint, namespace, mount, and token |
+| `403` at login endpoint | Auth mount or role/identity | Calling wrong `auth/k8s/login`, role does not match JWT | `vault auth list -detailed`, inspect auth role and relevant audit logs |
 
-Khi gỡ lỗi, tách lần lượt các câu hỏi:
+When debugging, separate the questions one by one:
 
-1. **Server:** client đang gọi Vault instance nào?
-2. **Namespace:** request thuộc namespace nào (nếu tính năng được sử dụng)?
-3. **Prefix:** HTTP client có tạo đúng `/v1/` chưa?
-4. **Mount:** engine hoặc auth method được mount tại path nào, thuộc loại gì?
-5. **API:** endpoint của engine yêu cầu segment nào (`data/`, `metadata/`, `encrypt/`...)?
-6. **Relative path:** tài nguyên bên trong mount có đúng tên?
-7. **Policy:** token có capability cần thiết trên API path thực hay không?
+1. **Server:** which Vault instance is the client calling?
+2. **Namespace:** which namespace does the request belong to (if namespaces are used)?
+3. **Prefix:** does the HTTP client construct `/v1/` properly?
+4. **Mount:** at what path and type is the engine or auth method mounted?
+5. **API:** which segment does the engine endpoint require (`data/`, `metadata/`, `encrypt/`, ...)?
+6. **Relative path:** does the resource inside the mount have the exact right name?
+7. **Policy:** does the token have the required capabilities on the actual API path?
 
-Để tránh lộ bí mật, khi ghi nhận sự cố chỉ lưu loại request, path phù hợp với chính sách audit và mã trạng thái; không đưa `X-Vault-Token`, secret plaintext hoặc toàn bộ response vào log ứng dụng.
+To avoid leaking secrets, when logging incidents record only request type, audit-compliant path, and status code; never put `X-Vault-Token`, secret plaintext, or full responses into application logs.
 
-## 13. Thực hành: đổi giữa CLI, HTTP, policy và Spring Vault
+## 13. Practice: translating between CLI, HTTP, policy, and Spring Vault
 
-Chỉ thực hiện trong **Vault lab** với token và quyền phù hợp. Có thể sử dụng một mount KV v2 đã có sẵn hoặc tạo mới `lab/kv/` khi được phép:
+Perform this only in a **Vault lab** with an appropriate token and permissions. You may use an existing KV v2 mount or create `lab/kv/` when permitted:
 
 ```bash
 vault secrets enable -path=lab/kv -version=2 kv
@@ -484,39 +484,39 @@ vault kv get -mount=lab/kv apps/catalog
 vault kv metadata get -mount=lab/kv apps/catalog
 ```
 
-Nếu mount `lab/kv/` đã tồn tại, **không chạy lại lệnh enable**; thay vào đó kiểm tra cấu hình/phiên bản trước khi dùng.
+If the `lab/kv/` mount already exists, **do not re-run the enable command**; instead verify its configuration/version before using it.
 
-Sau khi ghi dữ liệu mẫu, hãy tự xác định:
+After writing sample data, determine each answer for yourself:
 
-| Câu hỏi | Đáp án mong đợi |
+| Question | Expected answer |
 |---|---|
-| Secrets engine mount path là gì? | `lab/kv` |
-| Relative path của secret? | `apps/catalog` |
-| HTTP URL path để đọc KV v2? | `/v1/lab/kv/data/apps/catalog` |
-| Path trong policy cho quyền đọc? | `lab/kv/data/apps/catalog` |
-| Đối số mount cho Spring Vault KV v2? | `opsForKeyValue("lab/kv", KeyValueBackend.KV_2)` |
-| Đối số cho phương thức `get(...)`? | `get("apps/catalog")` |
-| Path nếu dùng `VaultTemplate.read(...)` trực tiếp? | `lab/kv/data/apps/catalog` |
-| Path để liệt kê key trong `apps/` ở KV v2? | `lab/kv/metadata/apps` với capability `list` |
+| What is the secrets engine mount path? | `lab/kv` |
+| What is the secret's relative path? | `apps/catalog` |
+| What is the HTTP URL path to read KV v2? | `/v1/lab/kv/data/apps/catalog` |
+| What is the policy path for read permission? | `lab/kv/data/apps/catalog` |
+| What is the mount argument for Spring Vault KV v2? | `opsForKeyValue("lab/kv", KeyValueBackend.KV_2)` |
+| What is the argument for `get(...)`? | `get("apps/catalog")` |
+| What is the path if using `VaultTemplate.read(...)` directly? | `lab/kv/data/apps/catalog` |
+| What is the path to list keys under `apps/` in KV v2? | `lab/kv/metadata/apps` with `list` capability |
 
-Thử kiểm tra capability ở đúng đường dẫn:
+Try checking capabilities on the exact paths:
 
 ```bash
 vault token capabilities lab/kv/data/apps/catalog
 vault token capabilities lab/kv/metadata/apps
 ```
 
-Sau đó tạo một token lab có policy chỉ đọc `lab/kv/data/apps/catalog`, xác minh token này đọc được secret bằng CLI hoặc Spring Vault nhưng không có quyền ghi hay đọc một secret không được cấp phép. Nếu kiểm thử `VaultTemplate.read(...)`, hãy quan sát lớp `data` lồng trong phản hồi KV v2; nếu dùng `opsForKeyValue(..., KV_2)`, kiểm tra map dữ liệu của secret.
+Next, create a lab token with a read-only policy for `lab/kv/data/apps/catalog`, and verify that this token can read the secret via CLI or Spring Vault but cannot write or read an unauthorized secret. If testing `VaultTemplate.read(...)`, observe the nested `data` layer in the KV v2 response; if using `opsForKeyValue(..., KV_2)`, inspect the secret's data map.
 
-### Tự kiểm tra nhanh
+### Quick self-check
 
-1. **KV v2** tại `secret/`, key `payment/api-key`: `/v1/secret/payment/api-key` có phải endpoint HTTP đọc đúng không? **Không**. Endpoint là `/v1/secret/data/payment/api-key`.
-2. Trong `opsForKeyValue("secret", KV_2)`, nên gọi `get("data/payment/api-key")` hay `get("payment/api-key")`? **Cách thứ hai**; Spring Vault tự xử lý segment `data/`.
-3. Policy ghi `path "v1/secret/data/payment/api-key"` có chính xác không? **Không**. Policy dùng path `secret/data/payment/api-key`, không có tiền tố HTTP API.
-4. Cùng `apps/config` ở hai mount `catalog/kv/` và `billing/kv/` có chắc là một secret không? **Không**. Mount path là một phần danh tính đường dẫn.
+1. **KV v2** at `secret/`, key `payment/api-key`: is `/v1/secret/payment/api-key` the right HTTP read endpoint? **No**. The endpoint is `/v1/secret/data/payment/api-key`.
+2. In `opsForKeyValue("secret", KV_2)`, should you call `get("data/payment/api-key")` or `get("payment/api-key")`? **The second one**; Spring Vault handles the `data/` segment automatically.
+3. Is a policy saying `path "v1/secret/data/payment/api-key"` accurate? **No**. Policies use `secret/data/payment/api-key`, without the HTTP API prefix.
+4. Is `apps/config` in `catalog/kv/` and `billing/kv/` guaranteed to be the same secret? **No**. The mount path is part of the path identity.
 
-## 14. Ghi nhớ
+## 14. Key takeaway
 
-**Hãy xác định tầng đường dẫn trước khi viết code hoặc policy: Vault server → `/v1/` của HTTP API → mount path → endpoint đặc thù của engine → relative path của tài nguyên.** `/v1/` thuộc URL HTTP; `data/` thuộc KV v2 API; `team/kv/` là mount; `apps/catalog` là secret relative path.
+**Identify the path layer before writing code or policies: Vault server → `/v1/` HTTP API prefix → mount path → engine-specific endpoint → resource relative path.** `/v1/` belongs to the HTTP URL; `data/` belongs to the KV v2 API; `team/kv/` is the mount; `apps/catalog` is the secret relative path.
 
-Spring Vault giúp ứng dụng Java tránh lỗi ghép path: `VaultTemplate.read(...)` nhận API path không có `/v1/`, còn `opsForKeyValue(..., KeyValueBackend.KV_2).get(...)` nhận secret relative path và tự xử lý endpoint KV v2. ACL policy phải cấp capability trên **API path thực**. Tách bạch các tầng này là cơ sở để truy cập bí mật an toàn, thay đổi cấu hình theo môi trường và chẩn đoán lỗi Vault chính xác.
+Spring Vault helps Java applications avoid path assembly bugs: `VaultTemplate.read(...)` takes an API path without `/v1/`, while `opsForKeyValue(..., KeyValueBackend.KV_2).get(...)` takes a secret relative path and handles the KV v2 endpoint automatically. ACL policies must grant capabilities on the **actual API path**. Keeping these layers separate is the basis for secure secret access, environment-specific configuration, and accurate Vault troubleshooting.

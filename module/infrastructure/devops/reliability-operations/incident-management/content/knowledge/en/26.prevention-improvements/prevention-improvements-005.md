@@ -1,195 +1,195 @@
-# Tăng khả năng rollback, cô lập và suy giảm chức năng an toàn
+# Improving Rollback, Isolation, and Safe Degradation Capabilities
 
-Khi một thay đổi production gây lỗi, đội ứng cứu cần có cách giảm tác động nhanh mà không làm tình hình tệ hơn. Rollback có thể đưa binary về phiên bản cũ nhưng không hoàn tác được database migration; cô lập một dependency có thể bảo vệ phần còn lại của hệ thống nhưng làm một số hành trình ngừng hoạt động; graceful degradation có thể giữ các chức năng quan trọng nhưng phải bảo đảm dữ liệu không bị ghi sai hoặc mất. Những khả năng này cần được thiết kế, kiểm thử và vận hành trước incident, thay vì quyết định lần đầu trong lúc dịch vụ đang gián đoạn.
+When a production change causes errors, the response team needs ways to reduce impact quickly without making the situation worse. A rollback can revert a binary to a previous version, yet fail to undo a database migration; isolating a dependency can protect the rest of the system, yet stop some user journeys; graceful degradation can preserve critical functions, yet must ensure data is not written incorrectly or lost. These capabilities must be designed, tested, and operated before an incident occurs, rather than being decided for the first time during a service disruption.
 
-Bài thuộc chương **Cải tiến phòng ngừa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn tăng khả năng rollback, cô lập lỗi và suy giảm chức năng an toàn để giảm blast radius, giữ các hành trình quan trọng và rút ngắn thời gian phục hồi. Nội dung gồm rollback readiness và decision criteria; canary/blue-green/feature flags; tương thích schema và dữ liệu; isolation, circuit breaker, bulkhead và traffic shifting; graceful degradation/load shedding; guardrails và approval; runbook, test, game day và chỉ số đánh giá.
+This lesson belongs to the **Prevention and Improvements** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It guides how to improve rollback, fault isolation, and safe graceful degradation capabilities to reduce blast radius, preserve critical journeys, and shorten recovery time. Topics include rollback readiness and decision criteria; canary/blue-green/feature flags; schema and data compatibility; isolation, circuit breakers, bulkheads, and traffic shifting; graceful degradation/load shedding; guardrails and approvals; runbooks, testing, game days, and evaluation metrics.
 
-> **Nguyên tắc:** Rollback, isolation và degradation là các chiến lược giảm tác động khác nhau. Chọn chiến lược theo failure mode, tính đảo ngược, trạng thái dữ liệu, dependency và mức độ ưu tiên của người dùng. Mỗi thao tác cần phạm vi, owner, preconditions, stop conditions, validation và phương án tiếp theo. Không rollback mù quáng khi thay đổi đã tạo side effect không thể đảo ngược.
+> **Principle:** Rollback, isolation, and degradation are distinct impact-reduction strategies. Choose a strategy based on the failure mode, reversibility, data state, dependencies, and user priority. Every operation needs a scope, owner, preconditions, stop conditions, validation, and a next-step plan. Never roll back blindly when a change has already created irreversible side effects.
 
-Các ngưỡng, lệnh, cấu hình và mức ưu tiên trong bài là ví dụ huấn luyện. Chúng không thay thế architecture decision, change policy, SLO, data recovery policy hoặc runbook production của tổ chức. Mọi thay đổi production cần quyền, review và approval theo policy tương ứng.
+The thresholds, commands, configurations, and priority levels in this lesson are training examples. They do not replace your organization's architecture decisions, change policies, SLOs, data recovery policies, or production runbooks. Any production change requires permissions, review, and approval according to the corresponding policy.
 
-## 1. Mục tiêu: giảm blast radius và giữ chức năng thiết yếu
+## 1. Objective: Reduce Blast Radius and Preserve Essential Functions
 
-Một hệ thống có khả năng phục hồi tốt không chỉ có cách khởi động lại service. Nó cần trả lời được:
+A resilient system does more than simply restart a service. It must be able to answer:
 
-- Có thể ngừng hoặc đảo một thay đổi gần đây trong bao lâu?
-- Nếu rollback không an toàn, có thể tắt riêng feature hoặc chuyển traffic không?
-- Có thể cô lập dependency lỗi để tránh lan truyền timeout/retry không?
-- Khi quá tải, chức năng nào được giữ và chức năng nào có thể tạm dừng?
-- Làm sao bảo đảm degradation không gây mất, trùng hoặc sai dữ liệu?
-- Ai được phép thực hiện, xác nhận và dừng thao tác?
-- Sau khi áp dụng mitigation, cần kiểm tra gì trước khi mở lại?
+- How quickly can a recent change be stopped or reversed?
+- If rollback is unsafe, can a specific feature be turned off or traffic shifted?
+- Can a failing dependency be isolated to prevent timeout/retry propagation?
+- Under overload, which functions are preserved and which can be temporarily paused?
+- How do we ensure degradation does not cause lost, duplicate, or corrupted data?
+- Who is authorized to execute, confirm, and stop the operation?
+- After applying mitigation, what must be verified before reopening?
 
-Mục tiêu không phải giữ mọi chức năng hoạt động bằng mọi giá. Mục tiêu là bảo vệ tính toàn vẹn dữ liệu, an toàn, bảo mật và các hành trình quan trọng, đồng thời giới hạn tác động có chủ đích.
+The objective is not to keep every feature running at all costs. The objective is to protect data integrity, safety, security, and critical journeys while deliberately limiting impact.
 
-## 2. Phân biệt rollback, isolation và graceful degradation
+## 2. Distinguishing Rollback, Isolation, and Graceful Degradation
 
-| Chiến lược | Mục tiêu | Ví dụ |
+| Strategy | Objective | Example |
 |---|---|---|
-| **Rollback** | Trở về phiên bản/cấu hình/trạng thái trước đó khi việc đảo ngược an toàn | Rollback application release |
-| **Isolation** | Ngăn lỗi hoặc tải bất thường lan sang thành phần khác | Circuit breaker, tenant quarantine |
-| **Graceful degradation** | Duy trì phần giá trị thiết yếu khi một số chức năng/dependency không sẵn sàng | Tắt recommendations, giữ checkout core |
-| **Failover** | Chuyển workload sang instance/region/provider khác | Chuyển traffic sang region dự phòng |
-| **Load shedding** | Chủ động từ chối công việc ít ưu tiên để bảo vệ phần quan trọng | Drop analytics events khi queue quá tải |
+| **Rollback** | Return to a previous version/configuration/state when reversal is safe | Rolling back an application release |
+| **Isolation** | Prevent errors or abnormal load from spreading to other components | Circuit breaker, tenant quarantine |
+| **Graceful degradation** | Maintain essential value when some features/dependencies are unavailable | Disabling recommendations while preserving core checkout |
+| **Failover** | Shift workload to another instance/region/provider | Routing traffic to a standby region |
+| **Load shedding** | Proactively reject lower-priority work to protect critical paths | Dropping analytics events when queues are overloaded |
 
-Có thể kết hợp nhiều chiến lược. Ví dụ: cô lập payment provider đang timeout, giữ order lookup ở chế độ read-only, load shed tác vụ analytics và rollback adapter release nếu điều kiện an toàn được đáp ứng.
+Multiple strategies can be combined. For example: isolate a timing-out payment provider, keep order lookup in read-only mode, load-shed analytics tasks, and roll back an adapter release if safety conditions are met.
 
-## 3. Thiết kế rollback trước khi deploy
+## 3. Designing Rollback Before Deployment
 
-### 3.1. Rollback plan là một phần của change plan
+### 3.1. A Rollback Plan Is Part of the Change Plan
 
-Mỗi thay đổi có khả năng ảnh hưởng production cần mô tả:
+Every change capable of affecting production must describe:
 
-- Thành phần/version/config sẽ thay đổi;
-- Tác động dự kiến và blast radius;
-- Điều kiện bắt đầu rollback;
-- Người có quyền quyết định và thực thi;
-- Các preconditions và dependency;
-- Các bước rollback theo thứ tự;
-- Dữ liệu hoặc side effect không tự đảo ngược;
-- Validation sau rollback;
-- Stop conditions và escalation;
-- Phương án nếu rollback thất bại;
-- Thời gian dự kiến và tiêu chí thành công.
+- The component/version/configuration being changed;
+- Expected impact and blast radius;
+- Conditions to initiate rollback;
+- Who has authority to decide and execute;
+- Preconditions and dependencies;
+- Ordered rollback steps;
+- Data or side effects that do not reverse automatically;
+- Post-rollback validation;
+- Stop conditions and escalation;
+- Fallback plan if rollback fails;
+- Estimated duration and success criteria.
 
-Không chấp nhận câu “có thể revert commit” làm rollback plan đầy đủ nếu thay đổi còn liên quan database, queue, external API, cache hoặc stateful workload.
+Do not accept "we can revert the commit" as a complete rollback plan if the change also touches databases, queues, external APIs, caches, or stateful workloads.
 
-### 3.2. Xác định loại thay đổi
+### 3.2. Identifying the Change Type
 
-| Loại change | Câu hỏi rollback |
+| Change Type | Rollback Question |
 |---|---|
-| Application binary | Phiên bản cũ còn tương thích API/schema không? |
-| Configuration | Có snapshot/version trước đó và cách restore không? |
-| Feature flag | Tắt flag có an toàn với state đã tạo không? |
-| Database schema | Migration có reversible không; code cũ có đọc được schema mới không? |
-| Data transformation | Có snapshot, journal hoặc compensating action không? |
-| Infrastructure | Có thể restore resource/network/identity state không? |
-| Routing/traffic | Có capacity và health ở target pool/region không? |
-| External provider | Request đã gửi có thể bị lặp hoặc side effect không? |
+| Application binary | Is the old version still API/schema-compatible? |
+| Configuration | Is there a previous snapshot/version and a way to restore it? |
+| Feature flag | Is turning off the flag safe for state already created? |
+| Database schema | Is the migration reversible; can old code read the new schema? |
+| Data transformation | Is there a snapshot, journal, or compensating action? |
+| Infrastructure | Can resource/network/identity state be restored? |
+| Routing/traffic | Do the target pool/region have sufficient capacity and health? |
+| External provider | Could already-sent requests be duplicated or have side effects? |
 
-### 3.3. Rollback readiness
+### 3.3. Rollback Readiness
 
-Một rollback chỉ sẵn sàng khi artifact cũ còn dùng được, config cũ được lưu, schema tương thích, access và approval rõ, quy trình đã được thử và có telemetry để xác nhận kết quả. Nếu thiếu điều kiện, ghi rõ đây là limitation và chuẩn bị mitigation khác.
+A rollback is only ready when the old artifact remains usable, the old configuration is saved, schemas are compatible, access and approvals are clear, the procedure has been tested, and telemetry exists to confirm the result. If any condition is missing, document it as a limitation and prepare an alternative mitigation.
 
-## 4. Khi nào rollback là lựa chọn an toàn?
+## 4. When Is Rollback a Safe Choice?
 
-Rollback thường phù hợp khi:
+Rollback is typically appropriate when:
 
-- Có liên hệ hợp lý giữa change và symptom;
-- Phiên bản/config trước còn khả dụng và tương thích;
-- Rollback không làm mất state hoặc dữ liệu mới;
-- Traffic có thể quay lại mà không tạo split-brain;
-- Dependency downstream/upstream chấp nhận phiên bản cũ;
-- Có cách xác minh sau thao tác;
-- Người có thẩm quyền đã chấp thuận theo change/incident policy.
+- There is a plausible link between the change and the symptom;
+- The previous version/configuration is still available and compatible;
+- Rollback does not lose new state or data;
+- Traffic can return without creating split-brain;
+- Downstream/upstream dependencies accept the old version;
+- There is a way to verify after the operation;
+- An authorized person has approved it under change/incident policy.
 
-Rollback không nên được chọn chỉ vì incident xảy ra ngay sau deployment. Temporal correlation là manh mối, chưa phải bằng chứng causality.
+Rollback should not be chosen solely because an incident occurred immediately after a deployment. Temporal correlation is a clue, not proof of causality.
 
-### 4.1. Khi không nên rollback ngay
+### 4.1. When Not to Roll Back Immediately
 
-- Migration đã phá tính tương thích với binary cũ;
-- Giao dịch đã tạo side effect ở payment/provider;
-- Có data transformation không có reverse mapping;
-- Phiên bản cũ có lỗ hổng bảo mật hoặc lỗi nghiêm trọng khác;
-- Target pool không đủ capacity;
-- Một phần traffic đã chạy state mới và không thể đồng bộ ngược;
-- Root cause nằm ở dependency/config khác;
-- Rollback làm tăng blast radius hoặc phá dữ liệu.
+- A migration has broken compatibility with the old binary;
+- Transactions have already created side effects at a payment/external provider;
+- There is a data transformation without a reverse mapping;
+- The old version contains a security vulnerability or another severe defect;
+- The target pool lacks sufficient capacity;
+- Some traffic has already progressed into new state that cannot be synced backward;
+- The root cause lies in another dependency or configuration;
+- Rollback increases blast radius or corrupts data.
 
-Trong các trường hợp này, cân nhắc feature flag, traffic isolation, forward fix, compensating transaction, read-only mode hoặc controlled degradation.
+In these cases, consider feature flags, traffic isolation, a forward fix, compensating transactions, read-only mode, or controlled degradation.
 
-## 5. Canary và progressive delivery
+## 5. Canary and Progressive Delivery
 
-### 5.1. Canary giảm blast radius
+### 5.1. Canary Reduces Blast Radius
 
-Triển khai phiên bản mới cho một phần nhỏ traffic hoặc một nhóm instance/tenant trước. So sánh canary với baseline về error rate, latency, saturation, business outcome, data integrity và security signals.
+Deploy the new version to a small slice of traffic or a subset of instances/tenants first. Compare the canary against the baseline on error rate, latency, saturation, business outcomes, data integrity, and security signals.
 
-Canary cần cohort/traffic scope xác định; baseline và comparison window; guardrail metrics; tự động pause khi threshold vi phạm; owner có thể stop rollout; quy trình promote/rollback; kiểm tra data side effects.
+A canary needs a defined cohort/traffic scope; baseline and comparison windows; guardrail metrics; automatic pause when thresholds are breached; an owner who can stop the rollout; a promote/rollback procedure; and checks for data side effects.
 
-### 5.2. Không chỉ dựa vào CPU hoặc HTTP 200
+### 5.2. Do Not Rely Only on CPU or HTTP 200
 
-Một canary có thể trả HTTP 200 nhưng tạo duplicate payment, sai giá, mất event hoặc tăng business rejection. Guardrail cần phản ánh user journey và domain invariants, không chỉ health endpoint.
+A canary can return HTTP 200 while still creating duplicate payments, wrong prices, dropped events, or increased business rejections. Guardrails must reflect user journeys and domain invariants, not just health endpoints.
 
-### 5.3. Progressive rollout
+### 5.3. Progressive Rollout
 
-Mở rộng theo các bước nhỏ, có thời gian quan sát giữa các bước. Nếu metric thiếu hoặc telemetry stale, không tự động promote. Tỷ lệ canary và thời gian quan sát phải phù hợp risk, volume và khả năng phát hiện lỗi.
+Expand in small steps with observation windows between stages. If metrics are missing or telemetry is stale, do not auto-promote. Canary percentages and observation windows must match risk, traffic volume, and defect detectability.
 
-## 6. Blue-green và traffic shifting
+## 6. Blue-Green and Traffic Shifting
 
-Blue-green giữ hai môi trường/nhóm version để chuyển traffic giữa chúng. Trước khi switch hoặc switch back, xác nhận:
+Blue-green maintains two environments/version groups to shift traffic between them. Before switching or switching back, confirm:
 
-- Green/blue đã nhận đúng artifact/config;
-- Database/schema tương thích với cả hai phiên bản;
-- Session/cache/queue state có thể được chia sẻ an toàn;
-- Background workers không xử lý cùng message gây duplicate;
-- Connection draining và in-flight requests được xử lý;
-- Target capacity đáp ứng traffic;
-- Health check và business validation đạt;
-- Routing/DNS/load balancer có rollback procedure.
+- Green/blue has received the exact intended artifact/configuration;
+- Database/schema is compatible with both versions;
+- Session/cache/queue state can be shared safely;
+- Background workers will not process the same message and cause duplicates;
+- Connection draining and in-flight requests are handled;
+- Target capacity can handle the traffic;
+- Health checks and business validations pass;
+- Routing/DNS/load balancers have a rollback procedure.
 
-Traffic switch không tự động đảo ngược side effect đã xảy ra trong thời gian phiên bản mới hoạt động. Cần kiểm tra data state và external transactions riêng.
+Traffic switching does not automatically reverse side effects created while the new version was active. Inspect data state and external transactions separately.
 
-## 7. Feature flags và kill switches
+## 7. Feature Flags and Kill Switches
 
-### 7.1. Feature flag giúp tắt chức năng có phạm vi
+### 7.1. Feature Flags Disable Scoped Functionality
 
-Feature flag có thể tắt một feature gây lỗi mà không cần rollback toàn bộ application. Thiết kế tốt cần owner và purpose; default state an toàn; scope theo service/region/tenant/cohort; permission và audit; expiry/review date; metrics để đánh giá hiệu quả; behavior khi flag service unavailable; cách gỡ flag sau permanent fix.
+A feature flag can turn off a faulty feature without rolling back the entire application. Good design requires an owner and purpose; a safe default state; scoping by service/region/tenant/cohort; permissions and audit; an expiry/review date; metrics to evaluate effectiveness; defined behavior when the flag service is unavailable; and a plan to remove the flag after a permanent fix.
 
-### 7.2. Kill switch phải an toàn
+### 7.2. Kill Switches Must Be Safe
 
-Kill switch cần xác định chức năng bị tắt, hành vi thay thế, tác động tới dữ liệu, người dùng và downstream. Một kill switch không rõ side effect có thể biến incident latency thành incident data integrity.
+A kill switch must define the disabled functionality, replacement behavior, and impact on data, users, and downstream systems. A kill switch with unclear side effects can turn a latency incident into a data-integrity incident.
 
-### 7.3. Flag debt
+### 7.3. Flag Debt
 
-Temporary flag cần được theo dõi như mitigation: owner, ticket, expiry và removal plan. Không để flag tồn tại vô thời hạn hoặc có nhiều flag chồng lấn mà không biết tổ hợp nào đang chạy.
+Temporary flags must be tracked like mitigations: owner, ticket, expiry, and removal plan. Do not leave flags around indefinitely or accumulate overlapping flags without knowing which combinations are active.
 
-## 8. Database migration và tương thích dữ liệu
+## 8. Database Migrations and Data Compatibility
 
-Đây là vùng khiến rollback application trở nên nguy hiểm nhất.
+This is the area where rolling back an application becomes most dangerous.
 
-### 8.1. Expand-and-contract
+### 8.1. Expand-and-Contract
 
-Một cách giảm rủi ro là chia migration thành các giai đoạn:
+One way to reduce risk is to split migrations into phases:
 
-1. **Expand:** thêm schema/field mới theo cách code cũ vẫn hoạt động;
-2. **Dual compatibility:** code mới đọc/ghi tương thích trong giai đoạn chuyển đổi;
-3. **Backfill:** chuyển dữ liệu có kiểm soát, có progress và reconciliation;
-4. **Switch:** chuyển read/write path sau khi validation đạt;
-5. **Contract:** chỉ xóa field/schema cũ khi không còn consumer cũ và rollback window đã qua.
+1. **Expand:** add new schema/fields in a way that old code continues to work;
+2. **Dual compatibility:** new code reads/writes compatibly during the transition;
+3. **Backfill:** migrate data in a controlled manner with progress tracking and reconciliation;
+4. **Switch:** shift read/write paths after validation passes;
+5. **Contract:** drop old fields/schema only after no old consumers remain and the rollback window has passed.
 
-Không gộp destructive schema change vào cùng một lần deploy với application change nếu cần giữ khả năng rollback.
+Do not bundle a destructive schema change into the same deployment as an application change if you need to preserve rollback capability.
 
-### 8.2. Backward và forward compatibility
+### 8.2. Backward and Forward Compatibility
 
-| Application | Schema | Câu hỏi |
+| Application | Schema | Question |
 |---|---|---|
-| Old app | Old schema | Baseline hoạt động? |
-| New app | Expanded schema | Đường nâng cấp hoạt động? |
-| Old app | Expanded schema | Rollback app có đọc được không? |
-| New app | Old schema | Deploy trước migration có an toàn không? |
-| Old app | Contracted schema | Có bị phá khi rollback muộn không? |
+| Old app | Old schema | Does the baseline work? |
+| New app | Expanded schema | Does the upgrade path work? |
+| Old app | Expanded schema | Can a rolled-back app still read/operate safely? |
+| New app | Old schema | Is deploying before migration safe? |
+| Old app | Contracted schema | Will a late rollback break? |
 
-Contract migration chỉ thực hiện khi tất cả consumer đã chuyển và policy cho phép. Nếu không thể giữ backward compatibility, rollback plan phải dùng restore/forward fix/compensation khác.
+Contract migrations should only run once all consumers have moved and policy allows. If backward compatibility cannot be preserved, the rollback plan must rely on restore, forward fix, or other compensation.
 
-### 8.3. Data rollback và compensation
+### 8.3. Data Rollback and Compensation
 
-Database transaction có thể rollback trước commit; nhưng workflow phân tán và external side effects thường không thể undo đơn giản. Dùng journal, snapshot, idempotency key, reconciliation và compensating transaction. Compensation là một hành động nghiệp vụ mới để sửa hậu quả, không phải xóa lịch sử như chưa từng xảy ra.
+Database transactions can roll back before commit, but distributed workflows and external side effects usually cannot be undone simply. Use journals, snapshots, idempotency keys, reconciliation, and compensating transactions. Compensation is a new business action to repair consequences, not erasing history as if nothing happened.
 
-## 9. Cô lập lỗi để ngăn lan truyền
+## 9. Isolating Faults to Prevent Propagation
 
-### 9.1. Isolation boundaries
+### 9.1. Isolation Boundaries
 
-Cô lập có thể áp dụng ở nhiều lớp: request/operation; thread/worker pool; queue/consumer group; service/dependency; tenant/customer; region/zone; network/security boundary; data partition.
+Isolation can be applied across multiple layers: request/operation; thread/worker pool; queue/consumer group; service/dependency; tenant/customer; region/zone; network/security boundary; and data partition.
 
-Chọn boundary nhỏ nhất đủ để ngăn lan truyền nhưng vẫn giữ chức năng không liên quan.
+Choose the smallest boundary sufficient to stop propagation while keeping unrelated functionality working.
 
 ### 9.2. Bulkheads
 
-Bulkhead chia pool/queue/resource theo dependency hoặc workload class. Nếu một dependency tiêu thụ hết connection/worker, các dependency khác vẫn còn capacity. Cần đặt giới hạn và monitor riêng cho từng pool; chia pool không có tác dụng nếu mọi pool vẫn dùng chung một bottleneck.
+Bulkheads partition pools/queues/resources by dependency or workload class. If one dependency exhausts connections/workers, other dependencies still retain capacity. Set separate limits and monitoring per pool; splitting pools does not help if all pools still share the same downstream bottleneck.
 
-### 9.3. Circuit breakers
+### 9.3. Circuit Breakers
 
-Circuit breaker ngừng gọi dependency khi failure/latency vượt điều kiện, sau đó thử lại có kiểm soát ở trạng thái half-open.
+A circuit breaker stops calling a dependency when failures/latency cross a threshold, then probes recovery in a controlled manner in the half-open state.
 
 ```mermaid
 stateDiagram-v2
@@ -200,161 +200,161 @@ stateDiagram-v2
     HalfOpen --> Open: Probe fails
 ```
 
-Cần tránh retry storm khi breaker mở. Đặt timeout, concurrency limit, cooldown, probe volume và fallback behavior theo dependency. Circuit breaker không thay thế retry policy hoặc idempotency.
+Avoid retry storms when the breaker opens. Configure timeout, concurrency limit, cooldown, probe volume, and fallback behavior per dependency. A circuit breaker does not replace retry policy or idempotency.
 
-### 9.4. Timeout và cancellation
+### 9.4. Timeouts and Cancellation
 
-Mỗi downstream call cần timeout phù hợp với request budget. Truyền cancellation để công việc không còn giá trị không tiếp tục chiếm resource. Timeout quá dài giữ worker/connection; timeout quá ngắn tạo false failure và retry. Chọn dựa trên latency distribution, SLO và dependency contract.
+Every downstream call needs a timeout aligned with the request budget. Propagate cancellation so work that is no longer valuable stops consuming resources. Timeouts that are too long hold onto workers/connections; timeouts that are too short cause false failures and retries. Choose based on latency distribution, SLOs, and dependency contracts.
 
-## 10. Tenant, region và dependency isolation
+## 10. Tenant, Region, and Dependency Isolation
 
-### 10.1. Tenant quarantine
+### 10.1. Tenant Quarantine
 
-Nếu một tenant hoặc workload gây quá tải, có thể giới hạn riêng tenant đó thay vì ảnh hưởng toàn bộ service. Cần bảo đảm isolation không vi phạm fairness, contract hoặc security boundary; ghi lý do, scope, owner, duration và cách phục hồi.
+If one tenant or workload causes overload, that tenant can be throttled or isolated rather than degrading the entire service. Ensure isolation does not violate fairness, contracts, or security boundaries; record reason, scope, owner, duration, and recovery criteria.
 
-### 10.2. Regional isolation
+### 10.2. Regional Isolation
 
-Khi một region có lỗi, có thể drain traffic hoặc cô lập region. Trước failover cần đánh giá data replication lag, write ownership, split-brain, capacity vùng nhận, routing convergence và external dependency. Không chuyển write traffic đồng thời sang hai region nếu consistency model không cho phép.
+When one region fails, traffic can be drained or the region isolated. Before failover, evaluate data replication lag, write ownership, split-brain risk, target region capacity, routing convergence, and external dependencies. Do not route write traffic to two regions simultaneously if the consistency model does not allow it.
 
-### 10.3. Dependency isolation
+### 10.3. Dependency Isolation
 
-Khi provider hoặc downstream chậm/lỗi, giảm concurrency và retry; mở circuit breaker; queue/buffer nếu semantics cho phép; chuyển sang fallback đã được kiểm chứng; tắt feature không thiết yếu; cô lập worker pool; giữ request critical và từ chối request ít ưu tiên.
+When a provider or downstream is slow or failing: reduce concurrency and retries; open circuit breakers; queue/buffer if semantics allow; switch to a tested fallback; disable non-essential features; isolate worker pools; preserve critical requests and shed lower-priority requests.
 
-Không queue vô hạn; backlog cần age limit, capacity, expiry và replay policy.
+Never queue unboundedly; backlogs require age limits, capacity bounds, expiry, and replay policies.
 
-## 11. Graceful degradation: giữ phần giá trị cốt lõi
+## 11. Graceful Degradation: Preserving Core Value
 
-### 11.1. Phân hạng chức năng
+### 11.1. Function Tiering
 
-Phân loại chức năng theo giá trị và yêu cầu an toàn:
+Classify functions by business value and safety requirements:
 
-| Nhóm | Ví dụ | Hành vi khi degraded |
+| Tier | Example | Behavior When Degraded |
 |---|---|---|
-| **Critical core** | Đăng nhập, xác nhận đơn, ghi payment an toàn | Giữ nếu có thể bảo đảm correctness |
-| **Important** | Xem trạng thái đơn, tìm kiếm chính | Có thể giới hạn hoặc dùng dữ liệu stale có nhãn |
-| **Optional** | Recommendations, personalization | Có thể tắt tạm |
-| **Background** | Analytics, enrichment, non-urgent notifications | Có thể delay/queue/drop theo policy |
-| **Unsafe under uncertainty** | Payment retry khi outcome chưa rõ | Dừng tự động retry, chuyển reconciliation |
+| **Critical core** | Login, order confirmation, safe payment recording | Preserve if correctness can be guaranteed |
+| **Important** | Viewing order status, primary search | Can be throttled or use labeled stale data |
+| **Optional** | Recommendations, personalization | Can be temporarily disabled |
+| **Background** | Analytics, enrichment, non-urgent notifications | Can be delayed/queued/dropped per policy |
+| **Unsafe under uncertainty** | Payment retry when outcome is unclear | Stop automatic retries, route to reconciliation |
 
-Không dùng một bảng ưu tiên chung cho mọi sản phẩm. Business, security và data owners phải xác định chức năng nào có thể degrade và điều kiện nào không được phép.
+Do not use one generic priority table for every product. Business, security, and data owners must define which functions may degrade and which conditions are prohibited.
 
-### 11.2. Fallback behavior
+### 11.2. Fallback Behavior
 
-Các kiểu fallback: read-only mode; cached/stale response có timestamp và giới hạn; feature disabled; queue for later processing; static/default response; alternate provider/region; manual workflow có kiểm soát; explicit fail-fast với thông báo an toàn.
+Fallback patterns include: read-only mode; cached/stale responses with timestamps and bounds; feature disabled; queued for later processing; static/default responses; alternate provider/region; controlled manual workflows; and explicit fail-fast with safe user messaging.
 
-Fallback phải nói rõ freshness, completeness và side effects. Không trả dữ liệu stale như thể là dữ liệu mới nhất.
+Fallbacks must clarify freshness, completeness, and side effects. Never return stale data as if it were the latest authoritative state.
 
-### 11.3. Data integrity trước availability
+### 11.3. Data Integrity Before Availability
 
-Nếu không thể xác định payment/order state, từ chối ghi hoặc yêu cầu reconciliation có thể an toàn hơn việc tiếp tục xử lý và tạo duplicate. Đặt invariant nghiệp vụ làm guardrail cho degradation.
+If payment/order state cannot be determined, rejecting writes or requiring reconciliation may be safer than continuing to process and creating duplicates. Make business invariants the guardrails for degradation.
 
-## 12. Load shedding và admission control
+## 12. Load Shedding and Admission Control
 
-### 12.1. Chủ động từ chối tải ít ưu tiên
+### 12.1. Proactively Rejecting Low-Priority Load
 
-Khi hệ thống gần quá tải, admission control có thể từ chối sớm một số workload để bảo vệ critical path. Cần xác định priority class; tenant/service quotas; queue depth/age; concurrency budget; retry-after/backoff behavior; fairness và starvation prevention; metrics và owner.
+When the system approaches overload, admission control can reject certain workloads early to protect the critical path. Define priority classes; tenant/service quotas; queue depth/age limits; concurrency budgets; retry-after/backoff behavior; fairness and starvation prevention; and metrics and owners.
 
-### 12.2. Shed ở đúng lớp
+### 12.2. Shed at the Right Layer
 
-Có thể shed requests trước khi tiêu thụ database connection, dừng noncritical background job hoặc giảm batch size. Shed quá muộn vẫn tiêu tốn tài nguyên; shed quá rộng có thể làm mất chức năng thiết yếu.
+Requests can be shed before consuming database connections, noncritical background jobs can be paused, or batch sizes reduced. Shedding too late still wastes resources; shedding too broadly drops essential functionality.
 
-### 12.3. Không khuếch đại tải
+### 12.3. Do Not Amplify Load
 
-Client retry khi bị 429/503 có thể tạo thêm tải. Trả retry guidance phù hợp, dùng exponential backoff/jitter và idempotency key cho thao tác ghi. Tránh retry đồng bộ toàn hệ thống sau khi dependency phục hồi.
+Client retries on 429/503 responses can create additional load. Return appropriate retry guidance, use exponential backoff/jitter, and require idempotency keys for writes. Avoid synchronized system-wide retries when a dependency recovers.
 
-## 13. Dependency failure modes và degradation matrix
+## 13. Dependency Failure Modes and Degradation Matrix
 
-Mỗi dependency quan trọng nên có ma trận:
+Each critical dependency should have a matrix:
 
-| Failure mode | Tác động | Degradation/fallback | Không được làm |
+| Failure Mode | Impact | Degradation/Fallback | Prohibited Actions |
 |---|---|---|---|
-| Timeout | Worker/connection bị giữ | Deadline, cancellation, breaker | Retry vô hạn |
-| 5xx | Request thất bại | Bounded retry nếu idempotent | Retry side effect không kiểm soát |
-| 429/rate limit | Quá quota | Backoff, reduce concurrency | Tăng concurrency |
-| Stale data | Kết quả cũ | Hiển thị freshness hoặc read-only | Ghi stale state như current |
-| Unavailable | Dependency mất | Feature fallback/queue/manual | Giả vờ thành công |
-| Partial response | Kết quả không đầy đủ | Validate completeness | Commit dữ liệu nửa vời |
-| Data inconsistency | Sai lệch trạng thái | Stop writes/reconcile | Tự overwrite bản gốc |
-| Security signal | Exposure/unauthorized access | Restrict/isolate, preserve evidence | Bypass control để giữ availability |
+| Timeout | Workers/connections held | Deadline, cancellation, breaker | Infinite retries |
+| 5xx | Request failure | Bounded retry if idempotent | Uncontrolled retries with side effects |
+| 429/rate limit | Over quota | Backoff, reduce concurrency | Increasing concurrency |
+| Stale data | Outdated results | Display freshness or read-only | Writing stale state as current |
+| Unavailable | Dependency lost | Feature fallback/queue/manual | Pretending success |
+| Partial response | Incomplete results | Validate completeness | Committing half-baked data |
+| Data inconsistency | State divergence | Stop writes/reconcile | Blindly overwriting authoritative records |
+| Security signal | Exposure/unauthorized access | Restrict/isolate, preserve evidence | Bypassing controls to keep availability |
 
-### 13.1. Fallback phải được kiểm thử như đường chính
+### 13.1. Fallbacks Must Be Tested Like Primary Paths
 
-Fallback không có test thường hỏng đúng lúc cần nhất: cache hết hạn, queue đầy, alternate provider khác schema, read-only mode vẫn cho write qua một endpoint khác. Test cả chuyển vào và chuyển ra khỏi degraded mode.
+Untested fallbacks often fail when needed most: expired caches, full queues, alternate providers with different schemas, or read-only modes that still allow writes through another endpoint. Test both entering and exiting degraded mode.
 
-## 14. Decision matrix: chọn rollback, isolation hay degradation
+## 14. Decision Matrix: Choosing Rollback, Isolation, or Degradation
 
-| Điều kiện | Hướng ưu tiên để đánh giá |
+| Condition | Direction to Evaluate First |
 |---|---|
-| Change mới có lỗi, rollback tương thích và reversible | Rollback/canary rollback |
-| Chỉ một feature gây lỗi, state còn an toàn | Tắt feature flag có scope |
-| Một dependency gây timeout lan rộng | Circuit breaker/bulkhead/isolation |
-| Quá tải, có workload ưu tiên thấp | Admission control/load shedding |
-| Dependency unavailable nhưng dữ liệu có thể queue an toàn | Bounded queue/deferred processing |
-| Outcome giao dịch không rõ | Stop retry/write, reconciliation |
-| Region lỗi và failover có consistency/capacity | Controlled traffic shift/failover |
-| Schema/data change không reversible | Forward fix/compensation/restore plan |
-| Security/data exposure | Restrict/isolate theo security response policy |
+| Recent change is faulty, rollback is compatible and reversible | Rollback / canary rollback |
+| Only one feature is faulty, state remains safe | Scoped feature flag disable |
+| One dependency causes spreading timeouts | Circuit breaker / bulkhead / isolation |
+| Overload with lower-priority workloads present | Admission control / load shedding |
+| Dependency unavailable but data can be safely queued | Bounded queue / deferred processing |
+| Transaction outcome unknown | Stop retries/writes, reconcile |
+| Region failing and failover has consistency/capacity | Controlled traffic shift / failover |
+| Irreversible schema/data change | Forward fix / compensation / restore plan |
+| Security/data exposure | Restrict/isolate per security response policy |
 
-Decision matrix chỉ giúp chọn hướng đánh giá; IC/technical owner vẫn cần xem evidence, risk, authority và side effects trước khi thực hiện.
+The decision matrix only guides which option to evaluate first; the IC and technical owner still review evidence, risk, authority, and side effects before acting.
 
-## 15. Guardrails cho thao tác khẩn cấp
+## 15. Guardrails for Emergency Operations
 
-Mọi rollback/isolation/degradation production nên có incident/change reference; actor và approver theo policy; target/scope chính xác; preconditions và health checks; expected outcome; stop conditions; monitoring và validation; rollback/compensation path; audit event; communication/handoff owner.
+Every production rollback, isolation, or degradation should have an incident/change reference; actor and approver per policy; exact target/scope; preconditions and health checks; expected outcome; stop conditions; monitoring and validation; rollback/compensation path; audit events; and a communication/handoff owner.
 
-### 15.1. Dual control cho thao tác rủi ro cao
+### 15.1. Dual Control for High-Risk Actions
 
-Các hành động như chuyển write traffic giữa region, restore database, sửa ledger, xóa queue, disable security control hoặc thay đổi tenant access có thể cần hai người xác nhận hoặc approver chuyên trách. Tuân thủ change/security policy hiện hành.
+Actions such as shifting write traffic between regions, restoring databases, repairing ledgers, purging queues, disabling security controls, or altering tenant access may require two-person confirmation or a specialized approver. Follow active change and security policies.
 
-### 15.2. Kill switch không phải quyền bỏ qua governance
+### 15.2. Kill Switches Are Not Exemptions from Governance
 
-Kill switch cần role, audit, scope, rate limit và expiry. Nếu cần thao tác khẩn cấp theo break-glass, ghi lý do và review sau hành động.
+Kill switches require roles, audit trails, scope, rate limits, and expiry. If an emergency break-glass action is needed, record the rationale and conduct a post-action review.
 
-## 16. Runbook rollback an toàn
+## 16. Safe Rollback Runbook
 
-Một runbook có thể theo trình tự:
+A runbook may follow this sequence:
 
-1. Xác nhận incident, service, environment, region và change/version liên quan.
-2. Xác minh symptom và bằng chứng change có liên quan.
-3. Kiểm tra schema/data compatibility và external side effects.
-4. Xác nhận target version/config còn sẵn và healthy.
-5. Xác định traffic/worker/session đang chạy state nào.
-6. Nhận approval và thông báo responder/owner liên quan.
-7. Thực hiện rollback theo từng bước nhỏ.
-8. Kiểm tra health, critical journeys, data integrity và dependency.
-9. Theo dõi stability window theo policy.
-10. Nếu kết quả xấu, dừng, rollback thao tác rollback hoặc chuyển sang fallback đã duyệt.
-11. Ghi timeline, actor, artifact, result và residual risks.
+1. Confirm the incident, service, environment, region, and related change/version.
+2. Verify symptoms and evidence linking them to the change.
+3. Check schema/data compatibility and external side effects.
+4. Confirm the target version/configuration is available and healthy.
+5. Identify what state in-flight traffic, workers, and sessions are currently using.
+6. Obtain approval and notify relevant responders/owners.
+7. Execute the rollback in small steps.
+8. Verify health, critical journeys, data integrity, and dependencies.
+9. Observe through the policy-defined stability window.
+10. If results worsen, stop, roll back the rollback operation, or switch to an approved fallback.
+11. Record timeline, actor, artifact, result, and residual risks.
 
-Không chạy lệnh destructive từ runbook nếu environment, target hoặc precondition chưa xác minh.
+Never run destructive commands from a runbook if the environment, target, or preconditions are unverified.
 
-## 17. Runbook cô lập và degradation
+## 17. Isolation and Degradation Runbook
 
-### 17.1. Isolation checklist
+### 17.1. Isolation Checklist
 
-- Xác định failure domain và blast radius;
-- Chọn boundary nhỏ nhất phù hợp;
-- Kiểm tra dependency/traffic đang phụ thuộc;
-- Xác định request/job nào được giữ hoặc từ chối;
-- Đặt timeout, concurrency, queue và expiry;
-- Đảm bảo critical path không dùng chung bottleneck;
-- Kiểm tra fallback và data semantics;
-- Ghi owner, approval, rollback và alert;
-- Theo dõi side effects và điều kiện mở lại.
+- Identify the failure domain and blast radius;
+- Choose the smallest appropriate boundary;
+- Check dependent services/traffic;
+- Define which requests/jobs are preserved or rejected;
+- Set timeout, concurrency, queue, and expiry parameters;
+- Ensure the critical path does not share a bottleneck;
+- Verify fallback and data semantics;
+- Record owner, approval, rollback, and alerts;
+- Monitor side effects and conditions to reopen.
 
-### 17.2. Degraded mode checklist
+### 17.2. Degraded Mode Checklist
 
-- Chức năng nào tắt/giới hạn?
-- Chức năng nào vẫn hoạt động và được kiểm tra?
-- Dữ liệu có stale/incomplete không?
-- Có write path nào phải khóa?
-- Người dùng/support được hướng dẫn thế nào?
-- Queue/backlog sẽ được xử lý ra sao?
-- Ai quyết định khôi phục full mode?
-- Tiêu chí exit và monitoring window là gì?
+- Which features are disabled or throttled?
+- Which features remain active and verified?
+- Is data stale or incomplete?
+- Must any write paths be locked?
+- How are users and support guided?
+- How will queues/backlogs be drained?
+- Who decides to restore full mode?
+- What are the exit criteria and monitoring window?
 
-## 18. Ví dụ cấu hình degradation policy
+## 18. Example Degradation Policy Configuration
 
-YAML minh họa:
+Illustrative YAML:
 
 ```yaml
 service: checkout-api
@@ -393,11 +393,11 @@ guardrails:
   require_expiry_or_review: true
 ```
 
-Cấu hình thực cần schema validation, safe defaults, owner, versioning, environment scope, approval và test. Giá trị policy-defined trong ví dụ phải được thay bằng ngưỡng đã phê duyệt trước khi áp dụng.
+Real configurations require schema validation, safe defaults, owners, versioning, environment scoping, approvals, and testing. Placeholders such as `policy-defined` in the example must be replaced with approved thresholds before use.
 
-## 19. Ví dụ rollback decision record
+## 19. Example Rollback Decision Record
 
-YAML minh họa:
+Illustrative YAML:
 
 ```yaml
 incident_id: INC-EXAMPLE-042
@@ -430,152 +430,152 @@ decision:
     - "New schema fields remain unused until contract migration"
 ```
 
-Đây là record giả lập. Approval, decision authority và validation criteria phải theo policy thật. Nếu một precondition không đạt, không thực hiện thao tác chỉ vì record mẫu có action rollback.
+This is a mock record. Approvals, decision authority, and validation criteria must follow real policy. If a precondition fails, do not execute the operation merely because the sample record specifies rollback.
 
-## 20. Kiểm thử rollback, isolation và degraded mode
+## 20. Testing Rollback, Isolation, and Degraded Mode
 
-### 20.1. Test levels
+### 20.1. Test Levels
 
-- **Unit/contract:** feature flag, fallback response, retry/idempotency, state compatibility;
-- **Integration:** old/new app với schema version khác nhau, queue replay, provider timeout;
-- **Pre-production:** canary rollback, traffic shift, circuit breaker, read-only mode;
-- **Game day:** dependency outage, region isolation, load shedding, manual fallback;
-- **Production verification:** controlled scope, approved window, rollback owner và stop criteria.
+- **Unit/contract:** feature flags, fallback responses, retry/idempotency, state compatibility;
+- **Integration:** old/new app against different schema versions, queue replay, provider timeouts;
+- **Pre-production:** canary rollback, traffic shifting, circuit breakers, read-only mode;
+- **Game day:** dependency outages, region isolation, load shedding, manual fallbacks;
+- **Production verification:** controlled scope, approved window, rollback owner, and stop criteria.
 
-### 20.2. Failure injection
+### 20.2. Failure Injection
 
-Thử các trường hợp: deployment lỗi; migration hoàn tất nhưng app rollback; feature flag service unavailable; provider timeout/429; queue full; stale cache; circuit breaker half-open; alternate region thiếu capacity; duplicate message; uncertain payment; rollback artifact unavailable.
+Test scenarios such as: failed deployment; migration complete but app rolled back; feature flag service unavailable; provider timeout/429; full queue; stale cache; circuit breaker half-open; alternate region lacking capacity; duplicate messages; uncertain payments; and unavailable rollback artifacts.
 
-Mục tiêu là kiểm tra cả failure path và recovery path, không chỉ xác nhận thao tác kỹ thuật chạy được.
+The goal is to verify both failure paths and recovery paths, not merely confirm that technical commands execute.
 
-### 20.3. Kiểm thử quyền và con người
+### 20.3. Testing Permissions and People
 
-Xác minh on-call biết khi nào dùng runbook, ai phê duyệt, ai có quyền, ai xác nhận data integrity và ai quyết định exit degraded mode. Quy trình không được phụ thuộc vào một cá nhân duy nhất.
+Verify that on-call engineers know when to use the runbook, who approves, who holds permissions, who validates data integrity, and who decides to exit degraded mode. Procedures must not depend on a single individual.
 
-## 21. Metrics đo rollback và resilience readiness
+## 21. Metrics for Measuring Rollback and Resilience Readiness
 
-| Metric | Ý nghĩa | Cảnh báo diễn giải |
+| Metric | Meaning | Interpretation Caveat |
 |---|---|---|
-| **Rollback readiness coverage** | Tỷ lệ change có plan/owner/artifact/validation | Không chỉ đếm link rollback |
-| **Rollback execution time** | Từ quyết định tới hoàn tất thao tác | Tách validation/stability window |
-| **Rollback success rate** | Tỷ lệ rollback đạt tiêu chí đã định | Không che các lần phải forward fix |
-| **Time to isolate** | Từ phát hiện tới giới hạn failure domain | Theo dependency/tenant/region |
-| **Blast-radius reduction** | Mức tác động giảm sau isolation | Cần cùng định nghĩa scope |
-| **Degraded-mode availability** | Mức duy trì critical journeys trong degraded mode | Kiểm tra correctness cùng availability |
-| **Data integrity after mitigation** | Sai lệch/mất/trùng dữ liệu sau control | Không dùng uptime thay thế |
-| **Circuit breaker effectiveness** | Tỷ lệ ngăn cascading failure và probe recovery | Tránh breaker flapping |
-| **Temporary control age** | Thời gian control còn tồn tại | Theo dõi owner/expiry |
-| **Recovery validation coverage** | Tỷ lệ thao tác có functional/data validation | Phân biệt command success và outcome |
-| **Game-day findings closure** | Tỷ lệ gap được khắc phục và verify | Đo risk reduction thực |
+| **Rollback readiness coverage** | Share of changes with plan/owner/artifact/validation | Do not just count rollback links |
+| **Rollback execution time** | From decision to operation completion | Separate validation/stability windows |
+| **Rollback success rate** | Share of rollbacks meeting defined criteria | Do not hide cases requiring forward fixes |
+| **Time to isolate** | From detection to failure-domain containment | Segment by dependency/tenant/region |
+| **Blast-radius reduction** | Impact reduction after isolation | Requires consistent scope definition |
+| **Degraded-mode availability** | Preservation of critical journeys during degraded mode | Check correctness alongside availability |
+| **Data integrity after mitigation** | Data divergence/loss/duplication after controls | Do not substitute uptime |
+| **Circuit breaker effectiveness** | Rate of preventing cascading failures and probe recovery | Watch for breaker flapping |
+| **Temporary control age** | How long temporary controls remain active | Track owners and expiry |
+| **Recovery validation coverage** | Share of operations with functional/data validation | Distinguish command success from outcome |
+| **Game-day findings closure** | Share of gaps remediated and verified | Measure actual risk reduction |
 
-Không đặt mục tiêu rollback rate cao; mục tiêu là change an toàn, phát hiện sớm và có phương án phục hồi đã được kiểm chứng.
+Do not set a goal of a high rollback rate; the goal is safe changes, early detection, and verified recovery options.
 
-## 22. Tám tình huống luyện tập
+## 22. Eight Practice Scenarios
 
-### Tình huống A — Binary rollback nhưng schema đã đổi
+### Scenario A — Binary Rollback After Schema Change
 
-**Quan sát:** App mới chạy migration thêm field và đổi write path; phiên bản cũ không đọc được một phần record mới.
+**Observation:** The new app ran a migration adding fields and changing write paths; the old version cannot read some new records.
 
-**Xử lý:** Dừng rollback app cho tới khi xác minh compatibility. Cân nhắc forward fix, compatibility adapter hoặc restore/compensation theo data recovery policy.
+**Action:** Halt app rollback until compatibility is verified. Consider a forward fix, compatibility adapter, or restore/compensation per data recovery policy.
 
-### Tình huống B — Một dependency làm cạn worker pool
+### Scenario B — One Dependency Exhausts the Worker Pool
 
-**Quan sát:** Provider timeout giữ worker, kéo theo request tới dependency khác cũng fail.
+**Observation:** Provider timeouts hold workers, causing requests to other dependencies to fail too.
 
-**Xử lý:** Cô lập pool, đặt timeout/circuit breaker/concurrency limit, giữ critical workloads và theo dõi side effects.
+**Action:** Isolate pools, set timeouts/circuit breakers/concurrency limits, preserve critical workloads, and monitor side effects.
 
-### Tình huống C — Recommendations lỗi nhưng checkout khỏe
+### Scenario C — Recommendations Fail While Checkout Is Healthy
 
-**Quan sát:** Recommendation service timeout làm trang checkout chậm.
+**Observation:** Recommendation service timeouts slow down the checkout page.
 
-**Xử lý:** Tắt optional feature bằng flag, giữ core journey, theo dõi latency và xác minh flag scope.
+**Action:** Disable the optional feature via a scoped flag, preserve the core journey, monitor latency, and verify flag scope.
 
-### Tình huống D — Queue analytics đầy
+### Scenario D — Analytics Queue Is Full
 
-**Quan sát:** Analytics backlog tăng và chiếm storage/consumer capacity.
+**Observation:** Analytics backlog grows and consumes storage/consumer capacity.
 
-**Xử lý:** Áp bounded queue/load shedding theo retention/business policy; bảo vệ queue phục vụ order/payment và ghi nhận dropped/deferred events.
+**Action:** Apply bounded queues/load shedding per retention and business policy; protect order/payment queues and record dropped/deferred events.
 
-### Tình huống E — Payment outcome không rõ
+### Scenario E — Unknown Payment Outcome
 
-**Quan sát:** Provider timeout sau khi gửi capture request; client retry có thể tạo duplicate.
+**Observation:** Provider times out after a capture request is sent; client retries may create duplicates.
 
-**Xử lý:** Ngừng retry mù, dùng idempotency/reconciliation, giữ giao dịch uncertain và hướng dẫn support theo quy trình đã duyệt.
+**Action:** Stop blind retries, use idempotency/reconciliation, keep the transaction in an uncertain state, and guide support per approved procedures.
 
-### Tình huống F — Failover region có replication lag
+### Scenario F — Failover Region Has Replication Lag
 
-**Quan sát:** Region dự phòng khỏe nhưng dữ liệu chưa đồng bộ đủ.
+**Observation:** The standby region is healthy, but data is not sufficiently synchronized.
 
-**Xử lý:** Đánh giá RPO/consistency và write ownership; không chuyển write traffic nếu có split-brain hoặc mất dữ liệu vượt policy. Cân nhắc read-only/degraded mode.
+**Action:** Evaluate RPO/consistency and write ownership; do not shift write traffic if split-brain or data loss would exceed policy. Consider read-only/degraded mode.
 
-### Tình huống G — Circuit breaker mở nhưng không phục hồi
+### Scenario G — Circuit Breaker Opens and Fails to Recover
 
-**Quan sát:** Breaker liên tục half-open rồi open, dependency chưa ổn định.
+**Observation:** The breaker repeatedly cycles half-open then open; the dependency remains unstable.
 
-**Xử lý:** Kiểm tra probe load, cooldown, dependency health và retry behavior; không ép đóng breaker để làm xanh dashboard.
+**Action:** Check probe load, cooldown, dependency health, and retry behavior; never force the breaker closed just to turn a dashboard green.
 
-### Tình huống H — Temporary feature flag không ai sở hữu
+### Scenario H — Unowned Temporary Feature Flag
 
-**Quan sát:** Feature bị tắt sau incident trước, không có expiry hoặc removal task.
+**Observation:** A feature was turned off after a prior incident with no expiry or removal task.
 
-**Xử lý:** Gán owner, purpose, risk, review date và permanent fix; xác minh behavior trước khi bật lại.
+**Action:** Assign an owner, purpose, risk, review date, and permanent fix; verify behavior before re-enabling.
 
-## 23. Diễn tập và postmortem
+## 23. Drills and Postmortems
 
-### 23.1. Sáu bài tabletop
+### 23.1. Six Tabletop Exercises
 
-**Bài tập A — Rollback không tương thích schema.** Nhóm quyết định rollback, forward fix hay compensation dựa trên data state.
+**Exercise A — Schema-incompatible rollback.** The team decides among rollback, forward fix, or compensation based on data state.
 
-**Bài tập B — Dependency timeout lan truyền.** Nhóm xác định bulkhead/circuit breaker và cách giữ critical path.
+**Exercise B — Cascading dependency timeouts.** The team defines bulkheads/circuit breakers and how to protect the critical path.
 
-**Bài tập C — Degraded mode cho business journey.** Nhóm phân loại critical/optional functions và viết user/support guidance.
+**Exercise C — Business journey degraded mode.** The team classifies critical/optional functions and writes user/support guidance.
 
-**Bài tập D — Load shedding.** Nhóm chọn workload được giữ, giới hạn queue và đo starvation/fairness.
+**Exercise D — Load shedding.** The team selects workloads to preserve, bounds queues, and measures starvation/fairness.
 
-**Bài tập E — Region failover.** Nhóm kiểm tra replication lag, write ownership, capacity và split-brain guardrails.
+**Exercise E — Region failover.** The team checks replication lag, write ownership, capacity, and split-brain guardrails.
 
-**Bài tập F — Mitigation hết hạn.** Nhóm review temporary controls, permanent fix, rollback preconditions và risk acceptance.
+**Exercise F — Expiring mitigations.** The team reviews temporary controls, permanent fixes, rollback preconditions, and risk acceptance.
 
-### 23.2. Câu hỏi postmortem
+### 23.2. Postmortem Questions
 
-- Rollback plan có được chuẩn bị và thử trước change?
-- Schema/data compatibility có được kiểm tra với old/new versions?
-- Có thể tắt feature riêng mà không rollback toàn service?
-- Isolation boundary có giới hạn đúng blast radius?
-- Circuit breaker/timeout/retry có tránh cascading failure?
-- Degraded mode giữ đúng critical journeys và data invariants?
-- Queue/load shedding có bounded capacity và replay policy?
-- Failover có kiểm tra consistency, capacity và split-brain?
-- Mỗi temporary control có owner, expiry, guardrails và removal plan?
-- Runbook có stop conditions, validation và escalation?
-- Có game day cho failure/recovery path?
-- Metrics có đo data integrity và risk reduction bên cạnh availability?
+- Was a rollback plan prepared and tested before the change?
+- Was schema/data compatibility tested across old and new versions?
+- Could the feature be disabled independently without rolling back the whole service?
+- Did isolation boundaries contain the intended blast radius?
+- Did circuit breakers/timeouts/retries prevent cascading failures?
+- Did degraded mode preserve critical journeys and data invariants?
+- Did queues/load shedding have bounded capacity and a replay policy?
+- Did failover check consistency, capacity, and split-brain?
+- Did every temporary control have an owner, expiry, guardrails, and removal plan?
+- Did runbooks include stop conditions, validation, and escalation?
+- Was there a game day for both failure and recovery paths?
+- Did metrics measure data integrity and risk reduction alongside availability?
 
-Hành động cải tiến cần owner, deadline và tiêu chí nghiệm thu: rollback matrix, compatibility tests, feature flag inventory, dependency isolation, degraded-mode contract, queue/load-shedding policy, runbook automation và game day. Tập trung vào thiết kế hệ thống và điều kiện vận hành, không quy lỗi cho cá nhân.
+Improvement actions require owners, deadlines, and acceptance criteria: rollback matrices, compatibility tests, feature flag inventories, dependency isolation, degraded-mode contracts, queue/load-shedding policies, runbook automation, and game days. Focus on system design and operating conditions, not blaming individuals.
 
-## 24. Checklist triển khai
+## 24. Implementation Checklist
 
-- [ ] Mỗi production change có rollback/forward-fix/compensation strategy.
-- [ ] Artifact/config cũ còn khả dụng và được xác minh.
-- [ ] Rollback criteria, approver, owner, preconditions và stop conditions rõ.
-- [ ] Schema migration hỗ trợ compatibility hoặc có recovery strategy riêng.
-- [ ] External side effects có idempotency/reconciliation/compensation.
-- [ ] Canary/progressive rollout có guardrail metrics và auto-pause phù hợp.
-- [ ] Blue-green/traffic shift có capacity, connection drain và state validation.
-- [ ] Feature flags có owner, scope, audit, expiry và removal plan.
-- [ ] Isolation boundaries được thiết kế theo dependency/tenant/region/workload.
-- [ ] Bulkhead có resource budget và monitoring riêng.
-- [ ] Circuit breaker có timeout, cooldown, half-open probe và bounded retry.
-- [ ] Graceful degradation định nghĩa critical/important/optional functions.
-- [ ] Fallback ghi rõ freshness, completeness và data semantics.
-- [ ] Admission control/load shedding có priority, fairness và queue limits.
-- [ ] Data integrity được kiểm tra trước và sau mitigation.
-- [ ] High-risk actions có approval/dual control theo policy.
-- [ ] Runbook có prechecks, thao tác, validation, rollback và escalation.
-- [ ] Receiving/on-call team có access và biết degraded-mode behavior.
-- [ ] Temporary controls có owner, expiry/review và removal trigger.
-- [ ] Có contract/integration tests, failure injection và game days.
-- [ ] Metrics đo rollback readiness, isolation, degradation và data correctness.
-- [ ] Findings từ diễn tập/postmortem có owner và được verify.
+- [ ] Every production change has a rollback, forward-fix, or compensation strategy.
+- [ ] Previous artifacts/configs remain available and verified.
+- [ ] Rollback criteria, approvers, owners, preconditions, and stop conditions are clear.
+- [ ] Schema migrations support compatibility or have a dedicated recovery strategy.
+- [ ] External side effects have idempotency, reconciliation, or compensation.
+- [ ] Canary/progressive rollouts have guardrail metrics and appropriate auto-pause.
+- [ ] Blue-green/traffic shifts verify capacity, connection draining, and state validation.
+- [ ] Feature flags have owners, scopes, audits, expiries, and removal plans.
+- [ ] Isolation boundaries are designed by dependency, tenant, region, and workload.
+- [ ] Bulkheads have dedicated resource budgets and monitoring.
+- [ ] Circuit breakers have timeouts, cooldowns, half-open probes, and bounded retries.
+- [ ] Graceful degradation defines critical, important, and optional functions.
+- [ ] Fallbacks explicitly state freshness, completeness, and data semantics.
+- [ ] Admission control/load shedding defines priorities, fairness, and queue limits.
+- [ ] Data integrity is verified before and after mitigation.
+- [ ] High-risk actions have approvals/dual control per policy.
+- [ ] Runbooks include prechecks, steps, validation, rollback, and escalation.
+- [ ] Receiving/on-call teams have access and know degraded-mode behavior.
+- [ ] Temporary controls have owners, expiries/reviews, and removal triggers.
+- [ ] Contract/integration tests, failure injection, and game days are conducted.
+- [ ] Metrics measure rollback readiness, isolation, degradation, and data correctness.
+- [ ] Findings from drills and postmortems have owners and are verified.
 
-**Ghi nhớ:** Khả năng rollback, cô lập và suy giảm chức năng an toàn phải được thiết kế trước incident, có giới hạn và được diễn tập. Rollback chỉ phù hợp khi phiên bản/trạng thái cũ còn tương thích; isolation phải chặn lan truyền mà vẫn bảo vệ critical path; graceful degradation phải giữ data invariants và nói rõ phần chức năng bị giới hạn. Mọi control cần owner, approval, telemetry, stop conditions, validation và cách thoát khỏi trạng thái tạm thời.
+**Takeaway:** Rollback, isolation, and safe degradation capabilities must be designed before an incident, bounded, and rehearsed. Rollback is only appropriate when previous versions and states remain compatible; isolation must block propagation while protecting the critical path; graceful degradation must preserve data invariants and clearly communicate reduced functionality. Every control needs an owner, approval, telemetry, stop conditions, validation, and a clear exit path from temporary states.

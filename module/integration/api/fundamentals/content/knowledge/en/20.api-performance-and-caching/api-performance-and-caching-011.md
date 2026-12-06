@@ -1,64 +1,64 @@
-# Độ mới dữ liệu, thời gian sống và chiến lược vô hiệu hóa cache
+# Data Freshness, Time to Live, and Cache Invalidation Strategies
 
-## 1. Cache giúp API nhanh hơn, nhưng nhanh mà sai có thể đắt hơn chậm
+## 1. Caching Makes APIs Faster, Yet Fast and Wrong Can Cost More Than Slow
 
-Một ứng dụng thương mại điện tử dùng API để hiển thị giá bán, tồn kho và trạng thái đơn hàng. Để giảm độ trễ, hệ thống lưu phản hồi vào cache trong vài phút. Khi nhiều khách cùng xem một sản phẩm, API có thể trả dữ liệu trong bộ nhớ thay vì luôn truy vấn database hoặc dịch vụ đối tác.
+An e-commerce app uses APIs to display prices, inventory, and order status. To cut latency, responses are cached for several minutes. When many shoppers view the same item, the API serves from memory instead of hitting the database or partner services every time.
 
-Vấn đề bắt đầu khi người quản trị **đổi giá từ 120.000 VND thành 150.000 VND**, nhưng một client tiếp tục nhận giá cũ từ cache. Nếu giá chỉ phục vụ tham khảo trên một màn hình, đây có thể là độ trễ cập nhật tạm chấp nhận được theo hợp đồng. Nếu hệ thống dùng chính giá cũ để **chốt thanh toán**, nó có thể tạo giao dịch sai.
+Trouble starts when an admin **changes a price from 120,000 VND to 150,000 VND**, yet a client keeps receiving the old cached price. If that price is merely a screen preview, a bounded update lag may be acceptable per contract. If the system uses that stale cached price to **settle checkout payment**, it charges the wrong amount.
 
-Tương tự:
+Likewise:
 
-- Cache danh mục sản phẩm trong 60 giây có thể giúp giảm tải, nhưng sản phẩm vừa bị gỡ vẫn xuất hiện.
-- Cache tồn kho trong 30 giây giúp trang sản phẩm nhanh hơn, nhưng **không đủ để giữ hàng** khi số lượng biến động nhanh.
-- Cache trạng thái giao vận giúp dashboard phản hồi nhanh, nhưng `DELIVERED` có thể chưa được cập nhật sau webhook.
-- Cache quyền truy cập của người dùng có thể làm việc thu hồi quyền **có hiệu lực muộn**.
-- Một CDN phục vụ dữ liệu từ cache cũ dù origin đã cập nhật, vì **cơ chế vô hiệu hóa chỉ xóa cache của service nội bộ**.
+- Caching a product catalog for 60 seconds reduces load, yet removed products briefly linger.
+- Caching inventory for 30 seconds speeds up product pages, yet **cannot reserve stock** safely during fast bursts.
+- Caching shipping status speeds up dashboards, yet `DELIVERED` may lag behind webhook arrival.
+- Caching user permissions can cause revocations to **take effect late**.
+- A CDN keeps serving stale entries after origin updates because **invalidation only cleared internal service caches**.
 
-Trong chương **Hiệu năng, bộ nhớ đệm và sử dụng tài nguyên** của mô-đun `INTEGRATION_API_FUNDAMENTALS`, bài học này tập trung vào ba câu hỏi:
+In the **Performance, Caching, and Resource Utilization** chapter of `INTEGRATION_API_FUNDAMENTALS`, this lesson focuses on three questions:
 
-1. **Độ mới dữ liệu:** Client cần dữ liệu mới tới mức nào để đưa ra quyết định đúng?
-2. **Thời gian sống (TTL):** Một bản cache được dùng trong bao lâu và khi nào phải xác minh lại?
-3. **Vô hiệu hóa cache:** Khi dữ liệu nguồn thay đổi, làm sao ngăn cache tiếp tục phục vụ bản không còn phù hợp?
+1. **Data freshness:** How current must data be for clients to make valid decisions?
+2. **Time to Live (TTL):** How long may a cached copy remain usable, and when must it be revalidated?
+3. **Cache invalidation:** When source data changes, how do we stop caches from serving outdated copies?
 
-Mô-đun xây dựng nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, nên chiến lược cache không chỉ là tối ưu nội bộ. Nó ảnh hưởng trực tiếp tới **HTTP headers, tính nhất quán, bảo mật, hiệu năng, độ tin cậy và kỳ vọng của consumer**.
+Because the module frames APIs as **communication contracts between systems**, caching strategy is never purely an internal optimization. It directly shapes **HTTP headers, consistency, security, performance, reliability, and consumer expectations**.
 
-> **Nguyên tắc:** Cache chỉ an toàn khi giá trị phục vụ còn đáp ứng **bảo đảm nghiệp vụ** của API. “TTL chưa hết” là điều kiện kỹ thuật, **không tự chứng minh dữ liệu đủ mới để chốt thanh toán, cấp quyền hay giữ tồn kho**.
+> **Principle:** A cache is safe only when served values still satisfy the API's **business guarantees**. "TTL has not expired" is a technical condition—**it never proves data is fresh enough to settle payments, grant permissions, or reserve inventory**.
 
-## 2. Phân biệt độ mới, độ đúng, tính nhất quán và khả năng sử dụng
+## 2. Distinguish Freshness, Correctness, Consistency, and Availability
 
-### 2.1. Freshness là một thuộc tính gắn với nhu cầu sử dụng
+### 2.1. Freshness Depends on Intended Use
 
-**Freshness** (độ mới) mô tả dữ liệu phản ánh trạng thái nguồn gần thời điểm cần dùng đến đâu. Nó phải được hiểu cùng **mục đích nghiệp vụ**, không chỉ với một con số TTL.
+**Freshness** describes how closely data reflects source state near the time of use. It must be evaluated alongside **business purpose**, not just a TTL number.
 
-Ví dụ:
+Examples:
 
-| Dữ liệu | Mục đích | Mức độ cũ có thể chấp nhận | Rủi ro nếu dùng sai |
+| Data | Purpose | Acceptable Staleness | Risk If Misused |
 | --- | --- | --- | --- |
-| Mô tả sản phẩm | Hiển thị danh mục | Có thể chấp nhận vài phút nếu contract nói rõ | Nội dung mô tả chưa được cập nhật |
-| Giá đang hiển thị | Tham khảo trước khi checkout | Có thể có độ trễ giới hạn | Giá hiển thị khác giá được chốt |
-| Giá chốt thanh toán | Tính tiền và tạo payment | Phải dựa trên giá/quy tắc còn hiệu lực tại điểm quyết định | Thu sai số tiền |
-| Dự kiến giao hàng | Hiển thị tham khảo | Có thể dùng bản cũ có `asOf` và nhãn `STALE` theo contract | Hứa thời gian giao không chắc chắn |
-| Tồn kho hiển thị | Gợi ý còn/hết hàng | Độ trễ nhỏ có thể chấp nhận | Người dùng nghĩ còn hàng |
-| Quyết định giữ tồn kho | Giao dịch tạo reservation | Cần điều kiện nguyên tử trên nguồn có thẩm quyền | Bán vượt tồn |
-| Danh sách quyền truy cập | Thực thi hành động nhạy cảm | Theo chính sách thu hồi quyền được công bố; có thể yêu cầu dữ liệu mới | Tiếp tục cho phép khi quyền đã bị thu hồi |
-| Tin tức hoặc tài liệu tĩnh | Đọc thông tin ít đổi | Có thể dài hơn | Hiển thị phiên bản cũ |
+| Product description | Catalog display | Often minutes if documented in contract | Outdated descriptive copy |
+| Display price | Pre-checkout browsing | Bounded lag acceptable | Displayed price differs from final checkout price |
+| Final checkout price | Billing and creating payments | Must reflect active price/rules at decision point | Charging wrong amount |
+| Delivery estimate | Reference display | Stale copy acceptable with `asOf` and `STALE` label per contract | Unreliable delivery promise |
+| Display stock | In-stock/out-of-stock hint | Small lag acceptable | User thinks item is still available |
+| Stock reservation | Creating order reservations | Needs atomic conditions on authoritative source | Overselling stock |
+| Access permissions | Performing sensitive actions | Per published revocation policy; may require fresh reads | Allowing actions after access revoked |
+| News or static docs | Reading rarely changing content | Longer windows acceptable | Showing older revision |
 
-**Không có một TTL chung cho mọi API.** Cùng trường `price` có thể chấp nhận cache khi hiển thị sản phẩm nhưng không được xem là bằng chứng xác nhận giá ở bước đặt mua.
+**No single TTL fits all APIs.** Even the same `price` field can tolerate caching on product browsing while never serving as payment authority at checkout.
 
-### 2.2. Bốn khái niệm gần nhau nhưng không đồng nhất
+### 2.2. Four Related Yet Distinct Concepts
 
-| Khái niệm | Câu hỏi cần trả lời |
+| Concept | Question to Answer |
 | --- | --- |
-| **Freshness** | Dữ liệu này được biết là mới đến thời điểm nào, đủ mới cho use case chưa? |
-| **Correctness** | Dữ liệu có đúng ngữ nghĩa, đúng đối tượng, đơn vị và trạng thái nghiệp vụ không? |
-| **Consistency** | Các bản sao/cache hoặc nhiều trường có tuân cam kết nhìn thấy thay đổi và bất biến không? |
-| **Availability** | Khi nguồn chính lỗi, API còn có thể cung cấp kết quả phù hợp hợp đồng không? |
+| **Freshness** | How recent is this data known to be, and is it fresh enough for the use case? |
+| **Correctness** | Does the data have the right semantics, entity, units, and business state? |
+| **Consistency** | Do replicas, caches, and fields uphold visibility promises and invariants? |
+| **Availability** | When primary sources fail, can the API still return a contract-compliant response? |
 
-Một bản cache mới lấy cách đây một giây vẫn có thể **sai tenant** hoặc dùng đơn vị giá không đúng. Nó mới nhưng không đúng. Ngược lại, một giá trị lịch sử đúng tại `asOf` đã ghi lại có thể không phù hợp để quyết định trạng thái hiện tại.
+A value fetched one second ago can still belong to the **wrong tenant** or use the wrong currency—fresh yet incorrect. Conversely, an accurate historical record at a recorded `asOf` may be invalid for live state decisions.
 
-### 2.3. Khi thiếu dữ liệu mới, đừng thay bằng một kết luận nghiệp vụ
+### 2.3. When Fresh Data Is Missing, Never Fabricate a Business Conclusion
 
-Giả sử Inventory API timeout và cache không còn hợp lệ. Những response sau không tương đương:
+Suppose the Inventory API times out and the cache is unusable. These two responses are not equivalent:
 
 ```json
 {"stock": 0}
@@ -74,11 +74,11 @@ Giả sử Inventory API timeout và cache không còn hợp lệ. Những respo
 }
 ```
 
-Response đầu khẳng định tồn kho bằng **0**. Response thứ hai nói **không thể xác minh số lượng**. Nếu việc xác minh tồn kho là mục đích bắt buộc của endpoint, có thể cần **trả lỗi tạm thời** thay vì response thành công suy giảm. Những tên `UNAVAILABLE`/`reasonCode` là quy ước minh họa, không phải chuẩn HTTP.
+The first asserts stock is **0**. The second reports **stock cannot be verified**. If confirming stock is the endpoint's core purpose, **returning a transient error** may be better than a degraded success. Names like `UNAVAILABLE` and `reasonCode` are illustrative conventions, not HTTP standards.
 
-## 3. Cache nằm ở nhiều lớp, nên cùng một tài nguyên có nhiều bản sao
+## 3. Caching Spans Layers, Creating Multiple Copies of One Resource
 
-### 3.1. Kiến trúc minh họa
+### 3.1. Illustrative Architecture
 
 ```mermaid
 flowchart LR
@@ -88,23 +88,23 @@ flowchart LR
     A --> L["In-process cache"]
     A --> R[("Redis/distributed cache")]
     A --> D[("Authoritative database")]
-    D --> W["Cập nhật dữ liệu từ admin/order"]
+    D --> W["Data updates from admin/orders"]
 ```
 
-Trong sơ đồ, dữ liệu có thể được lưu ở:
+Data copies can live in:
 
-- **Browser/app cache:** client giữ response hoặc đối tượng đã đọc.
-- **CDN/edge cache:** các điểm phân phối cùng phục vụ một tài nguyên công khai cho nhiều client.
-- **Gateway/reverse proxy:** trung gian lưu phản hồi HTTP theo cấu hình.
-- **In-process memory cache:** bản sao trong một instance; mỗi instance có thể có dữ liệu khác nhau.
-- **Distributed cache (ví dụ Redis):** nhiều instance chia sẻ cache key, nhưng vẫn khác database.
-- **Database cache/buffer:** bộ nhớ tối ưu của engine, không nhất thiết có semantics TTL giống application cache.
+- **Browser/app cache:** client retains responses or parsed objects.
+- **CDN/edge cache:** edge POPs serve shared public resources across clients.
+- **Gateway/reverse proxy:** caches HTTP responses per configuration.
+- **In-process memory cache:** per-instance copy; instances can diverge.
+- **Distributed cache (e.g., Redis):** shared across instances, yet separate from the database.
+- **Database cache/buffers:** engine internal memory without app-cache TTL semantics.
 
-**Không mặc định một lệnh `DELETE cache key` tại Redis sẽ làm mới cả browser, CDN và các instance memory.** Những tầng này có quy tắc sở hữu, TTL và invalidation riêng.
+**Never assume a Redis `DELETE cache key` updates browsers, CDNs, and in-process memories.** Each tier has independent ownership, TTLs, and invalidation paths.
 
-### 3.2. Cache key là một phần của mô hình dữ liệu
+### 3.2. Cache Keys Are Part of the Data Model
 
-Ví dụ:
+Examples:
 
 ```text
 products:list:category=shoes:sort=price:page=1:locale=vi-VN
@@ -112,98 +112,98 @@ products:detail:SKU-5831:currency=VND
 tenant:TENANT-A:orders:ORD-5831:role=customer
 ```
 
-Một cache key phải phản ánh **mọi chiều đầu vào làm thay đổi kết quả**: resource ID, filter, sort, pagination, locale, currency, API version, tenant và cả principal/field projection nếu response phụ thuộc quyền.
+Cache keys must capture **every input that alters outputs**: resource ID, filters, sorts, pagination, locale, currency, API version, tenant, plus principal/field projection when responses depend on permissions.
 
-Nếu API trả giá VND nhưng cache key bỏ `currency`, client yêu cầu USD có thể nhận giá VND. Nếu cache key bỏ tenant, **dữ liệu riêng có thể bị trả sang người khác**. Dù TTL rất ngắn, lỗi key scope vẫn là lỗi hợp đồng và bảo mật.
+If an API returns VND prices while the cache key omits `currency`, USD callers get VND numbers. If keys omit tenant, **private data leaks across tenants**. Even with tiny TTLs, missing key scope remains a contract and security bug.
 
-### 3.3. HTTP cache và application cache có nhiệm vụ khác nhau
+### 3.3. HTTP Caches and Application Caches Serve Different Roles
 
-**HTTP caching** dùng các quy tắc chuẩn trong request/response headers như `Cache-Control`, `ETag`, `Age` và `Vary`. Nó cho browser, proxy và CDN biết khi nào có thể lưu/dùng/revalidate một **response**.
+**HTTP caching** uses standard headers (`Cache-Control`, `ETag`, `Age`, `Vary`) to tell browsers, proxies, and CDNs when a **response** may be stored, reused, or revalidated.
 
-**Application caching** có thể lưu một DTO hoặc bản dữ liệu đã chuẩn hóa trong Redis theo quy ước riêng, chẳng hạn `products:SKU-5831`. TTL của Redis **không tự làm `Cache-Control` hợp lệ**, và HTTP ETag **không tự xóa Redis key**.
+**Application caching** stores DTOs or normalized data in Redis under custom keys like `products:SKU-5831`. Redis TTLs **do not automatically validate `Cache-Control`**, and HTTP ETags **do not delete Redis keys**.
 
-Vì vậy, cần lập một **bảng sở hữu cache theo tầng** để biết cache nào chịu trách nhiệm freshness và cache nào cần invalidation.
+Maintain a **per-tier cache ownership matrix** showing which tier handles freshness and which requires invalidation.
 
-## 4. TTL: một ngưỡng sử dụng bản cache, không phải dấu xác nhận dữ liệu hiện hành
+## 4. TTL: A Usage Bound, Not Proof That Data Is Current
 
-### 4.1. TTL là gì?
+### 4.1. What Is TTL?
 
-**Time To Live (TTL)** thường là khoảng thời gian một bản cache được phép tồn tại hoặc được coi là còn tươi theo chính sách lớp cache đó. Với Redis, TTL thường điều khiển **thời điểm key hết hạn/không còn khả dụng**. Với HTTP `max-age`, số giây mô tả **giới hạn tuổi mà response được xem là fresh**, chứ không yêu cầu một cache phải xóa vật lý object ngay khi vượt ngưỡng.
+**Time To Live (TTL)** generally bounds how long a cached entry may persist or be treated as fresh under that tier's rules. In Redis, TTL typically triggers **key expiration**. In HTTP `max-age`, seconds specify **how long a response counts as fresh**—without forcing physical deletion upon expiry.
 
-Hai khái niệm cần phân biệt:
+Distinguish:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| **Storage TTL / expiration** | Khi nào một key/object cache bị hết hạn hoặc có thể bị loại bỏ? |
-| **Freshness lifetime** | Trong bao lâu response có thể dùng mà không cần xác minh lại theo HTTP policy? |
-| **Max staleness** | Nếu được cho phép, response quá tuổi tươi có thể tiếp tục được phục vụ trong điều kiện nào? |
-| **Business freshness requirement** | Độ cũ tối đa cho quyết định nghiệp vụ cụ thể là bao nhiêu? |
+| **Storage TTL / expiration** | When a cache key/object expires or becomes evictable? |
+| **Freshness lifetime** | How long a response may be reused without revalidation under HTTP rules? |
+| **Max staleness** | If allowed, under what conditions may an expired response still be served? |
+| **Business freshness requirement** | Maximum acceptable age for a given business decision? |
 
-Không đồng nhất **key còn tồn tại** với **bản dữ liệu còn đủ mới**.
+Never equate **"key still exists"** with **"data is fresh enough."**
 
-### 4.2. Dòng thời gian của một bản cache
+### 4.2. Lifecycle Timeline of a Cached Entry
 
-Giả sử Products API ghi bản giá của `SKU-5831` lúc 09:00 với TTL 60 giây:
+Suppose Products API writes `SKU-5831` at 09:00 with a 60-second TTL:
 
 ```text
-09:00:00  Cache ghi price=120000, TTL 60 giây
-09:00:20  Database cập nhật price=150000
-09:00:25  Cache chưa bị invalidated, vẫn trả 120000 nếu chính sách cho phép
-09:01:00  Cache hết hạn; lần đọc tiếp theo phải lấy lại/đối chiếu nguồn
-09:01:01  Cache có thể được nạp price=150000
+09:00:00  Cache writes price=120000, TTL 60s
+09:00:20  Database updates price=150000
+09:00:25  Un-invalidated cache still returns 120000 if allowed by policy
+09:01:00  Cache expires; next read must fetch/verify source
+09:01:01  Cache refills with price=150000
 ```
 
-Nếu không có invalidation, có một khoảng **40 giây** từ thay đổi database tới lúc cache hết hạn. Đây là **upper bound lý tưởng của độ trễ do riêng tầng cache này** trong tình huống đơn giản, không phải cam kết toàn hệ thống: CDN, replication lag, việc nạp từ replica cũ hoặc fallback stale có thể làm dữ liệu cũ tồn tại lâu hơn.
+Without invalidation, there is a **40-second** gap from DB commit until cache expiry. That is the **ideal upper-bound lag for this single cache tier** in a simple case, not a system-wide SLA: CDNs, replication lag, reading stale replicas, or stale fallbacks can extend staleness further.
 
-### 4.3. Công thức cơ bản: tuổi dữ liệu và độ trễ quan sát
+### 4.3. Core Formula: Data Age and Observation Lag
 
-Trong một ứng dụng cụ thể có mốc thời gian tin cậy:
+In a system with trustworthy timestamps:
 
 \[
 \text{Age of business observation} = t_{\text{now}} - t_{\text{observedAt}}
 \]
 
-Nếu dữ liệu được quan sát tại nguồn lúc 09:00 và phục vụ lúc 09:03, tuổi của lần quan sát khoảng **180 giây**, dù key cache mới được **copy** từ nơi khác lúc 09:02.
+If data was observed at the source at 09:00 and served at 09:03, the observation age is ~**180 seconds**, even if a cache entry was **copied** into another cache at 09:02.
 
-Đừng cập nhật `observedAt` lên thời gian hiện tại chỉ vì **sao chép một bản đã cũ sang cache mới**. Điều đó biến dữ liệu cũ thành dữ liệu “trông như mới” trên metadata.
+Never reset `observedAt` to `now` just because **an already-aged record was copied into a fresh cache**. That disguises stale data as fresh in metadata.
 
-### 4.4. Một bản đã hết TTL có thể vẫn được lưu về mặt vật lý
+### 4.4. Expired Entries Can Remain Stored Physically
 
-Ở một số hệ thống cache, key hết hạn có thể bị xóa lười hoặc qua vòng dọn dẹp. HTTP cache cũng có thể **giữ một response stale** để tái xác minh hoặc theo chính sách được phép. Vì vậy, “expired” thường nói về **quyền được dùng để trả response**, không luôn đồng nghĩa bộ nhớ của bản cache đã được giải phóng ngay.
+In many cache engines, expired keys are cleaned lazily or in background sweeps. HTTP caches also **retain stale entries** for revalidation or policy-permitted stale serving. Hence "expired" governs **eligibility to serve**, not instant memory reclamation.
 
-### 4.5. TTL dài hay ngắn đều có đánh đổi
+### 4.5. Short vs. Long TTL Trade-offs
 
-| TTL | Lợi ích tiềm năng | Chi phí/rủi ro |
+| TTL | Potential Benefit | Cost/Risk |
 | --- | --- | --- |
-| **Ngắn** | Dữ liệu cũ có xu hướng tồn tại ít lâu hơn; điều kiện thay đổi được phát hiện sớm | Cache misses và tải origin tăng; nhiều request cùng hết hạn |
-| **Dài** | Hit rate cao, giảm latency/tải origin | Thay đổi có thể hiển thị chậm; mất tính đúng đắn nếu thiếu invalidation |
-| **Không TTL** | Hữu ích với dữ liệu bất biến hoặc có cơ chế version/invalidation chặt | Dễ giữ dữ liệu lỗi thời vô thời hạn nếu quy trình invalidate hỏng |
-| **TTL khác theo loại dữ liệu** | Khớp nhu cầu nghiệp vụ từng endpoint | Cần tài liệu, cấu hình và kiểm thử rõ |
+| **Short** | Stale data clears sooner; updates appear faster | Higher cache misses and origin load; clustered expiries |
+| **Long** | Higher hit rate, lower latency and origin load | Slow update visibility; wrong outputs without invalidation |
+| **No TTL** | Suits immutable data or strict version/invalidation flows | Stale data lingers forever if invalidation fails |
+| **Per-data-type TTL** | Matches each endpoint's business needs | Requires clear docs, configuration, and tests |
 
-**TTL không phải đáp án duy nhất**. Với dữ liệu đổi nhanh nhưng nhiều người đọc, hệ thống có thể dùng TTL tương đối dài **kết hợp invalidation ngay khi write**, versioned keys hoặc conditional requests. Với thông tin an ninh/tiền/tồn kho ở điểm quyết định, có thể cần **bỏ qua cache hoặc xác thực có điều kiện ở nguồn có thẩm quyền**.
+**TTLs aren't the only tool.** For fast-changing, read-heavy data, combine moderate TTLs with **write-time invalidation**, versioned keys, or conditional requests. For security/money/inventory decisions, **bypass caches or validate against authoritative sources**.
 
-## 5. HTTP Cache-Control: công bố độ tươi của response
+## 5. HTTP `Cache-Control`: Declaring Response Freshness
 
-### 5.1. Những directive cần phân biệt
+### 5.1. Directives to Distinguish
 
-| Directive | Ý nghĩa cốt lõi | Lỗi hiểu thường gặp |
+| Directive | Core Meaning | Common Misreading |
 | --- | --- | --- |
-| `max-age=60` | Response có freshness lifetime 60 giây tính theo quy tắc tuổi HTTP | “Đã có 60 giây nghĩa là dữ liệu nguồn không đổi” |
-| `s-maxage=120` | Với **shared cache**, override freshness lifetime tương ứng; cũng có tác động đến quy tắc revalidation của shared cache | “Browser cũng phải luôn dùng 120 giây” |
-| `private` | Response dành cho một user; shared cache không được lưu theo quy tắc chuẩn | “Response hoàn toàn không thể được browser cache” |
-| `no-store` | Cache không được lưu request/response theo semantics áp dụng | “Dữ liệu đã lưu từ trước chắc chắn đã bị xóa sạch” |
-| `no-cache` | Cache có thể lưu nhưng **không dùng response để đáp ứng request mà chưa xác minh lại thành công** với origin | “Không được lưu bất kỳ byte nào” |
-| `must-revalidate` | Khi response stale, cache không được dùng lại nếu không revalidate theo quy tắc HTTP | “Cache bị xóa ngay khi hết hạn” |
-| `public` | Cho phép shared cache lưu trong những trường hợp phù hợp, gồm việc nêu rõ tính công khai | “Mọi nội dung response tự nhiên an toàn để chia sẻ” |
-| `immutable` | Khi response đang fresh, gợi ý tránh những revalidation không cần thiết | “Nội dung có thể thay đổi nhưng không cần invalidate” |
-| `stale-while-revalidate=30` | Cho phép dùng bản stale thêm một khoảng trong lúc revalidate ở phía sau, khi cache hỗ trợ | “Dữ liệu cũ luôn có thể dùng cho mọi nghiệp vụ” |
-| `stale-if-error=60` | Trong điều kiện lỗi phù hợp, cho phép cache phục vụ stale trong một khoảng giới hạn khi hỗ trợ | “Có lỗi thì mặc nhiên trả dữ liệu cũ mãi mãi” |
+| `max-age=60` | 60-second freshness lifetime per HTTP age rules | "Source won't change for 60 seconds" |
+| `s-maxage=120` | For **shared caches**, overrides freshness lifetime and affects shared revalidation rules | "Browsers must also use 120 seconds" |
+| `private` | Single-user response; shared caches must not store per standard rules | "Browser cannot cache at all" |
+| `no-store` | Caches must not store request/response per semantics | "Previously stored copies are wiped immediately" |
+| `no-cache` | May store, yet **must not reuse without successful origin revalidation** | "Cannot store a single byte" |
+| `must-revalidate` | Once stale, must not reuse without HTTP revalidation | "Cache deletes immediately on expiry" |
+| `public` | Allows shared storage in eligible cases, signaling public shareability | "All contents are automatically safe to share" |
+| `immutable` | While fresh, hints to skip unnecessary revalidations | "Content can mutate without invalidation" |
+| `stale-while-revalidate=30` | Allows serving stale briefly during background refresh, where supported | "Stale data works for every business flow" |
+| `stale-if-error=60` | Under eligible errors, allows bounded stale fallback where supported | "On errors, serve stale forever" |
 
-**Không phải mọi client, gateway hoặc CDN đều hỗ trợ mọi extension giống nhau**. Mức độ thực thi còn phụ thuộc quy tắc cacheability, quyền, các directive khác, cấu hình CDN và hành vi khi origin không phản hồi.
+**Not all clients, gateways, or CDNs support every extension identically.** Actual behavior depends on cacheability rules, permissions, interacting directives, CDN configs, and origin failures.
 
-### 5.2. Cache công khai có thời gian sống
+### 5.2. Time-Bounded Public Caching
 
-Ví dụ một `GET` trả nội dung danh mục công khai được phép lưu ở browser và edge:
+Example public catalog `GET` storable by browsers and edges:
 
 ```http
 GET /v1/public/categories HTTP/1.1
@@ -226,11 +226,11 @@ Vary: Accept
 }
 ```
 
-Trong ví dụ, freshness ở browser có thể là **60 giây**, trong shared cache có thể là **300 giây** do `s-maxage`. Không suy rằng dữ liệu luôn đạt mức mới ≤60 giây ở mọi nơi. Nếu yêu cầu thay đổi danh mục phải hiện ở mọi edge trong vòng 30 giây, cấu hình này **không đáp ứng** trừ khi có invalidation hoặc cơ chế kiểm tra khác đủ mạnh.
+Here browser freshness is **60 seconds**, while shared cache freshness is **300 seconds** via `s-maxage`. Never claim data is always ≤60 seconds fresh everywhere. If updates must appear across all edges within 30 seconds, this config **falls short** without reliable invalidation or tighter bounds.
 
-### 5.3. Response riêng của người dùng
+### 5.3. User-Private Responses
 
-Với tài nguyên chứa địa chỉ giao hàng:
+For responses containing shipping addresses:
 
 ```http
 HTTP/1.1 200 OK
@@ -247,28 +247,28 @@ Cache-Control: private, no-store
 }
 ```
 
-Đây là một chính sách bảo thủ để **không lưu response nhạy cảm trong HTTP caches**. Không phải mọi API riêng tư đều bắt buộc dùng cùng header, nhưng nếu chủ động cache dữ liệu cá nhân, phải đánh giá quyền truy cập, thời hạn lưu, thu hồi và rủi ro shared caches.
+This conservative policy **bars HTTP caches from storing sensitive responses**. Not every private endpoint requires the exact same header, yet caching personal data demands evaluating permissions, retention, revocation, and shared-cache leaks.
 
-**Header `private` không phải cơ chế xác thực.** API vẫn phải kiểm tra token, quyền trên order, field-level authorization và chống lộ dữ liệu chéo tenant.
+**`private` is not an authentication mechanism.** APIs must still validate tokens, order ownership, field-level permissions, and tenant isolation.
 
-### 5.4. `no-cache` không đồng nghĩa `no-store`
+### 5.4. `no-cache` Differs from `no-store`
 
-Ví dụ:
+Example:
 
 ```http
 Cache-Control: private, no-cache
 ETag: "user-preferences-v9"
 ```
 
-Một browser cache có thể lưu representation, nhưng phải **revalidate thành công** trước khi dùng để đáp ứng request. Khi origin cho `304 Not Modified` hợp lệ, nó có thể dùng body đã lưu. Nếu cần tránh lưu nội dung vì nhạy cảm, `no-store` phù hợp hơn.
+Browsers may store the representation, yet must **revalidate successfully** before reusing it. With a valid `304 Not Modified`, they reuse the stored body. When storage itself must be prevented due to sensitivity, `no-store` fits better.
 
-Không gọi `no-cache` là “vô hiệu hóa hoàn toàn cache” trong tài liệu tích hợp; tên directive dễ gây hiểu lầm.
+Never call `no-cache` "disabling cache completely" in integration docs; the name misleads readers.
 
-### 5.5. `Expires`, `Date`, `Age` và đồng hồ
+### 5.5. `Expires`, `Date`, `Age`, and Clocks
 
-HTTP có cơ chế tính **tuổi của response** dựa trên metadata như `Date` và `Age` và thời gian lưu trú. `Expires` có thể mô tả thời điểm hết tươi khi các chỉ thị `Cache-Control` thích hợp không chi phối. Cache trung gian có thể thêm/tăng `Age` để cho biết tuổi ước lượng của response theo HTTP.
+HTTP computes **response age** from `Date`, `Age`, and residence time. `Expires` specifies an expiry timestamp when `Cache-Control` freshness directives do not override it. Intermediate caches add/increment `Age` to report estimated HTTP age.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -280,15 +280,15 @@ Content-Type: application/json
 {"id":"SKU-5831","title":"Giày chạy bộ"}
 ```
 
-Theo cách hiểu đơn giản, response đã dùng khoảng **80 giây** trong ngân sách freshness 120 giây, còn khoảng 40 giây nếu không có thêm thời gian chờ hoặc quy tắc khác. **Đừng chỉ lấy `max-age - Age` làm bộ tính đầy đủ trong mọi trường hợp**: một HTTP cache thực tuân thuật toán tính age của giao thức, xử lý `Date`, resident time, network delay và điều kiện revalidation.
+Roughly speaking, the response has used **80 seconds** of its 120-second budget, leaving ~40 seconds absent other delays/rules. **Never treat `max-age - Age` as the full specification**: real HTTP caches execute the protocol's age calculation covering `Date`, resident time, network delay, and revalidation rules.
 
-**`Age` nói về tuổi bản HTTP response**, không nhất thiết là tuổi của quan sát nghiệp vụ bên trong. Nếu origin tạo response mới từ dữ liệu database replica đã trễ 10 phút, `Age: 0` vẫn có thể đi kèm dữ liệu nghiệp vụ cũ.
+**`Age` measures HTTP response age**, not internal business observation age. If origin builds a new response from a 10-minute-lagged read replica, `Age: 0` still accompanies stale business data.
 
-## 6. Conditional requests: tái xác minh dữ liệu thay vì tải lại toàn bộ
+## 6. Conditional Requests: Revalidating Without Redownloading Everything
 
-### 6.1. ETag giúp kiểm tra representation đã đổi chưa
+### 6.1. ETags Check Whether a Representation Changed
 
-API có thể trả một entity-tag (**ETag**) do server phát hành cho **biểu diễn được chọn**:
+APIs can emit an entity tag (**ETag**) for the **selected representation**:
 
 ```http
 HTTP/1.1 200 OK
@@ -304,7 +304,7 @@ ETag: "product-SKU-5831-v12"
 }
 ```
 
-Sau khi response hết tươi hoặc client muốn kiểm tra lại, nó có thể gửi:
+When expired or checking freshness, the client sends:
 
 ```http
 GET /v1/public/products/SKU-5831 HTTP/1.1
@@ -313,7 +313,7 @@ Accept: application/json
 If-None-Match: "product-SKU-5831-v12"
 ```
 
-Nếu representation vẫn phù hợp với validator theo semantics HTTP, server có thể phản hồi:
+If unchanged per HTTP semantics, the server replies:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -322,9 +322,9 @@ Cache-Control: public, max-age=30
 ETag: "product-SKU-5831-v12"
 ```
 
-Client/cache có thể tái sử dụng **body cũ được lưu hợp lệ** cùng metadata cập nhật. `304` không phải response chứa representation đầy đủ, và không có ý nghĩa “bỏ qua auth”. Server phải kiểm tra các điều kiện khác, như quyền và phiên bản được chọn.
+Client/cache reuses its **valid stored body** and updates metadata. `304` carries no representation body and never implies "skip auth." Verify permissions and selected variant on every request.
 
-Nếu giá đã đổi, server có thể trả `200` với body mới và ETag mới:
+If price changed, return `200` with the new body and ETag:
 
 ```http
 HTTP/1.1 200 OK
@@ -340,27 +340,25 @@ ETag: "product-SKU-5831-v13"
 }
 ```
 
-### 6.2. Strong ETag và weak ETag
-
-Ví dụ:
+### 6.2. Strong and Weak ETags
 
 ```http
 ETag: "product-v13"
 ```
 
-đại diện cho một **strong ETag** theo cú pháp. Trong khi:
+is syntactically a **strong ETag**, while:
 
 ```http
 ETag: W/"product-v13"
 ```
 
-là **weak ETag**. Với GET revalidation, `If-None-Match` dùng weak comparison theo HTTP và có thể phù hợp để xác định representation chưa thay đổi về mặt ngữ nghĩa cần thiết. Với **`If-Match` dùng để chống lost update khi sửa tài nguyên**, HTTP dùng strong comparison; weak ETag không thỏa điều kiện strong match.
+is a **weak ETag**. On GET revalidation, `If-None-Match` uses weak comparison and accepts semantic equivalence. On **`If-Match` guarding writes against lost updates**, HTTP requires strong comparison; weak ETags do not satisfy strong matches.
 
-**Không tự suy ETag chính là ID phiên bản database.** Đây là validator opaque cho client; server quyết định cách tạo và thay đổi theo selected representation.
+**Never assume an ETag equals a database row ID or version number.** It is opaque to clients; servers govern how it maps to selected representations.
 
-### 6.3. Last-Modified và If-Modified-Since
+### 6.3. `Last-Modified` and `If-Modified-Since`
 
-Khi API có mốc chỉnh sửa đáng tin, có thể dùng:
+With reliable edit timestamps:
 
 ```http
 HTTP/1.1 200 OK
@@ -368,7 +366,7 @@ Last-Modified: Fri, 27 Nov 2026 08:00:00 GMT
 Cache-Control: public, max-age=60
 ```
 
-Client gửi:
+Client sends:
 
 ```http
 GET /v1/public/products/SKU-5831 HTTP/1.1
@@ -376,84 +374,84 @@ Host: api.example.test
 If-Modified-Since: Fri, 27 Nov 2026 08:00:00 GMT
 ```
 
-Timestamp thường có độ phân giải thấp hơn version validator và có thể bị ảnh hưởng bởi clock/ghi nhanh liên tiếp. Nếu có ETag đáng tin, `If-None-Match` thường cho điều kiện tái xác minh cụ thể hơn. Khi có cả `If-None-Match` và `If-Modified-Since`, phải tuân quy tắc ưu tiên điều kiện HTTP; **không tự kết hợp bằng phép OR tùy tiện**.
+Timestamps have lower resolution and suffer clock skew or rapid-write collisions. When reliable ETags exist, `If-None-Match` is more precise. When both headers arrive, follow HTTP precedence rather than combining them with an arbitrary OR.
 
-### 6.4. Không nhầm `If-None-Match` với `If-Match`
+### 6.4. Do Not Confuse `If-None-Match` with `If-Match`
 
-| Header | Mục đích phổ biến | Phản hồi liên quan |
+| Header | Common Purpose | Relevant Response |
 | --- | --- | --- |
-| `If-None-Match` với GET | Revalidate bản cache | `304` nếu không đổi theo điều kiện |
-| `If-Match` với PUT/PATCH/DELETE | Chỉ ghi nếu validator hiện tại còn khớp mạnh | `412 Precondition Failed` khi stale |
-| `If-None-Match: *` với thao tác tạo phù hợp | Yêu cầu chỉ thực hiện khi không có representation hiện tại | `412` khi điều kiện không thỏa |
+| `If-None-Match` on GET | Revalidate cached copy | `304` if unchanged per condition |
+| `If-Match` on PUT/PATCH/DELETE | Write only if current validator strongly matches | `412 Precondition Failed` if stale |
+| `If-None-Match: *` on creation | Proceed only if no representation currently exists | `412` if precondition fails |
 
-**Conditional GET giúp freshness**, còn **conditional write giúp concurrency control**. Cùng sử dụng ETag nhưng không thể thay thế trực tiếp cho nhau.
+**Conditional GET serves freshness**, while **conditional writes serve concurrency control**. Both use ETags yet are not interchangeable.
 
-### 6.5. Vary: nhiều biểu diễn phải có cache key phù hợp
+### 6.5. `Vary`: Multiple Representations Need Aligned Cache Keys
 
-Ví dụ API hỗ trợ tiếng Việt và tiếng Anh:
+Example API supporting Vietnamese and English:
 
 ```http
 Vary: Accept-Language
 ```
 
-Shared HTTP cache cần phân biệt response theo `Accept-Language` phù hợp. Nhưng `Vary` **không tự bảo vệ dữ liệu theo tenant/role** trong mọi cấu hình; response cá nhân hóa cần thiết kế cacheability, key scope và authorization. Không nên chỉ thêm `Vary: Authorization` rồi mặc nhiên kết luận một CDN có thể cache an toàn mọi response chứa dữ liệu cá nhân.
+Shared HTTP caches must separate responses by `Accept-Language`. Yet `Vary` **does not automatically isolate tenants/roles** across all setups; personalized responses need explicit cacheability, key scopes, and authorization. Never add `Vary: Authorization` and assume CDNs safely cache personal responses.
 
-## 7. Phục vụ dữ liệu stale có kiểm soát: stale-while-revalidate và stale-if-error
+## 7. Controlled Stale Serving: `stale-while-revalidate` and `stale-if-error`
 
-### 7.1. “Stale” không có nghĩa lúc nào cũng sai hoặc lúc nào cũng được dùng
+### 7.1. "Stale" Does Not Mean Always Wrong or Always Safe
 
-Một response vượt freshness lifetime được xem là **stale theo quy tắc HTTP**. Stale không tự chứng minh nội dung đã thay đổi ở origin; nó nói rằng cache không còn **được mặc định tin là đủ mới** để sử dụng như response fresh.
+Responses past freshness lifetime are **stale under HTTP rules**. Stale does not prove origin mutated; it signals caches can **no longer assume freshness**.
 
-Trong một số use case, trả bản đã stale trong khi tái xác minh có thể giúp giảm độ trễ. Trong use case khác — chẳng hạn quyết định số dư, phân quyền hoặc giá chốt checkout — việc sử dụng stale có thể phá vỡ hợp đồng nghiệp vụ.
+In some cases, serving stale briefly while refreshing lowers latency. In others—balances, permissions, final checkout pricing—stale data breaks business contracts.
 
-### 7.2. stale-while-revalidate
+### 7.2. `stale-while-revalidate`
 
-Ví dụ với response công khai:
+Public response example:
 
 ```http
 Cache-Control: public, max-age=60, stale-while-revalidate=30
 ETag: "homepage-v21"
 ```
 
-Theo quy tắc extension phù hợp và khi cache hỗ trợ, sau 60 giây fresh, cache **có thể** tiếp tục trả bản stale trong tối đa một khoảng 30 giây cho phép trong khi làm mới ở nền. Nó không bắt buộc cache phải dùng stale, không làm dữ liệu cũ trở thành dữ liệu hiện hành, và không tự bỏ qua các directive/quy tắc có ưu tiên khác.
+When supported per extension rules, after 60s fresh a cache **may** serve stale for up to 30 extra seconds while refreshing asynchronously. It neither forces stale serving, makes old data current, nor overrides stricter directives.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant E as Edge Cache
     participant O as Origin API
-    C->>E: GET danh mục, còn fresh
-    E-->>C: Trả bản đã lưu
-    Note over E: Hết freshness max-age
-    C->>E: GET trong cửa sổ stale-while-revalidate
-    E-->>C: Có thể trả bản stale theo policy
+    C->>E: GET catalog, still fresh
+    E-->>C: Return stored copy
+    Note over E: max-age expires
+    C->>E: GET within stale-while-revalidate window
+    E-->>C: May serve stale copy per policy
     E->>O: Revalidate If-None-Match
-    O-->>E: 200 bản mới hoặc 304
-    Note over E: Cập nhật bản cache và metadata
+    O-->>E: 200 new body or 304
+    Note over E: Update cache entry and metadata
 ```
 
-Đừng giả rằng **mọi CDN thực hiện revalidation ở nền giống nhau**. Có cache chọn blocking revalidation khi không có nền xử lý; có cache có giới hạn kết nối hoặc chính sách riêng. Nếu business requirement bắt buộc phản ánh dữ liệu mới ngay sau cập nhật, extension này có thể **làm tăng khoảng nhìn thấy bản cũ**.
+Never assume **all CDNs execute background revalidation identically**. Some block synchronously without background workers; others have connection limits or custom rules. Where business rules require immediate visibility after updates, this extension **extends the staleness window**.
 
-### 7.3. stale-if-error
+### 7.3. `stale-if-error`
 
-Một response công khai có thể công bố:
+A public response can publish:
 
 ```http
 Cache-Control: public, max-age=120, stale-if-error=300
 ```
 
-Khi origin gặp một lỗi phù hợp theo semantics/cache policy, cache hỗ trợ có thể phục vụ một bản stale **trong phạm vi cho phép**, thay vì biến mọi lỗi origin thành lỗi client. Điều này có thể hữu ích cho **bài viết công khai hoặc catalog tham khảo**.
+When origin fails with qualifying errors per policy, supporting caches can serve stale **within the allowed window** rather than exposing every origin hiccup—useful for **public articles or reference catalogs**.
 
-Nhưng:
+However:
 
-- Bản stale có thể chứa giá/số lượng không còn đúng.
-- Một phản hồi đã được lưu **không hợp lệ về quyền hiện tại** vẫn không được dùng để vượt authorization.
-- `stale-if-error` không có nghĩa “mọi lỗi đều được đổi thành `200`”; phải tuân HTTP caching semantics và chính sách sản phẩm.
-- Nếu API yêu cầu dữ liệu có xác nhận mới, cần **từ chối** thay vì dùng stale ngoài contract.
+- Stale copies can hold outdated prices/stock.
+- Stored copies **no longer valid under active permissions** must never bypass authorization.
+- `stale-if-error` does not turn every error into `200`; obey HTTP semantics and product policy.
+- When workflows require live confirmation, **reject** rather than serving stale out of contract.
 
-### 7.4. Tầng HTTP cache khác biểu diễn nghiệp vụ `STALE`
+### 7.4. HTTP Cache Staleness Differs from Business `STALE` Flags
 
-Một API có thể trả:
+An API might return:
 
 ```json
 {
@@ -465,67 +463,67 @@ Một API có thể trả:
 }
 ```
 
-Trường `availability=STALE` nói về **độ mới của quan sát nghiệp vụ**. HTTP response chứa nó có thể vừa được tạo, có `Age: 0`, nhưng estimate bên trong vẫn cũ. Ngược lại, một HTTP response stale có thể chứa giá trị nghiệp vụ chưa đổi tại nguồn.
+`availability=STALE` reports **business observation freshness**. Its HTTP envelope might be brand new (`Age: 0`) while the inner estimate is old. Conversely, an HTTP-stale response can hold unchanged current source data.
 
-**Không lấy trạng thái freshness của HTTP response để thay thế độ tươi nghiệp vụ**, đặc biệt khi một JSON response tổng hợp dữ liệu từ nhiều nguồn với `asOf` khác nhau.
+**Never substitute HTTP response freshness for business data freshness**, especially when JSON aggregates multiple sources with differing `asOf` timestamps.
 
-### 7.5. Khi nào cần revalidation đồng bộ?
+### 7.5. When Is Synchronous Revalidation Needed?
 
-Nếu client muốn chắc chắn API đã xác minh tính hiện hành của một representation tại lần đọc, có thể dùng chiến lược bắt cache revalidate theo HTTP (chẳng hạn request `Cache-Control: no-cache` khi phù hợp), hoặc dùng một endpoint/operation có freshness contract chặt hơn.
+To ensure the API checked representation currency on read, clients can force HTTP revalidation (e.g., request `Cache-Control: no-cache` where fitting) or call an endpoint with tighter freshness guarantees.
 
-**Cẩn trọng:** việc revalidate với origin **không tự làm database replica thành primary**, cũng không buộc hệ thống nghiệp vụ đọc nguồn authoritative. Consumer phải biết “origin HTTP” trong luồng này thực sự có thể bảo đảm độ mới gì.
+**Caution:** HTTP revalidation with origin **neither turns DB read replicas into primaries** nor guarantees authoritative reads unless the backend enforces them. Consumers must know what freshness "origin HTTP" actually guarantees.
 
-## 8. Các chiến lược vô hiệu hóa cache phổ biến
+## 8. Common Cache Invalidation Strategies
 
-Vô hiệu hóa cache (*invalidation*) là quá trình đánh dấu, xóa hoặc thay thế bản cache khi nội dung nguồn thay đổi hoặc điều kiện phục vụ không còn hợp lệ. Đây là một quyết định **consistency**, không đơn thuần là thao tác xóa RAM.
+Cache **invalidation** marks, deletes, or replaces cached entries when source data changes or serving rules expire. It is a **consistency** design choice, not merely clearing RAM.
 
-### 8.1. Bảng so sánh
+### 8.1. Comparison Table
 
-| Chiến lược | Cách hoạt động | Khi phù hợp | Điểm cần coi chừng |
+| Strategy | How It Works | Best Fit | Watch Out For |
 | --- | --- | --- | --- |
-| **TTL expiration** | Bản cache tự hết hạn theo thời gian | Dữ liệu ít đổi, chấp nhận độ cũ hữu hạn | Không phát hiện thay đổi tức thì |
-| **Invalidate on write** | Sau khi nguồn thay đổi, xóa cache key liên quan | API kiểm soát được đường ghi | Write và delete cache không tự là một transaction |
-| **Update cache on write** | Ghi bản mới vào cache khi ghi nguồn | Dữ liệu truy cập nhiều, có thể cập nhật nhất quán | Tranh chấp giữa write cũ/mới; nhiều cache layers |
-| **Event-driven invalidation** | Publish event thay đổi và consumer xóa/đánh version | Nhiều service/instance cùng quan tâm | Event trễ, lặp, mất hoặc sai thứ tự |
-| **Versioned/immutable keys** | Key/URL thay đổi khi nội dung thay đổi | Asset tĩnh, snapshot, nội dung có version | Cần cập nhật con trỏ/tham chiếu tới version mới |
-| **Surrogate-key/tag purge** | CDN xóa nhóm response theo tag đã cấu hình | Nhiều page/list chứa cùng resource | Phụ thuộc khả năng provider; purge không luôn tức thì |
-| **Revalidation** | Cache hỏi origin qua ETag/Last-Modified | GET có validator rõ, tránh tải lại body | Origin vẫn cần đủ khả dụng và đọc đúng nguồn |
-| **Bypass/no-store** | Không cache response có rủi ro cao | Thanh toán/quyền nhạy cảm hoặc trạng thái không được lưu | Tải và latency origin cao hơn |
+| **TTL expiration** | Entries auto-expire by age | Rarely changing data tolerating bounded lag | Does not catch updates immediately |
+| **Invalidate on write** | Delete related keys right after source updates | APIs controlling the write path | DB write and cache delete aren't one transaction |
+| **Update cache on write** | Write new value into cache during writes | Read-heavy data needing fast updates | Races between old/new writes; multi-tier caches |
+| **Event-driven invalidation** | Emit change events; consumers evict/version | Multiple interested services/instances | Late, duplicate, dropped, or out-of-order events |
+| **Versioned/immutable keys** | Key/URL rotates when content changes | Static assets, snapshots, versioned data | Must update pointers/references to new versions |
+| **Surrogate-key/tag purge** | CDN purges tagged groups of responses | Lists/pages sharing the same resource | Provider-dependent; purges aren't always instant |
+| **Revalidation** | Cache asks origin via ETag/`Last-Modified` | GETs with clean validators avoiding body transfers | Origin must stay healthy and read accurate source |
+| **Bypass/`no-store`** | Skip caching high-risk responses | Payments, sensitive auth, non-storable state | Higher origin load and latency |
 
-**Không nhất thiết chọn đúng một cách.** Một API thường kết hợp **event invalidation + TTL làm lưới an toàn + conditional GET**. Nhưng mỗi lớp tăng độ phức tạp; cần định nghĩa ranh giới và độ trễ cho phép.
+**You don't have to pick only one.** APIs commonly combine **event invalidation + safety-net TTLs + conditional GETs**. Every layer adds complexity; define bounds and acceptable lag clearly.
 
-### 8.2. TTL-only: đơn giản nhưng có cửa sổ stale
+### 8.2. TTL-Only: Simple, Yet Leaves a Stale Window
 
-Với `GET /v1/public/products/{id}`, TTL 60 giây nghĩa là response có thể tiếp tục phản ánh giá cũ trong khoảng còn fresh sau khi nguồn đổi. Nếu hợp đồng cho phép **độ trễ cập nhật tới mức nào đó**, TTL-only có thể đủ.
+For `GET /v1/public/products/{id}`, a 60s TTL means responses can reflect old prices for up to 60 seconds post-update. If the contract permits **bounded update lag**, TTL-only may suffice.
 
-Nếu công bố “giá niêm yết cập nhật ngay khi người bán sửa”, TTL-only **không đủ**. Ngay cả TTL 1 giây cũng có thể không phù hợp với quyết định giao dịch yêu cầu nhất quán tức thời.
+If the contract promises "list price updates immediately when sellers edit," TTL-only **fails**. Even a 1-second TTL cannot satisfy transactional decisions needing real-time consistency.
 
-### 8.3. Invalidate on write
+### 8.3. Invalidate on Write
 
-Một quy trình đơn giản:
+A basic flow:
 
 ```text
 PUT /v1/products/SKU-5831
-  -> xác thực, phân quyền và validation
-  -> ghi giá mới vào database
+  -> authenticate, authorize, validate
+  -> write new price to database
   -> commit
-  -> invalidate các cache key liên quan
-  -> trả response theo hợp đồng
+  -> invalidate related cache keys
+  -> return response per contract
 ```
 
-Sau khi commit, server cần xét không chỉ `products:detail:SKU-5831` mà cả:
+Post-commit, consider not only `products:detail:SKU-5831`, but also:
 
-- Danh sách sản phẩm theo category.
-- Kết quả tìm kiếm, lọc/sắp xếp theo giá.
-- Trang tổng hợp quảng cáo có chèn giá.
-- CDN và browser cache của những URL đã công bố.
-- Cache của một downstream service tự sao chép catalog.
+- Category product lists.
+- Search results and price-sorted/filtered views.
+- Promotional landing aggregates embedding prices.
+- CDN and browser caches for published URLs.
+- Downstream services caching catalog copies.
 
-**Chỉ xóa detail key rồi bỏ quên danh sách** có thể khiến `GET /products/{id}` đúng còn `GET /products?sort=price` sai.
+**Deleting only the detail key while forgetting lists** makes `GET /products/{id}` accurate while `GET /products?sort=price` stays stale.
 
-### 8.4. Event-driven invalidation khi nhiều service ghi/đọc
+### 8.4. Event-Driven Invalidation Across Services
 
-Ví dụ catalog service phát `product.updated` sau khi giá thay đổi:
+Catalog service emits `product.updated` after a price change:
 
 ```json
 {
@@ -538,59 +536,59 @@ Ví dụ catalog service phát `product.updated` sau khi giá thay đổi:
 }
 ```
 
-Các service nhận event có thể vô hiệu hóa cache riêng. Cần:
+Subscribers invalidate their caches. Require:
 
-- Event ID và cơ chế **dedup** vì broker có thể giao lại.
-- Version/source rõ để không áp dụng event cũ sau event mới.
-- Bảo đảm publish sau hoặc cùng với commit dữ liệu; **transactional outbox** có thể giúp không mất ý định phát event.
-- Con đường reconciliation nếu event bị mất, consumer down hoặc cache không thể xóa.
-- TTL/validator làm giới hạn phụ cho trường hợp invalidation không đến.
+- Event IDs and **deduplication** for at-least-once broker delivery.
+- Explicit versions/sources so older events never overwrite newer state.
+- Guaranteed post-commit publishing—**transactional outbox** prevents lost publish intents on crashes.
+- Reconciliation paths when events drop, consumers go down, or cache deletes fail.
+- Safety-net TTLs/validators when invalidation misses.
 
-Một event `product.updated` không tự định nghĩa **những cache key nào** cần xóa; đó là phần của mô hình dependency giữa tài nguyên nguồn và các derived views.
+A `product.updated` event does not inherently define **which cache keys** depend on it; maintain a dependency model mapping sources to derived views.
 
-### 8.5. Versioned keys và content-addressed URLs
+### 8.5. Versioned Keys and Content-Addressed URLs
 
-Với asset tĩnh, một cách đặc biệt hữu ích là đưa version/hash vào URL:
+For static assets, embedding hashes/versions in URLs works exceptionally well:
 
 ```text
 /assets/catalog/banners/banner.v17.4ca8ef.png
 /assets/catalog/banners/banner.v18.9a71b2.png
 ```
 
-Content khi đã được xuất bản có thể xem là **bất biến theo URL**, cho phép cache lâu:
+Once published, content at a URL is **immutable**, permitting long caching:
 
 ```http
 Cache-Control: public, max-age=31536000, immutable
 ```
 
-Khi đổi nội dung, phát hành **URL mới**; các tài liệu/trang tham chiếu mới phải được cập nhật và được phục vụ với freshness policy phù hợp. Nếu đổi byte tại URL cũ đã công bố là immutable, client có thể tiếp tục thấy bản cũ trong thời gian rất dài.
+On edits, publish a **new URL** and refresh referencing HTML/APIs with appropriate freshness policies. Mutating bytes at an old URL marked `immutable` traps clients on stale assets for ages.
 
-**Vấn đề “con trỏ” vẫn tồn tại:** trang HTML/API trả tên asset hiện tại phải có cách được làm mới. Versioned asset key không tự làm mọi client nhận bản tham chiếu mới ngay.
+**The "pointer problem" remains:** HTML/API payloads returning active asset URLs must refresh promptly. Versioned asset keys do not automatically push new pointers to clients.
 
-### 8.6. Purge theo URL và theo tag
+### 8.6. Purging by URL vs. Tag
 
-Một CDN có thể hỗ trợ xóa theo URL hoặc theo **surrogate key/cache tag**. Ví dụ nhiều response gắn tag `product-SKU-5831`, khi sản phẩm đổi thì purge tất cả những response liên quan.
+CDNs often support purging by URL or **surrogate key / cache tag**. Tagging multiple responses with `product-SKU-5831` lets one purge clear every view displaying that product.
 
-Các đặc điểm cụ thể như header tag, API purge, phạm vi edge, latency và khả năng invalidation có tính toàn cục **phụ thuộc CDN/provider**. Đừng coi một lệnh purge trả `2xx` là bằng chứng tất cả edge, browser và cache ứng dụng đã lập tức làm mới; cần đo hiệu lực và có fallback TTL/validator tương ứng.
+Tag header syntax, purge APIs, edge scope, latency, and global propagation **depend on the CDN provider**. Never treat a `2xx` purge API response as proof that every edge, browser, and app cache refreshed instantaneously—measure lag and keep fallback TTLs/validators.
 
-## 9. Cache-aside, write-through, write-around và write-behind
+## 9. Cache-Aside, Write-Through, Write-Around, and Write-Behind
 
-### 9.1. Cache-aside (lazy loading)
+### 9.1. Cache-Aside (Lazy Loading)
 
-Đây là mô hình phổ biến ở application layer:
+Common at application layer:
 
 ```mermaid
 flowchart TD
     A["GET product"] --> B{"Cache hit?"}
-    B -->|"Có, hợp lệ"| C["Trả dữ liệu cache"]
-    B -->|"Không / expired"| D["Đọc nguồn authoritative"]
-    D --> E{"Đọc thành công và cacheable?"}
-    E -->|"Có"| F["Lưu cache với TTL/metadata"]
-    F --> G["Trả dữ liệu mới"]
-    E -->|"Không"| H["Trả lỗi/trạng thái theo contract"]
+    B -->|"Yes, valid"| C["Return cached data"]
+    B -->|"No / expired"| D["Read authoritative source"]
+    D --> E{"Read succeeded & cacheable?"}
+    E -->|"Yes"| F["Store in cache with TTL/metadata"]
+    F --> G["Return fresh data"]
+    E -->|"No"| H["Return error/state per contract"]
 ```
 
-Pseudocode cơ bản:
+Basic pseudocode:
 
 ```text
 function getProduct(productId, principal):
@@ -611,60 +609,60 @@ function getProduct(productId, principal):
     return fresh
 ```
 
-Ví dụ này cố ý **đơn giản**. Trong hệ thống thực, một cache hit có thể có thông tin đã cũ về **quyền hiện tại**; thứ tự kiểm tra authorization và chiến lược lưu cache phải đảm bảo không bypass quyền. Concurrency giữa cache miss, write và set cache cũng cần bảo vệ.
+This is intentionally **simplified**. Real systems must ensure cache hits never serve **stale permissions**, guard authorization order, and handle concurrency races across misses, writes, and fills.
 
-### 9.2. Write-through
+### 9.2. Write-Through
 
-Một lớp ghi nhận update và đồng bộ nội dung cache ngay trên đường ghi, theo chính sách đã thiết kế. Nếu nguồn dữ liệu authoritative là database, chỉ ghi cache rồi báo thành công khi DB chưa commit có thể khiến client nhìn thấy dữ liệu không bền vững. Thứ tự ghi và phương án recovery khi một bước thất bại phải được định nghĩa.
+Writes update both the authoritative store and cache synchronously in a defined flow. If the database is authoritative, updating cache and reporting success before DB commit exposes uncommitted data. Define write order and partial-failure recovery explicitly.
 
-**“Ghi cùng lúc DB và Redis” không tự có atomic transaction xuyên cả hai.** Phải xác định nguồn sự thật và điều kiện nào cho phép trả response thành công.
+**"Writing to DB and Redis together" does not give an atomic distributed transaction.** Define the source of truth and exact commit rules for returning success.
 
-### 9.3. Write-around
+### 9.3. Write-Around
 
-Lệnh ghi cập nhật nguồn dữ liệu, không nhất thiết đưa ngay đối tượng vào cache; lần đọc sau nạp lại. Mô hình này có thể tránh làm đầy cache với dữ liệu ít được đọc, nhưng phải **invalidate entry cũ** hoặc bảo vệ khỏi stale; nếu bỏ bước này, client có thể thấy dữ liệu trước lần ghi trong suốt TTL.
+Writes update the source directly without populating the cache; future reads load on miss. Prevents cold-write cache pollution, yet must **invalidate stale entries** or protect against old values lingering throughout TTL.
 
-### 9.4. Write-behind/write-back
+### 9.4. Write-Behind / Write-Back
 
-Đường ghi cập nhật cache/buffer trước, ghi xuống nguồn authoritative **sau**. Nó có thể cải thiện latency và gom nhiều ghi, nhưng mở ra rủi ro:
+Writes hit cache/buffers first and flush to the authoritative store **asynchronously later**. Cuts write latency and coalesces writes, yet introduces major risks:
 
-- Dữ liệu bị mất khi cache/worker crash trước khi persist.
-- Những client khác đọc database thấy trạng thái cũ.
-- Xung đột version hoặc thứ tự ghi khi flush.
-- Thao tác tiền/tồn kho có thể được báo thành công khi hiệu ứng bền vững chưa xảy ra.
+- Data loss if cache/worker crashes before flushing.
+- Concurrent readers querying the DB see pre-write state.
+- Version/ordering conflicts during flush.
+- Payments/inventory reporting success before durable persistence.
 
-Với API có contract ghi dữ liệu quan trọng, **không tự sử dụng write-behind** chỉ vì “nhanh hơn”. Nếu chọn, phải công bố rõ mức durability, failure semantics, operation status và quy trình replay/recovery.
+For critical write APIs, **never adopt write-behind casually** just for speed. If used, explicitly document durability guarantees, failure semantics, operation states, and replay/recovery.
 
-### 9.5. Bảng lựa chọn
+### 9.5. Pattern Selection Table
 
-| Mô hình | Read | Write | Vấn đề chính cần kiểm soát |
+| Pattern | Read Path | Write Path | Key Risks to Control |
 | --- | --- | --- | --- |
-| Cache-aside | Miss → origin → fill | DB ghi; invalidate cache | Race fill stale, stampede và key dependency |
-| Write-through | Đọc cache hoặc origin | Cập nhật nguồn/cache theo quy tắc ghi | Thứ tự/atomicity và sự cố giữa hai hệ |
-| Write-around | Miss có thể tải nguồn | Ghi nguồn, không nạp cache mới | Entry cũ phải hết hiệu lực |
-| Write-behind | Đọc cache trước | Cache nhận write, flush origin sau | Durability, ordering và consistency |
+| Cache-aside | Miss → origin → fill | Write DB; invalidate cache | Stale-fill races, stampedes, key dependencies |
+| Write-through | Read cache or origin | Update source/cache per write rule | Ordering/atomicity and cross-store failures |
+| Write-around | Miss loads source | Write source, skip filling cache | Old entry must be invalidated |
+| Write-behind | Read cache first | Cache takes write, flushes origin later | Durability, ordering, and consistency |
 
-**Cache được đặt ở đâu không tự quyết định consistency.** Một mô hình có thể đúng hoặc sai tùy bất biến, transaction, điểm ghi, consumer và biện pháp chống race thực tế.
+**Cache placement alone never determines consistency.** Correctness depends on invariants, transactions, write paths, consumers, and race defenses.
 
-## 10. Race condition khi vừa ghi database vừa cập nhật cache
+## 10. Race Conditions When Writing DB and Updating Cache
 
-### 10.1. Xóa cache trước khi commit: một thứ tự nguy hiểm
+### 10.1. Deleting Cache Before Commit: A Dangerous Order
 
-Giả sử service đang sửa giá sản phẩm:
+Suppose a service updates a product price:
 
 ```text
 Writer: DELETE cache key product:SKU-5831
-Reader: cache MISS, đọc giá cũ 120000 từ DB
-Reader: SET cache giá cũ 120000, TTL 60 giây
-Writer: COMMIT giá mới 150000 vào DB
+Reader: cache MISS, reads old price 120000 from DB
+Reader: SET cache old price 120000, TTL 60s
+Writer: COMMIT new price 150000 to DB
 ```
 
-Cache đã được **nạp lại bằng dữ liệu cũ trước commit**. Writer không xóa lần nữa, nên một key stale có thể tiếp tục tồn tại. Vì thế, “xóa cache ở bất kỳ lúc nào quanh thao tác ghi” không phải một bảo đảm consistency.
+The cache just **refilled with pre-commit stale data**, and the writer won't delete again—leaving stale state until TTL expiry. "Delete cache around the write" is no consistency guarantee.
 
-**Thông lệ hữu ích:** Với mô hình DB là nguồn có thẩm quyền, thường đặt invalidation **sau commit** thay vì trước commit. Nhưng như phần dưới sẽ thấy, điều đó **vẫn chưa loại bỏ toàn bộ race**.
+**Good practice:** When DB is authoritative, invalidate **after commit** rather than before. Yet as shown next, even that **does not eliminate all races**.
 
-### 10.2. Commit rồi xóa: vẫn có thể gặp stale fill
+### 10.2. Commit Then Delete: Stale Fills Can Still Happen
 
-Một lịch thực thi:
+An execution interleaving:
 
 ```mermaid
 sequenceDiagram
@@ -682,30 +680,30 @@ sequenceDiagram
     W->>C: DELETE product key
     C-->>W: Deleted
     R->>C: SET price=120000, v12
-    Note over C: Giá cũ được nạp sau lệnh invalidation
+    Note over C: Stale price written after invalidation
 ```
 
-Reader A bắt đầu miss trước update, nhận snapshot cũ và **đặt lại key sau khi writer đã xóa**. Nếu cache chỉ kiểm soát bằng TTL, giá cũ có thể còn tới khi hết hạn tiếp theo. Đây là một ví dụ **stale cache resurrection**.
+Reader A missed before the update, read the old snapshot, and **wrote it back after Writer B's delete**. With TTL alone, `v12` lingers until expiry—known as **stale cache resurrection**.
 
-Một cách khắc phục không thể chỉ viết “commit rồi delete là xong”. Phải quyết định **mức bảo đảm cần đạt** và chọn cơ chế tương ứng.
+Never stop at "commit then delete." Choose explicit defenses matching your consistency requirements.
 
-### 10.3. Các biện pháp bảo vệ race
+### 10.3. Race Protection Mechanisms
 
-| Cơ chế | Ý tưởng | Giới hạn |
+| Mechanism | Idea | Limitations |
 | --- | --- | --- |
-| **TTL hữu hạn** | Entry sai tự hết hạn sau một khoảng | Không loại bỏ cửa sổ stale; có thể kéo dài nếu entry được nạp lại từ nguồn cũ |
-| **Version-aware cache write** | Chỉ ghi cache nếu version không cũ hơn version đã biết/đang lưu | Cần quản lý version và thao tác CAS đúng; một key bị xóa có thể mất thông tin version |
-| **Generation/fencing token** | Mỗi lần invalidate tăng generation, cache fill chỉ chấp nhận generation còn hiện hành | Cần lưu generation bền vững đủ lâu và triển khai so sánh nguyên tử |
-| **Invalidate sau commit + outbox** | Giảm nguy cơ mất thông báo thay đổi khi process crash | Event delivery có độ trễ; vẫn phải xử lý stale fill và thứ tự |
-| **Read authoritative khi bắt buộc** | Bỏ qua cache hoặc so version ở nguồn khi ra quyết định quan trọng | Chi phí latency/tải nguồn cao hơn |
-| **Versioned namespace/key** | Bản mới vào key khác, old key không đè key mới | Phải giải quyết cách lấy current version/reference nhất quán |
-| **Delayed second invalidation** | Xóa lại sau một khoảng đoán trước để giảm khả năng stale | Chỉ là biện pháp giảm thiểu, **không tạo bảo đảm tuyệt đối** |
+| **Finite TTL** | Bad entries expire eventually | Doesn't eliminate stale window; resets if refilled from stale source |
+| **Version-aware cache write** | Only write cache if version ≥ stored/known version | Needs CAS and version tracking; deleted keys lose prior version |
+| **Generation / fencing token** | Each invalidation bumps generation; fills succeed only on current generation | Generation must persist safely with atomic compare-and-set |
+| **Post-commit invalidation + outbox** | Prevents lost notifications on crashes | Delivery lag; still needs stale-fill and ordering protection |
+| **Authoritative reads when critical** | Bypass cache or check version at source for key decisions | Higher latency/load on authoritative store |
+| **Versioned namespaces/keys** | New versions use new keys so old values never overwrite new keys | Requires consistent resolution of current version/pointer |
+| **Delayed second invalidation** | Re-delete after an estimated delay to shrink stale risk | Best-effort mitigation only, **no strict guarantee** |
 
-Một thuật toán version-aware phải tính tới trường hợp **cache entry cũ đã bị xóa**: nếu chỉ so với entry hiện tại, reader cũ có thể ghi lại khi key vắng mặt. Thường cần một **generation/watermark** còn được lưu hoặc một nguồn version có thẩm quyền, không chỉ lệnh `SET if key missing`.
+Version-aware algorithms must handle **missing deleted keys**: checking only the cached entry allows an old reader to resurrect `v12` into an empty slot. Store a persistent **generation/watermark** or authoritative version check rather than plain `SETNX`.
 
-### 10.4. Mã giả có generation token
+### 10.4. Pseudocode Using Generation Tokens
 
-Mô hình định hướng:
+Conceptual model:
 
 ```text
 function readProductWithGeneration(productId):
@@ -733,27 +731,27 @@ function updateProduct(productId, change):
     publishAndApplyInvalidationWithRetry(productId)
 ```
 
-Đây là **mô hình khái niệm**, không thể copy-paste mà xem là linearizable. `setIfGenerationStillEquals` phải là **một phép kiểm tra–ghi nguyên tử**; generation update cần được điều phối với commit/version và chống event cũ gây hồi quy. Nếu invalidation đến chậm sau commit, một bản cũ vẫn có thể được đọc trong khoảng đó. Nếu yêu cầu **read-your-writes hoặc strong consistency**, phải thiết kế thêm cơ chế version/session barrier hoặc đọc authoritative thay vì trông chờ hoàn toàn vào event.
+This is a **conceptual model**—do not copy-paste assuming linearizability. `setIfGenerationStillEquals` must be an **atomic check-and-set**; generation increments must coordinate with commits/versions and guard against stale out-of-order events. If invalidations lag post-commit, old values still appear briefly. For **read-your-writes or strong consistency**, add version/session barriers or authoritative reads rather than relying purely on async events.
 
-### 10.5. Tranh chấp khi nhiều writer
+### 10.5. Multiple Concurrent Writers
 
-Writer A cập nhật `v13`, writer B cập nhật `v14`. Event invalidate có thể đến theo thứ tự:
+Writer A commits `v13`; writer B commits `v14`. Invalidation events can arrive out of order:
 
 ```text
 DB commit v13 -> event E13
 DB commit v14 -> event E14
-Consumer nhận E14 trước E13
+Consumer receives E14 before E13
 ```
 
-Nếu consumer chỉ **DELETE** cùng key thì E13 đến muộn có thể gây thêm miss nhưng không trực tiếp đặt lại giá cũ. Nếu consumer **SET cache bằng snapshot có trong event** và áp dụng E13 sau E14, cache có thể trở lại `v13`. Cần version monotonic/CAS và policy xử lý event sai thứ tự.
+If the consumer only **`DELETE`s** keys, late `E13` causes an extra miss without restoring stale data. If the consumer **`SET`s cache from event payloads**, applying `E13` after `E14` rolls the cache back to `v13`! Enforce monotonic versions/CAS and ignore out-of-order stale events.
 
-**Thời gian event đến không chứng minh độ mới của giá trị.** Ưu tiên source version/sequence được phát hành đúng phạm vi; không dùng đồng hồ của hai service khác nhau làm thứ tự chắc chắn khi có clock skew.
+**Event arrival time does not prove data recency.** Order by scoped source versions/sequences—never rely on wall clocks across services subject to clock skew.
 
-## 11. Invalidation là vấn đề của quan hệ giữa resource và derived view
+## 11. Invalidation Depends on Resource-to-Derived-View Relationships
 
-### 11.1. Một thay đổi nguồn có thể ảnh hưởng nhiều query
+### 11.1. One Source Edit Affects Many Queries
 
-Ví dụ người bán sửa:
+Suppose a seller updates:
 
 ```json
 {
@@ -765,76 +763,76 @@ Ví dụ người bán sửa:
 }
 ```
 
-Những response phụ thuộc có thể gồm:
+Affected responses can include:
 
 - `GET /v1/public/products/SKU-5831`.
 - `GET /v1/public/products?category=shoes`.
 - `GET /v1/public/products?sort=price&direction=asc`.
 - `GET /v1/public/products?inStock=true`.
 - `GET /v1/public/products?search=running`.
-- Dashboard thống kê tổng số sản phẩm đang bán.
-- CDN phục vụ trang chủ có danh sách “Sản phẩm nổi bật”.
+- Dashboard stats counting active products.
+- CDN homepage featuring "Trending Products."
 
-Nếu chỉ xóa cache detail, một list có thể **vẫn chứa sản phẩm đã hết hàng**, hoặc thứ tự giá vẫn sai. Cần mô hình **đồ thị phụ thuộc** từ thay đổi nguồn tới các response được materialize.
+Clearing only the detail key leaves lists **still showing an out-of-stock item** or sorted by stale price. Model a **dependency graph** from source mutations to materialized views.
 
-### 11.2. Lựa chọn theo phạm vi invalidation
+### 11.2. Scoping Invalidation Strategies
 
-| Cách | Khi hữu ích | Chi phí/rủi ro |
+| Approach | When Useful | Cost/Risk |
 | --- | --- | --- |
-| Xóa key cụ thể theo resource | Detail response, key biết rõ | Bỏ sót các list/query khác |
-| Xóa nhóm bằng tag | CDN/query có tag liên quan resource | Cần quản lý tag, khả năng purge provider |
-| Tăng namespace version của collection | Nhiều query cùng phụ thuộc collection | Nhiều cache miss sau đổi version; cần quản lý key cũ |
-| TTL ngắn cho query động | Không thể biết hết mọi biến thể filter/sort | Tải origin tăng, thời gian stale vẫn còn |
-| Duy trì dependency index | Nhiều derived view quan trọng cần invalidation chính xác | Chi phí index và transaction cao |
-| Không cache với truy vấn quan trọng | Tránh stale cho hoạt động nhạy cảm | Latency/chi phí nguồn cao |
+| Delete specific resource keys | Detail views with known keys | Misses lists and derived queries |
+| Tag-based group purge | CDNs/queries tagged by resource | Tag management overhead; provider purge limits |
+| Bump collection namespace version | Many queries depend on one collection | Mass cache misses on version bump; stale-key cleanup |
+| Short TTL on dynamic queries | Too many filter/sort permutations to track | Higher origin load; brief staleness remains |
+| Maintain dependency index | High-value derived views needing precise purge | Indexing and transaction overhead |
+| Skip caching critical queries | Avoids staleness on sensitive paths | Higher latency/source load |
 
-Một API có phân trang cần xét **collection membership và thứ tự**. Nếu thêm/xóa sản phẩm, trang 1 và trang 2 có thể thay đổi dù một ID cụ thể trên trang 2 không bị sửa. Cursor phân trang có thể dựa trên snapshot/version; một cursor cũ có thể cần invalidation hoặc semantics riêng khi dữ liệu đổi.
+Paginated APIs also face **membership and ordering shifts**. Adding/removing an item shifts page 1 and page 2 even if items on page 2 stayed untouched. Cursor pagination can bind to snapshot/versions with clear semantics when underlying collections change.
 
-### 11.3. Xóa cache list có thể gây nhiều miss đồng thời
+### 11.3. Purging Lists Can Trigger Concurrent Misses
 
-Nếu một thay đổi giá làm invalidate **toàn bộ danh mục** ở mọi edge, hàng trăm nghìn client có thể cùng truy cập origin. Cần phối hợp:
+If one price edit invalidates **the whole catalog** across all edges, hundreds of thousands of callers can stampede origin. Combine:
 
-- Phạm vi purge vừa đủ.
-- `stale-while-revalidate` khi use case cho phép.
-- Request coalescing/singleflight theo key.
-- Giới hạn concurrency và queue.
-- Prewarming những key rất nóng nếu cần.
+- Minimal sufficient purge scope.
+- `stale-while-revalidate` where use cases allow.
+- Per-key request coalescing / single-flight.
+- Concurrency caps and queueing.
+- Pre-warming ultra-hot keys when warranted.
 
-**Cache invalidation đúng logic nhưng làm sập origin** vẫn là thiết kế chưa đủ độ tin cậy.
+**Logically accurate invalidation that crashes origin** is still an unreliable design.
 
-## 12. Độ nhất quán ở nhiều tầng và kỳ vọng của client
+## 12. Multi-Layer Consistency and Client Expectations
 
-### 12.1. Eventual consistency: thay đổi có thể hiện muộn
+### 12.1. Eventual Consistency: Changes Appear After a Lag
 
-Với TTL và invalidation bất đồng bộ, consumer có thể tiếp tục nhìn thấy dữ liệu cũ trong một khoảng. Nếu hệ thống **chỉ cam kết eventual consistency**, phải giải thích độ trễ dự kiến, cách quan sát freshness và endpoint nào cần đọc trực tiếp nguồn.
+With TTLs and async invalidation, consumers can temporarily see old data. If the API **promises only eventual consistency**, document expected lag, freshness signals, and which endpoints read authoritative sources.
 
-“Eventually” không phải lời hứa **dữ liệu sẽ cập nhật trong N giây** nếu chưa có cơ chế và SLA chứng minh N. Có thể cung cấp mục tiêu đo được — ví dụ 99% các thay đổi danh mục phản ánh tại edge trong 10 giây — nhưng phải có telemetry và quy trình khi vượt ngưỡng.
+"Eventually" is not a promise of **"updates within N seconds"** unless mechanisms and SLAs back up N. You may publish measurable targets—e.g., 99% of catalog updates reflect at edges within 10 seconds—backed by telemetry and alerts when breached.
 
-### 12.2. Read-your-writes: vừa sửa xong cần nhìn thấy thay đổi của mình
+### 12.2. Read-Your-Writes: Users See Their Own Edits Immediately
 
-Người dùng:
+User flow:
 
 ```text
 PUT /v1/profile -> 200 OK, name = "Nguyễn An"
-GET /v1/profile -> response cache vẫn name = "An"
+GET /v1/profile -> cached response still shows name = "An"
 ```
 
-Nếu hợp đồng hứa **read-your-writes**, response cũ ngay sau update là vi phạm. Có thể bảo vệ bằng:
+If the contract promises **read-your-writes**, stale reads right after edits break it. Mitigations:
 
-- Invalidate/bypass cache cho principal sau một write thành công.
-- Dùng **source version** trả từ write, khi GET yêu cầu phiên bản không thấp hơn version đó.
-- Session stickiness hay đọc primary trong một khoảng, nếu kiến trúc bảo đảm phù hợp.
-- Đồng bộ hóa cache trước khi xác nhận write, với mô hình failure rõ.
+- Invalidate/bypass cache for the principal after successful writes.
+- Return a **source version** from the write and require subsequent GETs to read ≥ that version.
+- Use session stickiness or primary reads for a brief post-write window where architecture allows.
+- Synchronize caches before confirming writes, with clear failure semantics.
 
-Mỗi lựa chọn có đánh đổi và không tự chuyển thành cam kết toàn cục. `200 OK` của PUT không tự xóa HTTP cache đã có trong browser của một thiết bị khác nếu chưa có quy tắc invalidation/revalidation tương ứng.
+Each option involves trade-offs and rarely holds globally without effort: a `200 OK` from `PUT` will not clear browser HTTP caches on another device without explicit invalidation/revalidation rules.
 
-### 12.3. Monotonic reads: không nhìn thấy phiên bản đi lùi
+### 12.3. Monotonic Reads: Versions Never Go Backward
 
-Một user đọc `product v14` từ một instance, sau đó đọc `v13` từ replica khác do replication lag. Nếu ứng dụng cần **monotonic reads**, cần cơ chế session/version barrier, chọn nguồn hoặc chính sách không hạ version. Cache hit ratio không nói cho biết dữ liệu có lùi phiên bản hay không.
+A user reads `product v14` from one instance, then reads `v13` from a lagging replica. If **monotonic reads** are needed, enforce session/version barriers, source pinning, or version-floor checks. Cache hit ratios never reveal version regressions.
 
-### 12.4. Strong consistency cho quyết định có tác dụng phụ
+### 12.4. Strong Consistency for Side-Effecting Decisions
 
-Với:
+For:
 
 ```http
 POST /v1/reservations HTTP/1.1
@@ -843,9 +841,9 @@ Content-Type: application/json
 {"productId":"SKU-5831","quantity":1}
 ```
 
-**Không dùng số tồn kho trong cache như chứng cứ đủ để giữ hàng** nếu API bảo đảm không bán quá số lượng. Server phải thực hiện điều kiện tạo reservation trên nguồn dữ liệu có thẩm quyền trong transaction hoặc cơ chế nhất quán tương đương.
+**Never trust cached stock counts as proof to reserve inventory** if the API guarantees no overselling. Execute reservation checks against the authoritative store inside a transaction or equivalent consistency mechanism.
 
-Một phép kiểm tra tại điểm ghi có thể là:
+An atomic write check:
 
 ```sql
 UPDATE inventory
@@ -854,19 +852,19 @@ WHERE product_id = :product_id
   AND available_units >= :quantity;
 ```
 
-Hệ thống phải kiểm tra kết quả (ví dụ đúng một hàng cập nhật) và quản lý transaction/outbox cho reservation. **Atomic update** giúp giữ bất biến tồn kho trong phạm vi DB, nhưng nếu client retry sau timeout, còn cần **idempotency** để ngăn trừ thêm một lần. Cache có thể hỗ trợ hiển thị, không thay thế điểm quyết định nghiệp vụ.
+Verify affected row counts (e.g., exactly 1 row updated) and manage transactions/outbox for the reservation. **Atomic updates** enforce stock invariants inside the DB, while **idempotency** prevents double deductions if clients retry after timeouts. Caches assist display—never business-critical decisions.
 
-### 12.5. Vì sao tăng TTL không giải quyết tính nhất quán?
+### 12.5. Why Tuning TTLs Cannot Solve Consistency Guarantees
 
-TTL dài làm giảm số lần truy vấn origin, nhưng **tăng khoảng có thể phục vụ dữ liệu stale** nếu không có invalidation. TTL ngắn giúp giảm cửa sổ trung bình trong nhiều trường hợp, nhưng không tự bảo đảm read-your-writes, monotonic reads hay atomic reservation.
+Long TTLs cut origin queries yet **widen stale windows** without invalidation. Short TTLs shrink average lag yet still fail to guarantee read-your-writes, monotonic reads, or atomic reservations.
 
-**Muốn cam kết consistency mạnh, phải xác định nguồn có thẩm quyền và cách kiểm tra/ghi tại điểm quyết định**, không chỉ chọn một con số TTL.
+**Strong consistency requires identifying the authoritative source and enforcing checks/writes at decision time**, not tweaking TTL numbers.
 
-## 13. Bảo mật dữ liệu cá nhân, tenant và cache poisoning
+## 13. Personal Data, Tenant Isolation, and Cache Poisoning
 
-### 13.1. Cached response vẫn phải có quyền truy cập
+### 13.1. Cached Responses Still Require Access Checks
 
-Giả sử:
+Suppose:
 
 ```http
 GET /v1/orders/ORD-5831 HTTP/1.1
@@ -874,91 +872,91 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ```
 
-Response có tên khách, số điện thoại và địa chỉ. Nếu shared cache chỉ dùng key theo URI `/v1/orders/ORD-5831`, một request khác có thể nhận bản của người dùng trước.
+The response carries customer name, phone, and address. If a shared cache keys only by `/v1/orders/ORD-5831`, another caller can receive the first caller's order.
 
-**Các yêu cầu tối thiểu:**
+**Minimum safeguards:**
 
-- Xác thực và phân quyền tài nguyên trước khi trả dữ liệu theo chính sách API.
-- Không đưa response riêng tư vào shared cache trừ khi thiết kế đã chứng minh cacheability và isolation phù hợp.
-- Nếu application cache lưu dữ liệu riêng, key cần đúng phạm vi **tenant, resource, principal/role/field projection và API version** khi những yếu tố đó đổi representation.
-- Cache hit không được làm bỏ qua object-level authorization; nên xác định trách nhiệm kiểm tra quyền trên mỗi request.
-- Quy trình thu hồi quyền phải được thiết kế với TTL/invalidation của dữ liệu và **quyết định quyền** riêng.
+- Authenticate and authorize resources before returning data per API policy.
+- Never place private responses into shared caches unless isolation and cacheability are rigorously proven.
+- When app caches store private data, keys must include **tenant, resource, principal/role/field projection, and API version** whenever those alter outputs.
+- Cache hits must never skip object-level authorization; enforce permission checks on every request.
+- Revocation flows must govern TTLs/invalidation for both data and **cached auth decisions**.
 
-Theo HTTP caching, shared cache có những quy tắc hạn chế lưu response cho request có `Authorization`; một số directive cho phép dùng shared cache trong trường hợp cụ thể. Nhưng **được phép cache theo HTTP** không đồng nghĩa **đã được phép chia sẻ theo nghiệp vụ**, và cấu hình CDN sai vẫn có thể gây rò rỉ. Đối với nội dung nhạy cảm, lựa chọn bảo thủ thường là `Cache-Control: private, no-store` cùng policy ứng dụng đúng.
+Under HTTP caching, shared caches restrict storing responses for `Authorization` requests unless specific directives allow it. Yet **permitted by HTTP** never equals **permitted by business privacy**, and misconfigured CDNs still leak. For sensitive data, prefer `Cache-Control: private, no-store` alongside strict app policies.
 
-### 13.2. Cache key đủ chiều để tránh nhầm representation
+### 13.2. Include Every Content-Affecting Dimension in Keys
 
-Những chiều có thể ảnh hưởng nội dung:
+Dimensions that can alter responses:
 
-| Chiều | Ví dụ | Rủi ro nếu bỏ khỏi key trong khi có ảnh hưởng |
+| Dimension | Example | Risk If Omitted When Relevant |
 | --- | --- | --- |
-| Tenant/account | `TENANT-A` vs `TENANT-B` | Rò dữ liệu chéo tenant |
-| Principal/role | User vs admin | Trả trường quản trị cho user |
-| Locale | `vi-VN` vs `en-US` | Nội dung hoặc định dạng sai ngôn ngữ |
-| Currency | `VND` vs `USD` | Sai giá/đơn vị |
-| Query/filter/sort | `category=shoes&sort=price` | Danh sách sai điều kiện |
-| API version | `v1` vs `v2` | Sai schema và ý nghĩa field |
-| Representation | `application/json` vs định dạng khác | Trả nội dung sai type |
-| Region | Kho miền Bắc vs kho miền Nam | Sai tồn kho/khả năng giao |
-| Authorization scope | Khả năng xem một field riêng | Rò dữ liệu hoặc dùng sai policy |
+| Tenant/account | `TENANT-A` vs. `TENANT-B` | Cross-tenant data leak |
+| Principal/role | User vs. admin | Exposes admin fields to regular users |
+| Locale | `vi-VN` vs. `en-US` | Wrong language or formatting |
+| Currency | `VND` vs. `USD` | Wrong prices/units |
+| Query/filter/sort | `category=shoes&sort=price` | Wrong list contents |
+| API version | `v1` vs. `v2` | Wrong schema/field semantics |
+| Representation | `application/json` vs. other formats | Wrong `Content-Type` |
+| Region | North vs. South warehouse | Wrong stock/delivery availability |
+| Authorization scope | Permission to see sensitive fields | Data leak or policy violation |
 
-**Đừng tùy tiện đưa toàn bộ bearer token vào key hoặc log.** Thay vào đó, cache policy cần một cách định danh scope an toàn, tối giản và có khả năng thu hồi theo kiến trúc. Một dữ liệu thay đổi theo quyền có thể cần **không cache chung** dù key được tạo rất chi tiết.
+**Never shove raw bearer tokens into cache keys or logs.** Use minimal, safe, revocable scope identifiers. Permission-dependent data often belongs **out of shared caches** even with detailed keys.
 
-### 13.3. Cache poisoning có thể xuất hiện từ cách tạo key và header
+### 13.3. Cache Poisoning via Keys and Headers
 
-Nếu origin trả nội dung khác theo header/query nhưng cache không tính chiều đó vào key, một requester có thể khiến bản dành cho request riêng được dùng cho request khác. Những nguồn gây nhầm:
+When origin varies output by a header or query omitted from cache keys, one requester can poison the entry for others. Common culprits:
 
-- Header `Host` và forwarding headers do client/proxy xử lý không nhất quán.
-- Query parameter bị bỏ qua hoặc được chuẩn hóa khác giữa gateway/origin.
-- `Accept-Language`, `Accept`, feature flag hoặc cookie có ảnh hưởng response nhưng không được xét trong cache policy.
-- Một route có body/side effect nhưng bị cấu hình cache như GET công khai.
-- Response `Set-Cookie` hoặc dữ liệu cá nhân bị shared cache lưu không đúng.
+- `Host` and forwarding headers handled inconsistently by proxies/clients.
+- Queries stripped or normalized differently between gateway and origin.
+- `Accept-Language`, `Accept`, feature flags, or cookies shaping responses yet missing from cache policy.
+- Routes with bodies or side effects misconfigured as public cacheable GETs.
+- `Set-Cookie` or personal data accidentally stored in shared caches.
 
-Điểm bảo vệ là **cache key đúng, Vary đúng ở HTTP, cấu hình CDN/origin đồng thuận, validation và quyền**; không phải chỉ tăng entropy của key.
+Protect via **accurate cache keys, matching `Vary`, aligned CDN/origin configs, input validation, and authorization**—not merely adding entropy to keys.
 
-### 13.4. Signed URL, logout và thu hồi quyền
+### 13.4. Signed URLs, Logout, and Permission Revocation
 
-Một đường dẫn tài liệu có chữ ký/hạn sử dụng có thể được CDN cache. Nhưng việc URL hết hạn hoặc token bị thu hồi có thể **không tự xóa bản dữ liệu đã cache** nếu content được phục vụ trực tiếp mà không còn kiểm tra quyền như đã hứa. Phải đánh giá:
+Signed, expiring document URLs can get cached by CDNs. Yet link expiry or token revocation **will not clear cached CDN copies** if files serve directly without re-checking authorization. Verify:
 
-- URL có thể được chia sẻ lại không?
-- Chữ ký được kiểm tra tại edge trên **mỗi request** hay chỉ khi origin được gọi?
-- TTL cache có vượt quyền truy cập còn hiệu lực không?
-- Sau logout/thu hồi quyền, shared/private cache có thể còn trả nội dung không?
-- Nếu tài liệu cực kỳ nhạy cảm, có cần `no-store` hoặc kiểm tra quyền lại không?
+- Can URLs be forwarded/shared?
+- Are signatures checked at the edge on **every request**, or only on origin misses?
+- Can cache TTL outlive authorized access?
+- After logout/revocation, can shared/private caches keep serving content?
+- For ultra-sensitive files, should `no-store` or per-read authorization apply?
 
-**Một cache hit không được biến cơ chế cấp quyền có thời hạn thành quyền vĩnh viễn.**
+**A cache hit must never turn temporary access into permanent access.**
 
-### 13.5. Xóa dữ liệu và yêu cầu riêng tư
+### 13.5. Data Deletion and Privacy Compliance
 
-Khi có yêu cầu xóa dữ liệu cá nhân hoặc một chính sách retention, cần nghĩ tới:
+On personal-data deletion requests or retention limits, account for:
 
-- Dữ liệu nguồn và backup.
-- Redis/in-process caches.
-- CDN và browser/device caches.
-- Search index, derived views.
-- Log và hệ thống giám sát.
+- Authoritative data and backups.
+- Redis and in-process caches.
+- CDNs and browser/device caches.
+- Search indexes and derived views.
+- Logs and monitoring stores.
 
-TTL ở một cache không tự thực thi mọi nghĩa vụ lưu trữ/xóa dữ liệu của tổ chức. Với dữ liệu nhạy cảm hoặc yêu cầu xóa khẩn cấp, phải thiết kế **quy trình purge và chứng cứ thực thi theo từng lớp** phù hợp với chính sách, không hứa “xóa ngay mọi nơi” khi không có khả năng thực hiện.
+A cache TTL alone does not fulfill organizational deletion obligations. Build **per-layer purge procedures and verification** aligned with policy without claiming "instant global deletion" where infeasible.
 
-## 14. Cache stampede, hot keys và tải đột biến khi hết hạn
+## 14. Cache Stampedes, Hot Keys, and Expiry Spikes
 
-### 14.1. Thundering herd khi hàng nghìn request cùng miss
+### 14.1. Thundering Herd on Simultaneous Misses
 
-Một sản phẩm bán chạy có 20.000 client cùng truy cập mỗi giây. Nếu cache key hết TTL đúng lúc và 1.000 request cùng thấy miss, cả 1.000 có thể đồng loạt truy vấn database, gây tải đột biến.
+A popular product receives 20,000 requests/second. When its cache key expires and 1,000 requests miss simultaneously, all 1,000 hit the DB at once.
 
 ```mermaid
 flowchart TD
-    A["1.000 request cùng key"] --> B["Cache entry vừa hết hạn"]
-    B --> C["1.000 cache misses"]
-    C --> D["1.000 truy vấn origin"]
-    D --> E["Connection pool/DB quá tải"]
+    A["1,000 requests for same key"] --> B["Cache entry expires"]
+    B --> C["1,000 cache misses"]
+    C --> D["1,000 origin queries"]
+    D --> E["Connection pool/DB overload"]
 ```
 
-Đây là **cache stampede** (còn gọi thundering herd). TTL ngắn có thể làm stampede xảy ra thường xuyên hơn khi nhiều key nóng cùng hết hạn.
+This is a **cache stampede** (or thundering herd). Short TTLs trigger stampedes more frequently when hot keys expire together.
 
-### 14.2. Request coalescing/singleflight
+### 14.2. Request Coalescing / Single-Flight
 
-Một cơ chế có thể cho **một tác vụ nạp cache cho mỗi key**:
+Let **one loader fetch per key**:
 
 ```text
 if cache miss:
@@ -971,11 +969,11 @@ if cache miss:
         releaseWaiters()
 ```
 
-Một singleflight trong **một process** không tự điều phối các process khác. Nếu mỗi instance cùng có một loader, toàn cluster vẫn có nhiều truy vấn. Có thể cân nhắc distributed locking/coalescing với lease và fencing khi thật sự cần; thiết kế lỗi khóa, timeout và crash phải được xác minh.
+Single-flight inside **one process** does not coordinate across other instances—each instance still launches one loader. Distributed locking/coalescing with leases and fencing helps when truly needed, provided lock failures, timeouts, and crashes are handled cleanly.
 
-### 14.3. TTL jitter
+### 14.3. TTL Jitter
 
-Nếu 10.000 key được nạp cùng một đợt, đặt tất cả TTL đúng 300 giây có thể làm chúng hết hạn cùng lúc. Một chiến lược là thêm **jitter có giới hạn**:
+If 10,000 keys load in one batch with identical 300s TTLs, they expire simultaneously. Add **bounded jitter**:
 
 ```text
 baseTTL = 300 seconds
@@ -983,103 +981,103 @@ jitter = random value in [-30, +30] seconds
 effectiveTTL = baseTTL + jitter
 ```
 
-Đây là **ví dụ mô hình** để dàn trải misses; không phải giá trị mặc định. Nếu business freshness yêu cầu **không được cũ quá 300 giây**, jitter **dương** lên 330 giây sẽ vi phạm, trừ khi cơ chế invalidation/revalidation khác bảo đảm. Khi đó có thể chọn khoảng `[270, 300]` hoặc tách storage TTL khỏi business freshness.
+This is an **illustrative model** to stagger expirations, not a default. If business freshness requires **never exceeding 300 seconds**, positive jitter up to 330s violates it unless invalidation/revalidation covers the gap—so use negative-only jitter `[270, 300]` or decouple storage TTL from business freshness.
 
-### 14.4. Refresh ahead
+### 14.4. Refresh-Ahead
 
-Với những key rất nóng, hệ thống có thể nạp mới **trước khi hết hạn** để giảm miss. Nhưng:
+For ultra-hot keys, proactively refresh **before expiry** to prevent misses. However:
 
-- Nạp trước cũng phải kiểm tra quyền và nguồn.
-- Refresh không được đặt lại `asOf` giả nếu origin vẫn trả snapshot cũ.
-- Nếu đã có write/invalidation trong khi refresh, cần version/generation để tránh nạp bản stale.
-- Refresh chạy nền có thể tiêu thụ tải đáng kể; phải có concurrency budget.
+- Pre-refreshing must still respect permissions and authoritative sources.
+- Never reset `asOf` to `now` if origin returned an older snapshot.
+- Guard against concurrent writes/invalidations using versions/generations so refreshes never overwrite newer data.
+- Background refreshes consume capacity; enforce concurrency budgets.
 
-### 14.5. Circuit breaker không tự làm dữ liệu stale đủ an toàn
+### 14.5. Circuit Breakers Do Not Guarantee Stale Data Safety
 
-Khi origin bị sự cố, hệ thống có thể cân nhắc `stale-if-error` cho nội dung **được phép**. Tuy nhiên, circuit breaker chỉ làm giảm lời gọi origin; nó **không xác nhận** dữ liệu cache còn đúng quyền, đúng giá hay đủ mới cho quyết định.
+During origin outages, `stale-if-error` may serve eligible cached content. Yet circuit breakers only shed origin calls—they **never verify** that cached data still matches current permissions, prices, or freshness rules.
 
-Nếu request yêu cầu dữ liệu bắt buộc mới, trả `503` có thể đúng hơn việc phục vụ stale. Hành vi cache trong chế độ sự cố phải được thể hiện trong **hợp đồng API** và kiểm tra mức stale thực tế.
+When fresh data is mandatory, returning `503` beats serving unauthorized stale data. Failure-mode cache behavior must be explicit in the **API contract** and tested for staleness bounds.
 
-## 15. Negative caching: lưu “không tồn tại” cũng cần chính sách
+## 15. Negative Caching: Caching "Not Found" Needs Policy Too
 
-### 15.1. Vì sao có cache cho kết quả âm?
+### 15.1. Why Cache Negative Outcomes?
 
-Một API có thể nhận nhiều lần:
+APIs often receive repeated lookups for missing IDs:
 
 ```http
 GET /v1/public/products/SKU-NOT-FOUND HTTP/1.1
 Host: api.example.test
 ```
 
-Nếu sản phẩm thật sự không tồn tại, mỗi lần truy vấn database để trả `404` có thể tốn công. **Negative caching** là lưu kết quả “không tìm thấy” trong phạm vi/phương thức được phép.
+Querying the DB every time just to return `404` wastes load. **Negative caching** caches "not found" within permitted methods/scopes.
 
-Nhưng có hai tình huống khác nhau:
+Separate two completely different cases:
 
-1. Nguồn được truy vấn thành công và xác nhận **không có sản phẩm**.
-2. Database không truy cập được nên **không xác định được sản phẩm có tồn tại không**.
+1. Source was queried cleanly and confirmed **no product exists**.
+2. Database timed out so **existence could not be determined**.
 
-Trường hợp 2 **không được** ghi cache thành “not found”. Nếu API trả `404` giả trong thời gian sự cố, client có thể tin sản phẩm đã bị xóa.
+Case 2 **must never** be cached as "not found." Returning fake cached `404`s during outages tricks clients into thinking items were deleted.
 
-### 15.2. Negative TTL nên được đánh giá riêng
+### 15.2. Evaluate Negative TTLs Separately
 
-Giả sử product mới có thể được tạo ngay sau một `404` cũ. Cache `404` quá lâu có thể khiến product mới **vẫn như chưa tồn tại**. Có thể đặt negative TTL ngắn hơn positive TTL hoặc invalidation khi product được tạo. Quy tắc cụ thể dựa vào cách tạo tài nguyên và kỳ vọng của client.
+A product might be created seconds after an earlier `404`. Long negative TTLs make newly created products **invisible**. Use shorter negative TTLs than positive TTLs, or invalidate negative entries upon creation.
 
-HTTP caching còn có khả năng **heuristic caching** cho một số status, trong đó `404` có thể được cache theo quy tắc phù hợp. Nếu muốn kiểm soát chặt, API nên công bố `Cache-Control` rõ cho response quan trọng, không giả định mọi 404 tự động không cache.
+HTTP caching also permits **heuristic caching** on certain statuses including `404`. To maintain tight control, emit explicit `Cache-Control` headers on important responses rather than assuming `404`s never cache.
 
-### 15.3. `403`, `404` che giấu tài nguyên và cache scope
+### 15.3. `403`, `404` Resource Masking, and Cache Scope
 
-Một API có thể dùng `404` để tránh tiết lộ sự tồn tại của tài nguyên mà caller không có quyền đọc. Nếu cache dùng chung kết quả “not found” này theo URI, một user có quyền có thể nhận sai `404` của người không có quyền. Ngược lại, một cached `200` từ user có quyền có thể bị trả cho người khác nếu key/authorization sai.
+APIs often return `404` to conceal existence of unauthorized resources. If shared caches store that `404` by URI alone, authorized owners later hit false `404`s; conversely, a cached `200` can leak to unauthorized callers.
 
-Vì vậy, **negative caching cũng cần tenant/principal/authorization scope** nếu kết quả phụ thuộc quyền. Nếu không bảo đảm được, chọn `no-store` hoặc không dùng shared negative cache.
+Therefore, **negative caches also require tenant/principal/authorization scoping** whenever existence depends on permissions—otherwise use `no-store` and skip shared negative caching.
 
-### 15.4. Có nên cache lỗi 500/503?
+### 15.4. Should `500`/`503` Errors Be Cached?
 
-Thông thường không nên “bộ nhớ đệm hóa” một lỗi tạm thời thành kết quả nghiệp vụ âm hoặc trả cùng lỗi vô hạn. Một số tầng có thể chủ ý cache một số error response theo policy, nhưng điều đó phải có **giới hạn ngắn, trạng thái rõ và bảo đảm không che phục hồi**.
+Generally avoid caching transient errors as business rejections or caching outages indefinitely. Some layers intentionally cache brief error windows (`503`) to shield recovering origins, yet this requires **very short bounds, clear states, and fast recovery**.
 
-Nếu origin vừa hồi phục mà một CDN tiếp tục trả 503 đã cache quá lâu, người dùng vẫn thấy lỗi. Chính sách lỗi và freshness phải là một phần của thiết kế; không dùng một rule “cache mọi response 5 phút” cho cả dữ liệu thành công và lỗi bất kỳ.
+If origin recovers while a CDN keeps serving cached `503`s for minutes, users stay locked out. Error caching must be intentional—never use a blanket "cache every response 5 minutes" rule.
 
-## 16. Đo hiệu năng và độ mới: hit ratio cao chưa chắc API tốt
+## 16. Measuring Performance and Freshness: High Hit Ratio Doesn't Prove Quality
 
-### 16.1. Các chỉ số cốt lõi
+### 16.1. Core Metrics
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| Cache hit/miss ratio theo route/key class | Có giảm tải nguồn thật không? |
-| Cache fill latency | Một lần miss tốn bao lâu, có spike không? |
-| p50/p95/p99 response latency | Người dùng chờ bao lâu, đặc biệt ở đuôi phân phối? |
-| Origin QPS và CPU/connection usage | Cache có giúp bảo vệ backend hay chỉ dồn tải theo đợt? |
-| HTTP `Age` và business `now - asOf` | Response có mới đúng cam kết không? |
-| Cache invalidation lag | Từ DB commit tới khi các tầng ngừng phục vụ bản cũ mất bao lâu? |
-| Stale response rate | Bao nhiêu request dùng stale theo chính sách? |
-| Read-your-writes violation rate | Có thấy giá trị cũ ngay sau ghi thành công không? |
-| Stale fill/version regression count | Có cache entry bị nạp lại từ phiên bản cũ không? |
-| Invalidation errors/retries | Xóa/purge thất bại hoặc event bị trễ bao nhiêu? |
-| Request coalescing / stampede rate | Bao nhiêu origin load trùng được ngăn? |
-| Business correction rate | Có giao dịch cần điều chỉnh vì giá/tồn kho sai không? |
-| Cache eviction/memory pressure | Hiệu ứng của bộ nhớ và chiến lược eviction |
-| Unauthorized cache exposure tests | Có thể lấy dữ liệu sai tenant/principal qua cache không? |
+| Cache hit/miss ratio by route/key class | Does caching offload the source? |
+| Cache fill latency | How slow are misses, and do they spike? |
+| p50/p95/p99 response latency | How long do callers wait, especially in the tail? |
+| Origin QPS and CPU/connection usage | Does caching protect backend or just shift load into spikes? |
+| HTTP `Age` and business `now - asOf` | Is freshness within contractual bounds? |
+| Cache invalidation lag | How long from DB commit until all tiers stop serving old values? |
+| Stale response rate | How many requests receive policy-permitted stale copies? |
+| Read-your-writes violation rate | Do writers see stale values right after confirmed commits? |
+| Stale fill / version regression count | Are entries overwritten by older snapshots? |
+| Invalidation errors/retries | How often do purges/events fail or lag? |
+| Request coalescing / stampede rate | How much duplicate origin work was prevented? |
+| Business correction rate | How many orders/charges failed due to stale prices/stock? |
+| Cache eviction/memory pressure | Are memory caps forcing premature evictions? |
+| Unauthorized cache exposure checks | Can tenants/principals reach each other's cached data? |
 
-**Tỷ lệ cache hit 99%** nghe có vẻ tốt, nhưng nếu 1% quan trọng là các quyết định thanh toán nhận giá sai, hệ thống vẫn có vấn đề nghiêm trọng. Ngược lại, một API tài chính đọc authoritative nhiều hơn có thể có hit ratio thấp nhưng đúng hợp đồng.
+**A 99% cache hit ratio** sounds impressive, yet if the critical 1% settles payments with wrong prices, the system fails. Conversely, an authoritative financial API can validly run low hit ratios while honoring its contract.
 
-### 16.2. Một số phép tính hữu ích
+### 16.2. Useful Calculations
 
-Với \(H\) là cache hit ratio, \(L_{\text{hit}}\) là latency cache hit và \(L_{\text{miss}}\) là latency khi miss (gồm truy vấn và các bước khác), độ trễ trung bình có thể được ước lượng đơn giản:
+Let \(H\) be hit ratio, \(L_{\text{hit}}\) hit latency, and \(L_{\text{miss}}\) miss latency (including fetch and processing). Mean latency can be approximated simply as:
 
 \[
 E[L] = H L_{\text{hit}} + (1-H)L_{\text{miss}}
 \]
 
-Ví dụ `H = 0,9`, `L_hit = 5 ms`, `L_miss = 100 ms`:
+For example, `H = 0.9`, `L_hit = 5 ms`, `L_miss = 100 ms`:
 
 \[
 E[L] = 0.9\times5 + 0.1\times100 = 14.5\ \mathrm{ms}
 \]
 
-Đây là mô hình trung bình đơn giản, **không đủ để dự đoán p95/p99**. Nó cũng không đưa chi phí consistency, invalidation, đọc stale hoặc tải miss đồng thời vào công thức.
+This simple average model **cannot predict p95/p99** and omits consistency costs, invalidation overhead, stale reads, and concurrent miss bursts.
 
-### 16.3. Đừng tạo high-cardinality metrics
+### 16.3. Avoid High-Cardinality Metric Labels
 
-Không gắn toàn bộ `productId`, URL chứa token, idempotency key, email, số điện thoại hoặc cache key chứa principal làm label metric tùy ý. Dùng những nhóm có tập giá trị hữu hạn như:
+Never attach raw `productId`, token-bearing URLs, idempotency keys, emails, phone numbers, or principal-bearing cache keys as arbitrary metric labels. Use bounded label sets such as:
 
 ```text
 route = "/v1/public/products/{id}"
@@ -1088,71 +1086,71 @@ result = "hit" | "miss" | "stale" | "revalidated"
 invalidation_reason = "product_updated" | "ttl" | "manual_purge"
 ```
 
-Nếu cần điều tra một resource cụ thể, dùng logs/traces với quyền truy cập và retention phù hợp, không tạo một time series riêng cho mọi ID.
+Use authorized, retention-bounded logs and traces to inspect individual IDs—not exploding time-series metrics.
 
-## 17. Hợp đồng API phải công bố điều gì về cache?
+## 17. What Must an API Contract Publish About Caching?
 
-### 17.1. Những lựa chọn consumer cần biết
+### 17.1. Choices Consumers Need to Know
 
-| Thành phần contract | Câu hỏi của consumer | Một lựa chọn minh họa |
+| Contract Element | Consumer Question | Illustrative Choice |
 | --- | --- | --- |
-| Cacheability | Response có thể được cache công khai hay riêng tư? | `public` cho catalog; `private, no-store` cho order |
-| Freshness | Dữ liệu được phép cũ bao lâu? | Trang catalog có thể trễ cập nhật tới một giới hạn công bố |
-| Revalidation | Làm sao kiểm tra bản còn mới mà không tải lại toàn bộ? | `ETag`, `If-None-Match`, `304` |
-| Business `asOf` | Giá trị từ hệ nguồn được quan sát vào thời điểm nào? | `asOf` riêng cho shipping estimate |
-| Stale on failure | API có trả bản stale khi origin lỗi không? | Chỉ ở endpoint tham khảo có cho phép |
-| Invalidation | Khi product được sửa, key/list nào được làm mới? | Event + cache tag purge + TTL backup |
-| Read-your-writes | Sau khi PUT thành công, GET có thấy phiên bản mới không? | Đọc authoritative hoặc version barrier |
-| Negative results | `404` có được cache không? | Theo header riêng, TTL ngắn và scope đúng |
-| Authorization | Cache có phụ thuộc principal/tenant/role không? | Dữ liệu cá nhân không shared cache |
-| Error semantics | Cache miss hay origin down khác “không tìm thấy” thế nào? | `503` vs `404` hoặc trạng thái `UNAVAILABLE` |
-| Retry/fallback | Lúc lỗi có được dùng stale đến đâu? | `stale-if-error` chỉ với dữ liệu đủ điều kiện |
-| Thay đổi policy | Tăng TTL/thay invalidation có là thay đổi hành vi không? | Đánh giá compatibility trước khi rollout |
+| Cacheability | Can responses cache publicly or privately? | `public` for catalog; `private, no-store` for orders |
+| Freshness | How stale may data be? | Catalog pages may lag updates up to a published bound |
+| Revalidation | How to check currency without full redownload? | `ETag`, `If-None-Match`, `304` |
+| Business `asOf` | When was the underlying value observed? | Explicit `asOf` on shipping estimates |
+| Stale on failure | Does the API serve stale on origin outages? | Only on explicitly permitted reference endpoints |
+| Invalidation | On product edit, which keys/lists refresh? | Events + tag purges + fallback TTLs |
+| Read-your-writes | After `PUT` succeeds, does `GET` see the edit? | Authoritative read or version barrier |
+| Negative results | Are `404`s cached? | Explicit headers, short TTL, properly scoped |
+| Authorization | Does caching depend on principal/tenant/role? | No shared caching for personal data |
+| Error semantics | How do cache misses/down origins differ from "not found"? | `503` vs. `404` or `UNAVAILABLE` state |
+| Retry/fallback | How much staleness is allowed on error? | `stale-if-error` strictly on eligible data |
+| Policy changes | Is raising TTL / changing invalidation a behavioral change? | Review compatibility before rollout |
 
-### 17.2. HTTP status và cache semantics cần tách biệt
+### 17.2. Separate HTTP Statuses from Cache Semantics
 
-| Tình huống | Response ví dụ | Điều người gọi hiểu |
+| Scenario | Example Response | Caller Interpretation |
 | --- | --- | --- |
-| GET nguồn thành công với dữ liệu mới | `200` + body, ETag | Có representation để lưu theo policy |
-| GET có điều kiện, representation chưa đổi | `304` + metadata liên quan | Có thể tái sử dụng body cache hợp lệ |
-| Tài nguyên thật sự không tồn tại | `404` theo contract | Không tự suy rằng server lỗi |
-| Origin không khả dụng, không có fallback hợp lệ | `503` | Không thể xác nhận dữ liệu lúc này |
-| Quyền không hợp lệ | `401`/`403`/`404` theo policy | Không lấy cache làm đường vượt quyền |
-| PUT với `If-Match` cũ | `412` | Không ghi lên snapshot đã đổi |
-| GET stale được phép phục vụ ở lớp HTTP | `200` từ cache (khi được cho phép) | Có thể nhận bản cũ trong phạm vi đã công bố |
+| Successful fresh origin GET | `200` + body, ETag | Representation storable per policy |
+| Conditional GET, unchanged representation | `304` + relevant metadata | Reuse valid stored cached body |
+| Resource genuinely absent | `404` per contract | Do not assume server failure |
+| Origin down, no valid fallback | `503` | Cannot verify current data right now |
+| Invalid permissions | `401`/`403`/`404` per policy | Never use cache to bypass permissions |
+| `PUT` with stale `If-Match` | `412` | Refused write against mutated snapshot |
+| HTTP-cached stale GET served | `200` from cache (where allowed) | May reflect lag within documented window |
 
-**`304 Not Modified` không phải lời khẳng định “chưa có ai sửa database” cho mọi dữ liệu hệ thống**; nó liên quan tới selected representation và điều kiện của request. **`412` cho cập nhật cũ** không phải lỗi cache miss.
+**`304 Not Modified` does not guarantee "nobody edited the database anywhere"**—it applies to the selected representation and request conditions. **`412` on stale writes** is not a cache-miss error.
 
-### 17.3. Thay đổi TTL cũng là thay đổi hành vi
+### 17.3. Changing TTL Is Also a Behavioral Change
 
-Giả sử client đang quen phản ánh catalog mới trong khoảng 30 giây. Provider đổi `max-age` từ 30 giây lên 15 phút mà không thông báo. Mặc dù **schema JSON không đổi**, sự thay đổi **độ mới có thể nhìn thấy** có thể phá quy trình nghiệp vụ của đối tác.
+Suppose clients expect catalog edits to appear within ~30 seconds. The provider bumps `max-age` from 30 seconds to 15 minutes silently. Even though **the JSON schema stayed unchanged**, altering **observable freshness** can break partner workflows.
 
-Tương tự, đổi từ “không trả stale khi lỗi” sang “stale-if-error 1 giờ” làm khác ý nghĩa response. Với dữ liệu quan trọng, cần xem đó là **thay đổi hợp đồng về độ tin cậy/consistency**, có tài liệu, thử nghiệm client và lộ trình rollout khi cần.
+Similarly, turning on `stale-if-error` for 1 hour changes response guarantees. Treat material freshness/fallback changes as **consistency/reliability contract changes** requiring documentation, client testing, and coordinated rollouts.
 
-## 18. Ví dụ thiết kế xuyên suốt: sửa giá một sản phẩm đang được nhiều người xem
+## 18. End-to-End Design Example: Updating a Hot Product's Price
 
-### 18.1. Yêu cầu nghiệp vụ
+### 18.1. Business Requirements
 
-Giả sử nền tảng có:
+Suppose the platform has:
 
-- `GET /v1/public/products/SKU-5831`: hiển thị catalog công khai, được phép có độ trễ cập nhật nhất định.
-- `GET /v1/public/products?category=shoes`: kết quả collection có lọc/sắp xếp.
-- `PUT /v1/admin/products/SKU-5831`: quản trị viên thay đổi giá sau khi xác thực/phân quyền.
-- `POST /v1/orders`: đặt mua; giá phải được **tính và xác nhận trên nguồn nghiệp vụ đáng tin tại điểm tạo đơn**.
+- `GET /v1/public/products/SKU-5831`: public catalog display; bounded lag acceptable.
+- `GET /v1/public/products?category=shoes`: filtered/sorted collection.
+- `PUT /v1/admin/products/SKU-5831`: admin updates price after authn/authz.
+- `POST /v1/orders`: places order; price must be **computed and confirmed against authoritative business data at order creation**.
 
-Đội sản phẩm chọn chính sách minh họa:
+Illustrative policy:
 
-| Đối tượng | Policy đề xuất để thảo luận |
+| Target | Proposed Policy for Discussion |
 | --- | --- |
-| Detail catalog công khai | Freshness HTTP ngắn, ETag, invalidation khi update |
-| Category list | TTL vừa phải, tag purge/collection version, ETag nếu có |
-| Order riêng của khách | Không shared-cache; bảo vệ quyền và field-level projection |
-| Checkout / giá chốt | Đọc nguồn có thẩm quyền và kiểm tra version/giá trong transaction |
-| Dự kiến giao hàng | Nếu được phép cache, trả `asOf` và availability theo contract |
+| Public catalog detail | Short HTTP freshness, ETag, invalidation on update |
+| Category list | Moderate TTL, tag purge / collection version, ETag if feasible |
+| Customer's private orders | No shared cache; enforce permissions and field projection |
+| Checkout / final price | Read authoritative source and verify version/price inside transaction |
+| Delivery estimate | If cached, include `asOf` and availability per contract |
 
-Các giá trị TTL dưới đây chỉ là **ví dụ thiết kế**, không phải cấu hình khuyến nghị mặc định.
+TTLs below are **illustrative design examples**, not universal defaults.
 
-### 18.2. Dòng thời gian một thay đổi giá
+### 18.2. Timeline of a Price Change
 
 ```mermaid
 sequenceDiagram
@@ -1166,33 +1164,33 @@ sequenceDiagram
     participant C as Customer
     A->>P: PUT product price=150000, If-Match v12
     P->>D: Transaction: update price, v13 + outbox event
-    D-->>P: COMMIT thành công
+    D-->>P: COMMIT succeeded
     P-->>A: 200 OK, ETag v13
-    O->>O: Giao event product.updated v13
-    O->>R: Invalidate/version cache liên quan
-    O->>E: Purge tag product-SKU-5831 (nếu hỗ trợ)
+    O->>O: Deliver product.updated v13
+    O->>R: Invalidate/version related caches
+    O->>E: Purge tag product-SKU-5831 (if supported)
     C->>E: GET detail catalog
-    alt Edge đã có bản v13
-        E-->>C: 200 body v13 theo cache policy
-    else Edge chưa invalidate hoặc hết fresh
-        E->>P: Revalidate/fetch theo contract
-        P-->>E: v13 nếu nguồn được đọc đúng
+    alt Edge holds v13
+        E-->>C: 200 body v13 per cache policy
+    else Edge un-invalidated or expired
+        E->>P: Revalidate/fetch per contract
+        P-->>E: v13 when reading accurate source
         E-->>C: 200 body v13
     end
 ```
 
-**Một điều cần ghi rõ:** event/purge là bất đồng bộ, nên có thể tồn tại khoảng client vẫn nhận `v12`. Nếu hệ thống **không có cơ chế đồng bộ mạnh**, không được hứa ngay khi admin nhận `200` thì mọi CDN edge/thiết bị đã nhận `v13`.
+**Important disclosure:** events/purges are asynchronous, so a brief window exists where clients still see `v12`. Without strong synchronous barriers, never promise every CDN edge and device instantly shows `v13` the millisecond admin gets `200`.
 
-### 18.3. Đường checkout phải có bảo đảm khác đường catalog
+### 18.3. Checkout Path Needs Stronger Guarantees Than Catalog Path
 
-Client có thể xem giá cũ `120000` rồi nhấn mua. Server không được dùng **giá từ body client** làm giá chốt mà không xác minh. Một API có thể:
+Clients might view old price `120000` and click Buy. The server must never trust **client-submitted prices** unchecked. The API can:
 
-1. Nhận `productId` và số lượng, không tin giá client gửi.
-2. Trong transaction hoặc cơ chế nhất quán phù hợp, xác minh giá/quy tắc phiên bản còn hiệu lực và quyền mua.
-3. Nếu giá đã thay đổi so với quote/phiên bản đã xác nhận cho khách, trả lỗi xung đột hoặc luồng yêu cầu xác nhận lại theo contract.
-4. Chỉ tạo order/payment sau khi các điều kiện về giá, tồn kho và idempotency được bảo vệ tại điểm ghi.
+1. Accept `productId` and quantity, ignoring client-supplied prices.
+2. Inside the transaction or consistency boundary, verify active price/version rules and purchase permissions.
+3. If price changed since the customer's quoted version, reject with a conflict or re-confirmation flow per contract.
+4. Create orders/payments only after guarding price, stock, and idempotency at write time.
 
-Ví dụ response từ chối chốt theo giá cũ:
+Example rejection on stale price:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -1204,135 +1202,135 @@ Cache-Control: no-store
   "title": "Product price changed",
   "status": 409,
   "code": "PRICE_CHANGED",
-  "detail": "Giá hiện tại khác giá mà bạn đang xác nhận.",
+  "detail": "Current price differs from the price you confirmed.",
   "productId": "SKU-5831"
 }
 ```
 
-Đây là **hợp đồng minh họa**; API khác có thể trả mã nghiệp vụ hoặc bắt đầu một luồng báo giá đã ký/giữ giá theo điều kiện. Điểm cốt lõi là **cache hiển thị không thay quyền quyết định của nguồn giá chốt**.
+This is an **illustrative contract**; other APIs return business codes or signed time-limited price quotes. The core rule stays constant: **display caches never override final pricing authority**.
 
-### 18.4. Vì sao cần kiểm tra tất cả cache layer?
+### 18.4. Why Check All Cache Tiers During Investigations?
 
-Khi admin báo “đã sửa rồi nhưng khách vẫn thấy giá cũ”, hệ thống cần một phương pháp điều tra:
+When admins complain "I edited it yet customers still see the old price," trace methodically:
 
-1. Kiểm tra database/nguồn authoritative đang là `v13`.
-2. Kiểm tra outbox event `v13` đã được phát hay chưa.
-3. Kiểm tra consumer invalidation đã xử lý, bao gồm retry và thứ tự.
-4. Kiểm tra Redis/in-process caches: còn bản `v12` không, key/generation nào?
-5. Kiểm tra CDN: edge nào còn response `v12`, `Age`/ETag/TTL có phù hợp?
-6. Kiểm tra browser: response được dùng từ HTTP cache hay state local UI?
-7. Kiểm tra API checkout: **giá chốt** thực hiện bằng giá nguồn hiện hành không?
+1. Confirm authoritative DB holds `v13`.
+2. Confirm outbox event `v13` was emitted.
+3. Confirm invalidation consumers processed it cleanly (check retries/ordering).
+4. Inspect Redis/in-process caches: does `v12` remain, under which key/generation?
+5. Inspect CDN: which edge POP still holds `v12`, and what are `Age`/ETag/TTL?
+6. Inspect browser: served from HTTP cache or local UI state?
+7. Verify checkout API: does **final settlement** use the live authoritative price?
 
-Không nên xóa toàn bộ cache tùy tiện trước khi biết nguyên nhân: một purge toàn diện có thể làm tăng đột biến origin QPS và che đi race vốn sẽ tái xuất hiện.
+Never wipe all caches globally before finding the root cause—blanket purges spike origin QPS and mask races that will recur.
 
-## 19. Ma trận kiểm thử TTL, invalidation và consistency
+## 19. Test Matrix for TTLs, Invalidation, and Consistency
 
-Để kiểm tra thật, có thể dùng **test clock có thể điều khiển**, môi trường với nhiều backend instance, Redis/CDN test gateway, database replica giả lập chậm và công cụ fault injection. Test phải xác minh **body, version, quyền và tác dụng nghiệp vụ**, không chỉ status `200`.
+Use **controllable test clocks**, multi-instance backends, staging Redis/CDN gateways, simulated replica lag, and fault injection. Assert **bodies, versions, permissions, and business side effects**—not just `200` status.
 
-| Mã | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | GET catalog khi cache chưa có key | Nạp từ nguồn đúng, tạo entry với TTL hợp lệ |
-| T02 | GET lại khi còn fresh | Trả bản hợp lệ theo cache policy, không truy vấn nguồn không cần thiết |
-| T03 | Hết TTL, nguồn đã đổi | Đọc/revalidate và trả version mới theo contract |
-| T04 | Cache key tồn tại nhưng vượt business freshness limit | Không dùng làm giá trị hiện hành |
-| T05 | Copy entry cũ sang cache mới | `asOf` không bị làm mới giả |
-| T06 | HTTP `Age` tăng khi qua shared cache | Tuổi HTTP được tính/hiển thị đúng theo tầng hỗ trợ |
-| T07 | `max-age=60`, `s-maxage=300` | Browser/shared cache dùng freshness khác theo semantics |
-| T08 | `Cache-Control: private` trên response user | Shared cache không lưu theo chính sách |
-| T09 | `Cache-Control: no-store` | Cache tuân yêu cầu không lưu request/response |
-| T10 | `Cache-Control: no-cache` | Cache có thể lưu nhưng revalidate trước reuse |
-| T11 | `If-None-Match` với ETag vẫn khớp | `304`, cache dùng lại body hợp lệ |
-| T12 | `If-None-Match` với ETag đã cũ | `200` body/ETag mới |
-| T13 | Weak ETag dùng trong GET revalidation | Áp dụng weak comparison đúng ngữ nghĩa |
-| T14 | Weak ETag dùng với `If-Match` để cập nhật | Không coi như strong match |
-| T15 | `Last-Modified` độ phân giải giây, hai ghi nhanh | Không nhận nhầm validator yếu thành bảo đảm chống lost update |
-| T16 | Body theo `Accept-Language` khác nhau | HTTP cache tách variant theo `Vary` phù hợp |
-| T17 | Product cập nhật, detail Redis còn cache | Key/namespace được vô hiệu hóa theo policy |
-| T18 | Product đổi category hoặc giá | Cache danh sách/filter/sort liên quan được invalidated |
-| T19 | Product được tạo ngay sau negative cache `404` | Negative entry được invalidated/hết TTL đúng hạn |
-| T20 | DB lỗi sau khi cache miss | Không ghi cache `404` giả |
-| T21 | 503 tạm thời từ origin | Không dùng lỗi như “không có dữ liệu” hoặc cache vô hạn |
-| T22 | Writer xóa key **trước commit** và reader nạp giá cũ | Test phát hiện race hoặc cơ chế bảo vệ hoạt động |
-| T23 | Writer commit rồi delete, reader cũ set sau delete | Version/generation chống stale resurrection hoặc contract ghi nhận cửa sổ |
-| T24 | Event v14 tới trước event v13 | Cache không bị rollback giá trị v13 bởi event cũ |
-| T25 | Outbox event thất bại rồi retry | Invalidation cuối cùng được thực hiện, không mất sự kiện |
-| T26 | Purge CDN thành công nhưng browser vẫn có bản cũ | Hợp đồng freshness theo từng tầng được kiểm chứng |
-| T27 | Admin PUT xong, GET ngay | Đạt read-your-writes nếu đã cam kết |
-| T28 | Client đọc replica v13 sau khi đã thấy v14 | Không vi phạm monotonic reads nếu contract cam kết |
-| T29 | Checkout sau khi giá đổi nhưng catalog stale | Giá chốt/quyết định theo nguồn có thẩm quyền |
-| T30 | Hai reservation đồng thời đọc cùng stock cache | Không bán vượt tồn, điều kiện tại điểm ghi atomic |
-| T31 | Retry reservation sau timeout | Idempotency bảo vệ không giữ/trừ hai lần |
-| T32 | Client tenant B GET URL của tenant A | Không nhận dữ liệu A từ cache/shared edge |
-| T33 | Caller mất quyền trong lúc dữ liệu vẫn fresh ở cache | Cache không bypass quyền bị thu hồi theo policy |
-| T34 | Cache key bỏ `currency` | Contract test phát hiện trả nhầm đơn vị tiền |
-| T35 | CDN bỏ query parameter ảnh hưởng body | Test phát hiện cache key poisoning/collision |
-| T36 | 1.000 request cùng miss một hot key | Coalescing/limits ngăn origin stampede vượt ngưỡng |
-| T37 | Refresh-ahead chậm, writer cập nhật trong khi refresh | Không nạp snapshot cũ đè snapshot mới |
-| T38 | TTL jitter có phần dương | Không vượt freshness bound nghiệp vụ nếu đã cam kết |
-| T39 | Origin lỗi và stale-if-error được phép | Cache chỉ dùng stale trong window/route hợp lệ |
-| T40 | Origin lỗi với dữ liệu auth/payment bắt buộc | Không fallback stale trái quyền và nghiệp vụ |
-| T41 | Một CDN edge chưa nhận purge | Độ trễ invalidation được đo, không hứa tức thì sai |
-| T42 | Cache hit cao nhưng response stale lâu | Cảnh báo freshness hoạt động độc lập hit ratio |
-| T43 | API nâng TTL từ 30s lên 15 phút | Kiểm thử tương thích/contract freshness với consumer |
-| T44 | URL asset version mới được phát hành | Bản immutable cũ không thay byte; trang tham chiếu mới được làm mới |
+| T01 | GET catalog on cold cache | Fetches source accurately, stores entry with valid TTL |
+| T02 | Repeat GET while fresh | Serves valid cached copy per policy without unneeded source hit |
+| T03 | Past TTL after source edit | Fetches/revalidates and serves new version per contract |
+| T04 | Cache entry exists yet exceeds business freshness bound | Not treated as current value |
+| T05 | Copy old entry into fresh cache | `asOf` is not faked as current |
+| T06 | HTTP `Age` increases across shared caches | HTTP age computed/exposed properly where supported |
+| T07 | `max-age=60`, `s-maxage=300` | Browser and shared caches honor distinct freshness windows |
+| T08 | `Cache-Control: private` on user response | Shared caches do not store per policy |
+| T09 | `Cache-Control: no-store` | Compliant caches store neither request nor response |
+| T10 | `Cache-Control: no-cache` | May store yet revalidates before reuse |
+| T11 | `If-None-Match` with matching ETag | `304`, cache reuses valid body |
+| T12 | `If-None-Match` with stale ETag | `200` new body and ETag |
+| T13 | Weak ETag in GET revalidation | Weak comparison matches semantically |
+| T14 | Weak ETag in `If-Match` write | Rejected by strong comparison |
+| T15 | `Last-Modified` 1s resolution on rapid edits | Weak timestamp never mistaken for lost-update lock |
+| T16 | Varying `Accept-Language` bodies | HTTP cache separates variants via `Vary` |
+| T17 | Product updated while detail cached in Redis | Key/namespace invalidated per policy |
+| T18 | Product changes category or price | Affected list/filter/sort caches invalidated |
+| T19 | Product created right after negative-cached `404` | Negative entry invalidated/expires promptly |
+| T20 | DB error on cache miss | Never caches a fake `404` |
+| T21 | Transient `503` from origin | Error not treated as "missing" or cached indefinitely |
+| T22 | Writer deletes key **before commit** while reader loads stale | Test detects race or confirms protection prevents resurrection |
+| T23 | Writer commits then deletes; stale reader writes after | Versioning/generation stops stale resurrection or window documented |
+| T24 | Event `v14` arrives before `v13` | Cache does not roll back `v13`/`v14` via stale event |
+| T25 | Outbox event fails initially then retries | Invalidation eventually executes without dropping |
+| T26 | CDN purge succeeds while browser holds fresh copy | Per-tier freshness contract verified |
+| T27 | Admin `PUT` followed immediately by `GET` | Satisfies read-your-writes if promised |
+| T28 | Client hits `v13` replica after reading `v14` | Satisfies monotonic reads if promised |
+| T29 | Checkout after price edit while catalog stale | Checkout settles/validates against authoritative price |
+| T30 | Two concurrent reservations read same stock cache | Never oversells; atomic check at write time |
+| T31 | Retry reservation after timeout | Idempotency prevents double hold/deduction |
+| T32 | Tenant B GETs tenant A's URL | Never receives A's data from shared caches/edges |
+| T33 | Caller loses permissions while entry fresh | Cache never bypasses revocation policy |
+| T34 | Cache key omits `currency` | Contract test catches wrong currency returned |
+| T35 | CDN strips representation-affecting query param | Test catches cache key poisoning/collision |
+| T36 | 1,000 requests miss hot key concurrently | Coalescing/limits prevent origin stampede |
+| T37 | Slow refresh-ahead overlaps writer update | Refresh never overwrites newer snapshot with older one |
+| T38 | Positive TTL jitter | Never breaches committed business freshness bound |
+| T39 | Origin fails and `stale-if-error` allowed | Serves stale only on eligible routes/windows |
+| T40 | Origin fails on mandatory auth/payment reads | Never falls back to stale past permissions/rules |
+| T41 | One CDN POP misses purge briefly | Invalidation lag measured; never falsely promised instant |
+| T42 | High hit ratio yet long stale responses | Freshness alerts catch drift independently of hit ratio |
+| T43 | API raises TTL from 30s to 15 min | Freshness compatibility reviewed with consumers |
+| T44 | New versioned asset URL published | Old immutable bytes untouched; referencing page updates |
 
-### 19.1. Kịch bản Gherkin
+### 19.1. Gherkin Scenarios
 
 ```gherkin
-Feature: Độ mới dữ liệu và vô hiệu hóa cache của Products API
+Feature: Products API data freshness and cache invalidation
 
-  Scenario: Product đổi giá trước khi TTL hết
-    Given sản phẩm SKU-5831 có giá 120000 và version v12 trong cache
-    And quản trị viên được phép cập nhật sản phẩm
-    When quản trị viên ghi giá 150000 thành công, thành version v13
-    And cơ chế invalidation theo hợp đồng xử lý thay đổi
-    Then GET mới không tiếp tục dùng cache v12 ngoài cửa sổ cho phép
-    And giá chốt thanh toán không được suy từ bản catalog v12
+  Scenario: Product price changes before TTL expires
+    Given product SKU-5831 has price 120000 and version v12 in cache
+    And an admin is authorized to update the product
+    When the admin commits price 150000 creating version v13
+    And the contractual invalidation mechanism processes the change
+    Then new GETs do not keep serving cached v12 past allowed windows
+    And checkout price settlement never trusts cached catalog v12
 
-  Scenario: Reader cũ ghi cache sau lệnh invalidation
-    Given reader A miss cache rồi đọc snapshot v12
-    And writer B commit snapshot v13 và invalidate cache
-    When reader A cố ghi snapshot v12 vào cache sau đó
-    Then cơ chế version hoặc generation không cho v12 trở thành giá trị mới
-    And cache không quảng bá snapshot v12 là phiên bản mới nhất sau khi đã biết v13
+  Scenario: Stale reader attempts cache fill after invalidation
+    Given reader A misses cache and reads snapshot v12
+    And writer B commits snapshot v13 and invalidates cache
+    When reader A attempts to write snapshot v12 into cache afterward
+    Then versioning or generation tokens block v12 from becoming current
+    And cache never serves v12 as latest after v13 is known
 
-  Scenario: Negative cache không biến sự cố thành không tồn tại
-    Given cache không có entry cho SKU-5831
-    And database tạm thời không khả dụng
-    When client GET sản phẩm SKU-5831
-    Then API không ghi một kết quả 404 như thể sản phẩm không tồn tại
-    And response diễn đạt đúng lỗi nguồn theo hợp đồng
+  Scenario: Negative cache never turns outage into non-existent
+    Given cache holds no entry for SKU-5831
+    And the database is temporarily unavailable
+    When client GETs product SKU-5831
+    Then API does not cache a 404 as if the product does not exist
+    And response reports the source outage per contract
 
-  Scenario: Dữ liệu riêng không bị trộn qua shared cache
-    Given TENANT-A có đơn ORD-5831 chứa thông tin người nhận
-    And TENANT-B không có quyền đọc đơn đó
-    When tenant B gọi cùng một URI qua edge cache
-    Then cache không trả representation riêng của TENANT-A
-    And authorization không bị bỏ qua chỉ vì cache hit
+  Scenario: Private data never mixes across shared cache
+    Given TENANT-A owns order ORD-5831 containing recipient details
+    And TENANT-B lacks permission to read that order
+    When tenant B requests the same URI through edge cache
+    Then cache never returns TENANT-A's private representation
+    And authorization is never skipped on cache hits
 
-  Scenario: 1000 client cùng truy vấn hot key khi hết hạn
-    Given product hot key vừa hết TTL
-    When nhiều client đồng thời truy vấn key đó
-    Then số truy vấn backend được giới hạn theo coalescing và capacity policy
-    And request không xếp hàng vô hạn khi origin chậm
+  Scenario: 1,000 concurrent clients hit expired hot key
+    Given a hot product key just expired
+    When 1,000 clients request that key concurrently
+    Then backend queries are bounded by coalescing and capacity policy
+    And requests do not queue unboundedly when origin slows down
 ```
 
-### 19.2. Những hậu điều kiện cần đo
+### 19.2. Postconditions to Verify
 
-Sau mỗi test, không chỉ hỏi “API trả đúng HTTP status chưa?”, mà còn:
+After every test, don't just ask "did the API return the right HTTP status?" Check:
 
-1. **Giá trị/phiên bản hiện tại** tại nguồn có thẩm quyền là gì?
-2. Cache mỗi tầng đang giữ **bản nào**, age và key scope ra sao?
-3. Đã có **event invalidate nào** phát và tiêu thụ, có lần nào thất bại/retry?
-4. Client vừa ghi có thấy lại **chính phiên bản đã ghi** theo cam kết không?
-5. Có rò rỉ field/đối tượng giữa **tenant hoặc principal** không?
-6. Có giao dịch/giữ hàng nào thực hiện dựa trên **quyết định từ dữ liệu cache cũ** không?
-7. Khi lỗi origin, cache có phục vụ stale **đúng cửa sổ và đúng use case** không?
-8. Độ trễ, hit ratio, DB load và số lời gọi đồng thời có nằm trong ngân sách không?
+1. What is the **authoritative value/version** at the source?
+2. Which **version**, age, and key scope does each cache tier hold?
+3. Which **invalidation events** emitted and consumed, including failures/retries?
+4. Does a writer immediately see **its own written version** where promised?
+5. Are there any **cross-tenant or cross-principal** field/object leaks?
+6. Did any transaction/reservation execute on **stale cached decisions**?
+7. On origin outages, did stale fallback honor **exact routes and windows**?
+8. Did latency, hit ratios, DB load, and concurrency stay within budget?
 
-## 20. Bài tập thực hành: chọn TTL và invalidation cho ba loại API
+## 20. Practice Exercise: Picking TTLs and Invalidation for Three APIs
 
-Một đội xây nền tảng tích hợp giao vận với ba endpoint:
+A shipping integration platform serves three endpoints:
 
 ```http
 GET /v1/public/shipping-services HTTP/1.1
@@ -1355,97 +1353,94 @@ Content-Type: application/json
 {"shipmentId":"SHP-9027","slotId":"SLOT-17"}
 ```
 
-Giả định nhu cầu nghiệp vụ:
+Business assumptions:
 
-- Danh sách **dịch vụ giao hàng công khai** chỉ đổi vài lần mỗi ngày. Có thể phục vụ cache trong một khoảng đã công bố.
-- **Trạng thái shipment** được cập nhật bằng webhook và đôi khi từ worker đối soát. Một số client chỉ hiển thị, một số dùng trạng thái để quyết định bước tiếp theo.
-- **Giữ slot giao hàng** phải tránh đặt trùng hoặc vượt số chỗ; dữ liệu slot trong cache có thể phục vụ UI nhưng không đủ để chốt reservation.
+- **Public shipping services** change only a few times daily and can be cached within a published window.
+- **Shipment status** updates via webhooks and occasional reconciliation workers. Some clients display it; others trigger downstream workflow steps from it.
+- **Reserving delivery slots** must prevent double-booking or exceeding capacity; cached slot availability works for UI hints yet cannot confirm reservations.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Endpoint nào phù hợp với `Cache-Control: public`, endpoint nào cần `private/no-store` hoặc scope nghiêm ngặt? Vì sao?
-2. Nếu danh sách dịch vụ được cache 10 phút, khi admin gỡ dịch vụ `EXPRESS` phải invalidation những tầng nào?
-3. Nếu CDN purge trả thành công nhưng browser vẫn giữ bản cũ, contract cần giải thích điều gì?
-4. Khi shipment chuyển từ `IN_TRANSIT` sang `DELIVERED`, làm sao cập nhật cache detail và collection “đơn đang giao”?
-5. Nếu worker nhận event version v17 sau v18, vì sao “event đến sau là mới hơn” không đúng?
-6. Nếu status query đọc từ replica trễ, ETag có tự bảo đảm nhìn thấy trạng thái mới nhất từ primary không?
-7. Trong bước giữ slot, vì sao một cached `availableSlots=1` không đủ để xác nhận reservation?
-8. Nếu một request reservation timeout rồi client thử lại, cần cơ chế nào ngoài cache và atomic decrement?
-9. Khi một cache entry được tạo lúc 09:02 từ dữ liệu quan sát lúc 09:00, `asOf` nên ghi mốc nào?
-10. Với request `GET /shipments/{id}` của tenant B nhưng cùng URI với tenant A, nguy cơ gì khi key chỉ có shipment ID?
-11. Khi Shipping API lỗi, lúc nào có thể phục vụ status `STALE`, lúc nào phải trả lỗi thay vì làm giả trạng thái?
-12. Nếu 500 key cùng hết hạn lúc một giờ cố định, làm sao tránh dồn 500 lần load vào database?
-13. Nếu một response `404` được cache 5 phút nhưng shipment được tạo sau 30 giây, cần policy gì?
-14. Thay `max-age` từ 30 giây sang 30 phút có thể là breaking behavioral change đối với consumer nào?
-15. Khi muốn tăng cache hit ratio, vì sao vẫn phải đo tỷ lệ **freshness violations và quyết định nghiệp vụ sai**?
+1. Which endpoint fits `Cache-Control: public`, and which need `private`/`no-store` or strict scoping? Why?
+2. If the public service list caches for 10 minutes, which tiers need invalidation when an admin removes `EXPRESS`?
+3. If CDN purge succeeds yet browsers hold old copies, what must the contract clarify?
+4. When a shipment moves from `IN_TRANSIT` to `DELIVERED`, how do you update both detail caches and the "in-transit shipments" collection?
+5. If a worker receives event v17 after v18, why is "later arrival = newer" wrong?
+6. If status queries read a lagging replica, does an ETag ensure seeing latest primary state?
+7. During slot reservation, why isn't cached `availableSlots=1` enough to confirm booking?
+8. If a reservation request times out and the client retries, what is needed besides caches and atomic decrements?
+9. When a cache entry is populated at 09:02 from data observed at 09:00, which timestamp goes into `asOf`?
+10. When tenant B sends `GET /shipments/{id}` on the same URI as tenant A, what happens if cache keys contain only shipment ID?
+11. When Shipping API fails, when can you return `STALE` status vs. failing rather than faking status?
+12. If 500 keys expire together on the hour, how do you stop 500 simultaneous DB loads?
+13. If a `404` caches for 5 minutes yet the shipment is created 30 seconds later, what policy fixes this?
+14. Raising `max-age` from 30 seconds to 30 minutes breaks behavioral expectations for which consumers?
+15. When trying to maximize hit ratio, why must you still measure **freshness violations and bad business decisions**?
 
-### 20.1. Gợi ý trả lời
+### 20.1. Answer Hints
 
-**Câu 1–3:** Danh sách dịch vụ công khai phù hợp shared caching nếu không chứa dữ liệu riêng. Shipment riêng phải kiểm tra tenant/role/field và chính sách cache thích hợp. Cần phân biệt invalidation ở Redis/in-process, CDN và browser; purge ở CDN không tự xóa mọi thiết bị.
+**Q1–3:** Public shipping services suit shared caching if free of private data. Private shipments require tenant/role/field checks and stricter cache policies. Separate Redis/in-process, CDN, and browser invalidation; CDN purges do not wipe user devices.
 
-**Câu 4–6:** Event + outbox/consumers có version hỗ trợ vô hiệu hóa detail và derived collections, xử lý trễ/trùng/sai thứ tự. ETag là validator của representation được chọn; nếu origin đọc replica cũ, revalidation cũng có thể xác nhận **bản cũ của replica**, không thay cam kết đọc authoritative.
+**Q4–6:** Versioned events + outboxes invalidate both details and derived collections while handling delays, duplicates, and reordering. ETags validate selected representations; if origin reads a lagging replica, revalidation merely validates **the replica's old snapshot**, not primary state.
 
-**Câu 7–9:** Reservation cần kiểm tra điều kiện tại nguồn có thẩm quyền với transaction/atomic update và idempotency cho retry. `asOf` phản ánh lúc dữ liệu được **quan sát/xác minh**, không phải lúc key cache được nạp.
+**Q7–9:** Reservations require authoritative conditional/atomic writes plus idempotency for retries. `asOf` marks when data was **observed/verified**, not when the cache entry was written.
 
-**Câu 10–12:** Cache phải đúng phạm vi quyền và dữ liệu; fallback stale chỉ hợp lệ theo use case/freshness contract. Coalescing, giới hạn concurrency, refresh ahead và TTL jitter phù hợp giúp giảm stampede.
+**Q10–12:** Scope caches strictly by permissions and data dimensions; stale fallbacks apply only within permitted use cases/freshness contracts. Coalescing, concurrency caps, refresh-ahead, and bounded TTL jitter prevent stampedes.
 
-**Câu 13–15:** Negative cache cần TTL/invalidation khi tạo tài nguyên. Tăng TTL có thể ảnh hưởng mức độ mới consumer đang dựa vào. Cần đo correctness và freshness bên cạnh hit ratio/latency.
+**Q13–15:** Negative caching needs tight TTLs and invalidation on creation. Raising TTLs degrades freshness consumers rely on. Always track correctness and freshness alongside hit ratios and latency.
 
-## 21. Những ngộ nhận dễ dẫn tới lỗi
+## 21. Misconceptions That Lead to Bugs
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Cache còn TTL thì chắc chắn là dữ liệu hiện tại.” | TTL là policy, nguồn có thể đổi sớm hơn |
-| “Hết TTL thì dữ liệu chắc chắn bị xóa vật lý ngay.” | Hết freshness/expiration và xóa vật lý không luôn cùng thời điểm |
-| “CDN purge thành công nghĩa mọi browser hết bản cũ.” | Mỗi tầng cache có chính sách và ranh giới riêng |
-| “Xóa key Redis sau commit luôn loại bỏ mọi race.” | Reader cũ có thể set lại snapshot stale sau delete |
-| “Chỉ cần một key detail; list tự cập nhật theo.” | Derived views/filter/sort cần invalidation riêng |
-| “ETag cho GET chứng minh database không đổi mọi trường.” | ETag là validator của selected representation |
-| “Weak ETag đủ cho If-Match chống lost update.” | If-Match dùng strong comparison |
-| “`304` là một bản dữ liệu JSON mới.” | 304 dùng để revalidate, body cached phù hợp được tái sử dụng |
-| “`no-cache` đồng nghĩa cấm lưu response.” | Có thể lưu nhưng phải revalidate trước reuse |
-| “`private` nghĩa là không cần auth.” | Vẫn phải xác thực/phân quyền trước khi phục vụ |
-| “Cache hit ratio cao chứng minh dữ liệu đúng.” | Phải đo freshness, quyền và consistency |
-| “Cache tồn kho mới lấy cách đây 1 giây đủ để trừ hàng.” | Quyết định giao dịch cần ràng buộc tại điểm ghi |
-| “HTTP Age bằng tuổi quan sát nghiệp vụ.” | Age là metadata tuổi response; nguồn nội dung có thể cũ từ trước |
-| “Stale-if-error cho phép dùng dữ liệu cũ vô hạn.” | Có giới hạn theo policy và loại use case |
-| “Một 404 chắc chắn có nghĩa tài nguyên không tồn tại.” | Có thể bị tạo giả do sự cố hoặc policy che quyền; negative cache phải đúng phạm vi |
-| “Tăng s-maxage không ảnh hưởng consumer.” | Tăng thời gian một shared cache có thể trả bản cũ |
-| “Chỉ refresh key khi có miss, không thể gặp race.” | Refresh/write/invalidation có thể chồng lấn |
-| “Cache public nội dung theo token Authorization là an toàn.” | Cần xét HTTP caching rules, dữ liệu cá nhân và tenant isolation |
+| "Unexpired TTL means data is current." | TTL is a policy bound; source may have changed earlier |
+| "Expired TTL deletes data physically right away." | Expiration/freshness and physical eviction differ |
+| "CDN purge cleared every browser." | Each cache tier has independent rules and boundaries |
+| "Post-commit Redis delete prevents all races." | Old readers can refill stale snapshots post-delete |
+| "Invalidate detail key only; lists auto-update." | Derived lists/filters/sorts need explicit invalidation |
+| "GET ETag proves no DB field changed anywhere." | ETag validates only the selected representation |
+| "Weak ETag works in `If-Match` against lost updates." | `If-Match` requires strong comparison |
+| "`304` returns a fresh JSON payload." | `304` revalidates; caches reuse stored bodies |
+| "`no-cache` bars storing responses." | Allows storage while requiring revalidation before reuse |
+| "`private` skips authentication." | Still must authenticate/authorize before serving |
+| "High hit ratio proves data accuracy." | Measure freshness, permissions, and consistency too |
+| "1-second-old stock cache suffices to deduct inventory." | Transactional decisions require write-time guards |
+| "HTTP `Age` equals business data age." | `Age` tracks HTTP response age; origin data may predate it |
+| "`stale-if-error` allows serving stale endlessly." | Bounded by policy and eligible use cases |
+| "A `404` definitely means resource doesn't exist." | Can reflect outages or permission masking; scope negative caches |
+| "Raising `s-maxage` affects no consumers." | Extends how long shared caches serve stale copies |
+| "Loading only on misses avoids races." | Concurrent refreshes, writes, and invalidations overlap |
+| "Public-caching authorized responses by `Authorization` is safe." | Must evaluate HTTP rules, personal data, and tenant isolation |
 
-## 22. Checklist thiết kế freshness, TTL và invalidation
+## 22. Freshness, TTL, and Invalidation Design Checklist
 
-1. **Phân loại dữ liệu:** mô tả tĩnh, danh mục, giá hiển thị, giá chốt, trạng thái đơn, tồn kho và quyền có mức freshness khác nhau.
-2. **Nêu nguồn có thẩm quyền:** khi hai bản sao khác nhau, nơi nào được quyền quyết định?
-3. **Xác định tiêu chí độ mới theo use case:** không chọn một TTL chung chỉ vì dễ cấu hình.
-4. **Tách storage TTL, HTTP freshness và business freshness:** chúng không có nghĩa giống nhau.
-5. **Vẽ các tầng cache:** browser, CDN, gateway, in-process, distributed cache và replica.
-6. **Thiết kế cache key đủ chiều:** resource, filter, sort, currency, locale, version, tenant, principal/field scope nếu cần.
-7. **Chọn `Cache-Control` chính xác:** `max-age`, `s-maxage`, `private`, `no-cache`, `no-store`, `must-revalidate` và stale extensions khi phù hợp.
-8. **Cung cấp validator đúng:** ETag/`If-None-Match`/`304` cho revalidation; không nhầm `If-Match` cho conditional write.
-9. **Công bố `asOf` khi cần:** client biết thời điểm quan sát nghiệp vụ, không lấy thời gian copy cache làm freshness giả.
-10. **Chọn invalidation khi ghi:** xóa key, event, tag purge, versioned key hay cập nhật cache; có đường xử lý khi lỗi.
-11. **Liệt kê derived views:** detail, list, search, sort, pagination và bản tổng hợp có thể phụ thuộc cùng nguồn.
-12. **Kiểm tra race:** delete trước commit, set stale sau delete, out-of-order event và refresh cạnh tranh.
-13. **Bảo vệ điểm quyết định:** payment, reservation, quyền nhạy cảm không tự dựa vào dữ liệu cache tham khảo.
-14. **Thiết kế consistency contract:** eventual, read-your-writes, monotonic hoặc mạnh hơn theo nhu cầu.
-15. **Kiểm soát stale fallback:** `stale-while-revalidate`/`stale-if-error` chỉ ở route và cửa sổ hợp lệ.
-16. **Bảo vệ privacy:** không trộn tenant/role; thu hồi quyền và data deletion phải xét caches.
-17. **Có negative caching policy:** phân biệt thật sự không có với lỗi nguồn; TTL và invalidation khi tạo mới.
-18. **Giảm stampede:** request coalescing, TTL jitter, bounded concurrency, refresh ahead và admission control.
-19. **Đo cả chất lượng và chi phí:** hit ratio, p95/p99, invalidation lag, stale age, security violation và business correctness.
-20. **Kiểm thử failure injection:** outage origin, purge chậm, cache set race, nhiều instance, replica lag và hot key.
-21. **Quản lý thay đổi contract:** tăng TTL, thêm stale fallback hoặc đổi policy cache phải được đánh giá tương thích.
-22. **Có quy trình vận hành:** dashboards, alert khi lag, manual purge có giới hạn và reconciliation cho trường hợp invalidation thất bại.
+1. **Classify data:** static text, catalogs, display prices, checkout prices, order states, stock, and permissions have distinct freshness needs.
+2. **Name authoritative sources:** when two copies differ, which one wins?
+3. **Set freshness criteria per use case:** avoid one global TTL purely for convenience.
+4. **Separate storage TTL, HTTP freshness, and business freshness:** they mean different things.
+5. **Map all cache tiers:** browsers, CDNs, gateways, in-process, distributed caches, and replicas.
+6. **Include all key dimensions:** resource, filters, sorts, currency, locale, version, tenant, principal/field scope as needed.
+7. **Pick exact `Cache-Control`:** `max-age`, `s-maxage`, `private`, `no-cache`, `no-store`, `must-revalidate`, and stale extensions where valid.
+8. **Emit accurate validators:** `ETag`/`If-None-Match`/`304` for revalidation; never confuse with `If-Match` for writes.
+9. **Expose `asOf` when relevant:** show business observation time without faking timestamps on cache copies.
+10. **Choose write invalidation:** deletes, events, tag purges, versioned keys, or write updates with failure recovery.
+11. **Track derived views:** details, lists, searches, sorts, pages, and aggregates share source dependencies.
+12. **Audit concurrency races:** pre-commit deletes, stale-after-delete fills, out-of-order events, and overlapping refreshes.
+13. **Guard decision points:** payments, reservations, and sensitive auth must never trust reference display caches.
+14. **Document consistency contracts:** eventual, read-your-writes, monotonic, or stronger guarantees as needed.
+15. **Bound stale fallbacks:** restrict `stale-while-revalidate`/`stale-if-error` to valid routes and windows.
+16. **Protect privacy:** never mix tenants/roles; account for caches on revocation and data deletion.
+17. **Define negative caching policy:** separate real absence from source failures; cap TTLs and invalidate on creation.
+18. **Prevent stampedes:** coalescing, TTL jitter, bounded concurrency, refresh-ahead, and admission control.
+19. **Measure quality alongside cost:** hit ratio, p95/p99, invalidation lag, stale age, security violations, and business accuracy.
+20. **Fault-injection test:** origin outages, slow purges, cache-fill races, multi-instance setups, replica lag, and hot keys.
+21. **Govern contract changes:** raising TTLs, adding stale fallbacks, or shifting cache policy needs compatibility review.
+22. **Operational runbooks:** dashboards, lag alerts, bounded manual purges, and reconciliation when invalidation fails.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Độ mới dữ liệu** không chỉ là tuổi của một object trong Redis hay CDN; nó là câu hỏi **giá trị có đủ mới, đúng nguồn, đúng quyền và đủ nhất quán cho quyết định của consumer hay không**. **TTL** giúp giảm tải và xác định khi nào bản cache cần hết hạn hoặc revalidate, nhưng không tự bảo đảm dữ liệu chưa thay đổi. **Vô hiệu hóa cache** giúp phản ánh thay đổi nguồn nhanh hơn, song cần tính đến nhiều tầng cache, các derived views và những race condition quanh transaction, event hoặc thao tác nạp lại.
+**Data freshness** is not merely the age of an object in Redis or a CDN—it asks whether **values remain current, authentic, authorized, and consistent enough for consumer decisions**. **TTLs** offload backends and schedule expiry/revalidation, yet never prove source data stayed untouched. **Cache invalidation** surfaces changes sooner, yet requires coordinating multiple tiers, derived views, and concurrency races across transactions, events, and refills.
 
-Một API đáng tin cậy cần kết hợp **Cache-Control và conditional requests theo HTTP**, **version/invalidation đúng theo nguồn**, **phân quyền/cache key đúng phạm vi**, và **chiến lược consistency phù hợp use case**. Với dữ liệu tham khảo, có thể chấp nhận stale trong giới hạn được công bố; với thanh toán, giữ hàng hoặc quyết định quyền, phải kiểm tra điều kiện trên dữ liệu có thẩm quyền tại điểm thực thi.
+Reliable APIs pair **HTTP `Cache-Control` and conditional requests**, **source-driven versioning/invalidation**, **properly scoped keys/authorization**, and **use-case-aligned consistency**. Reference displays tolerate bounded staleness; payments, reservations, and permission checks demand authoritative validation at execution time.
 
-Khi freshness, TTL và invalidation được thiết kế như **một phần của hợp đồng API**, hệ thống tích hợp có thể đạt độ trễ thấp và giảm chi phí tài nguyên **mà không đánh đổi sự thật dữ liệu, quyền riêng tư hay khả năng đưa ra quyết định đúng của các bên**.
-
-
-
+When freshness, TTLs, and invalidation are designed as **explicit parts of the API contract**, integration systems achieve low latency and lean resource usage **without sacrificing data truth, privacy, or sound decision-making**.

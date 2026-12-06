@@ -1,25 +1,25 @@
-# Đọc, tạo payload bằng DOM và quản lý namespace
+# Reading and Building Payloads with DOM and Managing Namespaces
 
-## 1. DOM nằm ở đâu trong dịch vụ SOAP contract-first?
+## 1. Where Does DOM Fit in Contract-First SOAP Services?
 
-Trong Spring Web Services (Spring-WS), một dịch vụ SOAP thường được xây theo hướng **contract-first**: XSD mô tả kiểu dữ liệu và phần tử XML, WSDL mô tả các operation và binding, còn Java endpoint nhận request và tạo response phù hợp hợp đồng. JAXB/OXM thường là cách tiện lợi để chuyển giữa XML và Java object, nhưng một số tình huống cần đọc hoặc tạo XML trực tiếp.
+In Spring Web Services (Spring-WS), SOAP services are typically built **contract-first**: XSD describes data types and XML elements, WSDL describes operations and bindings, and Java endpoints receive requests and produce responses conforming to the contract. JAXB/OXM is usually a convenient way to convert between XML and Java objects, yet certain situations require reading or building XML directly.
 
-**DOM (Document Object Model)** là API biểu diễn XML thành cây node trong bộ nhớ. Nó phù hợp khi endpoint chỉ cần truy cập vài element, khi cần xử lý các phần mở rộng XML, hoặc khi tích hợp với một thư viện nhận `org.w3c.dom.Element`/`Document` thay vì JAXB object. DOM cho phép kiểm soát rõ tên phần tử, namespace, attributes và thứ tự các node được tạo.
+**DOM (Document Object Model)** is an API that represents XML as an in-memory node tree. It fits when an endpoint only needs to inspect a few elements, handle XML extensions, or integrate with a library expecting `org.w3c.dom.Element`/`Document` rather than JAXB objects. DOM gives explicit control over element names, namespaces, attributes, and node ordering.
 
-Tuy vậy, DOM cũng dễ gây lỗi nếu người viết:
+However, DOM is error-prone if a developer:
 
-- So sánh tên theo prefix như `ord:orderId` thay vì QName.
-- Tạo phần tử bằng `createElement` thay cho `createElementNS`.
-- Lấy nhầm phần tử ở nhánh con sâu bằng `getElementsByTagNameNS`.
-- Coi XML parse được là XML đã hợp lệ theo XSD.
-- Bỏ qua XXE, DTD, giới hạn kích thước và các yêu cầu WS-Security.
-- Sửa thông điệp đã được ký XML mà không xét đến canonicalization và chữ ký.
+- Compares names by prefix such as `ord:orderId` instead of QName.
+- Creates elements with `createElement` instead of `createElementNS`.
+- Accidentally selects a deeply nested element via `getElementsByTagNameNS`.
+- Treats parseable XML as XSD-valid XML.
+- Neglects XXE, DTDs, size limits, and WS-Security requirements.
+- Mutates an XML-signed message without accounting for canonicalization and signatures.
 
-Bài thuộc chương **Xử lý XML trực tiếp** của module **SPRING_WEB_SERVICES**, với trọng tâm **Đọc, tạo payload bằng DOM và quản lý namespace**. Trong quá trình học, ta dùng hợp đồng `GetOrder` làm ví dụ xuyên suốt và kết nối với Spring-WS endpoint, SOAP Fault, JAXB và kiểm thử tương thích giữa các hệ thống doanh nghiệp.
+This lesson belongs to the **Direct XML Processing** chapter of the **SPRING_WEB_SERVICES** module, focusing on **Reading and building payloads with DOM and managing namespaces**. Throughout the lesson, we use the `GetOrder` contract as a running example and connect it with Spring-WS endpoints, SOAP Faults, JAXB, and enterprise interoperability testing.
 
-Sau bài học, bạn có thể đọc DOM bằng parser an toàn, chọn node đúng QName, tạo XML đúng namespace, gắn DOM vào SOAP endpoint, validate XSD và thiết kế test cho prefix, default namespace, nil, attribute, bảo mật và interoperability.
+After this lesson, you will be able to read DOM using a secure parser, select nodes by QName, create properly namespaced XML, wire DOM into SOAP endpoints, validate against XSD, and design tests for prefixes, default namespaces, nil, attributes, security, and interoperability.
 
-## 2. Phân biệt SOAP Envelope và payload
+## 2. Distinguishing the SOAP Envelope from the Payload
 
 SOAP 1.1 request:
 
@@ -38,17 +38,17 @@ SOAP 1.1 request:
 </soap:Envelope>
 ~~~
 
-Các namespace có vai trò khác nhau:
+The namespaces serve distinct roles:
 
-| Thành phần | Namespace URI | Chức năng |
+| Component | Namespace URI | Function |
 |---|---|---|
-| `Envelope`, `Header`, `Body` | `http://schemas.xmlsoap.org/soap/envelope/` | Cấu trúc SOAP 1.1 |
-| `GetOrderRequest`, `orderId` | `urn:example:orders:v1` | Hợp đồng nghiệp vụ |
-| `correlationId` không prefix | Không có namespace | Attribute unqualified theo XSD minh họa |
+| `Envelope`, `Header`, `Body` | `http://schemas.xmlsoap.org/soap/envelope/` | SOAP 1.1 structure |
+| `GetOrderRequest`, `orderId` | `urn:example:orders:v1` | Business contract |
+| Unprefixed `correlationId` | No namespace | Unqualified attribute per illustrative XSD |
 
-SOAP 1.2 có Envelope namespace `http://www.w3.org/2003/05/soap-envelope`; không được nhầm namespace giao thức này với namespace dữ liệu nghiệp vụ.
+SOAP 1.2 uses the Envelope namespace `http://www.w3.org/2003/05/soap-envelope`; never confuse this protocol namespace with the business data namespace.
 
-Trong Spring-WS, `MessageDispatcherServlet` và SOAP message factory xử lý Envelope. Với một method `@Endpoint` dùng `@RequestPayload Element`, tham số thường là **phần tử payload gốc** `GetOrderRequest` chứ không phải `soap:Envelope`. Nếu cần SOAP Header, hãy dùng API `SoapMessage`/`MessageContext` hoặc interceptor phù hợp, không cố tìm `soap:Header` trong cây payload.
+In Spring-WS, `MessageDispatcherServlet` and the SOAP message factory handle the Envelope. For an `@Endpoint` method using `@RequestPayload Element`, the parameter is typically the **root payload element** `GetOrderRequest`, not `soap:Envelope`. If you need SOAP Headers, use `SoapMessage`/`MessageContext` APIs or an appropriate interceptor—do not look for `soap:Header` inside the payload tree.
 
 ~~~mermaid
 flowchart TD
@@ -57,30 +57,30 @@ flowchart TD
     C --> D["Payload QName"]
     D --> E["Spring-WS @PayloadRoot"]
     E --> F["@RequestPayload Element"]
-    F --> G["DOM đọc field"]
+    F --> G["DOM reads fields"]
     G --> H["Application service"]
-    H --> I["DOM tạo response payload"]
+    H --> I["DOM builds response payload"]
     I --> J["SOAP Body response"]
 ~~~
 
-Điểm cốt lõi: **DOM xử lý cây XML**, còn **Spring-WS chịu trách nhiệm đặt cây payload vào SOAP Envelope**. Hai lớp này cần được kiểm thử riêng.
+Key takeaway: **DOM manipulates the XML tree**, whereas **Spring-WS places the payload tree inside the SOAP Envelope**. Both layers must be tested separately.
 
-## 3. Các đối tượng DOM cần biết
+## 3. DOM Objects You Need to Know
 
-| API | Vai trò | Lưu ý |
+| API | Role | Notes |
 |---|---|---|
-| `Document` | Tài liệu XML | Có một document element |
-| `Element` | Phần tử XML | Có namespace URI, local name, attributes |
-| `Node` | Kiểu cơ sở | Có thể là element, text, comment, CDATA... |
-| `NodeList` | Tập node | Có thể gồm các descendant nodes hoặc các loại node khác |
-| `Attr` | Attribute | QName riêng, không phải element con |
-| `DocumentBuilderFactory` | Tạo cấu hình DOM parser | Bật namespace-aware và bảo mật |
-| `DocumentBuilder` | Parse XML, tạo `Document` mới | Không chia sẻ giữa threads nếu không được bảo đảm |
-| `DOMSource` | Biểu diễn DOM theo `Source` | Tương thích JAXP và một số API Spring-WS |
-| `Transformer` | Serialize/biến đổi XML | Cần cấu hình an toàn |
-| `QName` | Namespace URI + local name | Định danh XML độc lập prefix |
+| `Document` | XML document | Has one document element |
+| `Element` | XML element | Has namespace URI, local name, attributes |
+| `Node` | Base type | Can be element, text, comment, CDATA, etc. |
+| `NodeList` | Collection of nodes | May contain descendant nodes or various node types |
+| `Attr` | Attribute | Has its own QName; not a child element |
+| `DocumentBuilderFactory` | Configures DOM parsers | Enable namespace awareness and security |
+| `DocumentBuilder` | Parses XML, creates new `Document` | Do not share across threads unless guaranteed safe |
+| `DOMSource` | Exposes DOM as a `Source` | Compatible with JAXP and Spring-WS APIs |
+| `Transformer` | Serializes/transforms XML | Requires secure configuration |
+| `QName` | Namespace URI + local name | Prefix-independent XML identifier |
 
-Cây payload minh họa:
+Illustrative payload tree:
 
 ~~~text
 Document
@@ -94,17 +94,17 @@ Document
         └── Text "true"
 ~~~
 
-Các ký tự xuống dòng hoặc thụt đầu dòng trong XML có thể xuất hiện dưới dạng `Text` nodes. Vì vậy, `getFirstChild()` không nhất thiết trả một `Element`; hãy luôn xét `getNodeType()` khi duyệt.
+Newlines and indentation in XML can appear as `Text` nodes. Therefore, `getFirstChild()` does not necessarily return an `Element`; always check `getNodeType()` while traversing.
 
-## 4. Namespace và QName: điều cần nắm trước khi viết Java
+## 4. Namespaces and QNames: What to Know Before Writing Java
 
-Một QName là cặp:
+A QName is the pair:
 
 ~~~text
 QName = {namespace URI}local name
 ~~~
 
-Hai XML dưới đây là cùng một global element:
+The two XML snippets below represent the exact same global element:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1"/>
@@ -114,9 +114,9 @@ Hai XML dưới đây là cùng một global element:
 <x:GetOrderRequest xmlns:x="urn:example:orders:v1"/>
 ~~~
 
-Cả hai có QName `{urn:example:orders:v1}GetOrderRequest`. Prefix `ord` và `x` chỉ là cách viết.
+Both have QName `{urn:example:orders:v1}GetOrderRequest`. The prefixes `ord` and `x` are merely notation.
 
-Một document khác sử dụng default namespace:
+Another document using a default namespace:
 
 ~~~xml
 <GetOrderRequest xmlns="urn:example:orders:v1">
@@ -124,19 +124,19 @@ Một document khác sử dụng default namespace:
 </GetOrderRequest>
 ~~~
 
-vẫn có root QName và child QName thuộc namespace v1. Prefix có thể null nhưng namespace URI không null.
+still has root and child QNames in namespace v1. The prefix may be null, but the namespace URI is not null.
 
-### 4.1. So QName, không so getNodeName theo prefix
+### 4.1. Compare QNames, Not Prefixed getNodeName
 
-**Dễ sai:**
+**Error-prone:**
 
 ~~~java
 if ("ord:GetOrderRequest".equals(root.getNodeName())) {
-    // Phụ thuộc vào prefix ord trong tài liệu nguồn.
+    // Depends on the ord prefix in the incoming document.
 }
 ~~~
 
-**Đúng hơn:**
+**Better:**
 
 ~~~java
 private static final String ORDERS_NS =
@@ -147,11 +147,11 @@ boolean matches =
     && "GetOrderRequest".equals(root.getLocalName());
 ~~~
 
-Cách này chấp nhận cả `ord:`, `x:` và default namespace với cùng URI, nhưng không âm thầm chấp nhận `urn:example:orders:v2`.
+This accepts `ord:`, `x:`, and a default namespace with the same URI, while refusing to silently accept `urn:example:orders:v2`.
 
-### 4.2. Default namespace không tự áp dụng cho attribute không prefix
+### 4.2. Default Namespaces Do Not Apply to Unprefixed Attributes
 
-Ví dụ:
+Example:
 
 ~~~xml
 <GetOrderRequest
@@ -159,23 +159,23 @@ Ví dụ:
     correlationId="REQ-2026-001"/>
 ~~~
 
-- Element `GetOrderRequest` thuộc namespace v1.
-- Attribute `correlationId` **không có namespace**.
+- Element `GetOrderRequest` belongs to namespace v1.
+- Attribute `correlationId` has **no namespace**.
 
-Để đọc:
+To read it:
 
 ~~~java
 String correlationId =
     root.getAttribute("correlationId");
 ~~~
 
-Nếu attribute được khai báo có namespace, ví dụ `ord:messageType`, phải dùng `getAttributeNS(ORDERS_NS, "messageType")`. XSD quyết định attribute qualified hay unqualified thông qua `attributeFormDefault` và `form`.
+If an attribute is declared with a namespace, such as `ord:messageType`, you must use `getAttributeNS(ORDERS_NS, "messageType")`. XSD governs whether attributes are qualified or unqualified via `attributeFormDefault` and `form`.
 
-Namespace URI không nhất thiết là URL đang phục vụ file XSD. Một tài liệu có thể tải từ `https://api.example.test/ws/orders-v1.xsd` nhưng khai báo `targetNamespace="urn:example:orders:v1"`. Đừng đổi namespace chỉ vì chuyển máy chủ hoặc URL metadata.
+A namespace URI does not have to be the URL hosting the XSD file. A document may load its schema from `https://api.example.test/ws/orders-v1.xsd` while declaring `targetNamespace="urn:example:orders:v1"`. Never change the namespace merely because the server or metadata URL moved.
 
-## 5. XSD contract-first cho GetOrder
+## 5. Contract-First XSD for GetOrder
 
-Ví dụ XSD độc lập:
+Standalone XSD example:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -217,20 +217,20 @@ Ví dụ XSD độc lập:
 </xs:schema>
 ~~~
 
-Theo XSD:
+According to the XSD:
 
-- Request root là `{urn:example:orders:v1}GetOrderRequest`.
-- `orderId` bắt buộc và có ít nhất một ký tự.
-- `includeHistory` optional nhưng nếu xuất hiện phải là `xs:boolean`.
-- `correlationId` là attribute required, unqualified.
-- Response root là `GetOrderResponse`, với child `orderId` đứng trước `status`.
-- Tất cả các child elements trong ví dụ thuộc namespace v1 vì `elementFormDefault="qualified"`.
+- Request root is `{urn:example:orders:v1}GetOrderRequest`.
+- `orderId` is required and at least one character long.
+- `includeHistory` is optional, but if present must be `xs:boolean`.
+- `correlationId` is a required, unqualified attribute.
+- Response root is `GetOrderResponse`, with child `orderId` before `status`.
+- All child elements in the example belong to namespace v1 because `elementFormDefault="qualified"`.
 
-**DOM cho phép tạo một cây bất kỳ dù nó sai XSD.** Do đó, tạo đúng node và validate schema là hai công việc riêng.
+**DOM allows creating any tree even if it violates the XSD.** Therefore, building valid nodes and validating against the schema are two separate steps.
 
-## 6. Parse XML thành DOM theo namespace
+## 6. Parsing XML into a Namespace-Aware DOM
 
-Để phân tích XML từ string:
+To parse XML from a string:
 
 ~~~java
 import java.io.StringReader;
@@ -251,11 +251,11 @@ Document document =
     );
 ~~~
 
-`setNamespaceAware(true)` rất quan trọng: nó giúp DOM lưu `namespaceURI` và `localName` đúng nghĩa. Tuy nhiên, đoạn trên **chưa phải cấu hình an toàn** cho dữ liệu đầu vào không tin cậy.
+`setNamespaceAware(true)` is vital: it ensures DOM populates `namespaceURI` and `localName` properly. However, the snippet above **is not yet securely configured** for untrusted input.
 
-### 6.1. Parser DOM an toàn: chặn DTD và external entities
+### 6.1. Secure DOM Parser: Blocking DTDs and External Entities
 
-Một helper minh họa:
+Illustrative helper:
 
 ~~~java
 import java.io.StringReader;
@@ -319,17 +319,17 @@ public final class SafeDomReader {
 }
 ~~~
 
-Các nguyên tắc bảo mật:
+Security principles:
 
-1. Cấm DOCTYPE và external entities nếu hợp đồng không cần chúng. Điều này giảm nguy cơ XXE và entity expansion.
-2. `setExpandEntityReferences(false)` không thay thế các cơ chế khóa entity khác.
-3. Một số XML parser/provider có thể không hỗ trợ feature/attribute ở trên. Khi chính sách an toàn không thể áp dụng, cần **fail closed**, không lặng lẽ parse bằng factory mặc định.
-4. Ngoài XXE, còn cần giới hạn kích thước request, độ sâu XML, số node, timeout và concurrency.
-5. Các công cụ khác trong pipeline như SOAP message factory, Transformer và SchemaFactory cũng phải được cấu hình an toàn riêng.
+1. Disallow `DOCTYPE` and external entities if the contract does not need them. This mitigates XXE and entity expansion.
+2. `setExpandEntityReferences(false)` does not replace other entity-blocking controls.
+3. Some XML parsers/providers may not support the features/attributes above. When the security policy cannot be enforced, **fail closed** instead of silently falling back to a default factory.
+4. Beyond XXE, enforce request size limits, XML depth, node count limits, timeouts, and concurrency bounds.
+5. Other pipeline components such as the SOAP message factory, `Transformer`, and `SchemaFactory` must also be hardened individually.
 
-Khi dùng `@RequestPayload Element` trong Spring-WS, framework thường đã xử lý việc đọc SOAP request trước khi đưa Element vào method. Không cần parse lại toàn bộ Envelope chỉ để lấy root payload. Helper trên phù hợp khi ứng dụng chủ động đọc một XML string hoặc file.
+When using `@RequestPayload Element` in Spring-WS, the framework has usually already parsed the SOAP request before passing `Element` to your method. You do not need to re-parse the Envelope just to inspect the payload root. The helper above is useful when the application explicitly reads an XML string or file.
 
-### 6.2. Kiểm tra root QName
+### 6.2. Checking the Root QName
 
 ~~~java
 import org.w3c.dom.Element;
@@ -339,7 +339,7 @@ Element root = document.getDocumentElement();
 
 if (root == null) {
     throw new IllegalArgumentException(
-        "XML không có root element"
+        "XML has no root element"
     );
 }
 
@@ -349,16 +349,16 @@ boolean correctRoot =
 
 if (!correctRoot) {
     throw new IllegalArgumentException(
-        "Payload root QName không đúng hợp đồng"
+        "Payload root QName does not match contract"
     );
 }
 ~~~
 
-Khi request được xử lý bởi `@PayloadRoot`, Spring-WS cũng dùng QName payload để dispatch. Nhưng việc biết cách kiểm tra QName trực tiếp vẫn quan trọng với XML adapter, gateway hoặc các luồng DOM không qua endpoint mapping.
+When a request is handled via `@PayloadRoot`, Spring-WS likewise dispatches by payload QName. Knowing how to check QNames directly remains valuable for XML adapters, gateways, or DOM flows outside endpoint mappings.
 
-## 7. Duyệt node con: tránh chọn nhầm descendant
+## 7. Traversing Child Nodes: Avoiding Accidental Descendant Matches
 
-DOM có:
+DOM offers:
 
 ~~~java
 NodeList matches = root.getElementsByTagNameNS(
@@ -367,9 +367,9 @@ NodeList matches = root.getElementsByTagNameNS(
 );
 ~~~
 
-API này tìm các **descendant elements** phù hợp, không giới hạn ở direct children. Nếu XML có một `orderId` lồng trong `filter` và một `orderId` trực tiếp dưới request, lấy `matches.item(0)` có thể sai ngữ nghĩa. Các ví dụ có `filter` chỉ hợp XSD nếu schema có khai báo phần tử đó; mục đích ở đây là phân biệt cách duyệt DOM.
+This API searches all matching **descendant elements**, not just direct children. If XML contains an `orderId` nested inside `filter` and another `orderId` directly under the request, taking `matches.item(0)` can be semantically wrong. Mentioning `filter` here would only satisfy XSD if declared in the schema; the point is distinguishing DOM traversal behavior.
 
-### 7.1. Helper tìm direct child bằng QName
+### 7.1. Helper to Find a Direct Child by QName
 
 ~~~java
 import org.w3c.dom.Element;
@@ -417,7 +417,7 @@ public final class DomFields {
 
         if (found == null) {
             throw new IllegalArgumentException(
-                "Thiếu field bắt buộc: " + localName
+                "Missing required field: " + localName
             );
         }
 
@@ -426,7 +426,7 @@ public final class DomFields {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Element orderId = DomFields.requiredChild(
@@ -438,17 +438,17 @@ Element orderId = DomFields.requiredChild(
 String orderIdValue = orderId.getTextContent();
 ~~~
 
-Helper này chỉ chọn **phần tử đầu tiên có QName khớp**. Nó chưa kiểm tra số lần xuất hiện, thứ tự `xs:sequence` hoặc kiểu dữ liệu. XSD validation phải kiểm tra tính hợp lệ của toàn bộ payload.
+This helper only picks **the first element matching the QName**. It does not verify occurrence counts, `xs:sequence` order, or data types. XSD validation must verify the validity of the entire payload.
 
-### 7.2. getTextContent không chỉ trả direct text node
+### 7.2. getTextContent Does Not Return Only Direct Text Nodes
 
-Với `<ord:orderId>ORD-2048</ord:orderId>`, `getTextContent()` hữu ích vì XSD định nghĩa nội dung kiểu đơn. Nhưng với phần tử có nested elements hoặc mixed content, phương thức có thể ghép text của descendants và làm mất cấu trúc. Đừng dùng nó để lấy một object phức tạp rồi tưởng rằng đã bảo toàn tất cả dữ liệu XML.
+For `<ord:orderId>ORD-2048</ord:orderId>`, `getTextContent()` works well because XSD defines simple-type content. However, for an element with nested elements or mixed content, the method concatenates text from all descendants and loses structure. Never use it on a complex element and assume all XML structure was preserved.
 
-Không tự động `trim()` mọi giá trị. `xs:string` và `xs:token` có quy tắc whitespace khác nhau; tự trim không đúng hợp đồng có thể làm thay đổi dữ liệu người dùng.
+Do not blindly `trim()` every value. `xs:string` and `xs:token` have different whitespace rules; trimming outside the contract can alter user data.
 
-## 8. Đọc attribute đúng namespace và phân biệt thiếu/rỗng
+## 8. Reading Attributes with Correct Namespaces and Distinguishing Missing vs. Empty
 
-Trong XSD ví dụ, `correlationId` là unqualified attribute:
+In the example XSD, `correlationId` is an unqualified attribute:
 
 ~~~xml
 <ord:GetOrderRequest
@@ -458,40 +458,40 @@ Trong XSD ví dụ, `correlationId` là unqualified attribute:
 </ord:GetOrderRequest>
 ~~~
 
-Lấy giá trị:
+Getting the value:
 
 ~~~java
 String correlationId =
     root.getAttribute("correlationId");
 ~~~
 
-Nhưng `getAttribute` trả `""` khi attribute không có mặt, cũng giống một attribute có mặt với value rỗng. Muốn phân biệt:
+However, `getAttribute` returns `""` when the attribute is absent, the same as when it is present with an empty value. To distinguish them:
 
 ~~~java
 if (!root.hasAttribute("correlationId")) {
     throw new IllegalArgumentException(
-        "Thiếu correlationId"
+        "Missing correlationId"
     );
 }
 
 String correlationId = root.getAttribute("correlationId");
 ~~~
 
-Đối với qualified attribute, dùng `hasAttributeNS(namespaceUri, localName)` và `getAttributeNS(namespaceUri, localName)`.
+For qualified attributes, use `hasAttributeNS(namespaceUri, localName)` and `getAttributeNS(namespaceUri, localName)`.
 
-Lưu ý `xmlns:ord` là khai báo namespace, thuộc `XMLConstants.XMLNS_ATTRIBUTE_NS_URI`. Nó không phải attribute nghiệp vụ thông thường. Khi đếm attribute để kiểm tra hợp đồng, không được coi mọi namespace declaration là field nghiệp vụ.
+Note that `xmlns:ord` is a namespace declaration in `XMLConstants.XMLNS_ATTRIBUTE_NS_URI`. It is not a regular business attribute. When counting attributes to validate a contract, never treat namespace declarations as business fields.
 
-## 9. DOM trả chuỗi; kiểu XSD cần được chuyển đổi đúng
+## 9. DOM Returns Strings; XSD Types Must Be Converted Properly
 
-### 9.1. xs:boolean khác Boolean.parseBoolean
+### 9.1. xs:boolean Differs from Boolean.parseBoolean
 
-XSD cho phép `xs:boolean` với lexical values `true`, `false`, `1` và `0`. Tuy nhiên:
+XSD allows `xs:boolean` lexical values `true`, `false`, `1`, and `0`. However:
 
 ~~~java
 Boolean.parseBoolean("1")  // false
 ~~~
 
-Vì Java không coi `"1"` là true. Một helper cho text đã được XSD validate:
+Because Java does not treat `"1"` as true. A helper for XSD-validated text:
 
 ~~~java
 public static boolean parseXsdBoolean(String value) {
@@ -499,32 +499,32 @@ public static boolean parseXsdBoolean(String value) {
         case "true", "1" -> true;
         case "false", "0" -> false;
         default -> throw new IllegalArgumentException(
-            "Giá trị xs:boolean không hợp lệ"
+            "Invalid xs:boolean value"
         );
     };
 }
 ~~~
 
-Nếu schema/adapter yêu cầu whitespace normalization, hãy xử lý theo datatype thật sự. Không nới lỏng bằng cách chấp nhận mọi chuỗi khác `true` là false.
+If the schema/adapter requires whitespace normalization, handle it according to the actual datatype. Never relax parsing by treating every string other than `"true"` as false.
 
-### 9.2. Dùng BigDecimal cho xs:decimal
+### 9.2. Use BigDecimal for xs:decimal
 
-Với tiền tệ:
+For monetary values:
 
 ~~~java
 BigDecimal amount =
     new BigDecimal(amountElement.getTextContent());
 ~~~
 
-Tránh chuyển qua `double` khi cần độ chính xác thập phân. DOM không tự kiểm tra `totalDigits`, `fractionDigits`, min/max; phải validate XSD và business constraints.
+Avoid converting via `double` when decimal precision matters. DOM does not check `totalDigits`, `fractionDigits`, or min/max bounds; enforce XSD and business constraints.
 
-### 9.3. xs:dateTime và offset
+### 9.3. xs:dateTime and Offsets
 
-Một element `xs:dateTime` có thể chứa offset như `2026-11-27T09:30:00+07:00` hoặc có thể không chứa timezone tùy giá trị hợp lệ. DOM giữ lexical text; nếu đổi sang `Instant`, `OffsetDateTime` hay `XMLGregorianCalendar` cần chính sách rõ cho offset, precision và trường hợp thiếu timezone. Không âm thầm giả định mọi ngày giờ là UTC.
+An `xs:dateTime` element may include an offset like `2026-11-27T09:30:00+07:00` or omit a timezone depending on valid values. DOM preserves the lexical text; if converting to `Instant`, `OffsetDateTime`, or `XMLGregorianCalendar`, define an explicit policy for offsets, precision, and missing timezones. Never silently assume every timestamp is UTC.
 
-## 10. Phân biệt absent, empty và xsi:nil
+## 10. Distinguishing Absent, Empty, and xsi:nil
 
-Một request cập nhật có thể khai báo:
+An update request might declare:
 
 ~~~xml
 <xs:element name="deliveryNote"
@@ -533,21 +533,21 @@ Một request cập nhật có thể khai báo:
             nillable="true"/>
 ~~~
 
-Ba thông điệp mang ý nghĩa khác nhau:
+Three messages carry distinct meanings:
 
-**Element vắng mặt:**
+**Absent element:**
 
 ~~~xml
-<!-- Không có deliveryNote -->
+<!-- No deliveryNote -->
 ~~~
 
-**Element có mặt và rỗng:**
+**Present and empty element:**
 
 ~~~xml
 <ord:deliveryNote xmlns:ord="urn:example:orders:v1"/>
 ~~~
 
-**Element có mặt với nil:**
+**Present element with nil:**
 
 ~~~xml
 <ord:deliveryNote
@@ -556,7 +556,7 @@ Ba thông điệp mang ý nghĩa khác nhau:
     xsi:nil="true"/>
 ~~~
 
-Ví dụ đọc DOM:
+Example reading with DOM:
 
 ~~~java
 import javax.xml.XMLConstants;
@@ -569,7 +569,7 @@ Element note = DomFields.directChild(
 );
 
 if (note == null) {
-    // Element vắng mặt.
+    // Element is absent.
 } else {
     String nilText = note.getAttributeNS(
         XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI,
@@ -580,21 +580,21 @@ if (note == null) {
         "true".equals(nilText) || "1".equals(nilText);
 
     if (isNil) {
-        // Element hiện diện và được đánh dấu nil.
+        // Element is present and marked nil.
     } else {
         String value = note.getTextContent();
-        // Có thể là "" hoặc chuỗi có dữ liệu.
+        // May be "" or non-empty text.
     }
 }
 ~~~
 
-Trong ví dụ, `ORDERS_NS` đại diện hằng `urn:example:orders:v1`. XSD validation cần kiểm tra rằng element được phép nil và không có nội dung không hợp lệ khi `xsi:nil` là true.
+In this example, `ORDERS_NS` stands for the constant `urn:example:orders:v1`. XSD validation should confirm the element is nillable and contains no invalid child content when `xsi:nil` is true.
 
-Đừng dùng `getTextContent().isEmpty()` để kết luận một element là nil: empty text và nil là hai trạng thái khác nhau. Trong nghiệp vụ cập nhật, có thể quy định absent = giữ nguyên, nil = xóa, empty = đặt chuỗi rỗng. Đây là **quy tắc nghiệp vụ của hợp đồng**, không phải ý nghĩa tự động do DOM áp đặt.
+Never use `getTextContent().isEmpty()` to conclude an element is nil: empty text and nil are distinct states. In update semantics, a contract might specify absent = keep unchanged, nil = clear, empty = set empty string. This is a **business rule of the contract**, not an automatic meaning imposed by DOM.
 
-## 11. Tạo Document và phần tử XML đúng namespace
+## 11. Creating a Document and XML Elements with Proper Namespaces
 
-Tạo một tài liệu DOM mới:
+Creating a new DOM document:
 
 ~~~java
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -609,20 +609,20 @@ Document document =
     factory.newDocumentBuilder().newDocument();
 ~~~
 
-Vì `newDocument()` chỉ tạo Document rỗng, nó không parse XML từ nguồn không tin cậy. Điều này không miễn yêu cầu an toàn cho các bước parse/import/transform khác của pipeline.
+Because `newDocument()` only creates an empty `Document`, it does not parse XML from an untrusted source. That still does not exempt other parse/import/transform steps in the pipeline from security requirements.
 
-### 11.1. Vì sao createElement có thể tạo QName sai?
+### 11.1. Why Can createElement Produce the Wrong QName?
 
-Sai nếu hợp đồng yêu cầu namespace v1:
+Wrong if the contract requires namespace v1:
 
 ~~~java
 Element response =
     document.createElement("GetOrderResponse");
 ~~~
 
-Node có local name nhìn đúng, nhưng **không được gắn namespace URI v1**. Client kiểm tra theo XSD có thể từ chối `{}GetOrderResponse` thay vì `{urn:example:orders:v1}GetOrderResponse`.
+The node's local name looks right, yet **it has no v1 namespace URI**. Clients validating against XSD may reject `{}GetOrderResponse` instead of `{urn:example:orders:v1}GetOrderResponse`.
 
-Đúng:
+Correct:
 
 ~~~java
 String ordersNs = "urn:example:orders:v1";
@@ -633,7 +633,7 @@ Element response = document.createElementNS(
 );
 ~~~
 
-Tạo children đúng QName:
+Creating children with proper QNames:
 
 ~~~java
 Element id = document.createElementNS(
@@ -651,9 +651,9 @@ Element status = document.createElementNS(
 status.setTextContent("PAID");
 ~~~
 
-### 11.2. Khai báo namespace rõ ràng
+### 11.2. Explicit Namespace Declarations
 
-Nếu dùng prefix `ord`, có thể khai báo:
+If using prefix `ord`, you can declare:
 
 ~~~java
 import javax.xml.XMLConstants;
@@ -665,7 +665,7 @@ response.setAttributeNS(
 );
 ~~~
 
-Cũng có thể tạo phần tử bằng default namespace:
+You can also create elements with a default namespace:
 
 ~~~java
 Element response = document.createElementNS(
@@ -680,9 +680,9 @@ response.setAttributeNS(
 );
 ~~~
 
-Hai cách có thể cho cùng QName root. Việc chọn prefix chỉ ảnh hưởng cách serialize, không thay hợp đồng nếu URI và local name đúng.
+Both approaches yield the same root QName. Prefix choice only affects serialization, not the contract, provided the URI and local name match.
 
-### 11.3. Thứ tự appendChild phải theo xs:sequence
+### 11.3. appendChild Order Must Follow xs:sequence
 
 ~~~java
 document.appendChild(response);
@@ -690,9 +690,9 @@ response.appendChild(id);
 response.appendChild(status);
 ~~~
 
-XSD định nghĩa `orderId` rồi đến `status`. Đảo thứ tự có thể khiến response không hợp lệ dù cả hai element đều có namespace đúng.
+The XSD defines `orderId` followed by `status`. Reversing the order can make the response invalid even when both elements have the right namespace.
 
-Output mong muốn:
+Expected output:
 
 ~~~xml
 <ord:GetOrderResponse xmlns:ord="urn:example:orders:v1">
@@ -701,13 +701,13 @@ Output mong muốn:
 </ord:GetOrderResponse>
 ~~~
 
-Nếu cần tạo unqualified attribute:
+If an unqualified attribute is needed:
 
 ~~~java
 response.setAttribute("correlationId", "REQ-2026-001");
 ~~~
 
-Nếu cần qualified attribute:
+If a qualified attribute is needed:
 
 ~~~java
 response.setAttributeNS(
@@ -717,13 +717,13 @@ response.setAttributeNS(
 );
 ~~~
 
-Nhưng **chỉ thêm attribute nếu XSD response có khai báo**. Có namespace đúng vẫn chưa bảo đảm XSD validity.
+However, **only add attributes if declared in the response XSD**. Having the right namespace does not by itself guarantee XSD validity.
 
-## 12. Nhập node từ Document khác và giữ đúng owner document
+## 12. Importing Nodes from Another Document and Preserving Owner Document
 
-Một DOM node có `ownerDocument`. Nếu bạn đọc dữ liệu từ XML tài liệu A rồi muốn sao chép một nhánh sang tài liệu response B, không nên tự ý `appendChild` node từ tài liệu A vào B: DOM có thể ném `WRONG_DOCUMENT_ERR`.
+Every DOM node has an `ownerDocument`. If you read data from XML document A and want to copy a subtree into response document B, never blindly call `appendChild` with a node from A inside B: DOM may throw `WRONG_DOCUMENT_ERR`.
 
-Dùng `importNode` khi muốn sao chép:
+Use `importNode` to copy:
 
 ~~~java
 import org.w3c.dom.Node;
@@ -736,15 +736,15 @@ Node copied = responseDocument.importNode(
 responseParent.appendChild(copied);
 ~~~
 
-Tham số `true` yêu cầu import sâu, gồm các child nodes. Nếu muốn chuyển quyền sở hữu node thay vì sao chép, DOM có `adoptNode` nhưng cần hiểu hành vi implementation và trạng thái node.
+The `true` argument requests a deep import including child nodes. If you want to transfer ownership instead of copying, DOM provides `adoptNode`, though you should understand implementation behavior and node state.
 
-**Cẩn trọng:** Sao chép một fragment XML từ request vào response không bảo đảm fragment đó hợp XSD response. Phải kiểm tra namespace, thứ tự, số lần xuất hiện, attributes và những giá trị không được phép phản hồi cho đối tác. Không copy toàn bộ request chỉ để tiết kiệm code tạo response.
+**Caution:** Copying an XML fragment from a request into a response does not guarantee that fragment conforms to the response XSD. Check namespaces, order, cardinality, attributes, and values that must not be echoed back to partners. Never copy an entire request just to save response-building code.
 
-Không tự động sửa prefix bằng tìm-thay text như `replace("ord:", "x:")`. Nếu cần thay prefix/namespace, sử dụng DOM namespace APIs và xác nhận QName sau thao tác. Với XML đã ký bằng WS-Security, việc sửa nội dung hoặc namespace declarations có thể làm chữ ký không còn hợp lệ.
+Never rewrite prefixes using string search-and-replace like `replace("ord:", "x:")`. If prefixes or namespaces must change, use DOM namespace APIs and verify QNames afterward. For WS-Security-signed XML, changing content or namespace declarations can invalidate the signature.
 
-## 13. Serialize DOM thành XML
+## 13. Serializing DOM to XML
 
-Trong các unit test và adapter, có thể serialize DOM qua JAXP `Transformer`:
+In unit tests and adapters, DOM can be serialized via JAXP `Transformer`:
 
 ~~~java
 import java.io.StringWriter;
@@ -795,11 +795,11 @@ public static String toXml(Document document)
 }
 ~~~
 
-Ở đây `newTransformer()` tạo **identity transformer**, dùng để ghi cây DOM ra text. Khi áp dụng vào hệ thống thật, cần bảo đảm XML provider hỗ trợ các thuộc tính bảo mật; nếu không, phải fail closed hoặc dùng provider/cơ chế khác phù hợp chính sách.
+Here `newTransformer()` creates an **identity transformer** to write the DOM tree out as text. In production, verify the XML provider supports these security attributes; otherwise fail closed or use a policy-compliant provider/mechanism.
 
-### 13.1. Vì sao không so XML từng byte?
+### 13.1. Why Not Compare XML Byte-for-Byte?
 
-Hai output:
+Two outputs:
 
 ~~~xml
 <ord:GetOrderResponse xmlns:ord="urn:example:orders:v1">
@@ -807,7 +807,7 @@ Hai output:
 </ord:GetOrderResponse>
 ~~~
 
-và:
+and:
 
 ~~~xml
 <x:GetOrderResponse xmlns:x="urn:example:orders:v1">
@@ -815,39 +815,39 @@ và:
 </x:GetOrderResponse>
 ~~~
 
-có QName giống nhau. Prefix, thứ tự attributes, whitespace dùng để indent, cách viết empty element và các namespace declarations có thể khác mà XML vẫn hợp hợp đồng.
+have identical QNames. Prefixes, attribute order, indentation whitespace, empty-element syntax, and namespace declaration placement can all vary while remaining contract-valid.
 
-Trong test, nên parse output bằng namespace-aware parser, kiểm tra các QName, giá trị và validate XSD. **Không dùng phép so chuỗi byte-for-byte thay thế cho so ngữ nghĩa XML.** Nếu message có chữ ký XML, việc kiểm tra canonicalization/chữ ký là một bài toán riêng, không được suy ra từ việc business fields giống nhau.
+In tests, parse output with a namespace-aware parser, verify QNames and values, and validate against the XSD. **Never use byte-for-byte string equality as a substitute for XML semantic comparison.** When messages carry XML signatures, canonicalization/signature verification is a separate concern and cannot be inferred from matching business fields.
 
-### 13.2. Tránh XML injection khi tạo text
+### 13.2. Avoiding XML Injection When Setting Text
 
-Nếu status hoặc note chứa:
+If status or note contains:
 
 ~~~text
 PAID & CLOSED
 ~~~
 
-thì:
+then:
 
 ~~~java
 statusElement.setTextContent("PAID & CLOSED");
 ~~~
 
-giúp serializer escape `&` thành dạng XML hợp lệ như `&amp;`. Không tạo XML bằng cách nối raw input:
+lets the serializer escape `&` into valid XML like `&amp;`. Never build XML by concatenating raw input:
 
 ~~~java
-// Dễ sai và có thể tạo markup không mong muốn.
+// Error-prone and can produce unintended markup.
 String output =
     "<ord:status>" + userSuppliedStatus + "</ord:status>";
 ~~~
 
-Dù DOM giúp tránh nối markup trực tiếp, dữ liệu vẫn phải được kiểm tra theo XSD và quy tắc nghiệp vụ.
+Even though DOM avoids direct markup concatenation, input data must still be validated against XSD and business rules.
 
-## 14. Sử dụng DOM trong Spring-WS @Endpoint
+## 14. Using DOM in a Spring-WS @Endpoint
 
-Spring-WS hỗ trợ các kiểu payload DOM trong các argument/return value processors tương ứng khi annotation endpoint infrastructure đã được kích hoạt. Với ứng dụng Java Config, cần có `@EnableWs` hoặc cấu hình tương đương và component scan chứa class `@Endpoint`.
+Spring-WS supports DOM payload types in its argument/return value processors once annotation endpoint infrastructure is enabled. With Java Config, `@EnableWs` (or equivalent configuration) and component scanning covering `@Endpoint` classes are required.
 
-Một endpoint đọc request DOM và trả element response:
+An endpoint reading a DOM request and returning a response element:
 
 ~~~java
 import javax.xml.XMLConstants;
@@ -888,7 +888,7 @@ public class GetOrderDomEndpoint {
 
         if (orderId.isEmpty()) {
             throw new IllegalArgumentException(
-                "orderId không được rỗng"
+                "orderId cannot be empty"
             );
         }
 
@@ -938,21 +938,21 @@ public class GetOrderDomEndpoint {
 }
 ~~~
 
-Ví dụ này giả định:
+This example assumes:
 
-- Spring-WS đã đăng ký `@Endpoint` và các argument/return value processors hỗ trợ DOM `Element` trong phiên bản đang dùng.
-- `OrderApplicationService` là service nghiệp vụ có phương thức `findStatus(String)`.
-- XSD/WSDL công bố đúng request và response như ví dụ.
-- Bean validator được cấu hình ở ranh giới SOAP nếu muốn từ chối payload sai XSD.
-- Lỗi từ endpoint được ánh xạ sang SOAP Fault phù hợp; ví dụ chưa khai báo resolver.
+- Spring-WS has registered `@Endpoint` and argument/return value processors supporting DOM `Element` in your version.
+- `OrderApplicationService` is a business service exposing `findStatus(String)`.
+- The XSD/WSDL declares the request and response as shown.
+- A validator is configured at the SOAP boundary if schema-invalid payloads are to be rejected.
+- Endpoint exceptions are mapped to appropriate SOAP Faults; the example does not yet declare a resolver.
 
-Biến `correlationId` minh họa việc đọc attribute unqualified; mã chưa sử dụng biến đó. Trong sản phẩm, nên đưa vào correlation/logging theo chính sách hoặc bỏ phần đọc dư.
+The `correlationId` variable illustrates reading an unqualified attribute; the snippet does not use it further. In production, propagate it into correlation/logging per policy or remove the unused read.
 
-Điểm quan trọng nhất: **`@RequestPayload Element` nhận cây payload**; `@ResponsePayload Element` cho phép Spring-WS đưa element phản hồi vào SOAP Body. Trong endpoint này ta tạo Document response mới, không biến đổi request DOM tại chỗ.
+Most importantly: **`@RequestPayload Element` receives the payload tree**, and `@ResponsePayload Element` lets Spring-WS place the returned element into the SOAP Body. Here we create a brand-new response `Document` instead of mutating the request DOM in place.
 
-### 14.1. Khi nào dùng DOMSource hoặc Source?
+### 14.1. When to Use DOMSource or Source?
 
-Một số API xử lý XML chấp nhận `javax.xml.transform.Source`:
+Some XML processing APIs accept `javax.xml.transform.Source`:
 
 ~~~java
 import javax.xml.transform.dom.DOMSource;
@@ -960,48 +960,48 @@ import javax.xml.transform.dom.DOMSource;
 DOMSource source = new DOMSource(document);
 ~~~
 
-Đây là cách đưa một cây DOM vào API nhận Source. Nhưng một tham số Spring-WS kiểu `Source` có thể được cung cấp dưới dạng `DOMSource`, `SAXSource` hoặc dạng khác tùy cấu hình; không ép kiểu mù quáng sang DOMSource.
+This wraps a DOM tree for a `Source`-accepting API. However, a Spring-WS `Source` parameter may arrive as a `DOMSource`, `SAXSource`, or another implementation depending on configuration; never blindly cast it to `DOMSource`.
 
-Nếu cần DOM nhưng nhận Source khác DOM, có thể transform vào `DOMResult` bằng quá trình biến đổi an toàn. Điều này có thể tốn thêm bộ nhớ, vì vậy với payload lớn nên cân nhắc giải pháp streaming.
+If you need DOM from a non-DOM `Source`, transform it into a `DOMResult` using a hardened transformer. Keep in mind that this adds memory overhead, so consider streaming for large payloads.
 
-### 14.2. DOM khác JAXB ở chữ ký endpoint
+### 14.2. DOM vs. JAXB in Endpoint Signatures
 
-Một endpoint JAXB điển hình có thể khai báo:
+A typical JAXB endpoint might look like:
 
 ~~~java
 @PayloadRoot(namespace = NS, localPart = "GetOrderRequest")
 @ResponsePayload
 public GetOrderResponse getOrder(
         @RequestPayload GetOrderRequest request) {
-    // Dựa trên class JAXB sinh từ XSD.
+    // Based on JAXB classes generated from XSD.
 }
 ~~~
 
-Endpoint DOM dùng `Element` thay vì generated JAXB class. Trong trường hợp request phức tạp, JAXB/OXM giúp biểu diễn XSD types, lists và nil/optional một cách có cấu trúc hơn. DOM hữu ích khi cần thao tác cây XML trực tiếp hoặc không muốn chuyển cả payload sang object graph.
+A DOM endpoint uses `Element` instead of generated JAXB classes. For complex requests, JAXB/OXM models XSD types, lists, and nil/optional semantics more cleanly. DOM is handy when you need direct tree manipulation or want to avoid converting the entire payload into an object graph.
 
-Không có cách nào miễn kiểm tra XSD. Nếu API response là DOM và code đặt sai QName, client vẫn từ chối dù server không gặp exception lúc tạo Document.
+Neither approach skips XSD verification. If a DOM response has the wrong QName, clients will still reject it even though the server threw no exception while building the `Document`.
 
-### 14.3. Không giả định DOM payload cho phép sửa SOAP Header
+### 14.3. Do Not Assume DOM Payload Lets You Modify the SOAP Header
 
-Nếu client gửi WS-Security UsernameToken, BinarySecurityToken hoặc XML Signature trong SOAP Header, việc endpoint nhận DOM payload không có nghĩa token nằm trong cây đó. Hãy dùng security interceptor hoặc SOAP message APIs để xử lý Header và xác thực/chứng chỉ theo chính sách.
+If a client sends a WS-Security `UsernameToken`, `BinarySecurityToken`, or XML Signature in the SOAP Header, receiving a DOM payload in the endpoint does not mean those tokens live in that tree. Use security interceptors or `SoapMessage` APIs to process Headers and verify tokens/certificates per policy.
 
-Không sửa DOM request đã được ký mà không hiểu quá trình xác minh chữ ký. Nếu một gateway thật sự cần biến đổi XML, phải thiết kế rõ thứ tự xác minh/biến đổi/ký lại và các phần tử được bảo vệ.
+Never mutate a signed request DOM without understanding signature verification. If a gateway genuinely needs to transform XML, explicitly design the verify/transform/re-sign order and protected elements.
 
-## 15. XSD validation không được bỏ qua khi dùng DOM
+## 15. XSD Validation Must Not Be Skipped When Using DOM
 
-DOM đọc và tạo XML tree nhưng không tự thực thi mọi quy tắc XML Schema:
+DOM reads and creates XML trees, yet does not enforce XML Schema rules automatically:
 
-- QName, minOccurs, maxOccurs.
-- Thứ tự `xs:sequence`.
-- Các nhánh `xs:choice`.
-- Datatype `xs:boolean`, `xs:decimal`, `xs:dateTime`.
-- Facets như enumeration, pattern, minLength, maxLength.
-- Giá trị `xsi:nil` và khả năng nillable.
-- Value constraints `default`, `fixed`.
+- QNames, `minOccurs`, `maxOccurs`.
+- `xs:sequence` ordering.
+- `xs:choice` branches.
+- Datatypes like `xs:boolean`, `xs:decimal`, `xs:dateTime`.
+- Facets such as enumeration, pattern, `minLength`, `maxLength`.
+- `xsi:nil` values and nillability.
+- `default` and `fixed` value constraints.
 
-### 15.1. Validate một Document trực tiếp bằng JAXP
+### 15.1. Validating a Document Directly with JAXP
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 import java.io.File;
@@ -1039,13 +1039,13 @@ Validator validator = schema.newValidator();
 validator.validate(new DOMSource(document));
 ~~~
 
-Đường dẫn File trên phù hợp minh họa trong project khi chạy từ thư mục gốc; với ứng dụng đóng gói JAR/WAR cần nạp schema qua classpath resource hoặc URI đáng tin cậy, đồng thời cấu hình `LSResourceResolver` cho import/include nếu có.
+The `File` path above works when running from the project root; for packaged JAR/WAR deployments, load schemas via classpath resources or trusted URIs and configure an `LSResourceResolver` for imports/includes if used.
 
-Nên tái sử dụng `Schema` theo khả năng thread-safety của API và tạo `Validator` riêng mỗi lần xử lý hoặc mỗi thread, không chia sẻ một Validator mutable giữa các request đồng thời. External schema access nên được giới hạn; không cho một nguồn XML không tin cậy tự dẫn validator đến URL/file tùy ý.
+Reuse `Schema` per API thread-safety guarantees and create a separate `Validator` per validation or per thread—never share a mutable `Validator` across concurrent requests. Restrict external schema access; never let an untrusted XML payload direct the validator to arbitrary URLs/files.
 
-### 15.2. PayloadValidatingInterceptor ở tầng Spring-WS
+### 15.2. PayloadValidatingInterceptor at the Spring-WS Layer
 
-Một cấu hình Java ví dụ:
+Example Java configuration:
 
 ~~~java
 import java.util.List;
@@ -1085,37 +1085,37 @@ public class OrdersValidationConfig implements WsConfigurer {
 }
 ~~~
 
-Ví dụ giả định bean `ordersSchema` đã được đăng ký từ XSD có cả request/response, và các import/include (nếu có) được giải đúng. Validator kiểm tra cấu trúc XML trước/sau endpoint theo cấu hình, nhưng **không xác thực quyền gọi dịch vụ hoặc chữ ký WS-Security**.
+This assumes bean `ordersSchema` is registered from an XSD covering both request and response, with any imports/includes properly resolved. The validator checks XML structure before/after the endpoint as configured, but **does not authenticate callers or verify WS-Security signatures**.
 
-Cần kiểm thử trường hợp request sai không được chuyển thành side effect nghiệp vụ. Nếu endpoint trả response DOM thiếu `status` hoặc đảo thứ tự child elements, response validation phải phát hiện thay vì gửi một message sai hợp đồng.
+Verify through tests that an invalid request triggers no business side effects. If the endpoint returns a DOM response missing `status` or with reversed child order, response validation must catch it instead of sending a contract-violating message.
 
-### 15.3. Công bố WSDL/XSD là trách nhiệm khác
+### 15.3. Publishing WSDL/XSD Is a Separate Responsibility
 
-`DefaultWsdl11Definition` và `XsdSchema` beans có thể công bố metadata qua `MessageDispatcherServlet`. Nhưng việc client tải được `orders.wsdl` không bảo đảm request/response được validate. Ngược lại, schema validation thành công không chứng minh client từ ngoài mạng có thể tải mọi XSD import/include.
+`DefaultWsdl11Definition` and `XsdSchema` beans can publish metadata via `MessageDispatcherServlet`. However, a client being able to fetch `orders.wsdl` does not guarantee requests/responses are validated. Conversely, passing schema validation locally does not prove external network clients can fetch every XSD import/include.
 
-Hãy kiểm thử cả **GET metadata** và **POST SOAP request**.
+Always test both **GET metadata** and **POST SOAP requests**.
 
-## 16. SOAP Fault và phân loại lỗi
+## 16. SOAP Faults and Error Classification
 
-Một endpoint DOM có thể gặp nhiều lỗi khác nhau:
+A DOM endpoint can encounter different categories of errors:
 
-| Lớp | Ví dụ | Kết quả nên thiết kế |
+| Category | Example | Recommended Outcome |
 |---|---|---|
-| XML parsing | Tag không đóng, dữ liệu không well-formed | Lỗi xử lý XML/SOAP |
-| SOAP version | Envelope 1.2 đến server chỉ hỗ trợ 1.1 | Fault/HTTP response theo binding |
-| XSD validation | Thiếu orderId, sai QName, sai sequence | SOAP Fault cho request không hợp đồng |
-| Domain validation | Order không tồn tại hoặc người gọi không có quyền | SOAP Fault nghiệp vụ ổn định |
-| Hạ tầng | Database/queue lỗi | Fault phía server/receiver, không lộ nội bộ |
+| XML parsing | Unclosed tags, non-well-formed data | XML/SOAP processing error |
+| SOAP version | SOAP 1.2 Envelope sent to 1.1-only server | Fault/HTTP response per binding |
+| XSD validation | Missing `orderId`, wrong QName, bad sequence | SOAP Fault for non-conforming request |
+| Domain validation | Order not found or caller unauthorized | Stable business SOAP Fault |
+| Infrastructure | Database/queue failure | Server/receiver Fault without leaking internals |
 
-SOAP 1.1 có `faultcode`, `faultstring` và `detail`. SOAP 1.2 dùng `Code`, `Reason` và `Detail`. Trong Spring-WS, `EndpointExceptionResolver` hoặc cơ chế annotation `@SoapFault` có thể ánh xạ lỗi thành Fault khi được cấu hình đúng.
+SOAP 1.1 uses `faultcode`, `faultstring`, and `detail`. SOAP 1.2 uses `Code`, `Reason`, and `Detail`. In Spring-WS, `EndpointExceptionResolver` or `@SoapFault` annotations map errors to Faults when configured properly.
 
-Không trả HTTP 200 với một payload trông như thành công chỉ vì code đã bắt exception DOM. Cũng không đưa stack trace, SQL, file path, token hay thông tin chứng chỉ vào Fault Detail.
+Never return HTTP 200 with a success-looking payload merely because code caught a DOM exception. Also never expose stack traces, SQL, file paths, tokens, or certificate details in Fault Detail.
 
-## 17. Kiểm thử DOM độc lập bằng JUnit
+## 17. Standalone Unit Testing DOM with JUnit
 
-Các XML fixtures nên được viết độc lập từ XSD/WSDL. Nếu chỉ kiểm tra một XML được sinh bởi chính code tạo DOM rồi được đọc lại bởi cùng helper, cả hai phía có thể cùng mắc một lỗi namespace mà test không phát hiện.
+Write XML fixtures independently from the XSD/WSDL. If you only test XML generated by your own DOM-building code and read it back with your own helper, both sides may share a namespace bug that tests miss.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1173,11 +1173,11 @@ class DomNamespaceTest {
 }
 ~~~
 
-Đây là ví dụ dùng lại các helper ở phần trên. Trong dự án thật cần dependency JUnit 5, cấu hình chạy test và các class helper. Nó chưa chứng minh toàn bộ request hợp XSD nếu không gọi validator; bổ sung test validation riêng.
+This example reuses the helpers above. A real project needs JUnit 5 dependencies, test configuration, and helper classes. It does not prove full XSD compliance without invoking a validator; add separate validation tests.
 
-### 17.1. So output qua QName và XSD
+### 17.1. Checking Output by QName and XSD
 
-Đối với một response mới tạo:
+For a newly built response:
 
 ~~~java
 Element root = document.getDocumentElement();
@@ -1198,33 +1198,33 @@ Element status = DomFields.requiredChild(
 assertEquals("PAID", status.getTextContent());
 ~~~
 
-Sau đó validate cả `Document` để bắt thiếu `orderId`, sai sequence, type hoặc attribute ngoài XSD. Đừng chỉ so raw XML string: serializer có quyền dùng prefix khác mà QName vẫn hợp lệ.
+Then validate the whole `Document` to catch missing `orderId`, wrong sequence, invalid types, or undeclared attributes. Never rely solely on raw XML string equality: serializers are free to choose different prefixes while keeping QNames valid.
 
-### 17.2. Ma trận dữ liệu biên quan trọng
+### 17.2. Important Boundary Test Matrix
 
-| Ca | Dữ liệu | Kỳ vọng |
+| Case | Data | Expected Outcome |
 |---|---|---|
-| N1 | Prefix ord, namespace v1 | Đọc đúng |
-| N2 | Prefix x, namespace v1 | Đọc như N1 |
-| N3 | Default namespace v1 | Đọc như N1 |
-| N4 | Namespace v2 | Không nhận như v1 |
-| N5 | orderId vắng mặt | XSD reject |
-| N6 | orderId rỗng | XSD reject vì minLength 1 |
-| N7 | correlationId thiếu | XSD reject |
-| N8 | correlationId là attribute unqualified | `getAttribute("correlationId")` đọc đúng |
-| N9 | includeHistory có value `1` | Hợp lệ theo xs:boolean |
-| N10 | includeHistory không có | Hợp lệ do minOccurs 0 |
-| N11 | orderId xuất hiện ở nhánh lồng sai | Không được chọn như direct child hợp lệ |
-| N12 | Response root/child tạo bằng createElement | XSD reject do thiếu namespace |
-| N13 | Response đảo status trước orderId | XSD reject theo sequence |
-| N14 | XML có DOCTYPE/external entity | Parser an toàn từ chối/không truy cập nguồn ngoài |
-| N15 | Payload quá lớn hoặc quá sâu | Bị giới hạn theo chính sách tài nguyên |
+| N1 | Prefix `ord`, namespace v1 | Read accurately |
+| N2 | Prefix `x`, namespace v1 | Read identically to N1 |
+| N3 | Default namespace v1 | Read identically to N1 |
+| N4 | Namespace v2 | Rejected, not treated as v1 |
+| N5 | Missing `orderId` | Rejected by XSD |
+| N6 | Empty `orderId` | Rejected by XSD (`minLength` 1) |
+| N7 | Missing `correlationId` | Rejected by XSD |
+| N8 | Unqualified attribute `correlationId` | Read properly via `getAttribute("correlationId")` |
+| N9 | `includeHistory` value `1` | Valid per `xs:boolean` |
+| N10 | `includeHistory` absent | Valid (`minOccurs` 0) |
+| N11 | `orderId` nested inside wrong branch | Not mistakenly picked as a valid direct child |
+| N12 | Response root/child built via `createElement` | Rejected by XSD for missing namespace |
+| N13 | Response puts `status` before `orderId` | Rejected by XSD sequence |
+| N14 | XML with `DOCTYPE`/external entity | Secure parser rejects/blocks external access |
+| N15 | Oversized or overly deep payload | Bounded by resource policy |
 
-Đối với test negative, hãy kiểm tra lỗi đến từ **vi phạm hợp đồng đang thử**, không phải do thiếu file XSD hoặc cấu hình test sai.
+For negative tests, verify the failure stems from the **intended contract violation**, not from a missing XSD file or misconfigured test.
 
-## 18. Kiểm thử Spring-WS endpoint bằng MockWebServiceClient
+## 18. Testing a Spring-WS Endpoint with MockWebServiceClient
 
-`spring-ws-test` hỗ trợ gửi payload vào application context chứa endpoint mà không cần HTTP server thật:
+`spring-ws-test` lets you send payloads to an application context containing endpoints without starting a real HTTP server:
 
 ~~~java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -1270,59 +1270,59 @@ class GetOrderEndpointTest {
 }
 ~~~
 
-Đây là **test skeleton**: để chạy được cần cấu hình Spring test extension, ApplicationContext, `@EnableWs`, component scan và một test bean `OrderApplicationService` trả status `PAID`. Các XML matchers cần được chọn đúng ngữ nghĩa namespace thay vì so prefix tùy ý.
+This is a **test skeleton**: running it requires configuring the Spring test extension, `ApplicationContext`, `@EnableWs`, component scan, and a test `OrderApplicationService` bean returning status `PAID`. Choose XML matchers that respect namespace semantics rather than comparing arbitrary prefixes.
 
-Thêm các ca integration:
+Additional integration cases:
 
-- Request vắng `orderId` hoặc `correlationId` phải bị XSD validation từ chối.
-- QName v2 không được xử lý nhầm như v1.
-- SOAP response phải có root QName và thứ tự children đúng.
-- Khi lỗi nghiệp vụ, trả SOAP Fault không lộ dữ liệu nội bộ.
-- Nếu có WS-Security, kiểm tra chữ ký/token/chứng chỉ ở pipeline thực tế.
+- Requests missing `orderId` or `correlationId` must be rejected by XSD validation.
+- A v2 QName must never be routed or accepted as v1.
+- The SOAP response must have the exact root QName and child ordering.
+- On business errors, return a SOAP Fault without exposing internal details.
+- If WS-Security is enabled, test signatures/tokens/certificates through the real pipeline.
 
-`MockWebServiceClient` không kiểm tra HTTP Content-Type, servlet mapping, gateway, TLS hay WSDL address. Các điều này phải có test SOAP HTTP thật và ít nhất một client độc lập (ví dụ công cụ SOAP/.NET) khi kiểm thử interoperability.
+`MockWebServiceClient` does not verify HTTP `Content-Type`, servlet mapping, gateways, TLS, or WSDL address. Cover those with real HTTP SOAP tests and at least one independent client (e.g., a SOAP tool or .NET client) during interoperability testing.
 
-## 19. Bảo mật DOM trong dịch vụ doanh nghiệp
+## 19. Securing DOM in Enterprise Services
 
-### 19.1. XXE là rủi ro của parser, không phải riêng của DOM
+### 19.1. XXE Is a Parser Risk, Not Specific to DOM
 
-Nếu XML parser cho phép DTD và external entities, một request không tin cậy có thể gây truy cập file/URL ngoài ý muốn. Cấu hình parser an toàn như ở mục 6 là cần thiết, nhưng phải kiểm tra cả SOAP message factory, Transformer, SchemaFactory và các thư viện parse khác đang được sử dụng. Không mặc định một helper an toàn bảo vệ toàn bộ pipeline.
+If an XML parser permits DTDs and external entities, an untrusted request can trigger unintended local file or external URL access. Configuring a secure parser as in Section 6 is necessary, but you must also check the SOAP message factory, `Transformer`, `SchemaFactory`, and any other XML parsing libraries in use. Never assume one safe helper secures the whole pipeline.
 
-### 19.2. Quản lý bộ nhớ và giới hạn đầu vào
+### 19.2. Memory Management and Input Limits
 
-DOM thường giữ toàn bộ cây XML trong bộ nhớ. Khi số lượng item lớn hoặc payload phức tạp, chi phí object nodes có thể cao hơn đáng kể kích thước XML thô. Cần đặt giới hạn:
+DOM keeps the entire XML tree in memory. When item counts are large or payloads are complex, object node overhead can significantly exceed raw XML size. Enforce limits on:
 
-- Kích thước HTTP/SOAP body và số node.
-- Độ sâu XML và số lần lặp theo XSD.
-- Timeout và concurrency.
-- Mức độ logging, tránh log nguyên message chứa dữ liệu nhạy cảm.
-- Cân nhắc StAX/streaming thay vì DOM nếu payload có thể rất lớn.
+- HTTP/SOAP body size and node count.
+- XML depth and XSD occurrence counts.
+- Timeouts and concurrency.
+- Logging verbosity—avoid logging full messages containing sensitive data.
+- StAX/streaming instead of DOM when payloads can grow very large.
 
-### 19.3. WS-Security và chữ ký XML
+### 19.3. WS-Security and XML Signatures
 
-Chữ ký XML bảo vệ các phần được tham chiếu thông qua quy tắc canonicalization. Sau khi thông điệp đã ký, đổi namespace declarations, element structure hoặc nội dung có thể khiến chữ ký không hợp lệ; không được coi business fields giống nhau là đủ để giữ chữ ký.
+XML Signatures protect referenced regions via canonicalization rules. Once a message is signed, changing namespace declarations, element structure, or content can invalidate the signature; matching business fields alone does not keep a signature valid.
 
-Hệ thống cần xác minh trust, certificate, chữ ký và quyền người gọi tại những lớp thích hợp trước khi tin cậy dữ liệu. DOM chỉ cho phép thao tác cây; nó không tự xác thực danh tính hay tính toàn vẹn của thông điệp.
+The system must verify trust, certificates, signatures, and caller authorization at the proper layers before trusting data. DOM only manipulates trees; it does not verify identity or message integrity.
 
-## 20. Chọn DOM hay JAXB/OXM, XPath, StAX?
+## 20. Choosing DOM vs. JAXB/OXM, XPath, or StAX?
 
-| Tiêu chí | DOM | JAXB/OXM | XPath | StAX |
+| Criterion | DOM | JAXB/OXM | XPath | StAX |
 |---|---|---|---|---|
-| Đọc vài trường | Có thể làm trực tiếp | Có thể sinh nhiều class | Rất phù hợp | Cần xử lý event |
-| Tạo response có cấu trúc | Tạo node tường minh | Sinh từ Java object | Không phải công cụ tạo XML | Ghi tuần tự |
-| Quản lý namespace | Tường minh với NS APIs | Theo binding/XSD | Qua NamespaceContext | Qua reader/writer namespaces |
-| Payload rất lớn | Giữ cây, tốn bộ nhớ | Tạo object graph | Có thể materialize nhiều node | Thường tốt hơn cho streaming |
-| XSD validation | Cấu hình riêng | Cấu hình riêng | Không tự validate | Cấu hình riêng |
-| Schema có choice/list phức tạp | Nhiều code traversal | Thường rõ ràng hơn | XPath có thể khó duy trì | Cần logic streaming |
-| Yêu cầu sửa cây XML | Phù hợp | Chuyển qua object | Chủ yếu chọn node | Không có cây mặc định |
+| Reading a few fields | Direct | May generate many classes | Very well suited | Requires event handling |
+| Building structured responses | Explicit node creation | Generated from Java objects | Not an XML builder | Sequential writing |
+| Namespace handling | Explicit via NS APIs | Driven by binding/XSD | Via `NamespaceContext` | Via reader/writer namespaces |
+| Very large payloads | Holds tree, high memory | Builds object graph | May materialize many nodes | Generally better for streaming |
+| XSD validation | Configured separately | Configured separately | Does not validate itself | Configured separately |
+| Schemas with complex choice/lists | Verbose traversal code | Usually cleaner | XPath can get brittle | Requires streaming state logic |
+| Mutating the XML tree | Well suited | Round-trip via objects | Mainly selects nodes | No default tree model |
 
-Dùng DOM khi cần quyền kiểm soát cây và payload vừa phải. Dùng JAXB khi contract có nhiều kiểu dữ liệu, danh sách hoặc logic chuyển đổi phức tạp. Dùng XPath khi chỉ cần chọn vài node rõ ràng. Dùng StAX khi streaming quan trọng hơn khả năng duyệt cây.
+Use DOM when you need tree-level control on moderate payloads. Use JAXB when the contract has many data types, lists, or complex mapping logic. Use XPath when you only need to extract a few clear nodes. Use StAX when streaming matters more than tree navigation.
 
-Việc lựa chọn công cụ không được thay đổi nghĩa của hợp đồng: QName, XSD constraints, WSDL binding, SOAP Fault và chính sách bảo mật vẫn là cam kết chung.
+Tool choice must never alter the contract: QNames, XSD constraints, WSDL bindings, SOAP Faults, and security policies remain binding commitments.
 
-## 21. Tình huống thực tế: response nhìn đúng nhưng client từ chối
+## 21. Real-World Scenario: Response Looks Right but Client Rejects It
 
-Một nhóm phát triển trả XML:
+A development team returns this XML:
 
 ~~~xml
 <GetOrderResponse>
@@ -1331,7 +1331,7 @@ Một nhóm phát triển trả XML:
 </GetOrderResponse>
 ~~~
 
-Nhìn bằng mắt, tên element đều đúng. Tuy nhiên WSDL/XSD yêu cầu namespace `urn:example:orders:v1`. Vì code đã dùng:
+To the eye, every element name looks right. However, the WSDL/XSD requires namespace `urn:example:orders:v1`. Because the code called:
 
 ~~~java
 document.createElement("GetOrderResponse");
@@ -1339,9 +1339,9 @@ document.createElement("orderId");
 document.createElement("status");
 ~~~
 
-nên các node này không mang namespace v1. Client sinh từ XSD có thể báo unexpected element hoặc không ánh xạ được response.
+none of those nodes carry the v1 namespace. Clients generated from the XSD throw unexpected-element errors or fail to unmarshal the response.
 
-Cách sửa là tạo bằng:
+The fix is creating elements via:
 
 ~~~java
 document.createElementNS(
@@ -1355,13 +1355,13 @@ document.createElementNS(
 );
 ~~~
 
-và khai báo namespace nếu sử dụng prefix `ord`. Sau đó validate bằng XSD, thay vì chỉ xem XML output trông đã đúng.
+and declaring the namespace if prefix `ord` is used. Then validate against the XSD rather than merely eyeballing the XML output.
 
-Một lỗi khác là dùng `getElementsByTagNameNS` lấy phần tử `orderId` đầu tiên trong toàn bộ descendants, vô tình chọn giá trị của object lồng. Cách sửa là đọc direct child theo schema và bắt input không hợp lệ bằng validation. Đừng “chữa” bằng cách tắt XSD hoặc bỏ qua namespace.
+Another common bug is using `getElementsByTagNameNS` to grab the first `orderId` across all descendants, accidentally picking a value from a nested object. Fix it by reading direct children per the schema and rejecting invalid input with validation—never "fix" it by disabling XSD or ignoring namespaces.
 
-## 22. Bài thực hành tổng hợp
+## 22. Comprehensive Practice Exercise
 
-Thiết kế SOAP operation `GetShipmentStatus`:
+Design the `GetShipmentStatus` SOAP operation:
 
 ~~~text
 targetNamespace: urn:example:shipping:v1
@@ -1369,59 +1369,57 @@ request element: GetShipmentStatusRequest
 response element: GetShipmentStatusResponse
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Request có `shipmentId` required, qualified.
-- `includeEvents` optional kiểu xs:boolean.
-- `correlationId` là attribute unqualified, required.
-- Response có `shipmentId` trước `status`.
-- `status` thuộc enum `CREATED`, `IN_TRANSIT`, `DELIVERED`.
+- Request has a required, qualified `shipmentId`.
+- Optional `includeEvents` of type `xs:boolean`.
+- Required, unqualified attribute `correlationId`.
+- Response has `shipmentId` before `status`.
+- `status` is an enum of `CREATED`, `IN_TRANSIT`, `DELIVERED`.
 
-Hãy thực hiện:
+Tasks:
 
-1. Tạo XSD và xác định QName cho mọi root/child elements.
-2. Dùng parser DOM namespace-aware và bảo mật để đọc payload mẫu.
-3. Thử hai XML cùng QName: một dùng `sh:`, một dùng default namespace.
-4. Đọc `shipmentId` bằng helper direct child, không phụ thuộc prefix.
-5. Đọc `correlationId` và phân biệt missing với empty.
-6. Parse `includeEvents`, cho phép lexical forms `true`, `false`, `1`, `0` theo XSD và phân biệt absent.
-7. Dùng `createElementNS` để tạo response đúng namespace.
-8. Tạo response cố tình sai thứ tự child, xác nhận XSD validator reject.
-9. Dùng Spring-WS endpoint nhận `@RequestPayload Element` và trả `@ResponsePayload Element`.
-10. Gửi request sai XSD, xác nhận nghiệp vụ không chạy và SOAP Fault được trả theo chính sách.
-11. Thử parser với DOCTYPE và external entities, xác nhận không có truy cập tài nguyên ngoài.
-12. Thử response bằng client độc lập để chứng minh compatibility không phụ thuộc cách viết prefix.
+1. Create the XSD and determine QNames for all root and child elements.
+2. Use a namespace-aware, secure DOM parser to read sample payloads.
+3. Test two XML inputs with the same QName: one using `sh:`, one using a default namespace.
+4. Read `shipmentId` with a direct-child helper, independent of prefix.
+5. Read `correlationId` and distinguish missing from empty.
+6. Parse `includeEvents`, supporting XSD lexical forms `true`, `false`, `1`, `0`, and distinguish absent.
+7. Use `createElementNS` to build a properly namespaced response.
+8. Build a response with intentionally reversed child order and verify the XSD validator rejects it.
+9. Use a Spring-WS endpoint accepting `@RequestPayload Element` and returning `@ResponsePayload Element`.
+10. Send an XSD-invalid request and verify business logic does not execute and a policy-compliant SOAP Fault is returned.
+11. Test the parser with `DOCTYPE` and external entities and confirm no external resource access occurs.
+12. Test the response with an independent client to prove compatibility does not depend on prefix formatting.
 
-**Tiêu chí đạt:** Cùng QName phải có cùng hành vi dù prefix khác; sai namespace hoặc sai schema phải được phát hiện; response DOM có QName/thứ tự hợp đồng; parser không truy cập nguồn ngoài không tin cậy.
+**Acceptance criteria:** Identical QNames behave identically regardless of prefix; wrong namespaces or schema violations are caught; the response DOM has contract QNames and ordering; the parser never accesses untrusted external resources.
 
-## 23. Checklist trước khi đưa DOM vào production
+## 23. Checklist Before Shipping DOM to Production
 
-- [ ] Biết rõ đang thao tác SOAP payload hay toàn bộ Envelope.
-- [ ] Parser xử lý XML không tin cậy đã bật namespace-aware và chặn XXE.
-- [ ] Dùng `namespaceURI` + `localName`, không so prefix cố định.
-- [ ] Không nhầm default namespace của elements với unqualified attributes.
-- [ ] Duyệt direct children khi XSD yêu cầu direct child.
-- [ ] Dùng `hasAttribute` nếu cần phân biệt attribute vắng mặt và rỗng.
-- [ ] Phân biệt absent, empty và xsi:nil khi hợp đồng yêu cầu.
-- [ ] Dùng `createElementNS` và `setAttributeNS` phù hợp khi tạo XML.
-- [ ] Không tạo XML bằng nối chuỗi input không tin cậy.
-- [ ] Giữ thứ tự và cardinality theo XSD.
-- [ ] Validate cả request và response, không chỉ parse thành công.
-- [ ] Không sửa DOM của thông điệp đã ký tùy tiện.
-- [ ] Có giới hạn tài nguyên cho XML lớn và cân nhắc streaming.
-- [ ] Kiểm thử prefix khác, default namespace, v2 namespace, attribute và schema errors.
-- [ ] Kiểm thử SOAP Fault, bảo mật và client độc lập.
+- [ ] Clearly distinguish whether you are handling the SOAP payload or the full Envelope.
+- [ ] Parsers reading untrusted XML have namespace awareness enabled and XXE blocked.
+- [ ] Match using `namespaceURI` + `localName`, never hardcoded prefixes.
+- [ ] Do not confuse element default namespaces with unqualified attributes.
+- [ ] Traverse direct children when the XSD specifies direct children.
+- [ ] Use `hasAttribute` when distinguishing absent vs. empty attributes.
+- [ ] Distinguish absent, empty, and `xsi:nil` when required by the contract.
+- [ ] Use `createElementNS` and `setAttributeNS` appropriately when building XML.
+- [ ] Never build XML by concatenating untrusted input strings.
+- [ ] Preserve ordering and cardinality required by XSD.
+- [ ] Validate both requests and responses, not just well-formed parsing.
+- [ ] Never arbitrarily mutate the DOM of signed messages.
+- [ ] Enforce resource limits for large XML and consider streaming.
+- [ ] Test alternate prefixes, default namespaces, v2 namespaces, attributes, and schema errors.
+- [ ] Test SOAP Faults, security controls, and independent clients.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **DOM biểu diễn XML thành cây**, thích hợp khi cần đọc/tạo node tường minh.
-- **QName = namespace URI + local name**. Prefix chỉ là ký hiệu xuất hiện trong XML.
-- **`setNamespaceAware(true)`** cần thiết để đọc namespace đúng khi parse DOM.
-- **`createElementNS` và `setAttributeNS`** giúp tạo QName chính xác; `createElement` không tự gắn namespace của XSD.
-- **DOM không tự bảo vệ XML parser hay xác thực XSD**: cả hai cần cấu hình riêng và kiểm thử.
-- **Spring-WS có thể nhận/trả DOM payload**, nhưng endpoint vẫn phải giữ XSD/WSDL, SOAP version và Fault contract.
-- **DOM không thay thế JAXB, WS-Security hoặc domain authorization**. Chọn công cụ theo cấu trúc thông điệp, khối lượng dữ liệu và rủi ro bảo trì.
+- **DOM represents XML as a tree**, well suited when explicit node reading/building is needed.
+- **QName = namespace URI + local name**. Prefixes are just syntax in the serialized XML.
+- **`setNamespaceAware(true)`** is essential for reading namespaces accurately when parsing DOM.
+- **`createElementNS` and `setAttributeNS`** build accurate QNames; `createElement` does not attach the XSD namespace automatically.
+- **DOM does not automatically harden the XML parser or validate XSD**: both require dedicated configuration and tests.
+- **Spring-WS can accept/return DOM payloads**, yet the endpoint must still uphold the XSD/WSDL, SOAP version, and Fault contract.
+- **DOM does not replace JAXB, WS-Security, or domain authorization**. Pick the tool based on message structure, data volume, and maintenance risk.
 
-**Câu hỏi tự kiểm tra:** Một endpoint Spring-WS đọc được `GetOrderRequest` bằng DOM nhưng client từ chối `GetOrderResponse`. Mã đang gọi `document.createElement("GetOrderResponse")` dù XSD yêu cầu namespace `urn:example:orders:v1`. Vì sao tên nhìn đúng nhưng QName sai? Hãy sửa bằng `createElementNS`, giải thích cách dùng `xmlns:ord` và đề xuất ba test để ngăn lỗi tương tự.
-
-
+**Self-check question:** A Spring-WS endpoint reads `GetOrderRequest` with DOM, yet the client rejects `GetOrderResponse`. The code calls `document.createElement("GetOrderResponse")` even though the XSD requires namespace `urn:example:orders:v1`. Why does the name look right while the QName is wrong? Fix it using `createElementNS`, explain how `xmlns:ord` is used, and propose three tests to prevent similar bugs.

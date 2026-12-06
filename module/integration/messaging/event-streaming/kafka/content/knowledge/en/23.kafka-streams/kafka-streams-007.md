@@ -1,34 +1,34 @@
-# groupByKey, groupBy, aggregate, count và reduce
+# groupByKey, groupBy, aggregate, count, and reduce
 
-Kafka Streams thường phải gom nhiều record theo một khóa để tính số lượng, tổng tiền, trạng thái hoặc số liệu theo từng khách hàng, tài khoản hay sản phẩm. Java DSL cung cấp `groupByKey()` và `groupBy()` để xác định cách nhóm record; sau đó `count()`, `reduce()` và `aggregate()` thực hiện phép tính trên từng nhóm.
+Kafka Streams frequently needs to group records by a key to calculate counts, sums, statuses, or metrics per customer, account, or product. The Java DSL provides `groupByKey()` and `groupBy()` to define how records are grouped; `count()`, `reduce()`, and `aggregate()` then compute values over each group.
 
-Các thao tác này là stateful operations: Kafka Streams cần giữ trạng thái tổng hợp theo key và khôi phục trạng thái đó sau khi ứng dụng restart. Hiểu đúng key, partition, repartition topic, Serdes và kiểu kết quả `KTable` là điều kiện để phép tổng hợp vừa đúng dữ liệu vừa có hiệu năng tốt.
+These are stateful operations: Kafka Streams must keep aggregated state per key and restore that state after application restarts. Understanding keys, partitions, repartition topics, Serdes, and the resulting `KTable` type is essential for both data correctness and good performance.
 
-## 1. Nhóm record theo key để làm gì?
+## 1. Why Group Records by Key?
 
-Giả sử topic `orders` chứa các sự kiện đơn hàng. Mỗi record có key là `orderId`, còn value chứa `customerId`, số tiền và trạng thái:
+Suppose the `orders` topic contains order events. Each record is keyed by `orderId`, while the value holds `customerId`, amount, and status:
 
-| Kafka key | customerId | amountCents | Ý nghĩa |
+| Kafka key | customerId | amountCents | Meaning |
 |---|---|---:|---|
-| `order-101` | `customer-7` | 25000 | Đơn hàng thứ nhất của khách hàng 7 |
-| `order-102` | `customer-3` | 40000 | Đơn hàng của khách hàng 3 |
-| `order-103` | `customer-7` | 15000 | Đơn hàng thứ hai của khách hàng 7 |
-| `order-104` | `customer-7` | 32000 | Đơn hàng thứ ba của khách hàng 7 |
+| `order-101` | `customer-7` | 25000 | First order of customer 7 |
+| `order-102` | `customer-3` | 40000 | Order of customer 3 |
+| `order-103` | `customer-7` | 15000 | Second order of customer 7 |
+| `order-104` | `customer-7` | 32000 | Third order of customer 7 |
 
-Nếu cần đếm đơn hàng theo `orderId`, key hiện tại đã phù hợp. Nếu cần đếm hoặc tính tổng tiền theo `customerId`, phải đổi grouping key từ `orderId` sang `customerId`.
+If you need to count orders by `orderId`, the current key already fits. If you need to count orders or sum revenue by `customerId`, you must switch the grouping key from `orderId` to `customerId`.
 
-Sau khi nhóm, Kafka Streams có thể duy trì một giá trị tổng hợp cho mỗi key:
+After grouping, Kafka Streams can maintain an aggregated value for each key:
 
 | Group key | orderCount | totalAmountCents |
 |---|---:|---:|
 | `customer-7` | 3 | 72000 |
 | `customer-3` | 1 | 40000 |
 
-Grouping xác định record nào cùng cập nhật một state. Nếu chọn sai key, phép tính có thể vẫn chạy thành công nhưng kết quả không đại diện cho đúng thực thể nghiệp vụ.
+Grouping determines which records update the same state. Picking the wrong key can let a calculation succeed technically while failing to represent the intended business entity.
 
-## 2. `groupByKey()` giữ nguyên key hiện tại
+## 2. `groupByKey()` Keeps the Current Key
 
-`groupByKey()` gom record theo key đang có trong `KStream`. Nó không đổi key và trả về `KGroupedStream<K, V>` để gọi các phép tổng hợp.
+`groupByKey()` groups records using the key already present on the `KStream`. It does not change the key and returns a `KGroupedStream<K, V>` for calling aggregation operations.
 
 ```java
 KStream<String, OrderEvent> orders = builder.stream(
@@ -50,17 +50,17 @@ KTable<String, Long> countByOrderId = ordersByOrderId.count(
 );
 ```
 
-Ở đây mỗi `orderId` là một group. Nếu mỗi order chỉ có một event, kết quả đếm theo `orderId` có thể luôn là 1; điều này cho thấy phép tổng hợp đúng về mặt kỹ thuật nhưng key chưa chắc phù hợp với câu hỏi nghiệp vụ.
+Here each `orderId` is a group. If each order has only one event, counting by `orderId` may always yield 1; this shows an aggregation that is technically valid yet keyed incorrectly for the business question.
 
-### Khi nào dùng `groupByKey()`?
+### When to Use `groupByKey()`?
 
-Dùng khi key của record đã là thuộc tính muốn nhóm, ví dụ:
+Use it when the record's existing key is already the grouping attribute, for example:
 
-- Key là `customerId` và cần đếm event theo khách hàng.
-- Key là `accountId` và cần tính tổng giao dịch theo tài khoản.
-- Key là `productId` và cần đếm lượng cập nhật theo sản phẩm.
+- Key is `customerId` and you need event counts per customer.
+- Key is `accountId` and you need transaction totals per account.
+- Key is `productId` and you need update counts per product.
 
-Ví dụ topic `account-transactions` đã được producer ghi với key là `accountId`:
+Example where the `account-transactions` topic is already written by producers with key `accountId`:
 
 ```java
 KStream<String, Long> transactions = builder.stream(
@@ -80,13 +80,13 @@ KTable<String, Long> totalByAccount = transactions
         );
 ```
 
-Mỗi record có value là số tiền giao dịch. `reduce(Long::sum)` cộng value mới vào tổng hiện tại của account tương ứng.
+Each record holds a transaction amount as its value. `reduce(Long::sum)` adds the new value to the account's current total.
 
-## 3. `groupBy()` tạo grouping key mới
+## 3. `groupBy()` Creates a New Grouping Key
 
-`groupBy()` cho phép tính grouping key từ key và value hiện tại bằng một `KeyValueMapper`. Nó trả về `KGroupedStream<KR, V>`, trong đó `KR` là kiểu key mới.
+`groupBy()` lets you compute a new grouping key from the current key and value via a `KeyValueMapper`. It returns a `KGroupedStream<KR, V>`, where `KR` is the new key type.
 
-Ví dụ topic `orders` đang dùng `orderId` làm Kafka key nhưng cần đếm đơn hàng theo `customerId`:
+Example where `orders` uses `orderId` as the Kafka key, but we need to count orders by `customerId`:
 
 ```java
 KGroupedStream<String, OrderEvent> ordersByCustomer = orders.groupBy(
@@ -103,13 +103,13 @@ KTable<String, Long> countByCustomer = ordersByCustomer.count(
 );
 ```
 
-Mapper nhận cả key cũ (`orderId`) và value (`OrderEvent`) rồi trả về key mới (`customerId`). Key cũ không còn là grouping key của phép tổng hợp tiếp theo.
+The mapper receives both the old key (`orderId`) and value (`OrderEvent`) and returns the new key (`customerId`). The old key is no longer the grouping key for subsequent aggregations.
 
-### Vì sao `groupBy()` thường tạo repartition?
+### Why Does `groupBy()` Usually Trigger Repartitioning?
 
-Kafka Streams phân phối record theo partition. Các record có cùng key cần được xử lý trên cùng partition để một state store có thể cập nhật đúng một trạng thái cho key đó. Nếu grouping key mới khác key dùng để phân phối record ở topic nguồn, các record cùng group có thể đang nằm ở nhiều partition khác nhau.
+Kafka Streams distributes records by partition. Records with the same key must be processed on the same partition so a single state store maintains one accurate state for that key. If the new grouping key differs from the key used to partition the source topic, records belonging to the same group may sit on different partitions.
 
-Kafka Streams cần repartition: ghi record vào một internal repartition topic theo key mới, rồi đọc lại topic đó để bảo đảm các record cùng key mới được chuyển đến cùng partition.
+Kafka Streams must repartition: write records to an internal repartition topic using the new key, then read that topic back so records with the same new key arrive on the same partition.
 
 ```mermaid
 flowchart LR
@@ -120,15 +120,15 @@ flowchart LR
     E --> F[KTable result]
 ```
 
-Repartition tạo thêm network I/O, serialization, disk I/O và độ trễ. Nó cũng có thể tạo internal topic mà Kafka Streams quản lý. Vì vậy, nếu nghiệp vụ thường xuyên cần nhóm theo `customerId`, có thể cân nhắc để producer dùng `customerId` làm key ngay từ đầu hoặc tạo một luồng đã được re-key phù hợp.
+Repartitioning adds network I/O, serialization, disk I/O, and latency. It also creates an internal topic managed by Kafka Streams. Therefore, if business logic frequently groups by `customerId`, consider having producers key by `customerId` up front or creating an appropriately re-keyed stream.
 
-`groupByKey()` thường tránh repartition nếu key hiện tại vẫn là key phân phối hợp lệ. Tuy nhiên, nếu trước đó có thao tác thay đổi key như `selectKey()` hoặc `map()` theo cách đánh dấu cần repartition, Kafka Streams có thể phải repartition trước khi group. Đừng suy luận chỉ từ tên method; hãy xem topology được xây dựng và internal topics khi chạy.
+`groupByKey()` usually avoids repartitioning if the existing key is already valid for distribution. However, if prior operations changed the key such as `selectKey()` or `map()` in a way that flags repartitioning, Kafka Streams may repartition before grouping. Do not guess from method names alone; inspect the built topology and internal topics at runtime.
 
-## 4. Cấu hình Serdes cho grouping và repartition
+## 4. Configuring Serdes for Grouping and Repartitioning
 
-Serde là cặp serializer/deserializer mà Kafka Streams dùng để chuyển key/value thành bytes và đọc bytes trở lại. Khi grouping làm phát sinh repartition topic, Kafka Streams cần biết cách serialize key mới và value được chuyển tiếp.
+A Serde pairs a serializer and deserializer used by Kafka Streams to turn keys/values into bytes and back. When grouping triggers a repartition topic, Kafka Streams must know how to serialize the new key and forwarded value.
 
-Với `groupByKey()`:
+With `groupByKey()`:
 
 ```java
 orders.groupByKey(
@@ -136,7 +136,7 @@ orders.groupByKey(
 );
 ```
 
-Với `groupBy()`:
+With `groupBy()`:
 
 ```java
 orders.groupBy(
@@ -145,13 +145,13 @@ orders.groupBy(
 );
 ```
 
-`Grouped.with(keySerde, valueSerde)` khai báo Serdes cho key/value ở bước grouping. Nếu không chỉ rõ, Kafka Streams có thể dùng default Serdes từ cấu hình Streams; cấu hình mặc định phải phù hợp với kiểu dữ liệu thực tế. Với custom class như `OrderEvent`, cần cấu hình Serde tương ứng, chẳng hạn JSON, Avro hoặc Protobuf.
+`Grouped.with(keySerde, valueSerde)` declares key/value Serdes at the grouping step. If omitted, Kafka Streams falls back to default Serdes from Streams configuration, which must match the actual data types. For custom classes such as `OrderEvent`, configure a matching Serde such as JSON, Avro, or Protobuf.
 
-Serde dùng để ghi repartition topic khác vai trò với Serde của state store. Khi materialize kết quả, cần cấu hình thêm Serde cho key và kiểu aggregate được lưu trong store.
+The Serde used for writing the repartition topic plays a different role from the state store Serde. When materializing results, also configure Serdes for the key and the aggregate type stored in the state store.
 
-## 5. `count()` đếm số record trong từng group
+## 5. `count()` Counts Records in Each Group
 
-`count()` đếm số record đi qua mỗi group và trả về `KTable<K, Long>`. Giá trị của mỗi key là số lượng tích lũy hiện tại.
+`count()` counts records flowing through each group and returns `KTable<K, Long>`. Each key's value is its current cumulative count.
 
 ```java
 KTable<String, Long> orderCountByCustomer = orders
@@ -168,15 +168,15 @@ KTable<String, Long> orderCountByCustomer = orders
         );
 ```
 
-Nếu ba event thuộc `customer-7` đã đi qua stream, giá trị của key đó là 3. Khi event tiếp theo của cùng khách hàng đến, giá trị được cập nhật thành 4.
+If three events for `customer-7` have passed through the stream, that key's value is 3. When the next event for the same customer arrives, the value updates to 4.
 
-`count()` đếm record, không tự hiểu khái niệm “đơn hàng duy nhất”. Nếu producer phát lại cùng event hai lần, count có thể tăng hai lần. Muốn đếm entity duy nhất, cần thiết kế event ID, deduplication hoặc mô hình KTable theo entity key trước khi đếm.
+`count()` counts records; it has no built-in concept of "unique orders". If a producer sends the same event twice, the count increments twice. To count unique entities, design event IDs, deduplication, or a KTable keyed by entity ID before counting.
 
-### `count()` trả về KTable, không phải một kết quả cuối cùng
+### `count()` Returns a KTable, Not a Single Final Result
 
-KTable biểu diễn trạng thái mới nhất theo key. Khi count thay đổi, KTable phát ra cập nhật cho key đó. Nó không phát lại toàn bộ bảng sau mỗi event.
+A KTable represents the latest state by key. When a count changes, the KTable emits an update for that key. It does not re-emit the whole table on every event.
 
-Có thể chuyển KTable thành KStream để ghi các thay đổi ra topic:
+You can convert the KTable to a KStream to write updates to a topic:
 
 ```java
 orderCountByCustomer
@@ -185,13 +185,13 @@ orderCountByCustomer
                 Produced.with(Serdes.String(), Serdes.Long()));
 ```
 
-Topic đầu ra lúc này nhận các cập nhật count, ví dụ `customer-7 -> 3`, sau đó `customer-7 -> 4`. Consumer cần hiểu đây là các giá trị cập nhật theo key, không phải các bản ghi tăng dần độc lập để cộng lại lần nữa.
+The output topic now receives count updates, such as `customer-7 -> 3`, followed by `customer-7 -> 4`. Consumers must treat these as updated values per key, not independent incremental deltas to sum again.
 
-## 6. `reduce()` kết hợp value cũ và value mới
+## 6. `reduce()` Combines the Old Value and New Value
 
-`reduce()` dùng một `Reducer<V>` để kết hợp aggregate hiện tại với value mới. Kiểu aggregate phải cùng kiểu với kiểu value đầu vào `V`, vì reducer nhận hai đối số cùng kiểu và trả về một giá trị cùng kiểu.
+`reduce()` uses a `Reducer<V>` to combine the current aggregate with a new value. The aggregate type must match the input value type `V`, because the reducer takes two arguments of the same type and returns one value of that type.
 
-Ví dụ cộng tổng số tiền giao dịch theo account:
+Example summing transaction amounts per account:
 
 ```java
 KStream<String, Long> transactions = builder.stream(
@@ -211,9 +211,9 @@ KTable<String, Long> balanceDeltaByAccount = transactions
         );
 ```
 
-Với các value `100`, `50`, `-20` của cùng account, state lần lượt là `100`, `150`, `130`.
+For values `100`, `50`, `-20` on the same account, the state becomes `100`, `150`, `130` respectively.
 
-Một ví dụ khác là giữ value được xử lý gần nhất:
+Another example is retaining the most recently processed value:
 
 ```java
 KStream<String, String> values = builder.stream(
@@ -233,19 +233,19 @@ KTable<String, String> latestProcessedValue = values
         );
 ```
 
-Ở đây “gần nhất” nghĩa là record được xử lý sau trong thứ tự stream của partition/group, không nhất thiết là event có timestamp nghiệp vụ lớn nhất. Nếu cần chọn theo event time, phải so sánh timestamp trong reducer và xác định chính sách cho event đến muộn.
+Here "latest" means the record processed later in the partition/group's stream order, not necessarily the event with the highest business timestamp. If selection by event time is needed, compare timestamps inside the reducer and define a policy for late-arriving events.
 
-`reduce()` phù hợp khi trạng thái tổng hợp có cùng kiểu với value đầu vào, ví dụ cộng số, lấy min/max hoặc kết hợp chuỗi. Nếu cần đổi từ `OrderEvent` sang một kiểu trạng thái khác như `CustomerSummary`, hãy dùng `aggregate()`.
+`reduce()` fits when the aggregated state has the same type as the input value, such as numeric sums, min/max, or string combination. If you need to aggregate `OrderEvent` into a different state type like `CustomerSummary`, use `aggregate()`.
 
-## 7. `aggregate()` tạo kiểu trạng thái tùy ý
+## 7. `aggregate()` Creates Arbitrary State Types
 
-`aggregate()` linh hoạt hơn `reduce()` vì kiểu aggregate `VR` có thể khác kiểu value đầu vào `V`. Nó cần ba thành phần:
+`aggregate()` is more flexible than `reduce()` because the aggregate type `VR` can differ from the input value type `V`. It requires three components:
 
-- `Initializer<VR>` tạo trạng thái ban đầu cho mỗi key khi key xuất hiện lần đầu.
-- `Aggregator<K, V, VR>` nhận key, value mới và trạng thái hiện tại để tạo trạng thái tiếp theo.
-- `Materialized` xác định tên state store và Serdes cho key/value của trạng thái.
+- `Initializer<VR>` creates the initial state for each key when it first appears.
+- `Aggregator<K, V, VR>` takes the key, new value, and current state to produce the next state.
+- `Materialized` specifies the state store name and key/value Serdes for the state.
 
-Ví dụ tổng hợp số đơn hàng và tổng doanh thu theo khách hàng:
+Example aggregating order count and total revenue per customer:
 
 ```java
 public record CustomerSummary(long orderCount, long totalAmountCents) {
@@ -282,44 +282,44 @@ KTable<String, CustomerSummary> summaryByCustomer = orders
         );
 ```
 
-`customerSummarySerde` là Serde ứng dụng cung cấp để serialize/deserialize `CustomerSummary`; có thể triển khai bằng JSON, Avro hoặc định dạng phù hợp. `Bytes` và `KeyValueStore` là kiểu state store thường dùng khi materialize aggregation vào key-value store.
+`customerSummarySerde` is an application-provided Serde to serialize/deserialize `CustomerSummary`, implemented using JSON, Avro, or an appropriate format. `Bytes` and `KeyValueStore` are the standard store types when materializing aggregations into a key-value store.
 
-Với mỗi event, aggregator nhận trạng thái hiện tại của customer rồi trả về một đối tượng trạng thái mới. Cách dùng immutable record giúp tránh sửa trực tiếp object đang được chia sẻ hoặc cache.
+On each event, the aggregator receives the customer's current state and returns a new state object. Using immutable records avoids mutating objects that might be shared or cached.
 
-## 8. So sánh count, reduce và aggregate
+## 8. Comparing count, reduce, and aggregate
 
-| Phép toán | Kiểu đầu vào | Trạng thái | Kết quả | Trường hợp dùng |
+| Operation | Input Type | State | Result | Use Case |
 |---|---|---|---|---|
-| `count()` | `V` bất kỳ phù hợp với Serde | `Long` | `KTable<K, Long>` | Đếm record theo key |
-| `reduce()` | `V` | Cũng là `V` | `KTable<K, V>` | Kết hợp value cùng kiểu, như sum/min/max |
-| `aggregate()` | `V` | Kiểu tùy ý `VR` | `KTable<K, VR>` | Tạo summary nhiều trường hoặc accumulator khác kiểu input |
+| `count()` | Any `V` with valid Serde | `Long` | `KTable<K, Long>` | Counting records by key |
+| `reduce()` | `V` | Also `V` | `KTable<K, V>` | Combining values of same type, like sum/min/max |
+| `aggregate()` | `V` | Arbitrary `VR` | `KTable<K, VR>` | Building multi-field summaries or accumulators differing from input type |
 
-Ví dụ chọn nhanh:
+Quick selection guide:
 
-- Đếm số lần khách hàng phát sinh event: `count()`.
-- Cộng các giá trị `Long` theo tài khoản: `reduce(Long::sum)`.
-- Tính đồng thời số đơn hàng, tổng tiền và thời điểm gần nhất: `aggregate()` với một kiểu summary riêng.
+- Count how many events a customer triggered: `count()`.
+- Sum `Long` amounts per account: `reduce(Long::sum)`.
+- Compute order count, total revenue, and last seen timestamp together: `aggregate()` with a dedicated summary type.
 
-Không nên dùng `aggregate()` chỉ để thay thế mọi trường hợp `count()` hoặc `reduce()`. Phép toán đơn giản giúp topology dễ đọc hơn và giảm lượng logic phải duy trì.
+Do not use `aggregate()` to replace every `count()` or `reduce()` case. Simpler operations make topologies easier to read and reduce maintenance overhead.
 
-## 9. State store và changelog topic
+## 9. State Stores and Changelog Topics
 
-Các phép `count`, `reduce` và `aggregate` cần lưu trạng thái theo key. Kafka Streams thường materialize trạng thái vào local state store, thường dùng RocksDB cho persistent key-value store. Local store giúp truy cập nhanh khi xử lý record.
+`count`, `reduce`, and `aggregate` must persist state by key. Kafka Streams typically materializes state into a local state store, defaulting to RocksDB for persistent key-value stores. Local stores provide fast access while processing records.
 
-Để khôi phục state sau khi process hoặc máy bị mất, Kafka Streams ghi changelog topic cho state store. Khi task được khởi chạy lại hoặc chuyển sang instance khác, state có thể được phục hồi bằng cách đọc changelog từ Kafka. Vì vậy, aggregation có trạng thái không chỉ nằm trong RAM của ứng dụng.
+To recover state if a process or machine is lost, Kafka Streams writes a changelog topic for the state store. When a task restarts or moves to another instance, state can be rebuilt by reading the changelog from Kafka. Thus, stateful aggregations do not live solely in application RAM.
 
-Tên store có thể đặt bằng `Materialized.as("store-name")`. Tên ổn định giúp nhận diện store và changelog topic tương ứng qua các lần triển khai. Thay đổi tên store có thể khiến ứng dụng tạo state store mới và cần khôi phục/tái tính toán trạng thái theo topology mới.
+Store names can be set via `Materialized.as("store-name")`. Stable names help identify stores and their corresponding changelog topics across deployments. Renaming a store can cause the application to create a new state store and require rebuilding/recomputing state under the new topology.
 
-Có thể truy vấn state store bằng Interactive Queries nếu ứng dụng cấu hình và định tuyến request giữa các instance phù hợp. Tuy nhiên, `KTable` trong topology và API truy vấn local store không tự biến mọi instance thành một database toàn cục; mỗi instance chỉ sở hữu một phần task/partition state tại thời điểm đó.
+State stores can be queried via Interactive Queries if the application configures and routes requests across instances appropriately. However, a `KTable` in a topology and local store query APIs do not turn every instance into a global database; each instance owns only the state for its currently assigned tasks/partitions.
 
-## 10. Repartition, state store và hiệu năng
+## 10. Repartitioning, State Stores, and Performance
 
-Một topology có thể gồm nhiều bước:
+A topology can involve multiple stages:
 
 ```mermaid
 flowchart TD
     I[orders topic] --> S[select/grouping key]
-    S --> R[Repartition topic nếu cần]
+    S --> R[Repartition topic if needed]
     R --> G[Group by key]
     G --> A[count / reduce / aggregate]
     A --> ST[(Local state store)]
@@ -327,24 +327,24 @@ flowchart TD
     A --> O[Output KTable / toStream]
 ```
 
-Một số yếu tố ảnh hưởng hiệu năng:
+Several factors impact performance:
 
-- **Số partition:** giới hạn mức song song của task và state partition. Tăng partition cần cân nhắc ordering, key distribution và chi phí state.
-- **Repartition topic:** thêm network, serialization và disk I/O. Tránh đổi key nhiều lần không cần thiết.
-- **Skew key:** một key có lưu lượng quá lớn có thể tạo hot partition và task xử lý chậm hơn phần còn lại.
-- **State size:** aggregate lớn cần disk, cache và thời gian restore lâu hơn.
-- **Changelog traffic:** mỗi cập nhật state có thể tạo record changelog; aggregation có tần suất cập nhật cao làm tăng lưu lượng nội bộ.
-- **Serde:** serializer/deserializer nặng hoặc payload lớn làm tăng CPU và latency.
+- **Partition count:** limits task and state-partition parallelism. Increasing partitions requires considering ordering, key distribution, and state overhead.
+- **Repartition topics:** add network, serialization, and disk I/O. Avoid changing keys repeatedly without need.
+- **Key skew:** a key with disproportionate traffic creates a hot partition and slows down its task relative to others.
+- **State size:** large aggregates require more disk, cache, and restore time.
+- **Changelog traffic:** each state update can emit a changelog record; high-frequency aggregations increase internal traffic.
+- **Serdes:** heavy serializers/deserializers or large payloads raise CPU and latency.
 
-Khi kiểm tra topology, dùng `Topology.describe()` để xem source, processor, repartition topic và sink node. Quan sát metric task/record processing, commit latency, restore duration, RocksDB và consumer lag để tìm bottleneck.
+When reviewing topologies, use `Topology.describe()` to inspect sources, processors, repartition topics, and sink nodes. Watch task/record processing metrics, commit latency, restore duration, RocksDB metrics, and consumer lag to find bottlenecks.
 
-## 11. Null key, null value và dữ liệu không hợp lệ
+## 11. Null Keys, Null Values, and Invalid Data
 
-Grouping và aggregation cần key xác định để chọn state. Record có null key không thể gắn vào group cụ thể; record có null value cũng không thể được cộng hoặc aggregate như một event thông thường. Kafka Streams bỏ qua record null key hoặc null value trong các phép grouping/aggregation tương ứng.
+Grouping and aggregation require a valid key to select state. Records with null keys cannot belong to a specific group; records with null values cannot be summed or aggregated like normal events either. Kafka Streams skips null keys or null values in the corresponding grouping/aggregation operations.
 
-Nếu null biểu thị một ý nghĩa nghiệp vụ như xóa entity, hãy chọn mô hình phù hợp thay vì kỳ vọng `count()` hoặc reducer xử lý như record bình thường. Với KTable, tombstone (key có value null) mang ngữ nghĩa xóa key khỏi bảng. Với KStream, null value có thể xuất hiện như tombstone khi đọc compacted topic, nhưng grouping/aggregation trên stream không tự diễn giải nó như một phép trừ count hay xóa aggregate.
+If null signifies a business operation such as deleting an entity, choose an appropriate model rather than expecting `count()` or a reducer to treat it like a normal record. In a KTable, a tombstone (key with null value) means deleting the key from the table. In a KStream, null values can appear as tombstones when reading a compacted topic, yet stream grouping/aggregation does not interpret them as decrementing a count or deleting an aggregate.
 
-Nên kiểm tra và chuẩn hóa key trước bước grouping:
+Validate and normalize keys before the grouping step:
 
 ```java
 KStream<String, OrderEvent> validOrders = orders
@@ -353,11 +353,11 @@ KStream<String, OrderEvent> validOrders = orders
         );
 ```
 
-Record không hợp lệ có thể được định tuyến sang topic lỗi hoặc dead-letter topic trước khi aggregation, thay vì âm thầm để kết quả tổng hợp thiếu dữ liệu.
+Invalid records can be routed to an error topic or dead-letter topic prior to aggregation, instead of silently leaving aggregated totals incomplete.
 
-## 12. Event time, cửa sổ thời gian và aggregate liên tục
+## 12. Event Time, Time Windows, and Continuous Aggregation
 
-`count()`, `reduce()` và `aggregate()` trên `KGroupedStream` không tự giới hạn kết quả theo khoảng thời gian; chúng duy trì tổng hợp liên tục cho mỗi key. Nếu cần đếm số đơn trong 5 phút gần nhất, phải kết hợp grouping với windowing:
+`count()`, `reduce()`, and `aggregate()` on `KGroupedStream` do not bound results by time; they maintain continuous totals per key. If you need order counts over 5-minute windows, combine grouping with windowing:
 
 ```java
 KTable<Windowed<String>, Long> ordersPerFiveMinutes = orders
@@ -375,35 +375,35 @@ KTable<Windowed<String>, Long> ordersPerFiveMinutes = orders
         );
 ```
 
-Đây là ví dụ tumbling window 5 phút không có grace period; `WindowStore` là kiểu state store dành cho windowed aggregation. Nếu hệ thống có event đến muộn, cần chọn grace period phù hợp và hiểu `TimestampExtractor`, stream time cùng retention của window store. Kết quả khi đó có key dạng `Windowed<K>` thay vì chỉ `K`.
+This is a 5-minute tumbling window example with no grace period; `WindowStore` is the state store type for windowed aggregations. If the system has late-arriving events, choose a suitable grace period and understand `TimestampExtractor`, stream time, and window store retention. The result is keyed by `Windowed<K>` rather than plain `K`.
 
-Nếu cần cập nhật theo thời gian thực và có event đến muộn, windowing có thể phát nhiều lần cập nhật cho cùng một cửa sổ. Consumer output phải xử lý update theo key/window, không cộng dồn mọi update như thể mỗi record là một event mới.
+When emitting updates in real time with late events, windowing can emit multiple updates for the same window. Output consumers must process updates by key/window rather than summing every update as if each record were a brand-new event.
 
-## 13. Lỗi thường gặp khi grouping và aggregation
+## 13. Common Errors in Grouping and Aggregation
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Mỗi group chỉ có một record | Dùng `groupByKey()` trong khi key hiện tại là ID duy nhất của record/entity | Kiểm tra key thực tế trong topic và mục tiêu grouping |
-| Tổng hợp sai theo khách hàng | Dùng key `orderId` thay vì `customerId` | Kiểm tra mapper trong `groupBy()` và record key sau repartition |
-| Lỗi serialization khi repartition | Thiếu hoặc sai Serde cho key/value mới | Khai báo `Grouped.with(...)` và kiểm tra default Serdes |
-| Nhiều internal repartition topic ngoài dự kiến | Đổi key nhiều lần hoặc group sau key-changing operation | Xem `Topology.describe()` và tối giản bước re-key |
-| Một task chậm hơn hẳn | Hot key hoặc partition skew | Đo record rate theo key/partition; xem lại partitioning |
-| State mất hoặc restore lâu | Store/changelog lớn, đổi tên store hoặc cấu hình retention sai | Kiểm tra changelog, restore metric và store name |
-| Count lớn hơn số entity duy nhất | Event duplicate hoặc count đang đếm record thay vì entity | Dùng event ID/deduplication hoặc KTable theo entity key |
-| Kết quả bị trừ/mất khi gặp tombstone | Nhầm ngữ nghĩa KStream với KTable | Xác định record là event hay changelog của bảng |
+| Every group has only one record | Used `groupByKey()` when current key is unique per record/entity | Inspect actual topic keys and grouping goal |
+| Incorrect totals per customer | Used `orderId` key instead of `customerId` | Check mapper in `groupBy()` and record keys after repartition |
+| Serialization error on repartition | Missing or mismatched Serde for new key/value | Declare `Grouped.with(...)` and verify default Serdes |
+| More internal repartition topics than expected | Changing keys multiple times or grouping after key-changing ops | Inspect `Topology.describe()` and minimize re-keying steps |
+| One task lags far behind others | Hot key or partition skew | Measure record rate by key/partition; review partitioning |
+| State lost or slow to restore | Large store/changelog, renamed store, or wrong retention config | Inspect changelog, restore metrics, and store name |
+| Count exceeds unique entity count | Duplicate events or counting records instead of unique entities | Use event ID/deduplication or a KTable keyed by entity |
+| Results subtracted/missing on tombstones | Confusing KStream and KTable semantics | Determine whether records are events or table changelogs |
 
-## 14. Checklist thiết kế grouping và aggregation
+## 14. Grouping and Aggregation Design Checklist
 
-- Xác định câu hỏi nghiệp vụ và chọn đúng grouping key.
-- Dùng `groupByKey()` khi key hiện tại đã đúng; dùng `groupBy()` khi cần tính key mới từ key/value.
-- Hiểu khi nào topology cần repartition và kiểm tra internal topic bằng `Topology.describe()`.
-- Khai báo Serdes cho key/value tại bước grouping, đặc biệt khi key mới có kiểu khác.
-- Dùng `count()` để đếm record, `reduce()` khi aggregate cùng kiểu value, `aggregate()` khi cần kiểu trạng thái tùy chỉnh.
-- Materialize state store với tên và Serdes ổn định khi cần stateful aggregation có khả năng phục hồi.
-- Nhớ kết quả là `KTable` cập nhật theo key; `toStream()` phát các thay đổi của bảng.
-- Thiết kế deduplication nếu record có thể được phát lại và count không được phép đếm trùng.
-- Xử lý null key/value trước grouping; phân biệt tombstone của KTable với event của KStream.
-- Dùng windowing riêng nếu phép tính có giới hạn thời gian.
-- Theo dõi key skew, repartition traffic, state size, changelog và restore duration.
+- Clarify the business question and select the right grouping key.
+- Use `groupByKey()` when the existing key is already right; use `groupBy()` when deriving a new key from key/value.
+- Understand when topologies need repartitioning and inspect internal topics with `Topology.describe()`.
+- Declare key/value Serdes at the grouping step, especially when the new key type changes.
+- Use `count()` to count records, `reduce()` for same-type value aggregation, and `aggregate()` for custom state types.
+- Materialize state stores with stable names and Serdes when recoverable stateful aggregation is required.
+- Remember results are `KTable` updates per key; `toStream()` emits table changes.
+- Design deduplication if records may be replayed and counts must not double-count.
+- Handle null keys/values before grouping; distinguish KTable tombstones from KStream events.
+- Use explicit windowing when calculations are time-bounded.
+- Monitor key skew, repartition traffic, state size, changelogs, and restore duration.
 
-`groupByKey()` nhóm theo key hiện tại; `groupBy()` tính một grouping key mới và thường cần repartition để đưa record cùng key về cùng partition. Sau khi nhóm, `count()` đếm record, `reduce()` kết hợp các value cùng kiểu, còn `aggregate()` tạo trạng thái tùy ý. Các phép toán trả về `KTable` và dựa trên state store/changelog để duy trì, khôi phục kết quả qua thời gian.
+`groupByKey()` groups by the current key; `groupBy()` derives a new grouping key and typically requires repartitioning to place matching keys on the same partition. After grouping, `count()` counts records, `reduce()` combines values of the same type, and `aggregate()` builds arbitrary state. These operations return a `KTable` and rely on state stores/changelogs to persist and recover results over time.

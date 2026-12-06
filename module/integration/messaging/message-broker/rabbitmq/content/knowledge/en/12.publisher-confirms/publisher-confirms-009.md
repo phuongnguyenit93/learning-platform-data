@@ -1,29 +1,29 @@
-# Mất kết nối, hết thời gian chờ và kết quả publish chưa xác định
+# Connection Loss, Timeouts, and Indeterminate Publish Outcomes
 
-> **Chương:** Xác nhận xuất bản  
-> **Bài học:** Mất kết nối, hết thời gian chờ và kết quả publish chưa xác định  
-> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, hiểu exchange, queue, binding, routing; thực hành Java/Spring AMQP, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+> **Chapter:** Publisher Confirms  
+> **Lesson:** Connection Loss, Timeouts, and Indeterminate Publish Outcomes  
+> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — building asynchronous messaging systems with RabbitMQ, understanding exchanges, queues, bindings, and routing; practicing Java/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao `basicPublish` gửi lệnh thành công ở phía client **không** đồng nghĩa RabbitMQ đã xác nhận message.
-2. Phân biệt **publisher confirm ACK**, **confirm NACK**, **`basic.return`** (message unroutable), lỗi giao thức cấp channel và trạng thái **UNKNOWN** khi connection bị ngắt/timeout.
-3. Phân tích khoảng trống giữa **broker đã chấp nhận message** và **producer nhận được confirm**, kể cả tình huống confirm bị mất sau khi broker đã lưu message.
-4. Hiểu phạm vi của **publish sequence number theo channel**, `multiple` trong confirm, xác nhận bất đồng bộ và các outstanding publishes chưa có kết luận.
-5. Đưa ra chính sách retry không làm mất message, giữ **event ID ổn định**, chấp nhận at-least-once và thiết kế consumer idempotent.
-6. Sử dụng **transactional outbox** (hoặc cơ chế lưu bền vững tương đương) để không phụ thuộc vào RAM khi publisher bị crash.
-7. Thực hành Java Client và Spring AMQP, giải thích những giới hạn của automatic connection recovery, mandatory returns, confirms timeout và correlation ID.
-8. Thiết kế metrics/alert cho `CONFIRMED`, `RETURNED`, `NACKED`, `UNKNOWN`, outbox pending, connection resets, queue depth và redelivery.
+1. Explain why `basicPublish` succeeding on the client side **does not** mean RabbitMQ confirmed the message.
+2. Distinguish **publisher confirm ACK**, **confirm NACK**, **`basic.return`** (unroutable message), channel-level protocol errors, and the **UNKNOWN** state on disconnect/timeout.
+3. Analyze the gap between **broker accepting the message** and **producer receiving the confirm**, including cases where the confirm is lost after the broker already persisted the message.
+4. Understand the per-channel scope of **publish sequence numbers**, `multiple` in confirms, asynchronous confirmations, and unsettled outstanding publishes.
+5. Design a retry policy that never loses messages, preserves a **stable event ID**, tolerates at-least-once delivery, and ensures idempotent consumers.
+6. Use a **transactional outbox** (or equivalent durable persistence) rather than relying on RAM across publisher crashes.
+7. Practice with the Java Client and Spring AMQP, explaining limits of automatic connection recovery, mandatory returns, confirm timeouts, and correlation IDs.
+8. Design metrics and alerts for `CONFIRMED`, `RETURNED`, `NACKED`, `UNKNOWN`, outbox pending, connection resets, queue depth, and redeliveries.
 
-**Kết quả nghiệm thu:** publish một message với confirm bình thường; cố tình gửi một message unroutable để thấy confirm ACK **vẫn có thể đi kèm** `basic.return`; cuối cùng đóng kết nối ngay sau publish mà chưa chờ confirm và chứng minh **không thể kết luận message đã mất hay đã được lưu** từ phía publisher. Khi retry cùng `eventId`, consumer phải xử lý được trường hợp message xuất hiện hai lần.
+**Acceptance criteria:** publish a message with a normal confirm; deliberately send an unroutable message to observe that confirm ACK **can still accompany** `basic.return`; finally close the connection right after publishing without awaiting confirm and prove that **from the publisher's side, you cannot conclude whether the message was lost or saved**. When retrying with the same `eventId`, the consumer must safely handle the message appearing twice.
 
-> **Lưu ý phạm vi:** bài thực hành chỉ dùng tài nguyên có tiền tố `lab.confirm.009`. Không cố ý ngắt kết nối, restart broker, purge queue hay tạo traffic lỗi trên môi trường production.
+> **Scope note:** this lab uses only resources prefixed with `lab.confirm.009`. Never intentionally sever connections, restart brokers, purge queues, or inject fault traffic in production environments.
 
-## 2. Khi publisher gọi `basic.publish`, điều gì được bảo đảm?
+## 2. When a Publisher Calls `basic.publish`, What Is Guaranteed?
 
-Một producer gửi message tới exchange của RabbitMQ:
+A producer sends a message to a RabbitMQ exchange:
 
 ```java
 channel.basicPublish(
@@ -34,7 +34,7 @@ channel.basicPublish(
 );
 ```
 
-Hàm Java gửi các frame theo AMQP 0-9-1 trên một **channel**. Trong điều kiện bình thường, lệnh có thể trả về sau khi dữ liệu đã được client ghi/đưa vào pipeline truyền, **không cần đợi broker phản hồi cho từng publish**.
+The Java method emits AMQP 0-9-1 frames over a **channel**. Under normal conditions, the call may return once the client has written/pipelined the data for transmission, **without waiting for a broker response per publish**.
 
 ```mermaid
 sequenceDiagram
@@ -43,26 +43,26 @@ sequenceDiagram
     participant B as RabbitMQ
     participant Q as Queue
     P->>N: basic.publish + properties + body
-    Note over P: basicPublish có thể trả về
-    N->>B: Frames tới broker
-    B->>Q: Route / xử lý message
-    B-->>N: publisher confirm ACK hoặc NACK
+    Note over P: basicPublish may return
+    N->>B: Frames arrive at broker
+    B->>Q: Route / process message
+    B-->>N: publisher confirm ACK or NACK
     N-->>P: callback / waitForConfirms...
 ```
 
-Cần tách ba lớp:
+Separate three layers:
 
-| Lớp | Tín hiệu | Điều biết được | Điều không suy ra |
+| Layer | Signal | What You Know | What Cannot Be Inferred |
 |---|---|---|---|
-| **Client API** | `basicPublish` không ném exception | Client đã thực hiện phần gọi publish ở mức API. | Broker đã lưu message hay đã route thành công. |
-| **Broker publish** | Publisher confirm ACK hoặc NACK | Broker phản hồi kết quả xử lý publish theo semantics xác nhận. | Consumer đã xử lý nghiệp vụ hoặc ACK delivery. |
-| **Consumer processing** | Consumer `basic.ack` | Consumer báo delivery của queue đã xử lý. | Publisher đã nhận được confirm, hoặc consumer của queue khác đã xong. |
+| **Client API** | `basicPublish` throws no exception | Client executed the publish call at the API level. | Broker saved the message or routed it successfully. |
+| **Broker publish** | Publisher confirm ACK or NACK | Broker reports publish processing outcome per confirmation semantics. | Consumer processed business logic or ACKed delivery. |
+| **Consumer processing** | Consumer `basic.ack` | Consumer reports queue delivery processed. | Publisher received confirm, or consumers on other queues finished. |
 
-**Publisher confirm** không phải **consumer ACK**. Một message có thể đã được broker confirm nhưng vẫn nằm Ready trong queue chờ consumer; hoặc bị consumer nhận rồi giữ Unacked trong nhiều phút.
+**Publisher confirm** is not **consumer ACK**. A message can be broker-confirmed yet remain Ready in a queue waiting for consumers, or be picked up by a consumer and stay Unacked for minutes.
 
-### 2.1 Bật publisher confirm trên từng channel
+### 2.1 Enabling Publisher Confirms Per Channel
 
-Trong RabbitMQ Java Client:
+In RabbitMQ Java Client:
 
 ```java
 channel.confirmSelect();
@@ -70,77 +70,77 @@ channel.basicPublish(exchange, routingKey, properties, body);
 channel.waitForConfirmsOrDie(5_000);
 ```
 
-- `confirmSelect()` kích hoạt chế độ xác nhận xuất bản **cho channel này**; thường gọi **trước lần publish đầu tiên** trên channel.
-- `waitForConfirmsOrDie(timeout)` đợi các confirms đang outstanding theo API; nếu NACK hoặc timeout/đóng channel, ứng dụng phải xử lý bằng chính sách phù hợp.
-- Thời gian timeout `5_000` chỉ là **ngưỡng chờ phía client**, không phải TTL của message, cũng không phải một lệnh “hủy publish” ở broker.
-- Kết thúc thành công nghĩa publish được broker confirm trong phạm vi gọi, **không** chứng minh message được consumer xử lý hoặc mandatory routing không bị return.
+- `confirmSelect()` activates publisher confirm mode **for this channel**; normally called **before the first publish** on the channel.
+- `waitForConfirmsOrDie(timeout)` waits for outstanding confirms per the API; on NACK or timeout/channel close, the application must handle it via an appropriate policy.
+- Timeout `5_000` is solely a **client-side wait threshold**, not a message TTL and not a broker-side "cancel publish" command.
+- Clean completion means the broker confirmed the publish within the call scope; it does **not** prove the consumer processed the message or that mandatory routing avoided a return.
 
-### 2.2 Xác nhận `ACK` nói chính xác điều gì?
+### 2.2 What Exactly Does an `ACK` Confirmation Say?
 
-Khi RabbitMQ gửi publisher confirm **basic.ack** cho một publish, broker đã xử lý publish theo các bảo đảm của exchange/queue đích và loại queue. Confirm ACK không nhất thiết nói “message đã được ghi vào đúng queue kỳ vọng” nếu message **unroutable** và không có route thay thế.
+When RabbitMQ sends a publisher confirm **`basic.ack`** for a publish, the broker processed the publish under the guarantees of the target exchange/queues and queue type. Confirm ACK does not necessarily mean "the message was written to the expected queue" if the message was **unroutable** with no alternate path.
 
-Ví dụ exchange tồn tại nhưng routing key không khớp binding. Với `mandatory=true`, broker có thể gửi:
+For example, the exchange exists yet the routing key matches no binding. With `mandatory=true`, the broker can send:
 
 ```text
 basic.return(replyCode=312, replyText=NO_ROUTE)
 basic.ack(deliveryTag=sequenceNo, multiple=false)
 ```
 
-Vì vậy trong hệ thống coi “được nhận bởi ít nhất một queue” là thành công, điều kiện cần là **confirm ACK và không có return liên quan tới publish đó**, cùng cấu hình routing/alternate exchange đúng hợp đồng.
+Therefore, in systems where "received by at least one queue" defines success, the required condition is **confirm ACK with no related return for that publish**, alongside contract-compliant routing/alternate exchange configuration.
 
-### 2.3 Xác nhận `NACK` nói điều gì?
+### 2.3 What Does a `NACK` Confirmation Say?
 
-Publisher confirm **basic.nack** thể hiện broker **không thể nhận trách nhiệm cho publish theo cơ chế confirm** trong tình huống tương ứng. Đây không phải consumer NACK một delivery. Nếu nhận NACK, producer cần lưu vết và có thể retry có backoff/idempotency, không nên xóa ngay sự kiện khỏi nguồn lưu bền vững.
+Publisher confirm **`basic.nack`** indicates the broker **could not take responsibility for the publish under confirm mechanics** in that situation. This is not a consumer NACKing a delivery. Upon receiving a NACK, the producer should log a trace and may retry with backoff/idempotency rather than deleting the event from durable storage immediately.
 
-Dù NACK/ACK là kết quả cụ thể khi đã nhận được, **mất kết nối trước khi nhận confirm** có thể để lại trạng thái UNKNOWN. Không tạo logic kiểu “không nhìn thấy ACK → chắc chắn đã NACK” vì đó là hai trạng thái khác nhau.
+While NACK/ACK are explicit outcomes once received, **disconnecting before receiving a confirm** leaves an UNKNOWN state. Never write logic like "no ACK seen → definitely NACKed," as they are distinct states.
 
-## 3. Trạng thái publish: `ACK`, `NACK`, `RETURN` và `UNKNOWN`
+## 3. Publish States: `ACK`, `NACK`, `RETURN`, and `UNKNOWN`
 
-Một mô hình vận hành thực dụng:
+A pragmatic operational model:
 
 ```mermaid
 flowchart TD
-    A["Outbox PENDING\nchuẩn bị publish"] --> B["SENT / IN_FLIGHT\nđã gọi basic.publish"]
-    B -->|"Confirm ACK + điều kiện routing đạt"| C["CONFIRMED\ncó thể đánh dấu publish hoàn tất"]
-    B -->|"basic.return (mandatory)"| R["UNROUTABLE\nsửa exchange/key/binding"]
-    B -->|"Publisher confirm NACK"| N["NACKED\nretry có kiểm soát"]
-    B -->|"Timeout / connection lost\nchưa có confirm cuối"| U["UNKNOWN\nkhông kết luận đã mất"]
-    U -->|"Retry cùng eventId"| B
-    N -->|"Retry cùng eventId"| B
-    R -->|"Sửa topology rồi retry"| B
+    A["Outbox PENDING\nready to publish"] --> B["SENT / IN_FLIGHT\nbasic.publish called"]
+    B -->|"Confirm ACK + routing criteria met"| C["CONFIRMED\ncan mark publish complete"]
+    B -->|"basic.return (mandatory)"| R["UNROUTABLE\nfix exchange/key/binding"]
+    B -->|"Publisher confirm NACK"| N["NACKED\ncontrolled retry"]
+    B -->|"Timeout / connection lost\nno final confirm"| U["UNKNOWN\ndo not conclude lost"]
+    U -->|"Retry with same eventId"| B
+    N -->|"Retry with same eventId"| B
+    R -->|"Fix topology then retry"| B
 ```
 
-| Trạng thái ứng dụng | Căn cứ quan sát | Hành động phù hợp |
+| Application State | Observable Basis | Appropriate Action |
 |---|---|---|
-| **PENDING** | Event đã lưu bền vững nhưng chưa có lần publish được điều phối. | Đưa vào hàng chờ xuất bản, quản lý attempts. |
-| **IN_FLIGHT** | Đã gửi lệnh publish, đang đợi confirm/return. | Theo dõi channel, sequence và deadline. |
-| **CONFIRMED** | Nhận confirm ACK phù hợp, các điều kiện routing bắt buộc đã đạt. | Đánh dấu hoàn tất publish trong outbox. |
-| **NACKED** | Broker phát confirm NACK. | Ghi lỗi, retry/backoff theo policy. |
-| **UNROUTABLE** | Nhận `basic.return` cho publish bắt buộc route. | Kiểm tra exchange/binding/key/vhost, tránh retry nóng lỗi cấu hình. |
-| **UNKNOWN** | Chưa có kết luận do mất connection, channel close, timeout, tiến trình chết. | **Không** khẳng định đã mất; giữ event/outbox và retry idempotent. |
-| **NEEDS_REVIEW** | Vượt retry budget, lỗi contract/quyền hoặc dữ liệu bất nhất. | Alert, đối soát/replay an toàn có kiểm soát. |
+| **PENDING** | Event durably saved, no publish attempt dispatched yet. | Queue for publishing, manage attempt counts. |
+| **IN_FLIGHT** | Publish call sent, awaiting confirm/return. | Track channel, sequence, and deadline. |
+| **CONFIRMED** | Proper confirm ACK received, required routing criteria satisfied. | Mark publish complete in outbox. |
+| **NACKED** | Broker emitted confirm NACK. | Record error, retry/backoff per policy. |
+| **UNROUTABLE** | Received `basic.return` for a mandatory-routed publish. | Check exchange/binding/key/vhost; avoid hot-retrying config bugs. |
+| **UNKNOWN** | Indeterminate due to connection loss, channel close, timeout, or process death. | **Never** assert lost; keep event/outbox and retry idempotently. |
+| **NEEDS_REVIEW** | Retry budget exhausted, contract/permission error, or data inconsistency. | Alert, reconcile/replay safely under operator control. |
 
-Trạng thái này là **mô hình ứng dụng**, không phải tất cả các enum có sẵn trong RabbitMQ.
+These states are an **application model**, not built-in RabbitMQ enums.
 
-### 3.1 Timeout không phủ định một publish đã gửi
+### 3.1 Timeout Does Not Negate a Sent Publish
 
 ```text
 waitForConfirmsOrDie(5000) → timeout
 ```
 
-Chỉ suy ra được: **trong ngưỡng chờ, client chưa nhận được tập phản hồi cần thiết**. Những khả năng còn tồn tại:
+You can only conclude: **within the wait threshold, the client did not receive the expected responses**. Remaining possibilities:
 
-- Message chưa ra khỏi tiến trình hoặc chưa tới broker.
-- Message đã tới broker nhưng chưa xử lý/confirm xong vì tải/đĩa/replication/flow control.
-- Broker đã xử lý và **đã phát ACK**, nhưng ACK bị trễ hoặc mất trong connection bị lỗi.
-- Client nhận frame phản hồi sát thời điểm timeout; thread đang đợi chưa xử lý callback.
-- Channel/connection bị đóng và confirm cho một số publish còn outstanding không được quan sát.
+- The message never left the process or never reached the broker.
+- The message reached the broker, yet processing/confirmation stalled due to load/disk/replication/flow control.
+- The broker processed it and **already sent ACK**, but ACK was delayed or lost over a broken connection.
+- The client received the response frame right at timeout; the waiting thread had not processed the callback yet.
+- The channel/connection closed and confirms for some outstanding publishes were never observed.
 
-Không thể phân biệt mọi khả năng chỉ dựa trên exception timeout.
+You cannot distinguish these possibilities from a timeout exception alone.
 
-### 3.2 Message đã có thể ở queue trước khi publisher biết
+### 3.2 The Message May Already Be in the Queue Before the Publisher Knows
 
-Một timeline quan trọng:
+An important timeline:
 
 ```mermaid
 sequenceDiagram
@@ -148,93 +148,93 @@ sequenceDiagram
     participant B as RabbitMQ
     participant Q as Quorum/Classic Queue
     P->>B: Publish M(eventId=evt-01)
-    B->>Q: Accept/enqueue theo semantics
-    Q-->>B: Hoàn tất yêu cầu xác nhận
+    B->>Q: Accept/enqueue per semantics
+    Q-->>B: Confirmation conditions satisfied
     B-->>P: publisher ACK
-    Note over B,P: Network đứt, ACK không đến client
-    Note over P: Client nhận timeout/disconnect → UNKNOWN
+    Note over B,P: Network drops, ACK never reaches client
+    Note over P: Client gets timeout/disconnect → UNKNOWN
     P->>B: Retry M(eventId=evt-01)
-    B->>Q: Có thể nhận bản publish thứ hai
-    Note over Q: Consumer phải idempotent theo eventId
+    B->>Q: May accept second publish copy
+    Note over Q: Consumer must be idempotent by eventId
 ```
 
-Nếu producer retry M với **event ID mới**, consumer thường không nhận ra hai publish là cùng nghiệp vụ. Kể cả retry bằng event ID cũ, RabbitMQ **không tự khử trùng lặp mọi publish theo `messageId`**; idempotency phải được thiết kế ở consumer hoặc lớp nghiệp vụ/transport có bảo đảm riêng.
+If the producer retries `M` with a **new event ID**, the consumer usually cannot tell the two publishes represent the same business action. Even when retrying with the old event ID, RabbitMQ **does not automatically deduplicate publishes by `messageId`**; idempotency must be built into the consumer or a dedicated layer.
 
-### 3.3 Trạng thái nào có thể xem là “đã thất bại chắc chắn”?
+### 3.3 Which States Can Be Considered "Definitively Failed"?
 
-Một số lỗi được phân loại rõ, ví dụ:
+Certain errors are clearly classified, e.g.:
 
-- Exchange không tồn tại: broker có thể đóng channel với `404 NOT_FOUND`; publish tới exchange đó **không được định tuyến qua exchange thiếu**.
-- `basic.return` do `NO_ROUTE` cho lần publish cụ thể với `mandatory=true`: broker không route được message theo topology áp dụng; channel thường còn mở.
-- Publisher confirm NACK: broker thông báo chưa thể nhận trách nhiệm xác nhận cho publish.
+- Non-existent exchange: the broker can close the channel with `404 NOT_FOUND`; publishing to that exchange **was not routed through the missing exchange**.
+- `basic.return` with `NO_ROUTE` for a specific `mandatory=true` publish: the broker could not route the message under the active topology; the channel usually stays open.
+- Publisher confirm NACK: the broker signaled it could not take confirmation responsibility for the publish.
 
-Nhưng nếu connection hỏng khi nhiều publish **đang outstanding**, đừng suy từ một lỗi chung rằng **mọi message vừa gửi đều chưa được broker xử lý**. Trạng thái từng message có thể khác nhau; giữ các kết quả đã xác nhận, phân loại phần còn lại UNKNOWN.
+However, if a connection breaks while many publishes are **outstanding**, never deduce from a generic error that **none of the recently sent messages were processed by the broker**. Each message's outcome can differ; preserve known outcomes and mark the rest `UNKNOWN`.
 
-## 4. Những failure windows khi mất kết nối hoặc channel
+## 4. Failure Windows on Connection or Channel Loss
 
-### 4.1 Trước publish
+### 4.1 Before Publish
 
-Nếu ứng dụng chưa gửi AMQP frames nhưng crash, nguồn lưu duy nhất là **DB outbox hoặc event store**. Không có outbox, một event tạo từ transaction nghiệp vụ có thể bị mất ngay trước lời gọi RabbitMQ.
+If the application crashes before sending AMQP frames, the only source of truth is the **DB outbox or event store**. Without an outbox, an event produced by a business transaction can be lost right before calling RabbitMQ.
 
 ```text
-DB order COMMIT → process crash → chưa basic.publish
+DB order COMMIT → process crash → basic.publish never called
 ```
 
-Dùng transactional outbox để ghi **order + outbound event** trong cùng transaction, sau đó worker gửi đi.
+Use a transactional outbox to persist **order + outbound event** in the same transaction, then have a worker send it.
 
-### 4.2 Đã gọi publish nhưng chưa có confirm
+### 4.2 Publish Called, Confirm Not Yet Received
 
 ```text
-basic.publish → TCP send → broker xử lý? → confirm chưa tới
+basic.publish → TCP send → broker processed? → confirm not yet arrived
                ↑
           network reset / client crash
 ```
 
-**UNKNOWN.** Không có một lệnh AMQP thông thường để hỏi “publish sequence number 42 trên channel đã mất có chắc chắn vào queue không?”. Sequence number thuộc về channel trước đó, không phải ID toàn cục bền vững.
+**UNKNOWN.** There is no standard AMQP command to query "did publish sequence number 42 on a lost channel definitely enter the queue?" Sequence numbers belong to the prior channel, not a durable global ID.
 
-### 4.3 Broker đã gửi confirm nhưng client chưa nhận
+### 4.3 Broker Sent Confirm, Client Never Received It
 
-Broker có thể đã confirm thành công, song TCP connection chết khi frame đang truyền. Producer không thấy ACK nên retry, có khả năng hai bản của M cùng được đưa vào queue. Đây là một nguồn duplicate **khác** với consumer redelivery vì consumer chưa ACK.
+The broker may have confirmed cleanly while the TCP connection died with the frame in flight. Seeing no ACK, the producer retries, potentially placing two copies of `M` into the queue. This is a **different** source of duplicates from consumer redelivery caused by missing consumer ACKs.
 
-### 4.4 Client nhận confirm nhưng chưa kịp cập nhật outbox
+### 4.4 Client Received Confirm, Crashed Before Updating Outbox
 
 ```text
-Broker confirm ACK → client callback thấy ACK → process crash
+Broker confirm ACK → client callback sees ACK → process crash
                          ↓
-                  chưa UPDATE outbox DONE
+                  outbox not yet UPDATED to DONE
 ```
 
-Outbox vẫn PENDING. Sau restart, worker có thể gửi lại message. **Không thể loại bỏ hoàn toàn khoảng trống này chỉ bằng code publisher**, vì broker và DB quản lý các giao dịch độc lập. Sử dụng event ID bền vững và consumer idempotency.
+The outbox remains `PENDING`. After restart, a worker may resend the message. **Publisher code alone cannot eliminate this window**, because the broker and DB manage independent transactions. Rely on stable event IDs and consumer idempotency.
 
-### 4.5 Channel lỗi độc lập với connection
+### 4.5 Channel Errors Are Independent of the Connection
 
-Các lỗi cấp channel (`404 NOT_FOUND` khi publish vào exchange thiếu, `406 PRECONDITION_FAILED` khi declare không tương thích, ACK consumer sai tag...) có thể đóng **channel** mà connection vẫn hoạt động. Khi đó:
+Channel-level errors (`404 NOT_FOUND` when publishing to a missing exchange, `406 PRECONDITION_FAILED` on incompatible declare, invalid consumer ACK tag...) can close **a channel** while the connection remains open. In that case:
 
-- Không tiếp tục dùng lại channel đã đóng.
-- Các outstanding publisher confirms trên channel lỗi phải được xử lý theo phần đã biết và UNKNOWN.
-- Mở **channel mới** sau khi sửa nguyên nhân; sequence number của channel mới không phải phần tiếp nối toàn cục có thể dùng để ghép confirm cũ.
-- Không coi automatic connection recovery là cách “tự sửa” exchange thiếu hoặc lỗi quyền.
+- Never continue reusing the closed channel.
+- Outstanding publisher confirms on the failed channel must be classified into known outcomes and `UNKNOWN`.
+- Open a **new channel** after fixing the root cause; the new channel's sequence numbers are not a global continuation usable for matching old confirms.
+- Never treat automatic connection recovery as a way to "self-heal" missing exchanges or permission errors.
 
-### 4.6 Connection-level fault
+### 4.6 Connection-Level Faults
 
-Mất TCP, heartbeat timeout, broker restart, network partition hoặc client crash có thể ảnh hưởng **mọi channel trên connection**. Nếu dùng shared connection, publisher trên nhiều channel có thể cùng mất các confirms outstanding. Consumer delivery chưa ACK trên connection đó cũng có thể redeliver; đây là **một nguồn duplicate khác** cần phối hợp với publisher retry.
+TCP drops, heartbeat timeouts, broker restarts, network partitions, or client crashes affect **every channel on the connection**. On a shared connection, publishers across multiple channels can lose outstanding confirms simultaneously. UnACKed consumer deliveries on that connection can also redeliver—a **second source of duplicates** that must work smoothly alongside publisher retries.
 
-### 4.7 Tóm tắt failure matrix
+### 4.7 Failure Matrix Summary
 
-| Thời điểm lỗi | Broker có thể đã giữ message? | Producer biết chắc thành công? | Hướng xử lý |
+| Failure Point | Could Broker Hold Message? | Does Producer Know Success? | Handling Direction |
 |---|---|---|---|
-| Trước khi ghi event vào outbox DB | Không có event bền vững để retry. | Không. | Transactional outbox tại nguồn nghiệp vụ. |
-| Event đã commit outbox, chưa gọi publish | Chưa có publish từ worker này. | Chưa. | Gửi từ outbox. |
-| Sau `basicPublish`, trước confirm | **Có thể có hoặc không**. | **Không — UNKNOWN.** | Retry cùng event ID + dedupe. |
-| Broker confirm ACK tới client | Có xác nhận broker cho publish. | Có, nếu routing và confirm semantics đã đạt. | Mark outbox CONFIRMED. |
-| ACK client nhận nhưng DB outbox update thất bại | Có thể broker đã nhận và confirm. | Client biết ACK, DB vẫn PENDING. | Replay idempotent, không tự xóa outbox. |
-| `basic.return(NO_ROUTE)` | Publish không tới queue theo điều kiện mandatory. | Có tín hiệu unroutable. | Sửa topology, cảnh báo, gửi lại sau khi khắc phục. |
-| Channel close do exchange không tồn tại | Không có route qua exchange thiếu. | Đã biết lỗi protocol trên channel. | Sửa exchange/vhost, tạo channel khác. |
-| Consumer crash trước consumer ACK | Publisher publish có thể đã được confirm. | Đây là lỗi tầng tiêu thụ. | Broker redelivery, consumer dedupe. |
+| Before writing event to outbox DB | No durable event to retry. | No. | Transactional outbox at business source. |
+| Event committed to outbox, publish not called | No publish from this worker yet. | No yet. | Send from outbox. |
+| After `basicPublish`, before confirm | **Possibly yes or no**. | **No — UNKNOWN.** | Retry same event ID + dedupe. |
+| Broker confirm ACK reaches client | Broker confirmed publish. | Yes, if routing and confirm semantics met. | Mark outbox CONFIRMED. |
+| Client receives ACK yet outbox DB update fails | Broker likely received and confirmed. | Client saw ACK, DB still PENDING. | Idempotent replay; never auto-delete outbox. |
+| `basic.return(NO_ROUTE)` | Publish reached no queue per mandatory rules. | Unroutable signal present. | Fix topology, alert, resend after fixing. |
+| Channel closes due to non-existent exchange | Not routed through missing exchange. | Protocol error on channel known. | Fix exchange/vhost, open new channel. |
+| Consumer crashes before consumer ACK | Publish may already be confirmed. | Consumption-layer fault. | Broker redelivery, consumer dedupe. |
 
-## 5. Sequence number và outstanding confirms trên một channel
+## 5. Sequence Numbers and Outstanding Confirms on a Channel
 
-Khi bật confirm mode, publisher có thể lấy **publish sequence number kế tiếp**:
+With confirm mode enabled, a publisher can read the **next publish sequence number**:
 
 ```java
 channel.confirmSelect();
@@ -242,17 +242,17 @@ long seqNo = channel.getNextPublishSeqNo();
 channel.basicPublish(exchange, routingKey, properties, body);
 ```
 
-Sequence number:
+The sequence number:
 
-- Tăng theo publish trên **channel** trong confirm mode.
-- Dùng để nối callback publisher ACK/NACK với publish nào đang outstanding.
-- **Không** phải event ID, message ID, delivery tag của consumer, hoặc số thứ tự trong DB.
-- Không thể dùng như khóa idempotency xuyên channel/connection/restart vì channel mới có sequence riêng.
-- Khi có nhiều publisher concurrent, không được dùng Channel không đồng bộ mà thiếu điều phối: việc lấy `seqNo` và gửi publish cần gắn với cùng thao tác có kiểm soát.
+- Increments per publish on that **channel** in confirm mode.
+- Correlates broker ACK/NACK callbacks back to which publish is outstanding.
+- Is **not** an event ID, message ID, consumer delivery tag, or DB sequence.
+- Cannot serve as an idempotency key across channels, connections, or restarts because new channels start their own sequences.
+- With multiple concurrent publishers, never use an unsynchronized `Channel` without coordination: reading `seqNo` and calling publish must belong to the same controlled operation.
 
-### 5.1 Confirm callback và `multiple`
+### 5.1 Confirm Callbacks and `multiple`
 
-Ví dụ:
+Example:
 
 ```java
 channel.addConfirmListener(
@@ -265,9 +265,9 @@ channel.addConfirmListener(
 );
 ```
 
-Nếu `multiple=false`, callback liên quan đến một sequence. Nếu `multiple=true`, nó áp dụng cho **các publish chưa được xác nhận có sequence <= deliveryTag** trên channel đó.
+If `multiple=false`, the callback applies to one sequence. If `multiple=true`, it applies to **all unconfirmed publishes with sequence <= deliveryTag** on that channel.
 
-Một publisher throughput cao có thể lưu `NavigableMap<Long, PendingPublish>`:
+A high-throughput publisher can maintain `NavigableMap<Long, PendingPublish>`:
 
 ```java
 ConcurrentNavigableMap<Long, PendingPublish> outstanding =
@@ -278,48 +278,48 @@ channel.addConfirmListener(
         if (multiple) {
             var confirmed =
                     outstanding.headMap(seqNo, true);
-            // Xử lý tất cả entries trong phạm vi, rồi xóa.
+            // Process all entries in range, then remove.
         } else {
-            // Xử lý outstanding.get(seqNo).
+            // Process outstanding.get(seqNo).
         }
     },
     (seqNo, multiple) -> {
-        // Phân loại NACK trong cùng phạm vi.
+        // Classify NACK across the same range.
     }
 );
 ```
 
-Code trên là **phác thảo**, chưa đầy đủ về atomicity và race. Khi cập nhật DB outbox, không chạy SQL I/O chậm trực tiếp trên callback thread nếu làm trì trệ nhận confirms; nên hand off kết quả sang worker nội bộ an toàn, nhưng **phải bảo đảm kết quả chưa commit vẫn có thể retry sau crash**.
+This snippet is a **sketch**, incomplete regarding atomicity and races. When updating an outbox DB, avoid blocking SQL I/O directly on the callback thread if it stalls incoming confirms; hand outcomes off to a safe internal worker while **ensuring uncommitted outcomes still retry after a crash**.
 
-### 5.2 Confirm không nhất thiết theo thứ tự từng message
+### 5.2 Confirms Need Not Arrive Strictly in Per-Message Order
 
-RabbitMQ có thể gộp confirms bằng `multiple`, và khi các publish route tới queue khác loại/độ bền khác nhau, thời điểm xác nhận có thể khác thứ tự gửi. **Không** viết logic “ACK seq 50 nghĩa mọi seq 1..49 chắc chắn thành công” trừ khi flag `multiple=true` và phạm vi xử lý đúng.
+RabbitMQ can batch confirms via `multiple`, and when publishes route to queues with differing types or durability, confirm timing can diverge from send order. **Never** write logic assuming "ACK seq 50 means seq 1..49 all succeeded" unless `multiple=true` is set and the range is settled properly.
 
-### 5.3 Mất channel thì còn gì?
+### 5.3 What Remains When a Channel Is Lost?
 
-Giả sử outstanding:
+Suppose outstanding holds:
 
 ```text
 Channel A:
-  seq=101 eventId=evt-A    ACK đã nhận
-  seq=102 eventId=evt-B    chưa có confirm
-  seq=103 eventId=evt-C    chưa có confirm
-  seq=104 eventId=evt-D    NACK đã nhận
+  seq=101 eventId=evt-A    ACK received
+  seq=102 eventId=evt-B    no confirm yet
+  seq=103 eventId=evt-C    no confirm yet
+  seq=104 eventId=evt-D    NACK received
 Connection lost
 ```
 
-Khi reconnection:
+Upon reconnection:
 
-- `evt-A` có thể được mark CONFIRMED nếu đã ghi kết quả bền vững.
-- `evt-D` được ghi NACKED / retry theo policy.
-- `evt-B` và `evt-C` là **UNKNOWN**, không phải tự động NACKED.
-- Channel mới có sequence riêng; `evt-B` và `evt-C` khi retry dùng **cùng eventId** nhưng sequence mới.
+- `evt-A` can be marked `CONFIRMED` if its outcome was durably recorded.
+- `evt-D` is marked `NACKED` / retried per policy.
+- `evt-B` and `evt-C` are **UNKNOWN**, never automatically `NACKED`.
+- The new channel has its own sequence numbers; `evt-B` and `evt-C` retry with **the same `eventId`** under new sequence numbers.
 
-Không dùng dữ liệu chỉ trong RAM làm nguồn sự thật duy nhất: khi process crash, bản đồ outstanding biến mất. DB outbox hoặc event store phải giữ event chưa được mark CONFIRMED.
+Never rely solely on RAM as the single source of truth: on process crash, the outstanding map vanishes. A DB outbox or event store must preserve events not yet marked `CONFIRMED`.
 
-## 6. Mandatory returns và alternate exchange
+## 6. Mandatory Returns and Alternate Exchanges
 
-Publisher confirms trả lời “broker xác nhận xử lý publish”, còn **mandatory return** giúp nhận biết trường hợp không thể route message vào queue.
+Publisher confirms answer "did the broker confirm processing the publish?", whereas **mandatory returns** detect when a message cannot be routed to any queue.
 
 ```mermaid
 sequenceDiagram
@@ -327,54 +327,54 @@ sequenceDiagram
     participant E as Topic exchange
     participant B as RabbitMQ
     P->>E: basic.publish(mandatory=true, routingKey=unmatched)
-    E->>B: Không có binding phù hợp
+    E->>B: No matching binding
     B-->>P: basic.return(NO_ROUTE)
-    B-->>P: publisher confirm ACK có thể theo sau
-    Note over P,B: Channel vẫn mở nếu chỉ bị unroutable
+    B-->>P: publisher confirm ACK may follow
+    Note over P,B: Channel remains open if merely unroutable
 ```
 
-Cần phân biệt:
+Distinguish:
 
-| Tình huống | `basic.return` | Publisher confirm | Channel |
+| Scenario | `basic.return` | Publisher Confirm | Channel |
 |---|---|---|---|
-| Exchange có queue phù hợp | Thường không. | ACK/NACK theo broker. | Thường mở. |
-| Exchange tồn tại nhưng không có route, `mandatory=true` | `NO_ROUTE` nếu không có alternate route. | Có thể ACK dù đã return. | Thường mở. |
-| Exchange tồn tại, `mandatory=false` và không route | Không có return yêu cầu. | Có thể ACK. | Thường mở. |
-| Exchange không tồn tại | Không phải một return thông thường. | Channel bị đóng vì protocol exception. | **Đóng** với `404 NOT_FOUND`. |
-| Có alternate exchange (AE) route được | Return phụ thuộc kết quả routing qua AE. | Theo broker. | Thường mở. |
+| Exchange has matching queue | Normally none. | ACK/NACK per broker. | Usually open. |
+| Exchange exists, no route, `mandatory=true` | `NO_ROUTE` if no alternate route. | May ACK despite return. | Usually open. |
+| Exchange exists, `mandatory=false`, unrouted | No return requested. | May ACK. | Usually open. |
+| Exchange does not exist | Not a normal return. | Channel closed via protocol exception. | **Closed** with `404 NOT_FOUND`. |
+| Alternate exchange (AE) routes it | Return depends on routing outcome via AE. | Per broker. | Usually open. |
 
-Để **không mất message silently vì sai binding**, cân nhắc bật `mandatory` và return handling cùng confirm; hoặc thiết kế AE có queue giám sát. **Không** chỉ nhìn publisher confirm ACK rồi kết luận “Billing đã nhận”.
+To **avoid silently dropping messages due to binding mistakes**, consider enabling `mandatory` with return handling alongside confirms, or configuring an AE with a monitored queue. **Never** look solely at publisher confirm ACK and conclude "Billing received it."
 
-Trong producer nhiều message song song, cần **correlate return tới message cụ thể** (ví dụ `messageId`/`CorrelationData`) và ghép confirm đúng publish sequence. Không dùng một cờ global `wasReturned` cho nhiều publish đồng thời; nó có thể đánh nhầm kết quả.
+In producers sending many messages concurrently, **correlate returns to specific messages** (e.g., via `messageId`/`CorrelationData`) and match confirms to the exact publish sequence. Never share one global `wasReturned` flag across concurrent publishes; it will misattribute outcomes.
 
-## 7. Tại sao retry là cần thiết nhưng có thể sinh duplicate?
+## 7. Why Are Retries Necessary Yet Capable of Creating Duplicates?
 
-Sau timeout/lost connection, publisher có hai lựa chọn sai phổ biến:
+After a timeout/lost connection, publishers commonly make two mistakes:
 
-- **Không retry** vì nghĩ message đã tới: nếu thực tế message chưa vào broker, nghiệp vụ bị mất.
-- **Retry với eventId mới** vì nghĩ message chưa tới: nếu thực tế message đã vào broker, downstream xử lý **hai sự kiện khác nhau** dù chúng là cùng công việc.
+- **Not retrying** assuming the message arrived: if it never entered the broker, business data is lost.
+- **Retrying with a new `eventId`** assuming it never arrived: if it did enter the broker, downstream processes **two distinct events** for the same work.
 
-Đường an toàn là **at-least-once publish + idempotent consumer**:
+The safe path is **at-least-once publishing + idempotent consumer**:
 
 ```text
-DB transaction lưu eventId=evt-2026-0001
+DB transaction saves eventId=evt-2026-0001
     ↓
-Outbox publisher gửi M(eventId=evt-2026-0001)
+Outbox publisher sends M(eventId=evt-2026-0001)
     ↓
-Timeout → giữ trạng thái UNKNOWN/PENDING
+Timeout → keep status UNKNOWN/PENDING
     ↓
-Retry M(eventId=evt-2026-0001) qua channel mới
+Retry M(eventId=evt-2026-0001) on new channel
     ↓
-RabbitMQ có thể có 1 hoặc 2 bản publish
+RabbitMQ may hold 1 or 2 publish copies
     ↓
-Consumer transaction dedupe bằng eventId
+Consumer transaction deduplicates by eventId
     ↓
-Một tác dụng phụ nghiệp vụ
+One business side effect
 ```
 
-### 7.1 `messageId` và `eventId` có vai trò gì?
+### 7.1 What Roles Do `messageId` and `eventId` Play?
 
-Khai báo ID ổn định trong payload và AMQP properties:
+Declare a stable ID in both payload and AMQP properties:
 
 ```json
 {
@@ -394,11 +394,11 @@ AMQP.BasicProperties props =
                 .build();
 ```
 
-`messageId` là metadata, **không phải cơ chế RabbitMQ tự dedupe generic queues**. Consumer nên có unique constraint/inbox theo `eventId`, trong cùng transaction với business side effect.
+`messageId` is metadata, **not an automatic deduplication mechanism for generic RabbitMQ queues**. Consumers should maintain a unique constraint/inbox on `eventId` within the same transaction as business side effects.
 
-### 7.2 Consumer idempotency sau redelivery hoặc duplicate publish
+### 7.2 Consumer Idempotency After Redelivery or Duplicate Publish
 
-Ví dụ schema:
+Example schema:
 
 ```sql
 CREATE TABLE processed_events (
@@ -409,52 +409,52 @@ CREATE TABLE processed_events (
 );
 ```
 
-Consumer xử lý:
+Consumer flow:
 
 ```text
 BEGIN
   INSERT processed_events(consumer_name, event_id)
-  Nếu unique conflict:
-      xác nhận payload/contract tương ứng, không làm lại nghiệp vụ
-  Nếu mới:
-      áp dụng thay đổi nghiệp vụ trong cùng transaction
+  If unique conflict:
+      verify payload/contract consistency, skip repeating business logic
+  If new:
+      apply business changes in same transaction
 COMMIT
-basicAck(deliveryTag, false) trên channel nhận
+basicAck(deliveryTag, false) on receiving channel
 ```
 
-Phạm vi `consumer_name` quan trọng: nếu Billing và Audit đều cần xử lý cùng event, **không** được dùng một khóa dedupe chung khiến Billing làm xong thì Audit bỏ qua. Nếu một event ID bị tái sử dụng với payload mâu thuẫn, phải phát hiện contract collision thay vì im lặng ACK và bỏ mất dữ liệu.
+The `consumer_name` scope matters: if both Billing and Audit must process the same event, **never** share one global dedupe key that causes Audit to skip because Billing already finished. If an `eventId` is reused with conflicting payload data, detect the contract collision rather than silently ACKing and losing data.
 
-### 7.3 Không hứa “exactly-once” chỉ nhờ confirms
+### 7.3 Never Promise "Exactly-Once" Solely from Confirms
 
-RabbitMQ publisher confirms giúp tăng độ tin cậy của **giai đoạn broker nhận publish**; consumer ACK giúp tăng độ tin cậy của **giai đoạn xử lý delivery**. Vì có khoảng trống giữa các hệ thống độc lập, **không có exactly-once end-to-end side effect tự động**.
+RabbitMQ publisher confirms increase reliability for **broker receipt of publishes**; consumer ACKs increase reliability for **delivery processing**. Because gaps remain between independent systems, there is **no automatic end-to-end exactly-once side effect**.
 
-Mục tiêu khả thi là:
+An achievable goal is:
 
-1. Producer không đánh dấu event hoàn tất khi trạng thái còn UNKNOWN.
-2. Retry dùng **cùng ID**.
-3. Consumer commit idempotent.
-4. Outbox/inbox giữ trạng thái bền vững.
-5. Có quan sát lỗi và đối soát theo business key.
+1. Producer never marks an event complete while status is `UNKNOWN`.
+2. Retries reuse **the same ID**.
+3. Consumer commits idempotently.
+4. Outbox/inbox preserve state durably.
+5. Error observability and business-key reconciliation are in place.
 
-## 8. Thiết kế transactional outbox cho publisher khi confirm chưa xác định
+## 8. Designing a Transactional Outbox for Publishers When Confirms Are Indeterminate
 
-Khi publish là kết quả của một transaction nghiệp vụ, ví dụ tạo đơn hàng, một thiết kế đáng tin cậy là lưu **sự kiện cần phát vào outbox trong cùng DB transaction** với cập nhật nghiệp vụ.
+When publishing results from a business transaction such as order creation, a reliable design persists **the event to be emitted into an outbox inside the same DB transaction** as the business update.
 
 ```mermaid
 flowchart LR
-    A["HTTP API: tạo order"] --> T["DB transaction"]
-    T --> O[("orders + publisher_outbox\ncùng COMMIT")]
+    A["HTTP API: create order"] --> T["DB transaction"]
+    T --> O[("orders + publisher_outbox\nsame COMMIT")]
     O --> W["Outbox publisher worker"]
     W -->|"basic.publish + confirm mode"| R{"RabbitMQ"}
     R -->|"Confirm ACK"| W
     W -->|"Mark CONFIRMED"| O
-    W -->|"Timeout / disconnect"| U["Giữ PENDING/UNKNOWN"]
-    U -->|"Backoff + retry cùng eventId"| W
+    W -->|"Timeout / disconnect"| U["Keep PENDING/UNKNOWN"]
+    U -->|"Backoff + retry same eventId"| W
     R --> Q[("orders.events.q")]
-    Q --> C["Consumer idempotent"]
+    Q --> C["Idempotent consumer"]
 ```
 
-### 8.1 Schema tối thiểu
+### 8.1 Minimal Schema
 
 ```sql
 CREATE TABLE publisher_outbox (
@@ -470,20 +470,20 @@ CREATE TABLE publisher_outbox (
 );
 ```
 
-Giải thích:
+Explanation:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `event_id` | Khóa bền vững dùng xuyên retries/reconnection. |
-| `event_type`, `routing_key`, `payload` | **Giữ nguyên một sự kiện nghiệp vụ** khi publish lại. Không tạo body mới từ trạng thái có thể đã thay đổi. |
-| `state` | `PENDING`, `UNKNOWN`, `CONFIRMED`, `UNROUTABLE`, `NEEDS_REVIEW`... do ứng dụng quản lý. |
-| `attempt_count` | Số lần thử, giúp giới hạn retry và alert. |
-| `next_attempt_at` | Lịch backoff để không tạo retry storm khi broker lỗi. |
-| `last_error` | Mã lỗi/nguồn lỗi đã sanitize, dùng để phân loại. |
+| `event_id` | Durable key preserved across retries and reconnections. |
+| `event_type`, `routing_key`, `payload` | **Preserve the exact business event** on republish. Never rebuild bodies from mutable state that may have changed. |
+| `state` | `PENDING`, `UNKNOWN`, `CONFIRMED`, `UNROUTABLE`, `NEEDS_REVIEW`... managed by the application. |
+| `attempt_count` | Attempt counter to cap retries and trigger alerts. |
+| `next_attempt_at` | Backoff schedule preventing retry storms during broker faults. |
+| `last_error` | Sanitized error code/source for classification. |
 
-**Không ghi trạng thái CONFIRMED chỉ vì `basicPublish` đã trả về.** Ghi trạng thái sau khi xác nhận điều kiện thành công ở giai đoạn broker publish. Nếu ứng dụng cần xác nhận **queue được định tuyến**, theo dõi mandatory returns/alternate exchange và contract routing.
+**Never write `CONFIRMED` merely because `basicPublish` returned.** Persist status only after confirming broker-publish success criteria. If the application must verify **a queue was routed**, monitor mandatory returns/alternate exchanges and routing contracts.
 
-### 8.2 Đảm bảo outbox và thay đổi nghiệp vụ được commit cùng nhau
+### 8.2 Ensuring the Outbox and Business Changes Commit Together
 
 ```sql
 BEGIN;
@@ -504,44 +504,44 @@ INSERT INTO publisher_outbox (
 COMMIT;
 ```
 
-Đoạn SQL là minh họa (giả định bảng `orders` đã tồn tại), không phải DDL đầy đủ cho mọi DB. Điều cốt lõi là **một transaction** commit cả thay đổi order lẫn event. Nếu chỉ commit order rồi mới đưa event vào memory queue, process crash giữa hai thao tác làm mất event.
+This SQL is illustrative (assuming `orders` already exists), not full DDL for every DB. The key point is **one transaction** committing both order changes and the event. Committing the order first and placing the event into an in-memory queue risks losing the event if the process crashes between steps.
 
-### 8.3 Mark CONFIRMED cũng là một failure window
+### 8.3 Marking `CONFIRMED` Is Also a Failure Window
 
-Đừng hiểu outbox “xóa sạch mọi duplicate”. Nếu broker confirm thành công nhưng producer chết trước khi DB ghi `CONFIRMED`, outbox vẫn còn `PENDING`. Worker restart sẽ retry và có thể tạo bản publish thứ hai. **Outbox giúp không mất event, đổi lại cần consumer idempotency.**
+Do not assume an outbox "eliminates all duplicates." If the broker confirms cleanly yet the producer dies before writing `CONFIRMED` to the DB, the outbox remains `PENDING`. Upon restart, the worker retries and may emit a second publish. **An outbox prevents event loss, and in turn requires consumer idempotency.**
 
-### 8.4 Nhiều worker đọc outbox
+### 8.4 Multiple Workers Reading the Outbox
 
-Lab bên dưới dùng một worker duy nhất cho dễ quan sát. Hệ thống nhiều instance cần:
+The lab below uses one worker for clarity. Multi-instance deployments need:
 
-- Transactionally claim row qua `SELECT ... FOR UPDATE SKIP LOCKED` (nếu DB hỗ trợ) hoặc cơ chế lease/optimistic locking phù hợp.
-- Có `lease_until`, `owner` và cơ chế lấy lại công việc khi worker chết.
-- Không đánh dấu `CONFIRMED` từ callback của channel khác/attempt khác một cách mù quáng; dùng attempt ID/lease token.
-- Thời hạn lease phải phù hợp timeout publish; dù có lease, duplicate vẫn có thể xảy ra khi lease hết hạn → consumer idempotency tiếp tục bắt buộc.
-- Giới hạn batches/concurrency/outstanding confirms, backpressure và số connection/channel.
-- Có retention/archival, audit và thao tác replay an toàn theo event ID.
+- Transactional row claiming via `SELECT ... FOR UPDATE SKIP LOCKED` (if DB-supported) or an appropriate lease/optimistic locking mechanism.
+- `lease_until`, `owner`, and reclamation when a worker dies.
+- Never blindly mark `CONFIRMED` from callbacks belonging to another channel or attempt; check attempt ID/lease tokens.
+- Lease duration must exceed publish timeout; even with leases, duplicates still happen on lease expiry → consumer idempotency remains mandatory.
+- Limits on batches/concurrency/outstanding confirms, backpressure, and connection/channel counts.
+- Retention/archival, auditing, and safe replay operations by event ID.
 
-### 8.5 Trạng thái UNKNOWN có phải lỗi vĩnh viễn không?
+### 8.5 Is `UNKNOWN` a Permanent Failure?
 
-**Không.** UNKNOWN là tình trạng **thiếu bằng chứng xác nhận kết quả của lần publish**, không đủ thông tin để kết luận đã thành công hay thất bại. Chính sách thường dùng:
+**No.** `UNKNOWN` means **lacking confirmatory evidence of a publish attempt's outcome**, insufficient to declare success or failure. Common policy:
 
-1. Đặt thời điểm retry bằng exponential backoff + jitter.
-2. Giữ `eventId`/payload nguyên bản.
-3. Sửa lỗi cấu hình nếu đã có tín hiệu như exchange missing, wrong vhost, permissions.
-4. Tạo channel/connection mới theo lifecycle an toàn.
-5. Gửi lại có publisher confirms và mandatory returns.
-6. Chỉ mark CONFIRMED khi có bằng chứng đủ mạnh; sau nhiều lần thất bại chuyển `NEEDS_REVIEW`/alert, **không xóa payload**.
+1. Schedule retry using exponential backoff + jitter.
+2. Keep `eventId`/payload untouched.
+3. Fix configuration issues if signals indicate missing exchange, wrong vhost, or permissions.
+4. Create a fresh channel/connection via safe lifecycle management.
+5. Resend with publisher confirms and mandatory returns.
+6. Mark `CONFIRMED` only upon strong evidence; after repeated failures transition to `NEEDS_REVIEW`/alert, **never deleting the payload**.
 
-## 9. Lab Java 17: xác nhận bình thường, không route được và UNKNOWN
+## 9. Java 17 Lab: Normal Confirmation, Unroutable, and `UNKNOWN`
 
-Lab xây một **producer có H2 outbox file** và một consumer demo dùng DB để dedupe. Bạn sẽ tự nhìn thấy việc publish thành công, response return, cũng như trường hợp tự cắt connection ngay sau publish mà **không đợi confirm**.
+This lab builds a **producer backed by an H2 file outbox** and a demo consumer using a DB to deduplicate. You will observe successful publishes, return responses, and abruptly cutting the connection right after publishing **without waiting for confirm**.
 
-**Mục đích học tập:** phân biệt trạng thái mà **publisher biết** với số message **broker thực sự có**. Một thử nghiệm disconnect có thể khiến message đã được enqueue hoặc chưa; đây chính là tính **không xác định** cần quan sát.
+**Learning purpose:** contrast what **the publisher knows** with what **the broker actually holds**. A disconnect experiment may leave the message either enqueued or absent; that **indeterminacy** is precisely what must be observed.
 
 ### 9.1 Topology
 
 ```text
-Vhost lab (/ hoặc vhost do bạn cấp)
+Lab vhost (/ or an assigned vhost)
 Topic exchange: lab.confirm.009.events
 Binding: order.created
 Queue: lab.confirm.009.orders.q (durable)
@@ -558,9 +558,9 @@ flowchart TB
     C --> I[("H2 processed_events\n+ business_jobs")]
 ```
 
-Queue không có TTL/length limit trong lab; không chạy consumer khác. Nếu topology cùng tên đã tồn tại nhưng khác arguments/type, tránh xóa resource đang được sử dụng; đổi tiền tố lab trong code.
+The lab queue has no TTL/length limit; run no other consumers against it. If topology with the same name already exists with different arguments/types, avoid deleting in-use resources; change the lab prefix in code instead.
 
-### 9.2 Project Maven
+### 9.2 Maven Project
 
 ```text
 rabbitmq-publish-unknown-lab/
@@ -620,11 +620,11 @@ rabbitmq-publish-unknown-lab/
 </project>
 ```
 
-Dependency versions dùng để minh họa cho bài; dự án thật nên dùng BOM/version đã được quản lý, kiểm tra security/compatibility với broker.
+Dependency versions illustrate the lesson; real projects should use managed BOMs/versions and verify security/broker compatibility.
 
-### 9.3 Mã Java — khai báo class, H2 và topology
+### 9.3 Java Code — Class Declaration, H2, and Topology
 
-Lưu mọi block mã Java **từ 9.3 đến 9.6** liên tiếp trong **một file `PublishUnknownLab.java`**. Block đầu mở class, các block tiếp nối nằm bên trong class, block cuối đóng class.
+Save all Java code blocks **from 9.3 through 9.6** sequentially into **one file `PublishUnknownLab.java`**. The first block opens the class, subsequent blocks reside inside the class, and the last block closes the class.
 
 ```java
 package demo;
@@ -685,8 +685,8 @@ public final class PublishUnknownLab {
         cf.setPassword(env("RABBITMQ_PASS", "guest"));
         cf.setRequestedHeartbeat(30);
 
-        // Lab tập trung vào việc ứng dụng tự giải quyết UNKNOWN
-        // và tạo connection/channel mới sau lỗi.
+        // Lab focuses on the app resolving UNKNOWN itself
+        // and creating a new connection/channel after failure.
         cf.setAutomaticRecoveryEnabled(false);
         return cf;
     }
@@ -772,8 +772,8 @@ public final class PublishUnknownLab {
             System.out.println("ENQUEUED " + eventId);
 
         } catch (SQLException uniqueError) {
-            // Demo không tự ghi đè một event cùng ID.
-            // Đảm bảo retry dùng payload đã lưu, không tạo event mới.
+            // Demo does not overwrite an event with the same ID.
+            // Ensures retries use the persisted payload, not a new event.
             if ("23505".equals(uniqueError.getSQLState())) {
                 System.out.println(
                         "Event ID already in outbox: " + eventId);
@@ -849,9 +849,9 @@ public final class PublishUnknownLab {
     }
 ```
 
-### 9.4 Mã Java tiếp theo — gửi với confirms và mô phỏng disconnect
+### 9.4 Java Code Continued — Sending with Confirms and Simulating Disconnect
 
-Các phương thức dưới đây thuộc **cùng class `PublishUnknownLab`**:
+The methods below belong to **the same `PublishUnknownLab` class**:
 
 ```java
     private static void sendOne(boolean cutConnection,
@@ -901,9 +901,9 @@ Các phương thức dưới đây thuộc **cùng class `PublishUnknownLab`**:
             );
 
             if (cutConnection) {
-                // KHÔNG chờ confirm: tình huống status UNKNOWN.
-                // abort() tạo mất kết nối từ phía client.
-                // Broker CÓ THỂ đã nhận hoặc CHƯA nhận message.
+                // Do NOT wait for confirm: UNKNOWN status scenario.
+                // abort() creates a client-side disconnect.
+                // Broker MAY or MAY NOT have received the message.
                 connection.abort();
 
                 updateStatus(
@@ -915,8 +915,8 @@ Các phương thức dưới đây thuộc **cùng class `PublishUnknownLab`**:
             }
 
             try {
-                // waitForConfirms trả boolean: false nghĩa là đã có
-                // publisher NACK; timeout lại là kết quả UNKNOWN.
+                // waitForConfirms returns boolean: false means a
+                // publisher NACK occurred; timeout yields UNKNOWN.
                 boolean allAcked =
                         channel.waitForConfirms(confirmTimeoutMillis);
 
@@ -954,8 +954,8 @@ Các phương thức dưới đây thuộc **cùng class `PublishUnknownLab`**:
                 throw e;
 
             } catch (RuntimeException e) {
-                // Chẳng hạn channel/connection đã bị đóng.
-                // Không tự coi đó là NACK khi chưa thấy confirm.
+                // For instance, channel/connection was already closed.
+                // Do not treat as NACK without seeing a confirm.
                 updateStatus(
                         event.eventId(), "UNKNOWN",
                         "Confirm unavailable: "
@@ -964,17 +964,17 @@ Các phương thức dưới đây thuộc **cùng class `PublishUnknownLab`**:
                         "UNKNOWN: connection/channel error");
             }
         } catch (Exception e) {
-            // Nếu trạng thái chưa được ghi do exception xảy ra
-            // TRƯỚC lúc wait, row vẫn PENDING và được retry.
+            // If status was not written because exception occurred
+            // BEFORE wait, row stays PENDING and gets retried.
             System.err.println(
                     "Send attempt not conclusively confirmed: " + e);
             throw e;
         }
     }
 
-    // Thí nghiệm có chủ đích: gửi lại một event đã lưu.
-    // Chỉ gọi trên LAB; sản xuất không replay bản đã CONFIRMED
-    // trừ khi có kế hoạch đối soát chính thức.
+    // Intentional experiment: resend an already saved event.
+    // Call ONLY in LAB; production never replays CONFIRMED items
+    // unless under a formal reconciliation plan.
     private static void replay(String eventId) throws Exception {
         Outbound event = loadById(eventId);
         if (event == null) {
@@ -994,7 +994,7 @@ Các phương thức dưới đây thuộc **cùng class `PublishUnknownLab`**:
         }
     }
 
-    // Đối chứng: exchange có thật nhưng key không khớp binding.
+    // Control check: exchange exists, yet key matches no binding.
     private static void unroutable() throws Exception {
         try (Connection connection = factory().newConnection();
              Channel channel = connection.createChannel()) {
@@ -1030,13 +1030,13 @@ Các phương thức dưới đây thuộc **cùng class `PublishUnknownLab`**:
     }
 ```
 
-**Giới hạn mô phỏng:** `sendOne(true, ...)` gọi `connection.abort()` sau lệnh publish. Điều đó **không** cho bạn biết broker đã có message hay chưa; kết quả thực tế phụ thuộc network/buffer/scheduling. Khi chạy lại, có thể chỉ nhận một bản hoặc hai bản; mục tiêu là hiểu **UNKNOWN**, không phải ép ra đúng hai bản.
+**Simulation limitation:** `sendOne(true, ...)` calls `connection.abort()` after publishing. That **does not** tell you whether the broker got the message; the actual outcome depends on network/buffering/scheduling. Across runs, you might get one copy or two copies; the goal is understanding **UNKNOWN**, not forcing two copies every time.
 
-**Giới hạn return correlation trong lab:** `sendOne` chỉ gửi **một** message trên mỗi channel rồi chờ confirm, nên `AtomicBoolean` có ích để minh họa. Ứng dụng production có nhiều in-flight publishes cần ghép `basic.return` theo message ID/correlation ID và confirm theo sequence number; callback có thể chạy bất đồng bộ, vì vậy không dùng một cờ boolean global làm quyết định bền vững cho nhiều messages. Nếu thứ tự callback/DB update tạo race, hãy dùng cơ chế phối hợp sự kiện/confirm rõ ràng, không coi ví dụ lab là cơ chế publishing throughput cao.
+**Lab return-correlation limitation:** `sendOne` sends **one** message per channel and awaits confirm, so `AtomicBoolean` suffices for illustration. Production apps with multiple in-flight publishes must correlate `basic.return` by message ID/correlation ID and confirms by sequence number; callbacks run asynchronously, so never use a global boolean flag to decide outcomes for multiple messages. If callback/DB update ordering races, use explicit event/confirm coordination rather than treating lab code as a high-throughput publishing engine.
 
-### 9.5 Mã Java tiếp theo — consumer idempotent
+### 9.5 Java Code Continued — Idempotent Consumer
 
-Với `basic.get(queue, false)`, consumer đọc một delivery, ghi dấu `eventId` và tác dụng phụ nghiệp vụ trong **cùng H2 transaction**, sau đó ACK. Trạng thái dedupe nằm ở `lab-confirm-consumer`, tồn tại sau khi process kết thúc.
+With `basic.get(queue, false)`, the consumer reads one delivery, records `eventId` and business side effects in **the same H2 transaction**, then ACKs. Dedupe state lives in `lab-confirm-consumer`, persisting across process exits.
 
 ```java
     private static String committedOrder(String eventId)
@@ -1052,7 +1052,7 @@ Với `basic.get(queue, false)`, consumer đọc một delivery, ghi dấu `even
         }
     }
 
-    // true: tạo nghiệp vụ mới, false: duplicate cùng eventId/orderId.
+    // true: new business job created, false: duplicate eventId/orderId.
     private static boolean commitOnce(
             String eventId, String orderId) throws SQLException {
 
@@ -1137,27 +1137,27 @@ Với `basic.get(queue, false)`, consumer đọc một delivery, ghi dấu `even
                         + ", redelivered="
                         + response.getEnvelope().isRedeliver());
 
-                // Manual ACK SAU khi đã commit nghiệp vụ/dedupe.
+                // Manual ACK AFTER committing business/dedupe work.
                 channel.basicAck(tag, false);
 
             } catch (IOException | IllegalArgumentException invalid) {
-                // Demo nhận diện dữ liệu lỗi, không tạo hot loop.
+                // Demo detects bad data without creating a hot loop.
                 System.err.println("Invalid payload: "
                         + invalid.getMessage());
                 channel.basicReject(tag, false);
-                // Lab queue không có DLX; reject không requeue
-                // đồng nghĩa có thể loại message này. Không dùng
-                // cách này cho dữ liệu production chưa được quarantine.
+                // Lab queue has no DLX; reject without requeue
+                // drops this message. Never use this for
+                // unquarantined production data.
             }
-            // SQLException không bị catch ở đây:
-            // channel đóng và broker requeue delivery chưa ACK.
+            // SQLException is not caught here:
+            // channel closes and broker requeues unACKed delivery.
         }
     }
 ```
 
-**Ghi nhớ:** `redelivered=false` không chứng minh đây là lần đầu nghiệp vụ được xử lý. Một publisher có thể **publish hai message độc lập** có cùng `eventId` sau UNKNOWN, và cả hai lần giao đều có thể không mang cờ redelivered. Inbox unique constraint mới là cơ chế chống tác dụng phụ trùng.
+**Remember:** `redelivered=false` does not prove this is the first time the business event was processed. A publisher can **publish two independent messages** carrying the same `eventId` after `UNKNOWN`, and both deliveries can arrive with `redelivered=false`. An inbox unique constraint is what prevents duplicate side effects.
 
-### 9.6 Mã Java cuối — inspect và command-line
+### 9.6 Final Java Code — Inspect and Command-Line
 
 ```java
     private static void inspect() throws Exception {
@@ -1248,11 +1248,11 @@ Với `basic.get(queue, false)`, consumer đọc một delivery, ghi dấu `even
 } // End of PublishUnknownLab.
 ```
 
-**Giới hạn lab:** `loadPending` chọn một row theo `eventId`, không dùng atomic claim/lease; chỉ chạy **một publisher instance** khi thực hành. `updateStatus` đếm attempts khi ghi trạng thái, không phản ánh chuẩn xác toàn bộ số lần thử nếu process chết trước khi UPDATE; monitoring production phải tách attempt creation và finalization, có timestamps/lease. Không xem mã lab là publisher concurrency-ready.
+**Lab limitation:** `loadPending` picks one row by `eventId` without atomic claim/lease; run only **one publisher instance** during practice. `updateStatus` increments attempts when writing status, which misses attempts if the process dies before `UPDATE`; production monitoring must separate attempt creation from finalization with timestamps/leases. Never treat this lab code as concurrency-ready for multiple publishers.
 
-### 9.7 Vì sao consumer demo không mất nghiệp vụ khi publish lặp?
+### 9.7 Why Does the Demo Consumer Not Corrupt Business State on Duplicate Publishes?
 
-Giả sử producer đã gửi `evt-replay-001` và được confirm; sau đó operator chạy `replay evt-replay-001` để tạo bản sao cố ý:
+Suppose the producer sent `evt-replay-001` and received confirm; afterward the operator runs `replay evt-replay-001` to intentionally create a duplicate:
 
 ```text
 RabbitMQ queue:
@@ -1261,24 +1261,24 @@ RabbitMQ queue:
 
 Consumer:
   A → INSERT processed_events + business_jobs, COMMIT, ACK
-  B → unique key conflict, xác minh orderId, không tạo job thứ hai, ACK
+  B → unique key conflict, verifies orderId, skips second job, ACK
 ```
 
-Tổng số message nhận là 2, nhưng số job tăng **1**. Cách làm này mô phỏng hệ quả có thể xuất hiện khi producer retry sau UNKNOWN; `replay` chỉ phục vụ test, không phải hướng dẫn resend mọi message đã CONFIRMED trong production.
+Total messages received is 2, while `business_jobs` increments by **1**. This models the consequence of a producer retrying after `UNKNOWN`; `replay` is strictly for testing, not an instruction to resend `CONFIRMED` messages in production.
 
-## 10. Chạy lab và đối chiếu các kết quả publish
+## 10. Running the Lab and Comparing Publish Outcomes
 
-### 10.1 Chuẩn bị môi trường
+### 10.1 Environment Preparation
 
-Điều kiện:
+Prerequisites:
 
-- RabbitMQ AMQP listener tại `127.0.0.1:5672` hoặc host test được cấp quyền.
-- Java 17+, Maven 3.9+ và RabbitMQ Management Plugin nếu muốn xem dashboard.
-- Vhost test (mặc định `/`), tài khoản được cấp `configure` exchange/queue, `write` publish và `read` consumer.
-- Không dùng queue có dữ liệu production hoặc tài nguyên do team khác sở hữu.
-- Chỉ có một publisher/consumer lab dùng queue tại thời điểm quan sát.
+- RabbitMQ AMQP listener at `127.0.0.1:5672` or an authorized test host.
+- Java 17+, Maven 3.9+, and RabbitMQ Management Plugin if viewing the dashboard.
+- Test vhost (default `/`), account with `configure` for exchanges/queues, `write` to publish, and `read` to consume.
+- Never use queues with production data or resources owned by another team.
+- Run only one lab publisher/consumer against the queue while observing.
 
-Biến môi trường, ví dụ trên Bash:
+Environment variables, e.g., on Bash:
 
 ```bash
 export RABBITMQ_HOST=127.0.0.1
@@ -1300,11 +1300,11 @@ $env:RABBITMQ_USER = "lab-admin"
 $env:RABBITMQ_PASS = Read-Host "RabbitMQ password"
 ```
 
-Tài khoản RabbitMQ `guest` mặc định thường chỉ được phép kết nối qua loopback. Trên môi trường thật hãy dùng secret manager và TLS, không commit password vào source code hoặc lịch sử shell.
+The default RabbitMQ `guest` user is typically restricted to loopback connections. In real environments, use a secret manager and TLS; never commit passwords to source code or shell history.
 
-### 10.2 Kịch bản A — publish được confirm bình thường
+### 10.2 Scenario A — Normally Confirmed Publish
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ```bash
 mvn -q compile exec:java \
@@ -1324,7 +1324,7 @@ mvn -q compile exec:java \
   -Dexec.args=inspect
 ```
 
-Dự kiến:
+Expected:
 
 ```text
 ENQUEUED evt-confirm-001
@@ -1337,9 +1337,9 @@ RabbitMQ Ready=1 Consumers=0
 Committed business jobs=0
 ```
 
-Kết quả `Ready=1` chỉ đúng nếu queue test ban đầu trống, chỉ publish một message và chưa có consumer. Nếu chạy nhiều lần, so sánh message ID và số tăng thêm, **không purge queue đang phục vụ ứng dụng khác để ép số liệu**.
+`Ready=1` holds only if the test queue started empty, one message was published, and no consumer ran. Across multiple runs, compare message IDs and deltas—**never purge a queue serving another app to force clean counts**.
 
-Sau đó tiêu thụ:
+Now consume:
 
 ```bash
 mvn -q compile exec:java \
@@ -1347,13 +1347,13 @@ mvn -q compile exec:java \
   -Dexec.args=consume
 ```
 
-Consumer commit một `business_job` với event ID, rồi ACK. Queue về Ready=0 nếu không còn message khác.
+The consumer commits one `business_job` for the event ID, then ACKs. The queue returns to `Ready=0` if no other messages remain.
 
-**Điều cần nhận ra:** producer nhận publisher confirm **trước hoặc độc lập** với việc consumer xử lý. `CONFIRMED` của outbox **không** nghĩa `business_jobs` đã tăng.
+**Key observation:** the producer receives publisher confirm **before or independently of** consumer processing. `CONFIRMED` in the outbox does **not** mean `business_jobs` incremented.
 
-### 10.3 Kịch bản B — exchange tồn tại nhưng không có binding
+### 10.3 Scenario B — Exchange Exists, No Binding
 
-Chạy:
+Run:
 
 ```bash
 mvn -q compile exec:java \
@@ -1361,7 +1361,7 @@ mvn -q compile exec:java \
   -Dexec.args=unroutable
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 BASIC.RETURN code=312, text=NO_ROUTE
@@ -1370,11 +1370,11 @@ basic.return observed? true
 Channel open? true
 ```
 
-Lỗi không route khác với timeout. Publisher có thể nhận ACK dù message đã bị return; một logic chỉ xét confirms có nguy cơ đánh dấu thành công **sai**. Trong lab, `unroutable` dùng key `does.not.match` không khớp binding `order.created`; không có alternate exchange.
+Unroutable errors differ from timeouts. A publisher can receive an ACK even when the message was returned; code inspecting only confirms risks **falsely** marking success. In the lab, `unroutable` uses key `does.not.match`, matching no `order.created` binding, with no alternate exchange.
 
-### 10.4 Kịch bản C — kết quả UNKNOWN khi không đợi confirm
+### 10.4 Scenario C — `UNKNOWN` Outcome When Not Awaiting Confirm
 
-Đầu tiên thêm một event chưa gửi:
+First enqueue an unsent event:
 
 ```bash
 mvn -q compile exec:java \
@@ -1386,7 +1386,7 @@ mvn -q compile exec:java \
   -Dexec.args=send-cut
 ```
 
-Chương trình `basicPublish` rồi `connection.abort()`, không đợi confirm. DB outbox ghi `UNKNOWN`:
+The program calls `basicPublish` then `connection.abort()`, without waiting for confirm. The H2 outbox records `UNKNOWN`:
 
 ```text
 Attempting eventId=evt-unknown-001
@@ -1394,14 +1394,14 @@ Channel publish sequence=1
 Connection aborted before waiting; UNKNOWN
 ```
 
-Bây giờ kiểm tra `inspect` và Management UI. **Có hai kết quả đều hợp lệ**:
+Now check `inspect` and the Management UI. **Both outcomes are valid**:
 
-- Message đã được RabbitMQ xử lý kịp → Ready có thể tăng thêm 1.
-- Connection bị cắt trước khi broker nhận đầy đủ → Ready không tăng.
+- The message was processed by RabbitMQ in time → `Ready` may increment by 1.
+- The connection closed before the broker received it fully → `Ready` does not increment.
 
-**Không suy luận từ riêng `basicPublish` hoặc `abort()` rằng trường hợp nào đã xảy ra.** Trong production, có thể ACK confirm đã được broker gửi nhưng mất trước khi client thấy; khi đó publisher cũng không có bằng chứng cuối.
+**Do not infer from `basicPublish` or `abort()` alone which case occurred.** In production, the broker may even have sent a confirm ACK that was lost before the client saw it; even then, the publisher lacks definitive proof.
 
-Chạy lại `send` để retry row UNKNOWN:
+Run `send` again to retry the `UNKNOWN` row:
 
 ```bash
 mvn -q compile exec:java \
@@ -1413,13 +1413,13 @@ mvn -q compile exec:java \
   -Dexec.args=inspect
 ```
 
-Nếu topology ổn định, sau retry sẽ nhận confirm. **Số message hiện có thể là 1 hoặc 2** cho cùng `eventId`. Outbox đổi sang CONFIRMED; điều đó chỉ chứng minh lần thử mới được confirm, không phủ nhận broker có thể đã nhận lần trước.
+When topology is healthy, the retry receives a confirm. **The queue may now hold 1 or 2 messages** with the same `eventId`. The outbox transitions to `CONFIRMED`; that confirms only the retry attempt, without disproving that the broker received the prior one.
 
-Dùng `consume` đủ số lần để xử lý mọi message còn Ready. Nhờ unique constraint `processed_events(event_id)`, `business_jobs` chỉ tăng **một** đối với `evt-unknown-001` dù queue chứa hai bản.
+Run `consume` enough times to drain all Ready messages. Thanks to the `processed_events(event_id)` unique constraint, `business_jobs` increments by **only one** for `evt-unknown-001` even if two copies sat in the queue.
 
-### 10.5 Kịch bản D — duplicate có chủ đích và dễ tái hiện
+### 10.5 Scenario D — Intentional, Reproducible Duplicate
 
-Vì `send-cut` có kết quả không xác định, bạn không thể bắt buộc phải thấy hai message từ trường hợp đó. Để kiểm chứng **idempotency một cách xác định**, dùng mode `replay` trên một event đã được confirm:
+Because `send-cut` is non-deterministic, you cannot force it to yield two messages every time. To verify **idempotency deterministically**, use `replay` on an already confirmed event:
 
 ```bash
 mvn -q compile exec:java \
@@ -1443,20 +1443,20 @@ mvn -q compile exec:java \
   -Dexec.args=consume
 ```
 
-Với queue rỗng trước bài test, một publisher và không có consumer khác:
+With an initially empty queue, one publisher, and no other consumers:
 
 ```text
-Sau send + replay: Ready=2, hai payload cùng eventId.
-Consume lần 1: new business job=true
-Consume lần 2: new business job=false
-Số business_jobs tăng đúng 1.
+After send + replay: Ready=2, two payloads with same eventId.
+Consume #1: new business job=true
+Consume #2: new business job=false
+business_jobs count increases by exactly 1.
 ```
 
-Mode `replay` phục vụ **giáo dục và test**, không phải khuyến nghị operator phát lại mọi event đã CONFIRMED.
+`replay` is for **education and testing**, never a recommendation for operators to replay `CONFIRMED` events arbitrarily.
 
-### 10.6 Kịch bản E — timeout 1 ms không bảo đảm sẽ timeout
+### 10.6 Scenario E — 1 ms Timeout Does Not Guarantee Timing Out
 
-Thử:
+Try:
 
 ```bash
 mvn -q compile exec:java \
@@ -1468,16 +1468,16 @@ mvn -q compile exec:java \
   -Dexec.args=send-short
 ```
 
-Mode này dùng `waitForConfirmsOrDie(1)`. **Có thể** timeout, nhưng trên broker local nhanh vẫn có thể xác nhận trong 1 ms. Cả hai đều hợp lệ:
+This mode uses `waitForConfirmsOrDie(1)`. It **may** time out, yet on a fast local broker it can still confirm within 1 ms. Both results are valid:
 
-- Nhận confirm kịp → `CONFIRMED`.
-- Không nhận confirm trong ngưỡng 1 ms → `UNKNOWN`, **không** phải `NACKED` hoặc “message chắc chắn mất”.
+- Confirm arrives in time → `CONFIRMED`.
+- No confirm within 1 ms → `UNKNOWN`, **not** `NACKED` or "message definitely lost."
 
-Sau UNKNOWN, tăng timeout hợp lý rồi chạy `send` để retry; event ID và payload được tái sử dụng từ H2.
+After `UNKNOWN`, raise the timeout appropriately and run `send` to retry; the `eventId` and payload are reused from H2.
 
-**Không dùng timeout 1 ms trong production.** Timeout thực cần dựa vào queue type, publisher load, độ trễ mạng, tốc độ lưu đĩa/replication và SLO; vượt timeout nên có chính sách retry thay vì làm nghẽn vô thời hạn.
+**Never use a 1 ms timeout in production.** Real timeouts must reflect queue type, publisher load, network latency, disk/replication speed, and SLAs; exceeding a timeout should feed a retry policy rather than blocking indefinitely.
 
-### 10.7 Lệnh PowerShell tương đương
+### 10.7 Equivalent PowerShell Commands
 
 ```powershell
 mvn -q compile exec:java "-Dexec.mainClass=demo.PublishUnknownLab" "-Dexec.args=setup"
@@ -1495,30 +1495,30 @@ mvn -q compile exec:java "-Dexec.mainClass=demo.PublishUnknownLab" "-Dexec.args=
 mvn -q compile exec:java "-Dexec.mainClass=demo.PublishUnknownLab" "-Dexec.args=consume"
 ```
 
-Lưu ý H2 lưu trên đĩa giữa các lần chạy. Nếu bạn đã xử lý `eventId` trước đó, consumer sẽ coi nó là duplicate. Để lab dễ kiểm chứng, dùng event ID **mới, duy nhất cho mỗi kịch bản**, không xóa dữ liệu đang cần cho việc đối soát.
+Note that H2 persists on disk across runs. If an `eventId` was already processed previously, the consumer treats it as a duplicate. For clean lab verification, use a **fresh, unique event ID per scenario** without wiping data needed for reconciliation.
 
-### 10.8 Bảng nghiệm thu thực hành
+### 10.8 Lab Acceptance Summary Table
 
-| Kịch bản | Publisher biết điều gì? | Queue có message? | Hành động đúng |
+| Scenario | What Does the Publisher Know? | Is Message in Queue? | Correct Action |
 |---|---|---|---|
-| `send` và confirm ACK | Broker confirm cho lần publish. | Có nếu routing đúng, chưa bị consumer/policy tác động. | Mark outbox CONFIRMED. |
-| `unroutable` | Có return `NO_ROUTE`; confirm ACK vẫn có thể có. | Không theo key không khớp. | Sửa binding/key, không coi ACK là routed. |
-| `send-cut` | **UNKNOWN**, không đợi ACK. | Có thể 0 hoặc 1 bản từ lần đầu. | Retry cùng event ID, consumer dedupe. |
-| `send-short` timeout | Confirm chưa tới trong deadline. | Có thể đã tới queue. | Giữ UNKNOWN, backoff/retry. |
-| `replay` sau confirm | Hai publish có cùng event ID. | Có thể hai bản. | Consumer commit side effect một lần. |
-| `consume` lần thứ hai với ID trùng | Consumer thấy inbox đã xử lý. | Delivery mới cần được ACK. | Không tạo job thứ hai, ACK sau xác minh. |
+| `send` and confirm ACK | Broker confirmed publish. | Yes if routing valid and unaffected by consumer/policy. | Mark outbox `CONFIRMED`. |
+| `unroutable` | Got `NO_ROUTE` return; confirm ACK may still arrive. | Not under mismatched key. | Fix binding/key; never mark ACK as routed. |
+| `send-cut` | **UNKNOWN**, did not wait for ACK. | Possibly 0 or 1 copy from first send. | Retry same event ID, consumer dedupes. |
+| `send-short` timeout | Confirm did not arrive by deadline. | May already have reached queue. | Keep `UNKNOWN`, backoff/retry. |
+| `replay` after confirm | Two publishes share same event ID. | Likely two copies. | Consumer commits side effect once. |
+| Second `consume` with duplicate ID | Consumer finds ID in processed inbox. | New delivery must still be ACKed. | Skip second job; ACK after verifying. |
 
-## 11. Spring AMQP: correlated confirms, returns và timeout
+## 11. Spring AMQP: Correlated Confirms, Returns, and Timeouts
 
-Spring AMQP cung cấp `RabbitTemplate`, `CachingConnectionFactory` và `CorrelationData` để ghép kết quả publish về logical event.
+Spring AMQP provides `RabbitTemplate`, `CachingConnectionFactory`, and `CorrelationData` to map publish outcomes back to logical events.
 
-### 11.1 Cấu hình confirm type và returns
+### 11.1 Configuring Confirm Type and Returns
 
 ```java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
-// Trong @Configuration, tạo bean hợp lệ và quản lý lifecycle đúng cách.
+// Inside @Configuration, declare proper beans and manage lifecycle cleanly.
 CachingConnectionFactory cf =
         new CachingConnectionFactory("127.0.0.1");
 cf.setUsername("lab-admin");
@@ -1547,11 +1547,11 @@ template.setConfirmCallback((correlationData, ack, cause) -> {
 });
 ```
 
-Trong production, credentials đến từ secret manager, TLS được cấu hình khi cần, connection factory và RabbitTemplate là beans do Spring quản lý. Không tạo một `CachingConnectionFactory` mới cho mỗi publish.
+In production, credentials come from a secret manager, TLS is configured where needed, and connection factories and `RabbitTemplate` are Spring-managed beans. Never instantiate a new `CachingConnectionFactory` per publish.
 
-### 11.2 Gửi message với `CorrelationData`
+### 11.2 Sending Messages with `CorrelationData`
 
-Ví dụ một service có sẵn `RabbitTemplate`:
+Example service with an injected `RabbitTemplate`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1585,7 +1585,7 @@ public final class SpringConfirmedPublisher {
 
         CorrelationData correlation = new CorrelationData(eventId);
 
-        // send() trả về không đồng nghĩa broker đã confirm.
+        // send() returning does not mean the broker confirmed.
         template.send(
                 "lab.confirm.009.events",
                 "order.created",
@@ -1597,24 +1597,24 @@ public final class SpringConfirmedPublisher {
                     correlation.getFuture().get(5, TimeUnit.SECONDS);
 
             if (!confirm.isAck()) {
-                // Broker NACK: không mark outbox CONFIRMED.
+                // Broker NACK: do not mark outbox CONFIRMED.
                 throw new IllegalStateException(
                         "Publisher NACK: " + confirm.getReason());
             }
 
-            // Với correlated confirms/returns và mandatory,
-            // kiểm tra returned message tương ứng.
+            // With correlated confirms/returns and mandatory,
+            // inspect the corresponding returned message.
             if (correlation.getReturned() != null) {
                 throw new IllegalStateException(
                         "Unroutable publish: "
                         + correlation.getReturned().getReplyText());
             }
 
-            // Đây là điểm có thể mark outbox CONFIRMED.
+            // Here is where outbox can be marked CONFIRMED.
             System.out.println("CONFIRMED eventId=" + eventId);
 
         } catch (TimeoutException unknown) {
-            // Chưa nhận confirm đúng hạn ≠ message đã mất.
+            // Confirm not received in time ≠ message lost.
             System.err.println(
                     "UNKNOWN eventId=" + eventId
                     + ": confirm timeout");
@@ -1624,102 +1624,102 @@ public final class SpringConfirmedPublisher {
 }
 ```
 
-**Quan trọng:** đoạn trên minh họa API của Spring AMQP có correlated publisher confirms. Khi thực hiện thật, hãy dùng đúng phiên bản Spring AMQP và kiểm tra lifecycle/callback contracts (`CorrelationData.getFuture()`, `getReturned()`). Kết quả từ future không tự commit một DB outbox; application vẫn phải cập nhật state và retry. Ngoại lệ từ `template.send`, đóng connection hoặc Future hoàn tất bất thường **cũng không được tự quy thành “message chắc chắn đã mất”**.
+**Important:** this snippet illustrates Spring AMQP's correlated publisher confirms API. In real code, match your exact Spring AMQP version and verify lifecycle/callback contracts (`CorrelationData.getFuture()`, `getReturned()`). A resolved future does not automatically commit a DB outbox; the application must still update state and retry. Exceptions from `template.send`, connection closures, or abnormal future completions **must likewise never be interpreted as "message definitely lost."**
 
-### 11.3 Vì sao Spring không tự bảo đảm exactly-once?
+### 11.3 Why Does Spring Not Automatically Guarantee Exactly-Once?
 
-`RabbitTemplate`, correlated confirms và `@Transactional` có thể giúp code rõ ràng hơn, nhưng:
+`RabbitTemplate`, correlated confirms, and `@Transactional` make code cleaner, yet:
 
-- DB transaction của publisher không tự atomic với RabbitMQ publish.
-- Confirm ACK có thể đến nhưng process chết trước khi mark DB outbox.
-- Future timeout có thể xảy ra sau khi broker đã nhận message.
-- Spring recovery/caching không sửa lỗi contract như exchange không tồn tại hoặc wrong vhost.
-- Consumer `@RabbitListener` vẫn có thể nhận duplicate publish hoặc redelivery.
+- A publisher's DB transaction is not atomic with a RabbitMQ publish.
+- A confirm ACK may arrive right before the process crashes prior to marking the DB outbox.
+- A future timeout can occur after the broker already accepted the message.
+- Spring recovery/caching cannot fix contract errors like missing exchanges or wrong vhosts.
+- Consumer `@RabbitListener` can still receive duplicate publishes or redeliveries.
 
-Mẫu dùng trong production thường là **transactional outbox + producer confirms/returns + consumer inbox/idempotency**. Các công cụ này kết hợp để tăng độ tin cậy, không tạo một giao dịch phân tán ngầm.
+Production architectures typically combine **transactional outbox + producer confirms/returns + consumer inbox/idempotency**. These tools work together to raise reliability rather than forming an implicit distributed transaction.
 
-### 11.4 `RabbitTemplate` gửi nhiều message đồng thời
+### 11.4 `RabbitTemplate` Sending Many Messages Concurrently
 
-Nếu nhiều event cùng được gửi, mỗi event cần **CorrelationData ID riêng**; không dùng một biến boolean cho toàn bộ returns và callbacks. Giữ metadata `eventId` → `CorrelationData` → outbox row và định nghĩa rõ cách chờ future/callback, thu hồi outstanding khi connection mất, giới hạn concurrency và đánh dấu kết quả từ callback.
+When sending multiple events concurrently, each event needs its **own `CorrelationData` ID**; never share one boolean for all returns and callbacks. Maintain the `eventId` → `CorrelationData` → outbox row link and explicitly handle awaiting futures/callbacks, reclaiming outstanding entries on connection loss, capping concurrency, and recording callback outcomes.
 
-Khi sử dụng `ConfirmCallback` hoặc `ReturnsCallback`, tránh làm truy vấn SQL nặng ở thread callback mà không có thiết kế; một cơ chế handoff kết quả an toàn và cập nhật bền vững giúp callback không bị tắc. Nhưng nếu process chết trước khi kết quả callback được commit, outbox row vẫn phải có thể được retry, không bị mất vì chỉ lưu thành công trong RAM.
+When using `ConfirmCallback` or `ReturnsCallback`, avoid running heavy SQL queries directly on the callback thread without care; a safe outcome handoff and durable persistence prevent callback stalls. Still, if the process crashes before callback outcomes commit, outbox rows must remain retryable rather than trusting RAM-only success.
 
-## 12. Quorum queues, persistence và độ trễ publisher confirm
+## 12. Quorum Queues, Persistence, and Publisher Confirm Latency
 
-Cách RabbitMQ phát confirm có thể phụ thuộc vào loại queue đích và trạng thái xử lý:
+How RabbitMQ emits confirms depends on target queue type and processing state:
 
-| Thành phần | Ảnh hưởng tới quyết định publish |
+| Component | Impact on Publish Decisions |
 |---|---|
-| **Durable exchange/queue** | Giúp topology tồn tại theo cấu hình, không đủ để bảo đảm mọi message đều bền vững. |
-| **Persistent message** (`deliveryMode=2`) | Yêu cầu lưu bền vững theo semantics queue, nhưng nên kết hợp publisher confirms để biết broker đã xử lý. |
-| **Classic queue** | Confirm liên quan đến tiến trình broker xử lý message theo semantics queue/persistence và trạng thái thực tế. |
-| **Quorum queue** | Replication/consensus ảnh hưởng độ trễ và khả năng confirm; cần quan sát Raft leader, quorum availability, disk/network. |
-| **Flow control/resource alarms** | Có thể làm publisher bị block/chậm, tăng độ trễ confirm; timeout client không đồng nghĩa broker đã bỏ message. |
-| **Broker/network partition** | Có thể khiến một số channel mất kết nối và outstanding confirms không về kịp. |
-| **Consumer backlog** | Queue Ready cao không trực tiếp chứng minh producer chưa được confirm; publish/consume là các giai đoạn khác nhau. |
+| **Durable exchange/queue** | Preserves topology per configuration; insufficient alone to guarantee every message is durable. |
+| **Persistent message** (`deliveryMode=2`) | Requests durable storage per queue semantics, but pair with publisher confirms to verify broker processing. |
+| **Classic queue** | Confirms reflect broker processing under queue/persistence semantics and current state. |
+| **Quorum queue** | Replication/consensus impacts confirm latency and availability; monitor Raft leader, quorum availability, disk/network. |
+| **Flow control/resource alarms** | Can block/slow publishers and spike confirm latency; client timeout does not mean the broker dropped the message. |
+| **Broker/network partition** | Can disconnect channels so outstanding confirms fail to return in time. |
+| **Consumer backlog** | High queue `Ready` does not prove producers went unconfirmed; publish and consume are separate stages. |
 
-### 12.1 Đặt confirm timeout thế nào?
+### 12.1 How to Set Confirm Timeouts
 
-Không có một timeout đúng cho mọi cluster. Cần đo:
+No single timeout fits every cluster. Measure:
 
-- Phân phối latency publish-to-confirm (`p50`/`p95`/`p99` và tail).
-- Kích thước message, số queue nhận mỗi publish, queue type và replication.
-- Thời điểm node recovery/quorum leader failover.
-- Disk I/O, network RTT, resource alarms và connection blocked notifications.
-- SLA và retry budget của nghiệp vụ.
-- Rủi ro amplification khi hàng loạt worker cùng retry sau timeout.
+- Publish-to-confirm latency distribution (`p50`/`p95`/`p99` and tail).
+- Message size, destination queue count per publish, queue type, and replication.
+- Node recovery / quorum leader failover durations.
+- Disk I/O, network RTT, resource alarms, and blocked-connection notifications.
+- Business SLAs and retry budgets.
+- Amplification risk if many workers retry simultaneously after timeouts.
 
-Timeout quá ngắn có thể tạo nhiều **false UNKNOWN** và duplicate. Timeout quá dài có thể giữ quá nhiều outstanding messages, tăng tail latency và làm chậm phát hiện sự cố. Lựa chọn thường đi cùng **backoff, jitter, concurrency limits và circuit breaker**.
+Too short a timeout creates **false UNKNOWNs** and duplicates. Too long a timeout holds too many outstanding messages, worsens tail latency, and delays incident detection. Pair choices with **backoff, jitter, concurrency limits, and circuit breakers**.
 
-### 12.2 `confirmSelect` có thể thay thế consumer ACK không?
+### 12.2 Can `confirmSelect` Replace Consumer ACK?
 
-**Không.** Publisher confirm ACK nói về broker chấp nhận publish; consumer ACK nói về consumer xử lý delivery. Quorum queue cũng không làm hai cơ chế này thành một. Nếu consumer mất kết nối trước ACK, message có thể được redeliver dù producer đã confirm; consumer vẫn cần dedupe.
+**No.** Publisher confirm ACK reports broker acceptance of a publish; consumer ACK reports consumer processing of a delivery. Quorum queues do not merge these two mechanisms either. If a consumer disconnects before ACKing, the message can be redelivered despite prior producer confirmation; consumers still need deduplication.
 
-### 12.3 Confirm ACK và queue routing
+### 12.3 Confirm ACK and Queue Routing
 
-Khi message được publish vào một **topic exchange**, một routing key có thể khớp nhiều queue; một publish có thể cần được xử lý ở nhiều queue và có confirm theo semantics broker. Mỗi queue sẽ có vòng đời Ready/Unacked/ACK riêng; publisher confirm không chứng minh **từng consumer** đã hoàn tất công việc.
+When publishing to a **topic exchange**, one routing key may match multiple queues; one publish may require handling across multiple queues and receives confirms per broker semantics. Each queue maintains an independent Ready/Unacked/ACK lifecycle; publisher confirm does not prove **each consumer** completed its work.
 
-## 13. Khi connection tự động phục hồi, có nên tự retry publish không?
+## 13. When Connection Automatically Recovers, Does It Auto-Retry Publishes?
 
-RabbitMQ Java Client hỗ trợ **automatic connection recovery**. Tuy nhiên:
+RabbitMQ Java Client supports **automatic connection recovery**. However:
 
-1. Auto recovery giúp tái lập connection/channels theo cơ chế hỗ trợ; nó **không tự hoàn tất logic application** cho các publish chưa được xác nhận.
-2. Khi connection mất, có thể có outstanding messages mà confirm không đến.
-3. Channel mới có sequence namespace mới; không ghép nhầm publish sequence cũ và mới.
-4. Một publish xảy ra đúng lúc recovery có thể ném exception hoặc không có confirm; cần chính sách UNKNOWN.
-5. Topology recovery có phạm vi riêng; không thay thế việc sửa lỗi exchange name, binding, vhost hoặc permission.
-6. **Không tạo publish lại từ dữ liệu RAM đã mất** nếu process crash. Đó là lý do cần outbox/event store.
+1. Auto recovery re-establishes connections/channels as supported; it **does not automatically complete application logic** for unconfirmed publishes.
+2. When a connection drops, outstanding messages may lose their confirms.
+3. New channels get new sequence namespaces; never mix old and new publish sequences.
+4. A publish attempted during recovery can throw or miss confirms; an `UNKNOWN` policy is required.
+5. Topology recovery has limited scope; it does not fix wrong exchange names, bindings, vhosts, or permissions.
+6. **You cannot replay from lost RAM** after a process crash. That is why an outbox/event store is needed.
 
-Trong lab đã tắt auto recovery để học dễ hơn. Với ứng dụng thật, bạn có thể bật auto recovery nhưng **vẫn cần outbox, event ID ổn định, confirm tracking và consumer idempotency**. Không coi “connection đã reconnect” đồng nghĩa “message trước đó chắc chắn chưa được broker nhận”.
+The lab disables auto recovery for easier observation. In real apps, you can enable auto recovery while **still needing an outbox, stable event IDs, confirm tracking, and consumer idempotency**. Never equate "connection reconnected" with "previous messages definitely did not reach the broker."
 
-### 13.1 Graceful shutdown của publisher
+### 13.1 Graceful Publisher Shutdown
 
-Khi deploy/restart:
+During deploy/restart:
 
-- Ngừng nhận sự kiện mới vào bộ nhớ tạm.
-- Flush các event đang được ghi vào outbox.
-- Đợi outstanding confirms trong deadline hợp lý.
-- Mark những event đã confirmed theo bằng chứng đã nhận.
-- Những event chưa có confirm cuối phải giữ **PENDING/UNKNOWN** để worker sau restart xử lý.
-- Đóng channel/connection theo cơ chế client.
-- Không xóa pending events chỉ để tiến trình tắt nhanh.
+- Stop accepting new events into transient memory.
+- Flush events being written to the outbox.
+- Wait for outstanding confirms within a reasonable deadline.
+- Mark confirmed events per received evidence.
+- Leave unconfirmed events as **PENDING/UNKNOWN** so workers after restart pick them up.
+- Close channels/connections via client mechanisms.
+- Never discard pending events just to shut down faster.
 
-**Đừng dùng `connection.abort()` như một đường shutdown bình thường**; mode `send-cut` chỉ dành cho fault injection trong lab.
+**Never use `connection.abort()` as a normal shutdown path**; `send-cut` exists strictly for lab fault injection.
 
-## 14. Quan sát và cảnh báo kết quả UNKNOWN
+## 14. Observing and Alerting on `UNKNOWN` Outcomes
 
 ### 14.1 Management UI, CLI, HTTP API
 
-Management UI (thường `http://127.0.0.1:15672`) cho biết exchange/queue/binding và queue metrics:
+Management UI (typically `http://127.0.0.1:15672`) shows exchanges/queues/bindings and queue metrics:
 
-- `messages_ready`: message chờ consumer.
-- `messages_unacknowledged`: message đã giao nhưng chưa consumer ACK.
-- `messages`: tổng tồn đọng ở queue.
-- Publish/confirm/return/ack rates (tùy màn hình/version).
-- Connection/channel count, blocked connections, resource alarms.
-- Quorum queue leader và trạng thái node theo công cụ thích hợp.
+- `messages_ready`: messages waiting for consumers.
+- `messages_unacknowledged`: delivered messages awaiting consumer ACK.
+- `messages`: total queue backlog.
+- Publish/confirm/return/ack rates (varies by screen/version).
+- Connection/channel counts, blocked connections, resource alarms.
+- Quorum queue leader and node status via appropriate tools.
 
-CLI trên RabbitMQ node:
+CLI on a RabbitMQ node:
 
 ```bash
 rabbitmqctl list_exchanges -p / name type durable
@@ -1731,118 +1731,118 @@ rabbitmqctl list_connections \
   name state channels send_pend
 ```
 
-Nếu chạy container `rabbitmq-lab`:
+If running container `rabbitmq-lab`:
 
 ```bash
 docker exec rabbitmq-lab rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged messages consumers
 ```
 
-HTTP API, vhost `/` URL-encoded `%2F`:
+HTTP API, vhost `/` URL-encoded as `%2F`:
 
 ```bash
 curl --user lab-admin \
   "http://127.0.0.1:15672/api/queues/%2F/lab.confirm.009.orders.q"
 ```
 
-**Lưu ý:** API/UI/CLI cho biết trạng thái broker, không cho bạn một cơ chế truy ngược chính xác mọi publish sequence của một channel **đã biến mất**. Queue Ready=0 không chứng minh message chưa vào broker (consumer có thể đã ACK). Queue Ready>0 không chứng minh publisher có nhận được confirm (confirm có thể bị mất).
+**Note:** API/UI/CLI show broker state; they give no way to retroactively query every publish sequence of a **vanished** channel. Queue `Ready=0` does not prove a message never reached the broker (a consumer may have ACKed). Queue `Ready>0` does not prove the publisher received its confirm (the confirm may have been lost).
 
-### 14.2 Outbox metrics là nguồn quan trọng để đánh giá publisher
+### 14.2 Outbox Metrics Are Crucial for Evaluating Publishers
 
-| Metric | Ý nghĩa và cảnh báo |
+| Metric | Meaning and Alerting |
 |---|---|
-| `publisher_outbox_pending_total` | Event chưa được mark CONFIRMED. |
-| `publisher_outbox_unknown_total` | Event mất kết luận do timeout/disconnect; cần retry/đối soát. |
-| `publisher_outbox_oldest_pending_age_seconds` | Thời gian sự kiện bị chậm phát; theo SLO. |
-| `publisher_confirm_ack_total` | Số confirms ACK nhận được, không phải số consumer xử lý. |
-| `publisher_confirm_nack_total` | Số NACK nhận từ broker. |
-| `publisher_return_total{reason=...}` | Số message unroutable hoặc returned. |
-| `publisher_confirm_latency_seconds` | Phân phối publish-to-confirm và tail latency. |
-| `publisher_confirm_timeout_total` | Số lần vượt deadline client. |
-| `publisher_outstanding_count` | Số publish chưa có kết quả trên các channels. |
-| `publisher_retry_total{cause=...}` | Tần suất retry và nguyên nhân; phát hiện retry storm. |
-| `publisher_connection_close_total` | Theo dõi connection/channel failures. |
-| `consumer_duplicate_event_total` | Số event nhận lặp nhưng đã được dedupe. |
+| `publisher_outbox_pending_total` | Events not yet marked `CONFIRMED`. |
+| `publisher_outbox_unknown_total` | Events lacking conclusion due to timeout/disconnect; require retry/reconciliation. |
+| `publisher_outbox_oldest_pending_age_seconds` | How long events have been delayed; track against SLO. |
+| `publisher_confirm_ack_total` | Confirm ACKs received, not consumer-processed counts. |
+| `publisher_confirm_nack_total` | NACKs received from broker. |
+| `publisher_return_total{reason=...}` | Unroutable or returned messages. |
+| `publisher_confirm_latency_seconds` | Publish-to-confirm distribution and tail latency. |
+| `publisher_confirm_timeout_total` | Calls exceeding client deadline. |
+| `publisher_outstanding_count` | Unsettled publishes across channels. |
+| `publisher_retry_total{cause=...}` | Retry rate and causes; catch retry storms. |
+| `publisher_connection_close_total` | Connection/channel failure tracking. |
+| `consumer_duplicate_event_total` | Duplicate events received and deduplicated. |
 
-Không dùng `eventId`/routing key chứa PII làm **metric label cardinality cao**. Gắn event ID trong structured logs/traces có retention và quyền phù hợp; metrics nên dùng nhóm trạng thái/lỗi có giới hạn.
+Never put `eventId` or PII-bearing routing keys into **high-cardinality metric labels**. Keep event IDs in structured logs/traces with proper retention and access controls; keep metric labels bounded to status/error categories.
 
-### 14.3 Quy trình điều tra khi UNKNOWN tăng đột biến
+### 14.3 Procedure for Investigating `UNKNOWN` Spikes
 
-1. Xác nhận thời điểm, version ứng dụng và broker/vhost/cluster đích.
-2. Đối chiếu connection reset, heartbeat timeouts, broker restart, queue leader changes, disk/memory alarms, blocked connections.
-3. Xem confirm latency p95/p99 so với timeout; nếu timeout quá ngắn thì sửa sau khi đo.
-4. Phân loại error: channel protocol exception (`404/406/403`), `NO_ROUTE`, NACK, timeout, TCP loss. Không gộp tất cả thành “broker down”.
-5. Đánh giá backlog outbox PENDING/UNKNOWN, attempts và oldest age.
-6. Giới hạn retry concurrency, tăng backoff/jitter khi cluster bất ổn.
-7. Kiểm tra consumer idempotency/DB unique constraint trước khi replay hàng loạt.
-8. Sau khi broker ổn định, retry từ durable outbox và quan sát confirms/returns/consumer duplicates.
-9. Đối soát số event nghiệp vụ đã commit ở nguồn với số outbox rows và kết quả downstream theo event IDs.
+1. Verify timestamps, application version, and target broker/vhost/cluster.
+2. Correlate connection resets, heartbeat timeouts, broker restarts, queue leader changes, disk/memory alarms, and blocked connections.
+3. Compare p95/p99 confirm latency against timeout; adjust timeout only after measuring if too short.
+4. Classify errors: channel protocol exceptions (`404/406/403`), `NO_ROUTE`, NACK, timeout, TCP loss. Never lump everything into "broker down."
+5. Assess `PENDING`/`UNKNOWN` outbox backlog, attempts, and oldest age.
+6. Throttle retry concurrency and increase backoff/jitter while the cluster is unstable.
+7. Verify consumer idempotency / DB unique constraints before bulk replay.
+8. Once the broker stabilizes, retry from the durable outbox and monitor confirms/returns/consumer duplicates.
+9. Reconcile source committed business events against outbox rows and downstream results by event ID.
 
-### 14.4 Vì sao thống kê không có nghĩa xác thực lịch sử?
+### 14.4 Why Statistics Do Not Equal Per-Event Proof
 
-Các counters và snapshots là **dữ liệu quan sát tổng hợp**. Một message `evt-A` có thể được publish, broker route, consumer ACK trong chưa tới một giây; đến lúc bạn mở UI, queue vẫn Ready=0. Không thể dựa vào đó kết luận publish chưa tới. Đối chiếu logs/correlation IDs, outbox state, consumer inbox và business DB.
+Counters and snapshots are **aggregate observations**. A message `evt-A` can be published, routed by the broker, and ACKed by a consumer in under a second; by the time you open the UI, queue `Ready` is 0. You cannot use that to conclude the publish never arrived. Cross-check logs/correlation IDs, outbox states, consumer inboxes, and business DBs.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Tại sao sai? | Cách sửa |
+| Mistake | Why Is It Wrong? | Fix |
 |---|---|---|
-| “`basicPublish` không ném exception → thành công.” | Publish AMQP bất đồng bộ; broker có thể chưa confirm. | Dùng publisher confirms/returns, outbox. |
-| “Timeout chắc chắn message đã mất.” | Broker có thể đã lưu và chỉ mất confirm. | Đặt UNKNOWN, retry cùng event ID. |
-| “Reconnect xong tức là publish cũ chưa đến.” | Reconnect không phủ định những publish đã vào queue. | Giữ outstanding state, retry idempotent. |
-| “ACK confirm đồng nghĩa consumer đã ACK.” | Hai cơ chế thuộc hai chặng khác nhau. | Theo dõi broker accept và consumer processing riêng. |
-| “Confirm ACK là luôn có queue nhận.” | Unroutable message có thể được ACK và return. | Mandatory returns/alternate exchange + routing contract. |
-| “NACK confirm là consumer từ chối delivery.” | Publisher NACK và consumer NACK là hai giao thức khác nhau. | Đặt tên/metrics phân biệt. |
-| “Không thấy `basic.return` nên mọi publish chắc chắn route.” | Callback có thể thiếu, AE có thể route khác, client không bật mandatory. | Cấu hình return tracking, ghép correlation, verify bindings. |
-| “Publish sequence number là ID sự kiện.” | Sequence per-channel, reset/new namespace khi channel mới. | Dùng `eventId` bền vững riêng. |
-| “Confirm seq 100 nghĩa 1..99 đã ACK.” | Chỉ đúng khi `multiple=true` và phạm vi outstanding thích hợp. | Xử lý flag `multiple` chính xác. |
-| “Retry tạo UUID mới cho mỗi attempt.” | Consumer không nhận ra duplicate event. | Reuse eventId/payload. |
-| “Outbox loại bỏ hoàn toàn duplicate.” | Crash sau confirm trước DB update khiến retry. | Inbox/idempotency downstream. |
-| “Giữ event chỉ trong RAM tới khi confirm.” | Process crash mất event chưa xác nhận. | Transactional outbox/durable storage. |
-| “Ngắt connection là cách an toàn để hủy publish.” | Broker có thể đã nhận message. | Chỉ fault injection ở lab, production dùng state/retry. |
-| “Quorum queue bảo đảm exactly-once side effect.” | Replication không bao trùm DB/API khác. | Consumer transaction + idempotency. |
-| “Tăng timeout vô hạn sẽ tránh UNKNOWN.” | Làm treo outstanding, che sự cố và chặn throughput. | Đo latency, timeout có giới hạn, backoff. |
-| “Đổi exchange mà không migration.” | Missing exchange/NO_ROUTE và channel errors. | Deploy topology trước, contract tests, audit. |
-| “Mỗi worker có thể đọc và gửi cùng một outbox row.” | SELECT không lock tạo duplicate attempts. | Atomic claim/lease, cùng consumer dedupe. |
-| “Đã confirm thì xóa mọi log.” | Khó đối soát khi consumer hoặc API phía sau lỗi. | Audit eventId, retention phù hợp, không lộ PII. |
+| "`basicPublish` threw no error → succeeded." | AMQP publishing is asynchronous; broker may not have confirmed. | Use publisher confirms/returns and outbox. |
+| "Timeout proves message was lost." | Broker may have saved it and only lost the confirm. | Mark `UNKNOWN`, retry with same event ID. |
+| "Reconnected means old publish never arrived." | Reconnect does not undo messages already in queues. | Keep outstanding state, retry idempotently. |
+| "Confirm ACK means consumer ACKed." | Two mechanisms on two different stages. | Track broker acceptance and consumer processing separately. |
+| "Confirm ACK means a queue always received it." | Unroutable messages can be returned and ACKed. | Mandatory returns/alternate exchanges + routing contracts. |
+| "Confirm NACK means consumer rejected delivery." | Publisher NACK and consumer NACK are distinct protocol signals. | Use distinct names and metrics. |
+| "No `basic.return` seen so every publish routed." | Callback missing, AE routed elsewhere, or mandatory off. | Configure return tracking, correlation, and verify bindings. |
+| "Publish sequence number is the event ID." | Sequence is per-channel and resets on new channels. | Use a separate durable `eventId`. |
+| "Confirm seq 100 means 1..99 ACKed." | True only with `multiple=true` within valid outstanding scope. | Handle `multiple` flag accurately. |
+| "Retry mints a new UUID per attempt." | Consumer cannot detect duplicate event. | Reuse `eventId`/payload. |
+| "Outbox eliminates duplicates completely." | Crash after confirm before DB update triggers retry. | Downstream inbox/idempotency. |
+| "Hold events only in RAM until confirm." | Process crash loses unconfirmed events. | Transactional outbox/durable storage. |
+| "Cutting connection safely cancels publish." | Broker may already have received the message. | Fault injection only in labs; production uses state/retries. |
+| "Quorum queues guarantee exactly-once side effects." | Replication does not span external DBs/APIs. | Consumer transaction + idempotency. |
+| "Infinite timeouts eliminate `UNKNOWN`." | Hangs outstanding entries, hides incidents, stalls throughput. | Measure latency, bound timeouts, apply backoff. |
+| "Changing exchanges without migration." | Missing exchanges/`NO_ROUTE` and channel errors. | Provision topology first, run contract tests, audit. |
+| "Multiple workers can read and send the same outbox row." | Unlocked `SELECT` creates duplicate attempts. | Atomic claim/lease plus consumer dedupe. |
+| "Delete all logs once confirmed." | Impossible to reconcile if consumers/downstream APIs fail. | Audit eventId with proper retention and no PII leaks. |
 
-## 16. Bài tập và bài kiểm tra vận dụng
+## 16. Exercises and Applied Assessments
 
-### Bài tập A — Phân loại kết quả
+### Exercise A — Classify Outcomes
 
-Với mỗi tình huống, chọn `CONFIRMED`, `NACKED`, `UNROUTABLE` hoặc `UNKNOWN`:
+For each scenario, pick `CONFIRMED`, `NACKED`, `UNROUTABLE`, or `UNKNOWN`:
 
-1. `basicPublish` trả về, connection mất trước khi có confirm.
-2. Confirm ACK đã nhận, nhưng exchange có return `NO_ROUTE` khi `mandatory=true`.
-3. Confirm NACK nhận rõ cho seqNo của message.
-4. Publisher đợi 10 giây rồi `waitForConfirmsOrDie` timeout.
-5. Confirm ACK nhận thành công và binding đã route tới queue theo contract.
-6. Channel bị đóng vì exchange thiếu, chưa có confirm cho hàng loạt publish trước đó.
-7. Broker đã ACK nhưng process chết trước khi mark outbox `CONFIRMED`.
+1. `basicPublish` returns; connection drops before any confirm.
+2. Confirm ACK arrives, yet the exchange returned `NO_ROUTE` with `mandatory=true`.
+3. Explicit confirm NACK received for the message's `seqNo`.
+4. Publisher waits 10 seconds and `waitForConfirmsOrDie` times out.
+5. Confirm ACK succeeds and bindings routed to the contract queue.
+6. Channel closes due to missing exchange before confirms arrive for several earlier publishes.
+7. Broker ACKed, yet the process dies before marking outbox `CONFIRMED`.
 
-**Đáp án gợi ý:** (1) UNKNOWN. (2) UNROUTABLE theo tiêu chí queue có đích. (3) NACKED. (4) UNKNOWN. (5) CONFIRMED ở tầng publish, không phải consumer hoàn tất. (6) Missing exchange của publish gây lỗi xác định; những publish khác outstanding cần phân loại theo bằng chứng từng message, phần chưa có confirm là UNKNOWN. (7) DB outbox có thể vẫn PENDING/UNKNOWN và retry tạo duplicate; consumer cần idempotent.
+**Suggested Answers:** (1) `UNKNOWN`. (2) `UNROUTABLE` under target-queue criteria. (3) `NACKED`. (4) `UNKNOWN`. (5) `CONFIRMED` at publish layer, not business completion. (6) Missing exchange causes an explicit error for that publish; other earlier outstanding publishes must be classified by per-message evidence, with unconfirmed ones as `UNKNOWN`. (7) DB outbox likely remains `PENDING`/`UNKNOWN` and retry may duplicate; consumer needs idempotency.
 
-### Bài tập B — Kịch bản connection abort
+### Exercise B — Connection Abort Scenario
 
-1. Chạy `setup`, `enqueue evt-homework-001`.
-2. Dùng `send-cut` để publish mà không đợi confirm.
-3. Đọc trạng thái outbox và queue.
-4. Giải thích vì sao số message có thể là 0 hoặc 1 ở broker.
-5. Chạy `send` để retry.
-6. Chạy consumer tới khi queue hết Ready; đối chiếu `business_jobs`.
+1. Run `setup`, `enqueue evt-homework-001`.
+2. Use `send-cut` to publish without awaiting confirm.
+3. Inspect outbox and queue states.
+4. Explain why message count at the broker can be 0 or 1.
+5. Run `send` to retry.
+6. Run consumer until Ready drains; check `business_jobs`.
 
-**PASS:** kết luận đúng trạng thái UNKNOWN và biết vì sao consumer không tạo hai job khi broker nhận cả hai attempt.
+**PASS:** accurately conclude `UNKNOWN` and explain why the consumer does not create two jobs when the broker received both attempts.
 
-### Bài tập C — Timeout và callback
+### Exercise C — Timeouts and Callbacks
 
-1. Chạy `enqueue evt-homework-002` rồi `send-short`.
-2. Nếu nhận timeout, ghi lại tại sao điều đó **không** chứng minh message đã mất.
-3. Retry bằng `send` với cùng event ID.
-4. Nếu confirm quá nhanh, giải thích vì sao `1ms` cũng không tạo một phép thử timeout có kết quả tất định.
-5. So sánh với `unroutable`, nơi có tín hiệu `basic.return`.
+1. Run `enqueue evt-homework-002` then `send-short`.
+2. If it times out, document why that does **not** prove the message was lost.
+3. Retry using `send` with the same event ID.
+4. If it confirms too fast, explain why `1ms` does not create a deterministic timeout test.
+5. Contrast with `unroutable`, which emits a `basic.return` signal.
 
-### Bài tập D — Publisher callbacks bất đồng bộ
+### Exercise D — Asynchronous Publisher Callbacks
 
-Giả sử outstanding:
+Suppose outstanding holds:
 
 ```text
 seq=21 → eventId=evt-A
@@ -1851,100 +1851,95 @@ seq=23 → eventId=evt-C
 seq=24 → eventId=evt-D
 ```
 
-Broker gửi `basic.ack(deliveryTag=23, multiple=true)`, sau đó connection bị mất trước khi có confirm cho seq=24.
+The broker sends `basic.ack(deliveryTag=23, multiple=true)`, then the connection drops before any confirm for `seq=24`.
 
-**Yêu cầu:** xác định trạng thái từng event, đề xuất dữ liệu cần lưu bền vững, mô tả cách retry seq=24 qua channel mới mà **không** dùng seqNo làm dedupe key.
+**Task:** determine each event's status, propose what to persist durably, and describe how to retry `seq=24` on a new channel **without** using `seqNo` as a dedupe key.
 
-**Gợi ý:** A/B/C đã có confirm ACK, D UNKNOWN. Nếu outbox update ACK trước khi crash chưa commit, ứng dụng vẫn có thể replay A/B/C; consumer cần idempotency.
+**Hint:** A/B/C received confirm ACK; D is `UNKNOWN`. If the outbox ACK update did not commit before crash, the app may still replay A/B/C; consumer idempotency handles it.
 
-### Bài tập E — Thiết kế retry policy
+### Exercise E — Designing a Retry Policy
 
-Thiết kế publisher có 10.000 events đang PENDING. Cluster quorum queue đang failover, confirm latency tăng từ 30 ms lên 5 giây.
+Design a publisher with 10,000 `PENDING` events. A quorum queue cluster is failing over, and confirm latency jumps from 30 ms to 5 seconds.
 
-Hãy chọn:
+Choose:
 
-- Timeout client theo phân phối latency/SLO thay vì một con số quá thấp cố định.
-- Max outstanding, concurrency, circuit breaker và backoff/jitter.
-- Số lần thử và điều kiện chuyển `NEEDS_REVIEW`.
-- Dashboard: pending age, unknown count, confirms p99, return rate, broker alarms.
-- Cách đảm bảo message không biến mất khi process restart.
-- Cách consumer xử lý duplicate do retry.
+- Client timeout based on latency distribution/SLOs rather than an overly low static number.
+- Max outstanding, concurrency, circuit breaker, and backoff/jitter.
+- Max attempts and transition conditions to `NEEDS_REVIEW`.
+- Dashboards: pending age, unknown count, confirm p99, return rate, broker alarms.
+- How to guarantee messages are not lost on process restart.
+- How consumers handle retry duplicates.
 
-**PASS:** không nói “tắt confirms để hết timeout”; thay vào đó điều chỉnh tải và cơ chế khôi phục có dữ liệu bền vững.
+**PASS:** never say "turn off confirms to stop timeouts"; instead tune load and durable recovery mechanisms.
 
-### Mẫu biên bản thực hành
+### Lab Report Template
 
 ```text
-Ngày giờ:
+Date/Time:
 RabbitMQ broker/version/vhost:
 Exchange / queue / binding:
 Queue type:
-Event ID và messageId:
+Event ID and messageId:
 Publisher channel/sequence:
 Mode: send / send-short / send-cut / unroutable / replay
-basicPublish trả về / exception:
+basicPublish return / exception:
 Confirm ACK/NACK/timeout:
-basic.return code/text (nếu có):
+basic.return code/text (if any):
 Channel/connection shutdown:
-Outbox trước: PENDING / UNKNOWN:
-Outbox sau: CONFIRMED / UNKNOWN / UNROUTABLE:
-Queue Ready/Unacked/Total sau publish:
+Outbox before: PENDING / UNKNOWN:
+Outbox after: CONFIRMED / UNKNOWN / UNROUTABLE:
+Queue Ready/Unacked/Total after publish:
 Consumer processed_events/biz jobs:
-Số lần publish đã thử:
-Số side effects sau consume:
-Lỗi còn chưa xác định:
-Biện pháp retry và dedupe:
-Bằng chứng logs/UI/CLI/DB:
-Kết luận PASS/FAIL:
+Publish attempts made:
+Side effects after consume:
+Remaining indeterminate errors:
+Retry and dedupe measures:
+Evidence from logs/UI/CLI/DB:
+Result PASS/FAIL:
 ```
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. `basicPublish` trả về bình thường đã đủ để mark DB outbox CONFIRMED chưa?
-2. Publisher confirm ACK có đồng nghĩa một consumer đã ACK delivery không?
-3. Timeout chờ confirm nói gì và không nói gì?
-4. Khi network đứt sau khi broker đã lưu message nhưng trước khi producer nhận ACK, trạng thái producer là gì?
-5. Có nên tạo event ID mới khi retry cùng sự kiện nghiệp vụ không?
-6. RabbitMQ có tự dedupe generic queue theo AMQP `messageId` không?
-7. Tại sao cần unique constraint hoặc transactional inbox ở consumer?
-8. `basic.return(NO_ROUTE)` có thể đi kèm confirm ACK không?
-9. `mandatory=true` có biến một missing exchange thành routable exchange không?
-10. Publish sequence number có phạm vi toàn cluster hay theo channel?
-11. Ý nghĩa `multiple=true` trong publisher confirms là gì?
-12. Connection mới có thể dùng sequence number cũ để truy vấn publish đã mất không?
-13. Nếu broker confirm ACK nhưng process chết trước khi update outbox, vì sao duplicate có thể xuất hiện?
-14. Outbox transaction giúp tránh mất sự kiện ở thời điểm nào?
-15. Tại sao outbox không thay thế idempotent consumer?
-16. Khi quorum queue leader failover, timeout có thể tăng nhưng message vẫn đã được nhận không?
-17. Một lần `send-cut` có bắt buộc tạo hai bản khi retry không?
-18. Với Spring `CorrelationData.getFuture()`, timeout của future có nghĩa gì?
-19. Quorum queues có giúp tránh consumer side effect trùng mà không cần DB transaction không?
-20. Khi UNKNOWN tăng đột biến, nên xem những tín hiệu broker/application nào?
-21. Vì sao chỉ có metric queue Ready là không đủ để điều tra một event ID?
-22. Nên xử lý thế nào nếu exchange tồn tại nhưng routing key không khớp binding?
-23. Sau khi bắt `IOException` do connection reset, có thể gọi lại `basicPublish` trên channel đã chết không?
-24. Khi chạy nhiều publisher đồng thời từ một outbox, cần cơ chế gì để hạn chế tranh chấp row?
-25. Vì sao event `CONFIRMED` ở tầng publish vẫn có thể chưa được nghiệp vụ xử lý?
+1. Is `basicPublish` returning normally enough to mark a DB outbox `CONFIRMED`?
+2. Does a publisher confirm ACK mean a consumer ACKed the delivery?
+3. What does a confirm wait timeout tell you, and what does it not tell you?
+4. When the network drops after the broker saved the message but before the producer received ACK, what is the producer's state?
+5. Should a new event ID be created when retrying the same business event?
+6. Does RabbitMQ automatically deduplicate generic queues by AMQP `messageId`?
+7. Why is a unique constraint or transactional inbox needed on the consumer?
+8. Can `basic.return(NO_ROUTE)` be accompanied by a confirm ACK?
+9. Does `mandatory=true` turn a missing exchange into a routable exchange?
+10. Is a publish sequence number cluster-wide or channel-scoped?
+11. What does `multiple=true` mean in publisher confirms?
+12. Can a new connection use an old sequence number to query lost publishes?
+13. If the broker sends confirm ACK yet the process dies before updating the outbox, why can duplicates appear?
+14. At what point does an outbox transaction prevent event loss?
+15. Why does an outbox not replace an idempotent consumer?
+16. During a quorum queue leader failover, can timeouts increase even though messages were accepted?
+17. Does one `send-cut` always create two copies upon retry?
+18. With Spring `CorrelationData.getFuture()`, what does a future timeout mean?
+19. Do quorum queues prevent duplicate consumer side effects without a DB transaction?
+20. When `UNKNOWN` spikes, which broker and application signals should be inspected?
+21. Why is queue `Ready` metric alone insufficient to investigate an event ID?
+22. How should you handle an existing exchange where the routing key matches no binding?
+23. After catching `IOException` from a connection reset, can you call `basicPublish` again on the dead channel?
+24. When running multiple concurrent publishers off one outbox, what mechanism prevents row contention?
+25. Why might a publish-`CONFIRMED` event still remain unprocessed by business logic?
 
-**Đáp án gợi ý:** (1) Chưa. (2) Không. (3) Chưa nhận confirm trong deadline; không kết luận broker đã mất message. (4) UNKNOWN. (5) Không. (6) Không mặc định. (7) Tránh tác dụng phụ trùng do retry/redelivery. (8) Có. (9) Không. (10) Theo channel. (11) Xác nhận nhiều outstanding publishes có seq <= deliveryTag. (12) Không. (13) Outbox còn pending và được retry. (14) Giữa DB commit nghiệp vụ và lần publish. (15) Crash sau confirm trước outbox update vẫn tạo duplicate. (16) Có. (17) Không, phụ thuộc broker đã nhận lần đầu chưa. (18) Chưa thấy confirm trong hạn; UNKNOWN. (19) Không. (20) Confirms latency, retries, reset/heartbeat, alarms, outbox pending. (21) Consumer có thể đã ACK hoặc queue khác/vhost khác. (22) Sửa routing, theo dõi return/AE, không đánh dấu routed. (23) Không; tạo channel mới sau khi phục hồi. (24) Claim/lease atomic. (25) Consumer là giai đoạn độc lập.
+**Suggested Answers:** (1) No. (2) No. (3) Confirm not received within deadline; do not conclude broker lost message. (4) `UNKNOWN`. (5) No. (6) Not by default. (7) Prevent duplicate side effects from retries/redeliveries. (8) Yes. (9) No. (10) Per channel. (11) Confirms multiple outstanding publishes with seq <= deliveryTag. (12) No. (13) Outbox remains pending and gets retried. (14) Between business DB commit and publish call. (15) Crash after confirm before outbox update still causes duplicates. (16) Yes. (17) No; depends on whether broker received the first send. (18) Confirm not observed in time; `UNKNOWN`. (19) No. (20) Confirm latency, retries, resets/heartbeats, alarms, outbox pending. (21) Consumer may have ACKed or another queue/vhost is involved. (22) Fix routing, watch returns/AE, do not mark routed. (23) No; open a new channel after recovery. (24) Atomic claim/lease. (25) Consumer is an independent stage.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — confirm mode, ACK/NACK, multiple flag, thời điểm broker xác nhận và consumer ACK.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — confirm mode, ACK/NACK, `multiple` flag, broker confirmation timing, and consumer ACK.
 - [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) — `confirmSelect`, `waitForConfirmsOrDie`, asynchronous confirms, client recovery.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability) — mất kết nối, outstanding confirms và publisher retry.
-- [RabbitMQ — Publisher Confirms tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-seven-java) — đồng bộ, batching và asynchronous publisher confirms.
-- [RabbitMQ — AMQP 0-9-1 Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts) — exchange, binding, routing key và queue.
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges) — exchange types, routing và alternate exchange.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — xác nhận theo đặc tính quorum, replication và HA.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability) — connection loss, outstanding confirms, and publisher retries.
+- [RabbitMQ — Publisher Confirms tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-seven-java) — synchronous, batching, and asynchronous publisher confirms.
+- [RabbitMQ — AMQP 0-9-1 Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts) — exchanges, bindings, routing keys, and queues.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges) — exchange types, routing, and alternate exchanges.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — quorum-based confirmations, replication, and HA.
 - [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring) — publish/confirm rates, queue metrics, blocked connections, resource alarms.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — xử lý message bị reject/hết hạn và DLQ.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — publisher correlated confirms, returns, `CorrelationData`, `RabbitTemplate`.
-- [Microservices.io — Transactional Outbox Pattern](https://microservices.io/patterns/data/transactional-outbox) — persist event cùng DB transaction, relay publish và duplicate handling.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — handling rejected/expired messages and DLQs.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — correlated publisher confirms, returns, `CorrelationData`, `RabbitTemplate`.
+- [Microservices.io — Transactional Outbox Pattern](https://microservices.io/patterns/data/transactional-outbox) — persisting events in DB transactions, relay publishing, and duplicate handling.
 
-> **Ghi nhớ:** **mất connection hoặc hết hạn chờ publisher confirm không chứng minh message chưa tới RabbitMQ**. Nếu confirm không quan sát được, trạng thái là **UNKNOWN**. Giữ payload/event ID ở nguồn bền vững, retry cùng ID trên channel hợp lệ, kết hợp **publisher confirms + mandatory returns + transactional outbox + consumer idempotency** để không mất công việc và tránh tác dụng phụ trùng. Xác nhận broker nhận publish **không** thay cho xác nhận nghiệp vụ đã xử lý.
-
-
-
-
-
+> **Takeaway:** **connection loss or publisher confirm timeout does not prove a message never reached RabbitMQ**. Whenever a confirm is unobserved, the state is **UNKNOWN**. Persist payloads/event IDs durably, retry with the same ID over a valid channel, and combine **publisher confirms + mandatory returns + transactional outbox + consumer idempotency** to avoid losing work or duplicating side effects. Broker confirmation of publish receipt **never** replaces confirmation of business processing.

@@ -1,124 +1,124 @@
-# Tạo savepoint có tên và không có tên trong JDBC
+# Creating Named and Unnamed Savepoints in JDBC
 
-Khi xử lý một giao dịch JDBC, đôi khi ứng dụng cần giữ lại những thao tác đã thành công nhưng hủy một phần thao tác phát sinh sau đó. **Savepoint** (điểm lưu trong giao dịch) cho phép đặt một mốc để `rollback` về mốc đó mà chưa hủy toàn bộ giao dịch. JDBC cung cấp hai cách tạo mốc: **có tên** và **không có tên**.
+When handling a JDBC transaction, an application sometimes needs to keep operations that have already succeeded while rolling back a subset of operations that occur afterward. A **savepoint** (a checkpoint within a transaction) allows placing a marker so you can `rollback` to that point without canceling the entire transaction. JDBC provides two ways to create a savepoint: **named** and **unnamed**.
 
-Bài học thuộc chương **Giao dịch nâng cao** của **JDBC (Java Database Connectivity)**, API Java dùng để truy cập cơ sở dữ liệu quan hệ. Trọng tâm là cách quản lý savepoint thông qua `java.sql.Connection` và `java.sql.Savepoint`, ý nghĩa của mỗi cách đặt mốc, và cách xử lý lỗi an toàn.
+This lesson belongs to the **Advanced Transactions** chapter of **JDBC (Java Database Connectivity)**, the Java API used to access relational databases. The focus is on how to manage savepoints via `java.sql.Connection` and `java.sql.Savepoint`, the meaning of each way of setting a marker, and how to handle errors safely.
 
-## 1. Savepoint giải quyết vấn đề gì?
+## 1. What Problem Do Savepoints Solve?
 
-Giả sử một đơn hàng có ba thao tác trong cùng giao dịch:
+Suppose an order has three operations in the same transaction:
 
-1. Tạo đơn hàng — bắt buộc thành công.
-2. Lưu ghi chú giao hàng — có thể bỏ qua nếu dữ liệu ghi chú không hợp lệ **và nghiệp vụ cho phép**.
-3. Ghi sự kiện tạo đơn — bắt buộc thành công.
+1. Create the order — must succeed.
+2. Save a delivery note — can be skipped if the note data is invalid **and business rules allow it**.
+3. Record the order creation event — must succeed.
 
-Nếu đặt savepoint ngay sau thao tác 1, khi thao tác 2 gặp lỗi, ta có thể quay về mốc đó, bỏ những thay đổi của thao tác 2 rồi tiếp tục thao tác 3. Cuối cùng, `commit()` sẽ ghi nhận các thay đổi còn lại.
+If you set a savepoint right after operation 1, when operation 2 fails, you can roll back to that marker, discard the changes from operation 2, and then continue with operation 3. Finally, `commit()` persists the remaining changes.
 
 ```text
 BEGIN TRANSACTION       (connection.setAutoCommit(false))
     |
-    +-- Tạo đơn hàng             [thành công]
+    +-- Create order             [succeeded]
     |
-    +-- SAVEPOINT before_note   [đặt mốc]
+    +-- SAVEPOINT before_note    [set marker]
     |
-    +-- Lưu ghi chú             [thất bại]
+    +-- Save note                [failed]
     |
-    +-- ROLLBACK TO before_note [chỉ hủy thay đổi sau mốc]
+    +-- ROLLBACK TO before_note  [undo only changes after marker]
     |
-    +-- Ghi sự kiện đơn hàng    [thành công]
+    +-- Record order event       [succeeded]
     |
-    +-- COMMIT                  [lưu đơn hàng + sự kiện]
+    +-- COMMIT                   [save order + event]
 ```
 
-Khác với `Connection.rollback()` (hủy toàn bộ phần việc chưa commit của giao dịch), `Connection.rollback(savepoint)` chỉ yêu cầu cơ sở dữ liệu hoàn tác đến mốc được chỉ định.
+Unlike `Connection.rollback()` (which undoes all uncommitted work in the transaction), `Connection.rollback(savepoint)` only asks the database to undo up to the specified marker.
 
-> **Lưu ý:** Savepoint không tạo một giao dịch độc lập và không phải một lệnh commit từng phần. Tất cả thay đổi còn lại chỉ thực sự được xác nhận khi giao dịch ngoài gọi `commit()`.
+> **Note:** A savepoint does not create an independent transaction and is not a partial commit command. All remaining changes are only actually confirmed when the outer transaction calls `commit()`.
 
-## 2. Điều kiện cần trước khi tạo savepoint
+## 2. Prerequisites Before Creating a Savepoint
 
-Savepoint hoạt động trong **giao dịch được quản lý thủ công**. Trước khi tạo, cần tắt chế độ tự động commit:
+Savepoints operate inside a **manually managed transaction**. Before creating one, you need to disable auto-commit mode:
 
 ```java
 connection.setAutoCommit(false);
 ```
 
-Với kết nối JDBC ở `autoCommit = true`, từng câu SQL thường được commit ngay khi hoàn tất; gọi `setSavepoint()` trong chế độ này sẽ phát sinh `SQLException` theo hợp đồng JDBC. Ngoài ra, không phải mọi hệ quản trị hoặc driver đều hỗ trợ savepoint.
+With a JDBC connection in `autoCommit = true`, each SQL statement is typically committed as soon as it completes; calling `setSavepoint()` in this mode throws an `SQLException` according to the JDBC contract. In addition, not every DBMS or driver supports savepoints.
 
-Có thể kiểm tra khả năng hỗ trợ qua metadata:
+You can check support via metadata:
 
 ```java
 boolean supported = connection.getMetaData().supportsSavepoints();
 if (!supported) {
-    throw new IllegalStateException("Driver/database không hỗ trợ savepoint");
+    throw new IllegalStateException("Driver/database does not support savepoints");
 }
 ```
 
-Trong ứng dụng sử dụng Spring, JTA hoặc framework quản lý transaction, việc tạo và rollback savepoint còn phải tuân theo quyền sở hữu giao dịch của framework. Không nên tự ý đổi `autoCommit` hay gọi `commit()` trên một kết nối đang được transaction manager quản lý.
+In applications using Spring, JTA, or a transaction management framework, creating and rolling back savepoints must also respect the framework's transaction ownership. You should not arbitrarily change `autoCommit` or call `commit()` on a connection currently managed by a transaction manager.
 
-## 3. Hai cách tạo savepoint
+## 3. Two Ways to Create a Savepoint
 
-JDBC biểu diễn cả hai loại bằng interface `java.sql.Savepoint`; cách tạo mốc là điểm khác nhau.
+JDBC represents both types with the `java.sql.Savepoint` interface; how the marker is created is the difference.
 
-### 3.1. Savepoint không có tên
+### 3.1. Unnamed Savepoint
 
-Gọi `Connection.setSavepoint()` **không truyền tham số**:
+Call `Connection.setSavepoint()` **without passing arguments**:
 
 ```java
 import java.sql.Savepoint;
 
 Savepoint checkpoint = connection.setSavepoint();
 
-// Có thể lấy ID do driver/database gán cho savepoint không tên.
+// You can get the ID assigned by the driver/database for an unnamed savepoint.
 int id = checkpoint.getSavepointId();
 
-// Khi cần, hoàn tác đến checkpoint.
+// When needed, undo back to the checkpoint.
 connection.rollback(checkpoint);
 ```
 
-Ứng dụng giữ đối tượng `Savepoint` trả về để tham chiếu mốc. Với savepoint không tên, `getSavepointId()` trả về ID của mốc; **không** gọi `getSavepointName()` vì phương thức đó phát sinh `SQLException` cho savepoint không tên.
+The application keeps the returned `Savepoint` object to reference the marker. For an unnamed savepoint, `getSavepointId()` returns the marker's ID; do **not** call `getSavepointName()` because that method throws an `SQLException` for an unnamed savepoint.
 
-Cách này phù hợp khi chỉ cần một mốc nội bộ, không có yêu cầu thể hiện tên mốc trong mã nguồn hoặc thông tin chẩn đoán.
+This approach is suitable when you only need an internal marker with no requirement to express a marker name in source code or diagnostic information.
 
-### 3.2. Savepoint có tên
+### 3.2. Named Savepoint
 
-Gọi `Connection.setSavepoint(String name)` và đặt tên thể hiện ý nghĩa nghiệp vụ:
+Call `Connection.setSavepoint(String name)` and give it a name expressing its business meaning:
 
 ```java
 import java.sql.Savepoint;
 
 Savepoint beforeOptionalNote = connection.setSavepoint("before_optional_note");
 
-// Với savepoint có tên, tên có thể được lấy lại từ đối tượng.
+// For a named savepoint, the name can be retrieved from the object.
 String name = beforeOptionalNote.getSavepointName();
 
-// Hoàn tác các thay đổi xảy ra sau mốc này.
+// Undo changes that occurred after this marker.
 connection.rollback(beforeOptionalNote);
 ```
 
-Với savepoint có tên, dùng `getSavepointName()`; **không** gọi `getSavepointId()` vì phương thức đó phát sinh `SQLException` cho savepoint có tên. Tên nên ngắn, rõ nghĩa và tương thích quy tắc định danh của cơ sở dữ liệu/driver. Tránh tự ý dùng lại một tên trong cùng giao dịch vì cách xử lý tên trùng có thể khác nhau giữa các hệ quản trị.
+For a named savepoint, use `getSavepointName()`; do **not** call `getSavepointId()` because that method throws an `SQLException` for a named savepoint. Names should be short, clear, and compatible with the database/driver's identifier rules. Avoid arbitrarily reusing a name within the same transaction because how duplicate names are handled can vary between DBMSs.
 
-Quan trọng: dù savepoint được đặt tên, lời gọi rollback của JDBC vẫn nhận **đối tượng `Savepoint`**, không nhận chuỗi tên:
+Important: even though a savepoint is named, JDBC's rollback call still accepts the **`Savepoint` object**, not a name string:
 
 ```java
-connection.rollback(beforeOptionalNote); // Đúng
-// connection.rollback("before_optional_note"); // Không có overload này
+connection.rollback(beforeOptionalNote); // Correct
+// connection.rollback("before_optional_note"); // No such overload exists
 ```
 
-### 3.3. So sánh nhanh
+### 3.3. Quick Comparison
 
-| Tiêu chí | Không có tên | Có tên |
+| Criterion | Unnamed | Named |
 |---|---|---|
-| Cách tạo | `connection.setSavepoint()` | `connection.setSavepoint("before_note")` |
-| Giá trị trả về | `Savepoint` | `Savepoint` |
-| Thuộc tính có thể lấy | `getSavepointId()` | `getSavepointName()` |
-| Cách rollback | `connection.rollback(savepoint)` | `connection.rollback(savepoint)` |
-| Trường hợp phù hợp | Mốc tạm, phạm vi nhỏ | Mốc có ý nghĩa nghiệp vụ, dễ đọc mã |
+| Creation method | `connection.setSavepoint()` | `connection.setSavepoint("before_note")` |
+| Return value | `Savepoint` | `Savepoint` |
+| Retrievable property | `getSavepointId()` | `getSavepointName()` |
+| Rollback method | `connection.rollback(savepoint)` | `connection.rollback(savepoint)` |
+| Suitable use case | Temporary marker, small scope | Business-meaningful marker, readable code |
 
-**Hai cách có cùng khả năng rollback**. Tên chỉ giúp định danh và diễn đạt mục đích; nó không làm savepoint bền vững hơn hay tạo thêm mức cô lập giao dịch.
+**Both approaches have the same rollback capability.** A name only helps identify and express intent; it does not make a savepoint more durable or create an additional transaction isolation level.
 
-## 4. Ví dụ thực tế: tạo đơn hàng với bước ghi chú tùy chọn
+## 4. Practical Example: Creating an Order with an Optional Note Step
 
-Giả sử cơ sở dữ liệu đã có các bảng `purchase_orders(id, status)`, `order_notes(order_id, note)` và `order_events(order_id, event_name)`. Ví dụ dùng `DataSource` để lấy kết nối và `PreparedStatement` để truyền tham số an toàn.
+Suppose the database already has the tables `purchase_orders(id, status)`, `order_notes(order_id, note)`, and `order_events(order_id, event_name)`. The example uses `DataSource` to obtain a connection and `PreparedStatement` to pass parameters safely.
 
 ```java
 import javax.sql.DataSource;
@@ -139,14 +139,14 @@ public final class OrderSavepointExample {
                 connection.setAutoCommit(false);
 
                 try {
-                    // (1) Thao tác bắt buộc: tạo đơn hàng.
+                    // (1) Mandatory operation: create the order.
                     try (PreparedStatement statement = connection.prepareStatement(
                             "INSERT INTO purchase_orders (id, status) VALUES (?, 'CREATED')")) {
                         statement.setLong(1, orderId);
                         statement.executeUpdate();
                     }
 
-                    // (2) Savepoint CÓ TÊN trước thao tác tùy chọn.
+                    // (2) NAMED savepoint before the optional operation.
                     Savepoint beforeNote = connection.setSavepoint("before_optional_note");
 
                     try (PreparedStatement statement = connection.prepareStatement(
@@ -155,22 +155,22 @@ public final class OrderSavepointExample {
                         statement.setString(2, note);
                         statement.executeUpdate();
                     } catch (SQLException noteError) {
-                        // Chỉ tiếp tục nếu quy tắc nghiệp vụ cho phép bỏ qua ghi chú.
+                        // Only continue if business rules allow skipping the note.
                         connection.rollback(beforeNote);
-                        System.err.println("Bỏ qua ghi chú: " + noteError.getMessage());
+                        System.err.println("Skipped note: " + noteError.getMessage());
                     }
 
-                    // (3) Thao tác bắt buộc tiếp theo.
+                    // (3) Next mandatory operation.
                     try (PreparedStatement statement = connection.prepareStatement(
                             "INSERT INTO order_events (order_id, event_name) VALUES (?, 'CREATED')")) {
                         statement.setLong(1, orderId);
                         statement.executeUpdate();
                     }
 
-                    // Xác nhận tất cả thay đổi còn lại của giao dịch.
+                    // Confirm all remaining changes in the transaction.
                     connection.commit();
                 } catch (SQLException | RuntimeException error) {
-                    // Lỗi ngoài nhánh tùy chọn: rollback toàn bộ giao dịch.
+                    // Error outside the optional branch: roll back the entire transaction.
                     try {
                         connection.rollback();
                     } catch (SQLException rollbackError) {
@@ -179,7 +179,7 @@ public final class OrderSavepointExample {
                     throw error;
                 }
             } finally {
-                // Trả lại cấu hình ban đầu, hữu ích khi dùng connection pool.
+                // Restore original setting, useful when using a connection pool.
                 connection.setAutoCommit(originalAutoCommit);
             }
         }
@@ -187,99 +187,99 @@ public final class OrderSavepointExample {
 }
 ```
 
-**Diễn giải luồng chạy:**
+**Execution flow explanation:**
 
-- Ghi chú thành công: cả ba câu lệnh `INSERT` được commit cùng nhau.
-- Ghi chú thất bại và được nghiệp vụ cho phép bỏ qua: rollback đến `before_optional_note`, giữ phần tạo đơn hàng và vẫn thử ghi sự kiện. Nếu sự kiện thành công, `commit()` ghi đơn hàng và sự kiện, không ghi ghi chú.
-- Tạo đơn hàng hoặc ghi sự kiện thất bại: nhánh xử lý lỗi ngoài gọi `rollback()` không tham số để hủy toàn bộ giao dịch.
+- Note succeeds: all three `INSERT` statements are committed together.
+- Note fails and business rules allow skipping it: roll back to `before_optional_note`, keep the order creation, and still attempt to record the event. If the event succeeds, `commit()` saves the order and the event, without saving the note.
+- Order creation or event recording fails: the outer error handler calls the no-argument `rollback()` to cancel the entire transaction.
 
-Ví dụ minh họa cơ chế savepoint; nhánh bỏ qua ghi chú cần được giới hạn cho **những lỗi đã được nghiệp vụ chấp nhận**. Trong ứng dụng thực tế nên phân loại lỗi theo SQLState/mã lỗi phù hợp với DBMS, ghi log qua hệ thống logging và ném lại các lỗi không dự kiến. Không được bỏ qua lỗi của thao tác bắt buộc chỉ vì đã có savepoint.
+The example illustrates the savepoint mechanism; the branch that skips the note must be restricted to **errors accepted by business rules**. In a real application, errors should be classified by SQLState/error code appropriate to the DBMS, logged via a logging system, and unexpected errors should be rethrown. Do not ignore an error in a mandatory operation just because a savepoint exists.
 
-Để dùng **savepoint không tên** trong cùng ví dụ, thay đúng lời gọi tạo mốc:
+To use an **unnamed savepoint** in the same example, replace only the marker creation call:
 
 ```java
 Savepoint beforeNote = connection.setSavepoint();
-// Các lời gọi rollback(beforeNote), commit() và xử lý lỗi giữ nguyên.
+// The rollback(beforeNote), commit(), and error handling calls remain the same.
 ```
 
-`DataSource`, kết nối và các bảng dữ liệu là các phụ thuộc giả định của ví dụ; bạn cần cấu hình JDBC URL, driver và schema phù hợp trước khi chạy.
+The `DataSource`, connection, and data tables are assumed dependencies of the example; you need to configure the appropriate JDBC URL, driver, and schema before running.
 
-## 5. Nhiều savepoint trong cùng giao dịch
+## 5. Multiple Savepoints in the Same Transaction
 
-Có thể tạo nhiều mốc liên tiếp để lựa chọn mức hoàn tác:
+You can create multiple consecutive markers to choose the level of undo:
 
 ```java
 connection.setAutoCommit(false);
 
-// Thao tác A đã hoàn tất.
+// Operation A completed.
 Savepoint afterA = connection.setSavepoint("after_A");
 
-// Thao tác B đã hoàn tất.
+// Operation B completed.
 Savepoint afterB = connection.setSavepoint();
 
-// Thao tác C đã hoàn tất.
-connection.rollback(afterB); // Hủy C, giữ A và B.
+// Operation C completed.
+connection.rollback(afterB); // Undo C, keep A and B.
 
-// Giả sử sau đó cần hủy thêm B:
-connection.rollback(afterA); // Hủy B, giữ A.
+// Suppose later you also need to undo B:
+connection.rollback(afterA); // Undo B, keep A.
 
-connection.commit();         // Chỉ xác nhận A.
+connection.commit();         // Confirm only A.
 ```
 
-Các dòng “thao tác A/B/C” là vị trí giả định cho các câu SQL. Chúng minh họa thứ tự thay đổi, không phải câu lệnh Java có thể chạy độc lập.
+The "Operation A/B/C" lines are placeholders for SQL statements. They illustrate the order of changes, not standalone runnable Java statements.
 
-Thông thường, khi rollback về một savepoint cũ, những savepoint được tạo **sau** mốc đó cũng không còn hợp lệ; vì vậy sau `rollback(afterA)` không nên tiếp tục sử dụng `afterB`. Tùy hệ quản trị, các thay đổi như DDL có thể có quy tắc giao dịch riêng, nên cần kiểm tra đặc tính DBMS mục tiêu.
+Typically, when rolling back to an older savepoint, savepoints created **after** that marker also become invalid; therefore, after `rollback(afterA)` you should not continue using `afterB`. Depending on the DBMS, changes such as DDL may have separate transaction rules, so you should check the behavior of the target DBMS.
 
-Khi mốc không còn cần thiết, JDBC còn cung cấp:
+When a marker is no longer needed, JDBC also provides:
 
 ```java
 connection.releaseSavepoint(afterA);
 ```
 
-`releaseSavepoint` giải phóng mốc để không thể rollback về mốc ấy nữa; **nó không commit dữ liệu**. Một số driver hoặc DBMS có thể không hỗ trợ thao tác giải phóng và trả về `SQLException`/`SQLFeatureNotSupportedException`. Trong ví dụ trên, lệnh release chỉ nên gọi khi `afterA` vẫn hợp lệ và giao dịch còn mở.
+`releaseSavepoint` releases the marker so you can no longer roll back to it; **it does not commit data**. Some drivers or DBMSs may not support releasing savepoints and throw `SQLException`/`SQLFeatureNotSupportedException`. In the example above, the release call should only be made while `afterA` is still valid and the transaction is still open.
 
-## 6. Vòng đời và các lỗi cần tránh
+## 6. Lifecycle and Pitfalls to Avoid
 
-| Tình huống | Ảnh hưởng / cách xử lý |
+| Situation | Impact / How to handle |
 |---|---|
-| `autoCommit = true` khi đặt mốc | Không có giao dịch thủ công phù hợp; `setSavepoint` có thể ném `SQLException`. Hãy tắt auto-commit trước. |
-| Driver/database không hỗ trợ | Kiểm tra `supportsSavepoints()`; có phương án thay thế như rollback toàn bộ và thực hiện lại transaction. |
-| Gọi `getSavepointName()` trên mốc không tên | `SQLException`; thay bằng `getSavepointId()`. |
-| Gọi `getSavepointId()` trên mốc có tên | `SQLException`; thay bằng `getSavepointName()`. |
-| Gọi `rollback()` không tham số | Hoàn tác toàn bộ giao dịch hiện tại, không chỉ đến savepoint. |
-| `commit()` hoặc rollback toàn bộ xong | Savepoint của giao dịch cũ hết hiệu lực; phải tạo mốc mới trong giao dịch mới. |
-| Dùng savepoint đã release hoặc đã bị vô hiệu hóa | Có thể nhận `SQLException`; không giữ đối tượng `Savepoint` để tái sử dụng qua các transaction. |
-| Hai luồng dùng chung `Connection` | Trạng thái transaction/savepoint có thể bị can thiệp lẫn nhau; không chia sẻ một kết nối đang giao dịch giữa các luồng. |
-| Chỉ rollback đến mốc rồi quên `commit()` | Không có đảm bảo thay đổi còn lại được lưu; vẫn cần `commit()` hoặc `rollback()` toàn bộ ở điểm kết thúc giao dịch. |
+| `autoCommit = true` when setting a marker | No suitable manual transaction; `setSavepoint` may throw `SQLException`. Disable auto-commit first. |
+| Driver/database does not support savepoints | Check `supportsSavepoints()`; have an alternative such as rolling back the whole transaction and retrying. |
+| Calling `getSavepointName()` on an unnamed marker | `SQLException`; use `getSavepointId()` instead. |
+| Calling `getSavepointId()` on a named marker | `SQLException`; use `getSavepointName()` instead. |
+| Calling no-argument `rollback()` | Undoes the entire current transaction, not just up to the savepoint. |
+| After `commit()` or full rollback | Savepoints from the old transaction expire; must create new markers in a new transaction. |
+| Using a released or invalidated savepoint | May receive `SQLException`; do not retain `Savepoint` objects for reuse across transactions. |
+| Two threads sharing the same `Connection` | Transaction/savepoint state can interfere with each other; do not share an active transactional connection across threads. |
+| Rolling back to a marker and forgetting `commit()` | No guarantee remaining changes are saved; still need `commit()` or full `rollback()` at the end of the transaction. |
 
-Ngoài ra, **savepoint không thay thế cơ chế đồng thời**: mức cô lập (`TRANSACTION_READ_COMMITTED`, `TRANSACTION_REPEATABLE_READ`, v.v.), khóa và nguy cơ deadlock vẫn do cơ sở dữ liệu quản lý. Rollback đến savepoint có thể ảnh hưởng đến khóa tùy DBMS; không nên giả định mọi khóa sau mốc đều được giải phóng giống nhau trên mọi hệ.
+Additionally, **savepoints do not replace concurrency control**: isolation levels (`TRANSACTION_READ_COMMITTED`, `TRANSACTION_REPEATABLE_READ`, etc.), locks, and deadlock risk are still managed by the database. Rolling back to a savepoint may affect locks depending on the DBMS; do not assume all locks acquired after the marker are released identically across all systems.
 
-## 7. Cách chọn loại savepoint và thực hành tốt
+## 7. Choosing a Savepoint Type and Best Practices
 
-**Chọn không tên** khi muốn đánh dấu một vị trí phục hồi ngắn trong khối mã nhỏ, chẳng hạn trước một thao tác import phụ. Dùng **có tên** khi có nhiều mốc, luồng nghiệp vụ phức tạp hoặc cần tên rõ ràng để đọc log và code review. Cả hai loại đều nên được giữ bằng biến `Savepoint` và sử dụng trong phạm vi giao dịch đã tạo ra chúng.
+**Choose unnamed** when you want to mark a short recovery point in a small block of code, such as before a secondary import operation. Use **named** when there are multiple markers, complex business flows, or when clear names are needed for reading logs and code reviews. Both types should be held in a `Savepoint` variable and used within the scope of the transaction that created them.
 
-Khi triển khai, nên nhớ bốn nguyên tắc:
+When implementing, keep four principles in mind:
 
-1. **Ranh giới transaction rõ ràng:** cùng một `Connection`, `setAutoCommit(false)` trước khi đặt mốc, `commit()` ở đường thành công và `rollback()` toàn bộ ở đường lỗi bắt buộc.
-2. **Rollback có chủ đích:** chỉ tiếp tục sau `rollback(savepoint)` nếu thao tác vừa thất bại là tùy chọn theo quy tắc nghiệp vụ; xử lý lỗi kỹ thuật không mong đợi bằng cách ném lại.
-3. **Dọn tài nguyên đúng cách:** dùng `try-with-resources` cho `Connection`, `PreparedStatement`; nếu phục hồi `autoCommit` thì làm sau khi giao dịch đã kết thúc.
-4. **Kiểm thử trên DBMS thật:** xác nhận driver hỗ trợ savepoint, phản ứng khi SQL lỗi, hiệu lực của các mốc sau rollback và hành vi `releaseSavepoint()`.
+1. **Clear transaction boundaries:** same `Connection`, `setAutoCommit(false)` before setting a marker, `commit()` on the success path, and full `rollback()` on the mandatory error path.
+2. **Intentional rollback:** only continue after `rollback(savepoint)` if the failed operation is optional according to business rules; handle unexpected technical errors by rethrowing.
+3. **Proper resource cleanup:** use `try-with-resources` for `Connection` and `PreparedStatement`; if restoring `autoCommit`, do so after the transaction has ended.
+4. **Test on a real DBMS:** verify driver savepoint support, reaction to SQL errors, validity of markers after rollback, and `releaseSavepoint()` behavior.
 
-## 8. Tự kiểm tra kiến thức
+## 8. Self-Check Questions
 
-**Câu 1.** Một transaction có A → savepoint S → B → C. Khi gọi `rollback(S)` rồi `commit()`, thao tác nào còn hiệu lực?  
-**Đáp án:** A; B và C bị hoàn tác (giả sử toàn bộ là các thao tác có thể rollback trong DBMS đó).
+**Question 1.** A transaction has A → savepoint S → B → C. When calling `rollback(S)` and then `commit()`, which operation remains in effect?  
+**Answer:** A; B and C are undone (assuming all are rollbackable operations in that DBMS).
 
-**Câu 2.** Phương thức nào tạo savepoint không tên?  
-**Đáp án:** `Connection.setSavepoint()`.
+**Question 2.** Which method creates an unnamed savepoint?  
+**Answer:** `Connection.setSavepoint()`.
 
-**Câu 3.** Savepoint có tên `after_import` có cho phép gọi `connection.rollback("after_import")` không?  
-**Đáp án:** Không. JDBC dùng `connection.rollback(savepointObject)`, trong đó đối tượng được nhận từ `setSavepoint("after_import")`.
+**Question 3.** Does a savepoint named `after_import` allow calling `connection.rollback("after_import")`?  
+**Answer:** No. JDBC uses `connection.rollback(savepointObject)`, where the object is obtained from `setSavepoint("after_import")`.
 
-**Câu 4.** Sau khi `releaseSavepoint(s)`, dữ liệu trước mốc có được commit ngay không?  
-**Đáp án:** Không. `releaseSavepoint` chỉ giải phóng mốc, còn `commit()` xác nhận transaction.
+**Question 4.** After `releaseSavepoint(s)`, is the data before the marker committed immediately?  
+**Answer:** No. `releaseSavepoint` only releases the marker, while `commit()` confirms the transaction.
 
-**Câu 5.** Vì sao không nên nuốt mọi `SQLException` khi rollback về mốc?  
-**Đáp án:** Một lỗi kết nối, lỗi schema hoặc lỗi nghiệp vụ bắt buộc có thể khiến giao dịch không còn an toàn để tiếp tục; chỉ những lỗi tùy chọn đã được định nghĩa trước mới có thể bỏ qua sau khi phục hồi thành công.
+**Question 5.** Why should you not swallow every `SQLException` when rolling back to a marker?  
+**Answer:** A connection failure, schema error, or mandatory business error may leave the transaction unsafe to continue; only predefined optional errors may be skipped after successful recovery.
 
-Savepoint giúp điều khiển **phạm vi hoàn tác bên trong một transaction**. Điểm cốt lõi khi dùng JDBC là đặt mốc đúng lúc, giữ đúng đối tượng `Savepoint`, chọn rollback một phần hay toàn phần theo nghiệp vụ và vẫn kết thúc giao dịch bằng `commit()` hoặc `rollback()` phù hợp.
+Savepoints help control the **undo scope inside a transaction**. The key when using JDBC is to place markers at the right time, hold the right `Savepoint` object, choose partial or full rollback according to business rules, and still end the transaction with an appropriate `commit()` or `rollback()`.
